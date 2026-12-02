@@ -28,7 +28,7 @@ func _ready() -> void:
 		var bn: Node = b.get("node", null)
 		if bn != null:
 			bn.set_meta("no_batch", true)
-	WorldBuilderUtils.batch_static_meshes(self, 150.0)
+	WorldBuilderUtils.batch_static_meshes(self, 95.0)
 
 
 func _process(delta: float) -> void:

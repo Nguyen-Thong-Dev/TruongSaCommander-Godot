@@ -16,7 +16,7 @@ func _ready() -> void:
 	_build_crane_and_workshop()
 	if _crane_boom != null:
 		_crane_boom.set_meta("no_batch", true)
-	WorldBuilderUtils.batch_static_meshes(self, 150.0)
+	WorldBuilderUtils.batch_static_meshes(self, 95.0)
 
 
 func _process(delta: float) -> void:

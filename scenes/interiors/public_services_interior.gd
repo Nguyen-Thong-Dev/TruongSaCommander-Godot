@@ -353,9 +353,10 @@ func trigger_room_interact(action_id: String) -> Dictionary:
 		"inspect_class":
 			result["toast"] = "Thăm lớp học Trường Tiểu Học Trường Sa: Các em nhỏ đồng thanh chào Thủ Trưởng và đọc bài 'Em yêu biển đảo quê hương'!"
 		"play_guitar":
-			result["toast"] = "Tiếng đàn Guitar vang lên trên sân khấu Nhà Văn Hóa với khúc ca 'Gần lắm Trường Sa' (+25 Thể lực)!"
-			result["stamina_delta"] = 25.0
-			result["buff_name"] = "Khí thế văn nghệ"
+			result["action"] = "start_guitar_minigame"
+			result["stage_world_pos"] = to_global(Vector3(0.0, 0.45, -3.55))
+			result["stage_yaw"] = PI
+			result["room_root"] = self
 		"read_archive":
 			result["toast"] = "Đọc Hồ sơ Truyền thống Trường Sa: Lịch sử bảo vệ chủ quyền Hoàng Sa – Trường Sa và những tấm gương anh hùng Hải quân Nhân dân Việt Nam."
 		"check_ferry":
@@ -370,6 +371,10 @@ func trigger_room_interact(action_id: String) -> Dictionary:
 			result["toast"] = "Đã kiểm tra khu vực %s." % _building_name
 
 	return result
+
+
+func perform_interaction(action_id: String) -> Dictionary:
+	return trigger_room_interact(action_id)
 
 
 func _build_ferry_status_toast() -> String:
@@ -972,7 +977,7 @@ func _build_library_hall() -> void:
 	InteriorVisualUtils.add_potted_plant(_room_root, Vector3(-2.35, 0.0, -2.05), 0.92)
 	InteriorVisualUtils.add_potted_plant(_room_root, Vector3( 2.35, 0.0, -2.05), 0.92)
 
-	_register_interactable("play_guitar", "[E] 🎸 Chơi Guitar Giao Lưu Văn Nghệ (+25 Thể lực)", gtr_pos + Vector3(0.0, 0.65, 0.15), 2.9)
+	_register_interactable("play_guitar", "[E] 🎸 Biểu Diễn Guitar Đêm Văn Nghệ", gtr_pos + Vector3(0.0, 0.65, 0.15), 2.9)
 	_register_activity_slot("stage_guitar", "play_guitar", Vector3(-1.35, stage_h, -4.15), PI)
 	_register_activity_slot("stage_singer", "sing", Vector3(0.75, stage_h, -4.10), PI)
 

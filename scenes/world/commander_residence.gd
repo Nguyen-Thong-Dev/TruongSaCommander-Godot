@@ -41,7 +41,7 @@ func _ready() -> void:
 	_build_sea_view_deck_and_tea_set()
 	_build_porch_volumetric_lanterns()
 	_build_corner_bang_vuong_tree()
-	WorldBuilderUtils.batch_static_meshes(self, 150.0)
+	WorldBuilderUtils.batch_static_meshes(self, 95.0)
 	_sync_night_and_wind()
 
 

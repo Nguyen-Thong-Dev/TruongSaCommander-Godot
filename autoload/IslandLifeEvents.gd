@@ -93,6 +93,7 @@ var civic_situations: Array[Dictionary] = [
 
 var unlocked_diary_ids: Array[String] = ["d01"]
 var fish_caught_count: int = 0
+var caught_fish_bag: Array = [] # Array of {"species": String, "weight": float, "spot_id": String, "day": int}
 var _clue_idx: int = 0
 
 var _fishing_town: Node = null
@@ -331,17 +332,59 @@ func get_next_cafe_wonder_clue() -> String:
 	return line
 
 
+func add_caught_fish(species: String, weight: float, spot_id: String = "") -> void:
+	var clean_species := species.strip_edges()
+	if clean_species.is_empty():
+		clean_species = "Cá Hồng Trường Sa"
+	var clean_weight := maxf(snappedf(weight, 0.01), 0.1)
+	var cur_day := GameState.day_count if GameState != null else 1
+	caught_fish_bag.append({
+		"species": clean_species,
+		"weight": clean_weight,
+		"spot_id": spot_id,
+		"day": cur_day,
+	})
+	fish_caught_count += 1
+	if GameState != null:
+		GameState.add_inventory("seafood", 1)
+	unlock_diary("d23")
+	life_data_changed.emit()
+
+
+func has_caught_fish() -> bool:
+	return not caught_fish_bag.is_empty()
+
+
+func get_caught_fish_list() -> Array:
+	return caught_fish_bag.duplicate(true)
+
+
+func get_latest_caught_fish() -> Dictionary:
+	if caught_fish_bag.is_empty():
+		return {}
+	var last_v: Variant = caught_fish_bag[caught_fish_bag.size() - 1]
+	return (last_v as Dictionary).duplicate(true) if last_v is Dictionary else {}
+
+
+func consume_latest_caught_fish() -> Dictionary:
+	if caught_fish_bag.is_empty():
+		return {}
+	var popped_v: Variant = caught_fish_bag.pop_back()
+	var popped: Dictionary = (popped_v as Dictionary).duplicate(true) if popped_v is Dictionary else {}
+	if GameState != null and int(GameState.inventory.get("seafood", 0)) > 0:
+		GameState.add_inventory("seafood", -1)
+	life_data_changed.emit()
+	return popped
+
+
 func perform_pier_fishing() -> String:
 	var catches: PackedStringArray = PackedStringArray(["Cá Ngừ Đại Dương", "Cá Mú Đỏ Trường Sa", "Mực Lá Tươi", "Cá Hồng Biển Đông"])
 	var catch_name: String = catches[(fish_caught_count + int(Time.get_ticks_msec() / 100)) % catches.size()]
-	fish_caught_count += 1
-	GameState.add_inventory("seafood", 1)
+	add_caught_fish(catch_name, 1.5, "fishing_naval_pier")
 	GameState.add_stamina(12.0)
 	GameState.add_morale(2.0)
-	unlock_diary("d23")
 	var msg := "🎣 Câu cá thành công: Kéo lên 1 con %s tươi rói (+1 Hải sản, +12⚡ Thể lực)!" % catch_name
 	life_event_announced.emit(msg)
-	life_data_changed.emit()
 	return msg
 
 
@@ -388,6 +431,7 @@ func export_save_dict() -> Dictionary:
 		"civic_done": civ_done,
 		"unlocked_diary_ids": unlocked_diary_ids,
 		"fish_caught_count": fish_caught_count,
+		"caught_fish_bag": caught_fish_bag.duplicate(true),
 	}
 
 
@@ -404,6 +448,7 @@ func import_save_dict(d: Dictionary) -> void:
 	if _fishing_town != null and _fishing_town.has_method("set_storm_shelter_active"):
 		_fishing_town.call("set_storm_shelter_active", false)
 
+	caught_fish_bag.clear()
 	if d.is_empty():
 		life_data_changed.emit()
 		return
@@ -411,6 +456,17 @@ func import_save_dict(d: Dictionary) -> void:
 	gift_chain_active = bool(d.get("gift_chain_active", false))
 	_last_gift_pickup_day = int(d.get("last_gift_pickup_day", -1))
 	fish_caught_count = int(d.get("fish_caught_count", 0))
+	var bag_v: Variant = d.get("caught_fish_bag", [])
+	if bag_v is Array:
+		for item in bag_v:
+			if item is Dictionary:
+				var fd := item as Dictionary
+				caught_fish_bag.append({
+					"species": str(fd.get("species", "Cá Hồng Trường Sa")),
+					"weight": maxf(snappedf(float(fd.get("weight", 1.2)), 0.01), 0.1),
+					"spot_id": str(fd.get("spot_id", "")),
+					"day": int(fd.get("day", 1)),
+				})
 	var gdone: Array = d.get("gifts_done", [])
 	for k in gift_parcels.keys():
 		gift_parcels[k]["delivered"] = gdone.has(k)

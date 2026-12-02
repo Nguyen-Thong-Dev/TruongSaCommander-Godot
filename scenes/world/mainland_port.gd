@@ -15,7 +15,7 @@ func _ready() -> void:
 	_build_terminal_and_crane()
 	if _crane_pivot != null:
 		_crane_pivot.set_meta("no_batch", true)
-	WorldBuilderUtils.batch_static_meshes(self, 150.0)
+	WorldBuilderUtils.batch_static_meshes(self, 95.0)
 
 
 func _process(delta: float) -> void:

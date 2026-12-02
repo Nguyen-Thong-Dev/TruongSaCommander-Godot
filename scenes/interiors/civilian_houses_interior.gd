@@ -378,6 +378,7 @@ func _build_current_variant() -> void:
 		_build_civilian_house(prof)
 
 	_built_variant_id = _building_id
+	WorldBuilderUtils.batch_static_meshes(_room_root, 0.0)
 	if is_inside_tree():
 		_game_state = get_node_or_null("/root/GameState")
 		_request_tv_redraw(true)
@@ -1066,6 +1067,7 @@ func _build_standing_fan(pos: Vector3, base_yaw: float, m_white: Material, m_ste
 	# Gently oscillating coastal standing pedestal fan (animated smoothly in _process, cast_shadow = OFF!)
 	var fan := Node3D.new()
 	fan.name = "StandingFan"
+	fan.set_meta("no_batch", true)
 	fan.position = pos
 	fan.rotation.y = base_yaw
 	_room_root.add_child(fan)
@@ -1177,6 +1179,7 @@ func _build_vtv1_screen(pos: Vector3, screen_size: Vector2) -> void:
 
 	var mi := MeshInstance3D.new()
 	mi.name = "VTV1ScreenMesh"
+	mi.set_meta("no_batch", true)
 	mi.mesh = qm
 	mi.position = pos
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF

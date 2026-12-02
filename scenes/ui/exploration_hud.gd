@@ -210,6 +210,7 @@ var _subtitle_panel: PanelContainer = null
 var _lbl_subtitle: Label = null
 var _photo_flash_rect: ColorRect = null
 var _photo_flash_alpha: float = 0.0
+var _minigame_hidden: bool = false
 
 # V3.0 Wave 2 — Minimalist Sit & Chill Bar + Chauffeur Mode HUD (Safe-Area & Zero Overlap!)
 var _sit_chill_layer: Control = null
@@ -1143,12 +1144,22 @@ func _sync_subtitle_bar_layout() -> void:
 
 
 func show_toast(msg: String, duration: float = 4.4) -> void:
-	if _subtitle_panel == null or _lbl_subtitle == null or msg.is_empty():
+	if _minigame_hidden or _subtitle_panel == null or _lbl_subtitle == null or msg.is_empty():
 		return
 	_lbl_subtitle.text = msg
 	_subtitle_time_left = maxf(duration, 1.8)
 	_subtitle_panel.modulate.a = 1.0
 	_subtitle_panel.visible = true
+
+
+func set_minigame_hidden(hidden: bool) -> void:
+	_minigame_hidden = hidden
+	visible = not hidden
+	if _toast_layer != null:
+		_toast_layer.visible = not hidden
+	if hidden and _subtitle_panel != null:
+		_subtitle_panel.visible = false
+		_subtitle_time_left = 0.0
 
 
 func set_interior_mode(_inside: bool) -> void:

@@ -9,6 +9,9 @@ extends Node3D
 ## - 5-Tab CommanderTablet + IslandCommandManager (5 Garrison Orders + 5 Fleet/Aviation Missions) + Photo Album (user://photos/)
 
 const PROXIMITY_SCAN_INTERVAL: float = 0.12
+const FISHING_MINIGAME_SCRIPT := preload("res://scenes/minigames/fishing_minigame.gd")
+const VOLLEYBALL_MINIGAME_SCRIPT := preload("res://scenes/minigames/volleyball_minigame.gd")
+const GUITAR_MINIGAME_SCRIPT := preload("res://scenes/minigames/guitar_minigame.gd")
 
 @onready var _world_env: WorldEnvironment = $WorldEnvironment
 @onready var _sun_light: DirectionalLight3D = $SunLight
@@ -44,15 +47,15 @@ const PROXIMITY_SCAN_INTERVAL: float = 0.12
 @onready var _title_screen: WelcomeTitleScreen = $WelcomeTitleScreen
 
 const OUTDOOR_LIFE_SPOTS: Array[Dictionary] = [
-	{"id": "fishing_naval_pier", "pos": Vector3(48.0, 2.85, 3.0), "rad": 4.2, "prompt": "[E] 🎣 Câu Cá Thư Giãn Bên Cầu Cảng"},
-	{"id": "fishing_lock_pier", "pos": Vector3(-192.0, 2.65, -120.5), "rad": 4.2, "prompt": "[E] 🎣 Câu Cá Thư Giãn Tại Âu Tàu"},
+	{"id": "fishing_naval_pier", "pos": Vector3(48.0, 2.85, 3.0), "rad": 4.2, "prompt": "[E] 🎣 Bắt Đầu Câu Cá"},
+	{"id": "fishing_lock_pier", "pos": Vector3(-192.0, 2.65, -120.5), "rad": 4.2, "prompt": "[E] 🎣 Bắt Đầu Câu Cá"},
 	{"id": "hq561_gift_pickup", "pos": Vector3(-56.0, 2.85, -35.0), "rad": 5.5, "prompt": "[E] 📦 Nhận 4 Kiện Quà & Thư Đất Liền Từ Tàu HQ-561"},
 	{"id": "civic_solar_ro", "pos": Vector3(-242.0, 2.52, -246.0), "rad": 5.2, "prompt": "[E] ☀️ Kiểm Tra Trạm Điện Mặt Trời & Lọc RO"},
 	{"id": "civic_ice_fuel", "pos": Vector3(-204.0, 2.65, -124.0), "rad": 5.2, "prompt": "[E] 🧊 Duyệt Lệnh Cấp Đá Lạnh & Dầu Diesel Âu Tàu"},
 	{"id": "civic_lighthouse", "pos": Vector3(86.0, 2.55, -184.0), "rad": 5.5, "prompt": "[E] 🗼 Kiểm Tra Đèn Hải Đăng 30m Trước Đêm Giông"},
 	{"id": "civic_pagoda", "pos": Vector3(114.0, 2.55, -184.0), "rad": 5.5, "prompt": "[E] 🏮 Dâng Hương Cầu Bình An Tại Chùa Trường Sa"},
 	{"id": "civic_veg_garden", "pos": Vector3(-94.0, 2.50, -244.0), "rad": 5.5, "prompt": "[E] 🥬 Hái Rau Xanh & Nấu Liên Hoan Quân Dân"},
-	{"id": "volleyball_court", "pos": Vector3(-16.0, 2.52, -153.0), "rad": 6.5, "prompt": "[E] 🏐 Tham Gia / Cổ Vũ Bóng Chuyền 3v3"},
+	{"id": "volleyball_court", "pos": Vector3(-16.0, 2.52, -153.0), "rad": 6.5, "prompt": "[E] 🏐 Đánh Bóng Chuyền 3v3"},
 ]
 
 var _sky_mat: ShaderMaterial = null
@@ -64,6 +67,9 @@ var _door_marker_mat: StandardMaterial3D = null
 
 var _active_vehicle: Node = null
 var _sit_chill: SitChillController = null
+var _fishing_minigame: Node3D = null
+var _volleyball_minigame: Node3D = null
+var _guitar_minigame: Node3D = null
 var _nearby_target: Node = null
 var _nearby_npc: Node = null
 var _nearby_door: Dictionary = {}
@@ -92,6 +98,7 @@ func _ready() -> void:
 	_register_command_manager()
 	_register_wave6_systems()
 	_setup_sit_chill_controller()
+	_setup_minigames()
 	_setup_rain_particles()
 	_cache_interactables()
 	_connect_ui_and_player()
@@ -196,6 +203,162 @@ func _setup_sit_chill_controller() -> void:
 	_sit_chill.sit_started.connect(_on_sit_chill_started)
 	_sit_chill.sit_ended.connect(_on_sit_chill_ended)
 	_sit_chill.quick_photo_requested.connect(_on_sit_chill_photo_requested)
+
+
+func _setup_minigames() -> void:
+	_fishing_minigame = FISHING_MINIGAME_SCRIPT.new() as Node3D
+	_fishing_minigame.name = "FishingMinigame"
+	add_child(_fishing_minigame)
+	_fishing_minigame.connect("minigame_started", _on_minigame_started)
+	_fishing_minigame.connect("minigame_finished", _on_minigame_finished)
+
+	_volleyball_minigame = VOLLEYBALL_MINIGAME_SCRIPT.new() as Node3D
+	_volleyball_minigame.name = "VolleyballMinigame"
+	add_child(_volleyball_minigame)
+	_volleyball_minigame.connect("minigame_started", _on_minigame_started)
+	_volleyball_minigame.connect("minigame_finished", _on_minigame_finished)
+
+	_guitar_minigame = GUITAR_MINIGAME_SCRIPT.new() as Node3D
+	_guitar_minigame.name = "GuitarMinigame"
+	add_child(_guitar_minigame)
+	_guitar_minigame.connect("minigame_started", _on_minigame_started)
+	_guitar_minigame.connect("minigame_finished", _on_minigame_finished)
+
+
+func is_any_minigame_active() -> bool:
+	if _fishing_minigame != null and is_instance_valid(_fishing_minigame) and bool(_fishing_minigame.call("is_active")):
+		return true
+	if _volleyball_minigame != null and is_instance_valid(_volleyball_minigame) and bool(_volleyball_minigame.call("is_active")):
+		return true
+	if _guitar_minigame != null and is_instance_valid(_guitar_minigame) and bool(_guitar_minigame.call("is_active")):
+		return true
+	return false
+
+
+func _stop_any_active_minigame() -> void:
+	if _fishing_minigame != null and is_instance_valid(_fishing_minigame) and bool(_fishing_minigame.call("is_active")):
+		_fishing_minigame.call("stop_minigame")
+	if _volleyball_minigame != null and is_instance_valid(_volleyball_minigame) and bool(_volleyball_minigame.call("is_active")):
+		_volleyball_minigame.call("stop_minigame")
+	if _guitar_minigame != null and is_instance_valid(_guitar_minigame) and bool(_guitar_minigame.call("is_active")):
+		_guitar_minigame.call("stop_minigame")
+
+
+func _prepare_for_minigame() -> void:
+	if _sit_chill != null and _sit_chill.is_sitting():
+		_sit_chill.stand_up(true)
+	if _active_vehicle != null and is_instance_valid(_active_vehicle):
+		_exit_active_vehicle()
+	if _hud != null:
+		if _hud.is_photo_mode_open():
+			_hud.close_photo_mode()
+		_hud.close_npc_dialogue()
+		_hud.close_modal()
+
+
+func _start_fishing_minigame(spot_id: String, spot_pos: Vector3, sea_yaw: float = PI) -> void:
+	if is_any_minigame_active() or _fishing_minigame == null:
+		return
+	_prepare_for_minigame()
+	_fishing_minigame.call("start_minigame", _player, {
+		"spot_id": spot_id,
+		"spot_pos": spot_pos,
+		"sea_yaw": sea_yaw,
+	})
+
+
+func _start_volleyball_minigame() -> void:
+	if is_any_minigame_active() or _volleyball_minigame == null:
+		return
+	_prepare_for_minigame()
+	_volleyball_minigame.call("start_minigame", _player, {
+		"court_center": Vector3(-16.0, 2.52, -153.0),
+		"living_ai": _living_ai,
+	})
+
+
+func _start_guitar_minigame(context: Dictionary) -> void:
+	if is_any_minigame_active() or _guitar_minigame == null:
+		return
+	_prepare_for_minigame()
+	var stage_pos: Vector3 = context.get("stage_world_pos", Vector3(0.0, -179.55, -3.55)) as Vector3
+	var stage_yaw: float = float(context.get("stage_yaw", PI))
+	var room_root: Node3D = context.get("room_root", InteriorManager.current_room) as Node3D
+	_guitar_minigame.call("start_minigame", _player, {
+		"stage_world_pos": stage_pos,
+		"stage_yaw": stage_yaw,
+		"room_root": room_root,
+	})
+
+
+func _on_minigame_started() -> void:
+	_touch_move_cache = Vector2.ZERO
+	_nearby_target = null
+	_nearby_npc = null
+	_nearby_door = {}
+	_nearby_life_spot = {}
+	_nearby_room_interactable = {}
+	_nearby_seat = {}
+	_last_prompt_visible = false
+	_last_prompt_text = ""
+	_last_chauffeur_prompt_visible = false
+	GameState.has_interact_prompt = false
+	if _hud != null:
+		_hud.set_interact_prompt("", false)
+		_hud.set_chauffeur_board_prompt("", false)
+		_hud.set_call_jeep_visible(false)
+		_hud.set_minigame_hidden(true)
+	if _player != null and is_instance_valid(_player):
+		_player.suppress_weather_hotkey_g = true
+
+
+func _on_minigame_finished(summary: Dictionary) -> void:
+	if _hud != null:
+		_hud.set_minigame_hidden(false)
+		_hud.set_hud_mode("foot")
+		_hud.set_interior_mode(InteriorManager.is_inside_interior)
+	if _player != null and is_instance_valid(_player):
+		_player.suppress_weather_hotkey_g = false
+		if _active_vehicle == null and not _player.is_player_active():
+			_player.set_player_active(true)
+		if _active_vehicle == null and _player._camera != null and is_instance_valid(_player._camera):
+			_player._camera.current = true
+			_player._camera.make_current()
+		if _hud != null:
+			_hud.set_camera_mode_label(_player.is_third_person)
+	_last_prompt_visible = false
+	_last_prompt_text = ""
+	_last_chauffeur_prompt_visible = false
+	GameState.has_interact_prompt = false
+	_scan_timer = PROXIMITY_SCAN_INTERVAL
+	_scan_nearby_interactables()
+
+	if _hud != null and not summary.is_empty():
+		var toast := str(summary.get("toast", ""))
+		if not toast.is_empty():
+			_hud.show_toast(toast, 5.2)
+		elif str(summary.get("minigame", "")) == "fishing":
+			var cnt := int(summary.get("caught_count", 0))
+			if cnt > 0:
+				var w_kg := float(summary.get("total_weight_kg", 0.0))
+				_hud.show_toast("🎣 Kết thúc buổi câu: %d con (%.1fkg)! Về Bếp Nhà Riêng nấu món cá tươi nhé!" % [cnt, w_kg], 5.4)
+		elif str(summary.get("minigame", "")) == "volleyball" and bool(summary.get("completed", false)):
+			var sp := int(summary.get("player_score", 0))
+			var so := int(summary.get("opponent_score", 0))
+			_hud.show_toast("🏐 Kết thúc trận Bóng Chuyền 3v3 (%d–%d)! Toàn đảo rộn vang tiếng cổ vũ!" % [sp, so], 4.8)
+
+
+func _get_life_spot_prompt(spot: Dictionary) -> String:
+	var sid := str(spot.get("id", ""))
+	if sid == "volleyball_court":
+		var tod := GameState.time_of_day
+		if tod >= 16.0 and tod <= 17.75:
+			return "[E] 🏐 Đánh Bóng Chuyền 3v3 (Giờ Thể Thao!)"
+		elif tod >= 6.0 and tod <= 19.0:
+			return "[E] 🏐 Đánh Bóng Chuyền 3v3"
+		else:
+			return "[E] 🏐 Sân Bóng Chuyền (Mở 06:00–19:00)"
+	return str(spot.get("prompt", ""))
 
 
 func _on_life_event_announced(msg: String) -> void:
@@ -439,7 +602,7 @@ func _cache_interactables() -> void:
 
 
 func _unhandled_key_input(event: InputEvent) -> void:
-	if GameState.is_gameplay_input_blocked():
+	if GameState.is_gameplay_input_blocked() or is_any_minigame_active():
 		return
 	if event is InputEventKey and event.pressed and not event.echo:
 		if _sit_chill != null and _sit_chill.is_sitting():
@@ -469,12 +632,12 @@ func _process(delta: float) -> void:
 	_sync_atmosphere()
 	_update_rain_particles()
 
-	if _active_vehicle == null:
+	if _active_vehicle == null and not is_any_minigame_active():
 		_scan_timer += delta
 		if _scan_timer >= PROXIMITY_SCAN_INTERVAL:
 			_scan_timer = 0.0
 			_scan_nearby_interactables()
-	else:
+	elif _active_vehicle != null:
 		# Keep player position & Chauffeur HUD telemetry live while Orderly drives Thủ Trưởng!
 		if _active_vehicle == _commander_jeep and _commander_jeep != null and _commander_jeep.is_chauffeur_mode():
 			if _player != null and is_instance_valid(_player):
@@ -604,7 +767,7 @@ func _connect_world_announcements() -> void:
 
 
 func _open_tablet_tab(tab_idx: int) -> void:
-	if GameState.title_screen_open:
+	if GameState.title_screen_open or is_any_minigame_active():
 		return
 	if _hud.is_photo_mode_open():
 		_hud.close_photo_mode()
@@ -641,6 +804,7 @@ func _on_photo_mode_closed() -> void:
 func _on_fast_travel_requested(world_pos: Vector3, yaw_rad: float, label: String) -> void:
 	if InteriorManager.is_transitioning:
 		return
+	_stop_any_active_minigame()
 	if _sit_chill != null and _sit_chill.is_sitting():
 		_sit_chill.stand_up(true)
 	if InteriorManager.is_inside_interior:
@@ -658,6 +822,7 @@ func _on_save_requested() -> void:
 
 
 func _on_load_requested() -> void:
+	_stop_any_active_minigame()
 	if _sit_chill != null and _sit_chill.is_sitting():
 		_sit_chill.stand_up(true)
 	if _active_vehicle != null:
@@ -717,6 +882,8 @@ func _on_commander_saluted(_world_pos: Vector3) -> void:
 
 
 func _on_hud_salute_pressed() -> void:
+	if is_any_minigame_active():
+		return
 	if _active_vehicle == null and _player != null:
 		_player.trigger_salute()
 
@@ -751,6 +918,8 @@ func _on_legacy_order_pressed(order_id: String) -> void:
 
 func _scan_nearby_interactables() -> void:
 	if _player == null or not is_instance_valid(_player):
+		return
+	if is_any_minigame_active():
 		return
 	if _sit_chill != null and _sit_chill.is_sitting():
 		_nearby_target = null
@@ -933,7 +1102,7 @@ func _scan_nearby_interactables() -> void:
 	elif not _nearby_seat.is_empty():
 		prompt = str(_nearby_seat.get("prompt", ""))
 	elif not _nearby_life_spot.is_empty():
-		prompt = str(_nearby_life_spot.get("prompt", ""))
+		prompt = _get_life_spot_prompt(_nearby_life_spot)
 	elif not _nearby_door.is_empty():
 		prompt = str(_nearby_door.get("prompt", ""))
 	elif _nearby_target != null:
@@ -964,7 +1133,7 @@ func _scan_nearby_interactables() -> void:
 
 
 func _handle_interact() -> void:
-	if GameState.is_gameplay_input_blocked() or (_title_screen != null and _title_screen.is_open) or InteriorManager.is_transitioning or _hud.is_ui_blocking_input():
+	if GameState.is_gameplay_input_blocked() or is_any_minigame_active() or (_title_screen != null and _title_screen.is_open) or InteriorManager.is_transitioning or _hud.is_ui_blocking_input():
 		return
 
 	if _sit_chill != null and _sit_chill.is_sitting():
@@ -1027,7 +1196,8 @@ func _handle_interact() -> void:
 		var sid := str(_nearby_life_spot.get("id", ""))
 		match sid:
 			"fishing_naval_pier", "fishing_lock_pier":
-				IslandLifeEvents.perform_pier_fishing()
+				var spot_pos: Vector3 = _nearby_life_spot["pos"] as Vector3
+				_start_fishing_minigame(sid, spot_pos, PI)
 			"hq561_gift_pickup":
 				IslandLifeEvents.start_hq561_gift_chain()
 			"civic_solar_ro":
@@ -1047,11 +1217,11 @@ func _handle_interact() -> void:
 				if not IslandLifeEvents.complete_civic_situation("seafood_feast", "🍲 Đã thu hoạch rau xanh kết hợp hải sản Âu Tàu tổ chức bữa liên hoan quân dân đầm ấm! (+4⭐ +5❤️)"):
 					_hud.show_toast("🥬 Đã hái thêm +2 Rau xanh tươi mướt từ Vườn Tăng Gia Trường Sa!")
 			"volleyball_court":
-				IslandLifeEvents.unlock_diary("d24")
-				GameState.add_morale(2.0)
-				if AudioManager != null and AudioManager.has_method("play_volleyball_hit"):
-					AudioManager.call("play_volleyball_hit", Vector3(-16.0, 3.8, -153.0))
-				_hud.show_toast("🏐 Thủ Trưởng giao lưu đập bóng chuyền 3v3 sôi nổi cùng cán bộ chiến sĩ tại Quảng trường! (+2❤️)", 4.8)
+				var tod := GameState.time_of_day
+				if tod >= 6.0 and tod <= 19.0:
+					_start_volleyball_minigame()
+				else:
+					_hud.show_toast("🏐 Sân bóng chuyền 3v3 hoạt động ban ngày (06:00–19:00, sôi nổi nhất giờ thể thao 16:00–17:45)!", 4.5)
 		return
 
 	if InteriorManager.is_inside_interior:
@@ -1090,10 +1260,18 @@ func _handle_interact() -> void:
 func _process_room_interact_result(res: Dictionary, action_id: String = "") -> void:
 	if res.is_empty():
 		return
+
+	var room_action: String = str(res.get("action", ""))
+	if room_action == "start_guitar_minigame":
+		_start_guitar_minigame(res)
+		return
+
 	var stamina_delta: float = float(res.get("stamina_delta", 0.0))
+	var cooked_caught: bool = bool(res.get("cooked_caught_fish", false))
 	if absf(stamina_delta) > 0.001:
 		GameState.add_stamina(stamina_delta)
-		if _player != null and (action_id.contains("tea") or action_id.contains("cafe") or action_id.contains("meal") or action_id.contains("cook")):
+	if (absf(stamina_delta) > 0.001 or cooked_caught) and _player != null:
+		if action_id.contains("tea") or action_id.contains("cafe") or action_id.contains("meal") or action_id.contains("cook"):
 			_player.start_sit_tea(3.6)
 
 	var buff_name: String = str(res.get("buff_name", ""))
@@ -1101,21 +1279,18 @@ func _process_room_interact_result(res: Dictionary, action_id: String = "") -> v
 		GameState.apply_buff(buff_name, 120.0)
 
 	var toast_msg: String = str(res.get("toast", ""))
-	# Wave 6 living-soul room hooks (Cafe wonder clues, Cultural Night guitar, Clinic fever, School story, Feast)
+	# Wave 6 living-soul room hooks (Cafe wonder clues, Clinic fever, School story, Feast)
 	if IslandLifeEvents != null:
 		if action_id == "drink_cafe":
 			toast_msg = IslandLifeEvents.get_next_cafe_wonder_clue()
-		elif action_id == "play_guitar":
-			if AudioManager != null:
-				AudioManager.play_guitar_chord()
-			IslandLifeEvents.unlock_diary("d21")
 		elif action_id == "medical_checkup" or action_id == "heal_clinic":
 			IslandLifeEvents.complete_civic_situation("fever_fisherman", "🩺 Thủ Trưởng cùng Bác sĩ Phước khám và hạ sốt kịp thời cho ngư dân Quảng Ngãi tại Bệnh Xá! (+4⭐ +5❤️)")
 		elif action_id == "inspect_class":
 			IslandLifeEvents.complete_civic_situation("school_story", "🏫 Thủ Trưởng kể chuyện biển đảo & tàu ngầm SSN-189 cho 6 em nhỏ Trường Tiểu Học Trường Sa! (+4⭐ +5❤️)")
 			IslandLifeEvents.deliver_gift_parcel("school")
 		elif action_id == "cook_meal" or action_id == "family_meal":
-			IslandLifeEvents.complete_civic_situation("seafood_feast", "🍲 Bữa cơm hải sản Âu Tàu & rau xanh vườn đảo gắn kết tình quân dân đầm ấm! (+4⭐ +5❤️)")
+			if not cooked_caught:
+				IslandLifeEvents.complete_civic_situation("seafood_feast", "🍲 Bữa cơm hải sản Âu Tàu & rau xanh vườn đảo gắn kết tình quân dân đầm ấm! (+4⭐ +5❤️)")
 			if action_id == "family_meal":
 				IslandLifeEvents.deliver_gift_parcel("town_families")
 		elif action_id == "inspect_seafood":
@@ -1139,6 +1314,9 @@ func _process_room_interact_result(res: Dictionary, action_id: String = "") -> v
 		if modal_id == "radar_scan":
 			GameState.trigger_radar_long_scan(45.0)
 		_hud.open_modal(modal_id)
+
+	if cooked_caught:
+		_scan_nearby_interactables()
 
 
 func _enter_vehicle(vehicle: Node) -> void:
@@ -1175,7 +1353,7 @@ func _enter_vehicle(vehicle: Node) -> void:
 func _enter_jeep_chauffeur() -> void:
 	if _commander_jeep == null or not is_instance_valid(_commander_jeep):
 		return
-	if _active_vehicle != null or InteriorManager.is_inside_interior:
+	if _active_vehicle != null or InteriorManager.is_inside_interior or is_any_minigame_active():
 		return
 	if _sit_chill != null and _sit_chill.is_sitting():
 		_sit_chill.stand_up(true)
@@ -1204,7 +1382,7 @@ func _enter_jeep_chauffeur() -> void:
 func _on_call_jeep_pressed() -> void:
 	if _commander_jeep == null or not is_instance_valid(_commander_jeep):
 		return
-	if _active_vehicle != null or InteriorManager.is_inside_interior:
+	if _active_vehicle != null or InteriorManager.is_inside_interior or is_any_minigame_active():
 		return
 	if _sit_chill != null and _sit_chill.is_sitting():
 		return
@@ -1347,6 +1525,9 @@ func _sanitize_disembark_pos(pos: Vector3) -> Vector3:
 
 
 func _on_hud_move_changed(move_vec: Vector2) -> void:
+	if is_any_minigame_active():
+		_touch_move_cache = Vector2.ZERO
+		return
 	_touch_move_cache = move_vec
 	if _sit_chill != null and _sit_chill.is_sitting():
 		return
@@ -1357,6 +1538,8 @@ func _on_hud_move_changed(move_vec: Vector2) -> void:
 
 
 func _on_hud_look_dragged(delta_px: Vector2) -> void:
+	if is_any_minigame_active():
+		return
 	if _sit_chill != null and _sit_chill.is_sitting():
 		_sit_chill.apply_orbit_drag(delta_px)
 		return
@@ -1367,6 +1550,8 @@ func _on_hud_look_dragged(delta_px: Vector2) -> void:
 
 
 func _on_hud_jump_pressed() -> void:
+	if is_any_minigame_active():
+		return
 	if _sit_chill != null and _sit_chill.is_sitting():
 		_sit_chill.stand_up()
 		return
@@ -1375,6 +1560,8 @@ func _on_hud_jump_pressed() -> void:
 
 
 func _on_toggle_camera() -> void:
+	if is_any_minigame_active():
+		return
 	if _sit_chill != null and _sit_chill.is_sitting():
 		return
 	if _active_vehicle != null and is_instance_valid(_active_vehicle):
@@ -1406,12 +1593,8 @@ func _apply_graphics_profile() -> void:
 	if _sun_light != null:
 		_sun_light.shadow_bias = 0.03
 		_sun_light.shadow_normal_bias = 1.5
-		if is_mobile:
-			_sun_light.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
-			_sun_light.directional_shadow_max_distance = 110.0 if q == 0 else 130.0
-		else:
-			_sun_light.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
-			_sun_light.directional_shadow_max_distance = 135.0 if q == 0 else 165.0
+		_sun_light.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
+		_sun_light.directional_shadow_max_distance = 95.0 if q == 0 else 110.0
 	if _world_env != null and _world_env.environment != null:
 		var env := _world_env.environment
 		env.glow_enabled = true

@@ -14,6 +14,7 @@ class_name CommanderHomeInterior
 const ROOM_W: float = 15.0
 const ROOM_D: float = 12.0
 const ROOM_H: float = 3.60
+const DEFAULT_KITCHEN_PROMPT: String = "[E] 🍲 Nấu cá tươi & rau đảo (Buff)"
 
 var _building_id: String = "commander_home"
 var _building_name: String = "Nhà Riêng Thủ Trưởng"
@@ -83,7 +84,26 @@ func get_activity_slots() -> Array[Dictionary]:
 
 
 func get_interactables() -> Array[Dictionary]:
+	_refresh_kitchen_prompt()
 	return _interactables
+
+
+func _refresh_kitchen_prompt() -> void:
+	var prompt_text := DEFAULT_KITCHEN_PROMPT
+	var ile := get_node_or_null("/root/IslandLifeEvents")
+	if ile != null and ile.has_method("has_caught_fish") and bool(ile.call("has_caught_fish")):
+		var fish: Dictionary = ile.call("get_latest_caught_fish") as Dictionary
+		var sp := str(fish.get("species", "Cá Biển Trường Sa"))
+		var wt := float(fish.get("weight", 1.0))
+		prompt_text = "[E] 🍲 Nấu Món Cá Tươi Vừa Câu (%s %.1fkg)" % [sp, wt]
+	for i in range(_interactables.size()):
+		if str(_interactables[i].get("id", "")) == "cook_meal":
+			_interactables[i]["prompt"] = prompt_text
+			break
+
+
+func perform_interaction(action_id: String) -> Dictionary:
+	return trigger_room_interact(action_id)
 
 
 func trigger_room_interact(action_id: String) -> Dictionary:
@@ -129,6 +149,30 @@ func trigger_room_interact(action_id: String) -> Dictionary:
 				"portal_target": "",
 			}
 		"cook_meal":
+			var ile := get_node_or_null("/root/IslandLifeEvents")
+			if ile != null and ile.has_method("has_caught_fish") and bool(ile.call("has_caught_fish")):
+				var fish: Dictionary = ile.call("consume_latest_caught_fish") as Dictionary
+				var sp := str(fish.get("species", "Cá Biển Trường Sa"))
+				var wt := float(fish.get("weight", 1.0))
+				var gs := get_node_or_null("/root/GameState")
+				if gs != null:
+					if gs.has_method("set_stamina"):
+						gs.call("set_stamina", 100.0)
+					if gs.has_method("add_morale"):
+						gs.call("add_morale", 6.0)
+					if gs.has_method("add_prestige"):
+						gs.call("add_prestige", 2.0)
+				if ile.has_method("unlock_diary"):
+					ile.call("unlock_diary", "d11")
+				_refresh_kitchen_prompt()
+				return {
+					"toast": "🍲 Thủ Trưởng nấu món %s (%.1fkg) vừa câu thơm lừng căn bếp! (⚡ Thể lực 100%%, +6❤️ Quân Dân, +2⭐ Uy Tín)" % [sp, wt],
+					"modal": "",
+					"stamina_delta": 0.0,
+					"cooked_caught_fish": true,
+					"buff_name": "Hải Sản Trường Sa Tươi Sống (+20% Thể lực)",
+					"portal_target": "",
+				}
 			return {
 				"toast": "Nấu nồi canh chua cá biển tươi & rau xanh Trường Sa thơm lừng! (+45 Thể lực)",
 				"modal": "",
@@ -586,7 +630,7 @@ func _build_kitchen_area() -> void:
 		veg.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		kit.add_child(veg)
 
-	_register_interactable("cook_meal", "[E] 🍲 Nấu cá tươi & rau đảo (Buff)", Vector3(-5.45, 1.05, -4.55), 2.7)
+	_register_interactable("cook_meal", DEFAULT_KITCHEN_PROMPT, Vector3(-5.45, 1.05, -4.55), 2.7)
 	_register_slot("cook", "cook", Vector3(-5.30, 0.0, -4.25), 0.0)
 
 

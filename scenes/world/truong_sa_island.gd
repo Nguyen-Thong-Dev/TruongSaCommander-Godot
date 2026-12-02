@@ -42,7 +42,7 @@ func _ready() -> void:
 		_atc_radar.set_meta("no_batch", true)
 	if _lighthouse_beam_pivot != null:
 		_lighthouse_beam_pivot.set_meta("no_batch", true)
-	WorldBuilderUtils.batch_static_meshes(self, 150.0)
+	WorldBuilderUtils.batch_static_meshes(self, 95.0)
 
 
 func _process(delta: float) -> void:
@@ -736,7 +736,36 @@ void fragment() {
 	WorldBuilderUtils.add_box(vb, Vector3(0, 0.045, -4.6), Vector3(17.6, 0.02, 0.14), m_white, false, false)
 	WorldBuilderUtils.add_box(vb, Vector3(0, 1.25, -4.8), Vector3(0.14, 2.5, 0.14), m_steel, true, false)
 	WorldBuilderUtils.add_box(vb, Vector3(0, 1.25,  4.8), Vector3(0.14, 2.5, 0.14), m_steel, true, false)
-	WorldBuilderUtils.add_box(vb, Vector3(0, 2.0, 0), Vector3(0.06, 0.95, 9.5), m_white, false, false)
+	# Crisp realistic translucent woven-cord volleyball net with top & bottom white canvas tape!
+	WorldBuilderUtils.add_box(vb, Vector3(0, 2.45, 0), Vector3(0.055, 0.08, 9.52), m_white, false, false)
+	WorldBuilderUtils.add_box(vb, Vector3(0, 1.54, 0), Vector3(0.045, 0.05, 9.52), m_white, false, false)
+	var net_img := Image.create(64, 64, false, Image.FORMAT_RGBA8)
+	net_img.fill(Color(0.0, 0.0, 0.0, 0.0))
+	for py in range(64):
+		for px in range(64):
+			var on_line := (px % 16 < 2) or (py % 16 < 2)
+			if on_line:
+				net_img.set_pixel(px, py, Color(0.95, 0.97, 0.99, 0.72))
+			else:
+				net_img.set_pixel(px, py, Color(0.92, 0.95, 0.98, 0.05))
+	var net_tex := ImageTexture.create_from_image(net_img)
+	var net_mat := StandardMaterial3D.new()
+	net_mat.albedo_texture = net_tex
+	net_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	net_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	net_mat.roughness = 0.85
+	net_mat.uv1_scale = Vector3(16.0, 2.0, 1.0)
+	var net_quad := QuadMesh.new()
+	net_quad.size = Vector2(9.48, 0.88)
+	net_quad.material = net_mat
+	var net_mi := MeshInstance3D.new()
+	net_mi.name = "VolleyballWovenNet"
+	net_mi.set_meta("no_batch", true)
+	net_mi.mesh = net_quad
+	net_mi.position = Vector3(0.0, 1.995, 0.0)
+	net_mi.rotation.y = PI * 0.5
+	net_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	vb.add_child(net_mi)
 
 	# ------------------------------------------------------------------
 	# 9. Kho Hau Can (42, -136) — Pitched corrugated gable roof, framed

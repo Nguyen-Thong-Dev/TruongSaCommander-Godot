@@ -492,6 +492,7 @@ static func add_ceiling_fan(
 	var mm := metal_mat if metal_mat != null else WorldBuilderUtils.get_mat("stainless")
 	var fan := Node3D.new()
 	fan.position = pos
+	fan.set_meta("no_batch", true)
 	parent.add_child(fan)
 	add_cyl(fan, Vector3(0.0, -0.03, 0.0), 0.10, 0.08, 0.06, mm, false, false, 10)
 	add_cyl(fan, Vector3(0.0, -0.22, 0.0), 0.022, 0.022, 0.36, mm, false, false, 8)

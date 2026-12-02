@@ -368,7 +368,9 @@ func _configure_metal_meshes(root: Node) -> void:
 		if node is MeshInstance3D:
 			var mi := node as MeshInstance3D
 			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-			mi.visibility_range_end = 1800.0
+			mi.visibility_range_end = 340.0
+			mi.visibility_range_end_margin = 35.0
+			mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
 		for child in node.get_children():
 			stack.push_back(child)
 

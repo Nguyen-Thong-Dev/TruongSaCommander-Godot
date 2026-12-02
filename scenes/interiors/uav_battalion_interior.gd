@@ -378,6 +378,7 @@ func _build_current_variant() -> void:
 		_build_uav_ops_room()
 	else:
 		_build_uav_barracks_room()
+	WorldBuilderUtils.batch_static_meshes(_room_root, 0.0)
 
 
 func _register_slot(slot_name: String, activity: String, pos: Vector3, rot_y: float, seat_height: float = 0.0) -> void:
@@ -563,6 +564,7 @@ func _build_uav_live_wall_screen(
 
 	var screen_root := Node3D.new()
 	screen_root.name = "GiantUAVLiveFeedScreen"
+	screen_root.set_meta("no_batch", true)
 	screen_root.position = Vector3(0.0, scr_y, wall_z)
 	_room_root.add_child(screen_root)
 
@@ -768,6 +770,7 @@ func _build_tactical_airspace_map_table(
 
 	var sweep := Node3D.new()
 	sweep.name = "AirspaceSweepArm"
+	sweep.set_meta("no_batch", true)
 	sweep.position = Vector3(0.0, 0.985, 0.0)
 	tbl.add_child(sweep)
 	InteriorVisualUtils.add_box(sweep, Vector3(0.0, 0.0, -0.22), Vector3(0.024, 0.012, 0.42), m_green, false, false)

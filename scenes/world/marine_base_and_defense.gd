@@ -807,13 +807,21 @@ func _try_instantiate_glb(res_path: String, parent: Node3D) -> bool:
 
 
 func _apply_metal_safe_mesh_flags(root_node: Node) -> void:
-	# S-400, Bastion-P, PT-76 & BTR-60PB GLBs are lean low-poly (~208-382KB): enable real shadows!
+	# S-400, Bastion-P, PT-76 & BTR-60PB GLBs: shadows on primary hulls/tubes, tight LOD culling for distant town views!
 	var stack: Array[Node] = [root_node]
 	while not stack.is_empty():
 		var n: Node = stack.pop_back()
 		if n is MeshInstance3D:
 			var mi := n as MeshInstance3D
-			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+			var is_major := mi.mesh != null and mi.get_aabb().size.length() >= 1.8
+			mi.cast_shadow = (
+				GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+				if is_major
+				else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			)
+			mi.visibility_range_end = 225.0 if is_major else 145.0
+			mi.visibility_range_end_margin = 28.0
+			mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
 		for c in n.get_children():
 			stack.push_back(c)
 

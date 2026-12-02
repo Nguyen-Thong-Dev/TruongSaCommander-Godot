@@ -485,9 +485,14 @@ func _apply_lod_and_shadows(root_node: Node) -> void:
 		var n: Node = stack.pop_back()
 		if n is MeshInstance3D:
 			var mi := n as MeshInstance3D
-			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
-			mi.visibility_range_end = 440.0
-			mi.visibility_range_end_margin = 45.0
+			var is_major := mi.mesh != null and mi.get_aabb().size.length() >= 3.0
+			mi.cast_shadow = (
+				GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+				if is_major
+				else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			)
+			mi.visibility_range_end = 260.0 if is_major else 145.0
+			mi.visibility_range_end_margin = 35.0
 			mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
 		for c in n.get_children():
 			stack.push_back(c)
