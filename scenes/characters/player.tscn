@@ -70,8 +70,8 @@ margin = 0.25
 [node name="Camera3D" type="Camera3D" parent="CameraPivot/SpringArm3D"]
 current = true
 fov = 72.0
-near = 0.1
-far = 2600.0
+near = 0.25
+far = 9000.0
 
 [node name="AvatarRoot" type="Node3D" parent="."]
 visible = false

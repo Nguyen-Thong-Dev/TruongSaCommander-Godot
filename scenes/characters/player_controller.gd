@@ -11,8 +11,8 @@ class_name PlayerController
 @export var min_pitch_deg: float = -65.0
 @export var max_pitch_deg: float = 68.0
 @export var tpp_arm_length: float = 4.2
-@export var respawn_position: Vector3 = Vector3(44.0, 3.05, -7.0)
-@export var respawn_yaw_rad: float = -2.38
+@export var respawn_position: Vector3 = Vector3(44.0, 3.05, -2.0)
+@export var respawn_yaw_rad: float = -2.35
 
 var is_third_person: bool = false
 var _virtual_move: Vector2 = Vector2.ZERO
@@ -74,6 +74,12 @@ func _unhandled_key_input(event: InputEvent) -> void:
 			toggle_camera_mode()
 		elif event.keycode == KEY_R:
 			reset_to_pier()
+		elif event.keycode == KEY_T:
+			GameState.advance_time_hours(2.0)
+		elif event.keycode == KEY_Y:
+			GameState.cycle_time_speed()
+		elif event.keycode == KEY_G:
+			GameState.cycle_weather()
 
 
 func _apply_camera_mode(immediate: bool) -> void:

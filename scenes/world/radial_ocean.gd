@@ -1,0 +1,133 @@
+extends MeshInstance3D
+class_name RadialOceanMesh
+
+## Camera-following concentric radial ocean grid (4-12m near camera, expanding smoothly to 8km horizon).
+## Single draw call, zero runtime allocations, cast_shadow = OFF for locked 60 FPS on Apple Metal.
+
+const RADIAL_SECTORS: int = 72
+const MAX_RADIUS: float = 8000.0
+const SNAP_GRID_M: float = 8.0
+
+var _ocean_mat: ShaderMaterial = null
+
+
+func _ready() -> void:
+	cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	extra_cull_margin = 140.0
+	mesh = _build_radial_grid_mesh()
+	_ocean_mat = ShaderMaterial.new()
+	_ocean_mat.shader = load("res://shaders/gerstner_ocean.gdshader")
+	material_override = _ocean_mat
+	_sync_uniforms()
+
+
+func _process(_delta: float) -> void:
+	var cam := get_viewport().get_camera_3d()
+	if cam != null:
+		var cx := snappedf(cam.global_position.x, SNAP_GRID_M)
+		var cz := snappedf(cam.global_position.z, SNAP_GRID_M)
+		global_position = Vector3(cx, 0.0, cz)
+	_sync_uniforms()
+
+
+func _sync_uniforms() -> void:
+	if _ocean_mat == null:
+		return
+	_ocean_mat.set_shader_parameter("u_time", OceanPhysics.ocean_time)
+	_ocean_mat.set_shader_parameter("u_wave_height", GameState.wave_height)
+	_ocean_mat.set_shader_parameter("u_sun_dir", GameState.sun_direction)
+	_ocean_mat.set_shader_parameter("u_sun_color", GameState.light_color)
+	_ocean_mat.set_shader_parameter("u_horizon_color", GameState.horizon_color)
+	_ocean_mat.set_shader_parameter("u_zenith_color", GameState.zenith_color)
+	_ocean_mat.set_shader_parameter("u_day_factor", GameState.day_factor)
+	_ocean_mat.set_shader_parameter("u_storm_factor", GameState.storm_factor)
+	_ocean_mat.set_shader_parameter("u_sub_pos", GameState.sub_pos)
+	_ocean_mat.set_shader_parameter("u_sub_dir", GameState.sub_dir)
+	_ocean_mat.set_shader_parameter("u_sub_speed", GameState.sub_speed)
+	_ocean_mat.set_shader_parameter("u_sub_surf", GameState.sub_surf)
+	_ocean_mat.set_shader_parameter("u_aux_pos", GameState.aux_pos)
+	_ocean_mat.set_shader_parameter("u_aux_dir", GameState.aux_dir)
+	_ocean_mat.set_shader_parameter("u_aux_speed", GameState.aux_speed)
+
+
+func _build_radial_grid_mesh() -> ArrayMesh:
+	# Non-linear ring radii: dense 4-12m near player (0..220m), smoothly expanding to 8000m horizon
+	var radii: PackedFloat32Array = PackedFloat32Array()
+	var r := 0.0
+	radii.append(0.0)
+	while r < MAX_RADIUS:
+		var step: float
+		if r < 60.0:
+			step = 4.0
+		elif r < 180.0:
+			step = 8.0
+		elif r < 420.0:
+			step = 16.0
+		elif r < 1000.0:
+			step = 36.0
+		elif r < 2400.0:
+			step = 95.0
+		elif r < 5000.0:
+			step = 260.0
+		else:
+			step = 600.0
+		r = minf(r + step, MAX_RADIUS)
+		radii.append(r)
+
+	var ring_count := radii.size()
+	var verts := PackedVector3Array()
+	var normals := PackedVector3Array()
+	var uvs := PackedVector2Array()
+	var indices := PackedInt32Array()
+
+	# Center vertex at index 0
+	verts.append(Vector3.ZERO)
+	normals.append(Vector3.UP)
+	uvs.append(Vector2(0.5, 0.5))
+
+	for ri in range(1, ring_count):
+		var rad := radii[ri]
+		for si in range(RADIAL_SECTORS):
+			var ang := (float(si) / float(RADIAL_SECTORS)) * TAU
+			var vx := cos(ang) * rad
+			var vz := sin(ang) * rad
+			verts.append(Vector3(vx, 0.0, vz))
+			normals.append(Vector3.UP)
+			uvs.append(Vector2(vx * 0.001, vz * 0.001))
+
+	# Center triangle fan (winding CCW viewed from +Y -> front-face up)
+	for si in range(RADIAL_SECTORS):
+		var next_si := (si + 1) % RADIAL_SECTORS
+		indices.append(0)
+		indices.append(1 + si)
+		indices.append(1 + next_si)
+
+	# Concentric quad strips between rings
+	for ri in range(1, ring_count - 1):
+		var inner_base := 1 + (ri - 1) * RADIAL_SECTORS
+		var outer_base := 1 + ri * RADIAL_SECTORS
+		for si in range(RADIAL_SECTORS):
+			var next_si := (si + 1) % RADIAL_SECTORS
+			var i0 := inner_base + si
+			var i1 := inner_base + next_si
+			var o0 := outer_base + si
+			var o1 := outer_base + next_si
+
+			indices.append(i0)
+			indices.append(o0)
+			indices.append(o1)
+
+			indices.append(i0)
+			indices.append(o1)
+			indices.append(i1)
+
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = verts
+	arrays[Mesh.ARRAY_NORMAL] = normals
+	arrays[Mesh.ARRAY_TEX_UV] = uvs
+	arrays[Mesh.ARRAY_INDEX] = indices
+
+	var arr_mesh := ArrayMesh.new()
+	arr_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	return arr_mesh

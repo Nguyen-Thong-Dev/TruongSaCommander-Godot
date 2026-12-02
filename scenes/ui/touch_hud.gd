@@ -2,13 +2,15 @@ extends CanvasLayer
 class_name TouchHUD
 
 ## Mobile-first Landscape HUD with iPhone Safe-Area awareness, left Virtual Joystick,
-## right-half swipe camera look, and live FPS + Metal/Vulkan driver readout.
+## right-half swipe camera look, 24h clock/weather controls, and live FPS + Metal/Vulkan readout.
 
 signal move_changed(move_vec: Vector2)
 signal look_dragged(delta_px: Vector2)
 signal camera_toggle_pressed
 signal jump_pressed
 signal reset_pier_pressed
+signal time_advance_pressed
+signal weather_cycle_pressed
 
 @export var joystick_radius: float = 68.0
 @export var joystick_deadzone: float = 0.08
@@ -30,13 +32,17 @@ var _player_ref: Node3D = null
 @onready var _lbl_stats: Label = $SafeRoot/TopLeftPanel/Margin/VBox/LblStats
 @onready var _lbl_coords: Label = $SafeRoot/TopLeftPanel/Margin/VBox/LblCoords
 @onready var _btn_camera: Button = $SafeRoot/TopRightBar/BtnCamera
+@onready var _btn_time: Button = $SafeRoot/TopRightBar/BtnTime
+@onready var _btn_weather: Button = $SafeRoot/TopRightBar/BtnWeather
 @onready var _btn_reset: Button = $SafeRoot/TopRightBar/BtnReset
 @onready var _btn_jump: Button = $SafeRoot/BtnJump
 
 
 func _ready() -> void:
 	_driver_label = _detect_graphics_driver()
-	_btn_camera.pressed.connect(_on_camera_button_pressed)
+	_btn_camera.pressed.connect(func() -> void: camera_toggle_pressed.emit())
+	_btn_time.pressed.connect(func() -> void: time_advance_pressed.emit())
+	_btn_weather.pressed.connect(func() -> void: weather_cycle_pressed.emit())
 	_btn_reset.pressed.connect(func() -> void: reset_pier_pressed.emit())
 	_btn_jump.button_down.connect(func() -> void: jump_pressed.emit())
 	_joystick_overlay.draw.connect(_draw_virtual_joystick)
@@ -52,7 +58,7 @@ func bind_player(player: Node3D) -> void:
 
 func set_camera_mode_label(is_tpp: bool) -> void:
 	if _btn_camera != null:
-		_btn_camera.text = "Góc nhìn: TPP" if is_tpp else "Góc nhìn: FPP"
+		_btn_camera.text = "TPP" if is_tpp else "FPP"
 
 
 func _detect_graphics_driver() -> String:
@@ -123,18 +129,39 @@ func _process(delta: float) -> void:
 
 func _update_stats_text() -> void:
 	var fps := Engine.get_frames_per_second()
-	_lbl_stats.text = "%d FPS  |  %s" % [fps, _driver_label]
+	_lbl_stats.text = "%d FPS  |  %s  |  %s · %s" % [
+		fps,
+		_driver_label,
+		GameState.get_time_string(),
+		GameState.get_weather_label_vi()
+	]
+	if _btn_weather != null:
+		_btn_weather.text = GameState.get_weather_label_vi()
 	if _player_ref != null:
 		var p := _player_ref.global_position
-		_lbl_coords.text = "Cầu Cảng Trường Sa · X: %.1f  Z: %.1f" % [p.x, p.z]
+		_lbl_coords.text = "%s · X: %.1f  Z: %.1f" % [_get_zone_label_vi(p.x, p.z), p.x, p.z]
 
 
-func _on_camera_button_pressed() -> void:
-	camera_toggle_pressed.emit()
+func _get_zone_label_vi(x: float, z: float) -> String:
+	if z > -24.0 and x >= 6.0 and x <= 130.0:
+		return "Quân Cảng Chính"
+	if z > -24.0 and x > 130.0:
+		return "Xưởng Bảo Dưỡng Đông"
+	if z > -60.0 and x < -14.0 and x > -120.0:
+		return "Cảng Đất Liền"
+	if z > -142.0 and x <= -140.0:
+		return "Âu Tàu Ngư Dân"
+	if z < -248.0 and x > -190.0 and x < 190.0:
+		return "Sân Bay 09/27 · Đường Chạy Bộ"
+	if x < -65.0 and z <= -142.0:
+		return "Thị Trấn Trường Sa"
+	if OceanPhysics.is_inside_chief_house_reserve(x, z, 2.0):
+		return "Khu Đất Nhà Đảo Trưởng"
+	return "Trung Tâm Đảo Trường Sa Lớn"
 
 
 func _is_point_over_ui_button(pos: Vector2) -> bool:
-	for ctrl in [_btn_camera, _btn_reset, _btn_jump]:
+	for ctrl in [_btn_camera, _btn_time, _btn_weather, _btn_reset, _btn_jump]:
 		if ctrl != null and ctrl.visible and ctrl.get_global_rect().has_point(pos):
 			return true
 	return false

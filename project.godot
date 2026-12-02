@@ -17,6 +17,11 @@ run/main_scene="res://scenes/main.tscn"
 config/features=PackedStringArray("4.7", "Mobile")
 config/icon="res://assets/icons/icon-512.png"
 
+[autoload]
+
+GameState="*res://autoload/GameState.gd"
+OceanPhysics="*res://autoload/OceanPhysics.gd"
+
 [display]
 
 window/size/viewport_width=1280
@@ -40,3 +45,4 @@ renderer/rendering_method.mobile="mobile"
 rendering_device/driver.ios="metal"
 textures/vram_compression/import_etc2_astc=true
 anti_aliasing/quality/msaa_3d=1
+occlusion_culling/use_occlusion_culling=true
