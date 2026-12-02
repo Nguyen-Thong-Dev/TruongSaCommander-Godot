@@ -1,43 +1,56 @@
 extends Node3D
 
-## Wave 2 Main World Orchestrator:
+## Wave 3 Main World Orchestrator:
 ## - Syncs single DirectionalLight3D, Atmospheric Sky Shader & Fog with 24h GameState
-## - Builds hardware ArrayOccluder3D from all Wave 1 + Wave 2 buildings (incl. Marine Base & DK1)
-## - Manages lightweight camera-attached Rain/Storm GPU particles (0 cost when calm)
-## - Unifies [E] boarding/exiting across CommanderJeep, CQBoat, SSN189Submarine & HelicopterEC225,
-##   S-400/Bastion-P defense inspection stations, Commander Orders, and Toast announcements
-## - Offline NavMesh baker (-- --bake-navmesh) verifying 7 routes + Chief's House Reserve clearance
+## - Builds hardware ArrayOccluder3D from all Wave 1 + Wave 2 + Wave 3 buildings (incl. CommanderResidence)
+## - Manages lightweight camera-attached Rain/Storm GPU particles (0 cost when calm or indoors)
+## - Streams all 20 walkable building interiors via InteriorManager (single MultiMesh threshold markers, 0 dynamic lights)
+## - Unifies [E] boarding/exiting across 4 vehicles, S-400/Bastion-P stations, 20 exterior doors & room interactables
+## - Offline NavMesh baker (-- --bake-navmesh) verifying all 8 routes incl. Commander Residence Door
 
 const PROXIMITY_SCAN_INTERVAL: float = 0.12
 const TP_JEEP_POS := Vector3(104.0, 2.7, -135.0)
 const TP_JEEP_YAW: float = -1.55
 const TP_HELI_POS := Vector3(121.0, 2.75, -260.0)
 const TP_HELI_YAW: float = -0.82
+const TP_HOME_POS := Vector3(112.0, 2.65, -125.2)
+const TP_HOME_YAW: float = -PI * 0.5
+const TP_OFFICE_POS := Vector3(14.0, 2.65, -206.6)
+const TP_OFFICE_YAW: float = 0.0
 
 @onready var _world_env: WorldEnvironment = $WorldEnvironment
 @onready var _sun_light: DirectionalLight3D = $SunLight
+@onready var _ocean_mesh: Node3D = $OceanMesh
 @onready var _nav_region: NavigationRegion3D = $IslandNavRegion
 @onready var _island: TruongSaIsland = $IslandNavRegion/TruongSaIsland
 @onready var _naval_dockyard: NavalDockyard = $IslandNavRegion/NavalDockyard
 @onready var _mainland_port: MainlandPort = $IslandNavRegion/MainlandPort
 @onready var _fishing_town: FishingLockAndTown = $IslandNavRegion/FishingLockAndTown
 @onready var _marine_base: MarineBaseAndDefense = $IslandNavRegion/MarineBaseAndDefense
+@onready var _commander_residence: CommanderResidence = $IslandNavRegion/CommanderResidence
 @onready var _dk1_platform: DK1Platform = $DK1Platform
 @onready var _commander_jeep: CommanderJeep = $CommanderJeep
+@onready var _island_traffic: Node3D = $IslandTraffic
 @onready var _cq_boat: CQBoat = $CQBoat
 @onready var _ssn189: SSN189Submarine = $SSN189Submarine
 @onready var _surface_fleet: SurfaceFleet = $SurfaceFleet
+@onready var _casa212: Node3D = $Casa212Aviation
 @onready var _helicopter: HelicopterEC225 = $HelicopterEC225
+@onready var _flora: Node3D = $FloraMultiMesh
 @onready var _occluder_inst: OccluderInstance3D = $IslandOccluder
+@onready var _interior_stage: Node3D = $InteriorStage
 @onready var _player: PlayerController = $Player
 @onready var _hud: TouchHUD = $TouchHUD
 
 var _sky_mat: ShaderMaterial = null
 var _rain_particles: GPUParticles3D = null
+var _door_markers_mm: MultiMeshInstance3D = null
 
-# Wave 2 unified vehicle / station interaction state (zero per-frame allocations!)
+# Wave 2 + Wave 3 unified vehicle / station / door / room interaction state
 var _active_vehicle: Node = null
 var _nearby_target: Node = null
+var _nearby_door: Dictionary = {}
+var _nearby_room_interactable: Dictionary = {}
 var _last_prompt_text: String = ""
 var _last_prompt_visible: bool = false
 var _scan_timer: float = 0.0
@@ -51,6 +64,8 @@ func _ready() -> void:
 		_sky_mat = _world_env.environment.sky.sky_material as ShaderMaterial
 
 	_build_hardware_occluder()
+	_build_exterior_door_markers()
+	_register_interior_context()
 	_setup_rain_particles()
 	_cache_interactables()
 	_connect_hud_and_player()
@@ -60,6 +75,94 @@ func _ready() -> void:
 
 	if OS.get_cmdline_user_args().has("--bake-navmesh"):
 		call_deferred("_run_offline_navmesh_bake")
+
+
+func _register_interior_context() -> void:
+	var exterior_nodes: Array[Node3D] = [
+		_ocean_mesh,
+		_nav_region,
+		_dk1_platform,
+		_commander_jeep,
+		_island_traffic,
+		_cq_boat,
+		_ssn189,
+		_surface_fleet,
+		_casa212,
+		_helicopter,
+		_flora,
+		_occluder_inst,
+		_door_markers_mm,
+	]
+	InteriorManager.register_world_context(
+		self,
+		_player,
+		exterior_nodes,
+		_world_env,
+		_sun_light,
+		_interior_stage
+	)
+	if not InteriorManager.interior_entered.is_connected(_on_interior_entered):
+		InteriorManager.interior_entered.connect(_on_interior_entered)
+	if not InteriorManager.interior_exited.is_connected(_on_interior_exited):
+		InteriorManager.interior_exited.connect(_on_interior_exited)
+
+
+func _build_exterior_door_markers() -> void:
+	var doors := InteriorManager.get_exterior_doors()
+	if doors.is_empty():
+		return
+	var plate_mesh := BoxMesh.new()
+	plate_mesh.size = Vector3(1.90, 0.08, 0.95)
+	var plate_mat := StandardMaterial3D.new()
+	plate_mat.albedo_color = Color(0.95, 0.78, 0.28)
+	plate_mat.roughness = 0.34
+	plate_mat.metallic = 0.42
+	plate_mat.emission_enabled = true
+	plate_mat.emission = Color(1.0, 0.80, 0.26)
+	plate_mat.emission_energy_multiplier = 1.65
+	plate_mesh.material = plate_mat
+
+	var xforms: Array[Transform3D] = []
+	for door in doors:
+		var dpos: Vector3 = door["door_pos"]
+		var dyaw: float = float(door.get("return_yaw", 0.0))
+		xforms.append(Transform3D(Basis(Vector3.UP, dyaw), dpos + Vector3(0.0, 0.015, 0.0)))
+
+	_door_markers_mm = WorldBuilderUtils.create_multimesh(
+		self,
+		"DoorThresholdMarkers",
+		plate_mesh,
+		xforms,
+		false,
+		150.0
+	)
+
+
+func _on_interior_entered(_building_id: String, _room_node: Node3D, _slots: Array) -> void:
+	_nearby_target = null
+	_nearby_door = {}
+	_nearby_room_interactable = {}
+	_last_prompt_visible = false
+	_last_prompt_text = ""
+	_hud.set_interact_prompt("", false)
+	_hud.set_interior_mode(true)
+	_update_rain_particles()
+	_scan_timer = PROXIMITY_SCAN_INTERVAL
+	_scan_nearby_interactables()
+
+
+func _on_interior_exited(_building_id: String) -> void:
+	_nearby_target = null
+	_nearby_door = {}
+	_nearby_room_interactable = {}
+	_last_prompt_visible = false
+	_last_prompt_text = ""
+	_hud.set_interact_prompt("", false)
+	_hud.set_interior_mode(false)
+	_sync_atmosphere()
+	_update_rain_particles()
+	_scan_timer = PROXIMITY_SCAN_INTERVAL
+	_scan_nearby_interactables()
 
 
 func _cache_interactables() -> void:
@@ -123,8 +226,9 @@ func _run_offline_navmesh_bake() -> void:
 		["Plaza -> 1.05km Jogging Track", Vector3(0, 2.47, -195), Vector3(0, 2.495, -249.5)],
 		["Plaza -> Mainland Port Terminal", Vector3(-16, 2.47, -112), Vector3(-56, 2.85, -36)],
 		["Town Road -> Fishing Lock Quay", Vector3(-186, 2.44, -146), Vector3(-186, 2.65, -124)],
-		["Plaza -> Chief House Reserve Edge", Vector3(30, 2.47, -125), Vector3(118, 2.40, -124)],
+		["Plaza -> HQ East Wing Office", Vector3(0, 2.52, -180), Vector3(14.0, 2.52, -206.6)],
 		["Plaza -> Brigade 147 Barracks", Vector3(40, 2.52, -196), Vector3(196, 2.48, -214)],
+		["Plaza -> Commander Residence Door", Vector3(45, 2.52, -125), Vector3(113.2, 2.40, -125.2)],
 	]
 
 	var all_ok := true
@@ -139,25 +243,14 @@ func _run_offline_navmesh_bake() -> void:
 			push_error("[NavBake] Disconnected route: %s" % label)
 			all_ok = false
 
-	# Explicitly verify Chief House Reserve (x in [108,132], z in [-134,-114]) stays 100% clear & walkable
-	var chief_center := Vector3(120.0, 2.40, -124.0)
-	var closest_chief := NavigationServer3D.map_get_closest_point(nav_map, chief_center)
-	var chief_nav_err := Vector2(closest_chief.x - chief_center.x, closest_chief.z - chief_center.z).length()
-	var chief_clear := chief_nav_err < 1.2
-	var space_state := get_world_3d().direct_space_state
-	if space_state != null:
-		var box_shape := BoxShape3D.new()
-		box_shape.size = Vector3(22.0, 4.0, 18.0)
-		var shape_query := PhysicsShapeQueryParameters3D.new()
-		shape_query.shape = box_shape
-		shape_query.transform = Transform3D(Basis.IDENTITY, Vector3(120.0, 4.85, -124.0))
-		shape_query.collision_mask = 1
-		var hits := space_state.intersect_shape(shape_query, 4)
-		if not hits.is_empty():
-			chief_clear = false
-			push_error("[NavBake] Chief House Reserve obstructed by %d collider(s)!" % hits.size())
-	print("  Chief House Reserve (120, -124)       | nav_err=%.2fm | status=%s" % [chief_nav_err, "CLEAR" if chief_clear else "OBSTRUCTED"])
-	if not chief_clear:
+	# Verify CommanderResidence door walkway (113.2, 2.40, -125.2) is cleanly on NavMesh
+	var res_door_return := Vector3(113.2, 2.40, -125.2)
+	var closest_res := NavigationServer3D.map_get_closest_point(nav_map, res_door_return)
+	var res_nav_err := Vector2(closest_res.x - res_door_return.x, closest_res.z - res_door_return.z).length()
+	var res_ok := res_nav_err < 1.5
+	print("  Commander Residence Door (113.2,-125.2)| nav_err=%.2fm | status=%s" % [res_nav_err, "WALKABLE" if res_ok else "DISCONNECTED"])
+	if not res_ok:
+		push_error("[NavBake] Commander Residence Door return point off NavMesh (err=%.2fm)!" % res_nav_err)
 		all_ok = false
 
 	get_tree().quit(0 if all_ok else 1)
@@ -253,6 +346,43 @@ func _scan_nearby_interactables() -> void:
 	if _player == null or not is_instance_valid(_player):
 		return
 	var player_pos := _player.global_position
+	_nearby_target = null
+	_nearby_door = {}
+	_nearby_room_interactable = {}
+
+	# Case A: Inside a walkable building interior -> scan current_room.get_interactables()
+	if InteriorManager.is_inside_interior:
+		var room := InteriorManager.current_room
+		if room != null and is_instance_valid(room) and room.has_method("get_interactables"):
+			var items: Array = room.call("get_interactables")
+			var best_item: Dictionary = {}
+			var best_d2: float = INF
+			for i in range(items.size()):
+				var entry: Dictionary = items[i]
+				var anchor := entry.get("node") as Node3D
+				if anchor == null or not is_instance_valid(anchor):
+					continue
+				var rad: float = float(entry.get("radius", 2.4))
+				var apos := anchor.global_position
+				if absf(player_pos.y - apos.y) > 2.5:
+					continue
+				var dx := player_pos.x - apos.x
+				var dz := player_pos.z - apos.z
+				var d2 := dx * dx + dz * dz
+				if d2 <= rad * rad and d2 < best_d2:
+					best_d2 = d2
+					best_item = entry
+			_nearby_room_interactable = best_item
+
+		var show_room_btn := not _nearby_room_interactable.is_empty()
+		var room_prompt := str(_nearby_room_interactable.get("prompt", "")) if show_room_btn else ""
+		if show_room_btn != _last_prompt_visible or room_prompt != _last_prompt_text:
+			_last_prompt_visible = show_room_btn
+			_last_prompt_text = room_prompt
+			_hud.set_interact_prompt(room_prompt, show_room_btn)
+		return
+
+	# Case B: Outdoors on foot -> scan vehicles, defense stations & all 20 exterior doors
 	var best_node: Node = null
 	var best_dist_sq: float = INF
 
@@ -278,9 +408,22 @@ func _scan_nearby_interactables() -> void:
 			best_dist_sq = d2
 			best_node = s
 
+	var near_door := InteriorManager.find_nearest_door(player_pos)
+	if not near_door.is_empty():
+		var dpos: Vector3 = near_door["door_pos"]
+		var door_d2 := player_pos.distance_squared_to(dpos)
+		if door_d2 < best_dist_sq:
+			best_dist_sq = door_d2
+			best_node = null
+			_nearby_door = near_door
+
 	_nearby_target = best_node
-	var show_btn := (_nearby_target != null)
-	var prompt := str(_nearby_target.call("get_interact_prompt")) if show_btn else ""
+	var show_btn := (_nearby_target != null) or (not _nearby_door.is_empty())
+	var prompt := ""
+	if not _nearby_door.is_empty():
+		prompt = str(_nearby_door.get("prompt", ""))
+	elif _nearby_target != null:
+		prompt = str(_nearby_target.call("get_interact_prompt"))
 	if show_btn != _last_prompt_visible or prompt != _last_prompt_text:
 		_last_prompt_visible = show_btn
 		_last_prompt_text = prompt
@@ -288,6 +431,9 @@ func _scan_nearby_interactables() -> void:
 
 
 func _handle_interact() -> void:
+	if InteriorManager.is_transitioning or _hud.is_modal_open():
+		return
+
 	# 1. Currently inside a controllable vehicle -> disembark cleanly
 	if _active_vehicle != null and is_instance_valid(_active_vehicle):
 		_exit_active_vehicle()
@@ -295,19 +441,79 @@ func _handle_interact() -> void:
 
 	# Refresh proximity immediately so [E] always responds crisply on first frame inside radius
 	_scan_nearby_interactables()
+
+	# 2. Inside a walkable interior room -> trigger room interactable
+	if InteriorManager.is_inside_interior:
+		if _nearby_room_interactable.is_empty():
+			return
+		var room := InteriorManager.current_room
+		if room == null or not is_instance_valid(room) or not room.has_method("trigger_room_interact"):
+			return
+		var action_id: String = str(_nearby_room_interactable.get("id", ""))
+		if action_id.is_empty():
+			return
+		var res: Dictionary = room.call("trigger_room_interact", action_id)
+		_process_room_interact_result(res)
+		return
+
+	# 3. Outdoors near one of the 20 enterable exterior doors -> enter building interior
+	if not _nearby_door.is_empty():
+		var door_id: String = str(_nearby_door.get("id", ""))
+		if not door_id.is_empty():
+			InteriorManager.enter_building(door_id)
+		return
+
 	if _nearby_target == null or not is_instance_valid(_nearby_target):
 		return
 
-	# 2. On foot near an interactable vehicle -> board vehicle
+	# 4. On foot near an interactable vehicle -> board vehicle
 	if _nearby_target.is_in_group("interactable_vehicles"):
 		_enter_vehicle(_nearby_target)
 		return
 
-	# 3. On foot near an interactable defense station (S-400 / Bastion-P) -> trigger inspection / combat alert
+	# 5. On foot near an interactable defense station (S-400 / Bastion-P) -> trigger inspection / combat alert
 	if _nearby_target.is_in_group("interactable_stations"):
 		var msg: String = str(_nearby_target.call("trigger_interact"))
 		_hud.show_toast(msg)
 		_scan_nearby_interactables()
+
+
+func _process_room_interact_result(res: Dictionary) -> void:
+	if res.is_empty():
+		return
+	var stamina_delta: float = float(res.get("stamina_delta", 0.0))
+	if absf(stamina_delta) > 0.001:
+		GameState.add_stamina(stamina_delta)
+
+	var buff_name: String = str(res.get("buff_name", ""))
+	if not buff_name.is_empty():
+		GameState.apply_buff(buff_name, 120.0)
+
+	var toast_msg: String = str(res.get("toast", ""))
+	if not toast_msg.is_empty():
+		_hud.show_toast(toast_msg)
+
+	var portal_target: String = str(res.get("portal_target", ""))
+	if portal_target == "exit_to_island":
+		InteriorManager.exit_to_island()
+		return
+	elif not portal_target.is_empty():
+		InteriorManager.transfer_to_interior(portal_target)
+		return
+
+	var modal_id: String = str(res.get("modal", ""))
+	if not modal_id.is_empty():
+		if modal_id == "radar_scan":
+			GameState.trigger_radar_long_scan(45.0)
+		_hud.open_modal(modal_id, _build_ops_modal_context())
+
+
+func _build_ops_modal_context() -> Dictionary:
+	return {
+		"ssn_patrol": _ssn189 != null and _ssn189.is_autopilot_active(),
+		"hq377_patrol": _surface_fleet != null and _surface_fleet.is_hq377_on_patrol(),
+		"combat_alert": _marine_base != null and _marine_base.is_combat_alert_active(),
+	}
 
 
 func _enter_vehicle(vehicle: Node) -> void:
@@ -372,9 +578,14 @@ func _on_hud_jump_pressed() -> void:
 
 
 func _on_reset_pier_pressed() -> void:
+	if InteriorManager.is_transitioning:
+		return
+	if InteriorManager.is_inside_interior:
+		await InteriorManager.exit_to_island(true)
 	if _active_vehicle != null:
 		_exit_active_vehicle()
 	_player.reset_to_pier()
+	_scan_nearby_interactables()
 
 
 func _on_toggle_camera() -> void:
@@ -415,21 +626,54 @@ func _on_commander_order_pressed(order_id: String) -> void:
 		"cmd_alert":
 			if _marine_base != null:
 				_marine_base.trigger_combat_alert(38.0, "Lệnh Đảo Trưởng")
+		"cmd_radar_scan":
+			GameState.trigger_radar_long_scan(45.0)
+			_hud.show_toast("Quét Radar Tầm Xa 360° (45s): Đã khóa toàn bộ mục tiêu biển & không phận Trường Sa!")
 		"cmd_tp_jeep":
+			if InteriorManager.is_transitioning:
+				return
+			if InteriorManager.is_inside_interior:
+				await InteriorManager.exit_to_island(true)
 			if _active_vehicle != null:
 				_exit_active_vehicle()
 			_player.teleport_to(TP_JEEP_POS, TP_JEEP_YAW)
 			_hud.show_toast("Đã di chuyển tới Xe Chỉ Huy UAZ-469 (104, -135)!")
 			_scan_nearby_interactables()
 		"cmd_tp_heli":
+			if InteriorManager.is_transitioning:
+				return
+			if InteriorManager.is_inside_interior:
+				await InteriorManager.exit_to_island(true)
 			if _active_vehicle != null:
 				_exit_active_vehicle()
 			_player.teleport_to(TP_HELI_POS, TP_HELI_YAW)
 			_hud.show_toast("Đã di chuyển tới Sân đỗ Trực thăng EC-225 (121, -260)!")
 			_scan_nearby_interactables()
+		"cmd_tp_home":
+			if InteriorManager.is_transitioning:
+				return
+			if InteriorManager.is_inside_interior:
+				await InteriorManager.exit_to_island(true)
+			if _active_vehicle != null:
+				_exit_active_vehicle()
+			_player.teleport_to(TP_HOME_POS, TP_HOME_YAW)
+			_hud.show_toast("Đã di chuyển tới Nhà Ở Riêng Đảo Trưởng (112, -125)!")
+			_scan_nearby_interactables()
+		"cmd_tp_office":
+			if InteriorManager.is_transitioning:
+				return
+			if InteriorManager.is_inside_interior:
+				await InteriorManager.exit_to_island(true)
+			if _active_vehicle != null:
+				_exit_active_vehicle()
+			_player.teleport_to(TP_OFFICE_POS, TP_OFFICE_YAW)
+			_hud.show_toast("Đã di chuyển tới Phòng Làm Việc Đảo Trưởng — Đài Chỉ Huy Cánh Đông!")
+			_scan_nearby_interactables()
 
 
 func _sync_atmosphere() -> void:
+	if InteriorManager.is_inside_interior:
+		return
 	# 1. Single DirectionalLight3D tracks Sun by day, Moon by night (Rule #1)
 	if _sun_light != null:
 		var dir := GameState.active_light_direction
@@ -467,7 +711,7 @@ func _build_hardware_occluder() -> void:
 	var verts := PackedVector3Array()
 	var indices := PackedInt32Array()
 
-	for src in [_island, _naval_dockyard, _mainland_port, _fishing_town, _marine_base, _dk1_platform]:
+	for src in [_island, _naval_dockyard, _mainland_port, _fishing_town, _marine_base, _commander_residence, _dk1_platform]:
 		if src == null:
 			continue
 		for box: AABB in src.occluder_boxes:
@@ -514,7 +758,7 @@ func _setup_rain_particles() -> void:
 func _update_rain_particles() -> void:
 	if _rain_particles == null:
 		return
-	var active := GameState.rain_factor > 0.08
+	var active := GameState.rain_factor > 0.08 and not InteriorManager.is_inside_interior
 	_rain_particles.emitting = active
 	if active:
 		var cam := get_viewport().get_camera_3d()

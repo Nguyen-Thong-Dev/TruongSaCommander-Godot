@@ -1,9 +1,11 @@
 extends CanvasLayer
 class_name TouchHUD
 
-## Mobile-first Landscape HUD (Wave 2) with iPhone Safe-Area awareness, left Virtual Joystick,
+## Mobile-first Landscape HUD (Wave 3) with iPhone Safe-Area awareness, left Virtual Joystick,
 ## right-half swipe camera look, contextual [E] Interact button, dynamic Vehicle Action Bar,
-## compact Commander Orders ("Lệnh") popup, auto-fading Toast banner, and live FPS + Vehicle telemetry.
+## compact Commander Orders ("Lệnh") popup, auto-fading Toast banner, live FPS + Stamina +
+## Interior location telemetry, and centered Interactive Modals (Sleep, Outfits, Commander Ops,
+## Trophy Diary & Radar Scan).
 
 signal move_changed(move_vec: Vector2)
 signal look_dragged(delta_px: Vector2)
@@ -16,9 +18,26 @@ signal interact_pressed
 signal vehicle_action_pressed(action_id: String)
 signal commander_order_pressed(order_id: String)
 signal orders_menu_opened
+signal modal_closed(modal_id: String)
 
-const HINT_ON_FOOT := "Trái: Di chuyển  |  Phải: Xoay Camera  |  PC: WASD · E Lên xe/Tương tác · V góc nhìn · T +2h · G thời tiết"
+const HINT_ON_FOOT := "Trái: Di chuyển  |  Phải: Xoay Camera  |  PC: WASD · E Vào nhà/Lên xe · V góc nhìn · T +2h · G thời tiết"
 const HINT_IN_VEHICLE := "Trái: Lái / Điều hướng  |  Phải: Xoay Camera  |  PC: WASD · E Xuống xe · V góc nhìn · T +2h"
+const HINT_IN_INTERIOR := "Trái: Di chuyển trong phòng  |  Phải: Xoay Camera  |  PC: WASD · E Tương tác / Ra cửa · V góc nhìn"
+
+const SLEEP_CHOICES: Array[Dictionary] = [
+	{"label": "05:30 · Chào cờ sáng", "hour": 5.5, "toast": "Thức dậy lúc 05:30 đón bình minh & nghi lễ Chào cờ sáng Trường Sa! (⚡ Thể lực 100%)"},
+	{"label": "08:15 · Đón tàu HQ-561", "hour": 8.25, "toast": "Thức dậy lúc 08:15 chuẩn bị ra Cảng Đất Liền đón tàu HQ-561! (⚡ Thể lực 100%)"},
+	{"label": "13:50 · Diễn tập S-400", "hour": 13.8334, "toast": "Thức dậy lúc 13:50 sẵn sàng theo dõi diễn tập S-400 & Bastion-P 14:00! (⚡ Thể lực 100%)"},
+	{"label": "16:30 · Thể thao chiều", "hour": 16.5, "toast": "Thức dậy lúc 16:30 rèn luyện thể thao chiều cùng cán bộ chiến sĩ! (⚡ Thể lực 100%)"},
+	{"label": "19:00 · Hoa Bàng Vuông đêm", "hour": 19.0, "toast": "Thức dậy lúc 19:00 ngắm Hoa Bàng Vuông bung nở rực rỡ & Hải đăng quay sáng! (⚡ Thể lực 100%)"},
+]
+
+const OUTFIT_DESCRIPTIONS: PackedStringArray = [
+	"Quân phục lễ nghi trắng tinh khôi & cầu vai vàng Hải Quân",
+	"Quân phục dã chiến K07 xanh rêu tác chiến phòng thủ đảo",
+	"Quân phục công tác xanh Hải Quân trực chỉ huy biển đảo",
+	"Trang phục đời thường thoáng mát giao lưu cùng bà con thị trấn",
+]
 
 @export var joystick_radius: float = 68.0
 @export var joystick_deadzone: float = 0.08
@@ -42,6 +61,10 @@ var _toast_fade_dur: float = 0.8
 var _dynamic_action_buttons: Array[Button] = []
 var _action_style_normal: StyleBoxFlat = null
 var _action_style_pressed: StyleBoxFlat = null
+var _modal_btn_normal: StyleBoxFlat = null
+var _modal_btn_active: StyleBoxFlat = null
+var _modal_card_style: StyleBoxFlat = null
+var _active_modal_id: String = ""
 
 @onready var _safe_root: Control = $SafeRoot
 @onready var _joystick_overlay: Control = $JoystickOverlay
@@ -58,12 +81,20 @@ var _action_style_pressed: StyleBoxFlat = null
 @onready var _btn_cmd_alert: Button = $SafeRoot/OrdersPanel/Margin/VBox/BtnCmdAlert
 @onready var _btn_cmd_tp_jeep: Button = $SafeRoot/OrdersPanel/Margin/VBox/BtnCmdTpJeep
 @onready var _btn_cmd_tp_heli: Button = $SafeRoot/OrdersPanel/Margin/VBox/BtnCmdTpHeli
+@onready var _btn_cmd_tp_home: Button = $SafeRoot/OrdersPanel/Margin/VBox/BtnCmdTpHome
+@onready var _btn_cmd_tp_office: Button = $SafeRoot/OrdersPanel/Margin/VBox/BtnCmdTpOffice
 @onready var _toast_panel: PanelContainer = $SafeRoot/ToastPanel
 @onready var _lbl_toast: Label = $SafeRoot/ToastPanel/LblToast
 @onready var _btn_interact: Button = $SafeRoot/BtnInteract
 @onready var _vehicle_action_bar: HBoxContainer = $SafeRoot/VehicleActionBar
 @onready var _btn_jump: Button = $SafeRoot/BtnJump
 @onready var _lbl_hint: Label = $SafeRoot/LblHint
+@onready var _modal_dimmer: ColorRect = $SafeRoot/ModalDimmer
+@onready var _modal_panel: PanelContainer = $SafeRoot/ModalPanel
+@onready var _lbl_modal_title: Label = $SafeRoot/ModalPanel/Margin/VBox/Header/LblModalTitle
+@onready var _btn_modal_close: Button = $SafeRoot/ModalPanel/Margin/VBox/Header/BtnModalClose
+@onready var _lbl_modal_subtitle: Label = $SafeRoot/ModalPanel/Margin/VBox/LblModalSubtitle
+@onready var _modal_body_vbox: VBoxContainer = $SafeRoot/ModalPanel/Margin/VBox/Scroll/ModalBodyVBox
 
 
 func _ready() -> void:
@@ -83,6 +114,9 @@ func _ready() -> void:
 	_btn_cmd_alert.pressed.connect(func() -> void: _issue_commander_order("cmd_alert"))
 	_btn_cmd_tp_jeep.pressed.connect(func() -> void: _issue_commander_order("cmd_tp_jeep"))
 	_btn_cmd_tp_heli.pressed.connect(func() -> void: _issue_commander_order("cmd_tp_heli"))
+	_btn_cmd_tp_home.pressed.connect(func() -> void: _issue_commander_order("cmd_tp_home"))
+	_btn_cmd_tp_office.pressed.connect(func() -> void: _issue_commander_order("cmd_tp_office"))
+	_btn_modal_close.pressed.connect(close_modal)
 
 	_joystick_overlay.draw.connect(_draw_virtual_joystick)
 
@@ -111,6 +145,42 @@ func _init_dynamic_action_styles() -> void:
 	_action_style_pressed = _action_style_normal.duplicate() as StyleBoxFlat
 	_action_style_pressed.bg_color = Color(0.14, 0.42, 0.58, 0.95)
 	_action_style_pressed.border_color = Color(0.82, 0.98, 1.0, 0.98)
+
+	_modal_btn_normal = StyleBoxFlat.new()
+	_modal_btn_normal.bg_color = Color(0.06, 0.17, 0.30, 0.90)
+	_modal_btn_normal.border_width_left = 1
+	_modal_btn_normal.border_width_top = 1
+	_modal_btn_normal.border_width_right = 1
+	_modal_btn_normal.border_width_bottom = 1
+	_modal_btn_normal.border_color = Color(0.34, 0.82, 0.96, 0.72)
+	_modal_btn_normal.corner_radius_top_left = 9
+	_modal_btn_normal.corner_radius_top_right = 9
+	_modal_btn_normal.corner_radius_bottom_right = 9
+	_modal_btn_normal.corner_radius_bottom_left = 9
+	_modal_btn_normal.content_margin_left = 12.0
+	_modal_btn_normal.content_margin_top = 8.0
+	_modal_btn_normal.content_margin_right = 12.0
+	_modal_btn_normal.content_margin_bottom = 8.0
+
+	_modal_btn_active = _modal_btn_normal.duplicate() as StyleBoxFlat
+	_modal_btn_active.bg_color = Color(0.10, 0.32, 0.24, 0.94)
+	_modal_btn_active.border_color = Color(0.45, 0.98, 0.68, 0.95)
+
+	_modal_card_style = StyleBoxFlat.new()
+	_modal_card_style.bg_color = Color(0.05, 0.13, 0.22, 0.88)
+	_modal_card_style.border_width_left = 1
+	_modal_card_style.border_width_top = 1
+	_modal_card_style.border_width_right = 1
+	_modal_card_style.border_width_bottom = 1
+	_modal_card_style.border_color = Color(0.85, 0.72, 0.30, 0.52)
+	_modal_card_style.corner_radius_top_left = 8
+	_modal_card_style.corner_radius_top_right = 8
+	_modal_card_style.corner_radius_bottom_right = 8
+	_modal_card_style.corner_radius_bottom_left = 8
+	_modal_card_style.content_margin_left = 11.0
+	_modal_card_style.content_margin_top = 8.0
+	_modal_card_style.content_margin_right = 11.0
+	_modal_card_style.content_margin_bottom = 8.0
 
 
 func bind_player(player: Node3D) -> void:
@@ -191,6 +261,244 @@ func show_toast(msg: String, duration: float = 4.0) -> void:
 	_toast_time_left = maxf(duration, 1.5)
 	_toast_panel.modulate.a = 1.0
 	_toast_panel.visible = true
+
+
+func set_interior_mode(inside: bool) -> void:
+	if _lbl_hint != null and _active_vehicle == null:
+		_lbl_hint.text = HINT_IN_INTERIOR if inside else HINT_ON_FOOT
+	if _orders_panel != null:
+		_orders_panel.visible = false
+	close_modal()
+	_update_stats_text()
+
+
+func is_modal_open() -> bool:
+	return _modal_panel != null and _modal_panel.visible
+
+
+func close_modal() -> void:
+	if _modal_panel == null:
+		return
+	var prev_id := _active_modal_id
+	_active_modal_id = ""
+	_modal_panel.visible = false
+	if _modal_dimmer != null:
+		_modal_dimmer.visible = false
+	_clear_modal_body()
+	if not prev_id.is_empty():
+		modal_closed.emit(prev_id)
+
+
+func open_modal(modal_id: String, context: Dictionary = {}) -> void:
+	if _modal_panel == null or _modal_body_vbox == null or modal_id.is_empty():
+		return
+
+	# Cancel any active touch drags immediately when opening a modal
+	_joystick_touch_id = -1
+	_look_touch_id = -1
+	_joystick_origin = _joystick_default_center
+	_joystick_knob = _joystick_default_center
+	_set_move_vec(Vector2.ZERO)
+	if _joystick_overlay != null:
+		_joystick_overlay.queue_redraw()
+	if _orders_panel != null:
+		_orders_panel.visible = false
+
+	_clear_modal_body()
+	_active_modal_id = modal_id
+
+	match modal_id:
+		"sleep_picker":
+			_populate_sleep_picker_modal()
+		"outfit_picker":
+			_populate_outfit_picker_modal()
+		"commander_ops":
+			_populate_commander_ops_modal(context)
+		"trophy_diary":
+			_populate_trophy_diary_modal()
+		"radar_scan":
+			_populate_radar_scan_modal(context)
+		_:
+			return
+
+	if _modal_dimmer != null:
+		_modal_dimmer.visible = true
+	_modal_panel.visible = true
+
+
+func _clear_modal_body() -> void:
+	if _modal_body_vbox == null:
+		return
+	for child in _modal_body_vbox.get_children():
+		_modal_body_vbox.remove_child(child)
+		child.queue_free()
+
+
+func _add_modal_button(label_text: String, callback: Callable, highlighted: bool = false, font_color: Color = Color(0.94, 0.98, 1.0)) -> Button:
+	var btn := Button.new()
+	btn.focus_mode = Control.FOCUS_NONE
+	btn.text = label_text
+	btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	btn.add_theme_font_size_override("font_size", 13)
+	btn.add_theme_color_override("font_color", font_color)
+	var norm_style := _modal_btn_active if highlighted else _modal_btn_normal
+	btn.add_theme_stylebox_override("normal", norm_style)
+	btn.add_theme_stylebox_override("hover", norm_style)
+	btn.add_theme_stylebox_override("pressed", _action_style_pressed)
+	btn.pressed.connect(callback)
+	_modal_body_vbox.add_child(btn)
+	return btn
+
+
+func _add_modal_card(category: String, title: String, detail: String) -> void:
+	var card := PanelContainer.new()
+	card.add_theme_stylebox_override("panel", _modal_card_style)
+	var vb := VBoxContainer.new()
+	vb.add_theme_constant_override("separation", 3)
+	card.add_child(vb)
+
+	var hdr := Label.new()
+	hdr.text = "[%s]  %s" % [category.to_upper(), title]
+	hdr.add_theme_font_size_override("font_size", 13)
+	hdr.add_theme_color_override("font_color", Color(0.98, 0.86, 0.38))
+	hdr.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	vb.add_child(hdr)
+
+	var body := Label.new()
+	body.text = detail
+	body.add_theme_font_size_override("font_size", 12)
+	body.add_theme_color_override("font_color", Color(0.86, 0.94, 0.98))
+	body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	vb.add_child(body)
+
+	_modal_body_vbox.add_child(card)
+
+
+func _populate_sleep_picker_modal() -> void:
+	_lbl_modal_title.text = "NGHỈ NGƠI · CHỌN GIỜ THỨC DẬY"
+	_lbl_modal_subtitle.text = "Giờ đảo hiện tại: %s  |  Thể lực: ⚡ %d%%  ·  Nghỉ ngơi sẽ hồi phục 100%% Thể lực." % [
+		GameState.get_time_string(),
+		int(round(GameState.stamina)),
+	]
+	for choice in SLEEP_CHOICES:
+		var lbl: String = str(choice["label"])
+		var hr: float = float(choice["hour"])
+		var msg: String = str(choice["toast"])
+		_add_modal_button(lbl, func() -> void:
+			GameState.set_time_hours(hr)
+			GameState.set_stamina(100.0)
+			close_modal()
+			show_toast(msg)
+			_update_stats_text()
+		)
+
+
+func _populate_outfit_picker_modal() -> void:
+	_lbl_modal_title.text = "TỦ 4 TRANG PHỤC ĐẢO TRƯỞNG"
+	_lbl_modal_subtitle.text = "Đang mặc: %s  ·  Chuyển góc nhìn TPP [V] để quan sát quân phục mới." % GameState.get_outfit_name()
+	for i in range(GameState.OUTFIT_NAMES.size()):
+		var is_cur := (i == GameState.current_outfit)
+		var prefix := "✓  " if is_cur else "     "
+		var desc := OUTFIT_DESCRIPTIONS[i] if i < OUTFIT_DESCRIPTIONS.size() else ""
+		var label_txt := "%s%s — %s" % [prefix, GameState.OUTFIT_NAMES[i], desc]
+		var idx := i
+		_add_modal_button(
+			label_txt,
+			func() -> void:
+				var chosen := GameState.set_outfit(idx)
+				close_modal()
+				show_toast("Đã thay trang phục: %s!" % chosen)
+				_update_stats_text(),
+			is_cur,
+			Color(0.74, 1.0, 0.84) if is_cur else Color(0.94, 0.98, 1.0)
+		)
+
+
+func _populate_commander_ops_modal(context: Dictionary) -> void:
+	var ssn_on := bool(context.get("ssn_patrol", false))
+	var hq377_on := bool(context.get("hq377_patrol", false))
+	var alert_on := bool(context.get("combat_alert", false))
+	var radar_left := GameState.radar_long_scan_timer
+
+	_lbl_modal_title.text = "TRUNG TÂM ĐIỀU HÀNH CHỈ HUY TRƯỜNG SA"
+	_lbl_modal_subtitle.text = (
+		"Giờ đảo: %s (Ngày %d) · Thời tiết: %s · Sóng %.2fm\n"
+		+ "SSN-189: %s  |  TT-400TP HQ-377: %s  |  SSCĐ: %s%s"
+	) % [
+		GameState.get_time_string(),
+		GameState.day_count,
+		GameState.get_weather_label_vi(),
+		GameState.wave_height,
+		"Đang tuần tra AI" if ssn_on else "Neo Quân Cảng",
+		"Đang tuần tra DK1/15" if hq377_on else "Neo Xưởng Đông",
+		"BÁO ĐỘNG 90°" if alert_on else "Trực ban cấp 1",
+		("  |  Radar tầm xa: %ds" % int(ceil(radar_left))) if radar_left > 0.0 else "",
+	]
+
+	var ssn_lbl := "SSN-189: Thu hồi về Quân Cảng" if ssn_on else "SSN-189 Tuần tra AI"
+	_add_modal_button(ssn_lbl, func() -> void:
+		close_modal()
+		commander_order_pressed.emit("cmd_ssn_patrol")
+	)
+
+	var hq_lbl := "TT-400TP HQ-377: Rút về Xưởng Đông" if hq377_on else "TT-400TP Xuất kích DK1"
+	_add_modal_button(hq_lbl, func() -> void:
+		close_modal()
+		commander_order_pressed.emit("cmd_hq377_dk1")
+	)
+
+	_add_modal_button("Báo động S-400/Bastion 90°", func() -> void:
+		close_modal()
+		commander_order_pressed.emit("cmd_alert")
+	, alert_on, Color(1.0, 0.78, 0.68))
+
+	_add_modal_button("Quét Radar Tầm Xa", func() -> void:
+		close_modal()
+		commander_order_pressed.emit("cmd_radar_scan")
+	, radar_left > 0.0, Color(0.58, 0.96, 1.0))
+
+
+func _populate_trophy_diary_modal() -> void:
+	_lbl_modal_title.text = "TỦ KỶ VẬT & NHẬT KÝ ĐẢO TRƯỞNG"
+	_lbl_modal_subtitle.text = "Bộ sưu tập kỷ vật hải quân, thư đất liền & nhật ký hải trình quần đảo Trường Sa (%d mục)." % GameState.trophies_log.size()
+	for entry in GameState.trophies_log:
+		_add_modal_card(
+			str(entry.get("category", "Kỷ vật")),
+			str(entry.get("title", "")),
+			str(entry.get("detail", ""))
+		)
+
+
+func _populate_radar_scan_modal(context: Dictionary) -> void:
+	var radar_left := GameState.radar_long_scan_timer
+	var ssn_on := bool(context.get("ssn_patrol", false))
+	var hq377_on := bool(context.get("hq377_patrol", false))
+	_lbl_modal_title.text = "RADAR TẦM XA 360° · QUẦN ĐẢO TRƯỜNG SA"
+	_lbl_modal_subtitle.text = "Trạng thái quét tầm xa: %s  |  Giờ đảo: %s · %s" % [
+		("ĐANG KHÓA MỤC TIÊU (%ds)" % int(ceil(radar_left))) if radar_left > 0.0 else "TRỰC BAN 24/7",
+		GameState.get_time_string(),
+		GameState.get_weather_label_vi(),
+	]
+	_add_modal_card(
+		"Hải Quân",
+		"SSN-189 Bạch Đằng & Xuồng CQ-01",
+		"SSN-189 tại X=%.1f, Z=%.1f (%s)  ·  Xuồng CQ-01 tại X=%.1f, Z=%.1f." % [
+			GameState.sub_pos.x, GameState.sub_pos.y,
+			"Tuần tra ngoài khơi" if ssn_on else "Neo Quân Cảng",
+			GameState.aux_pos.x, GameState.aux_pos.y,
+		]
+	)
+	_add_modal_card(
+		"Biên Đội & Nhà Giàn",
+		"HQ-015 · TT-400TP HQ-377 · HQ-561 · DK1/15",
+		"TT-400TP HQ-377: %s  ·  Nhà Giàn DK1/15 hướng Đông Nam (1555, 1315) tín hiệu liên lạc ổn định." % [
+			"Đang tuần tra tuyến DK1/15" if hq377_on else "Trực chiến tại Xưởng Đông",
+		]
+	)
+	_add_modal_button("Phát xung Quét Radar Tầm Xa (+45s)", func() -> void:
+		close_modal()
+		commander_order_pressed.emit("cmd_radar_scan")
+	, true, Color(0.58, 0.98, 1.0))
 
 
 func _on_toggle_orders_menu() -> void:
@@ -290,16 +598,23 @@ func _process(delta: float) -> void:
 
 func _update_stats_text() -> void:
 	var fps := Engine.get_frames_per_second()
-	_lbl_stats.text = "%d FPS  |  %s  |  %s · %s" % [
+	var stam := int(round(GameState.stamina))
+	var buff_tag := (" · ★ %ds" % int(ceil(GameState.buff_timer))) if GameState.buff_timer > 0.0 else ""
+	_lbl_stats.text = "%d FPS  |  %s  |  %s · %s  |  ⚡ %d%%%s" % [
 		fps,
 		_driver_label,
 		GameState.get_time_string(),
-		GameState.get_weather_label_vi()
+		GameState.get_weather_label_vi(),
+		stam,
+		buff_tag,
 	]
 	if _btn_weather != null:
 		_btn_weather.text = GameState.get_weather_label_vi()
 
-	if _active_vehicle != null and is_instance_valid(_active_vehicle) and _active_vehicle.has_method("get_hud_telemetry"):
+	if InteriorManager.is_inside_interior:
+		var extra := GameState.active_buff if GameState.buff_timer > 0.0 else GameState.get_outfit_name()
+		_lbl_coords.text = "🏠 %s  |  %s" % [InteriorManager.current_building_name, extra]
+	elif _active_vehicle != null and is_instance_valid(_active_vehicle) and _active_vehicle.has_method("get_hud_telemetry"):
 		_lbl_coords.text = str(_active_vehicle.call("get_hud_telemetry"))
 	elif _player_ref != null and is_instance_valid(_player_ref):
 		var p := _player_ref.global_position
@@ -336,11 +651,13 @@ func _get_zone_label_vi(x: float, z: float) -> String:
 	if x < -65.0 and z <= -142.0:
 		return "Thị Trấn Trường Sa"
 	if OceanPhysics.is_inside_chief_house_reserve(x, z, 2.0):
-		return "Khu Đất Nhà Đảo Trưởng"
+		return "Nhà Ở Riêng Đảo Trưởng"
 	return "Trung Tâm Đảo Trường Sa Lớn"
 
 
 func _is_point_over_ui_button(pos: Vector2) -> bool:
+	if _modal_panel != null and _modal_panel.visible:
+		return true
 	for ctrl in [_btn_orders, _btn_camera, _btn_time, _btn_weather, _btn_reset, _btn_jump, _btn_interact]:
 		if ctrl != null and ctrl.visible and ctrl.get_global_rect().has_point(pos):
 			return true
@@ -351,6 +668,13 @@ func _is_point_over_ui_button(pos: Vector2) -> bool:
 			if btn != null and is_instance_valid(btn) and btn.visible and btn.get_global_rect().has_point(pos):
 				return true
 	return false
+
+
+func _unhandled_key_input(event: InputEvent) -> void:
+	if event is InputEventKey and event.pressed and not event.echo:
+		if event.keycode == KEY_ESCAPE and is_modal_open():
+			close_modal()
+			get_viewport().set_input_as_handled()
 
 
 func _input(event: InputEvent) -> void:

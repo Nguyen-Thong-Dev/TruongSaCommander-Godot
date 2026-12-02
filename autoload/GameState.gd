@@ -6,8 +6,18 @@ extends Node
 
 signal weather_changed(weather_name: String)
 signal day_changed(day_number: int)
+signal stamina_changed(new_stamina: float)
+signal outfit_changed(outfit_idx: int, outfit_name: String)
+signal buff_changed(buff_name: String, time_left: float)
+signal radar_scan_triggered(duration: float)
 
 const WEATHER_STATES: PackedStringArray = ["calm", "rain", "storm"]
+const OUTFIT_NAMES: PackedStringArray = [
+	"Lễ phục Trắng",
+	"Dã chiến K07",
+	"Công tác Xanh",
+	"Thường phục Đảo",
+]
 
 ## In-game clock in hours [0.0, 24.0). Default 06:45 crisp golden Truong Sa sunrise.
 var time_of_day: float = 6.75
@@ -55,6 +65,40 @@ var aux_pos: Vector2 = Vector2(106.0, -16.5)
 var aux_dir: Vector2 = Vector2(0.7, -0.7).normalized()
 var aux_speed: float = 0.0
 
+## Wave 3 Commander Life Stats, 4 Outfits, Active Buffs, Radar Scan & Trophies Diary
+var stamina: float = 100.0
+var current_outfit: int = 0
+var active_buff: String = ""
+var buff_timer: float = 0.0
+var radar_long_scan_timer: float = 0.0
+var trophies_log: Array[Dictionary] = [
+	{
+		"category": "Kỷ vật Hải Quân",
+		"title": "Mô hình Tàu Ngầm Hạt Nhân SSN-189 Bạch Đằng",
+		"detail": "Tỷ lệ 1:100 chế tác từ đồng và gỗ lũa Trường Sa. Ghi dấu chiến công tuần tra bảo vệ thềm lục địa và tuyến hàng hải trọng yếu Biển Đông.",
+	},
+	{
+		"category": "Kỳ quan Trường Sa",
+		"title": "Cột Mốc Chủ Quyền & Hải Đăng 30m",
+		"detail": "Tọa độ thiêng liêng 08°38'30\" Bắc - 111°55'55\" Đông. Ngọn hải đăng chiếu sáng suốt đêm dẫn đường cho tàu cá ngư dân về Âu tàu tránh bão.",
+	},
+	{
+		"category": "Thiên nhiên Đảo Xa",
+		"title": "Tiêu bản Quả & Hoa Bàng Vuông Nở Đêm",
+		"detail": "Loài hoa kiên cường chỉ bung nở rực rỡ từ 18:30 đến 05:30 sáng dưới gió mặn trùng khơi, tỏa hương dịu nhẹ khắp khuôn viên Nhà Đảo Trưởng.",
+	},
+	{
+		"category": "Thư Đất Liền",
+		"title": "Tập Thư Tay Chuyến Tàu HQ-561",
+		"detail": "Những lá thư đầy yêu thương từ gia đình, học sinh cả nước và Bộ Tư lệnh Vùng 4 Hải Quân gửi ra qua Bưu cục Cảng Đất Liền.",
+	},
+	{
+		"category": "Nhật ký Đảo Trưởng",
+		"title": "Sổ Trực Ban & Ghi Chép Hải Trình",
+		"detail": "Ngày 1: Kiểm tra SSCĐ hai trận địa S-400 & Bastion-P, thăm bà con thị trấn, tiếp tế nước ngọt Âu tàu và chuẩn bị chuyến bay thăm Nhà Giàn DK1/15.",
+	},
+]
+
 var _elapsed_time: float = 0.0
 
 
@@ -78,6 +122,15 @@ func _process(delta: float) -> void:
 	storm_factor = lerpf(storm_factor, _target_storm, blend)
 	wave_height = lerpf(wave_height, _target_wave_height, blend)
 	wind_strength = lerpf(wind_strength, _target_wind, blend)
+
+	if buff_timer > 0.0:
+		buff_timer = maxf(0.0, buff_timer - delta)
+		if buff_timer <= 0.0 and not active_buff.is_empty():
+			active_buff = ""
+			buff_changed.emit("", 0.0)
+
+	if radar_long_scan_timer > 0.0:
+		radar_long_scan_timer = maxf(0.0, radar_long_scan_timer - delta)
 
 	_recompute_astronomy()
 
@@ -134,6 +187,56 @@ func get_weather_label_vi() -> String:
 			return "Bão biển"
 		_:
 			return "Biển lặng"
+
+
+func set_stamina(value: float) -> void:
+	var clamped := clampf(value, 0.0, 100.0)
+	if not is_equal_approx(stamina, clamped):
+		stamina = clamped
+		stamina_changed.emit(stamina)
+
+
+func add_stamina(delta_value: float) -> float:
+	set_stamina(stamina + delta_value)
+	return stamina
+
+
+func get_outfit_name(idx: int = -1) -> String:
+	var use_idx := current_outfit if idx < 0 else idx
+	use_idx = clampi(use_idx, 0, OUTFIT_NAMES.size() - 1)
+	return OUTFIT_NAMES[use_idx]
+
+
+func set_outfit(idx: int) -> String:
+	var clamped := clampi(idx, 0, OUTFIT_NAMES.size() - 1)
+	current_outfit = clamped
+	var label := OUTFIT_NAMES[clamped]
+	outfit_changed.emit(current_outfit, label)
+	return label
+
+
+func apply_buff(buff_name: String, duration_sec: float = 120.0) -> void:
+	if buff_name.is_empty():
+		return
+	active_buff = buff_name
+	buff_timer = maxf(buff_timer, maxf(duration_sec, 10.0))
+	buff_changed.emit(active_buff, buff_timer)
+
+
+func trigger_radar_long_scan(duration_sec: float = 45.0) -> void:
+	radar_long_scan_timer = maxf(radar_long_scan_timer, maxf(duration_sec, 10.0))
+	radar_scan_triggered.emit(radar_long_scan_timer)
+
+
+func add_trophy_entry(category: String, title: String, detail: String) -> void:
+	for entry in trophies_log:
+		if str(entry.get("title", "")) == title:
+			return
+	trophies_log.append({
+		"category": category,
+		"title": title,
+		"detail": detail,
+	})
 
 
 func _apply_weather_targets(immediate: bool) -> void:

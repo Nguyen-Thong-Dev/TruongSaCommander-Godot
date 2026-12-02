@@ -1,4 +1,4 @@
-[gd_scene load_steps=24 format=3]
+[gd_scene load_steps=25 format=3]
 
 [ext_resource type="Script" path="res://scenes/world/main_world.gd" id="1_world"]
 [ext_resource type="Shader" path="res://shaders/atmospheric_sky.gdshader" id="2_sky_shader"]
@@ -20,6 +20,7 @@
 [ext_resource type="PackedScene" path="res://scenes/vehicles/SurfaceFleet.tscn" id="18_fleet"]
 [ext_resource type="PackedScene" path="res://scenes/vehicles/Casa212Aviation.tscn" id="19_casa"]
 [ext_resource type="PackedScene" path="res://scenes/vehicles/HelicopterEC225.tscn" id="20_heli"]
+[ext_resource type="PackedScene" path="res://scenes/world/CommanderResidence.tscn" id="21_residence"]
 
 [sub_resource type="ShaderMaterial" id="SkyMat_atmo"]
 shader = ExtResource("2_sky_shader")
@@ -81,6 +82,8 @@ navigation_mesh = ExtResource("11_navmesh")
 
 [node name="MarineBaseAndDefense" parent="IslandNavRegion" instance=ExtResource("12_marine")]
 
+[node name="CommanderResidence" parent="IslandNavRegion" instance=ExtResource("21_residence")]
+
 [node name="DK1Platform" parent="." instance=ExtResource("13_dk1")]
 
 [node name="CommanderJeep" parent="." instance=ExtResource("14_jeep")]
@@ -100,6 +103,9 @@ navigation_mesh = ExtResource("11_navmesh")
 [node name="FloraMultiMesh" parent="." instance=ExtResource("8_flora")]
 
 [node name="IslandOccluder" type="OccluderInstance3D" parent="."]
+
+[node name="InteriorStage" type="Node3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -180, 0)
 
 [node name="Player" parent="." instance=ExtResource("9_player")]
 transform = Transform3D(-0.703845, 0, -0.710353, 0, 1, 0, 0.710353, 0, -0.703845, 44, 3.05, -2)

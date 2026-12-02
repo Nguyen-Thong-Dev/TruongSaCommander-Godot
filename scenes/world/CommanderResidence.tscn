@@ -1,0 +1,7 @@
+[gd_scene load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scenes/world/commander_residence.gd" id="1_res"]
+
+[node name="CommanderResidence" type="Node3D"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 120, 2.4, -124)
+script = ExtResource("1_res")

@@ -1,0 +1,6 @@
+[gd_scene load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scenes/interiors/radar_ops_room_interior.gd" id="1_radar"]
+
+[node name="RadarOpsRoomInterior" type="Node3D"]
+script = ExtResource("1_radar")

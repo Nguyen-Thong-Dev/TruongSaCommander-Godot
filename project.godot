@@ -21,6 +21,7 @@ config/icon="res://assets/icons/icon-512.png"
 
 GameState="*res://autoload/GameState.gd"
 OceanPhysics="*res://autoload/OceanPhysics.gd"
+InteriorManager="*res://autoload/InteriorManager.gd"
 
 [display]
 
