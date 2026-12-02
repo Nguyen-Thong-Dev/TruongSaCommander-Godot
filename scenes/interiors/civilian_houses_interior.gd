@@ -1,17 +1,18 @@
 extends Node3D
 class_name CivilianHousesInterior
 
-## V2.0 Phase 4 — Walkable Civilian Interiors for "Truong Sa: Chi Huy Truong" (Godot 4.7.2 Metal iOS 60 FPS)
+## V3.0 Wave 2 — Bright Cozy Walkable Civilian Interiors for "Trường Sa: Thủ Trưởng Đảo" (Godot 4.7.2 Metal iOS 60 FPS)
 ## Supports 7 configurable building variants via configure_variant(building_id):
-##   - "guest_house"        : Nha Khach Thu Do (16m x 12m x 3.8m)
-##   - "civilian_house_1..6": 6 distinct Vietnamese coastal family homes (11m x 9m x 3.4m)
+##   - "guest_house"        : Nhà Khách Thủ Đô (16m x 12m x 3.8m)
+##   - "civilian_house_1..6": 6 distinct bright tropical Vietnamese family homes (11m x 9m x 3.4m)
 ##
 ## Features:
-##   - ZERO empty LightmapGI nodes; ACES InteriorWorldEnvironment + 2 real soft-shadow OmniLight3D + 1 gentle bounce fill
-##   - 100% PBR textured floors (Vietnamese encaustic gach bong / glazed tile), stucco walls, mahogany/oak wood & woven fabrics
-##   - Live time-of-day/weather Scenic Coastal Windows + daytime angled sunbeams via InteriorVisualUtils
-##   - Rich Vietnamese furnishings: ancestral altar (Duc Luu Quang), carved salon, live VTV1 TV, detailed family meal
-##     (ca kho to, canh chua, steaming rice pot, 4 bowls & chopsticks), kids' study desk, spinning ceiling fans & indoor plants.
+##   - Bright airy sunlit ambient (0.64 neutral-white) + warm-white LED ceiling lights + unshadowed soft fill (Metal 60 FPS)
+##   - 6 unique clean pastel wall palettes (warm cream, soft mint green, butter yellow, pale coastal sky, warm peach-ivory, light sage-cream)
+##   - Sunlit ocean-view coastal windows with pastel cream/sky-blue curtains + luminous sky-blue daylight glass frames
+##   - Cozy lived-in family life: bright fabric sofa set, tropical fruit platter & porcelain teapot, modern coastal VTV1 TV,
+##     gently oscillating standing fan, lush potted houseplants, family bookcase, warm framed family photos & kids' toy/drawing corner!
+##   - Compact tasteful wall-mounted light-wood ancestral shelf ONLY in 2 elder-family homes (house 3 & 5), ZERO dark altars or red embers!
 ##
 ## Shared Interior Room Contract:
 ##   get_building_id(), get_building_name(), configure_variant(id),
@@ -23,78 +24,90 @@ const DEFAULT_VARIANT: String = "guest_house"
 const HOUSE_PROFILES: Dictionary = {
 	"civilian_house_1": {
 		"name": "Nhà Dân Thị Trấn Số 1 (Gia đình Anh Minh)",
-		"wall": Color(0.95, 0.91, 0.83),
-		"dado": Color(0.84, 0.78, 0.67),
-		"floor": Color(0.96, 0.90, 0.84),
-		"wood": Color(0.76, 0.58, 0.44),
-		"fabric": Color(0.76, 0.22, 0.18),
-		"bedspread": Color(0.82, 0.34, 0.28),
-		"curtain": Color(0.92, 0.84, 0.72),
+		"palette_label": "warm_cream",
+		"wall": Color(0.98, 0.95, 0.88),
+		"dado": Color(0.91, 0.86, 0.76),
+		"floor": Color(0.98, 0.95, 0.90),
+		"wood": Color(0.84, 0.68, 0.50),
+		"fabric": Color(0.24, 0.58, 0.78),
+		"bedspread": Color(0.32, 0.68, 0.82),
+		"curtain": Color(0.86, 0.94, 0.99),
+		"elder_shelf": false,
 		"mirror": 1.0,
 		"meal_dish": "cá thu kho tộ, canh chua cá biển, rau muống xào tỏi & cơm trắng dẻo thơm",
-		"greeting": "Vợ chồng Anh Minh niềm nở mời Chỉ huy trưởng ngồi vào mâm cơm ấm cúng giữa biển khơi!",
+		"greeting": "Vợ chồng Anh Minh niềm nở mời Thủ Trưởng ngồi vào mâm cơm ấm cúng giữa biển khơi!",
 	},
 	"civilian_house_2": {
 		"name": "Nhà Dân Thị Trấn Số 2 (Gia đình Chị Lan)",
-		"wall": Color(0.84, 0.93, 0.87),
-		"dado": Color(0.68, 0.82, 0.74),
-		"floor": Color(0.94, 0.96, 0.92),
-		"wood": Color(0.84, 0.66, 0.48),
-		"fabric": Color(0.84, 0.58, 0.18),
-		"bedspread": Color(0.28, 0.60, 0.48),
-		"curtain": Color(0.86, 0.92, 0.84),
+		"palette_label": "soft_mint_green",
+		"wall": Color(0.87, 0.96, 0.90),
+		"dado": Color(0.75, 0.90, 0.81),
+		"floor": Color(0.96, 0.98, 0.95),
+		"wood": Color(0.86, 0.72, 0.54),
+		"fabric": Color(0.90, 0.64, 0.24),
+		"bedspread": Color(0.34, 0.72, 0.58),
+		"curtain": Color(0.97, 0.95, 0.89),
+		"elder_shelf": false,
 		"mirror": -1.0,
 		"meal_dish": "cá hồng hấp gừng, cá kho tộ, dưa giá muối & canh chua cá biển",
 		"greeting": "Chị Lan bưng mâm cơm nóng hổi lên bàn, cả nhà rộn ràng hỏi thăm tình hình trực chiến trên đảo!",
 	},
 	"civilian_house_3": {
 		"name": "Nhà Dân Thị Trấn Số 3 (Gia đình Chú Hải)",
-		"wall": Color(0.83, 0.90, 0.95),
-		"dado": Color(0.66, 0.78, 0.88),
-		"floor": Color(0.92, 0.95, 0.97),
-		"wood": Color(0.70, 0.55, 0.42),
-		"fabric": Color(0.18, 0.38, 0.64),
-		"bedspread": Color(0.22, 0.46, 0.70),
-		"curtain": Color(0.82, 0.90, 0.95),
+		"palette_label": "butter_yellow",
+		"wall": Color(0.98, 0.95, 0.79),
+		"dado": Color(0.92, 0.87, 0.67),
+		"floor": Color(0.98, 0.96, 0.90),
+		"wood": Color(0.82, 0.66, 0.48),
+		"fabric": Color(0.24, 0.50, 0.76),
+		"bedspread": Color(0.30, 0.56, 0.80),
+		"curtain": Color(0.85, 0.93, 0.99),
+		"elder_shelf": true,
 		"mirror": 1.0,
 		"meal_dish": "mực nang xào hành cần, cá nục kho tiêu, canh chua & rau cải vườn đảo",
-		"greeting": "Chú Hải vừa đi biển về, phấn khởi mời Chỉ huy trưởng thưởng thức đặc sản tươi ngon của ngư trường Trường Sa!",
+		"greeting": "Chú Hải vừa đi biển về, phấn khởi mời Thủ Trưởng thưởng thức đặc sản tươi ngon của ngư trường Trường Sa!",
 	},
 	"civilian_house_4": {
 		"name": "Nhà Dân Thị Trấn Số 4 (Gia đình Cô Hoa)",
-		"wall": Color(0.95, 0.87, 0.80),
-		"dado": Color(0.85, 0.73, 0.64),
-		"floor": Color(0.96, 0.91, 0.86),
-		"wood": Color(0.80, 0.60, 0.44),
-		"fabric": Color(0.76, 0.24, 0.34),
-		"bedspread": Color(0.84, 0.46, 0.40),
-		"curtain": Color(0.95, 0.86, 0.78),
+		"palette_label": "pale_coastal_sky",
+		"wall": Color(0.85, 0.93, 0.98),
+		"dado": Color(0.73, 0.86, 0.95),
+		"floor": Color(0.95, 0.97, 0.99),
+		"wood": Color(0.86, 0.70, 0.52),
+		"fabric": Color(0.88, 0.44, 0.48),
+		"bedspread": Color(0.92, 0.58, 0.54),
+		"curtain": Color(0.98, 0.96, 0.90),
+		"elder_shelf": false,
 		"mirror": -1.0,
 		"meal_dish": "cá mú nấu ngót, cá kho tộ, đậu phụ rán giòn & rau muống dầm sấu",
 		"greeting": "Cô Hoa múc thêm bát canh nóng, gửi lời chúc sức khỏe tới toàn thể cán bộ chiến sĩ trên đảo!",
 	},
 	"civilian_house_5": {
 		"name": "Nhà Dân Thị Trấn Số 5 (Gia đình Anh Tuấn)",
-		"wall": Color(0.95, 0.92, 0.80),
-		"dado": Color(0.85, 0.80, 0.62),
-		"floor": Color(0.96, 0.94, 0.86),
-		"wood": Color(0.74, 0.56, 0.42),
-		"fabric": Color(0.20, 0.52, 0.36),
-		"bedspread": Color(0.78, 0.62, 0.22),
-		"curtain": Color(0.94, 0.91, 0.78),
+		"palette_label": "warm_peach_ivory",
+		"wall": Color(0.98, 0.90, 0.84),
+		"dado": Color(0.92, 0.81, 0.73),
+		"floor": Color(0.98, 0.95, 0.91),
+		"wood": Color(0.83, 0.67, 0.50),
+		"fabric": Color(0.28, 0.64, 0.48),
+		"bedspread": Color(0.88, 0.68, 0.34),
+		"curtain": Color(0.86, 0.94, 0.98),
+		"elder_shelf": true,
 		"mirror": 1.0,
 		"meal_dish": "cá bóp kho riềng, canh chua cá biển, trứng rán hành & cơm trắng nóng",
-		"greeting": "Gia đình Anh Tuấn vui mừng đón Chỉ huy trưởng ghé thăm, tiếng cười nói ấm áp vang khắp gian nhà!",
+		"greeting": "Gia đình Anh Tuấn vui mừng đón Thủ Trưởng ghé thăm, tiếng cười nói ấm áp vang khắp gian nhà!",
 	},
 	"civilian_house_6": {
 		"name": "Nhà Dân Thị Trấn Số 6 (Gia đình Chú Sơn)",
-		"wall": Color(0.81, 0.91, 0.90),
-		"dado": Color(0.64, 0.79, 0.78),
-		"floor": Color(0.92, 0.96, 0.94),
-		"wood": Color(0.78, 0.58, 0.44),
-		"fabric": Color(0.78, 0.50, 0.16),
-		"bedspread": Color(0.22, 0.54, 0.56),
-		"curtain": Color(0.84, 0.93, 0.90),
+		"palette_label": "light_sage_cream",
+		"wall": Color(0.90, 0.94, 0.86),
+		"dado": Color(0.79, 0.87, 0.75),
+		"floor": Color(0.96, 0.98, 0.95),
+		"wood": Color(0.85, 0.70, 0.52),
+		"fabric": Color(0.88, 0.56, 0.28),
+		"bedspread": Color(0.32, 0.64, 0.66),
+		"curtain": Color(0.97, 0.95, 0.89),
+		"elder_shelf": false,
 		"mirror": -1.0,
 		"meal_dish": "cá chim nướng muối ớt, cá kho tộ, canh cải xanh & cơm nóng thơm lừng",
 		"greeting": "Chú Sơn rót chén trà nóng, kể chuyện bám biển giữ ngư trường trong bữa cơm thân mật quân dân!",
@@ -115,6 +128,8 @@ var _local_mats: Dictionary = {}
 
 # Animated elements (zero per-frame allocations in _process!)
 var _ceiling_fans: Array[Node3D] = []
+var _standing_fan_heads: Array[Node3D] = []
+var _standing_fan_rotors: Array[Node3D] = []
 var _tv_viewport: SubViewport = null
 var _tv_canvas: Control = null
 var _tv_accum: float = 0.0
@@ -139,14 +154,14 @@ class VTV1ScreenCanvas extends Control:
 		if font == null:
 			return
 
-		# Studio ocean-navy gradient backdrop
-		draw_rect(Rect2(0.0, 0.0, w, h), Color(0.04, 0.14, 0.30), true)
-		draw_rect(Rect2(0.0, 0.0, w, 48.0), Color(0.07, 0.20, 0.44), true)
-		draw_rect(Rect2(0.0, 48.0, w, 3.0), Color(0.96, 0.78, 0.20), true)
+		# Bright coastal sunlit studio backdrop
+		draw_rect(Rect2(0.0, 0.0, w, h), Color(0.11, 0.36, 0.62), true)
+		draw_rect(Rect2(0.0, 0.0, w, 48.0), Color(0.14, 0.44, 0.74), true)
+		draw_rect(Rect2(0.0, 48.0, w, 3.0), Color(0.98, 0.84, 0.28), true)
 
 		# Left panel: Live East Sea weather & archipelago radar
-		draw_rect(Rect2(16.0, 62.0, 232.0, 194.0), Color(0.04, 0.24, 0.42), true)
-		draw_rect(Rect2(16.0, 62.0, 232.0, 194.0), Color(0.36, 0.72, 0.94, 0.75), false, 1.8)
+		draw_rect(Rect2(16.0, 62.0, 232.0, 194.0), Color(0.09, 0.44, 0.68), true)
+		draw_rect(Rect2(16.0, 62.0, 232.0, 194.0), Color(0.58, 0.88, 1.0, 0.85), false, 1.8)
 
 		for wi in range(6):
 			var wy := 98.0 + float(wi) * 26.0
@@ -155,23 +170,23 @@ class VTV1ScreenCanvas extends Control:
 			draw_line(
 				Vector2(wx0, wy),
 				Vector2(minf(wx0 + 58.0, 238.0), wy),
-				Color(0.45, 0.84, 1.0, 0.42),
+				Color(0.68, 0.94, 1.0, 0.55),
 				2.0
 			)
 
 		var island_pt := Vector2(154.0, 160.0)
 		var pulse_r := 10.0 + fmod(anim_time * 22.0, 34.0)
 		var pulse_a := clampf(1.0 - (pulse_r - 10.0) / 34.0, 0.0, 1.0)
-		draw_arc(island_pt, pulse_r, 0.0, TAU, 24, Color(1.0, 0.88, 0.25, pulse_a), 2.2)
-		draw_circle(island_pt, 6.5, Color(0.95, 0.22, 0.16))
-		draw_circle(island_pt, 3.0, Color(1.0, 0.90, 0.18))
-		draw_string(font, Vector2(28.0, 86.0), "DỰ BÁO BIỂN ĐÔNG", HORIZONTAL_ALIGNMENT_LEFT, -1, 16, Color(0.86, 0.96, 1.0))
-		draw_string(font, Vector2(96.0, 190.0), "TRƯỜNG SA", HORIZONTAL_ALIGNMENT_LEFT, -1, 15, Color(1.0, 0.94, 0.56))
-		draw_string(font, Vector2(28.0, 242.0), weather_temp, HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color(0.76, 0.96, 0.88))
+		draw_arc(island_pt, pulse_r, 0.0, TAU, 24, Color(1.0, 0.92, 0.38, pulse_a), 2.2)
+		draw_circle(island_pt, 6.5, Color(0.95, 0.26, 0.20))
+		draw_circle(island_pt, 3.0, Color(1.0, 0.94, 0.30))
+		draw_string(font, Vector2(28.0, 86.0), "DỰ BÁO BIỂN ĐÔNG", HORIZONTAL_ALIGNMENT_LEFT, -1, 16, Color(0.94, 0.99, 1.0))
+		draw_string(font, Vector2(96.0, 190.0), "TRƯỜNG SA", HORIZONTAL_ALIGNMENT_LEFT, -1, 15, Color(1.0, 0.96, 0.64))
+		draw_string(font, Vector2(28.0, 242.0), weather_temp, HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color(0.86, 0.99, 0.94))
 
 		# Right panel: Broadcast studio news headline card
-		draw_rect(Rect2(262.0, 62.0, 234.0, 194.0), Color(0.08, 0.19, 0.38), true)
-		draw_rect(Rect2(262.0, 62.0, 234.0, 32.0), Color(0.78, 0.12, 0.14), true)
+		draw_rect(Rect2(262.0, 62.0, 234.0, 194.0), Color(0.14, 0.38, 0.62), true)
+		draw_rect(Rect2(262.0, 62.0, 234.0, 32.0), Color(0.84, 0.16, 0.18), true)
 		draw_string(font, Vector2(276.0, 84.0), "BẢN TIN BIỂN ĐẢO", HORIZONTAL_ALIGNMENT_LEFT, -1, 16, Color(1.0, 0.96, 0.84))
 		draw_string(font, Vector2(274.0, 122.0), "Trường Sa Lớn hôm nay:", HORIZONTAL_ALIGNMENT_LEFT, -1, 15, Color(0.78, 0.92, 1.0))
 		draw_string(font, Vector2(274.0, 150.0), "Thời tiết: " + weather_label, HORIZONTAL_ALIGNMENT_LEFT, -1, 16, Color(1.0, 0.95, 0.62))
@@ -218,6 +233,15 @@ func _process(delta: float) -> void:
 	for fan: Node3D in _ceiling_fans:
 		if is_instance_valid(fan):
 			fan.rotation.y += delta * 4.4
+
+	var osc_yaw := sin(_anim_time * 0.85) * 0.55
+	for head: Node3D in _standing_fan_heads:
+		if is_instance_valid(head):
+			head.rotation.y = osc_yaw
+
+	for rotor: Node3D in _standing_fan_rotors:
+		if is_instance_valid(rotor):
+			rotor.rotation.z += delta * 11.5
 
 	if _tv_viewport != null and _tv_canvas != null:
 		_tv_accum += delta
@@ -280,7 +304,7 @@ func trigger_room_interact(action_id: String) -> Dictionary:
 			result["toast"] = "Nghỉ ngơi tại phòng khách Nhà Khách Thủ Đô — chọn khung giờ nghỉ."
 			result["modal"] = "sleep_picker"
 		"wardrobe_4_outfits":
-			result["toast"] = "Mở tủ trang phục — chọn giữa 4 bộ quân phục & thường phục Chỉ Huy Trưởng."
+			result["toast"] = "Mở tủ trang phục — chọn giữa 4 bộ quân phục & thường phục Thủ Trưởng."
 			result["modal"] = "outfit_picker"
 		"family_meal", "eat_family_meal":
 			var prof: Dictionary = HOUSE_PROFILES.get(_building_id, HOUSE_PROFILES["civilian_house_1"])
@@ -313,6 +337,8 @@ func _clear_previous_room() -> void:
 	_activity_slots.clear()
 	_interactables.clear()
 	_ceiling_fans.clear()
+	_standing_fan_heads.clear()
+	_standing_fan_rotors.clear()
 	_local_mats.clear()
 	_tv_viewport = null
 	_tv_canvas = null
@@ -388,14 +414,17 @@ func _build_guest_house() -> void:
 	var hw := room_w * 0.5
 	var hd := room_d * 0.5
 
-	InteriorVisualUtils.setup_interior_environment(
+	var gh_env := InteriorVisualUtils.setup_interior_environment(
 		_room_root,
-		Color(0.14, 0.11, 0.09),
-		Color(0.84, 0.78, 0.68),
-		0.34,
-		0.40,
-		0.10
+		Color(0.74, 0.84, 0.92),
+		Color(0.96, 0.96, 0.95),
+		0.62,
+		0.32,
+		0.06
 	)
+	if gh_env != null and gh_env.environment != null:
+		gh_env.environment.ambient_light_energy = 0.62
+		gh_env.environment.ambient_light_color = Color(0.96, 0.96, 0.95)
 
 	# 100% PBR Materials
 	var m_floor := InteriorVisualUtils.make_pbr_mat("tile_floor_vn", Color(0.95, 0.90, 0.82), Vector3(0.54, 0.54, 0.54), 0.52, 0.52)
@@ -567,16 +596,17 @@ func _build_guest_house() -> void:
 	_add_box(ward_pos + Vector3(-0.41, 1.12,  0.08), Vector3(0.04, 0.24, 0.04), m_gold, false, false)
 	_register_interactable("wardrobe_4_outfits", "[E] 👔 Mở Tủ Trang Phục (4 Bộ Quân Phục & Thường Phục)", ward_pos + Vector3(-0.55, 1.10, 0.0), 2.7)
 
-	# 6. Spinning 3-Blade Ceiling Fan + Sculpted Fixtures + 2 Real Soft-Shadow Lights + 1 Fill Bounce
+	# 6. Spinning 3-Blade Ceiling Fan + Warm-White LED Fixtures + Soft Unshadowed Fill Lights (Metal 60 FPS!)
+	_register_activity_slot("lounge_stand", "idle", Vector3(-2.35, 0.0, 0.80), -PI * 0.5, 0.0)
 	var fan_rotor := InteriorVisualUtils.add_ceiling_fan(_room_root, Vector3(0.0, room_h, 0.20), m_wood, m_gold)
 	_ceiling_fans.append(fan_rotor)
-	InteriorVisualUtils.add_ceiling_fixture(_room_root, Vector3(-3.6, room_h,  0.20), Color(1.0, 0.88, 0.64), 0.36, 2.5)
-	InteriorVisualUtils.add_ceiling_fixture(_room_root, Vector3( 3.6, room_h, -0.20), Color(1.0, 0.89, 0.66), 0.36, 2.5)
-	InteriorVisualUtils.add_ceiling_fixture(_room_root, Vector3( 0.0, room_h, -3.40), Color(1.0, 0.90, 0.68), 0.30, 2.2)
+	InteriorVisualUtils.add_ceiling_fixture(_room_root, Vector3(-3.6, room_h,  0.20), Color(0.99, 0.98, 0.94), 0.36, 2.2)
+	InteriorVisualUtils.add_ceiling_fixture(_room_root, Vector3( 3.6, room_h, -0.20), Color(0.99, 0.98, 0.94), 0.36, 2.2)
+	InteriorVisualUtils.add_ceiling_fixture(_room_root, Vector3( 0.0, room_h, -3.40), Color(0.99, 0.98, 0.94), 0.30, 2.0)
 
-	InteriorVisualUtils.add_shadow_omni_light(_room_root, Vector3(-3.4, room_h - 0.55,  0.25), Color(1.0, 0.90, 0.72), 1.65, 14.5, 2.2, 1.08)
-	InteriorVisualUtils.add_shadow_omni_light(_room_root, Vector3( 3.4, room_h - 0.55, -0.35), Color(1.0, 0.91, 0.74), 1.65, 14.5, 2.2, 1.08)
-	InteriorVisualUtils.add_fill_omni_light(_room_root, Vector3(0.0, 2.10, 1.85), Color(0.98, 0.93, 0.84), 0.56, 15.0, 1.08)
+	InteriorVisualUtils.add_fill_omni_light(_room_root, Vector3(-3.4, room_h - 0.55,  0.25), Color(0.99, 0.98, 0.94), 1.30, 15.5, 1.05)
+	InteriorVisualUtils.add_fill_omni_light(_room_root, Vector3( 3.4, room_h - 0.55, -0.35), Color(0.99, 0.98, 0.94), 1.30, 15.5, 1.05)
+	InteriorVisualUtils.add_fill_omni_light(_room_root, Vector3( 0.0, 2.20,  1.85), Color(0.96, 0.97, 0.99), 0.55, 15.0, 1.05)
 
 
 # ==============================================================================
@@ -598,176 +628,175 @@ func _build_civilian_house(prof: Dictionary) -> void:
 	var bed_col: Color = prof["bedspread"]
 	var curt_col: Color = prof["curtain"]
 
-	InteriorVisualUtils.setup_interior_environment(
+	var house_env := InteriorVisualUtils.setup_interior_environment(
 		_room_root,
-		Color(0.13, 0.11, 0.09),
-		wall_col.lerp(Color(0.84, 0.78, 0.68), 0.45),
-		0.33,
-		0.38,
-		0.09
+		Color(0.76, 0.87, 0.95),
+		Color(0.95, 0.96, 0.98),
+		0.64,
+		0.28,
+		0.05
 	)
+	if house_env != null and house_env.environment != null:
+		house_env.environment.ambient_light_energy = 0.64
+		house_env.environment.ambient_light_color = Color(0.95, 0.96, 0.98)
 
-	# 100% PBR Materials (Classic Vietnamese Gach Bong Encaustic Floral Floor!)
+	# 100% PBR Bright Tropical Island Home Materials (Classic Vietnamese Gach Bong Floral Floor!)
 	var m_floor := _make_vietnam_tile_hoa_mat(floor_col, 0.625)
-	var m_wall := InteriorVisualUtils.make_pbr_mat("stucco_cream", wall_col, Vector3(0.38, 0.38, 0.38), 0.30, 0.90)
-	var m_dado := InteriorVisualUtils.make_pbr_mat("stucco_white", dado_col, Vector3(0.42, 0.42, 0.42), 0.24, 0.80)
-	var m_ceil := InteriorVisualUtils.make_pbr_mat("stucco_white", Color(0.96, 0.96, 0.93), Vector3(0.32, 0.32, 0.32), 0.16, 0.94)
-	var m_wood := InteriorVisualUtils.make_pbr_mat("wood_interior", wood_col, Vector3(0.55, 0.55, 0.55), 0.52, 0.58)
-	var m_wood_l := InteriorVisualUtils.make_pbr_mat("wood_deck", wood_col.lightened(0.20), Vector3(0.55, 0.55, 0.55), 0.46, 0.62)
-	var m_altar_wood := InteriorVisualUtils.make_pbr_mat("wood_interior", Color(0.64, 0.42, 0.30), Vector3(0.55, 0.55, 0.55), 0.55, 0.48)
-	var m_fab := InteriorVisualUtils.make_fabric_mat(fab_col, 0.88)
-	var m_pillow_acc := InteriorVisualUtils.make_fabric_mat(Color(0.94, 0.84, 0.56), 0.88)
-	var m_rug := InteriorVisualUtils.make_fabric_mat(dado_col.lerp(Color(0.76, 0.66, 0.52), 0.55), 0.94)
+	var m_wall := InteriorVisualUtils.make_pbr_mat("stucco_cream", wall_col, Vector3(0.38, 0.38, 0.38), 0.24, 0.88)
+	var m_dado := InteriorVisualUtils.make_pbr_mat("stucco_white", dado_col, Vector3(0.42, 0.42, 0.42), 0.20, 0.78)
+	var m_ceil := InteriorVisualUtils.make_pbr_mat("stucco_white", Color(0.98, 0.98, 0.97), Vector3(0.32, 0.32, 0.32), 0.14, 0.94)
+	var m_wood := InteriorVisualUtils.make_pbr_mat("wood_interior", wood_col, Vector3(0.55, 0.55, 0.55), 0.46, 0.56)
+	var m_wood_l := InteriorVisualUtils.make_pbr_mat("wood_deck", wood_col.lightened(0.18), Vector3(0.55, 0.55, 0.55), 0.40, 0.60)
+	var m_fab := InteriorVisualUtils.make_fabric_mat(fab_col, 0.86)
+	var m_pillow_acc := InteriorVisualUtils.make_fabric_mat(Color(0.98, 0.90, 0.62), 0.86)
+	var m_rug := InteriorVisualUtils.make_fabric_mat(dado_col.lerp(Color(0.94, 0.92, 0.86), 0.52), 0.92)
 	var m_bed := InteriorVisualUtils.make_fabric_mat(bed_col, 0.86)
-	var m_linen := InteriorVisualUtils.make_fabric_mat(Color(0.95, 0.96, 0.96), 0.86)
-	var m_cabinet_w := InteriorVisualUtils.make_pbr_mat("stucco_white", Color(0.95, 0.95, 0.93), Vector3(0.50, 0.50, 0.50), 0.16, 0.52)
-	var m_kitchen_tile := InteriorVisualUtils.make_pbr_mat("tile_floor_vn", Color(0.92, 0.96, 0.96), Vector3(0.85, 0.85, 0.85), 0.35, 0.35)
-	var m_granite := InteriorVisualUtils.make_pbr_mat("concrete_plaza", Color(0.30, 0.33, 0.36), Vector3(0.68, 0.68, 0.68), 0.30, 0.30, 0.08)
+	var m_linen := InteriorVisualUtils.make_fabric_mat(Color(0.97, 0.98, 0.99), 0.86)
+	var m_cabinet_w := InteriorVisualUtils.make_pbr_mat("stucco_white", Color(0.97, 0.97, 0.96), Vector3(0.50, 0.50, 0.50), 0.14, 0.48)
+	var m_kitchen_tile := InteriorVisualUtils.make_pbr_mat("tile_floor_vn", Color(0.94, 0.98, 0.98), Vector3(0.85, 0.85, 0.85), 0.30, 0.32)
+	var m_granite := InteriorVisualUtils.make_pbr_mat("concrete_plaza", Color(0.56, 0.60, 0.64), Vector3(0.68, 0.68, 0.68), 0.26, 0.30, 0.06)
 	var m_gold := WorldBuilderUtils.get_mat("gold")
 	var m_steel := WorldBuilderUtils.get_mat("stainless")
-	var m_black := InteriorVisualUtils.make_pbr_mat("naval_steel", Color(0.16, 0.18, 0.21), Vector3(0.60, 0.60, 0.60), 0.25, 0.42, 0.22)
-	var m_porcelain := _gloss_mat("ch_porcelain", Color(0.96, 0.97, 0.98), 0.18, 0.04)
-	var m_glass_top := _transparent_mat("ch_glass", Color(0.78, 0.90, 0.94, 0.30), 0.08)
-	var m_net_sheer := _transparent_mat("ch_net", Color(0.96, 0.98, 1.0, 0.28), 0.84)
-	var m_lamp_warm := InteriorVisualUtils.make_emissive_mat(Color(1.0, 0.96, 0.84), Color(1.0, 0.86, 0.58), 2.4)
-	var m_candle_amber := InteriorVisualUtils.make_emissive_mat(Color(1.0, 0.72, 0.24), Color(1.0, 0.54, 0.14), 3.0)
-	var m_incense_tip := InteriorVisualUtils.make_emissive_mat(Color(1.0, 0.30, 0.12), Color(1.0, 0.32, 0.10), 3.4)
-	var m_led_green := InteriorVisualUtils.make_emissive_mat(Color(0.24, 0.96, 0.44), Color(0.18, 1.0, 0.40), 2.0)
+	var m_black := InteriorVisualUtils.make_pbr_mat("naval_steel", Color(0.22, 0.25, 0.29), Vector3(0.60, 0.60, 0.60), 0.22, 0.42, 0.22)
+	var m_porcelain := _gloss_mat("ch_porcelain", Color(0.97, 0.98, 0.99), 0.18, 0.04)
+	var m_glass_top := _transparent_mat("ch_glass", Color(0.80, 0.92, 0.96, 0.28), 0.08)
+	var m_net_sheer := _transparent_mat("ch_net", Color(0.97, 0.99, 1.0, 0.26), 0.84)
+	var m_lamp_warm := InteriorVisualUtils.make_emissive_mat(Color(0.99, 0.98, 0.94), Color(0.99, 0.98, 0.92), 1.9)
+	var m_window_daylight := InteriorVisualUtils.make_emissive_mat(Color(0.76, 0.91, 0.99), Color(0.74, 0.90, 1.0), 0.72)
+	var m_led_green := InteriorVisualUtils.make_emissive_mat(Color(0.24, 0.96, 0.44), Color(0.18, 1.0, 0.40), 1.8)
 
-	# Appetizing Vietnamese culinary materials
-	var m_claypot := _gloss_mat("ch_claypot", Color(0.44, 0.18, 0.10), 0.68, 0.0)
-	var m_ca_kho := _gloss_mat("ch_ca_kho", Color(0.56, 0.22, 0.07), 0.22, 0.0)
-	var m_canh_chua := _gloss_mat("ch_canh_chua", Color(0.92, 0.66, 0.22), 0.18, 0.0)
-	var m_rice := _gloss_mat("ch_rice", Color(0.98, 0.97, 0.94), 0.74, 0.0)
-	var m_veg := _gloss_mat("ch_veg", Color(0.16, 0.54, 0.20), 0.42, 0.0)
-	var m_chili := _gloss_mat("ch_chili", Color(0.88, 0.14, 0.12), 0.34, 0.0)
-	var m_fish_sauce := _gloss_mat("ch_nuoc_mam", Color(0.74, 0.30, 0.08), 0.16, 0.0)
-	var m_steam := _transparent_mat("ch_steam", Color(0.96, 0.98, 1.0, 0.22), 0.90)
-	var m_bloom_red := _gloss_mat("ch_bloom_red", Color(0.86, 0.18, 0.20), 0.62, 0.0)
-	var m_bloom_yel := _gloss_mat("ch_bloom_yel", Color(0.96, 0.78, 0.16), 0.58, 0.0)
+	# Appetizing Vietnamese culinary & tropical fruit materials
+	var m_claypot := _gloss_mat("ch_claypot", Color(0.52, 0.24, 0.14), 0.65, 0.0)
+	var m_ca_kho := _gloss_mat("ch_ca_kho", Color(0.58, 0.24, 0.08), 0.22, 0.0)
+	var m_canh_chua := _gloss_mat("ch_canh_chua", Color(0.94, 0.68, 0.24), 0.18, 0.0)
+	var m_rice := _gloss_mat("ch_rice", Color(0.99, 0.98, 0.96), 0.74, 0.0)
+	var m_veg := _gloss_mat("ch_veg", Color(0.20, 0.62, 0.26), 0.42, 0.0)
+	var m_chili := _gloss_mat("ch_chili", Color(0.90, 0.18, 0.16), 0.34, 0.0)
+	var m_fish_sauce := _gloss_mat("ch_nuoc_mam", Color(0.76, 0.32, 0.10), 0.16, 0.0)
+	var m_steam := _transparent_mat("ch_steam", Color(0.97, 0.99, 1.0, 0.22), 0.90)
+	var m_bloom_red := _gloss_mat("ch_bloom_red", Color(0.90, 0.24, 0.32), 0.56, 0.0)
+	var m_bloom_yel := _gloss_mat("ch_bloom_yel", Color(0.98, 0.82, 0.22), 0.52, 0.0)
+	var m_fruit_orange := _gloss_mat("ch_fruit_orange", Color(0.98, 0.56, 0.14), 0.38, 0.0)
+	var m_fruit_magenta := _gloss_mat("ch_fruit_magenta", Color(0.90, 0.18, 0.44), 0.40, 0.0)
+	var m_pastel_sky := _gloss_mat("ch_pastel_sky", Color(0.46, 0.78, 0.96), 0.44, 0.0)
+	var m_pastel_mint := _gloss_mat("ch_pastel_mint", Color(0.44, 0.84, 0.66), 0.46, 0.0)
 
-	# 1. Sealed Room Shell + Painted Dado + Ceiling Wood Trim
-	_build_room_shell(room_w, room_d, room_h, m_floor, m_wall, m_ceil, m_wood)
+	# 1. Sealed Room Shell + Bright Painted Dado + Light Coastal Wood Trim
+	_build_room_shell(room_w, room_d, room_h, m_floor, m_wall, m_ceil, m_wood_l)
 	_add_box(Vector3(0.0, 0.52, -hd + 0.022), Vector3(room_w - 0.1, 1.04, 0.044), m_dado, false, false)
 	_add_box(Vector3(-hw + 0.022, 0.52, 0.0), Vector3(0.044, 1.04, room_d - 0.1), m_dado, false, false)
 	_add_box(Vector3( hw - 0.022, 0.52, 0.0), Vector3(0.044, 1.04, room_d - 0.1), m_dado, false, false)
-	# Dado wooden chair rail molding
+	# Light oak dado chair rail molding
 	_add_box(Vector3(0.0, 1.05, -hd + 0.04), Vector3(room_w - 0.1, 0.05, 0.04), m_wood_l, false, false)
 	_add_box(Vector3(-hw + 0.04, 1.05, 0.0), Vector3(0.04, 0.05, room_d - 0.1), m_wood_l, false, false)
 	_add_box(Vector3( hw - 0.04, 1.05, 0.0), Vector3(0.04, 0.05, room_d - 0.1), m_wood_l, false, false)
 	for bz: float in [-2.2, 2.2]:
-		_add_box(Vector3(0.0, room_h - 0.08, bz), Vector3(room_w - 0.1, 0.14, 0.16), m_wood, false, false)
+		_add_box(Vector3(0.0, room_h - 0.08, bz), Vector3(room_w - 0.1, 0.12, 0.14), m_wood_l, false, false)
 
-	# Live Scenic Coastal Windows (facing INTO room cleanly on mirrored or normal layouts!)
+	# Live Sunlit Ocean-View Coastal Windows with Pastel Cream/Sky-Blue Curtains + Luminous Sky Glass Frame!
 	var liv_wall_x := (-hw + 0.02) * m
 	var liv_win_rot := PI * 0.5 if m > 0.0 else -PI * 0.5
 	var bed_wall_x := (hw - 0.02) * m
 	var bed_win_rot := -PI * 0.5 if m > 0.0 else PI * 0.5
 
-	# Living-room coastal window above carved sofa (curtain bottom at Y=1.03m, clear of sofa!)
-	InteriorVisualUtils.add_scenic_window(
-		_room_root, Vector3(liv_wall_x, 1.98, 0.55), liv_win_rot, 1.85, 1.28,
-		curt_col, 1, true, true, true, m_wood
-	)
-	# Bedroom coastal window with draped curtains & sunlit shaft
-	InteriorVisualUtils.add_scenic_window(
-		_room_root, Vector3(bed_wall_x, 1.98, 2.55), bed_win_rot, 1.65, 1.24,
-		curt_col, 0, true, true, true, m_wood
-	)
-	# Kitchen harbor-view coastal window (no curtains near gas stove!)
-	InteriorVisualUtils.add_scenic_window(
-		_room_root, Vector3(bed_wall_x, 2.02, -2.85), bed_win_rot, 1.48, 1.12,
-		curt_col, 2, false, false, true, m_wood
-	)
+	# Living-room sunlit ocean-view window above bright sofa
+	_build_sunlit_ocean_window(Vector3(liv_wall_x, 1.98, 0.55), liv_win_rot, 1.90, 1.32, curt_col, 1, true, m_wood_l, m_window_daylight)
+	# Bedroom ocean-view window with fresh pastel curtains
+	_build_sunlit_ocean_window(Vector3(bed_wall_x, 1.98, 2.55), bed_win_rot, 1.68, 1.26, curt_col, 0, true, m_wood_l, m_window_daylight)
+	# Kitchen harbor-view coastal window (no curtains near stove!)
+	_build_sunlit_ocean_window(Vector3(bed_wall_x, 2.02, -2.85), bed_win_rot, 1.52, 1.14, curt_col, 2, false, m_wood_l, m_window_daylight)
 
-	# 2. Verified Forward-Facing SpawnPoint & South Exit Door (-basis.z = North into room!)
+	# 2. Verified Forward-Facing SpawnPoint & South Exit Door (-basis.z = North into sunlit living room!)
 	_spawn_point.transform = Transform3D(Basis.IDENTITY, Vector3(0.0, 0.08, hd - 1.95))
-	_build_exit_door(Vector3(0.0, 0.0, hd - 0.05), 1.35, 2.20, m_wood, m_gold)
+	_build_exit_door(Vector3(0.0, 0.0, hd - 0.05), 1.35, 2.20, m_wood_l, m_gold)
 
-	# 3. Dignified Family Ancestral Altar (Ban Tho Gia Tien — North Wall Center)
-	var altar_pos := Vector3(-0.35 * m, 0.0, -hd + 0.42)
-	_add_box(altar_pos + Vector3(0.0, 0.62, 0.0), Vector3(1.56, 1.24, 0.58), m_altar_wood, true, true)
-	_add_box(altar_pos + Vector3(0.0, 1.26, 0.0), Vector3(1.68, 0.06, 0.66), m_wood_l, false, true)
-	# Carved side altar brackets & crimson-gold altar valance cloth
-	_add_box(altar_pos + Vector3(0.0, 1.07, 0.305), Vector3(1.42, 0.34, 0.025), m_fab, false, false)
-	_add_box(altar_pos + Vector3(0.0, 1.07, 0.322), Vector3(0.46, 0.22, 0.015), m_gold, false, false)
-	# Crisp framed Vietnamese ancestral calligraphy scroll ("ĐỨC LƯU QUANG" + keepsake portrait)
-	InteriorVisualUtils.add_framed_artwork(
-		_room_root, Vector3(-0.35 * m, 2.18, -hd + 0.03), 0.0, Vector2(1.16, 1.16),
-		"interiors/civilian/family_altar_scroll.png", m_gold, 0.09
+	# 3. Cozy North Wall Centerpiece: Sunlit Ocean-View Picture Window + Family Bookcase + Warm Framed Family Photos!
+	#    (ZERO dark standing altars, ZERO glowing red incense sticks, ZERO glowing candles!)
+	var focal_x := -0.35 * m
+	_build_sunlit_ocean_window(Vector3(focal_x, 2.16, -hd + 0.02), 0.0, 1.72, 1.16, curt_col, 0, true, m_wood_l, m_window_daylight)
+	_build_family_bookcase(
+		Vector3(focal_x, 0.0, -hd + 0.28),
+		m_wood_l, m_cabinet_w, m_fab, m_pastel_sky, m_pastel_mint, m_bloom_yel, m_fruit_orange, m_porcelain, m_veg
 	)
-	# Brass incense bowl (bat huong) + 5 incense sticks with glowing amber-red embers
-	_add_cylinder(altar_pos + Vector3(0.0, 1.38, 0.10), 0.115, 0.085, 0.18, m_gold, false, false)
-	for ix: float in [-0.04, -0.02, 0.0, 0.02, 0.04]:
-		_add_cylinder(altar_pos + Vector3(ix, 1.54, 0.10), 0.005, 0.005, 0.18, m_wood_l, false, false)
-		_add_box(altar_pos + Vector3(ix, 1.635, 0.10), Vector3(0.016, 0.016, 0.016), m_incense_tip, false, false)
-	# Twin brass warm-amber altar candles (emissive only, 0 dynamic lights!)
-	for cx: float in [-0.58, 0.58]:
-		_add_cylinder(altar_pos + Vector3(cx, 1.38, 0.04), 0.035, 0.058, 0.18, m_gold, false, false)
-		_add_cylinder(altar_pos + Vector3(cx, 1.53, 0.04), 0.036, 0.030, 0.13, m_candle_amber, false, false)
-	# Twin porcelain flower vases with vibrant red & yellow blossoms
-	_build_flower_vase(altar_pos + Vector3(-0.42, 1.29, -0.10), m_porcelain, m_bloom_red, m_bloom_yel, m_veg)
-	_build_flower_vase(altar_pos + Vector3( 0.42, 1.29, -0.10), m_porcelain, m_bloom_yel, m_bloom_red, m_veg)
-	# Offering fruit plate (mam ngu qua) + 3 tiny tea offering cups
-	_add_cylinder(altar_pos + Vector3(0.0, 1.32, -0.12), 0.15, 0.08, 0.055, m_gold, false, false)
-	_add_sphere(altar_pos + Vector3(-0.04, 1.39, -0.12), 0.055, m_veg)
-	_add_sphere(altar_pos + Vector3( 0.05, 1.38, -0.10), 0.048, m_bloom_yel)
-	_add_sphere(altar_pos + Vector3( 0.00, 1.43, -0.14), 0.042, m_chili)
-	for tx: float in [-0.14, 0.0, 0.14]:
-		_add_cylinder(altar_pos + Vector3(tx, 1.32, 0.24), 0.024, 0.018, 0.035, m_porcelain, false, false)
+	# Warm framed family & coastal island memories gallery flanking the sunlit window
+	InteriorVisualUtils.add_framed_artwork(
+		_room_root, Vector3(focal_x - 1.52 * m, 2.02, -hd + 0.03), 0.0, Vector2(0.76, 0.56),
+		"interiors/military/art_truong_sa_sunrise.png", m_wood_l, 0.06
+	)
+	InteriorVisualUtils.add_framed_artwork(
+		_room_root, Vector3(focal_x + 1.52 * m, 2.02, -hd + 0.03), 0.0, Vector2(0.76, 0.56),
+		"street/poster_truong_sa_1.png", m_wood_l, 0.05
+	)
 
-	# 4. Phong Khach: Sculpted Vietnamese Wooden Salon Sofa + 2 Armchairs + Glass Tea Table
+	# Only 2 elder-family houses (house 3 Chu Hai & house 5 Anh Tuan) get a compact, tasteful wall-mounted light-wood ancestral shelf!
+	if bool(prof.get("elder_shelf", false)):
+		_build_elder_wall_shelf(
+			Vector3((-hw + 0.16) * m, 2.15, -2.95),
+			liv_win_rot,
+			m_wood_l, m_porcelain, m_bloom_yel, m_veg, m_gold
+		)
+
+	# 4. Phong Khach: Bright Fabric Sofa Set + Glass Tea Table with Tropical Fruit Platter & Porcelain Teapot
 	var sofa_x := -4.75 * m
 	var sofa_yaw := PI * 0.5 if m > 0.0 else -PI * 0.5
 	var tbl_x := -3.55 * m
-	# Woven living-room rug under salon
+	# Fresh coastal woven living-room rug under salon
 	_add_box(Vector3(-4.05 * m, 0.008, 0.55), Vector3(2.45, 0.016, 3.25), m_rug, false, false)
-	_build_sofa(Vector3(sofa_x, 0.0, 0.55), sofa_yaw, 2.08, m_wood, m_fab, m_pillow_acc)
-	# Carved wooden glass-top tea table
-	_add_box(Vector3(tbl_x, 0.45, 0.55), Vector3(0.78, 0.065, 1.26), m_wood, true, true)
+	_build_sofa(Vector3(sofa_x, 0.0, 0.55), sofa_yaw, 2.08, m_wood_l, m_fab, m_pillow_acc)
+	# Light-oak glass-top tea table
+	_add_box(Vector3(tbl_x, 0.45, 0.55), Vector3(0.78, 0.065, 1.26), m_wood_l, true, false)
 	_add_box(Vector3(tbl_x, 0.488, 0.55), Vector3(0.62, 0.016, 1.06), m_glass_top, false, false)
 	_add_box(Vector3(tbl_x, 0.16, 0.55), Vector3(0.62, 0.035, 1.06), m_wood_l, false, false)
 	for lx: float in [-0.32, 0.32]:
 		for lz: float in [-0.54, 0.54]:
-			_add_box(Vector3(tbl_x + lx, 0.22, 0.55 + lz), Vector3(0.06, 0.44, 0.06), m_wood, false, true)
-	# Porcelain teapot & 3 cups on tea table
-	_build_teapot(Vector3(tbl_x, 0.50, 0.42), m_porcelain, m_gold)
+			_add_box(Vector3(tbl_x + lx, 0.22, 0.55 + lz), Vector3(0.06, 0.44, 0.06), m_wood, false, false)
+	# Porcelain teapot, 3 tea cups & colorful tropical fruit platter on tea table!
+	_build_teapot(Vector3(tbl_x, 0.50, 0.26), m_porcelain, m_gold)
 	for cx_off: float in [-0.14, 0.0, 0.14]:
-		_add_cylinder(Vector3(tbl_x + cx_off, 0.525, 0.72), 0.03, 0.024, 0.052, m_porcelain, false, false)
-	_build_armchair(Vector3(tbl_x, 0.0, -0.78), 0.0, m_wood, m_fab, m_pillow_acc)
-	_build_armchair(Vector3(tbl_x, 0.0,  1.88), PI, m_wood, m_fab, m_pillow_acc)
+		_add_cylinder(Vector3(tbl_x + cx_off, 0.525, 0.48), 0.03, 0.024, 0.052, m_porcelain, false, false)
+	_build_fruit_platter(
+		Vector3(tbl_x, 0.505, 0.84),
+		m_wood_l, m_veg, m_bloom_yel, m_fruit_orange, m_fruit_magenta
+	)
+	_build_armchair(Vector3(tbl_x, 0.0, -0.78), 0.0, m_wood_l, m_fab, m_pillow_acc)
+	_build_armchair(Vector3(tbl_x, 0.0,  1.88), PI, m_wood_l, m_fab, m_pillow_acc)
 	_register_activity_slot("watch_tv", "sit_chair", Vector3(tbl_x, 0.0, 1.82), 0.0, 0.535)
 
-	# Classic Vietnamese Red-Gold Tear-Off Wall Calendar ("LỊCH TRƯỜNG SA") on Living Wall!
-	InteriorVisualUtils.add_framed_artwork(
-		_room_root, Vector3((-hw + 0.03) * m, 1.88, -2.05), liv_win_rot, Vector2(0.64, 0.80),
-		"interiors/civilian/truong_sa_calendar.png", m_gold, 0.06
-	)
-	# Potted indoor plant in living room front corner
-	InteriorVisualUtils.add_potted_plant(_room_root, Vector3(-4.85 * m, 0.0, -3.55), 0.92)
+	# Gently Rotating Coastal Standing Fan beside Living & Dining zone (animated in _process!)
+	_build_standing_fan(Vector3(-2.15 * m, 0.0, 2.35), 0.42 * m, m_cabinet_w, m_steel, m_pastel_sky)
 
-	# 5. Live VTV1 Broadcast TV (512x320, 10 Hz) on Wooden Console + Stereo Speakers
+	# Classic Vietnamese Tear-Off Wall Calendar ("LỊCH TRƯỜNG SA") + Warm Family Photo on Living Wall
+	InteriorVisualUtils.add_framed_artwork(
+		_room_root, Vector3((-hw + 0.03) * m, 1.86, -1.42), liv_win_rot, Vector2(0.60, 0.76),
+		"interiors/civilian/truong_sa_calendar.png", m_wood_l, 0.05
+	)
+	# Lush potted indoor houseplants brightening corners!
+	InteriorVisualUtils.add_potted_plant(_room_root, Vector3(-4.85 * m, 0.0, -3.55), 0.96)
+	InteriorVisualUtils.add_potted_plant(_room_root, Vector3( 1.25 * m, 0.0,  3.65), 0.86)
+	InteriorVisualUtils.add_potted_plant(_room_root, Vector3(-1.68 * m, 0.0, -3.82), 0.80)
+
+	# 5. Live Bright Coastal VTV1 Smart TV (512x320, 10 Hz) on Light-Oak Console + Stereo Speakers
 	var tv_x := -3.45 * m
 	var tv_z := -hd + 0.46
-	_add_box(Vector3(tv_x, 0.32, tv_z), Vector3(1.66, 0.64, 0.46), m_wood, true, true)
-	_add_box(Vector3(tv_x, 0.655, tv_z), Vector3(1.74, 0.04, 0.50), m_wood_l, false, false)
+	_add_box(Vector3(tv_x, 0.32, tv_z), Vector3(1.66, 0.64, 0.46), m_wood_l, true, false)
+	_add_box(Vector3(tv_x, 0.655, tv_z), Vector3(1.74, 0.04, 0.50), m_cabinet_w, false, false)
 	# Drawer fronts & brass pulls on TV console
-	_add_box(Vector3(tv_x - 0.40, 0.30, tv_z + 0.235), Vector3(0.66, 0.44, 0.02), m_wood_l, false, false)
-	_add_box(Vector3(tv_x + 0.40, 0.30, tv_z + 0.235), Vector3(0.66, 0.44, 0.02), m_wood_l, false, false)
+	_add_box(Vector3(tv_x - 0.40, 0.30, tv_z + 0.235), Vector3(0.66, 0.44, 0.02), m_cabinet_w, false, false)
+	_add_box(Vector3(tv_x + 0.40, 0.30, tv_z + 0.235), Vector3(0.66, 0.44, 0.02), m_cabinet_w, false, false)
 	_add_box(Vector3(tv_x - 0.40, 0.34, tv_z + 0.25), Vector3(0.14, 0.03, 0.02), m_gold, false, false)
 	_add_box(Vector3(tv_x + 0.40, 0.34, tv_z + 0.25), Vector3(0.14, 0.03, 0.02), m_gold, false, false)
-	# Set-top satellite receiver with green LED + twin black bookshelf speakers
+	# Set-top satellite receiver with green LED + twin sleek bookshelf speakers
 	_add_box(Vector3(tv_x - 0.42 * m, 0.705, tv_z + 0.08), Vector3(0.32, 0.06, 0.20), m_black, false, false)
 	_add_box(Vector3(tv_x - 0.30 * m, 0.705, tv_z + 0.185), Vector3(0.03, 0.015, 0.01), m_led_green, false, false)
 	for sp_x: float in [-0.74, 0.74]:
-		_add_box(Vector3(tv_x + sp_x, 0.86, tv_z + 0.04), Vector3(0.18, 0.36, 0.20), m_black, false, true)
+		_add_box(Vector3(tv_x + sp_x, 0.86, tv_z + 0.04), Vector3(0.18, 0.36, 0.20), m_black, false, false)
 		var woofer := _add_cylinder(Vector3(tv_x + sp_x, 0.80, tv_z + 0.145), 0.055, 0.055, 0.012, m_steel, false, false)
 		woofer.rotation.x = PI * 0.5
 		var tweeter := _add_cylinder(Vector3(tv_x + sp_x, 0.94, tv_z + 0.145), 0.032, 0.032, 0.012, m_gold, false, false)
 		tweeter.rotation.x = PI * 0.5
-	# Flat-screen TV bezel & live VTV1 screen
+	# Modern slim flat-screen TV bezel & live coastal VTV1 screen
 	_add_box(Vector3(tv_x, 0.76, tv_z), Vector3(0.24, 0.20, 0.09), m_black, false, false)
-	_add_box(Vector3(tv_x, 1.24, tv_z), Vector3(1.42, 0.86, 0.07), m_black, false, true)
+	_add_box(Vector3(tv_x, 1.24, tv_z), Vector3(1.42, 0.86, 0.07), m_black, false, false)
 	_build_vtv1_screen(Vector3(tv_x, 1.24, tv_z + 0.044), Vector2(1.32, 0.76))
 
 	# 6. Ban An Gia Dinh with Appetizing Detailed Vietnamese Meal ("family_meal", +35 stamina)
@@ -902,16 +931,222 @@ func _build_civilian_house(prof: Dictionary) -> void:
 		var bh := 0.20 + float(bi % 3) * 0.03
 		_add_box(Vector3(bx * m, 1.69 + bh * 0.5, hd - 0.17), Vector3(0.09, bh, 0.17), b_mats[bi % b_mats.size()], false, false)
 	_register_activity_slot("study", "study_class", desk_pos + Vector3(0.10 * m, 0.0, -0.58), PI, 0.47)
+	# Extra lively family slots for room-local indoor walking (preserved AFTER all Wave 1 slots!)
+	_register_activity_slot("sofa_tea", "drink_tea", Vector3(sofa_x + 0.14 * m, 0.0, 0.55), -sofa_yaw, 0.535)
+	_register_activity_slot("bookcase_browse", "idle", Vector3(focal_x, 0.0, -hd + 1.15), 0.0, 0.0)
 
-	# 10. Spinning 3-Blade Ceiling Fan + Sculpted Fixtures + 2 Real Soft-Shadow Lights + 1 Fill Bounce
-	var fan_rotor := InteriorVisualUtils.add_ceiling_fan(_room_root, Vector3(0.0, room_h, 0.10), m_wood, m_gold)
+	# Colorful Kids' Drawing & Toy Corner beside the study desk!
+	_build_kids_toy_corner(
+		Vector3(-2.15 * m, 0.0, hd - 0.85),
+		Vector3(-3.85 * m, 2.34, hd - 0.04),
+		m_wood_l, m_linen, m_bloom_red, m_bloom_yel, m_pastel_sky, m_pastel_mint, m_fruit_orange
+	)
+
+	# 10. Spinning 3-Blade Ceiling Fan + Bright Warm-White LED Ceiling Lights + Soft Unshadowed Fill (Metal 60 FPS!)
+	var fan_rotor := InteriorVisualUtils.add_ceiling_fan(_room_root, Vector3(0.0, room_h, 0.10), m_wood_l, m_steel)
 	_ceiling_fans.append(fan_rotor)
-	InteriorVisualUtils.add_ceiling_fixture(_room_root, Vector3(-1.4 * m, room_h, -0.8), Color(1.0, 0.89, 0.66), 0.30, 2.3)
-	InteriorVisualUtils.add_ceiling_fixture(_room_root, Vector3( 2.8 * m, room_h,  1.6), Color(1.0, 0.87, 0.62), 0.28, 2.1)
+	InteriorVisualUtils.add_ceiling_fixture(_room_root, Vector3(-1.4 * m, room_h, -0.8), Color(0.99, 0.98, 0.94), 0.32, 2.2)
+	InteriorVisualUtils.add_ceiling_fixture(_room_root, Vector3( 2.8 * m, room_h,  1.6), Color(0.99, 0.98, 0.94), 0.30, 2.1)
+	InteriorVisualUtils.add_ceiling_fixture(_room_root, Vector3(-2.4 * m, room_h,  1.8), Color(0.99, 0.98, 0.94), 0.28, 2.0)
 
-	InteriorVisualUtils.add_shadow_omni_light(_room_root, Vector3(-1.1 * m, room_h - 0.50, -0.35), Color(1.0, 0.91, 0.74), 1.68, 13.0, 2.1, 1.08)
-	InteriorVisualUtils.add_shadow_omni_light(_room_root, Vector3( 2.8 * m, room_h - 0.50,  1.25), Color(1.0, 0.88, 0.70), 1.22, 10.5, 2.1, 1.10)
-	InteriorVisualUtils.add_fill_omni_light(_room_root, Vector3(-2.6 * m, 2.15, 1.95), Color(0.98, 0.92, 0.80), 0.50, 10.5, 1.08)
+	InteriorVisualUtils.add_fill_omni_light(_room_root, Vector3(-1.2 * m, room_h - 0.48, -0.35), Color(0.99, 0.98, 0.94), 1.25, 14.5, 1.04)
+	InteriorVisualUtils.add_fill_omni_light(_room_root, Vector3( 2.8 * m, room_h - 0.48,  1.10), Color(0.99, 0.98, 0.94), 1.05, 12.5, 1.05)
+	InteriorVisualUtils.add_fill_omni_light(_room_root, Vector3(-2.6 * m, 2.25,  1.85), Color(0.95, 0.97, 1.00), 0.62, 12.0, 1.05)
+
+
+# ==============================================================================
+# V3.0 WAVE 2 COZY FAMILY HOME PROP BUILDERS (cast_shadow = OFF on small props!)
+# ==============================================================================
+func _build_sunlit_ocean_window(
+	pos: Vector3,
+	rot_y: float,
+	width: float,
+	height: float,
+	curt_col: Color,
+	view_variant: int,
+	with_curtains: bool,
+	m_frame: Material,
+	m_daylight_glass: Material
+) -> void:
+	var win := InteriorVisualUtils.add_scenic_window(
+		_room_root, pos, rot_y, width, height, curt_col, view_variant, true, with_curtains, true, m_frame
+	)
+	# Crisp soft sky-blue luminous perimeter glass trim radiating bright daylight into the home
+	_add_box_to(win, Vector3(0.0, height * 0.5 - 0.015, 0.06), Vector3(width - 0.04, 0.032, 0.02), m_daylight_glass, false, false)
+	_add_box_to(win, Vector3(0.0, -height * 0.5 + 0.015, 0.06), Vector3(width - 0.04, 0.032, 0.02), m_daylight_glass, false, false)
+	_add_box_to(win, Vector3(-width * 0.5 + 0.015, 0.0, 0.06), Vector3(0.032, height - 0.04, 0.02), m_daylight_glass, false, false)
+	_add_box_to(win, Vector3( width * 0.5 - 0.015, 0.0, 0.06), Vector3(0.032, height - 0.04, 0.02), m_daylight_glass, false, false)
+
+
+func _build_family_bookcase(
+	pos: Vector3,
+	m_wood_l: Material,
+	m_cabinet_w: Material,
+	m_b1: Material,
+	m_b2: Material,
+	m_b3: Material,
+	m_b4: Material,
+	m_b5: Material,
+	m_porcelain: Material,
+	m_leaf: Material
+) -> void:
+	var bc := Node3D.new()
+	bc.name = "FamilyBookcase"
+	bc.position = pos
+	_room_root.add_child(bc)
+
+	# Low bright oak & white family bookcase (1.62m wide x 1.10m tall x 0.36m deep — clear beneath sunlit window!)
+	_add_box_to(bc, Vector3(0.0, 0.55, -0.15), Vector3(1.62, 1.10, 0.04), m_cabinet_w, true, false)
+	_add_box_to(bc, Vector3(-0.79, 0.55, 0.0), Vector3(0.05, 1.10, 0.36), m_wood_l, false, false)
+	_add_box_to(bc, Vector3( 0.79, 0.55, 0.0), Vector3(0.05, 1.10, 0.36), m_wood_l, false, false)
+	for sy: float in [0.06, 0.40, 0.74, 1.09]:
+		_add_box_to(bc, Vector3(0.0, sy, 0.0), Vector3(1.64, 0.045, 0.38), m_wood_l, false, false)
+	# Colorful books neatly arranged on lower & middle shelves
+	var mats: Array[Material] = [m_b1, m_b2, m_b3, m_b4, m_b5, m_porcelain]
+	for shelf_i in range(2):
+		var base_y := 0.425 if shelf_i == 0 else 0.765
+		for bi in range(11):
+			var bx := -0.64 + float(bi) * 0.125
+			var bh := 0.18 + float((bi + shelf_i * 2) % 3) * 0.032
+			_add_box_to(bc, Vector3(bx, base_y + bh * 0.5, 0.02), Vector3(0.085, bh, 0.18), mats[(bi + shelf_i * 3) % mats.size()], false, false)
+	# Bright coral keepsake bowl, framed mini family photo & potted mini fern on top of bookcase!
+	_add_box_to(bc, Vector3(-0.46, 1.24, -0.02), Vector3(0.24, 0.28, 0.03), m_wood_l, false, false)
+	_add_box_to(bc, Vector3(-0.46, 1.24,  0.00), Vector3(0.18, 0.22, 0.015), m_b2, false, false)
+	_add_box_to(bc, Vector3( 0.00, 1.18,  0.02), Vector3(0.28, 0.14, 0.16), m_porcelain, false, false)
+	_add_box_to(bc, Vector3( 0.48, 1.20,  0.00), Vector3(0.18, 0.18, 0.18), m_porcelain, false, false)
+	_add_box_to(bc, Vector3( 0.48, 1.34,  0.00), Vector3(0.26, 0.14, 0.26), m_leaf, false, false)
+
+
+func _build_elder_wall_shelf(
+	pos: Vector3,
+	rot_y: float,
+	m_wood_l: Material,
+	m_porcelain: Material,
+	m_bloom: Material,
+	m_leaf: Material,
+	m_gold: Material
+) -> void:
+	# Compact, tasteful wall-mounted light-wood ancestral shelf (Y = 2.15m, width = 0.85m, ZERO glowing red embers/flames!)
+	var shelf := Node3D.new()
+	shelf.name = "ElderWallShelf"
+	shelf.position = pos
+	shelf.rotation.y = rot_y
+	_room_root.add_child(shelf)
+
+	_add_box_to(shelf, Vector3(0.0, 0.0, 0.10), Vector3(0.85, 0.045, 0.26), m_wood_l, false, false)
+	_add_box_to(shelf, Vector3(-0.34, -0.10, 0.08), Vector3(0.045, 0.18, 0.20), m_wood_l, false, false)
+	_add_box_to(shelf, Vector3( 0.34, -0.10, 0.08), Vector3(0.045, 0.18, 0.20), m_wood_l, false, false)
+	# Subtle light-wood framed keepsake plaque & two tidy porcelain flower vases (NO incense, NO candles!)
+	_add_box_to(shelf, Vector3(0.0, 0.24, 0.02), Vector3(0.32, 0.38, 0.03), m_wood_l, false, false)
+	_add_box_to(shelf, Vector3(0.0, 0.24, 0.038), Vector3(0.24, 0.30, 0.012), m_gold, false, false)
+	for sx: float in [-0.28, 0.28]:
+		InteriorVisualUtils.add_cyl(shelf, Vector3(sx, 0.11, 0.10), 0.032, 0.046, 0.16, m_porcelain, false, false, 10)
+		_add_box_to(shelf, Vector3(sx, 0.22, 0.10), Vector3(0.07, 0.06, 0.07), m_leaf, false, false)
+		_add_box_to(shelf, Vector3(sx, 0.26, 0.10), Vector3(0.055, 0.05, 0.055), m_bloom, false, false)
+
+
+func _build_fruit_platter(
+	pos: Vector3,
+	m_tray: Material,
+	m_green: Material,
+	m_yellow: Material,
+	m_orange: Material,
+	m_magenta: Material
+) -> void:
+	# Colorful Vietnamese tropical fruit platter (pomelo, mango, dragon fruit & tangerines!)
+	_add_cylinder(pos + Vector3(0.0, 0.012, 0.0), 0.18, 0.15, 0.022, m_tray, false, false)
+	_add_sphere(pos + Vector3(-0.05, 0.075, -0.03), 0.060, m_green, false)    # Pomelo (buoi)
+	_add_sphere(pos + Vector3( 0.06, 0.068, -0.02), 0.052, m_magenta, false)  # Dragon fruit (thanh long)
+	_add_sphere(pos + Vector3( 0.00, 0.062,  0.06), 0.048, m_yellow, false)   # Mango (xoai)
+	_add_sphere(pos + Vector3(-0.07, 0.054,  0.06), 0.036, m_orange, false)   # Tangerine (quyt)
+	_add_sphere(pos + Vector3( 0.08, 0.054,  0.06), 0.036, m_orange, false)   # Tangerine
+
+
+func _build_standing_fan(pos: Vector3, base_yaw: float, m_white: Material, m_steel: Material, m_blade: Material) -> void:
+	# Gently oscillating coastal standing pedestal fan (animated smoothly in _process, cast_shadow = OFF!)
+	var fan := Node3D.new()
+	fan.name = "StandingFan"
+	fan.position = pos
+	fan.rotation.y = base_yaw
+	_room_root.add_child(fan)
+
+	InteriorVisualUtils.add_cyl(fan, Vector3(0.0, 0.025, 0.0), 0.20, 0.23, 0.05, m_white, false, false, 14)
+	InteriorVisualUtils.add_cyl(fan, Vector3(0.0, 0.56, 0.0), 0.018, 0.024, 1.06, m_steel, false, false, 10)
+	_add_box_to(fan, Vector3(0.0, 0.68, 0.035), Vector3(0.06, 0.14, 0.04), m_blade, false, false)
+
+	var osc_head := Node3D.new()
+	osc_head.name = "StandingFanHead"
+	osc_head.position = Vector3(0.0, 1.14, 0.0)
+	fan.add_child(osc_head)
+	_standing_fan_heads.append(osc_head)
+
+	# Motor housing + protective wire ring cage
+	var motor := InteriorVisualUtils.add_cyl(osc_head, Vector3(0.0, 0.0, -0.05), 0.065, 0.060, 0.14, m_white, false, false, 12)
+	motor.rotation.x = PI * 0.5
+	var rim := TorusMesh.new()
+	rim.inner_radius = 0.21
+	rim.outer_radius = 0.23
+	rim.rings = 16
+	rim.ring_segments = 8
+	rim.material = m_steel
+	var rim_mi := MeshInstance3D.new()
+	rim_mi.mesh = rim
+	rim_mi.position = Vector3(0.0, 0.0, 0.06)
+	rim_mi.rotation.x = PI * 0.5
+	rim_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	osc_head.add_child(rim_mi)
+
+	# Spinning 3-blade rotor
+	var rotor := Node3D.new()
+	rotor.name = "StandingFanRotor"
+	rotor.position = Vector3(0.0, 0.0, 0.055)
+	osc_head.add_child(rotor)
+	_standing_fan_rotors.append(rotor)
+
+	var hub := InteriorVisualUtils.add_cyl(rotor, Vector3.ZERO, 0.042, 0.042, 0.04, m_white, false, false, 10)
+	hub.rotation.x = PI * 0.5
+	for bi in range(3):
+		var arm := Node3D.new()
+		arm.rotation.z = float(bi) * (TAU / 3.0)
+		rotor.add_child(arm)
+		var bl := _add_box_to(arm, Vector3(0.0, 0.115, 0.0), Vector3(0.065, 0.165, 0.010), m_blade, false, false)
+		bl.rotation.y = 0.25
+
+
+func _build_kids_toy_corner(
+	rug_pos: Vector3,
+	wall_art_pos: Vector3,
+	m_wood_l: Material,
+	m_white: Material,
+	m_red: Material,
+	m_yellow: Material,
+	m_sky: Material,
+	m_mint: Material,
+	m_orange: Material
+) -> void:
+	# Bright pastel kids' play mat + wooden toy blocks + miniature coastal sailboat + wall kids' drawings!
+	var m_play_rug := InteriorVisualUtils.make_fabric_mat(Color(0.96, 0.90, 0.66), 0.92)
+	_add_box(rug_pos + Vector3(0.0, 0.008, 0.0), Vector3(1.18, 0.016, 0.92), m_play_rug, false, false)
+	# Stacked colorful wooden blocks
+	_add_box(rug_pos + Vector3(-0.28, 0.065,  0.14), Vector3(0.11, 0.11, 0.11), m_red, false, false)
+	_add_box(rug_pos + Vector3(-0.15, 0.065,  0.16), Vector3(0.11, 0.11, 0.11), m_sky, false, false)
+	_add_box(rug_pos + Vector3(-0.22, 0.170,  0.15), Vector3(0.10, 0.10, 0.10), m_yellow, false, false)
+	_add_box(rug_pos + Vector3(-0.34, 0.055, -0.02), Vector3(0.09, 0.09, 0.09), m_mint, false, false)
+	# Miniature wooden sailboat toy
+	_add_box(rug_pos + Vector3(0.20, 0.055, 0.04), Vector3(0.28, 0.07, 0.12), m_wood_l, false, false)
+	_add_cylinder(rug_pos + Vector3(0.20, 0.18, 0.04), 0.008, 0.008, 0.22, m_wood_l, false, false)
+	_add_box(rug_pos + Vector3(0.24, 0.20, 0.04), Vector3(0.12, 0.14, 0.012), m_white, false, false)
+	# Pastel crayon & drawing pad on floor mat
+	_add_box(rug_pos + Vector3(0.02, 0.022, -0.18), Vector3(0.32, 0.012, 0.22), m_white, false, false)
+	_add_box(rug_pos + Vector3(-0.16, 0.028, -0.22), Vector3(0.09, 0.022, 0.06), m_orange, false, false)
+	# Colorful pinned kids' drawings gallery board on South wall above study desk (faces -Z into room!)
+	_add_box(wall_art_pos, Vector3(1.24, 0.62, 0.03), m_wood_l, false, false)
+	var art_cols: Array[Material] = [m_sky, m_mint, m_yellow]
+	for di in range(3):
+		var dx := -0.36 + float(di) * 0.36
+		_add_box(wall_art_pos + Vector3(dx, 0.0, -0.02), Vector3(0.28, 0.40, 0.012), m_white, false, false)
+		_add_box(wall_art_pos + Vector3(dx, 0.04, -0.028), Vector3(0.22, 0.22, 0.008), art_cols[di], false, false)
+		_add_box(wall_art_pos + Vector3(dx, -0.10, -0.028), Vector3(0.18, 0.06, 0.008), m_red if di == 0 else m_orange, false, false)
 
 
 # ==============================================================================

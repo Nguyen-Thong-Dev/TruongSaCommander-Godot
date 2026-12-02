@@ -25,6 +25,7 @@ var _game_state: Node = null
 var _meteo_canvas: Control = null
 var _barograph_drum: Node3D = null
 var _barograph_needle: Node3D = null
+var _anemometer_rotor: Node3D = null
 var _fan_rotor: Node3D = null
 var _anim_t: float = 0.0
 var _redraw_accum: float = 0.0
@@ -122,6 +123,9 @@ func _process(delta: float) -> void:
 	if _barograph_needle != null:
 		var wind_v: float = float(_game_state.get("wind_strength")) if _game_state != null else 0.45
 		_barograph_needle.rotation.z = sin(_anim_t * (2.2 + wind_v * 2.5)) * (0.04 + wind_v * 0.05)
+	if _anemometer_rotor != null:
+		var wind_spd: float = float(_game_state.get("wind_strength")) if _game_state != null else 0.45
+		_anemometer_rotor.rotation.y = fposmod(_anemometer_rotor.rotation.y + delta * (1.8 + wind_spd * 5.2), TAU)
 	if _fan_rotor != null:
 		_fan_rotor.rotation.y = fposmod(_fan_rotor.rotation.y + delta * 2.2, TAU)
 
@@ -261,33 +265,35 @@ func _register_interactable(action_id: String, prompt: String, pos: Vector3, rad
 
 
 func _setup_lighting_and_environment() -> void:
-	# Clean maritime weather-ops lab environment (ZERO LightmapGI!)
-	InteriorVisualUtils.setup_interior_environment(
+	# Bright clean maritime weather-ops lab environment (ambient 0.60, Metal 60 FPS!)
+	var met_env := InteriorVisualUtils.setup_interior_environment(
 		self,
-		Color(0.10, 0.14, 0.17),
-		Color(0.74, 0.82, 0.88),
-		0.34,
-		0.40,
-		0.10
+		Color(0.68, 0.80, 0.88),
+		Color(0.92, 0.97, 1.0),
+		0.60,
+		0.28,
+		0.05
 	)
+	if met_env != null and met_env.environment != null:
+		met_env.environment.ambient_light_energy = 0.60
+		met_env.environment.ambient_light_color = Color(0.92, 0.97, 1.0)
 
-	# 1 Primary Clean Soft-Shadow OmniLight3D + 1 Ocean-Sky Window Bounce Fill
-	InteriorVisualUtils.add_shadow_omni_light(
+	# Crisp Bright Unshadowed Lab Daylight Fill Lights (zero shadow bloat!)
+	InteriorVisualUtils.add_fill_omni_light(
 		self,
 		Vector3(0.0, 3.05, -0.45),
-		Color(0.96, 0.99, 1.0),
-		2.05,
-		14.5,
-		2.0,
-		1.08
+		Color(0.97, 0.99, 1.0),
+		1.28,
+		15.0,
+		1.05
 	)
 	InteriorVisualUtils.add_fill_omni_light(
 		self,
 		Vector3(-2.60, 2.75, 1.10),
-		Color(0.84, 0.94, 1.0),
-		0.85,
-		12.5,
-		1.06
+		Color(0.90, 0.96, 1.0),
+		0.82,
+		13.0,
+		1.05
 	)
 
 	# 2 Recessed Lab LED Ceiling Panels + Coastal Ceiling Fan
@@ -547,7 +553,44 @@ func _build_typhoon_chart_and_windows() -> void:
 			true,
 			true
 		)
-	InteriorVisualUtils.add_potted_plant(self, Vector3(4.25, 0.0, 3.10), 0.88)
+	InteriorVisualUtils.add_potted_plant(self, Vector3( 4.25, 0.0, 3.10), 0.88)
+	InteriorVisualUtils.add_potted_plant(self, Vector3(-4.25, 0.0, 3.10), 0.84)
+
+	# Spinning Desktop 3-Cup Anemometer Test Stand on Workbench West end + Wall Meteo Shift Duty-Roster Board!
+	var anemo_base := Vector3(-2.72, 0.84, -3.12)
+	InteriorVisualUtils.add_cyl(self, anemo_base + Vector3(0.0, 0.02, 0.0), 0.10, 0.12, 0.04, _m_desk_lab, false, false, 10)
+	InteriorVisualUtils.add_cyl(self, anemo_base + Vector3(0.0, 0.18, 0.0), 0.014, 0.016, 0.30, _m_steel, false, false, 8)
+	var anemo_rot := Node3D.new()
+	anemo_rot.name = "DesktopAnemometerRotor"
+	anemo_rot.position = anemo_base + Vector3(0.0, 0.33, 0.0)
+	add_child(anemo_rot)
+	var m_red := WorldBuilderUtils.get_mat("red_crimson")
+	var m_white := WorldBuilderUtils.get_mat("white_paint")
+	for ai in range(3):
+		var a := float(ai) * (TAU / 3.0)
+		var arm := Node3D.new()
+		arm.rotation.y = a
+		anemo_rot.add_child(arm)
+		InteriorVisualUtils.add_box(arm, Vector3(0.08, 0.0, 0.0), Vector3(0.16, 0.012, 0.012), _m_steel, false, false)
+		InteriorVisualUtils.add_cyl(arm, Vector3(0.16, 0.0, 0.015), 0.028, 0.020, 0.032, m_red if ai == 0 else _m_wall_trim, false, false, 8).rotation.x = PI * 0.5
+	_anemometer_rotor = anemo_rot
+
+	# Wall Weather Shift Duty-Roster Board on East Wall South bay (clear of typhoon chart!)
+	var mbrd := Node3D.new()
+	mbrd.name = "MeteoDutyRosterBoard"
+	mbrd.position = Vector3(ROOM_W * 0.5 - 0.05, 2.02, 2.48)
+	mbrd.rotation.y = -PI * 0.5
+	add_child(mbrd)
+	InteriorVisualUtils.add_box(mbrd, Vector3.ZERO, Vector3(1.36, 0.96, 0.04), _m_desk_lab, false, false)
+	InteriorVisualUtils.add_box(mbrd, Vector3(0.0, 0.0, 0.024), Vector3(1.24, 0.84, 0.015), m_white, false, false)
+	InteriorVisualUtils.add_box(mbrd, Vector3(0.0, 0.32, 0.034), Vector3(1.18, 0.14, 0.010), _m_wall_trim, false, false)
+	for ri in range(3):
+		InteriorVisualUtils.add_box(mbrd, Vector3(0.0, 0.10 - float(ri) * 0.18, 0.034), Vector3(1.10, 0.022, 0.008), _m_desk_lab, false, false)
+
+	# Standing observation slots AFTER meteo_barograph & meteo_radio so meteorologists walk naturally!
+	_register_slot("chart_inspect", "examine_med", Vector3(3.65, 0.0, 0.20), -PI * 0.5, 0.0)
+	_register_slot("barometer_check", "examine_med", Vector3(2.65, 0.0, -2.05), 0.0, 0.0)
+	_register_slot("window_observe", "idle", Vector3(-3.65, 0.0, -0.45), PI * 0.5, 0.0)
 
 
 func _update_live_monitor() -> void:

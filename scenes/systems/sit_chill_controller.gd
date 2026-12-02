@@ -1,0 +1,506 @@
+extends Node3D
+class_name SitChillController
+
+## V3.0 Wave 2 — Self-Contained Sit & Chill Controller (Metal iOS 60 FPS):
+## - Detects outdoor stone benches (group "sittable_anchors") & supported indoor ActivitySlots:
+##   commander_home/sit_tea, commander_office/commander_chair, town_cafe/table_1..3
+## - Smoothly transitions into a Cinematic Chill Orbit Camera (~0.11 rad/s scenic orbit)
+##   with free touch/mouse drag override (pauses auto-orbit 3.5s then resumes smoothly)
+## - Regenerates GameState.stamina at +12.0/s (clamped to 100.0)
+## - Stands up cleanly +0.75m in front of the seat along facing direction (collider-safe!)
+## - Zero runtime allocations in _process/_physics_process & 0 ObjectDB leaks in _exit_tree()
+
+signal sit_started(seat_info: Dictionary)
+signal sit_ended(stand_pos: Vector3)
+signal quick_photo_requested
+
+const DETECT_HORIZ_RADIUS: float = 2.6
+const DETECT_VERT_TOLERANCE: float = 1.8
+const STAMINA_REGEN_PER_SEC: float = 12.0
+const AUTO_ORBIT_SPEED_RAD: float = 0.11
+const ORBIT_PAUSE_AFTER_DRAG: float = 3.5
+const STAND_UP_FORWARD_OFFSET: float = 0.75
+const OUTDOOR_ARM_LENGTH: float = 2.85
+const INDOOR_ARM_LENGTH: float = 2.05
+const CAM_BLEND_DURATION: float = 0.45
+const ORBIT_DRAG_SENSITIVITY: float = 0.0052
+const MIN_ORBIT_PITCH: float = -0.62
+const MAX_ORBIT_PITCH: float = 0.26
+
+const OUTDOOR_STATUS_TEXT := "🌊 Đang ngồi hóng gió ngắm biển Trường Sa · Hồi Thể Lực..."
+
+const INDOOR_SEAT_CATALOG: Dictionary = {
+	"commander_home": {
+		"sit_tea": {
+			"seat_name": "Sofa Trà Sen Nhà Thủ Trưởng",
+			"seat_height": 0.535,
+			"activity": "drink_tea",
+			"prop": "tea_cup",
+			"status": "☕ Đang nhâm nhi trà sen ngắm biển Trường Sa · Hồi Thể Lực...",
+		},
+	},
+	"commander_office": {
+		"commander_chair": {
+			"seat_name": "Ghế Bàn Làm Việc Thủ Trưởng",
+			"seat_height": 0.585,
+			"activity": "read_book",
+			"prop": "clipboard",
+			"status": "📋 Đang ngồi bàn làm việc xem sổ lệnh · Hồi Thể Lực...",
+		},
+	},
+	"town_cafe": {
+		"table_1": {
+			"seat_name": "Bàn Cà Phê Quán Nước",
+			"seat_height": 0.445,
+			"activity": "drink_tea",
+			"prop": "coffee_cup",
+			"status": "☕ Đang nhâm nhi cà phê đá nghe bà con trò chuyện · Hồi Thể Lực...",
+		},
+		"table_2": {
+			"seat_name": "Bàn Cà Phê Quán Nước",
+			"seat_height": 0.445,
+			"activity": "drink_tea",
+			"prop": "coffee_cup",
+			"status": "☕ Đang nhâm nhi cà phê đá nghe bà con trò chuyện · Hồi Thể Lực...",
+		},
+		"table_3": {
+			"seat_name": "Bàn Cà Phê Quán Nước",
+			"seat_height": 0.445,
+			"activity": "drink_tea",
+			"prop": "coffee_cup",
+			"status": "☕ Đang nhâm nhi cà phê đá nghe bà con trò chuyện · Hồi Thể Lực...",
+		},
+	},
+}
+
+var _player: Node3D = null
+var _hud: Node = null
+var _is_sitting: bool = false
+var _is_indoor_seat: bool = false
+var _current_seat: Dictionary = {}
+var _pre_sit_pos: Vector3 = Vector3.ZERO
+var _pre_sit_yaw: float = 0.0
+var _prev_camera: Camera3D = null
+
+# Dedicated Cinematic Chill Orbit Camera rig (wall-safe via SpringArm3D Layer 1)
+var _cam_pivot: Node3D = null
+var _spring_arm: SpringArm3D = null
+var _chill_cam: Camera3D = null
+var _orbit_yaw: float = 0.0
+var _orbit_pitch: float = -0.18
+var _target_arm_length: float = OUTDOOR_ARM_LENGTH
+var _orbit_pause_timer: float = 0.0
+var _orbit_resume_ramp: float = 1.0
+var _cam_blend_t: float = 1.0
+var _blend_start_xform: Transform3D = Transform3D.IDENTITY
+var _mouse_dragging: bool = false
+
+# Pre-allocated physics queries for safe stand-up checks (zero per-call heap churn)
+var _stand_capsule: CapsuleShape3D = null
+var _stand_shape_query: PhysicsShapeQueryParameters3D = null
+var _stand_ray_query: PhysicsRayQueryParameters3D = null
+
+
+func _ready() -> void:
+	_build_orbit_camera_rig()
+	_stand_capsule = CapsuleShape3D.new()
+	_stand_capsule.radius = 0.28
+	_stand_capsule.height = 1.48
+	_stand_shape_query = PhysicsShapeQueryParameters3D.new()
+	_stand_shape_query.shape = _stand_capsule
+	_stand_shape_query.collision_mask = 1
+	_stand_ray_query = PhysicsRayQueryParameters3D.new()
+	_stand_ray_query.collision_mask = 1
+
+
+func _exit_tree() -> void:
+	_is_sitting = false
+	_mouse_dragging = false
+	_prev_camera = null
+	_player = null
+	_hud = null
+	_stand_shape_query = null
+	_stand_ray_query = null
+	_stand_capsule = null
+
+
+func setup(player: Node3D, hud: Node = null) -> void:
+	_player = player
+	_hud = hud
+	if _spring_arm != null and _player is CollisionObject3D:
+		_spring_arm.add_excluded_object((_player as CollisionObject3D).get_rid())
+
+
+func _build_orbit_camera_rig() -> void:
+	_cam_pivot = Node3D.new()
+	_cam_pivot.name = "ChillOrbitPivot"
+	_cam_pivot.top_level = true
+	add_child(_cam_pivot)
+
+	_spring_arm = SpringArm3D.new()
+	_spring_arm.name = "ChillSpringArm"
+	_spring_arm.collision_mask = 1
+	_spring_arm.spring_length = OUTDOOR_ARM_LENGTH
+	_spring_arm.margin = 0.24
+	var cam_shape := SphereShape3D.new()
+	cam_shape.radius = 0.18
+	_spring_arm.shape = cam_shape
+	_cam_pivot.add_child(_spring_arm)
+
+	_chill_cam = Camera3D.new()
+	_chill_cam.name = "ChillOrbitCamera"
+	_chill_cam.fov = 56.0
+	_chill_cam.near = 0.10
+	_chill_cam.far = 9000.0
+	_chill_cam.current = false
+	_spring_arm.add_child(_chill_cam)
+
+
+func is_sitting() -> bool:
+	return _is_sitting
+
+
+func get_current_seat_info() -> Dictionary:
+	return _current_seat
+
+
+func get_chill_camera() -> Camera3D:
+	return _chill_cam
+
+
+func find_nearest_seat(player_pos: Vector3) -> Dictionary:
+	if InteriorManager != null and InteriorManager.is_in_interior():
+		return _find_nearest_indoor_seat(player_pos)
+	return _find_nearest_outdoor_seat(player_pos)
+
+
+func _find_nearest_outdoor_seat(player_pos: Vector3) -> Dictionary:
+	var tree := get_tree()
+	if tree == null:
+		return {}
+	var anchors := tree.get_nodes_in_group("sittable_anchors")
+	var best_seat: Dictionary = {}
+	var max_r2 := DETECT_HORIZ_RADIUS * DETECT_HORIZ_RADIUS
+	var best_d2 := INF
+
+	for i in range(anchors.size()):
+		var node := anchors[i]
+		if node == null or not is_instance_valid(node) or not (node is Node3D):
+			continue
+		var n3 := node as Node3D
+		var seat_pos: Vector3 = n3.get_meta("seat_pos", n3.global_position)
+		if absf(player_pos.y - seat_pos.y) > DETECT_VERT_TOLERANCE:
+			continue
+		var dx := player_pos.x - seat_pos.x
+		var dz := player_pos.z - seat_pos.z
+		var d2 := dx * dx + dz * dz
+		if d2 <= max_r2 and d2 < best_d2:
+			best_d2 = d2
+			var seat_yaw: float = float(n3.get_meta("yaw", n3.global_rotation.y))
+			var seat_h: float = float(n3.get_meta("seat_height", 0.49))
+			var seat_type: String = str(n3.get_meta("seat_type", "stone_bench"))
+			var seat_name: String = str(n3.get_meta("seat_name", "Ghế đá Trường Sa"))
+			best_seat = {
+				"node": n3,
+				"seat_pos": seat_pos,
+				"yaw": seat_yaw,
+				"seat_height": seat_h,
+				"seat_type": seat_type,
+				"seat_name": seat_name,
+				"activity": "sit_chair",
+				"prop": "none",
+				"status": OUTDOOR_STATUS_TEXT,
+				"prompt": "[E] 🪑 Ngồi Nghỉ / Tận Hưởng (%s)" % seat_name,
+				"is_indoor": false,
+				"dist_sq": d2,
+			}
+	return best_seat
+
+
+func _find_nearest_indoor_seat(player_pos: Vector3) -> Dictionary:
+	if InteriorManager == null or not InteriorManager.is_in_interior():
+		return {}
+	var bid: String = InteriorManager.current_building_id
+	if not INDOOR_SEAT_CATALOG.has(bid):
+		return {}
+	var room: Node3D = InteriorManager.current_room
+	if room == null or not is_instance_valid(room) or not room.has_method("get_activity_slots"):
+		return {}
+
+	var allowed_slots: Dictionary = INDOOR_SEAT_CATALOG[bid]
+	var slots: Array = room.call("get_activity_slots")
+	var best_seat: Dictionary = {}
+	var max_r2 := DETECT_HORIZ_RADIUS * DETECT_HORIZ_RADIUS
+	var best_d2 := INF
+
+	for i in range(slots.size()):
+		var entry: Dictionary = slots[i]
+		var sname: String = str(entry.get("name", ""))
+		if not allowed_slots.has(sname):
+			continue
+		var spec: Dictionary = allowed_slots[sname]
+		var seat_pos := room.global_position
+		var seat_yaw := 0.0
+		var marker := entry.get("marker") as Marker3D
+		if marker != null and is_instance_valid(marker):
+			seat_pos = marker.global_position
+			seat_yaw = marker.global_rotation.y
+		elif entry.has("transform"):
+			var xf: Transform3D = room.global_transform * (entry["transform"] as Transform3D)
+			seat_pos = xf.origin
+			seat_yaw = xf.basis.get_euler().y
+		else:
+			continue
+
+		if absf(player_pos.y - seat_pos.y) > DETECT_VERT_TOLERANCE:
+			continue
+		var dx := player_pos.x - seat_pos.x
+		var dz := player_pos.z - seat_pos.z
+		var d2 := dx * dx + dz * dz
+		if d2 <= max_r2 and d2 < best_d2:
+			best_d2 = d2
+			var slot_h := float(entry.get("seat_height", float(spec["seat_height"])))
+			if slot_h <= 0.05:
+				slot_h = float(spec["seat_height"])
+			var seat_name := str(spec["seat_name"])
+			best_seat = {
+				"node": marker,
+				"building_id": bid,
+				"slot_name": sname,
+				"seat_pos": seat_pos,
+				"yaw": seat_yaw,
+				"seat_height": slot_h,
+				"seat_type": "%s/%s" % [bid, sname],
+				"seat_name": seat_name,
+				"activity": str(spec["activity"]),
+				"prop": str(spec["prop"]),
+				"status": str(spec["status"]),
+				"prompt": "[E] 🪑 Ngồi Nghỉ / Tận Hưởng (%s)" % seat_name,
+				"is_indoor": true,
+				"dist_sq": d2,
+			}
+	return best_seat
+
+
+func sit_on_anchor(seat_data: Dictionary) -> bool:
+	if _is_sitting or seat_data.is_empty() or _player == null or not is_instance_valid(_player):
+		return false
+
+	var seat_pos: Vector3 = seat_data.get("seat_pos", _player.global_position)
+	var seat_yaw: float = float(seat_data.get("yaw", _player.rotation.y))
+	var seat_height: float = float(seat_data.get("seat_height", 0.49))
+	var activity: String = str(seat_data.get("activity", "sit_chair"))
+	var prop_id: String = str(seat_data.get("prop", "none"))
+	var is_indoor: bool = bool(seat_data.get("is_indoor", InteriorManager != null and InteriorManager.is_in_interior()))
+
+	_pre_sit_pos = _player.global_position
+	_pre_sit_yaw = _player.rotation.y
+	_current_seat = seat_data.duplicate()
+	_is_indoor_seat = is_indoor
+	_is_sitting = true
+	_mouse_dragging = false
+	_orbit_pause_timer = 0.0
+	_orbit_resume_ramp = 1.0
+
+	var vp := get_viewport()
+	if vp != null:
+		_prev_camera = vp.get_camera_3d()
+		if _prev_camera != null and is_instance_valid(_prev_camera):
+			_blend_start_xform = _prev_camera.global_transform
+		else:
+			_blend_start_xform = Transform3D(Basis(Vector3.UP, seat_yaw), seat_pos + Vector3(0.0, 1.5, 0.0))
+
+	if _player.has_method("enter_sit_chill"):
+		_player.call("enter_sit_chill", seat_pos, seat_yaw, seat_height, activity, prop_id)
+
+	# Position scenic orbit camera at flattering 3/4 front-side vista framing Thủ Trưởng + horizon/room
+	_target_arm_length = INDOOR_ARM_LENGTH if is_indoor else OUTDOOR_ARM_LENGTH
+	_orbit_yaw = wrapf(seat_yaw + PI + 0.65, -PI, PI)
+	_orbit_pitch = -0.15 if is_indoor else -0.18
+	if _cam_pivot != null:
+		_cam_pivot.global_position = seat_pos + Vector3(0.0, 1.08, 0.0)
+		_cam_pivot.rotation = Vector3(_orbit_pitch, _orbit_yaw, 0.0)
+	if _spring_arm != null:
+		_spring_arm.spring_length = _target_arm_length
+	_cam_blend_t = 0.0
+	if _chill_cam != null:
+		_chill_cam.fov = 54.0 if is_indoor else 58.0
+		_chill_cam.top_level = true
+		_chill_cam.global_transform = _blend_start_xform
+		_chill_cam.current = true
+		_chill_cam.make_current()
+
+	sit_started.emit(_current_seat)
+	return true
+
+
+func stand_up(immediate: bool = false) -> Vector3:
+	if not _is_sitting:
+		return _player.global_position if _player != null else Vector3.ZERO
+
+	var stand_pos := _compute_safe_stand_pos()
+	var seat_yaw: float = float(_current_seat.get("yaw", _pre_sit_yaw))
+	_is_sitting = false
+	_mouse_dragging = false
+	GameState.release_mouse_capture()
+
+	if _chill_cam != null:
+		_chill_cam.current = false
+		_chill_cam.top_level = false
+		_chill_cam.position = Vector3.ZERO
+		_chill_cam.rotation = Vector3.ZERO
+
+	if _player != null and is_instance_valid(_player):
+		if _player.has_method("exit_sit_chill"):
+			_player.call("exit_sit_chill", stand_pos, seat_yaw)
+		else:
+			_player.global_position = stand_pos
+			_player.rotation.y = seat_yaw
+
+	if _prev_camera != null and is_instance_valid(_prev_camera):
+		_prev_camera.current = true
+		if immediate:
+			_prev_camera.make_current()
+	_prev_camera = null
+	_current_seat.clear()
+
+	sit_ended.emit(stand_pos)
+	return stand_pos
+
+
+func request_quick_photo() -> void:
+	if _is_sitting:
+		quick_photo_requested.emit()
+
+
+func apply_orbit_drag(delta_px: Vector2) -> void:
+	if not _is_sitting:
+		return
+	if delta_px.length_squared() < 0.0001:
+		return
+	_orbit_yaw = wrapf(_orbit_yaw - delta_px.x * ORBIT_DRAG_SENSITIVITY, -PI, PI)
+	_orbit_pitch = clampf(_orbit_pitch - delta_px.y * (ORBIT_DRAG_SENSITIVITY * 0.85), MIN_ORBIT_PITCH, MAX_ORBIT_PITCH)
+	_orbit_pause_timer = ORBIT_PAUSE_AFTER_DRAG
+	_orbit_resume_ramp = 0.0
+
+
+func _compute_safe_stand_pos() -> Vector3:
+	var seat_pos: Vector3 = _current_seat.get("seat_pos", _pre_sit_pos)
+	var seat_yaw: float = float(_current_seat.get("yaw", _pre_sit_yaw))
+	# Characters face local -Z -> facing direction in world XZ is (-sin(yaw), 0, -cos(yaw))
+	var fwd := Vector3(-sin(seat_yaw), 0.0, -cos(seat_yaw)).normalized()
+	var right := Vector3(cos(seat_yaw), 0.0, -sin(seat_yaw)).normalized()
+
+	# Primary candidate is ALWAYS exact +0.75m directly in front of the seat along facing direction!
+	# Secondary candidates only activate if a desk/table collider sits directly ahead (e.g., commander_office / town_cafe).
+	var candidates: Array[Vector3] = [
+		seat_pos + fwd * STAND_UP_FORWARD_OFFSET,
+		seat_pos + fwd * 0.62,
+		seat_pos - fwd * 0.82,
+		seat_pos + right * 1.08,
+		seat_pos - right * 1.08,
+		_pre_sit_pos,
+	]
+
+	var world := get_world_3d()
+	if world == null or _stand_shape_query == null or _stand_ray_query == null:
+		return candidates[0]
+	var space := world.direct_space_state
+	if space == null:
+		return candidates[0]
+
+	for i in range(candidates.size()):
+		var cand: Vector3 = candidates[i]
+		# 1. Confirm solid walkable floor underneath candidate (within +/-0.65m of seat base Y)
+		_stand_ray_query.from = Vector3(cand.x, seat_pos.y + 0.90, cand.z)
+		_stand_ray_query.to = Vector3(cand.x, seat_pos.y - 0.85, cand.z)
+		var floor_hit := space.intersect_ray(_stand_ray_query)
+		if floor_hit.is_empty():
+			continue
+		var ground_y: float = (floor_hit["position"] as Vector3).y
+		var ground_n: Vector3 = floor_hit.get("normal", Vector3.UP)
+		if ground_n.y < 0.72 or absf(ground_y - seat_pos.y) > 0.65:
+			continue
+
+		# 2. Confirm capsule clearance above floor (no desk/table/wall overlap!)
+		var check_center := Vector3(cand.x, ground_y + 0.96, cand.z)
+		_stand_shape_query.transform = Transform3D(Basis.IDENTITY, check_center)
+		var hits := space.intersect_shape(_stand_shape_query, 1)
+		if hits.is_empty():
+			return Vector3(cand.x, ground_y + 0.04, cand.z)
+
+	return Vector3(_pre_sit_pos.x, maxf(_pre_sit_pos.y, seat_pos.y + 0.04), _pre_sit_pos.z)
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if not _is_sitting:
+		return
+	if GameState.is_gameplay_input_blocked():
+		if _mouse_dragging:
+			_mouse_dragging = false
+			GameState.release_mouse_capture()
+		return
+	if event is InputEventMouseButton:
+		var mb := event as InputEventMouseButton
+		if mb.device == InputEvent.DEVICE_ID_EMULATION:
+			return
+		if mb.button_index == MOUSE_BUTTON_RIGHT or mb.button_index == MOUSE_BUTTON_LEFT:
+			_mouse_dragging = mb.pressed
+			if mb.button_index == MOUSE_BUTTON_RIGHT:
+				if _mouse_dragging:
+					Input.set_mouse_mode(Input.MOUSE_MODE_CAPTURED)
+				else:
+					GameState.release_mouse_capture()
+			get_viewport().set_input_as_handled()
+		elif mb.pressed and mb.button_index == MOUSE_BUTTON_WHEEL_UP:
+			_target_arm_length = clampf(_target_arm_length - 0.25, 1.55, 4.40)
+			get_viewport().set_input_as_handled()
+		elif mb.pressed and mb.button_index == MOUSE_BUTTON_WHEEL_DOWN:
+			_target_arm_length = clampf(_target_arm_length + 0.25, 1.55, 4.40)
+			get_viewport().set_input_as_handled()
+	elif event is InputEventMouseMotion and _mouse_dragging:
+		var mm := event as InputEventMouseMotion
+		if mm.device == InputEvent.DEVICE_ID_EMULATION:
+			return
+		apply_orbit_drag(mm.relative * GameState.touch_sensitivity)
+		get_viewport().set_input_as_handled()
+
+
+func _process(delta: float) -> void:
+	if not _is_sitting:
+		return
+
+	# Rapid stamina recovery (+12.0/s clamped to 100.0 inside GameState)
+	GameState.add_stamina(STAMINA_REGEN_PER_SEC * delta)
+
+	# Pause auto-orbit for 3.5s after user drags, then smoothly resume graceful scenic orbit
+	if _orbit_pause_timer > 0.0:
+		_orbit_pause_timer = maxf(0.0, _orbit_pause_timer - delta)
+	else:
+		_orbit_resume_ramp = minf(1.0, _orbit_resume_ramp + delta * 0.75)
+		_orbit_yaw = wrapf(_orbit_yaw + AUTO_ORBIT_SPEED_RAD * _orbit_resume_ramp * delta, -PI, PI)
+
+	if _cam_pivot != null and _spring_arm != null and _chill_cam != null:
+		var seat_pos: Vector3 = _current_seat.get("seat_pos", _pre_sit_pos)
+		_cam_pivot.global_position = seat_pos + Vector3(0.0, 1.08, 0.0)
+		_cam_pivot.rotation = Vector3(_orbit_pitch, _orbit_yaw, 0.0)
+		_spring_arm.spring_length = lerpf(_spring_arm.spring_length, _target_arm_length, clampf(delta * 8.0, 0.0, 1.0))
+
+		if _cam_blend_t < 1.0:
+			_cam_blend_t = minf(1.0, _cam_blend_t + delta / CAM_BLEND_DURATION)
+			var ease_u := 1.0 - pow(1.0 - _cam_blend_t, 3.0)
+			var arm_len := _spring_arm.get_hit_length()
+			if arm_len <= 0.05:
+				arm_len = _spring_arm.spring_length
+			var target_xform := _spring_arm.global_transform * Transform3D(Basis.IDENTITY, Vector3(0.0, 0.0, arm_len))
+			_chill_cam.top_level = true
+			_chill_cam.global_transform = _blend_start_xform.interpolate_with(target_xform, ease_u)
+			if _cam_blend_t >= 1.0:
+				_chill_cam.top_level = false
+				_chill_cam.position = Vector3.ZERO
+				_chill_cam.rotation = Vector3.ZERO
+		else:
+			if _chill_cam.top_level:
+				_chill_cam.top_level = false
+				_chill_cam.position = Vector3.ZERO
+				_chill_cam.rotation = Vector3.ZERO

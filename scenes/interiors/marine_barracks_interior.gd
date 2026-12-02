@@ -163,41 +163,42 @@ func _register_interactable(action_id: String, prompt: String, pos: Vector3, rad
 
 
 func _setup_lighting_and_environment() -> void:
-	# Bright disciplined daylight barracks environment (ZERO LightmapGI!)
-	InteriorVisualUtils.setup_interior_environment(
+	# Bright disciplined sunlit daylight barracks environment (ambient 0.60, Metal 60 FPS!)
+	var mb_env := InteriorVisualUtils.setup_interior_environment(
 		self,
-		Color(0.12, 0.14, 0.12),
-		Color(0.76, 0.78, 0.72),
-		0.34,
-		0.36,
-		0.08
+		Color(0.72, 0.78, 0.72),
+		Color(0.95, 0.97, 0.93),
+		0.60,
+		0.26,
+		0.05
 	)
+	if mb_env != null and mb_env.environment != null:
+		mb_env.environment.ambient_light_energy = 0.60
+		mb_env.environment.ambient_light_color = Color(0.95, 0.97, 0.93)
 
-	# 2 Crisp Soft-Shadow Overhead OmniLight3D + 1 Center Shadowless Fill Light
-	InteriorVisualUtils.add_shadow_omni_light(
+	# Bright Unshadowed Fluorescent Fill Lights evenly illuminating all 18m (zero shadow bloat!)
+	InteriorVisualUtils.add_fill_omni_light(
 		self,
-		Vector3(-4.0, 3.24, 0.0),
-		Color(0.99, 0.99, 0.93),
-		2.05,
-		16.5,
-		2.0,
-		1.08
-	)
-	InteriorVisualUtils.add_shadow_omni_light(
-		self,
-		Vector3(4.2, 3.24, 0.0),
-		Color(0.99, 0.99, 0.93),
-		2.05,
-		16.5,
-		2.0,
-		1.08
+		Vector3(-4.2, 3.24, 0.0),
+		Color(0.99, 0.99, 0.95),
+		1.28,
+		17.0,
+		1.04
 	)
 	InteriorVisualUtils.add_fill_omni_light(
 		self,
-		Vector3(0.2, 3.10, 0.0),
-		Color(0.96, 0.98, 0.94),
-		0.85,
-		17.5,
+		Vector3(4.4, 3.24, 0.0),
+		Color(0.99, 0.99, 0.95),
+		1.28,
+		17.0,
+		1.04
+	)
+	InteriorVisualUtils.add_fill_omni_light(
+		self,
+		Vector3(0.2, 3.05, 0.0),
+		Color(0.96, 0.98, 0.95),
+		0.72,
+		18.0,
 		1.04
 	)
 
@@ -462,6 +463,25 @@ func _build_schedule_board_and_duty_desk() -> void:
 	InteriorVisualUtils.add_box(self, Vector3(6.65, 0.24, 2.15), Vector3(0.46, 0.48, 0.46), _m_gun_wood, true, true)
 
 	_register_slot("duty_desk", "type_console", Vector3(6.65, 0.0, 2.15), -PI * 0.5, 0.48)
+
+	# V3.0 Wave 2 Lively Barracks Props: Common Tea/Water Table, Potted Greenery & Standing Patrol Slots!
+	# Compact unit thermos & tea table beside Duty NCO bay (clear of aisle & lockers!)
+	var tea_tbl := Vector3(5.85, 0.0, -0.35)
+	InteriorVisualUtils.add_box(self, tea_tbl + Vector3(0.0, 0.68, 0.0), Vector3(0.84, 0.06, 0.62), _m_gun_wood, true, false)
+	for lx: float in [-0.36, 0.36]:
+		for lz: float in [-0.24, 0.24]:
+			InteriorVisualUtils.add_box(self, tea_tbl + Vector3(lx, 0.34, lz), Vector3(0.05, 0.68, 0.05), _m_olive_steel, false, false)
+	InteriorVisualUtils.add_cyl(self, tea_tbl + Vector3(-0.18, 0.86, -0.06), 0.072, 0.078, 0.30, m_red, false, false, 10)
+	InteriorVisualUtils.add_cyl(self, tea_tbl + Vector3( 0.16, 0.77,  0.04), 0.055, 0.070, 0.12, m_white, false, false, 10)
+	InteriorVisualUtils.add_cyl(self, tea_tbl + Vector3( 0.28, 0.75, -0.10), 0.032, 0.026, 0.06, m_white, false, false, 8)
+	# Lush potted tropical plants framing West entry doors
+	InteriorVisualUtils.add_potted_plant(self, Vector3(-8.20, 0.0, -2.55), 0.90)
+	InteriorVisualUtils.add_potted_plant(self, Vector3(-8.20, 0.0,  2.55), 0.90)
+
+	# Standing duty-inspection slots AFTER Wave 1 bunks/seats/duty_desk!
+	_register_slot("rifle_rack_check", "examine_med", Vector3(7.05, 0.0, -2.35), -PI * 0.5, 0.0)
+	_register_slot("roster_check", "patrol_talk", Vector3(7.25, 0.0, 0.35), -PI * 0.5, 0.0)
+	_register_slot("tea_table_stand", "idle", Vector3(4.95, 0.0, -0.35), -PI * 0.5, 0.0)
 
 
 func _build_coastal_windows() -> void:

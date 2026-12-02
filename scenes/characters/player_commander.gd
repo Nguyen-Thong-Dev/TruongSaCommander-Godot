@@ -92,6 +92,9 @@ const SPRINT_SPEED: float = 6.8
 @export var respawn_yaw_rad: float = 2.801
 
 var is_third_person: bool = false
+var is_sitting_chill: bool = false
+var is_chauffeur_passenger: bool = false
+var suppress_weather_hotkey_g: bool = false
 var _is_active: bool = true
 var _virtual_move: Vector2 = Vector2.ZERO
 var _jump_requested: bool = false
@@ -99,6 +102,12 @@ var _pitch_rad: float = -0.06
 var _anim_phase: float = 0.0
 var _emote_anim: String = ""
 var _emote_timer: float = 0.0
+var _sit_anim: String = "sit_chair"
+var _sit_prop: String = "none"
+var _sit_seat_height: float = 0.49
+var _saved_tpp_before_sit: bool = false
+var _coffee_cup_mesh: MeshInstance3D = null
+var _coffee_cup_array_mesh: ArrayMesh = null
 var _rig: Dictionary = {}
 var _rmb_looking: bool = false
 var _step_dist_accum: float = 0.0
@@ -144,6 +153,13 @@ func _ready() -> void:
 	_apply_camera_mode(true)
 
 
+func _exit_tree() -> void:
+	if _coffee_cup_mesh != null and is_instance_valid(_coffee_cup_mesh):
+		_coffee_cup_mesh.queue_free()
+	_coffee_cup_mesh = null
+	_coffee_cup_array_mesh = null
+
+
 func _on_interior_entered_cam(building_id: String, _room_node: Node3D, _slots: Array) -> void:
 	if building_id == "submarine_interior":
 		_restore_tpp_after_sub = is_third_person
@@ -181,7 +197,7 @@ func apply_outfit_by_id(outfit_id: String) -> void:
 
 
 func trigger_salute() -> void:
-	if not _is_active:
+	if not _is_active or is_sitting_chill:
 		return
 	_emote_anim = "salute"
 	_emote_timer = 1.9
@@ -195,11 +211,185 @@ func trigger_salute() -> void:
 func start_sit_tea(duration_sec: float = 4.5) -> void:
 	_emote_anim = "drink_tea"
 	_emote_timer = duration_sec
-	HumanoidRigHelper.set_hand_prop(_rig, "tea_cup")
+	_apply_handheld_prop("tea_cup")
+
+
+func enter_sit_chill(
+	seat_pos: Vector3,
+	seat_yaw: float,
+	seat_height: float = 0.49,
+	anim_name: String = "sit_chair",
+	prop_name: String = "none"
+) -> void:
+	is_sitting_chill = true
+	_sit_anim = anim_name if not anim_name.is_empty() else "sit_chair"
+	_sit_prop = prop_name if not prop_name.is_empty() else "none"
+	_sit_seat_height = seat_height if seat_height > 0.05 else 0.49
+	_saved_tpp_before_sit = is_third_person
+
+	_virtual_move = Vector2.ZERO
+	_jump_requested = false
+	_rmb_looking = false
+	_emote_anim = ""
+	_emote_timer = 0.0
+	velocity = Vector3.ZERO
+	GameState.release_mouse_capture()
+
+	global_position = seat_pos
+	rotation = Vector3(0.0, seat_yaw, 0.0)
+	visible = true
+	if _collision_shape != null:
+		_collision_shape.disabled = true
+	if _nav_obstacle != null:
+		_nav_obstacle.avoidance_enabled = not InteriorManager.is_inside_interior
+		_nav_obstacle.velocity = Vector3.ZERO
+	if _avatar_root != null:
+		_avatar_root.visible = true
+		_avatar_root.rotation = Vector3.ZERO
+	if _camera != null:
+		_camera.current = false
+
+	_apply_handheld_prop(_sit_prop)
+	if not _rig.is_empty():
+		var eff_seat_h := _get_scale_compensated_seat_height(_sit_seat_height)
+		HumanoidRigHelper.apply_pose(_rig, _sit_anim, _anim_phase, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0, eff_seat_h)
+
+
+func exit_sit_chill(stand_pos: Vector3, stand_yaw: float = NAN) -> void:
+	is_sitting_chill = false
+	_sit_anim = "sit_chair"
+	_sit_prop = "none"
+	_apply_handheld_prop("none")
+
+	global_position = stand_pos
+	velocity = Vector3.ZERO
+	if not is_nan(stand_yaw):
+		rotation.y = stand_yaw
+	if _collision_shape != null:
+		_collision_shape.disabled = not _is_active
+	if _nav_obstacle != null:
+		_nav_obstacle.avoidance_enabled = _is_active and not InteriorManager.is_inside_interior
+		_nav_obstacle.velocity = Vector3.ZERO
+	if not _rig.is_empty():
+		HumanoidRigHelper.apply_pose(_rig, "idle", _anim_phase, 1.0, 1.0)
+
+	is_third_person = _saved_tpp_before_sit
+	_apply_camera_mode(true)
+	if _is_active and _camera != null:
+		_camera.current = true
+		_camera.make_current()
+
+
+func get_sit_chill_state() -> Dictionary:
+	return {
+		"sitting": is_sitting_chill,
+		"anim": _sit_anim,
+		"prop": _sit_prop,
+		"seat_height": _sit_seat_height,
+	}
+
+
+func set_chauffeur_passenger_state(active: bool) -> void:
+	is_chauffeur_passenger = active
+	if active:
+		set_player_active(false)
+		is_chauffeur_passenger = true
+
+
+func is_in_chauffeur_mode() -> bool:
+	return is_chauffeur_passenger
+
+
+func _get_scale_compensated_seat_height(world_seat_h: float) -> float:
+	var scale_y := _avatar_root.scale.y if _avatar_root != null else 1.0
+	return world_seat_h / maxf(scale_y, 0.5)
+
+
+func _clear_custom_coffee_prop() -> void:
+	if _coffee_cup_mesh != null and is_instance_valid(_coffee_cup_mesh):
+		var p := _coffee_cup_mesh.get_parent()
+		if p != null:
+			p.remove_child(_coffee_cup_mesh)
+		_coffee_cup_mesh.queue_free()
+	_coffee_cup_mesh = null
+
+
+func _get_or_build_coffee_cup_mesh() -> ArrayMesh:
+	if _coffee_cup_array_mesh != null:
+		return _coffee_cup_array_mesh
+	var mesh := ArrayMesh.new()
+	var m_glass := StandardMaterial3D.new()
+	m_glass.albedo_color = Color(0.90, 0.96, 0.98, 0.55)
+	m_glass.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	m_glass.roughness = 0.14
+	var m_coffee := StandardMaterial3D.new()
+	m_coffee.albedo_color = Color(0.24, 0.13, 0.06)
+	m_coffee.roughness = 0.22
+	var m_straw := StandardMaterial3D.new()
+	m_straw.albedo_color = Color(0.96, 0.97, 0.98)
+	m_straw.roughness = 0.45
+
+	var st := SurfaceTool.new()
+	var c_glass := CylinderMesh.new()
+	c_glass.top_radius = 0.036
+	c_glass.bottom_radius = 0.028
+	c_glass.height = 0.105
+	c_glass.radial_segments = 12
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	st.set_material(m_glass)
+	st.append_from(c_glass, 0, Transform3D(Basis.IDENTITY, Vector3(0.0, 0.052, -0.02)))
+	st.commit(mesh)
+
+	var c_liq := CylinderMesh.new()
+	c_liq.top_radius = 0.031
+	c_liq.bottom_radius = 0.024
+	c_liq.height = 0.072
+	c_liq.radial_segments = 10
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	st.set_material(m_coffee)
+	st.append_from(c_liq, 0, Transform3D(Basis.IDENTITY, Vector3(0.0, 0.042, -0.02)))
+	st.commit(mesh)
+
+	var c_str := CylinderMesh.new()
+	c_str.top_radius = 0.004
+	c_str.bottom_radius = 0.004
+	c_str.height = 0.085
+	c_str.radial_segments = 6
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	st.set_material(m_straw)
+	st.append_from(c_str, 0, Transform3D(Basis(Vector3(0.18, 0.0, 0.12).normalized(), 0.15), Vector3(0.010, 0.098, -0.02)))
+	st.commit(mesh)
+
+	_coffee_cup_array_mesh = mesh
+	return mesh
+
+
+func _apply_handheld_prop(prop_name: String) -> void:
+	_clear_custom_coffee_prop()
+	if _rig.is_empty():
+		return
+	if prop_name == "coffee_cup":
+		HumanoidRigHelper.set_hand_prop(_rig, "none")
+		var holder := _rig.get("prop_holder", null) as Node3D
+		if holder != null and is_instance_valid(holder):
+			var mi := MeshInstance3D.new()
+			mi.name = "PropMesh_coffee_cup"
+			mi.mesh = _get_or_build_coffee_cup_mesh()
+			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			mi.position = Vector3(0.0, 0.05, -0.02)
+			holder.add_child(mi)
+			_coffee_cup_mesh = mi
+	else:
+		HumanoidRigHelper.set_hand_prop(_rig, prop_name)
 
 
 func set_player_active(active: bool) -> void:
 	_is_active = active
+	if active:
+		is_chauffeur_passenger = false
+	if is_sitting_chill and not active:
+		is_sitting_chill = false
+		_apply_handheld_prop("none")
 	_virtual_move = Vector2.ZERO
 	_jump_requested = false
 	_rmb_looking = false
@@ -229,14 +419,14 @@ func is_player_active() -> bool:
 
 
 func set_virtual_move(move_vec: Vector2) -> void:
-	if not _is_active:
+	if not _is_active or is_sitting_chill:
 		_virtual_move = Vector2.ZERO
 		return
 	_virtual_move = move_vec.limit_length(1.0)
 
 
 func apply_look_delta(delta_px: Vector2) -> void:
-	if not _is_active:
+	if not _is_active or is_sitting_chill:
 		return
 	rotate_y(-delta_px.x * touch_look_sensitivity)
 	_pitch_rad = clampf(
@@ -248,7 +438,7 @@ func apply_look_delta(delta_px: Vector2) -> void:
 
 
 func request_jump() -> void:
-	if _is_active:
+	if _is_active and not is_sitting_chill:
 		_jump_requested = true
 
 
@@ -283,7 +473,7 @@ func reset_to_pier() -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if not _is_active or GameState.is_gameplay_input_blocked():
+	if not _is_active or is_sitting_chill or GameState.is_gameplay_input_blocked():
 		if _rmb_looking:
 			_rmb_looking = false
 			GameState.release_mouse_capture()
@@ -311,8 +501,9 @@ func _unhandled_key_input(event: InputEvent) -> void:
 		elif event.keycode == KEY_Y:
 			GameState.cycle_time_speed()
 		elif event.keycode == KEY_G:
-			GameState.cycle_weather()
-		elif _is_active:
+			if not suppress_weather_hotkey_g and not is_sitting_chill and not is_chauffeur_passenger:
+				GameState.cycle_weather()
+		elif _is_active and not is_sitting_chill:
 			if event.keycode == KEY_V:
 				toggle_camera_mode()
 			elif event.keycode == KEY_F:
@@ -324,7 +515,7 @@ func _unhandled_key_input(event: InputEvent) -> void:
 
 func _apply_camera_mode(immediate: bool) -> void:
 	if _avatar_root != null:
-		_avatar_root.visible = is_third_person
+		_avatar_root.visible = is_third_person or is_sitting_chill
 	if _spring_arm != null and immediate:
 		var target_arm := _desired_spring_length()
 		_spring_arm.spring_length = target_arm
@@ -341,6 +532,31 @@ func _desired_spring_length() -> float:
 
 
 func _physics_process(delta: float) -> void:
+	if is_sitting_chill:
+		velocity = Vector3.ZERO
+		if _nav_obstacle != null:
+			_nav_obstacle.velocity = Vector3.ZERO
+		if _avatar_root != null:
+			if not _avatar_root.visible:
+				_avatar_root.visible = true
+			_avatar_root.rotation.y = 0.0
+		if not _rig.is_empty():
+			_anim_phase += delta * 1.55
+			var eff_seat_h := _get_scale_compensated_seat_height(_sit_seat_height)
+			HumanoidRigHelper.apply_pose(
+				_rig,
+				_sit_anim,
+				_anim_phase,
+				1.0,
+				clampf(delta * 10.0, 0.0, 1.0),
+				0.0,
+				0.0,
+				0.0,
+				0.0,
+				eff_seat_h
+			)
+		return
+
 	var blocked := GameState.is_gameplay_input_blocked()
 	if blocked:
 		if _rmb_looking:

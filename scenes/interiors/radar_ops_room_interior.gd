@@ -24,6 +24,7 @@ var _interactables: Array[Dictionary] = []
 var _game_state: Node = null
 var _ppi_canvases: Array[Control] = []
 var _pulse_ring_mat: StandardMaterial3D = null
+var _plotting_sweep_arm: Node3D = null
 var _scan_pulse_timer: float = 0.0
 var _sweep_t: float = 0.0
 var _redraw_accum: float = 0.0
@@ -142,6 +143,8 @@ func _ready() -> void:
 
 func _process(delta: float) -> void:
 	_sweep_t += delta
+	if _plotting_sweep_arm != null:
+		_plotting_sweep_arm.rotation.y = fposmod(_plotting_sweep_arm.rotation.y + delta * (1.8 + (2.0 if _scan_pulse_timer > 0.0 else 0.0)), TAU)
 	if _scan_pulse_timer > 0.0:
 		_scan_pulse_timer = maxf(0.0, _scan_pulse_timer - delta)
 		if _pulse_ring_mat != null:
@@ -213,14 +216,14 @@ func trigger_room_interact(action_id: String) -> Dictionary:
 
 
 func _init_materials() -> void:
-	_m_floor_cic = InteriorVisualUtils.make_pbr_mat("concrete_plaza", Color(0.32, 0.38, 0.44), Vector3(0.55, 0.55, 0.55), 0.45, 0.50, 0.14)
-	_m_wall_slate = InteriorVisualUtils.make_pbr_mat("naval_steel", Color(0.44, 0.52, 0.60), Vector3(0.42, 0.42, 0.42), 0.65, 0.64, 0.24)
-	_m_acoustic_panel = InteriorVisualUtils.make_pbr_mat("corrugated_metal", Color(0.28, 0.35, 0.42), Vector3(0.80, 0.80, 0.80), 0.85, 0.80, 0.16)
-	_m_rib_steel = InteriorVisualUtils.make_pbr_mat("naval_steel", Color(0.52, 0.60, 0.68), Vector3(0.48, 0.48, 0.48), 0.72, 0.44, 0.44)
-	_m_hvac_duct = InteriorVisualUtils.make_pbr_mat("corrugated_metal", Color(0.68, 0.74, 0.78), Vector3(0.65, 0.65, 0.65), 0.55, 0.36, 0.58)
-	_m_ceiling_dark = InteriorVisualUtils.make_pbr_mat("concrete_plaza", Color(0.18, 0.22, 0.26), Vector3(0.35, 0.35, 0.35), 0.35, 0.86, 0.08)
-	_m_console_body = InteriorVisualUtils.make_pbr_mat("naval_steel", Color(0.40, 0.48, 0.56), Vector3(0.60, 0.60, 0.60), 0.55, 0.46, 0.34)
-	_m_chair = InteriorVisualUtils.make_pbr_mat("concrete_plaza", Color(0.24, 0.28, 0.32), Vector3(1.2, 1.2, 1.2), 0.15, 0.50)
+	_m_floor_cic = InteriorVisualUtils.make_pbr_mat("concrete_plaza", Color(0.42, 0.48, 0.54), Vector3(0.55, 0.55, 0.55), 0.42, 0.48, 0.14)
+	_m_wall_slate = InteriorVisualUtils.make_pbr_mat("naval_steel", Color(0.52, 0.60, 0.68), Vector3(0.42, 0.42, 0.42), 0.55, 0.62, 0.22)
+	_m_acoustic_panel = InteriorVisualUtils.make_pbr_mat("corrugated_metal", Color(0.36, 0.44, 0.52), Vector3(0.80, 0.80, 0.80), 0.72, 0.76, 0.16)
+	_m_rib_steel = InteriorVisualUtils.make_pbr_mat("naval_steel", Color(0.58, 0.66, 0.74), Vector3(0.48, 0.48, 0.48), 0.65, 0.44, 0.42)
+	_m_hvac_duct = InteriorVisualUtils.make_pbr_mat("corrugated_metal", Color(0.72, 0.78, 0.82), Vector3(0.65, 0.65, 0.65), 0.50, 0.36, 0.54)
+	_m_ceiling_dark = InteriorVisualUtils.make_pbr_mat("concrete_plaza", Color(0.30, 0.36, 0.42), Vector3(0.35, 0.35, 0.35), 0.30, 0.84, 0.08)
+	_m_console_body = InteriorVisualUtils.make_pbr_mat("naval_steel", Color(0.46, 0.54, 0.62), Vector3(0.60, 0.60, 0.60), 0.50, 0.46, 0.32)
+	_m_chair = InteriorVisualUtils.make_pbr_mat("concrete_plaza", Color(0.28, 0.32, 0.38), Vector3(1.2, 1.2, 1.2), 0.15, 0.50)
 
 	_m_cyan_glow = InteriorVisualUtils.make_emissive_mat(Color(0.20, 0.92, 1.0), Color(0.16, 0.90, 1.0), 2.3)
 	_m_emerald_glow = InteriorVisualUtils.make_emissive_mat(Color(0.18, 0.98, 0.54), Color(0.14, 1.0, 0.50), 2.4)
@@ -266,45 +269,45 @@ func _register_interactable(action_id: String, prompt: String, pos: Vector3, rad
 
 
 func _setup_lighting_and_environment() -> void:
-	# Dramatic cool-emerald CIC atmosphere (ambient 0.29 for readable floor/keyboards/chairs + crisp PPI Bloom!)
-	InteriorVisualUtils.setup_interior_environment(
+	# Clean, crisp, glare-free tactical CIC atmosphere (ambient 0.56 — PPI consoles stay vivid without dark gloom!)
+	var cic_env := InteriorVisualUtils.setup_interior_environment(
 		self,
-		Color(0.04, 0.07, 0.09),
-		Color(0.36, 0.54, 0.50),
-		0.29,
+		Color(0.24, 0.34, 0.40),
+		Color(0.84, 0.94, 0.96),
 		0.56,
-		0.16
+		0.42,
+		0.10
 	)
+	if cic_env != null and cic_env.environment != null:
+		cic_env.environment.ambient_light_energy = 0.56
+		cic_env.environment.ambient_light_color = Color(0.84, 0.94, 0.96)
 
-	# 1. Central Overhead Soft-Shadow SpotLight3D illuminating Plotting Station & Console Arc
+	# 1. Focused Overhead SpotLight3D illuminating Plotting Station + Clean Unshadowed CIC Fill Lights (Metal 60 FPS!)
 	InteriorVisualUtils.add_shadow_spot_light(
 		self,
 		Vector3(0.0, 3.68, 0.35),
 		Vector3(0.0, 0.90, 0.35),
-		Color(0.72, 0.97, 0.92),
-		3.25,
+		Color(0.82, 0.98, 0.96),
+		2.25,
 		11.5,
 		68.0,
 		2.0
 	)
-	# 2. Tactical Soft-Shadow OmniLight3D near North PPI Consoles (+25% for keyboards, joysticks & chairs!)
-	InteriorVisualUtils.add_shadow_omni_light(
+	InteriorVisualUtils.add_fill_omni_light(
 		self,
 		Vector3(0.0, 3.22, -2.25),
-		Color(0.64, 0.96, 0.88),
-		1.85,
-		14.0,
-		2.0,
-		1.12
+		Color(0.82, 0.96, 0.94),
+		1.15,
+		14.5,
+		1.06
 	)
-	# 3. Gentle Shadowless Fill Light keeping South entrance, floor tiles & HVAC ceiling cleanly readable
 	InteriorVisualUtils.add_fill_omni_light(
 		self,
 		Vector3(0.0, 2.85, 2.75),
-		Color(0.70, 0.86, 0.92),
-		0.92,
-		13.0,
-		1.08
+		Color(0.86, 0.94, 0.98),
+		0.95,
+		13.5,
+		1.06
 	)
 
 
@@ -415,6 +418,13 @@ func _build_central_plotting_station() -> void:
 
 	InteriorVisualUtils.add_cyl(plot, Vector3(0.0, 1.09, 0.0), 0.14, 0.22, 0.14, _m_rib_steel, false, false, 10)
 	InteriorVisualUtils.add_cyl(plot, Vector3(0.0, 1.19, 0.0), 0.10, 0.10, 0.06, _pulse_ring_mat, false, false, 12)
+	# Sweeping glowing 3D radar scan beam arm across tabletop (animated in _process!)
+	var sweep_arm := Node3D.new()
+	sweep_arm.name = "PlottingSweepArm"
+	sweep_arm.position = Vector3(0.0, 1.045, 0.0)
+	plot.add_child(sweep_arm)
+	InteriorVisualUtils.add_box(sweep_arm, Vector3(0.0, 0.0, -0.44), Vector3(0.032, 0.014, 0.86), _m_emerald_glow, false, false)
+	_plotting_sweep_arm = sweep_arm
 
 	_register_interactable("radar_long_scan", "[E] 📡 Quét Radar Tầm Xa Toàn Quần Đảo", Vector3(0.0, 1.10, 0.35), 3.0)
 
@@ -557,6 +567,27 @@ func _build_cic_status_boards_and_racks() -> void:
 			var ly := 0.46 + float(li) * 0.32
 			InteriorVisualUtils.add_box(self, Vector3(rx - side_x * 0.43, ly, 0.05), Vector3(0.03, 0.055, 0.56), _m_emerald_glow if li % 2 == 0 else _m_cyan_glow, false, false)
 			InteriorVisualUtils.add_box(self, Vector3(rx - side_x * 0.43, ly, 0.78), Vector3(0.03, 0.055, 0.14), m_btn_g if li % 2 == 0 else m_btn_w, false, false)
+
+	# NE Diagonal Wall: 3-Shift Radar Duty-Roster & Frequency Board (mirrors NW chart cleanly!)
+	var diag_ne := Node3D.new()
+	diag_ne.name = "RadarDutyRosterWall"
+	diag_ne.rotation.y = -PI * 0.25
+	add_child(diag_ne)
+	var m_white := WorldBuilderUtils.get_mat("white_paint")
+	InteriorVisualUtils.add_box(diag_ne, Vector3(0.0, 2.32, -APOTHEM + 0.14), Vector3(2.45, 1.32, 0.06), _m_rib_steel, false, false)
+	InteriorVisualUtils.add_box(diag_ne, Vector3(0.0, 2.32, -APOTHEM + 0.18), Vector3(2.28, 1.16, 0.02), _m_console_body, false, false)
+	InteriorVisualUtils.add_box(diag_ne, Vector3(0.0, 2.74, -APOTHEM + 0.20), Vector3(2.16, 0.18, 0.015), _m_cyan_glow, false, false)
+	for ri in range(4):
+		InteriorVisualUtils.add_box(diag_ne, Vector3(0.0, 2.48 - float(ri) * 0.20, -APOTHEM + 0.20), Vector3(2.06, 0.03, 0.012), m_white, false, false)
+
+	# Subtle indoor greenery flanking South hatch for lived-in naval unit warmth
+	InteriorVisualUtils.add_potted_plant(self, Vector3(-2.15, 0.0, 5.25), 0.84)
+	InteriorVisualUtils.add_potted_plant(self, Vector3( 2.15, 0.0, 5.25), 0.84)
+
+	# Standing CIC patrol slots AFTER radar_console_1..3 so operators naturally inspect plotting table & boards!
+	_register_slot("plotting_west", "examine_med", Vector3(-1.85, 0.0, 0.35), -PI * 0.5, 0.0)
+	_register_slot("plotting_east", "examine_med", Vector3( 1.85, 0.0, 0.35),  PI * 0.5, 0.0)
+	_register_slot("status_board", "patrol_talk", Vector3( 3.15, 0.0, -3.55), -PI * 0.25, 0.0)
 
 
 func _update_ppi_screens() -> void:

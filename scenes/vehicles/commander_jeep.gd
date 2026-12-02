@@ -8,11 +8,29 @@ class_name CommanderJeep
 ## and full Shared Vehicle Contract ("interactable_vehicles").
 
 signal horn_honked(world_pos: Vector3, radius: float)
+signal orderly_announcement(msg: String)
+signal orderly_arrived_for_pickup
+signal chauffeur_arrived(dest_name: String)
+signal drive_mode_changed(new_mode: int)
+
+enum DriveMode {
+	PARKED,
+	PLAYER_DRIVE,
+	ORDERLY_SUMMON,
+	ORDERLY_WAITING,
+	CHAUFFEUR_IDLE,
+	CHAUFFEUR_DRIVING,
+}
 
 const GLB_PATH := "res://assets/models/UAZ469_Jeep.glb"
 const SPAWN_POS := Vector3(108.0, 2.65, -135.0)
 const RESET_POS := Vector3(108.0, 2.75, -135.0)
 const SPAWN_YAW := -1.85 # Local +Z forward points West-Northwest toward Central Plaza
+
+const DRIVER_SEAT_POS := Vector3(0.38, 0.38, -0.22)
+const PASSENGER_SEAT_POS := Vector3(-0.38, 0.38, -0.22)
+const DRIVER_CABIN_CAM_POS := Vector3(0.38, 1.54, -0.14)
+const PASSENGER_CABIN_CAM_POS := Vector3(-0.38, 1.54, -0.14)
 
 const MAX_ENGINE_FORCE := 4900.0
 const REVERSE_ENGINE_FORCE := 3200.0
@@ -22,13 +40,70 @@ const MAX_STEER_RAD := 0.50
 const STEER_SPEED := 3.6
 const MAX_FORWARD_SPEED_MPS := 17.5 # ~63 km/h crisp island driving
 const MAX_REVERSE_SPEED_MPS := 6.2  # ~22 km/h
+const ORDERLY_CRUISE_SPEED_MPS := 9.72 # ~35 km/h safe island cruise
+const ORDERLY_SUMMON_STOP_DIST := 5.15 # Parks cleanly 4.5-5.5m from Thủ Trưởng
+const CHAUFFEUR_ARRIVE_DIST := 8.5
+const STUCK_DIST_THRESHOLD := 0.50
+const STUCK_TIME_THRESHOLD := 6.0
+const RECOVERY_DURATION := 1.60
+const AI_NPC_HORN_DIST := 12.0
+const AI_NPC_HORN_COOLDOWN := 3.2
 const HORN_RADIUS := 15.0
 const HORN_COOLDOWN := 0.65
 const HORN_RING_DURATION := 0.85
 
+const ORDERLY_APPEARANCE: Dictionary = {
+	"skin_tone": "medium",
+	"uniform_style": "khaki",
+	"shirt": Color(0.72, 0.64, 0.44),
+	"trousers": Color(0.52, 0.45, 0.30),
+	"shoes": Color(0.14, 0.11, 0.08),
+	"hair": Color(0.09, 0.08, 0.07),
+	"accent": Color(0.78, 0.62, 0.22),
+	"short_sleeves": false,
+	"shorts": false,
+	"hat": "field_cap",
+	"hat_color": Color(0.62, 0.54, 0.36),
+}
+
+const CHAUFFEUR_DESTINATIONS: Array[Dictionary] = [
+	{"id": "home", "short": "🏡 Nhà Riêng", "name": "Nhà Riêng Thủ Trưởng", "pos": Vector3(106.0, 2.65, -135.0)},
+	{"id": "hq", "short": "🎖️ Đài Chỉ Huy", "name": "Đài Chỉ Huy", "pos": Vector3(12.0, 2.52, -196.0)},
+	{"id": "airfield", "short": "✈️ Sân Bay", "name": "Sân Bay / UAV", "pos": Vector3(24.0, 2.52, -261.0)},
+	{"id": "town", "short": "🏥 Thị Trấn", "name": "Bệnh Xá / Thị Trấn", "pos": Vector3(-142.0, 2.48, -172.0)},
+	{"id": "pier", "short": "⚓ Cầu Cảng", "name": "Cầu Cảng SSN-189", "pos": Vector3(42.0, 2.85, -2.0)},
+	{"id": "lock", "short": "🐟 Âu Tàu", "name": "Âu Tàu", "pos": Vector3(-174.0, 2.48, -146.0)},
+]
+
+# Verified obstacle-free arterial road nodes for fallback routing if NavMesh path unavailable
+const ROAD_GRAPH_NODES: Array[Vector3] = [
+	Vector3(106.0, 2.65, -135.0),  # 0: Commander Residence Driveway
+	Vector3( 56.0, 2.52, -120.0),  # 1: Plaza SE Corner
+	Vector3( 14.0, 2.52, -114.0),  # 2: Plaza South / Causeway Gate
+	Vector3( 14.0, 2.52,  -62.0),  # 3: South Naval Causeway Mid
+	Vector3( 14.0, 2.85,   -4.0),  # 4: Main Naval Pier Entry
+	Vector3( 42.0, 2.85,   -2.0),  # 5: Main Naval Pier SSN-189
+	Vector3( 24.0, 2.52, -196.0),  # 6: Plaza North-East / HQ Spine
+	Vector3(-56.0, 2.52, -196.0),  # 7: Plaza West Entry
+	Vector3(-142.0, 2.48, -196.0), # 8: Town Main Crossroads
+	Vector3(-142.0, 2.48, -172.0), # 9: Town Medical Clinic Ave
+	Vector3(-142.0, 2.48, -146.0), # 10: Coastal Promenade East
+	Vector3(-174.0, 2.48, -146.0), # 11: Fishing Lock Promenade
+	Vector3( 24.0, 2.52, -232.0),  # 12: Plaza North Connector
+	Vector3( 24.0, 2.52, -261.0),  # 13: Airfield South Service Road
+	Vector3( 56.0, 2.52, -152.0),  # 14: Plaza East Road
+]
+
+const ROAD_GRAPH_EDGES: Array[Array] = [
+	[0, 1], [0, 14], [1, 2], [1, 14], [2, 3], [3, 4], [4, 5],
+	[14, 6], [6, 7], [6, 12], [12, 13], [7, 8], [8, 9], [9, 10],
+	[10, 11], [10, 2], [7, 2],
+]
+
 @export var interact_radius: float = 5.5
 
 var _is_controlled: bool = false
+var _drive_mode: int = DriveMode.PARKED
 var _driver_player: Node3D = null
 var _prev_camera: Camera3D = null
 var _is_cabin_cam: bool = false
@@ -40,6 +115,31 @@ var _is_braking_visual: bool = false
 var _is_reversing: bool = false
 var _speed_kmh: float = 0.0
 var _gear_label: String = "P"
+
+# Orderly AI Driver ("Công vụ Hùng") & Chauffeur navigation state
+var _nav_obstacle: NavigationObstacle3D = null
+var _orderly_driver: Node3D = null
+var _orderly_rig: Dictionary = {}
+var _hazard_mat: StandardMaterial3D = null
+var _summon_target_player: Node3D = null
+var _ai_dest_pos: Vector3 = Vector3.ZERO
+var _ai_dest_name: String = ""
+var _ai_dest_idx: int = -1
+var _ai_path: PackedVector3Array = PackedVector3Array()
+var _ai_path_idx: int = 0
+var _ai_replan_timer: float = 0.0
+var _ai_sense_timer: float = 0.0
+var _ai_avoid_steer: float = 0.0
+var _ai_obstacle_slow: float = 1.0
+var _ai_front_blocked: bool = false
+var _ai_npc_horn_cd: float = 0.0
+var _ai_braking_to_stop: bool = false
+var _stuck_check_pos: Vector3 = Vector3.ZERO
+var _stuck_timer: float = 0.0
+var _recovery_timer: float = 0.0
+var _recovery_steer: float = 0.42
+var _ai_ray_query: PhysicsRayQueryParameters3D = null
+var _ai_ray_exclude: Array[RID] = []
 
 # Headlights state: -1 = auto (night/storm), 0 = forced off, 1 = forced on
 var _lights_override: int = -1
@@ -95,11 +195,18 @@ func _ready() -> void:
 	_game_state = get_node_or_null("/root/GameState")
 	_ocean_physics = get_node_or_null("/root/OceanPhysics")
 	_configure_physics_and_wheels()
+	_setup_navigation_obstacle()
 	_setup_visuals()
 	_build_commander_flag()
 	_build_seated_commander_avatar()
+	_build_orderly_driver_avatar()
 	_build_lights_and_volumetric_beams()
 	_build_horn_sound_ring()
+
+	_ai_ray_exclude = [get_rid()]
+	_ai_ray_query = PhysicsRayQueryParameters3D.new()
+	_ai_ray_query.collision_mask = 1
+	_ai_ray_query.exclude = _ai_ray_exclude
 
 	# Decouple follow camera rig for silky-smooth damped tracking (never jitters on suspension bumps)
 	_camera_rig.top_level = true
@@ -113,6 +220,28 @@ func _ready() -> void:
 	_cabin_camera.current = false
 	brake = 65.0
 	_update_lights_state(true)
+
+
+func _exit_tree() -> void:
+	_ai_ray_query = null
+	_ai_ray_exclude.clear()
+	_summon_target_player = null
+	_driver_player = null
+	_prev_camera = null
+	_orderly_rig.clear()
+	_seated_commander_rig.clear()
+
+
+func _setup_navigation_obstacle() -> void:
+	_nav_obstacle = get_node_or_null("JeepNavObstacle") as NavigationObstacle3D
+	if _nav_obstacle == null:
+		_nav_obstacle = NavigationObstacle3D.new()
+		_nav_obstacle.name = "JeepNavObstacle"
+		add_child(_nav_obstacle)
+	_nav_obstacle.radius = 2.6
+	_nav_obstacle.height = 2.1
+	_nav_obstacle.avoidance_enabled = true
+	_nav_obstacle.affect_navigation_mesh = false
 
 
 func _configure_physics_and_wheels() -> void:
@@ -286,7 +415,7 @@ func _build_seated_commander_avatar() -> void:
 	# Jeep drives +Z forward; HumanoidRig faces -Z -> rotate Y by PI so Commander faces windshield!
 	var root := Node3D.new()
 	root.name = "SeatedCommander"
-	root.position = Vector3(0.38, 0.38, -0.22)
+	root.position = DRIVER_SEAT_POS
 	root.rotation.y = PI
 	root.visible = false
 	_visual_root.add_child(root)
@@ -297,6 +426,22 @@ func _build_seated_commander_avatar() -> void:
 		GameState.outfit_changed.connect(_on_commander_outfit_changed)
 	HumanoidRigHelper.apply_pose(_seated_commander_rig, "steer_wheel", 0.0, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0)
 	_seated_commander = root
+
+
+func _build_orderly_driver_avatar() -> void:
+	# V3.0 Wave 2: Orderly AI Driver "Công vụ Hùng" (cast_shadow = false per Metal Rule #1!)
+	var root := Node3D.new()
+	root.name = "OrderlyDriverHung"
+	root.position = DRIVER_SEAT_POS
+	root.rotation.y = PI
+	root.visible = false
+	_visual_root.add_child(root)
+
+	_orderly_rig = HumanoidRigHelper.build_character_rig(root, false, "male_adult")
+	if not _orderly_rig.is_empty():
+		HumanoidRigHelper.apply_appearance(_orderly_rig, ORDERLY_APPEARANCE)
+		HumanoidRigHelper.apply_pose(_orderly_rig, "steer_wheel", 0.0, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0)
+	_orderly_driver = root
 
 
 func _on_commander_outfit_changed(outfit_idx: int, _outfit_name: String) -> void:
@@ -388,6 +533,28 @@ void fragment() {
 		b_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		_visual_root.add_child(b_mi)
 
+	# Amber Turn / Hazard Indicators for Orderly AI Driver (0 dynamic lights, emissive only!)
+	_hazard_mat = StandardMaterial3D.new()
+	_hazard_mat.albedo_color = Color(0.95, 0.56, 0.08)
+	_hazard_mat.emission_enabled = true
+	_hazard_mat.emission = Color(1.0, 0.62, 0.08)
+	_hazard_mat.emission_energy_multiplier = 0.15
+
+	var ind_mesh := BoxMesh.new()
+	ind_mesh.size = Vector3(0.11, 0.075, 0.028)
+	ind_mesh.material = _hazard_mat
+	for pos_i: Vector3 in [
+		Vector3(-0.74, 0.94,  1.945),
+		Vector3( 0.74, 0.94,  1.945),
+		Vector3(-0.74, 0.98, -1.955),
+		Vector3( 0.74, 0.98, -1.955),
+	]:
+		var h_mi := MeshInstance3D.new()
+		h_mi.mesh = ind_mesh
+		h_mi.position = pos_i
+		h_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		_visual_root.add_child(h_mi)
+
 
 func _build_horn_sound_ring() -> void:
 	# Expanding acoustic pulse ring visual around Jeep when Commander honks horn (zero runtime alloc!)
@@ -436,12 +603,14 @@ func _unhandled_input(event: InputEvent) -> void:
 		var mb := event as InputEventMouseButton
 		if mb.device == InputEvent.DEVICE_ID_EMULATION:
 			return
-		if mb.button_index == MOUSE_BUTTON_RIGHT:
+		var allow_btn := (mb.button_index == MOUSE_BUTTON_RIGHT) or (is_chauffeur_mode() and mb.button_index == MOUSE_BUTTON_LEFT)
+		if allow_btn:
 			_rmb_looking = mb.pressed
-			if _rmb_looking:
-				Input.set_mouse_mode(Input.MOUSE_MODE_CAPTURED)
-			else:
-				GameState.release_mouse_capture()
+			if mb.button_index == MOUSE_BUTTON_RIGHT:
+				if _rmb_looking:
+					Input.set_mouse_mode(Input.MOUSE_MODE_CAPTURED)
+				else:
+					GameState.release_mouse_capture()
 			get_viewport().set_input_as_handled()
 	elif event is InputEventMouseMotion and _rmb_looking:
 		var mm := event as InputEventMouseMotion
@@ -473,17 +642,49 @@ func _physics_process(delta: float) -> void:
 		_reset_to_spawn()
 		return
 
+	if _nav_obstacle != null:
+		var obs_on := visible and (InteriorManager == null or not InteriorManager.is_in_interior())
+		if _nav_obstacle.avoidance_enabled != obs_on:
+			_nav_obstacle.avoidance_enabled = obs_on
+		if obs_on:
+			_nav_obstacle.velocity = Vector3(linear_velocity.x, 0.0, linear_velocity.z)
+
 	var fwd_dir := global_transform.basis.z
 	var fwd_speed := linear_velocity.dot(fwd_dir)
 	var horiz_speed := Vector2(linear_velocity.x, linear_velocity.z).length()
 	_speed_kmh = horiz_speed * 3.6
 
-	if not _is_controlled or GameState.is_gameplay_input_blocked():
-		if _rmb_looking:
+	# Pause safely when Jeep is isolated outdoors while player is inside a building
+	if not visible or (InteriorManager != null and InteriorManager.is_in_interior()):
+		engine_force = 0.0
+		brake = 75.0
+		_is_braking_visual = false
+		_is_reversing = false
+		_gear_label = "P"
+		return
+
+	# Branch 1: Orderly AI Driver ("Công vụ Hùng") autonomous driving!
+	if _drive_mode == DriveMode.ORDERLY_SUMMON or _drive_mode == DriveMode.CHAUFFEUR_DRIVING:
+		if GameState.is_gameplay_input_blocked():
+			if _rmb_looking:
+				_rmb_looking = false
+				GameState.release_mouse_capture()
+			engine_force = 0.0
+			brake = 85.0
+			_is_braking_visual = true
+			_gear_label = "B"
+			return
+		_physics_process_orderly_ai(delta, fwd_dir, fwd_speed, horiz_speed)
+		_apply_anti_flip_stabilizer()
+		return
+
+	# Branch 2: Parked, Waiting for pickup, or Chauffeur idle awaiting destination
+	if _drive_mode != DriveMode.PLAYER_DRIVE or not _is_controlled or GameState.is_gameplay_input_blocked():
+		if _rmb_looking and (not _is_controlled or GameState.is_gameplay_input_blocked()):
 			_rmb_looking = false
 			GameState.release_mouse_capture()
 		engine_force = 0.0
-		brake = 65.0
+		brake = 75.0
 		steering = move_toward(steering, 0.0, STEER_SPEED * delta)
 		_steer_current = steering
 		_is_braking_visual = false
@@ -491,7 +692,7 @@ func _physics_process(delta: float) -> void:
 		_gear_label = "P"
 		return
 
-	# Combine iPhone Virtual Joystick (_touch_move) + PC WASD/Arrows
+	# Branch 3: Player Manual Driving (iPhone Virtual Joystick + PC WASD/Arrows)
 	var throttle_in := -_touch_move.y
 	var steer_in := -_touch_move.x
 
@@ -522,7 +723,6 @@ func _physics_process(delta: float) -> void:
 		_gear_label = "B"
 	elif throttle_in > 0.06:
 		if fwd_speed < -0.6:
-			# Braking out of reverse before accelerating forward
 			engine_force = 0.0
 			brake = MAX_BRAKE_FORCE
 			_is_braking_visual = true
@@ -534,7 +734,6 @@ func _physics_process(delta: float) -> void:
 			_gear_label = "D"
 	elif throttle_in < -0.06:
 		if fwd_speed > 0.8:
-			# Braking from forward travel
 			engine_force = 0.0
 			brake = MAX_BRAKE_FORCE * clampf(-throttle_in, 0.25, 1.0)
 			_is_braking_visual = true
@@ -547,16 +746,416 @@ func _physics_process(delta: float) -> void:
 			_is_reversing = true
 			_gear_label = "R"
 	else:
-		# Smooth engine braking coasting
 		engine_force = 0.0
 		brake = 14.0 if horiz_speed > 0.35 else 38.0
 		_gear_label = "N" if horiz_speed > 0.35 else "P"
 
-	# Anti-flip gentle stabilizing torque if Jeep ever tilts steeply on a curb/ramp
+	_apply_anti_flip_stabilizer()
+
+
+func _apply_anti_flip_stabilizer() -> void:
 	var up_vec := global_transform.basis.y
 	if up_vec.y < 0.82:
 		var upright_torque := up_vec.cross(Vector3.UP) * 6500.0
 		apply_torque(upright_torque)
+
+
+# ==============================================================================
+# ORDERLY AI DRIVER ("CÔNG VỤ HÙNG") — PATHFINDING, VEHICLE CONTROL & RECOVERY
+# ==============================================================================
+
+func _physics_process_orderly_ai(delta: float, fwd_dir: Vector3, fwd_speed: float, horiz_speed: float) -> void:
+	if _ai_npc_horn_cd > 0.0:
+		_ai_npc_horn_cd = maxf(0.0, _ai_npc_horn_cd - delta)
+	if _ai_replan_timer > 0.0:
+		_ai_replan_timer = maxf(0.0, _ai_replan_timer - delta)
+
+	# 1. Live goal tracking & arrival checks
+	var goal_world := _ai_dest_pos
+	var stop_dist := CHAUFFEUR_ARRIVE_DIST
+	if _drive_mode == DriveMode.ORDERLY_SUMMON:
+		stop_dist = ORDERLY_SUMMON_STOP_DIST
+		if _summon_target_player != null and is_instance_valid(_summon_target_player):
+			goal_world = _summon_target_player.global_position
+			var moved_dx := goal_world.x - _ai_dest_pos.x
+			var moved_dz := goal_world.z - _ai_dest_pos.z
+			if (moved_dx * moved_dx + moved_dz * moved_dz) > 64.0 and _ai_replan_timer <= 0.0:
+				_ai_dest_pos = goal_world
+				_plan_route_to(_ai_dest_pos)
+				_ai_replan_timer = 1.5
+
+	var dx_goal := goal_world.x - global_position.x
+	var dz_goal := goal_world.z - global_position.z
+	var dist_goal := sqrt(dx_goal * dx_goal + dz_goal * dz_goal)
+
+	if dist_goal <= stop_dist:
+		_ai_braking_to_stop = true
+		engine_force = 0.0
+		brake = HANDBRAKE_FORCE
+		steering = move_toward(steering, 0.0, STEER_SPEED * delta)
+		_steer_current = steering
+		_is_braking_visual = true
+		_is_reversing = false
+		_gear_label = "B"
+		if horiz_speed < 0.55 or dist_goal <= (stop_dist - 0.55):
+			_finish_orderly_leg()
+		return
+
+	_ai_braking_to_stop = false
+
+	# 2. Sensor update throttled to 10 Hz (0 heap allocations!)
+	_ai_sense_timer += delta
+	if _ai_sense_timer >= 0.10:
+		_ai_sense_timer = 0.0
+		_sense_ai_obstacles_and_npcs(fwd_dir)
+
+	# 3. Stuck detection (>6.0s with <0.5m horizontal progress -> 1.6s reverse turn + re-plan!)
+	if _recovery_timer > 0.0:
+		_recovery_timer -= delta
+		_steer_current = move_toward(_steer_current, _recovery_steer, STEER_SPEED * delta)
+		steering = _steer_current
+		brake = 0.0
+		var rev_ratio := clampf(-fwd_speed / (MAX_REVERSE_SPEED_MPS * 0.72), 0.0, 1.0)
+		engine_force = -REVERSE_ENGINE_FORCE * 0.72 * (1.0 - rev_ratio * 0.85)
+		_is_braking_visual = true
+		_is_reversing = true
+		_gear_label = "R"
+		if _recovery_timer <= 0.0:
+			_stuck_timer = 0.0
+			_stuck_check_pos = global_position
+			_plan_route_to(goal_world)
+		return
+
+	var prog_dx := global_position.x - _stuck_check_pos.x
+	var prog_dz := global_position.z - _stuck_check_pos.z
+	if (prog_dx * prog_dx + prog_dz * prog_dz) >= STUCK_DIST_THRESHOLD * STUCK_DIST_THRESHOLD:
+		_stuck_check_pos = global_position
+		_stuck_timer = 0.0
+	else:
+		_stuck_timer += delta
+		if _stuck_timer >= STUCK_TIME_THRESHOLD:
+			_recovery_timer = RECOVERY_DURATION
+			_recovery_steer = -signf(_steer_current) * 0.44 if absf(_steer_current) > 0.08 else 0.44
+			_stuck_timer = 0.0
+			return
+
+	# 4. Advance waypoint cursor & compute lookahead target along path
+	var lookahead_pt := goal_world
+	var psize := _ai_path.size()
+	if psize > 0:
+		while _ai_path_idx < psize - 1:
+			var wp := _ai_path[_ai_path_idx]
+			var wdx := wp.x - global_position.x
+			var wdz := wp.z - global_position.z
+			if (wdx * wdx + wdz * wdz) <= 17.64: # 4.2m waypoint arrival radius
+				_ai_path_idx += 1
+			else:
+				break
+		lookahead_pt = _ai_path[mini(_ai_path_idx, psize - 1)]
+		# Look slightly past immediate waypoint when close so corners flow naturally
+		if _ai_path_idx < psize - 1:
+			var w_cur := _ai_path[_ai_path_idx]
+			var w_nxt := _ai_path[_ai_path_idx + 1]
+			var d_cur := Vector2(w_cur.x - global_position.x, w_cur.z - global_position.z).length()
+			if d_cur < 6.5:
+				lookahead_pt = w_cur.lerp(w_nxt, clampf(1.0 - d_cur / 6.5, 0.0, 0.65))
+
+	# 5. Pure-pursuit steering in local Jeep space (+Z forward, +X left!)
+	var to_wp := Vector3(lookahead_pt.x - global_position.x, 0.0, lookahead_pt.z - global_position.z)
+	var local_wp := global_transform.basis.inverse() * to_wp
+	var angle_err := atan2(local_wp.x, local_wp.z)
+
+	# Smart 3-point turn if waypoint is directly behind us and front bumper is near an obstacle
+	if local_wp.z < -0.5 and absf(angle_err) > 2.10 and _ai_front_blocked and horiz_speed < 2.2:
+		_recovery_timer = 1.35
+		_recovery_steer = -0.45 if local_wp.x >= 0.0 else 0.45
+		_stuck_timer = 0.0
+		return
+
+	var desired_steer := clampf(angle_err * 0.92 + _ai_avoid_steer, -MAX_STEER_RAD, MAX_STEER_RAD)
+	var speed_steer_scale := lerpf(1.0, 0.56, clampf(horiz_speed / ORDERLY_CRUISE_SPEED_MPS, 0.0, 1.0))
+	_steer_current = move_toward(_steer_current, desired_steer * speed_steer_scale, STEER_SPEED * 1.15 * delta)
+	steering = _steer_current
+
+	# 6. Target cruise speed (~35 km/h = 9.72 m/s), slowed smoothly on corners, obstacles & final approach
+	var corner_scale := lerpf(1.0, 0.48, clampf(absf(angle_err) / 1.15, 0.0, 1.0))
+	var approach_scale := clampf((dist_goal - stop_dist) / 14.0, 0.28, 1.0)
+	var target_speed := ORDERLY_CRUISE_SPEED_MPS * corner_scale * approach_scale * _ai_obstacle_slow
+	target_speed = maxf(target_speed, 2.2)
+
+	_is_braking_visual = false
+	_is_reversing = false
+
+	if fwd_speed < -0.5:
+		engine_force = 0.0
+		brake = MAX_BRAKE_FORCE
+		_is_braking_visual = true
+		_gear_label = "B"
+	elif fwd_speed > target_speed + 0.85:
+		engine_force = 0.0
+		brake = clampf((fwd_speed - target_speed) * 26.0, 18.0, MAX_BRAKE_FORCE)
+		_is_braking_visual = true
+		_gear_label = "B"
+	else:
+		brake = 0.0
+		var throttle_cmd := clampf((target_speed - fwd_speed) * 0.42 + 0.35, 0.20, 1.0)
+		var spd_ratio := clampf(fwd_speed / ORDERLY_CRUISE_SPEED_MPS, 0.0, 1.0)
+		engine_force = throttle_cmd * MAX_ENGINE_FORCE * 0.86 * (1.0 - spd_ratio * 0.62)
+		_gear_label = "D"
+
+
+func _sense_ai_obstacles_and_npcs(fwd_dir: Vector3) -> void:
+	_ai_avoid_steer = 0.0
+	_ai_obstacle_slow = 1.0
+	_ai_front_blocked = false
+
+	var world := get_world_3d()
+	if world != null and _ai_ray_query != null:
+		var space := world.direct_space_state
+		if space != null:
+			var origin := to_global(Vector3(0.0, 0.92, 2.08))
+			var fwd_flat := Vector3(fwd_dir.x, 0.0, fwd_dir.z).normalized()
+			var left_dir := fwd_flat.rotated(Vector3.UP, 0.42)
+			var right_dir := fwd_flat.rotated(Vector3.UP, -0.42)
+
+			# Center feeler (10m)
+			_ai_ray_query.from = origin
+			_ai_ray_query.to = origin + fwd_flat * 10.0
+			var hit_c := space.intersect_ray(_ai_ray_query)
+			var dist_c := 10.0
+			if not hit_c.is_empty():
+				dist_c = origin.distance_to(hit_c["position"] as Vector3)
+				if dist_c < 5.5:
+					_ai_front_blocked = true
+				if dist_c < 7.5:
+					_ai_obstacle_slow = minf(_ai_obstacle_slow, clampf(dist_c / 8.0, 0.35, 1.0))
+
+			# Left feeler (+24 deg, 8.5m)
+			_ai_ray_query.from = origin
+			_ai_ray_query.to = origin + left_dir * 8.5
+			var hit_l := space.intersect_ray(_ai_ray_query)
+			var dist_l := 8.5
+			if not hit_l.is_empty():
+				dist_l = origin.distance_to(hit_l["position"] as Vector3)
+
+			# Right feeler (-24 deg, 8.5m)
+			_ai_ray_query.from = origin
+			_ai_ray_query.to = origin + right_dir * 8.5
+			var hit_r := space.intersect_ray(_ai_ray_query)
+			var dist_r := 8.5
+			if not hit_r.is_empty():
+				dist_r = origin.distance_to(hit_r["position"] as Vector3)
+
+			if dist_l < 7.5 or dist_r < 7.5:
+				# Steer away from whichever side is closer to an obstacle (+X = left, -X = right)
+				var steer_bias := (dist_l - dist_r) / 8.5
+				_ai_avoid_steer = clampf(steer_bias * 0.42, -0.34, 0.34)
+			elif dist_c < 6.5:
+				_ai_avoid_steer = 0.30 if dist_l >= dist_r else -0.30
+
+	# Beep light polite horn if any island NPC is ahead within ~12m forward cone!
+	var tree := get_tree()
+	if tree == null:
+		return
+	var npcs := tree.get_nodes_in_group("island_npcs")
+	var fwd_xz := Vector2(fwd_dir.x, fwd_dir.z)
+	if fwd_xz.length_squared() < 0.001:
+		return
+	fwd_xz = fwd_xz.normalized()
+	var npc_ahead := false
+	var npc_very_close := false
+	for i in range(npcs.size()):
+		var n := npcs[i]
+		if n == null or not is_instance_valid(n) or not (n is Node3D):
+			continue
+		var n3 := n as Node3D
+		if not n3.visible:
+			continue
+		var dx := n3.global_position.x - global_position.x
+		var dz := n3.global_position.z - global_position.z
+		var d2 := dx * dx + dz * dz
+		if d2 > AI_NPC_HORN_DIST * AI_NPC_HORN_DIST or d2 < 0.25:
+			continue
+		var d := sqrt(d2)
+		var dot_f := (dx * fwd_xz.x + dz * fwd_xz.y) / d
+		if dot_f > 0.72:
+			npc_ahead = true
+			if d < 5.5:
+				npc_very_close = true
+			break
+
+	if npc_very_close:
+		_ai_obstacle_slow = minf(_ai_obstacle_slow, 0.42)
+	if npc_ahead and _ai_npc_horn_cd <= 0.0:
+		_ai_npc_horn_cd = AI_NPC_HORN_COOLDOWN
+		_beep_orderly_horn()
+
+
+func _beep_orderly_horn() -> void:
+	if AudioManager != null and AudioManager.has_method("play_jeep_horn"):
+		AudioManager.call("play_jeep_horn")
+	_horn_ring_timer = 0.0
+	if _horn_ring_mesh != null:
+		_horn_ring_mesh.visible = true
+		_horn_ring_mesh.scale = Vector3(1.4, 1.0, 1.4)
+	if _horn_ring_mat != null:
+		_horn_ring_mat.set_shader_parameter("alpha_scale", 1.0)
+	var tree := get_tree()
+	if tree != null:
+		tree.call_group("island_npcs", "on_commander_horn", global_position, HORN_RADIUS)
+
+
+func _finish_orderly_leg() -> void:
+	engine_force = 0.0
+	brake = 85.0
+	steering = 0.0
+	_steer_current = 0.0
+	_is_braking_visual = false
+	_is_reversing = false
+	_gear_label = "P"
+	_ai_path = PackedVector3Array()
+	_ai_path_idx = 0
+	_stuck_timer = 0.0
+	_recovery_timer = 0.0
+
+	if _drive_mode == DriveMode.ORDERLY_SUMMON:
+		_set_drive_mode(DriveMode.ORDERLY_WAITING)
+		orderly_arrived_for_pickup.emit()
+		orderly_announcement.emit("🚙 Xe công vụ đã tới nơi! [E] Tự Lái Xe · [G] Ngồi Ghế Phụ (Công Vụ Chở Đi)")
+	elif _drive_mode == DriveMode.CHAUFFEUR_DRIVING:
+		var arrived_name := _ai_dest_name if not _ai_dest_name.is_empty() else "điểm đến"
+		if GameState.gps_active and _ai_dest_pos.distance_to(GameState.gps_target) < 18.0:
+			GameState.clear_gps_pin()
+		_set_drive_mode(DriveMode.CHAUFFEUR_IDLE)
+		chauffeur_arrived.emit(arrived_name)
+		orderly_announcement.emit("🚙 Công vụ Hùng: 'Đã tới %s rồi thưa Thủ Trưởng! Mời Thủ Trưởng chọn điểm tiếp theo hoặc xuống xe.'" % arrived_name)
+
+
+func _plan_route_to(target_world_pos: Vector3) -> void:
+	var raw_pts := PackedVector3Array()
+	var world := get_world_3d()
+	if world != null:
+		var nav_map := world.navigation_map
+		if nav_map.is_valid():
+			var start_snap := NavigationServer3D.map_get_closest_point(nav_map, global_position)
+			var goal_snap := NavigationServer3D.map_get_closest_point(nav_map, target_world_pos)
+			if start_snap.distance_squared_to(global_position) < 625.0 and goal_snap.distance_squared_to(target_world_pos) < 625.0:
+				raw_pts = NavigationServer3D.map_get_path(nav_map, start_snap, goal_snap, true)
+
+	if raw_pts.size() < 2:
+		raw_pts = _build_road_graph_fallback_path(global_position, target_world_pos)
+
+	# Simplify tightly clustered waypoints (>= 2.8m apart) so the 3.9m Jeep turns cleanly without zigzagging
+	var simplified := PackedVector3Array()
+	if raw_pts.size() > 0:
+		var last_kept := global_position
+		for i in range(raw_pts.size()):
+			var pt := raw_pts[i]
+			var is_last := (i == raw_pts.size() - 1)
+			var d2 := Vector2(pt.x - last_kept.x, pt.z - last_kept.z).length_squared()
+			if is_last or d2 >= 7.84: # >= 2.8m spacing
+				simplified.append(pt)
+				last_kept = pt
+	if simplified.is_empty():
+		simplified.append(target_world_pos)
+
+	_ai_path = simplified
+	_ai_path_idx = 0
+
+
+func _build_road_graph_fallback_path(start_pos: Vector3, end_pos: Vector3) -> PackedVector3Array:
+	var n := ROAD_GRAPH_NODES.size()
+	var start_idx := 0
+	var end_idx := 0
+	var best_s := INF
+	var best_e := INF
+	for i in range(n):
+		var np := ROAD_GRAPH_NODES[i]
+		var ds := Vector2(np.x - start_pos.x, np.z - start_pos.z).length_squared()
+		if ds < best_s:
+			best_s = ds
+			start_idx = i
+		var de := Vector2(np.x - end_pos.x, np.z - end_pos.z).length_squared()
+		if de < best_e:
+			best_e = de
+			end_idx = i
+
+	var result := PackedVector3Array()
+	if start_idx == end_idx or start_pos.distance_to(end_pos) < 28.0:
+		result.append(start_pos)
+		result.append(end_pos)
+		return result
+
+	# Shortest hop BFS across arterial island road graph
+	var parent_idx: Array[int] = []
+	parent_idx.resize(n)
+	for i in range(n):
+		parent_idx[i] = -1
+	var queue: Array[int] = [start_idx]
+	parent_idx[start_idx] = start_idx
+	var head := 0
+	while head < queue.size():
+		var cur := queue[head]
+		head += 1
+		if cur == end_idx:
+			break
+		for edge in ROAD_GRAPH_EDGES:
+			var a: int = int(edge[0])
+			var b: int = int(edge[1])
+			var nxt := -1
+			if a == cur:
+				nxt = b
+			elif b == cur:
+				nxt = a
+			if nxt >= 0 and parent_idx[nxt] == -1:
+				parent_idx[nxt] = cur
+				queue.append(nxt)
+
+	var rev_nodes: Array[Vector3] = []
+	if parent_idx[end_idx] != -1:
+		var walk := end_idx
+		while walk != start_idx and walk >= 0:
+			rev_nodes.append(ROAD_GRAPH_NODES[walk])
+			walk = parent_idx[walk]
+		rev_nodes.append(ROAD_GRAPH_NODES[start_idx])
+		rev_nodes.reverse()
+	for pt in rev_nodes:
+		result.append(pt)
+	result.append(end_pos)
+	return result
+
+
+func _set_drive_mode(new_mode: int) -> void:
+	if _drive_mode == new_mode:
+		_sync_occupant_rigs()
+		return
+	_drive_mode = new_mode
+	_sync_occupant_rigs()
+	drive_mode_changed.emit(_drive_mode)
+
+
+func _sync_occupant_rigs() -> void:
+	var show_orderly := (
+		_drive_mode == DriveMode.ORDERLY_SUMMON
+		or _drive_mode == DriveMode.ORDERLY_WAITING
+		or _drive_mode == DriveMode.CHAUFFEUR_IDLE
+		or _drive_mode == DriveMode.CHAUFFEUR_DRIVING
+	)
+	if _orderly_driver != null:
+		_orderly_driver.visible = show_orderly
+
+	if _seated_commander != null:
+		if _drive_mode == DriveMode.PLAYER_DRIVE:
+			_seated_commander.position = DRIVER_SEAT_POS
+			_seated_commander.visible = not _is_cabin_cam
+		elif is_chauffeur_mode():
+			_seated_commander.position = PASSENGER_SEAT_POS
+			_seated_commander.visible = not _is_cabin_cam
+		else:
+			_seated_commander.visible = false
+
+	if _cabin_camera != null:
+		_cabin_camera.position = PASSENGER_CABIN_CAM_POS if is_chauffeur_mode() else DRIVER_CABIN_CAM_POS
 
 
 func _process(delta: float) -> void:
@@ -565,14 +1164,15 @@ func _process(delta: float) -> void:
 	if _horn_cooldown_left > 0.0:
 		_horn_cooldown_left = maxf(_horn_cooldown_left - delta, 0.0)
 
-	# Animate rotating steering wheel around its column axis & seated Commander hands/head!
+	# Animate rotating steering wheel around its column axis & seated occupant hands/head!
+	var steer_norm := clampf(_steer_current / MAX_STEER_RAD, -1.0, 1.0)
 	if _steering_wheel != null:
-		var wheel_turn := (_steer_current / MAX_STEER_RAD) * 2.8
+		var wheel_turn := steer_norm * 2.8
 		_steering_wheel.basis = _steering_base_basis * Basis(Vector3.UP, wheel_turn)
-	if _seated_commander != null and _seated_commander.visible and not _seated_commander_rig.is_empty():
-		var steer_norm := clampf(_steer_current / MAX_STEER_RAD, -1.0, 1.0)
+
+	if _orderly_driver != null and _orderly_driver.visible and not _orderly_rig.is_empty():
 		HumanoidRigHelper.apply_pose(
-			_seated_commander_rig,
+			_orderly_rig,
 			"steer_wheel",
 			_anim_t,
 			1.0,
@@ -583,6 +1183,33 @@ func _process(delta: float) -> void:
 			steer_norm * 0.55
 		)
 
+	if _seated_commander != null and _seated_commander.visible and not _seated_commander_rig.is_empty():
+		if is_chauffeur_mode():
+			HumanoidRigHelper.apply_pose(
+				_seated_commander_rig,
+				"sit_chair",
+				_anim_t,
+				1.0,
+				clampf(delta * 10.0, 0.0, 1.0),
+				0.0,
+				sin(_anim_t * 0.45) * 0.35,
+				0.0,
+				0.0,
+				0.48
+			)
+		else:
+			HumanoidRigHelper.apply_pose(
+				_seated_commander_rig,
+				"steer_wheel",
+				_anim_t,
+				1.0,
+				clampf(delta * 10.0, 0.0, 1.0),
+				0.0,
+				0.0,
+				0.0,
+				steer_norm * 0.55
+			)
+
 	# Animate Commander fender pennant gentle yaw sway (GPU cloth shader drives fine ripples!)
 	if _flag_cloth != null:
 		var wind_str: float = float(_game_state.get("wind_strength")) if _game_state != null else 0.45
@@ -591,7 +1218,7 @@ func _process(delta: float) -> void:
 		var amp := clampf(0.06 + airspeed * 0.028, 0.05, 0.18)
 		_flag_cloth.rotation.y = sin(_anim_t * freq) * amp
 
-	# Update auto/manual headlights & brake light emissives
+	# Update auto/manual headlights, brake lights & Orderly hazard/turn indicator glow
 	_update_lights_state(false)
 
 	# Animate expanding horn pulse ring
@@ -607,7 +1234,7 @@ func _process(delta: float) -> void:
 			if _horn_ring_mat != null:
 				_horn_ring_mat.set_shader_parameter("alpha_scale", (1.0 - u) * (1.0 - u))
 
-	# Update follow & cabin cameras smoothly when player is driving
+	# Update follow & cabin cameras smoothly when player is driving OR riding as Chauffeur passenger
 	if _is_controlled:
 		_update_cameras(delta)
 
@@ -641,6 +1268,18 @@ func _update_lights_state(force_update: bool) -> void:
 		else:
 			_brakelight_mat.emission_energy_multiplier = 0.20
 
+	if _hazard_mat != null:
+		var blink_active := (
+			_drive_mode == DriveMode.ORDERLY_SUMMON
+			or _drive_mode == DriveMode.ORDERLY_WAITING
+			or _recovery_timer > 0.0
+			or (_drive_mode == DriveMode.CHAUFFEUR_DRIVING and absf(_steer_current) > 0.16)
+		)
+		if blink_active and sin(_anim_t * 9.0) > 0.0:
+			_hazard_mat.emission_energy_multiplier = 3.6
+		else:
+			_hazard_mat.emission_energy_multiplier = 0.14
+
 
 func _update_cameras(delta: float) -> void:
 	if not GameState.is_gameplay_input_blocked():
@@ -648,15 +1287,15 @@ func _update_cameras(delta: float) -> void:
 		if absf(kb_cam) > 0.01:
 			_cam_idle_timer = 0.0
 			if _is_cabin_cam:
-				_cabin_look_yaw = clampf(_cabin_look_yaw - kb_cam * 1.9 * delta, -1.15, 1.15)
+				_cabin_look_yaw = clampf(_cabin_look_yaw - kb_cam * 1.9 * delta, -1.25, 1.25)
 			else:
 				_cam_orbit_yaw = wrapf(_cam_orbit_yaw - kb_cam * 2.1 * delta, -PI, PI)
 	if _is_cabin_cam:
 		_cabin_camera.rotation = Vector3(_cabin_look_pitch, PI + _cabin_look_yaw, 0.0)
 	else:
-		# Gently recenter swipe orbit behind the jeep while moving if user stops swiping
+		# In manual Player Drive, gently recenter orbit behind Jeep; in Chauffeur Mode keep full 360° scenic freedom!
 		_cam_idle_timer += delta
-		if not _rmb_looking and _cam_idle_timer > 2.6 and _speed_kmh > 3.5:
+		if not is_chauffeur_mode() and not _rmb_looking and _cam_idle_timer > 2.6 and _speed_kmh > 3.5:
 			_cam_orbit_yaw = lerpf(_cam_orbit_yaw, 0.0, clampf(delta * 2.4, 0.0, 1.0))
 			_cam_orbit_pitch = lerpf(_cam_orbit_pitch, -0.22, clampf(delta * 2.0, 0.0, 1.0))
 
@@ -703,24 +1342,31 @@ func _apply_active_camera() -> void:
 	if not _is_controlled:
 		_follow_camera.current = false
 		_cabin_camera.current = false
-		if _seated_commander != null:
-			_seated_commander.visible = false
+		_sync_occupant_rigs()
 		return
 
 	_follow_camera.current = not _is_cabin_cam
 	_cabin_camera.current = _is_cabin_cam
-	if _seated_commander != null:
-		_seated_commander.visible = not _is_cabin_cam
+	_sync_occupant_rigs()
 
 
-func _find_safe_disembark_position() -> Vector3:
+func _find_safe_disembark_position(prefer_passenger_side: bool = false) -> Vector3:
 	# Candidate offsets in local +Z-forward Jeep space: driver left (+X), passenger right (-X), rear (-Z)
-	var candidates: Array[Vector3] = [
-		Vector3(2.15, 0.35,  0.15),
-		Vector3(-2.15, 0.35, 0.15),
-		Vector3(0.0, 0.35, -3.20),
-		Vector3(0.0, 0.35,  3.20),
-	]
+	var candidates: Array[Vector3]
+	if prefer_passenger_side:
+		candidates = [
+			Vector3(-2.15, 0.35,  0.15),
+			Vector3( 2.15, 0.35,  0.15),
+			Vector3( 0.0,  0.35, -3.20),
+			Vector3( 0.0,  0.35,  3.20),
+		]
+	else:
+		candidates = [
+			Vector3( 2.15, 0.35,  0.15),
+			Vector3(-2.15, 0.35,  0.15),
+			Vector3( 0.0,  0.35, -3.20),
+			Vector3( 0.0,  0.35,  3.20),
+		]
 	var space_state: PhysicsDirectSpaceState3D = null
 	var world := get_world_3d()
 	if world != null:
@@ -730,13 +1376,11 @@ func _find_safe_disembark_position() -> Vector3:
 	for local_off in candidates:
 		var world_pt := to_global(local_off)
 		if space_state != null:
-			# 1. Horizontal clearance ray from Jeep center to disembark point (never clip through walls/fences!)
 			var horiz_end := Vector3(world_pt.x, jeep_mid.y, world_pt.z)
 			var h_query := PhysicsRayQueryParameters3D.create(jeep_mid, horiz_end, 1, [get_rid()])
 			var h_hit := space_state.intersect_ray(h_query)
 			if not h_hit.is_empty():
 				continue
-			# 2. Ground raycast checking flat walkable surface within ±1.15m of Jeep height (never onto rooftops!)
 			var query := PhysicsRayQueryParameters3D.create(
 				Vector3(world_pt.x, global_position.y + 1.45, world_pt.z),
 				Vector3(world_pt.x, global_position.y - 2.6, world_pt.z),
@@ -748,7 +1392,6 @@ func _find_safe_disembark_position() -> Vector3:
 				var hit_pos: Vector3 = hit["position"]
 				var hit_norm: Vector3 = hit.get("normal", Vector3.UP)
 				if hit_pos.y >= 1.2 and hit_norm.y > 0.70 and absf(hit_pos.y - global_position.y) <= 1.15:
-					# 3. Vertical headroom check so player doesn't spawn inside a low overhang
 					var head_q := PhysicsRayQueryParameters3D.create(
 						hit_pos + Vector3(0.0, 0.25, 0.0),
 						hit_pos + Vector3(0.0, 1.95, 0.0),
@@ -767,11 +1410,174 @@ func _find_safe_disembark_position() -> Vector3:
 
 
 # ==============================================================================
+# ORDERLY CALL & CHAUFFEUR MODE PUBLIC API
+# ==============================================================================
+
+func call_orderly_jeep(target_player: Node3D) -> bool:
+	if target_player == null or not is_instance_valid(target_player):
+		return false
+	if _is_controlled:
+		return false
+	var p := target_player.global_position
+	if _ocean_physics != null and _ocean_physics.has_method("get_normalized_island_t"):
+		var island_t := float(_ocean_physics.call("get_normalized_island_t", p.x, p.z))
+		if island_t > 1.25:
+			orderly_announcement.emit("📞 Công vụ Hùng: 'Báo cáo Thủ Trưởng, xe UAZ-469 chỉ di chuyển trên Đảo Trường Sa Lớn ạ!'")
+			return false
+
+	_summon_target_player = target_player
+	_ai_dest_pos = p
+	_ai_dest_name = "Vị trí Thủ Trưởng"
+	_ai_dest_idx = -1
+	_stuck_check_pos = global_position
+	_stuck_timer = 0.0
+	_recovery_timer = 0.0
+	_ai_replan_timer = 1.0
+	_ai_braking_to_stop = false
+	sleeping = false
+
+	# Play brief radio/UI cue
+	if AudioManager != null and AudioManager.has_method("play_ui_click"):
+		AudioManager.call("play_ui_click")
+
+	var dist := Vector2(p.x - global_position.x, p.z - global_position.z).length()
+	if dist <= ORDERLY_SUMMON_STOP_DIST + 0.35:
+		_set_drive_mode(DriveMode.ORDERLY_WAITING)
+		_update_lights_state(true)
+		orderly_arrived_for_pickup.emit()
+		orderly_announcement.emit("🚙 Xe công vụ đã tới nơi! [E] Tự Lái Xe · [G] Ngồi Ghế Phụ (Công Vụ Chở Đi)")
+		return true
+
+	_set_drive_mode(DriveMode.ORDERLY_SUMMON)
+	_plan_route_to(_ai_dest_pos)
+	_update_lights_state(true)
+	orderly_announcement.emit("📞 Công vụ Hùng: 'Rõ thưa Thủ Trưởng! Em đánh xe UAZ-469 tới đón Thủ Trưởng ngay!'")
+	return true
+
+
+func cancel_orderly() -> void:
+	_summon_target_player = null
+	_ai_path = PackedVector3Array()
+	_ai_path_idx = 0
+	_ai_dest_idx = -1
+	_ai_dest_name = ""
+	_stuck_timer = 0.0
+	_recovery_timer = 0.0
+	if not _is_controlled:
+		engine_force = 0.0
+		brake = 75.0
+		_set_drive_mode(DriveMode.PARKED)
+
+
+func enter_chauffeur_mode(player: Node3D) -> void:
+	_driver_player = player
+	_is_controlled = true
+	_touch_move = Vector2.ZERO
+	_cam_orbit_yaw = 0.45
+	_cam_orbit_pitch = -0.20
+	_cabin_look_yaw = 0.0
+	_cabin_look_pitch = -0.04
+	_cam_idle_timer = 0.0
+	_is_cabin_cam = false
+	_stuck_check_pos = global_position
+	_stuck_timer = 0.0
+	_recovery_timer = 0.0
+	sleeping = false
+
+	var vp := get_viewport()
+	if vp != null:
+		_prev_camera = vp.get_camera_3d()
+
+	var fwd := global_transform.basis.z
+	_cam_rig_yaw = atan2(fwd.x, fwd.z)
+	_camera_rig.global_position = global_position + Vector3(0.0, 1.55, 0.0)
+	_camera_rig.rotation = Vector3(_cam_orbit_pitch, _cam_rig_yaw + PI + _cam_orbit_yaw, 0.0)
+
+	_set_drive_mode(DriveMode.CHAUFFEUR_IDLE)
+	_apply_active_camera()
+
+	# If GPS pin is already active on the island, Orderly drives there immediately!
+	if GameState.gps_active:
+		var gpos := GameState.gps_target
+		var valid_island := true
+		if _ocean_physics != null and _ocean_physics.has_method("get_normalized_island_t"):
+			valid_island = float(_ocean_physics.call("get_normalized_island_t", gpos.x, gpos.z)) <= 1.25
+		if valid_island:
+			var glabel := GameState.gps_label if not GameState.gps_label.is_empty() else "Điểm GPS đã ghim"
+			set_chauffeur_destination(gpos, glabel, -1)
+			return
+	orderly_announcement.emit("🚙 Công vụ Hùng: 'Mời Thủ Trưởng chọn điểm đến bên dưới hoặc ghim GPS trên bản đồ!'")
+
+
+func set_chauffeur_destination(world_pos: Vector3, dest_name: String, dest_idx: int = -1) -> bool:
+	if not is_chauffeur_mode():
+		return false
+	if _ocean_physics != null and _ocean_physics.has_method("get_normalized_island_t"):
+		if float(_ocean_physics.call("get_normalized_island_t", world_pos.x, world_pos.z)) > 1.25:
+			orderly_announcement.emit("🚙 Công vụ Hùng: 'Điểm GPS ngoài đảo xa, em không thể lái xe ra biển thưa Thủ Trưởng!'")
+			return false
+	_ai_dest_pos = world_pos
+	_ai_dest_name = dest_name
+	_ai_dest_idx = dest_idx
+	_stuck_check_pos = global_position
+	_stuck_timer = 0.0
+	_recovery_timer = 0.0
+	_ai_braking_to_stop = false
+	sleeping = false
+	_plan_route_to(_ai_dest_pos)
+	_set_drive_mode(DriveMode.CHAUFFEUR_DRIVING)
+	orderly_announcement.emit("🚙 Công vụ Hùng: 'Rõ thưa Thủ Trưởng! Xuất phát tới %s!'" % dest_name)
+	return true
+
+
+func select_quick_destination(dest_idx: int) -> bool:
+	if dest_idx < 0 or dest_idx >= CHAUFFEUR_DESTINATIONS.size():
+		return false
+	var d: Dictionary = CHAUFFEUR_DESTINATIONS[dest_idx]
+	return set_chauffeur_destination(d["pos"] as Vector3, str(d["name"]), dest_idx)
+
+
+func get_quick_destinations() -> Array[Dictionary]:
+	return CHAUFFEUR_DESTINATIONS
+
+
+func is_chauffeur_mode() -> bool:
+	return _drive_mode == DriveMode.CHAUFFEUR_IDLE or _drive_mode == DriveMode.CHAUFFEUR_DRIVING
+
+
+func is_orderly_summoning() -> bool:
+	return _drive_mode == DriveMode.ORDERLY_SUMMON
+
+
+func is_orderly_active() -> bool:
+	return _drive_mode != DriveMode.PARKED and _drive_mode != DriveMode.PLAYER_DRIVE
+
+
+func get_drive_mode() -> int:
+	return _drive_mode
+
+
+func get_active_destination_index() -> int:
+	return _ai_dest_idx
+
+
+func get_orderly_status_text() -> String:
+	if _drive_mode == DriveMode.CHAUFFEUR_DRIVING:
+		var dist_m := int(round(Vector2(_ai_dest_pos.x - global_position.x, _ai_dest_pos.z - global_position.z).length()))
+		return "🚙 Công vụ Hùng · %d km/h · → %s (%dm)" % [int(round(_speed_kmh)), _ai_dest_name, dist_m]
+	if _drive_mode == DriveMode.CHAUFFEUR_IDLE:
+		return "🚙 Ghế Phụ UAZ-469 · Công vụ Hùng chờ lệnh điểm đến"
+	if _drive_mode == DriveMode.ORDERLY_SUMMON:
+		return "📞 Công vụ Hùng đang đánh xe tới (%d km/h)..." % int(round(_speed_kmh))
+	return get_hud_telemetry()
+
+
+# ==============================================================================
 # SHARED VEHICLE CONTRACT (group "interactable_vehicles")
 # ==============================================================================
 
 func get_interact_prompt() -> String:
-	return "Lái xe Chỉ huy UAZ-469 [E]"
+	return "[E] 🚙 Tự Lái Xe UAZ-469"
 
 
 func get_interact_world_pos() -> Vector3:
@@ -783,8 +1589,13 @@ func get_interact_radius() -> float:
 
 
 func enter_vehicle(player: Node3D) -> void:
+	_summon_target_player = null
+	_ai_path = PackedVector3Array()
+	_ai_path_idx = 0
+	_ai_dest_idx = -1
 	_driver_player = player
 	_is_controlled = true
+	_is_cabin_cam = false
 	_touch_move = Vector2.ZERO
 	_cam_orbit_yaw = 0.0
 	_cam_orbit_pitch = -0.22
@@ -792,6 +1603,7 @@ func enter_vehicle(player: Node3D) -> void:
 	_cabin_look_pitch = -0.05
 	_cam_idle_timer = 0.0
 	brake = 0.0
+	sleeping = false
 
 	var vp := get_viewport()
 	if vp != null:
@@ -801,21 +1613,27 @@ func enter_vehicle(player: Node3D) -> void:
 	_cam_rig_yaw = atan2(fwd.x, fwd.z)
 	_camera_rig.global_position = global_position + Vector3(0.0, 1.55, 0.0)
 	_camera_rig.rotation = Vector3(_cam_orbit_pitch, _cam_rig_yaw + PI, 0.0)
+	_set_drive_mode(DriveMode.PLAYER_DRIVE)
 	_apply_active_camera()
 
 
 func exit_vehicle() -> Vector3:
-	var disembark_pos := _find_safe_disembark_position()
+	var was_chauffeur := is_chauffeur_mode()
+	var disembark_pos := _find_safe_disembark_position(was_chauffeur)
 	_is_controlled = false
 	_rmb_looking = false
 	GameState.release_mouse_capture()
 	_driver_player = null
 	_touch_move = Vector2.ZERO
+	_ai_path = PackedVector3Array()
+	_ai_path_idx = 0
+	_ai_dest_idx = -1
 	engine_force = 0.0
-	brake = 75.0
+	brake = 85.0
 	steering = 0.0
 	_steer_current = 0.0
 
+	_set_drive_mode(DriveMode.ORDERLY_WAITING if was_chauffeur else DriveMode.PARKED)
 	_apply_active_camera()
 	if _prev_camera != null and is_instance_valid(_prev_camera):
 		_prev_camera.current = true
@@ -832,7 +1650,7 @@ func set_touch_input(move_vec: Vector2, look_delta: Vector2) -> void:
 	if look_delta.length_squared() > 0.0001:
 		_cam_idle_timer = 0.0
 		if _is_cabin_cam:
-			_cabin_look_yaw = clampf(_cabin_look_yaw - look_delta.x * 0.0045, -1.15, 1.15)
+			_cabin_look_yaw = clampf(_cabin_look_yaw - look_delta.x * 0.0045, -1.25, 1.25)
 			_cabin_look_pitch = clampf(_cabin_look_pitch - look_delta.y * 0.0038, -0.45, 0.42)
 		else:
 			_cam_orbit_yaw = wrapf(_cam_orbit_yaw - look_delta.x * 0.0052, -PI, PI)
@@ -840,6 +1658,8 @@ func set_touch_input(move_vec: Vector2, look_delta: Vector2) -> void:
 
 
 func get_hud_telemetry() -> String:
+	if is_chauffeur_mode():
+		return get_orderly_status_text()
 	var light_tag := " · ĐÈN" if _lights_active else ""
 	return "UAZ-469 · %d km/h · %s%s" % [int(round(_speed_kmh)), _gear_label, light_tag]
 

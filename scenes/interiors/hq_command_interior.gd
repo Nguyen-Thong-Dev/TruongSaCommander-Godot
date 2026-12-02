@@ -20,6 +20,7 @@ var _building_name: String = "Sảnh Đài Chỉ Huy Trường Sa"
 var _spawn_point: Marker3D = null
 var _activity_slots: Array[Dictionary] = []
 var _interactables: Array[Dictionary] = []
+var _ops_radar_sweep: Node3D = null
 
 var _m_floor_marble: StandardMaterial3D = null
 var _m_floor_border: StandardMaterial3D = null
@@ -49,6 +50,11 @@ func _ready() -> void:
 	_build_ceremonial_stage_and_bust()
 	_build_3d_archipelago_sandtable()
 	_build_briefing_chairs_art_and_windows()
+
+
+func _process(delta: float) -> void:
+	if _ops_radar_sweep != null:
+		_ops_radar_sweep.rotation.y = fposmod(_ops_radar_sweep.rotation.y + delta * 1.9, TAU)
 
 
 func get_building_id() -> String:
@@ -207,42 +213,42 @@ func _register_interactable(action_id: String, prompt: String, pos: Vector3, rad
 
 
 func _setup_lighting_and_environment() -> void:
-	# Grand ceremonial hall lighting (ZERO LightmapGI!)
-	InteriorVisualUtils.setup_interior_environment(
+	# Bright dignified ceremonial HQ hall lighting (ambient 0.60, Metal 60 FPS!)
+	var hq_env := InteriorVisualUtils.setup_interior_environment(
 		self,
-		Color(0.12, 0.11, 0.10),
-		Color(0.82, 0.78, 0.70),
-		0.34,
-		0.42,
-		0.10
+		Color(0.68, 0.74, 0.78),
+		Color(0.96, 0.96, 0.94),
+		0.60,
+		0.30,
+		0.06
 	)
+	if hq_env != null and hq_env.environment != null:
+		hq_env.environment.ambient_light_energy = 0.60
+		hq_env.environment.ambient_light_color = Color(0.96, 0.96, 0.94)
 
-	# 1. Focused Overhead Soft-Shadow SpotLight3D illuminating the 3D Truong Sa Sandtable!
+	# 1. Focused Overhead SpotLight3D illuminating the 3D Truong Sa Sandtable + Unshadowed Fill Lights!
 	InteriorVisualUtils.add_shadow_spot_light(
 		self,
 		Vector3(0.0, 4.18, -0.35),
 		Vector3(0.0, 0.92, -0.35),
-		Color(0.95, 0.98, 1.0),
-		3.20,
+		Color(0.96, 0.99, 1.0),
+		2.45,
 		7.8,
 		58.0,
 		2.0
 	)
-	# 2. Primary Soft-Shadow Ceremonial Warm OmniLight3D illuminating North Dais & Ho Chi Minh Bust
-	InteriorVisualUtils.add_shadow_omni_light(
+	InteriorVisualUtils.add_fill_omni_light(
 		self,
 		Vector3(0.0, 3.80, -3.55),
-		Color(1.0, 0.94, 0.78),
-		2.05,
+		Color(0.99, 0.97, 0.92),
+		1.35,
 		18.5,
-		2.2,
-		1.06
+		1.04
 	)
-	# 3. Gentle Shadowless Bounce Fill keeping South Hall & Briefing Seating warm and airy
 	InteriorVisualUtils.add_fill_omni_light(
 		self,
 		Vector3(0.0, 3.65, 3.65),
-		Color(0.98, 0.95, 0.88),
+		Color(0.98, 0.97, 0.94),
 		1.05,
 		18.5,
 		1.04
@@ -581,3 +587,46 @@ func _build_briefing_chairs_art_and_windows() -> void:
 	_register_slot("briefing_2", "sit_talk", Vector3( 3.82, 0.0, -1.05),  PI * 0.5, 0.47)
 	_register_slot("briefing_3", "sit_talk", Vector3(-1.40, 0.0,  2.32),  0.0, 0.47)
 	_register_slot("briefing_4", "sit_talk", Vector3( 1.40, 0.0,  2.32),  0.0, 0.47)
+
+	# V3.0 Wave 2 Lively HQ Occupational Props: Wall Duty-Roster Board, Sweeping Tactical Ops Console & Greenery!
+	var m_white := WorldBuilderUtils.get_mat("white_paint")
+	var m_navy := WorldBuilderUtils.get_mat("navy_steel")
+	var m_emerald := InteriorVisualUtils.make_emissive_mat(Color(0.20, 0.96, 0.56), Color(0.16, 1.0, 0.52), 1.9)
+	# Wall Duty-Roster & Combat Readiness Board on SW West Wall (clear of maps & columns!)
+	var rbrd := Node3D.new()
+	rbrd.name = "HQDutyRosterBoard"
+	rbrd.position = Vector3(-ROOM_W * 0.5 + 0.06, 2.28, 5.00)
+	rbrd.rotation.y = PI * 0.5
+	add_child(rbrd)
+	InteriorVisualUtils.add_box(rbrd, Vector3.ZERO, Vector3(1.92, 1.18, 0.05), _m_mahogany, false, false)
+	InteriorVisualUtils.add_box(rbrd, Vector3(0.0, 0.0, 0.03), Vector3(1.78, 1.04, 0.02), m_white, false, false)
+	InteriorVisualUtils.add_box(rbrd, Vector3(0.0, 0.40, 0.044), Vector3(1.72, 0.18, 0.012), _m_velvet_red, false, false)
+	InteriorVisualUtils.add_box(rbrd, Vector3(0.0, 0.40, 0.052), Vector3(1.10, 0.07, 0.008), m_gold, false, false)
+	for row_i in range(4):
+		InteriorVisualUtils.add_box(rbrd, Vector3(0.0, 0.16 - float(row_i) * 0.20, 0.044), Vector3(1.62, 0.025, 0.01), m_navy, false, false)
+
+	# Animated Tactical Mini-Radar Watch Console in NW corner (clear of stage & West wall art!)
+	var ops := Node3D.new()
+	ops.name = "HQTacticalWatchConsole"
+	ops.position = Vector3(-6.85, 0.0, -4.85)
+	ops.rotation.y = 0.65
+	add_child(ops)
+	InteriorVisualUtils.add_box(ops, Vector3(0.0, 0.48, 0.0), Vector3(1.38, 0.96, 0.72), m_navy, true, false)
+	InteriorVisualUtils.add_box(ops, Vector3(0.0, 0.99, 0.0), Vector3(1.44, 0.06, 0.78), _m_mahogany, false, false)
+	InteriorVisualUtils.add_cyl(ops, Vector3(0.0, 1.03, 0.0), 0.30, 0.30, 0.02, _m_ocean_glow, false, false, 18)
+	var sweep_piv := Node3D.new()
+	sweep_piv.name = "OpsRadarSweep"
+	sweep_piv.position = Vector3(0.0, 1.055, 0.0)
+	ops.add_child(sweep_piv)
+	InteriorVisualUtils.add_box(sweep_piv, Vector3(0.0, 0.0, -0.13), Vector3(0.024, 0.012, 0.26), m_emerald, false, false)
+	_ops_radar_sweep = sweep_piv
+
+	# Potted indoor tropical greenery flanking South entrance doors
+	InteriorVisualUtils.add_potted_plant(self, Vector3(-2.15, 0.0, ROOM_D * 0.5 - 0.85), 0.96)
+	InteriorVisualUtils.add_potted_plant(self, Vector3( 2.15, 0.0, ROOM_D * 0.5 - 0.85), 0.96)
+
+	# Standing officer patrol/briefing slots AFTER briefing_1..4 so HQ officers move naturally between map, console & roster!
+	_register_slot("sandtable_west", "examine_med", Vector3(-3.20, 0.0, 0.85), -PI * 0.5, 0.0)
+	_register_slot("sandtable_east", "examine_med", Vector3( 3.20, 0.0, 0.85),  PI * 0.5, 0.0)
+	_register_slot("ops_console", "examine_med", Vector3(-6.10, 0.0, -3.95), 0.65, 0.0)
+	_register_slot("roster_board", "patrol_talk", Vector3(-7.75, 0.0, 4.95), PI * 0.5, 0.0)

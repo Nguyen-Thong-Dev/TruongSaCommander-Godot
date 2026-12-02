@@ -19,6 +19,26 @@ const LOD2_LOGIC_INTERVAL: float = 0.50 # 2 Hz
 const NPC_GRAVITY: float = 18.0
 const NPC_MIN_SEP_DIST: float = 0.72
 const NPC_SOFT_SEP_DIST: float = 1.08
+const INDOOR_WALK_SPEED: float = 1.05
+const INDOOR_CHAT_DIST_SQ: float = 2.2 * 2.2
+
+const INDOOR_FAMILY_CHAT_LINES: PackedStringArray = [
+	"Nước trà vừa pha thơm lắm, ngồi xuống nghỉ tay chút đi!",
+	"Hôm nay gió biển thổi vào cửa sổ mát rượi cả nhà!",
+	"Chiều nay nhà mình làm thêm nồi canh chua cá biển nóng nhé!",
+	"Thủ Trưởng vừa ghé thăm bà con, ai nấy đều phấn khởi lắm!",
+	"Ngoài vườn rau cải xanh mơn mởn rồi, tối nay hái vào luộc thôi!",
+	"Các cháu học hành chăm ngoan, nhà cửa lúc nào cũng rộn tiếng cười!",
+]
+
+const INDOOR_WORK_CHAT_LINES: PackedStringArray = [
+	"Ca trực hôm nay mọi thông số đều ổn định 100% nhé đồng chí!",
+	"Để tôi kiểm tra lại sổ trực và bảng phân công cho thật chuẩn!",
+	"Cà phê phin mới nhỏ giọt xong đây, làm một ngụm cho tỉnh táo nào!",
+	"Tàu đất liền HQ-561 chuyến này mang nhiều nhu yếu phẩm và thư tay lắm!",
+	"Báo cáo trực ban đã cập nhật đầy đủ để trình Thủ Trưởng kiểm tra!",
+	"Mọi trang thiết bị trong phòng đều hoạt động trơn tru, yên tâm nhé!",
+]
 
 # Identity & profile (configured by LivingIslandAI before/at spawn)
 var npc_id: String = ""
@@ -109,6 +129,34 @@ var _peer_npcs: Array[IslandNPC] = []
 var _rng_seed: int = 1
 var _current_seat_height: float = 0.46
 var _current_slot_is_seated: bool = false
+
+# V3.0 Wave 2 — Room-Local Indoor Walking & Living AI State (zero per-frame heap allocations!)
+var _indoor_room_ref: Node3D = null
+var _indoor_slots_cache: Array = []
+var _indoor_current_slot_name: String = ""
+var _indoor_target_slot_name: String = ""
+var _indoor_slot_activity: String = ""
+var _indoor_slot_alt_activity: String = ""
+var _indoor_slot_prop: String = "none"
+var _indoor_slot_alt_prop: String = "none"
+var _indoor_slot_yaw: float = 0.0
+var _indoor_move_state: int = 0 # 0 = at_slot, 1 = standing_up, 2 = walking_to_center, 3 = walking_to_slot
+var _indoor_dwell_timer: float = 22.0
+var _indoor_stand_timer: float = 0.0
+var _indoor_cycle_count: int = 0
+var _indoor_waypoint_pos: Vector3 = Vector3.ZERO
+var _indoor_target_pos: Vector3 = Vector3.ZERO
+var _indoor_target_yaw: float = 0.0
+var _indoor_target_seat_height: float = 0.46
+var _indoor_target_is_seated: bool = false
+var _indoor_target_activity: String = "idle"
+var _indoor_target_alt_activity: String = "idle"
+var _indoor_target_prop: String = "none"
+var _indoor_target_alt_prop: String = "none"
+var _indoor_use_center_wp: bool = false
+var _indoor_chat_cooldown: float = 10.0
+var _indoor_chat_check_accum: float = 0.0
+var _indoor_walk_elapsed: float = 0.0
 
 
 func _ready() -> void:
@@ -384,6 +432,7 @@ func on_interior_context_changed(building_id: String, activity_slots: Array, roo
 	if building_id.is_empty() or room_node == null:
 		if _staged_indoors:
 			_staged_indoors = false
+			_reset_indoor_walk_state()
 			_current_slot_is_seated = false
 			_current_seat_height = 0.46
 			global_position = _saved_outdoor_pos
@@ -402,10 +451,16 @@ func on_interior_context_changed(building_id: String, activity_slots: Array, roo
 		_staged_indoors = true
 		_indoor_state = 2
 		velocity = Vector3.ZERO
-		_place_at_interior_slot(activity_slots, room_node)
+		_reset_indoor_walk_state()
+		_indoor_room_ref = room_node
+		if activity_slots.is_empty() and room_node.has_method("get_activity_slots"):
+			_indoor_slots_cache = room_node.call("get_activity_slots")
+		else:
+			_indoor_slots_cache = activity_slots
+		_place_at_interior_slot(_indoor_slots_cache, room_node)
 		_apply_context_visibility(true)
-		_current_anim = _sanitize_seated_anim(goal_activity)
-		_set_prop_safe(goal_prop)
+		_current_anim = _sanitize_seated_anim(_indoor_slot_activity)
+		_set_prop_safe(_indoor_slot_prop)
 		if is_child:
 			sync_student_outfit_and_backpack(GameState.time_of_day)
 		var eff_seat_h := _get_local_seat_height()
@@ -414,6 +469,7 @@ func on_interior_context_changed(building_id: String, activity_slots: Array, roo
 	else:
 		if _staged_indoors:
 			_staged_indoors = false
+			_reset_indoor_walk_state()
 			_current_slot_is_seated = false
 			_current_seat_height = 0.46
 			global_position = _saved_outdoor_pos
@@ -422,6 +478,27 @@ func on_interior_context_changed(building_id: String, activity_slots: Array, roo
 		_apply_context_visibility(false)
 		if is_child:
 			sync_student_outfit_and_backpack(GameState.time_of_day)
+
+
+func _reset_indoor_walk_state() -> void:
+	_indoor_room_ref = null
+	_indoor_slots_cache = []
+	_indoor_current_slot_name = ""
+	_indoor_target_slot_name = ""
+	_indoor_slot_activity = goal_activity
+	_indoor_slot_alt_activity = goal_alt_activity
+	_indoor_slot_prop = goal_prop
+	_indoor_slot_alt_prop = goal_alt_prop
+	_indoor_slot_yaw = 0.0
+	_indoor_move_state = 0
+	_indoor_dwell_timer = 18.0 + float((_rng_seed * 7) % 15)
+	_indoor_stand_timer = 0.0
+	_indoor_cycle_count = 0
+	_indoor_use_center_wp = false
+	_indoor_chat_cooldown = 6.0 + float(_rng_seed % 9)
+	_indoor_chat_check_accum = 0.0
+	_indoor_walk_elapsed = 0.0
+	_moving_speed = 0.0
 
 
 func _get_local_seat_height() -> float:
@@ -437,52 +514,110 @@ func _sanitize_seated_anim(anim_name: String) -> String:
 	return "sit_talk"
 
 
+func _is_indoor_slot_claimed(slot_name: String) -> bool:
+	if slot_name.is_empty():
+		return false
+	for i in range(_peer_npcs.size()):
+		var peer := _peer_npcs[i]
+		if peer == null or peer == self or not peer._staged_indoors:
+			continue
+		if peer._indoor_current_slot_name == slot_name or peer._indoor_target_slot_name == slot_name:
+			return true
+	return false
+
+
+func _extract_slot_world_pose(entry: Dictionary, room_node: Node3D) -> Dictionary:
+	var slot_pos := room_node.global_position + Vector3(0.0, 0.02, 0.0)
+	var slot_yaw := 0.0
+	var m := entry.get("marker") as Marker3D
+	if m != null and is_instance_valid(m):
+		slot_pos = m.global_position
+		slot_yaw = m.global_rotation.y
+	elif entry.has("transform"):
+		var xform: Transform3D = room_node.global_transform * (entry["transform"] as Transform3D)
+		slot_pos = xform.origin
+		slot_yaw = xform.basis.get_euler().y
+	return {"pos": slot_pos, "yaw": slot_yaw}
+
+
 func _place_at_interior_slot(activity_slots: Array, room_node: Node3D) -> void:
 	var chosen_slot: Dictionary = {}
+	var used_fallback_slot := false
 	var same_slot_count := 0
 
-	# 1. Exact preferred slot name match
+	# 1. Exact preferred slot name match (prefer unclaimed so 2 NPCs never sit in the same chair!)
 	for entry in activity_slots:
 		if str(entry.get("name", "")) == goal_slot_name:
-			chosen_slot = entry
+			if not _is_indoor_slot_claimed(goal_slot_name) or goal_activity == "sleep_lie":
+				chosen_slot = entry
 			break
 
-	# 2. Fallback by activity type or deterministic hash among room slots
+	# 2. If preferred slot is already occupied by another staged NPC, pick an unclaimed compatible slot first!
+	if chosen_slot.is_empty() and not activity_slots.is_empty():
+		var start_idx := _rng_seed % activity_slots.size()
+		for off in range(activity_slots.size()):
+			var entry: Dictionary = activity_slots[(start_idx + off) % activity_slots.size()]
+			var sname := str(entry.get("name", ""))
+			if _is_indoor_slot_claimed(sname):
+				continue
+			if _is_slot_allowed_for_npc(entry, room_node):
+				chosen_slot = entry
+				used_fallback_slot = true
+				break
+
+	# 3. Fallback by exact preferred name or activity type or deterministic hash
+	if chosen_slot.is_empty():
+		for entry in activity_slots:
+			if str(entry.get("name", "")) == goal_slot_name:
+				chosen_slot = entry
+				break
 	if chosen_slot.is_empty() and not activity_slots.is_empty():
 		for entry in activity_slots:
 			if str(entry.get("activity", "")) == goal_activity:
 				chosen_slot = entry
+				used_fallback_slot = true
 				break
 	if chosen_slot.is_empty() and not activity_slots.is_empty():
 		chosen_slot = activity_slots[_rng_seed % activity_slots.size()]
+		used_fallback_slot = true
 
 	var slot_pos := room_node.global_position + Vector3(0.0, 0.02, 0.0)
 	var slot_yaw := 0.0
 	var slot_seat_h := 0.0
 	var slot_default_act := ""
+	var chosen_name := ""
 	if not chosen_slot.is_empty():
+		chosen_name = str(chosen_slot.get("name", ""))
 		slot_seat_h = float(chosen_slot.get("seat_height", 0.0))
 		slot_default_act = str(chosen_slot.get("activity", ""))
-		var m := chosen_slot.get("marker") as Marker3D
-		if m != null and is_instance_valid(m):
-			slot_pos = m.global_position
-			slot_yaw = m.global_rotation.y
-		elif chosen_slot.has("transform"):
-			var xform: Transform3D = room_node.global_transform * (chosen_slot["transform"] as Transform3D)
-			slot_pos = xform.origin
-			slot_yaw = xform.basis.get_euler().y
+		var pose_info := _extract_slot_world_pose(chosen_slot, room_node)
+		slot_pos = pose_info["pos"]
+		slot_yaw = float(pose_info["yaw"])
 
-		var tree := get_tree()
-		if tree != null:
-			for other in tree.get_nodes_in_group("island_npcs"):
-				if other == self or not (other is IslandNPC):
-					continue
-				var onpc := other as IslandNPC
-				if onpc._staged_indoors and onpc.global_position.distance_squared_to(slot_pos) < 0.40:
-					same_slot_count += 1
+		for i in range(_peer_npcs.size()):
+			var onpc := _peer_npcs[i]
+			if onpc == self or onpc == null:
+				continue
+			if onpc._staged_indoors and onpc.global_position.distance_squared_to(slot_pos) < 0.40:
+				same_slot_count += 1
 
-	_current_slot_is_seated = (slot_seat_h > 0.05) or HumanoidRigHelper.is_seated_activity(slot_default_act) or HumanoidRigHelper.is_seated_activity(goal_activity)
-	_current_seat_height = slot_seat_h if slot_seat_h > 0.05 else 0.46
+	_indoor_current_slot_name = chosen_name
+	_indoor_slot_yaw = slot_yaw
+	if used_fallback_slot:
+		_current_slot_is_seated = (slot_seat_h > 0.05) or HumanoidRigHelper.is_seated_activity(slot_default_act)
+		_current_seat_height = slot_seat_h if slot_seat_h > 0.05 else 0.46
+		var resolved := _resolve_indoor_slot_activity_and_prop(chosen_name, slot_default_act, _current_slot_is_seated)
+		_indoor_slot_activity = str(resolved["act"])
+		_indoor_slot_alt_activity = str(resolved["alt_act"])
+		_indoor_slot_prop = str(resolved["prop"])
+		_indoor_slot_alt_prop = str(resolved["alt_prop"])
+	else:
+		_current_slot_is_seated = (slot_seat_h > 0.05) or HumanoidRigHelper.is_seated_activity(slot_default_act) or HumanoidRigHelper.is_seated_activity(goal_activity)
+		_current_seat_height = slot_seat_h if slot_seat_h > 0.05 else 0.46
+		_indoor_slot_activity = _sanitize_seated_anim(goal_activity)
+		_indoor_slot_alt_activity = _sanitize_seated_anim(goal_alt_activity)
+		_indoor_slot_prop = goal_prop
+		_indoor_slot_alt_prop = goal_alt_prop
 
 	if same_slot_count > 0:
 		var side_sign := 1.0 if (same_slot_count % 2 == 1) else -1.0
@@ -492,13 +627,15 @@ func _place_at_interior_slot(activity_slots: Array, room_node: Node3D) -> void:
 
 	global_position = slot_pos
 	rotation.y = slot_yaw
+	_indoor_dwell_timer = 18.0 + float((_rng_seed * 7 + same_slot_count * 3) % 15)
 
 
 func _sync_collider_enabled() -> void:
 	if _body_collider == null:
 		return
 	var vis := (_visual_root != null and _visual_root.visible)
-	var disable_col := (not vis) or (_current_anim == "sleep_lie") or (goal_mode == "volleyball")
+	var indoor_moving := _staged_indoors and (_indoor_move_state != 0)
+	var disable_col := (not vis) or (_current_anim == "sleep_lie") or (goal_mode == "volleyball") or indoor_moving
 	if _body_collider.disabled != disable_col:
 		_body_collider.disabled = disable_col
 
@@ -638,45 +775,476 @@ func _physics_process(delta: float) -> void:
 
 
 func _update_staged_indoor(delta: float) -> void:
-	_moving_speed = 0.0
 	var dist_sq := 999.0
 	if _player_ref != null and is_instance_valid(_player_ref):
 		dist_sq = global_position.distance_squared_to(_player_ref.global_position)
 
-	var is_seated_here := _current_slot_is_seated or HumanoidRigHelper.is_seated_activity(goal_activity)
-	if _reaction_timer > 0.0:
-		if goal_activity == "sleep_lie":
-			_current_anim = "sleep_lie"
-		elif is_seated_here:
-			# Keep seated NPCs cleanly seated in their chair — head/shoulders turn naturally via gaze!
-			_current_anim = "sit_talk"
-		else:
+	# State 1: Smoothly stand up from chair BEFORE walking away!
+	if _indoor_move_state == 1:
+		_moving_speed = 0.0
+		_indoor_stand_timer -= delta
+		if _indoor_stand_timer <= 0.0:
+			_indoor_walk_elapsed = 0.0
+			_indoor_move_state = 2 if _indoor_use_center_wp else 3
+		if _bubble_label != null:
+			_bubble_label.visible = (_bubble_timer > 0.0)
+		_advance_and_apply_pose(delta, dist_sq)
+		_sync_collider_enabled()
+		return
+
+	# State 2 (routing via room-center clearance waypoint) & State 3 (walking smoothly to target slot at 1.05 m/s)
+	if _indoor_move_state == 2 or _indoor_move_state == 3:
+		if _reaction_timer > 0.0:
+			_moving_speed = 0.0
 			rotation.y = lerp_angle(rotation.y, _reaction_yaw, clampf(delta * 8.0, 0.0, 1.0))
-			_current_anim = _reaction_anim
-	elif _pair_timer > 0.0:
-		if goal_activity == "sleep_lie":
-			_current_anim = "sleep_lie"
-		elif is_seated_here:
-			_current_anim = "sit_talk"
 		else:
+			_indoor_walk_elapsed += delta
+			var dest := _indoor_waypoint_pos if _indoor_move_state == 2 else _indoor_target_pos
+			var arrived := _step_indoor_walk_toward(dest, delta, 0.36 if _indoor_move_state == 2 else 0.10)
+			if arrived or _indoor_walk_elapsed > 14.0:
+				if _indoor_move_state == 2 and _indoor_walk_elapsed <= 14.0:
+					_indoor_move_state = 3
+				else:
+					# Clean arrival at new slot -> sync seat_height, seated flag, activity & yaw!
+					global_position = _indoor_target_pos
+					_indoor_current_slot_name = _indoor_target_slot_name
+					_indoor_target_slot_name = ""
+					_current_slot_is_seated = _indoor_target_is_seated
+					_current_seat_height = _indoor_target_seat_height if _indoor_target_seat_height > 0.05 else 0.46
+					_indoor_slot_activity = _indoor_target_activity
+					_indoor_slot_alt_activity = _indoor_target_alt_activity
+					_indoor_slot_prop = _indoor_target_prop
+					_indoor_slot_alt_prop = _indoor_target_alt_prop
+					_indoor_slot_yaw = _indoor_target_yaw
+					_indoor_move_state = 0
+					_moving_speed = 0.0
+					_indoor_cycle_count += 1
+					_indoor_dwell_timer = 18.0 + float((_rng_seed * 13 + _indoor_cycle_count * 7) % 15)
+		if _bubble_label != null:
+			_bubble_label.visible = (_bubble_timer > 0.0)
+		_advance_and_apply_pose(delta, dist_sq)
+		_sync_collider_enabled()
+		return
+
+	# State 0: Dwelling naturally at current indoor slot
+	_moving_speed = 0.0
+	var is_sleeping := (_indoor_slot_activity == "sleep_lie" or goal_activity == "sleep_lie")
+	var is_seated_here := _current_slot_is_seated or HumanoidRigHelper.is_seated_activity(_indoor_slot_activity)
+	if _reaction_timer > 0.0:
+		if not is_sleeping and not is_seated_here:
+			rotation.y = lerp_angle(rotation.y, _reaction_yaw, clampf(delta * 8.0, 0.0, 1.0))
+	elif _pair_timer > 0.0:
+		if not is_sleeping and not is_seated_here:
 			rotation.y = lerp_angle(rotation.y, _pair_yaw, clampf(delta * 6.0, 0.0, 1.0))
-			_current_anim = "talk_pair"
 	else:
+		rotation.y = lerp_angle(rotation.y, _indoor_slot_yaw, clampf(delta * 6.5, 0.0, 1.0))
 		_micro_timer -= delta
 		if _micro_timer <= 0.0:
 			_micro_stage = (_micro_stage + 1) % 2
 			_micro_timer = 10.0 + float((_rng_seed + _micro_stage * 3) % 7)
-		if _micro_stage == 1 and goal_alt_activity != goal_activity:
-			_current_anim = _sanitize_seated_anim(goal_alt_activity)
-			_set_prop_safe(goal_alt_prop)
-		else:
-			_current_anim = _sanitize_seated_anim(goal_activity)
-			_set_prop_safe(goal_prop)
+
+		# Spontaneous Indoor Pair Chats between standing/idle NPCs within < 2.2m!
+		if _indoor_chat_cooldown > 0.0:
+			_indoor_chat_cooldown = maxf(0.0, _indoor_chat_cooldown - delta)
+		if not is_sleeping and not is_seated_here and _indoor_chat_cooldown <= 0.0:
+			_indoor_chat_check_accum += delta
+			if _indoor_chat_check_accum >= 1.5:
+				_indoor_chat_check_accum = 0.0
+				_try_spontaneous_indoor_pair_chat(dist_sq)
+
+		# 18-32s Room-Local Activity Cycle: non-pinned NPCs pick another unoccupied ActivitySlot & walk there!
+		if not is_sleeping and not _is_indoor_role_pinned() and _indoor_slots_cache.size() >= 2:
+			_indoor_dwell_timer -= delta
+			if _indoor_dwell_timer <= 0.0:
+				if not _begin_indoor_slot_transition():
+					_indoor_dwell_timer = 8.0 + float((_rng_seed + _indoor_cycle_count) % 6)
 
 	if _bubble_label != null:
 		_bubble_label.visible = (_bubble_timer > 0.0)
 	_advance_and_apply_pose(delta, dist_sq)
 	_sync_collider_enabled()
+
+
+func _step_indoor_walk_toward(dest: Vector3, delta: float, arrive_radius: float) -> bool:
+	var dx := dest.x - global_position.x
+	var dz := dest.z - global_position.z
+	var dist := sqrt(dx * dx + dz * dz)
+	if dist <= arrive_radius:
+		_moving_speed = 0.0
+		return true
+
+	var inv_d := 1.0 / maxf(dist, 0.0001)
+	var vx := dx * inv_d * INDOOR_WALK_SPEED
+	var vz := dz * inv_d * INDOOR_WALK_SPEED
+
+	# Gentle indoor politeness around Thủ Trưởng (curve cleanly, never walk through Player!)
+	if _player_ref != null and is_instance_valid(_player_ref):
+		var px := global_position.x - _player_ref.global_position.x
+		var pz := global_position.z - _player_ref.global_position.z
+		var dp2 := px * px + pz * pz
+		if dp2 < 1.10 * 1.10 and dp2 > 0.0004:
+			var dp := sqrt(dp2)
+			var away_x := px / dp
+			var away_z := pz / dp
+			var approach := -(vx * away_x + vz * away_z)
+			if approach > 0.0:
+				vx += away_x * approach
+				vz += away_z * approach
+				# Slight side-step around Thủ Trưởng
+				vx += away_z * 0.62
+				vz -= away_x * 0.62
+			if dp < 0.72:
+				vx += away_x * (0.72 - dp) * 1.8
+				vz += away_z * (0.72 - dp) * 1.8
+
+	var spd := sqrt(vx * vx + vz * vz)
+	if spd > INDOOR_WALK_SPEED:
+		var scale_v := INDOOR_WALK_SPEED / spd
+		vx *= scale_v
+		vz *= scale_v
+		spd = INDOOR_WALK_SPEED
+
+	var step_dist := spd * delta
+	if step_dist >= dist:
+		global_position.x = dest.x
+		global_position.z = dest.z
+		global_position.y = lerpf(global_position.y, dest.y, clampf(delta * 8.0, 0.0, 1.0))
+		_moving_speed = spd
+		return true
+
+	global_position.x += vx * delta
+	global_position.z += vz * delta
+	global_position.y = lerpf(global_position.y, dest.y, clampf(delta * 6.0, 0.0, 1.0))
+	_moving_speed = spd
+	if spd > 0.12:
+		var move_yaw := atan2(-vx, -vz)
+		rotation.y = lerp_angle(rotation.y, move_yaw, clampf(delta * 7.5, 0.0, 1.0))
+	return false
+
+
+func _is_indoor_role_pinned() -> bool:
+	if goal_activity == "sleep_lie" or _indoor_slot_activity == "sleep_lie":
+		return true
+	if _indoor_current_slot_name == "bed_2" or goal_slot_name == "bed_2":
+		return true
+	if (_indoor_current_slot_name == "bed_1" or goal_slot_name == "bed_1") and faction_group != "medical":
+		return true
+	if goal_building_id == "submarine_interior" and goal_slot_name == "sub_cic_helm":
+		return true
+	if goal_building_id == "school" and is_child and goal_activity == "study_class":
+		return true
+	if goal_building_id == "library_hall" and (goal_slot_name == "stage_guitar" or goal_slot_name == "stage_singer"):
+		return true
+	# Keep active doctor seated/examining if sole clinician on duty inside medical_clinic
+	if npc_id == "med_doc" and goal_building_id == "medical_clinic":
+		var med_staff_count := 0
+		for i in range(_peer_npcs.size()):
+			var peer := _peer_npcs[i]
+			if peer != null and peer._staged_indoors and peer.faction_group == "medical":
+				med_staff_count += 1
+		if med_staff_count <= 1:
+			return true
+	return false
+
+
+func _is_slot_allowed_for_npc(entry: Dictionary, room_node: Node3D) -> bool:
+	var sname := str(entry.get("name", ""))
+	var sact := str(entry.get("activity", ""))
+	if sname.is_empty():
+		return false
+	# Never auto-walk into sleeping beds/bunks during awake room-local activity!
+	if sact == "sleep" or sact == "bed_rest" or sact == "barracks_rest" or sact == "sleep_lie":
+		return false
+	if sname.begins_with("bunk_") or sname.begins_with("sleep") or sname == "bed_2":
+		return false
+
+	var pose_info := _extract_slot_world_pose(entry, room_node)
+	var spos: Vector3 = pose_info["pos"]
+	var floor_y := room_node.global_position.y
+	# Stay on walkable floor plane (skip raised stage/upper bunks/mattress tops)
+	if absf(spos.y - floor_y) > 0.22:
+		return false
+
+	# Never walk onto a chair/spot where Thủ Trưởng is sitting or standing right now!
+	if _player_ref != null and is_instance_valid(_player_ref):
+		var dxp := spos.x - _player_ref.global_position.x
+		var dzp := spos.z - _player_ref.global_position.z
+		if dxp * dxp + dzp * dzp < 0.90 * 0.90:
+			return false
+
+	match goal_building_id:
+		"town_cafe":
+			if npc_id == "cafe_owner":
+				return sname == "barista" or sname == "serve_table_1" or sname == "serve_table_3" or sname == "counter_chat"
+			return sname.begins_with("table_") or sname == "counter_chat"
+		"medical_clinic":
+			if faction_group == "medical":
+				return sname == "doctor_desk" or sname == "pharmacy" or sname == "cabinet_check" or sname == "ward_check"
+			return sname == "bed_1"
+		"school":
+			if npc_id == "sch_teacher":
+				return sname == "teacher" or sname == "aisle_check"
+			return sname.begins_with("desk_")
+		"mainland_terminal":
+			if npc_id == "term_1" or npc_id == "term_2":
+				return sname == "ticket_desk" or sname == "postal_sort" or sname == "board_check"
+			return sname.begins_with("wait_") or sname == "board_check"
+		"library_hall":
+			if sname == "stage_guitar" or sname == "stage_singer":
+				return false
+			return true
+		"submarine_interior":
+			# Keep submarine crew within their own watertight compartment (avoid walking through bulkheads)
+			if sname == "sub_cic_helm":
+				return false
+			return absf(spos.z - global_position.z) < 4.5
+		_:
+			if goal_building_id.begins_with("civilian_house_"):
+				if sname == "study" and not is_child:
+					return false
+				return true
+			return true
+
+
+func _resolve_indoor_slot_activity_and_prop(slot_name: String, raw_act: String, is_seated: bool) -> Dictionary:
+	var act := raw_act
+	var alt_act := raw_act
+	var prop := "none"
+	var alt_prop := "none"
+
+	if slot_name == "serve_table_1" or slot_name == "serve_table_3":
+		act = "talk_pair"
+		alt_act = "idle"
+		prop = "tea_cup"
+		alt_prop = "tea_cup"
+	elif slot_name == "bookcase_browse" or slot_name == "bookshelf_browse" or slot_name == "showcase_view":
+		act = "patrol_talk"
+		alt_act = "idle"
+		prop = "book"
+		alt_prop = "book"
+	elif slot_name == "sandtable_west" or slot_name == "sandtable_east" or slot_name == "ops_console" or slot_name == "plotting_west" or slot_name == "plotting_east" or slot_name == "chart_inspect" or slot_name == "barometer_check" or slot_name == "rifle_rack_check":
+		act = "examine_med"
+		alt_act = "patrol_talk"
+		prop = "clipboard"
+		alt_prop = "clipboard"
+	elif slot_name == "roster_board" or slot_name == "status_board" or slot_name == "roster_check" or slot_name == "board_check":
+		act = "patrol_talk"
+		alt_act = "idle"
+		prop = "clipboard"
+		alt_prop = "clipboard"
+	elif slot_name == "cabinet_check" or slot_name == "ward_check":
+		act = "examine_med"
+		alt_act = "patrol_talk"
+		prop = "stethoscope" if npc_id == "med_doc" else "clipboard"
+		alt_prop = "clipboard"
+	elif slot_name == "tea_table_stand" or slot_name == "lounge_stand" or slot_name == "counter_chat" or slot_name == "window_observe" or slot_name == "desk_log":
+		act = "idle"
+		alt_act = "patrol_talk"
+		prop = "tea_cup" if slot_name == "tea_table_stand" else ("clipboard" if is_military else "none")
+		alt_prop = prop
+	else:
+		match raw_act:
+			"cook":
+				act = "cook_stir"
+				alt_act = "idle"
+				prop = "cooking_pan"
+				alt_prop = "tea_cup"
+			"pharmacy":
+				act = "examine_med"
+				alt_act = "patrol_talk"
+				prop = "clipboard"
+				alt_prop = "clipboard"
+			"barista":
+				act = "cook_stir"
+				alt_act = "talk_pair"
+				prop = "tea_cup"
+				alt_prop = "tea_cup"
+			"postal_sort":
+				act = "sort_mail"
+				alt_act = "patrol_talk"
+				prop = "mail_stamp"
+				alt_prop = "clipboard"
+			"weigh_fish", "sort_fish":
+				act = "sort_fish"
+				alt_act = "patrol_talk"
+				prop = "fish_tray"
+				alt_prop = "clipboard"
+			"teach":
+				act = "talk_pair"
+				alt_act = "patrol_talk"
+				prop = "book"
+				alt_prop = "clipboard"
+			"drink_tea":
+				act = "drink_tea"
+				alt_act = "sit_talk"
+				prop = "tea_cup"
+				alt_prop = "tea_cup"
+			"eat_meal":
+				act = "eat_meal"
+				alt_act = "sit_talk"
+				prop = "none"
+				alt_prop = "none"
+			"study_class":
+				act = "study_class"
+				alt_act = "read_book"
+				prop = "book"
+				alt_prop = "book"
+			"read_book":
+				act = "read_book"
+				alt_act = "sit_talk"
+				prop = "stethoscope" if (npc_id == "med_doc" and slot_name == "doctor_desk") else "book"
+				alt_prop = "clipboard" if npc_id == "med_doc" else "book"
+			"type_console", "type_radar":
+				act = "type_console"
+				alt_act = "sit_talk"
+				prop = "none"
+				alt_prop = "clipboard"
+			"sit_chair", "sit_talk":
+				act = raw_act
+				alt_act = "sit_talk" if raw_act == "sit_chair" else "sit_chair"
+				prop = "clipboard" if is_military else "none"
+				alt_prop = prop
+			_:
+				if is_seated:
+					act = "sit_talk"
+					alt_act = "sit_chair"
+				else:
+					act = "idle"
+					alt_act = "patrol_talk"
+
+	# Strict Wave 1 seated contract: NEVER assign a standing activity to a seated slot!
+	if is_seated:
+		if not HumanoidRigHelper.is_seated_activity(act):
+			act = "sit_talk"
+		if not HumanoidRigHelper.is_seated_activity(alt_act):
+			alt_act = "sit_chair"
+
+	return {"act": act, "alt_act": alt_act, "prop": prop, "alt_prop": alt_prop}
+
+
+func _get_room_clearance_local_pos() -> Vector3:
+	match goal_building_id:
+		"hq_command":
+			return Vector3(0.0, 0.0, 3.35) # Wide open walkway south of 3D Sandtable!
+		"radar_ops":
+			return Vector3(0.0, 0.0, 2.35) # Wide open walkway south of Central Plotting Station!
+		"marine_barracks":
+			return Vector3(0.0, 0.0, 0.0)
+		"meteo_station":
+			return Vector3(0.0, 0.0, 0.30)
+		"guest_house":
+			return Vector3(0.0, 0.0, 0.80)
+		"town_cafe":
+			return Vector3(0.0, 0.0, 0.50)
+		"medical_clinic":
+			return Vector3(0.0, 0.0, 0.35)
+		"seafood_house":
+			return Vector3(0.45, 0.0, 0.55)
+		"mainland_terminal":
+			return Vector3(0.0, 0.0, 0.30)
+		"library_hall":
+			return Vector3(0.0, 0.0, 0.35)
+		"school":
+			return Vector3(0.0, 0.0, 0.0)
+		_:
+			if goal_building_id.begins_with("civilian_house_"):
+				return Vector3(0.0, 0.0, 0.85)
+			return Vector3(0.0, 0.0, 0.55)
+
+
+func _begin_indoor_slot_transition() -> bool:
+	if _indoor_room_ref == null or not is_instance_valid(_indoor_room_ref) or _indoor_slots_cache.is_empty():
+		return false
+
+	var slot_count := _indoor_slots_cache.size()
+	var start_idx := (_rng_seed + _indoor_cycle_count * 3 + 1) % slot_count
+	var chosen: Dictionary = {}
+	for off in range(slot_count):
+		var cand: Dictionary = _indoor_slots_cache[(start_idx + off) % slot_count]
+		var cname := str(cand.get("name", ""))
+		if cname == _indoor_current_slot_name:
+			continue
+		if _is_indoor_slot_claimed(cname):
+			continue
+		if not _is_slot_allowed_for_npc(cand, _indoor_room_ref):
+			continue
+		chosen = cand
+		break
+
+	if chosen.is_empty():
+		return false
+
+	var target_name := str(chosen.get("name", ""))
+	var target_seat_h := float(chosen.get("seat_height", 0.0))
+	var target_raw_act := str(chosen.get("activity", ""))
+	var target_is_seated := (target_seat_h > 0.05) or HumanoidRigHelper.is_seated_activity(target_raw_act)
+	var pose_info := _extract_slot_world_pose(chosen, _indoor_room_ref)
+	var target_pos: Vector3 = pose_info["pos"]
+	var target_yaw: float = float(pose_info["yaw"])
+	var resolved := _resolve_indoor_slot_activity_and_prop(target_name, target_raw_act, target_is_seated)
+
+	_indoor_target_slot_name = target_name
+	_indoor_target_pos = target_pos
+	_indoor_target_yaw = target_yaw
+	_indoor_target_seat_height = target_seat_h if target_seat_h > 0.05 else 0.46
+	_indoor_target_is_seated = target_is_seated
+	_indoor_target_activity = str(resolved["act"])
+	_indoor_target_alt_activity = str(resolved["alt_act"])
+	_indoor_target_prop = str(resolved["prop"])
+	_indoor_target_alt_prop = str(resolved["alt_prop"])
+
+	# Route via room-center clearance waypoint when crossing between opposite sides to avoid furniture cleanly!
+	var center_local := _get_room_clearance_local_pos()
+	var center_world := _indoor_room_ref.global_transform * center_local
+	center_world.y = target_pos.y
+	_indoor_waypoint_pos = center_world
+
+	var cur_local := _indoor_room_ref.to_local(global_position)
+	var tgt_local := _indoor_room_ref.to_local(target_pos)
+	var flat_dist := Vector2(target_pos.x - global_position.x, target_pos.z - global_position.z).length()
+	var opposite_sides := (cur_local.x * tgt_local.x < -0.6) or (cur_local.z * tgt_local.z < -0.6)
+	_indoor_use_center_wp = (flat_dist > 2.4 or opposite_sides) and (global_position.distance_to(center_world) > 0.85)
+	_indoor_walk_elapsed = 0.0
+
+	# Stand up smoothly before walking if currently seated!
+	if _current_slot_is_seated:
+		_current_slot_is_seated = false
+		_indoor_stand_timer = 0.45
+		_indoor_move_state = 1
+	else:
+		_indoor_move_state = 2 if _indoor_use_center_wp else 3
+	return true
+
+
+func _try_spontaneous_indoor_pair_chat(player_dist_sq: float) -> void:
+	for i in range(_peer_npcs.size()):
+		var peer := _peer_npcs[i]
+		if peer == null or peer == self or not peer._staged_indoors:
+			continue
+		if peer._indoor_move_state != 0 or peer._current_slot_is_seated:
+			continue
+		if peer._indoor_slot_activity == "sleep_lie" or peer._reaction_timer > 0.0 or peer._pair_timer > 0.0:
+			continue
+		if peer._indoor_chat_cooldown > 0.0:
+			continue
+		var dx := global_position.x - peer.global_position.x
+		var dz := global_position.z - peer.global_position.z
+		var d2 := dx * dx + dz * dz
+		if d2 < 0.25 or d2 >= INDOOR_CHAT_DIST_SQ:
+			continue
+
+		# Found a nearby standing indoor partner -> face one another & play warm Vietnamese talk_pair!
+		var line := ""
+		if player_dist_sq <= 100.0:
+			var is_home := goal_building_id.begins_with("civilian_house_") or goal_building_id == "guest_house"
+			var pool := INDOOR_FAMILY_CHAT_LINES if is_home else INDOOR_WORK_CHAT_LINES
+			line = pool[(_rng_seed + _indoor_cycle_count + i) % pool.size()]
+		start_pair_conversation(peer.global_position, line, 5.2)
+		peer.start_pair_conversation(global_position, "", 5.2)
+		var cd := 22.0 + float((_rng_seed + i * 3) % 11)
+		_indoor_chat_cooldown = cd
+		peer._indoor_chat_cooldown = cd
+		return
 
 
 func _compute_soft_npc_separation() -> Vector2:
@@ -935,40 +1503,57 @@ func _advance_and_apply_pose(delta: float, dist_sq: float) -> void:
 	if _rig.is_empty():
 		return
 
-	var target_anim := goal_activity
-	var target_prop := goal_prop
+	var base_anim := _indoor_slot_activity if (_staged_indoors and not _indoor_slot_activity.is_empty()) else goal_activity
+	var base_alt_anim := _indoor_slot_alt_activity if (_staged_indoors and not _indoor_slot_alt_activity.is_empty()) else goal_alt_activity
+	var base_prop := _indoor_slot_prop if _staged_indoors else goal_prop
+	var base_alt_prop := _indoor_slot_alt_prop if _staged_indoors else goal_alt_prop
+
+	var target_anim := base_anim
+	var target_prop := base_prop
 	var move_ratio := 1.0
 	var stride_coupled := false
 
-	if _indoor_state == 1 and _moving_speed > 0.20:
+	if _staged_indoors and _indoor_move_state == 1:
+		target_anim = "idle"
+		target_prop = "none"
+	elif _staged_indoors and _moving_speed > 0.15:
+		target_anim = "walk"
+		if npc_id == "cafe_owner" and (_indoor_target_slot_name == "serve_table_1" or _indoor_target_slot_name == "serve_table_3"):
+			target_prop = "tea_cup"
+		elif base_prop == "clipboard" or base_prop == "book" or base_prop == "fish_tray" or base_prop == "stethoscope" or base_prop == "tea_cup":
+			target_prop = base_prop
+		else:
+			target_prop = "none"
+		stride_coupled = true
+	elif _indoor_state == 1 and _moving_speed > 0.20:
 		target_anim = goal_move_anim
 		target_prop = goal_prop if (goal_prop == "rifle" or goal_prop == "fish_tray" or goal_prop == "clipboard") else "none"
 		stride_coupled = true
 	elif _reaction_timer > 0.0:
-		if goal_activity == "sleep_lie":
+		if base_anim == "sleep_lie":
 			target_anim = "sleep_lie"
-			target_prop = goal_prop
+			target_prop = base_prop
 		elif _staged_indoors and _current_slot_is_seated:
 			target_anim = "sit_talk"
-			target_prop = goal_prop
+			target_prop = base_prop
 		else:
 			target_anim = _reaction_anim
 			# Keep rifle prop during salute so HumanoidRigHelper auto-slings it cleanly onto back!
-			if (_reaction_anim == "salute" or _reaction_anim == "wave") and goal_prop != "rifle":
+			if (_reaction_anim == "salute" or _reaction_anim == "wave") and base_prop != "rifle":
 				target_prop = "none"
 			else:
-				target_prop = goal_prop
-	elif _pair_timer > 0.0 and goal_activity != "sleep_lie":
+				target_prop = base_prop
+	elif _pair_timer > 0.0 and base_anim != "sleep_lie":
 		target_anim = "sit_talk" if (_staged_indoors and _current_slot_is_seated) else "talk_pair"
-		target_prop = goal_prop
+		target_prop = base_prop
 	elif _moving_speed > 0.22:
 		target_anim = goal_move_anim
 		target_prop = goal_prop if (goal_prop == "rifle" or goal_prop == "fish_tray" or goal_prop == "clipboard") else "none"
 		stride_coupled = true
 	else:
-		if _micro_stage == 1 and goal_alt_activity != goal_activity:
-			target_anim = goal_alt_activity
-			target_prop = goal_alt_prop
+		if _micro_stage == 1 and base_alt_anim != base_anim:
+			target_anim = base_alt_anim
+			target_prop = base_alt_prop
 
 	if _staged_indoors and _current_slot_is_seated:
 		target_anim = _sanitize_seated_anim(target_anim)
@@ -982,7 +1567,8 @@ func _advance_and_apply_pose(delta: float, dist_sq: float) -> void:
 		var base_stride := 1.04 if is_run else (0.76 if is_march else 0.68)
 		if body_type == "child":
 			base_stride *= 0.72
-		move_ratio = clampf(_moving_speed / maxf(goal_move_speed, 1.8), 0.35, 1.0)
+		var ref_spd := INDOOR_WALK_SPEED if _staged_indoors else maxf(goal_move_speed, 1.8)
+		move_ratio = clampf(_moving_speed / ref_spd, 0.35, 1.0)
 		# EXACT velocity-coupled stride radians -> 0% foot skating!
 		_anim_phase += (_moving_speed / base_stride) * PI * delta
 	else:
@@ -1038,7 +1624,7 @@ func show_speech_bubble(text: String, duration: float = 4.8) -> void:
 
 
 func start_pair_conversation(partner_pos: Vector3, line: String, duration: float = 5.5) -> void:
-	if _reaction_timer > 0.0 or _moving_speed > 0.35 or _indoor_state == 1:
+	if _reaction_timer > 0.0 or _moving_speed > 0.35 or _indoor_state == 1 or (_staged_indoors and _indoor_move_state != 0):
 		return
 	var dir := partner_pos - global_position
 	_pair_yaw = atan2(-dir.x, -dir.z)

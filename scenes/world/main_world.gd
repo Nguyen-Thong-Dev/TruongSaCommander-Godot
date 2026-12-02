@@ -61,13 +61,17 @@ var _door_markers_mm: Node3D = null
 var _door_marker_mat: StandardMaterial3D = null
 
 var _active_vehicle: Node = null
+var _sit_chill: SitChillController = null
 var _nearby_target: Node = null
 var _nearby_npc: Node = null
 var _nearby_door: Dictionary = {}
 var _nearby_life_spot: Dictionary = {}
 var _nearby_room_interactable: Dictionary = {}
+var _nearby_seat: Dictionary = {}
 var _last_prompt_text: String = ""
 var _last_prompt_visible: bool = false
+var _last_chauffeur_prompt_visible: bool = false
+var _chauffeur_status_accum: float = 0.0
 var _scan_timer: float = 0.0
 var _touch_move_cache: Vector2 = Vector2.ZERO
 var _interactable_vehicles: Array[Node] = []
@@ -85,6 +89,7 @@ func _ready() -> void:
 	_register_interior_context()
 	_register_command_manager()
 	_register_wave6_systems()
+	_setup_sit_chill_controller()
 	_setup_rain_particles()
 	_cache_interactables()
 	_connect_ui_and_player()
@@ -109,6 +114,9 @@ func _ready() -> void:
 			break
 		elif arg.begins_with("--benchmark-v21="):
 			call_deferred("_run_benchmark_v21", arg.substr("--benchmark-v21=".length()))
+			break
+		elif arg == "--verify-wave2":
+			call_deferred("_run_verify_wave2")
 			break
 
 
@@ -174,6 +182,16 @@ func _register_wave6_systems() -> void:
 		AudioManager.attach_spatial_sources(_commander_jeep, _helicopter, _casa212, _cq_boat)
 	if SaveManager != null:
 		SaveManager.register_world_refs(_player, _commander_jeep, _cq_boat, _ssn189, _surface_fleet, _helicopter)
+
+
+func _setup_sit_chill_controller() -> void:
+	_sit_chill = SitChillController.new()
+	_sit_chill.name = "SitChillController"
+	add_child(_sit_chill)
+	_sit_chill.setup(_player, _hud)
+	_sit_chill.sit_started.connect(_on_sit_chill_started)
+	_sit_chill.sit_ended.connect(_on_sit_chill_ended)
+	_sit_chill.quick_photo_requested.connect(_on_sit_chill_photo_requested)
 
 
 func _on_life_event_announced(msg: String) -> void:
@@ -345,16 +363,24 @@ func _update_proximity_door_marker(player_pos: Vector3) -> void:
 
 
 func _on_interior_entered(building_id: String, _room_node: Node3D, _slots: Array) -> void:
+	if _sit_chill != null and _sit_chill.is_sitting():
+		_sit_chill.stand_up(true)
 	_nearby_target = null
 	_nearby_npc = null
 	_nearby_door = {}
 	_nearby_life_spot = {}
 	_nearby_room_interactable = {}
+	_nearby_seat = {}
 	_last_prompt_visible = false
 	_last_prompt_text = ""
+	_last_chauffeur_prompt_visible = false
 	GameState.has_interact_prompt = false
 	_hud.set_interact_prompt("", false)
+	_hud.set_chauffeur_board_prompt("", false)
+	_hud.set_call_jeep_visible(false)
 	_hud.set_interior_mode(true)
+	if _player != null:
+		_player.suppress_weather_hotkey_g = false
 	_update_rain_particles()
 	_scan_timer = PROXIMITY_SCAN_INTERVAL
 	_scan_nearby_interactables()
@@ -367,16 +393,23 @@ func _on_interior_entered(building_id: String, _room_node: Node3D, _slots: Array
 
 
 func _on_interior_exited(_building_id: String) -> void:
+	if _sit_chill != null and _sit_chill.is_sitting():
+		_sit_chill.stand_up(true)
 	_nearby_target = null
 	_nearby_npc = null
 	_nearby_door = {}
 	_nearby_life_spot = {}
 	_nearby_room_interactable = {}
+	_nearby_seat = {}
 	_last_prompt_visible = false
 	_last_prompt_text = ""
+	_last_chauffeur_prompt_visible = false
 	GameState.has_interact_prompt = false
 	_hud.set_interact_prompt("", false)
+	_hud.set_chauffeur_board_prompt("", false)
 	_hud.set_interior_mode(false)
+	if _player != null:
+		_player.suppress_weather_hotkey_g = false
 	_sync_atmosphere()
 	_update_rain_particles()
 	if _rainbow_mesh != null and IslandLifeEvents != null:
@@ -405,9 +438,27 @@ func _unhandled_key_input(event: InputEvent) -> void:
 	if GameState.is_gameplay_input_blocked():
 		return
 	if event is InputEventKey and event.pressed and not event.echo:
+		if _sit_chill != null and _sit_chill.is_sitting():
+			if event.keycode == KEY_E or event.keycode == KEY_SPACE or event.keycode == KEY_ESCAPE:
+				_sit_chill.stand_up()
+				get_viewport().set_input_as_handled()
+			return
+		if _active_vehicle == _commander_jeep and _commander_jeep != null and _commander_jeep.is_chauffeur_mode():
+			if event.keycode == KEY_E or event.keycode == KEY_F:
+				_exit_active_vehicle()
+				get_viewport().set_input_as_handled()
+				return
+			elif event.keycode >= KEY_1 and event.keycode <= KEY_6:
+				_on_chauffeur_dest_selected(event.keycode - KEY_1)
+				get_viewport().set_input_as_handled()
+				return
 		if event.keycode == KEY_E:
 			_handle_interact()
 			get_viewport().set_input_as_handled()
+		elif event.keycode == KEY_G and _active_vehicle == null and not InteriorManager.is_inside_interior:
+			if _nearby_target == _commander_jeep and _commander_jeep != null:
+				_enter_jeep_chauffeur()
+				get_viewport().set_input_as_handled()
 
 
 func _process(delta: float) -> void:
@@ -420,6 +471,15 @@ func _process(delta: float) -> void:
 			_scan_timer = 0.0
 			_scan_nearby_interactables()
 	else:
+		# Keep player position & Chauffeur HUD telemetry live while Orderly drives Thủ Trưởng!
+		if _active_vehicle == _commander_jeep and _commander_jeep != null and _commander_jeep.is_chauffeur_mode():
+			if _player != null and is_instance_valid(_player):
+				_player.global_position = _commander_jeep.global_position
+			_chauffeur_status_accum += delta
+			if _chauffeur_status_accum >= 0.15:
+				_chauffeur_status_accum = 0.0
+				_hud.set_chauffeur_status(_commander_jeep.get_orderly_status_text(), _commander_jeep.get_active_destination_index())
+
 		# Check Personal Offshore Boat Rescue & Abyssal Shipwreck Discovery when sailing!
 		var vpos := (_active_vehicle as Node3D).global_position if _active_vehicle is Node3D else _player.global_position
 		if (_active_vehicle == _cq_boat or _active_vehicle == _ssn189) and IslandLifeEvents != null:
@@ -456,6 +516,15 @@ func _connect_ui_and_player() -> void:
 	_hud.photo_capture_requested.connect(_on_photo_capture_requested)
 	_hud.photo_mode_opened.connect(_on_photo_mode_opened)
 	_hud.photo_mode_closed.connect(_on_photo_mode_closed)
+	_hud.call_jeep_pressed.connect(_on_call_jeep_pressed)
+	_hud.chauffeur_board_pressed.connect(_enter_jeep_chauffeur)
+	_hud.sit_chill_stand_pressed.connect(_on_sit_chill_stand_pressed)
+	_hud.sit_chill_photo_pressed.connect(_on_sit_chill_photo_requested)
+	_hud.chauffeur_dest_selected.connect(_on_chauffeur_dest_selected)
+	_hud.chauffeur_exit_pressed.connect(_exit_active_vehicle)
+	_hud.chauffeur_camera_toggle_pressed.connect(_on_toggle_camera)
+	if not GameState.gps_changed.is_connected(_on_gps_changed):
+		GameState.gps_changed.connect(_on_gps_changed)
 
 	# VehicleHUD signals (Jeep / CQ-01 / EC-225)
 	_vehicle_hud.exit_vehicle_pressed.connect(_exit_active_vehicle)
@@ -496,6 +565,17 @@ func _connect_world_announcements() -> void:
 			if IslandLifeEvents != null:
 				IslandLifeEvents.unlock_diary("d04")
 			_hud.show_toast("🚙 Xe Chỉ Huy UAZ-469: Bíp còi hiệu lệnh (quân dân <15m nghiêm chào)!")
+		)
+		_commander_jeep.orderly_announcement.connect(func(msg: String) -> void:
+			_hud.show_toast(msg, 5.2)
+		)
+		_commander_jeep.orderly_arrived_for_pickup.connect(func() -> void:
+			_scan_timer = PROXIMITY_SCAN_INTERVAL
+			_scan_nearby_interactables()
+		)
+		_commander_jeep.chauffeur_arrived.connect(func(_dest_name: String) -> void:
+			if _commander_jeep != null:
+				_hud.set_chauffeur_status(_commander_jeep.get_orderly_status_text(), -1)
 		)
 	if _cq_boat != null:
 		_cq_boat.boat_announcement.connect(_hud.show_toast)
@@ -546,6 +626,9 @@ func _on_photo_mode_closed() -> void:
 		if _active_vehicle == _ssn189:
 			if _sub_hud != null:
 				_sub_hud.visible = true
+		elif _active_vehicle == _commander_jeep and _commander_jeep != null and _commander_jeep.is_chauffeur_mode():
+			if _vehicle_hud != null:
+				_vehicle_hud.visible = false
 		else:
 			if _vehicle_hud != null:
 				_vehicle_hud.visible = true
@@ -554,6 +637,8 @@ func _on_photo_mode_closed() -> void:
 func _on_fast_travel_requested(world_pos: Vector3, yaw_rad: float, label: String) -> void:
 	if InteriorManager.is_transitioning:
 		return
+	if _sit_chill != null and _sit_chill.is_sitting():
+		_sit_chill.stand_up(true)
 	if InteriorManager.is_inside_interior:
 		await InteriorManager.exit_to_island(true)
 	if _active_vehicle != null:
@@ -569,6 +654,8 @@ func _on_save_requested() -> void:
 
 
 func _on_load_requested() -> void:
+	if _sit_chill != null and _sit_chill.is_sitting():
+		_sit_chill.stand_up(true)
 	if _active_vehicle != null:
 		_exit_active_vehicle()
 	var ok := SaveManager.load_game() if SaveManager != null else not GameState.load_game_state().is_empty()
@@ -661,15 +748,41 @@ func _on_legacy_order_pressed(order_id: String) -> void:
 func _scan_nearby_interactables() -> void:
 	if _player == null or not is_instance_valid(_player):
 		return
+	if _sit_chill != null and _sit_chill.is_sitting():
+		_nearby_target = null
+		_nearby_npc = null
+		_nearby_door = {}
+		_nearby_life_spot = {}
+		_nearby_room_interactable = {}
+		_nearby_seat = {}
+		if _last_prompt_visible:
+			_last_prompt_visible = false
+			_last_prompt_text = ""
+			GameState.has_interact_prompt = false
+			_hud.set_interact_prompt("", false)
+		if _last_chauffeur_prompt_visible:
+			_last_chauffeur_prompt_visible = false
+			_hud.set_chauffeur_board_prompt("", false)
+		_hud.set_call_jeep_visible(false)
+		_player.suppress_weather_hotkey_g = true
+		return
+
 	var player_pos := _player.global_position
 	_nearby_target = null
 	_nearby_npc = null
 	_nearby_door = {}
 	_nearby_life_spot = {}
 	_nearby_room_interactable = {}
+	_nearby_seat = {}
 
 	# Case A: Inside walkable interior room
 	if InteriorManager.is_inside_interior:
+		_hud.set_call_jeep_visible(false)
+		if _last_chauffeur_prompt_visible:
+			_last_chauffeur_prompt_visible = false
+			_hud.set_chauffeur_board_prompt("", false)
+		_player.suppress_weather_hotkey_g = false
+
 		var best_item: Dictionary = {}
 		var best_d2: float = INF
 		var room := InteriorManager.current_room
@@ -696,14 +809,28 @@ func _scan_nearby_interactables() -> void:
 			if near_npc != null:
 				var nd2 := player_pos.distance_squared_to(near_npc.global_position)
 				if nd2 < best_d2:
+					best_d2 = nd2
 					best_item = {}
 					_nearby_npc = near_npc
 
+		# V3.0 Wave 2: Indoor Sit & Chill slots (commander_home/sit_tea, commander_office/commander_chair, town_cafe/table_1..3)
+		if _sit_chill != null:
+			var near_seat := _sit_chill.find_nearest_seat(player_pos)
+			if not near_seat.is_empty():
+				var seat_d2: float = float(near_seat.get("dist_sq", INF))
+				if seat_d2 < best_d2:
+					best_d2 = seat_d2
+					best_item = {}
+					_nearby_npc = null
+					_nearby_seat = near_seat
+
 		_nearby_room_interactable = best_item
-		var show_room_btn := (_nearby_npc != null) or (not _nearby_room_interactable.is_empty())
+		var show_room_btn := (_nearby_npc != null) or (not _nearby_seat.is_empty()) or (not _nearby_room_interactable.is_empty())
 		var room_prompt := ""
 		if _nearby_npc != null:
 			room_prompt = str(_nearby_npc.call("get_interact_prompt"))
+		elif not _nearby_seat.is_empty():
+			room_prompt = str(_nearby_seat.get("prompt", ""))
 		elif not _nearby_room_interactable.is_empty():
 			room_prompt = str(_nearby_room_interactable.get("prompt", ""))
 		if show_room_btn != _last_prompt_visible or room_prompt != _last_prompt_text:
@@ -713,7 +840,7 @@ func _scan_nearby_interactables() -> void:
 			_hud.set_interact_prompt(room_prompt, show_room_btn)
 		return
 
-	# Case B: Outdoors -> scan vehicles, defense stations, 20 doors, island NPCs & 3 DK1 soldiers
+	# Case B: Outdoors -> scan vehicles, defense stations, 20 doors, island NPCs, 3 DK1 soldiers & 25 stone benches
 	_update_proximity_door_marker(player_pos)
 	var best_node: Node = null
 	var best_dist_sq: float = INF
@@ -781,11 +908,26 @@ func _scan_nearby_interactables() -> void:
 			_nearby_npc = null
 			_nearby_life_spot = spot
 
+	# Check V3.0 Wave 2 Outdoor Sittable Stone Benches (group "sittable_anchors")
+	if _sit_chill != null:
+		var near_bench := _sit_chill.find_nearest_seat(player_pos)
+		if not near_bench.is_empty():
+			var bench_d2: float = float(near_bench.get("dist_sq", INF))
+			if bench_d2 < best_dist_sq:
+				best_dist_sq = bench_d2
+				best_node = null
+				_nearby_door = {}
+				_nearby_npc = null
+				_nearby_life_spot = {}
+				_nearby_seat = near_bench
+
 	_nearby_target = best_node
-	var show_btn := (_nearby_npc != null) or (_nearby_target != null) or (not _nearby_door.is_empty()) or (not _nearby_life_spot.is_empty())
+	var show_btn := (_nearby_npc != null) or (_nearby_target != null) or (not _nearby_door.is_empty()) or (not _nearby_life_spot.is_empty()) or (not _nearby_seat.is_empty())
 	var prompt := ""
 	if _nearby_npc != null:
 		prompt = str(_nearby_npc.call("get_interact_prompt"))
+	elif not _nearby_seat.is_empty():
+		prompt = str(_nearby_seat.get("prompt", ""))
 	elif not _nearby_life_spot.is_empty():
 		prompt = str(_nearby_life_spot.get("prompt", ""))
 	elif not _nearby_door.is_empty():
@@ -798,9 +940,31 @@ func _scan_nearby_interactables() -> void:
 		GameState.has_interact_prompt = show_btn
 		_hud.set_interact_prompt(prompt, show_btn)
 
+	# Dual Jeep prompt: [E] Tự Lái Xe + [G] Ngồi Ghế Phụ (Công Vụ Chở Đi)
+	var show_chauffeur_btn := (_nearby_target == _commander_jeep and _commander_jeep != null)
+	if show_chauffeur_btn != _last_chauffeur_prompt_visible:
+		_last_chauffeur_prompt_visible = show_chauffeur_btn
+		_hud.set_chauffeur_board_prompt("[G] 🎖️ Ngồi Ghế Phụ" if show_chauffeur_btn else "", show_chauffeur_btn)
+	_player.suppress_weather_hotkey_g = show_chauffeur_btn
+
+	# Compact 📞 Gọi Xe visibility (ONLY outdoors on foot on Trường Sa Lớn when not already boarding Jeep!)
+	var show_call_jeep := false
+	var is_calling_jeep := false
+	if _commander_jeep != null and is_instance_valid(_commander_jeep) and _active_vehicle == null:
+		var on_island := OceanPhysics.get_normalized_island_t(player_pos.x, player_pos.z) <= 1.20
+		if on_island:
+			var jdist := Vector2(player_pos.x - _commander_jeep.global_position.x, player_pos.z - _commander_jeep.global_position.z).length()
+			is_calling_jeep = _commander_jeep.is_orderly_summoning()
+			show_call_jeep = (jdist > 18.0) or is_calling_jeep or (jdist > 6.5 and not show_chauffeur_btn)
+	_hud.set_call_jeep_visible(show_call_jeep, is_calling_jeep)
+
 
 func _handle_interact() -> void:
 	if GameState.is_gameplay_input_blocked() or (_title_screen != null and _title_screen.is_open) or InteriorManager.is_transitioning or _hud.is_ui_blocking_input():
+		return
+
+	if _sit_chill != null and _sit_chill.is_sitting():
+		_sit_chill.stand_up()
 		return
 
 	if _active_vehicle != null and is_instance_valid(_active_vehicle):
@@ -808,6 +972,10 @@ func _handle_interact() -> void:
 		return
 
 	_scan_nearby_interactables()
+
+	if not _nearby_seat.is_empty() and _sit_chill != null:
+		_sit_chill.sit_on_anchor(_nearby_seat)
+		return
 
 	if _nearby_npc != null and is_instance_valid(_nearby_npc):
 		var dlg_data: Dictionary = {}
@@ -970,9 +1138,16 @@ func _process_room_interact_result(res: Dictionary, action_id: String = "") -> v
 
 
 func _enter_vehicle(vehicle: Node) -> void:
+	if _sit_chill != null and _sit_chill.is_sitting():
+		_sit_chill.stand_up(true)
 	_touch_move_cache = Vector2.ZERO
 	_active_vehicle = vehicle
 	_nearby_target = null
+	_nearby_seat = {}
+	_last_chauffeur_prompt_visible = false
+	_hud.set_chauffeur_board_prompt("", false)
+	_hud.set_call_jeep_visible(false)
+	_player.suppress_weather_hotkey_g = false
 	_player.set_player_active(false)
 	_active_vehicle.call("enter_vehicle", _player)
 
@@ -993,6 +1168,140 @@ func _enter_vehicle(vehicle: Node) -> void:
 	GameState.has_interact_prompt = false
 
 
+func _enter_jeep_chauffeur() -> void:
+	if _commander_jeep == null or not is_instance_valid(_commander_jeep):
+		return
+	if _active_vehicle != null or InteriorManager.is_inside_interior:
+		return
+	if _sit_chill != null and _sit_chill.is_sitting():
+		_sit_chill.stand_up(true)
+	_touch_move_cache = Vector2.ZERO
+	_active_vehicle = _commander_jeep
+	_nearby_target = null
+	_nearby_seat = {}
+	_last_prompt_visible = false
+	_last_prompt_text = ""
+	_last_chauffeur_prompt_visible = false
+	_chauffeur_status_accum = 0.0
+	_player.suppress_weather_hotkey_g = true
+	_player.set_chauffeur_passenger_state(true)
+	_commander_jeep.enter_chauffeur_mode(_player)
+
+	_vehicle_hud.hide_hud()
+	_sub_hud.hide_hud()
+	_hud.set_interact_prompt("", false)
+	_hud.set_chauffeur_board_prompt("", false)
+	_hud.set_call_jeep_visible(false)
+	_hud.set_chauffeur_status(_commander_jeep.get_orderly_status_text(), _commander_jeep.get_active_destination_index())
+	_hud.set_hud_mode("chauffeur")
+	GameState.has_interact_prompt = false
+
+
+func _on_call_jeep_pressed() -> void:
+	if _commander_jeep == null or not is_instance_valid(_commander_jeep):
+		return
+	if _active_vehicle != null or InteriorManager.is_inside_interior:
+		return
+	if _sit_chill != null and _sit_chill.is_sitting():
+		return
+	_commander_jeep.call_orderly_jeep(_player)
+	_hud.set_call_jeep_visible(true, _commander_jeep.is_orderly_summoning())
+
+
+func _on_chauffeur_dest_selected(dest_idx: int) -> void:
+	if _active_vehicle == _commander_jeep and _commander_jeep != null and _commander_jeep.is_chauffeur_mode():
+		if _commander_jeep.select_quick_destination(dest_idx):
+			_hud.set_chauffeur_status(_commander_jeep.get_orderly_status_text(), dest_idx)
+
+
+func _on_gps_changed(active: bool, label: String, world_pos: Vector3) -> void:
+	if active and _active_vehicle == _commander_jeep and _commander_jeep != null and _commander_jeep.is_chauffeur_mode():
+		var lbl := label if not label.is_empty() else "Điểm GPS đã ghim"
+		if _commander_jeep.set_chauffeur_destination(world_pos, lbl, -1):
+			_hud.set_chauffeur_status(_commander_jeep.get_orderly_status_text(), -1)
+
+
+func _on_sit_chill_started(seat_info: Dictionary) -> void:
+	_nearby_target = null
+	_nearby_npc = null
+	_nearby_door = {}
+	_nearby_life_spot = {}
+	_nearby_room_interactable = {}
+	_nearby_seat = {}
+	_last_prompt_visible = false
+	_last_prompt_text = ""
+	_last_chauffeur_prompt_visible = false
+	GameState.has_interact_prompt = false
+	_hud.set_interact_prompt("", false)
+	_hud.set_chauffeur_board_prompt("", false)
+	_hud.set_call_jeep_visible(false)
+	_hud.set_sit_chill_status(str(seat_info.get("status", "")))
+	_hud.set_hud_mode("sit_chill")
+	if _player != null:
+		_player.suppress_weather_hotkey_g = true
+
+
+func _on_sit_chill_ended(_stand_pos: Vector3) -> void:
+	if _player != null:
+		_player.suppress_weather_hotkey_g = false
+	_hud.set_hud_mode("foot")
+	if _player != null:
+		_hud.set_camera_mode_label(_player.is_third_person)
+	_last_prompt_visible = false
+	_last_prompt_text = ""
+	_last_chauffeur_prompt_visible = false
+	GameState.has_interact_prompt = false
+	_hud.set_interact_prompt("", false)
+	_scan_timer = PROXIMITY_SCAN_INTERVAL
+	_scan_nearby_interactables()
+
+
+func _on_sit_chill_stand_pressed() -> void:
+	if _sit_chill != null and _sit_chill.is_sitting():
+		_sit_chill.stand_up()
+
+
+func _on_sit_chill_photo_requested() -> void:
+	if _capturing_photo:
+		return
+	_capturing_photo = true
+	if AudioManager != null and AudioManager.has_method("play_ui_click"):
+		AudioManager.call("play_ui_click")
+
+	var cam := get_viewport().get_camera_3d()
+	var ref_pos := cam.global_position if cam != null else _player.global_position
+	var wonder := GameState.detect_nearby_wonder(ref_pos)
+
+	_hud.set_hud_hidden_for_capture(true)
+	await get_tree().process_frame
+	await get_tree().process_frame
+
+	var img: Image = null
+	if DisplayServer.get_name() != "headless":
+		var vp_tex := get_viewport().get_texture()
+		if vp_tex != null:
+			img = vp_tex.get_image()
+	_hud.set_hud_hidden_for_capture(false)
+	_hud.trigger_photo_flash()
+
+	if img != null and not img.is_empty():
+		var shot_dir := "user://screenshots"
+		DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(shot_dir))
+		var fname := "chill_%d.png" % Time.get_ticks_msec()
+		var user_path := "%s/%s" % [shot_dir, fname]
+		var err := img.save_png(user_path)
+		if err == OK:
+			var title := str(wonder.get("title", "Thư giãn Trường Sa (%s)" % GameState.get_time_string()))
+			var wid := str(wonder.get("id", ""))
+			GameState.register_photo(user_path, title, wid)
+			_hud.show_toast("📸 Đã chụp ảnh khoảnh khắc Trường Sa (%s)!" % fname, 4.0)
+		else:
+			_hud.show_toast("📸 Đã ghi nhận khung hình Trường Sa!", 3.2)
+	else:
+		_hud.show_toast("📸 Đã ghi nhận khung hình thư giãn Trường Sa!", 3.2)
+	_capturing_photo = false
+
+
 func _exit_active_vehicle() -> void:
 	if _active_vehicle == null or not is_instance_valid(_active_vehicle):
 		_active_vehicle = null
@@ -1001,6 +1310,7 @@ func _exit_active_vehicle() -> void:
 	var exit_pos: Vector3 = _active_vehicle.call("exit_vehicle")
 	exit_pos = _sanitize_disembark_pos(exit_pos)
 	_active_vehicle = null
+	_player.suppress_weather_hotkey_g = false
 	_player.global_position = exit_pos
 	_player.set_player_active(true)
 
@@ -1010,8 +1320,10 @@ func _exit_active_vehicle() -> void:
 	_hud.set_camera_mode_label(_player.is_third_person)
 	_last_prompt_visible = false
 	_last_prompt_text = ""
+	_last_chauffeur_prompt_visible = false
 	GameState.has_interact_prompt = false
 	_hud.set_interact_prompt("", false)
+	_hud.set_chauffeur_board_prompt("", false)
 	_scan_timer = PROXIMITY_SCAN_INTERVAL
 	_scan_nearby_interactables()
 
@@ -1032,6 +1344,8 @@ func _sanitize_disembark_pos(pos: Vector3) -> Vector3:
 
 func _on_hud_move_changed(move_vec: Vector2) -> void:
 	_touch_move_cache = move_vec
+	if _sit_chill != null and _sit_chill.is_sitting():
+		return
 	if _active_vehicle != null and is_instance_valid(_active_vehicle):
 		_active_vehicle.call("set_touch_input", _touch_move_cache, Vector2.ZERO)
 	else:
@@ -1039,6 +1353,9 @@ func _on_hud_move_changed(move_vec: Vector2) -> void:
 
 
 func _on_hud_look_dragged(delta_px: Vector2) -> void:
+	if _sit_chill != null and _sit_chill.is_sitting():
+		_sit_chill.apply_orbit_drag(delta_px)
+		return
 	if _active_vehicle != null and is_instance_valid(_active_vehicle):
 		_active_vehicle.call("set_touch_input", _touch_move_cache, delta_px)
 	else:
@@ -1046,15 +1363,20 @@ func _on_hud_look_dragged(delta_px: Vector2) -> void:
 
 
 func _on_hud_jump_pressed() -> void:
+	if _sit_chill != null and _sit_chill.is_sitting():
+		_sit_chill.stand_up()
+		return
 	if _active_vehicle == null:
 		_player.request_jump()
 
 
 func _on_toggle_camera() -> void:
+	if _sit_chill != null and _sit_chill.is_sitting():
+		return
 	if _active_vehicle != null and is_instance_valid(_active_vehicle):
 		var cam_action := "periscope" if _active_vehicle == _ssn189 else "cam"
 		_active_vehicle.call("trigger_action", cam_action)
-		if _active_vehicle != _ssn189:
+		if _active_vehicle != _ssn189 and not (_active_vehicle == _commander_jeep and _commander_jeep.is_chauffeur_mode()):
 			_vehicle_hud.set_actions(_active_vehicle.call("get_action_buttons"))
 		return
 	var is_tpp := _player.toggle_camera_mode()
@@ -1891,3 +2213,274 @@ func _dump_drawcall_breakdown(tag: String, cam: Camera3D) -> void:
 		var p: Array = pairs[i]
 		summary += "%s(%d+%ds) " % [str(p[1]), int(p[2]), int(p[3])]
 	print("[V21_DC_TOP:%s] %s" % [tag, summary])
+
+
+func _run_verify_wave2() -> void:
+	var fails: Array[String] = []
+	var stats := {"checks": 0}
+	var check := func(cond: bool, msg: String) -> void:
+		stats["checks"] = int(stats["checks"]) + 1
+		if cond:
+			print("[W2_PASS] %s" % msg)
+		else:
+			fails.append(msg)
+			push_error("[W2_FAIL] %s" % msg)
+
+	dismiss_title_screen()
+	GameState.time_paused = true
+	for _i in range(8):
+		await get_tree().physics_frame
+
+	check.call(_sit_chill != null, "SitChillController instantiated in MainWorld")
+	check.call(_player.collision_layer == 2 and _player.collision_mask == (1 | 2 | 8), "PlayerCommander Wave 1 Jolt Layer 4 collision preserved")
+	check.call(_player._spring_arm.collision_mask == 1, "PlayerCommander SpringArm3D collision_mask == 1 preserved")
+	check.call(_player._nav_obstacle != null and is_equal_approx(_player._nav_obstacle.radius, 0.55), "PlayerNavObstacle r=0.55 preserved")
+
+	# 1. Outdoor Stone Bench Sit & Chill
+	var anchors := get_tree().get_nodes_in_group("sittable_anchors")
+	check.call(anchors.size() == 25, "Found all 25 outdoor sittable_anchors (count=%d)" % anchors.size())
+	var bench := anchors[0] as Node3D
+	var bpos: Vector3 = bench.get_meta("seat_pos")
+	var byaw: float = float(bench.get_meta("yaw"))
+	var bfwd := Vector3(-sin(byaw), 0.0, -cos(byaw)).normalized()
+
+	_player.teleport_to(bpos + bfwd * 1.15, byaw + PI)
+	for _i in range(4):
+		await get_tree().physics_frame
+	_scan_nearby_interactables()
+	check.call(not _nearby_seat.is_empty(), "Outdoor stone bench detected within <2.6m")
+	check.call(_hud._btn_interact.visible and _hud._btn_interact.text.contains("Ngồi Nghỉ"), "Outdoor bench interact prompt: %s" % _hud._btn_interact.text)
+
+	GameState.set_stamina(40.0)
+	_handle_interact()
+	for _i in range(2):
+		await get_tree().physics_frame
+	check.call(_sit_chill.is_sitting() and _player.is_sitting_chill, "Sit & Chill active on outdoor stone bench")
+	check.call(_player._collision_shape.disabled and _player._avatar_root.visible, "Seated disables player collider and forces 3rd-person avatar visible")
+	check.call(_hud._hud_mode == "sit_chill" and _hud._sit_chill_layer.visible and not _hud._explore_layer.visible, "Minimalist Sit & Chill bar shown & gameplay HUD hidden")
+	check.call(_sit_chill.get_chill_camera().current, "Cinematic Chill Orbit Camera active")
+
+	var yaw0 := _sit_chill._orbit_yaw
+	var st0 := GameState.stamina
+	var t_sim0 := GameState._elapsed_time
+	for _i in range(60):
+		await get_tree().process_frame
+	var dt_sim := maxf(GameState._elapsed_time - t_sim0, 0.01)
+	var st_gain := GameState.stamina - st0
+	var st_rate := st_gain / dt_sim
+	var dyaw := absf(wrapf(_sit_chill._orbit_yaw - yaw0, -PI, PI))
+	print("[W2_INFO] Bench sit: dt_sim=%.3fs stamina %.1f->%.1f (rate=%.2f/s) dyaw=%.4f rad" % [dt_sim, st0, GameState.stamina, st_rate, dyaw])
+	check.call(st_rate >= 11.5 and st_rate <= 12.5, "Stamina regenerates at +12/s (rate=%.2f/s)" % st_rate)
+	check.call(dyaw > 0.005, "Cinematic camera auto-orbits smoothly (dyaw=%.4f rad)" % dyaw)
+
+	_sit_chill.apply_orbit_drag(Vector2(28.0, -6.0))
+	check.call(_sit_chill._orbit_pause_timer >= 3.4, "User orbit drag pauses auto-orbit for 3.5s")
+
+	_on_sit_chill_photo_requested()
+	for _i in range(4):
+		await get_tree().process_frame
+
+	var stand_p := _sit_chill.stand_up()
+	for _i in range(3):
+		await get_tree().physics_frame
+	var exp_p := bpos + bfwd * 0.75
+	var serr := Vector2(stand_p.x - exp_p.x, stand_p.z - exp_p.z).length()
+	check.call(not _sit_chill.is_sitting() and not _player.is_sitting_chill and not _player._collision_shape.disabled, "Stood up cleanly & restored collider")
+	check.call(_hud._hud_mode == "foot" and _hud._explore_layer.visible, "ExplorationHUD restored after stand-up")
+	check.call(serr < 0.08, "Stand-up lands +0.75m directly in front of stone bench (err=%.3fm)" % serr)
+
+	# 2. Indoor Sit & Chill (commander_home, commander_office, town_cafe)
+	var indoor_cases: Array[Dictionary] = [
+		{"bid": "commander_home", "slot": "sit_tea", "h": 0.535, "prop": "tea_cup", "anim": "drink_tea"},
+		{"bid": "commander_office", "slot": "commander_chair", "h": 0.585, "prop": "clipboard", "anim": "read_book"},
+		{"bid": "town_cafe", "slot": "table_1", "h": 0.445, "prop": "coffee_cup", "anim": "drink_tea"},
+	]
+	for ic in indoor_cases:
+		var bid: String = ic["bid"]
+		var sname: String = ic["slot"]
+		var entered := await InteriorManager.enter_building(bid, true)
+		for _i in range(4):
+			await get_tree().physics_frame
+		check.call(entered and InteriorManager.current_room != null, "Entered %s" % bid)
+		check.call(not _hud._btn_call_jeep.visible, "📞 Gọi Xe hidden inside %s" % bid)
+
+		var room := InteriorManager.current_room
+		var spos := room.global_position
+		for sl in room.call("get_activity_slots"):
+			if str(sl.get("name", "")) == sname:
+				spos = (sl["marker"] as Marker3D).global_position
+				break
+		_player.teleport_to(spos + Vector3(0.0, 0.04, 0.15))
+		for _i in range(3):
+			await get_tree().physics_frame
+		_scan_nearby_interactables()
+		check.call(not _nearby_seat.is_empty() and str(_nearby_seat.get("slot_name", "")) == sname, "Detected indoor seat %s/%s" % [bid, sname])
+
+		_handle_interact()
+		for _i in range(4):
+			await get_tree().physics_frame
+		var st := _player.get_sit_chill_state()
+		check.call(
+			_sit_chill.is_sitting()
+			and is_equal_approx(float(st["seat_height"]), float(ic["h"]))
+			and str(st["prop"]) == str(ic["prop"])
+			and str(st["anim"]) == str(ic["anim"]),
+			"Indoor sit pose/prop/height exact for %s/%s (h=%.3f prop=%s anim=%s)" % [bid, sname, float(st["seat_height"]), str(st["prop"]), str(st["anim"])]
+		)
+
+		var in_stand := _sit_chill.stand_up()
+		for _i in range(3):
+			await get_tree().physics_frame
+		var space := get_world_3d().direct_space_state
+		var q := PhysicsShapeQueryParameters3D.new()
+		var cap := CapsuleShape3D.new()
+		cap.radius = 0.28
+		cap.height = 1.48
+		q.shape = cap
+		q.collision_mask = 1
+		q.transform = Transform3D(Basis.IDENTITY, in_stand + Vector3(0.0, 0.92, 0.0))
+		var hits := space.intersect_shape(q, 1)
+		check.call(hits.is_empty(), "Indoor stand-up clear of furniture colliders for %s/%s" % [bid, sname])
+
+	await InteriorManager.exit_to_island(true)
+	for _i in range(5):
+		await get_tree().physics_frame
+
+	# 3. Orderly Jeep Call + Chauffeur Mode
+	check.call(
+		_commander_jeep._nav_obstacle != null
+		and is_equal_approx(_commander_jeep._nav_obstacle.radius, 2.6)
+		and _commander_jeep._nav_obstacle.avoidance_enabled
+		and not _commander_jeep._nav_obstacle.affect_navigation_mesh,
+		"Jeep NavigationObstacle3D r=2.6 RVO active"
+	)
+
+	var call_pos := Vector3(62.0, 2.55, -124.0)
+	_player.teleport_to(call_pos, 0.0)
+	for _i in range(5):
+		await get_tree().physics_frame
+	_scan_nearby_interactables()
+	var dist0 := Vector2(_commander_jeep.global_position.x - call_pos.x, _commander_jeep.global_position.z - call_pos.z).length()
+	check.call(dist0 > 18.0 and _hud._btn_call_jeep.visible, "📞 Gọi Xe visible outdoors when Jeep >18m away (dist=%.1fm)" % dist0)
+
+	var ok_call := _commander_jeep.call_orderly_jeep(_player)
+	check.call(ok_call and _commander_jeep.is_orderly_summoning() and _commander_jeep._orderly_driver.visible, "call_orderly_jeep() summoned Công vụ Hùng visibly")
+
+	var arrived := false
+	var peak_kmh := 0.0
+	for _f in range(1200):
+		await get_tree().physics_frame
+		peak_kmh = maxf(peak_kmh, _commander_jeep._speed_kmh)
+		if _commander_jeep.get_drive_mode() == CommanderJeep.DriveMode.ORDERLY_WAITING:
+			arrived = true
+			break
+	var dist1 := Vector2(_commander_jeep.global_position.x - call_pos.x, _commander_jeep.global_position.z - call_pos.z).length()
+	print("[W2_INFO] Orderly summon: arrived=%s dist %.1fm->%.2fm peak=%.1f km/h pos=%s" % [str(arrived), dist0, dist1, peak_kmh, str(_commander_jeep.global_position)])
+	check.call(peak_kmh > 8.0, "Jeep drove via real VehicleBody3D physics (peak=%.1f km/h)" % peak_kmh)
+	check.call(arrived and dist1 >= 3.2 and dist1 <= 6.2, "Orderly stopped cleanly ~4.5-5.5m from Thủ Trưởng (dist=%.2fm)" % dist1)
+
+	for _i in range(4):
+		await get_tree().physics_frame
+	_scan_nearby_interactables()
+	check.call(_nearby_target == _commander_jeep and _hud._btn_interact.visible and _hud._btn_chauffeur_board.visible, "Dual [E] Self-Drive & [G] Ngồi Ghế Phụ prompts shown near Jeep")
+
+	# Enter Chauffeur Mode
+	_enter_jeep_chauffeur()
+	for _i in range(4):
+		await get_tree().physics_frame
+	check.call(_commander_jeep.is_chauffeur_mode() and _player.is_in_chauffeur_mode(), "Entered Chauffeur Mode passenger state")
+	check.call(_commander_jeep._orderly_driver.visible, "Orderly stays behind steering wheel in Chauffeur Mode")
+	check.call(_commander_jeep._seated_commander.visible and _commander_jeep._seated_commander.position.distance_to(CommanderJeep.PASSENGER_SEAT_POS) < 0.05, "Thủ Trưởng seated visibly in front passenger seat")
+	check.call(_hud._hud_mode == "chauffeur" and _hud._chauffeur_layer.visible and not _vehicle_hud.visible, "Chauffeur HUD active without VehicleHUD overlap")
+	check.call(_commander_jeep.get_quick_destinations().size() == 6 and _hud._chauffeur_dest_btns.size() == 6, "All 6 quick destinations available")
+
+	# GPS auto-drive
+	GameState.set_gps_pin("Đài Chỉ Huy", Vector3(12.0, 2.52, -196.0))
+	for _i in range(4):
+		await get_tree().physics_frame
+	check.call(_commander_jeep.get_drive_mode() == CommanderJeep.DriveMode.CHAUFFEUR_DRIVING, "GPS pin immediately engages Orderly Chauffeur driving")
+	var ch0 := _commander_jeep.global_position
+	for _i in range(180):
+		await get_tree().physics_frame
+	var ch_moved := Vector2(_commander_jeep.global_position.x - ch0.x, _commander_jeep.global_position.z - ch0.z).length()
+	print("[W2_INFO] Chauffeur 3s drive displacement=%.2fm speed=%.1f km/h" % [ch_moved, _commander_jeep._speed_kmh])
+	check.call(ch_moved > 3.0, "Chauffeur drives Jeep via VehicleBody3D toward GPS destination (moved=%.2fm)" % ch_moved)
+
+	# Quick destination #2 (Sân Bay / UAV) + camera toggle + clean exit
+	_on_chauffeur_dest_selected(2)
+	for _i in range(3):
+		await get_tree().physics_frame
+	check.call(_commander_jeep.get_active_destination_index() == 2 and _commander_jeep._ai_dest_name == "Sân Bay / UAV", "Quick destination selector updates Orderly target")
+
+	_on_toggle_camera()
+	for _i in range(2):
+		await get_tree().physics_frame
+	check.call(_commander_jeep._is_cabin_cam and _commander_jeep._cabin_camera.current and _commander_jeep._cabin_camera.position.distance_to(CommanderJeep.PASSENGER_CABIN_CAM_POS) < 0.05, "Chauffeur passenger cabin view works")
+	_on_toggle_camera()
+
+	_exit_active_vehicle()
+	for _i in range(4):
+		await get_tree().physics_frame
+	check.call(not _commander_jeep.is_chauffeur_mode() and _player.is_player_active() and not _player.is_in_chauffeur_mode(), "Exited Chauffeur Mode cleanly back to foot")
+	check.call(_hud._hud_mode == "foot" and _hud._explore_layer.visible and not _hud._chauffeur_layer.visible, "HUD cleanly returned to foot exploration mode")
+
+	# Verify [E] Self-Drive hides Orderly and puts Thủ Trưởng behind steering wheel, then exits cleanly
+	_enter_vehicle(_commander_jeep)
+	for _i in range(3):
+		await get_tree().physics_frame
+	check.call(_commander_jeep.get_drive_mode() == CommanderJeep.DriveMode.PLAYER_DRIVE and not _commander_jeep._orderly_driver.visible, "[E] Self-Drive hides Công vụ Hùng and hands wheel to Thủ Trưởng")
+	_exit_active_vehicle()
+	for _i in range(3):
+		await get_tree().physics_frame
+	check.call(_player.is_player_active() and _hud._hud_mode == "foot", "Exited [E] Self-Drive cleanly back to foot")
+
+	# 4. Zero HUD Overlap Audit on 16:9 (1280x720) & 19.5:9 (1560x720 iPhone Safe-Area & 844x390 compact)
+	var overlap_fn := func(ctrls: Array) -> String:
+		for i in range(ctrls.size()):
+			var a := ctrls[i] as Control
+			if a == null or not a.is_visible_in_tree():
+				continue
+			var ra := a.get_global_rect()
+			for j in range(i + 1, ctrls.size()):
+				var b := ctrls[j] as Control
+				if b == null or not b.is_visible_in_tree():
+					continue
+				var rb := b.get_global_rect()
+				if ra.intersects(rb):
+					return "%s(%s) vs %s(%s)" % [a.name, str(ra), b.name, str(rb)]
+		return ""
+
+	for vp_cfg in [
+		{"name": "16:9 (1280x720)", "size": Vector2i(1280, 720)},
+		{"name": "19.5:9 (1560x720)", "size": Vector2i(1560, 720)},
+		{"name": "19.5:9-compact (844x390)", "size": Vector2i(844, 390)},
+	]:
+		get_window().size = vp_cfg["size"]
+		_hud._apply_safe_area()
+		for _i in range(2):
+			await get_tree().process_frame
+		_hud.set_hud_mode("foot")
+		_hud.set_call_jeep_visible(true, false)
+		_hud.set_interact_prompt("[E] 🚙 Tự Lái Xe UAZ-469", true)
+		_hud.set_chauffeur_board_prompt("[G] 🎖️ Ngồi Ghế Phụ", true)
+		_hud.show_toast("🚙 Xe công vụ đã tới nơi! [E] Tự Lái · [G] Ngồi Ghế Phụ", 4.0)
+		for _i in range(2):
+			await get_tree().process_frame
+		var ov_foot: String = overlap_fn.call([_hud._minimap, _hud._btn_interact, _hud._btn_chauffeur_board, _hud._btn_call_jeep, _hud._btn_salute, _hud._btn_jump, _hud._subtitle_panel])
+		check.call(ov_foot.is_empty(), "Zero HUD overlap on %s in foot+dual-jeep (%s)" % [vp_cfg["name"], ov_foot])
+
+		_hud.set_hud_mode("sit_chill")
+		for _i in range(2):
+			await get_tree().process_frame
+		var ov_sit: String = overlap_fn.call([_hud._sit_chill_panel, _hud._subtitle_panel])
+		check.call(ov_sit.is_empty(), "Zero HUD overlap on %s in sit_chill (%s)" % [vp_cfg["name"], ov_sit])
+
+		_hud.set_hud_mode("chauffeur")
+		_hud.set_chauffeur_status("🚙 Công vụ Hùng đang chở tới Bệnh Xá / Thị Trấn · 35 km/h · 142m", 3)
+		for _i in range(2):
+			await get_tree().process_frame
+		var ov_ch: String = overlap_fn.call([_hud._chauffeur_top_pill, _hud._chauffeur_dest_bar, _hud._btn_chauf_cam, _hud._btn_chauf_map, _hud._btn_chauf_exit, _hud._subtitle_panel])
+		check.call(ov_ch.is_empty(), "Zero HUD overlap on %s in chauffeur (%s)" % [vp_cfg["name"], ov_ch])
+
+	print("=== WAVE 2 VERIFICATION SUMMARY: %d checks, %d failures ===" % [int(stats["checks"]), fails.size()])
+	get_tree().quit(0 if fails.is_empty() else 1)

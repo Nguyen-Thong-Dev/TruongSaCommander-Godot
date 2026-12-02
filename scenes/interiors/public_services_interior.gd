@@ -40,6 +40,7 @@ var _local_mats: Dictionary = {}
 
 # Animated elements (zero allocations in _process!)
 var _ceiling_fans: Array[Node3D] = []
+var _steam_puffs: Array[Dictionary] = []
 var _globe_rotor: Node3D = null
 var _anim_time: float = 0.0
 
@@ -264,6 +265,20 @@ func _process(delta: float) -> void:
 	if _globe_rotor != null and is_instance_valid(_globe_rotor):
 		_globe_rotor.rotation.y += delta * 0.78
 
+	# Lightweight rising coffee/tea steam puffs in town_cafe (zero particles, zero allocations!)
+	for si in range(_steam_puffs.size()):
+		var puff: Dictionary = _steam_puffs[si]
+		var node := puff["node"] as Node3D
+		if node == null or not is_instance_valid(node):
+			continue
+		var phase: float = fposmod(_anim_time * float(puff["speed"]) + float(puff["phase"]), 1.0)
+		var base_p: Vector3 = puff["base_pos"]
+		var drift_x: float = sin(_anim_time * 2.2 + float(puff["phase"]) * TAU) * 0.018 * phase
+		var drift_z: float = cos(_anim_time * 1.9 + float(puff["phase"]) * TAU) * 0.014 * phase
+		node.position = Vector3(base_p.x + drift_x, base_p.y + phase * 0.22, base_p.z + drift_z)
+		var sc: float = sin(phase * PI) * 1.15
+		node.scale = Vector3(maxf(sc, 0.05), maxf(sc * 1.25, 0.05), maxf(sc, 0.05))
+
 	# Throttled live SubViewport redraws (~12 Hz ECG, ~4 Hz HQ-561 LED)
 	for entry: Dictionary in _dyn_viewports:
 		var vp: SubViewport = entry["vp"]
@@ -336,7 +351,7 @@ func trigger_room_interact(action_id: String) -> Dictionary:
 			result["stamina_delta"] = 100.0
 			result["buff_name"] = "Sức khỏe dồi dào"
 		"inspect_class":
-			result["toast"] = "Thăm lớp học Trường Tiểu Học Trường Sa: Các em nhỏ đồng thanh chào Chỉ huy trưởng và đọc bài 'Em yêu biển đảo quê hương'!"
+			result["toast"] = "Thăm lớp học Trường Tiểu Học Trường Sa: Các em nhỏ đồng thanh chào Thủ Trưởng và đọc bài 'Em yêu biển đảo quê hương'!"
 		"play_guitar":
 			result["toast"] = "Tiếng đàn Guitar vang lên trên sân khấu Nhà Văn Hóa với khúc ca 'Gần lắm Trường Sa' (+25 Thể lực)!"
 			result["stamina_delta"] = 25.0
@@ -385,6 +400,7 @@ func _clear_previous_room() -> void:
 	_activity_slots.clear()
 	_interactables.clear()
 	_ceiling_fans.clear()
+	_steam_puffs.clear()
 	_dyn_viewports.clear()
 	_local_mats.clear()
 	_globe_rotor = null
@@ -476,14 +492,17 @@ func _build_medical_clinic() -> void:
 	var hw := w * 0.5
 	var hd := d * 0.5
 
-	InteriorVisualUtils.setup_interior_environment(
+	var mc_env := InteriorVisualUtils.setup_interior_environment(
 		_room_root,
-		Color(0.11, 0.15, 0.16),
-		Color(0.84, 0.91, 0.92),
-		0.33,
-		0.32,
-		0.08
+		Color(0.76, 0.87, 0.90),
+		Color(0.94, 0.98, 0.99),
+		0.62,
+		0.26,
+		0.05
 	)
+	if mc_env != null and mc_env.environment != null:
+		mc_env.environment.ambient_light_energy = 0.62
+		mc_env.environment.ambient_light_color = Color(0.94, 0.98, 0.99)
 
 	# 100% PBR Clinical Materials
 	var m_floor := InteriorVisualUtils.make_pbr_mat("tile_floor_vn", Color(0.95, 0.98, 0.98), Vector3(0.65, 0.65, 0.65), 0.40, 0.28)
@@ -551,11 +570,17 @@ func _build_medical_clinic() -> void:
 	_add_box(Vector3(cab_x - 1.84, 1.54, cab_z), Vector3(0.07, 1.84, 0.50), m_steel, false, true)
 	_add_box(Vector3(cab_x + 1.84, 1.54, cab_z), Vector3(0.07, 1.84, 0.50), m_steel, false, true)
 	_add_box(Vector3(cab_x, 2.48, cab_z), Vector3(3.80, 0.08, 0.54), m_steel, false, true)
-	# 4 internal display shelves + glass sliding front doors
+	# 4 internal display shelves + crisp cabinet LED illumination strip + glass sliding front doors
 	for sy: float in [0.96, 1.38, 1.80, 2.22]:
 		_add_box(Vector3(cab_x, sy - 0.14, cab_z), Vector3(3.64, 0.03, 0.44), m_steel, false, false)
+	_add_box(Vector3(cab_x, 2.41, cab_z + 0.08), Vector3(3.48, 0.025, 0.06), m_led, false, false)
 	_add_box(Vector3(cab_x, 1.56, cab_z + 0.24), Vector3(3.64, 1.80, 0.02), m_glass, false, false)
 	_add_box(Vector3(cab_x, 1.56, cab_z + 0.25), Vector3(0.04, 1.80, 0.03), m_steel, false, false)
+	# Organized clinic hand sanitizer & medicine dispensing tray on counter
+	_add_cylinder(Vector3(-2.82, 1.13, -2.05), 0.035, 0.042, 0.16, m_saline, false, false)
+	_add_box(Vector3(-5.18, 1.07, -2.06), Vector3(0.42, 0.03, 0.28), m_steel, false, false)
+	_add_cylinder(Vector3(-5.26, 1.13, -2.06), 0.028, 0.028, 0.09, m_blue, false, false)
+	_add_cylinder(Vector3(-5.12, 1.13, -2.04), 0.028, 0.028, 0.09, m_red, false, false)
 
 	# MultiMesh #1: Colorful Medicine Boxes + MultiMesh #2: Cylindrical Medicine Bottles (96 items, 2 draw calls!)
 	var box_xforms: Array[Transform3D] = []
@@ -651,15 +676,20 @@ func _build_medical_clinic() -> void:
 	_register_activity_slot("bed_1", "sit_chair", Vector3(3.18, 0.0, -2.75), PI * 0.5, 0.47)
 	# Bed 2 mattress top at Y=0.60, head resting cleanly on East pillow (+X via rot_y = +PI*0.5)!
 	_register_activity_slot("bed_2", "bed_rest", Vector3(4.55, 0.60,  1.35), PI * 0.5)
+	# Additional standing clinical rounds slots + Wall Duty-Roster Board + extra potted greenery!
+	_register_activity_slot("cabinet_check", "pharmacy", Vector3(-2.65, 0.0, -3.45), 0.0, 0.0)
+	_register_activity_slot("ward_check", "examine_med", Vector3(2.35, 0.0, -0.45), -PI * 0.5, 0.0)
+	_build_duty_roster_board(Vector3(3.25, 2.10, -hd + 0.05), 0.0, 1.75, 1.08, m_steel, m_cabinet, m_blue, m_red)
+	InteriorVisualUtils.add_potted_plant(_room_root, Vector3(2.45, 0.0, 4.15), 0.88)
 
-	# 6. Clean Clinical LED Ceiling Panels + 2 Soft-Shadow Lights + 1 Fill Bounce (zero whiteout!)
+	# 6. Clean Clinical LED Ceiling Panels + Bright Unshadowed Daylight Fill Lights (Metal 60 FPS!)
 	for lx: float in [-3.2, 3.2]:
 		_add_box(Vector3(lx, h - 0.04, -0.85), Vector3(1.15, 0.06, 0.34), m_led, false, false)
 	_add_box(Vector3(0.0, h - 0.04, 2.25), Vector3(1.15, 0.06, 0.34), m_led, false, false)
 
-	InteriorVisualUtils.add_shadow_omni_light(_room_root, Vector3(-3.2, h - 0.48, -0.75), Color(0.95, 0.98, 1.0), 1.35, 13.5, 2.0, 1.10)
-	InteriorVisualUtils.add_shadow_omni_light(_room_root, Vector3( 3.2, h - 0.48, -0.75), Color(0.95, 0.98, 1.0), 1.35, 13.5, 2.0, 1.10)
-	InteriorVisualUtils.add_fill_omni_light(_room_root, Vector3(0.0, 2.25, 2.40), Color(0.94, 0.97, 0.99), 0.48, 12.0, 1.08)
+	InteriorVisualUtils.add_fill_omni_light(_room_root, Vector3(-3.2, h - 0.48, -0.75), Color(0.96, 0.99, 1.0), 1.18, 14.5, 1.05)
+	InteriorVisualUtils.add_fill_omni_light(_room_root, Vector3( 3.2, h - 0.48, -0.75), Color(0.96, 0.99, 1.0), 1.18, 14.5, 1.05)
+	InteriorVisualUtils.add_fill_omni_light(_room_root, Vector3( 0.0, 2.30,  2.40), Color(0.95, 0.98, 1.0), 0.62, 13.0, 1.05)
 
 
 # ==============================================================================
@@ -672,14 +702,17 @@ func _build_school() -> void:
 	var hw := w * 0.5
 	var hd := d * 0.5
 
-	InteriorVisualUtils.setup_interior_environment(
+	var sc_env := InteriorVisualUtils.setup_interior_environment(
 		_room_root,
-		Color(0.15, 0.14, 0.11),
-		Color(0.90, 0.87, 0.78),
-		0.35,
-		0.38,
-		0.09
+		Color(0.78, 0.88, 0.95),
+		Color(0.98, 0.97, 0.92),
+		0.64,
+		0.28,
+		0.05
 	)
+	if sc_env != null and sc_env.environment != null:
+		sc_env.environment.ambient_light_energy = 0.64
+		sc_env.environment.ambient_light_color = Color(0.98, 0.97, 0.92)
 
 	# 100% PBR Cheerful Classroom Materials
 	var m_floor := InteriorVisualUtils.make_pbr_mat("tile_floor_vn", Color(0.92, 0.88, 0.78), Vector3(0.58, 0.58, 0.58), 0.48, 0.54)
@@ -803,20 +836,22 @@ func _build_school() -> void:
 			_register_activity_slot("desk_%d" % desk_idx, "study_class", Vector3(cx, 0.0, rz + 0.45), 0.0, 0.445)
 			desk_idx += 1
 
-	# Potted plants framing back corners
+	# Potted plants framing back corners + Classroom Duty-Roster & Star Board + teacher aisle stroll slot!
 	InteriorVisualUtils.add_potted_plant(_room_root, Vector3(-6.15, 0.0, 4.10), 0.95)
 	InteriorVisualUtils.add_potted_plant(_room_root, Vector3( 6.15, 0.0, 4.10), 0.95)
+	_build_duty_roster_board(Vector3(-3.85, 2.02, hd - 0.05), PI, 1.85, 1.10, m_wood_d, m_paper, m_blue, m_red)
+	_register_activity_slot("aisle_check", "teach", Vector3(0.0, 0.0, 0.05), PI, 0.0)
 
-	# 6. 2 Spinning 3-Blade Ceiling Fans + Ceiling Fixtures + 2 Soft-Shadow Lights + 1 Fill Bounce
+	# 6. 2 Spinning 3-Blade Ceiling Fans + Warm-White LED Fixtures + Bright Unshadowed Fill Lights (Metal 60 FPS!)
 	_ceiling_fans.append(InteriorVisualUtils.add_ceiling_fan(_room_root, Vector3(-2.9, h, -0.1), m_wood_d, m_steel))
 	_ceiling_fans.append(InteriorVisualUtils.add_ceiling_fan(_room_root, Vector3( 2.9, h, -0.1), m_wood_d, m_steel))
-	InteriorVisualUtils.add_ceiling_fixture(_room_root, Vector3(-3.0, h, -2.4), Color(1.0, 0.94, 0.80), 0.30, 2.3)
-	InteriorVisualUtils.add_ceiling_fixture(_room_root, Vector3( 3.0, h, -2.4), Color(1.0, 0.94, 0.80), 0.30, 2.3)
-	InteriorVisualUtils.add_ceiling_fixture(_room_root, Vector3( 0.0, h,  2.4), Color(1.0, 0.94, 0.80), 0.30, 2.2)
+	InteriorVisualUtils.add_ceiling_fixture(_room_root, Vector3(-3.0, h, -2.4), Color(0.99, 0.98, 0.94), 0.30, 2.2)
+	InteriorVisualUtils.add_ceiling_fixture(_room_root, Vector3( 3.0, h, -2.4), Color(0.99, 0.98, 0.94), 0.30, 2.2)
+	InteriorVisualUtils.add_ceiling_fixture(_room_root, Vector3( 0.0, h,  2.4), Color(0.99, 0.98, 0.94), 0.30, 2.1)
 
-	InteriorVisualUtils.add_shadow_omni_light(_room_root, Vector3(-3.1, h - 0.55, -0.75), Color(1.0, 0.95, 0.84), 1.55, 14.5, 2.2, 1.08)
-	InteriorVisualUtils.add_shadow_omni_light(_room_root, Vector3( 3.1, h - 0.55, -0.75), Color(1.0, 0.95, 0.84), 1.55, 14.5, 2.2, 1.08)
-	InteriorVisualUtils.add_fill_omni_light(_room_root, Vector3(0.0, 2.25, 2.35), Color(0.98, 0.95, 0.86), 0.52, 13.0, 1.08)
+	InteriorVisualUtils.add_fill_omni_light(_room_root, Vector3(-3.1, h - 0.55, -0.75), Color(0.99, 0.98, 0.94), 1.25, 15.0, 1.05)
+	InteriorVisualUtils.add_fill_omni_light(_room_root, Vector3( 3.1, h - 0.55, -0.75), Color(0.99, 0.98, 0.94), 1.25, 15.0, 1.05)
+	InteriorVisualUtils.add_fill_omni_light(_room_root, Vector3( 0.0, 2.30,  2.35), Color(0.97, 0.98, 0.96), 0.62, 14.0, 1.05)
 
 
 # ==============================================================================
@@ -829,14 +864,17 @@ func _build_library_hall() -> void:
 	var hw := w * 0.5
 	var hd := d * 0.5
 
-	InteriorVisualUtils.setup_interior_environment(
+	var lh_env := InteriorVisualUtils.setup_interior_environment(
 		_room_root,
-		Color(0.12, 0.09, 0.08),
-		Color(0.84, 0.77, 0.68),
+		Color(0.72, 0.78, 0.84),
+		Color(0.96, 0.94, 0.90),
+		0.58,
 		0.32,
-		0.42,
-		0.11
+		0.06
 	)
+	if lh_env != null and lh_env.environment != null:
+		lh_env.environment.ambient_light_energy = 0.58
+		lh_env.environment.ambient_light_color = Color(0.96, 0.94, 0.90)
 
 	# 100% PBR Warm Cultural Hall Materials
 	var m_floor := InteriorVisualUtils.make_pbr_mat("wood_interior", Color(0.84, 0.66, 0.48), Vector3(0.42, 0.42, 0.42), 0.50, 0.52)
@@ -1014,25 +1052,30 @@ func _build_library_hall() -> void:
 	)
 
 	_register_interactable("read_archive", "[E] 📖 Đọc Hồ Sơ Truyền Thống Trường Sa", Vector3(hw - 1.25, 1.15, 1.55), 2.9)
+	# Extra standing cultural hall slots + Event Duty Board + reading nook potted greenery
+	_register_activity_slot("bookshelf_browse", "read_book", Vector3(-6.45, 0.0, 0.85), PI * 0.5, 0.0)
+	_register_activity_slot("showcase_view", "idle", Vector3(hw - 1.75, 0.0, 1.55), -PI * 0.5, 0.0)
+	_build_duty_roster_board(Vector3(4.15, 2.08, hd - 0.05), PI, 1.95, 1.12, m_wood, m_white, m_velvet, m_gold)
+	InteriorVisualUtils.add_potted_plant(_room_root, Vector3(-6.75, 0.0, 4.95), 0.92)
 
-	# 7. Spinning Ceiling Fan + Warm Stage Soft-Shadow SpotLight3D + Hall Soft-Shadow Omni + Fill Bounce!
+	# 7. Spinning Ceiling Fan + Warm Stage Spotlight + Bright Unshadowed Hall Fill Lights!
 	_ceiling_fans.append(InteriorVisualUtils.add_ceiling_fan(_room_root, Vector3(0.0, h, 1.25), m_wood, m_gold))
-	InteriorVisualUtils.add_ceiling_fixture(_room_root, Vector3(-4.2, h, 1.4), Color(1.0, 0.89, 0.64), 0.34, 2.3)
-	InteriorVisualUtils.add_ceiling_fixture(_room_root, Vector3( 4.2, h, 1.4), Color(1.0, 0.89, 0.64), 0.34, 2.3)
+	InteriorVisualUtils.add_ceiling_fixture(_room_root, Vector3(-4.2, h, 1.4), Color(0.99, 0.98, 0.94), 0.34, 2.2)
+	InteriorVisualUtils.add_ceiling_fixture(_room_root, Vector3( 4.2, h, 1.4), Color(0.99, 0.98, 0.94), 0.34, 2.2)
 
-	# Dramatic warm theatrical stage spotlight casting crisp guitar & microphone shadows!
+	# Dramatic warm theatrical stage spotlight casting crisp guitar & microphone focus!
 	InteriorVisualUtils.add_shadow_spot_light(
 		_room_root,
 		Vector3(0.0, h - 0.25, -1.65),
 		Vector3(-0.30, stage_h + 0.10, -3.90),
-		Color(1.0, 0.89, 0.64),
-		3.6,
+		Color(1.0, 0.94, 0.78),
+		2.8,
 		12.0,
 		58.0,
-		2.2
+		2.0
 	)
-	InteriorVisualUtils.add_shadow_omni_light(_room_root, Vector3(0.0, h - 0.58, 1.35), Color(1.0, 0.92, 0.76), 1.65, 16.0, 2.2, 1.08)
-	InteriorVisualUtils.add_fill_omni_light(_room_root, Vector3(-4.2, 2.35, 1.65), Color(0.98, 0.92, 0.80), 0.52, 13.0, 1.08)
+	InteriorVisualUtils.add_fill_omni_light(_room_root, Vector3( 0.0, h - 0.58, 1.35), Color(0.99, 0.97, 0.92), 1.30, 16.5, 1.05)
+	InteriorVisualUtils.add_fill_omni_light(_room_root, Vector3(-4.2, 2.35, 1.65), Color(0.97, 0.96, 0.93), 0.68, 14.0, 1.05)
 
 
 # ==============================================================================
@@ -1045,14 +1088,17 @@ func _build_mainland_terminal() -> void:
 	var hw := w * 0.5
 	var hd := d * 0.5
 
-	InteriorVisualUtils.setup_interior_environment(
+	var mt_env := InteriorVisualUtils.setup_interior_environment(
 		_room_root,
-		Color(0.12, 0.16, 0.20),
-		Color(0.84, 0.90, 0.96),
-		0.35,
-		0.36,
-		0.09
+		Color(0.76, 0.86, 0.94),
+		Color(0.94, 0.97, 1.0),
+		0.62,
+		0.26,
+		0.05
 	)
+	if mt_env != null and mt_env.environment != null:
+		mt_env.environment.ambient_light_energy = 0.62
+		mt_env.environment.ambient_light_color = Color(0.94, 0.97, 1.0)
 
 	# 100% PBR Modern Maritime Terminal Materials
 	var m_floor := InteriorVisualUtils.make_pbr_mat("tile_floor_vn", Color(0.88, 0.91, 0.93), Vector3(0.52, 0.52, 0.52), 0.44, 0.38)
@@ -1164,20 +1210,22 @@ func _build_mainland_terminal() -> void:
 	_add_box(cart + Vector3( 0.24, 0.38, 0.02), Vector3(0.36, 0.36, 0.52), m_red, false, true)
 	_add_box(cart + Vector3( 0.02, 0.78, 0.0), Vector3(0.46, 0.28, 0.40), m_parcel, false, false)
 
-	# Real Alpha-Cutout Indoor Plants flanking entrance doors
+	# Real Alpha-Cutout Indoor Plants flanking entrance doors + Port Duty-Roster Board + standing slot
 	InteriorVisualUtils.add_potted_plant(_room_root, Vector3(-2.45, 0.0, hd - 0.75), 1.05)
 	InteriorVisualUtils.add_potted_plant(_room_root, Vector3( 2.45, 0.0, hd - 0.75), 1.05)
+	_build_duty_roster_board(Vector3(-4.85, 2.55, -hd + 0.05), 0.0, 1.85, 1.05, m_navy, m_white, m_navy, m_post_yel)
+	_register_activity_slot("board_check", "idle", Vector3(0.0, 0.0, -1.65), 0.0, 0.0)
 
-	# 7. Spinning Ceiling Fans + LED Fixtures + 2 Real Soft-Shadow Lights + 1 Fill Bounce
+	# 7. Spinning Ceiling Fans + LED Fixtures + Bright Unshadowed Fill Lights (Metal 60 FPS!)
 	_ceiling_fans.append(InteriorVisualUtils.add_ceiling_fan(_room_root, Vector3(-3.6, h, 0.6), m_steel, m_navy))
 	_ceiling_fans.append(InteriorVisualUtils.add_ceiling_fan(_room_root, Vector3( 3.6, h, 0.6), m_steel, m_navy))
 	for lx: float in [-4.0, 0.0, 4.0]:
 		_add_box(Vector3(lx, h - 0.05, -1.35), Vector3(1.20, 0.06, 0.30), m_led, false, false)
 	_add_box(Vector3(0.0, h - 0.05, 2.30), Vector3(1.20, 0.06, 0.30), m_led, false, false)
 
-	InteriorVisualUtils.add_shadow_omni_light(_room_root, Vector3(-3.8, h - 0.52, -0.55), Color(0.96, 0.98, 1.0), 1.55, 15.0, 2.2, 1.08)
-	InteriorVisualUtils.add_shadow_omni_light(_room_root, Vector3( 3.8, h - 0.52, -0.55), Color(0.96, 0.98, 1.0), 1.55, 15.0, 2.2, 1.08)
-	InteriorVisualUtils.add_fill_omni_light(_room_root, Vector3(0.0, 2.30, 2.35), Color(0.94, 0.97, 1.0), 0.52, 13.5, 1.08)
+	InteriorVisualUtils.add_fill_omni_light(_room_root, Vector3(-3.8, h - 0.52, -0.55), Color(0.96, 0.98, 1.0), 1.25, 15.5, 1.05)
+	InteriorVisualUtils.add_fill_omni_light(_room_root, Vector3( 3.8, h - 0.52, -0.55), Color(0.96, 0.98, 1.0), 1.25, 15.5, 1.05)
+	InteriorVisualUtils.add_fill_omni_light(_room_root, Vector3( 0.0, 2.35,  2.35), Color(0.95, 0.98, 1.0), 0.62, 14.0, 1.05)
 
 
 # ==============================================================================
@@ -1190,14 +1238,17 @@ func _build_town_cafe() -> void:
 	var hw := w * 0.5
 	var hd := d * 0.5
 
-	InteriorVisualUtils.setup_interior_environment(
+	var tc_env := InteriorVisualUtils.setup_interior_environment(
 		_room_root,
-		Color(0.14, 0.10, 0.07),
-		Color(0.88, 0.80, 0.68),
-		0.34,
-		0.44,
-		0.11
+		Color(0.78, 0.87, 0.93),
+		Color(0.98, 0.96, 0.90),
+		0.62,
+		0.30,
+		0.06
 	)
+	if tc_env != null and tc_env.environment != null:
+		tc_env.environment.ambient_light_energy = 0.62
+		tc_env.environment.ambient_light_color = Color(0.98, 0.96, 0.90)
 
 	# 100% PBR Cozy Vietnamese Island Cafe Materials (Classic Gach Bong Floor!)
 	var m_floor := _make_vietnam_tile_hoa_mat(Color(0.98, 0.94, 0.88), 0.625)
@@ -1240,13 +1291,17 @@ func _build_town_cafe() -> void:
 	# Slatted wood vertical front decor panels on bar
 	for sx: float in [-2.2, -1.4, -0.6, 0.2, 1.0, 1.8]:
 		_add_box(Vector3(sx, 0.50, bar_z + 0.40), Vector3(0.58, 0.78, 0.025), m_wood_l, false, false)
-	# 3 Authentic Vietnamese Aluminum Coffee Phin Drippers atop clear glass cups!
+	# 3 Authentic Vietnamese Aluminum Coffee Phin Drippers atop clear glass cups + lightly rising steam puffs!
+	var m_steam := _transparent_mat("tc_steam", Color(0.98, 0.99, 1.0, 0.24), 0.90)
 	for px: float in [-1.55, -1.15, -0.75]:
 		_add_cylinder(Vector3(px, 1.11, bar_z + 0.06), 0.040, 0.034, 0.11, m_glass_cup, false, false)
 		_add_cylinder(Vector3(px, 1.08, bar_z + 0.06), 0.034, 0.032, 0.045, m_coffee, false, false)
 		_add_cylinder(Vector3(px, 1.17, bar_z + 0.06), 0.052, 0.052, 0.012, m_steel, false, false)  # Phin saucer
 		_add_cylinder(Vector3(px, 1.21, bar_z + 0.06), 0.038, 0.036, 0.068, m_steel, false, false)  # Phin chamber
 		_add_cylinder(Vector3(px, 1.25, bar_z + 0.06), 0.042, 0.042, 0.010, m_steel, false, false)  # Phin lid
+		_add_steam_puffs(Vector3(px, 1.27, bar_z + 0.06), m_steam, 2)
+	# Serving tray on bar counter
+	_add_box(Vector3(-0.30, 1.06, bar_z + 0.12), Vector3(0.42, 0.02, 0.28), m_steel, false, false)
 	# Iced-tea pitcher, classic red Rang Dong thermos flask, stainless kettle & glass snack jar!
 	_add_cylinder(Vector3(0.18, 1.19, bar_z + 0.02), 0.105, 0.105, 0.26, m_tea, false, false)
 	_add_cylinder(Vector3(0.18, 1.33, bar_z + 0.02), 0.108, 0.108, 0.02, m_white, false, false)
@@ -1306,10 +1361,12 @@ func _build_town_cafe() -> void:
 		for lx: float in [-0.37, 0.37]:
 			for lz: float in [-0.37, 0.37]:
 				_add_box(tp + Vector3(lx, 0.32, lz), Vector3(0.06, 0.64, 0.06), m_wood, false, true)
-		# Iced coffee & iced-tea glasses + straws + napkin box
+		# Iced coffee & hot steaming porcelain tea/coffee cups + straws + napkin box!
 		_add_cylinder(tp + Vector3(-0.18, 0.74, -0.14), 0.040, 0.034, 0.14, m_coffee, false, false)
 		_add_cylinder(tp + Vector3(-0.17, 0.83, -0.14), 0.005, 0.005, 0.08, m_white, false, false)
-		_add_cylinder(tp + Vector3( 0.18, 0.74,  0.14), 0.040, 0.034, 0.14, m_tea, false, false)
+		_add_cylinder(tp + Vector3( 0.18, 0.71,  0.14), 0.044, 0.036, 0.08, m_white, false, false)
+		_add_cylinder(tp + Vector3( 0.18, 0.75,  0.14), 0.038, 0.036, 0.012, m_tea, false, false)
+		_add_steam_puffs(tp + Vector3(0.18, 0.77, 0.14), m_steam, 2)
 		_add_box(tp + Vector3(0.0, 0.71, -0.20), Vector3(0.14, 0.07, 0.10), m_white, false, false)
 		# 3 low wooden cafe stools around each table
 		_build_stool(tp + Vector3(0.0, 0.0, -0.68), m_wood, m_wood_l)
@@ -1317,11 +1374,19 @@ func _build_town_cafe() -> void:
 		_build_stool(tp + Vector3(-0.68 if tp.x < 0.0 else 0.68, 0.0, 0.0), m_wood, m_wood_l)
 		_register_activity_slot(String(t["slot"]), "drink_tea", t["slot_pos"], float(t["yaw"]), 0.445)
 
-	# Lush tropical potted plants in café corners
-	InteriorVisualUtils.add_potted_plant(_room_root, Vector3( 4.65, 0.0, 3.65), 0.95)
-	InteriorVisualUtils.add_potted_plant(_room_root, Vector3(-4.65, 0.0, 3.65), 0.95)
+	# Extra Cafe serving/strolling slots AFTER Wave 1 table_1..3 slots (preserves Sit & Chill binding!)
+	_register_activity_slot("serve_table_1", "talk_pair", Vector3(-2.30, 0.0, -0.35), PI * 0.5, 0.0)
+	_register_activity_slot("serve_table_3", "talk_pair", Vector3( 2.25, 0.0,  0.65), -PI * 0.5, 0.0)
+	_register_activity_slot("counter_chat", "idle", Vector3(0.85, 0.0, -1.75), 0.0, 0.0)
 
-	# 5. Spinning 3-Blade Ceiling Fan + 4 Warm Bamboo/Paper Hanging Lanterns + 2 Soft-Shadow Lights + 1 Fill Bounce
+	# Wall Cafe Community Notice & Specials Board + lush tropical potted plants in café corners
+	_build_duty_roster_board(Vector3(hw - 0.05, 1.98, -1.65), -PI * 0.5, 1.55, 0.96, m_wood, m_white, m_dado, m_red)
+	InteriorVisualUtils.add_potted_plant(_room_root, Vector3( 4.65, 0.0,  3.65), 0.95)
+	InteriorVisualUtils.add_potted_plant(_room_root, Vector3(-4.65, 0.0,  3.65), 0.95)
+	InteriorVisualUtils.add_potted_plant(_room_root, Vector3(-4.65, 0.0, -3.55), 0.85)
+	InteriorVisualUtils.add_potted_plant(_room_root, Vector3( 4.65, 0.0, -3.55), 0.85)
+
+	# 5. Spinning 3-Blade Ceiling Fan + 4 Warm Bamboo/Paper Hanging Lanterns + Bright Warm-White Fill Lights!
 	_ceiling_fans.append(InteriorVisualUtils.add_ceiling_fan(_room_root, Vector3(0.0, h, 0.35), m_wood, m_gold))
 	for lp: Vector3 in [
 		Vector3(-3.35, 2.50, -0.35),
@@ -1335,9 +1400,9 @@ func _build_town_cafe() -> void:
 		_add_cylinder(lp + Vector3(0.0, -0.15, 0.0), 0.12, 0.09, 0.035, m_wood, false, false)
 		_add_cylinder(lp + Vector3(0.0, -0.24, 0.0), 0.018, 0.025, 0.12, m_red, false, false)
 
-	InteriorVisualUtils.add_shadow_omni_light(_room_root, Vector3(-1.4, h - 0.50, -0.55), Color(1.0, 0.88, 0.64), 1.65, 13.0, 2.2, 1.08)
-	InteriorVisualUtils.add_shadow_omni_light(_room_root, Vector3( 1.9, h - 0.50,  1.05), Color(1.0, 0.89, 0.66), 1.40, 12.0, 2.2, 1.08)
-	InteriorVisualUtils.add_fill_omni_light(_room_root, Vector3(0.0, 2.15, -2.55), Color(1.0, 0.90, 0.72), 0.50, 10.5, 1.08)
+	InteriorVisualUtils.add_fill_omni_light(_room_root, Vector3(-1.4, h - 0.50, -0.55), Color(0.99, 0.97, 0.92), 1.25, 14.0, 1.05)
+	InteriorVisualUtils.add_fill_omni_light(_room_root, Vector3( 1.9, h - 0.50,  1.05), Color(0.99, 0.97, 0.92), 1.15, 13.0, 1.05)
+	InteriorVisualUtils.add_fill_omni_light(_room_root, Vector3( 0.0, 2.20, -2.55), Color(0.99, 0.96, 0.88), 0.65, 11.5, 1.05)
 
 
 # ==============================================================================
@@ -1350,14 +1415,17 @@ func _build_seafood_house() -> void:
 	var hw := w * 0.5
 	var hd := d * 0.5
 
-	InteriorVisualUtils.setup_interior_environment(
+	var sf_env := InteriorVisualUtils.setup_interior_environment(
 		_room_root,
-		Color(0.11, 0.14, 0.16),
-		Color(0.82, 0.88, 0.92),
-		0.34,
-		0.32,
-		0.08
+		Color(0.74, 0.84, 0.90),
+		Color(0.93, 0.97, 0.99),
+		0.60,
+		0.26,
+		0.05
 	)
+	if sf_env != null and sf_env.environment != null:
+		sf_env.environment.ambient_light_energy = 0.60
+		sf_env.environment.ambient_light_color = Color(0.93, 0.97, 0.99)
 
 	# 100% PBR Maritime Fish-House Materials (Wet-Sheen Coastal Concrete Floor!)
 	var m_floor := InteriorVisualUtils.make_pbr_mat("concrete_plaza", Color(0.76, 0.80, 0.82), Vector3(0.45, 0.45, 0.45), 0.55, 0.25)
@@ -1506,16 +1574,59 @@ func _build_seafood_house() -> void:
 	_add_box(Vector3(4.85, 0.22, 2.25), Vector3(0.10, 0.44, 0.44), m_steel_frame, false, true)
 	_add_cylinder(Vector3(4.72, 0.63, 2.25), 0.065, 0.072, 0.30, m_red, false, false)
 	_register_activity_slot("fisherman_chat", "sit_talk", Vector3(4.00, 0.0, 2.25), 0.0, 0.48)
+	_register_activity_slot("desk_log", "idle", Vector3(3.45, 0.0, -2.55), 0.0, 0.0)
+	_build_duty_roster_board(Vector3(-2.85, 2.25, -hd + 0.05), 0.0, 1.75, 1.02, m_steel_frame, m_white, m_crate_blue, m_crate_orange)
+	InteriorVisualUtils.add_potted_plant(_room_root, Vector3(-2.15, 0.0, hd - 0.72), 0.88)
 
-	# 7. Spinning Ceiling Fan + Industrial Dome Fixtures + 2 Soft-Shadow Lights + 1 Fill Bounce
+	# 7. Spinning Ceiling Fan + Industrial Dome Fixtures + Bright Unshadowed Fill Lights (Metal 60 FPS!)
 	_ceiling_fans.append(InteriorVisualUtils.add_ceiling_fan(_room_root, Vector3(0.0, h, 0.85), m_steel, m_crate_blue))
 	for lx: float in [-3.0, 3.0]:
-		InteriorVisualUtils.add_ceiling_fixture(_room_root, Vector3(lx, h, -0.75), Color(0.95, 0.98, 1.0), 0.34, 2.4)
-	InteriorVisualUtils.add_ceiling_fixture(_room_root, Vector3(0.0, h, 2.15), Color(0.95, 0.98, 1.0), 0.30, 2.2)
+		InteriorVisualUtils.add_ceiling_fixture(_room_root, Vector3(lx, h, -0.75), Color(0.97, 0.99, 1.0), 0.34, 2.2)
+	InteriorVisualUtils.add_ceiling_fixture(_room_root, Vector3(0.0, h, 2.15), Color(0.97, 0.99, 1.0), 0.30, 2.0)
 
-	InteriorVisualUtils.add_shadow_omni_light(_room_root, Vector3(-2.9, h - 0.52, -0.65), Color(0.95, 0.98, 1.0), 1.60, 14.0, 2.0, 1.08)
-	InteriorVisualUtils.add_shadow_omni_light(_room_root, Vector3( 2.9, h - 0.52, -0.65), Color(0.95, 0.98, 1.0), 1.60, 14.0, 2.0, 1.08)
-	InteriorVisualUtils.add_fill_omni_light(_room_root, Vector3(0.0, 2.25, 2.20), Color(0.94, 0.97, 1.0), 0.50, 12.0, 1.08)
+	InteriorVisualUtils.add_fill_omni_light(_room_root, Vector3(-2.9, h - 0.52, -0.65), Color(0.96, 0.99, 1.0), 1.25, 14.5, 1.05)
+	InteriorVisualUtils.add_fill_omni_light(_room_root, Vector3( 2.9, h - 0.52, -0.65), Color(0.96, 0.99, 1.0), 1.25, 14.5, 1.05)
+	InteriorVisualUtils.add_fill_omni_light(_room_root, Vector3( 0.0, 2.25,  2.20), Color(0.95, 0.98, 1.0), 0.62, 13.0, 1.05)
+
+
+func _build_duty_roster_board(
+	pos: Vector3,
+	rot_y: float,
+	bw: float,
+	bh: float,
+	m_frame: Material,
+	m_board: Material,
+	m_header: Material,
+	m_accent: Material
+) -> void:
+	# Compact wall-mounted duty-roster / schedule board (cast_shadow = OFF, zero draw bloat!)
+	var brd := Node3D.new()
+	brd.name = "WallDutyRosterBoard"
+	brd.position = pos
+	brd.rotation.y = rot_y
+	_room_root.add_child(brd)
+	_add_box_to(brd, Vector3(0.0, 0.0, 0.0), Vector3(bw, bh, 0.04), m_frame, false, false)
+	_add_box_to(brd, Vector3(0.0, 0.0, 0.022), Vector3(bw - 0.10, bh - 0.10, 0.015), m_board, false, false)
+	_add_box_to(brd, Vector3(0.0, bh * 0.36, 0.032), Vector3(bw - 0.14, bh * 0.16, 0.010), m_header, false, false)
+	for ri in range(3):
+		var ry := bh * 0.14 - float(ri) * (bh * 0.22)
+		_add_box_to(brd, Vector3(0.0, ry, 0.032), Vector3(bw - 0.22, 0.022, 0.008), m_frame, false, false)
+	for ci in range(3):
+		var cx := -bw * 0.28 + float(ci) * (bw * 0.28)
+		_add_box_to(brd, Vector3(cx, -bh * 0.08, 0.034), Vector3(bw * 0.20, bh * 0.16, 0.008), m_accent if ci == 0 else m_header, false, false)
+
+
+func _add_steam_puffs(base_pos: Vector3, m_steam: Material, count: int = 2) -> void:
+	# Lightweight animated rising steam puffs above hot coffee/tea cups (zero GPU particles!)
+	for i in range(count):
+		var mi := _add_sphere(base_pos + Vector3(0.0, float(i) * 0.08, 0.0), 0.026, m_steam, false)
+		mi.name = "SteamPuff_%d" % _steam_puffs.size()
+		_steam_puffs.append({
+			"node": mi,
+			"base_pos": base_pos,
+			"phase": float(i) / maxf(float(count), 1.0) + float(_steam_puffs.size() % 5) * 0.17,
+			"speed": 0.42 + float(i % 2) * 0.08,
+		})
 
 
 # ==============================================================================

@@ -526,45 +526,85 @@ func _resolve_goal_for_npc(npc: IslandNPC, idx: int, phase: String, radar_shift:
 			console_slot = "radar_console_1" if id.ends_with("a") else "radar_console_3"
 
 		if my_shift == radar_shift:
-			return _indoor("radar_ops", console_slot, "type_console", "sit_chair", "none", "clipboard", Vector3(-64.0, 2.52, -217.0))
+			return _indoor("radar_ops", console_slot, "type_console", "sit_talk", "none", "clipboard", Vector3(-64.0, 2.52, -217.0))
 
-		# Off-duty Radar Ops join island life!
+		var next_shift := (radar_shift + 1) % 3
+		var prev_shift := (radar_shift + 2) % 3
+		var is_b := id.ends_with("b")
+
+		# Off-duty Radar Ops join island life & keep town_cafe / marine_barracks lively!
 		match phase:
 			"dawn_jog":
+				if my_shift == next_shift and is_b:
+					return _indoor("town_cafe", "table_1", "drink_tea", "sit_talk", "tea_cup", "tea_cup", Vector3(-208.2, 2.52, -172.0))
+				elif my_shift == prev_shift and not is_b:
+					return _indoor("marine_barracks", "seat_4", "sit_chair", "sit_talk", "none", "none", Vector3(196.0, 2.52, -216.6))
 				return _loop_jog(3.8)
 			"flag_ceremony":
+				if my_shift == next_shift and is_b:
+					return _indoor("town_cafe", "table_2", "drink_tea", "sit_talk", "tea_cup", "tea_cup", Vector3(-208.2, 2.52, -172.0))
 				return _plaza_ceremony(-8.0 + float(idx % 6) * 2.2, -133.5)
+			"morning_work", "hq561_morning":
+				if my_shift == next_shift and is_b:
+					return _indoor("town_cafe", "table_1", "drink_tea", "sit_talk", "tea_cup", "tea_cup", Vector3(-208.2, 2.52, -172.0))
+				elif my_shift == prev_shift and is_b:
+					return _indoor("town_cafe", "table_2", "drink_tea", "sit_talk", "tea_cup", "tea_cup", Vector3(-208.2, 2.52, -172.0))
+				return _outdoor(Vector3(-56.0 + float(idx % 4) * 3.0, 2.52, -212.0), 0.2, "idle", "talk_pair", "clipboard", 3.0)
+			"noon_lunch":
+				if my_shift == prev_shift and not is_b:
+					return _indoor("town_cafe", "table_2", "drink_tea", "sit_talk", "tea_cup", "tea_cup", Vector3(-208.2, 2.52, -172.0))
+				return _indoor("marine_barracks", "seat_%d" % (1 + (idx % 6)), "eat_meal", "sit_chair", "none", "none", Vector3(196.0, 2.52, -216.6))
+			"afternoon_drill":
+				if my_shift == next_shift and is_b:
+					return _indoor("marine_barracks", "seat_4", "sit_chair", "sit_talk", "none", "none", Vector3(196.0, 2.52, -216.6))
+				return _outdoor(Vector3(-56.0 + float(idx % 4) * 3.0, 2.52, -212.0), 0.2, "idle", "talk_pair", "clipboard", 3.0)
+			"fleet_return":
+				if my_shift == next_shift and is_b:
+					return _indoor("town_cafe", "table_2", "drink_tea", "sit_talk", "tea_cup", "tea_cup", Vector3(-208.2, 2.52, -172.0))
+				return _outdoor(Vector3(-56.0 + float(idx % 4) * 3.0, 2.52, -212.0), 0.2, "idle", "talk_pair", "clipboard", 3.0)
 			"sports_sunset":
 				if id == "radar_s2a":
 					return _vball(1, 3)
+				elif my_shift == next_shift and is_b:
+					return _indoor("marine_barracks", "seat_4", "sit_chair", "sit_talk", "none", "none", Vector3(196.0, 2.52, -216.6))
 				return _outdoor(Vector3(-25.0 + float(idx % 3) * 2.4, 2.52, -147.0), -0.3, "wave", "idle", "none")
 			"cultural_night":
 				if id == "radar_s2b":
 					return _indoor("library_hall", "audience_1", "sit_chair", "sit_talk", "none", "none", Vector3(-206.4, 2.52, -218.0))
-				return _indoor("town_cafe", "table_2", "drink_tea", "sit_talk", "tea_cup", "tea_cup", Vector3(-208.2, 2.52, -172.0))
-			"noon_lunch":
-				return _indoor("marine_barracks", "seat_%d" % (1 + (idx % 6)), "eat_meal", "sit_chair", "none", "none", Vector3(196.0, 2.52, -216.6))
+				elif my_shift == next_shift and not is_b:
+					return _indoor("marine_barracks", "seat_4", "sit_chair", "sit_talk", "none", "none", Vector3(196.0, 2.52, -216.6))
+				elif my_shift == next_shift and is_b:
+					return _indoor("town_cafe", "table_2", "drink_tea", "sit_talk", "tea_cup", "tea_cup", Vector3(-208.2, 2.52, -172.0))
+				return _outdoor(Vector3(-42.0 + float(idx % 4) * 3.5, 2.52, -134.0), 0.0, "idle", "talk_pair", "none", 3.5)
 			"night_watch":
 				return _indoor("marine_barracks", "bunk_%d" % (7 + (idx % 4)), "sleep_lie", "sleep_lie", "none", "none", Vector3(196.0, 2.52, -216.6))
 			_:
 				return _outdoor(Vector3(-56.0 + float(idx % 4) * 3.0, 2.52, -212.0), 0.2, "idle", "talk_pair", "clipboard", 3.0)
 
-	# 2. BRIGADE 147 MARINES — 4-HOUR ROTATING GUARD SHIFTS (5 POSTS NEVER EMPTY 24/7!)
+	# 2. BRIGADE 147 MARINES — 4-HOUR ROTATING GUARD SHIFTS (5 POSTS NEVER EMPTY 24/7 + >=2 ALWAYS IN BARRACKS!)
 	if grp == "marine":
 		var m_idx := int(id.trim_prefix("mar_")) - 1 # 0..9
 		var my_pool := 0 if m_idx < 5 else 1
 		var post_idx := m_idx % 5
 
-		# Combat alert puts extra readiness on defense batteries
+		# Active guard pool staffs all 5 strategic guard posts 24/7
 		if my_pool == guard_shift:
 			var post := GUARD_POSTS[post_idx]
 			return _outdoor(post["pos"], float(post["yaw"]), "idle", "salute", "rifle", 2.4, "march")
 
-		# Off-guard Marines train, run, salute, repair vehicles, play volleyball & sleep!
+		# Off-guard Marines: post_idx 3 always staffs Duty Desk & post_idx 2 (or 4 during volleyball) keeps barracks active!
 		match phase:
 			"dawn_jog":
+				if post_idx == 3:
+					return _indoor("marine_barracks", "duty_desk", "type_console", "sit_talk", "clipboard", "clipboard", Vector3(196.0, 2.52, -216.6))
+				elif post_idx == 2:
+					return _indoor("marine_barracks", "rifle_rack_check", "examine_med", "patrol_talk", "clipboard", "clipboard", Vector3(196.0, 2.52, -216.6))
 				return _loop_jog(4.2)
 			"flag_ceremony":
+				if post_idx == 3:
+					return _indoor("marine_barracks", "duty_desk", "type_console", "sit_talk", "clipboard", "clipboard", Vector3(196.0, 2.52, -216.6))
+				elif post_idx == 2:
+					return _indoor("marine_barracks", "rifle_rack_check", "examine_med", "patrol_talk", "clipboard", "clipboard", Vector3(196.0, 2.52, -216.6))
 				return _plaza_ceremony(6.0 + float(post_idx) * 2.1, -134.0)
 			"morning_work", "hq561_morning":
 				if post_idx == 4:
@@ -572,12 +612,16 @@ func _resolve_goal_for_npc(npc: IslandNPC, idx: int, phase: String, radar_shift:
 				elif post_idx == 0 or post_idx == 1:
 					return _outdoor(Vector3(180.0 + float(post_idx) * 4.5, 2.48, -183.0), 0.0, "climb_obstacle", "pushup", "none", 1.8)
 				elif post_idx == 2:
-					return _outdoor(Vector3(172.0, 2.48, -188.0), 0.4, "pushup", "march", "none", 2.0)
+					return _indoor("marine_barracks", "rifle_rack_check", "examine_med", "patrol_talk", "clipboard", "clipboard", Vector3(196.0, 2.52, -216.6))
 				else:
 					return _indoor("marine_barracks", "duty_desk", "type_console", "sit_talk", "clipboard", "clipboard", Vector3(196.0, 2.52, -216.6))
 			"noon_lunch":
 				return _indoor("marine_barracks", "seat_%d" % (1 + post_idx), "eat_meal", "sit_chair", "none", "none", Vector3(196.0, 2.52, -216.6))
 			"afternoon_drill":
+				if post_idx == 3:
+					return _indoor("marine_barracks", "duty_desk", "type_console", "sit_talk", "clipboard", "clipboard", Vector3(196.0, 2.52, -216.6))
+				elif post_idx == 2:
+					return _indoor("marine_barracks", "rifle_rack_check", "examine_med", "patrol_talk", "clipboard", "clipboard", Vector3(196.0, 2.52, -216.6))
 				# 14:00 S-400 & Bastion-P Combat Drill!
 				var drill_pts := [
 					Vector3(-194.0, 2.48, -280.0),
@@ -590,23 +634,31 @@ func _resolve_goal_for_npc(npc: IslandNPC, idx: int, phase: String, radar_shift:
 				var prop := "wrench" if post_idx == 4 else "rifle"
 				return _outdoor(drill_pts[post_idx], 0.0, act, "idle", prop, 2.4, "run")
 			"fleet_return":
-				if post_idx == 4:
+				if post_idx == 3:
+					return _indoor("marine_barracks", "duty_desk", "type_console", "sit_talk", "clipboard", "clipboard", Vector3(196.0, 2.52, -216.6))
+				elif post_idx == 2:
+					return _indoor("marine_barracks", "roster_check", "patrol_talk", "idle", "clipboard", "clipboard", Vector3(196.0, 2.52, -216.6))
+				elif post_idx == 4:
 					return _outdoor(Vector3(221.0, 2.48, -186.0), -1.2, "repair_weld", "idle", "wrench", 2.2)
 				return _outdoor(Vector3(176.0 + float(post_idx) * 3.8, 2.48, -186.0), 0.0, "pushup", "climb_obstacle", "none", 2.0)
 			"sports_sunset":
 				if post_idx < 3:
 					return _vball(0, post_idx)
-				return _loop_jog(3.9)
+				elif post_idx == 3:
+					return _indoor("marine_barracks", "duty_desk", "type_console", "sit_talk", "clipboard", "clipboard", Vector3(196.0, 2.52, -216.6))
+				return _indoor("marine_barracks", "rifle_rack_check", "examine_med", "patrol_talk", "clipboard", "clipboard", Vector3(196.0, 2.52, -216.6))
 			"cultural_night":
 				if post_idx == 0:
 					return _indoor("library_hall", "audience_2", "sit_chair", "sit_talk", "none", "none", Vector3(-206.4, 2.52, -218.0))
-				elif post_idx == 1:
-					return _indoor("town_cafe", "table_3", "drink_tea", "sit_talk", "tea_cup", "tea_cup", Vector3(-208.2, 2.52, -172.0))
+				elif post_idx == 3:
+					return _indoor("marine_barracks", "duty_desk", "type_console", "sit_talk", "clipboard", "clipboard", Vector3(196.0, 2.52, -216.6))
+				elif post_idx == 2:
+					return _indoor("marine_barracks", "tea_table_stand", "idle", "patrol_talk", "tea_cup", "tea_cup", Vector3(196.0, 2.52, -216.6))
 				return _outdoor(Vector3(14.0 + float(post_idx) * 4.5, 2.52, -130.0), 0.0, "idle", "talk_pair", "none", 3.5)
 			_:
 				return _indoor("marine_barracks", "bunk_%d" % (1 + post_idx), "sleep_lie", "sleep_lie", "none", "none", Vector3(196.0, 2.52, -216.6))
 
-	# 3. COMMAND & STAFF (4 Officers — incl. Thiếu tá Tham mưu trưởng Nguyễn Quang Hùng!)
+	# 3. COMMAND & STAFF (4 Officers — ALWAYS >= 2 active inside hq_command 06:00-21:30!)
 	if grp == "military":
 		match id:
 			"cmd_cos":
@@ -614,7 +666,7 @@ func _resolve_goal_for_npc(npc: IslandNPC, idx: int, phase: String, radar_shift:
 					"dawn_jog":
 						return _outdoor(Vector3(106.0, 2.52, -126.0), -1.4, "idle", "salute", "clipboard", 2.5)
 					"flag_ceremony":
-						# Lively from second 0 (06:45): Chief of Staff greets Commander outside Residence Gate!
+						# Lively from second 0 (06:45): Chief of Staff greets Thủ Trưởng outside Residence Gate!
 						return _outdoor(Vector3(111.5, 2.52, -123.5), -1.45, "salute", "patrol_talk", "clipboard", 2.4)
 					"morning_work", "hq561_morning", "fleet_return":
 						return _indoor("commander_office", "chief_of_staff_stand", "idle", "talk_pair", "clipboard", "clipboard", Vector3(14.0, 2.52, -206.6))
@@ -632,7 +684,7 @@ func _resolve_goal_for_npc(npc: IslandNPC, idx: int, phase: String, radar_shift:
 				match phase:
 					"dawn_jog": return _loop_jog(3.6)
 					"flag_ceremony": return _plaza_ceremony(-3.2, -138.5)
-					"morning_work", "hq561_morning":
+					"morning_work", "hq561_morning", "afternoon_drill", "fleet_return":
 						return _indoor("hq_command", "briefing_2", "sit_talk", "read_book", "clipboard", "clipboard", Vector3(0.0, 2.52, -204.5))
 					"noon_lunch":
 						return _indoor("hq_command", "briefing_2", "eat_meal", "sit_chair", "none", "none", Vector3(0.0, 2.52, -204.5))
@@ -643,23 +695,14 @@ func _resolve_goal_for_npc(npc: IslandNPC, idx: int, phase: String, radar_shift:
 					_:
 						return _outdoor(Vector3(-10.0, 2.52, -172.0), 0.3, "talk_pair", "idle", "clipboard", 3.5)
 			"cmd_ops":
-				if phase == "flag_ceremony":
-					return _plaza_ceremony(6.2, -138.5)
-				elif phase == "hq561_morning":
-					return _indoor("commander_office", "briefing_guest_1", "sit_talk", "sit_chair", "clipboard", "clipboard", Vector3(14.0, 2.52, -206.6))
 				return _indoor("hq_command", "briefing_3", "type_console", "sit_talk", "clipboard", "clipboard", Vector3(0.0, 2.52, -204.5))
 			_: # cmd_log
 				match phase:
-					"flag_ceremony":
-						# Lively from second 0 (06:45): Logistics Chief inspecting Naval Pier / Residence approach!
-						return _outdoor(Vector3(103.5, 2.52, -114.0), -0.6, "patrol_talk", "idle", "clipboard", 3.6)
-					"hq561_morning": return _outdoor(Vector3(-52.0, 2.85, -38.0), 0.0, "talk_pair", "idle", "clipboard", 3.2)
-					"morning_work": return _indoor("commander_office", "briefing_guest_2", "sit_talk", "sit_chair", "clipboard", "clipboard", Vector3(14.0, 2.52, -206.6))
 					"fleet_return": return _outdoor(Vector3(-92.0, 2.48, -242.0), 0.5, "idle", "talk_pair", "clipboard", 3.0)
 					"night_watch": return _indoor("hq_command", "briefing_4", "sit_chair", "read_book", "clipboard", "none", Vector3(0.0, 2.52, -204.5))
 					_: return _indoor("hq_command", "briefing_4", "sit_talk", "read_book", "clipboard", "clipboard", Vector3(0.0, 2.52, -204.5))
 
-	# 4. AVIATION, METEO & MAINLAND TERMINAL (6 Staff)
+	# 4. AVIATION, METEO & MAINLAND TERMINAL (6 Staff — ALWAYS >= 2 active inside meteo_station 06:00-21:30!)
 	if grp == "aviation":
 		match id:
 			"av_1":
@@ -669,7 +712,7 @@ func _resolve_goal_for_npc(npc: IslandNPC, idx: int, phase: String, radar_shift:
 					"morning_work", "hq561_morning", "afternoon_drill", "fleet_return":
 						return _outdoor(Vector3(119.0, 2.52, -258.0), -0.8, "idle", "talk_pair", "clipboard", 3.2)
 					"sports_sunset": return _outdoor(Vector3(122.0, 2.52, -255.0), -1.0, "idle", "wave", "clipboard", 2.8)
-					_: return _indoor("hq_command", "briefing_4", "sit_chair", "read_book", "clipboard", "none", Vector3(0.0, 2.52, -204.5))
+					_: return _indoor("hq_command", "briefing_1", "sit_chair", "read_book", "clipboard", "none", Vector3(0.0, 2.52, -204.5))
 			"av_2":
 				match phase:
 					"dawn_jog": return _loop_jog(4.0)
@@ -682,18 +725,13 @@ func _resolve_goal_for_npc(npc: IslandNPC, idx: int, phase: String, radar_shift:
 					_:
 						return _outdoor(Vector3(106.0, 2.52, -264.0), -0.4, "repair_weld", "idle", "wrench", 2.8)
 			"met_1":
-				match phase:
-					"flag_ceremony": return _plaza_ceremony(-11.0, -136.0)
-					"cultural_night": return _indoor("library_hall", "reading_table", "read_book", "sit_chair", "book", "book", Vector3(-206.4, 2.52, -218.0))
-					"night_watch": return _indoor("meteo_station", "meteo_barograph", "sit_chair", "read_book", "clipboard", "none", Vector3(-174.0, 2.52, -250.4))
-					_: return _indoor("meteo_station", "meteo_barograph", "type_console", "read_book", "clipboard", "clipboard", Vector3(-174.0, 2.52, -250.4))
+				if phase == "night_watch":
+					return _indoor("meteo_station", "meteo_barograph", "sit_chair", "read_book", "clipboard", "none", Vector3(-174.0, 2.52, -250.4))
+				return _indoor("meteo_station", "meteo_barograph", "type_console", "read_book", "clipboard", "clipboard", Vector3(-174.0, 2.52, -250.4))
 			"met_2":
-				match phase:
-					"dawn_jog": return _outdoor(Vector3(-168.0, 2.48, -248.0), 0.2, "idle", "talk_pair", "clipboard", 3.0)
-					"sports_sunset": return _outdoor(Vector3(-148.0, 2.48, -242.0), 0.8, "idle", "wave", "none", 3.5)
-					"cultural_night": return _indoor("town_cafe", "table_1", "drink_tea", "sit_talk", "tea_cup", "tea_cup", Vector3(-208.2, 2.52, -172.0))
-					"night_watch": return _indoor("guest_house", "sleep_1", "sleep_lie", "sleep_lie", "none", "none", Vector3(-31.8, 2.52, -172.0))
-					_: return _indoor("meteo_station", "meteo_radio", "type_console", "sit_talk", "clipboard", "none", Vector3(-174.0, 2.52, -250.4))
+				if phase == "night_watch":
+					return _indoor("guest_house", "sleep_1", "sleep_lie", "sleep_lie", "none", "none", Vector3(-31.8, 2.52, -172.0))
+				return _indoor("meteo_station", "meteo_radio", "type_console", "sit_talk", "clipboard", "none", Vector3(-174.0, 2.52, -250.4))
 			"term_1":
 				match phase:
 					"hq561_morning": return _outdoor(Vector3(-58.0, 2.85, -35.0), PI, "wave", "talk_pair", "clipboard", 2.5)
@@ -706,31 +744,40 @@ func _resolve_goal_for_npc(npc: IslandNPC, idx: int, phase: String, radar_shift:
 					"night_watch": return _indoor("guest_house", "sleep_2", "sleep_lie", "sleep_lie", "none", "none", Vector3(-31.8, 2.52, -172.0))
 					_: return _indoor("mainland_terminal", "postal_sort", "sort_mail", "patrol_talk", "mail_stamp", "clipboard", Vector3(-56.0, 2.85, -36.0))
 
-	# 5. HQ-561 MAINLAND VISITORS (4 Guests)
+	# 5. HQ-561 MAINLAND VISITORS (4 Guests — ALWAYS >= 2 staggered inside guest_house 06:00-21:30!)
 	if grp == "visitor":
 		var v_idx := int(id.trim_prefix("vis_")) - 1 # 0..3
 		match phase:
 			"dawn_jog", "flag_ceremony":
 				if v_idx < 2:
 					return _plaza_ceremony(-12.0 + float(v_idx) * 2.6, -129.0)
+				elif v_idx == 2:
+					return _indoor("guest_house", "reception", "sit_chair", "sit_talk", "clipboard", "none", Vector3(-31.8, 2.52, -172.0))
 				return _indoor("guest_house", "sit_tea", "drink_tea", "sit_talk", "tea_cup", "tea_cup", Vector3(-31.8, 2.52, -172.0))
 			"morning_work":
-				var w_slots := ["wait_1", "wait_2", "wait_3", "sit_tea"]
-				if v_idx < 3:
-					return _indoor("mainland_terminal", w_slots[v_idx], "sit_chair", "sit_talk", "book", "none", Vector3(-56.0, 2.85, -36.0))
+				if v_idx < 2:
+					return _indoor("mainland_terminal", "wait_%d" % (1 + v_idx), "sit_chair", "sit_talk", "book", "none", Vector3(-56.0, 2.85, -36.0))
+				elif v_idx == 2:
+					return _indoor("guest_house", "reception", "sit_chair", "read_book", "book", "book", Vector3(-31.8, 2.52, -172.0))
 				return _indoor("guest_house", "sit_tea", "drink_tea", "read_book", "tea_cup", "book", Vector3(-31.8, 2.52, -172.0))
 			"hq561_morning":
-				# 08:30 HQ-561 arrives -> visitors tour Sovereignty Monument, Pagoda & Town!
+				if v_idx == 2:
+					return _indoor("guest_house", "reception", "sit_chair", "sit_talk", "clipboard", "none", Vector3(-31.8, 2.52, -172.0))
+				elif v_idx == 3:
+					return _indoor("guest_house", "sit_tea", "drink_tea", "sit_talk", "tea_cup", "tea_cup", Vector3(-31.8, 2.52, -172.0))
+				# 08:30 HQ-561 arrives -> visitors tour Sovereignty Monument & Pier!
 				var tour_pts := [
 					Vector3(-56.0, 2.85, -40.0),
 					Vector3(-5.0, 2.52, -134.0),
-					Vector3(111.0, 2.48, -190.0),
-					Vector3(-24.0, 2.52, -172.0),
 				]
-				return _outdoor(tour_pts[v_idx], 0.0, "talk_pair", "wave", "clipboard" if v_idx == 0 else "none", 3.5)
+				return _outdoor(tour_pts[v_idx % 2], 0.0, "talk_pair", "wave", "clipboard" if v_idx == 0 else "none", 3.5)
 			"noon_lunch":
 				return _indoor("guest_house", "sit_tea" if v_idx < 2 else "reception", "eat_meal", "sit_talk", "none", "tea_cup", Vector3(-31.8, 2.52, -172.0))
 			"afternoon_drill", "fleet_return":
+				if v_idx == 0:
+					return _indoor("guest_house", "reception", "sit_chair", "sit_talk", "clipboard", "none", Vector3(-31.8, 2.52, -172.0))
+				elif v_idx == 3:
+					return _indoor("guest_house", "sit_tea", "drink_tea", "sit_talk", "tea_cup", "tea_cup", Vector3(-31.8, 2.52, -172.0))
 				var pm_pts := [
 					Vector3(4.0, 2.52, -132.0),
 					Vector3(-124.0, 2.48, -168.0),
@@ -739,16 +786,20 @@ func _resolve_goal_for_npc(npc: IslandNPC, idx: int, phase: String, radar_shift:
 				]
 				return _outdoor(pm_pts[v_idx], 0.4, "idle", "talk_pair", "book" if v_idx == 2 else "none", 3.5)
 			"sports_sunset":
+				if v_idx == 2:
+					return _indoor("guest_house", "reception", "sit_chair", "sit_talk", "none", "none", Vector3(-31.8, 2.52, -172.0))
+				elif v_idx == 3:
+					return _indoor("guest_house", "sit_tea", "drink_tea", "sit_talk", "tea_cup", "tea_cup", Vector3(-31.8, 2.52, -172.0))
 				return _outdoor(Vector3(-26.0 + float(v_idx) * 2.2, 2.52, -146.5), -0.4, "wave", "talk_pair", "none", 2.5)
 			"cultural_night":
-				# Nghệ sĩ ưu tú Phạm Ngọc Anh sings on Cultural Hall stage!
+				# Nghệ sĩ ưu tú Phạm Ngọc Anh sings on Cultural Hall stage; vis_3 & vis_4 chat over tea in guest_house!
 				if v_idx == 1:
 					return _indoor("library_hall", "stage_singer", "wave", "talk_pair", "none", "none", Vector3(-206.4, 2.52, -218.0))
 				elif v_idx == 0:
 					return _indoor("library_hall", "audience_3", "sit_chair", "sit_talk", "clipboard", "none", Vector3(-206.4, 2.52, -218.0))
 				elif v_idx == 2:
-					return _indoor("library_hall", "audience_4", "sit_chair", "sit_talk", "none", "none", Vector3(-206.4, 2.52, -218.0))
-				return _outdoor(Vector3(106.0, 2.48, -124.0), -1.2, "idle", "wave", "none", 3.2) # Admiring night Bang Vuong!
+					return _indoor("guest_house", "reception", "sit_chair", "sit_talk", "none", "none", Vector3(-31.8, 2.52, -172.0))
+				return _indoor("guest_house", "sit_tea", "drink_tea", "sit_talk", "tea_cup", "tea_cup", Vector3(-31.8, 2.52, -172.0))
 			_:
 				var sleep_slots := ["sleep_1", "sleep_2", "sit_tea", "reception"]
 				if v_idx < 2:
@@ -786,12 +837,12 @@ func _resolve_goal_for_npc(npc: IslandNPC, idx: int, phase: String, radar_shift:
 			"sports_sunset":
 				if f_idx == 0:
 					return _vball(1, 5)
-				elif f_idx < 4:
-					return _indoor("town_cafe", "table_%d" % (1 + (f_idx % 3)), "drink_tea", "sit_talk", "tea_cup", "tea_cup", Vector3(-208.2, 2.52, -172.0))
-				return _outdoor(Vector3(-196.0 + float(f_idx - 4) * 6.5, 2.65, -132.0), 0.0, "talk_pair", "idle", "none", 3.5)
+				elif f_idx == 1 or f_idx == 2:
+					return _indoor("town_cafe", "table_%d" % f_idx, "drink_tea", "sit_talk", "tea_cup", "tea_cup", Vector3(-208.2, 2.52, -172.0))
+				return _outdoor(Vector3(-196.0 + float(f_idx - 3) * 6.5, 2.65, -132.0), 0.0, "talk_pair", "idle", "none", 3.5)
 			"cultural_night":
-				if f_idx < 2:
-					return _indoor("town_cafe", "table_%d" % (1 + f_idx), "drink_tea", "sit_talk", "tea_cup", "tea_cup", Vector3(-208.2, 2.52, -172.0))
+				if f_idx == 0:
+					return _indoor("town_cafe", "table_1", "drink_tea", "sit_talk", "tea_cup", "tea_cup", Vector3(-208.2, 2.52, -172.0))
 				elif f_idx == 2:
 					return _indoor("library_hall", "audience_2", "sit_chair", "sit_talk", "none", "none", Vector3(-206.4, 2.52, -218.0))
 				return _outdoor(Vector3(-188.0 + float(f_idx) * 3.8, 2.65, -130.0), 0.0, "idle", "talk_pair", "none", 3.0)
@@ -800,20 +851,16 @@ func _resolve_goal_for_npc(npc: IslandNPC, idx: int, phase: String, radar_shift:
 					return _indoor("seafood_house", "fisherman_chat", "sit_chair", "drink_tea", "none", "tea_cup", Vector3(-174.0, 2.65, -120.2))
 				return {"mode": "offshore", "pos": Vector3(-190.0, 2.65, -124.0), "activity": "sleep_lie", "prop": "none"}
 
-	# 7. PUBLIC SERVICES: MEDICAL CLINIC, SCHOOL, LIBRARY/GUITARIST, CAFE
+	# 7. PUBLIC SERVICES: MEDICAL CLINIC (ALWAYS >= 2!), SCHOOL, LIBRARY/GUITARIST, CAFE (ALWAYS >= 2-3!)
 	if grp == "medical":
 		if id == "med_doc":
-			match phase:
-				"flag_ceremony": return _plaza_ceremony(-10.0, -136.0)
-				"cultural_night": return _indoor("town_cafe", "table_2", "drink_tea", "sit_talk", "tea_cup", "tea_cup", Vector3(-208.2, 2.52, -172.0))
-				"night_watch": return _indoor("medical_clinic", "doctor_desk", "read_book", "sit_chair", "book", "stethoscope", Vector3(-134.8, 2.52, -168.0))
-				_: return _indoor("medical_clinic", "doctor_desk", "read_book", "sit_talk", "stethoscope", "clipboard", Vector3(-134.8, 2.52, -168.0))
+			if phase == "night_watch":
+				return _indoor("medical_clinic", "doctor_desk", "read_book", "sit_chair", "book", "stethoscope", Vector3(-134.8, 2.52, -168.0))
+			return _indoor("medical_clinic", "doctor_desk", "read_book", "sit_talk", "stethoscope", "clipboard", Vector3(-134.8, 2.52, -168.0))
 		else: # med_nurse
-			match phase:
-				"dawn_jog": return _outdoor(Vector3(-126.0, 2.48, -168.0), 0.5, "water_garden", "idle", "watering_can", 2.8)
-				"cultural_night": return _indoor("library_hall", "audience_3", "sit_chair", "sit_talk", "none", "none", Vector3(-206.4, 2.52, -218.0))
-				"night_watch": return _indoor("medical_clinic", "bed_2", "sleep_lie", "sleep_lie", "none", "none", Vector3(-134.8, 2.52, -168.0))
-				_: return _indoor("medical_clinic", "pharmacy", "examine_med", "idle", "clipboard", "none", Vector3(-134.8, 2.52, -168.0))
+			if phase == "night_watch":
+				return _indoor("medical_clinic", "bed_2", "sleep_lie", "sleep_lie", "none", "none", Vector3(-134.8, 2.52, -168.0))
+			return _indoor("medical_clinic", "pharmacy", "examine_med", "patrol_talk", "clipboard", "clipboard", Vector3(-134.8, 2.52, -168.0))
 
 	if grp == "school":
 		if id == "sch_teacher":
@@ -830,6 +877,7 @@ func _resolve_goal_for_npc(npc: IslandNPC, idx: int, phase: String, radar_shift:
 				_: return _indoor("civilian_house_2", "sleep", "sleep_lie", "sleep_lie", "none", "none", Vector3(-124.0, 2.48, -210.4))
 		else:
 			# 6 Primary School Students (`stu_1..6` -> `civilian_house_1..6` & `school` `desk_1..6`)
+			# Preserves Wave 1 uniform schedule (06:15-11:30 school, <06:15 & >=11:30 casual!)
 			var s_num := int(id.trim_prefix("stu_")) # 1..6
 			var house_id := "civilian_house_%d" % s_num
 			var house_door := _get_door_return_pos(house_id)
@@ -842,7 +890,13 @@ func _resolve_goal_for_npc(npc: IslandNPC, idx: int, phase: String, radar_shift:
 					return _indoor("school", "desk_%d" % s_num, "study_class", "read_book", "book", "book", Vector3(-142.0, 2.52, -230.0))
 				"noon_lunch":
 					return _indoor(house_id, "eat_dinner_2", "eat_meal", "sit_chair", "none", "none", house_door)
-				"afternoon_drill", "fleet_return":
+				"afternoon_drill":
+					if s_num == 2 or s_num == 4 or s_num == 6:
+						return _indoor(house_id, "study", "study_class", "read_book", "book", "book", house_door)
+					return _outdoor(Vector3(-152.0 + float(s_num) * 4.2, 2.48, -206.0), 0.0, "wave", "talk_pair", "volleyball" if s_num == 1 else "book", 4.5, "run")
+				"fleet_return":
+					if s_num == 3 or s_num == 6:
+						return _indoor(house_id, "study", "study_class", "read_book", "book", "book", house_door)
 					return _outdoor(Vector3(-152.0 + float(s_num) * 4.2, 2.48, -206.0), 0.0, "wave", "talk_pair", "volleyball" if s_num == 1 else "book", 4.5, "run")
 				"sports_sunset":
 					return _outdoor(Vector3(-24.0 + float(s_num) * 2.2, 2.52, -160.0), 0.0, "wave", "talk_pair", "none", 3.0, "run")
@@ -863,13 +917,77 @@ func _resolve_goal_for_npc(npc: IslandNPC, idx: int, phase: String, radar_shift:
 					return _indoor("marine_barracks", "bunk_12", "sleep_lie", "sleep_lie", "none", "none", Vector3(196.0, 2.52, -216.6))
 				_:
 					return _indoor("library_hall", "reading_table", "read_book", "sit_talk", "book", "book", Vector3(-206.4, 2.52, -218.0))
-		else: # cafe_owner
-			match phase:
-				"dawn_jog": return _outdoor(Vector3(-204.0, 2.48, -172.0), 1.5, "water_garden", "idle", "watering_can", 2.5)
-				"night_watch": return _indoor("civilian_house_4", "sleep", "sleep_lie", "sleep_lie", "none", "none", _get_door_return_pos("civilian_house_4"))
-				_: return _indoor("town_cafe", "barista", "cook_stir", "talk_pair", "tea_cup", "tea_cup", Vector3(-208.2, 2.52, -172.0))
+		else: # cafe_owner — staffs town_cafe across ALL daytime/evening hours 06:00-21:30!
+			if phase == "night_watch":
+				return _indoor("civilian_house_4", "sleep", "sleep_lie", "sleep_lie", "none", "none", _get_door_return_pos("civilian_house_4"))
+			return _indoor("town_cafe", "barista", "cook_stir", "talk_pair", "tea_cup", "tea_cup", Vector3(-208.2, 2.52, -172.0))
 
-	# 8. 6 TOWN FAMILIES + PAGODA MONK (Stands peacefully praying in front of Chùa Trường Sa Lớn — NO invisible chair!)
+	# 8. 6 TOWN FAMILY HOMEMAKERS / ELDERS (`fam_1..6` -> keeps >= 4-6 civilian houses lively ALL day & evening!)
+	if grp == "family":
+		var f_num := clampi(int(id.trim_prefix("fam_")), 1, 6)
+		var f_house := "civilian_house_%d" % f_num
+		var f_door := _get_door_return_pos(f_house)
+		match phase:
+			"dawn_jog":
+				if f_num == 4 or f_num == 6:
+					return _outdoor(Vector3(-95.0 + float(f_num) * 1.6, 2.42, -243.0), 0.2, "water_garden", "idle", "watering_can", 3.2)
+				return _indoor(f_house, "cook", "cook_stir", "idle", "cooking_pan", "tea_cup", f_door)
+			"flag_ceremony":
+				if f_num == 1:
+					return _indoor(f_house, "cook", "cook_stir", "idle", "cooking_pan", "tea_cup", f_door)
+				elif f_num == 2 or f_num == 3:
+					return _indoor(f_house, "sofa_tea", "drink_tea", "sit_talk", "tea_cup", "tea_cup", f_door)
+				elif f_num == 5:
+					return _indoor(f_house, "watch_tv", "sit_chair", "sit_talk", "tea_cup", "none", f_door)
+				return _plaza_ceremony(-4.0 + float(f_num) * 1.8, -125.0)
+			"morning_work":
+				if f_num == 6:
+					return _outdoor(Vector3(-126.0, 2.48, -196.0), 0.3, "talk_pair", "idle", "none", 3.5)
+				elif f_num == 1:
+					return _indoor(f_house, "cook", "cook_stir", "patrol_talk", "cooking_pan", "tea_cup", f_door)
+				elif f_num == 2 or f_num == 3:
+					return _indoor(f_house, "sofa_tea", "drink_tea", "sit_talk", "tea_cup", "tea_cup", f_door)
+				return _indoor(f_house, "watch_tv", "sit_chair", "sit_talk", "tea_cup", "none", f_door)
+			"hq561_morning":
+				if f_num == 2 or f_num == 6:
+					return _outdoor(Vector3(-138.0 - float(f_num) * 5.0, 2.48, -192.0), 0.0, "talk_pair", "wave", "none", 3.5)
+				elif f_num == 1 or f_num == 4:
+					return _indoor(f_house, "cook", "cook_stir", "idle", "cooking_pan", "tea_cup", f_door)
+				return _indoor(f_house, "sofa_tea", "drink_tea", "sit_talk", "tea_cup", "tea_cup", f_door)
+			"noon_lunch":
+				return _indoor(f_house, "sofa_tea", "drink_tea", "sit_talk", "tea_cup", "tea_cup", f_door)
+			"afternoon_drill":
+				if f_num == 4:
+					return _outdoor(Vector3(-102.0, 2.42, -242.0), 0.0, "water_garden", "talk_pair", "watering_can", 3.5)
+				elif f_num == 2 or f_num == 6:
+					return _indoor(f_house, "cook", "cook_stir", "idle", "cooking_pan", "tea_cup", f_door)
+				elif f_num == 1 or f_num == 5:
+					return _indoor(f_house, "sofa_tea", "drink_tea", "sit_talk", "tea_cup", "tea_cup", f_door)
+				return _indoor(f_house, "watch_tv", "sit_chair", "sit_talk", "tea_cup", "none", f_door)
+			"fleet_return":
+				if f_num == 2:
+					return _outdoor(Vector3(-186.0, 2.65, -134.0), 0.4, "talk_pair", "wave", "none", 3.5)
+				elif f_num == 1 or f_num == 4 or f_num == 6:
+					return _indoor(f_house, "cook", "cook_stir", "idle", "cooking_pan", "tea_cup", f_door)
+				elif f_num == 3:
+					return _indoor(f_house, "sofa_tea", "drink_tea", "sit_talk", "tea_cup", "tea_cup", f_door)
+				return _indoor(f_house, "watch_tv", "sit_chair", "sit_talk", "tea_cup", "none", f_door)
+			"sports_sunset":
+				if f_num == 4 or f_num == 6:
+					return _outdoor(Vector3(-96.0 - float(f_num) * 6.5, 2.48, -172.0), 0.0, "talk_pair", "wave", "none", 3.8)
+				elif f_num == 1 or f_num == 2:
+					return _indoor(f_house, "cook", "cook_stir", "idle", "cooking_pan", "tea_cup", f_door)
+				elif f_num == 3:
+					return _indoor(f_house, "sofa_tea", "drink_tea", "sit_talk", "tea_cup", "tea_cup", f_door)
+				return _indoor(f_house, "watch_tv", "sit_chair", "sit_talk", "tea_cup", "none", f_door)
+			"cultural_night":
+				if f_num == 1 or f_num == 3 or f_num == 5:
+					return _indoor(f_house, "sofa_tea", "drink_tea", "sit_talk", "tea_cup", "tea_cup", f_door)
+				return _indoor(f_house, "bookcase_browse", "patrol_talk", "idle", "book", "tea_cup", f_door)
+			_:
+				return _indoor(f_house, "sleep", "sleep_lie", "sleep_lie", "none", "none", f_door)
+
+	# 9. 6 TOWN FAMILIES + PAGODA MONK (Stands peacefully praying in front of Chùa Trường Sa Lớn — NO invisible chair!)
 	if id == "pagoda_monk":
 		match phase:
 			"noon_lunch", "night_watch":
@@ -888,27 +1006,54 @@ func _resolve_goal_for_npc(npc: IslandNPC, idx: int, phase: String, radar_shift:
 				return _outdoor(Vector3(-94.0 + float(c_num) * 1.4, 2.42, -245.0), 0.0, "water_garden", "idle", "watering_can", 3.5)
 			elif c_num == 3:
 				return _loop_jog(3.2)
-			return _indoor(my_house, "cook", "cook_stir", "idle", "cooking_pan", "tea_cup", my_door)
+			elif c_num == 6:
+				return _indoor("town_cafe", "table_2", "drink_tea", "sit_talk", "tea_cup", "tea_cup", Vector3(-208.2, 2.52, -172.0))
+			return _indoor(my_house, "watch_tv", "sit_chair", "sit_talk", "tea_cup", "none", my_door)
 		"flag_ceremony":
+			if c_num == 3:
+				return _indoor(my_house, "watch_tv", "sit_chair", "sit_talk", "tea_cup", "none", my_door)
 			return _plaza_ceremony(-8.0 + float(c_num) * 2.4, -126.5)
-		"morning_work", "hq561_morning":
+		"morning_work":
 			if c_num == 1 or c_num == 4:
 				return _outdoor(Vector3(-96.0 + float(c_num) * 1.8, 2.42, -244.0), 0.2, "water_garden", "talk_pair", "watering_can", 3.5)
 			elif c_num == 2:
 				return _indoor(my_house, "cook", "cook_stir", "talk_pair", "cooking_pan", "tea_cup", my_door)
+			elif c_num == 6:
+				return _indoor(my_house, "sofa_tea", "drink_tea", "sit_talk", "tea_cup", "tea_cup", my_door)
+			elif c_num == 5:
+				return _outdoor(Vector3(-156.0, 2.48, -182.0), -0.4, "repair_weld", "idle", "wrench", 4.0)
+			else:
+				return _outdoor(Vector3(-186.0 + float(c_num) * 2.5, 2.48, -192.0), 0.0, "talk_pair", "idle", "none", 3.5)
+		"hq561_morning":
+			if c_num == 1 or c_num == 4:
+				return _outdoor(Vector3(-96.0 + float(c_num) * 1.8, 2.42, -244.0), 0.2, "water_garden", "talk_pair", "watering_can", 3.5)
+			elif c_num == 2:
+				return _indoor(my_house, "cook", "cook_stir", "talk_pair", "cooking_pan", "tea_cup", my_door)
+			elif c_num == 3:
+				return _indoor(my_house, "watch_tv", "sit_chair", "sit_talk", "tea_cup", "none", my_door)
 			elif c_num == 5:
 				return _outdoor(Vector3(-156.0, 2.48, -182.0), -0.4, "repair_weld", "idle", "wrench", 4.0)
 			else:
 				return _outdoor(Vector3(-186.0 + float(c_num) * 2.5, 2.48, -192.0), 0.0, "talk_pair", "idle", "none", 3.5)
 		"noon_lunch":
 			return _indoor(my_house, "eat_dinner", "eat_meal", "sit_talk", "none", "tea_cup", my_door)
-		"afternoon_drill", "fleet_return":
-			if c_num == 2 or c_num == 6:
-				return _indoor("town_cafe", "table_%d" % (1 + (c_num % 3)), "drink_tea", "sit_talk", "tea_cup", "tea_cup", Vector3(-208.2, 2.52, -172.0))
+		"afternoon_drill":
+			if c_num == 1:
+				return _indoor(my_house, "watch_tv", "sit_chair", "sit_talk", "tea_cup", "none", my_door)
+			elif c_num == 6:
+				return _indoor("town_cafe", "table_2", "drink_tea", "sit_talk", "tea_cup", "tea_cup", Vector3(-208.2, 2.52, -172.0))
 			return _outdoor(Vector3(-130.0 - float(c_num) * 7.5, 2.48, -196.0), 0.4, "talk_pair", "idle", "watering_can" if c_num == 4 else "none", 3.8)
+		"fleet_return":
+			if c_num == 2:
+				return _indoor("town_cafe", "table_1", "drink_tea", "sit_talk", "tea_cup", "tea_cup", Vector3(-208.2, 2.52, -172.0))
+			elif c_num == 4:
+				return _indoor(my_house, "watch_tv", "sit_chair", "sit_talk", "tea_cup", "none", my_door)
+			return _outdoor(Vector3(-130.0 - float(c_num) * 7.5, 2.48, -196.0), 0.4, "talk_pair", "idle", "none", 3.8)
 		"sports_sunset":
 			if c_num == 1:
 				return _outdoor(Vector3(-12.0, 2.52, -145.0), 0.0, "wave", "talk_pair", "none", 2.5)
+			elif c_num == 4:
+				return _indoor(my_house, "cook", "cook_stir", "idle", "cooking_pan", "tea_cup", my_door)
 			elif c_num == 5:
 				return _loop_jog(3.5)
 			return _outdoor(Vector3(-90.0 - float(c_num) * 8.0, 2.48, -174.0), 0.0, "talk_pair", "wave", "none", 4.0)
@@ -958,12 +1103,16 @@ func _indoor(
 	alt_prop: String,
 	door_pos: Vector3
 ) -> Dictionary:
+	# Strict Wave 1 Seated Guardrail: NEVER assign a standing alt_activity to a seated schedule block!
+	var safe_alt_act := alt_act
+	if HumanoidRigHelper.is_seated_activity(act) and not HumanoidRigHelper.is_seated_activity(safe_alt_act):
+		safe_alt_act = "sit_talk"
 	return {
 		"mode": "indoor",
 		"building_id": building_id,
 		"slot_name": slot_name,
 		"activity": act,
-		"alt_activity": alt_act,
+		"alt_activity": safe_alt_act,
 		"prop": prop,
 		"alt_prop": alt_prop,
 		"pos": door_pos,
@@ -1145,6 +1294,13 @@ func _spawn_all_56_npcs() -> void:
 		{"id": "civ_4", "name": "Cô Lê Thị Hoa", "role": "Hộ dân Nhà Số 4", "group": "civilian", "military": false, "home": "civilian_house_4", "work": "civilian_house_4", "appearance": pal_fem_amber, "dialogues": PackedStringArray(["Đảo mình ngày càng khang trang, tối nào bà con cũng ra ngắm Hoa Bàng Vuông nở thơm phức!"])},
 		{"id": "civ_5", "name": "Anh Đỗ Quốc Tuấn", "role": "Kỹ thuật điện nước · Nhà Số 5", "group": "civilian", "military": false, "home": "civilian_house_5", "work": "civilian_house_5", "appearance": pal_civ_a, "dialogues": PackedStringArray(["Báo cáo anh Thủ Trưởng, dàn pin mặt trời 6 hộ dân và đèn đường chạy ổn định 100%!"])},
 		{"id": "civ_6", "name": "Chú Võ Văn Sơn", "role": "Hộ dân Nhà Số 6", "group": "civilian", "military": false, "home": "civilian_house_6", "work": "civilian_house_6", "appearance": pal_civ_c, "dialogues": PackedStringArray(["Sống giữa tình quân dân Trường Sa ấm áp thế này, gia đình chú gắn bó mãi với đảo!"])},
+		# --- 8b. 6 Town Family Homemakers & Elders (`fam_1..6` -> warm lived-in family homes all day!) ---
+		{"id": "fam_1", "name": "Chị Nguyễn Thị Hương", "role": "Nội trợ · Gia đình Nhà Số 1", "group": "family", "military": false, "home": "civilian_house_1", "work": "civilian_house_1", "appearance": pal_fem_teal, "dialogues": PackedStringArray(["Mời Thủ Trưởng vào nhà ngồi uống chén trà nóng và thưởng thức đĩa trái cây tươi nhé!", "Nhà cửa sáng sủa mát gió biển, các cháu đi học về lúc nào cũng vui rộn ràng!"])},
+		{"id": "fam_2", "name": "Anh Lê Quốc Hùng", "role": "Gia đình Nhà Số 2", "group": "family", "military": false, "home": "civilian_house_2", "work": "civilian_house_2", "appearance": pal_civ_c, "dialogues": PackedStringArray(["Chào anh Thủ Trưởng! Em vừa đi thăm lưới về, mời anh ngồi chơi uống trà với vợ chồng em!"])},
+		{"id": "fam_3", "name": "Bà Phạm Thị Tư", "role": "Người cao tuổi · Gia đình Nhà Số 3", "group": "family", "military": false, "home": "civilian_house_3", "work": "civilian_house_3", "appearance": pal_fem_lotus, "dialogues": PackedStringArray(["Chào cháu Thủ Trưởng ghé chơi! Bà vừa pha ấm trà mới, nhà cửa nay khang trang thoáng mát quá!"])},
+		{"id": "fam_4", "name": "Anh Trần Văn Nam", "role": "Gia đình Nhà Số 4", "group": "family", "military": false, "home": "civilian_house_4", "work": "civilian_house_4", "appearance": pal_civ_a, "dialogues": PackedStringArray(["Chào Thủ Trưởng! Em đang phụ mẹ chuẩn bị bữa cơm trưa với canh chua cá biển nóng hổi!"])},
+		{"id": "fam_5", "name": "Ông Đỗ Văn Bảy", "role": "Người cao tuổi · Gia đình Nhà Số 5", "group": "family", "military": false, "home": "civilian_house_5", "work": "civilian_house_5", "appearance": pal_civ_c, "dialogues": PackedStringArray(["Chào Thủ Trưởng! Ông đang xem thời sự VTV1 thấy đảo mình ngày càng xanh đẹp phấn khởi quá!"])},
+		{"id": "fam_6", "name": "Chị Hoàng Thị Nga", "role": "Nội trợ · Gia đình Nhà Số 6", "group": "family", "military": false, "home": "civilian_house_6", "work": "civilian_house_6", "appearance": pal_fem_sky, "dialogues": PackedStringArray(["Mời Thủ Trưởng ghé thăm gia đình em! Bé Thảo Nhi vừa vẽ bức tranh tàu hải quân đẹp lắm ạ!"])},
 		{"id": "pagoda_monk", "name": "Thầy Thích Minh Tâm", "role": "Trụ trì Chùa Trường Sa Lớn", "group": "civilian", "military": false, "home": "guest_house", "work": "guest_house", "appearance": pal_monk, "area_report": "Chùa Trường Sa Lớn hương khói thanh tịnh, tiếng chuông sớm chiều cầu quốc thái dân an!", "dialogues": PackedStringArray(["A Di Đà Phật! Nguyện cầu mưa thuận gió hòa, sóng yên biển lặng cho quân dân Trường Sa bình an!", "Chào Thủ Trưởng! Sáng nay hoa Bàng Vuông trước sân chùa tỏa hương thật thanh khiết!", "Thầy cầu chúc các chiến sĩ vững tay súng, bà con ngư dân đi biển bình an!", "Mỗi tiếng chuông chùa ngân vang là thêm một nhịp nối Trường Sa với đất liền thân yêu!"])},
 
 		# --- 9. 5 Dedicated SSN-189 Bạch Đằng Nuclear Submarine Crew (Always Active Indoors!) ---
@@ -1205,6 +1361,11 @@ func _spawn_all_56_npcs() -> void:
 			"Điện mặt trời sáng cả đêm, nước ngọt dồi dào, đời sống bà con trên đảo ngày càng sung túc!",
 			"Cảm ơn Thủ Trưởng và các chú bộ đội luôn giúp bà con chăm sóc vườn rau, sửa mái nhà!",
 			"Tối mát gió biển thổi lồng lộng, cả thị trấn ra dạo Quảng trường vui lắm anh Thủ Trưởng!",
+		]),
+		"family": PackedStringArray([
+			"Nhà cửa ngập nắng biển, quạt quay mát rượi, mời Thủ Trưởng ngồi chơi uống nước trà nhé!",
+			"Bà con thị trấn Trường Sa lúc nào cũng sum vầy đầm ấm, thương quý bộ đội như người nhà!",
+			"Hôm nay rau vườn đảo xanh tốt, cá biển tươi ngon lắm, Thủ Trưởng ở lại dùng cơm nhé!",
 		]),
 		"sub_crew": PackedStringArray([
 			"Thủy thủ đoàn SSN-189 Bạch Đằng luôn giữ kỷ luật thép, sẵn sàng lặn sâu tuần tra dài ngày!",
