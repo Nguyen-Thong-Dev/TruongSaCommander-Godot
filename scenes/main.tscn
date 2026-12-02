@@ -1,0 +1,271 @@
+[gd_scene load_steps=38 format=3]
+
+[ext_resource type="Script" path="res://scenes/world/main_world.gd" id="1_world"]
+[ext_resource type="Shader" path="res://shaders/gerstner_ocean.gdshader" id="2_ocean_shader"]
+[ext_resource type="PackedScene" path="res://assets/models/TauNgam.glb" id="3_taungam"]
+[ext_resource type="PackedScene" path="res://scenes/characters/player.tscn" id="4_player"]
+[ext_resource type="PackedScene" path="res://scenes/ui/touch_hud.tscn" id="5_hud"]
+
+[sub_resource type="ProceduralSkyMaterial" id="SkyMat_truongsa"]
+sky_top_color = Color(0.11, 0.42, 0.78, 1)
+sky_horizon_color = Color(0.62, 0.82, 0.94, 1)
+sky_curve = 0.16
+ground_bottom_color = Color(0.03, 0.14, 0.27, 1)
+ground_horizon_color = Color(0.45, 0.7, 0.84, 1)
+sun_angle_max = 26.0
+sun_curve = 0.12
+
+[sub_resource type="Sky" id="Sky_truongsa"]
+sky_material = SubResource("SkyMat_truongsa")
+
+[sub_resource type="Environment" id="Env_truongsa"]
+background_mode = 2
+sky = SubResource("Sky_truongsa")
+ambient_light_source = 3
+ambient_light_sky_contribution = 0.78
+ambient_light_energy = 1.0
+tonemap_mode = 3
+fog_enabled = true
+fog_light_color = Color(0.66, 0.84, 0.95, 1)
+fog_density = 0.00048
+fog_sky_affect = 0.35
+
+[sub_resource type="ShaderMaterial" id="Mat_ocean"]
+render_priority = 0
+shader = ExtResource("2_ocean_shader")
+shader_parameter/deep_color = Color(0.024, 0.145, 0.285, 1)
+shader_parameter/shallow_color = Color(0.045, 0.445, 0.56, 1)
+shader_parameter/foam_color = Color(0.88, 0.95, 0.98, 1)
+shader_parameter/sky_tint = Color(0.56, 0.78, 0.94, 1)
+shader_parameter/wave_speed = 1.0
+shader_parameter/wave_scale = 1.0
+shader_parameter/roughness_base = 0.12
+shader_parameter/metallic_base = 0.06
+shader_parameter/island_center = Vector2(0, -145)
+shader_parameter/island_radius = 155.0
+
+[sub_resource type="PlaneMesh" id="Mesh_ocean"]
+material = SubResource("Mat_ocean")
+size = Vector2(2400, 2400)
+subdivide_width = 96
+subdivide_depth = 96
+
+[sub_resource type="StandardMaterial3D" id="Mat_concrete"]
+albedo_color = Color(0.76, 0.77, 0.75, 1)
+roughness = 0.86
+
+[sub_resource type="StandardMaterial3D" id="Mat_curb_yellow"]
+albedo_color = Color(0.92, 0.76, 0.18, 1)
+roughness = 0.65
+
+[sub_resource type="StandardMaterial3D" id="Mat_sand"]
+albedo_color = Color(0.89, 0.84, 0.7, 1)
+roughness = 0.92
+
+[sub_resource type="StandardMaterial3D" id="Mat_grass"]
+albedo_color = Color(0.28, 0.52, 0.25, 1)
+roughness = 0.9
+
+[sub_resource type="StandardMaterial3D" id="Mat_plaza"]
+albedo_color = Color(0.82, 0.81, 0.76, 1)
+roughness = 0.82
+
+[sub_resource type="StandardMaterial3D" id="Mat_monument_white"]
+albedo_color = Color(0.95, 0.96, 0.97, 1)
+roughness = 0.55
+
+[sub_resource type="StandardMaterial3D" id="Mat_red_flag"]
+albedo_color = Color(0.85, 0.12, 0.12, 1)
+roughness = 0.7
+cull_mode = 2
+
+[sub_resource type="StandardMaterial3D" id="Mat_gold"]
+albedo_color = Color(0.96, 0.82, 0.18, 1)
+metallic = 0.35
+roughness = 0.4
+
+[sub_resource type="StandardMaterial3D" id="Mat_hq_wall"]
+albedo_color = Color(0.93, 0.91, 0.84, 1)
+roughness = 0.75
+
+[sub_resource type="StandardMaterial3D" id="Mat_roof_red"]
+albedo_color = Color(0.68, 0.22, 0.16, 1)
+roughness = 0.72
+
+[sub_resource type="BoxMesh" id="Mesh_pier_deck"]
+material = SubResource("Mat_concrete")
+size = Vector3(108, 6.85, 18)
+
+[sub_resource type="BoxShape3D" id="Shape_pier_deck"]
+size = Vector3(108, 6.85, 18)
+
+[sub_resource type="BoxMesh" id="Mesh_pier_curb"]
+material = SubResource("Mat_curb_yellow")
+size = Vector3(108, 0.16, 0.45)
+
+[sub_resource type="BoxMesh" id="Mesh_ramp"]
+material = SubResource("Mat_concrete")
+size = Vector3(24, 1.0, 10)
+
+[sub_resource type="BoxShape3D" id="Shape_ramp"]
+size = Vector3(24, 1.0, 10)
+
+[sub_resource type="BoxMesh" id="Mesh_sand_base"]
+material = SubResource("Mat_sand")
+size = Vector3(310, 6.4, 240)
+
+[sub_resource type="BoxShape3D" id="Shape_island_base"]
+size = Vector3(310, 6.4, 240)
+
+[sub_resource type="BoxMesh" id="Mesh_grass_top"]
+material = SubResource("Mat_grass")
+size = Vector3(286, 0.2, 216)
+
+[sub_resource type="BoxMesh" id="Mesh_plaza"]
+material = SubResource("Mat_plaza")
+size = Vector3(92, 0.26, 68)
+
+[sub_resource type="BoxMesh" id="Mesh_monument_base"]
+material = SubResource("Mat_monument_white")
+size = Vector3(5.6, 1.4, 5.6)
+
+[sub_resource type="BoxMesh" id="Mesh_monument_pillar"]
+material = SubResource("Mat_monument_white")
+size = Vector3(1.8, 9.5, 1.8)
+
+[sub_resource type="CylinderMesh" id="Mesh_flagpole"]
+material = SubResource("Mat_monument_white")
+top_radius = 0.12
+bottom_radius = 0.2
+height = 17.0
+
+[sub_resource type="BoxMesh" id="Mesh_flag_cloth"]
+material = SubResource("Mat_red_flag")
+size = Vector3(4.2, 2.7, 0.06)
+
+[sub_resource type="BoxMesh" id="Mesh_flag_star"]
+material = SubResource("Mat_gold")
+size = Vector3(0.9, 0.9, 0.12)
+
+[sub_resource type="BoxMesh" id="Mesh_hq_body"]
+material = SubResource("Mat_hq_wall")
+size = Vector3(28, 9.0, 14)
+
+[sub_resource type="BoxShape3D" id="Shape_hq_body"]
+size = Vector3(28, 9.0, 14)
+
+[sub_resource type="BoxMesh" id="Mesh_hq_roof"]
+material = SubResource("Mat_roof_red")
+size = Vector3(30, 1.4, 16)
+
+[node name="Main" type="Node3D"]
+script = ExtResource("1_world")
+
+[node name="WorldEnvironment" type="WorldEnvironment" parent="."]
+environment = SubResource("Env_truongsa")
+
+[node name="SunLight" type="DirectionalLight3D" parent="."]
+transform = Transform3D(0.848048, 0.326352, -0.41737, 0, 0.788011, 0.615661, 0.529919, -0.52211, 0.668271, 0, 48, 0)
+light_color = Color(1, 0.97, 0.9, 1)
+light_energy = 1.25
+shadow_enabled = true
+shadow_blur = 1.5
+directional_shadow_mode = 1
+directional_shadow_max_distance = 180.0
+
+[node name="OceanMesh" type="MeshInstance3D" parent="."]
+cast_shadow = 0
+mesh = SubResource("Mesh_ocean")
+
+[node name="IslandRoot" type="Node3D" parent="."]
+
+[node name="NavalPier" type="StaticBody3D" parent="IslandRoot"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 70, -0.575, -5)
+
+[node name="DeckMesh" type="MeshInstance3D" parent="IslandRoot/NavalPier"]
+mesh = SubResource("Mesh_pier_deck")
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="IslandRoot/NavalPier"]
+shape = SubResource("Shape_pier_deck")
+
+[node name="SouthCurb" type="MeshInstance3D" parent="IslandRoot/NavalPier"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 3.48, 8.78)
+mesh = SubResource("Mesh_pier_curb")
+
+[node name="NorthCurb" type="MeshInstance3D" parent="IslandRoot/NavalPier"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 3.48, -8.78)
+mesh = SubResource("Mesh_pier_curb")
+
+[node name="PierRamp" type="StaticBody3D" parent="IslandRoot"]
+transform = Transform3D(1, 0, 0, 0, 0.99842, 0.05625, 0, -0.05625, 0.99842, 46, 2.125, -16)
+
+[node name="RampMesh" type="MeshInstance3D" parent="IslandRoot/PierRamp"]
+mesh = SubResource("Mesh_ramp")
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="IslandRoot/PierRamp"]
+shape = SubResource("Shape_ramp")
+
+[node name="TruongSaIsland" type="StaticBody3D" parent="IslandRoot"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.8, -138)
+
+[node name="SandBase" type="MeshInstance3D" parent="IslandRoot/TruongSaIsland"]
+mesh = SubResource("Mesh_sand_base")
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="IslandRoot/TruongSaIsland"]
+shape = SubResource("Shape_island_base")
+
+[node name="GrassTop" type="MeshInstance3D" parent="IslandRoot/TruongSaIsland"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 3.11, 0)
+mesh = SubResource("Mesh_grass_top")
+
+[node name="CentralPlaza" type="MeshInstance3D" parent="IslandRoot"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 18, 2.29, -52)
+mesh = SubResource("Mesh_plaza")
+
+[node name="SovereigntyMonument" type="Node3D" parent="IslandRoot"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 20, 2.4, -46)
+
+[node name="Base" type="MeshInstance3D" parent="IslandRoot/SovereigntyMonument"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.7, 0)
+mesh = SubResource("Mesh_monument_base")
+
+[node name="Pillar" type="MeshInstance3D" parent="IslandRoot/SovereigntyMonument"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 5.4, 0)
+mesh = SubResource("Mesh_monument_pillar")
+
+[node name="Flagpole" type="Node3D" parent="IslandRoot"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2.4, -52)
+
+[node name="Pole" type="MeshInstance3D" parent="IslandRoot/Flagpole"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 8.5, 0)
+mesh = SubResource("Mesh_flagpole")
+
+[node name="FlagCloth" type="MeshInstance3D" parent="IslandRoot/Flagpole"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 2.1, 15.4, 0)
+mesh = SubResource("Mesh_flag_cloth")
+
+[node name="FlagStar" type="MeshInstance3D" parent="IslandRoot/Flagpole/FlagCloth"]
+mesh = SubResource("Mesh_flag_star")
+
+[node name="CommandHQ" type="StaticBody3D" parent="IslandRoot"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 56, 6.9, -62)
+
+[node name="Body" type="MeshInstance3D" parent="IslandRoot/CommandHQ"]
+mesh = SubResource("Mesh_hq_body")
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="IslandRoot/CommandHQ"]
+shape = SubResource("Shape_hq_body")
+
+[node name="Roof" type="MeshInstance3D" parent="IslandRoot/CommandHQ"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 5.2, 0)
+mesh = SubResource("Mesh_hq_roof")
+
+[node name="SubmarineBerth" type="Node3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 68, 0, 18)
+
+[node name="TauNgamModel" parent="SubmarineBerth" instance=ExtResource("3_taungam")]
+
+[node name="Player" parent="." instance=ExtResource("4_player")]
+transform = Transform3D(-0.723579, 0, -0.690242, 0, 1, 0, 0.690242, 0, -0.723579, 44, 3.05, -7)
+
+[node name="TouchHUD" parent="." instance=ExtResource("5_hud")]

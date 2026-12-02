@@ -1,0 +1,34 @@
+# Godot 4+ specific ignores
+.godot/
+*.translation
+
+# Godot-specific ignores
+.import/
+export.cfg
+export_credentials.cfg
+
+# Build outputs & iOS IPA artifacts
+build/
+*.ipa
+*.xcarchive
+*.xcodeproj/
+*.tmp
+*.log
+
+# Imported/generated native binaries & cache
+*.exe
+*.pck
+*.console.exe
+*.dmg
+*.zip
+*.tpz
+
+# OS & IDE files
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
+*.swp
+*.swo
+*~

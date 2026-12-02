@@ -1,0 +1,46 @@
+{
+  "name": "Trường Sa: Chỉ Huy Trưởng",
+  "identifier": "vn.truongsa.commander.source",
+  "subtitle": "Thế giới mở Trường Sa & Tàu Ngầm — Godot 4.7.2 Native Metal",
+  "description": "Nguồn phân phối SideStore chính thức cho game 3D thế giới mở Trường Sa: Chỉ Huy Trưởng (Godot 4.7.2 Metal + Jolt Physics), biên dịch tự động qua GitHub Actions.",
+  "iconURL": "https://raw.githubusercontent.com/Nguyen-Thong-Dev/TruongSaCommander-Godot/main/assets/icons/icon-512.png",
+  "headerURL": "https://raw.githubusercontent.com/Nguyen-Thong-Dev/TruongSaCommander-Godot/main/assets/icons/icon-1024.png",
+  "website": "https://github.com/Nguyen-Thong-Dev/TruongSaCommander-Godot",
+  "tintColor": "#0ea5e9",
+  "featuredApps": [
+    "vn.truongsa.commander"
+  ],
+  "apps": [
+    {
+      "name": "Trường Sa: Chỉ Huy Trưởng",
+      "bundleIdentifier": "vn.truongsa.commander",
+      "developerName": "Nguyen-Thong-Dev",
+      "subtitle": "Thế giới mở Trường Sa & Tàu Ngầm 3D (Metal 60 FPS)",
+      "localizedDescription": "Game thế giới mở 3D Đảo Trường Sa Lớn & Tàu Ngầm SSN-189 Bạch Đằng xây dựng bằng Godot 4.7.2 Native Metal + Jolt Physics, tối ưu 60 FPS Landscape Safe-Area cho iPhone.",
+      "iconURL": "https://raw.githubusercontent.com/Nguyen-Thong-Dev/TruongSaCommander-Godot/main/assets/icons/icon-512.png",
+      "tintColor": "#0ea5e9",
+      "category": "games",
+      "screenshots": [],
+      "version": "0.1.0",
+      "versionDate": "2026-12-02T00:00:00Z",
+      "versionDescription": "Wave 0 Bootstrap: Cảnh chơi thử 3D Đảo Trường Sa, mặt biển sóng Gerstner, tàu ngầm SSN-189 & điều khiển cảm ứng Safe-Area.",
+      "downloadURL": "https://github.com/Nguyen-Thong-Dev/TruongSaCommander-Godot/releases/download/v0.1.0/TruongSaCommander-0.1.0.ipa",
+      "size": 0,
+      "versions": [
+        {
+          "version": "0.1.0",
+          "date": "2026-12-02T00:00:00Z",
+          "localizedDescription": "Wave 0 Bootstrap: Cảnh chơi thử 3D Đảo Trường Sa, mặt biển sóng Gerstner, tàu ngầm SSN-189 & điều khiển cảm ứng Safe-Area.",
+          "downloadURL": "https://github.com/Nguyen-Thong-Dev/TruongSaCommander-Godot/releases/download/v0.1.0/TruongSaCommander-0.1.0.ipa",
+          "size": 0,
+          "minOSVersion": "16.0"
+        }
+      ],
+      "appPermissions": {
+        "entitlements": [],
+        "privacy": {}
+      }
+    }
+  ],
+  "news": []
+}
