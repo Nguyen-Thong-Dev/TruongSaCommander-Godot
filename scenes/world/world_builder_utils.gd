@@ -10,6 +10,9 @@ static var _mats: Dictionary = {}
 static var _tex_cache: Dictionary = {}
 static var _flag_shader_mat: ShaderMaterial = null
 static var _flag_wind_strength: float = 0.65
+static var _wet_pavement_shader: Shader = null
+static var _wet_pavement_mats: Array[ShaderMaterial] = []
+static var _current_wetness: float = 0.0
 
 
 static func load_tex(filename: String) -> Texture2D:
@@ -218,34 +221,76 @@ static func add_vietnam_flag(
 	return mi
 
 
-static func get_mat(key: String) -> StandardMaterial3D:
+static func _make_wet_pavement_mat(
+	albedo_col: Color,
+	prefix: String,
+	uv_scale: float,
+	normal_scale: float,
+	dry_roughness: float = 0.78
+) -> ShaderMaterial:
+	if _wet_pavement_shader == null:
+		_wet_pavement_shader = load("res://shaders/wet_pavement.gdshader") as Shader
+	var sm := ShaderMaterial.new()
+	sm.shader = _wet_pavement_shader
+	var alb := load_tex(prefix + "_albedo.png")
+	var nrm := load_tex(prefix + "_normal.png")
+	var rgh := load_tex(prefix + "_rough.png")
+	sm.set_shader_parameter("u_has_albedo", alb != null)
+	if alb != null:
+		sm.set_shader_parameter("u_albedo_tex", alb)
+	sm.set_shader_parameter("u_has_normal", nrm != null)
+	if nrm != null:
+		sm.set_shader_parameter("u_normal_tex", nrm)
+	sm.set_shader_parameter("u_has_rough", rgh != null)
+	if rgh != null:
+		sm.set_shader_parameter("u_rough_tex", rgh)
+	sm.set_shader_parameter("u_albedo_color", albedo_col)
+	sm.set_shader_parameter("u_uv_scale", uv_scale)
+	sm.set_shader_parameter("u_normal_scale", normal_scale)
+	sm.set_shader_parameter("u_dry_roughness", dry_roughness)
+	sm.set_shader_parameter("u_wet_roughness", 0.12)
+	sm.set_shader_parameter("u_wetness", _current_wetness)
+	_wet_pavement_mats.append(sm)
+	return sm
+
+
+static func get_mat(key: String) -> Material:
 	if _mats.has(key):
 		return _mats[key]
 
-	var m := StandardMaterial3D.new()
+	# V3.0 Wave 4: Shared wet-reflective PBR shader for all island roads, plaza, runway, apron & piers (+0 Draw Calls!)
 	match key:
 		"concrete":
-			m.albedo_color = Color(0.84, 0.85, 0.84)
-			apply_pbr_set(m, "concrete_plaza", Vector3(0.22, 0.22, 0.22), 0.42, 1.0)
+			var sm := _make_wet_pavement_mat(Color(0.84, 0.85, 0.84), "concrete_plaza", 0.22, 0.42, 0.80)
+			_mats[key] = sm
+			return sm
 		"pier_concrete":
-			m.albedo_color = Color(0.95, 0.96, 0.96)
-			apply_pbr_set(m, "pier_concrete", Vector3(0.18, 0.18, 0.18), 0.62, 1.0)
+			var sm := _make_wet_pavement_mat(Color(0.95, 0.96, 0.96), "pier_concrete", 0.18, 0.62, 0.78)
+			_mats[key] = sm
+			return sm
 		"concrete_dark":
-			m.albedo_color = Color(0.76, 0.78, 0.79)
-			apply_pbr_set(m, "pier_concrete", Vector3(0.20, 0.20, 0.20), 0.62, 1.0)
+			var sm := _make_wet_pavement_mat(Color(0.76, 0.78, 0.79), "pier_concrete", 0.20, 0.62, 0.78)
+			_mats[key] = sm
+			return sm
 		"plaza":
-			# Physically balanced warm-grey plaza pavers (~0.54 albedo -> ZERO white blowout under sunrise/noon sun!)
-			m.albedo_color = Color(0.96, 0.95, 0.92)
-			apply_pbr_set(m, "concrete_plaza", Vector3(0.15, 0.15, 0.15), 0.42, 1.0)
+			var sm := _make_wet_pavement_mat(Color(0.96, 0.95, 0.92), "concrete_plaza", 0.15, 0.42, 0.76)
+			_mats[key] = sm
+			return sm
 		"road_asphalt":
-			m.albedo_color = Color(0.95, 0.97, 1.0)
-			apply_pbr_set(m, "asphalt_road", Vector3(0.22, 0.22, 0.22), 0.55, 1.0)
+			var sm := _make_wet_pavement_mat(Color(0.95, 0.97, 1.0), "asphalt_road", 0.22, 0.55, 0.78)
+			_mats[key] = sm
+			return sm
 		"runway_asphalt":
-			m.albedo_color = Color(0.84, 0.86, 0.89)
-			apply_pbr_set(m, "asphalt_road", Vector3(0.16, 0.16, 0.16), 0.50, 1.0)
+			var sm := _make_wet_pavement_mat(Color(0.84, 0.86, 0.89), "asphalt_road", 0.16, 0.50, 0.78)
+			_mats[key] = sm
+			return sm
 		"jog_track":
-			m.albedo_color = Color(0.96, 0.94, 0.92)
-			apply_pbr_set(m, "jog_track_red", Vector3(0.42, 0.42, 0.42), 0.48, 1.0)
+			var sm := _make_wet_pavement_mat(Color(0.96, 0.94, 0.92), "jog_track_red", 0.42, 0.48, 0.80)
+			_mats[key] = sm
+			return sm
+
+	var m := StandardMaterial3D.new()
+	match key:
 		"white_paint":
 			# Calibrated smooth coastal off-white plaster (effective albedo ~0.70 -> crisp, smooth, ZERO blowout!)
 			m.albedo_color = Color(0.93, 0.94, 0.94)
@@ -416,8 +461,42 @@ static func get_mat(key: String) -> StandardMaterial3D:
 
 
 static func update_night_window_glow(night_factor: float) -> void:
-	var wm := get_mat("window_glow")
-	wm.emission_energy_multiplier = lerpf(0.05, 1.85, clampf(night_factor, 0.0, 1.0))
+	var wm := get_mat("window_glow") as StandardMaterial3D
+	if wm != null:
+		wm.emission_energy_multiplier = lerpf(0.05, 1.85, clampf(night_factor, 0.0, 1.0))
+
+
+## V3.0 Wave 4: Smoothly drives wet PBR reflectivity, puddle masks & raindrop ripples across all shared paved materials!
+static func update_wet_surfaces(
+	wetness: float,
+	rain_factor: float = 0.0,
+	night_factor: float = 0.0,
+	time_sec: float = 0.0,
+	horizon_col: Color = Color(0.56, 0.77, 0.91),
+	zenith_col: Color = Color(0.085, 0.31, 0.68),
+	sun_dir: Vector3 = Vector3(0.85, 0.28, -0.44),
+	sun_col: Color = Color(1.0, 0.92, 0.78)
+) -> void:
+	var w := clampf(wetness, 0.0, 1.0)
+	_current_wetness = w
+	var rf := clampf(rain_factor, 0.0, 1.0)
+	var nf := clampf(night_factor, 0.0, 1.0)
+	for sm in _wet_pavement_mats:
+		if sm == null:
+			continue
+		sm.set_shader_parameter("u_wetness", w)
+		sm.set_shader_parameter("u_rain_factor", rf)
+		sm.set_shader_parameter("u_night_factor", nf)
+		sm.set_shader_parameter("u_time", time_sec)
+		sm.set_shader_parameter("u_horizon_color", horizon_col)
+		sm.set_shader_parameter("u_zenith_color", zenith_col)
+		sm.set_shader_parameter("u_sun_dir", sun_dir)
+		sm.set_shader_parameter("u_sun_color", sun_col)
+	# Also subtly dampen coastal breakwater rocks & tetrapods when soaked
+	for std_key in ["rock_breakwater", "tetrapod", "granite_plinth", "plinth_base"]:
+		if _mats.has(std_key) and _mats[std_key] is StandardMaterial3D:
+			var m := _mats[std_key] as StandardMaterial3D
+			m.roughness = lerpf(0.88, 0.24, w)
 
 
 static func add_box(

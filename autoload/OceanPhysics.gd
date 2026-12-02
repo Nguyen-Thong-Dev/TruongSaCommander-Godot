@@ -142,6 +142,8 @@ func get_ocean_calm_factor(wx: float, wz: float) -> float:
 	return island_calm * lock_calm
 
 
+const TROCHOIDAL_MAX_STEEPNESS: float = 0.72
+
 ## Evaluates exact 6-wave Gerstner sea surface height (Y) at world (x, z, time).
 ## Pass time < 0.0 to use the live OceanPhysics.ocean_time automatically.
 func sample_wave_height(x: float, z: float, time_sec: float = -1.0) -> float:
@@ -157,12 +159,27 @@ func sample_wave_height(x: float, z: float, time_sec: float = -1.0) -> float:
 	return y
 
 
-## Analytic 6-wave Gerstner surface normal at world (x, z, time) for realistic vessel pitch & roll.
+## Computes smooth trochoidal steepness compression ratio (identical 1:1 to gerstner_ocean.gdshader).
+## Guarantees sum(Q_i * k_i * A_i) <= 0.72 even at 3.2m storm swells (zero inverted crests!).
+func _compute_trochoidal_q_compress(h_scale: float) -> float:
+	var storm_gain := clampf(h_scale / 1.9, 0.20, 1.35)
+	var sum_qka := 0.0
+	for i in range(6):
+		var wa := _w_k[i] * (h_scale * W_RATIO[i])
+		var q_raw := minf((W_STEEP[i] * storm_gain) / maxf(wa, 1e-4), 2.8)
+		sum_qka += q_raw * wa
+	return (TROCHOIDAL_MAX_STEEPNESS / sum_qka) if sum_qka > TROCHOIDAL_MAX_STEEPNESS else 1.0
+
+
+## Analytic 6-wave Gerstner surface normal at world (x, z, time) with 1:1 Trochoidal Steepness Limiter.
 func sample_wave_normal(x: float, z: float, time_sec: float = -1.0) -> Vector3:
 	var t := ocean_time if time_sec < 0.0 else time_sec
 	var h_scale := GameState.wave_height * get_ocean_calm_factor(x, z)
 	if h_scale <= 0.0001:
 		return Vector3.UP
+
+	var storm_gain := clampf(h_scale / 1.9, 0.20, 1.35)
+	var q_compress := _compute_trochoidal_q_compress(h_scale)
 
 	var tx := 1.0
 	var ty := 0.0
@@ -176,11 +193,11 @@ func sample_wave_normal(x: float, z: float, time_sec: float = -1.0) -> Vector3:
 		var nx := _w_nx[i]
 		var nz := _w_nz[i]
 		var a := h_scale * W_RATIO[i]
-		var q := W_STEEP[i]
+		var wa := k * a
+		var q := minf((W_STEEP[i] * storm_gain) / maxf(wa, 1e-4), 2.8) * q_compress
 		var f := k * (nx * x + nz * z - _w_c[i] * t)
 		var sin_f := sin(f)
 		var cos_f := cos(f)
-		var wa := k * a
 
 		tx -= nx * nx * (q * wa * sin_f)
 		ty += nx * (wa * cos_f)
@@ -191,3 +208,23 @@ func sample_wave_normal(x: float, z: float, time_sec: float = -1.0) -> Vector3:
 		bz -= nz * nz * (q * wa * sin_f)
 
 	return Vector3(bx, by, bz).cross(Vector3(tx, ty, tz)).normalized()
+
+
+## 4-point vessel buoyancy sampler: evaluates Bow, Stern, Port, Starboard wave heights with zero heap allocations.
+## Returns Vector4(avg_y, bow_minus_stern_slope, port_minus_stbd_slope, max_bow_wave_y).
+func sample_vessel_buoyancy_4pt(
+	center_xz: Vector2,
+	fwd_xz: Vector2,
+	right_xz: Vector2,
+	half_len: float,
+	half_beam: float,
+	time_sec: float = -1.0
+) -> Vector4:
+	var bow_y := sample_wave_height(center_xz.x + fwd_xz.x * half_len, center_xz.y + fwd_xz.y * half_len, time_sec)
+	var stern_y := sample_wave_height(center_xz.x - fwd_xz.x * half_len, center_xz.y - fwd_xz.y * half_len, time_sec)
+	var port_y := sample_wave_height(center_xz.x - right_xz.x * half_beam, center_xz.y - right_xz.y * half_beam, time_sec)
+	var stbd_y := sample_wave_height(center_xz.x + right_xz.x * half_beam, center_xz.y + right_xz.y * half_beam, time_sec)
+	var avg_y := (bow_y + stern_y + port_y + stbd_y) * 0.25
+	var pitch_rad := atan2(bow_y - stern_y, maxf(half_len * 2.0, 0.5))
+	var roll_rad := atan2(port_y - stbd_y, maxf(half_beam * 2.0, 0.5))
+	return Vector4(avg_y, pitch_rad, roll_rad, bow_y)

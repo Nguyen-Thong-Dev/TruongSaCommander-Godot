@@ -183,6 +183,10 @@ var _headlight_lens_mat: StandardMaterial3D = null
 var _brakelight_mat: StandardMaterial3D = null
 var _horn_ring_mesh: MeshInstance3D = null
 var _horn_ring_mat: ShaderMaterial = null
+var _rear_spray_l: GPUParticles3D = null
+var _rear_spray_r: GPUParticles3D = null
+var _rear_spray_mat: StandardMaterial3D = null
+var _current_friction_slip: float = 3.20
 var _action_buttons: Array[Dictionary] = [
 	{"id": "horn", "label": "Còi (H)"},
 	{"id": "cam", "label": "Cabin (V)"},
@@ -202,6 +206,7 @@ func _ready() -> void:
 	_build_orderly_driver_avatar()
 	_build_lights_and_volumetric_beams()
 	_build_horn_sound_ring()
+	_build_rear_wheel_particles()
 
 	_ai_ray_exclude = [get_rid()]
 	_ai_ray_query = PhysicsRayQueryParameters3D.new()
@@ -223,6 +228,11 @@ func _ready() -> void:
 
 
 func _exit_tree() -> void:
+	if _rear_spray_l != null:
+		_rear_spray_l.emitting = false
+	if _rear_spray_r != null:
+		_rear_spray_r.emitting = false
+	_rear_spray_mat = null
 	_ai_ray_query = null
 	_ai_ray_exclude.clear()
 	_summon_target_player = null
@@ -245,11 +255,11 @@ func _setup_navigation_obstacle() -> void:
 
 
 func _configure_physics_and_wheels() -> void:
-	mass = 1550.0
+	mass = 1580.0
 	center_of_mass_mode = RigidBody3D.CENTER_OF_MASS_MODE_CUSTOM
-	center_of_mass = Vector3(0.0, 0.34, 0.04)
+	center_of_mass = Vector3(0.0, 0.42, 0.06)
 	linear_damp = 0.06
-	angular_damp = 0.25
+	angular_damp = 0.24
 
 	var wheels: Array[VehicleWheel3D] = [_wheel_fl, _wheel_fr, _wheel_rl, _wheel_rr]
 	for i in range(wheels.size()):
@@ -257,16 +267,95 @@ func _configure_physics_and_wheels() -> void:
 		if w == null:
 			continue
 		w.wheel_radius = 0.40
-		w.wheel_rest_length = 0.22
-		w.suspension_travel = 0.28
-		w.suspension_stiffness = 48.0
-		w.suspension_max_force = 14500.0
-		w.damping_compression = 3.2
-		w.damping_relaxation = 4.2
+		w.wheel_rest_length = 0.24
+		w.suspension_travel = 0.30
+		# V3.0 Wave 4: Weighted suspension giving authentic nose-dive on braking & gentle body roll on cornering
+		w.suspension_stiffness = 38.0
+		w.suspension_max_force = 14800.0
+		w.damping_compression = 2.6
+		w.damping_relaxation = 3.5
 		w.wheel_friction_slip = 3.2
-		w.wheel_roll_influence = 0.08
+		w.wheel_roll_influence = 0.16
 		w.use_as_traction = true
 		w.use_as_steering = (i < 2)
+
+
+func _build_rear_wheel_particles() -> void:
+	_rear_spray_mat = StandardMaterial3D.new()
+	_rear_spray_mat.albedo_color = Color(0.84, 0.89, 0.94, 0.44)
+	_rear_spray_mat.albedo_texture = WorldBuilderUtils.load_tex("ocean_foam.png")
+	_rear_spray_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_rear_spray_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_rear_spray_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	_rear_spray_mat.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+
+	_rear_spray_l = _create_wheel_spray_emitter("RearWheelSprayL", Vector3(-0.82, 0.22, -1.35))
+	_rear_spray_r = _create_wheel_spray_emitter("RearWheelSprayR", Vector3( 0.82, 0.22, -1.35))
+
+
+func _create_wheel_spray_emitter(node_name: String, local_pos: Vector3) -> GPUParticles3D:
+	var gp := GPUParticles3D.new()
+	gp.name = node_name
+	gp.position = local_pos
+	gp.amount = 24
+	gp.lifetime = 0.52
+	gp.emitting = false
+	gp.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	gp.visibility_aabb = AABB(Vector3(-3.0, -1.0, -4.0), Vector3(6.0, 4.0, 8.0))
+
+	var pmat := ParticleProcessMaterial.new()
+	pmat.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
+	pmat.emission_box_extents = Vector3(0.14, 0.08, 0.16)
+	pmat.direction = Vector3(0.0, 0.48, -0.88).normalized()
+	pmat.spread = 20.0
+	pmat.initial_velocity_min = 1.6
+	pmat.initial_velocity_max = 3.4
+	pmat.gravity = Vector3(0.0, -4.8, 0.0)
+	pmat.scale_min = 0.22
+	pmat.scale_max = 0.56
+	gp.process_material = pmat
+
+	var q := QuadMesh.new()
+	q.size = Vector2(0.42, 0.42)
+	q.material = _rear_spray_mat
+	gp.draw_pass_1 = q
+	add_child(gp)
+	return gp
+
+
+func _update_weather_grip_and_spray(delta: float) -> void:
+	var rain_f: float = float(_game_state.rain_factor) if _game_state != null else 0.0
+	var storm_f: float = float(_game_state.storm_factor) if _game_state != null else 0.0
+	var wet: float = clampf(maxf(rain_f, storm_f), 0.0, 1.0)
+	# Dynamic wet road grip: 3.20 dry -> 2.15 wet/storm (controlled subtle wet slide!)
+	var target_slip := lerpf(3.20, 2.15, wet)
+	if absf(_current_friction_slip - target_slip) > 0.005:
+		_current_friction_slip = move_toward(_current_friction_slip, target_slip, delta * 1.4)
+		for w in [_wheel_fl, _wheel_fr, _wheel_rl, _wheel_rr]:
+			if w != null:
+				w.wheel_friction_slip = _current_friction_slip
+
+	# Rear wheel water spray (>15 km/h in rain) or fine off-road dust (>12 km/h dry off-pavement)
+	var is_wet_spray := wet > 0.15 and _speed_kmh > 15.0
+	var on_grass_sand := false
+	if not is_wet_spray and _speed_kmh > 12.0:
+		var px := global_position.x
+		var pz := global_position.z
+		# Rough check for grassy verge / coastal edge outside central concrete plaza & runway
+		on_grass_sand = (absf(px) > 62.0 and pz > -235.0 and pz < -115.0) or (pz < -348.0) or (absf(px) > 180.0)
+	var emit_now := visible and (InteriorManager == null or not InteriorManager.is_in_interior()) and (is_wet_spray or on_grass_sand)
+	if _rear_spray_mat != null:
+		if is_wet_spray:
+			_rear_spray_mat.albedo_color = Color(0.84, 0.90, 0.96, 0.46)
+		else:
+			_rear_spray_mat.albedo_color = Color(0.76, 0.68, 0.54, 0.34)
+	var ratio := clampf((_speed_kmh - 10.0) / 30.0, 0.22, 1.0)
+	for gp in [_rear_spray_l, _rear_spray_r]:
+		if gp != null:
+			gp.emitting = emit_now
+			if emit_now:
+				gp.amount_ratio = ratio
+				gp.speed_scale = lerpf(0.8, 1.45, ratio)
 
 
 func _setup_visuals() -> void:
@@ -653,6 +742,7 @@ func _physics_process(delta: float) -> void:
 	var fwd_speed := linear_velocity.dot(fwd_dir)
 	var horiz_speed := Vector2(linear_velocity.x, linear_velocity.z).length()
 	_speed_kmh = horiz_speed * 3.6
+	_update_weather_grip_and_spray(delta)
 
 	# Pause safely when Jeep is isolated outdoors while player is inside a building
 	if not visible or (InteriorManager != null and InteriorManager.is_in_interior()):

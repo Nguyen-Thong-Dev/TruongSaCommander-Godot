@@ -27,25 +27,27 @@ void vertex() {
 	highp vec3 world_origin = MODEL_MATRIX[3].xyz;
 	highp float inst_phase = world_origin.x * 0.173 + world_origin.z * 0.131 + world_origin.y * 0.07;
 
-	highp float speed = 2.65 + wind * 2.75;
+	highp float speed = 2.65 + wind * 3.45;
 	highp float t = TIME * speed + inst_phase;
 
-	// Multi-harmonic traveling ripples along hoist->fly (u) with subtle diagonal bias along (v)
+	// Multi-harmonic traveling ripples along hoist->fly (u) with lively storm gust snap
 	highp float p1 = u * 8.2 - t + v * 1.45;
 	highp float p2 = u * 15.6 - t * 1.65 - v * 2.25 + 1.15;
-	highp float p3 = u * 24.5 - t * 2.30 + v * 3.10 + 2.40;
+	highp float p3 = u * 24.5 - t * 2.35 + v * 3.10 + 2.40;
+	highp float storm_snap = max(0.0, wind - 0.85) * 0.24 * sin(u * 31.0 - t * 2.95 + v * 2.0);
 
-	highp float wave = sin(p1) + 0.42 * sin(p2) + 0.18 * sin(p3);
-	highp float dw_du = 8.2 * cos(p1) + (0.42 * 15.6) * cos(p2) + (0.18 * 24.5) * cos(p3);
-	highp float dw_dv = 1.45 * cos(p1) - (0.42 * 2.25) * cos(p2) + (0.18 * 3.10) * cos(p3);
+	highp float wave = sin(p1) + 0.44 * sin(p2) + 0.20 * sin(p3) + storm_snap;
+	highp float dw_du = 8.2 * cos(p1) + (0.44 * 15.6) * cos(p2) + (0.20 * 24.5) * cos(p3);
+	highp float dw_dv = 1.45 * cos(p1) - (0.44 * 2.25) * cos(p2) + (0.20 * 3.10) * cos(p3);
 
-	highp float amp = flag_w * (0.042 + wind * 0.046);
+	highp float amp = flag_w * (0.042 + wind * 0.056);
 	highp float dz = env * wave * amp;
 
-	// Subtle vertical billow + gentle calm-wind gravity droop (strictly 0 at hoist UV.x == 0)
-	highp float calm_droop = -flag_h * 0.060 * clamp(1.0 - wind * 0.55, 0.0, 1.0) * env;
-	highp float y_billow = flag_h * (0.020 + wind * 0.017) * env * sin(u * 6.4 - t * 0.92 + v * 2.6);
-	highp float dy = calm_droop + y_billow;
+	// Subtle vertical billow + gentle calm-wind gravity droop (lifts taut in storm gale!)
+	highp float calm_droop = -flag_h * 0.060 * clamp(1.0 - wind * 0.65, 0.0, 1.0) * env;
+	highp float gale_lift = flag_h * 0.025 * clamp(wind - 1.0, 0.0, 1.5) * env;
+	highp float y_billow = flag_h * (0.020 + wind * 0.022) * env * sin(u * 6.4 - t * 0.96 + v * 2.6);
+	highp float dy = calm_droop + gale_lift + y_billow;
 
 	// Gentle cloth foreshortening along X so fabric ripples without stretching length
 	highp float dx = -flag_w * (0.015 + wind * 0.014) * env * clamp(0.35 + 0.45 * wave * wave, 0.0, 1.35);

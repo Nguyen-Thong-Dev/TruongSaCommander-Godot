@@ -307,14 +307,20 @@ func _update_fishing_fleet() -> void:
 			pos2 = berth
 			heading_vec = Vector2(-1.0, 0.0)
 
-		var wy := OceanPhysics.sample_wave_height(pos2.x, pos2.y)
-		var wn := OceanPhysics.sample_wave_normal(pos2.x, pos2.y)
-		node.position = Vector3(pos2.x, wy, pos2.y)
+		var target_yaw := node.rotation.y
 		if heading_vec.length_squared() > 0.0001:
-			var target_yaw := atan2(-heading_vec.x, -heading_vec.y)
+			target_yaw = atan2(-heading_vec.x, -heading_vec.y)
 			node.rotation.y = target_yaw
-		node.rotation.x = clampf(wn.z * 0.50, -0.14, 0.14)
-		node.rotation.z = clampf(-wn.x * 0.50, -0.14, 0.14)
+		var fwd2 := Vector2(-sin(target_yaw), -cos(target_yaw))
+		var right2 := Vector2(cos(target_yaw), -sin(target_yaw))
+		# V3.0 Wave 4: 4-Point Multi-Sample Buoyancy (Bow, Stern, Port, Starboard) with inertial damping
+		var b4 := OceanPhysics.sample_vessel_buoyancy_4pt(pos2, fwd2, right2, 6.2, 2.3)
+		var cur_y: float = lerpf(node.position.y, b4.x, 0.18)
+		var cur_p: float = lerpf(node.rotation.x, clampf(b4.y * 0.78, -0.22, 0.22), 0.16)
+		var cur_r: float = lerpf(node.rotation.z, clampf(b4.z * 0.85, -0.24, 0.24), 0.16)
+		node.position = Vector3(pos2.x, cur_y, pos2.y)
+		node.rotation.x = cur_p
+		node.rotation.z = cur_r
 
 
 func _build_residential_town_roads_and_buildings() -> void:

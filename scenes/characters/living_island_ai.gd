@@ -91,13 +91,26 @@ var _gate_guard_scan_accum: float = 0.0
 func _ready() -> void:
 	_build_jog_track_3d()
 	_build_volleyball_prop()
+	if GameState != null and not GameState.weather_changed.is_connected(_on_weather_changed):
+		GameState.weather_changed.connect(_on_weather_changed)
 	call_deferred("_initialize_population")
 
 
 func _exit_tree() -> void:
+	if GameState != null and GameState.weather_changed.is_connected(_on_weather_changed):
+		GameState.weather_changed.disconnect(_on_weather_changed)
 	_gate_guards.clear()
 	_gate_guard_cd.clear()
 	_vball_players.clear()
+
+
+func _on_weather_changed(weather_name: String) -> void:
+	var is_rainy := (weather_name == "rain" or weather_name == "storm")
+	if is_rainy and _vball_mesh != null:
+		_vball_mesh.visible = false
+	for npc in npcs:
+		if npc != null and is_instance_valid(npc):
+			npc.on_weather_changed(weather_name, false)
 
 
 func _initialize_population() -> void:
@@ -403,7 +416,8 @@ func _resolve_garrison_override(npc: IslandNPC, idx: int, hr: float, _radar_shif
 func _update_volleyball(delta: float) -> void:
 	if _vball_mesh == null:
 		return
-	var show_ball := _vball_active and not InteriorManager.is_inside_interior and not _vball_players.is_empty()
+	var rainy := GameState != null and (GameState.weather == "rain" or GameState.weather == "storm")
+	var show_ball := _vball_active and not rainy and not InteriorManager.is_inside_interior and not _vball_players.is_empty()
 	_vball_mesh.visible = show_ball
 	if not show_ball:
 		return

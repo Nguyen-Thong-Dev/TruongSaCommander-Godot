@@ -76,6 +76,9 @@ var _current_depth: float = 0.0
 var _target_depth: float = 0.0
 var _pitch_rad: float = 0.0
 var _roll_rad: float = 0.0
+var _heave_vel: float = 0.0
+var _pitch_vel: float = 0.0
+var _roll_vel: float = 0.0
 var _reactor_power_pct: float = 18.0
 var _periscope_ext: float = 0.0
 var _anim_t: float = 0.0
@@ -640,27 +643,38 @@ func _push_out_rect(p: Vector2, x0: float, x1: float, z0: float, z1: float) -> V
 
 
 func _sync_transform_and_wake(delta: float) -> void:
+	var dt := minf(delta, 0.05)
 	var wx := global_position.x
 	var wz := global_position.z
 	var surf_factor := clampf(1.0 - _current_depth / 12.0, 0.0, 1.0)
-	var wy: float = (_ocean_physics.sample_wave_height(wx, wz) if _ocean_physics != null else 0.0) * surf_factor
-	var wn: Vector3 = _ocean_physics.sample_wave_normal(wx, wz) if _ocean_physics != null else Vector3.UP
-
-	global_position.y = wy - _current_depth
-
 	var fwd := Vector3(-sin(_yaw), 0.0, -cos(_yaw))
 	var right := Vector3(cos(_yaw), 0.0, -sin(_yaw))
-	var wave_pitch := clampf(-wn.dot(fwd) * 0.28 * surf_factor, -0.06, 0.06)
-	var wave_roll := clampf(wn.dot(right) * 0.28 * surf_factor, -0.06, 0.06)
+	var fwd2 := Vector2(fwd.x, fwd.z)
+	var right2 := Vector2(right.x, right.z)
+
+	# V3.0 Wave 4: 4-Point Buoyancy for 82m SSN-189 when surfaced + heavy naval inertial spring-damper
+	var b4 := Vector4.ZERO
+	if _ocean_physics != null and surf_factor > 0.001:
+		b4 = _ocean_physics.sample_vessel_buoyancy_4pt(Vector2(wx, wz), fwd2, right2, 36.0, 5.2)
+	var target_y := b4.x * surf_factor - _current_depth
+	_heave_vel += ((target_y - global_position.y) * 9.5 - _heave_vel * 5.2) * dt
+	global_position.y += _heave_vel * dt
+
+	var wave_pitch := clampf(b4.y * 0.55 * surf_factor, -0.09, 0.09)
+	var wave_roll := clampf(b4.z * 0.45 * surf_factor, -0.09, 0.09)
 
 	# Hydroplane dive/surface pitch & turning bank roll
 	var depth_diff := _target_depth - _current_depth
 	var dive_pitch := clampf(-depth_diff * 0.032, -0.28, 0.28)
 	var spd_norm := clampf(absf(_speed_mps) / MAX_FORWARD_MPS, 0.0, 1.0)
 	var turn_roll := _rudder * spd_norm * 0.12
+	var target_pitch := wave_pitch + dive_pitch
+	var target_roll := wave_roll + turn_roll
 
-	_pitch_rad = lerpf(_pitch_rad, wave_pitch + dive_pitch, clampf(delta * 3.5, 0.0, 1.0))
-	_roll_rad = lerpf(_roll_rad, wave_roll + turn_roll, clampf(delta * 3.5, 0.0, 1.0))
+	_pitch_vel += ((target_pitch - _pitch_rad) * 10.0 - _pitch_vel * 5.6) * dt
+	_roll_vel += ((target_roll - _roll_rad) * 10.0 - _roll_vel * 5.6) * dt
+	_pitch_rad = clampf(_pitch_rad + _pitch_vel * dt, -0.34, 0.34)
+	_roll_rad = clampf(_roll_rad + _roll_vel * dt, -0.20, 0.20)
 
 	rotation.y = _yaw
 	if _hull_root != null:
@@ -670,7 +684,7 @@ func _sync_transform_and_wake(delta: float) -> void:
 	# Live Ocean Shader Kelvin V-wake telemetry (fades out cleanly when diving!)
 	if _game_state != null:
 		_game_state.sub_pos = Vector2(wx, wz)
-		_game_state.sub_dir = Vector2(fwd.x, fwd.z).normalized()
+		_game_state.sub_dir = fwd2.normalized()
 		_game_state.sub_speed = absf(_speed_mps)
 		_game_state.sub_surf = surf_factor
 

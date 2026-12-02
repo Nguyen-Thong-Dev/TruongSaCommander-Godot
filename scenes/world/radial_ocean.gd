@@ -1,13 +1,13 @@
 extends MeshInstance3D
 class_name RadialOceanMesh
 
-## Camera-following concentric radial ocean grid (4m near camera, expanding in exact power-of-2 steps to 8km horizon).
-## SNAP_GRID_M = 4.0m matches inner vertex spacing -> zero wave-snap jitter when moving!
-## Single draw call, zero runtime allocations, full ARRAY_TANGENT for dual normal-map sparkles, cast_shadow = OFF.
+## V3.0 Wave 4 Camera-following concentric radial ocean grid (1.5m near camera, 128 sectors, expanding to 8km horizon).
+## SNAP_GRID_M = 3.0m matches exact multiple of inner vertex spacing -> zero wave-snap jitter when moving!
+## Single draw call, zero runtime allocations, full ARRAY_TANGENT for 3-octave normal sparkles, cast_shadow = OFF.
 
-const RADIAL_SECTORS: int = 80
+const RADIAL_SECTORS: int = 128
 const MAX_RADIUS: float = 8000.0
-const SNAP_GRID_M: float = 4.0
+const SNAP_GRID_M: float = 3.0
 
 var _ocean_mat: ShaderMaterial = null
 
@@ -44,6 +44,8 @@ func _sync_uniforms() -> void:
 	_ocean_mat.set_shader_parameter("u_zenith_color", GameState.zenith_color)
 	_ocean_mat.set_shader_parameter("u_day_factor", GameState.day_factor)
 	_ocean_mat.set_shader_parameter("u_storm_factor", GameState.storm_factor)
+	_ocean_mat.set_shader_parameter("u_rain_factor", GameState.rain_factor)
+	_ocean_mat.set_shader_parameter("u_wind_strength", GameState.wind_strength)
 	_ocean_mat.set_shader_parameter("u_sub_pos", GameState.sub_pos)
 	_ocean_mat.set_shader_parameter("u_sub_dir", GameState.sub_dir)
 	_ocean_mat.set_shader_parameter("u_sub_speed", GameState.sub_speed)
@@ -55,24 +57,24 @@ func _sync_uniforms() -> void:
 
 
 func _build_radial_grid_mesh() -> ArrayMesh:
-	# Power-of-2 ring steps aligned to SNAP_GRID_M = 4.0m (zero swimming/jitter when camera translates!)
+	# V3.0 Wave 4 ultra-smooth multi-tier concentric ring spacing aligned to SNAP_GRID_M = 3.0m
 	var radii: PackedFloat32Array = PackedFloat32Array()
 	var r := 0.0
 	radii.append(0.0)
 	while r < MAX_RADIUS:
 		var step: float
-		if r < 96.0:
-			step = 4.0
-		elif r < 224.0:
-			step = 8.0
-		elif r < 480.0:
-			step = 16.0
-		elif r < 1056.0:
-			step = 32.0
-		elif r < 2336.0:
-			step = 96.0
-		elif r < 4896.0:
-			step = 256.0
+		if r < 48.0:
+			step = 1.5
+		elif r < 120.0:
+			step = 3.0
+		elif r < 264.0:
+			step = 6.0
+		elif r < 624.0:
+			step = 15.0
+		elif r < 1584.0:
+			step = 48.0
+		elif r < 3888.0:
+			step = 192.0
 		else:
 			step = 512.0
 		r = minf(r + step, MAX_RADIUS)

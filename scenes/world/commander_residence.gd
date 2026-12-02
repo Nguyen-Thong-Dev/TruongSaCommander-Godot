@@ -26,7 +26,7 @@ var _m_wood_deck: StandardMaterial3D = null
 var _m_wood_dark: StandardMaterial3D = null
 var _m_wood_trim: StandardMaterial3D = null
 var _m_shutter_teal: StandardMaterial3D = null
-var _m_stone_path: StandardMaterial3D = null
+var _m_stone_path: Material = null
 var _m_ceramic: StandardMaterial3D = null
 var _m_hedge: StandardMaterial3D = null
 

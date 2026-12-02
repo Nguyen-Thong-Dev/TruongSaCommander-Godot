@@ -158,6 +158,44 @@ var _indoor_chat_cooldown: float = 10.0
 var _indoor_chat_check_accum: float = 0.0
 var _indoor_walk_elapsed: float = 0.0
 
+# V3.0 Wave 4 — Weather-Reactive NPC State (Umbrella / Military Poncho / Shelter-Seeking AI)
+var _uses_rain_poncho: bool = false
+var _umbrella_color_idx: int = 0
+var _weather_want_gear: String = "none"
+var _weather_active_gear: String = "none"
+var _weather_gear_delay: float = 0.0
+var _weather_shelter_active: bool = false
+var _weather_shelter_pos: Vector3 = Vector3.ZERO
+var _weather_shelter_yaw: float = 0.0
+var _weather_speed_mult: float = 1.0
+
+const RAIN_SHELTER_EAVES_CIVILIAN: Array[Vector3] = [
+	Vector3(-30.5, 2.52, -172.0),  # Guest House porch
+	Vector3(-206.5, 2.48, -172.0), # Town Cafe veranda
+	Vector3(-142.0, 2.52, -229.0), # School front eave
+	Vector3(-205.5, 2.48, -218.0), # Library Hall veranda
+	Vector3(-135.2, 2.48, -168.0), # Clinic front porch
+	Vector3(-104.0, 2.48, -209.5), # House 1 eave
+	Vector3(-124.0, 2.48, -209.5), # House 2 eave
+	Vector3(-168.0, 2.48, -209.5), # House 3 eave
+	Vector3(-104.0, 2.48, -180.5), # House 4 eave
+	Vector3(-168.0, 2.48, -180.5), # House 5 eave
+	Vector3(-192.5, 2.48, -196.0), # House 6 eave
+	Vector3(-56.0, 2.85, -35.5),   # Mainland Terminal veranda
+	Vector3(-174.0, 2.65, -120.0), # Seafood House awning
+	Vector3(0.0, 2.52, -203.5),    # HQ Command portico
+]
+
+const RAIN_SHELTER_EAVES_MILITARY: Array[Vector3] = [
+	Vector3(0.0, 2.52, -203.5),    # HQ Command portico
+	Vector3(14.0, 2.52, -205.5),   # Commander Office wing
+	Vector3(196.0, 2.65, -215.8),  # Marine Barracks veranda
+	Vector3(-64.0, 2.52, -216.2),  # Radar Ops doorway
+	Vector3(-84.0, 2.52, -261.5),  # UAV Ops front eave
+	Vector3(-146.0, 2.52, -261.5), # UAV Barracks veranda
+	Vector3(-116.0, 2.52, -276.0), # UAV Maintenance Hangar cover
+]
+
 
 func _ready() -> void:
 	add_to_group("island_npcs")
@@ -244,12 +282,116 @@ func _ready() -> void:
 	if is_child:
 		sync_student_outfit_and_backpack(GameState.time_of_day)
 
+	# V3.0 Wave 4: Pre-attach hidden 3D umbrella or military olive rain poncho once at spawn (0 runtime allocs!)
+	_uses_rain_poncho = is_military or faction_group in ["military", "marine", "radar", "aviation", "sub_crew", "uav"]
+	_umbrella_color_idx = absi(npc_id.hash()) % HumanoidRigHelper.UMBRELLA_COLORS.size()
+	HumanoidRigHelper.prebuild_weather_gear(_rig, _umbrella_color_idx, _uses_rain_poncho)
+	if GameState != null and not GameState.weather_changed.is_connected(_on_weather_changed):
+		GameState.weather_changed.connect(_on_weather_changed)
+	if GameState != null and (GameState.weather == "rain" or GameState.weather == "storm"):
+		on_weather_changed(GameState.weather, true)
+
 	_anim_phase = float(_rng_seed % 100) * 0.17
 	_micro_timer = 7.0 + float(_rng_seed % 9)
 	_saved_outdoor_pos = global_position
 	_saved_outdoor_yaw = rotation.y
 	_last_door_pos = global_position
 	_nav_map = get_world_3d().navigation_map if get_world_3d() != null else RID()
+
+
+func _exit_tree() -> void:
+	if GameState != null and GameState.weather_changed.is_connected(_on_weather_changed):
+		GameState.weather_changed.disconnect(_on_weather_changed)
+
+
+func _on_weather_changed(weather_name: String) -> void:
+	on_weather_changed(weather_name, false)
+
+
+func is_fixed_guard_post() -> bool:
+	if npc_id == "gate_guard_1" or npc_id == "gate_guard_2":
+		return true
+	return is_military and goal_prop == "rifle" and goal_mode == "outdoor_spot"
+
+
+func on_weather_changed(weather_name: String, immediate: bool = false) -> void:
+	var is_rainy := (weather_name == "rain" or weather_name == "storm")
+	var strictly_indoors := _staged_indoors or (goal_mode == "indoor" and _indoor_state == 2) or goal_mode == "offshore"
+	if strictly_indoors:
+		_weather_want_gear = "none"
+		_weather_gear_delay = 0.0
+		_weather_shelter_active = false
+		_weather_speed_mult = 1.0
+		_set_active_weather_gear("none")
+		return
+
+	if is_rainy:
+		_weather_want_gear = "poncho" if _uses_rain_poncho else "umbrella"
+		_weather_gear_delay = 0.0 if immediate else (0.5 + fposmod(float(_rng_seed * 37 + 11), 30.0) * 0.10)
+		if immediate:
+			_set_active_weather_gear(_weather_want_gear)
+		if is_fixed_guard_post():
+			# Gate guards & rifle sentries stay steadfast on post in military rain ponchos!
+			_weather_shelter_active = false
+			_weather_speed_mult = 1.0
+		else:
+			_pick_nearest_rain_shelter()
+			_weather_shelter_active = true
+			_weather_speed_mult = 1.45
+			if _nav_agent != null and _indoor_state != 1:
+				_nav_agent.target_position = _weather_shelter_pos
+	else:
+		_weather_want_gear = "none"
+		_weather_gear_delay = 0.0 if immediate else (1.0 + fposmod(float(_rng_seed * 29 + 7), 30.0) * 0.10)
+		if immediate:
+			_set_active_weather_gear("none")
+		_weather_shelter_active = false
+		_weather_speed_mult = 1.0
+		if _nav_agent != null:
+			_nav_agent.target_position = goal_pos
+
+
+func _set_active_weather_gear(mode: String) -> void:
+	if _weather_active_gear == mode:
+		return
+	_weather_active_gear = mode
+	HumanoidRigHelper.set_weather_gear(_rig, mode)
+
+
+func _pick_nearest_rain_shelter() -> void:
+	var list: Array[Vector3] = RAIN_SHELTER_EAVES_MILITARY if _uses_rain_poncho else RAIN_SHELTER_EAVES_CIVILIAN
+	var best_pt := list[0]
+	var best_d2 := INF
+	var px := global_position.x
+	var pz := global_position.z
+	for pt in list:
+		var dx := pt.x - px
+		var dz := pt.z - pz
+		var d2 := dx * dx + dz * dz
+		if d2 < best_d2:
+			best_d2 = d2
+			best_pt = pt
+	# Spread NPCs gently along the eave so they don't stack on one pixel
+	var spread_x := (float(_rng_seed % 5) - 2.0) * 0.72
+	var spread_z := (float((_rng_seed / 5) % 3) - 1.0) * 0.45
+	_weather_shelter_pos = _snap_to_navmesh(best_pt + Vector3(spread_x, 0.0, spread_z))
+	_weather_shelter_yaw = atan2(-(px - _weather_shelter_pos.x), -(pz - _weather_shelter_pos.z))
+
+
+func _tick_weather_gear(delta: float) -> void:
+	# STRICT RULE: NEVER hold an open umbrella or wear outdoor rain poncho inside any interior!
+	if _staged_indoors or (goal_mode == "indoor" and _indoor_state == 2) or goal_mode == "offshore":
+		if _weather_active_gear != "none":
+			_set_active_weather_gear("none")
+		return
+	var is_rainy := GameState != null and (GameState.weather == "rain" or GameState.weather == "storm")
+	var desired := ("poncho" if _uses_rain_poncho else "umbrella") if is_rainy else "none"
+	if desired != _weather_want_gear:
+		on_weather_changed(GameState.weather if GameState != null else "calm", false)
+	if _weather_active_gear != _weather_want_gear:
+		_weather_gear_delay -= delta
+		if _weather_gear_delay <= 0.0:
+			_set_active_weather_gear(_weather_want_gear)
 
 
 func set_peer_npcs_ref(peers: Array[IslandNPC]) -> void:
@@ -459,6 +601,7 @@ func on_interior_context_changed(building_id: String, activity_slots: Array, roo
 			_indoor_slots_cache = activity_slots
 		_place_at_interior_slot(_indoor_slots_cache, room_node)
 		_apply_context_visibility(true)
+		_set_active_weather_gear("none")
 		_current_anim = _sanitize_seated_anim(_indoor_slot_activity)
 		_set_prop_safe(_indoor_slot_prop)
 		if is_child:
@@ -692,6 +835,7 @@ func _physics_process(delta: float) -> void:
 		_reaction_timer -= delta
 	if _pair_timer > 0.0:
 		_pair_timer -= delta
+	_tick_weather_gear(delta)
 
 	if _vball_jumping:
 		_vball_jump_t += delta / 0.62
@@ -1317,6 +1461,7 @@ func _tick_outdoor_movement(delta: float, use_rvo: bool) -> void:
 			if _door_pause_timer >= 0.40 or _door_walk_timeout <= 0.0:
 				_indoor_state = 2
 				global_position = goal_pos
+				_set_active_weather_gear("none")
 				_apply_context_visibility(false)
 				if is_child:
 					sync_student_outfit_and_backpack(GameState.time_of_day)
@@ -1339,13 +1484,14 @@ func _tick_outdoor_movement(delta: float, use_rvo: bool) -> void:
 	if _nav_agent == null:
 		return
 
-	var target_now := _micro_subtarget if _using_micro_subtarget else goal_pos
+	var shelter_override := _weather_shelter_active and _indoor_state != 1
+	var target_now := _weather_shelter_pos if shelter_override else (_micro_subtarget if _using_micro_subtarget else goal_pos)
 	var dx_t := target_now.x - global_position.x
 	var dz_t := target_now.z - global_position.z
 	var dist_t := sqrt(dx_t * dx_t + dz_t * dz_t)
 
-	# Continuous loop (e.g. 1.05km morning/afternoon jogging track or patrol loop)
-	if goal_mode == "outdoor_loop" and not goal_loop_points.is_empty():
+	# Continuous loop (e.g. 1.05km morning/afternoon jogging track or patrol loop) — pause loop while sheltering from rain
+	if not shelter_override and goal_mode == "outdoor_loop" and not goal_loop_points.is_empty():
 		if dist_t < 2.2:
 			goal_loop_index = (goal_loop_index + 1) % goal_loop_points.size()
 			goal_pos = _snap_to_navmesh(goal_loop_points[goal_loop_index])
@@ -1367,7 +1513,8 @@ func _tick_outdoor_movement(delta: float, use_rvo: bool) -> void:
 				_apply_character_slide(sep_stand * 0.70, delta)
 			else:
 				velocity = Vector3.ZERO
-		rotation.y = lerp_angle(rotation.y, goal_yaw, clampf(delta * 5.0, 0.0, 1.0))
+		var stand_yaw := _weather_shelter_yaw if shelter_override else goal_yaw
+		rotation.y = lerp_angle(rotation.y, stand_yaw, clampf(delta * 5.0, 0.0, 1.0))
 		return
 
 	if _nav_agent.target_position.distance_squared_to(target_now) > 0.25:
@@ -1379,7 +1526,8 @@ func _tick_outdoor_movement(delta: float, use_rvo: bool) -> void:
 		step_vec = Vector3(dx_t, 0.0, dz_t)
 
 	var desired_dir := step_vec.normalized()
-	var spd := minf(goal_move_speed, dist_t / maxf(delta, 0.016))
+	var eff_move_spd := goal_move_speed * _weather_speed_mult
+	var spd := minf(eff_move_spd, dist_t / maxf(delta, 0.016))
 	var desired_vel := desired_dir * spd
 
 	# Far-away LOD2 (> 120m, hidden & collider disabled): advance lightweight NavMesh simulation at 2 Hz
@@ -1393,7 +1541,7 @@ func _tick_outdoor_movement(delta: float, use_rvo: bool) -> void:
 
 	var final_vel := desired_vel
 	if _nav_agent.avoidance_enabled:
-		_nav_agent.max_speed = maxf(goal_move_speed, 1.5)
+		_nav_agent.max_speed = maxf(eff_move_spd, 1.5)
 		_nav_agent.set_velocity(desired_vel)
 		if _has_safe_vel:
 			# Respect RVO safe velocity cleanly (NO wall/player-penetrating 0.45 override!)
@@ -1434,7 +1582,7 @@ func _tick_outdoor_movement(delta: float, use_rvo: bool) -> void:
 				var steer_w := ((4.8 - dp) / 3.35) * minf(approach, 1.8) * 0.72
 				move_2d += side_dir * steer_w
 
-	var max_v := maxf(goal_move_speed * 1.15, 2.2)
+	var max_v := maxf(eff_move_spd * 1.15, 2.2)
 	if move_2d.length_squared() > max_v * max_v:
 		move_2d = move_2d.normalized() * max_v
 

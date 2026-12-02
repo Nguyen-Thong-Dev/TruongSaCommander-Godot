@@ -31,6 +31,9 @@ var _speed_mps: float = 0.0
 var _steer_angle: float = 0.0
 var _pitch_rad: float = 0.0
 var _roll_rad: float = 0.0
+var _heave_vel: float = 0.0
+var _pitch_vel: float = 0.0
+var _roll_vel: float = 0.0
 var _prop_spin_rad: float = 0.0
 var _anim_t: float = 0.0
 
@@ -54,6 +57,8 @@ var _wake_root: Node3D = null
 var _wake_mat: StandardMaterial3D = null
 var _bow_spray_l: MeshInstance3D = null
 var _bow_spray_r: MeshInstance3D = null
+var _bow_spray_particles_l: GPUParticles3D = null
+var _bow_spray_particles_r: GPUParticles3D = null
 var _dash_gauge_mat: StandardMaterial3D = null
 
 var _chase_pivot: Node3D = null
@@ -295,6 +300,54 @@ func _build_dynamic_wake_meshes() -> void:
 	_bow_spray_r.rotation = Vector3(0.25, 1.18, -0.35)
 	_bow_spray_r.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_hull_root.add_child(_bow_spray_r)
+
+	# V3.0 Wave 4 Bow Foam Spray GPUParticles3D (30 + 30 = 60 <= 64 particles total, Metal iOS 60 FPS safe!)
+	_bow_spray_particles_l = _create_bow_spray_emitter("BowSprayParticlesL", Vector3(-1.35, 0.42, -3.15), -1.0)
+	_bow_spray_particles_r = _create_bow_spray_emitter("BowSprayParticlesR", Vector3( 1.35, 0.42, -3.15),  1.0)
+
+
+func _create_bow_spray_emitter(node_name: String, local_pos: Vector3, side_sign: float) -> GPUParticles3D:
+	var gp := GPUParticles3D.new()
+	gp.name = node_name
+	gp.position = local_pos
+	gp.amount = 30
+	gp.lifetime = 0.65
+	gp.emitting = false
+	gp.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	gp.visibility_aabb = AABB(Vector3(-4.5, -2.0, -4.5), Vector3(9.0, 6.0, 9.0))
+
+	var pmat := ParticleProcessMaterial.new()
+	pmat.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
+	pmat.emission_box_extents = Vector3(0.18, 0.12, 0.65)
+	pmat.direction = Vector3(side_sign * 0.85, 0.72, 0.42).normalized()
+	pmat.spread = 22.0
+	pmat.initial_velocity_min = 2.6
+	pmat.initial_velocity_max = 5.4
+	pmat.gravity = Vector3(0.0, -9.2, 0.0)
+	pmat.scale_min = 0.28
+	pmat.scale_max = 0.72
+	gp.process_material = pmat
+
+	var q := QuadMesh.new()
+	q.size = Vector2(0.55, 0.55)
+	var smat := StandardMaterial3D.new()
+	smat.albedo_color = Color(0.95, 0.98, 1.0, 0.62)
+	smat.albedo_texture = WorldBuilderUtils.load_tex("ocean_foam.png")
+	smat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	smat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	smat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	smat.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+	q.material = smat
+	gp.draw_pass_1 = q
+	_hull_root.add_child(gp)
+	return gp
+
+
+func _exit_tree() -> void:
+	if _bow_spray_particles_l != null:
+		_bow_spray_particles_l.emitting = false
+	if _bow_spray_particles_r != null:
+		_bow_spray_particles_r.emitting = false
 
 
 func _build_fallback_hull() -> void:
@@ -587,36 +640,67 @@ func _push_out_rect(p: Vector2, x0: float, x1: float, z0: float, z1: float) -> V
 
 
 func _sync_buoyancy_and_wake(delta: float) -> void:
+	var dt := minf(delta, 0.05)
 	var wx := global_position.x
 	var wz := global_position.z
-	var wy: float = _ocean_physics.sample_wave_height(wx, wz) if _ocean_physics != null else 0.0
-	var wn: Vector3 = _ocean_physics.sample_wave_normal(wx, wz) if _ocean_physics != null else Vector3.UP
-
-	# Slight planing hydrodynamic lift at high speed
-	var speed_norm := clampf(absf(_speed_mps) / MAX_FORWARD_MPS, 0.0, 1.0)
-	var plane_lift := speed_norm * speed_norm * 0.22
-	global_position.y = lerpf(global_position.y, wy + plane_lift, clampf(delta * 10.0, 0.0, 1.0))
-
-	# Convert world wave normal into boat local pitch/roll + dynamic bow rise & banking into turns
 	var fwd := Vector3(-sin(_yaw), 0.0, -cos(_yaw))
 	var right := Vector3(cos(_yaw), 0.0, -sin(_yaw))
-	var wave_pitch := clampf(-wn.dot(fwd) * 0.68, -0.22, 0.22)
-	var wave_roll := clampf(wn.dot(right) * 0.68, -0.24, 0.24)
-	var planing_pitch := clampf(_speed_mps / MAX_FORWARD_MPS, -0.3, 1.0) * 0.10
-	var turn_bank := _steer_angle * speed_norm * 0.20
+	var fwd2 := Vector2(fwd.x, fwd.z)
+	var right2 := Vector2(right.x, right.z)
 
-	_pitch_rad = lerpf(_pitch_rad, wave_pitch + planing_pitch, clampf(delta * 7.5, 0.0, 1.0))
-	_roll_rad = lerpf(_roll_rad, wave_roll + turn_bank, clampf(delta * 7.5, 0.0, 1.0))
+	# V3.0 Wave 4: True 4-Point Buoyancy (Bow, Stern, Port, Starboard) + Spring-Damper Inertia!
+	var b4 := Vector4.ZERO
+	if _ocean_physics != null:
+		b4 = _ocean_physics.sample_vessel_buoyancy_4pt(Vector2(wx, wz), fwd2, right2, 4.1, 1.45)
+	var target_wy: float = b4.x
+	var wave_pitch: float = clampf(b4.y * 0.92, -0.32, 0.34)
+	var wave_roll: float = clampf(b4.z * 0.88, -0.32, 0.32)
+	var bow_wave_y: float = b4.w
+
+	# Hydrodynamic planing trim & lift at speed (bow lifts cleanly over crests and slams with real water weight!)
+	var speed_norm := clampf(absf(_speed_mps) / MAX_FORWARD_MPS, 0.0, 1.0)
+	var fwd_norm := clampf(_speed_mps / MAX_FORWARD_MPS, -0.3, 1.0)
+	var plane_lift := speed_norm * speed_norm * 0.28 + maxf(0.0, bow_wave_y - target_wy) * speed_norm * 0.18
+	var target_y := target_wy + plane_lift
+
+	# 2nd-order spring-damper heave (stiffer when slamming into wave face, fluid rebound on crest!)
+	var heave_k := 26.0 + speed_norm * 14.0
+	var heave_c := 7.8 + speed_norm * 2.4
+	_heave_vel += ((target_y - global_position.y) * heave_k - _heave_vel * heave_c) * dt
+	global_position.y += _heave_vel * dt
+
+	var planing_pitch := fwd_norm * (0.115 + speed_norm * 0.055)
+	var turn_bank := _steer_angle * speed_norm * 0.22
+	var target_pitch := clampf(wave_pitch + planing_pitch, -0.30, 0.36)
+	var target_roll := clampf(wave_roll + turn_bank, -0.34, 0.34)
+
+	var ang_k := 22.0 + speed_norm * 10.0
+	var ang_c := 6.8 + speed_norm * 1.8
+	_pitch_vel += ((target_pitch - _pitch_rad) * ang_k - _pitch_vel * ang_c) * dt
+	_roll_vel += ((target_roll - _roll_rad) * ang_k - _roll_vel * ang_c) * dt
+	_pitch_rad = clampf(_pitch_rad + _pitch_vel * dt, -0.36, 0.40)
+	_roll_rad = clampf(_roll_rad + _roll_vel * dt, -0.38, 0.38)
 
 	rotation.y = _yaw
 	if _hull_root != null:
 		_hull_root.rotation.x = _pitch_rad
 		_hull_root.rotation.z = _roll_rad
 
+	# Scale GPUParticles3D bow spray proportionally to speed x wave height!
+	var wave_h: float = float(_game_state.wave_height) if _game_state != null else 0.6
+	var spray_intensity := clampf(speed_norm * (0.45 + wave_h * 0.55) + maxf(0.0, -_heave_vel) * 0.16 * speed_norm, 0.0, 1.0)
+	var spray_on := speed_norm > 0.16 and spray_intensity > 0.12
+	for sp in [_bow_spray_particles_l, _bow_spray_particles_r]:
+		if sp != null:
+			sp.emitting = spray_on
+			if spray_on:
+				sp.amount_ratio = clampf(spray_intensity, 0.22, 1.0)
+				sp.speed_scale = lerpf(0.85, 1.55, spray_intensity)
+
 	# Update ocean shader Kelvin V-wake uniforms via GameState
 	if _game_state != null:
 		_game_state.aux_pos = Vector2(wx, wz)
-		_game_state.aux_dir = Vector2(fwd.x, fwd.z).normalized()
+		_game_state.aux_dir = fwd2.normalized()
 		_game_state.aux_speed = absf(_speed_mps)
 
 

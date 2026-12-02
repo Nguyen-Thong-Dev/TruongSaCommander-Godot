@@ -58,6 +58,7 @@ const OUTDOOR_LIFE_SPOTS: Array[Dictionary] = [
 var _sky_mat: ShaderMaterial = null
 var _rain_particles: GPUParticles3D = null
 var _rainbow_mesh: MeshInstance3D = null
+var _surface_wetness: float = 0.0
 var _door_markers_mm: Node3D = null
 var _door_marker_mat: StandardMaterial3D = null
 
@@ -1467,11 +1468,43 @@ func _sync_atmosphere() -> void:
 		else:
 			env.ambient_light_energy = GameState.ambient_energy
 			env.fog_light_color = GameState.horizon_color
-			env.fog_density = GameState.fog_density
+			# Subtle distant rain mist enhancement when raining/storming
+			env.fog_density = GameState.fog_density + GameState.rain_factor * 0.00055
 			env.fog_sky_affect = 0.32
+
+	# V3.0 Wave 4: Smoothly wet paved surfaces in 12s during rain and dry over 25s when calm
+	var dt := get_process_delta_time()
+	if GameState.rain_factor > 0.08:
+		_surface_wetness = move_toward(_surface_wetness, clampf(maxf(GameState.rain_factor, GameState.storm_factor), 0.35, 1.0), dt / 12.0)
+	else:
+		_surface_wetness = move_toward(_surface_wetness, 0.0, dt / 25.0)
 
 	WorldBuilderUtils.update_night_window_glow(GameState.night_factor)
 	WorldBuilderUtils.update_flag_wind(GameState.wind_strength)
+	WorldBuilderUtils.update_wet_surfaces(
+		_surface_wetness,
+		GameState.rain_factor,
+		GameState.night_factor,
+		OceanPhysics.ocean_time,
+		GameState.horizon_color,
+		GameState.zenith_color,
+		GameState.sun_direction,
+		GameState.light_color
+	)
+
+
+func set_surface_wetness_immediate(wet: float) -> void:
+	_surface_wetness = clampf(wet, 0.0, 1.0)
+	WorldBuilderUtils.update_wet_surfaces(
+		_surface_wetness,
+		GameState.rain_factor,
+		GameState.night_factor,
+		OceanPhysics.ocean_time,
+		GameState.horizon_color,
+		GameState.zenith_color,
+		GameState.sun_direction,
+		GameState.light_color
+	)
 
 
 func _build_hardware_occluder() -> void:
@@ -1530,7 +1563,17 @@ func _update_rain_particles() -> void:
 	var active := GameState.rain_factor > 0.08 and not InteriorManager.is_inside_interior and not submerged
 	_rain_particles.emitting = active
 	if active and cam != null:
-		_rain_particles.global_position = cam.global_position + Vector3(0.0, 14.0, 0.0)
+		var wind := clampf(GameState.wind_strength, 0.2, 2.5)
+		var slant_x := 0.18 + wind * 0.26
+		var slant_z := 0.09 + wind * 0.14
+		var pmat := _rain_particles.process_material as ParticleProcessMaterial
+		if pmat != null:
+			pmat.direction = Vector3(slant_x, -1.0, slant_z).normalized()
+			pmat.initial_velocity_min = 22.0 + wind * 5.0
+			pmat.initial_velocity_max = 30.0 + wind * 7.5
+		# Tilt raindrop streaks slightly along wind vector so heavy storm rain visibly drives diagonally!
+		_rain_particles.rotation = Vector3(-slant_z * 0.42, 0.0, slant_x * 0.48)
+		_rain_particles.global_position = cam.global_position + Vector3(-slant_x * 6.0, 14.0, -slant_z * 6.0)
 		_rain_particles.amount_ratio = clampf(GameState.rain_factor, 0.25, 1.0)
 
 

@@ -48,6 +48,17 @@ static var _tex_cache: Dictionary = {}
 static var _prop_mesh_cache: Dictionary = {}
 static var _hat_mesh_cache: Dictionary = {}
 static var _backpack_mesh_cache: Dictionary = {}
+static var _umbrella_mesh_cache: Dictionary = {}
+static var _poncho_cape_mesh_cache: ArrayMesh = null
+static var _poncho_hood_mesh_cache: ArrayMesh = null
+
+const UMBRELLA_COLORS: Array[Color] = [
+	Color(0.14, 0.48, 0.90), # 0: Ocean Cobalt Blue
+	Color(0.84, 0.16, 0.24), # 1: Crimson Red
+	Color(0.95, 0.74, 0.14), # 2: Turmeric Golden Yellow
+	Color(0.14, 0.66, 0.56), # 3: Coastal Teal Plaid
+	Color(0.68, 0.48, 0.88), # 4: Pastel Lavender
+]
 static var _shared_mat_cache: Dictionary = {}
 
 
@@ -176,6 +187,22 @@ static func build_character_rig(parent: Node3D, cast_shadow: bool = false, body_
 	backpack_holder.visible = false
 	chest_attach.add_child(backpack_holder)
 
+	# V3.0 Wave 4: Pre-attached weather gear holders (hidden by default -> 0 runtime allocations!)
+	var umbrella_holder := Node3D.new()
+	umbrella_holder.name = "UmbrellaHolder"
+	umbrella_holder.visible = false
+	hand_r_attach.add_child(umbrella_holder)
+
+	var poncho_cape_holder := Node3D.new()
+	poncho_cape_holder.name = "PonchoCapeHolder"
+	poncho_cape_holder.visible = false
+	chest_attach.add_child(poncho_cape_holder)
+
+	var poncho_hood_holder := Node3D.new()
+	poncho_hood_holder.name = "PonchoHoodHolder"
+	poncho_hood_holder.visible = false
+	head_attach.add_child(poncho_hood_holder)
+
 	return {
 		"root": root,
 		"body_type": btype,
@@ -196,6 +223,11 @@ static func build_character_rig(parent: Node3D, cast_shadow: bool = false, body_
 		"chest_prop_holder": chest_prop_holder,
 		"rifle_sling_holder": rifle_sling_holder,
 		"backpack_holder": backpack_holder,
+		"umbrella_holder": umbrella_holder,
+		"poncho_cape_holder": poncho_cape_holder,
+		"poncho_hood_holder": poncho_hood_holder,
+		"weather_gear": "none",
+		"weather_gear_built": false,
 		"backpack_allowed": false,
 		"cast_shadow": cast_shadow,
 		"active_prop": "none",
@@ -433,6 +465,166 @@ static func set_backpack_visible(rig: Dictionary, allowed: bool) -> void:
 	rig["backpack_allowed"] = allowed
 	if rig.has("backpack_holder"):
 		(rig["backpack_holder"] as Node3D).visible = allowed
+
+
+## V3.0 Wave 4: Pre-attach shared cached 3D umbrella or military olive rain poncho once at spawn (0 runtime allocs!).
+static func prebuild_weather_gear(rig: Dictionary, umbrella_color_idx: int, uses_poncho: bool) -> void:
+	if rig.is_empty() or bool(rig.get("weather_gear_built", false)):
+		return
+	rig["weather_gear_built"] = true
+	var shadow_mode := GeometryInstance3D.SHADOW_CASTING_SETTING_ON if bool(rig.get("cast_shadow", false)) else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var is_child_rig := str(rig.get("body_type", "")) == "child"
+
+	if uses_poncho:
+		var cape_h: Node3D = rig.get("poncho_cape_holder") as Node3D
+		var hood_h: Node3D = rig.get("poncho_hood_holder") as Node3D
+		if cape_h != null:
+			var mi_c := MeshInstance3D.new()
+			mi_c.name = "RainPonchoCape"
+			mi_c.cast_shadow = shadow_mode
+			mi_c.mesh = _get_or_build_poncho_cape_mesh()
+			mi_c.position = Vector3(0.0, -0.06, 0.01)
+			cape_h.add_child(mi_c)
+			cape_h.visible = false
+		if hood_h != null:
+			var mi_h := MeshInstance3D.new()
+			mi_h.name = "RainPonchoHood"
+			mi_h.cast_shadow = shadow_mode
+			mi_h.mesh = _get_or_build_poncho_hood_mesh()
+			mi_h.position = Vector3(0.0, 0.095, 0.015)
+			hood_h.add_child(mi_h)
+			hood_h.visible = false
+	else:
+		var umb_h: Node3D = rig.get("umbrella_holder") as Node3D
+		if umb_h != null:
+			var cidx := posmod(umbrella_color_idx, UMBRELLA_COLORS.size())
+			var mi_u := MeshInstance3D.new()
+			mi_u.name = "RainUmbrella_%d" % cidx
+			mi_u.cast_shadow = shadow_mode
+			mi_u.mesh = _get_or_build_umbrella_mesh(cidx)
+			# HandR +Y points forward (-Z) when elbow is bent +1.56 rad -> +PI/2 around X stands shaft strictly VERTICAL (+Y)!
+			mi_u.position = Vector3(-0.04, 0.02, 0.04)
+			mi_u.rotation = Vector3(1.56, 0.0, -0.10)
+			if is_child_rig:
+				mi_u.scale = Vector3(0.84, 0.84, 0.84)
+			umb_h.add_child(mi_u)
+			umb_h.visible = false
+
+
+static func set_weather_gear(rig: Dictionary, mode: String) -> void:
+	if rig.is_empty():
+		return
+	var m := mode if (mode == "umbrella" or mode == "poncho") else "none"
+	if str(rig.get("weather_gear", "none")) == m:
+		return
+	rig["weather_gear"] = m
+	var umb_h: Node3D = rig.get("umbrella_holder") as Node3D
+	var cape_h: Node3D = rig.get("poncho_cape_holder") as Node3D
+	var hood_h: Node3D = rig.get("poncho_hood_holder") as Node3D
+	if umb_h != null:
+		umb_h.visible = (m == "umbrella")
+	if cape_h != null:
+		cape_h.visible = (m == "poncho")
+	if hood_h != null:
+		hood_h.visible = (m == "poncho")
+
+
+static func _get_or_build_umbrella_mesh(color_idx: int) -> ArrayMesh:
+	var idx := posmod(color_idx, UMBRELLA_COLORS.size())
+	if _umbrella_mesh_cache.has(idx):
+		return _umbrella_mesh_cache[idx] as ArrayMesh
+
+	var mesh := ArrayMesh.new()
+	var m_shaft := _make_cached_mat("umb_shaft", Color(0.18, 0.20, 0.24), "", false, 0.34, 0.65)
+	var m_handle := _make_cached_mat("umb_handle", Color(0.38, 0.22, 0.12), "", false, 0.56, 0.05)
+	var base_c := UMBRELLA_COLORS[idx]
+	var m_canopy := _make_cached_mat("umb_can_%d" % idx, base_c, "", false, 0.32, 0.04)
+	m_canopy.cull_mode = BaseMaterial3D.CULL_DISABLED
+	m_canopy.backlight_enabled = true
+	m_canopy.backlight = base_c * 0.55
+	var alt_c := base_c.lightened(0.32) if idx == 3 else base_c.darkened(0.10)
+	var m_canopy_alt := _make_cached_mat("umb_can_alt_%d" % idx, alt_c, "", false, 0.32, 0.04)
+	m_canopy_alt.cull_mode = BaseMaterial3D.CULL_DISABLED
+	m_canopy_alt.backlight_enabled = true
+	m_canopy_alt.backlight = alt_c * 0.55
+
+	# Curved handle grip + slim metal shaft (0.0 -> 0.78m) + tip finial
+	_append_cyl(mesh, Vector3(0.0, -0.04, 0.0), 0.016, 0.016, 0.12, m_handle, 8)
+	_append_cyl(mesh, Vector3(0.0, 0.39, 0.0), 0.009, 0.009, 0.78, m_shaft, 8)
+	_append_cyl(mesh, Vector3(0.0, 0.88, 0.0), 0.004, 0.014, 0.09, m_shaft, 8)
+
+	# 8-rib gently domed umbrella canopy (radius 0.56m, peak at y=0.84, skirt rim at y=0.66)
+	var segs := 8
+	var r_mid := 0.34
+	var r_rim := 0.56
+	var y_top := 0.84
+	var y_mid := 0.77
+	var y_rim := 0.65
+	for si in range(segs):
+		var a0 := (float(si) / float(segs)) * TAU
+		var a1 := (float(si + 1) / float(segs)) * TAU
+		var c0 := cos(a0)
+		var s0 := sin(a0)
+		var c1 := cos(a1)
+		var s1 := sin(a1)
+		var p_top := Vector3(0.0, y_top, 0.0)
+		var p_m0 := Vector3(c0 * r_mid, y_mid, s0 * r_mid)
+		var p_m1 := Vector3(c1 * r_mid, y_mid, s1 * r_mid)
+		var p_r0 := Vector3(c0 * r_rim, y_rim, s0 * r_rim)
+		var p_r1 := Vector3(c1 * r_rim, y_rim, s1 * r_rim)
+		var seg_mat := m_canopy if (si % 2 == 0) else m_canopy_alt
+		var st := SurfaceTool.new()
+		st.begin(Mesh.PRIMITIVE_TRIANGLES)
+		st.set_material(seg_mat)
+		# Upper dome wedge
+		var n_up := (p_m1 - p_top).cross(p_m0 - p_top).normalized()
+		st.set_normal(n_up)
+		st.add_vertex(p_top)
+		st.add_vertex(p_m1)
+		st.add_vertex(p_m0)
+		# Lower skirt quad (2 tris)
+		var n_lo := (p_r1 - p_m0).cross(p_r0 - p_m0).normalized()
+		st.set_normal(n_lo)
+		st.add_vertex(p_m0)
+		st.add_vertex(p_m1)
+		st.add_vertex(p_r1)
+		st.add_vertex(p_m0)
+		st.add_vertex(p_r1)
+		st.add_vertex(p_r0)
+		st.commit(mesh)
+
+	_umbrella_mesh_cache[idx] = mesh
+	return mesh
+
+
+static func _get_or_build_poncho_cape_mesh() -> ArrayMesh:
+	if _poncho_cape_mesh_cache != null:
+		return _poncho_cape_mesh_cache
+	var mesh := ArrayMesh.new()
+	# Military olive-drab waterproof PVC rain poncho (wet glossy sheen)
+	var m_poncho := _make_cached_mat("mil_poncho", Color(0.22, 0.34, 0.19), "", false, 0.34, 0.06)
+	m_poncho.cull_mode = BaseMaterial3D.CULL_DISABLED
+	var m_trim := _make_cached_mat("mil_poncho_trim", Color(0.16, 0.25, 0.14), "", false, 0.42, 0.04)
+	# Flared shoulder-to-thigh waterproof cloak draping cleanly over torso & upper arms
+	_append_cyl(mesh, Vector3(0.0, -0.02, 0.0), 0.23, 0.34, 0.42, m_poncho, 14)
+	_append_cyl(mesh, Vector3(0.0, -0.34, 0.0), 0.34, 0.39, 0.30, m_poncho, 14)
+	# Wide rain-shedding shoulder mantle & collar
+	_append_cyl(mesh, Vector3(0.0, 0.18, 0.0), 0.13, 0.26, 0.12, m_trim, 14)
+	_poncho_cape_mesh_cache = mesh
+	return mesh
+
+
+static func _get_or_build_poncho_hood_mesh() -> ArrayMesh:
+	if _poncho_hood_mesh_cache != null:
+		return _poncho_hood_mesh_cache
+	var mesh := ArrayMesh.new()
+	var m_hood := _make_cached_mat("mil_poncho_hood", Color(0.22, 0.34, 0.19), "", false, 0.34, 0.06)
+	m_hood.cull_mode = BaseMaterial3D.CULL_DISABLED
+	# Draped waterproof rain hood sitting cleanly over head/cap leaving face open (-Z)
+	_append_sphere(mesh, Vector3(0.0, 0.02, 0.025), 0.152, m_hood, 12, 8)
+	_append_box(mesh, Vector3(0.0, 0.12, -0.085), Vector3(0.22, 0.022, 0.11), m_hood, Vector3(0.18, 0.0, 0.0))
+	_poncho_hood_mesh_cache = mesh
+	return mesh
 
 
 static func is_seated_activity(activity: String) -> bool:
@@ -1350,6 +1542,18 @@ static func apply_pose(
 			head_e.y += clamped_yaw * 0.65
 		neck_e.x += clamped_pitch * 0.35
 		head_e.x += clamped_pitch * 0.65
+
+	# V3.0 Wave 4: Natural shoulder-level right-arm umbrella grip pose (NEVER open while seated/sleeping/volleyball!)
+	if str(rig.get("weather_gear", "none")) == "umbrella":
+		var umb_holder: Node3D = rig.get("umbrella_holder") as Node3D
+		var allow_open := (not is_seated_activity(activity)) and activity != "sleep_lie" and activity != "volleyball_play" and activity != "pushup"
+		if umb_holder != null and umb_holder.visible != allow_open:
+			umb_holder.visible = allow_open
+		if allow_open and activity != "salute":
+			var u_sway := sin(t * 2.2) * 0.03
+			arm_r_e = Vector3(0.44 + u_sway, 0.0, -0.10)
+			fore_r_e = Vector3(1.12 - u_sway * 0.5, 0.0, 0.08)
+			hand_r_e = Vector3(0.0, 0.0, 0.0)
 
 	# Apply ALL 17 BONES cleanly with smooth Quaternion SLERP blending!
 	var b_a := clampf(blend_alpha, 0.02, 1.0)
