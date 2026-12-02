@@ -98,6 +98,7 @@ var _clue_idx: int = 0
 var _fishing_town: Node = null
 var _rainbow_timer: float = 0.0
 var _last_flag_bugle_day: int = -1
+var _last_gift_pickup_day: int = -1
 
 
 func _ready() -> void:
@@ -226,6 +227,15 @@ func issue_storm_prep_action(prep_id: String) -> String:
 # 2. HQ-561 MAINLAND GIFTS & LETTERS CHAIN (4 PARCELS)
 # ==============================================================================
 func start_hq561_gift_chain() -> String:
+	if _last_gift_pickup_day == GameState.day_count:
+		var cd_msg := "📦 Hôm nay Đảo Trưởng đã tiếp nhận đủ 4 kiện quà HQ-561 rồi! Hãy trao tận tay bà con & chiến sĩ hoặc chờ chuyến tàu ngày mai."
+		life_event_announced.emit(cd_msg)
+		return cd_msg
+	if IslandCommandManager != null and not IslandCommandManager.is_hq561_available_for_gifts():
+		var wait_msg := "🚢 Tàu tiếp tế HQ-561 hiện đang ngoài khơi! Hãy chờ tàu cập Cảng Đất Liền (08:30–11:30 / 15:00–18:00) hoặc mở Tablet → Chỉ Huy gọi chuyến tiếp tế khẩn cấp."
+		life_event_announced.emit(wait_msg)
+		return wait_msg
+	_last_gift_pickup_day = GameState.day_count
 	gift_chain_active = true
 	for k in gift_parcels.keys():
 		gift_parcels[k]["delivered"] = false
@@ -233,7 +243,7 @@ func start_hq561_gift_chain() -> String:
 	unlock_diary("d13")
 	if AudioManager != null:
 		AudioManager.play_ship_horn()
-	var msg := "📦 Đã tiếp nhận 4 kiện Quà & Thư Đất Liền từ tàu HQ-561! Hãy trao tận tay Trường Học, Thị Trấn, Âu Tàu và DK1/15!"
+	var msg := "📦 Đã tiếp nhận 4 kiện Quà & Thư Đất Liền từ tàu HQ-561! Hãy vào phòng tương tác hoặc trò chuyện trao tận tay Trường Học, Thị Trấn, Âu Tàu và DK1/15!"
 	life_event_announced.emit(msg)
 	life_data_changed.emit()
 	return msg
@@ -245,9 +255,11 @@ func deliver_gift_parcel(parcel_key: String) -> String:
 	var p: Dictionary = gift_parcels[parcel_key]
 	if bool(p["delivered"]):
 		return ""
+	if int(GameState.inventory.get("mainland_gifts", 0)) <= 0:
+		return ""
 	p["delivered"] = true
-	gift_chain_active = true
 	GameState.add_inventory("mainland_gifts", -1)
+	gift_chain_active = (get_delivered_gift_count() < gift_parcels.size())
 	GameState.add_prestige(4.0)
 	GameState.add_morale(5.0)
 	match parcel_key:
@@ -371,6 +383,7 @@ func export_save_dict() -> Dictionary:
 	return {
 		"storm_completed_count": storm_completed_count,
 		"gift_chain_active": gift_chain_active,
+		"last_gift_pickup_day": _last_gift_pickup_day,
 		"gifts_done": gifts_done,
 		"civic_done": civ_done,
 		"unlocked_diary_ids": unlocked_diary_ids,
@@ -379,10 +392,24 @@ func export_save_dict() -> Dictionary:
 
 
 func import_save_dict(d: Dictionary) -> void:
+	# Always cleanly clear transient storm / rainbow state before restoring save!
+	storm_stage = 0
+	storm_timer = 0.0
+	_rainbow_timer = 0.0
+	storm_prep_boats = false
+	storm_prep_roofs = false
+	storm_prep_rescue = false
+	rainbow_visibility_changed.emit(false)
+	storm_stage_changed.emit(0, STORM_STAGE_NAMES[0])
+	if _fishing_town != null and _fishing_town.has_method("set_storm_shelter_active"):
+		_fishing_town.call("set_storm_shelter_active", false)
+
 	if d.is_empty():
+		life_data_changed.emit()
 		return
 	storm_completed_count = int(d.get("storm_completed_count", 0))
 	gift_chain_active = bool(d.get("gift_chain_active", false))
+	_last_gift_pickup_day = int(d.get("last_gift_pickup_day", -1))
 	fish_caught_count = int(d.get("fish_caught_count", 0))
 	var gdone: Array = d.get("gifts_done", [])
 	for k in gift_parcels.keys():

@@ -20,6 +20,7 @@ var _villa_window_mat: StandardMaterial3D = null
 var _bollard_glow_mat: StandardMaterial3D = null
 var _foliage_mats: Array[ShaderMaterial] = []
 var _bang_vuong_flower_mat: ShaderMaterial = null
+var _bang_vuong_flowers_mm: MultiMeshInstance3D = null
 
 var _m_wood_deck: StandardMaterial3D = null
 var _m_wood_dark: StandardMaterial3D = null
@@ -40,6 +41,7 @@ func _ready() -> void:
 	_build_sea_view_deck_and_tea_set()
 	_build_porch_volumetric_lanterns()
 	_build_corner_bang_vuong_tree()
+	WorldBuilderUtils.batch_static_meshes(self, 150.0)
 	_sync_night_and_wind()
 
 
@@ -54,33 +56,27 @@ func get_door_world_pos() -> Vector3:
 
 
 func _init_villa_materials() -> void:
-	_m_wood_deck = StandardMaterial3D.new()
-	_m_wood_deck.albedo_color = Color(0.56, 0.38, 0.23)
-	_m_wood_deck.roughness = 0.78
+	_m_wood_deck = WorldBuilderUtils.get_mat("wood_deck")
 
 	_m_wood_dark = StandardMaterial3D.new()
-	_m_wood_dark.albedo_color = Color(0.32, 0.20, 0.12)
-	_m_wood_dark.roughness = 0.72
+	_m_wood_dark.albedo_color = Color(0.62, 0.56, 0.52)
+	WorldBuilderUtils.apply_pbr_set(_m_wood_dark, "wood_interior", Vector3(0.65, 0.65, 0.65), 0.90, 0.95)
 
 	_m_wood_trim = StandardMaterial3D.new()
-	_m_wood_trim.albedo_color = Color(0.45, 0.28, 0.16)
-	_m_wood_trim.roughness = 0.76
+	_m_wood_trim.albedo_color = Color(0.90, 0.84, 0.78)
+	WorldBuilderUtils.apply_pbr_set(_m_wood_trim, "wood_deck", Vector3(0.55, 0.55, 0.55), 0.95, 0.95)
 
 	_m_shutter_teal = StandardMaterial3D.new()
 	_m_shutter_teal.albedo_color = Color(0.14, 0.36, 0.42)
-	_m_shutter_teal.roughness = 0.65
+	_m_shutter_teal.roughness = 0.62
 
-	_m_stone_path = StandardMaterial3D.new()
-	_m_stone_path.albedo_color = Color(0.84, 0.80, 0.72)
-	_m_stone_path.roughness = 0.86
+	_m_stone_path = WorldBuilderUtils.get_mat("plaza")
 
 	_m_ceramic = StandardMaterial3D.new()
-	_m_ceramic.albedo_color = Color(0.95, 0.96, 0.98)
-	_m_ceramic.roughness = 0.25
+	_m_ceramic.albedo_color = Color(0.88, 0.89, 0.91)
+	_m_ceramic.roughness = 0.24
 
-	_m_hedge = StandardMaterial3D.new()
-	_m_hedge.albedo_color = Color(0.16, 0.44, 0.18)
-	_m_hedge.roughness = 0.88
+	_m_hedge = WorldBuilderUtils.get_mat("crop_green")
 
 	_villa_window_mat = StandardMaterial3D.new()
 	_villa_window_mat.albedo_color = Color(0.24, 0.35, 0.44)
@@ -109,16 +105,14 @@ func _build_courtyard_and_walkway() -> void:
 	add_child(yard)
 
 	# Subtle manicured coastal lawn bed keeping exact Y=0.02 cleanly above base terrain
-	var lawn_mat := StandardMaterial3D.new()
-	lawn_mat.albedo_color = Color(0.20, 0.47, 0.18)
-	lawn_mat.roughness = 0.92
+	var lawn_mat := WorldBuilderUtils.get_mat("tropical_grass")
 	WorldBuilderUtils.add_box(yard, Vector3(0.0, -0.02, 0.0), Vector3(22.4, 0.08, 18.4), lawn_mat, false, false)
 
-	# Stone walkway connecting West Island Path (-11.8, -1.2) -> Villa Front Porch Steps (-6.4, -1.2)
+	# Stone walkway connecting West Island Path (-11.8, -1.2) -> Villa Front Porch Steps (-6.4, -1.2) [z in -2.4..0.0]
 	WorldBuilderUtils.add_box(yard, Vector3(-9.0, 0.04, -1.2), Vector3(5.6, 0.08, 2.4), _m_stone_path, false, false)
 
-	# Stone driveway/footpath connecting North-West Jeep Gate (-8.6, -9.5) -> Front Walkway (-8.6, -1.2)
-	WorldBuilderUtils.add_box(yard, Vector3(-8.6, 0.04, -5.3), Vector3(2.8, 0.08, 8.4), _m_stone_path, false, false)
+	# Stone driveway/footpath connecting North-West Jeep Gate (-8.6, -9.5) -> Front Walkway edge (-8.6, -2.4) [no Z-fighting overlap!]
+	WorldBuilderUtils.add_box(yard, Vector3(-8.6, 0.04, -5.95), Vector3(2.8, 0.08, 7.1), _m_stone_path, false, false)
 
 	# Decorative stone stepping pavers curving from porch down toward the sea-view lawn
 	var paver_mesh := BoxMesh.new()
@@ -565,7 +559,7 @@ func _build_porch_volumetric_lanterns() -> void:
 	cone_shader.code = """
 shader_type spatial;
 render_mode blend_add, depth_draw_never, cull_disabled, unshaded;
-uniform vec4 u_color : source_color = vec4(1.0, 0.86, 0.52, 0.26);
+uniform vec4 u_color : source_color = vec4(1.0, 0.86, 0.52, 0.17);
 uniform float u_intensity = 0.0;
 void fragment() {
 	float along = clamp(1.0 - UV.y, 0.0, 1.0);
@@ -621,64 +615,62 @@ func _build_corner_bang_vuong_tree() -> void:
 	WorldBuilderUtils.add_box(tree, Vector3(0.0, 0.56, 0.0), Vector3(2.24, 0.08, 2.24), _m_wood_dark, false, false)
 	WorldBuilderUtils.add_box(tree, Vector3(0.0, 0.53, 0.0), Vector3(1.86, 0.06, 1.86), m_soil, false, false)
 
-	# Sculpted Bang Vuong trunk & primary branches
-	WorldBuilderUtils.add_cylinder(tree, Vector3(0.0, 1.85, 0.0), 0.19, 0.30, 2.70, m_bark, true, true, 10)
-	var br1 := WorldBuilderUtils.add_cylinder(tree, Vector3(-0.55, 3.05, -0.20), 0.10, 0.15, 1.40, m_bark, false, true, 8)
-	br1.rotation = Vector3(0.18, 0.0, 0.55)
-	var br2 := WorldBuilderUtils.add_cylinder(tree, Vector3(0.50, 3.15, 0.30), 0.10, 0.14, 1.35, m_bark, false, true, 8)
-	br2.rotation = Vector3(-0.22, 0.0, -0.52)
+	# Sculpted Bang Vuong trunk & 4 angled primary bark boughs visible naturally under the airy umbrella canopy
+	WorldBuilderUtils.add_cylinder(tree, Vector3(0.0, 1.75, 0.0), 0.18, 0.29, 2.50, m_bark, true, true, 10)
+	var br1 := WorldBuilderUtils.add_cylinder(tree, Vector3(-0.56, 3.05, -0.22), 0.08, 0.14, 1.38, m_bark, false, true, 8)
+	br1.rotation = Vector3(0.18, 0.0, 0.56)
+	var br2 := WorldBuilderUtils.add_cylinder(tree, Vector3(0.52, 3.12, 0.28), 0.08, 0.13, 1.34, m_bark, false, true, 8)
+	br2.rotation = Vector3(-0.22, 0.0, -0.54)
+	var br3 := WorldBuilderUtils.add_cylinder(tree, Vector3(-0.20, 3.08, 0.52), 0.075, 0.12, 1.28, m_bark, false, true, 8)
+	br3.rotation = Vector3(-0.52, 0.0, 0.18)
+	var br4 := WorldBuilderUtils.add_cylinder(tree, Vector3(0.24, 3.10, -0.50), 0.075, 0.12, 1.26, m_bark, false, true, 8)
+	br4.rotation = Vector3(0.50, 0.0, -0.20)
 
-	# Glossy GPU-swaying Bang Vuong foliage clusters (radius kept <= 2.1m so canopy stays inside plot!)
-	var leaf_mat := _make_foliage_wind_mat(Color(0.18, 0.55, 0.22), Color(0.38, 0.74, 0.34), 0.10, 1.4, 0.50, 0.40)
-	var lobe_mesh := SphereMesh.new()
-	lobe_mesh.radius = 1.45
-	lobe_mesh.height = 1.65
-	lobe_mesh.radial_segments = 12
-	lobe_mesh.rings = 6
-	lobe_mesh.material = leaf_mat
+	# Glossy GPU-swaying alpha-cutout Bang Vuong 24-card umbrella canopy (radius <= 2.05m, cleanly inside plot!)
+	var leaf_mat := _make_foliage_wind_mat(Color(1.0, 1.0, 1.0), Color(0.42, 0.76, 0.30), 0.09, 1.4, 0.46, 0.36)
+	var leaf_tex := FloraMultiMesh.load_foliage_tex("bang_vuong_leaf.png")
+	if leaf_tex != null:
+		leaf_mat.set_shader_parameter("u_albedo_tex", leaf_tex)
+		leaf_mat.set_shader_parameter("u_use_texture", true)
+		leaf_mat.set_shader_parameter("u_alpha_scissor", 0.44)
+	var canopy_mesh := FloraMultiMesh.build_bang_vuong_canopy_mesh(0.58, 3.72)
+	canopy_mesh.surface_set_material(0, leaf_mat)
+	var canopy_xf: Array[Transform3D] = [Transform3D.IDENTITY]
+	WorldBuilderUtils.create_multimesh(tree, "BangVuongCanopy", canopy_mesh, canopy_xf, true, 260.0)
 
-	var lobe_pts: Array[Array] = [
-		[Vector3(0.0, 3.85, 0.0), Vector3(1.18, 0.95, 1.18)],
-		[Vector3(-0.92, 3.50, -0.35), Vector3(0.88, 0.76, 0.85)],
-		[Vector3(0.86, 3.58, 0.42), Vector3(0.85, 0.74, 0.88)],
-		[Vector3(-0.25, 3.45, 0.82), Vector3(0.82, 0.72, 0.80)],
-		[Vector3(0.35, 3.48, -0.78), Vector3(0.82, 0.72, 0.80)],
-	]
-	var lobe_xf: Array[Transform3D] = []
-	for lp in lobe_pts:
-		lobe_xf.append(Transform3D(Basis.IDENTITY.scaled(lp[1]), lp[0]))
-	WorldBuilderUtils.create_multimesh(tree, "BangVuongCanopy", lobe_mesh, lobe_xf, true, 260.0)
-
-	# Hanging square Qua Bang Vuong fruits
-	var fruit_mat := _make_foliage_wind_mat(Color(0.46, 0.66, 0.24), Color(0.58, 0.74, 0.30), 0.13, 1.7, 0.56, 0.25)
-	var fruit_mesh := CylinderMesh.new()
-	fruit_mesh.top_radius = 0.06
-	fruit_mesh.bottom_radius = 0.16
-	fruit_mesh.height = 0.28
-	fruit_mesh.radial_segments = 4
-	fruit_mesh.material = fruit_mat
+	# Hanging 4-sided lantern square Qua Bang Vuong fruits
+	var fruit_mat := _make_foliage_wind_mat(Color(0.44, 0.64, 0.22), Color(0.56, 0.74, 0.28), 0.12, 1.7, 0.56, 0.24)
+	var fruit_mesh := FloraMultiMesh.build_bang_vuong_fruit_mesh(0.84)
+	fruit_mesh.surface_set_material(0, fruit_mat)
 	var fruit_xf: Array[Transform3D] = []
 	for fi in range(6):
 		var ang := (float(fi) / 6.0) * TAU + 0.3
-		fruit_xf.append(Transform3D(Basis(Vector3.UP, ang), Vector3(cos(ang) * 1.15, 2.95, sin(ang) * 1.15)))
+		fruit_xf.append(Transform3D(Basis(Vector3.UP, ang), Vector3(cos(ang) * 1.12, 3.02, sin(ang) * 1.12)))
 	WorldBuilderUtils.create_multimesh(tree, "BangVuongFruits", fruit_mesh, fruit_xf, false, 180.0)
 
-	# Night-blooming Hoa Bang Vuong glowing star blossoms (18:30 - 05:30!)
+	# Night-blooming Hoa Bang Vuong crossed star-burst blossom cards (open & glow 18:30 - 05:30!)
 	_bang_vuong_flower_mat = _make_foliage_wind_mat(
-		Color(0.98, 0.94, 0.96), Color(1.0, 0.84, 0.90),
-		0.14, 1.9, 0.42, 0.32, 0.90, 2.75, Color(1.0, 0.86, 0.95)
+		Color(1.0, 1.0, 1.0), Color(1.0, 0.80, 0.92),
+		0.13, 1.85, 0.42, 0.28, 0.28, 1.35, Color(1.0, 0.80, 0.94)
 	)
-	var flower_mesh := SphereMesh.new()
-	flower_mesh.radius = 0.24
-	flower_mesh.height = 0.30
-	flower_mesh.radial_segments = 7
-	flower_mesh.rings = 4
-	flower_mesh.material = _bang_vuong_flower_mat
+	var flower_tex := FloraMultiMesh.load_foliage_tex("bang_vuong_flower.png")
+	if flower_tex != null:
+		_bang_vuong_flower_mat.set_shader_parameter("u_albedo_tex", flower_tex)
+		_bang_vuong_flower_mat.set_shader_parameter("u_use_texture", true)
+		_bang_vuong_flower_mat.set_shader_parameter("u_alpha_scissor", 0.34)
+	var flower_mesh := FloraMultiMesh.build_bang_vuong_flower_mesh(0.28)
+	flower_mesh.surface_set_material(0, _bang_vuong_flower_mat)
 	var flower_xf: Array[Transform3D] = []
-	for fli in range(8):
-		var ang := (float(fli) / 8.0) * TAU + 0.15
-		flower_xf.append(Transform3D(Basis.IDENTITY, Vector3(cos(ang) * 1.38, 3.65 + sin(float(fli) * 1.7) * 0.35, sin(ang) * 1.38)))
-	WorldBuilderUtils.create_multimesh(tree, "BangVuongFlowers", flower_mesh, flower_xf, false, 200.0)
+	for fli in range(10):
+		var ang := (float(fli) / 10.0) * TAU + 0.15
+		var rad := 1.42 if (fli % 2 == 0) else 1.18
+		var fy := 3.68 + sin(float(fli) * 1.7) * 0.34
+		flower_xf.append(Transform3D(
+			Basis.from_euler(Vector3(0.18 * sin(float(fli)), ang, 0.18 * cos(float(fli)))),
+			Vector3(cos(ang) * rad, fy, sin(ang) * rad)
+		))
+	_bang_vuong_flowers_mm = WorldBuilderUtils.create_multimesh(tree, "BangVuongFlowers", flower_mesh, flower_xf, false, 200.0)
+	_bang_vuong_flowers_mm.visible = false
 
 
 func _make_foliage_wind_mat(
@@ -729,3 +721,5 @@ func _sync_night_and_wind() -> void:
 		fm.set_shader_parameter("u_wind_strength", wind_f)
 	if _bang_vuong_flower_mat != null:
 		_bang_vuong_flower_mat.set_shader_parameter("u_night_bloom", bloom_f)
+	if _bang_vuong_flowers_mm != null:
+		_bang_vuong_flowers_mm.visible = (bloom_f > 0.01)

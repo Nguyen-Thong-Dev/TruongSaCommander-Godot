@@ -29,7 +29,7 @@ const HQ015_PATROL_LOOP: Array[Vector2] = [
 
 const HQ015_SINHTON_LOOP: Array[Vector2] = [
 	Vector2(540.0, 140.0),
-	Vector2(1060.0, 290.0),
+	Vector2(1160.0, 480.0),
 	Vector2(1480.0, 440.0),
 	Vector2(1460.0, 140.0),
 	Vector2(980.0, 110.0),
@@ -145,6 +145,7 @@ func _build_hq015_frigate() -> void:
 	_hq015_hull = Node3D.new()
 	_hq015_hull.name = "HullPivot"
 	_hq015_root.add_child(_hq015_hull)
+	_add_basic_ship_collider(_hq015_hull, "HQ015HullCollider", Vector3(13.5, 9.0, 102.0), Vector3(0.0, 2.0, 0.0))
 
 	var glb_path := "res://assets/models/TauKhuTruc.glb"
 	if ResourceLoader.exists(glb_path):
@@ -211,6 +212,107 @@ func get_fleet_world_positions() -> Dictionary:
 func call_hq561_urgent_supply() -> void:
 	_hq561_urgent_timer = 110.0
 	hq561_announcement.emit("Tàu HQ-561 nhận lệnh khẩn! Đang cập Cảng Đất Liền (-66, -18) giao quà & hàng tiếp tế!")
+
+
+func is_hq561_available_for_gifts() -> bool:
+	return _hq561_phase == "berthed" or _hq561_urgent_timer > 0.0
+
+
+func get_fleet_save_state() -> Dictionary:
+	return {
+		"hq015_mode": _hq015_mode,
+		"hq015_pos": [_hq015_pos.x, _hq015_pos.y],
+		"hq015_yaw": _hq015_yaw,
+		"hq015_wp_idx": _hq015_wp_idx,
+		"hq377_patrol": _hq377_on_patrol,
+		"hq377_pos": [_hq377_pos.x, _hq377_pos.y],
+		"hq377_yaw": _hq377_yaw,
+		"hq377_wp_idx": _hq377_wp_idx,
+		"hq377_docking": _hq377_docking,
+	}
+
+
+func restore_fleet_save_state(st: Dictionary) -> void:
+	if st.is_empty():
+		return
+	_hq015_mode = str(st.get("hq015_mode", "patrol"))
+	var p15: Array = st.get("hq015_pos", [])
+	if p15.size() >= 2:
+		_hq015_pos = Vector2(float(p15[0]), float(p15[1]))
+	_hq015_yaw = float(st.get("hq015_yaw", _hq015_yaw))
+	_hq015_wp_idx = int(st.get("hq015_wp_idx", 1))
+	_hq377_on_patrol = bool(st.get("hq377_patrol", false))
+	var p377: Array = st.get("hq377_pos", [])
+	if p377.size() >= 2:
+		_hq377_pos = Vector2(float(p377[0]), float(p377[1]))
+	_hq377_yaw = float(st.get("hq377_yaw", HQ377_BERTH_YAW))
+	_hq377_wp_idx = clampi(int(st.get("hq377_wp_idx", 0)), 0, HQ377_DK1_ROUTE.size() - 1)
+	_hq377_docking = bool(st.get("hq377_docking", false))
+	_hq015_speed = 0.0
+	_hq377_speed = 0.0
+	_apply_ship_buoyancy(_hq015_root, _hq015_hull, _hq015_pos, _hq015_yaw, 0.24, 0.06, 1.0)
+	_apply_ship_buoyancy(_hq377_root, _hq377_hull, _hq377_pos, _hq377_yaw, 0.36, 0.10, 1.0)
+
+
+func _add_basic_ship_collider(parent: Node3D, body_name: String, box_size: Vector3, offset: Vector3) -> void:
+	var sb := StaticBody3D.new()
+	sb.name = body_name
+	sb.collision_layer = 1
+	sb.collision_mask = 0
+	sb.position = offset
+	var col := CollisionShape3D.new()
+	var sh := BoxShape3D.new()
+	sh.size = box_size
+	col.shape = sh
+	sb.add_child(col)
+	parent.add_child(sb)
+
+
+func _avoid_marine_obstacles(p: Vector2, ship_margin: float, check_main_shelf: bool = true) -> Vector2:
+	var out := p
+	# 1. Main Truong Sa island shelf
+	if check_main_shelf and _ocean_physics != null and _ocean_physics.get_normalized_island_t(out.x, out.y) < 1.28:
+		var island_c: Vector2 = _ocean_physics.ISLAND_CENTER
+		var rel := out - island_c
+		var a := atan2(rel.y, rel.x)
+		out = island_c + rel.normalized() * (float(_ocean_physics.truong_sa_shore_radius(a)) * 1.285)
+	# 2. South Naval Causeway [6..22, -108..-10]
+	var cx0 := 6.0 - ship_margin
+	var cx1 := 22.0 + ship_margin
+	var cz0 := -108.0 - ship_margin
+	var cz1 := -10.0 + ship_margin
+	if out.x > cx0 and out.x < cx1 and out.y > cz0 and out.y < cz1:
+		var dl := out.x - cx0
+		var dr := cx1 - out.x
+		var ds := cz1 - out.y
+		var m := minf(minf(dl, dr), ds)
+		if m == dl:
+			out.x = cx0
+		elif m == dr:
+			out.x = cx1
+		else:
+			out.y = cz1
+	# 3. DK1/15 pilings
+	var dk_rel := out - DK1_POS
+	var dk_min := 28.0 + ship_margin
+	if dk_rel.length() < dk_min and dk_rel.length() > 0.001:
+		out = DK1_POS + dk_rel.normalized() * dk_min
+	# 4. 3 Satellite Islands (oval shoreline + ship draft margin)
+	for isl in [
+		[Vector2(-720.0, -1650.0), 92.0 + ship_margin, 62.0 + ship_margin],
+		[Vector2(1320.0, 340.0), 78.0 + ship_margin, 50.0 + ship_margin],
+		[Vector2(-1350.0, -280.0), 86.0 + ship_margin, 56.0 + ship_margin],
+	]:
+		var ic: Vector2 = isl[0]
+		var irx: float = isl[1]
+		var irz: float = isl[2]
+		var d := out - ic
+		var ne := Vector2(d.x / irx, d.y / irz)
+		var el := ne.length()
+		if el < 1.0 and el > 0.0001:
+			var pn := ne / el
+			out = ic + Vector2(pn.x * irx, pn.y * irz)
+	return out
 
 
 func _update_hq015(delta: float) -> void:
@@ -295,13 +397,8 @@ func _update_hq015(delta: float) -> void:
 		_hq015_speed = move_toward(_hq015_speed, desired_speed, 2.8 * delta)
 		var fwd := Vector2(-sin(_hq015_yaw), -cos(_hq015_yaw))
 		var next_p := _hq015_pos + fwd * _hq015_speed * delta
-		# Keep HQ-015 safely clear of island shelf
-		if _ocean_physics != null and _ocean_physics.get_normalized_island_t(next_p.x, next_p.y) < 1.28:
-			var island_c: Vector2 = _ocean_physics.ISLAND_CENTER
-			var rel := next_p - island_c
-			var a := atan2(rel.y, rel.x)
-			next_p = island_c + rel.normalized() * (float(_ocean_physics.truong_sa_shore_radius(a)) * 1.285)
-		_hq015_pos = next_p
+		# Keep HQ-015 safely clear of Truong Sa shelf, South Causeway, DK1 & 3 Satellite Islands!
+		_hq015_pos = _avoid_marine_obstacles(next_p, 28.0, true)
 
 	_apply_ship_buoyancy(_hq015_root, _hq015_hull, _hq015_pos, _hq015_yaw, 0.24, 0.06, clampf(delta * 5.0, 0.0, 1.0))
 	_update_wake_ribbon(_hq015_wake, _hq015_wake_mat, _hq015_speed, 14.0)
@@ -318,6 +415,7 @@ func _build_hq377_missile_craft() -> void:
 	_hq377_hull = Node3D.new()
 	_hq377_hull.name = "HullPivot"
 	_hq377_root.add_child(_hq377_hull)
+	_add_basic_ship_collider(_hq377_hull, "HQ377HullCollider", Vector3(9.4, 6.5, 52.0), Vector3(0.0, 2.0, 0.0))
 
 	var glb_path := "res://assets/models/TT400TP_HQ377.glb"
 	var loaded_glb := false
@@ -479,7 +577,9 @@ func _update_hq377(delta: float) -> void:
 					target_spd *= 0.45
 				_hq377_speed = move_toward(_hq377_speed, target_spd, 6.0 * delta)
 				var fwd := Vector2(-sin(_hq377_yaw), -cos(_hq377_yaw))
-				_hq377_pos += fwd * _hq377_speed * delta
+				var next_377 := _hq377_pos + fwd * _hq377_speed * delta
+				# Guard offshore patrol legs against Satellite Islands, South Causeway & DK1 pilings
+				_hq377_pos = _avoid_marine_obstacles(next_377, 18.0, _hq377_wp_idx >= 3 and _hq377_wp_idx <= 8)
 
 	_apply_ship_buoyancy(_hq377_root, _hq377_hull, _hq377_pos, _hq377_yaw, 0.36, 0.10, clampf(delta * 6.0, 0.0, 1.0))
 	_update_wake_ribbon(_hq377_wake, _hq377_wake_mat, _hq377_speed, 22.0)
@@ -496,6 +596,7 @@ func _build_hq561_supply_ship() -> void:
 	_hq561_hull = Node3D.new()
 	_hq561_hull.name = "HullPivot"
 	_hq561_root.add_child(_hq561_hull)
+	_add_basic_ship_collider(_hq561_hull, "HQ561HullCollider", Vector3(11.0, 7.5, 54.0), Vector3(0.0, 2.5, 0.0))
 
 	var glb_path := "res://assets/models/HQ561_Vessel.glb"
 	var loaded_glb := false
@@ -754,20 +855,23 @@ func _apply_ship_buoyancy(
 
 func _create_ship_wake_ribbon(parent: Node3D, width: float, length: float, z_offset: float) -> Array:
 	var wmat := StandardMaterial3D.new()
-	wmat.albedo_color = Color(0.90, 0.96, 1.0, 0.0)
+	wmat.albedo_color = Color(0.95, 0.98, 1.0, 0.0)
+	wmat.albedo_texture = WorldBuilderUtils.load_tex("wake_v_foam.png")
+	wmat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
 	wmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	wmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	wmat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
 	wmat.cull_mode = BaseMaterial3D.CULL_DISABLED
 
 	var pm := PlaneMesh.new()
-	pm.size = Vector2(width, length)
+	# Generous V-wake footprint so soft feathery Kelvin arms spread organically astern
+	pm.size = Vector2(width * 2.4, length * 1.15)
 	pm.material = wmat
 
 	var mi := MeshInstance3D.new()
 	mi.name = "SurfaceWakeRibbon"
 	mi.mesh = pm
-	mi.position = Vector3(0.0, 0.09, z_offset)
+	mi.position = Vector3(0.0, 0.11, z_offset)
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	mi.visibility_range_end = 1600.0
 	mi.visible = false
@@ -781,8 +885,8 @@ func _update_wake_ribbon(wake_node: MeshInstance3D, wake_mat: StandardMaterial3D
 	var ratio := clampf(speed / maxf(ref_speed, 1.0), 0.0, 1.0)
 	wake_node.visible = ratio > 0.06
 	if wake_node.visible:
-		wake_mat.albedo_color.a = ratio * 0.45
-		wake_node.scale = Vector3(0.75 + ratio * 0.4, 1.0, 0.45 + ratio * 0.85)
+		wake_mat.albedo_color.a = ratio * 0.72
+		wake_node.scale = Vector3(0.78 + ratio * 0.42, 1.0, 0.48 + ratio * 0.85)
 
 
 func _configure_metal_meshes(root: Node, vis_end: float) -> void:

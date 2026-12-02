@@ -124,18 +124,7 @@ var _ssn189: SSN189Submarine = null
 var _surface_fleet: SurfaceFleet = null
 var _casa212: Casa212Aviation = null
 var _ec225: HelicopterEC225 = null
-
-var _sfx_player: AudioStreamPlayer = null
-var _siren_wav: AudioStreamWAV = null
-var _sonar_wav: AudioStreamWAV = null
-
-
-func _ready() -> void:
-	_sfx_player = AudioStreamPlayer.new()
-	_sfx_player.name = "CommandSfxPlayer"
-	add_child(_sfx_player)
-	_siren_wav = _build_synth_wav(480.0, 740.0, 1.35, 2.2)
-	_sonar_wav = _build_synth_wav(1320.0, 1280.0, 0.45, 0.0)
+var _last_urgent_supply_day: int = -1
 
 
 func register_world_units(
@@ -164,15 +153,19 @@ func _process(delta: float) -> void:
 
 
 func play_sonar_ping() -> void:
-	if _sfx_player != null and _sonar_wav != null:
-		_sfx_player.stream = _sonar_wav
-		_sfx_player.play()
+	if AudioManager != null:
+		AudioManager.play_sonar_ping()
 
 
 func play_alert_siren() -> void:
-	if _sfx_player != null and _siren_wav != null:
-		_sfx_player.stream = _siren_wav
-		_sfx_player.play()
+	if AudioManager != null:
+		AudioManager.play_alert_siren()
+
+
+func is_hq561_available_for_gifts() -> bool:
+	if _surface_fleet != null and _surface_fleet.has_method("is_hq561_available_for_gifts"):
+		return bool(_surface_fleet.call("is_hq561_available_for_gifts"))
+	return false
 
 
 # ==============================================================================
@@ -184,9 +177,11 @@ func issue_garrison_order(order_id: String) -> String:
 		"combat_alert":
 			active_garrison_order = "combat_alert"
 			active_garrison_timer = 48.0
-			play_alert_siren()
 			if _marine_base != null:
+				# Siren is played once via combat_alert_changed -> main_world -> AudioManager
 				_marine_base.trigger_combat_alert(48.0, "Lệnh Đảo Trưởng")
+			else:
+				play_alert_siren()
 			if _living_ai != null:
 				_living_ai.set_garrison_order("combat_alert", 48.0)
 			if _island_traffic != null:
@@ -234,6 +229,8 @@ func issue_garrison_order(order_id: String) -> String:
 			GameState.add_morale(6.0)
 			var is_day := GameState.time_of_day >= 6.0 and GameState.time_of_day < 18.0
 			if is_day:
+				if IslandLifeEvents != null:
+					IslandLifeEvents.unlock_diary("d24")
 				GameState.set_gps_pin("Sân Bóng Chuyền 3v3", Vector3(-16.0, 2.52, -153.0), "🏐")
 				msg = "🏐 GIAO LƯU THỂ THAO: Mở trận Bóng chuyền 3v3 sôi nổi tại Sân trung tâm Quảng trường!"
 			else:
@@ -245,6 +242,32 @@ func issue_garrison_order(order_id: String) -> String:
 	garrison_order_changed.emit(active_garrison_order, get_garrison_order_label(active_garrison_order), active_garrison_timer)
 	command_announced.emit(msg)
 	return msg
+
+
+func restore_garrison_order(order_id: String, time_left: float) -> void:
+	if order_id.is_empty() or time_left <= 0.1:
+		clear_garrison_order_silent()
+		return
+	active_garrison_order = order_id
+	active_garrison_timer = time_left
+	if _living_ai != null:
+		_living_ai.set_garrison_order(order_id, time_left)
+	if _island_traffic != null:
+		var spd := 1.65 if order_id == "combat_alert" else (1.45 if order_id == "brigade_training" else 1.0)
+		_island_traffic.set_speed_multiplier(spd)
+	if order_id == "combat_alert" and _marine_base != null:
+		_marine_base.trigger_combat_alert(time_left, "Khôi phục Save")
+	garrison_order_changed.emit(active_garrison_order, get_garrison_order_label(active_garrison_order), active_garrison_timer)
+
+
+func clear_garrison_order_silent() -> void:
+	active_garrison_order = ""
+	active_garrison_timer = 0.0
+	if _living_ai != null:
+		_living_ai.set_garrison_order("", 0.0)
+	if _island_traffic != null:
+		_island_traffic.set_speed_multiplier(1.0)
+	garrison_order_changed.emit("", "Sinh hoạt 24h thường nhật", 0.0)
 
 
 func clear_garrison_order() -> String:
@@ -314,10 +337,13 @@ func issue_fleet_order(unit_id: String, mission_id: String) -> String:
 		"hq561":
 			if _surface_fleet != null:
 				_surface_fleet.call_hq561_urgent_supply()
-				GameState.add_inventory("mainland_gifts", 4)
-				GameState.add_inventory("fresh_veg", 4)
-				GameState.add_morale(5.0)
-				msg = "📦 Tàu HQ-561: Gọi chuyến hàng & quà đất liền khẩn cấp (+4 Quà đất liền, +4 Rau xanh, +5❤️)!"
+				if _last_urgent_supply_day != GameState.day_count:
+					_last_urgent_supply_day = GameState.day_count
+					GameState.add_inventory("fresh_veg", 4)
+					GameState.add_morale(5.0)
+					msg = "📦 Tàu HQ-561: Đã gọi chuyến tiếp tế khẩn cấp cập Cảng Đất Liền (+4 Rau xanh, +5❤️)! Đảo Trưởng có thể nhận 4 kiện Quà Đất Liền tại Cảng hoặc Tab Dân Vận."
+				else:
+					msg = "📦 Tàu HQ-561 đang triển khai chuyến tiếp tế khẩn cấp hôm nay về Cảng Đất Liền!"
 		"casa212":
 			if _casa212 != null:
 				_casa212.force_recon_sortie()
@@ -392,27 +418,3 @@ func complete_civic_task(task_id: String) -> bool:
 			civic_tasks_changed.emit()
 			return true
 	return false
-
-
-## Zero-asset procedural WAV synthesizer (16-bit PCM mono, 16kHz) for alarm siren & sonar ping!
-static func _build_synth_wav(f0: float, f1: float, dur_sec: float, sweep_hz: float) -> AudioStreamWAV:
-	var rate := 16000
-	var count := int(rate * dur_sec)
-	var bytes := PackedByteArray()
-	bytes.resize(count * 2)
-	var phase := 0.0
-	for i in range(count):
-		var t := float(i) / float(rate)
-		var u := t / maxf(dur_sec, 0.01)
-		var env := sin(clampf(u / 0.08, 0.0, 1.0) * PI * 0.5) * pow(clampf(1.0 - u, 0.0, 1.0), 0.7)
-		var freq := lerpf(f0, f1, 0.5 + 0.5 * sin(t * TAU * sweep_hz)) if sweep_hz > 0.01 else lerpf(f0, f1, u)
-		phase += (TAU * freq) / float(rate)
-		var sample := int(clampf(sin(phase) * env * 0.38, -1.0, 1.0) * 32767.0)
-		bytes[i * 2] = sample & 0xFF
-		bytes[i * 2 + 1] = (sample >> 8) & 0xFF
-	var wav := AudioStreamWAV.new()
-	wav.format = AudioStreamWAV.FORMAT_16_BITS
-	wav.mix_rate = rate
-	wav.stereo = false
-	wav.data = bytes
-	return wav

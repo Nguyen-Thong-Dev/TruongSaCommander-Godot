@@ -37,8 +37,10 @@ var _anim_t: float = 0.0
 var _touch_move: Vector2 = Vector2.ZERO
 var _orbit_yaw: float = 0.0
 var _orbit_pitch: float = -0.18
+var _rmb_looking: bool = false
 
 var _hull_root: Node3D = null
+var _hull_collider: CollisionShape3D = null
 var _game_state: Node = null
 var _ocean_physics: Node = null
 var _radar_bar: Node3D = null
@@ -83,6 +85,20 @@ func _build_hull_and_parts() -> void:
 	_hull_root = Node3D.new()
 	_hull_root.name = "HullVisual"
 	add_child(_hull_root)
+
+	# Basic boat hull collider when moored/unoccupied (disabled while controlled!)
+	var hull_body := StaticBody3D.new()
+	hull_body.name = "CQ01HullCollider"
+	hull_body.collision_layer = 1
+	hull_body.collision_mask = 0
+	hull_body.position = Vector3(0.0, 0.85, 0.2)
+	var hull_col := CollisionShape3D.new()
+	var hull_box := BoxShape3D.new()
+	hull_box.size = Vector3(3.1, 2.0, 9.2)
+	hull_col.shape = hull_box
+	hull_body.add_child(hull_col)
+	_hull_root.add_child(hull_body)
+	_hull_collider = hull_col
 
 	# 1. Load Blender PBR CQ01_Boat.glb (uncompressed, single multi-material mesh, bow = -Z)
 	var glb_path := "res://assets/models/CQ01_Boat.glb"
@@ -243,36 +259,27 @@ func _build_dynamic_wake_meshes() -> void:
 	add_child(_wake_root)
 
 	_wake_mat = StandardMaterial3D.new()
-	_wake_mat.albedo_color = Color(0.92, 0.97, 1.0, 0.0)
+	_wake_mat.albedo_color = Color(0.96, 0.99, 1.0, 0.0)
+	_wake_mat.albedo_texture = WorldBuilderUtils.load_tex("wake_v_foam.png")
+	_wake_mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
 	_wake_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	_wake_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	_wake_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
 	_wake_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
 
-	# Stern frothy rooster-tail & twin Kelvin wake strips
-	var center_mesh := PlaneMesh.new()
-	center_mesh.size = Vector2(2.1, 14.0)
-	center_mesh.material = _wake_mat
-	var wake_c := MeshInstance3D.new()
-	wake_c.mesh = center_mesh
-	wake_c.position = Vector3(0.0, 0.08, 11.4)
-	wake_c.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	_wake_root.add_child(wake_c)
+	# Soft feathery alpha-textured Kelvin V-wake + propeller wash (replaces solid white rectangles!)
+	var wake_mesh := PlaneMesh.new()
+	wake_mesh.size = Vector2(10.5, 22.0)
+	wake_mesh.material = _wake_mat
+	var wake_v := MeshInstance3D.new()
+	wake_v.mesh = wake_mesh
+	wake_v.position = Vector3(0.0, 0.09, 14.5)
+	wake_v.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_wake_root.add_child(wake_v)
 
-	var arm_mesh := PlaneMesh.new()
-	arm_mesh.size = Vector2(0.85, 16.0)
-	arm_mesh.material = _wake_mat
-	for sx in [-1.0, 1.0]:
-		var arm := MeshInstance3D.new()
-		arm.mesh = arm_mesh
-		arm.position = Vector3(sx * 3.1, 0.07, 11.8)
-		arm.rotation.y = sx * 0.34
-		arm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		_wake_root.add_child(arm)
-
-	# Dynamic bow spray sheets flaring off the chine at speed
+	# Dynamic bow spray sheets flaring off the chine at speed (soft lacy foam texture!)
 	var spray_mesh := QuadMesh.new()
-	spray_mesh.size = Vector2(2.6, 0.85)
+	spray_mesh.size = Vector2(2.6, 0.95)
 	spray_mesh.material = _wake_mat
 
 	_bow_spray_l = MeshInstance3D.new()
@@ -335,8 +342,35 @@ func _build_cameras() -> void:
 	_hull_root.add_child(_cabin_cam)
 
 
-func _unhandled_key_input(event: InputEvent) -> void:
+func _unhandled_input(event: InputEvent) -> void:
 	if not _is_controlling:
+		return
+	if GameState.is_gameplay_input_blocked():
+		if _rmb_looking:
+			_rmb_looking = false
+			GameState.release_mouse_capture()
+		return
+	if event is InputEventMouseButton:
+		var mb := event as InputEventMouseButton
+		if mb.device == InputEvent.DEVICE_ID_EMULATION:
+			return
+		if mb.button_index == MOUSE_BUTTON_RIGHT:
+			_rmb_looking = mb.pressed
+			if _rmb_looking:
+				Input.set_mouse_mode(Input.MOUSE_MODE_CAPTURED)
+			else:
+				GameState.release_mouse_capture()
+			get_viewport().set_input_as_handled()
+	elif event is InputEventMouseMotion and _rmb_looking:
+		var mm := event as InputEventMouseMotion
+		if mm.device == InputEvent.DEVICE_ID_EMULATION:
+			return
+		set_touch_input(_touch_move, mm.relative * GameState.touch_sensitivity)
+		get_viewport().set_input_as_handled()
+
+
+func _unhandled_key_input(event: InputEvent) -> void:
+	if not _is_controlling or GameState.is_gameplay_input_blocked():
 		return
 	if event is InputEventKey and event.pressed and not event.echo:
 		if event.keycode == KEY_V:
@@ -350,7 +384,7 @@ func _physics_process(delta: float) -> void:
 	var throttle := 0.0
 	var steer_in := 0.0
 
-	if _is_controlling:
+	if _is_controlling and not GameState.is_gameplay_input_blocked():
 		var kb_fwd := float(Input.is_key_pressed(KEY_W) or Input.is_key_pressed(KEY_UP)) \
 			- float(Input.is_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN))
 		var kb_steer := float(Input.is_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT)) \
@@ -365,6 +399,9 @@ func _physics_process(delta: float) -> void:
 			steer_in = clampf(_touch_move.x, -1.0, 1.0)
 			if _auto_docking:
 				_auto_docking = false
+	elif _rmb_looking:
+		_rmb_looking = false
+		GameState.release_mouse_capture()
 
 	if _auto_docking:
 		_step_auto_dock(delta)
@@ -411,20 +448,19 @@ func _step_auto_dock(delta: float) -> void:
 	var berth := Vector2(BERTH_POS.x, BERTH_POS.z)
 	var dist := cur.distance_to(berth)
 
-	# Choose safe staging waypoint NE of CQ berth (132, -42) if approaching from far/other side
+	# Always route cleanly around SE Breakwater if South of Main Naval Pier or West of South Causeway (never ram pier wall!)
+	var stage := Vector2(138.0, -46.0)
 	var goal := berth
-	if dist > 38.0:
-		var stage := Vector2(138.0, -48.0)
-		if cur.distance_to(stage) > 26.0 and cur.y > -20.0:
-			# Coming from South of pier: loop East of SE breakwater (256, 48) -> (256, -42) -> stage
-			if cur.x < 248.0 and cur.y > 10.0:
-				goal = Vector2(256.0, 50.0)
-			elif cur.x >= 235.0 and cur.y > -35.0:
-				goal = Vector2(252.0, -48.0)
-			else:
-				goal = stage
+	var on_wrong_side := (cur.y > -14.0 and cur.x < 246.0) or (cur.x < 26.0 and cur.y < 14.0)
+	if on_wrong_side:
+		if cur.x < 18.0 and cur.y < 36.0:
+			goal = Vector2(-6.0, 50.0)
 		else:
-			goal = stage
+			goal = Vector2(256.0, maxf(cur.y, 50.0))
+	elif cur.x >= 232.0 and cur.y > -36.0:
+		goal = Vector2(256.0, -46.0)
+	elif dist > 38.0 or (cur.y > -14.0 and cur.distance_to(stage) > 22.0):
+		goal = stage
 
 	var to_goal := goal - cur
 	var d_goal := to_goal.length()
@@ -484,11 +520,30 @@ func _resolve_obstacle_avoidance(prev_xz: Vector2, next_xz: Vector2) -> Vector2:
 	p = _push_out_rect(p, 123.5, 226.5, -17.2, 7.2)
 	# SE Breakwater [220..236, -14..36]
 	p = _push_out_rect(p, 217.0, 240.5, -17.2, 40.5)
+	# South Naval Causeway [6..22, -108..-10] with hull margin
+	p = _push_out_rect(p, 2.5, 25.5, -111.5, -6.5)
 	# Mainland Port Quay [-110..-18, -48..-32] + West Causeway [-29..-19, -108..-48]
 	p = _push_out_rect(p, -113.5, -14.5, -51.5, -28.5)
 	p = _push_out_rect(p, -32.5, -15.5, -112.0, -45.0)
 	# SW Fishing Lock Breakwaters [-285..-148, -138..-42]
 	p = _push_out_rect(p, -295.0, -141.0, -142.0, -34.0)
+
+	# 2b. Keep clear of 3 Satellite Islands (oval shorelines + 14m shallow reef margin)
+	for isl in [
+		[Vector2(-720.0, -1650.0), 106.0, 76.0],  # Song Tu Tay
+		[Vector2(1320.0, 340.0), 92.0, 64.0],     # Sinh Ton
+		[Vector2(-1350.0, -280.0), 100.0, 70.0],  # Nam Yet
+	]:
+		var ic: Vector2 = isl[0]
+		var irx: float = isl[1]
+		var irz: float = isl[2]
+		var d := p - ic
+		var norm_e := Vector2(d.x / irx, d.y / irz)
+		var el := norm_e.length()
+		if el < 1.0 and el > 0.0001:
+			var push_n := norm_e / el
+			p = ic + Vector2(push_n.x * irx, push_n.y * irz)
+			collided = true
 
 	# 3. Keep clear of DK1/15 offshore steel-jacket pilings (radius 24m around (1555, 1315))
 	var dk_rel := p - DK1_CENTER
@@ -629,8 +684,12 @@ func _update_animated_parts(delta: float) -> void:
 func _update_cameras(delta: float) -> void:
 	if _chase_pivot == null:
 		return
-	# Gently relax orbit yaw back toward stern when driving without touch look
-	if _is_controlling and absf(_speed_mps) > 1.0:
+	if _is_controlling and not GameState.is_gameplay_input_blocked():
+		var kb_cam := float(Input.is_key_pressed(KEY_R)) - float(Input.is_key_pressed(KEY_Q))
+		if absf(kb_cam) > 0.01:
+			_orbit_yaw = wrapf(_orbit_yaw - kb_cam * 2.0 * delta, -PI, PI)
+	# Gently relax orbit yaw back toward stern when driving without touch/RMB look
+	if _is_controlling and not _rmb_looking and absf(_speed_mps) > 1.0:
 		_orbit_yaw = lerpf(_orbit_yaw, 0.0, clampf(delta * 0.55, 0.0, 1.0))
 	_chase_pivot.rotation.y = _orbit_yaw
 	_chase_pivot.rotation.x = clampf(_orbit_pitch, -0.58, 0.28)
@@ -661,12 +720,18 @@ func enter_vehicle(player: Node3D) -> void:
 	_touch_move = Vector2.ZERO
 	_orbit_yaw = 0.0
 	_orbit_pitch = -0.16
+	if _hull_collider != null:
+		_hull_collider.disabled = true
 	_apply_active_camera()
 
 
 func exit_vehicle() -> Vector3:
 	_is_controlling = false
+	_rmb_looking = false
+	GameState.release_mouse_capture()
 	_touch_move = Vector2.ZERO
+	if _hull_collider != null:
+		_hull_collider.disabled = false
 	if _chase_cam != null:
 		_chase_cam.current = false
 	if _cabin_cam != null:

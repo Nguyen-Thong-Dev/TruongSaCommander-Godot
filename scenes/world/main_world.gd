@@ -29,7 +29,8 @@ const PROXIMITY_SCAN_INTERVAL: float = 0.12
 @onready var _surface_fleet: SurfaceFleet = $SurfaceFleet
 @onready var _casa212: Casa212Aviation = $Casa212Aviation
 @onready var _helicopter: HelicopterEC225 = $HelicopterEC225
-@onready var _flora: Node3D = $FloraMultiMesh
+@onready var _flora: Node3D = $IslandNavRegion/FloraMultiMesh
+@onready var _street_life: Node3D = $IslandNavRegion/IslandStreetLife
 @onready var _occluder_inst: OccluderInstance3D = $IslandOccluder
 @onready var _interior_stage: Node3D = $InteriorStage
 @onready var _living_ai: LivingIslandAI = $LivingIslandAI
@@ -50,12 +51,14 @@ const OUTDOOR_LIFE_SPOTS: Array[Dictionary] = [
 	{"id": "civic_lighthouse", "pos": Vector3(86.0, 2.55, -184.0), "rad": 5.5, "prompt": "[E] 🗼 Kiểm Tra Đèn Hải Đăng 30m Trước Đêm Giông"},
 	{"id": "civic_pagoda", "pos": Vector3(114.0, 2.55, -184.0), "rad": 5.5, "prompt": "[E] 🏮 Dâng Hương Cầu Bình An Tại Chùa Trường Sa"},
 	{"id": "civic_veg_garden", "pos": Vector3(-94.0, 2.50, -244.0), "rad": 5.5, "prompt": "[E] 🥬 Hái Rau Xanh & Nấu Liên Hoan Quân Dân"},
+	{"id": "volleyball_court", "pos": Vector3(-16.0, 2.52, -153.0), "rad": 6.5, "prompt": "[E] 🏐 Tham Gia / Cổ Vũ Bóng Chuyền 3v3"},
 ]
 
 var _sky_mat: ShaderMaterial = null
 var _rain_particles: GPUParticles3D = null
 var _rainbow_mesh: MeshInstance3D = null
-var _door_markers_mm: MultiMeshInstance3D = null
+var _door_markers_mm: Node3D = null
+var _door_marker_mat: StandardMaterial3D = null
 
 var _active_vehicle: Node = null
 var _nearby_target: Node = null
@@ -66,7 +69,6 @@ var _nearby_room_interactable: Dictionary = {}
 var _last_prompt_text: String = ""
 var _last_prompt_visible: bool = false
 var _scan_timer: float = 0.0
-var _whale_audio_cd: float = 0.0
 var _touch_move_cache: Vector2 = Vector2.ZERO
 var _interactable_vehicles: Array[Node] = []
 var _interactable_stations: Array[Node] = []
@@ -87,11 +89,27 @@ func _ready() -> void:
 	_cache_interactables()
 	_connect_ui_and_player()
 	_connect_world_announcements()
+	_apply_graphics_profile()
+	if not GameState.settings_changed.is_connected(_apply_graphics_profile):
+		GameState.settings_changed.connect(_apply_graphics_profile)
 	_sync_atmosphere()
 	_setup_title_screen()
 
 	if OS.get_cmdline_user_args().has("--bake-navmesh"):
 		call_deferred("_run_offline_navmesh_bake")
+	for arg in OS.get_cmdline_user_args():
+		if arg.begins_with("--capture-views="):
+			call_deferred("_run_capture_views", arg.substr("--capture-views=".length()))
+			break
+		elif arg.begins_with("--capture-interiors="):
+			call_deferred("_run_capture_interiors", arg.substr("--capture-interiors=".length()))
+			break
+		elif arg.begins_with("--capture-phase5="):
+			call_deferred("_run_capture_phase5", arg.substr("--capture-phase5=".length()))
+			break
+		elif arg.begins_with("--benchmark-v21="):
+			call_deferred("_run_benchmark_v21", arg.substr("--benchmark-v21=".length()))
+			break
 
 
 func _register_interior_context() -> void:
@@ -153,7 +171,7 @@ func _register_wave6_systems() -> void:
 		if not IslandLifeEvents.rainbow_visibility_changed.is_connected(_set_rainbow_visible):
 			IslandLifeEvents.rainbow_visibility_changed.connect(_set_rainbow_visible)
 	if AudioManager != null:
-		AudioManager.attach_spatial_sources(_commander_jeep, _helicopter, _casa212)
+		AudioManager.attach_spatial_sources(_commander_jeep, _helicopter, _casa212, _cq_boat)
 	if SaveManager != null:
 		SaveManager.register_world_refs(_player, _commander_jeep, _cq_boat, _ssn189, _surface_fleet, _helicopter)
 
@@ -173,19 +191,23 @@ func _setup_title_screen() -> void:
 	if OS.get_cmdline_user_args().has("--skip-title"):
 		dismiss_title_screen()
 	else:
-		_hud.set_exploration_hud_active(false)
+		GameState.title_screen_open = true
+		GameState.release_mouse_capture()
+		_hud.set_hud_mode("title")
 
 
 func dismiss_title_screen() -> void:
 	if _title_screen != null and _title_screen.is_open:
 		_title_screen.dismiss_immediate()
-	_hud.set_exploration_hud_active(true)
+	GameState.title_screen_open = false
+	_hud.set_hud_mode("foot")
 	if SaveManager != null:
 		SaveManager.mark_gameplay_started()
 
 
 func _on_title_new_game() -> void:
-	_hud.set_exploration_hud_active(true)
+	GameState.title_screen_open = false
+	_hud.set_hud_mode("foot")
 	if SaveManager != null:
 		SaveManager.mark_gameplay_started()
 	if IslandLifeEvents != null:
@@ -194,7 +216,8 @@ func _on_title_new_game() -> void:
 
 
 func _on_title_continue_game() -> void:
-	_hud.set_exploration_hud_active(true)
+	GameState.title_screen_open = false
+	_hud.set_hud_mode("foot")
 	if SaveManager != null and SaveManager.load_game():
 		_hud.show_toast("📂 Chào mừng trở lại! Đã khôi phục tiến trình Ngày %d · %s." % [GameState.day_count, GameState.get_time_string()], 4.8)
 	else:
@@ -269,34 +292,56 @@ func _set_rainbow_visible(active: bool) -> void:
 
 
 func _build_exterior_door_markers() -> void:
-	var doors := InteriorManager.get_exterior_doors()
-	if doors.is_empty():
+	# V2.1: Subtle, compact proximity brass threshold ring (0 DC when > 12m from any door, never clutters skyline!)
+	var ring_mesh := TorusMesh.new()
+	ring_mesh.inner_radius = 0.34
+	ring_mesh.outer_radius = 0.44
+	ring_mesh.rings = 18
+	ring_mesh.ring_segments = 8
+
+	_door_marker_mat = StandardMaterial3D.new()
+	_door_marker_mat.albedo_color = Color(0.95, 0.80, 0.34, 0.65)
+	_door_marker_mat.roughness = 0.32
+	_door_marker_mat.metallic = 0.55
+	_door_marker_mat.emission_enabled = true
+	_door_marker_mat.emission = Color(1.0, 0.82, 0.30)
+	_door_marker_mat.emission_energy_multiplier = 0.85
+	_door_marker_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	ring_mesh.material = _door_marker_mat
+
+	var mi := MeshInstance3D.new()
+	mi.name = "DoorThresholdMarkers"
+	mi.mesh = ring_mesh
+	mi.scale = Vector3(1.0, 0.32, 1.0)
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mi.visible = false
+	add_child(mi)
+	_door_markers_mm = mi
+
+
+func _update_proximity_door_marker(player_pos: Vector3) -> void:
+	if _door_markers_mm == null or not is_instance_valid(_door_markers_mm):
 		return
-	var plate_mesh := BoxMesh.new()
-	plate_mesh.size = Vector3(1.90, 0.08, 0.95)
-	var plate_mat := StandardMaterial3D.new()
-	plate_mat.albedo_color = Color(0.95, 0.78, 0.28)
-	plate_mat.roughness = 0.34
-	plate_mat.metallic = 0.42
-	plate_mat.emission_enabled = true
-	plate_mat.emission = Color(1.0, 0.80, 0.26)
-	plate_mat.emission_energy_multiplier = 1.65
-	plate_mesh.material = plate_mat
-
-	var xforms: Array[Transform3D] = []
-	for door in doors:
+	if InteriorManager.is_inside_interior:
+		_door_markers_mm.visible = false
+		return
+	var best_dist_sq := 144.0 # 12.0m proximity threshold
+	var best_pos := Vector3.ZERO
+	var found := false
+	for door in InteriorManager.get_exterior_doors():
 		var dpos: Vector3 = door["door_pos"]
-		var dyaw: float = float(door.get("return_yaw", 0.0))
-		xforms.append(Transform3D(Basis(Vector3.UP, dyaw), dpos + Vector3(0.0, 0.015, 0.0)))
-
-	_door_markers_mm = WorldBuilderUtils.create_multimesh(
-		self,
-		"DoorThresholdMarkers",
-		plate_mesh,
-		xforms,
-		false,
-		150.0
-	)
+		var d2 := player_pos.distance_squared_to(dpos)
+		if d2 < best_dist_sq:
+			best_dist_sq = d2
+			best_pos = dpos
+			found = true
+	_door_markers_mm.visible = found
+	if found:
+		_door_markers_mm.global_position = best_pos + Vector3(0.0, 0.025, 0.0)
+		if _door_marker_mat != null:
+			var fade := clampf(1.0 - (sqrt(best_dist_sq) / 12.0), 0.15, 1.0)
+			_door_marker_mat.albedo_color.a = fade * 0.68
+			_door_marker_mat.emission_energy_multiplier = fade * 0.90
 
 
 func _on_interior_entered(building_id: String, _room_node: Node3D, _slots: Array) -> void:
@@ -307,24 +352,18 @@ func _on_interior_entered(building_id: String, _room_node: Node3D, _slots: Array
 	_nearby_room_interactable = {}
 	_last_prompt_visible = false
 	_last_prompt_text = ""
+	GameState.has_interact_prompt = false
 	_hud.set_interact_prompt("", false)
 	_hud.set_interior_mode(true)
 	_update_rain_particles()
 	_scan_timer = PROXIMITY_SCAN_INTERVAL
 	_scan_nearby_interactables()
 
-	# Organic civic task & HQ-561 gift parcel delivery on visiting key island buildings
+	# Organic civic task completion on visiting key island buildings (gifts require room interaction or talking to NPC!)
 	if building_id == "school" or building_id == "medical_clinic":
 		IslandCommandManager.complete_civic_task("visit_school_clinic")
 	elif building_id == "seafood_house":
 		IslandCommandManager.complete_civic_task("fishermen_lock")
-	if IslandLifeEvents != null and IslandLifeEvents.gift_chain_active:
-		if building_id == "school":
-			IslandLifeEvents.deliver_gift_parcel("school")
-		elif building_id.begins_with("civilian_house_"):
-			IslandLifeEvents.deliver_gift_parcel("town_families")
-		elif building_id == "seafood_house":
-			IslandLifeEvents.deliver_gift_parcel("fishermen_lock")
 
 
 func _on_interior_exited(_building_id: String) -> void:
@@ -335,6 +374,7 @@ func _on_interior_exited(_building_id: String) -> void:
 	_nearby_room_interactable = {}
 	_last_prompt_visible = false
 	_last_prompt_text = ""
+	GameState.has_interact_prompt = false
 	_hud.set_interact_prompt("", false)
 	_hud.set_interior_mode(false)
 	_sync_atmosphere()
@@ -362,6 +402,8 @@ func _cache_interactables() -> void:
 
 
 func _unhandled_key_input(event: InputEvent) -> void:
+	if GameState.is_gameplay_input_blocked():
+		return
 	if event is InputEventKey and event.pressed and not event.echo:
 		if event.keycode == KEY_E:
 			_handle_interact()
@@ -372,23 +414,14 @@ func _process(delta: float) -> void:
 	_sync_atmosphere()
 	_update_rain_particles()
 
-	if _whale_audio_cd > 0.0:
-		_whale_audio_cd = maxf(0.0, _whale_audio_cd - delta)
-
 	if _active_vehicle == null:
 		_scan_timer += delta
 		if _scan_timer >= PROXIMITY_SCAN_INTERVAL:
 			_scan_timer = 0.0
 			_scan_nearby_interactables()
 	else:
-		# Check Blue Whale harmonic song & Personal Offshore Boat Rescue when sailing!
+		# Check Personal Offshore Boat Rescue & Abyssal Shipwreck Discovery when sailing!
 		var vpos := (_active_vehicle as Node3D).global_position if _active_vehicle is Node3D else _player.global_position
-		if _whale_audio_cd <= 0.0 and vpos.distance_to(GameState.whale_world_pos) < 220.0:
-			_whale_audio_cd = 26.0
-			if AudioManager != null:
-				AudioManager.play_whale_song()
-			if IslandLifeEvents != null:
-				IslandLifeEvents.unlock_diary("d28")
 		if (_active_vehicle == _cq_boat or _active_vehicle == _ssn189) and IslandLifeEvents != null:
 			if vpos.distance_to(Vector3(-480.0, 0.0, 140.0)) < 115.0:
 				for sit in IslandLifeEvents.civic_situations:
@@ -421,6 +454,8 @@ func _connect_ui_and_player() -> void:
 	_hud.tablet_requested.connect(_open_tablet_tab)
 	_hud.commander_order_pressed.connect(_on_legacy_order_pressed)
 	_hud.photo_capture_requested.connect(_on_photo_capture_requested)
+	_hud.photo_mode_opened.connect(_on_photo_mode_opened)
+	_hud.photo_mode_closed.connect(_on_photo_mode_closed)
 
 	# VehicleHUD signals (Jeep / CQ-01 / EC-225)
 	_vehicle_hud.exit_vehicle_pressed.connect(_exit_active_vehicle)
@@ -446,6 +481,7 @@ func _connect_ui_and_player() -> void:
 
 	# CommanderTablet signals
 	_tablet.tablet_closed.connect(_on_tablet_closed)
+	_tablet.tablet_toggle_requested.connect(_open_tablet_tab)
 	_tablet.fast_travel_requested.connect(_on_fast_travel_requested)
 	_tablet.save_requested.connect(_on_save_requested)
 	_tablet.load_requested.connect(_on_load_requested)
@@ -484,8 +520,11 @@ func _connect_world_announcements() -> void:
 
 
 func _open_tablet_tab(tab_idx: int) -> void:
+	if GameState.title_screen_open:
+		return
 	if _hud.is_photo_mode_open():
 		_hud.close_photo_mode()
+	_hud.close_npc_dialogue()
 	_hud.close_modal()
 	_hud.set_tablet_open(true)
 	_tablet.open_tablet(tab_idx)
@@ -493,6 +532,23 @@ func _open_tablet_tab(tab_idx: int) -> void:
 
 func _on_tablet_closed() -> void:
 	_hud.set_tablet_open(false)
+
+
+func _on_photo_mode_opened() -> void:
+	if _vehicle_hud != null:
+		_vehicle_hud.visible = false
+	if _sub_hud != null:
+		_sub_hud.visible = false
+
+
+func _on_photo_mode_closed() -> void:
+	if _active_vehicle != null and is_instance_valid(_active_vehicle):
+		if _active_vehicle == _ssn189:
+			if _sub_hud != null:
+				_sub_hud.visible = true
+		else:
+			if _vehicle_hud != null:
+				_vehicle_hud.visible = true
 
 
 func _on_fast_travel_requested(world_pos: Vector3, yaw_rad: float, label: String) -> void:
@@ -653,10 +709,12 @@ func _scan_nearby_interactables() -> void:
 		if show_room_btn != _last_prompt_visible or room_prompt != _last_prompt_text:
 			_last_prompt_visible = show_room_btn
 			_last_prompt_text = room_prompt
+			GameState.has_interact_prompt = show_room_btn
 			_hud.set_interact_prompt(room_prompt, show_room_btn)
 		return
 
 	# Case B: Outdoors -> scan vehicles, defense stations, 20 doors, island NPCs & 3 DK1 soldiers
+	_update_proximity_door_marker(player_pos)
 	var best_node: Node = null
 	var best_dist_sq: float = INF
 
@@ -737,11 +795,12 @@ func _scan_nearby_interactables() -> void:
 	if show_btn != _last_prompt_visible or prompt != _last_prompt_text:
 		_last_prompt_visible = show_btn
 		_last_prompt_text = prompt
+		GameState.has_interact_prompt = show_btn
 		_hud.set_interact_prompt(prompt, show_btn)
 
 
 func _handle_interact() -> void:
-	if (_title_screen != null and _title_screen.is_open) or InteriorManager.is_transitioning or _hud.is_ui_blocking_input():
+	if GameState.is_gameplay_input_blocked() or (_title_screen != null and _title_screen.is_open) or InteriorManager.is_transitioning or _hud.is_ui_blocking_input():
 		return
 
 	if _active_vehicle != null and is_instance_valid(_active_vehicle):
@@ -751,13 +810,45 @@ func _handle_interact() -> void:
 	_scan_nearby_interactables()
 
 	if _nearby_npc != null and is_instance_valid(_nearby_npc):
-		var reply := str(_nearby_npc.call("interact_with_commander", _player.global_position))
-		if _nearby_npc.is_in_group("dk1_soldiers") and IslandLifeEvents != null:
-			IslandLifeEvents.unlock_diary("d17")
-			var g_reply := IslandLifeEvents.deliver_gift_parcel("dk1_platform")
-			if not g_reply.is_empty():
-				reply = g_reply
-		_hud.show_toast(reply, 5.4)
+		var dlg_data: Dictionary = {}
+		var reply := ""
+		if _nearby_npc.has_method("get_dialogue_data"):
+			dlg_data = _nearby_npc.call("get_dialogue_data", _player.global_position)
+			reply = str(dlg_data.get("speech", ""))
+		else:
+			reply = str(_nearby_npc.call("interact_with_commander", _player.global_position))
+			dlg_data = {
+				"npc": _nearby_npc,
+				"name": str(_nearby_npc.get("display_name")) if _nearby_npc.get("display_name") != null else "Chiến sĩ Nhà Giàn DK1/15",
+				"role": str(_nearby_npc.get("role_title")) if _nearby_npc.get("role_title") != null else "Cán bộ trực biển",
+				"speech": reply,
+				"can_boost": true,
+			}
+
+		if IslandLifeEvents != null:
+			# Unlock Diary d24 if conversing with a soldier playing Volleyball 3v3
+			if _nearby_npc.get("volleyball_team") != null and int(_nearby_npc.get("volleyball_team")) >= 0:
+				IslandLifeEvents.unlock_diary("d24")
+			if _nearby_npc.is_in_group("dk1_soldiers"):
+				IslandLifeEvents.unlock_diary("d17")
+				var g_reply := IslandLifeEvents.deliver_gift_parcel("dk1_platform")
+				if not g_reply.is_empty():
+					dlg_data["speech"] = g_reply
+					_hud.show_toast(g_reply, 5.4)
+			elif InteriorManager.is_inside_interior and IslandLifeEvents.gift_chain_active:
+				var bid := InteriorManager.current_building_id
+				var g_in := ""
+				if bid == "school":
+					g_in = IslandLifeEvents.deliver_gift_parcel("school")
+				elif bid.begins_with("civilian_house_"):
+					g_in = IslandLifeEvents.deliver_gift_parcel("town_families")
+				elif bid == "seafood_house":
+					g_in = IslandLifeEvents.deliver_gift_parcel("fishermen_lock")
+				if not g_in.is_empty():
+					dlg_data["speech"] = g_in
+					_hud.show_toast(g_in, 5.4)
+
+		_hud.open_npc_dialogue(dlg_data)
 		return
 
 	if not _nearby_life_spot.is_empty() and IslandLifeEvents != null:
@@ -783,6 +874,12 @@ func _handle_interact() -> void:
 				GameState.add_inventory("fresh_veg", 2)
 				if not IslandLifeEvents.complete_civic_situation("seafood_feast", "🍲 Đã thu hoạch rau xanh kết hợp hải sản Âu Tàu tổ chức bữa liên hoan quân dân đầm ấm! (+4⭐ +5❤️)"):
 					_hud.show_toast("🥬 Đã hái thêm +2 Rau xanh tươi mướt từ Vườn Tăng Gia Trường Sa!")
+			"volleyball_court":
+				IslandLifeEvents.unlock_diary("d24")
+				GameState.add_morale(2.0)
+				if AudioManager != null and AudioManager.has_method("play_volleyball_hit"):
+					AudioManager.call("play_volleyball_hit", Vector3(-16.0, 3.8, -153.0))
+				_hud.show_toast("🏐 Đảo Trưởng giao lưu đập bóng chuyền 3v3 sôi nổi cùng cán bộ chiến sĩ tại Quảng trường! (+2❤️)", 4.8)
 		return
 
 	if InteriorManager.is_inside_interior:
@@ -840,17 +937,18 @@ func _process_room_interact_result(res: Dictionary, action_id: String = "") -> v
 			if AudioManager != null:
 				AudioManager.play_guitar_chord()
 			IslandLifeEvents.unlock_diary("d21")
-		elif action_id == "heal_clinic":
+		elif action_id == "medical_checkup" or action_id == "heal_clinic":
 			IslandLifeEvents.complete_civic_situation("fever_fisherman", "🩺 Đảo Trưởng cùng Bác sĩ Phước khám và hạ sốt kịp thời cho ngư dân Quảng Ngãi tại Bệnh Xá! (+4⭐ +5❤️)")
 		elif action_id == "inspect_class":
 			IslandLifeEvents.complete_civic_situation("school_story", "🏫 Đảo Trưởng kể chuyện biển đảo & tàu ngầm SSN-189 cho 6 em nhỏ Trường Tiểu Học Trường Sa! (+4⭐ +5❤️)")
 			IslandLifeEvents.deliver_gift_parcel("school")
 		elif action_id == "cook_meal" or action_id == "family_meal":
 			IslandLifeEvents.complete_civic_situation("seafood_feast", "🍲 Bữa cơm hải sản Âu Tàu & rau xanh vườn đảo gắn kết tình quân dân đầm ấm! (+4⭐ +5❤️)")
-			IslandLifeEvents.deliver_gift_parcel("town_families")
+			if action_id == "family_meal":
+				IslandLifeEvents.deliver_gift_parcel("town_families")
 		elif action_id == "inspect_seafood":
 			IslandLifeEvents.deliver_gift_parcel("fishermen_lock")
-		elif action_id == "tea_table" or action_id == "ops_table":
+		elif action_id in ["brew_tea", "commander_desk", "inspect_sandtable", "tea_table", "ops_table"]:
 			IslandLifeEvents.unlock_diary("d03")
 
 	if not toast_msg.is_empty():
@@ -879,18 +977,20 @@ func _enter_vehicle(vehicle: Node) -> void:
 	_active_vehicle.call("enter_vehicle", _player)
 
 	# STRICT HUD SEPARATION: SubmarineHUD ONLY for SSN-189; VehicleHUD for Jeep/CQ-01/EC-225!
-	_hud.set_exploration_hud_active(false)
 	if _active_vehicle == _ssn189:
+		_hud.set_hud_mode("submarine")
 		if IslandLifeEvents != null:
 			IslandLifeEvents.unlock_diary("d26")
 		_vehicle_hud.hide_hud()
 		_sub_hud.show_for_submarine(_ssn189)
 	else:
+		_hud.set_hud_mode("vehicle")
 		if _active_vehicle == _helicopter and IslandLifeEvents != null:
 			IslandLifeEvents.unlock_diary("d29")
 		_sub_hud.hide_hud()
 		var actions: Array[Dictionary] = _active_vehicle.call("get_action_buttons")
 		_vehicle_hud.show_for_vehicle(_active_vehicle, actions)
+	GameState.has_interact_prompt = false
 
 
 func _exit_active_vehicle() -> void:
@@ -906,10 +1006,11 @@ func _exit_active_vehicle() -> void:
 
 	_vehicle_hud.hide_hud()
 	_sub_hud.hide_hud()
-	_hud.set_exploration_hud_active(true)
+	_hud.set_hud_mode("foot")
 	_hud.set_camera_mode_label(_player.is_third_person)
 	_last_prompt_visible = false
 	_last_prompt_text = ""
+	GameState.has_interact_prompt = false
 	_hud.set_interact_prompt("", false)
 	_scan_timer = PROXIMITY_SCAN_INTERVAL
 	_scan_nearby_interactables()
@@ -973,6 +1074,32 @@ func _on_vehicle_action_pressed(action_id: String) -> void:
 		_vehicle_hud.set_actions(_active_vehicle.call("get_action_buttons"))
 
 
+func _apply_graphics_profile() -> void:
+	var is_mobile := OS.has_feature("mobile") or OS.has_feature("ios") or OS.has_feature("android")
+	var q := GameState.graphics_quality
+	if _sun_light != null:
+		_sun_light.shadow_bias = 0.03
+		_sun_light.shadow_normal_bias = 1.5
+		if is_mobile:
+			_sun_light.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
+			_sun_light.directional_shadow_max_distance = 110.0 if q == 0 else 130.0
+		else:
+			_sun_light.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
+			_sun_light.directional_shadow_max_distance = 135.0 if q == 0 else 165.0
+	if _world_env != null and _world_env.environment != null:
+		var env := _world_env.environment
+		env.glow_enabled = true
+		env.glow_normalized = true
+		env.glow_intensity = 0.25 if q == 0 else 0.35
+		env.glow_bloom = 0.06 if q == 0 else 0.08
+		env.glow_hdr_threshold = 1.15
+		# SSAO is only supported on Forward+/Compatibility renderers (guard prevents Mobile renderer warning!)
+		var supports_ssao := RenderingServer.get_current_rendering_method() != "mobile"
+		env.ssao_enabled = supports_ssao and ((not is_mobile and q >= 1) or (is_mobile and q >= 2))
+		env.ssao_radius = 1.2
+		env.ssao_intensity = 0.85
+
+
 func _sync_atmosphere() -> void:
 	if InteriorManager.is_inside_interior:
 		return
@@ -1019,6 +1146,7 @@ func _sync_atmosphere() -> void:
 			env.fog_sky_affect = 0.32
 
 	WorldBuilderUtils.update_night_window_glow(GameState.night_factor)
+	WorldBuilderUtils.update_flag_wind(GameState.wind_strength)
 
 
 func _build_hardware_occluder() -> void:
@@ -1089,14 +1217,677 @@ func _run_offline_navmesh_bake() -> void:
 	nav_mesh.geometry_collision_mask = 1
 	nav_mesh.geometry_source_geometry_mode = NavigationMesh.SOURCE_GEOMETRY_ROOT_NODE_CHILDREN
 	nav_mesh.cell_size = 0.55
-	nav_mesh.cell_height = 0.25
+	nav_mesh.cell_height = 0.10
 	nav_mesh.agent_height = 2.0
 	nav_mesh.agent_radius = 0.55
-	nav_mesh.agent_max_climb = 0.5
+	nav_mesh.agent_max_climb = 0.50
 	nav_mesh.agent_max_slope = 36.0
-	nav_mesh.filter_baking_aabb = AABB(Vector3(-340.0, 0.35, -435.0), Vector3(680.0, 12.0, 465.0))
+	nav_mesh.filter_low_hanging_obstacles = true
+	nav_mesh.filter_ledge_spans = true
+	nav_mesh.filter_walkable_low_height_spans = true
+	nav_mesh.filter_baking_aabb = AABB(Vector3(-340.0, 2.25, -435.0), Vector3(680.0, 1.15, 465.0))
 	var src_data := NavigationMeshSourceGeometryData3D.new()
 	NavigationServer3D.parse_source_geometry_data(nav_mesh, src_data, _nav_region)
 	NavigationServer3D.bake_from_source_geometry_data(nav_mesh, src_data)
+
+	# V2.1: Prune ALL disconnected interior building / solar-panel hollow NavMesh pockets via BFS!
+	var raw_verts := nav_mesh.get_vertices()
+	var raw_pcount := nav_mesh.get_polygon_count()
+	var raw_polys: Array[PackedInt32Array] = []
+	raw_polys.resize(raw_pcount)
+	var v2p: Dictionary = {}
+	for pi in range(raw_pcount):
+		var pl := nav_mesh.get_polygon(pi)
+		raw_polys[pi] = pl
+		for vi in pl:
+			if not v2p.has(vi):
+				var arr_i: Array[int] = []
+				v2p[vi] = arr_i
+			(v2p[vi] as Array[int]).append(pi)
+
+	var visited := PackedByteArray()
+	visited.resize(raw_pcount)
+	var comps: Array[Array] = []
+	for pi in range(raw_pcount):
+		if visited[pi] != 0:
+			continue
+		var comp: Array[int] = []
+		var queue: Array[int] = [pi]
+		visited[pi] = 1
+		var q_head := 0
+		while q_head < queue.size():
+			var cur := queue[q_head]
+			q_head += 1
+			comp.append(cur)
+			for vi in raw_polys[cur]:
+				var neighbors: Array[int] = v2p[vi]
+				for nb in neighbors:
+					if visited[nb] == 0:
+						visited[nb] = 1
+						queue.append(nb)
+		comps.append(comp)
+
+	var best_comp: Array = []
+	for c in comps:
+		if c.size() > best_comp.size():
+			best_comp = c
+
+	var pruned_pockets := maxi(0, comps.size() - 1)
+	if not best_comp.is_empty() and pruned_pockets > 0:
+		var remap: Dictionary = {}
+		var clean_verts := PackedVector3Array()
+		var clean_polys: Array[PackedInt32Array] = []
+		for pi_v in best_comp:
+			var old_pl: PackedInt32Array = raw_polys[int(pi_v)]
+			var new_pl := PackedInt32Array()
+			new_pl.resize(old_pl.size())
+			for k in range(old_pl.size()):
+				var ov := old_pl[k]
+				if not remap.has(ov):
+					remap[ov] = clean_verts.size()
+					clean_verts.append(raw_verts[ov])
+				new_pl[k] = int(remap[ov])
+			clean_polys.append(new_pl)
+		nav_mesh.clear_polygons()
+		nav_mesh.set_vertices(clean_verts)
+		for cp in clean_polys:
+			nav_mesh.add_polygon(cp)
+
+	var verts := nav_mesh.get_vertices()
+	var rooftop_verts := 0
+	var min_y := 9999.0
+	var max_y := -9999.0
+	for v in verts:
+		min_y = minf(min_y, v.y)
+		max_y = maxf(max_y, v.y)
+		if v.y > 3.80:
+			rooftop_verts += 1
+	print("[NavMeshBake] Baked vertices=%d polygons=%d components_before=%d pruned_holes=%d Y=[%.2f..%.2f] rooftop_verts(>3.8m)=%d" % [
+		verts.size(),
+		nav_mesh.get_polygon_count(),
+		comps.size(),
+		pruned_pockets,
+		min_y,
+		max_y,
+		rooftop_verts,
+	])
 	ResourceSaver.save(nav_mesh, "res://scenes/world/truong_sa_navmesh.tres")
 	get_tree().quit(0)
+
+
+func _run_capture_views(out_dir: String) -> void:
+	dismiss_title_screen()
+	_hud.set_hud_hidden_for_capture(true)
+	_vehicle_hud.visible = false
+	_sub_hud.visible = false
+	GameState.time_paused = true
+	DirAccess.make_dir_recursive_absolute(out_dir)
+
+	var qa_cam := Camera3D.new()
+	qa_cam.name = "QACaptureCamera"
+	qa_cam.fov = 62.0
+	qa_cam.near = 0.2
+	qa_cam.far = 9000.0
+	add_child(qa_cam)
+	qa_cam.make_current()
+
+	var shots: Array[Dictionary] = [
+		{
+			"file": "p3_01_plaza_monument_hq.png",
+			"time": 9.50,
+			"pos": Vector3(-16.0, 6.2, -112.0),
+			"target": Vector3(2.0, 6.5, -168.0),
+		},
+		{
+			"file": "p3_02_pagoda_chua_truong_sa.png",
+			"time": 9.75,
+			"pos": Vector3(95.5, 5.2, -182.0),
+			"target": Vector3(118.0, 5.5, -193.0),
+		},
+		{
+			"file": "p3_03_town_houses_street.png",
+			"time": 10.25,
+			"pos": Vector3(-140.0, 4.8, -196.0),
+			"target": Vector3(-114.0, 4.2, -214.0),
+		},
+		{
+			"file": "p3_04_town_school_clinic_cafe.png",
+			"time": 10.50,
+			"pos": Vector3(-180.0, 5.2, -196.0),
+			"target": Vector3(-214.0, 4.4, -206.0),
+		},
+		{
+			"file": "p3_05_fishing_lock_harbor.png",
+			"time": 15.60,
+			"pos": Vector3(-164.0, 7.0, -104.0),
+			"target": Vector3(-206.0, 4.2, -128.0),
+		},
+		{
+			"file": "p3_06_naval_pier_dockyard.png",
+			"time": 10.75,
+			"pos": Vector3(128.0, 8.5, 16.0),
+			"target": Vector3(174.0, 5.5, -6.0),
+		},
+		{
+			"file": "p3_07_beach_palms_grass.png",
+			"time": 10.00,
+			"pos": Vector3(-76.0, 4.2, -142.0),
+			"target": Vector3(-118.0, 4.2, -160.0),
+		},
+		{
+			"file": "p3_08_beach_shore_rocks_vines.png",
+			"time": 10.20,
+			"pos": Vector3(-278.0, 4.8, -142.0),
+			"target": Vector3(-248.0, 2.2, -172.0),
+		},
+		{
+			"file": "p3_09_night_plaza_town_bloom.png",
+			"time": 20.25,
+			"pos": Vector3(-34.0, 6.2, -158.0),
+			"target": Vector3(-104.0, 4.2, -196.0),
+		},
+		{
+			"file": "p3_10_coral_reef_wildlife.png",
+			"time": 11.50,
+			"pos": Vector3(-1275.0, 6.5, -1488.0),
+			"target": Vector3(-1275.0, -3.5, -1515.0),
+		},
+	]
+
+	for sh in shots:
+		GameState.set_time_hours(float(sh["time"]))
+		qa_cam.global_position = sh["pos"]
+		qa_cam.look_at(sh["target"], Vector3.UP)
+		if _open_ocean != null and _open_ocean.has_method("_update_distance_streaming"):
+			_open_ocean.call("_update_distance_streaming", qa_cam.global_position, true)
+		_sync_atmosphere()
+		# Step several frames so Sky IBL cubemap, RadialOceanMesh snap, and shadows settle cleanly
+		for _f in range(10):
+			await get_tree().process_frame
+		var img := get_viewport().get_texture().get_image()
+		if img != null:
+			var full_path := out_dir.path_join(str(sh["file"]))
+			var err := img.save_png(full_path)
+			print("[QACapture] Saved %s (err=%d, %dx%d)" % [full_path, err, img.get_width(), img.get_height()])
+
+	get_tree().quit(0)
+
+
+func _count_lightmap_gi_recursive(root: Node) -> int:
+	var n := 1 if root is LightmapGI else 0
+	for c in root.get_children():
+		n += _count_lightmap_gi_recursive(c)
+	return n
+
+
+func _run_capture_interiors(out_dir: String) -> void:
+	dismiss_title_screen()
+	_hud.set_hud_hidden_for_capture(true)
+	_vehicle_hud.visible = false
+	_sub_hud.visible = false
+	GameState.time_paused = true
+	DirAccess.make_dir_recursive_absolute(out_dir)
+
+	# 1. Automated 14-room consecutive enter/exit stress test (0 leaks, 0 LightmapGI, camera & anti-trap checks!)
+	var stress_rooms: Array[String] = [
+		"commander_home", "commander_office", "hq_command", "radar_ops",
+		"marine_barracks", "meteo_station", "submarine_interior", "guest_house",
+		"civilian_house_1", "medical_clinic", "school", "library_hall",
+		"town_cafe", "seafood_house",
+	]
+	var total_lm := 0
+	_player.set_camera_mode(true) # Start in TPP to verify indoor 1.35m retract + auto-FPP in submarine!
+	var tpp_indoor_arm := -1.0
+	var sub_auto_fpp := false
+	var sub_antitrap_ok := false
+	for bid in stress_rooms:
+		var ok := await InteriorManager.enter_building(bid, true)
+		for _f in range(3):
+			await get_tree().process_frame
+		if not ok or InteriorManager.current_room == null:
+			push_error("[InteriorQA] Failed to enter %s" % bid)
+			continue
+		total_lm += _count_lightmap_gi_recursive(InteriorManager.current_room)
+		if bid == "commander_home":
+			tpp_indoor_arm = _player._desired_spring_length()
+		elif bid == "submarine_interior":
+			sub_auto_fpp = not _player.is_third_person
+			# Place player directly inside Bulkhead #1 threshold (local z = 15.5) and verify anti-trap refuses close!
+			_player.global_position = InteriorManager.current_room.to_global(Vector3(0.0, 0.08, 15.5))
+			var res: Dictionary = InteriorManager.current_room.call("trigger_room_interact", "watertight_door_1")
+			sub_antitrap_ok = str(res.get("toast", "")).contains("ngưỡng")
+	await InteriorManager.exit_to_island(true)
+	for _f in range(5):
+		await get_tree().process_frame
+	var leaked_children := _interior_stage.get_child_count()
+	print("[InteriorQA] StressTest rooms=%d lightmap_gi=%d leaked_stage_children=%d tpp_indoor_arm=%.2f sub_auto_fpp=%s sub_antitrap=%s" % [
+		stress_rooms.size(), total_lm, leaked_children, tpp_indoor_arm, str(sub_auto_fpp), str(sub_antitrap_ok)
+	])
+
+	# 2. Capture 10 live Vulkan Forward Mobile GPU interior views (spawn views + showcase angles)
+	_player.set_camera_mode(false)
+	var qa_cam := Camera3D.new()
+	qa_cam.name = "InteriorQACamera"
+	qa_cam.fov = 68.0
+	qa_cam.near = 0.08
+	qa_cam.far = 120.0
+	add_child(qa_cam)
+
+	var captures: Array[Dictionary] = [
+		{"file": "p4_01_commander_home_spawn_day.png", "id": "commander_home", "time": 9.50, "weather": "calm", "use_spawn": true},
+		{"file": "p4_02_commander_home_sunset_wide.png", "id": "commander_home", "time": 17.75, "weather": "calm", "pos": Vector3(-5.8, 1.85, 4.6), "target": Vector3(2.8, 1.15, -3.6)},
+		{"file": "p4_03_commander_office_spawn.png", "id": "commander_office", "time": 10.00, "weather": "calm", "use_spawn": true},
+		{"file": "p4_04_hq_command_sandtable.png", "id": "hq_command", "time": 10.25, "weather": "calm", "use_spawn": true},
+		{"file": "p4_05_radar_ops_spawn.png", "id": "radar_ops", "time": 14.00, "weather": "calm", "use_spawn": true},
+		{"file": "p4_06_submarine_galley_to_pwr.png", "id": "submarine_interior", "time": 12.00, "weather": "calm", "pos": Vector3(0.0, 1.58, -11.5), "target": Vector3(0.0, 1.35, -22.0)},
+		{"file": "p4_07_civilian_house_1_spawn.png", "id": "civilian_house_1", "time": 10.50, "weather": "calm", "use_spawn": true},
+		{"file": "p4_08_school_classroom_spawn.png", "id": "school", "time": 9.00, "weather": "calm", "use_spawn": true},
+		{"file": "p4_09_library_stage_guitar.png", "id": "library_hall", "time": 19.50, "weather": "calm", "pos": Vector3(-5.4, 1.85, 4.2), "target": Vector3(2.2, 1.45, -4.4)},
+		{"file": "p4_10_medical_clinic_spawn.png", "id": "medical_clinic", "time": 11.00, "weather": "calm", "use_spawn": true},
+	]
+
+	for cap in captures:
+		GameState.set_time_hours(float(cap["time"]))
+		GameState.set_weather(str(cap["weather"]))
+		await InteriorManager.enter_building(str(cap["id"]), true)
+		InteriorVisualUtils.sync_atmosphere()
+		var room := InteriorManager.current_room
+		if room != null:
+			if bool(cap.get("use_spawn", false)):
+				# Capture from exact PlayerCommander FPP eye height & spawn facing direction!
+				qa_cam.global_position = _player.global_position + Vector3(0.0, 1.56, 0.0)
+				var fwd := -_player.global_transform.basis.z
+				qa_cam.look_at(qa_cam.global_position + fwd * 4.0 + Vector3(0.0, -0.22, 0.0), Vector3.UP)
+			else:
+				qa_cam.global_position = room.to_global(cap["pos"] as Vector3)
+				qa_cam.look_at(room.to_global(cap["target"] as Vector3), Vector3.UP)
+			qa_cam.make_current()
+		for _f in range(12):
+			await get_tree().process_frame
+		var img := get_viewport().get_texture().get_image()
+		if img != null:
+			var full_path := out_dir.path_join(str(cap["file"]))
+			var err := img.save_png(full_path)
+			print("[InteriorQA] Saved %s (err=%d, %dx%d)" % [full_path, err, img.get_width(), img.get_height()])
+
+	await InteriorManager.exit_to_island(true)
+	for _f in range(4):
+		await get_tree().process_frame
+	print("[InteriorQA] Final stage children=%d" % _interior_stage.get_child_count())
+	get_tree().quit(0)
+
+
+func _find_npc_by_id(target_id: String) -> IslandNPC:
+	if _living_ai == null:
+		return null
+	for n in _living_ai.npcs:
+		if n != null and n.npc_id == target_id:
+			return n
+	return null
+
+
+func _run_capture_phase5(out_dir: String) -> void:
+	dismiss_title_screen()
+	_hud.set_hud_hidden_for_capture(true)
+	_vehicle_hud.visible = false
+	_sub_hud.visible = false
+	GameState.time_paused = true
+	DirAccess.make_dir_recursive_absolute(out_dir)
+
+	# Wait until LivingIslandAI finishes spawning all 61 NPCs AND applies initial NavMesh schedule!
+	for _w in range(45):
+		if _living_ai != null and _living_ai.npcs.size() >= 60 and not _living_ai._last_phase_key.is_empty():
+			break
+		await get_tree().physics_frame
+
+	print("[Phase5QA] Total spawned NPCs=%d" % (_living_ai.npcs.size() if _living_ai != null else 0))
+
+	var qa_cam := Camera3D.new()
+	qa_cam.name = "Phase5QACamera"
+	qa_cam.fov = 48.0
+	qa_cam.near = 0.08
+	qa_cam.far = 400.0
+	add_child(qa_cam)
+	qa_cam.make_current()
+
+	# Warm golden morning sun angled onto Sovereignty Monument Plaza so every face & uniform is richly lit!
+	GameState.set_time_hours(9.50)
+	GameState.set_weather("calm")
+	_sync_atmosphere()
+	if _living_ai != null:
+		_living_ai.apply_schedule_for_hour(9.50, true)
+		_living_ai.set_process(false)
+	await get_tree().process_frame
+
+	# Helper portrait stage on flat sunlit plaza near Sovereignty Monument
+	# Put each portrait subject SOLO on stage (temporarily freeze physics & restore after capture!)
+	var stage_pos := Vector3(16.0, 2.52, -124.0)
+	var stage_yaw := -2.35
+
+	var portrait_specs: Array[Dictionary] = [
+		{"file": "p5_01_marine_salute_2m.png", "id": "mar_1", "anim": "salute", "prop": "rifle", "cam_dist": 2.15, "cam_side": 0.42, "look_y": 1.18},
+		{"file": "p5_02_female_nurse_2m.png", "id": "med_nurse", "anim": "wave", "prop": "none", "cam_dist": 2.10, "cam_side": -0.45, "look_y": 1.12},
+		{"file": "p5_03_student_child_2m.png", "id": "stu_2", "anim": "idle", "prop": "none", "cam_dist": 1.85, "cam_side": 0.85, "look_y": 0.78},
+		{"file": "p5_04_monk_pagoda_2m.png", "id": "pagoda_monk", "anim": "meditate_pray", "prop": "none", "cam_dist": 2.15, "cam_side": 0.35, "look_y": 1.12},
+	]
+
+	for ps in portrait_specs:
+		var npc := _find_npc_by_id(str(ps["id"]))
+		if npc == null:
+			push_error("[Phase5QA] Missing NPC %s" % str(ps["id"]))
+			continue
+		var saved_pos := npc.global_position
+		var saved_yaw := npc.rotation.y
+		npc.set_physics_process(false)
+		_player.global_position = stage_pos + Vector3(0.0, 0.0, 9.0)
+		npc.goal_mode = "outdoor_spot"
+		npc._indoor_state = 0
+		npc._staged_indoors = false
+		npc.global_position = stage_pos
+		npc.rotation.y = stage_yaw
+		npc._visual_root.visible = true
+		npc._lod_tier = 0
+		npc._set_prop_safe(str(ps["prop"]))
+		HumanoidRigHelper.apply_pose(npc._rig, str(ps["anim"]), 0.4, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0)
+
+		var fwd := -npc.global_transform.basis.z
+		var right := npc.global_transform.basis.x
+		var cam_p := stage_pos + fwd * float(ps["cam_dist"]) + right * float(ps["cam_side"]) + Vector3(0.0, float(ps["look_y"]) + 0.14, 0.0)
+		qa_cam.global_position = cam_p
+		qa_cam.look_at(stage_pos + Vector3(0.0, float(ps["look_y"]), 0.0), Vector3.UP)
+		for _f in range(8):
+			await get_tree().process_frame
+		var img := get_viewport().get_texture().get_image()
+		if img != null:
+			var full_path := out_dir.path_join(str(ps["file"]))
+			img.save_png(full_path)
+			print("[Phase5QA] Saved %s" % full_path)
+		# Move subject cleanly off stage before the next portrait!
+		npc.global_position = saved_pos
+		npc.rotation.y = saved_yaw
+		npc.set_physics_process(true)
+
+	# 5. PlayerCommander TPP 2.2m Close-Up (Ceremonial White + Peaked Cap w/ Glossy Visor & Star!)
+	_player.set_camera_mode(true)
+	_player.apply_outfit(0)
+	_player.global_position = stage_pos + Vector3(4.5, 0.0, 0.0)
+	_player.rotation.y = stage_yaw
+	_player._avatar_root.visible = true
+	_player._avatar_root.rotation.y = 0.0
+	HumanoidRigHelper.apply_pose(_player._rig, "salute", 0.3, 1.0, 1.0)
+	var pfwd := -_player.global_transform.basis.z
+	var pright := _player.global_transform.basis.x
+	qa_cam.global_position = _player.global_position + pfwd * 2.15 + pright * 0.45 + Vector3(0.0, 1.32, 0.0)
+	qa_cam.look_at(_player.global_position + Vector3(0.0, 1.18, 0.0), Vector3.UP)
+	for _f in range(8):
+		await get_tree().process_frame
+		HumanoidRigHelper.apply_pose(_player._rig, "salute", 0.3, 1.0, 1.0)
+	var img_cmd := get_viewport().get_texture().get_image()
+	if img_cmd != null:
+		img_cmd.save_png(out_dir.path_join("p5_05_commander_tpp_2m.png"))
+		print("[Phase5QA] Saved p5_05_commander_tpp_2m.png")
+
+	# 6. CommanderJeep Seated Avatar Close-Up (3/4 front-driver side!)
+	if _commander_jeep != null and _commander_jeep._seated_commander != null:
+		_commander_jeep._seated_commander.visible = true
+		var jp := _commander_jeep.global_position
+		var jfwd := _commander_jeep.global_transform.basis.z
+		var jright := _commander_jeep.global_transform.basis.x
+		qa_cam.global_position = jp + jfwd * 2.35 + jright * 1.45 + Vector3(0.0, 1.72, 0.0)
+		qa_cam.look_at(jp + Vector3(0.0, 1.15, 0.0), Vector3.UP)
+		for _f in range(8):
+			await get_tree().process_frame
+		var img_jp := get_viewport().get_texture().get_image()
+		if img_jp != null:
+			img_jp.save_png(out_dir.path_join("p5_06_jeep_commander_avatar.png"))
+			print("[Phase5QA] Saved p5_06_jeep_commander_avatar.png")
+		_commander_jeep._seated_commander.visible = false
+
+	# 7. Furnished Interiors with Live Seated / Working / Playing NPCs + Submarine Crew!
+	_player.set_camera_mode(false) # Hide TPP avatar so classroom view is 100% unobstructed!
+	qa_cam.fov = 64.0
+	var interior_shots: Array[Dictionary] = [
+		{"file": "p5_07_school_seated_kids.png", "id": "school", "time": 9.50, "pos": Vector3(-0.3, 1.78, 3.85), "target": Vector3(-0.5, 0.90, -1.8)},
+		{"file": "p5_08_library_guitar_night.png", "id": "library_hall", "time": 19.50, "pos": Vector3(-1.4, 1.78, 3.10), "target": Vector3(-0.4, 1.15, -3.8)},
+		{"file": "p5_09_submarine_crew_cic.png", "id": "submarine_interior", "time": 11.00, "pos": Vector3(0.15, 1.56, 6.40), "target": Vector3(0.0, 1.25, 11.20)},
+		{"file": "p5_10_submarine_galley_cook.png", "id": "submarine_interior", "time": 11.00, "pos": Vector3(0.45, 1.54, -7.20), "target": Vector3(-0.65, 1.15, -10.40)},
+	]
+	for ishot in interior_shots:
+		GameState.set_time_hours(float(ishot["time"]))
+		if _living_ai != null:
+			_living_ai.apply_schedule_for_hour(float(ishot["time"]), true)
+		await InteriorManager.enter_building(str(ishot["id"]), true)
+		InteriorVisualUtils.sync_atmosphere()
+		var room := InteriorManager.current_room
+		if room != null:
+			qa_cam.global_position = room.to_global(ishot["pos"] as Vector3)
+			qa_cam.look_at(room.to_global(ishot["target"] as Vector3), Vector3.UP)
+			qa_cam.make_current()
+		for _f in range(12):
+			await get_tree().process_frame
+		var img_in := get_viewport().get_texture().get_image()
+		if img_in != null:
+			var fp := out_dir.path_join(str(ishot["file"]))
+			img_in.save_png(fp)
+			print("[Phase5QA] Saved %s" % fp)
+
+	# 8. Live Interactive Bottom-Screen NPC Dialogue Panel outdoors with Chief of Staff!
+	await InteriorManager.exit_to_island(true)
+	GameState.set_time_hours(9.25)
+	_sync_atmosphere()
+	if _living_ai != null:
+		_living_ai.apply_schedule_for_hour(9.25, true)
+	await get_tree().process_frame
+	var cos_npc := _find_npc_by_id("cmd_cos")
+	if cos_npc != null:
+		cos_npc.set_physics_process(false)
+		cos_npc.goal_mode = "outdoor_spot"
+		cos_npc._indoor_state = 0
+		cos_npc._staged_indoors = false
+		cos_npc.global_position = stage_pos
+		cos_npc.rotation.y = stage_yaw
+		cos_npc._visual_root.visible = true
+		cos_npc._lod_tier = 0
+		HumanoidRigHelper.apply_pose(cos_npc._rig, "salute", 0.3, 1.0, 1.0)
+		_hud.set_hud_hidden_for_capture(false)
+		qa_cam.fov = 50.0
+		var cfwd := -cos_npc.global_transform.basis.z
+		var cright := cos_npc.global_transform.basis.x
+		qa_cam.global_position = stage_pos + cfwd * 2.45 + cright * 0.35 + Vector3(0.0, 1.42, 0.0)
+		qa_cam.look_at(stage_pos + Vector3(0.0, 1.15, 0.0), Vector3.UP)
+		qa_cam.make_current()
+		var ddata := cos_npc.get_dialogue_data(qa_cam.global_position)
+		_hud.open_npc_dialogue(ddata)
+		for _f in range(10):
+			await get_tree().process_frame
+		var img_dlg := get_viewport().get_texture().get_image()
+		if img_dlg != null:
+			img_dlg.save_png(out_dir.path_join("p5_11_npc_dialogue_ui.png"))
+			print("[Phase5QA] Saved p5_11_npc_dialogue_ui.png")
+		_hud.close_npc_dialogue()
+		cos_npc.set_physics_process(true)
+
+	get_tree().quit(0)
+
+
+func _run_benchmark_v21(out_dir: String) -> void:
+	dismiss_title_screen()
+	_hud.set_hud_hidden_for_capture(true)
+	_vehicle_hud.visible = false
+	_sub_hud.visible = false
+	GameState.time_paused = true
+	DirAccess.make_dir_recursive_absolute(out_dir)
+
+	var qa_cam := Camera3D.new()
+	qa_cam.name = "V21BenchmarkCamera"
+	qa_cam.fov = 62.0
+	qa_cam.near = 0.12
+	qa_cam.far = 9000.0
+	add_child(qa_cam)
+	qa_cam.make_current()
+
+	# 1. Automated Crash-Fix Verification: Click/Trigger respond_encourage() on an IslandNPC + verify +1 Prestige & Modal/Dialogue Lock!
+	var test_npc := _find_npc_by_id("cmd_cos")
+	if test_npc != null:
+		var pre_p := GameState.prestige
+		var pre_m := GameState.morale
+		var enc_res: Dictionary = test_npc.respond_encourage()
+		print("[V21_QA] respond_encourage OK! awarded=%s prestige=%.1f->%.1f morale=%.1f->%.1f reply=%s" % [
+			str(enc_res.get("awarded", false)), pre_p, GameState.prestige, pre_m, GameState.morale, str(enc_res.get("reply", ""))
+		])
+		# Verify modal/dialogue lock sync
+		_hud.open_npc_dialogue(test_npc.get_dialogue_data(_player.global_position))
+		_hud.close_modal()
+		var lock_still_true := GameState.modal_open and _hud.is_npc_dialogue_open()
+		_open_tablet_tab(4)
+		var dlg_closed_by_tablet := not _hud.is_npc_dialogue_open()
+		_tablet.close_tablet()
+		print("[V21_QA] UI Lock Sync OK! close_modal_kept_dialogue_lock=%s tablet_closed_dialogue=%s" % [str(lock_still_true), str(dlg_closed_by_tablet)])
+
+	# 2. Live GPU Draw-Call & FPS Benchmark across 3 Hero Outdoor Views + Pagoda Smoke + Daytime Bang Vuong Check!
+	GameState.set_time_hours(9.50)
+	_sync_atmosphere()
+	if _living_ai != null:
+		_living_ai.apply_schedule_for_hour(9.50, true)
+
+	var views: Array[Dictionary] = [
+		{"name": "Plaza", "file": "v21_01_plaza.png", "pos": Vector3(-16.0, 6.0, -110.0), "target": Vector3(0.0, 5.5, -172.0)},
+		{"name": "Town",  "file": "v21_02_town.png",  "pos": Vector3(-142.0, 5.5, -158.0), "target": Vector3(-142.0, 4.0, -225.0)},
+		{"name": "Pier",  "file": "v21_03_pier.png",  "pos": Vector3(24.0, 6.2, -14.0),    "target": Vector3(88.0, 3.8, 10.0)},
+		{"name": "PagodaSmoke", "file": "v21_04_pagoda_smoke.png", "pos": Vector3(106.5, 4.6, -182.5), "target": Vector3(117.0, 4.8, -191.5)},
+	]
+
+	for vw in views:
+		qa_cam.global_position = vw["pos"]
+		qa_cam.look_at(vw["target"], Vector3.UP)
+		_player.global_position = Vector3((vw["pos"] as Vector3).x, 2.52, (vw["pos"] as Vector3).z)
+		# Warm up 15 frames so frustum/LOD/FPS settle
+		for _w in range(15):
+			await get_tree().process_frame
+		var t0 := Time.get_ticks_usec()
+		var sample_frames := 30
+		var dc_sum := 0
+		var dc_max := 0
+		var prim_sum := 0
+		for _sf in range(sample_frames):
+			await get_tree().process_frame
+			var dc := RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME)
+			var pr := RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_PRIMITIVES_IN_FRAME)
+			dc_sum += dc
+			dc_max = maxi(dc_max, dc)
+			prim_sum += pr
+		var dt_sec := float(Time.get_ticks_usec() - t0) / 1000000.0
+		var avg_fps := float(sample_frames) / maxf(dt_sec, 0.001)
+		var avg_dc := float(dc_sum) / float(sample_frames)
+		var avg_kprim := (float(prim_sum) / float(sample_frames)) / 1000.0
+		print("[V21_BENCH] %-12s | AvgDC=%.1f (Max=%d) | Prim=%.1fK | AvgFPS=%.1f" % [
+			str(vw["name"]), avg_dc, dc_max, avg_kprim, avg_fps
+		])
+		if str(vw["name"]) in ["Plaza", "Town", "Pier"]:
+			_dump_drawcall_breakdown(str(vw["name"]), qa_cam)
+		var img := get_viewport().get_texture().get_image()
+		if img != null:
+			img.save_png(out_dir.path_join(str(vw["file"])))
+
+	# 3. Verify Daytime Bang Vuong Flower Hiding
+	var bv_flora := _flora.get_node_or_null("BangVuongFlowersChunks") if _flora != null else null
+	var bv_res := _commander_residence.get_node_or_null("CornerBangVuongPlanter/BangVuongFlowers") if _commander_residence != null else null
+	print("[V21_QA] Daytime(09:30) BangVuongFlowers visible: flora=%s residence=%s (expected false/false)" % [
+		str(bv_flora.visible if bv_flora != null else false),
+		str(bv_res.visible if bv_res != null else false),
+	])
+
+	# 4. Verify Interior Polish: Medical Clinic (chair + doctor stethoscope!), Radar Ops (seated operators!), Civilian House (child eating without backpack!)
+	GameState.set_time_hours(9.25)
+	if _living_ai != null:
+		_living_ai.apply_schedule_for_hour(9.25, true)
+	await InteriorManager.enter_building("medical_clinic")
+	await get_tree().process_frame
+	if InteriorManager.current_room != null:
+		var ro: Vector3 = InteriorManager.current_room.global_position
+		qa_cam.global_position = ro + Vector3(-1.2, 2.05, 3.8)
+		qa_cam.look_at(ro + Vector3(1.4, 1.05, -1.6), Vector3.UP)
+		qa_cam.make_current()
+		for _f in range(10):
+			await get_tree().process_frame
+		var img_mc := get_viewport().get_texture().get_image()
+		if img_mc != null:
+			img_mc.save_png(out_dir.path_join("v21_05_medical_clinic.png"))
+
+	await InteriorManager.enter_building("radar_ops")
+	await get_tree().process_frame
+	if InteriorManager.current_room != null:
+		var ro: Vector3 = InteriorManager.current_room.global_position
+		qa_cam.global_position = ro + Vector3(0.0, 2.15, 2.4)
+		qa_cam.look_at(ro + Vector3(-0.6, 1.15, -2.6), Vector3.UP)
+		qa_cam.make_current()
+		for _f in range(10):
+			await get_tree().process_frame
+		var img_rad := get_viewport().get_texture().get_image()
+		if img_rad != null:
+			img_rad.save_png(out_dir.path_join("v21_06_radar_ops.png"))
+
+	GameState.set_time_hours(12.25)
+	if _living_ai != null:
+		_living_ai.apply_schedule_for_hour(12.25, true)
+	await InteriorManager.enter_building("civilian_house_1")
+	await get_tree().process_frame
+	if InteriorManager.current_room != null:
+		var ro: Vector3 = InteriorManager.current_room.global_position
+		qa_cam.global_position = ro + Vector3(2.8, 1.75, 2.4)
+		qa_cam.look_at(ro + Vector3(1.6, 0.85, -0.4), Vector3.UP)
+		qa_cam.make_current()
+		for _f in range(10):
+			await get_tree().process_frame
+		var img_ch := get_viewport().get_texture().get_image()
+		if img_ch != null:
+			img_ch.save_png(out_dir.path_join("v21_07_child_dining_no_backpack.png"))
+
+	await InteriorManager.exit_to_island(true)
+	get_tree().quit(0)
+
+
+func _dump_drawcall_breakdown(tag: String, cam: Camera3D) -> void:
+	var counts: Dictionary = {}
+	var roots: Array[Node] = []
+	for c in get_children():
+		if c == _nav_region:
+			for nc in c.get_children():
+				roots.append(nc)
+		else:
+			roots.append(c)
+	var cam_pos := cam.global_position
+	for r in roots:
+		var vis_surf := 0
+		var shad_surf := 0
+		var stack: Array[Node] = [r]
+		while not stack.is_empty():
+			var n: Node = stack.pop_back()
+			if n is GeometryInstance3D:
+				var gi := n as GeometryInstance3D
+				if gi.is_visible_in_tree():
+					var dist := gi.global_position.distance_to(cam_pos)
+					var within_vis := (gi.visibility_range_end <= 0.0) or (dist <= gi.visibility_range_end)
+					if within_vis:
+						var sc := 1
+						if gi is MeshInstance3D and (gi as MeshInstance3D).mesh != null:
+							sc = maxi(1, (gi as MeshInstance3D).mesh.get_surface_count())
+						elif gi is MultiMeshInstance3D and (gi as MultiMeshInstance3D).multimesh != null and (gi as MultiMeshInstance3D).multimesh.mesh != null:
+							sc = maxi(1, (gi as MultiMeshInstance3D).multimesh.mesh.get_surface_count())
+						vis_surf += sc
+						if gi.cast_shadow != GeometryInstance3D.SHADOW_CASTING_SETTING_OFF and dist <= 115.0:
+							shad_surf += sc
+			for ch in n.get_children():
+				stack.push_back(ch)
+		if vis_surf > 0:
+			counts[r.name] = [vis_surf, shad_surf]
+	var pairs: Array[Array] = []
+	for k in counts.keys():
+		var arr: Array = counts[k]
+		pairs.append([int(arr[0]) + int(arr[1]) * 3, str(k), int(arr[0]), int(arr[1])])
+	pairs.sort_custom(func(a: Array, b: Array) -> bool: return int(a[0]) > int(b[0]))
+	var summary := ""
+	for i in range(mini(10, pairs.size())):
+		var p: Array = pairs[i]
+		summary += "%s(%d+%ds) " % [str(p[1]), int(p[2]), int(p[3])]
+	print("[V21_DC_TOP:%s] %s" % [tag, summary])

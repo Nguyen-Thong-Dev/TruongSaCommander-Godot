@@ -1,20 +1,19 @@
 extends Node3D
 class_name IslandNPC
 
-## Wave 4 Living Island NPC (`IslandNPC.tscn`):
+## V2.0 Phase 5 Lifelike Island NPC (`IslandNPC.tscn`):
+## - Supports all 4 smooth-skinned GLB variants (male_adult, female_adult, child, monk_elder)
 ## - Moves exclusively on baked NavMesh via NavigationAgent3D (`avoidance_enabled = true`)
-## - Clamps RVO avoidance step onto NavMesh closest point -> 0 wall / monument / fence clipping
-## - Articulated 17-bone Skeleton3D (`HumanoidRig.glb`) + 10 BoneAttachment3D hand props
-## - Micro-action chains every 8–15s (zero frozen NPCs!) + paired conversation bubbles
-## - 3-Tier Metal 60 FPS LOD:
-##     Tier 0 (< 45m or staged indoors): 60Hz full animation + props + speech bubble (<22m)
-##     Tier 1 (45m–120m outdoors):       15Hz animation throttle, bubble hidden
-##     Tier 2 (> 120m or hidden indoor): Mesh hidden, avoidance OFF, 2Hz logic tick
-## - Seamless InteriorManager sync (`on_interior_context_changed`) + Commander Horn/Salute/[E] Talk
+## - Real door-walking indoor transitions (ZERO mid-air vanishing/teleporting!)
+## - Lightweight Capsule StaticBody3D collider (disabled when hidden/sleeping) so Player never ghosts through NPCs!
+## - Exact stride-coupled 17-bone procedural animation (0% foot skating!), organic breathing,
+##   synchronized Volleyball jump/spike, & smooth < 6m Head/Neck gaze look-at toward PlayerCommander!
+## - 3-Tier Metal 60 FPS LOD + Interactive Bottom-Screen Dialogue Box API!
 
 const LOD0_DIST_SQ: float = 45.0 * 45.0
 const LOD1_DIST_SQ: float = 120.0 * 120.0
 const BUBBLE_DIST_SQ: float = 22.0 * 22.0
+const GAZE_DIST_SQ: float = 6.0 * 6.0
 const INTERACT_RADIUS: float = 3.2
 const LOD1_ANIM_INTERVAL: float = 0.066 # ~15 Hz
 const LOD2_LOGIC_INTERVAL: float = 0.50 # 2 Hz
@@ -23,14 +22,16 @@ const LOD2_LOGIC_INTERVAL: float = 0.50 # 2 Hz
 var npc_id: String = ""
 var display_name: String = "Chiến sĩ Hải quân"
 var role_title: String = "Chiến sĩ"
-var faction_group: String = "military" # military | marine | radar | aviation | fisherman | medical | school | civilian | visitor | cultural
+var faction_group: String = "military" # military | marine | radar | aviation | fisherman | medical | school | civilian | visitor | cultural | sub_crew
 var is_military: bool = true
 var is_child: bool = false
+var body_type: String = "male_adult"
 var home_building: String = "marine_barracks"
 var work_building: String = "hq_command"
 var preferred_slot: String = ""
 var appearance_spec: Dictionary = {}
 var dialogue_pool: PackedStringArray = PackedStringArray()
+var area_report: String = ""
 
 # Live schedule goal state (updated by LivingIslandAI when time phase / shift changes)
 var goal_mode: String = "outdoor_spot" # outdoor_spot | outdoor_loop | indoor | offshore | volleyball
@@ -55,6 +56,7 @@ var _rig: Dictionary = {}
 var _visual_root: Node3D = null
 var _nav_agent: NavigationAgent3D = null
 var _bubble_label: Label3D = null
+var _body_collider: CollisionShape3D = null
 var _nav_map: RID = RID()
 
 var _lod_tier: int = 0
@@ -62,6 +64,12 @@ var _staged_indoors: bool = false
 var _is_visible_context: bool = true
 var _saved_outdoor_pos: Vector3 = Vector3.ZERO
 var _saved_outdoor_yaw: float = 0.0
+
+# Real Door-Walking Transition State: 0 = outdoor, 1 = walking_to_door, 2 = inside_building
+var _indoor_state: int = 0
+var _last_door_pos: Vector3 = Vector3.ZERO
+var _door_pause_timer: float = 0.0
+var _door_walk_timeout: float = 0.0
 
 var _anim_phase: float = 0.0
 var _anim_accum: float = 0.0
@@ -80,6 +88,13 @@ var _reaction_yaw: float = 0.0
 var _pair_timer: float = 0.0
 var _pair_yaw: float = 0.0
 var _bubble_timer: float = 0.0
+
+var _vball_jump_t: float = 0.0
+var _vball_jumping: bool = false
+var _look_yaw_cur: float = 0.0
+var _look_pitch_cur: float = 0.0
+var _encouraged_day: int = -1
+var _dialogue_cursor: int = 0
 
 var _safe_velocity: Vector3 = Vector3.ZERO
 var _has_safe_vel: bool = false
@@ -105,11 +120,11 @@ func _ready() -> void:
 		add_child(_nav_agent)
 
 	_nav_agent.avoidance_enabled = true
-	_nav_agent.radius = 0.44
-	_nav_agent.height = 1.75
-	_nav_agent.path_desired_distance = 0.95
-	_nav_agent.target_desired_distance = 0.78
-	_nav_agent.neighbor_distance = 4.8
+	_nav_agent.radius = 0.42 if not is_child else 0.34
+	_nav_agent.height = 1.75 if not is_child else 1.25
+	_nav_agent.path_desired_distance = 0.90
+	_nav_agent.target_desired_distance = 0.72
+	_nav_agent.neighbor_distance = 4.6
 	_nav_agent.max_neighbors = 5
 	_nav_agent.time_horizon_agents = 0.9
 	_nav_agent.max_speed = 4.6
@@ -121,7 +136,7 @@ func _ready() -> void:
 		_bubble_label = Label3D.new()
 		_bubble_label.name = "SpeechBubble"
 		add_child(_bubble_label)
-	_bubble_label.position = Vector3(0.0, 1.56 if is_child else 2.08, 0.0)
+	_bubble_label.position = Vector3(0.0, 1.54 if body_type == "child" else 2.08, 0.0)
 	_bubble_label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	_bubble_label.font_size = 20
 	_bubble_label.pixel_size = 0.0026
@@ -133,21 +148,35 @@ func _ready() -> void:
 	_bubble_label.visible = false
 	_bubble_label.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
-	# Build shared 17-bone Skeleton3D humanoid rig (cast_shadow = false for Metal 60 FPS Rule #1!)
-	_rig = HumanoidRigHelper.build_character_rig(_visual_root, false)
-	if is_child:
-		_visual_root.scale = Vector3(0.76, 0.72, 0.76)
-	else:
-		var h_var := 0.96 + float(_rng_seed % 9) * 0.011
-		_visual_root.scale = Vector3(h_var, h_var, h_var)
+	# Lightweight Capsule StaticBody3D so PlayerCommander feels solid physical presence (never ghosts through NPCs!)
+	var body := StaticBody3D.new()
+	body.name = "NPCBodyCollider"
+	body.collision_layer = 1
+	body.collision_mask = 0
+	var col := CollisionShape3D.new()
+	var cap := CapsuleShape3D.new()
+	cap.radius = 0.25 if body_type == "child" else 0.28
+	cap.height = 1.20 if body_type == "child" else 1.66
+	col.shape = cap
+	col.position = Vector3(0.0, cap.height * 0.5, 0.0)
+	body.add_child(col)
+	_visual_root.add_child(body)
+	_body_collider = col
+
+	# Build smooth-skinned 17-bone Skeleton3D humanoid rig (cast_shadow = false for Metal 60 FPS Rule #1!)
+	_rig = HumanoidRigHelper.build_character_rig(_visual_root, false, body_type)
+	# Subtle natural individual height variation (+/-3%; child GLB already has authentic 1.24m proportions!)
+	var h_var := 0.97 + float(_rng_seed % 7) * 0.010
+	_visual_root.scale = Vector3(h_var, h_var, h_var)
 
 	if not appearance_spec.is_empty():
 		HumanoidRigHelper.apply_appearance(_rig, appearance_spec)
 
 	_anim_phase = float(_rng_seed % 100) * 0.17
-	_micro_timer = 6.0 + float(_rng_seed % 9)
+	_micro_timer = 7.0 + float(_rng_seed % 9)
 	_saved_outdoor_pos = global_position
 	_saved_outdoor_yaw = rotation.y
+	_last_door_pos = global_position
 	_nav_map = get_world_3d().navigation_map if get_world_3d() != null else RID()
 
 
@@ -163,12 +192,18 @@ func configure_profile(profile: Dictionary, player_ref: Node3D, seed_val: int) -
 	work_building = str(profile.get("work", "hq_command"))
 	preferred_slot = str(profile.get("slot", ""))
 	appearance_spec = profile.get("appearance", {})
+	body_type = str(profile.get("body_type", appearance_spec.get("body_type", "child" if is_child else "male_adult")))
 	dialogue_pool = profile.get("dialogues", PackedStringArray())
+	area_report = str(profile.get("area_report", ""))
 	_player_ref = player_ref
 	_rng_seed = seed_val
+	_dialogue_cursor = seed_val % maxi(1, dialogue_pool.size())
 
 
 func set_schedule_goal(goal: Dictionary, immediate_snap: bool = false) -> void:
+	var prev_mode := goal_mode
+	var prev_indoor_state := _indoor_state
+
 	goal_mode = str(goal.get("mode", "outdoor_spot"))
 	goal_building_id = str(goal.get("building_id", ""))
 	goal_slot_name = str(goal.get("slot_name", preferred_slot))
@@ -187,39 +222,72 @@ func set_schedule_goal(goal: Dictionary, immediate_snap: bool = false) -> void:
 
 	_using_micro_subtarget = false
 	_micro_stage = 0
-	_micro_timer = 8.0 + float((_rng_seed + int(GameState.time_of_day * 10.0)) % 8)
+	_micro_timer = 8.5 + float((_rng_seed + int(GameState.time_of_day * 10.0)) % 8)
 
 	if goal_mode == "outdoor_loop" and not goal_loop_points.is_empty():
 		goal_loop_index = _rng_seed % goal_loop_points.size()
 		goal_pos = goal_loop_points[goal_loop_index]
 
-	# Snap goal position onto baked NavMesh cleanly when outdoors
-	var snapped := _snap_to_navmesh(goal_pos)
-	if goal_mode != "offshore":
-		goal_pos = snapped
+	# Snap goal position onto baked NavMesh cleanly when on island (skip submarine crew / offshore)
+	if goal_mode != "offshore" and goal_building_id != "submarine_interior":
+		goal_pos = _snap_to_navmesh(goal_pos)
 
 	if _staged_indoors:
-		# Update saved outdoor position so exiting returns cleanly
 		_saved_outdoor_pos = goal_pos
 		_saved_outdoor_yaw = goal_yaw
+		_last_door_pos = goal_pos
+		_indoor_state = 2 if goal_mode == "indoor" else 0
 		return
 
-	if immediate_snap:
+	if immediate_snap or goal_building_id == "submarine_interior":
 		_reaction_timer = 0.0
 		_pair_timer = 0.0
 		_bubble_timer = 0.0
+		_door_pause_timer = 0.0
+		_door_walk_timeout = 0.0
 		if _bubble_label != null:
 			_bubble_label.visible = false
 		global_position = goal_pos
 		rotation.y = goal_yaw
 		_saved_outdoor_pos = goal_pos
 		_saved_outdoor_yaw = goal_yaw
+		_last_door_pos = goal_pos
+		_indoor_state = 2 if goal_mode == "indoor" else 0
 		if _nav_agent != null and goal_mode != "indoor" and goal_mode != "offshore":
 			_nav_agent.target_position = goal_pos
+		_apply_context_visibility(false)
+		return
+
+	# REAL DOOR-WALKING TRANSITIONS (ZERO MID-AIR VANISHING OR POP-IN!)
+	if goal_mode == "indoor":
+		_last_door_pos = goal_pos
+		if prev_indoor_state == 2 or prev_mode == "offshore" or InteriorManager.is_inside_interior:
+			# Already indoors or player isn't watching outdoors -> directly inside
+			_indoor_state = 2
+			global_position = goal_pos
+			_apply_context_visibility(false)
+		else:
+			# Physically walk across the island via NavMesh all the way to the building's exterior door!
+			_indoor_state = 1
+			_door_pause_timer = 0.0
+			_door_walk_timeout = 36.0
+			if _nav_agent != null:
+				_nav_agent.max_speed = maxf(goal_move_speed, 2.2)
+				_nav_agent.target_position = goal_pos
+			_apply_context_visibility(false)
+	elif goal_mode == "offshore":
+		_indoor_state = 0
+		_apply_context_visibility(false)
 	else:
-		if _nav_agent != null and goal_mode != "indoor" and goal_mode != "offshore":
-			_nav_agent.max_speed = maxf(goal_move_speed, 1.5)
+		# Transitioning BACK outdoors -> spawn cleanly right at the building's exterior door and walk out!
+		if prev_indoor_state == 2 and _last_door_pos.length_squared() > 1.0:
+			global_position = _snap_to_navmesh(_last_door_pos)
+		_indoor_state = 0
+		_door_pause_timer = 0.0
+		if _nav_agent != null:
+			_nav_agent.max_speed = maxf(goal_move_speed, 1.8)
 			_nav_agent.target_position = goal_pos
+		_apply_context_visibility(false)
 
 
 func _snap_to_navmesh(raw_pos: Vector3) -> Vector3:
@@ -232,8 +300,11 @@ func _snap_to_navmesh(raw_pos: Vector3) -> Vector3:
 	var closest := NavigationServer3D.map_get_closest_point(_nav_map, raw_pos)
 	if closest.length_squared() < 0.001 and raw_pos.length_squared() > 1.0:
 		return raw_pos
-	if Vector2(closest.x - raw_pos.x, closest.z - raw_pos.z).length() > 28.0:
+	if Vector2(closest.x - raw_pos.x, closest.z - raw_pos.z).length() > 24.0:
 		return raw_pos
+	# Guard against ever snapping below island seawall elevation into water!
+	if closest.y < 2.22:
+		closest.y = maxf(raw_pos.y, 2.48)
 	return closest
 
 
@@ -245,7 +316,6 @@ func on_interior_context_changed(building_id: String, activity_slots: Array, roo
 	if _bubble_label != null:
 		_bubble_label.visible = false
 	if building_id.is_empty() or room_node == null:
-		# Player exited to island -> restore outdoor coordinate cleanly
 		if _staged_indoors:
 			_staged_indoors = false
 			global_position = _saved_outdoor_pos
@@ -259,14 +329,14 @@ func on_interior_context_changed(building_id: String, activity_slots: Array, roo
 			_saved_outdoor_pos = global_position
 			_saved_outdoor_yaw = rotation.y
 		_staged_indoors = true
+		_indoor_state = 2
 		_place_at_interior_slot(activity_slots, room_node)
 		_apply_context_visibility(true)
-		# Immediate visual pose so first rendered frame inside room is already natural!
 		_current_anim = goal_activity
 		_set_prop_safe(goal_prop)
-		HumanoidRigHelper.apply_pose(_rig, _current_anim, _anim_phase, 1.0)
+		HumanoidRigHelper.apply_pose(_rig, _current_anim, _anim_phase, 1.0, 1.0)
+		_sync_collider_enabled()
 	else:
-		# Not in this building -> stay cleanly hidden while player is indoors
 		if _staged_indoors:
 			_staged_indoors = false
 			global_position = _saved_outdoor_pos
@@ -293,7 +363,6 @@ func _place_at_interior_slot(activity_slots: Array, room_node: Node3D) -> void:
 	if chosen_slot.is_empty() and not activity_slots.is_empty():
 		chosen_slot = activity_slots[_rng_seed % activity_slots.size()]
 
-	# Count any already-staged NPCs sharing the same slot so families stand/sit nicely side by side
 	var slot_pos := room_node.global_position + Vector3(0.0, 0.02, 0.0)
 	var slot_yaw := 0.0
 	if not chosen_slot.is_empty():
@@ -312,17 +381,26 @@ func _place_at_interior_slot(activity_slots: Array, room_node: Node3D) -> void:
 				if other == self or not (other is IslandNPC):
 					continue
 				var onpc := other as IslandNPC
-				if onpc._staged_indoors and onpc.global_position.distance_squared_to(slot_pos) < 0.45:
+				if onpc._staged_indoors and onpc.global_position.distance_squared_to(slot_pos) < 0.40:
 					same_slot_count += 1
 
 	if same_slot_count > 0:
 		var side_sign := 1.0 if (same_slot_count % 2 == 1) else -1.0
 		var ring := float((same_slot_count + 1) / 2)
 		var right_v := Vector3(cos(slot_yaw), 0.0, -sin(slot_yaw))
-		slot_pos += right_v * (side_sign * 0.82 * ring)
+		slot_pos += right_v * (side_sign * 0.78 * ring)
 
 	global_position = slot_pos
 	rotation.y = slot_yaw
+
+
+func _sync_collider_enabled() -> void:
+	if _body_collider == null:
+		return
+	var vis := (_visual_root != null and _visual_root.visible)
+	var disable_col := (not vis) or (_current_anim == "sleep_lie") or (goal_mode == "volleyball")
+	if _body_collider.disabled != disable_col:
+		_body_collider.disabled = disable_col
 
 
 func _apply_context_visibility(staged_in_active_room: bool) -> void:
@@ -333,10 +411,10 @@ func _apply_context_visibility(staged_in_active_room: bool) -> void:
 			_visual_root.visible = true
 		if _nav_agent != null:
 			_nav_agent.avoidance_enabled = false
+		_sync_collider_enabled()
 		return
 
 	if InteriorManager.is_inside_interior:
-		# Player is inside some OTHER building -> completely hide outdoor NPCs & disable avoidance
 		_is_visible_context = false
 		_lod_tier = 2
 		if _visual_root != null:
@@ -345,10 +423,11 @@ func _apply_context_visibility(staged_in_active_room: bool) -> void:
 			_bubble_label.visible = false
 		if _nav_agent != null:
 			_nav_agent.avoidance_enabled = false
+		_sync_collider_enabled()
 		return
 
-	# Player is outdoors -> show only outdoor NPCs (hide indoor/offshore NPCs!)
-	var outdoors_now := (goal_mode != "indoor" and goal_mode != "offshore")
+	# Player is outdoors -> show outdoor NPCs AND NPCs currently walking to a building door (_indoor_state == 1)!
+	var outdoors_now := (goal_mode != "offshore") and not (goal_mode == "indoor" and _indoor_state == 2)
 	_is_visible_context = outdoors_now
 	if not outdoors_now:
 		_lod_tier = 2
@@ -358,6 +437,7 @@ func _apply_context_visibility(staged_in_active_room: bool) -> void:
 			_bubble_label.visible = false
 		if _nav_agent != null:
 			_nav_agent.avoidance_enabled = false
+	_sync_collider_enabled()
 
 
 func _on_velocity_computed(safe_vel: Vector3) -> void:
@@ -376,13 +456,19 @@ func _physics_process(delta: float) -> void:
 	if _pair_timer > 0.0:
 		_pair_timer -= delta
 
+	if _vball_jumping:
+		_vball_jump_t += delta / 0.62
+		if _vball_jump_t >= 1.0:
+			_vball_jump_t = 0.0
+			_vball_jumping = false
+
 	# Case 1: Staged inside the active walkable interior room with the player
 	if _staged_indoors:
 		_update_staged_indoor(delta)
 		return
 
-	# Case 2: Player is indoors (in another room) OR NPC is scheduled indoors / offshore -> 2Hz low-cost idle
-	if InteriorManager.is_inside_interior or goal_mode == "indoor" or goal_mode == "offshore":
+	# Case 2: Player is indoors (in another room) OR NPC is already inside building / offshore -> hidden idle
+	if InteriorManager.is_inside_interior or goal_mode == "offshore" or (goal_mode == "indoor" and _indoor_state == 2):
 		_lod_tier = 2
 		_is_visible_context = false
 		if _visual_root != null and _visual_root.visible:
@@ -391,9 +477,10 @@ func _physics_process(delta: float) -> void:
 			_bubble_label.visible = false
 		if _nav_agent != null and _nav_agent.avoidance_enabled:
 			_nav_agent.avoidance_enabled = false
+		_sync_collider_enabled()
 		return
 
-	# Case 3: Player & NPC are both outdoors -> compute 3-Tier Metal 60 FPS LOD!
+	# Case 3: Player & NPC are both outdoors (including walking toward exterior door!) -> 3-Tier Metal 60 FPS LOD
 	_is_visible_context = true
 	var dist_sq := 0.0
 	if _player_ref != null and is_instance_valid(_player_ref):
@@ -415,13 +502,14 @@ func _physics_process(delta: float) -> void:
 			_nav_agent.avoidance_enabled = (_lod_tier < 2)
 		if _bubble_label != null and _lod_tier > 0:
 			_bubble_label.visible = false
+		_sync_collider_enabled()
 	elif _lod_tier < 2 and _visual_root != null and not _visual_root.visible:
 		_visual_root.visible = true
 		if _nav_agent != null:
 			_nav_agent.avoidance_enabled = true
+		_sync_collider_enabled()
 
 	if _lod_tier == 2:
-		# Tier 2 (> 120m): mesh hidden, avoidance OFF, 2Hz navigation progress only!
 		_logic_accum += delta
 		if _logic_accum < LOD2_LOGIC_INTERVAL:
 			return
@@ -430,14 +518,13 @@ func _physics_process(delta: float) -> void:
 		_tick_outdoor_movement(step_dt, false)
 		return
 
-	# Tier 0 (< 45m) or Tier 1 (45..120m)
 	if _bubble_label != null and _bubble_timer > 0.0:
 		_bubble_label.visible = (dist_sq <= BUBBLE_DIST_SQ)
 
 	_tick_outdoor_movement(delta, true)
-	_tick_micro_actions(delta)
+	if _indoor_state == 0:
+		_tick_micro_actions(delta)
 
-	# Skeleton3D pose update: 60Hz for Tier 0, 15Hz for Tier 1
 	var anim_rate := 1.0
 	if _lod_tier == 1:
 		_anim_accum += delta
@@ -447,22 +534,28 @@ func _physics_process(delta: float) -> void:
 		_anim_accum = 0.0
 
 	var dt_pose := delta * anim_rate
-	_advance_and_apply_pose(dt_pose)
+	_advance_and_apply_pose(dt_pose, dist_sq)
 
 
 func _update_staged_indoor(delta: float) -> void:
 	_moving_speed = 0.0
+	var dist_sq := 999.0
+	if _player_ref != null and is_instance_valid(_player_ref):
+		dist_sq = global_position.distance_squared_to(_player_ref.global_position)
+
 	if _reaction_timer > 0.0:
-		rotation.y = lerp_angle(rotation.y, _reaction_yaw, clampf(delta * 8.0, 0.0, 1.0))
-		_current_anim = _reaction_anim
+		if goal_activity != "sleep_lie" and goal_activity != "sit_chair" and goal_activity != "study_class" and goal_activity != "type_radar" and goal_activity != "eat_meal" and goal_activity != "drink_tea":
+			rotation.y = lerp_angle(rotation.y, _reaction_yaw, clampf(delta * 8.0, 0.0, 1.0))
+		_current_anim = _reaction_anim if goal_activity != "sleep_lie" else "sleep_lie"
 	elif _pair_timer > 0.0:
-		rotation.y = lerp_angle(rotation.y, _pair_yaw, clampf(delta * 6.0, 0.0, 1.0))
-		_current_anim = "talk_pair"
+		if goal_activity != "sleep_lie":
+			rotation.y = lerp_angle(rotation.y, _pair_yaw, clampf(delta * 6.0, 0.0, 1.0))
+			_current_anim = "talk_pair"
 	else:
 		_micro_timer -= delta
 		if _micro_timer <= 0.0:
 			_micro_stage = (_micro_stage + 1) % 2
-			_micro_timer = 9.0 + float((_rng_seed + _micro_stage * 3) % 7)
+			_micro_timer = 10.0 + float((_rng_seed + _micro_stage * 3) % 7)
 		if _micro_stage == 1 and goal_alt_activity != goal_activity:
 			_current_anim = goal_alt_activity
 			_set_prop_safe(goal_alt_prop)
@@ -472,10 +565,26 @@ func _update_staged_indoor(delta: float) -> void:
 
 	if _bubble_label != null:
 		_bubble_label.visible = (_bubble_timer > 0.0)
-	_advance_and_apply_pose(delta)
+	_advance_and_apply_pose(delta, dist_sq)
+	_sync_collider_enabled()
 
 
 func _tick_outdoor_movement(delta: float, use_rvo: bool) -> void:
+	# Handle door entry arrival pause cleanly before stepping inside building!
+	if _indoor_state == 1:
+		_door_walk_timeout -= delta
+		var d_door := Vector2(goal_pos.x - global_position.x, goal_pos.z - global_position.z).length()
+		if d_door <= 1.55 or _door_walk_timeout <= 0.0:
+			_moving_speed = 0.0
+			if use_rvo and _nav_agent != null and _nav_agent.avoidance_enabled:
+				_nav_agent.set_velocity(Vector3.ZERO)
+			_door_pause_timer += delta
+			if _door_pause_timer >= 0.40 or _door_walk_timeout <= 0.0:
+				_indoor_state = 2
+				global_position = goal_pos
+				_apply_context_visibility(false)
+			return
+
 	if _reaction_timer > 0.0 or _pair_timer > 0.0:
 		_moving_speed = 0.0
 		if use_rvo and _nav_agent != null and _nav_agent.avoidance_enabled:
@@ -503,7 +612,7 @@ func _tick_outdoor_movement(delta: float, use_rvo: bool) -> void:
 			dz_t = target_now.z - global_position.z
 			dist_t = sqrt(dx_t * dx_t + dz_t * dz_t)
 
-	if dist_t <= 0.90:
+	if dist_t <= 0.85:
 		_moving_speed = 0.0
 		if _using_micro_subtarget:
 			_using_micro_subtarget = false
@@ -534,17 +643,18 @@ func _tick_outdoor_movement(delta: float, use_rvo: bool) -> void:
 				final_vel = desired_vel * 0.45
 
 	var candidate := global_position + final_vel * delta
-	# Clamp onto baked NavMesh surface so NPC NEVER clips walls, monuments, fences, or falls into ocean!
+	# Strict NavMesh clamping (<= 2.2m & Y >= 2.22m) so NPC NEVER clips walls or falls into ocean!
 	var nav_clamped := _snap_to_navmesh(candidate)
-	if Vector2(nav_clamped.x - candidate.x, nav_clamped.z - candidate.z).length() < 3.5:
+	if Vector2(nav_clamped.x - candidate.x, nav_clamped.z - candidate.z).length() <= 2.2:
 		global_position = nav_clamped
 	else:
-		global_position = Vector3(candidate.x, nav_clamped.y, candidate.z)
+		# Keep safely inside NavMesh instead of stepping off seawall!
+		global_position = nav_clamped
 
 	_moving_speed = Vector2(final_vel.x, final_vel.z).length()
-	if _moving_speed > 0.12:
+	if _moving_speed > 0.14:
 		var move_yaw := atan2(-final_vel.x, -final_vel.z)
-		rotation.y = lerp_angle(rotation.y, move_yaw, clampf(delta * 7.0, 0.0, 1.0))
+		rotation.y = lerp_angle(rotation.y, move_yaw, clampf(delta * 7.5, 0.0, 1.0))
 
 
 func _tick_micro_actions(delta: float) -> void:
@@ -552,64 +662,120 @@ func _tick_micro_actions(delta: float) -> void:
 		return
 	if goal_mode == "outdoor_loop" or goal_mode == "volleyball":
 		return
+	if goal_activity == "salute" or goal_activity == "pushup" or goal_activity == "meditate_pray" or goal_activity == "climb_obstacle":
+		return
 
 	_micro_timer -= delta
 	if _micro_timer > 0.0:
 		return
 
 	_micro_stage = (_micro_stage + 1) % 3
-	_micro_timer = 8.5 + float((_rng_seed + _micro_stage * 5) % 7)
+	_micro_timer = 10.5 + float((_rng_seed + _micro_stage * 5) % 8)
 
-	# Stage 2: occasionally take a short purposeful 1.5–3m step within patrol radius (prevents statue look!)
-	if _micro_stage == 2 and goal_patrol_radius > 0.8 and goal_activity != "salute" and goal_activity != "pushup":
-		var ang := float((_rng_seed * 37 + int(Time.get_ticks_msec() / 1000)) % 360) * PI / 180.0
-		var r := clampf(goal_patrol_radius * 0.72, 1.0, 3.2)
+	# Purposeful short stroll within patrol radius ONLY if patrol_radius > 1.2m (no jitter spinning!)
+	if _micro_stage == 2 and goal_patrol_radius > 1.2:
+		var ang := float((_rng_seed * 37 + int(Time.get_ticks_msec() / 2000)) % 360) * PI / 180.0
+		var r := clampf(goal_patrol_radius * 0.65, 1.1, 2.8)
 		var probe := goal_pos + Vector3(cos(ang) * r, 0.0, sin(ang) * r)
 		var snapped := _snap_to_navmesh(probe)
-		if snapped.distance_to(goal_pos) <= goal_patrol_radius + 1.2:
+		if snapped.distance_to(goal_pos) <= goal_patrol_radius + 0.8 and snapped.distance_to(global_position) > 1.0:
 			_micro_subtarget = snapped
 			_using_micro_subtarget = true
 			if _nav_agent != null:
 				_nav_agent.target_position = snapped
 
 
-func _advance_and_apply_pose(delta: float) -> void:
+func _compute_player_gaze(delta: float, dist_sq: float) -> void:
+	var target_yaw := 0.0
+	var target_pitch := 0.0
+	if dist_sq <= GAZE_DIST_SQ and _player_ref != null and is_instance_valid(_player_ref) and _current_anim != "sleep_lie" and _current_anim != "pushup":
+		var eye_h := 1.10 if body_type == "child" else 1.58
+		var npc_eye := global_position + Vector3(0.0, eye_h, 0.0)
+		var player_eye := _player_ref.global_position + Vector3(0.0, 1.56, 0.0)
+		var to_p := player_eye - npc_eye
+		var horiz := Vector2(to_p.x, to_p.z).length()
+		if horiz > 0.35:
+			var world_yaw := atan2(-to_p.x, -to_p.z)
+			var rel_yaw := wrapf(world_yaw - rotation.y, -PI, PI)
+			# Only glance smoothly if player is within natural front 130-degree visual cone!
+			if absf(rel_yaw) <= 1.15:
+				target_yaw = clampf(rel_yaw, -0.78, 0.78)
+				target_pitch = clampf(atan2(to_p.y, horiz), -0.26, 0.26)
+	_look_yaw_cur = lerpf(_look_yaw_cur, target_yaw, clampf(delta * 6.5, 0.0, 1.0))
+	_look_pitch_cur = lerpf(_look_pitch_cur, target_pitch, clampf(delta * 6.5, 0.0, 1.0))
+
+
+func _advance_and_apply_pose(delta: float, dist_sq: float) -> void:
 	if _rig.is_empty():
 		return
 
 	var target_anim := goal_activity
 	var target_prop := goal_prop
-	var phase_speed := 2.2
+	var move_ratio := 1.0
+	var stride_coupled := false
 
-	if _reaction_timer > 0.0:
-		target_anim = _reaction_anim
-		target_prop = "none" if _reaction_anim == "salute" or _reaction_anim == "wave" else goal_prop
-		phase_speed = 3.2
-	elif _pair_timer > 0.0:
-		target_anim = "talk_pair"
-		target_prop = goal_prop
-		phase_speed = 2.6
-	elif _moving_speed > 0.25:
+	if _indoor_state == 1 and _moving_speed > 0.20:
 		target_anim = goal_move_anim
 		target_prop = goal_prop if (goal_prop == "rifle" or goal_prop == "fish_tray" or goal_prop == "clipboard") else "none"
-		phase_speed = 4.2 + _moving_speed * 1.15
+		stride_coupled = true
+	elif _reaction_timer > 0.0:
+		target_anim = _reaction_anim if goal_activity != "sleep_lie" else "sleep_lie"
+		# Keep rifle prop during salute so HumanoidRigHelper auto-slings it cleanly onto back!
+		if (_reaction_anim == "salute" or _reaction_anim == "wave") and goal_prop != "rifle":
+			target_prop = "none"
+		else:
+			target_prop = goal_prop
+	elif _pair_timer > 0.0 and goal_activity != "sleep_lie":
+		target_anim = "talk_pair"
+		target_prop = goal_prop
+	elif _moving_speed > 0.22:
+		target_anim = goal_move_anim
+		target_prop = goal_prop if (goal_prop == "rifle" or goal_prop == "fish_tray" or goal_prop == "clipboard") else "none"
+		stride_coupled = true
 	else:
 		if _micro_stage == 1 and goal_alt_activity != goal_activity:
 			target_anim = goal_alt_activity
 			target_prop = goal_alt_prop
-		match target_anim:
-			"pushup": phase_speed = 3.0
-			"climb_obstacle": phase_speed = 3.6
-			"volleyball_play": phase_speed = 3.4
-			"play_guitar": phase_speed = 2.8
-			"repair_weld": phase_speed = 3.4
-			"type_radar": phase_speed = 3.8
-			_: phase_speed = 2.1
 
 	_current_anim = target_anim
 	_set_prop_safe(target_prop)
-	_anim_phase += delta * phase_speed
-	HumanoidRigHelper.apply_pose(_rig, _current_anim, _anim_phase, clampf(delta * 10.0, 0.0, 1.0))
+
+	if stride_coupled:
+		var is_run := (target_anim == "run" or target_anim == "jog")
+		var is_march := (target_anim == "march")
+		var base_stride := 1.04 if is_run else (0.76 if is_march else 0.68)
+		if body_type == "child":
+			base_stride *= 0.72
+		move_ratio = clampf(_moving_speed / maxf(goal_move_speed, 1.8), 0.35, 1.0)
+		# EXACT velocity-coupled stride radians -> 0% foot skating!
+		_anim_phase += (_moving_speed / base_stride) * PI * delta
+	else:
+		var phase_speed := 1.6
+		match target_anim:
+			"pushup": phase_speed = 2.6
+			"climb_obstacle": phase_speed = 3.2
+			"volleyball_play": phase_speed = 2.8
+			"play_guitar": phase_speed = 2.6
+			"repair_weld": phase_speed = 3.0
+			"cook_stir", "sort_fish", "sort_mail": phase_speed = 2.4
+			"type_radar", "study_class": phase_speed = 2.8
+			"meditate_pray", "sleep_lie": phase_speed = 1.0
+			_: phase_speed = 1.6
+		_anim_phase += delta * phase_speed
+
+	_compute_player_gaze(delta, dist_sq)
+	var jt := _vball_jump_t if _vball_jumping else 0.0
+	HumanoidRigHelper.apply_pose(
+		_rig,
+		_current_anim,
+		_anim_phase,
+		move_ratio,
+		clampf(delta * 12.0, 0.0, 1.0),
+		jt,
+		_look_yaw_cur,
+		_look_pitch_cur,
+		0.0
+	)
 
 
 func _set_prop_safe(prop_id: String) -> void:
@@ -617,7 +783,7 @@ func _set_prop_safe(prop_id: String) -> void:
 		return
 	_current_prop = prop_id
 	if not _rig.is_empty():
-		HumanoidRigHelper.set_hand_prop(_rig, prop_id)
+		HumanoidRigHelper.set_prop(_rig, prop_id)
 
 
 func show_speech_bubble(text: String, duration: float = 4.8) -> void:
@@ -633,7 +799,7 @@ func show_speech_bubble(text: String, duration: float = 4.8) -> void:
 
 
 func start_pair_conversation(partner_pos: Vector3, line: String, duration: float = 5.5) -> void:
-	if _reaction_timer > 0.0 or _moving_speed > 0.35:
+	if _reaction_timer > 0.0 or _moving_speed > 0.35 or _indoor_state == 1:
 		return
 	var dir := partner_pos - global_position
 	_pair_yaw = atan2(-dir.x, -dir.z)
@@ -645,12 +811,13 @@ func start_pair_conversation(partner_pos: Vector3, line: String, duration: float
 func trigger_volleyball_jump(ball_target_pos: Vector3) -> void:
 	var dir := ball_target_pos - global_position
 	goal_yaw = atan2(-dir.x, -dir.z)
-	_anim_phase = 0.6
+	_vball_jumping = true
+	_vball_jump_t = 0.01
 
 
 ## Wave 2 Commander Jeep Horn Hook (< 15m)
 func on_commander_horn(world_pos: Vector3, radius: float) -> void:
-	if _staged_indoors or InteriorManager.is_inside_interior or not _is_visible_context:
+	if _staged_indoors or InteriorManager.is_inside_interior or not _is_visible_context or _indoor_state != 0:
 		return
 	var d2 := global_position.distance_squared_to(world_pos)
 	if d2 > radius * radius:
@@ -659,7 +826,6 @@ func on_commander_horn(world_pos: Vector3, radius: float) -> void:
 	_reaction_yaw = atan2(-dir.x, -dir.z)
 	_reaction_anim = "salute" if is_military else "wave"
 	_reaction_timer = 3.2
-	# Only closest or sampled NPCs display speech bubbles to prevent text overlap in crowds
 	if d2 < 9.0 * 9.0 or (_rng_seed % 4 == 0):
 		if is_military:
 			show_speech_bubble("Báo cáo Đảo Trưởng! Chúc Thủ trưởng đi công tác an toàn!", 3.6)
@@ -692,7 +858,7 @@ func is_talkable_in_current_context() -> bool:
 
 
 func get_interact_world_pos() -> Vector3:
-	return global_position + Vector3(0.0, 1.0, 0.0)
+	return global_position + Vector3(0.0, 0.85 if body_type == "child" else 1.0, 0.0)
 
 
 func get_interact_radius() -> float:
@@ -707,10 +873,82 @@ func interact_with_commander(player_pos: Vector3) -> String:
 	var dir := player_pos - global_position
 	_reaction_yaw = atan2(-dir.x, -dir.z)
 	_reaction_anim = "salute" if is_military else "wave"
-	_reaction_timer = 3.6
+	_reaction_timer = 4.2
 	var line := _pick_contextual_dialogue()
 	show_speech_bubble(line, 5.5)
-	return "%s (%s): \"%s\"" % [display_name, role_title, line]
+	return line
+
+
+func get_dialogue_data(player_pos: Vector3) -> Dictionary:
+	var line := interact_with_commander(player_pos)
+	return {
+		"npc": self,
+		"name": display_name,
+		"role": role_title,
+		"speech": line,
+		"is_military": is_military,
+		"can_boost": (_encouraged_day != GameState.day_count),
+	}
+
+
+func respond_encourage() -> Dictionary:
+	_reaction_anim = "salute" if is_military else "wave"
+	_reaction_timer = 3.6
+	var awarded := false
+	if _encouraged_day != GameState.day_count:
+		_encouraged_day = GameState.day_count
+		GameState.add_prestige(1.0)
+		GameState.add_morale(2.0)
+		awarded = true
+
+	var reply := ""
+	if body_type == "child":
+		reply = "Cháu cảm ơn chú Đảo Trưởng nhiều ạ! Cháu hứa sẽ chăm ngoan, học thật giỏi!"
+	elif body_type == "monk_elder":
+		reply = "A Di Đà Phật! Cảm ơn tấm lòng của Đảo Trưởng, chúc quân dân toàn đảo bình an!"
+	elif is_military:
+		reply = "Rõ! Xin cảm ơn Thủ trưởng động viên — toàn đơn vị quyết tâm giữ vững chủ quyền biển đảo!"
+	else:
+		reply = "Cảm ơn Đảo Trưởng luôn quan tâm bà con! Quân dân Trường Sa một lòng gắn bó!"
+
+	show_speech_bubble(reply, 4.8)
+	return {
+		"reply": reply,
+		"awarded": awarded,
+		"toast": "⭐ +1 Uy tín · ❤️ +2 Tinh thần — %s phấn khởi cảm ơn Đảo Trưởng!" % display_name if awarded else "💬 %s mỉm cười chào Đảo Trưởng!" % display_name,
+	}
+
+
+func respond_area_report() -> String:
+	_reaction_anim = "patrol_talk"
+	_reaction_timer = 4.2
+	var hr_str := GameState.get_time_string()
+	var w_vi := "Biển êm, tầm nhìn tốt" if GameState.weather == "calm" else ("Mưa biển rải rác" if GameState.weather == "rain" else "Gió giông mạnh cấp 7-8")
+	var rep := area_report
+	if rep.is_empty():
+		match faction_group:
+			"sub_crew":
+				rep = "Báo cáo lúc %s: Tàu ngầm hạt nhân SSN-189 Bạch Đằng ổn định 100%, lò PWR 98.4%%, 4 ống ngư lôi sẵn sàng xuất kích!" % hr_str
+			"marine":
+				rep = "Báo cáo lúc %s: Trận địa Lữ đoàn HQĐB 147 bảo đảm 100%% quân số trực, tổ hợp S-400 & Bastion-P sẵn sàng chiến đấu!" % hr_str
+			"radar":
+				rep = "Báo cáo lúc %s: Trạm Radar 11 bắt mục tiêu ổn định bán kính 300km, vùng biển Trường Sa hoàn toàn yên bình (%s)." % [hr_str, w_vi]
+			"medical":
+				rep = "Báo cáo lúc %s: Bệnh xá Trường Sa đủ cơ số thuốc men, sức khỏe quân dân và ngư dân đều ổn định!" % hr_str
+			"school":
+				rep = "Báo cáo lúc %s: Trường Tiểu học Trường Sa duy trì sỹ số 100%%, các em học tập sôi nổi và ngoan ngoãn!" % hr_str
+			"fisherman":
+				rep = "Báo cáo Đảo Trưởng lúc %s: Âu tàu Trường Sa đón tàu cá tránh gió an toàn, nước ngọt và đá lạnh đầy đủ (%s)." % [hr_str, w_vi]
+			"aviation":
+				rep = "Báo cáo lúc %s: Đường băng 09/27 sạch thoáng, trực thăng EC-225 và máy bay CASA-212 đạt chuẩn kỹ thuật bay (%s)." % [hr_str, w_vi]
+			"cultural":
+				rep = "Báo cáo lúc %s: Khu vực Chùa Trường Sa Lớn & Nhà Văn Hóa khang trang, quân dân phấn khởi chuẩn bị giao lưu tối nay!" % hr_str
+			_:
+				rep = "Báo cáo Đảo Trưởng lúc %s: Khu vực dân cư & điện mặt trời, nước ngọt RO hoạt động thông suốt (%s)!" % [hr_str, w_vi]
+	else:
+		rep = "[%s · %s] %s" % [hr_str, w_vi, rep]
+	show_speech_bubble(rep, 5.4)
+	return rep
 
 
 func _pick_contextual_dialogue() -> String:
@@ -720,6 +958,8 @@ func _pick_contextual_dialogue() -> String:
 	if weather == "storm":
 		if is_military:
 			return "Báo cáo Đảo Trưởng, gió bão cấp mạnh nhưng đơn vị vẫn bám trận địa 100% quân số!"
+		if body_type == "child":
+			return "Chú Đảo Trưởng ơi, ngoài trời mưa gió to quá, bố mẹ dặn cháu ở trong nhà!"
 		return "Đảo Trưởng đi kiểm tra nhớ cẩn thận gió lớn nhé, bà con đã chằng chống nhà cửa xong rồi!"
 
 	if weather == "rain":
@@ -728,7 +968,8 @@ func _pick_contextual_dialogue() -> String:
 		return "Mưa biển mát quá Đảo Trưởng ơi, bể nước ngọt và vườn rau xanh lại đầy nước rồi!"
 
 	if not dialogue_pool.is_empty():
-		var idx := (int(hr * 2.0) + _rng_seed) % dialogue_pool.size()
+		var idx := _dialogue_cursor % dialogue_pool.size()
+		_dialogue_cursor += 1
 		return dialogue_pool[idx]
 
 	if hr >= 5.25 and hr < 7.0:

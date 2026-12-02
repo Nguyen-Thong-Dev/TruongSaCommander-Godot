@@ -14,6 +14,9 @@ func _ready() -> void:
 	_build_main_pier_and_east_dockyard()
 	_build_se_breakwater_and_tetrapods()
 	_build_crane_and_workshop()
+	if _crane_boom != null:
+		_crane_boom.set_meta("no_batch", true)
+	WorldBuilderUtils.batch_static_meshes(self, 150.0)
 
 
 func _process(delta: float) -> void:
@@ -24,7 +27,7 @@ func _process(delta: float) -> void:
 
 func _build_main_pier_and_east_dockyard() -> void:
 	var py := OceanPhysics.ISLAND_PIER_Y
-	var m_conc := WorldBuilderUtils.get_mat("concrete")
+	var m_conc := WorldBuilderUtils.get_mat("pier_concrete")
 	var m_dark := WorldBuilderUtils.get_mat("concrete_dark")
 	var m_yellow := WorldBuilderUtils.get_mat("yellow_paint")
 	var m_rubber := WorldBuilderUtils.get_mat("rubber_black")
@@ -110,29 +113,47 @@ func _build_crane_and_workshop() -> void:
 	var m_metal := WorldBuilderUtils.get_mat("roof_metal")
 	var m_cream := WorldBuilderUtils.get_mat("stucco_cream")
 	var m_steel := WorldBuilderUtils.get_mat("navy_steel")
+	var m_glass := WorldBuilderUtils.get_mat("glass_navy")
+	var m_gold := WorldBuilderUtils.get_mat("gold")
 
-	# Pedestal Dockyard Crane at (162, py, -6)
+	# Pedestal Dockyard Crane at (162, py, -6) — Refined portal gantry, glazed cab & lattice jib
 	var crane := Node3D.new()
 	crane.name = "DockyardCrane"
 	crane.position = Vector3(162.0, py, -6.0)
 	add_child(crane)
-	WorldBuilderUtils.add_box(crane, Vector3(-2.6, 2.2, -2.6), Vector3(0.9, 4.4, 0.9), m_cb, true, true)
-	WorldBuilderUtils.add_box(crane, Vector3( 2.6, 2.2, -2.6), Vector3(0.9, 4.4, 0.9), m_cb, true, true)
-	WorldBuilderUtils.add_box(crane, Vector3(-2.6, 2.2,  2.6), Vector3(0.9, 4.4, 0.9), m_cb, true, true)
-	WorldBuilderUtils.add_box(crane, Vector3( 2.6, 2.2,  2.6), Vector3(0.9, 4.4, 0.9), m_cb, true, true)
+	for lx in [-2.6, 2.6]:
+		for lz in [-2.6, 2.6]:
+			WorldBuilderUtils.add_box(crane, Vector3(lx, 2.2, lz), Vector3(0.9, 4.4, 0.9), m_cb, true, true)
+	# Portal cross-beams & slewing ring platform
 	WorldBuilderUtils.add_box(crane, Vector3(0, 4.7, 0), Vector3(6.4, 0.8, 6.4), m_cb, false, true)
-	WorldBuilderUtils.add_cylinder(crane, Vector3(0, 7.6, 0), 1.4, 1.6, 5.2, m_cy, false, true, 12)
+	WorldBuilderUtils.add_box(crane, Vector3(0, 5.2, 0), Vector3(6.8, 0.22, 6.8), m_steel, false, false)
+	WorldBuilderUtils.add_cylinder(crane, Vector3(0, 7.7, 0), 1.35, 1.6, 5.2, m_cy, false, true, 12)
 
 	var boom_pivot := Node3D.new()
 	boom_pivot.position = Vector3(0.0, 10.4, 0.0)
 	crane.add_child(boom_pivot)
-	WorldBuilderUtils.add_box(boom_pivot, Vector3(0, 1.3, 0), Vector3(3.6, 2.6, 4.4), m_cy, false, true)
-	var jib := WorldBuilderUtils.add_box(boom_pivot, Vector3(0, 6.4, 9.5), Vector3(1.1, 1.1, 22.0), m_cy, false, true)
-	jib.rotation.x = -0.44
-	WorldBuilderUtils.add_box(boom_pivot, Vector3(0, 5.4, 18.2), Vector3(0.16, 8.6, 0.16), m_steel, false, false)
+	WorldBuilderUtils.add_box(boom_pivot, Vector3(0, 1.3, -0.3), Vector3(3.6, 2.6, 4.6), m_cy, false, true)
+	WorldBuilderUtils.add_box(boom_pivot, Vector3(0, 1.1, -2.9), Vector3(3.4, 1.6, 1.0), m_cb, false, false)
+	# Glazed operator cab protruding right of turret
+	WorldBuilderUtils.add_box(boom_pivot, Vector3(2.15, 1.35, 1.0), Vector3(1.25, 2.0, 2.0), m_cy, false, false)
+	WorldBuilderUtils.add_box(boom_pivot, Vector3(2.15, 1.50, 2.02), Vector3(1.05, 1.25, 0.08), m_glass, false, false)
+	WorldBuilderUtils.add_box(boom_pivot, Vector3(2.80, 1.50, 1.05), Vector3(0.08, 1.25, 1.45), m_glass, false, false)
+	# Twin-chord lattice crane jib + A-frame mast + luffing stay + heavy hoist block
+	for jx in [-0.55, 0.55]:
+		var chord := WorldBuilderUtils.add_box(boom_pivot, Vector3(jx, 6.4, 9.5), Vector3(0.26, 0.30, 22.0), m_cy, false, true)
+		chord.rotation.x = -0.44
+	for ji in range(7):
+		var u := 0.12 + float(ji) * 0.135
+		WorldBuilderUtils.add_box(boom_pivot, Vector3(0.0, lerpf(1.8, 11.0, u), lerpf(1.2, 18.2, u)), Vector3(1.35, 0.20, 0.22), m_steel, false, false)
+	WorldBuilderUtils.add_box(boom_pivot, Vector3(0.0, 4.1, -1.4), Vector3(2.0, 3.2, 0.28), m_steel, false, false)
+	var stay := WorldBuilderUtils.add_box(boom_pivot, Vector3(0.0, 8.2, 8.4), Vector3(0.12, 0.12, 21.5), m_steel, false, false)
+	stay.rotation.x = -0.26
+	WorldBuilderUtils.add_box(boom_pivot, Vector3(0, 6.0, 18.2), Vector3(0.16, 9.6, 0.16), m_steel, false, false)
+	WorldBuilderUtils.add_box(boom_pivot, Vector3(0, 1.1, 18.2), Vector3(0.95, 0.65, 0.55), m_cy, false, false)
 	_crane_boom = boom_pivot
 
-	# Vaulted Maintenance Workshop at (198, py, -8.5)
+	# Vaulted Maintenance Workshop at (198, py, -8.5) — Exterior steel structural ribs,
+	# upper clerestory windows, framed steel personnel door, AC unit & sign_naval_workshop.png!
 	var shop := Node3D.new()
 	shop.name = "MaintenanceWorkshop"
 	shop.position = Vector3(198.0, py, -8.5)
@@ -140,17 +161,52 @@ func _build_crane_and_workshop() -> void:
 	WorldBuilderUtils.add_box(shop, Vector3(0, 3.8, -4.6), Vector3(26.0, 7.6, 0.9), m_cream, true, true)
 	WorldBuilderUtils.add_box(shop, Vector3(-12.6, 3.8, 0), Vector3(0.9, 7.6, 10.0), m_cream, true, true)
 	WorldBuilderUtils.add_box(shop, Vector3( 12.6, 3.8, 0), Vector3(0.9, 7.6, 10.0), m_cream, true, true)
-	# Vaulted semi-cylindrical steel roof
+	# Plinth concrete skirts & exterior structural steel I-beam ribs along N/E/W facades
+	WorldBuilderUtils.add_box(shop, Vector3(0.0, 0.35, -5.08), Vector3(26.4, 0.70, 0.22), WorldBuilderUtils.get_mat("plinth_base"), false, false)
+	WorldBuilderUtils.add_box(shop, Vector3(-13.08, 0.35, 0.0), Vector3(0.22, 0.70, 10.2), WorldBuilderUtils.get_mat("plinth_base"), false, false)
+	WorldBuilderUtils.add_box(shop, Vector3( 13.08, 0.35, 0.0), Vector3(0.22, 0.70, 10.2), WorldBuilderUtils.get_mat("plinth_base"), false, false)
+	for rx in [-12.6, -7.6, -2.5, 2.5, 7.6, 12.6]:
+		WorldBuilderUtils.add_box(shop, Vector3(rx, 3.8, -5.12), Vector3(0.42, 7.6, 0.36), m_steel, false, false)
+	for rz in [-4.6, 0.0, 4.6]:
+		WorldBuilderUtils.add_box(shop, Vector3(-13.12, 3.8, rz), Vector3(0.36, 7.6, 0.42), m_steel, false, false)
+		WorldBuilderUtils.add_box(shop, Vector3( 13.12, 3.8, rz), Vector3(0.36, 7.6, 0.42), m_steel, false, false)
+	# Upper industrial clerestory windows on North, East & West facades
+	for wx in [-10.0, -5.0, 0.0, 5.0, 10.0]:
+		WorldBuilderUtils.add_recessed_window(shop, Vector3(wx, 5.55, -5.05), PI, 3.0, 1.35, false, false)
+	for wz in [-2.3, 2.3]:
+		WorldBuilderUtils.add_recessed_window(shop, Vector3(-13.05, 5.55, wz), -PI * 0.5, 3.0, 1.35, false, false)
+		WorldBuilderUtils.add_recessed_window(shop, Vector3( 13.05, 5.55, wz),  PI * 0.5, 3.0, 1.35, false, false)
+	# Framed industrial steel side personnel entrance doorway + AC unit on West dock facade
+	WorldBuilderUtils.add_framed_doorway(shop, Vector3(-13.05, 0.0, 2.2), -PI * 0.5, 1.85, 2.55, true, "steel", true, true, 0.45)
+	WorldBuilderUtils.add_ac_unit(shop, Vector3(-13.05, 3.0, -2.5), -PI * 0.5)
+	# Vaulted semi-cylindrical steel roof + external curved steel arch ribs
 	var vault := MeshInstance3D.new()
 	var cm := CylinderMesh.new()
 	cm.top_radius = 5.4
 	cm.bottom_radius = 5.4
 	cm.height = 27.0
-	cm.radial_segments = 14
+	cm.radial_segments = 16
 	cm.material = m_metal
 	vault.mesh = cm
 	vault.position = Vector3(0.0, 7.6, 0.0)
 	vault.rotation = Vector3(0.0, 0.0, PI * 0.5)
 	vault.scale = Vector3(0.65, 1.0, 1.0)
 	shop.add_child(vault)
+	for rx in [-13.2, -6.6, 0.0, 6.6, 13.2]:
+		var rib := MeshInstance3D.new()
+		var rcm := CylinderMesh.new()
+		rcm.top_radius = 5.54
+		rcm.bottom_radius = 5.54
+		rcm.height = 0.28
+		rcm.radial_segments = 16
+		rcm.material = m_steel
+		rib.mesh = rcm
+		rib.position = Vector3(rx, 7.6, 0.0)
+		rib.rotation = Vector3(0.0, 0.0, PI * 0.5)
+		rib.scale = Vector3(0.65, 1.0, 1.0)
+		rib.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		shop.add_child(rib)
+	# Overhead South bay fascia beam + crisp "XƯỞNG BẢO DƯỠNG TÀU HẢI QUÂN" signboard
+	WorldBuilderUtils.add_box(shop, Vector3(0.0, 7.45, 4.95), Vector3(26.4, 0.72, 0.55), m_steel, false, false)
+	WorldBuilderUtils.add_framed_sign(shop, Vector3(0.0, 8.55, 5.26), Vector2(8.8, 2.20), "signs/sign_naval_workshop.png", 0.0, m_gold)
 	occluder_boxes.append(AABB(Vector3(185.0, py, -13.5), Vector3(26.0, 8.0, 10.0)))

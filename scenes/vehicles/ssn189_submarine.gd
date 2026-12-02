@@ -59,6 +59,7 @@ const RESCUE_WAYPOINTS: Array[Vector2] = [
 ## Public state for Inspector / external UI / AI XO integration
 var autopilot_mission: bool = false
 var _ap_mission_label: String = "Neo Quân Cảng"
+var _ap_route_id: String = "patrol"
 var _ap_route: Array[Vector2] = PATROL_WAYPOINTS
 var _throttle_override: float = 0.0
 var _use_throttle_override: bool = false
@@ -90,8 +91,10 @@ var _orbit_yaw: float = 0.0
 var _orbit_pitch: float = -0.18
 var _periscope_yaw: float = 0.0
 var _periscope_pitch: float = 0.0
+var _rmb_looking: bool = false
 
 var _hull_root: Node3D = null
+var _hull_collider: CollisionShape3D = null
 var _game_state: Node = null
 var _ocean_physics: Node = null
 var _periscope_mast: Node3D = null
@@ -138,6 +141,20 @@ func _build_hull_and_subsystems() -> void:
 	_hull_root = Node3D.new()
 	_hull_root.name = "SubmarineHullRoot"
 	add_child(_hull_root)
+
+	# Basic hull collider when moored/surfaced and unoccupied (prevents player walking through hull!)
+	var hull_body := StaticBody3D.new()
+	hull_body.name = "SSN189HullCollider"
+	hull_body.collision_layer = 1
+	hull_body.collision_mask = 0
+	hull_body.position = Vector3(0.0, 1.5, -2.0)
+	var hull_col := CollisionShape3D.new()
+	var hull_box := BoxShape3D.new()
+	hull_box.size = Vector3(11.5, 9.0, 78.0)
+	hull_col.shape = hull_box
+	hull_body.add_child(hull_col)
+	_hull_root.add_child(hull_body)
+	_hull_collider = hull_col
 
 	# 1. Load TauNgam.glb normalized to 82m, waterline -8.6m, rot_y = -PI/2 so bow (-X raw) points -Z forward!
 	var glb_path := "res://assets/models/TauNgam.glb"
@@ -324,18 +341,49 @@ func _build_cameras() -> void:
 	_periscope_mast.add_child(_periscope_cam)
 
 
-func _unhandled_key_input(event: InputEvent) -> void:
+func _unhandled_input(event: InputEvent) -> void:
 	if not _is_controlling:
+		return
+	if GameState.is_gameplay_input_blocked():
+		if _rmb_looking:
+			_rmb_looking = false
+			GameState.release_mouse_capture()
+		return
+	if event is InputEventMouseButton:
+		var mb := event as InputEventMouseButton
+		if mb.device == InputEvent.DEVICE_ID_EMULATION:
+			return
+		if mb.button_index == MOUSE_BUTTON_RIGHT:
+			_rmb_looking = mb.pressed
+			if _rmb_looking:
+				Input.set_mouse_mode(Input.MOUSE_MODE_CAPTURED)
+			else:
+				GameState.release_mouse_capture()
+			get_viewport().set_input_as_handled()
+	elif event is InputEventMouseMotion and _rmb_looking:
+		var mm := event as InputEventMouseMotion
+		if mm.device == InputEvent.DEVICE_ID_EMULATION:
+			return
+		set_touch_input(_touch_move, mm.relative * GameState.touch_sensitivity)
+		get_viewport().set_input_as_handled()
+
+
+func _unhandled_key_input(event: InputEvent) -> void:
+	if not _is_controlling or GameState.is_gameplay_input_blocked():
 		return
 	if event is InputEventKey and event.pressed and not event.echo:
 		if event.keycode == KEY_V:
 			trigger_action("periscope")
+			get_viewport().set_input_as_handled()
 		elif event.keycode == KEY_F or event.keycode == KEY_SPACE:
 			trigger_action("vls")
+			get_viewport().set_input_as_handled()
 		elif event.keycode == KEY_L:
 			trigger_action("floodlight")
+			get_viewport().set_input_as_handled()
 		elif event.keycode == KEY_P:
 			trigger_action("autopilot")
+			get_viewport().set_input_as_handled()
 
 
 func _physics_process(delta: float) -> void:
@@ -345,7 +393,7 @@ func _physics_process(delta: float) -> void:
 	var steer_in := 0.0
 	var manual_override := false
 
-	if _is_controlling:
+	if _is_controlling and not GameState.is_gameplay_input_blocked():
 		var kb_fwd := float(Input.is_key_pressed(KEY_W) or Input.is_key_pressed(KEY_UP)) \
 			- float(Input.is_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN))
 		var kb_steer := float(Input.is_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT)) \
@@ -373,6 +421,9 @@ func _physics_process(delta: float) -> void:
 			autopilot_mission = false
 			_ap_phase = 0
 			submarine_announcement.emit("Chỉ Huy Trưởng tiếp quản quyền lái SSN-189 trực tiếp.")
+	elif _rmb_looking:
+		_rmb_looking = false
+		GameState.release_mouse_capture()
 
 	if autopilot_mission:
 		_step_ai_autopilot(delta)
@@ -422,7 +473,7 @@ func _step_ai_autopilot(delta: float) -> void:
 		_target_depth = 0.0
 		if _ap_timer >= 2.0:
 			_ap_phase = 2
-			_ap_wp_idx = 0
+			_ap_wp_idx = _pick_starting_waypoint(_ap_route if not _ap_route.is_empty() else PATROL_WAYPOINTS)
 			submarine_announcement.emit("SSN-189 Bạch Đằng rời Quân Cảng, bắt đầu hải trình tuần tra Trường Sa!")
 		return
 
@@ -529,10 +580,28 @@ func _resolve_nav_boundaries(prev_xz: Vector2, next_xz: Vector2) -> Vector2:
 	p = _push_out_rect(p, 124.0, 226.0, -20.0, 24.0)
 	# SE Breakwater [216..244, -18..44]
 	p = _push_out_rect(p, 214.0, 244.0, -20.0, 44.0)
+	# South Naval Causeway [6..22, -108..-10] with submarine beam margin
+	p = _push_out_rect(p, -2.0, 30.0, -116.0, -4.0)
 	# Mainland Port [-118..-12, -56..-22]
 	p = _push_out_rect(p, -118.0, -12.0, -56.0, -22.0)
 	# SW Fishing Lock [-298..-138, -144..-30]
 	p = _push_out_rect(p, -298.0, -138.0, -144.0, -30.0)
+
+	# 2b. Keep clear of 3 Satellite Islands (oval shorelines + 28m deep draft margin)
+	for isl in [
+		[Vector2(-720.0, -1650.0), 120.0, 90.0],  # Song Tu Tay
+		[Vector2(1320.0, 340.0), 106.0, 78.0],    # Sinh Ton
+		[Vector2(-1350.0, -280.0), 114.0, 84.0],  # Nam Yet
+	]:
+		var ic: Vector2 = isl[0]
+		var irx: float = isl[1]
+		var irz: float = isl[2]
+		var d := p - ic
+		var norm_e := Vector2(d.x / irx, d.y / irz)
+		var el := norm_e.length()
+		if el < 1.0 and el > 0.0001:
+			var push_n := norm_e / el
+			p = ic + Vector2(push_n.x * irx, push_n.y * irz)
 
 	# 3. Keep clear of DK1/15 offshore pilings (radius 48m around (1555, 1315))
 	var dk_rel := p - DK1_CENTER
@@ -623,6 +692,9 @@ func _update_subsystems(delta: float) -> void:
 	if _floodlight_lens_mat != null:
 		_floodlight_lens_mat.emission_energy_multiplier = 4.2 if flood_on else 0.2
 
+	if _hull_collider != null:
+		_hull_collider.disabled = _is_controlling or _current_depth >= 6.0
+
 	# 3. Departure horn acoustic pulse ring animation
 	if _horn_pulse_t > 0.0:
 		_horn_pulse_t = maxf(0.0, _horn_pulse_t - delta)
@@ -692,7 +764,7 @@ func _update_weapons(delta: float) -> void:
 
 func _update_cameras(delta: float) -> void:
 	if _chase_pivot != null:
-		if _is_controlling and not _periscope_mode and absf(_speed_mps) > 1.5:
+		if _is_controlling and not _periscope_mode and not _rmb_looking and absf(_speed_mps) > 1.5:
 			_orbit_yaw = lerpf(_orbit_yaw, 0.0, clampf(delta * 0.35, 0.0, 1.0))
 		_chase_pivot.rotation.y = _orbit_yaw
 		_chase_pivot.rotation.x = clampf(_orbit_pitch, -0.58, 0.32)
@@ -700,37 +772,68 @@ func _update_cameras(delta: float) -> void:
 		_periscope_cam.rotation.x = clampf(_periscope_pitch, -0.35, 0.35)
 
 
+func _pick_starting_waypoint(route: Array[Vector2]) -> int:
+	if route.size() <= 1:
+		return 0
+	var cur := Vector2(global_position.x, global_position.z)
+	if cur.distance_to(Vector2(BERTH_POS.x, BERTH_POS.z)) < 75.0:
+		return 0
+	var best_idx := 0
+	var best_d := INF
+	for i in range(route.size() - 1):
+		var d := cur.distance_to(route[i])
+		if d < best_d:
+			best_d = d
+			best_idx = i
+	if best_d < 35.0 and best_idx + 1 < route.size():
+		best_idx += 1
+	return best_idx
+
+
+func _route_from_id(route_id: String) -> Array[Vector2]:
+	match route_id:
+		"north": return NORTH_PATROL_WAYPOINTS
+		"rescue": return RESCUE_WAYPOINTS
+		_: return PATROL_WAYPOINTS
+
+
 # ==============================================================================
 # PUBLIC TACTICAL & AI XO AUTOPILOT APIs (callable from Island, HUD, or Aboard!)
 # ==============================================================================
 func start_autopilot_patrol() -> void:
+	_ap_route_id = "patrol"
 	_ap_route = PATROL_WAYPOINTS
 	_ap_mission_label = "Tuần tra AI"
 	autopilot_mission = true
-	_ap_phase = 1
-	_ap_wp_idx = 0
+	var near_berth := Vector2(global_position.x, global_position.z).distance_to(Vector2(BERTH_POS.x, BERTH_POS.z)) < 75.0
+	_ap_phase = 1 if near_berth else 2
+	_ap_wp_idx = _pick_starting_waypoint(_ap_route)
 	_ap_timer = 0.0
 	_horn_pulse_t = 2.2
 	submarine_announcement.emit("Phó Thuyền Trưởng AI: Kéo còi rời bến! SSN-189 Bạch Đằng xuất kích tuần tra Trường Sa!")
 
 
 func start_north_patrol() -> void:
+	_ap_route_id = "north"
 	_ap_route = NORTH_PATROL_WAYPOINTS
 	_ap_mission_label = "Tuần tra Tuyến Bắc"
 	autopilot_mission = true
-	_ap_phase = 1
-	_ap_wp_idx = 0
+	var near_berth := Vector2(global_position.x, global_position.z).distance_to(Vector2(BERTH_POS.x, BERTH_POS.z)) < 75.0
+	_ap_phase = 1 if near_berth else 2
+	_ap_wp_idx = _pick_starting_waypoint(_ap_route)
 	_ap_timer = 0.0
 	_horn_pulse_t = 2.6
 	submarine_announcement.emit("Phó Thuyền Trưởng AI: Kéo còi rời cầu cảng (68, 18)! SSN-189 xuất kích tuần tra Tuyến Bắc hướng Song Tử Tây!")
 
 
 func start_rescue_mission() -> void:
+	_ap_route_id = "rescue"
 	_ap_route = RESCUE_WAYPOINTS
 	_ap_mission_label = "Cứu hộ ngoài khơi"
 	autopilot_mission = true
-	_ap_phase = 1
-	_ap_wp_idx = 0
+	var near_berth := Vector2(global_position.x, global_position.z).distance_to(Vector2(BERTH_POS.x, BERTH_POS.z)) < 75.0
+	_ap_phase = 1 if near_berth else 2
+	_ap_wp_idx = _pick_starting_waypoint(_ap_route)
 	_ap_timer = 0.0
 	_horn_pulse_t = 2.6
 	_floodlight_manual = 1
@@ -738,6 +841,7 @@ func start_rescue_mission() -> void:
 
 
 func recall_to_berth() -> void:
+	_ap_route_id = "patrol"
 	_ap_route = PATROL_WAYPOINTS
 	_ap_mission_label = "Đang quay về neo (68, 18)"
 	autopilot_mission = true
@@ -750,6 +854,28 @@ func recall_to_berth() -> void:
 	else:
 		_ap_wp_idx = 5
 	submarine_announcement.emit("Phó Thuyền Trưởng AI: Nhận lệnh thu hồi! SSN-189 đang quay về neo cầu cảng (68, 18).")
+
+
+func get_autopilot_save_state() -> Dictionary:
+	return {
+		"autopilot": autopilot_mission,
+		"ap_phase": _ap_phase,
+		"ap_wp_idx": _ap_wp_idx,
+		"ap_route_id": _ap_route_id,
+		"ap_mission_label": _ap_mission_label,
+	}
+
+
+func restore_autopilot_state(st: Dictionary) -> void:
+	_ap_route_id = str(st.get("ap_route_id", "patrol"))
+	_ap_route = _route_from_id(_ap_route_id)
+	_ap_mission_label = str(st.get("ap_mission_label", "Neo Quân Cảng"))
+	autopilot_mission = bool(st.get("autopilot", false))
+	_ap_phase = int(st.get("ap_phase", 2 if autopilot_mission else 0))
+	_ap_wp_idx = clampi(int(st.get("ap_wp_idx", 0)), 0, maxi(0, _ap_route.size() - 1))
+	_ap_timer = 0.0
+	_use_throttle_override = false
+	_throttle_override = 0.0
 
 
 func set_target_depth(depth_m: float) -> void:
@@ -767,7 +893,8 @@ func set_throttle_override(throttle_norm: float) -> void:
 func get_sub_telemetry_dict() -> Dictionary:
 	var fwd := Vector2(-sin(_yaw), -cos(_yaw))
 	var hdg := int(round(fposmod(rad_to_deg(atan2(fwd.x, -fwd.y)), 360.0))) % 360
-	var flood_on := (_floodlight_manual == 1) or (_floodlight_manual == 0 and _current_depth > 15.0)
+	var nf: float = _game_state.night_factor if _game_state != null else 0.0
+	var flood_on := (_floodlight_manual == 1) or (_floodlight_manual == 0 and (_current_depth > 6.0 or nf > 0.55))
 	return {
 		"knots": absf(_speed_mps) * MPS_TO_KNOTS,
 		"speed_mps": _speed_mps,
@@ -805,6 +932,8 @@ func launch_vls() -> void:
 	node.global_position = launch_pos
 	node.basis = Basis.IDENTITY
 	node.visible = true
+	if AudioManager != null and AudioManager.has_method("play_vls_launch"):
+		AudioManager.call("play_vls_launch")
 	submarine_announcement.emit("Phóng tên lửa hành trình từ giếng phóng thẳng đứng VLS!")
 
 
@@ -824,6 +953,8 @@ func launch_torpedo() -> void:
 	node.global_position = launch_pos
 	node.look_at(launch_pos + fwd * 20.0, Vector3.UP)
 	node.visible = true
+	if AudioManager != null and AudioManager.has_method("play_torpedo_launch"):
+		AudioManager.call("play_torpedo_launch")
 	submarine_announcement.emit("Phóng ngư lôi hạng nặng từ ống phóng mũi tàu!")
 
 
@@ -856,7 +987,11 @@ func enter_vehicle(player: Node3D) -> void:
 
 func exit_vehicle() -> Vector3:
 	_is_controlling = false
+	_rmb_looking = false
+	GameState.release_mouse_capture()
 	_touch_move = Vector2.ZERO
+	_use_throttle_override = false
+	_throttle_override = 0.0
 	_periscope_mode = false
 	if _chase_cam != null:
 		_chase_cam.current = false

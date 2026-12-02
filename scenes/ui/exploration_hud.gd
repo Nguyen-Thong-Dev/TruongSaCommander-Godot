@@ -18,6 +18,8 @@ signal tablet_requested(tab_idx: int)
 signal commander_order_pressed(order_id: String)
 signal modal_closed(modal_id: String)
 signal photo_capture_requested
+signal photo_mode_opened
+signal photo_mode_closed
 
 const SLEEP_CHOICES: Array[Dictionary] = [
 	{"label": "05:30 · Chào cờ sáng", "hour": 5.5, "toast": "Thức dậy lúc 05:30 đón bình minh & nghi lễ Chào cờ sáng Trường Sa! (⚡ 100%)"},
@@ -137,8 +139,8 @@ class RotatingMinimapControl extends Control:
 				if font != null:
 					draw_string(font, pt + Vector2(-5.5, -5.0), str(lm["label"]), HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(1.0, 1.0, 1.0, 0.94))
 
-		# North 'N' indicator on outer compass rim
-		var n_pt := center + Vector2(-sin(heading_rad), -cos(heading_rad)) * (r - 8.0)
+		# North 'N' indicator on outer compass rim (matches _world_to_radar: dx=0, dz=-1 -> (+sin, -cos))
+		var n_pt := center + Vector2(sin(heading_rad), -cos(heading_rad)) * (r - 8.0)
 		if font != null:
 			draw_string(font, n_pt + Vector2(-4.0, 4.0), "N", HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(1.0, 0.42, 0.36))
 
@@ -171,6 +173,8 @@ var _jeep_ref: Node3D = null
 var _heli_ref: Node3D = null
 var _player_is_tpp: bool = false
 var _exploration_visible: bool = true
+var _hud_mode: String = "foot" # "title" | "foot" | "vehicle" | "submarine"
+var _touch_controls_enabled: bool = false
 var _tablet_open: bool = false
 var _camera_mode_open: bool = false
 
@@ -179,6 +183,8 @@ var _subtitle_time_left: float = 0.0
 var _active_modal_id: String = ""
 
 var _safe_root: Control = null
+var _toast_layer: CanvasLayer = null
+var _toast_safe_root: Control = null
 var _joystick_overlay: Control = null
 var _explore_layer: Control = null
 var _lbl_pill: Label = null
@@ -207,6 +213,16 @@ var _lbl_modal_subtitle: Label = null
 var _modal_body_vbox: VBoxContainer = null
 var _btn_modal_close: Button = null
 
+# V2.0 Phase 5 Compact Bottom-Screen NPC Dialogue Panel (Safe-Area Compliant!)
+var _dialogue_panel: PanelContainer = null
+var _lbl_dlg_name: Label = null
+var _lbl_dlg_role: Label = null
+var _lbl_dlg_speech: Label = null
+var _btn_dlg_encourage: Button = null
+var _btn_dlg_report: Button = null
+var _btn_dlg_close: Button = null
+var _active_dialogue_npc: Node = null
+
 var _style_pill: StyleBoxFlat = null
 var _style_btn: StyleBoxFlat = null
 var _style_btn_gold: StyleBoxFlat = null
@@ -219,10 +235,12 @@ var _style_modal_btn_hi: StyleBoxFlat = null
 
 func _ready() -> void:
 	layer = 10
+	_touch_controls_enabled = OS.has_feature("mobile") or DisplayServer.is_touchscreen_available()
 	_init_styles()
 	_build_ui_tree()
 	get_viewport().size_changed.connect(_apply_safe_area)
 	_apply_safe_area()
+	_update_joystick_visibility()
 	_refresh_pill_text()
 
 
@@ -430,7 +448,18 @@ func _build_ui_tree() -> void:
 	_btn_jump.button_down.connect(func() -> void: jump_pressed.emit())
 	br_row.add_child(_btn_jump)
 
-	# Bottom-Center Single Elegant Subtitle / Announcement Bar (HIDDEN unless active, positioned cleanly above vehicle/sub bars!)
+	# Bottom-Center Single Elegant Subtitle / Toast Bar on dedicated layer = 50 (ABOVE CommanderTablet layer = 30!)
+	_toast_layer = CanvasLayer.new()
+	_toast_layer.name = "ToastLayer"
+	_toast_layer.layer = 50
+	add_child(_toast_layer)
+
+	_toast_safe_root = Control.new()
+	_toast_safe_root.name = "ToastSafeRoot"
+	_toast_safe_root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_toast_safe_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_toast_layer.add_child(_toast_safe_root)
+
 	_subtitle_panel = PanelContainer.new()
 	_subtitle_panel.name = "SubtitleBar"
 	_subtitle_panel.visible = false
@@ -438,13 +467,13 @@ func _build_ui_tree() -> void:
 	_subtitle_panel.anchor_top = 1.0
 	_subtitle_panel.anchor_right = 0.5
 	_subtitle_panel.anchor_bottom = 1.0
-	_subtitle_panel.offset_left = -310.0
+	_subtitle_panel.offset_left = -320.0
 	_subtitle_panel.offset_top = -114.0
-	_subtitle_panel.offset_right = 310.0
+	_subtitle_panel.offset_right = 320.0
 	_subtitle_panel.offset_bottom = -68.0
 	_subtitle_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_subtitle_panel.add_theme_stylebox_override("panel", _style_pill)
-	_safe_root.add_child(_subtitle_panel)
+	_toast_safe_root.add_child(_subtitle_panel)
 
 	_lbl_subtitle = Label.new()
 	_lbl_subtitle.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -456,6 +485,7 @@ func _build_ui_tree() -> void:
 
 	_build_camera_photo_overlay()
 	_build_interior_modals()
+	_build_npc_dialogue_panel()
 
 
 func _build_camera_photo_overlay() -> void:
@@ -568,6 +598,137 @@ func _build_interior_modals() -> void:
 	scroll.add_child(_modal_body_vbox)
 
 
+func _build_npc_dialogue_panel() -> void:
+	# Sleek compact bottom-screen NPC Dialogue Box inside Safe-Area (>75% viewport stays clear to see NPC face!)
+	_dialogue_panel = PanelContainer.new()
+	_dialogue_panel.name = "NPCDialoguePanel"
+	_dialogue_panel.visible = false
+	_dialogue_panel.anchor_left = 0.5
+	_dialogue_panel.anchor_top = 1.0
+	_dialogue_panel.anchor_right = 0.5
+	_dialogue_panel.anchor_bottom = 1.0
+	_dialogue_panel.offset_left = -340.0
+	_dialogue_panel.offset_top = -178.0
+	_dialogue_panel.offset_right = 340.0
+	_dialogue_panel.offset_bottom = -12.0
+	_dialogue_panel.add_theme_stylebox_override("panel", _style_modal)
+	_safe_root.add_child(_dialogue_panel)
+
+	var marg := MarginContainer.new()
+	marg.add_theme_constant_override("margin_left", 16)
+	marg.add_theme_constant_override("margin_top", 12)
+	marg.add_theme_constant_override("margin_right", 16)
+	marg.add_theme_constant_override("margin_bottom", 12)
+	_dialogue_panel.add_child(marg)
+
+	var vb := VBoxContainer.new()
+	vb.add_theme_constant_override("separation", 8)
+	marg.add_child(vb)
+
+	var hdr := HBoxContainer.new()
+	hdr.add_theme_constant_override("separation", 10)
+	vb.add_child(hdr)
+
+	_lbl_dlg_name = Label.new()
+	_lbl_dlg_name.add_theme_font_size_override("font_size", 15)
+	_lbl_dlg_name.add_theme_color_override("font_color", Color(0.99, 0.86, 0.36))
+	hdr.add_child(_lbl_dlg_name)
+
+	_lbl_dlg_role = Label.new()
+	_lbl_dlg_role.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_lbl_dlg_role.add_theme_font_size_override("font_size", 12)
+	_lbl_dlg_role.add_theme_color_override("font_color", Color(0.62, 0.88, 0.98))
+	hdr.add_child(_lbl_dlg_role)
+
+	_btn_dlg_close = _make_btn("✕ Đóng", Vector2(82, 36), _style_btn)
+	_btn_dlg_close.pressed.connect(close_npc_dialogue)
+	hdr.add_child(_btn_dlg_close)
+
+	_lbl_dlg_speech = Label.new()
+	_lbl_dlg_speech.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_lbl_dlg_speech.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_lbl_dlg_speech.add_theme_font_size_override("font_size", 14)
+	_lbl_dlg_speech.add_theme_color_override("font_color", Color(0.97, 0.98, 1.0))
+	vb.add_child(_lbl_dlg_speech)
+
+	var btn_row := HBoxContainer.new()
+	btn_row.add_theme_constant_override("separation", 10)
+	vb.add_child(btn_row)
+
+	_btn_dlg_encourage = _make_btn("💬 Thăm hỏi / Động viên (+Uy tín)", Vector2(0, 44), _style_modal_btn_hi, Color(0.94, 1.0, 0.95))
+	_btn_dlg_encourage.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_btn_dlg_encourage.pressed.connect(_on_dlg_encourage_pressed)
+	btn_row.add_child(_btn_dlg_encourage)
+
+	_btn_dlg_report = _make_btn("📋 Nghe báo cáo khu vực", Vector2(0, 44), _style_modal_btn, Color(0.92, 0.97, 1.0))
+	_btn_dlg_report.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_btn_dlg_report.pressed.connect(_on_dlg_report_pressed)
+	btn_row.add_child(_btn_dlg_report)
+
+
+func open_npc_dialogue(data: Dictionary) -> void:
+	if _dialogue_panel == null:
+		return
+	close_modal()
+	_cancel_active_touches()
+	GameState.release_mouse_capture()
+	_active_dialogue_npc = data.get("npc", null) as Node
+	_lbl_dlg_name.text = str(data.get("name", "Chiến sĩ Trường Sa"))
+	_lbl_dlg_role.text = "·  " + str(data.get("role", "Quân dân Đảo"))
+	_lbl_dlg_speech.text = "\"%s\"" % str(data.get("speech", ""))
+	var can_boost := bool(data.get("can_boost", true))
+	_btn_dlg_encourage.text = "💬 Thăm hỏi / Động viên (+Uy tín)" if can_boost else "💬 Thăm hỏi / Động viên"
+	_dialogue_panel.visible = true
+	GameState.modal_open = true
+	if _btn_interact != null:
+		_btn_interact.visible = false
+	# Lift Toast SubtitleBar cleanly ABOVE NPCDialoguePanel so they NEVER overlap!
+	if _subtitle_panel != null:
+		_subtitle_panel.offset_top = -236.0
+		_subtitle_panel.offset_bottom = -190.0
+	_update_joystick_visibility()
+
+
+func close_npc_dialogue() -> void:
+	if _dialogue_panel == null or not _dialogue_panel.visible:
+		return
+	_dialogue_panel.visible = false
+	_active_dialogue_npc = null
+	if _subtitle_panel != null:
+		_subtitle_panel.offset_top = -114.0
+		_subtitle_panel.offset_bottom = -68.0
+	if _modal_panel == null or not _modal_panel.visible:
+		GameState.modal_open = false
+	_update_joystick_visibility()
+
+
+func is_npc_dialogue_open() -> bool:
+	return _dialogue_panel != null and _dialogue_panel.visible
+
+
+func _on_dlg_encourage_pressed() -> void:
+	if _active_dialogue_npc != null and is_instance_valid(_active_dialogue_npc) and _active_dialogue_npc.has_method("respond_encourage"):
+		var res: Dictionary = _active_dialogue_npc.call("respond_encourage")
+		_lbl_dlg_speech.text = "\"%s\"" % str(res.get("reply", ""))
+		_btn_dlg_encourage.text = "💬 Thăm hỏi / Động viên"
+		var tmsg := str(res.get("toast", ""))
+		if not tmsg.is_empty():
+			show_toast(tmsg, 4.2)
+		_refresh_pill_text()
+	else:
+		GameState.add_morale(1.0)
+		_lbl_dlg_speech.text = "\"Cảm ơn Đảo Trưởng đã quan tâm động viên! Quân dân Trường Sa luôn vững tin!\""
+		show_toast("❤️ +1 Tinh thần quân dân Trường Sa!", 3.6)
+
+
+func _on_dlg_report_pressed() -> void:
+	if _active_dialogue_npc != null and is_instance_valid(_active_dialogue_npc) and _active_dialogue_npc.has_method("respond_area_report"):
+		var rep := str(_active_dialogue_npc.call("respond_area_report"))
+		_lbl_dlg_speech.text = "\"%s\"" % rep
+	else:
+		_lbl_dlg_speech.text = "\"Báo cáo Đảo Trưởng: Khu vực đảm bảo an toàn 100%, mọi hoạt động trực sẵn sàng chiến đấu bình thường!\""
+
+
 func _make_btn(lbl: String, min_sz: Vector2, style: StyleBox, col: Color = Color(0.94, 0.98, 1.0)) -> Button:
 	var b := Button.new()
 	b.focus_mode = Control.FOCUS_NONE
@@ -578,6 +739,10 @@ func _make_btn(lbl: String, min_sz: Vector2, style: StyleBox, col: Color = Color
 	b.add_theme_stylebox_override("normal", style)
 	b.add_theme_stylebox_override("hover", style)
 	b.add_theme_stylebox_override("pressed", _style_btn_pressed)
+	b.pressed.connect(func() -> void:
+		if AudioManager != null and AudioManager.has_method("play_ui_click"):
+			AudioManager.call("play_ui_click")
+	)
 	return b
 
 
@@ -587,42 +752,68 @@ func bind_world_refs(player: Node3D, jeep: Node3D, heli: Node3D) -> void:
 	_heli_ref = heli
 
 
-func set_exploration_hud_active(active: bool) -> void:
-	_exploration_visible = active
+func _active_joystick_radius() -> float:
+	if _hud_mode == "vehicle" or _hud_mode == "submarine":
+		return 54.0
+	return joystick_radius
+
+
+func _update_joystick_visibility() -> void:
+	if _joystick_overlay == null:
+		return
+	var should_show := _touch_controls_enabled and _hud_mode != "title" and not _tablet_open and not _camera_mode_open and not is_modal_open()
+	_joystick_overlay.visible = should_show
+	_joystick_overlay.queue_redraw()
+
+
+func set_hud_mode(mode: String) -> void:
+	_hud_mode = mode
+	_exploration_visible = (mode == "foot")
+	if mode == "title":
+		_cancel_active_touches()
 	if _explore_layer != null:
-		_explore_layer.visible = active and not _camera_mode_open
-	if _joystick_overlay != null:
-		_joystick_overlay.visible = active and not _tablet_open and not _camera_mode_open and not is_modal_open()
+		_explore_layer.visible = _exploration_visible and not _camera_mode_open
+	_update_joystick_visibility()
+
+
+func set_exploration_hud_active(active: bool) -> void:
+	set_hud_mode("foot" if active else "vehicle")
 
 
 func set_tablet_open(is_open: bool) -> void:
 	_tablet_open = is_open
+	GameState.tablet_open = is_open
 	if is_open:
 		_cancel_active_touches()
-	if _joystick_overlay != null:
-		_joystick_overlay.visible = not is_open and not _camera_mode_open and not is_modal_open()
+		GameState.release_mouse_capture()
+	_update_joystick_visibility()
 
 
 func open_photo_mode() -> void:
+	if GameState.title_screen_open or _tablet_open or is_modal_open():
+		return
 	_camera_mode_open = true
 	_cancel_active_touches()
+	GameState.release_mouse_capture()
 	if _explore_layer != null:
 		_explore_layer.visible = false
-	if _joystick_overlay != null:
-		_joystick_overlay.visible = false
 	if _photo_overlay != null:
 		_photo_overlay.visible = true
+	_update_joystick_visibility()
 	_update_photo_wonder_label()
+	photo_mode_opened.emit()
 
 
 func close_photo_mode() -> void:
+	if not _camera_mode_open:
+		return
 	_camera_mode_open = false
 	if _photo_overlay != null:
 		_photo_overlay.visible = false
 	if _explore_layer != null:
 		_explore_layer.visible = _exploration_visible
-	if _joystick_overlay != null:
-		_joystick_overlay.visible = not _tablet_open and not is_modal_open()
+	_update_joystick_visibility()
+	photo_mode_closed.emit()
 
 
 func is_photo_mode_open() -> bool:
@@ -631,6 +822,8 @@ func is_photo_mode_open() -> bool:
 
 func set_hud_hidden_for_capture(hidden_for_shot: bool) -> void:
 	visible = not hidden_for_shot
+	if _toast_layer != null:
+		_toast_layer.visible = not hidden_for_shot
 
 
 func set_camera_mode_label(is_tpp: bool) -> void:
@@ -657,16 +850,17 @@ func show_toast(msg: String, duration: float = 4.4) -> void:
 
 
 func set_interior_mode(_inside: bool) -> void:
+	close_npc_dialogue()
 	close_modal()
 	_refresh_pill_text()
 
 
 func is_modal_open() -> bool:
-	return _modal_panel != null and _modal_panel.visible
+	return (_modal_panel != null and _modal_panel.visible) or is_npc_dialogue_open()
 
 
 func is_ui_blocking_input() -> bool:
-	return _tablet_open or is_modal_open()
+	return _tablet_open or is_modal_open() or GameState.title_screen_open
 
 
 func close_modal() -> void:
@@ -675,18 +869,19 @@ func close_modal() -> void:
 	var prev_id := _active_modal_id
 	_active_modal_id = ""
 	_modal_panel.visible = false
+	GameState.modal_open = is_npc_dialogue_open()
 	if _modal_dimmer != null:
 		_modal_dimmer.visible = false
 	for c in _modal_body_vbox.get_children():
 		_modal_body_vbox.remove_child(c)
 		c.queue_free()
-	if _joystick_overlay != null:
-		_joystick_overlay.visible = not _tablet_open and not _camera_mode_open
+	_update_joystick_visibility()
 	if not prev_id.is_empty():
 		modal_closed.emit(prev_id)
 
 
 func open_modal(modal_id: String, context: Dictionary = {}) -> void:
+	close_npc_dialogue()
 	if modal_id == "commander_ops":
 		# Opens CommanderTablet directly on Tab 2 (Chỉ Huy Đảo & Hạm Đội)!
 		tablet_requested.emit(1)
@@ -790,8 +985,9 @@ func open_modal(modal_id: String, context: Dictionary = {}) -> void:
 
 	_modal_dimmer.visible = true
 	_modal_panel.visible = true
-	if _joystick_overlay != null:
-		_joystick_overlay.visible = false
+	GameState.modal_open = true
+	GameState.release_mouse_capture()
+	_update_joystick_visibility()
 
 
 func _process(delta: float) -> void:
@@ -918,10 +1114,16 @@ func _apply_safe_area() -> void:
 	_safe_root.offset_top = inset_t
 	_safe_root.offset_right = -inset_r
 	_safe_root.offset_bottom = -inset_b
+	if _toast_safe_root != null:
+		_toast_safe_root.offset_left = inset_l
+		_toast_safe_root.offset_top = inset_t
+		_toast_safe_root.offset_right = -inset_r
+		_toast_safe_root.offset_bottom = -inset_b
 
+	var j_rad := _active_joystick_radius()
 	_joystick_default_center = Vector2(
-		inset_l + joystick_radius + 26.0,
-		vp_size.y - inset_b - joystick_radius - 20.0
+		inset_l + j_rad + 22.0,
+		vp_size.y - inset_b - j_rad - 18.0
 	)
 	if _joystick_touch_id == -1:
 		_joystick_origin = _joystick_default_center
@@ -959,15 +1161,23 @@ func _is_point_over_interactive_ui(pos: Vector2) -> bool:
 
 
 func _unhandled_key_input(event: InputEvent) -> void:
+	if GameState.title_screen_open:
+		return
 	if event is InputEventKey and event.pressed and not event.echo:
 		if event.keycode == KEY_ESCAPE:
 			if _camera_mode_open:
 				close_photo_mode()
 				get_viewport().set_input_as_handled()
+			elif is_npc_dialogue_open():
+				close_npc_dialogue()
+				get_viewport().set_input_as_handled()
 			elif is_modal_open():
 				close_modal()
 				get_viewport().set_input_as_handled()
 		elif event.keycode == KEY_P and not _tablet_open and not is_modal_open():
+			# Do NOT hijack KEY_P when piloting SSN-189 Submarine (KEY_P toggles Submarine Autopilot!)
+			if _hud_mode == "submarine" and not _camera_mode_open:
+				return
 			if _camera_mode_open:
 				close_photo_mode()
 			else:
@@ -975,29 +1185,52 @@ func _unhandled_key_input(event: InputEvent) -> void:
 			get_viewport().set_input_as_handled()
 
 
-func _input(event: InputEvent) -> void:
-	if _tablet_open or is_modal_open():
+func _unhandled_input(event: InputEvent) -> void:
+	if GameState.is_gameplay_input_blocked() or _hud_mode == "title":
 		return
-	var vp_size := get_viewport().get_visible_rect().size
-	var split_x := vp_size.x * 0.45
-
 	if event is InputEventScreenTouch:
 		var touch := event as InputEventScreenTouch
-		if touch.pressed:
-			if _is_point_over_interactive_ui(touch.position):
-				return
-			if not _camera_mode_open and touch.position.x < split_x and _joystick_touch_id == -1:
-				_joystick_touch_id = touch.index
-				_joystick_origin = Vector2(
-					clampf(touch.position.x, joystick_radius + 14.0, split_x - 20.0),
-					clampf(touch.position.y, joystick_radius + 72.0, vp_size.y - joystick_radius - 14.0)
-				)
-				_joystick_knob = _joystick_origin
-				_set_move_vec(Vector2.ZERO)
-				_joystick_overlay.queue_redraw()
-			elif (touch.position.x >= split_x or _camera_mode_open) and _look_touch_id == -1:
-				_look_touch_id = touch.index
-		else:
+		if touch.device == InputEvent.DEVICE_ID_EMULATION:
+			return
+		if not _touch_controls_enabled:
+			_touch_controls_enabled = true
+			_update_joystick_visibility()
+		if not touch.pressed:
+			return
+		if _is_point_over_interactive_ui(touch.position):
+			return
+		var vp_size := get_viewport().get_visible_rect().size
+		var split_x := vp_size.x * 0.45
+		var j_rad := _active_joystick_radius()
+		if not _camera_mode_open and touch.position.x < split_x and _joystick_touch_id == -1:
+			# In Submarine mode, keep touch joystick below the left throttle ladder (avoid overlap!)
+			var min_y := j_rad + 72.0
+			if _hud_mode == "submarine":
+				min_y = maxf(vp_size.y * 0.5 + 88.0, vp_size.y - 190.0)
+				if touch.position.y < min_y and touch.position.x < 136.0:
+					return
+			_joystick_touch_id = touch.index
+			_joystick_origin = Vector2(
+				clampf(touch.position.x, j_rad + 14.0, split_x - 20.0),
+				clampf(touch.position.y, min_y, vp_size.y - j_rad - 14.0)
+			)
+			_joystick_knob = _joystick_origin
+			_set_move_vec(Vector2.ZERO)
+			_joystick_overlay.queue_redraw()
+		elif (touch.position.x >= split_x or _camera_mode_open) and _look_touch_id == -1:
+			_look_touch_id = touch.index
+
+
+func _input(event: InputEvent) -> void:
+	if GameState.is_gameplay_input_blocked() or _hud_mode == "title":
+		if _joystick_touch_id != -1 or _look_touch_id != -1:
+			_cancel_active_touches()
+		return
+	if event is InputEventScreenTouch:
+		var touch := event as InputEventScreenTouch
+		if touch.device == InputEvent.DEVICE_ID_EMULATION:
+			return
+		if not touch.pressed:
 			if touch.index == _joystick_touch_id:
 				_joystick_touch_id = -1
 				_joystick_origin = _joystick_default_center
@@ -1006,14 +1239,16 @@ func _input(event: InputEvent) -> void:
 				_joystick_overlay.queue_redraw()
 			elif touch.index == _look_touch_id:
 				_look_touch_id = -1
-
 	elif event is InputEventScreenDrag:
 		var drag := event as InputEventScreenDrag
+		if drag.device == InputEvent.DEVICE_ID_EMULATION:
+			return
+		var j_rad := _active_joystick_radius()
 		if drag.index == _joystick_touch_id:
 			var offset := drag.position - _joystick_origin
-			var clamped := offset.limit_length(joystick_radius)
+			var clamped := offset.limit_length(j_rad)
 			_joystick_knob = _joystick_origin + clamped
-			var normalized := clamped / joystick_radius
+			var normalized := clamped / j_rad
 			if normalized.length() < joystick_deadzone:
 				normalized = Vector2.ZERO
 			_set_move_vec(normalized)
@@ -1028,12 +1263,13 @@ func _set_move_vec(vec: Vector2) -> void:
 
 
 func _draw_virtual_joystick() -> void:
-	if _tablet_open or _camera_mode_open or is_modal_open():
+	if not _touch_controls_enabled or _hud_mode == "title" or _tablet_open or _camera_mode_open or is_modal_open():
 		return
+	var j_rad := _active_joystick_radius()
 	var active := _joystick_touch_id != -1
 	var ring_fill := Color(0.04, 0.12, 0.22, 0.36 if active else 0.16)
 	var ring_border := Color(0.32, 0.86, 0.98, 0.78 if active else 0.34)
 	var knob_fill := Color(0.36, 0.88, 0.98, 0.82 if active else 0.38)
-	_joystick_overlay.draw_circle(_joystick_origin, joystick_radius, ring_fill)
-	_joystick_overlay.draw_arc(_joystick_origin, joystick_radius, 0.0, TAU, 36, ring_border, 2.0, true)
-	_joystick_overlay.draw_circle(_joystick_knob, joystick_radius * 0.36, knob_fill)
+	_joystick_overlay.draw_circle(_joystick_origin, j_rad, ring_fill)
+	_joystick_overlay.draw_arc(_joystick_origin, j_rad, 0.0, TAU, 36, ring_border, 2.0, true)
+	_joystick_overlay.draw_circle(_joystick_knob, j_rad * 0.36, knob_fill)

@@ -9,6 +9,7 @@ class_name CommanderTablet
 ## - Tab 5 (4): ⚙️ Cài Đặt (Graphics Mượt/Cao/Tối Đa, Touch Sensitivity, Audio Volume, Time Speed 1x–10x)
 
 signal tablet_closed
+signal tablet_toggle_requested(tab_idx: int)
 signal fast_travel_requested(world_pos: Vector3, yaw_rad: float, label: String)
 signal save_requested
 signal load_requested
@@ -98,6 +99,8 @@ class ArchipelagoMapCanvas extends Control:
 			accept_event()
 		elif event is InputEventMouseButton:
 			var mb := event as InputEventMouseButton
+			if mb.device == InputEvent.DEVICE_ID_EMULATION or _touches.size() > 0:
+				return
 			if mb.button_index == MOUSE_BUTTON_WHEEL_UP and mb.pressed:
 				zoom_by(1.18)
 				accept_event()
@@ -115,6 +118,8 @@ class ArchipelagoMapCanvas extends Control:
 				accept_event()
 		elif event is InputEventMouseMotion and _mouse_dragging:
 			var mm := event as InputEventMouseMotion
+			if mm.device == InputEvent.DEVICE_ID_EMULATION or _touches.size() > 0:
+				return
 			_drag_moved_px += mm.relative.length()
 			pan_world -= mm.relative / maxf(zoom_px_per_m, 0.001)
 			queue_redraw()
@@ -203,9 +208,9 @@ class ArchipelagoMapCanvas extends Control:
 		var snap := IslandCommandManager.get_fleet_snapshot()
 		var live_units := [
 			["SSN-189", GameState.sub_pos, Color(0.32, 0.94, 1.0)],
-			["HQ-015", snap.get("hq015", Vector2(460, 180)), Color(1.0, 0.92, 0.45)],
-			["HQ-377", snap.get("hq377", Vector2(178, 16)), Color(0.45, 1.0, 0.65)],
-			["HQ-561", snap.get("hq561", Vector2(-66, 760)), Color(1.0, 0.68, 0.34)],
+			["HQ-015", snap.get("hq015_pos", Vector2(460, 180)), Color(1.0, 0.92, 0.45)],
+			["HQ-377", snap.get("hq377_pos", Vector2(178, 16)), Color(0.45, 1.0, 0.65)],
+			["HQ-561", snap.get("hq561_pos", Vector2(-66, 760)), Color(1.0, 0.68, 0.34)],
 			["Cá Voi", Vector2(GameState.whale_world_pos.x, GameState.whale_world_pos.z), Color(0.54, 0.84, 1.0)],
 		]
 		for u in live_units:
@@ -257,12 +262,16 @@ var _civic_list_vb: VBoxContainer = null
 
 # Tab 4 Profile & Album refs
 var _profile_vb: VBoxContainer = null
+var _photo_thumb_cache: Dictionary = {} # path -> ImageTexture
+var _pending_thumb_loads: Array[Dictionary] = []
+var _cmd_refresh_accum: float = 0.0
 
 # Tab 5 Settings refs
 var _lbl_sens_val: Label = null
 var _lbl_vol_val: Label = null
 var _lbl_speed_val: Label = null
 var _lbl_gfx_val: Label = null
+var _btn_ocean_battery: Button = null
 
 var _style_panel: StyleBoxFlat = null
 var _style_card: StyleBoxFlat = null
@@ -361,6 +370,10 @@ func _make_btn(txt: String, min_sz: Vector2, style: StyleBox = null, col: Color 
 	b.add_theme_stylebox_override("normal", st)
 	b.add_theme_stylebox_override("hover", st)
 	b.add_theme_stylebox_override("pressed", _style_btn_pressed)
+	b.pressed.connect(func() -> void:
+		if AudioManager != null and AudioManager.has_method("play_ui_click"):
+			AudioManager.call("play_ui_click")
+	)
 	return b
 
 
@@ -934,9 +947,20 @@ func _build_tab_profile(parent: Control) -> Control:
 func _refresh_profile_tab() -> void:
 	if _profile_vb == null:
 		return
+	_pending_thumb_loads.clear()
 	for c in _profile_vb.get_children():
 		_profile_vb.remove_child(c)
 		c.queue_free()
+
+	# Prune stale cached photo thumbnails if album shrank/changed
+	var active_paths: Dictionary = {}
+	for pe_chk in GameState.photo_album:
+		var cp := str(pe_chk.get("path", ""))
+		if not cp.is_empty():
+			active_paths[cp] = true
+	for cached_p in _photo_thumb_cache.keys():
+		if not active_paths.has(cached_p):
+			_photo_thumb_cache.erase(cached_p)
 
 	# 1. Commander Stats & Save/Load Bar
 	var top_card := PanelContainer.new()
@@ -1029,7 +1053,7 @@ func _refresh_profile_tab() -> void:
 		p_flow.add_theme_constant_override("h_separation", 8)
 		p_flow.add_theme_constant_override("v_separation", 8)
 		_profile_vb.add_child(p_flow)
-		for i in range(mini(GameState.photo_album.size(), 6)):
+		for i in range(mini(GameState.photo_album.size(), 24)):
 			var pe := GameState.photo_album[i]
 			var pc := PanelContainer.new()
 			pc.add_theme_stylebox_override("panel", _style_card)
@@ -1037,15 +1061,15 @@ func _refresh_profile_tab() -> void:
 			var pvb := VBoxContainer.new()
 			pc.add_child(pvb)
 			var fpath := str(pe.get("path", ""))
-			if not fpath.is_empty() and FileAccess.file_exists(fpath):
-				var img := Image.load_from_file(fpath)
-				if img != null:
-					img.resize(176, 99, Image.INTERPOLATE_BILINEAR)
-					var tr := TextureRect.new()
-					tr.texture = ImageTexture.create_from_image(img)
-					tr.custom_minimum_size = Vector2(176, 99)
-					tr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
-					pvb.add_child(tr)
+			if not fpath.is_empty():
+				var tr := TextureRect.new()
+				tr.custom_minimum_size = Vector2(176, 99)
+				tr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+				pvb.add_child(tr)
+				if _photo_thumb_cache.has(fpath):
+					tr.texture = _photo_thumb_cache[fpath]
+				elif FileAccess.file_exists(fpath):
+					_pending_thumb_loads.append({"path": fpath, "rect": tr})
 			var pl := Label.new()
 			pl.text = "%s (%s)" % [str(pe.get("title", "Ảnh Trường Sa")), str(pe.get("time", ""))]
 			pl.add_theme_font_size_override("font_size", 11)
@@ -1121,6 +1145,13 @@ func _build_tab_settings(parent: Control) -> Control:
 			_refresh_settings_tab()
 		)
 		r1.add_child(b)
+
+	_btn_ocean_battery = _make_btn("🔋 Chế độ Biển Tiết Kiệm Pin iOS: TẮT", Vector2(360, 44))
+	_btn_ocean_battery.pressed.connect(func() -> void:
+		GameState.apply_ocean_battery_saver(not GameState.ocean_battery_saver)
+		_refresh_settings_tab()
+	)
+	v1.add_child(_btn_ocean_battery)
 
 	# 2. Touch Look Sensitivity
 	var c2 := PanelContainer.new()
@@ -1212,6 +1243,12 @@ func _refresh_settings_tab() -> void:
 	var g_labels := ["Mượt", "Cao", "Tối Đa"]
 	if _lbl_gfx_val != null:
 		_lbl_gfx_val.text = "🖥️ Chất lượng đồ họa Metal / Vulkan: %s" % g_labels[clampi(GameState.graphics_quality, 0, 2)]
+	if _btn_ocean_battery != null:
+		var bs_on := GameState.ocean_battery_saver
+		_btn_ocean_battery.text = "🔋 Chế độ Biển Tiết Kiệm Pin iOS: %s (Tắt khúc xạ screen_tex)" % ("BẬT · Nhẹ GPU" if bs_on else "TẮT · Biển trong suốt")
+		var st := _style_btn_active if bs_on else _style_btn
+		_btn_ocean_battery.add_theme_stylebox_override("normal", st)
+		_btn_ocean_battery.add_theme_stylebox_override("hover", st)
 	if _lbl_sens_val != null:
 		_lbl_sens_val.text = "👆 Độ nhạy xoay camera cảm ứng: %.1fx" % GameState.touch_sensitivity
 	if _lbl_vol_val != null:
@@ -1226,7 +1263,12 @@ func bind_player(player: Node3D) -> void:
 
 
 func open_tablet(tab_idx: int = 0) -> void:
+	if GameState.title_screen_open:
+		return
 	visible = true
+	GameState.tablet_open = true
+	GameState.release_mouse_capture()
+	_cmd_refresh_accum = 0.0
 	select_tab(tab_idx)
 
 
@@ -1234,6 +1276,8 @@ func close_tablet() -> void:
 	if not visible:
 		return
 	visible = false
+	GameState.tablet_open = false
+	_pending_thumb_loads.clear()
 	tablet_closed.emit()
 
 
@@ -1255,22 +1299,45 @@ func select_tab(idx: int) -> void:
 				if _player_ref != null and is_instance_valid(_player_ref):
 					_map_canvas.player_pos = _player_ref.global_position
 				_map_canvas.queue_redraw()
-		1: _refresh_command_tab()
+		1:
+			_cmd_refresh_accum = 0.0
+			_refresh_command_tab()
 		2: _refresh_civic_tab()
 		3: _refresh_profile_tab()
 		4: _refresh_settings_tab()
 
 
-func _process(_delta: float) -> void:
+func _process(delta: float) -> void:
 	if not visible:
 		return
 	if _active_tab == 0 and _map_canvas != null:
 		if _player_ref != null and is_instance_valid(_player_ref):
 			_map_canvas.player_pos = _player_ref.global_position
 		_map_canvas.queue_redraw()
+	elif _active_tab == 1:
+		_cmd_refresh_accum += delta
+		if _cmd_refresh_accum >= 1.0:
+			_cmd_refresh_accum = 0.0
+			_refresh_command_tab()
+	elif _active_tab == 3 and not _pending_thumb_loads.is_empty():
+		var item: Dictionary = _pending_thumb_loads.pop_front()
+		var fpath: String = str(item.get("path", ""))
+		var tr = item.get("rect", null)
+		if tr != null and is_instance_valid(tr) and not fpath.is_empty():
+			if _photo_thumb_cache.has(fpath):
+				(tr as TextureRect).texture = _photo_thumb_cache[fpath]
+			elif FileAccess.file_exists(fpath):
+				var img := Image.load_from_file(fpath)
+				if img != null:
+					img.resize(176, 99, Image.INTERPOLATE_BILINEAR)
+					var tex := ImageTexture.create_from_image(img)
+					_photo_thumb_cache[fpath] = tex
+					(tr as TextureRect).texture = tex
 
 
 func _unhandled_key_input(event: InputEvent) -> void:
+	if GameState.title_screen_open:
+		return
 	if event is InputEventKey and event.pressed and not event.echo:
 		if event.keycode == KEY_ESCAPE and visible:
 			close_tablet()
@@ -1279,7 +1346,7 @@ func _unhandled_key_input(event: InputEvent) -> void:
 			if visible:
 				close_tablet()
 			else:
-				open_tablet(0 if event.keycode == KEY_M else 1)
+				tablet_toggle_requested.emit(0 if event.keycode == KEY_M else 1)
 			get_viewport().set_input_as_handled()
 
 

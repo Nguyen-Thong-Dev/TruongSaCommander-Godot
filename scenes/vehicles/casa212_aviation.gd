@@ -63,6 +63,7 @@ const PATROL_PTS: Array[Vector3] = [
 ]
 
 var _aircraft_root: Node3D = null
+var _hull_collider: CollisionShape3D = null
 var _prop_left: Node3D = null
 var _prop_right: Node3D = null
 var _prop_disc_mat: StandardMaterial3D = null
@@ -165,6 +166,8 @@ func _set_phase(next_phase: Phase) -> void:
 	_phase = next_phase
 	_phase_t = 0.0
 	_wp_idx = 0
+	if _hull_collider != null:
+		_hull_collider.disabled = (_phase != Phase.PARKED_APRON)
 	flight_phase_changed.emit(get_flight_phase())
 
 
@@ -430,6 +433,21 @@ func _build_aircraft_visuals() -> void:
 	_aircraft_root.name = "CASA212Aircraft"
 	add_child(_aircraft_root)
 
+	# Basic fuselage collider enabled ONLY while parked on apron (prevents player walking through parked aircraft!)
+	var body := StaticBody3D.new()
+	body.name = "CASA212ParkedCollider"
+	body.collision_layer = 1
+	body.collision_mask = 0
+	body.position = Vector3(0.0, 1.85, 0.0)
+	var col := CollisionShape3D.new()
+	var sh := BoxShape3D.new()
+	sh.size = Vector3(4.2, 3.2, 14.5)
+	col.shape = sh
+	col.disabled = (_phase != Phase.PARKED_APRON)
+	body.add_child(col)
+	_aircraft_root.add_child(body)
+	_hull_collider = col
+
 	var loaded := false
 	var res_path := "res://assets/models/CASA212_Plane.glb"
 	if ResourceLoader.exists(res_path):
@@ -438,7 +456,7 @@ func _build_aircraft_visuals() -> void:
 			var inst := packed.instantiate() as Node3D
 			if inst != null:
 				_aircraft_root.add_child(inst)
-				_disable_shadows_recursive(inst)
+				_enable_shadows_recursive(inst)
 				_prop_left = _find_node_by_name(inst, "PropLeft")
 				_prop_right = _find_node_by_name(inst, "PropRight")
 				loaded = true
@@ -533,12 +551,12 @@ func _add_nav_bulb(parent: Node3D, pos: Vector3, rad: float, mat: Material) -> v
 	parent.add_child(mi)
 
 
-func _disable_shadows_recursive(root_node: Node) -> void:
+func _enable_shadows_recursive(root_node: Node) -> void:
 	var stack: Array[Node] = [root_node]
 	while not stack.is_empty():
 		var n: Node = stack.pop_back()
 		if n is MeshInstance3D:
-			(n as MeshInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			(n as MeshInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 		for c in n.get_children():
 			stack.push_back(c)
 

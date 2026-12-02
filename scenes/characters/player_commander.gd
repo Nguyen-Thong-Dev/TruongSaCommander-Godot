@@ -15,74 +15,73 @@ const OUTFIT_SPECS: Array[Dictionary] = [
 		# 0: ceremonial_white — Quân phục Lễ nghi Trắng
 		"id": "ceremonial_white",
 		"cache_key": "cmd_white",
-		"skin": Color(0.84, 0.65, 0.50),
+		"skin_tone": "medium",
+		"uniform_style": "ceremonial_white",
 		"shirt": Color(0.96, 0.97, 0.99),
 		"trousers": Color(0.08, 0.14, 0.26),
 		"shoes": Color(0.08, 0.09, 0.11),
 		"hair": Color(0.10, 0.09, 0.08),
 		"accent": Color(0.94, 0.78, 0.22),
-		"short_sleeve": false,
+		"short_sleeves": false,
 		"shorts": false,
-		"pattern": "",
-		"epaulettes": true,
-		"headgear": "peaked_cap",
-		"cap_color": Color(0.96, 0.97, 0.99),
+		"hat": "peaked_cap",
+		"hat_color": Color(0.96, 0.97, 0.99),
 	},
 	{
 		# 1: tactical_khaki — Quân phục Kaki Công tác
 		"id": "tactical_khaki",
 		"cache_key": "cmd_khaki",
-		"skin": Color(0.84, 0.65, 0.50),
+		"skin_tone": "medium",
+		"uniform_style": "khaki",
 		"shirt": Color(0.74, 0.66, 0.46),
-		"trousers": Color(0.56, 0.49, 0.34),
-		"shoes": Color(0.20, 0.15, 0.10),
+		"trousers": Color(0.54, 0.47, 0.32),
+		"shoes": Color(0.18, 0.13, 0.09),
 		"hair": Color(0.10, 0.09, 0.08),
-		"accent": Color(0.82, 0.68, 0.26),
-		"short_sleeve": false,
+		"accent": Color(0.84, 0.68, 0.24),
+		"short_sleeves": false,
 		"shorts": false,
-		"pattern": "",
-		"epaulettes": true,
-		"headgear": "field_cap",
-		"cap_color": Color(0.64, 0.56, 0.38),
+		"hat": "field_cap",
+		"hat_color": Color(0.64, 0.56, 0.38),
 	},
 	{
 		# 2: marine_camo — Quân phục Dã chiến Rằn ri HQĐB
 		"id": "marine_camo",
 		"cache_key": "cmd_camo",
-		"skin": Color(0.84, 0.65, 0.50),
+		"skin_tone": "tanned",
+		"uniform_style": "marine_camo",
 		"shirt": Color(0.24, 0.36, 0.20),
 		"trousers": Color(0.20, 0.30, 0.17),
-		"shoes": Color(0.14, 0.13, 0.11),
+		"shoes": Color(0.13, 0.12, 0.10),
 		"hair": Color(0.10, 0.09, 0.08),
-		"accent": Color(0.42, 0.46, 0.24),
-		"short_sleeve": false,
+		"accent": Color(0.32, 0.38, 0.22),
+		"short_sleeves": false,
 		"shorts": false,
-		"pattern": "camo",
-		"epaulettes": true,
-		"headgear": "helmet",
-		"cap_color": Color(0.22, 0.32, 0.18),
+		"hat": "helmet",
+		"hat_color": Color(0.22, 0.32, 0.18),
 	},
 	{
 		# 3: casual_island — Thường phục Áo phông Hải quân + Quần short
 		"id": "casual_island",
 		"cache_key": "cmd_casual",
-		"skin": Color(0.84, 0.65, 0.50),
+		"skin_tone": "medium",
+		"uniform_style": "sailor_stripe",
 		"shirt": Color.WHITE,
 		"trousers": Color(0.72, 0.64, 0.48),
 		"shoes": Color(0.92, 0.94, 0.96),
 		"hair": Color(0.10, 0.09, 0.08),
 		"accent": Color(0.14, 0.28, 0.52),
-		"short_sleeve": true,
+		"short_sleeves": true,
 		"shorts": true,
-		"pattern": "sailor_stripe",
-		"epaulettes": false,
-		"headgear": "none",
-		"cap_color": Color.WHITE,
+		"hat": "none",
+		"hat_color": Color.WHITE,
 	},
 ]
 
-@export var walk_speed: float = 6.2
-@export var sprint_speed: float = 9.8
+const WALK_SPEED: float = 3.4
+const SPRINT_SPEED: float = 6.8
+
+@export var walk_speed: float = WALK_SPEED
+@export var sprint_speed: float = SPRINT_SPEED
 @export var jump_velocity: float = 5.4
 @export var gravity: float = 16.0
 @export var touch_look_sensitivity: float = 0.0048
@@ -101,6 +100,9 @@ var _anim_phase: float = 0.0
 var _emote_anim: String = ""
 var _emote_timer: float = 0.0
 var _rig: Dictionary = {}
+var _rmb_looking: bool = false
+var _step_dist_accum: float = 0.0
+var _restore_tpp_after_sub: bool = false
 
 @onready var _collision_shape: CollisionShape3D = $CollisionShape3D
 @onready var _camera_pivot: Node3D = $CameraPivot
@@ -118,8 +120,30 @@ func _ready() -> void:
 
 	if not GameState.outfit_changed.is_connected(_on_outfit_changed):
 		GameState.outfit_changed.connect(_on_outfit_changed)
+	if InteriorManager != null:
+		if not InteriorManager.interior_entered.is_connected(_on_interior_entered_cam):
+			InteriorManager.interior_entered.connect(_on_interior_entered_cam)
+		if not InteriorManager.interior_exited.is_connected(_on_interior_exited_cam):
+			InteriorManager.interior_exited.connect(_on_interior_exited_cam)
 	apply_outfit(GameState.current_outfit)
 	_apply_camera_mode(true)
+
+
+func _on_interior_entered_cam(building_id: String, _room_node: Node3D, _slots: Array) -> void:
+	if building_id == "submarine_interior":
+		_restore_tpp_after_sub = is_third_person
+		if is_third_person:
+			set_camera_mode(false)
+	else:
+		_apply_camera_mode(true)
+
+
+func _on_interior_exited_cam(building_id: String) -> void:
+	if building_id == "submarine_interior" and _restore_tpp_after_sub:
+		_restore_tpp_after_sub = false
+		set_camera_mode(true)
+	else:
+		_apply_camera_mode(false)
 
 
 func _on_outfit_changed(outfit_idx: int, _outfit_name: String) -> void:
@@ -163,11 +187,15 @@ func set_player_active(active: bool) -> void:
 	_is_active = active
 	_virtual_move = Vector2.ZERO
 	_jump_requested = false
+	_rmb_looking = false
+	_step_dist_accum = 0.0
 	_emote_anim = ""
 	_emote_timer = 0.0
 	velocity = Vector3.ZERO
 	visible = active
 	set_physics_process(active)
+	if not active:
+		GameState.release_mouse_capture()
 	if _collision_shape != null:
 		_collision_shape.disabled = not active
 	if _camera != null:
@@ -207,7 +235,14 @@ func request_jump() -> void:
 
 
 func toggle_camera_mode() -> bool:
-	is_third_person = not is_third_person
+	return set_camera_mode(not is_third_person)
+
+
+func set_camera_mode(third_person: bool) -> bool:
+	if is_third_person == third_person:
+		_apply_camera_mode(false)
+		return is_third_person
+	is_third_person = third_person
 	_apply_camera_mode(false)
 	camera_mode_changed.emit(is_third_person)
 	return is_third_person
@@ -230,15 +265,28 @@ func reset_to_pier() -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if not _is_active:
+	if not _is_active or GameState.is_gameplay_input_blocked():
+		if _rmb_looking:
+			_rmb_looking = false
+			GameState.release_mouse_capture()
 		return
-	if event is InputEventMouseMotion:
+	if event is InputEventMouseButton:
+		var mb := event as InputEventMouseButton
+		if mb.button_index == MOUSE_BUTTON_RIGHT and mb.device != InputEvent.DEVICE_ID_EMULATION:
+			_rmb_looking = mb.pressed
+			Input.mouse_mode = Input.MOUSE_MODE_CAPTURED if mb.pressed else Input.MOUSE_MODE_VISIBLE
+			get_viewport().set_input_as_handled()
+	elif event is InputEventMouseMotion:
 		var mm := event as InputEventMouseMotion
-		if (mm.button_mask & MOUSE_BUTTON_MASK_RIGHT) != 0:
-			apply_look_delta(mm.relative)
+		if mm.device == InputEvent.DEVICE_ID_EMULATION:
+			return
+		if _rmb_looking or (mm.button_mask & MOUSE_BUTTON_MASK_RIGHT) != 0 or Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+			apply_look_delta(mm.relative * GameState.touch_sensitivity)
 
 
 func _unhandled_key_input(event: InputEvent) -> void:
+	if GameState.is_gameplay_input_blocked():
+		return
 	if event is InputEventKey and event.pressed and not event.echo:
 		if event.keycode == KEY_T:
 			GameState.advance_time_hours(2.0)
@@ -269,10 +317,25 @@ func _apply_camera_mode(immediate: bool) -> void:
 func _desired_spring_length() -> float:
 	if not is_third_person:
 		return 0.0
-	return 2.4 if InteriorManager.is_inside_interior else tpp_arm_length
+	if InteriorManager.is_indoors:
+		return 0.0 if InteriorManager.current_building_id == "submarine_interior" else 1.35
+	return tpp_arm_length
 
 
 func _physics_process(delta: float) -> void:
+	var blocked := GameState.is_gameplay_input_blocked()
+	if blocked:
+		if _rmb_looking:
+			_rmb_looking = false
+			GameState.release_mouse_capture()
+		_jump_requested = false
+		if not is_on_floor():
+			velocity.y -= gravity * delta
+		velocity.x = move_toward(velocity.x, 0.0, 24.0 * delta)
+		velocity.z = move_toward(velocity.z, 0.0, 24.0 * delta)
+		move_and_slide()
+		return
+
 	if not is_on_floor():
 		velocity.y -= gravity * delta
 	else:
@@ -283,18 +346,22 @@ func _physics_process(delta: float) -> void:
 			_emote_timer = 0.0
 	_jump_requested = false
 
-	var input_vec := _virtual_move
 	var kb_x := float(Input.is_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT)) \
 		- float(Input.is_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT))
 	var kb_y := float(Input.is_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN)) \
 		- float(Input.is_key_pressed(KEY_W) or Input.is_key_pressed(KEY_UP))
-	if absf(kb_x) > 0.01 or absf(kb_y) > 0.01:
-		input_vec = Vector2(kb_x, kb_y).limit_length(1.0)
+	var kb_active := absf(kb_x) > 0.01 or absf(kb_y) > 0.01
+	var input_vec := Vector2(kb_x, kb_y).limit_length(1.0) if kb_active else _virtual_move
 
 	if Input.is_key_pressed(KEY_Q):
 		rotate_y(1.8 * delta)
+	elif Input.is_key_pressed(KEY_E) and not GameState.has_interact_prompt:
+		rotate_y(-1.8 * delta)
 
-	var is_sprinting := Input.is_key_pressed(KEY_SHIFT) or input_vec.length() > 0.92
+	# Strictly separate Walk (3.4 m/s) vs Sprint (6.8 m/s ONLY when holding Shift on PC or joystick > 0.90 on Mobile,
+	# and MUST stop sprinting whenever stamina <= 10.0!)
+	var wants_sprint := Input.is_key_pressed(KEY_SHIFT) if kb_active else (_virtual_move.length() > 0.90)
+	var is_sprinting := wants_sprint and GameState.stamina > 10.0
 	var speed_mult := 1.15 if GameState.buff_timer > 0.0 else 1.0
 	var target_speed := (sprint_speed if is_sprinting else walk_speed) * speed_mult
 
@@ -309,13 +376,25 @@ func _physics_process(delta: float) -> void:
 			_emote_anim = ""
 			_emote_timer = 0.0
 			HumanoidRigHelper.set_hand_prop(_rig, "none")
-		if is_sprinting and not InteriorManager.is_inside_interior and GameState.stamina > 15.0:
-			GameState.add_stamina(-1.2 * delta)
+		if is_sprinting:
+			GameState.add_stamina(-2.0 * delta)
 	else:
 		velocity.x = move_toward(velocity.x, 0.0, 24.0 * delta)
 		velocity.z = move_toward(velocity.z, 0.0, 24.0 * delta)
 
 	move_and_slide()
+
+	# Footstep cadence audio (grass / concrete / wood)
+	var horiz_spd := Vector2(velocity.x, velocity.z).length()
+	if is_on_floor() and horiz_spd > 0.65:
+		_step_dist_accum += horiz_spd * delta
+		var stride_m := 2.35 if is_sprinting else 1.75
+		if _step_dist_accum >= stride_m:
+			_step_dist_accum = 0.0
+			if AudioManager != null and AudioManager.has_method("play_footstep"):
+				AudioManager.call("play_footstep", _detect_footstep_surface())
+	else:
+		_step_dist_accum = minf(_step_dist_accum, 1.1)
 
 	# Mandatory indoor guard (interiors are staged at Y = -180.0!)
 	if not InteriorManager.is_inside_interior and global_position.y < -1.5:
@@ -331,19 +410,53 @@ func _physics_process(delta: float) -> void:
 			_emote_anim = ""
 			HumanoidRigHelper.set_hand_prop(_rig, "none")
 
-	# Update articulated 17-bone Skeleton3D animation when visible in TPP
+	# Update articulated 17-bone Skeleton3D animation & smooth movement facing when visible in TPP
 	if is_third_person and not _rig.is_empty():
-		var horiz_speed := Vector2(velocity.x, velocity.z).length()
 		var anim_name := "idle"
+		var move_ratio := 1.0
 		if not _emote_anim.is_empty():
 			anim_name = _emote_anim
-			_anim_phase += delta * 2.6
-		elif horiz_speed > 6.8 and is_on_floor():
+			_anim_phase += delta * 2.4
+			_avatar_root.rotation.y = lerp_angle(_avatar_root.rotation.y, 0.0, clampf(delta * 12.0, 0.0, 1.0))
+		elif not is_on_floor():
+			anim_name = "jump" if velocity.y > 0.25 else "fall"
+			_anim_phase += delta * 2.5
+		elif horiz_spd > 4.6:
 			anim_name = "run"
-			_anim_phase += delta * (horiz_speed * 1.45)
-		elif horiz_speed > 0.35 and is_on_floor():
+			move_ratio = clampf(horiz_spd / sprint_speed, 0.55, 1.0)
+			# Exact stride-coupled phase: 1.08m per half-stride -> ZERO foot skating!
+			_anim_phase += (horiz_spd / 1.08) * PI * delta
+		elif horiz_spd > 0.25:
 			anim_name = "walk"
-			_anim_phase += delta * (3.6 + horiz_speed * 0.95)
+			move_ratio = clampf(horiz_spd / walk_speed, 0.30, 1.0)
+			# Exact stride-coupled phase: 0.72m per half-stride -> ZERO foot skating!
+			_anim_phase += (horiz_spd / 0.72) * PI * delta
 		else:
-			_anim_phase += delta * 2.0
-		HumanoidRigHelper.apply_pose(_rig, anim_name, _anim_phase, clampf(delta * 12.0, 0.0, 1.0))
+			_anim_phase += delta * 1.4
+
+		# Smoothly face horizontal movement direction in TPP (eliminates backward moonwalk!)
+		if _emote_anim.is_empty() and horiz_spd > 0.35:
+			var local_vel := global_transform.basis.inverse() * Vector3(velocity.x, 0.0, velocity.z)
+			if local_vel.length_squared() > 0.04:
+				var desired_avatar_yaw := atan2(-local_vel.x, -local_vel.z)
+				_avatar_root.rotation.y = lerp_angle(_avatar_root.rotation.y, desired_avatar_yaw, clampf(delta * 11.0, 0.0, 1.0))
+
+		HumanoidRigHelper.apply_pose(_rig, anim_name, _anim_phase, move_ratio, clampf(delta * 14.0, 0.0, 1.0))
+	elif _avatar_root != null:
+		_avatar_root.rotation.y = 0.0
+
+
+func _detect_footstep_surface() -> String:
+	if InteriorManager.is_inside_interior:
+		var bid := InteriorManager.current_building_id
+		if bid == "commander_home" or bid == "commander_office" or bid.begins_with("civilian_house_") or bid == "guest_house" or bid == "library_hall":
+			return "wood"
+		return "concrete"
+	var p := global_position
+	# Commander Residence wooden porch & sea-view deck
+	if p.x >= 113.8 and p.x <= 129.0 and p.z >= -128.0 and p.z <= -117.0 and p.y >= 2.72:
+		return "wood"
+	# Concrete plazas, roads, airfield, piers, Marine Base, DK1
+	if p.y >= 2.46 or p.z > -112.0:
+		return "concrete"
+	return "grass"

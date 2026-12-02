@@ -1,4 +1,4 @@
-[gd_scene load_steps=31 format=3]
+[gd_scene load_steps=32 format=3]
 
 [ext_resource type="Script" path="res://scenes/world/main_world.gd" id="1_world"]
 [ext_resource type="Shader" path="res://shaders/atmospheric_sky.gdshader" id="2_sky_shader"]
@@ -27,6 +27,7 @@
 [ext_resource type="PackedScene" path="res://scenes/ui/SubmarineHUD.tscn" id="25_shud"]
 [ext_resource type="PackedScene" path="res://scenes/ui/CommanderTablet.tscn" id="26_tablet"]
 [ext_resource type="PackedScene" path="res://scenes/ui/WelcomeTitleScreen.tscn" id="27_title"]
+[ext_resource type="PackedScene" path="res://scenes/world/IslandStreetLife.tscn" id="28_streetlife"]
 
 [sub_resource type="ShaderMaterial" id="SkyMat_atmo"]
 shader = ExtResource("2_sky_shader")
@@ -42,19 +43,34 @@ shader_parameter/u_ground_color = Color(0.025, 0.115, 0.22, 1)
 
 [sub_resource type="Sky" id="Sky_truongsa"]
 sky_material = SubResource("SkyMat_atmo")
-process_mode = 3
+process_mode = 2
 
 [sub_resource type="Environment" id="Env_truongsa"]
 background_mode = 2
 sky = SubResource("Sky_truongsa")
 ambient_light_source = 3
-ambient_light_sky_contribution = 0.82
-ambient_light_energy = 0.92
+ambient_light_sky_contribution = 0.72
+ambient_light_energy = 0.48
 tonemap_mode = 3
+tonemap_exposure = 0.96
+tonemap_white = 6.0
+ssao_radius = 1.2
+ssao_intensity = 0.85
+glow_enabled = true
+glow_levels/1 = 0.0
+glow_levels/2 = 0.55
+glow_levels/3 = 0.95
+glow_levels/4 = 0.65
+glow_levels/5 = 0.25
+glow_normalized = true
+glow_intensity = 0.35
+glow_bloom = 0.08
+glow_blend_mode = 2
+glow_hdr_threshold = 1.15
 fog_enabled = true
 fog_light_color = Color(0.56, 0.77, 0.91, 1)
-fog_density = 0.00032
-fog_sky_affect = 0.32
+fog_density = 0.00024
+fog_sky_affect = 0.28
 
 [node name="Main" type="Node3D"]
 script = ExtResource("1_world")
@@ -64,11 +80,14 @@ environment = SubResource("Env_truongsa")
 
 [node name="SunLight" type="DirectionalLight3D" parent="."]
 transform = Transform3D(0.848048, 0.326352, -0.41737, 0, 0.788011, 0.615661, 0.529919, -0.52211, 0.668271, 0, 60, 0)
-light_color = Color(1, 0.92, 0.78, 1)
-light_energy = 1.2
+light_color = Color(1, 0.88, 0.72, 1)
+light_energy = 1.38
 shadow_enabled = true
-shadow_blur = 1.5
-directional_shadow_mode = 1
+shadow_bias = 0.03
+shadow_normal_bias = 1.5
+shadow_blur = 1.35
+directional_shadow_mode = 2
+directional_shadow_blend_splits = true
 directional_shadow_max_distance = 110.0
 
 [node name="OceanMesh" type="MeshInstance3D" parent="."]
@@ -90,6 +109,10 @@ navigation_mesh = ExtResource("11_navmesh")
 
 [node name="CommanderResidence" parent="IslandNavRegion" instance=ExtResource("21_residence")]
 
+[node name="FloraMultiMesh" parent="IslandNavRegion" instance=ExtResource("8_flora")]
+
+[node name="IslandStreetLife" parent="IslandNavRegion" instance=ExtResource("28_streetlife")]
+
 [node name="DK1Platform" parent="." instance=ExtResource("13_dk1")]
 
 [node name="OpenOceanWorld" parent="." instance=ExtResource("23_open_ocean")]
@@ -107,8 +130,6 @@ navigation_mesh = ExtResource("11_navmesh")
 [node name="Casa212Aviation" parent="." instance=ExtResource("19_casa")]
 
 [node name="HelicopterEC225" parent="." instance=ExtResource("20_heli")]
-
-[node name="FloraMultiMesh" parent="." instance=ExtResource("8_flora")]
 
 [node name="IslandOccluder" type="OccluderInstance3D" parent="."]
 

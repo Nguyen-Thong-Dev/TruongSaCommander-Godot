@@ -226,6 +226,9 @@ const EXTERIOR_DOORS: Array[Dictionary] = [
 
 var is_transitioning: bool = false
 var is_inside_interior: bool = false
+var is_indoors: bool:
+	get:
+		return is_inside_interior
 var current_building_id: String = ""
 var current_building_name: String = ""
 var current_room: Node3D = null
@@ -263,6 +266,11 @@ func _ready() -> void:
 	_fade_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_fade_rect.visible = false
 	_fade_layer.add_child(_fade_rect)
+
+
+func _process(_delta: float) -> void:
+	if is_inside_interior:
+		InteriorVisualUtils.sync_atmosphere()
 
 
 func register_world_context(
@@ -341,6 +349,8 @@ func enter_building(building_id: String, immediate: bool = false) -> bool:
 		saved_exterior_yaw = _player.rotation.y
 
 	if not immediate:
+		if AudioManager != null and AudioManager.has_method("play_door_sound"):
+			AudioManager.call("play_door_sound", true)
 		await _fade_to(1.0, FADE_DURATION)
 
 	_set_exterior_isolated(true)
@@ -372,6 +382,8 @@ func transfer_to_interior(target_building_id: String, immediate: bool = false) -
 	var previous_id := current_building_id
 
 	if not immediate:
+		if AudioManager != null and AudioManager.has_method("play_door_sound"):
+			AudioManager.call("play_door_sound", true)
 		await _fade_to(1.0, FADE_DURATION)
 
 	interior_exiting.emit(previous_id)
@@ -412,6 +424,8 @@ func exit_to_island(immediate: bool = false) -> bool:
 	var exiting_id := current_building_id
 
 	if not immediate:
+		if AudioManager != null and AudioManager.has_method("play_door_sound"):
+			AudioManager.call("play_door_sound", false)
 		await _fade_to(1.0, FADE_DURATION)
 
 	interior_exiting.emit(exiting_id)
@@ -479,6 +493,7 @@ func _mount_room(building_id: String) -> bool:
 	is_inside_interior = true
 	current_building_id = building_id
 	current_room = room
+	InteriorVisualUtils.sync_atmosphere()
 	if room.has_method("get_building_name"):
 		current_building_name = str(room.call("get_building_name"))
 	else:

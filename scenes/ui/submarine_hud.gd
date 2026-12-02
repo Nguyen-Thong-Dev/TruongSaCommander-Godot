@@ -45,7 +45,7 @@ class SubSonarPPI extends Control:
 			{"p": Vector2(1555.0, 1315.0), "col": Color(1.0, 0.84, 0.24), "rad": 3.5}, # DK1
 			{"p": Vector2(GameState.whale_world_pos.x, GameState.whale_world_pos.z), "col": Color(0.45, 0.88, 1.0), "rad": 3.2}, # Whale
 			{"p": Vector2(2260.0, -2500.0), "col": Color(0.95, 0.42, 0.95), "rad": 3.5}, # Abyss Wreck
-			{"p": snap.get("hq015", Vector2(460.0, 180.0)), "col": Color(1.0, 0.95, 0.55), "rad": 3.0}, # HQ-015
+			{"p": snap.get("hq015_pos", Vector2(460.0, 180.0)), "col": Color(1.0, 0.95, 0.55), "rad": 3.0}, # HQ-015
 		]
 		for ct in contacts:
 			var wp: Vector2 = ct["p"]
@@ -160,13 +160,13 @@ func _build_ui() -> void:
 	b_exit.pressed.connect(func() -> void: exit_submarine_pressed.emit())
 	tr.add_child(b_exit)
 
-	# 3. Left Vertical Throttle Ladder (Cần Ga) + Rudder Indicator (Bánh Lái)
+	# 3. Left Vertical Throttle Ladder (Cần Ga) + Rudder Indicator (shifted up to leave room for mobile touch joystick)
 	var left_vb := VBoxContainer.new()
 	left_vb.anchor_top = 0.5
 	left_vb.anchor_bottom = 0.5
-	left_vb.offset_top = -128.0
+	left_vb.offset_top = -176.0
 	left_vb.offset_right = 104.0
-	left_vb.offset_bottom = 86.0
+	left_vb.offset_bottom = 38.0
 	left_vb.add_theme_constant_override("separation", 6)
 	left_vb.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_safe_root.add_child(left_vb)
@@ -251,6 +251,10 @@ func _make_btn(lbl: String, min_sz: Vector2, style: StyleBox, col: Color = Color
 	b.add_theme_stylebox_override("normal", style)
 	b.add_theme_stylebox_override("hover", style)
 	b.add_theme_stylebox_override("pressed", _style_pressed)
+	b.pressed.connect(func() -> void:
+		if AudioManager != null and AudioManager.has_method("play_ui_click"):
+			AudioManager.call("play_ui_click")
+	)
 	return b
 
 

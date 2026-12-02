@@ -76,6 +76,7 @@ var _orbit_dist: float = 18.5
 var _cabin_yaw: float = 0.0
 var _cabin_pitch: float = -0.06
 var _touch_look_sens: float = 0.0052
+var _rmb_looking: bool = false
 
 
 func _ready() -> void:
@@ -113,8 +114,41 @@ func _process(delta: float) -> void:
 		_player_ref.global_position = global_position + Vector3(0.0, 1.6, 0.0)
 
 
-func _unhandled_key_input(event: InputEvent) -> void:
+func _unhandled_input(event: InputEvent) -> void:
 	if not _player_controlling:
+		return
+	if GameState.is_gameplay_input_blocked():
+		if _rmb_looking:
+			_rmb_looking = false
+			GameState.release_mouse_capture()
+		return
+	if event is InputEventMouseButton:
+		var mb := event as InputEventMouseButton
+		if mb.device == InputEvent.DEVICE_ID_EMULATION:
+			return
+		if mb.button_index == MOUSE_BUTTON_RIGHT:
+			_rmb_looking = mb.pressed
+			if _rmb_looking:
+				Input.set_mouse_mode(Input.MOUSE_MODE_CAPTURED)
+			else:
+				GameState.release_mouse_capture()
+			get_viewport().set_input_as_handled()
+		elif mb.button_index == MOUSE_BUTTON_WHEEL_UP and mb.pressed and not _is_cabin_cam:
+			_orbit_dist = clampf(_orbit_dist - 1.8, 11.5, 32.0)
+			get_viewport().set_input_as_handled()
+		elif mb.button_index == MOUSE_BUTTON_WHEEL_DOWN and mb.pressed and not _is_cabin_cam:
+			_orbit_dist = clampf(_orbit_dist + 1.8, 11.5, 32.0)
+			get_viewport().set_input_as_handled()
+	elif event is InputEventMouseMotion and _rmb_looking:
+		var mm := event as InputEventMouseMotion
+		if mm.device == InputEvent.DEVICE_ID_EMULATION:
+			return
+		set_touch_input(Vector2.ZERO, mm.relative * GameState.touch_sensitivity)
+		get_viewport().set_input_as_handled()
+
+
+func _unhandled_key_input(event: InputEvent) -> void:
+	if not _player_controlling or GameState.is_gameplay_input_blocked():
 		return
 	if event is InputEventKey and event.pressed and not event.echo:
 		if event.keycode == KEY_V:
@@ -160,6 +194,8 @@ func exit_vehicle() -> Vector3:
 	if _flight_mode != FlightMode.PARKED:
 		_complete_flight_immediately()
 	_player_controlling = false
+	_rmb_looking = false
+	GameState.release_mouse_capture()
 	_player_ref = null
 	if _orbit_cam != null:
 		_orbit_cam.current = false
@@ -550,9 +586,16 @@ func _activate_current_camera() -> void:
 			_orbit_cam.make_current()
 
 
-func _update_cameras(_dt: float) -> void:
+func _update_cameras(dt: float) -> void:
 	if not _player_controlling:
 		return
+	if not GameState.is_gameplay_input_blocked():
+		var kb_cam := float(Input.is_key_pressed(KEY_R)) - float(Input.is_key_pressed(KEY_Q))
+		if absf(kb_cam) > 0.01:
+			if _is_cabin_cam:
+				_cabin_yaw = clampf(_cabin_yaw - kb_cam * 1.9 * dt, -1.95, 1.95)
+			else:
+				_orbit_yaw = wrapf(_orbit_yaw - kb_cam * 1.9 * dt, -PI, PI)
 	if _orbit_pivot != null and _orbit_cam != null:
 		_orbit_pivot.position = Vector3(0.0, 2.4, 0.0)
 		var total_yaw := _cur_yaw + _orbit_yaw
@@ -596,7 +639,7 @@ func _build_helicopter_visuals() -> void:
 			var inst := packed.instantiate() as Node3D
 			if inst != null:
 				_hull_root.add_child(inst)
-				_disable_shadows_recursive(inst)
+				_enable_shadows_recursive(inst)
 				_main_rotor = _find_node_by_name(inst, "MainRotorHub")
 				_tail_rotor = _find_node_by_name(inst, "TailRotorHub")
 				loaded = true
@@ -658,12 +701,12 @@ func _add_nav_lamp(parent: Node3D, pos: Vector3, rad: float, mat: Material) -> v
 	parent.add_child(mi)
 
 
-func _disable_shadows_recursive(root_node: Node) -> void:
+func _enable_shadows_recursive(root_node: Node) -> void:
 	var stack: Array[Node] = [root_node]
 	while not stack.is_empty():
 		var n: Node = stack.pop_back()
 		if n is MeshInstance3D:
-			(n as MeshInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			(n as MeshInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 		for c in n.get_children():
 			stack.push_back(c)
 

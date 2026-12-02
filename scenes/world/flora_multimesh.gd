@@ -1,26 +1,73 @@
 extends Node3D
 class_name FloraMultiMesh
 
-## 100% GPU MultiMeshInstance3D Native Truong Sa Flora System (~12 draw calls for 600+ elements):
-## 1. Cay Bang Vuong (glossy bright-under-canopy leaves, hanging square fruits, night-blooming glowing flowers 18:30-05:30)
-## 2. Cay Phong Ba (wind-sculpted coastal trees along seawall)
-## 3. Rung Phi Lao (tall casuarina windbreaks swaying in GPU breeze)
-## 4. Cay Dua bien (curved coastal coconut palms)
-## 5. Rau Muong Bien (creeping coral-sand vines with violet-pink blossoms)
+## 100% GPU MultiMeshInstance3D Native Truong Sa Flora & Coastal Ecosystem (Apple Metal 60 FPS):
+## ZERO SphereMesh canopies, ZERO solid Cone trees, ZERO dynamic OmniLights!
+## 1. Cay Bang Vuong (20 sculpted 4-branch bark trees + 24-card alpha-cutout umbrella crowns + square fruits + nocturnal glowing Hoa Bang Vuong 18:30-05:30)
+## 2. Cay Phong Ba (38+ wind-sculpted leaning coastal trees + 14-card silvery-sea-green crowns)
+## 3. Rung Phi Lao (68+ tall Casuarina windbreaks + 18-card tiered weeping needle crowns)
+## 4. Cay Dua bien (28+ ringed curved coconut palms + 12 arched serrated palm frond cards + 6 green coconuts)
+## 5. 3D Coastal Grass Tufts (3,000+ rooted wind-swaying alpha-cutout grass & wildflower tufts in 1 MultiMesh, culled @ 55m)
+## 6. Rau Muong Bien (ground-hugging alpha-cutout heart-leaf vine mats + violet-pink blossoms)
+## 7. Coastal Coral Boulders, Beach Pebbles & 3 Breakwater Wave-Splash GPUParticles3D
+
+const JOG_TRACK_POINTS: Array[Vector2] = [
+	Vector2(-186.0, -248.0),
+	Vector2(-112.0, -248.0),
+	Vector2(-108.0, -238.0),
+	Vector2(-80.0, -238.0),
+	Vector2(-74.0, -249.5),
+	Vector2(186.0, -249.5),
+	Vector2(186.0, -347.0),
+	Vector2(177.0, -356.0),
+	Vector2(-177.0, -356.0),
+	Vector2(-186.0, -347.0),
+]
 
 var _wind_materials: Array[ShaderMaterial] = []
 var _bang_vuong_flower_mat: ShaderMaterial = null
+var _bang_vuong_flowers_holder: Node3D = null
+var _wave_splash_particles: Array[GPUParticles3D] = []
 var _rng := RandomNumberGenerator.new()
+var _trunk_colliders_body: StaticBody3D = null
+var _trunk_shapes_cache: Dictionary = {}
+var _tree_roots_2d: Array[Vector2] = []
 
 
 func _ready() -> void:
 	_rng.seed = 1892026
+	_trunk_colliders_body = StaticBody3D.new()
+	_trunk_colliders_body.name = "TreeTrunkColliders"
+	_trunk_colliders_body.collision_layer = 1
+	_trunk_colliders_body.collision_mask = 0
+	add_child(_trunk_colliders_body)
+
 	_build_bang_vuong()
 	_build_phong_ba()
 	_build_phi_lao()
 	_build_coconut_palms()
+	_build_grass_tufts()
 	_build_rau_muong_bien()
+	_build_coastal_rocks_and_pebbles()
+	_build_breakwater_wave_splashes()
 	_sync_shader_uniforms()
+
+
+func _add_trunk_collider(wx: float, wz: float, radius: float, height: float) -> void:
+	if _trunk_colliders_body == null:
+		return
+	var key := "%.2f_%.2f" % [radius, height]
+	var shape: CylinderShape3D = _trunk_shapes_cache.get(key, null)
+	if shape == null:
+		shape = CylinderShape3D.new()
+		shape.radius = radius
+		shape.height = height
+		_trunk_shapes_cache[key] = shape
+	var col := CollisionShape3D.new()
+	col.shape = shape
+	col.position = Vector3(wx, OceanPhysics.ISLAND_GROUND_Y + height * 0.5, wz)
+	_trunk_colliders_body.add_child(col)
+	_tree_roots_2d.append(Vector2(wx, wz))
 
 
 func _process(_delta: float) -> void:
@@ -35,6 +82,23 @@ func _sync_shader_uniforms() -> void:
 		mat.set_shader_parameter("u_wind_strength", wind)
 	if _bang_vuong_flower_mat != null:
 		_bang_vuong_flower_mat.set_shader_parameter("u_night_bloom", GameState.bang_vuong_bloom)
+	if _bang_vuong_flowers_holder != null:
+		# Strictly 100% hidden during daytime (06:00-18:15) -> 0 draw calls & 0 stray pink buds by day!
+		_bang_vuong_flowers_holder.visible = (GameState.bang_vuong_bloom > 0.01)
+	if not _wave_splash_particles.is_empty():
+		var spray_speed := 0.85 + GameState.storm_factor * 0.65 + clampf(GameState.wave_height * 0.25, 0.0, 0.5)
+		for gp in _wave_splash_particles:
+			if gp != null:
+				gp.speed_scale = spray_speed
+
+
+static func load_foliage_tex(name_only: String) -> Texture2D:
+	var tex := WorldBuilderUtils.load_tex("foliage/" + name_only)
+	if tex == null:
+		var path := "res://assets/textures/foliage/" + name_only
+		if ResourceLoader.exists(path):
+			tex = load(path) as Texture2D
+	return tex
 
 
 func _make_wind_mat(
@@ -42,8 +106,11 @@ func _make_wind_mat(
 	under_col: Color,
 	sway_amp: float,
 	sway_freq: float,
-	rough: float = 0.68,
-	under_amt: float = 0.24,
+	rough: float = 0.64,
+	under_amt: float = 0.28,
+	tex_name: String = "",
+	alpha_scissor: float = 0.45,
+	pin_bottom_uv: bool = false,
 	bloom_boost: float = 0.0,
 	bloom_emit: float = 0.0,
 	bloom_col: Color = Color(1.0, 0.90, 0.94)
@@ -56,12 +123,634 @@ func _make_wind_mat(
 	mat.set_shader_parameter("u_sway_amp", sway_amp)
 	mat.set_shader_parameter("u_sway_freq", sway_freq)
 	mat.set_shader_parameter("u_roughness", rough)
+	mat.set_shader_parameter("u_alpha_scissor", alpha_scissor)
+	mat.set_shader_parameter("u_pin_bottom_uv", pin_bottom_uv)
 	mat.set_shader_parameter("u_bloom_scale_boost", bloom_boost)
 	mat.set_shader_parameter("u_bloom_emission", bloom_emit)
 	mat.set_shader_parameter("u_bloom_color", bloom_col)
+	if not tex_name.is_empty():
+		var tex := load_foliage_tex(tex_name)
+		if tex != null:
+			mat.set_shader_parameter("u_albedo_tex", tex)
+			mat.set_shader_parameter("u_use_texture", true)
 	_wind_materials.append(mat)
 	return mat
 
+
+# ==============================================================================
+# SHARED PROCEDURAL BOTANICAL MESH HELPERS (REUSABLE BY RESIDENCE & SATELLITES)
+# ==============================================================================
+
+static func _append_curved_card(
+	st: SurfaceTool,
+	center: Vector3,
+	right: Vector3,
+	up: Vector3,
+	width: float,
+	height: float,
+	dome_depth: float,
+	normal_origin: Vector3,
+	normal_blend: float = 0.72
+) -> void:
+	# 2x2 subdivided gently bowed/domed leaf-spray card (8 tris) with volumetric radial normals!
+	var fwd := right.cross(up).normalized()
+	var hw := width * 0.5
+	var hh := height * 0.5
+	var pts: Array[Vector3] = []
+	var uvs: Array[Vector2] = []
+	var nrms: Array[Vector3] = []
+
+	for iy in range(3):
+		var fy := float(iy) * 0.5  # 0 (top, v=0) -> 0.5 -> 1 (bottom, v=1)
+		var ly := lerpf(hh, -hh, fy)
+		for ix in range(3):
+			var fx := float(ix) * 0.5  # 0 (left, u=0) -> 0.5 -> 1 (right, u=1)
+			var lx := lerpf(-hw, hw, fx)
+			var edge_k := (1.0 - absf(fx - 0.5) * 2.0) * (1.0 - absf(fy - 0.5) * 2.0)
+			var bend := (edge_k - 0.35) * dome_depth
+			var p := center + right * lx + up * ly + fwd * bend
+			pts.append(p)
+			uvs.append(Vector2(fx, fy))
+			var rad_n := (p - normal_origin + Vector3(0.0, 0.35, 0.0)).normalized()
+			var n := fwd.lerp(rad_n, normal_blend).normalized()
+			nrms.append(n)
+
+	for iy in range(2):
+		for ix in range(2):
+			var i00 := iy * 3 + ix
+			var i10 := i00 + 1
+			var i01 := i00 + 3
+			var i11 := i01 + 1
+			for idx in [i00, i10, i11, i00, i11, i01]:
+				st.set_normal(nrms[idx])
+				st.set_uv(uvs[idx])
+				st.add_vertex(pts[idx])
+
+
+static func _append_tapered_branch_tube(
+	st: SurfaceTool,
+	spine: Array[Vector3],
+	radii: Array[float],
+	sides: int = 6
+) -> void:
+	if spine.size() < 2:
+		return
+	var rings: Array[Array] = []
+	for i in range(spine.size()):
+		var p := spine[i]
+		var tang: Vector3
+		if i == 0:
+			tang = (spine[1] - spine[0]).normalized()
+		elif i == spine.size() - 1:
+			tang = (spine[i] - spine[i - 1]).normalized()
+		else:
+			tang = (spine[i + 1] - spine[i - 1]).normalized()
+		if tang.length_squared() < 1e-6:
+			tang = Vector3.UP
+		var ref := Vector3.RIGHT if absf(tang.dot(Vector3.UP)) > 0.92 else Vector3.UP
+		var u_ax := tang.cross(ref).normalized()
+		var v_ax := u_ax.cross(tang).normalized()
+		var r := radii[i]
+		var ring: Array[Vector3] = []
+		for s in range(sides):
+			var a := (float(s) / float(sides)) * TAU
+			ring.append(p + (u_ax * cos(a) + v_ax * sin(a)) * r)
+		rings.append(ring)
+
+	for i in range(spine.size() - 1):
+		var r0: Array = rings[i]
+		var r1: Array = rings[i + 1]
+		var v0 := float(i) / float(spine.size() - 1)
+		var v1 := float(i + 1) / float(spine.size() - 1)
+		for s in range(sides):
+			var ns := (s + 1) % sides
+			var u0 := float(s) / float(sides)
+			var u1 := float(s + 1) / float(sides)
+			var p00: Vector3 = r0[s]
+			var p01: Vector3 = r0[ns]
+			var p10: Vector3 = r1[s]
+			var p11: Vector3 = r1[ns]
+			var n00 := (p00 - spine[i]).normalized()
+			var n01 := (p01 - spine[i]).normalized()
+			var n10 := (p10 - spine[i + 1]).normalized()
+			var n11 := (p11 - spine[i + 1]).normalized()
+
+			st.set_normal(n00); st.set_uv(Vector2(u0, v0)); st.add_vertex(p00)
+			st.set_normal(n11); st.set_uv(Vector2(u1, v1)); st.add_vertex(p11)
+			st.set_normal(n10); st.set_uv(Vector2(u0, v1)); st.add_vertex(p10)
+
+			st.set_normal(n00); st.set_uv(Vector2(u0, v0)); st.add_vertex(p00)
+			st.set_normal(n01); st.set_uv(Vector2(u1, v0)); st.add_vertex(p01)
+			st.set_normal(n11); st.set_uv(Vector2(u1, v1)); st.add_vertex(p11)
+
+
+static func build_bang_vuong_trunk_mesh() -> ArrayMesh:
+	# Sculpted buttressed coastal trunk splitting into 4 angled textured bark limbs + 2 upper twigs
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+
+	# Main gently curved buttressed trunk (ground Y=0 -> split at Y=2.55)
+	_append_tapered_branch_tube(
+		st,
+		[
+			Vector3(0.0, -0.18, 0.0),
+			Vector3(0.05, 0.72, -0.04),
+			Vector3(0.10, 1.68, -0.02),
+			Vector3(0.04, 2.55, 0.03),
+		],
+		[0.50, 0.36, 0.29, 0.24],
+		8
+	)
+
+	# 4 sturdy spreading bark boughs showing naturally beneath the umbrella leaf canopy
+	var branch_specs: Array[Array] = [
+		[0.25, 2.05, 3.92, 0.17, 0.06],
+		[1.82, 1.95, 3.78, 0.16, 0.06],
+		[3.38, 2.15, 4.02, 0.17, 0.06],
+		[4.95, 1.88, 3.84, 0.15, 0.055],
+	]
+	for b in branch_specs:
+		var ang: float = b[0]
+		var reach: float = b[1]
+		var top_y: float = b[2]
+		var r0: float = b[3]
+		var r1: float = b[4]
+		var dx := cos(ang)
+		var dz := sin(ang)
+		_append_tapered_branch_tube(
+			st,
+			[
+				Vector3(0.04, 2.38, 0.03),
+				Vector3(dx * reach * 0.45, lerpf(2.42, top_y, 0.56), dz * reach * 0.45),
+				Vector3(dx * reach, top_y, dz * reach),
+			],
+			[r0, lerpf(r0, r1, 0.52), r1],
+			6
+		)
+
+	# Central upward fork limb into crown apex
+	_append_tapered_branch_tube(
+		st,
+		[
+			Vector3(0.04, 2.48, 0.03),
+			Vector3(-0.18, 3.45, 0.22),
+			Vector3(-0.32, 4.25, 0.34),
+		],
+		[0.14, 0.09, 0.05],
+		6
+	)
+
+	var m := st.commit()
+	m.surface_set_material(0, WorldBuilderUtils.get_mat("wood_brown"))
+	return m
+
+
+static func build_bang_vuong_canopy_mesh(scale_r: float = 1.0, center_y: float = 3.95) -> ArrayMesh:
+	# Wide airy umbrella canopy of 24 crossed & curved alpha-cutout bang_vuong_leaf.png spray cards
+	# Branches remain naturally visible underneath (clear headroom below ~3.0m * scale_r)
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var norm_origin := Vector3(0.0, center_y - 0.65 * scale_r, 0.0)
+
+	# Ring 1: 10 wide outer umbrella skirt cards angling outward & slightly downward
+	for i in range(10):
+		var a := (float(i) / 10.0) * TAU + 0.14
+		var r := (2.05 + (0.28 if i % 2 == 0 else -0.14)) * scale_r
+		var cy := center_y + (-0.38 + (0.22 if i % 2 == 0 else -0.10)) * scale_r
+		var pos := Vector3(cos(a) * r, cy, sin(a) * r)
+		var out_dir := Vector3(cos(a), 0.0, sin(a))
+		var tang := Vector3(-sin(a), 0.0, cos(a))
+		var tilt_up := (Vector3.UP * 0.64 + out_dir * 0.77).normalized()
+		var card_w := (2.25 + float(i % 3) * 0.14) * scale_r
+		_append_curved_card(st, pos, tang, tilt_up, card_w, card_w * 0.96, 0.34 * scale_r, norm_origin)
+
+	# Ring 2: 8 mid-tier crossed leaf-spray cards filling volume from every viewing angle (ground & aerial)
+	for i in range(8):
+		var a := (float(i) / 8.0) * TAU + 0.42
+		var r := (1.35 + (0.22 if i % 2 == 1 else -0.12)) * scale_r
+		var cy := center_y + (0.30 + (0.24 if i % 2 == 0 else -0.08)) * scale_r
+		var pos := Vector3(cos(a) * r, cy, sin(a) * r)
+		var out_dir := Vector3(cos(a), 0.0, sin(a))
+		var tang := Vector3(-sin(a), 0.0, cos(a))
+		# Alternate horizontal-ish roof cards and steep crossed cards for lush 3D depth
+		var right_v := tang if (i % 2 == 0) else (tang * 0.55 + out_dir * 0.83).normalized()
+		var up_v := (Vector3.UP * 0.46 + out_dir * 0.88).normalized() if (i % 2 == 0) else (Vector3.UP * 0.86 - tang * 0.50).normalized()
+		var card_w := 2.15 * scale_r
+		_append_curved_card(st, pos, right_v, up_v, card_w, card_w, 0.32 * scale_r, norm_origin)
+
+	# Ring 3: 6 upper sunlit crown dome cards capping the umbrella gracefully
+	for i in range(6):
+		var a := (float(i) / 6.0) * TAU + 0.25
+		var r := (0.62 if i > 0 else 0.08) * scale_r
+		var cy := center_y + (0.88 + (0.24 if i == 0 else 0.0)) * scale_r
+		var pos := Vector3(cos(a) * r, cy, sin(a) * r)
+		var out_dir := Vector3(cos(a), 0.0, sin(a))
+		var tang := Vector3(-sin(a), 0.0, cos(a))
+		var up_v := (out_dir * 0.84 + Vector3.UP * 0.54).normalized()
+		var card_w := 2.08 * scale_r
+		_append_curved_card(st, pos, tang, up_v, card_w, card_w * 0.94, 0.30 * scale_r, norm_origin)
+
+	return st.commit()
+
+
+static func build_bang_vuong_flower_mesh(radius: float = 0.38) -> ArrayMesh:
+	# Iconic 3-plane crossed star-burst nocturnal Hoa Bang Vuong card mesh (visible from all 360 deg!)
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var s := radius * 2.0
+	var planes: Array[Array] = [
+		[Vector3(1.0, 0.0, 0.0), Vector3(0.0, 1.0, 0.0)],
+		[Vector3(0.5, 0.0, 0.866), Vector3(0.0, 0.96, 0.26).normalized()],
+		[Vector3(-0.5, 0.0, 0.866), Vector3(0.22, 0.97, 0.0).normalized()],
+	]
+	for pl in planes:
+		var r_v: Vector3 = pl[0]
+		var u_v: Vector3 = pl[1]
+		var hw := s * 0.5
+		var p00 := -r_v * hw + u_v * hw
+		var p10 :=  r_v * hw + u_v * hw
+		var p01 := -r_v * hw - u_v * hw
+		var p11 :=  r_v * hw - u_v * hw
+		var n := Vector3.UP
+		st.set_normal(n); st.set_uv(Vector2(0.0, 0.0)); st.add_vertex(p00)
+		st.set_normal(n); st.set_uv(Vector2(1.0, 0.0)); st.add_vertex(p10)
+		st.set_normal(n); st.set_uv(Vector2(1.0, 1.0)); st.add_vertex(p11)
+		st.set_normal(n); st.set_uv(Vector2(0.0, 0.0)); st.add_vertex(p00)
+		st.set_normal(n); st.set_uv(Vector2(1.0, 1.0)); st.add_vertex(p11)
+		st.set_normal(n); st.set_uv(Vector2(0.0, 1.0)); st.add_vertex(p01)
+	return st.commit()
+
+
+static func build_bang_vuong_fruit_mesh(scale_k: float = 1.0) -> ArrayMesh:
+	# Authentic 4-sided lantern square fruit (Qua Bang Vuong) with tapered calyx tip
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var top_p := Vector3(0.0, 0.18 * scale_k, 0.0)
+	var bot_p := Vector3(0.0, -0.18 * scale_k, 0.0)
+	var r_mid := 0.16 * scale_k
+	var y_mid := -0.05 * scale_k
+	var ring: Array[Vector3] = []
+	for i in range(4):
+		var a := float(i) * (PI * 0.5) + PI * 0.25
+		ring.append(Vector3(cos(a) * r_mid, y_mid, sin(a) * r_mid))
+	for i in range(4):
+		var p0 := ring[i]
+		var p1 := ring[(i + 1) % 4]
+		# Upper 4 tapered lantern faces (outward CW winding)
+		st.add_vertex(top_p); st.add_vertex(p0); st.add_vertex(p1)
+		# Lower shallow pyramid base (outward CW winding)
+		st.add_vertex(bot_p); st.add_vertex(p1); st.add_vertex(p0)
+	st.generate_normals()
+	return st.commit()
+
+
+static func build_phong_ba_trunk_mesh() -> ArrayMesh:
+	# Wind-sculpted coastal Phong Ba leaning gnarled trunk splitting into 3 seaward/inland limbs
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	_append_tapered_branch_tube(
+		st,
+		[
+			Vector3(0.0, -0.15, 0.0),
+			Vector3(-0.14, 0.65, 0.05),
+			Vector3(-0.36, 1.38, 0.02),
+			Vector3(-0.56, 2.02, -0.06),
+		],
+		[0.32, 0.24, 0.19, 0.14],
+		7
+	)
+	var limbs: Array[Array] = [
+		[Vector3(-0.52, 1.85, -0.04), Vector3(-1.15, 2.45, 0.42), Vector3(-1.62, 2.75, 0.68), 0.11, 0.045],
+		[Vector3(-0.54, 1.92, -0.06), Vector3(-1.05, 2.55, -0.58), Vector3(-1.48, 2.86, -0.92), 0.11, 0.045],
+		[Vector3(-0.42, 1.56, 0.01), Vector3(-0.12, 2.28, 0.34), Vector3(0.18, 2.68, 0.56), 0.095, 0.04],
+	]
+	for lb in limbs:
+		_append_tapered_branch_tube(st, [lb[0], lb[1], lb[2]], [lb[3], lerpf(lb[3], lb[4], 0.5), lb[4]], 5)
+	var m := st.commit()
+	m.surface_set_material(0, WorldBuilderUtils.get_mat("wood_brown"))
+	return m
+
+
+static func build_phong_ba_canopy_mesh() -> ArrayMesh:
+	# Airy wind-swept compound crown of 14 angled alpha-cutout leaf-spray cards leaning inland (-X)
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var norm_origin := Vector3(-0.78, 2.30, 0.0)
+	var specs: Array[Array] = [
+		# Outer windswept ring (8 cards)
+		[Vector3(-1.75, 2.65,  0.55), 0.4,  1.65, 0.55],
+		[Vector3(-1.62, 2.72, -0.68), 1.1,  1.60, 0.58],
+		[Vector3(-0.92, 2.58,  1.28), 1.8,  1.58, 0.62],
+		[Vector3(-0.86, 2.62, -1.25), 2.5,  1.58, 0.60],
+		[Vector3( 0.08, 2.64,  0.88), 3.3,  1.52, 0.65],
+		[Vector3( 0.12, 2.58, -0.82), 4.0,  1.52, 0.64],
+		[Vector3(-2.12, 2.84, -0.05), 4.8,  1.55, 0.50],
+		[Vector3( 0.35, 2.74,  0.04), 5.6,  1.45, 0.66],
+		# Upper dome & crossed core (6 cards)
+		[Vector3(-1.15, 3.22,  0.32), 0.8,  1.72, 0.44],
+		[Vector3(-1.18, 3.18, -0.42), 2.1,  1.68, 0.46],
+		[Vector3(-0.55, 3.28,  0.15), 3.5,  1.70, 0.42],
+		[Vector3(-0.62, 3.12, -0.35), 4.7,  1.62, 0.52],
+		[Vector3(-1.45, 3.04,  0.02), 1.4,  1.55, 0.72],
+		[Vector3(-0.78, 3.46,  0.00), 2.9,  1.60, 0.35],
+	]
+	for sp in specs:
+		var pos: Vector3 = sp[0]
+		var ang: float = sp[1]
+		var sz: float = sp[2]
+		var up_mix: float = sp[3]
+		var out_d := Vector3(cos(ang), 0.0, sin(ang))
+		var tang := Vector3(-sin(ang), 0.0, cos(ang))
+		var up_v := (Vector3.UP * up_mix + out_d * (1.0 - up_mix * 0.45)).normalized()
+		_append_curved_card(st, pos, tang, up_v, sz, sz * 0.95, 0.26, norm_origin)
+	return st.commit()
+
+
+static func build_phi_lao_trunk_mesh() -> ArrayMesh:
+	# Tall gently tapered Casuarina trunk + subtle upper limb stubs (local Y=0..9.2m)
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	_append_tapered_branch_tube(
+		st,
+		[
+			Vector3(0.0, -0.18, 0.0),
+			Vector3(0.06, 2.30, -0.04),
+			Vector3(0.14, 4.90, 0.04),
+			Vector3(0.08, 7.35, 0.06),
+			Vector3(0.02, 9.25, 0.02),
+		],
+		[0.24, 0.17, 0.125, 0.085, 0.042],
+		6
+	)
+	for i in range(6):
+		var a := float(i) * 2.39996
+		var hy := 3.4 + float(i) * 0.85
+		var reach := lerpf(1.15, 0.45, float(i) / 5.0)
+		_append_tapered_branch_tube(
+			st,
+			[
+				Vector3(0.08, hy, 0.02),
+				Vector3(cos(a) * reach, hy + 0.25, sin(a) * reach),
+			],
+			[0.055, 0.022],
+			4
+		)
+	var m := st.commit()
+	m.surface_set_material(0, WorldBuilderUtils.get_mat("wood_brown"))
+	return m
+
+
+static func build_phi_lao_crown_mesh() -> ArrayMesh:
+	# Multi-tier compound ArrayMesh of 19 drooping feathery phi_lao_branch.png alpha-cutout cards (ZERO cones!)
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var norm_origin := Vector3(0.0, 5.2, 0.0)
+
+	# 4 layered conical tiers + 2 crossed spire top cards
+	# [tier_y, count, radial_offset, card_w, card_h, outward_tilt, phase_offset]
+	var tiers: Array[Array] = [
+		[3.55, 5, 1.05, 2.75, 2.95, 0.42, 0.00],
+		[5.35, 5, 0.88, 2.45, 2.75, 0.36, 0.62],
+		[7.05, 4, 0.64, 2.08, 2.45, 0.30, 0.31],
+		[8.55, 3, 0.38, 1.72, 2.15, 0.24, 0.85],
+	]
+	for td in tiers:
+		var ty: float = td[0]
+		var cnt: int = td[1]
+		var rad: float = td[2]
+		var cw: float = td[3]
+		var ch: float = td[4]
+		var tilt: float = td[5]
+		var ph: float = td[6]
+		for i in range(cnt):
+			var a := (float(i) / float(cnt)) * TAU + ph
+			var out_d := Vector3(cos(a), 0.0, sin(a))
+			var tang := Vector3(-sin(a), 0.0, cos(a))
+			var pos := out_d * rad + Vector3(0.0, ty, 0.0)
+			# Card top (v=0) leans slightly inward toward trunk, drooping feathery needles flare outward at bottom (v=1)
+			var up_v := (Vector3.UP * (1.0 - tilt * 0.35) - out_d * tilt).normalized()
+			_append_curved_card(st, pos, tang, up_v, cw, ch, 0.36, norm_origin, 0.65)
+
+	# 2 crossed vertical spire cards crowning the airy Casuarina apex
+	_append_curved_card(st, Vector3(0.0, 9.75, 0.0), Vector3.RIGHT, Vector3.UP, 1.45, 2.15, 0.16, norm_origin, 0.60)
+	_append_curved_card(st, Vector3(0.0, 9.75, 0.0), Vector3.FORWARD, Vector3.UP, 1.45, 2.15, 0.16, norm_origin, 0.60)
+
+	return st.commit()
+
+
+static func build_coconut_trunk_mesh() -> ArrayMesh:
+	# Segmented curved coastal palm trunk with authentic leaf-scar ring bulges & flared base
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var rings := 16
+	var sides := 7
+	var spine: Array[Vector3] = []
+	var radii: Array[float] = []
+	for r in range(rings + 1):
+		var u := float(r) / float(rings)
+		# Gentle sweeping tropical coastal curve reaching tip at (1.22, 7.55, 0.0)
+		var pos := Vector3(u * u * 1.22, -0.15 + u * 7.70, sin(u * PI) * 0.12)
+		var base_rad := lerpf(0.30, 0.135, pow(u, 0.72))
+		# Flared coastal root collar at base + subtle alternating bark ring bulges
+		if u < 0.10:
+			base_rad += (0.10 - u) * 0.95
+		var ring_bulge := 1.0 + (0.075 if (r % 2 == 1 and r > 0 and r < rings) else -0.025)
+		spine.append(pos)
+		radii.append(base_rad * ring_bulge)
+
+	_append_tapered_branch_tube(st, spine, radii, sides)
+	var m := st.commit()
+	m.surface_set_material(0, WorldBuilderUtils.get_mat("wood_brown"))
+	return m
+
+
+static func build_palm_fronds_mesh(scale_k: float = 1.0) -> ArrayMesh:
+	# 12 arched V-creased curved palm_frond.png alpha-cutout frond ribbons in 2 lush tiers
+	# UV.y = 1.0 at crown stem attachment -> UV.y = 0.0 at drooping frond tip!
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var norm_origin := Vector3(0.0, -0.8 * scale_k, 0.0)
+
+	# Upper tier: 5 sunlit arching fronds; Lower tier: 7 wide drooping fronds
+	for tier in range(2):
+		var count := 5 if tier == 0 else 7
+		for fi in range(count):
+			var ang := (float(fi) / float(count)) * TAU + (0.35 if tier == 0 else 0.0)
+			var dir := Vector3(cos(ang), 0.0, sin(ang))
+			var side := Vector3(-dir.z, 0.0, dir.x)
+			var f_len := (2.95 if tier == 0 else 3.65) * scale_k
+			var f_w := (1.52 if tier == 0 else 1.72) * scale_k
+			var rise := (1.42 if tier == 0 else 0.72) * scale_k
+			var drop := (-0.15 if tier == 0 else -1.18) * scale_k
+			var segs := 6
+
+			# Build a 3-column (left, folded-midrib, right) x 7-row gracefully arched ribbon
+			var grid_p: Array[Vector3] = []
+			var grid_uv: Array[Vector2] = []
+			var grid_n: Array[Vector3] = []
+			for si in range(segs + 1):
+				var t := float(si) / float(segs)  # 0 at stem base -> 1 at frond tip
+				var arch_y := sin(t * PI * 0.72) * rise + pow(t, 2.2) * drop
+				var c_pt := dir * (t * f_len) + Vector3(0.0, arch_y, 0.0)
+				# Slight natural V-droop on left/right leaflet halves
+				var half_w := f_w * 0.5
+				var v_dip := -0.14 * scale_k * sin(t * PI)
+				var v_uv := 1.0 - t  # v=1.0 at petiole base, v=0.0 at tip
+
+				var p_l := c_pt - side * half_w + Vector3(0.0, v_dip, 0.0)
+				var p_m := c_pt + Vector3(0.0, 0.05 * scale_k * sin(t * PI), 0.0)
+				var p_r := c_pt + side * half_w + Vector3(0.0, v_dip, 0.0)
+
+				grid_p.append(p_l); grid_p.append(p_m); grid_p.append(p_r)
+				grid_uv.append(Vector2(0.0, v_uv)); grid_uv.append(Vector2(0.5, v_uv)); grid_uv.append(Vector2(1.0, v_uv))
+
+				var nl := (p_l - norm_origin + Vector3(0.0, 1.2 * scale_k, 0.0)).normalized()
+				var nm := (p_m - norm_origin + Vector3(0.0, 1.6 * scale_k, 0.0)).normalized()
+				var nr := (p_r - norm_origin + Vector3(0.0, 1.2 * scale_k, 0.0)).normalized()
+				grid_n.append(nl); grid_n.append(nm); grid_n.append(nr)
+
+			for si in range(segs):
+				var row0 := si * 3
+				var row1 := (si + 1) * 3
+				for col in range(2):
+					var i00 := row0 + col
+					var i10 := row0 + col + 1
+					var i01 := row1 + col
+					var i11 := row1 + col + 1
+					for idx in [i00, i01, i11, i00, i11, i10]:
+						st.set_normal(grid_n[idx])
+						st.set_uv(grid_uv[idx])
+						st.add_vertex(grid_p[idx])
+
+	return st.commit()
+
+
+static func build_coconut_cluster_mesh() -> ArrayMesh:
+	# Cluster of 6 plump green coconuts tucked snugly right under the palm crown
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var nut_offsets: Array[Vector3] = [
+		Vector3( 0.22, -0.26,  0.14),
+		Vector3(-0.20, -0.24,  0.18),
+		Vector3( 0.04, -0.32, -0.24),
+		Vector3( 0.25, -0.14, -0.15),
+		Vector3(-0.24, -0.16, -0.12),
+		Vector3(-0.04, -0.40,  0.04),
+	]
+	var rings := 5
+	var segs := 6
+	for off in nut_offsets:
+		var rx := 0.145
+		var ry := 0.19
+		for ri in range(rings):
+			var th0 := (float(ri) / float(rings)) * PI
+			var th1 := (float(ri + 1) / float(rings)) * PI
+			for si in range(segs):
+				var ph0 := (float(si) / float(segs)) * TAU
+				var ph1 := (float(si + 1) / float(segs)) * TAU
+				var p00 := off + Vector3(sin(th0) * cos(ph0) * rx, cos(th0) * ry, sin(th0) * sin(ph0) * rx)
+				var p10 := off + Vector3(sin(th0) * cos(ph1) * rx, cos(th0) * ry, sin(th0) * sin(ph1) * rx)
+				var p01 := off + Vector3(sin(th1) * cos(ph0) * rx, cos(th1) * ry, sin(th1) * sin(ph0) * rx)
+				var p11 := off + Vector3(sin(th1) * cos(ph1) * rx, cos(th1) * ry, sin(th1) * sin(ph1) * rx)
+				if ri > 0:
+					st.add_vertex(p00); st.add_vertex(p11); st.add_vertex(p10)
+				if ri < rings - 1:
+					st.add_vertex(p00); st.add_vertex(p01); st.add_vertex(p11)
+	st.generate_normals()
+	var m := st.commit()
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = Color(0.28, 0.50, 0.16)
+	mat.roughness = 0.42
+	m.surface_set_material(0, mat)
+	return m
+
+
+static func build_grass_tuft_mesh() -> ArrayMesh:
+	# 3-plane star crossed coastal grass tuft (12 triangles!), UV.y=1.0 pinned at ground base Y=-0.02
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var w := 0.84
+	var h := 0.50
+	for i in range(3):
+		var a := (float(i) / 3.0) * PI
+		var r_v := Vector3(cos(a), 0.0, sin(a)) * (w * 0.5)
+		var lean := Vector3(-sin(a), 0.0, cos(a)) * 0.05
+		var p_bl := -r_v + Vector3(0.0, -0.02, 0.0)
+		var p_br :=  r_v + Vector3(0.0, -0.02, 0.0)
+		var p_tl := -r_v * 1.12 + lean + Vector3(0.0, h, 0.0)
+		var p_tr :=  r_v * 1.12 + lean + Vector3(0.0, h, 0.0)
+		# Soft upward-biased normal so grass blends smoothly with terrain lighting without harsh plane seams
+		var n_bot := Vector3.UP
+		var n_top := (Vector3.UP * 0.85 + lean.normalized() * 0.25).normalized()
+		st.set_normal(n_top); st.set_uv(Vector2(0.0, 0.0)); st.add_vertex(p_tl)
+		st.set_normal(n_top); st.set_uv(Vector2(1.0, 0.0)); st.add_vertex(p_tr)
+		st.set_normal(n_bot); st.set_uv(Vector2(1.0, 1.0)); st.add_vertex(p_br)
+		st.set_normal(n_top); st.set_uv(Vector2(0.0, 0.0)); st.add_vertex(p_tl)
+		st.set_normal(n_bot); st.set_uv(Vector2(1.0, 1.0)); st.add_vertex(p_br)
+		st.set_normal(n_bot); st.set_uv(Vector2(0.0, 1.0)); st.add_vertex(p_bl)
+	return st.commit()
+
+
+static func build_rau_muong_mat_mesh() -> ArrayMesh:
+	# Ground-hugging 2-layer slightly domed alpha-cutout creeping vine card mat (hug sloped sand cleanly!)
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var norm_origin := Vector3(0.0, -1.6, 0.0)
+	_append_curved_card(st, Vector3(0.0, 0.08, 0.0), Vector3.RIGHT, Vector3.FORWARD, 2.35, 2.35, 0.16, norm_origin, 0.85)
+	var d1 := Vector3(0.707, 0.0, 0.707)
+	var d2 := Vector3(-0.707, 0.0, 0.707)
+	_append_curved_card(st, Vector3(0.18, 0.15, -0.14), d1, d2, 1.85, 1.85, 0.18, norm_origin, 0.85)
+	return st.commit()
+
+
+static func build_faceted_coral_rock_mesh(seed_val: int, flatten_y: float = 0.62) -> ArrayMesh:
+	# Organic irregular craggy Truong Sa coral limestone boulder (subdivided perturbed octa/icosphere)
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var rings := 6
+	var segs := 9
+	var pts: Array[Vector3] = []
+	for ri in range(rings + 1):
+		var th := (float(ri) / float(rings)) * PI
+		for si in range(segs):
+			var ph := (float(si) / float(segs)) * TAU
+			var dir := Vector3(sin(th) * cos(ph), cos(th), sin(th) * sin(ph))
+			# Deterministic multi-harmonic craggy rock displacement
+			var disp := (
+				1.0
+				+ 0.18 * sin(dir.x * 3.7 + float(seed_val)) * cos(dir.z * 3.1)
+				+ 0.13 * cos(dir.y * 4.5 + dir.x * 2.8 - float(seed_val) * 0.7)
+				+ 0.09 * sin((dir.x + dir.y + dir.z) * 6.2 + float(seed_val) * 1.3)
+			)
+			var p := Vector3(dir.x * disp, dir.y * disp * flatten_y, dir.z * disp)
+			# Flatten underside slightly so rock sits firmly embedded in beach sand
+			if p.y < -0.18 * flatten_y:
+				p.y = lerpf(p.y, -0.22 * flatten_y, 0.55)
+			pts.append(p)
+
+	for ri in range(rings):
+		for si in range(segs):
+			var ns := (si + 1) % segs
+			var i00 := ri * segs + si
+			var i10 := ri * segs + ns
+			var i01 := (ri + 1) * segs + si
+			var i11 := (ri + 1) * segs + ns
+			if ri > 0:
+				st.add_vertex(pts[i00]); st.add_vertex(pts[i11]); st.add_vertex(pts[i10])
+			if ri < rings - 1:
+				st.add_vertex(pts[i00]); st.add_vertex(pts[i01]); st.add_vertex(pts[i11])
+	st.generate_normals()
+	var m := st.commit()
+	var rock_mat := WorldBuilderUtils.get_mat("rock_breakwater").duplicate() as StandardMaterial3D
+	rock_mat.vertex_color_use_as_albedo = true
+	rock_mat.albedo_color = Color(0.96, 0.94, 0.89)
+	m.surface_set_material(0, rock_mat)
+	return m
+
+
+# ==============================================================================
+# CLEARANCE CHECKS (STRICTLY NO TREES OR GRASS ON ROADS, PLAZA, RUNWAY, BUILDINGS)
+# ==============================================================================
 
 func _is_clear_for_tree(wx: float, wz: float) -> bool:
 	# Strictly preserve SE Chief's House coastal plot (120, -124) [x in [108,132], z in [-134,-114]]
@@ -72,10 +761,19 @@ func _is_clear_for_tree(wx: float, wz: float) -> bool:
 		return false
 	if wx > -190.0 and wx < 190.0 and wz > -360.0 and wz < -246.0:
 		return false
-	# Keep main E-W avenue z in [-202, -190] & Town N-S avenue x in [-149, -135] clear
+	# Keep main E-W avenue z in [-202, -190], East Bypass Road, Chief's House walkway & Town lanes clear
 	if absf(wz - (-196.0)) < 6.5 and wx > -230.0 and wx < 155.0:
 		return false
+	if wx >= 67.0 and wx <= 145.0 and wz >= -181.0 and wz <= -170.0:
+		return false
+	if wx >= 55.0 and wx <= 109.0 and wz >= -130.0 and wz <= -119.0:
+		return false
+	if wx >= -235.0 and wx <= -225.0 and wz >= -238.0 and wz <= -146.0:
+		return false
 	if absf(wx - (-142.0)) < 7.0 and wz > -246.0 and wz < -140.0:
+		return false
+	# Keep Fishing Lock Concrete Quay & Breakwater clear of Phong Ba / coastal trees
+	if wx >= -252.0 and wx <= -142.0 and wz >= -142.0 and wz <= -114.0:
 		return false
 	# Keep Wave 2 military bases, defense batteries, Helipad H & CommanderJeep spawn clear of trees
 	if wx >= 145.0 and wx <= 249.0 and wz >= -248.5 and wz <= -147.5:
@@ -97,61 +795,178 @@ func _is_clear_for_tree(wx: float, wz: float) -> bool:
 	return true
 
 
+static func _dist_to_segment_sq(p: Vector2, a: Vector2, b: Vector2) -> float:
+	var ab := b - a
+	var l2 := ab.length_squared()
+	if l2 < 1e-6:
+		return p.distance_squared_to(a)
+	var t := clampf((p - a).dot(ab) / l2, 0.0, 1.0)
+	return p.distance_squared_to(a + ab * t)
+
+
+func _is_clear_for_grass(wx: float, wz: float) -> bool:
+	# Must stay inside the flat island green grass plateau (strictly inside seawall stone coping t <= 0.882)
+	if OceanPhysics.get_normalized_island_t(wx, wz) > 0.882:
+		return false
+
+	# 1. Central Parade Plaza concrete (x in [-57, 57], z in [-232, -108]) + 1m margin
+	if wx >= -58.0 and wx <= 58.0 and wz >= -233.0 and wz <= -107.0:
+		return false
+	# 2. Airfield Apron, Runway 09/27, Hangar, ATC, Helipad H & MeteoStation (x in [-182, 182], z in [-348, -254])
+	if wx >= -182.5 and wx <= 182.5 and wz >= -348.5 and wz <= -253.5:
+		return false
+	# 3. 1.05km Red Perimeter Jogging Track (half_w=1.8m + 1.0m margin -> 2.8m)
+	var p2 := Vector2(wx, wz)
+	var n_jog := JOG_TRACK_POINTS.size()
+	for ji in range(n_jog):
+		if _dist_to_segment_sq(p2, JOG_TRACK_POINTS[ji], JOG_TRACK_POINTS[(ji + 1) % n_jog]) < 2.8 * 2.8:
+			return false
+
+	# 4. Commander Residence villa, wood deck (x in [114,129], z in [-129,-117]), stone walkways, pavers & planter
+	if wx >= 113.2 and wx <= 129.8 and wz >= -131.6 and wz <= -116.5:
+		return false
+	if wx >= 107.5 and wx <= 114.6 and wz >= -134.2 and wz <= -122.8:
+		return false
+	if wx >= 111.5 and wx <= 126.5 and wz >= -117.6 and wz <= -115.6:
+		return false
+	if wx >= 126.8 and wx <= 130.5 and wz >= -119.0 and wz <= -115.2:
+		return false
+
+	# 5. Main Island Paved Roads, Forecourts & Causeways (truong_sa_island.gd)
+	if wx >= -193.0 and wx <= -56.5 and wz >= -200.5 and wz <= -191.5:
+		return false
+	if wx >= 56.5 and wx <= 77.0 and wz >= -200.5 and wz <= -191.5:
+		return false
+	if wx >= 68.0 and wx <= 77.0 and wz >= -193.0 and wz <= -171.0:
+		return false
+	if wx >= 68.0 and wx <= 144.0 and wz >= -180.0 and wz <= -171.0:
+		return false
+	if wx >= 135.0 and wx <= 144.0 and wz >= -200.5 and wz <= -178.5:
+		return false
+	if wx >= 142.5 and wx <= 150.0 and wz >= -200.5 and wz <= -191.5:
+		return false
+	# Lighthouse base + forecourt (86, -192) & Pagoda courtyard pad (118, -192)
+	if wx >= 79.8 and wx <= 92.2 and wz >= -198.2 and wz <= -178.5:
+		return false
+	if wx >= 95.0 and wx <= 132.2 and wz >= -204.2 and wz <= -178.5:
+		return false
+	# Radar pad & forecourt (-64, -226)
+	if wx >= -73.0 and wx <= -56.5 and wz >= -233.5 and wz <= -215.0:
+		return false
+	# Walkway to Commander Residence (x in [57, 107], z in [-128, -121])
+	if wx >= 56.5 and wx <= 108.5 and wz >= -129.0 and wz <= -120.0:
+		return false
+	# Plaza-to-Airfield N-S connector & Harbor Causeway entries
+	if wx >= -11.0 and wx <= 11.0 and wz >= -255.5 and wz <= -231.5:
+		return false
+	if wx >= 5.0 and wx <= 23.0 and wz >= -110.0:
+		return false
+	if wx >= -30.0 and wx <= -18.0 and wz >= -110.0:
+		return false
+
+	# 6. Town Paved Roads, Courtyards, Fishing Quay & ALL Building Footprints (fishing_lock_and_town.gd)
+	if wx >= -146.8 and wx <= -137.2 and wz >= -230.0 and wz <= -147.5:
+		return false
+	if wx >= -233.5 and wx <= -79.0 and wz >= -149.5 and wz <= -142.5:
+		return false
+	if wx >= -193.0 and wx <= -175.0 and wz >= -205.0 and wz <= -187.0:
+		return false
+	if wx >= -156.0 and wx <= -128.0 and wz >= -245.5 and wz <= -228.0:
+		return false
+	# West service lanes
+	if wx >= -233.5 and wx <= -226.5 and wz >= -237.0 and wz <= -147.5:
+		return false
+	if wx >= -210.0 and wx <= -203.0 and wz >= -231.0 and wz <= -202.0:
+		return false
+	if wx >= -209.5 and wx <= -202.5 and wz >= -190.0 and wz <= -147.5:
+		return false
+	if wx >= -228.5 and wx <= -191.0 and wz >= -211.0 and wz <= -203.0:
+		return false
+	if wx >= -228.5 and wx <= -191.0 and wz >= -190.0 and wz <= -182.0:
+		return false
+	# Fishing Lock Ramp & Quay
+	if wx >= -247.0 and wx <= -146.0 and wz >= -145.5:
+		return false
+	# 6 Civilian Houses (strictly outside footprints & porches)
+	if wx >= -110.8 and wx <= -97.2 and wz >= -223.5 and wz <= -211.5:
+		return false
+	if wx >= -130.8 and wx <= -117.2 and wz >= -223.5 and wz <= -211.5:
+		return false
+	if wx >= -174.8 and wx <= -161.2 and wz >= -223.5 and wz <= -211.5:
+		return false
+	if wx >= -110.8 and wx <= -97.2 and wz >= -178.5 and wz <= -166.5:
+		return false
+	if wx >= -174.8 and wx <= -161.2 and wz >= -178.5 and wz <= -166.5:
+		return false
+	if wx >= -207.6 and wx <= -195.2 and wz >= -202.8 and wz <= -189.2:
+		return false
+	# Medical Clinic, Vegetable Garden, Cultural Hall, Town Cafe, Solar/RO, Guest House West edge
+	if wx >= -133.5 and wx <= -115.5 and wz >= -174.5 and wz <= -161.5:
+		return false
+	if wx >= -103.5 and wx <= -84.5 and wz >= -253.5 and wz <= -238.5:
+		return false
+	if wx >= -227.5 and wx <= -208.5 and wz >= -225.5 and wz <= -210.5:
+		return false
+	if wx >= -225.5 and wx <= -208.2 and wz >= -178.0 and wz <= -166.0:
+		return false
+	if wx >= -253.0 and wx <= -231.0 and wz >= -254.0 and wz <= -236.0:
+		return false
+	if wx >= -59.0 and wx <= -34.0 and wz >= -180.5 and wz <= -163.5:
+		return false
+
+	# 7. Marine Brigade 147 Concrete Apron & Missile Battery Concrete Pads (marine_base_and_defense.gd)
+	if wx >= 147.5 and wx <= 246.5 and wz >= -246.0 and wz <= -150.0:
+		return false
+	if wx >= -233.5 and wx <= -202.5 and wz >= -299.5 and wz <= -272.5:
+		return false
+	if wx >= 196.5 and wx <= 227.5 and wz >= -299.5 and wz <= -272.5:
+		return false
+	if wx >= 152.5 and wx <= 183.5 and wz >= -143.5 and wz <= -116.5:
+		return false
+	return true
+
+
+# ==============================================================================
+# 1. CAY BANG VUONG (20 ICONIC TREES — 24-CARD UMBRELLA CROWNS + NIGHT BLOSSOMS)
+# ==============================================================================
+
 func _build_bang_vuong() -> void:
-	# 20 Iconic Truong Sa Bang Vuong trees framing plaza edges, pagoda, guest house & town lanes
 	var tree_spots: Array[Vector2] = [
 		Vector2(-60.0, -142.0), Vector2(-60.0, -184.0), Vector2(-60.0, -206.0),
-		Vector2(62.0, -142.0), Vector2(62.0, -172.0), Vector2(62.0, -212.0),
-		Vector2(98.0, -174.0), Vector2(102.0, -210.0), Vector2(136.0, -176.0),
+		Vector2(62.0, -142.0), Vector2(62.0, -166.0), Vector2(62.0, -212.0),
+		Vector2(98.0, -164.0), Vector2(102.0, -210.0), Vector2(136.0, -164.0),
 		Vector2(138.0, -208.0), Vector2(-84.0, -162.0), Vector2(-84.0, -208.0),
 		Vector2(-114.0, -206.0), Vector2(-156.0, -206.0), Vector2(-156.0, -184.0),
-		Vector2(-190.0, -212.0), Vector2(-190.0, -176.0), Vector2(-232.0, -196.0),
+		Vector2(-190.0, -212.0), Vector2(-190.0, -176.0), Vector2(-236.0, -196.0),
 		Vector2(-32.0, -104.0), Vector2(46.0, -106.0),
 	]
 
-	var trunk_mesh := CylinderMesh.new()
-	trunk_mesh.top_radius = 0.24
-	trunk_mesh.bottom_radius = 0.44
-	trunk_mesh.height = 3.4
-	trunk_mesh.radial_segments = 8
-	trunk_mesh.material = WorldBuilderUtils.get_mat("wood_brown")
+	var trunk_mesh := build_bang_vuong_trunk_mesh()
+	var canopy_mesh := build_bang_vuong_canopy_mesh(1.0, 3.95)
+	canopy_mesh.surface_set_material(0, _make_wind_mat(
+		Color(1.0, 1.0, 1.0),
+		Color(0.42, 0.76, 0.30),
+		0.10, 1.35, 0.46, 0.36,
+		"bang_vuong_leaf.png", 0.44
+	))
 
-	var canopy_mesh := SphereMesh.new()
-	canopy_mesh.radius = 2.7
-	canopy_mesh.height = 2.9
-	canopy_mesh.radial_segments = 12
-	canopy_mesh.rings = 6
-	canopy_mesh.material = _make_wind_mat(
-		Color(0.18, 0.56, 0.22),
-		Color(0.38, 0.74, 0.34), # Bright luminous under-canopy bounce
-		0.11, 1.35, 0.52, 0.42
-	)
+	var fruit_mesh := build_bang_vuong_fruit_mesh(1.0)
+	fruit_mesh.surface_set_material(0, _make_wind_mat(
+		Color(0.44, 0.64, 0.22),
+		Color(0.56, 0.74, 0.28),
+		0.12, 1.65, 0.56, 0.24
+	))
 
-	# Authentic square lantern fruit (Qua Bang Vuong) — 4-sided pyramid prism
-	var fruit_mesh := CylinderMesh.new()
-	fruit_mesh.top_radius = 0.08
-	fruit_mesh.bottom_radius = 0.22
-	fruit_mesh.height = 0.36
-	fruit_mesh.radial_segments = 4
-	fruit_mesh.material = _make_wind_mat(
-		Color(0.46, 0.64, 0.24),
-		Color(0.58, 0.72, 0.30),
-		0.14, 1.6, 0.58, 0.25
-	)
-
-	# Night-blooming Hoa Bang Vuong star clusters (open & glow 18:30-05:30!)
-	var flower_mesh := SphereMesh.new()
-	flower_mesh.radius = 0.34
-	flower_mesh.height = 0.42
-	flower_mesh.radial_segments = 7
-	flower_mesh.rings = 4
+	# Iconic crossed star-burst nocturnal Hoa Bang Vuong blossom cards (18:30 - 05:30!)
+	var flower_mesh := build_bang_vuong_flower_mesh(0.34)
 	_bang_vuong_flower_mat = _make_wind_mat(
-		Color(0.98, 0.94, 0.96),
-		Color(1.0, 0.84, 0.90),
-		0.15, 1.9, 0.42, 0.32,
-		0.95, 2.85, Color(1.0, 0.86, 0.95)
+		Color(1.0, 1.0, 1.0),
+		Color(1.0, 0.80, 0.92),
+		0.13, 1.85, 0.42, 0.28,
+		"bang_vuong_flower.png", 0.34, false,
+		0.28, 1.35, Color(1.0, 0.80, 0.94)
 	)
-	flower_mesh.material = _bang_vuong_flower_mat
+	flower_mesh.surface_set_material(0, _bang_vuong_flower_mat)
 
 	var trunk_xf: Array[Transform3D] = []
 	var canopy_xf: Array[Transform3D] = []
@@ -164,76 +979,62 @@ func _build_bang_vuong() -> void:
 	for sp in tree_spots:
 		var sc := _rng.randf_range(0.92, 1.24)
 		var yaw := _rng.randf_range(0.0, TAU)
-		trunk_xf.append(Transform3D(
-			Basis.from_euler(Vector3(0, yaw, _rng.randf_range(-0.08, 0.08))).scaled(Vector3(sc, sc, sc)),
-			Vector3(sp.x, gy + 1.65 * sc, sp.y)
+		var tilt_x := _rng.randf_range(-0.04, 0.04)
+		var tilt_z := _rng.randf_range(-0.04, 0.04)
+		var tree_basis := Basis.from_euler(Vector3(tilt_x, yaw, tilt_z)).scaled(Vector3(sc, sc, sc))
+		var root_pos := Vector3(sp.x, gy, sp.y)
+
+		trunk_xf.append(Transform3D(tree_basis, root_pos))
+		canopy_xf.append(Transform3D(tree_basis, root_pos))
+		canopy_col.append(Color(
+			_rng.randf_range(0.91, 1.08),
+			_rng.randf_range(0.94, 1.07),
+			_rng.randf_range(0.88, 1.04)
 		))
+		_add_trunk_collider(sp.x, sp.y, 0.44, 3.0)
 
-		# Multi-lobe broad Bang Vuong umbrella crown (3 overlapping domes per tree)
-		var base_tint := Color(
-			_rng.randf_range(0.92, 1.08),
-			_rng.randf_range(0.94, 1.08),
-			_rng.randf_range(0.90, 1.05)
-		)
-		var lobes: Array[Vector3] = [
-			Vector3(0.0, 3.6, 0.0),
-			Vector3(1.5, 3.1, 0.9),
-			Vector3(-1.4, 3.2, -0.8),
-		]
-		for li in range(lobes.size()):
-			var lp := lobes[li].rotated(Vector3.UP, yaw) * sc
-			var ls := (1.12 if li == 0 else 0.82) * sc
-			canopy_xf.append(Transform3D(
-				Basis.IDENTITY.scaled(Vector3(ls * 1.15, ls * 0.78, ls * 1.15)),
-				Vector3(sp.x + lp.x, gy + lp.y, sp.y + lp.z)
-			))
-			canopy_col.append(base_tint)
-
-		# 6 hanging square fruits tucked under each tree canopy
+		# 6 hanging square lantern fruits tucked cleanly under umbrella boughs
 		for fi in range(6):
-			var fa := (float(fi) / 6.0) * TAU + yaw
-			var fr := _rng.randf_range(1.3, 2.5) * sc
+			var fa := (float(fi) / 6.0) * TAU + yaw + _rng.randf_range(-0.18, 0.18)
+			var fr := _rng.randf_range(1.25, 2.25) * sc
 			fruit_xf.append(Transform3D(
-				Basis.from_euler(Vector3(0, fa, 0)).scaled(Vector3.ONE * sc),
-				Vector3(sp.x + cos(fa) * fr, gy + 2.45 * sc, sp.y + sin(fa) * fr)
+				Basis.from_euler(Vector3(0.0, fa, 0.0)).scaled(Vector3.ONE * sc),
+				Vector3(sp.x + cos(fa) * fr, gy + 2.75 * sc, sp.y + sin(fa) * fr)
 			))
 
-		# 14 nocturnal Hoa Bang Vuong blossom clusters crowning outer canopy rim per tree
+		# 14 nocturnal Hoa Bang Vuong glowing star-burst blossoms crowning the outer canopy rim
 		for bi in range(14):
 			var ba := (float(bi) / 14.0) * TAU + _rng.randf_range(-0.18, 0.18)
-			var br := _rng.randf_range(2.1, 3.6) * sc
-			var by := _rng.randf_range(3.3, 4.9) * sc
+			var br := _rng.randf_range(1.85, 3.20) * sc
+			var by := _rng.randf_range(3.55, 5.05) * sc
+			var fsc := _rng.randf_range(0.86, 1.28) * sc
 			flower_xf.append(Transform3D(
-				Basis.IDENTITY.scaled(Vector3.ONE * _rng.randf_range(0.85, 1.3)),
+				Basis.from_euler(Vector3(_rng.randf_range(-0.25, 0.25), ba, _rng.randf_range(-0.25, 0.25))).scaled(Vector3.ONE * fsc),
 				Vector3(sp.x + cos(ba) * br, gy + by, sp.y + sin(ba) * br)
 			))
-			flower_col.append(Color(1.0, _rng.randf_range(0.86, 0.98), _rng.randf_range(0.92, 1.0)))
+			flower_col.append(Color(1.0, _rng.randf_range(0.88, 1.0), _rng.randf_range(0.93, 1.0)))
 
-	WorldBuilderUtils.create_multimesh(self, "BangVuongTrunks", trunk_mesh, trunk_xf, true, 420.0)
-	WorldBuilderUtils.create_multimesh(self, "BangVuongCanopies", canopy_mesh, canopy_xf, true, 450.0, canopy_col)
-	WorldBuilderUtils.create_multimesh(self, "BangVuongFruits", fruit_mesh, fruit_xf, false, 160.0)
-	WorldBuilderUtils.create_multimesh(self, "BangVuongFlowers", flower_mesh, flower_xf, false, 240.0, flower_col)
+	WorldBuilderUtils.create_multimesh(self, "BangVuongTrunks", trunk_mesh, trunk_xf, true, 560.0)
+	WorldBuilderUtils.create_multimesh(self, "BangVuongCanopies", canopy_mesh, canopy_xf, true, 620.0, canopy_col)
+	_create_chunked_mm("BangVuongFruitsChunks", fruit_mesh, fruit_xf, 160.0, 120.0)
+	_bang_vuong_flowers_holder = _create_chunked_mm("BangVuongFlowersChunks", flower_mesh, flower_xf, 160.0, 190.0, flower_col)
+	if _bang_vuong_flowers_holder != null:
+		_bang_vuong_flowers_holder.visible = false
 
+
+# ==============================================================================
+# 2. CAY PHONG BA (38+ WIND-SCULPTED COASTAL TREES WITH SILVERY-SEA-GREEN CARDS)
+# ==============================================================================
 
 func _build_phong_ba() -> void:
-	# 38 Wind-sculpted coastal Phong Ba trees hugging the concrete seawall ring
-	var trunk_mesh := CylinderMesh.new()
-	trunk_mesh.top_radius = 0.14
-	trunk_mesh.bottom_radius = 0.28
-	trunk_mesh.height = 2.6
-	trunk_mesh.radial_segments = 7
-	trunk_mesh.material = WorldBuilderUtils.get_mat("wood_brown")
-
-	var crown_mesh := SphereMesh.new()
-	crown_mesh.radius = 1.95
-	crown_mesh.height = 1.85
-	crown_mesh.radial_segments = 10
-	crown_mesh.rings = 5
-	crown_mesh.material = _make_wind_mat(
-		Color(0.32, 0.56, 0.36), # Silvery-sea-green Phong Ba leaves
-		Color(0.45, 0.68, 0.46),
-		0.18, 1.85, 0.72, 0.28
-	)
+	var trunk_mesh := build_phong_ba_trunk_mesh()
+	var crown_mesh := build_phong_ba_canopy_mesh()
+	crown_mesh.surface_set_material(0, _make_wind_mat(
+		Color(0.76, 0.96, 0.80), # Authentic silvery-sea-green Phong Ba coastal foliage tint
+		Color(0.58, 0.84, 0.64),
+		0.17, 1.85, 0.66, 0.30,
+		"bang_vuong_leaf.png", 0.45
+	))
 
 	var trunk_xf: Array[Transform3D] = []
 	var crown_xf: Array[Transform3D] = []
@@ -241,11 +1042,12 @@ func _build_phong_ba() -> void:
 
 	var cx := OceanPhysics.ISLAND_CENTER.x
 	var cz := OceanPhysics.ISLAND_CENTER.y
-	var samples := 58
+	var gy := OceanPhysics.ISLAND_GROUND_Y
+	var samples := 64
 	for i in range(samples):
 		var ang := (float(i) / float(samples)) * TAU + 0.05
 		var shore_r := OceanPhysics.truong_sa_shore_radius(ang)
-		var r := shore_r * 0.865
+		var r := shore_r * 0.862
 		var wx := cx + cos(ang) * r
 		var wz := cz + sin(ang) * r
 		if not _is_clear_for_tree(wx, wz):
@@ -253,18 +1055,17 @@ func _build_phong_ba() -> void:
 		if wz > -115.0 and wx > -45.0 and wx < 40.0:
 			continue
 
-		var gy := OceanPhysics.ISLAND_GROUND_Y
-		var sc := _rng.randf_range(0.82, 1.18)
-		var lean_dir := Vector3(-cos(ang) * 0.24, 0.0, -sin(ang) * 0.24)
-		var b := Basis.from_euler(Vector3(lean_dir.z, ang, -lean_dir.x)).scaled(Vector3.ONE * sc)
-		trunk_xf.append(Transform3D(b, Vector3(wx, gy + 1.2 * sc, wz)))
-		crown_xf.append(Transform3D(
-			Basis.IDENTITY.scaled(Vector3(sc * 1.25, sc * 0.80, sc * 1.15)),
-			Vector3(wx - cos(ang) * 0.55, gy + 2.55 * sc, wz - sin(ang) * 0.55)
-		))
+		var sc := _rng.randf_range(0.84, 1.20)
+		# Local -X in Phong Ba mesh leans inland -> orient local +X outward along sea radial angle!
+		var yaw := -ang + _rng.randf_range(-0.22, 0.22)
+		var b := Basis(Vector3.UP, yaw).scaled(Vector3(sc * _rng.randf_range(0.92, 1.10), sc, sc * _rng.randf_range(0.92, 1.10)))
+		var root_pos := Vector3(wx, gy, wz)
+		trunk_xf.append(Transform3D(b, root_pos))
+		crown_xf.append(Transform3D(b, root_pos))
+		_add_trunk_collider(wx, wz, 0.30, 2.5)
 		crown_col.append(Color(
 			_rng.randf_range(0.90, 1.08),
-			_rng.randf_range(0.94, 1.08),
+			_rng.randf_range(0.94, 1.07),
 			_rng.randf_range(0.92, 1.08)
 		))
 
@@ -272,25 +1073,19 @@ func _build_phong_ba() -> void:
 	WorldBuilderUtils.create_multimesh(self, "PhongBaCanopies", crown_mesh, crown_xf, false, 420.0, crown_col)
 
 
-func _build_phi_lao() -> void:
-	# 70+ Tall Casuarina (Rung Phi Lao) windbreak trees along North, NW, and East island belts
-	var trunk_mesh := CylinderMesh.new()
-	trunk_mesh.top_radius = 0.09
-	trunk_mesh.bottom_radius = 0.22
-	trunk_mesh.height = 6.2
-	trunk_mesh.radial_segments = 6
-	trunk_mesh.material = WorldBuilderUtils.get_mat("wood_brown")
+# ==============================================================================
+# 3. RUNG PHI LAO (65+ FEATHERY WEEPING CASUARINA WINDBREAKS — ZERO CONES!)
+# ==============================================================================
 
-	var crown_mesh := CylinderMesh.new()
-	crown_mesh.top_radius = 0.25
-	crown_mesh.bottom_radius = 2.1
-	crown_mesh.height = 7.2
-	crown_mesh.radial_segments = 8
-	crown_mesh.material = _make_wind_mat(
-		Color(0.16, 0.42, 0.24),
-		Color(0.24, 0.52, 0.30),
-		0.30, 2.15, 0.78, 0.20
-	)
+func _build_phi_lao() -> void:
+	var trunk_mesh := build_phi_lao_trunk_mesh()
+	var crown_mesh := build_phi_lao_crown_mesh()
+	crown_mesh.surface_set_material(0, _make_wind_mat(
+		Color(0.94, 1.0, 0.96),
+		Color(0.32, 0.62, 0.34),
+		0.26, 2.15, 0.72, 0.26,
+		"phi_lao_branch.png", 0.38
+	))
 
 	var trunk_xf: Array[Transform3D] = []
 	var crown_xf: Array[Transform3D] = []
@@ -300,14 +1095,14 @@ func _build_phi_lao() -> void:
 	var cz := OceanPhysics.ISLAND_CENTER.y
 	var gy := OceanPhysics.ISLAND_GROUND_Y
 
-	# North windbreak belt behind Runway 09/27 & East/West windward rims
-	for i in range(96):
-		var ang := (float(i) / 96.0) * TAU
-		# Concentrate along North (-PI..0) and far East/West flanks
+	# Dense North windbreak belt behind Runway 09/27 & East/West windward rims (70+ trees!)
+	var samples := 152
+	for i in range(samples):
+		var ang := (float(i) / float(samples)) * TAU
 		if sin(ang) > 0.38:
 			continue
 		var shore_r := OceanPhysics.truong_sa_shore_radius(ang)
-		var r := shore_r * _rng.randf_range(0.79, 0.855)
+		var r := shore_r * _rng.randf_range(0.79, 0.858)
 		var wx := cx + cos(ang) * r
 		var wz := cz + sin(ang) * r
 		if not _is_clear_for_tree(wx, wz):
@@ -316,149 +1111,253 @@ func _build_phi_lao() -> void:
 		if absf(wz - (-326.0)) < 24.0 and absf(wx) > 165.0:
 			continue
 
-		var sc := _rng.randf_range(0.85, 1.38)
+		var sc := _rng.randf_range(0.84, 1.34)
 		var yaw := _rng.randf_range(0.0, TAU)
-		trunk_xf.append(Transform3D(Basis.from_euler(Vector3(0, yaw, 0)).scaled(Vector3.ONE * sc), Vector3(wx, gy + 3.0 * sc, wz)))
-		crown_xf.append(Transform3D(Basis.from_euler(Vector3(0, yaw, 0)).scaled(Vector3.ONE * sc), Vector3(wx, gy + 5.6 * sc, wz)))
+		var b := Basis.from_euler(Vector3(_rng.randf_range(-0.05, 0.05), yaw, _rng.randf_range(-0.05, 0.05))).scaled(Vector3.ONE * sc)
+		var root_pos := Vector3(wx, gy, wz)
+		trunk_xf.append(Transform3D(b, root_pos))
+		crown_xf.append(Transform3D(b, root_pos))
+		_add_trunk_collider(wx, wz, 0.26, 3.0)
 		crown_col.append(Color(
-			_rng.randf_range(0.88, 1.06),
+			_rng.randf_range(0.86, 1.06),
 			_rng.randf_range(0.92, 1.08),
 			_rng.randf_range(0.88, 1.06)
 		))
 
-	WorldBuilderUtils.create_multimesh(self, "PhiLaoTrunks", trunk_mesh, trunk_xf, false, 440.0)
-	WorldBuilderUtils.create_multimesh(self, "PhiLaoCrowns", crown_mesh, crown_xf, false, 500.0, crown_col)
+	WorldBuilderUtils.create_multimesh(self, "PhiLaoTrunks", trunk_mesh, trunk_xf, true, 440.0)
+	WorldBuilderUtils.create_multimesh(self, "PhiLaoCrowns", crown_mesh, crown_xf, true, 500.0, crown_col)
 
+
+# ==============================================================================
+# 4. CAY DUA BIEN (28+ CURVED RINGED COCONUT PALMS + 12 FROND CARDS + COCONUTS)
+# ==============================================================================
 
 func _build_coconut_palms() -> void:
-	# 28 Curved Coastal Coconut Palms (Cay Dua) near Pagoda, Town & beaches
-	var trunk_mesh := _make_curved_palm_trunk_mesh()
-	var crown_mesh := _make_palm_fronds_mesh()
+	var trunk_mesh := build_coconut_trunk_mesh()
+	var crown_mesh := build_palm_fronds_mesh(1.0)
 	crown_mesh.surface_set_material(0, _make_wind_mat(
-		Color(0.24, 0.56, 0.20),
-		Color(0.38, 0.68, 0.28),
-		0.24, 1.75, 0.62, 0.30
+		Color(1.0, 1.0, 1.0),
+		Color(0.46, 0.74, 0.28),
+		0.22, 1.75, 0.56, 0.34,
+		"palm_frond.png", 0.42
 	))
+	var nut_mesh := build_coconut_cluster_mesh()
 
 	var spots: Array[Vector2] = [
-		Vector2(142.0, -162.0), Vector2(150.0, -174.0), Vector2(148.0, -214.0),
+		Vector2(142.0, -162.0), Vector2(138.0, -142.0), Vector2(142.0, -220.0),
 		Vector2(102.0, -164.0), Vector2(74.0, -166.0), Vector2(76.0, -214.0),
 		Vector2(-74.0, -152.0), Vector2(-92.0, -152.0), Vector2(-110.0, -152.0),
 		Vector2(-156.0, -152.0), Vector2(-176.0, -152.0), Vector2(-202.0, -154.0),
 		Vector2(-236.0, -162.0), Vector2(-246.0, -182.0), Vector2(-252.0, -210.0),
 		Vector2(-72.0, -116.0), Vector2(-52.0, -102.0), Vector2(54.0, -112.0),
-		Vector2(76.0, -116.0), Vector2(92.0, -124.0), Vector2(158.0, -148.0),
-		Vector2(174.0, -162.0), Vector2(188.0, -188.0), Vector2(188.0, -218.0),
+		Vector2(76.0, -116.0), Vector2(92.0, -114.0), Vector2(136.0, -146.0),
+		Vector2(86.0, -148.0), Vector2(112.0, -152.0), Vector2(126.0, -152.0),
 		Vector2(-132.0, -188.0), Vector2(-154.0, -228.0), Vector2(-188.0, -234.0),
-		Vector2(-228.0, -234.0),
+		Vector2(-238.0, -222.0), Vector2(-218.0, -236.0), Vector2(-78.0, -234.0),
+		Vector2(66.0, -234.0), Vector2(96.0, -234.0),
 	]
 
 	var trunk_xf: Array[Transform3D] = []
 	var crown_xf: Array[Transform3D] = []
+	var nut_xf: Array[Transform3D] = []
 	var crown_col := PackedColorArray()
 	var gy := OceanPhysics.ISLAND_GROUND_Y
 
 	for sp in spots:
 		if not _is_clear_for_tree(sp.x, sp.y):
 			continue
-		var sc := _rng.randf_range(0.88, 1.25)
+		var sc := _rng.randf_range(0.88, 1.24)
 		var yaw := _rng.randf_range(0.0, TAU)
 		var b := Basis.from_euler(Vector3(0.0, yaw, 0.0)).scaled(Vector3.ONE * sc)
 		trunk_xf.append(Transform3D(b, Vector3(sp.x, gy, sp.y)))
-		# Palm crown sits at the curved tip offset (1.15, 7.35, 0) rotated by yaw
-		var tip := Vector3(1.15, 7.35, 0.0).rotated(Vector3.UP, yaw) * sc
-		crown_xf.append(Transform3D(b, Vector3(sp.x + tip.x, gy + tip.y, sp.y + tip.z)))
+		_add_trunk_collider(sp.x, sp.y, 0.32, 3.0)
+		# Curved trunk tip at local (1.22, 7.55, 0.0) rotated by yaw
+		var tip := Vector3(1.22, 7.52, 0.0).rotated(Vector3.UP, yaw) * sc
+		var tip_pos := Vector3(sp.x + tip.x, gy + tip.y, sp.y + tip.z)
+		crown_xf.append(Transform3D(b, tip_pos))
+		nut_xf.append(Transform3D(b, tip_pos))
 		crown_col.append(Color(
 			_rng.randf_range(0.92, 1.08),
 			_rng.randf_range(0.94, 1.08),
-			_rng.randf_range(0.88, 1.04)
+			_rng.randf_range(0.88, 1.05)
 		))
 
-	WorldBuilderUtils.create_multimesh(self, "CoconutTrunks", trunk_mesh, trunk_xf, false, 400.0)
-	WorldBuilderUtils.create_multimesh(self, "CoconutFronds", crown_mesh, crown_xf, false, 450.0, crown_col)
+	WorldBuilderUtils.create_multimesh(self, "CoconutTrunks", trunk_mesh, trunk_xf, true, 560.0)
+	WorldBuilderUtils.create_multimesh(self, "CoconutFronds", crown_mesh, crown_xf, true, 620.0, crown_col)
+	_create_chunked_mm("CoconutFruitsChunks", nut_mesh, nut_xf, 160.0, 130.0)
 
 
-func _make_curved_palm_trunk_mesh() -> ArrayMesh:
-	var st := SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var rings := 7
-	var sides := 6
-	for r in range(rings):
-		var u0 := float(r) / float(rings)
-		var u1 := float(r + 1) / float(rings)
-		var c0 := Vector3(u0 * u0 * 1.15, u0 * 7.4, 0.0)
-		var c1 := Vector3(u1 * u1 * 1.15, u1 * 7.4, 0.0)
-		var rad0 := lerpf(0.28, 0.13, u0)
-		var rad1 := lerpf(0.28, 0.13, u1)
-		for s in range(sides):
-			var a0 := (float(s) / float(sides)) * TAU
-			var a1 := (float(s + 1) / float(sides)) * TAU
-			var p00 := c0 + Vector3(cos(a0) * rad0, 0.0, sin(a0) * rad0)
-			var p01 := c0 + Vector3(cos(a1) * rad0, 0.0, sin(a1) * rad0)
-			var p10 := c1 + Vector3(cos(a0) * rad1, 0.0, sin(a0) * rad1)
-			var p11 := c1 + Vector3(cos(a1) * rad1, 0.0, sin(a1) * rad1)
-			st.add_vertex(p00)
-			st.add_vertex(p10)
-			st.add_vertex(p11)
-			st.add_vertex(p00)
-			st.add_vertex(p11)
-			st.add_vertex(p01)
-	st.generate_normals()
-	var m := st.commit()
-	m.surface_set_material(0, WorldBuilderUtils.get_mat("wood_brown"))
-	return m
+# ==============================================================================
+# 5. DENSE 3D COASTAL GRASS TUFTS (3,000+ INSTANCES, 1 DRAW CALL, CULLED @ 55M)
+# ==============================================================================
+
+func _build_grass_tufts() -> void:
+	var grass_mesh := build_grass_tuft_mesh()
+	grass_mesh.surface_set_material(0, _make_wind_mat(
+		Color(0.96, 1.0, 0.94),
+		Color(0.46, 0.72, 0.28),
+		0.15, 2.35, 0.72, 0.30,
+		"grass_tuft.png", 0.42, true
+	))
+
+	var xforms: Array[Transform3D] = []
+	var colors := PackedColorArray()
+	var gy := OceanPhysics.ISLAND_GROUND_Y
+	var cx := OceanPhysics.ISLAND_CENTER.x
+	var cz := OceanPhysics.ISLAND_CENTER.y
+
+	var append_tuft := func(wx: float, wz: float, min_s: float, max_s: float) -> void:
+		if not _is_clear_for_grass(wx, wz):
+			return
+		var sx := _rng.randf_range(min_s, max_s)
+		var sy := _rng.randf_range(min_s * 0.82, max_s * 1.15)
+		var yaw := _rng.randf_range(0.0, TAU)
+		var b := Basis(Vector3.UP, yaw).scaled(Vector3(sx, sy, sx))
+		xforms.append(Transform3D(b, Vector3(wx, gy, wz)))
+		# Organic tropical sunlit-green to warm coastal olive-gold variety
+		var warm := _rng.randf_range(0.0, 1.0)
+		colors.append(Color(
+			lerpf(0.84, 1.12, warm),
+			lerpf(0.90, 1.08, _rng.randf()),
+			lerpf(0.76, 1.00, 1.0 - warm)
+		))
+
+	# Pass A: Lush grass rings hugging tree roots (~720 tufts)
+	for tr in _tree_roots_2d:
+		var count_ring := 5
+		for ki in range(count_ring):
+			var a := (float(ki) / float(count_ring)) * TAU + _rng.randf_range(-0.35, 0.35)
+			var rr := _rng.randf_range(0.65, 2.15)
+			append_tuft.call(tr.x + cos(a) * rr, tr.y + sin(a) * rr, 0.85, 1.32)
+
+	# Pass B: Natural roadside, Plaza edge, Jogging Track edge & building border strips (~900 tufts)
+	# Plaza perimeter borders
+	for i in range(60):
+		var px := lerpf(-58.0, 58.0, float(i) / 59.0) + _rng.randf_range(-1.2, 1.2)
+		append_tuft.call(px, -106.2 + _rng.randf_range(0.0, 2.6), 0.78, 1.24)
+		append_tuft.call(px, -233.8 - _rng.randf_range(0.0, 2.6), 0.78, 1.24)
+	for i in range(52):
+		var pz := lerpf(-232.0, -108.0, float(i) / 51.0) + _rng.randf_range(-1.2, 1.2)
+		append_tuft.call(-59.2 - _rng.randf_range(0.0, 2.8), pz, 0.78, 1.24)
+		append_tuft.call( 59.2 + _rng.randf_range(0.0, 2.8), pz, 0.78, 1.24)
+
+	# E-W Spine & Town roadsides
+	for i in range(90):
+		var rx := lerpf(-230.0, 145.0, float(i) / 89.0) + _rng.randf_range(-1.4, 1.4)
+		append_tuft.call(rx, -201.4 - _rng.randf_range(0.0, 2.8), 0.76, 1.20)
+		append_tuft.call(rx, -190.6 + _rng.randf_range(0.0, 2.8), 0.76, 1.20)
+	for i in range(44):
+		var rx2 := lerpf(66.0, 144.0, float(i) / 43.0) + _rng.randf_range(-1.0, 1.0)
+		append_tuft.call(rx2, -181.2 - _rng.randf_range(0.0, 2.4), 0.75, 1.18)
+		append_tuft.call(rx2, -169.8 + _rng.randf_range(0.0, 2.4), 0.75, 1.18)
+	for i in range(44):
+		var rz := lerpf(-228.0, -150.0, float(i) / 43.0)
+		append_tuft.call(-147.8 - _rng.randf_range(0.0, 2.6), rz, 0.76, 1.18)
+		append_tuft.call(-136.2 + _rng.randf_range(0.0, 2.6), rz, 0.76, 1.18)
+
+	# Flanking both sides of the 1.05km Perimeter Jogging Track
+	var n_jog := JOG_TRACK_POINTS.size()
+	for ji in range(n_jog):
+		var a := JOG_TRACK_POINTS[ji]
+		var b := JOG_TRACK_POINTS[(ji + 1) % n_jog]
+		var seg := b - a
+		var slen := seg.length()
+		var nrm := Vector2(-seg.y, seg.x) / maxf(slen, 0.01)
+		var steps := maxi(4, int(slen / 5.5))
+		for si in range(steps):
+			var pt := a.lerp(b, (float(si) + _rng.randf()) / float(steps))
+			for side: float in [-1.0, 1.0]:
+				var gp: Vector2 = pt + nrm * side * _rng.randf_range(3.0, 6.2)
+				append_tuft.call(gp.x, gp.y, 0.80, 1.26)
+
+	# Pass C: Organic clumped meadow scatter across all green town lawns, groves & seawall rim until ~3,150 tufts!
+	var target_count := 3150
+	var attempts := 0
+	while xforms.size() < target_count and attempts < 6800:
+		attempts += 1
+		var ang := _rng.randf_range(0.0, TAU)
+		var shore_r := OceanPhysics.truong_sa_shore_radius(ang)
+		# Bias gently toward scenic coastal rim & mid-island lawns
+		var t_r := sqrt(_rng.randf_range(0.04, 1.0)) * 0.878
+		var bx := cx + cos(ang) * (shore_r * t_r)
+		var bz := cz + sin(ang) * (shore_r * t_r)
+		if not _is_clear_for_grass(bx, bz):
+			continue
+		# Plant a natural organic clump of 2-3 tufts
+		var clump_n := _rng.randi_range(2, 3)
+		for ci in range(clump_n):
+			if xforms.size() >= target_count:
+				break
+			var ox := bx + _rng.randf_range(-1.8, 1.8)
+			var oz := bz + _rng.randf_range(-1.8, 1.8)
+			append_tuft.call(ox, oz, 0.76, 1.32)
+
+	# Spatially chunk 3,150 grass tufts into 75m x 75m cells centered at each cell's centroid!
+	# Godot evaluates visibility_range_end from each MultiMeshInstance3D's origin, so chunking gives
+	# TRUE ~55-85m local distance & frustum culling across the entire 600m island on Apple Metal!
+	const CELL_SIZE: float = 75.0
+	var cell_xforms: Dictionary = {}
+	var cell_colors: Dictionary = {}
+	for i in range(xforms.size()):
+		var xf := xforms[i]
+		var key := Vector2i(int(floor(xf.origin.x / CELL_SIZE)), int(floor(xf.origin.z / CELL_SIZE)))
+		if not cell_xforms.has(key):
+			cell_xforms[key] = []
+			cell_colors[key] = PackedColorArray()
+		(cell_xforms[key] as Array).append(xf)
+		(cell_colors[key] as PackedColorArray).append(colors[i])
+
+	var grass_root := Node3D.new()
+	grass_root.name = "CoastalGrassTuftsChunks"
+	add_child(grass_root)
+	for key in cell_xforms.keys():
+		var raw_arr: Array = cell_xforms[key]
+		var col_arr: PackedColorArray = cell_colors[key]
+		var sum_p := Vector3.ZERO
+		for t in raw_arr:
+			sum_p += (t as Transform3D).origin
+		var centroid := sum_p / float(raw_arr.size())
+		var local_xf: Array[Transform3D] = []
+		var max_r := 0.0
+		for t in raw_arr:
+			var t3 := t as Transform3D
+			var rel := t3.origin - centroid
+			max_r = maxf(max_r, rel.length())
+			local_xf.append(Transform3D(t3.basis, rel))
+		var mmi := WorldBuilderUtils.create_multimesh(
+			grass_root,
+			"GrassChunk_%d_%d" % [key.x, key.y],
+			grass_mesh,
+			local_xf,
+			false,
+			max_r + 55.0,
+			col_arr
+		)
+		mmi.position = centroid
 
 
-func _make_palm_fronds_mesh() -> ArrayMesh:
-	var st := SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var fronds := 9
-	for fi in range(fronds):
-		var ang := (float(fi) / float(fronds)) * TAU
-		var dir := Vector3(cos(ang), 0.0, sin(ang))
-		var side := Vector3(-dir.z, 0.0, dir.x)
-		var p0 := Vector3(0.0, 0.0, 0.0)
-		var p1 := dir * 1.5 + Vector3(0.0, 0.55, 0.0)
-		var p2 := dir * 3.2 + Vector3(0.0, -0.35, 0.0)
-		var w1 := side * 0.58
-		var w2 := side * 0.24
-		# First arching half
-		st.add_vertex(p0)
-		st.add_vertex(p1 + w1)
-		st.add_vertex(p1 - w1)
-		# Outer drooping half
-		st.add_vertex(p1 + w1)
-		st.add_vertex(p2)
-		st.add_vertex(p1 - w1)
-		# Side leaflets width accent
-		st.add_vertex(p1 + w1 * 0.7)
-		st.add_vertex(p2 + w2)
-		st.add_vertex(p2 - w2)
-	st.generate_normals()
-	return st.commit()
-
+# ==============================================================================
+# 6. RAU MUONG BIEN (CREEPING ALPHA-CUTOUT HEART-LEAF VINES + VIOLET BLOSSOMS)
+# ==============================================================================
 
 func _build_rau_muong_bien() -> void:
-	# Creeping Beach Morning Glory (Rau Muong Bien) + vivid purple-pink flowers on coral sand beach
-	var vine_mesh := SphereMesh.new()
-	vine_mesh.radius = 1.15
-	vine_mesh.height = 0.28
-	vine_mesh.radial_segments = 8
-	vine_mesh.rings = 3
-	vine_mesh.material = _make_wind_mat(
-		Color(0.20, 0.54, 0.24),
-		Color(0.26, 0.60, 0.28),
-		0.05, 2.2, 0.80, 0.15
-	)
+	var vine_mesh := build_rau_muong_mat_mesh()
+	vine_mesh.surface_set_material(0, _make_wind_mat(
+		Color(1.0, 1.0, 1.0),
+		Color(0.32, 0.64, 0.28),
+		0.035, 2.0, 0.68, 0.22,
+		"rau_muong_vine.png", 0.42
+	))
 
+	# Raised 3D violet-pink trumpet blossoms peeking naturally above the creeping vine mat
 	var flw_mesh := CylinderMesh.new()
-	flw_mesh.top_radius = 0.14
-	flw_mesh.bottom_radius = 0.04
-	flw_mesh.height = 0.12
+	flw_mesh.top_radius = 0.13
+	flw_mesh.bottom_radius = 0.03
+	flw_mesh.height = 0.11
 	flw_mesh.radial_segments = 6
 	var flw_mat := StandardMaterial3D.new()
-	flw_mat.albedo_color = Color(0.86, 0.36, 0.74) # Vivid Truong Sa violet-pink flower
-	flw_mat.roughness = 0.55
+	flw_mat.albedo_color = Color(0.88, 0.38, 0.78)
+	flw_mat.roughness = 0.50
 	flw_mesh.material = flw_mat
 
 	var vine_xf: Array[Transform3D] = []
@@ -468,10 +1367,10 @@ func _build_rau_muong_bien() -> void:
 	var cx := OceanPhysics.ISLAND_CENTER.x
 	var cz := OceanPhysics.ISLAND_CENTER.y
 
-	for i in range(180):
-		var ang := (float(i) / 180.0) * TAU + _rng.randf_range(-0.02, 0.02)
+	for i in range(190):
+		var ang := (float(i) / 190.0) * TAU + _rng.randf_range(-0.02, 0.02)
 		var shore_r := OceanPhysics.truong_sa_shore_radius(ang)
-		var t := _rng.randf_range(0.955, 1.032)
+		var t := _rng.randf_range(0.952, 1.030)
 		var wx := cx + cos(ang) * (shore_r * t)
 		var wz := cz + sin(ang) * (shore_r * t)
 
@@ -487,28 +1386,261 @@ func _build_rau_muong_bien() -> void:
 		if wy < 0.35:
 			continue
 
-		var sx := _rng.randf_range(0.85, 1.65)
-		var sz := _rng.randf_range(0.85, 1.55)
+		# Align vine mat gently to local coral sand beach slope!
+		var eps := 1.2
+		var hx := OceanPhysics.sample_truong_sa_terrain_y(wx + eps, wz) - OceanPhysics.sample_truong_sa_terrain_y(wx - eps, wz)
+		var hz := OceanPhysics.sample_truong_sa_terrain_y(wx, wz + eps) - OceanPhysics.sample_truong_sa_terrain_y(wx, wz - eps)
+		var slope_n := Vector3(-hx, 2.0 * eps, -hz).normalized()
 		var yaw := _rng.randf_range(0.0, TAU)
-		vine_xf.append(Transform3D(
-			Basis.from_euler(Vector3(0, yaw, 0)).scaled(Vector3(sx, 1.0, sz)),
-			Vector3(wx, wy + 0.06, wz)
-		))
+		var f_dir := Vector3(cos(yaw), 0.0, sin(yaw))
+		var r_dir := slope_n.cross(f_dir).normalized()
+		var f_ortho := r_dir.cross(slope_n).normalized()
+		var sx := _rng.randf_range(0.90, 1.65)
+		var sz := _rng.randf_range(0.90, 1.55)
+		var mat_b := Basis(r_dir * sx, slope_n, f_ortho * sz)
+
+		vine_xf.append(Transform3D(mat_b, Vector3(wx, wy + 0.03, wz)))
 		vine_col.append(Color(
-			_rng.randf_range(0.90, 1.10),
-			_rng.randf_range(0.92, 1.10),
+			_rng.randf_range(0.90, 1.08),
+			_rng.randf_range(0.92, 1.08),
 			_rng.randf_range(0.88, 1.06)
 		))
 
-		# 2 violet-pink flowers per creeping vine mat
-		for fi in range(2):
+		for _fi in range(2):
 			var fx := wx + _rng.randf_range(-0.75, 0.75) * sx
 			var fz := wz + _rng.randf_range(-0.75, 0.75) * sz
-			var fy := OceanPhysics.sample_truong_sa_terrain_y(fx, fz) + 0.17
+			var fy := OceanPhysics.sample_truong_sa_terrain_y(fx, fz) + 0.16
 			flw_xf.append(Transform3D(
-				Basis.from_euler(Vector3(_rng.randf_range(-0.2, 0.2), _rng.randf_range(0, TAU), _rng.randf_range(-0.2, 0.2))),
+				Basis.from_euler(Vector3(_rng.randf_range(-0.22, 0.22), _rng.randf_range(0.0, TAU), _rng.randf_range(-0.22, 0.22))),
 				Vector3(fx, fy, fz)
 			))
 
-	WorldBuilderUtils.create_multimesh(self, "RauMuongVines", vine_mesh, vine_xf, false, 220.0, vine_col)
-	WorldBuilderUtils.create_multimesh(self, "RauMuongFlowers", flw_mesh, flw_xf, false, 140.0)
+	_create_chunked_mm("RauMuongVinesChunks", vine_mesh, vine_xf, 140.0, 140.0, vine_col)
+	_create_chunked_mm("RauMuongFlowersChunks", flw_mesh, flw_xf, 120.0, 110.0)
+
+
+# ==============================================================================
+# 7. COASTAL CORAL BOULDERS & BEACH PEBBLES (MultiMeshInstance3D, CULLED @ 110M)
+# ==============================================================================
+
+func _build_coastal_rocks_and_pebbles() -> void:
+	var rock_mesh := build_faceted_coral_rock_mesh(17, 0.62)
+	var pebble_mesh := build_faceted_coral_rock_mesh(53, 0.48)
+
+	var rock_xf: Array[Transform3D] = []
+	var rock_col := PackedColorArray()
+	var peb_xf: Array[Transform3D] = []
+	var peb_col := PackedColorArray()
+
+	var cx := OceanPhysics.ISLAND_CENTER.x
+	var cz := OceanPhysics.ISLAND_CENTER.y
+
+	var is_clear_beach := func(wx: float, wz: float) -> bool:
+		# Skip Naval Pier, Mainland Port & SW Fishing Lock harbor mouths + Commander Residence beach view
+		if wz > -114.0 and wx > -118.0 and wx < 136.0:
+			return false
+		if wz > -148.0 and wx < -136.0 and wx > -294.0:
+			return false
+		if OceanPhysics.is_inside_chief_house_reserve(wx, wz, 8.5):
+			return false
+		return true
+
+	# ~110 Sculpted irregular coral boulders along the tide line t in [0.95, 1.04]
+	for i in range(160):
+		var ang := (float(i) / 160.0) * TAU + _rng.randf_range(-0.025, 0.025)
+		var shore_r := OceanPhysics.truong_sa_shore_radius(ang)
+		var t := _rng.randf_range(0.952, 1.040)
+		var wx := cx + cos(ang) * (shore_r * t)
+		var wz := cz + sin(ang) * (shore_r * t)
+		if not is_clear_beach.call(wx, wz):
+			continue
+		var wy := OceanPhysics.sample_truong_sa_terrain_y(wx, wz)
+		if wy < -0.25:
+			continue
+
+		var sx := _rng.randf_range(0.45, 1.45)
+		var sy := _rng.randf_range(0.38, 1.15)
+		var sz := _rng.randf_range(0.45, 1.38)
+		var b := Basis.from_euler(Vector3(
+			_rng.randf_range(-0.22, 0.22),
+			_rng.randf_range(0.0, TAU),
+			_rng.randf_range(-0.22, 0.22)
+		)).scaled(Vector3(sx, sy, sz))
+		rock_xf.append(Transform3D(b, Vector3(wx, wy + sy * 0.14, wz)))
+		# Wet tide-line rocks darker grey-tan, higher sun-bleached coral limestone paler warm cream
+		var wet_t := clampf((wy - 0.05) / 0.85, 0.0, 1.0)
+		rock_col.append(Color(
+			lerpf(0.60, 0.96, wet_t) * _rng.randf_range(0.94, 1.04),
+			lerpf(0.58, 0.93, wet_t) * _rng.randf_range(0.94, 1.04),
+			lerpf(0.54, 0.85, wet_t) * _rng.randf_range(0.94, 1.04)
+		))
+
+		# 2-3 clustered beach pebbles & coral rubble around each boulder
+		for _pi in range(2):
+			var px := wx + _rng.randf_range(-2.6, 2.6)
+			var pz := wz + _rng.randf_range(-2.6, 2.6)
+			if not is_clear_beach.call(px, pz):
+				continue
+			var py := OceanPhysics.sample_truong_sa_terrain_y(px, pz)
+			var ps := _rng.randf_range(0.14, 0.38)
+			var pb := Basis.from_euler(Vector3(
+				_rng.randf_range(-0.35, 0.35),
+				_rng.randf_range(0.0, TAU),
+				_rng.randf_range(-0.35, 0.35)
+			)).scaled(Vector3(ps * _rng.randf_range(0.8, 1.35), ps * 0.65, ps * _rng.randf_range(0.8, 1.35)))
+			peb_xf.append(Transform3D(pb, Vector3(px, py + ps * 0.10, pz)))
+			peb_col.append(Color(
+				_rng.randf_range(0.74, 0.98),
+				_rng.randf_range(0.72, 0.95),
+				_rng.randf_range(0.66, 0.88)
+			))
+
+	_create_chunked_mm("CoastalCoralRocksChunks", rock_mesh, rock_xf, 140.0, 110.0, rock_col)
+	_create_chunked_mm("BeachPebblesChunks", pebble_mesh, peb_xf, 140.0, 95.0, peb_col)
+
+
+func _create_chunked_mm(
+	group_name: String,
+	mesh: Mesh,
+	xforms: Array[Transform3D],
+	cell_size: float,
+	local_vis_end: float,
+	colors: PackedColorArray = PackedColorArray()
+) -> Node3D:
+	if xforms.is_empty():
+		return null
+	var use_col := colors.size() == xforms.size()
+	var cell_xforms: Dictionary = {}
+	var cell_colors: Dictionary = {}
+	for i in range(xforms.size()):
+		var xf := xforms[i]
+		var key := Vector2i(int(floor(xf.origin.x / cell_size)), int(floor(xf.origin.z / cell_size)))
+		if not cell_xforms.has(key):
+			cell_xforms[key] = []
+			cell_colors[key] = PackedColorArray()
+		(cell_xforms[key] as Array).append(xf)
+		if use_col:
+			(cell_colors[key] as PackedColorArray).append(colors[i])
+	var holder := Node3D.new()
+	holder.name = group_name
+	add_child(holder)
+	for key in cell_xforms.keys():
+		var raw_arr: Array = cell_xforms[key]
+		var sum_p := Vector3.ZERO
+		for t in raw_arr:
+			sum_p += (t as Transform3D).origin
+		var centroid := sum_p / float(raw_arr.size())
+		var local_xf: Array[Transform3D] = []
+		var max_r := 0.0
+		for t in raw_arr:
+			var t3 := t as Transform3D
+			var rel := t3.origin - centroid
+			max_r = maxf(max_r, rel.length())
+			local_xf.append(Transform3D(t3.basis, rel))
+		var col_arr: PackedColorArray = cell_colors[key] if use_col else PackedColorArray()
+		var mmi := WorldBuilderUtils.create_multimesh(
+			holder,
+			"%s_%d_%d" % [group_name, key.x, key.y],
+			mesh,
+			local_xf,
+			false,
+			max_r + local_vis_end,
+			col_arr
+		)
+		mmi.position = centroid
+	return holder
+
+
+# ==============================================================================
+# 8. BREAKWATER WAVE SPLASH SPRAY (3 LIGHTWEIGHT GPUParticles3D, 0 OMNILIGHTS!)
+# ==============================================================================
+
+func _build_breakwater_wave_splashes() -> void:
+	# Soft radial foamy sea-spray puff billboard (zero square edges, 0 dynamic lights!)
+	var puff_grad := Gradient.new()
+	puff_grad.offsets = PackedFloat32Array([0.0, 0.38, 0.72, 1.0])
+	puff_grad.colors = PackedColorArray([
+		Color(0.98, 1.0, 1.0, 0.86),
+		Color(0.94, 0.98, 1.0, 0.54),
+		Color(0.90, 0.96, 1.0, 0.18),
+		Color(0.88, 0.95, 1.0, 0.0),
+	])
+	var puff_tex := GradientTexture2D.new()
+	puff_tex.width = 64
+	puff_tex.height = 64
+	puff_tex.fill = GradientTexture2D.FILL_RADIAL
+	puff_tex.fill_from = Vector2(0.5, 0.5)
+	puff_tex.fill_to = Vector2(0.98, 0.5)
+	puff_tex.gradient = puff_grad
+
+	var spray_mat := StandardMaterial3D.new()
+	spray_mat.albedo_color = Color(0.95, 0.99, 1.0, 0.68)
+	spray_mat.albedo_texture = puff_tex
+	spray_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	spray_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	spray_mat.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+	spray_mat.vertex_color_use_as_albedo = true
+	spray_mat.no_depth_test = false
+	spray_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+
+	var spray_quad := QuadMesh.new()
+	spray_quad.size = Vector2(1.55, 1.55)
+	spray_quad.material = spray_mat
+
+	# Fade-in then soft-mist fade-out color ramp
+	var grad := Gradient.new()
+	grad.offsets = PackedFloat32Array([0.0, 0.22, 0.72, 1.0])
+	grad.colors = PackedColorArray([
+		Color(1.0, 1.0, 1.0, 0.0),
+		Color(0.96, 0.99, 1.0, 0.78),
+		Color(0.92, 0.97, 1.0, 0.36),
+		Color(0.90, 0.96, 1.0, 0.0),
+	])
+	var grad_tex := GradientTexture1D.new()
+	grad_tex.gradient = grad
+
+	var scale_curve := Curve.new()
+	scale_curve.add_point(Vector2(0.0, 0.45))
+	scale_curve.add_point(Vector2(0.45, 1.15))
+	scale_curve.add_point(Vector2(1.0, 1.65))
+	var scale_tex := CurveTexture.new()
+	scale_tex.curve = scale_curve
+
+	var tips: Array[Array] = [
+		["SEBreakwaterWaveSplash", Vector3(228.0, 1.8, 36.5), Vector3(0.35, 1.0, 0.55).normalized()],
+		["FishingLockNorthWaveSplash", Vector3(-285.0, 1.5, -94.0), Vector3(-0.55, 1.0, -0.25).normalized()],
+		["FishingLockSouthWaveSplash", Vector3(-285.0, 1.5, -62.0), Vector3(-0.55, 1.0, 0.25).normalized()],
+	]
+
+	for spec in tips:
+		var gp := GPUParticles3D.new()
+		gp.name = spec[0]
+		gp.position = spec[1]
+		gp.amount = 24
+		gp.lifetime = 1.85
+		gp.explosiveness = 0.24
+		gp.randomness = 0.45
+		gp.emitting = true
+		gp.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		gp.visibility_range_end = 180.0
+		gp.visibility_aabb = AABB(Vector3(-8.0, -3.0, -8.0), Vector3(16.0, 12.0, 16.0))
+
+		var pm := ParticleProcessMaterial.new()
+		pm.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
+		pm.emission_box_extents = Vector3(3.2, 0.45, 3.2)
+		pm.direction = spec[2]
+		pm.spread = 46.0
+		pm.initial_velocity_min = 2.6
+		pm.initial_velocity_max = 5.4
+		pm.gravity = Vector3(0.0, -5.8, 0.0)
+		pm.damping_min = 0.4
+		pm.damping_max = 0.9
+		pm.scale_min = 0.75
+		pm.scale_max = 1.45
+		pm.scale_curve = scale_tex
+		pm.color_ramp = grad_tex
+		gp.process_material = pm
+		gp.draw_pass_1 = spray_quad
+
+		add_child(gp)
+		_wave_splash_particles.append(gp)

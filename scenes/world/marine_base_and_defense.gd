@@ -75,6 +75,19 @@ func _ready() -> void:
 	_build_s400_site("S400_Site_NE", Vector3(212.0, GROUND_Y, -286.0), 0.0, true)
 	_build_bastion_se_site()
 	_register_inspection_stations()
+	for r in _radars:
+		if r != null:
+			r.set_meta("no_batch", true)
+	for c in _launcher_cradles:
+		if c != null:
+			c.set_meta("no_batch", true)
+	if _welding_arc_mesh != null:
+		_welding_arc_mesh.set_meta("no_batch", true)
+	for dyn_name: String in ["PT76_AmphibiousTank", "BTR60PB_GarageAPC", "S400_TEL", "BastionP_TEL_1", "BastionP_TEL_2"]:
+		var dn := _find_node_by_name(self, dyn_name)
+		if dn != null:
+			dn.set_meta("no_batch", true)
+	WorldBuilderUtils.batch_static_meshes(self, 150.0)
 
 
 func _process(delta: float) -> void:
@@ -164,23 +177,19 @@ func get_launcher_elevation_deg() -> float:
 
 func _init_military_materials() -> void:
 	_m_olive = StandardMaterial3D.new()
-	_m_olive.albedo_color = Color(0.24, 0.31, 0.20)
-	_m_olive.roughness = 0.72
-	_m_olive.metallic = 0.12
+	_m_olive.albedo_color = Color(0.76, 0.84, 0.68)
+	_m_olive.metallic = 0.14
+	WorldBuilderUtils.apply_pbr_set(_m_olive, "camo_military", Vector3(0.40, 0.40, 0.40), 0.75, 0.90)
 
 	_m_olive_dark = StandardMaterial3D.new()
-	_m_olive_dark.albedo_color = Color(0.15, 0.20, 0.14)
-	_m_olive_dark.roughness = 0.76
-	_m_olive_dark.metallic = 0.18
+	_m_olive_dark.albedo_color = Color(0.54, 0.62, 0.50)
+	_m_olive_dark.metallic = 0.22
+	WorldBuilderUtils.apply_pbr_set(_m_olive_dark, "naval_steel", Vector3(0.38, 0.38, 0.38), 0.85, 0.95)
 
-	_m_camo = StandardMaterial3D.new()
-	_m_camo.albedo_color = Color(0.28, 0.36, 0.22)
-	_m_camo.roughness = 0.92
+	_m_camo = WorldBuilderUtils.get_mat("camo_military").duplicate() as StandardMaterial3D
 	_m_camo.cull_mode = BaseMaterial3D.CULL_DISABLED
 
-	_m_sand = StandardMaterial3D.new()
-	_m_sand.albedo_color = Color(0.82, 0.74, 0.54)
-	_m_sand.roughness = 0.94
+	_m_sand = WorldBuilderUtils.get_mat("sand_beach")
 
 	_alert_beacon_mat = StandardMaterial3D.new()
 	_alert_beacon_mat.albedo_color = Color(0.95, 0.12, 0.10)
@@ -220,14 +229,13 @@ func _build_marine_brigade_147_base() -> void:
 	var m_roof := WorldBuilderUtils.get_mat("roof_red")
 	var m_metal := WorldBuilderUtils.get_mat("roof_metal")
 	var m_steel := WorldBuilderUtils.get_mat("navy_steel")
-	var m_win := WorldBuilderUtils.get_mat("window_glow")
 	var m_wood := WorldBuilderUtils.get_mat("wood_brown")
 	var m_rubber := WorldBuilderUtils.get_mat("rubber_black")
 
-	# Base concrete compound apron & central East-West access lane connecting to West Gate
+	# Base concrete compound apron & central East-West access lane connecting to West Gate (tiered 0.015m -> 0 Z-fighting)
 	WorldBuilderUtils.add_slab(root, 148.5, 245.5, -245.0, -151.0, GROUND_Y, 0.08, m_conc, false)
 	WorldBuilderUtils.add_slab(root, 148.0, 218.0, -206.0, -192.0, PAD_Y, 0.06, m_road, false)
-	WorldBuilderUtils.add_slab(root, 168.0, 214.0, -219.0, -206.0, PAD_Y, 0.06, m_conc, false)
+	WorldBuilderUtils.add_slab(root, 168.0, 214.0, -219.0, -206.0, PAD_Y + 0.015, 0.06, m_conc, false)
 
 	# Perimeter fence posts & rails via MultiMeshInstance3D (leaving wide gate z in [-197.5, -186.5] open!)
 	var post_mesh := BoxMesh.new()
@@ -294,14 +302,16 @@ func _build_marine_brigade_147_base() -> void:
 	WorldBuilderUtils.add_box(gate, Vector3(0.0, 6.45, 0.0), Vector3(1.1, 1.7, 14.8), m_red, false, true)
 	WorldBuilderUtils.add_box(gate, Vector3(0.0, 7.38, 0.0), Vector3(1.3, 0.24, 15.2), m_gold, false, false)
 	WorldBuilderUtils.add_box(gate, Vector3(0.0, 5.56, 0.0), Vector3(1.3, 0.18, 15.2), m_gold, false, false)
-	# Golden Naval Star crest centered atop arch
+	# Golden Naval Star crest centered atop arch + High-res Brigade 147 Signboard (West & East faces)
 	WorldBuilderUtils.add_cylinder(gate, Vector3(0.0, 8.15, 0.0), 0.72, 0.72, 0.26, m_gold, false, false, 12)
-	WorldBuilderUtils.add_box(gate, Vector3(-0.58, 6.45, 0.0), Vector3(0.08, 0.95, 10.6), m_gold, false, false)
+	WorldBuilderUtils.add_sign_panel(gate, Vector3(-0.57, 6.45, 0.0), Vector2(6.8, 1.7), "sign_brigade_147.png", -PI * 0.5)
+	WorldBuilderUtils.add_sign_panel(gate, Vector3( 0.57, 6.45, 0.0), Vector2(6.8, 1.7), "sign_brigade_147.png",  PI * 0.5)
 	# Guard Booth tucked neatly North of gate clearance (z = -8.6 -> world z = -200.6, clear of BTR x=156 lane)
 	WorldBuilderUtils.add_box(gate, Vector3(2.0, 1.55, -8.6), Vector3(3.0, 3.1, 3.0), m_cream, true, true)
-	WorldBuilderUtils.add_box(gate, Vector3(2.0, 3.32, -8.6), Vector3(3.6, 0.45, 3.6), m_roof, false, true)
-	WorldBuilderUtils.add_box(gate, Vector3(0.46, 1.85, -8.6), Vector3(0.10, 1.15, 1.9), m_win, false, false)
-	WorldBuilderUtils.add_box(gate, Vector3(2.0, 1.85, -7.06), Vector3(1.9, 1.15, 0.10), m_win, false, false)
+	WorldBuilderUtils.add_hip_roof(gate, Vector3(2.0, 3.1, -8.6), 3.0, 3.0, 0.95, m_roof, 0.45, true)
+	WorldBuilderUtils.add_recessed_window(gate, Vector3(0.50, 1.85, -8.6), -PI * 0.5, 1.75, 1.15, false, false)
+	WorldBuilderUtils.add_recessed_window(gate, Vector3(2.0, 1.85, -7.10), 0.0, 1.75, 1.15, false, false)
+	WorldBuilderUtils.add_framed_doorway(gate, Vector3(3.50, 0.0, -8.6), PI * 0.5, 1.05, 2.25, false, "wood", false, false)
 	# Raised barrier arm (open upward 74 deg so vehicles roll smoothly through!)
 	var bar_arm := WorldBuilderUtils.add_box(gate, Vector3(1.2, 3.6, -5.2), Vector3(0.14, 5.2, 0.14), m_red, false, false)
 	bar_arm.rotation.x = 0.28
@@ -311,29 +321,43 @@ func _build_marine_brigade_147_base() -> void:
 	brk.name = "MarineBarracks"
 	brk.position = Vector3(196.0, PAD_Y, -228.0)
 	root.add_child(brk)
-	# Main 2-story concrete structure (36m x 13.6m x 9.2m)
+	# Main 2-story concrete structure (36m x 13.6m x 9.2m) + plinth & corner pilasters
 	WorldBuilderUtils.add_box(brk, Vector3(0.0, 4.6, 0.0), Vector3(36.0, 9.2, 13.6), m_cream, true, true)
-	# Overhanging Vietnamese red-tile roof & ridge
-	WorldBuilderUtils.add_box(brk, Vector3(0.0, 9.85, 0.0), Vector3(38.4, 1.35, 16.0), m_roof, false, true)
-	WorldBuilderUtils.add_box(brk, Vector3(0.0, 10.85, 0.0), Vector3(36.0, 0.75, 9.6), m_roof, false, true)
-	# Front South-facing balcony slab + white balustrade columns
-	WorldBuilderUtils.add_box(brk, Vector3(0.0, 4.55, 7.65), Vector3(35.6, 0.36, 2.1), m_white, false, false)
-	WorldBuilderUtils.add_box(brk, Vector3(0.0, 5.25, 8.62), Vector3(35.6, 0.95, 0.18), m_white, false, false)
+	WorldBuilderUtils.add_building_trim(brk, 36.0, 9.2, 13.6, m_white, 0.54, 4.60)
+	# Authentic 4-slope Vietnamese hipped red-tile roof with overhanging eaves & ridge finials
+	WorldBuilderUtils.add_hip_roof(brk, Vector3(0.0, 9.2, 0.0), 36.0, 13.6, 3.15, m_roof, 1.15, true)
+	# Full-length South 2nd-floor gallery balcony with crisp balustrade railings + veranda support columns
+	WorldBuilderUtils.add_balcony(brk, Vector3(0.0, 4.55, 6.8), 0.0, 35.6, 1.90, false)
 	for cx in [-15.0, -9.0, -3.6, 3.6, 9.0, 15.0]:
 		WorldBuilderUtils.add_box(brk, Vector3(cx, 4.6, 8.52), Vector3(0.42, 9.2, 0.42), m_white, true, false)
-	# South Entrance Portico facing z = -219.2 (local z = +8.8)
+	# South Entrance Portico facing z = -219.2 (local z = +8.8 -> walkable low landing top Y = 2.80m!)
 	WorldBuilderUtils.add_box(brk, Vector3(0.0, 0.16, 8.8), Vector3(7.6, 0.32, 3.2), m_conc, true, false)
-	WorldBuilderUtils.add_box(brk, Vector3(0.0, 5.25, 9.1), Vector3(8.2, 0.55, 2.6), m_roof, false, true)
-	WorldBuilderUtils.add_box(brk, Vector3(0.0, 6.25, 8.78), Vector3(11.6, 1.05, 0.18), m_red, false, false)
-	WorldBuilderUtils.add_box(brk, Vector3(0.0, 6.25, 8.88), Vector3(10.8, 0.22, 0.08), m_gold, false, false)
-	# Dark recessed entrance doorway facing South
-	WorldBuilderUtils.add_box(brk, Vector3(0.0, 1.65, 6.84), Vector3(3.4, 3.1, 0.16), m_steel, false, false)
-	# Night glowing barracks windows (2 floors, South & North facades)
-	for wx in [-13.5, -8.5, -4.5, 4.5, 8.5, 13.5]:
-		WorldBuilderUtils.add_box(brk, Vector3(wx, 2.4, 6.85), Vector3(2.1, 1.55, 0.12), m_win, false, false)
-		WorldBuilderUtils.add_box(brk, Vector3(wx, 6.8, 6.85), Vector3(2.1, 1.55, 0.12), m_win, false, false)
-		WorldBuilderUtils.add_box(brk, Vector3(wx, 2.4, -6.85), Vector3(2.1, 1.55, 0.12), m_win, false, false)
-		WorldBuilderUtils.add_box(brk, Vector3(wx, 6.8, -6.85), Vector3(2.1, 1.55, 0.12), m_win, false, false)
+	WorldBuilderUtils.add_box(brk, Vector3(0.0, 0.08, 10.58), Vector3(8.0, 0.16, 0.48), WorldBuilderUtils.get_mat("granite_plinth"), false, false)
+	WorldBuilderUtils.add_pitched_gable_roof(brk, Vector3(0.0, 9.15, 7.95), 8.6, 2.6, 1.30, m_roof, m_white, 0.35, true, false)
+	WorldBuilderUtils.add_box(brk, Vector3(0.0, 7.95, 8.68), Vector3(10.6, 1.35, 0.20), m_red, false, false)
+	WorldBuilderUtils.add_box(brk, Vector3(0.0, 7.95, 8.80), Vector3(9.8, 0.18, 0.08), m_gold, false, false)
+	# Real recessed wooden/glass entrance doorway + 2nd-floor balcony double doors
+	WorldBuilderUtils.add_framed_doorway(brk, Vector3(0.0, 0.16, 6.8), 0.0, 3.1, 2.95, true, "wood", false, false)
+	WorldBuilderUtils.add_framed_doorway(brk, Vector3(0.0, 4.68, 6.8), 0.0, 2.2, 2.38, true, "glass", false, false)
+	# 4-sided recessed framed shuttered windows (1st & 2nd floor, South, North, East, West)
+	for wx in [-13.2, -7.8, 7.8, 13.2]:
+		WorldBuilderUtils.add_recessed_window(brk, Vector3(wx, 2.35,  6.8), 0.0, 1.9, 1.50, true, false, "shutter_green")
+		WorldBuilderUtils.add_recessed_window(brk, Vector3(wx, 6.75,  6.8), 0.0, 1.9, 1.50, true, false, "shutter_green")
+	for wx in [-13.5, -8.5, -3.5, 3.5, 8.5, 13.5]:
+		WorldBuilderUtils.add_recessed_window(brk, Vector3(wx, 2.35, -6.8), PI,  1.9, 1.50, true, false, "shutter_green")
+		WorldBuilderUtils.add_recessed_window(brk, Vector3(wx, 6.75, -6.8), PI,  1.9, 1.50, true, false, "shutter_green")
+	for wz in [-3.4, 3.4]:
+		WorldBuilderUtils.add_recessed_window(brk, Vector3(-18.0, 2.35, wz), -PI * 0.5, 1.8, 1.50, true, false, "shutter_green")
+		WorldBuilderUtils.add_recessed_window(brk, Vector3(-18.0, 6.75, wz), -PI * 0.5, 1.8, 1.50, true, false, "shutter_green")
+		WorldBuilderUtils.add_recessed_window(brk, Vector3( 18.0, 2.35, wz),  PI * 0.5, 1.8, 1.50, true, false, "shutter_green")
+		WorldBuilderUtils.add_recessed_window(brk, Vector3( 18.0, 6.75, wz),  PI * 0.5, 1.8, 1.50, true, false, "shutter_green")
+	# Rooftop mechanical stairwell platform + 2 stainless rooftop water tanks + wall AC units
+	WorldBuilderUtils.add_box(brk, Vector3(-11.0, 10.25, -4.4), Vector3(5.6, 2.2, 3.0), m_white, false, false)
+	WorldBuilderUtils.add_rooftop_water_tank(brk, Vector3(-12.2, 11.35, -4.4), PI * 0.5, 0.95)
+	WorldBuilderUtils.add_rooftop_water_tank(brk, Vector3( -9.8, 11.35, -4.4), PI * 0.5, 0.95)
+	WorldBuilderUtils.add_ac_unit(brk, Vector3(-18.0, 4.2, 0.0), -PI * 0.5)
+	WorldBuilderUtils.add_ac_unit(brk, Vector3( 18.0, 4.2, 0.0),  PI * 0.5)
+	WorldBuilderUtils.add_ac_unit(brk, Vector3(  0.0, 4.2, -6.8), PI)
 	occluder_boxes.append(AABB(Vector3(178.5, PAD_Y, -234.5), Vector3(35.0, 9.0, 13.0)))
 
 	# ---- A3. Obstacle Training Course at (184.0, 2.46, -184.0) ----
@@ -407,9 +431,11 @@ func _build_marine_brigade_147_base() -> void:
 	# Open West steel support columns (leaving wide 11m vehicle bays)
 	for gz in [-12.4, 0.0, 12.4]:
 		WorldBuilderUtils.add_box(gar, Vector3(-10.4, 3.6, gz), Vector3(0.7, 7.2, 0.7), m_steel, true, true)
-	# Corrugated industrial metal roof & safety red-yellow fascia
-	WorldBuilderUtils.add_box(gar, Vector3(0.0, 7.55, 0.0), Vector3(23.4, 0.85, 27.2), m_metal, true, true)
+	# Pitched corrugated industrial metal gable roof & safety red-yellow fascia
+	WorldBuilderUtils.add_pitched_gable_roof(gar, Vector3(0.0, 7.2, 0.0), 22.0, 26.0, 2.45, m_metal, m_cream, 0.85, true, true)
 	WorldBuilderUtils.add_box(gar, Vector3(-11.1, 6.75, 0.0), Vector3(0.24, 0.95, 26.4), m_red, false, false)
+	for wz in [-6.5, 0.0, 6.5]:
+		WorldBuilderUtils.add_recessed_window(gar, Vector3(11.0, 5.2, wz), PI * 0.5, 3.2, 1.25, false, false)
 	# Maintenance workbenches & spare tool racks along back wall
 	WorldBuilderUtils.add_box(gar, Vector3(8.8, 0.55, -7.5), Vector3(1.6, 1.1, 5.2), m_steel, true, false)
 	WorldBuilderUtils.add_box(gar, Vector3(8.8, 0.55,  7.5), Vector3(1.6, 1.1, 5.2), m_steel, true, false)
@@ -534,6 +560,7 @@ func _build_s400_site(site_name: String, world_pos: Vector3, yaw_rad: float, mir
 	# S-400 8x8 TEL Launcher (S400_TEL.glb + animated 4-canister LauncherCradle), facing North toward sea
 	var tel := Node3D.new()
 	tel.name = "S400_TEL"
+	tel.set_meta("no_batch", true)
 	tel.position = Vector3(tel_x, 0.08, tel_z)
 	tel.rotation.y = yaw_rad
 	site.add_child(tel)
@@ -780,12 +807,13 @@ func _try_instantiate_glb(res_path: String, parent: Node3D) -> bool:
 
 
 func _apply_metal_safe_mesh_flags(root_node: Node) -> void:
+	# S-400, Bastion-P, PT-76 & BTR-60PB GLBs are lean low-poly (~208-382KB): enable real shadows!
 	var stack: Array[Node] = [root_node]
 	while not stack.is_empty():
 		var n: Node = stack.pop_back()
 		if n is MeshInstance3D:
 			var mi := n as MeshInstance3D
-			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 		for c in n.get_children():
 			stack.push_back(c)
 

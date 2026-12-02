@@ -1,17 +1,23 @@
 shader_type spatial;
 render_mode cull_disabled, diffuse_burley, specular_schlick_ggx;
 
-// Lightweight GPU Wind Foliage & Night-Blooming Bang Vuong Shader (Apple Metal 60 FPS)
-// Works seamlessly with MultiMeshInstance3D (supports per-instance COLOR variation).
+// Lightweight GPU Wind Foliage, Alpha-Cutout Leaf Cards, Rooted 3D Grass & Night-Blooming Bang Vuong Shader
+// Apple Metal iOS 60 FPS safe: highp phase math (zero FP16 jitter), fast alpha-scissor cutout (zero sorting bugs).
+// Backward-compatible with both textured alpha-cutout cards (u_use_texture = true) and untextured meshes.
 
-uniform float u_time = 0.0;
+uniform highp float u_time = 0.0;
 uniform float u_wind_strength : hint_range(0.0, 3.0) = 0.45;
 uniform float u_sway_amp : hint_range(0.0, 1.0) = 0.16;
 uniform float u_sway_freq : hint_range(0.2, 6.0) = 1.65;
 
+uniform sampler2D u_albedo_tex : source_color, filter_linear_mipmap_anisotropic, repeat_disable;
+uniform bool u_use_texture = false;
+uniform float u_alpha_scissor : hint_range(0.0, 1.0) = 0.45;
+uniform bool u_pin_bottom_uv = false;
+
 uniform vec3 u_base_color : source_color = vec3(0.20, 0.52, 0.22);
 uniform vec3 u_under_bounce_color : source_color = vec3(0.30, 0.62, 0.26);
-uniform float u_under_bounce_amount : hint_range(0.0, 0.6) = 0.22;
+uniform float u_under_bounce_amount : hint_range(0.0, 0.8) = 0.22;
 uniform float u_roughness : hint_range(0.1, 1.0) = 0.68;
 
 // Night bloom controls (used by Hoa Bang Vuong 18:30 - 05:30)
@@ -33,13 +39,22 @@ void vertex() {
 		VERTEX *= scale_k;
 	}
 
-	// Deterministic world-space phase per tree/cluster so foliage never moves in robotic lockstep
-	vec3 inst_origin = MODEL_MATRIX[3].xyz;
-	float phase = inst_origin.x * 0.21 + inst_origin.z * 0.17 + VERTEX.y * 0.6;
-	float height_weight = clamp((VERTEX.y + 0.5) * 0.45, 0.15, 1.6);
+	// Deterministic highp world-space phase per tree/tuft so foliage never moves in robotic lockstep
+	highp vec3 inst_origin = MODEL_MATRIX[3].xyz;
+	highp float phase = inst_origin.x * 0.21 + inst_origin.z * 0.17 + VERTEX.y * 0.6;
 
-	float gust = sin(u_time * u_sway_freq + phase) * 0.72
-		+ cos(u_time * (u_sway_freq * 1.85) + phase * 1.4) * 0.28;
+	float height_weight = 1.0;
+	if (u_pin_bottom_uv) {
+		// Pin bottom edge (UV.y >= 0.92) rigidly to ground so 3D grass tufts stay rooted while tips sway
+		float tip_t = clamp((0.92 - UV.y) / 0.92, 0.0, 1.0);
+		height_weight = pow(tip_t, 1.35) * 1.25;
+	} else {
+		height_weight = clamp((VERTEX.y + 0.5) * 0.45, 0.15, 1.6);
+	}
+
+	highp float t_f = u_time * u_sway_freq;
+	float gust = sin(t_f + phase) * 0.72
+		+ cos(t_f * 1.85 + phase * 1.4) * 0.28;
 	float flutter = sin(u_time * 3.8 + VERTEX.x * 2.4 + VERTEX.z * 2.1 + phase) * 0.14;
 
 	float wind_k = (0.35 + u_wind_strength * 0.95) * u_sway_amp * height_weight;
@@ -49,15 +64,25 @@ void vertex() {
 }
 
 void fragment() {
-	vec3 tint = u_base_color * v_inst_color.rgb;
-	// Brighten underside of broad glossy Bang Vuong / coastal leaves so canopies stay vibrant
+	vec3 surf_rgb = u_base_color * v_inst_color.rgb;
+	if (u_use_texture) {
+		vec4 tex = texture(u_albedo_tex, UV);
+		ALPHA = tex.a;
+		ALPHA_SCISSOR_THRESHOLD = u_alpha_scissor;
+		surf_rgb *= tex.rgb;
+	}
+
+	// Brighten underside of broad glossy Bang Vuong / coastal leaves + subtle sun transmission
 	float under_mask = clamp(-v_local_normal.y * 0.65 + 0.35, 0.0, 1.0);
-	ALBEDO = mix(tint, u_under_bounce_color * v_inst_color.rgb, under_mask * u_under_bounce_amount);
+	float bounce_mix = u_use_texture ? (u_under_bounce_amount * 0.25) : u_under_bounce_amount;
+	ALBEDO = mix(surf_rgb, u_under_bounce_color * v_inst_color.rgb, under_mask * bounce_mix);
+	BACKLIGHT = u_under_bounce_color * u_under_bounce_amount;
 	ROUGHNESS = u_roughness;
 	METALLIC = 0.0;
 	SPECULAR = 0.35;
 
 	if (u_bloom_emission > 0.001 && u_night_bloom > 0.005) {
-		EMISSION = u_bloom_color * (u_night_bloom * u_bloom_emission);
+		vec3 emit_base = u_use_texture ? (surf_rgb * 0.45 + u_bloom_color * 0.55) : u_bloom_color;
+		EMISSION = emit_base * (u_night_bloom * u_bloom_emission);
 	}
 }

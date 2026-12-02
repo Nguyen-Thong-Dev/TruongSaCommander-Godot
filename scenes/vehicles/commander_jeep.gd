@@ -56,6 +56,7 @@ var _cam_idle_timer: float = 0.0
 var _cam_rig_yaw: float = SPAWN_YAW
 var _cabin_look_yaw: float = 0.0
 var _cabin_look_pitch: float = -0.05
+var _rmb_looking: bool = false
 
 var _anim_t: float = 0.0
 
@@ -76,6 +77,7 @@ var _steering_wheel: Node3D = null
 var _steering_base_basis: Basis = Basis.IDENTITY
 var _flag_cloth: Node3D = null
 var _seated_commander: Node3D = null
+var _seated_commander_rig: Dictionary = {}
 var _headlight_beams: Node3D = null
 var _headlight_lens_mat: StandardMaterial3D = null
 var _brakelight_mat: StandardMaterial3D = null
@@ -273,43 +275,39 @@ func _build_commander_flag() -> void:
 	cloth_pivot.position = Vector3(0.0, 0.56, 0.0)
 	staff.add_child(cloth_pivot)
 
-	var red_mat := WorldBuilderUtils.get_mat("red_crimson").duplicate() as StandardMaterial3D
-	red_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
-	# Flag streams backward along -Z when driving +Z
-	WorldBuilderUtils.add_box(cloth_pivot, Vector3(0.0, 0.0, -0.20), Vector3(0.018, 0.24, 0.38), red_mat, false, false)
-	WorldBuilderUtils.add_box(cloth_pivot, Vector3(0.0, 0.0, -0.20), Vector3(0.026, 0.09, 0.09), WorldBuilderUtils.get_mat("gold"), false, false)
+	# Flag streams backward along -Z when driving +Z (16x10 GPU cloth Vietnam National Flag anchored flush on staff!)
+	var flag_mi := WorldBuilderUtils.add_vietnam_flag(cloth_pivot, Vector3(0.0, 0.0, -0.195), 0.39, 0.26, false)
+	flag_mi.rotation.y = PI * 0.5
 	_flag_cloth = cloth_pivot
 
 
 func _build_seated_commander_avatar() -> void:
-	# Visible in 3rd-person when Commander is driving; hidden in 1st-person cabin cam or when empty
+	# V2.0 Phase 5: Real smooth-skinned 17-bone HumanoidRigHelper avatar wearing Commander's live outfit!
+	# Jeep drives +Z forward; HumanoidRig faces -Z -> rotate Y by PI so Commander faces windshield!
 	var root := Node3D.new()
 	root.name = "SeatedCommander"
-	root.position = Vector3(0.38, 0.90, -0.14)
+	root.position = Vector3(0.38, 0.38, -0.22)
+	root.rotation.y = PI
 	root.visible = false
 	_visual_root.add_child(root)
 
-	var m_white := WorldBuilderUtils.get_mat("white_paint")
-	var m_gold := WorldBuilderUtils.get_mat("gold")
-	var m_skin := StandardMaterial3D.new()
-	m_skin.albedo_color = Color(0.84, 0.66, 0.53)
-	m_skin.roughness = 0.70
-
-	WorldBuilderUtils.add_box(root, Vector3(0.0, 0.28, 0.0), Vector3(0.42, 0.52, 0.22), m_white, false, true)
-	WorldBuilderUtils.add_box(root, Vector3(-0.18, 0.55, 0.0), Vector3(0.11, 0.03, 0.08), m_gold, false, false)
-	WorldBuilderUtils.add_box(root, Vector3( 0.18, 0.55, 0.0), Vector3(0.11, 0.03, 0.08), m_gold, false, false)
-	var head := MeshInstance3D.new()
-	var sm := SphereMesh.new()
-	sm.radius = 0.135
-	sm.height = 0.27
-	sm.radial_segments = 10
-	sm.rings = 6
-	sm.material = m_skin
-	head.mesh = sm
-	head.position = Vector3(0.0, 0.68, 0.02)
-	root.add_child(head)
-	WorldBuilderUtils.add_cylinder(root, Vector3(0.0, 0.82, 0.02), 0.165, 0.14, 0.085, m_white, false, false, 12)
+	_seated_commander_rig = HumanoidRigHelper.build_character_rig(root, true, "male_adult")
+	_sync_seated_commander_outfit(GameState.current_outfit)
+	if not GameState.outfit_changed.is_connected(_on_commander_outfit_changed):
+		GameState.outfit_changed.connect(_on_commander_outfit_changed)
+	HumanoidRigHelper.apply_pose(_seated_commander_rig, "steer_wheel", 0.0, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0)
 	_seated_commander = root
+
+
+func _on_commander_outfit_changed(outfit_idx: int, _outfit_name: String) -> void:
+	_sync_seated_commander_outfit(outfit_idx)
+
+
+func _sync_seated_commander_outfit(outfit_idx: int) -> void:
+	if _seated_commander_rig.is_empty():
+		return
+	var idx := clampi(outfit_idx, 0, PlayerCommander.OUTFIT_SPECS.size() - 1)
+	HumanoidRigHelper.apply_appearance(_seated_commander_rig, PlayerCommander.OUTFIT_SPECS[idx])
 
 
 func _build_lights_and_volumetric_beams() -> void:
@@ -426,8 +424,35 @@ void fragment() {
 	add_child(_horn_ring_mesh)
 
 
-func _unhandled_key_input(event: InputEvent) -> void:
+func _unhandled_input(event: InputEvent) -> void:
 	if not _is_controlled:
+		return
+	if GameState.is_gameplay_input_blocked():
+		if _rmb_looking:
+			_rmb_looking = false
+			GameState.release_mouse_capture()
+		return
+	if event is InputEventMouseButton:
+		var mb := event as InputEventMouseButton
+		if mb.device == InputEvent.DEVICE_ID_EMULATION:
+			return
+		if mb.button_index == MOUSE_BUTTON_RIGHT:
+			_rmb_looking = mb.pressed
+			if _rmb_looking:
+				Input.set_mouse_mode(Input.MOUSE_MODE_CAPTURED)
+			else:
+				GameState.release_mouse_capture()
+			get_viewport().set_input_as_handled()
+	elif event is InputEventMouseMotion and _rmb_looking:
+		var mm := event as InputEventMouseMotion
+		if mm.device == InputEvent.DEVICE_ID_EMULATION:
+			return
+		set_touch_input(_touch_move, mm.relative * GameState.touch_sensitivity)
+		get_viewport().set_input_as_handled()
+
+
+func _unhandled_key_input(event: InputEvent) -> void:
+	if not _is_controlled or GameState.is_gameplay_input_blocked():
 		return
 	if event is InputEventKey and event.pressed and not event.echo:
 		match event.keycode:
@@ -453,7 +478,10 @@ func _physics_process(delta: float) -> void:
 	var horiz_speed := Vector2(linear_velocity.x, linear_velocity.z).length()
 	_speed_kmh = horiz_speed * 3.6
 
-	if not _is_controlled:
+	if not _is_controlled or GameState.is_gameplay_input_blocked():
+		if _rmb_looking:
+			_rmb_looking = false
+			GameState.release_mouse_capture()
 		engine_force = 0.0
 		brake = 65.0
 		steering = move_toward(steering, 0.0, STEER_SPEED * delta)
@@ -537,17 +565,30 @@ func _process(delta: float) -> void:
 	if _horn_cooldown_left > 0.0:
 		_horn_cooldown_left = maxf(_horn_cooldown_left - delta, 0.0)
 
-	# Animate rotating steering wheel around its column axis
+	# Animate rotating steering wheel around its column axis & seated Commander hands/head!
 	if _steering_wheel != null:
 		var wheel_turn := (_steer_current / MAX_STEER_RAD) * 2.8
 		_steering_wheel.basis = _steering_base_basis * Basis(Vector3.UP, wheel_turn)
+	if _seated_commander != null and _seated_commander.visible and not _seated_commander_rig.is_empty():
+		var steer_norm := clampf(_steer_current / MAX_STEER_RAD, -1.0, 1.0)
+		HumanoidRigHelper.apply_pose(
+			_seated_commander_rig,
+			"steer_wheel",
+			_anim_t,
+			1.0,
+			clampf(delta * 10.0, 0.0, 1.0),
+			0.0,
+			0.0,
+			0.0,
+			steer_norm * 0.55
+		)
 
-	# Animate Commander fender pennant fluttering in ocean wind + driving airspeed
+	# Animate Commander fender pennant gentle yaw sway (GPU cloth shader drives fine ripples!)
 	if _flag_cloth != null:
 		var wind_str: float = float(_game_state.get("wind_strength")) if _game_state != null else 0.45
-		var airspeed := wind_str * 2.2 + (_speed_kmh * 0.08)
-		var freq := 3.4 + airspeed * 2.1
-		var amp := clampf(0.11 + airspeed * 0.045, 0.08, 0.34)
+		var airspeed := wind_str * 1.6 + (_speed_kmh * 0.06)
+		var freq := 2.1 + airspeed * 1.4
+		var amp := clampf(0.06 + airspeed * 0.028, 0.05, 0.18)
 		_flag_cloth.rotation.y = sin(_anim_t * freq) * amp
 
 	# Update auto/manual headlights & brake light emissives
@@ -602,12 +643,20 @@ func _update_lights_state(force_update: bool) -> void:
 
 
 func _update_cameras(delta: float) -> void:
+	if not GameState.is_gameplay_input_blocked():
+		var kb_cam := float(Input.is_key_pressed(KEY_R)) - float(Input.is_key_pressed(KEY_Q))
+		if absf(kb_cam) > 0.01:
+			_cam_idle_timer = 0.0
+			if _is_cabin_cam:
+				_cabin_look_yaw = clampf(_cabin_look_yaw - kb_cam * 1.9 * delta, -1.15, 1.15)
+			else:
+				_cam_orbit_yaw = wrapf(_cam_orbit_yaw - kb_cam * 2.1 * delta, -PI, PI)
 	if _is_cabin_cam:
 		_cabin_camera.rotation = Vector3(_cabin_look_pitch, PI + _cabin_look_yaw, 0.0)
 	else:
 		# Gently recenter swipe orbit behind the jeep while moving if user stops swiping
 		_cam_idle_timer += delta
-		if _cam_idle_timer > 2.6 and _speed_kmh > 3.5:
+		if not _rmb_looking and _cam_idle_timer > 2.6 and _speed_kmh > 3.5:
 			_cam_orbit_yaw = lerpf(_cam_orbit_yaw, 0.0, clampf(delta * 2.4, 0.0, 1.0))
 			_cam_orbit_pitch = lerpf(_cam_orbit_pitch, -0.22, clampf(delta * 2.0, 0.0, 1.0))
 
@@ -677,11 +726,19 @@ func _find_safe_disembark_position() -> Vector3:
 	if world != null:
 		space_state = world.direct_space_state
 
+	var jeep_mid := global_position + Vector3(0.0, 1.15, 0.0)
 	for local_off in candidates:
 		var world_pt := to_global(local_off)
 		if space_state != null:
+			# 1. Horizontal clearance ray from Jeep center to disembark point (never clip through walls/fences!)
+			var horiz_end := Vector3(world_pt.x, jeep_mid.y, world_pt.z)
+			var h_query := PhysicsRayQueryParameters3D.create(jeep_mid, horiz_end, 1, [get_rid()])
+			var h_hit := space_state.intersect_ray(h_query)
+			if not h_hit.is_empty():
+				continue
+			# 2. Ground raycast checking flat walkable surface within ±1.15m of Jeep height (never onto rooftops!)
 			var query := PhysicsRayQueryParameters3D.create(
-				Vector3(world_pt.x, global_position.y + 1.8, world_pt.z),
+				Vector3(world_pt.x, global_position.y + 1.45, world_pt.z),
 				Vector3(world_pt.x, global_position.y - 2.6, world_pt.z),
 				1,
 				[get_rid()]
@@ -689,8 +746,17 @@ func _find_safe_disembark_position() -> Vector3:
 			var hit := space_state.intersect_ray(query)
 			if not hit.is_empty():
 				var hit_pos: Vector3 = hit["position"]
-				if hit_pos.y >= 1.2:
-					return Vector3(hit_pos.x, hit_pos.y + 0.18, hit_pos.z)
+				var hit_norm: Vector3 = hit.get("normal", Vector3.UP)
+				if hit_pos.y >= 1.2 and hit_norm.y > 0.70 and absf(hit_pos.y - global_position.y) <= 1.15:
+					# 3. Vertical headroom check so player doesn't spawn inside a low overhang
+					var head_q := PhysicsRayQueryParameters3D.create(
+						hit_pos + Vector3(0.0, 0.25, 0.0),
+						hit_pos + Vector3(0.0, 1.95, 0.0),
+						1,
+						[get_rid()]
+					)
+					if space_state.intersect_ray(head_q).is_empty():
+						return Vector3(hit_pos.x, hit_pos.y + 0.18, hit_pos.z)
 		else:
 			var ground_y: float = 2.40
 			if _ocean_physics != null and _ocean_physics.has_method("sample_truong_sa_terrain_y"):
@@ -741,6 +807,8 @@ func enter_vehicle(player: Node3D) -> void:
 func exit_vehicle() -> Vector3:
 	var disembark_pos := _find_safe_disembark_position()
 	_is_controlled = false
+	_rmb_looking = false
+	GameState.release_mouse_capture()
 	_driver_player = null
 	_touch_move = Vector2.ZERO
 	engine_force = 0.0

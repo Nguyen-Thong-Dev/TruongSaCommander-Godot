@@ -1,22 +1,25 @@
 extends MeshInstance3D
 class_name RadialOceanMesh
 
-## Camera-following concentric radial ocean grid (4-12m near camera, expanding smoothly to 8km horizon).
-## Single draw call, zero runtime allocations, cast_shadow = OFF for locked 60 FPS on Apple Metal.
+## Camera-following concentric radial ocean grid (4m near camera, expanding in exact power-of-2 steps to 8km horizon).
+## SNAP_GRID_M = 4.0m matches inner vertex spacing -> zero wave-snap jitter when moving!
+## Single draw call, zero runtime allocations, full ARRAY_TANGENT for dual normal-map sparkles, cast_shadow = OFF.
 
-const RADIAL_SECTORS: int = 72
+const RADIAL_SECTORS: int = 80
 const MAX_RADIUS: float = 8000.0
-const SNAP_GRID_M: float = 8.0
+const SNAP_GRID_M: float = 4.0
 
 var _ocean_mat: ShaderMaterial = null
 
 
 func _ready() -> void:
 	cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	extra_cull_margin = 140.0
+	extra_cull_margin = 160.0
 	mesh = _build_radial_grid_mesh()
 	_ocean_mat = ShaderMaterial.new()
 	_ocean_mat.shader = load("res://shaders/gerstner_ocean.gdshader")
+	_ocean_mat.set_shader_parameter("u_ocean_normal", WorldBuilderUtils.load_tex("ocean_normal.png"))
+	_ocean_mat.set_shader_parameter("u_foam_tex", WorldBuilderUtils.load_tex("ocean_foam.png"))
 	material_override = _ocean_mat
 	_sync_uniforms()
 
@@ -48,41 +51,44 @@ func _sync_uniforms() -> void:
 	_ocean_mat.set_shader_parameter("u_aux_pos", GameState.aux_pos)
 	_ocean_mat.set_shader_parameter("u_aux_dir", GameState.aux_dir)
 	_ocean_mat.set_shader_parameter("u_aux_speed", GameState.aux_speed)
+	_ocean_mat.set_shader_parameter("u_battery_saver", 1.0 if GameState.ocean_battery_saver else 0.0)
 
 
 func _build_radial_grid_mesh() -> ArrayMesh:
-	# Non-linear ring radii: dense 4-12m near player (0..220m), smoothly expanding to 8000m horizon
+	# Power-of-2 ring steps aligned to SNAP_GRID_M = 4.0m (zero swimming/jitter when camera translates!)
 	var radii: PackedFloat32Array = PackedFloat32Array()
 	var r := 0.0
 	radii.append(0.0)
 	while r < MAX_RADIUS:
 		var step: float
-		if r < 60.0:
+		if r < 96.0:
 			step = 4.0
-		elif r < 180.0:
+		elif r < 224.0:
 			step = 8.0
-		elif r < 420.0:
+		elif r < 480.0:
 			step = 16.0
-		elif r < 1000.0:
-			step = 36.0
-		elif r < 2400.0:
-			step = 95.0
-		elif r < 5000.0:
-			step = 260.0
+		elif r < 1056.0:
+			step = 32.0
+		elif r < 2336.0:
+			step = 96.0
+		elif r < 4896.0:
+			step = 256.0
 		else:
-			step = 600.0
+			step = 512.0
 		r = minf(r + step, MAX_RADIUS)
 		radii.append(r)
 
 	var ring_count := radii.size()
 	var verts := PackedVector3Array()
 	var normals := PackedVector3Array()
+	var tangents := PackedFloat32Array()
 	var uvs := PackedVector2Array()
 	var indices := PackedInt32Array()
 
 	# Center vertex at index 0
 	verts.append(Vector3.ZERO)
 	normals.append(Vector3.UP)
+	tangents.append_array([1.0, 0.0, 0.0, 1.0])
 	uvs.append(Vector2(0.5, 0.5))
 
 	for ri in range(1, ring_count):
@@ -93,6 +99,7 @@ func _build_radial_grid_mesh() -> ArrayMesh:
 			var vz := sin(ang) * rad
 			verts.append(Vector3(vx, 0.0, vz))
 			normals.append(Vector3.UP)
+			tangents.append_array([1.0, 0.0, 0.0, 1.0])
 			uvs.append(Vector2(vx * 0.001, vz * 0.001))
 
 	# Center triangle fan (winding CCW viewed from +Y -> front-face up)
@@ -125,6 +132,7 @@ func _build_radial_grid_mesh() -> ArrayMesh:
 	arrays.resize(Mesh.ARRAY_MAX)
 	arrays[Mesh.ARRAY_VERTEX] = verts
 	arrays[Mesh.ARRAY_NORMAL] = normals
+	arrays[Mesh.ARRAY_TANGENT] = tangents
 	arrays[Mesh.ARRAY_TEX_UV] = uvs
 	arrays[Mesh.ARRAY_INDEX] = indices
 

@@ -35,6 +35,8 @@ func _ready() -> void:
 	_build_steel_jacket_substructure()
 	_build_working_deck_and_cabin()
 	_build_helipad_deck_and_stairs()
+	# V2.1 Metal 60 FPS: Batch all 260+ static steel-jacket/cabin/stair/handrail meshes into ~8 draw calls!
+	WorldBuilderUtils.batch_static_meshes(self, 220.0)
 
 
 func _process(delta: float) -> void:
@@ -42,8 +44,8 @@ func _process(delta: float) -> void:
 	var cur_wind: float = float(_game_state.get("wind_strength")) if _game_state != null else 0.45
 	var cur_night: float = float(_game_state.get("night_factor")) if _game_state != null else 0.0
 	if _flag_cloth != null:
-		var wind := 0.9 + cur_wind * 1.5
-		_flag_cloth.rotation.y = sin(_anim_t * 3.1 * wind) * (0.14 + cur_wind * 0.09)
+		var wind := 0.8 + cur_wind * 1.2
+		_flag_cloth.rotation.y = sin(_anim_t * 1.25 * wind) * (0.08 + cur_wind * 0.05)
 	if _dk1_radar != null:
 		_dk1_radar.rotation.y += delta * 1.55
 	if _strobe_mat != null:
@@ -139,7 +141,6 @@ func _build_working_deck_and_cabin() -> void:
 	var m_gold := WorldBuilderUtils.get_mat("gold")
 	var m_yellow := WorldBuilderUtils.get_mat("yellow_paint")
 	var m_solar := WorldBuilderUtils.get_mat("solar_panel")
-	var m_win := WorldBuilderUtils.get_mat("window_glow")
 
 	# Walkable Steel Working Deck (27.6m x 27.6m, top strictly at Y = 12.0m, collision_layer = 1!)
 	WorldBuilderUtils.add_box(
@@ -169,18 +170,18 @@ func _build_working_deck_and_cabin() -> void:
 	# Crisp Vietnam Navy blue roof band & side stripe
 	WorldBuilderUtils.add_box(cab, Vector3(0.0, 4.45, 0.0), Vector3(14.0, 0.55, 11.8), m_blue, false, true)
 	WorldBuilderUtils.add_box(cab, Vector3(0.0, 0.45, 0.0), Vector3(13.8, 0.90, 11.6), m_blue, false, false)
-	# Glowing command cabin windows on all 4 facades
+	# Recessed framed naval command cabin windows on all 4 facades
 	for wx in [-4.2, -1.4, 1.4, 4.2]:
-		WorldBuilderUtils.add_box(cab, Vector3(wx, 2.65,  5.76), Vector3(1.65, 1.25, 0.12), m_win, false, false)
-		WorldBuilderUtils.add_box(cab, Vector3(wx, 2.65, -5.76), Vector3(1.65, 1.25, 0.12), m_win, false, false)
-	for wz in [-2.8, 2.8]:
-		WorldBuilderUtils.add_box(cab, Vector3( 6.86, 2.65, wz), Vector3(0.12, 1.25, 1.9), m_win, false, false)
-		WorldBuilderUtils.add_box(cab, Vector3(-6.86, 2.65, wz), Vector3(0.12, 1.25, 1.9), m_win, false, false)
-	# Watertight steel naval bulkhead door on East face
-	WorldBuilderUtils.add_box(cab, Vector3(6.85, 1.15, 0.0), Vector3(0.16, 2.15, 1.2), m_steel, false, false)
-	# Red & gold sovereignty signboard on South cabin facade ("DK1/15")
-	WorldBuilderUtils.add_box(cab, Vector3(0.0, 3.85, 5.82), Vector3(7.6, 0.85, 0.12), m_red, false, false)
-	WorldBuilderUtils.add_box(cab, Vector3(0.0, 3.85, 5.90), Vector3(6.6, 0.20, 0.06), m_gold, false, false)
+		WorldBuilderUtils.add_recessed_window(cab, Vector3(wx, 2.55,  5.70), 0.0, 1.55, 1.15, false, false)
+		WorldBuilderUtils.add_recessed_window(cab, Vector3(wx, 2.55, -5.70), PI,  1.55, 1.15, false, false)
+	for wz in [-3.1, 3.1]:
+		WorldBuilderUtils.add_recessed_window(cab, Vector3( 6.80, 2.55, wz),  PI * 0.5, 1.65, 1.15, false, false)
+		WorldBuilderUtils.add_recessed_window(cab, Vector3(-6.80, 2.55, wz), -PI * 0.5, 1.65, 1.15, false, false)
+	# Framed watertight naval bulkhead door on East face + marine AC condenser unit
+	WorldBuilderUtils.add_framed_doorway(cab, Vector3(6.80, 0.0, 0.0), PI * 0.5, 1.25, 2.15, false, "steel", false, false)
+	WorldBuilderUtils.add_ac_unit(cab, Vector3(-6.80, 1.85, 0.0), -PI * 0.5)
+	# Crisp framed sovereignty signboard on South cabin facade ("NHÀ GIÀN DK1/15")
+	WorldBuilderUtils.add_framed_sign(cab, Vector3(0.0, 3.85, 5.74), Vector2(6.4, 1.60), "sign_dk1_15.png", 0.0, m_red)
 
 	# Freshwater storage cisterns & generator module on West walkway
 	WorldBuilderUtils.add_cylinder(deck, Vector3(-11.2, WORKING_DECK_Y + 1.35, -6.5), 1.05, 1.05, 2.7, m_blue, true, true, 12)
@@ -203,6 +204,7 @@ func _build_working_deck_and_cabin() -> void:
 	WorldBuilderUtils.add_cylinder(deck, Vector3(-12.2, WORKING_DECK_Y + 5.2, -12.2), 0.16, 0.24, 10.4, m_white, true, false, 10)
 	var rad_pivot := Node3D.new()
 	rad_pivot.name = "DK1MarineRadar"
+	rad_pivot.set_meta("no_batch", true)
 	rad_pivot.position = Vector3(-12.2, WORKING_DECK_Y + 10.55, -12.2)
 	deck.add_child(rad_pivot)
 	WorldBuilderUtils.add_box(rad_pivot, Vector3(0.0, 0.0, 0.0), Vector3(2.6, 0.28, 0.26), m_white, false, false)
@@ -218,12 +220,10 @@ func _build_working_deck_and_cabin() -> void:
 	WorldBuilderUtils.add_cylinder(fp, Vector3(0.0, 13.6, 0.0), 0.18, 0.18, 0.22, m_gold, false, false, 10)
 	var f_pivot := Node3D.new()
 	f_pivot.name = "DK1FlagCloth"
+	f_pivot.set_meta("no_batch", true)
 	f_pivot.position = Vector3(0.0, 12.1, 0.0)
 	fp.add_child(f_pivot)
-	var f_mat := m_red.duplicate() as StandardMaterial3D
-	f_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
-	WorldBuilderUtils.add_box(f_pivot, Vector3(1.85, 0.0, 0.0), Vector3(3.6, 2.4, 0.05), f_mat, false, true)
-	WorldBuilderUtils.add_box(f_pivot, Vector3(1.85, 0.0, 0.0), Vector3(0.76, 0.76, 0.09), m_gold, false, false)
+	WorldBuilderUtils.add_vietnam_flag(f_pivot, Vector3(1.85, 0.0, 0.0), 3.6, 2.4, true)
 	_flag_cloth = f_pivot
 
 	# Register cabin into occluder_boxes

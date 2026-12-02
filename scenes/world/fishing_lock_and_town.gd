@@ -22,6 +22,13 @@ func _ready() -> void:
 	_build_fishing_lock_quays_and_stations()
 	_build_fishing_fleet_4_boats()
 	_build_residential_town_roads_and_buildings()
+	if _anemometer_rotor != null:
+		_anemometer_rotor.set_meta("no_batch", true)
+	for b in _fishing_boats:
+		var bn: Node = b.get("node", null)
+		if bn != null:
+			bn.set_meta("no_batch", true)
+	WorldBuilderUtils.batch_static_meshes(self, 150.0)
 
 
 func _process(delta: float) -> void:
@@ -35,16 +42,16 @@ func _build_fishing_lock_breakwaters() -> void:
 	var m_conc := WorldBuilderUtils.get_mat("concrete")
 	var m_white := WorldBuilderUtils.get_mat("white_paint")
 
-	# Two breakwater arms enclosing basin x in [-285,-148], z in [-118,-42]
+	# Two breakwater arms enclosing basin x in [-285,-148], z in [-118,-42] (trimmed cleanly at corners -> 0 Z-fighting!)
 	# Mouth width = 26m centered at (-285, -78): North jaw ends z=-91, South jaw starts z=-65
-	# 1. North-West Arm: connects shore (-245,-138) west to (-285,-138) and south to (-285,-91)
-	WorldBuilderUtils.add_box(self, Vector3(-267.0, -0.5, -133.0), Vector3(44.0, 6.4, 12.0), m_rock, true, false, "LockArmNW_Horiz")
-	WorldBuilderUtils.add_box(self, Vector3(-285.0, -0.5, -113.0), Vector3(12.0, 6.4, 44.0), m_rock, true, false, "LockArmNW_Vert")
+	# 1. North-West Arm: connects shore (-245,-133) west to (-279,-133) and vertical arm (-285,-139..-91)
+	WorldBuilderUtils.add_box(self, Vector3(-262.0, -0.5, -133.0), Vector3(34.0, 6.4, 12.0), m_rock, true, false, "LockArmNW_Horiz")
+	WorldBuilderUtils.add_box(self, Vector3(-285.0, -0.5, -115.0), Vector3(12.0, 6.4, 48.0), m_rock, true, false, "LockArmNW_Vert")
 
-	# 2. South-West & South Arm: from (-285,-65) south to (-285,-42) then east to (-148,-42) and north to (-148,-118)
-	WorldBuilderUtils.add_box(self, Vector3(-285.0, -0.5, -53.5), Vector3(12.0, 6.4, 23.0), m_rock, true, false, "LockArmSW_Vert")
-	WorldBuilderUtils.add_box(self, Vector3(-216.5, -0.5, -42.0), Vector3(145.0, 6.4, 12.0), m_rock, true, false, "LockArmSouth")
-	WorldBuilderUtils.add_box(self, Vector3(-148.0, -0.5, -82.0), Vector3(12.0, 6.4, 72.0), m_rock, true, false, "LockArmEast")
+	# 2. South-West & South Arm: from (-285,-65) south to (-285,-48), South arm (-291..-142, -42), East arm (-148, -118..-48)
+	WorldBuilderUtils.add_box(self, Vector3(-285.0, -0.5, -56.5), Vector3(12.0, 6.4, 17.0), m_rock, true, false, "LockArmSW_Vert")
+	WorldBuilderUtils.add_box(self, Vector3(-216.5, -0.5, -42.0), Vector3(149.0, 6.4, 12.0), m_rock, true, false, "LockArmSouth")
+	WorldBuilderUtils.add_box(self, Vector3(-148.0, -0.5, -83.0), Vector3(12.0, 6.4, 70.0), m_rock, true, false, "LockArmEast")
 
 	# Concrete crown walk caps on breakwaters
 	WorldBuilderUtils.add_box(self, Vector3(-216.5, 2.8, -42.0), Vector3(140.0, 0.3, 6.0), m_conc, true, false)
@@ -77,7 +84,7 @@ func _build_fishing_lock_breakwaters() -> void:
 
 func _build_fishing_lock_quays_and_stations() -> void:
 	var qy := OceanPhysics.FISHING_QUAY_Y
-	var m_conc := WorldBuilderUtils.get_mat("concrete")
+	var m_conc := WorldBuilderUtils.get_mat("pier_concrete")
 	var m_cream := WorldBuilderUtils.get_mat("stucco_cream")
 	var m_roof_b := WorldBuilderUtils.get_mat("roof_blue")
 	var m_roof_r := WorldBuilderUtils.get_mat("roof_red")
@@ -102,25 +109,55 @@ func _build_fishing_lock_quays_and_stations() -> void:
 		m_conc
 	)
 
-	# 1. Tram Thu Mua Hai San (-174, qy, -128)
+	# 1. Tram Thu Mua Hai San (-174, qy, -128) — Pitched coastal roof, framed maritime door
+	#    (door (-174, -122.85) = local (0, +5.15) 100% clear!), 4-sided windows, AC & sign_seafood_station.png
+	var m_white := WorldBuilderUtils.get_mat("white_paint")
+	var m_gold := WorldBuilderUtils.get_mat("gold")
 	var mkt := Node3D.new()
 	mkt.name = "SeafoodMarketStation"
 	mkt.position = Vector3(-174.0, qy, -128.0)
 	add_child(mkt)
 	WorldBuilderUtils.add_box(mkt, Vector3(0, 2.2, 0), Vector3(14.0, 4.4, 8.2), m_cream, true, true)
-	WorldBuilderUtils.add_box(mkt, Vector3(0, 4.85, 0), Vector3(16.0, 0.9, 10.0), m_roof_b, false, true)
+	WorldBuilderUtils.add_building_trim(mkt, 14.0, 4.4, 8.2, m_white, 0.45, -1.0)
+	WorldBuilderUtils.add_pitched_gable_roof(mkt, Vector3(0.0, 4.4, 0.0), 14.0, 8.2, 1.95, m_roof_b, m_cream, 0.85, true, true)
+	WorldBuilderUtils.add_framed_doorway(mkt, Vector3(0.0, 0.0, 4.1), 0.0, 2.4, 2.42, true, "wood", false, true, 0.48)
+	WorldBuilderUtils.add_framed_sign(mkt, Vector3(0.0, 3.55, 4.14), Vector2(4.8, 1.20), "signs/sign_seafood_station.png", 0.0, m_gold)
+	for wx in [-4.4, 4.4]:
+		WorldBuilderUtils.add_recessed_window(mkt, Vector3(wx, 2.1,  4.1), 0.0, 1.65, 1.35, true, false)
+		WorldBuilderUtils.add_recessed_window(mkt, Vector3(wx, 2.1, -4.1), PI,  1.65, 1.35, true, false)
+	WorldBuilderUtils.add_recessed_window(mkt, Vector3(0.0, 2.1, -4.1), PI, 1.65, 1.35, true, false)
+	WorldBuilderUtils.add_recessed_window(mkt, Vector3( 7.0, 2.1, 0.0),  PI * 0.5, 1.65, 1.35, true, false)
+	WorldBuilderUtils.add_recessed_window(mkt, Vector3(-7.0, 2.1, 0.0), -PI * 0.5, 1.65, 1.35, true, false)
+	WorldBuilderUtils.add_ac_unit(mkt, Vector3(7.0, 2.6, -2.5), PI * 0.5)
+	WorldBuilderUtils.add_box(mkt, Vector3(-4.2, 4.8, -2.2), Vector3(2.4, 1.3, 2.0), m_white, false, false)
+	WorldBuilderUtils.add_rooftop_water_tank(mkt, Vector3(-4.2, 5.45, -2.2), 0.0, 0.80)
 	occluder_boxes.append(AABB(Vector3(-181.0, qy, -132.0), Vector3(14.0, 4.4, 8.0)))
 
-	# 2. Tram Da Lanh & Dau Diesel (-204, qy, -128)
+	# 2. Tram Da Lanh & Dau Diesel (-204, qy, -128) — Pitched tiled roof, steel door,
+	#    4-sided windows, twin silos & Au Tau signboard (sign_fishing_lock.png) overlooking harbor!
 	var ice := Node3D.new()
 	ice.name = "IceAndFuelStation"
 	ice.position = Vector3(-204.0, qy, -128.0)
 	add_child(ice)
 	WorldBuilderUtils.add_box(ice, Vector3(-2.5, 2.1, 0), Vector3(9.5, 4.2, 7.6), m_cream, true, true)
-	WorldBuilderUtils.add_box(ice, Vector3(-2.5, 4.6, 0), Vector3(10.8, 0.8, 8.8), m_roof_r, false, true)
-	# Twin diesel / cold water silos
-	WorldBuilderUtils.add_cylinder(ice, Vector3(4.5, 2.4, -1.6), 1.4, 1.4, 4.8, m_steel, true, true, 12)
-	WorldBuilderUtils.add_cylinder(ice, Vector3(4.5, 2.4,  1.8), 1.4, 1.4, 4.8, m_steel, true, true, 12)
+	var ice_trim := Node3D.new()
+	ice_trim.position = Vector3(-2.5, 0.0, 0.0)
+	ice.add_child(ice_trim)
+	WorldBuilderUtils.add_building_trim(ice_trim, 9.5, 4.2, 7.6, m_white, 0.42, -1.0)
+	WorldBuilderUtils.add_pitched_gable_roof(ice, Vector3(-2.5, 4.2, 0.0), 9.5, 7.6, 1.75, m_roof_r, m_cream, 0.78, true, true)
+	WorldBuilderUtils.add_framed_doorway(ice, Vector3(-2.5, 0.0, 3.8), 0.0, 1.9, 2.38, true, "steel", false, true, 0.44)
+	WorldBuilderUtils.add_framed_sign(ice, Vector3(-2.5, 3.42, 3.84), Vector2(5.0, 1.25), "signs/sign_fishing_lock.png", 0.0, m_white)
+	WorldBuilderUtils.add_recessed_window(ice, Vector3(-5.4, 2.0,  3.8), 0.0, 1.25, 1.15, false, true)
+	WorldBuilderUtils.add_recessed_window(ice, Vector3( 0.4, 2.0,  3.8), 0.0, 1.25, 1.15, false, true)
+	WorldBuilderUtils.add_recessed_window(ice, Vector3(-4.5, 2.0, -3.8), PI,  1.45, 1.15, false, false)
+	WorldBuilderUtils.add_recessed_window(ice, Vector3(-0.5, 2.0, -3.8), PI,  1.45, 1.15, false, false)
+	WorldBuilderUtils.add_recessed_window(ice, Vector3(-7.25, 2.0, 0.0), -PI * 0.5, 1.5, 1.15, false, false)
+	WorldBuilderUtils.add_ac_unit(ice, Vector3(-7.25, 2.4, -2.2), -PI * 0.5)
+	# Twin stainless diesel / ice-plant silos with top dome caps & connecting pipework
+	for sz in [-1.6, 1.8]:
+		WorldBuilderUtils.add_cylinder(ice, Vector3(4.5, 2.4, sz), 1.4, 1.4, 4.8, m_steel, true, true, 14)
+		WorldBuilderUtils.add_cylinder(ice, Vector3(4.5, 4.95, sz), 0.45, 1.42, 0.36, m_steel, false, false, 14)
+		WorldBuilderUtils.add_box(ice, Vector3(3.1, 1.2, sz), Vector3(1.9, 0.16, 0.16), WorldBuilderUtils.get_mat("navy_steel"), false, false)
 
 	# 3. Bai Phoi Luoi (-230, qy, -128)
 	var net_yard := Node3D.new()
@@ -140,12 +177,12 @@ func _build_fishing_fleet_4_boats() -> void:
 		return
 
 	# 4 boats with staggered departure offsets (05:30 -> 06:30) and return (~14:30 -> 16:00)
+	# KH901 & BD942 route cleanly south of FishingJettySpur (z = -64 / -62 > -70) so they NEVER clip concrete jetty!
 	var configs: Array[Dictionary] = [
 		{
 			"name": "FishingBoat_KH901",
 			"berth": Vector2(-178.0, -104.0),
-			"staging": Vector2(-246.0, -82.0),
-			"mouth": Vector2(-294.0, -78.0),
+			"route": [Vector2(-178.0, -104.0), Vector2(-178.0, -64.0), Vector2(-214.0, -62.0), Vector2(-248.0, -74.0), Vector2(-294.0, -78.0)],
 			"offshore_center": Vector2(-415.0, -105.0),
 			"orbit_rx": 58.0, "orbit_rz": 34.0, "phase": 0.0,
 			"depart_h": 5.50, "return_h": 14.65
@@ -153,8 +190,7 @@ func _build_fishing_fleet_4_boats() -> void:
 		{
 			"name": "FishingBoat_BD942",
 			"berth": Vector2(-186.0, -84.0),
-			"staging": Vector2(-248.0, -76.0),
-			"mouth": Vector2(-294.0, -78.0),
+			"route": [Vector2(-186.0, -84.0), Vector2(-186.0, -64.0), Vector2(-216.0, -62.0), Vector2(-250.0, -74.0), Vector2(-294.0, -78.0)],
 			"offshore_center": Vector2(-455.0, -25.0),
 			"orbit_rx": 65.0, "orbit_rz": 42.0, "phase": 1.6,
 			"depart_h": 5.65, "return_h": 14.85
@@ -162,8 +198,7 @@ func _build_fishing_fleet_4_boats() -> void:
 		{
 			"name": "FishingBoat_QNg918",
 			"berth": Vector2(-228.0, -102.0),
-			"staging": Vector2(-254.0, -80.0),
-			"mouth": Vector2(-294.0, -78.0),
+			"route": [Vector2(-228.0, -102.0), Vector2(-254.0, -80.0), Vector2(-294.0, -78.0)],
 			"offshore_center": Vector2(-385.0, 35.0),
 			"orbit_rx": 52.0, "orbit_rz": 38.0, "phase": 3.1,
 			"depart_h": 5.80, "return_h": 15.05
@@ -171,8 +206,7 @@ func _build_fishing_fleet_4_boats() -> void:
 		{
 			"name": "FishingBoat_PY964",
 			"berth": Vector2(-232.0, -68.0),
-			"staging": Vector2(-256.0, -74.0),
-			"mouth": Vector2(-294.0, -78.0),
+			"route": [Vector2(-232.0, -68.0), Vector2(-256.0, -74.0), Vector2(-294.0, -78.0)],
 			"offshore_center": Vector2(-485.0, -155.0),
 			"orbit_rx": 62.0, "orbit_rz": 40.0, "phase": 4.7,
 			"depart_h": 5.95, "return_h": 15.25
@@ -197,13 +231,43 @@ func _build_fishing_fleet_4_boats() -> void:
 	_update_fishing_fleet()
 
 
+static func _sample_route_polyline(pts: Array, u: float, reversed: bool = false) -> Dictionary:
+	var n := pts.size()
+	if n < 2:
+		return {"pos": pts[0] if n == 1 else Vector2.ZERO, "dir": Vector2(-1.0, 0.0)}
+	var ordered: Array[Vector2] = []
+	if reversed:
+		for i in range(n - 1, -1, -1):
+			ordered.append(pts[i] as Vector2)
+	else:
+		for i in range(n):
+			ordered.append(pts[i] as Vector2)
+	var total := 0.0
+	var seg_lens: Array[float] = []
+	for i in range(n - 1):
+		var l := ordered[i].distance_to(ordered[i + 1])
+		seg_lens.append(l)
+		total += l
+	var target := clampf(u, 0.0, 1.0) * maxf(total, 0.001)
+	var acc := 0.0
+	for i in range(n - 1):
+		var l := seg_lens[i]
+		if target <= acc + l or i == n - 2:
+			var frac := clampf((target - acc) / maxf(l, 0.001), 0.0, 1.0)
+			return {
+				"pos": ordered[i].lerp(ordered[i + 1], frac),
+				"dir": ordered[i + 1] - ordered[i],
+			}
+		acc += l
+	return {"pos": ordered[n - 1], "dir": ordered[n - 1] - ordered[n - 2]}
+
+
 func _update_fishing_fleet() -> void:
 	var h := GameState.time_of_day
 	for b in _fishing_boats:
 		var node: Node3D = b["node"]
 		var berth: Vector2 = b["berth"]
-		var staging: Vector2 = b["staging"]
-		var mouth: Vector2 = b["mouth"]
+		var route: Array = b["route"]
 		var center: Vector2 = b["offshore_center"]
 		var rx: float = b["orbit_rx"]
 		var rz: float = b["orbit_rz"]
@@ -213,7 +277,6 @@ func _update_fishing_fleet() -> void:
 
 		var pos2 := berth
 		var heading_vec := Vector2(-1.0, 0.0)
-
 		var orbit_entry := Vector2(center.x + cos(phase) * rx, center.y + sin(phase) * rz)
 
 		if _storm_shelter_active or GameState.storm_factor > 0.55:
@@ -221,20 +284,12 @@ func _update_fishing_fleet() -> void:
 			pos2 = berth
 			heading_vec = Vector2(-1.0, 0.0)
 		elif h >= dep_h and h < dep_h + 0.75:
-			# Departing lock through 26m western mouth (-285, -78)
+			var full_pts := route.duplicate()
+			full_pts.append(orbit_entry)
 			var u := (h - dep_h) / 0.75
-			if u < 0.35:
-				var k := u / 0.35
-				pos2 = berth.lerp(staging, k)
-				heading_vec = staging - berth
-			elif u < 0.65:
-				var k := (u - 0.35) / 0.30
-				pos2 = staging.lerp(mouth, k)
-				heading_vec = mouth - staging
-			else:
-				var k := (u - 0.65) / 0.35
-				pos2 = mouth.lerp(orbit_entry, k)
-				heading_vec = orbit_entry - mouth
+			var sample := _sample_route_polyline(full_pts, u, false)
+			pos2 = sample["pos"]
+			heading_vec = sample["dir"]
 		elif h >= dep_h + 0.75 and h < ret_h:
 			# Offshore fishing cruise loop
 			var dur := maxf(ret_h - (dep_h + 0.75), 0.1)
@@ -242,20 +297,12 @@ func _update_fishing_fleet() -> void:
 			pos2 = Vector2(center.x + cos(ang) * rx, center.y + sin(ang) * rz)
 			heading_vec = Vector2(-sin(ang) * rx, cos(ang) * rz)
 		elif h >= ret_h and h < ret_h + 0.75:
-			# Returning through 26m western mouth back into berth (~15:00)
+			var full_pts := route.duplicate()
+			full_pts.append(orbit_entry)
 			var u := (h - ret_h) / 0.75
-			if u < 0.35:
-				var k := u / 0.35
-				pos2 = orbit_entry.lerp(mouth, k)
-				heading_vec = mouth - orbit_entry
-			elif u < 0.65:
-				var k := (u - 0.35) / 0.30
-				pos2 = mouth.lerp(staging, k)
-				heading_vec = staging - mouth
-			else:
-				var k := (u - 0.65) / 0.35
-				pos2 = staging.lerp(berth, k)
-				heading_vec = berth - staging
+			var sample := _sample_route_polyline(full_pts, u, true)
+			pos2 = sample["pos"]
+			heading_vec = sample["dir"]
 		else:
 			pos2 = berth
 			heading_vec = Vector2(-1.0, 0.0)
@@ -280,7 +327,6 @@ func _build_residential_town_roads_and_buildings() -> void:
 	var m_roof_r := WorldBuilderUtils.get_mat("roof_red")
 	var m_roof_b := WorldBuilderUtils.get_mat("roof_blue")
 	var m_solar := WorldBuilderUtils.get_mat("solar_panel")
-	var m_win := WorldBuilderUtils.get_mat("window_glow")
 	var m_white := WorldBuilderUtils.get_mat("white_paint")
 	var m_red := WorldBuilderUtils.get_mat("red_crimson")
 	var m_soil := WorldBuilderUtils.get_mat("soil_dark")
@@ -288,26 +334,35 @@ func _build_residential_town_roads_and_buildings() -> void:
 	var m_wood := WorldBuilderUtils.get_mat("wood_brown")
 	var m_steel := WorldBuilderUtils.get_mat("stainless")
 
-	# Town Roads (0 Z-fighting hierarchy: road Y=2.44, courtyards Y=2.47)
-	# North-South Avenue: x in [-145.8, -138.2], z in [-234, -143] — 100% clear!
-	WorldBuilderUtils.add_slab(self, -145.8, -138.2, -234.0, -143.0, ry, 0.10, m_road, false)
-	# Coastal Promenade: x in [-225, -80], z in [-148.5, -143.5]
-	WorldBuilderUtils.add_slab(self, -225.0, -80.0, -148.5, -143.5, ry, 0.10, m_plaza, false)
+	# Town Roads (0 Z-fighting 15mm tier hierarchy: E-W road = 2.480, N-S lanes = 2.495, Plazas = 2.520!)
+	var ry_ns := ry + 0.015
+	# North-South Avenue: x in [-145.8, -138.2], z in [-229.0, -148.5] — cleanly between School Courtyard & Coastal Promenade!
+	WorldBuilderUtils.add_slab(self, -145.8, -138.2, -229.0, -148.5, ry_ns, 0.10, m_road, false)
+	# Coastal Promenade: x in [-232.5, -80.0], z in [-148.5, -143.5]
+	WorldBuilderUtils.add_slab(self, -232.5, -80.0, -148.5, -143.5, ry, 0.10, m_plaza, false)
 	# West Turnaround Square (-184, -196)
 	WorldBuilderUtils.add_slab(self, -192.0, -176.0, -204.0, -188.0, py, 0.12, m_plaza, false)
 	# School Courtyard (-155..-129, -244..-229)
 	WorldBuilderUtils.add_slab(self, -155.0, -129.0, -244.0, -229.0, py, 0.12, m_plaza, false)
-	# West Service Lane to Cultural Hall / Cafe / Solar RO (-228..-212)
-	WorldBuilderUtils.add_slab(self, -228.0, -208.0, -246.0, -148.0, ry, 0.10, m_road, false)
+	# West Service Lanes — cleanly routed AROUND CulturalHallLibrary (-226..-210, -224..-212), TownCafeShop (-224..-212, -176.5..-167.5) & CivilianHouse_6 (-206..-198, -201.25..-190.75)!
+	WorldBuilderUtils.add_slab(self, -232.5, -227.5, -236.0, -148.5, ry_ns, 0.10, m_road, false)
+	WorldBuilderUtils.add_slab(self, -209.0, -204.0, -230.0, -203.0, ry_ns, 0.10, m_road, false)
+	WorldBuilderUtils.add_slab(self, -208.5, -203.5, -189.0, -148.5, ry_ns, 0.10, m_road, false)
+	WorldBuilderUtils.add_slab(self, -227.5, -192.0, -210.0, -204.0, ry, 0.10, m_road, false)
+	WorldBuilderUtils.add_slab(self, -227.5, -192.0, -189.0, -183.0, ry, 0.10, m_road, false)
 
-	# 6 Civilian Red-Roof Houses with rooftop solar panels
+	# 6 Civilian Red-Roof Houses — Pitched 2-slope & 4-slope tiled roofs, plinth/pilasters,
+	# recessed front doors + porch canopies + steps (100% clear of InteriorManager doors!),
+	# 4-sided shuttered windows, sloped rooftop solar panels, stainless water tanks & AC units!
+	var m_gold := WorldBuilderUtils.get_mat("gold")
+	var m_metal := WorldBuilderUtils.get_mat("roof_metal")
 	var houses: Array[Dictionary] = [
-		{"name": "CivilianHouse_1", "pos": Vector2(-104.0, -218.0), "mat": "stucco_cream", "rot": 0.0},
-		{"name": "CivilianHouse_2", "pos": Vector2(-124.0, -218.0), "mat": "stucco_mint",  "rot": 0.0},
-		{"name": "CivilianHouse_3", "pos": Vector2(-168.0, -218.0), "mat": "stucco_sky",   "rot": 0.0},
-		{"name": "CivilianHouse_4", "pos": Vector2(-104.0, -172.0), "mat": "stucco_peach", "rot": PI},
-		{"name": "CivilianHouse_5", "pos": Vector2(-168.0, -172.0), "mat": "stucco_cream", "rot": PI},
-		{"name": "CivilianHouse_6", "pos": Vector2(-202.0, -196.0), "mat": "stucco_mint",  "rot": PI * 0.5},
+		{"name": "CivilianHouse_1", "pos": Vector2(-104.0, -218.0), "mat": "stucco_cream", "rot": 0.0,      "hip": false, "shutter": "shutter_green"},
+		{"name": "CivilianHouse_2", "pos": Vector2(-124.0, -218.0), "mat": "stucco_mint",  "rot": 0.0,      "hip": true,  "shutter": "wood_door"},
+		{"name": "CivilianHouse_3", "pos": Vector2(-168.0, -218.0), "mat": "stucco_sky",   "rot": 0.0,      "hip": false, "shutter": "shutter_green"},
+		{"name": "CivilianHouse_4", "pos": Vector2(-104.0, -172.0), "mat": "stucco_peach", "rot": PI,       "hip": true,  "shutter": "wood_door"},
+		{"name": "CivilianHouse_5", "pos": Vector2(-168.0, -172.0), "mat": "stucco_cream", "rot": PI,       "hip": false, "shutter": "shutter_green"},
+		{"name": "CivilianHouse_6", "pos": Vector2(-202.0, -196.0), "mat": "stucco_mint",  "rot": PI * 0.5, "hip": true,  "shutter": "wood_door"},
 	]
 	for h in houses:
 		var hn := Node3D.new()
@@ -317,36 +372,85 @@ func _build_residential_town_roads_and_buildings() -> void:
 		hn.rotation.y = h["rot"]
 		add_child(hn)
 		var wall_m := WorldBuilderUtils.get_mat(h["mat"])
+		var sh_key: String = h["shutter"]
 		WorldBuilderUtils.add_box(hn, Vector3(0, 2.1, 0), Vector3(10.5, 4.2, 8.0), wall_m, true, true)
-		WorldBuilderUtils.add_box(hn, Vector3(0, 4.65, 0), Vector3(11.8, 0.95, 9.2), m_roof_r, false, true)
-		WorldBuilderUtils.add_box(hn, Vector3(0, 5.25, 0), Vector3(3.6, 0.14, 2.2), m_solar, false, false)
-		WorldBuilderUtils.add_box(hn, Vector3(-2.6, 2.1, 4.06), Vector3(1.6, 1.3, 0.1), m_win, false, false)
-		WorldBuilderUtils.add_box(hn, Vector3( 2.6, 2.1, 4.06), Vector3(1.6, 1.3, 0.1), m_win, false, false)
-		occluder_boxes.append(AABB(Vector3(hp.x - 5.0, g, hp.y - 3.8), Vector3(10.0, 4.1, 7.6)))
+		WorldBuilderUtils.add_building_trim(hn, 10.5, 4.2, 8.0, m_white, 0.44, -1.0)
+		var ridge_h := 1.95
+		if bool(h["hip"]):
+			WorldBuilderUtils.add_hip_roof(hn, Vector3(0.0, 4.2, 0.0), 10.5, 8.0, ridge_h, m_roof_r, 0.80, true)
+		else:
+			WorldBuilderUtils.add_pitched_gable_roof(hn, Vector3(0.0, 4.2, 0.0), 10.5, 8.0, ridge_h, m_roof_r, wall_m, 0.80, true, true)
+		# Front recessed wooden entrance door + porch canopy + steps (strictly <=0.48m depth -> local z=5.0 door 100% clear!)
+		WorldBuilderUtils.add_framed_doorway(hn, Vector3(0.0, 0.0, 4.0), 0.0, 1.65, 2.38, true, "wood", true, true, 0.48)
+		# Recessed framed shuttered windows on ALL 4 facades
+		WorldBuilderUtils.add_recessed_window(hn, Vector3(-3.15, 2.05,  4.0), 0.0, 1.45, 1.25, true, false, sh_key)
+		WorldBuilderUtils.add_recessed_window(hn, Vector3( 3.15, 2.05,  4.0), 0.0, 1.45, 1.25, true, false, sh_key)
+		WorldBuilderUtils.add_recessed_window(hn, Vector3(-2.75, 2.05, -4.0), PI,  1.50, 1.25, true, false, sh_key)
+		WorldBuilderUtils.add_recessed_window(hn, Vector3( 2.75, 2.05, -4.0), PI,  1.50, 1.25, true, false, sh_key)
+		WorldBuilderUtils.add_recessed_window(hn, Vector3( 5.25, 2.05,  0.0),  PI * 0.5, 1.50, 1.25, true, false, sh_key)
+		WorldBuilderUtils.add_recessed_window(hn, Vector3(-5.25, 2.05,  0.0), -PI * 0.5, 1.50, 1.25, true, false, sh_key)
+		# Tilted rooftop solar panel mounted flush along front roof slope
+		var slope_ang := atan2(ridge_h, 4.8)
+		var sp := WorldBuilderUtils.add_box(hn, Vector3(1.5, 4.2 + ridge_h * 0.56, 1.95), Vector3(3.2, 0.10, 1.95), m_solar, false, false)
+		sp.rotation.x = slope_ang
+		# Rooftop stainless steel water tank perched on tidy rear concrete deck + side wall AC unit
+		WorldBuilderUtils.add_box(hn, Vector3(-2.8, 4.85, -2.05), Vector3(2.2, 1.35, 1.85), m_white, false, false)
+		WorldBuilderUtils.add_rooftop_water_tank(hn, Vector3(-2.8, 5.52, -2.05), 0.0, 0.72)
+		WorldBuilderUtils.add_ac_unit(hn, Vector3(5.25, 2.55, -2.3), PI * 0.5)
 
-	# Truong Tieu Hoc Truong Sa (-142, -238)
+		var is_rot_90 := absf(sin(float(h["rot"]))) > 0.5
+		var occ_sx := 7.6 if is_rot_90 else 10.0
+		var occ_sz := 10.0 if is_rot_90 else 7.6
+		occluder_boxes.append(AABB(Vector3(hp.x - occ_sx * 0.5, g, hp.y - occ_sz * 0.5), Vector3(occ_sx, 4.1, occ_sz)))
+
+	# Truong Tieu Hoc Truong Sa (-142, -238) — 4-slope hipped red-tile roof, framed school entrance
+	# (door (-142, -232.6) = local (0, +5.4) 100% clear!), 4-sided shuttered windows & sign_school.png
 	var sch := Node3D.new()
 	sch.name = "TruongSaPrimarySchool"
 	sch.position = Vector3(-142.0, g, -238.0)
 	add_child(sch)
 	WorldBuilderUtils.add_box(sch, Vector3(0, 2.5, 0), Vector3(19.0, 5.0, 8.6), WorldBuilderUtils.get_mat("stucco_peach"), true, true)
-	WorldBuilderUtils.add_box(sch, Vector3(0, 5.5, 0), Vector3(20.6, 1.1, 9.8), m_roof_r, false, true)
+	WorldBuilderUtils.add_building_trim(sch, 19.0, 5.0, 8.6, m_white, 0.50, -1.0)
+	WorldBuilderUtils.add_hip_roof(sch, Vector3(0.0, 5.0, 0.0), 19.0, 8.6, 2.35, m_roof_r, 0.95, true)
+	WorldBuilderUtils.add_framed_doorway(sch, Vector3(0.0, 0.0, 4.3), 0.0, 2.2, 2.52, true, "wood", false, true, 0.54)
+	WorldBuilderUtils.add_framed_sign(sch, Vector3(0.0, 3.88, 4.34), Vector2(6.0, 1.50), "signs/sign_school.png", 0.0, m_gold)
+	for wx in [-6.8, -3.5, 3.5, 6.8]:
+		WorldBuilderUtils.add_recessed_window(sch, Vector3(wx, 2.35,  4.3), 0.0, 1.75, 1.45, true, false, "shutter_green")
 	for wx in [-6.0, -2.0, 2.0, 6.0]:
-		WorldBuilderUtils.add_box(sch, Vector3(wx, 2.4, 4.36), Vector3(2.0, 1.5, 0.1), m_win, false, false)
+		WorldBuilderUtils.add_recessed_window(sch, Vector3(wx, 2.35, -4.3), PI,  1.75, 1.45, true, false, "shutter_green")
+	WorldBuilderUtils.add_recessed_window(sch, Vector3( 9.5, 2.35, 0.0),  PI * 0.5, 1.75, 1.45, true, false, "shutter_green")
+	WorldBuilderUtils.add_recessed_window(sch, Vector3(-9.5, 2.35, 0.0), -PI * 0.5, 1.75, 1.45, true, false, "shutter_green")
+	WorldBuilderUtils.add_box(sch, Vector3(-6.2, 5.55, -2.2), Vector3(2.4, 1.35, 2.0), m_white, false, false)
+	WorldBuilderUtils.add_rooftop_water_tank(sch, Vector3(-6.2, 6.22, -2.2), 0.0, 0.85)
+	WorldBuilderUtils.add_ac_unit(sch, Vector3( 9.5, 2.8, -2.5),  PI * 0.5)
+	WorldBuilderUtils.add_ac_unit(sch, Vector3(-9.5, 2.8, -2.5), -PI * 0.5)
 	occluder_boxes.append(AABB(Vector3(-151.0, g, -242.0), Vector3(18.0, 4.8, 8.2)))
 
-	# Tram Y Te Quan Dan Y cleanly at (-124, -168) — 100% clear of N-S avenue x in [-145.8, -138.2]!
+	# Tram Y Te Quan Dan Y (-124, -168) — 4-slope hipped blue roof, West glazed clinic door
+	# (door (-132, -168) = local (-8.0, 0) 100% clear!), sign_medical_clinic.png & 4-sided windows
 	var med := Node3D.new()
 	med.name = "MedicalClinic"
 	med.position = Vector3(-124.0, g, -168.0)
 	add_child(med)
 	WorldBuilderUtils.add_box(med, Vector3(0, 2.5, 0), Vector3(14.0, 5.0, 10.0), m_white, true, true)
-	WorldBuilderUtils.add_box(med, Vector3(0, 5.45, 0), Vector3(15.4, 0.95, 11.2), m_roof_b, false, true)
-	# Red medical cross on West & North facades
-	WorldBuilderUtils.add_box(med, Vector3(-7.08, 3.3, 0), Vector3(0.12, 1.8, 0.55), m_red, false, false)
-	WorldBuilderUtils.add_box(med, Vector3(-7.08, 3.3, 0), Vector3(0.12, 0.55, 1.8), m_red, false, false)
-	WorldBuilderUtils.add_box(med, Vector3(0, 3.3, -5.08), Vector3(1.8, 0.55, 0.12), m_red, false, false)
-	WorldBuilderUtils.add_box(med, Vector3(0, 3.3, -5.08), Vector3(0.55, 1.8, 0.12), m_red, false, false)
+	WorldBuilderUtils.add_building_trim(med, 14.0, 5.0, 10.0, WorldBuilderUtils.get_mat("granite_plinth"), 0.50, -1.0)
+	WorldBuilderUtils.add_hip_roof(med, Vector3(0.0, 5.0, 0.0), 14.0, 10.0, 2.20, m_roof_b, 0.90, true)
+	WorldBuilderUtils.add_framed_doorway(med, Vector3(-7.0, 0.0, 0.0), -PI * 0.5, 2.1, 2.48, true, "glass", false, true, 0.48)
+	WorldBuilderUtils.add_framed_sign(med, Vector3(-7.04, 3.86, 0.0), Vector2(5.2, 1.30), "signs/sign_medical_clinic.png", -PI * 0.5, m_red)
+	# Crisp sculpted red medical cross on North & South facades
+	for sz_sign in [-1.0, 1.0]:
+		WorldBuilderUtils.add_box(med, Vector3(0.0, 3.65, sz_sign * 5.08), Vector3(1.65, 0.48, 0.12), m_red, false, false)
+		WorldBuilderUtils.add_box(med, Vector3(0.0, 3.65, sz_sign * 5.08), Vector3(0.48, 1.65, 0.12), m_red, false, false)
+	for wz in [-3.3, 3.3]:
+		WorldBuilderUtils.add_recessed_window(med, Vector3(-7.0, 2.30, wz), -PI * 0.5, 1.45, 1.35, false, true)
+		WorldBuilderUtils.add_recessed_window(med, Vector3( 7.0, 2.30, wz),  PI * 0.5, 1.65, 1.35, false, true)
+	for wx in [-4.0, 4.0]:
+		WorldBuilderUtils.add_recessed_window(med, Vector3(wx, 2.30, -5.0), PI,  1.65, 1.35, false, true)
+		WorldBuilderUtils.add_recessed_window(med, Vector3(wx, 2.30,  5.0), 0.0, 1.65, 1.35, false, true)
+	WorldBuilderUtils.add_box(med, Vector3(4.2, 5.55, 2.6), Vector3(2.4, 1.35, 2.0), m_white, false, false)
+	WorldBuilderUtils.add_rooftop_water_tank(med, Vector3(4.2, 6.22, 2.6), 0.0, 0.82)
+	WorldBuilderUtils.add_ac_unit(med, Vector3(7.0, 2.6, 0.0), PI * 0.5)
+	WorldBuilderUtils.add_ac_unit(med, Vector3(0.0, 1.8, 5.0), 0.0)
 	occluder_boxes.append(AABB(Vector3(-131.0, g, -173.0), Vector3(14.0, 4.8, 10.0)))
 
 	# Vuon Rau Tang Gia (-94, -246)
@@ -362,34 +466,80 @@ func _build_residential_town_roads_and_buildings() -> void:
 		for pz in [-6.5, 6.5]:
 			WorldBuilderUtils.add_box(veg, Vector3(px, 1.4, pz), Vector3(0.18, 2.8, 0.18), m_wood, false, false)
 
-	# Nha Van Hoa & Thu Vien (-218, -218)
+	# Nha Van Hoa & Thu Vien (-218, -218) — Formal 4-slope hipped red-tile roof, East double door
+	# (door (-209, -218) = local (+9.0, 0) 100% clear!), sign_cultural_hall.png & 4-sided windows
 	var cul := Node3D.new()
 	cul.name = "CulturalHallLibrary"
 	cul.position = Vector3(-218.0, g, -218.0)
 	add_child(cul)
 	WorldBuilderUtils.add_box(cul, Vector3(0, 3.0, 0), Vector3(16.0, 6.0, 12.0), WorldBuilderUtils.get_mat("stucco_cream"), true, true)
-	WorldBuilderUtils.add_box(cul, Vector3(0, 6.55, 0), Vector3(18.0, 1.2, 13.8), m_roof_r, false, true)
-	WorldBuilderUtils.add_box(cul, Vector3(8.08, 3.0, 0), Vector3(0.12, 2.0, 5.2), m_win, false, false)
+	WorldBuilderUtils.add_building_trim(cul, 16.0, 6.0, 12.0, m_white, 0.55, -1.0)
+	WorldBuilderUtils.add_hip_roof(cul, Vector3(0.0, 6.0, 0.0), 16.0, 12.0, 2.65, m_roof_r, 1.0, true)
+	WorldBuilderUtils.add_framed_doorway(cul, Vector3(8.0, 0.0, 0.0), PI * 0.5, 2.5, 2.75, true, "wood", true, true, 0.48)
+	WorldBuilderUtils.add_framed_sign(cul, Vector3(8.05, 4.78, 0.0), Vector2(6.4, 1.60), "signs/sign_cultural_hall.png", PI * 0.5, m_gold)
+	for wz in [-3.9, 3.9]:
+		WorldBuilderUtils.add_recessed_window(cul, Vector3( 8.0, 2.75, wz),  PI * 0.5, 1.65, 1.65, true, false)
+		WorldBuilderUtils.add_recessed_window(cul, Vector3(-8.0, 2.75, wz), -PI * 0.5, 1.65, 1.65, true, false)
+	for wx in [-4.5, 0.0, 4.5]:
+		WorldBuilderUtils.add_recessed_window(cul, Vector3(wx, 2.75,  6.0), 0.0, 1.85, 1.65, true, false)
+		WorldBuilderUtils.add_recessed_window(cul, Vector3(wx, 2.75, -6.0), PI,  1.85, 1.65, true, false)
+	WorldBuilderUtils.add_box(cul, Vector3(-4.8, 6.65, -3.2), Vector3(2.4, 1.4, 2.0), m_white, false, false)
+	WorldBuilderUtils.add_rooftop_water_tank(cul, Vector3(-4.8, 7.35, -3.2), 0.0, 0.85)
+	WorldBuilderUtils.add_ac_unit(cul, Vector3( 0.0, 1.5, -6.0), PI)
+	WorldBuilderUtils.add_ac_unit(cul, Vector3(-8.0, 2.6,  0.0), -PI * 0.5)
 	occluder_boxes.append(AABB(Vector3(-226.0, g, -224.0), Vector3(16.0, 5.8, 12.0)))
 
-	# Quan Nuoc & Tap Hoa Quan Dan (-218, -172)
+	# Quan Nuoc & Tap Hoa Quan Dan (-218, -172) — Pitched coastal roof, cozy East awning,
+	# framed shop door (door (-210.8, -172) = local (+7.2, 0) 100% clear!), sign_town_cafe.png & 4-sided windows
 	var cafe := Node3D.new()
 	cafe.name = "TownCafeShop"
 	cafe.position = Vector3(-218.0, g, -172.0)
 	add_child(cafe)
-	WorldBuilderUtils.add_box(cafe, Vector3(0, 2.2, 0), Vector3(12.0, 4.4, 9.0), WorldBuilderUtils.get_mat("stucco_sky"), true, true)
-	WorldBuilderUtils.add_box(cafe, Vector3(0, 4.8, 0), Vector3(13.6, 0.85, 10.6), m_roof_b, false, true)
-	# Outdoor awning facing East lane
-	var awn := WorldBuilderUtils.add_box(cafe, Vector3(7.4, 3.0, 0), Vector3(3.4, 0.18, 8.6), m_red, false, false)
+	var m_sky := WorldBuilderUtils.get_mat("stucco_sky")
+	WorldBuilderUtils.add_box(cafe, Vector3(0, 2.2, 0), Vector3(12.0, 4.4, 9.0), m_sky, true, true)
+	WorldBuilderUtils.add_building_trim(cafe, 12.0, 4.4, 9.0, m_white, 0.42, -1.0)
+	WorldBuilderUtils.add_pitched_gable_roof(cafe, Vector3(0.0, 4.4, 0.0), 12.0, 9.0, 1.85, m_roof_b, m_sky, 0.85, true, true)
+	WorldBuilderUtils.add_framed_doorway(cafe, Vector3(6.0, 0.0, 0.0), PI * 0.5, 2.0, 2.40, true, "wood", false, true, 0.48)
+	# Overhead striped coastal cafe awning & crisp signboard above
+	var awn := WorldBuilderUtils.add_box(cafe, Vector3(7.15, 2.78, 0.0), Vector3(2.4, 0.12, 8.6), m_red, false, false)
 	awn.rotation.z = -0.22
+	WorldBuilderUtils.add_box(cafe, Vector3(8.30, 2.46, 0.0), Vector3(0.10, 0.22, 8.6), m_white, false, false)
+	WorldBuilderUtils.add_framed_sign(cafe, Vector3(6.05, 3.78, 0.0), Vector2(4.6, 1.15), "signs/sign_town_cafe.png", PI * 0.5, m_gold)
+	for wz in [-2.85, 2.85]:
+		WorldBuilderUtils.add_recessed_window(cafe, Vector3( 6.0, 2.0, wz),  PI * 0.5, 1.45, 1.25, true, false, "wood_door")
+		WorldBuilderUtils.add_recessed_window(cafe, Vector3(-6.0, 2.0, wz), -PI * 0.5, 1.45, 1.25, true, false, "wood_door")
+	for wx in [-3.0, 3.0]:
+		WorldBuilderUtils.add_recessed_window(cafe, Vector3(wx, 2.0,  4.5), 0.0, 1.55, 1.25, true, false, "wood_door")
+		WorldBuilderUtils.add_recessed_window(cafe, Vector3(wx, 2.0, -4.5), PI,  1.55, 1.25, true, false, "wood_door")
+	WorldBuilderUtils.add_box(cafe, Vector3(-3.4, 4.85, -2.2), Vector3(2.2, 1.3, 1.9), m_white, false, false)
+	WorldBuilderUtils.add_rooftop_water_tank(cafe, Vector3(-3.4, 5.50, -2.2), 0.0, 0.75)
+	WorldBuilderUtils.add_ac_unit(cafe, Vector3(-6.0, 2.5, 0.0), -PI * 0.5)
 
-	# Tram Khi Tuong Thuy Van (-174, -257) — clean of 1.05km jogging track, with spinning 3-cup anemometer!
+	# Tram Khi Tuong Thuy Van (-174, -257) — Pitched blue roof, framed technical door
+	# (door (-174, -252.8) = local (0, +4.2) 100% clear!), sign_meteo_station.png,
+	# 4-sided windows, Stevenson weather box & spinning 3-cup anemometer!
 	var met := Node3D.new()
 	met.name = "MeteoStation"
-	met.position = Vector3(-174.0, g, -257.0)
+	met.position = Vector3(-174.0, py, -257.0)
 	add_child(met)
 	WorldBuilderUtils.add_box(met, Vector3(0, 2.0, 0), Vector3(8.4, 4.0, 6.4), m_white, true, true)
-	WorldBuilderUtils.add_box(met, Vector3(0, 4.35, 0), Vector3(9.4, 0.7, 7.4), m_roof_b, false, true)
+	WorldBuilderUtils.add_building_trim(met, 8.4, 4.0, 6.4, WorldBuilderUtils.get_mat("navy_steel"), 0.40, -1.0)
+	WorldBuilderUtils.add_pitched_gable_roof(met, Vector3(0.0, 4.0, 0.0), 8.4, 6.4, 1.55, m_roof_b, m_white, 0.65, true, true)
+	WorldBuilderUtils.add_framed_doorway(met, Vector3(0.0, 0.0, 3.2), 0.0, 1.65, 2.25, false, "glass", false, true, 0.42)
+	WorldBuilderUtils.add_framed_sign(met, Vector3(0.0, 3.26, 3.24), Vector2(4.4, 1.10), "signs/sign_meteo_station.png", 0.0, m_white)
+	WorldBuilderUtils.add_recessed_window(met, Vector3(-2.6, 1.95,  3.2), 0.0, 1.25, 1.15, false, true)
+	WorldBuilderUtils.add_recessed_window(met, Vector3( 2.6, 1.95,  3.2), 0.0, 1.25, 1.15, false, true)
+	WorldBuilderUtils.add_recessed_window(met, Vector3(-2.2, 1.95, -3.2), PI,  1.35, 1.15, false, false)
+	WorldBuilderUtils.add_recessed_window(met, Vector3( 2.2, 1.95, -3.2), PI,  1.35, 1.15, false, false)
+	WorldBuilderUtils.add_recessed_window(met, Vector3( 4.2, 1.95,  0.0),  PI * 0.5, 1.35, 1.15, false, false)
+	WorldBuilderUtils.add_recessed_window(met, Vector3(-4.2, 1.95,  0.0), -PI * 0.5, 1.35, 1.15, false, false)
+	WorldBuilderUtils.add_ac_unit(met, Vector3(-4.2, 2.3, -1.8), -PI * 0.5)
+	# Classic white louvered Stevenson meteorological shelter box beside anemometer mast
+	WorldBuilderUtils.add_box(met, Vector3(5.6, 1.45, -2.0), Vector3(0.95, 0.85, 0.95), m_white, false, false)
+	WorldBuilderUtils.add_box(met, Vector3(5.6, 1.94, -2.0), Vector3(1.15, 0.14, 1.15), m_roof_b, false, false)
+	for lx in [-0.36, 0.36]:
+		for lz in [-0.36, 0.36]:
+			WorldBuilderUtils.add_box(met, Vector3(5.6 + lx, 0.52, -2.0 + lz), Vector3(0.08, 1.04, 0.08), m_white, false, false)
 	# Anemometer wind mast
 	WorldBuilderUtils.add_cylinder(met, Vector3(5.4, 4.6, 0), 0.10, 0.16, 9.2, m_white, true, false, 8)
 	var rotor := Node3D.new()
@@ -410,22 +560,41 @@ func _build_residential_town_roads_and_buildings() -> void:
 	sro.name = "SolarAndROStation"
 	sro.position = Vector3(-242.0, g, -246.0)
 	add_child(sro)
-	WorldBuilderUtils.add_box(sro, Vector3(-6.0, 1.9, -4.0), Vector3(7.0, 3.8, 5.6), m_white, true, true)
+	var ro_house := Node3D.new()
+	ro_house.position = Vector3(-6.0, 0.0, -4.0)
+	sro.add_child(ro_house)
+	WorldBuilderUtils.add_box(ro_house, Vector3(0.0, 1.9, 0.0), Vector3(7.0, 3.8, 5.6), m_white, true, true)
+	WorldBuilderUtils.add_building_trim(ro_house, 7.0, 3.8, 5.6, WorldBuilderUtils.get_mat("navy_steel"), 0.38, -1.0)
+	WorldBuilderUtils.add_pitched_gable_roof(ro_house, Vector3(0.0, 3.8, 0.0), 7.0, 5.6, 1.35, m_metal, m_white, 0.60, true, true)
+	WorldBuilderUtils.add_framed_doorway(ro_house, Vector3(0.0, 0.0, 2.8), 0.0, 1.5, 2.2, false, "steel", true, true, 0.40)
+	WorldBuilderUtils.add_recessed_window(ro_house, Vector3( 3.5, 2.0, 0.0),  PI * 0.5, 1.3, 1.1, false, false)
+	WorldBuilderUtils.add_recessed_window(ro_house, Vector3(-3.5, 2.0, 0.0), -PI * 0.5, 1.3, 1.1, false, false)
+	WorldBuilderUtils.add_ac_unit(ro_house, Vector3(0.0, 2.2, -2.8), PI)
 	# 2 Stainless steel RO desalination tanks
 	WorldBuilderUtils.add_cylinder(sro, Vector3(2.0, 2.6, -5.0), 1.85, 1.85, 5.2, m_steel, true, true, 14)
 	WorldBuilderUtils.add_cylinder(sro, Vector3(6.8, 2.6, -5.0), 1.85, 1.85, 5.2, m_steel, true, true, 14)
-	# MultiMeshInstance3D: 18 tilted Solar Panels in 3 neat rows
+	# MultiMeshInstance3D: 18 tilted Solar Panels + 36 steel support legs (2 draw calls total!)
 	var panel_mesh := BoxMesh.new()
 	panel_mesh.size = Vector3(2.4, 0.12, 1.45)
 	panel_mesh.material = m_solar
 	var p_xforms: Array[Transform3D] = []
+	var post_xforms: Array[Transform3D] = []
 	var tilt := Basis.from_euler(Vector3(0.36, 0.0, 0.0))
 	for row in range(3):
 		for col in range(6):
 			var px := -7.5 + float(col) * 3.0
 			var pz := 1.5 + float(row) * 2.8
 			p_xforms.append(Transform3D(tilt, Vector3(px, 1.15, pz)))
+			post_xforms.append(Transform3D(Basis.IDENTITY, Vector3(px - 0.85, 0.56, pz)))
+			post_xforms.append(Transform3D(Basis.IDENTITY, Vector3(px + 0.85, 0.56, pz)))
 	WorldBuilderUtils.create_multimesh(sro, "SolarPanelsMultiMesh", panel_mesh, p_xforms, false, 360.0)
+	var post_mesh := CylinderMesh.new()
+	post_mesh.top_radius = 0.075
+	post_mesh.bottom_radius = 0.09
+	post_mesh.height = 1.12
+	post_mesh.radial_segments = 6
+	post_mesh.material = m_steel
+	WorldBuilderUtils.create_multimesh(sro, "SolarPanelPostsMultiMesh", post_mesh, post_xforms, false, 300.0)
 	# Invisible single bounding collider around solar array so NPCs route around panels cleanly
 	var solar_col_body := StaticBody3D.new()
 	solar_col_body.collision_layer = 1

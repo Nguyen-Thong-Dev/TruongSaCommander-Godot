@@ -2,12 +2,13 @@ extends Node3D
 class_name MeteoStationInterior
 
 ## Hydro-Meteorological Station ("Trạm Khí Tượng Thủy Văn Trường Sa" — building_id: "meteo_station")
-## 10m x 8m x 3.5m weather monitoring lab featuring:
-## - Live SubViewport Barometer / Wind / Wave / Storm Warning Monitor (512x256, throttled ~10 Hz)
-##   synced directly to GameState.weather, GameState.wind_strength, GameState.wave_height & GameState.get_time_string()
-## - Smoothly rotating paper-drum Barograph Cylinder inside brass/glass vitrine
-## - Weather Radio Telemetry Desk with interactable "meteo_forecast" returning live forecast toast
-## - LightmapGI + 2 non-shadow OmniLight3D + InteriorWorldEnvironment, 2 ActivitySlots & Exit Door ("exit_to_island").
+## V2.0 Phase 4 Overhaul (10m x 8m x 3.5m, Metal iOS 60 FPS):
+## - ZERO LightmapGI! Crisp lab soft-shadow OmniLight3D + ocean-sky bounce fill via InteriorVisualUtils
+## - Live time-of-day/weather Scenic Coastal Windows (reacting live to rain & tropical storm streaks!)
+## - Detailed framed Synoptic East Sea Isobar & Typhoon Wall Chart (art_meteo_chart.png) beside drill board
+## - Dual Live Telemetry Monitors (North Wall main SubViewport + desk auxiliary monitor) synced to GameState
+## - Smoothly rotating brass/glass paper-drum Barograph & wind-responsive ink stylus + VHF Radio rack + ceiling fan!
+## - Preserves "meteo_forecast", "trigger_storm_event", "exit_to_island" & 2 ActivitySlots!
 
 const ROOM_W: float = 10.0
 const ROOM_D: float = 8.0
@@ -24,6 +25,7 @@ var _game_state: Node = null
 var _meteo_canvas: Control = null
 var _barograph_drum: Node3D = null
 var _barograph_needle: Node3D = null
+var _fan_rotor: Node3D = null
 var _anim_t: float = 0.0
 var _redraw_accum: float = 0.0
 
@@ -37,7 +39,6 @@ var _m_glass: StandardMaterial3D = null
 var _m_drum_paper: StandardMaterial3D = null
 var _m_led_white: StandardMaterial3D = null
 var _m_radio_glow: StandardMaterial3D = null
-var _m_window_sky: StandardMaterial3D = null
 
 
 class MeteoMonitorCanvas extends Control:
@@ -54,7 +55,6 @@ class MeteoMonitorCanvas extends Control:
 		var sz := size
 		draw_rect(Rect2(Vector2.ZERO, sz), Color(0.03, 0.08, 0.13))
 
-		# Header Banner (flashes urgent crimson during storm, teal-blue during calm/rain)
 		var is_storm := (weather_key == "storm" or storm_val > 0.55)
 		var hdr_col := Color(0.76, 0.12, 0.10) if (is_storm and int(phase_t * 3.0) % 2 == 0) else (Color(0.55, 0.14, 0.12) if is_storm else Color(0.06, 0.28, 0.44))
 		draw_rect(Rect2(8, 8, sz.x - 16, 34), hdr_col)
@@ -62,13 +62,11 @@ class MeteoMonitorCanvas extends Control:
 		draw_string(font, Vector2(18, 30), hdr_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 15, Color(1.0, 0.96, 0.80))
 		draw_string(font, Vector2(sz.x - 68, 30), clock_str, HORIZONTAL_ALIGNMENT_LEFT, -1, 15, Color(0.55, 0.98, 1.0))
 
-		# Left Column: Analog Barometer Dial (hPa reacting to storm_val)
 		var hpa := lerpf(1014.5, 974.0, clampf(storm_val * 0.85 + (0.28 if weather_key == "rain" else 0.0), 0.0, 1.0))
 		var dial_c := Vector2(96.0, 132.0)
 		var dial_r := 54.0
 		draw_circle(dial_c, dial_r, Color(0.05, 0.13, 0.20))
 		draw_arc(dial_c, dial_r, 0.0, TAU, 36, Color(0.28, 0.84, 0.96), 2.2)
-		# Pressure zone arcs (low red -> normal green -> high cyan)
 		draw_arc(dial_c, dial_r - 7.0, PI * 0.8, PI * 1.25, 14, Color(0.95, 0.26, 0.20), 4.0)
 		draw_arc(dial_c, dial_r - 7.0, PI * 1.25, PI * 1.85, 16, Color(0.26, 0.92, 0.56), 4.0)
 		var norm_p := clampf((hpa - 965.0) / 60.0, 0.0, 1.0)
@@ -78,7 +76,6 @@ class MeteoMonitorCanvas extends Control:
 		draw_string(font, Vector2(46, 206), "%.1f hPa" % hpa, HORIZONTAL_ALIGNMENT_LEFT, -1, 15, Color(1.0, 0.90, 0.42))
 		draw_string(font, Vector2(54, 224), "KHI AP KE", HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(0.68, 0.86, 0.94))
 
-		# Right Column: Live Wind, Wave & Animated Ocean Swell Waveform
 		var wind_ms := wind_val * 14.0
 		var wind_kt := wind_ms * 1.9438
 		var beaufort := clampi(int(round(wind_ms / 2.6)) + 1, 1, 10)
@@ -86,7 +83,6 @@ class MeteoMonitorCanvas extends Control:
 		draw_string(font, Vector2(180, 100), "GIO BIEN  : %.1f m/s (%.0f kt · Cap %d)" % [wind_ms, wind_kt, beaufort], HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color(0.86, 0.95, 1.0))
 		draw_string(font, Vector2(180, 124), "DO CAO SONG: %.2f m  |  TAM NHIN: %s" % [wave_val, "2 km" if is_storm else ("6 km" if weather_key == "rain" else "18 km")], HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color(0.45, 0.92, 1.0))
 
-		# Animated Ocean Swell Waveform Box
 		var gx := 180.0
 		var gy := 142.0
 		var gw := 312.0
@@ -115,18 +111,19 @@ func _ready() -> void:
 	_build_spawn_and_exit()
 	_build_live_meteo_monitor_and_desk()
 	_build_rotating_barograph_and_radio()
-	_build_typhoon_chart_and_instruments()
+	_build_typhoon_chart_and_windows()
 	_update_live_monitor()
 
 
 func _process(delta: float) -> void:
 	_anim_t += delta
-	# Smoothly rotate paper-drum barograph cylinder & oscillate ink stylus with live wind
 	if _barograph_drum != null:
 		_barograph_drum.rotation.y += delta * 0.45
 	if _barograph_needle != null:
 		var wind_v: float = float(_game_state.get("wind_strength")) if _game_state != null else 0.45
 		_barograph_needle.rotation.z = sin(_anim_t * (2.2 + wind_v * 2.5)) * (0.04 + wind_v * 0.05)
+	if _fan_rotor != null:
+		_fan_rotor.rotation.y = fposmod(_fan_rotor.rotation.y + delta * 2.2, TAU)
 
 	_redraw_accum += delta
 	if _redraw_accum >= SCREEN_REDRAW_INTERVAL:
@@ -217,124 +214,21 @@ func trigger_room_interact(action_id: String) -> Dictionary:
 
 
 func _init_materials() -> void:
-	_m_floor_tile = _make_mat(Color(0.78, 0.81, 0.83), 0.42)
-	_m_wall_sky = _make_mat(Color(0.84, 0.90, 0.95), 0.80)
-	_m_wall_trim = _make_mat(Color(0.18, 0.36, 0.54), 0.68)
-	_m_ceiling = _make_mat(Color(0.95, 0.97, 0.98), 0.84)
-	_m_desk_lab = _make_mat(Color(0.30, 0.36, 0.42), 0.52, 0.20)
-	_m_steel = _make_mat(Color(0.74, 0.79, 0.84), 0.30, 0.58)
-	_m_drum_paper = _make_mat(Color(0.96, 0.93, 0.82), 0.84)
+	_m_floor_tile = InteriorVisualUtils.make_pbr_mat("tile_floor_vn", Color(0.95, 0.97, 0.98), Vector3(0.55, 0.55, 0.55), 0.60, 0.38)
+	_m_wall_sky = InteriorVisualUtils.make_pbr_mat("stucco_white", Color(0.84, 0.91, 0.96), Vector3(0.30, 0.30, 0.30), 0.22, 0.86)
+	_m_wall_trim = InteriorVisualUtils.make_pbr_mat("stucco_white", Color(0.20, 0.40, 0.58), Vector3(0.35, 0.35, 0.35), 0.24, 0.68)
+	_m_ceiling = InteriorVisualUtils.make_pbr_mat("stucco_white", Color(0.96, 0.98, 0.99), Vector3(0.28, 0.28, 0.28), 0.14, 0.90)
+	_m_desk_lab = InteriorVisualUtils.make_pbr_mat("naval_steel", Color(0.62, 0.70, 0.78), Vector3(0.60, 0.60, 0.60), 0.52, 0.46, 0.24)
+	_m_steel = WorldBuilderUtils.get_mat("stainless")
+	_m_drum_paper = InteriorVisualUtils.make_fabric_mat(Color(0.96, 0.93, 0.82), 0.86)
 
 	_m_glass = StandardMaterial3D.new()
 	_m_glass.albedo_color = Color(0.76, 0.92, 0.98, 0.24)
-	_m_glass.roughness = 0.08
+	_m_glass.roughness = 0.06
 	_m_glass.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 
-	_m_led_white = StandardMaterial3D.new()
-	_m_led_white.albedo_color = Color(0.98, 0.99, 1.0)
-	_m_led_white.emission_enabled = true
-	_m_led_white.emission = Color(0.94, 0.98, 1.0)
-	_m_led_white.emission_energy_multiplier = 2.4
-
-	_m_radio_glow = StandardMaterial3D.new()
-	_m_radio_glow.albedo_color = Color(0.20, 0.95, 0.55)
-	_m_radio_glow.emission_enabled = true
-	_m_radio_glow.emission = Color(0.18, 0.96, 0.50)
-	_m_radio_glow.emission_energy_multiplier = 2.2
-
-	_m_window_sky = StandardMaterial3D.new()
-	_m_window_sky.albedo_color = Color(0.68, 0.88, 0.97)
-	_m_window_sky.emission_enabled = true
-	_m_window_sky.emission = Color(0.72, 0.88, 0.96)
-	_m_window_sky.emission_energy_multiplier = 0.85
-
-
-func _make_mat(col: Color, rough: float = 0.78, metal: float = 0.0) -> StandardMaterial3D:
-	var m := StandardMaterial3D.new()
-	m.albedo_color = col
-	m.roughness = rough
-	m.metallic = metal
-	return m
-
-
-func _add_static_box(
-	parent: Node3D,
-	pos: Vector3,
-	size: Vector3,
-	mat: Material,
-	with_collider: bool = true,
-	node_name: String = ""
-) -> Node3D:
-	var bm := BoxMesh.new()
-	bm.size = size
-	bm.material = mat
-	var mi := MeshInstance3D.new()
-	mi.mesh = bm
-	mi.gi_mode = GeometryInstance3D.GI_MODE_STATIC
-	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-
-	if with_collider:
-		var body := StaticBody3D.new()
-		if not node_name.is_empty():
-			body.name = node_name
-		body.position = pos
-		body.collision_layer = 1
-		body.collision_mask = 0
-		body.add_child(mi)
-		var col := CollisionShape3D.new()
-		var shape := BoxShape3D.new()
-		shape.size = size
-		col.shape = shape
-		body.add_child(col)
-		parent.add_child(body)
-		return body
-
-	if not node_name.is_empty():
-		mi.name = node_name
-	mi.position = pos
-	parent.add_child(mi)
-	return mi
-
-
-func _add_static_cyl(
-	parent: Node3D,
-	pos: Vector3,
-	top_r: float,
-	bot_r: float,
-	height: float,
-	mat: Material,
-	with_collider: bool = false,
-	radial_segs: int = 12
-) -> Node3D:
-	var cm := CylinderMesh.new()
-	cm.top_radius = top_r
-	cm.bottom_radius = bot_r
-	cm.height = height
-	cm.radial_segments = radial_segs
-	cm.material = mat
-	var mi := MeshInstance3D.new()
-	mi.mesh = cm
-	mi.gi_mode = GeometryInstance3D.GI_MODE_STATIC
-	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-
-	if with_collider:
-		var body := StaticBody3D.new()
-		body.position = pos
-		body.collision_layer = 1
-		body.collision_mask = 0
-		body.add_child(mi)
-		var col := CollisionShape3D.new()
-		var shape := CylinderShape3D.new()
-		shape.radius = maxf(top_r, bot_r)
-		shape.height = height
-		col.shape = shape
-		body.add_child(col)
-		parent.add_child(body)
-		return body
-
-	mi.position = pos
-	parent.add_child(mi)
-	return mi
+	_m_led_white = InteriorVisualUtils.make_emissive_mat(Color(0.98, 0.99, 1.0), Color(0.94, 0.98, 1.0), 2.3)
+	_m_radio_glow = InteriorVisualUtils.make_emissive_mat(Color(0.20, 0.96, 0.56), Color(0.16, 1.0, 0.52), 2.2)
 
 
 func _register_slot(slot_name: String, activity: String, pos: Vector3, rot_y: float) -> void:
@@ -366,38 +260,41 @@ func _register_interactable(action_id: String, prompt: String, pos: Vector3, rad
 
 
 func _setup_lighting_and_environment() -> void:
-	var lm := LightmapGI.new()
-	lm.name = "LightmapGI"
-	lm.interior = true
-	lm.bounces = 2
-	lm.quality = LightmapGI.BAKE_QUALITY_LOW
-	lm.use_denoiser = true
-	add_child(lm)
+	# Clean maritime weather-ops lab environment (ZERO LightmapGI!)
+	InteriorVisualUtils.setup_interior_environment(
+		self,
+		Color(0.10, 0.14, 0.17),
+		Color(0.74, 0.82, 0.88),
+		0.34,
+		0.40,
+		0.10
+	)
 
-	var env := Environment.new()
-	env.background_mode = Environment.BG_COLOR
-	env.background_color = Color(0.11, 0.14, 0.17)
-	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	env.ambient_light_color = Color(0.62, 0.68, 0.74)
-	env.ambient_light_energy = 0.74
-	env.tonemap_mode = Environment.TONE_MAPPER_ACES
-	var we := WorldEnvironment.new()
-	we.name = "InteriorWorldEnvironment"
-	we.environment = env
-	add_child(we)
+	# 1 Primary Clean Soft-Shadow OmniLight3D + 1 Ocean-Sky Window Bounce Fill
+	InteriorVisualUtils.add_shadow_omni_light(
+		self,
+		Vector3(0.0, 3.05, -0.45),
+		Color(0.96, 0.99, 1.0),
+		2.05,
+		14.5,
+		2.0,
+		1.08
+	)
+	InteriorVisualUtils.add_fill_omni_light(
+		self,
+		Vector3(-2.60, 2.75, 1.10),
+		Color(0.84, 0.94, 1.0),
+		0.85,
+		12.5,
+		1.06
+	)
 
-	# 2 Bright Lab Non-Shadow OmniLight3D (BAKE_STATIC) + Emissive LED Ceiling Panels
-	for lx: float in [-2.0, 2.0]:
-		var l := OmniLight3D.new()
-		l.name = "MeteoLight_%d" % int(lx + 5.0)
-		l.position = Vector3(lx, 3.10, -0.2)
-		l.light_color = Color(0.95, 0.98, 1.0)
-		l.light_energy = 1.48
-		l.omni_range = 16.0
-		l.shadow_enabled = false
-		l.light_bake_mode = Light3D.BAKE_STATIC
-		add_child(l)
-		_add_static_box(self, Vector3(lx, ROOM_H - 0.04, -0.2), Vector3(1.80, 0.06, 0.65), _m_led_white, false)
+	# 2 Recessed Lab LED Ceiling Panels + Coastal Ceiling Fan
+	var m_white := WorldBuilderUtils.get_mat("white_paint")
+	for lx: float in [-2.35, 2.35]:
+		InteriorVisualUtils.add_box(self, Vector3(lx, ROOM_H - 0.04, -0.35), Vector3(1.88, 0.06, 0.72), m_white, false, false)
+		InteriorVisualUtils.add_box(self, Vector3(lx, ROOM_H - 0.06, -0.35), Vector3(1.74, 0.04, 0.58), _m_led_white, false, false)
+	_fan_rotor = InteriorVisualUtils.add_ceiling_fan(self, Vector3(0.0, ROOM_H, 0.45), m_white)
 
 
 func _build_room_shell() -> void:
@@ -408,26 +305,30 @@ func _build_room_shell() -> void:
 	var hw := ROOM_W * 0.5 # 5.0
 	var hd := ROOM_D * 0.5 # 4.0
 	var wt := 0.36
+	var m_white := WorldBuilderUtils.get_mat("white_paint")
 
-	# Sealed Floor top strictly at Y = 0.0
-	_add_static_box(shell, Vector3(0.0, -0.20, 0.0), Vector3(ROOM_W + wt * 2.0, 0.40, ROOM_D + wt * 2.0), _m_floor_tile, true, "Floor")
+	# Sealed Tiled Floor strictly at Y = 0.0 (cast_shadow = false)
+	InteriorVisualUtils.add_box(shell, Vector3(0.0, -0.20, 0.0), Vector3(ROOM_W + wt * 2.0, 0.40, ROOM_D + wt * 2.0), _m_floor_tile, true, false, "Floor")
 	# Sealed Ceiling at Y = 3.50
-	_add_static_box(shell, Vector3(0.0, ROOM_H + 0.18, 0.0), Vector3(ROOM_W + wt * 2.0, 0.36, ROOM_D + wt * 2.0), _m_ceiling, true, "Ceiling")
+	InteriorVisualUtils.add_box(shell, Vector3(0.0, ROOM_H + 0.18, 0.0), Vector3(ROOM_W + wt * 2.0, 0.36, ROOM_D + wt * 2.0), _m_ceiling, true, false, "Ceiling")
 
-	# 4 Sealed Perimeter Walls
-	_add_static_box(shell, Vector3(0.0, ROOM_H * 0.5, -hd - wt * 0.5), Vector3(ROOM_W + wt * 2.0, ROOM_H, wt), _m_wall_sky, true, "WallNorth")
-	_add_static_box(shell, Vector3(0.0, ROOM_H * 0.5,  hd + wt * 0.5), Vector3(ROOM_W + wt * 2.0, ROOM_H, wt), _m_wall_sky, true, "WallSouth")
-	_add_static_box(shell, Vector3(-hw - wt * 0.5, ROOM_H * 0.5, 0.0), Vector3(wt, ROOM_H, ROOM_D + wt * 2.0), _m_wall_sky, true, "WallWest")
-	_add_static_box(shell, Vector3( hw + wt * 0.5, ROOM_H * 0.5, 0.0), Vector3(wt, ROOM_H, ROOM_D + wt * 2.0), _m_wall_sky, true, "WallEast")
+	# 4 Sealed Shadow-Casting Perimeter Walls
+	InteriorVisualUtils.add_box(shell, Vector3(0.0, ROOM_H * 0.5, -hd - wt * 0.5), Vector3(ROOM_W + wt * 2.0, ROOM_H, wt), _m_wall_sky, true, true, "WallNorth")
+	InteriorVisualUtils.add_box(shell, Vector3(0.0, ROOM_H * 0.5,  hd + wt * 0.5), Vector3(ROOM_W + wt * 2.0, ROOM_H, wt), _m_wall_sky, true, true, "WallSouth")
+	InteriorVisualUtils.add_box(shell, Vector3(-hw - wt * 0.5, ROOM_H * 0.5, 0.0), Vector3(wt, ROOM_H, ROOM_D + wt * 2.0), _m_wall_sky, true, true, "WallWest")
+	InteriorVisualUtils.add_box(shell, Vector3( hw + wt * 0.5, ROOM_H * 0.5, 0.0), Vector3(wt, ROOM_H, ROOM_D + wt * 2.0), _m_wall_sky, true, true, "WallEast")
 
-	# Coastal Blue Baseboard Trim
-	_add_static_box(shell, Vector3(0.0, 0.52, -hd + 0.03), Vector3(ROOM_W, 1.04, 0.06), _m_wall_trim, false)
-	_add_static_box(shell, Vector3(0.0, 0.52,  hd - 0.03), Vector3(ROOM_W, 1.04, 0.06), _m_wall_trim, false)
-	_add_static_box(shell, Vector3(-hw + 0.03, 0.52, 0.0), Vector3(0.06, 1.04, ROOM_D), _m_wall_trim, false)
-	_add_static_box(shell, Vector3( hw - 0.03, 0.52, 0.0), Vector3(0.06, 1.04, ROOM_D), _m_wall_trim, false)
+	# Coastal Blue Baseboard Dado + White Trim Rail
+	InteriorVisualUtils.add_box(shell, Vector3(0.0, 0.52, -hd + 0.025), Vector3(ROOM_W, 1.04, 0.05), _m_wall_trim, false, false)
+	InteriorVisualUtils.add_box(shell, Vector3(0.0, 1.06, -hd + 0.032), Vector3(ROOM_W, 0.04, 0.055), m_white, false, false)
+	InteriorVisualUtils.add_box(shell, Vector3(0.0, 0.52,  hd - 0.025), Vector3(ROOM_W, 1.04, 0.05), _m_wall_trim, false, false)
+	InteriorVisualUtils.add_box(shell, Vector3(0.0, 1.06,  hd - 0.032), Vector3(ROOM_W, 0.04, 0.055), m_white, false, false)
+	InteriorVisualUtils.add_box(shell, Vector3(-hw + 0.025, 0.52, 0.0), Vector3(0.05, 1.04, ROOM_D), _m_wall_trim, false, false)
+	InteriorVisualUtils.add_box(shell, Vector3( hw - 0.025, 0.52, 0.0), Vector3(0.05, 1.04, ROOM_D), _m_wall_trim, false, false)
 
 
 func _build_spawn_and_exit() -> void:
+	# SpawnPoint faces -Z directly toward the Live Meteo Monitor, Barograph & Radio Workbench!
 	_spawn_point = Marker3D.new()
 	_spawn_point.name = "SpawnPoint"
 	_spawn_point.position = Vector3(0.0, 0.08, 2.05)
@@ -440,10 +341,19 @@ func _build_spawn_and_exit() -> void:
 	door.name = "ExitDoor"
 	door.position = Vector3(0.0, 0.0, ROOM_D * 0.5 - 0.08)
 	add_child(door)
-	_add_static_box(door, Vector3(0.0, 1.22, 0.0), Vector3(1.56, 2.44, 0.14), m_white, false)
-	_add_static_box(door, Vector3(0.0, 1.16, -0.05), Vector3(1.32, 2.28, 0.08), _m_wall_trim, false)
-	_add_static_box(door, Vector3(0.0, 1.62, -0.08), Vector3(0.84, 0.84, 0.04), _m_window_sky, false)
-	_add_static_box(door, Vector3(0.46, 1.05, -0.10), Vector3(0.06, 0.22, 0.06), _m_steel, false)
+	InteriorVisualUtils.add_box(door, Vector3(0.0, 1.22, 0.0), Vector3(1.58, 2.44, 0.14), m_white, false, true)
+	InteriorVisualUtils.add_box(door, Vector3(0.0, 1.16, -0.05), Vector3(1.32, 2.28, 0.08), _m_wall_trim, false, true)
+	# Live weather glass pane in exit door
+	var dq := QuadMesh.new()
+	dq.size = Vector2(0.84, 0.84)
+	dq.material = InteriorVisualUtils.get_scenic_window_mat(0)
+	var dmi := MeshInstance3D.new()
+	dmi.mesh = dq
+	dmi.position = Vector3(0.0, 1.62, -0.095)
+	dmi.rotation.y = PI
+	dmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	door.add_child(dmi)
+	InteriorVisualUtils.add_box(door, Vector3(0.46, 1.05, -0.10), Vector3(0.055, 0.22, 0.055), _m_steel, false, false)
 
 	_register_interactable("exit_to_island", "[E] 🚪 Ra Ngoài Đảo", Vector3(0.0, 1.15, 3.45), 2.5)
 
@@ -464,18 +374,22 @@ func _build_live_meteo_monitor_and_desk() -> void:
 	vp.add_child(canvas)
 	_meteo_canvas = canvas
 
-	# Wall-Mounted Live Barometer / Wind / Wave / Storm Warning Monitor on North Wall
+	var scr_mat := StandardMaterial3D.new()
+	scr_mat.albedo_texture = vp.get_texture()
+	scr_mat.emission_enabled = true
+	scr_mat.emission_texture = vp.get_texture()
+	scr_mat.emission_energy_multiplier = 1.25
+	scr_mat.roughness = 0.18
+
+	# Primary Wall-Mounted Live Barometer / Wind / Wave / Storm Monitor on North Wall
 	var mon := Node3D.new()
 	mon.name = "LiveMeteoWallMonitor"
-	mon.position = Vector3(0.0, 2.08, -ROOM_D * 0.5 + 0.10)
+	mon.position = Vector3(-0.35, 2.08, -ROOM_D * 0.5 + 0.10)
 	add_child(mon)
-	_add_static_box(mon, Vector3(0.0, 0.0, -0.04), Vector3(3.10, 1.62, 0.09), _m_desk_lab, false)
+	InteriorVisualUtils.add_box(mon, Vector3(0.0, 0.0, -0.04), Vector3(3.16, 1.66, 0.09), _m_desk_lab, false, true)
 
-	var scr_mat := StandardMaterial3D.new()
-	scr_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	scr_mat.albedo_texture = vp.get_texture()
 	var qm := QuadMesh.new()
-	qm.size = Vector2(2.88, 1.44)
+	qm.size = Vector2(2.94, 1.48)
 	qm.material = scr_mat
 	var smi := MeshInstance3D.new()
 	smi.mesh = qm
@@ -483,18 +397,38 @@ func _build_live_meteo_monitor_and_desk() -> void:
 	smi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	mon.add_child(smi)
 
-	# Long Hydro-Meteorological Telemetry Workbench along North wall (x in [-3.4, +3.4], z = -3.15)
-	_add_static_box(self, Vector3(0.0, 0.80, -3.15), Vector3(6.80, 0.08, 1.15), WorldBuilderUtils.get_mat("white_paint"), true, "MeteoWorkbench")
-	_add_static_box(self, Vector3(-3.05, 0.38, -3.15), Vector3(0.56, 0.76, 1.02), _m_desk_lab, true)
-	_add_static_box(self, Vector3( 0.00, 0.38, -3.15), Vector3(0.60, 0.76, 1.02), _m_desk_lab, true)
-	_add_static_box(self, Vector3( 3.05, 0.38, -3.15), Vector3(0.56, 0.76, 1.02), _m_desk_lab, true)
-
-	# 2 Lab Operator Chairs
+	# Secondary Desktop Telemetry Monitor angled on center-right of workbench (shares same live SubViewport!)
 	var m_dark := WorldBuilderUtils.get_mat("rubber_black")
+	var mon2 := Node3D.new()
+	mon2.name = "DesktopTelemetryMonitor"
+	mon2.position = Vector3(0.15, 0.84, -3.28)
+	mon2.rotation.y = -0.22
+	add_child(mon2)
+	InteriorVisualUtils.add_box(mon2, Vector3(0.0, 0.02, 0.0), Vector3(0.26, 0.03, 0.20), m_dark, false, false)
+	InteriorVisualUtils.add_box(mon2, Vector3(0.0, 0.14, -0.04), Vector3(0.06, 0.22, 0.05), m_dark, false, false)
+	InteriorVisualUtils.add_box(mon2, Vector3(0.0, 0.36, 0.0), Vector3(0.82, 0.44, 0.045), m_dark, false, true)
+	var qm2 := QuadMesh.new()
+	qm2.size = Vector2(0.75, 0.38)
+	qm2.material = scr_mat
+	var smi2 := MeshInstance3D.new()
+	smi2.mesh = qm2
+	smi2.position = Vector3(0.0, 0.36, 0.028)
+	smi2.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mon2.add_child(smi2)
+	# Keyboard in front of desk monitor
+	InteriorVisualUtils.add_box(mon2, Vector3(0.0, 0.02, 0.26), Vector3(0.46, 0.025, 0.16), m_dark, false, false)
+
+	# Long Hydro-Meteorological Telemetry Workbench along North wall (x in [-3.4, +3.4], z = -3.15)
+	InteriorVisualUtils.add_box(self, Vector3(0.0, 0.80, -3.15), Vector3(6.84, 0.08, 1.18), WorldBuilderUtils.get_mat("white_paint"), true, true, "MeteoWorkbench")
+	InteriorVisualUtils.add_box(self, Vector3(-3.05, 0.38, -3.15), Vector3(0.56, 0.76, 1.04), _m_desk_lab, true, true)
+	InteriorVisualUtils.add_box(self, Vector3( 0.00, 0.38, -3.15), Vector3(0.60, 0.76, 1.04), _m_desk_lab, true, true)
+	InteriorVisualUtils.add_box(self, Vector3( 3.05, 0.38, -3.15), Vector3(0.56, 0.76, 1.04), _m_desk_lab, true, true)
+
+	# 2 Ergonomic Lab Swivel Chairs
 	for cx: float in [-1.45, 1.45]:
-		_add_static_cyl(self, Vector3(cx, 0.23, -2.18), 0.05, 0.28, 0.46, m_dark, true)
-		_add_static_box(self, Vector3(cx, 0.50, -2.18), Vector3(0.50, 0.10, 0.48), _m_wall_trim, false)
-		_add_static_box(self, Vector3(cx, 0.84, -1.96), Vector3(0.48, 0.56, 0.10), _m_wall_trim, false)
+		InteriorVisualUtils.add_cyl(self, Vector3(cx, 0.23, -2.18), 0.045, 0.28, 0.46, m_dark, true, true, 10)
+		InteriorVisualUtils.add_box(self, Vector3(cx, 0.50, -2.18), Vector3(0.52, 0.10, 0.50), _m_wall_trim, false, true)
+		InteriorVisualUtils.add_box(self, Vector3(cx, 0.85, -1.96), Vector3(0.50, 0.58, 0.10), _m_wall_trim, false, true)
 
 	_register_interactable("meteo_forecast", "[E] 🌦️ Xem Bản Tin Khí Tượng Thủy Văn", Vector3(0.0, 1.05, -2.35), 3.0)
 	_register_slot("meteo_barograph", "check_barograph", Vector3(-1.45, 0.0, -1.85), 0.0)
@@ -505,15 +439,15 @@ func _build_rotating_barograph_and_radio() -> void:
 	var m_gold := WorldBuilderUtils.get_mat("gold")
 	var m_red := WorldBuilderUtils.get_mat("red_crimson")
 	var m_dark := WorldBuilderUtils.get_mat("rubber_black")
+	var m_wood := InteriorVisualUtils.make_pbr_mat("wood_interior", Color(0.72, 0.52, 0.36), Vector3(0.8, 0.8, 0.8), 0.55, 0.50)
 
-	# 1. Rotating Paper-Drum Barograph Cylinder inside Glass & Brass Vitrine at (-1.45, 0.84, -3.12)
+	# 1. Spinning Brass-and-Glass Paper-Drum Barograph at (-1.45, 0.84, -3.12)
 	var bg := Node3D.new()
 	bg.name = "RotatingBarograph"
 	bg.position = Vector3(-1.45, 0.84, -3.12)
 	add_child(bg)
 
-	_add_static_box(bg, Vector3(0.0, 0.03, 0.0), Vector3(0.74, 0.06, 0.44), WorldBuilderUtils.get_mat("wood_brown"), false)
-	# Rotating paper-chart drum cylinder (animated in _process!)
+	InteriorVisualUtils.add_box(bg, Vector3(0.0, 0.03, 0.0), Vector3(0.76, 0.06, 0.46), m_wood, false, true)
 	var drum_pivot := Node3D.new()
 	drum_pivot.name = "BarographDrumPivot"
 	drum_pivot.position = Vector3(-0.14, 0.21, 0.0)
@@ -529,58 +463,90 @@ func _build_rotating_barograph_and_radio() -> void:
 	drum_mi.mesh = drum_m
 	drum_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	drum_pivot.add_child(drum_mi)
-	# Ink trace line band wrapped visually on drum
-	_add_static_cyl(drum_pivot, Vector3(0.0, 0.02, 0.0), 0.123, 0.123, 0.015, m_red, false, 16)
-	_add_static_cyl(drum_pivot, Vector3(0.0, 0.15, 0.0), 0.126, 0.126, 0.02, m_gold, false, 16)
-	_add_static_cyl(drum_pivot, Vector3(0.0, -0.14, 0.0), 0.126, 0.126, 0.02, m_gold, false, 16)
+	InteriorVisualUtils.add_cyl(drum_pivot, Vector3(0.0, 0.02, 0.0), 0.123, 0.123, 0.014, m_red, false, false, 16)
+	InteriorVisualUtils.add_cyl(drum_pivot, Vector3(0.0, 0.15, 0.0), 0.126, 0.126, 0.02, m_gold, false, false, 16)
+	InteriorVisualUtils.add_cyl(drum_pivot, Vector3(0.0, -0.14, 0.0), 0.126, 0.126, 0.02, m_gold, false, false, 16)
 	_barograph_drum = drum_pivot
 
-	# Aneroid pressure capsule + oscillating ink stylus arm
-	_add_static_cyl(bg, Vector3(0.20, 0.14, 0.0), 0.09, 0.09, 0.14, m_gold)
+	InteriorVisualUtils.add_cyl(bg, Vector3(0.20, 0.14, 0.0), 0.09, 0.09, 0.14, m_gold, false, false, 14)
 	var needle := Node3D.new()
 	needle.name = "BarographNeedle"
 	needle.position = Vector3(0.20, 0.22, 0.08)
 	bg.add_child(needle)
-	_add_static_box(needle, Vector3(-0.14, 0.0, 0.04), Vector3(0.28, 0.015, 0.015), m_gold, false)
-	_add_static_box(needle, Vector3(-0.26, 0.0, 0.02), Vector3(0.03, 0.03, 0.04), m_red, false)
+	InteriorVisualUtils.add_box(needle, Vector3(-0.14, 0.0, 0.04), Vector3(0.28, 0.015, 0.015), m_gold, false, false)
+	InteriorVisualUtils.add_box(needle, Vector3(-0.26, 0.0, 0.02), Vector3(0.03, 0.03, 0.04), m_red, false, false)
 	_barograph_needle = needle
 
-	# Clear Glass Protective Hood
-	_add_static_box(bg, Vector3(0.0, 0.24, 0.0), Vector3(0.70, 0.38, 0.40), _m_glass, false)
+	InteriorVisualUtils.add_box(bg, Vector3(0.0, 0.24, 0.0), Vector3(0.72, 0.38, 0.42), _m_glass, false, false)
 
-	# 2. VHF/HF Weather Radio Transceiver & Microphone on Right Workbench (+1.45, 0.84, -3.12)
+	# 2. VHF/HF Weather Radio Transceiver, Barometer Rack & Microphone (+1.68, 0.84, -3.12)
 	var rad := Node3D.new()
 	rad.name = "WeatherRadioDesk"
-	rad.position = Vector3(1.45, 0.84, -3.12)
+	rad.position = Vector3(1.68, 0.84, -3.12)
 	add_child(rad)
-	_add_static_box(rad, Vector3(0.0, 0.14, -0.08), Vector3(0.86, 0.28, 0.44), m_dark, false)
-	_add_static_box(rad, Vector3(-0.14, 0.18, 0.15), Vector3(0.36, 0.10, 0.03), _m_radio_glow, false)
-	_add_static_cyl(rad, Vector3(0.24, 0.16, 0.16), 0.045, 0.045, 0.04, _m_steel).rotation.x = PI * 0.5
-	# Gooseneck desk microphone + weather logbook
-	_add_static_cyl(rad, Vector3(-0.56, 0.04, 0.12), 0.08, 0.09, 0.05, m_dark)
-	_add_static_cyl(rad, Vector3(-0.56, 0.18, 0.12), 0.014, 0.016, 0.26, _m_steel)
-	_add_static_box(rad, Vector3(0.72, 0.025, 0.18), Vector3(0.38, 0.04, 0.28), WorldBuilderUtils.get_mat("white_paint"), false)
+	InteriorVisualUtils.add_box(rad, Vector3(0.0, 0.14, -0.08), Vector3(0.88, 0.28, 0.46), m_dark, false, true)
+	InteriorVisualUtils.add_box(rad, Vector3(-0.14, 0.18, 0.155), Vector3(0.38, 0.10, 0.03), _m_radio_glow, false, false)
+	InteriorVisualUtils.add_cyl(rad, Vector3(0.24, 0.16, 0.165), 0.045, 0.045, 0.04, _m_steel, false, false, 12).rotation.x = PI * 0.5
+	InteriorVisualUtils.add_cyl(rad, Vector3(-0.56, 0.04, 0.14), 0.08, 0.09, 0.05, m_dark, false, false, 10)
+	InteriorVisualUtils.add_cyl(rad, Vector3(-0.56, 0.18, 0.14), 0.014, 0.016, 0.26, _m_steel, false, false, 8)
+	InteriorVisualUtils.add_box(rad, Vector3(0.72, 0.025, 0.18), Vector3(0.38, 0.04, 0.28), WorldBuilderUtils.get_mat("white_paint"), false, false)
+
+	# Wall-mounted Brass Marine Aneroid Barometer & Hygrometer Dial Cluster on North-East Wall
+	for bx: float in [2.30, 3.05]:
+		InteriorVisualUtils.add_cyl(self, Vector3(bx, 2.05, -ROOM_D * 0.5 + 0.06), 0.24, 0.24, 0.07, m_gold, false, false, 18).rotation.x = PI * 0.5
+		InteriorVisualUtils.add_cyl(self, Vector3(bx, 2.05, -ROOM_D * 0.5 + 0.10), 0.20, 0.20, 0.02, WorldBuilderUtils.get_mat("white_paint"), false, false, 18).rotation.x = PI * 0.5
+		InteriorVisualUtils.add_box(self, Vector3(bx, 2.07, -ROOM_D * 0.5 + 0.12), Vector3(0.02, 0.14, 0.015), m_red, false, false)
 
 
-func _build_typhoon_chart_and_instruments() -> void:
-	# East Wall: East Sea Typhoon Tracking Chart + Rain-Gauge & Anemometer Instrument Cabinet
-	var m_white := WorldBuilderUtils.get_mat("white_paint")
-	var m_gold := WorldBuilderUtils.get_mat("gold")
-	var m_red := WorldBuilderUtils.get_mat("red_crimson")
+func _build_typhoon_chart_and_windows() -> void:
+	# East Wall: Crisp Framed Synoptic Isobar & Typhoon Weather Chart (art_meteo_chart.png) + Drill Trigger!
+	InteriorVisualUtils.add_framed_artwork(
+		self,
+		Vector3(ROOM_W * 0.5 - 0.05, 2.04, 0.20),
+		-PI * 0.5,
+		Vector2(2.76, 1.38),
+		"interiors/military/art_meteo_chart.png",
+		_m_desk_lab,
+		0.16
+	)
+	# Compact red emergency typhoon drill alert box beneath chart
+	InteriorVisualUtils.add_box(self, Vector3(ROOM_W * 0.5 - 0.16, 1.04, 0.20), Vector3(0.24, 0.22, 0.54), _m_desk_lab, false, true)
+	InteriorVisualUtils.add_box(self, Vector3(ROOM_W * 0.5 - 0.29, 1.06, 0.20), Vector3(0.04, 0.10, 0.16), WorldBuilderUtils.get_mat("beacon_red"), false, false)
 
-	_add_static_box(self, Vector3(ROOM_W * 0.5 - 0.07, 1.98, 0.20), Vector3(0.07, 1.48, 2.25), m_white, false)
-	_add_static_box(self, Vector3(ROOM_W * 0.5 - 0.10, 1.98, 0.20), Vector3(0.04, 1.32, 2.08), _m_wall_trim, false)
-	# Stylized typhoon track curve pins
-	for ti in range(5):
-		_add_static_cyl(self, Vector3(ROOM_W * 0.5 - 0.13, 1.65 + float(ti) * 0.15, 0.90 - float(ti) * 0.36), 0.045, 0.045, 0.03, m_red if ti >= 3 else m_gold).rotation.z = PI * 0.5
-
-	# Wave 6: Interactive Typhoon Drill Board trigger right beside East Wall Chart
 	_register_interactable("trigger_storm_event", "[E] 🌀 Kích Hoạt Diễn Tập Bão Nhiệt Đới (4 Giai Đoạn)", Vector3(ROOM_W * 0.5 - 0.85, 1.20, 0.20), 2.55)
 
-	# West Wall: Coastal Observation Window + Instrument Locker
-	_add_static_box(self, Vector3(-ROOM_W * 0.5 + 0.06, 1.88, -0.35), Vector3(0.08, 1.42, 2.30), m_white, false)
-	_add_static_box(self, Vector3(-ROOM_W * 0.5 + 0.09, 1.88, -0.35), Vector3(0.04, 1.26, 2.14), _m_window_sky, false)
-	_add_static_box(self, Vector3(-ROOM_W * 0.5 + 0.44, 0.95, 2.35), Vector3(0.72, 1.90, 1.18), _m_desk_lab, true, "InstrumentLocker")
+	# West Wall: Large Live Storm-Reactive Coastal Observation Window + Telemetry Equipment Rack
+	InteriorVisualUtils.add_scenic_window(
+		self,
+		Vector3(-ROOM_W * 0.5, 1.94, -0.45),
+		PI * 0.5,
+		2.80,
+		1.56,
+		Color(0.76, 0.86, 0.92),
+		0,
+		true,
+		true,
+		true
+	)
+	InteriorVisualUtils.add_box(self, Vector3(-ROOM_W * 0.5 + 0.44, 0.96, 2.35), Vector3(0.74, 1.92, 1.22), _m_desk_lab, true, true, "InstrumentLocker")
+	for li in range(4):
+		InteriorVisualUtils.add_box(self, Vector3(-ROOM_W * 0.5 + 0.82, 1.56 - float(li) * 0.26, 2.35), Vector3(0.03, 0.05, 0.68), _m_radio_glow if li % 2 == 0 else _m_led_white, false, false)
+
+	# South Wall: Twin Flanking Coastal Windows + Potted Plant
+	for wx: float in [-3.05, 3.05]:
+		InteriorVisualUtils.add_scenic_window(
+			self,
+			Vector3(wx, 1.94, ROOM_D * 0.5),
+			PI,
+			1.72,
+			1.44,
+			Color(0.76, 0.86, 0.92),
+			2,
+			true,
+			true,
+			true
+		)
+	InteriorVisualUtils.add_potted_plant(self, Vector3(4.25, 0.0, 3.10), 0.88)
 
 
 func _update_live_monitor() -> void:

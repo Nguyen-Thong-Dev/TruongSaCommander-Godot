@@ -83,8 +83,10 @@ func get_save_summary() -> String:
 func _notification(what: int) -> void:
 	if not _gameplay_started or not is_instance_valid(_player):
 		return
-	if what == NOTIFICATION_APPLICATION_PAUSED or what == NOTIFICATION_APPLICATION_FOCUS_OUT or what == NOTIFICATION_WM_CLOSE_REQUEST:
-		save_game("ios_background")
+	# Never overwrite save on desktop Alt-Tab (NOTIFICATION_APPLICATION_FOCUS_OUT)!
+	# Only auto-save when backgrounded on iOS/Android or on clean app close.
+	if (OS.has_feature("mobile") and what == NOTIFICATION_APPLICATION_PAUSED) or what == NOTIFICATION_WM_CLOSE_REQUEST:
+		save_game("app_background")
 
 
 func auto_save(reason: String = "auto") -> bool:
@@ -117,36 +119,47 @@ func save_game(reason: String = "manual") -> bool:
 			"yaw": float(_cq_boat.get("_yaw")),
 		}
 	if is_instance_valid(_ssn189):
+		var ap_st: Dictionary = _ssn189.call("get_autopilot_save_state") if _ssn189.has_method("get_autopilot_save_state") else {}
 		vessels_dict["ssn189"] = {
 			"pos": [_ssn189.global_position.x, _ssn189.global_position.y, _ssn189.global_position.z],
 			"yaw": float(_ssn189.get("_yaw")),
 			"depth": float(_ssn189.get("_current_depth")),
 			"target_depth": float(_ssn189.get("_target_depth")),
-			"autopilot": bool(_ssn189.get("autopilot_mission")),
-			"ap_label": str(_ssn189.get("_ap_mission_label")),
+			"autopilot": bool(ap_st.get("autopilot", _ssn189.get("autopilot_mission"))),
+			"ap_phase": int(ap_st.get("ap_phase", _ssn189.get("_ap_phase"))),
+			"ap_wp_idx": int(ap_st.get("ap_wp_idx", _ssn189.get("_ap_wp_idx"))),
+			"ap_route_id": str(ap_st.get("ap_route_id", _ssn189.get("_ap_route_id"))),
+			"ap_label": str(ap_st.get("ap_mission_label", _ssn189.get("_ap_mission_label"))),
 		}
 	if is_instance_valid(_surface_fleet):
-		var p015_v: Variant = _surface_fleet.get("_hq015_pos")
-		var p015 := p015_v as Vector2 if p015_v is Vector2 else Vector2(460.0, 180.0)
-		var p377_v: Variant = _surface_fleet.get("_hq377_pos")
-		var p377 := p377_v as Vector2 if p377_v is Vector2 else Vector2(178.0, 16.0)
-		vessels_dict["surface_fleet"] = {
-			"hq015_pos": [p015.x, p015.y],
-			"hq015_yaw": float(_surface_fleet.get("_hq015_yaw")),
-			"hq015_mode": str(_surface_fleet.get("_hq015_mode")),
-			"hq377_pos": [p377.x, p377.y],
-			"hq377_yaw": float(_surface_fleet.get("_hq377_yaw")),
-			"hq377_patrol": bool(_surface_fleet.get("_hq377_on_patrol")),
-			"hq561_urgent": float(_surface_fleet.get("_hq561_urgent_timer")),
-		}
+		var sf_st: Dictionary = _surface_fleet.call("get_fleet_save_state") if _surface_fleet.has_method("get_fleet_save_state") else {}
+		if sf_st.is_empty():
+			var p015_v: Variant = _surface_fleet.get("_hq015_pos")
+			var p015 := p015_v as Vector2 if p015_v is Vector2 else Vector2(460.0, 180.0)
+			var p377_v: Variant = _surface_fleet.get("_hq377_pos")
+			var p377 := p377_v as Vector2 if p377_v is Vector2 else Vector2(178.0, 16.0)
+			sf_st = {
+				"hq015_pos": [p015.x, p015.y],
+				"hq015_yaw": float(_surface_fleet.get("_hq015_yaw")),
+				"hq015_mode": str(_surface_fleet.get("_hq015_mode")),
+				"hq377_pos": [p377.x, p377.y],
+				"hq377_yaw": float(_surface_fleet.get("_hq377_yaw")),
+				"hq377_patrol": bool(_surface_fleet.get("_hq377_on_patrol")),
+			}
+		sf_st["hq561_urgent"] = float(_surface_fleet.get("_hq561_urgent_timer"))
+		vessels_dict["surface_fleet"] = sf_st
 	if is_instance_valid(_helicopter):
 		vessels_dict["ec225_pad"] = int(_helicopter.get("_current_pad"))
 
 	var cmd_done: Array[String] = []
+	var cmd_dismissed: Array[String] = []
 	if IslandCommandManager != null:
 		for t in IslandCommandManager.civic_tasks:
-			if str(t.get("status", "")) == "done":
+			var st_str := str(t.get("status", "active"))
+			if st_str == "done":
 				cmd_done.append(str(t.get("id", "")))
+			elif st_str == "dismissed":
+				cmd_dismissed.append(str(t.get("id", "")))
 
 	var data := {
 		"version": SAVE_SCHEMA_VERSION,
@@ -170,6 +183,7 @@ func save_game(reason: String = "manual") -> bool:
 		"photo_album": GameState.photo_album,
 		"trophies_log": GameState.trophies_log,
 		"graphics_quality": GameState.graphics_quality,
+		"ocean_battery_saver": GameState.ocean_battery_saver,
 		"touch_sensitivity": GameState.touch_sensitivity,
 		"master_volume": GameState.master_volume,
 		"time_speed": GameState.time_speed_minutes_per_sec,
@@ -179,7 +193,10 @@ func save_game(reason: String = "manual") -> bool:
 		"vessels": vessels_dict,
 		"command_mgr": {
 			"active_order": IslandCommandManager.active_garrison_order if IslandCommandManager != null else "",
+			"active_order_timer": IslandCommandManager.active_garrison_timer if IslandCommandManager != null else 0.0,
+			"last_urgent_supply_day": IslandCommandManager._last_urgent_supply_day if IslandCommandManager != null else -1,
 			"civic_done": cmd_done,
+			"civic_dismissed": cmd_dismissed,
 		},
 		"life_events": IslandLifeEvents.export_save_dict() if IslandLifeEvents != null else {},
 	}
@@ -247,6 +264,7 @@ func load_game() -> bool:
 			GameState.clear_gps_pin()
 
 	GameState.apply_graphics_quality(int(d.get("graphics_quality", 1)))
+	GameState.apply_ocean_battery_saver(bool(d.get("ocean_battery_saver", false)))
 	GameState.apply_touch_sensitivity(float(d.get("touch_sensitivity", 1.0)))
 	GameState.apply_master_volume(float(d.get("master_volume", 0.85)))
 	GameState.set_time_speed_multiplier(float(d.get("time_speed", 1.0)))
@@ -297,21 +315,34 @@ func load_game() -> bool:
 			_ssn189.set("_yaw", float(sd.get("yaw", PI * 0.5)))
 			_ssn189.set("_current_depth", float(sd.get("depth", 0.0)))
 			_ssn189.set("_target_depth", float(sd.get("target_depth", 0.0)))
-			_ssn189.set("autopilot_mission", bool(sd.get("autopilot", false)))
-			_ssn189.set("_ap_mission_label", str(sd.get("ap_label", "Neo Quân Cảng")))
+			_ssn189.set("_speed_mps", 0.0)
+			if _ssn189.has_method("restore_autopilot_state"):
+				_ssn189.call("restore_autopilot_state", {
+					"autopilot": bool(sd.get("autopilot", false)),
+					"ap_phase": int(sd.get("ap_phase", 2 if bool(sd.get("autopilot", false)) else 0)),
+					"ap_wp_idx": int(sd.get("ap_wp_idx", 0)),
+					"ap_route_id": str(sd.get("ap_route_id", "patrol")),
+					"ap_mission_label": str(sd.get("ap_label", "Neo Quân Cảng")),
+				})
+			else:
+				_ssn189.set("autopilot_mission", bool(sd.get("autopilot", false)))
+				_ssn189.set("_ap_mission_label", str(sd.get("ap_label", "Neo Quân Cảng")))
 
 		if is_instance_valid(_surface_fleet) and vd.get("surface_fleet") is Dictionary:
 			var sf := vd["surface_fleet"] as Dictionary
-			var p015_arr: Variant = sf.get("hq015_pos")
-			if p015_arr is Array and (p015_arr as Array).size() == 2:
-				_surface_fleet.set("_hq015_pos", Vector2(float(p015_arr[0]), float(p015_arr[1])))
-			_surface_fleet.set("_hq015_yaw", float(sf.get("hq015_yaw", 0.0)))
-			_surface_fleet.set("_hq015_mode", str(sf.get("hq015_mode", "patrol")))
-			var p377_arr: Variant = sf.get("hq377_pos")
-			if p377_arr is Array and (p377_arr as Array).size() == 2:
-				_surface_fleet.set("_hq377_pos", Vector2(float(p377_arr[0]), float(p377_arr[1])))
-			_surface_fleet.set("_hq377_yaw", float(sf.get("hq377_yaw", PI * 0.5)))
-			_surface_fleet.set("_hq377_on_patrol", bool(sf.get("hq377_patrol", false)))
+			if _surface_fleet.has_method("restore_fleet_save_state"):
+				_surface_fleet.call("restore_fleet_save_state", sf)
+			else:
+				var p015_arr: Variant = sf.get("hq015_pos")
+				if p015_arr is Array and (p015_arr as Array).size() == 2:
+					_surface_fleet.set("_hq015_pos", Vector2(float(p015_arr[0]), float(p015_arr[1])))
+				_surface_fleet.set("_hq015_yaw", float(sf.get("hq015_yaw", 0.0)))
+				_surface_fleet.set("_hq015_mode", str(sf.get("hq015_mode", "patrol")))
+				var p377_arr: Variant = sf.get("hq377_pos")
+				if p377_arr is Array and (p377_arr as Array).size() == 2:
+					_surface_fleet.set("_hq377_pos", Vector2(float(p377_arr[0]), float(p377_arr[1])))
+				_surface_fleet.set("_hq377_yaw", float(sf.get("hq377_yaw", PI * 0.5)))
+				_surface_fleet.set("_hq377_on_patrol", bool(sf.get("hq377_patrol", false)))
 			_surface_fleet.set("_hq561_urgent_timer", float(sf.get("hq561_urgent", 0.0)))
 
 		if is_instance_valid(_helicopter) and vd.has("ec225_pad"):
@@ -319,20 +350,36 @@ func load_game() -> bool:
 			_helicopter.set("_current_pad", pad_i)
 			_helicopter.global_position = HelicopterEC225.PAD_DK1 if pad_i == 1 else HelicopterEC225.PAD_TRUONG_SA
 
-	# 5. IslandCommandManager
+	# 5. IslandCommandManager (restore garrison order & reset non-done civic tasks cleanly to "active"!)
 	var cm_v: Variant = d.get("command_mgr")
-	if IslandCommandManager != null and cm_v is Dictionary:
-		var cm := cm_v as Dictionary
-		var done_arr: Array = cm.get("civic_done", [])
-		for t in IslandCommandManager.civic_tasks:
-			if done_arr.has(str(t.get("id", ""))):
-				t["status"] = "done"
+	if IslandCommandManager != null:
+		if cm_v is Dictionary:
+			var cm := cm_v as Dictionary
+			var done_arr: Array = cm.get("civic_done", [])
+			var dismissed_arr: Array = cm.get("civic_dismissed", [])
+			for t in IslandCommandManager.civic_tasks:
+				var tid := str(t.get("id", ""))
+				if done_arr.has(tid):
+					t["status"] = "done"
+				elif dismissed_arr.has(tid):
+					t["status"] = "dismissed"
+				else:
+					t["status"] = "active"
+			var saved_ord := str(cm.get("active_order", ""))
+			var saved_timer := float(cm.get("active_order_timer", 45.0 if not saved_ord.is_empty() else 0.0))
+			IslandCommandManager._last_urgent_supply_day = int(cm.get("last_urgent_supply_day", -1))
+			IslandCommandManager.restore_garrison_order(saved_ord, saved_timer)
+		else:
+			for t in IslandCommandManager.civic_tasks:
+				t["status"] = "active"
+			IslandCommandManager._last_urgent_supply_day = -1
+			IslandCommandManager.clear_garrison_order_silent()
 		IslandCommandManager.civic_tasks_changed.emit()
 
-	# 6. IslandLifeEvents (Storm, 4 HQ-561 Gifts, 8 Civic Situations, 30-Entry Diary)
+	# 6. IslandLifeEvents (always invoke import_save_dict so active storm/rainbow clears cleanly!)
 	var le_v: Variant = d.get("life_events")
-	if IslandLifeEvents != null and le_v is Dictionary:
-		IslandLifeEvents.import_save_dict(le_v as Dictionary)
+	if IslandLifeEvents != null:
+		IslandLifeEvents.import_save_dict(le_v as Dictionary if le_v is Dictionary else {})
 
 	_gameplay_started = true
 	load_completed.emit(true)

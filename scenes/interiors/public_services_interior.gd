@@ -1,14 +1,14 @@
 extends Node3D
 class_name PublicServicesInterior
 
-## Walkable Public Service Interiors for "Truong Sa: Chi Huy Truong" (Godot 4.7.2 Native Metal iOS 60 FPS + LightmapGI)
+## V2.0 Phase 4 — Walkable Public Service Interiors for "Truong Sa: Chi Huy Truong" (Godot 4.7.2 Metal iOS 60 FPS)
 ## Supports 6 configurable building variants via configure_variant(building_id):
-##   - "medical_clinic"    : Tram Y Te Quan Dan Y (13m x 10m) — Live ECG monitor, 2 beds + privacy curtains, pharmacy
-##   - "school"            : Truong Tieu Hoc Truong Sa (14m x 10m) — Chalkboard, Vietnam map, spinning globe, 6 desks
-##   - "library_hall"      : Nha Van Hoa & Thu Vien (16m x 12m) — Bookshelves, tradition showcase, cultural stage + guitar
-##   - "mainland_terminal" : Nha Ga Cang Khach & Buu Cuc (16m x 10m) — Live HQ-561 LED board synced to GameState clock
-##   - "town_cafe"         : Quan Nuoc & Tap Hoa Quan Dan (11m x 9m) — Stocked shelves, coffee tables, warm lanterns
-##   - "seafood_house"     : Tram Thu Mua Hai San Au Tau (13m x 9m) — Weighing scale, blue ice crates w/ fish, ropes & nets
+##   - "medical_clinic"    : Tram Y Te Quan Dan Y (13m x 10m x 3.6m) — Glossy tile, MultiMesh pharmacy, 2 beds, IV stands, curtains, Live ECG
+##   - "school"            : Truong Tieu Hoc Truong Sa (14m x 10m x 3.8m) — Sunbeams, Chalkboard, Bac Ho portrait, 5 Dieu, Vietnam Map, spinning Globe, 6 desks
+##   - "library_hall"      : Nha Van Hoa & Thu Vien (16m x 12m x 4.2m) — MultiMesh bookshelves, Tradition showcase, Crimson Stage + SpotLight3D + sculpted Guitar
+##   - "mainland_terminal" : Nha Ga Cang Khach & Buu Cuc (16m x 10m x 4.0m) — Panoramic harbor windows, Glass ticket/post counters, parcels, Live HQ-561 LED
+##   - "town_cafe"         : Quan Nuoc & Tap Hoa Quan Dan (11m x 9m x 3.4m) — Gach Bong tile, Coffee Phin, Menu board, MultiMesh groceries, warm lanterns
+##   - "seafood_house"     : Tram Thu Mua Hai San Au Tau (13m x 9m x 3.8m) — Wet-sheen floor, stainless sorting tables, MultiMesh tuna & squid crates, scales, nets
 ##
 ## Shared Interior Room Contract:
 ##   get_building_id(), get_building_name(), configure_variant(id),
@@ -32,8 +32,6 @@ var _building_name: String = "Trạm Y Tế Quân Dân Y"
 
 var _room_root: Node3D = null
 var _spawn_point: Marker3D = null
-var _world_env: WorldEnvironment = null
-var _lightmap_gi: LightmapGI = null
 var _game_state: Node = null
 
 var _activity_slots: Array[Dictionary] = []
@@ -45,12 +43,12 @@ var _ceiling_fans: Array[Node3D] = []
 var _globe_rotor: Node3D = null
 var _anim_time: float = 0.0
 
-# Throttled SubViewport entries: { "vp": SubViewport, "canvas": Control, "interval": float, "accum": float, "mode": String, "init_left": int }
+# Throttled live SubViewport entries: { "vp", "canvas", "interval", "accum", "mode", "init_left" }
 var _dyn_viewports: Array[Dictionary] = []
 
 
 # ==============================================================================
-# INNER CLASS 1: Live Animated ECG Heartbeat Monitor Canvas (384x256 @ ~12 Hz)
+# INNER CLASS 1: Live Animated ECG Heartbeat Monitor Canvas (512x320 @ ~12 Hz)
 # ==============================================================================
 class ECGMonitorCanvas extends Control:
 	var anim_time: float = 0.0
@@ -79,35 +77,29 @@ class ECGMonitorCanvas extends Control:
 		if font == null:
 			return
 
-		# Dark clinical screen background
-		draw_rect(Rect2(0.0, 0.0, w, h), Color(0.025, 0.065, 0.060), true)
+		draw_rect(Rect2(0.0, 0.0, w, h), Color(0.022, 0.060, 0.056), true)
+		draw_rect(Rect2(0.0, 0.0, w, 36.0), Color(0.05, 0.14, 0.16), true)
+		draw_string(font, Vector2(14.0, 24.0), "TRẠM Y TẾ QUÂN DÂN Y · MONITOR ECG-II", HORIZONTAL_ALIGNMENT_LEFT, -1, 15, Color(0.68, 0.98, 0.88))
 
-		# Header bar
-		draw_rect(Rect2(0.0, 0.0, w, 30.0), Color(0.05, 0.14, 0.16), true)
-		draw_string(font, Vector2(12.0, 20.0), "TRẠM Y TẾ QUÂN DÂN Y · MONITOR ECG-II", HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(0.65, 0.96, 0.86))
+		var gx0 := 14.0
+		var gy0 := 46.0
+		var gw := 330.0
+		var gh := 260.0
+		draw_rect(Rect2(gx0, gy0, gw, gh), Color(0.016, 0.042, 0.038), true)
 
-		# ECG graph box (left 252px)
-		var gx0 := 10.0
-		var gy0 := 38.0
-		var gw := 248.0
-		var gh := 206.0
-		draw_rect(Rect2(gx0, gy0, gw, gh), Color(0.018, 0.045, 0.040), true)
-
-		# Subtle hospital gridlines
 		for xi in range(1, 10):
 			var lx := gx0 + (gw / 10.0) * float(xi)
-			draw_line(Vector2(lx, gy0), Vector2(lx, gy0 + gh), Color(0.08, 0.24, 0.18, 0.45), 1.0)
+			draw_line(Vector2(lx, gy0), Vector2(lx, gy0 + gh), Color(0.08, 0.25, 0.18, 0.45), 1.0)
 		for yi in range(1, 8):
 			var ly := gy0 + (gh / 8.0) * float(yi)
-			draw_line(Vector2(gx0, ly), Vector2(gx0 + gw, ly), Color(0.08, 0.24, 0.18, 0.45), 1.0)
+			draw_line(Vector2(gx0, ly), Vector2(gx0 + gw, ly), Color(0.08, 0.25, 0.18, 0.45), 1.0)
 
-		# Live scrolling PQRST cardiac wave (1.2 Hz = 72 BPM) with phosphor sweep gap
-		var base_y := gy0 + 82.0
-		var amp_y := 52.0
-		var sweep_speed := 74.0
+		var base_y := gy0 + 104.0
+		var amp_y := 64.0
+		var sweep_speed := 96.0
 		var sweep_x := fmod(anim_time * sweep_speed, gw)
-		var gap_w := 16.0
-		var samples := 96
+		var gap_w := 20.0
+		var samples := 110
 		var step_x := gw / float(samples)
 		var prev_pt := Vector2.ZERO
 		var has_prev := false
@@ -118,148 +110,57 @@ class ECGMonitorCanvas extends Control:
 			if dist_ahead < gap_w:
 				has_prev = false
 				continue
-			# Trace time at local_x
 			var trace_t := anim_time - (fposmod(sweep_x - local_x, gw) / sweep_speed)
 			var val := _sample_pqrst(trace_t * (float(bpm_value) / 60.0))
 			var pt := Vector2(gx0 + local_x, base_y - val * amp_y)
 			if has_prev:
 				var freshness := clampf(1.0 - (fposmod(sweep_x - local_x, gw) / gw) * 0.55, 0.35, 1.0)
-				draw_line(prev_pt, pt, Color(0.12, 1.0, 0.42, freshness), 2.2)
+				draw_line(prev_pt, pt, Color(0.14, 1.0, 0.44, freshness), 2.5)
 			prev_pt = pt
 			has_prev = true
 
-		# Bright glowing phosphor head dot
 		var head_val := _sample_pqrst(anim_time * (float(bpm_value) / 60.0))
 		var head_pt := Vector2(gx0 + sweep_x, base_y - head_val * amp_y)
-		draw_circle(head_pt, 4.0, Color(0.75, 1.0, 0.85))
+		draw_circle(head_pt, 5.0, Color(0.78, 1.0, 0.86))
 
-		# Secondary Pleth / SpO2 cyan wave along lower graph
-		var pleth_y := gy0 + 168.0
+		var pleth_y := gy0 + 212.0
 		var p_prev := Vector2.ZERO
 		var p_has := false
-		for si in range(72):
-			var lx := float(si) * (gw / 72.0)
+		for si in range(84):
+			var lx := float(si) * (gw / 84.0)
 			if fposmod(lx - sweep_x, gw) < gap_w:
 				p_has = false
 				continue
 			var tt := anim_time - (fposmod(sweep_x - lx, gw) / sweep_speed)
 			var pv := sin(tt * TAU * 1.2) * 0.65 + sin(tt * TAU * 2.4 + 0.8) * 0.28
-			var pt := Vector2(gx0 + lx, pleth_y - pv * 18.0)
+			var pt := Vector2(gx0 + lx, pleth_y - pv * 22.0)
 			if p_has:
-				draw_line(p_prev, pt, Color(0.18, 0.86, 1.0, 0.85), 1.8)
+				draw_line(p_prev, pt, Color(0.18, 0.88, 1.0, 0.88), 2.0)
 			p_prev = pt
 			p_has = true
 
-		draw_string(font, Vector2(gx0 + 6.0, gy0 + 16.0), "II  1mV", HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(0.20, 0.96, 0.45))
-		draw_string(font, Vector2(gx0 + 6.0, gy0 + 142.0), "PLETH", HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(0.24, 0.88, 1.0))
+		draw_string(font, Vector2(gx0 + 8.0, gy0 + 20.0), "II  1mV", HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(0.20, 0.96, 0.45))
+		draw_string(font, Vector2(gx0 + 8.0, gy0 + 180.0), "PLETH · SpO2", HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(0.24, 0.90, 1.0))
 
-		# Right clinical telemetry column
-		var rx := 268.0
-		draw_rect(Rect2(rx, gy0, 106.0, gh), Color(0.03, 0.08, 0.09), true)
+		var rx := 356.0
+		draw_rect(Rect2(rx, gy0, 142.0, gh), Color(0.03, 0.08, 0.09), true)
 		var beat_pulse := 0.55 + 0.45 * maxf(0.0, head_val)
-		draw_circle(Vector2(rx + 18.0, gy0 + 24.0), 6.0 * (0.85 + 0.25 * beat_pulse), Color(1.0, 0.22, 0.22))
-		draw_string(font, Vector2(rx + 30.0, gy0 + 28.0), "HR / BPM", HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(0.55, 0.95, 0.65))
-		draw_string(font, Vector2(rx + 14.0, gy0 + 68.0), str(bpm_value), HORIZONTAL_ALIGNMENT_LEFT, -1, 34, Color(0.16, 1.0, 0.46))
-		draw_string(font, Vector2(rx + 66.0, gy0 + 66.0), "BPM", HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(0.55, 0.96, 0.66))
+		draw_circle(Vector2(rx + 22.0, gy0 + 28.0), 7.0 * (0.85 + 0.25 * beat_pulse), Color(1.0, 0.22, 0.22))
+		draw_string(font, Vector2(rx + 36.0, gy0 + 34.0), "HR / BPM", HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color(0.55, 0.96, 0.65))
+		draw_string(font, Vector2(rx + 16.0, gy0 + 86.0), str(bpm_value), HORIZONTAL_ALIGNMENT_LEFT, -1, 44, Color(0.16, 1.0, 0.46))
+		draw_string(font, Vector2(rx + 86.0, gy0 + 82.0), "BPM", HORIZONTAL_ALIGNMENT_LEFT, -1, 15, Color(0.55, 0.96, 0.66))
 
-		draw_line(Vector2(rx + 6.0, gy0 + 84.0), Vector2(rx + 100.0, gy0 + 84.0), Color(0.16, 0.34, 0.36), 1.0)
-		draw_string(font, Vector2(rx + 10.0, gy0 + 104.0), "SpO2", HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(0.45, 0.90, 1.0))
-		draw_string(font, Vector2(rx + 10.0, gy0 + 132.0), "99 %", HORIZONTAL_ALIGNMENT_LEFT, -1, 22, Color(0.24, 0.92, 1.0))
+		draw_line(Vector2(rx + 8.0, gy0 + 106.0), Vector2(rx + 134.0, gy0 + 106.0), Color(0.16, 0.34, 0.36), 1.2)
+		draw_string(font, Vector2(rx + 12.0, gy0 + 130.0), "SpO2", HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color(0.45, 0.90, 1.0))
+		draw_string(font, Vector2(rx + 12.0, gy0 + 166.0), "99 %", HORIZONTAL_ALIGNMENT_LEFT, -1, 28, Color(0.24, 0.92, 1.0))
 
-		draw_line(Vector2(rx + 6.0, gy0 + 146.0), Vector2(rx + 100.0, gy0 + 146.0), Color(0.16, 0.34, 0.36), 1.0)
-		draw_string(font, Vector2(rx + 10.0, gy0 + 166.0), "NIBP mmHg", HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(1.0, 0.84, 0.42))
-		draw_string(font, Vector2(rx + 10.0, gy0 + 190.0), "118/76", HORIZONTAL_ALIGNMENT_LEFT, -1, 18, Color(1.0, 0.86, 0.36))
-
-
-# ==============================================================================
-# INNER CLASS 2: School Green Chalkboard Canvas (512x256, Static UPDATE_ONCE)
-# ==============================================================================
-class SchoolChalkboardCanvas extends Control:
-	func _draw() -> void:
-		var w := size.x
-		var h := size.y
-		var font := ThemeDB.fallback_font
-		if font == null:
-			return
-
-		# Classic Vietnamese dark green slate chalkboard with subtle chalk-dust clouding
-		draw_rect(Rect2(0.0, 0.0, w, h), Color(0.09, 0.27, 0.17), true)
-		draw_rect(Rect2(10.0, 10.0, w - 20.0, h - 20.0), Color(0.12, 0.32, 0.21), true)
-		draw_rect(Rect2(10.0, 10.0, w - 20.0, h - 20.0), Color(0.75, 0.86, 0.78, 0.45), false, 2.0)
-
-		# Chalk header & main motto
-		draw_string(font, Vector2(58.0, 52.0), "TRƯỜNG TIỂU HỌC TRƯỜNG SA", HORIZONTAL_ALIGNMENT_LEFT, -1, 24, Color(1.0, 0.96, 0.72))
-		draw_line(Vector2(48.0, 64.0), Vector2(w - 48.0, 64.0), Color(0.95, 0.96, 0.90, 0.75), 2.0)
-
-		draw_string(font, Vector2(78.0, 104.0), "Em yêu biển đảo quê hương", HORIZONTAL_ALIGNMENT_LEFT, -1, 24, Color(0.96, 0.98, 0.96))
-
-		# Neat classroom lesson lines
-		draw_string(font, Vector2(36.0, 148.0), "Thứ Tư  •  Tập đọc: Biển đẹp quê em", HORIZONTAL_ALIGNMENT_LEFT, -1, 16, Color(0.84, 0.95, 0.98))
-		draw_string(font, Vector2(36.0, 180.0), "1. Quần đảo Hoàng Sa - Trường Sa là máu thịt Việt Nam.", HORIZONTAL_ALIGNMENT_LEFT, -1, 15, Color(0.94, 0.96, 0.92))
-		draw_string(font, Vector2(36.0, 210.0), "2. Ghi nhớ: Chăm ngoan, học giỏi, yêu mến các chú bộ đội.", HORIZONTAL_ALIGNMENT_LEFT, -1, 15, Color(0.94, 0.96, 0.92))
-
-		# Little chalk wave & star doodles at bottom right
-		for wi in range(5):
-			var wx := 360.0 + float(wi) * 24.0
-			draw_arc(Vector2(wx, 232.0), 10.0, PI, TAU, 10, Color(0.68, 0.92, 1.0, 0.85), 2.0)
+		draw_line(Vector2(rx + 8.0, gy0 + 186.0), Vector2(rx + 134.0, gy0 + 186.0), Color(0.16, 0.34, 0.36), 1.2)
+		draw_string(font, Vector2(rx + 12.0, gy0 + 210.0), "NIBP mmHg", HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(1.0, 0.84, 0.42))
+		draw_string(font, Vector2(rx + 12.0, gy0 + 242.0), "118/76", HORIZONTAL_ALIGNMENT_LEFT, -1, 24, Color(1.0, 0.86, 0.36))
 
 
 # ==============================================================================
-# INNER CLASS 3: Vietnam Hoang Sa - Truong Sa Map Poster (256x384, Static)
-# ==============================================================================
-class VietnamMapPosterCanvas extends Control:
-	func _draw() -> void:
-		var w := size.x
-		var h := size.y
-		var font := ThemeDB.fallback_font
-		if font == null:
-			return
-
-		# East Sea ocean backdrop
-		draw_rect(Rect2(0.0, 0.0, w, h), Color(0.22, 0.56, 0.82), true)
-		draw_rect(Rect2(6.0, 6.0, w - 12.0, h - 12.0), Color(0.95, 0.82, 0.25), false, 2.5)
-		draw_rect(Rect2(8.0, 8.0, w - 16.0, 34.0), Color(0.78, 0.12, 0.14), true)
-		draw_string(font, Vector2(20.0, 30.0), "BẢN ĐỒ VIỆT NAM", HORIZONTAL_ALIGNMENT_LEFT, -1, 16, Color(1.0, 0.94, 0.40))
-
-		# Stylized S-shaped mainland Vietnam polygon in warm golden-yellow
-		var vn_poly := PackedVector2Array([
-			Vector2(54.0, 56.0), Vector2(114.0, 62.0), Vector2(126.0, 86.0),
-			Vector2(104.0, 108.0), Vector2(100.0, 146.0), Vector2(128.0, 186.0),
-			Vector2(142.0, 234.0), Vector2(130.0, 278.0), Vector2(96.0, 316.0),
-			Vector2(74.0, 342.0), Vector2(58.0, 332.0), Vector2(72.0, 292.0),
-			Vector2(98.0, 260.0), Vector2(104.0, 212.0), Vector2(78.0, 162.0),
-			Vector2(66.0, 114.0), Vector2(44.0, 84.0),
-		])
-		draw_colored_polygon(vn_poly, Color(0.96, 0.82, 0.30))
-		draw_polyline(vn_poly, Color(0.68, 0.26, 0.12), 2.0)
-
-		# Hanoi & HCMC markers
-		draw_circle(Vector2(92.0, 88.0), 5.0, Color(0.88, 0.10, 0.12))
-		draw_string(font, Vector2(20.0, 92.0), "HÀ NỘI", HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(1.0, 0.98, 0.90))
-		draw_circle(Vector2(104.0, 290.0), 4.5, Color(0.88, 0.10, 0.12))
-		draw_string(font, Vector2(16.0, 294.0), "TP.HCM", HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(1.0, 0.98, 0.90))
-
-		# Hoang Sa archipelago inset box
-		draw_rect(Rect2(154.0, 134.0, 86.0, 52.0), Color(0.14, 0.44, 0.72), true)
-		draw_rect(Rect2(154.0, 134.0, 86.0, 52.0), Color(1.0, 0.90, 0.32), false, 1.8)
-		for pt in [Vector2(178.0, 150.0), Vector2(198.0, 146.0), Vector2(214.0, 158.0), Vector2(188.0, 164.0)]:
-			draw_circle(pt, 3.0, Color(0.96, 0.22, 0.16))
-		draw_string(font, Vector2(160.0, 180.0), "HOÀNG SA", HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(1.0, 0.96, 0.56))
-
-		# Truong Sa archipelago inset box (highlighted!)
-		draw_rect(Rect2(146.0, 232.0, 94.0, 74.0), Color(0.10, 0.38, 0.68), true)
-		draw_rect(Rect2(146.0, 232.0, 94.0, 74.0), Color(1.0, 0.88, 0.20), false, 2.2)
-		for pt in [Vector2(172.0, 250.0), Vector2(196.0, 260.0), Vector2(216.0, 252.0), Vector2(184.0, 276.0), Vector2(210.0, 278.0)]:
-			draw_circle(pt, 3.2, Color(0.96, 0.20, 0.14))
-		draw_circle(Vector2(196.0, 260.0), 5.5, Color(1.0, 0.90, 0.18))
-		draw_string(font, Vector2(153.0, 298.0), "TRƯỜNG SA", HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(1.0, 0.95, 0.42))
-
-		draw_string(font, Vector2(150.0, 212.0), "BIỂN ĐÔNG", HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(0.84, 0.96, 1.0))
-		draw_string(font, Vector2(28.0, h - 18.0), "CHỦ QUYỀN THIÊNG LIÊNG", HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(1.0, 0.95, 0.68))
-
-
-# ==============================================================================
-# INNER CLASS 4: Live HQ-561 Ferry Arrival/Departure LED Board (512x256 @ 4 Hz)
+# INNER CLASS 2: Live HQ-561 Ferry Arrival/Departure LED Board (640x320 @ 4 Hz)
 # ==============================================================================
 class FerryLEDBoardCanvas extends Control:
 	var clock_str: String = "06:45"
@@ -274,16 +175,13 @@ class FerryLEDBoardCanvas extends Control:
 		if font == null:
 			return
 
-		# Deep LED matrix black-navy housing
 		draw_rect(Rect2(0.0, 0.0, w, h), Color(0.03, 0.05, 0.09), true)
-		draw_rect(Rect2(0.0, 0.0, w, 46.0), Color(0.07, 0.18, 0.36), true)
-		draw_rect(Rect2(0.0, 46.0, w, 3.0), Color(0.98, 0.78, 0.18), true)
+		draw_rect(Rect2(0.0, 0.0, w, 58.0), Color(0.07, 0.18, 0.38), true)
+		draw_rect(Rect2(0.0, 58.0, w, 4.0), Color(0.98, 0.78, 0.18), true)
 
-		# Header
-		draw_string(font, Vector2(16.0, 30.0), "LỊCH TÀU KHÁCH & TIẾP TẾ HQ-561", HORIZONTAL_ALIGNMENT_LEFT, -1, 19, Color(1.0, 0.92, 0.35))
-		draw_string(font, Vector2(w - 92.0, 30.0), clock_str, HORIZONTAL_ALIGNMENT_LEFT, -1, 20, Color(0.32, 1.0, 0.62))
+		draw_string(font, Vector2(20.0, 38.0), "LỊCH TÀU KHÁCH & TIẾP TẾ HQ-561", HORIZONTAL_ALIGNMENT_LEFT, -1, 24, Color(1.0, 0.92, 0.35))
+		draw_string(font, Vector2(w - 114.0, 38.0), clock_str, HORIZONTAL_ALIGNMENT_LEFT, -1, 26, Color(0.32, 1.0, 0.62))
 
-		# Evaluate live morning (08:30-11:30) and afternoon (15:00-18:00) berthing status
 		var am_status := "CHỜ CẬP BẾN"
 		var am_col := Color(0.55, 0.85, 1.0)
 		if time_hours >= 7.833 and time_hours < 8.50:
@@ -314,63 +212,36 @@ class FerryLEDBoardCanvas extends Control:
 			pm_status = "ĐÃ HOÀN THÀNH"
 			pm_col = Color(0.56, 0.64, 0.72)
 
-		# Column headings
-		draw_string(font, Vector2(18.0, 74.0), "CHUYẾN", HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(0.68, 0.80, 0.94))
-		draw_string(font, Vector2(118.0, 74.0), "GIỜ CẬP BẾN", HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(0.68, 0.80, 0.94))
-		draw_string(font, Vector2(246.0, 74.0), "TUYẾN", HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(0.68, 0.80, 0.94))
-		draw_string(font, Vector2(362.0, 74.0), "TRẠNG THÁI", HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(0.68, 0.80, 0.94))
-		draw_line(Vector2(14.0, 82.0), Vector2(w - 14.0, 82.0), Color(0.22, 0.36, 0.52), 1.5)
+		draw_string(font, Vector2(22.0, 92.0), "CHUYẾN", HORIZONTAL_ALIGNMENT_LEFT, -1, 16, Color(0.68, 0.80, 0.94))
+		draw_string(font, Vector2(148.0, 92.0), "GIỜ CẬP BẾN", HORIZONTAL_ALIGNMENT_LEFT, -1, 16, Color(0.68, 0.80, 0.94))
+		draw_string(font, Vector2(308.0, 92.0), "TUYẾN", HORIZONTAL_ALIGNMENT_LEFT, -1, 16, Color(0.68, 0.80, 0.94))
+		draw_string(font, Vector2(448.0, 92.0), "TRẠNG THÁI", HORIZONTAL_ALIGNMENT_LEFT, -1, 16, Color(0.68, 0.80, 0.94))
+		draw_line(Vector2(18.0, 102.0), Vector2(w - 18.0, 102.0), Color(0.22, 0.36, 0.52), 2.0)
 
-		# Row 1: 08:30 Morning Ferry
-		draw_rect(Rect2(12.0, 90.0, w - 24.0, 48.0), Color(0.06, 0.10, 0.16), true)
-		draw_string(font, Vector2(18.0, 120.0), "HQ-561A", HORIZONTAL_ALIGNMENT_LEFT, -1, 16, Color(1.0, 0.94, 0.62))
-		draw_string(font, Vector2(118.0, 120.0), "08:30 - 11:30", HORIZONTAL_ALIGNMENT_LEFT, -1, 16, Color(0.95, 0.98, 1.0))
-		draw_string(font, Vector2(246.0, 120.0), "CAM RANH", HORIZONTAL_ALIGNMENT_LEFT, -1, 15, Color(0.78, 0.92, 1.0))
-		draw_string(font, Vector2(354.0, 120.0), am_status, HORIZONTAL_ALIGNMENT_LEFT, -1, 14, am_col)
+		draw_rect(Rect2(16.0, 114.0, w - 32.0, 62.0), Color(0.06, 0.10, 0.16), true)
+		draw_string(font, Vector2(24.0, 152.0), "HQ-561A", HORIZONTAL_ALIGNMENT_LEFT, -1, 20, Color(1.0, 0.94, 0.62))
+		draw_string(font, Vector2(148.0, 152.0), "08:30 - 11:30", HORIZONTAL_ALIGNMENT_LEFT, -1, 20, Color(0.95, 0.98, 1.0))
+		draw_string(font, Vector2(308.0, 152.0), "CAM RANH", HORIZONTAL_ALIGNMENT_LEFT, -1, 19, Color(0.78, 0.92, 1.0))
+		draw_string(font, Vector2(440.0, 152.0), am_status, HORIZONTAL_ALIGNMENT_LEFT, -1, 18, am_col)
 
-		# Row 2: 15:00 Afternoon Ferry
-		draw_rect(Rect2(12.0, 148.0, w - 24.0, 48.0), Color(0.06, 0.10, 0.16), true)
-		draw_string(font, Vector2(18.0, 178.0), "HQ-561B", HORIZONTAL_ALIGNMENT_LEFT, -1, 16, Color(1.0, 0.94, 0.62))
-		draw_string(font, Vector2(118.0, 178.0), "15:00 - 18:00", HORIZONTAL_ALIGNMENT_LEFT, -1, 16, Color(0.95, 0.98, 1.0))
-		draw_string(font, Vector2(246.0, 178.0), "ĐẤT LIỀN", HORIZONTAL_ALIGNMENT_LEFT, -1, 15, Color(0.78, 0.92, 1.0))
-		draw_string(font, Vector2(354.0, 178.0), pm_status, HORIZONTAL_ALIGNMENT_LEFT, -1, 14, pm_col)
+		draw_rect(Rect2(16.0, 186.0, w - 32.0, 62.0), Color(0.06, 0.10, 0.16), true)
+		draw_string(font, Vector2(24.0, 224.0), "HQ-561B", HORIZONTAL_ALIGNMENT_LEFT, -1, 20, Color(1.0, 0.94, 0.62))
+		draw_string(font, Vector2(148.0, 224.0), "15:00 - 18:00", HORIZONTAL_ALIGNMENT_LEFT, -1, 20, Color(0.95, 0.98, 1.0))
+		draw_string(font, Vector2(308.0, 224.0), "ĐẤT LIỀN", HORIZONTAL_ALIGNMENT_LEFT, -1, 19, Color(0.78, 0.92, 1.0))
+		draw_string(font, Vector2(440.0, 224.0), pm_status, HORIZONTAL_ALIGNMENT_LEFT, -1, 18, pm_col)
 
-		# Footer bar: live weather & Truong Sa Post Office notice
-		draw_rect(Rect2(0.0, h - 42.0, w, 42.0), Color(0.08, 0.14, 0.24), true)
+		draw_rect(Rect2(0.0, h - 52.0, w, 52.0), Color(0.08, 0.14, 0.24), true)
 		var dot_col := Color(0.24, 1.0, 0.48) if blink_on else Color(0.12, 0.45, 0.24)
-		draw_circle(Vector2(24.0, h - 21.0), 5.0, dot_col)
+		draw_circle(Vector2(28.0, h - 26.0), 6.0, dot_col)
 		draw_string(
 			font,
-			Vector2(38.0, h - 15.0),
+			Vector2(46.0, h - 19.0),
 			"Bưu cục nhận thư & bưu phẩm đất liền · Thời tiết: " + weather_vi,
 			HORIZONTAL_ALIGNMENT_LEFT,
 			-1,
-			13,
+			16,
 			Color(0.88, 0.95, 1.0)
 		)
-
-
-# ==============================================================================
-# INNER CLASS 5: Seafood Dispatch Chalkboard (384x256, Static UPDATE_ONCE)
-# ==============================================================================
-class SeafoodBoardCanvas extends Control:
-	func _draw() -> void:
-		var w := size.x
-		var h := size.y
-		var font := ThemeDB.fallback_font
-		if font == null:
-			return
-
-		draw_rect(Rect2(0.0, 0.0, w, h), Color(0.11, 0.16, 0.18), true)
-		draw_rect(Rect2(8.0, 8.0, w - 16.0, h - 16.0), Color(0.72, 0.86, 0.92, 0.45), false, 2.0)
-		draw_string(font, Vector2(22.0, 38.0), "BẢNG THU MUA HẢI SẢN ÂU TÀU", HORIZONTAL_ALIGNMENT_LEFT, -1, 18, Color(1.0, 0.92, 0.45))
-		draw_line(Vector2(18.0, 48.0), Vector2(w - 18.0, 48.0), Color(0.80, 0.92, 0.96, 0.65), 1.5)
-
-		draw_string(font, Vector2(22.0, 82.0), "• KH-901: Cá ngừ đại dương  420 kg", HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color(0.95, 0.98, 0.98))
-		draw_string(font, Vector2(22.0, 114.0), "• BD-942: Cá thu & mực nang 315 kg", HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color(0.95, 0.98, 0.98))
-		draw_string(font, Vector2(22.0, 146.0), "• QNg-918: Cá hồng, tôm hùm 185 kg", HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color(0.95, 0.98, 0.98))
-		draw_string(font, Vector2(22.0, 180.0), "• Tiếp tế đá cây + dầu diesel: SẴN SÀNG", HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(0.45, 0.96, 0.72))
-		draw_string(font, Vector2(22.0, 218.0), "MIỄN PHÍ 100% NƯỚC NGỌT CHO NGƯ DÂN", HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color(1.0, 0.86, 0.32))
 
 
 # ==============================================================================
@@ -386,28 +257,28 @@ func _ready() -> void:
 func _process(delta: float) -> void:
 	_anim_time += delta
 
-	for fan in _ceiling_fans:
+	for fan: Node3D in _ceiling_fans:
 		if is_instance_valid(fan):
 			fan.rotation.y += delta * 4.2
 
 	if _globe_rotor != null and is_instance_valid(_globe_rotor):
-		_globe_rotor.rotation.y += delta * 0.75
+		_globe_rotor.rotation.y += delta * 0.78
 
-	# Throttled SubViewport redraws (~12 Hz ECG, ~4 Hz HQ-561 LED, 1-shot static boards)
-	for entry in _dyn_viewports:
+	# Throttled live SubViewport redraws (~12 Hz ECG, ~4 Hz HQ-561 LED)
+	for entry: Dictionary in _dyn_viewports:
 		var vp: SubViewport = entry["vp"]
 		var canvas: Control = entry["canvas"]
 		if not is_instance_valid(vp) or not is_instance_valid(canvas):
 			continue
-		var init_left: int = entry["init_left"]
-		var interval: float = entry["interval"]
+		var init_left: int = int(entry["init_left"])
+		var interval: float = float(entry["interval"])
 		if init_left > 0:
 			entry["init_left"] = init_left - 1
 			_sync_viewport_entry(entry)
 			canvas.queue_redraw()
 			vp.render_target_update_mode = SubViewport.UPDATE_ONCE
 		elif interval > 0.0:
-			var acc: float = entry["accum"] + delta
+			var acc: float = float(entry["accum"]) + delta
 			if acc >= interval:
 				entry["accum"] = 0.0
 				_sync_viewport_entry(entry)
@@ -475,7 +346,7 @@ func trigger_room_interact(action_id: String) -> Dictionary:
 		"check_ferry":
 			result["toast"] = _build_ferry_status_toast()
 		"drink_cafe":
-			result["toast"] = "Thưởng thức ly cà phê đá đậm đà tại Quán Nước Quân Dân, trò chuyện thân mật cùng cán bộ & bà con thị trấn (+30 Thể lực)."
+			result["toast"] = "Thưởng thức ly cà phê phin đá đậm đà tại Quán Nước Quân Dân, trò chuyện thân mật cùng cán bộ & bà con thị trấn (+30 Thể lực)."
 			result["stamina_delta"] = 30.0
 			result["buff_name"] = "Tỉnh táo sảng khoái"
 		"inspect_seafood":
@@ -501,7 +372,7 @@ func _build_ferry_status_toast() -> String:
 
 
 # ==============================================================================
-# VARIANT ORCHESTRATION & CLEAN TEARDOWN
+# VARIANT ORCHESTRATION & CLEAN TEARDOWN (ZERO LightmapGI!)
 # ==============================================================================
 func _normalize_variant_id(raw_id: String) -> String:
 	var lower := raw_id.strip_edges().to_lower()
@@ -525,25 +396,7 @@ func _clear_previous_room() -> void:
 		_room_root = null
 
 
-func _ensure_shared_nodes() -> void:
-	if _world_env == null:
-		_world_env = get_node_or_null("WorldEnvironment") as WorldEnvironment
-	if _world_env == null:
-		_world_env = WorldEnvironment.new()
-		_world_env.name = "WorldEnvironment"
-		add_child(_world_env)
-
-	if _lightmap_gi == null:
-		_lightmap_gi = get_node_or_null("LightmapGI") as LightmapGI
-	if _lightmap_gi == null:
-		_lightmap_gi = LightmapGI.new()
-		_lightmap_gi.name = "LightmapGI"
-		_lightmap_gi.interior = true
-		_lightmap_gi.bounces = 2
-		_lightmap_gi.quality = LightmapGI.BAKE_QUALITY_LOW
-		_lightmap_gi.use_denoiser = true
-		add_child(_lightmap_gi)
-
+func _ensure_spawn_marker() -> void:
 	if _spawn_point == null:
 		_spawn_point = get_node_or_null("SpawnPoint") as Marker3D
 	if _spawn_point == null:
@@ -552,20 +405,9 @@ func _ensure_shared_nodes() -> void:
 		add_child(_spawn_point)
 
 
-func _configure_interior_environment(ambient_color: Color, ambient_energy: float, bg_color: Color) -> void:
-	var env := Environment.new()
-	env.background_mode = Environment.BG_COLOR
-	env.background_color = bg_color
-	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	env.ambient_light_color = ambient_color
-	env.ambient_light_energy = ambient_energy
-	env.tonemap_mode = Environment.TONE_MAPPER_ACES
-	_world_env.environment = env
-
-
 func _build_current_variant() -> void:
 	_clear_previous_room()
-	_ensure_shared_nodes()
+	_ensure_spawn_marker()
 
 	_room_root = Node3D.new()
 	_room_root.name = "RoomContent"
@@ -596,7 +438,7 @@ func _build_current_variant() -> void:
 
 
 func _sync_viewport_entry(entry: Dictionary) -> void:
-	var mode: String = entry["mode"]
+	var mode: String = String(entry["mode"])
 	var canvas: Control = entry["canvas"]
 	if mode == "ecg":
 		var ecg := canvas as ECGMonitorCanvas
@@ -608,13 +450,13 @@ func _sync_viewport_entry(entry: Dictionary) -> void:
 		if led != null:
 			led.blink_on = int(floor(_anim_time * 2.0)) % 2 == 0
 			if _game_state != null:
-				led.time_hours = _game_state.time_of_day
-				led.clock_str = _game_state.get_time_string()
-				led.weather_vi = _game_state.get_weather_label_vi()
+				led.time_hours = float(_game_state.time_of_day)
+				led.clock_str = String(_game_state.get_time_string())
+				led.weather_vi = String(_game_state.get_weather_label_vi())
 
 
 func _refresh_all_viewports(force_now: bool) -> void:
-	for entry in _dyn_viewports:
+	for entry: Dictionary in _dyn_viewports:
 		var vp: SubViewport = entry["vp"]
 		var canvas: Control = entry["canvas"]
 		if is_instance_valid(vp) and is_instance_valid(canvas):
@@ -634,58 +476,136 @@ func _build_medical_clinic() -> void:
 	var hw := w * 0.5
 	var hd := d * 0.5
 
-	_configure_interior_environment(Color(0.86, 0.94, 0.93), 0.46, Color(0.14, 0.20, 0.20))
+	InteriorVisualUtils.setup_interior_environment(
+		_room_root,
+		Color(0.11, 0.15, 0.16),
+		Color(0.84, 0.91, 0.92),
+		0.33,
+		0.32,
+		0.08
+	)
 
-	var m_floor := _mat("mc_floor", Color(0.72, 0.81, 0.81), 0.56)
-	var m_wall := _mat("mc_wall", Color(0.86, 0.92, 0.91), 0.78)
-	var m_dado := _mat("mc_dado", Color(0.54, 0.76, 0.75), 0.62)
-	var m_ceil := _mat("mc_ceil", Color(0.90, 0.93, 0.94), 0.84)
-	var m_white := _mat("mc_white", Color(0.92, 0.94, 0.95), 0.62)
-	var m_oak := _mat("mc_oak", Color(0.68, 0.52, 0.36), 0.65)
-	var m_steel := _mat("mc_steel", Color(0.80, 0.85, 0.88), 0.26, 0.65)
-	var m_red := _mat("mc_red", Color(0.86, 0.14, 0.14), 0.55)
-	var m_sky := _mat("mc_sky", Color(0.48, 0.78, 0.92), 0.78)
-	var m_curtain := _transparent_mat("mc_curtain", Color(0.64, 0.86, 0.96, 0.76))
-	var m_dark := _mat("mc_dark", Color(0.14, 0.18, 0.22), 0.48)
-	var m_led := _emissive_mat("mc_led", Color(0.96, 0.99, 1.0), Color(0.94, 0.99, 1.0), 2.2)
+	# 100% PBR Clinical Materials
+	var m_floor := InteriorVisualUtils.make_pbr_mat("tile_floor_vn", Color(0.95, 0.98, 0.98), Vector3(0.65, 0.65, 0.65), 0.40, 0.28)
+	var m_wall := InteriorVisualUtils.make_pbr_mat("stucco_white", Color(0.93, 0.96, 0.96), Vector3(0.36, 0.36, 0.36), 0.20, 0.88)
+	var m_dado := InteriorVisualUtils.make_pbr_mat("tile_floor_vn", Color(0.64, 0.84, 0.82), Vector3(0.85, 0.85, 0.85), 0.35, 0.36)
+	var m_ceil := InteriorVisualUtils.make_pbr_mat("stucco_white", Color(0.95, 0.97, 0.98), Vector3(0.30, 0.30, 0.30), 0.14, 0.94)
+	var m_cabinet := InteriorVisualUtils.make_pbr_mat("stucco_white", Color(0.92, 0.95, 0.96), Vector3(0.55, 0.55, 0.55), 0.16, 0.42)
+	var m_oak := InteriorVisualUtils.make_pbr_mat("wood_deck", Color(0.76, 0.58, 0.40), Vector3(0.55, 0.55, 0.55), 0.42, 0.58)
+	var m_steel := WorldBuilderUtils.get_mat("stainless")
+	var m_dark := InteriorVisualUtils.make_pbr_mat("naval_steel", Color(0.18, 0.22, 0.26), Vector3(0.60, 0.60, 0.60), 0.25, 0.44, 0.22)
+	var m_sheet := InteriorVisualUtils.make_fabric_mat(Color(0.96, 0.98, 0.99), 0.86)
+	var m_blanket := InteriorVisualUtils.make_fabric_mat(Color(0.42, 0.74, 0.88), 0.88)
+	var m_curtain := _transparent_mat("mc_curtain_green", Color(0.60, 0.88, 0.74, 0.84), 0.88)
+	var m_glass := _transparent_mat("mc_glass", Color(0.80, 0.94, 0.98, 0.24), 0.08)
+	var m_saline := _transparent_mat("mc_saline", Color(0.82, 0.95, 1.0, 0.56), 0.12)
+	var m_red := _gloss_mat("mc_red", Color(0.84, 0.14, 0.14), 0.42, 0.0)
+	var m_blue := _gloss_mat("mc_blue", Color(0.22, 0.56, 0.82), 0.45, 0.0)
+	var m_led := InteriorVisualUtils.make_emissive_mat(Color(0.96, 0.99, 1.0), Color(0.92, 0.98, 1.0), 2.1)
 
-	# 1. Sealed Room Shell + Mint Dado & Medical Cross Emblem
-	_build_room_shell(w, d, h, m_floor, m_wall, m_ceil, m_dado)
-	_add_box(Vector3(0.0, 0.56, -hd + 0.02), Vector3(w - 0.1, 1.12, 0.04), m_dado, false, false)
-	_add_box(Vector3(-hw + 0.02, 0.56, 0.0), Vector3(0.04, 1.12, d - 0.1), m_dado, false, false)
-	_add_box(Vector3( hw - 0.02, 0.56, 0.0), Vector3(0.04, 1.12, d - 0.1), m_dado, false, false)
-	# Red medical cross on North wall center
-	_add_box(Vector3(0.0, 2.55, -hd + 0.06), Vector3(0.86, 0.26, 0.04), m_red, false, false)
-	_add_box(Vector3(0.0, 2.55, -hd + 0.06), Vector3(0.26, 0.86, 0.04), m_red, false, false)
+	# 1. Sealed Clinical Room Shell + Mint Tile Dado + Medical Cross + Signboard
+	_build_room_shell(w, d, h, m_floor, m_wall, m_ceil, m_steel)
+	_add_box(Vector3(0.0, 0.58, -hd + 0.025), Vector3(w - 0.1, 1.16, 0.05), m_dado, false, false)
+	_add_box(Vector3(-hw + 0.025, 0.58, 0.0), Vector3(0.05, 1.16, d - 0.1), m_dado, false, false)
+	_add_box(Vector3( hw - 0.025, 0.58, 0.0), Vector3(0.05, 1.16, d - 0.1), m_dado, false, false)
+	# Crisp Red Medical Cross + Clinic Header Sign on North Wall Center
+	_add_box(Vector3(0.0, 2.02, -hd + 0.05), Vector3(0.76, 0.24, 0.04), m_red, false, false)
+	_add_box(Vector3(0.0, 2.02, -hd + 0.05), Vector3(0.24, 0.76, 0.04), m_red, false, false)
+	InteriorVisualUtils.add_framed_artwork(
+		_room_root, Vector3(0.0, 2.98, -hd + 0.03), 0.0, Vector2(2.60, 0.65),
+		"signs/sign_medical_clinic.png", m_steel, 0.06
+	)
 
-	# 2. SpawnPoint & Exit Door
+	# Live Scenic Coastal Windows (West above doctor desk, East above clinical beds)
+	InteriorVisualUtils.add_scenic_window(
+		_room_root, Vector3(-hw + 0.02, 2.08, 1.65), PI * 0.5, 2.05, 1.32,
+		Color(0.82, 0.93, 0.90), 0, true, true, true, m_steel
+	)
+	InteriorVisualUtils.add_scenic_window(
+		_room_root, Vector3(hw - 0.02, 2.15, -2.75), -PI * 0.5, 1.75, 1.18,
+		Color(0.84, 0.94, 0.92), 1, true, false, true, m_steel
+	)
+	InteriorVisualUtils.add_scenic_window(
+		_room_root, Vector3(hw - 0.02, 2.15, 1.35), -PI * 0.5, 1.75, 1.18,
+		Color(0.84, 0.94, 0.92), 0, true, false, true, m_steel
+	)
+
+	# 2. Verified Forward-Facing SpawnPoint & South Exit Door (-basis.z = North into clinic!)
 	_spawn_point.transform = Transform3D(Basis.IDENTITY, Vector3(0.0, 0.08, hd - 2.10))
-	_build_exit_door(Vector3(0.0, 0.0, hd - 0.05), 1.65, 2.25, m_white, m_steel)
+	_build_exit_door(Vector3(0.0, 0.0, hd - 0.05), 1.65, 2.25, m_cabinet, m_steel)
 
-	# 3. North-West Pharmacy Counter & Medicine Shelves
-	_add_box(Vector3(-4.1, 0.50, -2.15), Vector3(3.6, 1.00, 0.72), m_white, true, true)
-	_add_box(Vector3(-4.1, 1.02, -2.15), Vector3(3.7, 0.05, 0.80), m_dado, false, false)
-	_add_box(Vector3(-4.1, 1.12, -2.05), Vector3(0.50, 0.16, 0.18), m_red, false, false)
-	# Medicine wall shelves behind pharmacy counter
-	_add_box(Vector3(-4.1, 1.25, -hd + 0.34), Vector3(3.6, 2.45, 0.48), m_white, true, true)
-	var med_cols := [Color(0.22, 0.58, 0.88), Color(0.92, 0.32, 0.28), Color(0.24, 0.74, 0.46), Color(0.95, 0.78, 0.24)]
-	for sy in [0.75, 1.28, 1.80, 2.22]:
-		for mi in range(7):
-			var col_m := _mat("med_box_%d" % ((mi + int(sy * 10)) % 4), med_cols[(mi + int(sy * 10)) % 4], 0.55)
-			_add_box(Vector3(-5.55 + float(mi) * 0.48, sy, -hd + 0.48), Vector3(0.28, 0.22, 0.24), col_m, false, false)
+	# 3. NW Pharmacy Counter & Glass-Front Stocked Medicine Cabinet (MultiMesh Bottles + Boxes!)
+	_add_box(Vector3(-4.1, 0.50, -2.15), Vector3(3.6, 1.00, 0.72), m_cabinet, true, true)
+	_add_box(Vector3(-4.1, 1.02, -2.15), Vector3(3.7, 0.05, 0.82), m_dado, false, true)
+	# First-aid box with red cross + prescription clipboard on dispensing counter
+	_add_box(Vector3(-4.45, 1.14, -2.05), Vector3(0.46, 0.18, 0.24), m_cabinet, false, false)
+	_add_box(Vector3(-4.45, 1.14, -1.92), Vector3(0.14, 0.04, 0.01), m_red, false, false)
+	_add_box(Vector3(-4.45, 1.14, -1.92), Vector3(0.04, 0.14, 0.01), m_red, false, false)
+	_add_box(Vector3(-3.35, 1.07, -2.06), Vector3(0.32, 0.02, 0.24), m_oak, false, false)
+
+	# Tall Glass-Front Aluminum/White Pharmacy Cabinet behind counter
+	var cab_x := -4.1
+	var cab_z := -hd + 0.34
+	_add_box(Vector3(cab_x, 0.32, cab_z), Vector3(3.75, 0.64, 0.50), m_cabinet, true, true)
+	_add_box(Vector3(cab_x, 1.54, cab_z - 0.22), Vector3(3.75, 1.84, 0.06), m_cabinet, true, true)
+	_add_box(Vector3(cab_x - 1.84, 1.54, cab_z), Vector3(0.07, 1.84, 0.50), m_steel, false, true)
+	_add_box(Vector3(cab_x + 1.84, 1.54, cab_z), Vector3(0.07, 1.84, 0.50), m_steel, false, true)
+	_add_box(Vector3(cab_x, 2.48, cab_z), Vector3(3.80, 0.08, 0.54), m_steel, false, true)
+	# 4 internal display shelves + glass sliding front doors
+	for sy: float in [0.96, 1.38, 1.80, 2.22]:
+		_add_box(Vector3(cab_x, sy - 0.14, cab_z), Vector3(3.64, 0.03, 0.44), m_steel, false, false)
+	_add_box(Vector3(cab_x, 1.56, cab_z + 0.24), Vector3(3.64, 1.80, 0.02), m_glass, false, false)
+	_add_box(Vector3(cab_x, 1.56, cab_z + 0.25), Vector3(0.04, 1.80, 0.03), m_steel, false, false)
+
+	# MultiMesh #1: Colorful Medicine Boxes + MultiMesh #2: Cylindrical Medicine Bottles (96 items, 2 draw calls!)
+	var box_xforms: Array[Transform3D] = []
+	var box_cols := PackedColorArray()
+	var bot_xforms: Array[Transform3D] = []
+	var bot_cols := PackedColorArray()
+	var med_palette: Array[Color] = [
+		Color(0.20, 0.58, 0.88), Color(0.90, 0.26, 0.24), Color(0.22, 0.72, 0.46),
+		Color(0.96, 0.76, 0.20), Color(0.95, 0.96, 0.98), Color(0.62, 0.36, 0.78),
+		Color(0.94, 0.52, 0.22),
+	]
+	for si in range(4):
+		var shelf_y := 0.835 + float(si) * 0.42
+		for mi in range(12):
+			var mx := cab_x - 1.64 + float(mi) * 0.295
+			var col: Color = med_palette[(si * 5 + mi * 3) % med_palette.size()]
+			if (si + mi) % 2 == 0:
+				var bh := 0.13 + float((mi + si) % 3) * 0.035
+				var bw := 0.14 + float(mi % 2) * 0.04
+				box_xforms.append(Transform3D(Basis.IDENTITY.scaled(Vector3(bw, bh, 0.14)), Vector3(mx, shelf_y + bh * 0.5, cab_z + 0.02)))
+				box_cols.append(col)
+			else:
+				var th := 0.14 + float(mi % 3) * 0.028
+				var br := 0.038 + float(si % 2) * 0.008
+				bot_xforms.append(Transform3D(Basis.IDENTITY.scaled(Vector3(br * 2.0, th, br * 2.0)), Vector3(mx, shelf_y + th * 0.5, cab_z + 0.02)))
+				bot_cols.append(col)
+				# Second row bottle tucked neatly behind
+				bot_xforms.append(Transform3D(Basis.IDENTITY.scaled(Vector3(br * 1.9, th * 0.92, br * 1.9)), Vector3(mx + 0.05, shelf_y + th * 0.46, cab_z - 0.10)))
+				bot_cols.append(med_palette[(si * 3 + mi + 2) % med_palette.size()])
+	_create_colored_box_multimesh("PharmacyMedBoxesMM", box_xforms, box_cols, 0.48)
+	_create_colored_cyl_multimesh("PharmacyMedBottlesMM", bot_xforms, bot_cols, 0.24)
 	_register_activity_slot("pharmacy", "pharmacy", Vector3(-4.1, 0.0, -3.45), PI)
 
-	# 4. South-West Doctor's Consultation Desk ("medical_checkup")
+	# 4. SW Doctor's Consultation Desk ("medical_checkup")
 	var doc_pos := Vector3(-4.2, 0.0, 1.65)
-	_add_box(doc_pos + Vector3(0.0, 0.74, 0.0), Vector3(1.95, 0.07, 0.92), m_oak, true, true)
-	_add_box(doc_pos + Vector3(-0.78, 0.37, 0.0), Vector3(0.32, 0.74, 0.86), m_white, true, true)
-	_add_box(doc_pos + Vector3( 0.78, 0.37, 0.0), Vector3(0.32, 0.74, 0.86), m_white, true, true)
-	# Medical chart, blood-pressure monitor, stethoscope tray & doctor chair
-	_add_box(doc_pos + Vector3(0.35, 0.82, -0.15), Vector3(0.42, 0.04, 0.30), m_white, false, false)
-	_add_box(doc_pos + Vector3(-0.35, 0.90, -0.22), Vector3(0.44, 0.28, 0.04), m_dark, false, false)
-	_add_cylinder(doc_pos + Vector3(0.15, 0.81, 0.22), 0.10, 0.10, 0.05, m_steel, false, false)
-	_build_chair(doc_pos + Vector3(0.0, 0.0, 0.85), 0.0, m_steel, m_sky)
-	_build_stool(doc_pos + Vector3(0.0, 0.0, -0.82), m_steel, m_sky)
+	_add_box(doc_pos + Vector3(0.0, 0.74, 0.0), Vector3(1.98, 0.07, 0.94), m_oak, true, true)
+	_add_box(doc_pos + Vector3(-0.78, 0.37, 0.0), Vector3(0.34, 0.74, 0.86), m_cabinet, true, true)
+	_add_box(doc_pos + Vector3( 0.78, 0.37, 0.0), Vector3(0.34, 0.74, 0.86), m_cabinet, true, true)
+	# Medical files, desktop monitor, stainless tray & sculpted stethoscope
+	_add_box(doc_pos + Vector3(0.40, 0.80, -0.14), Vector3(0.40, 0.03, 0.28), m_cabinet, false, false)
+	_add_box(doc_pos + Vector3(-0.42, 0.94, -0.22), Vector3(0.46, 0.30, 0.04), m_dark, false, true)
+	_add_box(doc_pos + Vector3(-0.42, 0.79, -0.22), Vector3(0.10, 0.08, 0.08), m_steel, false, false)
+	_add_cylinder(doc_pos + Vector3(0.10, 0.795, 0.20), 0.11, 0.09, 0.035, m_steel, false, false)
+	# Stethoscope chestpiece & tubing on desk
+	_add_cylinder(doc_pos + Vector3(0.08, 0.818, 0.20), 0.028, 0.028, 0.015, m_steel, false, false)
+	_add_box(doc_pos + Vector3(0.18, 0.785, 0.26), Vector3(0.20, 0.012, 0.018), m_dark, false, false)
+	_add_box(doc_pos + Vector3(0.28, 0.785, 0.18), Vector3(0.018, 0.012, 0.18), m_dark, false, false)
+	_build_chair(doc_pos + Vector3(0.0, 0.0, 0.86), 0.0, m_steel, m_blue)
+	_build_stool(doc_pos + Vector3(0.0, 0.0, -0.82), m_steel, m_blue)
+	InteriorVisualUtils.add_potted_plant(_room_root, Vector3(-5.75, 0.0, 4.15), 0.95)
 
 	_register_interactable(
 		"medical_checkup",
@@ -695,46 +615,51 @@ func _build_medical_clinic() -> void:
 	)
 	_register_activity_slot("doctor_desk", "doctor_desk", doc_pos + Vector3(0.0, 0.0, 0.95), 0.0)
 
-	# 5. East Ward: 2 Hospital Examination Beds + Light-Blue Privacy Curtains + Live ECG Monitor
-	_build_hospital_bed(Vector3(4.65, 0.0, -2.75), m_steel, m_white, m_sky)
-	_build_hospital_bed(Vector3(4.65, 0.0,  1.35), m_steel, m_white, m_sky)
-	# IV Drip stand next to Bed 1
-	_add_cylinder(Vector3(5.65, 0.98, -3.55), 0.02, 0.025, 1.96, m_steel, false, false)
-	_add_cylinder(Vector3(5.65, 0.04, -3.55), 0.24, 0.24, 0.06, m_steel, false, false)
-	_add_box(Vector3(5.52, 1.72, -3.55), Vector3(0.10, 0.22, 0.06), m_curtain, false, false)
+	# 5. East Ward: 2 Detailed Hospital Beds + 2 Stainless IV Drip Stands + Light-Green Privacy Curtains + Live ECG
+	_build_hospital_bed(Vector3(4.65, 0.0, -2.75), m_steel, m_sheet, m_blanket)
+	_build_hospital_bed(Vector3(4.65, 0.0,  1.35), m_steel, m_sheet, m_blanket)
+	_build_iv_drip_stand(Vector3(5.68, 0.0, -3.55), m_steel, m_saline)
+	_build_iv_drip_stand(Vector3(5.68, 0.0,  0.55), m_steel, m_saline)
 
-	# Ceiling-mounted light-blue privacy curtain track between Bed 1 & Bed 2 (non-colliding!)
-	_add_box(Vector3(4.60, 2.86, -0.70), Vector3(3.25, 0.05, 0.05), m_steel, false, false)
-	_add_box(Vector3(4.60, 1.72, -0.70), Vector3(3.15, 2.20, 0.04), m_curtain, false, false)
+	# Ceiling-mounted stainless track + pleated light-green hospital privacy curtains (non-colliding!)
+	_add_box(Vector3(4.65, 2.86, -0.70), Vector3(3.30, 0.05, 0.05), m_steel, false, false)
+	for px: float in [-1.35, -0.90, -0.45, 0.0, 0.45, 0.90, 1.35]:
+		_add_cylinder(Vector3(4.65 + px, 1.72, -0.70 + (0.04 if absf(px) > 0.5 else -0.02)), 0.22, 0.24, 2.24, m_curtain, false, false)
 
-	# Rolling ECG Heartbeat Monitor Stand angled cleanly toward room center!
+	# Rolling Clinical Cart with Live ECG Heartbeat Monitor (512x320 @ 12 Hz)
 	var ecg_stand := Node3D.new()
 	ecg_stand.name = "ECGMonitorStand"
 	ecg_stand.position = Vector3(2.80, 0.0, -1.65)
 	ecg_stand.rotation.y = -0.68
 	_room_root.add_child(ecg_stand)
-	_add_box_to(ecg_stand, Vector3(0.0, 0.56, 0.0), Vector3(0.56, 1.12, 0.44), m_white, true, true)
-	_add_box_to(ecg_stand, Vector3(0.0, 1.38, 0.0), Vector3(0.76, 0.54, 0.16), m_dark, false, true)
+	_add_box_to(ecg_stand, Vector3(0.0, 0.56, 0.0), Vector3(0.56, 1.12, 0.44), m_cabinet, true, true)
+	_add_box_to(ecg_stand, Vector3(0.0, 1.38, 0.0), Vector3(0.78, 0.54, 0.16), m_dark, false, true)
 	_attach_subviewport_screen(
 		ecg_stand,
 		"ECGMonitor",
 		ECGMonitorCanvas.new(),
-		Vector2i(384, 256),
-		Vector2(0.68, 0.46),
+		Vector2i(512, 320),
+		Vector2(0.70, 0.46),
 		Vector3(0.0, 1.38, 0.09),
 		0.0,
 		0.083,
-		"ecg",
-		true
+		"ecg"
 	)
 
-	_register_activity_slot("bed_1", "bed_rest", Vector3(3.05, 0.0, -2.75), -PI * 0.5)
-	_register_activity_slot("bed_2", "bed_rest", Vector3(3.05, 0.0,  1.35), -PI * 0.5)
+	# Patient consultation chair beside Bed 1 (seated patient fish_7 faces Doctor cleanly, zero air-sitting!)
+	_build_chair(Vector3(3.18, 0.0, -2.75), PI * 0.5, m_steel, m_blue)
+	_register_activity_slot("bed_1", "bed_rest", Vector3(3.18, 0.0, -2.75), PI * 0.5)
+	# Bed 2 mattress top at Y=0.60, head resting cleanly on East pillow (+X via rot_y = +PI*0.5)!
+	_register_activity_slot("bed_2", "bed_rest", Vector3(4.55, 0.60,  1.35), PI * 0.5)
 
-	# 6. Balanced Clean Medical Non-Shadow Baked Lighting (prevents whiteout under ACES Mobile)
-	_add_indoor_light(Vector3(-3.2, h - 0.35, -1.0), Color(0.94, 0.98, 0.99), 0.80, 17.0, m_led, true)
-	_add_indoor_light(Vector3( 3.2, h - 0.35, -1.0), Color(0.94, 0.98, 0.99), 0.80, 17.0, m_led, true)
-	_add_indoor_light(Vector3( 0.0, h - 0.35,  2.4), Color(0.95, 0.98, 0.99), 0.72, 15.0, m_led, true)
+	# 6. Clean Clinical LED Ceiling Panels + 2 Soft-Shadow Lights + 1 Fill Bounce (zero whiteout!)
+	for lx: float in [-3.2, 3.2]:
+		_add_box(Vector3(lx, h - 0.04, -0.85), Vector3(1.15, 0.06, 0.34), m_led, false, false)
+	_add_box(Vector3(0.0, h - 0.04, 2.25), Vector3(1.15, 0.06, 0.34), m_led, false, false)
+
+	InteriorVisualUtils.add_shadow_omni_light(_room_root, Vector3(-3.2, h - 0.48, -0.75), Color(0.95, 0.98, 1.0), 1.35, 13.5, 2.0, 1.10)
+	InteriorVisualUtils.add_shadow_omni_light(_room_root, Vector3( 3.2, h - 0.48, -0.75), Color(0.95, 0.98, 1.0), 1.35, 13.5, 2.0, 1.10)
+	InteriorVisualUtils.add_fill_omni_light(_room_root, Vector3(0.0, 2.25, 2.40), Color(0.94, 0.97, 0.99), 0.48, 12.0, 1.08)
 
 
 # ==============================================================================
@@ -747,132 +672,151 @@ func _build_school() -> void:
 	var hw := w * 0.5
 	var hd := d * 0.5
 
-	_configure_interior_environment(Color(0.99, 0.96, 0.88), 0.66, Color(0.18, 0.18, 0.15))
+	InteriorVisualUtils.setup_interior_environment(
+		_room_root,
+		Color(0.15, 0.14, 0.11),
+		Color(0.90, 0.87, 0.78),
+		0.35,
+		0.38,
+		0.09
+	)
 
-	var m_floor := _mat("sc_floor", Color(0.84, 0.80, 0.72), 0.65)
-	var m_wall := _mat("sc_wall", Color(0.96, 0.93, 0.82), 0.78)
-	var m_dado := _mat("sc_dado", Color(0.75, 0.87, 0.94), 0.70)
-	var m_ceil := _mat("sc_ceil", Color(0.98, 0.98, 0.96), 0.84)
-	var m_wood := _mat("sc_wood", Color(0.56, 0.36, 0.19), 0.64)
-	var m_wood_d := _mat("sc_wood_d", Color(0.38, 0.24, 0.13), 0.66)
-	var m_steel := _mat("sc_steel", Color(0.36, 0.42, 0.48), 0.48, 0.40)
-	var m_red := _mat("sc_red", Color(0.82, 0.12, 0.12), 0.64)
-	var m_gold := _mat("sc_gold", Color(0.95, 0.80, 0.22), 0.38, 0.42)
-	var m_white := _mat("sc_white", Color(0.96, 0.97, 0.98), 0.82)
-	var m_ocean := _mat("sc_ocean", Color(0.16, 0.50, 0.82), 0.45)
-	var m_land := _mat("sc_land", Color(0.28, 0.64, 0.30), 0.72)
-	var m_led := _emissive_mat("sc_led", Color(1.0, 0.98, 0.90), Color(1.0, 0.96, 0.84), 2.1)
-	var m_win := _emissive_mat("sc_win", Color(0.86, 0.95, 1.0), Color(0.82, 0.94, 1.0), 0.88)
+	# 100% PBR Cheerful Classroom Materials
+	var m_floor := InteriorVisualUtils.make_pbr_mat("tile_floor_vn", Color(0.92, 0.88, 0.78), Vector3(0.58, 0.58, 0.58), 0.48, 0.54)
+	var m_wall := InteriorVisualUtils.make_pbr_mat("stucco_cream", Color(0.97, 0.94, 0.84), Vector3(0.38, 0.38, 0.38), 0.28, 0.90)
+	var m_dado := InteriorVisualUtils.make_pbr_mat("stucco_white", Color(0.74, 0.87, 0.94), Vector3(0.42, 0.42, 0.42), 0.22, 0.78)
+	var m_ceil := InteriorVisualUtils.make_pbr_mat("stucco_white", Color(0.97, 0.97, 0.95), Vector3(0.30, 0.30, 0.30), 0.16, 0.94)
+	var m_wood := InteriorVisualUtils.make_pbr_mat("wood_deck", Color(0.88, 0.70, 0.48), Vector3(0.55, 0.55, 0.55), 0.46, 0.58)
+	var m_wood_d := InteriorVisualUtils.make_pbr_mat("wood_interior", Color(0.72, 0.54, 0.38), Vector3(0.55, 0.55, 0.55), 0.52, 0.56)
+	var m_steel := InteriorVisualUtils.make_pbr_mat("naval_steel", Color(0.36, 0.42, 0.48), Vector3(0.60, 0.60, 0.60), 0.28, 0.45, 0.35)
+	var m_gold := WorldBuilderUtils.get_mat("gold")
+	var m_paper := InteriorVisualUtils.make_fabric_mat(Color(0.96, 0.97, 0.98), 0.85)
+	var m_red := _gloss_mat("sc_red", Color(0.84, 0.18, 0.18), 0.55, 0.0)
+	var m_blue := _gloss_mat("sc_blue", Color(0.16, 0.48, 0.80), 0.42, 0.0)
+	var m_green := _gloss_mat("sc_green", Color(0.24, 0.62, 0.28), 0.64, 0.0)
+	var m_ink := _gloss_mat("sc_ink", Color(0.10, 0.14, 0.32), 0.22, 0.10)
+	var m_yellow := _gloss_mat("sc_yellow", Color(0.94, 0.80, 0.24), 0.56, 0.0)
 
-	# 1. Sealed Classroom Shell + Sky-Blue Dado + Daylight Windows
+	# 1. Sealed Classroom Shell + Sky-Blue Dado + Sunlit Scenic Coastal Windows w/ Sunbeams!
 	_build_room_shell(w, d, h, m_floor, m_wall, m_ceil, m_wood_d)
-	_add_box(Vector3(0.0, 0.52, -hd + 0.02), Vector3(w - 0.1, 1.04, 0.04), m_dado, false, false)
-	_add_box(Vector3(-hw + 0.02, 0.52, 0.0), Vector3(0.04, 1.04, d - 0.1), m_dado, false, false)
-	_add_box(Vector3( hw - 0.02, 0.52, 0.0), Vector3(0.04, 1.04, d - 0.1), m_dado, false, false)
-	for wz in [-2.2, 0.4, 2.8]:
-		_add_window_panel(Vector3(-hw + 0.05, 1.95, wz), Vector3(0.08, 1.35, 1.65), m_wood_d, m_win)
-		_add_window_panel(Vector3( hw - 0.05, 1.95, wz), Vector3(0.08, 1.35, 1.65), m_wood_d, m_win)
+	_add_box(Vector3(0.0, 0.52, -hd + 0.022), Vector3(w - 0.1, 1.04, 0.044), m_dado, false, false)
+	_add_box(Vector3(-hw + 0.022, 0.52, 0.0), Vector3(0.044, 1.04, d - 0.1), m_dado, false, false)
+	_add_box(Vector3( hw - 0.022, 0.52, 0.0), Vector3(0.044, 1.04, d - 0.1), m_dado, false, false)
+	for wz: float in [-2.05, 0.45, 2.85]:
+		InteriorVisualUtils.add_scenic_window(
+			_room_root, Vector3(-hw + 0.02, 2.02, wz), PI * 0.5, 1.72, 1.34,
+			Color(0.84, 0.92, 0.96), 1, true, true, true, m_wood_d
+		)
+		InteriorVisualUtils.add_scenic_window(
+			_room_root, Vector3(hw - 0.02, 2.02, wz), -PI * 0.5, 1.72, 1.34,
+			Color(0.84, 0.92, 0.96), 0, true, true, true, m_wood_d
+		)
 
-	# 2. SpawnPoint & Exit Door
+	# 2. Verified Forward-Facing SpawnPoint & South Exit Door (-basis.z = North straight down central aisle!)
 	_spawn_point.transform = Transform3D(Basis.IDENTITY, Vector3(0.0, 0.08, hd - 2.00))
 	_build_exit_door(Vector3(0.0, 0.0, hd - 0.05), 1.55, 2.25, m_wood_d, m_gold)
 
-	# 3. North Front Wall: Green Chalkboard (SubViewport 512x256) + Vietnam Map Poster + Motto Banner
-	_add_box(Vector3(0.0, 1.88, -hd + 0.06), Vector3(4.05, 1.50, 0.08), m_wood_d, false, true)
-	_add_box(Vector3(0.0, 1.12, -hd + 0.14), Vector3(3.90, 0.06, 0.16), m_wood, false, false)  # Chalk ledge
-	for cx in [-0.6, -0.45, 0.35]:
-		_add_box(Vector3(cx, 1.165, -hd + 0.15), Vector3(0.08, 0.02, 0.02), m_white, false, false)
-	_attach_subviewport_screen(
-		_room_root,
-		"SchoolChalkboard",
-		SchoolChalkboardCanvas.new(),
-		Vector2i(512, 256),
-		Vector2(3.86, 1.34),
-		Vector3(0.0, 1.88, -hd + 0.115),
-		0.0,
-		0.0,
-		"static",
-		false
+	# 3. North Front Teaching Wall: Crisp Chalkboard + Portrait of Bac Ho + 5 Dieu Bac Ho + Vietnam Map!
+	InteriorVisualUtils.add_framed_artwork(
+		_room_root, Vector3(0.0, 1.72, -hd + 0.04), 0.0, Vector2(3.40, 1.70),
+		"interiors/civilian/school_chalkboard.png", m_wood_d, 0.06
+	)
+	# Protruding wooden chalk tray + white/yellow chalk sticks + felt board duster
+	_add_box(Vector3(0.0, 0.84, -hd + 0.14), Vector3(3.52, 0.06, 0.16), m_wood, false, true)
+	for cx: float in [-0.72, -0.56, 0.48]:
+		_add_box(Vector3(cx, 0.885, -hd + 0.15), Vector3(0.085, 0.018, 0.018), m_paper, false, false)
+	_add_box(Vector3(0.64, 0.885, -hd + 0.15), Vector3(0.08, 0.018, 0.018), m_yellow, false, false)
+	_add_box(Vector3(-1.12, 0.895, -hd + 0.15), Vector3(0.18, 0.048, 0.065), m_wood_d, false, false)
+
+	# Portrait of Ho Chi Minh centered proudly above chalkboard
+	InteriorVisualUtils.add_framed_artwork(
+		_room_root, Vector3(0.0, 3.16, -hd + 0.04), 0.0, Vector2(0.76, 0.95),
+		"interiors/civilian/portrait_bac_ho.png", m_gold, 0.08
+	)
+	# Left front wall: Iconic "5 Dieu Bac Ho Day" crimson-gold plaque
+	InteriorVisualUtils.add_framed_artwork(
+		_room_root, Vector3(-4.25, 2.02, -hd + 0.04), 0.0, Vector2(1.44, 1.80),
+		"interiors/civilian/school_5_dieu_bac_ho.png", m_gold, 0.07
+	)
+	# Right front wall: Colorful Vietnam Map (Ha Noi, TP.HCM, Hoang Sa & Truong Sa)
+	InteriorVisualUtils.add_framed_artwork(
+		_room_root, Vector3(4.25, 2.02, -hd + 0.04), 0.0, Vector2(1.36, 2.04),
+		"interiors/civilian/school_vietnam_map.png", m_wood_d, 0.06
 	)
 
-	# Red motto banner above chalkboard
-	_add_box(Vector3(0.0, 2.98, -hd + 0.06), Vector3(4.30, 0.42, 0.05), m_red, false, false)
-	_add_box(Vector3(0.0, 2.98, -hd + 0.088), Vector3(4.10, 0.30, 0.02), m_gold, false, false)
-	_add_box(Vector3(0.0, 2.98, -hd + 0.098), Vector3(3.96, 0.22, 0.02), m_red, false, false)
-
-	# Colorful Hoang Sa - Truong Sa Vietnam Map Poster (NE front wall, SubViewport 256x384 static)
-	_add_box(Vector3(4.55, 1.95, -hd + 0.06), Vector3(1.56, 2.12, 0.06), m_wood_d, false, false)
-	_attach_subviewport_screen(
-		_room_root,
-		"VietnamMapPoster",
-		VietnamMapPosterCanvas.new(),
-		Vector2i(256, 384),
-		Vector2(1.42, 1.98),
-		Vector3(4.55, 1.95, -hd + 0.105),
-		0.0,
-		0.0,
-		"static",
-		false
-	)
-
-	# Left front wall: "5 Dieu Bac Ho Day" framed crimson board
-	_add_box(Vector3(-4.55, 1.95, -hd + 0.06), Vector3(1.56, 1.92, 0.06), m_gold, false, false)
-	_add_box(Vector3(-4.55, 1.95, -hd + 0.095), Vector3(1.42, 1.78, 0.03), m_red, false, false)
-	for ly in [2.45, 2.20, 1.95, 1.70, 1.45]:
-		_add_box(Vector3(-4.55, ly, -hd + 0.115), Vector3(1.12, 0.06, 0.01), m_gold, false, false)
-
-	# 4. Teacher's Wooden Podium & Desk with Spinning Desktop Globe ("inspect_class")
+	# 4. Teacher's Wooden Podium & Desk with Spinning 3D Globe ("inspect_class")
 	_add_box(Vector3(0.0, 0.08, -3.72), Vector3(5.80, 0.16, 1.65), m_wood, true, true, "TeacherPodium")
 	var tdesk := Vector3(1.95, 0.16, -3.55)
-	_add_box(tdesk + Vector3(0.0, 0.39, 0.0), Vector3(1.48, 0.78, 0.72), m_wood_d, true, true)
-	_add_box(tdesk + Vector3(0.0, 0.79, 0.0), Vector3(1.56, 0.05, 0.78), m_wood, false, false)
-	_add_box(tdesk + Vector3(-0.38, 0.85, 0.05), Vector3(0.34, 0.08, 0.24), m_red, false, false)
+	_add_box(tdesk + Vector3(0.0, 0.39, 0.0), Vector3(1.50, 0.78, 0.72), m_wood_d, true, true)
+	_add_box(tdesk + Vector3(0.0, 0.79, 0.0), Vector3(1.58, 0.05, 0.78), m_wood, false, true)
+	_add_box(tdesk + Vector3(-0.38, 0.84, 0.05), Vector3(0.36, 0.05, 0.25), m_red, false, false)
+	_add_box(tdesk + Vector3(-0.38, 0.87, 0.05), Vector3(0.32, 0.02, 0.22), m_paper, false, false)
+	_add_cylinder(tdesk + Vector3(-0.02, 0.825, 0.16), 0.008, 0.006, 0.60, m_wood_d, false, false).rotation.z = PI * 0.5
 	_build_chair(tdesk + Vector3(0.0, 0.0, -0.68), PI, m_wood_d, m_wood)
 
-	# Spinning Desktop Globe (Qua Dia Cau) on Teacher's Desk!
-	var globe_base := tdesk + Vector3(0.45, 0.82, 0.05)
+	# Spinning 3D Desktop Globe (Qua Dia Cau) on Teacher's Desk!
+	var globe_base := tdesk + Vector3(0.46, 0.82, 0.04)
 	_add_cylinder(globe_base + Vector3(0.0, 0.025, 0.0), 0.09, 0.11, 0.05, m_wood_d, false, false)
 	_add_cylinder(globe_base + Vector3(0.0, 0.12, 0.0), 0.016, 0.016, 0.16, m_gold, false, false)
+	# Brass meridian half-frame
+	_add_box(globe_base + Vector3(-0.155, 0.30, 0.0), Vector3(0.016, 0.32, 0.016), m_gold, false, false)
 	var g_pivot := Node3D.new()
 	g_pivot.name = "DesktopGlobeRotor"
 	g_pivot.position = globe_base + Vector3(0.0, 0.30, 0.0)
-	g_pivot.rotation.z = 0.38  # Authentic 23.5 deg axial tilt!
+	g_pivot.rotation.z = 0.38  # Authentic 23.5 deg axial tilt
 	_room_root.add_child(g_pivot)
 	var sm := SphereMesh.new()
 	sm.radius = 0.145
 	sm.height = 0.29
 	sm.radial_segments = 16
 	sm.rings = 10
-	sm.material = m_ocean
+	sm.material = m_blue
 	var g_mi := MeshInstance3D.new()
 	g_mi.mesh = sm
-	g_mi.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
-	g_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	g_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 	g_pivot.add_child(g_mi)
-	# Green continent patches rotating with globe
-	for patch_pos in [Vector3(0.11, 0.05, 0.04), Vector3(-0.11, -0.02, 0.06), Vector3(0.02, 0.04, -0.12)]:
-		_add_box_to(g_pivot, patch_pos, Vector3(0.09, 0.10, 0.07), m_land, false, false, GeometryInstance3D.GI_MODE_DISABLED)
+	for patch_pos: Vector3 in [
+		Vector3(0.11, 0.05, 0.04),
+		Vector3(-0.11, -0.02, 0.06),
+		Vector3(0.02, 0.04, -0.12),
+		Vector3(0.06, -0.08, 0.09),
+	]:
+		_add_box_to(g_pivot, patch_pos, Vector3(0.085, 0.095, 0.065), m_green, false, false)
 	_globe_rotor = g_pivot
 
 	_register_interactable("inspect_class", "[E] 📚 Thăm lớp học & Trò chuyện cùng các em nhỏ", Vector3(0.95, 1.05, -3.40), 3.0)
 	_register_activity_slot("teacher", "teach", Vector3(0.0, 0.16, -3.55), PI)
 
-	# 5. 6 Two-Seat Student Desks & Benches (2 columns x 3 rows, 2.2m clear center aisle!)
+	# 5. 6 Detailed Wooden Student Desks & Benches (2 columns x 3 rows, 2.2m clear central aisle!)
 	var desk_idx := 1
-	var row_zs := [-1.55, 0.05, 1.65]
-	var col_xs := [-3.40, 3.40]
-	for rz in row_zs:
-		for cx in col_xs:
-			_build_student_desk_pair(Vector3(cx, 0.0, rz), m_wood, m_steel, m_white, m_red if desk_idx % 2 == 0 else m_ocean)
+	var row_zs: Array[float] = [-1.55, 0.05, 1.65]
+	var col_xs: Array[float] = [-3.40, 3.40]
+	var book_mats: Array[Material] = [m_red, m_blue, m_green, m_yellow]
+	for rz: float in row_zs:
+		for cx: float in col_xs:
+			_build_student_desk_pair(
+				Vector3(cx, 0.0, rz),
+				m_wood, m_wood_d, m_steel, m_paper, m_ink,
+				book_mats[desk_idx % book_mats.size()],
+				book_mats[(desk_idx + 1) % book_mats.size()]
+			)
 			_register_activity_slot("desk_%d" % desk_idx, "study_class", Vector3(cx, 0.0, rz + 0.45), 0.0)
 			desk_idx += 1
 
-	# 6. 2 Spinning Ceiling Fans & Bright Classroom Lighting
-	_build_ceiling_fan(Vector3(-2.9, h - 0.34, -0.1), m_wood_d, m_steel, m_led)
-	_build_ceiling_fan(Vector3( 2.9, h - 0.34, -0.1), m_wood_d, m_steel, m_led)
-	_add_indoor_light(Vector3(-3.0, h - 0.45, -1.6), Color(1.0, 0.96, 0.88), 1.30, 18.0, m_led, true)
-	_add_indoor_light(Vector3( 3.0, h - 0.45, -1.6), Color(1.0, 0.96, 0.88), 1.30, 18.0, m_led, true)
-	_add_indoor_light(Vector3( 0.0, h - 0.45,  2.2), Color(1.0, 0.95, 0.86), 1.15, 18.0, m_led, true)
+	# Potted plants framing back corners
+	InteriorVisualUtils.add_potted_plant(_room_root, Vector3(-6.15, 0.0, 4.10), 0.95)
+	InteriorVisualUtils.add_potted_plant(_room_root, Vector3( 6.15, 0.0, 4.10), 0.95)
+
+	# 6. 2 Spinning 3-Blade Ceiling Fans + Ceiling Fixtures + 2 Soft-Shadow Lights + 1 Fill Bounce
+	_ceiling_fans.append(InteriorVisualUtils.add_ceiling_fan(_room_root, Vector3(-2.9, h, -0.1), m_wood_d, m_steel))
+	_ceiling_fans.append(InteriorVisualUtils.add_ceiling_fan(_room_root, Vector3( 2.9, h, -0.1), m_wood_d, m_steel))
+	InteriorVisualUtils.add_ceiling_fixture(_room_root, Vector3(-3.0, h, -2.4), Color(1.0, 0.94, 0.80), 0.30, 2.3)
+	InteriorVisualUtils.add_ceiling_fixture(_room_root, Vector3( 3.0, h, -2.4), Color(1.0, 0.94, 0.80), 0.30, 2.3)
+	InteriorVisualUtils.add_ceiling_fixture(_room_root, Vector3( 0.0, h,  2.4), Color(1.0, 0.94, 0.80), 0.30, 2.2)
+
+	InteriorVisualUtils.add_shadow_omni_light(_room_root, Vector3(-3.1, h - 0.55, -0.75), Color(1.0, 0.95, 0.84), 1.55, 14.5, 2.2, 1.08)
+	InteriorVisualUtils.add_shadow_omni_light(_room_root, Vector3( 3.1, h - 0.55, -0.75), Color(1.0, 0.95, 0.84), 1.55, 14.5, 2.2, 1.08)
+	InteriorVisualUtils.add_fill_omni_light(_room_root, Vector3(0.0, 2.25, 2.35), Color(0.98, 0.95, 0.86), 0.52, 13.0, 1.08)
 
 
 # ==============================================================================
@@ -885,139 +829,210 @@ func _build_library_hall() -> void:
 	var hw := w * 0.5
 	var hd := d * 0.5
 
-	_configure_interior_environment(Color(0.97, 0.92, 0.84), 0.62, Color(0.16, 0.12, 0.10))
+	InteriorVisualUtils.setup_interior_environment(
+		_room_root,
+		Color(0.12, 0.09, 0.08),
+		Color(0.84, 0.77, 0.68),
+		0.32,
+		0.42,
+		0.11
+	)
 
-	var m_floor := _mat("lh_floor", Color(0.56, 0.38, 0.24), 0.58)
-	var m_wall := _mat("lh_wall", Color(0.94, 0.90, 0.82), 0.78)
-	var m_ceil := _mat("lh_ceil", Color(0.96, 0.95, 0.90), 0.84)
-	var m_wood := _mat("lh_wood", Color(0.36, 0.20, 0.11), 0.62)
-	var m_wood_l := _mat("lh_wood_l", Color(0.58, 0.38, 0.22), 0.60)
-	var m_stage := _mat("lh_stage", Color(0.48, 0.29, 0.16), 0.52)
-	var m_velvet := _mat("lh_velvet", Color(0.66, 0.09, 0.11), 0.90)
-	var m_gold := _mat("lh_gold", Color(0.94, 0.78, 0.22), 0.36, 0.48)
-	var m_steel := _mat("lh_steel", Color(0.78, 0.82, 0.86), 0.28, 0.65)
-	var m_black := _mat("lh_black", Color(0.12, 0.13, 0.15), 0.55)
-	var m_spruce := _mat("lh_spruce", Color(0.82, 0.58, 0.28), 0.48)
-	var m_glass := _transparent_mat("lh_glass", Color(0.72, 0.88, 0.95, 0.32))
-	var m_navy := _mat("lh_navy", Color(0.16, 0.30, 0.48), 0.55)
-	var m_white := _mat("lh_white", Color(0.95, 0.96, 0.95), 0.75)
-	var m_lamp := _emissive_mat("lh_lamp", Color(1.0, 0.94, 0.80), Color(1.0, 0.88, 0.64), 2.2)
+	# 100% PBR Warm Cultural Hall Materials
+	var m_floor := InteriorVisualUtils.make_pbr_mat("wood_interior", Color(0.84, 0.66, 0.48), Vector3(0.42, 0.42, 0.42), 0.50, 0.52)
+	var m_wall := InteriorVisualUtils.make_pbr_mat("stucco_cream", Color(0.95, 0.91, 0.83), Vector3(0.36, 0.36, 0.36), 0.28, 0.90)
+	var m_ceil := InteriorVisualUtils.make_pbr_mat("stucco_white", Color(0.96, 0.95, 0.90), Vector3(0.30, 0.30, 0.30), 0.16, 0.94)
+	var m_wood := InteriorVisualUtils.make_pbr_mat("wood_interior", Color(0.70, 0.52, 0.38), Vector3(0.55, 0.55, 0.55), 0.55, 0.56)
+	var m_wood_l := InteriorVisualUtils.make_pbr_mat("wood_deck", Color(0.84, 0.64, 0.44), Vector3(0.55, 0.55, 0.55), 0.46, 0.58)
+	var m_velvet := InteriorVisualUtils.make_fabric_mat(Color(0.64, 0.09, 0.11), 0.92)
+	var m_stage_carpet := InteriorVisualUtils.make_fabric_mat(Color(0.58, 0.10, 0.12), 0.94)
+	var m_gold := WorldBuilderUtils.get_mat("gold")
+	var m_steel := WorldBuilderUtils.get_mat("stainless")
+	var m_black := InteriorVisualUtils.make_pbr_mat("naval_steel", Color(0.14, 0.15, 0.18), Vector3(0.60, 0.60, 0.60), 0.28, 0.50, 0.20)
+	var m_spruce := InteriorVisualUtils.make_pbr_mat("wood_deck", Color(0.92, 0.68, 0.36), Vector3(0.80, 0.80, 0.80), 0.35, 0.36)
+	var m_rosewood := InteriorVisualUtils.make_pbr_mat("wood_interior", Color(0.56, 0.36, 0.24), Vector3(0.70, 0.70, 0.70), 0.40, 0.42)
+	var m_glass := _transparent_mat("lh_glass", Color(0.76, 0.90, 0.96, 0.26), 0.08)
+	var m_navy := InteriorVisualUtils.make_pbr_mat("naval_steel", Color(0.18, 0.32, 0.50), Vector3(0.50, 0.50, 0.50), 0.35, 0.52, 0.25)
+	var m_white := InteriorVisualUtils.make_pbr_mat("stucco_white", Color(0.95, 0.96, 0.95), Vector3(0.50, 0.50, 0.50), 0.18, 0.65)
+	var m_lamp := InteriorVisualUtils.make_emissive_mat(Color(1.0, 0.95, 0.82), Color(1.0, 0.86, 0.58), 2.5)
+	var m_banker_lamp := InteriorVisualUtils.make_emissive_mat(Color(0.24, 0.78, 0.42), Color(0.38, 0.92, 0.54), 1.8)
 
-	# 1. Sealed Hall Shell
+	# 1. Sealed Hall Shell + Acoustic Timber Ceiling Beams
 	_build_room_shell(w, d, h, m_floor, m_wall, m_ceil, m_wood)
+	for bz: float in [-3.2, 0.2, 3.4]:
+		_add_box(Vector3(0.0, h - 0.11, bz), Vector3(w - 0.2, 0.20, 0.22), m_wood, false, false)
 
-	# 2. SpawnPoint & Exit Door
+	# Coastal Scenic Windows in reading & showcase bays (clear of bookshelves & stage!)
+	InteriorVisualUtils.add_scenic_window(
+		_room_root, Vector3(-hw + 0.02, 2.25, 4.75), PI * 0.5, 1.65, 1.42,
+		Color(0.72, 0.18, 0.18), 0, true, true, true, m_wood
+	)
+	InteriorVisualUtils.add_scenic_window(
+		_room_root, Vector3(hw - 0.02, 2.25, -1.65), -PI * 0.5, 1.75, 1.42,
+		Color(0.72, 0.18, 0.18), 2, true, true, true, m_wood
+	)
+
+	# 2. Verified Forward-Facing SpawnPoint & South Exit Door (-basis.z = North straight toward Stage!)
 	_spawn_point.transform = Transform3D(Basis.IDENTITY, Vector3(0.0, 0.08, hd - 2.10))
 	_build_exit_door(Vector3(0.0, 0.0, hd - 0.05), 1.85, 2.35, m_wood, m_gold)
 
-	# 3. North End: Raised Wooden Cultural Performance Stage (San Khau Dem Van Nghe)
+	# 3. North End: Raised Crimson-Carpeted Cultural Performance Stage (San Khau Dem Van Nghe)
 	var stage_h := 0.45
-	_add_box(Vector3(0.0, stage_h * 0.5, -4.15), Vector3(11.4, stage_h, 3.30), m_stage, true, true, "CulturalStage")
+	_add_box(Vector3(0.0, stage_h * 0.5, -4.15), Vector3(11.4, stage_h, 3.30), m_wood, true, true, "CulturalStage")
+	_add_box(Vector3(0.0, stage_h + 0.012, -4.15), Vector3(11.15, 0.024, 3.12), m_stage_carpet, false, false)
+	_add_box(Vector3(0.0, stage_h - 0.03, -2.49), Vector3(11.42, 0.06, 0.05), m_gold, false, false)
 	# 2 wide walkable front steps centered at X = 0
-	_add_box(Vector3(0.0, 0.15, -2.18), Vector3(3.2, 0.30, 0.38), m_stage, true, true)
-	_add_box(Vector3(0.0, 0.075, -1.84), Vector3(3.2, 0.15, 0.34), m_stage, true, true)
+	_add_box(Vector3(0.0, 0.15, -2.18), Vector3(3.2, 0.30, 0.38), m_wood, true, true)
+	_add_box(Vector3(0.0, 0.306, -2.18), Vector3(3.0, 0.014, 0.34), m_stage_carpet, false, false)
+	_add_box(Vector3(0.0, 0.075, -1.84), Vector3(3.2, 0.15, 0.34), m_wood, true, true)
+	_add_box(Vector3(0.0, 0.156, -1.84), Vector3(3.0, 0.014, 0.30), m_stage_carpet, false, false)
 
-	# Red Velvet Backdrop Curtain + Gold Valance + Star Emblem
-	_add_box(Vector3(0.0, stage_h + 1.80, -hd + 0.18), Vector3(11.0, 3.60, 0.16), m_velvet, false, true)
-	for px in [-5.1, -3.4, -1.7, 0.0, 1.7, 3.4, 5.1]:
-		_add_cylinder(Vector3(px, stage_h + 1.80, -hd + 0.28), 0.14, 0.14, 3.55, m_velvet, false, false)
-	_add_box(Vector3(0.0, stage_h + 3.45, -2.70), Vector3(11.4, 0.48, 0.18), m_velvet, false, false)
-	_add_box(Vector3(0.0, stage_h + 3.22, -2.64), Vector3(11.4, 0.08, 0.12), m_gold, false, false)
-	var star_disc := _add_cylinder(Vector3(0.0, stage_h + 2.45, -hd + 0.36), 0.34, 0.34, 0.04, m_gold, false, false)
-	star_disc.rotation.x = PI * 0.5
-	# Stage footlights & twin PA speakers
-	for fx in [-4.0, -2.4, -0.8, 0.8, 2.4, 4.0]:
-		_add_box(Vector3(fx, stage_h + 0.04, -2.60), Vector3(0.24, 0.07, 0.10), m_lamp, false, false)
-	for sx in [-4.85, 4.85]:
-		_add_box(Vector3(sx, stage_h + 0.55, -3.15), Vector3(0.58, 1.10, 0.48), m_black, true, true)
-		_add_cylinder(Vector3(sx, stage_h + 0.72, -2.90), 0.18, 0.18, 0.04, m_steel, false, false).rotation.x = PI * 0.5
+	# Pleated Crimson Velvet Backdrop & Side Wing Curtains + Gold Valance + Ceremonial Portrait & Header
+	_add_box(Vector3(0.0, stage_h + 1.80, -hd + 0.18), Vector3(11.2, 3.60, 0.14), m_velvet, false, true)
+	for px: float in [-5.2, -3.9, -2.6, -1.3, 0.0, 1.3, 2.6, 3.9, 5.2]:
+		_add_cylinder(Vector3(px, stage_h + 1.80, -hd + 0.28), 0.16, 0.18, 3.56, m_velvet, false, true)
+	# Framed side proscenium velvet wing drapes
+	for wx: float in [-5.35, 5.35]:
+		for pi in range(3):
+			_add_cylinder(Vector3(wx + float(pi - 1) * 0.22, stage_h + 1.75, -2.68), 0.14, 0.16, 3.45, m_velvet, false, true)
+	_add_box(Vector3(0.0, stage_h + 3.45, -2.68), Vector3(11.4, 0.48, 0.18), m_velvet, false, false)
+	_add_box(Vector3(0.0, stage_h + 3.22, -2.62), Vector3(11.4, 0.08, 0.12), m_gold, false, false)
+	# Ceremonial Bac Ho Portrait & Cultural Hall Banner positioned +0.14m forward of velvet pleats (ZERO clipping!)
+	InteriorVisualUtils.add_framed_artwork(
+		_room_root, Vector3(0.0, stage_h + 1.85, -hd + 0.52), 0.0, Vector2(0.92, 1.15),
+		"interiors/civilian/portrait_bac_ho.png", m_gold, 0.12
+	)
+	InteriorVisualUtils.add_framed_artwork(
+		_room_root, Vector3(0.0, stage_h + 2.86, -hd + 0.52), 0.0, Vector2(3.00, 0.75),
+		"signs/sign_cultural_hall.png", m_gold, 0.08
+	)
 
-	# Microphone Stand on Stage (stage_singer)
+	# Warm Stage Footlights & Twin Black PA Concert Speakers
+	for fx: float in [-4.0, -2.4, -0.8, 0.8, 2.4, 4.0]:
+		_add_box(Vector3(fx, stage_h + 0.04, -2.58), Vector3(0.24, 0.07, 0.10), m_lamp, false, false)
+	for sx: float in [-4.75, 4.75]:
+		_add_box(Vector3(sx, stage_h + 0.58, -3.15), Vector3(0.60, 1.16, 0.50), m_black, true, true)
+		_add_cylinder(Vector3(sx, stage_h + 0.40, -2.89), 0.20, 0.20, 0.03, m_steel, false, false).rotation.x = PI * 0.5
+		_add_cylinder(Vector3(sx, stage_h + 0.86, -2.89), 0.14, 0.14, 0.03, m_steel, false, false).rotation.x = PI * 0.5
+
+	# Standing Vocal Microphone on Tripod Stand (stage_singer)
 	var mic_pos := Vector3(0.75, stage_h, -3.55)
-	_add_cylinder(mic_pos + Vector3(0.0, 0.03, 0.0), 0.18, 0.20, 0.05, m_black, false, false)
-	_add_cylinder(mic_pos + Vector3(0.0, 0.78, 0.0), 0.018, 0.022, 1.50, m_steel, false, false)
-	var mic_boom := _add_cylinder(mic_pos + Vector3(0.0, 1.54, 0.14), 0.012, 0.012, 0.42, m_steel, false, false)
+	for li in range(3):
+		var a := float(li) * (TAU / 3.0)
+		var leg := _add_cylinder(mic_pos + Vector3(cos(a) * 0.14, 0.09, sin(a) * 0.14), 0.012, 0.014, 0.30, m_black, false, false)
+		leg.rotation = Vector3(sin(a) * 0.78, 0.0, -cos(a) * 0.78)
+	_add_cylinder(mic_pos + Vector3(0.0, 0.80, 0.0), 0.016, 0.020, 1.48, m_steel, false, true)
+	var mic_boom := _add_cylinder(mic_pos + Vector3(0.0, 1.54, 0.14), 0.011, 0.011, 0.44, m_steel, false, false)
 	mic_boom.rotation.x = 1.15
-	_add_cylinder(mic_pos + Vector3(0.0, 1.62, 0.30), 0.038, 0.030, 0.09, m_black, false, false)
+	_add_cylinder(mic_pos + Vector3(0.0, 1.62, 0.30), 0.038, 0.028, 0.095, m_black, false, false)
+	_add_sphere(mic_pos + Vector3(0.0, 1.665, 0.32), 0.036, m_steel)
 
-	# Acoustic Wooden Guitar on Stand + Musician Stool ("play_guitar", +25 stamina)
+	# Detailed Sculpted Acoustic Wooden Guitar on A-Frame Stand + Musician Stool ("play_guitar")
 	var gtr_pos := Vector3(-1.35, stage_h, -3.65)
-	_build_acoustic_guitar(gtr_pos, m_spruce, m_wood, m_black, m_white)
+	_build_acoustic_guitar(gtr_pos, m_spruce, m_rosewood, m_black, m_steel, m_gold)
 	_build_stool(Vector3(-1.85, stage_h, -4.05), m_wood, m_wood_l)
+	InteriorVisualUtils.add_potted_plant(_room_root, Vector3(-2.35, 0.0, -2.05), 0.92)
+	InteriorVisualUtils.add_potted_plant(_room_root, Vector3( 2.35, 0.0, -2.05), 0.92)
 
 	_register_interactable("play_guitar", "[E] 🎸 Chơi Guitar Giao Lưu Văn Nghệ (+25 Thể lực)", gtr_pos + Vector3(0.0, 0.65, 0.15), 2.9)
 	_register_activity_slot("stage_guitar", "play_guitar", Vector3(-1.35, stage_h, -4.15), PI)
 	_register_activity_slot("stage_singer", "sing", Vector3(0.75, stage_h, -4.10), PI)
 
 	# 4. Audience Seating Rows (wide 2.6m central aisle from SpawnPoint to stage!)
-	for row_z in [-0.55, 1.25]:
-		for side in [-1.0, 1.0]:
+	for row_z: float in [-0.55, 1.25]:
+		for side: float in [-1.0, 1.0]:
 			for ci in range(3):
-				var cx: float = side * (1.75 + float(ci) * 0.92)
+				var cx := side * (1.75 + float(ci) * 0.92)
 				_build_chair(Vector3(cx, 0.0, row_z), 0.0, m_wood, m_velvet)
-	_register_activity_slot("audience_1", "watch_show", Vector3(-2.65, 0.0, -0.55), 0.0)
-	_register_activity_slot("audience_2", "watch_show", Vector3( 2.65, 0.0, -0.55), 0.0)
-	_register_activity_slot("audience_3", "watch_show", Vector3(-2.65, 0.0,  1.25), 0.0)
-	_register_activity_slot("audience_4", "watch_show", Vector3( 2.65, 0.0,  1.25), 0.0)
+	_register_activity_slot("audience_1", "watch_show", Vector3(-2.67, 0.0, -0.55), 0.0)
+	_register_activity_slot("audience_2", "watch_show", Vector3( 2.67, 0.0, -0.55), 0.0)
+	_register_activity_slot("audience_3", "watch_show", Vector3(-2.67, 0.0,  1.25), 0.0)
+	_register_activity_slot("audience_4", "watch_show", Vector3( 2.67, 0.0,  1.25), 0.0)
 
-	# 5. West Wall: Wooden Bookshelves with MultiMesh Colorful Book Spines + Reading Table
+	# 5. West Wall: Tall Wooden Bookshelves Packed Full of Multi-Colored Books (MultiMesh!) + Reading Table
 	var book_xforms: Array[Transform3D] = []
 	var book_colors := PackedColorArray()
-	var spine_palette := [
-		Color(0.78, 0.18, 0.16), Color(0.16, 0.36, 0.66), Color(0.18, 0.56, 0.32),
+	var spine_palette: Array[Color] = [
+		Color(0.78, 0.18, 0.16), Color(0.16, 0.36, 0.68), Color(0.18, 0.56, 0.32),
 		Color(0.88, 0.68, 0.18), Color(0.56, 0.24, 0.52), Color(0.86, 0.44, 0.16),
-		Color(0.92, 0.90, 0.82), Color(0.14, 0.54, 0.56),
+		Color(0.92, 0.90, 0.82), Color(0.14, 0.54, 0.56), Color(0.42, 0.24, 0.16),
 	]
-	var shelf_zs := [-1.45, 0.85, 3.15]
+	var shelf_zs: Array[float] = [-1.45, 0.85, 3.15]
 	for si in range(shelf_zs.size()):
 		var sz: float = shelf_zs[si]
-		_add_box(Vector3(-hw + 0.34, 1.22, sz), Vector3(0.56, 2.44, 2.05), m_wood, true, true)
-		for row_i in range(4):
-			var by := 0.42 + float(row_i) * 0.54
-			_add_box(Vector3(-hw + 0.38, by - 0.18, sz), Vector3(0.50, 0.04, 1.92), m_wood_l, false, false)
-			for bi in range(10):
-				var bz := sz - 0.82 + float(bi) * 0.18
-				var bh := 0.24 + float((si * 7 + row_i * 3 + bi) % 4) * 0.03
-				var xform := Transform3D(Basis.IDENTITY.scaled(Vector3(0.28, bh, 0.13)), Vector3(-hw + 0.48, by - 0.16 + bh * 0.5, bz))
-				book_xforms.append(xform)
+		_add_box(Vector3(-hw + 0.34, 1.28, sz), Vector3(0.56, 2.56, 2.08), m_wood, true, true)
+		_add_box(Vector3(-hw + 0.36, 2.59, sz), Vector3(0.62, 0.07, 2.16), m_wood_l, false, true)
+		for row_i in range(5):
+			var by := 0.34 + float(row_i) * 0.46
+			_add_box(Vector3(-hw + 0.38, by - 0.16, sz), Vector3(0.50, 0.036, 1.96), m_wood_l, false, false)
+			for bi in range(12):
+				var bz := sz - 0.86 + float(bi) * 0.156
+				var bh := 0.22 + float((si * 7 + row_i * 3 + bi) % 4) * 0.032
+				var bt := 0.08 + float((bi + row_i) % 3) * 0.025
+				var tilt := 0.14 if (bi == 11 and (row_i + si) % 2 == 0) else 0.0
+				var b_basis := Basis(Vector3.RIGHT, tilt).scaled(Vector3(0.26, bh, bt))
+				book_xforms.append(Transform3D(b_basis, Vector3(-hw + 0.48, by - 0.14 + bh * 0.5, bz)))
 				book_colors.append(spine_palette[(si * 5 + row_i * 3 + bi) % spine_palette.size()])
-	_create_colored_multimesh("LibraryBooksMultiMesh", book_xforms, book_colors)
+	_create_colored_box_multimesh("LibraryBooksMultiMesh", book_xforms, book_colors, 0.62)
 
-	# Reading Table near bookshelves
+	# Reading Table near bookshelves w/ open book & classic banker's reading lamp
 	var read_pos := Vector3(-5.85, 0.0, 2.95)
-	_add_box(read_pos + Vector3(0.0, 0.74, 0.0), Vector3(1.55, 0.06, 0.92), m_wood_l, true, true)
-	for lx in [-0.66, 0.66]:
-		for lz in [-0.36, 0.36]:
+	_add_box(read_pos + Vector3(0.0, 0.74, 0.0), Vector3(1.58, 0.06, 0.94), m_wood_l, true, true)
+	for lx: float in [-0.68, 0.68]:
+		for lz: float in [-0.38, 0.38]:
 			_add_box(read_pos + Vector3(lx, 0.37, lz), Vector3(0.07, 0.74, 0.07), m_wood, false, true)
-	_add_box(read_pos + Vector3(-0.20, 0.79, 0.0), Vector3(0.42, 0.04, 0.30), m_white, false, false)
-	_add_cylinder(read_pos + Vector3(0.45, 0.90, -0.18), 0.10, 0.14, 0.16, m_lamp, false, false)
+	_add_box(read_pos + Vector3(-0.22, 0.785, 0.02), Vector3(0.42, 0.03, 0.30), m_white, false, false)
+	_add_cylinder(read_pos + Vector3(0.46, 0.79, -0.18), 0.07, 0.08, 0.035, m_gold, false, false)
+	_add_cylinder(read_pos + Vector3(0.46, 0.94, -0.18), 0.014, 0.014, 0.28, m_gold, false, false)
+	_add_box(read_pos + Vector3(0.42, 1.07, -0.16), Vector3(0.22, 0.09, 0.12), m_banker_lamp, false, false)
 	_build_chair(read_pos + Vector3(0.0, 0.0, -0.78), PI, m_wood, m_wood_l)
-	_register_activity_slot("reading_table", "read_book", read_pos + Vector3(0.0, 0.0, -0.95), PI)
+	_build_chair(read_pos + Vector3(0.0, 0.0,  0.78), 0.0, m_wood, m_wood_l)
+	_register_activity_slot("reading_table", "read_book", read_pos + Vector3(0.0, 0.0, -0.78), PI)
 
-	# 6. East Wall: Glass Truong Sa Tradition Showcase ("read_archive")
+	# 6. East Wall: Glass Truong Sa Tradition Display Showcase ("read_archive")
 	var sc1 := Vector3(hw - 0.65, 0.0, 0.25)
 	var sc2 := Vector3(hw - 0.65, 0.0, 2.85)
-	for scp in [sc1, sc2]:
-		_add_box(scp + Vector3(0.0, 0.44, 0.0), Vector3(0.92, 0.88, 2.05), m_wood, true, true)
+	for scp: Vector3 in [sc1, sc2]:
+		_add_box(scp + Vector3(0.0, 0.44, 0.0), Vector3(0.92, 0.88, 2.06), m_wood, true, true)
 		_add_box(scp + Vector3(0.0, 1.48, 0.0), Vector3(0.86, 1.18, 1.98), m_glass, false, false)
-		_add_box(scp + Vector3(0.0, 2.10, 0.0), Vector3(0.94, 0.08, 2.08), m_wood, false, true)
-	# Artifacts inside Showcase 1: Miniature Truong Sa Sovereignty Marker & Brass Bell
+		_add_box(scp + Vector3(0.0, 2.10, 0.0), Vector3(0.96, 0.08, 2.10), m_wood, false, true)
+		_add_box(scp + Vector3(0.0, 2.04, 0.0), Vector3(0.68, 0.03, 1.72), m_lamp, false, false)
+	# Artifacts in Showcase 1: Miniature Truong Sa Sovereignty Marker & Brass Naval Bell
 	_add_box(sc1 + Vector3(0.0, 1.24, -0.45), Vector3(0.24, 0.68, 0.24), m_white, false, false)
 	_add_box(sc1 + Vector3(0.0, 1.62, -0.45), Vector3(0.14, 0.14, 0.14), m_gold, false, false)
 	_add_cylinder(sc1 + Vector3(0.0, 1.12, 0.42), 0.10, 0.18, 0.32, m_gold, false, false)
-	# Artifacts inside Showcase 2: Miniature Naval Ship Model & Framed Medals
+	# Artifacts in Showcase 2: Miniature Naval Ship Model & Framed Truong Sa Art above
 	_add_box(sc2 + Vector3(0.0, 1.04, 0.0), Vector3(0.22, 0.14, 1.20), m_navy, false, false)
 	_add_box(sc2 + Vector3(0.0, 1.20, -0.10), Vector3(0.16, 0.22, 0.42), m_white, false, false)
-	_add_box(Vector3(hw - 0.08, 2.55, 1.55), Vector3(0.06, 0.76, 3.60), m_velvet, false, false)
-	_add_box(Vector3(hw - 0.11, 2.55, 1.55), Vector3(0.02, 0.60, 3.40), m_gold, false, false)
+	InteriorVisualUtils.add_framed_artwork(
+		_room_root, Vector3(hw - 0.03, 2.86, 0.25), -PI * 0.5, Vector2(2.00, 1.00),
+		"street/poster_truong_sa_1.png", m_gold, 0.06
+	)
+	InteriorVisualUtils.add_framed_artwork(
+		_room_root, Vector3(hw - 0.03, 2.86, 2.85), -PI * 0.5, Vector2(2.00, 1.00),
+		"street/poster_truong_sa_2.png", m_gold, 0.06
+	)
 
 	_register_interactable("read_archive", "[E] 📖 Đọc Hồ Sơ Truyền Thống Trường Sa", Vector3(hw - 1.25, 1.15, 1.55), 2.9)
 
-	# 7. Ceiling Fan & Warm Theatrical Baked Lighting
-	_build_ceiling_fan(Vector3(0.0, h - 0.38, 1.2), m_wood, m_gold, m_lamp)
-	_add_indoor_light(Vector3( 0.0, h - 0.55, -3.6), Color(1.0, 0.92, 0.74), 1.45, 20.0, m_lamp, true)
-	_add_indoor_light(Vector3( 0.0, h - 0.55,  1.2), Color(1.0, 0.93, 0.80), 1.30, 22.0, m_lamp, false)
-	_add_indoor_light(Vector3( 4.8, h - 0.55,  1.4), Color(1.0, 0.94, 0.82), 1.00, 16.0, m_lamp, true)
+	# 7. Spinning Ceiling Fan + Warm Stage Soft-Shadow SpotLight3D + Hall Soft-Shadow Omni + Fill Bounce!
+	_ceiling_fans.append(InteriorVisualUtils.add_ceiling_fan(_room_root, Vector3(0.0, h, 1.25), m_wood, m_gold))
+	InteriorVisualUtils.add_ceiling_fixture(_room_root, Vector3(-4.2, h, 1.4), Color(1.0, 0.89, 0.64), 0.34, 2.3)
+	InteriorVisualUtils.add_ceiling_fixture(_room_root, Vector3( 4.2, h, 1.4), Color(1.0, 0.89, 0.64), 0.34, 2.3)
+
+	# Dramatic warm theatrical stage spotlight casting crisp guitar & microphone shadows!
+	InteriorVisualUtils.add_shadow_spot_light(
+		_room_root,
+		Vector3(0.0, h - 0.25, -1.65),
+		Vector3(-0.30, stage_h + 0.10, -3.90),
+		Color(1.0, 0.89, 0.64),
+		3.6,
+		12.0,
+		58.0,
+		2.2
+	)
+	InteriorVisualUtils.add_shadow_omni_light(_room_root, Vector3(0.0, h - 0.58, 1.35), Color(1.0, 0.92, 0.76), 1.65, 16.0, 2.2, 1.08)
+	InteriorVisualUtils.add_fill_omni_light(_room_root, Vector3(-4.2, 2.35, 1.65), Color(0.98, 0.92, 0.80), 0.52, 13.0, 1.08)
 
 
 # ==============================================================================
@@ -1030,78 +1045,117 @@ func _build_mainland_terminal() -> void:
 	var hw := w * 0.5
 	var hd := d * 0.5
 
-	_configure_interior_environment(Color(0.94, 0.97, 1.0), 0.66, Color(0.14, 0.18, 0.22))
+	InteriorVisualUtils.setup_interior_environment(
+		_room_root,
+		Color(0.12, 0.16, 0.20),
+		Color(0.84, 0.90, 0.96),
+		0.35,
+		0.36,
+		0.09
+	)
 
-	var m_floor := _mat("mt_floor", Color(0.80, 0.83, 0.85), 0.45)
-	var m_wall := _mat("mt_wall", Color(0.93, 0.95, 0.97), 0.72)
-	var m_ceil := _mat("mt_ceil", Color(0.96, 0.97, 0.98), 0.82)
-	var m_navy := _mat("mt_navy", Color(0.14, 0.30, 0.50), 0.55)
-	var m_post_yel := _mat("mt_post_yel", Color(0.95, 0.76, 0.14), 0.52)
-	var m_white := _mat("mt_white", Color(0.96, 0.97, 0.98), 0.62)
-	var m_steel := _mat("mt_steel", Color(0.76, 0.80, 0.84), 0.30, 0.62)
-	var m_parcel := _mat("mt_parcel", Color(0.72, 0.56, 0.38), 0.88)
-	var m_red := _mat("mt_red", Color(0.78, 0.16, 0.16), 0.60)
-	var m_dark := _mat("mt_dark", Color(0.10, 0.12, 0.16), 0.46)
-	var m_leaf := _mat("mt_leaf", Color(0.20, 0.54, 0.24), 0.80)
-	var m_led := _emissive_mat("mt_led", Color(0.96, 0.98, 1.0), Color(0.95, 0.98, 1.0), 2.2)
+	# 100% PBR Modern Maritime Terminal Materials
+	var m_floor := InteriorVisualUtils.make_pbr_mat("tile_floor_vn", Color(0.88, 0.91, 0.93), Vector3(0.52, 0.52, 0.52), 0.44, 0.38)
+	var m_wall := InteriorVisualUtils.make_pbr_mat("stucco_white", Color(0.94, 0.96, 0.98), Vector3(0.36, 0.36, 0.36), 0.20, 0.86)
+	var m_ceil := InteriorVisualUtils.make_pbr_mat("stucco_white", Color(0.96, 0.97, 0.98), Vector3(0.30, 0.30, 0.30), 0.14, 0.92)
+	var m_navy := InteriorVisualUtils.make_pbr_mat("naval_steel", Color(0.16, 0.34, 0.56), Vector3(0.48, 0.48, 0.48), 0.30, 0.48, 0.20)
+	var m_post_yel := InteriorVisualUtils.make_pbr_mat("stucco_cream", Color(0.96, 0.76, 0.14), Vector3(0.55, 0.55, 0.55), 0.20, 0.46)
+	var m_white := InteriorVisualUtils.make_pbr_mat("stucco_white", Color(0.96, 0.97, 0.98), Vector3(0.50, 0.50, 0.50), 0.16, 0.52)
+	var m_steel := WorldBuilderUtils.get_mat("stainless")
+	var m_parcel := InteriorVisualUtils.make_pbr_mat("wood_deck", Color(0.76, 0.58, 0.38), Vector3(0.80, 0.80, 0.80), 0.45, 0.86)
+	var m_tape := _gloss_mat("mt_tape", Color(0.94, 0.86, 0.62), 0.45, 0.0)
+	var m_red := _gloss_mat("mt_red", Color(0.80, 0.18, 0.18), 0.48, 0.0)
+	var m_dark := InteriorVisualUtils.make_pbr_mat("naval_steel", Color(0.14, 0.17, 0.22), Vector3(0.60, 0.60, 0.60), 0.26, 0.42, 0.22)
+	var m_glass := _transparent_mat("mt_glass", Color(0.80, 0.94, 0.98, 0.24), 0.08)
+	var m_bench_pad := InteriorVisualUtils.make_fabric_mat(Color(0.16, 0.32, 0.54), 0.82)
+	var m_led := InteriorVisualUtils.make_emissive_mat(Color(0.96, 0.98, 1.0), Color(0.94, 0.98, 1.0), 2.1)
 
-	# 1. Sealed Terminal Shell + Maritime Accent Trim
+	# 1. Sealed Terminal Shell + Maritime Walkway Runner + Overhead Steel Beams
 	_build_room_shell(w, d, h, m_floor, m_wall, m_ceil, m_navy)
-	_add_box(Vector3(0.0, 0.012, 0.2), Vector3(2.8, 0.024, d - 1.2), m_navy, false, false)
+	_add_box(Vector3(0.0, 0.010, 0.2), Vector3(2.8, 0.020, d - 1.2), m_navy, false, false)
+	for bz: float in [-2.4, 0.6, 3.2]:
+		_add_box(Vector3(0.0, h - 0.12, bz), Vector3(w - 0.2, 0.20, 0.18), m_steel, false, false)
 
-	# 2. SpawnPoint & Exit Door
+	# Big Panoramic Harbor-View Sea Windows (view_variant = 2, harbor horizon!)
+	for wz: float in [-1.05, 2.05]:
+		InteriorVisualUtils.add_scenic_window(
+			_room_root, Vector3(-hw + 0.02, 2.08, wz), PI * 0.5, 2.55, 1.62,
+			Color(0.85, 0.92, 0.98), 2, true, false, true, m_navy
+		)
+		InteriorVisualUtils.add_scenic_window(
+			_room_root, Vector3(hw - 0.02, 2.08, wz), -PI * 0.5, 2.55, 1.62,
+			Color(0.85, 0.92, 0.98), 2, true, false, true, m_navy
+		)
+
+	# 2. Verified Forward-Facing SpawnPoint & South Exit Door (-basis.z = North straight toward HQ-561 LED Board!)
 	_spawn_point.transform = Transform3D(Basis.IDENTITY, Vector3(0.0, 0.08, hd - 2.05))
 	_build_exit_door(Vector3(0.0, 0.0, hd - 0.05), 2.10, 2.40, m_navy, m_steel)
 
-	# 3. Live Digital HQ-561 Ferry LED Board (North Center Wall, SubViewport 512x256 @ 4 Hz!)
-	_add_box(Vector3(0.0, 2.80, -hd + 0.08), Vector3(4.10, 1.54, 0.12), m_dark, false, true)
+	# 3. Live Digital HQ-561 Ferry LED Board (North Center Wall, 640x320 @ 4 Hz synced to GameState!)
+	_add_box(Vector3(0.0, 2.82, -hd + 0.08), Vector3(4.20, 1.62, 0.14), m_dark, false, true)
 	_attach_subviewport_screen(
 		_room_root,
 		"HQ561FerryBoard",
 		FerryLEDBoardCanvas.new(),
-		Vector2i(512, 256),
-		Vector2(3.92, 1.38),
-		Vector3(0.0, 2.80, -hd + 0.155),
+		Vector2i(640, 320),
+		Vector2(4.02, 1.44),
+		Vector3(0.0, 2.82, -hd + 0.165),
 		0.0,
 		0.25,
-		"ferry",
-		true
+		"ferry"
 	)
 
-	# 4. North-West Ferry Ticket Counter ("check_ferry")
+	# 4. NW Ferry Ticket Counter with Glass Service Partition ("check_ferry")
 	_add_box(Vector3(-4.0, 0.52, -3.25), Vector3(5.6, 1.04, 0.80), m_navy, true, true)
-	_add_box(Vector3(-4.0, 1.06, -3.25), Vector3(5.8, 0.06, 0.92), m_white, false, false)
-	_add_box(Vector3(-4.6, 1.32, -3.25), Vector3(0.48, 0.34, 0.06), m_dark, false, false)  # Ticket monitor
-	_add_box(Vector3(-3.2, 1.16, -3.20), Vector3(0.44, 0.14, 0.28), m_post_yel, false, false)
-	_build_chair(Vector3(-4.0, 0.0, -4.15), PI, m_steel, m_navy)
+	_add_box(Vector3(-4.0, 1.06, -3.25), Vector3(5.8, 0.06, 0.92), m_white, false, true)
+	# Tempered glass customer service partition with stainless posts & service pass-through
+	_add_box(Vector3(-4.0, 1.56, -2.92), Vector3(5.4, 0.86, 0.025), m_glass, false, false)
+	for post_x: float in [-6.7, -4.0, -1.3]:
+		_add_cylinder(Vector3(post_x, 1.54, -2.92), 0.025, 0.025, 0.92, m_steel, false, false)
+	_add_box(Vector3(-4.0, 2.00, -2.92), Vector3(5.6, 0.05, 0.06), m_steel, false, false)
+	# Ticket computer monitor & brochure stand behind glass
+	_add_box(Vector3(-4.65, 1.32, -3.32), Vector3(0.50, 0.34, 0.05), m_dark, false, false)
+	_add_box(Vector3(-3.15, 1.16, -3.28), Vector3(0.44, 0.14, 0.28), m_post_yel, false, false)
+	_build_chair(Vector3(-4.0, 0.0, -4.15), PI, m_steel, m_bench_pad)
 
 	_register_interactable("check_ferry", "[E] 🚢 Xem Lịch Tàu HQ-561 & Gửi Thư Đất Liền", Vector3(-2.6, 1.10, -2.80), 3.0)
 	_register_activity_slot("ticket_desk", "ticket_desk", Vector3(-4.0, 0.0, -4.25), PI)
 
-	# 5. North-East Truong Sa Post Office Counter & Mail Parcels
+	# 5. NE Truong Sa Post Office Counter w/ Glass Partition, Parcel Scales & Stacked Mainland Boxes!
 	_add_box(Vector3(4.2, 0.52, -3.25), Vector3(5.4, 1.04, 0.80), m_post_yel, true, true)
-	_add_box(Vector3(4.2, 1.06, -3.25), Vector3(5.6, 0.06, 0.92), m_navy, false, false)
+	_add_box(Vector3(4.2, 1.06, -3.25), Vector3(5.6, 0.06, 0.92), m_navy, false, true)
+	_add_box(Vector3(4.2, 1.56, -2.92), Vector3(5.2, 0.86, 0.025), m_glass, false, false)
+	for post_x: float in [1.6, 4.2, 6.8]:
+		_add_cylinder(Vector3(post_x, 1.54, -2.92), 0.025, 0.025, 0.92, m_steel, false, false)
+	_add_box(Vector3(4.2, 2.00, -2.92), Vector3(5.4, 0.05, 0.06), m_steel, false, false)
+	# Digital parcel scale on post counter
+	_add_box(Vector3(2.55, 1.14, -3.25), Vector3(0.46, 0.10, 0.42), m_steel, false, false)
+	_add_box(Vector3(2.55, 1.28, -3.44), Vector3(0.24, 0.18, 0.04), m_dark, false, false)
 	# Iconic Golden-Yellow Truong Sa Mailbox in front right
 	_add_box(Vector3(6.85, 0.68, -2.55), Vector3(0.56, 1.36, 0.48), m_post_yel, true, true)
+	_add_box(Vector3(6.85, 1.38, -2.55), Vector3(0.62, 0.07, 0.54), m_navy, false, false)
 	_add_box(Vector3(6.85, 1.12, -2.30), Vector3(0.36, 0.06, 0.04), m_dark, false, false)
-	# Postal sorting rack + stacked cardboard parcels bound with tape
-	_add_box(Vector3(4.4, 0.95, -hd + 0.38), Vector3(4.8, 1.90, 0.55), m_steel, true, true)
-	for px in [2.6, 3.3, 4.1, 4.9, 5.7, 6.2]:
-		_add_box(Vector3(px, 0.42, -hd + 0.45), Vector3(0.52, 0.36, 0.42), m_parcel, false, false)
-		_add_box(Vector3(px, 0.98, -hd + 0.45), Vector3(0.46, 0.30, 0.38), m_parcel, false, false)
-		_add_box(Vector3(px, 1.50, -hd + 0.45), Vector3(0.40, 0.24, 0.36), m_white, false, false)
-	_add_box(Vector3(3.4, 1.24, -3.20), Vector3(0.46, 0.28, 0.38), m_parcel, false, false)
+	# Postal sorting rack + stacked taped mainland parcels
+	_add_box(Vector3(4.4, 0.96, -hd + 0.38), Vector3(4.8, 1.92, 0.55), m_steel, true, true)
+	for px: float in [2.6, 3.3, 4.1, 4.9, 5.7, 6.2]:
+		_add_box(Vector3(px, 0.42, -hd + 0.46), Vector3(0.52, 0.36, 0.42), m_parcel, false, true)
+		_add_box(Vector3(px, 0.42, -hd + 0.68), Vector3(0.22, 0.14, 0.01), m_white, false, false)
+		_add_box(Vector3(px, 0.98, -hd + 0.46), Vector3(0.46, 0.30, 0.38), m_parcel, false, false)
+		_add_box(Vector3(px, 0.98, -hd + 0.66), Vector3(0.46, 0.04, 0.01), m_tape, false, false)
+		_add_box(Vector3(px, 1.50, -hd + 0.46), Vector3(0.40, 0.24, 0.36), m_white, false, false)
+	_add_box(Vector3(3.45, 1.24, -3.25), Vector3(0.46, 0.28, 0.38), m_parcel, false, true)
+	_add_box(Vector3(3.45, 1.385, -3.25), Vector3(0.46, 0.01, 0.06), m_tape, false, false)
 	_register_activity_slot("postal_sort", "postal_sort", Vector3(4.2, 0.0, -4.18), PI)
 
-	# 6. Passenger Waiting Benches & Luggage Cart
-	_build_waiting_bench(Vector3(-4.4, 0.0, -0.35), m_steel, m_navy)
-	_build_waiting_bench(Vector3(-4.4, 0.0,  1.65), m_steel, m_navy)
-	_build_waiting_bench(Vector3( 4.3, 0.0,  0.35), m_steel, m_navy)
+	# 6. Rows of Stainless Waiting Benches & Chrome Luggage Cart
+	_build_waiting_bench(Vector3(-4.4, 0.0, -0.35), m_steel, m_bench_pad)
+	_build_waiting_bench(Vector3(-4.4, 0.0,  1.65), m_steel, m_bench_pad)
+	_build_waiting_bench(Vector3( 4.3, 0.0,  0.35), m_steel, m_bench_pad)
 	_register_activity_slot("wait_1", "wait_ferry", Vector3(-4.4, 0.0, -0.35), 0.0)
 	_register_activity_slot("wait_2", "wait_ferry", Vector3(-4.4, 0.0,  1.65), 0.0)
 	_register_activity_slot("wait_3", "wait_ferry", Vector3( 4.3, 0.0,  0.35), 0.0)
 
-	# Chrome Luggage Cart stacked with mainland suitcases & parcel box (SE corner)
+	# Chrome Luggage Cart stacked with mainland suitcases & parcel box
 	var cart := Vector3(6.15, 0.0, 2.75)
 	_add_box(cart + Vector3(0.0, 0.16, 0.0), Vector3(1.10, 0.08, 0.72), m_steel, true, true)
 	_add_box(cart + Vector3(-0.52, 0.56, 0.0), Vector3(0.06, 0.84, 0.68), m_steel, false, false)
@@ -1110,16 +1164,20 @@ func _build_mainland_terminal() -> void:
 	_add_box(cart + Vector3( 0.24, 0.38, 0.02), Vector3(0.36, 0.36, 0.52), m_red, false, true)
 	_add_box(cart + Vector3( 0.02, 0.78, 0.0), Vector3(0.46, 0.28, 0.40), m_parcel, false, false)
 
-	# Potted plants flanking exit doors
-	_build_potted_plant(Vector3(-2.45, 0.0, hd - 0.75), m_navy, m_leaf)
-	_build_potted_plant(Vector3( 2.45, 0.0, hd - 0.75), m_navy, m_leaf)
+	# Real Alpha-Cutout Indoor Plants flanking entrance doors
+	InteriorVisualUtils.add_potted_plant(_room_root, Vector3(-2.45, 0.0, hd - 0.75), 1.05)
+	InteriorVisualUtils.add_potted_plant(_room_root, Vector3( 2.45, 0.0, hd - 0.75), 1.05)
 
-	# 7. Ceiling Fans & Bright Terminal Lighting
-	_build_ceiling_fan(Vector3(-3.6, h - 0.35, 0.5), m_steel, m_navy, m_led)
-	_build_ceiling_fan(Vector3( 3.6, h - 0.35, 0.5), m_steel, m_navy, m_led)
-	_add_indoor_light(Vector3(-4.2, h - 0.45, -1.2), Color(0.96, 0.98, 1.0), 1.35, 19.0, m_led, true)
-	_add_indoor_light(Vector3( 4.2, h - 0.45, -1.2), Color(0.96, 0.98, 1.0), 1.35, 19.0, m_led, true)
-	_add_indoor_light(Vector3( 0.0, h - 0.45,  2.2), Color(0.96, 0.98, 1.0), 1.15, 18.0, m_led, true)
+	# 7. Spinning Ceiling Fans + LED Fixtures + 2 Real Soft-Shadow Lights + 1 Fill Bounce
+	_ceiling_fans.append(InteriorVisualUtils.add_ceiling_fan(_room_root, Vector3(-3.6, h, 0.6), m_steel, m_navy))
+	_ceiling_fans.append(InteriorVisualUtils.add_ceiling_fan(_room_root, Vector3( 3.6, h, 0.6), m_steel, m_navy))
+	for lx: float in [-4.0, 0.0, 4.0]:
+		_add_box(Vector3(lx, h - 0.05, -1.35), Vector3(1.20, 0.06, 0.30), m_led, false, false)
+	_add_box(Vector3(0.0, h - 0.05, 2.30), Vector3(1.20, 0.06, 0.30), m_led, false, false)
+
+	InteriorVisualUtils.add_shadow_omni_light(_room_root, Vector3(-3.8, h - 0.52, -0.55), Color(0.96, 0.98, 1.0), 1.55, 15.0, 2.2, 1.08)
+	InteriorVisualUtils.add_shadow_omni_light(_room_root, Vector3( 3.8, h - 0.52, -0.55), Color(0.96, 0.98, 1.0), 1.55, 15.0, 2.2, 1.08)
+	InteriorVisualUtils.add_fill_omni_light(_room_root, Vector3(0.0, 2.30, 2.35), Color(0.94, 0.97, 1.0), 0.52, 13.5, 1.08)
 
 
 # ==============================================================================
@@ -1132,94 +1190,154 @@ func _build_town_cafe() -> void:
 	var hw := w * 0.5
 	var hd := d * 0.5
 
-	_configure_interior_environment(Color(0.98, 0.92, 0.80), 0.64, Color(0.18, 0.14, 0.10))
+	InteriorVisualUtils.setup_interior_environment(
+		_room_root,
+		Color(0.14, 0.10, 0.07),
+		Color(0.88, 0.80, 0.68),
+		0.34,
+		0.44,
+		0.11
+	)
 
-	var m_floor := _mat("tc_floor", Color(0.78, 0.72, 0.62), 0.68)
-	var m_wall := _mat("tc_wall", Color(0.93, 0.91, 0.84), 0.78)
-	var m_dado := _mat("tc_dado", Color(0.68, 0.82, 0.86), 0.72)
-	var m_ceil := _mat("tc_ceil", Color(0.96, 0.95, 0.90), 0.84)
-	var m_wood := _mat("tc_wood", Color(0.46, 0.28, 0.15), 0.64)
-	var m_wood_l := _mat("tc_wood_l", Color(0.66, 0.45, 0.25), 0.62)
-	var m_steel := _mat("tc_steel", Color(0.80, 0.84, 0.88), 0.28, 0.65)
-	var m_coffee := _mat("tc_coffee", Color(0.24, 0.13, 0.07), 0.32)
-	var m_tea := _mat("tc_tea", Color(0.82, 0.64, 0.20), 0.26)
-	var m_red := _mat("tc_red", Color(0.82, 0.20, 0.16), 0.65)
-	var m_lantern := _emissive_mat("tc_lantern", Color(1.0, 0.88, 0.58), Color(1.0, 0.78, 0.36), 2.4)
-	var m_win := _emissive_mat("tc_win", Color(0.88, 0.95, 1.0), Color(0.84, 0.94, 1.0), 0.85)
+	# 100% PBR Cozy Vietnamese Island Cafe Materials (Classic Gach Bong Floor!)
+	var m_floor := _make_vietnam_tile_hoa_mat(Color(0.98, 0.94, 0.88), 0.625)
+	var m_wall := InteriorVisualUtils.make_pbr_mat("stucco_cream", Color(0.95, 0.91, 0.82), Vector3(0.38, 0.38, 0.38), 0.28, 0.90)
+	var m_dado := InteriorVisualUtils.make_pbr_mat("stucco_white", Color(0.66, 0.82, 0.84), Vector3(0.42, 0.42, 0.42), 0.24, 0.78)
+	var m_ceil := InteriorVisualUtils.make_pbr_mat("stucco_white", Color(0.96, 0.94, 0.88), Vector3(0.32, 0.32, 0.32), 0.16, 0.94)
+	var m_wood := InteriorVisualUtils.make_pbr_mat("wood_interior", Color(0.74, 0.54, 0.38), Vector3(0.55, 0.55, 0.55), 0.52, 0.56)
+	var m_wood_l := InteriorVisualUtils.make_pbr_mat("wood_deck", Color(0.88, 0.68, 0.46), Vector3(0.55, 0.55, 0.55), 0.46, 0.58)
+	var m_steel := WorldBuilderUtils.get_mat("stainless")
+	var m_gold := WorldBuilderUtils.get_mat("gold")
+	var m_coffee := _gloss_mat("tc_coffee", Color(0.20, 0.10, 0.05), 0.18, 0.0)
+	var m_tea := _gloss_mat("tc_tea", Color(0.84, 0.62, 0.16), 0.18, 0.0)
+	var m_glass_cup := _transparent_mat("tc_glass", Color(0.90, 0.96, 0.98, 0.42), 0.10)
+	var m_red := _gloss_mat("tc_red", Color(0.84, 0.18, 0.16), 0.48, 0.0)
+	var m_white := _gloss_mat("tc_white", Color(0.96, 0.96, 0.95), 0.45, 0.0)
+	var m_lantern := InteriorVisualUtils.make_emissive_mat(Color(1.0, 0.90, 0.62), Color(1.0, 0.76, 0.32), 2.5)
 
-	# 1. Sealed Cozy Cafe Shell + Windows
+	# 1. Sealed Cozy Cafe Shell + Coastal Dado + Sunlit Scenic Windows
 	_build_room_shell(w, d, h, m_floor, m_wall, m_ceil, m_wood)
-	_add_box(Vector3(0.0, 0.50, -hd + 0.02), Vector3(w - 0.1, 1.00, 0.04), m_dado, false, false)
-	_add_box(Vector3(-hw + 0.02, 0.50, 0.0), Vector3(0.04, 1.00, d - 0.1), m_dado, false, false)
-	_add_box(Vector3( hw - 0.02, 0.50, 0.0), Vector3(0.04, 1.00, d - 0.1), m_dado, false, false)
-	_add_window_panel(Vector3(-hw + 0.05, 1.85, 0.8), Vector3(0.08, 1.25, 2.10), m_wood, m_win)
-	_add_window_panel(Vector3( hw - 0.05, 1.85, 0.8), Vector3(0.08, 1.25, 2.10), m_wood, m_win)
+	_add_box(Vector3(0.0, 0.50, -hd + 0.022), Vector3(w - 0.1, 1.00, 0.044), m_dado, false, false)
+	_add_box(Vector3(-hw + 0.022, 0.50, 0.0), Vector3(0.044, 1.00, d - 0.1), m_dado, false, false)
+	_add_box(Vector3( hw - 0.022, 0.50, 0.0), Vector3(0.044, 1.00, d - 0.1), m_dado, false, false)
+	InteriorVisualUtils.add_scenic_window(
+		_room_root, Vector3(-hw + 0.02, 1.96, 0.85), PI * 0.5, 2.20, 1.32,
+		Color(0.95, 0.84, 0.62), 1, true, true, true, m_wood
+	)
+	InteriorVisualUtils.add_scenic_window(
+		_room_root, Vector3(hw - 0.02, 1.96, 0.85), -PI * 0.5, 2.20, 1.32,
+		Color(0.95, 0.84, 0.62), 0, true, true, true, m_wood
+	)
 
-	# 2. SpawnPoint & Exit Door
+	# 2. Verified Forward-Facing SpawnPoint & South Exit Door (-basis.z = North straight to Beverage Counter!)
 	_spawn_point.transform = Transform3D(Basis.IDENTITY, Vector3(0.0, 0.08, hd - 1.95))
-	_build_exit_door(Vector3(0.0, 0.0, hd - 0.05), 1.45, 2.20, m_wood, m_steel)
+	_build_exit_door(Vector3(0.0, 0.0, hd - 0.05), 1.45, 2.20, m_wood, m_gold)
 
-	# 3. Cozy Wooden Beverage & Grocery Counter ("drink_cafe", +30 stamina)
+	# 3. Cozy Wooden Beverage Counter ("drink_cafe", +30 stamina) w/ Vietnamese Coffee Phin Drippers!
 	var bar_z := -2.85
 	_add_box(Vector3(0.0, 0.50, bar_z), Vector3(5.6, 1.00, 0.78), m_wood, true, true)
-	_add_box(Vector3(0.0, 1.02, bar_z), Vector3(5.8, 0.06, 0.90), m_wood_l, false, false)
-	# Vietnamese coffee phin drippers, iced-tea pitcher, thermos & snack jars
-	for px in [-1.5, -1.1, -0.7]:
-		_add_cylinder(Vector3(px, 1.14, bar_z + 0.05), 0.055, 0.055, 0.16, m_steel, false, false)
-	_add_cylinder(Vector3(0.25, 1.19, bar_z), 0.11, 0.11, 0.28, m_tea, false, false)
-	_add_cylinder(Vector3(0.85, 1.22, bar_z - 0.08), 0.08, 0.09, 0.34, m_red, false, false)  # Thermos flask
-	_add_cylinder(Vector3(1.55, 1.18, bar_z + 0.06), 0.12, 0.12, 0.24, m_lantern, false, false)  # Lime & snack jar
+	_add_box(Vector3(0.0, 1.02, bar_z), Vector3(5.8, 0.06, 0.92), m_wood_l, false, true)
+	# Slatted wood vertical front decor panels on bar
+	for sx: float in [-2.2, -1.4, -0.6, 0.2, 1.0, 1.8]:
+		_add_box(Vector3(sx, 0.50, bar_z + 0.40), Vector3(0.58, 0.78, 0.025), m_wood_l, false, false)
+	# 3 Authentic Vietnamese Aluminum Coffee Phin Drippers atop clear glass cups!
+	for px: float in [-1.55, -1.15, -0.75]:
+		_add_cylinder(Vector3(px, 1.11, bar_z + 0.06), 0.040, 0.034, 0.11, m_glass_cup, false, false)
+		_add_cylinder(Vector3(px, 1.08, bar_z + 0.06), 0.034, 0.032, 0.045, m_coffee, false, false)
+		_add_cylinder(Vector3(px, 1.17, bar_z + 0.06), 0.052, 0.052, 0.012, m_steel, false, false)  # Phin saucer
+		_add_cylinder(Vector3(px, 1.21, bar_z + 0.06), 0.038, 0.036, 0.068, m_steel, false, false)  # Phin chamber
+		_add_cylinder(Vector3(px, 1.25, bar_z + 0.06), 0.042, 0.042, 0.010, m_steel, false, false)  # Phin lid
+	# Iced-tea pitcher, classic red Rang Dong thermos flask, stainless kettle & glass snack jar!
+	_add_cylinder(Vector3(0.18, 1.19, bar_z + 0.02), 0.105, 0.105, 0.26, m_tea, false, false)
+	_add_cylinder(Vector3(0.18, 1.33, bar_z + 0.02), 0.108, 0.108, 0.02, m_white, false, false)
+	_add_cylinder(Vector3(0.75, 1.23, bar_z - 0.08), 0.082, 0.088, 0.34, m_red, false, false)  # Red thermos
+	_add_cylinder(Vector3(0.75, 1.42, bar_z - 0.08), 0.055, 0.072, 0.05, m_white, false, false)
+	_add_cylinder(Vector3(1.25, 1.16, bar_z - 0.06), 0.078, 0.102, 0.20, m_steel, false, false)  # Kettle
+	_add_cylinder(Vector3(1.78, 1.17, bar_z + 0.08), 0.115, 0.115, 0.23, m_glass_cup, false, false)  # Candy/lime jar
 
-	# Colorful Stocked Grocery Shelves behind counter (MultiMeshInstance3D — 1 draw call!)
-	_add_box(Vector3(0.0, 1.22, -hd + 0.34), Vector3(7.2, 2.40, 0.48), m_wood, true, true)
-	var item_xforms: Array[Transform3D] = []
-	var item_cols := PackedColorArray()
-	var goods_palette := [
-		Color(0.92, 0.24, 0.18), Color(0.95, 0.78, 0.16), Color(0.20, 0.62, 0.34),
-		Color(0.20, 0.48, 0.82), Color(0.94, 0.50, 0.16), Color(0.96, 0.95, 0.90),
+	# Crisp Framed Cafe Menu Board ("QUÁN NƯỚC QUÂN DÂN TRƯỜNG SA") above grocery shelves!
+	InteriorVisualUtils.add_framed_artwork(
+		_room_root, Vector3(0.0, 2.66, -hd + 0.04), 0.0, Vector2(2.60, 1.30),
+		"interiors/civilian/cafe_menu_board.png", m_wood, 0.08
+	)
+
+	# Stocked Grocery Shelves Bursting with Colorful Snack Boxes, Cans & Bottles (2 MultiMeshes!)
+	_add_box(Vector3(0.0, 0.96, -hd + 0.34), Vector3(7.4, 1.92, 0.48), m_wood, true, true)
+	var snack_xforms: Array[Transform3D] = []
+	var snack_cols := PackedColorArray()
+	var drink_xforms: Array[Transform3D] = []
+	var drink_cols := PackedColorArray()
+	var goods_palette: Array[Color] = [
+		Color(0.92, 0.24, 0.18), Color(0.96, 0.78, 0.16), Color(0.20, 0.64, 0.34),
+		Color(0.20, 0.48, 0.84), Color(0.94, 0.50, 0.16), Color(0.96, 0.94, 0.88),
+		Color(0.72, 0.26, 0.58),
 	]
 	for ry in range(4):
-		var iy := 0.50 + float(ry) * 0.52
-		_add_box(Vector3(0.0, iy - 0.16, -hd + 0.38), Vector3(7.0, 0.04, 0.46), m_wood_l, false, false)
-		for gi in range(16):
-			var gx := -3.20 + float(gi) * 0.42
-			var gh := 0.20 + float((ry * 5 + gi) % 3) * 0.05
-			item_xforms.append(Transform3D(Basis.IDENTITY.scaled(Vector3(0.24, gh, 0.22)), Vector3(gx, iy - 0.14 + gh * 0.5, -hd + 0.46)))
-			item_cols.append(goods_palette[(ry * 3 + gi) % goods_palette.size()])
-	_create_colored_multimesh("CafeGroceryItemsMultiMesh", item_xforms, item_cols)
+		var iy := 0.34 + float(ry) * 0.44
+		_add_box(Vector3(0.0, iy - 0.12, -hd + 0.38), Vector3(7.2, 0.036, 0.46), m_wood_l, false, false)
+		for gi in range(18):
+			var gx := -3.35 + float(gi) * 0.39
+			var col: Color = goods_palette[(ry * 5 + gi * 3) % goods_palette.size()]
+			if ry < 2 or gi % 2 == 0:
+				var gh := 0.18 + float((ry * 5 + gi) % 3) * 0.04
+				snack_xforms.append(Transform3D(Basis.IDENTITY.scaled(Vector3(0.24, gh, 0.20)), Vector3(gx, iy - 0.10 + gh * 0.5, -hd + 0.46)))
+				snack_cols.append(col)
+			else:
+				var ch := 0.17 + float(gi % 3) * 0.04
+				drink_xforms.append(Transform3D(Basis.IDENTITY.scaled(Vector3(0.11, ch, 0.11)), Vector3(gx - 0.05, iy - 0.10 + ch * 0.5, -hd + 0.48)))
+				drink_cols.append(col)
+				drink_xforms.append(Transform3D(Basis.IDENTITY.scaled(Vector3(0.11, ch, 0.11)), Vector3(gx + 0.07, iy - 0.10 + ch * 0.5, -hd + 0.44)))
+				drink_cols.append(goods_palette[(ry * 2 + gi + 3) % goods_palette.size()])
+	_create_colored_box_multimesh("CafeGroceryBoxesMM", snack_xforms, snack_cols, 0.56)
+	_create_colored_cyl_multimesh("CafeGroceryBottlesMM", drink_xforms, drink_cols, 0.26)
 
 	_register_interactable("drink_cafe", "[E] ☕ Uống cà phê đá & Giao lưu quân dân (+30 Thể lực)", Vector3(0.0, 1.08, bar_z + 0.35), 2.8)
 	_register_activity_slot("barista", "barista", Vector3(0.0, 0.0, -3.65), PI)
 
-	# 4. 3 Cozy Vietnamese Iced-Tea / Coffee Tables & Wooden Stools (4m clear center lane!)
-	var tables := [
-		{"pos": Vector3(-3.35, 0.0, -0.35), "slot": "table_1", "slot_pos": Vector3(-2.45, 0.0, -0.35), "yaw": PI * 0.5},
-		{"pos": Vector3(-3.35, 0.0,  2.05), "slot": "table_2", "slot_pos": Vector3(-2.45, 0.0,  2.05), "yaw": PI * 0.5},
-		{"pos": Vector3( 3.30, 0.0,  0.65), "slot": "table_3", "slot_pos": Vector3( 2.40, 0.0,  0.65), "yaw": -PI * 0.5},
+	# 4. 3 Cozy Vietnamese Iced-Tea / Coffee Tables & Wooden Stools (4m clear center aisle!)
+	var tables: Array[Dictionary] = [
+		{"pos": Vector3(-3.35, 0.0, -0.35), "slot": "table_1", "slot_pos": Vector3(-3.35, 0.0,  0.33), "yaw": 0.0},
+		{"pos": Vector3(-3.35, 0.0,  2.05), "slot": "table_2", "slot_pos": Vector3(-3.35, 0.0,  2.73), "yaw": 0.0},
+		{"pos": Vector3( 3.30, 0.0,  0.65), "slot": "table_3", "slot_pos": Vector3( 3.30, 0.0,  1.33), "yaw": 0.0},
 	]
-	for t in tables:
+	for t: Dictionary in tables:
 		var tp: Vector3 = t["pos"]
-		_add_box(tp + Vector3(0.0, 0.64, 0.0), Vector3(0.88, 0.06, 0.88), m_wood_l, true, true)
-		for lx in [-0.36, 0.36]:
-			for lz in [-0.36, 0.36]:
+		_add_box(tp + Vector3(0.0, 0.64, 0.0), Vector3(0.90, 0.06, 0.90), m_wood_l, true, true)
+		for lx: float in [-0.37, 0.37]:
+			for lz: float in [-0.37, 0.37]:
 				_add_box(tp + Vector3(lx, 0.32, lz), Vector3(0.06, 0.64, 0.06), m_wood, false, true)
-		# Iced coffee & tea glasses on table
-		_add_cylinder(tp + Vector3(-0.18, 0.74, -0.14), 0.04, 0.035, 0.14, m_coffee, false, false)
-		_add_cylinder(tp + Vector3( 0.18, 0.74,  0.14), 0.04, 0.035, 0.14, m_tea, false, false)
+		# Iced coffee & iced-tea glasses + straws + napkin box
+		_add_cylinder(tp + Vector3(-0.18, 0.74, -0.14), 0.040, 0.034, 0.14, m_coffee, false, false)
+		_add_cylinder(tp + Vector3(-0.17, 0.83, -0.14), 0.005, 0.005, 0.08, m_white, false, false)
+		_add_cylinder(tp + Vector3( 0.18, 0.74,  0.14), 0.040, 0.034, 0.14, m_tea, false, false)
+		_add_box(tp + Vector3(0.0, 0.71, -0.20), Vector3(0.14, 0.07, 0.10), m_white, false, false)
 		# 3 low wooden cafe stools around each table
 		_build_stool(tp + Vector3(0.0, 0.0, -0.68), m_wood, m_wood_l)
 		_build_stool(tp + Vector3(0.0, 0.0,  0.68), m_wood, m_wood_l)
 		_build_stool(tp + Vector3(-0.68 if tp.x < 0.0 else 0.68, 0.0, 0.0), m_wood, m_wood_l)
-		_register_activity_slot(t["slot"], "drink_cafe", t["slot_pos"], t["yaw"])
+		_register_activity_slot(String(t["slot"]), "drink_cafe", t["slot_pos"], float(t["yaw"]))
 
-	# 5. Spinning Ceiling Fan, 4 Warm Glowing Hanging Lanterns & Baked Warm Lights
-	_build_ceiling_fan(Vector3(0.0, h - 0.30, 0.35), m_wood, m_steel, m_lantern)
-	for lp in [Vector3(-3.35, 2.48, -0.35), Vector3(-3.35, 2.48, 2.05), Vector3(3.30, 2.48, 0.65), Vector3(0.0, 2.52, bar_z)]:
-		_add_cylinder(lp + Vector3(0.0, 0.46, 0.0), 0.012, 0.012, 0.88, m_wood, false, false)
-		_add_cylinder(lp, 0.14, 0.18, 0.28, m_lantern, false, false)
+	# Lush tropical potted plants in café corners
+	InteriorVisualUtils.add_potted_plant(_room_root, Vector3( 4.65, 0.0, 3.65), 0.95)
+	InteriorVisualUtils.add_potted_plant(_room_root, Vector3(-4.65, 0.0, 3.65), 0.95)
 
-	_add_indoor_light(Vector3(0.0, h - 0.45, -1.2), Color(1.0, 0.89, 0.68), 1.35, 16.0, m_lantern, false)
-	_add_indoor_light(Vector3(0.0, h - 0.45,  1.8), Color(1.0, 0.90, 0.72), 1.15, 15.0, m_lantern, false)
+	# 5. Spinning 3-Blade Ceiling Fan + 4 Warm Bamboo/Paper Hanging Lanterns + 2 Soft-Shadow Lights + 1 Fill Bounce
+	_ceiling_fans.append(InteriorVisualUtils.add_ceiling_fan(_room_root, Vector3(0.0, h, 0.35), m_wood, m_gold))
+	for lp: Vector3 in [
+		Vector3(-3.35, 2.50, -0.35),
+		Vector3(-3.35, 2.50,  2.05),
+		Vector3( 3.30, 2.50,  0.65),
+		Vector3( 0.00, 2.55, bar_z),
+	]:
+		_add_cylinder(lp + Vector3(0.0, 0.45, 0.0), 0.010, 0.010, 0.88, m_wood, false, false)
+		_add_cylinder(lp + Vector3(0.0, 0.16, 0.0), 0.10, 0.13, 0.04, m_wood, false, false)
+		_add_cylinder(lp, 0.16, 0.16, 0.28, m_lantern, false, false)
+		_add_cylinder(lp + Vector3(0.0, -0.15, 0.0), 0.12, 0.09, 0.035, m_wood, false, false)
+		_add_cylinder(lp + Vector3(0.0, -0.24, 0.0), 0.018, 0.025, 0.12, m_red, false, false)
+
+	InteriorVisualUtils.add_shadow_omni_light(_room_root, Vector3(-1.4, h - 0.50, -0.55), Color(1.0, 0.88, 0.64), 1.65, 13.0, 2.2, 1.08)
+	InteriorVisualUtils.add_shadow_omni_light(_room_root, Vector3( 1.9, h - 0.50,  1.05), Color(1.0, 0.89, 0.66), 1.40, 12.0, 2.2, 1.08)
+	InteriorVisualUtils.add_fill_omni_light(_room_root, Vector3(0.0, 2.15, -2.55), Color(1.0, 0.90, 0.72), 0.50, 10.5, 1.08)
 
 
 # ==============================================================================
@@ -1232,128 +1350,176 @@ func _build_seafood_house() -> void:
 	var hw := w * 0.5
 	var hd := d * 0.5
 
-	_configure_interior_environment(Color(0.92, 0.96, 0.98), 0.64, Color(0.14, 0.18, 0.20))
+	InteriorVisualUtils.setup_interior_environment(
+		_room_root,
+		Color(0.11, 0.14, 0.16),
+		Color(0.82, 0.88, 0.92),
+		0.34,
+		0.32,
+		0.08
+	)
 
-	var m_floor := _mat("sf_floor", Color(0.66, 0.70, 0.72), 0.58)
-	var m_drain := _mat("sf_drain", Color(0.32, 0.36, 0.38), 0.45, 0.55)
-	var m_wall := _mat("sf_wall", Color(0.88, 0.90, 0.92), 0.80)
-	var m_dado := _mat("sf_dado", Color(0.54, 0.74, 0.84), 0.52)
-	var m_ceil := _mat("sf_ceil", Color(0.84, 0.87, 0.89), 0.82)
-	var m_steel := _mat("sf_steel", Color(0.76, 0.81, 0.86), 0.28, 0.65)
-	var m_crate_blue := _mat("sf_crate", Color(0.12, 0.44, 0.76), 0.48)
-	var m_ice := _mat("sf_ice", Color(0.86, 0.95, 0.99), 0.22)
-	var m_tuna := _mat("sf_tuna", Color(0.32, 0.46, 0.62), 0.24, 0.42)
-	var m_snapper := _mat("sf_snapper", Color(0.86, 0.36, 0.28), 0.32, 0.18)
-	var m_rope := _mat("sf_rope", Color(0.80, 0.68, 0.40), 0.92)
-	var m_net := _mat("sf_net", Color(0.14, 0.48, 0.36), 0.92)
-	var m_buoy := _mat("sf_buoy", Color(0.95, 0.42, 0.12), 0.52)
-	var m_wood := _mat("sf_wood", Color(0.52, 0.36, 0.20), 0.82)
-	var m_white := _mat("sf_white", Color(0.95, 0.96, 0.97), 0.72)
-	var m_red := _mat("sf_red", Color(0.86, 0.16, 0.14), 0.55)
-	var m_lamp := _emissive_mat("sf_lamp", Color(0.96, 0.99, 1.0), Color(0.94, 0.98, 1.0), 2.2)
+	# 100% PBR Maritime Fish-House Materials (Wet-Sheen Coastal Concrete Floor!)
+	var m_floor := InteriorVisualUtils.make_pbr_mat("concrete_plaza", Color(0.76, 0.80, 0.82), Vector3(0.45, 0.45, 0.45), 0.55, 0.25)
+	var m_drain := InteriorVisualUtils.make_pbr_mat("naval_steel", Color(0.32, 0.36, 0.38), Vector3(0.80, 0.80, 0.80), 0.45, 0.40, 0.55)
+	var m_wall := InteriorVisualUtils.make_pbr_mat("stucco_white", Color(0.89, 0.91, 0.93), Vector3(0.36, 0.36, 0.36), 0.26, 0.82)
+	var m_dado := InteriorVisualUtils.make_pbr_mat("tile_floor_vn", Color(0.56, 0.76, 0.86), Vector3(0.80, 0.80, 0.80), 0.36, 0.30)
+	var m_ceil := InteriorVisualUtils.make_pbr_mat("concrete_plaza", Color(0.84, 0.87, 0.90), Vector3(0.30, 0.30, 0.30), 0.22, 0.88)
+	var m_steel := WorldBuilderUtils.get_mat("stainless")
+	var m_steel_frame := InteriorVisualUtils.make_pbr_mat("naval_steel", Color(0.30, 0.38, 0.46), Vector3(0.50, 0.50, 0.50), 0.35, 0.45, 0.45)
+	var m_crate_blue := _gloss_mat("sf_crate_blue", Color(0.12, 0.44, 0.78), 0.42, 0.0)
+	var m_crate_orange := _gloss_mat("sf_crate_orange", Color(0.90, 0.42, 0.14), 0.44, 0.0)
+	var m_ice := _gloss_mat("sf_ice", Color(0.88, 0.96, 1.0), 0.16, 0.06)
+	var m_tuna := _gloss_mat("sf_tuna", Color(0.38, 0.54, 0.70), 0.20, 0.52)
+	var m_rope := InteriorVisualUtils.make_fabric_mat(Color(0.78, 0.66, 0.40), 0.94)
+	var m_net := InteriorVisualUtils.make_fabric_mat(Color(0.14, 0.50, 0.36), 0.92)
+	var m_buoy := _gloss_mat("sf_buoy", Color(0.96, 0.40, 0.12), 0.36, 0.0)
+	var m_wood := InteriorVisualUtils.make_pbr_mat("wood_deck", Color(0.76, 0.58, 0.40), Vector3(0.55, 0.55, 0.55), 0.55, 0.74)
+	var m_white := _gloss_mat("sf_white", Color(0.96, 0.97, 0.98), 0.36, 0.0)
+	var m_red := _gloss_mat("sf_red", Color(0.86, 0.16, 0.14), 0.45, 0.0)
+	var m_lamp := InteriorVisualUtils.make_emissive_mat(Color(0.96, 0.99, 1.0), Color(0.94, 0.98, 1.0), 2.3)
 
-	# 1. Sealed Industrial Fish-House Shell + Floor Drain + Overhead Steel Beams
+	# 1. Sealed Industrial Fish-House Shell + Floor Drain + Overhead Steel Beams + Harbor Windows!
 	_build_room_shell(w, d, h, m_floor, m_wall, m_ceil, m_dado)
-	_add_box(Vector3(0.0, 0.62, -hd + 0.02), Vector3(w - 0.1, 1.24, 0.04), m_dado, false, false)
-	_add_box(Vector3(-hw + 0.02, 0.62, 0.0), Vector3(0.04, 1.24, d - 0.1), m_dado, false, false)
-	_add_box(Vector3( hw - 0.02, 0.62, 0.0), Vector3(0.04, 1.24, d - 0.1), m_dado, false, false)
-	_add_box(Vector3(0.0, 0.008, -0.5), Vector3(0.32, 0.016, d - 2.2), m_drain, false, false)
-	for bz in [-2.6, 0.0, 2.6]:
-		_add_box(Vector3(0.0, h - 0.18, bz), Vector3(w - 0.2, 0.22, 0.18), m_steel, false, false)
+	_add_box(Vector3(0.0, 0.62, -hd + 0.024), Vector3(w - 0.1, 1.24, 0.048), m_dado, false, false)
+	_add_box(Vector3(-hw + 0.024, 0.62, 0.0), Vector3(0.048, 1.24, d - 0.1), m_dado, false, false)
+	_add_box(Vector3( hw - 0.024, 0.62, 0.0), Vector3(0.048, 1.24, d - 0.1), m_dado, false, false)
+	_add_box(Vector3(0.0, 0.008, -0.45), Vector3(0.32, 0.016, d - 2.2), m_drain, false, false)
+	for bz: float in [-2.6, 0.0, 2.6]:
+		_add_box(Vector3(0.0, h - 0.18, bz), Vector3(w - 0.2, 0.22, 0.18), m_steel_frame, false, false)
 
-	# 2. SpawnPoint & Exit Door
+	# Wide Open Harbor-View Windows (view_variant = 2, fishing port horizon!)
+	InteriorVisualUtils.add_scenic_window(
+		_room_root, Vector3(-hw + 0.02, 2.15, -0.35), PI * 0.5, 3.20, 1.42,
+		Color(0.85, 0.92, 0.96), 2, true, false, true, m_steel_frame
+	)
+	InteriorVisualUtils.add_scenic_window(
+		_room_root, Vector3(hw - 0.02, 2.15, -0.35), -PI * 0.5, 3.20, 1.42,
+		Color(0.85, 0.92, 0.96), 2, true, false, true, m_steel_frame
+	)
+
+	# 2. Verified Forward-Facing SpawnPoint & South Exit Door (-basis.z = North straight toward Weighing Scale!)
 	_spawn_point.transform = Transform3D(Basis.IDENTITY, Vector3(0.0, 0.08, hd - 1.90))
-	_build_exit_door(Vector3(0.0, 0.0, hd - 0.05), 1.80, 2.30, m_steel, m_crate_blue)
+	_build_exit_door(Vector3(0.0, 0.0, hd - 0.05), 1.80, 2.30, m_steel_frame, m_steel)
 
-	# 3. North-Center: Platform & Hanging Weighing Scale ("inspect_seafood")
+	# 3. North-Center: Platform Scale & Hanging Dial Weighing Scale ("inspect_seafood")
 	var sc_pos := Vector3(-0.35, 0.0, -2.25)
-	_add_box(sc_pos + Vector3(0.0, 0.09, 0.0), Vector3(1.25, 0.18, 1.25), m_steel, true, true)
+	_add_box(sc_pos + Vector3(0.0, 0.09, 0.0), Vector3(1.26, 0.18, 1.26), m_steel, true, true)
 	_add_box(sc_pos + Vector3(0.0, 0.85, -0.58), Vector3(0.14, 1.48, 0.12), m_crate_blue, true, true)
-	# Big circular white scale dial facing South (+Z)
-	var dial := _add_cylinder(sc_pos + Vector3(0.0, 1.62, -0.54), 0.28, 0.28, 0.08, m_white, false, false)
-	dial.rotation.x = PI * 0.5
-	_add_box(sc_pos + Vector3(0.04, 1.68, -0.49), Vector3(0.03, 0.20, 0.02), m_red, false, false)
-	# Hanging chain + fresh tuna on scale tray
-	_add_cylinder(sc_pos + Vector3(0.0, 2.85, 0.05), 0.02, 0.02, 1.75, m_steel, false, false)
-	_add_cylinder(sc_pos + Vector3(0.0, 1.92, 0.05), 0.16, 0.16, 0.07, m_steel, false, false).rotation.x = PI * 0.5
-	_build_fish_prop(sc_pos + Vector3(0.0, 0.28, 0.05), 0.0, 1.25, m_tuna)
+	# Big circular white platform scale dial facing South (+Z)
+	_add_cylinder(sc_pos + Vector3(0.0, 1.62, -0.54), 0.29, 0.29, 0.08, m_crate_blue, false, true).rotation.x = PI * 0.5
+	_add_cylinder(sc_pos + Vector3(0.0, 1.62, -0.50), 0.25, 0.25, 0.02, m_white, false, false).rotation.x = PI * 0.5
+	_add_box(sc_pos + Vector3(0.04, 1.68, -0.48), Vector3(0.028, 0.19, 0.015), m_red, false, false)
+	# Overhead Hanging Dial Scale (Can Treo) + stainless chain + tray + hero silvery tuna!
+	_add_cylinder(sc_pos + Vector3(0.0, 3.02, 0.08), 0.018, 0.018, 1.40, m_steel, false, false)
+	_add_cylinder(sc_pos + Vector3(0.0, 2.26, 0.08), 0.18, 0.18, 0.08, m_crate_orange, false, true).rotation.x = PI * 0.5
+	_add_cylinder(sc_pos + Vector3(0.0, 2.26, 0.125), 0.14, 0.14, 0.015, m_white, false, false).rotation.x = PI * 0.5
+	_add_box(sc_pos + Vector3(0.02, 2.30, 0.135), Vector3(0.018, 0.11, 0.01), m_red, false, false)
+	_add_cylinder(sc_pos + Vector3(0.0, 1.80, 0.08), 0.012, 0.012, 0.68, m_steel, false, false)
+	_add_cylinder(sc_pos + Vector3(0.0, 1.42, 0.08), 0.36, 0.28, 0.06, m_steel, false, true)
+	# Hero fresh tuna on platform scale
+	var hero_tuna := MeshInstance3D.new()
+	hero_tuna.mesh = _build_tuna_mesh(m_tuna)
+	hero_tuna.position = sc_pos + Vector3(0.0, 0.28, 0.06)
+	hero_tuna.scale = Vector3.ONE * 1.38
+	hero_tuna.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	_room_root.add_child(hero_tuna)
 
 	_register_interactable("inspect_seafood", "[E] 🐟 Kiểm tra sản lượng hải sản & tiếp tế ngư dân", sc_pos + Vector3(0.0, 1.05, 0.25), 2.9)
 	_register_activity_slot("weigh_station", "weigh_fish", sc_pos + Vector3(0.0, 0.0, 1.25), 0.0)
 
-	# 4. West Wing: Blue Insulated Ice Crates Packed with Fresh Ocean Fish
-	var crate_positions := [
+	# 4. West Wing: Shiny Stainless Sorting Tables + Blue/Orange Ice Crates Packed w/ MultiMesh Tuna & Squid!
+	# Main shiny stainless sorting table along NW wall
+	_build_stainless_table(Vector3(-4.25, 0.0, -hd + 0.56), Vector3(2.90, 0.88, 0.78), m_steel)
+	# Secondary stainless wash/fillet table SW
+	_build_stainless_table(Vector3(-4.35, 0.0, 3.15), Vector3(2.20, 0.86, 0.76), m_steel)
+
+	var crate_positions: Array[Vector3] = [
 		Vector3(-4.85, 0.0, -2.55), Vector3(-3.65, 0.0, -2.55),
 		Vector3(-4.85, 0.0, -0.45), Vector3(-3.65, 0.0, -0.45),
 		Vector3(-4.85, 0.0,  1.65), Vector3(-3.65, 0.0,  1.65),
 	]
+	var tuna_xforms: Array[Transform3D] = []
+	var tuna_cols := PackedColorArray()
+	var squid_xforms: Array[Transform3D] = []
+	var squid_cols := PackedColorArray()
+
 	for ci in range(crate_positions.size()):
 		var cp: Vector3 = crate_positions[ci]
-		_add_box(cp + Vector3(0.0, 0.28, 0.0), Vector3(0.96, 0.56, 0.72), m_crate_blue, true, true)
-		_add_box(cp + Vector3(0.0, 0.53, 0.0), Vector3(0.86, 0.08, 0.62), m_ice, false, false)
-		# 3 ocean fish props packed in crushed ice
-		_build_fish_prop(cp + Vector3(-0.18, 0.61, -0.10), 0.25, 0.62, m_tuna if ci % 2 == 0 else m_snapper)
-		_build_fish_prop(cp + Vector3( 0.16, 0.61,  0.08), -0.30, 0.58, m_snapper if ci % 2 == 0 else m_tuna)
-		_build_fish_prop(cp + Vector3( 0.00, 0.63, -0.02), 1.45, 0.52, m_tuna)
+		var c_mat: Material = m_crate_blue if ci % 2 == 0 else m_crate_orange
+		_add_box(cp + Vector3(0.0, 0.28, 0.0), Vector3(0.96, 0.56, 0.72), c_mat, true, true)
+		_add_box(cp + Vector3(0.0, 0.535, 0.0), Vector3(0.86, 0.08, 0.62), m_ice, false, false)
 
-	# Stainless sorting table along NW wall
-	_add_box(Vector3(-4.25, 0.44, -hd + 0.55), Vector3(2.80, 0.88, 0.76), m_steel, true, true)
+		# Pack silvery tuna & pink/ivory squid cleanly into each ice crate
+		for fi in range(3):
+			var fx := -0.22 + float(fi) * 0.21
+			var fz := -0.10 + float((ci + fi) % 2) * 0.18
+			var fyaw := 0.25 + float(fi) * 0.55 - float(ci) * 0.22
+			var fsc := 0.64 + float(fi % 2) * 0.14
+			var basis_f := Basis(Vector3.UP, fyaw).scaled(Vector3.ONE * fsc)
+			if (ci + fi) % 3 == 2:
+				squid_xforms.append(Transform3D(basis_f, cp + Vector3(fx, 0.60, fz)))
+				squid_cols.append(Color(0.96, 0.86, 0.84) if fi % 2 == 0 else Color(0.92, 0.78, 0.78))
+			else:
+				tuna_xforms.append(Transform3D(basis_f, cp + Vector3(fx, 0.605, fz)))
+				tuna_cols.append(Color(0.48, 0.66, 0.82) if (ci + fi) % 2 == 0 else Color(0.88, 0.42, 0.34))
+
+	# Also place 2 fresh tuna & 2 fresh squid right on the NW stainless sorting table!
+	tuna_xforms.append(Transform3D(Basis(Vector3.UP, 0.18).scaled(Vector3.ONE * 0.92), Vector3(-4.75, 0.94, -hd + 0.56)))
+	tuna_cols.append(Color(0.46, 0.64, 0.82))
+	tuna_xforms.append(Transform3D(Basis(Vector3.UP, -0.25).scaled(Vector3.ONE * 0.85), Vector3(-3.80, 0.94, -hd + 0.54)))
+	tuna_cols.append(Color(0.90, 0.44, 0.34))
+	squid_xforms.append(Transform3D(Basis(Vector3.UP, 0.80).scaled(Vector3.ONE * 0.82), Vector3(-3.20, 0.93, -hd + 0.58)))
+	squid_cols.append(Color(0.96, 0.88, 0.86))
+
+	_create_custom_multimesh("SeafoodTunaMM", _build_tuna_mesh(null), tuna_xforms, tuna_cols, 0.22, 0.45)
+	_create_custom_multimesh("SeafoodSquidMM", _build_squid_mesh(null), squid_xforms, squid_cols, 0.32, 0.08)
+
 	_register_activity_slot("crate_sort", "sort_fish", Vector3(-2.45, 0.0, 0.25), PI * 0.5)
 
-	# 5. North-East Wall: Fishery Dispatch Chalkboard (SubViewport 384x256) + Clerk Desk
-	_add_box(Vector3(3.45, 2.05, -hd + 0.06), Vector3(2.38, 1.32, 0.07), m_wood, false, false)
-	_attach_subviewport_screen(
-		_room_root,
-		"SeafoodDispatchBoard",
-		SeafoodBoardCanvas.new(),
-		Vector2i(384, 256),
-		Vector2(2.24, 1.18),
-		Vector3(3.45, 2.05, -hd + 0.108),
-		0.0,
-		0.0,
-		"static",
-		false
+	# 5. NE Wall: Crisp Maritime Seafood Price Board ("seafood_price_board.png") + Clerk Desk
+	InteriorVisualUtils.add_framed_artwork(
+		_room_root, Vector3(3.45, 2.25, -hd + 0.04), 0.0, Vector2(2.80, 1.40),
+		"interiors/civilian/seafood_price_board.png", m_steel_frame, 0.06
 	)
-	_add_box(Vector3(3.45, 0.42, -3.45), Vector3(1.65, 0.84, 0.72), m_wood, true, true)
-	_add_box(Vector3(3.25, 0.87, -3.42), Vector3(0.42, 0.04, 0.30), m_white, false, false)
+	_add_box(Vector3(3.45, 0.42, -3.45), Vector3(1.68, 0.84, 0.74), m_wood, true, true)
+	_add_box(Vector3(3.25, 0.865, -3.42), Vector3(0.44, 0.035, 0.32), m_white, false, false)
+	_add_cylinder(Vector3(3.92, 0.96, -3.44), 0.12, 0.10, 0.22, m_crate_blue, false, false)
 
-	# 6. East/South-East: Coiled Marine Ropes, Folded Fishing Nets, Buoys & Fisherman Bench
-	# Wooden pallet with 2 stacks of coiled mooring rope
+	# 6. East/SE Wing: Coiled Fishing Ropes, Hanging Green Nets along Wall, Buoys & Fisherman Bench
 	_add_box(Vector3(5.20, 0.08, -1.15), Vector3(1.45, 0.16, 1.85), m_wood, true, true)
-	for rz in [-1.55, -0.75]:
-		for ry in [0.24, 0.40, 0.56]:
-			_add_cylinder(Vector3(5.20, ry, rz), 0.34, 0.36, 0.14, m_rope, false, false)
-	# Folded emerald fishing net mound + orange marine buoys
+	for rz: float in [-1.55, -0.75]:
+		for ry: float in [0.24, 0.40, 0.56]:
+			_add_cylinder(Vector3(5.20, ry, rz), 0.34, 0.36, 0.14, m_rope, false, true)
+
+	# Green fishing nets draped cleanly along East wall pegs + folded net mound + orange marine buoys!
+	for nz: float in [1.95, 2.70, 3.45]:
+		_add_cylinder(Vector3(hw - 0.12, 2.30, nz), 0.025, 0.025, 0.22, m_steel, false, false).rotation.z = PI * 0.5
+		_add_cylinder(Vector3(hw - 0.16, 1.56, nz), 0.14, 0.26, 1.44, m_net, false, true)
 	_add_box(Vector3(5.35, 0.32, 0.85), Vector3(1.15, 0.64, 1.35), m_net, true, true)
-	for bp in [Vector3(5.15, 0.74, 0.55), Vector3(5.52, 0.74, 0.95), Vector3(5.10, 0.74, 1.25)]:
-		var bs := SphereMesh.new()
-		bs.radius = 0.16
-		bs.height = 0.32
-		bs.radial_segments = 12
-		bs.rings = 8
-		bs.material = m_buoy
-		var bmi := MeshInstance3D.new()
-		bmi.mesh = bs
-		bmi.position = bp
-		bmi.gi_mode = GeometryInstance3D.GI_MODE_STATIC
-		bmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		_room_root.add_child(bmi)
+	for bp: Vector3 in [Vector3(5.15, 0.74, 0.55), Vector3(5.52, 0.74, 0.95), Vector3(5.10, 0.74, 1.25)]:
+		_add_sphere(bp, 0.16, m_buoy, true)
 
 	# Fisherman rest bench & thermos
 	_add_box(Vector3(4.15, 0.44, 2.25), Vector3(1.75, 0.08, 0.48), m_wood, true, true)
-	_add_box(Vector3(3.45, 0.22, 2.25), Vector3(0.10, 0.44, 0.44), m_steel, false, false)
-	_add_box(Vector3(4.85, 0.22, 2.25), Vector3(0.10, 0.44, 0.44), m_steel, false, false)
+	_add_box(Vector3(3.45, 0.22, 2.25), Vector3(0.10, 0.44, 0.44), m_steel_frame, false, true)
+	_add_box(Vector3(4.85, 0.22, 2.25), Vector3(0.10, 0.44, 0.44), m_steel_frame, false, true)
+	_add_cylinder(Vector3(4.72, 0.63, 2.25), 0.065, 0.072, 0.30, m_red, false, false)
 	_register_activity_slot("fisherman_chat", "chat", Vector3(3.05, 0.0, 2.05), -PI * 0.5)
 
-	# 7. Ceiling Fan & Crisp Industrial Baked Lighting
-	_build_ceiling_fan(Vector3(0.0, h - 0.36, 0.85), m_steel, m_crate_blue, m_lamp)
-	_add_indoor_light(Vector3(-3.2, h - 0.45, -0.8), Color(0.95, 0.98, 1.0), 1.35, 18.0, m_lamp, true)
-	_add_indoor_light(Vector3( 3.2, h - 0.45, -0.8), Color(0.95, 0.98, 1.0), 1.35, 18.0, m_lamp, true)
-	_add_indoor_light(Vector3( 0.0, h - 0.45,  2.0), Color(0.95, 0.98, 1.0), 1.15, 16.0, m_lamp, true)
+	# 7. Spinning Ceiling Fan + Industrial Dome Fixtures + 2 Soft-Shadow Lights + 1 Fill Bounce
+	_ceiling_fans.append(InteriorVisualUtils.add_ceiling_fan(_room_root, Vector3(0.0, h, 0.85), m_steel, m_crate_blue))
+	for lx: float in [-3.0, 3.0]:
+		InteriorVisualUtils.add_ceiling_fixture(_room_root, Vector3(lx, h, -0.75), Color(0.95, 0.98, 1.0), 0.34, 2.4)
+	InteriorVisualUtils.add_ceiling_fixture(_room_root, Vector3(0.0, h, 2.15), Color(0.95, 0.98, 1.0), 0.30, 2.2)
+
+	InteriorVisualUtils.add_shadow_omni_light(_room_root, Vector3(-2.9, h - 0.52, -0.65), Color(0.95, 0.98, 1.0), 1.60, 14.0, 2.0, 1.08)
+	InteriorVisualUtils.add_shadow_omni_light(_room_root, Vector3( 2.9, h - 0.52, -0.65), Color(0.95, 0.98, 1.0), 1.60, 14.0, 2.0, 1.08)
+	InteriorVisualUtils.add_fill_omni_light(_room_root, Vector3(0.0, 2.25, 2.20), Color(0.94, 0.97, 1.0), 0.50, 12.0, 1.08)
 
 
 # ==============================================================================
-# SPECIALTY PROP BUILDERS & SUBVIEWPORT FACTORY
+# SPECIALTY SCULPTED PROP BUILDERS & LIVE SUBVIEWPORT FACTORY
 # ==============================================================================
 func _attach_subviewport_screen(
 	parent: Node3D,
@@ -1364,8 +1530,7 @@ func _attach_subviewport_screen(
 	local_pos: Vector3,
 	yaw: float,
 	update_interval: float,
-	mode: String,
-	unshaded: bool
+	mode: String
 ) -> void:
 	var vp := SubViewport.new()
 	vp.name = screen_name + "_VP"
@@ -1384,13 +1549,8 @@ func _attach_subviewport_screen(
 	qm.size = quad_size
 	var smat := StandardMaterial3D.new()
 	smat.albedo_texture = vp.get_texture()
-	if unshaded:
-		smat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	else:
-		smat.roughness = 0.72
-		smat.emission_enabled = true
-		smat.emission_texture = vp.get_texture()
-		smat.emission_energy_multiplier = 0.28
+	smat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	smat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR
 	qm.material = smat
 
 	var mi := MeshInstance3D.new()
@@ -1399,7 +1559,6 @@ func _attach_subviewport_screen(
 	mi.position = local_pos
 	mi.rotation.y = yaw
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	mi.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
 	parent.add_child(mi)
 
 	_dyn_viewports.append({
@@ -1412,99 +1571,266 @@ func _attach_subviewport_screen(
 	})
 
 
-func _build_hospital_bed(pos: Vector3, m_steel: Material, m_white: Material, m_sky: Material) -> void:
-	_add_box(pos + Vector3(0.0, 0.34, 0.0), Vector3(2.05, 0.14, 1.02), m_steel, true, true)
-	_add_box(pos + Vector3(0.0, 0.50, 0.0), Vector3(1.98, 0.20, 0.96), m_white, false, true)
-	_add_box(pos + Vector3(-0.22, 0.61, 0.0), Vector3(1.18, 0.04, 0.94), m_sky, false, false)
-	_add_box(pos + Vector3( 0.72, 0.65, 0.0), Vector3(0.38, 0.12, 0.58), m_white, false, false)  # Pillow
-	# Steel head/foot rails & legs
-	_add_box(pos + Vector3( 0.98, 0.66, 0.0), Vector3(0.06, 0.78, 1.00), m_steel, false, true)
-	_add_box(pos + Vector3(-0.98, 0.54, 0.0), Vector3(0.06, 0.54, 1.00), m_steel, false, true)
-	for lx in [-0.94, 0.94]:
-		for lz in [-0.45, 0.45]:
-			_add_cylinder(pos + Vector3(lx, 0.16, lz), 0.03, 0.03, 0.32, m_steel, false, false)
+func _build_hospital_bed(pos: Vector3, m_steel: Material, m_sheet: Material, m_blanket: Material) -> void:
+	_add_box(pos + Vector3(0.0, 0.34, 0.0), Vector3(2.06, 0.14, 1.04), m_steel, true, true)
+	_add_box(pos + Vector3(0.0, 0.50, 0.0), Vector3(1.98, 0.20, 0.96), m_sheet, false, true)
+	# Neatly folded medical blanket across lower half + plump pillow
+	_add_box(pos + Vector3(-0.28, 0.615, 0.0), Vector3(1.16, 0.045, 0.96), m_blanket, false, false)
+	_add_box(pos + Vector3( 0.72, 0.655, 0.0), Vector3(0.38, 0.125, 0.60), m_sheet, false, false)
+	# Stainless head/foot frames, protective side rails & legs
+	_add_box(pos + Vector3( 0.98, 0.68, 0.0), Vector3(0.055, 0.80, 1.02), m_steel, false, true)
+	_add_box(pos + Vector3(-0.98, 0.56, 0.0), Vector3(0.055, 0.56, 1.02), m_steel, false, true)
+	for sz: float in [-0.50, 0.50]:
+		_add_box(pos + Vector3(0.18, 0.64, sz), Vector3(0.95, 0.035, 0.03), m_steel, false, false)
+	for lx: float in [-0.94, 0.94]:
+		for lz: float in [-0.46, 0.46]:
+			_add_cylinder(pos + Vector3(lx, 0.17, lz), 0.028, 0.028, 0.34, m_steel, false, true)
 
 
-func _build_student_desk_pair(pos: Vector3, m_wood: Material, m_steel: Material, m_white: Material, m_bag: Material) -> void:
-	# 2-seat Vietnamese classroom desk (1.72m wide) + separate bench behind it
+func _build_iv_drip_stand(pos: Vector3, m_steel: Material, m_saline: Material) -> void:
+	# 4-prong wheeled stainless base + upright pole + top cross-hook + clear saline IV bag & tubing!
+	_add_box(pos + Vector3(0.0, 0.04, 0.0), Vector3(0.46, 0.035, 0.05), m_steel, false, false)
+	_add_box(pos + Vector3(0.0, 0.04, 0.0), Vector3(0.05, 0.035, 0.46), m_steel, false, false)
+	_add_cylinder(pos + Vector3(0.0, 1.00, 0.0), 0.016, 0.022, 1.92, m_steel, false, true)
+	_add_box(pos + Vector3(0.0, 1.94, 0.0), Vector3(0.32, 0.022, 0.022), m_steel, false, false)
+	# Clear saline infusion bag hanging on hook + drip chamber
+	_add_box(pos + Vector3(-0.12, 1.76, 0.0), Vector3(0.095, 0.22, 0.045), m_saline, false, false)
+	_add_cylinder(pos + Vector3(-0.12, 1.56, 0.0), 0.012, 0.012, 0.14, m_saline, false, false)
+	_add_cylinder(pos + Vector3( 0.12, 1.78, 0.0), 0.036, 0.036, 0.16, m_saline, false, false)
+
+
+func _build_student_desk_pair(
+	pos: Vector3,
+	m_wood: Material,
+	m_wood_d: Material,
+	m_steel: Material,
+	m_paper: Material,
+	m_ink: Material,
+	m_book_a: Material,
+	m_book_b: Material
+) -> void:
+	# 2-seat Vietnamese classroom desk (1.72m wide) + cubby + matching slatted bench
 	_add_box(pos + Vector3(0.0, 0.68, 0.0), Vector3(1.72, 0.05, 0.50), m_wood, true, true)
-	_add_box(pos + Vector3(0.0, 0.54, -0.02), Vector3(1.62, 0.18, 0.42), m_wood, false, false)  # Book cubby
-	for lx in [-0.78, 0.78]:
-		_add_box(pos + Vector3(lx, 0.34, 0.0), Vector3(0.05, 0.68, 0.44), m_steel, false, false)
-	# 2 open student notebooks on desktop + hanging backpack
-	_add_box(pos + Vector3(-0.42, 0.715, 0.02), Vector3(0.32, 0.02, 0.22), m_white, false, false)
-	_add_box(pos + Vector3( 0.42, 0.715, 0.02), Vector3(0.32, 0.02, 0.22), m_white, false, false)
-	_add_box(pos + Vector3( 0.90, 0.46,  0.00), Vector3(0.12, 0.32, 0.26), m_bag, false, false)
+	_add_box(pos + Vector3(0.0, 0.54, -0.02), Vector3(1.62, 0.18, 0.42), m_wood_d, false, true)
+	for lx: float in [-0.78, 0.78]:
+		_add_box(pos + Vector3(lx, 0.34, 0.0), Vector3(0.05, 0.68, 0.44), m_steel, false, true)
+	# 2 Open student notebooks, stacked textbooks, inkwell & pen cases on desktop!
+	for sx: float in [-0.42, 0.42]:
+		_add_box(pos + Vector3(sx, 0.715, 0.03), Vector3(0.32, 0.016, 0.22), m_paper, false, false)
+		_add_box(pos + Vector3(sx + 0.24, 0.725, -0.06), Vector3(0.18, 0.034, 0.24), m_book_a if sx < 0.0 else m_book_b, false, false)
+		_add_box(pos + Vector3(sx - 0.22, 0.720, -0.14), Vector3(0.16, 0.024, 0.05), m_wood_d, false, false)  # Pen case
+		_add_cylinder(pos + Vector3(sx, 0.728, -0.16), 0.022, 0.024, 0.04, m_ink, false, false)  # Inkwell
+	# Student backpack hanging on side hook
+	_add_box(pos + Vector3(0.90, 0.46, 0.0), Vector3(0.12, 0.32, 0.26), m_book_a, false, true)
 	# Matching 2-seat wooden student bench
 	_add_box(pos + Vector3(0.0, 0.42, 0.46), Vector3(1.66, 0.05, 0.30), m_wood, true, true)
-	_add_box(pos + Vector3(0.0, 0.66, 0.59), Vector3(1.66, 0.16, 0.04), m_wood, false, false)
-	for lx in [-0.74, 0.74]:
-		_add_box(pos + Vector3(lx, 0.21, 0.46), Vector3(0.05, 0.42, 0.26), m_steel, false, false)
+	_add_box(pos + Vector3(0.0, 0.66, 0.59), Vector3(1.66, 0.16, 0.04), m_wood, false, true)
+	for lx: float in [-0.74, 0.74]:
+		_add_box(pos + Vector3(lx, 0.21, 0.46), Vector3(0.05, 0.42, 0.26), m_steel, false, true)
 
 
-func _build_acoustic_guitar(pos: Vector3, m_spruce: Material, m_wood: Material, m_black: Material, m_white: Material) -> void:
+func _build_acoustic_guitar(
+	pos: Vector3,
+	m_spruce: Material,
+	m_rosewood: Material,
+	m_black: Material,
+	m_steel: Material,
+	m_gold: Material
+) -> void:
 	var g := Node3D.new()
 	g.name = "AcousticGuitarProp"
 	g.position = pos
 	g.rotation.y = 0.28
 	_room_root.add_child(g)
-	# A-frame guitar stand
-	_add_box_to(g, Vector3(-0.18, 0.24, 0.06), Vector3(0.03, 0.48, 0.03), m_black, false, false)
-	_add_box_to(g, Vector3( 0.18, 0.24, 0.06), Vector3(0.03, 0.48, 0.03), m_black, false, false)
-	_add_box_to(g, Vector3( 0.00, 0.24, -0.16), Vector3(0.03, 0.50, 0.03), m_black, false, false)
-	# Guitar leaned slightly back on stand
+
+	# Sleek black A-frame guitar stand
+	_add_box_to(g, Vector3(-0.18, 0.24,  0.07), Vector3(0.03, 0.48, 0.03), m_black, false, true)
+	_add_box_to(g, Vector3( 0.18, 0.24,  0.07), Vector3(0.03, 0.48, 0.03), m_black, false, true)
+	_add_box_to(g, Vector3( 0.00, 0.25, -0.16), Vector3(0.03, 0.52, 0.03), m_black, false, true)
+	_add_box_to(g, Vector3( 0.00, 0.10,  0.09), Vector3(0.32, 0.03, 0.10), m_black, false, false)
+
 	var body_root := Node3D.new()
-	body_root.position = Vector3(0.0, 0.12, 0.02)
+	body_root.position = Vector3(0.0, 0.13, 0.03)
 	body_root.rotation.x = -0.18
 	g.add_child(body_root)
-	# Lower bout & upper bout (spruce acoustic body cylinders rotated horizontal!)
-	var lower := _add_cylinder_to(body_root, Vector3(0.0, 0.20, 0.0), 0.20, 0.20, 0.11, m_spruce, false, true)
-	lower.rotation.x = PI * 0.5
-	var upper := _add_cylinder_to(body_root, Vector3(0.0, 0.46, 0.0), 0.15, 0.15, 0.11, m_spruce, false, true)
-	upper.rotation.x = PI * 0.5
-	# Dark soundhole & bridge
-	var hole := _add_cylinder_to(body_root, Vector3(0.0, 0.40, 0.058), 0.055, 0.055, 0.01, m_black, false, false)
-	hole.rotation.x = PI * 0.5
-	_add_box_to(body_root, Vector3(0.0, 0.22, 0.060), Vector3(0.14, 0.035, 0.015), m_wood, false, false)
-	# Neck, fretboard, headstock & subtle strings
-	_add_box_to(body_root, Vector3(0.0, 0.78, 0.02), Vector3(0.058, 0.56, 0.035), m_wood, false, true)
-	_add_box_to(body_root, Vector3(0.0, 1.12, 0.01), Vector3(0.085, 0.15, 0.030), m_wood, false, false)
-	_add_box_to(body_root, Vector3(0.0, 0.62, 0.058), Vector3(0.036, 0.80, 0.004), m_white, false, false)
+
+	# Acoustic figure-8 spruce body + mahogany dark rim binding (lower bout, waist, upper bout)
+	var lower_rim := _add_cylinder_to(body_root, Vector3(0.0, 0.21, -0.004), 0.215, 0.215, 0.112, m_rosewood, false, true)
+	lower_rim.rotation.x = PI * 0.5
+	var lower_top := _add_cylinder_to(body_root, Vector3(0.0, 0.21,  0.006), 0.202, 0.202, 0.104, m_spruce, false, true)
+	lower_top.rotation.x = PI * 0.5
+	var upper_rim := _add_cylinder_to(body_root, Vector3(0.0, 0.47, -0.004), 0.160, 0.160, 0.108, m_rosewood, false, true)
+	upper_rim.rotation.x = PI * 0.5
+	var upper_top := _add_cylinder_to(body_root, Vector3(0.0, 0.47,  0.006), 0.148, 0.148, 0.100, m_spruce, false, true)
+	upper_top.rotation.x = PI * 0.5
+
+	# Gold inlaid rosette ring + dark acoustic soundhole + rosewood bridge & bone saddle
+	_add_cylinder_to(body_root, Vector3(0.0, 0.40, 0.059), 0.068, 0.068, 0.006, m_gold, false, false).rotation.x = PI * 0.5
+	_add_cylinder_to(body_root, Vector3(0.0, 0.40, 0.063), 0.056, 0.056, 0.006, m_black, false, false).rotation.x = PI * 0.5
+	_add_box_to(body_root, Vector3(0.0, 0.21, 0.063), Vector3(0.15, 0.036, 0.016), m_rosewood, false, false)
+	_add_box_to(body_root, Vector3(0.0, 0.215, 0.072), Vector3(0.085, 0.006, 0.008), m_steel, false, false)
+	# Teardrop dark pickguard next to soundhole
+	_add_box_to(body_root, Vector3(0.095, 0.32, 0.060), Vector3(0.065, 0.11, 0.004), m_rosewood, false, false)
+
+	# Mahogany neck, dark fretboard, metallic fret wires, headstock & 6 brass tuning pegs + 6 taut strings!
+	_add_box_to(body_root, Vector3(0.0, 0.80, 0.024), Vector3(0.056, 0.58, 0.032), m_rosewood, false, true)
+	_add_box_to(body_root, Vector3(0.0, 0.78, 0.044), Vector3(0.050, 0.62, 0.010), m_black, false, false)
+	for fi in range(10):
+		var fy := 0.52 + float(fi) * 0.052
+		_add_box_to(body_root, Vector3(0.0, fy, 0.051), Vector3(0.048, 0.004, 0.004), m_steel, false, false)
+	# Headstock + 6 brass tuning pegs (3 per side)
+	_add_box_to(body_root, Vector3(0.0, 1.15, 0.018), Vector3(0.084, 0.15, 0.026), m_rosewood, false, true)
+	for sx: float in [-0.052, 0.052]:
+		for pi in range(3):
+			var py := 1.10 + float(pi) * 0.044
+			_add_cylinder_to(body_root, Vector3(sx, py, 0.018), 0.008, 0.008, 0.032, m_gold, false, false).rotation.z = PI * 0.5
+	# 6 Fine taut steel guitar strings from bridge to nut
+	for si in range(6):
+		var sx := -0.020 + float(si) * 0.008
+		_add_box_to(body_root, Vector3(sx, 0.65, 0.060), Vector3(0.0022, 0.88, 0.0022), m_steel, false, false)
 
 
-func _build_waiting_bench(pos: Vector3, m_steel: Material, m_navy: Material) -> void:
-	_add_box(pos + Vector3(0.0, 0.42, 0.0), Vector3(2.85, 0.06, 0.52), m_navy, true, true)
-	_add_box(pos + Vector3(0.0, 0.74, 0.24), Vector3(2.85, 0.42, 0.06), m_navy, false, true)
-	for lx in [-1.25, 0.0, 1.25]:
-		_add_box(pos + Vector3(lx, 0.21, 0.0), Vector3(0.08, 0.42, 0.48), m_steel, false, false)
+func _build_waiting_bench(pos: Vector3, m_steel: Material, m_pad: Material) -> void:
+	_add_box(pos + Vector3(0.0, 0.42, 0.0), Vector3(2.86, 0.06, 0.52), m_steel, true, true)
+	for sx: float in [-0.90, 0.0, 0.90]:
+		_add_box(pos + Vector3(sx, 0.465, -0.01), Vector3(0.76, 0.05, 0.44), m_pad, false, true)
+		_add_box(pos + Vector3(sx, 0.74, 0.23), Vector3(0.76, 0.38, 0.055), m_pad, false, true)
+	for ax: float in [-1.38, -0.45, 0.45, 1.38]:
+		_add_box(pos + Vector3(ax, 0.56, 0.0), Vector3(0.05, 0.22, 0.46), m_steel, false, false)
+	for lx: float in [-1.26, 0.0, 1.26]:
+		_add_box(pos + Vector3(lx, 0.21, 0.0), Vector3(0.08, 0.42, 0.48), m_steel, false, true)
 
 
-func _build_fish_prop(pos: Vector3, yaw: float, fish_scale: float, mat: Material) -> void:
-	var f := Node3D.new()
-	f.position = pos
-	f.rotation.y = yaw
-	f.scale = Vector3.ONE * fish_scale
-	_room_root.add_child(f)
-	var body := _add_cylinder_to(f, Vector3.ZERO, 0.075, 0.095, 0.42, mat, false, false)
-	body.rotation.z = PI * 0.5
-	var nose := _add_cylinder_to(f, Vector3(0.28, 0.0, 0.0), 0.015, 0.075, 0.16, mat, false, false)
-	nose.rotation.z = -PI * 0.5
-	var tail := _add_box_to(f, Vector3(-0.27, 0.0, 0.0), Vector3(0.14, 0.16, 0.02), mat, false, false)
-	tail.rotation.z = 0.0
+func _build_stainless_table(pos: Vector3, sz: Vector3, m_steel: Material) -> void:
+	_add_box(pos + Vector3(0.0, sz.y - 0.035, 0.0), Vector3(sz.x, 0.07, sz.z), m_steel, true, true)
+	_add_box(pos + Vector3(0.0, 0.22, 0.0), Vector3(sz.x - 0.14, 0.04, sz.z - 0.14), m_steel, false, false)
+	for lx: float in [-sz.x * 0.46, sz.x * 0.46]:
+		for lz: float in [-sz.z * 0.42, sz.z * 0.42]:
+			_add_cylinder(pos + Vector3(lx, sz.y * 0.48, lz), 0.028, 0.028, sz.y - 0.04, m_steel, false, true)
 
 
-func _create_colored_multimesh(node_name: String, xforms: Array[Transform3D], colors: PackedColorArray) -> void:
+## Streamlined sculpted 3D Ocean Tuna ArrayMesh for zero-bloat MultiMesh seafood crates!
+func _build_tuna_mesh(mat: Material) -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	# Each Vector3 holds (x_pos, z_half_width, y_half_height)
+	var rings: Array[Vector3] = [
+		Vector3( 0.34, 0.006, 0.008),
+		Vector3( 0.22, 0.052, 0.076),
+		Vector3( 0.06, 0.074, 0.106),
+		Vector3(-0.12, 0.056, 0.082),
+		Vector3(-0.26, 0.020, 0.030),
+		Vector3(-0.38, 0.008, 0.115),
+	]
+	var segs := 8
+	for ri in range(rings.size() - 1):
+		var r0: Vector3 = rings[ri]
+		var r1: Vector3 = rings[ri + 1]
+		for si in range(segs):
+			var a0 := float(si) * TAU / float(segs)
+			var a1 := float((si + 1) % segs) * TAU / float(segs)
+			var p00 := Vector3(r0.x, sin(a0) * r0.z, cos(a0) * r0.y)
+			var p01 := Vector3(r0.x, sin(a1) * r0.z, cos(a1) * r0.y)
+			var p10 := Vector3(r1.x, sin(a0) * r1.z, cos(a0) * r1.y)
+			var p11 := Vector3(r1.x, sin(a1) * r1.z, cos(a1) * r1.y)
+			st.add_vertex(p00)
+			st.add_vertex(p10)
+			st.add_vertex(p11)
+			st.add_vertex(p00)
+			st.add_vertex(p11)
+			st.add_vertex(p01)
+	st.generate_normals()
+	var mesh := st.commit()
+	if mat != null:
+		mesh.surface_set_material(0, mat)
+	return mesh
+
+
+## Streamlined sculpted 3D Coastal Squid ArrayMesh for MultiMesh seafood crates!
+func _build_squid_mesh(mat: Material) -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	# Each Vector3 holds (x_pos, z_half_width, y_half_height)
+	var rings: Array[Vector3] = [
+		Vector3( 0.28, 0.006, 0.006),
+		Vector3( 0.18, 0.095, 0.022),  # Lateral squid diamond fins
+		Vector3( 0.06, 0.048, 0.044),
+		Vector3(-0.12, 0.052, 0.048),  # Mantle body
+		Vector3(-0.22, 0.036, 0.034),  # Head collar
+		Vector3(-0.36, 0.018, 0.016),  # Tapered tentacle bundle
+	]
+	var segs := 8
+	for ri in range(rings.size() - 1):
+		var r0: Vector3 = rings[ri]
+		var r1: Vector3 = rings[ri + 1]
+		for si in range(segs):
+			var a0 := float(si) * TAU / float(segs)
+			var a1 := float((si + 1) % segs) * TAU / float(segs)
+			var p00 := Vector3(r0.x, sin(a0) * r0.z, cos(a0) * r0.y)
+			var p01 := Vector3(r0.x, sin(a1) * r0.z, cos(a1) * r0.y)
+			var p10 := Vector3(r1.x, sin(a0) * r1.z, cos(a0) * r1.y)
+			var p11 := Vector3(r1.x, sin(a1) * r1.z, cos(a1) * r1.y)
+			st.add_vertex(p00)
+			st.add_vertex(p10)
+			st.add_vertex(p11)
+			st.add_vertex(p00)
+			st.add_vertex(p11)
+			st.add_vertex(p01)
+	st.generate_normals()
+	var mesh := st.commit()
+	if mat != null:
+		mesh.surface_set_material(0, mat)
+	return mesh
+
+
+func _create_colored_box_multimesh(
+	node_name: String,
+	xforms: Array[Transform3D],
+	colors: PackedColorArray,
+	rough: float = 0.62
+) -> void:
 	var bm := BoxMesh.new()
 	bm.size = Vector3.ONE
+	_create_custom_multimesh(node_name, bm, xforms, colors, rough, 0.0)
+
+
+func _create_colored_cyl_multimesh(
+	node_name: String,
+	xforms: Array[Transform3D],
+	colors: PackedColorArray,
+	rough: float = 0.28
+) -> void:
+	var cm := CylinderMesh.new()
+	cm.top_radius = 0.45
+	cm.bottom_radius = 0.50
+	cm.height = 1.0
+	cm.radial_segments = 10
+	_create_custom_multimesh(node_name, cm, xforms, colors, rough, 0.12)
+
+
+func _create_custom_multimesh(
+	node_name: String,
+	mesh: Mesh,
+	xforms: Array[Transform3D],
+	colors: PackedColorArray,
+	rough: float = 0.58,
+	metal: float = 0.0
+) -> void:
+	if xforms.is_empty():
+		return
 	var mat := StandardMaterial3D.new()
 	mat.vertex_color_use_as_albedo = true
-	mat.roughness = 0.68
-	bm.material = mat
+	mat.roughness = rough
+	mat.metallic = metal
+	if mesh is PrimitiveMesh:
+		(mesh as PrimitiveMesh).material = mat
+	elif mesh is ArrayMesh and mesh.get_surface_count() > 0:
+		mesh.surface_set_material(0, mat)
 
 	var mm := MultiMesh.new()
 	mm.transform_format = MultiMesh.TRANSFORM_3D
 	mm.use_colors = true
-	mm.mesh = bm
+	mm.mesh = mesh
 	mm.instance_count = xforms.size()
 	for i in range(xforms.size()):
 		mm.set_instance_transform(i, xforms[i])
@@ -1513,13 +1839,12 @@ func _create_colored_multimesh(node_name: String, xforms: Array[Transform3D], co
 	var mmi := MultiMeshInstance3D.new()
 	mmi.name = node_name
 	mmi.multimesh = mm
-	mmi.gi_mode = GeometryInstance3D.GI_MODE_STATIC
 	mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_room_root.add_child(mmi)
 
 
 # ==============================================================================
-# SHARED ARCHITECTURAL & FURNITURE PRIMITIVES (GI_MODE_STATIC + Layer 1 Colliders)
+# SHARED ARCHITECTURAL & FURNITURE PRIMITIVES (Real Soft Shadows!)
 # ==============================================================================
 func _build_room_shell(
 	w: float,
@@ -1535,24 +1860,29 @@ func _build_room_shell(
 	var wall_t := 0.50
 	var floor_t := 0.50
 
-	# Sealed floor strictly at Y = 0.0, sealed ceiling at Y = h, 4 overlapping layer-1 walls
-	_add_box(Vector3(0.0, -floor_t * 0.5, 0.0), Vector3(w + 1.0, floor_t, d + 1.0), m_floor, true, true, "Floor")
-	_add_box(Vector3(0.0, h + 0.22, 0.0), Vector3(w + 1.0, 0.44, d + 1.0), m_ceil, true, true, "Ceiling")
+	# Floor strictly top at Y = 0.0 (floor/ceiling cast_shadow=false, walls cast_shadow=true)
+	_add_box(Vector3(0.0, -floor_t * 0.5, 0.0), Vector3(w + 1.0, floor_t, d + 1.0), m_floor, true, false, "Floor")
+	_add_box(Vector3(0.0, h + 0.22, 0.0), Vector3(w + 1.0, 0.44, d + 1.0), m_ceil, true, false, "Ceiling")
 	_add_box(Vector3(0.0, h * 0.5, -hd - wall_t * 0.5), Vector3(w + 1.0, h + 0.6, wall_t), m_wall, true, true, "WallNorth")
 	_add_box(Vector3(0.0, h * 0.5,  hd + wall_t * 0.5), Vector3(w + 1.0, h + 0.6, wall_t), m_wall, true, true, "WallSouth")
 	_add_box(Vector3(-hw - wall_t * 0.5, h * 0.5, 0.0), Vector3(wall_t, h + 0.6, d + 1.0), m_wall, true, true, "WallWest")
 	_add_box(Vector3( hw + wall_t * 0.5, h * 0.5, 0.0), Vector3(wall_t, h + 0.6, d + 1.0), m_wall, true, true, "WallEast")
 
 	# Baseboards & crown molding
-	_add_box(Vector3(0.0, 0.06, -hd + 0.03), Vector3(w, 0.12, 0.05), m_trim, false, false)
-	_add_box(Vector3(0.0, 0.06,  hd - 0.03), Vector3(w, 0.12, 0.05), m_trim, false, false)
-	_add_box(Vector3(-hw + 0.03, 0.06, 0.0), Vector3(0.05, 0.12, d), m_trim, false, false)
-	_add_box(Vector3( hw - 0.03, 0.06, 0.0), Vector3(0.05, 0.12, d), m_trim, false, false)
+	_add_box(Vector3(0.0, 0.065, -hd + 0.03), Vector3(w, 0.13, 0.05), m_trim, false, false)
+	_add_box(Vector3(0.0, 0.065,  hd - 0.03), Vector3(w, 0.13, 0.05), m_trim, false, false)
+	_add_box(Vector3(-hw + 0.03, 0.065, 0.0), Vector3(0.05, 0.13, d), m_trim, false, false)
+	_add_box(Vector3( hw - 0.03, 0.065, 0.0), Vector3(0.05, 0.13, d), m_trim, false, false)
+
+	_add_box(Vector3(0.0, h - 0.06, -hd + 0.04), Vector3(w, 0.12, 0.08), m_trim, false, false)
+	_add_box(Vector3(0.0, h - 0.06,  hd - 0.04), Vector3(w, 0.12, 0.08), m_trim, false, false)
+	_add_box(Vector3(-hw + 0.04, h - 0.06, 0.0), Vector3(0.08, 0.12, d), m_trim, false, false)
+	_add_box(Vector3( hw - 0.04, h - 0.06, 0.0), Vector3(0.08, 0.12, d), m_trim, false, false)
 
 
 func _build_exit_door(pos: Vector3, door_w: float, door_h: float, m_door: Material, m_handle: Material) -> void:
-	var m_exit_sign := _emissive_mat("exit_sign_green", Color(0.14, 0.88, 0.36), Color(0.14, 0.96, 0.40), 2.2)
-	var m_mat := _mat("exit_mat", Color(0.32, 0.34, 0.36), 0.92)
+	var m_exit_sign := InteriorVisualUtils.make_emissive_mat(Color(0.14, 0.88, 0.36), Color(0.14, 0.96, 0.40), 2.0)
+	var m_mat := InteriorVisualUtils.make_fabric_mat(Color(0.32, 0.34, 0.36), 0.94)
 
 	_add_box(pos + Vector3(0.0, door_h * 0.5, 0.0), Vector3(door_w + 0.18, door_h + 0.10, 0.12), m_door, false, true, "ExitDoorFrame")
 	_add_box(pos + Vector3(0.0, door_h * 0.5, -0.04), Vector3(door_w - 0.08, door_h - 0.08, 0.06), m_door, false, false)
@@ -1563,83 +1893,23 @@ func _build_exit_door(pos: Vector3, door_w: float, door_h: float, m_door: Materi
 	_register_interactable("exit_to_island", "[E] 🚪 Ra Ngoài Đảo", pos + Vector3(0.0, 1.15, -0.35), 2.5)
 
 
-func _add_window_panel(pos: Vector3, sz: Vector3, m_frame: Material, m_pane: Material) -> void:
-	if sz.x < sz.z:
-		# West/East wall window (thin axis is X): keep sunlit glass proud of wood frame
-		_add_box(pos, Vector3(maxf(sz.x - 0.02, 0.04), sz.y + 0.16, sz.z + 0.16), m_frame, false, false)
-		_add_box(pos, Vector3(sz.x + 0.03, sz.y, sz.z), m_pane, false, false)
-		_add_box(pos, Vector3(sz.x + 0.045, 0.045, sz.z), m_frame, false, false)
-		_add_box(pos, Vector3(sz.x + 0.045, sz.y, 0.045), m_frame, false, false)
-	else:
-		# North/South wall window (thin axis is Z)
-		_add_box(pos, Vector3(sz.x + 0.16, sz.y + 0.16, maxf(sz.z - 0.02, 0.04)), m_frame, false, false)
-		_add_box(pos, Vector3(sz.x, sz.y, sz.z + 0.03), m_pane, false, false)
-		_add_box(pos, Vector3(sz.x, 0.045, sz.z + 0.045), m_frame, false, false)
-		_add_box(pos, Vector3(0.045, sz.y, sz.z + 0.045), m_frame, false, false)
-
-
 func _build_chair(pos: Vector3, yaw: float, m_frame: Material, m_seat: Material) -> void:
 	var n := Node3D.new()
 	n.position = pos
 	n.rotation.y = yaw
 	_room_root.add_child(n)
 	_add_box_to(n, Vector3(0.0, 0.44, 0.0), Vector3(0.46, 0.06, 0.46), m_seat, true, true)
-	_add_box_to(n, Vector3(0.0, 0.74, 0.20), Vector3(0.44, 0.54, 0.06), m_seat, false, true)
-	for lx in [-0.19, 0.19]:
-		for lz in [-0.19, 0.19]:
-			_add_box_to(n, Vector3(lx, 0.22, lz), Vector3(0.045, 0.44, 0.045), m_frame, false, false)
+	_add_box_to(n, Vector3(0.0, 0.74, 0.20), Vector3(0.44, 0.56, 0.06), m_frame, false, true)
+	for lx: float in [-0.19, 0.19]:
+		for lz: float in [-0.19, 0.19]:
+			_add_box_to(n, Vector3(lx, 0.22, lz), Vector3(0.05, 0.44, 0.05), m_frame, false, true)
 
 
-func _build_stool(pos: Vector3, m_frame: Material, m_top: Material) -> void:
-	_add_cylinder(pos + Vector3(0.0, 0.42, 0.0), 0.18, 0.18, 0.05, m_top, true, false)
-	for lx in [-0.12, 0.12]:
-		for lz in [-0.12, 0.12]:
-			_add_box(pos + Vector3(lx, 0.21, lz), Vector3(0.04, 0.42, 0.04), m_frame, false, false)
-
-
-func _build_potted_plant(pos: Vector3, m_pot: Material, m_leaf: Material) -> void:
-	_add_cylinder(pos + Vector3(0.0, 0.24, 0.0), 0.24, 0.18, 0.48, m_pot, true, true)
-	_add_cylinder(pos + Vector3(0.0, 0.72, 0.0), 0.04, 0.05, 0.55, m_pot, false, false)
-	_add_cylinder(pos + Vector3(0.0, 1.05, 0.0), 0.42, 0.18, 0.46, m_leaf, false, false)
-	_add_cylinder(pos + Vector3(0.0, 1.34, 0.0), 0.28, 0.36, 0.32, m_leaf, false, false)
-
-
-func _build_ceiling_fan(pos: Vector3, m_blade: Material, m_hub: Material, m_lamp: Material) -> void:
-	_add_cylinder(pos + Vector3(0.0, 0.16, 0.0), 0.04, 0.04, 0.34, m_hub, false, false)
-	var rotor := Node3D.new()
-	rotor.name = "CeilingFanRotor"
-	rotor.position = pos
-	_room_root.add_child(rotor)
-	_add_cylinder_to(rotor, Vector3.ZERO, 0.16, 0.16, 0.10, m_hub, false, false, GeometryInstance3D.GI_MODE_DISABLED)
-	_add_cylinder_to(rotor, Vector3(0.0, -0.09, 0.0), 0.12, 0.08, 0.10, m_lamp, false, false, GeometryInstance3D.GI_MODE_DISABLED)
-	for bi in range(4):
-		var blade := Node3D.new()
-		blade.rotation.y = (float(bi) / 4.0) * TAU
-		rotor.add_child(blade)
-		_add_box_to(blade, Vector3(0.56, 0.0, 0.0), Vector3(0.86, 0.025, 0.16), m_blade, false, false, GeometryInstance3D.GI_MODE_DISABLED)
-	_ceiling_fans.append(rotor)
-
-
-func _add_indoor_light(
-	pos: Vector3,
-	color: Color,
-	energy: float,
-	omni_range: float,
-	m_fixture: Material,
-	draw_fixture: bool
-) -> void:
-	var omni := OmniLight3D.new()
-	omni.position = pos
-	omni.light_color = color
-	omni.light_energy = energy
-	omni.omni_range = omni_range
-	omni.omni_attenuation = 1.25
-	omni.shadow_enabled = false
-	omni.light_bake_mode = Light3D.BAKE_STATIC
-	_room_root.add_child(omni)
-
-	if draw_fixture:
-		_add_box(pos + Vector3(0.0, 0.36, 0.0), Vector3(0.95, 0.06, 0.24), m_fixture, false, false)
+func _build_stool(pos: Vector3, m_leg: Material, m_top: Material) -> void:
+	_add_cylinder(pos + Vector3(0.0, 0.42, 0.0), 0.19, 0.19, 0.05, m_top, true, true)
+	for lx: float in [-0.12, 0.12]:
+		for lz: float in [-0.12, 0.12]:
+			_add_box(pos + Vector3(lx, 0.20, lz), Vector3(0.04, 0.40, 0.04), m_leg, false, true)
 
 
 func _register_activity_slot(slot_name: String, activity: String, pos: Vector3, yaw: float) -> void:
@@ -1670,9 +1940,36 @@ func _register_interactable(action_id: String, prompt: String, pos: Vector3, rad
 
 
 # ==============================================================================
-# LOW-LEVEL GEOMETRY & MATERIAL CACHE HELPERS
+# LOW-LEVEL PBR MATERIAL & GEOMETRY HELPERS
 # ==============================================================================
-func _mat(key: String, col: Color, rough: float = 0.78, metal: float = 0.0) -> StandardMaterial3D:
+func _make_vietnam_tile_hoa_mat(tint: Color, tile_uv: float = 0.625) -> StandardMaterial3D:
+	var m := StandardMaterial3D.new()
+	m.albedo_color = tint
+	var alb := WorldBuilderUtils.load_tex("interiors/civilian/vietnam_tile_hoa.png")
+	if alb != null:
+		m.albedo_texture = alb
+	else:
+		m.albedo_texture = WorldBuilderUtils.load_tex("tile_floor_vn_albedo.png")
+	var nrm := WorldBuilderUtils.load_tex("tile_floor_vn_normal.png")
+	if nrm != null:
+		m.normal_enabled = true
+		m.normal_texture = nrm
+		m.normal_scale = 0.55
+	var rgh := WorldBuilderUtils.load_tex("tile_floor_vn_rough.png")
+	if rgh != null:
+		m.roughness_texture = rgh
+		m.roughness_texture_channel = BaseMaterial3D.TEXTURE_CHANNEL_RED
+		m.roughness = 0.60
+	else:
+		m.roughness = 0.48
+	m.uv1_triplanar = true
+	m.uv1_scale = Vector3(tile_uv, tile_uv, tile_uv)
+	m.uv1_triplanar_sharpness = 4.5
+	m.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+	return m
+
+
+func _gloss_mat(key: String, col: Color, rough: float = 0.45, metal: float = 0.0) -> StandardMaterial3D:
 	if _local_mats.has(key):
 		return _local_mats[key] as StandardMaterial3D
 	var m := StandardMaterial3D.new()
@@ -1683,25 +1980,12 @@ func _mat(key: String, col: Color, rough: float = 0.78, metal: float = 0.0) -> S
 	return m
 
 
-func _emissive_mat(key: String, col: Color, em_col: Color, em_energy: float) -> StandardMaterial3D:
+func _transparent_mat(key: String, col: Color, rough: float = 0.25) -> StandardMaterial3D:
 	if _local_mats.has(key):
 		return _local_mats[key] as StandardMaterial3D
 	var m := StandardMaterial3D.new()
 	m.albedo_color = col
-	m.roughness = 0.35
-	m.emission_enabled = true
-	m.emission = em_col
-	m.emission_energy_multiplier = em_energy
-	_local_mats[key] = m
-	return m
-
-
-func _transparent_mat(key: String, col: Color) -> StandardMaterial3D:
-	if _local_mats.has(key):
-		return _local_mats[key] as StandardMaterial3D
-	var m := StandardMaterial3D.new()
-	m.albedo_color = col
-	m.roughness = 0.45
+	m.roughness = rough
 	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	m.cull_mode = BaseMaterial3D.CULL_DISABLED
 	_local_mats[key] = m
@@ -1716,7 +2000,7 @@ func _add_box(
 	cast_shadow: bool = true,
 	node_name: String = ""
 ) -> Node3D:
-	return _add_box_to(_room_root, pos, size, mat, with_collider, cast_shadow, GeometryInstance3D.GI_MODE_STATIC, node_name)
+	return InteriorVisualUtils.add_box(_room_root, pos, size, mat, with_collider, cast_shadow, node_name)
 
 
 func _add_box_to(
@@ -1726,44 +2010,9 @@ func _add_box_to(
 	mat: Material,
 	with_collider: bool = true,
 	cast_shadow: bool = true,
-	gi_mode: GeometryInstance3D.GIMode = GeometryInstance3D.GI_MODE_STATIC,
 	node_name: String = ""
 ) -> Node3D:
-	var bm := BoxMesh.new()
-	bm.size = size
-	bm.material = mat
-
-	var mi := MeshInstance3D.new()
-	mi.mesh = bm
-	mi.gi_mode = gi_mode
-	mi.cast_shadow = (
-		GeometryInstance3D.SHADOW_CASTING_SETTING_ON
-		if cast_shadow
-		else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	)
-
-	if with_collider:
-		var body := StaticBody3D.new()
-		if not node_name.is_empty():
-			body.name = node_name
-		body.position = pos
-		body.collision_layer = 1
-		body.collision_mask = 0
-		body.add_child(mi)
-
-		var col := CollisionShape3D.new()
-		var shape := BoxShape3D.new()
-		shape.size = size
-		col.shape = shape
-		body.add_child(col)
-		parent.add_child(body)
-		return body
-	else:
-		if not node_name.is_empty():
-			mi.name = node_name
-		mi.position = pos
-		parent.add_child(mi)
-		return mi
+	return InteriorVisualUtils.add_box(parent, pos, size, mat, with_collider, cast_shadow, node_name)
 
 
 func _add_cylinder(
@@ -1775,7 +2024,7 @@ func _add_cylinder(
 	with_collider: bool = false,
 	cast_shadow: bool = false
 ) -> Node3D:
-	return _add_cylinder_to(_room_root, pos, top_r, bot_r, height, mat, with_collider, cast_shadow, GeometryInstance3D.GI_MODE_STATIC)
+	return InteriorVisualUtils.add_cyl(_room_root, pos, top_r, bot_r, height, mat, with_collider, cast_shadow, 12)
 
 
 func _add_cylinder_to(
@@ -1786,41 +2035,25 @@ func _add_cylinder_to(
 	height: float,
 	mat: Material,
 	with_collider: bool = false,
-	cast_shadow: bool = false,
-	gi_mode: GeometryInstance3D.GIMode = GeometryInstance3D.GI_MODE_STATIC
+	cast_shadow: bool = false
 ) -> Node3D:
-	var cm := CylinderMesh.new()
-	cm.top_radius = top_r
-	cm.bottom_radius = bot_r
-	cm.height = height
-	cm.radial_segments = 12
-	cm.material = mat
+	return InteriorVisualUtils.add_cyl(parent, pos, top_r, bot_r, height, mat, with_collider, cast_shadow, 12)
 
+
+func _add_sphere(pos: Vector3, radius: float, mat: Material, cast_shadow: bool = false) -> MeshInstance3D:
+	var sm := SphereMesh.new()
+	sm.radius = radius
+	sm.height = radius * 2.0
+	sm.radial_segments = 12
+	sm.rings = 8
+	sm.material = mat
 	var mi := MeshInstance3D.new()
-	mi.mesh = cm
-	mi.gi_mode = gi_mode
+	mi.mesh = sm
+	mi.position = pos
 	mi.cast_shadow = (
 		GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 		if cast_shadow
 		else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	)
-
-	if with_collider:
-		var body := StaticBody3D.new()
-		body.position = pos
-		body.collision_layer = 1
-		body.collision_mask = 0
-		body.add_child(mi)
-
-		var col := CollisionShape3D.new()
-		var shape := CylinderShape3D.new()
-		shape.radius = maxf(top_r, bot_r)
-		shape.height = height
-		col.shape = shape
-		body.add_child(col)
-		parent.add_child(body)
-		return body
-	else:
-		mi.position = pos
-		parent.add_child(mi)
-		return mi
+	_room_root.add_child(mi)
+	return mi

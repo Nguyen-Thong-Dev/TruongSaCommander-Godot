@@ -159,8 +159,15 @@ var photo_album: Array[Dictionary] = []
 
 ## Settings (Tab 5 — synced live to viewport, audio & touch controller!)
 var graphics_quality: int = 1  # 0 = Mượt, 1 = Cao, 2 = Tối Đa
+var ocean_battery_saver: bool = false  # True = skip screen_tex refraction on iPhone for max battery/FPS
 var touch_sensitivity: float = 1.0
 var master_volume: float = 0.85
+
+## Centralized UI Input Lock State (prevents movement, camera look & hotkeys behind Title/Tablet/Modals)
+var title_screen_open: bool = false
+var tablet_open: bool = false
+var modal_open: bool = false
+var has_interact_prompt: bool = false
 
 var trophies_log: Array[Dictionary] = [
 	{
@@ -196,6 +203,16 @@ var _elapsed_time: float = 0.0
 func _ready() -> void:
 	_apply_weather_targets(true)
 	_recompute_astronomy()
+	apply_master_volume(master_volume)
+
+
+func is_gameplay_input_blocked() -> bool:
+	return title_screen_open or tablet_open or modal_open
+
+
+func release_mouse_capture() -> void:
+	if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 
 
 func _process(delta: float) -> void:
@@ -460,6 +477,11 @@ func apply_graphics_quality(level: int) -> void:
 	settings_changed.emit()
 
 
+func apply_ocean_battery_saver(enabled: bool) -> void:
+	ocean_battery_saver = enabled
+	settings_changed.emit()
+
+
 func apply_touch_sensitivity(val: float) -> void:
 	touch_sensitivity = clampf(val, 0.4, 2.0)
 	settings_changed.emit()
@@ -487,6 +509,7 @@ func save_game_state(player_pos: Vector3, player_yaw: float) -> bool:
 		"photo_album": photo_album,
 		"trophies_log": trophies_log,
 		"graphics_quality": graphics_quality,
+		"ocean_battery_saver": ocean_battery_saver,
 		"touch_sensitivity": touch_sensitivity,
 		"master_volume": master_volume,
 		"time_speed": time_speed_minutes_per_sec,
@@ -532,6 +555,7 @@ func load_game_state() -> Dictionary:
 			if p is Dictionary:
 				photo_album.append(p)
 	apply_graphics_quality(int(d.get("graphics_quality", 1)))
+	apply_ocean_battery_saver(bool(d.get("ocean_battery_saver", false)))
 	apply_touch_sensitivity(float(d.get("touch_sensitivity", 1.0)))
 	apply_master_volume(float(d.get("master_volume", 0.85)))
 	set_time_speed_multiplier(float(d.get("time_speed", 1.0)))
@@ -589,33 +613,34 @@ func _recompute_astronomy() -> void:
 
 	lighthouse_active = (time_of_day >= 17.85 or time_of_day <= 5.85) or storm_factor > 0.65
 
-	var c_day_horiz := Color(0.56, 0.77, 0.91)
-	var c_storm_horiz := Color(0.28, 0.35, 0.42)
-	var c_sunset_horiz := Color(0.92, 0.56, 0.34)
-	var c_night_horiz := Color(0.03, 0.075, 0.145)
+	var c_day_horiz := Color(0.54, 0.76, 0.90)
+	var c_storm_horiz := Color(0.26, 0.33, 0.40)
+	var c_sunset_horiz := Color(0.94, 0.54, 0.30)
+	var c_night_horiz := Color(0.025, 0.068, 0.135)
 
 	var h := c_day_horiz.lerp(c_storm_horiz, storm_factor * 0.85)
-	h = h.lerp(c_sunset_horiz, sunset_factor * 0.58)
+	h = h.lerp(c_sunset_horiz, sunset_factor * 0.62)
 	horizon_color = h.lerp(c_night_horiz, night_factor)
 
-	var c_day_zen := Color(0.085, 0.31, 0.68)
-	var c_storm_zen := Color(0.14, 0.19, 0.26)
-	var c_night_zen := Color(0.008, 0.022, 0.058)
+	var c_day_zen := Color(0.065, 0.27, 0.64)
+	var c_storm_zen := Color(0.13, 0.18, 0.25)
+	var c_night_zen := Color(0.008, 0.020, 0.055)
 	zenith_color = c_day_zen.lerp(c_storm_zen, storm_factor * 0.82).lerp(c_night_zen, night_factor)
 
 	if sun_elev >= -0.02:
 		active_light_direction = sun_direction
-		var warm_sun := Color(1.0, 0.68, 0.42)
-		var noon_sun := Color(1.0, 0.97, 0.91)
-		var storm_sun := Color(0.76, 0.82, 0.88)
-		light_color = noon_sun.lerp(warm_sun, sunset_factor * 0.82).lerp(storm_sun, storm_factor * 0.65)
-		light_energy = lerpf(0.22, 1.38, day_factor) * (1.0 - storm_factor * 0.48)
+		var warm_sun := Color(1.0, 0.70, 0.42)
+		var noon_sun := Color(1.0, 0.96, 0.89)
+		var storm_sun := Color(0.74, 0.80, 0.88)
+		light_color = noon_sun.lerp(warm_sun, sunset_factor * 0.84).lerp(storm_sun, storm_factor * 0.65)
+		light_energy = lerpf(0.26, 1.52, day_factor) * (1.0 - storm_factor * 0.48)
 	else:
 		active_light_direction = Vector3(moon_direction.x, maxf(moon_direction.y, 0.18), moon_direction.z).normalized()
 		light_color = Color(0.52, 0.68, 0.95)
-		light_energy = lerpf(0.20, 0.38, night_factor) * (1.0 - storm_factor * 0.55)
+		light_energy = lerpf(0.18, 0.34, night_factor) * (1.0 - storm_factor * 0.55)
 
-	ambient_energy = lerpf(0.24, 0.68, day_factor) * (1.0 - storm_factor * 0.25)
-	fog_density = lerpf(0.00028, 0.00145, storm_factor * 0.85 + rain_factor * 0.25)
+	# Physically balanced sky ambient: rich shadow contrast by day, readable moonlit ambiance at night!
+	ambient_energy = lerpf(0.32, 0.50, day_factor) * (1.0 - storm_factor * 0.22)
+	fog_density = lerpf(0.00022, 0.00135, storm_factor * 0.85 + rain_factor * 0.25)
 	if night_factor > 0.5:
-		fog_density = maxf(fog_density, 0.00046)
+		fog_density = maxf(fog_density, 0.00042)
