@@ -591,6 +591,8 @@ func set_exploration_hud_active(active: bool) -> void:
 	_exploration_visible = active
 	if _explore_layer != null:
 		_explore_layer.visible = active and not _camera_mode_open
+	if _joystick_overlay != null:
+		_joystick_overlay.visible = active and not _tablet_open and not _camera_mode_open and not is_modal_open()
 
 
 func set_tablet_open(is_open: bool) -> void:
@@ -709,8 +711,10 @@ func open_modal(modal_id: String, context: Dictionary = {}) -> void:
 				b.pressed.connect(func() -> void:
 					GameState.set_time_hours(hr)
 					GameState.set_stamina(100.0)
+					if SaveManager != null:
+						SaveManager.auto_save("sleep")
 					close_modal()
-					show_toast(tmsg)
+					show_toast(tmsg + " (💾 Đã tự động lưu!)")
 				)
 				_modal_body_vbox.add_child(b)
 		"outfit_picker":
@@ -730,9 +734,32 @@ func open_modal(modal_id: String, context: Dictionary = {}) -> void:
 				)
 				_modal_body_vbox.add_child(b)
 		"trophy_diary":
-			_lbl_modal_title.text = "TỦ KỶ VẬT & NHẬT KÝ ĐẢO TRƯỞNG"
-			_lbl_modal_subtitle.text = "Bộ sưu tập kỷ vật, thư đất liền & 7 Kỳ Quan (%d/7 đã chụp)." % GameState.discovered_wonders.size()
+			var diary_cnt := IslandLifeEvents.unlocked_diary_ids.size() if IslandLifeEvents != null else 0
+			_lbl_modal_title.text = "TỦ KỶ VẬT & 30 DÒNG NHẬT KÝ ĐẢO TRƯỞNG (%d/30)" % diary_cnt
+			_lbl_modal_subtitle.text = "Bộ sưu tập kỷ vật, thư đất liền, 7 Kỳ Quan (%d/7) & Nhật Ký Hải Trình." % GameState.discovered_wonders.size()
+			if IslandLifeEvents != null:
+				for d_item in IslandLifeEvents.DIARY_CATALOG:
+					var did := str(d_item["id"])
+					var unlocked := IslandLifeEvents.unlocked_diary_ids.has(did)
+					var card := PanelContainer.new()
+					card.add_theme_stylebox_override("panel", _style_modal_btn_hi if unlocked else _style_modal_btn)
+					var cv := VBoxContainer.new()
+					card.add_child(cv)
+					var h := Label.new()
+					h.text = ("📖 " + str(d_item["title"])) if unlocked else ("🔒 " + str(d_item["title"]))
+					h.add_theme_font_size_override("font_size", 13)
+					h.add_theme_color_override("font_color", Color(0.98, 0.86, 0.38) if unlocked else Color(0.58, 0.68, 0.78))
+					cv.add_child(h)
+					if unlocked:
+						var d := Label.new()
+						d.text = str(d_item["text"])
+						d.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+						d.add_theme_font_size_override("font_size", 12)
+						cv.add_child(d)
+					_modal_body_vbox.add_child(card)
 			for entry in GameState.trophies_log:
+				if str(entry.get("category", "")) == "Nhật Ký Đảo Trưởng":
+					continue
 				var card := PanelContainer.new()
 				card.add_theme_stylebox_override("panel", _style_modal_btn)
 				var cv := VBoxContainer.new()

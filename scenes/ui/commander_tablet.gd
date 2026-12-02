@@ -39,7 +39,7 @@ class ArchipelagoMapCanvas extends Control:
 
 	var pan_world: Vector2 = Vector2(0.0, -180.0)
 	var zoom_px_per_m: float = 0.62 # Island view default (~0.62 px/m); Archipelago view (~0.085 px/m)
-	var player_pos: Vector3 = Vector3(44.0, 3.0, -2.0)
+	var player_pos: Vector3 = Vector3(116.8, 2.95, -119.6)
 	var selected_poi: Dictionary = {}
 
 	var _touches: Dictionary = {} # touch_index -> Vector2
@@ -284,6 +284,13 @@ func _ready() -> void:
 	IslandCommandManager.garrison_order_changed.connect(func(_a, _b, _c) -> void: _refresh_command_tab())
 	IslandCommandManager.fleet_status_changed.connect(_refresh_command_tab)
 	IslandCommandManager.civic_tasks_changed.connect(_refresh_civic_tab)
+	if IslandLifeEvents != null:
+		IslandLifeEvents.life_data_changed.connect(func() -> void:
+			if visible and _active_tab == 2:
+				_refresh_civic_tab()
+			elif visible and _active_tab == 3:
+				_refresh_profile_tab()
+		)
 	GameState.commander_stats_changed.connect(func() -> void:
 		if visible and _active_tab == 3:
 			_refresh_profile_tab()
@@ -683,13 +690,188 @@ func _refresh_civic_tab() -> void:
 		_civic_list_vb.remove_child(c)
 		c.queue_free()
 
+	var ppos := _player_ref.global_position if (_player_ref != null and is_instance_valid(_player_ref)) else Vector3.ZERO
+
+	# ==========================================================================
+	# SECTION 1: 4-STAGE TROPICAL STORM RESPONSE EVENT
+	# ==========================================================================
+	if IslandLifeEvents != null:
+		var storm_card := PanelContainer.new()
+		storm_card.add_theme_stylebox_override("panel", _style_btn_danger if IslandLifeEvents.storm_stage in [1, 2, 3] else _style_card)
+		_civic_list_vb.add_child(storm_card)
+		var sv := VBoxContainer.new()
+		sv.add_theme_constant_override("separation", 6)
+		storm_card.add_child(sv)
+
+		var st_idx := clampi(IslandLifeEvents.storm_stage, 0, IslandLifeEvents.STORM_STAGE_NAMES.size() - 1)
+		var s_hdr := Label.new()
+		s_hdr.text = "🌀 SỰ KIỆN ỨNG PHÓ BÃO NHIỆT ĐỚI (4 GIAI ĐOẠN) · %s (Đã vượt bão: %d lần)" % [
+			IslandLifeEvents.STORM_STAGE_NAMES[st_idx],
+			IslandLifeEvents.storm_completed_count,
+		]
+		s_hdr.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		s_hdr.add_theme_font_size_override("font_size", 14)
+		s_hdr.add_theme_color_override("font_color", Color(1.0, 0.88, 0.36))
+		sv.add_child(s_hdr)
+
+		var s_row := HFlowContainer.new()
+		s_row.add_theme_constant_override("h_separation", 8)
+		s_row.add_theme_constant_override("v_separation", 6)
+		sv.add_child(s_row)
+
+		if IslandLifeEvents.storm_stage == 0 or IslandLifeEvents.storm_stage == 4:
+			var b_storm := _make_btn("🌀 Diễn Tập Bão Nhiệt Đới (4 Giai Đoạn)", Vector2(280, 44), _style_btn_gold, Color(1.0, 0.94, 0.56))
+			b_storm.pressed.connect(func() -> void: IslandLifeEvents.start_tropical_storm_event())
+			s_row.add_child(b_storm)
+		else:
+			var b_boats := _make_btn(
+				("✅ Đã gọi 4 tàu cá vào Âu Tàu" if IslandLifeEvents.storm_prep_boats else "🚤 1. Gọi 4 tàu cá vào Âu Tàu"),
+				Vector2(215, 44),
+				_style_btn_active if IslandLifeEvents.storm_prep_boats else _style_btn_gold
+			)
+			b_boats.pressed.connect(func() -> void: IslandLifeEvents.issue_storm_prep_action("shelter_boats"))
+			s_row.add_child(b_boats)
+
+			var b_roofs := _make_btn(
+				("✅ HQĐB 147 đã chằng mái nhà" if IslandLifeEvents.storm_prep_roofs else "🪖 2. Điều HQĐB 147 chằng mái nhà"),
+				Vector2(235, 44),
+				_style_btn_active if IslandLifeEvents.storm_prep_roofs else _style_btn_gold
+			)
+			b_roofs.pressed.connect(func() -> void: IslandLifeEvents.issue_storm_prep_action("brace_roofs"))
+			s_row.add_child(b_roofs)
+
+			var b_resc := _make_btn(
+				("✅ Đã cử tàu trực cứu hộ" if IslandLifeEvents.storm_prep_rescue else "⚓ 3. Cử tàu HQ-015/SSN-189 trực cứu hộ"),
+				Vector2(250, 44),
+				_style_btn_active if IslandLifeEvents.storm_prep_rescue else _style_btn_gold
+			)
+			b_resc.pressed.connect(func() -> void: IslandLifeEvents.issue_storm_prep_action("rescue_standby"))
+			s_row.add_child(b_resc)
+
+		# ======================================================================
+		# SECTION 2: HQ-561 MAINLAND GIFTS & LETTERS CHAIN (4 PARCELS)
+		# ======================================================================
+		var g_card := PanelContainer.new()
+		g_card.add_theme_stylebox_override("panel", _style_card)
+		_civic_list_vb.add_child(g_card)
+		var gv := VBoxContainer.new()
+		gv.add_theme_constant_override("separation", 6)
+		g_card.add_child(gv)
+
+		var g_top := HBoxContainer.new()
+		g_top.add_theme_constant_override("separation", 8)
+		gv.add_child(g_top)
+
+		var g_hdr := Label.new()
+		g_hdr.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		g_hdr.text = "📦 CHUỖI PHÁT 4 KIỆN QUÀ & THƯ ĐẤT LIỀN HQ-561 (%d / 4 đã trao tận tay)" % IslandLifeEvents.get_delivered_gift_count()
+		g_hdr.add_theme_font_size_override("font_size", 14)
+		g_hdr.add_theme_color_override("font_color", Color(0.54, 0.94, 1.0))
+		g_top.add_child(g_hdr)
+
+		var b_recv := _make_btn("📦 Nhận 4 Kiện Quà HQ-561", Vector2(205, 44), _style_btn_gold, Color(1.0, 0.94, 0.56))
+		b_recv.pressed.connect(func() -> void: IslandLifeEvents.start_hq561_gift_chain())
+		g_top.add_child(b_recv)
+
+		var g_grid := GridContainer.new()
+		g_grid.columns = 2
+		g_grid.add_theme_constant_override("h_separation", 8)
+		g_grid.add_theme_constant_override("v_separation", 6)
+		gv.add_child(g_grid)
+
+		for pk in ["school", "town_families", "fishermen_lock", "dk1_platform"]:
+			var pd: Dictionary = IslandLifeEvents.gift_parcels[pk]
+			var done_g := bool(pd["delivered"])
+			var gpos: Vector3 = pd["pos"]
+			var g_row := HBoxContainer.new()
+			g_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			g_grid.add_child(g_row)
+
+			var gl := Label.new()
+			gl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			gl.text = "%s %s (%dm)" % ["✅" if done_g else "🎁", str(pd["title"]), int(round(ppos.distance_to(gpos)))]
+			gl.add_theme_font_size_override("font_size", 12)
+			gl.add_theme_color_override("font_color", Color(0.54, 0.98, 0.68) if done_g else Color(0.95, 0.97, 1.0))
+			g_row.add_child(gl)
+
+			if not done_g:
+				var gp_title := str(pd["title"])
+				var b_gpin := _make_btn("📍 GPS", Vector2(74, 44), _style_btn)
+				b_gpin.pressed.connect(func() -> void:
+					GameState.set_gps_pin(gp_title, gpos, "🎁")
+					close_tablet()
+				)
+				g_row.add_child(b_gpin)
+
+		# ======================================================================
+		# SECTION 3: SỔ DÂN VẬN (8 ORGANIC CIVIC SITUATIONS)
+		# ======================================================================
+		var c8_hdr := Label.new()
+		c8_hdr.text = "📖 SỔ DÂN VẬN TRƯỜNG SA (%d / 8 tình huống đời thường hữu cơ)" % IslandLifeEvents.get_completed_civic_count()
+		c8_hdr.add_theme_font_size_override("font_size", 14)
+		c8_hdr.add_theme_color_override("font_color", Color(1.0, 0.90, 0.42))
+		_civic_list_vb.add_child(c8_hdr)
+
+		for sit in IslandLifeEvents.civic_situations:
+			var sid := str(sit["id"])
+			var s_done := bool(sit["done"])
+			var spos: Vector3 = sit["pos"]
+			var sdist := int(round(ppos.distance_to(spos)))
+
+			var scard := PanelContainer.new()
+			scard.add_theme_stylebox_override("panel", _style_btn_active if s_done else _style_card)
+			_civic_list_vb.add_child(scard)
+
+			var srow := HBoxContainer.new()
+			srow.add_theme_constant_override("separation", 8)
+			scard.add_child(srow)
+
+			var sinfo := VBoxContainer.new()
+			sinfo.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			srow.add_child(sinfo)
+
+			var sl1 := Label.new()
+			sl1.text = "%s %s %s" % [sit["icon"], sit["title"], "✅ ĐÃ XONG" if s_done else ("· Cách %dm (+4⭐ +5❤️)" % sdist)]
+			sl1.add_theme_font_size_override("font_size", 13)
+			sl1.add_theme_color_override("font_color", Color(0.54, 0.98, 0.68) if s_done else Color(1.0, 0.94, 0.56))
+			sinfo.add_child(sl1)
+
+			var sl2 := Label.new()
+			sl2.text = str(sit["desc"])
+			sl2.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			sl2.add_theme_font_size_override("font_size", 11)
+			sinfo.add_child(sl2)
+
+			if not s_done:
+				if sid == "boat_rescue_choice":
+					var b_self := _make_btn("🚤 Đích Thân Cứu", Vector2(124, 44), _style_btn_gold, Color(1.0, 0.94, 0.56))
+					b_self.pressed.connect(func() -> void:
+						GameState.set_gps_pin("Tàu cá hỏng máy QNg-918", spos, "🆘")
+						close_tablet()
+					)
+					srow.add_child(b_self)
+					var b_fleet := _make_btn("⚓ Cử HQ-015/SSN", Vector2(132, 44), _style_btn_active)
+					b_fleet.pressed.connect(func() -> void: IslandLifeEvents.resolve_offshore_boat_rescue(true))
+					srow.add_child(b_fleet)
+				else:
+					var stitle := str(sit["title"])
+					var sicon := str(sit["icon"])
+					var b_spin := _make_btn("📍 Ghim GPS", Vector2(108, 44), _style_btn_gold, Color(1.0, 0.94, 0.56))
+					b_spin.pressed.connect(func() -> void:
+						GameState.set_gps_pin(stitle, spos, sicon)
+						close_tablet()
+					)
+					srow.add_child(b_spin)
+
+	# ==========================================================================
+	# SECTION 4: ADDITIONAL OPEN-WORLD THỈNH NGUYỆN
+	# ==========================================================================
 	var hdr := Label.new()
-	hdr.text = "📋 THỈNH NGUYỆN & CÔNG TÁC ĐỜI THƯỜNG (Tự do chọn ghim GPS hoặc bỏ qua — không gò bó)"
+	hdr.text = "📋 THỈNH NGUYỆN MỞ RỘNG (Tự do chọn ghim GPS hoặc bỏ qua)"
 	hdr.add_theme_font_size_override("font_size", 13)
-	hdr.add_theme_color_override("font_color", Color(1.0, 0.90, 0.42))
+	hdr.add_theme_color_override("font_color", Color(0.76, 0.92, 0.98))
 	_civic_list_vb.add_child(hdr)
 
-	var ppos := _player_ref.global_position if (_player_ref != null and is_instance_valid(_player_ref)) else Vector3.ZERO
 	for task in IslandCommandManager.civic_tasks:
 		var status: String = str(task.get("status", "active"))
 		if status == "dismissed":
@@ -869,22 +1051,37 @@ func _refresh_profile_tab() -> void:
 			pl.add_theme_font_size_override("font_size", 11)
 			pvb.add_child(pl)
 
-	# 4. Commander Diary
+	# 4. 30-Entry Commander Diary ("Nhật Ký Đảo Trưởng")
+	var diary_cnt := IslandLifeEvents.unlocked_diary_ids.size() if IslandLifeEvents != null else 0
 	var d_hdr := Label.new()
-	d_hdr.text = "📖 NHẬT KÝ ĐẢO TRƯỞNG & KỶ VẬT (%d mục)" % GameState.trophies_log.size()
+	d_hdr.text = "📖 NHẬT KÝ ĐẢO TRƯỞNG (%d / 30 dòng hải trình · Tự động ghi nhận khi khám phá)" % diary_cnt
 	d_hdr.add_theme_font_size_override("font_size", 14)
 	d_hdr.add_theme_color_override("font_color", Color(1.0, 0.88, 0.36))
 	_profile_vb.add_child(d_hdr)
 
-	for tr_entry in GameState.trophies_log:
-		var dc := PanelContainer.new()
-		dc.add_theme_stylebox_override("panel", _style_card)
-		_profile_vb.add_child(dc)
-		var dl := Label.new()
-		dl.text = "[%s] %s — %s" % [str(tr_entry.get("category", "")), str(tr_entry.get("title", "")), str(tr_entry.get("detail", ""))]
-		dl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		dl.add_theme_font_size_override("font_size", 12)
-		dc.add_child(dl)
+	if IslandLifeEvents != null:
+		var d_grid := GridContainer.new()
+		d_grid.columns = 2
+		d_grid.add_theme_constant_override("h_separation", 8)
+		d_grid.add_theme_constant_override("v_separation", 6)
+		_profile_vb.add_child(d_grid)
+		for d_item in IslandLifeEvents.DIARY_CATALOG:
+			var did := str(d_item["id"])
+			var unlocked := IslandLifeEvents.unlocked_diary_ids.has(did)
+			var dc := PanelContainer.new()
+			dc.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			dc.add_theme_stylebox_override("panel", _style_btn_active if unlocked else _style_card)
+			d_grid.add_child(dc)
+			var dl := Label.new()
+			if unlocked:
+				dl.text = "📖 %s\n%s" % [str(d_item["title"]), str(d_item["text"])]
+				dl.add_theme_color_override("font_color", Color(0.98, 0.96, 0.86))
+			else:
+				dl.text = "🔒 %s\n(Chưa mở khóa — hãy tiếp tục khám phá Trường Sa!)" % str(d_item["title"])
+				dl.add_theme_color_override("font_color", Color(0.58, 0.68, 0.78))
+			dl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			dl.add_theme_font_size_override("font_size", 11)
+			dc.add_child(dl)
 
 
 # ==============================================================================

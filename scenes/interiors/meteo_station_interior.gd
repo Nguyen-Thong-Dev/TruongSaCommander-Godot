@@ -194,6 +194,18 @@ func trigger_room_interact(action_id: String) -> Dictionary:
 				"buff_name": "",
 				"portal_target": "",
 			}
+		"trigger_storm_event":
+			var life_ev := get_node_or_null("/root/IslandLifeEvents")
+			var smsg := "🌀 Kích hoạt diễn tập Ứng Phó Bão Nhiệt Đới 4 Giai Đoạn!"
+			if life_ev != null and life_ev.has_method("start_tropical_storm_event"):
+				smsg = str(life_ev.call("start_tropical_storm_event"))
+			return {
+				"toast": smsg,
+				"modal": "",
+				"stamina_delta": 0.0,
+				"buff_name": "",
+				"portal_target": "",
+			}
 		_:
 			return {
 				"toast": "",
@@ -561,6 +573,9 @@ func _build_typhoon_chart_and_instruments() -> void:
 	# Stylized typhoon track curve pins
 	for ti in range(5):
 		_add_static_cyl(self, Vector3(ROOM_W * 0.5 - 0.13, 1.65 + float(ti) * 0.15, 0.90 - float(ti) * 0.36), 0.045, 0.045, 0.03, m_red if ti >= 3 else m_gold).rotation.z = PI * 0.5
+
+	# Wave 6: Interactive Typhoon Drill Board trigger right beside East Wall Chart
+	_register_interactable("trigger_storm_event", "[E] 🌀 Kích Hoạt Diễn Tập Bão Nhiệt Đới (4 Giai Đoạn)", Vector3(ROOM_W * 0.5 - 0.85, 1.20, 0.20), 2.55)
 
 	# West Wall: Coastal Observation Window + Instrument Locker
 	_add_static_box(self, Vector3(-ROOM_W * 0.5 + 0.06, 1.88, -0.35), Vector3(0.08, 1.42, 2.30), m_white, false)

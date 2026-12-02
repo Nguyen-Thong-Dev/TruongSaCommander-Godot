@@ -1,0 +1,339 @@
+extends Node
+
+## Wave 6 Comprehensive JSON Save/Load Manager (Autoload: SaveManager)
+## Saves and restores complete island world state at `user://truongsa_save.json`:
+## - Clock, Day, Weather, Stats (Stamina/Prestige/Morale), 4 Outfits, Inventory, GPS, 7 Wonders, Photo Album, Settings
+## - Player exterior position & yaw (safe even if saved indoors!)
+## - CommanderJeep UAZ-469 position & yaw
+## - Fleet & Vessels: SSN-189 (pos/yaw/depth/autopilot), CQ-01, HQ-015, TT-400TP HQ-377, HQ-561, EC-225 Pad
+## - IslandCommandManager garrison orders & civic tasks
+## - IslandLifeEvents (4-stage storm count, 4 HQ-561 gifts, 8 civic situations, 30-entry Nhật Ký Đảo Trưởng)
+## Auto-saves automatically on: Sleep, Exiting any building, iOS Backgrounding, and Manual Tablet Save.
+
+signal save_completed(ok: bool, reason: String)
+signal load_completed(ok: bool)
+
+const SAVE_PATH: String = "user://truongsa_save.json"
+const SAVE_SCHEMA_VERSION: int = 6
+
+var _gameplay_started: bool = false
+var _player: Node3D = null
+var _jeep: Node3D = null
+var _cq_boat: Node3D = null
+var _ssn189: Node3D = null
+var _surface_fleet: Node3D = null
+var _helicopter: Node3D = null
+
+
+func register_world_refs(
+	player: Node3D,
+	jeep: Node3D,
+	cq_boat: Node3D,
+	ssn189: Node3D,
+	surface_fleet: Node3D,
+	helicopter: Node3D
+) -> void:
+	_player = player
+	_jeep = jeep
+	_cq_boat = cq_boat
+	_ssn189 = ssn189
+	_surface_fleet = surface_fleet
+	_helicopter = helicopter
+
+
+func mark_gameplay_started() -> void:
+	_gameplay_started = true
+
+
+func has_save_file() -> bool:
+	return FileAccess.file_exists(SAVE_PATH)
+
+
+func delete_save() -> void:
+	if FileAccess.file_exists(SAVE_PATH):
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(SAVE_PATH))
+
+
+func get_save_summary() -> String:
+	if not has_save_file():
+		return ""
+	var f := FileAccess.open(SAVE_PATH, FileAccess.READ)
+	if f == null:
+		return ""
+	var parsed: Variant = JSON.parse_string(f.get_as_text())
+	f.close()
+	if not (parsed is Dictionary):
+		return ""
+	var d := parsed as Dictionary
+	var day := int(d.get("day_count", 1))
+	var tod := float(d.get("time_of_day", 6.75))
+	var hh := int(floorf(tod)) % 24
+	var mm := int(floorf((tod - floorf(tod)) * 60.0)) % 60
+	var p := int(roundf(float(d.get("prestige", 85.0))))
+	var m := int(roundf(float(d.get("morale", 80.0))))
+	var diary_cnt := 1
+	var life_v: Variant = d.get("life_events")
+	if life_v is Dictionary:
+		var dids: Variant = (life_v as Dictionary).get("unlocked_diary_ids")
+		if dids is Array:
+			diary_cnt = (dids as Array).size()
+	return "Ngày %d · %02d:%02d · ⭐%d ❤️%d · %d/30 Nhật ký" % [day, hh, mm, p, m, diary_cnt]
+
+
+func _notification(what: int) -> void:
+	if not _gameplay_started or not is_instance_valid(_player):
+		return
+	if what == NOTIFICATION_APPLICATION_PAUSED or what == NOTIFICATION_APPLICATION_FOCUS_OUT or what == NOTIFICATION_WM_CLOSE_REQUEST:
+		save_game("ios_background")
+
+
+func auto_save(reason: String = "auto") -> bool:
+	if not _gameplay_started or not is_instance_valid(_player):
+		return false
+	return save_game(reason)
+
+
+func save_game(reason: String = "manual") -> bool:
+	var p_pos := Vector3(116.8, 2.95, -119.6)
+	var p_yaw := 2.801
+	if InteriorManager != null and InteriorManager.is_inside_interior:
+		p_pos = InteriorManager.saved_exterior_pos
+		p_yaw = InteriorManager.saved_exterior_yaw
+	elif is_instance_valid(_player):
+		p_pos = _player.global_position
+		p_yaw = _player.rotation.y
+
+	var jeep_dict := {}
+	if is_instance_valid(_jeep):
+		jeep_dict = {
+			"pos": [_jeep.global_position.x, _jeep.global_position.y, _jeep.global_position.z],
+			"yaw": _jeep.rotation.y,
+		}
+
+	var vessels_dict := {}
+	if is_instance_valid(_cq_boat):
+		vessels_dict["cq01"] = {
+			"pos": [_cq_boat.global_position.x, _cq_boat.global_position.y, _cq_boat.global_position.z],
+			"yaw": float(_cq_boat.get("_yaw")),
+		}
+	if is_instance_valid(_ssn189):
+		vessels_dict["ssn189"] = {
+			"pos": [_ssn189.global_position.x, _ssn189.global_position.y, _ssn189.global_position.z],
+			"yaw": float(_ssn189.get("_yaw")),
+			"depth": float(_ssn189.get("_current_depth")),
+			"target_depth": float(_ssn189.get("_target_depth")),
+			"autopilot": bool(_ssn189.get("autopilot_mission")),
+			"ap_label": str(_ssn189.get("_ap_mission_label")),
+		}
+	if is_instance_valid(_surface_fleet):
+		var p015_v: Variant = _surface_fleet.get("_hq015_pos")
+		var p015 := p015_v as Vector2 if p015_v is Vector2 else Vector2(460.0, 180.0)
+		var p377_v: Variant = _surface_fleet.get("_hq377_pos")
+		var p377 := p377_v as Vector2 if p377_v is Vector2 else Vector2(178.0, 16.0)
+		vessels_dict["surface_fleet"] = {
+			"hq015_pos": [p015.x, p015.y],
+			"hq015_yaw": float(_surface_fleet.get("_hq015_yaw")),
+			"hq015_mode": str(_surface_fleet.get("_hq015_mode")),
+			"hq377_pos": [p377.x, p377.y],
+			"hq377_yaw": float(_surface_fleet.get("_hq377_yaw")),
+			"hq377_patrol": bool(_surface_fleet.get("_hq377_on_patrol")),
+			"hq561_urgent": float(_surface_fleet.get("_hq561_urgent_timer")),
+		}
+	if is_instance_valid(_helicopter):
+		vessels_dict["ec225_pad"] = int(_helicopter.get("_current_pad"))
+
+	var cmd_done: Array[String] = []
+	if IslandCommandManager != null:
+		for t in IslandCommandManager.civic_tasks:
+			if str(t.get("status", "")) == "done":
+				cmd_done.append(str(t.get("id", "")))
+
+	var data := {
+		"version": SAVE_SCHEMA_VERSION,
+		"saved_at_unix": Time.get_unix_time_from_system(),
+		"reason": reason,
+		"time_of_day": GameState.time_of_day,
+		"day_count": GameState.day_count,
+		"weather": GameState.weather,
+		"stamina": GameState.stamina,
+		"prestige": GameState.prestige,
+		"morale": GameState.morale,
+		"current_outfit": GameState.current_outfit,
+		"inventory": GameState.inventory,
+		"gps": {
+			"active": GameState.gps_active,
+			"label": GameState.gps_label,
+			"icon": GameState.gps_icon,
+			"pos": [GameState.gps_target.x, GameState.gps_target.y, GameState.gps_target.z],
+		},
+		"discovered_wonders": GameState.discovered_wonders,
+		"photo_album": GameState.photo_album,
+		"trophies_log": GameState.trophies_log,
+		"graphics_quality": GameState.graphics_quality,
+		"touch_sensitivity": GameState.touch_sensitivity,
+		"master_volume": GameState.master_volume,
+		"time_speed": GameState.time_speed_minutes_per_sec,
+		"player_pos": [p_pos.x, p_pos.y, p_pos.z],
+		"player_yaw": p_yaw,
+		"jeep": jeep_dict,
+		"vessels": vessels_dict,
+		"command_mgr": {
+			"active_order": IslandCommandManager.active_garrison_order if IslandCommandManager != null else "",
+			"civic_done": cmd_done,
+		},
+		"life_events": IslandLifeEvents.export_save_dict() if IslandLifeEvents != null else {},
+	}
+
+	var f := FileAccess.open(SAVE_PATH, FileAccess.WRITE)
+	if f == null:
+		save_completed.emit(false, reason)
+		return false
+	f.store_string(JSON.stringify(data, "\t"))
+	f.close()
+	save_completed.emit(true, reason)
+	return true
+
+
+func load_game() -> bool:
+	if not has_save_file():
+		load_completed.emit(false)
+		return false
+	var f := FileAccess.open(SAVE_PATH, FileAccess.READ)
+	if f == null:
+		load_completed.emit(false)
+		return false
+	var parsed: Variant = JSON.parse_string(f.get_as_text())
+	f.close()
+	if not (parsed is Dictionary):
+		load_completed.emit(false)
+		return false
+	var d := parsed as Dictionary
+
+	# Exit interior cleanly before restoring exterior positions
+	if InteriorManager != null and InteriorManager.is_inside_interior:
+		InteriorManager.exit_to_island(true)
+
+	# 1. Core GameState
+	GameState.set_time_hours(float(d.get("time_of_day", 6.75)))
+	GameState.day_count = int(d.get("day_count", 1))
+	GameState.set_weather(str(d.get("weather", "calm")), true)
+	GameState.set_stamina(float(d.get("stamina", 95.0)))
+	GameState.prestige = clampf(float(d.get("prestige", 85.0)), 0.0, 100.0)
+	GameState.morale = clampf(float(d.get("morale", 80.0)), 0.0, 100.0)
+	GameState.set_outfit(int(d.get("current_outfit", 0)))
+	if d.get("inventory") is Dictionary:
+		GameState.inventory = (d["inventory"] as Dictionary).duplicate()
+	GameState.discovered_wonders.clear()
+	if d.get("discovered_wonders") is Array:
+		for w in d["discovered_wonders"]:
+			GameState.discovered_wonders.append(str(w))
+	GameState.photo_album.clear()
+	if d.get("photo_album") is Array:
+		for p in d["photo_album"]:
+			if p is Dictionary:
+				GameState.photo_album.append(p)
+	if d.get("trophies_log") is Array and not (d["trophies_log"] as Array).is_empty():
+		GameState.trophies_log.clear()
+		for tr in d["trophies_log"]:
+			if tr is Dictionary:
+				GameState.trophies_log.append(tr)
+	var gps_v: Variant = d.get("gps")
+	if gps_v is Dictionary:
+		var gd := gps_v as Dictionary
+		if bool(gd.get("active", false)) and gd.get("pos") is Array and (gd["pos"] as Array).size() == 3:
+			var gp: Array = gd["pos"]
+			GameState.set_gps_pin(str(gd.get("label", "")), Vector3(float(gp[0]), float(gp[1]), float(gp[2])), str(gd.get("icon", "📍")))
+		else:
+			GameState.clear_gps_pin()
+
+	GameState.apply_graphics_quality(int(d.get("graphics_quality", 1)))
+	GameState.apply_touch_sensitivity(float(d.get("touch_sensitivity", 1.0)))
+	GameState.apply_master_volume(float(d.get("master_volume", 0.85)))
+	GameState.set_time_speed_multiplier(float(d.get("time_speed", 1.0)))
+	GameState.commander_stats_changed.emit()
+
+	# 2. PlayerCommander position & yaw
+	if is_instance_valid(_player):
+		var pp: Variant = d.get("player_pos")
+		if pp is Array and (pp as Array).size() == 3:
+			var pos := Vector3(float(pp[0]), maxf(float(pp[1]), 2.45), float(pp[2]))
+			var yaw := float(d.get("player_yaw", 2.78))
+			if _player.has_method("teleport_to"):
+				_player.call("teleport_to", pos, yaw)
+			else:
+				_player.global_position = pos
+				_player.rotation.y = yaw
+
+	# 3. CommanderJeep UAZ-469
+	var jv: Variant = d.get("jeep")
+	if is_instance_valid(_jeep) and jv is Dictionary:
+		var jd := jv as Dictionary
+		var jp: Variant = jd.get("pos")
+		if jp is Array and (jp as Array).size() == 3:
+			if _jeep is RigidBody3D:
+				(_jeep as RigidBody3D).linear_velocity = Vector3.ZERO
+				(_jeep as RigidBody3D).angular_velocity = Vector3.ZERO
+			_jeep.global_position = Vector3(float(jp[0]), maxf(float(jp[1]), 2.55), float(jp[2]))
+			_jeep.rotation = Vector3(0.0, float(jd.get("yaw", -1.85)), 0.0)
+
+	# 4. Fleet & Vessels
+	var vv: Variant = d.get("vessels")
+	if vv is Dictionary:
+		var vd := vv as Dictionary
+		if is_instance_valid(_cq_boat) and vd.get("cq01") is Dictionary:
+			var cd := vd["cq01"] as Dictionary
+			var cp: Variant = cd.get("pos")
+			if cp is Array and (cp as Array).size() == 3:
+				_cq_boat.global_position = Vector3(float(cp[0]), float(cp[1]), float(cp[2]))
+			_cq_boat.set("_yaw", float(cd.get("yaw", -PI * 0.25)))
+			_cq_boat.set("_speed_mps", 0.0)
+			_cq_boat.rotation = Vector3(0.0, float(cd.get("yaw", -PI * 0.25)), 0.0)
+
+		if is_instance_valid(_ssn189) and vd.get("ssn189") is Dictionary:
+			var sd := vd["ssn189"] as Dictionary
+			var sp: Variant = sd.get("pos")
+			if sp is Array and (sp as Array).size() == 3:
+				_ssn189.global_position = Vector3(float(sp[0]), float(sp[1]), float(sp[2]))
+			_ssn189.set("_yaw", float(sd.get("yaw", PI * 0.5)))
+			_ssn189.set("_current_depth", float(sd.get("depth", 0.0)))
+			_ssn189.set("_target_depth", float(sd.get("target_depth", 0.0)))
+			_ssn189.set("autopilot_mission", bool(sd.get("autopilot", false)))
+			_ssn189.set("_ap_mission_label", str(sd.get("ap_label", "Neo Quân Cảng")))
+
+		if is_instance_valid(_surface_fleet) and vd.get("surface_fleet") is Dictionary:
+			var sf := vd["surface_fleet"] as Dictionary
+			var p015_arr: Variant = sf.get("hq015_pos")
+			if p015_arr is Array and (p015_arr as Array).size() == 2:
+				_surface_fleet.set("_hq015_pos", Vector2(float(p015_arr[0]), float(p015_arr[1])))
+			_surface_fleet.set("_hq015_yaw", float(sf.get("hq015_yaw", 0.0)))
+			_surface_fleet.set("_hq015_mode", str(sf.get("hq015_mode", "patrol")))
+			var p377_arr: Variant = sf.get("hq377_pos")
+			if p377_arr is Array and (p377_arr as Array).size() == 2:
+				_surface_fleet.set("_hq377_pos", Vector2(float(p377_arr[0]), float(p377_arr[1])))
+			_surface_fleet.set("_hq377_yaw", float(sf.get("hq377_yaw", PI * 0.5)))
+			_surface_fleet.set("_hq377_on_patrol", bool(sf.get("hq377_patrol", false)))
+			_surface_fleet.set("_hq561_urgent_timer", float(sf.get("hq561_urgent", 0.0)))
+
+		if is_instance_valid(_helicopter) and vd.has("ec225_pad"):
+			var pad_i := int(vd.get("ec225_pad", 0))
+			_helicopter.set("_current_pad", pad_i)
+			_helicopter.global_position = HelicopterEC225.PAD_DK1 if pad_i == 1 else HelicopterEC225.PAD_TRUONG_SA
+
+	# 5. IslandCommandManager
+	var cm_v: Variant = d.get("command_mgr")
+	if IslandCommandManager != null and cm_v is Dictionary:
+		var cm := cm_v as Dictionary
+		var done_arr: Array = cm.get("civic_done", [])
+		for t in IslandCommandManager.civic_tasks:
+			if done_arr.has(str(t.get("id", ""))):
+				t["status"] = "done"
+		IslandCommandManager.civic_tasks_changed.emit()
+
+	# 6. IslandLifeEvents (Storm, 4 HQ-561 Gifts, 8 Civic Situations, 30-Entry Diary)
+	var le_v: Variant = d.get("life_events")
+	if IslandLifeEvents != null and le_v is Dictionary:
+		IslandLifeEvents.import_save_dict(le_v as Dictionary)
+
+	_gameplay_started = true
+	load_completed.emit(true)
+	return true

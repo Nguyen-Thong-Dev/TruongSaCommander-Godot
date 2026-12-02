@@ -39,19 +39,34 @@ const PROXIMITY_SCAN_INTERVAL: float = 0.12
 @onready var _vehicle_hud: VehicleHUD = $VehicleHUD
 @onready var _sub_hud: SubmarineHUD = $SubmarineHUD
 @onready var _tablet: CommanderTablet = $CommanderTablet
+@onready var _title_screen: WelcomeTitleScreen = $WelcomeTitleScreen
+
+const OUTDOOR_LIFE_SPOTS: Array[Dictionary] = [
+	{"id": "fishing_naval_pier", "pos": Vector3(48.0, 2.85, 3.0), "rad": 4.2, "prompt": "[E] 🎣 Câu Cá Thư Giãn Bên Cầu Cảng"},
+	{"id": "fishing_lock_pier", "pos": Vector3(-192.0, 2.65, -120.5), "rad": 4.2, "prompt": "[E] 🎣 Câu Cá Thư Giãn Tại Âu Tàu"},
+	{"id": "hq561_gift_pickup", "pos": Vector3(-56.0, 2.85, -35.0), "rad": 5.5, "prompt": "[E] 📦 Nhận 4 Kiện Quà & Thư Đất Liền Từ Tàu HQ-561"},
+	{"id": "civic_solar_ro", "pos": Vector3(-242.0, 2.52, -246.0), "rad": 5.2, "prompt": "[E] ☀️ Kiểm Tra Trạm Điện Mặt Trời & Lọc RO"},
+	{"id": "civic_ice_fuel", "pos": Vector3(-204.0, 2.65, -124.0), "rad": 5.2, "prompt": "[E] 🧊 Duyệt Lệnh Cấp Đá Lạnh & Dầu Diesel Âu Tàu"},
+	{"id": "civic_lighthouse", "pos": Vector3(86.0, 2.55, -184.0), "rad": 5.5, "prompt": "[E] 🗼 Kiểm Tra Đèn Hải Đăng 30m Trước Đêm Giông"},
+	{"id": "civic_pagoda", "pos": Vector3(114.0, 2.55, -184.0), "rad": 5.5, "prompt": "[E] 🏮 Dâng Hương Cầu Bình An Tại Chùa Trường Sa"},
+	{"id": "civic_veg_garden", "pos": Vector3(-94.0, 2.50, -244.0), "rad": 5.5, "prompt": "[E] 🥬 Hái Rau Xanh & Nấu Liên Hoan Quân Dân"},
+]
 
 var _sky_mat: ShaderMaterial = null
 var _rain_particles: GPUParticles3D = null
+var _rainbow_mesh: MeshInstance3D = null
 var _door_markers_mm: MultiMeshInstance3D = null
 
 var _active_vehicle: Node = null
 var _nearby_target: Node = null
 var _nearby_npc: Node = null
 var _nearby_door: Dictionary = {}
+var _nearby_life_spot: Dictionary = {}
 var _nearby_room_interactable: Dictionary = {}
 var _last_prompt_text: String = ""
 var _last_prompt_visible: bool = false
 var _scan_timer: float = 0.0
+var _whale_audio_cd: float = 0.0
 var _touch_move_cache: Vector2 = Vector2.ZERO
 var _interactable_vehicles: Array[Node] = []
 var _interactable_stations: Array[Node] = []
@@ -64,13 +79,16 @@ func _ready() -> void:
 
 	_build_hardware_occluder()
 	_build_exterior_door_markers()
+	_setup_post_storm_rainbow()
 	_register_interior_context()
 	_register_command_manager()
+	_register_wave6_systems()
 	_setup_rain_particles()
 	_cache_interactables()
 	_connect_ui_and_player()
 	_connect_world_announcements()
 	_sync_atmosphere()
+	_setup_title_screen()
 
 	if OS.get_cmdline_user_args().has("--bake-navmesh"):
 		call_deferred("_run_offline_navmesh_bake")
@@ -92,6 +110,7 @@ func _register_interior_context() -> void:
 		_flora,
 		_occluder_inst,
 		_door_markers_mm,
+		_rainbow_mesh,
 	]
 	InteriorManager.register_world_context(
 		self,
@@ -124,6 +143,129 @@ func _register_command_manager() -> void:
 func _on_command_announced(msg: String) -> void:
 	if _hud != null:
 		_hud.show_toast(msg, 4.8)
+
+
+func _register_wave6_systems() -> void:
+	if IslandLifeEvents != null:
+		IslandLifeEvents.register_fishing_town(_fishing_town)
+		if not IslandLifeEvents.life_event_announced.is_connected(_on_life_event_announced):
+			IslandLifeEvents.life_event_announced.connect(_on_life_event_announced)
+		if not IslandLifeEvents.rainbow_visibility_changed.is_connected(_set_rainbow_visible):
+			IslandLifeEvents.rainbow_visibility_changed.connect(_set_rainbow_visible)
+	if AudioManager != null:
+		AudioManager.attach_spatial_sources(_commander_jeep, _helicopter, _casa212)
+	if SaveManager != null:
+		SaveManager.register_world_refs(_player, _commander_jeep, _cq_boat, _ssn189, _surface_fleet, _helicopter)
+
+
+func _on_life_event_announced(msg: String) -> void:
+	if _hud != null:
+		_hud.show_toast(msg, 5.4)
+
+
+func _setup_title_screen() -> void:
+	if _title_screen == null:
+		return
+	if not _title_screen.new_game_requested.is_connected(_on_title_new_game):
+		_title_screen.new_game_requested.connect(_on_title_new_game)
+	if not _title_screen.continue_game_requested.is_connected(_on_title_continue_game):
+		_title_screen.continue_game_requested.connect(_on_title_continue_game)
+	if OS.get_cmdline_user_args().has("--skip-title"):
+		dismiss_title_screen()
+	else:
+		_hud.set_exploration_hud_active(false)
+
+
+func dismiss_title_screen() -> void:
+	if _title_screen != null and _title_screen.is_open:
+		_title_screen.dismiss_immediate()
+	_hud.set_exploration_hud_active(true)
+	if SaveManager != null:
+		SaveManager.mark_gameplay_started()
+
+
+func _on_title_new_game() -> void:
+	_hud.set_exploration_hud_active(true)
+	if SaveManager != null:
+		SaveManager.mark_gameplay_started()
+	if IslandLifeEvents != null:
+		IslandLifeEvents.unlock_diary("d01")
+	_hud.show_toast("🌅 06:45 — Chào mừng Đảo Trưởng! Phía trước hiên nhà là tàu ngầm SSN-189 Bạch Đằng neo uy nghi.", 5.5)
+
+
+func _on_title_continue_game() -> void:
+	_hud.set_exploration_hud_active(true)
+	if SaveManager != null and SaveManager.load_game():
+		_hud.show_toast("📂 Chào mừng trở lại! Đã khôi phục tiến trình Ngày %d · %s." % [GameState.day_count, GameState.get_time_string()], 4.8)
+	else:
+		_on_title_new_game()
+
+
+func _setup_post_storm_rainbow() -> void:
+	# Curved 7-band atmospheric rainbow arch above Truong Sa Lon (0 dynamic lights, additive soft shader!)
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var segs := 44
+	var r_inner := 420.0
+	var r_outer := 468.0
+	var a_start := deg_to_rad(14.0)
+	var a_end := deg_to_rad(166.0)
+	for i in range(segs):
+		var t0 := float(i) / float(segs)
+		var t1 := float(i + 1) / float(segs)
+		var a0 := lerpf(a_start, a_end, t0)
+		var a1 := lerpf(a_start, a_end, t1)
+		var p0i := Vector3(cos(a0) * r_inner, sin(a0) * r_inner, 0.0)
+		var p0o := Vector3(cos(a0) * r_outer, sin(a0) * r_outer, 0.0)
+		var p1i := Vector3(cos(a1) * r_inner, sin(a1) * r_inner, 0.0)
+		var p1o := Vector3(cos(a1) * r_outer, sin(a1) * r_outer, 0.0)
+		st.set_uv(Vector2(t0, 0.0)); st.add_vertex(p0i)
+		st.set_uv(Vector2(t0, 1.0)); st.add_vertex(p0o)
+		st.set_uv(Vector2(t1, 1.0)); st.add_vertex(p1o)
+		st.set_uv(Vector2(t0, 0.0)); st.add_vertex(p0i)
+		st.set_uv(Vector2(t1, 1.0)); st.add_vertex(p1o)
+		st.set_uv(Vector2(t1, 0.0)); st.add_vertex(p1i)
+
+	var shader := Shader.new()
+	shader.code = """shader_type spatial;
+render_mode unshaded, cull_disabled, blend_add, depth_draw_never, fog_disabled;
+void fragment() {
+	float v = UV.y;
+	float end_fade = smoothstep(0.0, 0.16, UV.x) * smoothstep(1.0, 0.84, UV.x);
+	float band_fade = smoothstep(0.0, 0.16, v) * smoothstep(1.0, 0.84, v);
+	vec3 c_violet = vec3(0.42, 0.16, 0.88);
+	vec3 c_blue   = vec3(0.14, 0.44, 0.98);
+	vec3 c_cyan   = vec3(0.10, 0.82, 0.88);
+	vec3 c_green  = vec3(0.22, 0.88, 0.34);
+	vec3 c_yellow = vec3(0.98, 0.90, 0.18);
+	vec3 c_orange = vec3(0.98, 0.52, 0.12);
+	vec3 c_red    = vec3(0.96, 0.18, 0.16);
+	vec3 col = mix(c_violet, c_blue, smoothstep(0.08, 0.24, v));
+	col = mix(col, c_cyan, smoothstep(0.24, 0.38, v));
+	col = mix(col, c_green, smoothstep(0.38, 0.52, v));
+	col = mix(col, c_yellow, smoothstep(0.52, 0.66, v));
+	col = mix(col, c_orange, smoothstep(0.66, 0.80, v));
+	col = mix(col, c_red, smoothstep(0.80, 0.94, v));
+	ALBEDO = col;
+	ALPHA = end_fade * band_fade * 0.58;
+}
+"""
+	var mat := ShaderMaterial.new()
+	mat.shader = shader
+	_rainbow_mesh = MeshInstance3D.new()
+	_rainbow_mesh.name = "PostStormRainbow"
+	_rainbow_mesh.mesh = st.commit()
+	_rainbow_mesh.material_override = mat
+	_rainbow_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_rainbow_mesh.position = Vector3(-40.0, -90.0, 120.0)
+	_rainbow_mesh.rotation.y = 0.26
+	_rainbow_mesh.visible = false
+	add_child(_rainbow_mesh)
+
+
+func _set_rainbow_visible(active: bool) -> void:
+	if _rainbow_mesh != null and is_instance_valid(_rainbow_mesh):
+		_rainbow_mesh.visible = active and not InteriorManager.is_inside_interior
 
 
 func _build_exterior_door_markers() -> void:
@@ -161,6 +303,7 @@ func _on_interior_entered(building_id: String, _room_node: Node3D, _slots: Array
 	_nearby_target = null
 	_nearby_npc = null
 	_nearby_door = {}
+	_nearby_life_spot = {}
 	_nearby_room_interactable = {}
 	_last_prompt_visible = false
 	_last_prompt_text = ""
@@ -170,17 +313,25 @@ func _on_interior_entered(building_id: String, _room_node: Node3D, _slots: Array
 	_scan_timer = PROXIMITY_SCAN_INTERVAL
 	_scan_nearby_interactables()
 
-	# Organic civic task completion on visiting key island buildings
+	# Organic civic task & HQ-561 gift parcel delivery on visiting key island buildings
 	if building_id == "school" or building_id == "medical_clinic":
 		IslandCommandManager.complete_civic_task("visit_school_clinic")
 	elif building_id == "seafood_house":
 		IslandCommandManager.complete_civic_task("fishermen_lock")
+	if IslandLifeEvents != null and IslandLifeEvents.gift_chain_active:
+		if building_id == "school":
+			IslandLifeEvents.deliver_gift_parcel("school")
+		elif building_id.begins_with("civilian_house_"):
+			IslandLifeEvents.deliver_gift_parcel("town_families")
+		elif building_id == "seafood_house":
+			IslandLifeEvents.deliver_gift_parcel("fishermen_lock")
 
 
 func _on_interior_exited(_building_id: String) -> void:
 	_nearby_target = null
 	_nearby_npc = null
 	_nearby_door = {}
+	_nearby_life_spot = {}
 	_nearby_room_interactable = {}
 	_last_prompt_visible = false
 	_last_prompt_text = ""
@@ -188,8 +339,12 @@ func _on_interior_exited(_building_id: String) -> void:
 	_hud.set_interior_mode(false)
 	_sync_atmosphere()
 	_update_rain_particles()
+	if _rainbow_mesh != null and IslandLifeEvents != null:
+		_rainbow_mesh.visible = (IslandLifeEvents.storm_stage == 4)
 	_scan_timer = PROXIMITY_SCAN_INTERVAL
 	_scan_nearby_interactables()
+	if SaveManager != null:
+		SaveManager.auto_save("interior_exit")
 
 
 func _cache_interactables() -> void:
@@ -217,15 +372,35 @@ func _process(delta: float) -> void:
 	_sync_atmosphere()
 	_update_rain_particles()
 
+	if _whale_audio_cd > 0.0:
+		_whale_audio_cd = maxf(0.0, _whale_audio_cd - delta)
+
 	if _active_vehicle == null:
 		_scan_timer += delta
 		if _scan_timer >= PROXIMITY_SCAN_INTERVAL:
 			_scan_timer = 0.0
 			_scan_nearby_interactables()
-	elif _active_vehicle == _ssn189 and _ssn189 != null:
-		# Auto-discover Abyssal Shipwreck exploration civic task when SSN-189 dives near wreck!
-		if _ssn189.global_position.distance_to(OpenOceanWorld.POS_ABYSS_WRECK) < 160.0:
-			IslandCommandManager.complete_civic_task("explore_abyss_wreck")
+	else:
+		# Check Blue Whale harmonic song & Personal Offshore Boat Rescue when sailing!
+		var vpos := (_active_vehicle as Node3D).global_position if _active_vehicle is Node3D else _player.global_position
+		if _whale_audio_cd <= 0.0 and vpos.distance_to(GameState.whale_world_pos) < 220.0:
+			_whale_audio_cd = 26.0
+			if AudioManager != null:
+				AudioManager.play_whale_song()
+			if IslandLifeEvents != null:
+				IslandLifeEvents.unlock_diary("d28")
+		if (_active_vehicle == _cq_boat or _active_vehicle == _ssn189) and IslandLifeEvents != null:
+			if vpos.distance_to(Vector3(-480.0, 0.0, 140.0)) < 115.0:
+				for sit in IslandLifeEvents.civic_situations:
+					if str(sit["id"]) == "boat_rescue_choice" and not bool(sit["done"]):
+						IslandLifeEvents.resolve_offshore_boat_rescue(false)
+						break
+		if _active_vehicle == _ssn189 and _ssn189 != null:
+			# Auto-discover Abyssal Shipwreck exploration civic task when SSN-189 dives near wreck!
+			if _ssn189.global_position.distance_to(OpenOceanWorld.POS_ABYSS_WRECK) < 160.0:
+				IslandCommandManager.complete_civic_task("explore_abyss_wreck")
+				if IslandLifeEvents != null:
+					IslandLifeEvents.unlock_diary("d27")
 
 
 func _connect_ui_and_player() -> void:
@@ -280,14 +455,26 @@ func _connect_ui_and_player() -> void:
 func _connect_world_announcements() -> void:
 	if _commander_jeep != null:
 		_commander_jeep.horn_honked.connect(func(_p: Vector3, _r: float) -> void:
+			if AudioManager != null:
+				AudioManager.play_jeep_horn()
+			if IslandLifeEvents != null:
+				IslandLifeEvents.unlock_diary("d04")
 			_hud.show_toast("🚙 Xe Chỉ Huy UAZ-469: Bíp còi hiệu lệnh (quân dân <15m nghiêm chào)!")
 		)
 	if _cq_boat != null:
 		_cq_boat.boat_announcement.connect(_hud.show_toast)
 	if _ssn189 != null:
-		_ssn189.submarine_announcement.connect(_hud.show_toast)
+		_ssn189.submarine_announcement.connect(func(msg: String) -> void:
+			if AudioManager != null and (msg.contains("còi") or msg.contains("rời bến") or msg.contains("xuất kích")):
+				AudioManager.play_ship_horn()
+			_hud.show_toast(msg)
+		)
 	if _surface_fleet != null:
-		_surface_fleet.hq561_announcement.connect(_hud.show_toast)
+		_surface_fleet.hq561_announcement.connect(func(msg: String) -> void:
+			if AudioManager != null:
+				AudioManager.play_ship_horn()
+			_hud.show_toast(msg)
+		)
 		_surface_fleet.fleet_announcement.connect(_hud.show_toast)
 	if _marine_base != null:
 		_marine_base.combat_alert_changed.connect(_on_combat_alert_changed)
@@ -321,24 +508,19 @@ func _on_fast_travel_requested(world_pos: Vector3, yaw_rad: float, label: String
 
 
 func _on_save_requested() -> void:
-	var ok := GameState.save_game_state(_player.global_position, _player.rotation.y)
-	_hud.show_toast("💾 Đã lưu tiến trình Đảo Trưởng thành công (user://truongsa_save.json)!" if ok else "Không thể lưu file Save!")
+	var ok := SaveManager.save_game("manual") if SaveManager != null else GameState.save_game_state(_player.global_position, _player.rotation.y)
+	_hud.show_toast("💾 Đã lưu toàn bộ tiến trình Đảo Trưởng (Tàu, Jeep, Dân Vận & Nhật Ký)!" if ok else "Không thể lưu file Save!")
 
 
 func _on_load_requested() -> void:
-	var data := GameState.load_game_state()
-	if data.is_empty():
-		_hud.show_toast("Chưa có bản Save nào để tải.")
-		return
-	if InteriorManager.is_inside_interior:
-		await InteriorManager.exit_to_island(true)
 	if _active_vehicle != null:
 		_exit_active_vehicle()
-	var pp = data.get("player_pos", null)
-	if pp is Array and pp.size() == 3:
-		_player.teleport_to(Vector3(float(pp[0]), float(pp[1]), float(pp[2])), float(data.get("player_yaw", 0.0)))
+	var ok := SaveManager.load_game() if SaveManager != null else not GameState.load_game_state().is_empty()
+	if not ok:
+		_hud.show_toast("Chưa có bản Save nào để tải.")
+		return
 	_tablet.close_tablet()
-	_hud.show_toast("📂 Đã khôi phục bản Save Đảo Trưởng (Ngày %d · %s)!" % [GameState.day_count, GameState.get_time_string()])
+	_hud.show_toast("📂 Đã khôi phục toàn bộ bản Save Đảo Trưởng (Ngày %d · %s)!" % [GameState.day_count, GameState.get_time_string()])
 
 
 func _on_photo_capture_requested() -> void:
@@ -396,6 +578,10 @@ func _on_combat_alert_changed(active: bool, source_name: String) -> void:
 	if _living_ai != null:
 		_living_ai.set_combat_alert_active(active)
 	if active:
+		if AudioManager != null:
+			AudioManager.play_alert_siren()
+		if IslandLifeEvents != null:
+			IslandLifeEvents.unlock_diary("d25")
 		_hud.show_toast("🚨 BÁO ĐỘNG SSCĐ (%s): Nâng bệ phóng S-400 & Bastion-P 90°!" % source_name)
 	else:
 		_hud.show_toast("Kết thúc báo động SSCĐ · Các trận địa trở về trực ban.")
@@ -409,7 +595,10 @@ func _on_heli_flight_completed(_pad_name: String) -> void:
 func _on_legacy_order_pressed(order_id: String) -> void:
 	if order_id == "cmd_radar_scan":
 		GameState.trigger_radar_long_scan(45.0)
-		IslandCommandManager.play_sonar_ping()
+		if AudioManager != null:
+			AudioManager.play_sonar_ping()
+		else:
+			IslandCommandManager.play_sonar_ping()
 		_hud.show_toast("📡 Quét Radar Tầm Xa 360° (45s): Đã khóa toàn bộ mục tiêu biển & không phận!")
 
 
@@ -420,6 +609,7 @@ func _scan_nearby_interactables() -> void:
 	_nearby_target = null
 	_nearby_npc = null
 	_nearby_door = {}
+	_nearby_life_spot = {}
 	_nearby_room_interactable = {}
 
 	# Case A: Inside walkable interior room
@@ -521,11 +711,25 @@ func _scan_nearby_interactables() -> void:
 				_nearby_door = {}
 				_nearby_npc = ds
 
+	# Check Wave 6 Outdoor Fishing, HQ-561 Gifts & Civic Outreach Spots
+	for spot in OUTDOOR_LIFE_SPOTS:
+		var spos: Vector3 = spot["pos"]
+		var srad: float = float(spot["rad"])
+		var sd2 := player_pos.distance_squared_to(spos)
+		if sd2 <= srad * srad and sd2 < best_dist_sq:
+			best_dist_sq = sd2
+			best_node = null
+			_nearby_door = {}
+			_nearby_npc = null
+			_nearby_life_spot = spot
+
 	_nearby_target = best_node
-	var show_btn := (_nearby_npc != null) or (_nearby_target != null) or (not _nearby_door.is_empty())
+	var show_btn := (_nearby_npc != null) or (_nearby_target != null) or (not _nearby_door.is_empty()) or (not _nearby_life_spot.is_empty())
 	var prompt := ""
 	if _nearby_npc != null:
 		prompt = str(_nearby_npc.call("get_interact_prompt"))
+	elif not _nearby_life_spot.is_empty():
+		prompt = str(_nearby_life_spot.get("prompt", ""))
 	elif not _nearby_door.is_empty():
 		prompt = str(_nearby_door.get("prompt", ""))
 	elif _nearby_target != null:
@@ -537,7 +741,7 @@ func _scan_nearby_interactables() -> void:
 
 
 func _handle_interact() -> void:
-	if InteriorManager.is_transitioning or _hud.is_ui_blocking_input():
+	if (_title_screen != null and _title_screen.is_open) or InteriorManager.is_transitioning or _hud.is_ui_blocking_input():
 		return
 
 	if _active_vehicle != null and is_instance_valid(_active_vehicle):
@@ -548,7 +752,37 @@ func _handle_interact() -> void:
 
 	if _nearby_npc != null and is_instance_valid(_nearby_npc):
 		var reply := str(_nearby_npc.call("interact_with_commander", _player.global_position))
-		_hud.show_toast(reply, 5.2)
+		if _nearby_npc.is_in_group("dk1_soldiers") and IslandLifeEvents != null:
+			IslandLifeEvents.unlock_diary("d17")
+			var g_reply := IslandLifeEvents.deliver_gift_parcel("dk1_platform")
+			if not g_reply.is_empty():
+				reply = g_reply
+		_hud.show_toast(reply, 5.4)
+		return
+
+	if not _nearby_life_spot.is_empty() and IslandLifeEvents != null:
+		var sid := str(_nearby_life_spot.get("id", ""))
+		match sid:
+			"fishing_naval_pier", "fishing_lock_pier":
+				IslandLifeEvents.perform_pier_fishing()
+			"hq561_gift_pickup":
+				IslandLifeEvents.start_hq561_gift_chain()
+			"civic_solar_ro":
+				if not IslandLifeEvents.complete_civic_situation("solar_ro_check", "☀️ Đã kiểm tra xong dàn Pin Mặt Trời & Hệ thống Lọc Nước Ngọt RO hoạt động ổn định 100%! (+4⭐ +5❤️)"):
+					_hud.show_toast("☀️ Trạm Điện Mặt Trời & Lọc RO đang vận hành ổn định, nguồn nước ngọt dồi dào.")
+			"civic_ice_fuel":
+				if not IslandLifeEvents.complete_civic_situation("ice_fuel_lock", "🧊 Đã duyệt lệnh cấp đá cây miễn phí & tiếp dầu diesel cho bà con ngư dân Âu Tàu! (+4⭐ +5❤️)"):
+					_hud.show_toast("🧊 Trạm Đá Lạnh & Dầu Âu Tàu luôn sẵn sàng tiếp ứng ngư dân 24/24.")
+			"civic_lighthouse":
+				if not IslandLifeEvents.complete_civic_situation("lighthouse_check", "🗼 Đã kiểm tra xong trục xoay & nguồn điện dự phòng Hải Đăng 30m — sáng rõ suốt đêm giông! (+4⭐ +5❤️)"):
+					_hud.show_toast("🗼 Ngọn Hải Đăng Trường Sa 30m vận hành tin cậy 100%.")
+			"civic_pagoda":
+				if not IslandLifeEvents.complete_civic_situation("pagoda_incense", "🏮 Đảo Trưởng dâng nén hương thơm tại Chùa Trường Sa Lớn cầu quốc thái dân an, sóng yên biển lặng! (+4⭐ +5❤️)"):
+					_hud.show_toast("🏮 Tiếng chuông Chùa Trường Sa Lớn ngân vang thanh tịnh giữa biển trời.")
+			"civic_veg_garden":
+				GameState.add_inventory("fresh_veg", 2)
+				if not IslandLifeEvents.complete_civic_situation("seafood_feast", "🍲 Đã thu hoạch rau xanh kết hợp hải sản Âu Tàu tổ chức bữa liên hoan quân dân đầm ấm! (+4⭐ +5❤️)"):
+					_hud.show_toast("🥬 Đã hái thêm +2 Rau xanh tươi mướt từ Vườn Tăng Gia Trường Sa!")
 		return
 
 	if InteriorManager.is_inside_interior:
@@ -598,8 +832,29 @@ func _process_room_interact_result(res: Dictionary, action_id: String = "") -> v
 		GameState.apply_buff(buff_name, 120.0)
 
 	var toast_msg: String = str(res.get("toast", ""))
+	# Wave 6 living-soul room hooks (Cafe wonder clues, Cultural Night guitar, Clinic fever, School story, Feast)
+	if IslandLifeEvents != null:
+		if action_id == "drink_cafe":
+			toast_msg = IslandLifeEvents.get_next_cafe_wonder_clue()
+		elif action_id == "play_guitar":
+			if AudioManager != null:
+				AudioManager.play_guitar_chord()
+			IslandLifeEvents.unlock_diary("d21")
+		elif action_id == "heal_clinic":
+			IslandLifeEvents.complete_civic_situation("fever_fisherman", "🩺 Đảo Trưởng cùng Bác sĩ Phước khám và hạ sốt kịp thời cho ngư dân Quảng Ngãi tại Bệnh Xá! (+4⭐ +5❤️)")
+		elif action_id == "inspect_class":
+			IslandLifeEvents.complete_civic_situation("school_story", "🏫 Đảo Trưởng kể chuyện biển đảo & tàu ngầm SSN-189 cho 6 em nhỏ Trường Tiểu Học Trường Sa! (+4⭐ +5❤️)")
+			IslandLifeEvents.deliver_gift_parcel("school")
+		elif action_id == "cook_meal" or action_id == "family_meal":
+			IslandLifeEvents.complete_civic_situation("seafood_feast", "🍲 Bữa cơm hải sản Âu Tàu & rau xanh vườn đảo gắn kết tình quân dân đầm ấm! (+4⭐ +5❤️)")
+			IslandLifeEvents.deliver_gift_parcel("town_families")
+		elif action_id == "inspect_seafood":
+			IslandLifeEvents.deliver_gift_parcel("fishermen_lock")
+		elif action_id == "tea_table" or action_id == "ops_table":
+			IslandLifeEvents.unlock_diary("d03")
+
 	if not toast_msg.is_empty():
-		_hud.show_toast(toast_msg)
+		_hud.show_toast(toast_msg, 5.2)
 
 	var portal_target: String = str(res.get("portal_target", ""))
 	if portal_target == "exit_to_island":
@@ -626,9 +881,13 @@ func _enter_vehicle(vehicle: Node) -> void:
 	# STRICT HUD SEPARATION: SubmarineHUD ONLY for SSN-189; VehicleHUD for Jeep/CQ-01/EC-225!
 	_hud.set_exploration_hud_active(false)
 	if _active_vehicle == _ssn189:
+		if IslandLifeEvents != null:
+			IslandLifeEvents.unlock_diary("d26")
 		_vehicle_hud.hide_hud()
 		_sub_hud.show_for_submarine(_ssn189)
 	else:
+		if _active_vehicle == _helicopter and IslandLifeEvents != null:
+			IslandLifeEvents.unlock_diary("d29")
 		_sub_hud.hide_hud()
 		var actions: Array[Dictionary] = _active_vehicle.call("get_action_buttons")
 		_vehicle_hud.show_for_vehicle(_active_vehicle, actions)
@@ -705,7 +964,10 @@ func _on_vehicle_action_pressed(action_id: String) -> void:
 	if _active_vehicle == null or not is_instance_valid(_active_vehicle):
 		return
 	if action_id == "sonar_ping":
-		IslandCommandManager.play_sonar_ping()
+		if AudioManager != null:
+			AudioManager.play_sonar_ping()
+		else:
+			IslandCommandManager.play_sonar_ping()
 	_active_vehicle.call("trigger_action", action_id)
 	if _active_vehicle != _ssn189:
 		_vehicle_hud.set_actions(_active_vehicle.call("get_action_buttons"))

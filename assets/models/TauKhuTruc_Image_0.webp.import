@@ -3,9 +3,11 @@
 importer="texture"
 type="CompressedTexture2D"
 uid="uid://ch5dh3weebh5s"
-path="res://.godot/imported/TauKhuTruc_Image_0.webp-406d821bbe8f6cb7da8a0f8364a75927.ctex"
+path.s3tc="res://.godot/imported/TauKhuTruc_Image_0.webp-406d821bbe8f6cb7da8a0f8364a75927.s3tc.ctex"
+path.etc2="res://.godot/imported/TauKhuTruc_Image_0.webp-406d821bbe8f6cb7da8a0f8364a75927.etc2.ctex"
 metadata={
-"vram_texture": false
+"imported_formats": ["s3tc_bptc", "etc2_astc"],
+"vram_texture": true
 }
 generator_parameters={
 "md5": "7c3df17114b56c0aafd78995814a688f"
@@ -14,11 +16,11 @@ generator_parameters={
 [deps]
 
 source_file="res://assets/models/TauKhuTruc_Image_0.webp"
-dest_files=["res://.godot/imported/TauKhuTruc_Image_0.webp-406d821bbe8f6cb7da8a0f8364a75927.ctex"]
+dest_files=["res://.godot/imported/TauKhuTruc_Image_0.webp-406d821bbe8f6cb7da8a0f8364a75927.s3tc.ctex", "res://.godot/imported/TauKhuTruc_Image_0.webp-406d821bbe8f6cb7da8a0f8364a75927.etc2.ctex"]
 
 [params]
 
-compress/mode=0
+compress/mode=2
 compress/high_quality=false
 compress/lossy_quality=0.7
 compress/uastc_level=0

@@ -24,9 +24,9 @@
 
 ## 2. 6 Quy Tắc Bất Biến Hiệu Năng Metal iOS (60 FPS Guardrails)
 
-1. **Đúng 1 `DirectionalLight3D` ngoài trời:**
-   - Tuyệt đối không đặt nhiều đèn thời gian thực hoặc `OmniLight3D` đổ bóng động ngoài trời. Mọi ánh sáng mặt trời/mặt trăng dùng duy nhất 1 `DirectionalLight3D` kết hợp `WorldEnvironment` (`ProceduralSkyMaterial` + `ambient_light_sky_contribution`).
-   - Tắt đổ bóng (`cast_shadow = SHADOW_CASTING_SETTING_OFF`) trên các tàu `.glb` poly cao (~80K–112K tris) và mặt biển để giữ pass shadow nhẹ trên GPU Apple A-series.
+1. **Đúng 1 `DirectionalLight3D` ngoài trời (`directional_shadow_max_distance <= 110m`):**
+   - Tuyệt đối không đặt nhiều đèn thời gian thực hoặc `OmniLight3D` / `SpotLight3D` đổ bóng động ngoài trời. Mọi ánh sáng mặt trời/mặt trăng dùng duy nhất 1 `DirectionalLight3D` (`directional_shadow_max_distance = 110.0`) kết hợp `WorldEnvironment` (`ShaderMaterial` khí quyển + `ambient_light_sky_contribution`).
+   - Tắt đổ bóng (`cast_shadow = SHADOW_CASTING_SETTING_OFF`) trên các tàu `.glb` poly cao (~80K–112K tris), 56 NPC, cầu vồng 3D và mặt biển để giữ pass shadow nhẹ trên GPU Apple A-series.
 2. **Nội thất dùng `LightmapGI` nướng sẵn (Baked Lighting):**
    - Toàn bộ khoang tàu ngầm & công trình nội thất trên đảo phải ưu tiên ánh sáng nướng tĩnh (`LightmapGI`) và tách biệt không gian/visibility với cảnh ngoài trời để tránh tăng draw calls & overdraw.
 3. **Gộp đối tượng lặp bằng `MultiMeshInstance3D`:**
@@ -45,4 +45,5 @@
 
 - **Khóa phiên bản Godot CI:** `4.7.2-stable` khớp tuyệt đối giữa máy Windows và runner `macos-latest` trên GitHub Actions.
 - **iOS Unsigned Export:** Luôn giữ `application/export_project_only=true` và `application/app_store_team_id=""` trong `export_presets.cfg` để `xcodebuild` đóng gói `.ipa` unsigned sạch cho SideStore mà không cần tài khoản Apple Developer trả phí.
-- **SideStore Source:** Mọi bản phát hành gắn tag `v*` hoặc chạy `workflow_dispatch` đều tự động đính kèm `.ipa` lên GitHub Release và cập nhật `apps.json` (đúng `size` theo byte, `downloadURL`, `version`, `date`).
+- **SideStore Source (`v1.0.0` Ready):** Mọi bản phát hành gắn tag `v*` (vd: `git tag v1.0.0 && git push origin main --tags`) hoặc chạy `workflow_dispatch` đều tự động đính kèm `TruongSaCommander-<ver>.ipa` lên GitHub Release và cập nhật `apps.json` (đúng `size` theo byte, `downloadURL`, `version`, `date`).
+- **Âm Thanh & Lưu Game:** Sử dụng `AudioManager` tổng hợp PCM thuần GDScript (0 MB file âm thanh nặng, dừng sạch stream trong `_exit_tree()` để đạt `0` ObjectDB leak) và `SaveManager` tự lưu JSON (`user://truongsa_save.json`) khi ngủ, khi rời nội thất và khi iOS chuyển nền (`NOTIFICATION_APPLICATION_PAUSED`).

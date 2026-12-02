@@ -1,4 +1,4 @@
-[gd_scene load_steps=30 format=3]
+[gd_scene load_steps=31 format=3]
 
 [ext_resource type="Script" path="res://scenes/world/main_world.gd" id="1_world"]
 [ext_resource type="Shader" path="res://shaders/atmospheric_sky.gdshader" id="2_sky_shader"]
@@ -26,6 +26,7 @@
 [ext_resource type="PackedScene" path="res://scenes/ui/VehicleHUD.tscn" id="24_vhud"]
 [ext_resource type="PackedScene" path="res://scenes/ui/SubmarineHUD.tscn" id="25_shud"]
 [ext_resource type="PackedScene" path="res://scenes/ui/CommanderTablet.tscn" id="26_tablet"]
+[ext_resource type="PackedScene" path="res://scenes/ui/WelcomeTitleScreen.tscn" id="27_title"]
 
 [sub_resource type="ShaderMaterial" id="SkyMat_atmo"]
 shader = ExtResource("2_sky_shader")
@@ -68,7 +69,7 @@ light_energy = 1.2
 shadow_enabled = true
 shadow_blur = 1.5
 directional_shadow_mode = 1
-directional_shadow_max_distance = 220.0
+directional_shadow_max_distance = 110.0
 
 [node name="OceanMesh" type="MeshInstance3D" parent="."]
 cast_shadow = 0
@@ -117,7 +118,7 @@ transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -180, 0)
 [node name="LivingIslandAI" parent="." instance=ExtResource("22_living_ai")]
 
 [node name="Player" parent="." instance=ExtResource("9_player")]
-transform = Transform3D(-0.703845, 0, -0.710353, 0, 1, 0, 0.710353, 0, -0.703845, 44, 3.05, -2)
+transform = Transform3D(-0.9425, 0, 0.3343, 0, 1, 0, -0.3343, 0, -0.9425, 116.8, 2.95, -119.6)
 
 [node name="ExplorationHUD" parent="." instance=ExtResource("10_ehud")]
 
@@ -126,3 +127,5 @@ transform = Transform3D(-0.703845, 0, -0.710353, 0, 1, 0, 0.710353, 0, -0.703845
 [node name="SubmarineHUD" parent="." instance=ExtResource("25_shud")]
 
 [node name="CommanderTablet" parent="." instance=ExtResource("26_tablet")]
+
+[node name="WelcomeTitleScreen" parent="." instance=ExtResource("27_title")]

@@ -89,8 +89,8 @@ const OUTFIT_SPECS: Array[Dictionary] = [
 @export var min_pitch_deg: float = -65.0
 @export var max_pitch_deg: float = 68.0
 @export var tpp_arm_length: float = 3.8
-@export var respawn_position: Vector3 = Vector3(44.0, 3.05, -2.0)
-@export var respawn_yaw_rad: float = -2.35
+@export var respawn_position: Vector3 = Vector3(116.8, 2.95, -119.6)
+@export var respawn_yaw_rad: float = 2.801
 
 var is_third_person: bool = false
 var _is_active: bool = true

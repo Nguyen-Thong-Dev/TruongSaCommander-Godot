@@ -4,7 +4,7 @@
 > **Engine:** Godot `4.7.2-stable` (`4.7.2.stable.official.ed1daf0bf`)  
 > **Repository:** `https://github.com/Nguyen-Thong-Dev/TruongSaCommander-Godot.git`  
 > **SideStore Source URL:** `https://raw.githubusercontent.com/Nguyen-Thong-Dev/TruongSaCommander-Godot/main/apps.json`  
-> **Trạng thái hiện tại:** **Wave 5 — Minimalist GTA Exploration UX (`ExplorationHUD`, `VehicleHUD`, `SubmarineHUD`), 5-App `CommanderTablet`, Full Garrison & Fleet Command (`IslandCommandManager`), Open Ocean Archipelago & 250m Deep Abyss (`OpenOceanWorld` + 3 DK1 Soldiers + 7 Wonders Photo Album `user://photos/` + Save/Load JSON) — 16 PBR `.glb` Assets, 4 Controllable Vehicles, 20 Enterable Interiors, 56 Living Island NPCs + 3 DK1 Soldiers, 1,646-Poly Baked NavMesh & Hardware Occlusion**
+> **Trạng thái hiện tại:** **RELEASE `v1.0.0` (Wave 1–6 Hoàn Chỉnh) — Đảo Trường Sa Lớn 3D Metal 60 FPS, 16 PBR `.glb` Assets (`16.3 MB` << `150 MB`, VRAM ETC2/ASTC), 4 Phương Tiện Tự Lái, 20 Nội Thất LightmapGI, 56 NPC 24h + 3 Chiến Sĩ DK1/15, Đại Dương Mở & Rãnh 250m, Màn Hình Chào Đón `v1.0.0` Tại Hiên Gỗ Nhà Đảo Trưởng, Ứng Phó Bão Nhiệt Đới 4 Giai Đoạn + Cầu Vồng 3D, Chuỗi 4 Kiện Quà HQ-561, 8 Tình Huống Dân Vận, 30 Dòng Nhật Ký Đảo Trưởng, 3D Spatial Audio Tổng Hợp & Save/Load Tự Động Toàn Diện**
 
 ---
 
@@ -15,35 +15,41 @@
 - **Physics 3D:** `Jolt Physics`
 - **Occlusion Culling:** `rendering/occlusion_culling/use_occlusion_culling=true` (`OccluderInstance3D` + `ArrayOccluder3D` hợp nhất từ toàn bộ công trình Đảo, Cảng, Căn cứ Lữ đoàn 147, Nhà Ở Riêng Đảo Trưởng & Nhà Giàn DK1/15)
 - **Metal iOS 60 FPS Guardrails:**
-  - **Ngoài trời:** Đúng **1 `DirectionalLight3D`** (`0` `OmniLight3D` / `SpotLight3D` — mọi đèn pha, hải đăng, đèn hiên Nhà Đảo Trưởng, đèn báo động, đèn tàu bay dùng emissive + volumetric shader additive), `cast_shadow = OFF` trên tàu/máy bay/biển/56 NPC, `MultiMeshInstance3D` cho cây xanh/hàng rào/tetrapod/cọc bích/đèn đường băng/20 tấm ngưỡng cửa vàng.
-  - **Nội thất:** Toàn bộ 20 không gian nội thất được tải động tại `InteriorStage` (`Y = -180.0m`), ẩn hoàn toàn cảnh ngoài trời + `SunLight` + `WorldEnvironment` ngoài trời để `LightmapGI` (`interior=true`, `bounces=2`, `BAKE_QUALITY_LOW`, `denoiser=true`) + 2–4 đèn tĩnh không đổ bóng (`BAKE_STATIC`) & `InteriorWorldEnvironment` chạy riêng biệt ở 60 FPS Metal ổn định.
+  - **Ngoài trời:** Đúng **1 `DirectionalLight3D`** (`directional_shadow_max_distance = 110.0m`, `0` `OmniLight3D` / `SpotLight3D` — mọi đèn pha, hải đăng, đèn hiên Nhà Đảo Trưởng, đèn báo động, đèn tàu bay và cầu vồng sau bão dùng emissive + shader additive), `cast_shadow = OFF` trên tàu/máy bay/biển/56 NPC, `MultiMeshInstance3D` + `visibility_range_end` trên toàn bộ cây xanh/prop lặp.
+  - **Nội thất:** Toàn bộ 20 không gian nội thất được tải động tại `InteriorStage` (`Y = -180.0m`), ẩn hoàn toàn cảnh ngoài trời + `SunLight` + `WorldEnvironment` ngoài trời để `LightmapGI` (`interior=true`, `bounces=2`, `BAKE_QUALITY_LOW`, `denoiser=true`) + 2–4 đèn tĩnh không đổ bóng (`BAKE_STATIC`) & `InteriorWorldEnvironment` chạy riêng biệt ở 60 FPS Metal ổn định, giải phóng sạch (`0` node rò rỉ sau stress test vào/ra liên tiếp 10 phòng).
   - **NPC 3-Tier Metal LOD:** `<45m` (hoặc trong cùng phòng nội thất) cập nhật 60Hz đầy đủ + đạo cụ + bong bóng thoại `<22m`; `45–120m` tiết lưu 15Hz; `>120m` hoặc đang trong tòa nhà khác → ẩn mesh, tắt RVO avoidance, logic 2Hz (zero-allocation trong `_physics_process`).
-  - **Dung lượng:** Tổng thư mục `assets/` chỉ **~15.0 MB** (`< 150 MB` `.ipa`).
-- **Autoloads:**
-  - `GameState` (`res://autoload/GameState.gd`) — Đồng hồ 24h (`00:00–23:59`, mặc định `06:45`, tốc độ `1x–10x`), 3 trạng thái thời tiết, chỉ số Đảo Trưởng (`⚡ Thể lực`, `⭐ Uy tín`, `❤️ Quân Dân`), kho vật tư/quà đất liền, hệ thống ghim GPS, danh mục **7 Kỳ Quan Trường Sa** & Album Ảnh (`user://photos/`), Cài đặt đồ họa/cảm ứng/âm thanh, và Lưu/Tải Save (`user://truongsa_save.json`).
+  - **Dung lượng & VRAM:** Tổng mã nguồn + tài sản dự án chỉ **~16.3 MB** (`< 150 MB` `.ipa`), toàn bộ 9 texture 3D `.webp` bật nén VRAM `compress/mode=2` (`ETC2/ASTC` + mipmaps), âm thanh tổng hợp 100% bằng GDScript (0 MB file âm thanh nặng).
+- **Autoloads (7 hệ thống):**
+  - `GameState` (`res://autoload/GameState.gd`) — Đồng hồ 24h (`00:00–23:59`, mặc định `06:45`, tốc độ `1x–10x`), 3 trạng thái thời tiết, chỉ số Đảo Trưởng (`⚡ Thể lực`, `⭐ Uy tín`, `❤️ Quân Dân`), kho vật tư/quà đất liền, hệ thống ghim GPS, danh mục **7 Kỳ Quan Trường Sa** & Album Ảnh (`user://photos/`), Cài đặt đồ họa/cảm ứng/âm thanh.
   - `OceanPhysics` (`res://autoload/OceanPhysics.gd`) — Phổ **6 sóng Gerstner** đồng bộ toán học 1:1 với GPU (`sample_wave_height`, `sample_wave_normal`), đường bờ siêu elip Đảo Trường Sa Lớn và tọa độ khu đất Nhà Đảo Trưởng.
   - `InteriorManager` (`res://autoload/InteriorManager.gd`) — Quản lý streaming 20 nội thất (fade `0.25s`, cô lập hoàn toàn ngoài trời/đại dương/mưa/ánh sáng, đồng bộ NPC vào `ActivitySlot`).
-  - `IslandCommandManager` (`res://autoload/IslandCommandManager.gd`) — Quản lý toàn quyền **5 Lệnh Chỉ Huy Bộ Đội Trên Đảo** (hiệu ứng 3D + âm thanh còi báo động/Sonar tổng hợp), **5 Lệnh Điều Động Hạm Đội & Không Quân tự hành** (SSN-189, HQ-015, HQ-377, HQ-561, CASA-212, EC-225), và **6 Nhiệm vụ Dân Vận & Đời Sống** tự chọn.
+  - `IslandCommandManager` (`res://autoload/IslandCommandManager.gd`) — Quản lý toàn quyền **5 Lệnh Chỉ Huy Bộ Đội Trên Đảo** (hiệu ứng 3D tức thì), **5 Lệnh Điều Động Hạm Đội & Không Quân tự hành** (SSN-189, HQ-015, HQ-377, HQ-561, CASA-212, EC-225), và các Thỉnh Nguyện Mở Rộng.
+  - `AudioManager` (`res://autoload/AudioManager.gd`) — Hệ thống **3D Spatial Audio** tổng hợp 16-bit PCM `AudioStreamWAV` siêu nhẹ: sóng biển vỗ bờ, gió bão rít, kèn Chào Cờ sáng (`06:15`), còi tàu SSN-189 & HQ-561, tiếng động cơ & còi Jeep UAZ-469, `AudioStreamPlayer3D` gắn trực tiếp lên cánh quạt trực thăng EC-225 & động cơ cánh quạt CASA-212, tiếng Sonar ping & tiếng hát Cá Voi Xanh dưới đáy biển, và tiếng đàn Guitar mộc ấm áp trong Nhà Văn Hóa ban đêm.
+  - `IslandLifeEvents` (`res://autoload/IslandLifeEvents.gd`) — Quản lý **Sự kiện Ứng Phó Bão Nhiệt Đới 4 giai đoạn** (gọi 4 tàu cá vào Âu Tàu, HQĐB 147 chằng mái nhà, trực cứu hộ → bão đổ bộ → Cầu Vồng 3D sau bão + thưởng lớn), **Chuỗi phát 4 kiện Quà & Thư Đất Liền HQ-561**, **8 Tình Huống Dân Vận Hữu Cơ (`Sổ Dân Vận`)** (gồm lựa chọn kép tự lái cứu hộ hoặc cử HQ-015/SSN-189 cho tàu cá hỏng máy), đời sống thư giãn (manh mối Kỳ Quan tại Quán Nước, Guitar đêm, Câu cá Cầu Cảng/Âu Tàu), và **30 dòng Nhật Ký Đảo Trưởng** tự động mở khóa.
+  - `SaveManager` (`res://autoload/SaveManager.gd`) — Hệ thống Lưu/Tải JSON toàn diện (`user://truongsa_save.json` schema v6): tự động lưu khi ngủ, khi rời bất kỳ tòa nhà nào, khi iOS chuyển nền (`NOTIFICATION_APPLICATION_PAUSED`/`FOCUS_OUT`), và nút Lưu thủ công trên Tablet — khôi phục đồng hồ, thời tiết, vị trí Đảo Trưởng, Xe Jeep UAZ-469, toàn bộ hạm đội (SSN-189, CQ-01, HQ-015, HQ-377, HQ-561, EC-225), 4 trang phục, chỉ số, kho đồ, 7 Kỳ Quan, Album Ảnh, tiến trình Bão/Quà/8 Dân Vận & 30 dòng Nhật Ký.
 - **Display & Mobile UX:** `1280×720`, `canvas_items` + `expand`, `window/handheld/orientation=4` (Sensor Landscape), `ETC2/ASTC` enabled, `MSAA 3D = 2x`, `emulate_touch_from_mouse=true`.
 
 ---
 
-## 2. Cấu Trúc Thư Mục Dự Án (Wave 1–5)
+## 2. Cấu Trúc Thư Mục Dự Án (Release `v1.0.0` · Wave 1–6)
 
 ```text
 C:\TruongSaCommander_Godot4\
-├── project.godot                          # Cấu hình Godot 4.7.2 Metal iOS, Jolt Physics, 4 Autoloads & Occlusion
-├── export_presets.cfg                     # Preset 0: iOS (unsigned .xcodeproj), Preset 1: Windows Desktop
-├── apps.json                              # SideStore / AltStore Source feed (tự cập nhật từ CI)
+├── project.godot                          # Cấu hình Godot 4.7.2 Metal iOS (v1.0.0), Jolt Physics, 7 Autoloads & Occlusion
+├── export_presets.cfg                     # Preset 0: iOS v1.0.0 (unsigned .xcodeproj), Preset 1: Windows Desktop
+├── apps.json                              # SideStore / AltStore Source feed (tự cập nhật byte size khi gắn tag v1.0.0)
 ├── ChayThuGame.bat                        # Phím tắt nhấp đúp chơi thử 1280×720 trên Windows
 ├── GEMINI.md                              # 6 quy tắc hiệu năng Metal iOS & lệnh kiểm định bắt buộc
 ├── PROJECT_CONTEXT.md                     # Tài liệu kiến trúc & bản đồ tọa độ (file này)
 ├── .github/workflows/build-ios-ipa.yml    # CI macOS tự biên dịch .ipa unsigned + Release + cập nhật apps.json
 ├── autoload/
-│   ├── GameState.gd                       # Đồng hồ 24h, thời tiết, ⚡⭐❤️, GPS, 7 Kỳ Quan, Album user://photos/, Cài đặt & Save/Load JSON
+│   ├── GameState.gd                       # Đồng hồ 24h, thời tiết, ⚡⭐❤️, GPS, 7 Kỳ Quan, Album user://photos/, Cài đặt
 │   ├── OceanPhysics.gd                    # 6 sóng Gerstner CPU/GPU, siêu elip đảo & địa hình mẫu
 │   ├── InteriorManager.gd                 # Streaming & cô lập 20 nội thất, danh mục 20 cửa ngoài đảo, fade 0.25s, đồng bộ NPC
-│   └── IslandCommandManager.gd            # 5 Lệnh Chỉ Huy Bộ Đội (3D tức thì), 5 Lệnh Hạm Đội & Không Quân, 6 Công tác Dân Vận
+│   ├── IslandCommandManager.gd            # 5 Lệnh Chỉ Huy Bộ Đội (3D tức thì), 5 Lệnh Hạm Đội & Không Quân, Thỉnh Nguyện
+│   ├── AudioManager.gd                    # 3D Spatial Audio tổng hợp 16-bit PCM (Sóng, Gió bão, Kèn, Còi tàu/Jeep, EC-225, CASA-212, Sonar, Cá Voi, Guitar)
+│   ├── IslandLifeEvents.gd                # Bão 4 giai đoạn + Cầu Vồng 3D, 4 Quà HQ-561, 8 Dân Vận, Câu cá, Quán nước, 30 dòng Nhật Ký
+│   └── SaveManager.gd                     # Auto-save (ngủ, ra phòng, iOS background) & Manual JSON Save/Load toàn bộ Đảo, Jeep & Hạm đội
 ├── shaders/
 │   ├── atmospheric_sky.gdshader           # Sky shader Rayleigh/Mie + mây cumulus + sao đêm + Mặt trăng
 │   ├── gerstner_ocean.gdshader            # Đại dương 6 sóng Gerstner + Fresnel + SSS ngọc bích + Kelvin + Early-Z cutout
@@ -86,14 +92,13 @@ C:\TruongSaCommander_Godot4\
 │   │   ├── humanoid_rig_helper.gd         # Bộ khung 17 xương Skeleton3D, 10 đạo cụ BoneAttachment3D, 19 hoạt ảnh procedural zero-alloc, texture rằn ri & kẻ sọc Hải quân
 │   │   ├── PlayerCommander.tscn / .gd     # Đảo Trưởng khớp xương mượt, 4 trang phục (ceremonial_white/tactical_khaki/marine_camo/casual_island), FPP/TPP SpringArm3D chống xuyên tường, Chào (F), ngồi trà
 │   │   ├── IslandNPC.tscn / .gd           # NPC NavMesh (NavigationAgent3D + RVO + kẹp NavMesh 0 xuyên tường), 3-Tier Metal LOD, chuỗi hành động nhỏ 8–15s, bong bóng thoại & đồng bộ nội thất
-│   │   ├── LivingIslandAI.tscn / .gd      # Bộ điều phối 56 NPC có danh tính, lịch 24h 8 pha, Radar 3 ca 24/7, Gác đổi ca 4 tiếng 5 chốt, Bóng chuyền 3v3 bóng bay parabol & hội thoại cặp
-│   │   └── player.tscn / player_controller.gd # Bản dự phòng Wave 1–3
+│   │   └── LivingIslandAI.tscn / .gd      # Bộ điều phối 56 NPC có danh tính, lịch 24h 8 pha, Radar 3 ca 24/7, Gác đổi ca 4 tiếng 5 chốt, Bóng chuyền 3v3 bóng bay parabol & hội thoại cặp
 │   └── ui/
+│       ├── WelcomeTitleScreen.tscn / .gd  # Màn hình chào đón v1.0.0 nổi trên nền 3D bình minh 06:45 từ Hiên gỗ Nhà Đảo Trưởng nhìn ra SSN-189 (Bắt Đầu Mới / Tiếp Tục Save)
 │       ├── ExplorationHUD.tscn / .gd      # GTA Exploration HUD (>90% thoáng sạch): 1 pill trên-trái, 4 nút trên-phải + Minimap tròn xoay GPS, Joystick động, Chế độ Máy Ảnh 📷 & Modal nội thất
 │       ├── VehicleHUD.tscn / .gd          # HUD gọn nhẹ CHỈ hiện khi lái Xe Jeep UAZ-469 / Xuồng CQ-01 / bay Trực thăng EC-225
 │       ├── SubmarineHUD.tscn / .gd        # HUD Tàu Ngầm CHỈ hiện khi lái SSN-189: Cần ga, Bánh lái, Độ sâu, Sonar PPI, VLS, Ngư lôi, Đèn pha, Hải đồ & `🏝️ Giao Thuyền Phó`
-│       ├── CommanderTablet.tscn / .gd     # 📱 Tablet Đảo Trưởng 5 Ứng dụng: Bản Đồ & GPS (2 ngón zoom/pan), Chỉ Huy Đảo & Hạm Đội, Dân Vận, Hồ Sơ/Album 7 Kỳ Quan/Save-Load, Cài Đặt
-│       └── touch_hud.tscn / touch_hud.gd  # Bản dự phòng Wave 1–4
+│       └── CommanderTablet.tscn / .gd     # 📱 Tablet Đảo Trưởng 5 Ứng dụng: Bản Đồ & GPS (2 ngón zoom/pan), Chỉ Huy Đảo & Hạm Đội, Dân Vận (Bão 4 GĐ + 4 Quà HQ-561 + 8 Tình huống), Hồ Sơ/7 Kỳ Quan/30 Nhật Ký/Save-Load, Cài Đặt
 ├── scripts/
 │   └── update_apps_json.py                # Cập nhật apps.json đúng từng byte cho SideStore
 └── assets/
@@ -213,13 +218,24 @@ C:\TruongSaCommander_Godot4\
 
 ---
 
-## 8. Lệnh Kiểm Định & Nướng Lại NavMesh
+## 8. Đời Sống Sống Động Wave 6, Điểm Khởi Đầu `v1.0.0` & Lệnh Kiểm Định
+
+- **Điểm Khởi Đầu Chuẩn `v1.0.0`:** Khi mở game, màn hình chào đón **`WelcomeTitleScreen`** hiện trang nhã trên nền 3D bình minh **`06:45`** nhìn trực diện từ **hiên gỗ hướng biển Nhà Ở Riêng Đảo Trưởng `(116.8, 2.95, -119.6)` (`yaw = +2.801 rad`)** thẳng ra tàu ngầm **`SSN-189 Bạch Đằng`** neo tại Quân Cảng `(68, 0, 18)`.
+- **Điểm Tương Tác Đời Sống & Dân Vận Ngoài Trời (`[E]`):**
+  - **Câu cá thư giãn:** Cầu Cảng Quân sự `(48, 2.85, 3)` & Âu Tàu `(-192, 2.65, -120.5)`.
+  - **Nhận 4 kiện Quà & Thư Đất Liền HQ-561:** Cầu Cảng Đất Liền `(-56, 2.85, -35)` (hoặc trực tiếp từ Tablet Tab 3) → giao tận tay `school`, `civilian_house_1..6`, `seafood_house`, và Chiến sĩ Nhà Giàn `DK1/15`.
+  - **Trạm Dân Vận Ngoài Trời:** Điện Mặt Trời & Lọc RO `(-242, -246)`, Đá Lạnh & Dầu Âu Tàu `(-204, -124)`, Hải Đăng 30m `(86, -184)`, Chùa Trường Sa `(114, -184)`, Vườn Rau Tăng Gia `(-94, -244)`, và vùng cứu hộ tàu cá hỏng máy ngoài khơi `(-480, 0, 140)`.
+  - **Kích hoạt diễn tập Bão Nhiệt Đới 4 giai đoạn:** Bảng theo dõi bão trong `Trạm Khí Tượng Thủy Văn (meteo_station)` hoặc Tablet Tab 3.
 
 ```powershell
-# Kiểm định bắt buộc sau mọi chỉnh sửa (0 lỗi GDScript / shader / GLB / scene)
+# Kiểm định bắt buộc sau mọi chỉnh sửa (0 lỗi GDScript / shader / GLB / scene / 0 ObjectDB leak)
 & "C:\Tools\Godot\Godot_v4.7.2-stable_win64_console.exe" --headless --path "C:\TruongSaCommander_Godot4" --import
 & "C:\Tools\Godot\Godot_v4.7.2-stable_win64_console.exe" --headless --path "C:\TruongSaCommander_Godot4" --quit-after 5
 
 # Nướng lại NavigationMesh (1.646 đa giác) & xác minh đủ 8 tuyến thông suốt + Cửa Nhà Đảo Trưởng
 & "C:\Tools\Godot\Godot_v4.7.2-stable_win64_console.exe" --headless --path "C:\TruongSaCommander_Godot4" -- --bake-navmesh
+
+# Phát hành bản v1.0.0 lên GitHub Release & SideStore tự động
+git tag v1.0.0
+git push origin main --tags
 ```

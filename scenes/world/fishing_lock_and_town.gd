@@ -10,6 +10,11 @@ var occluder_boxes: Array[AABB] = []
 
 var _anemometer_rotor: Node3D = null
 var _fishing_boats: Array[Dictionary] = []
+var _storm_shelter_active: bool = false
+
+
+func set_storm_shelter_active(active: bool) -> void:
+	_storm_shelter_active = active
 
 
 func _ready() -> void:
@@ -211,7 +216,11 @@ func _update_fishing_fleet() -> void:
 
 		var orbit_entry := Vector2(center.x + cos(phase) * rx, center.y + sin(phase) * rz)
 
-		if h >= dep_h and h < dep_h + 0.75:
+		if _storm_shelter_active or GameState.storm_factor > 0.55:
+			# All 4 fishing boats immediately shelter safely inside the Fishing Lock basin!
+			pos2 = berth
+			heading_vec = Vector2(-1.0, 0.0)
+		elif h >= dep_h and h < dep_h + 0.75:
 			# Departing lock through 26m western mouth (-285, -78)
 			var u := (h - dep_h) / 0.75
 			if u < 0.35:

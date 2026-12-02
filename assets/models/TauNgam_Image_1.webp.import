@@ -3,9 +3,11 @@
 importer="texture"
 type="CompressedTexture2D"
 uid="uid://bg2argexpd6uu"
-path="res://.godot/imported/TauNgam_Image_1.webp-20946c66a7901641277624c100628aef.ctex"
+path.s3tc="res://.godot/imported/TauNgam_Image_1.webp-20946c66a7901641277624c100628aef.s3tc.ctex"
+path.etc2="res://.godot/imported/TauNgam_Image_1.webp-20946c66a7901641277624c100628aef.etc2.ctex"
 metadata={
-"vram_texture": false
+"imported_formats": ["s3tc_bptc", "etc2_astc"],
+"vram_texture": true
 }
 generator_parameters={
 "md5": "3a6cc3e3fdced4b314875b4713486889"
@@ -14,11 +16,11 @@ generator_parameters={
 [deps]
 
 source_file="res://assets/models/TauNgam_Image_1.webp"
-dest_files=["res://.godot/imported/TauNgam_Image_1.webp-20946c66a7901641277624c100628aef.ctex"]
+dest_files=["res://.godot/imported/TauNgam_Image_1.webp-20946c66a7901641277624c100628aef.s3tc.ctex", "res://.godot/imported/TauNgam_Image_1.webp-20946c66a7901641277624c100628aef.etc2.ctex"]
 
 [params]
 
-compress/mode=0
+compress/mode=2
 compress/high_quality=false
 compress/lossy_quality=0.7
 compress/uastc_level=0
