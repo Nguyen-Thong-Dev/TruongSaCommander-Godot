@@ -1,7 +1,10 @@
 extends CharacterBody3D
 class_name PlayerController
 
-## Naval Commander CharacterBody3D supporting FPP/TPP, iPhone touch joystick + right-half swipe look, and PC WASD.
+## Naval Commander CharacterBody3D supporting FPP/TPP, iPhone touch joystick + right-half swipe look,
+## PC WASD + right-drag look, and clean active/inactive handoff for Wave 2 controllable vehicles.
+
+signal camera_mode_changed(is_tpp: bool)
 
 @export var walk_speed: float = 6.2
 @export var sprint_speed: float = 9.8
@@ -15,11 +18,13 @@ class_name PlayerController
 @export var respawn_yaw_rad: float = -2.35
 
 var is_third_person: bool = false
+var _is_active: bool = true
 var _virtual_move: Vector2 = Vector2.ZERO
 var _jump_requested: bool = false
 var _pitch_rad: float = -0.06
 var _walk_cycle: float = 0.0
 
+@onready var _collision_shape: CollisionShape3D = $CollisionShape3D
 @onready var _camera_pivot: Node3D = $CameraPivot
 @onready var _spring_arm: SpringArm3D = $CameraPivot/SpringArm3D
 @onready var _camera: Camera3D = $CameraPivot/SpringArm3D/Camera3D
@@ -31,16 +36,43 @@ var _walk_cycle: float = 0.0
 
 
 func _ready() -> void:
+	add_to_group("player")
 	rotation.y = respawn_yaw_rad
 	_camera_pivot.rotation.x = _pitch_rad
 	_apply_camera_mode(true)
 
 
+func set_player_active(active: bool) -> void:
+	_is_active = active
+	_virtual_move = Vector2.ZERO
+	_jump_requested = false
+	velocity = Vector3.ZERO
+	visible = active
+	set_physics_process(active)
+	if _collision_shape != null:
+		_collision_shape.disabled = not active
+	if _camera != null:
+		_camera.current = active
+		if active:
+			_camera.make_current()
+	if active:
+		_apply_camera_mode(true)
+
+
+func is_player_active() -> bool:
+	return _is_active
+
+
 func set_virtual_move(move_vec: Vector2) -> void:
+	if not _is_active:
+		_virtual_move = Vector2.ZERO
+		return
 	_virtual_move = move_vec.limit_length(1.0)
 
 
 func apply_look_delta(delta_px: Vector2) -> void:
+	if not _is_active:
+		return
 	rotate_y(-delta_px.x * touch_look_sensitivity)
 	_pitch_rad = clampf(
 		_pitch_rad - delta_px.y * touch_look_sensitivity,
@@ -51,35 +83,54 @@ func apply_look_delta(delta_px: Vector2) -> void:
 
 
 func request_jump() -> void:
-	_jump_requested = true
+	if _is_active:
+		_jump_requested = true
 
 
 func toggle_camera_mode() -> bool:
 	is_third_person = not is_third_person
 	_apply_camera_mode(false)
+	camera_mode_changed.emit(is_third_person)
 	return is_third_person
 
 
-func reset_to_pier() -> void:
-	global_position = respawn_position
+func teleport_to(world_pos: Vector3, yaw_rad: float = NAN) -> void:
+	global_position = world_pos
 	velocity = Vector3.ZERO
-	rotation.y = respawn_yaw_rad
+	if not is_nan(yaw_rad):
+		rotation.y = yaw_rad
 	_pitch_rad = -0.06
-	_camera_pivot.rotation.x = _pitch_rad
+	if _camera_pivot != null:
+		_camera_pivot.rotation.x = _pitch_rad
+
+
+func reset_to_pier() -> void:
+	teleport_to(respawn_position, respawn_yaw_rad)
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if not _is_active:
+		return
+	# Desktop right-mouse drag look helper (left-drag already emulates touch for mobile parity)
+	if event is InputEventMouseMotion:
+		var mm := event as InputEventMouseMotion
+		if (mm.button_mask & MOUSE_BUTTON_MASK_RIGHT) != 0:
+			apply_look_delta(mm.relative)
 
 
 func _unhandled_key_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo:
-		if event.keycode == KEY_V:
-			toggle_camera_mode()
-		elif event.keycode == KEY_R:
-			reset_to_pier()
-		elif event.keycode == KEY_T:
+		if event.keycode == KEY_T:
 			GameState.advance_time_hours(2.0)
 		elif event.keycode == KEY_Y:
 			GameState.cycle_time_speed()
 		elif event.keycode == KEY_G:
 			GameState.cycle_weather()
+		elif _is_active:
+			if event.keycode == KEY_V:
+				toggle_camera_mode()
+			elif event.keycode == KEY_R:
+				reset_to_pier()
 
 
 func _apply_camera_mode(immediate: bool) -> void:
@@ -110,10 +161,9 @@ func _physics_process(delta: float) -> void:
 	if absf(kb_x) > 0.01 or absf(kb_y) > 0.01:
 		input_vec = Vector2(kb_x, kb_y).limit_length(1.0)
 
-	# Keyboard quick yaw helper (Q/E on desktop)
-	var kb_turn := float(Input.is_key_pressed(KEY_Q)) - float(Input.is_key_pressed(KEY_E))
-	if absf(kb_turn) > 0.01:
-		rotate_y(kb_turn * 1.8 * delta)
+	# KEY_E is exclusively dedicated to Interact / Board / Exit; desktop look uses right-drag or Q left-glance
+	if Input.is_key_pressed(KEY_Q):
+		rotate_y(1.8 * delta)
 
 	var is_sprinting := Input.is_key_pressed(KEY_SHIFT) or input_vec.length() > 0.92
 	var target_speed := sprint_speed if is_sprinting else walk_speed

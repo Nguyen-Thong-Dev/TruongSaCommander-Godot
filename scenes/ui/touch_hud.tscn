@@ -1,21 +1,21 @@
-[gd_scene load_steps=6 format=3]
+[gd_scene load_steps=10 format=3]
 
 [ext_resource type="Script" path="res://scenes/ui/touch_hud.gd" id="1_hud"]
 
 [sub_resource type="StyleBoxFlat" id="StyleBox_panel"]
-bg_color = Color(0.04, 0.11, 0.2, 0.72)
+bg_color = Color(0.04, 0.11, 0.2, 0.76)
 border_width_left = 1
 border_width_top = 1
 border_width_right = 1
 border_width_bottom = 1
-border_color = Color(0.26, 0.76, 0.92, 0.55)
+border_color = Color(0.26, 0.76, 0.92, 0.58)
 corner_radius_top_left = 10
 corner_radius_top_right = 10
 corner_radius_bottom_right = 10
 corner_radius_bottom_left = 10
 
 [sub_resource type="StyleBoxFlat" id="StyleBox_btn_normal"]
-bg_color = Color(0.05, 0.16, 0.28, 0.78)
+bg_color = Color(0.05, 0.16, 0.28, 0.8)
 border_width_left = 1
 border_width_top = 1
 border_width_right = 1
@@ -25,13 +25,13 @@ corner_radius_top_left = 10
 corner_radius_top_right = 10
 corner_radius_bottom_right = 10
 corner_radius_bottom_left = 10
-content_margin_left = 12.0
+content_margin_left = 11.0
 content_margin_top = 7.0
-content_margin_right = 12.0
+content_margin_right = 11.0
 content_margin_bottom = 7.0
 
 [sub_resource type="StyleBoxFlat" id="StyleBox_btn_pressed"]
-bg_color = Color(0.14, 0.42, 0.58, 0.92)
+bg_color = Color(0.14, 0.42, 0.58, 0.94)
 border_width_left = 1
 border_width_top = 1
 border_width_right = 1
@@ -41,9 +41,73 @@ corner_radius_top_left = 10
 corner_radius_top_right = 10
 corner_radius_bottom_right = 10
 corner_radius_bottom_left = 10
+content_margin_left = 11.0
+content_margin_top = 7.0
+content_margin_right = 11.0
+content_margin_bottom = 7.0
+
+[sub_resource type="StyleBoxFlat" id="StyleBox_orders_btn"]
+bg_color = Color(0.16, 0.12, 0.04, 0.84)
+border_width_left = 1
+border_width_top = 1
+border_width_right = 1
+border_width_bottom = 1
+border_color = Color(0.95, 0.76, 0.28, 0.85)
+corner_radius_top_left = 10
+corner_radius_top_right = 10
+corner_radius_bottom_right = 10
+corner_radius_bottom_left = 10
 content_margin_left = 12.0
 content_margin_top = 7.0
 content_margin_right = 12.0
+content_margin_bottom = 7.0
+
+[sub_resource type="StyleBoxFlat" id="StyleBox_interact_normal"]
+bg_color = Color(0.08, 0.26, 0.18, 0.88)
+border_width_left = 2
+border_width_top = 2
+border_width_right = 2
+border_width_bottom = 2
+border_color = Color(0.36, 0.96, 0.66, 0.92)
+corner_radius_top_left = 14
+corner_radius_top_right = 14
+corner_radius_bottom_right = 14
+corner_radius_bottom_left = 14
+content_margin_left = 14.0
+content_margin_top = 9.0
+content_margin_right = 14.0
+content_margin_bottom = 9.0
+
+[sub_resource type="StyleBoxFlat" id="StyleBox_interact_pressed"]
+bg_color = Color(0.16, 0.48, 0.34, 0.96)
+border_width_left = 2
+border_width_top = 2
+border_width_right = 2
+border_width_bottom = 2
+border_color = Color(0.84, 1, 0.9, 1)
+corner_radius_top_left = 14
+corner_radius_top_right = 14
+corner_radius_bottom_right = 14
+corner_radius_bottom_left = 14
+content_margin_left = 14.0
+content_margin_top = 9.0
+content_margin_right = 14.0
+content_margin_bottom = 9.0
+
+[sub_resource type="StyleBoxFlat" id="StyleBox_toast"]
+bg_color = Color(0.03, 0.1, 0.18, 0.86)
+border_width_left = 1
+border_width_top = 1
+border_width_right = 1
+border_width_bottom = 1
+border_color = Color(0.95, 0.78, 0.32, 0.82)
+corner_radius_top_left = 10
+corner_radius_top_right = 10
+corner_radius_bottom_right = 10
+corner_radius_bottom_left = 10
+content_margin_left = 14.0
+content_margin_top = 7.0
+content_margin_right = 14.0
 content_margin_bottom = 7.0
 
 [sub_resource type="StyleBoxFlat" id="StyleBox_jump"]
@@ -86,8 +150,8 @@ mouse_filter = 2
 
 [node name="TopLeftPanel" type="PanelContainer" parent="SafeRoot"]
 layout_mode = 0
-offset_right = 410.0
-offset_bottom = 82.0
+offset_right = 445.0
+offset_bottom = 84.0
 mouse_filter = 2
 theme_override_styles/panel = SubResource("StyleBox_panel")
 
@@ -108,7 +172,7 @@ theme_override_constants/separation = 2
 layout_mode = 2
 theme_override_colors/font_color = Color(0.95, 0.82, 0.34, 1)
 theme_override_font_sizes/font_size = 15
-text = "TRƯỜNG SA: CHỈ HUY TRƯỞNG · WAVE 1"
+text = "TRƯỜNG SA: CHỈ HUY TRƯỞNG · WAVE 2"
 
 [node name="LblStats" type="Label" parent="SafeRoot/TopLeftPanel/Margin/VBox"]
 layout_mode = 2
@@ -118,7 +182,7 @@ text = "60 FPS  |  Metal · Mobile  |  06:45 · Biển lặng"
 
 [node name="LblCoords" type="Label" parent="SafeRoot/TopLeftPanel/Margin/VBox"]
 layout_mode = 2
-theme_override_colors/font_color = Color(0.82, 0.92, 0.98, 0.92)
+theme_override_colors/font_color = Color(0.82, 0.92, 0.98, 0.94)
 theme_override_font_sizes/font_size = 12
 text = "Quân Cảng Chính · X: 44.0  Z: -2.0"
 
@@ -127,11 +191,21 @@ layout_mode = 1
 anchors_preset = 1
 anchor_left = 1.0
 anchor_right = 1.0
-offset_left = -390.0
+offset_left = -476.0
 offset_bottom = 42.0
 grow_horizontal = 0
 theme_override_constants/separation = 6
 alignment = 2
+
+[node name="BtnOrders" type="Button" parent="SafeRoot/TopRightBar"]
+layout_mode = 2
+focus_mode = 0
+theme_override_colors/font_color = Color(1, 0.9, 0.48, 1)
+theme_override_font_sizes/font_size = 13
+theme_override_styles/normal = SubResource("StyleBox_orders_btn")
+theme_override_styles/hover = SubResource("StyleBox_orders_btn")
+theme_override_styles/pressed = SubResource("StyleBox_btn_pressed")
+text = "Lệnh"
 
 [node name="BtnCamera" type="Button" parent="SafeRoot/TopRightBar"]
 layout_mode = 2
@@ -173,6 +247,150 @@ theme_override_styles/hover = SubResource("StyleBox_btn_normal")
 theme_override_styles/pressed = SubResource("StyleBox_btn_pressed")
 text = "Cầu Cảng"
 
+[node name="OrdersPanel" type="PanelContainer" parent="SafeRoot"]
+visible = false
+layout_mode = 1
+anchors_preset = 1
+anchor_left = 1.0
+anchor_right = 1.0
+offset_left = -248.0
+offset_top = 48.0
+offset_bottom = 264.0
+grow_horizontal = 0
+theme_override_styles/panel = SubResource("StyleBox_panel")
+
+[node name="Margin" type="MarginContainer" parent="SafeRoot/OrdersPanel"]
+layout_mode = 2
+theme_override_constants/margin_left = 10
+theme_override_constants/margin_top = 8
+theme_override_constants/margin_right = 10
+theme_override_constants/margin_bottom = 10
+
+[node name="VBox" type="VBoxContainer" parent="SafeRoot/OrdersPanel/Margin"]
+layout_mode = 2
+theme_override_constants/separation = 5
+
+[node name="LblOrdersHeader" type="Label" parent="SafeRoot/OrdersPanel/Margin/VBox"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.95, 0.82, 0.34, 1)
+theme_override_font_sizes/font_size = 12
+text = "LỆNH CHỈ HUY TRƯỞNG"
+horizontal_alignment = 1
+
+[node name="BtnCmdSSN" type="Button" parent="SafeRoot/OrdersPanel/Margin/VBox"]
+layout_mode = 2
+focus_mode = 0
+theme_override_colors/font_color = Color(0.88, 0.96, 1, 1)
+theme_override_font_sizes/font_size = 12
+theme_override_styles/normal = SubResource("StyleBox_btn_normal")
+theme_override_styles/hover = SubResource("StyleBox_btn_normal")
+theme_override_styles/pressed = SubResource("StyleBox_btn_pressed")
+text = "SSN-189: Xuất kích tuần tra"
+
+[node name="BtnCmdHQ377" type="Button" parent="SafeRoot/OrdersPanel/Margin/VBox"]
+layout_mode = 2
+focus_mode = 0
+theme_override_colors/font_color = Color(0.88, 0.96, 1, 1)
+theme_override_font_sizes/font_size = 12
+theme_override_styles/normal = SubResource("StyleBox_btn_normal")
+theme_override_styles/hover = SubResource("StyleBox_btn_normal")
+theme_override_styles/pressed = SubResource("StyleBox_btn_pressed")
+text = "HQ-377: Tuần tra DK1/15"
+
+[node name="BtnCmdAlert" type="Button" parent="SafeRoot/OrdersPanel/Margin/VBox"]
+layout_mode = 2
+focus_mode = 0
+theme_override_colors/font_color = Color(1, 0.72, 0.62, 1)
+theme_override_font_sizes/font_size = 12
+theme_override_styles/normal = SubResource("StyleBox_btn_normal")
+theme_override_styles/hover = SubResource("StyleBox_btn_normal")
+theme_override_styles/pressed = SubResource("StyleBox_btn_pressed")
+text = "Báo động SSCĐ (S-400/Bastion)"
+
+[node name="BtnCmdTpJeep" type="Button" parent="SafeRoot/OrdersPanel/Margin/VBox"]
+layout_mode = 2
+focus_mode = 0
+theme_override_colors/font_color = Color(0.76, 0.96, 0.8, 1)
+theme_override_font_sizes/font_size = 12
+theme_override_styles/normal = SubResource("StyleBox_btn_normal")
+theme_override_styles/hover = SubResource("StyleBox_btn_normal")
+theme_override_styles/pressed = SubResource("StyleBox_btn_pressed")
+text = "Đến Xe Chỉ Huy UAZ-469"
+
+[node name="BtnCmdTpHeli" type="Button" parent="SafeRoot/OrdersPanel/Margin/VBox"]
+layout_mode = 2
+focus_mode = 0
+theme_override_colors/font_color = Color(0.76, 0.96, 0.8, 1)
+theme_override_font_sizes/font_size = 12
+theme_override_styles/normal = SubResource("StyleBox_btn_normal")
+theme_override_styles/hover = SubResource("StyleBox_btn_normal")
+theme_override_styles/pressed = SubResource("StyleBox_btn_pressed")
+text = "Đến Sân đỗ Trực thăng EC-225"
+
+[node name="ToastPanel" type="PanelContainer" parent="SafeRoot"]
+visible = false
+layout_mode = 1
+anchors_preset = 5
+anchor_left = 0.5
+anchor_right = 0.5
+offset_left = -220.0
+offset_top = 92.0
+offset_right = 220.0
+offset_bottom = 132.0
+grow_horizontal = 2
+mouse_filter = 2
+theme_override_styles/panel = SubResource("StyleBox_toast")
+
+[node name="LblToast" type="Label" parent="SafeRoot/ToastPanel"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_colors/font_color = Color(1, 0.96, 0.84, 1)
+theme_override_font_sizes/font_size = 13
+text = ""
+horizontal_alignment = 1
+vertical_alignment = 1
+autowrap_mode = 3
+
+[node name="BtnInteract" type="Button" parent="SafeRoot"]
+visible = false
+layout_mode = 1
+anchors_preset = 3
+anchor_left = 1.0
+anchor_top = 1.0
+anchor_right = 1.0
+anchor_bottom = 1.0
+offset_left = -280.0
+offset_top = -154.0
+offset_right = -16.0
+offset_bottom = -108.0
+grow_horizontal = 0
+grow_vertical = 0
+focus_mode = 0
+theme_override_colors/font_color = Color(0.95, 1, 0.96, 1)
+theme_override_font_sizes/font_size = 14
+theme_override_styles/normal = SubResource("StyleBox_interact_normal")
+theme_override_styles/hover = SubResource("StyleBox_interact_normal")
+theme_override_styles/pressed = SubResource("StyleBox_interact_pressed")
+text = "[E] Tương tác"
+
+[node name="VehicleActionBar" type="HBoxContainer" parent="SafeRoot"]
+visible = false
+layout_mode = 1
+anchors_preset = 7
+anchor_left = 0.5
+anchor_top = 1.0
+anchor_right = 0.5
+anchor_bottom = 1.0
+offset_left = -350.0
+offset_top = -76.0
+offset_right = 350.0
+offset_bottom = -34.0
+grow_horizontal = 2
+grow_vertical = 0
+mouse_filter = 2
+theme_override_constants/separation = 7
+alignment = 1
+
 [node name="BtnJump" type="Button" parent="SafeRoot"]
 layout_mode = 1
 anchors_preset = 3
@@ -201,16 +419,16 @@ anchor_left = 0.5
 anchor_top = 1.0
 anchor_right = 0.5
 anchor_bottom = 1.0
-offset_left = -310.0
+offset_left = -360.0
 offset_top = -26.0
-offset_right = 310.0
+offset_right = 360.0
 grow_horizontal = 2
 grow_vertical = 0
 mouse_filter = 2
-theme_override_colors/font_color = Color(0.92, 0.96, 1, 0.82)
+theme_override_colors/font_color = Color(0.92, 0.96, 1, 0.84)
 theme_override_colors/font_shadow_color = Color(0, 0, 0, 0.65)
 theme_override_constants/shadow_offset_x = 1
 theme_override_constants/shadow_offset_y = 1
 theme_override_font_sizes/font_size = 12
-text = "Trái: Di chuyển  |  Phải: Xoay Camera  |  PC: WASD · V góc nhìn · T +2h · G thời tiết"
+text = "Trái: Di chuyển  |  Phải: Xoay Camera  |  PC: WASD · E Lên xe/Tương tác · V góc nhìn · T +2h · G thời tiết"
 horizontal_alignment = 1

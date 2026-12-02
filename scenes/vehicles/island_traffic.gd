@@ -1,0 +1,665 @@
+extends Node3D
+class_name IslandTraffic
+
+## Autonomous Military Ground Traffic System for Dao Truong Sa Lon (Metal 60 FPS).
+## Runs 3 sleek military vehicles along closed Path3D + PathFollow3D road loops:
+##   1. Kamaz 6x6 Cargo Truck: Naval Pier causeway <-> Plaza South <-> Logistics Warehouse
+##      <-> Marine Base West Gate <-> Town Boulevard (E-W Spine + N-S Ave + Coastal Promenade).
+##   2. Airfield Fuel Tanker Truck: CASA-212 Apron Stand <-> Hangar Perimeter <-> Refueling Taxiway.
+##   3. BTR-60PB 8x8 Armored Vehicle: Marine Base 147 Eastern perimeter loop (4 steerable front wheels, 8 spinning).
+## Zero dynamic lights (additive volumetric night cones + emissive brake/beacon lenses).
+## Smart yield braking for players, NPCs, and CommanderJeep within <10m ahead along forward vector.
+
+const YIELD_DISTANCE_AHEAD := 10.0
+const TARGET_REFRESH_INTERVAL := 0.35
+
+var _game_state: Node = null
+var _shared_beam_mat: ShaderMaterial = null
+var _vehicles: Array[Dictionary] = []
+var _yield_targets: Array[Node3D] = []
+var _target_refresh_timer: float = 0.0
+var _anim_t: float = 0.0
+var _lights_on: bool = false
+
+
+func _ready() -> void:
+	_game_state = get_node_or_null("/root/GameState")
+	_build_shared_volumetric_beam_material()
+	_spawn_kamaz_6x6()
+	_spawn_airfield_fuel_truck()
+	_spawn_btr60pb()
+	_refresh_yield_targets()
+	_update_night_lights(true)
+
+
+func _build_shared_volumetric_beam_material() -> void:
+	var beam_shader := Shader.new()
+	beam_shader.code = """
+shader_type spatial;
+render_mode blend_add, depth_draw_never, cull_disabled, unshaded;
+uniform vec4 beam_color : source_color = vec4(1.0, 0.94, 0.76, 0.24);
+void fragment() {
+	float along = clamp(1.0 - UV.y, 0.0, 1.0);
+	float len_fade = pow(along, 1.75) * smoothstep(0.0, 0.06, UV.y);
+	float edge_fade = pow(abs(dot(normalize(NORMAL), normalize(VIEW))), 1.45);
+	ALBEDO = beam_color.rgb;
+	ALPHA = beam_color.a * len_fade * edge_fade;
+}
+"""
+	_shared_beam_mat = ShaderMaterial.new()
+	_shared_beam_mat.shader = beam_shader
+
+
+func _spawn_kamaz_6x6() -> void:
+	# Clean obstacle-free loop: Causeway (14,-28) -> Plaza South -> Warehouse (42,-136)
+	# -> Marine Base Gate (143,-192) -> North Pagoda Corridor -> Town Boulevard (-142,-196..-146) -> Causeway
+	var pts: Array[Vector3] = [
+		Vector3( 17.5, 2.52, -106.0),
+		Vector3( 17.5, 2.52,  -38.0),
+		Vector3( 14.0, 2.52,  -26.0),
+		Vector3( 10.5, 2.52,  -38.0),
+		Vector3( 10.5, 2.52, -108.0),
+		Vector3( 28.0, 2.52, -118.0),
+		Vector3( 55.5, 2.52, -120.0),
+		Vector3( 56.5, 2.50, -148.0),
+		Vector3( 82.0, 2.48, -153.0),
+		Vector3(122.0, 2.48, -153.0),
+		Vector3(136.0, 2.48, -162.0),
+		Vector3(143.0, 2.48, -178.0),
+		Vector3(143.0, 2.48, -192.0), # Stop near Marine Base West Gate (149.4, -192)
+		Vector3(143.0, 2.48, -210.0),
+		Vector3(138.0, 2.48, -229.0),
+		Vector3( 90.0, 2.48, -230.0),
+		Vector3( 44.0, 2.52, -230.0),
+		Vector3( 28.0, 2.52, -220.0),
+		Vector3( 24.0, 2.52, -196.0),
+		Vector3(-18.0, 2.52, -196.0),
+		Vector3(-78.0, 2.48, -196.0),
+		Vector3(-142.0, 2.48, -196.0),
+		Vector3(-142.0, 2.48, -168.0), # Town N-S Boulevard past Medical Clinic
+		Vector3(-142.0, 2.48, -146.0),
+		Vector3(-92.0, 2.48, -146.0),  # Coastal Promenade
+		Vector3(-64.0, 2.50, -124.0),
+		Vector3(-24.0, 2.52, -116.0),
+		Vector3( 12.0, 2.52, -112.0),
+	]
+	_create_autonomous_vehicle({
+		"name": "Kamaz6x6Cargo",
+		"glb": "res://assets/models/Kamaz6x6.glb",
+		"points": pts,
+		"cruise_speed": 6.4,
+		"wheel_radius": 0.56,
+		"half_len": 3.9,
+		"half_width": 1.30,
+		"collider_size": Vector3(2.48, 2.85, 7.65),
+		"collider_y": 1.62,
+		"headlight_offsets": [Vector3(-0.86, 0.99, -3.93), Vector3(0.86, 0.99, -3.93)],
+		"brakelight_offsets": [Vector3(-0.91, 1.02, 3.80), Vector3(0.91, 1.02, 3.80)],
+		"beam_len": 15.0,
+		"steer_wheels": {"Wheel_FL_0": 1.0, "Wheel_FR_0": 1.0},
+		"all_wheels": ["Wheel_FL_0", "Wheel_FR_0", "Wheel_ML_1", "Wheel_MR_1", "Wheel_RL_2", "Wheel_RR_2"],
+		"fallback_color": Color(0.20, 0.27, 0.14),
+		"fallback_wheel_z": [-2.35, 0.95, 2.35],
+		"fallback_wheel_x": 1.08,
+		"start_ratio": 0.08,
+		"pause_point_idx": 12,
+		"pause_duration": 2.4,
+		"has_amber_beacon": false,
+	})
+
+
+func _spawn_airfield_fuel_truck() -> void:
+	# Clean apron loop servicing CASA-212 stand (16,-294; footprint x[5,27] z[-304,-284]),
+	# Hangar (-14,-278), ATC (46,-274), and South Airfield Service Road (z=-261) — 0 overlaps!
+	var pts: Array[Vector3] = [
+		Vector3( 20.0, 2.52, -280.0), # CASA-212 Refueling Apron Stand (pauses briefly)
+		Vector3( 35.0, 2.55, -281.0),
+		Vector3( 36.0, 2.57, -296.0),
+		Vector3( 33.0, 2.57, -308.0), # North Refueling Service Lane (6m S of Runway edge)
+		Vector3(-14.0, 2.57, -308.0), # Facing Hangar North Opening
+		Vector3(-36.0, 2.57, -306.0), # West Refueling Pad
+		Vector3(-36.0, 2.52, -278.0),
+		Vector3(-32.0, 2.52, -261.0), # South Airfield Service Road
+		Vector3( 14.0, 2.52, -261.0),
+		Vector3( 20.0, 2.52, -271.0),
+	]
+	_create_autonomous_vehicle({
+		"name": "AirfieldFuelTanker",
+		"glb": "res://assets/models/FuelTruck.glb",
+		"points": pts,
+		"cruise_speed": 5.2,
+		"wheel_radius": 0.52,
+		"half_len": 3.8,
+		"half_width": 1.26,
+		"collider_size": Vector3(2.40, 2.70, 7.50),
+		"collider_y": 1.52,
+		"headlight_offsets": [Vector3(-0.82, 0.94, -3.85), Vector3(0.82, 0.94, -3.85)],
+		"brakelight_offsets": [Vector3(-0.88, 0.84, 3.88), Vector3(0.88, 0.84, 3.88)],
+		"beam_len": 14.0,
+		"steer_wheels": {"Wheel_FL_0": 1.0, "Wheel_FR_0": 1.0},
+		"all_wheels": ["Wheel_FL_0", "Wheel_FR_0", "Wheel_ML_1", "Wheel_MR_1", "Wheel_RL_2", "Wheel_RR_2"],
+		"fallback_color": Color(0.88, 0.68, 0.12),
+		"fallback_wheel_z": [-2.30, 0.90, 2.20],
+		"fallback_wheel_x": 1.04,
+		"start_ratio": 0.32,
+		"pause_point_idx": 0,
+		"pause_duration": 3.5,
+		"has_amber_beacon": true,
+	})
+
+
+func _spawn_btr60pb() -> void:
+	# Marine Base 147 Eastern Perimeter Patrol Loop (cleanly inside fence x[148,246], z[-245.5,-150.5],
+	# clearing Barracks (196,-228), Obstacle Course (184,-184), Armored Garage (226,-186))!
+	var pts: Array[Vector3] = [
+		Vector3(156.0, 2.48, -162.0),
+		Vector3(156.0, 2.48, -192.0), # Visible right through Marine Base West Gate (149.4,-192)
+		Vector3(156.0, 2.48, -236.0),
+		Vector3(164.0, 2.48, -241.0),
+		Vector3(234.0, 2.48, -241.0),
+		Vector3(241.0, 2.48, -234.0),
+		Vector3(241.0, 2.48, -164.0),
+		Vector3(233.0, 2.48, -157.0),
+		Vector3(164.0, 2.48, -157.0),
+	]
+	_create_autonomous_vehicle({
+		"name": "BTR60PBPatrol",
+		"glb": "res://assets/models/BTR60PB.glb",
+		"points": pts,
+		"cruise_speed": 6.0,
+		"wheel_radius": 0.52,
+		"half_len": 3.8,
+		"half_width": 1.44,
+		"collider_size": Vector3(2.80, 2.15, 7.45),
+		"collider_y": 1.25,
+		"headlight_offsets": [Vector3(-0.90, 1.38, -3.08), Vector3(0.90, 1.38, -3.08)],
+		"brakelight_offsets": [Vector3(-0.86, 1.26, 3.74), Vector3(0.86, 1.26, 3.74)],
+		"beam_len": 16.0,
+		"steer_wheels": {
+			"Wheel_FL_0": 1.0,
+			"Wheel_FR_0": 1.0,
+			"Wheel_FL_1": 0.62,
+			"Wheel_FR_1": 0.62,
+		},
+		"all_wheels": [
+			"Wheel_FL_0", "Wheel_FR_0",
+			"Wheel_FL_1", "Wheel_FR_1",
+			"Wheel_RL_2", "Wheel_RR_2",
+			"Wheel_RL_3", "Wheel_RR_3",
+		],
+		"fallback_color": Color(0.17, 0.24, 0.16),
+		"fallback_wheel_z": [-2.15, -0.72, 0.78, 2.18],
+		"fallback_wheel_x": 1.18,
+		"start_ratio": 0.15,
+		"pause_point_idx": -1,
+		"pause_duration": 0.0,
+		"has_amber_beacon": false,
+	})
+
+
+func _build_smooth_closed_curve(points: Array[Vector3]) -> Curve3D:
+	var curve := Curve3D.new()
+	curve.bake_interval = 0.65
+	var n := points.size()
+	for i in range(n):
+		var prev_p := points[(i - 1 + n) % n]
+		var curr_p := points[i]
+		var next_p := points[(i + 1) % n]
+		var d_prev := curr_p.distance_to(prev_p)
+		var d_next := next_p.distance_to(curr_p)
+		var tangent := (next_p - prev_p).normalized()
+		# Clamp handles smoothly so tight road corners never overshoot into buildings/curbs
+		var in_len := minf(d_prev * 0.28, 4.2)
+		var out_len := minf(d_next * 0.28, 4.2)
+		curve.add_point(curr_p, -tangent * in_len, tangent * out_len)
+	# Close loop smoothly back to point 0
+	var p0 := points[0]
+	var prev0 := points[n - 1]
+	var next0 := points[1]
+	var tan0 := (next0 - prev0).normalized()
+	curve.add_point(p0, -tan0 * minf(p0.distance_to(prev0) * 0.28, 4.2), Vector3.ZERO)
+	return curve
+
+
+func _create_autonomous_vehicle(cfg: Dictionary) -> void:
+	var vname: String = cfg["name"]
+	var pts: Array[Vector3] = cfg["points"]
+	var curve := _build_smooth_closed_curve(pts)
+
+	var path := Path3D.new()
+	path.name = vname + "Path"
+	path.curve = curve
+	add_child(path)
+
+	var pf := PathFollow3D.new()
+	pf.name = vname + "Follow"
+	pf.loop = true
+	pf.cubic_interp = true
+	pf.rotation_mode = PathFollow3D.ROTATION_ORIENTED
+	pf.tilt_enabled = false
+	path.add_child(pf)
+
+	var path_len := maxf(curve.get_baked_length(), 1.0)
+	pf.progress = path_len * float(cfg["start_ratio"])
+
+	var body_pivot := Node3D.new()
+	body_pivot.name = "BodyPivot"
+	pf.add_child(body_pivot)
+
+	# Solid moving collision hull (Player & CommanderJeep collide cleanly against traffic)
+	var solid := AnimatableBody3D.new()
+	solid.name = "SolidHull"
+	solid.sync_to_physics = false
+	solid.collision_layer = 1
+	solid.collision_mask = 0
+	var col := CollisionShape3D.new()
+	var box := BoxShape3D.new()
+	box.size = cfg["collider_size"]
+	col.shape = box
+	col.position = Vector3(0.0, float(cfg["collider_y"]), 0.0)
+	solid.add_child(col)
+	body_pivot.add_child(solid)
+
+	var spin_wheels: Array[Node3D] = []
+	var steer_pivots: Array[Node3D] = []
+	var steer_scales: PackedFloat32Array = PackedFloat32Array()
+
+	# Load Blender PBR GLB model (or crisp fallback if not yet imported)
+	var loaded := false
+	var glb_path: String = cfg["glb"]
+	if ResourceLoader.exists(glb_path):
+		var packed := load(glb_path) as PackedScene
+		if packed != null:
+			var inst := packed.instantiate() as Node3D
+			if inst != null:
+				inst.name = vname + "Model"
+				body_pivot.add_child(inst)
+				_apply_lod_and_shadows(inst)
+				_rig_vehicle_wheels(inst, cfg, spin_wheels, steer_pivots, steer_scales)
+				loaded = true
+
+	if not loaded:
+		_build_fallback_vehicle_visuals(body_pivot, cfg, spin_wheels, steer_pivots, steer_scales)
+
+	# Volumetric Night Headlights + Emissive Brake Lights (0 dynamic lights!)
+	var headlight_beams := Node3D.new()
+	headlight_beams.name = "NightHeadlightBeams"
+	body_pivot.add_child(headlight_beams)
+
+	var hl_lens_mat := StandardMaterial3D.new()
+	hl_lens_mat.albedo_color = Color(1.0, 0.98, 0.88)
+	hl_lens_mat.emission_enabled = true
+	hl_lens_mat.emission = Color(1.0, 0.95, 0.78)
+	hl_lens_mat.emission_energy_multiplier = 0.25
+
+	var beam_len: float = float(cfg["beam_len"])
+	var hl_offsets: Array = cfg["headlight_offsets"]
+	for off_v in hl_offsets:
+		var off: Vector3 = off_v
+		# Emissive lens plate
+		var lm := BoxMesh.new()
+		lm.size = Vector3(0.24, 0.14, 0.025)
+		lm.material = hl_lens_mat
+		var lmi := MeshInstance3D.new()
+		lmi.mesh = lm
+		lmi.position = off
+		lmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		body_pivot.add_child(lmi)
+
+		# Additive volumetric cone pointing forward along -Z angling gently downward
+		var cone := CylinderMesh.new()
+		cone.top_radius = 0.12
+		cone.bottom_radius = 2.30
+		cone.height = beam_len
+		cone.radial_segments = 12
+		cone.rings = 2
+		cone.cap_top = false
+		cone.cap_bottom = false
+		cone.material = _shared_beam_mat
+		var cmi := MeshInstance3D.new()
+		cmi.mesh = cone
+		cmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		cmi.position = Vector3(off.x, off.y - beam_len * 0.022, off.z - beam_len * 0.5)
+		cmi.rotation.x = PI * 0.5 - 0.045
+		headlight_beams.add_child(cmi)
+
+	var brake_mat := StandardMaterial3D.new()
+	brake_mat.albedo_color = Color(0.84, 0.08, 0.06)
+	brake_mat.emission_enabled = true
+	brake_mat.emission = Color(1.0, 0.12, 0.08)
+	brake_mat.emission_energy_multiplier = 0.25
+
+	var bl_offsets: Array = cfg["brakelight_offsets"]
+	for boff_v in bl_offsets:
+		var boff: Vector3 = boff_v
+		var bm := BoxMesh.new()
+		bm.size = Vector3(0.28, 0.12, 0.03)
+		bm.material = brake_mat
+		var bmi := MeshInstance3D.new()
+		bmi.mesh = bm
+		bmi.position = boff
+		bmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		body_pivot.add_child(bmi)
+
+	var beacon_mat: StandardMaterial3D = null
+	if bool(cfg["has_amber_beacon"]):
+		beacon_mat = StandardMaterial3D.new()
+		beacon_mat.albedo_color = Color(1.0, 0.65, 0.10)
+		beacon_mat.emission_enabled = true
+		beacon_mat.emission = Color(1.0, 0.62, 0.08)
+		beacon_mat.emission_energy_multiplier = 2.4
+		for sx in [-0.42, 0.42]:
+			var cyl := CylinderMesh.new()
+			cyl.top_radius = 0.10
+			cyl.bottom_radius = 0.12
+			cyl.height = 0.18
+			cyl.radial_segments = 10
+			cyl.material = beacon_mat
+			var bcm := MeshInstance3D.new()
+			bcm.mesh = cyl
+			bcm.position = Vector3(sx, 2.82, -2.86)
+			bcm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			body_pivot.add_child(bcm)
+
+	# Compute exact curve progress for optional logistics/refueling pause stop
+	var pause_progress := -1.0
+	var pause_idx: int = int(cfg["pause_point_idx"])
+	if pause_idx >= 0 and pause_idx < pts.size():
+		pause_progress = curve.get_closest_offset(pts[pause_idx])
+
+	var initial_fwd := -pf.global_transform.basis.z
+	var init_yaw := atan2(initial_fwd.x, initial_fwd.z)
+
+	_vehicles.append({
+		"name": vname,
+		"pf": pf,
+		"body_pivot": body_pivot,
+		"path_len": path_len,
+		"cruise_speed": float(cfg["cruise_speed"]),
+		"speed": float(cfg["cruise_speed"]),
+		"wheel_radius": float(cfg["wheel_radius"]),
+		"half_len": float(cfg["half_len"]),
+		"half_width": float(cfg["half_width"]),
+		"spin_wheels": spin_wheels,
+		"steer_pivots": steer_pivots,
+		"steer_scales": steer_scales,
+		"headlight_beams": headlight_beams,
+		"hl_lens_mat": hl_lens_mat,
+		"brake_mat": brake_mat,
+		"beacon_mat": beacon_mat,
+		"prev_yaw": init_yaw,
+		"steer_angle": 0.0,
+		"pitch_angle": 0.0,
+		"pause_progress": pause_progress,
+		"pause_duration": float(cfg["pause_duration"]),
+		"pause_timer": 0.0,
+		"pause_cooldown": 0.0,
+		"phase_offset": float(_vehicles.size()) * 2.1,
+	})
+
+
+func _rig_vehicle_wheels(
+	model_root: Node3D,
+	cfg: Dictionary,
+	spin_wheels: Array[Node3D],
+	steer_pivots: Array[Node3D],
+	steer_scales: PackedFloat32Array
+) -> void:
+	var steer_map: Dictionary = cfg["steer_wheels"]
+	var all_names: Array = cfg["all_wheels"]
+	for wn_v in all_names:
+		var wn: String = wn_v
+		var w_node := model_root.find_child(wn, true, false) as Node3D
+		if w_node == null:
+			continue
+		if steer_map.has(wn):
+			# Wrap steerable wheel in a pivot at hub center so Y-steering & X-rolling stay clean
+			var parent_node := w_node.get_parent()
+			var pivot := Node3D.new()
+			pivot.name = wn + "_SteerPivot"
+			pivot.position = w_node.position
+			parent_node.add_child(pivot)
+			parent_node.remove_child(w_node)
+			w_node.position = Vector3.ZERO
+			pivot.add_child(w_node)
+			steer_pivots.append(pivot)
+			steer_scales.append(float(steer_map[wn]))
+		spin_wheels.append(w_node)
+
+
+func _build_fallback_vehicle_visuals(
+	parent: Node3D,
+	cfg: Dictionary,
+	spin_wheels: Array[Node3D],
+	steer_pivots: Array[Node3D],
+	steer_scales: PackedFloat32Array
+) -> void:
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = cfg["fallback_color"]
+	mat.roughness = 0.62
+	mat.metallic = 0.16
+
+	var csize: Vector3 = cfg["collider_size"]
+	WorldBuilderUtils.add_box(parent, Vector3(0.0, float(cfg["collider_y"]), 0.0), csize * Vector3(0.95, 0.80, 0.96), mat, false, true)
+
+	var w_rad: float = float(cfg["wheel_radius"])
+	var w_x: float = float(cfg["fallback_wheel_x"])
+	var w_zs: Array = cfg["fallback_wheel_z"]
+	var steer_count := 2 if w_zs.size() == 4 else 1
+
+	var tire_mesh := CylinderMesh.new()
+	tire_mesh.top_radius = w_rad
+	tire_mesh.bottom_radius = w_rad
+	tire_mesh.height = 0.34
+	tire_mesh.radial_segments = 14
+	tire_mesh.material = WorldBuilderUtils.get_mat("rubber_black")
+
+	for ai in range(w_zs.size()):
+		var wz: float = float(w_zs[ai])
+		for sx in [-w_x, w_x]:
+			var holder := Node3D.new()
+			holder.position = Vector3(sx, w_rad, wz)
+			parent.add_child(holder)
+
+			var spinner := Node3D.new()
+			holder.add_child(spinner)
+			var wmi := MeshInstance3D.new()
+			wmi.mesh = tire_mesh
+			wmi.rotation.z = PI * 0.5
+			spinner.add_child(wmi)
+
+			spin_wheels.append(spinner)
+			if ai < steer_count:
+				steer_pivots.append(holder)
+				steer_scales.append(1.0 if ai == 0 else 0.62)
+
+
+func _apply_lod_and_shadows(root_node: Node) -> void:
+	var stack: Array[Node] = [root_node]
+	while not stack.is_empty():
+		var n: Node = stack.pop_back()
+		if n is MeshInstance3D:
+			var mi := n as MeshInstance3D
+			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+			mi.visibility_range_end = 440.0
+			mi.visibility_range_end_margin = 45.0
+			mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+		for c in n.get_children():
+			stack.push_back(c)
+
+
+func _refresh_yield_targets() -> void:
+	_yield_targets.clear()
+	var tree := get_tree()
+	if tree == null:
+		return
+
+	var has_player := false
+	for grp in ["player", "island_npcs", "interactable_vehicles"]:
+		var nodes := tree.get_nodes_in_group(grp)
+		for n in nodes:
+			if n is Node3D and is_instance_valid(n):
+				var n3 := n as Node3D
+				if grp == "player":
+					has_player = true
+				_yield_targets.append(n3)
+
+	# Fallback lookup in case Wave 1 Player node has not been added to group "player" yet
+	if not has_player:
+		var root_node := tree.current_scene
+		if root_node != null:
+			var p := root_node.get_node_or_null("Player") as Node3D
+			if p != null and is_instance_valid(p):
+				_yield_targets.append(p)
+
+
+func _should_yield_ahead(pf: PathFollow3D, half_len: float, half_width: float) -> bool:
+	var v_pos := pf.global_position
+	var fwd := -pf.global_transform.basis.z
+	fwd.y = 0.0
+	var fwd_len_sq := fwd.length_squared()
+	if fwd_len_sq < 0.0001:
+		return false
+	fwd /= sqrt(fwd_len_sq)
+	var right := Vector3(-fwd.z, 0.0, fwd.x)
+
+	var corridor_half_w := half_width + 1.85
+	for i in range(_yield_targets.size()):
+		var target := _yield_targets[i]
+		if target == null or not is_instance_valid(target) or not target.visible:
+			continue
+		var diff := target.global_position - v_pos
+		if absf(diff.y) > 3.5:
+			continue
+		diff.y = 0.0
+		var ahead_dist := diff.dot(fwd)
+		var bumper_dist := ahead_dist - half_len
+		if bumper_dist > -0.8 and bumper_dist < YIELD_DISTANCE_AHEAD:
+			var lat_dist := absf(diff.dot(right))
+			if lat_dist < corridor_half_w:
+				return true
+	return false
+
+
+func _update_night_lights(force_update: bool) -> void:
+	var want_lights := false
+	if _game_state != null:
+		var nf: float = float(_game_state.get("night_factor"))
+		var sf: float = float(_game_state.get("storm_factor"))
+		want_lights = (nf > 0.35 or sf > 0.45)
+
+	if want_lights != _lights_on or force_update:
+		_lights_on = want_lights
+		for i in range(_vehicles.size()):
+			var v := _vehicles[i]
+			var beams: Node3D = v["headlight_beams"]
+			if beams != null:
+				beams.visible = _lights_on
+			var hl_mat: StandardMaterial3D = v["hl_lens_mat"]
+			if hl_mat != null:
+				hl_mat.emission_energy_multiplier = 4.0 if _lights_on else 0.22
+
+
+func _process(delta: float) -> void:
+	if delta <= 0.00001:
+		return
+	_anim_t += delta
+	_target_refresh_timer += delta
+	if _target_refresh_timer >= TARGET_REFRESH_INTERVAL:
+		_target_refresh_timer = 0.0
+		_refresh_yield_targets()
+
+	_update_night_lights(false)
+
+	for i in range(_vehicles.size()):
+		var v := _vehicles[i]
+		var pf: PathFollow3D = v["pf"]
+		var body_pivot: Node3D = v["body_pivot"]
+		var cruise_speed: float = v["cruise_speed"]
+		var cur_speed: float = v["speed"]
+		var half_len: float = v["half_len"]
+		var half_width: float = v["half_width"]
+		var path_len: float = v["path_len"]
+
+		# Periodic logistics / refueling stop handling
+		var pause_timer: float = v["pause_timer"]
+		var pause_cooldown: float = maxf(float(v["pause_cooldown"]) - delta, 0.0)
+		var pause_prog: float = v["pause_progress"]
+		if pause_timer > 0.0:
+			pause_timer = maxf(pause_timer - delta, 0.0)
+		elif pause_prog >= 0.0 and pause_cooldown <= 0.0:
+			var dist_to_stop := absf(pf.progress - pause_prog)
+			if dist_to_stop < 1.2:
+				pause_timer = float(v["pause_duration"])
+				pause_cooldown = 28.0
+		v["pause_timer"] = pause_timer
+		v["pause_cooldown"] = pause_cooldown
+
+		# Smart yield check for player / NPCs / CommanderJeep within <10m ahead
+		var yielding := _should_yield_ahead(pf, half_len, half_width)
+		var want_stop := yielding or (pause_timer > 0.0)
+
+		var target_speed := 0.0 if want_stop else cruise_speed
+		var prev_speed := cur_speed
+		if target_speed < cur_speed:
+			cur_speed = move_toward(cur_speed, target_speed, 9.2 * delta)
+		else:
+			cur_speed = move_toward(cur_speed, target_speed, 2.7 * delta)
+		v["speed"] = cur_speed
+
+		var delta_dist := cur_speed * delta
+		if delta_dist > 0.0:
+			pf.progress = fposmod(pf.progress + delta_dist, path_len)
+
+		# Compute smooth path curvature steering angle from yaw rate
+		var fwd := -pf.global_transform.basis.z
+		var cur_yaw := atan2(fwd.x, fwd.z)
+		var prev_yaw: float = v["prev_yaw"]
+		var dyaw := wrapf(cur_yaw - prev_yaw, -PI, PI)
+		v["prev_yaw"] = cur_yaw
+
+		var raw_steer := 0.0
+		if delta_dist > 0.005:
+			var curvature := dyaw / delta_dist
+			raw_steer = clampf(curvature * 4.2, -0.44, 0.44)
+		var steer_angle := lerpf(float(v["steer_angle"]), raw_steer, clampf(delta * 7.5, 0.0, 1.0))
+		v["steer_angle"] = steer_angle
+
+		# Spin all wheels strictly proportional to ground travel distance (forward -Z -> -X rotation)
+		var wheel_rad: float = v["wheel_radius"]
+		var spin_delta := delta_dist / maxf(wheel_rad, 0.1)
+		var spin_wheels: Array[Node3D] = v["spin_wheels"]
+		for wi in range(spin_wheels.size()):
+			spin_wheels[wi].rotation.x -= spin_delta
+
+		# Turn steerable front axles (2 front wheels on trucks, 4 front wheels on BTR-60PB!)
+		var steer_pivots: Array[Node3D] = v["steer_pivots"]
+		var steer_scales: PackedFloat32Array = v["steer_scales"]
+		for si in range(steer_pivots.size()):
+			steer_pivots[si].rotation.y = steer_angle * steer_scales[si]
+
+		# Gentle suspension pitch (brake nose-dive / acceleration squat + micro rolling heave)
+		var accel := (cur_speed - prev_speed) / delta
+		var target_pitch := clampf(accel * 0.0065, -0.045, 0.030)
+		var pitch_angle := lerpf(float(v["pitch_angle"]), target_pitch, clampf(delta * 6.0, 0.0, 1.0))
+		v["pitch_angle"] = pitch_angle
+		var roll_bob := sin(_anim_t * 5.2 + float(v["phase_offset"])) * 0.007 * clampf(cur_speed / maxf(cruise_speed, 0.1), 0.0, 1.0)
+		body_pivot.rotation.x = pitch_angle + roll_bob
+		body_pivot.position.y = absf(roll_bob) * 1.4
+
+		# Brake lights brighten sharply when braking/yielding/stopped
+		var brake_mat: StandardMaterial3D = v["brake_mat"]
+		if brake_mat != null:
+			var is_braking := want_stop or (accel < -0.5)
+			if is_braking:
+				brake_mat.emission_energy_multiplier = 4.2
+			elif _lights_on:
+				brake_mat.emission_energy_multiplier = 1.0
+			else:
+				brake_mat.emission_energy_multiplier = 0.22
+
+		# Fuel Truck roof amber safety warning beacons (pulsing emissive, 0 OmniLight!)
+		var beacon_mat: StandardMaterial3D = v["beacon_mat"]
+		if beacon_mat != null:
+			var pulse := 0.5 + 0.5 * sin(_anim_t * 7.8)
+			beacon_mat.emission_energy_multiplier = lerpf(0.6, 4.4, pulse)

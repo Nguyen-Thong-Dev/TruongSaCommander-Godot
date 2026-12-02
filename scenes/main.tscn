@@ -1,4 +1,4 @@
-[gd_scene load_steps=15 format=3]
+[gd_scene load_steps=24 format=3]
 
 [ext_resource type="Script" path="res://scenes/world/main_world.gd" id="1_world"]
 [ext_resource type="Shader" path="res://shaders/atmospheric_sky.gdshader" id="2_sky_shader"]
@@ -11,6 +11,15 @@
 [ext_resource type="PackedScene" path="res://scenes/characters/player.tscn" id="9_player"]
 [ext_resource type="PackedScene" path="res://scenes/ui/touch_hud.tscn" id="10_hud"]
 [ext_resource type="NavigationMesh" path="res://scenes/world/truong_sa_navmesh.tres" id="11_navmesh"]
+[ext_resource type="PackedScene" path="res://scenes/world/MarineBaseAndDefense.tscn" id="12_marine"]
+[ext_resource type="PackedScene" path="res://scenes/world/DK1Platform.tscn" id="13_dk1"]
+[ext_resource type="PackedScene" path="res://scenes/vehicles/CommanderJeep.tscn" id="14_jeep"]
+[ext_resource type="PackedScene" path="res://scenes/vehicles/IslandTraffic.tscn" id="15_traffic"]
+[ext_resource type="PackedScene" path="res://scenes/vehicles/CQBoat.tscn" id="16_cq"]
+[ext_resource type="PackedScene" path="res://scenes/vehicles/SSN189Submarine.tscn" id="17_ssn"]
+[ext_resource type="PackedScene" path="res://scenes/vehicles/SurfaceFleet.tscn" id="18_fleet"]
+[ext_resource type="PackedScene" path="res://scenes/vehicles/Casa212Aviation.tscn" id="19_casa"]
+[ext_resource type="PackedScene" path="res://scenes/vehicles/HelicopterEC225.tscn" id="20_heli"]
 
 [sub_resource type="ShaderMaterial" id="SkyMat_atmo"]
 shader = ExtResource("2_sky_shader")
@@ -69,6 +78,24 @@ navigation_mesh = ExtResource("11_navmesh")
 [node name="MainlandPort" parent="IslandNavRegion" instance=ExtResource("6_mainland")]
 
 [node name="FishingLockAndTown" parent="IslandNavRegion" instance=ExtResource("7_fishing")]
+
+[node name="MarineBaseAndDefense" parent="IslandNavRegion" instance=ExtResource("12_marine")]
+
+[node name="DK1Platform" parent="." instance=ExtResource("13_dk1")]
+
+[node name="CommanderJeep" parent="." instance=ExtResource("14_jeep")]
+
+[node name="IslandTraffic" parent="." instance=ExtResource("15_traffic")]
+
+[node name="CQBoat" parent="." instance=ExtResource("16_cq")]
+
+[node name="SSN189Submarine" parent="." instance=ExtResource("17_ssn")]
+
+[node name="SurfaceFleet" parent="." instance=ExtResource("18_fleet")]
+
+[node name="Casa212Aviation" parent="." instance=ExtResource("19_casa")]
+
+[node name="HelicopterEC225" parent="." instance=ExtResource("20_heli")]
 
 [node name="FloraMultiMesh" parent="." instance=ExtResource("8_flora")]
 

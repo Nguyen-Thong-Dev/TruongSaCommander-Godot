@@ -1,0 +1,870 @@
+extends Node3D
+class_name SSN189Submarine
+
+## SSN-189 Bach Dang Nuclear Attack Submarine (Metal iOS 60 FPS, 0 Dynamic Lights)
+## - Loads res://assets/models/TauNgam.glb (82m, waterline -8.6m, bow aligned to -Z, cast_shadow = OFF)
+## - Moored cleanly alongside Main Naval Pier at (68.0, 0.0, 18.0) facing West (-X, open water ahead)
+## - Full 6-DOF dynamics: throttle, rudder, ballast diving down to 360m depth, PWR reactor output %
+## - Reusable zero-leak VLS cruise missile & bow torpedo launch animations
+## - Telescoping Periscope mast + Periscope Camera3D mode + Volumetric underwater bow floodlight cone
+## - AI XO Autopilot Patrol Mission callable both on-island and aboard, with departure horn & radio signals
+## - Live GameState.sub_pos/dir/speed/surf Kelvin V-wake synchronization
+
+signal submarine_announcement(msg: String)
+
+const BERTH_POS := Vector3(68.0, 0.0, 18.0)
+const BERTH_YAW: float = PI * 0.5  # Local -Z (bow) points -X (West) parallel to Main Naval Pier
+const PIER_INTERACT_POS := Vector3(68.0, 2.85, 5.0)
+const PIER_EXIT_POS := Vector3(68.0, 3.05, 2.0)
+const DK1_CENTER := Vector2(1555.0, 1315.0)
+
+const MAX_FORWARD_MPS: float = 16.5   # ~32 knots submerged / surface flank
+const MAX_REVERSE_MPS: float = 5.8    # ~11 knots astern
+const MAX_DEPTH_M: float = 360.0
+const MPS_TO_KNOTS: float = 1.94384
+
+const PATROL_WAYPOINTS: Array[Vector2] = [
+	Vector2(-24.0, 42.0),
+	Vector2(55.0, 195.0),
+	Vector2(345.0, 255.0),
+	Vector2(415.0, 95.0),
+	Vector2(280.0, 110.0),
+	Vector2(142.0, 72.0),
+	Vector2(116.0, 24.0),
+	Vector2(68.0, 18.0),
+]
+
+## Public state for Inspector / external UI / AI XO integration
+var autopilot_mission: bool = false
+
+var _is_controlling: bool = false
+var _player_ref: Node3D = null
+var _periscope_mode: bool = false
+var _floodlight_manual: int = 0  # 0 = auto (on when submerged/night), 1 = forced ON, -1 = forced OFF
+
+var _yaw: float = BERTH_YAW
+var _speed_mps: float = 0.0
+var _rudder: float = 0.0
+var _current_depth: float = 0.0
+var _target_depth: float = 0.0
+var _pitch_rad: float = 0.0
+var _roll_rad: float = 0.0
+var _reactor_power_pct: float = 18.0
+var _periscope_ext: float = 0.0
+var _anim_t: float = 0.0
+
+# AI XO autopilot patrol state machine
+var _ap_phase: int = 0  # 0=idle, 1=horn_depart, 2=patrolling, 3=docking
+var _ap_wp_idx: int = 0
+var _ap_timer: float = 0.0
+var _horn_pulse_t: float = 0.0
+
+var _touch_move: Vector2 = Vector2.ZERO
+var _orbit_yaw: float = 0.0
+var _orbit_pitch: float = -0.18
+var _periscope_yaw: float = 0.0
+var _periscope_pitch: float = 0.0
+
+var _hull_root: Node3D = null
+var _game_state: Node = null
+var _ocean_physics: Node = null
+var _periscope_mast: Node3D = null
+var _floodlight_cone: MeshInstance3D = null
+var _floodlight_lens_mat: StandardMaterial3D = null
+var _horn_ring: MeshInstance3D = null
+var _horn_ring_mat: StandardMaterial3D = null
+
+var _chase_pivot: Node3D = null
+var _chase_cam: Camera3D = null
+var _periscope_cam: Camera3D = null
+
+# Reusable weapon pools (zero allocations / zero GPU leaks!)
+var _vls_pool: Array[Dictionary] = []
+var _torp_pool: Array[Dictionary] = []
+var _vls_next_idx: int = 0
+var _torp_next_idx: int = 0
+
+var _action_buttons: Array[Dictionary] = [
+	{"id": "dive", "label": "Lặn -25m"},
+	{"id": "surface", "label": "Nổi mặt nước"},
+	{"id": "periscope", "label": "Kính tiềm vọng"},
+	{"id": "vls", "label": "Phóng VLS"},
+	{"id": "floodlight", "label": "Đèn đáy biển"},
+	{"id": "autopilot", "label": "AI Tuần tra"},
+]
+
+
+func _ready() -> void:
+	_game_state = get_node_or_null("/root/GameState")
+	_ocean_physics = get_node_or_null("/root/OceanPhysics")
+	add_to_group("interactable_vehicles")
+	global_position = BERTH_POS
+	_yaw = BERTH_YAW
+	rotation = Vector3(0.0, _yaw, 0.0)
+
+	_build_hull_and_subsystems()
+	_build_weapon_pools()
+	_build_cameras()
+	_sync_transform_and_wake(0.016)
+
+
+func _build_hull_and_subsystems() -> void:
+	_hull_root = Node3D.new()
+	_hull_root.name = "SubmarineHullRoot"
+	add_child(_hull_root)
+
+	# 1. Load TauNgam.glb normalized to 82m, waterline -8.6m, rot_y = -PI/2 so bow (-X raw) points -Z forward!
+	var glb_path := "res://assets/models/TauNgam.glb"
+	if ResourceLoader.exists(glb_path):
+		var sub_packed := load(glb_path) as PackedScene
+		if sub_packed != null:
+			var sub_inst := sub_packed.instantiate() as Node3D
+			if sub_inst != null:
+				sub_inst.name = "TauNgamModel"
+				_hull_root.add_child(sub_inst)
+				WorldBuilderUtils.normalize_ship_glb(sub_inst, 82.0, -8.6, -PI * 0.5, 0.0)
+
+	# 2. Telescoping Periscope Mast atop conning tower sail (sail is at local z ~ -14.3, top y ~ 15.2)
+	var m_steel := WorldBuilderUtils.get_mat("stainless")
+	var m_dark := WorldBuilderUtils.get_mat("navy_steel")
+	_periscope_mast = Node3D.new()
+	_periscope_mast.name = "PeriscopeMast"
+	_periscope_mast.position = Vector3(0.0, 12.2, -14.3)
+	_hull_root.add_child(_periscope_mast)
+	WorldBuilderUtils.add_cylinder(_periscope_mast, Vector3(0.0, 2.2, 0.0), 0.14, 0.18, 4.4, m_steel, false, false, 10)
+	WorldBuilderUtils.add_box(_periscope_mast, Vector3(0.0, 4.55, -0.14), Vector3(0.32, 0.36, 0.56), m_dark, false, false)
+	var lens_mat := StandardMaterial3D.new()
+	lens_mat.albedo_color = Color(0.18, 0.92, 0.72)
+	lens_mat.emission_enabled = true
+	lens_mat.emission = Color(0.18, 0.95, 0.78)
+	lens_mat.emission_energy_multiplier = 2.0
+	WorldBuilderUtils.add_box(_periscope_mast, Vector3(0.0, 4.55, -0.44), Vector3(0.20, 0.16, 0.05), lens_mat, false, false)
+
+	# Sail navigation lights (Red port, Green starboard, White masthead - emissive only, 0 lights!)
+	WorldBuilderUtils.add_box(_hull_root, Vector3(-1.35, 13.4, -14.8), Vector3(0.22, 0.22, 0.30), WorldBuilderUtils.get_mat("beacon_red"), false, false)
+	WorldBuilderUtils.add_box(_hull_root, Vector3( 1.35, 13.4, -14.8), Vector3(0.22, 0.22, 0.30), WorldBuilderUtils.get_mat("beacon_green"), false, false)
+	WorldBuilderUtils.add_box(_hull_root, Vector3( 0.00, 15.6, -13.2), Vector3(0.20, 0.26, 0.20), WorldBuilderUtils.get_mat("beacon_white"), false, false)
+
+	# 3. Underwater Volumetric Bow Floodlight Cone (additive shader cone, 0 SpotLight / 0 OmniLight!)
+	_floodlight_lens_mat = StandardMaterial3D.new()
+	_floodlight_lens_mat.albedo_color = Color(0.75, 0.96, 1.0)
+	_floodlight_lens_mat.emission_enabled = true
+	_floodlight_lens_mat.emission = Color(0.70, 0.95, 1.0)
+	_floodlight_lens_mat.emission_energy_multiplier = 3.5
+	WorldBuilderUtils.add_cylinder(_hull_root, Vector3(0.0, -1.6, -40.7), 0.45, 0.45, 0.22, _floodlight_lens_mat, false, false, 12)
+
+	var cone_shader := Shader.new()
+	cone_shader.code = """
+shader_type spatial;
+render_mode blend_add, depth_draw_never, cull_disabled, unshaded;
+uniform vec4 beam_color : source_color = vec4(0.45, 0.88, 1.0, 0.26);
+void fragment() {
+	float along = clamp(1.0 - UV.y, 0.0, 1.0);
+	float len_fade = pow(along, 1.55) * smoothstep(0.0, 0.07, UV.y);
+	float edge_fade = pow(abs(dot(normalize(NORMAL), normalize(VIEW))), 1.35);
+	ALBEDO = beam_color.rgb;
+	ALPHA = beam_color.a * len_fade * edge_fade;
+}
+"""
+	var cone_mat := ShaderMaterial.new()
+	cone_mat.shader = cone_shader
+	var cone := CylinderMesh.new()
+	cone.top_radius = 0.65
+	cone.bottom_radius = 18.5
+	cone.height = 95.0
+	cone.radial_segments = 18
+	cone.rings = 4
+	cone.cap_top = false
+	cone.cap_bottom = false
+	cone.material = cone_mat
+
+	_floodlight_cone = MeshInstance3D.new()
+	_floodlight_cone.name = "UnderwaterBowFloodlightCone"
+	_floodlight_cone.mesh = cone
+	_floodlight_cone.position = Vector3(0.0, -3.5, -88.2)
+	_floodlight_cone.rotation.x = PI * 0.5 - 0.04
+	_floodlight_cone.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_floodlight_cone.visible = false
+	_hull_root.add_child(_floodlight_cone)
+
+	# 4. Lightweight Acoustic Departure Horn Pulse Ring above sail (reused, zero alloc!)
+	_horn_ring_mat = StandardMaterial3D.new()
+	_horn_ring_mat.albedo_color = Color(0.28, 0.88, 1.0, 0.0)
+	_horn_ring_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_horn_ring_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	_horn_ring_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_horn_ring_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	_horn_ring_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+
+	var ring_mesh := CylinderMesh.new()
+	ring_mesh.top_radius = 4.0
+	ring_mesh.bottom_radius = 4.0
+	ring_mesh.height = 0.35
+	ring_mesh.radial_segments = 24
+	ring_mesh.cap_top = false
+	ring_mesh.cap_bottom = false
+	ring_mesh.material = _horn_ring_mat
+
+	_horn_ring = MeshInstance3D.new()
+	_horn_ring.name = "DepartureHornRing"
+	_horn_ring.mesh = ring_mesh
+	_horn_ring.position = Vector3(0.0, 15.8, -14.3)
+	_horn_ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_horn_ring.visible = false
+	_hull_root.add_child(_horn_ring)
+
+
+func _build_weapon_pools() -> void:
+	# Preallocate 4 reusable VLS supersonic missiles + 2 reusable heavyweight torpedoes (0 runtime alloc!)
+	var m_body := WorldBuilderUtils.get_mat("white_paint")
+	var m_nose := WorldBuilderUtils.get_mat("red_crimson")
+	var m_torp := WorldBuilderUtils.get_mat("navy_steel")
+
+	var flame_mat := StandardMaterial3D.new()
+	flame_mat.albedo_color = Color(1.0, 0.62, 0.16, 0.88)
+	flame_mat.emission_enabled = true
+	flame_mat.emission = Color(1.0, 0.55, 0.12)
+	flame_mat.emission_energy_multiplier = 4.5
+	flame_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	flame_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	flame_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+
+	var bubble_mat := StandardMaterial3D.new()
+	bubble_mat.albedo_color = Color(0.55, 0.94, 1.0, 0.52)
+	bubble_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	bubble_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	bubble_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+
+	for i in range(4):
+		var m_root := Node3D.new()
+		m_root.name = "VLS_Missile_%d" % i
+		m_root.top_level = true
+		m_root.visible = false
+		add_child(m_root)
+		WorldBuilderUtils.add_cylinder(m_root, Vector3(0.0, 0.0, 0.0), 0.26, 0.26, 5.2, m_body, false, false, 10)
+		WorldBuilderUtils.add_cylinder(m_root, Vector3(0.0, 3.1, 0.0), 0.03, 0.26, 1.1, m_nose, false, false, 10)
+		WorldBuilderUtils.add_cylinder(m_root, Vector3(0.0, -4.6, 0.0), 0.12, 0.68, 4.4, flame_mat, false, false, 10)
+		_vls_pool.append({
+			"node": m_root,
+			"active": false,
+			"age": 0.0,
+			"pos": Vector3.ZERO,
+			"dir": Vector3.UP,
+			"horiz_dir": Vector3.FORWARD,
+			"speed": 0.0,
+		})
+
+	for i in range(2):
+		var t_root := Node3D.new()
+		t_root.name = "BowTorpedo_%d" % i
+		t_root.top_level = true
+		t_root.visible = false
+		add_child(t_root)
+		var cyl := WorldBuilderUtils.add_cylinder(t_root, Vector3(0.0, 0.0, 0.0), 0.27, 0.27, 6.2, m_torp, false, false, 10)
+		cyl.rotation.x = PI * 0.5
+		var tip := WorldBuilderUtils.add_cylinder(t_root, Vector3(0.0, 0.0, -3.45), 0.05, 0.27, 0.75, m_nose, false, false, 10)
+		tip.rotation.x = -PI * 0.5
+		var wake := WorldBuilderUtils.add_cylinder(t_root, Vector3(0.0, 0.0, 9.2), 0.16, 0.72, 12.4, bubble_mat, false, false, 10)
+		wake.rotation.x = -PI * 0.5
+		_torp_pool.append({
+			"node": t_root,
+			"active": false,
+			"age": 0.0,
+			"pos": Vector3.ZERO,
+			"dir": Vector3.FORWARD,
+			"speed": 34.0,
+		})
+
+
+func _build_cameras() -> void:
+	_chase_pivot = Node3D.new()
+	_chase_pivot.name = "SubChasePivot"
+	_chase_pivot.position = Vector3(0.0, 12.0, -4.0)
+	add_child(_chase_pivot)
+
+	_chase_cam = Camera3D.new()
+	_chase_cam.name = "SubChaseCamera"
+	_chase_cam.fov = 66.0
+	_chase_cam.far = 9500.0
+	_chase_cam.position = Vector3(0.0, 14.0, 62.0)
+	_chase_cam.rotation.x = -0.18
+	_chase_pivot.add_child(_chase_cam)
+
+	_periscope_cam = Camera3D.new()
+	_periscope_cam.name = "PeriscopeCamera"
+	_periscope_cam.fov = 48.0
+	_periscope_cam.far = 9500.0
+	_periscope_cam.position = Vector3(0.0, 4.6, -0.55)
+	_periscope_mast.add_child(_periscope_cam)
+
+
+func _unhandled_key_input(event: InputEvent) -> void:
+	if not _is_controlling:
+		return
+	if event is InputEventKey and event.pressed and not event.echo:
+		if event.keycode == KEY_V:
+			trigger_action("periscope")
+		elif event.keycode == KEY_F or event.keycode == KEY_SPACE:
+			trigger_action("vls")
+		elif event.keycode == KEY_L:
+			trigger_action("floodlight")
+		elif event.keycode == KEY_P:
+			trigger_action("autopilot")
+
+
+func _physics_process(delta: float) -> void:
+	_anim_t += delta
+
+	var throttle := 0.0
+	var steer_in := 0.0
+	var manual_override := false
+
+	if _is_controlling:
+		var kb_fwd := float(Input.is_key_pressed(KEY_W) or Input.is_key_pressed(KEY_UP)) \
+			- float(Input.is_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN))
+		var kb_steer := float(Input.is_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT)) \
+			- float(Input.is_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT))
+		var kb_depth := float(Input.is_key_pressed(KEY_C) or Input.is_key_pressed(KEY_PAGEDOWN)) \
+			- float(Input.is_key_pressed(KEY_Q) or Input.is_key_pressed(KEY_PAGEUP))
+
+		if absf(kb_fwd) > 0.01 or absf(kb_steer) > 0.01:
+			throttle = kb_fwd
+			steer_in = kb_steer
+			manual_override = true
+		elif _touch_move.length_squared() > 0.0025:
+			throttle = clampf(-_touch_move.y, -1.0, 1.0)
+			steer_in = clampf(_touch_move.x, -1.0, 1.0)
+			manual_override = true
+
+		if absf(kb_depth) > 0.01:
+			_target_depth = clampf(_target_depth + kb_depth * 18.0 * delta, 0.0, MAX_DEPTH_M)
+			manual_override = true
+
+		if manual_override and autopilot_mission:
+			autopilot_mission = false
+			_ap_phase = 0
+			submarine_announcement.emit("Chỉ Huy Trưởng tiếp quản quyền lái SSN-189 trực tiếp.")
+
+	if autopilot_mission:
+		_step_ai_autopilot(delta)
+	else:
+		_step_manual_dynamics(delta, throttle, steer_in)
+
+	_step_ballast_and_reactor(delta, throttle)
+	_sync_transform_and_wake(delta)
+	_update_subsystems(delta)
+	_update_weapons(delta)
+	_update_cameras(delta)
+
+
+func _step_manual_dynamics(delta: float, throttle: float, steer_in: float) -> void:
+	var target_spd := 0.0
+	if throttle > 0.02:
+		target_spd = throttle * MAX_FORWARD_MPS
+	elif throttle < -0.02:
+		target_spd = throttle * MAX_REVERSE_MPS
+
+	var accel := 3.6 if absf(target_spd) > absf(_speed_mps) else 2.8
+	if not _is_controlling and absf(throttle) < 0.01:
+		accel = 2.0
+	_speed_mps = move_toward(_speed_mps, target_spd, accel * delta)
+
+	_rudder = lerpf(_rudder, clampf(steer_in, -1.0, 1.0), clampf(delta * 4.5, 0.0, 1.0))
+
+	# Smooth submarine helm turn rate
+	var spd_norm := clampf(absf(_speed_mps) / MAX_FORWARD_MPS, 0.0, 1.0)
+	var turn_rate := 0.22 + spd_norm * 0.42
+	if absf(_speed_mps) > 0.12 or absf(throttle) > 0.08:
+		var dir_sign := -1.0 if _speed_mps < -0.2 else 1.0
+		_yaw = wrapf(_yaw - _rudder * turn_rate * dir_sign * delta, -PI, PI)
+
+	var fwd := Vector3(-sin(_yaw), 0.0, -cos(_yaw))
+	var next_xz := Vector2(global_position.x + fwd.x * _speed_mps * delta, global_position.z + fwd.z * _speed_mps * delta)
+	var safe_xz := _resolve_nav_boundaries(Vector2(global_position.x, global_position.z), next_xz)
+	global_position.x = safe_xz.x
+	global_position.z = safe_xz.y
+
+
+func _step_ai_autopilot(delta: float) -> void:
+	if _ap_phase == 1:
+		# Departure horn & ballast check pause (2.0 seconds before slipping lines)
+		_ap_timer += delta
+		_speed_mps = move_toward(_speed_mps, 0.0, 3.0 * delta)
+		_target_depth = 0.0
+		if _ap_timer >= 2.0:
+			_ap_phase = 2
+			_ap_wp_idx = 0
+			submarine_announcement.emit("SSN-189 Bạch Đằng rời Quân Cảng, bắt đầu hải trình tuần tra Trường Sa!")
+		return
+
+	if _ap_phase == 2:
+		var cur := Vector2(global_position.x, global_position.z)
+		var wp := PATROL_WAYPOINTS[_ap_wp_idx]
+		var to_wp := wp - cur
+		var dist := to_wp.length()
+
+		# Keep surfaced near berth & showcase shallow trim offshore so visible from island
+		if _ap_wp_idx >= 2 and _ap_wp_idx <= 3:
+			_target_depth = 2.0
+		else:
+			_target_depth = 0.0
+
+		var reach_r := 18.0 if _ap_wp_idx < PATROL_WAYPOINTS.size() - 1 else 6.0
+		if dist < reach_r:
+			_ap_wp_idx += 1
+			if _ap_wp_idx == 2:
+				submarine_announcement.emit("SSN-189 tiến ra vùng biển Đông Nam tuần tra cảnh giới chủ quyền.")
+			elif _ap_wp_idx == 5:
+				submarine_announcement.emit("SSN-189 hoàn thành vòng tuần tra, đang hành trình về Quân Cảng.")
+			if _ap_wp_idx >= PATROL_WAYPOINTS.size():
+				_ap_phase = 3
+				return
+			wp = PATROL_WAYPOINTS[_ap_wp_idx]
+			to_wp = wp - cur
+			dist = to_wp.length()
+
+		var desired_yaw := atan2(-to_wp.x, -to_wp.y)
+		var yaw_err := angle_difference(_yaw, desired_yaw)
+		_rudder = clampf(-yaw_err * 1.1, -1.0, 1.0)
+		_yaw = wrapf(_yaw + clampf(yaw_err, -0.52 * delta, 0.52 * delta), -PI, PI)
+
+		var cruise_spd := 11.5 if _ap_wp_idx < 6 else clampf(dist * 0.25, 3.2, 8.5)
+		if absf(yaw_err) > 0.85:
+			cruise_spd *= 0.45
+		_speed_mps = move_toward(_speed_mps, cruise_spd, 3.2 * delta)
+
+		var fwd := Vector3(-sin(_yaw), 0.0, -cos(_yaw))
+		var next_xz := cur + Vector2(fwd.x, fwd.z) * _speed_mps * delta
+		var safe_xz := _resolve_nav_boundaries(cur, next_xz)
+		global_position.x = safe_xz.x
+		global_position.z = safe_xz.y
+		return
+
+	if _ap_phase == 3:
+		# Smooth final mooring alignment back to exact Naval Pier berth (68.0, 0.0, 18.0)
+		_target_depth = 0.0
+		global_position.x = lerpf(global_position.x, BERTH_POS.x, clampf(delta * 1.8, 0.0, 1.0))
+		global_position.z = lerpf(global_position.z, BERTH_POS.z, clampf(delta * 1.8, 0.0, 1.0))
+		_yaw = lerp_angle(_yaw, BERTH_YAW, clampf(delta * 2.0, 0.0, 1.0))
+		_speed_mps = move_toward(_speed_mps, 0.0, 4.0 * delta)
+		_rudder = lerpf(_rudder, 0.0, clampf(delta * 4.0, 0.0, 1.0))
+
+		var d_berth := Vector2(global_position.x - BERTH_POS.x, global_position.z - BERTH_POS.z).length()
+		if d_berth < 0.45 and absf(angle_difference(_yaw, BERTH_YAW)) < 0.03 and _current_depth < 0.25:
+			global_position.x = BERTH_POS.x
+			global_position.z = BERTH_POS.z
+			_yaw = BERTH_YAW
+			_speed_mps = 0.0
+			_current_depth = 0.0
+			autopilot_mission = false
+			_ap_phase = 0
+			submarine_announcement.emit("SSN-189 Bạch Đằng đã cập cầu cảng Quân Cảng an toàn, cố định dây neo.")
+
+
+func _step_ballast_and_reactor(delta: float, throttle: float) -> void:
+	# Prevent deep diving directly over shallow coastal shelf near Truong Sa piers
+	var island_t: float = _ocean_physics.get_normalized_island_t(global_position.x, global_position.z) if _ocean_physics != null else 2.0
+	var max_safe_depth := MAX_DEPTH_M
+	if island_t < 1.38:
+		max_safe_depth = clampf((island_t - 1.12) * 140.0, 0.0, 28.0)
+	var clamped_target := clampf(_target_depth, 0.0, max_safe_depth)
+
+	var dive_rate := 4.4 + clampf(absf(_speed_mps) / MAX_FORWARD_MPS, 0.0, 1.0) * 5.6
+	_current_depth = move_toward(_current_depth, clamped_target, dive_rate * delta)
+
+	# Smooth PWR nuclear reactor output % responding to propulsion, ballast pumps & autopilot
+	var spd_load := (absf(_speed_mps) / MAX_FORWARD_MPS) * 66.0
+	var throt_load := absf(throttle) * 14.0
+	var dive_load := 12.0 if absf(clamped_target - _current_depth) > 0.6 else 0.0
+	var target_pwr := clampf(18.0 + spd_load + throt_load + dive_load, 18.0, 100.0)
+	_reactor_power_pct = lerpf(_reactor_power_pct, target_pwr, clampf(delta * 2.2, 0.0, 1.0))
+
+
+func _resolve_nav_boundaries(prev_xz: Vector2, next_xz: Vector2) -> Vector2:
+	var p := next_xz
+	# 1. Keep clear of Truong Sa island reef & shelf (t < 1.16)
+	if _ocean_physics != null:
+		var island_t: float = _ocean_physics.get_normalized_island_t(p.x, p.y)
+		if island_t < 1.16:
+			var island_c: Vector2 = _ocean_physics.ISLAND_CENTER
+			var rel := p - island_c
+			var ang := atan2(rel.y, rel.x)
+			var min_r: float = _ocean_physics.truong_sa_shore_radius(ang) * 1.165
+			p = island_c + rel.normalized() * min_r
+
+	# 2. Keep hull (beam ~12m) cleanly south/clear of Main Naval Pier, East Dockyard & SE Breakwater
+	# Main Naval Pier [10..126, -10..6] -> keep z >= 15.5 when x in [2..134]
+	p = _push_out_rect(p, 2.0, 134.0, -18.0, 15.5)
+	# East Dockyard + HQ-377 berth [124..226, -18..22]
+	p = _push_out_rect(p, 124.0, 226.0, -20.0, 24.0)
+	# SE Breakwater [216..244, -18..44]
+	p = _push_out_rect(p, 214.0, 244.0, -20.0, 44.0)
+	# Mainland Port [-118..-12, -56..-22]
+	p = _push_out_rect(p, -118.0, -12.0, -56.0, -22.0)
+	# SW Fishing Lock [-298..-138, -144..-30]
+	p = _push_out_rect(p, -298.0, -138.0, -144.0, -30.0)
+
+	# 3. Keep clear of DK1/15 offshore pilings (radius 48m around (1555, 1315))
+	var dk_rel := p - DK1_CENTER
+	var dk_dist := dk_rel.length()
+	if dk_dist < 48.0 and dk_dist > 0.001:
+		p = DK1_CENTER + (dk_rel / dk_dist) * 48.0
+
+	# 4. World outer patrol limit (3400m)
+	var r := p.length()
+	if r > 3400.0:
+		p = p * (3400.0 / r)
+
+	if p.distance_squared_to(next_xz) > 0.005:
+		var moved := p.distance_to(prev_xz)
+		if moved < 0.02:
+			_speed_mps *= 0.72
+	return p
+
+
+func _push_out_rect(p: Vector2, x0: float, x1: float, z0: float, z1: float) -> Vector2:
+	if p.x > x0 and p.x < x1 and p.y > z0 and p.y < z1:
+		var dl := p.x - x0
+		var dr := x1 - p.x
+		var dn := p.y - z0
+		var ds := z1 - p.y
+		var m := minf(minf(dl, dr), minf(dn, ds))
+		if m == dl:
+			return Vector2(x0, p.y)
+		elif m == dr:
+			return Vector2(x1, p.y)
+		elif m == dn:
+			return Vector2(p.x, z0)
+		else:
+			return Vector2(p.x, z1)
+	return p
+
+
+func _sync_transform_and_wake(delta: float) -> void:
+	var wx := global_position.x
+	var wz := global_position.z
+	var surf_factor := clampf(1.0 - _current_depth / 12.0, 0.0, 1.0)
+	var wy: float = (_ocean_physics.sample_wave_height(wx, wz) if _ocean_physics != null else 0.0) * surf_factor
+	var wn: Vector3 = _ocean_physics.sample_wave_normal(wx, wz) if _ocean_physics != null else Vector3.UP
+
+	global_position.y = wy - _current_depth
+
+	var fwd := Vector3(-sin(_yaw), 0.0, -cos(_yaw))
+	var right := Vector3(cos(_yaw), 0.0, -sin(_yaw))
+	var wave_pitch := clampf(-wn.dot(fwd) * 0.28 * surf_factor, -0.06, 0.06)
+	var wave_roll := clampf(wn.dot(right) * 0.28 * surf_factor, -0.06, 0.06)
+
+	# Hydroplane dive/surface pitch & turning bank roll
+	var depth_diff := _target_depth - _current_depth
+	var dive_pitch := clampf(-depth_diff * 0.032, -0.28, 0.28)
+	var spd_norm := clampf(absf(_speed_mps) / MAX_FORWARD_MPS, 0.0, 1.0)
+	var turn_roll := _rudder * spd_norm * 0.12
+
+	_pitch_rad = lerpf(_pitch_rad, wave_pitch + dive_pitch, clampf(delta * 3.5, 0.0, 1.0))
+	_roll_rad = lerpf(_roll_rad, wave_roll + turn_roll, clampf(delta * 3.5, 0.0, 1.0))
+
+	rotation.y = _yaw
+	if _hull_root != null:
+		_hull_root.rotation.x = _pitch_rad
+		_hull_root.rotation.z = _roll_rad
+
+	# Live Ocean Shader Kelvin V-wake telemetry (fades out cleanly when diving!)
+	if _game_state != null:
+		_game_state.sub_pos = Vector2(wx, wz)
+		_game_state.sub_dir = Vector2(fwd.x, fwd.z).normalized()
+		_game_state.sub_speed = absf(_speed_mps)
+		_game_state.sub_surf = surf_factor
+
+
+func _update_subsystems(delta: float) -> void:
+	# 1. Telescoping periscope mast extension & smooth azimuth pan
+	var desired_ext := 1.0 if _periscope_mode else 0.0
+	_periscope_ext = lerpf(_periscope_ext, desired_ext, clampf(delta * 3.2, 0.0, 1.0))
+	if _periscope_mast != null:
+		_periscope_mast.position.y = lerpf(12.2, 16.4, _periscope_ext)
+		_periscope_mast.rotation.y = _periscope_yaw
+
+	# 2. Underwater Volumetric Bow Floodlight Cone (auto on when submerged > 6m or night, overrideable!)
+	var nf: float = _game_state.night_factor if _game_state != null else 0.0
+	var auto_on := _current_depth > 6.0 or nf > 0.55
+	var flood_on := (_floodlight_manual == 1) or (_floodlight_manual == 0 and auto_on)
+	if _floodlight_cone != null:
+		_floodlight_cone.visible = flood_on
+	if _floodlight_lens_mat != null:
+		_floodlight_lens_mat.emission_energy_multiplier = 4.2 if flood_on else 0.2
+
+	# 3. Departure horn acoustic pulse ring animation
+	if _horn_pulse_t > 0.0:
+		_horn_pulse_t = maxf(0.0, _horn_pulse_t - delta)
+		var u := 1.0 - (_horn_pulse_t / 2.2)
+		if _horn_ring != null:
+			_horn_ring.visible = _horn_pulse_t > 0.01
+			var s := 1.0 + u * 8.5
+			_horn_ring.scale = Vector3(s, 1.0 + u * 2.0, s)
+		if _horn_ring_mat != null:
+			_horn_ring_mat.albedo_color.a = (1.0 - u) * 0.65
+	elif _horn_ring != null and _horn_ring.visible:
+		_horn_ring.visible = false
+
+
+func _update_weapons(delta: float) -> void:
+	# Update active VLS cruise missiles (vertical breach -> smooth pitchover -> supersonic cruise)
+	for entry in _vls_pool:
+		if not entry["active"]:
+			continue
+		var age: float = entry["age"] + delta
+		entry["age"] = age
+		var node: Node3D = entry["node"]
+		if age >= 6.5:
+			entry["active"] = false
+			node.visible = false
+			continue
+
+		var pos: Vector3 = entry["pos"]
+		var hdir: Vector3 = entry["horiz_dir"]
+		var dir: Vector3 = Vector3.UP
+		if age < 1.35:
+			dir = Vector3.UP
+			entry["speed"] = lerpf(18.0, 58.0, age / 1.35)
+		else:
+			var t := clampf((age - 1.35) / 1.45, 0.0, 1.0)
+			dir = Vector3.UP.lerp((hdir + Vector3(0.0, 0.24, 0.0)).normalized(), t).normalized()
+			entry["speed"] = minf(185.0, float(entry["speed"]) + 65.0 * delta)
+
+		pos += dir * float(entry["speed"]) * delta
+		entry["pos"] = pos
+		entry["dir"] = dir
+		node.global_position = pos
+		# Cylinder mesh points along +Y, align +Y with velocity vector `dir`
+		var up_axis := dir.normalized()
+		var side_ref := Vector3.RIGHT if absf(up_axis.x) < 0.9 else Vector3.FORWARD
+		var x_axis := side_ref.cross(up_axis).normalized()
+		var z_axis := x_axis.cross(up_axis).normalized()
+		node.basis = Basis(x_axis, up_axis, z_axis)
+
+	# Update active heavyweight bow torpedoes
+	for entry in _torp_pool:
+		if not entry["active"]:
+			continue
+		var age: float = entry["age"] + delta
+		entry["age"] = age
+		var node: Node3D = entry["node"]
+		if age >= 6.0:
+			entry["active"] = false
+			node.visible = false
+			continue
+		var pos: Vector3 = entry["pos"]
+		var dir: Vector3 = entry["dir"]
+		pos += dir * float(entry["speed"]) * delta
+		entry["pos"] = pos
+		node.global_position = pos
+
+
+func _update_cameras(delta: float) -> void:
+	if _chase_pivot != null:
+		if _is_controlling and not _periscope_mode and absf(_speed_mps) > 1.5:
+			_orbit_yaw = lerpf(_orbit_yaw, 0.0, clampf(delta * 0.35, 0.0, 1.0))
+		_chase_pivot.rotation.y = _orbit_yaw
+		_chase_pivot.rotation.x = clampf(_orbit_pitch, -0.58, 0.32)
+	if _periscope_cam != null:
+		_periscope_cam.rotation.x = clampf(_periscope_pitch, -0.35, 0.35)
+
+
+# ==============================================================================
+# PUBLIC TACTICAL & AI XO AUTOPILOT APIs (callable from Island, HUD, or Aboard!)
+# ==============================================================================
+func start_autopilot_patrol() -> void:
+	autopilot_mission = true
+	_ap_phase = 1
+	_ap_wp_idx = 0
+	_ap_timer = 0.0
+	_horn_pulse_t = 2.2
+	submarine_announcement.emit("Phó Thuyền Trưởng AI: Kéo còi rời bến! SSN-189 Bạch Đằng chuẩn bị xuất kích tuần tra!")
+
+
+func recall_to_berth() -> void:
+	autopilot_mission = true
+	_ap_phase = 2
+	# Route straight to the nearest return approach waypoint to avoid cutting across island/piers
+	var cur := Vector2(global_position.x, global_position.z)
+	if cur.distance_to(Vector2(BERTH_POS.x, BERTH_POS.z)) < 58.0:
+		_ap_phase = 3
+	elif cur.x > 170.0:
+		_ap_wp_idx = 4
+	else:
+		_ap_wp_idx = 5
+	submarine_announcement.emit("Phó Thuyền Trưởng AI: Nhận lệnh thu hồi! SSN-189 đang quay về cầu cảng Quân Cảng.")
+
+
+func is_autopilot_active() -> bool:
+	return autopilot_mission
+
+
+func launch_vls() -> void:
+	var entry := _vls_pool[_vls_next_idx]
+	_vls_next_idx = (_vls_next_idx + 1) % _vls_pool.size()
+	var tube_z := -2.0 + float(_vls_next_idx) * 2.2
+	var launch_pos := _hull_root.to_global(Vector3(0.0, 3.2, tube_z))
+	var fwd := Vector3(-sin(_yaw), 0.0, -cos(_yaw)).normalized()
+
+	var node: Node3D = entry["node"]
+	entry["active"] = true
+	entry["age"] = 0.0
+	entry["pos"] = launch_pos
+	entry["dir"] = Vector3.UP
+	entry["horiz_dir"] = fwd
+	entry["speed"] = 20.0
+	node.global_position = launch_pos
+	node.basis = Basis.IDENTITY
+	node.visible = true
+	submarine_announcement.emit("Phóng tên lửa hành trình từ giếng phóng thẳng đứng VLS!")
+
+
+func launch_torpedo() -> void:
+	var entry := _torp_pool[_torp_next_idx]
+	_torp_next_idx = (_torp_next_idx + 1) % _torp_pool.size()
+	var side_x := -1.8 if (_torp_next_idx % 2 == 0) else 1.8
+	var launch_pos := _hull_root.to_global(Vector3(side_x, -2.5, -39.5))
+	var fwd := (-_hull_root.global_transform.basis.z).normalized()
+
+	var node: Node3D = entry["node"]
+	entry["active"] = true
+	entry["age"] = 0.0
+	entry["pos"] = launch_pos
+	entry["dir"] = fwd
+	entry["speed"] = 36.0
+	node.global_position = launch_pos
+	node.look_at(launch_pos + fwd * 20.0, Vector3.UP)
+	node.visible = true
+	submarine_announcement.emit("Phóng ngư lôi hạng nặng từ ống phóng mũi tàu!")
+
+
+# ==============================================================================
+# SHARED VEHICLE CONTRACT (group: "interactable_vehicles")
+# ==============================================================================
+func get_interact_prompt() -> String:
+	return "[E] Chỉ Huy Tàu Ngầm SSN-189 Bạch Đằng"
+
+
+func get_interact_world_pos() -> Vector3:
+	var dist_berth := Vector2(global_position.x - BERTH_POS.x, global_position.z - BERTH_POS.z).length()
+	if dist_berth < 28.0 and _current_depth < 6.0:
+		return PIER_INTERACT_POS
+	return global_position + Vector3(0.0, 6.0, 0.0)
+
+
+func get_interact_radius() -> float:
+	return 22.0
+
+
+func enter_vehicle(player: Node3D) -> void:
+	_player_ref = player
+	_is_controlling = true
+	_touch_move = Vector2.ZERO
+	_orbit_yaw = 0.0
+	_orbit_pitch = -0.18
+	_apply_active_camera()
+
+
+func exit_vehicle() -> Vector3:
+	_is_controlling = false
+	_touch_move = Vector2.ZERO
+	_periscope_mode = false
+	if _chase_cam != null:
+		_chase_cam.current = false
+	if _periscope_cam != null:
+		_periscope_cam.current = false
+	_player_ref = null
+
+	var pos2 := Vector2(global_position.x, global_position.z)
+	if pos2.distance_to(Vector2(BERTH_POS.x, BERTH_POS.z)) < 55.0:
+		return PIER_EXIT_POS
+	if pos2.x >= 8.0 and pos2.x <= 128.0 and pos2.y >= -20.0 and pos2.y <= 35.0:
+		return Vector3(clampf(pos2.x, 18.0, 120.0), 3.05, 2.0)
+	if pos2.x >= -114.0 and pos2.x <= -14.0 and pos2.y >= -58.0 and pos2.y <= 15.0:
+		return Vector3(clampf(pos2.x, -102.0, -24.0), 3.05, -36.0)
+	if pos2.distance_to(DK1_CENTER) < 75.0:
+		return Vector3(DK1_CENTER.x, 12.5, DK1_CENTER.y - 4.0)
+	return PIER_EXIT_POS
+
+
+func is_player_controlling() -> bool:
+	return _is_controlling
+
+
+func set_touch_input(move_vec: Vector2, look_delta: Vector2) -> void:
+	_touch_move = move_vec.limit_length(1.0)
+	if look_delta.length_squared() > 0.0001:
+		if _periscope_mode:
+			_periscope_yaw = wrapf(_periscope_yaw - look_delta.x * 0.0045, -PI, PI)
+			_periscope_pitch = clampf(_periscope_pitch - look_delta.y * 0.0038, -0.35, 0.35)
+		else:
+			_orbit_yaw = wrapf(_orbit_yaw - look_delta.x * 0.0052, -PI, PI)
+			_orbit_pitch = clampf(_orbit_pitch - look_delta.y * 0.0042, -0.58, 0.32)
+
+
+func get_hud_telemetry() -> String:
+	var knots := absf(_speed_mps) * MPS_TO_KNOTS
+	var fwd := Vector2(-sin(_yaw), -cos(_yaw))
+	var hdg := int(round(fposmod(rad_to_deg(atan2(fwd.x, -fwd.y)), 360.0))) % 360
+	var mode_tag := "AI TUẦN TRA" if autopilot_mission else ("KÍNH TIỀM VỌNG" if _periscope_mode else "CHỈ HUY")
+	return "SSN-189 Bạch Đằng · %.1f kt · Sâu %.0fm · PWR %d%% · HDG %03d° · %s" % [
+		knots,
+		_current_depth,
+		int(round(_reactor_power_pct)),
+		hdg,
+		mode_tag,
+	]
+
+
+func get_action_buttons() -> Array[Dictionary]:
+	return _action_buttons
+
+
+func trigger_action(action_id: String) -> void:
+	match action_id:
+		"dive":
+			if autopilot_mission:
+				autopilot_mission = false
+				_ap_phase = 0
+			_target_depth = clampf(_target_depth + 25.0, 0.0, MAX_DEPTH_M)
+			submarine_announcement.emit("Bơm két dằn: Lặn xuống độ sâu mục tiêu -%.0fm!" % _target_depth)
+		"surface":
+			if autopilot_mission:
+				autopilot_mission = false
+				_ap_phase = 0
+			_target_depth = 0.0
+			submarine_announcement.emit("Xả khí nén két dằn: Nổi lên mặt nước!")
+		"periscope":
+			_periscope_mode = not _periscope_mode
+			if _periscope_mode:
+				_periscope_yaw = 0.0
+				_periscope_pitch = 0.0
+				if _current_depth > 18.0:
+					_target_depth = 12.5
+				submarine_announcement.emit("Nâng kính tiềm vọng quang điện tử!")
+			_apply_active_camera()
+		"vls":
+			if _current_depth > 35.0:
+				launch_torpedo()
+			else:
+				launch_vls()
+		"floodlight":
+			if _floodlight_manual == 1:
+				_floodlight_manual = -1
+			else:
+				_floodlight_manual = 1
+		"autopilot":
+			if autopilot_mission:
+				recall_to_berth()
+			else:
+				start_autopilot_patrol()
+
+
+func _apply_active_camera() -> void:
+	if not _is_controlling:
+		return
+	if _chase_cam != null:
+		_chase_cam.current = not _periscope_mode
+	if _periscope_cam != null:
+		_periscope_cam.current = _periscope_mode

@@ -1,16 +1,11 @@
 extends Node3D
 class_name NavalDockyard
 
-## Main Naval Pier x in [10,126], z in [-10,6] (SSN-189 at (68,18), CQ-01 at (106,-16.5) clear NE)
+## Main Naval Pier x in [10,126], z in [-10,6] (live SSN189Submarine at (68,18), CQBoat at (106,-16.5) clear NE)
 ## + East Maintenance Dockyard x in [126,224], z in [-14,4] + SE Breakwater + Crane + Vaulted Workshop.
-
-const SUB_BERTH := Vector2(68.0, 18.0)
-const CQ_BERTH := Vector2(106.0, -16.5)
 
 var occluder_boxes: Array[AABB] = []
 
-var _sub_anchor: Node3D = null
-var _cq_anchor: Node3D = null
 var _crane_boom: Node3D = null
 var _anim_t: float = 0.0
 
@@ -19,35 +14,10 @@ func _ready() -> void:
 	_build_main_pier_and_east_dockyard()
 	_build_se_breakwater_and_tetrapods()
 	_build_crane_and_workshop()
-	_build_moored_vessels()
 
 
 func _process(delta: float) -> void:
 	_anim_t += delta
-
-	# Sync moored SSN-189 with exact 6-wave Gerstner ocean height & normal (zero alloc)
-	if _sub_anchor != null:
-		var wy := OceanPhysics.sample_wave_height(SUB_BERTH.x, SUB_BERTH.y)
-		var wn := OceanPhysics.sample_wave_normal(SUB_BERTH.x, SUB_BERTH.y)
-		_sub_anchor.position.y = wy
-		_sub_anchor.rotation.x = clampf(wn.z * 0.28, -0.05, 0.05)
-		_sub_anchor.rotation.z = clampf(-wn.x * 0.28, -0.05, 0.05)
-		GameState.sub_pos = SUB_BERTH
-		GameState.sub_dir = Vector2(1.0, 0.0)
-		GameState.sub_speed = 0.0
-		GameState.sub_surf = 1.0
-
-	# Sync moored CQ-01 patrol boat with 6-wave Gerstner surface
-	if _cq_anchor != null:
-		var cy := OceanPhysics.sample_wave_height(CQ_BERTH.x, CQ_BERTH.y)
-		var cn := OceanPhysics.sample_wave_normal(CQ_BERTH.x, CQ_BERTH.y)
-		_cq_anchor.position.y = cy
-		_cq_anchor.rotation.x = clampf(cn.z * 0.55, -0.14, 0.14)
-		_cq_anchor.rotation.z = clampf(-cn.x * 0.55, -0.14, 0.14)
-		GameState.aux_pos = CQ_BERTH
-		GameState.aux_dir = Vector2(0.707, -0.707)
-		GameState.aux_speed = 0.0
-
 	if _crane_boom != null:
 		_crane_boom.rotation.y = sin(_anim_t * 0.18) * 0.55
 
@@ -184,40 +154,3 @@ func _build_crane_and_workshop() -> void:
 	vault.scale = Vector3(0.65, 1.0, 1.0)
 	shop.add_child(vault)
 	occluder_boxes.append(AABB(Vector3(185.0, py, -13.5), Vector3(26.0, 8.0, 10.0)))
-
-
-func _build_moored_vessels() -> void:
-	# 1. SSN-189 Bach Dang Submarine (TauNgam.glb) moored at (68, 0, 18)
-	_sub_anchor = Node3D.new()
-	_sub_anchor.name = "SSN189Berth"
-	_sub_anchor.position = Vector3(SUB_BERTH.x, 0.0, SUB_BERTH.y)
-	add_child(_sub_anchor)
-
-	var sub_packed := load("res://assets/models/TauNgam.glb") as PackedScene
-	if sub_packed != null:
-		var sub_inst := sub_packed.instantiate() as Node3D
-		sub_inst.name = "TauNgamModel"
-		_sub_anchor.add_child(sub_inst)
-		WorldBuilderUtils.normalize_ship_glb(sub_inst, 82.0, -8.6, 0.0, 0.0)
-
-	# 2. CQ-01 High-Speed Patrol Boat moored cleanly at (106, 0, -16.5), bow facing open NE (+X/-Z)
-	_cq_anchor = Node3D.new()
-	_cq_anchor.name = "CQ01Berth"
-	_cq_anchor.position = Vector3(CQ_BERTH.x, 0.0, CQ_BERTH.y)
-	_cq_anchor.rotation.y = -PI * 0.25
-	add_child(_cq_anchor)
-
-	var m_white := WorldBuilderUtils.get_mat("white_paint")
-	var m_navy := WorldBuilderUtils.get_mat("navy_steel")
-	var m_red := WorldBuilderUtils.get_mat("red_crimson")
-	var m_glass := WorldBuilderUtils.get_mat("glass_navy")
-	var m_rubber := WorldBuilderUtils.get_mat("rubber_black")
-
-	WorldBuilderUtils.add_box(_cq_anchor, Vector3(0, 0.35, 0), Vector3(2.8, 0.9, 8.4), m_white, false, false)
-	WorldBuilderUtils.add_box(_cq_anchor, Vector3(0, 0.65, -0.4), Vector3(3.1, 0.38, 8.8), m_rubber, false, false)
-	WorldBuilderUtils.add_box(_cq_anchor, Vector3(0, 0.55, -2.5), Vector3(2.88, 0.22, 1.2), m_red, false, false)
-	WorldBuilderUtils.add_box(_cq_anchor, Vector3(0, 1.35, 0.4), Vector3(1.9, 1.15, 2.8), m_navy, false, false)
-	WorldBuilderUtils.add_box(_cq_anchor, Vector3(0, 1.50, -1.04), Vector3(1.7, 0.65, 0.08), m_glass, false, false)
-	# Twin outboard engines at stern
-	WorldBuilderUtils.add_box(_cq_anchor, Vector3(-0.55, 0.55, 4.45), Vector3(0.42, 1.1, 0.62), m_rubber, false, false)
-	WorldBuilderUtils.add_box(_cq_anchor, Vector3( 0.55, 0.55, 4.45), Vector3(0.42, 1.1, 0.62), m_rubber, false, false)

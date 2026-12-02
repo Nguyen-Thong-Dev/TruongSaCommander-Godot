@@ -1,0 +1,746 @@
+extends Node3D
+class_name CQBoat
+
+## Xuong CQ-01 High-Speed Naval Patrol RIB Craft (Metal iOS 60 FPS)
+## - Moored cleanly at (106.0, 0.0, -17.6) with bow facing open NE (+X/-Z, yaw = -PI/4)
+## - High-detail CQ01_Boat.glb V-hull + continuous RIB collar + transparent glass cabin
+## - Emissive cyan dashboard gauges, rotating mini-radar bar, flashing blue beacon (0 dynamic lights!)
+## - Articulated twin outboard engines pivoting with steering + spinning 3-blade propellers
+## - Exact 6-wave Gerstner buoyancy + dynamic foam wake + GameState.aux_* Kelvin V-wake telemetry
+## - Smooth obstacle avoidance keeping clear of Truong Sa island, piers, breakwaters & DK1 pilings
+
+signal boat_announcement(msg: String)
+
+const BERTH_POS := Vector3(106.0, 0.0, -17.6)
+const BERTH_YAW: float = -PI * 0.25
+const PIER_INTERACT_POS := Vector3(106.0, 2.85, -9.5)
+const PIER_EXIT_POS := Vector3(106.0, 3.05, -7.5)
+const DK1_CENTER := Vector2(1555.0, 1315.0)
+const MAX_FORWARD_MPS: float = 18.5  # ~36 knots planing speed
+const MAX_REVERSE_MPS: float = 5.5
+const MPS_TO_KNOTS: float = 1.94384
+
+var _is_controlling: bool = false
+var _player_ref: Node3D = null
+var _camera_mode: int = 0  # 0 = 3rd-person chase, 1 = 1st-person cabin helm
+var _beacon_enabled: bool = true
+var _auto_docking: bool = false
+
+var _yaw: float = BERTH_YAW
+var _speed_mps: float = 0.0
+var _steer_angle: float = 0.0
+var _pitch_rad: float = 0.0
+var _roll_rad: float = 0.0
+var _prop_spin_rad: float = 0.0
+var _anim_t: float = 0.0
+
+var _touch_move: Vector2 = Vector2.ZERO
+var _orbit_yaw: float = 0.0
+var _orbit_pitch: float = -0.18
+
+var _hull_root: Node3D = null
+var _game_state: Node = null
+var _ocean_physics: Node = null
+var _radar_bar: Node3D = null
+var _beacon_mat: StandardMaterial3D = null
+var _beacon_halo: MeshInstance3D = null
+var _port_engine: Node3D = null
+var _stbd_engine: Node3D = null
+var _port_prop: Node3D = null
+var _stbd_prop: Node3D = null
+var _wake_root: Node3D = null
+var _wake_mat: StandardMaterial3D = null
+var _bow_spray_l: MeshInstance3D = null
+var _bow_spray_r: MeshInstance3D = null
+var _dash_gauge_mat: StandardMaterial3D = null
+
+var _chase_pivot: Node3D = null
+var _chase_cam: Camera3D = null
+var _cabin_cam: Camera3D = null
+
+# Preallocated reusable action button list (zero allocations)
+var _action_buttons: Array[Dictionary] = [
+	{"id": "cam", "label": "Góc nhìn"},
+	{"id": "beacon", "label": "Đèn tuần tra"},
+	{"id": "dock", "label": "Về bến CQ"},
+]
+
+
+func _ready() -> void:
+	_game_state = get_node_or_null("/root/GameState")
+	_ocean_physics = get_node_or_null("/root/OceanPhysics")
+	add_to_group("interactable_vehicles")
+	global_position = BERTH_POS
+	_yaw = BERTH_YAW
+	rotation = Vector3(0.0, _yaw, 0.0)
+
+	_build_hull_and_parts()
+	_build_cameras()
+	_sync_buoyancy_and_wake(0.016)
+
+
+func _build_hull_and_parts() -> void:
+	_hull_root = Node3D.new()
+	_hull_root.name = "HullVisual"
+	add_child(_hull_root)
+
+	# 1. Load Blender PBR CQ01_Boat.glb (uncompressed, single multi-material mesh, bow = -Z)
+	var glb_path := "res://assets/models/CQ01_Boat.glb"
+	var loaded_glb := false
+	if ResourceLoader.exists(glb_path):
+		var packed := load(glb_path) as PackedScene
+		if packed != null:
+			var inst := packed.instantiate() as Node3D
+			if inst != null:
+				inst.name = "CQ01Model"
+				_hull_root.add_child(inst)
+				_configure_metal_meshes(inst)
+				loaded_glb = true
+
+	if not loaded_glb:
+		_build_fallback_hull()
+
+	# 2. Live Emissive Cyan Dashboard Gauges inside transparent glass cabin (0 OmniLights!)
+	_dash_gauge_mat = StandardMaterial3D.new()
+	_dash_gauge_mat.albedo_color = Color(0.10, 0.92, 1.0)
+	_dash_gauge_mat.emission_enabled = true
+	_dash_gauge_mat.emission = Color(0.12, 0.94, 1.0)
+	_dash_gauge_mat.emission_energy_multiplier = 2.6
+	_dash_gauge_mat.roughness = 0.25
+
+	var dash_panel := Node3D.new()
+	dash_panel.name = "CabinDashGauges"
+	dash_panel.position = Vector3(0.0, 1.37, -0.64)
+	dash_panel.rotation.x = -0.42
+	_hull_root.add_child(dash_panel)
+
+	var mfd_mesh := BoxMesh.new()
+	mfd_mesh.size = Vector3(0.36, 0.20, 0.03)
+	mfd_mesh.material = _dash_gauge_mat
+	var mfd_l := MeshInstance3D.new()
+	mfd_l.mesh = mfd_mesh
+	mfd_l.position = Vector3(-0.34, 0.0, 0.0)
+	mfd_l.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	dash_panel.add_child(mfd_l)
+
+	var gauge_mesh := CylinderMesh.new()
+	gauge_mesh.top_radius = 0.075
+	gauge_mesh.bottom_radius = 0.075
+	gauge_mesh.height = 0.025
+	gauge_mesh.radial_segments = 12
+	gauge_mesh.material = _dash_gauge_mat
+	for gx in [0.18, 0.36, 0.52]:
+		var gmi := MeshInstance3D.new()
+		gmi.mesh = gauge_mesh
+		gmi.position = Vector3(gx, 0.02, 0.0)
+		gmi.rotation.x = PI * 0.5
+		gmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		dash_panel.add_child(gmi)
+
+	# 3. Rotating Mini-Radar Bar on Radar Arch Pedestal (0, 2.86, +1.32)
+	_radar_bar = Node3D.new()
+	_radar_bar.name = "MiniRadarSpinner"
+	_radar_bar.position = Vector3(0.0, 2.86, 1.32)
+	_hull_root.add_child(_radar_bar)
+	var m_white := WorldBuilderUtils.get_mat("white_paint")
+	var m_navy := WorldBuilderUtils.get_mat("navy_steel")
+	WorldBuilderUtils.add_box(_radar_bar, Vector3(0.0, 0.0, 0.0), Vector3(0.92, 0.08, 0.14), m_white, false, false)
+	WorldBuilderUtils.add_box(_radar_bar, Vector3(0.0, 0.0, 0.0), Vector3(0.20, 0.12, 0.18), m_navy, false, false)
+
+	# 4. Flashing Blue Naval Patrol Beacon on Cabin Roof (emissive + additive glow shell, 0 lights!)
+	_beacon_mat = StandardMaterial3D.new()
+	_beacon_mat.albedo_color = Color(0.12, 0.52, 1.0)
+	_beacon_mat.emission_enabled = true
+	_beacon_mat.emission = Color(0.15, 0.62, 1.0)
+	_beacon_mat.emission_energy_multiplier = 3.8
+	_beacon_mat.roughness = 0.20
+
+	var beacon_base := Node3D.new()
+	beacon_base.name = "PatrolBeacon"
+	beacon_base.position = Vector3(0.0, 2.22, -0.35)
+	_hull_root.add_child(beacon_base)
+	WorldBuilderUtils.add_cylinder(beacon_base, Vector3(0.0, 0.0, 0.0), 0.11, 0.13, 0.10, m_navy, false, false, 10)
+	WorldBuilderUtils.add_cylinder(beacon_base, Vector3(0.0, 0.13, 0.0), 0.095, 0.105, 0.18, _beacon_mat, false, false, 12)
+
+	var halo_mesh := SphereMesh.new()
+	halo_mesh.radius = 0.36
+	halo_mesh.height = 0.72
+	halo_mesh.radial_segments = 12
+	halo_mesh.rings = 6
+	var halo_mat := StandardMaterial3D.new()
+	halo_mat.albedo_color = Color(0.18, 0.65, 1.0, 0.32)
+	halo_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	halo_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	halo_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	halo_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	halo_mesh.material = halo_mat
+	_beacon_halo = MeshInstance3D.new()
+	_beacon_halo.mesh = halo_mesh
+	_beacon_halo.position = Vector3(0.0, 0.14, 0.0)
+	_beacon_halo.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	beacon_base.add_child(_beacon_halo)
+
+	# Port (Red), Starboard (Green), and Masthead (White) nav light beads
+	WorldBuilderUtils.add_box(_hull_root, Vector3(-0.98, 2.10, -0.55), Vector3(0.10, 0.10, 0.16), WorldBuilderUtils.get_mat("beacon_red"), false, false)
+	WorldBuilderUtils.add_box(_hull_root, Vector3( 0.98, 2.10, -0.55), Vector3(0.10, 0.10, 0.16), WorldBuilderUtils.get_mat("beacon_green"), false, false)
+	WorldBuilderUtils.add_box(_hull_root, Vector3( 0.00, 2.98,  1.32), Vector3(0.09, 0.12, 0.09), WorldBuilderUtils.get_mat("beacon_white"), false, false)
+
+	# 5. Articulated Twin Outboard Engines with Steering Pivot & Spinning 3-Blade Propellers
+	var port_pair := _build_outboard_engine("OutboardPort", Vector3(-0.54, 0.56, 4.46))
+	_port_engine = port_pair[0]
+	_port_prop = port_pair[1]
+	var stbd_pair := _build_outboard_engine("OutboardStbd", Vector3( 0.54, 0.56, 4.46))
+	_stbd_engine = stbd_pair[0]
+	_stbd_prop = stbd_pair[1]
+
+	# 6. Dynamic Speed-Scaled Surface Foam Wake & Bow Spray Ribbons (zero dynamic alloc!)
+	_build_dynamic_wake_meshes()
+
+
+func _build_outboard_engine(node_name: String, mount_pos: Vector3) -> Array[Node3D]:
+	var pivot := Node3D.new()
+	pivot.name = node_name
+	pivot.position = mount_pos
+	_hull_root.add_child(pivot)
+
+	var m_dark := WorldBuilderUtils.get_mat("rubber_black")
+	var m_steel := WorldBuilderUtils.get_mat("stainless")
+	var m_red := WorldBuilderUtils.get_mat("red_crimson")
+
+	# Transom clamp bracket
+	WorldBuilderUtils.add_box(pivot, Vector3(0.0, 0.12, -0.06), Vector3(0.24, 0.34, 0.18), m_steel, false, false)
+	# Sleek contoured powerhead cowling (250HP naval outboard style)
+	WorldBuilderUtils.add_box(pivot, Vector3(0.0, 0.34, 0.22), Vector3(0.42, 0.56, 0.68), m_dark, false, false)
+	WorldBuilderUtils.add_box(pivot, Vector3(0.0, 0.42, 0.24), Vector3(0.44, 0.09, 0.58), m_red, false, false)
+	# Mid-leg shaft housing + anti-ventilation cavitation plate + lower torpedo gearcase + skeg
+	WorldBuilderUtils.add_box(pivot, Vector3(0.0, -0.26, 0.14), Vector3(0.18, 0.72, 0.30), m_dark, false, false)
+	WorldBuilderUtils.add_box(pivot, Vector3(0.0, -0.58, 0.18), Vector3(0.36, 0.05, 0.46), m_dark, false, false)
+	var gear := WorldBuilderUtils.add_cylinder(pivot, Vector3(0.0, -0.78, 0.16), 0.085, 0.075, 0.52, m_dark, false, false, 10)
+	gear.rotation.x = PI * 0.5
+	WorldBuilderUtils.add_box(pivot, Vector3(0.0, -0.94, 0.18), Vector3(0.04, 0.24, 0.26), m_dark, false, false)
+
+	# 3-Blade Stainless Spinning Propeller at aft end of gearcase
+	var prop := Node3D.new()
+	prop.name = node_name + "_Propeller"
+	prop.position = Vector3(0.0, -0.78, 0.44)
+	pivot.add_child(prop)
+	var hub := WorldBuilderUtils.add_cylinder(prop, Vector3.ZERO, 0.045, 0.055, 0.14, m_steel, false, false, 8)
+	hub.rotation.x = PI * 0.5
+	for bi in range(3):
+		var a := (float(bi) / 3.0) * TAU
+		var blade_holder := Node3D.new()
+		blade_holder.rotation.z = a
+		prop.add_child(blade_holder)
+		var blade := WorldBuilderUtils.add_box(blade_holder, Vector3(0.0, 0.14, 0.0), Vector3(0.09, 0.22, 0.02), m_steel, false, false)
+		blade.rotation.y = 0.42
+
+	return [pivot, prop]
+
+
+func _build_dynamic_wake_meshes() -> void:
+	_wake_root = Node3D.new()
+	_wake_root.name = "DynamicFoamWake"
+	add_child(_wake_root)
+
+	_wake_mat = StandardMaterial3D.new()
+	_wake_mat.albedo_color = Color(0.92, 0.97, 1.0, 0.0)
+	_wake_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_wake_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_wake_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	_wake_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+
+	# Stern frothy rooster-tail & twin Kelvin wake strips
+	var center_mesh := PlaneMesh.new()
+	center_mesh.size = Vector2(2.1, 14.0)
+	center_mesh.material = _wake_mat
+	var wake_c := MeshInstance3D.new()
+	wake_c.mesh = center_mesh
+	wake_c.position = Vector3(0.0, 0.08, 11.4)
+	wake_c.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_wake_root.add_child(wake_c)
+
+	var arm_mesh := PlaneMesh.new()
+	arm_mesh.size = Vector2(0.85, 16.0)
+	arm_mesh.material = _wake_mat
+	for sx in [-1.0, 1.0]:
+		var arm := MeshInstance3D.new()
+		arm.mesh = arm_mesh
+		arm.position = Vector3(sx * 3.1, 0.07, 11.8)
+		arm.rotation.y = sx * 0.34
+		arm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		_wake_root.add_child(arm)
+
+	# Dynamic bow spray sheets flaring off the chine at speed
+	var spray_mesh := QuadMesh.new()
+	spray_mesh.size = Vector2(2.6, 0.85)
+	spray_mesh.material = _wake_mat
+
+	_bow_spray_l = MeshInstance3D.new()
+	_bow_spray_l.mesh = spray_mesh
+	_bow_spray_l.position = Vector3(-1.55, 0.42, -2.55)
+	_bow_spray_l.rotation = Vector3(0.25, -1.18, 0.35)
+	_bow_spray_l.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_hull_root.add_child(_bow_spray_l)
+
+	_bow_spray_r = MeshInstance3D.new()
+	_bow_spray_r.mesh = spray_mesh
+	_bow_spray_r.position = Vector3(1.55, 0.42, -2.55)
+	_bow_spray_r.rotation = Vector3(0.25, 1.18, -0.35)
+	_bow_spray_r.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_hull_root.add_child(_bow_spray_r)
+
+
+func _build_fallback_hull() -> void:
+	var m_white := WorldBuilderUtils.get_mat("white_paint")
+	var m_navy := WorldBuilderUtils.get_mat("navy_steel")
+	var m_rubber := WorldBuilderUtils.get_mat("rubber_black")
+	var m_red := WorldBuilderUtils.get_mat("red_crimson")
+	WorldBuilderUtils.add_box(_hull_root, Vector3(0.0, 0.35, 0.0), Vector3(2.8, 0.9, 8.6), m_white, false, false)
+	WorldBuilderUtils.add_box(_hull_root, Vector3(0.0, 0.72, -0.2), Vector3(3.15, 0.42, 9.2), m_rubber, false, false)
+	WorldBuilderUtils.add_box(_hull_root, Vector3(0.0, 0.52, -2.4), Vector3(2.88, 0.22, 1.2), m_red, false, false)
+	WorldBuilderUtils.add_box(_hull_root, Vector3(0.0, 1.48, 0.2), Vector3(1.9, 1.2, 2.7), m_navy, false, false)
+
+
+func _configure_metal_meshes(root: Node) -> void:
+	var stack: Array[Node] = [root]
+	while not stack.is_empty():
+		var node: Node = stack.pop_back()
+		if node is MeshInstance3D:
+			var mi := node as MeshInstance3D
+			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			mi.visibility_range_end = 1800.0
+		for child in node.get_children():
+			stack.push_back(child)
+
+
+func _build_cameras() -> void:
+	_chase_pivot = Node3D.new()
+	_chase_pivot.name = "ChaseCamPivot"
+	_chase_pivot.position = Vector3(0.0, 2.6, 0.0)
+	add_child(_chase_pivot)
+
+	_chase_cam = Camera3D.new()
+	_chase_cam.name = "ChaseCamera"
+	_chase_cam.fov = 68.0
+	_chase_cam.far = 9000.0
+	_chase_cam.position = Vector3(0.0, 3.6, 12.8)
+	_chase_cam.rotation.x = -0.18
+	_chase_pivot.add_child(_chase_cam)
+
+	_cabin_cam = Camera3D.new()
+	_cabin_cam.name = "CabinHelmCamera"
+	_cabin_cam.fov = 74.0
+	_cabin_cam.far = 9000.0
+	_cabin_cam.position = Vector3(0.32, 1.66, 0.12)
+	_hull_root.add_child(_cabin_cam)
+
+
+func _unhandled_key_input(event: InputEvent) -> void:
+	if not _is_controlling:
+		return
+	if event is InputEventKey and event.pressed and not event.echo:
+		if event.keycode == KEY_V:
+			trigger_action("cam")
+		elif event.keycode == KEY_L:
+			trigger_action("beacon")
+
+
+func _physics_process(delta: float) -> void:
+	_anim_t += delta
+	var throttle := 0.0
+	var steer_in := 0.0
+
+	if _is_controlling:
+		var kb_fwd := float(Input.is_key_pressed(KEY_W) or Input.is_key_pressed(KEY_UP)) \
+			- float(Input.is_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN))
+		var kb_steer := float(Input.is_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT)) \
+			- float(Input.is_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT))
+		if absf(kb_fwd) > 0.01 or absf(kb_steer) > 0.01:
+			throttle = kb_fwd
+			steer_in = kb_steer
+			if _auto_docking:
+				_auto_docking = false
+		elif _touch_move.length_squared() > 0.0025:
+			throttle = clampf(-_touch_move.y, -1.0, 1.0)
+			steer_in = clampf(_touch_move.x, -1.0, 1.0)
+			if _auto_docking:
+				_auto_docking = false
+
+	if _auto_docking:
+		_step_auto_dock(delta)
+	else:
+		_step_manual_dynamics(delta, throttle, steer_in)
+
+	_sync_buoyancy_and_wake(delta)
+	_update_animated_parts(delta)
+	_update_cameras(delta)
+
+
+func _step_manual_dynamics(delta: float, throttle: float, steer_in: float) -> void:
+	var target_spd := 0.0
+	if throttle > 0.02:
+		target_spd = throttle * MAX_FORWARD_MPS
+	elif throttle < -0.02:
+		target_spd = throttle * MAX_REVERSE_MPS
+
+	var accel := 9.5 if absf(target_spd) > absf(_speed_mps) else 6.8
+	if not _is_controlling and absf(throttle) < 0.01:
+		accel = 4.2
+	_speed_mps = move_toward(_speed_mps, target_spd, accel * delta)
+
+	_steer_angle = lerpf(_steer_angle, clampf(steer_in, -1.0, 1.0), clampf(delta * 7.5, 0.0, 1.0))
+
+	# Responsive rudder turn authority (waterjet/twin-outboard thrust vectoring works even at slow speed)
+	var speed_norm := clampf(absf(_speed_mps) / MAX_FORWARD_MPS, 0.0, 1.0)
+	var turn_authority := 0.55 + speed_norm * 1.05
+	if absf(_speed_mps) > 0.15 or absf(throttle) > 0.08:
+		var dir_sign := -1.0 if _speed_mps < -0.25 else 1.0
+		_yaw = wrapf(_yaw - _steer_angle * turn_authority * dir_sign * delta, -PI, PI)
+
+	var fwd := Vector3(-sin(_yaw), 0.0, -cos(_yaw))
+	var next_x := global_position.x + fwd.x * _speed_mps * delta
+	var next_z := global_position.z + fwd.z * _speed_mps * delta
+
+	var safe_xz := _resolve_obstacle_avoidance(Vector2(global_position.x, global_position.z), Vector2(next_x, next_z))
+	global_position.x = safe_xz.x
+	global_position.z = safe_xz.y
+
+
+func _step_auto_dock(delta: float) -> void:
+	var cur := Vector2(global_position.x, global_position.z)
+	var berth := Vector2(BERTH_POS.x, BERTH_POS.z)
+	var dist := cur.distance_to(berth)
+
+	# Choose safe staging waypoint NE of CQ berth (132, -42) if approaching from far/other side
+	var goal := berth
+	if dist > 38.0:
+		var stage := Vector2(138.0, -48.0)
+		if cur.distance_to(stage) > 26.0 and cur.y > -20.0:
+			# Coming from South of pier: loop East of SE breakwater (256, 48) -> (256, -42) -> stage
+			if cur.x < 248.0 and cur.y > 10.0:
+				goal = Vector2(256.0, 50.0)
+			elif cur.x >= 235.0 and cur.y > -35.0:
+				goal = Vector2(252.0, -48.0)
+			else:
+				goal = stage
+		else:
+			goal = stage
+
+	var to_goal := goal - cur
+	var d_goal := to_goal.length()
+	if dist < 2.2:
+		# Smooth final berth alignment to exact position & NE bow heading
+		global_position.x = lerpf(global_position.x, BERTH_POS.x, clampf(delta * 4.5, 0.0, 1.0))
+		global_position.z = lerpf(global_position.z, BERTH_POS.z, clampf(delta * 4.5, 0.0, 1.0))
+		_yaw = lerp_angle(_yaw, BERTH_YAW, clampf(delta * 4.2, 0.0, 1.0))
+		_speed_mps = move_toward(_speed_mps, 0.0, 8.0 * delta)
+		_steer_angle = lerpf(_steer_angle, 0.0, clampf(delta * 6.0, 0.0, 1.0))
+		if dist < 0.35 and absf(angle_difference(_yaw, BERTH_YAW)) < 0.04:
+			global_position.x = BERTH_POS.x
+			global_position.z = BERTH_POS.z
+			_yaw = BERTH_YAW
+			_speed_mps = 0.0
+			_auto_docking = false
+			boat_announcement.emit("Xuồng CQ-01 đã cập bến Quân Cảng an toàn.")
+		return
+
+	var desired_yaw := atan2(-to_goal.x, -to_goal.y)
+	var yaw_err := angle_difference(_yaw, desired_yaw)
+	_steer_angle = clampf(-yaw_err * 1.4, -1.0, 1.0)
+	_yaw = wrapf(_yaw + clampf(yaw_err, -1.45 * delta, 1.45 * delta), -PI, PI)
+
+	var desired_spd := clampf(d_goal * 0.45, 2.5, 13.5)
+	if absf(yaw_err) > 0.8:
+		desired_spd *= 0.45
+	_speed_mps = move_toward(_speed_mps, desired_spd, 7.5 * delta)
+
+	var fwd := Vector3(-sin(_yaw), 0.0, -cos(_yaw))
+	var next_p := Vector2(global_position.x + fwd.x * _speed_mps * delta, global_position.z + fwd.z * _speed_mps * delta)
+	var safe_p := _resolve_obstacle_avoidance(cur, next_p)
+	global_position.x = safe_p.x
+	global_position.z = safe_p.y
+
+
+func _resolve_obstacle_avoidance(prev_xz: Vector2, next_xz: Vector2) -> Vector2:
+	var p := next_xz
+	var collided := false
+
+	# 1. Keep clear of Truong Sa dry island & shallow tetrapod armor rim (t < 1.115)
+	if _ocean_physics != null:
+		var island_t: float = _ocean_physics.get_normalized_island_t(p.x, p.y)
+		if island_t < 1.115:
+			var island_c: Vector2 = _ocean_physics.ISLAND_CENTER
+			var rel := p - island_c
+			var ang := atan2(rel.y, rel.x)
+			var min_r: float = _ocean_physics.truong_sa_shore_radius(ang) * 1.118
+			p = island_c + rel.normalized() * min_r
+			collided = true
+
+	# 2. Keep clear of solid rectangular marine structures (piers, breakwaters, fishing lock)
+	# Each AABB: [min_x, max_x, min_z, max_z] with 3.2m hull clearance margin
+	# Main Naval Pier [10..126, -10..6] + CQ boarding step [101..111, -12.7..-10] -> safe z <= -14.2 or z >= 9.4
+	p = _push_out_rect(p, 7.0, 127.5, -13.6, 9.2)
+	# East Dockyard Quay [126..224, -14..4]
+	p = _push_out_rect(p, 123.5, 226.5, -17.2, 7.2)
+	# SE Breakwater [220..236, -14..36]
+	p = _push_out_rect(p, 217.0, 240.5, -17.2, 40.5)
+	# Mainland Port Quay [-110..-18, -48..-32] + West Causeway [-29..-19, -108..-48]
+	p = _push_out_rect(p, -113.5, -14.5, -51.5, -28.5)
+	p = _push_out_rect(p, -32.5, -15.5, -112.0, -45.0)
+	# SW Fishing Lock Breakwaters [-285..-148, -138..-42]
+	p = _push_out_rect(p, -295.0, -141.0, -142.0, -34.0)
+
+	# 3. Keep clear of DK1/15 offshore steel-jacket pilings (radius 24m around (1555, 1315))
+	var dk_rel := p - DK1_CENTER
+	var dk_dist := dk_rel.length()
+	if dk_dist < 24.5 and dk_dist > 0.001:
+		p = DK1_CENTER + (dk_rel / dk_dist) * 24.5
+		collided = true
+
+	# 4. Soft outer world boundary (2800m radius)
+	var world_r := p.length()
+	if world_r > 2800.0:
+		p = p * (2800.0 / world_r)
+		collided = true
+
+	if collided or p.distance_squared_to(next_xz) > 0.002:
+		# Damp forward impact speed gracefully so sliding feels marine & smooth
+		var move_len := p.distance_to(prev_xz)
+		if move_len < 0.01:
+			_speed_mps *= 0.65
+		else:
+			_speed_mps *= 0.92
+	return p
+
+
+func _push_out_rect(p: Vector2, x0: float, x1: float, z0: float, z1: float) -> Vector2:
+	if p.x > x0 and p.x < x1 and p.y > z0 and p.y < z1:
+		var d_left := p.x - x0
+		var d_right := x1 - p.x
+		var d_north := p.y - z0
+		var d_south := z1 - p.y
+		var m := minf(minf(d_left, d_right), minf(d_north, d_south))
+		if m == d_left:
+			return Vector2(x0, p.y)
+		elif m == d_right:
+			return Vector2(x1, p.y)
+		elif m == d_north:
+			return Vector2(p.x, z0)
+		else:
+			return Vector2(p.x, z1)
+	return p
+
+
+func _sync_buoyancy_and_wake(delta: float) -> void:
+	var wx := global_position.x
+	var wz := global_position.z
+	var wy: float = _ocean_physics.sample_wave_height(wx, wz) if _ocean_physics != null else 0.0
+	var wn: Vector3 = _ocean_physics.sample_wave_normal(wx, wz) if _ocean_physics != null else Vector3.UP
+
+	# Slight planing hydrodynamic lift at high speed
+	var speed_norm := clampf(absf(_speed_mps) / MAX_FORWARD_MPS, 0.0, 1.0)
+	var plane_lift := speed_norm * speed_norm * 0.22
+	global_position.y = lerpf(global_position.y, wy + plane_lift, clampf(delta * 10.0, 0.0, 1.0))
+
+	# Convert world wave normal into boat local pitch/roll + dynamic bow rise & banking into turns
+	var fwd := Vector3(-sin(_yaw), 0.0, -cos(_yaw))
+	var right := Vector3(cos(_yaw), 0.0, -sin(_yaw))
+	var wave_pitch := clampf(-wn.dot(fwd) * 0.68, -0.22, 0.22)
+	var wave_roll := clampf(wn.dot(right) * 0.68, -0.24, 0.24)
+	var planing_pitch := clampf(_speed_mps / MAX_FORWARD_MPS, -0.3, 1.0) * 0.10
+	var turn_bank := _steer_angle * speed_norm * 0.20
+
+	_pitch_rad = lerpf(_pitch_rad, wave_pitch + planing_pitch, clampf(delta * 7.5, 0.0, 1.0))
+	_roll_rad = lerpf(_roll_rad, wave_roll + turn_bank, clampf(delta * 7.5, 0.0, 1.0))
+
+	rotation.y = _yaw
+	if _hull_root != null:
+		_hull_root.rotation.x = _pitch_rad
+		_hull_root.rotation.z = _roll_rad
+
+	# Update ocean shader Kelvin V-wake uniforms via GameState
+	if _game_state != null:
+		_game_state.aux_pos = Vector2(wx, wz)
+		_game_state.aux_dir = Vector2(fwd.x, fwd.z).normalized()
+		_game_state.aux_speed = absf(_speed_mps)
+
+
+func _update_animated_parts(delta: float) -> void:
+	# 1. Continuously rotating mini-radar bar
+	if _radar_bar != null:
+		_radar_bar.rotation.y += delta * 4.4
+
+	# 2. Flashing blue naval patrol beacon (double-strobe pattern, 0 OmniLight!)
+	if _beacon_mat != null:
+		var pulse := 0.0
+		if _beacon_enabled:
+			var cyc := fmod(_anim_t * 2.4, 1.0)
+			if cyc < 0.16 or (cyc > 0.26 and cyc < 0.44):
+				pulse = 1.0
+			else:
+				pulse = 0.18
+		_beacon_mat.emission_energy_multiplier = 0.15 + pulse * 5.2
+		if _beacon_halo != null:
+			_beacon_halo.visible = _beacon_enabled and pulse > 0.5
+			var hs := 0.85 + pulse * 0.45
+			_beacon_halo.scale = Vector3(hs, hs, hs)
+
+	# 3. Dashboard emissive brightness boosted smoothly at night
+	if _dash_gauge_mat != null:
+		var nf: float = _game_state.night_factor if _game_state != null else 0.0
+		_dash_gauge_mat.emission_energy_multiplier = lerpf(2.2, 4.2, nf)
+
+	# 4. Twin outboard engines pivot visibly with steering + spinning 3-blade propellers
+	var engine_yaw := -_steer_angle * 0.48  # ~27.5 deg realistic outboard deflection
+	var engine_trim := clampf(_speed_mps / MAX_FORWARD_MPS, 0.0, 1.0) * 0.08
+	if _port_engine != null:
+		_port_engine.rotation.y = engine_yaw
+		_port_engine.rotation.x = -engine_trim
+	if _stbd_engine != null:
+		_stbd_engine.rotation.y = engine_yaw
+		_stbd_engine.rotation.x = -engine_trim
+
+	var rpm_rate := 4.0 + absf(_speed_mps) * 2.8
+	var spin_dir := -1.0 if _speed_mps < -0.1 else 1.0
+	_prop_spin_rad = wrapf(_prop_spin_rad + delta * rpm_rate * spin_dir, -PI, PI)
+	if _port_prop != null:
+		_port_prop.rotation.z = _prop_spin_rad
+	if _stbd_prop != null:
+		_stbd_prop.rotation.z = -_prop_spin_rad  # counter-rotating twin outboards!
+
+	# 5. Dynamic foam wake & bow spray scaled smoothly by speed
+	var spd_ratio := clampf(absf(_speed_mps) / MAX_FORWARD_MPS, 0.0, 1.0)
+	if _wake_mat != null:
+		_wake_mat.albedo_color.a = clampf(spd_ratio * 0.68, 0.0, 0.68)
+	if _wake_root != null:
+		_wake_root.visible = spd_ratio > 0.04
+		var len_s := 0.45 + spd_ratio * 1.15
+		var wid_s := 0.72 + spd_ratio * 0.55
+		_wake_root.scale = Vector3(wid_s, 1.0, len_s)
+	var spray_s := clampf((spd_ratio - 0.15) * 1.25, 0.0, 1.15)
+	if _bow_spray_l != null:
+		_bow_spray_l.visible = spray_s > 0.05
+		_bow_spray_l.scale = Vector3(spray_s, spray_s, 1.0)
+	if _bow_spray_r != null:
+		_bow_spray_r.visible = spray_s > 0.05
+		_bow_spray_r.scale = Vector3(spray_s, spray_s, 1.0)
+
+
+func _update_cameras(delta: float) -> void:
+	if _chase_pivot == null:
+		return
+	# Gently relax orbit yaw back toward stern when driving without touch look
+	if _is_controlling and absf(_speed_mps) > 1.0:
+		_orbit_yaw = lerpf(_orbit_yaw, 0.0, clampf(delta * 0.55, 0.0, 1.0))
+	_chase_pivot.rotation.y = _orbit_yaw
+	_chase_pivot.rotation.x = clampf(_orbit_pitch, -0.58, 0.28)
+
+
+# ==============================================================================
+# SHARED VEHICLE CONTRACT (group: "interactable_vehicles")
+# ==============================================================================
+func get_interact_prompt() -> String:
+	return "[E] Lên Xuồng CQ-01 Tuần Tra"
+
+
+func get_interact_world_pos() -> Vector3:
+	var dist_berth := Vector2(global_position.x - BERTH_POS.x, global_position.z - BERTH_POS.z).length()
+	if dist_berth < 16.0:
+		return PIER_INTERACT_POS
+	return global_position + Vector3(0.0, 1.5, 0.0)
+
+
+func get_interact_radius() -> float:
+	return 12.0
+
+
+func enter_vehicle(player: Node3D) -> void:
+	_player_ref = player
+	_is_controlling = true
+	_auto_docking = false
+	_touch_move = Vector2.ZERO
+	_orbit_yaw = 0.0
+	_orbit_pitch = -0.16
+	_apply_active_camera()
+
+
+func exit_vehicle() -> Vector3:
+	_is_controlling = false
+	_touch_move = Vector2.ZERO
+	if _chase_cam != null:
+		_chase_cam.current = false
+	if _cabin_cam != null:
+		_cabin_cam.current = false
+	_player_ref = null
+
+	var pos2 := Vector2(global_position.x, global_position.z)
+	# 1. Near CQ-01 berth at Naval Pier
+	if pos2.distance_to(Vector2(BERTH_POS.x, BERTH_POS.z)) < 32.0:
+		return PIER_EXIT_POS
+	# 2. Near Main Naval Pier
+	if pos2.x >= 8.0 and pos2.x <= 128.0 and pos2.y >= -22.0 and pos2.y <= 26.0:
+		return Vector3(clampf(pos2.x, 16.0, 120.0), 3.05, -2.0)
+	# 3. Near Mainland Passenger Port
+	if pos2.x >= -114.0 and pos2.x <= -14.0 and pos2.y >= -58.0 and pos2.y <= 2.0:
+		return Vector3(clampf(pos2.x, -104.0, -24.0), 3.05, -36.0)
+	# 4. Near DK1/15 Offshore Platform -> disembark onto DK1 working deck
+	if pos2.distance_to(DK1_CENTER) < 48.0:
+		return Vector3(DK1_CENTER.x, 12.5, DK1_CENTER.y - 4.0)
+	# 5. Open-sea fallback: return cleanly to Naval Pier CQ berth landing
+	return PIER_EXIT_POS
+
+
+func is_player_controlling() -> bool:
+	return _is_controlling
+
+
+func set_touch_input(move_vec: Vector2, look_delta: Vector2) -> void:
+	_touch_move = move_vec.limit_length(1.0)
+	if look_delta.length_squared() > 0.0001:
+		_orbit_yaw = wrapf(_orbit_yaw - look_delta.x * 0.0055, -PI, PI)
+		_orbit_pitch = clampf(_orbit_pitch - look_delta.y * 0.0045, -0.58, 0.28)
+
+
+func get_hud_telemetry() -> String:
+	var knots := absf(_speed_mps) * MPS_TO_KNOTS
+	var fwd := Vector2(-sin(_yaw), -cos(_yaw))
+	var hdg := int(round(fposmod(rad_to_deg(atan2(fwd.x, -fwd.y)), 360.0))) % 360
+	var mode_str := "VỀ BẾN" if _auto_docking else ("CẦU LÁI" if _camera_mode == 1 else "TUẦN TRA")
+	var bcn_str := "ĐÈN XANH" if _beacon_enabled else "TẮT ĐÈN"
+	return "Xuồng CQ-01 · %.1f kt · HDG %03d° · %s · %s" % [knots, hdg, mode_str, bcn_str]
+
+
+func get_action_buttons() -> Array[Dictionary]:
+	return _action_buttons
+
+
+func trigger_action(action_id: String) -> void:
+	match action_id:
+		"cam":
+			_camera_mode = (_camera_mode + 1) % 2
+			_apply_active_camera()
+		"beacon":
+			_beacon_enabled = not _beacon_enabled
+		"dock":
+			var dist := Vector2(global_position.x - BERTH_POS.x, global_position.z - BERTH_POS.z).length()
+			if _auto_docking or dist > 260.0:
+				# Second press or very far out -> clean quick-moor at CQ berth
+				var berth_wy: float = _ocean_physics.sample_wave_height(BERTH_POS.x, BERTH_POS.z) if _ocean_physics != null else 0.0
+				global_position = Vector3(BERTH_POS.x, berth_wy, BERTH_POS.z)
+				_yaw = BERTH_YAW
+				_speed_mps = 0.0
+				_steer_angle = 0.0
+				_auto_docking = false
+				boat_announcement.emit("Xuồng CQ-01 đã cập bến Quân Cảng (106, -17.6).")
+			else:
+				_auto_docking = true
+				boat_announcement.emit("CQ-01 đang tự hành quay về bến Quân Cảng...")
+
+
+func _apply_active_camera() -> void:
+	if not _is_controlling:
+		return
+	if _chase_cam != null:
+		_chase_cam.current = (_camera_mode == 0)
+	if _cabin_cam != null:
+		_cabin_cam.current = (_camera_mode == 1)

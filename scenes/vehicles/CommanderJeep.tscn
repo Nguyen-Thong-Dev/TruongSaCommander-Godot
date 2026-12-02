@@ -1,0 +1,101 @@
+[gd_scene load_steps=4 format=3]
+
+[ext_resource type="Script" path="res://scenes/vehicles/commander_jeep.gd" id="1_jeep"]
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_chassis"]
+size = Vector3(1.76, 1.05, 3.88)
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_rollcage"]
+size = Vector3(1.52, 0.62, 2.30)
+
+[node name="CommanderJeep" type="VehicleBody3D"]
+transform = Transform3D(-0.27559, 0, -0.961275, 0, 1, 0, 0.961275, 0, -0.27559, 108, 2.65, -135)
+collision_layer = 1
+collision_mask = 1
+mass = 1550.0
+center_of_mass_mode = 1
+center_of_mass = Vector3(0, 0.34, 0.04)
+script = ExtResource("1_jeep")
+
+[node name="ChassisCollision" type="CollisionShape3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.88, -0.02)
+shape = SubResource("BoxShape3D_chassis")
+
+[node name="RollcageCollision" type="CollisionShape3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.56, -0.52)
+shape = SubResource("BoxShape3D_rollcage")
+
+[node name="VisualRoot" type="Node3D" parent="."]
+
+[node name="WheelFL" type="VehicleWheel3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.8, 0.48, 1.22)
+use_as_traction = true
+use_as_steering = true
+wheel_roll_influence = 0.08
+wheel_radius = 0.4
+wheel_rest_length = 0.22
+wheel_friction_slip = 3.2
+suspension_travel = 0.28
+suspension_stiffness = 48.0
+suspension_max_force = 14500.0
+damping_compression = 3.2
+damping_relaxation = 4.2
+
+[node name="WheelFR" type="VehicleWheel3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.8, 0.48, 1.22)
+use_as_traction = true
+use_as_steering = true
+wheel_roll_influence = 0.08
+wheel_radius = 0.4
+wheel_rest_length = 0.22
+wheel_friction_slip = 3.2
+suspension_travel = 0.28
+suspension_stiffness = 48.0
+suspension_max_force = 14500.0
+damping_compression = 3.2
+damping_relaxation = 4.2
+
+[node name="WheelRL" type="VehicleWheel3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.8, 0.48, -1.22)
+use_as_traction = true
+wheel_roll_influence = 0.08
+wheel_radius = 0.4
+wheel_rest_length = 0.22
+wheel_friction_slip = 3.2
+suspension_travel = 0.28
+suspension_stiffness = 48.0
+suspension_max_force = 14500.0
+damping_compression = 3.2
+damping_relaxation = 4.2
+
+[node name="WheelRR" type="VehicleWheel3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.8, 0.48, -1.22)
+use_as_traction = true
+wheel_roll_influence = 0.08
+wheel_radius = 0.4
+wheel_rest_length = 0.22
+wheel_friction_slip = 3.2
+suspension_travel = 0.28
+suspension_stiffness = 48.0
+suspension_max_force = 14500.0
+damping_compression = 3.2
+damping_relaxation = 4.2
+
+[node name="CameraRig" type="Node3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.55, 0)
+
+[node name="SpringArm3D" type="SpringArm3D" parent="CameraRig"]
+collision_mask = 1
+spring_length = 6.6
+margin = 0.35
+
+[node name="FollowCamera" type="Camera3D" parent="CameraRig/SpringArm3D"]
+fov = 66.0
+near = 0.2
+far = 9000.0
+
+[node name="CabinCamera" type="Camera3D" parent="."]
+transform = Transform3D(-1, 0, 0, 0, 1, 0, 0, 0, -1, 0.38, 1.54, -0.14)
+fov = 74.0
+near = 0.12
+far = 9000.0

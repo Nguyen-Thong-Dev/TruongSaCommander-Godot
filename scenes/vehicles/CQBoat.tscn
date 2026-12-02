@@ -1,0 +1,6 @@
+[gd_scene load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scenes/vehicles/cq_boat.gd" id="1_cq"]
+
+[node name="CQBoat" type="Node3D"]
+script = ExtResource("1_cq")

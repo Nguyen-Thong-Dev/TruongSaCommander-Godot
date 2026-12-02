@@ -77,6 +77,23 @@ func _is_clear_for_tree(wx: float, wz: float) -> bool:
 		return false
 	if absf(wx - (-142.0)) < 7.0 and wz > -246.0 and wz < -140.0:
 		return false
+	# Keep Wave 2 military bases, defense batteries, Helipad H & CommanderJeep spawn clear of trees
+	if wx >= 145.0 and wx <= 249.0 and wz >= -248.5 and wz <= -147.5:
+		return false
+	if wx >= -236.0 and wx <= -200.0 and wz >= -302.0 and wz <= -270.0:
+		return false
+	if wx >= 194.0 and wx <= 230.0 and wz >= -302.0 and wz <= -270.0:
+		return false
+	if wx >= 150.0 and wx <= 186.0 and wz >= -146.0 and wz <= -114.0:
+		return false
+	var dx_hp := wx - 128.0
+	var dz_hp := wz + 266.0
+	if dx_hp * dx_hp + dz_hp * dz_hp < 16.0 * 16.0:
+		return false
+	var dx_jp := wx - 108.0
+	var dz_jp := wz + 135.0
+	if dx_jp * dx_jp + dz_jp * dz_jp < 6.0 * 6.0:
+		return false
 	return true
 
 
