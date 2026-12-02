@@ -272,6 +272,7 @@ var _lbl_vol_val: Label = null
 var _lbl_speed_val: Label = null
 var _lbl_gfx_val: Label = null
 var _btn_ocean_battery: Button = null
+var _btn_virtual_joystick: Button = null
 
 var _style_panel: StyleBoxFlat = null
 var _style_card: StyleBoxFlat = null
@@ -1153,12 +1154,19 @@ func _build_tab_settings(parent: Control) -> Control:
 	)
 	v1.add_child(_btn_ocean_battery)
 
-	# 2. Touch Look Sensitivity
+	# 2. Virtual Joystick Toggle & Touch Look Sensitivity
 	var c2 := PanelContainer.new()
 	c2.add_theme_stylebox_override("panel", _style_card)
 	vb.add_child(c2)
 	var v2 := VBoxContainer.new()
+	v2.add_theme_constant_override("separation", 8)
 	c2.add_child(v2)
+	_btn_virtual_joystick = _make_btn("🕹️ Joystick Ảo Trên Màn Hình: TẮT", Vector2(360, 44))
+	_btn_virtual_joystick.pressed.connect(func() -> void:
+		GameState.apply_show_virtual_joystick(not GameState.show_virtual_joystick)
+		_refresh_settings_tab()
+	)
+	v2.add_child(_btn_virtual_joystick)
 	_lbl_sens_val = Label.new()
 	_lbl_sens_val.add_theme_font_size_override("font_size", 13)
 	v2.add_child(_lbl_sens_val)
@@ -1249,6 +1257,12 @@ func _refresh_settings_tab() -> void:
 		var st := _style_btn_active if bs_on else _style_btn
 		_btn_ocean_battery.add_theme_stylebox_override("normal", st)
 		_btn_ocean_battery.add_theme_stylebox_override("hover", st)
+	if _btn_virtual_joystick != null:
+		var joy_on := GameState.show_virtual_joystick
+		_btn_virtual_joystick.text = "🕹️ Joystick Ảo Trên Màn Hình: %s" % ("BẬT · Kéo bằng tay / chuột trái" if joy_on else "TẮT · Dùng bàn phím WASD")
+		var jst := _style_btn_active if joy_on else _style_btn
+		_btn_virtual_joystick.add_theme_stylebox_override("normal", jst)
+		_btn_virtual_joystick.add_theme_stylebox_override("hover", jst)
 	if _lbl_sens_val != null:
 		_lbl_sens_val.text = "👆 Độ nhạy xoay camera cảm ứng: %.1fx" % GameState.touch_sensitivity
 	if _lbl_vol_val != null:

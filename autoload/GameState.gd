@@ -160,6 +160,7 @@ var photo_album: Array[Dictionary] = []
 ## Settings (Tab 5 — synced live to viewport, audio & touch controller!)
 var graphics_quality: int = 1  # 0 = Mượt, 1 = Cao, 2 = Tối Đa
 var ocean_battery_saver: bool = false  # True = skip screen_tex refraction on iPhone for max battery/FPS
+var show_virtual_joystick: bool = false  # Auto-enabled on mobile/touchscreen; toggleable in Settings on PC too!
 var touch_sensitivity: float = 1.0
 var master_volume: float = 0.85
 
@@ -201,6 +202,7 @@ var _elapsed_time: float = 0.0
 
 
 func _ready() -> void:
+	show_virtual_joystick = OS.has_feature("mobile") or DisplayServer.is_touchscreen_available()
 	_apply_weather_targets(true)
 	_recompute_astronomy()
 	apply_master_volume(master_volume)
@@ -482,6 +484,11 @@ func apply_ocean_battery_saver(enabled: bool) -> void:
 	settings_changed.emit()
 
 
+func apply_show_virtual_joystick(enabled: bool) -> void:
+	show_virtual_joystick = enabled
+	settings_changed.emit()
+
+
 func apply_touch_sensitivity(val: float) -> void:
 	touch_sensitivity = clampf(val, 0.4, 2.0)
 	settings_changed.emit()
@@ -510,6 +517,7 @@ func save_game_state(player_pos: Vector3, player_yaw: float) -> bool:
 		"trophies_log": trophies_log,
 		"graphics_quality": graphics_quality,
 		"ocean_battery_saver": ocean_battery_saver,
+		"show_virtual_joystick": show_virtual_joystick,
 		"touch_sensitivity": touch_sensitivity,
 		"master_volume": master_volume,
 		"time_speed": time_speed_minutes_per_sec,
@@ -556,6 +564,8 @@ func load_game_state() -> Dictionary:
 				photo_album.append(p)
 	apply_graphics_quality(int(d.get("graphics_quality", 1)))
 	apply_ocean_battery_saver(bool(d.get("ocean_battery_saver", false)))
+	var def_joy := OS.has_feature("mobile") or DisplayServer.is_touchscreen_available()
+	apply_show_virtual_joystick(bool(d.get("show_virtual_joystick", def_joy)))
 	apply_touch_sensitivity(float(d.get("touch_sensitivity", 1.0)))
 	apply_master_volume(float(d.get("master_volume", 0.85)))
 	set_time_speed_multiplier(float(d.get("time_speed", 1.0)))

@@ -184,6 +184,7 @@ func save_game(reason: String = "manual") -> bool:
 		"trophies_log": GameState.trophies_log,
 		"graphics_quality": GameState.graphics_quality,
 		"ocean_battery_saver": GameState.ocean_battery_saver,
+		"show_virtual_joystick": GameState.show_virtual_joystick,
 		"touch_sensitivity": GameState.touch_sensitivity,
 		"master_volume": GameState.master_volume,
 		"time_speed": GameState.time_speed_minutes_per_sec,
@@ -265,6 +266,8 @@ func load_game() -> bool:
 
 	GameState.apply_graphics_quality(int(d.get("graphics_quality", 1)))
 	GameState.apply_ocean_battery_saver(bool(d.get("ocean_battery_saver", false)))
+	var def_joy := OS.has_feature("mobile") or DisplayServer.is_touchscreen_available()
+	GameState.apply_show_virtual_joystick(bool(d.get("show_virtual_joystick", def_joy)))
 	GameState.apply_touch_sensitivity(float(d.get("touch_sensitivity", 1.0)))
 	GameState.apply_master_volume(float(d.get("master_volume", 0.85)))
 	GameState.set_time_speed_multiplier(float(d.get("time_speed", 1.0)))
