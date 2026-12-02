@@ -1,0 +1,7 @@
+[gd_scene load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scenes/interiors/uav_battalion_interior.gd" id="1_uav"]
+
+[node name="UAVBarracksInterior" type="Node3D"]
+script = ExtResource("1_uav")
+default_variant = "uav_barracks"

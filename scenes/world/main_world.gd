@@ -31,6 +31,7 @@ const PROXIMITY_SCAN_INTERVAL: float = 0.12
 @onready var _helicopter: HelicopterEC225 = $HelicopterEC225
 @onready var _flora: Node3D = $IslandNavRegion/FloraMultiMesh
 @onready var _street_life: Node3D = $IslandNavRegion/IslandStreetLife
+@onready var _airfield_uav: AirfieldSecurityAndUAV = $IslandNavRegion/AirfieldSecurityAndUAV
 @onready var _occluder_inst: OccluderInstance3D = $IslandOccluder
 @onready var _interior_stage: Node3D = $InteriorStage
 @onready var _living_ai: LivingIslandAI = $LivingIslandAI
@@ -182,6 +183,8 @@ func _register_wave6_systems() -> void:
 		AudioManager.attach_spatial_sources(_commander_jeep, _helicopter, _casa212, _cq_boat)
 	if SaveManager != null:
 		SaveManager.register_world_refs(_player, _commander_jeep, _cq_boat, _ssn189, _surface_fleet, _helicopter)
+	if _airfield_uav != null:
+		_airfield_uav.setup_gate_targets(_player, _commander_jeep, _island_traffic)
 
 
 func _setup_sit_chill_controller() -> void:
@@ -1476,7 +1479,7 @@ func _build_hardware_occluder() -> void:
 		return
 	var verts := PackedVector3Array()
 	var indices := PackedInt32Array()
-	for src in [_island, _naval_dockyard, _mainland_port, _fishing_town, _marine_base, _commander_residence, _dk1_platform]:
+	for src in [_island, _naval_dockyard, _mainland_port, _fishing_town, _marine_base, _commander_residence, _airfield_uav, _dk1_platform]:
 		if src == null:
 			continue
 		for box: AABB in src.occluder_boxes:

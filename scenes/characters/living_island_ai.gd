@@ -82,11 +82,22 @@ var _vball_target_slot: int = 3
 var _vball_jump_triggered: bool = false
 var _pair_rng_offset: int = 0
 
+# V3.0 Wave 3: Airfield Gate Guards automatic proximity salute tracker (zero allocations!)
+var _gate_guards: Array[IslandNPC] = []
+var _gate_guard_cd: Array[float] = []
+var _gate_guard_scan_accum: float = 0.0
+
 
 func _ready() -> void:
 	_build_jog_track_3d()
 	_build_volleyball_prop()
 	call_deferred("_initialize_population")
+
+
+func _exit_tree() -> void:
+	_gate_guards.clear()
+	_gate_guard_cd.clear()
+	_vball_players.clear()
 
 
 func _initialize_population() -> void:
@@ -200,11 +211,44 @@ func _process(delta: float) -> void:
 	# Animate parabolic flying volleyball during 16:15–18:15 when outdoors
 	_update_volleyball(delta)
 
+	# Crisp proximity salute & greeting from Airfield Gate Guards when Thủ Trưởng approaches Gate!
+	_update_airfield_gate_guards(delta)
+
 	# Trigger periodic spontaneous paired conversations among nearby idle NPCs
 	_pair_chat_timer -= delta
 	if _pair_chat_timer <= 0.0:
 		_pair_chat_timer = 7.5
 		_trigger_random_paired_conversation()
+
+
+func _update_airfield_gate_guards(delta: float) -> void:
+	if _gate_guards.is_empty() or _player_ref == null or not is_instance_valid(_player_ref):
+		return
+	for i in range(_gate_guard_cd.size()):
+		if _gate_guard_cd[i] > 0.0:
+			_gate_guard_cd[i] = maxf(0.0, _gate_guard_cd[i] - delta)
+	if InteriorManager.is_inside_interior:
+		return
+	_gate_guard_scan_accum += delta
+	if _gate_guard_scan_accum < 0.25:
+		return
+	_gate_guard_scan_accum = 0.0
+	var ppos := _player_ref.global_position
+	for i in range(_gate_guards.size()):
+		var guard := _gate_guards[i]
+		if guard == null or not is_instance_valid(guard) or not guard.is_talkable_in_current_context():
+			continue
+		var d2 := guard.global_position.distance_squared_to(ppos)
+		if d2 > 16.0 * 16.0:
+			_gate_guard_cd[i] = minf(_gate_guard_cd[i], 0.5)
+			continue
+		if d2 <= 9.5 * 9.5 and _gate_guard_cd[i] <= 0.0:
+			var dir := ppos - guard.global_position
+			guard._reaction_yaw = atan2(-dir.x, -dir.z)
+			guard._reaction_anim = "salute"
+			guard._reaction_timer = 3.8
+			guard.show_speech_bubble("Nghiêm! Chào Thủ Trưởng vào kiểm tra Sân Bay & Tiểu đoàn UAV!", 4.6)
+			_gate_guard_cd[i] = 20.0
 
 
 func _compute_schedule_key(hr: float) -> String:
@@ -286,7 +330,23 @@ func _resolve_garrison_override(npc: IslandNPC, idx: int, hr: float, _radar_shif
 				return _outdoor(combat_pts[m_idx % combat_pts.size()], 0.0, "salute", "idle", "rifle", 1.8, "run")
 			elif grp == "military":
 				return _indoor("hq_command", "briefing_%d" % (1 + idx % 4), "type_console", "sit_talk", "clipboard", "clipboard", Vector3(0.0, 2.52, -204.5))
+			elif grp == "airfield_guard":
+				var gpos := Vector3(-7.2, 2.52, -252.6) if id == "gate_guard_1" else Vector3(7.2, 2.52, -252.6)
+				return _outdoor(gpos, PI, "salute", "idle", "rifle", 0.0, "march")
+			elif grp == "uav_battalion":
+				if id == "uav_cmd_1":
+					return _indoor("uav_ops", "uav_map_table", "examine_med", "patrol_talk", "clipboard", "clipboard", Vector3(-84.0, 2.65, -261.8))
+				elif id == "uav_op_1":
+					return _indoor("uav_ops", "uav_gcs_1", "type_console", "sit_talk", "none", "clipboard", Vector3(-84.0, 2.65, -261.8))
+				elif id == "uav_op_2":
+					return _indoor("uav_ops", "uav_gcs_2", "type_console", "sit_talk", "none", "clipboard", Vector3(-84.0, 2.65, -261.8))
+				elif id == "uav_tech_2":
+					return _indoor("uav_ops", "uav_gcs_3", "type_console", "sit_talk", "none", "clipboard", Vector3(-84.0, 2.65, -261.8))
 		"flag_parade":
+			# Airfield Gate Guards maintain 24/7 security posts even during parade!
+			if grp == "airfield_guard":
+				var gpos_p := Vector3(-7.2, 2.52, -252.6) if id == "gate_guard_1" else Vector3(7.2, 2.52, -252.6)
+				return _outdoor(gpos_p, PI, "salute", "salute", "rifle", 0.0, "march")
 			# All garrison & officers assemble in crisp ranks at Sovereignty Monument Plaza!
 			if npc.is_military:
 				var col := idx % 8
@@ -510,6 +570,86 @@ func _resolve_goal_for_npc(npc: IslandNPC, idx: int, phase: String, radar_shift:
 				return _indoor("submarine_interior", "sub_galley_cook", "cook_stir", "cook_stir", "cooking_pan", "cooking_pan", Vector3(68.0, 2.52, -26.0))
 			_:
 				return _indoor("submarine_interior", "sub_reactor_watch", "examine_med", "patrol_talk", "clipboard", "clipboard", Vector3(68.0, 2.52, -26.0))
+
+	# 0b. AIRFIELD MAIN GATE SECURITY GUARDS — 24/7 Armed Guards at (±7.2, 2.52, -252.6) facing South!
+	if grp == "airfield_guard":
+		var is_west := (id == "gate_guard_1")
+		var post_pos := Vector3(-7.2, 2.52, -252.6) if is_west else Vector3(7.2, 2.52, -252.6)
+		# Alternate slight patrol watch between shifts while keeping both gate posts anchored at (±7.2, 2.52, -252.6)
+		var patrol_r := 0.95 if ((guard_shift == 0 and is_west) or (guard_shift == 1 and not is_west)) else 0.0
+		return _outdoor(post_pos, PI, "idle", "salute", "rifle", patrol_r, "march")
+
+	# 0c. UAV BATTALION (6 Officers & Technicians — ALWAYS 2-3 active in uav_ops & 2-3+ in uav_barracks!)
+	if grp == "uav_battalion":
+		var ops_door := Vector3(-84.0, 2.65, -261.8)
+		var bar_door := Vector3(-146.0, 2.65, -261.8)
+		match id:
+			"uav_cmd_1":
+				match phase:
+					"noon_lunch":
+						return _indoor("uav_barracks", "uav_tea_1", "drink_tea", "sit_talk", "tea_cup", "tea_cup", bar_door)
+					"afternoon_drill", "fleet_return":
+						return _outdoor(Vector3(-106.0, 2.52, -288.0), PI, "patrol_talk", "idle", "clipboard", 2.8)
+					"night_watch":
+						return _indoor("uav_barracks", "uav_bunk_1", "sleep_lie", "sleep_lie", "none", "none", bar_door)
+					_:
+						return _indoor("uav_ops", "uav_map_table", "examine_med", "patrol_talk", "clipboard", "clipboard", ops_door)
+			"uav_op_1":
+				match phase:
+					"afternoon_drill", "fleet_return":
+						return _indoor("uav_barracks", "uav_desk_study", "read_book", "sit_talk", "book", "book", bar_door)
+					_:
+						return _indoor("uav_ops", "uav_gcs_1", "type_console", "sit_talk", "none", "clipboard", ops_door)
+			"uav_op_2":
+				match phase:
+					"dawn_jog", "sports_sunset":
+						return _indoor("uav_barracks", "uav_tea_1", "drink_tea", "sit_talk", "tea_cup", "tea_cup", bar_door)
+					"hq561_morning":
+						return _indoor("uav_barracks", "uav_tea_2", "drink_tea", "sit_talk", "tea_cup", "tea_cup", bar_door)
+					"noon_lunch":
+						return _indoor("uav_barracks", "uav_tea_2", "eat_meal", "sit_talk", "none", "tea_cup", bar_door)
+					"night_watch":
+						return _indoor("uav_barracks", "uav_bunk_2", "sleep_lie", "sleep_lie", "none", "none", bar_door)
+					_:
+						return _indoor("uav_ops", "uav_gcs_2", "type_console", "sit_talk", "none", "clipboard", ops_door)
+			"uav_tech_1":
+				match phase:
+					"dawn_jog", "noon_lunch":
+						return _outdoor(Vector3(-116.0, 2.52, -275.0), PI, "repair_weld", "idle", "wrench", 2.4)
+					"flag_ceremony", "morning_work":
+						return _outdoor(Vector3(-96.0, 2.52, -291.5), PI, "repair_weld", "idle", "wrench", 2.6)
+					"hq561_morning":
+						return _outdoor(Vector3(-132.0, 2.52, -291.5), PI, "repair_weld", "idle", "wrench", 2.6)
+					"afternoon_drill", "fleet_return":
+						return _outdoor(Vector3(-116.0, 2.52, -291.5), PI, "repair_weld", "idle", "wrench", 2.6)
+					"sports_sunset":
+						return _indoor("uav_barracks", "uav_tea_2", "drink_tea", "sit_talk", "tea_cup", "tea_cup", bar_door)
+					"cultural_night":
+						return _indoor("uav_barracks", "uav_tea_1", "drink_tea", "sit_talk", "tea_cup", "tea_cup", bar_door)
+					_:
+						return _indoor("uav_barracks", "uav_bunk_3", "sleep_lie", "sleep_lie", "none", "none", bar_door)
+			"uav_tech_2":
+				match phase:
+					"dawn_jog":
+						return _outdoor(Vector3(-96.0, 2.52, -291.5), PI, "examine_med", "idle", "clipboard", 2.2)
+					"flag_ceremony", "morning_work", "cultural_night":
+						return _indoor("uav_barracks", "uav_desk_study", "read_book", "sit_talk", "book", "book", bar_door)
+					"sports_sunset":
+						return _outdoor(Vector3(-116.0, 2.52, -275.0), PI, "repair_weld", "idle", "wrench", 2.2)
+					_:
+						return _indoor("uav_ops", "uav_gcs_3", "type_console", "sit_talk", "none", "clipboard", ops_door)
+			_: # uav_crew_1 — keeps uav_barracks lively across all daytime/evening phases!
+				match phase:
+					"dawn_jog", "sports_sunset":
+						return _indoor("uav_barracks", "uav_board_inspect", "patrol_talk", "idle", "clipboard", "clipboard", bar_door)
+					"hq561_morning", "noon_lunch":
+						return _indoor("uav_barracks", "uav_desk_study", "read_book", "sit_talk", "book", "book", bar_door)
+					"cultural_night":
+						return _indoor("uav_barracks", "uav_tea_2", "drink_tea", "sit_talk", "tea_cup", "tea_cup", bar_door)
+					"night_watch":
+						return _indoor("uav_barracks", "uav_bunk_4", "sleep_lie", "sleep_lie", "none", "none", bar_door)
+					_:
+						return _indoor("uav_barracks", "uav_tea_1", "drink_tea", "sit_talk", "tea_cup", "tea_cup", bar_door)
 
 	# 1. RADAR OPS — STRICT 3-SHIFT 24/7 COVERAGE (Always 2 operators active inside radar_ops!)
 	if grp == "radar":
@@ -1309,6 +1449,16 @@ func _spawn_all_56_npcs() -> void:
 		{"id": "sub_3", "name": "Trung úy Trần Quốc Bảo", "role": "Trực Sonar CIC · SSN-189", "group": "sub_crew", "military": true, "home": "submarine_interior", "work": "submarine_interior", "slot": "sub_cic_sonar", "appearance": pal_sub_sailor, "area_report": "Khoang 2 CIC Sonar: Kính tiềm vọng quang điện & Sonar thụ động giám sát toàn vùng biển sạch mục tiêu lạ!", "dialogues": PackedStringArray(["Báo cáo Thủ Trưởng! Sonar chủ động và thụ động bắt rõ tiếng chân vịt tàu mặt nước trong bán kính 40 hải lý!", "Màn hình bản đồ tác chiến Biển Đông đồng bộ trực tiếp với Đài Chỉ Huy Đảo!"])},
 		{"id": "sub_4", "name": "Chiến sĩ Lê Văn Hùng", "role": "Đầu bếp Tàu ngầm · SSN-189", "group": "sub_crew", "military": true, "home": "submarine_interior", "work": "submarine_interior", "slot": "sub_galley_cook", "appearance": pal_sub_sailor, "area_report": "Khoang 4 Bếp Tàu ngầm: Thực đơn cá kho, canh chua & cà phê nóng sẵn sàng tiếp sức kíp trực!", "dialogues": PackedStringArray(["Mời Thủ Trưởng dùng bữa nóng hổi tại Bếp tàu ngầm ạ! Nồi canh chua cá biển vừa nấu xong thơm lừng!", "Anh em thủy thủ đi biển sâu vất vả nên em luôn nấu đủ chất để cả tàu khỏe re!"])},
 		{"id": "sub_5", "name": "Đại úy Phạm Hoàng Long", "role": "Kỹ sư Lò Hạt nhân PWR · SSN-189", "group": "sub_crew", "military": true, "home": "submarine_interior", "work": "submarine_interior", "slot": "sub_reactor_watch", "appearance": pal_sub_officer, "area_report": "Khoang 5 Lò PWR: Công suất ổn định 98.4%, ánh xanh Cherenkov chuẩn mực, an toàn bức xạ 100%!", "dialogues": PackedStringArray(["Báo cáo Thủ Trưởng! Lò phản ứng hạt nhân PWR chạy cực êm ở 98.4% công suất, thanh điều khiển ổn định!", "Vòng làm mát sơ cấp và kính chì bảo vệ Khoang 5 đạt tiêu chuẩn an toàn tuyệt đối!"])},
+
+		# --- 10. V3.0 Wave 3: 2 Airfield Gate Guards + 6 UAV Battalion Crew (8 New NPCs -> 75 Total!) ---
+		{"id": "gate_guard_1", "name": "Hạ sĩ Trần Quang Khải", "role": "Vệ Binh Cổng Tây Sân Bay", "group": "airfield_guard", "military": true, "home": "uav_barracks", "work": "uav_ops", "appearance": pal_marine, "area_report": "Cổng Tây Sân Bay Trường Sa kiểm soát nghiêm ngặt 24/24, hàng rào bảo vệ đường băng & Tiểu đoàn UAV an toàn tuyệt đối!", "dialogues": PackedStringArray(["Nghiêm! Chào Thủ Trưởng vào kiểm tra Sân Bay & Tiểu đoàn UAV!", "Báo cáo Thủ Trưởng, thanh chắn tự động và vọng gác Cổng Tây hoạt động chuẩn xác 100%!"])},
+		{"id": "gate_guard_2", "name": "Hạ sĩ Lê Minh Hiếu", "role": "Vệ Binh Cổng Đông Sân Bay", "group": "airfield_guard", "military": true, "home": "uav_barracks", "work": "uav_ops", "appearance": pal_marine_deep, "area_report": "Cổng Đông & Chòi Gác Sân Bay trực chiến 100%, luồng xe công vụ và kíp trực bay EC-225, UAV thông suốt an toàn!", "dialogues": PackedStringArray(["Nghiêm! Chào Thủ Trưởng vào kiểm tra Sân Bay & Tiểu đoàn UAV!", "Báo cáo Thủ Trưởng, khu vực Sân Bay & Tiểu đoàn UAV bảo đảm tuyệt đối an ninh!"])},
+		{"id": "uav_cmd_1", "name": "Thiếu tá Vũ Hoàng Sơn", "role": "Tiểu đoàn trưởng Tiểu đoàn UAV", "group": "uav_battalion", "military": true, "home": "uav_barracks", "work": "uav_ops", "slot": "uav_map_table", "appearance": pal_aviation, "area_report": "Tiểu đoàn UAV duy trì UAV-01 tuần tra độ cao 128m khung 06h00–10h30 & 18h30–22h00, 3 UAV dự bị sẵn sàng cất cánh!", "dialogues": PackedStringArray(["Báo cáo Thủ Trưởng! Tiểu đoàn UAV sẵn sàng truyền hình ảnh trinh sát biển đảo trực tiếp về màn hình trung tâm!", "Mời Thủ Trưởng vào Nhà Điều Hành xem trực tiếp camera quang điện EO/IR từ UAV-01!"])},
+		{"id": "uav_op_1", "name": "Thượng úy Nguyễn Đình Khôi", "role": "Trắc thủ điều khiển bay UAV #1", "group": "uav_battalion", "military": true, "home": "uav_barracks", "work": "uav_ops", "slot": "uav_gcs_1", "appearance": pal_aviation, "area_report": "Đường truyền điều khiển GCS-1 và quỹ đạo tuần tra UAV-01 ổn định 100%, độ cao 128m, vận tốc 135 km/h!", "dialogues": PackedStringArray(["Báo cáo Thủ Trưởng! Đường truyền dữ liệu UAV-01 sắc nét, gió ngang nhẹ rất thuận lợi cho tuần tra!", "Hệ thống dẫn đường vệ tinh GCS-1 bám sát hành trình UAV-01 quanh quần đảo Trường Sa!"])},
+		{"id": "uav_op_2", "name": "Trung úy Phạm Gia Hưng", "role": "Trắc thủ quang điện EO/IR #2", "group": "uav_battalion", "military": true, "home": "uav_barracks", "work": "uav_ops", "slot": "uav_gcs_2", "appearance": pal_officer_khaki, "area_report": "Cụm cảm biến quang điện EO/IR dưới mũi UAV-01 quét rõ toàn cảnh đường băng, quân cảng & tàu cá ngư dân!", "dialogues": PackedStringArray(["Báo cáo Thủ Trưởng! Camera quang điện EO/IR hoạt động mượt mà cả ban ngày lẫn tuần tra đêm!", "Thủ Trưởng có thể bấm [E] trước màn hình lớn để xem toàn màn hình camera trực tiếp từ UAV-01!"])},
+		{"id": "uav_tech_1", "name": "Đại úy QNCN Bùi Trọng Tấn", "role": "Kỹ thuật viên khung cánh UAV", "group": "uav_battalion", "military": true, "home": "uav_barracks", "work": "uav_ops", "appearance": pal_officer_khaki, "area_report": "Khung cánh sải 8.8m và càng đáp 3 chiếc UAV-02, UAV-03, UAV-04 trên sân đỗ đã hiệu chỉnh đạt chuẩn bay!", "dialogues": PackedStringArray(["Báo cáo Thủ Trưởng! Cả 3 chiếc UAV trên sân đỗ và Hangar đều được kiểm tra khung cánh chống ăn mòn muối biển!", "Chỉ cần có lệnh, tổ kỹ thuật nạp pin & kiểm tra tiền bay trong vòng 8 phút là xuất kích ngay!"])},
+		{"id": "uav_tech_2", "name": "Trung úy QNCN Hoàng Đức Anh", "role": "Kỹ thuật viên động cơ & dữ liệu UAV", "group": "uav_battalion", "military": true, "home": "uav_barracks", "work": "uav_ops", "slot": "uav_gcs_3", "appearance": pal_aviation, "area_report": "Động cơ cánh quạt đẩy và trạm máy chủ dữ liệu GCS-3 đồng bộ tín hiệu độ trễ cực thấp!", "dialogues": PackedStringArray(["Báo cáo Thủ Trưởng! Động cơ đẩy UAV-01 vận hành cực êm, hệ thống máy chủ lưu trữ dữ liệu bay ổn định 100%!", "Tín hiệu anten vệ tinh trên mái Nhà Điều Hành khóa vững mục tiêu suốt hành trình!"])},
+		{"id": "uav_crew_1", "name": "Chiến sĩ Đặng Quốc Huy", "role": "Hậu cần & Nội vụ Tiểu đoàn UAV", "group": "uav_battalion", "military": true, "home": "uav_barracks", "work": "uav_barracks", "slot": "uav_tea_1", "appearance": pal_sailor, "area_report": "Nhà ở Tiểu đoàn UAV sạch thoáng chính quy, chăn màn gấp vuông 100%, nước trà nóng luôn sẵn sàng đón kíp trực!", "dialogues": PackedStringArray(["Báo cáo Thủ Trưởng! Nhà ở Tiểu đoàn UAV gọn gàng sáng sủa, mời Thủ Trưởng ghé uống chén trà nóng!", "Bảng Thi Đua Tiểu đoàn UAV tháng này dẫn đầu toàn đảo về 420 giờ bay an toàn tuyệt đối ạ!"])},
 	]
 
 	var group_extra_lines: Dictionary = {
@@ -1372,7 +1522,20 @@ func _spawn_all_56_npcs() -> void:
 			"Mọi khoang kín nước, van áp suất và thiết bị hàng hải đều được kiểm tra định kỳ mỗi giờ!",
 			"Được phục vụ trên tàu ngầm hạt nhân hiện đại bảo vệ Trường Sa là niềm tự hào lớn nhất của chúng tôi!",
 		]),
+		"airfield_guard": PackedStringArray([
+			"Nghiêm! Chào Thủ Trưởng vào kiểm tra Sân Bay & Tiểu đoàn UAV!",
+			"Cổng kiểm soát Sân Bay 09/27 bảo vệ nghiêm ngặt 24/24, không để lọt bất kỳ vi phạm nào!",
+			"Thanh chắn tự động luôn sẵn sàng mở đón Thủ Trưởng và kíp trực bay EC-225, CASA-212, UAV!",
+		]),
+		"uav_battalion": PackedStringArray([
+			"Đôi mắt trên không của Tiểu đoàn UAV giúp bảo vệ trọn vẹn vùng trời và vùng biển Trường Sa!",
+			"Hình ảnh trực tiếp từ UAV-01 truyền thẳng về màn hình trung tâm sắc nét từng chi tiết!",
+			"Cán bộ chiến sĩ Tiểu đoàn UAV làm chủ hoàn toàn công nghệ trinh sát hiện đại ngày đêm!",
+		]),
 	}
+
+	_gate_guards.clear()
+	_gate_guard_cd.clear()
 
 	for i in range(roster.size()):
 		var profile := roster[i]
@@ -1392,6 +1555,9 @@ func _spawn_all_56_npcs() -> void:
 		npc.configure_profile(profile, _player_ref, 100 + i * 17)
 		add_child(npc)
 		npcs.append(npc)
+		if npc.faction_group == "airfield_guard":
+			_gate_guards.append(npc)
+			_gate_guard_cd.append(0.0)
 
 	# Wire zero-allocation peer reference for multi-directional soft NPC separation!
 	for npc in npcs:

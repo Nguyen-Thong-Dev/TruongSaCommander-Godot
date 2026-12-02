@@ -1,0 +1,6 @@
+[gd_scene load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scenes/world/airfield_security_and_uav.gd" id="1_airfield_uav"]
+
+[node name="AirfieldSecurityAndUAV" type="Node3D"]
+script = ExtResource("1_airfield_uav")

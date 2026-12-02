@@ -1,4 +1,4 @@
-[gd_scene load_steps=32 format=3]
+[gd_scene load_steps=33 format=3]
 
 [ext_resource type="Script" path="res://scenes/world/main_world.gd" id="1_world"]
 [ext_resource type="Shader" path="res://shaders/atmospheric_sky.gdshader" id="2_sky_shader"]
@@ -28,6 +28,7 @@
 [ext_resource type="PackedScene" path="res://scenes/ui/CommanderTablet.tscn" id="26_tablet"]
 [ext_resource type="PackedScene" path="res://scenes/ui/WelcomeTitleScreen.tscn" id="27_title"]
 [ext_resource type="PackedScene" path="res://scenes/world/IslandStreetLife.tscn" id="28_streetlife"]
+[ext_resource type="PackedScene" path="res://scenes/world/AirfieldSecurityAndUAV.tscn" id="29_airfield_uav"]
 
 [sub_resource type="ShaderMaterial" id="SkyMat_atmo"]
 shader = ExtResource("2_sky_shader")
@@ -112,6 +113,8 @@ navigation_mesh = ExtResource("11_navmesh")
 [node name="FloraMultiMesh" parent="IslandNavRegion" instance=ExtResource("8_flora")]
 
 [node name="IslandStreetLife" parent="IslandNavRegion" instance=ExtResource("28_streetlife")]
+
+[node name="AirfieldSecurityAndUAV" parent="IslandNavRegion" instance=ExtResource("29_airfield_uav")]
 
 [node name="DK1Platform" parent="." instance=ExtResource("13_dk1")]
 

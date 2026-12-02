@@ -1,10 +1,11 @@
 extends Node
 
 ## Wave 3 Interior Streaming & Isolation Manager (Autoload: InteriorManager)
-## Manages all 20 walkable building interiors on Dao Truong Sa Lon & SSN-189 Bach Dang:
+## Manages all 22 walkable building interiors on Dao Truong Sa Lon & SSN-189 Bach Dang:
 ## - Smooth 0.25s fade-out -> interior swap -> 0.25s fade-in via CanvasLayer (layer = 95)
-## - Complete outdoor isolation: hides exterior world, single DirectionalLight3D & outdoor WorldEnvironment
-##   so every room's LightmapGI + InteriorWorldEnvironment renders cleanly with 0 sky bleed & 60 FPS Metal
+## - Standard isolation for rooms #1..20 & #22 (`uav_barracks`): hides exterior world, DirectionalLight3D & outdoor WorldEnvironment
+## - Visual Layer 1/2 Live-Feed Isolation for #21 (`uav_ops`): keeps real island, ocean, sky & UAV-01 alive on Layer 1
+##   for the Live UAV Camera SubViewport while rendering `uav_ops`, Player Avatar & staged NPCs strictly on Layer 2!
 ## - Instant non-tweened mode (`immediate = true`) for automated headless verification
 ## - Clean Wave 4 NPC activity-slot hook (`sync_npcs_for_building`)
 
@@ -16,7 +17,7 @@ const FADE_DURATION: float = 0.25
 const INTERIOR_STAGE_POS := Vector3(0.0, -180.0, 0.0)
 const DOOR_INTERACT_RADIUS: float = 3.4
 
-## Scene registry mapping all 20 building_ids to their packed interior scenes
+## Scene registry mapping all 22 building_ids to their packed interior scenes
 const BUILDING_SCENES: Dictionary = {
 	"commander_home": "res://scenes/interiors/CommanderHomeInterior.tscn",
 	"commander_office": "res://scenes/interiors/CommanderOfficeInterior.tscn",
@@ -38,9 +39,11 @@ const BUILDING_SCENES: Dictionary = {
 	"mainland_terminal": "res://scenes/interiors/PublicServicesInterior.tscn",
 	"town_cafe": "res://scenes/interiors/PublicServicesInterior.tscn",
 	"seafood_house": "res://scenes/interiors/PublicServicesInterior.tscn",
+	"uav_ops": "res://scenes/interiors/UAVOpsInterior.tscn",
+	"uav_barracks": "res://scenes/interiors/UAVBarracksInterior.tscn",
 }
 
-## Verified 20 Exterior Door Catalog — every door & return coordinate clears wall colliders >= 1.0m
+## Verified 22 Exterior Door Catalog — every door & return coordinate clears wall colliders >= 1.0m
 const EXTERIOR_DOORS: Array[Dictionary] = [
 	{
 		"id": "commander_home",
@@ -222,6 +225,24 @@ const EXTERIOR_DOORS: Array[Dictionary] = [
 		"return_yaw": PI,
 		"radius": 3.4,
 	},
+	{
+		"id": "uav_ops",
+		"name": "Nhà Điều Hành Tiểu Đoàn UAV",
+		"prompt": "[E] 🛰️ Vào Nhà Điều Hành Tiểu Đoàn UAV",
+		"door_pos": Vector3(-84.0, 2.52, -264.0),
+		"return_pos": Vector3(-84.0, 2.65, -261.8),
+		"return_yaw": PI,
+		"radius": 3.4,
+	},
+	{
+		"id": "uav_barracks",
+		"name": "Nhà Ở Bộ Đội Tiểu Đoàn UAV",
+		"prompt": "[E] 🛏️ Vào Nhà Ở Tiểu Đoàn UAV",
+		"door_pos": Vector3(-146.0, 2.52, -264.0),
+		"return_pos": Vector3(-146.0, 2.65, -261.8),
+		"return_yaw": PI,
+		"radius": 3.4,
+	},
 ]
 
 var is_transitioning: bool = false
@@ -242,7 +263,13 @@ var _saved_exterior_vis: Array[bool] = []
 var _outdoor_env: WorldEnvironment = null
 var _saved_outdoor_environment: Environment = null
 var _outdoor_sun: DirectionalLight3D = null
+var _saved_outdoor_sun_cull_mask: int = 1048575
 var _stage_node: Node3D = null
+
+var _standard_isolation_active: bool = false
+var _live_layer_isolation_active: bool = false
+var _live_layer_npcs: Array[Node] = []
+var _layer_sync_accum: float = 0.0
 
 var _fade_layer: CanvasLayer = null
 var _fade_rect: ColorRect = null
@@ -268,13 +295,29 @@ func _ready() -> void:
 	_fade_layer.add_child(_fade_rect)
 
 
-func _process(_delta: float) -> void:
+func _exit_tree() -> void:
+	_live_layer_npcs.clear()
+	_exterior_nodes.clear()
+	_saved_exterior_vis.clear()
+	_saved_outdoor_environment = null
+
+
+func _process(delta: float) -> void:
 	if is_inside_interior:
 		InteriorVisualUtils.sync_atmosphere()
+		if _live_layer_isolation_active:
+			_layer_sync_accum += delta
+			if _layer_sync_accum >= 0.25:
+				_layer_sync_accum = 0.0
+				_refresh_live_layer_dynamic_meshes()
 
 
 func is_in_interior() -> bool:
 	return is_inside_interior
+
+
+func is_live_layer_isolation_active() -> bool:
+	return _live_layer_isolation_active
 
 
 func register_world_context(
@@ -297,6 +340,8 @@ func register_world_context(
 	if _outdoor_env != null and _outdoor_env.environment != null:
 		_saved_outdoor_environment = _outdoor_env.environment
 	_outdoor_sun = outdoor_sun
+	if _outdoor_sun != null and is_instance_valid(_outdoor_sun):
+		_saved_outdoor_sun_cull_mask = _outdoor_sun.light_cull_mask
 	_stage_node = stage_node
 	if _stage_node != null:
 		_stage_node.global_position = INTERIOR_STAGE_POS
@@ -357,9 +402,12 @@ func enter_building(building_id: String, immediate: bool = false) -> bool:
 			AudioManager.call("play_door_sound", true)
 		await _fade_to(1.0, FADE_DURATION)
 
-	_set_exterior_isolated(true)
+	var use_live_layers := _uses_live_layer_isolation(building_id)
+	if not use_live_layers:
+		_set_exterior_isolated(true)
 	var ok := _mount_room(building_id)
 	if not ok:
+		_apply_live_layer_isolation(false, null)
 		_set_exterior_isolated(false)
 		if not immediate:
 			await _fade_to(0.0, FADE_DURATION)
@@ -391,6 +439,7 @@ func transfer_to_interior(target_building_id: String, immediate: bool = false) -
 		await _fade_to(1.0, FADE_DURATION)
 
 	interior_exiting.emit(previous_id)
+	_apply_live_layer_isolation(false, null)
 	sync_npcs_for_building("", [])
 	_unmount_current_room()
 
@@ -400,8 +449,12 @@ func transfer_to_interior(target_building_id: String, immediate: bool = false) -
 		saved_exterior_pos = target_door["return_pos"]
 		saved_exterior_yaw = float(target_door["return_yaw"])
 
+	var target_live_layers := _uses_live_layer_isolation(target_building_id)
+	_set_exterior_isolated(not target_live_layers)
+
 	var ok := _mount_room(target_building_id)
 	if not ok:
+		_apply_live_layer_isolation(false, null)
 		_set_exterior_isolated(false)
 		_place_player(saved_exterior_pos, saved_exterior_yaw)
 		is_inside_interior = false
@@ -433,6 +486,7 @@ func exit_to_island(immediate: bool = false) -> bool:
 		await _fade_to(1.0, FADE_DURATION)
 
 	interior_exiting.emit(exiting_id)
+	_apply_live_layer_isolation(false, null)
 	sync_npcs_for_building("", [])
 	_unmount_current_room()
 	_set_exterior_isolated(false)
@@ -464,6 +518,8 @@ func sync_npcs_for_building(building_id: String, activity_slots: Array) -> void:
 			npc.call("on_interior_context_changed", building_id, activity_slots, current_room)
 		elif npc.has_method("sync_interior_visibility"):
 			npc.call("sync_interior_visibility", building_id, activity_slots)
+	if _live_layer_isolation_active:
+		_sync_live_layer_npcs(true)
 
 
 func _mount_room(building_id: String) -> bool:
@@ -485,6 +541,8 @@ func _mount_room(building_id: String) -> bool:
 	# Contract requirement: call configure_variant(building_id) BEFORE add_child()!
 	if room.has_method("configure_variant"):
 		room.call("configure_variant", building_id)
+	elif room.has_method("configure_room"):
+		room.call("configure_room", building_id)
 
 	_stage_node.add_child(room)
 
@@ -497,6 +555,8 @@ func _mount_room(building_id: String) -> bool:
 	is_inside_interior = true
 	current_building_id = building_id
 	current_room = room
+	if _uses_live_layer_isolation(building_id):
+		_apply_live_layer_isolation(true, room)
 	InteriorVisualUtils.sync_atmosphere()
 	if room.has_method("get_building_name"):
 		current_building_name = str(room.call("get_building_name"))
@@ -523,7 +583,14 @@ func _unmount_current_room() -> void:
 	current_room = null
 
 
+func _uses_live_layer_isolation(building_id: String) -> bool:
+	return building_id == "uav_ops"
+
+
 func _set_exterior_isolated(isolated: bool) -> void:
+	if isolated == _standard_isolation_active:
+		return
+	_standard_isolation_active = isolated
 	if isolated:
 		for i in range(_exterior_nodes.size()):
 			var node := _exterior_nodes[i]
@@ -545,6 +612,138 @@ func _set_exterior_isolated(isolated: bool) -> void:
 			_outdoor_sun.visible = true
 		if _outdoor_env != null and is_instance_valid(_outdoor_env) and _saved_outdoor_environment != null:
 			_outdoor_env.environment = _saved_outdoor_environment
+
+
+func _apply_live_layer_isolation(active: bool, room: Node3D) -> void:
+	if active:
+		# Keep exterior island, ocean, sky & UAV-01 alive on Visual Layer 1 for live SubViewport capture!
+		_set_exterior_isolated(false)
+		if _outdoor_sun != null and is_instance_valid(_outdoor_sun):
+			if not _live_layer_isolation_active:
+				_saved_outdoor_sun_cull_mask = _outdoor_sun.light_cull_mask
+			_outdoor_sun.visible = true
+			_outdoor_sun.light_cull_mask = 1
+		if _outdoor_env != null and is_instance_valid(_outdoor_env) and _outdoor_env.environment == null and _saved_outdoor_environment != null:
+			_outdoor_env.environment = _saved_outdoor_environment
+
+		# Isolate interior room geometry & unshadowed interior lights strictly onto Visual Layer 2!
+		if room != null and is_instance_valid(room):
+			_set_visual_layers_recursive(room, 2)
+			_set_light_cull_mask_recursive(room, 2)
+
+		# Move Player Avatar meshes to Layer 2 and aim Player Camera3D strictly at Layer 2 with clean interior Environment!
+		if _player != null and is_instance_valid(_player):
+			var avatar_root := _player.get_node_or_null("AvatarRoot")
+			if avatar_root != null:
+				_set_visual_layers_recursive(avatar_root, 2)
+			var cam := _find_player_camera()
+			if cam != null:
+				cam.cull_mask = 2
+				var cam_env: Environment = null
+				if room != null and is_instance_valid(room) and room.has_method("get_camera_environment"):
+					cam_env = room.call("get_camera_environment") as Environment
+				cam.environment = cam_env
+
+		_live_layer_isolation_active = true
+		_layer_sync_accum = 0.0
+		_sync_live_layer_npcs(true)
+	else:
+		if not _live_layer_isolation_active:
+			return
+		_live_layer_isolation_active = false
+		_layer_sync_accum = 0.0
+
+		if _outdoor_sun != null and is_instance_valid(_outdoor_sun):
+			_outdoor_sun.light_cull_mask = _saved_outdoor_sun_cull_mask
+
+		if _player != null and is_instance_valid(_player):
+			var cam := _find_player_camera()
+			if cam != null:
+				cam.cull_mask = 1
+				cam.environment = null
+			var avatar_root := _player.get_node_or_null("AvatarRoot")
+			if avatar_root != null:
+				_set_visual_layers_recursive(avatar_root, 1)
+
+		_sync_live_layer_npcs(false)
+
+
+func _sync_live_layer_npcs(enable_layer2: bool) -> void:
+	if not enable_layer2:
+		for npc in _live_layer_npcs:
+			if npc != null and is_instance_valid(npc):
+				_set_visual_layers_recursive(npc, 1)
+		_live_layer_npcs.clear()
+		var tree_off := get_tree()
+		if tree_off != null:
+			for npc in tree_off.get_nodes_in_group("island_npcs"):
+				if npc != null and is_instance_valid(npc):
+					_set_visual_layers_recursive(npc, 1)
+		return
+
+	var tree := get_tree()
+	if tree == null:
+		return
+	var next_layer2: Array[Node] = []
+	for npc in tree.get_nodes_in_group("island_npcs"):
+		if npc == null or not is_instance_valid(npc):
+			continue
+		var staged: bool = bool(npc.get("_staged_indoors"))
+		if staged:
+			_set_visual_layers_recursive(npc, 2)
+			next_layer2.append(npc)
+		elif _live_layer_npcs.has(npc):
+			_set_visual_layers_recursive(npc, 1)
+	_live_layer_npcs = next_layer2
+
+
+func _refresh_live_layer_dynamic_meshes() -> void:
+	if not _live_layer_isolation_active:
+		return
+	if _player != null and is_instance_valid(_player):
+		var avatar_root := _player.get_node_or_null("AvatarRoot")
+		if avatar_root != null:
+			_set_visual_layers_recursive(avatar_root, 2)
+	for npc in _live_layer_npcs:
+		if npc != null and is_instance_valid(npc):
+			_set_visual_layers_recursive(npc, 2)
+
+
+func _find_player_camera() -> Camera3D:
+	if _player == null or not is_instance_valid(_player):
+		return null
+	var cam := _player.get_node_or_null("CameraPivot/SpringArm3D/Camera3D") as Camera3D
+	if cam != null:
+		return cam
+	return _find_first_camera_recursive(_player)
+
+
+func _find_first_camera_recursive(node: Node) -> Camera3D:
+	if node is Camera3D:
+		return node as Camera3D
+	for c in node.get_children():
+		var found := _find_first_camera_recursive(c)
+		if found != null:
+			return found
+	return null
+
+
+func _set_visual_layers_recursive(node: Node, layer_mask: int) -> void:
+	if node == null or not is_instance_valid(node) or node is SubViewport:
+		return
+	if node is VisualInstance3D:
+		(node as VisualInstance3D).layers = layer_mask
+	for c in node.get_children():
+		_set_visual_layers_recursive(c, layer_mask)
+
+
+func _set_light_cull_mask_recursive(node: Node, mask: int) -> void:
+	if node == null or not is_instance_valid(node) or node is SubViewport:
+		return
+	if node is Light3D:
+		(node as Light3D).light_cull_mask = mask
+	for c in node.get_children():
+		_set_light_cull_mask_recursive(c, mask)
 
 
 func _place_player(world_pos: Vector3, yaw_rad: float) -> void:
