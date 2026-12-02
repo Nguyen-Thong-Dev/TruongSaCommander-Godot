@@ -1,0 +1,29 @@
+[gd_scene load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scenes/characters/island_npc.gd" id="1_npc"]
+
+[node name="IslandNPC" type="Node3D"]
+script = ExtResource("1_npc")
+
+[node name="VisualRoot" type="Node3D" parent="."]
+
+[node name="NavigationAgent3D" type="NavigationAgent3D" parent="."]
+path_desired_distance = 0.95
+target_desired_distance = 0.78
+avoidance_enabled = true
+height = 1.75
+radius = 0.44
+neighbor_distance = 4.8
+max_neighbors = 5
+max_speed = 4.6
+
+[node name="SpeechBubble" type="Label3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2.08, 0)
+visible = false
+cast_shadow = 0
+pixel_size = 0.0042
+billboard = 1
+font_size = 24
+outline_size = 8
+autowrap_mode = 3
+width = 480.0

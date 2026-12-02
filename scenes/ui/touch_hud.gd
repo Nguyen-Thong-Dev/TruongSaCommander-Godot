@@ -11,6 +11,7 @@ signal move_changed(move_vec: Vector2)
 signal look_dragged(delta_px: Vector2)
 signal camera_toggle_pressed
 signal jump_pressed
+signal salute_pressed
 signal reset_pier_pressed
 signal time_advance_pressed
 signal weather_cycle_pressed
@@ -20,9 +21,9 @@ signal commander_order_pressed(order_id: String)
 signal orders_menu_opened
 signal modal_closed(modal_id: String)
 
-const HINT_ON_FOOT := "Trái: Di chuyển  |  Phải: Xoay Camera  |  PC: WASD · E Vào nhà/Lên xe · V góc nhìn · T +2h · G thời tiết"
+const HINT_ON_FOOT := "Trái: Di chuyển  |  Phải: Xoay Camera  |  PC: WASD · E Nói chuyện/Vào nhà/Xe · F Chào · V FPP/TPP · T +2h"
 const HINT_IN_VEHICLE := "Trái: Lái / Điều hướng  |  Phải: Xoay Camera  |  PC: WASD · E Xuống xe · V góc nhìn · T +2h"
-const HINT_IN_INTERIOR := "Trái: Di chuyển trong phòng  |  Phải: Xoay Camera  |  PC: WASD · E Tương tác / Ra cửa · V góc nhìn"
+const HINT_IN_INTERIOR := "Trái: Di chuyển trong phòng  |  Phải: Xoay Camera  |  PC: WASD · E Tương tác/Trò chuyện · F Chào · V góc nhìn"
 
 const SLEEP_CHOICES: Array[Dictionary] = [
 	{"label": "05:30 · Chào cờ sáng", "hour": 5.5, "toast": "Thức dậy lúc 05:30 đón bình minh & nghi lễ Chào cờ sáng Trường Sa! (⚡ Thể lực 100%)"},
@@ -33,10 +34,10 @@ const SLEEP_CHOICES: Array[Dictionary] = [
 ]
 
 const OUTFIT_DESCRIPTIONS: PackedStringArray = [
-	"Quân phục lễ nghi trắng tinh khôi & cầu vai vàng Hải Quân",
-	"Quân phục dã chiến K07 xanh rêu tác chiến phòng thủ đảo",
-	"Quân phục công tác xanh Hải Quân trực chỉ huy biển đảo",
-	"Trang phục đời thường thoáng mát giao lưu cùng bà con thị trấn",
+	"Quân phục lễ nghi trắng tinh khôi, mũ kê-pi & cầu vai vàng Hải Quân (ceremonial_white)",
+	"Quân phục Kaki công tác gọn gàng trực chỉ huy & đi kiểm tra đảo (tactical_khaki)",
+	"Quân phục dã chiến rằn ri HQĐB Lữ đoàn 147 & mũ sắt tác chiến (marine_camo)",
+	"Áo phông kẻ sọc Hải quân + quần short năng động đi dạo biển & chạy bộ (casual_island)",
 ]
 
 @export var joystick_radius: float = 68.0
@@ -88,6 +89,7 @@ var _active_modal_id: String = ""
 @onready var _btn_interact: Button = $SafeRoot/BtnInteract
 @onready var _vehicle_action_bar: HBoxContainer = $SafeRoot/VehicleActionBar
 @onready var _btn_jump: Button = $SafeRoot/BtnJump
+@onready var _btn_salute: Button = $SafeRoot/BtnSalute
 @onready var _lbl_hint: Label = $SafeRoot/LblHint
 @onready var _modal_dimmer: ColorRect = $SafeRoot/ModalDimmer
 @onready var _modal_panel: PanelContainer = $SafeRoot/ModalPanel
@@ -107,6 +109,8 @@ func _ready() -> void:
 	_btn_weather.pressed.connect(func() -> void: weather_cycle_pressed.emit())
 	_btn_reset.pressed.connect(func() -> void: reset_pier_pressed.emit())
 	_btn_jump.button_down.connect(func() -> void: jump_pressed.emit())
+	if _btn_salute != null:
+		_btn_salute.pressed.connect(func() -> void: salute_pressed.emit())
 	_btn_interact.pressed.connect(func() -> void: interact_pressed.emit())
 
 	_btn_cmd_ssn.pressed.connect(func() -> void: _issue_commander_order("cmd_ssn_patrol"))
@@ -192,6 +196,8 @@ func set_active_vehicle(vehicle: Node) -> void:
 	var piloting := (_active_vehicle != null)
 	if _btn_jump != null:
 		_btn_jump.visible = not piloting
+	if _btn_salute != null:
+		_btn_salute.visible = not piloting
 	if _lbl_hint != null:
 		_lbl_hint.text = HINT_IN_VEHICLE if piloting else HINT_ON_FOOT
 	if _orders_panel != null and piloting:
@@ -658,7 +664,7 @@ func _get_zone_label_vi(x: float, z: float) -> String:
 func _is_point_over_ui_button(pos: Vector2) -> bool:
 	if _modal_panel != null and _modal_panel.visible:
 		return true
-	for ctrl in [_btn_orders, _btn_camera, _btn_time, _btn_weather, _btn_reset, _btn_jump, _btn_interact]:
+	for ctrl in [_btn_orders, _btn_camera, _btn_time, _btn_weather, _btn_reset, _btn_jump, _btn_salute, _btn_interact]:
 		if ctrl != null and ctrl.visible and ctrl.get_global_rect().has_point(pos):
 			return true
 	if _orders_panel != null and _orders_panel.visible and _orders_panel.get_global_rect().has_point(pos):

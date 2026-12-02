@@ -1,4 +1,4 @@
-[gd_scene load_steps=25 format=3]
+[gd_scene load_steps=26 format=3]
 
 [ext_resource type="Script" path="res://scenes/world/main_world.gd" id="1_world"]
 [ext_resource type="Shader" path="res://shaders/atmospheric_sky.gdshader" id="2_sky_shader"]
@@ -8,7 +8,7 @@
 [ext_resource type="PackedScene" path="res://scenes/world/MainlandPort.tscn" id="6_mainland"]
 [ext_resource type="PackedScene" path="res://scenes/world/FishingLockAndTown.tscn" id="7_fishing"]
 [ext_resource type="PackedScene" path="res://scenes/world/FloraMultiMesh.tscn" id="8_flora"]
-[ext_resource type="PackedScene" path="res://scenes/characters/player.tscn" id="9_player"]
+[ext_resource type="PackedScene" path="res://scenes/characters/PlayerCommander.tscn" id="9_player"]
 [ext_resource type="PackedScene" path="res://scenes/ui/touch_hud.tscn" id="10_hud"]
 [ext_resource type="NavigationMesh" path="res://scenes/world/truong_sa_navmesh.tres" id="11_navmesh"]
 [ext_resource type="PackedScene" path="res://scenes/world/MarineBaseAndDefense.tscn" id="12_marine"]
@@ -21,6 +21,7 @@
 [ext_resource type="PackedScene" path="res://scenes/vehicles/Casa212Aviation.tscn" id="19_casa"]
 [ext_resource type="PackedScene" path="res://scenes/vehicles/HelicopterEC225.tscn" id="20_heli"]
 [ext_resource type="PackedScene" path="res://scenes/world/CommanderResidence.tscn" id="21_residence"]
+[ext_resource type="PackedScene" path="res://scenes/characters/LivingIslandAI.tscn" id="22_living_ai"]
 
 [sub_resource type="ShaderMaterial" id="SkyMat_atmo"]
 shader = ExtResource("2_sky_shader")
@@ -106,6 +107,8 @@ navigation_mesh = ExtResource("11_navmesh")
 
 [node name="InteriorStage" type="Node3D" parent="."]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -180, 0)
+
+[node name="LivingIslandAI" parent="." instance=ExtResource("22_living_ai")]
 
 [node name="Player" parent="." instance=ExtResource("9_player")]
 transform = Transform3D(-0.703845, 0, -0.710353, 0, 1, 0, 0.710353, 0, -0.703845, 44, 3.05, -2)

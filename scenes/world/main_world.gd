@@ -39,16 +39,18 @@ const TP_OFFICE_YAW: float = 0.0
 @onready var _flora: Node3D = $FloraMultiMesh
 @onready var _occluder_inst: OccluderInstance3D = $IslandOccluder
 @onready var _interior_stage: Node3D = $InteriorStage
-@onready var _player: PlayerController = $Player
+@onready var _living_ai: LivingIslandAI = $LivingIslandAI
+@onready var _player: PlayerCommander = $Player
 @onready var _hud: TouchHUD = $TouchHUD
 
 var _sky_mat: ShaderMaterial = null
 var _rain_particles: GPUParticles3D = null
 var _door_markers_mm: MultiMeshInstance3D = null
 
-# Wave 2 + Wave 3 unified vehicle / station / door / room interaction state
+# Wave 2 + Wave 3 + Wave 4 unified vehicle / station / door / room / NPC interaction state
 var _active_vehicle: Node = null
 var _nearby_target: Node = null
+var _nearby_npc: IslandNPC = null
 var _nearby_door: Dictionary = {}
 var _nearby_room_interactable: Dictionary = {}
 var _last_prompt_text: String = ""
@@ -140,6 +142,7 @@ func _build_exterior_door_markers() -> void:
 
 func _on_interior_entered(_building_id: String, _room_node: Node3D, _slots: Array) -> void:
 	_nearby_target = null
+	_nearby_npc = null
 	_nearby_door = {}
 	_nearby_room_interactable = {}
 	_last_prompt_visible = false
@@ -153,6 +156,7 @@ func _on_interior_entered(_building_id: String, _room_node: Node3D, _slots: Arra
 
 func _on_interior_exited(_building_id: String) -> void:
 	_nearby_target = null
+	_nearby_npc = null
 	_nearby_door = {}
 	_nearby_room_interactable = {}
 	_last_prompt_visible = false
@@ -278,10 +282,12 @@ func _connect_hud_and_player() -> void:
 	_hud.bind_player(_player)
 	_hud.set_camera_mode_label(_player.is_third_person)
 	_player.camera_mode_changed.connect(_hud.set_camera_mode_label)
+	_player.commander_saluted.connect(_on_commander_saluted)
 
 	_hud.move_changed.connect(_on_hud_move_changed)
 	_hud.look_dragged.connect(_on_hud_look_dragged)
 	_hud.jump_pressed.connect(_on_hud_jump_pressed)
+	_hud.salute_pressed.connect(_on_hud_salute_pressed)
 	_hud.reset_pier_pressed.connect(_on_reset_pier_pressed)
 	_hud.camera_toggle_pressed.connect(_on_toggle_camera)
 	_hud.time_advance_pressed.connect(func() -> void: GameState.advance_time_hours(2.0))
@@ -291,6 +297,15 @@ func _connect_hud_and_player() -> void:
 	_hud.vehicle_action_pressed.connect(_on_vehicle_action_pressed)
 	_hud.commander_order_pressed.connect(_on_commander_order_pressed)
 	_hud.orders_menu_opened.connect(_sync_commander_order_labels)
+
+
+func _on_commander_saluted(_world_pos: Vector3) -> void:
+	_hud.show_toast("Đảo Trưởng chào điều lệnh! Quân dân xung quanh nghiêm chào đáp lễ.", 3.2)
+
+
+func _on_hud_salute_pressed() -> void:
+	if _active_vehicle == null and _player != null:
+		_player.trigger_salute()
 
 
 func _connect_wave2_announcements() -> void:
@@ -325,6 +340,8 @@ func _on_fleet_announcement(msg: String) -> void:
 
 
 func _on_combat_alert_changed(active: bool, source_name: String) -> void:
+	if _living_ai != null:
+		_living_ai.set_combat_alert_active(active)
 	if active:
 		_hud.show_toast("BÁO ĐỘNG SSCĐ (%s): Nâng bệ phóng S-400 & Bastion-P 90°!" % source_name)
 	else:
@@ -347,16 +364,17 @@ func _scan_nearby_interactables() -> void:
 		return
 	var player_pos := _player.global_position
 	_nearby_target = null
+	_nearby_npc = null
 	_nearby_door = {}
 	_nearby_room_interactable = {}
 
-	# Case A: Inside a walkable building interior -> scan current_room.get_interactables()
+	# Case A: Inside a walkable building interior -> scan room interactables & indoor NPCs
 	if InteriorManager.is_inside_interior:
+		var best_item: Dictionary = {}
+		var best_d2: float = INF
 		var room := InteriorManager.current_room
 		if room != null and is_instance_valid(room) and room.has_method("get_interactables"):
 			var items: Array = room.call("get_interactables")
-			var best_item: Dictionary = {}
-			var best_d2: float = INF
 			for i in range(items.size()):
 				var entry: Dictionary = items[i]
 				var anchor := entry.get("node") as Node3D
@@ -372,17 +390,29 @@ func _scan_nearby_interactables() -> void:
 				if d2 <= rad * rad and d2 < best_d2:
 					best_d2 = d2
 					best_item = entry
-			_nearby_room_interactable = best_item
 
-		var show_room_btn := not _nearby_room_interactable.is_empty()
-		var room_prompt := str(_nearby_room_interactable.get("prompt", "")) if show_room_btn else ""
+		if _living_ai != null:
+			var near_npc := _living_ai.find_nearest_talkable_npc(player_pos, 3.0)
+			if near_npc != null:
+				var nd2 := player_pos.distance_squared_to(near_npc.global_position)
+				if nd2 < best_d2:
+					best_item = {}
+					_nearby_npc = near_npc
+
+		_nearby_room_interactable = best_item
+		var show_room_btn := (_nearby_npc != null) or (not _nearby_room_interactable.is_empty())
+		var room_prompt := ""
+		if _nearby_npc != null:
+			room_prompt = _nearby_npc.get_interact_prompt()
+		elif not _nearby_room_interactable.is_empty():
+			room_prompt = str(_nearby_room_interactable.get("prompt", ""))
 		if show_room_btn != _last_prompt_visible or room_prompt != _last_prompt_text:
 			_last_prompt_visible = show_room_btn
 			_last_prompt_text = room_prompt
 			_hud.set_interact_prompt(room_prompt, show_room_btn)
 		return
 
-	# Case B: Outdoors on foot -> scan vehicles, defense stations & all 20 exterior doors
+	# Case B: Outdoors on foot -> scan vehicles, defense stations, 20 exterior doors & living NPCs
 	var best_node: Node = null
 	var best_dist_sq: float = INF
 
@@ -417,10 +447,22 @@ func _scan_nearby_interactables() -> void:
 			best_node = null
 			_nearby_door = near_door
 
+	if _living_ai != null:
+		var near_npc := _living_ai.find_nearest_talkable_npc(player_pos, 3.2)
+		if near_npc != null:
+			var npc_d2 := player_pos.distance_squared_to(near_npc.global_position)
+			if npc_d2 < best_dist_sq:
+				best_dist_sq = npc_d2
+				best_node = null
+				_nearby_door = {}
+				_nearby_npc = near_npc
+
 	_nearby_target = best_node
-	var show_btn := (_nearby_target != null) or (not _nearby_door.is_empty())
+	var show_btn := (_nearby_npc != null) or (_nearby_target != null) or (not _nearby_door.is_empty())
 	var prompt := ""
-	if not _nearby_door.is_empty():
+	if _nearby_npc != null:
+		prompt = _nearby_npc.get_interact_prompt()
+	elif not _nearby_door.is_empty():
 		prompt = str(_nearby_door.get("prompt", ""))
 	elif _nearby_target != null:
 		prompt = str(_nearby_target.call("get_interact_prompt"))
@@ -442,6 +484,12 @@ func _handle_interact() -> void:
 	# Refresh proximity immediately so [E] always responds crisply on first frame inside radius
 	_scan_nearby_interactables()
 
+	# 1b. Talking to a nearby NPC (works seamlessly both indoors & outdoors!)
+	if _nearby_npc != null and is_instance_valid(_nearby_npc):
+		var reply := _nearby_npc.interact_with_commander(_player.global_position)
+		_hud.show_toast(reply, 5.2)
+		return
+
 	# 2. Inside a walkable interior room -> trigger room interactable
 	if InteriorManager.is_inside_interior:
 		if _nearby_room_interactable.is_empty():
@@ -453,7 +501,7 @@ func _handle_interact() -> void:
 		if action_id.is_empty():
 			return
 		var res: Dictionary = room.call("trigger_room_interact", action_id)
-		_process_room_interact_result(res)
+		_process_room_interact_result(res, action_id)
 		return
 
 	# 3. Outdoors near one of the 20 enterable exterior doors -> enter building interior
@@ -478,12 +526,14 @@ func _handle_interact() -> void:
 		_scan_nearby_interactables()
 
 
-func _process_room_interact_result(res: Dictionary) -> void:
+func _process_room_interact_result(res: Dictionary, action_id: String = "") -> void:
 	if res.is_empty():
 		return
 	var stamina_delta: float = float(res.get("stamina_delta", 0.0))
 	if absf(stamina_delta) > 0.001:
 		GameState.add_stamina(stamina_delta)
+		if _player != null and (action_id.contains("tea") or action_id.contains("cafe") or action_id.contains("meal") or action_id.contains("cook")):
+			_player.start_sit_tea(3.6)
 
 	var buff_name: String = str(res.get("buff_name", ""))
 	if not buff_name.is_empty():

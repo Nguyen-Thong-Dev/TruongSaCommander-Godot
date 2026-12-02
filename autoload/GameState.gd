@@ -12,11 +12,17 @@ signal buff_changed(buff_name: String, time_left: float)
 signal radar_scan_triggered(duration: float)
 
 const WEATHER_STATES: PackedStringArray = ["calm", "rain", "storm"]
+const OUTFIT_IDS: PackedStringArray = [
+	"ceremonial_white",
+	"tactical_khaki",
+	"marine_camo",
+	"casual_island",
+]
 const OUTFIT_NAMES: PackedStringArray = [
-	"Lễ phục Trắng",
-	"Dã chiến K07",
-	"Công tác Xanh",
-	"Thường phục Đảo",
+	"Quân phục Lễ nghi Trắng",
+	"Quân phục Kaki Công tác",
+	"Dã chiến Rằn ri HQĐB",
+	"Thường phục Hải quân + Short",
 ]
 
 ## In-game clock in hours [0.0, 24.0). Default 06:45 crisp golden Truong Sa sunrise.
@@ -205,6 +211,19 @@ func get_outfit_name(idx: int = -1) -> String:
 	var use_idx := current_outfit if idx < 0 else idx
 	use_idx = clampi(use_idx, 0, OUTFIT_NAMES.size() - 1)
 	return OUTFIT_NAMES[use_idx]
+
+
+func get_outfit_id(idx: int = -1) -> String:
+	var use_idx := current_outfit if idx < 0 else idx
+	use_idx = clampi(use_idx, 0, OUTFIT_IDS.size() - 1)
+	return OUTFIT_IDS[use_idx]
+
+
+func set_outfit_by_id(outfit_id: String) -> String:
+	var idx := OUTFIT_IDS.find(outfit_id)
+	if idx < 0:
+		idx = 0
+	return set_outfit(idx)
 
 
 func set_outfit(idx: int) -> String:

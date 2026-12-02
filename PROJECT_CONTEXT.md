@@ -4,7 +4,7 @@
 > **Engine:** Godot `4.7.2-stable` (`4.7.2.stable.official.ed1daf0bf`)  
 > **Repository:** `https://github.com/Nguyen-Thong-Dev/TruongSaCommander-Godot.git`  
 > **SideStore Source URL:** `https://raw.githubusercontent.com/Nguyen-Thong-Dev/TruongSaCommander-Godot/main/apps.json`  
-> **Trạng thái hiện tại:** **Wave 3 — Commander Residence Villa, 20 Walkable LightmapGI Interiors, InteriorManager Streaming, 4 Naval Outfits, Commander Life Stats & Interactive Modals (15 PBR `.glb` Assets, 4 Controllable Vehicles, 20 Enterable Interiors, 1,646-Poly Baked NavMesh & Hardware Occlusion)**
+> **Trạng thái hiện tại:** **Wave 4 — Articulated 17-Bone Characters (`HumanoidRig.glb`), `PlayerCommander` (4 Outfits + Wall-Safe FPP/TPP + Salute), 56 Named Living Island NPCs (`IslandNPC` + `LivingIslandAI`), 24h GTA Schedule, 3v3 Flying Volleyball, 3-Tier Metal 60 FPS LOD & Seamless 19-Interior `ActivitySlot` Integration (16 PBR `.glb` Assets, 4 Controllable Vehicles, 20 Enterable Interiors, 1,646-Poly Baked NavMesh & Hardware Occlusion)**
 
 ---
 
@@ -15,9 +15,10 @@
 - **Physics 3D:** `Jolt Physics`
 - **Occlusion Culling:** `rendering/occlusion_culling/use_occlusion_culling=true` (`OccluderInstance3D` + `ArrayOccluder3D` hợp nhất từ toàn bộ công trình Đảo, Cảng, Căn cứ Lữ đoàn 147, Nhà Ở Riêng Đảo Trưởng & Nhà Giàn DK1/15)
 - **Metal iOS 60 FPS Guardrails:**
-  - **Ngoài trời:** Đúng **1 `DirectionalLight3D`** (`0` `OmniLight3D` / `SpotLight3D` — mọi đèn pha, hải đăng, đèn hiên Nhà Đảo Trưởng, đèn báo động, đèn tàu bay dùng emissive + volumetric shader additive), `cast_shadow = OFF` trên tàu/máy bay/biển, `MultiMeshInstance3D` cho cây xanh/hàng rào/tetrapod/cọc bích/đèn đường băng/20 tấm ngưỡng cửa vàng.
+  - **Ngoài trời:** Đúng **1 `DirectionalLight3D`** (`0` `OmniLight3D` / `SpotLight3D` — mọi đèn pha, hải đăng, đèn hiên Nhà Đảo Trưởng, đèn báo động, đèn tàu bay dùng emissive + volumetric shader additive), `cast_shadow = OFF` trên tàu/máy bay/biển/56 NPC, `MultiMeshInstance3D` cho cây xanh/hàng rào/tetrapod/cọc bích/đèn đường băng/20 tấm ngưỡng cửa vàng.
   - **Nội thất:** Toàn bộ 20 không gian nội thất được tải động tại `InteriorStage` (`Y = -180.0m`), ẩn hoàn toàn cảnh ngoài trời + `SunLight` + `WorldEnvironment` ngoài trời để `LightmapGI` (`interior=true`, `bounces=2`, `BAKE_QUALITY_LOW`, `denoiser=true`) + 2–4 đèn tĩnh không đổ bóng (`BAKE_STATIC`) & `InteriorWorldEnvironment` chạy riêng biệt ở 60 FPS Metal ổn định.
-  - **Dung lượng:** Tổng thư mục `assets/` chỉ **14.88 MB** (`< 150 MB` `.ipa`).
+  - **NPC 3-Tier Metal LOD:** `<45m` (hoặc trong cùng phòng nội thất) cập nhật 60Hz đầy đủ + đạo cụ + bong bóng thoại `<22m`; `45–120m` tiết lưu 15Hz; `>120m` hoặc đang trong tòa nhà khác → ẩn mesh, tắt RVO avoidance, logic 2Hz (zero-allocation trong `_physics_process`).
+  - **Dung lượng:** Tổng thư mục `assets/` chỉ **~15.0 MB** (`< 150 MB` `.ipa`).
 - **Autoloads:**
   - `GameState` (`res://autoload/GameState.gd`) — Đồng hồ 24h (`00:00–23:59`, mặc định `06:45`), 3 trạng thái thời tiết (`calm`, `rain`, `storm`), quỹ đạo Mặt trời/Mặt trăng, chu kỳ nở hoa Bàng Vuông đêm (`18:30–05:30`), đèn Hải Đăng đêm, telemetry rẽ sóng Kelvin cho `SSN-189` / `CQ-01`, cùng các chỉ số đời sống Chỉ huy trưởng Wave 3 (`stamina`, `current_outfit` 0..3, `active_buff`, `buff_timer`, `radar_long_scan_timer`, `trophies_log`).
   - `OceanPhysics` (`res://autoload/OceanPhysics.gd`) — Phổ **6 sóng Gerstner** đồng bộ toán học 1:1 với GPU (`sample_wave_height`, `sample_wave_normal`), đường bờ siêu elip Đảo Trường Sa Lớn (`truong_sa_shore_radius`, `sample_truong_sa_terrain_y`) và tọa độ khu đất Nhà Đảo Trưởng.
@@ -26,7 +27,7 @@
 
 ---
 
-## 2. Cấu Trúc Thư Mục Dự Án (Wave 1 + Wave 2 + Wave 3)
+## 2. Cấu Trúc Thư Mục Dự Án (Wave 1 + Wave 2 + Wave 3 + Wave 4)
 
 ```text
 C:\TruongSaCommander_Godot4\
@@ -79,13 +80,17 @@ C:\TruongSaCommander_Godot4\
 │   │   ├── Casa212Aviation.tscn / casa212_aviation.gd # Máy bay tuần thám CASA-212 tự hành 9 pha trên đường băng 09/27
 │   │   └── HelicopterEC225.tscn / helicopter_ec225.gd # Trực thăng EC-225 Super Puma: bay ngắm đảo 45s & bay khứ hồi Trường Sa <-> DK1/15
 │   ├── characters/
-│   │   └── player.tscn / player_controller.gd # CharacterBody3D ("player"), FPP/TPP, guard Y=-180 nội thất, 4 bộ trang phục AvatarRoot, buff +15% tốc độ
+│   │   ├── humanoid_rig_helper.gd         # Bộ khung 17 xương Skeleton3D, 10 đạo cụ BoneAttachment3D, 19 hoạt ảnh procedural zero-alloc, texture rằn ri & kẻ sọc Hải quân
+│   │   ├── PlayerCommander.tscn / .gd     # Đảo Trưởng khớp xương mượt, 4 trang phục (ceremonial_white/tactical_khaki/marine_camo/casual_island), FPP/TPP SpringArm3D chống xuyên tường, Chào (F), ngồi trà
+│   │   ├── IslandNPC.tscn / .gd           # NPC NavMesh (NavigationAgent3D + RVO + kẹp NavMesh 0 xuyên tường), 3-Tier Metal LOD, chuỗi hành động nhỏ 8–15s, bong bóng thoại & đồng bộ nội thất
+│   │   ├── LivingIslandAI.tscn / .gd      # Bộ điều phối 56 NPC có danh tính, lịch 24h 8 pha, Radar 3 ca 24/7, Gác đổi ca 4 tiếng 5 chốt, Bóng chuyền 3v3 bóng bay parabol & hội thoại cặp
+│   │   └── player.tscn / player_controller.gd # Bản dự phòng Wave 1–3
 │   └── ui/
-│       └── touch_hud.tscn / touch_hud.gd  # Safe-Area iPhone, Joystick, Stamina ⚡, nút [E], Lệnh (thêm dịch chuyển Nhà/VP Đảo Trưởng), Toast 4s & 5 Modal tương tác
+│       └── touch_hud.tscn / touch_hud.gd  # Safe-Area iPhone, Joystick, Stamina ⚡, nút [E] (kể cả trò chuyện NPC), nút CHÀO (F), Lệnh, Toast & 5 Modal tương tác
 ├── scripts/
 │   └── update_apps_json.py                # Cập nhật apps.json đúng từng byte cho SideStore
 └── assets/
-    ├── models/                            # 15 file PBR .glb không nén Draco (14.4 MB tổng)
+    ├── models/                            # 16 file PBR .glb không nén Draco (14.5 MB tổng, gồm HumanoidRig.glb 121KB / 2.264 tris / 17 xương)
     └── icons/                             # icon-512.png, icon-192.png, apple-touch-icon.png, icon-1024.png (RGB8)
 ```
 
@@ -161,20 +166,32 @@ C:\TruongSaCommander_Godot4\
 - **Shared Interior Room Contract (9 scenes / 20 variants):** Mọi nội thất triển khai đồng nhất `get_building_id()`, `get_building_name()`, `configure_variant(building_id)` (gọi trước `add_child()`), `get_spawn_transform()`, `get_activity_slots()`, `get_interactables()`, `trigger_room_interact(action_id) -> Dictionary` (`toast`, `modal`, `stamina_delta`, `buff_name`, `portal_target`).
 - **Shared Vehicle Contract (`group: "interactable_vehicles"`):** `CommanderJeep`, `CQBoat`, `SSN189Submarine`, `HelicopterEC225`.
 - **Trạm Kiểm Tra (`group: "interactable_stations"`):** 3 bục kiểm tra trận địa S-400 & Bastion-P.
-- **4 Trang Phục Chỉ Huy Trưởng (`GameState.set_outfit(0..3)`):** `Lễ phục Trắng`, `Dã chiến K07`, `Công tác Xanh`, `Thường phục Đảo` — tự động cập nhật màu áo/quần/mũ/cầu vai `AvatarRoot` (quan sát ở góc nhìn TPP `[V]`). Buff ẩm thực/sức khỏe (`GameState.buff_timer > 0`) cộng **+15% tốc độ di chuyển**.
-- **HUD Safe-Area (`TouchHUD`) & 5 Modal Tương Tác (`ModalPanel`):**
-  - Thanh trên trái hiển thị FPS, Driver, Giờ/Thời tiết, **Thể lực (`⚡ 100%`)**, trạng thái Buff (`★`) và tên phòng nội thất (`🏠 ...`) khi đang ở trong nhà.
-  - Menu **`Lệnh`** (góc trên phải): Điều khiển **SSN-189**, **HQ-377**, **Báo động SSCĐ**, cùng 4 nút dịch chuyển nhanh: **Xe Jeep UAZ-469**, **Sân đỗ EC-225**, **Nhà Đảo Trưởng**, **Văn Phòng Chỉ Huy** (tự động thoát nội thất sạch sẽ trước khi dịch chuyển nếu đang ở trong nhà).
-  - **5 Modal chuẩn Safe-Area** (tự khóa cảm ứng Joystick/Xoay camera khi mở, bấm `Đóng` hoặc `ESC` để tắt):
-    1. `sleep_picker` — 5 mốc thức dậy (`05:30 Chào cờ`, `08:15 Đón HQ-561`, `13:50 Diễn tập S-400`, `16:30 Thể thao`, `19:00 Hoa Bàng Vuông đêm`), hồi 100% Thể lực.
-    2. `outfit_picker` — Chọn nhanh 4 bộ quân phục & thường phục Đảo Trưởng.
-    3. `commander_ops` — Trạng thái đảo trực tiếp + 4 nút lệnh (`SSN-189 Tuần tra AI`, `TT-400TP Xuất kích DK1`, `Báo động S-400/Bastion 90°`, `Quét Radar Tầm Xa`).
-    4. `trophy_diary` — Hiển thị toàn bộ `GameState.trophies_log` (Mô hình SSN-189, Kỳ quan Trường Sa, Hoa Bàng Vuông, Thư Đất Liền, Nhật ký Đảo Trưởng).
-    5. `radar_scan` — Báo cáo khóa mục tiêu Radar 360° trực tiếp (SSN-189, CQ-01, HQ-377, DK1/15) & gia hạn xung quét tầm xa.
+- **4 Trang Phục Chỉ Huy Trưởng (`GameState.OUTFIT_IDS` / `PlayerCommander.apply_outfit_by_id`):**
+  1. `ceremonial_white` — Quân phục Lễ nghi Trắng + Mũ kê-pi + Cầu vai vàng.
+  2. `tactical_khaki` — Quân phục Kaki Công tác + Mũ mềm dã ngoại.
+  3. `marine_camo` — Quân phục Dã chiến Rằn ri HQĐB + Mũ sắt tác chiến.
+  4. `casual_island` — Thường phục Áo phông kẻ sọc Hải quân + Quần short đi dạo/chạy bộ.
+  Buff ẩm thực/sức khỏe (`GameState.buff_timer > 0`) cộng **+15% tốc độ di chuyển**. Phím **`F`** (hoặc nút cảm ứng **`CHÀO`**) thực hiện động tác Chào điều lệnh khiến toàn bộ quân dân `<18m` nghiêm chào/vẫy tay đáp lễ.
 
 ---
 
-## 6. Lệnh Kiểm Định & Nướng Lại NavMesh
+## 6. Hệ Thống 56 NPC Sống Động & Lịch Sinh Hoạt 24h GTA (Wave 4)
+
+- **Phân bổ 56 NPC có danh tính riêng (`LivingIslandAI`):**
+  - **Ban Chỉ Huy (4):** Thiếu tá Tham mưu trưởng Nguyễn Quang Hùng (`commander_office` `chief_of_staff_stand`), Chính trị viên, Trực ban Tác chiến, Chủ nhiệm Hậu cần.
+  - **Trạm Radar 3 Ca Trực 24/7 (6):** 3 kíp × 2 trắc thủ luân phiên `00–08h / 08–16h / 16–24h` bảo đảm luôn có 2 chiến sĩ gõ bàn điều khiển trong `radar_ops`.
+  - **Hải Quân Đánh Bộ Lữ Đoàn 147 (10):** Chia 2 kíp gác luân phiên mỗi 4 giờ giữ kín **5 chốt trọng yếu 24/7** (Cột Mốc Chủ Quyền, Cổng Tây Lữ đoàn 147, S-400 Tây Bắc, S-400 Đông Bắc, Bastion-P Đông Nam); kíp dự bị tập bãi vật cản, chống đẩy, sửa xe PT-76/BTR-60PB bằng cờ lê, diễn tập 14h & đánh bóng chuyền 3v3.
+  - **Không Lưu / Khí Tượng / Nhà Ga Bưu Cục (6):** Chỉ huy bay, Kỹ thuật CASA-212, 2 quan trắc viên `meteo_station`, nhân viên vé & bưu tá `mainland_terminal`.
+  - **Đoàn Khách Đất Liền HQ-561 (4):** Nhà báo, NSƯT Văn công (hát Đêm Văn Nghệ `library_hall`), Kỹ sư Hà Nội, Đại biểu TP.HCM — nghỉ `guest_house`, cập cảng `08:30`, tham quan đảo.
+  - **Ngư Dân Âu Tàu (8):** 05:15 bốc đá ra khơi, 5 ngư dân đánh bắt xa bờ + 3 ngư dân sửa lưới/khám bệnh/cà phê, `15:00` toàn bộ 8 ngư dân cập Âu tàu cân & phân loại cá tại `seafood_house`.
+  - **Dịch Vụ Công & Văn Hóa (11):** Bác sĩ + Y tá (`medical_clinic`), Thầy giáo + **6 Học sinh Tiểu học** (tỷ lệ `0.76x` học tại `school` `desk_1..6`, sống tại `civilian_house_1..6`), Thủ thư Nghệ sĩ Guitar (`library_hall` `stage_guitar`), Chủ Quán Nước (`town_cafe`).
+  - **6 Hộ Dân Thị Trấn & Chùa Trường Sa (7):** Chăm vườn rau bằng bình tưới, nấu ăn/ăn trưa, xem VTV1, đi dạo ngắm Hoa Bàng Vuông đêm, cùng Trụ trì Chùa Trường Sa Lớn `(114, -192)`.
+- **Lịch Trình 24h Đồng Bộ (`LivingIslandAI`):** `05:15–06:15` Chạy bộ 1.05km + ngư dân ra khơi → `06:15–07:00` **Lễ Chào Cờ Quảng trường** → `07:00–11:30` Làm việc / học tập / `08:30` đón khách HQ-561 → `11:30–13:30` Cơm trưa & nghỉ trong nhà → `13:30–16:15` `14:00` diễn tập S-400 & Bastion-P + `15:00` tàu cá về Âu tàu → `16:15–18:15` **Bóng chuyền 3v3 có bóng 3D bay parabol qua lưới** tại sân `(-16, 2.52, -153)` + chạy bộ + dạo hoàng hôn → `18:15–21:30` **Đêm Văn Nghệ Guitar & Ca hát** trong `library_hall` + ngắm Hoa Bàng Vuông đêm → `21:30–05:15` Dân & học sinh ngủ trong nhà, 5 chốt gác & Radar 3 ca trực sáng đêm.
+- **Tương Tác Đa Chiều:** Nhấn **`[E]`** trò chuyện tiếng Việt theo ngữ cảnh (thời tiết/giờ/vai trò) với mọi NPC cả ngoài trời lẫn bên trong 19 nội thất; bấm còi Xe Jeep UAZ-469 (`H`, `<15m`) hoặc Chào điều lệnh (`F`, `<18m`) khiến NPC lập tức quay mặt nghiêm chào / vẫy tay!
+
+---
+
+## 7. Lệnh Kiểm Định & Nướng Lại NavMesh
 
 ```powershell
 # Kiểm định bắt buộc sau mọi chỉnh sửa (0 lỗi GDScript / shader / GLB / scene)
