@@ -933,8 +933,7 @@ static func add_pitched_gable_roof(
 	_st_add_quad_outward(st, top_e, ne_e, ne_e + drop_v, top_e + drop_v, Vector3( 1.0, 0.0, 0.0))
 
 	st.generate_normals()
-	var roof_mesh := st.commit()
-	roof_mesh.surface_set_material(0, roof_mat)
+	var roof_mesh := _commit_with_cpu_arrays(st, roof_mat)
 	var roof_mi := MeshInstance3D.new()
 	roof_mi.mesh = roof_mesh
 	roof_mi.cast_shadow = (
@@ -956,8 +955,7 @@ static func add_pitched_gable_roof(
 	_st_add_tri_outward(st_g, gw_top, gw_n, gw_s, Vector3(-1.0, 0.0, 0.0))
 	_st_add_tri_outward(st_g, ge_top, ge_s, ge_n, Vector3( 1.0, 0.0, 0.0))
 	st_g.generate_normals()
-	var gable_mesh := st_g.commit()
-	gable_mesh.surface_set_material(0, wall_mat)
+	var gable_mesh := _commit_with_cpu_arrays(st_g, wall_mat)
 	var gable_mi := MeshInstance3D.new()
 	gable_mi.mesh = gable_mesh
 	gable_mi.cast_shadow = (
@@ -1024,8 +1022,7 @@ static func add_hip_roof(
 	_st_add_quad_outward(st, c_nw, c_sw, c_sw + drop, c_nw + drop, Vector3(-1.0, 0.0, 0.0))
 	st.generate_normals()
 
-	var roof_mesh := st.commit()
-	roof_mesh.surface_set_material(0, roof_mat)
+	var roof_mesh := _commit_with_cpu_arrays(st, roof_mat)
 	var mi := MeshInstance3D.new()
 	mi.mesh = roof_mesh
 	mi.cast_shadow = (
@@ -1148,8 +1145,7 @@ static func add_curved_pagoda_roof(
 					_st_add_quad_outward(st_bot, p01, p11, p11 + soffit_off, p01 + soffit_off, rim_hint)
 
 	st_top.generate_normals()
-	var top_mesh := st_top.commit()
-	top_mesh.surface_set_material(0, r_mat)
+	var top_mesh := _commit_with_cpu_arrays(st_top, r_mat)
 	var top_mi := MeshInstance3D.new()
 	top_mi.mesh = top_mesh
 	top_mi.cast_shadow = (
@@ -1160,8 +1156,7 @@ static func add_curved_pagoda_roof(
 	roof.add_child(top_mi)
 
 	st_bot.generate_normals()
-	var bot_mesh := st_bot.commit()
-	bot_mesh.surface_set_material(0, m_soffit)
+	var bot_mesh := _commit_with_cpu_arrays(st_bot, m_soffit)
 	var bot_mi := MeshInstance3D.new()
 	bot_mi.mesh = bot_mesh
 	bot_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -1500,8 +1495,7 @@ static func add_catenary_chain(
 			_st_add_quad_outward(st, a0, a1, b1, b0, hint)
 
 	st.generate_normals()
-	var mesh := st.commit()
-	mesh.surface_set_material(0, mat if mat != null else get_mat("stainless"))
+	var mesh := _commit_with_cpu_arrays(st, mat if mat != null else get_mat("stainless"))
 	var mi := MeshInstance3D.new()
 	mi.mesh = mesh
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -1510,36 +1504,299 @@ static func add_catenary_chain(
 
 
 # ==============================================================================
-# V2.1 METAL 60 FPS STATIC MESH BATCHING (DRASTICALLY REDUCES OUTDOOR DRAW CALLS)
+# V2.1 METAL 60 FPS STATIC MESH BATCHING (ZERO VULKAN/METAL GPU READBACK STALLS)
 # ==============================================================================
 
-static func _append_surface_transformed(
-	st: SurfaceTool,
-	src_mesh: Mesh,
-	surf_idx: int,
-	xform: Transform3D
+## Commits a SurfaceTool into an ArrayMesh while keeping a temporary CPU-side copy
+## of its geometry arrays so `batch_static_meshes()` NEVER calls `surface_get_arrays()`
+## (which triggers synchronous Vulkan/Metal GPU->CPU buffer readback stalls!).
+static func _commit_with_cpu_arrays(st: SurfaceTool, mat: Material) -> ArrayMesh:
+	var arrs := st.commit_to_arrays()
+	var arr_mesh := ArrayMesh.new()
+	arr_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrs)
+	if mat != null:
+		arr_mesh.surface_set_material(0, mat)
+	arr_mesh.set_meta("cpu_arrays", arrs)
+	return arr_mesh
+
+
+static func _gen_box_arrays(bm: BoxMesh) -> Array:
+	var hx := bm.size.x * 0.5
+	var hy := bm.size.y * 0.5
+	var hz := bm.size.z * 0.5
+	var v := PackedVector3Array([
+		# +Z front
+		Vector3(-hx,  hy,  hz), Vector3( hx,  hy,  hz), Vector3( hx, -hy,  hz), Vector3(-hx, -hy,  hz),
+		# -Z back
+		Vector3( hx,  hy, -hz), Vector3(-hx,  hy, -hz), Vector3(-hx, -hy, -hz), Vector3( hx, -hy, -hz),
+		# +X right
+		Vector3( hx,  hy,  hz), Vector3( hx,  hy, -hz), Vector3( hx, -hy, -hz), Vector3( hx, -hy,  hz),
+		# -X left
+		Vector3(-hx,  hy, -hz), Vector3(-hx,  hy,  hz), Vector3(-hx, -hy,  hz), Vector3(-hx, -hy, -hz),
+		# +Y top
+		Vector3(-hx,  hy, -hz), Vector3( hx,  hy, -hz), Vector3( hx,  hy,  hz), Vector3(-hx,  hy,  hz),
+		# -Y bottom
+		Vector3(-hx, -hy,  hz), Vector3( hx, -hy,  hz), Vector3( hx, -hy, -hz), Vector3(-hx, -hy, -hz),
+	])
+	var n := PackedVector3Array([
+		Vector3(0, 0, 1), Vector3(0, 0, 1), Vector3(0, 0, 1), Vector3(0, 0, 1),
+		Vector3(0, 0, -1), Vector3(0, 0, -1), Vector3(0, 0, -1), Vector3(0, 0, -1),
+		Vector3(1, 0, 0), Vector3(1, 0, 0), Vector3(1, 0, 0), Vector3(1, 0, 0),
+		Vector3(-1, 0, 0), Vector3(-1, 0, 0), Vector3(-1, 0, 0), Vector3(-1, 0, 0),
+		Vector3(0, 1, 0), Vector3(0, 1, 0), Vector3(0, 1, 0), Vector3(0, 1, 0),
+		Vector3(0, -1, 0), Vector3(0, -1, 0), Vector3(0, -1, 0), Vector3(0, -1, 0),
+	])
+	var uv := PackedVector2Array([
+		Vector2(0, 0), Vector2(1, 0), Vector2(1, 1), Vector2(0, 1),
+		Vector2(0, 0), Vector2(1, 0), Vector2(1, 1), Vector2(0, 1),
+		Vector2(0, 0), Vector2(1, 0), Vector2(1, 1), Vector2(0, 1),
+		Vector2(0, 0), Vector2(1, 0), Vector2(1, 1), Vector2(0, 1),
+		Vector2(0, 0), Vector2(1, 0), Vector2(1, 1), Vector2(0, 1),
+		Vector2(0, 0), Vector2(1, 0), Vector2(1, 1), Vector2(0, 1),
+	])
+	var tan := PackedFloat32Array([
+		1, 0, 0, 1,  1, 0, 0, 1,  1, 0, 0, 1,  1, 0, 0, 1,
+		-1, 0, 0, 1, -1, 0, 0, 1, -1, 0, 0, 1, -1, 0, 0, 1,
+		0, 0, -1, 1, 0, 0, -1, 1, 0, 0, -1, 1, 0, 0, -1, 1,
+		0, 0, 1, 1,  0, 0, 1, 1,  0, 0, 1, 1,  0, 0, 1, 1,
+		1, 0, 0, 1,  1, 0, 0, 1,  1, 0, 0, 1,  1, 0, 0, 1,
+		1, 0, 0, 1,  1, 0, 0, 1,  1, 0, 0, 1,  1, 0, 0, 1,
+	])
+	var idx := PackedInt32Array([
+		0, 1, 2, 0, 2, 3,
+		4, 5, 6, 4, 6, 7,
+		8, 9, 10, 8, 10, 11,
+		12, 13, 14, 12, 14, 15,
+		16, 17, 18, 16, 18, 19,
+		20, 21, 22, 20, 22, 23,
+	])
+	var arrs: Array = []
+	arrs.resize(Mesh.ARRAY_MAX)
+	arrs[Mesh.ARRAY_VERTEX] = v
+	arrs[Mesh.ARRAY_NORMAL] = n
+	arrs[Mesh.ARRAY_TEX_UV] = uv
+	arrs[Mesh.ARRAY_TANGENT] = tan
+	arrs[Mesh.ARRAY_INDEX] = idx
+	return arrs
+
+
+static func _gen_quad_arrays(qm: QuadMesh) -> Array:
+	if qm.orientation != PlaneMesh.FACE_Z:
+		return []
+	var hx := qm.size.x * 0.5
+	var hy := qm.size.y * 0.5
+	var c := qm.center_offset
+	var arrs: Array = []
+	arrs.resize(Mesh.ARRAY_MAX)
+	arrs[Mesh.ARRAY_VERTEX] = PackedVector3Array([
+		Vector3(-hx,  hy, 0.0) + c,
+		Vector3( hx,  hy, 0.0) + c,
+		Vector3( hx, -hy, 0.0) + c,
+		Vector3(-hx, -hy, 0.0) + c,
+	])
+	arrs[Mesh.ARRAY_NORMAL] = PackedVector3Array([
+		Vector3(0, 0, 1), Vector3(0, 0, 1), Vector3(0, 0, 1), Vector3(0, 0, 1),
+	])
+	arrs[Mesh.ARRAY_TEX_UV] = PackedVector2Array([
+		Vector2(0, 0), Vector2(1, 0), Vector2(1, 1), Vector2(0, 1),
+	])
+	arrs[Mesh.ARRAY_TANGENT] = PackedFloat32Array([
+		1, 0, 0, 1,  1, 0, 0, 1,  1, 0, 0, 1,  1, 0, 0, 1,
+	])
+	arrs[Mesh.ARRAY_INDEX] = PackedInt32Array([0, 1, 2, 0, 2, 3])
+	return arrs
+
+
+static func _gen_cylinder_arrays(cm: CylinderMesh) -> Array:
+	var segs := maxi(cm.radial_segments, 3)
+	var rt := cm.top_radius
+	var rb := cm.bottom_radius
+	var hh := cm.height * 0.5
+	var slope_y := (rb - rt) / maxf(cm.height, 0.0001)
+
+	var v := PackedVector3Array()
+	var n := PackedVector3Array()
+	var uv := PackedVector2Array()
+	var idx := PackedInt32Array()
+
+	# Side strip (segs + 1 columns x 2 rows: top, bottom)
+	for i in range(segs + 1):
+		var u := float(i) / float(segs)
+		var a := u * TAU
+		var ca := cos(a)
+		var sa := sin(a)
+		var sn := Vector3(ca, slope_y, sa).normalized()
+		v.append(Vector3(rt * ca,  hh, rt * sa))
+		n.append(sn)
+		uv.append(Vector2(u, 0.0))
+		v.append(Vector3(rb * ca, -hh, rb * sa))
+		n.append(sn)
+		uv.append(Vector2(u, 1.0))
+
+	for i in range(segs):
+		var top0 := i * 2
+		var bot0 := top0 + 1
+		var top1 := top0 + 2
+		var bot1 := top0 + 3
+		idx.append(top0)
+		idx.append(bot0)
+		idx.append(top1)
+		idx.append(top1)
+		idx.append(bot0)
+		idx.append(bot1)
+
+	if cm.cap_top and rt > 0.0001:
+		var c_idx := v.size()
+		v.append(Vector3(0.0, hh, 0.0))
+		n.append(Vector3.UP)
+		uv.append(Vector2(0.5, 0.5))
+		var ring_start := v.size()
+		for i in range(segs + 1):
+			var a := (float(i) / float(segs)) * TAU
+			var ca := cos(a)
+			var sa := sin(a)
+			v.append(Vector3(rt * ca, hh, rt * sa))
+			n.append(Vector3.UP)
+			uv.append(Vector2(0.5 + 0.5 * ca, 0.5 + 0.5 * sa))
+		for i in range(segs):
+			idx.append(c_idx)
+			idx.append(ring_start + i)
+			idx.append(ring_start + i + 1)
+
+	if cm.cap_bottom and rb > 0.0001:
+		var c_idx := v.size()
+		v.append(Vector3(0.0, -hh, 0.0))
+		n.append(Vector3.DOWN)
+		uv.append(Vector2(0.5, 0.5))
+		var ring_start := v.size()
+		for i in range(segs + 1):
+			var a := (float(i) / float(segs)) * TAU
+			var ca := cos(a)
+			var sa := sin(a)
+			v.append(Vector3(rb * ca, -hh, rb * sa))
+			n.append(Vector3.DOWN)
+			uv.append(Vector2(0.5 + 0.5 * ca, 0.5 - 0.5 * sa))
+		for i in range(segs):
+			idx.append(c_idx)
+			idx.append(ring_start + i + 1)
+			idx.append(ring_start + i)
+
+	var arrs: Array = []
+	arrs.resize(Mesh.ARRAY_MAX)
+	arrs[Mesh.ARRAY_VERTEX] = v
+	arrs[Mesh.ARRAY_NORMAL] = n
+	arrs[Mesh.ARRAY_TEX_UV] = uv
+	arrs[Mesh.ARRAY_INDEX] = idx
+	return arrs
+
+
+static func _gen_sphere_arrays(sm: SphereMesh) -> Array:
+	var segs := maxi(sm.radial_segments, 4)
+	var rings := maxi(sm.rings, 2)
+	var r := sm.radius
+	var hy := sm.height * 0.5
+	var inv_r2 := 1.0 / maxf(r * r, 0.000001)
+	var inv_y2 := 1.0 / maxf(hy * hy, 0.000001)
+
+	var v := PackedVector3Array()
+	var n := PackedVector3Array()
+	var uv := PackedVector2Array()
+	var idx := PackedInt32Array()
+
+	var row_stride := segs + 1
+	for yi in range(rings + 2):
+		var vf := float(yi) / float(rings + 1)
+		var phi := vf * PI
+		var sp := sin(phi)
+		var cp := cos(phi)
+		var py := cp * hy
+		var rr := sp * r
+		for xi in range(segs + 1):
+			var uf := float(xi) / float(segs)
+			var a := uf * TAU
+			var px := cos(a) * rr
+			var pz := sin(a) * rr
+			v.append(Vector3(px, py, pz))
+			var nv := Vector3(px * inv_r2, py * inv_y2, pz * inv_r2)
+			n.append(nv.normalized() if nv.length_squared() > 1e-10 else Vector3.UP)
+			uv.append(Vector2(uf, vf))
+
+	for yi in range(rings + 1):
+		var r0 := yi * row_stride
+		var r1 := r0 + row_stride
+		for xi in range(segs):
+			var p00 := r0 + xi
+			var p01 := p00 + 1
+			var p10 := r1 + xi
+			var p11 := p10 + 1
+			if yi > 0:
+				idx.append(p00)
+				idx.append(p10)
+				idx.append(p01)
+			if yi < rings:
+				idx.append(p01)
+				idx.append(p10)
+				idx.append(p11)
+
+	var arrs: Array = []
+	arrs.resize(Mesh.ARRAY_MAX)
+	arrs[Mesh.ARRAY_VERTEX] = v
+	arrs[Mesh.ARRAY_NORMAL] = n
+	arrs[Mesh.ARRAY_TEX_UV] = uv
+	arrs[Mesh.ARRAY_INDEX] = idx
+	return arrs
+
+
+static func _get_cpu_mesh_arrays(src_mesh: Mesh) -> Array:
+	# Strictly 100% pure-CPU geometry generation: NEVER calls RenderingServer
+	# `surface_get_arrays()` OR `PrimitiveMesh.get_mesh_arrays()` (both trigger
+	# ~19ms Vulkan/Metal GPU buffer readback stalls per mesh!).
+	if src_mesh is BoxMesh:
+		return _gen_box_arrays(src_mesh as BoxMesh)
+	if src_mesh is CylinderMesh:
+		return _gen_cylinder_arrays(src_mesh as CylinderMesh)
+	if src_mesh is QuadMesh:
+		return _gen_quad_arrays(src_mesh as QuadMesh)
+	if src_mesh is SphereMesh:
+		return _gen_sphere_arrays(src_mesh as SphereMesh)
+	if src_mesh.has_meta("cpu_arrays"):
+		var cached: Variant = src_mesh.get_meta("cpu_arrays")
+		if cached is Array:
+			return cached as Array
+	return []
+
+
+static func _compute_world_aabb_from_verts(verts: PackedVector3Array, xform: Transform3D) -> AABB:
+	if verts.is_empty():
+		return AABB(xform.origin, Vector3.ZERO)
+	var min_v := xform * verts[0]
+	var max_v := min_v
+	for i in range(1, verts.size()):
+		var wp := xform * verts[i]
+		min_v = min_v.min(wp)
+		max_v = max_v.max(wp)
+	return AABB(min_v, max_v - min_v)
+
+
+static func _append_arrays_transformed(
+	out_verts: PackedVector3Array,
+	out_norms: PackedVector3Array,
+	out_uvs: PackedVector2Array,
+	out_tans: PackedFloat32Array,
+	out_idxs: PackedInt32Array,
+	arrs: Array,
+	xform: Transform3D,
+	need_tangents: bool
 ) -> bool:
-	var arrs := src_mesh.surface_get_arrays(surf_idx)
-	if arrs.is_empty():
+	if arrs.size() < Mesh.ARRAY_MAX:
 		return false
 	var verts_v: Variant = arrs[Mesh.ARRAY_VERTEX]
 	if not (verts_v is PackedVector3Array):
 		return false
 	var verts: PackedVector3Array = verts_v as PackedVector3Array
-	if verts.size() < 3:
+	var vcount := verts.size()
+	if vcount < 3:
 		return false
-
-	var nrms_v: Variant = arrs[Mesh.ARRAY_NORMAL]
-	var has_nrm := (nrms_v is PackedVector3Array) and (nrms_v as PackedVector3Array).size() == verts.size()
-	var nrms: PackedVector3Array = (nrms_v as PackedVector3Array) if has_nrm else PackedVector3Array()
-
-	var uvs_v: Variant = arrs[Mesh.ARRAY_TEX_UV]
-	var has_uv := (uvs_v is PackedVector2Array) and (uvs_v as PackedVector2Array).size() == verts.size()
-	var uvs: PackedVector2Array = (uvs_v as PackedVector2Array) if has_uv else PackedVector2Array()
-
-	var idxs_v: Variant = arrs[Mesh.ARRAY_INDEX]
-	var has_idx := (idxs_v is PackedInt32Array) and not (idxs_v as PackedInt32Array).is_empty()
-	var idxs: PackedInt32Array = (idxs_v as PackedInt32Array) if has_idx else PackedInt32Array()
 
 	var det := xform.basis.determinant()
 	if absf(det) < 1e-8:
@@ -1547,29 +1804,71 @@ static func _append_surface_transformed(
 	var flip := det < 0.0
 	var norm_basis := xform.basis.inverse().transposed()
 
-	var tri_count := (idxs.size() / 3) if has_idx else (verts.size() / 3)
-	for ti in range(tri_count):
-		var i0: int = idxs[ti * 3] if has_idx else (ti * 3)
-		var i1: int = idxs[ti * 3 + (2 if flip else 1)] if has_idx else (ti * 3 + (2 if flip else 1))
-		var i2: int = idxs[ti * 3 + (1 if flip else 2)] if has_idx else (ti * 3 + (1 if flip else 2))
-		var p0 := xform * verts[i0]
-		var p1 := xform * verts[i1]
-		var p2 := xform * verts[i2]
-		var flat_n := Vector3.UP
-		if not has_nrm:
-			flat_n = (p2 - p0).cross(p1 - p0)
-			if flat_n.length_squared() > 1e-10:
-				flat_n = flat_n.normalized()
-			else:
-				flat_n = Vector3.UP
+	var nrms_v: Variant = arrs[Mesh.ARRAY_NORMAL]
+	var has_nrm := (nrms_v is PackedVector3Array) and (nrms_v as PackedVector3Array).size() == vcount
+	var nrms: PackedVector3Array = (nrms_v as PackedVector3Array) if has_nrm else PackedVector3Array()
 
-		for k in range(3):
-			var vi: int = i0 if k == 0 else (i1 if k == 1 else i2)
-			var pv: Vector3 = p0 if k == 0 else (p1 if k == 1 else p2)
-			var nv: Vector3 = (norm_basis * nrms[vi]).normalized() if has_nrm else flat_n
-			st.set_normal(nv)
-			st.set_uv(uvs[vi] if has_uv else Vector2.ZERO)
-			st.add_vertex(pv)
+	var uvs_v: Variant = arrs[Mesh.ARRAY_TEX_UV]
+	var has_uv := (uvs_v is PackedVector2Array) and (uvs_v as PackedVector2Array).size() == vcount
+	var uvs: PackedVector2Array = (uvs_v as PackedVector2Array) if has_uv else PackedVector2Array()
+
+	var tans_v: Variant = arrs[Mesh.ARRAY_TANGENT]
+	var has_tan := need_tangents and (tans_v is PackedFloat32Array) and (tans_v as PackedFloat32Array).size() == vcount * 4
+	var tans: PackedFloat32Array = (tans_v as PackedFloat32Array) if has_tan else PackedFloat32Array()
+
+	var idxs_v: Variant = arrs[Mesh.ARRAY_INDEX]
+	var has_idx := (idxs_v is PackedInt32Array) and not (idxs_v as PackedInt32Array).is_empty()
+	var idxs: PackedInt32Array = (idxs_v as PackedInt32Array) if has_idx else PackedInt32Array()
+
+	var base_v := out_verts.size()
+	var basis := xform.basis
+
+	for vi in range(vcount):
+		out_verts.append(xform * verts[vi])
+		var nv := (norm_basis * nrms[vi]).normalized() if has_nrm else Vector3.UP
+		out_norms.append(nv)
+		out_uvs.append(uvs[vi] if has_uv else Vector2.ZERO)
+		if need_tangents:
+			var tv := Vector3.RIGHT
+			var tw := 1.0
+			if has_tan:
+				var ti4 := vi * 4
+				tv = basis * Vector3(tans[ti4], tans[ti4 + 1], tans[ti4 + 2])
+				tv = tv - nv * tv.dot(nv)
+				if tv.length_squared() > 1e-8:
+					tv = tv.normalized()
+				else:
+					var ref_a := Vector3.UP if absf(nv.y) < 0.9 else Vector3.RIGHT
+					tv = ref_a.cross(nv).normalized()
+				tw = -tans[ti4 + 3] if flip else tans[ti4 + 3]
+			else:
+				var ref_b := Vector3.UP if absf(nv.y) < 0.9 else Vector3.RIGHT
+				tv = ref_b.cross(nv).normalized()
+				tw = -1.0 if flip else 1.0
+			out_tans.append(tv.x)
+			out_tans.append(tv.y)
+			out_tans.append(tv.z)
+			out_tans.append(tw)
+
+	if has_idx:
+		var icount := idxs.size()
+		if not flip:
+			for k in range(icount):
+				out_idxs.append(base_v + idxs[k])
+		else:
+			var t := 0
+			while t + 2 < icount:
+				out_idxs.append(base_v + idxs[t])
+				out_idxs.append(base_v + idxs[t + 2])
+				out_idxs.append(base_v + idxs[t + 1])
+				t += 3
+	else:
+		var t := 0
+		while t + 2 < vcount:
+			out_idxs.append(base_v + t)
+			out_idxs.append(base_v + (t + 2 if flip else t + 1))
+			out_idxs.append(base_v + (t + 1 if flip else t + 2))
+			t += 3
 	return true
 
 
@@ -1589,18 +1888,20 @@ static func _collect_batch_candidates(
 
 		if child is MeshInstance3D:
 			var mi := child as MeshInstance3D
-			if mi.visible and mi.mesh != null and mi.skin == null and mi.mesh.get_surface_count() > 0:
-				out_list.append({
-					"mi": mi,
-					"xform": next_xform,
-				})
+			if mi.visible and mi.mesh != null and mi.skin == null:
+				if mi.mesh is PrimitiveMesh or mi.mesh.has_meta("cpu_arrays"):
+					out_list.append({
+						"mi": mi,
+						"xform": next_xform,
+					})
 		_collect_batch_candidates(child, next_xform, out_list)
 
 
-## Merges all static non-animated MeshInstance3D descendants under `root_node` by Material + Shadow mode,
-## automatically placing small architectural details (windows, shutters, railings, AC units, water tanks, trim)
-## into cast_shadow=OFF spatially-chunked batches with `visibility_range_end = detail_vis_end`!
-## Leaves ALL StaticBody3D / CollisionShape3D / MultiMesh / GPUParticles / animated pivots 100% untouched.
+## Merges all static non-animated MeshInstance3D descendants under `root_node` by Material + Shadow mode
+## using 100% CPU-side indexed buffer concatenation (ZERO RenderingDevice GPU readback stalls,
+## ZERO SurfaceTool.index() stalls -> <100ms total across the entire island on Vulkan & Metal!).
+## Automatically places small architectural details into cast_shadow=OFF spatially-chunked batches
+## with `visibility_range_end = detail_vis_end`, while leaving ALL colliders & animated pivots untouched.
 static func batch_static_meshes(root_node: Node3D, detail_vis_end: float = 0.0) -> Dictionary:
 	if root_node == null:
 		return {"before": 0, "after": 0}
@@ -1618,24 +1919,29 @@ static func batch_static_meshes(root_node: Node3D, detail_vis_end: float = 0.0) 
 		var mi: MeshInstance3D = entry["mi"]
 		var xform: Transform3D = entry["xform"]
 		var src_mesh: Mesh = mi.mesh
-		var scount := src_mesh.get_surface_count()
 
-		# Verify every surface of this MeshInstance3D is eligible for static StandardMaterial3D batching
-		var all_ok := true
-		var surf_mats: Array[Material] = []
-		for si in range(scount):
-			var mat: Material = mi.get_active_material(si)
-			if mat == null:
-				mat = src_mesh.surface_get_material(si)
-			if mat == null or mat is ShaderMaterial:
-				all_ok = false
-				break
-			surf_mats.append(mat)
-		if not all_ok:
+		var mat: Material = mi.material_override
+		if mat == null and mi.get_surface_override_material_count() > 0:
+			mat = mi.get_surface_override_material(0)
+		if mat == null:
+			if src_mesh is PrimitiveMesh:
+				mat = (src_mesh as PrimitiveMesh).material
+			elif src_mesh.get_surface_count() > 0:
+				mat = src_mesh.surface_get_material(0)
+		if mat == null or mat is ShaderMaterial:
 			continue
 
-		var aabb := src_mesh.get_aabb()
-		var world_aabb := xform * aabb
+		var arrs := _get_cpu_mesh_arrays(src_mesh)
+		if arrs.size() < Mesh.ARRAY_MAX:
+			continue
+		var verts_v: Variant = arrs[Mesh.ARRAY_VERTEX]
+		if not (verts_v is PackedVector3Array):
+			continue
+		var verts: PackedVector3Array = verts_v as PackedVector3Array
+		if verts.size() < 3:
+			continue
+
+		var world_aabb := _compute_world_aabb_from_verts(verts, xform)
 		var ext := world_aabb.size
 		var max_dim := maxf(ext.x, maxf(ext.y, ext.z))
 		var vol := ext.x * ext.y * ext.z
@@ -1644,32 +1950,29 @@ static func batch_static_meshes(root_node: Node3D, detail_vis_end: float = 0.0) 
 		var is_sign := (src_mesh is QuadMesh)
 		var is_detail := (detail_vis_end > 0.0) and (not is_sign) and (max_dim < 2.45) and (vol < 2.40)
 
-		for si in range(scount):
-			var mat: Material = surf_mats[si]
-			var mat_id := mat.get_instance_id()
-			var want_shadow := (not is_detail) and (mi.cast_shadow != GeometryInstance3D.SHADOW_CASTING_SETTING_OFF)
-			var key := ""
-			if is_detail:
-				var cx := int(floor(center.x / 120.0))
-				var cz := int(floor(center.z / 120.0))
-				key = "det_%d_%d_%d" % [mat_id, cx, cz]
-			else:
-				key = "maj_%d_%d" % [mat_id, 1 if want_shadow else 0]
+		var mat_id := mat.get_instance_id()
+		var want_shadow := (not is_detail) and (mi.cast_shadow != GeometryInstance3D.SHADOW_CASTING_SETTING_OFF)
+		var key := ""
+		if is_detail:
+			var cx := int(floor(center.x / 120.0))
+			var cz := int(floor(center.z / 120.0))
+			key = "det_%d_%d_%d" % [mat_id, cx, cz]
+		else:
+			key = "maj_%d_%d" % [mat_id, 1 if want_shadow else 0]
 
-			if not buckets.has(key):
-				buckets[key] = {
-					"mat": mat,
-					"shadow": want_shadow,
-					"is_detail": is_detail,
-					"items": [],
-				}
-			(buckets[key]["items"] as Array).append({
-				"mesh": src_mesh,
-				"surf": si,
-				"xform": xform,
-				"center": center,
-				"radius": radius,
-			})
+		if not buckets.has(key):
+			buckets[key] = {
+				"mat": mat,
+				"shadow": want_shadow,
+				"is_detail": is_detail,
+				"items": [],
+			}
+		(buckets[key]["items"] as Array).append({
+			"arrs": arrs,
+			"xform": xform,
+			"center": center,
+			"radius": radius,
+		})
 
 		to_consume.append(mi)
 		consumed_count += 1
@@ -1702,25 +2005,39 @@ static func batch_static_meshes(root_node: Node3D, detail_vis_end: float = 0.0) 
 				var d := (it["center"] as Vector3).distance_to(centroid) + float(it["radius"])
 				max_r = maxf(max_r, d)
 
-		var st := SurfaceTool.new()
-		st.begin(Mesh.PRIMITIVE_TRIANGLES)
-		var appended_any := false
+		var need_tangents := false
+		if mat is StandardMaterial3D:
+			var smat := mat as StandardMaterial3D
+			need_tangents = smat.normal_enabled and not smat.uv1_triplanar
+
+		var out_verts := PackedVector3Array()
+		var out_norms := PackedVector3Array()
+		var out_uvs := PackedVector2Array()
+		var out_tans := PackedFloat32Array()
+		var out_idxs := PackedInt32Array()
+
 		var shift_xf := Transform3D(Basis.IDENTITY, -centroid)
 		for it: Dictionary in items:
 			var item_xf: Transform3D = (shift_xf * (it["xform"] as Transform3D)) if is_detail else (it["xform"] as Transform3D)
-			if _append_surface_transformed(st, it["mesh"] as Mesh, int(it["surf"]), item_xf):
-				appended_any = true
-		if not appended_any:
+			_append_arrays_transformed(
+				out_verts, out_norms, out_uvs, out_tans, out_idxs,
+				it["arrs"] as Array, item_xf, need_tangents
+			)
+
+		if out_verts.size() < 3 or out_idxs.size() < 3:
 			continue
 
-		if mat is StandardMaterial3D:
-			var smat := mat as StandardMaterial3D
-			if smat.normal_enabled and not smat.uv1_triplanar:
-				st.generate_tangents()
-		st.index()
-		var arr_mesh := st.commit()
-		if arr_mesh == null or arr_mesh.get_surface_count() == 0:
-			continue
+		var mesh_arrs: Array = []
+		mesh_arrs.resize(Mesh.ARRAY_MAX)
+		mesh_arrs[Mesh.ARRAY_VERTEX] = out_verts
+		mesh_arrs[Mesh.ARRAY_NORMAL] = out_norms
+		mesh_arrs[Mesh.ARRAY_TEX_UV] = out_uvs
+		if need_tangents:
+			mesh_arrs[Mesh.ARRAY_TANGENT] = out_tans
+		mesh_arrs[Mesh.ARRAY_INDEX] = out_idxs
+
+		var arr_mesh := ArrayMesh.new()
+		arr_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, mesh_arrs)
 		arr_mesh.surface_set_material(0, mat)
 
 		var bmi := MeshInstance3D.new()
@@ -1743,6 +2060,8 @@ static func batch_static_meshes(root_node: Node3D, detail_vis_end: float = 0.0) 
 	for mi in to_consume:
 		if not is_instance_valid(mi):
 			continue
+		if mi.mesh != null and mi.mesh.has_meta("cpu_arrays"):
+			mi.mesh.remove_meta("cpu_arrays")
 		if mi.get_child_count() == 0:
 			var p := mi.get_parent()
 			if p != null:

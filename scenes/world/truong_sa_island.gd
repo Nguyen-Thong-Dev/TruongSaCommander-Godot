@@ -864,6 +864,7 @@ func _build_pagoda_incense_burner(
 	scale_curve.add_point(Vector2(0.5, 1.05))
 	scale_curve.add_point(Vector2(1.0, 2.10))
 	var scale_tex := CurveTexture.new()
+	scale_tex.texture_mode = CurveTexture.TEXTURE_MODE_RED
 	scale_tex.curve = scale_curve
 
 	var pmat := ParticleProcessMaterial.new()
