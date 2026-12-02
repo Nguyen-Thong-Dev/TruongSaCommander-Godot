@@ -133,7 +133,7 @@ func _init_materials() -> void:
 	_m_led_white = InteriorVisualUtils.make_emissive_mat(Color(0.98, 1.0, 0.98), Color(0.96, 0.99, 0.95), 2.5)
 
 
-func _register_slot(slot_name: String, activity: String, pos: Vector3, rot_y: float) -> void:
+func _register_slot(slot_name: String, activity: String, pos: Vector3, rot_y: float, seat_height: float = 0.0) -> void:
 	var m := Marker3D.new()
 	m.name = "ActivitySlot_" + slot_name
 	m.position = pos
@@ -144,6 +144,7 @@ func _register_slot(slot_name: String, activity: String, pos: Vector3, rot_y: fl
 		"activity": activity,
 		"marker": m,
 		"transform": m.transform,
+		"seat_height": seat_height,
 	})
 
 
@@ -346,7 +347,7 @@ func _build_six_double_bunk_beds() -> void:
 			_register_slot("bunk_%d" % upper_idx, "barracks_rest", Vector3(bx + 0.12, 1.595, bz), PI * 0.5)
 			# Also register aisle-edge bunk sitting slots for noon lunch / rest (feet planted on Y=0!)
 			var seat_rot := PI if side_z < 0.0 else 0.0
-			_register_slot("seat_%d" % lower_idx, "barracks_seat", Vector3(bx, 0.0, side_z * 3.16), seat_rot)
+			_register_slot("seat_%d" % lower_idx, "sit_chair", Vector3(bx, 0.0, side_z * 3.16), seat_rot, 0.58)
 			slot_idx += 1
 
 
@@ -460,7 +461,7 @@ func _build_schedule_board_and_duty_desk() -> void:
 	InteriorVisualUtils.add_cyl(self, Vector3(7.86, 1.06, 1.56), 0.09, 0.15, 0.14, _m_led_white, false, false, 12)
 	InteriorVisualUtils.add_box(self, Vector3(6.65, 0.24, 2.15), Vector3(0.46, 0.48, 0.46), _m_gun_wood, true, true)
 
-	_register_slot("duty_desk", "barracks_duty", Vector3(6.85, 0.0, 2.15), -PI * 0.5)
+	_register_slot("duty_desk", "type_console", Vector3(6.65, 0.0, 2.15), -PI * 0.5, 0.48)
 
 
 func _build_coastal_windows() -> void:

@@ -90,7 +90,7 @@ func trigger_room_interact(action_id: String) -> Dictionary:
 			}
 		"portal:commander_office":
 			return {
-				"toast": "Vào Phòng Làm Việc Đảo Trưởng...",
+				"toast": "Vào Phòng Làm Việc Thủ Trưởng...",
 				"modal": "",
 				"stamina_delta": 0.0,
 				"buff_name": "",
@@ -177,7 +177,7 @@ func _add_sphere(parent: Node3D, pos: Vector3, rad: float, h: float, mat: Materi
 	return mi
 
 
-func _register_slot(slot_name: String, activity: String, pos: Vector3, rot_y: float) -> void:
+func _register_slot(slot_name: String, activity: String, pos: Vector3, rot_y: float, seat_height: float = 0.0) -> void:
 	var m := Marker3D.new()
 	m.name = "ActivitySlot_" + slot_name
 	m.position = pos
@@ -188,6 +188,7 @@ func _register_slot(slot_name: String, activity: String, pos: Vector3, rot_y: fl
 		"activity": activity,
 		"marker": m,
 		"transform": m.transform,
+		"seat_height": seat_height,
 	})
 
 
@@ -333,7 +334,7 @@ func _build_spawn_and_portals() -> void:
 	InteriorVisualUtils.add_box(off_d, Vector3(-0.11, 1.12,  0.10), Vector3(0.05, 0.26, 0.05), m_gold, false, false)
 	InteriorVisualUtils.add_box(off_d, Vector3(-0.08, 2.94, 0.0), Vector3(0.06, 0.30, 1.90), _m_velvet_red, false, false)
 	InteriorVisualUtils.add_box(off_d, Vector3(-0.11, 2.94, 0.0), Vector3(0.03, 0.20, 1.76), m_gold, false, false)
-	_register_interactable("portal:commander_office", "[E] 🎖️ Vào Phòng Làm Việc Đảo Trưởng", Vector3(8.30, 1.20, 1.50), 2.8)
+	_register_interactable("portal:commander_office", "[E] 🎖️ Vào Phòng Làm Việc Thủ Trưởng", Vector3(8.30, 1.20, 1.50), 2.8)
 
 
 func _build_sculpted_ho_chi_minh_bust(parent: Node3D, base_y: float, z_ofs: float) -> void:
@@ -575,8 +576,8 @@ func _build_briefing_chairs_art_and_windows() -> void:
 		_m_mahogany
 	)
 
-	# 4 Briefing ActivitySlots around the 3D Sandtable (exact contract preserved!)
-	_register_slot("briefing_1", "briefing_sandtable", Vector3(-3.35, 0.0, -0.35), -PI * 0.5)
-	_register_slot("briefing_2", "briefing_sandtable", Vector3( 3.35, 0.0, -0.35),  PI * 0.5)
-	_register_slot("briefing_3", "briefing_sandtable", Vector3(-1.40, 0.0,  1.85),  0.0)
-	_register_slot("briefing_4", "briefing_sandtable", Vector3( 1.40, 0.0,  1.85),  0.0)
+	# 4 Seated Briefing ActivitySlots aligned squarely onto the executive armchairs (seat_height = 0.47m!)
+	_register_slot("briefing_1", "sit_talk", Vector3(-3.82, 0.0, -1.05), -PI * 0.5, 0.47)
+	_register_slot("briefing_2", "sit_talk", Vector3( 3.82, 0.0, -1.05),  PI * 0.5, 0.47)
+	_register_slot("briefing_3", "sit_talk", Vector3(-1.40, 0.0,  2.32),  0.0, 0.47)
+	_register_slot("briefing_4", "sit_talk", Vector3( 1.40, 0.0,  2.32),  0.0, 0.47)

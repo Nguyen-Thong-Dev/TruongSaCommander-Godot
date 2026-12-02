@@ -394,7 +394,7 @@ func _add_pressure_gauge(parent: Node3D, pos: Vector3, rot_y: float) -> void:
 	needle.rotation.z = -0.58
 
 
-func _register_slot(slot_name: String, activity: String, pos: Vector3, rot_y: float) -> void:
+func _register_slot(slot_name: String, activity: String, pos: Vector3, rot_y: float, seat_height: float = 0.0) -> void:
 	var m := Marker3D.new()
 	m.name = "ActivitySlot_" + slot_name
 	m.position = pos
@@ -405,6 +405,7 @@ func _register_slot(slot_name: String, activity: String, pos: Vector3, rot_y: fl
 		"activity": activity,
 		"marker": m,
 		"transform": m.transform,
+		"seat_height": seat_height,
 	})
 
 
@@ -777,7 +778,7 @@ func _build_compartment_2_cic_and_exit() -> void:
 
 	_register_interactable("cic_status", "[E] 🧭 Kiểm Tra Bảng Điều Khiển CIC SSN-189", Vector3(1.15, 1.15, 10.50), 2.7)
 	_register_interactable("exit_to_island", "[E] 🚪 Lên Boong Tàu Ngầm", Vector3(0.0, 1.25, 13.85), 2.5)
-	_register_slot("sub_cic_helm", "operate_sub_helm", Vector3(-1.12, 0.0, 9.75), PI * 0.5)
+	_register_slot("sub_cic_helm", "type_console", Vector3(-1.12, 0.0, 9.75), PI * 0.5, 0.525)
 	_register_slot("sub_cic_sonar", "operate_sub_sonar", Vector3(1.06, 0.0, 10.50), -PI * 0.5)
 
 
@@ -823,7 +824,7 @@ func _build_compartment_3_captain_quarters() -> void:
 
 	_register_interactable("sleep_bed", "[E] 🛏️ Nghỉ ngơi (Chọn 5 khung giờ)", Vector3(-0.90, 0.85, -1.35), 2.5)
 	_register_interactable("wardrobe_4_outfits", "[E] 👔 Thay Trang Phục (4 bộ)", Vector3(1.15, 1.15, -0.55), 2.5)
-	_register_slot("sub_captain_desk", "write_logbook", Vector3(-0.85, 0.0, 2.15), PI * 0.5)
+	_register_slot("sub_captain_desk", "read_book", Vector3(-0.98, 0.0, 2.15), PI * 0.5, 0.48)
 
 
 func _build_compartment_4_galley() -> void:
@@ -867,7 +868,7 @@ func _build_compartment_4_galley() -> void:
 
 	_register_interactable("cook_meal", "[E] 🍲 Dùng Bữa Ấm Bếp Tàu Ngầm (+40 Thể lực)", Vector3(-0.95, 1.05, -10.50), 2.8)
 	_register_slot("sub_galley_cook", "cook_mess", Vector3(-0.98, 0.0, -9.75), PI * 0.5)
-	_register_slot("sub_galley_mess", "eat_mess", Vector3(1.64, 0.0, -8.82), 0.0)
+	_register_slot("sub_galley_mess", "eat_meal", Vector3(1.64, 0.0, -8.82), 0.0, 0.48)
 
 
 func _build_compartment_5_pwr_reactor() -> void:

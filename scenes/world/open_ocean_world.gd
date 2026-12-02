@@ -132,9 +132,9 @@ class DK1Soldier extends Node3D:
 		if not dk1_done and int(GameState.inventory.get("mainland_gifts", 0)) > 0:
 			gift_delivered = true
 			# Actual inventory deduction (-1) & reward (+4⭐ +5❤️) handled once by main_world -> IslandLifeEvents.deliver_gift_parcel("dk1_platform")
-			line = "Cảm ơn Đảo Trưởng mang quà đất liền ra tận Nhà Giàn DK1/15! Còn người còn Nhà Giàn, chúng tôi luôn vững tay súng!"
+			line = "Cảm ơn Thủ Trưởng mang quà đất liền ra tận Nhà Giàn DK1/15! Còn người còn Nhà Giàn, chúng tôi luôn vững tay súng!"
 		else:
-			line = "Báo cáo Đảo Trưởng! Nhà Giàn DK1/15 trực SSCĐ 24/7, sóng gió lớn đến đâu anh em vẫn kiên cường bám trụ!"
+			line = "Báo cáo Thủ Trưởng! Nhà Giàn DK1/15 trực SSCĐ 24/7, sóng gió lớn đến đâu anh em vẫn kiên cường bám trụ!"
 		if _bubble != null:
 			_bubble.text = "%s:\n\"%s\"" % [soldier_name, line]
 			_bubble.visible = true
@@ -149,7 +149,7 @@ class DK1Soldier extends Node3D:
 			GameState.add_prestige(1.0)
 			GameState.add_morale(2.0)
 			awarded = true
-		var reply := "Rõ! Cảm ơn Đảo Trưởng vượt sóng ra thăm động viên! Anh em Nhà Giàn DK1/15 quyết tâm giữ vững chủ quyền thềm lục địa!"
+		var reply := "Rõ! Cảm ơn Thủ Trưởng vượt sóng ra thăm động viên! Anh em Nhà Giàn DK1/15 quyết tâm giữ vững chủ quyền thềm lục địa!"
 		if _bubble != null:
 			_bubble.text = "%s:\n\"%s\"" % [soldier_name, reply]
 			_bubble.visible = true
@@ -157,11 +157,11 @@ class DK1Soldier extends Node3D:
 		return {
 			"reply": reply,
 			"awarded": awarded,
-			"toast": "⭐ +1 Uy tín · ❤️ +2 Tinh thần — %s nghiêm chào cảm ơn Đảo Trưởng!" % soldier_name if awarded else "🫡 %s nghiêm chào Đảo Trưởng!" % soldier_name,
+			"toast": "⭐ +1 Uy tín · ❤️ +2 Tinh thần — %s nghiêm chào cảm ơn Thủ Trưởng!" % soldier_name if awarded else "🫡 %s nghiêm chào Thủ Trưởng!" % soldier_name,
 		}
 
 	func respond_area_report() -> String:
-		return "Báo cáo Đảo Trưởng: Nhà Giàn DK1/15 duy trì trực canh 24/7, sân đỗ trực thăng EC-225 & radar biển hoạt động 100%, vùng biển thềm lục địa phía Nam an toàn tuyệt đối!"
+		return "Báo cáo Thủ Trưởng: Nhà Giàn DK1/15 duy trì trực canh 24/7, sân đỗ trực thăng EC-225 & radar biển hoạt động 100%, vùng biển thềm lục địa phía Nam an toàn tuyệt đối!"
 
 
 func _ready() -> void:

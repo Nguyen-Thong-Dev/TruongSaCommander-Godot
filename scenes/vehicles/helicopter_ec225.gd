@@ -331,7 +331,7 @@ func prepare_for_commander() -> void:
 		_current_pad = PadLocation.TRUONG_SA
 		global_position = PAD_TRUONG_SA
 		_prev_pos = PAD_TRUONG_SA
-	flight_announcement.emit("Trực thăng EC-225 đã khởi động cánh quạt tại Sân đỗ H (128, -266), sẵn sàng đón Đảo Trưởng!")
+	flight_announcement.emit("Trực thăng EC-225 đã khởi động cánh quạt tại Sân đỗ H (128, -266), sẵn sàng đón Thủ Trưởng!")
 
 
 func get_status_label() -> String:

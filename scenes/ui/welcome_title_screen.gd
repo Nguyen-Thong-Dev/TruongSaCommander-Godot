@@ -99,7 +99,7 @@ func _build_ui() -> void:
 	vbox.add_child(sep)
 
 	var loc := Label.new()
-	loc.text = "🌅 06:45 Bình Minh · Hiên Gỗ Hướng Biển · Nhà Riêng Đảo Trưởng"
+	loc.text = "🌅 06:45 Bình Minh · Hiên Gỗ Hướng Biển · Nhà Riêng Thủ Trưởng"
 	loc.add_theme_font_size_override("font_size", 13)
 	loc.add_theme_color_override("font_color", Color(1.0, 0.90, 0.65))
 	loc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART

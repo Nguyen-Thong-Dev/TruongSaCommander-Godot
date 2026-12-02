@@ -1,7 +1,7 @@
 extends Node3D
 class_name CommanderHomeInterior
 
-## Walkable Sunlit Naval Commander Villa Interior ("Nhà Ở Riêng Đảo Trưởng" — building_id: "commander_home")
+## Walkable Sunlit Naval Commander Villa Interior ("Nhà Riêng Thủ Trưởng" — building_id: "commander_home")
 ## V2.0 Phase 4 Overhaul (15m x 12m x 3.6m, Metal iOS 60 FPS):
 ## - ZERO LightmapGI! Real soft-shadow OmniLight3D + warm bounce fill + ACES Glow via InteriorVisualUtils
 ## - 100% PBR textures (teak wood floor, stucco cream, woven rug art, marble/granite, fabric upholstery)
@@ -16,7 +16,7 @@ const ROOM_D: float = 12.0
 const ROOM_H: float = 3.60
 
 var _building_id: String = "commander_home"
-var _building_name: String = "Nhà Ở Riêng Đảo Trưởng"
+var _building_name: String = "Nhà Riêng Thủ Trưởng"
 var _spawn_point: Marker3D = null
 var _activity_slots: Array[Dictionary] = []
 var _interactables: Array[Dictionary] = []
@@ -106,7 +106,7 @@ func trigger_room_interact(action_id: String) -> Dictionary:
 			}
 		"trophy_cabinet":
 			return {
-				"toast": "Mở Tủ Kỷ Vật Đảo Trưởng & Nhật Ký Hải Trình Trường Sa...",
+				"toast": "Mở Tủ Kỷ Vật Thủ Trưởng & Nhật Ký Hải Trình Trường Sa...",
 				"modal": "trophy_diary",
 				"stamina_delta": 0.0,
 				"buff_name": "",
@@ -114,7 +114,7 @@ func trigger_room_interact(action_id: String) -> Dictionary:
 			}
 		"sleep_bed":
 			return {
-				"toast": "Chọn khung giờ nghỉ ngơi tại Nhà Đảo Trưởng...",
+				"toast": "Chọn khung giờ nghỉ ngơi tại Nhà Thủ Trưởng...",
 				"modal": "sleep_picker",
 				"stamina_delta": 0.0,
 				"buff_name": "",
@@ -122,7 +122,7 @@ func trigger_room_interact(action_id: String) -> Dictionary:
 			}
 		"wardrobe_4_outfits":
 			return {
-				"toast": "Mở Tủ 4 Trang Phục Hải Quân Đảo Trưởng...",
+				"toast": "Mở Tủ 4 Trang Phục Hải Quân Thủ Trưởng...",
 				"modal": "outfit_picker",
 				"stamina_delta": 0.0,
 				"buff_name": "",
@@ -200,7 +200,7 @@ func _add_rug_panel(parent: Node3D, pos: Vector3, size_xz: Vector2) -> void:
 	parent.add_child(mi)
 
 
-func _register_slot(slot_name: String, activity: String, pos: Vector3, rot_y: float) -> void:
+func _register_slot(slot_name: String, activity: String, pos: Vector3, rot_y: float, seat_height: float = 0.0) -> void:
 	var m := Marker3D.new()
 	m.name = "ActivitySlot_" + slot_name
 	m.position = pos
@@ -211,6 +211,7 @@ func _register_slot(slot_name: String, activity: String, pos: Vector3, rot_y: fl
 		"activity": activity,
 		"marker": m,
 		"transform": m.transform,
+		"seat_height": seat_height,
 	})
 
 
@@ -432,11 +433,11 @@ func _build_living_room_tea_area() -> void:
 	InteriorVisualUtils.add_cyl(living, Vector3(-2.99, 0.57, 0.65), 0.042, 0.046, 0.055, m_gold, false, false, 8)
 
 	_register_interactable("brew_tea", "[E] 🍵 Pha trà ấm (+35 Thể lực)", Vector3(-3.60, 0.65, 0.60), 2.6)
-	_register_slot("sit_tea", "sit_tea", Vector3(-3.60, 0.0, 1.48), 0.0)
+	_register_slot("sit_tea", "drink_tea", Vector3(-3.60, 0.0, 2.08), 0.0, 0.535)
 
 
 func _build_trophy_and_diary_cabinet() -> void:
-	# Tủ Kỷ Vật Đảo Trưởng along North-Center Wall (x = -1.10, z = -5.45)
+	# Tủ Kỷ Vật Thủ Trưởng along North-Center Wall (x = -1.10, z = -5.45)
 	var cab := Node3D.new()
 	cab.name = "CommanderTrophyCabinet"
 	cab.position = Vector3(-1.10, 0.0, -5.45)

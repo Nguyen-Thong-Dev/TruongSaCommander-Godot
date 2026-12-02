@@ -500,7 +500,7 @@ func _build_guest_house() -> void:
 	)
 
 	_register_interactable("guest_register", "[E] 📒 Ký Sổ Lưu Niệm Đoàn Công Tác Đất Liền", Vector3(0.0, 1.10, desk_z + 0.25), 2.8)
-	_register_activity_slot("reception", "reception", Vector3(0.0, 0.0, desk_z - 1.05), PI)
+	_register_activity_slot("reception", "sit_chair", Vector3(0.0, 0.0, -4.76), PI, 0.47)
 
 	# 4. West Wing: Reception Tea Lounge ("brew_tea", stamina_delta = 30.0)
 	var tea_pos := Vector3(-4.90, 0.0, 0.80)
@@ -536,7 +536,7 @@ func _build_guest_house() -> void:
 	InteriorVisualUtils.add_potted_plant(_room_root, Vector3(2.85, 0.0, 4.95), 1.05)
 
 	_register_interactable("brew_tea", "[E] 🍵 Pha Trà Sen Tây Hồ tiếp đoàn (+30 Thể lực)", tea_pos + Vector3(0.0, 0.75, 0.0), 2.8)
-	_register_activity_slot("sit_tea", "sit_tea", Vector3(-5.85, 0.0, 0.80), -PI * 0.5)
+	_register_activity_slot("sit_tea", "drink_tea", Vector3(-6.50, 0.0, 0.80), -PI * 0.5, 0.535)
 
 	# 5. East Wing: 2 Guest Sleeping Alcoves + Tall Wardrobe ("sleep_bed", "wardrobe_4_outfits")
 	# Carved slatted mahogany screen divider between Alcove 1 & Alcove 2
@@ -736,7 +736,7 @@ func _build_civilian_house(prof: Dictionary) -> void:
 		_add_cylinder(Vector3(tbl_x + cx_off, 0.525, 0.72), 0.03, 0.024, 0.052, m_porcelain, false, false)
 	_build_armchair(Vector3(tbl_x, 0.0, -0.78), 0.0, m_wood, m_fab, m_pillow_acc)
 	_build_armchair(Vector3(tbl_x, 0.0,  1.88), PI, m_wood, m_fab, m_pillow_acc)
-	_register_activity_slot("watch_tv", "watch_tv", Vector3(tbl_x, 0.0, 1.82), 0.0)
+	_register_activity_slot("watch_tv", "sit_chair", Vector3(tbl_x, 0.0, 1.82), 0.0, 0.535)
 
 	# Classic Vietnamese Red-Gold Tear-Off Wall Calendar ("LỊCH TRƯỜNG SA") on Living Wall!
 	InteriorVisualUtils.add_framed_artwork(
@@ -830,8 +830,8 @@ func _build_civilian_house(prof: Dictionary) -> void:
 		_add_box(dine_pos + b_off + Vector3(0.112, -0.022, 0.0), Vector3(0.007, 0.007, 0.21), m_wood, false, false)
 
 	_register_interactable("family_meal", "[E] 🍚 Thăm hỏi & Dùng bữa cùng gia đình (+35 Thể lực)", dine_pos + Vector3(0.0, 0.90, 0.0), 2.7)
-	_register_activity_slot("eat_dinner", "eat_dinner", dine_pos + Vector3(-0.38, 0.0, 0.70), 0.0)
-	_register_activity_slot("eat_dinner_2", "eat_dinner", dine_pos + Vector3(0.38, 0.0, 0.70), 0.0)
+	_register_activity_slot("eat_dinner", "eat_meal", dine_pos + Vector3(-0.38, 0.0, 0.70), 0.0, 0.47)
+	_register_activity_slot("eat_dinner_2", "eat_meal", dine_pos + Vector3(0.38, 0.0, 0.70), 0.0, 0.47)
 
 	# 7. Compact Island Kitchen Counter, Tiled Backsplash, Gas Stove & Fridge (NE/NW corner)
 	var k_wall_x := (hw - 0.42) * m
@@ -901,7 +901,7 @@ func _build_civilian_house(prof: Dictionary) -> void:
 		var bx := -4.32 + float(bi) * 0.14
 		var bh := 0.20 + float(bi % 3) * 0.03
 		_add_box(Vector3(bx * m, 1.69 + bh * 0.5, hd - 0.17), Vector3(0.09, bh, 0.17), b_mats[bi % b_mats.size()], false, false)
-	_register_activity_slot("study", "study", desk_pos + Vector3(0.10 * m, 0.0, -0.58), PI)
+	_register_activity_slot("study", "study_class", desk_pos + Vector3(0.10 * m, 0.0, -0.58), PI, 0.47)
 
 	# 10. Spinning 3-Blade Ceiling Fan + Sculpted Fixtures + 2 Real Soft-Shadow Lights + 1 Fill Bounce
 	var fan_rotor := InteriorVisualUtils.add_ceiling_fan(_room_root, Vector3(0.0, room_h, 0.10), m_wood, m_gold)
@@ -1125,7 +1125,7 @@ func _build_flower_vase(pos: Vector3, m_vase: Material, m_b1: Material, m_b2: Ma
 	_add_sphere(pos + Vector3( 0.005, 0.38,  0.01), 0.040, m_b1)
 
 
-func _register_activity_slot(slot_name: String, activity: String, pos: Vector3, yaw: float) -> void:
+func _register_activity_slot(slot_name: String, activity: String, pos: Vector3, yaw: float, seat_height: float = 0.0) -> void:
 	var marker := Marker3D.new()
 	marker.name = "ActivitySlot_" + slot_name
 	marker.position = pos
@@ -1136,6 +1136,7 @@ func _register_activity_slot(slot_name: String, activity: String, pos: Vector3, 
 		"activity": activity,
 		"marker": marker,
 		"transform": marker.transform,
+		"seat_height": seat_height,
 	})
 
 

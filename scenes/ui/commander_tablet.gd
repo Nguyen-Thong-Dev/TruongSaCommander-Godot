@@ -1,7 +1,7 @@
 extends CanvasLayer
 class_name CommanderTablet
 
-## Wave 5 `📱 Tablet Đảo Trưởng` (`CommanderTablet.tscn` — 5 Full Apps in 1):
+## Wave 5 `📱 Tablet Thủ Trưởng` (`CommanderTablet.tscn` — 5 Full Apps in 1):
 ## - Tab 1 (0): 🗺️ Bản Đồ & GPS (2-finger pinch zoom & pan, live fleet/island/open-ocean map, Pin GPS & Fast Travel)
 ## - Tab 2 (1): 🎖️ Chỉ Huy Đảo & Hạm Đội (5 Garrison Orders + 5 Fleet/Aviation Autonomous Missions)
 ## - Tab 3 (2): 📋 Dân Vận & Đời Sống (Living island civic requests, optional Pin GPS / Dismiss)
@@ -16,8 +16,8 @@ signal load_requested
 signal outfit_modal_requested
 
 const MAP_POIS: Array[Dictionary] = [
-	{"id": "home", "icon": "🏡", "name": "Nhà Ở Riêng Đảo Trưởng", "pos": Vector3(113.2, 2.65, -125.2), "yaw": -PI * 0.5, "col": Color(1.0, 0.86, 0.34), "tp": true},
-	{"id": "office", "icon": "🎖️", "name": "Phòng Làm Việc Đảo Trưởng", "pos": Vector3(14.0, 2.65, -206.6), "yaw": 0.0, "col": Color(1.0, 0.44, 0.38), "tp": true},
+	{"id": "home", "icon": "🏡", "name": "Nhà Riêng Thủ Trưởng", "pos": Vector3(113.2, 2.65, -125.2), "yaw": -PI * 0.5, "col": Color(1.0, 0.86, 0.34), "tp": true},
+	{"id": "office", "icon": "🎖️", "name": "Phòng Làm Việc Thủ Trưởng", "pos": Vector3(14.0, 2.65, -206.6), "yaw": 0.0, "col": Color(1.0, 0.44, 0.38), "tp": true},
 	{"id": "plaza", "icon": "🇻🇳", "name": "Quảng Trường & Cột Mốc", "pos": Vector3(0.0, 2.65, -126.0), "yaw": 0.0, "col": Color(1.0, 0.32, 0.28), "tp": true},
 	{"id": "jeep", "icon": "🚙", "name": "Xe Chỉ Huy UAZ-469", "pos": Vector3(104.0, 2.70, -135.0), "yaw": -1.55, "col": Color(0.76, 0.96, 0.42), "tp": true},
 	{"id": "pier", "icon": "⚓", "name": "Quân Cảng & SSN-189", "pos": Vector3(58.0, 3.05, 1.5), "yaw": 0.0, "col": Color(0.32, 0.92, 1.0), "tp": true},
@@ -632,7 +632,7 @@ func _build_tab_command(parent: Control) -> Control:
 	])
 	_add_fleet_card(right_vb, "✈️ Không Quân Hải Quân (CASA-212 & EC-225)", [
 		["✈️ CASA-212 Trinh sát biển", "casa212", "recon_sortie"],
-		["🚁 Chuẩn bị EC-225 đón Đảo Trưởng", "ec225", "standby_commander"],
+		["🚁 Chuẩn bị EC-225 đón Thủ Trưởng", "ec225", "standby_commander"],
 	])
 
 	return hb
@@ -972,7 +972,7 @@ func _refresh_profile_tab() -> void:
 	top_card.add_child(tv)
 
 	var l_stat := Label.new()
-	l_stat.text = "🎖️ HỒ SƠ ĐẢO TRƯỞNG · Ngày %d (%s)  |  ⚡ Thể lực: %d%%  |  ⭐ Uy tín: %d  |  ❤️ Quân Dân: %d\n👔 Quân phục: %s" % [
+	l_stat.text = "🎖️ HỒ SƠ THỦ TRƯỞNG · Ngày %d (%s)  |  ⚡ Thể lực: %d%%  |  ⭐ Uy tín: %d  |  ❤️ Quân Dân: %d\n👔 Quân phục: %s" % [
 		GameState.day_count, GameState.get_time_string(),
 		int(round(GameState.stamina)), int(round(GameState.prestige)), int(round(GameState.morale)),
 		GameState.get_outfit_name(),
@@ -983,7 +983,7 @@ func _refresh_profile_tab() -> void:
 	tv.add_child(l_stat)
 
 	var l_inv := Label.new()
-	l_inv.text = "🎒 Kho Đảo Trưởng:  🐟 Hải sản: %d   |   🥬 Rau xanh: %d   |   🎁 Quà đất liền (tặng DK1): %d   |   🩺 Túi quân y: %d" % [
+	l_inv.text = "🎒 Kho Thủ Trưởng:  🐟 Hải sản: %d   |   🥬 Rau xanh: %d   |   🎁 Quà đất liền (tặng DK1): %d   |   🩺 Túi quân y: %d" % [
 		int(GameState.inventory.get("seafood", 0)),
 		int(GameState.inventory.get("fresh_veg", 0)),
 		int(GameState.inventory.get("mainland_gifts", 0)),
@@ -1039,7 +1039,7 @@ func _refresh_profile_tab() -> void:
 
 	# 3. Photo Album (real PNG thumbnails from user://photos/)
 	var a_hdr := Label.new()
-	a_hdr.text = "🖼️ ALBUM ẢNH ĐẢO TRƯỞNG (%d ảnh đã lưu tại user://photos/)" % GameState.photo_album.size()
+	a_hdr.text = "🖼️ ALBUM ẢNH THỦ TRƯỞNG (%d ảnh đã lưu tại user://photos/)" % GameState.photo_album.size()
 	a_hdr.add_theme_font_size_override("font_size", 14)
 	a_hdr.add_theme_color_override("font_color", Color(0.54, 0.94, 1.0))
 	_profile_vb.add_child(a_hdr)
@@ -1076,10 +1076,10 @@ func _refresh_profile_tab() -> void:
 			pl.add_theme_font_size_override("font_size", 11)
 			pvb.add_child(pl)
 
-	# 4. 30-Entry Commander Diary ("Nhật Ký Đảo Trưởng")
+	# 4. 30-Entry Commander Diary ("Nhật Ký Thủ Trưởng")
 	var diary_cnt := IslandLifeEvents.unlocked_diary_ids.size() if IslandLifeEvents != null else 0
 	var d_hdr := Label.new()
-	d_hdr.text = "📖 NHẬT KÝ ĐẢO TRƯỞNG (%d / 30 dòng hải trình · Tự động ghi nhận khi khám phá)" % diary_cnt
+	d_hdr.text = "📖 NHẬT KÝ THỦ TRƯỞNG (%d / 30 dòng hải trình · Tự động ghi nhận khi khám phá)" % diary_cnt
 	d_hdr.add_theme_font_size_override("font_size", 14)
 	d_hdr.add_theme_color_override("font_color", Color(1.0, 0.88, 0.36))
 	_profile_vb.add_child(d_hdr)

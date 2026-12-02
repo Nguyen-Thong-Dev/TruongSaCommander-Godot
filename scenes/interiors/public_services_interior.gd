@@ -613,7 +613,7 @@ func _build_medical_clinic() -> void:
 		doc_pos + Vector3(0.35, 0.95, -0.25),
 		2.8
 	)
-	_register_activity_slot("doctor_desk", "doctor_desk", doc_pos + Vector3(0.0, 0.0, 0.95), 0.0)
+	_register_activity_slot("doctor_desk", "read_book", doc_pos + Vector3(0.0, 0.0, 0.82), 0.0, 0.47)
 
 	# 5. East Ward: 2 Detailed Hospital Beds + 2 Stainless IV Drip Stands + Light-Green Privacy Curtains + Live ECG
 	_build_hospital_bed(Vector3(4.65, 0.0, -2.75), m_steel, m_sheet, m_blanket)
@@ -648,7 +648,7 @@ func _build_medical_clinic() -> void:
 
 	# Patient consultation chair beside Bed 1 (seated patient fish_7 faces Doctor cleanly, zero air-sitting!)
 	_build_chair(Vector3(3.18, 0.0, -2.75), PI * 0.5, m_steel, m_blue)
-	_register_activity_slot("bed_1", "bed_rest", Vector3(3.18, 0.0, -2.75), PI * 0.5)
+	_register_activity_slot("bed_1", "sit_chair", Vector3(3.18, 0.0, -2.75), PI * 0.5, 0.47)
 	# Bed 2 mattress top at Y=0.60, head resting cleanly on East pillow (+X via rot_y = +PI*0.5)!
 	_register_activity_slot("bed_2", "bed_rest", Vector3(4.55, 0.60,  1.35), PI * 0.5)
 
@@ -800,7 +800,7 @@ func _build_school() -> void:
 				book_mats[desk_idx % book_mats.size()],
 				book_mats[(desk_idx + 1) % book_mats.size()]
 			)
-			_register_activity_slot("desk_%d" % desk_idx, "study_class", Vector3(cx, 0.0, rz + 0.45), 0.0)
+			_register_activity_slot("desk_%d" % desk_idx, "study_class", Vector3(cx, 0.0, rz + 0.45), 0.0, 0.445)
 			desk_idx += 1
 
 	# Potted plants framing back corners
@@ -944,10 +944,10 @@ func _build_library_hall() -> void:
 			for ci in range(3):
 				var cx := side * (1.75 + float(ci) * 0.92)
 				_build_chair(Vector3(cx, 0.0, row_z), 0.0, m_wood, m_velvet)
-	_register_activity_slot("audience_1", "watch_show", Vector3(-2.67, 0.0, -0.55), 0.0)
-	_register_activity_slot("audience_2", "watch_show", Vector3( 2.67, 0.0, -0.55), 0.0)
-	_register_activity_slot("audience_3", "watch_show", Vector3(-2.67, 0.0,  1.25), 0.0)
-	_register_activity_slot("audience_4", "watch_show", Vector3( 2.67, 0.0,  1.25), 0.0)
+	_register_activity_slot("audience_1", "sit_chair", Vector3(-2.67, 0.0, -0.55), 0.0, 0.47)
+	_register_activity_slot("audience_2", "sit_chair", Vector3( 2.67, 0.0, -0.55), 0.0, 0.47)
+	_register_activity_slot("audience_3", "sit_chair", Vector3(-2.67, 0.0,  1.25), 0.0, 0.47)
+	_register_activity_slot("audience_4", "sit_chair", Vector3( 2.67, 0.0,  1.25), 0.0, 0.47)
 
 	# 5. West Wall: Tall Wooden Bookshelves Packed Full of Multi-Colored Books (MultiMesh!) + Reading Table
 	var book_xforms: Array[Transform3D] = []
@@ -987,7 +987,7 @@ func _build_library_hall() -> void:
 	_add_box(read_pos + Vector3(0.42, 1.07, -0.16), Vector3(0.22, 0.09, 0.12), m_banker_lamp, false, false)
 	_build_chair(read_pos + Vector3(0.0, 0.0, -0.78), PI, m_wood, m_wood_l)
 	_build_chair(read_pos + Vector3(0.0, 0.0,  0.78), 0.0, m_wood, m_wood_l)
-	_register_activity_slot("reading_table", "read_book", read_pos + Vector3(0.0, 0.0, -0.78), PI)
+	_register_activity_slot("reading_table", "read_book", read_pos + Vector3(0.0, 0.0, -0.78), PI, 0.47)
 
 	# 6. East Wall: Glass Truong Sa Tradition Display Showcase ("read_archive")
 	var sc1 := Vector3(hw - 0.65, 0.0, 0.25)
@@ -1119,7 +1119,7 @@ func _build_mainland_terminal() -> void:
 	_build_chair(Vector3(-4.0, 0.0, -4.15), PI, m_steel, m_bench_pad)
 
 	_register_interactable("check_ferry", "[E] 🚢 Xem Lịch Tàu HQ-561 & Gửi Thư Đất Liền", Vector3(-2.6, 1.10, -2.80), 3.0)
-	_register_activity_slot("ticket_desk", "ticket_desk", Vector3(-4.0, 0.0, -4.25), PI)
+	_register_activity_slot("ticket_desk", "type_console", Vector3(-4.0, 0.0, -4.11), PI, 0.47)
 
 	# 5. NE Truong Sa Post Office Counter w/ Glass Partition, Parcel Scales & Stacked Mainland Boxes!
 	_add_box(Vector3(4.2, 0.52, -3.25), Vector3(5.4, 1.04, 0.80), m_post_yel, true, true)
@@ -1151,9 +1151,9 @@ func _build_mainland_terminal() -> void:
 	_build_waiting_bench(Vector3(-4.4, 0.0, -0.35), m_steel, m_bench_pad)
 	_build_waiting_bench(Vector3(-4.4, 0.0,  1.65), m_steel, m_bench_pad)
 	_build_waiting_bench(Vector3( 4.3, 0.0,  0.35), m_steel, m_bench_pad)
-	_register_activity_slot("wait_1", "wait_ferry", Vector3(-4.4, 0.0, -0.35), 0.0)
-	_register_activity_slot("wait_2", "wait_ferry", Vector3(-4.4, 0.0,  1.65), 0.0)
-	_register_activity_slot("wait_3", "wait_ferry", Vector3( 4.3, 0.0,  0.35), 0.0)
+	_register_activity_slot("wait_1", "sit_chair", Vector3(-4.4, 0.0, -0.35), 0.0, 0.49)
+	_register_activity_slot("wait_2", "sit_chair", Vector3(-4.4, 0.0,  1.65), 0.0, 0.49)
+	_register_activity_slot("wait_3", "sit_chair", Vector3( 4.3, 0.0,  0.35), 0.0, 0.49)
 
 	# Chrome Luggage Cart stacked with mainland suitcases & parcel box
 	var cart := Vector3(6.15, 0.0, 2.75)
@@ -1315,7 +1315,7 @@ func _build_town_cafe() -> void:
 		_build_stool(tp + Vector3(0.0, 0.0, -0.68), m_wood, m_wood_l)
 		_build_stool(tp + Vector3(0.0, 0.0,  0.68), m_wood, m_wood_l)
 		_build_stool(tp + Vector3(-0.68 if tp.x < 0.0 else 0.68, 0.0, 0.0), m_wood, m_wood_l)
-		_register_activity_slot(String(t["slot"]), "drink_cafe", t["slot_pos"], float(t["yaw"]))
+		_register_activity_slot(String(t["slot"]), "drink_tea", t["slot_pos"], float(t["yaw"]), 0.445)
 
 	# Lush tropical potted plants in café corners
 	InteriorVisualUtils.add_potted_plant(_room_root, Vector3( 4.65, 0.0, 3.65), 0.95)
@@ -1505,7 +1505,7 @@ func _build_seafood_house() -> void:
 	_add_box(Vector3(3.45, 0.22, 2.25), Vector3(0.10, 0.44, 0.44), m_steel_frame, false, true)
 	_add_box(Vector3(4.85, 0.22, 2.25), Vector3(0.10, 0.44, 0.44), m_steel_frame, false, true)
 	_add_cylinder(Vector3(4.72, 0.63, 2.25), 0.065, 0.072, 0.30, m_red, false, false)
-	_register_activity_slot("fisherman_chat", "chat", Vector3(3.05, 0.0, 2.05), -PI * 0.5)
+	_register_activity_slot("fisherman_chat", "sit_talk", Vector3(4.00, 0.0, 2.25), 0.0, 0.48)
 
 	# 7. Spinning Ceiling Fan + Industrial Dome Fixtures + 2 Soft-Shadow Lights + 1 Fill Bounce
 	_ceiling_fans.append(InteriorVisualUtils.add_ceiling_fan(_room_root, Vector3(0.0, h, 0.85), m_steel, m_crate_blue))
@@ -1912,7 +1912,7 @@ func _build_stool(pos: Vector3, m_leg: Material, m_top: Material) -> void:
 			_add_box(pos + Vector3(lx, 0.20, lz), Vector3(0.04, 0.40, 0.04), m_leg, false, true)
 
 
-func _register_activity_slot(slot_name: String, activity: String, pos: Vector3, yaw: float) -> void:
+func _register_activity_slot(slot_name: String, activity: String, pos: Vector3, yaw: float, seat_height: float = 0.0) -> void:
 	var marker := Marker3D.new()
 	marker.name = "ActivitySlot_" + slot_name
 	marker.position = pos
@@ -1923,6 +1923,7 @@ func _register_activity_slot(slot_name: String, activity: String, pos: Vector3, 
 		"activity": activity,
 		"marker": marker,
 		"transform": marker.transform,
+		"seat_height": seat_height,
 	})
 
 

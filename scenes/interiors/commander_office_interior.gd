@@ -1,7 +1,7 @@
 extends Node3D
 class_name CommanderOfficeInterior
 
-## Prestigious Island Commander's Private Office ("Phòng Làm Việc Đảo Trưởng" — building_id: "commander_office")
+## Prestigious Island Commander's Private Office ("Phòng Làm Việc Thủ Trưởng" — building_id: "commander_office")
 ## V2.0 Phase 4 Overhaul (14m x 11m x 4.0m, Metal iOS 60 FPS):
 ## - ZERO LightmapGI! Real soft-shadow OmniLight3D + Ceremonial SpotLight3D + warm fill via InteriorVisualUtils
 ## - Dignified multi-part sculpted bronze Ho Chi Minh bust on marble/velvet pedestal flanked by crisp vn_flag.png,
@@ -17,7 +17,7 @@ const ROOM_H: float = 4.00
 const SCREEN_REDRAW_INTERVAL: float = 0.10 # ~10 Hz Metal-friendly redraw throttle
 
 var _building_id: String = "commander_office"
-var _building_name: String = "Phòng Làm Việc Đảo Trưởng"
+var _building_name: String = "Phòng Làm Việc Thủ Trưởng"
 var _spawn_point: Marker3D = null
 var _activity_slots: Array[Dictionary] = []
 var _interactables: Array[Dictionary] = []
@@ -303,7 +303,7 @@ func _add_sphere(parent: Node3D, pos: Vector3, rad: float, h: float, mat: Materi
 	return mi
 
 
-func _register_slot(slot_name: String, activity: String, pos: Vector3, rot_y: float) -> void:
+func _register_slot(slot_name: String, activity: String, pos: Vector3, rot_y: float, seat_height: float = 0.0) -> void:
 	var m := Marker3D.new()
 	m.name = "ActivitySlot_" + slot_name
 	m.position = pos
@@ -314,6 +314,7 @@ func _register_slot(slot_name: String, activity: String, pos: Vector3, rot_y: fl
 		"activity": activity,
 		"marker": m,
 		"transform": m.transform,
+		"seat_height": seat_height,
 	})
 
 
@@ -656,10 +657,10 @@ func _build_commander_executive_desk() -> void:
 			InteriorVisualUtils.add_box(desk, Vector3(side_v + ax, 0.54, 1.20), Vector3(0.07, 0.07, 0.54), _m_mahogany, false, true)
 
 	_register_interactable("commander_desk", "[E] 🎖️ Trung Tâm Điều Hành Chỉ Huy", Vector3(0.0, 1.05, -1.25), 3.0)
-	_register_slot("commander_chair", "commander_desk", Vector3(0.0, 0.0, -3.20), PI)
+	_register_slot("commander_chair", "sit_chair", Vector3(0.0, 0.0, -3.20), PI, 0.585)
 	# Visitor armchair seat cushions sit at Z = -2.25 + 1.20 = -1.05 (clear of backrest at -0.79!)
-	_register_slot("briefing_guest_1", "briefing", Vector3(-0.95, 0.0, -1.08), 0.0)
-	_register_slot("briefing_guest_2", "briefing", Vector3( 0.95, 0.0, -1.08), 0.0)
+	_register_slot("briefing_guest_1", "sit_talk", Vector3(-0.95, 0.0, -1.08), 0.0, 0.47)
+	_register_slot("briefing_guest_2", "sit_talk", Vector3( 0.95, 0.0, -1.08), 0.0, 0.47)
 
 
 func _build_tactical_map_wall() -> void:

@@ -5,7 +5,7 @@ extends Node
 ## 2. HQ-561 Mainland Gifts & Letters Chain (4 heartfelt hand-deliveries: School, 6 Town Families, Fishermen, DK1/15)
 ## 3. 8 Organic Civic Outreach Situations ("Sổ Dân Vận", incl. dual-choice Offshore Boat Rescue!)
 ## 4. Relaxing Island Life (Cafe Wonder Clues, Cultural Night Guitar, Pier/Lock Fishing)
-## 5. 30-Entry Auto-Unlocking "Nhật Ký Đảo Trưởng" (displayed in Commander Home & Tablet Tab 4!)
+## 5. 30-Entry Auto-Unlocking "Nhật Ký Thủ Trưởng" (displayed in Commander Home & Tablet Tab 4!)
 
 signal life_event_announced(msg: String)
 signal storm_stage_changed(stage: int, label: String)
@@ -24,13 +24,13 @@ const WONDER_CLUES: PackedStringArray = [
 	"☕ Tin từ Quán Nước: \"Ngư dân Bình Định kể ngoài khơi Tây Bắc (-1275, -1515) có Bãi San Hô Cạn rực rỡ hàng trăm cá rạn!\"",
 	"☕ Tin từ Quán Nước: \"Thuyền trưởng tàu cá nghe tiếng Cá Voi Xanh hát vang vọng ở vùng biển Đông Nam (580, 680)!\"",
 	"☕ Tin từ Quán Nước: \"Trắc thủ Sonar nói sâu -182m tại Rãnh Đại Dương (2260, -2500) có Xác Tàu Cổ phát sáng sinh học!\"",
-	"☕ Tin từ Quán Nước: \"Sau 18h30 tối, Hoa Bàng Vuông trước Nhà Riêng Đảo Trưởng nở rực rỡ thơm ngát cả hiên nhà!\"",
+	"☕ Tin từ Quán Nước: \"Sau 18h30 tối, Hoa Bàng Vuông trước Nhà Riêng Thủ Trưởng nở rực rỡ thơm ngát cả hiên nhà!\"",
 	"☕ Tin từ Quán Nước: \"Bay EC-225 ra Nhà Giàn DK1/15 (1555, 1315) hoặc ghé Đảo Song Tử Tây (-720, -1650) ngắm Hải đăng 36m đẹp lắm!\"",
 ]
 
-## 30-Entry Nhật Ký Đảo Trưởng catalog (unlocked dynamically by gameplay + milestones!)
+## 30-Entry Nhật Ký Thủ Trưởng catalog (unlocked dynamically by gameplay + milestones!)
 const DIARY_CATALOG: Array[Dictionary] = [
-	{"id": "d01", "title": "01. Bình Minh Đầu Tiên Trên Hiên Nhà Đảo Trưởng", "text": "06:45 sáng, đứng từ hiên gỗ hướng biển nhìn ra tàu ngầm SSN-189 Bạch Đằng neo uy nghi giữa nắng vàng Trường Sa."},
+	{"id": "d01", "title": "01. Bình Minh Đầu Tiên Trên Hiên Nhà Thủ Trưởng", "text": "06:45 sáng, đứng từ hiên gỗ hướng biển nhìn ra tàu ngầm SSN-189 Bạch Đằng neo uy nghi giữa nắng vàng Trường Sa."},
 	{"id": "d02", "title": "02. Lễ Chào Cờ Dưới Cột Mốc Chủ Quyền", "text": "Toàn quân dân trang nghiêm chào Quốc kỳ giữa gió biển. Lời thề giữ biển khắc sâu trong tim mỗi người lính đảo."},
 	{"id": "d03", "title": "03. Chén Trà Sen Sáng Cùng Tham Mưu Trưởng", "text": "Bàn tác chiến sáng rực bản đồ quần đảo. Mọi đơn vị báo cáo duy trì SSCĐ cấp 1 an toàn tuyệt đối."},
 	{"id": "d04", "title": "04. Còi Xe Jeep UAZ-469 Trên Đường Ven Đảo", "text": "Vòng quanh đảo kiểm tra các phân khu, đi đến đâu bộ đội cũng đứng nghiêm chào, bà con vẫy tay cười rạng rỡ."},
@@ -73,10 +73,10 @@ var storm_completed_count: int = 0
 # --- HQ-561 4-Parcel Mainland Gift Chain ---
 var gift_chain_active: bool = false
 var gift_parcels: Dictionary = {
-	"school": {"title": "Quà & Sách Trường Tiểu Học", "pos": Vector3(-142.0, 2.65, -230.0), "delivered": false, "thanks": "Thầy Khôi & 6 cháu học sinh reo vui: 'Cháu cảm ơn bác Đảo Trưởng và các cô chú đất liền gửi sách vở đẹp quá!'"},
-	"town_families": {"title": "Thư & Quà 6 Hộ Dân Thị Trấn", "pos": Vector3(-124.0, 2.62, -210.4), "delivered": false, "thanks": "Anh Minh & Chị Lan xúc động: 'Nhận thư nhà từ đất liền mà rưng rưng nước mắt, cảm ơn Đảo Trưởng mang tận cửa!'"},
-	"fishermen_lock": {"title": "Cờ Tổ Quốc & Thuốc Ngư Dân Âu Tàu", "pos": Vector3(-174.0, 2.80, -120.2), "delivered": false, "thanks": "Thuyền trưởng Huỳnh Văn Ba nắm chặt tay: 'Có lá cờ mới và hộp thuốc Đảo Trưởng trao, tàu tôi vững tâm vươn khơi!'"},
-	"dk1_platform": {"title": "Quà & Thư Chiến Sĩ Nhà Giàn DK1/15", "pos": Vector3(1555.0, 12.02, 1321.5), "delivered": false, "thanks": "Đại úy Lê Văn Hùng (DK1/15) nghiêm chào: 'Nhận quà Đảo Trưởng vượt sóng mang ra, anh em Nhà Giàn ấm lòng vô cùng!'"},
+	"school": {"title": "Quà & Sách Trường Tiểu Học", "pos": Vector3(-142.0, 2.65, -230.0), "delivered": false, "thanks": "Thầy Khôi & 6 cháu học sinh reo vui: 'Cháu cảm ơn bác Thủ Trưởng và các cô chú đất liền gửi sách vở đẹp quá!'"},
+	"town_families": {"title": "Thư & Quà 6 Hộ Dân Thị Trấn", "pos": Vector3(-124.0, 2.62, -210.4), "delivered": false, "thanks": "Anh Minh & Chị Lan xúc động: 'Nhận thư nhà từ đất liền mà rưng rưng nước mắt, cảm ơn Thủ Trưởng mang tận cửa!'"},
+	"fishermen_lock": {"title": "Cờ Tổ Quốc & Thuốc Ngư Dân Âu Tàu", "pos": Vector3(-174.0, 2.80, -120.2), "delivered": false, "thanks": "Thuyền trưởng Huỳnh Văn Ba nắm chặt tay: 'Có lá cờ mới và hộp thuốc Thủ Trưởng trao, tàu tôi vững tâm vươn khơi!'"},
+	"dk1_platform": {"title": "Quà & Thư Chiến Sĩ Nhà Giàn DK1/15", "pos": Vector3(1555.0, 12.02, 1321.5), "delivered": false, "thanks": "Đại úy Lê Văn Hùng (DK1/15) nghiêm chào: 'Nhận quà Thủ Trưởng vượt sóng mang ra, anh em Nhà Giàn ấm lòng vô cùng!'"},
 }
 
 # --- 8 Organic Civic Outreach Situations ("Sổ Dân Vận") ---
@@ -228,7 +228,7 @@ func issue_storm_prep_action(prep_id: String) -> String:
 # ==============================================================================
 func start_hq561_gift_chain() -> String:
 	if _last_gift_pickup_day == GameState.day_count:
-		var cd_msg := "📦 Hôm nay Đảo Trưởng đã tiếp nhận đủ 4 kiện quà HQ-561 rồi! Hãy trao tận tay bà con & chiến sĩ hoặc chờ chuyến tàu ngày mai."
+		var cd_msg := "📦 Hôm nay Thủ Trưởng đã tiếp nhận đủ 4 kiện quà HQ-561 rồi! Hãy trao tận tay bà con & chiến sĩ hoặc chờ chuyến tàu ngày mai."
 		life_event_announced.emit(cd_msg)
 		return cd_msg
 	if IslandCommandManager != null and not IslandCommandManager.is_hq561_available_for_gifts():
@@ -304,13 +304,13 @@ func resolve_offshore_boat_rescue(by_fleet_order: bool) -> String:
 	if by_fleet_order:
 		IslandCommandManager.issue_fleet_order("ssn189", "rescue")
 		IslandCommandManager.issue_fleet_order("hq015", "escort_fishermen")
-		complete_civic_situation("boat_rescue_choice", "⚓ Đảo Trưởng ra lệnh cử HQ-015 & SSN-189 xuất kích cứu hộ thành công tàu cá QNg-918 ngoài khơi! (+4⭐ +5❤️)")
+		complete_civic_situation("boat_rescue_choice", "⚓ Thủ Trưởng ra lệnh cử HQ-015 & SSN-189 xuất kích cứu hộ thành công tàu cá QNg-918 ngoài khơi! (+4⭐ +5❤️)")
 		return "Đã cử biên đội HQ-015 & SSN-189 cứu hộ tàu cá hỏng máy thành công!"
 	else:
-		complete_civic_situation("boat_rescue_choice", "🚤 Đảo Trưởng đích thân lái tàu vượt sóng cứu hộ thành công ngư dân QNg-918! (+6⭐ +7❤️)")
+		complete_civic_situation("boat_rescue_choice", "🚤 Thủ Trưởng đích thân lái tàu vượt sóng cứu hộ thành công ngư dân QNg-918! (+6⭐ +7❤️)")
 		GameState.add_prestige(2.0)
 		GameState.add_morale(2.0)
-		return "Đảo Trưởng đích thân cứu hộ thành công tàu cá ngoài khơi!"
+		return "Thủ Trưởng đích thân cứu hộ thành công tàu cá ngoài khơi!"
 
 
 func get_completed_civic_count() -> int:
@@ -346,7 +346,7 @@ func perform_pier_fishing() -> String:
 
 
 # ==============================================================================
-# 5. 30-ENTRY NHẬT KÝ ĐẢO TRƯỞNG
+# 5. 30-ENTRY NHẬT KÝ THỦ TRƯỞNG
 # ==============================================================================
 func unlock_diary(diary_id: String) -> void:
 	if diary_id.is_empty() or unlocked_diary_ids.has(diary_id):
@@ -355,11 +355,11 @@ func unlock_diary(diary_id: String) -> void:
 	# Also mirror onto GameState.trophies_log so Commander Home Trophy Cabinet displays every unlocked memory!
 	for d in DIARY_CATALOG:
 		if str(d["id"]) == diary_id:
-			GameState.add_trophy_entry("Nhật Ký Đảo Trưởng", str(d["title"]), str(d["text"]))
+			GameState.add_trophy_entry("Nhật Ký Thủ Trưởng", str(d["title"]), str(d["text"]))
 			break
 	if unlocked_diary_ids.size() >= 12 and not unlocked_diary_ids.has("d30"):
 		unlocked_diary_ids.append("d30")
-		GameState.add_trophy_entry("Nhật Ký Đảo Trưởng", str(DIARY_CATALOG[29]["title"]), str(DIARY_CATALOG[29]["text"]))
+		GameState.add_trophy_entry("Nhật Ký Thủ Trưởng", str(DIARY_CATALOG[29]["title"]), str(DIARY_CATALOG[29]["text"]))
 	life_data_changed.emit()
 
 

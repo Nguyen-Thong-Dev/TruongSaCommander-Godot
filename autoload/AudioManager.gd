@@ -1,24 +1,45 @@
 extends Node
 
-## V2.0 Phase 1 Procedural 3D Spatial Audio System (Autoload: AudioManager)
+## V3.0 Wave 1 Spatial Ocean Surf + Island Environmental Ambience & 3D Audio System (Autoload: AudioManager)
 ## Ultra-lightweight pure-GDScript 16-bit PCM AudioStreamWAV synthesis (0 MB external audio bloat -> keeps .ipa << 150 MB!).
 ## Single-stage Master Bus attenuation (never double-attenuates!), phase-integrated FM synthesis (zero laser artifacts),
 ## and seamless 150ms cosine crossfade on every looping WAV (zero clicks/pops).
 ##
 ## Features:
-## - Dynamic Ambient Loops: Ocean Shore Surf, Storm Wind, Tropical Rain, Cultural Night Acoustic Guitar
+## - Distance-Attenuated Ocean Surf (9.0s natural rolling loop): muted indoors (0.12 gentle coastal whisper in commander_home,
+##   0.0 in closed interiors & submarine), smoothly attenuated inland via OceanPhysics.get_normalized_island_t()
+## - Island Environmental Ambience Mixer (0.10s spatial evaluation, zero runtime allocations):
+##   1. Foliage wind & tropical birdsong (island_t < 0.92, 05:30-18:00, calm weather)
+##   2. Coastal seagulls calling (island_t > 0.78, daytime)
+##   3. Night crickets & insects (island_t < 0.92, 18:30-05:00, calm weather)
+##   4. Chua Truong Sa bronze bell (within 55m of (118, -192))
+##   5. Town / Quan Nuoc daytime murmur (near town & cafe daytime)
+##   6. Indoor Room Tones: home fan/TV, ops console/radar, submarine hull/sonar hum, cafe chatter/teacups
 ## - Spatial 3D Loops (AudioStreamPlayer3D): EC-225 Rotors, CASA-212 Twin Turboprops, Jeep UAZ-469 Engine, CQ-01 Twin Outboards
 ## - Naval, Life & Tactical One-Shots: Morning Flag Bugle, Ship Horn, UAZ-469 Horn, Underwater Sonar Ping,
-##   Blue Whale Song, Guitar Strum, Combat Siren (debounced), Footsteps (grass/concrete/wood),
-##   Wooden Door Open/Close, Soft UI Click, VLS Missile Launch, Bow Torpedo Launch, Volleyball Spike Hit.
+##   Blue Whale Song, Guitar Strum, Combat Siren (debounced), Footsteps, Doors, UI Click, VLS, Torpedo, Volleyball.
 
 const SAMPLE_RATE: int = 22050
 const LOOP_CROSSFADE_SEC: float = 0.15
+const AMB_EVAL_INTERVAL: float = 0.10
+
+const PAGODA_POS := Vector2(118.0, -192.0)
+const PAGODA_BELL_RADIUS: float = 55.0
+const TOWN_CENTER_POS := Vector2(-150.0, -195.0)
+const TOWN_MURMUR_RADIUS: float = 68.0
+const CAFE_POS := Vector2(-208.2, -172.0)
+const CAFE_MURMUR_RADIUS: float = 42.0
 
 var _surf_player: AudioStreamPlayer = null
 var _wind_player: AudioStreamPlayer = null
 var _rain_player: AudioStreamPlayer = null
 var _guitar_loop_player: AudioStreamPlayer = null
+var _foliage_birds_player: AudioStreamPlayer = null
+var _seagull_player: AudioStreamPlayer = null
+var _crickets_player: AudioStreamPlayer = null
+var _pagoda_bell_player: AudioStreamPlayer = null
+var _town_murmur_player: AudioStreamPlayer = null
+var _indoor_tone_player: AudioStreamPlayer = null
 var _sfx_player: AudioStreamPlayer = null
 var _sfx_secondary: AudioStreamPlayer = null
 var _footstep_player: AudioStreamPlayer = null
@@ -29,6 +50,15 @@ var _wav_surf: AudioStreamWAV = null
 var _wav_wind: AudioStreamWAV = null
 var _wav_rain: AudioStreamWAV = null
 var _wav_guitar_loop: AudioStreamWAV = null
+var _wav_foliage_birds: AudioStreamWAV = null
+var _wav_seagull: AudioStreamWAV = null
+var _wav_crickets: AudioStreamWAV = null
+var _wav_pagoda_bell: AudioStreamWAV = null
+var _wav_town_murmur: AudioStreamWAV = null
+var _wav_room_home: AudioStreamWAV = null
+var _wav_room_ops: AudioStreamWAV = null
+var _wav_room_sub: AudioStreamWAV = null
+var _wav_room_cafe: AudioStreamWAV = null
 var _wav_bugle: AudioStreamWAV = null
 var _wav_ship_horn: AudioStreamWAV = null
 var _wav_jeep_horn: AudioStreamWAV = null
@@ -63,12 +93,37 @@ var _cq_audio_3d: AudioStreamPlayer3D = null
 var _guitar_boost_timer: float = 0.0
 var _last_siren_msec: int = -10000
 var _step_rng := RandomNumberGenerator.new()
+var _amb_rng := RandomNumberGenerator.new()
 var _is_headless: bool = false
 var _initialized: bool = false
+
+# Spatial ambience mixer state (updated every 0.10s, zero runtime allocations)
+var _amb_eval_accum: float = 0.10
+var _prev_in_interior: bool = false
+var _prev_bldg_id: String = ""
+var _target_surf_db: float = -72.0
+var _target_foliage_db: float = -72.0
+var _target_crickets_db: float = -72.0
+var _target_town_db: float = -72.0
+var _target_indoor_db: float = -72.0
+var _seagull_timer: float = 6.5
+var _pagoda_bell_timer: float = 4.0
+var _was_near_pagoda: bool = false
+
+# Read-only diagnostic snapshots of the spatial ambience mixer
+var last_island_t: float = 0.0
+var last_surf_gain: float = 0.0
+var last_foliage_gain: float = 0.0
+var last_seagull_gain: float = 0.0
+var last_crickets_gain: float = 0.0
+var last_pagoda_gain: float = 0.0
+var last_town_gain: float = 0.0
+var last_indoor_profile: String = "none"
 
 
 func _ready() -> void:
 	_step_rng.seed = 202607
+	_amb_rng.seed = 300189
 	_is_headless = (DisplayServer.get_name() == "headless")
 	_build_audio_players()
 	_synthesize_all_streams()
@@ -79,6 +134,8 @@ func _ready() -> void:
 func _exit_tree() -> void:
 	for p in [
 		_surf_player, _wind_player, _rain_player, _guitar_loop_player,
+		_foliage_birds_player, _seagull_player, _crickets_player,
+		_pagoda_bell_player, _town_murmur_player, _indoor_tone_player,
 		_sfx_player, _sfx_secondary, _footstep_player, _ui_sfx_player,
 	]:
 		if is_instance_valid(p):
@@ -92,6 +149,15 @@ func _exit_tree() -> void:
 	_wav_wind = null
 	_wav_rain = null
 	_wav_guitar_loop = null
+	_wav_foliage_birds = null
+	_wav_seagull = null
+	_wav_crickets = null
+	_wav_pagoda_bell = null
+	_wav_town_murmur = null
+	_wav_room_home = null
+	_wav_room_ops = null
+	_wav_room_sub = null
+	_wav_room_cafe = null
 	_wav_bugle = null
 	_wav_ship_horn = null
 	_wav_jeep_horn = null
@@ -117,7 +183,7 @@ func _exit_tree() -> void:
 func _build_audio_players() -> void:
 	_surf_player = AudioStreamPlayer.new()
 	_surf_player.name = "OceanSurfLoop"
-	_surf_player.volume_db = -18.0
+	_surf_player.volume_db = -36.0
 	add_child(_surf_player)
 
 	_wind_player = AudioStreamPlayer.new()
@@ -132,8 +198,38 @@ func _build_audio_players() -> void:
 
 	_guitar_loop_player = AudioStreamPlayer.new()
 	_guitar_loop_player.name = "CulturalNightGuitarLoop"
-	_guitar_loop_player.volume_db = -60.0
+	_guitar_loop_player.volume_db = -68.0
 	add_child(_guitar_loop_player)
+
+	_foliage_birds_player = AudioStreamPlayer.new()
+	_foliage_birds_player.name = "IslandFoliageBirdsLoop"
+	_foliage_birds_player.volume_db = -72.0
+	add_child(_foliage_birds_player)
+
+	_seagull_player = AudioStreamPlayer.new()
+	_seagull_player.name = "CoastalSeagullPlayer"
+	_seagull_player.volume_db = -24.0
+	add_child(_seagull_player)
+
+	_crickets_player = AudioStreamPlayer.new()
+	_crickets_player.name = "IslandNightCricketsLoop"
+	_crickets_player.volume_db = -72.0
+	add_child(_crickets_player)
+
+	_pagoda_bell_player = AudioStreamPlayer.new()
+	_pagoda_bell_player.name = "PagodaBronzeBellPlayer"
+	_pagoda_bell_player.volume_db = -24.0
+	add_child(_pagoda_bell_player)
+
+	_town_murmur_player = AudioStreamPlayer.new()
+	_town_murmur_player.name = "TownCafeMurmurLoop"
+	_town_murmur_player.volume_db = -72.0
+	add_child(_town_murmur_player)
+
+	_indoor_tone_player = AudioStreamPlayer.new()
+	_indoor_tone_player.name = "IndoorRoomToneLoop"
+	_indoor_tone_player.volume_db = -72.0
+	add_child(_indoor_tone_player)
 
 	_sfx_player = AudioStreamPlayer.new()
 	_sfx_player.name = "PrimarySfxPlayer"
@@ -153,10 +249,19 @@ func _build_audio_players() -> void:
 
 
 func _synthesize_all_streams() -> void:
-	_wav_surf = _gen_ocean_surf_loop(3.6)
+	_wav_surf = _gen_ocean_surf_loop(9.0)
 	_wav_wind = _gen_storm_wind_loop(3.2)
 	_wav_rain = _gen_rain_loop(2.8)
 	_wav_guitar_loop = _gen_acoustic_guitar_arpeggio(4.8)
+	_wav_foliage_birds = _gen_foliage_birds_loop(6.8)
+	_wav_seagull = _gen_seagull_call(1.25)
+	_wav_crickets = _gen_night_crickets_loop(4.6)
+	_wav_pagoda_bell = _gen_pagoda_bell(3.4)
+	_wav_town_murmur = _gen_town_murmur_loop(5.4)
+	_wav_room_home = _gen_indoor_room_tone_home(4.0)
+	_wav_room_ops = _gen_indoor_room_tone_ops(4.4)
+	_wav_room_sub = _gen_indoor_room_tone_sub(4.2)
+	_wav_room_cafe = _gen_indoor_room_tone_cafe(4.6)
 	_wav_bugle = _gen_flag_bugle_motif()
 	_wav_ship_horn = _gen_ship_horn(2.1)
 	_wav_jeep_horn = _gen_jeep_horn(0.36)
@@ -184,11 +289,19 @@ func _start_ambient_loops() -> void:
 	_wind_player.stream = _wav_wind
 	_rain_player.stream = _wav_rain
 	_guitar_loop_player.stream = _wav_guitar_loop
+	_foliage_birds_player.stream = _wav_foliage_birds
+	_crickets_player.stream = _wav_crickets
+	_town_murmur_player.stream = _wav_town_murmur
+	_indoor_tone_player.stream = _wav_room_home
 	if not _is_headless:
 		_surf_player.play()
 		_wind_player.play()
 		_rain_player.play()
 		_guitar_loop_player.play()
+		_foliage_birds_player.play()
+		_crickets_player.play()
+		_town_murmur_player.play()
+		_indoor_tone_player.play()
 
 
 func _bind_3d_cleanup(p3: AudioStreamPlayer3D) -> void:
@@ -258,6 +371,183 @@ func attach_spatial_sources(jeep: Node, ec225: Node, casa212: Node, cq_boat: Nod
 			_cq_audio_3d.play()
 
 
+func _get_listener_pos() -> Vector3:
+	var cam := get_viewport().get_camera_3d()
+	if cam != null and is_instance_valid(cam):
+		return cam.global_position
+	var players := get_tree().get_nodes_in_group("player")
+	if not players.is_empty() and players[0] is Node3D:
+		return (players[0] as Node3D).global_position
+	return Vector3.ZERO
+
+
+func _resolve_indoor_profile(bldg_id: String) -> String:
+	match bldg_id:
+		"submarine_interior":
+			return "sub"
+		"hq_command", "commander_office", "radar_ops", "meteo_station", "mainland_terminal", "marine_barracks":
+			return "ops"
+		"town_cafe", "seafood_house":
+			return "cafe"
+		_:
+			return "home"
+
+
+func _apply_indoor_tone_stream(profile: String) -> void:
+	if _indoor_tone_player == null:
+		return
+	var target_wav: AudioStreamWAV = _wav_room_home
+	match profile:
+		"sub":
+			target_wav = _wav_room_sub
+		"ops":
+			target_wav = _wav_room_ops
+		"cafe":
+			target_wav = _wav_room_cafe
+		_:
+			target_wav = _wav_room_home
+	if _indoor_tone_player.stream != target_wav:
+		_indoor_tone_player.stream = target_wav
+		if not _is_headless:
+			_indoor_tone_player.play()
+
+
+## Evaluates spatial ocean surf attenuation & all 6 Island Environmental Ambience channels.
+## Called every 0.10s (and immediately on interior transitions); zero runtime allocations.
+func update_spatial_ambience(listener_pos: Vector3, in_interior: bool, cur_bldg: String) -> void:
+	var cam_underwater := (not in_interior) and listener_pos.y < -1.2
+	var storm := clampf(GameState.storm_factor, 0.0, 1.0)
+	var rain := clampf(GameState.rain_factor, 0.0, 1.0)
+	var hr := fposmod(GameState.time_of_day, 24.0)
+	var island_t := 0.0
+	if OceanPhysics != null:
+		island_t = OceanPhysics.get_normalized_island_t(listener_pos.x, listener_pos.z)
+	last_island_t = island_t
+
+	# 1. Distance-Attenuated Ocean Surf
+	var surf_gain := 0.0
+	if in_interior:
+		if cur_bldg == "commander_home":
+			surf_gain = 0.12
+		else:
+			surf_gain = 0.0
+	elif cam_underwater:
+		surf_gain = 0.08
+	else:
+		var coast_t := smoothstep(0.66, 0.98, island_t)
+		var storm_mul := lerpf(0.75, 1.35, storm)
+		surf_gain = lerpf(0.05, 1.0, coast_t) * storm_mul
+	last_surf_gain = surf_gain
+	if surf_gain <= 0.001:
+		_target_surf_db = -72.0
+	else:
+		var surf_lin := surf_gain * (0.34 + clampf(GameState.wave_height * 0.08, 0.0, 0.16))
+		_target_surf_db = clampf(linear_to_db(maxf(surf_lin, 0.0001)), -72.0, -5.0)
+
+	# 2. Island Foliage Wind & Tropical Birdsong (island_t < 0.92, daytime 05:30-18:00, calm)
+	var foliage_gain := 0.0
+	if not in_interior and not cam_underwater and island_t < 0.92:
+		var day_fade := smoothstep(5.25, 5.75, hr) * (1.0 - smoothstep(17.75, 18.25, hr))
+		var calm := (1.0 - storm) * (1.0 - rain * 0.75)
+		var inland := 1.0 - smoothstep(0.76, 0.92, island_t)
+		foliage_gain = clampf(day_fade * calm * inland, 0.0, 1.0)
+	last_foliage_gain = foliage_gain
+	_target_foliage_db = clampf(linear_to_db(maxf(foliage_gain * 0.22, 0.0001)), -72.0, -12.5) if foliage_gain > 0.01 else -72.0
+
+	# 3. Coastal Seagull Eligibility (island_t > 0.78, daytime 05:30-18:00, non-storm)
+	var seagull_gain := 0.0
+	if not in_interior and not cam_underwater and island_t > 0.78 and hr >= 5.5 and hr <= 18.0 and storm < 0.55 and rain < 0.50:
+		seagull_gain = smoothstep(0.78, 1.05, island_t) * (1.0 - storm)
+	last_seagull_gain = seagull_gain
+
+	# 4. Night Crickets & Tropical Insects (island_t < 0.92, night 18:30-05:00, calm)
+	var crickets_gain := 0.0
+	if not in_interior and not cam_underwater and island_t < 0.92:
+		var night_fade := 0.0
+		if hr >= 18.2:
+			night_fade = smoothstep(18.2, 18.8, hr)
+		elif hr <= 5.3:
+			night_fade = 1.0 - smoothstep(4.7, 5.3, hr)
+		var calm_n := (1.0 - storm) * (1.0 - rain * 0.85)
+		var inland_n := 1.0 - smoothstep(0.78, 0.92, island_t)
+		crickets_gain = clampf(night_fade * calm_n * inland_n, 0.0, 1.0)
+	last_crickets_gain = crickets_gain
+	_target_crickets_db = clampf(linear_to_db(maxf(crickets_gain * 0.16, 0.0001)), -72.0, -15.5) if crickets_gain > 0.01 else -72.0
+
+	# 5. Chua Truong Sa Bronze Bell proximity (within 55m of (118, -192))
+	var pagoda_gain := 0.0
+	if not in_interior and not cam_underwater:
+		var pdx := listener_pos.x - PAGODA_POS.x
+		var pdz := listener_pos.z - PAGODA_POS.y
+		var pdist := sqrt(pdx * pdx + pdz * pdz)
+		if pdist < PAGODA_BELL_RADIUS:
+			pagoda_gain = (1.0 - clampf(pdist / PAGODA_BELL_RADIUS, 0.0, 1.0)) * (1.0 - storm * 0.45)
+	if pagoda_gain > 0.05 and not _was_near_pagoda:
+		# Greet visitors shortly after stepping into the peaceful Pagoda grounds
+		_pagoda_bell_timer = minf(_pagoda_bell_timer, _amb_rng.randf_range(2.2, 4.2))
+	_was_near_pagoda = pagoda_gain > 0.05
+	last_pagoda_gain = pagoda_gain
+
+	# 6. Town & Quan Nuoc Daytime Activity Murmur (outdoors near Town/Cafe during daytime)
+	var town_gain := 0.0
+	if not in_interior and not cam_underwater and hr >= 6.5 and hr <= 20.5:
+		var tdx := listener_pos.x - TOWN_CENTER_POS.x
+		var tdz := listener_pos.z - TOWN_CENTER_POS.y
+		var town_prox := 1.0 - smoothstep(18.0, TOWN_MURMUR_RADIUS, sqrt(tdx * tdx + tdz * tdz))
+		var cdx := listener_pos.x - CAFE_POS.x
+		var cdz := listener_pos.z - CAFE_POS.y
+		var cafe_prox := 1.0 - smoothstep(8.0, CAFE_MURMUR_RADIUS, sqrt(cdx * cdx + cdz * cdz))
+		var busy_day := smoothstep(6.5, 7.2, hr) * (1.0 - smoothstep(19.5, 20.5, hr))
+		var calm_t := (1.0 - storm * 0.85) * (1.0 - rain * 0.70)
+		town_gain = clampf(maxf(town_prox * 0.82, cafe_prox) * busy_day * calm_t, 0.0, 1.0)
+	last_town_gain = town_gain
+	_target_town_db = clampf(linear_to_db(maxf(town_gain * 0.17, 0.0001)), -72.0, -15.5) if town_gain > 0.01 else -72.0
+
+	# 7. Indoor Room Tone (Home fan/TV, Ops console/radar, Sub reactor/sonar, Cafe chatter/tea)
+	if in_interior:
+		var prof := _resolve_indoor_profile(cur_bldg)
+		last_indoor_profile = prof
+		_apply_indoor_tone_stream(prof)
+		match prof:
+			"sub":
+				_target_indoor_db = -17.0
+			"cafe":
+				_target_indoor_db = -17.5
+			"ops":
+				_target_indoor_db = -19.5
+			_:
+				_target_indoor_db = -21.0
+	else:
+		last_indoor_profile = "none"
+		_target_indoor_db = -72.0
+
+
+func _tick_periodic_island_cues(dt: float) -> void:
+	if last_seagull_gain > 0.04:
+		_seagull_timer -= dt
+		if _seagull_timer <= 0.0:
+			_seagull_timer = _amb_rng.randf_range(9.5, 17.5)
+			if not _is_headless and _seagull_player != null and _wav_seagull != null:
+				_seagull_player.stream = _wav_seagull
+				_seagull_player.pitch_scale = _amb_rng.randf_range(0.90, 1.12)
+				_seagull_player.volume_db = lerpf(-24.0, -14.5, clampf(last_seagull_gain, 0.0, 1.0))
+				_seagull_player.play()
+	else:
+		_seagull_timer = maxf(_seagull_timer, 3.0)
+
+	if last_pagoda_gain > 0.04:
+		_pagoda_bell_timer -= dt
+		if _pagoda_bell_timer <= 0.0:
+			_pagoda_bell_timer = _amb_rng.randf_range(17.0, 26.0)
+			if not _is_headless and _pagoda_bell_player != null and _wav_pagoda_bell != null:
+				_pagoda_bell_player.stream = _wav_pagoda_bell
+				_pagoda_bell_player.pitch_scale = _amb_rng.randf_range(0.985, 1.015)
+				_pagoda_bell_player.volume_db = lerpf(-29.0, -10.5, clampf(last_pagoda_gain, 0.0, 1.0))
+				_pagoda_bell_player.play()
+	else:
+		_pagoda_bell_timer = maxf(_pagoda_bell_timer, 3.5)
+
+
 func _process(delta: float) -> void:
 	if not _initialized:
 		return
@@ -266,24 +556,32 @@ func _process(delta: float) -> void:
 		_guitar_boost_timer = maxf(0.0, _guitar_boost_timer - dt)
 
 	# NOTE: Master volume is applied ONCE via AudioServer Master Bus (GameState.apply_master_volume)!
-	var in_interior := InteriorManager != null and InteriorManager.is_inside_interior
+	var in_interior := InteriorManager != null and InteriorManager.is_in_interior()
 	var cur_bldg := InteriorManager.current_building_id if in_interior else ""
-	var cam := get_viewport().get_camera_3d()
-	var cam_underwater := cam != null and cam.global_position.y < -1.2
+	var listener_pos := _get_listener_pos()
+	var cam_underwater := (not in_interior) and listener_pos.y < -1.2
 
-	# 1. Ocean Shore Surf Loop (soft outdoors, muffled indoors, muted deep underwater)
-	var surf_target_lin := 0.24 + clampf(GameState.wave_height * 0.14, 0.0, 0.26)
-	if in_interior:
-		surf_target_lin *= 0.16
-	elif cam_underwater:
-		surf_target_lin *= 0.10
-	var surf_db := linear_to_db(maxf(surf_target_lin, 0.0001))
-	_surf_player.volume_db = lerpf(_surf_player.volume_db, clampf(surf_db, -60.0, -6.0), dt * 4.0)
+	# Spatial ambience evaluation throttled to every 0.10s (plus instant update on building transitions)
+	_amb_eval_accum += dt
+	if _amb_eval_accum >= AMB_EVAL_INTERVAL or in_interior != _prev_in_interior or cur_bldg != _prev_bldg_id:
+		_amb_eval_accum = 0.0
+		_prev_in_interior = in_interior
+		_prev_bldg_id = cur_bldg
+		update_spatial_ambience(listener_pos, in_interior, cur_bldg)
+
+	# Smoothly blend spatial surf & island ambience channels
+	var fade_rate := dt * 4.5
+	_surf_player.volume_db = lerpf(_surf_player.volume_db, _target_surf_db, fade_rate)
+	_foliage_birds_player.volume_db = lerpf(_foliage_birds_player.volume_db, _target_foliage_db, dt * 3.2)
+	_crickets_player.volume_db = lerpf(_crickets_player.volume_db, _target_crickets_db, dt * 3.0)
+	_town_murmur_player.volume_db = lerpf(_town_murmur_player.volume_db, _target_town_db, dt * 3.5)
+	_indoor_tone_player.volume_db = lerpf(_indoor_tone_player.volume_db, _target_indoor_db, dt * 5.0)
+	_tick_periodic_island_cues(dt)
 
 	# 2. Storm Howling Wind Loop
 	var wind_intensity := clampf(GameState.storm_factor * 0.85 + GameState.rain_factor * 0.35 + maxf(GameState.wind_strength - 0.55, 0.0) * 0.35, 0.0, 1.0)
 	if in_interior:
-		wind_intensity *= 0.22
+		wind_intensity *= 0.10 if cur_bldg == "submarine_interior" else 0.22
 	elif cam_underwater:
 		wind_intensity = 0.0
 	var wind_db := linear_to_db(maxf(wind_intensity * 0.40, 0.0001)) if wind_intensity > 0.03 else -65.0
@@ -292,7 +590,7 @@ func _process(delta: float) -> void:
 	# 3. Tropical Rain Patter Loop (driven by GameState.rain_factor)
 	var rain_intensity := clampf(GameState.rain_factor, 0.0, 1.0)
 	if in_interior:
-		rain_intensity *= 0.28
+		rain_intensity *= 0.0 if cur_bldg == "submarine_interior" else 0.26
 	elif cam_underwater:
 		rain_intensity = 0.0
 	var rain_db := linear_to_db(maxf(rain_intensity * 0.36, 0.0001)) if rain_intensity > 0.04 else -65.0
@@ -481,21 +779,339 @@ func _pack_pcm_wav(samples: PackedFloat32Array, loop: bool) -> AudioStreamWAV:
 
 
 func _gen_ocean_surf_loop(duration: float) -> AudioStreamWAV:
+	# Natural 8-10s multi-crest rolling ocean surf (deep swell rumble + frothy receding foam hiss)
 	var fade_n := int(LOOP_CROSSFADE_SEC * SAMPLE_RATE)
 	var base_n := int(duration * SAMPLE_RATE)
 	var n := base_n + fade_n
 	var out := PackedFloat32Array()
 	out.resize(n)
-	var lp := 0.0
+	var lp_low := 0.0
+	var lp_mid := 0.0
+	var lp_foam := 0.0
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 18901
+	var inv_base := 1.0 / float(base_n)
 	for i in range(n):
-		var frac := float(i % base_n) / float(base_n)
-		var swell := 0.42 + 0.58 * pow(0.5 + 0.5 * sin(TAU * frac - PI * 0.5), 1.6)
+		var frac := float(i % base_n) * inv_base
+		var w1 := pow(0.5 + 0.5 * sin(TAU * frac - PI * 0.45), 1.8)
+		var w2 := pow(0.5 + 0.5 * sin(TAU * 2.0 * frac + 0.85), 2.2) * 0.52
+		var w3 := (0.5 + 0.5 * sin(TAU * 3.0 * frac + 2.1)) * 0.16
+		var swell := clampf(0.28 + 0.54 * w1 + 0.24 * w2 + w3, 0.22, 1.0)
 		var white := rng.randf_range(-1.0, 1.0)
-		var cutoff := 0.045 + swell * 0.095
-		lp += (white - lp) * cutoff
-		out[i] = clampf(lp * swell * 1.45, -0.85, 0.85)
+		lp_low += (white - lp_low) * (0.024 + swell * 0.044)
+		lp_mid += (white - lp_mid) * (0.085 + swell * 0.115)
+		lp_foam += (white - lp_foam) * 0.24
+		var foam_wash := (lp_foam - lp_mid) * swell * swell * 0.52
+		var body := lp_low * (0.85 + swell * 0.85) + lp_mid * swell * 0.48
+		out[i] = clampf((body + foam_wash) * 0.88, -0.85, 0.85)
+	return _pack_pcm_wav(out, true)
+
+
+func _gen_foliage_birds_loop(duration: float) -> AudioStreamWAV:
+	# Gentle tropical island wind rustling Bang Vuong / Phi Lao canopy + melodious birdsong chirps
+	var fade_n := int(LOOP_CROSSFADE_SEC * SAMPLE_RATE)
+	var base_n := int(duration * SAMPLE_RATE)
+	var n := base_n + fade_n
+	var out := PackedFloat32Array()
+	out.resize(n)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 30101
+	var lp1 := 0.0
+	var lp2 := 0.0
+	var inv_base := 1.0 / float(base_n)
+	# Layer 1: Gentle canopy leaf rustle (bandpass noise modulated by slow island breeze)
+	for i in range(n):
+		var frac := float(i % base_n) * inv_base
+		var breeze := 0.45 + 0.35 * sin(TAU * frac + 0.3) + 0.20 * sin(TAU * 2.0 * frac + 1.9)
+		var w := rng.randf_range(-1.0, 1.0)
+		lp1 += (w - lp1) * (0.14 + breeze * 0.10)
+		lp2 += (lp1 - lp2) * 0.045
+		out[i] = (lp1 - lp2) * breeze * 0.42
+	# Layer 2: 5 short natural tropical island songbird calls spaced across the loop
+	var bird_starts: PackedFloat32Array = PackedFloat32Array([0.55, 1.85, 3.15, 4.45, 5.65])
+	var bird_base_f: PackedFloat32Array = PackedFloat32Array([2550.0, 3150.0, 2280.0, 2860.0, 3420.0])
+	var bird_sweeps: PackedFloat32Array = PackedFloat32Array([580.0, -640.0, 460.0, 720.0, -520.0])
+	var dt := 1.0 / float(SAMPLE_RATE)
+	for bi in range(bird_starts.size()):
+		var t0 := bird_starts[bi]
+		var f0 := bird_base_f[bi]
+		var sw := bird_sweeps[bi]
+		var notes := 2 if (bi % 2 == 0) else 3
+		for ni in range(notes):
+			var note_dur := 0.11 if ni < notes - 1 else 0.16
+			var start_i := int((t0 + float(ni) * 0.165) * float(SAMPLE_RATE))
+			var seg_n := int(note_dur * float(SAMPLE_RATE))
+			var phase := 0.0
+			for k in range(seg_n):
+				var idx := (start_i + k) % base_n
+				var lt := float(k) * dt
+				var u := lt / note_dur
+				var env := sin(u * PI) * pow(1.0 - 0.35 * u, 1.2)
+				var freq := f0 + float(ni) * 185.0 + sw * sin(u * PI * 0.85) + 48.0 * sin(TAU * 24.0 * lt)
+				phase += TAU * freq * dt
+				var chirp := (sin(phase) * 0.78 + sin(phase * 2.0) * 0.18) * env * 0.24
+				out[idx] = clampf(out[idx] + chirp, -0.85, 0.85)
+				if idx < fade_n:
+					out[base_n + idx] = out[idx]
+	return _pack_pcm_wav(out, true)
+
+
+func _gen_seagull_call(duration: float) -> AudioStreamWAV:
+	# Distant two-syllable coastal gull cry ("keee-aaah") with phase-integrated vocal glide
+	var n := int(duration * SAMPLE_RATE)
+	var out := PackedFloat32Array()
+	out.resize(n)
+	var dt := 1.0 / float(SAMPLE_RATE)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 30102
+	var lp := 0.0
+	var cries := [
+		[0.04, 0.44, 1520.0, 2180.0, 1220.0, 0.44],
+		[0.56, 0.52, 1740.0, 2020.0, 1080.0, 0.36],
+	]
+	for cry in cries:
+		var t_start := float(cry[0])
+		var dur_c := float(cry[1])
+		var f_a := float(cry[2])
+		var f_peak := float(cry[3])
+		var f_end := float(cry[4])
+		var amp := float(cry[5])
+		var start_i := int(t_start * float(SAMPLE_RATE))
+		var seg_n := mini(int(dur_c * float(SAMPLE_RATE)), n - start_i)
+		var phase := 0.0
+		for k in range(seg_n):
+			var u := float(k) / float(max(seg_n, 1))
+			var freq := lerpf(f_a, f_peak, u / 0.28) if u < 0.28 else lerpf(f_peak, f_end, (u - 0.28) / 0.72)
+			freq += 28.0 * sin(TAU * 18.0 * u * dur_c)
+			phase += TAU * freq * dt
+			var env := minf(u / 0.09, 1.0) * pow(clampf(1.0 - u, 0.0, 1.0), 0.72)
+			var w := rng.randf_range(-1.0, 1.0)
+			lp += (w - lp) * 0.22
+			var nasal := sin(phase) * 0.56 + sin(phase * 2.0) * 0.28 + sin(phase * 3.0) * 0.14 + lp * 0.10
+			out[start_i + k] = clampf(out[start_i + k] + nasal * env * amp, -0.85, 0.85)
+	return _pack_pcm_wav(out, false)
+
+
+func _gen_night_crickets_loop(duration: float) -> AudioStreamWAV:
+	# Soft warm tropical night crickets & coastal evening insects
+	var fade_n := int(LOOP_CROSSFADE_SEC * SAMPLE_RATE)
+	var base_n := int(duration * SAMPLE_RATE)
+	var n := base_n + fade_n
+	var out := PackedFloat32Array()
+	out.resize(n)
+	var dt := 1.0 / float(SAMPLE_RATE)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 30103
+	var lp := 0.0
+	var p1 := 0.0
+	var p2 := 0.0
+	var inv_base := 1.0 / float(base_n)
+	for i in range(n):
+		var frac := float(i % base_n) * inv_base
+		var t := float(i) * dt
+		# Organic rhythmic chirp gates (3 bursts per loop for cricket A, 4 bursts for cricket B)
+		var gate_a := smoothstep(0.18, 0.42, sin(TAU * 3.0 * frac))
+		var pulse_a := pow(0.5 + 0.5 * sin(TAU * 22.0 * t), 2.5)
+		var gate_b := smoothstep(0.28, 0.55, sin(TAU * 4.0 * frac + 1.85))
+		var pulse_b := pow(0.5 + 0.5 * sin(TAU * 18.5 * t + 0.7), 2.5)
+		p1 += TAU * 4120.0 * dt
+		p2 += TAU * 4590.0 * dt
+		var c_a := sin(p1) * gate_a * pulse_a * 0.24
+		var c_b := sin(p2) * gate_b * pulse_b * 0.18
+		var w := rng.randf_range(-1.0, 1.0)
+		lp += (w - lp) * 0.06
+		out[i] = clampf(c_a + c_b + lp * 0.06, -0.82, 0.82)
+	return _pack_pcm_wav(out, true)
+
+
+func _gen_pagoda_bell(duration: float) -> AudioStreamWAV:
+	# Resonant warm Vietnamese bronze temple bell (Dai Hong Chung) with organic acoustic shimmer
+	var n := int(duration * SAMPLE_RATE)
+	var out := PackedFloat32Array()
+	out.resize(n)
+	var dt := 1.0 / float(SAMPLE_RATE)
+	for i in range(n):
+		var t := float(i) * dt
+		var attack := minf(t / 0.018, 1.0)
+		var tail := minf((duration - t) / 0.28, 1.0)
+		var shimmer := 0.88 + 0.12 * sin(TAU * 1.35 * t)
+		var hum := sin(TAU * 156.0 * t) * exp(-t * 0.72) * 0.46
+		var prime := sin(TAU * 312.0 * t) * exp(-t * 1.15) * 0.34
+		var third := sin(TAU * 374.0 * t) * exp(-t * 1.65) * 0.18
+		var fifth := sin(TAU * 468.0 * t) * exp(-t * 2.15) * 0.13
+		var nom := sin(TAU * 628.0 * t) * exp(-t * 3.20) * 0.09
+		var mallet := sin(TAU * 118.0 * t) * exp(-t * 28.0) * 0.28
+		out[i] = clampf((hum + prime + third + fifth + nom) * shimmer * attack * tail + mallet, -0.85, 0.85)
+	return _pack_pcm_wav(out, false)
+
+
+func _gen_town_murmur_loop(duration: float) -> AudioStreamWAV:
+	# Soft distant tropical island town & street chatter warmth (low-passed formant babble)
+	var fade_n := int(LOOP_CROSSFADE_SEC * SAMPLE_RATE)
+	var base_n := int(duration * SAMPLE_RATE)
+	var n := base_n + fade_n
+	var out := PackedFloat32Array()
+	out.resize(n)
+	var dt := 1.0 / float(SAMPLE_RATE)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 30105
+	var lp1 := 0.0
+	var lp2 := 0.0
+	var p1 := 0.0
+	var p2 := 0.0
+	var p3 := 0.0
+	var inv_base := 1.0 / float(base_n)
+	for i in range(n):
+		var frac := float(i % base_n) * inv_base
+		var w := rng.randf_range(-1.0, 1.0)
+		lp1 += (w - lp1) * 0.10
+		lp2 += (lp1 - lp2) * 0.045
+		var syl1 := 0.5 + 0.5 * sin(TAU * 7.0 * frac + sin(TAU * 2.0 * frac) * 1.4)
+		var syl2 := 0.5 + 0.5 * sin(TAU * 11.0 * frac + 1.2)
+		var syl3 := 0.5 + 0.5 * sin(TAU * 5.0 * frac + 2.5)
+		p1 += TAU * (215.0 + 38.0 * sin(TAU * 3.0 * frac)) * dt
+		p2 += TAU * (340.0 + 52.0 * sin(TAU * 4.0 * frac + 0.9)) * dt
+		p3 += TAU * (510.0 + 64.0 * sin(TAU * 5.0 * frac + 2.0)) * dt
+		var voices := (sin(p1) * syl1 * 0.14 + sin(p2) * syl2 * 0.10 + sin(p3) * syl3 * 0.07) * (0.65 + 0.35 * sin(TAU * 1.0 * frac))
+		var crowd_air := (lp1 - lp2) * (0.42 + 0.25 * syl2)
+		out[i] = clampf((voices + crowd_air) * 0.72, -0.82, 0.82)
+	return _pack_pcm_wav(out, true)
+
+
+func _gen_indoor_room_tone_home(duration: float) -> AudioStreamWAV:
+	# Cozy residential / guest house tone: soft ceiling fan hum + ultra-gentle distant TV room presence
+	var fade_n := int(LOOP_CROSSFADE_SEC * SAMPLE_RATE)
+	var base_n := int(duration * SAMPLE_RATE)
+	var n := base_n + fade_n
+	var out := PackedFloat32Array()
+	out.resize(n)
+	var dt := 1.0 / float(SAMPLE_RATE)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 30201
+	var lp := 0.0
+	var tv_lp := 0.0
+	var inv_base := 1.0 / float(base_n)
+	for i in range(n):
+		var frac := float(i % base_n) * inv_base
+		var t := float(i) * dt
+		var w := rng.randf_range(-1.0, 1.0)
+		lp += (w - lp) * 0.055
+		tv_lp += (w - tv_lp) * 0.14
+		var fan_blade := 0.78 + 0.22 * sin(TAU * 12.0 * frac)
+		var motor := (sin(TAU * 50.0 * t) * 0.14 + sin(TAU * 100.0 * t) * 0.08) * fan_blade
+		var air := lp * 0.42 * fan_blade
+		var tv_cadence := 0.35 + 0.65 * pow(0.5 + 0.5 * sin(TAU * 6.0 * frac + sin(TAU * 2.0 * frac)), 2.0)
+		var distant_tv := (tv_lp - lp) * tv_cadence * 0.14
+		out[i] = clampf(motor + air + distant_tv, -0.78, 0.78)
+	return _pack_pcm_wav(out, true)
+
+
+func _gen_indoor_room_tone_ops(duration: float) -> AudioStreamWAV:
+	# Tactical HQ / Radar / Meteo ops room tone: quiet HVAC/equipment hum + gentle radar telemetry beeps
+	var fade_n := int(LOOP_CROSSFADE_SEC * SAMPLE_RATE)
+	var base_n := int(duration * SAMPLE_RATE)
+	var n := base_n + fade_n
+	var out := PackedFloat32Array()
+	out.resize(n)
+	var dt := 1.0 / float(SAMPLE_RATE)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 30202
+	var lp := 0.0
+	for i in range(n):
+		var t := float(i) * dt
+		var w := rng.randf_range(-1.0, 1.0)
+		lp += (w - lp) * 0.065
+		var hum := sin(TAU * 60.0 * t) * 0.14 + sin(TAU * 120.0 * t) * 0.09 + sin(TAU * 180.0 * t) * 0.04
+		out[i] = clampf(hum + lp * 0.36, -0.78, 0.78)
+	# Subtle radar/console telemetry pulses at 0.9s and 2.85s
+	var beep_times: PackedFloat32Array = PackedFloat32Array([0.90, 2.85])
+	var beep_freqs: PackedFloat32Array = PackedFloat32Array([1180.0, 1460.0])
+	for bi in range(beep_times.size()):
+		var start_i := int(beep_times[bi] * float(SAMPLE_RATE))
+		var seg_n := int(0.11 * float(SAMPLE_RATE))
+		var bf := beep_freqs[bi]
+		for k in range(seg_n):
+			var idx := (start_i + k) % base_n
+			var lt := float(k) * dt
+			var env := minf(lt / 0.008, 1.0) * exp(-lt * 26.0)
+			out[idx] = clampf(out[idx] + sin(TAU * bf * lt) * env * 0.14, -0.78, 0.78)
+			if idx < fade_n:
+				out[base_n + idx] = out[idx]
+	return _pack_pcm_wav(out, true)
+
+
+func _gen_indoor_room_tone_sub(duration: float) -> AudioStreamWAV:
+	# SSN-189 submarine interior hull tone: steady deep PWR/turbine hum + soft distant active sonar echo
+	var fade_n := int(LOOP_CROSSFADE_SEC * SAMPLE_RATE)
+	var base_n := int(duration * SAMPLE_RATE)
+	var n := base_n + fade_n
+	var out := PackedFloat32Array()
+	out.resize(n)
+	var dt := 1.0 / float(SAMPLE_RATE)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 30203
+	var lp := 0.0
+	var inv_base := 1.0 / float(base_n)
+	for i in range(n):
+		var frac := float(i % base_n) * inv_base
+		var t := float(i) * dt
+		var w := rng.randf_range(-1.0, 1.0)
+		lp += (w - lp) * 0.042
+		var thrum := 0.88 + 0.12 * sin(TAU * 2.0 * frac)
+		var engine := (sin(TAU * 48.0 * t) * 0.24 + sin(TAU * 96.0 * t) * 0.14 + sin(TAU * 144.0 * t) * 0.06) * thrum
+		out[i] = clampf(engine + lp * 0.34, -0.80, 0.80)
+	# Soft distant sonar pulse at 1.6s
+	var s_start := int(1.60 * float(SAMPLE_RATE))
+	var s_len := int(0.45 * float(SAMPLE_RATE))
+	for k in range(s_len):
+		var idx := (s_start + k) % base_n
+		var lt := float(k) * dt
+		var env := minf(lt / 0.010, 1.0) * exp(-lt * 8.5)
+		out[idx] = clampf(out[idx] + sin(TAU * 1360.0 * lt) * env * 0.16, -0.80, 0.80)
+		if idx < fade_n:
+			out[base_n + idx] = out[idx]
+	return _pack_pcm_wav(out, true)
+
+
+func _gen_indoor_room_tone_cafe(duration: float) -> AudioStreamWAV:
+	# Cozy Quan Nuoc Quan Dan indoor ambience: warm tea-shop chatter + delicate porcelain cup clinks
+	var fade_n := int(LOOP_CROSSFADE_SEC * SAMPLE_RATE)
+	var base_n := int(duration * SAMPLE_RATE)
+	var n := base_n + fade_n
+	var out := PackedFloat32Array()
+	out.resize(n)
+	var dt := 1.0 / float(SAMPLE_RATE)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 30204
+	var lp1 := 0.0
+	var lp2 := 0.0
+	var p1 := 0.0
+	var p2 := 0.0
+	var inv_base := 1.0 / float(base_n)
+	for i in range(n):
+		var frac := float(i % base_n) * inv_base
+		var w := rng.randf_range(-1.0, 1.0)
+		lp1 += (w - lp1) * 0.11
+		lp2 += (lp1 - lp2) * 0.045
+		var s1 := 0.5 + 0.5 * sin(TAU * 6.0 * frac + 0.4)
+		var s2 := 0.5 + 0.5 * sin(TAU * 9.0 * frac + 2.1)
+		p1 += TAU * (245.0 + 42.0 * sin(TAU * 2.0 * frac)) * dt
+		p2 += TAU * (385.0 + 48.0 * sin(TAU * 3.0 * frac + 1.1)) * dt
+		var murmur := sin(p1) * s1 * 0.13 + sin(p2) * s2 * 0.09 + (lp1 - lp2) * 0.42
+		out[i] = clampf(murmur * 0.72, -0.80, 0.80)
+	# Two delicate ceramic teacup clinks + gentle tea pour swish
+	var clink_times: PackedFloat32Array = PackedFloat32Array([1.15, 3.25])
+	for ci in range(clink_times.size()):
+		var start_i := int(clink_times[ci] * float(SAMPLE_RATE))
+		var seg_n := int(0.14 * float(SAMPLE_RATE))
+		for k in range(seg_n):
+			var idx := (start_i + k) % base_n
+			var lt := float(k) * dt
+			var env := minf(lt / 0.002, 1.0) * exp(-lt * 34.0)
+			var clink := (sin(TAU * 2420.0 * lt) * 0.55 + sin(TAU * 3890.0 * lt) * 0.32) * env * 0.16
+			out[idx] = clampf(out[idx] + clink, -0.80, 0.80)
+			if idx < fade_n:
+				out[base_n + idx] = out[idx]
 	return _pack_pcm_wav(out, true)
 
 

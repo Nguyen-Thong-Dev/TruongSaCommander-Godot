@@ -179,7 +179,7 @@ func issue_garrison_order(order_id: String) -> String:
 			active_garrison_timer = 48.0
 			if _marine_base != null:
 				# Siren is played once via combat_alert_changed -> main_world -> AudioManager
-				_marine_base.trigger_combat_alert(48.0, "Lệnh Đảo Trưởng")
+				_marine_base.trigger_combat_alert(48.0, "Lệnh Thủ Trưởng")
 			else:
 				play_alert_siren()
 			if _living_ai != null:
@@ -341,7 +341,7 @@ func issue_fleet_order(unit_id: String, mission_id: String) -> String:
 					_last_urgent_supply_day = GameState.day_count
 					GameState.add_inventory("fresh_veg", 4)
 					GameState.add_morale(5.0)
-					msg = "📦 Tàu HQ-561: Đã gọi chuyến tiếp tế khẩn cấp cập Cảng Đất Liền (+4 Rau xanh, +5❤️)! Đảo Trưởng có thể nhận 4 kiện Quà Đất Liền tại Cảng hoặc Tab Dân Vận."
+					msg = "📦 Tàu HQ-561: Đã gọi chuyến tiếp tế khẩn cấp cập Cảng Đất Liền (+4 Rau xanh, +5❤️)! Thủ Trưởng có thể nhận 4 kiện Quà Đất Liền tại Cảng hoặc Tab Dân Vận."
 				else:
 					msg = "📦 Tàu HQ-561 đang triển khai chuyến tiếp tế khẩn cấp hôm nay về Cảng Đất Liền!"
 		"casa212":
@@ -353,7 +353,7 @@ func issue_fleet_order(unit_id: String, mission_id: String) -> String:
 			if _ec225 != null:
 				_ec225.prepare_for_commander()
 				GameState.set_gps_pin("Sân Đỗ Trực Thăng EC-225", Vector3(128.0, 2.7, -266.0), "🚁")
-				msg = "🚁 Trực thăng EC-225: Khởi động cánh quạt sẵn sàng đón Đảo Trưởng tại Sân đỗ H (128, -266)!"
+				msg = "🚁 Trực thăng EC-225: Khởi động cánh quạt sẵn sàng đón Thủ Trưởng tại Sân đỗ H (128, -266)!"
 
 	fleet_status_changed.emit()
 	if not msg.is_empty():

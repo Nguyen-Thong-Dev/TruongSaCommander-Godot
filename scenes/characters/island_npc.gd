@@ -1,22 +1,24 @@
-extends Node3D
+extends CharacterBody3D
 class_name IslandNPC
 
-## V2.0 Phase 5 Lifelike Island NPC (`IslandNPC.tscn`):
+## V3.0 Wave 1 Lifelike Island NPC (`IslandNPC.tscn`):
+## - CharacterBody3D on Jolt Physics Layer 4 (bit 8), colliding cleanly with World(1) + Player/Vehicles(2) + NPCs(4)
+## - Moves via velocity + move_and_slide() with NavigationAgent3D RVO + multi-directional soft separation & Player yield
 ## - Supports all 4 smooth-skinned GLB variants (male_adult, female_adult, child, monk_elder)
-## - Moves exclusively on baked NavMesh via NavigationAgent3D (`avoidance_enabled = true`)
-## - Real door-walking indoor transitions (ZERO mid-air vanishing/teleporting!)
-## - Lightweight Capsule StaticBody3D collider (disabled when hidden/sleeping) so Player never ghosts through NPCs!
-## - Exact stride-coupled 17-bone procedural animation (0% foot skating!), organic breathing,
-##   synchronized Volleyball jump/spike, & smooth < 6m Head/Neck gaze look-at toward PlayerCommander!
-## - 3-Tier Metal 60 FPS LOD + Interactive Bottom-Screen Dialogue Box API!
+## - Dynamic Student Outfit Swapping (school uniform 06:15-11:30 vs casual home clothes) & commute-only 3D backpack
+## - Exact dynamic seat_height sitting poses (NEVER stands up inside chairs on reactions/alt_activity!)
+## - Smooth < 5m Head/Neck/Shoulder gaze look-at toward Thủ Trưởng + 3-Tier Metal 60 FPS LOD
 
 const LOD0_DIST_SQ: float = 45.0 * 45.0
 const LOD1_DIST_SQ: float = 120.0 * 120.0
 const BUBBLE_DIST_SQ: float = 22.0 * 22.0
-const GAZE_DIST_SQ: float = 6.0 * 6.0
+const GAZE_DIST_SQ: float = 5.0 * 5.0
 const INTERACT_RADIUS: float = 3.2
 const LOD1_ANIM_INTERVAL: float = 0.066 # ~15 Hz
 const LOD2_LOGIC_INTERVAL: float = 0.50 # 2 Hz
+const NPC_GRAVITY: float = 18.0
+const NPC_MIN_SEP_DIST: float = 0.72
+const NPC_SOFT_SEP_DIST: float = 1.08
 
 # Identity & profile (configured by LivingIslandAI before/at spawn)
 var npc_id: String = ""
@@ -30,6 +32,9 @@ var home_building: String = "marine_barracks"
 var work_building: String = "hq_command"
 var preferred_slot: String = ""
 var appearance_spec: Dictionary = {}
+var school_appearance_spec: Dictionary = {}
+var casual_appearance_spec: Dictionary = {}
+var _active_outfit_mode: String = "default"
 var dialogue_pool: PackedStringArray = PackedStringArray()
 var area_report: String = ""
 
@@ -100,14 +105,45 @@ var _safe_velocity: Vector3 = Vector3.ZERO
 var _has_safe_vel: bool = false
 var _moving_speed: float = 0.0
 var _player_ref: Node3D = null
+var _peer_npcs: Array[IslandNPC] = []
 var _rng_seed: int = 1
+var _current_seat_height: float = 0.46
+var _current_slot_is_seated: bool = false
 
 
 func _ready() -> void:
 	add_to_group("island_npcs")
+	# Jolt Physics Layer Architecture: Layer 4 (bit 8) = NPCs; collide with World(1) + Player/Vehicles(2) + NPCs(8)
+	collision_layer = 8
+	collision_mask = 1 | 2 | 8
+	floor_max_angle = deg_to_rad(45.0)
+	floor_snap_length = 0.35
+	slide_on_ceiling = false
+
 	_visual_root = get_node_or_null("VisualRoot") as Node3D
 	_nav_agent = get_node_or_null("NavigationAgent3D") as NavigationAgent3D
 	_bubble_label = get_node_or_null("SpeechBubble") as Label3D
+	_body_collider = get_node_or_null("CollisionShape3D") as CollisionShape3D
+
+	if _body_collider == null:
+		_body_collider = CollisionShape3D.new()
+		_body_collider.name = "CollisionShape3D"
+		add_child(_body_collider)
+
+	# Unscaled direct-child CapsuleShape3D (NEVER under scaled _visual_root!)
+	if body_type == "child":
+		var child_cap := CapsuleShape3D.new()
+		child_cap.radius = 0.26
+		child_cap.height = 1.24
+		_body_collider.shape = child_cap
+		_body_collider.position = Vector3(0.0, 0.62, 0.0)
+	else:
+		if _body_collider.shape == null:
+			var adult_cap := CapsuleShape3D.new()
+			adult_cap.radius = 0.32
+			adult_cap.height = 1.72
+			_body_collider.shape = adult_cap
+		_body_collider.position = Vector3(0.0, 0.86, 0.0)
 
 	if _visual_root == null:
 		_visual_root = Node3D.new()
@@ -125,8 +161,9 @@ func _ready() -> void:
 	_nav_agent.path_desired_distance = 0.90
 	_nav_agent.target_desired_distance = 0.72
 	_nav_agent.neighbor_distance = 4.6
-	_nav_agent.max_neighbors = 5
-	_nav_agent.time_horizon_agents = 0.9
+	_nav_agent.max_neighbors = 6
+	_nav_agent.time_horizon_agents = 1.0
+	_nav_agent.time_horizon_obstacles = 0.9
 	_nav_agent.max_speed = 4.6
 	_nav_agent.avoidance_priority = 0.45 + float(_rng_seed % 5) * 0.06
 	if not _nav_agent.velocity_computed.is_connected(_on_velocity_computed):
@@ -148,21 +185,6 @@ func _ready() -> void:
 	_bubble_label.visible = false
 	_bubble_label.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
-	# Lightweight Capsule StaticBody3D so PlayerCommander feels solid physical presence (never ghosts through NPCs!)
-	var body := StaticBody3D.new()
-	body.name = "NPCBodyCollider"
-	body.collision_layer = 1
-	body.collision_mask = 0
-	var col := CollisionShape3D.new()
-	var cap := CapsuleShape3D.new()
-	cap.radius = 0.25 if body_type == "child" else 0.28
-	cap.height = 1.20 if body_type == "child" else 1.66
-	col.shape = cap
-	col.position = Vector3(0.0, cap.height * 0.5, 0.0)
-	body.add_child(col)
-	_visual_root.add_child(body)
-	_body_collider = col
-
 	# Build smooth-skinned 17-bone Skeleton3D humanoid rig (cast_shadow = false for Metal 60 FPS Rule #1!)
 	_rig = HumanoidRigHelper.build_character_rig(_visual_root, false, body_type)
 	# Subtle natural individual height variation (+/-3%; child GLB already has authentic 1.24m proportions!)
@@ -171,6 +193,8 @@ func _ready() -> void:
 
 	if not appearance_spec.is_empty():
 		HumanoidRigHelper.apply_appearance(_rig, appearance_spec)
+	if is_child:
+		sync_student_outfit_and_backpack(GameState.time_of_day)
 
 	_anim_phase = float(_rng_seed % 100) * 0.17
 	_micro_timer = 7.0 + float(_rng_seed % 9)
@@ -178,6 +202,35 @@ func _ready() -> void:
 	_saved_outdoor_yaw = rotation.y
 	_last_door_pos = global_position
 	_nav_map = get_world_3d().navigation_map if get_world_3d() != null else RID()
+
+
+func set_peer_npcs_ref(peers: Array[IslandNPC]) -> void:
+	_peer_npcs = peers
+
+
+func swap_appearance(new_spec: Dictionary) -> void:
+	if new_spec.is_empty():
+		return
+	appearance_spec = new_spec
+	if not _rig.is_empty():
+		HumanoidRigHelper.apply_appearance(_rig, new_spec)
+
+
+func sync_student_outfit_and_backpack(hour: float) -> void:
+	if not is_child or _rig.is_empty():
+		return
+	# 1. School uniform strictly during 06:15 - 11:30; bright casual home outfit outside school hours!
+	if not school_appearance_spec.is_empty() and not casual_appearance_spec.is_empty():
+		var in_school_hours := (hour >= 6.25 and hour < 11.50)
+		var desired_mode := "school" if in_school_hours else "casual"
+		if _active_outfit_mode != desired_mode:
+			_active_outfit_mode = desired_mode
+			swap_appearance(school_appearance_spec if in_school_hours else casual_appearance_spec)
+
+	# 2. 3D Backpack ONLY outdoors during commute to school (06:15-07:10) or walking home (11:15-11:45)!
+	var is_outdoors_now := (not _staged_indoors) and (goal_mode != "offshore") and not (goal_mode == "indoor" and _indoor_state == 2)
+	var allow_bp := HumanoidRigHelper.should_child_wear_backpack(hour, is_outdoors_now)
+	HumanoidRigHelper.set_backpack_visible(_rig, allow_bp)
 
 
 func configure_profile(profile: Dictionary, player_ref: Node3D, seed_val: int) -> void:
@@ -192,6 +245,9 @@ func configure_profile(profile: Dictionary, player_ref: Node3D, seed_val: int) -
 	work_building = str(profile.get("work", "hq_command"))
 	preferred_slot = str(profile.get("slot", ""))
 	appearance_spec = profile.get("appearance", {})
+	school_appearance_spec = profile.get("school_appearance", appearance_spec if is_child else {})
+	casual_appearance_spec = profile.get("casual_appearance", {})
+	_active_outfit_mode = "default"
 	body_type = str(profile.get("body_type", appearance_spec.get("body_type", "child" if is_child else "male_adult")))
 	dialogue_pool = profile.get("dialogues", PackedStringArray())
 	area_report = str(profile.get("area_report", ""))
@@ -237,6 +293,8 @@ func set_schedule_goal(goal: Dictionary, immediate_snap: bool = false) -> void:
 		_saved_outdoor_yaw = goal_yaw
 		_last_door_pos = goal_pos
 		_indoor_state = 2 if goal_mode == "indoor" else 0
+		if is_child:
+			sync_student_outfit_and_backpack(GameState.time_of_day)
 		return
 
 	if immediate_snap or goal_building_id == "submarine_interior":
@@ -248,6 +306,7 @@ func set_schedule_goal(goal: Dictionary, immediate_snap: bool = false) -> void:
 		if _bubble_label != null:
 			_bubble_label.visible = false
 		global_position = goal_pos
+		velocity = Vector3.ZERO
 		rotation.y = goal_yaw
 		_saved_outdoor_pos = goal_pos
 		_saved_outdoor_yaw = goal_yaw
@@ -256,6 +315,8 @@ func set_schedule_goal(goal: Dictionary, immediate_snap: bool = false) -> void:
 		if _nav_agent != null and goal_mode != "indoor" and goal_mode != "offshore":
 			_nav_agent.target_position = goal_pos
 		_apply_context_visibility(false)
+		if is_child:
+			sync_student_outfit_and_backpack(GameState.time_of_day)
 		return
 
 	# REAL DOOR-WALKING TRANSITIONS (ZERO MID-AIR VANISHING OR POP-IN!)
@@ -265,6 +326,7 @@ func set_schedule_goal(goal: Dictionary, immediate_snap: bool = false) -> void:
 			# Already indoors or player isn't watching outdoors -> directly inside
 			_indoor_state = 2
 			global_position = goal_pos
+			velocity = Vector3.ZERO
 			_apply_context_visibility(false)
 		else:
 			# Physically walk across the island via NavMesh all the way to the building's exterior door!
@@ -277,17 +339,21 @@ func set_schedule_goal(goal: Dictionary, immediate_snap: bool = false) -> void:
 			_apply_context_visibility(false)
 	elif goal_mode == "offshore":
 		_indoor_state = 0
+		velocity = Vector3.ZERO
 		_apply_context_visibility(false)
 	else:
 		# Transitioning BACK outdoors -> spawn cleanly right at the building's exterior door and walk out!
 		if prev_indoor_state == 2 and _last_door_pos.length_squared() > 1.0:
 			global_position = _snap_to_navmesh(_last_door_pos)
+			velocity = Vector3.ZERO
 		_indoor_state = 0
 		_door_pause_timer = 0.0
 		if _nav_agent != null:
 			_nav_agent.max_speed = maxf(goal_move_speed, 1.8)
 			_nav_agent.target_position = goal_pos
 		_apply_context_visibility(false)
+	if is_child:
+		sync_student_outfit_and_backpack(GameState.time_of_day)
 
 
 func _snap_to_navmesh(raw_pos: Vector3) -> Vector3:
@@ -318,9 +384,14 @@ func on_interior_context_changed(building_id: String, activity_slots: Array, roo
 	if building_id.is_empty() or room_node == null:
 		if _staged_indoors:
 			_staged_indoors = false
+			_current_slot_is_seated = false
+			_current_seat_height = 0.46
 			global_position = _saved_outdoor_pos
+			velocity = Vector3.ZERO
 			rotation.y = _saved_outdoor_yaw
 		_apply_context_visibility(false)
+		if is_child:
+			sync_student_outfit_and_backpack(GameState.time_of_day)
 		return
 
 	# Check whether this NPC belongs inside the currently entered building right now
@@ -330,18 +401,40 @@ func on_interior_context_changed(building_id: String, activity_slots: Array, roo
 			_saved_outdoor_yaw = rotation.y
 		_staged_indoors = true
 		_indoor_state = 2
+		velocity = Vector3.ZERO
 		_place_at_interior_slot(activity_slots, room_node)
 		_apply_context_visibility(true)
-		_current_anim = goal_activity
+		_current_anim = _sanitize_seated_anim(goal_activity)
 		_set_prop_safe(goal_prop)
-		HumanoidRigHelper.apply_pose(_rig, _current_anim, _anim_phase, 1.0, 1.0)
+		if is_child:
+			sync_student_outfit_and_backpack(GameState.time_of_day)
+		var eff_seat_h := _get_local_seat_height()
+		HumanoidRigHelper.apply_pose(_rig, _current_anim, _anim_phase, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0, eff_seat_h)
 		_sync_collider_enabled()
 	else:
 		if _staged_indoors:
 			_staged_indoors = false
+			_current_slot_is_seated = false
+			_current_seat_height = 0.46
 			global_position = _saved_outdoor_pos
+			velocity = Vector3.ZERO
 			rotation.y = _saved_outdoor_yaw
 		_apply_context_visibility(false)
+		if is_child:
+			sync_student_outfit_and_backpack(GameState.time_of_day)
+
+
+func _get_local_seat_height() -> float:
+	var scale_y := _visual_root.scale.y if _visual_root != null else 1.0
+	return _current_seat_height / maxf(scale_y, 0.5)
+
+
+func _sanitize_seated_anim(anim_name: String) -> String:
+	if not _current_slot_is_seated:
+		return anim_name
+	if HumanoidRigHelper.is_seated_activity(anim_name):
+		return anim_name
+	return "sit_talk"
 
 
 func _place_at_interior_slot(activity_slots: Array, room_node: Node3D) -> void:
@@ -365,7 +458,11 @@ func _place_at_interior_slot(activity_slots: Array, room_node: Node3D) -> void:
 
 	var slot_pos := room_node.global_position + Vector3(0.0, 0.02, 0.0)
 	var slot_yaw := 0.0
+	var slot_seat_h := 0.0
+	var slot_default_act := ""
 	if not chosen_slot.is_empty():
+		slot_seat_h = float(chosen_slot.get("seat_height", 0.0))
+		slot_default_act = str(chosen_slot.get("activity", ""))
 		var m := chosen_slot.get("marker") as Marker3D
 		if m != null and is_instance_valid(m):
 			slot_pos = m.global_position
@@ -383,6 +480,9 @@ func _place_at_interior_slot(activity_slots: Array, room_node: Node3D) -> void:
 				var onpc := other as IslandNPC
 				if onpc._staged_indoors and onpc.global_position.distance_squared_to(slot_pos) < 0.40:
 					same_slot_count += 1
+
+	_current_slot_is_seated = (slot_seat_h > 0.05) or HumanoidRigHelper.is_seated_activity(slot_default_act) or HumanoidRigHelper.is_seated_activity(goal_activity)
+	_current_seat_height = slot_seat_h if slot_seat_h > 0.05 else 0.46
 
 	if same_slot_count > 0:
 		var side_sign := 1.0 if (same_slot_count % 2 == 1) else -1.0
@@ -543,12 +643,22 @@ func _update_staged_indoor(delta: float) -> void:
 	if _player_ref != null and is_instance_valid(_player_ref):
 		dist_sq = global_position.distance_squared_to(_player_ref.global_position)
 
+	var is_seated_here := _current_slot_is_seated or HumanoidRigHelper.is_seated_activity(goal_activity)
 	if _reaction_timer > 0.0:
-		if goal_activity != "sleep_lie" and goal_activity != "sit_chair" and goal_activity != "study_class" and goal_activity != "type_radar" and goal_activity != "eat_meal" and goal_activity != "drink_tea":
+		if goal_activity == "sleep_lie":
+			_current_anim = "sleep_lie"
+		elif is_seated_here:
+			# Keep seated NPCs cleanly seated in their chair — head/shoulders turn naturally via gaze!
+			_current_anim = "sit_talk"
+		else:
 			rotation.y = lerp_angle(rotation.y, _reaction_yaw, clampf(delta * 8.0, 0.0, 1.0))
-		_current_anim = _reaction_anim if goal_activity != "sleep_lie" else "sleep_lie"
+			_current_anim = _reaction_anim
 	elif _pair_timer > 0.0:
-		if goal_activity != "sleep_lie":
+		if goal_activity == "sleep_lie":
+			_current_anim = "sleep_lie"
+		elif is_seated_here:
+			_current_anim = "sit_talk"
+		else:
 			rotation.y = lerp_angle(rotation.y, _pair_yaw, clampf(delta * 6.0, 0.0, 1.0))
 			_current_anim = "talk_pair"
 	else:
@@ -557,16 +667,72 @@ func _update_staged_indoor(delta: float) -> void:
 			_micro_stage = (_micro_stage + 1) % 2
 			_micro_timer = 10.0 + float((_rng_seed + _micro_stage * 3) % 7)
 		if _micro_stage == 1 and goal_alt_activity != goal_activity:
-			_current_anim = goal_alt_activity
+			_current_anim = _sanitize_seated_anim(goal_alt_activity)
 			_set_prop_safe(goal_alt_prop)
 		else:
-			_current_anim = goal_activity
+			_current_anim = _sanitize_seated_anim(goal_activity)
 			_set_prop_safe(goal_prop)
 
 	if _bubble_label != null:
 		_bubble_label.visible = (_bubble_timer > 0.0)
 	_advance_and_apply_pose(delta, dist_sq)
 	_sync_collider_enabled()
+
+
+func _compute_soft_npc_separation() -> Vector2:
+	# Zero-allocation multi-directional soft separation (min_dist = 0.72m) between nearby visible outdoor NPCs
+	var sep := Vector2.ZERO
+	var count := _peer_npcs.size()
+	if count == 0:
+		return sep
+	var my_x := global_position.x
+	var my_z := global_position.z
+	var soft_r2 := NPC_SOFT_SEP_DIST * NPC_SOFT_SEP_DIST
+	for i in range(count):
+		var other := _peer_npcs[i]
+		if other == self or other == null or not other._is_visible_context or other._staged_indoors or other._lod_tier >= 2:
+			continue
+		var dx := my_x - other.global_position.x
+		var dz := my_z - other.global_position.z
+		var d2 := dx * dx + dz * dz
+		if d2 >= soft_r2:
+			continue
+		if d2 < 0.0004:
+			var ang := float((_rng_seed * 47 + i * 29) % 360) * (PI / 180.0)
+			sep.x += cos(ang) * 2.2
+			sep.y += sin(ang) * 2.2
+			continue
+		var d := sqrt(d2)
+		var inv_d := 1.0 / d
+		var nx := dx * inv_d
+		var nz := dz * inv_d
+		var push := 0.0
+		if d < NPC_MIN_SEP_DIST:
+			push = ((NPC_MIN_SEP_DIST - d) / NPC_MIN_SEP_DIST) * 2.6 + 0.55
+		else:
+			push = ((NPC_SOFT_SEP_DIST - d) / (NPC_SOFT_SEP_DIST - NPC_MIN_SEP_DIST)) * 0.45
+		# Slight right-hand tangential slide so oncoming NPCs pass gracefully instead of deadlocking head-on
+		sep.x += nx * push + nz * (push * 0.28)
+		sep.y += nz * push - nx * (push * 0.28)
+	if sep.length_squared() > 9.0:
+		sep = sep.normalized() * 3.0
+	return sep
+
+
+func _apply_character_slide(horiz_vel: Vector2, delta: float) -> void:
+	velocity.x = horiz_vel.x
+	velocity.z = horiz_vel.y
+	if is_on_floor():
+		velocity.y = -0.35
+	else:
+		velocity.y = maxf(velocity.y - NPC_GRAVITY * delta, -12.0)
+	move_and_slide()
+	# Emergency seawall water guard ONLY (never overrides normal ground/collision!)
+	if global_position.y < 2.15:
+		var safe_pt := _snap_to_navmesh(global_position)
+		if safe_pt.y >= 2.22:
+			global_position = safe_pt + Vector3(0.0, 0.05, 0.0)
+			velocity.y = 0.0
 
 
 func _tick_outdoor_movement(delta: float, use_rvo: bool) -> void:
@@ -576,6 +742,7 @@ func _tick_outdoor_movement(delta: float, use_rvo: bool) -> void:
 		var d_door := Vector2(goal_pos.x - global_position.x, goal_pos.z - global_position.z).length()
 		if d_door <= 1.55 or _door_walk_timeout <= 0.0:
 			_moving_speed = 0.0
+			velocity = Vector3.ZERO
 			if use_rvo and _nav_agent != null and _nav_agent.avoidance_enabled:
 				_nav_agent.set_velocity(Vector3.ZERO)
 			_door_pause_timer += delta
@@ -583,12 +750,20 @@ func _tick_outdoor_movement(delta: float, use_rvo: bool) -> void:
 				_indoor_state = 2
 				global_position = goal_pos
 				_apply_context_visibility(false)
+				if is_child:
+					sync_student_outfit_and_backpack(GameState.time_of_day)
 			return
 
 	if _reaction_timer > 0.0 or _pair_timer > 0.0:
 		_moving_speed = 0.0
 		if use_rvo and _nav_agent != null and _nav_agent.avoidance_enabled:
 			_nav_agent.set_velocity(Vector3.ZERO)
+		if use_rvo:
+			var sep_idle := _compute_soft_npc_separation()
+			if sep_idle.length_squared() > 0.04 or not is_on_floor():
+				_apply_character_slide(sep_idle * 0.65, delta)
+			else:
+				velocity = Vector3.ZERO
 		var look_yaw := _reaction_yaw if _reaction_timer > 0.0 else _pair_yaw
 		rotation.y = lerp_angle(rotation.y, look_yaw, clampf(delta * 7.5, 0.0, 1.0))
 		return
@@ -618,6 +793,12 @@ func _tick_outdoor_movement(delta: float, use_rvo: bool) -> void:
 			_using_micro_subtarget = false
 		if use_rvo and _nav_agent.avoidance_enabled:
 			_nav_agent.set_velocity(Vector3.ZERO)
+		if use_rvo:
+			var sep_stand := _compute_soft_npc_separation()
+			if sep_stand.length_squared() > 0.04 or not is_on_floor():
+				_apply_character_slide(sep_stand * 0.70, delta)
+			else:
+				velocity = Vector3.ZERO
 		rotation.y = lerp_angle(rotation.y, goal_yaw, clampf(delta * 5.0, 0.0, 1.0))
 		return
 
@@ -633,28 +814,73 @@ func _tick_outdoor_movement(delta: float, use_rvo: bool) -> void:
 	var spd := minf(goal_move_speed, dist_t / maxf(delta, 0.016))
 	var desired_vel := desired_dir * spd
 
+	# Far-away LOD2 (> 120m, hidden & collider disabled): advance lightweight NavMesh simulation at 2 Hz
+	if not use_rvo:
+		var far_candidate := global_position + desired_vel * delta
+		global_position = _snap_to_navmesh(far_candidate)
+		_moving_speed = Vector2(desired_vel.x, desired_vel.z).length()
+		if _moving_speed > 0.14:
+			rotation.y = lerp_angle(rotation.y, atan2(-desired_vel.x, -desired_vel.z), clampf(delta * 7.5, 0.0, 1.0))
+		return
+
 	var final_vel := desired_vel
-	if use_rvo and _nav_agent.avoidance_enabled:
+	if _nav_agent.avoidance_enabled:
 		_nav_agent.max_speed = maxf(goal_move_speed, 1.5)
 		_nav_agent.set_velocity(desired_vel)
 		if _has_safe_vel:
+			# Respect RVO safe velocity cleanly (NO wall/player-penetrating 0.45 override!)
 			final_vel = Vector3(_safe_velocity.x, 0.0, _safe_velocity.z)
-			if final_vel.length_squared() < 0.02 and dist_t > 1.2:
-				final_vel = desired_vel * 0.45
 
-	var candidate := global_position + final_vel * delta
-	# Strict NavMesh clamping (<= 2.2m & Y >= 2.22m) so NPC NEVER clips walls or falls into ocean!
-	var nav_clamped := _snap_to_navmesh(candidate)
-	if Vector2(nav_clamped.x - candidate.x, nav_clamped.z - candidate.z).length() <= 2.2:
-		global_position = nav_clamped
-	else:
-		# Keep safely inside NavMesh instead of stepping off seawall!
-		global_position = nav_clamped
+	var move_2d := Vector2(final_vel.x, final_vel.z)
+	# Multi-directional soft NPC separation (min_dist = 0.72m)
+	move_2d += _compute_soft_npc_separation()
 
-	_moving_speed = Vector2(final_vel.x, final_vel.z).length()
-	if _moving_speed > 0.14:
-		var move_yaw := atan2(-final_vel.x, -final_vel.z)
+	# Polite yielding & steering around Thủ Trưởng (< 5m curve around; < 1.45m never walk into Player's face!)
+	var near_player_yield := false
+	var yaw_to_player := rotation.y
+	if _player_ref != null and is_instance_valid(_player_ref) and not InteriorManager.is_inside_interior:
+		var p_dx := global_position.x - _player_ref.global_position.x
+		var p_dz := global_position.z - _player_ref.global_position.z
+		var dp2 := p_dx * p_dx + p_dz * p_dz
+		if dp2 < 25.0 and dp2 > 0.0004:
+			var dp := sqrt(dp2)
+			var away_dir := Vector2(p_dx / dp, p_dz / dp)
+			var to_p_dir := -away_dir
+			yaw_to_player = atan2(-to_p_dir.x, -to_p_dir.y)
+			var approach := move_2d.dot(to_p_dir)
+			if dp < 1.45:
+				near_player_yield = true
+				# Strip inward velocity toward Thủ Trưởng and step smoothly to the side
+				if approach > 0.0:
+					move_2d -= to_p_dir * approach
+				var side_dir := Vector2(away_dir.y, -away_dir.x)
+				if move_2d.dot(side_dir) < 0.0:
+					side_dir = -side_dir
+				if dp < 1.05:
+					move_2d += away_dir * ((1.05 - dp) * 2.2) + side_dir * 0.85
+				else:
+					move_2d += side_dir * 0.65
+			elif dp < 4.8 and approach > 0.20:
+				# Gentle early detour curve around Thủ Trưởng
+				var side_dir := Vector2(away_dir.y, -away_dir.x)
+				var steer_w := ((4.8 - dp) / 3.35) * minf(approach, 1.8) * 0.72
+				move_2d += side_dir * steer_w
+
+	var max_v := maxf(goal_move_speed * 1.15, 2.2)
+	if move_2d.length_squared() > max_v * max_v:
+		move_2d = move_2d.normalized() * max_v
+
+	# Move physically via Jolt CharacterBody3D velocity + move_and_slide() (ZERO ghosting/clipping!)
+	_apply_character_slide(move_2d, delta)
+
+	var real_v := get_real_velocity()
+	_moving_speed = Vector2(real_v.x, real_v.z).length()
+	if _moving_speed > 0.16:
+		var move_yaw := atan2(-real_v.x, -real_v.z)
 		rotation.y = lerp_angle(rotation.y, move_yaw, clampf(delta * 7.5, 0.0, 1.0))
+	elif near_player_yield:
+		# Face Thủ Trưởng politely while yielding instead of staring at a wall
+		rotation.y = lerp_angle(rotation.y, yaw_to_player, clampf(delta * 5.0, 0.0, 1.0))
 
 
 func _tick_micro_actions(delta: float) -> void:
@@ -719,14 +945,21 @@ func _advance_and_apply_pose(delta: float, dist_sq: float) -> void:
 		target_prop = goal_prop if (goal_prop == "rifle" or goal_prop == "fish_tray" or goal_prop == "clipboard") else "none"
 		stride_coupled = true
 	elif _reaction_timer > 0.0:
-		target_anim = _reaction_anim if goal_activity != "sleep_lie" else "sleep_lie"
-		# Keep rifle prop during salute so HumanoidRigHelper auto-slings it cleanly onto back!
-		if (_reaction_anim == "salute" or _reaction_anim == "wave") and goal_prop != "rifle":
-			target_prop = "none"
-		else:
+		if goal_activity == "sleep_lie":
+			target_anim = "sleep_lie"
 			target_prop = goal_prop
+		elif _staged_indoors and _current_slot_is_seated:
+			target_anim = "sit_talk"
+			target_prop = goal_prop
+		else:
+			target_anim = _reaction_anim
+			# Keep rifle prop during salute so HumanoidRigHelper auto-slings it cleanly onto back!
+			if (_reaction_anim == "salute" or _reaction_anim == "wave") and goal_prop != "rifle":
+				target_prop = "none"
+			else:
+				target_prop = goal_prop
 	elif _pair_timer > 0.0 and goal_activity != "sleep_lie":
-		target_anim = "talk_pair"
+		target_anim = "sit_talk" if (_staged_indoors and _current_slot_is_seated) else "talk_pair"
 		target_prop = goal_prop
 	elif _moving_speed > 0.22:
 		target_anim = goal_move_anim
@@ -736,6 +969,9 @@ func _advance_and_apply_pose(delta: float, dist_sq: float) -> void:
 		if _micro_stage == 1 and goal_alt_activity != goal_activity:
 			target_anim = goal_alt_activity
 			target_prop = goal_alt_prop
+
+	if _staged_indoors and _current_slot_is_seated:
+		target_anim = _sanitize_seated_anim(target_anim)
 
 	_current_anim = target_anim
 	_set_prop_safe(target_prop)
@@ -758,13 +994,15 @@ func _advance_and_apply_pose(delta: float, dist_sq: float) -> void:
 			"play_guitar": phase_speed = 2.6
 			"repair_weld": phase_speed = 3.0
 			"cook_stir", "sort_fish", "sort_mail": phase_speed = 2.4
-			"type_radar", "study_class": phase_speed = 2.8
+			"type_radar", "type_console", "study_class": phase_speed = 2.8
+			"sit_talk": phase_speed = 1.8
 			"meditate_pray", "sleep_lie": phase_speed = 1.0
 			_: phase_speed = 1.6
 		_anim_phase += delta * phase_speed
 
 	_compute_player_gaze(delta, dist_sq)
 	var jt := _vball_jump_t if _vball_jumping else 0.0
+	var eff_seat_h := _get_local_seat_height()
 	HumanoidRigHelper.apply_pose(
 		_rig,
 		_current_anim,
@@ -774,7 +1012,8 @@ func _advance_and_apply_pose(delta: float, dist_sq: float) -> void:
 		jt,
 		_look_yaw_cur,
 		_look_pitch_cur,
-		0.0
+		0.0,
+		eff_seat_h
 	)
 
 
@@ -828,9 +1067,9 @@ func on_commander_horn(world_pos: Vector3, radius: float) -> void:
 	_reaction_timer = 3.2
 	if d2 < 9.0 * 9.0 or (_rng_seed % 4 == 0):
 		if is_military:
-			show_speech_bubble("Báo cáo Đảo Trưởng! Chúc Thủ trưởng đi công tác an toàn!", 3.6)
+			show_speech_bubble("Báo cáo Thủ Trưởng! Chúc chuyến công tác an toàn!", 3.6)
 		else:
-			show_speech_bubble("Chào anh Đảo Trưởng! Đường đảo nay sạch đẹp quá!", 3.6)
+			show_speech_bubble("Chào anh Thủ Trưởng! Đường đảo nay sạch đẹp quá!", 3.6)
 
 
 ## Wave 4 Commander Salute (`F`) Hook (< 18m)
@@ -846,9 +1085,9 @@ func on_commander_salute(world_pos: Vector3, radius: float) -> void:
 	_reaction_timer = 2.6
 	if d2 < 6.5 * 6.5 and (_rng_seed % 3 == 0):
 		if is_military:
-			show_speech_bubble("Nghiêm! Chào Thủ trưởng Đảo Trưởng!", 3.2)
+			show_speech_bubble("Nghiêm! Chào Thủ Trưởng!", 3.2)
 		else:
-			show_speech_bubble("Chào anh Đảo Trưởng ạ!", 3.2)
+			show_speech_bubble("Chào anh Thủ Trưởng ạ!", 3.2)
 
 
 func is_talkable_in_current_context() -> bool:
@@ -903,19 +1142,19 @@ func respond_encourage() -> Dictionary:
 
 	var reply := ""
 	if body_type == "child":
-		reply = "Cháu cảm ơn chú Đảo Trưởng nhiều ạ! Cháu hứa sẽ chăm ngoan, học thật giỏi!"
+		reply = "Cháu cảm ơn chú Thủ Trưởng nhiều ạ! Cháu hứa sẽ chăm ngoan, học thật giỏi!"
 	elif body_type == "monk_elder":
-		reply = "A Di Đà Phật! Cảm ơn tấm lòng của Đảo Trưởng, chúc quân dân toàn đảo bình an!"
+		reply = "A Di Đà Phật! Cảm ơn tấm lòng của Thủ Trưởng, chúc quân dân toàn đảo bình an!"
 	elif is_military:
 		reply = "Rõ! Xin cảm ơn Thủ trưởng động viên — toàn đơn vị quyết tâm giữ vững chủ quyền biển đảo!"
 	else:
-		reply = "Cảm ơn Đảo Trưởng luôn quan tâm bà con! Quân dân Trường Sa một lòng gắn bó!"
+		reply = "Cảm ơn Thủ Trưởng luôn quan tâm bà con! Quân dân Trường Sa một lòng gắn bó!"
 
 	show_speech_bubble(reply, 4.8)
 	return {
 		"reply": reply,
 		"awarded": awarded,
-		"toast": "⭐ +1 Uy tín · ❤️ +2 Tinh thần — %s phấn khởi cảm ơn Đảo Trưởng!" % display_name if awarded else "💬 %s mỉm cười chào Đảo Trưởng!" % display_name,
+		"toast": "⭐ +1 Uy tín · ❤️ +2 Tinh thần — %s phấn khởi cảm ơn Thủ Trưởng!" % display_name if awarded else "💬 %s mỉm cười chào Thủ Trưởng!" % display_name,
 	}
 
 
@@ -938,13 +1177,13 @@ func respond_area_report() -> String:
 			"school":
 				rep = "Báo cáo lúc %s: Trường Tiểu học Trường Sa duy trì sỹ số 100%%, các em học tập sôi nổi và ngoan ngoãn!" % hr_str
 			"fisherman":
-				rep = "Báo cáo Đảo Trưởng lúc %s: Âu tàu Trường Sa đón tàu cá tránh gió an toàn, nước ngọt và đá lạnh đầy đủ (%s)." % [hr_str, w_vi]
+				rep = "Báo cáo Thủ Trưởng lúc %s: Âu tàu Trường Sa đón tàu cá tránh gió an toàn, nước ngọt và đá lạnh đầy đủ (%s)." % [hr_str, w_vi]
 			"aviation":
 				rep = "Báo cáo lúc %s: Đường băng 09/27 sạch thoáng, trực thăng EC-225 và máy bay CASA-212 đạt chuẩn kỹ thuật bay (%s)." % [hr_str, w_vi]
 			"cultural":
 				rep = "Báo cáo lúc %s: Khu vực Chùa Trường Sa Lớn & Nhà Văn Hóa khang trang, quân dân phấn khởi chuẩn bị giao lưu tối nay!" % hr_str
 			_:
-				rep = "Báo cáo Đảo Trưởng lúc %s: Khu vực dân cư & điện mặt trời, nước ngọt RO hoạt động thông suốt (%s)!" % [hr_str, w_vi]
+				rep = "Báo cáo Thủ Trưởng lúc %s: Khu vực dân cư & điện mặt trời, nước ngọt RO hoạt động thông suốt (%s)!" % [hr_str, w_vi]
 	else:
 		rep = "[%s · %s] %s" % [hr_str, w_vi, rep]
 	show_speech_bubble(rep, 5.4)
@@ -957,15 +1196,15 @@ func _pick_contextual_dialogue() -> String:
 
 	if weather == "storm":
 		if is_military:
-			return "Báo cáo Đảo Trưởng, gió bão cấp mạnh nhưng đơn vị vẫn bám trận địa 100% quân số!"
+			return "Báo cáo Thủ Trưởng, gió bão cấp mạnh nhưng đơn vị vẫn bám trận địa 100% quân số!"
 		if body_type == "child":
-			return "Chú Đảo Trưởng ơi, ngoài trời mưa gió to quá, bố mẹ dặn cháu ở trong nhà!"
-		return "Đảo Trưởng đi kiểm tra nhớ cẩn thận gió lớn nhé, bà con đã chằng chống nhà cửa xong rồi!"
+			return "Chú Thủ Trưởng ơi, ngoài trời mưa gió to quá, bố mẹ dặn cháu ở trong nhà!"
+		return "Thủ Trưởng đi kiểm tra nhớ cẩn thận gió lớn nhé, bà con đã chằng chống nhà cửa xong rồi!"
 
 	if weather == "rain":
 		if is_military:
 			return "Báo cáo Thủ trưởng, trời đổ mưa rào nhưng ca trực và vũ khí trang bị vẫn đảm bảo khô ráo an toàn!"
-		return "Mưa biển mát quá Đảo Trưởng ơi, bể nước ngọt và vườn rau xanh lại đầy nước rồi!"
+		return "Mưa biển mát quá Thủ Trưởng ơi, bể nước ngọt và vườn rau xanh lại đầy nước rồi!"
 
 	if not dialogue_pool.is_empty():
 		var idx := _dialogue_cursor % dialogue_pool.size()
@@ -973,11 +1212,11 @@ func _pick_contextual_dialogue() -> String:
 		return dialogue_pool[idx]
 
 	if hr >= 5.25 and hr < 7.0:
-		return "Chào buổi sáng Đảo Trưởng! Bình minh Trường Sa hôm nay trong trẻo quá!"
+		return "Chào buổi sáng Thủ Trưởng! Bình minh Trường Sa hôm nay trong trẻo quá!"
 	if hr >= 18.25 and hr < 21.5:
-		return "Buổi tối gió biển mát lành, mời Đảo Trưởng ghé Nhà Văn Hóa nghe anh em đàn guitar nhé!"
+		return "Buổi tối gió biển mát lành, mời Thủ Trưởng ghé Nhà Văn Hóa nghe anh em đàn guitar nhé!"
 	if hr >= 21.5 or hr < 5.25:
 		if is_military:
-			return "Báo cáo Đảo Trưởng, ca gác đêm bình yên, toàn đảo trực sẵn sàng chiến đấu cấp 1!"
-		return "Chúc Đảo Trưởng buổi tối an lành!"
-	return "Chúc Đảo Trưởng một ngày công tác thật nhiều sức khỏe!"
+			return "Báo cáo Thủ Trưởng, ca gác đêm bình yên, toàn đảo trực sẵn sàng chiến đấu cấp 1!"
+		return "Chúc Thủ Trưởng buổi tối an lành!"
+	return "Chúc Thủ Trưởng một ngày công tác thật nhiều sức khỏe!"

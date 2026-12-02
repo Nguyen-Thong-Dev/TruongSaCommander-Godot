@@ -44,8 +44,8 @@ const BUILDING_SCENES: Dictionary = {
 const EXTERIOR_DOORS: Array[Dictionary] = [
 	{
 		"id": "commander_home",
-		"name": "Nhà Ở Riêng Đảo Trưởng",
-		"prompt": "[E] 🏠 Vào Nhà Ở Riêng Đảo Trưởng",
+		"name": "Nhà Riêng Thủ Trưởng",
+		"prompt": "[E] 🏠 Vào Nhà Riêng Thủ Trưởng",
 		"door_pos": Vector3(115.85, 2.85, -125.20),
 		"return_pos": Vector3(113.20, 2.62, -125.20),
 		"return_yaw": PI * 0.5,
@@ -53,8 +53,8 @@ const EXTERIOR_DOORS: Array[Dictionary] = [
 	},
 	{
 		"id": "commander_office",
-		"name": "Phòng Làm Việc Đảo Trưởng",
-		"prompt": "[E] 🏛 Vào Phòng Làm Việc Đảo Trưởng (Cánh Đông)",
+		"name": "Phòng Làm Việc Thủ Trưởng",
+		"prompt": "[E] 🏛 Vào Phòng Làm Việc Thủ Trưởng (Cánh Đông)",
 		"door_pos": Vector3(14.0, 2.52, -209.0),
 		"return_pos": Vector3(14.0, 2.65, -206.6),
 		"return_yaw": PI,
@@ -271,6 +271,10 @@ func _ready() -> void:
 func _process(_delta: float) -> void:
 	if is_inside_interior:
 		InteriorVisualUtils.sync_atmosphere()
+
+
+func is_in_interior() -> bool:
+	return is_inside_interior
 
 
 func register_world_context(

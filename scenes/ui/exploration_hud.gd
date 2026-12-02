@@ -38,7 +38,7 @@ const OUTFIT_DESCRIPTIONS: PackedStringArray = [
 
 ## Static landmark pins drawn cleanly on Rotating Circular Minimap
 const MINIMAP_LANDMARKS: Array[Dictionary] = [
-	{"icon": "🏡", "col": Color(1.0, 0.85, 0.32), "pos": Vector2(120.0, -124.0)}, # Nhà Riêng Đảo Trưởng
+	{"icon": "🏡", "col": Color(1.0, 0.85, 0.32), "pos": Vector2(120.0, -124.0)}, # Nhà Riêng Thủ Trưởng
 	{"icon": "🎖️", "col": Color(1.0, 0.42, 0.36), "pos": Vector2(0.0, -218.0)},   # Đài Chỉ Huy
 	{"icon": "⚓", "col": Color(0.32, 0.92, 1.0),  "pos": Vector2(68.0, 18.0)},    # Quân Cảng / SSN-189
 	{"icon": "🚤", "col": Color(0.38, 0.96, 0.64), "pos": Vector2(106.0, -16.5)},  # Ca nô CQ-01
@@ -729,7 +729,7 @@ func _on_dlg_encourage_pressed() -> void:
 		_refresh_pill_text()
 	else:
 		GameState.add_morale(1.0)
-		_lbl_dlg_speech.text = "\"Cảm ơn Đảo Trưởng đã quan tâm động viên! Quân dân Trường Sa luôn vững tin!\""
+		_lbl_dlg_speech.text = "\"Cảm ơn Thủ Trưởng đã quan tâm động viên! Quân dân Trường Sa luôn vững tin!\""
 		show_toast("❤️ +1 Tinh thần quân dân Trường Sa!", 3.6)
 
 
@@ -738,7 +738,7 @@ func _on_dlg_report_pressed() -> void:
 		var rep := str(_active_dialogue_npc.call("respond_area_report"))
 		_lbl_dlg_speech.text = "\"%s\"" % rep
 	else:
-		_lbl_dlg_speech.text = "\"Báo cáo Đảo Trưởng: Khu vực đảm bảo an toàn 100%, mọi hoạt động trực sẵn sàng chiến đấu bình thường!\""
+		_lbl_dlg_speech.text = "\"Báo cáo Thủ Trưởng: Khu vực đảm bảo an toàn 100%, mọi hoạt động trực sẵn sàng chiến đấu bình thường!\""
 
 
 func _make_btn(lbl: String, min_sz: Vector2, style: StyleBox, col: Color = Color(0.94, 0.98, 1.0)) -> Button:
@@ -925,7 +925,7 @@ func open_modal(modal_id: String, context: Dictionary = {}) -> void:
 				)
 				_modal_body_vbox.add_child(b)
 		"outfit_picker":
-			_lbl_modal_title.text = "TỦ 4 TRANG PHỤC ĐẢO TRƯỞNG"
+			_lbl_modal_title.text = "TỦ 4 TRANG PHỤC THỦ TRƯỞNG"
 			_lbl_modal_subtitle.text = "Đang mặc: %s  ·  Chạm 👁️ để chuyển góc nhìn TPP ngắm quân phục." % GameState.get_outfit_name()
 			for i in range(GameState.OUTFIT_NAMES.size()):
 				var is_cur := (i == GameState.current_outfit)
@@ -942,7 +942,7 @@ func open_modal(modal_id: String, context: Dictionary = {}) -> void:
 				_modal_body_vbox.add_child(b)
 		"trophy_diary":
 			var diary_cnt := IslandLifeEvents.unlocked_diary_ids.size() if IslandLifeEvents != null else 0
-			_lbl_modal_title.text = "TỦ KỶ VẬT & 30 DÒNG NHẬT KÝ ĐẢO TRƯỞNG (%d/30)" % diary_cnt
+			_lbl_modal_title.text = "TỦ KỶ VẬT & 30 DÒNG NHẬT KÝ THỦ TRƯỞNG (%d/30)" % diary_cnt
 			_lbl_modal_subtitle.text = "Bộ sưu tập kỷ vật, thư đất liền, 7 Kỳ Quan (%d/7) & Nhật Ký Hải Trình." % GameState.discovered_wonders.size()
 			if IslandLifeEvents != null:
 				for d_item in IslandLifeEvents.DIARY_CATALOG:
@@ -965,7 +965,8 @@ func open_modal(modal_id: String, context: Dictionary = {}) -> void:
 						cv.add_child(d)
 					_modal_body_vbox.add_child(card)
 			for entry in GameState.trophies_log:
-				if str(entry.get("category", "")) == "Nhật Ký Đảo Trưởng":
+				var cat := str(entry.get("category", ""))
+				if cat == "Nhật Ký Thủ Trưởng" or cat == "Nhật Ký Đảo Trưởng":
 					continue
 				var card := PanelContainer.new()
 				card.add_theme_stylebox_override("panel", _style_modal_btn)
@@ -1042,7 +1043,7 @@ func _update_photo_wonder_label() -> void:
 	if not w.is_empty():
 		_lbl_photo_wonder.text = "✨ PHÁT HIỆN KỲ QUAN: %s · Chạm 📸 Chụp Ảnh!" % str(w["title"])
 	else:
-		_lbl_photo_wonder.text = "📷 MÁY ẢNH ĐẢO TRƯỞNG · Kỳ Quan: %d/7 · Chụp lưu Album" % GameState.discovered_wonders.size()
+		_lbl_photo_wonder.text = "📷 MÁY ẢNH THỦ TRƯỞNG · Kỳ Quan: %d/7 · Chụp lưu Album" % GameState.discovered_wonders.size()
 
 
 func _refresh_pill_text() -> void:

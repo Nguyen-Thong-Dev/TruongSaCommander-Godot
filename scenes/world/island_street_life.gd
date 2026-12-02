@@ -23,6 +23,7 @@ var _game_state: Node = null
 var _streetlamp_bulb_mat: StandardMaterial3D = null
 var _draw_call_count: int = 0
 var _prop_counts: Dictionary = {}
+var _sittable_anchors: Array[Dictionary] = []
 
 
 func _ready() -> void:
@@ -49,6 +50,10 @@ func get_draw_call_count() -> int:
 
 func get_prop_counts() -> Dictionary:
 	return _prop_counts.duplicate()
+
+
+func get_sittable_anchors() -> Array[Dictionary]:
+	return _sittable_anchors.duplicate(true)
 
 
 func _sync_streetlamp_glow() -> void:
@@ -839,8 +844,6 @@ func _append_catenary_wire(st: SurfaceTool, p0: Vector3, p1: Vector3, sag: float
 
 func _build_utility_poles_and_wires() -> void:
 	var pole_xforms: Array[Transform3D] = []
-	var cable_st := SurfaceTool.new()
-	cable_st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var c_wire := Color(0.11, 0.12, 0.13)
 
 	# 3 Town residential runs: [array_of_world_positions, yaw_radians]
@@ -882,7 +885,9 @@ func _build_utility_poles_and_wires() -> void:
 		},
 	]
 
-	var wire_spans := 0
+	var span_records: Array[Dictionary] = []
+	var min_p := Vector3(INF, INF, INF)
+	var max_p := Vector3(-INF, -INF, -INF)
 	for run in runs:
 		var yaw: float = float(run["yaw"])
 		var pts: Array = run["pts"]
@@ -890,36 +895,74 @@ func _build_utility_poles_and_wires() -> void:
 		for i in range(pts.size()):
 			var p: Vector3 = pts[i]
 			pole_xforms.append(Transform3D(basis, p))
+			min_p = min_p.min(p)
+			max_p = max_p.max(p)
 			if i < pts.size() - 1:
 				var p_next: Vector3 = pts[i + 1]
 				var span_len := p.distance_to(p_next)
 				var sag := clampf(span_len * 0.032, 0.45, 0.85)
 				for ix in [-0.58, 0.58]:
 					var ins_off := basis * Vector3(ix, 7.06, 0.0)
-					_append_catenary_wire(cable_st, p + ins_off, p_next + ins_off, sag, 0.022, c_wire)
-					wire_spans += 1
+					var a := p + ins_off
+					var b := p_next + ins_off
+					span_records.append({"a": a, "b": b, "mid": (a + b) * 0.5, "sag": sag})
 
 	var pole_mesh := _build_utility_pole_mesh()
 	_add_mm("UtilityPolesMM", pole_mesh, pole_xforms, STREET_VIS_END)
 
-	var cable_mesh := cable_st.commit()
+	# Chunk CatenaryCablesMesh across a 3x3 spatial grid just like _add_mm() for tight frustum & distance culling!
 	var cable_mat := StandardMaterial3D.new()
-	cable_mat.albedo_color = Color(0.11, 0.12, 0.13)
+	cable_mat.albedo_color = c_wire
 	cable_mat.roughness = 0.82
-	cable_mesh.surface_set_material(0, cable_mat)
 
-	var cable_mi := MeshInstance3D.new()
-	cable_mi.name = "CatenaryCablesMesh"
-	cable_mi.mesh = cable_mesh
-	cable_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	cable_mi.visibility_range_end = 360.0
-	cable_mi.visibility_range_end_margin = 36.0
-	cable_mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
-	add_child(cable_mi)
-	_draw_call_count += 1
+	var span_x := maxf(max_p.x - min_p.x, 1.0)
+	var span_z := maxf(max_p.z - min_p.z, 1.0)
+	var inv_x := 3.0 / span_x
+	var inv_z := 3.0 / span_z
+	var cell_spans: Dictionary = {}
+	for rec in span_records:
+		var mid: Vector3 = rec["mid"]
+		var gx := clampi(int((mid.x - min_p.x) * inv_x), 0, 2)
+		var gz := clampi(int((mid.z - min_p.z) * inv_z), 0, 2)
+		var ck := gx * 3 + gz
+		if not cell_spans.has(ck):
+			cell_spans[ck] = []
+		(cell_spans[ck] as Array).append(rec)
+
+	for ck: int in cell_spans.keys():
+		var list: Array = cell_spans[ck]
+		var c_min := Vector3(INF, INF, INF)
+		var c_max := Vector3(-INF, -INF, -INF)
+		for rec in list:
+			var a: Vector3 = rec["a"]
+			var b: Vector3 = rec["b"]
+			c_min = c_min.min(a).min(b)
+			c_max = c_max.max(a).max(b)
+		var c_cent := (c_min + c_max) * 0.5
+		var c_max_r := 0.0
+		var cell_st := SurfaceTool.new()
+		cell_st.begin(Mesh.PRIMITIVE_TRIANGLES)
+		for rec in list:
+			var la: Vector3 = (rec["a"] as Vector3) - c_cent
+			var lb: Vector3 = (rec["b"] as Vector3) - c_cent
+			c_max_r = maxf(c_max_r, maxf(la.length(), lb.length()))
+			_append_catenary_wire(cell_st, la, lb, float(rec["sag"]), 0.022, c_wire)
+		var c_mesh := cell_st.commit()
+		c_mesh.surface_set_material(0, cable_mat)
+
+		var cable_mi := MeshInstance3D.new()
+		cable_mi.name = "CatenaryCablesMesh_c%d" % ck
+		cable_mi.mesh = c_mesh
+		cable_mi.position = c_cent
+		cable_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		cable_mi.visibility_range_end = c_max_r + STREET_VIS_END
+		cable_mi.visibility_range_end_margin = 16.0
+		cable_mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+		add_child(cable_mi)
+		_draw_call_count += 1
 
 	_prop_counts["utility_poles"] = pole_xforms.size()
-	_prop_counts["catenary_wires"] = wire_spans
+	_prop_counts["catenary_wires"] = span_records.size()
 
 
 # ==============================================================================
@@ -956,47 +999,100 @@ func _build_stone_bench_mesh() -> ArrayMesh:
 
 
 func _build_stone_park_benches() -> void:
+	# [world_pos, bench_yaw (local +Z = front), Vietnamese zone label]
 	var bench_specs: Array[Array] = [
 		# 1. Central Parade Plaza edges (facing Monument (0,-138) & Flagpole (0,-155))
-		[Vector3(-50.0, PY, -150.0),  PI * 0.5],
-		[Vector3(-50.0, PY, -138.0),  PI * 0.5],
-		[Vector3(-50.0, PY, -126.0),  PI * 0.5],
-		[Vector3( 48.0, PY, -182.0), -PI * 0.5],
-		[Vector3( 48.0, PY, -168.0), -PI * 0.5],
-		[Vector3( 48.0, PY, -154.0), -PI * 0.5],
-		[Vector3(-28.0, PY, -124.0),  PI],
-		[Vector3(-14.0, PY, -124.0),  PI],
-		[Vector3( 14.0, PY, -124.0),  PI],
-		[Vector3(-26.0, PY, -188.0),  0.0],
-		[Vector3( 26.0, PY, -188.0),  0.0],
+		[Vector3(-50.0, PY, -150.0),  PI * 0.5, "Ghế đá Quảng trường"],
+		[Vector3(-50.0, PY, -138.0),  PI * 0.5, "Ghế đá Quảng trường"],
+		[Vector3(-50.0, PY, -126.0),  PI * 0.5, "Ghế đá Quảng trường"],
+		[Vector3( 48.0, PY, -182.0), -PI * 0.5, "Ghế đá Quảng trường"],
+		[Vector3( 48.0, PY, -168.0), -PI * 0.5, "Ghế đá Quảng trường"],
+		[Vector3( 48.0, PY, -154.0), -PI * 0.5, "Ghế đá Quảng trường"],
+		[Vector3(-28.0, PY, -124.0),  PI,       "Ghế đá Quảng trường"],
+		[Vector3(-14.0, PY, -124.0),  PI,       "Ghế đá Quảng trường"],
+		[Vector3( 14.0, PY, -124.0),  PI,       "Ghế đá Quảng trường"],
+		[Vector3(-26.0, PY, -188.0),  0.0,      "Ghế đá Quảng trường"],
+		[Vector3( 26.0, PY, -188.0),  0.0,      "Ghế đá Quảng trường"],
 		# 2. Pagoda West Forecourt (facing Tam Quan entrance East)
-		[Vector3( 97.5, RY_NS, -184.0), PI * 0.5],
-		[Vector3( 97.5, RY_NS, -194.5), PI * 0.5],
+		[Vector3( 97.5, RY_NS, -184.0), PI * 0.5, "Ghế đá Chùa Trường Sa"],
+		[Vector3( 97.5, RY_NS, -194.5), PI * 0.5, "Ghế đá Chùa Trường Sa"],
 		# 3. School Courtyard (flanking outer courtyard, >= 10m from door!)
-		[Vector3(-152.5, PY, -234.0),  PI * 0.5],
-		[Vector3(-131.5, PY, -234.0), -PI * 0.5],
+		[Vector3(-152.5, PY, -234.0),  PI * 0.5, "Ghế đá Sân trường Tiểu học"],
+		[Vector3(-131.5, PY, -234.0), -PI * 0.5, "Ghế đá Sân trường Tiểu học"],
 		# 4. Coastal Promenade seaside edge overlooking ocean & Fishing Lock (cleanly South of Kamaz!)
-		[Vector3(-215.0, GY, -142.6), 0.0],
-		[Vector3(-198.0, GY, -142.6), 0.0],
-		[Vector3(-172.0, GY, -142.6), 0.0],
-		[Vector3(-155.0, GY, -142.6), 0.0],
-		[Vector3(-126.0, GY, -142.6), 0.0],
-		[Vector3(-104.0, GY, -142.6), 0.0],
+		[Vector3(-215.0, GY, -142.6), 0.0, "Ghế đá Đại lộ Trường Sa"],
+		[Vector3(-198.0, GY, -142.6), 0.0, "Ghế đá Đại lộ Trường Sa"],
+		[Vector3(-172.0, GY, -142.6), 0.0, "Ghế đá Đại lộ Trường Sa"],
+		[Vector3(-155.0, GY, -142.6), 0.0, "Ghế đá Đại lộ Trường Sa"],
+		[Vector3(-126.0, GY, -142.6), 0.0, "Ghế đá Đại lộ Trường Sa"],
+		[Vector3(-104.0, GY, -142.6), 0.0, "Ghế đá Đại lộ Trường Sa"],
 		# 5. Mainland Port waiting apron (clear of Terminal door (-56,-38.8) & roof eaves!)
-		[Vector3(-70.8, PIER_Y, -41.5), 0.0],
-		[Vector3(-39.5, PIER_Y, -41.5), 0.0],
-		[Vector3(-64.0, PIER_Y, -53.8), PI],
-		[Vector3(-48.0, PIER_Y, -53.8), PI],
+		[Vector3(-70.8, PIER_Y, -41.5), 0.0, "Ghế đá Cầu Cảng"],
+		[Vector3(-39.5, PIER_Y, -41.5), 0.0, "Ghế đá Cầu Cảng"],
+		[Vector3(-64.0, PIER_Y, -53.8), PI,  "Ghế đá Cầu Cảng"],
+		[Vector3(-48.0, PIER_Y, -53.8), PI,  "Ghế đá Cầu Cảng"],
 	]
 
+	# Single combined lightweight Layer-1 StaticBody3D for all 25 stone benches (minimal physics overhead!)
+	var bench_col_body := StaticBody3D.new()
+	bench_col_body.name = "StoneBenchesCollider"
+	bench_col_body.collision_layer = 1
+	bench_col_body.collision_mask = 0
+	add_child(bench_col_body)
+
+	var bench_box_shape := BoxShape3D.new()
+	bench_box_shape.size = Vector3(1.68, 0.86, 0.56)
+
+	var anchors_root := Node3D.new()
+	anchors_root.name = "SittableBenchAnchors"
+	add_child(anchors_root)
+
+	_sittable_anchors.clear()
 	var xforms: Array[Transform3D] = []
-	for bs in bench_specs:
+	for i in range(bench_specs.size()):
+		var bs: Array = bench_specs[i]
 		var pos: Vector3 = bs[0]
-		var yaw: float = float(bs[1])
-		xforms.append(Transform3D(Basis(Vector3.UP, yaw), pos))
+		var bench_yaw: float = float(bs[1])
+		var zone_name: String = str(bs[2])
+		var bench_basis := Basis(Vector3.UP, bench_yaw)
+		xforms.append(Transform3D(bench_basis, pos))
+
+		# Lightweight shared BoxShape3D collider positioned cleanly over bench frame
+		var col := CollisionShape3D.new()
+		col.name = "StoneBenchCol_%d" % (i + 1)
+		col.shape = bench_box_shape
+		col.transform = Transform3D(bench_basis, pos + bench_basis * Vector3(0.0, 0.43, 0.01))
+		bench_col_body.add_child(col)
+
+		# Register sittable anchor (bench faces local +Z; characters face local -Z -> sit_yaw = bench_yaw + PI!)
+		var sit_pos: Vector3 = pos + bench_basis * Vector3(0.0, 0.0, 0.08)
+		var sit_yaw: float = wrapf(bench_yaw + PI, -PI, PI)
+		var seat_h: float = 0.49
+		var anchor := Marker3D.new()
+		anchor.name = "StoneBenchSeat_%02d" % (i + 1)
+		anchor.position = sit_pos
+		anchor.rotation.y = sit_yaw
+		anchor.add_to_group("sittable_anchors")
+		anchor.set_meta("seat_pos", sit_pos)
+		anchor.set_meta("yaw", sit_yaw)
+		anchor.set_meta("seat_height", seat_h)
+		anchor.set_meta("seat_type", "stone_bench")
+		anchor.set_meta("seat_name", zone_name)
+		anchor.set_meta("bench_index", i)
+		anchors_root.add_child(anchor)
+
+		_sittable_anchors.append({
+			"node": anchor,
+			"seat_pos": sit_pos,
+			"yaw": sit_yaw,
+			"seat_height": seat_h,
+			"seat_type": "stone_bench",
+			"seat_name": zone_name,
+		})
 
 	_add_mm("StoneBenchesMM", _build_stone_bench_mesh(), xforms, STREET_VIS_END)
 	_prop_counts["stone_benches"] = xforms.size()
+	_prop_counts["sittable_anchors"] = _sittable_anchors.size()
 
 
 # ==============================================================================

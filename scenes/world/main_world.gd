@@ -212,7 +212,7 @@ func _on_title_new_game() -> void:
 		SaveManager.mark_gameplay_started()
 	if IslandLifeEvents != null:
 		IslandLifeEvents.unlock_diary("d01")
-	_hud.show_toast("🌅 06:45 — Chào mừng Đảo Trưởng! Phía trước hiên nhà là tàu ngầm SSN-189 Bạch Đằng neo uy nghi.", 5.5)
+	_hud.show_toast("🌅 06:45 — Chào mừng Thủ Trưởng! Phía trước hiên nhà là tàu ngầm SSN-189 Bạch Đằng neo uy nghi.", 5.5)
 
 
 func _on_title_continue_game() -> void:
@@ -565,7 +565,7 @@ func _on_fast_travel_requested(world_pos: Vector3, yaw_rad: float, label: String
 
 func _on_save_requested() -> void:
 	var ok := SaveManager.save_game("manual") if SaveManager != null else GameState.save_game_state(_player.global_position, _player.rotation.y)
-	_hud.show_toast("💾 Đã lưu toàn bộ tiến trình Đảo Trưởng (Tàu, Jeep, Dân Vận & Nhật Ký)!" if ok else "Không thể lưu file Save!")
+	_hud.show_toast("💾 Đã lưu toàn bộ tiến trình Thủ Trưởng (Tàu, Jeep, Dân Vận & Nhật Ký)!" if ok else "Không thể lưu file Save!")
 
 
 func _on_load_requested() -> void:
@@ -576,7 +576,7 @@ func _on_load_requested() -> void:
 		_hud.show_toast("Chưa có bản Save nào để tải.")
 		return
 	_tablet.close_tablet()
-	_hud.show_toast("📂 Đã khôi phục toàn bộ bản Save Đảo Trưởng (Ngày %d · %s)!" % [GameState.day_count, GameState.get_time_string()])
+	_hud.show_toast("📂 Đã khôi phục toàn bộ bản Save Thủ Trưởng (Ngày %d · %s)!" % [GameState.day_count, GameState.get_time_string()])
 
 
 func _on_photo_capture_requested() -> void:
@@ -617,12 +617,12 @@ func _on_photo_capture_requested() -> void:
 			if not wid.is_empty():
 				_hud.show_toast("📸✨ ĐÃ CHỤP KỲ QUAN: %s! (+5⭐ +4❤️ · Xem trong Tablet -> Hồ Sơ)" % title, 5.2)
 			else:
-				_hud.show_toast("📸 Đã lưu ảnh vào Album Đảo Trưởng (%s)!" % fname, 4.0)
+				_hud.show_toast("📸 Đã lưu ảnh vào Album Thủ Trưởng (%s)!" % fname, 4.0)
 	_capturing_photo = false
 
 
 func _on_commander_saluted(_world_pos: Vector3) -> void:
-	_hud.show_toast("🫡 Đảo Trưởng chào điều lệnh! Quân dân xung quanh nghiêm chào đáp lễ.", 3.2)
+	_hud.show_toast("🫡 Thủ Trưởng chào điều lệnh! Quân dân xung quanh nghiêm chào đáp lễ.", 3.2)
 
 
 func _on_hud_salute_pressed() -> void:
@@ -868,7 +868,7 @@ func _handle_interact() -> void:
 				if not IslandLifeEvents.complete_civic_situation("lighthouse_check", "🗼 Đã kiểm tra xong trục xoay & nguồn điện dự phòng Hải Đăng 30m — sáng rõ suốt đêm giông! (+4⭐ +5❤️)"):
 					_hud.show_toast("🗼 Ngọn Hải Đăng Trường Sa 30m vận hành tin cậy 100%.")
 			"civic_pagoda":
-				if not IslandLifeEvents.complete_civic_situation("pagoda_incense", "🏮 Đảo Trưởng dâng nén hương thơm tại Chùa Trường Sa Lớn cầu quốc thái dân an, sóng yên biển lặng! (+4⭐ +5❤️)"):
+				if not IslandLifeEvents.complete_civic_situation("pagoda_incense", "🏮 Thủ Trưởng dâng nén hương thơm tại Chùa Trường Sa Lớn cầu quốc thái dân an, sóng yên biển lặng! (+4⭐ +5❤️)"):
 					_hud.show_toast("🏮 Tiếng chuông Chùa Trường Sa Lớn ngân vang thanh tịnh giữa biển trời.")
 			"civic_veg_garden":
 				GameState.add_inventory("fresh_veg", 2)
@@ -879,7 +879,7 @@ func _handle_interact() -> void:
 				GameState.add_morale(2.0)
 				if AudioManager != null and AudioManager.has_method("play_volleyball_hit"):
 					AudioManager.call("play_volleyball_hit", Vector3(-16.0, 3.8, -153.0))
-				_hud.show_toast("🏐 Đảo Trưởng giao lưu đập bóng chuyền 3v3 sôi nổi cùng cán bộ chiến sĩ tại Quảng trường! (+2❤️)", 4.8)
+				_hud.show_toast("🏐 Thủ Trưởng giao lưu đập bóng chuyền 3v3 sôi nổi cùng cán bộ chiến sĩ tại Quảng trường! (+2❤️)", 4.8)
 		return
 
 	if InteriorManager.is_inside_interior:
@@ -938,9 +938,9 @@ func _process_room_interact_result(res: Dictionary, action_id: String = "") -> v
 				AudioManager.play_guitar_chord()
 			IslandLifeEvents.unlock_diary("d21")
 		elif action_id == "medical_checkup" or action_id == "heal_clinic":
-			IslandLifeEvents.complete_civic_situation("fever_fisherman", "🩺 Đảo Trưởng cùng Bác sĩ Phước khám và hạ sốt kịp thời cho ngư dân Quảng Ngãi tại Bệnh Xá! (+4⭐ +5❤️)")
+			IslandLifeEvents.complete_civic_situation("fever_fisherman", "🩺 Thủ Trưởng cùng Bác sĩ Phước khám và hạ sốt kịp thời cho ngư dân Quảng Ngãi tại Bệnh Xá! (+4⭐ +5❤️)")
 		elif action_id == "inspect_class":
-			IslandLifeEvents.complete_civic_situation("school_story", "🏫 Đảo Trưởng kể chuyện biển đảo & tàu ngầm SSN-189 cho 6 em nhỏ Trường Tiểu Học Trường Sa! (+4⭐ +5❤️)")
+			IslandLifeEvents.complete_civic_situation("school_story", "🏫 Thủ Trưởng kể chuyện biển đảo & tàu ngầm SSN-189 cho 6 em nhỏ Trường Tiểu Học Trường Sa! (+4⭐ +5❤️)")
 			IslandLifeEvents.deliver_gift_parcel("school")
 		elif action_id == "cook_meal" or action_id == "family_meal":
 			IslandLifeEvents.complete_civic_situation("seafood_feast", "🍲 Bữa cơm hải sản Âu Tàu & rau xanh vườn đảo gắn kết tình quân dân đầm ấm! (+4⭐ +5❤️)")

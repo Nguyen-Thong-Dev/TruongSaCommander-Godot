@@ -11,12 +11,18 @@ radius = 0.22
 
 [node name="PlayerCommander" type="CharacterBody3D"]
 collision_layer = 2
-collision_mask = 1
+collision_mask = 11
 script = ExtResource("1_cmd")
 
 [node name="CollisionShape3D" type="CollisionShape3D" parent="."]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.88, 0)
 shape = SubResource("CapsuleShape3D_body")
+
+[node name="PlayerNavObstacle" type="NavigationObstacle3D" parent="."]
+radius = 0.55
+height = 1.8
+avoidance_enabled = true
+affect_navigation_mesh = false
 
 [node name="CameraPivot" type="Node3D" parent="."]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.58, 0)

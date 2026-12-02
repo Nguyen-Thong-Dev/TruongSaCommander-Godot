@@ -105,6 +105,7 @@ var _step_dist_accum: float = 0.0
 var _restore_tpp_after_sub: bool = false
 
 @onready var _collision_shape: CollisionShape3D = $CollisionShape3D
+@onready var _nav_obstacle: NavigationObstacle3D = get_node_or_null("PlayerNavObstacle") as NavigationObstacle3D
 @onready var _camera_pivot: Node3D = $CameraPivot
 @onready var _spring_arm: SpringArm3D = $CameraPivot/SpringArm3D
 @onready var _camera: Camera3D = $CameraPivot/SpringArm3D/Camera3D
@@ -113,6 +114,20 @@ var _restore_tpp_after_sub: bool = false
 
 func _ready() -> void:
 	add_to_group("player")
+	# Jolt Physics Layer Architecture: Player (Layer 2) collides with World(1) + Vehicles(2) + NPCs(4/bit8)
+	collision_layer = 2
+	collision_mask = 1 | 2 | 8
+	# Keep TPP camera SpringArm strictly on Layer 1 (World) so walking near NPCs never jitters the camera!
+	if _spring_arm != null:
+		_spring_arm.collision_mask = 1
+	if _nav_obstacle == null:
+		_nav_obstacle = NavigationObstacle3D.new()
+		_nav_obstacle.name = "PlayerNavObstacle"
+		add_child(_nav_obstacle)
+	_nav_obstacle.radius = 0.55
+	_nav_obstacle.height = 1.8
+	_nav_obstacle.avoidance_enabled = true
+	_nav_obstacle.affect_navigation_mesh = false
 	rotation.y = respawn_yaw_rad
 	_camera_pivot.rotation.x = _pitch_rad
 
@@ -198,6 +213,9 @@ func set_player_active(active: bool) -> void:
 		GameState.release_mouse_capture()
 	if _collision_shape != null:
 		_collision_shape.disabled = not active
+	if _nav_obstacle != null:
+		_nav_obstacle.avoidance_enabled = active and not InteriorManager.is_inside_interior
+		_nav_obstacle.velocity = Vector3.ZERO
 	if _camera != null:
 		_camera.current = active
 		if active:
@@ -334,6 +352,8 @@ func _physics_process(delta: float) -> void:
 		velocity.x = move_toward(velocity.x, 0.0, 24.0 * delta)
 		velocity.z = move_toward(velocity.z, 0.0, 24.0 * delta)
 		move_and_slide()
+		if _nav_obstacle != null:
+			_nav_obstacle.velocity = Vector3.ZERO
 		return
 
 	if not is_on_floor():
@@ -383,6 +403,13 @@ func _physics_process(delta: float) -> void:
 		velocity.z = move_toward(velocity.z, 0.0, 24.0 * delta)
 
 	move_and_slide()
+	if _nav_obstacle != null:
+		var obs_active := _is_active and not InteriorManager.is_inside_interior
+		if _nav_obstacle.avoidance_enabled != obs_active:
+			_nav_obstacle.avoidance_enabled = obs_active
+		if obs_active:
+			var real_v := get_real_velocity()
+			_nav_obstacle.velocity = Vector3(real_v.x, 0.0, real_v.z)
 
 	# Footstep cadence audio (grass / concrete / wood)
 	var horiz_spd := Vector2(velocity.x, velocity.z).length()

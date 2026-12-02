@@ -109,12 +109,25 @@ static func build_character_rig(parent: Node3D, cast_shadow: bool = false, body_
 
 	# Compute exact skeleton leg/hip metrics so sitting/sleeping/walking fit EVERY body variant!
 	var hips_rest_y: float = (rest_pos.get("Hips", Vector3(0.0, 0.93, 0.0)) as Vector3).y
+	var thigh_dy: float = (rest_pos.get("ThighR", Vector3(0.0, -0.01, 0.0)) as Vector3).y
 	var thigh_len: float = 0.43
 	if rest_pos.has("ShinR"):
 		thigh_len = maxf(0.24, (rest_pos["ShinR"] as Vector3).length())
 	var shin_len: float = 0.40
 	if rest_pos.has("FootR"):
 		shin_len = maxf(0.22, (rest_pos["FootR"] as Vector3).length())
+	var thigh_r: float = 0.072
+	var foot_sole_h: float = 0.09
+	match btype:
+		"child":
+			thigh_r = 0.060
+			foot_sole_h = 0.06
+		"female_adult":
+			thigh_r = 0.066
+			foot_sole_h = 0.08
+		"monk_elder":
+			thigh_r = 0.072
+			foot_sole_h = 0.085
 
 	# BoneAttachment3D slots: Head (hats), HandR (primary props), HandL (secondary props), Chest (guitar + slung rifle!)
 	var head_attach := BoneAttachment3D.new()
@@ -172,14 +185,18 @@ static func build_character_rig(parent: Node3D, cast_shadow: bool = false, body_
 		"rest_rot": rest_rot,
 		"rest_pos": rest_pos,
 		"hips_rest_y": hips_rest_y,
+		"thigh_dy": thigh_dy,
+		"thigh_r": thigh_r,
 		"thigh_len": thigh_len,
 		"shin_len": shin_len,
+		"foot_sole_h": foot_sole_h,
 		"hat_holder": hat_holder,
 		"prop_holder": prop_holder,
 		"prop_l_holder": prop_l_holder,
 		"chest_prop_holder": chest_prop_holder,
 		"rifle_sling_holder": rifle_sling_holder,
 		"backpack_holder": backpack_holder,
+		"backpack_allowed": false,
 		"cast_shadow": cast_shadow,
 		"active_prop": "none",
 		"active_hat": "none",
@@ -400,13 +417,46 @@ static func apply_appearance(rig: Dictionary, spec: Dictionary) -> void:
 		(rig["backpack_holder"] as Node3D).visible = false
 
 
+static func should_child_wear_backpack(hour: float, is_outdoors: bool) -> bool:
+	# Strictly show 3D backpack ONLY when student is outdoors commuting to school (06:15-07:10)
+	# or walking home after school (11:15-11:45)! Hidden indoors, in class, at home & afternoon play!
+	if not is_outdoors:
+		return false
+	var morning_commute := (hour >= 6.25 and hour <= (7.0 + 10.0 / 60.0))
+	var noon_commute := (hour >= 11.25 and hour <= 11.75)
+	return morning_commute or noon_commute
+
+
+static func set_backpack_visible(rig: Dictionary, allowed: bool) -> void:
+	if rig.is_empty():
+		return
+	rig["backpack_allowed"] = allowed
+	if rig.has("backpack_holder"):
+		(rig["backpack_holder"] as Node3D).visible = allowed
+
+
+static func is_seated_activity(activity: String) -> bool:
+	return (
+		activity == "sit_chair"
+		or activity == "sit_talk"
+		or activity == "drink_tea"
+		or activity == "read_book"
+		or activity == "type_console"
+		or activity == "type_radar"
+		or activity == "eat_meal"
+		or activity == "study_class"
+		or activity == "steer_wheel"
+	)
+
+
 static func _set_child_backpack(rig: Dictionary, body_col: Color, accent_col: Color) -> void:
 	if not rig.has("backpack_holder"):
 		return
 	var holder: Node3D = rig["backpack_holder"]
+	var allow_now := bool(rig.get("backpack_allowed", false))
 	var key := "bp_%s_%s" % [_col_key(body_col), _col_key(accent_col)]
 	if str(rig.get("active_backpack", "")) == key:
-		holder.visible = true
+		holder.visible = allow_now
 		return
 	rig["active_backpack"] = key
 	for c in holder.get_children():
@@ -417,7 +467,7 @@ static func _set_child_backpack(rig: Dictionary, body_col: Color, accent_col: Co
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if bool(rig.get("cast_shadow", false)) else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	mi.mesh = _get_or_build_backpack_mesh(key, body_col, accent_col)
 	holder.add_child(mi)
-	holder.visible = true
+	holder.visible = allow_now
 
 
 static func _get_or_build_backpack_mesh(key: String, body_col: Color, accent_col: Color) -> ArrayMesh:
@@ -744,7 +794,8 @@ static func apply_pose(
 	jump_t: float = 0.0,
 	look_yaw: float = 0.0,
 	look_pitch: float = 0.0,
-	steer_angle: float = 0.0
+	steer_angle: float = 0.0,
+	seat_height: float = 0.46
 ) -> void:
 	if rig.is_empty():
 		return
@@ -753,20 +804,24 @@ static func apply_pose(
 	var rest_rot: Dictionary = rig["rest_rot"]
 	var rest_pos: Dictionary = rig["rest_pos"]
 	var thigh_len: float = float(rig.get("thigh_len", 0.43))
+	var thigh_dy: float = float(rig.get("thigh_dy", -0.01))
+	var thigh_r: float = float(rig.get("thigh_r", 0.072))
+	var shin_len: float = float(rig.get("shin_len", 0.40))
+	var foot_sole_h: float = float(rig.get("foot_sole_h", 0.09))
 	var hips_rest_y: float = float(rig.get("hips_rest_y", 0.93))
 
-	# Auto-sling rifle onto back during Salute, Wave, Sitting, or Praying!
+	# Auto-sling rifle onto back during Salute, Wave, Sitting, Sleeping, or Praying!
 	if str(rig.get("active_prop", "none")) == "rifle":
-		var should_sling := (activity == "salute" or activity == "wave" or activity == "sit_chair" or activity == "eat_meal" or activity == "sleep_lie" or activity == "meditate_pray")
+		var should_sling := is_seated_activity(activity) or (activity == "salute" or activity == "wave" or activity == "sleep_lie" or activity == "meditate_pray")
 		if bool(rig.get("rifle_slung", false)) != should_sling:
 			rig["rifle_slung"] = should_sling
 			(rig["prop_holder"] as Node3D).visible = not should_sling
 			(rig["rifle_sling_holder"] as Node3D).visible = should_sling
 
-	# Auto-hide Child's 3D school backpack while eating or sleeping indoors (zero chair/bed clipping!)
+	# Dynamic 3D child backpack rule: ONLY shown when backpack_allowed (outdoor school commute) AND not seated/sleeping/playing!
 	if str(rig.get("body_type", "")) == "child" and rig.has("backpack_holder"):
 		var bp_h: Node3D = rig["backpack_holder"]
-		var show_bp := (activity != "eat_meal" and activity != "sleep_lie")
+		var show_bp := bool(rig.get("backpack_allowed", false)) and (not is_seated_activity(activity)) and (activity != "sleep_lie") and (activity != "volleyball_play")
 		if bp_h.visible != show_bp:
 			bp_h.visible = show_bp
 
@@ -798,8 +853,14 @@ static func apply_pose(
 	var shin_r_e := Vector3.ZERO
 	var foot_r_e := Vector3.ZERO
 
-	# Exact seat hip drop scaled to each variant's thigh length -> feet plant strictly on Y = 0.00!
-	var seat_drop: float = -thigh_len * 0.94
+	# Exact dynamic seat drop by actual seat_height & character bone metrics (child vs adult):
+	# Thigh underside lands flush at seat_height while feet rest naturally on floor Y = 0.00!
+	var eff_seat_h: float = seat_height if seat_height > 0.05 else 0.46
+	var seat_drop: float = (eff_seat_h + thigh_r - thigh_dy) - hips_rest_y
+	var leg_clearance: float = (eff_seat_h + thigh_r) - (shin_len + foot_sole_h)
+	var sit_thigh_x: float = acos(clampf(leg_clearance / maxf(thigh_len, 0.24), -0.06, 0.28))
+	var sit_shin_x: float = -sit_thigh_x + clampf((leg_clearance - 0.05) * 0.35, -0.04, 0.12)
+	var sit_foot_x: float = -(sit_thigh_x + sit_shin_x) + 0.02
 
 	match activity:
 		"walk", "run", "jog", "march":
@@ -901,15 +962,15 @@ static func apply_pose(
 			head_e = Vector3(-0.04, sin(t * 2.2) * 0.08, wv * 0.05)
 
 		"sit_chair":
-			# Exact seat-grounded sit: buttocks on ~0.45m chair, BOTH shoes planted cleanly on floor Y=0.00!
+			# Exact dynamic seat-grounded sit: buttocks/thighs flush on seat_height, feet natural on floor!
 			hips_off = Vector3(0.0, seat_drop, 0.02)
 			spine_e = Vector3(0.04 + breath * 0.012, 0.0, 0.0)
-			thigh_l_e = Vector3(1.50, 0.0, 0.04)
-			thigh_r_e = Vector3(1.50, 0.0, -0.04)
-			shin_l_e = Vector3(-1.50, 0.0, 0.0)
-			shin_r_e = Vector3(-1.50, 0.0, 0.0)
-			foot_l_e = Vector3(0.02, 0.0, 0.0)
-			foot_r_e = Vector3(0.02, 0.0, 0.0)
+			thigh_l_e = Vector3(sit_thigh_x, 0.0, 0.04)
+			thigh_r_e = Vector3(sit_thigh_x, 0.0, -0.04)
+			shin_l_e = Vector3(sit_shin_x, 0.0, 0.0)
+			shin_r_e = Vector3(sit_shin_x, 0.0, 0.0)
+			foot_l_e = Vector3(sit_foot_x, 0.0, 0.0)
+			foot_r_e = Vector3(sit_foot_x, 0.0, 0.0)
 			arm_l_e = Vector3(0.38, 0.0, 0.08)
 			fore_l_e = Vector3(0.86, 0.0, -0.18)
 			hand_l_e = Vector3(0.14, 0.0, 0.0)
@@ -917,6 +978,27 @@ static func apply_pose(
 			fore_r_e = Vector3(0.86, 0.0, 0.18)
 			hand_r_e = Vector3(0.14, 0.0, 0.0)
 			head_e = Vector3(0.04, sin(t * 0.8) * 0.12, 0.0)
+
+		"sit_talk":
+			# Seated lively conversation (keeps character seated cleanly on chair — NEVER stands up inside furniture!)
+			var sg1 := sin(t * 2.9)
+			var sg2 := sin(t * 2.1 + 0.9)
+			hips_off = Vector3(0.0, seat_drop, 0.02)
+			spine_e = Vector3(0.05 + breath * 0.012, sg2 * 0.045, 0.0)
+			thigh_l_e = Vector3(sit_thigh_x, 0.0, 0.05)
+			thigh_r_e = Vector3(sit_thigh_x, 0.0, -0.05)
+			shin_l_e = Vector3(sit_shin_x, 0.0, 0.0)
+			shin_r_e = Vector3(sit_shin_x, 0.0, 0.0)
+			foot_l_e = Vector3(sit_foot_x, 0.0, 0.0)
+			foot_r_e = Vector3(sit_foot_x, 0.0, 0.0)
+			arm_r_e = Vector3(0.46 + maxf(0.0, sg1) * 0.28, 0.0, -0.12 - sg1 * 0.06)
+			fore_r_e = Vector3(0.94 + sg1 * 0.24, 0.0, 0.18)
+			hand_r_e = Vector3(sg1 * 0.20, 0.0, -sg1 * 0.14)
+			arm_l_e = Vector3(0.36 + maxf(0.0, -sg2) * 0.18, 0.0, 0.10)
+			fore_l_e = Vector3(0.82 - sg2 * 0.14, 0.0, -0.16)
+			hand_l_e = Vector3(-sg2 * 0.12, 0.0, 0.08)
+			neck_e = Vector3(sin(t * 2.4) * 0.04, sg2 * 0.05, 0.0)
+			head_e = Vector3(sin(t * 2.4) * 0.06, sg2 * 0.09, sg1 * 0.03)
 
 		"steer_wheel":
 			# Commander seated naturally in UAZ-469 Jeep gripping steering wheel!
@@ -939,10 +1021,12 @@ static func apply_pose(
 
 		"drink_tea":
 			hips_off = Vector3(0.0, seat_drop, 0.02)
-			thigh_l_e = Vector3(1.50, 0.0, 0.04)
-			thigh_r_e = Vector3(1.50, 0.0, -0.04)
-			shin_l_e = Vector3(-1.50, 0.0, 0.0)
-			shin_r_e = Vector3(-1.50, 0.0, 0.0)
+			thigh_l_e = Vector3(sit_thigh_x, 0.0, 0.04)
+			thigh_r_e = Vector3(sit_thigh_x, 0.0, -0.04)
+			shin_l_e = Vector3(sit_shin_x, 0.0, 0.0)
+			shin_r_e = Vector3(sit_shin_x, 0.0, 0.0)
+			foot_l_e = Vector3(sit_foot_x, 0.0, 0.0)
+			foot_r_e = Vector3(sit_foot_x, 0.0, 0.0)
 			var sip := clampf(sin(t * 0.85) * 1.35 - 0.15, 0.0, 1.0)
 			arm_r_e = Vector3(lerpf(0.42, 0.96, sip), 0.0, -0.14)
 			fore_r_e = Vector3(lerpf(0.92, 1.88, sip), 0.0, 0.28)
@@ -951,12 +1035,14 @@ static func apply_pose(
 			fore_l_e = Vector3(0.84, 0.0, -0.16)
 			head_e = Vector3(lerpf(0.05, -0.06, sip), sin(t * 0.6) * 0.10, 0.0)
 
-		"type_radar":
+		"type_radar", "type_console":
 			hips_off = Vector3(0.0, seat_drop, 0.02)
-			thigh_l_e = Vector3(1.50, 0.0, 0.04)
-			thigh_r_e = Vector3(1.50, 0.0, -0.04)
-			shin_l_e = Vector3(-1.50, 0.0, 0.0)
-			shin_r_e = Vector3(-1.50, 0.0, 0.0)
+			thigh_l_e = Vector3(sit_thigh_x, 0.0, 0.04)
+			thigh_r_e = Vector3(sit_thigh_x, 0.0, -0.04)
+			shin_l_e = Vector3(sit_shin_x, 0.0, 0.0)
+			shin_r_e = Vector3(sit_shin_x, 0.0, 0.0)
+			foot_l_e = Vector3(sit_foot_x, 0.0, 0.0)
+			foot_r_e = Vector3(sit_foot_x, 0.0, 0.0)
 			spine_e = Vector3(0.11, 0.0, 0.0)
 			var tap := sin(t * 8.5) * 0.07
 			arm_l_e = Vector3(0.70 + tap, 0.0, 0.08)
@@ -970,10 +1056,12 @@ static func apply_pose(
 
 		"read_book":
 			hips_off = Vector3(0.0, seat_drop, 0.02)
-			thigh_l_e = Vector3(1.50, 0.0, 0.04)
-			thigh_r_e = Vector3(1.50, 0.0, -0.04)
-			shin_l_e = Vector3(-1.50, 0.0, 0.0)
-			shin_r_e = Vector3(-1.50, 0.0, 0.0)
+			thigh_l_e = Vector3(sit_thigh_x, 0.0, 0.04)
+			thigh_r_e = Vector3(sit_thigh_x, 0.0, -0.04)
+			shin_l_e = Vector3(sit_shin_x, 0.0, 0.0)
+			shin_r_e = Vector3(sit_shin_x, 0.0, 0.0)
+			foot_l_e = Vector3(sit_foot_x, 0.0, 0.0)
+			foot_r_e = Vector3(sit_foot_x, 0.0, 0.0)
 			spine_e = Vector3(0.12, 0.0, 0.0)
 			arm_l_e = Vector3(0.56, 0.0, 0.12)
 			fore_l_e = Vector3(1.18, 0.0, -0.26)
@@ -987,10 +1075,12 @@ static func apply_pose(
 		"study_class":
 			# Primary school student seated neatly at desk writing in notebook!
 			hips_off = Vector3(0.0, seat_drop, 0.02)
-			thigh_l_e = Vector3(1.50, 0.0, 0.04)
-			thigh_r_e = Vector3(1.50, 0.0, -0.04)
-			shin_l_e = Vector3(-1.50, 0.0, 0.0)
-			shin_r_e = Vector3(-1.50, 0.0, 0.0)
+			thigh_l_e = Vector3(sit_thigh_x, 0.0, 0.04)
+			thigh_r_e = Vector3(sit_thigh_x, 0.0, -0.04)
+			shin_l_e = Vector3(sit_shin_x, 0.0, 0.0)
+			shin_r_e = Vector3(sit_shin_x, 0.0, 0.0)
+			foot_l_e = Vector3(sit_foot_x, 0.0, 0.0)
+			foot_r_e = Vector3(sit_foot_x, 0.0, 0.0)
 			spine_e = Vector3(0.14, 0.0, 0.0)
 			var scrib := sin(t * 5.8) * 0.08
 			arm_l_e = Vector3(0.62, 0.0, 0.10)
@@ -1005,10 +1095,12 @@ static func apply_pose(
 		"eat_meal":
 			# Seated at Vietnamese family dining table lifting rice/chopsticks!
 			hips_off = Vector3(0.0, seat_drop, 0.02)
-			thigh_l_e = Vector3(1.50, 0.0, 0.04)
-			thigh_r_e = Vector3(1.50, 0.0, -0.04)
-			shin_l_e = Vector3(-1.50, 0.0, 0.0)
-			shin_r_e = Vector3(-1.50, 0.0, 0.0)
+			thigh_l_e = Vector3(sit_thigh_x, 0.0, 0.04)
+			thigh_r_e = Vector3(sit_thigh_x, 0.0, -0.04)
+			shin_l_e = Vector3(sit_shin_x, 0.0, 0.0)
+			shin_r_e = Vector3(sit_shin_x, 0.0, 0.0)
+			foot_l_e = Vector3(sit_foot_x, 0.0, 0.0)
+			foot_r_e = Vector3(sit_foot_x, 0.0, 0.0)
 			spine_e = Vector3(0.08, 0.0, 0.0)
 			var bite := clampf(sin(t * 1.65) * 1.2, 0.0, 1.0)
 			arm_l_e = Vector3(0.56, 0.0, 0.12)
@@ -1244,13 +1336,19 @@ static func apply_pose(
 				fore_r_e = Vector3(0.18 + breath * 0.03, 0.0, 0.0)
 			head_e = Vector3(breath * 0.02, sin(t * 0.55) * 0.14, slow_sway * 0.025)
 
-	# Additive <6m Gaze Look-At split naturally across Neck (35%) + Head (65%) when awake!
+	# Additive <5m Gaze Look-At split naturally across Chest (18% shoulders) + Neck (28%) + Head (54%) when awake!
 	if activity != "sleep_lie" and activity != "pushup":
-		var clamped_yaw := clampf(look_yaw, -0.85, 0.85)
+		var clamped_yaw := clampf(look_yaw, -0.88, 0.88)
 		var clamped_pitch := clampf(look_pitch, -0.32, 0.32)
-		neck_e.y += clamped_yaw * 0.35
+		var turn_shoulders := is_seated_activity(activity) or activity == "idle" or activity == "salute" or activity == "wave" or activity == "talk_pair" or activity == "patrol_talk"
+		if turn_shoulders:
+			chest_e.y += clamped_yaw * 0.18
+			neck_e.y += clamped_yaw * 0.28
+			head_e.y += clamped_yaw * 0.54
+		else:
+			neck_e.y += clamped_yaw * 0.35
+			head_e.y += clamped_yaw * 0.65
 		neck_e.x += clamped_pitch * 0.35
-		head_e.y += clamped_yaw * 0.65
 		head_e.x += clamped_pitch * 0.65
 
 	# Apply ALL 17 BONES cleanly with smooth Quaternion SLERP blending!

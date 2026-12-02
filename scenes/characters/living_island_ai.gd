@@ -37,7 +37,7 @@ const PAIR_LINES_CALM: PackedStringArray = [
 	"Chiều nay 16h15 ra sân làm trận bóng chuyền 3v3 nhé!",
 	"Vườn rau cải xanh tốt ghê, tối nay canh ngon rồi!",
 	"Tàu HQ-561 chuyến này mang nhiều thư đất liền lắm!",
-	"Đảo Trưởng dạo này đi kiểm tra sát sao anh em yên tâm hẳn!",
+	"Thủ Trưởng dạo này đi kiểm tra sát sao anh em yên tâm hẳn!",
 	"Tối nay 19h Nhà Văn Hóa có đàn guitar hát về Trường Sa đấy!",
 	"Hoa Bàng Vuông đêm nay nở thơm khắp sân luôn!",
 	"Đường chạy bộ ven biển 1.05km sáng nay mát thật sự!",
@@ -191,6 +191,10 @@ func _process(delta: float) -> void:
 		if phase_key != _last_phase_key or hour_jump > 0.75:
 			var snap := (hour_jump > 0.75)
 			apply_schedule_for_hour(hr, snap)
+		else:
+			for npc in npcs:
+				if npc.is_child:
+					npc.sync_student_outfit_and_backpack(hr)
 		_last_time_hours = hr
 
 	# Animate parabolic flying volleyball during 16:15–18:15 when outdoors
@@ -248,6 +252,8 @@ func apply_schedule_for_hour(hr: float, immediate_snap: bool = false) -> void:
 		if goal.is_empty():
 			goal = _resolve_goal_for_npc(npc, i, phase, radar_shift, guard_shift)
 		npc.set_schedule_goal(goal, immediate_snap)
+		if npc.is_child:
+			npc.sync_student_outfit_and_backpack(hr)
 		if int(goal.get("volleyball_team", -1)) >= 0:
 			_vball_players.append(npc)
 
@@ -279,7 +285,7 @@ func _resolve_garrison_override(npc: IslandNPC, idx: int, hr: float, _radar_shif
 				]
 				return _outdoor(combat_pts[m_idx % combat_pts.size()], 0.0, "salute", "idle", "rifle", 1.8, "run")
 			elif grp == "military":
-				return _indoor("hq_command", "briefing_%d" % (1 + idx % 4), "type_radar", "talk_pair", "clipboard", "clipboard", Vector3(0.0, 2.52, -204.5))
+				return _indoor("hq_command", "briefing_%d" % (1 + idx % 4), "type_console", "sit_talk", "clipboard", "clipboard", Vector3(0.0, 2.52, -204.5))
 		"flag_parade":
 			# All garrison & officers assemble in crisp ranks at Sovereignty Monument Plaza!
 			if npc.is_military:
@@ -330,7 +336,7 @@ func _resolve_garrison_override(npc: IslandNPC, idx: int, hr: float, _radar_shif
 				elif id == "vis_2":
 					return _indoor("library_hall", "stage_singer", "wave", "talk_pair", "none", "none", Vector3(-206.4, 2.52, -218.0))
 				elif grp == "military" or grp == "visitor" or id == "mar_1" or id == "mar_2":
-					return _indoor("library_hall", "audience_%d" % (1 + (idx % 4)), "sit_chair", "wave", "none", "none", Vector3(-206.4, 2.52, -218.0))
+					return _indoor("library_hall", "audience_%d" % (1 + (idx % 4)), "sit_chair", "sit_talk", "none", "none", Vector3(-206.4, 2.52, -218.0))
 	return {}
 
 
@@ -497,7 +503,7 @@ func _resolve_goal_for_npc(npc: IslandNPC, idx: int, phase: String, radar_shift:
 			"sub_1":
 				return _indoor("submarine_interior", "torpedo_bay", "examine_med", "patrol_talk", "clipboard", "wrench", Vector3(68.0, 2.52, -26.0))
 			"sub_2":
-				return _indoor("submarine_interior", "sub_cic_helm", "type_radar", "type_radar", "none", "none", Vector3(68.0, 2.52, -26.0))
+				return _indoor("submarine_interior", "sub_cic_helm", "type_console", "type_console", "none", "none", Vector3(68.0, 2.52, -26.0))
 			"sub_3":
 				return _indoor("submarine_interior", "sub_cic_sonar", "examine_med", "patrol_talk", "clipboard", "clipboard", Vector3(68.0, 2.52, -26.0))
 			"sub_4":
@@ -520,7 +526,7 @@ func _resolve_goal_for_npc(npc: IslandNPC, idx: int, phase: String, radar_shift:
 			console_slot = "radar_console_1" if id.ends_with("a") else "radar_console_3"
 
 		if my_shift == radar_shift:
-			return _indoor("radar_ops", console_slot, "type_radar", "idle", "none", "clipboard", Vector3(-64.0, 2.52, -217.0))
+			return _indoor("radar_ops", console_slot, "type_console", "sit_chair", "none", "clipboard", Vector3(-64.0, 2.52, -217.0))
 
 		# Off-duty Radar Ops join island life!
 		match phase:
@@ -534,8 +540,8 @@ func _resolve_goal_for_npc(npc: IslandNPC, idx: int, phase: String, radar_shift:
 				return _outdoor(Vector3(-25.0 + float(idx % 3) * 2.4, 2.52, -147.0), -0.3, "wave", "idle", "none")
 			"cultural_night":
 				if id == "radar_s2b":
-					return _indoor("library_hall", "audience_1", "sit_chair", "wave", "none", "none", Vector3(-206.4, 2.52, -218.0))
-				return _indoor("town_cafe", "table_2", "drink_tea", "talk_pair", "tea_cup", "tea_cup", Vector3(-208.2, 2.52, -172.0))
+					return _indoor("library_hall", "audience_1", "sit_chair", "sit_talk", "none", "none", Vector3(-206.4, 2.52, -218.0))
+				return _indoor("town_cafe", "table_2", "drink_tea", "sit_talk", "tea_cup", "tea_cup", Vector3(-208.2, 2.52, -172.0))
 			"noon_lunch":
 				return _indoor("marine_barracks", "seat_%d" % (1 + (idx % 6)), "eat_meal", "sit_chair", "none", "none", Vector3(196.0, 2.52, -216.6))
 			"night_watch":
@@ -568,7 +574,7 @@ func _resolve_goal_for_npc(npc: IslandNPC, idx: int, phase: String, radar_shift:
 				elif post_idx == 2:
 					return _outdoor(Vector3(172.0, 2.48, -188.0), 0.4, "pushup", "march", "none", 2.0)
 				else:
-					return _indoor("marine_barracks", "duty_desk", "talk_pair", "idle", "clipboard", "clipboard", Vector3(196.0, 2.52, -216.6))
+					return _indoor("marine_barracks", "duty_desk", "type_console", "sit_talk", "clipboard", "clipboard", Vector3(196.0, 2.52, -216.6))
 			"noon_lunch":
 				return _indoor("marine_barracks", "seat_%d" % (1 + post_idx), "eat_meal", "sit_chair", "none", "none", Vector3(196.0, 2.52, -216.6))
 			"afternoon_drill":
@@ -593,9 +599,9 @@ func _resolve_goal_for_npc(npc: IslandNPC, idx: int, phase: String, radar_shift:
 				return _loop_jog(3.9)
 			"cultural_night":
 				if post_idx == 0:
-					return _indoor("library_hall", "audience_2", "sit_chair", "wave", "none", "none", Vector3(-206.4, 2.52, -218.0))
+					return _indoor("library_hall", "audience_2", "sit_chair", "sit_talk", "none", "none", Vector3(-206.4, 2.52, -218.0))
 				elif post_idx == 1:
-					return _indoor("town_cafe", "table_3", "drink_tea", "talk_pair", "tea_cup", "tea_cup", Vector3(-208.2, 2.52, -172.0))
+					return _indoor("town_cafe", "table_3", "drink_tea", "sit_talk", "tea_cup", "tea_cup", Vector3(-208.2, 2.52, -172.0))
 				return _outdoor(Vector3(14.0 + float(post_idx) * 4.5, 2.52, -130.0), 0.0, "idle", "talk_pair", "none", 3.5)
 			_:
 				return _indoor("marine_barracks", "bunk_%d" % (1 + post_idx), "sleep_lie", "sleep_lie", "none", "none", Vector3(196.0, 2.52, -216.6))
@@ -621,17 +627,17 @@ func _resolve_goal_for_npc(npc: IslandNPC, idx: int, phase: String, radar_shift:
 					"cultural_night":
 						return _indoor("commander_office", "chief_of_staff_stand", "idle", "talk_pair", "clipboard", "clipboard", Vector3(14.0, 2.52, -206.6))
 					_:
-						return _indoor("hq_command", "briefing_1", "idle", "type_radar", "clipboard", "none", Vector3(0.0, 2.52, -204.5))
+						return _indoor("hq_command", "briefing_1", "sit_talk", "type_console", "clipboard", "none", Vector3(0.0, 2.52, -204.5))
 			"cmd_pol":
 				match phase:
 					"dawn_jog": return _loop_jog(3.6)
 					"flag_ceremony": return _plaza_ceremony(-3.2, -138.5)
 					"morning_work", "hq561_morning":
-						return _indoor("hq_command", "briefing_2", "talk_pair", "idle", "clipboard", "clipboard", Vector3(0.0, 2.52, -204.5))
+						return _indoor("hq_command", "briefing_2", "sit_talk", "read_book", "clipboard", "clipboard", Vector3(0.0, 2.52, -204.5))
 					"noon_lunch":
 						return _indoor("hq_command", "briefing_2", "eat_meal", "sit_chair", "none", "none", Vector3(0.0, 2.52, -204.5))
 					"cultural_night":
-						return _indoor("library_hall", "audience_1", "sit_chair", "wave", "none", "none", Vector3(-206.4, 2.52, -218.0))
+						return _indoor("library_hall", "audience_1", "sit_chair", "sit_talk", "none", "none", Vector3(-206.4, 2.52, -218.0))
 					"night_watch":
 						return _indoor("marine_barracks", "bunk_6", "sleep_lie", "sleep_lie", "none", "none", Vector3(196.0, 2.52, -216.6))
 					_:
@@ -640,18 +646,18 @@ func _resolve_goal_for_npc(npc: IslandNPC, idx: int, phase: String, radar_shift:
 				if phase == "flag_ceremony":
 					return _plaza_ceremony(6.2, -138.5)
 				elif phase == "hq561_morning":
-					return _indoor("commander_office", "briefing_guest_1", "talk_pair", "idle", "clipboard", "clipboard", Vector3(14.0, 2.52, -206.6))
-				return _indoor("hq_command", "briefing_3", "type_radar", "talk_pair", "clipboard", "clipboard", Vector3(0.0, 2.52, -204.5))
+					return _indoor("commander_office", "briefing_guest_1", "sit_talk", "sit_chair", "clipboard", "clipboard", Vector3(14.0, 2.52, -206.6))
+				return _indoor("hq_command", "briefing_3", "type_console", "sit_talk", "clipboard", "clipboard", Vector3(0.0, 2.52, -204.5))
 			_: # cmd_log
 				match phase:
 					"flag_ceremony":
 						# Lively from second 0 (06:45): Logistics Chief inspecting Naval Pier / Residence approach!
 						return _outdoor(Vector3(103.5, 2.52, -114.0), -0.6, "patrol_talk", "idle", "clipboard", 3.6)
 					"hq561_morning": return _outdoor(Vector3(-52.0, 2.85, -38.0), 0.0, "talk_pair", "idle", "clipboard", 3.2)
-					"morning_work": return _indoor("commander_office", "briefing_guest_2", "talk_pair", "idle", "clipboard", "clipboard", Vector3(14.0, 2.52, -206.6))
+					"morning_work": return _indoor("commander_office", "briefing_guest_2", "sit_talk", "sit_chair", "clipboard", "clipboard", Vector3(14.0, 2.52, -206.6))
 					"fleet_return": return _outdoor(Vector3(-92.0, 2.48, -242.0), 0.5, "idle", "talk_pair", "clipboard", 3.0)
-					"night_watch": return _indoor("hq_command", "briefing_4", "idle", "sit_chair", "clipboard", "none", Vector3(0.0, 2.52, -204.5))
-					_: return _indoor("hq_command", "briefing_4", "talk_pair", "idle", "clipboard", "clipboard", Vector3(0.0, 2.52, -204.5))
+					"night_watch": return _indoor("hq_command", "briefing_4", "sit_chair", "read_book", "clipboard", "none", Vector3(0.0, 2.52, -204.5))
+					_: return _indoor("hq_command", "briefing_4", "sit_talk", "read_book", "clipboard", "clipboard", Vector3(0.0, 2.52, -204.5))
 
 	# 4. AVIATION, METEO & MAINLAND TERMINAL (6 Staff)
 	if grp == "aviation":
@@ -663,7 +669,7 @@ func _resolve_goal_for_npc(npc: IslandNPC, idx: int, phase: String, radar_shift:
 					"morning_work", "hq561_morning", "afternoon_drill", "fleet_return":
 						return _outdoor(Vector3(119.0, 2.52, -258.0), -0.8, "idle", "talk_pair", "clipboard", 3.2)
 					"sports_sunset": return _outdoor(Vector3(122.0, 2.52, -255.0), -1.0, "idle", "wave", "clipboard", 2.8)
-					_: return _indoor("hq_command", "briefing_4", "sit_chair", "idle", "clipboard", "none", Vector3(0.0, 2.52, -204.5))
+					_: return _indoor("hq_command", "briefing_4", "sit_chair", "read_book", "clipboard", "none", Vector3(0.0, 2.52, -204.5))
 			"av_2":
 				match phase:
 					"dawn_jog": return _loop_jog(4.0)
@@ -679,20 +685,20 @@ func _resolve_goal_for_npc(npc: IslandNPC, idx: int, phase: String, radar_shift:
 				match phase:
 					"flag_ceremony": return _plaza_ceremony(-11.0, -136.0)
 					"cultural_night": return _indoor("library_hall", "reading_table", "read_book", "sit_chair", "book", "book", Vector3(-206.4, 2.52, -218.0))
-					"night_watch": return _indoor("meteo_station", "meteo_barograph", "idle", "sit_chair", "clipboard", "none", Vector3(-174.0, 2.52, -250.4))
-					_: return _indoor("meteo_station", "meteo_barograph", "type_radar", "idle", "clipboard", "clipboard", Vector3(-174.0, 2.52, -250.4))
+					"night_watch": return _indoor("meteo_station", "meteo_barograph", "sit_chair", "read_book", "clipboard", "none", Vector3(-174.0, 2.52, -250.4))
+					_: return _indoor("meteo_station", "meteo_barograph", "type_console", "read_book", "clipboard", "clipboard", Vector3(-174.0, 2.52, -250.4))
 			"met_2":
 				match phase:
 					"dawn_jog": return _outdoor(Vector3(-168.0, 2.48, -248.0), 0.2, "idle", "talk_pair", "clipboard", 3.0)
 					"sports_sunset": return _outdoor(Vector3(-148.0, 2.48, -242.0), 0.8, "idle", "wave", "none", 3.5)
-					"cultural_night": return _indoor("town_cafe", "table_1", "drink_tea", "talk_pair", "tea_cup", "tea_cup", Vector3(-208.2, 2.52, -172.0))
+					"cultural_night": return _indoor("town_cafe", "table_1", "drink_tea", "sit_talk", "tea_cup", "tea_cup", Vector3(-208.2, 2.52, -172.0))
 					"night_watch": return _indoor("guest_house", "sleep_1", "sleep_lie", "sleep_lie", "none", "none", Vector3(-31.8, 2.52, -172.0))
-					_: return _indoor("meteo_station", "meteo_radio", "type_radar", "talk_pair", "clipboard", "none", Vector3(-174.0, 2.52, -250.4))
+					_: return _indoor("meteo_station", "meteo_radio", "type_console", "sit_talk", "clipboard", "none", Vector3(-174.0, 2.52, -250.4))
 			"term_1":
 				match phase:
 					"hq561_morning": return _outdoor(Vector3(-58.0, 2.85, -35.0), PI, "wave", "talk_pair", "clipboard", 2.5)
-					"night_watch": return _indoor("guest_house", "reception", "sit_chair", "idle", "clipboard", "none", Vector3(-31.8, 2.52, -172.0))
-					_: return _indoor("mainland_terminal", "ticket_desk", "type_radar", "talk_pair", "clipboard", "clipboard", Vector3(-56.0, 2.85, -36.0))
+					"night_watch": return _indoor("guest_house", "reception", "sit_chair", "read_book", "clipboard", "none", Vector3(-31.8, 2.52, -172.0))
+					_: return _indoor("mainland_terminal", "ticket_desk", "type_console", "sit_talk", "clipboard", "clipboard", Vector3(-56.0, 2.85, -36.0))
 			_: # term_2 postal courier
 				match phase:
 					"hq561_morning": return _outdoor(Vector3(-54.0, 2.85, -42.0), 0.2, "talk_pair", "idle", "clipboard", 3.0)
@@ -707,11 +713,11 @@ func _resolve_goal_for_npc(npc: IslandNPC, idx: int, phase: String, radar_shift:
 			"dawn_jog", "flag_ceremony":
 				if v_idx < 2:
 					return _plaza_ceremony(-12.0 + float(v_idx) * 2.6, -129.0)
-				return _indoor("guest_house", "sit_tea", "drink_tea", "talk_pair", "tea_cup", "tea_cup", Vector3(-31.8, 2.52, -172.0))
+				return _indoor("guest_house", "sit_tea", "drink_tea", "sit_talk", "tea_cup", "tea_cup", Vector3(-31.8, 2.52, -172.0))
 			"morning_work":
 				var w_slots := ["wait_1", "wait_2", "wait_3", "sit_tea"]
 				if v_idx < 3:
-					return _indoor("mainland_terminal", w_slots[v_idx], "sit_chair", "talk_pair", "book", "none", Vector3(-56.0, 2.85, -36.0))
+					return _indoor("mainland_terminal", w_slots[v_idx], "sit_chair", "sit_talk", "book", "none", Vector3(-56.0, 2.85, -36.0))
 				return _indoor("guest_house", "sit_tea", "drink_tea", "read_book", "tea_cup", "book", Vector3(-31.8, 2.52, -172.0))
 			"hq561_morning":
 				# 08:30 HQ-561 arrives -> visitors tour Sovereignty Monument, Pagoda & Town!
@@ -723,7 +729,7 @@ func _resolve_goal_for_npc(npc: IslandNPC, idx: int, phase: String, radar_shift:
 				]
 				return _outdoor(tour_pts[v_idx], 0.0, "talk_pair", "wave", "clipboard" if v_idx == 0 else "none", 3.5)
 			"noon_lunch":
-				return _indoor("guest_house", "sit_tea" if v_idx < 2 else "reception", "eat_meal", "talk_pair", "none", "tea_cup", Vector3(-31.8, 2.52, -172.0))
+				return _indoor("guest_house", "sit_tea" if v_idx < 2 else "reception", "eat_meal", "sit_talk", "none", "tea_cup", Vector3(-31.8, 2.52, -172.0))
 			"afternoon_drill", "fleet_return":
 				var pm_pts := [
 					Vector3(4.0, 2.52, -132.0),
@@ -739,13 +745,15 @@ func _resolve_goal_for_npc(npc: IslandNPC, idx: int, phase: String, radar_shift:
 				if v_idx == 1:
 					return _indoor("library_hall", "stage_singer", "wave", "talk_pair", "none", "none", Vector3(-206.4, 2.52, -218.0))
 				elif v_idx == 0:
-					return _indoor("library_hall", "audience_3", "sit_chair", "wave", "clipboard", "none", Vector3(-206.4, 2.52, -218.0))
+					return _indoor("library_hall", "audience_3", "sit_chair", "sit_talk", "clipboard", "none", Vector3(-206.4, 2.52, -218.0))
 				elif v_idx == 2:
-					return _indoor("library_hall", "audience_4", "sit_chair", "wave", "none", "none", Vector3(-206.4, 2.52, -218.0))
+					return _indoor("library_hall", "audience_4", "sit_chair", "sit_talk", "none", "none", Vector3(-206.4, 2.52, -218.0))
 				return _outdoor(Vector3(106.0, 2.48, -124.0), -1.2, "idle", "wave", "none", 3.2) # Admiring night Bang Vuong!
 			_:
 				var sleep_slots := ["sleep_1", "sleep_2", "sit_tea", "reception"]
-				return _indoor("guest_house", sleep_slots[v_idx], "sleep_lie" if v_idx < 2 else "sit_chair", "sleep_lie", "none", "none", Vector3(-31.8, 2.52, -172.0))
+				if v_idx < 2:
+					return _indoor("guest_house", sleep_slots[v_idx], "sleep_lie", "sleep_lie", "none", "none", Vector3(-31.8, 2.52, -172.0))
+				return _indoor("guest_house", sleep_slots[v_idx], "sit_chair", "drink_tea", "none", "tea_cup", Vector3(-31.8, 2.52, -172.0))
 
 	# 6. 8 FISHING LOCK FISHERMEN (Ngư dân Âu Tàu)
 	if grp == "fisherman":
@@ -762,8 +770,8 @@ func _resolve_goal_for_npc(npc: IslandNPC, idx: int, phase: String, radar_shift:
 					return _indoor("seafood_house", "crate_sort", "sort_fish", "patrol_talk", "fish_tray", "fish_tray", Vector3(-174.0, 2.65, -120.2))
 				elif f_idx == 6:
 					if phase == "morning_work" or phase == "hq561_morning":
-						return _indoor("medical_clinic", "bed_1", "sit_chair", "talk_pair", "none", "none", Vector3(-134.8, 2.52, -168.0))
-					return _indoor("town_cafe", "table_1", "drink_tea", "talk_pair", "tea_cup", "tea_cup", Vector3(-208.2, 2.52, -172.0))
+						return _indoor("medical_clinic", "bed_1", "sit_chair", "sit_talk", "none", "none", Vector3(-134.8, 2.52, -168.0))
+					return _indoor("town_cafe", "table_1", "drink_tea", "sit_talk", "tea_cup", "tea_cup", Vector3(-208.2, 2.52, -172.0))
 				else:
 					return _outdoor(Vector3(-184.0, 2.65, -125.0), PI, "repair_weld", "idle", "wrench", 3.2)
 			"fleet_return":
@@ -773,23 +781,23 @@ func _resolve_goal_for_npc(npc: IslandNPC, idx: int, phase: String, radar_shift:
 				elif f_idx == 1:
 					return _indoor("seafood_house", "crate_sort", "sort_fish", "idle", "fish_tray", "fish_tray", Vector3(-174.0, 2.65, -120.2))
 				elif f_idx == 2:
-					return _indoor("seafood_house", "fisherman_chat", "talk_pair", "drink_tea", "tea_cup", "tea_cup", Vector3(-174.0, 2.65, -120.2))
+					return _indoor("seafood_house", "fisherman_chat", "sit_talk", "drink_tea", "tea_cup", "tea_cup", Vector3(-174.0, 2.65, -120.2))
 				return _outdoor(Vector3(-208.0 + float(f_idx - 3) * 9.0, 2.65, -124.5), 0.0, "patrol_talk", "sort_fish", "fish_tray", 3.5)
 			"sports_sunset":
 				if f_idx == 0:
 					return _vball(1, 5)
 				elif f_idx < 4:
-					return _indoor("town_cafe", "table_%d" % (1 + (f_idx % 3)), "drink_tea", "talk_pair", "tea_cup", "tea_cup", Vector3(-208.2, 2.52, -172.0))
+					return _indoor("town_cafe", "table_%d" % (1 + (f_idx % 3)), "drink_tea", "sit_talk", "tea_cup", "tea_cup", Vector3(-208.2, 2.52, -172.0))
 				return _outdoor(Vector3(-196.0 + float(f_idx - 4) * 6.5, 2.65, -132.0), 0.0, "talk_pair", "idle", "none", 3.5)
 			"cultural_night":
 				if f_idx < 2:
-					return _indoor("town_cafe", "table_%d" % (1 + f_idx), "drink_tea", "talk_pair", "tea_cup", "tea_cup", Vector3(-208.2, 2.52, -172.0))
+					return _indoor("town_cafe", "table_%d" % (1 + f_idx), "drink_tea", "sit_talk", "tea_cup", "tea_cup", Vector3(-208.2, 2.52, -172.0))
 				elif f_idx == 2:
-					return _indoor("library_hall", "audience_2", "sit_chair", "wave", "none", "none", Vector3(-206.4, 2.52, -218.0))
+					return _indoor("library_hall", "audience_2", "sit_chair", "sit_talk", "none", "none", Vector3(-206.4, 2.52, -218.0))
 				return _outdoor(Vector3(-188.0 + float(f_idx) * 3.8, 2.65, -130.0), 0.0, "idle", "talk_pair", "none", 3.0)
 			_:
 				if f_idx < 2:
-					return _indoor("seafood_house", "fisherman_chat", "sit_chair", "sleep_lie", "none", "none", Vector3(-174.0, 2.65, -120.2))
+					return _indoor("seafood_house", "fisherman_chat", "sit_chair", "drink_tea", "none", "tea_cup", Vector3(-174.0, 2.65, -120.2))
 				return {"mode": "offshore", "pos": Vector3(-190.0, 2.65, -124.0), "activity": "sleep_lie", "prop": "none"}
 
 	# 7. PUBLIC SERVICES: MEDICAL CLINIC, SCHOOL, LIBRARY/GUITARIST, CAFE
@@ -797,28 +805,28 @@ func _resolve_goal_for_npc(npc: IslandNPC, idx: int, phase: String, radar_shift:
 		if id == "med_doc":
 			match phase:
 				"flag_ceremony": return _plaza_ceremony(-10.0, -136.0)
-				"cultural_night": return _indoor("town_cafe", "table_2", "drink_tea", "talk_pair", "tea_cup", "tea_cup", Vector3(-208.2, 2.52, -172.0))
+				"cultural_night": return _indoor("town_cafe", "table_2", "drink_tea", "sit_talk", "tea_cup", "tea_cup", Vector3(-208.2, 2.52, -172.0))
 				"night_watch": return _indoor("medical_clinic", "doctor_desk", "read_book", "sit_chair", "book", "stethoscope", Vector3(-134.8, 2.52, -168.0))
-				_: return _indoor("medical_clinic", "doctor_desk", "examine_med", "talk_pair", "stethoscope", "clipboard", Vector3(-134.8, 2.52, -168.0))
+				_: return _indoor("medical_clinic", "doctor_desk", "read_book", "sit_talk", "stethoscope", "clipboard", Vector3(-134.8, 2.52, -168.0))
 		else: # med_nurse
 			match phase:
 				"dawn_jog": return _outdoor(Vector3(-126.0, 2.48, -168.0), 0.5, "water_garden", "idle", "watering_can", 2.8)
-				"cultural_night": return _indoor("library_hall", "audience_3", "sit_chair", "wave", "none", "none", Vector3(-206.4, 2.52, -218.0))
-				"night_watch": return _indoor("medical_clinic", "bed_2", "sleep_lie", "sit_chair", "none", "none", Vector3(-134.8, 2.52, -168.0))
+				"cultural_night": return _indoor("library_hall", "audience_3", "sit_chair", "sit_talk", "none", "none", Vector3(-206.4, 2.52, -218.0))
+				"night_watch": return _indoor("medical_clinic", "bed_2", "sleep_lie", "sleep_lie", "none", "none", Vector3(-134.8, 2.52, -168.0))
 				_: return _indoor("medical_clinic", "pharmacy", "examine_med", "idle", "clipboard", "none", Vector3(-134.8, 2.52, -168.0))
 
 	if grp == "school":
 		if id == "sch_teacher":
 			match phase:
-				"dawn_jog": return _outdoor(Vector3(-142.0, 2.48, -226.0), 0.0, "idle", "read_book", "book", 2.5)
+				"dawn_jog": return _outdoor(Vector3(-142.0, 2.48, -226.0), 0.0, "idle", "patrol_talk", "book", 2.5)
 				"flag_ceremony": return _plaza_ceremony(-16.0, -136.0)
 				"morning_work", "hq561_morning":
-					return _indoor("school", "teacher", "talk_pair", "read_book", "book", "clipboard", Vector3(-142.0, 2.52, -230.0))
-				"noon_lunch": return _indoor("civilian_house_2", "eat_dinner", "eat_meal", "talk_pair", "none", "none", Vector3(-124.0, 2.48, -210.4))
+					return _indoor("school", "teacher", "talk_pair", "patrol_talk", "book", "clipboard", Vector3(-142.0, 2.52, -230.0))
+				"noon_lunch": return _indoor("civilian_house_2", "eat_dinner", "eat_meal", "sit_talk", "none", "none", Vector3(-124.0, 2.48, -210.4))
 				"afternoon_drill", "fleet_return":
-					return _indoor("school", "teacher", "read_book", "idle", "book", "book", Vector3(-142.0, 2.52, -230.0))
+					return _indoor("school", "teacher", "patrol_talk", "idle", "book", "book", Vector3(-142.0, 2.52, -230.0))
 				"sports_sunset": return _outdoor(Vector3(-140.0, 2.48, -220.0), 0.0, "talk_pair", "wave", "book", 3.0)
-				"cultural_night": return _indoor("library_hall", "reading_table", "read_book", "talk_pair", "book", "book", Vector3(-206.4, 2.52, -218.0))
+				"cultural_night": return _indoor("library_hall", "reading_table", "read_book", "sit_talk", "book", "book", Vector3(-206.4, 2.52, -218.0))
 				_: return _indoor("civilian_house_2", "sleep", "sleep_lie", "sleep_lie", "none", "none", Vector3(-124.0, 2.48, -210.4))
 		else:
 			# 6 Primary School Students (`stu_1..6` -> `civilian_house_1..6` & `school` `desk_1..6`)
@@ -854,12 +862,12 @@ func _resolve_goal_for_npc(npc: IslandNPC, idx: int, phase: String, radar_shift:
 				"night_watch":
 					return _indoor("marine_barracks", "bunk_12", "sleep_lie", "sleep_lie", "none", "none", Vector3(196.0, 2.52, -216.6))
 				_:
-					return _indoor("library_hall", "reading_table", "read_book", "play_guitar", "book", "guitar", Vector3(-206.4, 2.52, -218.0))
+					return _indoor("library_hall", "reading_table", "read_book", "sit_talk", "book", "book", Vector3(-206.4, 2.52, -218.0))
 		else: # cafe_owner
 			match phase:
 				"dawn_jog": return _outdoor(Vector3(-204.0, 2.48, -172.0), 1.5, "water_garden", "idle", "watering_can", 2.5)
 				"night_watch": return _indoor("civilian_house_4", "sleep", "sleep_lie", "sleep_lie", "none", "none", _get_door_return_pos("civilian_house_4"))
-				_: return _indoor("town_cafe", "barista", "drink_tea", "talk_pair", "tea_cup", "tea_cup", Vector3(-208.2, 2.52, -172.0))
+				_: return _indoor("town_cafe", "barista", "cook_stir", "talk_pair", "tea_cup", "tea_cup", Vector3(-208.2, 2.52, -172.0))
 
 	# 8. 6 TOWN FAMILIES + PAGODA MONK (Stands peacefully praying in front of Chùa Trường Sa Lớn — NO invisible chair!)
 	if id == "pagoda_monk":
@@ -893,10 +901,10 @@ func _resolve_goal_for_npc(npc: IslandNPC, idx: int, phase: String, radar_shift:
 			else:
 				return _outdoor(Vector3(-186.0 + float(c_num) * 2.5, 2.48, -192.0), 0.0, "talk_pair", "idle", "none", 3.5)
 		"noon_lunch":
-			return _indoor(my_house, "eat_dinner", "eat_meal", "talk_pair", "none", "tea_cup", my_door)
+			return _indoor(my_house, "eat_dinner", "eat_meal", "sit_talk", "none", "tea_cup", my_door)
 		"afternoon_drill", "fleet_return":
 			if c_num == 2 or c_num == 6:
-				return _indoor("town_cafe", "table_%d" % (1 + (c_num % 3)), "drink_tea", "talk_pair", "tea_cup", "tea_cup", Vector3(-208.2, 2.52, -172.0))
+				return _indoor("town_cafe", "table_%d" % (1 + (c_num % 3)), "drink_tea", "sit_talk", "tea_cup", "tea_cup", Vector3(-208.2, 2.52, -172.0))
 			return _outdoor(Vector3(-130.0 - float(c_num) * 7.5, 2.48, -196.0), 0.4, "talk_pair", "idle", "watering_can" if c_num == 4 else "none", 3.8)
 		"sports_sunset":
 			if c_num == 1:
@@ -906,9 +914,9 @@ func _resolve_goal_for_npc(npc: IslandNPC, idx: int, phase: String, radar_shift:
 			return _outdoor(Vector3(-90.0 - float(c_num) * 8.0, 2.48, -174.0), 0.0, "talk_pair", "wave", "none", 4.0)
 		"cultural_night":
 			if c_num == 1 or c_num == 2 or c_num == 6:
-				return _indoor(my_house, "watch_tv", "sit_chair", "talk_pair", "tea_cup", "none", my_door)
+				return _indoor(my_house, "watch_tv", "sit_chair", "sit_talk", "tea_cup", "none", my_door)
 			elif c_num == 3:
-				return _indoor("library_hall", "audience_4", "sit_chair", "wave", "none", "none", Vector3(-206.4, 2.52, -218.0))
+				return _indoor("library_hall", "audience_4", "sit_chair", "sit_talk", "none", "none", Vector3(-206.4, 2.52, -218.0))
 			# Evening walk admiring night-blooming Hoa Bang Vuong!
 			return _outdoor(Vector3(-34.0 + float(c_num) * 8.0, 2.52, -134.0), 0.0, "idle", "talk_pair", "none", 4.0)
 		_:
@@ -1045,13 +1053,21 @@ func _spawn_all_56_npcs() -> void:
 	var pal_fem_sky := _make_palette("civilian", Color(0.46, 0.72, 0.92), Color(0.18, 0.24, 0.36), Color(0.86, 0.72, 0.32), "hair_bun", Color.WHITE, true, false, "female_adult", "medium")
 	var pal_fem_amber := _make_palette("ao_dai", Color(0.92, 0.74, 0.36), Color(0.22, 0.24, 0.30), Color(0.86, 0.24, 0.22), "none", Color.WHITE, true, false, "female_adult", "medium")
 
-	# Distinct Primary-School Child Palettes (White shirt + Red Pioneer Scarf + Colorful 3D Backpacks + Girl Pigtails!)
+	# Distinct Primary-School Child Palettes (06:15-11:30 School Uniform: White shirt + Red Pioneer Scarf + Navy Trousers/Skirt)
 	var pal_stu_boy1 := _make_palette("school_student", Color.WHITE, Color(0.14, 0.24, 0.48), Color(0.16, 0.32, 0.62), "none", Color.WHITE, true, true, "child", "child", Color(0.18, 0.46, 0.84))
 	var pal_stu_girl1 := _make_palette("school_student", Color.WHITE, Color(0.14, 0.24, 0.48), Color(0.86, 0.22, 0.26), "pigtails", Color.WHITE, true, true, "child", "child", Color(0.88, 0.28, 0.38))
 	var pal_stu_boy2 := _make_palette("school_student", Color.WHITE, Color(0.14, 0.24, 0.48), Color(0.18, 0.56, 0.34), "none", Color.WHITE, true, true, "child", "child", Color(0.20, 0.66, 0.38))
 	var pal_stu_girl2 := _make_palette("school_student", Color.WHITE, Color(0.14, 0.24, 0.48), Color(0.92, 0.56, 0.18), "pigtails", Color.WHITE, true, true, "child", "child", Color(0.94, 0.46, 0.58))
 	var pal_stu_boy3 := _make_palette("school_student", Color.WHITE, Color(0.14, 0.24, 0.48), Color(0.88, 0.68, 0.16), "none", Color.WHITE, true, true, "child", "child", Color(0.94, 0.72, 0.18))
 	var pal_stu_girl3 := _make_palette("school_student", Color.WHITE, Color(0.14, 0.24, 0.48), Color(0.24, 0.64, 0.78), "pigtails", Color.WHITE, true, true, "child", "child", Color(0.28, 0.72, 0.86))
+
+	# Casual Home/After-School Child Palettes (< 06:15 & >= 11:30: Bright Kids T-shirts / Sailor Stripes + Sporty Shorts, NO Red Scarf!)
+	var pal_stu_casual1 := _make_palette("sailor_stripe", Color.WHITE, Color(0.16, 0.34, 0.54), Color(0.18, 0.46, 0.80), "none", Color.WHITE, true, true, "child", "child", Color(0.18, 0.46, 0.84))
+	var pal_stu_casual2 := _make_palette("civilian", Color(0.96, 0.62, 0.76), Color(0.24, 0.38, 0.62), Color(0.94, 0.38, 0.54), "pigtails", Color.WHITE, true, true, "child", "child", Color(0.88, 0.28, 0.38))
+	var pal_stu_casual3 := _make_palette("civilian", Color(0.98, 0.82, 0.30), Color(0.16, 0.40, 0.44), Color(0.92, 0.62, 0.14), "none", Color.WHITE, true, true, "child", "child", Color(0.20, 0.66, 0.38))
+	var pal_stu_casual4 := _make_palette("civilian", Color(0.96, 0.58, 0.32), Color(0.18, 0.28, 0.46), Color(0.94, 0.48, 0.22), "pigtails", Color.WHITE, true, true, "child", "child", Color(0.94, 0.46, 0.58))
+	var pal_stu_casual5 := _make_palette("civilian", Color(0.42, 0.78, 0.96), Color(0.38, 0.40, 0.30), Color(0.22, 0.62, 0.88), "none", Color.WHITE, true, true, "child", "child", Color(0.94, 0.72, 0.18))
+	var pal_stu_casual6 := _make_palette("civilian", Color(0.56, 0.88, 0.70), Color(0.30, 0.28, 0.50), Color(0.28, 0.74, 0.56), "pigtails", Color.WHITE, true, true, "child", "child", Color(0.28, 0.72, 0.86))
 
 	# Distinct Male Civilian & Visitor Palettes
 	var pal_civ_a := _make_palette("civilian", Color(0.28, 0.58, 0.44), Color(0.30, 0.34, 0.40), Color(0.42, 0.28, 0.16), "none", Color.WHITE, true, false, "male_adult", "tanned")
@@ -1060,100 +1076,100 @@ func _spawn_all_56_npcs() -> void:
 
 	var roster: Array[Dictionary] = [
 		# --- 1. Command & Staff (4) ---
-		{"id": "cmd_cos", "name": "Thiếu tá Nguyễn Quang Hùng", "role": "Tham mưu trưởng Đảo", "group": "military", "military": true, "home": "hq_command", "work": "commander_office", "slot": "chief_of_staff_stand", "appearance": pal_officer_white, "area_report": "Khu Sở Chỉ Huy & Quân Cảng vận hành 100%, biên đội SSN-189 và tàu mặt nước sẵn sàng nhận lệnh!", "dialogues": PackedStringArray(["Báo cáo Đảo Trưởng! Toàn đảo duy trì trực SSCĐ cấp 1, biên đội tàu neo đậu an toàn!", "Mời Đảo Trưởng kiểm tra bản đồ tác chiến và điện mật Vùng 4 trên bàn làm việc!"])},
-		{"id": "cmd_pol", "name": "Trung tá Trần Văn Bình", "role": "Chính trị viên Đảo", "group": "military", "military": true, "home": "marine_barracks", "work": "hq_command", "slot": "briefing_2", "appearance": pal_officer_white, "area_report": "Tinh thần cán bộ chiến sĩ & 6 hộ dân Thị trấn đạt mức rất cao, sẵn sàng Đêm Văn Nghệ tối nay!", "dialogues": PackedStringArray(["Tinh thần quân và dân trên đảo rất phấn khởi, Đảo Trưởng ạ!", "Tối nay 18h30 có Đêm Văn Nghệ giao lưu đất liền tại Nhà Văn Hóa!"])},
-		{"id": "cmd_ops", "name": "Đại úy Lê Minh Tuấn", "role": "Trực ban Tác chiến", "group": "military", "military": true, "home": "hq_command", "work": "hq_command", "slot": "briefing_3", "appearance": pal_officer_khaki, "area_report": "Kênh vô tuyến với Nhà Giàn DK1/15, Sinh Tồn và tàu ngầm SSN-189 thông suốt 24/24!", "dialogues": PackedStringArray(["Báo cáo Đảo Trưởng, sóng liên lạc với Nhà Giàn DK1/15 và tàu SSN-189 rất rõ nét!", "Mọi mục tiêu mặt nước và không phận đều trong tầm kiểm soát!"])},
+		{"id": "cmd_cos", "name": "Thiếu tá Nguyễn Quang Hùng", "role": "Tham mưu trưởng Đảo", "group": "military", "military": true, "home": "hq_command", "work": "commander_office", "slot": "chief_of_staff_stand", "appearance": pal_officer_white, "area_report": "Khu Sở Chỉ Huy & Quân Cảng vận hành 100%, biên đội SSN-189 và tàu mặt nước sẵn sàng nhận lệnh!", "dialogues": PackedStringArray(["Báo cáo Thủ Trưởng! Toàn đảo duy trì trực SSCĐ cấp 1, biên đội tàu neo đậu an toàn!", "Mời Thủ Trưởng kiểm tra bản đồ tác chiến và điện mật Vùng 4 trên bàn làm việc!"])},
+		{"id": "cmd_pol", "name": "Trung tá Trần Văn Bình", "role": "Chính trị viên Đảo", "group": "military", "military": true, "home": "marine_barracks", "work": "hq_command", "slot": "briefing_2", "appearance": pal_officer_white, "area_report": "Tinh thần cán bộ chiến sĩ & 6 hộ dân Thị trấn đạt mức rất cao, sẵn sàng Đêm Văn Nghệ tối nay!", "dialogues": PackedStringArray(["Tinh thần quân và dân trên đảo rất phấn khởi, Thủ Trưởng ạ!", "Tối nay 18h30 có Đêm Văn Nghệ giao lưu đất liền tại Nhà Văn Hóa!"])},
+		{"id": "cmd_ops", "name": "Đại úy Lê Minh Tuấn", "role": "Trực ban Tác chiến", "group": "military", "military": true, "home": "hq_command", "work": "hq_command", "slot": "briefing_3", "appearance": pal_officer_khaki, "area_report": "Kênh vô tuyến với Nhà Giàn DK1/15, Sinh Tồn và tàu ngầm SSN-189 thông suốt 24/24!", "dialogues": PackedStringArray(["Báo cáo Thủ Trưởng, sóng liên lạc với Nhà Giàn DK1/15 và tàu SSN-189 rất rõ nét!", "Mọi mục tiêu mặt nước và không phận đều trong tầm kiểm soát!"])},
 		{"id": "cmd_log", "name": "Đại úy Phạm Quốc Khánh", "role": "Chủ nhiệm Hậu cần", "group": "military", "military": true, "home": "hq_command", "work": "hq_command", "slot": "briefing_4", "appearance": pal_officer_khaki, "area_report": "Kho lương thực, rau xanh tăng gia & hệ thống lọc nước ngọt RO dự trữ đủ cho 90 ngày!", "dialogues": PackedStringArray(["Rau xanh vườn đảo và nguồn nước ngọt dự trữ đạt 100% chỉ tiêu tháng này!", "Chuyến tàu HQ-561 cập cảng sáng nay bổ sung đầy đủ quân nhu rồi ạ!"])},
 
 		# --- 2. Radar Ops 3 Shifts × 2 (6) ---
-		{"id": "radar_s1a", "name": "Thượng úy Đỗ Hoàng Nam", "role": "Trực Radar Ca 1 (00–08h)", "group": "radar", "military": true, "home": "marine_barracks", "work": "radar_ops", "slot": "radar_console_1", "appearance": pal_officer_khaki, "dialogues": PackedStringArray(["Báo cáo Đảo Trưởng! Ca trực đêm Radar quét 360° sạch mục tiêu lạ!", "Vòng quét PPI hiển thị rõ đường bay CASA-212 và tàu cá ngư dân ta!"])},
-		{"id": "radar_s1b", "name": "Trung sĩ Vũ Đình Hải", "role": "Trắc thủ Radar Ca 1", "group": "radar", "military": true, "home": "marine_barracks", "work": "radar_ops", "slot": "radar_console_2", "appearance": pal_sailor, "dialogues": PackedStringArray(["Thưa Đảo Trưởng, thiết bị máy hỏi – đáp hoạt động ổn định 100%!"])},
-		{"id": "radar_s2a", "name": "Trung úy Bùi Văn Long", "role": "Trực Radar Ca 2 (08–16h)", "group": "radar", "military": true, "home": "marine_barracks", "work": "radar_ops", "slot": "radar_console_1", "appearance": pal_officer_khaki, "dialogues": PackedStringArray(["Báo cáo Đảo Trưởng, tàu HQ-561 đang bám đúng luồng dẫn thủy vào Cảng Đất Liền!"])},
+		{"id": "radar_s1a", "name": "Thượng úy Đỗ Hoàng Nam", "role": "Trực Radar Ca 1 (00–08h)", "group": "radar", "military": true, "home": "marine_barracks", "work": "radar_ops", "slot": "radar_console_1", "appearance": pal_officer_khaki, "dialogues": PackedStringArray(["Báo cáo Thủ Trưởng! Ca trực đêm Radar quét 360° sạch mục tiêu lạ!", "Vòng quét PPI hiển thị rõ đường bay CASA-212 và tàu cá ngư dân ta!"])},
+		{"id": "radar_s1b", "name": "Trung sĩ Vũ Đình Hải", "role": "Trắc thủ Radar Ca 1", "group": "radar", "military": true, "home": "marine_barracks", "work": "radar_ops", "slot": "radar_console_2", "appearance": pal_sailor, "dialogues": PackedStringArray(["Thưa Thủ Trưởng, thiết bị máy hỏi – đáp hoạt động ổn định 100%!"])},
+		{"id": "radar_s2a", "name": "Trung úy Bùi Văn Long", "role": "Trực Radar Ca 2 (08–16h)", "group": "radar", "military": true, "home": "marine_barracks", "work": "radar_ops", "slot": "radar_console_1", "appearance": pal_officer_khaki, "dialogues": PackedStringArray(["Báo cáo Thủ Trưởng, tàu HQ-561 đang bám đúng luồng dẫn thủy vào Cảng Đất Liền!"])},
 		{"id": "radar_s2b", "name": "Hạ sĩ Ngô Quốc Bảo", "role": "Trắc thủ Radar Ca 2", "group": "radar", "military": true, "home": "marine_barracks", "work": "radar_ops", "slot": "radar_console_2", "appearance": pal_sailor, "dialogues": PackedStringArray(["Báo cáo Thủ trưởng! Hết ca 16h em xin phép ra sân bóng chuyền cùng anh em ạ!"])},
-		{"id": "radar_s3a", "name": "Thượng úy Nguyễn Tiến Dũng", "role": "Trực Radar Ca 3 (16–24h)", "group": "radar", "military": true, "home": "marine_barracks", "work": "radar_ops", "slot": "radar_console_1", "appearance": pal_officer_khaki, "dialogues": PackedStringArray(["Báo cáo Đảo Trưởng! Ca tối trực 100% quân số, theo dõi sát mọi hải trình ban đêm!"])},
-		{"id": "radar_s3b", "name": "Trung sĩ Hoàng Mạnh Cường", "role": "Trắc thủ Radar Ca 3", "group": "radar", "military": true, "home": "marine_barracks", "work": "radar_ops", "slot": "radar_console_3", "appearance": pal_sailor, "dialogues": PackedStringArray(["Báo cáo Đảo Trưởng, màn hình Sonar & Radar tầm xa đồng bộ hoàn hảo!"])},
+		{"id": "radar_s3a", "name": "Thượng úy Nguyễn Tiến Dũng", "role": "Trực Radar Ca 3 (16–24h)", "group": "radar", "military": true, "home": "marine_barracks", "work": "radar_ops", "slot": "radar_console_1", "appearance": pal_officer_khaki, "dialogues": PackedStringArray(["Báo cáo Thủ Trưởng! Ca tối trực 100% quân số, theo dõi sát mọi hải trình ban đêm!"])},
+		{"id": "radar_s3b", "name": "Trung sĩ Hoàng Mạnh Cường", "role": "Trắc thủ Radar Ca 3", "group": "radar", "military": true, "home": "marine_barracks", "work": "radar_ops", "slot": "radar_console_3", "appearance": pal_sailor, "dialogues": PackedStringArray(["Báo cáo Thủ Trưởng, màn hình Sonar & Radar tầm xa đồng bộ hoàn hảo!"])},
 
 		# --- 3. Brigade 147 Naval Infantry Marines (10) ---
-		{"id": "mar_1", "name": "Đại úy Trần Quốc Việt", "role": "Đại đội trưởng HQĐB 147", "group": "marine", "military": true, "home": "marine_barracks", "work": "marine_barracks", "appearance": pal_marine, "dialogues": PackedStringArray(["Báo cáo Đảo Trưởng! Lữ đoàn 147 sẵn sàng cơ động chiến đấu trong 3 phút!", "14h chiều nay đơn vị phối hợp diễn tập nâng bệ S-400 và Bastion-P!"])},
-		{"id": "mar_2", "name": "Thượng úy Lê Xuân Thành", "role": "Trung đội trưởng HQĐB", "group": "marine", "military": true, "home": "marine_barracks", "work": "marine_barracks", "appearance": pal_marine_deep, "dialogues": PackedStringArray(["Báo cáo Đảo Trưởng, anh em vượt tường 2m và rào kẽm gai đạt thành tích giỏi!"])},
-		{"id": "mar_3", "name": "Trung sĩ Nguyễn Văn Kiên", "role": "Chiến sĩ HQĐB 147", "group": "marine", "military": true, "home": "marine_barracks", "work": "marine_barracks", "appearance": pal_marine, "dialogues": PackedStringArray(["Báo cáo Đảo Trưởng! Ca gác đảm bảo tuyệt đối an toàn mục tiêu!"])},
+		{"id": "mar_1", "name": "Đại úy Trần Quốc Việt", "role": "Đại đội trưởng HQĐB 147", "group": "marine", "military": true, "home": "marine_barracks", "work": "marine_barracks", "appearance": pal_marine, "dialogues": PackedStringArray(["Báo cáo Thủ Trưởng! Lữ đoàn 147 sẵn sàng cơ động chiến đấu trong 3 phút!", "14h chiều nay đơn vị phối hợp diễn tập nâng bệ S-400 và Bastion-P!"])},
+		{"id": "mar_2", "name": "Thượng úy Lê Xuân Thành", "role": "Trung đội trưởng HQĐB", "group": "marine", "military": true, "home": "marine_barracks", "work": "marine_barracks", "appearance": pal_marine_deep, "dialogues": PackedStringArray(["Báo cáo Thủ Trưởng, anh em vượt tường 2m và rào kẽm gai đạt thành tích giỏi!"])},
+		{"id": "mar_3", "name": "Trung sĩ Nguyễn Văn Kiên", "role": "Chiến sĩ HQĐB 147", "group": "marine", "military": true, "home": "marine_barracks", "work": "marine_barracks", "appearance": pal_marine, "dialogues": PackedStringArray(["Báo cáo Thủ Trưởng! Ca gác đảm bảo tuyệt đối an toàn mục tiêu!"])},
 		{"id": "mar_4", "name": "Hạ sĩ Phạm Đức Mạnh", "role": "Xạ thủ S-400 / HQĐB", "group": "marine", "military": true, "home": "marine_barracks", "work": "marine_barracks", "appearance": pal_marine_deep, "dialogues": PackedStringArray(["Báo cáo Thủ trưởng! Chốt trực luôn giữ vững tay súng bảo vệ bầu trời đảo!"])},
-		{"id": "mar_5", "name": "Binh nhất Đặng Minh Hiếu", "role": "Kỹ thuật xe tăng PT-76", "group": "marine", "military": true, "home": "marine_barracks", "work": "marine_barracks", "appearance": pal_marine, "dialogues": PackedStringArray(["Báo cáo Đảo Trưởng, động cơ PT-76 và BTR-60PB vừa được bảo dưỡng chống hơi muối biển!"])},
+		{"id": "mar_5", "name": "Binh nhất Đặng Minh Hiếu", "role": "Kỹ thuật xe tăng PT-76", "group": "marine", "military": true, "home": "marine_barracks", "work": "marine_barracks", "appearance": pal_marine, "dialogues": PackedStringArray(["Báo cáo Thủ Trưởng, động cơ PT-76 và BTR-60PB vừa được bảo dưỡng chống hơi muối biển!"])},
 		{"id": "mar_6", "name": "Trung úy Hoàng Văn Lâm", "role": "Sĩ quan Bảo vệ Cột Mốc", "group": "marine", "military": true, "home": "marine_barracks", "work": "marine_barracks", "appearance": pal_marine, "dialogues": PackedStringArray(["Đứng gác bên Cột Mốc Chủ Quyền Trường Sa là niềm tự hào lớn nhất đời lính ạ!"])},
-		{"id": "mar_7", "name": "Thượng sĩ Vũ Quang Huy", "role": "Tiểu đội trưởng HQĐB", "group": "marine", "military": true, "home": "marine_barracks", "work": "marine_barracks", "appearance": pal_marine_deep, "dialogues": PackedStringArray(["Sáng chạy 1.05km, chiều bóng chuyền 3v3 — lính Trường Sa dẻo dai lắm Đảo Trưởng ơi!"])},
-		{"id": "mar_8", "name": "Trung sĩ Bùi Thanh Tùng", "role": "Chiến sĩ Bastion-P", "group": "marine", "military": true, "home": "marine_barracks", "work": "marine_barracks", "appearance": pal_marine, "dialogues": PackedStringArray(["Báo cáo Đảo Trưởng! Bệ phóng tên lửa bờ Bastion-P sẵn sàng nhận lệnh!"])},
-		{"id": "mar_9", "name": "Hạ sĩ Phan Trọng Nghĩa", "role": "Chiến sĩ HQĐB 147", "group": "marine", "military": true, "home": "marine_barracks", "work": "marine_barracks", "appearance": pal_marine_deep, "dialogues": PackedStringArray(["Nghiêm! Báo cáo Đảo Trưởng, ca trực thay phiên 4 tiếng chặt chẽ không rời vị trí!"])},
-		{"id": "mar_10", "name": "Binh nhất Tạ Công Danh", "role": "Thợ máy BTR-60PB", "group": "marine", "military": true, "home": "marine_barracks", "work": "marine_barracks", "appearance": pal_marine, "dialogues": PackedStringArray(["Đảo Trưởng cứ yên tâm, đội xe Kamaz và BTR-60PB lúc nào cũng nổ máy êm ru!"])},
+		{"id": "mar_7", "name": "Thượng sĩ Vũ Quang Huy", "role": "Tiểu đội trưởng HQĐB", "group": "marine", "military": true, "home": "marine_barracks", "work": "marine_barracks", "appearance": pal_marine_deep, "dialogues": PackedStringArray(["Sáng chạy 1.05km, chiều bóng chuyền 3v3 — lính Trường Sa dẻo dai lắm Thủ Trưởng ơi!"])},
+		{"id": "mar_8", "name": "Trung sĩ Bùi Thanh Tùng", "role": "Chiến sĩ Bastion-P", "group": "marine", "military": true, "home": "marine_barracks", "work": "marine_barracks", "appearance": pal_marine, "dialogues": PackedStringArray(["Báo cáo Thủ Trưởng! Bệ phóng tên lửa bờ Bastion-P sẵn sàng nhận lệnh!"])},
+		{"id": "mar_9", "name": "Hạ sĩ Phan Trọng Nghĩa", "role": "Chiến sĩ HQĐB 147", "group": "marine", "military": true, "home": "marine_barracks", "work": "marine_barracks", "appearance": pal_marine_deep, "dialogues": PackedStringArray(["Nghiêm! Báo cáo Thủ Trưởng, ca trực thay phiên 4 tiếng chặt chẽ không rời vị trí!"])},
+		{"id": "mar_10", "name": "Binh nhất Tạ Công Danh", "role": "Thợ máy BTR-60PB", "group": "marine", "military": true, "home": "marine_barracks", "work": "marine_barracks", "appearance": pal_marine, "dialogues": PackedStringArray(["Thủ Trưởng cứ yên tâm, đội xe Kamaz và BTR-60PB lúc nào cũng nổ máy êm ru!"])},
 
 		# --- 4. Aviation, Meteo & Mainland Terminal (6) ---
-		{"id": "av_1", "name": "Thiếu tá Nguyễn Hồng Phong", "role": "Chỉ huy Không lưu", "group": "aviation", "military": true, "home": "hq_command", "work": "hq_command", "appearance": pal_aviation, "dialogues": PackedStringArray(["Báo cáo Đảo Trưởng, đường băng 09/27 thông thoáng, trực thăng EC-225 sẵn sàng cất cánh đi DK1/15!"])},
+		{"id": "av_1", "name": "Thiếu tá Nguyễn Hồng Phong", "role": "Chỉ huy Không lưu", "group": "aviation", "military": true, "home": "hq_command", "work": "hq_command", "appearance": pal_aviation, "dialogues": PackedStringArray(["Báo cáo Thủ Trưởng, đường băng 09/27 thông thoáng, trực thăng EC-225 sẵn sàng cất cánh đi DK1/15!"])},
 		{"id": "av_2", "name": "Thượng úy Lý Văn Quân", "role": "Kỹ thuật Hàng không CASA-212", "group": "aviation", "military": true, "home": "marine_barracks", "work": "marine_barracks", "appearance": pal_aviation, "dialogues": PackedStringArray(["Báo cáo Thủ trưởng, xe bồn vừa tiếp đầy dầu cho máy bay tuần thám CASA-212!"])},
-		{"id": "met_1", "name": "Kỹ sư Trịnh Văn Hậu", "role": "Trưởng Trạm Khí Tượng", "group": "aviation", "military": false, "home": "meteo_station", "work": "meteo_station", "slot": "meteo_barograph", "appearance": pal_civ_a, "dialogues": PackedStringArray(["Chào Đảo Trưởng! Khí áp kế báo thời tiết Trường Sa 24h tới rất thuận lợi cho tàu thuyền!", "Dữ liệu gió và sóng biển được phát điện về đất liền mỗi 3 tiếng ạ!"])},
-		{"id": "met_2", "name": "Chị Đinh Thị Mai", "role": "Quan trắc viên Khí tượng", "group": "aviation", "military": false, "home": "guest_house", "work": "meteo_station", "slot": "meteo_radio", "appearance": pal_fem_sky, "dialogues": PackedStringArray(["Em chào Đảo Trưởng! Em vừa đo tốc độ gió ngoài cầu cảng xong ạ!"])},
-		{"id": "term_1", "name": "Chị Nguyễn Thị Thu Hà", "role": "Nhân viên Cảng Khách", "group": "aviation", "military": false, "home": "guest_house", "work": "mainland_terminal", "slot": "ticket_desk", "appearance": pal_fem_teal, "dialogues": PackedStringArray(["Chào Đảo Trưởng! Bảng LED Nhà Ga đã cập nhật lịch tàu HQ-561 cập bến 08:30 và 15:00 rồi ạ!"])},
-		{"id": "term_2", "name": "Anh Cao Minh Đức", "role": "Bưu tá Bưu cục Trường Sa", "group": "aviation", "military": false, "home": "guest_house", "work": "mainland_terminal", "slot": "postal_sort", "appearance": pal_civ_a, "dialogues": PackedStringArray(["Đảo Trưởng ơi, tàu đất liền vừa mang hơn 200 lá thư tay và bưu kiện cho cán bộ chiến sĩ!"])},
+		{"id": "met_1", "name": "Kỹ sư Trịnh Văn Hậu", "role": "Trưởng Trạm Khí Tượng", "group": "aviation", "military": false, "home": "meteo_station", "work": "meteo_station", "slot": "meteo_barograph", "appearance": pal_civ_a, "dialogues": PackedStringArray(["Chào Thủ Trưởng! Khí áp kế báo thời tiết Trường Sa 24h tới rất thuận lợi cho tàu thuyền!", "Dữ liệu gió và sóng biển được phát điện về đất liền mỗi 3 tiếng ạ!"])},
+		{"id": "met_2", "name": "Chị Đinh Thị Mai", "role": "Quan trắc viên Khí tượng", "group": "aviation", "military": false, "home": "guest_house", "work": "meteo_station", "slot": "meteo_radio", "appearance": pal_fem_sky, "dialogues": PackedStringArray(["Em chào Thủ Trưởng! Em vừa đo tốc độ gió ngoài cầu cảng xong ạ!"])},
+		{"id": "term_1", "name": "Chị Nguyễn Thị Thu Hà", "role": "Nhân viên Cảng Khách", "group": "aviation", "military": false, "home": "guest_house", "work": "mainland_terminal", "slot": "ticket_desk", "appearance": pal_fem_teal, "dialogues": PackedStringArray(["Chào Thủ Trưởng! Bảng LED Nhà Ga đã cập nhật lịch tàu HQ-561 cập bến 08:30 và 15:00 rồi ạ!"])},
+		{"id": "term_2", "name": "Anh Cao Minh Đức", "role": "Bưu tá Bưu cục Trường Sa", "group": "aviation", "military": false, "home": "guest_house", "work": "mainland_terminal", "slot": "postal_sort", "appearance": pal_civ_a, "dialogues": PackedStringArray(["Thủ Trưởng ơi, tàu đất liền vừa mang hơn 200 lá thư tay và bưu kiện cho cán bộ chiến sĩ!"])},
 
 		# --- 5. HQ-561 Mainland Visitors (4) ---
-		{"id": "vis_1", "name": "Nhà báo Trần Thanh Tùng", "role": "Đoàn Công tác Đất liền", "group": "visitor", "military": false, "home": "guest_house", "work": "guest_house", "appearance": pal_visitor, "dialogues": PackedStringArray(["Chào Đảo Trưởng! Đặt chân lên Trường Sa Lớn xanh mát thế này thật sự xúc động quá!", "Tôi vừa chụp được bộ ảnh bình minh Cột Mốc Chủ Quyền tuyệt đẹp!"])},
-		{"id": "vis_2", "name": "NSƯT Phạm Ngọc Anh", "role": "Đoàn Văn công Đất liền", "group": "visitor", "military": false, "home": "guest_house", "work": "library_hall", "appearance": pal_fem_artist, "dialogues": PackedStringArray(["Tối nay 18h30 mời Đảo Trưởng ghé Nhà Văn Hóa nghe bọn em hát Nơi Đảo Xa nhé!"])},
-		{"id": "vis_3", "name": "Kỹ sư Lê Hoàng Việt", "role": "Đoàn Công tác Hà Nội", "group": "visitor", "military": false, "home": "guest_house", "work": "guest_house", "appearance": pal_civ_c, "dialogues": PackedStringArray(["Hệ thống điện mặt trời và lọc nước ngọt trên đảo hiện đại ngoài sức tưởng tượng, thưa Đảo Trưởng!"])},
-		{"id": "vis_4", "name": "Chị Võ Thị Kim Ngân", "role": "Đoàn Đại biểu TP.HCM", "group": "visitor", "military": false, "home": "guest_house", "work": "guest_house", "appearance": pal_fem_lotus, "dialogues": PackedStringArray(["Các em nhỏ ở Trường Tiểu học Trường Sa lễ phép và học giỏi lắm anh Đảo Trưởng ạ!"])},
+		{"id": "vis_1", "name": "Nhà báo Trần Thanh Tùng", "role": "Đoàn Công tác Đất liền", "group": "visitor", "military": false, "home": "guest_house", "work": "guest_house", "appearance": pal_visitor, "dialogues": PackedStringArray(["Chào Thủ Trưởng! Đặt chân lên Trường Sa Lớn xanh mát thế này thật sự xúc động quá!", "Tôi vừa chụp được bộ ảnh bình minh Cột Mốc Chủ Quyền tuyệt đẹp!"])},
+		{"id": "vis_2", "name": "NSƯT Phạm Ngọc Anh", "role": "Đoàn Văn công Đất liền", "group": "visitor", "military": false, "home": "guest_house", "work": "library_hall", "appearance": pal_fem_artist, "dialogues": PackedStringArray(["Tối nay 18h30 mời Thủ Trưởng ghé Nhà Văn Hóa nghe bọn em hát Nơi Đảo Xa nhé!"])},
+		{"id": "vis_3", "name": "Kỹ sư Lê Hoàng Việt", "role": "Đoàn Công tác Hà Nội", "group": "visitor", "military": false, "home": "guest_house", "work": "guest_house", "appearance": pal_civ_c, "dialogues": PackedStringArray(["Hệ thống điện mặt trời và lọc nước ngọt trên đảo hiện đại ngoài sức tưởng tượng, thưa Thủ Trưởng!"])},
+		{"id": "vis_4", "name": "Chị Võ Thị Kim Ngân", "role": "Đoàn Đại biểu TP.HCM", "group": "visitor", "military": false, "home": "guest_house", "work": "guest_house", "appearance": pal_fem_lotus, "dialogues": PackedStringArray(["Các em nhỏ ở Trường Tiểu học Trường Sa lễ phép và học giỏi lắm anh Thủ Trưởng ạ!"])},
 
 		# --- 6. 8 Fishing Lock Fishermen (Ngư dân Âu Tàu) ---
-		{"id": "fish_1", "name": "Thuyền trưởng Huỳnh Văn Ba", "role": "Ngư dân Bình Định", "group": "fisherman", "military": false, "home": "seafood_house", "work": "seafood_house", "appearance": pal_fisherman, "dialogues": PackedStringArray(["Cảm ơn Đảo Trưởng và bộ đội nhiều lắm! Có Âu Tàu Trường Sa bà con yên tâm vươn khơi!", "Chiều nay 15h tàu cá tụi tôi cập bến đầy khoang cá ngừ đại dương luôn!"])},
-		{"id": "fish_2", "name": "Anh Nguyễn Văn Tèo", "role": "Ngư dân Quảng Ngãi", "group": "fisherman", "military": false, "home": "seafood_house", "work": "seafood_house", "appearance": pal_fisherman2, "dialogues": PackedStringArray(["Đảo Trưởng ơi, nước ngọt và đá cây ở Âu Tàu cấp miễn phí quý hơn vàng giữa biển khơi!"])},
-		{"id": "fish_3", "name": "Chú Võ Minh Tâm", "role": "Ngư dân Phú Yên", "group": "fisherman", "military": false, "home": "seafood_house", "work": "seafood_house", "appearance": pal_fisherman, "dialogues": PackedStringArray(["Tàu tôi vừa vào Trạm Thu Mua cân xong mẻ mực lá tươi rói, mời Đảo Trưởng thưởng thức!"])},
-		{"id": "fish_4", "name": "Anh Lê Thanh Hải", "role": "Ngư dân Khánh Hòa", "group": "fisherman", "military": false, "home": "seafood_house", "work": "seafood_house", "appearance": pal_fisherman2, "dialogues": PackedStringArray(["Chào Đảo Trưởng! Gió lặng thế này mai 5h sáng tụi em lại ra khơi bám ngư trường!"])},
+		{"id": "fish_1", "name": "Thuyền trưởng Huỳnh Văn Ba", "role": "Ngư dân Bình Định", "group": "fisherman", "military": false, "home": "seafood_house", "work": "seafood_house", "appearance": pal_fisherman, "dialogues": PackedStringArray(["Cảm ơn Thủ Trưởng và bộ đội nhiều lắm! Có Âu Tàu Trường Sa bà con yên tâm vươn khơi!", "Chiều nay 15h tàu cá tụi tôi cập bến đầy khoang cá ngừ đại dương luôn!"])},
+		{"id": "fish_2", "name": "Anh Nguyễn Văn Tèo", "role": "Ngư dân Quảng Ngãi", "group": "fisherman", "military": false, "home": "seafood_house", "work": "seafood_house", "appearance": pal_fisherman2, "dialogues": PackedStringArray(["Thủ Trưởng ơi, nước ngọt và đá cây ở Âu Tàu cấp miễn phí quý hơn vàng giữa biển khơi!"])},
+		{"id": "fish_3", "name": "Chú Võ Minh Tâm", "role": "Ngư dân Phú Yên", "group": "fisherman", "military": false, "home": "seafood_house", "work": "seafood_house", "appearance": pal_fisherman, "dialogues": PackedStringArray(["Tàu tôi vừa vào Trạm Thu Mua cân xong mẻ mực lá tươi rói, mời Thủ Trưởng thưởng thức!"])},
+		{"id": "fish_4", "name": "Anh Lê Thanh Hải", "role": "Ngư dân Khánh Hòa", "group": "fisherman", "military": false, "home": "seafood_house", "work": "seafood_house", "appearance": pal_fisherman2, "dialogues": PackedStringArray(["Chào Thủ Trưởng! Gió lặng thế này mai 5h sáng tụi em lại ra khơi bám ngư trường!"])},
 		{"id": "fish_5", "name": "Anh Trần Văn Khá", "role": "Ngư dân Bình Thuận", "group": "fisherman", "military": false, "home": "seafood_house", "work": "seafood_house", "appearance": pal_fisherman, "dialogues": PackedStringArray(["Nghe đài khí tượng đảo báo biển êm nên anh em thuyền viên phấn khởi lắm!"])},
 		{"id": "fish_6", "name": "Chú Phan Văn Sáu", "role": "Ngư dân Quảng Nam", "group": "fisherman", "military": false, "home": "seafood_house", "work": "seafood_house", "appearance": pal_fisherman2, "dialogues": PackedStringArray(["Mỗi lần vào Âu Tàu Trường Sa gặp bộ đội là thấy ấm lòng như về tới nhà!"])},
-		{"id": "fish_7", "name": "Anh Đặng Quốc Đạt", "role": "Ngư dân Ninh Thuận", "group": "fisherman", "military": false, "home": "seafood_house", "work": "seafood_house", "appearance": pal_fisherman, "dialogues": PackedStringArray(["Bác sĩ Trạm Y tế khám bệnh phát thuốc tận tình lắm anh Đảo Trưởng ạ!"])},
+		{"id": "fish_7", "name": "Anh Đặng Quốc Đạt", "role": "Ngư dân Ninh Thuận", "group": "fisherman", "military": false, "home": "seafood_house", "work": "seafood_house", "appearance": pal_fisherman, "dialogues": PackedStringArray(["Bác sĩ Trạm Y tế khám bệnh phát thuốc tận tình lắm anh Thủ Trưởng ạ!"])},
 		{"id": "fish_8", "name": "Anh Trương Văn Lợi", "role": "Thợ máy tàu cá Bà Rịa", "group": "fisherman", "military": false, "home": "seafood_house", "work": "seafood_house", "appearance": pal_fisherman2, "dialogues": PackedStringArray(["Em đang sửa lại chân vịt tàu cá, cảm ơn xưởng kỹ thuật đảo cho mượn đồ nghề!"])},
 
 		# --- 7. Public Services: Clinic, School, 6 Students, Library/Guitar, Cafe (11) ---
-		{"id": "med_doc", "name": "Bác sĩ Thiếu tá Nguyễn Hữu Phước", "role": "Bệnh xá trưởng Quân Dân Y", "group": "medical", "military": true, "home": "medical_clinic", "work": "medical_clinic", "slot": "doctor_desk", "appearance": pal_doctor, "dialogues": PackedStringArray(["Báo cáo Đảo Trưởng! Trạm Y tế sẵn sàng cấp cứu 24/7 cho quân, dân và ngư dân!", "Máy ECG và tủ thuốc dã chiến đều đầy đủ, Đảo Trưởng nhớ giữ gìn sức khỏe nhé!"])},
-		{"id": "med_nurse", "name": "Y tá Đại úy Lê Thị Hồng Nhung", "role": "Điều dưỡng Quân Dân Y", "group": "medical", "military": true, "home": "medical_clinic", "work": "medical_clinic", "slot": "pharmacy", "appearance": pal_nurse_fem, "dialogues": PackedStringArray(["Em chào Đảo Trưởng! Hôm nay sức khỏe các bé và bà con thị trấn đều rất tốt ạ!"])},
-		{"id": "sch_teacher", "name": "Thầy giáo Trần Minh Khôi", "role": "Giáo viên Tiểu học Trường Sa", "group": "school", "military": false, "home": "civilian_house_2", "work": "school", "slot": "teacher", "appearance": pal_teacher, "dialogues": PackedStringArray(["Chào Đảo Trưởng! Sáng nay lớp học Địa lý Biển Đảo các cháu hào hứng lắm ạ!", "Mời Đảo Trưởng ghé thăm lớp học khi có thời gian nhé!"])},
-		{"id": "stu_1", "name": "Bé Minh Khang", "role": "Học sinh Lớp 4 (Nhà 1)", "group": "school", "military": false, "child": true, "home": "civilian_house_1", "work": "school", "slot": "desk_1", "appearance": pal_stu_boy1, "dialogues": PackedStringArray(["Cháu chào bác Đảo Trưởng ạ! Lớn lên cháu muốn lái tàu ngầm SSN-189 giống bác!"])},
-		{"id": "stu_2", "name": "Bé Ngọc Hân", "role": "Học sinh Lớp 3 (Nhà 2)", "group": "school", "military": false, "child": true, "home": "civilian_house_2", "work": "school", "slot": "desk_2", "appearance": pal_stu_girl1, "dialogues": PackedStringArray(["Cháu chào chú Đảo Trưởng! Hôm nay cháu được điểm 10 môn Tập đọc đấy ạ!"])},
-		{"id": "stu_3", "name": "Bé Gia Huy", "role": "Học sinh Lớp 5 (Nhà 3)", "group": "school", "military": false, "child": true, "home": "civilian_house_3", "work": "school", "slot": "desk_3", "appearance": pal_stu_boy2, "dialogues": PackedStringArray(["Chú Đảo Trưởng ơi, chiều nay cháu đi cổ vũ các chú bộ đội đánh bóng chuyền nhé!"])},
-		{"id": "stu_4", "name": "Bé Bảo Trâm", "role": "Học sinh Lớp 2 (Nhà 4)", "group": "school", "military": false, "child": true, "home": "civilian_house_4", "work": "school", "slot": "desk_4", "appearance": pal_stu_girl2, "dialogues": PackedStringArray(["Cháu chào bác Đảo Trưởng! Hoa Bàng Vuông trước trường đẹp lắm bác ơi!"])},
-		{"id": "stu_5", "name": "Bé Tuấn Kiệt", "role": "Học sinh Lớp 4 (Nhà 5)", "group": "school", "military": false, "child": true, "home": "civilian_house_5", "work": "school", "slot": "desk_5", "appearance": pal_stu_boy3, "dialogues": PackedStringArray(["Bác Đảo Trưởng ơi, cháu thích xem trực thăng EC-225 cất cánh nhất!"])},
-		{"id": "stu_6", "name": "Bé Thảo Nhi", "role": "Học sinh Lớp 1 (Nhà 6)", "group": "school", "military": false, "child": true, "home": "civilian_house_6", "work": "school", "slot": "desk_6", "appearance": pal_stu_girl3, "dialogues": PackedStringArray(["Cháu chào bác Đảo Trưởng ạ! Cháu thuộc bài hát Cháu yêu Trường Sa rồi!"])},
-		{"id": "lib_guitar", "name": "Thượng úy Đỗ Thành Đạt", "role": "Thủ thư & Nghệ sĩ Guitar Đảo", "group": "cultural", "military": true, "home": "marine_barracks", "work": "library_hall", "slot": "stage_guitar", "appearance": pal_sailor, "dialogues": PackedStringArray(["Báo cáo Đảo Trưởng! Tối nay 18h30 em lên dây đàn guitar sẵn sàng cho Đêm Văn Nghệ rồi!", "Thư viện mới nhận thêm 300 đầu sách hay từ đất liền gửi ra ạ!"])},
-		{"id": "cafe_owner", "name": "Cô Nguyễn Thị Bích Ngọc", "role": "Chủ Quán Nước Quân Dân", "group": "cultural", "military": false, "home": "civilian_house_4", "work": "town_cafe", "slot": "barista", "appearance": pal_fem_coral, "dialogues": PackedStringArray(["Mời anh Đảo Trưởng ghé quán làm ly trà đá mát lạnh giải nhiệt gió biển nhé!", "Chiều nay bà con với ngư dân tụ tập quán đông vui lắm anh ạ!"])},
+		{"id": "med_doc", "name": "Bác sĩ Thiếu tá Nguyễn Hữu Phước", "role": "Bệnh xá trưởng Quân Dân Y", "group": "medical", "military": true, "home": "medical_clinic", "work": "medical_clinic", "slot": "doctor_desk", "appearance": pal_doctor, "dialogues": PackedStringArray(["Báo cáo Thủ Trưởng! Trạm Y tế sẵn sàng cấp cứu 24/7 cho quân, dân và ngư dân!", "Máy ECG và tủ thuốc dã chiến đều đầy đủ, Thủ Trưởng nhớ giữ gìn sức khỏe nhé!"])},
+		{"id": "med_nurse", "name": "Y tá Đại úy Lê Thị Hồng Nhung", "role": "Điều dưỡng Quân Dân Y", "group": "medical", "military": true, "home": "medical_clinic", "work": "medical_clinic", "slot": "pharmacy", "appearance": pal_nurse_fem, "dialogues": PackedStringArray(["Em chào Thủ Trưởng! Hôm nay sức khỏe các bé và bà con thị trấn đều rất tốt ạ!"])},
+		{"id": "sch_teacher", "name": "Thầy giáo Trần Minh Khôi", "role": "Giáo viên Tiểu học Trường Sa", "group": "school", "military": false, "home": "civilian_house_2", "work": "school", "slot": "teacher", "appearance": pal_teacher, "dialogues": PackedStringArray(["Chào Thủ Trưởng! Sáng nay lớp học Địa lý Biển Đảo các cháu hào hứng lắm ạ!", "Mời Thủ Trưởng ghé thăm lớp học khi có thời gian nhé!"])},
+		{"id": "stu_1", "name": "Bé Minh Khang", "role": "Học sinh Lớp 4 (Nhà 1)", "group": "school", "military": false, "child": true, "home": "civilian_house_1", "work": "school", "slot": "desk_1", "appearance": pal_stu_boy1, "school_appearance": pal_stu_boy1, "casual_appearance": pal_stu_casual1, "dialogues": PackedStringArray(["Cháu chào bác Thủ Trưởng ạ! Lớn lên cháu muốn lái tàu ngầm SSN-189 giống bác!"])},
+		{"id": "stu_2", "name": "Bé Ngọc Hân", "role": "Học sinh Lớp 3 (Nhà 2)", "group": "school", "military": false, "child": true, "home": "civilian_house_2", "work": "school", "slot": "desk_2", "appearance": pal_stu_girl1, "school_appearance": pal_stu_girl1, "casual_appearance": pal_stu_casual2, "dialogues": PackedStringArray(["Cháu chào chú Thủ Trưởng! Hôm nay cháu được điểm 10 môn Tập đọc đấy ạ!"])},
+		{"id": "stu_3", "name": "Bé Gia Huy", "role": "Học sinh Lớp 5 (Nhà 3)", "group": "school", "military": false, "child": true, "home": "civilian_house_3", "work": "school", "slot": "desk_3", "appearance": pal_stu_boy2, "school_appearance": pal_stu_boy2, "casual_appearance": pal_stu_casual3, "dialogues": PackedStringArray(["Chú Thủ Trưởng ơi, chiều nay cháu đi cổ vũ các chú bộ đội đánh bóng chuyền nhé!"])},
+		{"id": "stu_4", "name": "Bé Bảo Trâm", "role": "Học sinh Lớp 2 (Nhà 4)", "group": "school", "military": false, "child": true, "home": "civilian_house_4", "work": "school", "slot": "desk_4", "appearance": pal_stu_girl2, "school_appearance": pal_stu_girl2, "casual_appearance": pal_stu_casual4, "dialogues": PackedStringArray(["Cháu chào bác Thủ Trưởng! Hoa Bàng Vuông trước trường đẹp lắm bác ơi!"])},
+		{"id": "stu_5", "name": "Bé Tuấn Kiệt", "role": "Học sinh Lớp 4 (Nhà 5)", "group": "school", "military": false, "child": true, "home": "civilian_house_5", "work": "school", "slot": "desk_5", "appearance": pal_stu_boy3, "school_appearance": pal_stu_boy3, "casual_appearance": pal_stu_casual5, "dialogues": PackedStringArray(["Bác Thủ Trưởng ơi, cháu thích xem trực thăng EC-225 cất cánh nhất!"])},
+		{"id": "stu_6", "name": "Bé Thảo Nhi", "role": "Học sinh Lớp 1 (Nhà 6)", "group": "school", "military": false, "child": true, "home": "civilian_house_6", "work": "school", "slot": "desk_6", "appearance": pal_stu_girl3, "school_appearance": pal_stu_girl3, "casual_appearance": pal_stu_casual6, "dialogues": PackedStringArray(["Cháu chào bác Thủ Trưởng ạ! Cháu thuộc bài hát Cháu yêu Trường Sa rồi!"])},
+		{"id": "lib_guitar", "name": "Thượng úy Đỗ Thành Đạt", "role": "Thủ thư & Nghệ sĩ Guitar Đảo", "group": "cultural", "military": true, "home": "marine_barracks", "work": "library_hall", "slot": "stage_guitar", "appearance": pal_sailor, "dialogues": PackedStringArray(["Báo cáo Thủ Trưởng! Tối nay 18h30 em lên dây đàn guitar sẵn sàng cho Đêm Văn Nghệ rồi!", "Thư viện mới nhận thêm 300 đầu sách hay từ đất liền gửi ra ạ!"])},
+		{"id": "cafe_owner", "name": "Cô Nguyễn Thị Bích Ngọc", "role": "Chủ Quán Nước Quân Dân", "group": "cultural", "military": false, "home": "civilian_house_4", "work": "town_cafe", "slot": "barista", "appearance": pal_fem_coral, "dialogues": PackedStringArray(["Mời anh Thủ Trưởng ghé quán làm ly trà đá mát lạnh giải nhiệt gió biển nhé!", "Chiều nay bà con với ngư dân tụ tập quán đông vui lắm anh ạ!"])},
 
 		# --- 8. 6 Town Families + Pagoda Monk (7) ---
-		{"id": "civ_1", "name": "Anh Phạm Văn Minh", "role": "Hộ dân Nhà Số 1", "group": "civilian", "military": false, "home": "civilian_house_1", "work": "civilian_house_1", "appearance": pal_civ_a, "dialogues": PackedStringArray(["Chào anh Đảo Trưởng! Vườn rau cải và mồng tơi nhà em xanh tốt lắm, tí em biếu nhà Đảo Trưởng một rổ!"])},
-		{"id": "civ_2", "name": "Chị Trần Thị Lan", "role": "Hộ dân Nhà Số 2", "group": "civilian", "military": false, "home": "civilian_house_2", "work": "civilian_house_2", "appearance": pal_fem_coral, "dialogues": PackedStringArray(["Anh Đảo Trưởng đi tuần về ghé nhà em dùng bữa cơm cá biển nóng hổi nhé!"])},
-		{"id": "civ_3", "name": "Chú Nguyễn Văn Hải", "role": "Hộ dân Nhà Số 3", "group": "civilian", "military": false, "home": "civilian_house_3", "work": "civilian_house_3", "appearance": pal_civ_c, "dialogues": PackedStringArray(["Sáng nào chú cũng đi bộ vòng đường chạy 1.05km, gió Trường Sa khỏe người lắm cháu Đảo Trưởng!"])},
+		{"id": "civ_1", "name": "Anh Phạm Văn Minh", "role": "Hộ dân Nhà Số 1", "group": "civilian", "military": false, "home": "civilian_house_1", "work": "civilian_house_1", "appearance": pal_civ_a, "dialogues": PackedStringArray(["Chào anh Thủ Trưởng! Vườn rau cải và mồng tơi nhà em xanh tốt lắm, tí em biếu nhà Thủ Trưởng một rổ!"])},
+		{"id": "civ_2", "name": "Chị Trần Thị Lan", "role": "Hộ dân Nhà Số 2", "group": "civilian", "military": false, "home": "civilian_house_2", "work": "civilian_house_2", "appearance": pal_fem_coral, "dialogues": PackedStringArray(["Anh Thủ Trưởng đi tuần về ghé nhà em dùng bữa cơm cá biển nóng hổi nhé!"])},
+		{"id": "civ_3", "name": "Chú Nguyễn Văn Hải", "role": "Hộ dân Nhà Số 3", "group": "civilian", "military": false, "home": "civilian_house_3", "work": "civilian_house_3", "appearance": pal_civ_c, "dialogues": PackedStringArray(["Sáng nào chú cũng đi bộ vòng đường chạy 1.05km, gió Trường Sa khỏe người lắm cháu Thủ Trưởng!"])},
 		{"id": "civ_4", "name": "Cô Lê Thị Hoa", "role": "Hộ dân Nhà Số 4", "group": "civilian", "military": false, "home": "civilian_house_4", "work": "civilian_house_4", "appearance": pal_fem_amber, "dialogues": PackedStringArray(["Đảo mình ngày càng khang trang, tối nào bà con cũng ra ngắm Hoa Bàng Vuông nở thơm phức!"])},
-		{"id": "civ_5", "name": "Anh Đỗ Quốc Tuấn", "role": "Kỹ thuật điện nước · Nhà Số 5", "group": "civilian", "military": false, "home": "civilian_house_5", "work": "civilian_house_5", "appearance": pal_civ_a, "dialogues": PackedStringArray(["Báo cáo anh Đảo Trưởng, dàn pin mặt trời 6 hộ dân và đèn đường chạy ổn định 100%!"])},
+		{"id": "civ_5", "name": "Anh Đỗ Quốc Tuấn", "role": "Kỹ thuật điện nước · Nhà Số 5", "group": "civilian", "military": false, "home": "civilian_house_5", "work": "civilian_house_5", "appearance": pal_civ_a, "dialogues": PackedStringArray(["Báo cáo anh Thủ Trưởng, dàn pin mặt trời 6 hộ dân và đèn đường chạy ổn định 100%!"])},
 		{"id": "civ_6", "name": "Chú Võ Văn Sơn", "role": "Hộ dân Nhà Số 6", "group": "civilian", "military": false, "home": "civilian_house_6", "work": "civilian_house_6", "appearance": pal_civ_c, "dialogues": PackedStringArray(["Sống giữa tình quân dân Trường Sa ấm áp thế này, gia đình chú gắn bó mãi với đảo!"])},
-		{"id": "pagoda_monk", "name": "Thầy Thích Minh Tâm", "role": "Trụ trì Chùa Trường Sa Lớn", "group": "civilian", "military": false, "home": "guest_house", "work": "guest_house", "appearance": pal_monk, "area_report": "Chùa Trường Sa Lớn hương khói thanh tịnh, tiếng chuông sớm chiều cầu quốc thái dân an!", "dialogues": PackedStringArray(["A Di Đà Phật! Nguyện cầu mưa thuận gió hòa, sóng yên biển lặng cho quân dân Trường Sa bình an!", "Chào Đảo Trưởng! Sáng nay hoa Bàng Vuông trước sân chùa tỏa hương thật thanh khiết!", "Thầy cầu chúc các chiến sĩ vững tay súng, bà con ngư dân đi biển bình an!", "Mỗi tiếng chuông chùa ngân vang là thêm một nhịp nối Trường Sa với đất liền thân yêu!"])},
+		{"id": "pagoda_monk", "name": "Thầy Thích Minh Tâm", "role": "Trụ trì Chùa Trường Sa Lớn", "group": "civilian", "military": false, "home": "guest_house", "work": "guest_house", "appearance": pal_monk, "area_report": "Chùa Trường Sa Lớn hương khói thanh tịnh, tiếng chuông sớm chiều cầu quốc thái dân an!", "dialogues": PackedStringArray(["A Di Đà Phật! Nguyện cầu mưa thuận gió hòa, sóng yên biển lặng cho quân dân Trường Sa bình an!", "Chào Thủ Trưởng! Sáng nay hoa Bàng Vuông trước sân chùa tỏa hương thật thanh khiết!", "Thầy cầu chúc các chiến sĩ vững tay súng, bà con ngư dân đi biển bình an!", "Mỗi tiếng chuông chùa ngân vang là thêm một nhịp nối Trường Sa với đất liền thân yêu!"])},
 
 		# --- 9. 5 Dedicated SSN-189 Bạch Đằng Nuclear Submarine Crew (Always Active Indoors!) ---
-		{"id": "sub_1", "name": "Thượng úy Vũ Đức Anh", "role": "Sĩ quan Ngư lôi · SSN-189", "group": "sub_crew", "military": true, "home": "submarine_interior", "work": "submarine_interior", "slot": "torpedo_bay", "appearance": pal_sub_officer, "area_report": "Khoang 1 Ngư lôi: 4 ống phóng 533mm & cơ số đạn dự phòng đạt chuẩn niêm phong sẵn sàng phóng!", "dialogues": PackedStringArray(["Báo cáo Đảo Trưởng! 4 ống phóng ngư lôi 533mm mũi tàu đã kiểm tra áp suất đạt chuẩn 100%!", "Cửa khoang kín nước vận hành trơn tru, giá thủy lực ngư lôi dự phòng chốt chặt an toàn!"])},
-		{"id": "sub_2", "name": "Thiếu úy Nguyễn Quang Minh", "role": "Sĩ quan Lái tàu CIC · SSN-189", "group": "sub_crew", "military": true, "home": "submarine_interior", "work": "submarine_interior", "slot": "sub_cic_helm", "appearance": pal_sub_officer, "area_report": "Khoang 2 CIC Lái tàu: Bánh lái độ sâu, bơm dằn cân bằng và chân vịt không tiếng ồn sẵn sàng ra khơi!", "dialogues": PackedStringArray(["Báo cáo Thủ trưởng! Hệ thống lái thủy lực và van dằn SSN-189 sẵn sàng lệnh lặn khẩn cấp!", "Tàu neo êm tại Quân Cảng, chờ lệnh Đảo Trưởng xuất kích tuần tra Trường Sa!"])},
-		{"id": "sub_3", "name": "Trung úy Trần Quốc Bảo", "role": "Trực Sonar CIC · SSN-189", "group": "sub_crew", "military": true, "home": "submarine_interior", "work": "submarine_interior", "slot": "sub_cic_sonar", "appearance": pal_sub_sailor, "area_report": "Khoang 2 CIC Sonar: Kính tiềm vọng quang điện & Sonar thụ động giám sát toàn vùng biển sạch mục tiêu lạ!", "dialogues": PackedStringArray(["Báo cáo Đảo Trưởng! Sonar chủ động và thụ động bắt rõ tiếng chân vịt tàu mặt nước trong bán kính 40 hải lý!", "Màn hình bản đồ tác chiến Biển Đông đồng bộ trực tiếp với Đài Chỉ Huy Đảo!"])},
-		{"id": "sub_4", "name": "Chiến sĩ Lê Văn Hùng", "role": "Đầu bếp Tàu ngầm · SSN-189", "group": "sub_crew", "military": true, "home": "submarine_interior", "work": "submarine_interior", "slot": "sub_galley_cook", "appearance": pal_sub_sailor, "area_report": "Khoang 4 Bếp Tàu ngầm: Thực đơn cá kho, canh chua & cà phê nóng sẵn sàng tiếp sức kíp trực!", "dialogues": PackedStringArray(["Mời Đảo Trưởng dùng bữa nóng hổi tại Bếp tàu ngầm ạ! Nồi canh chua cá biển vừa nấu xong thơm lừng!", "Anh em thủy thủ đi biển sâu vất vả nên em luôn nấu đủ chất để cả tàu khỏe re!"])},
-		{"id": "sub_5", "name": "Đại úy Phạm Hoàng Long", "role": "Kỹ sư Lò Hạt nhân PWR · SSN-189", "group": "sub_crew", "military": true, "home": "submarine_interior", "work": "submarine_interior", "slot": "sub_reactor_watch", "appearance": pal_sub_officer, "area_report": "Khoang 5 Lò PWR: Công suất ổn định 98.4%, ánh xanh Cherenkov chuẩn mực, an toàn bức xạ 100%!", "dialogues": PackedStringArray(["Báo cáo Đảo Trưởng! Lò phản ứng hạt nhân PWR chạy cực êm ở 98.4% công suất, thanh điều khiển ổn định!", "Vòng làm mát sơ cấp và kính chì bảo vệ Khoang 5 đạt tiêu chuẩn an toàn tuyệt đối!"])},
+		{"id": "sub_1", "name": "Thượng úy Vũ Đức Anh", "role": "Sĩ quan Ngư lôi · SSN-189", "group": "sub_crew", "military": true, "home": "submarine_interior", "work": "submarine_interior", "slot": "torpedo_bay", "appearance": pal_sub_officer, "area_report": "Khoang 1 Ngư lôi: 4 ống phóng 533mm & cơ số đạn dự phòng đạt chuẩn niêm phong sẵn sàng phóng!", "dialogues": PackedStringArray(["Báo cáo Thủ Trưởng! 4 ống phóng ngư lôi 533mm mũi tàu đã kiểm tra áp suất đạt chuẩn 100%!", "Cửa khoang kín nước vận hành trơn tru, giá thủy lực ngư lôi dự phòng chốt chặt an toàn!"])},
+		{"id": "sub_2", "name": "Thiếu úy Nguyễn Quang Minh", "role": "Sĩ quan Lái tàu CIC · SSN-189", "group": "sub_crew", "military": true, "home": "submarine_interior", "work": "submarine_interior", "slot": "sub_cic_helm", "appearance": pal_sub_officer, "area_report": "Khoang 2 CIC Lái tàu: Bánh lái độ sâu, bơm dằn cân bằng và chân vịt không tiếng ồn sẵn sàng ra khơi!", "dialogues": PackedStringArray(["Báo cáo Thủ trưởng! Hệ thống lái thủy lực và van dằn SSN-189 sẵn sàng lệnh lặn khẩn cấp!", "Tàu neo êm tại Quân Cảng, chờ lệnh Thủ Trưởng xuất kích tuần tra Trường Sa!"])},
+		{"id": "sub_3", "name": "Trung úy Trần Quốc Bảo", "role": "Trực Sonar CIC · SSN-189", "group": "sub_crew", "military": true, "home": "submarine_interior", "work": "submarine_interior", "slot": "sub_cic_sonar", "appearance": pal_sub_sailor, "area_report": "Khoang 2 CIC Sonar: Kính tiềm vọng quang điện & Sonar thụ động giám sát toàn vùng biển sạch mục tiêu lạ!", "dialogues": PackedStringArray(["Báo cáo Thủ Trưởng! Sonar chủ động và thụ động bắt rõ tiếng chân vịt tàu mặt nước trong bán kính 40 hải lý!", "Màn hình bản đồ tác chiến Biển Đông đồng bộ trực tiếp với Đài Chỉ Huy Đảo!"])},
+		{"id": "sub_4", "name": "Chiến sĩ Lê Văn Hùng", "role": "Đầu bếp Tàu ngầm · SSN-189", "group": "sub_crew", "military": true, "home": "submarine_interior", "work": "submarine_interior", "slot": "sub_galley_cook", "appearance": pal_sub_sailor, "area_report": "Khoang 4 Bếp Tàu ngầm: Thực đơn cá kho, canh chua & cà phê nóng sẵn sàng tiếp sức kíp trực!", "dialogues": PackedStringArray(["Mời Thủ Trưởng dùng bữa nóng hổi tại Bếp tàu ngầm ạ! Nồi canh chua cá biển vừa nấu xong thơm lừng!", "Anh em thủy thủ đi biển sâu vất vả nên em luôn nấu đủ chất để cả tàu khỏe re!"])},
+		{"id": "sub_5", "name": "Đại úy Phạm Hoàng Long", "role": "Kỹ sư Lò Hạt nhân PWR · SSN-189", "group": "sub_crew", "military": true, "home": "submarine_interior", "work": "submarine_interior", "slot": "sub_reactor_watch", "appearance": pal_sub_officer, "area_report": "Khoang 5 Lò PWR: Công suất ổn định 98.4%, ánh xanh Cherenkov chuẩn mực, an toàn bức xạ 100%!", "dialogues": PackedStringArray(["Báo cáo Thủ Trưởng! Lò phản ứng hạt nhân PWR chạy cực êm ở 98.4% công suất, thanh điều khiển ổn định!", "Vòng làm mát sơ cấp và kính chì bảo vệ Khoang 5 đạt tiêu chuẩn an toàn tuyệt đối!"])},
 	]
 
 	var group_extra_lines: Dictionary = {
 		"military": PackedStringArray([
-			"Sáng nay cờ Tổ quốc trên Quảng trường tung bay đẹp quá, Đảo Trưởng ạ!",
-			"Mọi điện lệnh từ Đảo Trưởng đều được quán triệt tức thì tới từng phân đội!",
+			"Sáng nay cờ Tổ quốc trên Quảng trường tung bay đẹp quá, Thủ Trưởng ạ!",
+			"Mọi điện lệnh từ Thủ Trưởng đều được quán triệt tức thì tới từng phân đội!",
 			"Quân dân Trường Sa luôn đoàn kết một lòng, sẵn sàng bảo vệ từng tấc đảo!",
 		]),
 		"marine": PackedStringArray([
 			"Anh em Lữ đoàn HQĐB 147 rèn thể lực đều đặn, gió biển càng mạnh tinh thần càng thép!",
-			"Chiều nay 16h15 xong ca gác anh em lại ra sân làm kèo bóng chuyền 3v3 Đảo Trưởng nhé!",
+			"Chiều nay 16h15 xong ca gác anh em lại ra sân làm kèo bóng chuyền 3v3 Thủ Trưởng nhé!",
 			"Vũ khí trang bị được lau dầu chống muối biển kỹ lưỡng mỗi ngày, sẵn sàng chiến đấu 100%!",
 		]),
 		"radar": PackedStringArray([
 			"Mắt thần Trường Sa quét liên tục 24/24, không để sót bất kỳ mục tiêu lạ nào!",
 			"Tín hiệu Radar & dẫn đường đường băng 09/27 hoạt động chính xác tuyệt đối!",
-			"Bầu trời và vùng biển quanh đảo hôm nay yên bình lắm, thưa Đảo Trưởng!",
+			"Bầu trời và vùng biển quanh đảo hôm nay yên bình lắm, thưa Thủ Trưởng!",
 		]),
 		"aviation": PackedStringArray([
 			"Đường băng Trường Sa sạch gọn, gió ngang nhẹ rất lý tưởng cho EC-225 và CASA-212!",
@@ -1172,23 +1188,23 @@ func _spawn_all_56_npcs() -> void:
 		]),
 		"medical": PackedStringArray([
 			"Bệnh xá Quân Dân Y luôn sáng đèn 24/7 chăm lo sức khỏe cho chiến sĩ, bà con và ngư dân!",
-			"Đảo Trưởng đi kiểm tra ngoài nắng nhớ uống đủ nước và giữ gìn sức khỏe nhé!",
+			"Thủ Trưởng đi kiểm tra ngoài nắng nhớ uống đủ nước và giữ gìn sức khỏe nhé!",
 			"Tủ thuốc cấp cứu và máy theo dõi sinh tồn đã kiểm định đầy đủ, sẵn sàng mọi tình huống!",
 		]),
 		"school": PackedStringArray([
 			"Em rất thích học về lịch sử biển đảo Việt Nam và hát cùng các chú bộ đội!",
-			"Hoa Bàng Vuông và cây Phong Ba quanh sân trường nở rộ đẹp lắm Đảo Trưởng ơi!",
+			"Hoa Bàng Vuông và cây Phong Ba quanh sân trường nở rộ đẹp lắm Thủ Trưởng ơi!",
 			"Mỗi sáng chào cờ cùng các chú Hải quân là giờ phút em tự hào nhất!",
 		]),
 		"cultural": PackedStringArray([
 			"Tiếng đàn guitar giữa biển đêm Trường Sa giúp anh em vơi nỗi nhớ nhà biết bao!",
-			"Mời Đảo Trưởng ghé Nhà Văn Hóa và Quán Nước giao lưu cùng bà con, chiến sĩ nhé!",
+			"Mời Thủ Trưởng ghé Nhà Văn Hóa và Quán Nước giao lưu cùng bà con, chiến sĩ nhé!",
 			"Sách báo đất liền gửi ra lúc nào cũng được anh em chuyền tay nhau đọc say mê!",
 		]),
 		"civilian": PackedStringArray([
 			"Điện mặt trời sáng cả đêm, nước ngọt dồi dào, đời sống bà con trên đảo ngày càng sung túc!",
-			"Cảm ơn Đảo Trưởng và các chú bộ đội luôn giúp bà con chăm sóc vườn rau, sửa mái nhà!",
-			"Tối mát gió biển thổi lồng lộng, cả thị trấn ra dạo Quảng trường vui lắm anh Đảo Trưởng!",
+			"Cảm ơn Thủ Trưởng và các chú bộ đội luôn giúp bà con chăm sóc vườn rau, sửa mái nhà!",
+			"Tối mát gió biển thổi lồng lộng, cả thị trấn ra dạo Quảng trường vui lắm anh Thủ Trưởng!",
 		]),
 		"sub_crew": PackedStringArray([
 			"Thủy thủ đoàn SSN-189 Bạch Đằng luôn giữ kỷ luật thép, sẵn sàng lặn sâu tuần tra dài ngày!",
@@ -1215,6 +1231,10 @@ func _spawn_all_56_npcs() -> void:
 		npc.configure_profile(profile, _player_ref, 100 + i * 17)
 		add_child(npc)
 		npcs.append(npc)
+
+	# Wire zero-allocation peer reference for multi-directional soft NPC separation!
+	for npc in npcs:
+		npc.set_peer_npcs_ref(npcs)
 
 
 static func _make_palette(

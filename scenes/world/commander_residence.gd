@@ -1,7 +1,7 @@
 extends Node3D
 class_name CommanderResidence
 
-## Exterior Naval Villa for the Island Commander ("Nhà Ở Riêng Đảo Trưởng")
+## Exterior Naval Villa for the Island Commander ("Nhà Riêng Thủ Trưởng")
 ## Placed at World (120.0, 2.40, -124.0), strictly inside reserved SE coastal plot:
 ##   world x in [108.0, 132.0], z in [-134.0, -114.0]  (local x in [-12, +12], z in [-10, +10])
 ## Metal 60 FPS Guardrail #1: STRICTLY 0 OmniLight3D / 0 SpotLight3D / 0 DirectionalLight3D!
@@ -243,7 +243,7 @@ func _build_picket_fence_and_mailbox() -> void:
 		WorldBuilderUtils.add_box(fence, Vector3(gp.x, 1.49, gp.y), Vector3(0.52, 0.10, 0.52), m_red, false, false)
 		WorldBuilderUtils.add_box(fence, Vector3(gp.x, 1.59, gp.y), Vector3(0.24, 0.12, 0.24), m_gold, false, false)
 
-	# Red-White Naval Mailbox ("Hòm Thư Đảo Trưởng") next to NW Jeep Gate pillar
+	# Red-White Naval Mailbox ("Hòm Thư Thủ Trưởng") next to NW Jeep Gate pillar
 	var mb := Node3D.new()
 	mb.name = "NavalMailbox"
 	mb.position = Vector3(-5.65, 0.0, -8.85)

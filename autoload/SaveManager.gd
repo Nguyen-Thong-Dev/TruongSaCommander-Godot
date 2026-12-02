@@ -7,7 +7,7 @@ extends Node
 ## - CommanderJeep UAZ-469 position & yaw
 ## - Fleet & Vessels: SSN-189 (pos/yaw/depth/autopilot), CQ-01, HQ-015, TT-400TP HQ-377, HQ-561, EC-225 Pad
 ## - IslandCommandManager garrison orders & civic tasks
-## - IslandLifeEvents (4-stage storm count, 4 HQ-561 gifts, 8 civic situations, 30-entry Nhật Ký Đảo Trưởng)
+## - IslandLifeEvents (4-stage storm count, 4 HQ-561 gifts, 8 civic situations, 30-entry Nhật Ký Thủ Trưởng)
 ## Auto-saves automatically on: Sleep, Exiting any building, iOS Backgrounding, and Manual Tablet Save.
 
 signal save_completed(ok: bool, reason: String)

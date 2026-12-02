@@ -236,7 +236,7 @@ func _init_materials() -> void:
 	_pulse_ring_mat = InteriorVisualUtils.make_emissive_mat(Color(0.24, 1.0, 0.88), Color(0.20, 0.98, 0.84), 1.65)
 
 
-func _register_slot(slot_name: String, activity: String, pos: Vector3, rot_y: float) -> void:
+func _register_slot(slot_name: String, activity: String, pos: Vector3, rot_y: float, seat_height: float = 0.0) -> void:
 	var m := Marker3D.new()
 	m.name = "ActivitySlot_" + slot_name
 	m.position = pos
@@ -247,6 +247,7 @@ func _register_slot(slot_name: String, activity: String, pos: Vector3, rot_y: fl
 		"activity": activity,
 		"marker": m,
 		"transform": m.transform,
+		"seat_height": seat_height,
 	})
 
 
@@ -516,7 +517,7 @@ func _build_three_ppi_radar_consoles() -> void:
 		for ax: float in [-0.29, 0.29]:
 			InteriorVisualUtils.add_box(con, Vector3(ax, 0.64, 1.10), Vector3(0.06, 0.06, 0.42), m_keys, false, true)
 
-		_register_slot(slot_name, "operate_radar", slot_pos, c_yaw)
+		_register_slot(slot_name, "type_console", slot_pos, c_yaw, 0.535)
 
 
 func _build_cic_status_boards_and_racks() -> void:

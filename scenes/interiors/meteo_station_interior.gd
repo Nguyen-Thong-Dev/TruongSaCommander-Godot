@@ -231,7 +231,7 @@ func _init_materials() -> void:
 	_m_radio_glow = InteriorVisualUtils.make_emissive_mat(Color(0.20, 0.96, 0.56), Color(0.16, 1.0, 0.52), 2.2)
 
 
-func _register_slot(slot_name: String, activity: String, pos: Vector3, rot_y: float) -> void:
+func _register_slot(slot_name: String, activity: String, pos: Vector3, rot_y: float, seat_height: float = 0.0) -> void:
 	var m := Marker3D.new()
 	m.name = "ActivitySlot_" + slot_name
 	m.position = pos
@@ -242,6 +242,7 @@ func _register_slot(slot_name: String, activity: String, pos: Vector3, rot_y: fl
 		"activity": activity,
 		"marker": m,
 		"transform": m.transform,
+		"seat_height": seat_height,
 	})
 
 
@@ -431,8 +432,8 @@ func _build_live_meteo_monitor_and_desk() -> void:
 		InteriorVisualUtils.add_box(self, Vector3(cx, 0.85, -1.96), Vector3(0.50, 0.58, 0.10), _m_wall_trim, false, true)
 
 	_register_interactable("meteo_forecast", "[E] 🌦️ Xem Bản Tin Khí Tượng Thủy Văn", Vector3(0.0, 1.05, -2.35), 3.0)
-	_register_slot("meteo_barograph", "check_barograph", Vector3(-1.45, 0.0, -1.85), 0.0)
-	_register_slot("meteo_radio", "weather_radio", Vector3( 1.45, 0.0, -1.85), 0.0)
+	_register_slot("meteo_barograph", "type_console", Vector3(-1.45, 0.0, -2.20), 0.0, 0.55)
+	_register_slot("meteo_radio", "type_console", Vector3( 1.45, 0.0, -2.20), 0.0, 0.55)
 
 
 func _build_rotating_barograph_and_radio() -> void:

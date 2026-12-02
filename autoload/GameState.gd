@@ -184,7 +184,7 @@ var trophies_log: Array[Dictionary] = [
 	{
 		"category": "Thiên nhiên Đảo Xa",
 		"title": "Tiêu bản Quả & Hoa Bàng Vuông Nở Đêm",
-		"detail": "Loài hoa kiên cường chỉ bung nở rực rỡ từ 18:30 đến 05:30 sáng dưới gió mặn trùng khơi, tỏa hương dịu nhẹ khắp khuôn viên Nhà Đảo Trưởng.",
+		"detail": "Loài hoa kiên cường chỉ bung nở rực rỡ từ 18:30 đến 05:30 sáng dưới gió mặn trùng khơi, tỏa hương dịu nhẹ khắp khuôn viên Nhà Thủ Trưởng.",
 	},
 	{
 		"category": "Thư Đất Liền",
@@ -192,7 +192,7 @@ var trophies_log: Array[Dictionary] = [
 		"detail": "Những lá thư đầy yêu thương từ gia đình, học sinh cả nước và Bộ Tư lệnh Vùng 4 Hải Quân gửi ra qua Bưu cục Cảng Đất Liền.",
 	},
 	{
-		"category": "Nhật ký Đảo Trưởng",
+		"category": "Nhật ký Thủ Trưởng",
 		"title": "Sổ Trực Ban & Ghi Chép Hải Trình",
 		"detail": "Ngày 1: Kiểm tra SSCĐ hai trận địa S-400 & Bastion-P, thăm bà con thị trấn, tiếp tế nước ngọt Âu tàu và chuẩn bị chuyến bay thăm Nhà Giàn DK1/15.",
 	},
@@ -453,7 +453,7 @@ func register_photo(file_path: String, title: String, wonder_id: String = "") ->
 		discovered_wonders.append(wonder_id)
 		add_prestige(5.0)
 		add_morale(4.0)
-		add_trophy_entry("7 Kỳ Quan Trường Sa", title, "Đã ghi lại hình ảnh Kỳ Quan vào Album Đảo Trưởng (Ngày %d, %s)." % [day_count, get_time_string()])
+		add_trophy_entry("7 Kỳ Quan Trường Sa", title, "Đã ghi lại hình ảnh Kỳ Quan vào Album Thủ Trưởng (Ngày %d, %s)." % [day_count, get_time_string()])
 		wonder_discovered.emit(wonder_id, title)
 	else:
 		add_morale(1.0)
