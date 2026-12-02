@@ -1,0 +1,1012 @@
+extends CanvasLayer
+class_name ExplorationHUD
+
+## Wave 5 Minimalist GTA-Style Exploration HUD (`ExplorationHUD.tscn`):
+## - >90% clean unobstructed 3D viewport on iPhone Landscape Safe-Area (min 44x44pt touch buttons!)
+## - Top-Left: Single sleek pill (`06:45 ☀️ • Nhà Riêng • ⚡95% ⭐85 ❤️80`)
+## - Top-Right: 4 compact buttons (`📱 Tablet`, `📷`, `👁️`, `⚙️`) + Rotating Circular Minimap (tap -> Map!)
+## - Bottom: Dynamic left virtual joystick, contextual [E] button, compact Salute/Jump, & auto-fading subtitle bar
+## - Built-in Camera Photo Mode (saves PNG to user://photos/ + detects 7 Wonders) & Interior Modals
+
+signal move_changed(move_vec: Vector2)
+signal look_dragged(delta_px: Vector2)
+signal camera_toggle_pressed
+signal jump_pressed
+signal salute_pressed
+signal interact_pressed
+signal tablet_requested(tab_idx: int)
+signal commander_order_pressed(order_id: String)
+signal modal_closed(modal_id: String)
+signal photo_capture_requested
+
+const SLEEP_CHOICES: Array[Dictionary] = [
+	{"label": "05:30 · Chào cờ sáng", "hour": 5.5, "toast": "Thức dậy lúc 05:30 đón bình minh & nghi lễ Chào cờ sáng Trường Sa! (⚡ 100%)"},
+	{"label": "08:15 · Đón tàu HQ-561", "hour": 8.25, "toast": "Thức dậy lúc 08:15 chuẩn bị ra Cảng Đất Liền đón tàu HQ-561! (⚡ 100%)"},
+	{"label": "13:50 · Diễn tập S-400", "hour": 13.8334, "toast": "Thức dậy lúc 13:50 sẵn sàng theo dõi diễn tập S-400 & Bastion-P 14:00! (⚡ 100%)"},
+	{"label": "16:30 · Thể thao chiều", "hour": 16.5, "toast": "Thức dậy lúc 16:30 rèn luyện thể thao chiều cùng cán bộ chiến sĩ! (⚡ 100%)"},
+	{"label": "19:00 · Hoa Bàng Vuông đêm", "hour": 19.0, "toast": "Thức dậy lúc 19:00 ngắm Hoa Bàng Vuông bung nở & Đêm Văn Nghệ Guitar! (⚡ 100%)"},
+]
+
+const OUTFIT_DESCRIPTIONS: PackedStringArray = [
+	"Quân phục lễ nghi trắng, mũ kê-pi & cầu vai vàng (ceremonial_white)",
+	"Quân phục Kaki công tác trực chỉ huy & đi kiểm tra (tactical_khaki)",
+	"Quân phục dã chiến rằn ri HQĐB Lữ đoàn 147 & mũ sắt (marine_camo)",
+	"Áo phông kẻ sọc Hải quân + quần short chạy bộ & dạo biển (casual_island)",
+]
+
+## Static landmark pins drawn cleanly on Rotating Circular Minimap
+const MINIMAP_LANDMARKS: Array[Dictionary] = [
+	{"icon": "🏡", "col": Color(1.0, 0.85, 0.32), "pos": Vector2(120.0, -124.0)}, # Nhà Riêng Đảo Trưởng
+	{"icon": "🎖️", "col": Color(1.0, 0.42, 0.36), "pos": Vector2(0.0, -218.0)},   # Đài Chỉ Huy
+	{"icon": "⚓", "col": Color(0.32, 0.92, 1.0),  "pos": Vector2(68.0, 18.0)},    # Quân Cảng / SSN-189
+	{"icon": "🚤", "col": Color(0.38, 0.96, 0.64), "pos": Vector2(106.0, -16.5)},  # Ca nô CQ-01
+	{"icon": "🚙", "col": Color(0.76, 0.96, 0.42), "pos": Vector2(108.0, -135.0)}, # Xe Jeep UAZ-469
+	{"icon": "🚁", "col": Color(0.98, 0.72, 0.28), "pos": Vector2(128.0, -266.0)}, # Sân đỗ EC-225
+]
+
+
+class RotatingMinimapControl extends Control:
+	signal minimap_tapped
+
+	var player_pos: Vector3 = Vector3(44.0, 3.0, -2.0)
+	var heading_rad: float = 0.0
+	var jeep_pos: Vector2 = Vector2(108.0, -135.0)
+	var heli_pos: Vector2 = Vector2(128.0, -266.0)
+	var pulse_t: float = 0.0
+
+	func _gui_input(event: InputEvent) -> void:
+		if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
+			minimap_tapped.emit()
+			accept_event()
+		elif event is InputEventScreenTouch and event.pressed:
+			minimap_tapped.emit()
+			accept_event()
+
+	func _world_to_radar(wx: float, wz: float, center: Vector2, scale_px: float) -> Vector2:
+		# Rotate world offset into camera-facing frame (-Z forward points UP on minimap!)
+		var dx := wx - player_pos.x
+		var dz := wz - player_pos.z
+		var c := cos(heading_rad)
+		var s := sin(heading_rad)
+		var rx := dx * c - dz * s
+		var rz := dx * s + dz * c
+		return center + Vector2(rx * scale_px, rz * scale_px)
+
+	func _draw() -> void:
+		var r := minf(size.x, size.y) * 0.5 - 3.0
+		var center := size * 0.5
+		var scale_px := r / 260.0 # ~260m radius view around player
+		var font := ThemeDB.fallback_font
+
+		# Deep maritime glass circular backdrop
+		draw_circle(center, r, Color(0.03, 0.11, 0.21, 0.84))
+		draw_arc(center, r * 0.5, 0.0, TAU, 36, Color(0.22, 0.68, 0.86, 0.22), 1.0, true)
+
+		# Truong Sa Lon island superellipse footprint rotated by player heading (only when within 560m!)
+		var dist_island := Vector2(player_pos.x - OceanPhysics.ISLAND_CENTER.x, player_pos.z - OceanPhysics.ISLAND_CENTER.y).length()
+		if dist_island < 560.0:
+			var poly := PackedVector2Array()
+			for i in range(28):
+				var ang := (float(i) / 28.0) * TAU
+				var sr := OceanPhysics.truong_sa_shore_radius(ang)
+				var wx := OceanPhysics.ISLAND_CENTER.x + cos(ang) * sr
+				var wz := OceanPhysics.ISLAND_CENTER.y + sin(ang) * sr
+				var pt := _world_to_radar(wx, wz, center, scale_px)
+				var off := pt - center
+				if off.length() > r - 2.0:
+					pt = center + off.normalized() * (r - 2.0)
+				poly.append(pt)
+			if poly.size() >= 3 and Geometry2D.triangulate_polygon(poly).size() >= 3:
+				draw_colored_polygon(poly, Color(0.18, 0.44, 0.24, 0.78))
+				draw_polyline(poly, Color(0.76, 0.72, 0.52, 0.70), 1.4, true)
+
+		# Runway 09/27 strip
+		var rwy_a := _world_to_radar(-165.0, -326.0, center, scale_px)
+		var rwy_b := _world_to_radar( 165.0, -326.0, center, scale_px)
+		if rwy_a.distance_to(center) < r + 40.0 or rwy_b.distance_to(center) < r + 40.0:
+			var ca := center + (rwy_a - center).limit_length(r - 3.0)
+			var cb := center + (rwy_b - center).limit_length(r - 3.0)
+			draw_line(ca, cb, Color(0.82, 0.86, 0.90, 0.72), 3.0, true)
+
+		# Live GPS Pin & dashed route line
+		if GameState.gps_active:
+			var g_raw := _world_to_radar(GameState.gps_target.x, GameState.gps_target.z, center, scale_px)
+			var g_off := g_raw - center
+			var clamped := g_off.length() > (r - 7.0)
+			var g_pt := center + g_off.normalized() * (r - 7.0) if clamped else g_raw
+			draw_line(center, g_pt, Color(1.0, 0.84, 0.22, 0.85), 2.0, true)
+			var pr := 4.5 + sin(pulse_t * 5.0) * 1.6
+			draw_circle(g_pt, pr, Color(1.0, 0.86, 0.24, 0.95))
+			draw_arc(g_pt, pr + 2.5, 0.0, TAU, 16, Color(1.0, 0.94, 0.56, 0.75), 1.4, true)
+
+		# Key GPS Landmark Icons (Home, HQ, SSN-189, CQ-01, Jeep, EC-225)
+		var dyn_pts := [
+			{"label": "🏡", "col": Color(1.0, 0.86, 0.34), "p": Vector2(120.0, -124.0)},
+			{"label": "🎖", "col": Color(1.0, 0.44, 0.38), "p": Vector2(0.0, -218.0)},
+			{"label": "⚓", "col": Color(0.32, 0.92, 1.0),  "p": GameState.sub_pos},
+			{"label": "🚤", "col": Color(0.38, 0.98, 0.66), "p": GameState.aux_pos},
+			{"label": "🚙", "col": Color(0.76, 0.96, 0.42), "p": jeep_pos},
+			{"label": "🚁", "col": Color(0.98, 0.72, 0.28), "p": heli_pos},
+		]
+		for lm in dyn_pts:
+			var wp: Vector2 = lm["p"]
+			var pt := _world_to_radar(wp.x, wp.y, center, scale_px)
+			var off := pt - center
+			if off.length() <= r - 7.0:
+				draw_circle(pt, 4.0, lm["col"])
+				if font != null:
+					draw_string(font, pt + Vector2(-5.5, -5.0), str(lm["label"]), HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(1.0, 1.0, 1.0, 0.94))
+
+		# North 'N' indicator on outer compass rim
+		var n_pt := center + Vector2(-sin(heading_rad), -cos(heading_rad)) * (r - 8.0)
+		if font != null:
+			draw_string(font, n_pt + Vector2(-4.0, 4.0), "N", HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(1.0, 0.42, 0.36))
+
+		# Player Center Arrow (always pointing UP in heading-up GTA minimap!)
+		var arrow := PackedVector2Array([
+			center + Vector2(0.0, -7.5),
+			center + Vector2(5.5, 5.5),
+			center + Vector2(0.0, 2.5),
+			center + Vector2(-5.5, 5.5),
+		])
+		draw_colored_polygon(arrow, Color(0.98, 0.99, 1.0))
+
+		# Crisp outer bezel ring
+		draw_arc(center, r, 0.0, TAU, 48, Color(0.36, 0.86, 0.98, 0.86), 2.2, true)
+
+
+@export var joystick_radius: float = 64.0
+@export var joystick_deadzone: float = 0.08
+@export var safe_padding: float = 12.0
+
+var _joystick_touch_id: int = -1
+var _look_touch_id: int = -1
+var _joystick_origin: Vector2 = Vector2.ZERO
+var _joystick_knob: Vector2 = Vector2.ZERO
+var _joystick_default_center: Vector2 = Vector2(118.0, 580.0)
+var _current_move: Vector2 = Vector2.ZERO
+
+var _player_ref: Node3D = null
+var _jeep_ref: Node3D = null
+var _heli_ref: Node3D = null
+var _player_is_tpp: bool = false
+var _exploration_visible: bool = true
+var _tablet_open: bool = false
+var _camera_mode_open: bool = false
+
+var _stats_timer: float = 0.0
+var _subtitle_time_left: float = 0.0
+var _active_modal_id: String = ""
+
+var _safe_root: Control = null
+var _joystick_overlay: Control = null
+var _explore_layer: Control = null
+var _lbl_pill: Label = null
+var _btn_tablet: Button = null
+var _btn_photo: Button = null
+var _btn_view: Button = null
+var _btn_settings: Button = null
+var _minimap: RotatingMinimapControl = null
+var _btn_interact: Button = null
+var _btn_salute: Button = null
+var _btn_jump: Button = null
+var _subtitle_panel: PanelContainer = null
+var _lbl_subtitle: Label = null
+
+# Camera Photo Mode Viewfinder
+var _photo_overlay: Control = null
+var _lbl_photo_wonder: Label = null
+var _btn_shutter: Button = null
+var _btn_photo_close: Button = null
+
+# Wave 3 Interior Modals (Sleep, Outfits, Trophy Diary, Radar Scan)
+var _modal_dimmer: ColorRect = null
+var _modal_panel: PanelContainer = null
+var _lbl_modal_title: Label = null
+var _lbl_modal_subtitle: Label = null
+var _modal_body_vbox: VBoxContainer = null
+var _btn_modal_close: Button = null
+
+var _style_pill: StyleBoxFlat = null
+var _style_btn: StyleBoxFlat = null
+var _style_btn_gold: StyleBoxFlat = null
+var _style_btn_pressed: StyleBoxFlat = null
+var _style_interact: StyleBoxFlat = null
+var _style_modal: StyleBoxFlat = null
+var _style_modal_btn: StyleBoxFlat = null
+var _style_modal_btn_hi: StyleBoxFlat = null
+
+
+func _ready() -> void:
+	layer = 10
+	_init_styles()
+	_build_ui_tree()
+	get_viewport().size_changed.connect(_apply_safe_area)
+	_apply_safe_area()
+	_refresh_pill_text()
+
+
+func _init_styles() -> void:
+	_style_pill = StyleBoxFlat.new()
+	_style_pill.bg_color = Color(0.03, 0.10, 0.19, 0.78)
+	_style_pill.border_width_left = 1
+	_style_pill.border_width_top = 1
+	_style_pill.border_width_right = 1
+	_style_pill.border_width_bottom = 1
+	_style_pill.border_color = Color(0.32, 0.82, 0.96, 0.56)
+	_style_pill.corner_radius_top_left = 20
+	_style_pill.corner_radius_top_right = 20
+	_style_pill.corner_radius_bottom_right = 20
+	_style_pill.corner_radius_bottom_left = 20
+	_style_pill.content_margin_left = 16.0
+	_style_pill.content_margin_top = 8.0
+	_style_pill.content_margin_right = 16.0
+	_style_pill.content_margin_bottom = 8.0
+
+	_style_btn = StyleBoxFlat.new()
+	_style_btn.bg_color = Color(0.04, 0.13, 0.24, 0.82)
+	_style_btn.border_width_left = 1
+	_style_btn.border_width_top = 1
+	_style_btn.border_width_right = 1
+	_style_btn.border_width_bottom = 1
+	_style_btn.border_color = Color(0.34, 0.84, 0.98, 0.68)
+	_style_btn.corner_radius_top_left = 14
+	_style_btn.corner_radius_top_right = 14
+	_style_btn.corner_radius_bottom_right = 14
+	_style_btn.corner_radius_bottom_left = 14
+	_style_btn.content_margin_left = 10.0
+	_style_btn.content_margin_top = 6.0
+	_style_btn.content_margin_right = 10.0
+	_style_btn.content_margin_bottom = 6.0
+
+	_style_btn_gold = _style_btn.duplicate() as StyleBoxFlat
+	_style_btn_gold.bg_color = Color(0.16, 0.12, 0.04, 0.86)
+	_style_btn_gold.border_color = Color(0.96, 0.78, 0.28, 0.88)
+
+	_style_btn_pressed = _style_btn.duplicate() as StyleBoxFlat
+	_style_btn_pressed.bg_color = Color(0.14, 0.42, 0.58, 0.95)
+	_style_btn_pressed.border_color = Color(0.84, 0.98, 1.0, 0.98)
+
+	_style_interact = _style_btn.duplicate() as StyleBoxFlat
+	_style_interact.bg_color = Color(0.07, 0.26, 0.18, 0.90)
+	_style_interact.border_width_left = 2
+	_style_interact.border_width_top = 2
+	_style_interact.border_width_right = 2
+	_style_interact.border_width_bottom = 2
+	_style_interact.border_color = Color(0.38, 0.96, 0.66, 0.92)
+	_style_interact.content_margin_left = 16.0
+	_style_interact.content_margin_right = 16.0
+
+	_style_modal = StyleBoxFlat.new()
+	_style_modal.bg_color = Color(0.03, 0.09, 0.17, 0.94)
+	_style_modal.border_width_left = 2
+	_style_modal.border_width_top = 2
+	_style_modal.border_width_right = 2
+	_style_modal.border_width_bottom = 2
+	_style_modal.border_color = Color(0.94, 0.78, 0.30, 0.88)
+	_style_modal.corner_radius_top_left = 16
+	_style_modal.corner_radius_top_right = 16
+	_style_modal.corner_radius_bottom_right = 16
+	_style_modal.corner_radius_bottom_left = 16
+
+	_style_modal_btn = _style_btn.duplicate() as StyleBoxFlat
+	_style_modal_btn.corner_radius_top_left = 10
+	_style_modal_btn.corner_radius_top_right = 10
+	_style_modal_btn.corner_radius_bottom_right = 10
+	_style_modal_btn.corner_radius_bottom_left = 10
+	_style_modal_btn.content_margin_left = 14.0
+	_style_modal_btn.content_margin_top = 10.0
+	_style_modal_btn.content_margin_right = 14.0
+	_style_modal_btn.content_margin_bottom = 10.0
+
+	_style_modal_btn_hi = _style_modal_btn.duplicate() as StyleBoxFlat
+	_style_modal_btn_hi.bg_color = Color(0.10, 0.30, 0.22, 0.92)
+	_style_modal_btn_hi.border_color = Color(0.45, 0.96, 0.68, 0.95)
+
+
+func _build_ui_tree() -> void:
+	# 1. Virtual Joystick Canvas (stays cleanly active in exploration & vehicle modes!)
+	_joystick_overlay = Control.new()
+	_joystick_overlay.name = "JoystickOverlay"
+	_joystick_overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_joystick_overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_joystick_overlay.draw.connect(_draw_virtual_joystick)
+	add_child(_joystick_overlay)
+
+	# 2. Safe-Area Root
+	_safe_root = Control.new()
+	_safe_root.name = "SafeRoot"
+	_safe_root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_safe_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_safe_root)
+
+	# 3. Minimalist Exploration Layer (>90% unobstructed 3D screen!)
+	_explore_layer = Control.new()
+	_explore_layer.name = "ExploreLayer"
+	_explore_layer.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_explore_layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_safe_root.add_child(_explore_layer)
+
+	# Top-Left SINGLE Sleek Pill: `06:45 ☀️ • Nhà Riêng • ⚡95% ⭐85 ❤️80`
+	var top_pill := PanelContainer.new()
+	top_pill.name = "TopStatusPill"
+	top_pill.add_theme_stylebox_override("panel", _style_pill)
+	top_pill.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	top_pill.position = Vector2(0.0, 0.0)
+	_explore_layer.add_child(top_pill)
+
+	_lbl_pill = Label.new()
+	_lbl_pill.name = "LblStatusPill"
+	_lbl_pill.add_theme_font_size_override("font_size", 14)
+	_lbl_pill.add_theme_color_override("font_color", Color(0.95, 0.98, 1.0))
+	_lbl_pill.text = "06:45 ☀️ • Đảo Trường Sa Lớn • ⚡95% ⭐85 ❤️80"
+	top_pill.add_child(_lbl_pill)
+
+	# Top-Right Compact 4-Button Bar (>= 44x44 pt) + Rotating Circular Minimap below it
+	var tr_vbox := VBoxContainer.new()
+	tr_vbox.name = "TopRightCluster"
+	tr_vbox.anchor_left = 1.0
+	tr_vbox.anchor_right = 1.0
+	tr_vbox.offset_left = -268.0
+	tr_vbox.offset_right = 0.0
+	tr_vbox.offset_top = 0.0
+	tr_vbox.offset_bottom = 196.0
+	tr_vbox.alignment = BoxContainer.ALIGNMENT_BEGIN
+	tr_vbox.add_theme_constant_override("separation", 8)
+	tr_vbox.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_explore_layer.add_child(tr_vbox)
+
+	var btn_row := HBoxContainer.new()
+	btn_row.alignment = BoxContainer.ALIGNMENT_END
+	btn_row.add_theme_constant_override("separation", 6)
+	btn_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	tr_vbox.add_child(btn_row)
+
+	_btn_tablet = _make_btn("📱 Tablet", Vector2(96, 44), _style_btn_gold, Color(1.0, 0.92, 0.56))
+	_btn_tablet.pressed.connect(func() -> void: tablet_requested.emit(1))
+	btn_row.add_child(_btn_tablet)
+
+	_btn_photo = _make_btn("📷", Vector2(46, 44), _style_btn)
+	_btn_photo.pressed.connect(open_photo_mode)
+	btn_row.add_child(_btn_photo)
+
+	_btn_view = _make_btn("👁️", Vector2(46, 44), _style_btn)
+	_btn_view.pressed.connect(func() -> void: camera_toggle_pressed.emit())
+	btn_row.add_child(_btn_view)
+
+	_btn_settings = _make_btn("⚙️", Vector2(46, 44), _style_btn)
+	_btn_settings.pressed.connect(func() -> void: tablet_requested.emit(4))
+	btn_row.add_child(_btn_settings)
+
+	# Rotating Circular Minimap right-aligned underneath the 4 buttons
+	var map_align := HBoxContainer.new()
+	map_align.alignment = BoxContainer.ALIGNMENT_END
+	map_align.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	tr_vbox.add_child(map_align)
+
+	_minimap = RotatingMinimapControl.new()
+	_minimap.name = "RotatingMinimap"
+	_minimap.custom_minimum_size = Vector2(136.0, 136.0)
+	_minimap.mouse_filter = Control.MOUSE_FILTER_STOP
+	_minimap.minimap_tapped.connect(func() -> void: tablet_requested.emit(0))
+	map_align.add_child(_minimap)
+
+	# Bottom-Right Contextual [E] + Compact Salute (46x46) & Jump (52x52)
+	_btn_interact = _make_btn("[E] Tương tác", Vector2(180, 48), _style_interact, Color(0.95, 1.0, 0.96))
+	_btn_interact.name = "BtnInteract"
+	_btn_interact.visible = false
+	_btn_interact.anchor_left = 1.0
+	_btn_interact.anchor_top = 1.0
+	_btn_interact.anchor_right = 1.0
+	_btn_interact.anchor_bottom = 1.0
+	_btn_interact.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	_btn_interact.offset_left = -380.0
+	_btn_interact.offset_top = -124.0
+	_btn_interact.offset_right = -4.0
+	_btn_interact.offset_bottom = -74.0
+	_btn_interact.pressed.connect(func() -> void: interact_pressed.emit())
+	_explore_layer.add_child(_btn_interact)
+
+	var br_row := HBoxContainer.new()
+	br_row.name = "BottomRightActions"
+	br_row.anchor_left = 1.0
+	br_row.anchor_top = 1.0
+	br_row.anchor_right = 1.0
+	br_row.anchor_bottom = 1.0
+	br_row.offset_left = -126.0
+	br_row.offset_top = -60.0
+	br_row.offset_right = -4.0
+	br_row.offset_bottom = -6.0
+	br_row.alignment = BoxContainer.ALIGNMENT_END
+	br_row.add_theme_constant_override("separation", 8)
+	br_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_explore_layer.add_child(br_row)
+
+	_btn_salute = _make_btn("🫡", Vector2(48, 48), _style_btn_gold, Color(1.0, 0.92, 0.56))
+	_btn_salute.pressed.connect(func() -> void: salute_pressed.emit())
+	br_row.add_child(_btn_salute)
+
+	_btn_jump = _make_btn("⬆️", Vector2(54, 54), _style_btn)
+	_btn_jump.button_down.connect(func() -> void: jump_pressed.emit())
+	br_row.add_child(_btn_jump)
+
+	# Bottom-Center Single Elegant Subtitle / Announcement Bar (HIDDEN unless active, positioned cleanly above vehicle/sub bars!)
+	_subtitle_panel = PanelContainer.new()
+	_subtitle_panel.name = "SubtitleBar"
+	_subtitle_panel.visible = false
+	_subtitle_panel.anchor_left = 0.5
+	_subtitle_panel.anchor_top = 1.0
+	_subtitle_panel.anchor_right = 0.5
+	_subtitle_panel.anchor_bottom = 1.0
+	_subtitle_panel.offset_left = -310.0
+	_subtitle_panel.offset_top = -114.0
+	_subtitle_panel.offset_right = 310.0
+	_subtitle_panel.offset_bottom = -68.0
+	_subtitle_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_subtitle_panel.add_theme_stylebox_override("panel", _style_pill)
+	_safe_root.add_child(_subtitle_panel)
+
+	_lbl_subtitle = Label.new()
+	_lbl_subtitle.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_lbl_subtitle.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_lbl_subtitle.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_lbl_subtitle.add_theme_font_size_override("font_size", 13)
+	_lbl_subtitle.add_theme_color_override("font_color", Color(1.0, 0.96, 0.84))
+	_subtitle_panel.add_child(_lbl_subtitle)
+
+	_build_camera_photo_overlay()
+	_build_interior_modals()
+
+
+func _build_camera_photo_overlay() -> void:
+	_photo_overlay = Control.new()
+	_photo_overlay.name = "CameraPhotoOverlay"
+	_photo_overlay.visible = false
+	_photo_overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_photo_overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_safe_root.add_child(_photo_overlay)
+
+	var wonder_pill := PanelContainer.new()
+	wonder_pill.anchor_left = 0.5
+	wonder_pill.anchor_right = 0.5
+	wonder_pill.offset_left = -240.0
+	wonder_pill.offset_top = 8.0
+	wonder_pill.offset_right = 240.0
+	wonder_pill.offset_bottom = 48.0
+	wonder_pill.add_theme_stylebox_override("panel", _style_pill)
+	_photo_overlay.add_child(wonder_pill)
+
+	_lbl_photo_wonder = Label.new()
+	_lbl_photo_wonder.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_lbl_photo_wonder.add_theme_font_size_override("font_size", 14)
+	_lbl_photo_wonder.add_theme_color_override("font_color", Color(1.0, 0.92, 0.44))
+	_lbl_photo_wonder.text = "📷 CHẾ ĐỘ MÁY ẢNH · Ngắm cảnh Trường Sa & 7 Kỳ Quan"
+	wonder_pill.add_child(_lbl_photo_wonder)
+
+	var bar := HBoxContainer.new()
+	bar.anchor_left = 0.5
+	bar.anchor_top = 1.0
+	bar.anchor_right = 0.5
+	bar.anchor_bottom = 1.0
+	bar.offset_left = -165.0
+	bar.offset_top = -68.0
+	bar.offset_right = 165.0
+	bar.offset_bottom = -10.0
+	bar.alignment = BoxContainer.ALIGNMENT_CENTER
+	bar.add_theme_constant_override("separation", 14)
+	_photo_overlay.add_child(bar)
+
+	_btn_shutter = _make_btn("📸 CHỤP ẢNH", Vector2(165, 52), _style_btn_gold, Color(1.0, 0.95, 0.62))
+	_btn_shutter.pressed.connect(func() -> void: photo_capture_requested.emit())
+	bar.add_child(_btn_shutter)
+
+	_btn_photo_close = _make_btn("✕ Đóng", Vector2(110, 52), _style_btn)
+	_btn_photo_close.pressed.connect(close_photo_mode)
+	bar.add_child(_btn_photo_close)
+
+
+func _build_interior_modals() -> void:
+	_modal_dimmer = ColorRect.new()
+	_modal_dimmer.name = "ModalDimmer"
+	_modal_dimmer.visible = false
+	_modal_dimmer.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_modal_dimmer.color = Color(0.01, 0.04, 0.08, 0.56)
+	_safe_root.add_child(_modal_dimmer)
+
+	_modal_panel = PanelContainer.new()
+	_modal_panel.name = "ModalPanel"
+	_modal_panel.visible = false
+	_modal_panel.anchor_left = 0.5
+	_modal_panel.anchor_top = 0.5
+	_modal_panel.anchor_right = 0.5
+	_modal_panel.anchor_bottom = 0.5
+	_modal_panel.offset_left = -280.0
+	_modal_panel.offset_top = -205.0
+	_modal_panel.offset_right = 280.0
+	_modal_panel.offset_bottom = 205.0
+	_modal_panel.add_theme_stylebox_override("panel", _style_modal)
+	_safe_root.add_child(_modal_panel)
+
+	var marg := MarginContainer.new()
+	marg.add_theme_constant_override("margin_left", 16)
+	marg.add_theme_constant_override("margin_top", 14)
+	marg.add_theme_constant_override("margin_right", 16)
+	marg.add_theme_constant_override("margin_bottom", 14)
+	_modal_panel.add_child(marg)
+
+	var vb := VBoxContainer.new()
+	vb.add_theme_constant_override("separation", 10)
+	marg.add_child(vb)
+
+	var hdr := HBoxContainer.new()
+	vb.add_child(hdr)
+
+	_lbl_modal_title = Label.new()
+	_lbl_modal_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_lbl_modal_title.add_theme_font_size_override("font_size", 16)
+	_lbl_modal_title.add_theme_color_override("font_color", Color(0.98, 0.86, 0.36))
+	hdr.add_child(_lbl_modal_title)
+
+	_btn_modal_close = _make_btn("✕ Đóng", Vector2(88, 44), _style_btn)
+	_btn_modal_close.pressed.connect(close_modal)
+	hdr.add_child(_btn_modal_close)
+
+	_lbl_modal_subtitle = Label.new()
+	_lbl_modal_subtitle.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_lbl_modal_subtitle.add_theme_font_size_override("font_size", 12)
+	_lbl_modal_subtitle.add_theme_color_override("font_color", Color(0.76, 0.92, 0.98))
+	vb.add_child(_lbl_modal_subtitle)
+
+	var scroll := ScrollContainer.new()
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	vb.add_child(scroll)
+
+	_modal_body_vbox = VBoxContainer.new()
+	_modal_body_vbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_modal_body_vbox.add_theme_constant_override("separation", 8)
+	scroll.add_child(_modal_body_vbox)
+
+
+func _make_btn(lbl: String, min_sz: Vector2, style: StyleBox, col: Color = Color(0.94, 0.98, 1.0)) -> Button:
+	var b := Button.new()
+	b.focus_mode = Control.FOCUS_NONE
+	b.text = lbl
+	b.custom_minimum_size = min_sz
+	b.add_theme_font_size_override("font_size", 13)
+	b.add_theme_color_override("font_color", col)
+	b.add_theme_stylebox_override("normal", style)
+	b.add_theme_stylebox_override("hover", style)
+	b.add_theme_stylebox_override("pressed", _style_btn_pressed)
+	return b
+
+
+func bind_world_refs(player: Node3D, jeep: Node3D, heli: Node3D) -> void:
+	_player_ref = player
+	_jeep_ref = jeep
+	_heli_ref = heli
+
+
+func set_exploration_hud_active(active: bool) -> void:
+	_exploration_visible = active
+	if _explore_layer != null:
+		_explore_layer.visible = active and not _camera_mode_open
+
+
+func set_tablet_open(is_open: bool) -> void:
+	_tablet_open = is_open
+	if is_open:
+		_cancel_active_touches()
+	if _joystick_overlay != null:
+		_joystick_overlay.visible = not is_open and not _camera_mode_open and not is_modal_open()
+
+
+func open_photo_mode() -> void:
+	_camera_mode_open = true
+	_cancel_active_touches()
+	if _explore_layer != null:
+		_explore_layer.visible = false
+	if _joystick_overlay != null:
+		_joystick_overlay.visible = false
+	if _photo_overlay != null:
+		_photo_overlay.visible = true
+	_update_photo_wonder_label()
+
+
+func close_photo_mode() -> void:
+	_camera_mode_open = false
+	if _photo_overlay != null:
+		_photo_overlay.visible = false
+	if _explore_layer != null:
+		_explore_layer.visible = _exploration_visible
+	if _joystick_overlay != null:
+		_joystick_overlay.visible = not _tablet_open and not is_modal_open()
+
+
+func is_photo_mode_open() -> bool:
+	return _camera_mode_open
+
+
+func set_hud_hidden_for_capture(hidden_for_shot: bool) -> void:
+	visible = not hidden_for_shot
+
+
+func set_camera_mode_label(is_tpp: bool) -> void:
+	_player_is_tpp = is_tpp
+	if _btn_view != null:
+		_btn_view.text = "👁️" if is_tpp else "👁"
+
+
+func set_interact_prompt(prompt_text: String, show_button: bool) -> void:
+	if _btn_interact == null:
+		return
+	_btn_interact.visible = show_button and not prompt_text.is_empty()
+	if _btn_interact.visible:
+		_btn_interact.text = prompt_text
+
+
+func show_toast(msg: String, duration: float = 4.4) -> void:
+	if _subtitle_panel == null or _lbl_subtitle == null or msg.is_empty():
+		return
+	_lbl_subtitle.text = msg
+	_subtitle_time_left = maxf(duration, 1.8)
+	_subtitle_panel.modulate.a = 1.0
+	_subtitle_panel.visible = true
+
+
+func set_interior_mode(_inside: bool) -> void:
+	close_modal()
+	_refresh_pill_text()
+
+
+func is_modal_open() -> bool:
+	return _modal_panel != null and _modal_panel.visible
+
+
+func is_ui_blocking_input() -> bool:
+	return _tablet_open or is_modal_open()
+
+
+func close_modal() -> void:
+	if _modal_panel == null:
+		return
+	var prev_id := _active_modal_id
+	_active_modal_id = ""
+	_modal_panel.visible = false
+	if _modal_dimmer != null:
+		_modal_dimmer.visible = false
+	for c in _modal_body_vbox.get_children():
+		_modal_body_vbox.remove_child(c)
+		c.queue_free()
+	if _joystick_overlay != null:
+		_joystick_overlay.visible = not _tablet_open and not _camera_mode_open
+	if not prev_id.is_empty():
+		modal_closed.emit(prev_id)
+
+
+func open_modal(modal_id: String, context: Dictionary = {}) -> void:
+	if modal_id == "commander_ops":
+		# Opens CommanderTablet directly on Tab 2 (Chỉ Huy Đảo & Hạm Đội)!
+		tablet_requested.emit(1)
+		return
+	if _modal_panel == null or _modal_body_vbox == null or modal_id.is_empty():
+		return
+	_cancel_active_touches()
+	for c in _modal_body_vbox.get_children():
+		_modal_body_vbox.remove_child(c)
+		c.queue_free()
+	_active_modal_id = modal_id
+
+	match modal_id:
+		"sleep_picker":
+			_lbl_modal_title.text = "NGHỈ NGƠI · CHỌN GIỜ THỨC DẬY"
+			_lbl_modal_subtitle.text = "Giờ đảo: %s  |  ⚡ %d%%  ·  Nghỉ ngơi hồi phục 100%% Thể lực." % [GameState.get_time_string(), int(round(GameState.stamina))]
+			for ch in SLEEP_CHOICES:
+				var hr: float = float(ch["hour"])
+				var tmsg: String = str(ch["toast"])
+				var b := _make_btn(str(ch["label"]), Vector2(0, 46), _style_modal_btn)
+				b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+				b.pressed.connect(func() -> void:
+					GameState.set_time_hours(hr)
+					GameState.set_stamina(100.0)
+					close_modal()
+					show_toast(tmsg)
+				)
+				_modal_body_vbox.add_child(b)
+		"outfit_picker":
+			_lbl_modal_title.text = "TỦ 4 TRANG PHỤC ĐẢO TRƯỞNG"
+			_lbl_modal_subtitle.text = "Đang mặc: %s  ·  Chạm 👁️ để chuyển góc nhìn TPP ngắm quân phục." % GameState.get_outfit_name()
+			for i in range(GameState.OUTFIT_NAMES.size()):
+				var is_cur := (i == GameState.current_outfit)
+				var prefix := "✓  " if is_cur else "     "
+				var desc := OUTFIT_DESCRIPTIONS[i] if i < OUTFIT_DESCRIPTIONS.size() else ""
+				var idx := i
+				var b := _make_btn("%s%s — %s" % [prefix, GameState.OUTFIT_NAMES[i], desc], Vector2(0, 48), _style_modal_btn_hi if is_cur else _style_modal_btn)
+				b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+				b.pressed.connect(func() -> void:
+					var nm := GameState.set_outfit(idx)
+					close_modal()
+					show_toast("Đã thay trang phục: %s!" % nm)
+				)
+				_modal_body_vbox.add_child(b)
+		"trophy_diary":
+			_lbl_modal_title.text = "TỦ KỶ VẬT & NHẬT KÝ ĐẢO TRƯỞNG"
+			_lbl_modal_subtitle.text = "Bộ sưu tập kỷ vật, thư đất liền & 7 Kỳ Quan (%d/7 đã chụp)." % GameState.discovered_wonders.size()
+			for entry in GameState.trophies_log:
+				var card := PanelContainer.new()
+				card.add_theme_stylebox_override("panel", _style_modal_btn)
+				var cv := VBoxContainer.new()
+				card.add_child(cv)
+				var h := Label.new()
+				h.text = "[%s] %s" % [str(entry.get("category", "")).to_upper(), str(entry.get("title", ""))]
+				h.add_theme_font_size_override("font_size", 13)
+				h.add_theme_color_override("font_color", Color(0.98, 0.86, 0.38))
+				cv.add_child(h)
+				var d := Label.new()
+				d.text = str(entry.get("detail", ""))
+				d.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+				d.add_theme_font_size_override("font_size", 12)
+				cv.add_child(d)
+				_modal_body_vbox.add_child(card)
+		"radar_scan":
+			var snap := IslandCommandManager.get_fleet_snapshot()
+			_lbl_modal_title.text = "RADAR TẦM XA 360° · QUẦN ĐẢO TRƯỜNG SA"
+			_lbl_modal_subtitle.text = "Giờ đảo: %s · %s · SSN-189: %s" % [GameState.get_time_string(), GameState.get_weather_label_vi(), snap.get("ssn189_status", "")]
+			var b := _make_btn("📡 Phát xung Quét Radar Tầm Xa (+45s)", Vector2(0, 48), _style_modal_btn_hi)
+			b.pressed.connect(func() -> void:
+				close_modal()
+				commander_order_pressed.emit("cmd_radar_scan")
+			)
+			_modal_body_vbox.add_child(b)
+		_:
+			return
+
+	_modal_dimmer.visible = true
+	_modal_panel.visible = true
+	if _joystick_overlay != null:
+		_joystick_overlay.visible = false
+
+
+func _process(delta: float) -> void:
+	_stats_timer += delta
+	if _stats_timer >= 0.25:
+		_stats_timer = 0.0
+		_refresh_pill_text()
+		if _camera_mode_open:
+			_update_photo_wonder_label()
+
+	if _minimap != null and _explore_layer != null and _explore_layer.visible:
+		_minimap.pulse_t += delta
+		var cam := get_viewport().get_camera_3d()
+		if cam != null:
+			var fwd := -cam.global_transform.basis.z
+			_minimap.heading_rad = atan2(-fwd.x, -fwd.z)
+		if _player_ref != null and is_instance_valid(_player_ref):
+			_minimap.player_pos = _player_ref.global_position
+		if _jeep_ref != null and is_instance_valid(_jeep_ref):
+			_minimap.jeep_pos = Vector2(_jeep_ref.global_position.x, _jeep_ref.global_position.z)
+		if _heli_ref != null and is_instance_valid(_heli_ref):
+			_minimap.heli_pos = Vector2(_heli_ref.global_position.x, _heli_ref.global_position.z)
+		_minimap.queue_redraw()
+
+	if _subtitle_time_left > 0.0:
+		_subtitle_time_left = maxf(0.0, _subtitle_time_left - delta)
+		if _subtitle_time_left <= 0.0:
+			_subtitle_panel.visible = false
+			_subtitle_panel.modulate.a = 1.0
+		elif _subtitle_time_left < 0.8:
+			_subtitle_panel.modulate.a = clampf(_subtitle_time_left / 0.8, 0.0, 1.0)
+
+
+func _update_photo_wonder_label() -> void:
+	if _lbl_photo_wonder == null:
+		return
+	var cam := get_viewport().get_camera_3d()
+	var pos := cam.global_position if cam != null else (_player_ref.global_position if _player_ref != null else Vector3.ZERO)
+	var w := GameState.detect_nearby_wonder(pos)
+	if not w.is_empty():
+		_lbl_photo_wonder.text = "✨ PHÁT HIỆN KỲ QUAN: %s · Chạm 📸 Chụp Ảnh!" % str(w["title"])
+	else:
+		_lbl_photo_wonder.text = "📷 MÁY ẢNH ĐẢO TRƯỞNG · Kỳ Quan: %d/7 · Chụp lưu Album" % GameState.discovered_wonders.size()
+
+
+func _refresh_pill_text() -> void:
+	if _lbl_pill == null:
+		return
+	var loc := _get_short_location_vi()
+	var gps_suffix := ""
+	if GameState.gps_active and _player_ref != null and is_instance_valid(_player_ref):
+		var dist := int(round(_player_ref.global_position.distance_to(GameState.gps_target)))
+		gps_suffix = " • %s %dm" % [GameState.gps_icon, dist]
+	_lbl_pill.text = "%s %s • %s • ⚡%d%% ⭐%d ❤️%d%s" % [
+		GameState.get_time_string(),
+		GameState.get_weather_emoji(),
+		loc,
+		int(round(GameState.stamina)),
+		int(round(GameState.prestige)),
+		int(round(GameState.morale)),
+		gps_suffix,
+	]
+
+
+func _get_short_location_vi() -> String:
+	if InteriorManager.is_inside_interior:
+		return InteriorManager.current_building_name
+	if _player_ref == null or not is_instance_valid(_player_ref):
+		return "Đảo Trường Sa Lớn"
+	var p := _player_ref.global_position
+	if p.distance_to(Vector3(1555.0, 12.0, 1315.0)) < 110.0:
+		return "Nhà Giàn DK1/15"
+	if p.distance_to(Vector3(-720.0, 2.0, -1650.0)) < 160.0:
+		return "Đảo Song Tử Tây"
+	if p.distance_to(Vector3(1320.0, 2.0, 340.0)) < 150.0:
+		return "Đảo Sinh Tồn"
+	if p.distance_to(Vector3(-1350.0, 2.0, -280.0)) < 160.0:
+		return "Đảo Nam Yết"
+	if p.distance_to(Vector3(-1275.0, 0.0, -1515.0)) < 180.0:
+		return "Bãi San Hô Cạn"
+	if p.distance_to(Vector3(2260.0, -182.0, -2500.0)) < 220.0:
+		return "Rãnh 250m · Tàu Cổ"
+	if OceanPhysics.is_inside_chief_house_reserve(p.x, p.z, 3.0):
+		return "Nhà Riêng"
+	if p.x >= 146.0 and p.x <= 250.0 and p.z >= -248.0 and p.z <= -148.0:
+		return "Lữ Đoàn 147"
+	if p.z > -24.0 and p.x >= 6.0 and p.x <= 130.0:
+		return "Quân Cảng"
+	if p.z > -60.0 and p.x < -14.0 and p.x > -120.0:
+		return "Cảng Đất Liền"
+	if p.z > -142.0 and p.x <= -140.0:
+		return "Âu Tàu Ngư Dân"
+	if p.x < -65.0 and p.z <= -142.0:
+		return "Thị Trấn Trường Sa"
+	if p.z < -248.0 and absf(p.x) < 190.0:
+		return "Sân Bay 09/27"
+	return "Quảng Trường Đảo"
+
+
+func _apply_safe_area() -> void:
+	var vp_size := get_viewport().get_visible_rect().size
+	if vp_size.x <= 0.0 or vp_size.y <= 0.0:
+		return
+	var win := get_window()
+	var win_size := Vector2(win.size) if win != null else vp_size
+	var inset_l := safe_padding
+	var inset_t := safe_padding
+	var inset_r := safe_padding
+	var inset_b := safe_padding
+
+	if OS.has_feature("mobile"):
+		var screen_size := Vector2(DisplayServer.screen_get_size())
+		var ref_size := screen_size if (screen_size.x > 0.0 and screen_size.y > 0.0) else win_size
+		var safe := DisplayServer.get_display_safe_area()
+		if ref_size.x > 0.0 and ref_size.y > 0.0 and safe.size.x > 0 and safe.size.y > 0:
+			var sx := vp_size.x / ref_size.x
+			var sy := vp_size.y / ref_size.y
+			inset_l += clampf(float(safe.position.x) * sx, 0.0, vp_size.x * 0.22)
+			inset_t += clampf(float(safe.position.y) * sy, 0.0, vp_size.y * 0.22)
+			inset_r += clampf((ref_size.x - float(safe.end.x)) * sx, 0.0, vp_size.x * 0.22)
+			inset_b += clampf((ref_size.y - float(safe.end.y)) * sy, 0.0, vp_size.y * 0.22)
+
+	_safe_root.offset_left = inset_l
+	_safe_root.offset_top = inset_t
+	_safe_root.offset_right = -inset_r
+	_safe_root.offset_bottom = -inset_b
+
+	_joystick_default_center = Vector2(
+		inset_l + joystick_radius + 26.0,
+		vp_size.y - inset_b - joystick_radius - 20.0
+	)
+	if _joystick_touch_id == -1:
+		_joystick_origin = _joystick_default_center
+		_joystick_knob = _joystick_default_center
+	_joystick_overlay.queue_redraw()
+
+
+func _cancel_active_touches() -> void:
+	_joystick_touch_id = -1
+	_look_touch_id = -1
+	_joystick_origin = _joystick_default_center
+	_joystick_knob = _joystick_default_center
+	_set_move_vec(Vector2.ZERO)
+	if _joystick_overlay != null:
+		_joystick_overlay.queue_redraw()
+
+
+func _is_point_over_interactive_ui(pos: Vector2) -> bool:
+	if _tablet_open or is_modal_open():
+		return true
+	if _camera_mode_open:
+		for ctrl in [_btn_shutter, _btn_photo_close]:
+			if ctrl != null and ctrl.visible and ctrl.get_global_rect().has_point(pos):
+				return true
+		return false
+	if _explore_layer != null and _explore_layer.visible:
+		for ctrl in [_btn_tablet, _btn_photo, _btn_view, _btn_settings, _minimap, _btn_interact, _btn_salute, _btn_jump]:
+			if ctrl != null and ctrl.visible and ctrl.get_global_rect().has_point(pos):
+				return true
+	# Also avoid stealing touches from VehicleHUD / SubmarineHUD buttons!
+	var hovered := get_viewport().gui_get_hovered_control()
+	if hovered != null and hovered is Button:
+		return true
+	return false
+
+
+func _unhandled_key_input(event: InputEvent) -> void:
+	if event is InputEventKey and event.pressed and not event.echo:
+		if event.keycode == KEY_ESCAPE:
+			if _camera_mode_open:
+				close_photo_mode()
+				get_viewport().set_input_as_handled()
+			elif is_modal_open():
+				close_modal()
+				get_viewport().set_input_as_handled()
+		elif event.keycode == KEY_P and not _tablet_open and not is_modal_open():
+			if _camera_mode_open:
+				close_photo_mode()
+			else:
+				open_photo_mode()
+			get_viewport().set_input_as_handled()
+
+
+func _input(event: InputEvent) -> void:
+	if _tablet_open or is_modal_open():
+		return
+	var vp_size := get_viewport().get_visible_rect().size
+	var split_x := vp_size.x * 0.45
+
+	if event is InputEventScreenTouch:
+		var touch := event as InputEventScreenTouch
+		if touch.pressed:
+			if _is_point_over_interactive_ui(touch.position):
+				return
+			if not _camera_mode_open and touch.position.x < split_x and _joystick_touch_id == -1:
+				_joystick_touch_id = touch.index
+				_joystick_origin = Vector2(
+					clampf(touch.position.x, joystick_radius + 14.0, split_x - 20.0),
+					clampf(touch.position.y, joystick_radius + 72.0, vp_size.y - joystick_radius - 14.0)
+				)
+				_joystick_knob = _joystick_origin
+				_set_move_vec(Vector2.ZERO)
+				_joystick_overlay.queue_redraw()
+			elif (touch.position.x >= split_x or _camera_mode_open) and _look_touch_id == -1:
+				_look_touch_id = touch.index
+		else:
+			if touch.index == _joystick_touch_id:
+				_joystick_touch_id = -1
+				_joystick_origin = _joystick_default_center
+				_joystick_knob = _joystick_default_center
+				_set_move_vec(Vector2.ZERO)
+				_joystick_overlay.queue_redraw()
+			elif touch.index == _look_touch_id:
+				_look_touch_id = -1
+
+	elif event is InputEventScreenDrag:
+		var drag := event as InputEventScreenDrag
+		if drag.index == _joystick_touch_id:
+			var offset := drag.position - _joystick_origin
+			var clamped := offset.limit_length(joystick_radius)
+			_joystick_knob = _joystick_origin + clamped
+			var normalized := clamped / joystick_radius
+			if normalized.length() < joystick_deadzone:
+				normalized = Vector2.ZERO
+			_set_move_vec(normalized)
+			_joystick_overlay.queue_redraw()
+		elif drag.index == _look_touch_id:
+			look_dragged.emit(drag.relative * GameState.touch_sensitivity)
+
+
+func _set_move_vec(vec: Vector2) -> void:
+	_current_move = vec
+	move_changed.emit(_current_move)
+
+
+func _draw_virtual_joystick() -> void:
+	if _tablet_open or _camera_mode_open or is_modal_open():
+		return
+	var active := _joystick_touch_id != -1
+	var ring_fill := Color(0.04, 0.12, 0.22, 0.36 if active else 0.16)
+	var ring_border := Color(0.32, 0.86, 0.98, 0.78 if active else 0.34)
+	var knob_fill := Color(0.36, 0.88, 0.98, 0.82 if active else 0.38)
+	_joystick_overlay.draw_circle(_joystick_origin, joystick_radius, ring_fill)
+	_joystick_overlay.draw_arc(_joystick_origin, joystick_radius, 0.0, TAU, 36, ring_border, 2.0, true)
+	_joystick_overlay.draw_circle(_joystick_knob, joystick_radius * 0.36, knob_fill)

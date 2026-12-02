@@ -150,6 +150,17 @@ func get_airspeed_knots() -> float:
 	return _speed * 1.94384
 
 
+func force_recon_sortie() -> void:
+	if _game_state != null and _game_state.has_method("trigger_radar_long_scan"):
+		_game_state.call("trigger_radar_long_scan", 60.0)
+	if _phase == Phase.PARKED_APRON:
+		_set_phase(Phase.TAXI_TO_RWY09)
+		_wp_idx = 1
+	elif _phase == Phase.TAXI_TO_APRON:
+		_set_phase(Phase.TAXI_TO_RWY09)
+		_wp_idx = 1
+
+
 func _set_phase(next_phase: Phase) -> void:
 	_phase = next_phase
 	_phase_t = 0.0

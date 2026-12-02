@@ -1,4 +1,4 @@
-[gd_scene load_steps=26 format=3]
+[gd_scene load_steps=30 format=3]
 
 [ext_resource type="Script" path="res://scenes/world/main_world.gd" id="1_world"]
 [ext_resource type="Shader" path="res://shaders/atmospheric_sky.gdshader" id="2_sky_shader"]
@@ -9,7 +9,7 @@
 [ext_resource type="PackedScene" path="res://scenes/world/FishingLockAndTown.tscn" id="7_fishing"]
 [ext_resource type="PackedScene" path="res://scenes/world/FloraMultiMesh.tscn" id="8_flora"]
 [ext_resource type="PackedScene" path="res://scenes/characters/PlayerCommander.tscn" id="9_player"]
-[ext_resource type="PackedScene" path="res://scenes/ui/touch_hud.tscn" id="10_hud"]
+[ext_resource type="PackedScene" path="res://scenes/ui/ExplorationHUD.tscn" id="10_ehud"]
 [ext_resource type="NavigationMesh" path="res://scenes/world/truong_sa_navmesh.tres" id="11_navmesh"]
 [ext_resource type="PackedScene" path="res://scenes/world/MarineBaseAndDefense.tscn" id="12_marine"]
 [ext_resource type="PackedScene" path="res://scenes/world/DK1Platform.tscn" id="13_dk1"]
@@ -22,6 +22,10 @@
 [ext_resource type="PackedScene" path="res://scenes/vehicles/HelicopterEC225.tscn" id="20_heli"]
 [ext_resource type="PackedScene" path="res://scenes/world/CommanderResidence.tscn" id="21_residence"]
 [ext_resource type="PackedScene" path="res://scenes/characters/LivingIslandAI.tscn" id="22_living_ai"]
+[ext_resource type="PackedScene" path="res://scenes/world/OpenOceanWorld.tscn" id="23_open_ocean"]
+[ext_resource type="PackedScene" path="res://scenes/ui/VehicleHUD.tscn" id="24_vhud"]
+[ext_resource type="PackedScene" path="res://scenes/ui/SubmarineHUD.tscn" id="25_shud"]
+[ext_resource type="PackedScene" path="res://scenes/ui/CommanderTablet.tscn" id="26_tablet"]
 
 [sub_resource type="ShaderMaterial" id="SkyMat_atmo"]
 shader = ExtResource("2_sky_shader")
@@ -87,6 +91,8 @@ navigation_mesh = ExtResource("11_navmesh")
 
 [node name="DK1Platform" parent="." instance=ExtResource("13_dk1")]
 
+[node name="OpenOceanWorld" parent="." instance=ExtResource("23_open_ocean")]
+
 [node name="CommanderJeep" parent="." instance=ExtResource("14_jeep")]
 
 [node name="IslandTraffic" parent="." instance=ExtResource("15_traffic")]
@@ -113,4 +119,10 @@ transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -180, 0)
 [node name="Player" parent="." instance=ExtResource("9_player")]
 transform = Transform3D(-0.703845, 0, -0.710353, 0, 1, 0, 0.710353, 0, -0.703845, 44, 3.05, -2)
 
-[node name="TouchHUD" parent="." instance=ExtResource("10_hud")]
+[node name="ExplorationHUD" parent="." instance=ExtResource("10_ehud")]
+
+[node name="VehicleHUD" parent="." instance=ExtResource("24_vhud")]
+
+[node name="SubmarineHUD" parent="." instance=ExtResource("25_shud")]
+
+[node name="CommanderTablet" parent="." instance=ExtResource("26_tablet")]

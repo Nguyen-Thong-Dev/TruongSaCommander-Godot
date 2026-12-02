@@ -1,0 +1,1108 @@
+extends CanvasLayer
+class_name CommanderTablet
+
+## Wave 5 `📱 Tablet Đảo Trưởng` (`CommanderTablet.tscn` — 5 Full Apps in 1):
+## - Tab 1 (0): 🗺️ Bản Đồ & GPS (2-finger pinch zoom & pan, live fleet/island/open-ocean map, Pin GPS & Fast Travel)
+## - Tab 2 (1): 🎖️ Chỉ Huy Đảo & Hạm Đội (5 Garrison Orders + 5 Fleet/Aviation Autonomous Missions)
+## - Tab 3 (2): 📋 Dân Vận & Đời Sống (Living island civic requests, optional Pin GPS / Dismiss)
+## - Tab 4 (3): 🏡 Hồ Sơ & Nhật Ký (Commander stats, resources, 7 Wonders, user://photos/ Album, Diary, Save/Load)
+## - Tab 5 (4): ⚙️ Cài Đặt (Graphics Mượt/Cao/Tối Đa, Touch Sensitivity, Audio Volume, Time Speed 1x–10x)
+
+signal tablet_closed
+signal fast_travel_requested(world_pos: Vector3, yaw_rad: float, label: String)
+signal save_requested
+signal load_requested
+signal outfit_modal_requested
+
+const MAP_POIS: Array[Dictionary] = [
+	{"id": "home", "icon": "🏡", "name": "Nhà Ở Riêng Đảo Trưởng", "pos": Vector3(113.2, 2.65, -125.2), "yaw": -PI * 0.5, "col": Color(1.0, 0.86, 0.34), "tp": true},
+	{"id": "office", "icon": "🎖️", "name": "Phòng Làm Việc Đảo Trưởng", "pos": Vector3(14.0, 2.65, -206.6), "yaw": 0.0, "col": Color(1.0, 0.44, 0.38), "tp": true},
+	{"id": "plaza", "icon": "🇻🇳", "name": "Quảng Trường & Cột Mốc", "pos": Vector3(0.0, 2.65, -126.0), "yaw": 0.0, "col": Color(1.0, 0.32, 0.28), "tp": true},
+	{"id": "jeep", "icon": "🚙", "name": "Xe Chỉ Huy UAZ-469", "pos": Vector3(104.0, 2.70, -135.0), "yaw": -1.55, "col": Color(0.76, 0.96, 0.42), "tp": true},
+	{"id": "pier", "icon": "⚓", "name": "Quân Cảng & SSN-189", "pos": Vector3(58.0, 3.05, 1.5), "yaw": 0.0, "col": Color(0.32, 0.92, 1.0), "tp": true},
+	{"id": "cq", "icon": "🚤", "name": "Xuồng Tuần Tra CQ-01", "pos": Vector3(106.0, 3.05, -8.0), "yaw": 0.0, "col": Color(0.38, 0.98, 0.66), "tp": true},
+	{"id": "heli", "icon": "🚁", "name": "Sân Đỗ Trực Thăng EC-225", "pos": Vector3(121.0, 2.75, -260.0), "yaw": -0.82, "col": Color(0.98, 0.72, 0.28), "tp": true},
+	{"id": "brigade", "icon": "🪖", "name": "Căn Cứ Lữ Đoàn HQĐB 147", "pos": Vector3(196.0, 2.65, -214.0), "yaw": 0.0, "col": Color(0.45, 0.85, 0.42), "tp": true},
+	{"id": "town", "icon": "🏫", "name": "Thị Trấn · Trường Học · Y Tế", "pos": Vector3(-142.0, 2.65, -226.0), "yaw": 0.0, "col": Color(0.86, 0.78, 0.98), "tp": true},
+	{"id": "lock", "icon": "🐟", "name": "Âu Tàu Ngư Dân & Trạm Hải Sản", "pos": Vector3(-174.0, 2.80, -120.2), "yaw": PI, "col": Color(0.36, 0.84, 0.96), "tp": true},
+	{"id": "dk1", "icon": "🛰️", "name": "Nhà Giàn DK1/15 (Ngoài khơi)", "pos": Vector3(1561.0, 17.6, 1320.5), "yaw": 0.7, "col": Color(1.0, 0.76, 0.22), "tp": true},
+	{"id": "stt", "icon": "🏝️", "name": "Đảo Song Tử Tây (Hải đăng 36m)", "pos": Vector3(-720.0, 4.0, -1598.0), "yaw": 0.0, "col": Color(0.44, 0.94, 0.62), "tp": true},
+	{"id": "sinhton", "icon": "🏝️", "name": "Đảo Sinh Tồn", "pos": Vector3(1320.0, 4.0, 382.0), "yaw": 0.0, "col": Color(0.44, 0.94, 0.62), "tp": true},
+	{"id": "namyet", "icon": "🏝️", "name": "Đảo Nam Yết", "pos": Vector3(-1350.0, 4.0, -234.0), "yaw": 0.0, "col": Color(0.44, 0.94, 0.62), "tp": true},
+	{"id": "reef", "icon": "🪸", "name": "Bãi San Hô Cạn & Cá Rạn", "pos": Vector3(-1275.0, 0.0, -1515.0), "yaw": 0.0, "col": Color(0.24, 0.94, 0.86), "tp": false},
+	{"id": "abyss", "icon": "⚓", "name": "Rãnh 250m & Xác Tàu Cổ (-182m)", "pos": Vector3(2260.0, -182.0, -2500.0), "yaw": 0.0, "col": Color(0.86, 0.54, 0.98), "tp": false},
+]
+
+
+class ArchipelagoMapCanvas extends Control:
+	signal poi_selected(poi: Dictionary)
+
+	var pan_world: Vector2 = Vector2(0.0, -180.0)
+	var zoom_px_per_m: float = 0.62 # Island view default (~0.62 px/m); Archipelago view (~0.085 px/m)
+	var player_pos: Vector3 = Vector3(44.0, 3.0, -2.0)
+	var selected_poi: Dictionary = {}
+
+	var _touches: Dictionary = {} # touch_index -> Vector2
+	var _prev_pinch_dist: float = 0.0
+	var _mouse_dragging: bool = false
+	var _drag_moved_px: float = 0.0
+
+	func set_island_view() -> void:
+		pan_world = Vector2(0.0, -185.0)
+		zoom_px_per_m = 0.62
+		queue_redraw()
+
+	func set_archipelago_view() -> void:
+		pan_world = Vector2(220.0, -520.0)
+		zoom_px_per_m = 0.082
+		queue_redraw()
+
+	func zoom_by(factor: float) -> void:
+		zoom_px_per_m = clampf(zoom_px_per_m * factor, 0.055, 1.8)
+		queue_redraw()
+
+	func _world_to_screen(wx: float, wz: float) -> Vector2:
+		return size * 0.5 + (Vector2(wx, wz) - pan_world) * zoom_px_per_m
+
+	func _screen_to_world(sp: Vector2) -> Vector2:
+		return pan_world + (sp - size * 0.5) / maxf(zoom_px_per_m, 0.001)
+
+	func _gui_input(event: InputEvent) -> void:
+		if event is InputEventScreenTouch:
+			var t := event as InputEventScreenTouch
+			if t.pressed:
+				_touches[t.index] = t.position
+				_drag_moved_px = 0.0
+				if _touches.size() == 2:
+					var ks := _touches.keys()
+					_prev_pinch_dist = (_touches[ks[0]] as Vector2).distance_to(_touches[ks[1]] as Vector2)
+			else:
+				if _touches.size() == 1 and _drag_moved_px < 14.0:
+					_handle_tap(t.position)
+				_touches.erase(t.index)
+				_prev_pinch_dist = 0.0
+			accept_event()
+		elif event is InputEventScreenDrag:
+			var d := event as InputEventScreenDrag
+			_touches[d.index] = d.position
+			_drag_moved_px += d.relative.length()
+			if _touches.size() >= 2:
+				var ks := _touches.keys()
+				var cur_dist := (_touches[ks[0]] as Vector2).distance_to(_touches[ks[1]] as Vector2)
+				if _prev_pinch_dist > 10.0 and cur_dist > 10.0:
+					zoom_by(cur_dist / _prev_pinch_dist)
+				_prev_pinch_dist = cur_dist
+			else:
+				pan_world -= d.relative / maxf(zoom_px_per_m, 0.001)
+				queue_redraw()
+			accept_event()
+		elif event is InputEventMouseButton:
+			var mb := event as InputEventMouseButton
+			if mb.button_index == MOUSE_BUTTON_WHEEL_UP and mb.pressed:
+				zoom_by(1.18)
+				accept_event()
+			elif mb.button_index == MOUSE_BUTTON_WHEEL_DOWN and mb.pressed:
+				zoom_by(0.85)
+				accept_event()
+			elif mb.button_index == MOUSE_BUTTON_LEFT:
+				if mb.pressed:
+					_mouse_dragging = true
+					_drag_moved_px = 0.0
+				else:
+					if _mouse_dragging and _drag_moved_px < 10.0:
+						_handle_tap(mb.position)
+					_mouse_dragging = false
+				accept_event()
+		elif event is InputEventMouseMotion and _mouse_dragging:
+			var mm := event as InputEventMouseMotion
+			_drag_moved_px += mm.relative.length()
+			pan_world -= mm.relative / maxf(zoom_px_per_m, 0.001)
+			queue_redraw()
+			accept_event()
+
+	func _handle_tap(tap_pos: Vector2) -> void:
+		var best_poi: Dictionary = {}
+		var best_d := 26.0
+		for poi in MAP_POIS:
+			var wp: Vector3 = poi["pos"]
+			var sp := _world_to_screen(wp.x, wp.z)
+			var d := sp.distance_to(tap_pos)
+			if d < best_d:
+				best_d = d
+				best_poi = poi
+		if best_poi.is_empty():
+			var w2 := _screen_to_world(tap_pos)
+			best_poi = {
+				"id": "custom",
+				"icon": "📍",
+				"name": "Điểm tọa độ (%.0f, %.0f)" % [w2.x, w2.y],
+				"pos": Vector3(w2.x, 3.0, w2.y),
+				"yaw": 0.0,
+				"tp": false,
+			}
+		selected_poi = best_poi
+		poi_selected.emit(best_poi)
+		queue_redraw()
+
+	func _draw() -> void:
+		var font := ThemeDB.fallback_font
+		draw_rect(Rect2(Vector2.ZERO, size), Color(0.02, 0.09, 0.17))
+
+		# Subtle nautical latitude/longitude grid
+		var step_m := 500.0 if zoom_px_per_m < 0.2 else 100.0
+		var tl := _screen_to_world(Vector2.ZERO)
+		var br := _screen_to_world(size)
+		var gx: float = floorf(tl.x / step_m) * step_m
+		while gx <= br.x:
+			var sx := _world_to_screen(gx, 0.0).x
+			draw_line(Vector2(sx, 0.0), Vector2(sx, size.y), Color(0.10, 0.34, 0.48, 0.25), 1.0)
+			gx += step_m
+		var gz: float = floorf(tl.y / step_m) * step_m
+		while gz <= br.y:
+			var sy := _world_to_screen(0.0, gz).y
+			draw_line(Vector2(0.0, sy), Vector2(size.x, sy), Color(0.10, 0.34, 0.48, 0.25), 1.0)
+			gz += step_m
+
+		# 1. Draw Truong Sa Lon Island Superellipse + Runway
+		var poly := PackedVector2Array()
+		for i in range(36):
+			var ang := (float(i) / 36.0) * TAU
+			var sr := OceanPhysics.truong_sa_shore_radius(ang)
+			var wx := OceanPhysics.ISLAND_CENTER.x + cos(ang) * sr
+			var wz := OceanPhysics.ISLAND_CENTER.y + sin(ang) * sr
+			poly.append(_world_to_screen(wx, wz))
+		if poly.size() >= 3:
+			draw_colored_polygon(poly, Color(0.18, 0.48, 0.26, 0.85))
+			draw_polyline(poly, Color(0.84, 0.78, 0.56, 0.85), 1.8, true)
+
+		var r_a := _world_to_screen(-170.0, -326.0)
+		var r_b := _world_to_screen( 170.0, -326.0)
+		draw_line(r_a, r_b, Color(0.84, 0.88, 0.92, 0.8), maxf(2.0, 14.0 * zoom_px_per_m))
+
+		# 2. Draw Satellite Islands, Coral Reef & Abyssal Trench Zones
+		var zones := [
+			[Vector2(-720.0, -1650.0), 92.0, Color(0.20, 0.56, 0.32, 0.85)],
+			[Vector2(1320.0, 340.0), 78.0, Color(0.20, 0.56, 0.32, 0.85)],
+			[Vector2(-1350.0, -280.0), 86.0, Color(0.20, 0.56, 0.32, 0.85)],
+			[Vector2(-1275.0, -1515.0), 82.0, Color(0.16, 0.76, 0.74, 0.55)],
+			[Vector2(2260.0, -2500.0), 110.0, Color(0.32, 0.16, 0.48, 0.65)],
+		]
+		for z in zones:
+			var zc: Vector2 = z[0]
+			var zr: float = maxf(6.5, float(z[1]) * zoom_px_per_m)
+			draw_circle(_world_to_screen(zc.x, zc.y), zr, z[2])
+
+		# 3. Active GPS Line
+		var p_sc := _world_to_screen(player_pos.x, player_pos.z)
+		if GameState.gps_active:
+			var g_sc := _world_to_screen(GameState.gps_target.x, GameState.gps_target.z)
+			draw_line(p_sc, g_sc, Color(1.0, 0.86, 0.24, 0.88), 2.2, true)
+			draw_arc(g_sc, 10.0, 0.0, TAU, 24, Color(1.0, 0.88, 0.28), 2.2, true)
+
+		# 4. Live Fleet & Whale Moving Markers
+		var snap := IslandCommandManager.get_fleet_snapshot()
+		var live_units := [
+			["SSN-189", GameState.sub_pos, Color(0.32, 0.94, 1.0)],
+			["HQ-015", snap.get("hq015", Vector2(460, 180)), Color(1.0, 0.92, 0.45)],
+			["HQ-377", snap.get("hq377", Vector2(178, 16)), Color(0.45, 1.0, 0.65)],
+			["HQ-561", snap.get("hq561", Vector2(-66, 760)), Color(1.0, 0.68, 0.34)],
+			["Cá Voi", Vector2(GameState.whale_world_pos.x, GameState.whale_world_pos.z), Color(0.54, 0.84, 1.0)],
+		]
+		for u in live_units:
+			var up: Vector2 = u[1]
+			var sp := _world_to_screen(up.x, up.y)
+			if Rect2(Vector2(-20, -20), size + Vector2(40, 40)).has_point(sp):
+				draw_circle(sp, 5.0, u[2])
+				if font != null:
+					draw_string(font, sp + Vector2(7.0, 4.0), str(u[0]), HORIZONTAL_ALIGNMENT_LEFT, -1, 11, u[2])
+
+		# 5. Landmark POIs
+		for poi in MAP_POIS:
+			var wp: Vector3 = poi["pos"]
+			var sp := _world_to_screen(wp.x, wp.z)
+			if not Rect2(Vector2(-30, -30), size + Vector2(60, 60)).has_point(sp):
+				continue
+			var is_sel := (not selected_poi.is_empty() and str(selected_poi.get("name", "")) == str(poi["name"]))
+			draw_circle(sp, 7.5 if is_sel else 5.0, poi["col"])
+			if is_sel:
+				draw_arc(sp, 12.0, 0.0, TAU, 24, Color(1.0, 0.95, 0.45), 2.2, true)
+			if font != null and (zoom_px_per_m > 0.22 or not bool(poi["tp"]) or str(poi["id"]) in ["dk1", "stt", "sinhton", "namyet", "plaza"]):
+				draw_string(font, sp + Vector2(8.0, 4.0), "%s %s" % [poi["icon"], poi["name"]], HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(0.95, 0.98, 1.0, 0.94))
+
+		# 6. Player Position Marker
+		draw_circle(p_sc, 6.5, Color(1.0, 0.98, 0.96))
+		draw_arc(p_sc, 9.5, 0.0, TAU, 20, Color(0.28, 0.94, 1.0), 2.2, true)
+		draw_rect(Rect2(Vector2.ZERO, size), Color(0.32, 0.80, 0.96, 0.65), false, 1.6)
+
+
+var _safe_root: Control = null
+var _tab_buttons: Array[Button] = []
+var _tab_pages: Array[Control] = []
+var _active_tab: int = 0
+var _player_ref: Node3D = null
+
+# Tab 1 Map refs
+var _map_canvas: ArchipelagoMapCanvas = null
+var _lbl_map_sel: Label = null
+var _btn_map_pin: Button = null
+var _btn_map_tp: Button = null
+var _selected_poi: Dictionary = {}
+
+# Tab 2 Command refs
+var _lbl_garrison_status: Label = null
+var _lbl_fleet_status: Label = null
+
+# Tab 3 Civic refs
+var _civic_list_vb: VBoxContainer = null
+
+# Tab 4 Profile & Album refs
+var _profile_vb: VBoxContainer = null
+
+# Tab 5 Settings refs
+var _lbl_sens_val: Label = null
+var _lbl_vol_val: Label = null
+var _lbl_speed_val: Label = null
+var _lbl_gfx_val: Label = null
+
+var _style_panel: StyleBoxFlat = null
+var _style_card: StyleBoxFlat = null
+var _style_btn: StyleBoxFlat = null
+var _style_btn_active: StyleBoxFlat = null
+var _style_btn_gold: StyleBoxFlat = null
+var _style_btn_danger: StyleBoxFlat = null
+var _style_btn_pressed: StyleBoxFlat = null
+
+
+func _ready() -> void:
+	layer = 30
+	visible = false
+	_init_styles()
+	_build_tablet_ui()
+	get_viewport().size_changed.connect(_apply_safe_area)
+	_apply_safe_area()
+
+	IslandCommandManager.garrison_order_changed.connect(func(_a, _b, _c) -> void: _refresh_command_tab())
+	IslandCommandManager.fleet_status_changed.connect(_refresh_command_tab)
+	IslandCommandManager.civic_tasks_changed.connect(_refresh_civic_tab)
+	GameState.commander_stats_changed.connect(func() -> void:
+		if visible and _active_tab == 3:
+			_refresh_profile_tab()
+	)
+	GameState.photo_saved.connect(func(_e) -> void:
+		if visible and _active_tab == 3:
+			_refresh_profile_tab()
+	)
+
+
+func _init_styles() -> void:
+	_style_panel = StyleBoxFlat.new()
+	_style_panel.bg_color = Color(0.03, 0.08, 0.15, 0.95)
+	_style_panel.border_width_left = 2
+	_style_panel.border_width_top = 2
+	_style_panel.border_width_right = 2
+	_style_panel.border_width_bottom = 2
+	_style_panel.border_color = Color(0.32, 0.80, 0.96, 0.82)
+	_style_panel.corner_radius_top_left = 18
+	_style_panel.corner_radius_top_right = 18
+	_style_panel.corner_radius_bottom_right = 18
+	_style_panel.corner_radius_bottom_left = 18
+
+	_style_card = StyleBoxFlat.new()
+	_style_card.bg_color = Color(0.05, 0.13, 0.23, 0.88)
+	_style_card.border_width_left = 1
+	_style_card.border_width_top = 1
+	_style_card.border_width_right = 1
+	_style_card.border_width_bottom = 1
+	_style_card.border_color = Color(0.28, 0.68, 0.86, 0.45)
+	_style_card.corner_radius_top_left = 10
+	_style_card.corner_radius_top_right = 10
+	_style_card.corner_radius_bottom_right = 10
+	_style_card.corner_radius_bottom_left = 10
+	_style_card.content_margin_left = 12.0
+	_style_card.content_margin_top = 8.0
+	_style_card.content_margin_right = 12.0
+	_style_card.content_margin_bottom = 8.0
+
+	_style_btn = _style_card.duplicate() as StyleBoxFlat
+	_style_btn.bg_color = Color(0.06, 0.17, 0.30, 0.92)
+	_style_btn.border_color = Color(0.34, 0.84, 0.98, 0.72)
+
+	_style_btn_active = _style_btn.duplicate() as StyleBoxFlat
+	_style_btn_active.bg_color = Color(0.12, 0.36, 0.48, 0.98)
+	_style_btn_active.border_color = Color(0.96, 0.82, 0.32, 0.95)
+
+	_style_btn_gold = _style_btn.duplicate() as StyleBoxFlat
+	_style_btn_gold.bg_color = Color(0.20, 0.15, 0.04, 0.94)
+	_style_btn_gold.border_color = Color(0.96, 0.80, 0.28, 0.92)
+
+	_style_btn_danger = _style_btn.duplicate() as StyleBoxFlat
+	_style_btn_danger.bg_color = Color(0.36, 0.10, 0.12, 0.94)
+	_style_btn_danger.border_color = Color(1.0, 0.48, 0.40, 0.95)
+
+	_style_btn_pressed = _style_btn.duplicate() as StyleBoxFlat
+	_style_btn_pressed.bg_color = Color(0.18, 0.48, 0.64, 0.98)
+
+
+func _make_btn(txt: String, min_sz: Vector2, style: StyleBox = null, col: Color = Color(0.95, 0.99, 1.0)) -> Button:
+	var b := Button.new()
+	b.focus_mode = Control.FOCUS_NONE
+	b.text = txt
+	b.custom_minimum_size = min_sz
+	b.add_theme_font_size_override("font_size", 12)
+	b.add_theme_color_override("font_color", col)
+	var st := style if style != null else _style_btn
+	b.add_theme_stylebox_override("normal", st)
+	b.add_theme_stylebox_override("hover", st)
+	b.add_theme_stylebox_override("pressed", _style_btn_pressed)
+	return b
+
+
+func _build_tablet_ui() -> void:
+	var dimmer := ColorRect.new()
+	dimmer.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	dimmer.color = Color(0.01, 0.03, 0.06, 0.64)
+	add_child(dimmer)
+
+	_safe_root = Control.new()
+	_safe_root.name = "SafeRoot"
+	_safe_root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	add_child(_safe_root)
+
+	var frame := PanelContainer.new()
+	frame.name = "TabletFrame"
+	frame.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	frame.offset_left = 10.0
+	frame.offset_top = 6.0
+	frame.offset_right = -10.0
+	frame.offset_bottom = -6.0
+	frame.add_theme_stylebox_override("panel", _style_panel)
+	_safe_root.add_child(frame)
+
+	var marg := MarginContainer.new()
+	marg.add_theme_constant_override("margin_left", 14)
+	marg.add_theme_constant_override("margin_top", 10)
+	marg.add_theme_constant_override("margin_right", 14)
+	marg.add_theme_constant_override("margin_bottom", 10)
+	frame.add_child(marg)
+
+	var root_vb := VBoxContainer.new()
+	root_vb.add_theme_constant_override("separation", 8)
+	marg.add_child(root_vb)
+
+	# Header + 5 App Tabs + Close Button (all >= 44pt height!)
+	var top_bar := HBoxContainer.new()
+	top_bar.add_theme_constant_override("separation", 6)
+	root_vb.add_child(top_bar)
+
+	var tab_defs := [
+		"🗺️ Bản Đồ & GPS",
+		"🎖️ Chỉ Huy Đảo & Hạm Đội",
+		"📋 Dân Vận",
+		"🏡 Hồ Sơ & Nhật Ký",
+		"⚙️ Cài Đặt",
+	]
+	for i in range(tab_defs.size()):
+		var ti := i
+		var tb := _make_btn(tab_defs[i], Vector2(0, 44), _style_btn)
+		tb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		tb.pressed.connect(func() -> void: select_tab(ti))
+		top_bar.add_child(tb)
+		_tab_buttons.append(tb)
+
+	var btn_close := _make_btn("✕ Đóng", Vector2(88, 44), _style_btn_danger, Color(1.0, 0.94, 0.92))
+	btn_close.pressed.connect(close_tablet)
+	top_bar.add_child(btn_close)
+
+	# Content stack
+	var body := Control.new()
+	body.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	root_vb.add_child(body)
+
+	_tab_pages.append(_build_tab_map(body))
+	_tab_pages.append(_build_tab_command(body))
+	_tab_pages.append(_build_tab_civic(body))
+	_tab_pages.append(_build_tab_profile(body))
+	_tab_pages.append(_build_tab_settings(body))
+	select_tab(0)
+
+
+# ==============================================================================
+# TAB 1 — 🗺️ BẢN ĐỒ & GPS
+# ==============================================================================
+func _build_tab_map(parent: Control) -> Control:
+	var vb := VBoxContainer.new()
+	vb.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	vb.add_theme_constant_override("separation", 8)
+	parent.add_child(vb)
+
+	var toolbar := HBoxContainer.new()
+	toolbar.add_theme_constant_override("separation", 6)
+	vb.add_child(toolbar)
+
+	var b_isl := _make_btn("🏝️ Đảo Trường Sa", Vector2(126, 44))
+	b_isl.pressed.connect(func() -> void: _map_canvas.set_island_view())
+	toolbar.add_child(b_isl)
+
+	var b_arch := _make_btn("🌊 Toàn Quần Đảo", Vector2(132, 44))
+	b_arch.pressed.connect(func() -> void: _map_canvas.set_archipelago_view())
+	toolbar.add_child(b_arch)
+
+	var b_zin := _make_btn("＋", Vector2(46, 44))
+	b_zin.pressed.connect(func() -> void: _map_canvas.zoom_by(1.35))
+	toolbar.add_child(b_zin)
+
+	var b_zout := _make_btn("－", Vector2(46, 44))
+	b_zout.pressed.connect(func() -> void: _map_canvas.zoom_by(0.74))
+	toolbar.add_child(b_zout)
+
+	var hint := Label.new()
+	hint.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	hint.add_theme_font_size_override("font_size", 12)
+	hint.add_theme_color_override("font_color", Color(0.72, 0.90, 0.98))
+	hint.text = "2 ngón thu phóng · Kéo di chuyển · Chạm điểm để Ghim GPS hoặc Đi Nhanh"
+	toolbar.add_child(hint)
+
+	_map_canvas = ArchipelagoMapCanvas.new()
+	_map_canvas.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_map_canvas.poi_selected.connect(_on_map_poi_selected)
+	vb.add_child(_map_canvas)
+
+	var foot := HBoxContainer.new()
+	foot.add_theme_constant_override("separation", 8)
+	vb.add_child(foot)
+
+	_lbl_map_sel = Label.new()
+	_lbl_map_sel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_lbl_map_sel.add_theme_font_size_override("font_size", 13)
+	_lbl_map_sel.add_theme_color_override("font_color", Color(1.0, 0.92, 0.48))
+	_lbl_map_sel.text = "Chạm vào bất kỳ công trình, đảo vệ tinh hoặc điểm biển trên bản đồ..."
+	foot.add_child(_lbl_map_sel)
+
+	_btn_map_pin = _make_btn("📍 Ghim GPS", Vector2(124, 44), _style_btn_gold, Color(1.0, 0.94, 0.56))
+	_btn_map_pin.disabled = true
+	_btn_map_pin.pressed.connect(_on_pin_selected_poi)
+	foot.add_child(_btn_map_pin)
+
+	var b_clear := _make_btn("❌ Bỏ Ghim", Vector2(104, 44))
+	b_clear.pressed.connect(func() -> void:
+		GameState.clear_gps_pin()
+		_map_canvas.queue_redraw()
+	)
+	foot.add_child(b_clear)
+
+	_btn_map_tp = _make_btn("⚡ Đi Nhanh", Vector2(120, 44), _style_btn_active)
+	_btn_map_tp.disabled = true
+	_btn_map_tp.pressed.connect(_on_fast_travel_selected_poi)
+	foot.add_child(_btn_map_tp)
+
+	return vb
+
+
+func _on_map_poi_selected(poi: Dictionary) -> void:
+	_selected_poi = poi
+	var wp: Vector3 = poi["pos"]
+	_lbl_map_sel.text = "%s %s  (X: %.0f, Z: %.0f)" % [str(poi.get("icon", "📍")), str(poi.get("name", "")), wp.x, wp.z]
+	_btn_map_pin.disabled = false
+	_btn_map_tp.disabled = not bool(poi.get("tp", false))
+
+
+func _on_pin_selected_poi() -> void:
+	if _selected_poi.is_empty():
+		return
+	GameState.set_gps_pin(str(_selected_poi["name"]), _selected_poi["pos"] as Vector3, str(_selected_poi.get("icon", "📍")))
+	_map_canvas.queue_redraw()
+
+
+func _on_fast_travel_selected_poi() -> void:
+	if _selected_poi.is_empty() or not bool(_selected_poi.get("tp", false)):
+		return
+	var wp: Vector3 = _selected_poi["pos"]
+	var yaw: float = float(_selected_poi.get("yaw", 0.0))
+	var nm: String = str(_selected_poi.get("name", ""))
+	close_tablet()
+	fast_travel_requested.emit(wp, yaw, nm)
+
+
+# ==============================================================================
+# TAB 2 — 🎖️ CHỈ HUY ĐẢO & HẠM ĐỘI
+# ==============================================================================
+func _build_tab_command(parent: Control) -> Control:
+	var hb := HBoxContainer.new()
+	hb.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	hb.add_theme_constant_override("separation", 12)
+	parent.add_child(hb)
+
+	# LEFT COLUMN: 5 Garrison Orders on Island
+	var left_sc := ScrollContainer.new()
+	left_sc.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	left_sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	hb.add_child(left_sc)
+
+	var left_vb := VBoxContainer.new()
+	left_vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	left_vb.add_theme_constant_override("separation", 7)
+	left_sc.add_child(left_vb)
+
+	var h_gar := Label.new()
+	h_gar.text = "🎖️ 5 LỆNH CHỈ HUY BỘ ĐỘI TRÊN ĐẢO (Hiệu ứng 3D tức thì)"
+	h_gar.add_theme_font_size_override("font_size", 14)
+	h_gar.add_theme_color_override("font_color", Color(1.0, 0.88, 0.36))
+	left_vb.add_child(h_gar)
+
+	_lbl_garrison_status = Label.new()
+	_lbl_garrison_status.add_theme_font_size_override("font_size", 12)
+	_lbl_garrison_status.add_theme_color_override("font_color", Color(0.48, 0.96, 0.74))
+	left_vb.add_child(_lbl_garrison_status)
+
+	for o in IslandCommandManager.GARRISON_ORDERS:
+		var oid: String = str(o["id"])
+		var st := _style_btn_danger if oid == "combat_alert" else _style_btn
+		var b := _make_btn("%s %s\n%s" % [o["icon"], o["title"], o["desc"]], Vector2(0, 56), st)
+		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		b.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		b.pressed.connect(func() -> void: IslandCommandManager.issue_garrison_order(oid))
+		left_vb.add_child(b)
+
+	var b_norm := _make_btn("🕊️ Kết thúc lệnh · Trở về lịch sinh hoạt 24h", Vector2(0, 44), _style_card)
+	b_norm.pressed.connect(func() -> void: IslandCommandManager.clear_garrison_order())
+	left_vb.add_child(b_norm)
+
+	# RIGHT COLUMN: 5 Fleet & Aviation Autonomous Orders
+	var right_sc := ScrollContainer.new()
+	right_sc.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	right_sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	hb.add_child(right_sc)
+
+	var right_vb := VBoxContainer.new()
+	right_vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	right_vb.add_theme_constant_override("separation", 7)
+	right_sc.add_child(right_vb)
+
+	var h_flt := Label.new()
+	h_flt.text = "⚓ 5 LỆNH ĐIỀU ĐỘNG HẠM ĐỘI & KHÔNG QUÂN"
+	h_flt.add_theme_font_size_override("font_size", 14)
+	h_flt.add_theme_color_override("font_color", Color(0.44, 0.92, 1.0))
+	right_vb.add_child(h_flt)
+
+	_lbl_fleet_status = Label.new()
+	_lbl_fleet_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_lbl_fleet_status.add_theme_font_size_override("font_size", 11)
+	_lbl_fleet_status.add_theme_color_override("font_color", Color(0.76, 0.92, 0.98))
+	right_vb.add_child(_lbl_fleet_status)
+
+	_add_fleet_card(right_vb, "⚓ Tàu Ngầm SSN-189 Bạch Đằng (Thuyền phó AI)", [
+		["Tuần tra Tuyến Bắc", "ssn189", "north_patrol"],
+		["Cứu hộ ngoài khơi", "ssn189", "rescue"],
+		["Về neo (68, 18)", "ssn189", "recall"],
+	])
+	_add_fleet_card(right_vb, "🚢 Tàu Hộ Vệ HQ-015 Trần Hưng Đạo", [
+		["Tuần tra Sinh Tồn", "hq015", "sinhton_patrol"],
+		["Hộ tống tàu cá", "hq015", "escort_fishermen"],
+		["Đánh chặn", "hq015", "intercept"],
+		["Tiếp liệu (210, 58)", "hq015", "resupply"],
+	])
+	_add_fleet_card(right_vb, "⚡ Tàu Tên Lửa TT-400TP HQ-377", [
+		["Xuất kích tuần tra DK1", "hq377", "dk1_patrol"],
+		["Về Xưởng Đông", "hq377", "recall"],
+	])
+	_add_fleet_card(right_vb, "📦 Tàu Tiếp Tế & Khách HQ-561", [
+		["Gọi chuyến hàng & quà khẩn cấp từ đất liền", "hq561", "urgent_supply"],
+	])
+	_add_fleet_card(right_vb, "✈️ Không Quân Hải Quân (CASA-212 & EC-225)", [
+		["✈️ CASA-212 Trinh sát biển", "casa212", "recon_sortie"],
+		["🚁 Chuẩn bị EC-225 đón Đảo Trưởng", "ec225", "standby_commander"],
+	])
+
+	return hb
+
+
+func _add_fleet_card(parent: VBoxContainer, title: String, actions: Array) -> void:
+	var card := PanelContainer.new()
+	card.add_theme_stylebox_override("panel", _style_card)
+	parent.add_child(card)
+	var vb := VBoxContainer.new()
+	vb.add_theme_constant_override("separation", 6)
+	card.add_child(vb)
+
+	var lbl := Label.new()
+	lbl.text = title
+	lbl.add_theme_font_size_override("font_size", 12)
+	lbl.add_theme_color_override("font_color", Color(0.96, 0.90, 0.56))
+	vb.add_child(lbl)
+
+	var flow := HFlowContainer.new()
+	flow.add_theme_constant_override("h_separation", 6)
+	flow.add_theme_constant_override("v_separation", 6)
+	vb.add_child(flow)
+
+	for a in actions:
+		var uid: String = str(a[1])
+		var mid: String = str(a[2])
+		var b := _make_btn(str(a[0]), Vector2(118, 44))
+		b.pressed.connect(func() -> void: IslandCommandManager.issue_fleet_order(uid, mid))
+		flow.add_child(b)
+
+
+func _refresh_command_tab() -> void:
+	if _lbl_garrison_status != null:
+		var t_left := int(ceil(IslandCommandManager.active_garrison_timer))
+		var t_tag := (" (còn %ds)" % t_left) if t_left > 0 else ""
+		_lbl_garrison_status.text = "Trạng thái bộ đội: %s%s" % [IslandCommandManager.get_garrison_order_label(), t_tag]
+	if _lbl_fleet_status != null:
+		var s := IslandCommandManager.get_fleet_snapshot()
+		_lbl_fleet_status.text = "SSN-189: %s  |  HQ-015: %s  |  HQ-377: %s\nCASA-212: %s  |  EC-225: %s" % [
+			s.get("ssn189_status", ""),
+			str(s.get("hq015_mode", "patrol")).to_upper(),
+			"Tuần tra DK1" if bool(s.get("hq377_patrol", false)) else "Xưởng Đông",
+			s.get("casa212_phase", ""),
+			s.get("ec225_status", ""),
+		]
+
+
+# ==============================================================================
+# TAB 3 — 📋 DÂN VẬN & ĐỜI SỐNG
+# ==============================================================================
+func _build_tab_civic(parent: Control) -> Control:
+	var sc := ScrollContainer.new()
+	sc.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	parent.add_child(sc)
+
+	_civic_list_vb = VBoxContainer.new()
+	_civic_list_vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_civic_list_vb.add_theme_constant_override("separation", 8)
+	sc.add_child(_civic_list_vb)
+	return sc
+
+
+func _refresh_civic_tab() -> void:
+	if _civic_list_vb == null:
+		return
+	for c in _civic_list_vb.get_children():
+		_civic_list_vb.remove_child(c)
+		c.queue_free()
+
+	var hdr := Label.new()
+	hdr.text = "📋 THỈNH NGUYỆN & CÔNG TÁC ĐỜI THƯỜNG (Tự do chọn ghim GPS hoặc bỏ qua — không gò bó)"
+	hdr.add_theme_font_size_override("font_size", 13)
+	hdr.add_theme_color_override("font_color", Color(1.0, 0.90, 0.42))
+	_civic_list_vb.add_child(hdr)
+
+	var ppos := _player_ref.global_position if (_player_ref != null and is_instance_valid(_player_ref)) else Vector3.ZERO
+	for task in IslandCommandManager.civic_tasks:
+		var status: String = str(task.get("status", "active"))
+		if status == "dismissed":
+			continue
+		var tid: String = str(task["id"])
+		var tpos: Vector3 = task["pos"]
+		var dist := int(round(ppos.distance_to(tpos)))
+
+		var card := PanelContainer.new()
+		card.add_theme_stylebox_override("panel", _style_card)
+		_civic_list_vb.add_child(card)
+
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 10)
+		card.add_child(row)
+
+		var info := VBoxContainer.new()
+		info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		row.add_child(info)
+
+		var l1 := Label.new()
+		var badge := " ✅ ĐÃ XONG" if status == "done" else (" · Cách %dm · %s" % [dist, task["reward"]])
+		l1.text = "%s %s%s" % [task["icon"], task["title"], badge]
+		l1.add_theme_font_size_override("font_size", 14)
+		l1.add_theme_color_override("font_color", Color(0.54, 0.98, 0.68) if status == "done" else Color(1.0, 0.94, 0.54))
+		info.add_child(l1)
+
+		var l2 := Label.new()
+		l2.text = "Từ: %s — %s" % [task["giver"], task["desc"]]
+		l2.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		l2.add_theme_font_size_override("font_size", 12)
+		info.add_child(l2)
+
+		if status != "done":
+			var b_pin := _make_btn("📍 Ghim GPS", Vector2(114, 44), _style_btn_gold, Color(1.0, 0.94, 0.56))
+			b_pin.pressed.connect(func() -> void: IslandCommandManager.pin_civic_task(tid))
+			row.add_child(b_pin)
+
+			var b_skip := _make_btn("Bỏ qua", Vector2(78, 44))
+			b_skip.pressed.connect(func() -> void: IslandCommandManager.dismiss_civic_task(tid))
+			row.add_child(b_skip)
+
+
+# ==============================================================================
+# TAB 4 — 🏡 HỒ SƠ, KHO VẬT TƯ, 7 KỲ QUAN, ALBUM ẢNH & SAVE/LOAD
+# ==============================================================================
+func _build_tab_profile(parent: Control) -> Control:
+	var sc := ScrollContainer.new()
+	sc.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	parent.add_child(sc)
+
+	_profile_vb = VBoxContainer.new()
+	_profile_vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_profile_vb.add_theme_constant_override("separation", 10)
+	sc.add_child(_profile_vb)
+	return sc
+
+
+func _refresh_profile_tab() -> void:
+	if _profile_vb == null:
+		return
+	for c in _profile_vb.get_children():
+		_profile_vb.remove_child(c)
+		c.queue_free()
+
+	# 1. Commander Stats & Save/Load Bar
+	var top_card := PanelContainer.new()
+	top_card.add_theme_stylebox_override("panel", _style_card)
+	_profile_vb.add_child(top_card)
+	var tv := VBoxContainer.new()
+	tv.add_theme_constant_override("separation", 8)
+	top_card.add_child(tv)
+
+	var l_stat := Label.new()
+	l_stat.text = "🎖️ HỒ SƠ ĐẢO TRƯỞNG · Ngày %d (%s)  |  ⚡ Thể lực: %d%%  |  ⭐ Uy tín: %d  |  ❤️ Quân Dân: %d\n👔 Quân phục: %s" % [
+		GameState.day_count, GameState.get_time_string(),
+		int(round(GameState.stamina)), int(round(GameState.prestige)), int(round(GameState.morale)),
+		GameState.get_outfit_name(),
+	]
+	l_stat.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	l_stat.add_theme_font_size_override("font_size", 13)
+	l_stat.add_theme_color_override("font_color", Color(0.95, 0.98, 1.0))
+	tv.add_child(l_stat)
+
+	var l_inv := Label.new()
+	l_inv.text = "🎒 Kho Đảo Trưởng:  🐟 Hải sản: %d   |   🥬 Rau xanh: %d   |   🎁 Quà đất liền (tặng DK1): %d   |   🩺 Túi quân y: %d" % [
+		int(GameState.inventory.get("seafood", 0)),
+		int(GameState.inventory.get("fresh_veg", 0)),
+		int(GameState.inventory.get("mainland_gifts", 0)),
+		int(GameState.inventory.get("med_kits", 0)),
+	]
+	l_inv.add_theme_font_size_override("font_size", 12)
+	l_inv.add_theme_color_override("font_color", Color(0.64, 0.96, 0.84))
+	tv.add_child(l_inv)
+
+	var act_row := HBoxContainer.new()
+	act_row.add_theme_constant_override("separation", 8)
+	tv.add_child(act_row)
+
+	var b_save := _make_btn("💾 Lưu Game", Vector2(128, 44), _style_btn_gold, Color(1.0, 0.94, 0.56))
+	b_save.pressed.connect(func() -> void: save_requested.emit())
+	act_row.add_child(b_save)
+
+	var b_load := _make_btn("📂 Tải Save", Vector2(122, 44), _style_btn_active)
+	b_load.pressed.connect(func() -> void: load_requested.emit())
+	act_row.add_child(b_load)
+
+	var b_out := _make_btn("👔 Đổi 4 Trang Phục", Vector2(160, 44))
+	b_out.pressed.connect(func() -> void:
+		close_tablet()
+		outfit_modal_requested.emit()
+	)
+	act_row.add_child(b_out)
+
+	# 2. 7 Wonders of Truong Sa Checklist
+	var w_hdr := Label.new()
+	w_hdr.text = "✨ 7 KỲ QUAN QUẦN ĐẢO TRƯỜNG SA (%d / 7 đã khám phá qua Máy Ảnh 📷)" % GameState.discovered_wonders.size()
+	w_hdr.add_theme_font_size_override("font_size", 14)
+	w_hdr.add_theme_color_override("font_color", Color(1.0, 0.88, 0.36))
+	_profile_vb.add_child(w_hdr)
+
+	var w_grid := GridContainer.new()
+	w_grid.columns = 2
+	w_grid.add_theme_constant_override("h_separation", 8)
+	w_grid.add_theme_constant_override("v_separation", 6)
+	_profile_vb.add_child(w_grid)
+
+	for w in GameState.WONDERS_CATALOG:
+		var got := GameState.discovered_wonders.has(str(w["id"]))
+		var wc := PanelContainer.new()
+		wc.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		wc.add_theme_stylebox_override("panel", _style_btn_active if got else _style_card)
+		w_grid.add_child(wc)
+		var wl := Label.new()
+		wl.text = "%s %s\n%s" % ["✅" if got else "🔒", w["title"], w["desc"]]
+		wl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		wl.add_theme_font_size_override("font_size", 11)
+		wc.add_child(wl)
+
+	# 3. Photo Album (real PNG thumbnails from user://photos/)
+	var a_hdr := Label.new()
+	a_hdr.text = "🖼️ ALBUM ẢNH ĐẢO TRƯỞNG (%d ảnh đã lưu tại user://photos/)" % GameState.photo_album.size()
+	a_hdr.add_theme_font_size_override("font_size", 14)
+	a_hdr.add_theme_color_override("font_color", Color(0.54, 0.94, 1.0))
+	_profile_vb.add_child(a_hdr)
+
+	if GameState.photo_album.is_empty():
+		var emp := Label.new()
+		emp.text = "Chưa có ảnh chụp nào. Chạm nút 📷 trên màn hình để lưu lại bình minh, tàu ngầm SSN-189 & 7 Kỳ Quan!"
+		emp.add_theme_font_size_override("font_size", 12)
+		_profile_vb.add_child(emp)
+	else:
+		var p_flow := HFlowContainer.new()
+		p_flow.add_theme_constant_override("h_separation", 8)
+		p_flow.add_theme_constant_override("v_separation", 8)
+		_profile_vb.add_child(p_flow)
+		for i in range(mini(GameState.photo_album.size(), 6)):
+			var pe := GameState.photo_album[i]
+			var pc := PanelContainer.new()
+			pc.add_theme_stylebox_override("panel", _style_card)
+			p_flow.add_child(pc)
+			var pvb := VBoxContainer.new()
+			pc.add_child(pvb)
+			var fpath := str(pe.get("path", ""))
+			if not fpath.is_empty() and FileAccess.file_exists(fpath):
+				var img := Image.load_from_file(fpath)
+				if img != null:
+					img.resize(176, 99, Image.INTERPOLATE_BILINEAR)
+					var tr := TextureRect.new()
+					tr.texture = ImageTexture.create_from_image(img)
+					tr.custom_minimum_size = Vector2(176, 99)
+					tr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+					pvb.add_child(tr)
+			var pl := Label.new()
+			pl.text = "%s (%s)" % [str(pe.get("title", "Ảnh Trường Sa")), str(pe.get("time", ""))]
+			pl.add_theme_font_size_override("font_size", 11)
+			pvb.add_child(pl)
+
+	# 4. Commander Diary
+	var d_hdr := Label.new()
+	d_hdr.text = "📖 NHẬT KÝ ĐẢO TRƯỞNG & KỶ VẬT (%d mục)" % GameState.trophies_log.size()
+	d_hdr.add_theme_font_size_override("font_size", 14)
+	d_hdr.add_theme_color_override("font_color", Color(1.0, 0.88, 0.36))
+	_profile_vb.add_child(d_hdr)
+
+	for tr_entry in GameState.trophies_log:
+		var dc := PanelContainer.new()
+		dc.add_theme_stylebox_override("panel", _style_card)
+		_profile_vb.add_child(dc)
+		var dl := Label.new()
+		dl.text = "[%s] %s — %s" % [str(tr_entry.get("category", "")), str(tr_entry.get("title", "")), str(tr_entry.get("detail", ""))]
+		dl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		dl.add_theme_font_size_override("font_size", 12)
+		dc.add_child(dl)
+
+
+# ==============================================================================
+# TAB 5 — ⚙️ CÀI ĐẶT (GRAPHICS, SENSITIVITY, VOLUME, TIME SPEED 1x–10x)
+# ==============================================================================
+func _build_tab_settings(parent: Control) -> Control:
+	var sc := ScrollContainer.new()
+	sc.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	parent.add_child(sc)
+
+	var vb := VBoxContainer.new()
+	vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	vb.add_theme_constant_override("separation", 12)
+	sc.add_child(vb)
+
+	# 1. Graphics Quality (Mượt / Cao / Tối Đa)
+	var c1 := PanelContainer.new()
+	c1.add_theme_stylebox_override("panel", _style_card)
+	vb.add_child(c1)
+	var v1 := VBoxContainer.new()
+	v1.add_theme_constant_override("separation", 8)
+	c1.add_child(v1)
+	_lbl_gfx_val = Label.new()
+	_lbl_gfx_val.add_theme_font_size_override("font_size", 14)
+	_lbl_gfx_val.add_theme_color_override("font_color", Color(1.0, 0.90, 0.42))
+	v1.add_child(_lbl_gfx_val)
+	var r1 := HBoxContainer.new()
+	r1.add_theme_constant_override("separation", 8)
+	v1.add_child(r1)
+	var gfx_names := ["Mượt (Pin lâu · 60 FPS)", "Cao (Metal 2x MSAA)", "Tối Đa (4x MSAA)"]
+	for gi in range(3):
+		var g_idx := gi
+		var b := _make_btn(gfx_names[gi], Vector2(180, 46))
+		b.pressed.connect(func() -> void:
+			GameState.apply_graphics_quality(g_idx)
+			_refresh_settings_tab()
+		)
+		r1.add_child(b)
+
+	# 2. Touch Look Sensitivity
+	var c2 := PanelContainer.new()
+	c2.add_theme_stylebox_override("panel", _style_card)
+	vb.add_child(c2)
+	var v2 := VBoxContainer.new()
+	c2.add_child(v2)
+	_lbl_sens_val = Label.new()
+	_lbl_sens_val.add_theme_font_size_override("font_size", 13)
+	v2.add_child(_lbl_sens_val)
+	var sl_sens := HSlider.new()
+	sl_sens.min_value = 0.4
+	sl_sens.max_value = 2.0
+	sl_sens.step = 0.1
+	sl_sens.value = GameState.touch_sensitivity
+	sl_sens.custom_minimum_size = Vector2(0, 36)
+	sl_sens.value_changed.connect(func(v: float) -> void:
+		GameState.apply_touch_sensitivity(v)
+		_refresh_settings_tab()
+	)
+	v2.add_child(sl_sens)
+
+	# 3. Master Audio Volume
+	var c3 := PanelContainer.new()
+	c3.add_theme_stylebox_override("panel", _style_card)
+	vb.add_child(c3)
+	var v3 := VBoxContainer.new()
+	c3.add_child(v3)
+	_lbl_vol_val = Label.new()
+	_lbl_vol_val.add_theme_font_size_override("font_size", 13)
+	v3.add_child(_lbl_vol_val)
+	var sl_vol := HSlider.new()
+	sl_vol.min_value = 0.0
+	sl_vol.max_value = 1.0
+	sl_vol.step = 0.05
+	sl_vol.value = GameState.master_volume
+	sl_vol.custom_minimum_size = Vector2(0, 36)
+	sl_vol.value_changed.connect(func(v: float) -> void:
+		GameState.apply_master_volume(v)
+		_refresh_settings_tab()
+	)
+	v3.add_child(sl_vol)
+
+	# 4. Time Speed (1x–10x) & Quick Weather Controls
+	var c4 := PanelContainer.new()
+	c4.add_theme_stylebox_override("panel", _style_card)
+	vb.add_child(c4)
+	var v4 := VBoxContainer.new()
+	v4.add_theme_constant_override("separation", 8)
+	c4.add_child(v4)
+	_lbl_speed_val = Label.new()
+	_lbl_speed_val.add_theme_font_size_override("font_size", 13)
+	v4.add_child(_lbl_speed_val)
+	var r4 := HBoxContainer.new()
+	r4.add_theme_constant_override("separation", 8)
+	v4.add_child(r4)
+	for spd in [1.0, 2.0, 5.0, 10.0]:
+		var sv: float = spd
+		var bs := _make_btn("⏩ %.0fx" % sv, Vector2(82, 44))
+		bs.pressed.connect(func() -> void:
+			GameState.time_paused = false
+			GameState.set_time_speed_multiplier(sv)
+			_refresh_settings_tab()
+		)
+		r4.add_child(bs)
+	var bp := _make_btn("⏸ Tạm dừng", Vector2(114, 44))
+	bp.pressed.connect(func() -> void:
+		GameState.time_paused = not GameState.time_paused
+		_refresh_settings_tab()
+	)
+	r4.add_child(bp)
+	var bt2 := _make_btn("🕒 +2 Giờ", Vector2(96, 44), _style_btn_gold, Color(1.0, 0.94, 0.56))
+	bt2.pressed.connect(func() -> void:
+		GameState.advance_time_hours(2.0)
+		_refresh_settings_tab()
+	)
+	r4.add_child(bt2)
+	var bw := _make_btn("🌦️ Đổi Thời Tiết", Vector2(138, 44))
+	bw.pressed.connect(func() -> void:
+		GameState.cycle_weather()
+		_refresh_settings_tab()
+	)
+	r4.add_child(bw)
+
+	return sc
+
+
+func _refresh_settings_tab() -> void:
+	var g_labels := ["Mượt", "Cao", "Tối Đa"]
+	if _lbl_gfx_val != null:
+		_lbl_gfx_val.text = "🖥️ Chất lượng đồ họa Metal / Vulkan: %s" % g_labels[clampi(GameState.graphics_quality, 0, 2)]
+	if _lbl_sens_val != null:
+		_lbl_sens_val.text = "👆 Độ nhạy xoay camera cảm ứng: %.1fx" % GameState.touch_sensitivity
+	if _lbl_vol_val != null:
+		_lbl_vol_val.text = "🔊 Âm lượng hệ thống (Còi báo động, Sonar, Tiếng Cá Voi): %d%%" % int(round(GameState.master_volume * 100.0))
+	if _lbl_speed_val != null:
+		var p_txt := "ĐANG TẠM DỪNG" if GameState.time_paused else ("%.0fx" % GameState.time_speed_minutes_per_sec)
+		_lbl_speed_val.text = "⏱️ Tốc độ thời gian 24h: %s  |  Hiện tại: %s · %s" % [p_txt, GameState.get_time_string(), GameState.get_weather_label_vi()]
+
+
+func bind_player(player: Node3D) -> void:
+	_player_ref = player
+
+
+func open_tablet(tab_idx: int = 0) -> void:
+	visible = true
+	select_tab(tab_idx)
+
+
+func close_tablet() -> void:
+	if not visible:
+		return
+	visible = false
+	tablet_closed.emit()
+
+
+func is_tablet_open() -> bool:
+	return visible
+
+
+func select_tab(idx: int) -> void:
+	_active_tab = clampi(idx, 0, _tab_pages.size() - 1)
+	for i in range(_tab_pages.size()):
+		_tab_pages[i].visible = (i == _active_tab)
+		if i < _tab_buttons.size():
+			var st := _style_btn_active if i == _active_tab else _style_btn
+			_tab_buttons[i].add_theme_stylebox_override("normal", st)
+			_tab_buttons[i].add_theme_stylebox_override("hover", st)
+	match _active_tab:
+		0:
+			if _map_canvas != null:
+				if _player_ref != null and is_instance_valid(_player_ref):
+					_map_canvas.player_pos = _player_ref.global_position
+				_map_canvas.queue_redraw()
+		1: _refresh_command_tab()
+		2: _refresh_civic_tab()
+		3: _refresh_profile_tab()
+		4: _refresh_settings_tab()
+
+
+func _process(_delta: float) -> void:
+	if not visible:
+		return
+	if _active_tab == 0 and _map_canvas != null:
+		if _player_ref != null and is_instance_valid(_player_ref):
+			_map_canvas.player_pos = _player_ref.global_position
+		_map_canvas.queue_redraw()
+
+
+func _unhandled_key_input(event: InputEvent) -> void:
+	if event is InputEventKey and event.pressed and not event.echo:
+		if event.keycode == KEY_ESCAPE and visible:
+			close_tablet()
+			get_viewport().set_input_as_handled()
+		elif event.keycode == KEY_M or event.keycode == KEY_TAB:
+			if visible:
+				close_tablet()
+			else:
+				open_tablet(0 if event.keycode == KEY_M else 1)
+			get_viewport().set_input_as_handled()
+
+
+func _apply_safe_area() -> void:
+	var vp_size := get_viewport().get_visible_rect().size
+	if vp_size.x <= 0.0 or vp_size.y <= 0.0 or _safe_root == null:
+		return
+	var pad := 10.0
+	var il := pad; var it := pad; var ir := pad; var ib := pad
+	if OS.has_feature("mobile"):
+		var ss := Vector2(DisplayServer.screen_get_size())
+		var safe := DisplayServer.get_display_safe_area()
+		if ss.x > 0.0 and ss.y > 0.0 and safe.size.x > 0 and safe.size.y > 0:
+			var sx := vp_size.x / ss.x
+			var sy := vp_size.y / ss.y
+			il += clampf(float(safe.position.x) * sx, 0.0, vp_size.x * 0.22)
+			it += clampf(float(safe.position.y) * sy, 0.0, vp_size.y * 0.22)
+			ir += clampf((ss.x - float(safe.end.x)) * sx, 0.0, vp_size.x * 0.22)
+			ib += clampf((ss.y - float(safe.end.y)) * sy, 0.0, vp_size.y * 0.22)
+	_safe_root.offset_left = il
+	_safe_root.offset_top = it
+	_safe_root.offset_right = -ir
+	_safe_root.offset_bottom = -ib

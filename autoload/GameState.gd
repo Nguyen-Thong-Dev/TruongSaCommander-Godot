@@ -1,15 +1,22 @@
 extends Node
 
-## Global 24h Astronomical Clock, Weather System & Shared Vessel Telemetry (Autoload: GameState)
-## Drives sky scattering, single DirectionalLight3D, ocean swells, lighthouse beam,
-## night-blooming Bang Vuong flowers (18:30-05:30), and fishing boat schedules.
+## Global 24h Astronomical Clock, Weather System, Commander Life Stats, GPS Pin,
+## 7 Wonders Photo Album, Settings & Save/Load Persistence (Autoload: GameState)
 
 signal weather_changed(weather_name: String)
 signal day_changed(day_number: int)
 signal stamina_changed(new_stamina: float)
+signal commander_stats_changed()
 signal outfit_changed(outfit_idx: int, outfit_name: String)
 signal buff_changed(buff_name: String, time_left: float)
 signal radar_scan_triggered(duration: float)
+signal gps_changed(active: bool, label: String, world_pos: Vector3)
+signal wonder_discovered(wonder_id: String, title: String)
+signal photo_saved(entry: Dictionary)
+signal settings_changed()
+
+const SAVE_PATH: String = "user://truongsa_save.json"
+const PHOTOS_DIR: String = "user://photos"
 
 const WEATHER_STATES: PackedStringArray = ["calm", "rain", "storm"]
 const OUTFIT_IDS: PackedStringArray = [
@@ -25,9 +32,62 @@ const OUTFIT_NAMES: PackedStringArray = [
 	"Thường phục Hải quân + Short",
 ]
 
+## 7 Iconic Wonders of the Truong Sa Archipelago (discoverable via Camera Photo Mode!)
+const WONDERS_CATALOG: Array[Dictionary] = [
+	{
+		"id": "sovereignty_monument",
+		"title": "Cột Mốc Chủ Quyền & Hải Đăng",
+		"desc": "Biểu tượng thiêng liêng trung tâm Đảo Trường Sa Lớn (08°38'30\"B - 111°55'55\"Đ).",
+		"pos": Vector3(0.0, 2.5, -138.0),
+		"radius": 95.0,
+	},
+	{
+		"id": "bang_vuong_night",
+		"title": "Hoa Bàng Vuông Nở Đêm",
+		"desc": "Loài hoa kiên cường bung nở tinh khôi từ 18:30 đến 05:30 sáng giữa gió biển.",
+		"pos": Vector3(124.0, 2.5, -120.0),
+		"radius": 110.0,
+	},
+	{
+		"id": "dk1_platform",
+		"title": "Nhà Giàn DK1/15 Trùng Khơi",
+		"desc": "Pháo đài thép sừng sững giữa thềm lục địa phía Nam Tổ quốc (1555, 1315).",
+		"pos": Vector3(1555.0, 12.0, 1315.0),
+		"radius": 180.0,
+	},
+	{
+		"id": "coral_reef",
+		"title": "Bãi San Hô Cạn & Cá Rạn",
+		"desc": "Vườn san hô ngũ sắc và hàng trăm chú cá rạn rực rỡ tại tọa độ (-1275, -1515).",
+		"pos": Vector3(-1275.0, -3.5, -1515.0),
+		"radius": 220.0,
+	},
+	{
+		"id": "blue_whale",
+		"title": "Cá Voi Xanh Đại Dương",
+		"desc": "Gã khổng lồ hiền hòa của Biển Đông với tiếng hát Sonar vang vọng hàng hải lý.",
+		"pos": Vector3(580.0, -4.0, 680.0),
+		"radius": 240.0,
+	},
+	{
+		"id": "abyss_wreck",
+		"title": "Xác Tàu Cổ Rãnh 250m",
+		"desc": "Con tàu gỗ cổ nằm sâu -182m dưới Rãnh Đại Dương (2260, -182, -2500).",
+		"pos": Vector3(2260.0, -182.0, -2500.0),
+		"radius": 220.0,
+	},
+	{
+		"id": "satellite_islands",
+		"title": "Chuỗi Đảo Vệ Tinh Trường Sa",
+		"desc": "Song Tử Tây, Sinh Tồn và Nam Yết — tuyến tiền tiêu vững chắc giữa Biển Đông.",
+		"pos": Vector3(-720.0, 4.0, -1650.0),
+		"radius": 320.0,
+	},
+]
+
 ## In-game clock in hours [0.0, 24.0). Default 06:45 crisp golden Truong Sa sunrise.
 var time_of_day: float = 6.75
-## Minutes of game-time per real-world second (default 1.0 => 24 real min per full day).
+## Minutes of game-time per real-world second (1.0 .. 10.0 from Settings)
 var time_speed_minutes_per_sec: float = 1.0
 var time_paused: bool = false
 var day_count: int = 1
@@ -61,7 +121,7 @@ var light_energy: float = 1.15
 var ambient_energy: float = 0.85
 var fog_density: float = 0.00034
 
-## Live vessel wake telemetry consumed by gerstner_ocean.gdshader (Kelvin V-wakes)
+## Live vessel wake & map telemetry
 var sub_pos: Vector2 = Vector2(68.0, 18.0)
 var sub_dir: Vector2 = Vector2(1.0, 0.0)
 var sub_speed: float = 0.0
@@ -71,12 +131,37 @@ var aux_pos: Vector2 = Vector2(106.0, -16.5)
 var aux_dir: Vector2 = Vector2(0.7, -0.7).normalized()
 var aux_speed: float = 0.0
 
-## Wave 3 Commander Life Stats, 4 Outfits, Active Buffs, Radar Scan & Trophies Diary
-var stamina: float = 100.0
+var whale_world_pos: Vector3 = Vector3(580.0, -4.5, 680.0)
+
+## Wave 3 + Wave 5 Commander Life Stats, Inventory, GPS, Album & Settings
+var stamina: float = 95.0
+var prestige: float = 85.0
+var morale: float = 80.0
 var current_outfit: int = 0
 var active_buff: String = ""
 var buff_timer: float = 0.0
 var radar_long_scan_timer: float = 0.0
+
+var inventory: Dictionary = {
+	"seafood": 6,
+	"fresh_veg": 8,
+	"mainland_gifts": 5,
+	"med_kits": 3,
+}
+
+var gps_active: bool = false
+var gps_label: String = ""
+var gps_icon: String = "📍"
+var gps_target: Vector3 = Vector3.ZERO
+
+var discovered_wonders: Array[String] = []
+var photo_album: Array[Dictionary] = []
+
+## Settings (Tab 5 — synced live to viewport, audio & touch controller!)
+var graphics_quality: int = 1  # 0 = Mượt, 1 = Cao, 2 = Tối Đa
+var touch_sensitivity: float = 1.0
+var master_volume: float = 0.85
+
 var trophies_log: Array[Dictionary] = [
 	{
 		"category": "Kỷ vật Hải Quân",
@@ -150,6 +235,11 @@ func advance_time_hours(delta_hours: float) -> void:
 	set_time_hours(time_of_day + delta_hours)
 
 
+func set_time_speed_multiplier(mult: float) -> void:
+	time_speed_minutes_per_sec = clampf(mult, 0.5, 10.0)
+	settings_changed.emit()
+
+
 func set_weather(new_weather: String, immediate: bool = false) -> void:
 	var normalized := new_weather.to_lower()
 	if not WEATHER_STATES.has(normalized):
@@ -169,12 +259,13 @@ func cycle_weather() -> String:
 
 
 func cycle_time_speed() -> float:
-	if time_speed_minutes_per_sec < 5.0:
-		time_speed_minutes_per_sec = 20.0
-	elif time_speed_minutes_per_sec < 40.0:
-		time_speed_minutes_per_sec = 90.0
+	if time_speed_minutes_per_sec < 2.0:
+		time_speed_minutes_per_sec = 5.0
+	elif time_speed_minutes_per_sec < 8.0:
+		time_speed_minutes_per_sec = 10.0
 	else:
 		time_speed_minutes_per_sec = 1.0
+	settings_changed.emit()
 	return time_speed_minutes_per_sec
 
 
@@ -195,16 +286,61 @@ func get_weather_label_vi() -> String:
 			return "Biển lặng"
 
 
+func get_weather_emoji() -> String:
+	match weather:
+		"storm":
+			return "⛈️"
+		"rain":
+			return "🌧️"
+		_:
+			return "🌙" if night_factor > 0.6 else "☀️"
+
+
 func set_stamina(value: float) -> void:
 	var clamped := clampf(value, 0.0, 100.0)
 	if not is_equal_approx(stamina, clamped):
 		stamina = clamped
 		stamina_changed.emit(stamina)
+		commander_stats_changed.emit()
 
 
 func add_stamina(delta_value: float) -> float:
 	set_stamina(stamina + delta_value)
 	return stamina
+
+
+func add_prestige(delta_value: float) -> float:
+	prestige = clampf(prestige + delta_value, 0.0, 100.0)
+	commander_stats_changed.emit()
+	return prestige
+
+
+func add_morale(delta_value: float) -> float:
+	morale = clampf(morale + delta_value, 0.0, 100.0)
+	commander_stats_changed.emit()
+	return morale
+
+
+func add_inventory(item_key: String, delta_amount: int) -> int:
+	var cur := int(inventory.get(item_key, 0))
+	var nxt := maxi(0, cur + delta_amount)
+	inventory[item_key] = nxt
+	commander_stats_changed.emit()
+	return nxt
+
+
+func set_gps_pin(label: String, world_pos: Vector3, icon: String = "📍") -> void:
+	gps_active = true
+	gps_label = label
+	gps_target = world_pos
+	gps_icon = icon
+	gps_changed.emit(true, label, world_pos)
+
+
+func clear_gps_pin() -> void:
+	gps_active = false
+	gps_label = ""
+	gps_changed.emit(false, "", Vector3.ZERO)
 
 
 func get_outfit_name(idx: int = -1) -> String:
@@ -258,6 +394,151 @@ func add_trophy_entry(category: String, title: String, detail: String) -> void:
 	})
 
 
+func detect_nearby_wonder(world_pos: Vector3) -> Dictionary:
+	# Check live blue whale first
+	if world_pos.distance_to(whale_world_pos) <= 240.0:
+		return WONDERS_CATALOG[4]
+	# Check satellite islands (Song Tu Tay, Sinh Ton, Nam Yet)
+	var sat_pts := [Vector3(-720.0, 4.0, -1650.0), Vector3(1320.0, 4.0, 340.0), Vector3(-1350.0, 4.0, -280.0)]
+	for sp in sat_pts:
+		if world_pos.distance_to(sp) <= 340.0:
+			return WONDERS_CATALOG[6]
+	# Check Bang Vuong nocturnal bloom when dusk/night on Truong Sa island
+	if bang_vuong_bloom > 0.25 and world_pos.distance_to(Vector3(120.0, 2.5, -124.0)) <= 130.0:
+		return WONDERS_CATALOG[1]
+	# Check remaining fixed wonders
+	for w in WONDERS_CATALOG:
+		var wid: String = str(w["id"])
+		if wid == "blue_whale" or wid == "satellite_islands" or wid == "bang_vuong_night":
+			continue
+		var wpos: Vector3 = w["pos"]
+		var wrad: float = float(w["radius"])
+		if world_pos.distance_to(wpos) <= wrad:
+			return w
+	return {}
+
+
+func register_photo(file_path: String, title: String, wonder_id: String = "") -> Dictionary:
+	var entry := {
+		"path": file_path,
+		"title": title,
+		"wonder_id": wonder_id,
+		"time": get_time_string(),
+		"day": day_count,
+	}
+	photo_album.insert(0, entry)
+	if photo_album.size() > 24:
+		photo_album.resize(24)
+
+	if not wonder_id.is_empty() and not discovered_wonders.has(wonder_id):
+		discovered_wonders.append(wonder_id)
+		add_prestige(5.0)
+		add_morale(4.0)
+		add_trophy_entry("7 Kỳ Quan Trường Sa", title, "Đã ghi lại hình ảnh Kỳ Quan vào Album Đảo Trưởng (Ngày %d, %s)." % [day_count, get_time_string()])
+		wonder_discovered.emit(wonder_id, title)
+	else:
+		add_morale(1.0)
+
+	photo_saved.emit(entry)
+	return entry
+
+
+func apply_graphics_quality(level: int) -> void:
+	graphics_quality = clampi(level, 0, 2)
+	var vp := get_viewport()
+	if vp != null:
+		match graphics_quality:
+			0: # Mượt (Battery / older iPhones)
+				vp.msaa_3d = Viewport.MSAA_DISABLED
+				vp.scaling_3d_scale = 0.85
+			1: # Cao (Balanced Metal 60 FPS)
+				vp.msaa_3d = Viewport.MSAA_2X
+				vp.scaling_3d_scale = 1.0
+			2: # Tối Đa (iPhone Pro / Desktop)
+				vp.msaa_3d = Viewport.MSAA_4X
+				vp.scaling_3d_scale = 1.0
+	settings_changed.emit()
+
+
+func apply_touch_sensitivity(val: float) -> void:
+	touch_sensitivity = clampf(val, 0.4, 2.0)
+	settings_changed.emit()
+
+
+func apply_master_volume(val: float) -> void:
+	master_volume = clampf(val, 0.0, 1.0)
+	var db := -80.0 if master_volume <= 0.01 else linear_to_db(master_volume)
+	AudioServer.set_bus_volume_db(0, db)
+	settings_changed.emit()
+
+
+func save_game_state(player_pos: Vector3, player_yaw: float) -> bool:
+	var data := {
+		"version": 5,
+		"time_of_day": time_of_day,
+		"day_count": day_count,
+		"weather": weather,
+		"stamina": stamina,
+		"prestige": prestige,
+		"morale": morale,
+		"current_outfit": current_outfit,
+		"inventory": inventory,
+		"discovered_wonders": discovered_wonders,
+		"photo_album": photo_album,
+		"trophies_log": trophies_log,
+		"graphics_quality": graphics_quality,
+		"touch_sensitivity": touch_sensitivity,
+		"master_volume": master_volume,
+		"time_speed": time_speed_minutes_per_sec,
+		"player_pos": [player_pos.x, player_pos.y, player_pos.z],
+		"player_yaw": player_yaw,
+	}
+	var f := FileAccess.open(SAVE_PATH, FileAccess.WRITE)
+	if f == null:
+		return false
+	f.store_string(JSON.stringify(data, "\t"))
+	f.close()
+	return true
+
+
+func load_game_state() -> Dictionary:
+	if not FileAccess.file_exists(SAVE_PATH):
+		return {}
+	var f := FileAccess.open(SAVE_PATH, FileAccess.READ)
+	if f == null:
+		return {}
+	var txt := f.get_as_text()
+	f.close()
+	var parsed = JSON.parse_string(txt)
+	if not (parsed is Dictionary):
+		return {}
+	var d := parsed as Dictionary
+	set_time_hours(float(d.get("time_of_day", 6.75)))
+	day_count = int(d.get("day_count", 1))
+	set_weather(str(d.get("weather", "calm")), true)
+	set_stamina(float(d.get("stamina", 95.0)))
+	prestige = clampf(float(d.get("prestige", 85.0)), 0.0, 100.0)
+	morale = clampf(float(d.get("morale", 80.0)), 0.0, 100.0)
+	set_outfit(int(d.get("current_outfit", 0)))
+	if d.get("inventory") is Dictionary:
+		inventory = (d["inventory"] as Dictionary).duplicate()
+	discovered_wonders.clear()
+	if d.get("discovered_wonders") is Array:
+		for w in d["discovered_wonders"]:
+			discovered_wonders.append(str(w))
+	photo_album.clear()
+	if d.get("photo_album") is Array:
+		for p in d["photo_album"]:
+			if p is Dictionary:
+				photo_album.append(p)
+	apply_graphics_quality(int(d.get("graphics_quality", 1)))
+	apply_touch_sensitivity(float(d.get("touch_sensitivity", 1.0)))
+	apply_master_volume(float(d.get("master_volume", 0.85)))
+	set_time_speed_multiplier(float(d.get("time_speed", 1.0)))
+	commander_stats_changed.emit()
+	return d
+
+
 func _apply_weather_targets(immediate: bool) -> void:
 	match weather:
 		"rain":
@@ -284,12 +565,10 @@ func _apply_weather_targets(immediate: bool) -> void:
 
 
 func _recompute_astronomy() -> void:
-	# Solar arc: sunrise ~06:00 (+X East), zenith 12:00 (tropical ~72 deg elev), sunset ~18:00 (-X West)
 	var solar_angle := ((time_of_day - 6.0) / 24.0) * TAU
 	var sin_a := sin(solar_angle)
 	var cos_a := cos(solar_angle)
 
-	# Slight tropical southern inclination so shadows look sculpted across Truong Sa landmarks
 	var raw_sun := Vector3(cos_a * 0.94, sin_a * 0.92, 0.34 - sin_a * 0.14)
 	sun_direction = raw_sun.normalized()
 
@@ -301,7 +580,6 @@ func _recompute_astronomy() -> void:
 	night_factor = 1.0 - day_factor
 	sunset_factor = clampf(1.0 - absf(sun_elev - 0.11) * 4.4, 0.0, 1.0) * (1.0 - storm_factor * 0.65)
 
-	# Bang Vuong nocturnal blossoms open 18:30 -> 05:30 with smooth 25-min ramp
 	if time_of_day >= 18.25:
 		bang_vuong_bloom = smoothstep(18.25, 18.75, time_of_day)
 	elif time_of_day <= 5.75:
@@ -311,7 +589,6 @@ func _recompute_astronomy() -> void:
 
 	lighthouse_active = (time_of_day >= 17.85 or time_of_day <= 5.85) or storm_factor > 0.65
 
-	# Horizon & Zenith atmospheric colors
 	var c_day_horiz := Color(0.56, 0.77, 0.91)
 	var c_storm_horiz := Color(0.28, 0.35, 0.42)
 	var c_sunset_horiz := Color(0.92, 0.56, 0.34)
@@ -326,7 +603,6 @@ func _recompute_astronomy() -> void:
 	var c_night_zen := Color(0.008, 0.022, 0.058)
 	zenith_color = c_day_zen.lerp(c_storm_zen, storm_factor * 0.82).lerp(c_night_zen, night_factor)
 
-	# Single DirectionalLight3D tracks Sun during day, transitions cleanly to Moon at night
 	if sun_elev >= -0.02:
 		active_light_direction = sun_direction
 		var warm_sun := Color(1.0, 0.68, 0.42)
@@ -335,7 +611,6 @@ func _recompute_astronomy() -> void:
 		light_color = noon_sun.lerp(warm_sun, sunset_factor * 0.82).lerp(storm_sun, storm_factor * 0.65)
 		light_energy = lerpf(0.22, 1.38, day_factor) * (1.0 - storm_factor * 0.48)
 	else:
-		# Moonlight direction stays above horizon so shadows never flip from underground
 		active_light_direction = Vector3(moon_direction.x, maxf(moon_direction.y, 0.18), moon_direction.z).normalized()
 		light_color = Color(0.52, 0.68, 0.95)
 		light_energy = lerpf(0.20, 0.38, night_factor) * (1.0 - storm_factor * 0.55)

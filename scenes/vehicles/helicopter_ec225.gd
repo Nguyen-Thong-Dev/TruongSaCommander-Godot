@@ -289,6 +289,23 @@ func _complete_flight_immediately() -> void:
 	flight_announcement.emit("EC-225 đã hạ cánh an toàn tại %s!" % pad_name)
 
 
+func prepare_for_commander() -> void:
+	_rotor_rpm = maxf(_rotor_rpm, 0.62)
+	if not _player_controlling and _flight_mode == FlightMode.PARKED and _current_pad == PadLocation.DK1_PLATFORM:
+		_current_pad = PadLocation.TRUONG_SA
+		global_position = PAD_TRUONG_SA
+		_prev_pos = PAD_TRUONG_SA
+	flight_announcement.emit("Trực thăng EC-225 đã khởi động cánh quạt tại Sân đỗ H (128, -266), sẵn sàng đón Đảo Trưởng!")
+
+
+func get_status_label() -> String:
+	match _flight_mode:
+		FlightMode.TOUR_ISLAND: return "Đang bay ngắm đảo"
+		FlightMode.FLY_TO_DK1: return "Đang bay ra DK1/15"
+		FlightMode.FLY_TO_TRUONG_SA: return "Đang bay về Trường Sa"
+		_: return "Sẵn sàng tại %s" % ("DK1/15" if _current_pad == PadLocation.DK1_PLATFORM else "Sân đỗ H")
+
+
 func _tick_parked(dt: float) -> void:
 	var pad_pos := PAD_DK1 if _current_pad == PadLocation.DK1_PLATFORM else PAD_TRUONG_SA
 	global_position = global_position.lerp(pad_pos, clampf(dt * 5.0, 0.0, 1.0))

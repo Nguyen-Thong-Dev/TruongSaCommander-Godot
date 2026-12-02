@@ -34,8 +34,34 @@ const PATROL_WAYPOINTS: Array[Vector2] = [
 	Vector2(68.0, 18.0),
 ]
 
+const NORTH_PATROL_WAYPOINTS: Array[Vector2] = [
+	Vector2(-24.0, 42.0),
+	Vector2(-380.0, -80.0),
+	Vector2(-580.0, -760.0),
+	Vector2(-420.0, -1120.0),
+	Vector2(180.0, -740.0),
+	Vector2(420.0, -180.0),
+	Vector2(142.0, 72.0),
+	Vector2(116.0, 24.0),
+	Vector2(68.0, 18.0),
+]
+
+const RESCUE_WAYPOINTS: Array[Vector2] = [
+	Vector2(-24.0, 42.0),
+	Vector2(-240.0, 115.0),
+	Vector2(-520.0, 180.0),
+	Vector2(-340.0, 260.0),
+	Vector2(142.0, 72.0),
+	Vector2(116.0, 24.0),
+	Vector2(68.0, 18.0),
+]
+
 ## Public state for Inspector / external UI / AI XO integration
 var autopilot_mission: bool = false
+var _ap_mission_label: String = "Neo Quân Cảng"
+var _ap_route: Array[Vector2] = PATROL_WAYPOINTS
+var _throttle_override: float = 0.0
+var _use_throttle_override: bool = false
 
 var _is_controlling: bool = false
 var _player_ref: Node3D = null
@@ -335,6 +361,9 @@ func _physics_process(delta: float) -> void:
 			throttle = clampf(-_touch_move.y, -1.0, 1.0)
 			steer_in = clampf(_touch_move.x, -1.0, 1.0)
 			manual_override = true
+		elif _use_throttle_override:
+			throttle = _throttle_override
+			manual_override = true
 
 		if absf(kb_depth) > 0.01:
 			_target_depth = clampf(_target_depth + kb_depth * 18.0 * delta, 0.0, MAX_DEPTH_M)
@@ -398,8 +427,9 @@ func _step_ai_autopilot(delta: float) -> void:
 		return
 
 	if _ap_phase == 2:
+		var route := _ap_route if not _ap_route.is_empty() else PATROL_WAYPOINTS
 		var cur := Vector2(global_position.x, global_position.z)
-		var wp := PATROL_WAYPOINTS[_ap_wp_idx]
+		var wp := route[clampi(_ap_wp_idx, 0, route.size() - 1)]
 		var to_wp := wp - cur
 		var dist := to_wp.length()
 
@@ -409,17 +439,17 @@ func _step_ai_autopilot(delta: float) -> void:
 		else:
 			_target_depth = 0.0
 
-		var reach_r := 18.0 if _ap_wp_idx < PATROL_WAYPOINTS.size() - 1 else 6.0
+		var reach_r := 20.0 if _ap_wp_idx < route.size() - 1 else 6.0
 		if dist < reach_r:
 			_ap_wp_idx += 1
 			if _ap_wp_idx == 2:
-				submarine_announcement.emit("SSN-189 tiến ra vùng biển Đông Nam tuần tra cảnh giới chủ quyền.")
-			elif _ap_wp_idx == 5:
-				submarine_announcement.emit("SSN-189 hoàn thành vòng tuần tra, đang hành trình về Quân Cảng.")
-			if _ap_wp_idx >= PATROL_WAYPOINTS.size():
+				submarine_announcement.emit("SSN-189 (%s) đang hoạt động trên vùng biển Trường Sa." % _ap_mission_label)
+			elif _ap_wp_idx == route.size() - 3:
+				submarine_announcement.emit("SSN-189 hoàn thành nhiệm vụ %s, đang quay về neo cầu cảng (68, 18)." % _ap_mission_label)
+			if _ap_wp_idx >= route.size():
 				_ap_phase = 3
 				return
-			wp = PATROL_WAYPOINTS[_ap_wp_idx]
+			wp = route[_ap_wp_idx]
 			to_wp = wp - cur
 			dist = to_wp.length()
 
@@ -428,7 +458,7 @@ func _step_ai_autopilot(delta: float) -> void:
 		_rudder = clampf(-yaw_err * 1.1, -1.0, 1.0)
 		_yaw = wrapf(_yaw + clampf(yaw_err, -0.52 * delta, 0.52 * delta), -PI, PI)
 
-		var cruise_spd := 11.5 if _ap_wp_idx < 6 else clampf(dist * 0.25, 3.2, 8.5)
+		var cruise_spd := 12.5 if _ap_wp_idx < route.size() - 2 else clampf(dist * 0.25, 3.2, 8.5)
 		if absf(yaw_err) > 0.85:
 			cruise_spd *= 0.45
 		_speed_mps = move_toward(_speed_mps, cruise_spd, 3.2 * delta)
@@ -674,18 +704,44 @@ func _update_cameras(delta: float) -> void:
 # PUBLIC TACTICAL & AI XO AUTOPILOT APIs (callable from Island, HUD, or Aboard!)
 # ==============================================================================
 func start_autopilot_patrol() -> void:
+	_ap_route = PATROL_WAYPOINTS
+	_ap_mission_label = "Tuần tra AI"
 	autopilot_mission = true
 	_ap_phase = 1
 	_ap_wp_idx = 0
 	_ap_timer = 0.0
 	_horn_pulse_t = 2.2
-	submarine_announcement.emit("Phó Thuyền Trưởng AI: Kéo còi rời bến! SSN-189 Bạch Đằng chuẩn bị xuất kích tuần tra!")
+	submarine_announcement.emit("Phó Thuyền Trưởng AI: Kéo còi rời bến! SSN-189 Bạch Đằng xuất kích tuần tra Trường Sa!")
+
+
+func start_north_patrol() -> void:
+	_ap_route = NORTH_PATROL_WAYPOINTS
+	_ap_mission_label = "Tuần tra Tuyến Bắc"
+	autopilot_mission = true
+	_ap_phase = 1
+	_ap_wp_idx = 0
+	_ap_timer = 0.0
+	_horn_pulse_t = 2.6
+	submarine_announcement.emit("Phó Thuyền Trưởng AI: Kéo còi rời cầu cảng (68, 18)! SSN-189 xuất kích tuần tra Tuyến Bắc hướng Song Tử Tây!")
+
+
+func start_rescue_mission() -> void:
+	_ap_route = RESCUE_WAYPOINTS
+	_ap_mission_label = "Cứu hộ ngoài khơi"
+	autopilot_mission = true
+	_ap_phase = 1
+	_ap_wp_idx = 0
+	_ap_timer = 0.0
+	_horn_pulse_t = 2.6
+	_floodlight_manual = 1
+	submarine_announcement.emit("Phó Thuyền Trưởng AI: SSN-189 bật đèn hiệu xuất kích cứu hộ ngư dân ngoài khơi và sẽ tự quay về neo cầu cảng!")
 
 
 func recall_to_berth() -> void:
+	_ap_route = PATROL_WAYPOINTS
+	_ap_mission_label = "Đang quay về neo (68, 18)"
 	autopilot_mission = true
 	_ap_phase = 2
-	# Route straight to the nearest return approach waypoint to avoid cutting across island/piers
 	var cur := Vector2(global_position.x, global_position.z)
 	if cur.distance_to(Vector2(BERTH_POS.x, BERTH_POS.z)) < 58.0:
 		_ap_phase = 3
@@ -693,7 +749,39 @@ func recall_to_berth() -> void:
 		_ap_wp_idx = 4
 	else:
 		_ap_wp_idx = 5
-	submarine_announcement.emit("Phó Thuyền Trưởng AI: Nhận lệnh thu hồi! SSN-189 đang quay về cầu cảng Quân Cảng.")
+	submarine_announcement.emit("Phó Thuyền Trưởng AI: Nhận lệnh thu hồi! SSN-189 đang quay về neo cầu cảng (68, 18).")
+
+
+func set_target_depth(depth_m: float) -> void:
+	if autopilot_mission:
+		autopilot_mission = false
+		_ap_phase = 0
+	_target_depth = clampf(depth_m, 0.0, MAX_DEPTH_M)
+
+
+func set_throttle_override(throttle_norm: float) -> void:
+	_throttle_override = clampf(throttle_norm, -1.0, 1.0)
+	_use_throttle_override = absf(_throttle_override) > 0.02
+
+
+func get_sub_telemetry_dict() -> Dictionary:
+	var fwd := Vector2(-sin(_yaw), -cos(_yaw))
+	var hdg := int(round(fposmod(rad_to_deg(atan2(fwd.x, -fwd.y)), 360.0))) % 360
+	var flood_on := (_floodlight_manual == 1) or (_floodlight_manual == 0 and _current_depth > 15.0)
+	return {
+		"knots": absf(_speed_mps) * MPS_TO_KNOTS,
+		"speed_mps": _speed_mps,
+		"depth": _current_depth,
+		"target_depth": _target_depth,
+		"heading": hdg,
+		"pwr_pct": _reactor_power_pct,
+		"rudder": _rudder,
+		"throttle": _throttle_override if _use_throttle_override else clampf(_speed_mps / MAX_FORWARD_MPS, -1.0, 1.0),
+		"floodlight_on": flood_on,
+		"periscope_on": _periscope_mode,
+		"autopilot_active": autopilot_mission,
+		"mission_label": _ap_mission_label if autopilot_mission else ("Đang trực tiếp lái" if _is_controlling else "Neo Quân Cảng (68, 18)"),
+	}
 
 
 func is_autopilot_active() -> bool:
@@ -845,15 +933,29 @@ func trigger_action(action_id: String) -> void:
 				submarine_announcement.emit("Nâng kính tiềm vọng quang điện tử!")
 			_apply_active_camera()
 		"vls":
-			if _current_depth > 35.0:
-				launch_torpedo()
-			else:
-				launch_vls()
+			launch_vls()
+		"torpedo":
+			launch_torpedo()
+		"sonar_ping":
+			if _game_state != null and _game_state.has_method("trigger_radar_long_scan"):
+				_game_state.call("trigger_radar_long_scan", 30.0)
+			submarine_announcement.emit("Sonar Chủ Động SSN-189: Phát xung quét 360° phát hiện mục tiêu & sinh vật biển!")
+		"depth_up":
+			set_target_depth(_target_depth - 20.0)
+			submarine_announcement.emit("Tăng độ nổi: Mục tiêu -%.0fm" % _target_depth)
+		"depth_down":
+			set_target_depth(_target_depth + 20.0)
+			submarine_announcement.emit("Bơm két dằn lặn sâu: Mục tiêu -%.0fm" % _target_depth)
+		"depth_abyss":
+			set_target_depth(182.0)
+			_floodlight_manual = 1
+			submarine_announcement.emit("Lặn thám hiểm Rãnh Đại Dương (-182m) & bật đèn pha đáy biển!")
 		"floodlight":
 			if _floodlight_manual == 1:
 				_floodlight_manual = -1
 			else:
 				_floodlight_manual = 1
+			submarine_announcement.emit("Đèn pha đáy biển SSN-189: %s" % ("BẬT" if _floodlight_manual == 1 else "TẮT"))
 		"autopilot":
 			if autopilot_mission:
 				recall_to_berth()

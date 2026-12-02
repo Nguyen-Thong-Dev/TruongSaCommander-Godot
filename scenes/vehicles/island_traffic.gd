@@ -20,6 +20,11 @@ var _yield_targets: Array[Node3D] = []
 var _target_refresh_timer: float = 0.0
 var _anim_t: float = 0.0
 var _lights_on: bool = false
+var _speed_multiplier: float = 1.0
+
+
+func set_speed_multiplier(mult: float) -> void:
+	_speed_multiplier = clampf(mult, 0.5, 2.0)
 
 
 func _ready() -> void:
@@ -599,7 +604,7 @@ func _process(delta: float) -> void:
 		var yielding := _should_yield_ahead(pf, half_len, half_width)
 		var want_stop := yielding or (pause_timer > 0.0)
 
-		var target_speed := 0.0 if want_stop else cruise_speed
+		var target_speed := 0.0 if want_stop else (cruise_speed * _speed_multiplier)
 		var prev_speed := cur_speed
 		if target_speed < cur_speed:
 			cur_speed = move_toward(cur_speed, target_speed, 9.2 * delta)

@@ -27,6 +27,23 @@ const HQ015_PATROL_LOOP: Array[Vector2] = [
 	Vector2(430.0, -510.0),
 ]
 
+const HQ015_SINHTON_LOOP: Array[Vector2] = [
+	Vector2(540.0, 140.0),
+	Vector2(1060.0, 290.0),
+	Vector2(1480.0, 440.0),
+	Vector2(1460.0, 140.0),
+	Vector2(980.0, 110.0),
+	Vector2(520.0, -60.0),
+]
+
+const HQ015_FISHER_ESCORT_LOOP: Array[Vector2] = [
+	Vector2(-380.0, 95.0),
+	Vector2(-680.0, 180.0),
+	Vector2(-860.0, -140.0),
+	Vector2(-640.0, -440.0),
+	Vector2(-360.0, -180.0),
+]
+
 const HQ377_BERTH := Vector2(178.0, 16.0)
 const HQ377_BERTH_YAW: float = PI * 0.5  # Facing West (-X) cleanly inside East Dockyard
 const DK1_POS := Vector2(1555.0, 1315.0)
@@ -95,6 +112,7 @@ var _hq561_phase: String = "offshore"  # "offshore", "approaching", "berthed", "
 var _hq561_gangway_deploy: float = 0.0
 var _hq561_yaw: float = HQ561_BERTH_YAW
 var _hq561_last_pos: Vector2 = HQ561_HORIZON_POS
+var _hq561_urgent_timer: float = 0.0
 
 
 func _ready() -> void:
@@ -155,20 +173,44 @@ func _build_hq015_frigate() -> void:
 
 func set_hq015_mode(mode: String) -> void:
 	var m := mode.to_lower()
-	if m != "patrol" and m != "escort" and m != "resupply":
+	if not ["patrol", "sinhton_patrol", "escort", "escort_fishermen", "intercept", "resupply"].has(m):
 		m = "patrol"
 	_hq015_mode = m
-	if m == "resupply":
-		_hq015_resupply_stage = 0
-		fleet_announcement.emit("Tàu hộ vệ HQ-015 Trần Hưng Đạo chuyển hướng cập cầu tiếp tế Đông (210, 58).")
-	elif m == "escort":
-		fleet_announcement.emit("HQ-015 Trần Hưng Đạo vào đội hình hộ tống tàu ngầm SSN-189 Bạch Đằng!")
-	else:
-		fleet_announcement.emit("HQ-015 Trần Hưng Đạo thực hiện hải trình tuần tra vòng ngoài Trường Sa.")
+	_hq015_wp_idx = 0
+	match m:
+		"resupply":
+			_hq015_resupply_stage = 0
+			fleet_announcement.emit("HQ-015 Trần Hưng Đạo quay về Quân Cảng Đông tiếp liệu (210, 58).")
+		"sinhton_patrol":
+			fleet_announcement.emit("HQ-015 Trần Hưng Đạo xuất kích tuần tra bảo vệ Đảo Sinh Tồn (1320, 340)!")
+		"escort_fishermen":
+			fleet_announcement.emit("HQ-015 Trần Hưng Đạo cơ động hộ tống đội tàu cá ngư dân khu Tây Nam!")
+		"intercept":
+			fleet_announcement.emit("HQ-015 Trần Hưng Đạo tăng tốc 28 hải lý/giờ đánh chặn mục tiêu lạ ngoài khơi!")
+		"escort":
+			fleet_announcement.emit("HQ-015 Trần Hưng Đạo vào đội hình hộ tống tàu ngầm SSN-189 Bạch Đằng!")
+		_:
+			fleet_announcement.emit("HQ-015 Trần Hưng Đạo thực hiện hải trình tuần tra vòng ngoài Trường Sa.")
 
 
 func get_hq015_mode() -> String:
 	return _hq015_mode
+
+
+func get_fleet_world_positions() -> Dictionary:
+	return {
+		"hq015": _hq015_pos,
+		"hq377": _hq377_pos,
+		"hq561": _hq561_last_pos,
+		"hq015_mode": _hq015_mode,
+		"hq377_patrol": _hq377_on_patrol,
+		"hq561_phase": _hq561_phase,
+	}
+
+
+func call_hq561_urgent_supply() -> void:
+	_hq561_urgent_timer = 110.0
+	hq561_announcement.emit("Tàu HQ-561 nhận lệnh khẩn! Đang cập Cảng Đất Liền (-66, -18) giao quà & hàng tiếp tế!")
 
 
 func _update_hq015(delta: float) -> void:
@@ -182,13 +224,19 @@ func _update_hq015(delta: float) -> void:
 	if _hq015_mode == "patrol" and tod >= 11.75 and tod <= 12.75:
 		effective_mode = "resupply"
 
-	if effective_mode == "patrol":
+	if effective_mode == "patrol" or effective_mode == "sinhton_patrol" or effective_mode == "escort_fishermen" or effective_mode == "intercept":
 		_hq015_resupply_stage = 0
-		target_pos = HQ015_PATROL_LOOP[_hq015_wp_idx]
-		if _hq015_pos.distance_to(target_pos) < 38.0:
-			_hq015_wp_idx = (_hq015_wp_idx + 1) % HQ015_PATROL_LOOP.size()
-			target_pos = HQ015_PATROL_LOOP[_hq015_wp_idx]
-		desired_speed = 11.5
+		var loop := HQ015_PATROL_LOOP
+		if effective_mode == "sinhton_patrol":
+			loop = HQ015_SINHTON_LOOP
+		elif effective_mode == "escort_fishermen":
+			loop = HQ015_FISHER_ESCORT_LOOP
+		_hq015_wp_idx = _hq015_wp_idx % loop.size()
+		target_pos = loop[_hq015_wp_idx]
+		if _hq015_pos.distance_to(target_pos) < 42.0:
+			_hq015_wp_idx = (_hq015_wp_idx + 1) % loop.size()
+			target_pos = loop[_hq015_wp_idx]
+		desired_speed = 16.0 if effective_mode == "intercept" else (13.5 if effective_mode == "sinhton_patrol" else 11.5)
 
 	elif effective_mode == "escort":
 		_hq015_resupply_stage = 0
@@ -541,9 +589,20 @@ func _update_hq561(delta: float, immediate: bool) -> void:
 	var pos2 := HQ561_HORIZON_POS
 	var yaw := HQ561_BERTH_YAW
 
-	# Window 1: Arrive 07:50-08:30 | Berthed 08:30-11:30 | Depart 11:30-12:15
-	# Window 2: Arrive 14:20-15:00 | Berthed 15:00-18:00 | Depart 18:00-18:45
-	if h >= 7.833 and h < 8.50:
+	# Urgent supply call from Commander Tablet brings HQ-561 straight to Mainland Quay!
+	if _hq561_urgent_timer > 0.0:
+		_hq561_urgent_timer = maxf(0.0, _hq561_urgent_timer - delta)
+		if _hq561_urgent_timer > 94.0:
+			new_phase = "approaching"
+			var u_urg := clampf((110.0 - _hq561_urgent_timer) / 16.0, 0.0, 1.0)
+			var res_u := _eval_hq561_arrival_curve(u_urg)
+			pos2 = Vector2(res_u.x, res_u.y)
+			yaw = res_u.z
+		else:
+			new_phase = "berthed"
+			pos2 = HQ561_BERTH
+			yaw = HQ561_BERTH_YAW
+	elif h >= 7.833 and h < 8.50:
 		new_phase = "approaching"
 		var u := (h - 7.833) / (8.50 - 7.833)
 		var res := _eval_hq561_arrival_curve(u)

@@ -65,6 +65,8 @@ var _last_time_hours: float = -1.0
 var _schedule_check_accum: float = 0.0
 var _pair_chat_timer: float = 4.0
 var _combat_alert_active: bool = false
+var _garrison_order: String = ""
+var _garrison_order_timer: float = 0.0
 
 # 3D Parabolic Flying Volleyball State
 var _vball_mesh: MeshInstance3D = null
@@ -111,8 +113,26 @@ func set_combat_alert_active(active: bool) -> void:
 	if _combat_alert_active == active:
 		return
 	_combat_alert_active = active
+	if active and _garrison_order.is_empty():
+		_garrison_order = "combat_alert"
+		_garrison_order_timer = 45.0
+	elif not active and _garrison_order == "combat_alert":
+		_garrison_order = ""
+		_garrison_order_timer = 0.0
 	_last_phase_key = ""
 	apply_schedule_for_hour(GameState.time_of_day, false)
+
+
+## Wave 5 Garrison Order Override (combat_alert | flag_parade | brigade_training | civic_outreach | cultural_sports | "")
+func set_garrison_order(order_id: String, duration_sec: float = 60.0) -> void:
+	_garrison_order = order_id
+	_garrison_order_timer = maxf(duration_sec, 0.0) if not order_id.is_empty() else 0.0
+	_last_phase_key = ""
+	apply_schedule_for_hour(GameState.time_of_day, false)
+
+
+func get_active_garrison_order() -> String:
+	return _garrison_order
 
 
 func _build_jog_track_3d() -> void:
@@ -149,6 +169,13 @@ func _process(delta: float) -> void:
 	if npcs.is_empty():
 		return
 
+	if _garrison_order_timer > 0.0:
+		_garrison_order_timer -= delta
+		if _garrison_order_timer <= 0.0 and not _garrison_order.is_empty():
+			_garrison_order = ""
+			_last_phase_key = ""
+			apply_schedule_for_hour(GameState.time_of_day, false)
+
 	# Check 24h schedule transitions (handles both natural clock & instant Sleep / T+2h jumps!)
 	_schedule_check_accum += delta
 	if _schedule_check_accum >= 0.40:
@@ -178,7 +205,7 @@ func _compute_schedule_key(hr: float) -> String:
 	var radar_shift := int(floor(hr / 8.0)) % 3
 	var guard_shift := int(floor(hr / 4.0)) % 2
 	var alert_tag := "A1" if _combat_alert_active else "A0"
-	return "%s_R%d_G%d_%s" % [phase, radar_shift, guard_shift, alert_tag]
+	return "%s_R%d_G%d_%s_O:%s" % [phase, radar_shift, guard_shift, alert_tag, _garrison_order]
 
 
 func _get_time_phase(hr: float) -> String:
@@ -210,11 +237,13 @@ func apply_schedule_for_hour(hr: float, immediate_snap: bool = false) -> void:
 	var guard_shift := int(floor(hr / 4.0)) % 2
 
 	_vball_players.clear()
-	_vball_active = (phase == "sports_sunset")
+	_vball_active = (phase == "sports_sunset") or (_garrison_order == "cultural_sports" and hr >= 6.0 and hr < 18.0)
 
 	for i in range(npcs.size()):
 		var npc := npcs[i]
-		var goal := _resolve_goal_for_npc(npc, i, phase, radar_shift, guard_shift)
+		var goal := _resolve_garrison_override(npc, i, hr, radar_shift)
+		if goal.is_empty():
+			goal = _resolve_goal_for_npc(npc, i, phase, radar_shift, guard_shift)
 		npc.set_schedule_goal(goal, immediate_snap)
 		if int(goal.get("volleyball_team", -1)) >= 0:
 			_vball_players.append(npc)
@@ -225,6 +254,81 @@ func apply_schedule_for_hour(hr: float, immediate_snap: bool = false) -> void:
 		if InteriorManager.current_room.has_method("get_activity_slots"):
 			slots = InteriorManager.current_room.call("get_activity_slots")
 		InteriorManager.sync_npcs_for_building(InteriorManager.current_building_id, slots)
+
+
+func _resolve_garrison_override(npc: IslandNPC, idx: int, hr: float, _radar_shift: int) -> Dictionary:
+	if _garrison_order.is_empty():
+		return {}
+	var grp := npc.faction_group
+	var id := npc.npc_id
+
+	match _garrison_order:
+		"combat_alert":
+			# S-400 & Bastion-P combat positions: all Brigade 147 Marines sprint with rifles into trenches & batteries!
+			if grp == "marine":
+				var m_idx := int(id.trim_prefix("mar_")) - 1
+				var combat_pts := [
+					Vector3(-200.0, 2.48, -282.0), Vector3(-194.0, 2.48, -286.0),
+					Vector3(195.0, 2.48, -282.0),  Vector3(190.0, 2.48, -286.0),
+					Vector3(156.0, 2.48, -135.0),  Vector3(160.0, 2.48, -140.0),
+					Vector3(145.5, 2.48, -192.0),  Vector3(8.5, 2.52, -138.0),
+					Vector3(184.0, 2.48, -184.0),  Vector3(218.0, 2.48, -186.0),
+				]
+				return _outdoor(combat_pts[m_idx % combat_pts.size()], 0.0, "salute", "idle", "rifle", 1.8, "run")
+			elif grp == "military":
+				return _indoor("hq_command", "briefing_%d" % (1 + idx % 4), "type_radar", "talk_pair", "clipboard", "clipboard", Vector3(0.0, 2.52, -204.5))
+		"flag_parade":
+			# All garrison & officers assemble in crisp ranks at Sovereignty Monument Plaza!
+			if npc.is_military:
+				var col := idx % 8
+				var row := int(idx / 8)
+				var px := -14.0 + float(col) * 4.0
+				var pz := -124.0 - float(row) * 3.2
+				return _plaza_ceremony(px, pz)
+		"brigade_training":
+			# Brigade 147 runs obstacle course, pushups & armed 1.05km jogging around the Runway!
+			if grp == "marine":
+				var m_idx := int(id.trim_prefix("mar_")) - 1
+				if m_idx < 4:
+					var loop_goal := _loop_jog(4.4)
+					loop_goal["prop"] = "rifle"
+					loop_goal["alt_prop"] = "rifle"
+					return loop_goal
+				elif m_idx < 7:
+					return _outdoor(Vector3(178.0 + float(m_idx - 4) * 4.2, 2.48, -183.5), 0.0, "climb_obstacle", "pushup", "none", 1.6, "run")
+				else:
+					return _outdoor(Vector3(172.0 + float(m_idx - 7) * 3.8, 2.48, -188.5), 0.2, "pushup", "march", "none", 1.5, "run")
+		"civic_outreach":
+			# Soldiers deploy across Town, Vegetable Garden & Fishing Lock helping families & fishermen!
+			if grp == "marine":
+				var m_idx := int(id.trim_prefix("mar_")) - 1
+				var help_pts := [
+					Vector3(-94.0, 2.42, -244.0), Vector3(-98.0, 2.42, -246.0),
+					Vector3(-112.0, 2.48, -208.0), Vector3(-136.0, 2.48, -208.0),
+					Vector3(-164.0, 2.48, -184.0), Vector3(-188.0, 2.48, -194.0),
+					Vector3(-178.0, 2.65, -124.0), Vector3(-192.0, 2.65, -124.0),
+					Vector3(-204.0, 2.65, -124.0), Vector3(-134.0, 2.48, -168.0),
+				]
+				var props := ["watering_can", "watering_can", "wrench", "clipboard", "wrench", "watering_can", "fish_tray", "fish_tray", "wrench", "clipboard"]
+				var acts := ["water_garden", "water_garden", "repair_weld", "talk_pair", "repair_weld", "water_garden", "talk_pair", "repair_weld", "repair_weld", "talk_pair"]
+				return _outdoor(help_pts[m_idx % help_pts.size()], 0.0, acts[m_idx % acts.size()], "wave", props[m_idx % props.size()], 3.2, "walk")
+		"cultural_sports":
+			# Daytime -> instant 3v3 Volleyball Match! Evening -> Cultural Night Guitar inside library_hall!
+			if hr >= 6.0 and hr < 18.0:
+				var vball_ids := ["mar_6", "mar_7", "mar_8", "radar_s2a", "av_2", "fish_1"]
+				var v_pos := vball_ids.find(id)
+				if v_pos >= 0:
+					return _vball(0 if v_pos < 3 else 1, v_pos)
+				if grp == "marine" or grp == "visitor":
+					return _outdoor(Vector3(-24.0 + float(idx % 6) * 2.6, 2.52, -145.5), 0.0, "wave", "talk_pair", "none", 2.4, "run")
+			else:
+				if id == "lib_guitar":
+					return _indoor("library_hall", "stage_guitar", "play_guitar", "play_guitar", "guitar", "guitar", Vector3(-206.4, 2.52, -218.0))
+				elif id == "vis_2":
+					return _indoor("library_hall", "stage_singer", "wave", "talk_pair", "none", "none", Vector3(-206.4, 2.52, -218.0))
+				elif grp == "military" or grp == "visitor" or id == "mar_1" or id == "mar_2":
+					return _indoor("library_hall", "audience_%d" % (1 + (idx % 4)), "sit_chair", "wave", "none", "none", Vector3(-206.4, 2.52, -218.0))
+	return {}
 
 
 func _update_volleyball(delta: float) -> void:
