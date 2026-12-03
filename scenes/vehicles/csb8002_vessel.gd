@@ -15,6 +15,7 @@ class_name CSB8002Vessel
 
 signal vessel_announcement(msg: String)
 signal disembark_requested()
+signal nautical_chart_requested()
 
 const BUILDER_SCRIPT_PATH: String = "res://scenes/vehicles/csb8002_model_builder.gd"
 const BERTH_POS := Vector3(236.5, 0.0, 58.0)
@@ -82,6 +83,8 @@ var _rudders: Array[Node3D] = []
 var _interior_lights: Array[OmniLight3D] = []
 var _helideck_pad_local: Vector3 = Vector3(0.0, 4.65, 29.5)
 var _helm_wheel: Node3D = null
+var _eot_lever_l: Node3D = null
+var _eot_lever_r: Node3D = null
 var _crew_rigs: Array[Dictionary] = []
 var _walk_zones: Array[Dictionary] = []
 var _stairs: Array[Dictionary] = []
@@ -182,6 +185,7 @@ var _wc_mi_r: MeshInstance3D = null
 var _wc_mat: StandardMaterial3D = null
 var _wc_mist_l: GPUParticles3D = null
 var _wc_mist_r: GPUParticles3D = null
+var _wc_pts_buf: PackedVector3Array = PackedVector3Array()
 
 # Bow Spray & Wake
 var _wake_root: Node3D = null
@@ -213,6 +217,7 @@ func _ready() -> void:
 	rotation = Vector3(0.0, BERTH_YAW, 0.0)
 	_is_moored_at_berth = true
 	_buoyancy_blend = 0.0
+	_wc_pts_buf.resize(23)
 
 	_build_vessel_visuals_and_mooring()
 	_build_sar_helicopter()
@@ -231,14 +236,14 @@ func _exit_tree() -> void:
 		_rmb_looking = false
 		if _game_state != null and _game_state.has_method("release_mouse_capture"):
 			_game_state.call("release_mouse_capture")
-	for gp in [_bow_spray_l, _bow_spray_r, _wc_mist_l, _wc_mist_r]:
+	for gp: GPUParticles3D in [_bow_spray_l, _bow_spray_r, _wc_mist_l, _wc_mist_r]:
 		if gp != null and is_instance_valid(gp):
 			gp.emitting = false
 	if _wc_mesh_l != null:
 		_wc_mesh_l.clear_surfaces()
 	if _wc_mesh_r != null:
 		_wc_mesh_r.clear_surfaces()
-	for p in [_cannon_sfx_player, _water_jet_player]:
+	for p: AudioStreamPlayer in [_cannon_sfx_player, _water_jet_player]:
 		if p != null and is_instance_valid(p):
 			p.stop()
 			p.stream = null
@@ -290,11 +295,12 @@ func _build_vessel_visuals_and_mooring() -> void:
 func _init_default_walk_layout() -> void:
 	_helideck_pad_local = Vector3(0.0, 4.65, 29.5)
 	_interact_points = {
-		"helm": Vector3(0.0, 8.40, -6.5),
-		"heli_ops": Vector3(-2.2, 5.20, 3.5),
-		"gangway_deck": Vector3(-5.0, 4.65, 0.0),
-		"bridge_cam": Vector3(0.0, 10.05, -6.2),
-		"walk_spawn": Vector3(0.0, 8.40, -5.0),
+		"helm": Vector3(0.0, 8.40, -6.55),
+		"chart_table": Vector3(-2.35, 8.40, -3.85),
+		"heli_ops": Vector3(-1.55, 5.20, 3.60),
+		"gangway_deck": Vector3(5.20, 4.65, -0.50),
+		"bridge_cam": Vector3(1.05, 10.36, -5.35),
+		"walk_spawn": Vector3(0.0, 8.40, -5.00),
 	}
 	_walk_zones = [
 		{"id": "bridge", "min_x": -4.2, "max_x": 4.2, "min_z": -8.6, "max_z": -1.7, "floor_y": 8.40},
@@ -332,6 +338,8 @@ func _bind_builder_refs(refs: Dictionary) -> void:
 	_wc_right_nozzle = refs.get("water_cannon_right_nozzle") as Node3D
 
 	_helm_wheel = refs.get("helm_wheel") as Node3D
+	_eot_lever_l = refs.get("eot_lever_l") as Node3D
+	_eot_lever_r = refs.get("eot_lever_r") as Node3D
 	var pad_v: Variant = refs.get("helideck_pad_local")
 	if pad_v is Vector3:
 		_helideck_pad_local = pad_v as Vector3
@@ -420,8 +428,8 @@ func _build_fallback_vessel() -> void:
 	WorldBuilderUtils.add_box(_model_root, Vector3(0.0, 4.5, 29.5), Vector3(11.8, 0.25, 18.0), m_dark, false, false)
 
 	# Twin 23mm Turret Pivots
-	for side_idx in [0, 1]:
-		var sx := -3.1 if side_idx == 0 else 3.1
+	for side_idx: int in [0, 1]:
+		var sx: float = -3.1 if side_idx == 0 else 3.1
 		var yaw_n := Node3D.new()
 		yaw_n.name = "TurretLeftYaw" if side_idx == 0 else "TurretRightYaw"
 		yaw_n.position = Vector3(sx, 6.2, -15.5)
@@ -442,8 +450,8 @@ func _build_fallback_vessel() -> void:
 			_turret_right_yaw = yaw_n; _turret_right_pitch = pitch_n; _turret_right_muzzle = muz
 
 	# Twin Bridge-Roof Fire Water Cannons
-	for side_idx in [0, 1]:
-		var sx := -2.8 if side_idx == 0 else 2.8
+	for side_idx: int in [0, 1]:
+		var sx: float = -2.8 if side_idx == 0 else 2.8
 		var yaw_n := Node3D.new()
 		yaw_n.name = "WaterCannonLeftYaw" if side_idx == 0 else "WaterCannonRightYaw"
 		yaw_n.position = Vector3(sx, 11.4, -7.6)
@@ -1291,21 +1299,10 @@ func _push_point_out_obstacles(pt: Vector2) -> Vector2:
 	# SW Fishing Lock [-298..-138, -144..-30]
 	p = _push_out_rect(p, -300.0, -136.0, -146.0, -28.0)
 
-	# 3 Satellite Islands (oval shorelines + cutter draft margin)
-	for isl in [
-		[Vector2(-720.0, -1650.0), 124.0, 94.0],  # Song Tu Tay
-		[Vector2(1320.0, 340.0), 110.0, 82.0],    # Sinh Ton
-		[Vector2(-1350.0, -280.0), 118.0, 88.0],  # Nam Yet
-	]:
-		var ic: Vector2 = isl[0]
-		var irx: float = isl[1]
-		var irz: float = isl[2]
-		var d := p - ic
-		var norm_e := Vector2(d.x / irx, d.y / irz)
-		var el := norm_e.length()
-		if el < 1.0 and el > 0.0001:
-			var push_n := norm_e / el
-			p = ic + Vector2(push_n.x * irx, push_n.y * irz)
+	# 3 Satellite Islands (oval shorelines + cutter draft margin, zero-alloc inline checks!)
+	p = _push_out_ellipse(p, Vector2(-720.0, -1650.0), 124.0, 94.0)  # Song Tu Tay
+	p = _push_out_ellipse(p, Vector2(1320.0, 340.0), 110.0, 82.0)    # Sinh Ton
+	p = _push_out_ellipse(p, Vector2(-1350.0, -280.0), 118.0, 88.0)  # Nam Yet
 
 	# DK1/15 offshore steel pilings
 	var dk_rel := p - DK1_CENTER
@@ -1317,6 +1314,16 @@ func _push_point_out_obstacles(pt: Vector2) -> Vector2:
 	var r := p.length()
 	if r > 3400.0:
 		p = p * (3400.0 / r)
+	return p
+
+
+func _push_out_ellipse(p: Vector2, ic: Vector2, irx: float, irz: float) -> Vector2:
+	var d: Vector2 = p - ic
+	var norm_e := Vector2(d.x / irx, d.y / irz)
+	var el: float = norm_e.length()
+	if el < 1.0 and el > 0.0001:
+		var push_n: Vector2 = norm_e / el
+		return ic + Vector2(push_n.x * irx, push_n.y * irz)
 	return p
 
 
@@ -1663,25 +1670,36 @@ func _sample_onboard_floor_y(lx: float, lz: float, cur_y: float) -> float:
 func _scan_onboard_interact_prompts() -> void:
 	_active_onboard_prompt = ""
 	_active_onboard_action = ""
-	var best_d := INF
+	var best_d: float = INF
 
-	var helm_p: Vector3 = _interact_points.get("helm", Vector3(0.0, 8.40, -6.5))
-	var d_helm := _onboard_local_pos.distance_to(helm_p)
-	if d_helm < 2.85 and absf(_onboard_local_pos.y - helm_p.y) < 1.5 and d_helm < best_d:
+	var helm_v: Variant = _interact_points.get("helm", Vector3(0.0, 8.40, -6.55))
+	var helm_p: Vector3 = helm_v as Vector3 if helm_v is Vector3 else Vector3(0.0, 8.40, -6.55)
+	var d_helm: float = _onboard_local_pos.distance_to(helm_p)
+	if d_helm < 2.45 and absf(_onboard_local_pos.y - helm_p.y) < 1.5 and d_helm < best_d:
 		best_d = d_helm
 		_active_onboard_prompt = "[E] Cầm Lái Tàu CSB 8002"
 		_active_onboard_action = "onboard_helm"
 
-	var heli_p: Vector3 = _interact_points.get("heli_ops", Vector3(-2.2, 5.20, 3.5))
-	var d_heli := _onboard_local_pos.distance_to(heli_p)
+	var chart_v: Variant = _interact_points.get("chart_table", Vector3(-2.35, 8.40, -3.85))
+	var chart_p: Vector3 = chart_v as Vector3 if chart_v is Vector3 else Vector3(-2.35, 8.40, -3.85)
+	var d_chart: float = _onboard_local_pos.distance_to(chart_p)
+	if d_chart < 2.25 and absf(_onboard_local_pos.y - chart_p.y) < 1.5 and d_chart < best_d:
+		best_d = d_chart
+		_active_onboard_prompt = "[E] Xem Hải Đồ Chiến Thuật"
+		_active_onboard_action = "onboard_chart"
+
+	var heli_v: Variant = _interact_points.get("heli_ops", Vector3(-1.55, 5.20, 3.60))
+	var heli_p: Vector3 = heli_v as Vector3 if heli_v is Vector3 else Vector3(-1.55, 5.20, 3.60)
+	var d_heli: float = _onboard_local_pos.distance_to(heli_p)
 	if d_heli < 2.85 and absf(_onboard_local_pos.y - heli_p.y) < 1.5 and d_heli < best_d:
 		best_d = d_heli
-		_active_onboard_prompt = "[E] Điều Hành Trực Thăng Đuôi Tàu"
+		_active_onboard_prompt = "[E] Điều Phối Trực Thăng SAR"
 		_active_onboard_action = "onboard_heli_ops"
 
 	if _is_moored_at_berth:
-		var gang_p: Vector3 = _interact_points.get("gangway_deck", Vector3(-5.0, 4.65, 0.0))
-		var d_gang := _onboard_local_pos.distance_to(gang_p)
+		var gang_v: Variant = _interact_points.get("gangway_deck", Vector3(5.20, 4.65, -0.50))
+		var gang_p: Vector3 = gang_v as Vector3 if gang_v is Vector3 else Vector3(5.20, 4.65, -0.50)
+		var d_gang: float = _onboard_local_pos.distance_to(gang_p)
 		if d_gang < 3.4 and absf(_onboard_local_pos.y - gang_p.y) < 1.65 and d_gang < best_d:
 			best_d = d_gang
 			_active_onboard_prompt = "[E] Xuống Cầu Cảng Quân Sự"
@@ -1998,44 +2016,45 @@ func _rebuild_single_water_arc(
 	if disc >= 0.0:
 		t_hit = clampf((-v0.y - sqrt(disc)) / g, 0.6, 4.8)
 
-	const SEGS := 22
-	var pts := PackedVector3Array()
-	pts.resize(SEGS + 1)
-	for i in range(SEGS + 1):
-		var u := float(i) / float(SEGS)
-		var t := u * t_hit
-		var pt := p0 + v0 * t + Vector3(0.0, 0.5 * g * t * t, 0.0)
+	const SEGS: int = 22
+	if _wc_pts_buf.size() != SEGS + 1:
+		_wc_pts_buf.resize(SEGS + 1)
+	for i: int in range(SEGS + 1):
+		var u: float = float(i) / float(SEGS)
+		var t: float = u * t_hit
+		var pt: Vector3 = p0 + v0 * t + Vector3(0.0, 0.5 * g * t * t, 0.0)
 		# Subtle organic spray flutter expanding near impact
-		var wobble := sin(_anim_t * 14.0 - u * 11.0 + phase_off) * (0.04 + u * 0.24)
+		var wobble: float = sin(_anim_t * 14.0 - u * 11.0 + phase_off) * (0.04 + u * 0.24)
 		pt.y += wobble * 0.45
-		pts[i] = pt - p0
-	var hit_pos := p0 + pts[SEGS]
+		_wc_pts_buf[i] = pt - p0
+	var hit_pos: Vector3 = p0 + _wc_pts_buf[SEGS]
 	if _ocean_physics != null:
 		hit_pos.y = _ocean_physics.sample_wave_height(hit_pos.x, hit_pos.z)
 
 	mesh.surface_begin(Mesh.PRIMITIVE_TRIANGLES, _wc_mat)
-	for i in range(SEGS):
-		var u0 := float(i) / float(SEGS)
-		var u1 := float(i + 1) / float(SEGS)
-		var a := pts[i]
-		var b := pts[i + 1]
-		var seg_dir := (b - a).normalized()
-		var side := seg_dir.cross(Vector3.UP)
+	for i: int in range(SEGS):
+		var u0: float = float(i) / float(SEGS)
+		var u1: float = float(i + 1) / float(SEGS)
+		var a: Vector3 = _wc_pts_buf[i]
+		var b: Vector3 = _wc_pts_buf[i + 1]
+		var seg_dir: Vector3 = (b - a).normalized()
+		var side: Vector3 = seg_dir.cross(Vector3.UP)
 		if side.length_squared() < 0.001:
 			side = Vector3.RIGHT
 		else:
 			side = side.normalized()
-		var up_v := side.cross(seg_dir).normalized()
+		var up_v: Vector3 = side.cross(seg_dir).normalized()
 
-		var w0 := lerpf(0.24, 1.65, pow(u0, 1.12))
-		var w1 := lerpf(0.24, 1.65, pow(u1, 1.12))
-		var pulse0 := 0.88 + 0.12 * sin(_anim_t * 18.0 - u0 * 14.0 + phase_off)
-		var pulse1 := 0.88 + 0.12 * sin(_anim_t * 18.0 - u1 * 14.0 + phase_off)
+		var w0: float = lerpf(0.24, 1.65, pow(u0, 1.12))
+		var w1: float = lerpf(0.24, 1.65, pow(u1, 1.12))
+		var pulse0: float = 0.88 + 0.12 * sin(_anim_t * 18.0 - u0 * 14.0 + phase_off)
+		var pulse1: float = 0.88 + 0.12 * sin(_anim_t * 18.0 - u1 * 14.0 + phase_off)
 		var c0 := Color(0.96, 0.99, 1.0, clampf(lerpf(0.96, 0.56, u0) * pulse0, 0.25, 0.98))
 		var c1 := Color(0.96, 0.99, 1.0, clampf(lerpf(0.96, 0.56, u1) * pulse1, 0.25, 0.98))
 
-		# Crossed ribbon (+ cross-section) looks volumetric from Bridge, Chase, AND Walk deck angles!
-		for axis: Vector3 in [side, up_v]:
+		# Crossed ribbon (+ cross-section, zero-alloc loop)
+		for pass_i: int in range(2):
+			var axis: Vector3 = side if pass_i == 0 else up_v
 			var a_l: Vector3 = a - axis * w0
 			var a_r: Vector3 = a + axis * w0
 			var b_l: Vector3 = b - axis * w1
@@ -2082,9 +2101,27 @@ func _update_mechanical_subsystems(dt: float, throttle: float) -> void:
 		if rud != null and is_instance_valid(rud):
 			rud.rotation.y = lerpf(rud.rotation.y, _rudder * 0.52, clampf(dt * 6.0, 0.0, 1.0))
 
-	# 4. Bridge Helm Wheel rotating with rudder input
+	# 4. Bridge IBS Helm Steering Wheel rotating smoothly with rudder input
 	if _helm_wheel != null and is_instance_valid(_helm_wheel):
-		_helm_wheel.rotation.z = lerpf(_helm_wheel.rotation.z, -_rudder * 1.55, clampf(dt * 6.0, 0.0, 1.0))
+		_helm_wheel.rotation.z = lerpf(_helm_wheel.rotation.z, -_rudder * 1.65, clampf(dt * 6.5, 0.0, 1.0))
+
+	# 5. Twin Animated IBS EOT Throttle Levers (Port & Stbd MTU engines pitching forward Ahead / aft Astern)
+	var eff_thr: float = 0.0
+	if not _is_moored_at_berth:
+		if absf(throttle) > 0.02:
+			eff_thr = clampf(throttle, -1.0, 1.0)
+		elif _use_throttle_override:
+			eff_thr = _throttle_override
+		else:
+			eff_thr = clampf(_speed_mps / MAX_FORWARD_MPS, -1.0, 1.0)
+	var diff_rud: float = _rudder * 0.07 if not _is_moored_at_berth else 0.0
+	var target_eot_l: float = clampf(-eff_thr * 0.72 - diff_rud, -0.78, 0.64)
+	var target_eot_r: float = clampf(-eff_thr * 0.72 + diff_rud, -0.78, 0.64)
+	var eot_blend: float = clampf(dt * 6.5, 0.0, 1.0)
+	if _eot_lever_l != null and is_instance_valid(_eot_lever_l):
+		_eot_lever_l.rotation.x = lerpf(_eot_lever_l.rotation.x, target_eot_l, eot_blend)
+	if _eot_lever_r != null and is_instance_valid(_eot_lever_r):
+		_eot_lever_r.rotation.x = lerpf(_eot_lever_r.rotation.x, target_eot_r, eot_blend)
 
 
 func _sync_lod_visibility() -> void:
@@ -2379,6 +2416,20 @@ func _execute_onboard_interact() -> void:
 			_active_onboard_action = ""
 			_refresh_active_camera_and_lights()
 			vessel_announcement.emit("[HẠM ĐỘI] Thủ Trưởng đã vào vị trí Cầm Lái Tàu CSB 8002!")
+		"onboard_chart":
+			nautical_chart_requested.emit()
+			var pos2 := Vector2(global_position.x, global_position.z)
+			var fwd2 := Vector2(-sin(_yaw), -cos(_yaw))
+			var hdg: int = int(round(fposmod(rad_to_deg(atan2(fwd2.x, -fwd2.y)), 360.0))) % 360
+			var dk1_nm: float = pos2.distance_to(DK1_CENTER) / 1852.0
+			var kts: float = absf(_speed_mps) * MPS_TO_KNOTS
+			vessel_announcement.emit(
+				"[HẢI ĐỒ IBS] CSB 8002 | Tọa độ (%.0f, %.0f) · Hướng %03d° · %.1f kt | Cách DK1/15: %.2f hải lý" % [
+					pos2.x, pos2.y, hdg, kts, dk1_nm
+				]
+			)
+			if _hud_ref != null and is_instance_valid(_hud_ref) and _hud_ref.has_signal("tablet_requested"):
+				_hud_ref.emit_signal("tablet_requested", 0)
 		"onboard_heli_ops":
 			if _sar_heli != null:
 				if not _sar_heli.is_airborne() and _sar_heli.get_state() == "parked":

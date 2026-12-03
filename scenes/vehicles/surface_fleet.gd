@@ -1,57 +1,118 @@
 extends Node3D
 class_name SurfaceFleet
 
-## Truong Sa Naval Surface Fleet Orchestrator (V4.0 Wave 2 — Metal iOS 60 FPS, 0 Dynamic Lights)
-## - HQ-561 Supply & Passenger Ship (HQ561_Vessel.glb, 56m x 11m):
-##   Live 24h schedule via GameState.time_of_day — sails from Southern horizon (z=760),
-##   berths at Mainland Passenger Port (-66, 0, -18) during 08:30-11:30 & 15:00-18:00
-##   with animated boarding gangway, swinging deck crane, and hq561_announcement signals!
-## - Cleanly prepared for Wave 4 CSB 8002 (DN-2000) Coast Guard vessel at Finger Pier 3 East Berth (236.5, 58.0).
+## Truong Sa Naval Surface Fleet Orchestrator (V5.0 Wave 3 — Metal iOS 60 FPS, 0 Dynamic Lights)
+## - Vietnam Navy Transport Ship HQ-571 Truong Sa (Class K122, 68.0m x 12.6m, HQ571ModelBuilder):
+##   Continuous 5-phase velocity-integrated maritime state machine with Cubic Bezier arc-length
+##   splines (zero teleport, zero speed burst, zero mid-channel freeze):
+##     1. offshore_cruise   (South patrol z ~ 420-680m at 10-12 kt)
+##     2. channel_approach  (Live position -> channel buoy (-120, 140) -> graceful arc to (-66, 8) facing West)
+##     3. berthing_lateral  (Bow/stern lateral thruster slide (-66, 8) -> (-66, -24.8) at 0.8-1.2 m/s + 10m horn blast)
+##     4. berthed           (Wave-locked at (-66.0, 0.0, -24.8), 4 mooring ropes, gangway & twin live cargo cranes)
+##     5. departing         (Stow gangway/ropes -> horn -> lateral unberth to (-66, 10) -> channel exit to offshore)
+## - Preserves 100% of external APIs, signals, and SaveManager/IslandCommandManager/CommanderTablet keys!
 ## - Molniya 1241.8 Squadron (HQ-377, HQ-378, HQ-375 Drydock) are rendered inside NavalDockyard via Molniya12418Builder.
 
 signal hq561_announcement(msg: String)
 signal fleet_announcement(msg: String)
 
 const DK1_POS := Vector2(1555.0, 1315.0)
-const HQ561_BERTH := Vector2(-66.0, -18.0)
-const HQ561_BERTH_YAW: float = PI * 0.5  # Facing West (-X): starboard side (+X local -> -Z North) faces Mainland Quay z=-32!
-const HQ561_HORIZON_POS := Vector2(-66.0, 760.0)
-const HQ561_APPROACH_TURN := Vector2(-18.0, 52.0)
+const HQ561_BERTH := Vector2(-66.0, -24.8)
+const HQ561_BERTH_YAW: float = PI * 0.5  # Facing West (-X): starboard (+X local -> -Z North) kisses Mainland Port fenders z=-31.46!
+const HQ561_CHANNEL_BUOY := Vector2(-120.0, 140.0)
+const HQ561_STAGE_POS := Vector2(-66.0, 8.0)
+const HQ561_DEPART_STAGE_POS := Vector2(-66.0, 10.0)
+const HQ561_HORIZON_POS := Vector2(-66.0, 560.0)
+
+# Maritime speed calibration (1 kt = 0.514444 m/s)
+const KNOT_TO_MPS: float = 0.514444
+const MAX_OFFSHORE_MPS: float = 7.20         # 14.0 kt normal offshore ceiling
+const URGENT_OFFSHORE_MPS: float = 9.26      # 18.0 kt urgent offshore ceiling
+const CRUISE_PATROL_MPS: float = 5.66        # 11.0 kt steady offshore cruise (10-12 kt)
+const CHANNEL_ENTRY_MPS: float = 5.14        # 10.0 kt entering harbor channel
+const CHANNEL_MID_MPS: float = 2.06          # 4.0 kt inner harbor channel
+const CHANNEL_STAGE_MPS: float = 1.80        # 3.5 kt approaching staging point
+const LATERAL_BERTH_MAX_MPS: float = 1.15    # 0.8-1.2 m/s sideways thruster berthing
+const LATERAL_UNBERTH_MPS: float = 1.05      # 0.8-1.2 m/s sideways thruster unberthing
+
+const OFFSHORE_PATROL_CENTER := Vector2(-60.0, 550.0)
+const OFFSHORE_PATROL_RX: float = 220.0
+const OFFSHORE_PATROL_RZ: float = 130.0      # Spans z in [420.0 .. 680.0]
+
+const LUT_SAMPLES: int = 32
 
 var _anim_t: float = 0.0
 var _game_state: Node = null
 var _ocean_physics: Node = null
+var _audio_mgr: Node = null
 
-# --- HQ-561 Supply & Passenger Ship state ---
+# --- HQ-571 Truong Sa (preserved internal/save contract names for SaveManager & IslandCommandManager) ---
 var _hq561_root: Node3D = null
 var _hq561_hull: Node3D = null
 var _hq561_radar: Node3D = null
+var _hq561_cranes: Array[Node3D] = []
 var _hq561_gangway: Node3D = null
 var _hq561_gangway_collider: CollisionShape3D = null
 var _hq561_mooring_lines: MeshInstance3D = null
-var _hq561_crane_pivot: Node3D = null
-var _hq561_crane_boom: Node3D = null
+var _hq561_thruster_port: MeshInstance3D = null
+var _hq561_thruster_port_mat: StandardMaterial3D = null
+var _hq561_thruster_stbd: MeshInstance3D = null
+var _hq561_thruster_stbd_mat: StandardMaterial3D = null
 var _hq561_wake: MeshInstance3D = null
 var _hq561_wake_mat: StandardMaterial3D = null
-var _hq561_phase: String = "offshore"  # "offshore", "approaching", "berthed", "departing"
+
+var _hq561_phase: String = "offshore_cruise"  # "offshore_cruise", "channel_approach", "berthing_lateral", "berthed", "departing"
 var _hq561_gangway_deploy: float = 0.0
-var _hq561_buoyancy_blend: float = 0.0
-var _hq561_yaw: float = HQ561_BERTH_YAW
-var _hq561_last_pos: Vector2 = HQ561_HORIZON_POS
-var _hq561_urgent_timer: float = 0.0
+var _hq561_buoyancy_blend: float = 1.0
+var _hq561_yaw: float = -PI * 0.5
+var _hq561_pos: Vector2 = Vector2(-60.0, 680.0)
+var _hq561_last_pos: Vector2 = Vector2(-60.0, 680.0)
+var _hq561_speed: float = CRUISE_PATROL_MPS
+var _hq561_urgent_timer: float = 0.0          # Preserved exact variable name for SaveManager.gd!
+
+# Continuous 5-phase maritime navigation state (zero runtime allocations in _process!)
+var _last_clock_h: float = -1.0
+var _offshore_patrol_angle: float = 0.35
+var _approach_has_leg0: bool = false
+var _approach_on_leg1: bool = false
+var _approach_dist: float = 0.0
+var _depart_stage: int = 0                    # 0 = stowing, 1 = lateral unberth, 2 = channel exit spline
+var _depart_stow_timer: float = 0.0
+var _depart_dist: float = 0.0
+var _arrival_horn_played: bool = false
+var _urgent_announced_approach: bool = false
+
+# Pre-allocated Cubic Bezier spline parameters & arc-length lookup tables (zero alloc in _process!)
+var _sp0_p0: Vector2 = Vector2.ZERO
+var _sp0_p1: Vector2 = Vector2.ZERO
+var _sp0_p2: Vector2 = Vector2.ZERO
+var _sp0_p3: Vector2 = Vector2.ZERO
+var _sp0_len: float = 1.0
+var _sp0_lut: PackedFloat32Array = PackedFloat32Array()
+
+var _sp1_p0: Vector2 = Vector2.ZERO
+var _sp1_p1: Vector2 = Vector2.ZERO
+var _sp1_p2: Vector2 = Vector2.ZERO
+var _sp1_p3: Vector2 = Vector2.ZERO
+var _sp1_len: float = 1.0
+var _sp1_lut: PackedFloat32Array = PackedFloat32Array()
 
 
 func _ready() -> void:
 	_game_state = get_node_or_null("/root/GameState")
 	_ocean_physics = get_node_or_null("/root/OceanPhysics")
+	_audio_mgr = get_node_or_null("/root/AudioManager")
+	_sp0_lut.resize(LUT_SAMPLES + 1)
+	_sp1_lut.resize(LUT_SAMPLES + 1)
 	_build_hq561_supply_ship()
-	# Initial placement synchronized with live GameState.time_of_day
+	# Initial placement synchronized cleanly with live GameState.time_of_day
 	_update_hq561(0.016, true)
 
 
 func _process(delta: float) -> void:
-	_anim_t += delta
-	_update_hq561(delta, false)
+	var dt := minf(delta, 0.10)
+	_anim_t += dt
+	_update_hq561(dt, false)
 
 
 func get_fleet_world_positions() -> Dictionary:
@@ -68,7 +129,25 @@ func get_fleet_world_positions() -> Dictionary:
 
 func call_hq561_urgent_supply() -> void:
 	_hq561_urgent_timer = 110.0
-	hq561_announcement.emit("Tàu HQ-561 nhận lệnh khẩn! Đang cập Cảng Đất Liền (-66, -18) giao quà & hàng tiếp tế!")
+	if _hq561_phase == "berthed":
+		hq561_announcement.emit("Tàu Vận Tải Hải Quân HQ-571 Trường Sa đang neo tại Cảng Đất Liền — sẵn sàng bàn giao quà & nhu yếu phẩm khẩn cấp!")
+		return
+	if _hq561_phase == "departing" and _depart_stage == 0:
+		_hq561_phase = "berthed"
+		hq561_announcement.emit("Tàu Vận Tải Hải Quân HQ-571 Trường Sa hủy lệnh rời bến — tiếp tục neo tại Cảng Đất Liền giao hàng khẩn cấp!")
+		return
+	if _hq561_phase == "departing" and _depart_stage == 1:
+		_hq561_phase = "berthing_lateral"
+		_arrival_horn_played = false
+		hq561_announcement.emit("Tàu Vận Tải Hải Quân HQ-571 Trường Sa đảo chiều chân vịt mạn, cập trở lại Cảng Đất Liền giao hàng khẩn cấp!")
+		return
+	if _hq561_phase == "channel_approach" or _hq561_phase == "berthing_lateral":
+		hq561_announcement.emit("Tàu Vận Tải Hải Quân HQ-571 Trường Sa nhận lệnh khẩn! Đang tăng tốc vào luồng cập Cảng Đất Liền!")
+		return
+	# Smoothly transition into channel_approach from exact current live position (ZERO teleport!)
+	_urgent_announced_approach = true
+	_begin_channel_approach_from_live(false)
+	hq561_announcement.emit("Tàu Vận Tải Hải Quân HQ-571 Trường Sa nhận lệnh khẩn! Đang chuyển hướng tiến vào Cảng Đất Liền giao quà & hàng tiếp tế!")
 
 
 func is_hq561_available_for_gifts() -> bool:
@@ -84,8 +163,30 @@ func get_fleet_save_state() -> Dictionary:
 func restore_fleet_save_state(st: Dictionary) -> void:
 	if st.is_empty():
 		return
-	# V4.0 Wave 2: Safely ignore any legacy V3 surface_fleet keys (hq015_*, hq377_*) without error!
+	# Safely ignore any legacy V3 surface_fleet keys (hq015_*, hq377_*) without error!
 	_hq561_urgent_timer = float(st.get("hq561_urgent", 0.0))
+	if _hq561_urgent_timer > 0.0 and _hq561_phase == "offshore_cruise":
+		_urgent_announced_approach = true
+		_begin_channel_approach_from_live(false)
+
+
+func get_hq561_status() -> String:
+	match _hq561_phase:
+		"channel_approach":
+			return "Tàu Vận Tải Hải Quân HQ-571 Trường Sa đang tiến vào luồng Cảng Đất Liền"
+		"berthing_lateral":
+			return "Tàu Vận Tải Hải Quân HQ-571 Trường Sa đang dùng chân vịt mũi/lái cập mạn Cảng Đất Liền"
+		"berthed":
+			return "Tàu Vận Tải Hải Quân HQ-571 Trường Sa đang neo tại Cảng Đất Liền (Lên/xuống tàu & bốc dỡ hàng)"
+		"departing":
+			return "Tàu Vận Tải Hải Quân HQ-571 Trường Sa đang rời Cảng Đất Liền ra hải trình"
+		_:
+			return "Tàu Vận Tải Hải Quân HQ-571 Trường Sa đang hải trình ngoài khơi (Cập bến 08:30-11:30 & 15:00-18:00)"
+
+
+func _play_ship_horn() -> void:
+	if _audio_mgr != null and _audio_mgr.has_method("play_ship_horn"):
+		_audio_mgr.call("play_ship_horn")
 
 
 func _add_basic_ship_collider(parent: Node3D, body_name: String, box_size: Vector3, offset: Vector3) -> void:
@@ -128,19 +229,13 @@ func _avoid_marine_obstacles(p: Vector2, ship_margin: float, check_main_shelf: b
 		var rel := out - island_c
 		var a := atan2(rel.y, rel.x)
 		out = island_c + rel.normalized() * (float(_ocean_physics.truong_sa_shore_radius(a)) * 1.285)
-	# 2. South Naval Causeway [6..22, -108..-10]
+	# 2. South Naval Causeway & Expanded Naval Port Complex
 	out = _push_out_rect_2d(out, 6.0 - ship_margin, 22.0 + ship_margin, -108.0 - ship_margin, -10.0 + ship_margin)
-	# 2b. V4.0 Wave 2 Expanded Naval Port & Maintenance Complex:
-	#     Main Naval Pier + Spine [10..250, -10..6]
 	out = _push_out_rect_2d(out, 10.0 - ship_margin, 250.0 + ship_margin, -10.0 - ship_margin, 6.0 + ship_margin)
-	#     Finger Pier 2 [142..158, 6..100] + Molniya 377 East Berth [158..174, 20..84]
 	out = _push_out_rect_2d(out, 142.0 - ship_margin, 174.0 + ship_margin, 6.0 - ship_margin, 100.0 + ship_margin)
-	#     Finger Pier 3 [210..226, 6..108] + Molniya 378 West Berth [194..210, 20..84]
 	out = _push_out_rect_2d(out, 194.0 - ship_margin, 226.0 + ship_margin, 6.0 - ship_margin, 108.0 + ship_margin)
-	#     Zone B Heavy Apron [250..354, -14..14] & Floating Drydock [292..314, 14..96]
 	out = _push_out_rect_2d(out, 250.0 - ship_margin, 354.0 + ship_margin, -14.0 - ship_margin, 14.0 + ship_margin)
 	out = _push_out_rect_2d(out, 292.0 - ship_margin, 314.0 + ship_margin, 14.0 - ship_margin, 96.0 + ship_margin)
-	#     Expanded SE Breakwater [346..364, -14..124] & South Entrance Spur [322..364, 110..124]
 	out = _push_out_rect_2d(out, 346.0 - ship_margin, 364.0 + ship_margin, -14.0 - ship_margin, 124.0 + ship_margin)
 	out = _push_out_rect_2d(out, 322.0 - ship_margin, 364.0 + ship_margin, 110.0 - ship_margin, 124.0 + ship_margin)
 	# 3. DK1/15 pilings
@@ -148,15 +243,15 @@ func _avoid_marine_obstacles(p: Vector2, ship_margin: float, check_main_shelf: b
 	var dk_min := 28.0 + ship_margin
 	if dk_rel.length() < dk_min and dk_rel.length() > 0.001:
 		out = DK1_POS + dk_rel.normalized() * dk_min
-	# 4. 3 Satellite Islands (oval shoreline + ship draft margin)
-	for isl in [
+	# 4. 3 Satellite Islands
+	for isl: Array in [
 		[Vector2(-720.0, -1650.0), 92.0 + ship_margin, 62.0 + ship_margin],
 		[Vector2(1320.0, 340.0), 78.0 + ship_margin, 50.0 + ship_margin],
 		[Vector2(-1350.0, -280.0), 86.0 + ship_margin, 56.0 + ship_margin],
 	]:
-		var ic: Vector2 = isl[0]
-		var irx: float = isl[1]
-		var irz: float = isl[2]
+		var ic: Vector2 = isl[0] as Vector2
+		var irx: float = float(isl[1])
+		var irz: float = float(isl[2])
 		var d := out - ic
 		var ne := Vector2(d.x / irx, d.y / irz)
 		var el := ne.length()
@@ -167,7 +262,7 @@ func _avoid_marine_obstacles(p: Vector2, ship_margin: float, check_main_shelf: b
 
 
 # ==============================================================================
-# HQ-561 SUPPLY & PASSENGER SHIP (24h Live Schedule: 08:30-11:30 & 15:00-18:00)
+# HQ-571 TRUONG SA BUILDER HOOKUP (Procedural K122, < 8 DC, 0 Dynamic Lights)
 # ==============================================================================
 func _build_hq561_supply_ship() -> void:
 	_hq561_root = Node3D.new()
@@ -177,378 +272,467 @@ func _build_hq561_supply_ship() -> void:
 	_hq561_hull = Node3D.new()
 	_hq561_hull.name = "HullPivot"
 	_hq561_root.add_child(_hq561_hull)
-	_add_basic_ship_collider(_hq561_hull, "HQ561HullCollider", Vector3(11.0, 7.5, 54.0), Vector3(0.0, 2.5, 0.0))
+	# Solid Layer-1 hull collider fitted to 68.0m x 12.6m K122 hull
+	_add_basic_ship_collider(_hq561_hull, "HQ561HullCollider", Vector3(12.2, 8.2, 66.0), Vector3(0.0, 2.8, 0.0))
 
-	var glb_path := "res://assets/models/HQ561_Vessel.glb"
-	var loaded_glb := false
-	if ResourceLoader.exists(glb_path):
-		var packed := load(glb_path) as PackedScene
-		if packed != null:
-			var inst := packed.instantiate() as Node3D
-			if inst != null:
-				inst.name = "HQ561Model"
-				_hq561_hull.add_child(inst)
-				_configure_metal_meshes(inst, 2400.0)
-				loaded_glb = true
+	var pier_y: float = float(_ocean_physics.get("ISLAND_PIER_Y")) if _ocean_physics != null else 2.85
+	var built: Dictionary = HQ571ModelBuilder.build_hq571(_hq561_hull, pier_y)
 
-	if not loaded_glb:
-		var m_white := WorldBuilderUtils.get_mat("white_paint")
-		var m_navy := WorldBuilderUtils.get_mat("navy_steel")
-		WorldBuilderUtils.add_box(_hq561_hull, Vector3(0.0, 1.0, 0.0), Vector3(11.0, 4.6, 56.0), m_navy, false, false)
-		WorldBuilderUtils.add_box(_hq561_hull, Vector3(0.0, 6.2, 4.0), Vector3(9.4, 6.4, 24.0), m_white, false, false)
+	_hq561_radar = built.get("radar_pivot", null) as Node3D
 
-	# Rotating masthead radar bar at Blender (0, 3.6, 18.45) -> Godot (0, 18.55, -3.6)
-	_hq561_radar = Node3D.new()
-	_hq561_radar.name = "HQ561RadarBar"
-	_hq561_radar.position = Vector3(0.0, 18.55, -3.6)
-	_hq561_hull.add_child(_hq561_radar)
-	WorldBuilderUtils.add_box(_hq561_radar, Vector3.ZERO, Vector3(2.8, 0.22, 0.30), WorldBuilderUtils.get_mat("white_paint"), false, false)
+	_hq561_cranes.clear()
+	var raw_cranes: Variant = built.get("crane_pivots", [])
+	if raw_cranes is Array:
+		for c_item: Variant in (raw_cranes as Array):
+			if c_item is Node3D:
+				_hq561_cranes.append(c_item as Node3D)
 
-	# Emissive navigation light beads (0 dynamic lights!)
-	WorldBuilderUtils.add_box(_hq561_hull, Vector3(-5.6, 10.6, -4.4), Vector3(0.24, 0.24, 0.32), WorldBuilderUtils.get_mat("beacon_red"), false, false)
-	WorldBuilderUtils.add_box(_hq561_hull, Vector3( 5.6, 10.6, -4.4), Vector3(0.24, 0.24, 0.32), WorldBuilderUtils.get_mat("beacon_green"), false, false)
-	WorldBuilderUtils.add_box(_hq561_hull, Vector3( 0.0, 18.9, -3.6), Vector3(0.24, 0.28, 0.24), WorldBuilderUtils.get_mat("beacon_white"), false, false)
+	var rig_v: Variant = built.get("mooring_rig", {})
+	if rig_v is Dictionary:
+		var rig := rig_v as Dictionary
+		_hq561_mooring_lines = rig.get("ropes", null) as MeshInstance3D
+		_hq561_gangway = rig.get("gangway_pivot", null) as Node3D
+		_hq561_gangway_collider = rig.get("gangway_collider", null) as CollisionShape3D
 
-	# Animated Swinging Yellow Deck Crane mounted onto HQ561_CranePedestal (Blender y=+10.8 -> Godot z=-10.8, y=5.85)
-	var m_cy := WorldBuilderUtils.get_mat("crane_yellow")
-	var m_steel := WorldBuilderUtils.get_mat("navy_steel")
-	var m_orange := WorldBuilderUtils.get_mat("container_orange")
-	_hq561_crane_pivot = Node3D.new()
-	_hq561_crane_pivot.name = "HQ561DeckCrane"
-	_hq561_crane_pivot.position = Vector3(0.0, 5.85, -10.8)
-	_hq561_hull.add_child(_hq561_crane_pivot)
-	WorldBuilderUtils.add_box(_hq561_crane_pivot, Vector3(0.0, 0.95, 0.0), Vector3(1.6, 1.9, 2.2), m_cy, false, false)
+	var foam_v: Variant = built.get("thruster_foam", {})
+	if foam_v is Dictionary:
+		var foam := foam_v as Dictionary
+		_hq561_thruster_port = foam.get("port_mesh", null) as MeshInstance3D
+		_hq561_thruster_port_mat = foam.get("port_mat", null) as StandardMaterial3D
+		_hq561_thruster_stbd = foam.get("stbd_mesh", null) as MeshInstance3D
+		_hq561_thruster_stbd_mat = foam.get("stbd_mat", null) as StandardMaterial3D
 
-	_hq561_crane_boom = Node3D.new()
-	_hq561_crane_boom.name = "CraneBoom"
-	_hq561_crane_boom.position = Vector3(0.0, 1.65, -0.6)
-	_hq561_crane_pivot.add_child(_hq561_crane_boom)
-	var jib := WorldBuilderUtils.add_box(_hq561_crane_boom, Vector3(0.0, 2.8, -5.8), Vector3(0.55, 0.55, 13.0), m_cy, false, false)
-	jib.rotation.x = 0.42
-	WorldBuilderUtils.add_box(_hq561_crane_boom, Vector3(0.0, 1.6, -11.4), Vector3(0.10, 6.2, 0.10), m_steel, false, false)
-	WorldBuilderUtils.add_box(_hq561_crane_boom, Vector3(0.0, -1.8, -11.4), Vector3(1.4, 1.1, 1.4), m_orange, false, false)
-
-	# Animated Starboard Boarding Gangway (1 batched DC! Connects Mainland Quay z=-32, Y=2.85 <-> HQ-561 open starboard waist)
-	# Ship berthed at (-66, 0, -18), yaw=PI*0.5 -> local (5.55, 3.30, 5.0) maps to world (-61.0, 3.30, -23.55).
-	# Extending 9.10m along local +X at -0.044 rad lands cleanly at world (-61.0, 2.90, -32.64) onto Mainland Quay!
-	_hq561_gangway = _build_hq561_boarding_gangway()
-	_hq561_gangway.position = Vector3(5.55, 3.30, 5.0)
-	_hq561_gangway.rotation.z = PI * 0.46
-	_hq561_gangway.visible = false
-	_hq561_hull.add_child(_hq561_gangway)
-
-	# 4 Taut 3D White-Yellow Mooring Lines (Single Batched Mesh Container = 1 DC!)
-	# Tied from Mainland Port bollards at x = -94, -74, -54, -34 (z = -32.9) directly to HQ-561 starboard chocks!
-	_hq561_mooring_lines = _build_hq561_mooring_lines()
-	_hq561_mooring_lines.visible = false
-	add_child(_hq561_mooring_lines)
-
-	var wake_pair := _create_ship_wake_ribbon(_hq561_root, 9.5, 52.0, 56.0)
-	_hq561_wake = wake_pair[0]
-	_hq561_wake_mat = wake_pair[1]
+	var wake_pair := _create_ship_wake_ribbon(_hq561_root, 10.6, 58.0, 62.0)
+	_hq561_wake = wake_pair[0] as MeshInstance3D
+	_hq561_wake_mat = wake_pair[1] as StandardMaterial3D
 
 
-static func _st_quad_cw(st: SurfaceTool, p0: Vector3, p1: Vector3, p2: Vector3, p3: Vector3, col: Color) -> void:
-	var n := (p2 - p0).cross(p1 - p0).normalized()
-	st.set_color(col); st.set_normal(n); st.add_vertex(p0)
-	st.set_color(col); st.set_normal(n); st.add_vertex(p1)
-	st.set_color(col); st.set_normal(n); st.add_vertex(p2)
-	st.set_color(col); st.set_normal(n); st.add_vertex(p0)
-	st.set_color(col); st.set_normal(n); st.add_vertex(p2)
-	st.set_color(col); st.set_normal(n); st.add_vertex(p3)
+# ==============================================================================
+# CUBIC BEZIER ARC-LENGTH SPLINE MATH (Zero Allocations in _process!)
+# ==============================================================================
+static func _eval_cubic(p0: Vector2, p1: Vector2, p2: Vector2, p3: Vector2, t: float) -> Vector2:
+	var u := clampf(t, 0.0, 1.0)
+	var omt := 1.0 - u
+	var omt2 := omt * omt
+	var u2 := u * u
+	return p0 * (omt2 * omt) + p1 * (3.0 * omt2 * u) + p2 * (3.0 * omt * u2) + p3 * (u2 * u)
 
 
-static func _st_box(st: SurfaceTool, center: Vector3, size: Vector3, col: Color, rot_euler: Vector3 = Vector3.ZERO) -> void:
-	var hx := size.x * 0.5
-	var hy := size.y * 0.5
-	var hz := size.z * 0.5
-	var b := Basis.from_euler(rot_euler)
-	var v: Array[Vector3] = [
-		center + b * Vector3(-hx, -hy,  hz),
-		center + b * Vector3(-hx,  hy,  hz),
-		center + b * Vector3( hx,  hy,  hz),
-		center + b * Vector3( hx, -hy,  hz),
-		center + b * Vector3(-hx, -hy, -hz),
-		center + b * Vector3(-hx,  hy, -hz),
-		center + b * Vector3( hx,  hy, -hz),
-		center + b * Vector3( hx, -hy, -hz),
-	]
-	_st_quad_cw(st, v[0], v[1], v[2], v[3], col)
-	_st_quad_cw(st, v[7], v[6], v[5], v[4], col)
-	_st_quad_cw(st, v[3], v[2], v[6], v[7], col)
-	_st_quad_cw(st, v[4], v[5], v[1], v[0], col)
-	_st_quad_cw(st, v[1], v[5], v[6], v[2], col)
-	_st_quad_cw(st, v[4], v[0], v[3], v[7], col)
+static func _eval_cubic_deriv(p0: Vector2, p1: Vector2, p2: Vector2, p3: Vector2, t: float) -> Vector2:
+	var u := clampf(t, 0.0, 1.0)
+	var omt := 1.0 - u
+	return (p1 - p0) * (3.0 * omt * omt) + (p2 - p1) * (6.0 * omt * u) + (p3 - p2) * (3.0 * u * u)
 
 
-static func _st_rope_span(st: SurfaceTool, a: Vector3, b: Vector3, radius: float, sag: float, col_a: Color, col_b: Color) -> void:
-	const SEGS := 5
-	const RING := 6
-	var pts: Array[Vector3] = []
-	for i in range(SEGS + 1):
-		var u := float(i) / float(SEGS)
-		var p := a.lerp(b, u)
-		p.y -= 4.0 * sag * u * (1.0 - u)
-		pts.append(p)
-	var rings: Array[Array] = []
-	for i in range(pts.size()):
-		var tang := (pts[1] - pts[0]).normalized() if i == 0 else ((pts[i] - pts[i - 1]).normalized() if i == pts.size() - 1 else (pts[i + 1] - pts[i - 1]).normalized())
-		var up_ref := Vector3.RIGHT if absf(tang.y) > 0.95 else Vector3.UP
-		var side := tang.cross(up_ref).normalized()
-		var ortho := side.cross(tang).normalized()
-		var ring: Array[Vector3] = []
-		for r in range(RING):
-			var ang := (float(r) / float(RING)) * TAU
-			ring.append(pts[i] + (side * cos(ang) + ortho * sin(ang)) * radius)
-		rings.append(ring)
-	for i in range(SEGS):
-		var r0: Array = rings[i]
-		var r1: Array = rings[i + 1]
-		for r in range(RING):
-			var rn := (r + 1) % RING
-			var c := col_a if ((i + r) % 2 == 0) else col_b
-			_st_quad_cw(st, r0[rn] as Vector3, r1[rn] as Vector3, r1[r] as Vector3, r0[r] as Vector3, c)
+static func _rebuild_arc_lut(p0: Vector2, p1: Vector2, p2: Vector2, p3: Vector2, lut: PackedFloat32Array) -> float:
+	lut[0] = 0.0
+	var prev := p0
+	var accum := 0.0
+	for i in range(1, LUT_SAMPLES + 1):
+		var u := float(i) / float(LUT_SAMPLES)
+		var cur := _eval_cubic(p0, p1, p2, p3, u)
+		accum += prev.distance_to(cur)
+		lut[i] = accum
+		prev = cur
+	return maxf(accum, 0.01)
 
 
-static func _st_bollard_wrap(st: SurfaceTool, center: Vector3, rad: float, tube_r: float, col: Color) -> void:
-	const SEG := 10
-	for i in range(SEG):
-		var a0 := (float(i) / float(SEG)) * TAU
-		var a1 := (float(i + 1) / float(SEG)) * TAU
-		var p0 := center + Vector3(cos(a0) * rad, 0.0, sin(a0) * rad)
-		var p1 := center + Vector3(cos(a1) * rad, 0.0, sin(a1) * rad)
-		var d := p1 - p0
-		var mid := (p0 + p1) * 0.5
-		var yaw := atan2(d.x, d.z)
-		_st_box(st, mid, Vector3(tube_r * 2.0, tube_r * 2.2, d.length() + 0.02), col, Vector3(0.0, yaw, 0.0))
+static func _dist_to_u(lut: PackedFloat32Array, total_len: float, dist: float) -> float:
+	var d := clampf(dist, 0.0, total_len)
+	for i in range(1, LUT_SAMPLES + 1):
+		var s1 := lut[i]
+		if d <= s1:
+			var s0 := lut[i - 1]
+			var seg := maxf(s1 - s0, 0.0001)
+			var frac := (d - s0) / seg
+			return (float(i - 1) + frac) / float(LUT_SAMPLES)
+	return 1.0
 
 
-func _build_hq561_boarding_gangway() -> Node3D:
-	var gw := Node3D.new()
-	gw.name = "BoardingGangway"
-
-	var gw_len := 9.10
-	var st := SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var c_deck := Color(0.54, 0.41, 0.27)
-	var c_cleat := Color(0.42, 0.31, 0.20)
-	var c_steel := Color(0.24, 0.30, 0.36)
-	var c_white := Color(0.90, 0.91, 0.90)
-	var c_yellow := Color(0.86, 0.68, 0.18)
-
-	# Non-slip timber-tread walkway deck + steel side stringers + quay landing apron
-	_st_box(st, Vector3(gw_len * 0.5, 0.0, 0.0), Vector3(gw_len, 0.14, 1.92), c_deck)
-	_st_box(st, Vector3(gw_len * 0.5, 0.04, -1.00), Vector3(gw_len + 0.12, 0.24, 0.10), c_steel)
-	_st_box(st, Vector3(gw_len * 0.5, 0.04,  1.00), Vector3(gw_len + 0.12, 0.24, 0.10), c_steel)
-	_st_box(st, Vector3(gw_len + 0.14, -0.04, 0.0), Vector3(0.42, 0.06, 1.96), c_yellow, Vector3(0.0, 0.0, -0.18))
-	_st_box(st, Vector3(-0.14, -0.02, 0.0), Vector3(0.36, 0.06, 1.96), c_yellow)
-	# Anti-slip wooden foot cleats along deck
-	for ci in range(15):
-		var cx := 0.45 + float(ci) * 0.58
-		_st_box(st, Vector3(cx, 0.085, 0.0), Vector3(0.07, 0.03, 1.76), c_cleat)
-	# Twin marine white safety handrails + mid rails + vertical stanchion posts
-	for rz: float in [-0.96, 0.96]:
-		_st_box(st, Vector3(gw_len * 0.5, 0.98, rz), Vector3(gw_len + 0.08, 0.07, 0.07), c_white)
-		_st_box(st, Vector3(gw_len * 0.5, 0.54, rz), Vector3(gw_len + 0.04, 0.045, 0.045), c_white)
-		for si in range(7):
-			var sx := lerpf(0.25, gw_len - 0.25, float(si) / 6.0)
-			_st_box(st, Vector3(sx, 0.52, rz), Vector3(0.06, 0.98, 0.06), c_white)
-
-	var mat := StandardMaterial3D.new()
-	mat.vertex_color_use_as_albedo = true
-	mat.albedo_color = Color.WHITE
-	mat.roughness = 0.84
-	mat.metallic = 0.06
-	mat.metallic_specular = 0.20
-	var mesh := st.commit()
-	mesh.surface_set_material(0, mat)
-
-	var mi := MeshInstance3D.new()
-	mi.name = "HQ561GangwayMesh"
-	mi.mesh = mesh
-	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	mi.visibility_range_end = 280.0
-	gw.add_child(mi)
-
-	# Walkable Layer-1 deck collider (automatically disabled whenever HQ-561 is not berthed!)
-	var sb := StaticBody3D.new()
-	sb.name = "HQ561GangwayColliderBody"
-	sb.collision_layer = 1
-	sb.collision_mask = 0
-	var col := CollisionShape3D.new()
-	var sh := BoxShape3D.new()
-	sh.size = Vector3(gw_len + 0.30, 0.18, 2.04)
-	col.shape = sh
-	col.position = Vector3(gw_len * 0.5, 0.0, 0.0)
-	col.disabled = true
-	sb.add_child(col)
-	gw.add_child(sb)
-	_hq561_gangway_collider = col
-	return gw
+func _build_final_channel_arc_leg1() -> void:
+	# Wide graceful port-turning arc from Channel Buoy (-120, 140) sweeping out to x~-38, z~35
+	# and aligning bow dead West (yaw = PI * 0.5) at parallel staging point (-66.0, 8.0)!
+	_sp1_p0 = HQ561_CHANNEL_BUOY
+	_sp1_p1 = Vector2(-36.0, 96.0)
+	_sp1_p2 = Vector2(-14.0, 8.0)
+	_sp1_p3 = HQ561_STAGE_POS
+	_sp1_len = _rebuild_arc_lut(_sp1_p0, _sp1_p1, _sp1_p2, _sp1_p3, _sp1_lut)
 
 
-func _build_hq561_mooring_lines() -> MeshInstance3D:
-	# Single batched ArrayMesh (1 DC!) for all 4 taut white-yellow mooring hawsers + bollard collars
-	# Matches MainlandPort bollards at x = -94, -74, -54, -34 along z = -32.9 (Y = 2.85 + 0.42 = 3.27m)
-	# directly onto HQ-561 starboard bow, forward spring, aft spring & stern chocks!
-	var py := float(_ocean_physics.get("ISLAND_PIER_Y")) if _ocean_physics != null else 2.85
-	var bol_y := py + 0.42
-	var lines: Array[Array] = [
-		[Vector3(-94.0, bol_y, -32.9), Vector3(-87.8, 4.55, -21.25)], # 1. Starboard Bow Line
-		[Vector3(-74.0, bol_y, -32.9), Vector3(-78.5, 3.30, -23.45)], # 2. Starboard Forward Spring
-		[Vector3(-54.0, bol_y, -32.9), Vector3(-52.0, 3.30, -23.70)], # 3. Starboard Aft Spring
-		[Vector3(-34.0, bol_y, -32.9), Vector3(-44.0, 3.30, -23.40)], # 4. Starboard Stern Line
-	]
+func _begin_channel_approach_from_live(silent: bool) -> void:
+	_hq561_phase = "channel_approach"
+	_approach_dist = 0.0
+	_arrival_horn_played = false
 
-	var st := SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var c_rope_white := Color(0.92, 0.90, 0.78)
-	var c_rope_yellow := Color(0.88, 0.76, 0.34)
+	# Check if ship is already positioned gracefully East-South-East of staging point in inner channel
+	var live_fwd := Vector2(-sin(_hq561_yaw), -cos(_hq561_yaw))
+	if _hq561_pos.x > -46.0 and _hq561_pos.y > 12.0 and _hq561_pos.y < 108.0:
+		# Direct graceful arc into (-66.0, 8.0) aligned West
+		_approach_has_leg0 = false
+		_approach_on_leg1 = true
+		var d_stage := _hq561_pos.distance_to(HQ561_STAGE_POS)
+		_sp1_p0 = _hq561_pos
+		_sp1_p1 = _hq561_pos + live_fwd * clampf(d_stage * 0.36, 16.0, 52.0)
+		_sp1_p1.y = maxf(_sp1_p1.y, 12.0)
+		_sp1_p2 = Vector2(-18.0, 8.0)
+		_sp1_p3 = HQ561_STAGE_POS
+		_sp1_len = _rebuild_arc_lut(_sp1_p0, _sp1_p1, _sp1_p2, _sp1_p3, _sp1_lut)
+	else:
+		# Full 2-leg approach: Leg 0 (exact live pos -> Channel Buoy (-120, 140)) + Leg 1 (Buoy -> Staging (-66, 8))
+		_build_final_channel_arc_leg1()
+		var d_buoy := _hq561_pos.distance_to(HQ561_CHANNEL_BUOY)
+		if d_buoy < 18.0:
+			_approach_has_leg0 = false
+			_approach_on_leg1 = true
+			# Blend start seamlessly from exact live position onto Leg 1
+			_sp1_p0 = _hq561_pos
+			_sp1_len = _rebuild_arc_lut(_sp1_p0, _sp1_p1, _sp1_p2, _sp1_p3, _sp1_lut)
+		else:
+			_approach_has_leg0 = true
+			_approach_on_leg1 = false
+			var buoy_exit_dir := (_sp1_p1 - _sp1_p0).normalized()
+			_sp0_p0 = _hq561_pos
+			_sp0_p1 = _hq561_pos + live_fwd * clampf(d_buoy * 0.34, 24.0, 130.0)
+			_sp0_p1.y = maxf(_sp0_p1.y, 68.0)
+			_sp0_p2 = HQ561_CHANNEL_BUOY - buoy_exit_dir * clampf(d_buoy * 0.32, 28.0, 115.0)
+			_sp0_p2.y = maxf(_sp0_p2.y, 155.0)
+			_sp0_p3 = HQ561_CHANNEL_BUOY
+			_sp0_len = _rebuild_arc_lut(_sp0_p0, _sp0_p1, _sp0_p2, _sp0_p3, _sp0_lut)
 
-	for lp in lines:
-		var bol_pt: Vector3 = lp[0]
-		var chock_pt: Vector3 = lp[1]
-		_st_rope_span(st, bol_pt, chock_pt, 0.062, 0.08, c_rope_white, c_rope_yellow)
-		_st_bollard_wrap(st, bol_pt, 0.29, 0.052, c_rope_yellow)
-
-	var mat := StandardMaterial3D.new()
-	mat.vertex_color_use_as_albedo = true
-	mat.albedo_color = Color.WHITE
-	mat.roughness = 0.88
-	mat.metallic = 0.0
-	mat.metallic_specular = 0.16
-	var mesh := st.commit()
-	mesh.surface_set_material(0, mat)
-
-	var mi := MeshInstance3D.new()
-	mi.name = "HQ561MooringLines"
-	mi.mesh = mesh
-	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	mi.visibility_range_end = 260.0
-	return mi
-
-
-func get_hq561_status() -> String:
-	match _hq561_phase:
-		"approaching":
-			return "HQ-561 đang cập Cảng Đất Liền"
-		"berthed":
-			return "HQ-561 đang neo tại Cảng Đất Liền (Lên/xuống tàu & tiếp tế)"
-		"departing":
-			return "HQ-561 đang rời bến hướng về đất liền"
-		_:
-			return "HQ-561 đang hải trình ngoài khơi (Cập bến 08:30–11:30 & 15:00–18:00)"
+	if not silent and not _urgent_announced_approach:
+		hq561_announcement.emit("Loa Cảng Đất Liền: Tàu Vận Tải Hải Quân HQ-571 Trường Sa từ đất liền đang tiến vào luồng Cảng Đất Liền!")
+	_urgent_announced_approach = false
 
 
+func _begin_departing_from_berth(silent: bool) -> void:
+	_hq561_phase = "departing"
+	_depart_stage = 0
+	_depart_stow_timer = 0.0
+	_depart_dist = 0.0
+	_hq561_speed = 0.0
+	# Precompute graceful channel exit spline from (-66, 10) facing West -> South-West -> Southern channel (-108, 230)
+	_sp0_p0 = HQ561_DEPART_STAGE_POS
+	_sp0_p1 = Vector2(-124.0, 10.0)
+	_sp0_p2 = Vector2(-132.0, 88.0)
+	_sp0_p3 = Vector2(-108.0, 230.0)
+	_sp0_len = _rebuild_arc_lut(_sp0_p0, _sp0_p1, _sp0_p2, _sp0_p3, _sp0_lut)
+	if not silent:
+		hq561_announcement.emit("Tàu Vận Tải Hải Quân HQ-571 Trường Sa tháo dây neo, thu cầu thang, kéo còi rời Cảng Đất Liền!")
+
+
+func _sync_to_clock_immediate(h: float) -> void:
+	# Strictly called ONLY on initial scene spawn (_ready) or player sleep/time-skip jump!
+	# Normal live gameplay NEVER jumps or teleports.
+	_arrival_horn_played = false
+	_urgent_announced_approach = false
+	var in_morning_berth := (h >= 8.50 and h <= 11.50)
+	var in_afternoon_berth := (h >= 15.00 and h <= 18.00)
+	var in_morning_approach := (h >= 7.833 and h < 8.50)
+	var in_afternoon_approach := (h >= 14.333 and h < 15.00)
+	var in_morning_depart := (h > 11.50 and h <= 12.15)
+	var in_afternoon_depart := (h > 18.00 and h <= 18.65)
+
+	if in_morning_berth or in_afternoon_berth:
+		_hq561_phase = "berthed"
+		_hq561_pos = HQ561_BERTH
+		_hq561_last_pos = HQ561_BERTH
+		_hq561_yaw = HQ561_BERTH_YAW
+		_hq561_speed = 0.0
+		_hq561_buoyancy_blend = 0.0
+		_hq561_gangway_deploy = 1.0
+	elif in_morning_approach or in_afternoon_approach:
+		var prog := (h - 7.833) / (8.50 - 7.833) if in_morning_approach else (h - 14.333) / (15.00 - 14.333)
+		_build_final_channel_arc_leg1()
+		if prog < 0.72:
+			_hq561_phase = "channel_approach"
+			_approach_has_leg0 = false
+			_approach_on_leg1 = true
+			var arc_frac := clampf(prog / 0.72, 0.05, 0.90)
+			_approach_dist = _sp1_len * arc_frac
+			var u := _dist_to_u(_sp1_lut, _sp1_len, _approach_dist)
+			_hq561_pos = _eval_cubic(_sp1_p0, _sp1_p1, _sp1_p2, _sp1_p3, u)
+			var tang := _eval_cubic_deriv(_sp1_p0, _sp1_p1, _sp1_p2, _sp1_p3, u)
+			_hq561_yaw = atan2(-tang.x, -tang.y) if tang.length_squared() > 0.001 else HQ561_BERTH_YAW
+			_hq561_speed = lerpf(CHANNEL_ENTRY_MPS, CHANNEL_STAGE_MPS, arc_frac)
+			_hq561_buoyancy_blend = 1.0
+		else:
+			_hq561_phase = "berthing_lateral"
+			var lat_u := clampf((prog - 0.72) / 0.28, 0.0, 0.85)
+			_hq561_pos = HQ561_STAGE_POS.lerp(HQ561_BERTH, lat_u)
+			_hq561_yaw = HQ561_BERTH_YAW
+			_hq561_speed = LATERAL_BERTH_MAX_MPS * 0.85
+			_hq561_buoyancy_blend = smoothstep(0.0, 8.0, _hq561_pos.y - HQ561_BERTH.y)
+		_hq561_last_pos = _hq561_pos
+		_hq561_gangway_deploy = 0.0
+	elif in_morning_depart or in_afternoon_depart:
+		_begin_departing_from_berth(true)
+		var dprog := (h - 11.50) / 0.65 if in_morning_depart else (h - 18.00) / 0.65
+		_depart_stage = 2
+		_depart_dist = _sp0_len * clampf(dprog, 0.10, 0.85)
+		var du := _dist_to_u(_sp0_lut, _sp0_len, _depart_dist)
+		_hq561_pos = _eval_cubic(_sp0_p0, _sp0_p1, _sp0_p2, _sp0_p3, du)
+		var dtang := _eval_cubic_deriv(_sp0_p0, _sp0_p1, _sp0_p2, _sp0_p3, du)
+		_hq561_yaw = atan2(-dtang.x, -dtang.y) if dtang.length_squared() > 0.001 else PI
+		_hq561_speed = lerpf(2.2, CRUISE_PATROL_MPS, clampf(dprog, 0.0, 1.0))
+		_hq561_last_pos = _hq561_pos
+		_hq561_buoyancy_blend = 1.0
+		_hq561_gangway_deploy = 0.0
+	else:
+		_hq561_phase = "offshore_cruise"
+		_offshore_patrol_angle = fposmod(h * 0.52, TAU)
+		_hq561_pos = Vector2(
+			OFFSHORE_PATROL_CENTER.x + cos(_offshore_patrol_angle) * OFFSHORE_PATROL_RX,
+			OFFSHORE_PATROL_CENTER.y + sin(_offshore_patrol_angle) * OFFSHORE_PATROL_RZ
+		)
+		var tangent := Vector2(
+			-sin(_offshore_patrol_angle) * OFFSHORE_PATROL_RX,
+			cos(_offshore_patrol_angle) * OFFSHORE_PATROL_RZ
+		)
+		_hq561_yaw = atan2(-tangent.x, -tangent.y)
+		_hq561_speed = CRUISE_PATROL_MPS
+		_hq561_last_pos = _hq561_pos
+		_hq561_buoyancy_blend = 1.0
+		_hq561_gangway_deploy = 0.0
+
+
+# ==============================================================================
+# CONTINUOUS 5-PHASE VELOCITY-INTEGRATED MARITIME STATE MACHINE
+# ==============================================================================
 func _update_hq561(delta: float, immediate: bool) -> void:
 	if _hq561_radar != null:
-		_hq561_radar.rotation.y += delta * 2.2
+		_hq561_radar.rotation.y += delta * 2.1
 
-	var h: float = _game_state.time_of_day if _game_state != null else 6.75
-	var new_phase := "offshore"
-	var pos2 := HQ561_HORIZON_POS
-	var yaw := HQ561_BERTH_YAW
-	var approach_u := 0.0
+	var h: float = float(_game_state.time_of_day) if _game_state != null else 6.75
+	var dh := absf(h - _last_clock_h) if _last_clock_h >= 0.0 else 0.0
+	if dh > 12.0:
+		dh = 24.0 - dh
+	var clock_jumped := (not immediate) and (_last_clock_h >= 0.0) and (dh > 0.25)
+	_last_clock_h = h
 
-	# Urgent supply call from Commander Tablet brings HQ-561 straight to Mainland Quay!
-	if _hq561_urgent_timer > 0.0:
-		_hq561_urgent_timer = maxf(0.0, _hq561_urgent_timer - delta)
-		if _hq561_urgent_timer > 94.0:
-			new_phase = "approaching"
-			approach_u = clampf((110.0 - _hq561_urgent_timer) / 16.0, 0.0, 1.0)
-			var res_u := _eval_hq561_arrival_curve(approach_u)
-			pos2 = Vector2(res_u.x, res_u.y)
-			yaw = res_u.z
+	if immediate or clock_jumped:
+		_sync_to_clock_immediate(h)
+
+	# Scheduled port-call windows (08:30-11:30 & 15:00-18:00; approach begins 40 in-game mins early)
+	var want_approach := (
+		(h >= 7.833 and h < 11.25)
+		or (h >= 14.333 and h < 17.75)
+		or _hq561_urgent_timer > 0.0
+	)
+	var want_stay_berthed := (
+		(h >= 7.833 and h <= 11.50)
+		or (h >= 14.333 and h <= 18.00)
+		or _hq561_urgent_timer > 0.0
+	)
+
+	# Urgent timer counts down strictly while berthed (held >= 95s during approach so urgent ship never aborts!)
+	if _hq561_urgent_timer > 0.0 and not immediate:
+		if _hq561_phase == "berthed":
+			_hq561_urgent_timer = maxf(0.0, _hq561_urgent_timer - delta)
 		else:
-			new_phase = "berthed"
-			pos2 = HQ561_BERTH
-			yaw = HQ561_BERTH_YAW
-	elif h >= 7.833 and h < 8.50:
-		new_phase = "approaching"
-		approach_u = (h - 7.833) / (8.50 - 7.833)
-		var res := _eval_hq561_arrival_curve(approach_u)
-		pos2 = Vector2(res.x, res.y)
-		yaw = res.z
-	elif h >= 8.50 and h <= 11.50:
-		new_phase = "berthed"
-		pos2 = HQ561_BERTH
-		yaw = HQ561_BERTH_YAW
-	elif h > 11.50 and h <= 12.25:
-		new_phase = "departing"
-		var u := (h - 11.50) / (12.25 - 11.50)
-		var res := _eval_hq561_departure_curve(u)
-		pos2 = Vector2(res.x, res.y)
-		yaw = res.z
-	elif h >= 14.333 and h < 15.00:
-		new_phase = "approaching"
-		approach_u = (h - 14.333) / (15.00 - 14.333)
-		var res := _eval_hq561_arrival_curve(approach_u)
-		pos2 = Vector2(res.x, res.y)
-		yaw = res.z
-	elif h >= 15.00 and h <= 18.00:
-		new_phase = "berthed"
-		pos2 = HQ561_BERTH
-		yaw = HQ561_BERTH_YAW
-	elif h > 18.00 and h <= 18.75:
-		new_phase = "departing"
-		var u := (h - 18.00) / (18.75 - 18.00)
-		var res := _eval_hq561_departure_curve(u)
-		pos2 = Vector2(res.x, res.y)
-		yaw = res.z
-	else:
-		new_phase = "offshore"
-		# Gently patrols distant southern horizon line (z = 760) off-schedule
-		pos2 = Vector2(-66.0 + sin(h * 0.45) * 260.0, 760.0)
-		yaw = -PI * 0.5 if cos(h * 0.45) >= 0.0 else PI * 0.5
+			_hq561_urgent_timer = maxf(95.0, _hq561_urgent_timer - delta * 0.10)
 
-	# Emit authentic port PA announcements on state transitions (never spam!)
-	if new_phase != _hq561_phase and not immediate:
-		if new_phase == "approaching":
-			hq561_announcement.emit("Loa Cảng Đất Liền: Tàu khách & tiếp tế HQ-561 từ đất liền đang tiến vào cầu cảng!")
-		elif new_phase == "berthed":
-			hq561_announcement.emit("Tàu HQ-561 đã cập Cảng Đất Liền an toàn — buộc dây neo, hạ cầu thang đón khách & bốc dỡ nhu yếu phẩm!")
-		elif new_phase == "departing":
-			hq561_announcement.emit("Tàu HQ-561 tháo dây neo, thu cầu thang, kéo còi rời Cảng Đất Liền trở về đất liền!")
-	_hq561_phase = new_phase
+	var lateral_port_thrust := 0.0
+	var lateral_stbd_thrust := 0.0
+	var target_buoy := 1.0
 
-	var move_speed := pos2.distance_to(_hq561_last_pos) / maxf(delta, 0.016) if not immediate else 0.0
-	_hq561_last_pos = pos2
-	var is_berthed := (new_phase == "berthed")
-	if immediate or is_berthed:
-		_hq561_yaw = yaw
-	else:
-		_hq561_yaw = lerp_angle(_hq561_yaw, yaw, clampf(delta * 3.5, 0.0, 1.0))
+	if not immediate:
+		match _hq561_phase:
+			"offshore_cruise":
+				if want_approach:
+					_begin_channel_approach_from_live(false)
+				else:
+					# Smooth continuous oval patrol South of island (z in [420..680m]) at 10-12 kt
+					var target_spd := clampf(CRUISE_PATROL_MPS + sin(_anim_t * 0.15) * 0.36, 5.14, MAX_OFFSHORE_MPS)
+					_hq561_speed = move_toward(_hq561_speed, target_spd, 0.55 * delta)
+					var look_ang := _offshore_patrol_angle + 0.34
+					var target_pt := Vector2(
+						OFFSHORE_PATROL_CENTER.x + cos(look_ang) * OFFSHORE_PATROL_RX,
+						OFFSHORE_PATROL_CENTER.y + sin(look_ang) * OFFSHORE_PATROL_RZ
+					)
+					var to_t := target_pt - _hq561_pos
+					var ex := -sin(_offshore_patrol_angle) * OFFSHORE_PATROL_RX
+					var ez := cos(_offshore_patrol_angle) * OFFSHORE_PATROL_RZ
+					var arc_spd := maxf(sqrt(ex * ex + ez * ez), 60.0)
+					if to_t.length() < 110.0:
+						_offshore_patrol_angle = fposmod(_offshore_patrol_angle + (_hq561_speed / arc_spd) * delta, TAU)
+					var desired_yaw := atan2(-to_t.x, -to_t.y) if to_t.length_squared() > 1.0 else _hq561_yaw
+					_hq561_yaw = _step_angle(_hq561_yaw, desired_yaw, 0.24 * delta)
+					var fwd2 := Vector2(-sin(_hq561_yaw), -cos(_hq561_yaw))
+					_hq561_pos += fwd2 * (_hq561_speed * delta)
+					target_buoy = 1.0
 
-	# Auto-deploy/hide 4 Mooring Lines & Starboard Boarding Gangway strictly when berthed!
+			"channel_approach":
+				var rem_dist := (_sp0_len - _approach_dist) + _sp1_len if (_approach_has_leg0 and not _approach_on_leg1) else (_sp1_len - _approach_dist)
+				var max_off_spd := URGENT_OFFSHORE_MPS if _hq561_urgent_timer > 0.0 else MAX_OFFSHORE_MPS
+				# Continuous monotonic deceleration: 14-18 kt offshore -> 10 kt buoy -> 4 kt channel -> 3.5 kt -> 1.25 m/s staging
+				var target_spd := max_off_spd
+				if rem_dist <= 260.0:
+					if rem_dist > 155.0:
+						target_spd = lerpf(CHANNEL_ENTRY_MPS, max_off_spd, smoothstep(155.0, 260.0, rem_dist))
+					elif rem_dist > 55.0:
+						target_spd = lerpf(CHANNEL_MID_MPS, CHANNEL_ENTRY_MPS, smoothstep(55.0, 155.0, rem_dist))
+					else:
+						target_spd = lerpf(1.25, CHANNEL_MID_MPS, smoothstep(0.0, 55.0, rem_dist))
+				var accel := 0.85 if target_spd < _hq561_speed else 0.65
+				_hq561_speed = move_toward(_hq561_speed, target_spd, accel * delta)
+				_approach_dist += _hq561_speed * delta
+
+				if _approach_has_leg0 and not _approach_on_leg1:
+					if _approach_dist >= _sp0_len:
+						_approach_dist -= _sp0_len
+						_approach_on_leg1 = true
+				if _approach_has_leg0 and not _approach_on_leg1:
+					var u0 := _dist_to_u(_sp0_lut, _sp0_len, _approach_dist)
+					_hq561_pos = _eval_cubic(_sp0_p0, _sp0_p1, _sp0_p2, _sp0_p3, u0)
+					var t0 := _eval_cubic_deriv(_sp0_p0, _sp0_p1, _sp0_p2, _sp0_p3, u0)
+					if t0.length_squared() > 0.001:
+						_hq561_yaw = _step_angle(_hq561_yaw, atan2(-t0.x, -t0.y), 0.36 * delta)
+				else:
+					if _approach_dist >= _sp1_len:
+						# Seamless handover at parallel staging (-66.0, 8.0) -> berthing_lateral!
+						_hq561_pos = HQ561_STAGE_POS
+						_hq561_yaw = lerp_angle(_hq561_yaw, HQ561_BERTH_YAW, 0.5)
+						_hq561_phase = "berthing_lateral"
+						_arrival_horn_played = false
+					else:
+						var u1 := _dist_to_u(_sp1_lut, _sp1_len, _approach_dist)
+						_hq561_pos = _eval_cubic(_sp1_p0, _sp1_p1, _sp1_p2, _sp1_p3, u1)
+						var t1 := _eval_cubic_deriv(_sp1_p0, _sp1_p1, _sp1_p2, _sp1_p3, u1)
+						var curve_yaw := atan2(-t1.x, -t1.y) if t1.length_squared() > 0.001 else HQ561_BERTH_YAW
+						var align_blend := smoothstep(0.84, 1.0, u1)
+						var desired_yaw := lerp_angle(curve_yaw, HQ561_BERTH_YAW, align_blend)
+						_hq561_yaw = _step_angle(_hq561_yaw, desired_yaw, 0.42 * delta)
+				target_buoy = 1.0
+
+			"berthing_lateral":
+				# Bow & stern lateral thruster sideways slide from (-66.0, 8.0) onto fenders at (-66.0, -24.8)!
+				var clear_z := maxf(0.0, _hq561_pos.y - HQ561_BERTH.y)
+				if clear_z <= 10.0 and not _arrival_horn_played:
+					_arrival_horn_played = true
+					_play_ship_horn()
+
+				var lat_target := lerpf(0.34, LATERAL_BERTH_MAX_MPS, smoothstep(0.0, 6.5, clear_z))
+				_hq561_speed = move_toward(_hq561_speed, lat_target, 0.65 * delta)
+				_hq561_pos.x = move_toward(_hq561_pos.x, HQ561_BERTH.x, 0.90 * delta)
+				_hq561_pos.y = maxf(HQ561_BERTH.y, _hq561_pos.y - _hq561_speed * delta)
+				_hq561_yaw = _step_angle(_hq561_yaw, HQ561_BERTH_YAW, 0.55 * delta)
+
+				lateral_port_thrust = clampf(_hq561_speed / LATERAL_BERTH_MAX_MPS, 0.25, 1.0)
+				target_buoy = smoothstep(0.0, 8.5, clear_z)
+
+				if _hq561_pos.y <= HQ561_BERTH.y + 0.04 and absf(_hq561_pos.x - HQ561_BERTH.x) <= 0.12:
+					_hq561_pos = HQ561_BERTH
+					_hq561_yaw = HQ561_BERTH_YAW
+					_hq561_speed = 0.0
+					_hq561_buoyancy_blend = 0.0
+					_hq561_phase = "berthed"
+					hq561_announcement.emit("Tàu Vận Tải Hải Quân HQ-571 Trường Sa đã cập Cảng Đất Liền an toàn — buộc dây neo, hạ cầu thang đón khách & bốc dỡ nhu yếu phẩm!")
+
+			"berthed":
+				_hq561_pos = HQ561_BERTH
+				_hq561_yaw = HQ561_BERTH_YAW
+				_hq561_speed = 0.0
+				target_buoy = 0.0
+				if not want_stay_berthed:
+					_begin_departing_from_berth(false)
+
+			"departing":
+				if _depart_stage == 0:
+					# Sub-stage 0: Stow gangway & mooring lines cleanly before easing off pier
+					_hq561_pos = HQ561_BERTH
+					_hq561_yaw = HQ561_BERTH_YAW
+					_hq561_speed = 0.0
+					target_buoy = 0.0
+					_depart_stow_timer += delta
+					if _depart_stow_timer >= 1.8 and _hq561_gangway_deploy <= 0.01:
+						_depart_stage = 1
+				elif _depart_stage == 1:
+					# Sub-stage 1: Ease laterally South (+Z) off fenders to (-66.0, 10.0) using starboard thrusters
+					var dist_from_pier := maxf(0.0, _hq561_pos.y - HQ561_BERTH.y)
+					var rem_lat := maxf(0.0, HQ561_DEPART_STAGE_POS.y - _hq561_pos.y)
+					var target_lat := lerpf(0.45, LATERAL_UNBERTH_MPS, smoothstep(0.0, 4.5, dist_from_pier))
+					if rem_lat < 4.0:
+						target_lat = lerpf(0.75, target_lat, smoothstep(0.0, 4.0, rem_lat))
+					_hq561_speed = move_toward(_hq561_speed, target_lat, 0.55 * delta)
+					_hq561_pos.y = minf(HQ561_DEPART_STAGE_POS.y, _hq561_pos.y + _hq561_speed * delta)
+					_hq561_yaw = HQ561_BERTH_YAW
+					lateral_stbd_thrust = clampf(_hq561_speed / LATERAL_UNBERTH_MPS, 0.25, 1.0)
+					target_buoy = smoothstep(3.0, 14.0, dist_from_pier)
+					if _hq561_pos.y >= HQ561_DEPART_STAGE_POS.y - 0.05:
+						_hq561_pos = HQ561_DEPART_STAGE_POS
+						_depart_stage = 2
+						_depart_dist = 0.0
+				else:
+					# Sub-stage 2: Swing bow cleanly West -> SW -> South out into Southern channel!
+					var prog := clampf(_depart_dist / maxf(_sp0_len, 1.0), 0.0, 1.0)
+					var target_exit_spd := lerpf(CHANNEL_STAGE_MPS, CRUISE_PATROL_MPS, smoothstep(0.0, 0.85, prog))
+					_hq561_speed = move_toward(_hq561_speed, target_exit_spd, 0.55 * delta)
+					_depart_dist += _hq561_speed * delta
+					if _depart_dist >= _sp0_len:
+						_hq561_phase = "offshore_cruise"
+						# Aim patrol angle cleanly ahead on Southern offshore oval
+						_offshore_patrol_angle = atan2(
+							(_hq561_pos.y - OFFSHORE_PATROL_CENTER.y) / OFFSHORE_PATROL_RZ,
+							(_hq561_pos.x - OFFSHORE_PATROL_CENTER.x) / OFFSHORE_PATROL_RX
+						)
+					else:
+						var du := _dist_to_u(_sp0_lut, _sp0_len, _depart_dist)
+						_hq561_pos = _eval_cubic(_sp0_p0, _sp0_p1, _sp0_p2, _sp0_p3, du)
+						var dtang := _eval_cubic_deriv(_sp0_p0, _sp0_p1, _sp0_p2, _sp0_p3, du)
+						if dtang.length_squared() > 0.001:
+							_hq561_yaw = _step_angle(_hq561_yaw, atan2(-dtang.x, -dtang.y), 0.36 * delta)
+					target_buoy = 1.0
+
+	_hq561_last_pos = _hq561_pos
+	var is_berthed := (_hq561_phase == "berthed")
+
+	# Deploy/stow 4 Taut Mooring Lines & Walkable Passenger Gangway strictly when berthed!
 	if _hq561_mooring_lines != null:
 		_hq561_mooring_lines.visible = is_berthed
 	if _hq561_gangway_collider != null:
-		_hq561_gangway_collider.disabled = not is_berthed
+		_hq561_gangway_collider.disabled = not (is_berthed and _hq561_gangway_deploy > 0.92)
 
 	if is_berthed:
-		_hq561_gangway_deploy = 1.0 if immediate else move_toward(_hq561_gangway_deploy, 1.0, delta * 0.85)
+		_hq561_gangway_deploy = 1.0 if immediate else move_toward(_hq561_gangway_deploy, 1.0, delta * 0.72)
 		if _hq561_gangway != null:
 			_hq561_gangway.visible = true
-			# Smoothly lowers from stowed (+83 deg upright) down to gentle -2.5 deg ramp onto Mainland Quay!
-			_hq561_gangway.rotation.z = lerpf(PI * 0.46, -0.044, _hq561_gangway_deploy)
+			# Lowers smoothly from stowed (+83 deg upright) down to -14 deg walkway meeting Mainland Quay z=-32.0!
+			_hq561_gangway.rotation.z = lerpf(PI * 0.46, -0.245, _hq561_gangway_deploy)
+	elif _hq561_phase == "departing" and _depart_stage == 0:
+		_hq561_gangway_deploy = move_toward(_hq561_gangway_deploy, 0.0, delta * 0.95)
+		if _hq561_gangway != null:
+			_hq561_gangway.rotation.z = lerpf(PI * 0.46, -0.245, _hq561_gangway_deploy)
+			_hq561_gangway.visible = _hq561_gangway_deploy > 0.01
 	else:
-		# Retract & hide gangway immediately whenever not berthed so it never clips the pier when departing!
 		_hq561_gangway_deploy = 0.0
 		if _hq561_gangway != null:
 			_hq561_gangway.rotation.z = PI * 0.46
 			_hq561_gangway.visible = false
 
-	if _hq561_crane_pivot != null:
+	# Animate Twin Forward Hydraulic Cargo Cranes (live unloading slew while berthed, neatly stowed underway!)
+	if _hq561_cranes.size() >= 1:
+		var stbd_crane: Node3D = _hq561_cranes[0]
 		if is_berthed:
-			# Swings smoothly between forward cargo hold (0 deg) and Mainland Quay (-85 deg toward North/-Z)
-			var swing := -0.72 + sin(_anim_t * 0.34) * 0.72
-			_hq561_crane_pivot.rotation.y = lerpf(_hq561_crane_pivot.rotation.y, swing, clampf(delta * 2.5, 0.0, 1.0))
+			# Starboard crane smoothly slews between forward cargo hold (+0.48) and Mainland Quay apron (-1.32)
+			var swing_s := -0.42 + sin(_anim_t * 0.30) * 0.90
+			stbd_crane.rotation.y = lerpf(stbd_crane.rotation.y, swing_s, clampf(delta * 2.2, 0.0, 1.0))
 		else:
-			_hq561_crane_pivot.rotation.y = lerpf(_hq561_crane_pivot.rotation.y, 0.0, clampf(delta * 2.0, 0.0, 1.0))
+			stbd_crane.rotation.y = lerpf(stbd_crane.rotation.y, 0.0, clampf(delta * 2.0, 0.0, 1.0))
+	if _hq561_cranes.size() >= 2:
+		var port_crane: Node3D = _hq561_cranes[1]
+		if is_berthed:
+			# Port crane slews in counter-phase across forward cargo hold staging pallets
+			var swing_p := -0.72 + cos(_anim_t * 0.24) * 0.42
+			port_crane.rotation.y = lerpf(port_crane.rotation.y, swing_p, clampf(delta * 2.2, 0.0, 1.0))
+		else:
+			port_crane.rotation.y = lerpf(port_crane.rotation.y, 0.0, clampf(delta * 2.0, 0.0, 1.0))
 
-	# V4.0 Wave 5: STRICT MOORED WAVE-LOCK (Y=0.0, pitch=0.0, roll=0.0 when berthed!)
-	# Smoothly enables 4-point ocean buoyancy ONLY when departing / approaching / offshore!
-	if is_berthed:
+	# Update Lateral Bow/Stern Thruster Foam Plumes
+	_update_thruster_foam(_hq561_thruster_port, _hq561_thruster_port_mat, lateral_port_thrust)
+	_update_thruster_foam(_hq561_thruster_stbd, _hq561_thruster_stbd_mat, lateral_stbd_thrust)
+
+	# STRICT MOORED WAVE-LOCK (buoyancy_blend -> 0.0, zero clipping into pier!)
+	if is_berthed or (_hq561_phase == "departing" and _depart_stage == 0):
 		_hq561_buoyancy_blend = 0.0
 		if _hq561_root != null:
 			_hq561_root.position = Vector3(HQ561_BERTH.x, 0.0, HQ561_BERTH.y)
@@ -556,67 +740,44 @@ func _update_hq561(delta: float, immediate: bool) -> void:
 		if _hq561_hull != null:
 			_hq561_hull.rotation = Vector3.ZERO
 	else:
-		var target_buoy := 1.0
-		if new_phase == "approaching" and approach_u > 0.90:
-			target_buoy = 1.0 - smoothstep(0.90, 1.0, approach_u)
 		if immediate:
 			_hq561_buoyancy_blend = target_buoy
 		else:
-			_hq561_buoyancy_blend = move_toward(_hq561_buoyancy_blend, target_buoy, minf(delta, 0.1) * 0.85)
+			_hq561_buoyancy_blend = move_toward(_hq561_buoyancy_blend, target_buoy, delta * 0.85)
 		_apply_ship_buoyancy_4pt(
 			_hq561_root,
 			_hq561_hull,
-			pos2,
+			_hq561_pos,
 			_hq561_yaw,
-			22.0,
-			5.2,
+			26.5,
+			5.8,
 			_hq561_buoyancy_blend,
-			1.0 if immediate else clampf(delta * 5.0, 0.0, 1.0)
+			1.0 if immediate else clampf(delta * 4.5, 0.0, 1.0)
 		)
-	_update_wake_ribbon(_hq561_wake, _hq561_wake_mat, 0.0 if is_berthed else clampf(move_speed, 4.0, 14.0), 14.0)
+
+	# Stern prop wash wake scales naturally with forward speed (disabled during lateral thruster slide / berthed)
+	var wake_spd := 0.0
+	if _hq561_phase == "offshore_cruise" or _hq561_phase == "channel_approach" or (_hq561_phase == "departing" and _depart_stage == 2):
+		wake_spd = _hq561_speed
+	_update_wake_ribbon(_hq561_wake, _hq561_wake_mat, wake_spd, URGENT_OFFSHORE_MPS)
 
 
-func _eval_hq561_arrival_curve(u: float) -> Vector3:
-	var t := clampf(u, 0.0, 1.0)
-	if t < 0.72:
-		# Cruise straight North from Southern horizon (-66, 760) to port approach (-18, 52)
-		var k := smoothstep(0.0, 0.72, t)
-		var p := HQ561_HORIZON_POS.lerp(HQ561_APPROACH_TURN, k)
-		var d := HQ561_APPROACH_TURN - HQ561_HORIZON_POS
-		return Vector3(p.x, p.y, atan2(-d.x, -d.y))
-	else:
-		# Smooth curved port turn aligning neatly alongside Mainland Port (-66, -18) facing West
-		var k := smoothstep(0.72, 1.0, t)
-		var p0 := HQ561_APPROACH_TURN
-		var p1 := Vector2(-24.0, -14.0)
-		var p2 := HQ561_BERTH
-		var omt := 1.0 - k
-		var p := p0 * (omt * omt) + p1 * (2.0 * omt * k) + p2 * (k * k)
-		var tang := (p1 - p0) * (2.0 * omt) + (p2 - p1) * (2.0 * k)
-		var y := atan2(-tang.x, -tang.y) if tang.length_squared() > 0.01 else HQ561_BERTH_YAW
-		return Vector3(p.x, p.y, lerp_angle(y, HQ561_BERTH_YAW, smoothstep(0.75, 1.0, k)))
+static func _step_angle(from_ang: float, to_ang: float, max_step: float) -> float:
+	var diff := wrapf(to_ang - from_ang, -PI, PI)
+	if absf(diff) <= max_step:
+		return to_ang
+	return from_ang + signf(diff) * max_step
 
 
-func _eval_hq561_departure_curve(u: float) -> Vector3:
-	var t := clampf(u, 0.0, 1.0)
-	if t < 0.30:
-		# Pull forward West and curve smoothly South away from Mainland Port quay
-		var k := smoothstep(0.0, 0.30, t)
-		var p0 := HQ561_BERTH
-		var p1 := Vector2(-118.0, -14.0)
-		var p2 := Vector2(-96.0, 62.0)
-		var omt := 1.0 - k
-		var p := p0 * (omt * omt) + p1 * (2.0 * omt * k) + p2 * (k * k)
-		var tang := (p1 - p0) * (2.0 * omt) + (p2 - p1) * (2.0 * k)
-		var y := atan2(-tang.x, -tang.y) if tang.length_squared() > 0.01 else PI
-		return Vector3(p.x, p.y, y)
-	else:
-		# Sail smoothly South out toward Southern horizon (-66, 760)
-		var k := smoothstep(0.30, 1.0, t)
-		var start_p := Vector2(-96.0, 62.0)
-		var p := start_p.lerp(HQ561_HORIZON_POS, k)
-		var d := HQ561_HORIZON_POS - start_p
-		return Vector3(p.x, p.y, atan2(-d.x, -d.y))
+func _update_thruster_foam(mi: MeshInstance3D, mat: StandardMaterial3D, thrust: float) -> void:
+	if mi == null or mat == null:
+		return
+	var active := thrust > 0.05
+	mi.visible = active
+	if active:
+		var pulse := 0.84 + 0.16 * sin(_anim_t * 6.5)
+		mat.albedo_color.a = clampf(thrust * 0.62 * pulse, 0.0, 0.72)
+		mi.scale = Vector3(0.85 + 0.25 * thrust * pulse, 1.0, 0.90 + 0.14 * sin(_anim_t * 4.2))
 
 
 # ==============================================================================
@@ -640,8 +801,8 @@ func _apply_ship_buoyancy_4pt(
 	if _ocean_physics != null and buoy_blend > 0.0001:
 		b4 = _ocean_physics.sample_vessel_buoyancy_4pt(pos2, fwd2, right2, half_len, half_beam)
 	var target_y := b4.x * buoy_blend
-	var target_pitch := clampf(b4.y * 0.58 * buoy_blend, -0.09, 0.09)
-	var target_roll := clampf(b4.z * 0.52 * buoy_blend, -0.10, 0.10)
+	var target_pitch := clampf(b4.y * 0.52 * buoy_blend, -0.08, 0.08)
+	var target_roll := clampf(b4.z * 0.48 * buoy_blend, -0.09, 0.09)
 
 	var cur_y := lerpf(root_node.position.y, target_y, smooth_a)
 	root_node.position = Vector3(pos2.x, cur_y, pos2.y)
@@ -661,7 +822,7 @@ func _apply_ship_buoyancy(
 ) -> void:
 	if root_node == null or hull_node == null:
 		return
-	var wy: float = _ocean_physics.sample_wave_height(pos2.x, pos2.y) if _ocean_physics != null else 0.0
+	var wy: float = float(_ocean_physics.sample_wave_height(pos2.x, pos2.y)) if _ocean_physics != null else 0.0
 	var wn: Vector3 = _ocean_physics.sample_wave_normal(pos2.x, pos2.y) if _ocean_physics != null else Vector3.UP
 
 	root_node.position = Vector3(pos2.x, wy, pos2.y)
