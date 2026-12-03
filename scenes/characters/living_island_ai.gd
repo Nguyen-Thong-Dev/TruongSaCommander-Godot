@@ -27,9 +27,9 @@ const VBALL_SLOTS: Array[Vector3] = [
 const GUARD_POSTS: Array[Dictionary] = [
 	{"name": "Cột Mốc Chủ Quyền", "pos": Vector3(6.8, 2.52, -138.0), "yaw": 0.0},
 	{"name": "Cổng Tây Lữ Đoàn 147", "pos": Vector3(145.2, 2.48, -192.0), "yaw": PI * 0.5},
-	{"name": "Trận Địa S-400 Tây Bắc", "pos": Vector3(-197.5, 2.48, -284.0), "yaw": -0.6},
-	{"name": "Trận Địa S-400 Đông Bắc", "pos": Vector3(192.5, 2.48, -284.0), "yaw": 0.6},
-	{"name": "Trận Địa Bastion-P Đông Nam", "pos": Vector3(155.5, 2.48, -138.0), "yaw": -0.35},
+	{"name": "Trận Địa S-400 Tây Bắc", "pos": Vector3(-194.0, 2.48, -280.0), "yaw": -PI * 0.5},
+	{"name": "Trận Địa S-400 Đông Bắc", "pos": Vector3(194.0, 2.48, -278.0), "yaw": PI * 0.5},
+	{"name": "Trận Địa Bastion-P Đông Nam", "pos": Vector3(143.0, 2.48, -138.0), "yaw": -0.45},
 ]
 
 const PAIR_LINES_CALM: PackedStringArray = [
@@ -264,12 +264,30 @@ func _update_airfield_gate_guards(delta: float) -> void:
 			_gate_guard_cd[i] = 20.0
 
 
+func _get_market_vendor_window(hr: float) -> int:
+	if hr >= 6.0 and hr < 11.5:
+		return 1 # Morning vendor duty (06:00-11:30)
+	if hr >= 15.0 and hr < 18.5:
+		return 2 # Afternoon vendor duty (15:00-18:30)
+	return 0
+
+
+func _get_market_shop_session(hr: float) -> int:
+	if hr >= 6.5 and hr < 10.25:
+		return 1 # Phien Cho Sang (06:30-10:15)
+	if hr >= 15.5 and hr < 17.75:
+		return 2 # Phien Cho Chieu (15:30-17:45)
+	return 0
+
+
 func _compute_schedule_key(hr: float) -> String:
 	var phase := _get_time_phase(hr)
 	var radar_shift := int(floor(hr / 8.0)) % 3
 	var guard_shift := int(floor(hr / 4.0)) % 2
+	var mkt_v := _get_market_vendor_window(hr)
+	var mkt_s := _get_market_shop_session(hr)
 	var alert_tag := "A1" if _combat_alert_active else "A0"
-	return "%s_R%d_G%d_%s_O:%s" % [phase, radar_shift, guard_shift, alert_tag, _garrison_order]
+	return "%s_R%d_G%d_MV%d_MS%d_%s_O:%s" % [phase, radar_shift, guard_shift, mkt_v, mkt_s, alert_tag, _garrison_order]
 
 
 func _get_time_phase(hr: float) -> String:
@@ -308,7 +326,7 @@ func apply_schedule_for_hour(hr: float, immediate_snap: bool = false) -> void:
 		var npc := npcs[i]
 		var goal := _resolve_garrison_override(npc, i, hr, radar_shift)
 		if goal.is_empty():
-			goal = _resolve_goal_for_npc(npc, i, phase, radar_shift, guard_shift)
+			goal = _resolve_goal_for_npc(npc, i, phase, radar_shift, guard_shift, hr)
 		npc.set_schedule_goal(goal, immediate_snap)
 		if npc.is_child:
 			npc.sync_student_outfit_and_backpack(hr)
@@ -575,11 +593,49 @@ func get_living_stats_summary() -> Dictionary:
 
 
 # ==============================================================================
-# 24H SCHEDULE RESOLVER FOR ALL 56 NAMED NPCS
+# 24H SCHEDULE RESOLVER FOR ALL NAMED NPCS (INCLUDES TRUONG SA TOWN MARKET!)
 # ==============================================================================
-func _resolve_goal_for_npc(npc: IslandNPC, idx: int, phase: String, radar_shift: int, guard_shift: int) -> Dictionary:
+func _resolve_goal_for_npc(
+	npc: IslandNPC,
+	idx: int,
+	phase: String,
+	radar_shift: int,
+	guard_shift: int,
+	hr: float = -1.0
+) -> Dictionary:
+	var eff_hr := hr if hr >= 0.0 else (GameState.time_of_day if GameState != null else 8.0)
+	var mkt_v := _get_market_vendor_window(eff_hr)
+	var mkt_s := _get_market_shop_session(eff_hr)
 	var id := npc.npc_id
 	var grp := npc.faction_group
+
+	# 0d. 3 DEDICATED TRUONG SA TOWN MARKET VENDORS (Duty 06:00-11:30 & 15:00-18:30; Home rest noon & night!)
+	if grp == "market_vendor":
+		if mkt_v > 0:
+			match id:
+				"mkt_seafood":
+					return _outdoor(Vector3(-89.8, 2.48, -182.2), -PI * 0.5, "sort_fish", "wave", "fish_tray", 0.95)
+				"mkt_veggie":
+					return _outdoor(Vector3(-89.8, 2.48, -176.2), -PI * 0.5, "sort_fish", "talk_pair", "none", 0.95)
+				_: # mkt_drinks (Chu Bay Nuoc Mia behind Stalls 6-7)
+					return _outdoor(Vector3(-76.2, 2.48, -175.8), PI * 0.5, "cook_stir", "wave", "tea_cup", 0.95)
+		var v_home := npc.home_building if not npc.home_building.is_empty() else "civilian_house_4"
+		var v_door := _get_door_return_pos(v_home)
+		if eff_hr >= 11.5 and eff_hr < 13.5:
+			return _indoor(v_home, "eat_dinner", "eat_meal", "sit_talk", "none", "tea_cup", v_door)
+		elif eff_hr >= 13.5 and eff_hr < 15.0:
+			return _indoor(v_home, "sofa_tea", "drink_tea", "sit_talk", "tea_cup", "tea_cup", v_door)
+		elif eff_hr >= 18.5 and eff_hr < 21.5:
+			return _indoor(v_home, "watch_tv", "sit_chair", "sit_talk", "tea_cup", "none", v_door)
+		elif eff_hr >= 5.25 and eff_hr < 6.0:
+			return _indoor(v_home, "cook", "cook_stir", "idle", "cooking_pan", "tea_cup", v_door)
+		return _indoor(v_home, "sleep", "sleep_lie", "sleep_lie", "none", "none", v_door)
+
+	# 0e. MORNING (06:30-10:15) & AFTERNOON (15:30-17:45) MARKET SHOPPERS (4-6 Civilians + 1-2 Logistics Soldiers!)
+	if mkt_s > 0:
+		var mkt_goal := _resolve_market_shopper_goal(id, mkt_s, radar_shift, guard_shift)
+		if not mkt_goal.is_empty():
+			return mkt_goal
 
 	# 0. KILO 636 HQ-182 HA NOI SUBMARINE CREW — 5 Dedicated Crew Staffing All 5 Compartments 24/7!
 	if grp == "sub_crew":
@@ -1247,6 +1303,54 @@ func _resolve_goal_for_npc(npc: IslandNPC, idx: int, phase: String, radar_shift:
 			return _indoor(my_house, "sleep", "sleep_lie", "sleep_lie", "none", "none", my_door)
 
 
+func _resolve_market_shopper_goal(id: String, mkt_s: int, radar_shift: int, guard_shift: int) -> Dictionary:
+	if mkt_s == 1:
+		# Phien Cho Sang (06:30-10:15): 5 rotating civilians (4 aisle + 1 veranda tea stool) + 2 logistics soldiers
+		match id:
+			"civ_1":
+				return _outdoor(Vector3(-85.8, 2.48, -177.2), PI * 0.5, "talk_pair", "examine_med", "none", 1.05)
+			"civ_4":
+				return _outdoor(Vector3(-85.8, 2.48, -182.8), PI * 0.5, "talk_pair", "examine_med", "none", 1.05)
+			"civ_5":
+				return _outdoor(Vector3(-80.2, 2.48, -183.4), -PI * 0.5, "examine_med", "talk_pair", "none", 1.05)
+			"fam_2":
+				return _outdoor(Vector3(-80.2, 2.48, -177.8), -PI * 0.5, "talk_pair", "examine_med", "none", 1.05)
+			"fam_6":
+				return _outdoor_seat(Vector3(-85.4, 2.48, -170.68), PI, "drink_tea", "sit_talk", "tea_cup", 0.38)
+			"cmd_log":
+				return _outdoor(Vector3(-85.4, 2.48, -180.4), PI * 0.5, "examine_med", "talk_pair", "clipboard", 1.05)
+			"mar_5":
+				if guard_shift == 1: # Strictly when off-guard so all 5 Guard Posts stay 100% staffed!
+					return _outdoor(Vector3(-80.6, 2.48, -174.6), -PI * 0.5, "talk_pair", "examine_med", "clipboard", 0.95)
+			"mar_10":
+				if guard_shift == 0:
+					return _outdoor(Vector3(-80.6, 2.48, -174.6), -PI * 0.5, "talk_pair", "examine_med", "clipboard", 0.95)
+	elif mkt_s == 2:
+		# Phien Cho Chieu (15:30-17:45): 5 civilians + 1 returning fisherman (2 on veranda tea stools) + 2 logistics/military
+		match id:
+			"civ_2":
+				return _outdoor(Vector3(-85.8, 2.48, -182.0), PI * 0.5, "talk_pair", "examine_med", "none", 1.05)
+			"civ_3":
+				return _outdoor(Vector3(-80.2, 2.48, -180.6), -PI * 0.5, "examine_med", "talk_pair", "none", 1.05)
+			"fam_4":
+				return _outdoor(Vector3(-85.8, 2.48, -175.6), PI * 0.5, "talk_pair", "examine_med", "none", 1.05)
+			"fam_6":
+				return _outdoor(Vector3(-80.2, 2.48, -177.2), -PI * 0.5, "examine_med", "talk_pair", "none", 1.05)
+			"civ_6":
+				return _outdoor_seat(Vector3(-85.4, 2.48, -170.68), PI, "drink_tea", "sit_talk", "tea_cup", 0.38)
+			"fish_4":
+				return _outdoor_seat(Vector3(-80.6, 2.48, -170.68), PI, "drink_tea", "sit_talk", "tea_cup", 0.38)
+			"cmd_log":
+				return _outdoor(Vector3(-85.2, 2.48, -183.6), PI * 0.5, "examine_med", "talk_pair", "clipboard", 1.05)
+			"radar_s1a":
+				if radar_shift != 0: # Strictly when off radar watch & never taking volleyball player radar_s2a!
+					return _outdoor(Vector3(-80.6, 2.48, -174.4), -PI * 0.5, "talk_pair", "wave", "tea_cup", 0.95)
+			"radar_s2b":
+				if radar_shift == 0:
+					return _outdoor(Vector3(-80.6, 2.48, -174.4), -PI * 0.5, "talk_pair", "wave", "tea_cup", 0.95)
+	return {}
+
+
 # ==============================================================================
 # GOAL BUILDER HELPERS
 # ==============================================================================
@@ -1270,6 +1374,29 @@ func _outdoor(
 		"patrol_radius": patrol_r,
 		"move_anim": move_anim,
 		"speed": 3.8 if move_anim == "run" else 2.45,
+	}
+
+
+func _outdoor_seat(
+	pos: Vector3,
+	yaw: float,
+	act: String,
+	alt_act: String = "sit_talk",
+	prop: String = "tea_cup",
+	seat_h: float = 0.38
+) -> Dictionary:
+	return {
+		"mode": "outdoor_spot",
+		"pos": pos,
+		"yaw": yaw,
+		"activity": act,
+		"alt_activity": alt_act,
+		"prop": prop,
+		"alt_prop": prop,
+		"seat_height": seat_h,
+		"patrol_radius": 0.0,
+		"move_anim": "walk",
+		"speed": 2.35,
 	}
 
 
@@ -1404,6 +1531,14 @@ func _spawn_all_56_npcs() -> void:
 	var pal_civ_c := _make_palette("civilian", Color(0.34, 0.52, 0.78), Color(0.46, 0.42, 0.34), Color(0.42, 0.28, 0.16), "none", Color.WHITE, true, true, "male_adult", "medium")
 	var pal_visitor := _make_palette("civilian", Color(0.90, 0.78, 0.34), Color(0.18, 0.24, 0.32), Color(0.36, 0.24, 0.14), "none", Color.WHITE, true, false, "male_adult", "fair")
 
+	# V5.0 Wave 5: 3 Dedicated Truong Sa Town Market Vendor Palettes (Apron & Traditional Conical Hat Non La!)
+	var pal_vendor_seafood := _make_palette("ao_dai", Color(0.24, 0.50, 0.68), Color(0.18, 0.22, 0.30), Color(0.92, 0.78, 0.34), "hair_bun", Color.WHITE, true, false, "female_adult", "medium")
+	pal_vendor_seafood["apron_color"] = Color(0.14, 0.42, 0.68)
+	var pal_vendor_veggie := _make_palette("ao_dai", Color(0.36, 0.62, 0.42), Color(0.20, 0.24, 0.28), Color(0.88, 0.76, 0.32), "fisherman_hat", Color(0.88, 0.79, 0.56), true, false, "female_adult", "medium")
+	pal_vendor_veggie["apron_color"] = Color(0.20, 0.48, 0.26)
+	var pal_vendor_drinks := _make_palette("civilian", Color(0.90, 0.84, 0.64), Color(0.24, 0.28, 0.34), Color(0.76, 0.22, 0.20), "none", Color.WHITE, true, false, "male_adult", "tanned")
+	pal_vendor_drinks["apron_color"] = Color(0.68, 0.18, 0.18)
+
 	var roster: Array[Dictionary] = [
 		# --- 1. Command & Staff (4) ---
 		{"id": "cmd_cos", "name": "Thiếu tá Nguyễn Quang Hùng", "role": "Tham mưu trưởng Đảo", "group": "military", "military": true, "home": "hq_command", "work": "commander_office", "slot": "chief_of_staff_stand", "appearance": pal_officer_white, "area_report": "Khu Sở Chỉ Huy & Quân Cảng vận hành 100%, biên đội SSN-189 và tàu mặt nước sẵn sàng nhận lệnh!", "dialogues": PackedStringArray(["Báo cáo Thủ Trưởng! Toàn đảo duy trì trực SSCĐ cấp 1, biên đội tàu neo đậu an toàn!", "Mời Thủ Trưởng kiểm tra bản đồ tác chiến và điện mật Vùng 4 trên bàn làm việc!"])},
@@ -1500,6 +1635,11 @@ func _spawn_all_56_npcs() -> void:
 		{"id": "uav_tech_1", "name": "Đại úy QNCN Bùi Trọng Tấn", "role": "Kỹ thuật viên khung cánh UAV", "group": "uav_battalion", "military": true, "home": "uav_barracks", "work": "uav_ops", "appearance": pal_officer_khaki, "area_report": "Khung cánh sải 8.8m và càng đáp 3 chiếc UAV-02, UAV-03, UAV-04 trên sân đỗ đã hiệu chỉnh đạt chuẩn bay!", "dialogues": PackedStringArray(["Báo cáo Thủ Trưởng! Cả 3 chiếc UAV trên sân đỗ và Hangar đều được kiểm tra khung cánh chống ăn mòn muối biển!", "Chỉ cần có lệnh, tổ kỹ thuật nạp pin & kiểm tra tiền bay trong vòng 8 phút là xuất kích ngay!"])},
 		{"id": "uav_tech_2", "name": "Trung úy QNCN Hoàng Đức Anh", "role": "Kỹ thuật viên động cơ & dữ liệu UAV", "group": "uav_battalion", "military": true, "home": "uav_barracks", "work": "uav_ops", "slot": "uav_gcs_3", "appearance": pal_aviation, "area_report": "Động cơ cánh quạt đẩy và trạm máy chủ dữ liệu GCS-3 đồng bộ tín hiệu độ trễ cực thấp!", "dialogues": PackedStringArray(["Báo cáo Thủ Trưởng! Động cơ đẩy UAV-01 vận hành cực êm, hệ thống máy chủ lưu trữ dữ liệu bay ổn định 100%!", "Tín hiệu anten vệ tinh trên mái Nhà Điều Hành khóa vững mục tiêu suốt hành trình!"])},
 		{"id": "uav_crew_1", "name": "Chiến sĩ Đặng Quốc Huy", "role": "Hậu cần & Nội vụ Tiểu đoàn UAV", "group": "uav_battalion", "military": true, "home": "uav_barracks", "work": "uav_barracks", "slot": "uav_tea_1", "appearance": pal_sailor, "area_report": "Nhà ở Tiểu đoàn UAV sạch thoáng chính quy, chăn màn gấp vuông 100%, nước trà nóng luôn sẵn sàng đón kíp trực!", "dialogues": PackedStringArray(["Báo cáo Thủ Trưởng! Nhà ở Tiểu đoàn UAV gọn gàng sáng sủa, mời Thủ Trưởng ghé uống chén trà nóng!", "Bảng Thi Đua Tiểu đoàn UAV tháng này dẫn đầu toàn đảo về 420 giờ bay an toàn tuyệt đối ạ!"])},
+
+		# --- 11. V5.0 Wave 5: 3 Dedicated Truong Sa Town Market Vendors (78 Named NPCs Total!) ---
+		{"id": "mkt_seafood", "name": "Cô Ba Hải Sản", "role": "Tiểu thương Hải Sản · Chợ Trường Sa", "group": "market_vendor", "military": false, "home": "civilian_house_4", "work": "civilian_house_4", "appearance": pal_vendor_seafood, "area_report": "Quầy Hải Sản Chợ Thị Trấn Trường Sa sáng nào cũng ngập cá thu, cá ngừ, mực ống và tôm hùm tươi từ Âu Tàu!", "dialogues": PackedStringArray(["Chào Thủ Trưởng đi chợ sáng! Cá thu, mực ống tàu cá vừa cập Âu Tàu tươi roi rói luôn ạ!", "Cô vừa cân Nhơn Hòa xong mẻ tôm hùm đỏ au, Thủ Trưởng ghé chọn đãi anh em chiến sĩ nhé!"])},
+		{"id": "mkt_veggie", "name": "Chị Tư Rau Xanh", "role": "Tiểu thương Rau Xanh · Chợ Trường Sa", "group": "market_vendor", "military": false, "home": "civilian_house_1", "work": "civilian_house_1", "appearance": pal_vendor_veggie, "area_report": "Sạp Rau Xanh Vườn Đảo cung cấp đầy đủ rau muống, cải xanh, bầu bí tươi hái tận vườn tăng gia mỗi sáng!", "dialogues": PackedStringArray(["Em chào anh Thủ Trưởng! Rau muống và cải xanh vườn đảo mới tưới sương sớm xanh mướt đây ạ!", "Mùa này bầu bí và rau xanh trên đảo tốt lắm, bà con với bộ đội tha hồ nấu canh ngọt!"])},
+		{"id": "mkt_drinks", "name": "Chú Bảy Nước Mía", "role": "Quầy Nước Mía & Tạp Hóa · Chợ Trường Sa", "group": "market_vendor", "military": false, "home": "civilian_house_5", "work": "civilian_house_5", "appearance": pal_vendor_drinks, "area_report": "Quầy Nước Mía, Trà Đá & Nhu Yếu Phẩm Đất Liền luôn đủ gạo ngon, nước mắm, trái cây và giải khát mát lạnh!", "dialogues": PackedStringArray(["Mời Thủ Trưởng ra hiên ngồi ghế nhựa dưới tán Bàng Vuông làm ly nước mía trà đá giải nhiệt nhé!", "Gạo thơm, mì tôm, nước mắm và dưa hấu tàu HQ-561 vừa mang từ đất liền ra đầy sạp luôn Thủ Trưởng ơi!"])},
 	]
 
 	var group_extra_lines: Dictionary = {
@@ -1572,6 +1712,11 @@ func _spawn_all_56_npcs() -> void:
 			"Đôi mắt trên không của Tiểu đoàn UAV giúp bảo vệ trọn vẹn vùng trời và vùng biển Trường Sa!",
 			"Hình ảnh trực tiếp từ UAV-01 truyền thẳng về màn hình trung tâm sắc nét từng chi tiết!",
 			"Cán bộ chiến sĩ Tiểu đoàn UAV làm chủ hoàn toàn công nghệ trinh sát hiện đại ngày đêm!",
+		]),
+		"market_vendor": PackedStringArray([
+			"Chợ Thị Trấn Trường Sa sáng chiều lúc nào cũng rộn ràng tiếng cười quân dân!",
+			"Cảm ơn Thủ Trưởng xây khu chợ mái tôn thoáng mát sạch sẽ cho bà con yên tâm buôn bán!",
+			"Cá biển Âu Tàu, rau vườn đảo với hàng đất liền về đủ cả, sống giữa trùng khơi mà ấm áp như quê nhà!",
 		]),
 	}
 

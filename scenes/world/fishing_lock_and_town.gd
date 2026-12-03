@@ -23,6 +23,12 @@ func _ready() -> void:
 	_build_fishing_lock_quays_and_stations()
 	_build_fishing_fleet_4_boats()
 	_build_residential_town_roads_and_buildings()
+	var market := IslandMarket.new()
+	market.name = "IslandMarket"
+	market.set_meta("no_batch", true)
+	add_child(market)
+	for box: AABB in market.occluder_boxes:
+		occluder_boxes.append(box)
 	if _anemometer_rotor != null:
 		_anemometer_rotor.set_meta("no_batch", true)
 	for b in _fishing_boats:

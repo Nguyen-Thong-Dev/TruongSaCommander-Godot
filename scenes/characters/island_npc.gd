@@ -129,6 +129,7 @@ var _peer_npcs: Array[IslandNPC] = []
 var _rng_seed: int = 1
 var _current_seat_height: float = 0.46
 var _current_slot_is_seated: bool = false
+var _apron_holder: Node3D = null
 
 # V3.0 Wave 2 — Room-Local Indoor Walking & Living AI State (zero per-frame heap allocations!)
 var _indoor_room_ref: Node3D = null
@@ -183,6 +184,7 @@ const RAIN_SHELTER_EAVES_CIVILIAN: Array[Vector3] = [
 	Vector3(-192.5, 2.48, -196.0), # House 6 eave
 	Vector3(-56.0, 2.85, -35.5),   # Mainland Terminal veranda
 	Vector3(-174.0, 2.65, -120.0), # Seafood House awning
+	Vector3(-83.0, 2.48, -179.0),  # Truong Sa Town Market Hall roof
 	Vector3(0.0, 2.52, -203.5),    # HQ Command portico
 ]
 
@@ -279,6 +281,8 @@ func _ready() -> void:
 
 	if not appearance_spec.is_empty():
 		HumanoidRigHelper.apply_appearance(_rig, appearance_spec)
+		if appearance_spec.has("apron_color") and appearance_spec["apron_color"] is Color:
+			_attach_vendor_apron(appearance_spec["apron_color"] as Color)
 	if is_child:
 		sync_student_outfit_and_backpack(GameState.time_of_day)
 
@@ -300,7 +304,60 @@ func _ready() -> void:
 
 
 func _exit_tree() -> void:
-	pass
+	_apron_holder = null
+
+
+func _attach_vendor_apron(apron_col: Color) -> void:
+	var skel: Skeleton3D = _rig.get("skeleton") as Skeleton3D
+	if skel == null:
+		return
+	var attach := BoneAttachment3D.new()
+	attach.name = "VendorApronAttach"
+	attach.bone_name = "Spine"
+	skel.add_child(attach)
+
+	var holder := Node3D.new()
+	holder.name = "VendorApronHolder"
+	attach.add_child(holder)
+
+	var is_fem := (body_type == "female_adult")
+	var front_z := -0.106 if is_fem else -0.122
+	var bib_w := 0.22 if is_fem else 0.25
+	var skirt_w := 0.26 if is_fem else 0.29
+	var waist_w := 0.27 if is_fem else 0.30
+	var waist_d := 0.21 if is_fem else 0.24
+
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var c_trim := apron_col.lightened(0.18)
+	var bm_bib := BoxMesh.new()
+	bm_bib.size = Vector3(bib_w, 0.24, 0.022)
+	HumanoidRigHelper._append_prim_colored(st, bm_bib, Transform3D(Basis.IDENTITY, Vector3(0.0, 0.14, front_z)), apron_col)
+	var bm_pkt := BoxMesh.new()
+	bm_pkt.size = Vector3(bib_w * 0.62, 0.085, 0.014)
+	HumanoidRigHelper._append_prim_colored(st, bm_pkt, Transform3D(Basis.IDENTITY, Vector3(0.0, -0.08, front_z - 0.012)), c_trim)
+	var bm_belt := BoxMesh.new()
+	bm_belt.size = Vector3(waist_w, 0.040, waist_d)
+	HumanoidRigHelper._append_prim_colored(st, bm_belt, Transform3D(Basis.IDENTITY, Vector3(0.0, 0.02, 0.0)), c_trim)
+	var bm_skirt := BoxMesh.new()
+	bm_skirt.size = Vector3(skirt_w, 0.30, 0.022)
+	HumanoidRigHelper._append_prim_colored(st, bm_skirt, Transform3D(Basis.IDENTITY, Vector3(0.0, -0.13, front_z - 0.004)), apron_col)
+
+	var mat := StandardMaterial3D.new()
+	mat.vertex_color_use_as_albedo = true
+	mat.albedo_color = Color.WHITE
+	mat.roughness = 0.80
+	mat.metallic = 0.0
+	mat.metallic_specular = 0.18
+	var mesh := st.commit()
+	mesh.surface_set_material(0, mat)
+
+	var mi := MeshInstance3D.new()
+	mi.name = "VendorApronMesh"
+	mi.mesh = mesh
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	holder.add_child(mi)
+	_apron_holder = holder
 
 
 func _apply_npc_visibility_range(node: Node, max_dist: float) -> void:
@@ -501,9 +558,14 @@ func set_schedule_goal(goal: Dictionary, immediate_snap: bool = false) -> void:
 		goal_loop_index = _rng_seed % goal_loop_points.size()
 		goal_pos = goal_loop_points[goal_loop_index]
 
-	# Snap goal position onto baked NavMesh cleanly when on island (skip submarine crew, offshore & exact exercise stations!)
-	if goal_mode != "offshore" and goal_building_id != "submarine_interior" and not (goal_mode == "outdoor_spot" and _is_exact_exercise_station(goal_activity)):
+	# Snap goal position onto baked NavMesh cleanly when on island (skip submarine crew, offshore, exact exercise & outdoor tea stools!)
+	var is_outdoor_seat := (goal_mode == "outdoor_spot") and HumanoidRigHelper.is_seated_activity(goal_activity)
+	if goal_mode != "offshore" and goal_building_id != "submarine_interior" and not (goal_mode == "outdoor_spot" and _is_exact_exercise_station(goal_activity)) and not is_outdoor_seat:
 		goal_pos = _snap_to_navmesh(goal_pos)
+
+	if not _staged_indoors:
+		_current_slot_is_seated = is_outdoor_seat
+		_current_seat_height = float(goal.get("seat_height", 0.46)) if is_outdoor_seat else 0.46
 
 	if _staged_indoors:
 		_saved_outdoor_pos = goal_pos
@@ -1589,15 +1651,16 @@ func _tick_outdoor_movement(delta: float, use_rvo: bool) -> void:
 			dist_t = sqrt(dx_t * dx_t + dz_t * dz_t)
 
 	var is_exact_exercise := (not shelter_override) and (goal_mode == "outdoor_spot") and _is_exact_exercise_station(goal_activity)
-	var arrive_r := 1.05 if is_exact_exercise else 0.85
+	var is_exact_seat := (not shelter_override) and (goal_mode == "outdoor_spot") and HumanoidRigHelper.is_seated_activity(goal_activity)
+	var arrive_r := 1.05 if (is_exact_exercise or is_exact_seat) else 0.85
 	if dist_t <= arrive_r:
 		_moving_speed = 0.0
 		if _using_micro_subtarget:
 			_using_micro_subtarget = false
 		if use_rvo and _nav_agent.avoidance_enabled:
 			_nav_agent.set_velocity(Vector3.ZERO)
-		if is_exact_exercise:
-			# Millimeter-exact station lock (no NavMesh drift, no soft separation push!) so hands grip steel bars flush!
+		if is_exact_exercise or is_exact_seat:
+			# Millimeter-exact station / outdoor stool lock (no NavMesh drift or soft separation push!)
 			global_position = goal_pos
 			rotation.y = goal_yaw
 			velocity = Vector3.ZERO
@@ -1755,6 +1818,8 @@ func _advance_and_apply_pose(delta: float, dist_sq: float) -> void:
 	var target_prop := base_prop
 	var move_ratio := 1.0
 	var stride_coupled := false
+	var at_outdoor_seat := (not _staged_indoors) and _current_slot_is_seated and (_indoor_state == 0) and (not _weather_shelter_active) and (_moving_speed <= 0.22) and (global_position.distance_squared_to(goal_pos) <= 1.25 * 1.25)
+	var seated_now := (_staged_indoors and _current_slot_is_seated) or at_outdoor_seat
 
 	if _staged_indoors and _indoor_move_state == 1:
 		target_anim = "idle"
@@ -1776,7 +1841,7 @@ func _advance_and_apply_pose(delta: float, dist_sq: float) -> void:
 		if base_anim == "sleep_lie":
 			target_anim = "sleep_lie"
 			target_prop = base_prop
-		elif _staged_indoors and _current_slot_is_seated:
+		elif seated_now:
 			target_anim = "sit_talk"
 			target_prop = base_prop
 		else:
@@ -1787,7 +1852,7 @@ func _advance_and_apply_pose(delta: float, dist_sq: float) -> void:
 			else:
 				target_prop = base_prop
 	elif _pair_timer > 0.0 and base_anim != "sleep_lie":
-		target_anim = "sit_talk" if (_staged_indoors and _current_slot_is_seated) else "talk_pair"
+		target_anim = "sit_talk" if seated_now else "talk_pair"
 		target_prop = base_prop
 	elif _moving_speed > 0.22:
 		target_anim = goal_move_anim
@@ -1798,8 +1863,11 @@ func _advance_and_apply_pose(delta: float, dist_sq: float) -> void:
 			target_anim = base_alt_anim
 			target_prop = base_alt_prop
 
-	if _staged_indoors and _current_slot_is_seated:
+	if seated_now:
 		target_anim = _sanitize_seated_anim(target_anim)
+
+	if _apron_holder != null:
+		_apron_holder.visible = (target_anim != "sleep_lie") and (not _staged_indoors)
 
 	var prev_bar_ex := _is_bar_exercise_anim(_current_anim)
 	_current_anim = target_anim
@@ -2023,6 +2091,8 @@ func respond_area_report() -> String:
 				rep = "Báo cáo lúc %s: Đường băng 09/27 sạch thoáng, trực thăng EC-225 và máy bay CASA-212 đạt chuẩn kỹ thuật bay (%s)." % [hr_str, w_vi]
 			"cultural":
 				rep = "Báo cáo lúc %s: Khu vực Chùa Trường Sa Lớn & Nhà Văn Hóa khang trang, quân dân phấn khởi chuẩn bị giao lưu tối nay!" % hr_str
+			"market_vendor":
+				rep = "Báo cáo Thủ Trưởng lúc %s: Chợ Thị Trấn Trường Sa sáng chiều nhộn nhịp, hải sản Âu Tàu, rau xanh vườn đảo và nhu yếu phẩm đất liền luôn đầy đủ (%s)!" % [hr_str, w_vi]
 			_:
 				rep = "Báo cáo Thủ Trưởng lúc %s: Khu vực dân cư & điện mặt trời, nước ngọt RO hoạt động thông suốt (%s)!" % [hr_str, w_vi]
 	else:

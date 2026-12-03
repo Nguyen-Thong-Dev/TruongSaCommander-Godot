@@ -116,6 +116,7 @@ func _ready() -> void:
 	_setup_minigames()
 	_setup_rain_particles()
 	_cache_interactables()
+	call_deferred("_cache_interactables")
 	_connect_ui_and_player()
 	_connect_world_announcements()
 	_apply_graphics_profile()
@@ -1410,7 +1411,8 @@ func _handle_interact() -> void:
 
 	if _nearby_target.is_in_group("interactable_stations"):
 		var msg: String = str(_nearby_target.call("trigger_interact"))
-		IslandCommandManager.complete_civic_task("inspect_defense")
+		if not _nearby_target.is_in_group("market_stations"):
+			IslandCommandManager.complete_civic_task("inspect_defense")
 		_hud.show_toast(msg)
 		_scan_nearby_interactables()
 

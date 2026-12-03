@@ -41,7 +41,7 @@ const KAMAZ_ROUTE_2D: Array[Vector2] = [
 const AVENUE_STREET_FURNITURE_2D: Array[Vector2] = [
 	# Main E-W Spine streetlamps
 	Vector2(-170.0, -200.4), Vector2(-148.0, -200.4), Vector2(-120.0, -200.4), Vector2(-94.0, -200.4), Vector2(-68.0, -200.4),
-	Vector2(-160.0, -191.6), Vector2(-132.0, -191.6), Vector2(-108.0, -191.6), Vector2(-80.0, -191.6),
+	Vector2(-160.0, -191.6), Vector2(-132.0, -191.6), Vector2(-108.0, -191.6), Vector2(-77.5, -191.6),
 	# East Bypass streetlamps
 	Vector2( 79.0, -179.9), Vector2(114.0, -179.9), Vector2( 96.0, -171.1), Vector2(130.0, -171.1),
 	# Town N-S Avenue streetlamps
@@ -938,14 +938,19 @@ func _is_clear_for_tree(wx: float, wz: float) -> bool:
 	# Keep Fishing Lock Concrete Quay & Breakwater clear of Phong Ba / coastal trees
 	if wx >= -252.0 and wx <= -142.0 and wz >= -142.0 and wz <= -114.0:
 		return false
-	# Keep Wave 2 military bases, defense batteries, Helipad H & CommanderJeep spawn clear of trees
+	# Keep Cho Thi Tran Truong Sa hall, North entry forecourt & South veranda slab clear (preserves shade Bang Vuong at (-84, -162)!)
+	if wx >= -93.5 and wx <= -72.5 and wz >= -192.5 and wz <= -170.5:
+		return false
+	if wx >= -91.0 and wx <= -75.0 and wz >= -172.5 and wz <= -166.8:
+		return false
+	# Keep Wave 2/5 military bases, expanded missile defense batteries, Helipad H & CommanderJeep spawn clear of trees
 	if wx >= 145.0 and wx <= 249.0 and wz >= -248.5 and wz <= -147.5:
 		return false
-	if wx >= -236.0 and wx <= -200.0 and wz >= -302.0 and wz <= -270.0:
+	if wx >= -250.0 and wx <= -192.0 and wz >= -302.0 and wz <= -258.0:
 		return false
-	if wx >= 194.0 and wx <= 230.0 and wz >= -302.0 and wz <= -270.0:
+	if wx >= 192.0 and wx <= 250.0 and wz >= -302.0 and wz <= -254.0:
 		return false
-	if wx >= 150.0 and wx <= 186.0 and wz >= -146.0 and wz <= -114.0:
+	if wx >= 140.0 and wx <= 198.0 and wz >= -149.0 and wz <= -119.0:
 		return false
 	var dx_hp := wx - 128.0
 	var dz_hp := wz + 266.0
@@ -1076,15 +1081,20 @@ func _is_clear_for_grass(wx: float, wz: float) -> bool:
 		return false
 	if wx >= -59.0 and wx <= -34.0 and wz >= -180.5 and wz <= -163.5:
 		return false
+	# Cho Thi Tran Truong Sa hall, North entry forecourt & South veranda slab (preserves shade Bang Vuong at (-84, -162)!)
+	if wx >= -93.5 and wx <= -72.5 and wz >= -192.5 and wz <= -170.5:
+		return false
+	if wx >= -91.0 and wx <= -75.0 and wz >= -172.5 and wz <= -166.8:
+		return false
 
-	# 7. Marine Brigade 147 Concrete Apron & Missile Battery Concrete Pads (marine_base_and_defense.gd)
+	# 7. Marine Brigade 147 Concrete Apron & Expanded Wave 5 Missile Battery Compounds (marine_base_and_defense.gd)
 	if wx >= 147.5 and wx <= 246.5 and wz >= -246.0 and wz <= -150.0:
 		return false
-	if wx >= -233.5 and wx <= -202.5 and wz >= -299.5 and wz <= -272.5:
+	if wx >= -250.0 and wx <= -192.0 and wz >= -302.0 and wz <= -258.0:
 		return false
-	if wx >= 196.5 and wx <= 227.5 and wz >= -299.5 and wz <= -272.5:
+	if wx >= 192.0 and wx <= 250.0 and wz >= -302.0 and wz <= -254.0:
 		return false
-	if wx >= 152.5 and wx <= 183.5 and wz >= -143.5 and wz <= -116.5:
+	if wx >= 140.0 and wx <= 198.0 and wz >= -149.0 and wz <= -119.0:
 		return false
 	return true
 
@@ -1859,7 +1869,7 @@ func _build_roadside_flower_beds() -> void:
 	for ax in [-159.0, -155.0, -135.0, -130.0, -116.5, -96.2, -89.5, -81.5, -75.0, -64.5]:
 		add_bed.call(ax, -202.0, 0.0, p_idx, 1.02)
 		p_idx += 1
-	for ax in [-173.5, -163.5, -157.0, -150.5, -128.5, -120.0, -112.0, -96.0, -85.5, -76.5, -67.5]:
+	for ax in [-173.5, -163.5, -157.0, -150.5, -128.5, -120.0, -112.0, -96.0, -76.5, -67.5]:
 		add_bed.call(ax, -190.4, 0.0, p_idx, 1.02)
 		p_idx += 1
 

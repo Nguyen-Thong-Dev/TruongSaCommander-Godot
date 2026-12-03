@@ -518,7 +518,9 @@ func _build_curbstones() -> void:
 	_append_curb_line(red_xf, white_xf, Vector3(-175.0, RY_EW, -192.3), Vector3(-170.5, RY_EW, -192.3), false)
 	_append_curb_line(red_xf, white_xf, Vector3(-165.5, RY_EW, -192.3), Vector3(-147.2, RY_EW, -192.3), true)
 	_append_curb_line(red_xf, white_xf, Vector3(-136.8, RY_EW, -192.3), Vector3(-106.5, RY_EW, -192.3), false)
-	_append_curb_line(red_xf, white_xf, Vector3(-101.5, RY_EW, -192.3), Vector3( -60.5, RY_EW, -192.3), true)
+	# Open a clean 9.0m entrance (x in [-87.5, -78.5]) into Cho Thi Tran Truong Sa!
+	_append_curb_line(red_xf, white_xf, Vector3(-101.5, RY_EW, -192.3), Vector3( -87.5, RY_EW, -192.3), true)
+	_append_curb_line(red_xf, white_xf, Vector3( -78.5, RY_EW, -192.3), Vector3( -60.5, RY_EW, -192.3), true)
 	# Short East Spine link (Plaza East x=57 -> x=68.5 before East Bypass corner)
 	_append_curb_line(red_xf, white_xf, Vector3(58.5, RY_EW, -199.7), Vector3(68.2, RY_EW, -199.7), true)
 	_append_curb_line(red_xf, white_xf, Vector3(58.5, RY_EW, -192.3), Vector3(68.2, RY_EW, -192.3), false)
@@ -706,10 +708,10 @@ func _add_lamp(list: Array[Transform3D], pos: Vector3, yaw: float) -> void:
 func _build_solar_streetlamps() -> void:
 	var xforms: Array[Transform3D] = []
 
-	# 1. Main E-W Spine Avenue (staggered North z=-200.4 facing +Z & South z=-191.6 facing -Z)
+	# 1. Main E-W Spine Avenue (staggered North z=-200.4 facing +Z & South z=-191.6 facing -Z; -77.5 clears Market 9m entrance!)
 	for lx in [-170.0, -148.0, -120.0, -94.0, -68.0]:
 		_add_lamp(xforms, Vector3(lx, GY, -200.4), 0.0)
-	for lx in [-160.0, -132.0, -108.0, -80.0]:
+	for lx in [-160.0, -132.0, -108.0, -77.5]:
 		_add_lamp(xforms, Vector3(lx, GY, -191.6), PI)
 
 	# 2. East Bypass Road (z=-179.9 facing +Z & z=-171.1 facing -Z, clearing Lighthouse/Pagoda forecourts)
