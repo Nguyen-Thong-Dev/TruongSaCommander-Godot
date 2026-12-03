@@ -9,14 +9,18 @@ class_name AirfieldSecurityAndUAV
 ## - Strictly 0 dynamic OmniLight3D / SpotLight3D outdoors (emissive LEDs & HDR nav lights only).
 ## - Perimeter Fence batched via WorldBuilderUtils.batch_static_meshes -> 4 DC (< 5 DC).
 ## - Total module draw calls -> 17 DC (< 18 DC), keeping live island GPU well under 315 DC.
-## - ONE combined StaticBody3D (Layer 1) with clean openings at Main Gate x in [-6, +6] & Heli Crew (122, -254).
+## - ONE combined StaticBody3D (Layer 1) with clean openings at Main Gate x in [+18, +30] & Heli Crew (122, -254).
 ## - Clean _exit_tree() stopping & nulling AudioStreamPlayer3D stream -> 0 ObjectDB leaks.
 
 const GROUND_Y: float = 2.52
 const CURB_BOTTOM_Y: float = 2.28
-const GATE_CENTER := Vector3(0.0, GROUND_Y, -254.0)
+const GATE_CENTER := Vector3(24.0, GROUND_Y, -254.0)
 const GATE_TRIGGER_RADIUS: float = 10.5
-const BARRIER_OPEN_DEG: float = 82.0
+const BARRIER_OPEN_DEG: float = 76.0
+const BARRIER_ARM_LEN: float = 4.80
+const BARRIER_HALF_SPAN: float = 5.70
+const BARRIER_PIVOT_Y: float = GROUND_Y + 0.90
+const BARRIER_PIVOT_Z: float = -255.20
 const BARRIER_OPEN_SPEED_DEG: float = 115.0
 const BARRIER_CLOSE_SPEED_DEG: float = 85.0
 const GATE_HOLD_OPEN_SEC: float = 1.25
@@ -317,14 +321,14 @@ func _sync_gate_barriers(dt: float, force_update: bool) -> void:
 		if _right_barrier_pivot != null:
 			_right_barrier_pivot.rotation.z = -rad
 		if _barriers_mm != null and _barriers_mm.multimesh != null:
-			# Instance 0: Left arm at (-5.70, GROUND_Y + 1.02, -255.15), extending +X, rotating +Z upward
-			# Placed 1.15m North of archway lintel (z=-254.0) so 82-deg raised arms never clip overhead beam!
+			# Instance 0: Left arm at (GATE_CENTER.x - 5.70, BARRIER_PIVOT_Y, BARRIER_PIVOT_Z), extending +X, rotating +Z upward.
+			# Placed 1.20m North of archway lintel (z=-254.0) with 4.80m length & 76-deg open angle -> strictly clears archway beam in BOTH Y & Z!
 			var b_left := Basis(Vector3.BACK, rad)
-			var xf_left := Transform3D(b_left, Vector3(-5.70, GROUND_Y + 1.02, -255.15))
-			# Instance 1: Right arm at (+5.70, GROUND_Y + 1.02, -255.15), mirrored Y=PI so boom points -X,
+			var xf_left := Transform3D(b_left, Vector3(GATE_CENTER.x - BARRIER_HALF_SPAN, BARRIER_PIVOT_Y, BARRIER_PIVOT_Z))
+			# Instance 1: Right arm at (GATE_CENTER.x + 5.70, BARRIER_PIVOT_Y, BARRIER_PIVOT_Z), mirrored Y=PI so boom points -X,
 			# rotating around local +Z (which is world -Z) lifts tip upward!
 			var b_right := Basis(Vector3.UP, PI) * Basis(Vector3.BACK, rad)
-			var xf_right := Transform3D(b_right, Vector3(5.70, GROUND_Y + 1.02, -255.15))
+			var xf_right := Transform3D(b_right, Vector3(GATE_CENTER.x + BARRIER_HALF_SPAN, BARRIER_PIVOT_Y, BARRIER_PIVOT_Z))
 			_barriers_mm.multimesh.set_instance_transform(0, xf_left)
 			_barriers_mm.multimesh.set_instance_transform(1, xf_right)
 
@@ -545,15 +549,16 @@ func _build_security_perimeter_fence() -> void:
 	# Verified conflict-free perimeter segments:
 	# { "a": Vector2, "b": Vector2, "low_runway": bool, "outward": Vector2 }
 	# Clears Jog Track (x=+-186, z=-356/-249.5), Meteo Station (-174,-257),
-	# Main Gate opening x in [-6, +6] (pillars at +-6.55 -> fence joins at +-7.05),
-	# and 3.2m Heli Crew opening centered at (122.0, -254.0) [120.4..123.6]!
+	# Main Gate opening x in [+18, +30] (center x=+24, pillars at 17.45 & 30.55 -> fence joins at 16.95 & 31.05),
+	# 3.2m Heli Crew opening centered at (122.0, -254.0) [120.4..123.6],
+	# and HelipadH concrete rim (south edge z=-254.2 -> SE Fence B shifted South to z=-253.60 for >=0.45m clearance)!
 	var segments: Array[Dictionary] = [
 		# North edge: z = -348.0, x in [-180.5, +180.5]
 		{"a": Vector2(-180.5, -348.0), "b": Vector2(180.5, -348.0), "low": false, "out": Vector2(0.0, -1.0)},
 		# East edge: x = +180.5 (split for CASA-212 Runway 27 approach safety z in [-341, -311]!)
 		{"a": Vector2(180.5, -348.0), "b": Vector2(180.5, -341.0), "low": false, "out": Vector2(1.0, 0.0)},
 		{"a": Vector2(180.5, -341.0), "b": Vector2(180.5, -311.0), "low": true,  "out": Vector2(1.0, 0.0)},
-		{"a": Vector2(180.5, -311.0), "b": Vector2(180.5, -254.0), "low": false, "out": Vector2(1.0, 0.0)},
+		{"a": Vector2(180.5, -311.0), "b": Vector2(180.5, -253.60), "low": false, "out": Vector2(1.0, 0.0)},
 		# West edge: x = -180.5 (split for CASA-212 Runway 09 approach safety z in [-341, -311]!)
 		{"a": Vector2(-180.5, -348.0), "b": Vector2(-180.5, -341.0), "low": false, "out": Vector2(-1.0, 0.0)},
 		{"a": Vector2(-180.5, -341.0), "b": Vector2(-180.5, -311.0), "low": true,  "out": Vector2(-1.0, 0.0)},
@@ -561,12 +566,12 @@ func _build_security_perimeter_fence() -> void:
 		# SW jog clearing Meteo Station (-174, -257):
 		{"a": Vector2(-180.5, -263.5), "b": Vector2(-164.0, -263.5), "low": false, "out": Vector2(0.0, 1.0)},
 		{"a": Vector2(-164.0, -263.5), "b": Vector2(-164.0, -254.0), "low": false, "out": Vector2(-1.0, 0.0)},
-		# South-West segment: z = -254.0, x in [-164.0, -7.05] (joins West Gate pillar cleanly)
-		{"a": Vector2(-164.0, -254.0), "b": Vector2(-7.05, -254.0), "low": false, "out": Vector2(0.0, 1.0)},
-		# South-East segment A: z = -254.0, x in [+7.05, +120.4] (stops at West jamb of 3.2m Heli Crew opening)
-		{"a": Vector2(7.05, -254.0), "b": Vector2(120.4, -254.0), "low": false, "out": Vector2(0.0, 1.0)},
-		# South-East segment B: z = -254.0, x in [+123.6, +180.5] (starts at East jamb of 3.2m Heli Crew opening)
-		{"a": Vector2(123.6, -254.0), "b": Vector2(180.5, -254.0), "low": false, "out": Vector2(0.0, 1.0)},
+		# South-West segment: z = -254.0, x in [-164.0, +16.95] (seals old [-6,+6] opening behind AircraftHangar & joins West Gate pillar!)
+		{"a": Vector2(-164.0, -254.0), "b": Vector2(16.95, -254.0), "low": false, "out": Vector2(0.0, 1.0)},
+		# South-East segment A: z = -254.0, x in [+31.05, +120.4] (stops at West jamb of 3.2m Heli Crew opening)
+		{"a": Vector2(31.05, -254.0), "b": Vector2(120.4, -254.0), "low": false, "out": Vector2(0.0, 1.0)},
+		# South-East segment B: z = -253.60, x in [+123.6, +180.5] (shifted 0.40m South for >=0.45m clearance from HelipadH!)
+		{"a": Vector2(123.6, -253.60), "b": Vector2(180.5, -253.60), "low": false, "out": Vector2(0.0, 1.0)},
 	]
 
 	for seg: Dictionary in segments:
@@ -720,10 +725,12 @@ func _add_uv_fence_strip(
 
 
 # ==============================================================================
-# 2. AIRFIELD MAIN GATE (x in [-6,+6], z = -254) & GUARDHOUSE (8.5, 2.52, -256.2)
+# 2. AIRFIELD MAIN GATE (x in [+18,+30], z = -254) & GUARDHOUSE (32.5, 2.52, -256.2)
+#    Relocated East of AircraftHangar (-14,-278) -> wide open sightline to Runway 09/27!
 # ==============================================================================
 
 func _build_main_gate_and_guardhouse(st_details: SurfaceTool) -> void:
+	var gx := GATE_CENTER.x
 	var m_cream := WorldBuilderUtils.get_mat("stucco_cream")
 	var m_roof := WorldBuilderUtils.get_mat("roof_red")
 	var c_stone := Color(0.68, 0.70, 0.72)
@@ -735,40 +742,41 @@ func _build_main_gate_and_guardhouse(st_details: SurfaceTool) -> void:
 	var c_wood := Color(0.56, 0.38, 0.24)
 	var c_steel_dark := Color(0.24, 0.28, 0.32)
 
-	# ---- A. Monumental 5.4m Military Archway (x in [-6.0, +6.0] strictly open!) ----
+	# ---- A. Monumental 6.6m Military Archway (x in [+18.0, +30.0] strictly open!) ----
+	# Overhead lintel bottom at y = GROUND_Y + 5.64m sits strictly ABOVE raised 4.8m barrier tips (5.56m)!
 	for sx: float in [-1.0, 1.0]:
-		var px := sx * 6.55
-		# Main cream stucco concrete pillar shaft (x in [6.05, 7.05], z in [-254.55, -253.45])
-		WorldBuilderUtils.add_box(_buildings_root, Vector3(px, GROUND_Y + 2.60, -254.0), Vector3(0.96, 5.20, 1.06), m_cream, false, true)
-		_add_combined_box_collider(Vector3(px, GROUND_Y + 2.70, -254.0), Vector3(1.00, 5.40, 1.10), 0.0)
+		var px := gx + sx * 6.55
+		# Main cream stucco concrete pillar shaft (x in [16.95, 17.95] & [30.05, 31.05], z in [-254.55, -253.45])
+		WorldBuilderUtils.add_box(_buildings_root, Vector3(px, GROUND_Y + 3.15, -254.0), Vector3(0.96, 6.30, 1.06), m_cream, false, true)
+		_add_combined_box_collider(Vector3(px, GROUND_Y + 3.20, -254.0), Vector3(1.00, 6.40, 1.10), 0.0)
 		# Stone-clad base plinth, mid stone banding & stepped capital
 		_st_box(st_details, Vector3(px, GROUND_Y + 0.55, -254.0), Vector3(1.18, 1.10, 1.28), c_stone)
 		_st_box(st_details, Vector3(px, GROUND_Y + 1.15, -254.0), Vector3(1.24, 0.12, 1.34), c_stone_dark)
-		_st_box(st_details, Vector3(px, GROUND_Y + 2.65, -254.0), Vector3(1.06, 0.14, 1.16), c_stone)
-		_st_box(st_details, Vector3(px, GROUND_Y + 4.25, -254.0), Vector3(1.22, 0.24, 1.32), c_stone)
-		_st_box(st_details, Vector3(px, GROUND_Y + 5.28, -254.0), Vector3(1.30, 0.24, 1.40), c_gold)
+		_st_box(st_details, Vector3(px, GROUND_Y + 3.10, -254.0), Vector3(1.06, 0.14, 1.16), c_stone)
+		_st_box(st_details, Vector3(px, GROUND_Y + 5.56, -254.0), Vector3(1.22, 0.24, 1.32), c_stone)
+		_st_box(st_details, Vector3(px, GROUND_Y + 6.58, -254.0), Vector3(1.30, 0.24, 1.40), c_gold)
 
-		# Gate control/barrier stanchion box tucked cleanly 1.15m North of archway lintel (x = +-5.82, z = -255.15)
-		var bx := sx * 5.82
-		_st_box(st_details, Vector3(bx, GROUND_Y + 0.68, -255.15), Vector3(0.32, 1.36, 0.44), c_steel_dark)
-		_st_box(st_details, Vector3(bx, GROUND_Y + 1.38, -255.15), Vector3(0.36, 0.08, 0.48), c_gold)
+		# Gate control/barrier stanchion box tucked cleanly 1.20m North of archway lintel (x = gx +- 5.82, z = BARRIER_PIVOT_Z)
+		var bx := gx + sx * 5.82
+		_st_box(st_details, Vector3(bx, GROUND_Y + 0.62, BARRIER_PIVOT_Z), Vector3(0.32, 1.24, 0.44), c_steel_dark)
+		_st_box(st_details, Vector3(bx, GROUND_Y + 1.26, BARRIER_PIVOT_Z), Vector3(0.36, 0.08, 0.48), c_gold)
 		# Yellow-black chevron warning band on control box
-		_st_box(st_details, Vector3(bx, GROUND_Y + 0.34, -254.92), Vector3(0.28, 0.26, 0.03), Color(0.92, 0.74, 0.14))
+		_st_box(st_details, Vector3(bx, GROUND_Y + 0.34, BARRIER_PIVOT_Z + 0.23), Vector3(0.28, 0.26, 0.03), Color(0.92, 0.74, 0.14))
 
-	# Overhead crimson & gold monumental lintel beam (bottom clearance = 4.32m, top = 5.40m!)
-	_st_box(st_details, Vector3(0.0, GROUND_Y + 4.86, -254.0), Vector3(14.80, 1.08, 0.92), c_crimson)
-	_st_box(st_details, Vector3(0.0, GROUND_Y + 5.42, -254.0), Vector3(15.20, 0.16, 1.12), c_gold)
-	_st_box(st_details, Vector3(0.0, GROUND_Y + 4.30, -254.0), Vector3(15.20, 0.14, 1.06), c_gold)
+	# Overhead crimson & gold monumental lintel beam (bottom clearance = 5.64m, top = 6.72m!)
+	_st_box(st_details, Vector3(gx, GROUND_Y + 6.18, -254.0), Vector3(14.80, 1.08, 0.92), c_crimson)
+	_st_box(st_details, Vector3(gx, GROUND_Y + 6.74, -254.0), Vector3(15.20, 0.16, 1.12), c_gold)
+	_st_box(st_details, Vector3(gx, GROUND_Y + 5.64, -254.0), Vector3(15.20, 0.14, 1.06), c_gold)
 	# Central golden emblem crest atop archway
-	_st_box(st_details, Vector3(0.0, GROUND_Y + 5.72, -254.0), Vector3(2.40, 0.48, 0.56), c_crimson)
-	_st_box(st_details, Vector3(0.0, GROUND_Y + 5.98, -254.0), Vector3(2.56, 0.08, 0.64), c_gold)
-	_st_star5(st_details, Vector3(0.0, GROUND_Y + 5.72, -253.70), 0.20, 0.08, Vector3.BACK, c_gold)
+	_st_box(st_details, Vector3(gx, GROUND_Y + 7.04, -254.0), Vector3(2.40, 0.48, 0.56), c_crimson)
+	_st_box(st_details, Vector3(gx, GROUND_Y + 7.30, -254.0), Vector3(2.56, 0.08, 0.64), c_gold)
+	_st_star5(st_details, Vector3(gx, GROUND_Y + 7.04, -253.70), 0.20, 0.08, Vector3.BACK, c_gold)
 
 	# Crisp Gold Signboard Text facing South toward Dai lo Truong Sa (1 DC, outline_size=0!)
 	var gate_label := Label3D.new()
 	gate_label.name = "GateArchSignLabel"
 	gate_label.text = "SÂN BAY TRƯỜNG SA · KHU VỰC QUÂN SỰ"
-	gate_label.position = Vector3(0.0, GROUND_Y + 4.86, -253.50)
+	gate_label.position = Vector3(gx, GROUND_Y + 6.18, -253.50)
 	gate_label.font_size = 64
 	gate_label.pixel_size = 0.0082
 	gate_label.outline_size = 0
@@ -778,21 +786,21 @@ func _build_main_gate_and_guardhouse(st_details: SurfaceTool) -> void:
 	gate_label.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(gate_label)
 
-	# ---- B. 2 Automated Red-White Barrier Arms (1 MultiMeshInstance3D = 1 DC!) ----
+	# ---- B. 2 Automated Red-White Barrier Arms (4.80m each, 1 MultiMeshInstance3D = 1 DC!) ----
 	_left_barrier_pivot = Node3D.new()
 	_left_barrier_pivot.name = "LeftBarrierPivot"
-	_left_barrier_pivot.position = Vector3(-5.70, GROUND_Y + 1.02, -255.15)
+	_left_barrier_pivot.position = Vector3(gx - BARRIER_HALF_SPAN, BARRIER_PIVOT_Y, BARRIER_PIVOT_Z)
 	add_child(_left_barrier_pivot)
 
 	_right_barrier_pivot = Node3D.new()
 	_right_barrier_pivot.name = "RightBarrierPivot"
-	_right_barrier_pivot.position = Vector3(5.70, GROUND_Y + 1.02, -255.15)
+	_right_barrier_pivot.position = Vector3(gx + BARRIER_HALF_SPAN, BARRIER_PIVOT_Y, BARRIER_PIVOT_Z)
 	add_child(_right_barrier_pivot)
 
-	var barrier_mesh := _build_barrier_arm_mesh(5.55)
+	var barrier_mesh := _build_barrier_arm_mesh(BARRIER_ARM_LEN)
 	var barrier_xforms: Array[Transform3D] = [
-		Transform3D(Basis.IDENTITY, Vector3(-5.70, GROUND_Y + 1.02, -255.15)),
-		Transform3D(Basis(Vector3.UP, PI), Vector3(5.70, GROUND_Y + 1.02, -255.15)),
+		Transform3D(Basis.IDENTITY, Vector3(gx - BARRIER_HALF_SPAN, BARRIER_PIVOT_Y, BARRIER_PIVOT_Z)),
+		Transform3D(Basis(Vector3.UP, PI), Vector3(gx + BARRIER_HALF_SPAN, BARRIER_PIVOT_Y, BARRIER_PIVOT_Z)),
 	]
 	_barriers_mm = WorldBuilderUtils.create_multimesh(self, "GateBarriersMultiMesh", barrier_mesh, barrier_xforms, false, 0.0)
 
@@ -806,13 +814,13 @@ func _build_main_gate_and_guardhouse(st_details: SurfaceTool) -> void:
 	var led_mi := MeshInstance3D.new()
 	led_mi.name = "GateSignalLED"
 	led_mi.mesh = led_sm
-	led_mi.position = Vector3(5.82, GROUND_Y + 1.54, -255.00)
+	led_mi.position = Vector3(gx + 5.82, GROUND_Y + 1.42, BARRIER_PIVOT_Z + 0.12)
 	led_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(led_mi)
 
-	# ---- C. Guardhouse ("Choi gac Ve Binh") at (8.5, 2.52, -256.2) ----
-	# Footprint x in [7.0, 10.0], z in [-257.6, -254.8] -> clears Guard NPC (7.2, -252.6) & Fuel Truck (z=-261)!
-	var gh := Vector3(8.5, GROUND_Y, -256.2)
+	# ---- C. Guardhouse ("Choi gac Ve Binh") at (32.5, 2.52, -256.2) ----
+	# Footprint x in [31.0, 34.0], z in [-257.6, -254.8] -> clears Guard NPC (31.2, -252.6), East Pillar & Fuel Truck (z=-261)!
+	var gh := Vector3(32.5, GROUND_Y, -256.2)
 	WorldBuilderUtils.add_box(_buildings_root, gh + Vector3(0.0, 1.40, 0.0), Vector3(3.0, 2.80, 2.8), m_cream, false, true)
 	_add_combined_box_collider(gh + Vector3(0.0, 1.40, 0.0), Vector3(3.0, 2.80, 2.8), 0.0)
 	_add_hip_roof_clean(_buildings_root, gh + Vector3(0.0, 2.80, 0.0), 3.0, 2.8, 0.92, 0.52, m_roof, st_details)

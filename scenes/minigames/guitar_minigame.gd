@@ -344,6 +344,8 @@ var _stage_cam: Camera3D = null
 var _stage_fill_light: OmniLight3D = null
 var _stage_glow_mat: StandardMaterial3D = null
 var _audience_entries: Array[Dictionary] = []
+var _hidden_stage_npcs: Array[Node3D] = []
+var _hidden_stage_npcs_vis: Array[bool] = []
 
 # Pure-GDScript Karplus-Strong Audio Bank
 var _wav_chords: Array[AudioStreamWAV] = []
@@ -1232,6 +1234,7 @@ func _spawn_stage_audience() -> void:
 	_audience_entries.clear()
 
 	# Collect positions of any real IslandNPCs already staged inside library_hall so we never double-seat!
+	# Also temporarily hide lib_guitar (or any performer standing on the stage spot) during Commander's performance!
 	var existing_positions: Array[Vector3] = []
 	var seated_in_front_rows := 0
 	var tree := get_tree()
@@ -1240,7 +1243,14 @@ func _spawn_stage_audience() -> void:
 			if npc == null or not is_instance_valid(npc) or not (npc is Node3D):
 				continue
 			if bool(npc.get("_staged_indoors")):
-				var np := (npc as Node3D).global_position
+				var n3 := npc as Node3D
+				var np := n3.global_position
+				var nid := str(npc.get("npc_id"))
+				if nid == "lib_guitar" or np.distance_to(_stage_world_pos) < 1.85:
+					_hidden_stage_npcs.append(n3)
+					_hidden_stage_npcs_vis.append(n3.visible)
+					n3.visible = false
+					continue
 				if np.distance_to(_stage_world_pos) < 12.0:
 					existing_positions.append(np)
 					var rel := np - _room_origin
@@ -1298,6 +1308,12 @@ func _spawn_stage_audience() -> void:
 
 
 func _teardown_stage_3d() -> void:
+	for i in range(_hidden_stage_npcs.size()):
+		var n3 := _hidden_stage_npcs[i]
+		if n3 != null and is_instance_valid(n3):
+			n3.visible = _hidden_stage_npcs_vis[i] if i < _hidden_stage_npcs_vis.size() else true
+	_hidden_stage_npcs.clear()
+	_hidden_stage_npcs_vis.clear()
 	_audience_entries.clear()
 	_stage_cam = null
 	_stage_fill_light = null

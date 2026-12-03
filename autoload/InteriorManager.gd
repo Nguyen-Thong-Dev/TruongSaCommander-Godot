@@ -265,6 +265,7 @@ var _saved_outdoor_environment: Environment = null
 var _outdoor_sun: DirectionalLight3D = null
 var _saved_outdoor_sun_cull_mask: int = 1048575
 var _saved_outdoor_sun_shadow: bool = true
+var _saved_cam_cull_mask: int = 1048575
 var _stage_node: Node3D = null
 
 var _standard_isolation_active: bool = false
@@ -675,6 +676,8 @@ func _apply_live_layer_isolation(active: bool, room: Node3D) -> void:
 				_set_visual_layers_recursive(avatar_root, 2)
 			var cam := _find_player_camera()
 			if cam != null:
+				if not _live_layer_isolation_active:
+					_saved_cam_cull_mask = cam.cull_mask
 				cam.cull_mask = 2
 				var cam_env: Environment = null
 				if room != null and is_instance_valid(room) and room.has_method("get_camera_environment"):
@@ -698,7 +701,7 @@ func _apply_live_layer_isolation(active: bool, room: Node3D) -> void:
 		if _player != null and is_instance_valid(_player):
 			var cam := _find_player_camera()
 			if cam != null:
-				cam.cull_mask = 1
+				cam.cull_mask = _saved_cam_cull_mask
 				cam.environment = null
 			var avatar_root := _player.get_node_or_null("AvatarRoot")
 			if avatar_root != null:

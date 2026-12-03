@@ -283,12 +283,11 @@ func _ready() -> void:
 		sync_student_outfit_and_backpack(GameState.time_of_day)
 
 	# V3.0 Wave 4: Pre-attach hidden 3D umbrella or military olive rain poncho once at spawn (0 runtime allocs!)
-	_uses_rain_poncho = is_military or faction_group in ["military", "marine", "radar", "aviation", "sub_crew", "uav"]
+	# Weather changes are dispatched once centrally by LivingIslandAI._on_weather_changed (no duplicate signal!).
+	_uses_rain_poncho = is_military or faction_group in ["military", "marine", "radar", "aviation", "sub_crew", "uav", "airfield_guard", "uav_battalion"]
 	_umbrella_color_idx = absi(npc_id.hash()) % HumanoidRigHelper.UMBRELLA_COLORS.size()
 	HumanoidRigHelper.prebuild_weather_gear(_rig, _umbrella_color_idx, _uses_rain_poncho)
 	_apply_npc_visibility_range(_visual_root, 165.0)
-	if GameState != null and not GameState.weather_changed.is_connected(_on_weather_changed):
-		GameState.weather_changed.connect(_on_weather_changed)
 	if GameState != null and (GameState.weather == "rain" or GameState.weather == "storm"):
 		on_weather_changed(GameState.weather, true)
 
@@ -301,8 +300,7 @@ func _ready() -> void:
 
 
 func _exit_tree() -> void:
-	if GameState != null and GameState.weather_changed.is_connected(_on_weather_changed):
-		GameState.weather_changed.disconnect(_on_weather_changed)
+	pass
 
 
 func _apply_npc_visibility_range(node: Node, max_dist: float) -> void:
@@ -322,6 +320,12 @@ func _apply_npc_visibility_range(node: Node, max_dist: float) -> void:
 
 func _on_weather_changed(weather_name: String) -> void:
 	on_weather_changed(weather_name, false)
+
+
+func is_physically_outdoors() -> bool:
+	if _staged_indoors or _indoor_state == 2 or goal_mode == "offshore":
+		return false
+	return _visual_root != null and _visual_root.visible
 
 
 func is_fixed_guard_post() -> bool:
@@ -401,6 +405,11 @@ func _tick_weather_gear(delta: float) -> void:
 			_set_active_weather_gear("none")
 		return
 	var is_rainy := GameState != null and (GameState.weather == "rain" or GameState.weather == "storm")
+	if is_rainy and is_fixed_guard_post() and _weather_shelter_active:
+		_weather_shelter_active = false
+		_weather_speed_mult = 1.0
+		if _nav_agent != null and _indoor_state == 0:
+			_nav_agent.target_position = goal_pos
 	var desired := ("poncho" if _uses_rain_poncho else "umbrella") if is_rainy else "none"
 	if desired != _weather_want_gear:
 		on_weather_changed(GameState.weather if GameState != null else "calm", false)
@@ -465,6 +474,8 @@ func configure_profile(profile: Dictionary, player_ref: Node3D, seed_val: int) -
 func set_schedule_goal(goal: Dictionary, immediate_snap: bool = false) -> void:
 	var prev_mode := goal_mode
 	var prev_indoor_state := _indoor_state
+	var prev_building_id := goal_building_id
+	var prev_door_pos := _last_door_pos
 
 	goal_mode = str(goal.get("mode", "outdoor_spot"))
 	goal_building_id = str(goal.get("building_id", ""))
@@ -528,17 +539,22 @@ func set_schedule_goal(goal: Dictionary, immediate_snap: bool = false) -> void:
 	# REAL DOOR-WALKING TRANSITIONS (ZERO MID-AIR VANISHING OR POP-IN!)
 	if goal_mode == "indoor":
 		_last_door_pos = goal_pos
-		if prev_indoor_state == 2 or prev_mode == "offshore" or InteriorManager.is_inside_interior:
-			# Already indoors or player isn't watching outdoors -> directly inside
+		var same_building := (not prev_building_id.is_empty() and prev_building_id == goal_building_id)
+		if (prev_indoor_state == 2 and same_building) or prev_mode == "offshore" or InteriorManager.is_inside_interior:
+			# Already inside THIS same building or player isn't watching outdoors -> directly inside
 			_indoor_state = 2
 			global_position = goal_pos
 			velocity = Vector3.ZERO
 			_apply_context_visibility(false)
 		else:
-			# Physically walk across the island via NavMesh all the way to the building's exterior door!
+			# Switching from a DIFFERENT building (e.g., 11:30 students leaving school -> civilian_house_1..6):
+			# step out of the old building's exterior door first and walk outdoors across the island!
+			if prev_indoor_state == 2 and prev_door_pos.length_squared() > 1.0:
+				global_position = _snap_to_navmesh(prev_door_pos)
+				velocity = Vector3.ZERO
 			_indoor_state = 1
 			_door_pause_timer = 0.0
-			_door_walk_timeout = 36.0
+			_door_walk_timeout = 55.0
 			if _nav_agent != null:
 				_nav_agent.max_speed = maxf(goal_move_speed, 2.2)
 				_nav_agent.target_position = goal_pos
@@ -549,8 +565,8 @@ func set_schedule_goal(goal: Dictionary, immediate_snap: bool = false) -> void:
 		_apply_context_visibility(false)
 	else:
 		# Transitioning BACK outdoors -> spawn cleanly right at the building's exterior door and walk out!
-		if prev_indoor_state == 2 and _last_door_pos.length_squared() > 1.0:
-			global_position = _snap_to_navmesh(_last_door_pos)
+		if prev_indoor_state == 2 and prev_door_pos.length_squared() > 1.0:
+			global_position = _snap_to_navmesh(prev_door_pos)
 			velocity = Vector3.ZERO
 		_indoor_state = 0
 		_door_pause_timer = 0.0
@@ -558,6 +574,12 @@ func set_schedule_goal(goal: Dictionary, immediate_snap: bool = false) -> void:
 			_nav_agent.max_speed = maxf(goal_move_speed, 1.8)
 			_nav_agent.target_position = goal_pos
 		_apply_context_visibility(false)
+	# If a soldier rotates onto a fixed guard post during rain, immediately release shelter override so they stand post in rain poncho!
+	if is_fixed_guard_post() and _weather_shelter_active:
+		_weather_shelter_active = false
+		_weather_speed_mult = 1.0
+		if _nav_agent != null and _indoor_state == 0:
+			_nav_agent.target_position = goal_pos
 	if is_child:
 		sync_student_outfit_and_backpack(GameState.time_of_day)
 

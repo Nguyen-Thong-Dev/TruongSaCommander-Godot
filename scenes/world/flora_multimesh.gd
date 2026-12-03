@@ -761,6 +761,9 @@ func _is_clear_for_tree(wx: float, wz: float) -> bool:
 		return false
 	if wx > -190.0 and wx < 190.0 and wz > -360.0 and wz < -246.0:
 		return false
+	# Keep relocated Airfield Main Gate approach avenue (center x=+24, z in [-256, -229]) clear of trees!
+	if wx >= 14.5 and wx <= 33.5 and wz >= -256.0 and wz <= -229.0:
+		return false
 	# Keep main E-W avenue z in [-202, -190], East Bypass Road, Chief's House walkway & Town lanes clear
 	if absf(wz - (-196.0)) < 6.5 and wx > -230.0 and wx < 155.0:
 		return false
@@ -856,8 +859,8 @@ func _is_clear_for_grass(wx: float, wz: float) -> bool:
 	# Walkway to Commander Residence (x in [57, 107], z in [-128, -121])
 	if wx >= 56.5 and wx <= 108.5 and wz >= -129.0 and wz <= -120.0:
 		return false
-	# Plaza-to-Airfield N-S connector & Harbor Causeway entries
-	if wx >= -11.0 and wx <= 11.0 and wz >= -255.5 and wz <= -231.5:
+	# Plaza-to-Airfield N-S connector (relocated to center x=+24.0!) & Harbor Causeway entries
+	if wx >= 16.5 and wx <= 31.5 and wz >= -255.5 and wz <= -231.5:
 		return false
 	if wx >= 5.0 and wx <= 23.0 and wz >= -110.0:
 		return false

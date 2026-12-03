@@ -104,8 +104,8 @@ var _stand_ray_query: PhysicsRayQueryParameters3D = null
 func _ready() -> void:
 	_build_orbit_camera_rig()
 	_stand_capsule = CapsuleShape3D.new()
-	_stand_capsule.radius = 0.28
-	_stand_capsule.height = 1.48
+	_stand_capsule.radius = 0.36
+	_stand_capsule.height = 1.76
 	_stand_shape_query = PhysicsShapeQueryParameters3D.new()
 	_stand_shape_query.shape = _stand_capsule
 	_stand_shape_query.collision_mask = 1
@@ -217,6 +217,24 @@ func _find_nearest_outdoor_seat(player_pos: Vector3) -> Dictionary:
 	return best_seat
 
 
+func _find_npc_occupying_seat(seat_pos: Vector3, radius: float = 0.75) -> Node3D:
+	var tree := get_tree()
+	if tree == null:
+		return null
+	var r2 := radius * radius
+	for npc in tree.get_nodes_in_group("island_npcs"):
+		if npc == null or not is_instance_valid(npc) or not (npc is Node3D):
+			continue
+		if not bool(npc.get("_staged_indoors")):
+			continue
+		var n3 := npc as Node3D
+		var dx := n3.global_position.x - seat_pos.x
+		var dz := n3.global_position.z - seat_pos.z
+		if (dx * dx + dz * dz) < r2:
+			return n3
+	return null
+
+
 func _find_nearest_indoor_seat(player_pos: Vector3) -> Dictionary:
 	if InteriorManager == null or not InteriorManager.is_in_interior():
 		return {}
@@ -229,9 +247,11 @@ func _find_nearest_indoor_seat(player_pos: Vector3) -> Dictionary:
 
 	var allowed_slots: Dictionary = INDOOR_SEAT_CATALOG[bid]
 	var slots: Array = room.call("get_activity_slots")
-	var best_seat: Dictionary = {}
+	var best_free_seat: Dictionary = {}
+	var best_free_d2 := INF
+	var best_occ_seat: Dictionary = {}
+	var best_occ_d2 := INF
 	var max_r2 := DETECT_HORIZ_RADIUS * DETECT_HORIZ_RADIUS
-	var best_d2 := INF
 
 	for i in range(slots.size()):
 		var entry: Dictionary = slots[i]
@@ -257,13 +277,13 @@ func _find_nearest_indoor_seat(player_pos: Vector3) -> Dictionary:
 		var dx := player_pos.x - seat_pos.x
 		var dz := player_pos.z - seat_pos.z
 		var d2 := dx * dx + dz * dz
-		if d2 <= max_r2 and d2 < best_d2:
-			best_d2 = d2
+		if d2 <= max_r2:
 			var slot_h := float(entry.get("seat_height", float(spec["seat_height"])))
 			if slot_h <= 0.05:
 				slot_h = float(spec["seat_height"])
 			var seat_name := str(spec["seat_name"])
-			best_seat = {
+			var occ_npc := _find_npc_occupying_seat(seat_pos, 0.75) if bid == "town_cafe" else null
+			var cand := {
 				"node": marker,
 				"building_id": bid,
 				"slot_name": sname,
@@ -279,7 +299,15 @@ func _find_nearest_indoor_seat(player_pos: Vector3) -> Dictionary:
 				"is_indoor": true,
 				"dist_sq": d2,
 			}
-	return best_seat
+			if occ_npc == null:
+				if d2 < best_free_d2:
+					best_free_d2 = d2
+					best_free_seat = cand
+			else:
+				if d2 < best_occ_d2:
+					best_occ_d2 = d2
+					best_occ_seat = cand
+	return best_free_seat if not best_free_seat.is_empty() else best_occ_seat
 
 
 func sit_on_anchor(seat_data: Dictionary) -> bool:
@@ -309,6 +337,15 @@ func sit_on_anchor(seat_data: Dictionary) -> bool:
 			_blend_start_xform = _prev_camera.global_transform
 		else:
 			_blend_start_xform = Transform3D(Basis(Vector3.UP, seat_yaw), seat_pos + Vector3(0.0, 1.5, 0.0))
+
+	if is_indoor and str(seat_data.get("building_id", "")) == "town_cafe":
+		# If a resident is seated at this cafe stool (< 0.75m), politely invite them to the opposite stool!
+		var occ_npc := _find_npc_occupying_seat(seat_pos, 0.75)
+		if occ_npc != null:
+			var opp_pos := seat_pos + Vector3(0.0, 0.0, -1.36)
+			occ_npc.global_position = opp_pos
+			occ_npc.rotation.y = PI
+			occ_npc.set("_indoor_slot_yaw", PI)
 
 	if _player.has_method("enter_sit_chill"):
 		_player.call("enter_sit_chill", seat_pos, seat_yaw, seat_height, activity, prop_id)
@@ -419,11 +456,11 @@ func _compute_safe_stand_pos() -> Vector3:
 			continue
 		var ground_y: float = (floor_hit["position"] as Vector3).y
 		var ground_n: Vector3 = floor_hit.get("normal", Vector3.UP)
-		if ground_n.y < 0.72 or absf(ground_y - seat_pos.y) > 0.65:
+		if ground_n.y < 0.72 or absf(ground_y - seat_pos.y) > 0.32:
 			continue
 
-		# 2. Confirm capsule clearance above floor (no desk/table/wall overlap!)
-		var check_center := Vector3(cand.x, ground_y + 0.96, cand.z)
+		# 2. Confirm full PlayerCommander capsule clearance (r=0.36, h=1.76) above floor (no desk/table/wall overlap!)
+		var check_center := Vector3(cand.x, ground_y + 0.92, cand.z)
 		_stand_shape_query.transform = Transform3D(Basis.IDENTITY, check_center)
 		var hits := space.intersect_shape(_stand_shape_query, 1)
 		if hits.is_empty():

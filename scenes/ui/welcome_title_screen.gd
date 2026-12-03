@@ -129,7 +129,7 @@ func _build_ui() -> void:
 
 	# Footer badge
 	var footer := Label.new()
-	footer.text = "v3.0.0 · 61 NPC 24h · Mini-Game Câu Cá, Bóng Chuyền & Guitar"
+	footer.text = "v3.1.0 · 75 NPC 24h · Mini-Game Câu Cá, Bóng Chuyền & Guitar"
 	footer.add_theme_font_size_override("font_size", 11)
 	footer.add_theme_color_override("font_color", Color(0.62, 0.74, 0.86, 0.88))
 	footer.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER

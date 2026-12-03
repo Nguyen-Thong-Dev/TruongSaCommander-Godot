@@ -192,7 +192,7 @@ var trophies_log: Array[Dictionary] = [
 		"detail": "Những lá thư đầy yêu thương từ gia đình, học sinh cả nước và Bộ Tư lệnh Vùng 4 Hải Quân gửi ra qua Bưu cục Cảng Đất Liền.",
 	},
 	{
-		"category": "Nhật ký Thủ Trưởng",
+		"category": "Nhật Ký Thủ Trưởng",
 		"title": "Sổ Trực Ban & Ghi Chép Hải Trình",
 		"detail": "Ngày 1: Kiểm tra SSCĐ hai trận địa S-400 & Bastion-P, thăm bà con thị trấn, tiếp tế nước ngọt Âu tàu và chuẩn bị chuyến bay thăm Nhà Giàn DK1/15.",
 	},

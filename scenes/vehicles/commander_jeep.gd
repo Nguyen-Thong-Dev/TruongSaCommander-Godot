@@ -71,16 +71,17 @@ const CHAUFFEUR_DESTINATIONS: Array[Dictionary] = [
 	{"id": "hq", "short": "🎖️ Đài Chỉ Huy", "name": "Đài Chỉ Huy", "pos": Vector3(12.0, 2.52, -196.0)},
 	{"id": "airfield", "short": "✈️ Sân Bay", "name": "Sân Bay / UAV", "pos": Vector3(24.0, 2.52, -261.0)},
 	{"id": "town", "short": "🏥 Thị Trấn", "name": "Bệnh Xá / Thị Trấn", "pos": Vector3(-142.0, 2.48, -172.0)},
-	{"id": "pier", "short": "⚓ Cầu Cảng", "name": "Cầu Cảng SSN-189", "pos": Vector3(42.0, 2.85, -2.0)},
+	{"id": "pier", "short": "⚓ Cầu Cảng", "name": "Đầu Cầu Cảng Quân Sự", "pos": Vector3(14.0, 2.52, -72.0)},
 	{"id": "lock", "short": "🐟 Âu Tàu", "name": "Âu Tàu", "pos": Vector3(-174.0, 2.48, -146.0)},
 ]
 
 # Verified obstacle-free arterial road nodes for fallback routing if NavMesh path unavailable
+# Routes cleanly THROUGH relocated Airfield Main Gate (24.0, 2.52, -254.0) -> Airfield Apron -> UAV Battalion!
 const ROAD_GRAPH_NODES: Array[Vector3] = [
 	Vector3(106.0, 2.65, -135.0),  # 0: Commander Residence Driveway
 	Vector3( 56.0, 2.52, -120.0),  # 1: Plaza SE Corner
 	Vector3( 14.0, 2.52, -114.0),  # 2: Plaza South / Causeway Gate
-	Vector3( 14.0, 2.52,  -62.0),  # 3: South Naval Causeway Mid
+	Vector3( 14.0, 2.52,  -72.0),  # 3: South Naval Causeway Pier Entrance (island_t = 1.03 <= 1.15)
 	Vector3( 14.0, 2.85,   -4.0),  # 4: Main Naval Pier Entry
 	Vector3( 42.0, 2.85,   -2.0),  # 5: Main Naval Pier SSN-189
 	Vector3( 24.0, 2.52, -196.0),  # 6: Plaza North-East / HQ Spine
@@ -89,15 +90,18 @@ const ROAD_GRAPH_NODES: Array[Vector3] = [
 	Vector3(-142.0, 2.48, -172.0), # 9: Town Medical Clinic Ave
 	Vector3(-142.0, 2.48, -146.0), # 10: Coastal Promenade East
 	Vector3(-174.0, 2.48, -146.0), # 11: Fishing Lock Promenade
-	Vector3( 24.0, 2.52, -232.0),  # 12: Plaza North Connector
-	Vector3( 24.0, 2.52, -261.0),  # 13: Airfield South Service Road
+	Vector3( 24.0, 2.52, -232.0),  # 12: Plaza North Airfield Approach
+	Vector3( 24.0, 2.52, -261.0),  # 13: Airfield South Service Road (inside gate)
 	Vector3( 56.0, 2.52, -152.0),  # 14: Plaza East Road
+	Vector3( 24.0, 2.52, -254.0),  # 15: Relocated Airfield Main Gate Center (x in [+18, +30])
+	Vector3(-84.0, 2.52, -261.0),  # 16: UAV Battalion Apron Stand
+	Vector3(-24.0, 2.52,  -72.0),  # 17: West Mainland Port Causeway Entrance (island_t = 1.01 <= 1.15)
 ]
 
 const ROAD_GRAPH_EDGES: Array[Array] = [
 	[0, 1], [0, 14], [1, 2], [1, 14], [2, 3], [3, 4], [4, 5],
-	[14, 6], [6, 7], [6, 12], [12, 13], [7, 8], [8, 9], [9, 10],
-	[10, 11], [10, 2], [7, 2],
+	[2, 17], [14, 6], [6, 7], [6, 12], [12, 15], [15, 13], [13, 16],
+	[7, 8], [8, 9], [9, 10], [10, 11], [10, 2], [7, 2],
 ]
 
 @export var interact_radius: float = 5.5
@@ -934,19 +938,33 @@ func _physics_process_orderly_ai(delta: float, fwd_dir: Vector3, fwd_speed: floa
 	if _ai_replan_timer > 0.0:
 		_ai_replan_timer = maxf(0.0, _ai_replan_timer - delta)
 
-	# 1. Live goal tracking & arrival checks
+	# 1. Live goal tracking, offshore safety abort & arrival checks
 	var goal_world := _ai_dest_pos
 	var stop_dist := CHAUFFEUR_ARRIVE_DIST
 	if _drive_mode == DriveMode.ORDERLY_SUMMON:
 		stop_dist = ORDERLY_SUMMON_STOP_DIST
-		if _summon_target_player != null and is_instance_valid(_summon_target_player):
-			goal_world = _summon_target_player.global_position
-			var moved_dx := goal_world.x - _ai_dest_pos.x
-			var moved_dz := goal_world.z - _ai_dest_pos.z
-			if (moved_dx * moved_dx + moved_dz * moved_dz) > 64.0 and _ai_replan_timer <= 0.0:
-				_ai_dest_pos = goal_world
-				_plan_route_to(_ai_dest_pos)
-				_ai_replan_timer = 1.5
+		if _summon_target_player == null or not is_instance_valid(_summon_target_player):
+			cancel_orderly()
+			return
+		var live_p := _summon_target_player.global_position
+		if _ocean_physics != null and _ocean_physics.has_method("get_normalized_island_t"):
+			var live_t := float(_ocean_physics.call("get_normalized_island_t", live_p.x, live_p.z))
+			if live_t > 1.75 or live_p.y < 2.0:
+				cancel_orderly()
+				orderly_announcement.emit("📞 Công vụ Hùng: 'Thủ Trưởng đã rời đảo ra biển, em tạm dừng đánh xe ạ!'")
+				return
+		var resolved_live := _resolve_orderly_land_target(live_p, true)
+		if not bool(resolved_live["valid"]):
+			cancel_orderly()
+			orderly_announcement.emit("📞 Công vụ Hùng: 'Thủ Trưởng đã rời khu vực đường bộ, em tạm dừng đánh xe ạ!'")
+			return
+		goal_world = resolved_live["pos"] as Vector3
+		var moved_dx := goal_world.x - _ai_dest_pos.x
+		var moved_dz := goal_world.z - _ai_dest_pos.z
+		if (moved_dx * moved_dx + moved_dz * moved_dz) > 64.0 and _ai_replan_timer <= 0.0:
+			_ai_dest_pos = goal_world
+			_plan_route_to(_ai_dest_pos)
+			_ai_replan_timer = 1.5
 
 	var dx_goal := goal_world.x - global_position.x
 	var dz_goal := goal_world.z - global_position.z
@@ -1133,7 +1151,10 @@ func _sense_ai_obstacles_and_npcs(fwd_dir: Vector3) -> void:
 		if n == null or not is_instance_valid(n) or not (n is Node3D):
 			continue
 		var n3 := n as Node3D
-		if not n3.visible:
+		if n3.has_method("is_physically_outdoors"):
+			if not bool(n3.call("is_physically_outdoors")):
+				continue
+		elif not n3.visible:
 			continue
 		var dx := n3.global_position.x - global_position.x
 		var dz := n3.global_position.z - global_position.z
@@ -1480,6 +1501,17 @@ func _reset_to_spawn() -> void:
 	brake = 65.0
 	steering = 0.0
 	_steer_current = 0.0
+	_summon_target_player = null
+	_ai_path = PackedVector3Array()
+	_ai_path_idx = 0
+	_ai_dest_idx = -1
+	_ai_dest_name = ""
+	_stuck_timer = 0.0
+	_recovery_timer = 0.0
+	if _is_controlled:
+		_set_drive_mode(DriveMode.CHAUFFEUR_IDLE if is_chauffeur_mode() else DriveMode.PLAYER_DRIVE)
+	else:
+		_set_drive_mode(DriveMode.PARKED)
 	global_position = RESET_POS
 	global_rotation = Vector3(0.0, SPAWN_YAW, 0.0)
 	_cam_rig_yaw = SPAWN_YAW
@@ -1577,21 +1609,51 @@ func _find_safe_disembark_position(prefer_passenger_side: bool = false) -> Vecto
 # ORDERLY CALL & CHAUFFEUR MODE PUBLIC API
 # ==============================================================================
 
+func _resolve_orderly_land_target(raw_pos: Vector3, check_live_height: bool) -> Dictionary:
+	if _ocean_physics == null or not _ocean_physics.has_method("get_normalized_island_t"):
+		return {"valid": true, "pos": raw_pos, "redirected": false}
+	var island_t := float(_ocean_physics.call("get_normalized_island_t", raw_pos.x, raw_pos.z))
+	if island_t > 1.75:
+		return {"valid": false, "pos": raw_pos, "redirected": false}
+	if check_live_height and raw_pos.y < 2.0:
+		return {"valid": false, "pos": raw_pos, "redirected": false}
+	if island_t <= 1.15:
+		return {"valid": true, "pos": raw_pos, "redirected": false}
+
+	# Player or target is on Naval Pier / East Dockyard / Mainland Port deck (island_t in (1.15, 1.75])!
+	if check_live_height and raw_pos.y < 2.2:
+		return {"valid": false, "pos": raw_pos, "redirected": false}
+
+	var entry_pos := Vector3(14.0, 2.52, -72.0) # South Naval Causeway pier entrance (island_t = 1.03)
+	if raw_pos.x < -8.0 and raw_pos.x >= -125.0:
+		entry_pos = Vector3(-24.0, 2.52, -72.0) # West Mainland Port Causeway entrance (island_t = 1.01)
+	elif raw_pos.x < -125.0:
+		entry_pos = Vector3(-174.0, 2.48, -146.0) # Fishing Lock promenade entrance (island_t = 0.72)
+
+	var world := get_world_3d()
+	if world != null and world.navigation_map.is_valid():
+		var snapped := NavigationServer3D.map_get_closest_point(world.navigation_map, entry_pos)
+		if snapped.distance_squared_to(entry_pos) < 144.0:
+			entry_pos = snapped
+	return {"valid": true, "pos": entry_pos, "redirected": true}
+
+
 func call_orderly_jeep(target_player: Node3D) -> bool:
 	if target_player == null or not is_instance_valid(target_player):
 		return false
 	if _is_controlled:
 		return false
 	var p := target_player.global_position
-	if _ocean_physics != null and _ocean_physics.has_method("get_normalized_island_t"):
-		var island_t := float(_ocean_physics.call("get_normalized_island_t", p.x, p.z))
-		if island_t > 1.25:
-			orderly_announcement.emit("📞 Công vụ Hùng: 'Báo cáo Thủ Trưởng, xe UAZ-469 chỉ di chuyển trên Đảo Trường Sa Lớn ạ!'")
-			return false
+	var resolved := _resolve_orderly_land_target(p, true)
+	if not bool(resolved["valid"]):
+		orderly_announcement.emit("📞 Công vụ Hùng: 'Báo cáo Thủ Trưởng, xe UAZ-469 chỉ di chuyển trên Đảo Trường Sa Lớn và đầu các Cầu Cảng ạ!'")
+		return false
+	var pickup_pos: Vector3 = resolved["pos"] as Vector3
+	var redirected_pier: bool = bool(resolved["redirected"])
 
 	_summon_target_player = target_player
-	_ai_dest_pos = p
-	_ai_dest_name = "Vị trí Thủ Trưởng"
+	_ai_dest_pos = pickup_pos
+	_ai_dest_name = "Đầu lối lên Cầu Cảng" if redirected_pier else "Vị trí Thủ Trưởng"
 	_ai_dest_idx = -1
 	_stuck_check_pos = global_position
 	_stuck_timer = 0.0
@@ -1604,18 +1666,24 @@ func call_orderly_jeep(target_player: Node3D) -> bool:
 	if AudioManager != null and AudioManager.has_method("play_ui_click"):
 		AudioManager.call("play_ui_click")
 
-	var dist := Vector2(p.x - global_position.x, p.z - global_position.z).length()
+	var dist := Vector2(pickup_pos.x - global_position.x, pickup_pos.z - global_position.z).length()
 	if dist <= ORDERLY_SUMMON_STOP_DIST + 0.35:
 		_set_drive_mode(DriveMode.ORDERLY_WAITING)
 		_update_lights_state(true)
 		orderly_arrived_for_pickup.emit()
-		orderly_announcement.emit("🚙 Xe công vụ đã tới nơi! [E] Tự Lái Xe · [G] Ngồi Ghế Phụ (Công Vụ Chở Đi)")
+		if redirected_pier:
+			orderly_announcement.emit("🚙 Xe công vụ đã đỗ chờ sẵn ở đầu lối lên Cầu Cảng! [E] Tự Lái Xe · [G] Ngồi Ghế Phụ")
+		else:
+			orderly_announcement.emit("🚙 Xe công vụ đã tới nơi! [E] Tự Lái Xe · [G] Ngồi Ghế Phụ (Công Vụ Chở Đi)")
 		return true
 
 	_set_drive_mode(DriveMode.ORDERLY_SUMMON)
 	_plan_route_to(_ai_dest_pos)
 	_update_lights_state(true)
-	orderly_announcement.emit("📞 Công vụ Hùng: 'Rõ thưa Thủ Trưởng! Em đánh xe UAZ-469 tới đón Thủ Trưởng ngay!'")
+	if redirected_pier:
+		orderly_announcement.emit("📞 Công vụ Hùng: 'Rõ thưa Thủ Trưởng! Em đánh xe UAZ-469 ra đỗ chờ ngay đầu lối lên Cầu Cảng ạ!'")
+	else:
+		orderly_announcement.emit("📞 Công vụ Hùng: 'Rõ thưa Thủ Trưởng! Em đánh xe UAZ-469 tới đón Thủ Trưởng ngay!'")
 	return true
 
 
@@ -1660,15 +1728,13 @@ func enter_chauffeur_mode(player: Node3D) -> void:
 	_set_drive_mode(DriveMode.CHAUFFEUR_IDLE)
 	_apply_active_camera()
 
-	# If GPS pin is already active on the island, Orderly drives there immediately!
+	# If GPS pin is already active on the island or pier, Orderly drives there immediately!
 	if GameState.gps_active:
 		var gpos := GameState.gps_target
-		var valid_island := true
-		if _ocean_physics != null and _ocean_physics.has_method("get_normalized_island_t"):
-			valid_island = float(_ocean_physics.call("get_normalized_island_t", gpos.x, gpos.z)) <= 1.25
-		if valid_island:
+		var resolved_gps := _resolve_orderly_land_target(gpos, false)
+		if bool(resolved_gps["valid"]):
 			var glabel := GameState.gps_label if not GameState.gps_label.is_empty() else "Điểm GPS đã ghim"
-			set_chauffeur_destination(gpos, glabel, -1)
+			set_chauffeur_destination(resolved_gps["pos"] as Vector3, glabel, -1)
 			return
 	orderly_announcement.emit("🚙 Công vụ Hùng: 'Mời Thủ Trưởng chọn điểm đến bên dưới hoặc ghim GPS trên bản đồ!'")
 
@@ -1676,11 +1742,11 @@ func enter_chauffeur_mode(player: Node3D) -> void:
 func set_chauffeur_destination(world_pos: Vector3, dest_name: String, dest_idx: int = -1) -> bool:
 	if not is_chauffeur_mode():
 		return false
-	if _ocean_physics != null and _ocean_physics.has_method("get_normalized_island_t"):
-		if float(_ocean_physics.call("get_normalized_island_t", world_pos.x, world_pos.z)) > 1.25:
-			orderly_announcement.emit("🚙 Công vụ Hùng: 'Điểm GPS ngoài đảo xa, em không thể lái xe ra biển thưa Thủ Trưởng!'")
-			return false
-	_ai_dest_pos = world_pos
+	var resolved := _resolve_orderly_land_target(world_pos, false)
+	if not bool(resolved["valid"]):
+		orderly_announcement.emit("🚙 Công vụ Hùng: 'Điểm GPS ngoài đảo xa, em không thể lái xe ra biển thưa Thủ Trưởng!'")
+		return false
+	_ai_dest_pos = resolved["pos"] as Vector3
 	_ai_dest_name = dest_name
 	_ai_dest_idx = dest_idx
 	_stuck_check_pos = global_position

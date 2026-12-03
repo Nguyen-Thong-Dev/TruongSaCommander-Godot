@@ -534,6 +534,8 @@ func _update_proximity_door_marker(player_pos: Vector3) -> void:
 
 
 func _on_interior_entered(building_id: String, _room_node: Node3D, _slots: Array) -> void:
+	if _commander_jeep != null and is_instance_valid(_commander_jeep):
+		_commander_jeep.cancel_orderly()
 	if _sit_chill != null and _sit_chill.is_sitting():
 		_sit_chill.stand_up(true)
 	_nearby_target = null
@@ -809,6 +811,8 @@ func _on_fast_travel_requested(world_pos: Vector3, yaw_rad: float, label: String
 	if InteriorManager.is_transitioning:
 		return
 	_stop_any_active_minigame()
+	if _commander_jeep != null and is_instance_valid(_commander_jeep):
+		_commander_jeep.cancel_orderly()
 	if _sit_chill != null and _sit_chill.is_sitting():
 		_sit_chill.stand_up(true)
 	if InteriorManager.is_inside_interior:
@@ -1124,11 +1128,12 @@ func _scan_nearby_interactables() -> void:
 		_hud.set_chauffeur_board_prompt("[G] 🎖️ Ngồi Ghế Phụ" if show_chauffeur_btn else "", show_chauffeur_btn)
 	_player.suppress_weather_hotkey_g = show_chauffeur_btn
 
-	# Compact 📞 Gọi Xe visibility (ONLY outdoors on foot on Trường Sa Lớn when not already boarding Jeep!)
+	# Compact 📞 Gọi Xe visibility (outdoors on foot on Trường Sa Lớn OR Naval Pier / Mainland Port decks!)
 	var show_call_jeep := false
 	var is_calling_jeep := false
 	if _commander_jeep != null and is_instance_valid(_commander_jeep) and _active_vehicle == null:
-		var on_island := OceanPhysics.get_normalized_island_t(player_pos.x, player_pos.z) <= 1.20
+		var island_t := OceanPhysics.get_normalized_island_t(player_pos.x, player_pos.z)
+		var on_island := (island_t <= 1.15) or (island_t <= 1.75 and player_pos.y >= 2.2)
 		if on_island:
 			var jdist := Vector2(player_pos.x - _commander_jeep.global_position.x, player_pos.z - _commander_jeep.global_position.z).length()
 			is_calling_jeep = _commander_jeep.is_orderly_summoning()
@@ -1324,6 +1329,8 @@ func _process_room_interact_result(res: Dictionary, action_id: String = "") -> v
 
 
 func _enter_vehicle(vehicle: Node) -> void:
+	if _commander_jeep != null and is_instance_valid(_commander_jeep):
+		_commander_jeep.cancel_orderly()
 	if _sit_chill != null and _sit_chill.is_sitting():
 		_sit_chill.stand_up(true)
 	_touch_move_cache = Vector2.ZERO
@@ -1471,7 +1478,7 @@ func _on_sit_chill_photo_requested() -> void:
 	_hud.trigger_photo_flash()
 
 	if img != null and not img.is_empty():
-		var shot_dir := "user://screenshots"
+		var shot_dir := GameState.PHOTOS_DIR
 		DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(shot_dir))
 		var fname := "chill_%d.png" % Time.get_ticks_msec()
 		var user_path := "%s/%s" % [shot_dir, fname]

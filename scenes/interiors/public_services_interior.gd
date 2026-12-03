@@ -1058,7 +1058,7 @@ func _build_library_hall() -> void:
 
 	_register_interactable("read_archive", "[E] 📖 Đọc Hồ Sơ Truyền Thống Trường Sa", Vector3(hw - 1.25, 1.15, 1.55), 2.9)
 	# Extra standing cultural hall slots + Event Duty Board + reading nook potted greenery
-	_register_activity_slot("bookshelf_browse", "read_book", Vector3(-6.45, 0.0, 0.85), PI * 0.5, 0.0)
+	_register_activity_slot("bookshelf_browse", "examine_med", Vector3(-6.45, 0.0, 0.85), PI * 0.5, 0.0)
 	_register_activity_slot("showcase_view", "idle", Vector3(hw - 1.75, 0.0, 1.55), -PI * 0.5, 0.0)
 	_build_duty_roster_board(Vector3(4.15, 2.08, hd - 0.05), PI, 1.95, 1.12, m_wood, m_white, m_velvet, m_gold)
 	InteriorVisualUtils.add_potted_plant(_room_root, Vector3(-6.75, 0.0, 4.95), 0.92)

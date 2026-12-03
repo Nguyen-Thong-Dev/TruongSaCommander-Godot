@@ -1360,9 +1360,10 @@ func _unhandled_key_input(event: InputEvent) -> void:
 		elif event.keycode == KEY_M or event.keycode == KEY_TAB:
 			if visible:
 				close_tablet()
-			else:
+				get_viewport().set_input_as_handled()
+			elif not GameState.modal_open:
 				tablet_toggle_requested.emit(0 if event.keycode == KEY_M else 1)
-			get_viewport().set_input_as_handled()
+				get_viewport().set_input_as_handled()
 
 
 func _apply_safe_area() -> void:

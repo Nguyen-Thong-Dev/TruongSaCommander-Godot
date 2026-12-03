@@ -263,8 +263,9 @@ func _build_plaza_and_roads() -> void:
 	# Walkway leading to Chief's House Reserved SE Coastal Plot edge (stops cleanly outside x=108)
 	WorldBuilderUtils.add_slab(self, 57.0, 107.0, -128.0, -121.0, ry, 0.10, m_conc, false)
 
-	# North-South connector from Plaza to Airfield Apron (abuts Apron at z=-255 cleanly)
-	WorldBuilderUtils.add_slab(self, -10.0, 10.0, -255.0, -232.0, ry_ns, 0.10, m_road, false)
+	# North-South asphalt approach from Plaza directly through relocated Airfield Main Gate (center x=+24.0, z=-254.0)!
+	# Uses ry (2.48m) strictly below red Jog Track (2.495m) for 0 Z-fighting!
+	WorldBuilderUtils.add_slab(self, 17.5, 30.5, -255.0, -232.0, ry, 0.10, m_road, false)
 
 	# South Causeway linking Plaza South (0, -108) out across lagoon to Main Naval Pier (x in [10, 26], z = -10)
 	var m_pier := WorldBuilderUtils.get_mat("pier_concrete")
@@ -1112,6 +1113,9 @@ func _build_airfield_and_jog_track() -> void:
 		while next_marker_dist <= total_len + seg_len and post_xforms.size() < 10:
 			var frac := (next_marker_dist - total_len) / maxf(seg_len, 0.01)
 			var pt := a.lerp(b, frac) + side_n * 2.4
+			# Shift any white distance marker post that lands in front of the old/new Airfield Gate approach cleanly to roadside!
+			if pt.y > -256.0 and pt.y < -244.0 and pt.x >= -12.0 and pt.x <= 36.0:
+				pt = Vector2(-14.0, -246.4)
 			post_xforms.append(Transform3D(Basis.IDENTITY, Vector3(pt.x, track_y + 0.55, pt.y)))
 			next_marker_dist += 100.0
 		total_len += seg_len

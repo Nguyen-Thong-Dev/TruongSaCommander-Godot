@@ -1017,7 +1017,7 @@ func set_tablet_open(is_open: bool) -> void:
 
 
 func open_photo_mode() -> void:
-	if GameState.title_screen_open or _tablet_open or is_modal_open():
+	if GameState.title_screen_open or _tablet_open or is_modal_open() or _minigame_hidden or GameState.modal_open:
 		return
 	_camera_mode_open = true
 	_cancel_active_touches()
@@ -1532,7 +1532,7 @@ func _unhandled_key_input(event: InputEvent) -> void:
 			elif is_modal_open():
 				close_modal()
 				get_viewport().set_input_as_handled()
-		elif event.keycode == KEY_P and not _tablet_open and not is_modal_open():
+		elif event.keycode == KEY_P and not _tablet_open and not is_modal_open() and (_camera_mode_open or (not _minigame_hidden and not GameState.modal_open)):
 			# Do NOT hijack KEY_P when piloting SSN-189 Submarine (KEY_P toggles Submarine Autopilot!)
 			if _hud_mode == "submarine" and not _camera_mode_open:
 				return

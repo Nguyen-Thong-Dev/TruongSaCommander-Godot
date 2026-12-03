@@ -295,6 +295,7 @@ func _get_time_phase(hr: float) -> String:
 
 
 func apply_schedule_for_hour(hr: float, immediate_snap: bool = false) -> void:
+	_last_time_hours = hr
 	_last_phase_key = _compute_schedule_key(hr)
 	var phase := _get_time_phase(hr)
 	var radar_shift := int(floor(hr / 8.0)) % 3
@@ -344,7 +345,7 @@ func _resolve_garrison_override(npc: IslandNPC, idx: int, hr: float, _radar_shif
 			elif grp == "military":
 				return _indoor("hq_command", "briefing_%d" % (1 + idx % 4), "type_console", "sit_talk", "clipboard", "clipboard", Vector3(0.0, 2.52, -204.5))
 			elif grp == "airfield_guard":
-				var gpos := Vector3(-7.2, 2.52, -252.6) if id == "gate_guard_1" else Vector3(7.2, 2.52, -252.6)
+				var gpos := Vector3(16.8, 2.52, -252.6) if id == "gate_guard_1" else Vector3(31.2, 2.52, -252.6)
 				return _outdoor(gpos, PI, "salute", "idle", "rifle", 0.0, "march")
 			elif grp == "uav_battalion":
 				if id == "uav_cmd_1":
@@ -358,7 +359,7 @@ func _resolve_garrison_override(npc: IslandNPC, idx: int, hr: float, _radar_shif
 		"flag_parade":
 			# Airfield Gate Guards maintain 24/7 security posts even during parade!
 			if grp == "airfield_guard":
-				var gpos_p := Vector3(-7.2, 2.52, -252.6) if id == "gate_guard_1" else Vector3(7.2, 2.52, -252.6)
+				var gpos_p := Vector3(16.8, 2.52, -252.6) if id == "gate_guard_1" else Vector3(31.2, 2.52, -252.6)
 				return _outdoor(gpos_p, PI, "salute", "salute", "rifle", 0.0, "march")
 			# All garrison & officers assemble in crisp ranks at Sovereignty Monument Plaza!
 			if npc.is_military:
@@ -585,11 +586,11 @@ func _resolve_goal_for_npc(npc: IslandNPC, idx: int, phase: String, radar_shift:
 			_:
 				return _indoor("submarine_interior", "sub_reactor_watch", "examine_med", "patrol_talk", "clipboard", "clipboard", Vector3(68.0, 2.52, -26.0))
 
-	# 0b. AIRFIELD MAIN GATE SECURITY GUARDS — 24/7 Armed Guards at (±7.2, 2.52, -252.6) facing South!
+	# 0b. AIRFIELD MAIN GATE SECURITY GUARDS — 24/7 Armed Guards at (16.8 & 31.2, 2.52, -252.6) facing South!
 	if grp == "airfield_guard":
 		var is_west := (id == "gate_guard_1")
-		var post_pos := Vector3(-7.2, 2.52, -252.6) if is_west else Vector3(7.2, 2.52, -252.6)
-		# Alternate slight patrol watch between shifts while keeping both gate posts anchored at (±7.2, 2.52, -252.6)
+		var post_pos := Vector3(16.8, 2.52, -252.6) if is_west else Vector3(31.2, 2.52, -252.6)
+		# Alternate slight patrol watch between shifts while keeping both gate posts anchored at (16.8 / 31.2, 2.52, -252.6)
 		var patrol_r := 0.95 if ((guard_shift == 0 and is_west) or (guard_shift == 1 and not is_west)) else 0.0
 		return _outdoor(post_pos, PI, "idle", "salute", "rifle", patrol_r, "march")
 

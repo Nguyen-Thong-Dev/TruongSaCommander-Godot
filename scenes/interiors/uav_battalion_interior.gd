@@ -780,8 +780,8 @@ func _build_tactical_airspace_map_table(
 	InteriorVisualUtils.add_box(sweep, Vector3(0.0, 0.02, -0.40), Vector3(0.07, 0.03, 0.07), m_amber, false, false)
 	_map_sweep_arm = sweep
 
-	# Standing slot on North side of Map Table facing South toward table (and clear of center waypoint 0.55!)
-	_register_slot("uav_map_table", "examine_med", Vector3(0.0, 0.0, 1.12), PI, 0.0)
+	# Standing slot on West flank of Map Table (x = -1.75) facing East toward table so 3D speech bubble NEVER occludes center Live Feed screen!
+	_register_slot("uav_map_table", "examine_med", Vector3(-1.75, 0.0, 1.95), -PI * 0.5, 0.0)
 	_register_interactable("uav_map_brief", "[E] 🗺️ Kiểm Tra Bản Đồ Không Phận Tiểu Đoàn UAV", Vector3(0.0, 1.05, 2.05), 2.55)
 
 
@@ -1011,22 +1011,28 @@ func _build_fullscreen_uav_overlay() -> void:
 func _apply_fs_safe_area() -> void:
 	if _fs_safe_root == null or not is_instance_valid(_fs_safe_root):
 		return
-	var win_sz := DisplayServer.window_get_size()
-	var safe := DisplayServer.get_display_safe_area()
 	var vp := get_viewport()
 	var vp_sz := vp.get_visible_rect().size if vp != null else Vector2(1280.0, 720.0)
-	if win_sz.x <= 0 or win_sz.y <= 0:
-		_fs_safe_root.offset_left = 0.0
-		_fs_safe_root.offset_top = 0.0
-		_fs_safe_root.offset_right = 0.0
-		_fs_safe_root.offset_bottom = 0.0
+	if vp_sz.x <= 0.0 or vp_sz.y <= 0.0:
 		return
-	var sx := vp_sz.x / float(win_sz.x)
-	var sy := vp_sz.y / float(win_sz.y)
-	_fs_safe_root.offset_left = float(safe.position.x) * sx
-	_fs_safe_root.offset_top = float(safe.position.y) * sy
-	_fs_safe_root.offset_right = -float(maxi(0, win_sz.x - (safe.position.x + safe.size.x))) * sx
-	_fs_safe_root.offset_bottom = -float(maxi(0, win_sz.y - (safe.position.y + safe.size.y))) * sy
+	var il := 0.0
+	var it := 0.0
+	var ir := 0.0
+	var ib := 0.0
+	if OS.has_feature("mobile"):
+		var ss := Vector2(DisplayServer.screen_get_size())
+		var safe := DisplayServer.get_display_safe_area()
+		if ss.x > 0.0 and ss.y > 0.0 and safe.size.x > 0 and safe.size.y > 0:
+			var sx := vp_sz.x / ss.x
+			var sy := vp_sz.y / ss.y
+			il = clampf(float(safe.position.x) * sx, 0.0, vp_sz.x * 0.22)
+			it = clampf(float(safe.position.y) * sy, 0.0, vp_sz.y * 0.22)
+			ir = clampf((ss.x - float(safe.end.x)) * sx, 0.0, vp_sz.x * 0.22)
+			ib = clampf((ss.y - float(safe.end.y)) * sy, 0.0, vp_sz.y * 0.22)
+	_fs_safe_root.offset_left = il
+	_fs_safe_root.offset_top = it
+	_fs_safe_root.offset_right = -ir
+	_fs_safe_root.offset_bottom = -ib
 
 
 func _open_fullscreen_uav() -> void:

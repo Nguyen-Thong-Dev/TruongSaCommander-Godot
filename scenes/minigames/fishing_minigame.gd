@@ -260,6 +260,7 @@ var _saved_player_yaw: float = 0.0
 var _saved_player_visible: bool = true
 var _saved_avatar_visible: bool = false
 var _saved_was_active: bool = true
+var _saved_modal_open: bool = false
 
 # Session summary counters
 var _session_elapsed: float = 0.0
@@ -452,6 +453,9 @@ func _ensure_sfx_ready() -> void:
 
 
 func _exit_tree() -> void:
+	var vp_exit := get_viewport()
+	if vp_exit != null and vp_exit.size_changed.is_connected(_apply_safe_area):
+		vp_exit.size_changed.disconnect(_apply_safe_area)
 	if _is_active:
 		stop_minigame()
 
@@ -576,8 +580,11 @@ func start_minigame(player: Node3D, context: Dictionary = {}) -> void:
 		avatar.visible = true
 		avatar.rotation = Vector3.ZERO
 	var gs_start := _gs()
-	if gs_start != null and gs_start.has_method("release_mouse_capture"):
-		gs_start.call("release_mouse_capture")
+	_saved_modal_open = bool(gs_start.get("modal_open")) if gs_start != null else false
+	if gs_start != null:
+		gs_start.set("modal_open", true)
+		if gs_start.has_method("release_mouse_capture"):
+			gs_start.call("release_mouse_capture")
 
 	# Reset session counters & state
 	_is_active = true
@@ -664,8 +671,10 @@ func stop_minigame() -> void:
 	_prev_camera = null
 	_player = null
 	var gs_stop := _gs()
-	if gs_stop != null and gs_stop.has_method("release_mouse_capture"):
-		gs_stop.call("release_mouse_capture")
+	if gs_stop != null:
+		gs_stop.set("modal_open", _saved_modal_open)
+		if gs_stop.has_method("release_mouse_capture"):
+			gs_stop.call("release_mouse_capture")
 
 	minigame_finished.emit(summary)
 
@@ -2432,9 +2441,10 @@ func _orient_bobber_on_wave(pos: Vector3, wx: float, wz: float, extra_tilt: floa
 	if _bobber_root == null:
 		return
 	_bobber_root.global_position = pos
+	# Project world wave normal into bobber's local frame (_fwd_dir = -Z, _right_dir = +X) so tilt is exact at any _sea_yaw (including PI)!
 	var n := _sample_ocean_normal(wx, wz)
-	var pitch := clampf(-n.z * 0.55 - extra_tilt, -0.75, 0.75)
-	var roll := clampf(n.x * 0.55, -0.55, 0.55)
+	var pitch := clampf(-n.dot(_fwd_dir) * 0.55 - extra_tilt, -0.75, 0.75)
+	var roll := clampf(-n.dot(_right_dir) * 0.55, -0.55, 0.55)
 	_bobber_root.rotation = Vector3(pitch, _sea_yaw, roll)
 
 

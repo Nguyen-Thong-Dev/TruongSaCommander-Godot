@@ -693,7 +693,7 @@ func _tick_serve_ready(dt: float) -> void:
 	# Gentle ball bounce bob in server's ready stance
 	var bob := absf(sin(_match_elapsed * 5.2)) * 0.24
 	_ball_pos = _court_center + OPPONENT_OFFSETS[1] + Vector3(-0.35, 1.35 + bob, 0.0)
-	_apply_ball_and_shadow_pos()
+	_apply_ball_and_shadow_pos(dt)
 
 	if _state_timer <= 0.0:
 		_serve_counter += 1
@@ -741,7 +741,7 @@ func _tick_opponent_to_teammate(dt: float) -> void:
 	if not _active_ai_jump_fired and _ball_u >= 0.66:
 		_active_ai_jump_fired = true
 		_trigger_ai_jump(_active_ai_target_idx)
-	_update_ball_parabolic_transform()
+	_update_ball_parabolic_transform(dt)
 	if _ball_u >= 1.0:
 		_play_court_hit_sfx(_ball_to, false)
 		# Teammate executes crisp high Chuyen Hai (Set) right into Thu Truong's spike zone!
@@ -772,7 +772,7 @@ func _start_incoming_player_window(from_pos: Vector3, is_teammate_set: bool, dur
 
 func _tick_player_window(dt: float) -> void:
 	_ball_u += dt / maxf(_ball_duration, 0.25)
-	_update_ball_parabolic_transform()
+	_update_ball_parabolic_transform(dt)
 	if _ball_u >= 1.0:
 		_miss_count += 1
 		var rpos := _timing_overlay.ring_center if _timing_overlay != null else Vector2(640.0, 360.0)
@@ -845,7 +845,7 @@ func _tick_ball_to_opponent(dt: float) -> void:
 	if not _active_ai_jump_fired and _ball_u >= 0.64:
 		_active_ai_jump_fired = true
 		_trigger_ai_jump(_active_ai_target_idx)
-	_update_ball_parabolic_transform()
+	_update_ball_parabolic_transform(dt)
 
 	if _ball_u >= 1.0:
 		_play_court_hit_sfx(_ball_to, false)
@@ -913,7 +913,7 @@ func _award_point(player_scored: bool, status_msg: String, with_spike_flight: bo
 
 func _tick_player_spike(dt: float) -> void:
 	_ball_u += dt / maxf(_ball_duration, 0.20)
-	_update_ball_parabolic_transform()
+	_update_ball_parabolic_transform(dt)
 	if _ball_u >= 1.0:
 		_play_court_hit_sfx(_ball_to, false)
 		_trail_active = false
@@ -986,7 +986,7 @@ func _tick_match_over(dt: float) -> void:
 	# Finish any active winning spike ball flight cleanly behind the Victory Modal!
 	if _ball_u < 1.0 and _trail_active:
 		_ball_u = minf(1.0, _ball_u + dt / maxf(_ball_duration, 0.25))
-		_update_ball_parabolic_transform()
+		_update_ball_parabolic_transform(dt)
 		if _ball_u >= 1.0:
 			_trail_active = false
 			_hide_trail()
@@ -996,20 +996,21 @@ func _tick_match_over(dt: float) -> void:
 # ==============================================================================
 # 3D BALL, SHADOW, TRAIL & CAMERA UPDATES
 # ==============================================================================
-func _update_ball_parabolic_transform() -> void:
+func _update_ball_parabolic_transform(dt: float = 0.0) -> void:
 	var u := clampf(_ball_u, 0.0, 1.0)
 	var arc_y := sin(u * PI) * _ball_arc_h
 	_ball_pos = _ball_from.lerp(_ball_to, u)
 	_ball_pos.y += arc_y
-	_apply_ball_and_shadow_pos()
+	_apply_ball_and_shadow_pos(dt)
 
 
-func _apply_ball_and_shadow_pos() -> void:
+func _apply_ball_and_shadow_pos(dt: float = 0.0) -> void:
 	if _ball_mesh != null:
 		_ball_mesh.global_position = _ball_pos
-		var spin_dt := 0.016 * _ball_spin_speed
-		_ball_mesh.rotate_x(spin_dt)
-		_ball_mesh.rotate_z(spin_dt * 0.65)
+		if dt > 0.0:
+			var spin_dt := dt * _ball_spin_speed
+			_ball_mesh.rotate_x(spin_dt)
+			_ball_mesh.rotate_z(spin_dt * 0.65)
 
 	if _shadow_disc != null:
 		# Track directly beneath ball at Y = court_center.y + 0.058 (cleanly above 2.56m blue court slab!)
@@ -2250,12 +2251,20 @@ func _apply_safe_area() -> void:
 	_safe_root.offset_right = -inset_r
 	_safe_root.offset_bottom = -inset_b
 
-	# Responsive clamp for narrow or ultrawide (19.5:9) viewports -> guaranteed ZERO overlap!
+	# Responsive clamp for narrow or ultrawide (19.5:9, e.g. iPhone 844x390) viewports -> >= 12px gap to Exit button!
 	var safe_w := maxf(320.0, vp_size.x - inset_l - inset_r)
 	if _scoreboard_panel != null:
-		var max_sb_half := clampf((safe_w - 340.0) * 0.5, 220.0, 290.0)
+		var max_sb_half := clampf((safe_w - 344.0) * 0.5, 150.0, 290.0)
 		_scoreboard_panel.offset_left = -max_sb_half
 		_scoreboard_panel.offset_right = max_sb_half
+		if _scoreboard_panel.get_child_count() > 0:
+			var sb_hb := _scoreboard_panel.get_child(0) as HBoxContainer
+			if sb_hb != null:
+				var compact := (safe_w < 820.0)
+				sb_hb.add_theme_constant_override("separation", 6 if compact else 12)
+				for ch in sb_hb.get_children():
+					if ch is Label:
+						(ch as Label).add_theme_font_size_override("font_size", 13 if compact else 17)
 	if _hint_pill != null:
 		var max_hint_w := clampf(safe_w - 286.0, 220.0, 456.0)
 		_hint_pill.offset_right = 8.0 + max_hint_w

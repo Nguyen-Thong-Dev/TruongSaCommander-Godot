@@ -724,8 +724,8 @@ func _build_solar_streetlamps() -> void:
 	for lx in [-222.0, -196.0, -168.0, -136.0, -110.0, -96.0]:
 		_add_lamp(xforms, Vector3(lx, GY, -142.8), PI)
 
-	# 5. Central Parade Plaza 4 sides (Y = 2.52, arms reaching inward over Plaza, clear of Kamaz loop!)
-	for lx in [-46.0, -24.0, 24.0]:
+	# 5. Central Parade Plaza 4 sides (Y = 2.52, arms reaching inward over Plaza, clear of Kamaz loop & new Airfield Gate x=24!)
+	for lx in [-46.0, -24.0, 14.5, 33.5]:
 		_add_lamp(xforms, Vector3(lx, PY, -230.5), 0.0)
 	_add_lamp(xforms, Vector3(46.0, GY, -233.6), 0.0) # Just North of Plaza curb, 3.6m clear of Kamaz z=-230!
 	for lx in [-46.0, -22.0, 34.0, 52.0]:
@@ -765,8 +765,8 @@ func _build_solar_streetlamps() -> void:
 	for lz in [-330.0, -290.0, -260.0]:
 		_add_lamp(xforms, Vector3(-188.8, GY, lz), PI * 0.5)  # West run facing East
 		_add_lamp(xforms, Vector3( 188.8, GY, lz), -PI * 0.5) # East run facing West
-	for lx in [-152.0, -62.0, 18.0, 88.0, 166.0]:
-		_add_lamp(xforms, Vector3(lx, GY, -252.4), 0.0) # South run facing South into track
+	for lx in [-152.0, -62.0, 11.0, 88.0, 166.0]:
+		_add_lamp(xforms, Vector3(lx, GY, -252.4), 0.0) # South run facing South into track (clears Airfield Gate x in [16,32]!)
 
 	var pole_mesh := _build_streetlamp_pole_mesh()
 	var housing_mesh := _build_streetlamp_housing_mesh()
