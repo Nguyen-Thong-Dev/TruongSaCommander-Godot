@@ -1,7 +1,9 @@
 extends Node3D
 class_name UAVBattalionInterior
 
-## V3.0 Wave 3 — UAV Battalion Walkable Interiors ("Tiểu Đoàn UAV Trinh Sát Biển Đảo")
+signal pilot_uav_01_requested(seat_world_pos: Vector3, seat_yaw: float, stand_world_pos: Vector3, stand_yaw: float)
+
+## V3.0 Wave 3 + V5.0 Wave 4 — UAV Battalion Walkable Interiors ("Tiểu Đoàn UAV Trinh Sát Biển Đảo")
 ## Supports both rooms via configure_variant(building_id) / configure_room(building_id):
 ##   - "uav_ops"      (#21): Nhà Điều Hành Tiểu Đoàn UAV (15m x 11m x 3.85m)
 ##     * Visual Layer 1/2 Live-Feed architecture (no WorldEnvironment node; exposes get_camera_environment()
@@ -48,11 +50,12 @@ var _server_led_mats: Array[StandardMaterial3D] = []
 var _map_sweep_arm: Node3D = null
 var _uav_sys_cache: Node = null
 
-# Live 3D UAV-01 SubViewport (512x320, 10 FPS UPDATE_ONCE, Camera3D cull_mask = 1)
+# Live 3D UAV-01 SubViewport (384x240, 7 Hz UPDATE_ONCE, Camera3D cull_mask = 1)
 var _uav_live_vp: SubViewport = null
 var _uav_live_cam: Camera3D = null
 var _uav_feed_accum: float = 0.0
 var _uav_feed_init_frames: int = 0
+var _live_feed_paused: bool = false
 var _wall_header_label: Label3D = null
 var _wall_footer_label: Label3D = null
 var _wall_status_dot_mat: StandardMaterial3D = null
@@ -69,15 +72,15 @@ var _fs_open: bool = false
 var _fs_open_cooldown: float = 0.0
 var _vp_size_connected: bool = false
 
-# Cached latest telemetry (updated at 10 Hz)
+# Cached latest telemetry (updated at 7 Hz)
 var _last_telem: Dictionary = {
 	"active": true,
 	"mode": "PATROL",
-	"altitude_m": 128.0,
-	"speed_kmh": 135.0,
+	"altitude_m": 71.0,
+	"speed_kmh": 112.0,
 	"heading_deg": 0.0,
-	"pos": Vector3(0.0, 128.0, -200.0),
-	"status_text": "UAV-01 LIVE ● ALT 128M ● SPD 135 KM/H ● TRƯỜNG SA",
+	"pos": Vector3(0.0, 71.0, -180.0),
+	"status_text": "UAV-01 LIVE · ALT 71M · SPD 112 KM/H · TRƯỜNG SA",
 }
 
 
@@ -163,6 +166,7 @@ func _ready() -> void:
 
 
 func _exit_tree() -> void:
+	_live_feed_paused = false
 	close_fullscreen_uav()
 	if _vp_size_connected:
 		var vp := get_viewport()
@@ -217,12 +221,13 @@ func _process(delta: float) -> void:
 				var wave := 0.5 + 0.5 * sin(_anim_time * (2.6 + float(li) * 0.7) + float(li) * 1.4)
 				lmat.emission_energy_multiplier = 1.2 + wave * 1.6
 
-		_uav_feed_accum += delta
-		if _uav_feed_init_frames < 3 or _uav_feed_accum >= UAV_FEED_INTERVAL:
-			_uav_feed_accum = 0.0
-			if _uav_feed_init_frames < 3:
-				_uav_feed_init_frames += 1
-			_sync_uav_live_feed(false)
+		if not _live_feed_paused:
+			_uav_feed_accum += delta
+			if _uav_feed_init_frames < 3 or _uav_feed_accum >= UAV_FEED_INTERVAL:
+				_uav_feed_accum = 0.0
+				if _uav_feed_init_frames < 3:
+					_uav_feed_init_frames += 1
+				_sync_uav_live_feed(false)
 
 
 func get_building_id() -> String:
@@ -277,6 +282,18 @@ func is_fullscreen_uav_open() -> bool:
 	return _fs_open
 
 
+func set_live_feed_paused(paused: bool) -> void:
+	_live_feed_paused = paused
+	if _uav_live_vp == null or not is_instance_valid(_uav_live_vp):
+		return
+	if paused:
+		_uav_live_vp.render_target_update_mode = SubViewport.UPDATE_DISABLED
+	else:
+		_uav_live_vp.render_target_update_mode = SubViewport.UPDATE_ONCE
+		_uav_feed_accum = 0.0
+		_sync_uav_live_feed(true)
+
+
 func get_ambient_energy() -> float:
 	if _building_id == "uav_ops" and _uav_ops_camera_env != null:
 		return _uav_ops_camera_env.ambient_light_energy
@@ -307,11 +324,28 @@ func trigger_room_interact(action_id: String) -> Dictionary:
 				close_fullscreen_uav()
 			else:
 				_open_fullscreen_uav()
+		"pilot_uav_01":
+			close_fullscreen_uav()
+			var seat_local := Vector3(4.07, 0.535, -1.63)
+			var seat_yaw: float = -0.48
+			var stand_local := Vector3(3.15, 0.08, -1.00)
+			var stand_yaw: float = -0.48
+			var room_xf := _room_root.global_transform if (_room_root != null and is_instance_valid(_room_root)) else global_transform
+			var room_yaw := room_xf.basis.get_euler().y
+			var seat_world := room_xf * seat_local
+			var stand_world := room_xf * stand_local
+			pilot_uav_01_requested.emit(seat_world, seat_yaw + room_yaw, stand_world, stand_yaw + room_yaw)
+			res["action"] = "pilot_uav_01"
+			res["seat_local_pos"] = seat_local
+			res["seat_yaw"] = seat_yaw
+			res["stand_local_pos"] = stand_local
+			res["stand_yaw"] = stand_yaw
+			res["toast"] = "[UAV] Thủ Trưởng ngồi vào đài GCS-02 — Tiếp quản điều khiển trực tiếp UAV-01!"
 		"uav_map_brief":
-			var mode_s := str(_last_telem.get("mode", "PATROL"))
-			var alt_m := float(_last_telem.get("altitude_m", 128.0))
-			var spd_k := float(_last_telem.get("speed_kmh", 135.0))
-			if mode_s == "PATROL":
+			var is_airborne := bool(_last_telem.get("active", false))
+			var alt_m := float(_last_telem.get("altitude_m", 71.0))
+			var spd_k := float(_last_telem.get("speed_kmh", 112.0))
+			if is_airborne:
 				res["toast"] = "[UAV] Bản đồ Không phận Tiểu đoàn UAV: UAV-01 đang tuần tra độ cao %.0fm · %.0f km/h · Vùng biển Trường Sa an toàn 100%%!" % [alt_m, spd_k]
 			else:
 				res["toast"] = "[UAV] Bản đồ Không phận Tiểu đoàn UAV: UAV-01 đang bảo dưỡng tại Hangar, 3 UAV trực chiến trên sân đỗ sẵn sàng cất cánh!"
@@ -337,6 +371,7 @@ func _normalize_variant_id(raw_id: String) -> String:
 
 
 func _clear_previous_room() -> void:
+	_live_feed_paused = false
 	close_fullscreen_uav()
 	_activity_slots.clear()
 	_interactables.clear()
@@ -616,7 +651,7 @@ func _build_uav_live_wall_screen(
 	var hdr := Label3D.new()
 	hdr.name = "UAVScreenHeader"
 	hdr.position = Vector3(0.08, scr_h * 0.5 + 0.11, 0.072)
-	hdr.text = "UAV-01 LIVE ● ALT 128M ● SPD 135 KM/H ● TRƯỜNG SA"
+	hdr.text = "UAV-01 LIVE · ALT 71M · SPD 112 KM/H · TRƯỜNG SA"
 	hdr.font_size = 24
 	hdr.pixel_size = 0.0028
 	hdr.outline_size = 6
@@ -725,7 +760,13 @@ func _build_three_gcs_consoles(
 
 		# Compute exact world-space slot position at chair seat center (local Z = +1.04)
 		var slot_pos := cpos + Vector3(sin(cyaw) * 1.04, 0.0, cos(cyaw) * 1.04)
-		_register_slot(slot_name, "type_console", slot_pos, cyaw, 0.535)
+		# Keep GCS-02 chair at (4.07, 0.0, -1.63) reserved exclusively for the Commander to pilot UAV-01!
+		if slot_name == "uav_gcs_2":
+			var m_gold_trim := WorldBuilderUtils.get_mat("gold")
+			InteriorVisualUtils.add_box(con, Vector3(0.0, 0.895, 0.56), Vector3(1.18, 0.025, 0.045), m_gold_trim, false, false)
+			_register_interactable("pilot_uav_01", "[E] Ngồi Ghế Điều Khiển Trực Tiếp UAV-01", Vector3(4.07, 1.05, -1.63), 2.5)
+		else:
+			_register_slot(slot_name, "type_console", slot_pos, cyaw, 0.535)
 
 
 func _build_tactical_airspace_map_table(
@@ -825,7 +866,7 @@ func _build_uav_ops_racks_and_decor(
 	var roster_lbl := Label3D.new()
 	roster_lbl.position = Vector3(bx - 0.075, 2.58, bz)
 	roster_lbl.rotation.y = -PI * 0.5
-	roster_lbl.text = "LỊCH TRỰC BAY TIỂU ĐOÀN UAV\nSÁNG: 06:00-10:30 · TỐI: 18:30-22:00"
+	roster_lbl.text = "LỊCH TRỰC BAY TIỂU ĐOÀN UAV\nSÁNG: 05:30-12:00 · CHIỀU TỐI: 12:45-22:30"
 	roster_lbl.font_size = 18
 	roster_lbl.pixel_size = 0.0023
 	roster_lbl.modulate = Color(1.0, 0.94, 0.54)
@@ -908,7 +949,11 @@ func _build_fullscreen_uav_overlay() -> void:
 	top_bar.add_theme_constant_override("separation", 10)
 	vb.add_child(top_bar)
 
-	var ui_ico_u := get_node_or_null("/root/UIIcons")
+	var ui_ico_u: Node = null
+	if is_inside_tree():
+		ui_ico_u = get_node_or_null("/root/UIIcons")
+	elif Engine.get_main_loop() is SceneTree:
+		ui_ico_u = (Engine.get_main_loop() as SceneTree).root.get_node_or_null("UIIcons")
 	if ui_ico_u != null and ui_ico_u.has_method("make_icon_rect"):
 		var ico_uav: TextureRect = ui_ico_u.call("make_icon_rect", "uav", 18, Color(0.28, 1.0, 0.56)) as TextureRect
 		if ico_uav != null:
@@ -1005,7 +1050,7 @@ func _build_fullscreen_uav_overlay() -> void:
 	lbl_telem.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	lbl_telem.add_theme_font_size_override("font_size", 14)
 	lbl_telem.add_theme_color_override("font_color", Color(0.46, 1.0, 0.68))
-	lbl_telem.text = "ALT: 128 m  |  SPD: 135 km/h  |  HDG: 000°  |  MODE: PATROL  |  TRƯỜNG SA LỚN"
+	lbl_telem.text = "ALT: 71 m  |  SPD: 112 km/h  |  HDG: 000°  |  MODE: PATROL  |  TRƯỜNG SA LỚN"
 	telem_bar.add_child(lbl_telem)
 	_fs_lbl_telem = lbl_telem
 
@@ -1089,27 +1134,27 @@ func _get_uav_system_node() -> Node:
 
 func _compute_fallback_uav01_state() -> Dictionary:
 	var hr: float = float(_game_state.get("time_of_day")) if _game_state != null else 6.75
-	var in_patrol := (hr >= 6.0 and hr <= 10.5) or (hr >= 18.5 and hr <= 22.0)
+	var in_patrol := (hr >= 5.5 and hr < 12.0) or (hr >= 12.75 and hr < 22.5)
 	if in_patrol:
-		# Exact shared ellipse contract: center=(0,128,-200), rx=340, rz=250
-		var ang := fposmod(_anim_time * 0.11 + hr * 1.15, TAU)
-		var pos := Vector3(cos(ang) * 340.0, 128.0, -200.0 + sin(ang) * 250.0)
-		var vx := -sin(ang) * 340.0
-		var vz := cos(ang) * 250.0
+		# Exact shared ellipse contract: center=(0,71,-180), rx=210, rz=165
+		var ang := fposmod(_anim_time * 0.16 + hr * 1.15, TAU)
+		var pos := Vector3(cos(ang) * 210.0, 71.0 + sin(ang * 2.0) * 4.2, -180.0 - sin(ang) * 165.0)
+		var vx := -sin(ang) * 210.0
+		var vz := -cos(ang) * 165.0
 		var hdg := fposmod(rad_to_deg(atan2(vx, -vz)), 360.0)
 		var cam_pos := pos + Vector3(0.0, -1.2, 0.0)
-		var target := Vector3(0.0, 3.0, -210.0)
+		var target := Vector3(0.0, 3.0, -180.0)
 		var xform := Transform3D(Basis.IDENTITY, cam_pos).looking_at(target, Vector3.UP)
 		return {
 			"xform": xform,
 			"telemetry": {
 				"active": true,
 				"mode": "PATROL",
-				"altitude_m": 128.0,
-				"speed_kmh": 135.0,
+				"altitude_m": pos.y,
+				"speed_kmh": 112.0,
 				"heading_deg": hdg,
 				"pos": pos,
-				"status_text": "UAV-01 LIVE ● ALT 128M ● SPD 135 KM/H ● TRƯỜNG SA",
+				"status_text": "UAV-01 LIVE · ALT 71M · SPD 112 KM/H · TRƯỜNG SA",
 			},
 		}
 	# Outside patrol hours: elevated apron surveillance overlooking UAV-02..04 & Hangar!
@@ -1125,12 +1170,14 @@ func _compute_fallback_uav01_state() -> Dictionary:
 			"speed_kmh": 0.0,
 			"heading_deg": 0.0,
 			"pos": Vector3(-116.0, 2.52, -274.5),
-			"status_text": "UAV-01 STANDBY ● SÂN ĐỖ HANGAR",
+			"status_text": "UAV-01 STANDBY · SÂN ĐỖ HANGAR",
 		},
 	}
 
 
 func _sync_uav_live_feed(_force: bool) -> void:
+	if _live_feed_paused:
+		return
 	if _uav_live_vp == null or _uav_live_cam == null:
 		return
 	if not is_instance_valid(_uav_live_vp) or not is_instance_valid(_uav_live_cam):
@@ -1161,9 +1208,9 @@ func _sync_uav_live_feed(_force: bool) -> void:
 	var day_n := int(_game_state.get("day_count")) if _game_state != null else 1
 
 	var header_txt := (
-		"UAV-01 LIVE ● ALT %.0fM ● SPD %.0f KM/H ● TRƯỜNG SA" % [alt_m, spd_k]
+		"UAV-01 LIVE · ALT %.0fM · SPD %.0f KM/H · TRƯỜNG SA" % [alt_m, spd_k]
 		if is_live
-		else "UAV-01 STANDBY ● SÂN ĐỖ HANGAR"
+		else "UAV-01 STANDBY · SÂN ĐỖ HANGAR"
 	)
 
 	if _wall_header_label != null and is_instance_valid(_wall_header_label):

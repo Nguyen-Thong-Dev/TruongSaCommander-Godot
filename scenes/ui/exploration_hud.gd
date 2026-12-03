@@ -27,6 +27,7 @@ signal sit_chill_photo_pressed
 signal chauffeur_dest_selected(dest_idx: int)
 signal chauffeur_exit_pressed
 signal chauffeur_camera_toggle_pressed
+signal flycam_requested
 
 const SLEEP_CHOICES: Array[Dictionary] = [
 	{"label": "05:30 · Chào cờ sáng", "hour": 5.5, "toast": "Thức dậy lúc 05:30 đón bình minh & nghi lễ Chào cờ sáng Trường Sa! (Thể lực 100%)"},
@@ -187,7 +188,10 @@ var _heli_ref: Node3D = null
 var _sibling_huds: Array[CanvasLayer] = []
 var _player_is_tpp: bool = false
 var _exploration_visible: bool = true
-var _hud_mode: String = "foot" # "title" | "foot" | "vehicle" | "submarine"
+var _hud_mode: String = "foot" # "title" | "foot" | "vehicle" | "submarine" | "sit_chill" | "chauffeur" | "uav"
+var _is_inside_interior: bool = false
+var _is_swimming: bool = false
+var _flycam_allowed: bool = true
 var _touch_controls_enabled: bool = false
 var _tablet_open: bool = false
 var _camera_mode_open: bool = false
@@ -214,6 +218,7 @@ var _lbl_pill_gps: Label = null
 var _last_pill_weather_id: String = ""
 var _last_pill_gps_id: String = ""
 var _btn_tablet: Button = null
+var _btn_flycam: Button = null
 var _btn_photo: Button = null
 var _btn_view: Button = null
 var _btn_settings: Button = null
@@ -294,6 +299,8 @@ func _ready() -> void:
 	if not GameState.settings_changed.is_connected(_on_settings_changed):
 		GameState.settings_changed.connect(_on_settings_changed)
 	_apply_safe_area()
+	_is_inside_interior = InteriorManager.is_inside_interior if InteriorManager != null else false
+	_sync_flycam_button_visibility()
 	_update_joystick_visibility()
 	_refresh_pill_text()
 
@@ -510,12 +517,12 @@ func _build_ui_tree() -> void:
 	_lbl_pill_gps.text = "0m"
 	_pill_gps_box.add_child(_lbl_pill_gps)
 
-	# Top-Right Compact 4-Button Bar (>= 44x44 pt) + Rotating Circular Minimap below it
+	# Top-Right Compact 5-Button Bar (>= 44x44 pt) + Rotating Circular Minimap below it
 	var tr_vbox := VBoxContainer.new()
 	tr_vbox.name = "TopRightCluster"
 	tr_vbox.anchor_left = 1.0
 	tr_vbox.anchor_right = 1.0
-	tr_vbox.offset_left = -268.0
+	tr_vbox.offset_left = -326.0
 	tr_vbox.offset_right = 0.0
 	tr_vbox.offset_top = 0.0
 	tr_vbox.offset_bottom = 196.0
@@ -533,6 +540,12 @@ func _build_ui_tree() -> void:
 	_btn_tablet = _make_btn("Tablet", Vector2(96, 44), _style_btn_gold, Color(1.0, 0.92, 0.56), "tablet", Color(1.0, 0.88, 0.42))
 	_btn_tablet.pressed.connect(func() -> void: tablet_requested.emit(1))
 	btn_row.add_child(_btn_tablet)
+
+	_btn_flycam = _make_btn("", Vector2(46, 44), _style_btn, Color(0.94, 0.98, 1.0), "drone", Color(0.46, 0.98, 0.88))
+	_btn_flycam.name = "BtnFlycam"
+	_btn_flycam.tooltip_text = "Triển khai Flycam Cá Nhân"
+	_btn_flycam.pressed.connect(func() -> void: flycam_requested.emit())
+	btn_row.add_child(_btn_flycam)
 
 	_btn_photo = _make_btn("", Vector2(46, 44), _style_btn, Color(0.94, 0.98, 1.0), "camera", Color.WHITE)
 	_btn_photo.pressed.connect(open_photo_mode)
@@ -1122,7 +1135,7 @@ func _active_joystick_radius() -> float:
 func _update_joystick_visibility() -> void:
 	if _joystick_overlay == null:
 		return
-	var no_joy_mode := (_hud_mode == "title" or _hud_mode == "sit_chill" or _hud_mode == "chauffeur")
+	var no_joy_mode := (_hud_mode == "title" or _hud_mode == "sit_chill" or _hud_mode == "chauffeur" or _hud_mode == "uav")
 	var should_show := _touch_controls_enabled and not no_joy_mode and not _tablet_open and not _camera_mode_open and not is_modal_open() and not _minigame_hidden
 	_joystick_overlay.visible = should_show or _mouse_look_active
 	_joystick_overlay.queue_redraw()
@@ -1131,7 +1144,7 @@ func _update_joystick_visibility() -> void:
 func set_hud_mode(mode: String) -> void:
 	_hud_mode = mode
 	_exploration_visible = (mode == "foot")
-	if mode == "title" or mode == "sit_chill" or mode == "chauffeur":
+	if mode == "title" or mode == "sit_chill" or mode == "chauffeur" or mode == "uav":
 		_cancel_active_touches()
 	if _explore_layer != null:
 		_explore_layer.visible = _exploration_visible and not _camera_mode_open
@@ -1139,6 +1152,7 @@ func set_hud_mode(mode: String) -> void:
 		_sit_chill_layer.visible = (mode == "sit_chill") and not _camera_mode_open
 	if _chauffeur_layer != null:
 		_chauffeur_layer.visible = (mode == "chauffeur") and not _camera_mode_open
+	_sync_flycam_button_visibility()
 	_sync_subtitle_bar_layout()
 	_update_joystick_visibility()
 
@@ -1208,8 +1222,21 @@ func set_camera_mode_label(is_tpp: bool) -> void:
 
 
 func set_swimming_indicator(active: bool) -> void:
+	_is_swimming = active
 	if _pill_swim_box != null:
 		_pill_swim_box.visible = active
+	_sync_flycam_button_visibility()
+
+
+func set_flycam_button_visible(can_show: bool) -> void:
+	_flycam_allowed = can_show
+	_sync_flycam_button_visibility()
+
+
+func _sync_flycam_button_visibility() -> void:
+	if _btn_flycam == null:
+		return
+	_btn_flycam.visible = (_hud_mode == "foot") and not _is_inside_interior and not _is_swimming and _flycam_allowed
 
 
 func set_interact_prompt(prompt_text: String, show_button: bool) -> void:
@@ -1280,7 +1307,7 @@ func _sync_subtitle_bar_layout() -> void:
 	if is_npc_dialogue_open():
 		_subtitle_panel.offset_top = -236.0
 		_subtitle_panel.offset_bottom = -190.0
-	elif _hud_mode == "sit_chill" or _hud_mode == "chauffeur":
+	elif _hud_mode == "sit_chill" or _hud_mode == "chauffeur" or _hud_mode == "uav":
 		_subtitle_panel.offset_top = -126.0
 		_subtitle_panel.offset_bottom = -80.0
 	elif (_btn_interact != null and _btn_interact.visible) or (_btn_chauffeur_board != null and _btn_chauffeur_board.visible):
@@ -1321,9 +1348,11 @@ func set_minigame_hidden(hidden: bool) -> void:
 		_subtitle_time_left = 0.0
 
 
-func set_interior_mode(_inside: bool) -> void:
+func set_interior_mode(inside: bool) -> void:
+	_is_inside_interior = inside
 	close_npc_dialogue()
 	close_modal()
+	_sync_flycam_button_visibility()
 	_refresh_pill_text()
 
 
@@ -1687,7 +1716,7 @@ func _is_point_over_interactive_ui(pos: Vector2) -> bool:
 				return true
 		return false
 	if _explore_layer != null and _explore_layer.visible:
-		for ctrl in [_btn_tablet, _btn_photo, _btn_view, _btn_settings, _minimap, _btn_interact, _btn_chauffeur_board, _btn_call_jeep, _btn_salute, _btn_jump]:
+		for ctrl in [_btn_tablet, _btn_flycam, _btn_photo, _btn_view, _btn_settings, _minimap, _btn_interact, _btn_chauffeur_board, _btn_call_jeep, _btn_salute, _btn_jump]:
 			if ctrl != null and ctrl.visible and ctrl.get_global_rect().has_point(pos):
 				return true
 	# Explicit multi-touch hit-test across ALL registered sibling HUD layers (VehicleHUD, SubmarineHUD, CSB8002HUD, PerfAnalogHUD)
@@ -1734,8 +1763,8 @@ func _unhandled_key_input(event: InputEvent) -> void:
 				close_modal()
 				get_viewport().set_input_as_handled()
 		elif event.keycode == KEY_P and not _tablet_open and not is_modal_open() and (_camera_mode_open or (not _minigame_hidden and not GameState.modal_open)):
-			# Do NOT hijack KEY_P when piloting SSN-189 Submarine (KEY_P toggles Submarine Autopilot!)
-			if _hud_mode == "submarine" and not _camera_mode_open:
+			# Do NOT hijack KEY_P when piloting SSN-189 Submarine or UAV/Flycam!
+			if (_hud_mode == "submarine" or _hud_mode == "uav") and not _camera_mode_open:
 				return
 			if _hud_mode == "sit_chill" and not _camera_mode_open:
 				sit_chill_photo_pressed.emit()
@@ -1749,7 +1778,7 @@ func _unhandled_key_input(event: InputEvent) -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if GameState.is_gameplay_input_blocked() or _hud_mode == "title" or _minigame_hidden:
+	if GameState.is_gameplay_input_blocked() or _hud_mode == "title" or _hud_mode == "uav" or _minigame_hidden:
 		return
 	if event is InputEventMouseButton:
 		var mb := event as InputEventMouseButton
@@ -1840,7 +1869,7 @@ func _update_joystick_from_pos(pos: Vector2) -> void:
 
 
 func _input(event: InputEvent) -> void:
-	if GameState.is_gameplay_input_blocked() or _hud_mode == "title" or _minigame_hidden:
+	if GameState.is_gameplay_input_blocked() or _hud_mode == "title" or _hud_mode == "uav" or _minigame_hidden:
 		if _joystick_touch_id != -1 or _mouse_joystick_active or _mouse_look_active or _look_touch_id != -1:
 			_cancel_active_touches()
 		return
@@ -1915,7 +1944,7 @@ func _set_move_vec(vec: Vector2) -> void:
 
 
 func _draw_virtual_joystick() -> void:
-	var no_joy_mode := (_hud_mode == "title" or _hud_mode == "sit_chill" or _hud_mode == "chauffeur")
+	var no_joy_mode := (_hud_mode == "title" or _hud_mode == "sit_chill" or _hud_mode == "chauffeur" or _hud_mode == "uav")
 	var show_joy := _touch_controls_enabled and not no_joy_mode and not _tablet_open and not _camera_mode_open and not is_modal_open() and not _minigame_hidden
 	if show_joy:
 		var j_rad := _active_joystick_radius()

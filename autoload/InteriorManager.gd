@@ -265,14 +265,18 @@ var _saved_outdoor_environment: Environment = null
 var _outdoor_sun: DirectionalLight3D = null
 var _saved_outdoor_sun_cull_mask: int = 1048575
 var _saved_outdoor_sun_shadow: bool = true
+var _saved_outdoor_sun_shadow_mode: DirectionalLight3D.ShadowMode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
 var _saved_cam_cull_mask: int = 1048575
 var _stage_node: Node3D = null
 
 var _standard_isolation_active: bool = false
 var _live_layer_isolation_active: bool = false
+var _external_uav_pilot_view: bool = false
 var _live_layer_npcs: Array[Node] = []
 var _uav_live_muted_nodes: Array[Node3D] = []
 var _uav_live_muted_vis: Array[bool] = []
+var _saved_door_markers_node: Node3D = null
+var _saved_door_markers_vis: bool = true
 var _layer_sync_accum: float = 0.0
 
 var _fade_layer: CanvasLayer = null
@@ -300,6 +304,8 @@ func _ready() -> void:
 
 
 func _exit_tree() -> void:
+	_external_uav_pilot_view = false
+	_saved_door_markers_node = null
 	_live_layer_npcs.clear()
 	_uav_live_muted_nodes.clear()
 	_uav_live_muted_vis.clear()
@@ -326,6 +332,61 @@ func is_live_layer_isolation_active() -> bool:
 	return _live_layer_isolation_active
 
 
+func is_external_uav_pilot_view_active() -> bool:
+	return _external_uav_pilot_view
+
+
+func set_external_uav_pilot_view(active: bool) -> void:
+	if active:
+		if not is_inside_interior or current_building_id != "uav_ops":
+			return
+		if _external_uav_pilot_view:
+			return
+		_external_uav_pilot_view = true
+		_set_uav_live_subpixel_muted(false)
+		_set_door_markers_muted(true)
+		_sync_live_layer_npcs(true)
+		if _outdoor_sun != null and is_instance_valid(_outdoor_sun):
+			_saved_outdoor_sun_shadow_mode = _outdoor_sun.directional_shadow_mode
+			_outdoor_sun.visible = true
+			_outdoor_sun.light_cull_mask = 1
+			# Skip faded aerial shadow pass while flying high-altitude UAV-01 (~30-40 DC saved -> strictly < 300 DC on Metal!)
+			_outdoor_sun.shadow_enabled = false
+		if _outdoor_env != null and is_instance_valid(_outdoor_env) and _saved_outdoor_environment != null:
+			_outdoor_env.environment = _saved_outdoor_environment
+		if current_room != null and is_instance_valid(current_room):
+			if current_room.has_method("set_live_feed_paused"):
+				current_room.call("set_live_feed_paused", true)
+			current_room.visible = false
+	else:
+		if not _external_uav_pilot_view:
+			return
+		_external_uav_pilot_view = false
+		_set_door_markers_muted(false)
+		if _outdoor_sun != null and is_instance_valid(_outdoor_sun):
+			_outdoor_sun.directional_shadow_mode = _saved_outdoor_sun_shadow_mode
+		if current_room != null and is_instance_valid(current_room):
+			current_room.visible = true
+		if is_inside_interior and current_building_id == "uav_ops" and _live_layer_isolation_active:
+			_set_uav_live_subpixel_muted(true)
+			_sync_live_layer_npcs(true)
+			if _outdoor_sun != null and is_instance_valid(_outdoor_sun):
+				_outdoor_sun.visible = true
+				_outdoor_sun.light_cull_mask = 1
+				_outdoor_sun.shadow_enabled = false
+			if current_room != null and is_instance_valid(current_room) and current_room.has_method("set_live_feed_paused"):
+				current_room.call("set_live_feed_paused", false)
+			var cam := _find_player_camera()
+			if cam != null:
+				cam.cull_mask = 2
+				var cam_env: Environment = null
+				if current_room != null and is_instance_valid(current_room) and current_room.has_method("get_camera_environment"):
+					cam_env = current_room.call("get_camera_environment") as Environment
+				cam.environment = cam_env
+				cam.current = true
+				cam.make_current()
+
+
 func register_world_context(
 	main_root: Node3D,
 	player: CharacterBody3D,
@@ -348,6 +409,8 @@ func register_world_context(
 	_outdoor_sun = outdoor_sun
 	if _outdoor_sun != null and is_instance_valid(_outdoor_sun):
 		_saved_outdoor_sun_cull_mask = _outdoor_sun.light_cull_mask
+		_saved_outdoor_sun_shadow = _outdoor_sun.shadow_enabled
+		_saved_outdoor_sun_shadow_mode = _outdoor_sun.directional_shadow_mode
 	_stage_node = stage_node
 	if _stage_node != null:
 		_stage_node.global_position = INTERIOR_STAGE_POS
@@ -445,6 +508,12 @@ func transfer_to_interior(target_building_id: String, immediate: bool = false) -
 		await _fade_to(1.0, FADE_DURATION)
 
 	interior_exiting.emit(previous_id)
+	_external_uav_pilot_view = false
+	_set_door_markers_muted(false)
+	if current_room != null and is_instance_valid(current_room):
+		current_room.visible = true
+	if _outdoor_sun != null and is_instance_valid(_outdoor_sun):
+		_outdoor_sun.directional_shadow_mode = _saved_outdoor_sun_shadow_mode
 	_apply_live_layer_isolation(false, null)
 	sync_npcs_for_building("", [])
 	_unmount_current_room()
@@ -492,6 +561,12 @@ func exit_to_island(immediate: bool = false) -> bool:
 		await _fade_to(1.0, FADE_DURATION)
 
 	interior_exiting.emit(exiting_id)
+	_external_uav_pilot_view = false
+	_set_door_markers_muted(false)
+	if current_room != null and is_instance_valid(current_room):
+		current_room.visible = true
+	if _outdoor_sun != null and is_instance_valid(_outdoor_sun):
+		_outdoor_sun.directional_shadow_mode = _saved_outdoor_sun_shadow_mode
 	_apply_live_layer_isolation(false, null)
 	sync_npcs_for_building("", [])
 	_unmount_current_room()
@@ -648,6 +723,23 @@ func _set_uav_live_subpixel_muted(muted: bool) -> void:
 		_uav_live_muted_vis.clear()
 
 
+func _set_door_markers_muted(muted: bool) -> void:
+	if muted:
+		if _saved_door_markers_node != null and is_instance_valid(_saved_door_markers_node):
+			_saved_door_markers_node.visible = false
+			return
+		for node in _exterior_nodes:
+			if node != null and is_instance_valid(node) and node.name == "DoorMarkersMM":
+				_saved_door_markers_node = node
+				_saved_door_markers_vis = node.visible
+				node.visible = false
+				break
+	else:
+		if _saved_door_markers_node != null and is_instance_valid(_saved_door_markers_node):
+			_saved_door_markers_node.visible = _saved_door_markers_vis
+		_saved_door_markers_node = null
+
+
 func _apply_live_layer_isolation(active: bool, room: Node3D) -> void:
 	if active:
 		# Keep exterior island, ocean, sky & UAV-01 alive on Visual Layer 1 for live SubViewport capture!
@@ -657,6 +749,7 @@ func _apply_live_layer_isolation(active: bool, room: Node3D) -> void:
 			if not _live_layer_isolation_active:
 				_saved_outdoor_sun_cull_mask = _outdoor_sun.light_cull_mask
 				_saved_outdoor_sun_shadow = _outdoor_sun.shadow_enabled
+				_saved_outdoor_sun_shadow_mode = _outdoor_sun.directional_shadow_mode
 			_outdoor_sun.visible = true
 			_outdoor_sun.light_cull_mask = 1
 			# Skip expensive 2-split directional shadow pass on tiny 384x240 EO/IR live feed SubViewport!
@@ -688,6 +781,10 @@ func _apply_live_layer_isolation(active: bool, room: Node3D) -> void:
 		_layer_sync_accum = 0.0
 		_sync_live_layer_npcs(true)
 	else:
+		_external_uav_pilot_view = false
+		_set_door_markers_muted(false)
+		if _outdoor_sun != null and is_instance_valid(_outdoor_sun):
+			_outdoor_sun.directional_shadow_mode = _saved_outdoor_sun_shadow_mode
 		if not _live_layer_isolation_active:
 			return
 		_live_layer_isolation_active = false
@@ -697,6 +794,7 @@ func _apply_live_layer_isolation(active: bool, room: Node3D) -> void:
 		if _outdoor_sun != null and is_instance_valid(_outdoor_sun):
 			_outdoor_sun.light_cull_mask = _saved_outdoor_sun_cull_mask
 			_outdoor_sun.shadow_enabled = _saved_outdoor_sun_shadow
+			_outdoor_sun.directional_shadow_mode = _saved_outdoor_sun_shadow_mode
 
 		if _player != null and is_instance_valid(_player):
 			var cam := _find_player_camera()
@@ -727,6 +825,7 @@ func _sync_live_layer_npcs(enable_layer2: bool) -> void:
 	if tree == null:
 		return
 	var next_layer2: Array[Node] = []
+	var outdoor_npc_layer: int = 1 if _external_uav_pilot_view else 4
 	for npc in tree.get_nodes_in_group("island_npcs"):
 		if npc == null or not is_instance_valid(npc):
 			continue
@@ -735,8 +834,8 @@ func _sync_live_layer_npcs(enable_layer2: bool) -> void:
 			_set_visual_layers_recursive(npc, 2)
 			next_layer2.append(npc)
 		else:
-			# Park subpixel outdoor NPCs on Layer 4 during uav_ops so 384x240 aerial feed skips ~100 DC!
-			_set_visual_layers_recursive(npc, 4)
+			# Park subpixel outdoor NPCs on Layer 4 during uav_ops wall feed; restore Layer 1 during fullscreen UAV pilot view!
+			_set_visual_layers_recursive(npc, outdoor_npc_layer)
 	_live_layer_npcs = next_layer2
 
 

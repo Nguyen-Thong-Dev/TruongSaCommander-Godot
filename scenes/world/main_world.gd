@@ -70,6 +70,11 @@ var _door_markers_mm: Node3D = null
 var _door_marker_mat: StandardMaterial3D = null
 
 var _active_vehicle: Node = null
+var _commander_drone: CommanderDrone = null
+var _active_aerial_mode: String = "" # "" | "uav" | "drone"
+var _uav_seat_stand_local: Vector3 = Vector3(3.15, 0.08, -1.00)
+var _uav_seat_stand_yaw: float = -0.48
+var _silent_drone_recall: bool = false
 var _sit_chill: SitChillController = null
 var _fishing_minigame: Node3D = null
 var _volleyball_minigame: Node3D = null
@@ -107,6 +112,7 @@ func _ready() -> void:
 	_register_command_manager()
 	_register_wave6_systems()
 	_setup_sit_chill_controller()
+	_setup_commander_drone()
 	_setup_minigames()
 	_setup_rain_particles()
 	_cache_interactables()
@@ -219,6 +225,20 @@ func _setup_sit_chill_controller() -> void:
 	_sit_chill.quick_photo_requested.connect(_on_sit_chill_photo_requested)
 
 
+func _setup_commander_drone() -> void:
+	if _uav_hud == null:
+		_uav_hud = UAVPilotHUD.new()
+		_uav_hud.name = "UAVPilotHUD"
+		add_child(_uav_hud)
+	_commander_drone = CommanderDrone.new()
+	_commander_drone.name = "CommanderDrone"
+	add_child(_commander_drone)
+	if not _commander_drone.drone_recalled.is_connected(_on_commander_drone_recalled):
+		_commander_drone.drone_recalled.connect(_on_commander_drone_recalled)
+	if not _commander_drone.drone_mode_changed.is_connected(_on_commander_drone_mode_changed):
+		_commander_drone.drone_mode_changed.connect(_on_commander_drone_mode_changed)
+
+
 func _setup_minigames() -> void:
 	_fishing_minigame = FISHING_MINIGAME_SCRIPT.new() as Node3D
 	_fishing_minigame.name = "FishingMinigame"
@@ -259,6 +279,7 @@ func _stop_any_active_minigame() -> void:
 
 
 func _prepare_for_minigame() -> void:
+	exit_active_aerial_mode(true)
 	if _sit_chill != null and _sit_chill.is_sitting():
 		_sit_chill.stand_up(true)
 	if _active_vehicle != null and is_instance_valid(_active_vehicle):
@@ -493,7 +514,7 @@ void fragment() {
 
 func _set_rainbow_visible(active: bool) -> void:
 	if _rainbow_mesh != null and is_instance_valid(_rainbow_mesh):
-		_rainbow_mesh.visible = active and not InteriorManager.is_inside_interior
+		_rainbow_mesh.visible = active and (not InteriorManager.is_inside_interior or InteriorManager.is_external_uav_pilot_view_active())
 
 
 func _build_exterior_door_markers() -> void:
@@ -550,6 +571,8 @@ func _update_proximity_door_marker(player_pos: Vector3) -> void:
 
 
 func _on_interior_entered(building_id: String, _room_node: Node3D, _slots: Array) -> void:
+	if _active_aerial_mode == "drone":
+		exit_active_aerial_mode(true)
 	if _commander_jeep != null and is_instance_valid(_commander_jeep):
 		_commander_jeep.cancel_orderly()
 	if _sit_chill != null and _sit_chill.is_sitting():
@@ -629,6 +652,22 @@ func _unhandled_key_input(event: InputEvent) -> void:
 	if GameState.is_gameplay_input_blocked() or is_any_minigame_active():
 		return
 	if event is InputEventKey and event.pressed and not event.echo:
+		if not _active_aerial_mode.is_empty():
+			if event.keycode == KEY_ESCAPE:
+				if _active_aerial_mode == "uav":
+					_exit_uav01_pilot_mode()
+				else:
+					_request_exit_commander_drone()
+				get_viewport().set_input_as_handled()
+			elif event.keycode == KEY_F6 and _active_aerial_mode == "drone":
+				_request_exit_commander_drone()
+				get_viewport().set_input_as_handled()
+			return
+		if event.keycode == KEY_F6:
+			if _active_vehicle == null and not InteriorManager.is_inside_interior and not (_sit_chill != null and _sit_chill.is_sitting()):
+				_deploy_commander_drone()
+				get_viewport().set_input_as_handled()
+			return
 		if _sit_chill != null and _sit_chill.is_sitting():
 			if event.keycode == KEY_E or event.keycode == KEY_SPACE or event.keycode == KEY_ESCAPE:
 				_sit_chill.stand_up()
@@ -659,7 +698,7 @@ func _process(delta: float) -> void:
 	_sync_atmosphere()
 	_update_rain_particles()
 
-	if _active_vehicle == null and not is_any_minigame_active():
+	if _active_vehicle == null and _active_aerial_mode.is_empty() and not is_any_minigame_active():
 		_scan_timer += delta
 		if _scan_timer >= PROXIMITY_SCAN_INTERVAL:
 			_scan_timer = 0.0
@@ -719,6 +758,8 @@ func _connect_ui_and_player() -> void:
 	_hud.chauffeur_dest_selected.connect(_on_chauffeur_dest_selected)
 	_hud.chauffeur_exit_pressed.connect(_exit_active_vehicle)
 	_hud.chauffeur_camera_toggle_pressed.connect(_on_toggle_camera)
+	if _hud.has_signal("flycam_requested"):
+		_hud.flycam_requested.connect(_deploy_commander_drone)
 	if not GameState.gps_changed.is_connected(_on_gps_changed):
 		GameState.gps_changed.connect(_on_gps_changed)
 
@@ -760,6 +801,19 @@ func _connect_ui_and_player() -> void:
 		if not _csb8002_hud.exit_vessel_pressed.is_connected(_exit_active_vehicle):
 			_csb8002_hud.exit_vessel_pressed.connect(_exit_active_vehicle)
 
+	# UAVPilotHUD signals (UAV-01 Trinh Sát Biển Đảo & Flycam Cá Nhân Thủ Trưởng)
+	if _uav_hud != null:
+		if not _uav_hud.camera_mode_selected.is_connected(_on_uav_camera_mode_selected):
+			_uav_hud.camera_mode_selected.connect(_on_uav_camera_mode_selected)
+		if not _uav_hud.zoom_selected.is_connected(_on_uav_zoom_selected):
+			_uav_hud.zoom_selected.connect(_on_uav_zoom_selected)
+		if not _uav_hud.flight_mode_selected.is_connected(_on_uav_flight_mode_selected):
+			_uav_hud.flight_mode_selected.connect(_on_uav_flight_mode_selected)
+		if not _uav_hud.photo_requested.is_connected(_capture_aerial_photo):
+			_uav_hud.photo_requested.connect(_capture_aerial_photo)
+		if not _uav_hud.exit_uav_pressed.is_connected(_on_uav_exit_pressed):
+			_uav_hud.exit_uav_pressed.connect(_on_uav_exit_pressed)
+
 	# Register all sibling HUD layers on ExplorationHUD for bulletproof iOS real multi-touch hit-testing!
 	if _hud != null and _hud.has_method("register_sibling_hud"):
 		_hud.register_sibling_hud(_vehicle_hud)
@@ -778,6 +832,8 @@ func _connect_ui_and_player() -> void:
 	_tablet.outfit_modal_requested.connect(func() -> void: _hud.open_modal("outfit_picker"))
 	if _tablet.has_signal("direct_command_kilo636_requested"):
 		_tablet.direct_command_kilo636_requested.connect(_command_direct_kilo636)
+	if _tablet.has_signal("flycam_requested"):
+		_tablet.flycam_requested.connect(_deploy_commander_drone)
 
 
 func _connect_world_announcements() -> void:
@@ -871,6 +927,7 @@ func _on_fast_travel_requested(world_pos: Vector3, yaw_rad: float, label: String
 	if InteriorManager.is_transitioning:
 		return
 	_stop_any_active_minigame()
+	exit_active_aerial_mode(true)
 	if _commander_jeep != null and is_instance_valid(_commander_jeep):
 		_commander_jeep.cancel_orderly()
 	if _sit_chill != null and _sit_chill.is_sitting():
@@ -891,6 +948,7 @@ func _on_save_requested() -> void:
 
 func _on_load_requested() -> void:
 	_stop_any_active_minigame()
+	exit_active_aerial_mode(true)
 	if _sit_chill != null and _sit_chill.is_sitting():
 		_sit_chill.stand_up(true)
 	if _active_vehicle != null:
@@ -960,7 +1018,7 @@ func _on_commander_saluted(_world_pos: Vector3) -> void:
 
 
 func _on_hud_salute_pressed() -> void:
-	if is_any_minigame_active():
+	if is_any_minigame_active() or not _active_aerial_mode.is_empty():
 		return
 	if _active_vehicle == null and _player != null:
 		_player.trigger_salute()
@@ -1226,7 +1284,7 @@ func _scan_nearby_interactables() -> void:
 
 
 func _handle_interact() -> void:
-	if GameState.is_gameplay_input_blocked() or is_any_minigame_active() or (_title_screen != null and _title_screen.is_open) or InteriorManager.is_transitioning or _hud.is_ui_blocking_input():
+	if GameState.is_gameplay_input_blocked() or is_any_minigame_active() or not _active_aerial_mode.is_empty() or (_title_screen != null and _title_screen.is_open) or InteriorManager.is_transitioning or _hud.is_ui_blocking_input():
 		return
 
 	if _sit_chill != null and _sit_chill.is_sitting():
@@ -1365,6 +1423,9 @@ func _process_room_interact_result(res: Dictionary, action_id: String = "") -> v
 	if room_action == "start_guitar_minigame":
 		_start_guitar_minigame(res)
 		return
+	if room_action == "pilot_uav_01":
+		_enter_uav01_pilot_mode(res)
+		return
 
 	var stamina_delta: float = float(res.get("stamina_delta", 0.0))
 	var cooked_caught: bool = bool(res.get("cooked_caught_fish", false))
@@ -1485,6 +1546,7 @@ func _command_direct_kilo636() -> void:
 	if _ssn189 == null or not is_instance_valid(_ssn189):
 		return
 	_stop_any_active_minigame()
+	exit_active_aerial_mode(true)
 	if _sit_chill != null and _sit_chill.is_sitting():
 		_sit_chill.stand_up(true)
 	if InteriorManager.is_inside_interior:
@@ -1499,7 +1561,7 @@ func _command_direct_kilo636() -> void:
 func _enter_jeep_chauffeur() -> void:
 	if _commander_jeep == null or not is_instance_valid(_commander_jeep):
 		return
-	if _active_vehicle != null or InteriorManager.is_inside_interior or is_any_minigame_active():
+	if _active_vehicle != null or not _active_aerial_mode.is_empty() or InteriorManager.is_inside_interior or is_any_minigame_active():
 		return
 	if _sit_chill != null and _sit_chill.is_sitting():
 		_sit_chill.stand_up(true)
@@ -1530,7 +1592,7 @@ func _enter_jeep_chauffeur() -> void:
 func _on_call_jeep_pressed() -> void:
 	if _commander_jeep == null or not is_instance_valid(_commander_jeep):
 		return
-	if _active_vehicle != null or InteriorManager.is_inside_interior or is_any_minigame_active():
+	if _active_vehicle != null or not _active_aerial_mode.is_empty() or InteriorManager.is_inside_interior or is_any_minigame_active():
 		return
 	if _sit_chill != null and _sit_chill.is_sitting():
 		return
@@ -1679,6 +1741,405 @@ func _sanitize_disembark_pos(pos: Vector3) -> Vector3:
 	return pos
 
 
+# ==============================================================================
+# V5.0 WAVE 4 — LIVE UAV-01 PILOTING & COMMANDER PERSONAL FLYCAM DRONE
+# ==============================================================================
+func _get_active_aerial_unit() -> Node:
+	if _active_aerial_mode == "uav":
+		return _airfield_uav
+	if _active_aerial_mode == "drone":
+		return _commander_drone
+	return null
+
+
+func _enter_uav01_pilot_mode(ctx: Dictionary) -> bool:
+	if _airfield_uav == null or not is_instance_valid(_airfield_uav):
+		return false
+	if not InteriorManager.is_inside_interior or InteriorManager.current_building_id != "uav_ops":
+		return false
+	if _active_aerial_mode == "uav":
+		return true
+	if _active_aerial_mode == "drone":
+		exit_active_aerial_mode(true)
+	if _sit_chill != null and _sit_chill.is_sitting():
+		_sit_chill.stand_up(true)
+	if _hud != null:
+		if _hud.is_photo_mode_open():
+			_hud.close_photo_mode()
+		_hud.close_npc_dialogue()
+		_hud.close_modal()
+		_hud.set_interact_prompt("", false)
+		_hud.set_chauffeur_board_prompt("", false)
+		_hud.set_call_jeep_visible(false)
+
+	_touch_move_cache = Vector2.ZERO
+	_last_prompt_visible = false
+	_last_prompt_text = ""
+	_last_chauffeur_prompt_visible = false
+	GameState.has_interact_prompt = false
+
+	var seat_local_v: Variant = ctx.get("seat_local_pos", Vector3(4.07, 0.535, -1.63))
+	var seat_local: Vector3 = seat_local_v as Vector3 if seat_local_v is Vector3 else Vector3(4.07, 0.535, -1.63)
+	var seat_yaw: float = float(ctx.get("seat_yaw", -0.48))
+	var stand_local_v: Variant = ctx.get("stand_local_pos", Vector3(3.15, 0.08, -1.00))
+	_uav_seat_stand_local = stand_local_v as Vector3 if stand_local_v is Vector3 else Vector3(3.15, 0.08, -1.00)
+	_uav_seat_stand_yaw = float(ctx.get("stand_yaw", -0.48))
+
+	var room := InteriorManager.current_room
+	if _player != null and is_instance_valid(_player):
+		if room != null and is_instance_valid(room):
+			var room_yaw := room.global_transform.basis.get_euler().y
+			_player.global_position = room.global_transform * seat_local
+			_player.rotation = Vector3(0.0, seat_yaw + room_yaw, 0.0)
+		_player.suppress_weather_hotkey_g = true
+		_player.set_player_active(false)
+		# Keep Commander avatar visibly seated in uav_ops Layer 2!
+		_player.visible = true
+		if _player._avatar_root != null:
+			_player._avatar_root.visible = true
+			_player._avatar_root.rotation = Vector3.ZERO
+		if not _player._rig.is_empty():
+			HumanoidRigHelper.apply_pose(_player._rig, "type_console", 0.0, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.535)
+
+	InteriorManager.set_external_uav_pilot_view(true)
+	_airfield_uav.enter_uav_manual_control()
+	var pilot_cam := _airfield_uav.get_active_pilot_camera()
+	if pilot_cam != null:
+		pilot_cam.current = true
+		pilot_cam.make_current()
+
+	_active_aerial_mode = "uav"
+	_sync_atmosphere()
+	_update_rain_particles()
+	if _hud != null:
+		_hud.set_hud_mode("uav")
+	if _uav_hud != null:
+		_uav_hud.show_for_uav(_airfield_uav, "UAV-01 · Trinh Sát Biển Đảo", "uav")
+
+	var toast_msg := str(ctx.get("toast", "[UAV] Thủ Trưởng ngồi vào đài GCS-02 — Tiếp quản điều khiển trực tiếp UAV-01!"))
+	if _hud != null and not toast_msg.is_empty():
+		_hud.show_toast(toast_msg, 4.8)
+	return true
+
+
+func _exit_uav01_pilot_mode(silent: bool = false) -> void:
+	if _active_aerial_mode != "uav":
+		return
+	_active_aerial_mode = ""
+	if _airfield_uav != null and is_instance_valid(_airfield_uav):
+		_airfield_uav.exit_uav_manual_control()
+	if _uav_hud != null:
+		_uav_hud.hide_hud()
+	InteriorManager.set_external_uav_pilot_view(false)
+
+	var room := InteriorManager.current_room
+	if _player != null and is_instance_valid(_player):
+		_player.suppress_weather_hotkey_g = false
+		if room != null and is_instance_valid(room):
+			var room_yaw := room.global_transform.basis.get_euler().y
+			_player.teleport_to(room.global_transform * _uav_seat_stand_local, _uav_seat_stand_yaw + room_yaw)
+		_player.set_player_active(true)
+		if not _player._rig.is_empty():
+			HumanoidRigHelper.apply_pose(_player._rig, "idle", 0.0, 1.0, 1.0)
+
+	if _hud != null:
+		_hud.set_hud_mode("foot")
+		_hud.set_interior_mode(InteriorManager.is_inside_interior)
+		if _player != null:
+			_hud.set_camera_mode_label(_player.is_third_person)
+	_last_prompt_visible = false
+	_last_prompt_text = ""
+	_last_chauffeur_prompt_visible = false
+	GameState.has_interact_prompt = false
+	_sync_atmosphere()
+	_update_rain_particles()
+	_scan_timer = PROXIMITY_SCAN_INTERVAL
+	_scan_nearby_interactables()
+
+	if not silent and _hud != null:
+		_hud.show_toast("[UAV] Đã rời ghế điều khiển — UAV-01 tự động bay về quỹ đạo tuần tra Trường Sa!", 4.8)
+
+
+func _deploy_commander_drone() -> bool:
+	if _commander_drone == null or not is_instance_valid(_commander_drone):
+		return false
+	if GameState.title_screen_open or InteriorManager.is_transitioning:
+		return false
+	if _active_aerial_mode == "drone":
+		return true
+	if _active_vehicle != null or not _active_aerial_mode.is_empty() or is_any_minigame_active():
+		if _hud != null:
+			_hud.show_toast("[FLYCAM] Chỉ có thể tung Flycam cá nhân khi đang đi bộ ngoài trời trên đảo!", 3.6)
+		return false
+	if InteriorManager.is_inside_interior:
+		if _hud != null:
+			_hud.show_toast("[FLYCAM] Hãy bước ra ngoài trời trước khi phóng Flycam cá nhân!", 3.6)
+		return false
+	if _sit_chill != null and _sit_chill.is_sitting():
+		if _hud != null:
+			_hud.show_toast("[FLYCAM] Hãy đứng dậy trước khi phóng Flycam cá nhân!", 3.4)
+		return false
+	if _player != null and _player.has_method("is_swimming") and bool(_player.call("is_swimming")):
+		if _hud != null:
+			_hud.show_toast("[FLYCAM] Không thể phóng Flycam khi đang bơi dưới nước!", 3.6)
+		return false
+
+	if _commander_jeep != null and is_instance_valid(_commander_jeep):
+		_commander_jeep.cancel_orderly()
+	if _hud != null:
+		if _hud.is_photo_mode_open():
+			_hud.close_photo_mode()
+		_hud.close_npc_dialogue()
+		_hud.close_modal()
+		_hud.set_interact_prompt("", false)
+		_hud.set_chauffeur_board_prompt("", false)
+		_hud.set_call_jeep_visible(false)
+
+	_touch_move_cache = Vector2.ZERO
+	_last_prompt_visible = false
+	_last_prompt_text = ""
+	_last_chauffeur_prompt_visible = false
+	GameState.has_interact_prompt = false
+
+	# Launch drone while player camera is still active so 0.85s camera transition blends seamlessly!
+	var deployed := _commander_drone.deploy_from_player(_player)
+	if not deployed:
+		return false
+
+	if _player != null and is_instance_valid(_player):
+		_player.suppress_weather_hotkey_g = true
+		_player.set_player_active(false)
+		# Leave Commander avatar visibly standing on the island!
+		_player.visible = true
+		if _player._avatar_root != null:
+			_player._avatar_root.visible = true
+			_player._avatar_root.rotation = Vector3.ZERO
+		if not _player._rig.is_empty():
+			HumanoidRigHelper.apply_pose(_player._rig, "idle", 0.0, 1.0, 1.0)
+
+	var drone_cam := _commander_drone.get_active_pilot_camera()
+	if drone_cam != null:
+		drone_cam.current = true
+		drone_cam.make_current()
+
+	_active_aerial_mode = "drone"
+	_silent_drone_recall = false
+	if _hud != null:
+		_hud.set_hud_mode("uav")
+	if _uav_hud != null:
+		_uav_hud.show_for_uav(_commander_drone, "FLYCAM THỦ TRƯỞNG · ĐẢO TRƯỜNG SA", "drone")
+	if _hud != null:
+		_hud.show_toast("[FLYCAM] Đã phóng Flycam cá nhân! Chọn Tự Lái, Orbit Thủ Trưởng, Toàn Cảnh Đảo hoặc RTH Thu Hồi.", 5.0)
+	return true
+
+
+func _request_exit_commander_drone() -> void:
+	if _commander_drone == null or not is_instance_valid(_commander_drone):
+		_on_commander_drone_recalled()
+		return
+	if _commander_drone.get_drone_state_name() == "RTH":
+		_commander_drone.force_recall_immediate()
+	else:
+		_commander_drone.recall_rth()
+		if _hud != null:
+			_hud.show_toast("[FLYCAM] Đang kích hoạt RTH — Flycam tự bay về vị trí Thủ Trưởng...", 4.5)
+
+
+func _on_commander_drone_recalled() -> void:
+	if _active_aerial_mode != "drone" and (_uav_hud == null or not _uav_hud.visible):
+		_silent_drone_recall = false
+		return
+	_active_aerial_mode = ""
+	if _uav_hud != null:
+		_uav_hud.hide_hud()
+	if _player != null and is_instance_valid(_player):
+		_player.suppress_weather_hotkey_g = false
+		_player.set_player_active(true)
+		if _player._camera != null and is_instance_valid(_player._camera):
+			_player._camera.current = true
+			_player._camera.make_current()
+	if _hud != null:
+		_hud.set_hud_mode("foot")
+		_hud.set_interior_mode(InteriorManager.is_inside_interior)
+		if _player != null:
+			_hud.set_camera_mode_label(_player.is_third_person)
+	_last_prompt_visible = false
+	_last_prompt_text = ""
+	_last_chauffeur_prompt_visible = false
+	GameState.has_interact_prompt = false
+	_scan_timer = PROXIMITY_SCAN_INTERVAL
+	_scan_nearby_interactables()
+	if not _silent_drone_recall and _hud != null:
+		_hud.show_toast("[FLYCAM] Đã thu hồi Flycam về tay Thủ Trưởng an toàn!", 4.2)
+	_silent_drone_recall = false
+
+
+func _on_commander_drone_mode_changed(_mode_id: String) -> void:
+	if _active_aerial_mode == "drone" and _uav_hud != null and _commander_drone != null:
+		_uav_hud.update_telemetry(_commander_drone.get_uav_telemetry_dict())
+
+
+func _on_uav_camera_mode_selected(mode_id: String) -> void:
+	var unit := _get_active_aerial_unit()
+	if unit == null or not is_instance_valid(unit):
+		return
+	if unit.has_method("set_camera_mode"):
+		unit.call("set_camera_mode", mode_id)
+	if unit.has_method("get_active_pilot_camera"):
+		var cam := unit.call("get_active_pilot_camera") as Camera3D
+		if cam != null:
+			cam.current = true
+			cam.make_current()
+
+
+func _on_uav_zoom_selected(zoom_mult: float) -> void:
+	var unit := _get_active_aerial_unit()
+	if unit != null and is_instance_valid(unit) and unit.has_method("set_zoom"):
+		unit.call("set_zoom", zoom_mult)
+
+
+func _on_uav_flight_mode_selected(mode_id: String) -> void:
+	var unit := _get_active_aerial_unit()
+	if unit == null or not is_instance_valid(unit):
+		return
+	if unit.has_method("set_flight_mode"):
+		unit.call("set_flight_mode", mode_id)
+	if _hud == null:
+		return
+	if _active_aerial_mode == "uav":
+		match mode_id:
+			"manual":
+				_hud.show_toast("[UAV] Chế độ Tự Lái trực tiếp UAV-01 (WASD/Joystick · Space/E lên · Shift/Q xuống).", 3.8)
+			"orbit":
+				_hud.show_toast("[UAV] Chế độ Tuần Tra quỹ đạo quanh Đảo Trường Sa Lớn.", 3.8)
+			"rth":
+				_hud.show_toast("[UAV] UAV-01 đang bay trở về quỹ đạo bảo vệ đảo Trường Sa.", 3.8)
+	elif _active_aerial_mode == "drone":
+		match mode_id:
+			"manual":
+				_hud.show_toast("[FLYCAM] Chế độ Tự Lái tự do (WASD/Joystick · Space/E lên · Shift/Q xuống).", 3.8)
+			"orbit_player":
+				_hud.show_toast("[FLYCAM] Chế độ Orbit Thủ Trưởng — Flycam bay vòng tròn quanh vị trí Thủ Trưởng!", 4.0)
+			"scenic_island":
+				_hud.show_toast("[FLYCAM] Chế độ Toàn Cảnh Đảo — Tự động quay 6 địa danh đẹp nhất Trường Sa Lớn!", 4.2)
+			"rth":
+				_hud.show_toast("[FLYCAM] Đang kích hoạt RTH — Flycam tự bay về vị trí Thủ Trưởng...", 4.2)
+
+
+func _on_uav_exit_pressed() -> void:
+	if _active_aerial_mode == "uav":
+		_exit_uav01_pilot_mode()
+	elif _active_aerial_mode == "drone":
+		_request_exit_commander_drone()
+
+
+func _capture_aerial_photo() -> void:
+	if _capturing_photo or _active_aerial_mode.is_empty():
+		return
+	_capturing_photo = true
+	if AudioManager != null and AudioManager.has_method("play_ui_click"):
+		AudioManager.call("play_ui_click")
+
+	var mode_snap := _active_aerial_mode
+	var unit := _get_active_aerial_unit()
+	var cam := get_viewport().get_camera_3d()
+	if cam == null and unit != null and is_instance_valid(unit) and unit.has_method("get_active_pilot_camera"):
+		cam = unit.call("get_active_pilot_camera") as Camera3D
+	var ref_pos := cam.global_position if cam != null else _player.global_position
+	var wonder := GameState.detect_nearby_wonder(ref_pos)
+
+	var prev_p := _perf_analog_hud != null and _perf_analog_hud.visible
+	if _uav_hud != null:
+		_uav_hud.set_hidden_for_capture(true)
+	if _hud != null:
+		_hud.set_hud_hidden_for_capture(true)
+	if _perf_analog_hud != null:
+		_perf_analog_hud.visible = false
+	await get_tree().process_frame
+	await get_tree().process_frame
+
+	var img: Image = null
+	if DisplayServer.get_name() != "headless":
+		var vp_tex := get_viewport().get_texture()
+		if vp_tex != null:
+			img = vp_tex.get_image()
+
+	if _uav_hud != null:
+		_uav_hud.set_hidden_for_capture(false)
+	if _hud != null:
+		_hud.set_hud_hidden_for_capture(false)
+	if _perf_analog_hud != null:
+		_perf_analog_hud.visible = prev_p
+	if _hud != null:
+		_hud.trigger_photo_flash()
+
+	if img != null and not img.is_empty():
+		var abs_dir := ProjectSettings.globalize_path(GameState.PHOTOS_DIR)
+		DirAccess.make_dir_recursive_absolute(abs_dir)
+		var prefix := "uav" if mode_snap == "uav" else "flycam"
+		var fname := "%s_%d.png" % [prefix, Time.get_ticks_msec()]
+		var user_path := "%s/%s" % [GameState.PHOTOS_DIR, fname]
+		var err := img.save_png(user_path)
+		if err == OK:
+			var default_title := (
+				"Không ảnh UAV-01 Trường Sa (%s)" % GameState.get_time_string()
+				if mode_snap == "uav"
+				else "Ảnh Flycam Trường Sa (%s)" % GameState.get_time_string()
+			)
+			var title := str(wonder.get("title", default_title))
+			var wid := str(wonder.get("id", ""))
+			GameState.register_photo(user_path, title, wid)
+			if wid == "coral_reef" or wid == "blue_whale":
+				IslandCommandManager.complete_civic_task("photo_coral_whale")
+			if _hud != null:
+				if not wid.is_empty():
+					_hud.show_toast("[KỲ QUAN] ĐÃ CHỤP KỲ QUAN TỪ TRÊN KHÔNG: %s! (+5 Uy tín · +4 Quân Dân)" % title, 5.2)
+				else:
+					var tag := "[UAV]" if mode_snap == "uav" else "[FLYCAM]"
+					_hud.show_toast("%s Đã chụp không ảnh lưu vào Album Thủ Trưởng (%s)!" % [tag, fname], 4.2)
+	elif _hud != null:
+		var tag := "[UAV]" if mode_snap == "uav" else "[FLYCAM]"
+		_hud.show_toast("%s Đã ghi nhận khung hình không ảnh Trường Sa!" % tag, 3.4)
+	_capturing_photo = false
+
+
+func get_commander_drone() -> CommanderDrone:
+	return _commander_drone
+
+
+func deploy_commander_drone() -> bool:
+	return _deploy_commander_drone()
+
+
+func enter_uav01_pilot_mode_from_ops() -> bool:
+	if not InteriorManager.is_inside_interior or InteriorManager.current_building_id != "uav_ops":
+		return false
+	var room := InteriorManager.current_room
+	if room != null and is_instance_valid(room) and room.has_method("trigger_room_interact"):
+		var res: Dictionary = room.call("trigger_room_interact", "pilot_uav_01")
+		_process_room_interact_result(res, "pilot_uav_01")
+		return _active_aerial_mode == "uav"
+	return _enter_uav01_pilot_mode({})
+
+
+func exit_active_aerial_mode(immediate: bool = false) -> void:
+	if _active_aerial_mode == "uav":
+		_exit_uav01_pilot_mode(immediate)
+	elif _active_aerial_mode == "drone":
+		if immediate:
+			_silent_drone_recall = true
+			if _commander_drone != null and is_instance_valid(_commander_drone):
+				_commander_drone.force_recall_immediate()
+			else:
+				_on_commander_drone_recalled()
+		else:
+			_request_exit_commander_drone()
+
+
+func get_active_aerial_mode() -> String:
+	return _active_aerial_mode
+
+
 func _on_hud_move_changed(move_vec: Vector2) -> void:
 	if is_any_minigame_active():
 		_touch_move_cache = Vector2.ZERO
@@ -1705,7 +2166,7 @@ func _on_hud_look_dragged(delta_px: Vector2) -> void:
 
 
 func _on_hud_jump_pressed() -> void:
-	if is_any_minigame_active():
+	if is_any_minigame_active() or not _active_aerial_mode.is_empty():
 		return
 	if _sit_chill != null and _sit_chill.is_sitting():
 		_sit_chill.stand_up()
@@ -1715,7 +2176,7 @@ func _on_hud_jump_pressed() -> void:
 
 
 func _on_toggle_camera() -> void:
-	if is_any_minigame_active():
+	if is_any_minigame_active() or not _active_aerial_mode.is_empty():
 		return
 	if _sit_chill != null and _sit_chill.is_sitting():
 		return
@@ -1769,13 +2230,14 @@ func _apply_graphics_profile() -> void:
 
 
 func _sync_atmosphere() -> void:
+	var is_uav_pilot_view := InteriorManager.is_external_uav_pilot_view_active()
 	var is_uav_ops_live := InteriorManager.is_inside_interior and InteriorManager.current_building_id == "uav_ops"
-	if InteriorManager.is_inside_interior and not is_uav_ops_live:
+	if InteriorManager.is_inside_interior and not is_uav_ops_live and not is_uav_pilot_view:
 		return
 
 	# Check if active camera is diving deep underwater (never apply abyssal fog to Layer-2 uav_ops at y=-180!)
 	var cam := get_viewport().get_camera_3d()
-	var underwater_depth := 0.0 if is_uav_ops_live else (maxf(0.0, -(cam.global_position.y)) if cam != null else 0.0)
+	var underwater_depth := 0.0 if (is_uav_ops_live or is_uav_pilot_view) else (maxf(0.0, -(cam.global_position.y)) if cam != null else 0.0)
 	var is_submerged := underwater_depth > 1.8
 
 	if _sun_light != null:
@@ -1932,8 +2394,9 @@ func _update_rain_particles() -> void:
 	if _rain_particles == null:
 		return
 	var cam := get_viewport().get_camera_3d()
+	var is_ext_uav := InteriorManager.is_external_uav_pilot_view_active()
 	var submerged := cam != null and cam.global_position.y < -1.0
-	var active := GameState.rain_factor > 0.08 and not InteriorManager.is_inside_interior and not submerged
+	var active := GameState.rain_factor > 0.08 and (not InteriorManager.is_inside_interior or is_ext_uav) and not submerged
 	_rain_particles.emitting = active
 	if active and cam != null:
 		var wind := clampf(GameState.wind_strength, 0.2, 2.5)

@@ -15,6 +15,7 @@ signal save_requested
 signal load_requested
 signal outfit_modal_requested
 signal direct_command_kilo636_requested
+signal flycam_requested
 
 const MAP_POIS: Array[Dictionary] = [
 	{"id": "home", "icon": "home", "name": "Nhà Riêng Thủ Trưởng", "pos": Vector3(113.2, 2.65, -125.2), "yaw": -PI * 0.5, "col": Color(1.0, 0.86, 0.34), "tp": true},
@@ -647,9 +648,10 @@ func _build_tab_command(parent: Control) -> Control:
 	_add_fleet_card(right_vb, "gift", "Tàu Tiếp Tế & Khách HQ-561", [
 		["Gọi chuyến hàng & quà khẩn cấp từ đất liền", "hq561", "urgent_supply", "ship"],
 	])
-	_add_fleet_card(right_vb, "plane", "Không Quân Hải Quân (CASA-212 & EC-225)", [
+	_add_fleet_card(right_vb, "plane", "Không Quân Hải Quân & Flycam (CASA-212 · EC-225 · Flycam)", [
 		["CASA-212 Trinh sát biển", "casa212", "recon_sortie", "plane"],
 		["Chuẩn bị EC-225 đón Thủ Trưởng", "ec225", "standby_commander", "helicopter"],
+		["Tung Flycam Cá Nhân (F6)", "flycam", "deploy", "drone"],
 	])
 
 	return hb
@@ -716,14 +718,22 @@ func _add_fleet_card(parent: VBoxContainer, icon_id: String, title: String, acti
 		var mid: String = str(a[2])
 		var ico: String = str(a[3]) if a.size() > 3 else ""
 		var is_direct_kilo := (uid == "ssn189" and mid == "direct_pilot")
-		var b_style := _style_btn_gold if is_direct_kilo else null
+		var is_flycam := (uid == "flycam" and mid == "deploy")
+		var b_style := _style_btn_gold if is_direct_kilo else (_style_btn_active if is_flycam else null)
 		var b_col := Color(1.0, 0.96, 0.72) if is_direct_kilo else Color(0.95, 0.99, 1.0)
-		var b_tint := Color(1.0, 0.90, 0.44) if is_direct_kilo else Color(0.68, 0.94, 1.0)
-		var b := _make_btn(str(a[0]), Vector2(186 if is_direct_kilo else 124, 44), b_style, b_col, ico, b_tint)
+		var b_tint := Color(1.0, 0.90, 0.44) if is_direct_kilo else (Color(0.36, 0.98, 0.88) if is_flycam else Color(0.68, 0.94, 1.0))
+		var min_w := 210 if is_flycam else (186 if is_direct_kilo else 124)
+		var b := _make_btn(str(a[0]), Vector2(min_w, 44), b_style, b_col, ico, b_tint)
 		if is_direct_kilo:
 			b.pressed.connect(func() -> void:
 				close_tablet()
 				direct_command_kilo636_requested.emit()
+			)
+		elif is_flycam:
+			b.name = "BtnTabletFlycam"
+			b.pressed.connect(func() -> void:
+				close_tablet()
+				flycam_requested.emit()
 			)
 		else:
 			b.pressed.connect(func() -> void: IslandCommandManager.issue_fleet_order(uid, mid))

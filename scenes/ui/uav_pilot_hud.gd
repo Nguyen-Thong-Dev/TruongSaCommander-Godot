@@ -1,18 +1,22 @@
 extends CanvasLayer
 class_name UAVPilotHUD
 
-## V5.0 Wave 2 (Ready for Wave 4) — Tactical UAV / Personal Drone Pilot Cockpit HUD
+## V5.0 Wave 4 — Tactical Dual UAV-01 / Commander Flycam Pilot Cockpit HUD
 ## - Modern Naval Glass (<14% footprint), 100% vector UIIcons (zero emojis!)
+## - Dual HUD Modes:
+##   * "uav"   : UAV-01 Trinh Sát Biển Đảo (Tự Lái / Tuần Tra / Về Đảo · Exit: Rời Ghế)
+##   * "drone" : Commander Personal Flycam (Tự Lái / Orbit Thủ Trưởng / Toàn Cảnh Đảo / RTH Thu Hồi · Exit: Thu Hồi)
 ## - Top-Center HeadingTapeControl + Electro-Optical / Infrared Crosshair Reticle
-## - Compact ALT / SPD / DIST / BAT flight telemetry bars
-## - Camera Mode Switcher (TPP Theo Đuôi / EO Quang Học / IR Hồng Ngoại), Zoom (1x / 2x / 4x),
-##   Flight Modes (Tự Lái / Quỹ Đạo Ngắm Cảnh / RTH Về Điểm Xuất Phát), Chụp Ảnh & Rời Ghế / Thu Hồi
+## - Compact ALT / SPD / DIST / BAT telemetry + live status pill
+## - Built-in iPhone Multi-Touch Flight Controls (left floating virtual stick + right +ALT/-ALT rail + open-screen look drag)
+## - Strict iPhone 19.5:9 Safe-Area & zero overlap across 844x390, 1280x720, and 1560x720
 
 signal camera_mode_selected(mode_id: String)
 signal zoom_selected(zoom_mult: float)
 signal flight_mode_selected(mode_id: String)
 signal photo_requested
 signal exit_uav_pressed
+signal touch_flight_input(move_xy: Vector2, vertical_input: float, look_delta_px: Vector2)
 
 
 class UAVReticleControl extends Control:
@@ -37,7 +41,7 @@ class UAVReticleControl extends Control:
 		var is_eo := (cam_mode == "eo")
 		var ret_col := Color(1.0, 0.72, 0.24, 0.86) if is_ir else (Color(0.32, 0.98, 0.76, 0.84) if is_eo else Color(0.56, 0.92, 1.0, 0.56))
 
-		# Subtle IR thermal edge vignette when in IR mode
+		# Subtle IR thermal edge tint when in IR mode
 		if is_ir:
 			draw_rect(Rect2(0.0, 0.0, w, h), Color(0.18, 0.08, 0.01, 0.10), true)
 
@@ -71,27 +75,75 @@ class UAVReticleControl extends Control:
 				draw_string(font, c + Vector2(-bw + 6.0, -bh + 14.0), sensor_tag, HORIZONTAL_ALIGNMENT_LEFT, 120.0, 10, ret_col)
 
 
+const STICK_DEADZONE: float = 0.08
+
 var _uav_ref: Node = null
+var _hud_mode: String = "uav" # "uav" | "drone"
+var _hud_active: bool = false
+var _hidden_for_capture: bool = false
+
 var _safe_root: Control = null
 var _reticle: UAVReticleControl = null
+var _touch_overlay: Control = null
 var _heading_tape: TacticalHUDWidgets.HeadingTapeControl = null
 
+var _top_left_vb: VBoxContainer = null
+var _top_pill: PanelContainer = null
+var _ico_callsign: TextureRect = null
 var _lbl_callsign: Label = null
+var _lbl_bat: Label = null
+var _status_pill: PanelContainer = null
+var _lbl_status: Label = null
+
+var _top_right_hb: HBoxContainer = null
+var _btn_photo: Button = null
+var _btn_exit: Button = null
+
+var _tel_panel: PanelContainer = null
 var _lbl_alt: Label = null
 var _lbl_spd: Label = null
 var _lbl_dist: Label = null
-var _lbl_bat: Label = null
+
+var _right_rails_hb: HBoxContainer = null
+var _alt_vb: VBoxContainer = null
+var _btn_alt_up: Button = null
+var _btn_alt_down: Button = null
+var _zoom_vb: VBoxContainer = null
+
+var _bot_hb: HBoxContainer = null
+var _cam_hb: HBoxContainer = null
+var _mode_hb: HBoxContainer = null
 
 var _cam_btns: Dictionary = {}    # "tpp"/"eo"/"ir" -> Button
-var _zoom_btns: Dictionary = {}   # "1"/"2"/"4" -> Button
-var _mode_btns: Dictionary = {}   # "manual"/"orbit"/"rth" -> Button
+var _zoom_btns: Dictionary = {}   # "1x"/"2x"/"4x" -> Button
+var _mode_btns: Dictionary = {}   # mode_id -> Button
 
 var _cur_cam_mode: String = "tpp"
 var _cur_zoom: float = 1.0
 var _cur_flight_mode: String = "manual"
+var _is_compact_layout: bool = false
 var _update_timer: float = 0.0
 
+# Multi-touch virtual flight stick + altitude hold + open-screen look drag state
+var _stick_radius: float = 54.0
+var _stick_default_center: Vector2 = Vector2(88.0, 632.0)
+var _stick_origin: Vector2 = Vector2(88.0, 632.0)
+var _stick_knob: Vector2 = Vector2(88.0, 632.0)
+var _stick_touch_id: int = -1
+var _look_touch_id: int = -1
+var _alt_up_touch_id: int = -1
+var _alt_down_touch_id: int = -1
+var _mouse_stick_active: bool = false
+var _mouse_look_active: bool = false
+var _mouse_look_pos: Vector2 = Vector2.ZERO
+var _touch_seen: bool = false
+var _alt_up_held: bool = false
+var _alt_down_held: bool = false
+var _move_xy: Vector2 = Vector2.ZERO
+var _vert_input: float = 0.0
+
 var _style_glass: StyleBoxFlat = null
+var _style_status_pill: StyleBoxFlat = null
 var _style_btn: StyleBoxFlat = null
 var _style_active: StyleBoxFlat = null
 var _style_gold: StyleBoxFlat = null
@@ -104,28 +156,51 @@ func _ready() -> void:
 	visible = false
 	_init_styles()
 	_build_ui()
-	get_viewport().size_changed.connect(_apply_safe_area)
+	var vp := get_viewport()
+	if vp != null and not vp.size_changed.is_connected(_apply_safe_area):
+		vp.size_changed.connect(_apply_safe_area)
+	if GameState != null and not GameState.settings_changed.is_connected(_on_settings_changed):
+		GameState.settings_changed.connect(_on_settings_changed)
 	_apply_safe_area()
+
+
+func _exit_tree() -> void:
+	var vp := get_viewport()
+	if vp != null and vp.size_changed.is_connected(_apply_safe_area):
+		vp.size_changed.disconnect(_apply_safe_area)
+	if GameState != null and GameState.settings_changed.is_connected(_on_settings_changed):
+		GameState.settings_changed.disconnect(_on_settings_changed)
+	_uav_ref = null
+	_cam_btns.clear()
+	_zoom_btns.clear()
+	_mode_btns.clear()
+
+
+func _on_settings_changed() -> void:
+	_sync_touch_controls_visibility()
 
 
 func _init_styles() -> void:
 	_style_glass = TacticalHUDWidgets.make_glass_style(
 		TacticalHUDWidgets.GLASS_BG, TacticalHUDWidgets.BORDER_CYAN, 12, 10.0, 5.0, 1
 	)
+	_style_status_pill = TacticalHUDWidgets.make_glass_style(
+		TacticalHUDWidgets.GLASS_BG_DARK, Color(0.28, 0.88, 0.82, 0.56), 9, 8.0, 3.0, 1
+	)
 	_style_btn = TacticalHUDWidgets.make_glass_style(
-		TacticalHUDWidgets.GLASS_BG, TacticalHUDWidgets.BORDER_CYAN, 10, 9.0, 5.0, 1
+		TacticalHUDWidgets.GLASS_BG, TacticalHUDWidgets.BORDER_CYAN, 10, 7.0, 5.0, 1
 	)
 	_style_active = TacticalHUDWidgets.make_glass_style(
-		Color(0.06, 0.34, 0.42, 0.92), Color(0.36, 0.98, 0.86, 0.96), 10, 9.0, 5.0, 1
+		Color(0.06, 0.34, 0.42, 0.92), Color(0.36, 0.98, 0.86, 0.96), 10, 7.0, 5.0, 1
 	)
 	_style_gold = TacticalHUDWidgets.make_glass_style(
-		Color(0.20, 0.14, 0.04, 0.92), TacticalHUDWidgets.BORDER_BRASS, 10, 9.0, 5.0, 1
+		Color(0.20, 0.14, 0.04, 0.92), TacticalHUDWidgets.BORDER_BRASS, 10, 7.0, 5.0, 1
 	)
 	_style_danger = TacticalHUDWidgets.make_glass_style(
-		Color(0.32, 0.09, 0.11, 0.90), TacticalHUDWidgets.BORDER_DANGER, 10, 9.0, 5.0, 1
+		Color(0.32, 0.09, 0.11, 0.90), TacticalHUDWidgets.BORDER_DANGER, 10, 8.0, 5.0, 1
 	)
 	_style_pressed = TacticalHUDWidgets.make_glass_style(
-		Color(0.14, 0.44, 0.56, 0.96), Color(0.84, 0.98, 1.0, 0.98), 10, 9.0, 5.0, 1
+		Color(0.14, 0.44, 0.56, 0.96), Color(0.84, 0.98, 1.0, 0.98), 10, 7.0, 5.0, 1
 	)
 
 
@@ -136,28 +211,53 @@ func _build_ui() -> void:
 	_reticle.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	add_child(_reticle)
 
+	# Full-viewport virtual flight stick & touch indicator overlay (MOUSE_FILTER_IGNORE)
+	_touch_overlay = Control.new()
+	_touch_overlay.name = "UAVTouchFlightOverlay"
+	_touch_overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_touch_overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_touch_overlay.draw.connect(_draw_virtual_flight_stick)
+	add_child(_touch_overlay)
+
 	_safe_root = Control.new()
 	_safe_root.name = "SafeRoot"
 	_safe_root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_safe_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(_safe_root)
 
-	# 1. Top-Left UAV Callsign & Battery Pill
-	var top_p := PanelContainer.new()
-	top_p.name = "UAVStatusPill"
-	top_p.add_theme_stylebox_override("panel", _style_glass)
-	top_p.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_safe_root.add_child(top_p)
+	# 1. Top-Left Stack: Callsign/Battery Pill + Compact Status Text Pill
+	_top_left_vb = VBoxContainer.new()
+	_top_left_vb.name = "TopLeftStatusStack"
+	_top_left_vb.anchor_left = 0.0
+	_top_left_vb.anchor_top = 0.0
+	_top_left_vb.anchor_right = 0.0
+	_top_left_vb.anchor_bottom = 0.0
+	_top_left_vb.offset_left = 0.0
+	_top_left_vb.offset_top = 0.0
+	_top_left_vb.offset_right = 310.0
+	_top_left_vb.offset_bottom = 68.0
+	_top_left_vb.add_theme_constant_override("separation", 4)
+	_top_left_vb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_safe_root.add_child(_top_left_vb)
+
+	_top_pill = PanelContainer.new()
+	_top_pill.name = "UAVStatusPill"
+	_top_pill.add_theme_stylebox_override("panel", _style_glass)
+	_top_pill.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_top_pill.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	_top_left_vb.add_child(_top_pill)
 
 	var top_hb := HBoxContainer.new()
 	top_hb.add_theme_constant_override("separation", 7)
 	top_hb.alignment = BoxContainer.ALIGNMENT_CENTER
 	top_hb.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	top_p.add_child(top_hb)
-	top_hb.add_child(UIIcons.make_icon_rect("uav", 18, Color(0.34, 0.98, 0.76)))
+	_top_pill.add_child(top_hb)
+
+	_ico_callsign = UIIcons.make_icon_rect("uav", 18, Color(0.34, 0.98, 0.76))
+	top_hb.add_child(_ico_callsign)
 
 	_lbl_callsign = Label.new()
-	_lbl_callsign.add_theme_font_size_override("font_size", 13)
+	_lbl_callsign.add_theme_font_size_override("font_size", 12)
 	_lbl_callsign.add_theme_color_override("font_color", Color(0.94, 0.99, 1.0))
 	_lbl_callsign.text = "UAV-01 · Trinh Sát Biển"
 	_lbl_callsign.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -170,6 +270,25 @@ func _build_ui() -> void:
 	_lbl_bat.text = "98%"
 	_lbl_bat.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	top_hb.add_child(_lbl_bat)
+
+	_status_pill = PanelContainer.new()
+	_status_pill.name = "UAVStatusTextPill"
+	_status_pill.add_theme_stylebox_override("panel", _style_status_pill)
+	_status_pill.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_status_pill.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	_status_pill.visible = false
+	_top_left_vb.add_child(_status_pill)
+
+	_lbl_status = Label.new()
+	_lbl_status.name = "LblUAVStatusText"
+	_lbl_status.add_theme_font_size_override("font_size", 10)
+	_lbl_status.add_theme_color_override("font_color", Color(0.76, 0.96, 0.98))
+	_lbl_status.text = ""
+	_lbl_status.clip_text = true
+	_lbl_status.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	_lbl_status.custom_minimum_size = Vector2(0.0, 14.0)
+	_lbl_status.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_status_pill.add_child(_lbl_status)
 
 	# 2. Top-Center HeadingTapeControl
 	_heading_tape = TacticalHUDWidgets.HeadingTapeControl.new()
@@ -184,126 +303,227 @@ func _build_ui() -> void:
 	_safe_root.add_child(_heading_tape)
 
 	# 3. Top-Right: Chụp Ảnh + Rời Ghế / Thu Hồi (>= 44pt)
-	var top_r := HBoxContainer.new()
-	top_r.name = "TopRightBar"
-	top_r.anchor_left = 1.0
-	top_r.anchor_right = 1.0
-	top_r.offset_left = -280.0
-	top_r.offset_bottom = 46.0
-	top_r.alignment = BoxContainer.ALIGNMENT_END
-	top_r.add_theme_constant_override("separation", 6)
-	top_r.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_safe_root.add_child(top_r)
+	_top_right_hb = HBoxContainer.new()
+	_top_right_hb.name = "TopRightBar"
+	_top_right_hb.anchor_left = 1.0
+	_top_right_hb.anchor_right = 1.0
+	_top_right_hb.offset_left = -240.0
+	_top_right_hb.offset_bottom = 46.0
+	_top_right_hb.alignment = BoxContainer.ALIGNMENT_END
+	_top_right_hb.add_theme_constant_override("separation", 6)
+	_top_right_hb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_safe_root.add_child(_top_right_hb)
 
-	var b_photo := _make_btn("Chụp Ảnh", Vector2(106, 44), _style_gold, Color(1.0, 0.96, 0.70), "photo", Color(1.0, 0.90, 0.44))
-	b_photo.pressed.connect(func() -> void: photo_requested.emit())
-	top_r.add_child(b_photo)
+	_btn_photo = _make_btn("Chụp Ảnh", Vector2(100, 44), _style_gold, Color(1.0, 0.96, 0.70), "photo", Color(1.0, 0.90, 0.44))
+	_btn_photo.name = "BtnUAVPhoto"
+	_btn_photo.pressed.connect(func() -> void: photo_requested.emit())
+	_top_right_hb.add_child(_btn_photo)
 
-	var b_exit := _make_btn("Rời Ghế / Thu Hồi", Vector2(150, 44), _style_danger, Color(1.0, 0.94, 0.92), "exit", Color(1.0, 0.80, 0.76))
-	b_exit.pressed.connect(func() -> void: exit_uav_pressed.emit())
-	top_r.add_child(b_exit)
+	_btn_exit = _make_btn("Rời Ghế", Vector2(104, 44), _style_danger, Color(1.0, 0.94, 0.92), "exit", Color(1.0, 0.80, 0.76))
+	_btn_exit.name = "BtnUAVExit"
+	_btn_exit.pressed.connect(func() -> void: exit_uav_pressed.emit())
+	_top_right_hb.add_child(_btn_exit)
 
-	# 4. Left-Center Compact Flight Telemetry Readouts (ALT / SPD / DIST)
-	var tel_panel := PanelContainer.new()
-	tel_panel.name = "FlightTelemetryBox"
-	tel_panel.anchor_top = 0.5
-	tel_panel.anchor_bottom = 0.5
-	tel_panel.offset_left = 0.0
-	tel_panel.offset_top = -126.0
-	tel_panel.offset_right = 114.0
-	tel_panel.offset_bottom = -20.0
-	tel_panel.add_theme_stylebox_override("panel", _style_glass)
-	tel_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_safe_root.add_child(tel_panel)
+	# 4. Left-Upper Compact Flight Telemetry Readouts (ALT / SPD / DIST)
+	_tel_panel = PanelContainer.new()
+	_tel_panel.name = "FlightTelemetryBox"
+	_tel_panel.anchor_left = 0.0
+	_tel_panel.anchor_top = 0.0
+	_tel_panel.anchor_right = 0.0
+	_tel_panel.anchor_bottom = 0.0
+	_tel_panel.offset_left = 0.0
+	_tel_panel.offset_top = 70.0
+	_tel_panel.offset_right = 114.0
+	_tel_panel.offset_bottom = 144.0
+	_tel_panel.add_theme_stylebox_override("panel", _style_glass)
+	_tel_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_safe_root.add_child(_tel_panel)
 
 	var tel_vb := VBoxContainer.new()
-	tel_vb.add_theme_constant_override("separation", 5)
+	tel_vb.add_theme_constant_override("separation", 4)
 	tel_vb.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	tel_panel.add_child(tel_vb)
+	_tel_panel.add_child(tel_vb)
 
 	_lbl_alt = Label.new()
-	_lbl_alt.add_theme_font_size_override("font_size", 12)
+	_lbl_alt.add_theme_font_size_override("font_size", 11)
 	_lbl_alt.add_theme_color_override("font_color", Color(0.46, 0.98, 0.86))
 	_lbl_alt.text = "ALT   65 m"
 	_lbl_alt.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	tel_vb.add_child(_lbl_alt)
 
 	_lbl_spd = Label.new()
-	_lbl_spd.add_theme_font_size_override("font_size", 12)
+	_lbl_spd.add_theme_font_size_override("font_size", 11)
 	_lbl_spd.add_theme_color_override("font_color", Color(0.86, 0.96, 1.0))
 	_lbl_spd.text = "SPD   42 kt"
 	_lbl_spd.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	tel_vb.add_child(_lbl_spd)
 
 	_lbl_dist = Label.new()
-	_lbl_dist.add_theme_font_size_override("font_size", 12)
+	_lbl_dist.add_theme_font_size_override("font_size", 11)
 	_lbl_dist.add_theme_color_override("font_color", Color(1.0, 0.88, 0.42))
 	_lbl_dist.text = "DIST 240 m"
 	_lbl_dist.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	tel_vb.add_child(_lbl_dist)
 
-	# 5. Right-Center Zoom Controls (1x / 2x / 4x)
-	var zoom_vb := VBoxContainer.new()
-	zoom_vb.name = "ZoomRail"
-	zoom_vb.anchor_left = 1.0
-	zoom_vb.anchor_top = 0.5
-	zoom_vb.anchor_right = 1.0
-	zoom_vb.anchor_bottom = 0.5
-	zoom_vb.offset_left = -64.0
-	zoom_vb.offset_top = -76.0
-	zoom_vb.offset_right = 0.0
-	zoom_vb.offset_bottom = 76.0
-	zoom_vb.add_theme_constant_override("separation", 6)
-	zoom_vb.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_safe_root.add_child(zoom_vb)
+	# 5. Right-Center Dual Rail: Altitude (+ALT / -ALT) beside Zoom (1x / 2x / 4x), zero overlap!
+	_right_rails_hb = HBoxContainer.new()
+	_right_rails_hb.name = "RightFlightRails"
+	_right_rails_hb.anchor_left = 1.0
+	_right_rails_hb.anchor_top = 0.5
+	_right_rails_hb.anchor_right = 1.0
+	_right_rails_hb.anchor_bottom = 0.5
+	_right_rails_hb.offset_left = -132.0
+	_right_rails_hb.offset_top = -74.0
+	_right_rails_hb.offset_right = 0.0
+	_right_rails_hb.offset_bottom = 74.0
+	_right_rails_hb.alignment = BoxContainer.ALIGNMENT_END
+	_right_rails_hb.add_theme_constant_override("separation", 6)
+	_right_rails_hb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_safe_root.add_child(_right_rails_hb)
 
-	for z_def in [["1x", 1.0], ["2x", 2.0], ["4x", 4.0]]:
+	_alt_vb = VBoxContainer.new()
+	_alt_vb.name = "AltitudeRail"
+	_alt_vb.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_alt_vb.add_theme_constant_override("separation", 10)
+	_alt_vb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_right_rails_hb.add_child(_alt_vb)
+
+	_btn_alt_up = _make_btn("+ALT", Vector2(66, 48), _style_btn, Color(0.68, 1.0, 0.90), "arrow_up", Color(0.42, 0.98, 0.82))
+	_btn_alt_up.name = "BtnAltUp"
+	_btn_alt_up.button_down.connect(_on_alt_up_down)
+	_btn_alt_up.button_up.connect(_on_alt_up_up)
+	_alt_vb.add_child(_btn_alt_up)
+
+	_btn_alt_down = _make_btn("-ALT", Vector2(66, 48), _style_btn, Color(1.0, 0.92, 0.66), "arrow_down", Color(1.0, 0.84, 0.42))
+	_btn_alt_down.name = "BtnAltDown"
+	_btn_alt_down.button_down.connect(_on_alt_down_down)
+	_btn_alt_down.button_up.connect(_on_alt_down_up)
+	_alt_vb.add_child(_btn_alt_down)
+
+	_zoom_vb = VBoxContainer.new()
+	_zoom_vb.name = "ZoomRail"
+	_zoom_vb.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_zoom_vb.add_theme_constant_override("separation", 6)
+	_zoom_vb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_right_rails_hb.add_child(_zoom_vb)
+
+	for z_def: Array in [["1x", 1.0], ["2x", 2.0], ["4x", 4.0]]:
 		var z_lbl: String = str(z_def[0])
 		var z_val: float = float(z_def[1])
-		var bz := _make_btn(z_lbl, Vector2(60, 44), _style_btn, Color(0.94, 0.99, 1.0), "", Color.WHITE)
+		var bz := _make_btn(z_lbl, Vector2(54, 44), _style_btn, Color(0.94, 0.99, 1.0), "", Color.WHITE)
+		bz.name = "BtnZoom_" + z_lbl
 		bz.pressed.connect(func() -> void: _select_zoom(z_val))
-		zoom_vb.add_child(bz)
+		_zoom_vb.add_child(bz)
 		_zoom_btns[z_lbl] = bz
 
-	# 6. Bottom-Center Controls: Camera Modes (TPP/EO/IR) + Flight Modes (Tự Lái / Quỹ Đạo / RTH)
-	var bot_hb := HBoxContainer.new()
-	bot_hb.name = "BottomUAVControls"
-	bot_hb.anchor_left = 0.5
-	bot_hb.anchor_top = 1.0
-	bot_hb.anchor_right = 0.5
-	bot_hb.anchor_bottom = 1.0
-	bot_hb.offset_left = -380.0
-	bot_hb.offset_top = -56.0
-	bot_hb.offset_right = 380.0
-	bot_hb.offset_bottom = -8.0
-	bot_hb.alignment = BoxContainer.ALIGNMENT_CENTER
-	bot_hb.add_theme_constant_override("separation", 6)
-	bot_hb.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_safe_root.add_child(bot_hb)
+	# 6. Bottom-Center Controls: Camera Modes (TPP/EO/IR) + Dynamic Flight Modes
+	_bot_hb = HBoxContainer.new()
+	_bot_hb.name = "BottomUAVControls"
+	_bot_hb.anchor_left = 0.5
+	_bot_hb.anchor_top = 1.0
+	_bot_hb.anchor_right = 0.5
+	_bot_hb.anchor_bottom = 1.0
+	_bot_hb.offset_left = -360.0
+	_bot_hb.offset_top = -50.0
+	_bot_hb.offset_right = 360.0
+	_bot_hb.offset_bottom = -4.0
+	_bot_hb.alignment = BoxContainer.ALIGNMENT_CENTER
+	_bot_hb.add_theme_constant_override("separation", 8)
+	_bot_hb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_safe_root.add_child(_bot_hb)
 
-	for c_def in [
+	_cam_hb = HBoxContainer.new()
+	_cam_hb.name = "CameraModeButtons"
+	_cam_hb.add_theme_constant_override("separation", 4)
+	_cam_hb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_bot_hb.add_child(_cam_hb)
+
+	for c_def: Array in [
 		["tpp", "TPP Theo Đuôi", "drone"],
 		["eo", "EO Quang Học", "camera"],
 		["ir", "IR Hồng Ngoại", "radar"],
 	]:
 		var cid: String = str(c_def[0])
-		var bc := _make_btn(str(c_def[1]), Vector2(114, 44), _style_btn, Color(0.94, 0.99, 1.0), str(c_def[2]), Color(0.46, 0.96, 0.88))
+		var bc := _make_btn(str(c_def[1]), Vector2(64, 44), _style_btn, Color(0.94, 0.99, 1.0), str(c_def[2]), Color(0.46, 0.96, 0.88))
+		bc.name = "BtnCam_" + cid
 		bc.pressed.connect(func() -> void: _select_cam_mode(cid))
-		bot_hb.add_child(bc)
+		_cam_hb.add_child(bc)
 		_cam_btns[cid] = bc
 
-	for m_def in [
-		["manual", "Tự Lái", "helm"],
-		["orbit", "Quỹ Đạo", "compass"],
-		["rth", "RTH Về Đảo", "home"],
-	]:
+	_mode_hb = HBoxContainer.new()
+	_mode_hb.name = "FlightModeButtons"
+	_mode_hb.add_theme_constant_override("separation", 4)
+	_mode_hb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_bot_hb.add_child(_mode_hb)
+
+	_rebuild_flight_mode_buttons("uav")
+	_refresh_button_highlights()
+
+
+func _rebuild_flight_mode_buttons(hud_mode: String) -> void:
+	_hud_mode = "drone" if hud_mode.strip_edges().to_lower() == "drone" else "uav"
+	if _mode_hb != null:
+		for ch in _mode_hb.get_children():
+			_mode_hb.remove_child(ch)
+			ch.queue_free()
+	_mode_btns.clear()
+
+	var mode_defs: Array[Array] = []
+	if _hud_mode == "drone":
+		mode_defs = [
+			["manual", "Tự Lái", "helm"],
+			["orbit_player", "Orbit Thủ Trưởng", "compass"],
+			["scenic_island", "Toàn Cảnh Đảo", "island"],
+			["rth", "RTH Thu Hồi", "home"],
+		]
+	else:
+		mode_defs = [
+			["manual", "Tự Lái", "helm"],
+			["orbit", "Tuần Tra", "compass"],
+			["rth", "Về Đảo", "home"],
+		]
+
+	for m_def: Array in mode_defs:
 		var mid: String = str(m_def[0])
-		var bm := _make_btn(str(m_def[1]), Vector2(102, 44), _style_btn, Color(0.94, 0.99, 1.0), str(m_def[2]), Color(1.0, 0.88, 0.44))
+		var mlbl: String = str(m_def[1])
+		var mico: String = str(m_def[2])
+		var bm := _make_btn(mlbl, Vector2(66, 44), _style_btn, Color(0.94, 0.99, 1.0), mico, Color(1.0, 0.88, 0.44))
+		bm.name = "BtnMode_" + mid
 		bm.pressed.connect(func() -> void: _select_flight_mode(mid))
-		bot_hb.add_child(bm)
+		_mode_hb.add_child(bm)
 		_mode_btns[mid] = bm
 
-	_refresh_button_highlights()
+	if _btn_exit != null:
+		_btn_exit.text = "Thu Hồi" if _hud_mode == "drone" else "Rời Ghế"
+		UIIcons.apply_button_icon(_btn_exit, "land" if _hud_mode == "drone" else "exit", 17, Color(1.0, 0.80, 0.76))
+
+	if _ico_callsign != null:
+		_ico_callsign.texture = UIIcons.get_icon("drone" if _hud_mode == "drone" else "uav", Color(0.34, 0.98, 0.76))
+
+	_apply_responsive_bottom_labels()
+
+
+func _apply_responsive_bottom_labels() -> void:
+	var cam_labels: Dictionary = {
+		"tpp": "TPP" if _is_compact_layout else "TPP Theo Đuôi",
+		"eo": "EO" if _is_compact_layout else "EO Quang Học",
+		"ir": "IR" if _is_compact_layout else "IR Hồng Ngoại",
+	}
+	var icon_sz := 14 if _is_compact_layout else 16
+	var font_sz := 10 if _is_compact_layout else 11
+	for cid: String in _cam_btns.keys():
+		var bc := _cam_btns[cid] as Button
+		if bc != null:
+			bc.text = str(cam_labels.get(cid, cid.to_upper()))
+			bc.custom_minimum_size = Vector2(56.0 if _is_compact_layout else 96.0, 44.0)
+			bc.add_theme_font_size_override("font_size", font_sz)
+			bc.add_theme_constant_override("icon_max_width", icon_sz)
+	for mid: String in _mode_btns.keys():
+		var bm := _mode_btns[mid] as Button
+		if bm != null:
+			bm.custom_minimum_size = Vector2(62.0 if _is_compact_layout else 82.0, 44.0)
+			bm.add_theme_font_size_override("font_size", font_sz)
+			bm.add_theme_constant_override("icon_max_width", icon_sz)
 
 
 func _make_btn(lbl: String, min_sz: Vector2, style: StyleBox, col: Color = Color(0.94, 0.99, 1.0), icon_id: String = "", icon_tint: Color = Color.WHITE) -> Button:
@@ -315,6 +535,39 @@ func _set_btn_style(btn: Button, style: StyleBox) -> void:
 		return
 	btn.add_theme_stylebox_override("normal", style)
 	btn.add_theme_stylebox_override("hover", style)
+
+
+func _on_alt_up_down() -> void:
+	_alt_up_held = true
+	_refresh_alt_highlights()
+	_forward_flight_input(Vector2.ZERO)
+
+
+func _on_alt_up_up() -> void:
+	if _alt_up_touch_id != -1:
+		return
+	_alt_up_held = false
+	_refresh_alt_highlights()
+	_forward_flight_input(Vector2.ZERO)
+
+
+func _on_alt_down_down() -> void:
+	_alt_down_held = true
+	_refresh_alt_highlights()
+	_forward_flight_input(Vector2.ZERO)
+
+
+func _on_alt_down_up() -> void:
+	if _alt_down_touch_id != -1:
+		return
+	_alt_down_held = false
+	_refresh_alt_highlights()
+	_forward_flight_input(Vector2.ZERO)
+
+
+func _refresh_alt_highlights() -> void:
+	_set_btn_style(_btn_alt_up, _style_active if _alt_up_held else _style_btn)
+	_set_btn_style(_btn_alt_down, _style_gold if _alt_down_held else _style_btn)
 
 
 func _select_cam_mode(mode_id: String) -> void:
@@ -349,24 +602,58 @@ func _refresh_button_highlights() -> void:
 		_set_btn_style(_zoom_btns[k] as Button, _style_active if k == want else _style_btn)
 	for k: String in _mode_btns.keys():
 		_set_btn_style(_mode_btns[k] as Button, _style_gold if k == _cur_flight_mode else _style_btn)
+	_refresh_alt_highlights()
 
 
 # ==============================================================================
-# PUBLIC API (Wave 4 Plug-and-Play Ready)
+# PUBLIC API (Wave 4 Dual UAV-01 + Personal Commander Flycam)
 # ==============================================================================
-func show_for_uav(uav_node: Node = null, callsign: String = "UAV-01 · Trinh Sát Biển") -> void:
+func show_for_uav(uav_node: Node = null, callsign: String = "UAV-01 · Trinh Sát Biển", hud_mode: String = "uav") -> void:
 	_uav_ref = uav_node
+	_cur_cam_mode = "tpp"
+	_cur_zoom = 1.0
+	_cur_flight_mode = "manual"
+	_hidden_for_capture = false
+	_hud_active = true
+	_cancel_active_touches(false)
+	_rebuild_flight_mode_buttons(hud_mode)
 	if _lbl_callsign != null:
 		_lbl_callsign.text = callsign
+	if _lbl_status != null:
+		_lbl_status.text = ""
+	if _status_pill != null:
+		_status_pill.visible = false
 	visible = true
+	_apply_safe_area()
+	if _uav_ref != null and is_instance_valid(_uav_ref) and _uav_ref.has_method("get_uav_telemetry_dict"):
+		var d: Variant = _uav_ref.call("get_uav_telemetry_dict")
+		if d is Dictionary:
+			update_telemetry(d as Dictionary)
 	_refresh_button_highlights()
+	_sync_touch_controls_visibility()
 	if _reticle != null:
+		_reticle.cam_mode = _cur_cam_mode
+		_reticle.zoom_mult = _cur_zoom
 		_reticle.queue_redraw()
 
 
 func hide_hud() -> void:
+	_cancel_active_touches(true)
 	_uav_ref = null
+	_hud_active = false
+	_hidden_for_capture = false
 	visible = false
+
+
+func set_hidden_for_capture(hidden: bool) -> void:
+	_hidden_for_capture = hidden
+	visible = _hud_active and not _hidden_for_capture
+	if hidden:
+		_cancel_active_touches(true)
+
+
+func get_hud_mode() -> String:
+	return _hud_mode
 
 
 func update_telemetry(data: Dictionary) -> void:
@@ -379,6 +666,7 @@ func update_telemetry(data: Dictionary) -> void:
 	var dist := float(data.get("dist_m", 0.0))
 	var bat := int(round(clampf(float(data.get("battery_pct", 100.0)), 0.0, 100.0)))
 	var wpos: Vector3 = data.get("world_pos", Vector3.ZERO) as Vector3 if data.get("world_pos") is Vector3 else Vector3.ZERO
+	var status_txt := str(data.get("status_text", "")).strip_edges()
 
 	if data.has("cam_mode"):
 		_cur_cam_mode = str(data["cam_mode"])
@@ -400,6 +688,9 @@ func update_telemetry(data: Dictionary) -> void:
 			_lbl_dist.text = "DIST %3.0f m" % dist
 	if _lbl_bat != null:
 		_lbl_bat.text = "%d%%" % bat
+	if _lbl_status != null and _status_pill != null:
+		_lbl_status.text = status_txt
+		_status_pill.visible = not status_txt.is_empty()
 	if _reticle != null:
 		_reticle.cam_mode = _cur_cam_mode
 		_reticle.zoom_mult = _cur_zoom
@@ -413,6 +704,9 @@ func update_telemetry(data: Dictionary) -> void:
 func _process(delta: float) -> void:
 	if not visible or _uav_ref == null or not is_instance_valid(_uav_ref):
 		return
+	if GameState != null and GameState.is_gameplay_input_blocked():
+		if _has_any_active_touch():
+			_cancel_active_touches(true)
 	_update_timer += delta
 	if _update_timer >= 0.10:
 		_update_timer = 0.0
@@ -422,5 +716,389 @@ func _process(delta: float) -> void:
 				update_telemetry(d as Dictionary)
 
 
+# ==============================================================================
+# BUILT-IN iPHONE MULTI-TOUCH FLIGHT STICK, +ALT/-ALT RAIL & OPEN-SCREEN LOOK DRAG
+# ==============================================================================
+func _should_show_virtual_stick() -> bool:
+	if not visible or _hidden_for_capture:
+		return false
+	if GameState != null and GameState.is_gameplay_input_blocked():
+		return false
+	var pref_show := (GameState != null and GameState.show_virtual_joystick)
+	return pref_show or _touch_seen or _stick_touch_id != -1 or _mouse_stick_active
+
+
+func _sync_touch_controls_visibility() -> void:
+	if _touch_overlay != null:
+		_touch_overlay.visible = _should_show_virtual_stick() or _mouse_look_active
+		_touch_overlay.queue_redraw()
+
+
+func _has_any_active_touch() -> bool:
+	return (
+		_stick_touch_id != -1
+		or _look_touch_id != -1
+		or _alt_up_touch_id != -1
+		or _alt_down_touch_id != -1
+		or _mouse_stick_active
+		or _mouse_look_active
+		or _alt_up_held
+		or _alt_down_held
+	)
+
+
+func _cancel_active_touches(forward_zero: bool = true) -> void:
+	_stick_touch_id = -1
+	_look_touch_id = -1
+	_alt_up_touch_id = -1
+	_alt_down_touch_id = -1
+	_mouse_stick_active = false
+	_mouse_look_active = false
+	_alt_up_held = false
+	_alt_down_held = false
+	_move_xy = Vector2.ZERO
+	_vert_input = 0.0
+	_stick_origin = _stick_default_center
+	_stick_knob = _stick_default_center
+	_refresh_alt_highlights()
+	if forward_zero:
+		_forward_flight_input(Vector2.ZERO)
+	_sync_touch_controls_visibility()
+
+
+func _forward_flight_input(look_delta_px: Vector2 = Vector2.ZERO) -> void:
+	_vert_input = (1.0 if _alt_up_held else 0.0) - (1.0 if _alt_down_held else 0.0)
+	touch_flight_input.emit(_move_xy, _vert_input, look_delta_px)
+	if _uav_ref != null and is_instance_valid(_uav_ref) and _uav_ref.has_method("set_touch_flight_input"):
+		_uav_ref.call("set_touch_flight_input", _move_xy, _vert_input, look_delta_px)
+
+
+func _update_stick_from_pos(pos: Vector2) -> void:
+	var offset := pos - _stick_origin
+	var clamped := offset.limit_length(_stick_radius)
+	_stick_knob = _stick_origin + clamped
+	var norm := clamped / maxf(_stick_radius, 1.0)
+	if norm.length() < STICK_DEADZONE:
+		norm = Vector2.ZERO
+	_move_xy = norm
+	_forward_flight_input(Vector2.ZERO)
+	if _touch_overlay != null:
+		_touch_overlay.queue_redraw()
+
+
+func _is_point_over_interactive_ui(pos: Vector2) -> bool:
+	for ctrl: Control in [_btn_photo, _btn_exit, _btn_alt_up, _btn_alt_down]:
+		if ctrl != null and ctrl.is_visible_in_tree() and ctrl.get_global_rect().has_point(pos):
+			return true
+	for b_v in _zoom_btns.values():
+		var b := b_v as Control
+		if b != null and b.is_visible_in_tree() and b.get_global_rect().has_point(pos):
+			return true
+	for b_v in _cam_btns.values():
+		var b := b_v as Control
+		if b != null and b.is_visible_in_tree() and b.get_global_rect().has_point(pos):
+			return true
+	for b_v in _mode_btns.values():
+		var b := b_v as Control
+		if b != null and b.is_visible_in_tree() and b.get_global_rect().has_point(pos):
+			return true
+	var vp := get_viewport()
+	if vp != null:
+		var hovered := vp.gui_get_hovered_control()
+		if hovered != null and hovered != _reticle and hovered != _touch_overlay:
+			if hovered is BaseButton or hovered is Range or hovered is LineEdit or hovered is TextEdit or hovered.mouse_filter == Control.MOUSE_FILTER_STOP:
+				return true
+	return false
+
+
+func _input(event: InputEvent) -> void:
+	if not visible or _hidden_for_capture:
+		return
+	if GameState != null and GameState.is_gameplay_input_blocked():
+		if _has_any_active_touch():
+			_cancel_active_touches(true)
+		return
+
+	# Active virtual mouse flight stick tracking
+	if _mouse_stick_active:
+		if event is InputEventMouseButton:
+			var mb := event as InputEventMouseButton
+			if mb.button_index == MOUSE_BUTTON_LEFT and not mb.pressed:
+				_mouse_stick_active = false
+				_stick_origin = _stick_default_center
+				_stick_knob = _stick_default_center
+				_move_xy = Vector2.ZERO
+				_forward_flight_input(Vector2.ZERO)
+				_sync_touch_controls_visibility()
+				return
+		elif event is InputEventMouseMotion:
+			var mm := event as InputEventMouseMotion
+			if mm.device != InputEvent.DEVICE_ID_EMULATION:
+				if (mm.button_mask & MOUSE_BUTTON_MASK_LEFT) == 0:
+					_mouse_stick_active = false
+					_stick_origin = _stick_default_center
+					_stick_knob = _stick_default_center
+					_move_xy = Vector2.ZERO
+					_forward_flight_input(Vector2.ZERO)
+					_sync_touch_controls_visibility()
+				else:
+					_update_stick_from_pos(mm.position)
+				return
+
+	# Active iPhone-test-mode LMB camera look tracking
+	if _mouse_look_active:
+		if event is InputEventMouseButton:
+			var mb := event as InputEventMouseButton
+			if mb.button_index == MOUSE_BUTTON_LEFT and not mb.pressed:
+				_mouse_look_active = false
+				_sync_touch_controls_visibility()
+				get_viewport().set_input_as_handled()
+				return
+		elif event is InputEventMouseMotion:
+			var mm := event as InputEventMouseMotion
+			if mm.device != InputEvent.DEVICE_ID_EMULATION:
+				if (mm.button_mask & MOUSE_BUTTON_MASK_LEFT) == 0:
+					_mouse_look_active = false
+					_sync_touch_controls_visibility()
+				else:
+					_mouse_look_pos = mm.position
+					var sens := GameState.touch_sensitivity if GameState != null else 1.0
+					_forward_flight_input(mm.relative * sens)
+					if _touch_overlay != null:
+						_touch_overlay.queue_redraw()
+					get_viewport().set_input_as_handled()
+				return
+
+	# True multi-touch finger tracking (iOS / touchscreen, skipping mouse-emulated touch!)
+	if event is InputEventScreenTouch:
+		var touch := event as InputEventScreenTouch
+		if touch.device == InputEvent.DEVICE_ID_EMULATION:
+			return
+		_touch_seen = true
+		if touch.pressed:
+			# Direct multi-touch capture for +ALT / -ALT hold buttons so right thumb climbs while left thumb flies!
+			if _btn_alt_up != null and _btn_alt_up.is_visible_in_tree() and _btn_alt_up.get_global_rect().has_point(touch.position) and _alt_up_touch_id == -1:
+				_alt_up_touch_id = touch.index
+				_alt_up_held = true
+				_refresh_alt_highlights()
+				_forward_flight_input(Vector2.ZERO)
+				get_viewport().set_input_as_handled()
+				return
+			if _btn_alt_down != null and _btn_alt_down.is_visible_in_tree() and _btn_alt_down.get_global_rect().has_point(touch.position) and _alt_down_touch_id == -1:
+				_alt_down_touch_id = touch.index
+				_alt_down_held = true
+				_refresh_alt_highlights()
+				_forward_flight_input(Vector2.ZERO)
+				get_viewport().set_input_as_handled()
+				return
+		else:
+			if touch.index == _alt_up_touch_id:
+				_alt_up_touch_id = -1
+				_alt_up_held = false
+				_refresh_alt_highlights()
+				_forward_flight_input(Vector2.ZERO)
+				return
+			if touch.index == _alt_down_touch_id:
+				_alt_down_touch_id = -1
+				_alt_down_held = false
+				_refresh_alt_highlights()
+				_forward_flight_input(Vector2.ZERO)
+				return
+			if touch.index == _stick_touch_id:
+				_stick_touch_id = -1
+				_stick_origin = _stick_default_center
+				_stick_knob = _stick_default_center
+				_move_xy = Vector2.ZERO
+				_forward_flight_input(Vector2.ZERO)
+				_sync_touch_controls_visibility()
+			elif touch.index == _look_touch_id:
+				_look_touch_id = -1
+	elif event is InputEventScreenDrag:
+		var drag := event as InputEventScreenDrag
+		if drag.device == InputEvent.DEVICE_ID_EMULATION:
+			return
+		if drag.index == _stick_touch_id:
+			_update_stick_from_pos(drag.position)
+		elif drag.index == _look_touch_id:
+			var sens := GameState.touch_sensitivity if GameState != null else 1.0
+			_forward_flight_input(drag.relative * sens)
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if not visible or _hidden_for_capture:
+		return
+	if GameState != null and GameState.is_gameplay_input_blocked():
+		return
+
+	var vp := get_viewport()
+	if vp == null:
+		return
+	var vp_size := vp.get_visible_rect().size
+	var split_x := vp_size.x * 0.45
+
+	if event is InputEventMouseButton:
+		var mb := event as InputEventMouseButton
+		if mb.device == InputEvent.DEVICE_ID_EMULATION:
+			return
+		if mb.button_index == MOUSE_BUTTON_LEFT and mb.pressed:
+			if _is_point_over_interactive_ui(mb.position):
+				return
+			var is_iphone_test := (GameState != null and GameState.iphone_test_mode)
+			if is_iphone_test:
+				if mb.position.x < split_x and _stick_touch_id == -1 and not _mouse_stick_active:
+					_mouse_stick_active = true
+					if mb.position.distance_to(_stick_default_center) <= _stick_radius * 1.35:
+						_stick_origin = _stick_default_center
+						_update_stick_from_pos(mb.position)
+					else:
+						_stick_origin = _clamp_stick_origin(mb.position, vp_size, split_x)
+						_stick_knob = _stick_origin
+						_move_xy = Vector2.ZERO
+						_forward_flight_input(Vector2.ZERO)
+					_sync_touch_controls_visibility()
+					vp.set_input_as_handled()
+				elif mb.position.x >= split_x and not _mouse_look_active and _look_touch_id == -1:
+					_mouse_look_active = true
+					_mouse_look_pos = mb.position
+					_sync_touch_controls_visibility()
+					vp.set_input_as_handled()
+			elif _should_show_virtual_stick() and _stick_touch_id == -1 and not _mouse_stick_active:
+				if mb.position.distance_to(_stick_default_center) <= _stick_radius * 1.45:
+					_mouse_stick_active = true
+					_stick_origin = _stick_default_center
+					_update_stick_from_pos(mb.position)
+					_sync_touch_controls_visibility()
+					vp.set_input_as_handled()
+		return
+
+	if event is InputEventScreenTouch:
+		var touch := event as InputEventScreenTouch
+		if touch.device == InputEvent.DEVICE_ID_EMULATION or not touch.pressed:
+			return
+		_touch_seen = true
+		if _is_point_over_interactive_ui(touch.position):
+			return
+		if touch.position.x < split_x and _stick_touch_id == -1:
+			_stick_touch_id = touch.index
+			if touch.position.distance_to(_stick_default_center) <= _stick_radius * 1.35:
+				_stick_origin = _stick_default_center
+				_update_stick_from_pos(touch.position)
+			else:
+				_stick_origin = _clamp_stick_origin(touch.position, vp_size, split_x)
+				_stick_knob = _stick_origin
+				_move_xy = Vector2.ZERO
+				_forward_flight_input(Vector2.ZERO)
+			_sync_touch_controls_visibility()
+		elif _look_touch_id == -1:
+			_look_touch_id = touch.index
+			_sync_touch_controls_visibility()
+
+
+func _clamp_stick_origin(raw_pos: Vector2, vp_size: Vector2, split_x: float) -> Vector2:
+	var min_y := maxf(160.0, _stick_radius + 76.0)
+	var max_y := vp_size.y - _stick_radius - (66.0 if vp_size.y <= 480.0 else 18.0)
+	if max_y < min_y:
+		max_y = min_y
+	return Vector2(
+		clampf(raw_pos.x, _stick_radius + 14.0, maxf(_stick_radius + 14.0, split_x - 20.0)),
+		clampf(raw_pos.y, min_y, max_y)
+	)
+
+
+func _draw_virtual_flight_stick() -> void:
+	if _touch_overlay == null:
+		return
+	if _should_show_virtual_stick():
+		var active := (_stick_touch_id != -1) or _mouse_stick_active
+		var full_push := active and _move_xy.length() > 0.90
+		var ring_fill := Color(0.02, 0.11, 0.20, 0.46 if active else 0.28)
+		var ring_border := Color(1.0, 0.86, 0.34, 0.94) if full_push else Color(0.32, 0.94, 0.98, 0.92 if active else 0.62)
+		var knob_fill := Color(1.0, 0.88, 0.38, 0.94) if full_push else Color(0.34, 0.96, 0.90, 0.92 if active else 0.66)
+
+		_touch_overlay.draw_circle(_stick_origin, _stick_radius, ring_fill)
+		_touch_overlay.draw_arc(_stick_origin, _stick_radius, 0.0, TAU, 40, ring_border, 2.4 if active else 2.0, true)
+		_touch_overlay.draw_arc(_stick_origin, _stick_radius * 0.88, 0.0, TAU, 32, Color(ring_border.r, ring_border.g, ring_border.b, 0.22), 1.0, true)
+
+		# Crisp cardinal ticks inside flight stick rim
+		var tick_col := Color(0.74, 0.96, 1.0, 0.56 if active else 0.34)
+		for dir: Vector2 in [Vector2(0.0, -1.0), Vector2(0.0, 1.0), Vector2(-1.0, 0.0), Vector2(1.0, 0.0)]:
+			var p0: Vector2 = _stick_origin + dir * (_stick_radius - 10.0)
+			var p1: Vector2 = _stick_origin + dir * (_stick_radius - 3.5)
+			_touch_overlay.draw_line(p0, p1, tick_col, 2.0, true)
+
+		# Glowing thumb knob + specular center
+		var knob_r := _stick_radius * 0.36
+		_touch_overlay.draw_circle(_stick_knob, knob_r + 4.0, Color(knob_fill.r, knob_fill.g, knob_fill.b, 0.24 if active else 0.12))
+		_touch_overlay.draw_circle(_stick_knob, knob_r, knob_fill)
+		_touch_overlay.draw_arc(_stick_knob, knob_r, 0.0, TAU, 24, Color(0.95, 0.99, 1.0, 0.84), 1.4, true)
+		_touch_overlay.draw_circle(_stick_knob + Vector2(-knob_r * 0.22, -knob_r * 0.24), knob_r * 0.28, Color(1.0, 1.0, 1.0, 0.34))
+
+	if _mouse_look_active and GameState != null and GameState.iphone_test_mode:
+		_touch_overlay.draw_circle(_mouse_look_pos, 22.0, Color(0.28, 0.92, 1.0, 0.14))
+		_touch_overlay.draw_arc(_mouse_look_pos, 22.0, 0.0, TAU, 28, Color(0.42, 0.96, 1.0, 0.74), 1.8, true)
+		_touch_overlay.draw_circle(_mouse_look_pos, 5.0, Color(0.92, 0.99, 1.0, 0.84))
+
+
+# ==============================================================================
+# RESPONSIVE iPHONE 19.5:9 SAFE-AREA LAYOUT (ZERO OVERLAP 844x390 .. 1560x720)
+# ==============================================================================
 func _apply_safe_area() -> void:
-	TacticalHUDWidgets.apply_ios_safe_area(_safe_root, get_viewport(), 12.0)
+	var vp := get_viewport()
+	if vp == null or _safe_root == null:
+		return
+	TacticalHUDWidgets.apply_ios_safe_area(_safe_root, vp, 12.0)
+
+	var vp_size := vp.get_visible_rect().size
+	if vp_size.x <= 0.0 or vp_size.y <= 0.0:
+		return
+	var inset_l := _safe_root.offset_left
+	var inset_b := -_safe_root.offset_bottom
+	var safe_w := maxf(320.0, vp_size.x - inset_l - (-_safe_root.offset_right))
+	var safe_h := maxf(240.0, vp_size.y - _safe_root.offset_top - inset_b)
+
+	_is_compact_layout = (safe_w < 1020.0)
+	_apply_responsive_bottom_labels()
+
+	# Heading tape width adapts cleanly between compact iPhone and desktop
+	if _heading_tape != null:
+		var tape_hw := 106.0 if safe_w < 920.0 else 132.0
+		_heading_tape.offset_left = -tape_hw
+		_heading_tape.offset_right = tape_hw
+
+	# Clamp top-left status pill width so it NEVER touches top-center heading tape
+	var tape_left_x := safe_w * 0.5 - (106.0 if safe_w < 920.0 else 132.0)
+	var max_left_w := clampf(tape_left_x - 12.0, 170.0, 340.0)
+	if _top_left_vb != null:
+		_top_left_vb.offset_right = max_left_w
+	if _lbl_status != null:
+		_lbl_status.custom_minimum_size = Vector2(minf(max_left_w - 18.0, 290.0), 14.0)
+
+	# Bottom bar width stays strictly inside safe_w and centered
+	if _bot_hb != null:
+		var bot_hw := minf(safe_w * 0.49, 430.0)
+		_bot_hb.offset_left = -bot_hw
+		_bot_hb.offset_right = bot_hw
+
+	# Telemetry box clears top-left status pill vertically
+	if _tel_panel != null:
+		var tel_top := 68.0 if safe_h >= 340.0 else 60.0
+		_tel_panel.offset_top = tel_top
+		_tel_panel.offset_bottom = tel_top + 68.0
+
+	# Virtual Flight Stick anchor (clears both bottom bar AND telemetry box on 844x390 & 1280x720!)
+	if vp_size.y <= 480.0:
+		_stick_radius = 44.0
+		_stick_default_center = Vector2(
+			inset_l + _stick_radius + 14.0,
+			vp_size.y - inset_b - _stick_radius - 60.0
+		)
+	else:
+		_stick_radius = 54.0
+		_stick_default_center = Vector2(
+			inset_l + _stick_radius + 20.0,
+			vp_size.y - inset_b - _stick_radius - 20.0
+		)
+	if _stick_touch_id == -1 and not _mouse_stick_active:
+		_stick_origin = _stick_default_center
+		_stick_knob = _stick_default_center
+	_sync_touch_controls_visibility()

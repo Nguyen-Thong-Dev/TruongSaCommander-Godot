@@ -25,18 +25,39 @@ const BARRIER_OPEN_SPEED_DEG: float = 115.0
 const BARRIER_CLOSE_SPEED_DEG: float = 85.0
 const GATE_HOLD_OPEN_SEC: float = 1.25
 
+enum UAVState {
+	STANDBY = 0,
+	AUTO_PATROL = 1,
+	MANUAL_PILOT = 2,
+	RETURN_TO_ORBIT = 3,
+}
+
 const UAV01_HANGAR_POS := Vector3(-116.0, GROUND_Y, -274.5)
 const UAV01_HANGAR_YAW: float = PI
-const UAV01_ORBIT_CENTER := Vector3(0.0, 128.0, -200.0)
-const UAV01_ORBIT_RX: float = 340.0
-const UAV01_ORBIT_RZ: float = 250.0
-const UAV01_ALTITUDE_M: float = 128.0
-const UAV01_CRUISE_SPEED_MPS: float = 37.5 # 135.0 km/h
-const UAV01_LOOK_TARGET := Vector3(0.0, 3.0, -210.0)
+const UAV01_LAUNCH_POS := Vector3(-80.0, 48.0, -318.0)
+const UAV01_LAUNCH_YAW: float = PI * 0.5 # Heading East (+X) along Runway 09/27
+const UAV01_LAUNCH_SPEED_MPS: float = 28.0
+const UAV01_ORBIT_CENTER := Vector3(0.0, 71.0, -180.0)
+const UAV01_ORBIT_RX: float = 210.0
+const UAV01_ORBIT_RZ: float = 165.0
+const UAV01_ALTITUDE_M: float = 71.0
+const UAV01_ALT_WAVE_M: float = 4.2 # Gentle wave strictly inside Y = 66.8..75.2m
+const UAV01_CRUISE_SPEED_MPS: float = 31.0 # 111.6 km/h
+const UAV01_MIN_SPEED_MPS: float = 16.0
+const UAV01_MAX_SPEED_MPS: float = 48.0
+const UAV01_MIN_ALT_M: float = 18.0
+const UAV01_MAX_ALT_M: float = 260.0
+const UAV01_MAX_FLIGHT_RADIUS_M: float = 2600.0
+const UAV01_SOFT_RADIUS_M: float = 2550.0
+const UAV01_LOOK_TARGET := Vector3(0.0, 3.0, -180.0)
 const UAV_APRON_CAM_POS := Vector3(-90.0, 14.0, -274.0)
 const UAV_APRON_CAM_TARGET := Vector3(-118.0, 3.0, -296.0)
 const UAV_AUDIO_SAMPLE_RATE: int = 22050
 const UAV_AUDIO_FADE_SEC: float = 0.14
+const UAV_TRAIL_MAX_POINTS: int = 32
+const UAV_TRAIL_SAMPLE_INTERVAL: float = 0.045
+const UAV01_WINGTIP_LOCAL_PORT := Vector3(5.12, 1.38, -0.24)
+const UAV01_WINGTIP_LOCAL_STBD := Vector3(-5.12, 1.38, -0.24)
 
 const PARKED_UAV_POSITIONS: Array[Vector3] = [
 	Vector3(-96.0, GROUND_Y, -296.0),
@@ -79,21 +100,61 @@ var _target_scan_accum: float = 0.0
 ## Rotating UAV Ops rooftop datalink mast
 var _datalink_mast_pivot: Node3D = null
 
-## Autonomous Patrol UAV-01 state
+## Autonomous Patrol & Live-Piloted UAV-01 state
 var _uav01_root: Node3D = null
 var _uav01_prop_pivot: Node3D = null
 var _uav01_nav_mesh: MeshInstance3D = null
 var _uav01_camera: Camera3D = null
+var _uav_tpp_cam: Camera3D = null
+var _uav_eoir_cam: Camera3D = null
+var _uav_ir_env: Environment = null
 var _uav01_audio: AudioStreamPlayer3D = null
 var _uav01_prop_wav: AudioStreamWAV = null
 var _is_headless: bool = false
 
+## Wingtip contrail / vortex ribbon trails (1 DC, pre-allocated ring buffers, 0 GC in _process)
+var _trail_mi: MeshInstance3D = null
+var _trail_mesh: ImmediateMesh = null
+var _trail_mat: StandardMaterial3D = null
+var _trail_left_pts: PackedVector3Array = PackedVector3Array()
+var _trail_right_pts: PackedVector3Array = PackedVector3Array()
+var _trail_head: int = 0
+var _trail_count: int = 0
+var _trail_sample_accum: float = 0.0
+
+var _uav01_state: int = UAVState.STANDBY
 var _uav01_active: bool = false
+var _pilot_session_active: bool = false
+var _flight_mode: String = "manual"
+var _cam_mode: String = "tpp"
+var _zoom_mult: float = 1.0
 var _uav01_orbit_angle: float = 0.42
 var _uav01_heading_deg: float = 0.0
 var _uav01_speed_kmh: float = 0.0
+var _uav01_battery_pct: float = 96.0
 var _uav01_live_cam_xform: Transform3D = Transform3D.IDENTITY
 var _anim_t: float = 0.0
+
+## Smooth 6-DOF flight & camera rig state (zero allocations in _process)
+var _pilot_pos: Vector3 = UAV01_HANGAR_POS
+var _pilot_yaw: float = UAV01_HANGAR_YAW
+var _pilot_pitch_rad: float = 0.0
+var _pilot_bank_rad: float = 0.0
+var _pilot_speed_mps: float = UAV01_CRUISE_SPEED_MPS
+var _orbit_blend_timer: float = 0.0
+var _post_manual_patrol_timer: float = 0.0
+
+var _tpp_yaw_off: float = 0.0
+var _tpp_pitch_off: float = 0.24
+var _tpp_cam_pos: Vector3 = Vector3.ZERO
+var _tpp_cam_initialized: bool = false
+var _gimbal_yaw_off: float = 0.0
+var _gimbal_pitch_deg: float = -26.0
+
+var _touch_move_xy: Vector2 = Vector2.ZERO
+var _touch_vert_in: float = 0.0
+var _pending_look_delta_px: Vector2 = Vector2.ZERO
+var _rmb_dragging: bool = false
 
 ## Draw-call diagnostic breakdown
 var _fence_dc_count: int = 0
@@ -156,10 +217,24 @@ func _ready() -> void:
 
 
 func _exit_tree() -> void:
+	_pilot_session_active = false
+	_rmb_dragging = false
+	if is_instance_valid(_uav_tpp_cam):
+		_uav_tpp_cam.current = false
+	if is_instance_valid(_uav_eoir_cam):
+		_uav_eoir_cam.current = false
+		_uav_eoir_cam.environment = null
+	_uav_ir_env = null
 	if is_instance_valid(_uav01_audio):
 		_uav01_audio.stop()
 		_uav01_audio.stream = null
 	_uav01_prop_wav = null
+	if _trail_mesh != null:
+		_trail_mesh.clear_surfaces()
+	_trail_mesh = null
+	_trail_mat = null
+	_trail_left_pts.clear()
+	_trail_right_pts.clear()
 	_traffic_followers.clear()
 
 
@@ -171,7 +246,7 @@ func setup_gate_targets(player_node: Node3D, jeep_node: Node3D, traffic_node: No
 
 
 # ==============================================================================
-# REQUIRED CROSS-WORKER PUBLIC CONTRACT (Worker 2 `uav_ops` Live Feed)
+# REQUIRED CROSS-WORKER PUBLIC CONTRACT (uav_ops Live Feed & V5.0 Live Pilot API)
 # ==============================================================================
 
 func get_uav01_live_camera_transform() -> Transform3D:
@@ -180,17 +255,25 @@ func get_uav01_live_camera_transform() -> Transform3D:
 
 func get_uav01_telemetry() -> Dictionary:
 	var pos: Vector3 = _uav01_root.global_position if _uav01_root != null else UAV01_HANGAR_POS
-	var alt_m: float = pos.y if _uav01_active else 0.0
-	var spd_kmh: float = _uav01_speed_kmh if _uav01_active else 0.0
-	var hdg: float = _uav01_heading_deg if _uav01_active else 0.0
-	var mode_str: String = "PATROL" if _uav01_active else "STANDBY"
+	var airborne: bool = _uav01_state != UAVState.STANDBY
+	var alt_m: float = pos.y if airborne else 0.0
+	var spd_kmh: float = _uav01_speed_kmh if airborne else 0.0
+	var hdg: float = _uav01_heading_deg if airborne else 0.0
+	var mode_str: String = "STANDBY"
+	match _uav01_state:
+		UAVState.AUTO_PATROL:
+			mode_str = "PATROL"
+		UAVState.MANUAL_PILOT:
+			mode_str = "MANUAL"
+		UAVState.RETURN_TO_ORBIT:
+			mode_str = "RTH"
 	var status_str: String = (
-		"UAV-01 LIVE ● ALT %dM ● SPD %d KM/H ● TRƯỜNG SA" % [roundi(alt_m), roundi(spd_kmh)]
-		if _uav01_active
-		else "UAV-01 STANDBY ● SÂN ĐỖ HANGAR"
+		"UAV-01 LIVE · ALT %dM · SPD %d KM/H · TRƯỜNG SA" % [roundi(alt_m), roundi(spd_kmh)]
+		if airborne
+		else "UAV-01 STANDBY · SÂN ĐỖ HANGAR"
 	)
 	return {
-		"active": _uav01_active,
+		"active": airborne,
 		"mode": mode_str,
 		"altitude_m": alt_m,
 		"speed_kmh": spd_kmh,
@@ -224,9 +307,217 @@ func sync_uav01_state_immediate() -> void:
 	_update_uav01(0.0, true)
 
 
+func enter_uav_manual_control() -> void:
+	if _uav01_root == null:
+		return
+	var was_standby := (_uav01_state == UAVState.STANDBY)
+	if was_standby:
+		_pilot_pos = UAV01_LAUNCH_POS
+		_pilot_yaw = UAV01_LAUNCH_YAW
+		_pilot_speed_mps = UAV01_LAUNCH_SPEED_MPS
+		_pilot_pitch_rad = deg_to_rad(4.0)
+		_pilot_bank_rad = 0.0
+		_apply_uav01_airframe_pose(_pilot_pos, _pilot_yaw, _pilot_pitch_rad, _pilot_bank_rad)
+		_reset_wingtip_trails()
+		if _uav01_audio != null and not _is_headless and not _uav01_audio.playing:
+			_uav01_audio.play()
+	else:
+		_pilot_pos = _uav01_root.position
+		_pilot_speed_mps = clampf(_pilot_speed_mps, UAV01_MIN_SPEED_MPS, UAV01_MAX_SPEED_MPS)
+
+	_pilot_session_active = true
+	_uav01_active = true
+	_uav01_state = UAVState.MANUAL_PILOT
+	_flight_mode = "manual"
+	_uav01_heading_deg = fposmod(rad_to_deg(_pilot_yaw), 360.0)
+	_uav01_speed_kmh = _pilot_speed_mps * 3.6
+	_orbit_blend_timer = 0.0
+	_touch_move_xy = Vector2.ZERO
+	_touch_vert_in = 0.0
+	_pending_look_delta_px = Vector2.ZERO
+	_rmb_dragging = false
+	_tpp_yaw_off = 0.0
+	_tpp_pitch_off = 0.24
+	_tpp_cam_initialized = false
+	_gimbal_yaw_off = 0.0
+	_gimbal_pitch_deg = -26.0
+	_zoom_mult = 1.0
+	if _uav_eoir_cam != null:
+		_uav_eoir_cam.fov = 58.0
+
+	_update_uav_pilot_cameras(0.0, true)
+	set_camera_mode(_cam_mode)
+
+
+func exit_uav_manual_control() -> void:
+	_pilot_session_active = false
+	_rmb_dragging = false
+	_touch_move_xy = Vector2.ZERO
+	_touch_vert_in = 0.0
+	_pending_look_delta_px = Vector2.ZERO
+
+	if _uav_tpp_cam != null:
+		_uav_tpp_cam.current = false
+	if _uav_eoir_cam != null:
+		_uav_eoir_cam.current = false
+		_uav_eoir_cam.environment = null
+
+	if _uav01_state != UAVState.STANDBY:
+		_uav01_state = UAVState.RETURN_TO_ORBIT
+		_flight_mode = "rth"
+		_post_manual_patrol_timer = 180.0
+		_uav01_active = true
+
+
+func is_manual_piloting() -> bool:
+	return _pilot_session_active
+
+
+func get_uav01_state_name() -> String:
+	match _uav01_state:
+		UAVState.STANDBY:
+			return "STANDBY"
+		UAVState.AUTO_PATROL:
+			return "AUTO_PATROL"
+		UAVState.MANUAL_PILOT:
+			return "MANUAL_PILOT"
+		UAVState.RETURN_TO_ORBIT:
+			return "RETURN_TO_ORBIT"
+	return "STANDBY"
+
+
+func set_camera_mode(mode_id: String) -> void:
+	var m := mode_id.strip_edges().to_lower()
+	if m != "tpp" and m != "eo" and m != "ir":
+		m = "tpp"
+	_cam_mode = m
+	if _uav_eoir_cam != null:
+		_uav_eoir_cam.environment = _uav_ir_env if _cam_mode == "ir" else null
+	if _pilot_session_active:
+		if _cam_mode == "tpp":
+			if _uav_eoir_cam != null:
+				_uav_eoir_cam.current = false
+			if _uav_tpp_cam != null:
+				_uav_tpp_cam.current = true
+				_uav_tpp_cam.make_current()
+		else:
+			if _uav_tpp_cam != null:
+				_uav_tpp_cam.current = false
+			if _uav_eoir_cam != null:
+				_uav_eoir_cam.current = true
+				_uav_eoir_cam.make_current()
+
+
+func set_zoom(zoom_mult: float) -> void:
+	if zoom_mult >= 3.0:
+		_zoom_mult = 4.0
+	elif zoom_mult >= 1.5:
+		_zoom_mult = 2.0
+	else:
+		_zoom_mult = 1.0
+	if _uav_eoir_cam != null:
+		_uav_eoir_cam.fov = _fov_for_zoom(_zoom_mult)
+
+
+func set_flight_mode(mode_id: String) -> void:
+	var m := mode_id.strip_edges().to_lower()
+	if m != "manual" and m != "orbit" and m != "rth":
+		m = "manual"
+	_flight_mode = m
+	if not _pilot_session_active:
+		return
+	match _flight_mode:
+		"manual":
+			_uav01_state = UAVState.MANUAL_PILOT
+			_orbit_blend_timer = 0.0
+		"orbit":
+			var near_theta := _nearest_orbit_angle(_pilot_pos)
+			var near_pt := _sample_orbit_pos(near_theta)
+			var dx := _pilot_pos.x - near_pt.x
+			var dz := _pilot_pos.z - near_pt.z
+			if (dx * dx + dz * dz) <= 36.0 * 36.0 and absf(_pilot_pos.y - near_pt.y) <= 12.0:
+				_uav01_orbit_angle = near_theta
+				_orbit_blend_timer = 0.85
+				_uav01_state = UAVState.AUTO_PATROL
+			else:
+				_uav01_state = UAVState.RETURN_TO_ORBIT
+		"rth":
+			_uav01_state = UAVState.RETURN_TO_ORBIT
+
+
+func set_touch_flight_input(move_xy: Vector2, vertical_input: float, look_delta_px: Vector2) -> void:
+	_touch_move_xy = move_xy.limit_length(1.0)
+	_touch_vert_in = clampf(vertical_input, -1.0, 1.0)
+	if look_delta_px.length_squared() > 0.0001:
+		_pending_look_delta_px += look_delta_px
+
+
+func get_active_pilot_camera() -> Camera3D:
+	if _cam_mode == "tpp":
+		return _uav_tpp_cam
+	return _uav_eoir_cam
+
+
+func get_uav_telemetry_dict() -> Dictionary:
+	var pos: Vector3 = _uav01_root.global_position if (_uav01_root != null and _uav01_root.is_inside_tree()) else _pilot_pos
+	var airborne: bool = _uav01_state != UAVState.STANDBY
+	var spd_mps: float = _pilot_speed_mps if airborne else 0.0
+	var alt_m: float = pos.y if airborne else 0.0
+	var hdg_deg: float = _uav01_heading_deg if airborne else 0.0
+	var dx := pos.x - UAV01_ORBIT_CENTER.x
+	var dz := pos.z - UAV01_ORBIT_CENTER.z
+	var dist_m := sqrt(dx * dx + dz * dz)
+	var pitch_deg := rad_to_deg(_pilot_pitch_rad) if airborne else 0.0
+	var status_txt := "UAV-01 · STANDBY HANGAR"
+	match _uav01_state:
+		UAVState.MANUAL_PILOT:
+			status_txt = "UAV-01 · ĐIỀU KHIỂN TRỰC TIẾP · ALT %dM · %d M/S" % [roundi(alt_m), roundi(spd_mps)]
+		UAVState.RETURN_TO_ORBIT:
+			status_txt = "UAV-01 · QUAY VỀ QUỸ ĐẠO TUẦN TRA · ALT %dM" % roundi(alt_m)
+		UAVState.AUTO_PATROL:
+			status_txt = "UAV-01 · TUẦN TRA TỰ ĐỘNG · ALT %dM · %d M/S" % [roundi(alt_m), roundi(spd_mps)]
+	return {
+		"heading_deg": hdg_deg,
+		"alt_m": alt_m,
+		"speed_mps": spd_mps,
+		"dist_m": dist_m,
+		"battery_pct": _uav01_battery_pct,
+		"world_pos": pos,
+		"pitch_deg": pitch_deg,
+		"cam_mode": _cam_mode,
+		"zoom": _zoom_mult,
+		"flight_mode": _flight_mode,
+		"status_text": status_txt,
+	}
+
+
 # ==============================================================================
-# RUNTIME LOOP (ZERO ALLOCATIONS)
+# RUNTIME LOOP & INPUT (ZERO ALLOCATIONS)
 # ==============================================================================
+
+func _is_input_blocked() -> bool:
+	if _game_state != null and _game_state.has_method("is_gameplay_input_blocked"):
+		return bool(_game_state.call("is_gameplay_input_blocked"))
+	return false
+
+
+func _input(event: InputEvent) -> void:
+	if not _pilot_session_active:
+		_rmb_dragging = false
+		return
+	if _is_input_blocked():
+		_rmb_dragging = false
+		return
+	if event is InputEventMouseButton:
+		var mb := event as InputEventMouseButton
+		if mb.button_index == MOUSE_BUTTON_RIGHT:
+			_rmb_dragging = mb.pressed
+	elif event is InputEventMouseMotion:
+		if _rmb_dragging or Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+			var mm := event as InputEventMouseMotion
+			var sens: float = float(_game_state.get("touch_sensitivity")) if _game_state != null else 1.0
+			_pending_look_delta_px += mm.relative * sens
+
 
 func _process(delta: float) -> void:
 	var dt := minf(delta, 0.05)
@@ -246,7 +537,7 @@ func _process(delta: float) -> void:
 	if _datalink_mast_pivot != null:
 		_datalink_mast_pivot.rotation.y += dt * 0.58
 
-	# 3. Autonomous Patrol UAV-01 orbit, banking, prop spin, nav lights & live camera
+	# 3. Patrol & Live-Piloted UAV-01 state machine, trails, prop spin, nav lights & cameras
 	_update_uav01(dt, false)
 
 
@@ -347,87 +638,493 @@ func _sync_gate_barriers(dt: float, force_update: bool) -> void:
 
 
 func _is_uav01_patrol_hour(hour: float) -> bool:
-	return (hour >= 6.0 and hour < 10.5) or (hour >= 18.5 and hour < 22.0)
+	return (hour >= 5.5 and hour < 12.0) or (hour >= 12.75 and hour < 22.5)
 
 
-func _update_uav01(dt: float, _force_snap: bool) -> void:
+func _fov_for_zoom(z: float) -> float:
+	if z >= 3.0:
+		return 15.0
+	if z >= 1.5:
+		return 30.0
+	return 58.0
+
+
+func _angle_diff_rad(from_rad: float, to_rad: float) -> float:
+	return wrapf(to_rad - from_rad, -PI, PI)
+
+
+func _nearest_orbit_angle(world_pos: Vector3) -> float:
+	var rx_norm := (world_pos.x - UAV01_ORBIT_CENTER.x) / UAV01_ORBIT_RX
+	var rz_norm := -(world_pos.z - UAV01_ORBIT_CENTER.z) / UAV01_ORBIT_RZ
+	if rx_norm * rx_norm + rz_norm * rz_norm < 0.0001:
+		return _uav01_orbit_angle
+	return wrapf(atan2(rz_norm, rx_norm), 0.0, TAU)
+
+
+func _sample_orbit_pos(theta: float) -> Vector3:
+	return Vector3(
+		UAV01_ORBIT_CENTER.x + UAV01_ORBIT_RX * cos(theta),
+		UAV01_ALTITUDE_M + sin(theta * 2.0) * UAV01_ALT_WAVE_M,
+		UAV01_ORBIT_CENTER.z - UAV01_ORBIT_RZ * sin(theta)
+	)
+
+
+func _apply_uav01_airframe_pose(pos: Vector3, yaw_rad: float, pitch_rad: float, bank_rad: float) -> void:
+	var fwd_xz := Vector3(sin(yaw_rad), 0.0, -cos(yaw_rad))
+	var cp := cos(pitch_rad)
+	var fwd_3d := Vector3(fwd_xz.x * cp, sin(pitch_rad), fwd_xz.z * cp).normalized()
+	var flat_port := Vector3.UP.cross(fwd_xz).normalized()
+	var up_unbanked := fwd_3d.cross(flat_port).normalized()
+	var up_banked := (up_unbanked * cos(bank_rad) + flat_port * sin(bank_rad)).normalized()
+	var port_banked := up_banked.cross(fwd_3d).normalized()
+	_uav01_root.transform = Transform3D(Basis(port_banked, up_banked, fwd_3d), pos)
+
+
+func _step_uav01_auto_patrol(dt: float, snap: bool) -> void:
+	var sa := sin(_uav01_orbit_angle)
+	var ca := cos(_uav01_orbit_angle)
+	var dxdt_unit := -UAV01_ORBIT_RX * sa
+	var dzdt_unit := -UAV01_ORBIT_RZ * ca
+	var tang_len := maxf(sqrt(dxdt_unit * dxdt_unit + dzdt_unit * dzdt_unit), 1.0)
+	if dt > 0.0:
+		_uav01_orbit_angle = wrapf(_uav01_orbit_angle + (UAV01_CRUISE_SPEED_MPS / tang_len) * dt, 0.0, TAU)
+		sa = sin(_uav01_orbit_angle)
+		ca = cos(_uav01_orbit_angle)
+		dxdt_unit = -UAV01_ORBIT_RX * sa
+		dzdt_unit = -UAV01_ORBIT_RZ * ca
+		tang_len = maxf(sqrt(dxdt_unit * dxdt_unit + dzdt_unit * dzdt_unit), 1.0)
+
+	var target_pos := _sample_orbit_pos(_uav01_orbit_angle)
+	var fwd_xz := Vector3(dxdt_unit / tang_len, 0.0, dzdt_unit / tang_len)
+	var target_yaw := wrapf(atan2(fwd_xz.x, -fwd_xz.z), 0.0, TAU)
+	var dydt := cos(_uav01_orbit_angle * 2.0) * (2.0 * UAV01_ALT_WAVE_M) * (UAV01_CRUISE_SPEED_MPS / tang_len)
+	var target_pitch := clampf(atan2(dydt, UAV01_CRUISE_SPEED_MPS), -0.14, 0.14)
+	var kappa := (UAV01_ORBIT_RX * UAV01_ORBIT_RZ) / pow(tang_len, 3.0)
+	var target_bank := clampf(atan((UAV01_CRUISE_SPEED_MPS * UAV01_CRUISE_SPEED_MPS * kappa) / 9.81), deg_to_rad(14.0), deg_to_rad(24.0))
+
+	if snap or _orbit_blend_timer <= 0.0:
+		_pilot_pos = target_pos
+		_pilot_yaw = target_yaw
+		_pilot_pitch_rad = target_pitch
+		_pilot_bank_rad = target_bank
+		_pilot_speed_mps = UAV01_CRUISE_SPEED_MPS
+	else:
+		_orbit_blend_timer = maxf(0.0, _orbit_blend_timer - dt)
+		var alpha := clampf(1.0 - exp(-5.0 * dt), 0.0, 1.0)
+		_pilot_pos = _pilot_pos.lerp(target_pos, alpha)
+		_pilot_yaw = wrapf(_pilot_yaw + _angle_diff_rad(_pilot_yaw, target_yaw) * alpha, 0.0, TAU)
+		_pilot_pitch_rad = lerpf(_pilot_pitch_rad, target_pitch, alpha)
+		_pilot_bank_rad = lerpf(_pilot_bank_rad, target_bank, alpha)
+		_pilot_speed_mps = lerpf(_pilot_speed_mps, UAV01_CRUISE_SPEED_MPS, alpha)
+
+	_apply_uav01_airframe_pose(_pilot_pos, _pilot_yaw, _pilot_pitch_rad, _pilot_bank_rad)
+	_uav01_speed_kmh = _pilot_speed_mps * 3.6
+	_uav01_heading_deg = fposmod(rad_to_deg(_pilot_yaw), 360.0)
+
+
+func _step_uav01_manual_pilot(dt: float) -> void:
+	var throttle_in: float = 0.0
+	var turn_in: float = 0.0
+	var climb_in: float = 0.0
+
+	if not _is_input_blocked():
+		var kb_thr: float = (1.0 if Input.is_key_pressed(KEY_W) else 0.0) - (1.0 if Input.is_key_pressed(KEY_S) else 0.0)
+		var kb_turn: float = (1.0 if Input.is_key_pressed(KEY_D) else 0.0) - (1.0 if Input.is_key_pressed(KEY_A) else 0.0)
+		var kb_climb: float = (
+			(1.0 if (Input.is_key_pressed(KEY_SPACE) or Input.is_key_pressed(KEY_E)) else 0.0)
+			- (1.0 if (Input.is_key_pressed(KEY_SHIFT) or Input.is_key_pressed(KEY_Q)) else 0.0)
+		)
+		throttle_in = clampf(kb_thr - _touch_move_xy.y, -1.0, 1.0)
+		turn_in = clampf(kb_turn + _touch_move_xy.x, -1.0, 1.0)
+		climb_in = clampf(kb_climb + _touch_vert_in, -1.0, 1.0)
+
+	# Smooth airspeed throttle [16 .. 48 m/s]
+	if absf(throttle_in) > 0.02:
+		_pilot_speed_mps = clampf(_pilot_speed_mps + throttle_in * 16.0 * dt, UAV01_MIN_SPEED_MPS, UAV01_MAX_SPEED_MPS)
+
+	# Smooth aerodynamic banked turn (+-32 deg roll)
+	var max_bank := deg_to_rad(32.0)
+	var desired_yaw_rate := turn_in * 0.72
+
+	# Gentle automatic inward bank if exceeding 2550m from (0, 0, -180)
+	var off_x := _pilot_pos.x - UAV01_ORBIT_CENTER.x
+	var off_z := _pilot_pos.z - UAV01_ORBIT_CENTER.z
+	var dist_xz := sqrt(off_x * off_x + off_z * off_z)
+	if dist_xz > UAV01_SOFT_RADIUS_M:
+		var inward_yaw := atan2(-off_x, off_z)
+		var inward_err := _angle_diff_rad(_pilot_yaw, inward_yaw)
+		var blend_w := clampf((dist_xz - UAV01_SOFT_RADIUS_M) / maxf(UAV01_MAX_FLIGHT_RADIUS_M - UAV01_SOFT_RADIUS_M, 1.0), 0.0, 1.0)
+		var inward_rate := clampf(inward_err * 1.4, -0.68, 0.68)
+		desired_yaw_rate = lerpf(desired_yaw_rate, inward_rate, clampf(0.35 + blend_w * 0.65, 0.0, 1.0))
+
+	_pilot_yaw = wrapf(_pilot_yaw + desired_yaw_rate * dt, 0.0, TAU)
+	var target_bank := clampf(-desired_yaw_rate / 0.72 * max_bank, -max_bank, max_bank)
+	_pilot_bank_rad = lerpf(_pilot_bank_rad, target_bank, clampf(1.0 - exp(-5.5 * dt), 0.0, 1.0))
+
+	# Smooth altitude climb/descend within [18m .. 260m]
+	var max_climb_mps := 15.5
+	var vy := climb_in * max_climb_mps
+	if (_pilot_pos.y <= UAV01_MIN_ALT_M + 1.5 and vy < 0.0) or (_pilot_pos.y >= UAV01_MAX_ALT_M - 1.5 and vy > 0.0):
+		vy = 0.0
+	var target_pitch := clampf(asin(clampf(vy / maxf(_pilot_speed_mps, 1.0), -0.42, 0.42)), deg_to_rad(-24.0), deg_to_rad(24.0))
+	_pilot_pitch_rad = lerpf(_pilot_pitch_rad, target_pitch, clampf(1.0 - exp(-6.0 * dt), 0.0, 1.0))
+
+	var fwd_xz := Vector3(sin(_pilot_yaw), 0.0, -cos(_pilot_yaw))
+	var cp := cos(_pilot_pitch_rad)
+	var vel := Vector3(fwd_xz.x * cp * _pilot_speed_mps, sin(_pilot_pitch_rad) * _pilot_speed_mps, fwd_xz.z * cp * _pilot_speed_mps)
+	_pilot_pos += vel * dt
+	_pilot_pos.y = clampf(_pilot_pos.y, UAV01_MIN_ALT_M, UAV01_MAX_ALT_M)
+
+	# Hard safety clamp at 2600m radius
+	var nx := _pilot_pos.x - UAV01_ORBIT_CENTER.x
+	var nz := _pilot_pos.z - UAV01_ORBIT_CENTER.z
+	var nd := sqrt(nx * nx + nz * nz)
+	if nd > UAV01_MAX_FLIGHT_RADIUS_M and nd > 0.001:
+		var scale_f := UAV01_MAX_FLIGHT_RADIUS_M / nd
+		_pilot_pos.x = UAV01_ORBIT_CENTER.x + nx * scale_f
+		_pilot_pos.z = UAV01_ORBIT_CENTER.z + nz * scale_f
+
+	_apply_uav01_airframe_pose(_pilot_pos, _pilot_yaw, _pilot_pitch_rad, _pilot_bank_rad)
+	_uav01_speed_kmh = _pilot_speed_mps * 3.6
+	_uav01_heading_deg = fposmod(rad_to_deg(_pilot_yaw), 360.0)
+
+
+func _step_uav01_return_to_orbit(dt: float) -> void:
+	var near_theta := _nearest_orbit_angle(_pilot_pos)
+	var near_pt := _sample_orbit_pos(near_theta)
+	var dx_near := near_pt.x - _pilot_pos.x
+	var dz_near := near_pt.z - _pilot_pos.z
+	var dist_xz := sqrt(dx_near * dx_near + dz_near * dz_near)
+
+	# Aim smoothly at lead point ahead along CCW orbit
+	var lead_rad := clampf(0.18 + (1.0 - clampf(dist_xz / 240.0, 0.0, 1.0)) * 0.26, 0.16, 0.44)
+	var lead_theta := wrapf(near_theta + lead_rad, 0.0, TAU)
+	var lead_pt := _sample_orbit_pos(lead_theta)
+
+	var to_lead_x := lead_pt.x - _pilot_pos.x
+	var to_lead_z := lead_pt.z - _pilot_pos.z
+	var desired_yaw := atan2(to_lead_x, -to_lead_z)
+	var yaw_err := _angle_diff_rad(_pilot_yaw, desired_yaw)
+	var yaw_rate := clampf(yaw_err * 1.45, -0.58, 0.58)
+	_pilot_yaw = wrapf(_pilot_yaw + yaw_rate * dt, 0.0, TAU)
+
+	var max_bank := deg_to_rad(28.0)
+	var target_bank := clampf(-yaw_rate / 0.58 * max_bank, -max_bank, max_bank)
+	_pilot_bank_rad = lerpf(_pilot_bank_rad, target_bank, clampf(1.0 - exp(-5.0 * dt), 0.0, 1.0))
+
+	# Cruise slightly faster if far out (e.g. returning from DK1), easing smoothly to patrol speed near orbit
+	var target_spd := UAV01_CRUISE_SPEED_MPS + clampf((dist_xz - 260.0) / 800.0, 0.0, 1.0) * 10.0
+	_pilot_speed_mps = lerpf(_pilot_speed_mps, target_spd, clampf(1.0 - exp(-2.5 * dt), 0.0, 1.0))
+
+	var alt_err := lead_pt.y - _pilot_pos.y
+	var desired_vy := clampf(alt_err * 0.45, -12.0, 12.0)
+	var target_pitch := clampf(asin(clampf(desired_vy / maxf(_pilot_speed_mps, 1.0), -0.34, 0.34)), deg_to_rad(-20.0), deg_to_rad(20.0))
+	_pilot_pitch_rad = lerpf(_pilot_pitch_rad, target_pitch, clampf(1.0 - exp(-5.0 * dt), 0.0, 1.0))
+
+	var fwd_xz := Vector3(sin(_pilot_yaw), 0.0, -cos(_pilot_yaw))
+	var cp := cos(_pilot_pitch_rad)
+	var vel := Vector3(fwd_xz.x * cp * _pilot_speed_mps, sin(_pilot_pitch_rad) * _pilot_speed_mps, fwd_xz.z * cp * _pilot_speed_mps)
+	_pilot_pos += vel * dt
+	_pilot_pos.y = clampf(_pilot_pos.y, UAV01_MIN_ALT_M, UAV01_MAX_ALT_M)
+
+	_apply_uav01_airframe_pose(_pilot_pos, _pilot_yaw, _pilot_pitch_rad, _pilot_bank_rad)
+	_uav01_speed_kmh = _pilot_speed_mps * 3.6
+	_uav01_heading_deg = fposmod(rad_to_deg(_pilot_yaw), 360.0)
+
+	# Check seamless handoff condition onto patrol ellipse
+	var sa := sin(near_theta)
+	var ca := cos(near_theta)
+	var tang_yaw := atan2(-UAV01_ORBIT_RX * sa, UAV01_ORBIT_RZ * ca)
+	var hdg_err := absf(_angle_diff_rad(_pilot_yaw, tang_yaw))
+	if dist_xz < 26.0 and absf(_pilot_pos.y - near_pt.y) < 4.5 and hdg_err < deg_to_rad(26.0):
+		_uav01_orbit_angle = near_theta
+		_orbit_blend_timer = 0.90
+		_uav01_state = UAVState.AUTO_PATROL
+		if _pilot_session_active and _flight_mode == "rth":
+			_flight_mode = "orbit"
+
+
+func _consume_pilot_look_input(dt: float) -> void:
+	var look_dx := _pending_look_delta_px.x
+	var look_dy := _pending_look_delta_px.y
+	_pending_look_delta_px = Vector2.ZERO
+
+	if not _is_input_blocked():
+		var arrow_x: float = (1.0 if Input.is_key_pressed(KEY_RIGHT) else 0.0) - (1.0 if Input.is_key_pressed(KEY_LEFT) else 0.0)
+		var arrow_y: float = (1.0 if Input.is_key_pressed(KEY_DOWN) else 0.0) - (1.0 if Input.is_key_pressed(KEY_UP) else 0.0)
+		look_dx += arrow_x * 260.0 * dt
+		look_dy += arrow_y * 200.0 * dt
+
+	if absf(look_dx) <= 0.0001 and absf(look_dy) <= 0.0001:
+		return
+
+	if _cam_mode == "tpp":
+		_tpp_yaw_off = wrapf(_tpp_yaw_off + look_dx * 0.0052, -PI, PI)
+		_tpp_pitch_off = clampf(_tpp_pitch_off + look_dy * 0.0042, -0.15, 0.88)
+	else:
+		var inv_z := 1.0 / maxf(_zoom_mult, 1.0)
+		_gimbal_yaw_off = wrapf(_gimbal_yaw_off + look_dx * 0.0048 * inv_z, -PI, PI)
+		_gimbal_pitch_deg = clampf(_gimbal_pitch_deg - look_dy * 0.24 * inv_z, -82.0, 12.0)
+
+
+func _update_uav_pilot_cameras(dt: float, snap: bool) -> void:
+	if _uav01_root == null:
+		return
+	var world_uav_xf := _uav01_root.global_transform if _uav01_root.is_inside_tree() else _uav01_root.transform
+	var uav_world_pos := world_uav_xf.origin
+
+	# 1. Smooth trailing 3rd-person chase camera showing full aircraft + trails + island below
+	if _uav_tpp_cam != null:
+		var look_yaw := _pilot_yaw + _tpp_yaw_off
+		var view_fwd := Vector3(sin(look_yaw), 0.0, -cos(look_yaw))
+		var follow_dist := 13.8
+		var desired_pos := (
+			uav_world_pos
+			- view_fwd * (cos(_tpp_pitch_off) * follow_dist)
+			+ Vector3.UP * (sin(_tpp_pitch_off) * follow_dist + 1.85)
+		)
+		desired_pos.y = maxf(desired_pos.y, 3.0)
+		if snap or not _tpp_cam_initialized or dt <= 0.0:
+			_tpp_cam_pos = desired_pos
+			_tpp_cam_initialized = true
+		else:
+			_tpp_cam_pos = _tpp_cam_pos.lerp(desired_pos, clampf(1.0 - exp(-10.0 * dt), 0.0, 1.0))
+		var look_target := uav_world_pos + view_fwd * 4.5 + Vector3.UP * 0.85
+		if (look_target - _tpp_cam_pos).length_squared() > 0.01:
+			var tpp_xf := Transform3D(Basis.IDENTITY, _tpp_cam_pos).looking_at(look_target, Vector3.UP)
+			if _uav_tpp_cam.is_inside_tree():
+				_uav_tpp_cam.global_transform = tpp_xf
+			else:
+				_uav_tpp_cam.transform = tpp_xf
+
+	# 2. Belly EO/IR stabilized gimbal camera below nose sensor ball (0 airframe occlusion!)
+	if _uav_eoir_cam != null:
+		var turret_world := world_uav_xf * Vector3(0.0, 0.52, 1.78)
+		var cam_world_pos := turret_world + Vector3(0.0, -0.48, 0.0)
+		var gyaw := _pilot_yaw + _gimbal_yaw_off
+		var gpitch := deg_to_rad(_gimbal_pitch_deg)
+		var cp := cos(gpitch)
+		var aim_dir := Vector3(sin(gyaw) * cp, sin(gpitch), -cos(gyaw) * cp).normalized()
+		var eoir_xf := Transform3D(Basis.IDENTITY, cam_world_pos).looking_at(cam_world_pos + aim_dir * 40.0, Vector3.UP)
+		if _uav_eoir_cam.is_inside_tree():
+			_uav_eoir_cam.global_transform = eoir_xf
+		else:
+			_uav_eoir_cam.transform = eoir_xf
+
+
+func _reset_wingtip_trails() -> void:
+	_trail_head = 0
+	_trail_count = 0
+	_trail_sample_accum = 0.0
+	if _trail_mesh != null:
+		_trail_mesh.clear_surfaces()
+
+
+func _update_wingtip_trails(dt: float, airborne: bool, cur_night: float) -> void:
+	if _trail_mi == null or _trail_mesh == null:
+		return
+	if not airborne:
+		_trail_mi.visible = false
+		if _trail_count > 0:
+			_reset_wingtip_trails()
+		return
+
+	_trail_mi.visible = true
+	var uav_xf := _uav01_root.transform
+	var p_left := uav_xf * UAV01_WINGTIP_LOCAL_PORT
+	var p_right := uav_xf * UAV01_WINGTIP_LOCAL_STBD
+
+	if _trail_count == 0:
+		_trail_head = 0
+		_trail_count = 1
+		_trail_left_pts[0] = p_left
+		_trail_right_pts[0] = p_right
+		_trail_sample_accum = 0.0
+		_trail_mesh.clear_surfaces()
+		return
+
+	_trail_sample_accum += dt
+	var prev_idx := (_trail_head - 1 + UAV_TRAIL_MAX_POINTS) % UAV_TRAIL_MAX_POINTS
+	var dist_sq := p_left.distance_squared_to(_trail_left_pts[prev_idx]) if _trail_count >= 2 else p_left.distance_squared_to(_trail_left_pts[_trail_head])
+	if _trail_sample_accum >= UAV_TRAIL_SAMPLE_INTERVAL or dist_sq >= 4.0:
+		_trail_sample_accum = 0.0
+		_trail_head = (_trail_head + 1) % UAV_TRAIL_MAX_POINTS
+		if _trail_count < UAV_TRAIL_MAX_POINTS:
+			_trail_count += 1
+	_trail_left_pts[_trail_head] = p_left
+	_trail_right_pts[_trail_head] = p_right
+
+	if _trail_count < 2:
+		return
+
+	var cam_pos := _pilot_pos + Vector3(0.0, -70.0, 0.0)
+	var vp := get_viewport()
+	if vp != null:
+		var active_cam := vp.get_camera_3d()
+		if active_cam != null and active_cam.is_inside_tree():
+			cam_pos = active_cam.global_position
+
+	var base_alpha := lerpf(0.46, 0.22, cur_night)
+	_trail_mesh.clear_surfaces()
+	_trail_mesh.surface_begin(Mesh.PRIMITIVE_TRIANGLES, _trail_mat)
+	_emit_trail_ribbon(_trail_left_pts, cam_pos, base_alpha)
+	_emit_trail_ribbon(_trail_right_pts, cam_pos, base_alpha)
+	_trail_mesh.surface_end()
+
+
+func _emit_trail_ribbon(pts: PackedVector3Array, cam_pos: Vector3, base_alpha: float) -> void:
+	var n_segs := _trail_count - 1
+	var inv_n := 1.0 / float(maxi(n_segs, 1))
+	for i in range(n_segs):
+		var idx0 := (_trail_head - i + UAV_TRAIL_MAX_POINTS) % UAV_TRAIL_MAX_POINTS
+		var idx1 := (_trail_head - i - 1 + UAV_TRAIL_MAX_POINTS) % UAV_TRAIL_MAX_POINTS
+		var p0 := pts[idx0]
+		var p1 := pts[idx1]
+		var seg := p0 - p1
+		var seg_len_sq := seg.length_squared()
+		if seg_len_sq < 0.0004:
+			continue
+		var dir := seg / sqrt(seg_len_sq)
+		var mid := (p0 + p1) * 0.5
+		var to_cam := cam_pos - mid
+		var perp := dir.cross(to_cam)
+		if perp.length_squared() < 0.0001:
+			perp = dir.cross(Vector3.UP)
+		if perp.length_squared() < 0.0001:
+			perp = Vector3.RIGHT
+		perp = perp.normalized()
+
+		var t0 := float(i) * inv_n
+		var t1 := float(i + 1) * inv_n
+		var w0 := lerpf(0.06, 0.34, t0)
+		var w1 := lerpf(0.06, 0.34, t1)
+		var a0 := base_alpha * pow(1.0 - t0, 1.45) * clampf(t0 * 8.0 + 0.15, 0.0, 1.0)
+		var a1 := base_alpha * pow(1.0 - t1, 1.45) * clampf(t1 * 8.0 + 0.15, 0.0, 1.0)
+		var col0 := Color(0.96, 0.98, 1.0, a0)
+		var col1 := Color(0.96, 0.98, 1.0, a1)
+
+		var v0l := p0 - perp * w0
+		var v0r := p0 + perp * w0
+		var v1l := p1 - perp * w1
+		var v1r := p1 + perp * w1
+
+		_trail_mesh.surface_set_color(col0); _trail_mesh.surface_add_vertex(v0l)
+		_trail_mesh.surface_set_color(col0); _trail_mesh.surface_add_vertex(v0r)
+		_trail_mesh.surface_set_color(col1); _trail_mesh.surface_add_vertex(v1r)
+		_trail_mesh.surface_set_color(col0); _trail_mesh.surface_add_vertex(v0l)
+		_trail_mesh.surface_set_color(col1); _trail_mesh.surface_add_vertex(v1r)
+		_trail_mesh.surface_set_color(col1); _trail_mesh.surface_add_vertex(v1l)
+
+
+func _update_uav01(dt: float, force_snap: bool) -> void:
 	if _uav01_root == null:
 		return
 
 	var cur_hour: float = float(_game_state.get("time_of_day")) if _game_state != null else 6.75
 	var cur_night: float = float(_game_state.get("night_factor")) if _game_state != null else 0.0
-	var active := _is_uav01_patrol_hour(cur_hour)
-	_uav01_active = active
 
-	if active:
-		# Advance ellipse parameter at constant ground speed 37.5 m/s (135 km/h)
-		var sa := sin(_uav01_orbit_angle)
-		var ca := cos(_uav01_orbit_angle)
-		var dxdt_unit := -UAV01_ORBIT_RX * sa
-		var dzdt_unit := -UAV01_ORBIT_RZ * ca
-		var tang_len := maxf(sqrt(dxdt_unit * dxdt_unit + dzdt_unit * dzdt_unit), 1.0)
-		if dt > 0.0:
-			_uav01_orbit_angle = wrapf(_uav01_orbit_angle + (UAV01_CRUISE_SPEED_MPS / tang_len) * dt, 0.0, TAU)
-			sa = sin(_uav01_orbit_angle)
-			ca = cos(_uav01_orbit_angle)
-			dxdt_unit = -UAV01_ORBIT_RX * sa
-			dzdt_unit = -UAV01_ORBIT_RZ * ca
-			tang_len = maxf(sqrt(dxdt_unit * dxdt_unit + dzdt_unit * dzdt_unit), 1.0)
+	if _pilot_session_active:
+		_consume_pilot_look_input(dt)
+		match _uav01_state:
+			UAVState.MANUAL_PILOT:
+				_step_uav01_manual_pilot(dt)
+			UAVState.RETURN_TO_ORBIT:
+				_step_uav01_return_to_orbit(dt)
+			UAVState.AUTO_PATROL:
+				_step_uav01_auto_patrol(dt, false)
+			_:
+				_uav01_state = UAVState.MANUAL_PILOT
+				_step_uav01_manual_pilot(dt)
+	else:
+		if force_snap:
+			_post_manual_patrol_timer = 0.0
+		elif _post_manual_patrol_timer > 0.0:
+			_post_manual_patrol_timer = maxf(0.0, _post_manual_patrol_timer - dt)
 
-		var pos := Vector3(
-			UAV01_ORBIT_CENTER.x + UAV01_ORBIT_RX * ca,
-			UAV01_ALTITUDE_M,
-			UAV01_ORBIT_CENTER.z - UAV01_ORBIT_RZ * sa
-		)
+		var want_patrol := _is_uav01_patrol_hour(cur_hour) or (_post_manual_patrol_timer > 0.0)
+		if force_snap:
+			if want_patrol:
+				_uav01_state = UAVState.AUTO_PATROL
+				_orbit_blend_timer = 0.0
+				_reset_wingtip_trails()
+				_step_uav01_auto_patrol(0.0, true)
+			else:
+				_uav01_state = UAVState.STANDBY
+				_reset_wingtip_trails()
+		else:
+			if _uav01_state == UAVState.RETURN_TO_ORBIT:
+				_step_uav01_return_to_orbit(dt)
+			elif want_patrol:
+				if _uav01_state == UAVState.STANDBY:
+					_uav01_state = UAVState.AUTO_PATROL
+					_orbit_blend_timer = 0.0
+					_reset_wingtip_trails()
+					_step_uav01_auto_patrol(0.0, true)
+				else:
+					_step_uav01_auto_patrol(dt, false)
+			else:
+				if _uav01_state != UAVState.STANDBY:
+					_uav01_state = UAVState.STANDBY
+					_reset_wingtip_trails()
 
-		# Forward tangent (+Z of UAV airframe points along velocity!)
-		var fwd := Vector3(dxdt_unit / tang_len, 0.0, dzdt_unit / tang_len)
-		# Aerodynamic inward bank along ellipse curvature (island is to the left/port of CCW orbit!)
-		var kappa := (UAV01_ORBIT_RX * UAV01_ORBIT_RZ) / pow(tang_len, 3.0)
-		var bank_rad := clampf(atan((UAV01_CRUISE_SPEED_MPS * UAV01_CRUISE_SPEED_MPS * kappa) / 9.81), deg_to_rad(13.0), deg_to_rad(22.0))
+	var airborne := (_uav01_state != UAVState.STANDBY)
+	_uav01_active = airborne
 
-		# Build orthonormal right-handed Basis(x=port/+X, y=up/+Y, z=nose/+Z) banked smoothly inward
-		var flat_port := Vector3.UP.cross(fwd).normalized()
-		var up_banked := (Vector3.UP * cos(bank_rad) + flat_port * sin(bank_rad)).normalized()
-		var port_banked := up_banked.cross(fwd).normalized()
-		_uav01_root.transform = Transform3D(Basis(port_banked, up_banked, fwd), pos)
+	if airborne:
+		_uav01_battery_pct = maxf(12.0, _uav01_battery_pct - dt * 0.025)
 
-		_uav01_speed_kmh = UAV01_CRUISE_SPEED_MPS * 3.6
-		_uav01_heading_deg = fposmod(rad_to_deg(atan2(fwd.x, -fwd.z)), 360.0)
-
-		# Fast-spinning rear pusher propeller
+		# Clearly spinning rear 3-blade pusher propeller (RPM scales with airspeed!)
 		if _uav01_prop_pivot != null:
-			_uav01_prop_pivot.rotation.z += dt * 52.0
+			var prop_rate := lerpf(42.0, 74.0, clampf((_pilot_speed_mps - UAV01_MIN_SPEED_MPS) / (UAV01_MAX_SPEED_MPS - UAV01_MIN_SPEED_MPS), 0.0, 1.0))
+			_uav01_prop_pivot.rotation.z = wrapf(_uav01_prop_pivot.rotation.z + dt * prop_rate, 0.0, TAU)
 
-		# Bright emissive wingtip nav lights (red port, green starboard) + periodic white tail double-strobe
+		# Stronger emissive wingtip nav lights (red port, green starboard) + white tail/dorsal double-strobe (0 dynamic lights!)
 		if _uav01_nav_mesh != null:
 			_uav01_nav_mesh.visible = true
 		if _m_uav_nav_shader != null:
-			var cycle := fmod(_anim_t, 1.35)
-			var strobe_on := (cycle < 0.08) or (cycle >= 0.16 and cycle < 0.24)
-			var nav_energy := lerpf(2.8, 4.6, cur_night)
+			var cycle := fmod(_anim_t, 1.25)
+			var strobe_on := (cycle < 0.09) or (cycle >= 0.17 and cycle < 0.26)
+			var nav_energy := lerpf(3.8, 6.2, cur_night)
 			_m_uav_nav_shader.set_shader_parameter("u_energy", nav_energy)
-			_m_uav_nav_shader.set_shader_parameter("u_strobe", 2.1 if strobe_on else 0.06)
+			_m_uav_nav_shader.set_shader_parameter("u_strobe", 2.8 if strobe_on else 0.08)
 
-		# Live EO/IR gimbal camera positioned cleanly below nose turret ball (0 airframe self-occlusion!)
-		var world_uav_xf := _uav01_root.global_transform if _uav01_root.is_inside_tree() else _uav01_root.transform
-		var turret_world := world_uav_xf * Vector3(0.0, 0.52, 1.78)
-		var cam_world_pos := turret_world + Vector3(0.0, -0.46, 0.0)
-		_uav01_live_cam_xform = Transform3D(Basis.IDENTITY, cam_world_pos).looking_at(UAV01_LOOK_TARGET, Vector3.UP)
+		# Wingtip white contrail / vortex ribbon trails (1 DC, 0 dynamic lights!)
+		_update_wingtip_trails(dt, true, cur_night)
+
+		# Update live pilot cameras (TPP chase + belly EO/IR gimbal)
+		_update_uav_pilot_cameras(dt, force_snap)
+
+		# Wall-screen Live EO/IR camera transform (mirrors pilot EO/IR gimbal while piloting, island overview otherwise)
+		if _pilot_session_active and _uav_eoir_cam != null:
+			_uav01_live_cam_xform = _uav_eoir_cam.global_transform if _uav_eoir_cam.is_inside_tree() else _uav_eoir_cam.transform
+		else:
+			var world_uav_xf := _uav01_root.global_transform if _uav01_root.is_inside_tree() else _uav01_root.transform
+			var turret_world := world_uav_xf * Vector3(0.0, 0.52, 1.78)
+			var cam_world_pos := turret_world + Vector3(0.0, -0.46, 0.0)
+			_uav01_live_cam_xform = Transform3D(Basis.IDENTITY, cam_world_pos).looking_at(UAV01_LOOK_TARGET, Vector3.UP)
 		if _uav01_camera != null and _uav01_camera.is_inside_tree():
 			_uav01_camera.global_transform = _uav01_live_cam_xform
 
 		# Soft 3D pusher-propeller buzz (skipped when headless!)
-		if _uav01_audio != null and not _is_headless and not _uav01_audio.playing:
-			_uav01_audio.play()
+		if _uav01_audio != null and not _is_headless:
+			_uav01_audio.pitch_scale = lerpf(0.86, 1.24, clampf((_pilot_speed_mps - UAV01_MIN_SPEED_MPS) / (UAV01_MAX_SPEED_MPS - UAV01_MIN_SPEED_MPS), 0.0, 1.0))
+			if not _uav01_audio.playing:
+				_uav01_audio.play()
 	else:
 		# Standby: parked neatly inside the UAV Maintenance Hangar portal facing North (yaw = PI)
+		_pilot_pos = UAV01_HANGAR_POS
+		_pilot_yaw = UAV01_HANGAR_YAW
+		_pilot_pitch_rad = 0.0
+		_pilot_bank_rad = 0.0
+		_pilot_speed_mps = 0.0
 		_uav01_root.transform = Transform3D(Basis(Vector3.UP, UAV01_HANGAR_YAW), UAV01_HANGAR_POS)
 		_uav01_speed_kmh = 0.0
 		_uav01_heading_deg = 0.0
+		_uav01_battery_pct = minf(100.0, _uav01_battery_pct + dt * 1.5)
 
 		if _uav01_nav_mesh != null:
 			_uav01_nav_mesh.visible = false
+		_update_wingtip_trails(dt, false, cur_night)
 
 		# Elevated exterior security overview watching UAV apron & 3 parked UAVs
 		_uav01_live_cam_xform = Transform3D(Basis.IDENTITY, UAV_APRON_CAM_POS).looking_at(UAV_APRON_CAM_TARGET, Vector3.UP)
@@ -1224,15 +1921,15 @@ func _build_autonomous_uav01() -> void:
 	_uav01_root.rotation.y = UAV01_HANGAR_YAW
 	add_child(_uav01_root)
 
-	# 1. Airframe (1 DC, cast_shadow = OFF per Metal 60 FPS guardrail for airborne UAV-01!)
-	var airframe_mesh := _build_male_uav_mesh(false, false)
+	# 1. High-Contrast ~10.2m Wingspan MALE UAV-01 Airframe (1 DC, cast_shadow = OFF for Metal 60 FPS!)
+	var airframe_mesh := _build_male_uav_mesh(false, false, true)
 	var airframe_mi := MeshInstance3D.new()
 	airframe_mi.name = "UAV01Airframe"
 	airframe_mi.mesh = airframe_mesh
 	airframe_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_uav01_root.add_child(airframe_mi)
 
-	# 2. Fast-Spinning Rear 3-Blade Pusher Propeller (1 DC, cast_shadow = OFF)
+	# 2. Clearly Spinning Rear 3-Blade Pusher Propeller (1 DC, cast_shadow = OFF)
 	_uav01_prop_pivot = Node3D.new()
 	_uav01_prop_pivot.name = "UAV01PropPivot"
 	_uav01_prop_pivot.position = Vector3(0.0, 1.00, -2.72)
@@ -1240,7 +1937,7 @@ func _build_autonomous_uav01() -> void:
 
 	var st_prop := SurfaceTool.new()
 	st_prop.begin(Mesh.PRIMITIVE_TRIANGLES)
-	_append_uav_pusher_prop(st_prop, Vector3.ZERO)
+	_append_uav_pusher_prop(st_prop, Vector3.ZERO, 1.24)
 	st_prop.generate_normals()
 	var prop_mesh: ArrayMesh = st_prop.commit()
 	prop_mesh.surface_set_material(0, _m_vc_uav)
@@ -1250,13 +1947,14 @@ func _build_autonomous_uav01() -> void:
 	prop_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_uav01_prop_pivot.add_child(prop_mi)
 
-	# 3. Emissive Wingtip Nav Lights + Tail White Strobe (ALL 3 in 1 DC via HDR shader, 0 dynamic lights!)
+	# 3. Stronger Emissive Wingtip Nav Lights + Tail & Dorsal White Strobes (ALL in 1 DC, 0 dynamic lights!)
 	# Local nose is +Z, +Y up => Port (left) is +X, Starboard (right) is -X!
 	var st_nav := SurfaceTool.new()
 	st_nav.begin(Mesh.PRIMITIVE_TRIANGLES)
-	_st_sphere(st_nav, Vector3( 4.42, 1.38, -0.22), 0.14, Color(1.0, 0.14, 0.10, 1.0), 8, 5) # Port RED (alpha=1 steady)
-	_st_sphere(st_nav, Vector3(-4.42, 1.38, -0.22), 0.14, Color(0.10, 1.0, 0.34, 1.0), 8, 5) # Starboard GREEN (alpha=1 steady)
-	_st_sphere(st_nav, Vector3( 0.00, 1.56, -2.52), 0.15, Color(1.0, 0.98, 0.92, 0.0), 8, 5) # Tail WHITE STROBE (alpha=0 strobed)
+	_st_sphere(st_nav, Vector3( 5.14, 1.40, -0.24), 0.17, Color(1.0, 0.12, 0.08, 1.0), 8, 5) # Port RED (steady)
+	_st_sphere(st_nav, Vector3(-5.14, 1.40, -0.24), 0.17, Color(0.08, 1.0, 0.34, 1.0), 8, 5) # Starboard GREEN (steady)
+	_st_sphere(st_nav, Vector3( 0.00, 1.56, -2.52), 0.18, Color(1.0, 0.98, 0.92, 0.0), 8, 5) # Tail WHITE STROBE
+	_st_sphere(st_nav, Vector3( 0.00, 1.49,  1.42), 0.12, Color(1.0, 0.96, 0.88, 0.0), 8, 5) # Dorsal WHITE STROBE
 	st_nav.generate_normals()
 	var nav_mesh: ArrayMesh = st_nav.commit()
 	nav_mesh.surface_set_material(0, _m_uav_nav_shader)
@@ -1266,23 +1964,47 @@ func _build_autonomous_uav01() -> void:
 	_uav01_nav_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_uav01_root.add_child(_uav01_nav_mesh)
 
-	# 4. UAVLiveCamera attached under EO/IR gimbal turret (current = false, Layer 1!)
+	# 4. 2 Thin White Wingtip Contrail / Vortex Ribbon Trails (1 DC, pre-allocated ring buffers, cast_shadow = OFF, layers = 1)
+	_build_uav01_wingtip_trails()
+
+	# 5. Legacy UAVLiveCamera attached under EO/IR gimbal turret (current = false, Layer 1!)
 	_uav01_camera = Camera3D.new()
 	_uav01_camera.name = "UAVLiveCamera"
 	_uav01_camera.current = false
 	_uav01_camera.fov = 58.0
-	_uav01_camera.near = 0.25
-	_uav01_camera.far = 2000.0
+	_uav01_camera.near = 0.3
+	_uav01_camera.far = 3600.0
 	_uav01_camera.cull_mask = 1
 	_uav01_camera.position = Vector3(0.0, 0.10, 1.78)
 	_uav01_root.add_child(_uav01_camera)
 
-	# 5. Soft Procedural 3D UAV Pusher-Propeller Buzz (AudioStreamPlayer3D, max_distance = 220m, skipped headless)
+	# 6. Live Pilot Cameras: Smooth Trailing TPP Chase Camera + Belly EO/IR Gimbal Camera (cull_mask = 1, far = 3600m)
+	_uav_tpp_cam = Camera3D.new()
+	_uav_tpp_cam.name = "UAV01PilotTPPCamera"
+	_uav_tpp_cam.current = false
+	_uav_tpp_cam.cull_mask = 1
+	_uav_tpp_cam.fov = 62.0
+	_uav_tpp_cam.near = 0.3
+	_uav_tpp_cam.far = 3600.0
+	add_child(_uav_tpp_cam)
+
+	_uav_eoir_cam = Camera3D.new()
+	_uav_eoir_cam.name = "UAV01PilotEOIRCamera"
+	_uav_eoir_cam.current = false
+	_uav_eoir_cam.cull_mask = 1
+	_uav_eoir_cam.fov = 58.0
+	_uav_eoir_cam.near = 0.3
+	_uav_eoir_cam.far = 3600.0
+	add_child(_uav_eoir_cam)
+
+	_uav_ir_env = _build_uav_ir_environment()
+
+	# 7. Soft Procedural 3D UAV Pusher-Propeller Buzz (AudioStreamPlayer3D, max_distance = 260m, skipped headless)
 	_uav01_audio = AudioStreamPlayer3D.new()
 	_uav01_audio.name = "UAV01PropAudio3D"
-	_uav01_audio.max_distance = 220.0
-	_uav01_audio.unit_size = 24.0
-	_uav01_audio.volume_db = -14.0
+	_uav01_audio.max_distance = 260.0
+	_uav01_audio.unit_size = 28.0
+	_uav01_audio.volume_db = -13.0
 	_uav01_audio.attenuation_model = AudioStreamPlayer3D.ATTENUATION_INVERSE_DISTANCE
 	if not _is_headless:
 		_uav01_prop_wav = _gen_uav_prop_buzz_wav(1.25)
@@ -1290,18 +2012,90 @@ func _build_autonomous_uav01() -> void:
 	_uav01_root.add_child(_uav01_audio)
 
 
+func _build_uav01_wingtip_trails() -> void:
+	_trail_left_pts.resize(UAV_TRAIL_MAX_POINTS)
+	_trail_right_pts.resize(UAV_TRAIL_MAX_POINTS)
+	_trail_head = 0
+	_trail_count = 0
+	_trail_sample_accum = 0.0
+
+	_trail_mat = StandardMaterial3D.new()
+	_trail_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_trail_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_trail_mat.vertex_color_use_as_albedo = true
+	_trail_mat.albedo_color = Color.WHITE
+	_trail_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	_trail_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+
+	_trail_mesh = ImmediateMesh.new()
+	_trail_mi = MeshInstance3D.new()
+	_trail_mi.name = "UAV01WingtipTrails"
+	_trail_mi.mesh = _trail_mesh
+	_trail_mi.layers = 1
+	_trail_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_trail_mi.visible = false
+	add_child(_trail_mi)
+
+
+func _build_uav_ir_environment() -> Environment:
+	# Tactical Amber/White-Hot Thermal FLIR Camera Environment (0 dynamic lights, Metal Forward Mobile safe!)
+	var env := Environment.new()
+	var sky := Sky.new()
+	var sky_mat := ProceduralSkyMaterial.new()
+	sky_mat.sky_top_color = Color(0.05, 0.07, 0.11)
+	sky_mat.sky_horizon_color = Color(0.24, 0.19, 0.13)
+	sky_mat.ground_bottom_color = Color(0.04, 0.05, 0.07)
+	sky_mat.ground_horizon_color = Color(0.18, 0.14, 0.10)
+	sky_mat.sun_curve = 0.18
+	sky.sky_material = sky_mat
+	env.background_mode = Environment.BG_SKY
+	env.sky = sky
+
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	env.ambient_light_color = Color(0.76, 0.68, 0.56)
+	env.ambient_light_energy = 0.68
+	env.tonemap_mode = Environment.TONE_MAPPER_ACES
+	env.tonemap_exposure = 1.12
+	env.tonemap_white = 5.5
+	env.fog_enabled = true
+	env.fog_light_color = Color(0.18, 0.14, 0.10)
+	env.fog_density = 0.00022
+
+	# Built-in 1D color correction LUT (zero extra render passes on Metal mobile!)
+	var grad := Gradient.new()
+	grad.offsets = PackedFloat32Array([0.0, 0.28, 0.56, 0.82, 1.0])
+	grad.colors = PackedColorArray([
+		Color(0.04, 0.05, 0.08, 1.0),
+		Color(0.18, 0.14, 0.11, 1.0),
+		Color(0.58, 0.36, 0.10, 1.0),
+		Color(0.94, 0.68, 0.22, 1.0),
+		Color(1.00, 0.95, 0.74, 1.0),
+	])
+	var lut := GradientTexture1D.new()
+	lut.gradient = grad
+	lut.width = 64
+
+	env.adjustment_enabled = true
+	env.adjustment_brightness = 1.06
+	env.adjustment_contrast = 1.38
+	env.adjustment_saturation = 0.30
+	env.adjustment_color_correction = lut
+	return env
+
+
 # ==============================================================================
 # SLEEK MALE RECONNAISSANCE UAV PROCEDURAL SCULPTOR
-# Length = 5.4m (z in [-2.70, +2.70], nose +Z), Wingspan = 8.8m (x in [-4.40, +4.40]),
+# Length = 5.4m (z in [-2.70, +2.70], nose +Z), Wingspan = 8.8m parked / 10.2m UAV-01,
 # V-Tail, Rear Pusher Prop, Spherical EO/IR Nose Turret, Tricycle Gear + Red/Gold-Star Roundels!
 # ==============================================================================
 
-func _build_male_uav_mesh(include_chocks: bool, include_static_prop: bool) -> ArrayMesh:
+func _build_male_uav_mesh(include_chocks: bool, include_static_prop: bool, high_vis_uav01: bool = false) -> ArrayMesh:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 
-	var c_body := Color(0.86, 0.89, 0.92)      # Sleek naval white-grey composite
-	var c_belly := Color(0.56, 0.61, 0.66)     # Tactical grey belly & trim
+	var c_body := Color(0.90, 0.92, 0.95) if high_vis_uav01 else Color(0.86, 0.89, 0.92)
+	var c_belly := Color(0.20, 0.23, 0.27) if high_vis_uav01 else Color(0.56, 0.61, 0.66) # Dark charcoal-graphite underside for sky contrast!
+	var c_hi_vis := Color(0.95, 0.30, 0.08)    # Aviation orange-red wingtip & tail stripes
 	var c_dark := Color(0.16, 0.19, 0.22)      # EO/IR turret housing, tires, intake
 	var c_lens := Color(0.08, 0.22, 0.36)      # Glossy sapphire EO/IR optics
 	var c_red := Color(0.82, 0.12, 0.11)       # Vietnamese Air/Naval insignia red
@@ -1348,7 +2142,8 @@ func _build_male_uav_mesh(include_chocks: bool, include_static_prop: bool) -> Ar
 			var b0: Vector3 = r1[ri]
 			var mid := (a0 + a1 + b0 + b1) * 0.25
 			var hint := Vector3(mid.x, mid.y - 1.0, mid.z - cz).normalized()
-			var col := c_belly if mid.y < 0.90 else c_body
+			var belly_cutoff := 0.98 if high_vis_uav01 else 0.90
+			var col := c_belly if mid.y < belly_cutoff else c_body
 			_st_quad_col(st, a0, a1, b1, b0, hint, col)
 
 	# Nose & tail caps
@@ -1356,49 +2151,71 @@ func _build_male_uav_mesh(include_chocks: bool, include_static_prop: bool) -> Ar
 	var tail_tip := Vector3(0.0, 1.00, -2.72)
 	for ri in range(ring_segs):
 		var rn := (ri + 1) % ring_segs
-		_st_tri_col(st, nose_tip, rings[0][rn], rings[0][ri], Vector3.BACK, c_dark)
+		_st_tri_col(st, nose_tip, rings[0][rn], rings[0][ri], Vector3.BACK, c_hi_vis if high_vis_uav01 else c_dark)
 		_st_tri_col(st, tail_tip, rings[rings.size() - 1][ri], rings[rings.size() - 1][rn], Vector3.FORWARD, c_dark)
 
 	# Dorsal turbo-airscoop intake behind wing root
 	_st_box(st, Vector3(0.0, 1.24, -1.35), Vector3(0.24, 0.16, 0.72), c_belly)
 	_st_box(st, Vector3(0.0, 1.24, -0.98), Vector3(0.20, 0.12, 0.04), c_dark)
 
-	# 2. High-Aspect-Ratio 8.8m Tapered Wings (x in [-4.40, +4.40]) + Canted Winglets
+	# 2. High-Aspect-Ratio Tapered Wings (10.2m span for UAV-01, 8.8m for parked UAVs) + Canted Winglets
+	var half_span: float = 5.10 if high_vis_uav01 else 4.40
 	for side: float in [-1.0, 1.0]:
 		var x_root := side * 0.26
-		var x_tip := side * 4.40
+		var x_tip := side * half_span
 		var y_root := 0.94
-		var y_tip := 1.12 # Graceful subtle dihedral
-		# Root chord [z_le=+0.45, z_te=-0.42], Tip chord [z_le=-0.02, z_te=-0.38]
-		var r_le_t := Vector3(x_root, y_root + 0.06,  0.45)
-		var r_te_t := Vector3(x_root, y_root + 0.03, -0.42)
-		var r_le_b := Vector3(x_root, y_root - 0.04,  0.45)
-		var r_te_b := Vector3(x_root, y_root - 0.02, -0.42)
+		var y_tip := 1.15 if high_vis_uav01 else 1.12
+		# Root chord [z_le=+0.48, z_te=-0.44], Tip chord [z_le=-0.02, z_te=-0.38]
+		var r_le_t := Vector3(x_root, y_root + 0.065,  0.48 if high_vis_uav01 else 0.45)
+		var r_te_t := Vector3(x_root, y_root + 0.035, -0.44 if high_vis_uav01 else -0.42)
+		var r_le_b := Vector3(x_root, y_root - 0.045,  0.48 if high_vis_uav01 else 0.45)
+		var r_te_b := Vector3(x_root, y_root - 0.025, -0.44 if high_vis_uav01 else -0.42)
 
-		var t_le_t := Vector3(x_tip, y_tip + 0.035, -0.02)
-		var t_te_t := Vector3(x_tip, y_tip + 0.020, -0.38)
-		var t_le_b := Vector3(x_tip, y_tip - 0.025, -0.02)
-		var t_te_b := Vector3(x_tip, y_tip - 0.015, -0.38)
+		var t_le_t := Vector3(x_tip, y_tip + 0.038, -0.02)
+		var t_te_t := Vector3(x_tip, y_tip + 0.022, -0.38)
+		var t_le_b := Vector3(x_tip, y_tip - 0.028, -0.02)
+		var t_te_b := Vector3(x_tip, y_tip - 0.018, -0.38)
 
-		# Upper wing skin, lower wing skin, leading edge, trailing edge
-		_st_quad_col(st, r_le_t, t_le_t, t_te_t, r_te_t, Vector3.UP, c_body)
-		_st_quad_col(st, r_le_b, r_te_b, t_te_b, t_le_b, Vector3.DOWN, c_belly)
-		_st_quad_col(st, r_le_t, r_le_b, t_le_b, t_le_t, Vector3.BACK, c_belly)
-		_st_quad_col(st, r_te_t, t_te_t, t_te_b, r_te_b, Vector3.FORWARD, c_belly)
+		if high_vis_uav01:
+			# Split wing at 76% span so outer 24% carries bold aviation orange-red high-visibility stripes (top & bottom!)
+			var s_frac := 0.76
+			var m_le_t := r_le_t.lerp(t_le_t, s_frac)
+			var m_te_t := r_te_t.lerp(t_te_t, s_frac)
+			var m_le_b := r_le_b.lerp(t_le_b, s_frac)
+			var m_te_b := r_te_b.lerp(t_te_b, s_frac)
 
-		# Upturned canted wingtip winglet (rises +0.34m)
-		var wl_le := Vector3(x_tip + side * 0.06, y_tip + 0.34, -0.14)
-		var wl_te := Vector3(x_tip + side * 0.06, y_tip + 0.32, -0.42)
-		_st_quad_col(st, t_le_t, wl_le, wl_te, t_te_t, Vector3(side, 0.2, 0.0), c_body)
-		_st_quad_col(st, t_te_t, wl_te, wl_le, t_le_t, Vector3(-side, 0.2, 0.0), c_belly)
+			# Inboard main wing (bright naval top, dark charcoal-graphite underside for sky silhouette!)
+			_st_quad_col(st, r_le_t, m_le_t, m_te_t, r_te_t, Vector3.UP, c_body)
+			_st_quad_col(st, r_le_b, r_te_b, m_te_b, m_le_b, Vector3.DOWN, c_belly)
+			_st_quad_col(st, r_le_t, r_le_b, m_le_b, m_le_t, Vector3.BACK, c_belly)
+			_st_quad_col(st, r_te_t, m_te_t, m_te_b, r_te_b, Vector3.FORWARD, c_belly)
+
+			# Outboard aviation orange-red high-vis wingtip section
+			_st_quad_col(st, m_le_t, t_le_t, t_te_t, m_te_t, Vector3.UP, c_hi_vis)
+			_st_quad_col(st, m_le_b, m_te_b, t_te_b, t_le_b, Vector3.DOWN, c_hi_vis)
+			_st_quad_col(st, m_le_t, m_le_b, t_le_b, t_le_t, Vector3.BACK, c_hi_vis)
+			_st_quad_col(st, m_te_t, t_te_t, t_te_b, m_te_b, Vector3.FORWARD, c_hi_vis)
+		else:
+			_st_quad_col(st, r_le_t, t_le_t, t_te_t, r_te_t, Vector3.UP, c_body)
+			_st_quad_col(st, r_le_b, r_te_b, t_te_b, t_le_b, Vector3.DOWN, c_belly)
+			_st_quad_col(st, r_le_t, r_le_b, t_le_b, t_le_t, Vector3.BACK, c_belly)
+			_st_quad_col(st, r_te_t, t_te_t, t_te_b, r_te_b, Vector3.FORWARD, c_belly)
+
+		# Upturned canted wingtip winglet (rises +0.36m, orange-red on UAV-01!)
+		var wl_le := Vector3(x_tip + side * 0.06, y_tip + 0.36, -0.14)
+		var wl_te := Vector3(x_tip + side * 0.06, y_tip + 0.34, -0.42)
+		var wl_outer_col := c_hi_vis if high_vis_uav01 else c_body
+		var wl_inner_col := c_hi_vis if high_vis_uav01 else c_belly
+		_st_quad_col(st, t_le_t, wl_le, wl_te, t_te_t, Vector3(side, 0.2, 0.0), wl_outer_col)
+		_st_quad_col(st, t_te_t, wl_te, wl_le, t_le_t, Vector3(-side, 0.2, 0.0), wl_inner_col)
 
 		# Crisp Vietnamese Air/Naval Red Roundel + 5-Pointed Gold Star on upper wing surface!
-		var frac_ins := 0.54
+		var frac_ins := 0.50
 		var ix := lerpf(x_root, x_tip, frac_ins)
-		var iy := lerpf(y_root + 0.055, y_tip + 0.035, frac_ins) + 0.012
+		var iy := lerpf(y_root + 0.060, y_tip + 0.038, frac_ins) + 0.012
 		var iz := lerpf(0.02, -0.20, frac_ins)
-		_st_disc(st, Vector3(ix, iy, iz), 0.23, Vector3.UP, c_red, 12)
-		_st_star5(st, Vector3(ix, iy + 0.008, iz), 0.16, 0.065, Vector3.UP, c_gold)
+		_st_disc(st, Vector3(ix, iy, iz), 0.25 if high_vis_uav01 else 0.23, Vector3.UP, c_red, 12)
+		_st_star5(st, Vector3(ix, iy + 0.008, iz), 0.17 if high_vis_uav01 else 0.16, 0.068, Vector3.UP, c_gold)
 
 	# Fuselage flank insignia stars (Port +X and Starboard -X)
 	for side: float in [-1.0, 1.0]:
@@ -1406,17 +2223,18 @@ func _build_male_uav_mesh(include_chocks: bool, include_static_prop: bool) -> Ar
 		_st_disc(st, Vector3(side * 0.34, 1.06, 0.65), 0.13, n_side, c_red, 10)
 		_st_star5(st, Vector3(side * 0.348, 1.06, 0.65), 0.095, 0.038, n_side, c_gold)
 
-	# 3. Sleek Upward V-Tail Stabilizers (span 2.2m, canted 40 deg) + Ventral Tail Fin
+	# 3. Sleek Upward V-Tail Stabilizers (span 2.35m for UAV-01, canted 40 deg) + Ventral Tail Fin
+	var vt_span: float = 1.20 if high_vis_uav01 else 1.12
 	for side: float in [-1.0, 1.0]:
 		var vr0 := Vector3(side * 0.12, 1.04, -1.96)
 		var vr1 := Vector3(side * 0.10, 1.04, -2.56)
-		var vt0 := Vector3(side * 1.12, 1.82, -2.28)
-		var vt1 := Vector3(side * 1.12, 1.80, -2.62)
+		var vt0 := Vector3(side * vt_span, 1.86 if high_vis_uav01 else 1.82, -2.28)
+		var vt1 := Vector3(side * vt_span, 1.84 if high_vis_uav01 else 1.80, -2.62)
 		var th := Vector3(0.0, 0.045, 0.0)
 		_st_quad_col(st, vr0 + th, vt0 + th, vt1 + th, vr1 + th, Vector3(-side * 0.6, 0.8, 0.0), c_body)
 		_st_quad_col(st, vr0, vr1, vt1, vt0, Vector3(side * 0.6, -0.8, 0.0), c_belly)
-		_st_quad_col(st, vr0 + th, vr0, vt0, vt0 + th, Vector3.BACK, c_red)
-		_st_quad_col(st, vt0 + th, vt0, vt1, vt1 + th, Vector3(side, 0.4, 0.0), c_belly)
+		_st_quad_col(st, vr0 + th, vr0, vt0, vt0 + th, Vector3.BACK, c_hi_vis if high_vis_uav01 else c_red)
+		_st_quad_col(st, vt0 + th, vt0, vt1, vt1 + th, Vector3(side, 0.4, 0.0), c_hi_vis if high_vis_uav01 else c_belly)
 	# Ventral prop-guard tail fin
 	_st_box(st, Vector3(0.0, 0.70, -2.30), Vector3(0.05, 0.42, 0.56), c_belly)
 
@@ -1447,7 +2265,7 @@ func _build_male_uav_mesh(include_chocks: bool, include_static_prop: bool) -> Ar
 
 	# Optional static 3-blade rear pusher propeller (parked UAVs)
 	if include_static_prop:
-		_append_uav_pusher_prop(st, Vector3(0.0, 1.00, -2.72))
+		_append_uav_pusher_prop(st, Vector3(0.0, 1.00, -2.72), 1.0)
 
 	st.generate_normals()
 	var arr_mesh: ArrayMesh = st.commit()
@@ -1455,20 +2273,20 @@ func _build_male_uav_mesh(include_chocks: bool, include_static_prop: bool) -> Ar
 	return arr_mesh
 
 
-func _append_uav_pusher_prop(st: SurfaceTool, center: Vector3) -> void:
+func _append_uav_pusher_prop(st: SurfaceTool, center: Vector3, scale_mult: float = 1.0) -> void:
 	var c_hub := Color(0.20, 0.22, 0.25)
 	var c_blade := Color(0.14, 0.16, 0.18)
-	var c_tip := Color(0.96, 0.78, 0.14)
+	var c_tip := Color(0.98, 0.42, 0.08) if scale_mult > 1.05 else Color(0.96, 0.78, 0.14)
 	# Spinner cone facing -Z
-	_st_sphere(st, center + Vector3(0.0, 0.0, -0.04), 0.11, c_hub, 8, 5)
+	_st_sphere(st, center + Vector3(0.0, 0.0, -0.04), 0.12 * scale_mult, c_hub, 8, 5)
 	for bi in range(3):
 		var ang := (float(bi) / 3.0) * TAU + 0.35
 		var dir := Vector3(cos(ang), sin(ang), 0.0)
 		var perp := Vector3(-sin(ang), cos(ang), 0.0)
-		var b_mid := center + dir * 0.30
-		var b_tip := center + dir * 0.54
-		_st_beam_oriented(st, center + dir * 0.06, b_mid + dir * 0.18, perp * 0.052, Vector3(0.0, 0.0, 0.018), c_blade)
-		_st_beam_oriented(st, b_mid + dir * 0.18, b_tip, perp * 0.040, Vector3(0.0, 0.0, 0.015), c_tip)
+		var b_mid := center + dir * (0.30 * scale_mult)
+		var b_tip := center + dir * (0.56 * scale_mult)
+		_st_beam_oriented(st, center + dir * 0.06, b_mid + dir * (0.17 * scale_mult), perp * (0.056 * scale_mult), Vector3(0.0, 0.0, 0.020), c_blade)
+		_st_beam_oriented(st, b_mid + dir * (0.17 * scale_mult), b_tip, perp * (0.044 * scale_mult), Vector3(0.0, 0.0, 0.016), c_tip)
 
 
 func _build_barrier_arm_mesh(arm_length: float) -> ArrayMesh:
