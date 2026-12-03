@@ -341,7 +341,8 @@ var _splash_vels: PackedVector3Array = PackedVector3Array()
 var _splash_age: float = 99.0
 const SPLASH_LIFE: float = 0.55
 
-# Procedural 16-bit PCM Audio (synthesized once in _ready, freed cleanly in _exit_tree)
+# Procedural 16-bit PCM Audio (lazy-synthesized once on first start_minigame, freed cleanly in _exit_tree)
+var _sfx_initialized: bool = false
 var _sfx_main: AudioStreamPlayer = null
 var _sfx_reel: AudioStreamPlayer = null
 var _wav_splash_plop: AudioStreamWAV = null
@@ -435,13 +436,19 @@ func _ready() -> void:
 	_audio_mgr_ref = get_node_or_null("/root/AudioManager")
 
 	_build_3d_fishing_rig()
-	_build_audio_players_and_sfx()
 	_build_ui()
 
 	_set_rig_visible(false)
 	if _ui_layer != null:
 		_ui_layer.visible = false
 	set_process(false)
+
+
+func _ensure_sfx_ready() -> void:
+	if _sfx_initialized:
+		return
+	_sfx_initialized = true
+	_build_audio_players_and_sfx()
 
 
 func _exit_tree() -> void:
@@ -461,6 +468,7 @@ func _exit_tree() -> void:
 	_wav_reel_click = null
 	_wav_line_snap = null
 	_wav_victory_chime = null
+	_sfx_initialized = false
 
 	if _line_mesh != null:
 		_line_mesh.clear_surfaces()
@@ -524,6 +532,7 @@ func get_safe_root() -> Control:
 
 
 func start_minigame(player: Node3D, context: Dictionary = {}) -> void:
+	_ensure_sfx_ready()
 	if _is_active:
 		stop_minigame()
 	if player == null or not is_instance_valid(player):

@@ -282,8 +282,9 @@ func _configure_physics_and_wheels() -> void:
 
 func _build_rear_wheel_particles() -> void:
 	_rear_spray_mat = StandardMaterial3D.new()
-	_rear_spray_mat.albedo_color = Color(0.84, 0.89, 0.94, 0.44)
-	_rear_spray_mat.albedo_texture = WorldBuilderUtils.load_tex("ocean_foam.png")
+	_rear_spray_mat.albedo_color = Color(0.84, 0.89, 0.94, 0.54)
+	_rear_spray_mat.albedo_texture = WorldBuilderUtils.get_soft_particle_tex()
+	_rear_spray_mat.vertex_color_use_as_albedo = true
 	_rear_spray_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	_rear_spray_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	_rear_spray_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
@@ -313,6 +314,17 @@ func _create_wheel_spray_emitter(node_name: String, local_pos: Vector3) -> GPUPa
 	pmat.gravity = Vector3(0.0, -4.8, 0.0)
 	pmat.scale_min = 0.22
 	pmat.scale_max = 0.56
+	var ramp := Gradient.new()
+	ramp.offsets = PackedFloat32Array([0.0, 0.20, 0.72, 1.0])
+	ramp.colors = PackedColorArray([
+		Color(1.0, 1.0, 1.0, 0.0),
+		Color(1.0, 1.0, 1.0, 0.82),
+		Color(1.0, 1.0, 1.0, 0.36),
+		Color(1.0, 1.0, 1.0, 0.0),
+	])
+	var ramp_tex := GradientTexture1D.new()
+	ramp_tex.gradient = ramp
+	pmat.color_ramp = ramp_tex
 	gp.process_material = pmat
 
 	var q := QuadMesh.new()
@@ -321,6 +333,61 @@ func _create_wheel_spray_emitter(node_name: String, local_pos: Vector3) -> GPUPa
 	gp.draw_pass_1 = q
 	add_child(gp)
 	return gp
+
+
+func _is_on_paved_surface(px: float, pz: float) -> bool:
+	# 1. Central Parade Plaza
+	if px >= -58.0 and px <= 58.0 and pz >= -233.0 and pz <= -107.0:
+		return true
+	# 2. Airfield Runway, Apron, UAV Battalion Complex & Jogging Track perimeter + N-S connector
+	if px >= -190.0 and px <= 190.0 and pz >= -358.0 and pz <= -246.0:
+		return true
+	if px >= -11.0 and px <= 11.0 and pz >= -256.0 and pz <= -231.0:
+		return true
+	# 3. East-West Island Spine Avenue & Lighthouse / Pagoda Bypass + Radar forecourt
+	if px >= -194.0 and px <= 78.0 and pz >= -201.0 and pz <= -191.0:
+		return true
+	if px >= 68.0 and px <= 145.0 and pz >= -180.0 and pz <= -171.0:
+		return true
+	if px >= 68.0 and px <= 78.0 and pz >= -194.0 and pz <= -171.0:
+		return true
+	if px >= 135.0 and px <= 150.0 and pz >= -201.0 and pz <= -178.0:
+		return true
+	if px >= 81.0 and px <= 106.0 and pz >= -197.0 and pz <= -178.0:
+		return true
+	if px >= -73.0 and px <= -56.0 and pz >= -233.0 and pz <= -215.0:
+		return true
+	# 4. Residential Town Asphalt Roads, Turnaround Square, School Courtyard & Coastal Promenade
+	if px >= -147.0 and px <= -137.0 and pz >= -230.0 and pz <= -147.0:
+		return true
+	if px >= -234.0 and px <= -79.0 and pz >= -150.0 and pz <= -142.0:
+		return true
+	if px >= -193.0 and px <= -175.0 and pz >= -205.0 and pz <= -187.0:
+		return true
+	if px >= -156.0 and px <= -128.0 and pz >= -245.0 and pz <= -228.0:
+		return true
+	if px >= -234.0 and px <= -226.0 and pz >= -237.0 and pz <= -147.0:
+		return true
+	if px >= -210.0 and px <= -203.0 and pz >= -231.0 and pz <= -147.0:
+		return true
+	if px >= -229.0 and px <= -191.0 and ((pz >= -211.0 and pz <= -203.0) or (pz >= -190.0 and pz <= -182.0)):
+		return true
+	# 5. Commander Residence Paved Walkway, Driveway & Concrete Courtyard
+	if px >= 56.0 and px <= 134.0 and pz >= -136.0 and pz <= -113.0:
+		return true
+	# 6. Marine Brigade 147 Paved Base & Defense Concrete Pads
+	if px >= 147.0 and px <= 248.0 and pz >= -247.0 and pz <= -149.0:
+		return true
+	# 7. South/West Harbor Causeways, Main Naval Pier, East Dockyard & Mainland Port Quays
+	if px >= 5.0 and px <= 24.0 and pz >= -109.0 and pz <= -8.0:
+		return true
+	if px >= 8.0 and px <= 228.0 and pz >= -16.0 and pz <= 10.0:
+		return true
+	if px >= -31.0 and px <= -17.0 and pz >= -110.0 and pz <= -46.0:
+		return true
+	if px >= -112.0 and px <= -16.0 and pz >= -50.0 and pz <= -30.0:
+		return true
+	return false
 
 
 func _update_weather_grip_and_spray(delta: float) -> void:
@@ -335,20 +402,17 @@ func _update_weather_grip_and_spray(delta: float) -> void:
 			if w != null:
 				w.wheel_friction_slip = _current_friction_slip
 
-	# Rear wheel water spray (>15 km/h in rain) or fine off-road dust (>12 km/h dry off-pavement)
+	# Rear wheel water spray (>15 km/h in rain) or fine off-road dust (>12 km/h ONLY on unpaved grass/sand!)
 	var is_wet_spray := wet > 0.15 and _speed_kmh > 15.0
 	var on_grass_sand := false
 	if not is_wet_spray and _speed_kmh > 12.0:
-		var px := global_position.x
-		var pz := global_position.z
-		# Rough check for grassy verge / coastal edge outside central concrete plaza & runway
-		on_grass_sand = (absf(px) > 62.0 and pz > -235.0 and pz < -115.0) or (pz < -348.0) or (absf(px) > 180.0)
+		on_grass_sand = not _is_on_paved_surface(global_position.x, global_position.z)
 	var emit_now := visible and (InteriorManager == null or not InteriorManager.is_in_interior()) and (is_wet_spray or on_grass_sand)
 	if _rear_spray_mat != null:
 		if is_wet_spray:
-			_rear_spray_mat.albedo_color = Color(0.84, 0.90, 0.96, 0.46)
+			_rear_spray_mat.albedo_color = Color(0.84, 0.90, 0.96, 0.56)
 		else:
-			_rear_spray_mat.albedo_color = Color(0.76, 0.68, 0.54, 0.34)
+			_rear_spray_mat.albedo_color = Color(0.76, 0.68, 0.54, 0.40)
 	var ratio := clampf((_speed_kmh - 10.0) / 30.0, 0.22, 1.0)
 	for gp in [_rear_spray_l, _rear_spray_r]:
 		if gp != null:
@@ -409,7 +473,17 @@ func _tune_glb_materials(root_node: Node) -> void:
 		var n: Node = stack.pop_back()
 		if n is MeshInstance3D:
 			var mi := n as MeshInstance3D
-			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+			var aabb := mi.get_aabb()
+			var max_dim := maxf(aabb.size.x, maxf(aabb.size.y, aabb.size.z))
+			var is_major := max_dim >= 0.45
+			mi.cast_shadow = (
+				GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+				if is_major
+				else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			)
+			mi.visibility_range_end = 215.0 if is_major else 125.0
+			mi.visibility_range_end_margin = 22.0
+			mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
 		for c in n.get_children():
 			stack.push_back(c)
 

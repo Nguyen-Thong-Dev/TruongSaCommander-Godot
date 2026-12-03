@@ -21,7 +21,7 @@ const VALID_VARIANTS: Dictionary = {
 	"uav_barracks": "Nhà Ở Bộ Đội Tiểu Đoàn UAV",
 }
 
-const UAV_FEED_INTERVAL: float = 0.10 # 10 FPS Metal mobile throttle!
+const UAV_FEED_INTERVAL: float = 0.14 # 7 Hz Metal mobile throttle!
 
 @export var default_variant: String = "uav_ops"
 
@@ -538,10 +538,13 @@ func _build_uav_live_wall_screen(
 	# Live 3D SubViewport sharing main World3D (own_world_3d = false) -> renders REAL outdoor Trường Sa on Layer 1!
 	var vp := SubViewport.new()
 	vp.name = "UAVLiveFeedViewport"
-	vp.size = Vector2i(512, 320)
+	vp.size = Vector2i(384, 240)
 	vp.own_world_3d = false
 	vp.transparent_bg = false
 	vp.msaa_3d = Viewport.MSAA_DISABLED
+	vp.positional_shadow_atlas_size = 0
+	vp.mesh_lod_threshold = 4.0
+	vp.use_occlusion_culling = true
 	vp.render_target_clear_mode = SubViewport.CLEAR_MODE_ALWAYS
 	vp.render_target_update_mode = SubViewport.UPDATE_ONCE
 	_room_root.add_child(vp)
@@ -552,7 +555,7 @@ func _build_uav_live_wall_screen(
 	cam.cull_mask = 1 # Visual Layer 1 ONLY (exterior island, ocean, sky, UAV-01!)
 	cam.fov = 58.0
 	cam.near = 0.5
-	cam.far = 1600.0
+	cam.far = 950.0
 	cam.current = true
 	vp.add_child(cam)
 	_uav_live_cam = cam
@@ -564,7 +567,6 @@ func _build_uav_live_wall_screen(
 
 	var screen_root := Node3D.new()
 	screen_root.name = "GiantUAVLiveFeedScreen"
-	screen_root.set_meta("no_batch", true)
 	screen_root.position = Vector3(0.0, scr_y, wall_z)
 	_room_root.add_child(screen_root)
 
@@ -586,6 +588,7 @@ func _build_uav_live_wall_screen(
 	qm.material = scr_mat
 	var scr_mi := MeshInstance3D.new()
 	scr_mi.name = "UAVLiveScreenMesh"
+	scr_mi.set_meta("no_batch", true)
 	scr_mi.mesh = qm
 	scr_mi.position = Vector3(0.0, 0.0, 0.022)
 	scr_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -794,7 +797,11 @@ func _build_uav_ops_racks_and_decor(
 	m_cyan: Material,
 	m_amber: Material
 ) -> void:
-	# 2 Datalink & Telemetry Server Racks along East wall with gently animated status LEDs!
+	# 2 Datalink & Telemetry Server Racks along East wall with 2 shared animated LED materials (-8 DC!)
+	var led_mat_a := InteriorVisualUtils.make_emissive_mat(Color(0.20, 1.0, 0.52), Color(0.16, 1.0, 0.48), 1.8)
+	var led_mat_b := InteriorVisualUtils.make_emissive_mat(Color(0.24, 0.92, 1.0), Color(0.18, 0.88, 1.0), 1.8)
+	_server_led_mats.append(led_mat_a)
+	_server_led_mats.append(led_mat_b)
 	var rack_zs: Array[float] = [-0.15, 1.25]
 	for ri in range(rack_zs.size()):
 		var rz: float = rack_zs[ri]
@@ -803,12 +810,7 @@ func _build_uav_ops_racks_and_decor(
 		InteriorVisualUtils.add_box(_room_root, Vector3(rx - 0.43, 2.18, rz), Vector3(0.03, 0.08, 0.94), m_cyan, false, false)
 		for li in range(5):
 			var ly := 0.45 + float(li) * 0.34
-			var lmat := InteriorVisualUtils.make_emissive_mat(
-				Color(0.20, 1.0, 0.52) if (li + ri) % 2 == 0 else Color(0.24, 0.92, 1.0),
-				Color(0.16, 1.0, 0.48) if (li + ri) % 2 == 0 else Color(0.18, 0.88, 1.0),
-				1.8
-			)
-			_server_led_mats.append(lmat)
+			var lmat := led_mat_a if (li + ri) % 2 == 0 else led_mat_b
 			InteriorVisualUtils.add_box(_room_root, Vector3(rx - 0.43, ly, rz - 0.24), Vector3(0.025, 0.045, 0.34), lmat, false, false)
 			InteriorVisualUtils.add_box(_room_root, Vector3(rx - 0.43, ly, rz + 0.26), Vector3(0.025, 0.045, 0.14), m_amber if li == 2 else m_green, false, false)
 

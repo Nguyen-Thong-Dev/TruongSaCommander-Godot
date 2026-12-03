@@ -663,11 +663,11 @@ func _sync_transform_and_wake(delta: float) -> void:
 	var wave_pitch := clampf(b4.y * 0.55 * surf_factor, -0.09, 0.09)
 	var wave_roll := clampf(b4.z * 0.45 * surf_factor, -0.09, 0.09)
 
-	# Hydroplane dive/surface pitch & turning bank roll
+	# Hydroplane dive/surface pitch & turning bank roll (right turn _rudder > 0 -> -yaw -> dip stbd -rotation.z!)
 	var depth_diff := _target_depth - _current_depth
 	var dive_pitch := clampf(-depth_diff * 0.032, -0.28, 0.28)
-	var spd_norm := clampf(absf(_speed_mps) / MAX_FORWARD_MPS, 0.0, 1.0)
-	var turn_roll := _rudder * spd_norm * 0.12
+	var fwd_norm := clampf(_speed_mps / MAX_FORWARD_MPS, -0.35, 1.0)
+	var turn_roll := -_rudder * fwd_norm * 0.12
 	var target_pitch := wave_pitch + dive_pitch
 	var target_roll := wave_roll + turn_roll
 

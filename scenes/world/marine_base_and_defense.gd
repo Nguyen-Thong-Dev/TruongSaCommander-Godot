@@ -77,9 +77,11 @@ func _ready() -> void:
 	_register_inspection_stations()
 	for r in _radars:
 		if r != null:
+			WorldBuilderUtils.batch_static_meshes(r, 0.0)
 			r.set_meta("no_batch", true)
 	for c in _launcher_cradles:
 		if c != null:
+			WorldBuilderUtils.batch_static_meshes(c, 0.0)
 			c.set_meta("no_batch", true)
 	if _welding_arc_mesh != null:
 		_welding_arc_mesh.set_meta("no_batch", true)

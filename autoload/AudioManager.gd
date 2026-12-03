@@ -385,10 +385,12 @@ func _resolve_indoor_profile(bldg_id: String) -> String:
 	match bldg_id:
 		"submarine_interior":
 			return "sub"
-		"hq_command", "commander_office", "radar_ops", "meteo_station", "mainland_terminal", "marine_barracks":
+		"hq_command", "commander_office", "radar_ops", "meteo_station", "mainland_terminal", "marine_barracks", "uav_ops":
 			return "ops"
 		"town_cafe", "seafood_house":
 			return "cafe"
+		"uav_barracks":
+			return "home"
 		_:
 			return "home"
 

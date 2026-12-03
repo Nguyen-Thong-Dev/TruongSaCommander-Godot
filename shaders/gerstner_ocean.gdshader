@@ -168,7 +168,8 @@ void vertex() {
 	// Truong Sa superellipse calming & Early-Z plateau cutout (never floods y = +2.4m island!)
 	vec2 ts_rel = xz - vec2(0.0, -240.0);
 	float ts_dist = length(ts_rel);
-	float ts_shore = truong_sa_shore_r(atan(ts_rel.y, ts_rel.x));
+	float ts_ang = (ts_dist > 0.001) ? atan(ts_rel.y, ts_rel.x) : 0.0;
+	float ts_shore = truong_sa_shore_r(ts_ang);
 	float island_calm = smoothstep(ts_shore * 0.92, ts_shore * 1.18, ts_dist);
 
 	// Sheltered SW Fishing Lock basin x in [-285,-148], z in [-118,-42]
@@ -341,8 +342,9 @@ void fragment() {
 		vec3 water_col = under_col * transmittance + scatter_col * (1.0 - transmittance);
 
 		// Enhanced Backlit Emerald Subsurface Scattering through thin sunlit & storm wave ridges!
+		vec3 w_norm = normalize((INV_VIEW_MATRIX * vec4(NORMAL, 0.0)).xyz);
 		float back_lit = pow(clamp(dot(world_view, -sun_d), 0.0, 1.0), 2.6);
-		float wrap_sun = clamp(dot(NORMAL, sun_d) * 0.5 + 0.5, 0.0, 1.0);
+		float wrap_sun = clamp(dot(w_norm, sun_d) * 0.5 + 0.5, 0.0, 1.0);
 		float crest_norm = clamp(v_wave_y / max(u_wave_height, 0.45), -0.5, 1.2);
 		float crest_thin = smoothstep(0.08, 0.82, crest_norm + 0.12) * (0.48 + 0.52 * max(shallow_mask, u_storm_factor * 0.72));
 		float sss_energy = (0.28 + back_lit * 0.95 + wrap_sun * 0.22) * mix(0.22, 1.0, u_day_factor) * (1.0 - u_storm_factor * 0.30);

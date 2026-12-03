@@ -80,7 +80,8 @@ vec3 eval_lamp_reflection(vec2 xz, vec2 view_xz, float puddle_gloss, float shimm
 	for (int side = 0; side < 2; side++) {
 		float lx = (side == 0) ? -10.5 : 10.5;
 		if (abs(xz.x) > 24.0) {
-			lx = (xz.x < 0.0) ? round(xz.x / 26.0) * 26.0 : round(xz.x / 26.0) * 26.0;
+			float base_x = floor(xz.x / 26.0) * 26.0;
+			lx = (side == 0) ? base_x : (base_x + 26.0);
 		}
 		vec2 to_lamp = vec2(lx, z_cell) - xz;
 		float d = length(to_lamp);
@@ -95,9 +96,11 @@ vec3 eval_lamp_reflection(vec2 xz, vec2 view_xz, float puddle_gloss, float shimm
 		}
 	}
 	// 2. Plaza Monument / HQ / Town warm architectural glow reflections
-	float hq_d = length(xz - vec2(0.0, -206.0));
+	vec2 hq_v = vec2(0.0, -206.0) - xz;
+	float hq_d = length(hq_v);
 	if (hq_d < 46.0) {
-		float align_hq = max(0.0, dot(-view_xz, normalize(vec2(0.0, -206.0) - xz)));
+		vec2 hq_dir = (hq_d > 0.001) ? (hq_v / hq_d) : vec2(0.0, 1.0);
+		float align_hq = max(0.0, dot(-view_xz, hq_dir));
 		accum += vec3(1.0, 0.84, 0.52) * (pow(align_hq, 3.0) * 0.55 + 0.28) * exp(-hq_d * 0.048);
 	}
 	// 3. Coastal Pier & Seawall cool-cyan + warm amber beacon shimmer
@@ -214,7 +217,7 @@ void fragment() {
 
 			// Sparkling warm golden night streetlamp & building window reflections on wet roads/plaza!
 			if (u_night_factor > 0.05) {
-				vec2 view_xz = normalize(w_view.xz + vec2(1e-5));
+				vec2 view_xz = (length(w_view.xz) > 0.001) ? normalize(w_view.xz) : vec2(0.0, 1.0);
 				float shimmer = 0.5 + 0.5 * sin(v_world_pos.x * 3.8 + v_world_pos.z * 3.2 + length(ripple_xy) * 18.0 + u_time * 3.0);
 				vec3 lamp_refl = eval_lamp_reflection(v_world_pos.xz, view_xz, gloss_w * (0.48 + 0.52 * fresnel), shimmer);
 				// Cool twilight sky + glowing golden streetlamp streaks dancing inside rain puddles

@@ -345,12 +345,12 @@ var _style_modal: StyleBoxFlat = null
 var _style_btn_rematch: StyleBoxFlat = null
 var _style_btn_modal_exit: StyleBoxFlat = null
 var _current_action_style_mode: int = -1 # 0=idle, 1=good, 2=perfect
+var _sfx_initialized: bool = false
 
 
 func _ready() -> void:
 	_rng.seed = 20260303
 	_is_headless = (DisplayServer.get_name() == "headless")
-	_build_audio_system()
 	_build_3d_stage()
 	_init_ui_styles()
 	_build_ui()
@@ -358,6 +358,13 @@ func _ready() -> void:
 	if vp != null and not vp.size_changed.is_connected(_apply_safe_area):
 		vp.size_changed.connect(_apply_safe_area)
 	_apply_safe_area()
+
+
+func _ensure_sfx_ready() -> void:
+	if _sfx_initialized:
+		return
+	_sfx_initialized = true
+	_build_audio_system()
 
 
 func _exit_tree() -> void:
@@ -380,6 +387,7 @@ func _exit_tree() -> void:
 	_wav_whistle_triple = null
 	_wav_crowd_cheer = null
 	_wav_spike_thwack = null
+	_sfx_initialized = false
 
 	_trail_nodes.clear()
 	_trail_mats.clear()
@@ -420,6 +428,7 @@ func is_active() -> bool:
 
 
 func start_minigame(player: Node3D, context: Dictionary = {}) -> void:
+	_ensure_sfx_ready()
 	var was_already_active := _active
 	var court_v: Variant = context.get("court_center", DEFAULT_COURT_CENTER)
 	_court_center = court_v as Vector3 if (court_v is Vector3) else DEFAULT_COURT_CENTER

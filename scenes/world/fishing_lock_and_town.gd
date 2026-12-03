@@ -34,7 +34,7 @@ func _ready() -> void:
 func _process(delta: float) -> void:
 	if _anemometer_rotor != null:
 		_anemometer_rotor.rotation.y += delta * (2.6 + GameState.wind_strength * 5.2)
-	_update_fishing_fleet()
+	_update_fishing_fleet(delta)
 
 
 func _build_fishing_lock_breakwaters() -> void:
@@ -228,7 +228,7 @@ func _build_fishing_fleet_4_boats() -> void:
 		cfg["node"] = anchor
 		_fishing_boats.append(cfg)
 
-	_update_fishing_fleet()
+	_update_fishing_fleet(-1.0)
 
 
 static func _sample_route_polyline(pts: Array, u: float, reversed: bool = false) -> Dictionary:
@@ -262,8 +262,9 @@ static func _sample_route_polyline(pts: Array, u: float, reversed: bool = false)
 	return {"pos": ordered[n - 1], "dir": ordered[n - 1] - ordered[n - 2]}
 
 
-func _update_fishing_fleet() -> void:
+func _update_fishing_fleet(delta: float = -1.0) -> void:
 	var h := GameState.time_of_day
+	var smooth_a := 1.0 if delta <= 0.0 else (1.0 - exp(-9.0 * minf(delta, 0.1)))
 	for b in _fishing_boats:
 		var node: Node3D = b["node"]
 		var berth: Vector2 = b["berth"]
@@ -313,11 +314,11 @@ func _update_fishing_fleet() -> void:
 			node.rotation.y = target_yaw
 		var fwd2 := Vector2(-sin(target_yaw), -cos(target_yaw))
 		var right2 := Vector2(cos(target_yaw), -sin(target_yaw))
-		# V3.0 Wave 4: 4-Point Multi-Sample Buoyancy (Bow, Stern, Port, Starboard) with inertial damping
+		# V3.1A: Frame-rate independent 4-Point Buoyancy (identical damping on 60Hz & 120Hz ProMotion!)
 		var b4 := OceanPhysics.sample_vessel_buoyancy_4pt(pos2, fwd2, right2, 6.2, 2.3)
-		var cur_y: float = lerpf(node.position.y, b4.x, 0.18)
-		var cur_p: float = lerpf(node.rotation.x, clampf(b4.y * 0.78, -0.22, 0.22), 0.16)
-		var cur_r: float = lerpf(node.rotation.z, clampf(b4.z * 0.85, -0.24, 0.24), 0.16)
+		var cur_y: float = lerpf(node.position.y, b4.x, smooth_a)
+		var cur_p: float = lerpf(node.rotation.x, clampf(b4.y * 0.78, -0.22, 0.22), smooth_a)
+		var cur_r: float = lerpf(node.rotation.z, clampf(b4.z * 0.85, -0.24, 0.24), smooth_a)
 		node.position = Vector3(pos2.x, cur_y, pos2.y)
 		node.rotation.x = cur_p
 		node.rotation.z = cur_r

@@ -326,13 +326,25 @@ func _create_bow_spray_emitter(node_name: String, local_pos: Vector3, side_sign:
 	pmat.gravity = Vector3(0.0, -9.2, 0.0)
 	pmat.scale_min = 0.28
 	pmat.scale_max = 0.72
+	var ramp := Gradient.new()
+	ramp.offsets = PackedFloat32Array([0.0, 0.18, 0.72, 1.0])
+	ramp.colors = PackedColorArray([
+		Color(1.0, 1.0, 1.0, 0.0),
+		Color(1.0, 1.0, 1.0, 0.85),
+		Color(0.96, 0.99, 1.0, 0.42),
+		Color(0.94, 0.98, 1.0, 0.0),
+	])
+	var ramp_tex := GradientTexture1D.new()
+	ramp_tex.gradient = ramp
+	pmat.color_ramp = ramp_tex
 	gp.process_material = pmat
 
 	var q := QuadMesh.new()
 	q.size = Vector2(0.55, 0.55)
 	var smat := StandardMaterial3D.new()
-	smat.albedo_color = Color(0.95, 0.98, 1.0, 0.62)
-	smat.albedo_texture = WorldBuilderUtils.load_tex("ocean_foam.png")
+	smat.albedo_color = Color(0.95, 0.98, 1.0, 0.72)
+	smat.albedo_texture = WorldBuilderUtils.get_soft_particle_tex()
+	smat.vertex_color_use_as_albedo = true
 	smat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	smat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	smat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
@@ -672,7 +684,8 @@ func _sync_buoyancy_and_wake(delta: float) -> void:
 	global_position.y += _heave_vel * dt
 
 	var planing_pitch := fwd_norm * (0.115 + speed_norm * 0.055)
-	var turn_bank := _steer_angle * speed_norm * 0.22
+	# Bank INWARD into turn: right turn (_steer_angle > 0, -yaw) dips starboard (+X) -> negative rotation.z!
+	var turn_bank := -_steer_angle * fwd_norm * 0.22
 	var target_pitch := clampf(wave_pitch + planing_pitch, -0.30, 0.36)
 	var target_roll := clampf(wave_roll + turn_bank, -0.34, 0.34)
 

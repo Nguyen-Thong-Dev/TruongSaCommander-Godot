@@ -420,6 +420,7 @@ var _btn_replay: Button = null
 var _btn_rank_exit: Button = null
 
 var _viewport_connected: bool = false
+var _sfx_initialized: bool = false
 
 
 # ==============================================================================
@@ -429,13 +430,21 @@ func _ready() -> void:
 	_is_headless = (DisplayServer.get_name() == "headless")
 	_song_duration = float(SONG_CHART_RAW[SONG_CHART_RAW.size() - 1][0]) * BEAT_SEC + OUTRO_SEC
 	_build_audio_players()
-	_synthesize_all_audio()
 	_build_ui()
 	var vp := get_viewport()
 	if vp != null and not vp.size_changed.is_connected(_apply_safe_area):
 		vp.size_changed.connect(_apply_safe_area)
 		_viewport_connected = true
 	_apply_safe_area()
+
+
+func _ensure_sfx_ready() -> void:
+	if _sfx_initialized:
+		return
+	_sfx_initialized = true
+	if _guitar_players.is_empty():
+		_build_audio_players()
+	_synthesize_all_audio()
 
 
 func _exit_tree() -> void:
@@ -467,6 +476,7 @@ func _exit_tree() -> void:
 	_wav_applause = null
 	_wav_cheer_short = null
 	_wav_count_in = null
+	_sfx_initialized = false
 
 	_teardown_stage_3d()
 	_notes.clear()
@@ -488,6 +498,7 @@ func is_active() -> bool:
 
 
 func start_minigame(player: Node3D, context: Dictionary = {}) -> void:
+	_ensure_sfx_ready()
 	if _active:
 		_cleanup_active_session(false)
 
@@ -1559,10 +1570,10 @@ func _gen_karplus_strong_chord(freqs: Array, duration_sec: float, seed_val: int)
 		var inv_tail := 1.0 / float(maxi(1, str_n - tail_start))
 
 		for k in range(str_n):
-			var next_idx := read_idx + 1
-			if next_idx >= buf_len:
-				next_idx = 0
-			var delayed := ring[read_idx] * one_m_frac + ring[next_idx] * frac
+			var prev_idx := read_idx - 1
+			if prev_idx < 0:
+				prev_idx = buf_len - 1
+			var delayed := ring[read_idx] * one_m_frac + ring[prev_idx] * frac
 			var filtered := (delayed + prev_out) * 0.5 * decay
 			prev_out = delayed
 			ring[write_idx] = filtered
@@ -1575,7 +1586,9 @@ func _gen_karplus_strong_chord(freqs: Array, duration_sec: float, seed_val: int)
 
 			mix[start_i + k] += filtered * str_gain * env
 
-			read_idx = next_idx
+			read_idx += 1
+			if read_idx >= buf_len:
+				read_idx = 0
 			write_idx += 1
 			if write_idx >= buf_len:
 				write_idx = 0

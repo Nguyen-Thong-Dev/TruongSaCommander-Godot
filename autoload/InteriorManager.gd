@@ -264,11 +264,14 @@ var _outdoor_env: WorldEnvironment = null
 var _saved_outdoor_environment: Environment = null
 var _outdoor_sun: DirectionalLight3D = null
 var _saved_outdoor_sun_cull_mask: int = 1048575
+var _saved_outdoor_sun_shadow: bool = true
 var _stage_node: Node3D = null
 
 var _standard_isolation_active: bool = false
 var _live_layer_isolation_active: bool = false
 var _live_layer_npcs: Array[Node] = []
+var _uav_live_muted_nodes: Array[Node3D] = []
+var _uav_live_muted_vis: Array[bool] = []
 var _layer_sync_accum: float = 0.0
 
 var _fade_layer: CanvasLayer = null
@@ -297,6 +300,8 @@ func _ready() -> void:
 
 func _exit_tree() -> void:
 	_live_layer_npcs.clear()
+	_uav_live_muted_nodes.clear()
+	_uav_live_muted_vis.clear()
 	_exterior_nodes.clear()
 	_saved_exterior_vis.clear()
 	_saved_outdoor_environment = null
@@ -614,15 +619,47 @@ func _set_exterior_isolated(isolated: bool) -> void:
 			_outdoor_env.environment = _saved_outdoor_environment
 
 
+func _set_uav_live_subpixel_muted(muted: bool) -> void:
+	if muted:
+		if not _uav_live_muted_nodes.is_empty():
+			return
+		# Subpixel/far-off exterior subtrees invisible on 384x240 EO/IR aerial feed (restored 1:1 on exit!)
+		var targets: Array[Node3D] = []
+		for node in _exterior_nodes:
+			if node == null or not is_instance_valid(node):
+				continue
+			if node.name in ["OpenOceanWorld", "DK1Platform", "CommanderJeep", "IslandTraffic", "CQBoat", "DoorMarkersMM"]:
+				targets.append(node)
+			elif node.name == "IslandNavRegion":
+				var sl := node.get_node_or_null("IslandStreetLife") as Node3D
+				if sl != null:
+					targets.append(sl)
+		for t in targets:
+			_uav_live_muted_nodes.append(t)
+			_uav_live_muted_vis.append(t.visible)
+			t.visible = false
+	else:
+		for i in range(_uav_live_muted_nodes.size()):
+			var t := _uav_live_muted_nodes[i]
+			if t != null and is_instance_valid(t):
+				t.visible = _uav_live_muted_vis[i] if i < _uav_live_muted_vis.size() else true
+		_uav_live_muted_nodes.clear()
+		_uav_live_muted_vis.clear()
+
+
 func _apply_live_layer_isolation(active: bool, room: Node3D) -> void:
 	if active:
 		# Keep exterior island, ocean, sky & UAV-01 alive on Visual Layer 1 for live SubViewport capture!
 		_set_exterior_isolated(false)
+		_set_uav_live_subpixel_muted(true)
 		if _outdoor_sun != null and is_instance_valid(_outdoor_sun):
 			if not _live_layer_isolation_active:
 				_saved_outdoor_sun_cull_mask = _outdoor_sun.light_cull_mask
+				_saved_outdoor_sun_shadow = _outdoor_sun.shadow_enabled
 			_outdoor_sun.visible = true
 			_outdoor_sun.light_cull_mask = 1
+			# Skip expensive 2-split directional shadow pass on tiny 384x240 EO/IR live feed SubViewport!
+			_outdoor_sun.shadow_enabled = false
 		if _outdoor_env != null and is_instance_valid(_outdoor_env) and _outdoor_env.environment == null and _saved_outdoor_environment != null:
 			_outdoor_env.environment = _saved_outdoor_environment
 
@@ -652,9 +689,11 @@ func _apply_live_layer_isolation(active: bool, room: Node3D) -> void:
 			return
 		_live_layer_isolation_active = false
 		_layer_sync_accum = 0.0
+		_set_uav_live_subpixel_muted(false)
 
 		if _outdoor_sun != null and is_instance_valid(_outdoor_sun):
 			_outdoor_sun.light_cull_mask = _saved_outdoor_sun_cull_mask
+			_outdoor_sun.shadow_enabled = _saved_outdoor_sun_shadow
 
 		if _player != null and is_instance_valid(_player):
 			var cam := _find_player_camera()
@@ -692,8 +731,9 @@ func _sync_live_layer_npcs(enable_layer2: bool) -> void:
 		if staged:
 			_set_visual_layers_recursive(npc, 2)
 			next_layer2.append(npc)
-		elif _live_layer_npcs.has(npc):
-			_set_visual_layers_recursive(npc, 1)
+		else:
+			# Park subpixel outdoor NPCs on Layer 4 during uav_ops so 384x240 aerial feed skips ~100 DC!
+			_set_visual_layers_recursive(npc, 4)
 	_live_layer_npcs = next_layer2
 
 

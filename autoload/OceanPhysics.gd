@@ -211,7 +211,8 @@ func sample_wave_normal(x: float, z: float, time_sec: float = -1.0) -> Vector3:
 
 
 ## 4-point vessel buoyancy sampler: evaluates Bow, Stern, Port, Starboard wave heights with zero heap allocations.
-## Returns Vector4(avg_y, bow_minus_stern_slope, port_minus_stbd_slope, max_bow_wave_y).
+## Returns Vector4(avg_y, pitch_rad, roll_rad, max_bow_wave_y).
+## Right-handed Godot coords (-Z bow, +X stbd): rotation.z > 0 lifts +X (stbd), so roll_rad = atan2(stbd_y - port_y, beam).
 func sample_vessel_buoyancy_4pt(
 	center_xz: Vector2,
 	fwd_xz: Vector2,
@@ -226,5 +227,5 @@ func sample_vessel_buoyancy_4pt(
 	var stbd_y := sample_wave_height(center_xz.x + right_xz.x * half_beam, center_xz.y + right_xz.y * half_beam, time_sec)
 	var avg_y := (bow_y + stern_y + port_y + stbd_y) * 0.25
 	var pitch_rad := atan2(bow_y - stern_y, maxf(half_len * 2.0, 0.5))
-	var roll_rad := atan2(port_y - stbd_y, maxf(half_beam * 2.0, 0.5))
+	var roll_rad := atan2(stbd_y - port_y, maxf(half_beam * 2.0, 0.5))
 	return Vector4(avg_y, pitch_rad, roll_rad, bow_y)

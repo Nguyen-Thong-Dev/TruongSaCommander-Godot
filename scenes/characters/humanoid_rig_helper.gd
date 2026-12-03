@@ -521,12 +521,21 @@ static func set_weather_gear(rig: Dictionary, mode: String) -> void:
 	var umb_h: Node3D = rig.get("umbrella_holder") as Node3D
 	var cape_h: Node3D = rig.get("poncho_cape_holder") as Node3D
 	var hood_h: Node3D = rig.get("poncho_hood_holder") as Node3D
+	var prop_h: Node3D = rig.get("prop_holder") as Node3D
+	var hat_h: Node3D = rig.get("hat_holder") as Node3D
+	var use_umb := (m == "umbrella")
+	var use_poncho := (m == "poncho")
 	if umb_h != null:
-		umb_h.visible = (m == "umbrella")
+		umb_h.visible = use_umb
 	if cape_h != null:
-		cape_h.visible = (m == "poncho")
+		cape_h.visible = use_poncho
 	if hood_h != null:
-		hood_h.visible = (m == "poncho")
+		hood_h.visible = use_poncho
+	# Prevent right-hand props from clipping umbrella handle & caps/hats from clipping poncho hood
+	if prop_h != null:
+		prop_h.visible = (not use_umb) and (not bool(rig.get("rifle_slung", false)))
+	if hat_h != null:
+		hat_h.visible = not use_poncho
 
 
 static func _get_or_build_umbrella_mesh(color_idx: int) -> ArrayMesh:
@@ -535,25 +544,50 @@ static func _get_or_build_umbrella_mesh(color_idx: int) -> ArrayMesh:
 		return _umbrella_mesh_cache[idx] as ArrayMesh
 
 	var mesh := ArrayMesh.new()
-	var m_shaft := _make_cached_mat("umb_shaft", Color(0.18, 0.20, 0.24), "", false, 0.34, 0.65)
-	var m_handle := _make_cached_mat("umb_handle", Color(0.38, 0.22, 0.12), "", false, 0.56, 0.05)
+
+	# Surface 0 (1 DC): Combined wooden handle grip + metal shaft + tip finial via vertex colors
+	var m_shaft := _make_cached_mat("umb_shaft_vc", Color.WHITE, "", false, 0.40, 0.42)
+	m_shaft.vertex_color_use_as_albedo = true
+	var st_shaft := SurfaceTool.new()
+	st_shaft.begin(Mesh.PRIMITIVE_TRIANGLES)
+	st_shaft.set_material(m_shaft)
+	var c_handle := Color(0.38, 0.22, 0.12)
+	var c_metal := Color(0.18, 0.20, 0.24)
+	var cyl_handle := CylinderMesh.new()
+	cyl_handle.top_radius = 0.016
+	cyl_handle.bottom_radius = 0.016
+	cyl_handle.height = 0.12
+	cyl_handle.radial_segments = 8
+	cyl_handle.rings = 1
+	_append_prim_colored(st_shaft, cyl_handle, Transform3D(Basis.IDENTITY, Vector3(0.0, -0.04, 0.0)), c_handle)
+	var cyl_shaft := CylinderMesh.new()
+	cyl_shaft.top_radius = 0.009
+	cyl_shaft.bottom_radius = 0.009
+	cyl_shaft.height = 0.78
+	cyl_shaft.radial_segments = 8
+	cyl_shaft.rings = 1
+	_append_prim_colored(st_shaft, cyl_shaft, Transform3D(Basis.IDENTITY, Vector3(0.0, 0.39, 0.0)), c_metal)
+	var cyl_tip := CylinderMesh.new()
+	cyl_tip.top_radius = 0.004
+	cyl_tip.bottom_radius = 0.014
+	cyl_tip.height = 0.09
+	cyl_tip.radial_segments = 8
+	cyl_tip.rings = 1
+	_append_prim_colored(st_shaft, cyl_tip, Transform3D(Basis.IDENTITY, Vector3(0.0, 0.88, 0.0)), c_metal)
+	st_shaft.commit(mesh)
+
+	# Surface 1 (1 DC): All 8 alternating canopy ribs merged into ONE surface via vertex colors (11 DC -> 2 DC/umbrella!)
 	var base_c := UMBRELLA_COLORS[idx]
-	var m_canopy := _make_cached_mat("umb_can_%d" % idx, base_c, "", false, 0.32, 0.04)
+	var alt_c := base_c.lightened(0.32) if idx == 3 else base_c.darkened(0.10)
+	var m_canopy := _make_cached_mat("umb_can_vc_%d" % idx, Color.WHITE, "", false, 0.32, 0.04)
+	m_canopy.vertex_color_use_as_albedo = true
 	m_canopy.cull_mode = BaseMaterial3D.CULL_DISABLED
 	m_canopy.backlight_enabled = true
 	m_canopy.backlight = base_c * 0.55
-	var alt_c := base_c.lightened(0.32) if idx == 3 else base_c.darkened(0.10)
-	var m_canopy_alt := _make_cached_mat("umb_can_alt_%d" % idx, alt_c, "", false, 0.32, 0.04)
-	m_canopy_alt.cull_mode = BaseMaterial3D.CULL_DISABLED
-	m_canopy_alt.backlight_enabled = true
-	m_canopy_alt.backlight = alt_c * 0.55
 
-	# Curved handle grip + slim metal shaft (0.0 -> 0.78m) + tip finial
-	_append_cyl(mesh, Vector3(0.0, -0.04, 0.0), 0.016, 0.016, 0.12, m_handle, 8)
-	_append_cyl(mesh, Vector3(0.0, 0.39, 0.0), 0.009, 0.009, 0.78, m_shaft, 8)
-	_append_cyl(mesh, Vector3(0.0, 0.88, 0.0), 0.004, 0.014, 0.09, m_shaft, 8)
-
-	# 8-rib gently domed umbrella canopy (radius 0.56m, peak at y=0.84, skirt rim at y=0.66)
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	st.set_material(m_canopy)
 	var segs := 8
 	var r_mid := 0.34
 	var r_rim := 0.56
@@ -572,26 +606,39 @@ static func _get_or_build_umbrella_mesh(color_idx: int) -> ArrayMesh:
 		var p_m1 := Vector3(c1 * r_mid, y_mid, s1 * r_mid)
 		var p_r0 := Vector3(c0 * r_rim, y_rim, s0 * r_rim)
 		var p_r1 := Vector3(c1 * r_rim, y_rim, s1 * r_rim)
-		var seg_mat := m_canopy if (si % 2 == 0) else m_canopy_alt
-		var st := SurfaceTool.new()
-		st.begin(Mesh.PRIMITIVE_TRIANGLES)
-		st.set_material(seg_mat)
+		var seg_col := base_c if (si % 2 == 0) else alt_c
 		# Upper dome wedge
 		var n_up := (p_m1 - p_top).cross(p_m0 - p_top).normalized()
+		st.set_color(seg_col)
 		st.set_normal(n_up)
 		st.add_vertex(p_top)
+		st.set_color(seg_col)
+		st.set_normal(n_up)
 		st.add_vertex(p_m1)
+		st.set_color(seg_col)
+		st.set_normal(n_up)
 		st.add_vertex(p_m0)
 		# Lower skirt quad (2 tris)
 		var n_lo := (p_r1 - p_m0).cross(p_r0 - p_m0).normalized()
+		st.set_color(seg_col)
 		st.set_normal(n_lo)
 		st.add_vertex(p_m0)
+		st.set_color(seg_col)
+		st.set_normal(n_lo)
 		st.add_vertex(p_m1)
+		st.set_color(seg_col)
+		st.set_normal(n_lo)
 		st.add_vertex(p_r1)
+		st.set_color(seg_col)
+		st.set_normal(n_lo)
 		st.add_vertex(p_m0)
+		st.set_color(seg_col)
+		st.set_normal(n_lo)
 		st.add_vertex(p_r1)
+		st.set_color(seg_col)
+		st.set_normal(n_lo)
 		st.add_vertex(p_r0)
-		st.commit(mesh)
+	st.commit(mesh)
 
 	_umbrella_mesh_cache[idx] = mesh
 	return mesh
@@ -601,15 +648,42 @@ static func _get_or_build_poncho_cape_mesh() -> ArrayMesh:
 	if _poncho_cape_mesh_cache != null:
 		return _poncho_cape_mesh_cache
 	var mesh := ArrayMesh.new()
-	# Military olive-drab waterproof PVC rain poncho (wet glossy sheen)
-	var m_poncho := _make_cached_mat("mil_poncho", Color(0.22, 0.34, 0.19), "", false, 0.34, 0.06)
+	# Single-surface military olive-drab waterproof PVC rain poncho (3 DC -> 1 DC!)
+	var m_poncho := _make_cached_mat("mil_poncho_vc", Color.WHITE, "", false, 0.36, 0.05)
+	m_poncho.vertex_color_use_as_albedo = true
 	m_poncho.cull_mode = BaseMaterial3D.CULL_DISABLED
-	var m_trim := _make_cached_mat("mil_poncho_trim", Color(0.16, 0.25, 0.14), "", false, 0.42, 0.04)
-	# Flared shoulder-to-thigh waterproof cloak draping cleanly over torso & upper arms
-	_append_cyl(mesh, Vector3(0.0, -0.02, 0.0), 0.23, 0.34, 0.42, m_poncho, 14)
-	_append_cyl(mesh, Vector3(0.0, -0.34, 0.0), 0.34, 0.39, 0.30, m_poncho, 14)
-	# Wide rain-shedding shoulder mantle & collar
-	_append_cyl(mesh, Vector3(0.0, 0.18, 0.0), 0.13, 0.26, 0.12, m_trim, 14)
+	var c_cloak := Color(0.22, 0.34, 0.19)
+	var c_trim := Color(0.16, 0.25, 0.14)
+
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	st.set_material(m_poncho)
+
+	var cyl_up := CylinderMesh.new()
+	cyl_up.top_radius = 0.23
+	cyl_up.bottom_radius = 0.34
+	cyl_up.height = 0.42
+	cyl_up.radial_segments = 14
+	cyl_up.rings = 1
+	_append_prim_colored(st, cyl_up, Transform3D(Basis.IDENTITY, Vector3(0.0, -0.02, 0.0)), c_cloak)
+
+	var cyl_lo := CylinderMesh.new()
+	cyl_lo.top_radius = 0.34
+	cyl_lo.bottom_radius = 0.39
+	cyl_lo.height = 0.30
+	cyl_lo.radial_segments = 14
+	cyl_lo.rings = 1
+	_append_prim_colored(st, cyl_lo, Transform3D(Basis.IDENTITY, Vector3(0.0, -0.34, 0.0)), c_cloak)
+
+	var cyl_collar := CylinderMesh.new()
+	cyl_collar.top_radius = 0.13
+	cyl_collar.bottom_radius = 0.26
+	cyl_collar.height = 0.12
+	cyl_collar.radial_segments = 14
+	cyl_collar.rings = 1
+	_append_prim_colored(st, cyl_collar, Transform3D(Basis.IDENTITY, Vector3(0.0, 0.18, 0.0)), c_trim)
+
+	st.commit(mesh)
 	_poncho_cape_mesh_cache = mesh
 	return mesh
 
@@ -618,11 +692,26 @@ static func _get_or_build_poncho_hood_mesh() -> ArrayMesh:
 	if _poncho_hood_mesh_cache != null:
 		return _poncho_hood_mesh_cache
 	var mesh := ArrayMesh.new()
+	# Single-surface draped waterproof rain hood + visor brim (2 DC -> 1 DC!)
 	var m_hood := _make_cached_mat("mil_poncho_hood", Color(0.22, 0.34, 0.19), "", false, 0.34, 0.06)
 	m_hood.cull_mode = BaseMaterial3D.CULL_DISABLED
-	# Draped waterproof rain hood sitting cleanly over head/cap leaving face open (-Z)
-	_append_sphere(mesh, Vector3(0.0, 0.02, 0.025), 0.152, m_hood, 12, 8)
-	_append_box(mesh, Vector3(0.0, 0.12, -0.085), Vector3(0.22, 0.022, 0.11), m_hood, Vector3(0.18, 0.0, 0.0))
+
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	st.set_material(m_hood)
+
+	var sm := SphereMesh.new()
+	sm.radius = 0.152
+	sm.height = 0.304
+	sm.radial_segments = 12
+	sm.rings = 8
+	st.append_from(sm, 0, Transform3D(Basis.IDENTITY, Vector3(0.0, 0.02, 0.025)))
+
+	var bm := BoxMesh.new()
+	bm.size = Vector3(0.22, 0.022, 0.11)
+	st.append_from(bm, 0, Transform3D(Basis.from_euler(Vector3(0.18, 0.0, 0.0)), Vector3(0.0, 0.12, -0.085)))
+
+	st.commit(mesh)
 	_poncho_hood_mesh_cache = mesh
 	return mesh
 
@@ -808,7 +897,9 @@ static func set_prop(rig: Dictionary, prop_type: String) -> void:
 		for c in h.get_children():
 			c.queue_free()
 	s_holder.visible = false
-	r_holder.visible = true
+	var umb_h: Node3D = rig.get("umbrella_holder") as Node3D
+	var umb_open := (str(rig.get("weather_gear", "none")) == "umbrella") and (umb_h != null and umb_h.visible)
+	r_holder.visible = not umb_open
 
 	if p == "none":
 		return
@@ -974,6 +1065,43 @@ static func _append_prim(dst: ArrayMesh, prim: PrimitiveMesh, xform: Transform3D
 	st.commit(dst)
 
 
+static func _append_prim_colored(st: SurfaceTool, prim: PrimitiveMesh, xform: Transform3D, col: Color) -> void:
+	var arrs := prim.get_mesh_arrays()
+	if arrs.size() < Mesh.ARRAY_MAX:
+		return
+	var verts_v: Variant = arrs[Mesh.ARRAY_VERTEX]
+	if not (verts_v is PackedVector3Array):
+		return
+	var verts := verts_v as PackedVector3Array
+	var nrms_v: Variant = arrs[Mesh.ARRAY_NORMAL]
+	var has_nrm := (nrms_v is PackedVector3Array) and (nrms_v as PackedVector3Array).size() == verts.size()
+	var nrms: PackedVector3Array = (nrms_v as PackedVector3Array) if has_nrm else PackedVector3Array()
+	var uvs_v: Variant = arrs[Mesh.ARRAY_TEX_UV]
+	var has_uv := (uvs_v is PackedVector2Array) and (uvs_v as PackedVector2Array).size() == verts.size()
+	var uvs: PackedVector2Array = (uvs_v as PackedVector2Array) if has_uv else PackedVector2Array()
+	var idxs_v: Variant = arrs[Mesh.ARRAY_INDEX]
+	var has_idx := (idxs_v is PackedInt32Array) and not (idxs_v as PackedInt32Array).is_empty()
+	var idxs: PackedInt32Array = (idxs_v as PackedInt32Array) if has_idx else PackedInt32Array()
+	var norm_basis := xform.basis.inverse().transposed()
+	if has_idx:
+		for k in range(idxs.size()):
+			var vi := idxs[k]
+			st.set_color(col)
+			if has_nrm:
+				st.set_normal((norm_basis * nrms[vi]).normalized())
+			if has_uv:
+				st.set_uv(uvs[vi])
+			st.add_vertex(xform * verts[vi])
+	else:
+		for vi in range(verts.size()):
+			st.set_color(col)
+			if has_nrm:
+				st.set_normal((norm_basis * nrms[vi]).normalized())
+			if has_uv:
+				st.set_uv(uvs[vi])
+			st.add_vertex(xform * verts[vi])
+
+
 # ==============================================================================
 # FULL 17-BONE PROCEDURAL POSE ENGINE (ZERO-ALLOCATION)
 # ==============================================================================
@@ -1007,7 +1135,9 @@ static func apply_pose(
 		var should_sling := is_seated_activity(activity) or (activity == "salute" or activity == "wave" or activity == "sleep_lie" or activity == "meditate_pray")
 		if bool(rig.get("rifle_slung", false)) != should_sling:
 			rig["rifle_slung"] = should_sling
-			(rig["prop_holder"] as Node3D).visible = not should_sling
+			var umb_node: Node3D = rig.get("umbrella_holder") as Node3D
+			var umb_vis := (str(rig.get("weather_gear", "none")) == "umbrella") and (umb_node != null and umb_node.visible)
+			(rig["prop_holder"] as Node3D).visible = (not should_sling) and (not umb_vis)
 			(rig["rifle_sling_holder"] as Node3D).visible = should_sling
 
 	# Dynamic 3D child backpack rule: ONLY shown when backpack_allowed (outdoor school commute) AND not seated/sleeping/playing!
@@ -1549,6 +1679,9 @@ static func apply_pose(
 		var allow_open := (not is_seated_activity(activity)) and activity != "sleep_lie" and activity != "volleyball_play" and activity != "pushup"
 		if umb_holder != null and umb_holder.visible != allow_open:
 			umb_holder.visible = allow_open
+			var prop_h: Node3D = rig.get("prop_holder") as Node3D
+			if prop_h != null:
+				prop_h.visible = (not allow_open) and (not bool(rig.get("rifle_slung", false)))
 		if allow_open and activity != "salute":
 			var u_sway := sin(t * 2.2) * 0.03
 			arm_r_e = Vector3(0.44 + u_sway, 0.0, -0.10)

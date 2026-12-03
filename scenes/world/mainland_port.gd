@@ -14,6 +14,7 @@ func _ready() -> void:
 	_build_quay_and_causeway()
 	_build_terminal_and_crane()
 	if _crane_pivot != null:
+		WorldBuilderUtils.batch_static_meshes(_crane_pivot, 0.0)
 		_crane_pivot.set_meta("no_batch", true)
 	WorldBuilderUtils.batch_static_meshes(self, 95.0)
 

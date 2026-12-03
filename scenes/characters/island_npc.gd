@@ -286,6 +286,7 @@ func _ready() -> void:
 	_uses_rain_poncho = is_military or faction_group in ["military", "marine", "radar", "aviation", "sub_crew", "uav"]
 	_umbrella_color_idx = absi(npc_id.hash()) % HumanoidRigHelper.UMBRELLA_COLORS.size()
 	HumanoidRigHelper.prebuild_weather_gear(_rig, _umbrella_color_idx, _uses_rain_poncho)
+	_apply_npc_visibility_range(_visual_root, 165.0)
 	if GameState != null and not GameState.weather_changed.is_connected(_on_weather_changed):
 		GameState.weather_changed.connect(_on_weather_changed)
 	if GameState != null and (GameState.weather == "rain" or GameState.weather == "storm"):
@@ -302,6 +303,21 @@ func _ready() -> void:
 func _exit_tree() -> void:
 	if GameState != null and GameState.weather_changed.is_connected(_on_weather_changed):
 		GameState.weather_changed.disconnect(_on_weather_changed)
+
+
+func _apply_npc_visibility_range(node: Node, max_dist: float) -> void:
+	if node == null:
+		return
+	var stack: Array[Node] = [node]
+	while not stack.is_empty():
+		var cur: Node = stack.pop_back()
+		if cur is GeometryInstance3D:
+			var gi := cur as GeometryInstance3D
+			gi.visibility_range_end = max_dist
+			gi.visibility_range_end_margin = 18.0
+			gi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+		for ch in cur.get_children():
+			stack.push_back(ch)
 
 
 func _on_weather_changed(weather_name: String) -> void:
@@ -1757,6 +1773,9 @@ func _set_prop_safe(prop_id: String) -> void:
 	_current_prop = prop_id
 	if not _rig.is_empty():
 		HumanoidRigHelper.set_prop(_rig, prop_id)
+		_apply_npc_visibility_range(_rig.get("prop_holder") as Node, 165.0)
+		_apply_npc_visibility_range(_rig.get("chest_prop_holder") as Node, 165.0)
+		_apply_npc_visibility_range(_rig.get("rifle_sling_holder") as Node, 165.0)
 
 
 func show_speech_bubble(text: String, duration: float = 4.8) -> void:

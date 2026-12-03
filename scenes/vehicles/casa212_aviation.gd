@@ -548,6 +548,9 @@ func _add_nav_bulb(parent: Node3D, pos: Vector3, rad: float, mat: Material) -> v
 	mi.mesh = sm
 	mi.position = pos
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mi.visibility_range_end = 240.0
+	mi.visibility_range_end_margin = 24.0
+	mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
 	parent.add_child(mi)
 
 
@@ -556,7 +559,19 @@ func _enable_shadows_recursive(root_node: Node) -> void:
 	while not stack.is_empty():
 		var n: Node = stack.pop_back()
 		if n is MeshInstance3D:
-			(n as MeshInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+			var mi := n as MeshInstance3D
+			var aabb := mi.get_aabb()
+			var max_dim := maxf(aabb.size.x, maxf(aabb.size.y, aabb.size.z))
+			var is_major := max_dim >= 1.8
+			mi.cast_shadow = (
+				GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+				if is_major
+				else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			)
+			if not is_major:
+				mi.visibility_range_end = 220.0
+				mi.visibility_range_end_margin = 24.0
+				mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
 		for c in n.get_children():
 			stack.push_back(c)
 

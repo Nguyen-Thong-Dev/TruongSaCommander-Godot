@@ -37,8 +37,10 @@ func _ready() -> void:
 	if _flag_cloth != null:
 		_flag_cloth.set_meta("no_batch", true)
 	if _radar_dish != null:
+		WorldBuilderUtils.batch_static_meshes(_radar_dish, 0.0)
 		_radar_dish.set_meta("no_batch", true)
 	if _atc_radar != null:
+		WorldBuilderUtils.batch_static_meshes(_atc_radar, 0.0)
 		_atc_radar.set_meta("no_batch", true)
 	if _lighthouse_beam_pivot != null:
 		_lighthouse_beam_pivot.set_meta("no_batch", true)

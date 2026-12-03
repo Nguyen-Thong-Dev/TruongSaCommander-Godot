@@ -13,6 +13,37 @@ static var _flag_wind_strength: float = 0.65
 static var _wet_pavement_shader: Shader = null
 static var _wet_pavement_mats: Array[ShaderMaterial] = []
 static var _current_wetness: float = 0.0
+static var _soft_puff_tex: GradientTexture2D = null
+
+const WET_STD_DRY_ROUGH: Dictionary = {
+	"rock_breakwater": 1.0,
+	"tetrapod": 1.0,
+	"granite_plinth": 0.86,
+	"plinth_base": 0.96,
+}
+
+
+## Shared cached 64x64 soft radial alpha puff texture for GPUParticles3D (0 external files, zero square edges!)
+static func get_soft_particle_tex() -> GradientTexture2D:
+	if _soft_puff_tex != null:
+		return _soft_puff_tex
+	var grad := Gradient.new()
+	grad.offsets = PackedFloat32Array([0.0, 0.35, 0.72, 1.0])
+	grad.colors = PackedColorArray([
+		Color(1.0, 1.0, 1.0, 0.92),
+		Color(1.0, 1.0, 1.0, 0.56),
+		Color(1.0, 1.0, 1.0, 0.16),
+		Color(1.0, 1.0, 1.0, 0.0),
+	])
+	var tex := GradientTexture2D.new()
+	tex.width = 64
+	tex.height = 64
+	tex.fill = GradientTexture2D.FILL_RADIAL
+	tex.fill_from = Vector2(0.5, 0.5)
+	tex.fill_to = Vector2(0.98, 0.5)
+	tex.gradient = grad
+	_soft_puff_tex = tex
+	return _soft_puff_tex
 
 
 static func load_tex(filename: String) -> Texture2D:
@@ -72,6 +103,7 @@ static func make_decal_mat(
 		m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	if cull_off:
 		m.cull_mode = BaseMaterial3D.CULL_DISABLED
+	m.set_meta("dry_roughness", m.roughness)
 	_mats[key] = m
 	return m
 
@@ -250,6 +282,8 @@ static func _make_wet_pavement_mat(
 	sm.set_shader_parameter("u_dry_roughness", dry_roughness)
 	sm.set_shader_parameter("u_wet_roughness", 0.12)
 	sm.set_shader_parameter("u_wetness", _current_wetness)
+	# World-space triplanar wet_pavement.gdshader is 100% safe for static mesh batching!
+	sm.set_meta("batchable_wet_pavement", true)
 	_wet_pavement_mats.append(sm)
 	return sm
 
@@ -456,6 +490,7 @@ static func get_mat(key: String) -> Material:
 			m.albedo_color = Color(0.72, 0.72, 0.70)
 			m.roughness = 0.82
 
+	m.set_meta("dry_roughness", m.roughness)
 	_mats[key] = m
 	return m
 
@@ -492,11 +527,15 @@ static func update_wet_surfaces(
 		sm.set_shader_parameter("u_zenith_color", zenith_col)
 		sm.set_shader_parameter("u_sun_dir", sun_dir)
 		sm.set_shader_parameter("u_sun_color", sun_col)
-	# Also subtly dampen coastal breakwater rocks & tetrapods when soaked
-	for std_key in ["rock_breakwater", "tetrapod", "granite_plinth", "plinth_base"]:
+	# Also subtly dampen coastal breakwater rocks, tetrapods & granite plinths while preserving exact dry roughness!
+	for std_key: String in WET_STD_DRY_ROUGH.keys():
 		if _mats.has(std_key) and _mats[std_key] is StandardMaterial3D:
 			var m := _mats[std_key] as StandardMaterial3D
-			m.roughness = lerpf(0.88, 0.24, w)
+			var default_r: float = float(WET_STD_DRY_ROUGH[std_key])
+			if not m.has_meta("dry_roughness"):
+				m.set_meta("dry_roughness", default_r)
+			var base_r: float = float(m.get_meta("dry_roughness", default_r))
+			m.roughness = lerpf(base_r, 0.24, w)
 
 
 static func add_box(
@@ -2007,7 +2046,9 @@ static func batch_static_meshes(root_node: Node3D, detail_vis_end: float = 0.0) 
 				mat = (src_mesh as PrimitiveMesh).material
 			elif src_mesh.get_surface_count() > 0:
 				mat = src_mesh.surface_get_material(0)
-		if mat == null or mat is ShaderMaterial:
+		if mat == null:
+			continue
+		if mat is ShaderMaterial and not bool(mat.get_meta("batchable_wet_pavement", false)):
 			continue
 
 		var arrs := _get_cpu_mesh_arrays(src_mesh)
@@ -2028,14 +2069,18 @@ static func batch_static_meshes(root_node: Node3D, detail_vis_end: float = 0.0) 
 		var radius := ext.length() * 0.5
 		var is_sign := (src_mesh is QuadMesh)
 		var is_detail := (detail_vis_end > 0.0) and (not is_sign) and (max_dim < 2.45) and (vol < 2.40)
+		var is_outdoor_sign := (detail_vis_end > 0.0) and is_sign
+		var use_spatial_vis := is_detail or is_outdoor_sign
+		var bucket_vis_end := 155.0 if is_outdoor_sign else detail_vis_end
 
 		var mat_id := mat.get_instance_id()
-		var want_shadow := (not is_detail) and (mi.cast_shadow != GeometryInstance3D.SHADOW_CASTING_SETTING_OFF)
+		var want_shadow := (not use_spatial_vis) and (mi.cast_shadow != GeometryInstance3D.SHADOW_CASTING_SETTING_OFF)
 		var key := ""
-		if is_detail:
+		if use_spatial_vis:
 			var cx := int(floor(center.x / 120.0))
 			var cz := int(floor(center.z / 120.0))
-			key = "det_%d_%d_%d" % [mat_id, cx, cz]
+			var prefix := "sgn" if is_outdoor_sign else "det"
+			key = "%s_%d_%d_%d" % [prefix, mat_id, cx, cz]
 		else:
 			key = "maj_%d_%d" % [mat_id, 1 if want_shadow else 0]
 
@@ -2043,7 +2088,8 @@ static func batch_static_meshes(root_node: Node3D, detail_vis_end: float = 0.0) 
 			buckets[key] = {
 				"mat": mat,
 				"shadow": want_shadow,
-				"is_detail": is_detail,
+				"is_detail": use_spatial_vis,
+				"vis_end": bucket_vis_end,
 				"items": [],
 			}
 		(buckets[key]["items"] as Array).append({
@@ -2070,6 +2116,7 @@ static func batch_static_meshes(root_node: Node3D, detail_vis_end: float = 0.0) 
 		var mat: Material = b["mat"]
 		var want_shadow: bool = bool(b["shadow"])
 		var is_detail: bool = bool(b["is_detail"])
+		var b_vis_end: float = float(b.get("vis_end", detail_vis_end))
 		var items: Array = b["items"]
 		if items.is_empty():
 			continue
@@ -2088,6 +2135,8 @@ static func batch_static_meshes(root_node: Node3D, detail_vis_end: float = 0.0) 
 		if mat is StandardMaterial3D:
 			var smat := mat as StandardMaterial3D
 			need_tangents = smat.normal_enabled and not smat.uv1_triplanar
+		elif mat is ShaderMaterial and bool(mat.get_meta("batchable_wet_pavement", false)):
+			need_tangents = true
 
 		var out_verts := PackedVector3Array()
 		var out_norms := PackedVector3Array()
@@ -2118,19 +2167,23 @@ static func batch_static_meshes(root_node: Node3D, detail_vis_end: float = 0.0) 
 		var arr_mesh := ArrayMesh.new()
 		arr_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, mesh_arrs)
 		arr_mesh.surface_set_material(0, mat)
+		if not is_detail:
+			arr_mesh.set_meta("cpu_arrays", mesh_arrs)
 
 		var bmi := MeshInstance3D.new()
 		bmi.name = "Batch_" + key_str
 		bmi.mesh = arr_mesh
 		bmi.position = centroid
+		if not is_detail:
+			bmi.set_meta("is_major_batch", true)
 		bmi.cast_shadow = (
 			GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 			if want_shadow
 			else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		)
-		if is_detail and detail_vis_end > 0.0:
-			bmi.visibility_range_end = max_r + detail_vis_end
-			bmi.visibility_range_end_margin = detail_vis_end * 0.12
+		if is_detail and b_vis_end > 0.0:
+			bmi.visibility_range_end = max_r + b_vis_end
+			bmi.visibility_range_end_margin = b_vis_end * 0.12
 			bmi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
 		batch_holder.add_child(bmi)
 		created_count += 1
@@ -2151,3 +2204,145 @@ static func batch_static_meshes(root_node: Node3D, detail_vis_end: float = 0.0) 
 			mi.visible = false
 
 	return {"before": consumed_count, "after": created_count}
+
+
+## V3.1A: Cross-module pass merging identical-material `Batch_maj_*` meshes across sibling island modules
+## into a single shared draw call per (Material, Shadow) under `target_parent` (ZERO GPU readbacks!).
+static func merge_island_static_batches(source_roots: Array[Node3D], target_parent: Node3D) -> Dictionary:
+	if target_parent == null or source_roots.is_empty():
+		return {"before": 0, "after": 0}
+
+	var buckets: Dictionary = {}
+	var all_major_meshes: Array[MeshInstance3D] = []
+
+	for src_root in source_roots:
+		if src_root == null or not is_instance_valid(src_root):
+			continue
+		# Recursively locate all StaticBatchedMeshes containers (e.g., nested _fence_root / _buildings_root)
+		var holders: Array[Node3D] = []
+		var scan_stack: Array[Node] = [src_root]
+		while not scan_stack.is_empty():
+			var sn: Node = scan_stack.pop_back()
+			if sn.name == "StaticBatchedMeshes" and sn is Node3D:
+				holders.append(sn as Node3D)
+			elif sn.get_meta("no_batch", false):
+				continue
+			else:
+				for ch_s in sn.get_children():
+					scan_stack.push_back(ch_s)
+
+		for holder in holders:
+			# Compute transform from holder into target_parent space
+			var holder_xf := Transform3D.IDENTITY
+			var cur: Node = holder
+			while cur != null and cur != target_parent:
+				if cur is Node3D:
+					holder_xf = (cur as Node3D).transform * holder_xf
+				cur = cur.get_parent()
+
+			for ch in holder.get_children():
+				if not (ch is MeshInstance3D):
+					continue
+				var mi := ch as MeshInstance3D
+				if not bool(mi.get_meta("is_major_batch", false)) or mi.visibility_range_end > 0.0:
+					continue
+				if not (mi.mesh is ArrayMesh):
+					continue
+				var am := mi.mesh as ArrayMesh
+				if am.get_surface_count() < 1 or not am.has_meta("cpu_arrays"):
+					continue
+				var mat := am.surface_get_material(0)
+				if mat == null:
+					continue
+				all_major_meshes.append(mi)
+				var want_shadow := (mi.cast_shadow != GeometryInstance3D.SHADOW_CASTING_SETTING_OFF)
+				var key := "isl_%d_%d" % [mat.get_instance_id(), 1 if want_shadow else 0]
+				if not buckets.has(key):
+					buckets[key] = {
+						"mat": mat,
+						"shadow": want_shadow,
+						"items": [],
+					}
+				(buckets[key]["items"] as Array).append({
+					"mi": mi,
+					"arrs": am.get_meta("cpu_arrays") as Array,
+					"xform": holder_xf * mi.transform,
+				})
+
+	var merged_holder := Node3D.new()
+	merged_holder.name = "IslandMergedMajorBatches"
+	merged_holder.set_meta("no_batch", true)
+	target_parent.add_child(merged_holder)
+
+	var before_count := 0
+	var after_count := 0
+	for key_str: String in buckets.keys():
+		var b: Dictionary = buckets[key_str]
+		var items: Array = b["items"]
+		if items.size() < 2:
+			continue
+		var mat: Material = b["mat"]
+		var want_shadow: bool = bool(b["shadow"])
+		var need_tangents := false
+		if mat is StandardMaterial3D:
+			var smat := mat as StandardMaterial3D
+			need_tangents = smat.normal_enabled and not smat.uv1_triplanar
+		elif mat is ShaderMaterial and bool(mat.get_meta("batchable_wet_pavement", false)):
+			need_tangents = true
+
+		var out_verts := PackedVector3Array()
+		var out_norms := PackedVector3Array()
+		var out_uvs := PackedVector2Array()
+		var out_tans := PackedFloat32Array()
+		var out_idxs := PackedInt32Array()
+
+		for it: Dictionary in items:
+			_append_arrays_transformed(
+				out_verts, out_norms, out_uvs, out_tans, out_idxs,
+				it["arrs"] as Array, it["xform"] as Transform3D, need_tangents
+			)
+
+		if out_verts.size() < 3 or out_idxs.size() < 3:
+			continue
+
+		var mesh_arrs: Array = []
+		mesh_arrs.resize(Mesh.ARRAY_MAX)
+		mesh_arrs[Mesh.ARRAY_VERTEX] = out_verts
+		mesh_arrs[Mesh.ARRAY_NORMAL] = out_norms
+		mesh_arrs[Mesh.ARRAY_TEX_UV] = out_uvs
+		if need_tangents:
+			mesh_arrs[Mesh.ARRAY_TANGENT] = out_tans
+		mesh_arrs[Mesh.ARRAY_INDEX] = out_idxs
+
+		var arr_mesh := ArrayMesh.new()
+		arr_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, mesh_arrs)
+		arr_mesh.surface_set_material(0, mat)
+
+		var bmi := MeshInstance3D.new()
+		bmi.name = "Merged_" + key_str
+		bmi.mesh = arr_mesh
+		bmi.cast_shadow = (
+			GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+			if want_shadow
+			else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		)
+		merged_holder.add_child(bmi)
+		after_count += 1
+
+		for it: Dictionary in items:
+			var old_mi: MeshInstance3D = it["mi"] as MeshInstance3D
+			if is_instance_valid(old_mi):
+				if old_mi.mesh != null and old_mi.mesh.has_meta("cpu_arrays"):
+					old_mi.mesh.remove_meta("cpu_arrays")
+				var p := old_mi.get_parent()
+				if p != null:
+					p.remove_child(old_mi)
+				old_mi.queue_free()
+				before_count += 1
+
+	# Free any remaining cpu_arrays metadata on unmerged single-module batches (0 RAM overhead!)
+	for mi in all_major_meshes:
+		if is_instance_valid(mi) and mi.mesh != null and mi.mesh.has_meta("cpu_arrays"):
+			mi.mesh.remove_meta("cpu_arrays")
+
+	return {"before": before_count, "after": after_count}

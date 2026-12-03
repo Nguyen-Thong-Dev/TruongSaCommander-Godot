@@ -92,6 +92,10 @@ func _ready() -> void:
 		_sky_mat = _world_env.environment.sky.sky_material as ShaderMaterial
 
 	_build_hardware_occluder()
+	WorldBuilderUtils.merge_island_static_batches(
+		[_island, _naval_dockyard, _mainland_port, _fishing_town, _marine_base, _commander_residence, _airfield_uav],
+		_nav_region
+	)
 	_build_exterior_door_markers()
 	_setup_post_storm_rainbow()
 	_register_interior_context()
@@ -1610,12 +1614,13 @@ func _apply_graphics_profile() -> void:
 
 
 func _sync_atmosphere() -> void:
-	if InteriorManager.is_inside_interior:
+	var is_uav_ops_live := InteriorManager.is_inside_interior and InteriorManager.current_building_id == "uav_ops"
+	if InteriorManager.is_inside_interior and not is_uav_ops_live:
 		return
 
-	# Check if active camera is diving deep underwater (e.g. SSN-189 exploring 250m Abyssal Trench!)
+	# Check if active camera is diving deep underwater (never apply abyssal fog to Layer-2 uav_ops at y=-180!)
 	var cam := get_viewport().get_camera_3d()
-	var underwater_depth := maxf(0.0, -(cam.global_position.y)) if cam != null else 0.0
+	var underwater_depth := 0.0 if is_uav_ops_live else (maxf(0.0, -(cam.global_position.y)) if cam != null else 0.0)
 	var is_submerged := underwater_depth > 1.8
 
 	if _sun_light != null:
@@ -1718,8 +1723,8 @@ func _setup_rain_particles() -> void:
 	var pmat := ParticleProcessMaterial.new()
 	pmat.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
 	pmat.emission_box_extents = Vector3(20.0, 1.0, 20.0)
-	pmat.direction = Vector3(-0.18, -1.0, 0.12)
-	pmat.spread = 3.5
+	pmat.direction = Vector3(0.0, -1.0, 0.0)
+	pmat.spread = 2.0
 	pmat.initial_velocity_min = 24.0
 	pmat.initial_velocity_max = 32.0
 	pmat.gravity = Vector3(0.0, -9.8, 0.0)
@@ -1747,15 +1752,21 @@ func _update_rain_particles() -> void:
 	_rain_particles.emitting = active
 	if active and cam != null:
 		var wind := clampf(GameState.wind_strength, 0.2, 2.5)
-		var slant_x := 0.18 + wind * 0.26
-		var slant_z := 0.09 + wind * 0.14
+		var slant_x := 0.14 + wind * 0.20
+		var slant_z := 0.07 + wind * 0.10
+		# Align node basis strictly with fall_dir while keeping local pmat.direction = (0, -1, 0)
+		# so raindrop streaks stay 100% parallel to their true falling trajectory (zero double-slanting!)
+		var fall_dir := Vector3(slant_x, -1.0, slant_z).normalized()
+		var up_axis := -fall_dir
+		var right_axis := up_axis.cross(Vector3.BACK).normalized()
+		var back_axis := right_axis.cross(up_axis).normalized()
+		_rain_particles.basis = Basis(right_axis, up_axis, back_axis)
 		var pmat := _rain_particles.process_material as ParticleProcessMaterial
 		if pmat != null:
-			pmat.direction = Vector3(slant_x, -1.0, slant_z).normalized()
+			pmat.direction = Vector3(0.0, -1.0, 0.0)
+			pmat.gravity = fall_dir * 9.8
 			pmat.initial_velocity_min = 22.0 + wind * 5.0
 			pmat.initial_velocity_max = 30.0 + wind * 7.5
-		# Tilt raindrop streaks slightly along wind vector so heavy storm rain visibly drives diagonally!
-		_rain_particles.rotation = Vector3(-slant_z * 0.42, 0.0, slant_x * 0.48)
 		_rain_particles.global_position = cam.global_position + Vector3(-slant_x * 6.0, 14.0, -slant_z * 6.0)
 		_rain_particles.amount_ratio = clampf(GameState.rain_factor, 0.25, 1.0)
 

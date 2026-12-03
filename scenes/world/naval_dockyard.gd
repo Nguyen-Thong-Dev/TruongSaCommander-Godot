@@ -15,6 +15,7 @@ func _ready() -> void:
 	_build_se_breakwater_and_tetrapods()
 	_build_crane_and_workshop()
 	if _crane_boom != null:
+		WorldBuilderUtils.batch_static_meshes(_crane_boom, 0.0)
 		_crane_boom.set_meta("no_batch", true)
 	WorldBuilderUtils.batch_static_meshes(self, 95.0)
 
