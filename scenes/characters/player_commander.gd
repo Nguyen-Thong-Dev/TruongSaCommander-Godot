@@ -9,6 +9,7 @@ class_name PlayerCommander
 
 signal camera_mode_changed(is_tpp: bool)
 signal commander_saluted(world_pos: Vector3)
+signal swimming_changed(active: bool)
 
 const OUTFIT_SPECS: Array[Dictionary] = [
 	{
@@ -79,6 +80,11 @@ const OUTFIT_SPECS: Array[Dictionary] = [
 
 const WALK_SPEED: float = 3.4
 const SPRINT_SPEED: float = 6.8
+const SWIM_SPEED: float = 2.6
+const SWIM_SPRINT_SPEED: float = 4.0
+const SWIM_ENTER_DEPTH: float = 1.05
+const SWIM_EXIT_DEPTH: float = 0.80
+const SWIM_FLOAT_OFFSET: float = 1.28
 
 @export var walk_speed: float = WALK_SPEED
 @export var sprint_speed: float = SPRINT_SPEED
@@ -96,6 +102,11 @@ var is_sitting_chill: bool = false
 var is_chauffeur_passenger: bool = false
 var suppress_weather_hotkey_g: bool = false
 var _is_active: bool = true
+var _is_swimming: bool = false
+var _swim_ripple_mesh: MeshInstance3D = null
+var _swim_ripple_mat: StandardMaterial3D = null
+var _swim_ripple_t: float = 0.0
+var _base_cam_pivot_y: float = 1.62
 var _virtual_move: Vector2 = Vector2.ZERO
 var _jump_requested: bool = false
 var _pitch_rad: float = -0.06
@@ -126,9 +137,15 @@ func _ready() -> void:
 	# Jolt Physics Layer Architecture: Player (Layer 2) collides with World(1) + Vehicles(2) + NPCs(4/bit8)
 	collision_layer = 2
 	collision_mask = 1 | 2 | 8
+	# Smooth beveled-curb & causeway-ramp traversal (V5.0 Wave 2)
+	floor_max_angle = deg_to_rad(46.0)
+	floor_snap_length = 0.25
+	if _camera_pivot != null:
+		_base_cam_pivot_y = _camera_pivot.position.y
 	# Keep TPP camera SpringArm strictly on Layer 1 (World) so walking near NPCs never jitters the camera!
 	if _spring_arm != null:
 		_spring_arm.collision_mask = 1
+	_build_swim_ripple_ring()
 	if _nav_obstacle == null:
 		_nav_obstacle = NavigationObstacle3D.new()
 		_nav_obstacle.name = "PlayerNavObstacle"
@@ -158,9 +175,72 @@ func _exit_tree() -> void:
 		_coffee_cup_mesh.queue_free()
 	_coffee_cup_mesh = null
 	_coffee_cup_array_mesh = null
+	if _swim_ripple_mesh != null and is_instance_valid(_swim_ripple_mesh):
+		_swim_ripple_mesh.queue_free()
+	_swim_ripple_mesh = null
+	_swim_ripple_mat = null
+
+
+func _build_swim_ripple_ring() -> void:
+	# Lightweight alpha water-ripple ring (1 QuadMesh, 0 dynamic lights, 0 per-frame allocations!)
+	var img := Image.create(64, 64, false, Image.FORMAT_RGBA8)
+	img.fill(Color(0.0, 0.0, 0.0, 0.0))
+	for y in range(64):
+		for x in range(64):
+			var dx := (float(x) + 0.5 - 32.0) / 31.0
+			var dy := (float(y) + 0.5 - 32.0) / 31.0
+			var r := sqrt(dx * dx + dy * dy)
+			var ring1 := exp(-pow((r - 0.78) * 11.0, 2.0)) * 0.75
+			var ring2 := exp(-pow((r - 0.46) * 10.0, 2.0)) * 0.48
+			var a := clampf(ring1 + ring2, 0.0, 0.82)
+			if r > 0.96:
+				a = 0.0
+			if a > 0.005:
+				img.set_pixel(x, y, Color(0.88, 0.97, 1.0, a))
+	var tex := ImageTexture.create_from_image(img)
+	_swim_ripple_mat = StandardMaterial3D.new()
+	_swim_ripple_mat.albedo_color = Color(0.92, 0.98, 1.0, 0.74)
+	_swim_ripple_mat.albedo_texture = tex
+	_swim_ripple_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_swim_ripple_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_swim_ripple_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	_swim_ripple_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+
+	var qm := QuadMesh.new()
+	qm.size = Vector2(2.4, 2.4)
+	qm.material = _swim_ripple_mat
+	_swim_ripple_mesh = MeshInstance3D.new()
+	_swim_ripple_mesh.name = "SwimRippleRing"
+	_swim_ripple_mesh.mesh = qm
+	_swim_ripple_mesh.rotation.x = -PI * 0.5
+	_swim_ripple_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_swim_ripple_mesh.visible = false
+	add_child(_swim_ripple_mesh)
+
+
+func is_swimming() -> bool:
+	return _is_swimming
+
+
+func _set_swimming(active: bool) -> void:
+	if _is_swimming == active:
+		return
+	_is_swimming = active
+	if _swim_ripple_mesh != null:
+		_swim_ripple_mesh.visible = active
+	if active:
+		_emote_anim = ""
+		_emote_timer = 0.0
+		if not _rig.is_empty():
+			HumanoidRigHelper.set_hand_prop(_rig, "none")
+	else:
+		if _camera_pivot != null:
+			_camera_pivot.position.y = _base_cam_pivot_y
+	swimming_changed.emit(active)
 
 
 func _on_interior_entered_cam(building_id: String, _room_node: Node3D, _slots: Array) -> void:
+	_set_swimming(false)
 	if building_id == "submarine_interior":
 		_restore_tpp_after_sub = is_third_person
 		if is_third_person:
@@ -400,6 +480,7 @@ func set_player_active(active: bool) -> void:
 	visible = active
 	set_physics_process(active)
 	if not active:
+		_set_swimming(false)
 		GameState.release_mouse_capture()
 	if _collision_shape != null:
 		_collision_shape.disabled = not active
@@ -457,6 +538,7 @@ func set_camera_mode(third_person: bool) -> bool:
 
 
 func teleport_to(world_pos: Vector3, yaw_rad: float = NAN) -> void:
+	_set_swimming(false)
 	global_position = world_pos
 	velocity = Vector3.ZERO
 	_emote_anim = ""
@@ -572,15 +654,20 @@ func _physics_process(delta: float) -> void:
 			_nav_obstacle.velocity = Vector3.ZERO
 		return
 
-	if not is_on_floor():
-		velocity.y -= gravity * delta
-	else:
-		var wants_jump := _jump_requested or Input.is_key_pressed(KEY_SPACE)
-		if wants_jump:
-			velocity.y = jump_velocity
-			_emote_anim = ""
-			_emote_timer = 0.0
-	_jump_requested = false
+	# Live Ocean Wave Swimming Detection (outdoors only — interiors live at Y = -180.0!)
+	var in_interior := InteriorManager != null and InteriorManager.is_inside_interior
+	var wave_y := 0.0
+	var submerge_depth := -10.0
+	if not in_interior and OceanPhysics != null:
+		wave_y = OceanPhysics.sample_wave_height(global_position.x, global_position.z)
+		submerge_depth = wave_y - global_position.y
+		if not _is_swimming and submerge_depth >= SWIM_ENTER_DEPTH:
+			_set_swimming(true)
+			velocity.y = maxf(velocity.y * 0.35, -2.4)
+		elif _is_swimming and is_on_floor() and submerge_depth < SWIM_EXIT_DEPTH:
+			_set_swimming(false)
+	elif _is_swimming:
+		_set_swimming(false)
 
 	var kb_x := float(Input.is_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT)) \
 		- float(Input.is_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT))
@@ -594,53 +681,94 @@ func _physics_process(delta: float) -> void:
 	elif Input.is_key_pressed(KEY_E) and not GameState.has_interact_prompt:
 		rotate_y(-1.8 * delta)
 
-	# Strictly separate Walk (3.4 m/s) vs Sprint (6.8 m/s ONLY when holding Shift on PC or joystick > 0.90 on Mobile,
-	# and MUST stop sprinting whenever stamina <= 10.0!)
+	# Strictly separate Walk/Sprint on land vs Swim/Swim-Sprint in water
 	var wants_sprint := Input.is_key_pressed(KEY_SHIFT) if kb_active else (_virtual_move.length() > 0.90)
 	var is_sprinting := wants_sprint and GameState.stamina > 10.0
 	var speed_mult := 1.15 if GameState.buff_timer > 0.0 else 1.0
-	var target_speed := (sprint_speed if is_sprinting else walk_speed) * speed_mult
+	var target_speed := 0.0
+	if _is_swimming:
+		# Buoyant spring-damper floating along live Gerstner waves (eyes stay ~0.30m above wave crests!)
+		var target_y := wave_y - SWIM_FLOAT_OFFSET
+		var dy := target_y - global_position.y
+		velocity.y += (dy * 18.0 - velocity.y * 6.8) * delta
+		velocity.y = clampf(velocity.y, -4.2, 4.2)
+		var wants_climb := _jump_requested or Input.is_key_pressed(KEY_SPACE)
+		if wants_climb and is_on_floor() and submerge_depth < 1.15:
+			velocity.y = 3.6
+		_jump_requested = false
+		target_speed = (SWIM_SPRINT_SPEED if is_sprinting else SWIM_SPEED) * speed_mult
+	else:
+		if not is_on_floor():
+			velocity.y -= gravity * delta
+		else:
+			var wants_jump := _jump_requested or Input.is_key_pressed(KEY_SPACE)
+			if wants_jump:
+				velocity.y = jump_velocity
+				_emote_anim = ""
+				_emote_timer = 0.0
+		_jump_requested = false
+		target_speed = (sprint_speed if is_sprinting else walk_speed) * speed_mult
 
 	var move_dir := (transform.basis * Vector3(input_vec.x, 0.0, input_vec.y))
 	move_dir.y = 0.0
+	var accel_xz := 11.0 if _is_swimming else 28.0
+	var decel_xz := 7.5 if _is_swimming else 24.0
 	if move_dir.length_squared() > 0.0001:
 		var strength := clampf(input_vec.length(), 0.0, 1.0)
 		move_dir = move_dir.normalized() * (target_speed * strength)
-		velocity.x = move_toward(velocity.x, move_dir.x, 28.0 * delta)
-		velocity.z = move_toward(velocity.z, move_dir.z, 28.0 * delta)
+		velocity.x = move_toward(velocity.x, move_dir.x, accel_xz * delta)
+		velocity.z = move_toward(velocity.z, move_dir.z, accel_xz * delta)
 		if _emote_anim == "drink_tea":
 			_emote_anim = ""
 			_emote_timer = 0.0
 			HumanoidRigHelper.set_hand_prop(_rig, "none")
 		if is_sprinting:
-			GameState.add_stamina(-2.0 * delta)
+			GameState.add_stamina((-2.4 if _is_swimming else -2.0) * delta)
 	else:
-		velocity.x = move_toward(velocity.x, 0.0, 24.0 * delta)
-		velocity.z = move_toward(velocity.z, 0.0, 24.0 * delta)
+		velocity.x = move_toward(velocity.x, 0.0, decel_xz * delta)
+		velocity.z = move_toward(velocity.z, 0.0, decel_xz * delta)
 
 	move_and_slide()
 	if _nav_obstacle != null:
-		var obs_active := _is_active and not InteriorManager.is_inside_interior
+		var obs_active := _is_active and not in_interior
 		if _nav_obstacle.avoidance_enabled != obs_active:
 			_nav_obstacle.avoidance_enabled = obs_active
 		if obs_active:
 			var real_v := get_real_velocity()
 			_nav_obstacle.velocity = Vector3(real_v.x, 0.0, real_v.z)
 
-	# Footstep cadence audio (grass / concrete / wood)
 	var horiz_spd := Vector2(velocity.x, velocity.z).length()
-	if is_on_floor() and horiz_spd > 0.65:
-		_step_dist_accum += horiz_spd * delta
-		var stride_m := 2.35 if is_sprinting else 1.75
-		if _step_dist_accum >= stride_m:
-			_step_dist_accum = 0.0
-			if AudioManager != null and AudioManager.has_method("play_footstep"):
-				AudioManager.call("play_footstep", _detect_footstep_surface())
-	else:
-		_step_dist_accum = minf(_step_dist_accum, 1.1)
 
-	# Mandatory indoor guard (interiors are staged at Y = -180.0!)
-	if not InteriorManager.is_inside_interior and global_position.y < -1.5:
+	# Keep FPP & TPP camera smoothly above wave crests + animate lightweight water-ripple ring while swimming!
+	if _is_swimming:
+		if _camera_pivot != null:
+			var min_pivot_y := (wave_y + 0.34) - global_position.y
+			var want_pivot_y := maxf(_base_cam_pivot_y, min_pivot_y)
+			_camera_pivot.position.y = lerpf(_camera_pivot.position.y, want_pivot_y, clampf(delta * 12.0, 0.0, 1.0))
+		if _swim_ripple_mesh != null:
+			_swim_ripple_t += delta * (1.8 + horiz_spd * 0.45)
+			var pulse := 0.86 + 0.24 * sin(_swim_ripple_t * 2.2)
+			_swim_ripple_mesh.position = Vector3(0.0, (wave_y + 0.04) - global_position.y, 0.0)
+			_swim_ripple_mesh.scale = Vector3(pulse, 1.0, pulse)
+			if _swim_ripple_mat != null:
+				_swim_ripple_mat.albedo_color.a = clampf(0.42 + horiz_spd * 0.11, 0.42, 0.84)
+		_step_dist_accum = 0.0
+	else:
+		if _camera_pivot != null and absf(_camera_pivot.position.y - _base_cam_pivot_y) > 0.002:
+			_camera_pivot.position.y = lerpf(_camera_pivot.position.y, _base_cam_pivot_y, clampf(delta * 10.0, 0.0, 1.0))
+		# Footstep cadence audio (grass / concrete / wood)
+		if is_on_floor() and horiz_spd > 0.65:
+			_step_dist_accum += horiz_spd * delta
+			var stride_m := 2.35 if is_sprinting else 1.75
+			if _step_dist_accum >= stride_m:
+				_step_dist_accum = 0.0
+				if AudioManager != null and AudioManager.has_method("play_footstep"):
+					AudioManager.call("play_footstep", _detect_footstep_surface())
+		else:
+			_step_dist_accum = minf(_step_dist_accum, 1.1)
+
+	# World-fall safety net only (swimming handles ocean surface smoothly; interiors live at Y = -180.0!)
+	if not in_interior and global_position.y < -25.0:
 		reset_to_pier()
 
 	# Smooth wall-safe SpringArm3D transition (auto-retracts in tight indoor rooms!)
@@ -657,7 +785,15 @@ func _physics_process(delta: float) -> void:
 	if is_third_person and not _rig.is_empty():
 		var anim_name := "idle"
 		var move_ratio := 1.0
-		if not _emote_anim.is_empty():
+		if _is_swimming:
+			if horiz_spd > 0.35:
+				anim_name = "swim_stroke"
+				move_ratio = clampf(horiz_spd / SWIM_SPEED, 0.55, 1.25)
+				_anim_phase += delta * (4.4 + horiz_spd * 0.90)
+			else:
+				anim_name = "swim_tread"
+				_anim_phase += delta * 2.2
+		elif not _emote_anim.is_empty():
 			anim_name = _emote_anim
 			_anim_phase += delta * 2.4
 			_avatar_root.rotation.y = lerp_angle(_avatar_root.rotation.y, 0.0, clampf(delta * 12.0, 0.0, 1.0))

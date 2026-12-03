@@ -40,17 +40,25 @@ const MAX_STEER_RAD := 0.50
 const STEER_SPEED := 3.6
 const MAX_FORWARD_SPEED_MPS := 17.5 # ~63 km/h crisp island driving
 const MAX_REVERSE_SPEED_MPS := 6.2  # ~22 km/h
-const ORDERLY_CRUISE_SPEED_MPS := 9.72 # ~35 km/h safe island cruise
+const ORDERLY_CRUISE_SPEED_MPS := 6.6 # ~24 km/h road-locked realistic military chauffeur cruise
+const ORDERLY_OFFROAD_SPEED_MPS := 3.4 # <= 3.5 m/s slow final leg off arterial road
 const ORDERLY_SUMMON_STOP_DIST := 5.15 # Parks cleanly 4.5-5.5m from Thủ Trưởng
 const CHAUFFEUR_ARRIVE_DIST := 8.5
-const STUCK_DIST_THRESHOLD := 0.50
-const STUCK_TIME_THRESHOLD := 6.0
-const RECOVERY_DURATION := 1.60
+const STUCK_DIST_THRESHOLD := 0.45
+const STUCK_TIME_THRESHOLD := 2.0
+const RECOVERY_DURATION := 1.30
+const AI_SENSE_INTERVAL := 0.066 # 15 Hz 2-tier 5-ray sensor
+const AI_CENTER_STOP_DIST := 4.2
 const AI_NPC_HORN_DIST := 12.0
 const AI_NPC_HORN_COOLDOWN := 3.2
 const HORN_RADIUS := 15.0
 const HORN_COOLDOWN := 0.65
 const HORN_RING_DURATION := 0.85
+
+# Preallocated 2-tier 5-ray obstacle sensor layout (zero allocations in _physics_process!)
+const AI_RAY_ANGLES: PackedFloat32Array = [-0.5585, -0.2443, 0.0, 0.2443, 0.5585] # -32, -14, 0, +14, +32 deg
+const AI_RAY_LENGTHS: PackedFloat32Array = [7.8, 9.2, 10.5, 9.2, 7.8]
+const AI_RAY_HEIGHTS: PackedFloat32Array = [0.45, 0.95] # Tier 1 low benches/planters/bollards, Tier 2 walls/trees/trucks
 
 const ORDERLY_APPEARANCE: Dictionary = {
 	"skin_tone": "medium",
@@ -70,38 +78,62 @@ const CHAUFFEUR_DESTINATIONS: Array[Dictionary] = [
 	{"id": "home", "short": "Nhà Riêng", "name": "Nhà Riêng Thủ Trưởng", "pos": Vector3(106.0, 2.65, -135.0)},
 	{"id": "hq", "short": "Đài Chỉ Huy", "name": "Đài Chỉ Huy", "pos": Vector3(12.0, 2.52, -196.0)},
 	{"id": "airfield", "short": "Sân Bay", "name": "Sân Bay / UAV", "pos": Vector3(24.0, 2.52, -261.0)},
+	{"id": "market", "short": "Chợ Đảo", "name": "Chợ Thị Trấn Trường Sa", "pos": Vector3(-83.0, 2.52, -196.0)},
 	{"id": "town", "short": "Thị Trấn", "name": "Bệnh Xá / Thị Trấn", "pos": Vector3(-142.0, 2.48, -172.0)},
-	{"id": "pier", "short": "Cầu Cảng", "name": "Đầu Cầu Cảng Quân Sự", "pos": Vector3(14.0, 2.52, -72.0)},
+	{"id": "pier", "short": "Quân Cảng", "name": "Đầu Cầu Cảng Quân Sự", "pos": Vector3(14.0, 2.52, -72.0)},
+	{"id": "mainland_port", "short": "Cảng Khách", "name": "Cảng Hành Khách", "pos": Vector3(-34.0, 2.85, -42.0)},
 	{"id": "lock", "short": "Âu Tàu", "name": "Âu Tàu", "pos": Vector3(-174.0, 2.48, -146.0)},
 ]
 
-# Verified obstacle-free arterial road nodes for fallback routing if NavMesh path unavailable
-# Routes cleanly THROUGH relocated Airfield Main Gate (24.0, 2.52, -254.0) -> Airfield Apron -> UAV Battalion!
+# V5.0 Wave 2 — Verified 100% Asphalt & Causeway Centerline Road Graph (PRIMARY Dijkstra router!)
+# ZERO diagonal grass shortcuts; strictly honors Welcome Gate (-24,-106), Airfield Gate (24,-254),
+# and East Spine South Bypass around Lighthouse (86,-192) & Pagoda (105..118,-192)!
 const ROAD_GRAPH_NODES: Array[Vector3] = [
-	Vector3(106.0, 2.65, -135.0),  # 0: Commander Residence Driveway
-	Vector3( 56.0, 2.52, -120.0),  # 1: Plaza SE Corner
-	Vector3( 14.0, 2.52, -114.0),  # 2: Plaza South / Causeway Gate
-	Vector3( 14.0, 2.52,  -72.0),  # 3: South Naval Causeway Pier Entrance (island_t = 1.03 <= 1.15)
-	Vector3( 14.0, 2.85,   -4.0),  # 4: Main Naval Pier Entry
-	Vector3( 42.0, 2.85,   -2.0),  # 5: Main Naval Pier SSN-189
-	Vector3( 24.0, 2.52, -196.0),  # 6: Plaza North-East / HQ Spine
-	Vector3(-56.0, 2.52, -196.0),  # 7: Plaza West Entry
-	Vector3(-142.0, 2.48, -196.0), # 8: Town Main Crossroads
-	Vector3(-142.0, 2.48, -172.0), # 9: Town Medical Clinic Ave
-	Vector3(-142.0, 2.48, -146.0), # 10: Coastal Promenade East
-	Vector3(-174.0, 2.48, -146.0), # 11: Fishing Lock Promenade
-	Vector3( 24.0, 2.52, -232.0),  # 12: Plaza North Airfield Approach
-	Vector3( 24.0, 2.52, -261.0),  # 13: Airfield South Service Road (inside gate)
-	Vector3( 56.0, 2.52, -152.0),  # 14: Plaza East Road
-	Vector3( 24.0, 2.52, -254.0),  # 15: Relocated Airfield Main Gate Center (x in [+18, +30])
-	Vector3(-84.0, 2.52, -261.0),  # 16: UAV Battalion Apron Stand
-	Vector3(-24.0, 2.52,  -72.0),  # 17: West Mainland Port Causeway Entrance (island_t = 1.01 <= 1.15)
+	Vector3(106.0, 2.65, -135.0),  # 0:  Commander Residence Driveway
+	Vector3( 56.0, 2.52, -135.0),  # 1:  Plaza East-South Junction
+	Vector3( 56.0, 2.52, -120.0),  # 2:  Plaza SE Corner
+	Vector3( 14.0, 2.52, -114.0),  # 3:  Plaza South / South Naval Causeway Head
+	Vector3( 14.0, 2.52,  -72.0),  # 4:  South Naval Causeway Mid
+	Vector3( 14.0, 2.85,   -4.0),  # 5:  Main Naval Pier Entry
+	Vector3( 42.0, 2.85,   -2.0),  # 6:  Main Naval Pier Kilo 636 Apron
+	Vector3( 56.0, 2.52, -152.0),  # 7:  Plaza East Mid
+	Vector3( 56.0, 2.52, -196.0),  # 8:  Plaza NE Spine Junction
+	Vector3( 24.0, 2.52, -196.0),  # 9:  Plaza North-East / Airfield Axis Spine
+	Vector3(-56.0, 2.52, -196.0),  # 10: Plaza West Spine Entry
+	Vector3(-83.0, 2.48, -196.0),  # 11: Market Gate (Chợ Thị Trấn Trường Sa)
+	Vector3(-142.0, 2.48, -196.0), # 12: Town Main Crossroads
+	Vector3(-142.0, 2.48, -172.0), # 13: Town Medical Clinic Ave
+	Vector3(-142.0, 2.48, -146.0), # 14: Coastal Promenade East
+	Vector3(-174.0, 2.48, -146.0), # 15: Fishing Lock Promenade
+	Vector3(-24.0, 2.52, -114.0),  # 16: Plaza SW / Mainland Port Axis
+	Vector3(-24.0, 2.52, -106.0),  # 17: Grand Welcome Arch Center
+	Vector3(-24.0, 2.52,  -72.0),  # 18: West Mainland Port Causeway Mid
+	Vector3(-24.0, 2.85,  -42.0),  # 19: Mainland Port Quay Entry
+	Vector3(-34.0, 2.85,  -42.0),  # 20: Mainland Passenger Port Stand (Cảng Hành Khách)
+	Vector3( 24.0, 2.52, -232.0),  # 21: Plaza North Airfield Approach
+	Vector3( 24.0, 2.52, -254.0),  # 22: Relocated Airfield Main Gate Center
+	Vector3( 24.0, 2.52, -261.0),  # 23: Airfield South Service Road
+	Vector3(-84.0, 2.52, -261.0),  # 24: UAV Battalion Apron Stand
+	Vector3( 72.5, 2.48, -196.0),  # 25: East Spine Bypass NW (West of Lighthouse)
+	Vector3( 72.5, 2.48, -175.5),  # 26: East Spine Bypass SW (South of Lighthouse)
+	Vector3(139.5, 2.48, -175.5),  # 27: East Spine Bypass SE (South of Pagoda)
+	Vector3(139.5, 2.48, -196.0),  # 28: East Spine Bypass NE (East of Pagoda)
+	Vector3(145.0, 2.48, -196.0),  # 29: Brigade 147 West Gate Approach
 ]
 
 const ROAD_GRAPH_EDGES: Array[Array] = [
-	[0, 1], [0, 14], [1, 2], [1, 14], [2, 3], [3, 4], [4, 5],
-	[2, 17], [14, 6], [6, 7], [6, 12], [12, 15], [15, 13], [13, 16],
-	[7, 8], [8, 9], [9, 10], [10, 11], [10, 2], [7, 2],
+	# Residence -> Plaza East & South Loop
+	[0, 1], [1, 2], [2, 3], [1, 7], [7, 8],
+	# South Naval Causeway & Main Pier 1
+	[3, 4], [4, 5], [5, 6],
+	# West Mainland Port Branch (via Grand Welcome Arch -24,-106)
+	[3, 16], [16, 17], [17, 18], [18, 19], [19, 20],
+	# Main E-W Asphalt Spine (Plaza -> Market -> Town -> Clinic -> Fishing Lock)
+	[8, 9], [9, 10], [10, 11], [11, 12], [12, 13], [13, 14], [14, 15],
+	# Airfield & UAV Battalion Branch (via Airfield Gate 24,-254)
+	[9, 21], [21, 22], [22, 23], [23, 24],
+	# East Brigade 147 South Bypass (clears Lighthouse & Pagoda cleanly!)
+	[8, 25], [25, 26], [26, 27], [27, 28], [28, 29],
 ]
 
 @export var interact_radius: float = 5.5
@@ -114,11 +146,22 @@ var _is_cabin_cam: bool = false
 
 # Touch & PC driving state (zero allocations in _process/_physics_process)
 var _touch_move: Vector2 = Vector2.ZERO
+var _touch_gas_pedal: float = 0.0
+var _touch_brake_pedal: float = 0.0
 var _steer_current: float = 0.0
 var _is_braking_visual: bool = false
 var _is_reversing: bool = false
 var _speed_kmh: float = 0.0
 var _gear_label: String = "P"
+
+# Terrain-curb front wheel suspension step feedback (0 allocations)
+var _fl_prev_contact_y: float = 0.0
+var _fr_prev_contact_y: float = 0.0
+var _fl_had_contact: bool = false
+var _fr_had_contact: bool = false
+var _curb_bump_cd: float = 0.0
+var _cam_bump_y: float = 0.0
+var _cam_bump_vel: float = 0.0
 
 # Orderly AI Driver ("Công vụ Hùng") & Chauffeur navigation state
 var _nav_obstacle: NavigationObstacle3D = null
@@ -131,11 +174,16 @@ var _ai_dest_name: String = ""
 var _ai_dest_idx: int = -1
 var _ai_path: PackedVector3Array = PackedVector3Array()
 var _ai_path_idx: int = 0
+var _ai_final_leg_start_idx: int = 99999
+var _ai_end_graph_node: int = -1
 var _ai_replan_timer: float = 0.0
 var _ai_sense_timer: float = 0.0
 var _ai_avoid_steer: float = 0.0
 var _ai_obstacle_slow: float = 1.0
 var _ai_front_blocked: bool = false
+var _ai_emergency_stop: bool = false
+var _ai_blocked_by_dynamic: bool = false
+var _ai_clearer_side: float = 1.0
 var _ai_npc_horn_cd: float = 0.0
 var _ai_braking_to_stop: bool = false
 var _stuck_check_pos: Vector3 = Vector3.ZERO
@@ -214,7 +262,7 @@ func _ready() -> void:
 
 	_ai_ray_exclude = [get_rid()]
 	_ai_ray_query = PhysicsRayQueryParameters3D.new()
-	_ai_ray_query.collision_mask = 1
+	_ai_ray_query.collision_mask = 1 | 2
 	_ai_ray_query.exclude = _ai_ray_exclude
 
 	# Decouple follow camera rig for silky-smooth damped tracking (never jitters on suspension bumps)
@@ -272,12 +320,12 @@ func _configure_physics_and_wheels() -> void:
 			continue
 		w.wheel_radius = 0.40
 		w.wheel_rest_length = 0.24
-		w.suspension_travel = 0.30
-		# V3.0 Wave 4: Weighted suspension giving authentic nose-dive on braking & gentle body roll on cornering
-		w.suspension_stiffness = 38.0
+		w.suspension_travel = 0.26
+		# V5.0 Wave 2: Crisp tactile suspension for beveled grass-to-asphalt curbs (8-12cm step feedback!)
+		w.suspension_stiffness = 34.0
 		w.suspension_max_force = 14800.0
-		w.damping_compression = 2.6
-		w.damping_relaxation = 3.5
+		w.damping_compression = 3.8
+		w.damping_relaxation = 4.8
 		w.wheel_friction_slip = 3.2
 		w.wheel_roll_influence = 0.16
 		w.use_as_traction = true
@@ -821,6 +869,7 @@ func _physics_process(delta: float) -> void:
 	var horiz_speed := Vector2(linear_velocity.x, linear_velocity.z).length()
 	_speed_kmh = horiz_speed * 3.6
 	_update_weather_grip_and_spray(delta)
+	_update_curb_bump_feedback(delta)
 
 	# Pause safely when Jeep is isolated outdoors while player is inside a building
 	if not visible or (InteriorManager != null and InteriorManager.is_in_interior()):
@@ -860,8 +909,9 @@ func _physics_process(delta: float) -> void:
 		_gear_label = "P"
 		return
 
-	# Branch 3: Player Manual Driving (iPhone Virtual Joystick + PC WASD/Arrows)
-	var throttle_in := -_touch_move.y
+	# Branch 3: Player Manual Driving (iPhone Virtual Joystick + Touch Pedals + PC WASD/Arrows)
+	var pedal_thr := _touch_gas_pedal - _touch_brake_pedal
+	var throttle_in := pedal_thr if absf(pedal_thr) > 0.01 else -_touch_move.y
 	var steer_in := -_touch_move.x
 
 	var kb_fwd := float(Input.is_key_pressed(KEY_W) or Input.is_key_pressed(KEY_UP)) \
@@ -928,6 +978,44 @@ func _apply_anti_flip_stabilizer() -> void:
 		apply_torque(upright_torque)
 
 
+func _update_curb_bump_feedback(delta: float) -> void:
+	if _curb_bump_cd > 0.0:
+		_curb_bump_cd = maxf(0.0, _curb_bump_cd - delta)
+	# Damped harmonic decay for subtle cabin camera jolt (~0.015m)
+	_cam_bump_vel += (-_cam_bump_y * 145.0 - _cam_bump_vel * 18.0) * delta
+	_cam_bump_y = clampf(_cam_bump_y + _cam_bump_vel * delta, -0.024, 0.024)
+	if absf(_cam_bump_y) < 0.0004 and absf(_cam_bump_vel) < 0.004:
+		_cam_bump_y = 0.0
+		_cam_bump_vel = 0.0
+
+	var max_step := 0.0
+	if _wheel_fl != null:
+		if _wheel_fl.is_in_contact():
+			var cy := _wheel_fl.get_contact_point().y
+			if _fl_had_contact:
+				max_step = maxf(max_step, absf(cy - _fl_prev_contact_y))
+			_fl_prev_contact_y = cy
+			_fl_had_contact = true
+		else:
+			_fl_had_contact = false
+	if _wheel_fr != null:
+		if _wheel_fr.is_in_contact():
+			var cy := _wheel_fr.get_contact_point().y
+			if _fr_had_contact:
+				max_step = maxf(max_step, absf(cy - _fr_prev_contact_y))
+			_fr_prev_contact_y = cy
+			_fr_had_contact = true
+		else:
+			_fr_had_contact = false
+
+	if max_step > 0.04 and _speed_kmh > 3.0 and _curb_bump_cd <= 0.0:
+		_curb_bump_cd = 0.24
+		var intensity := clampf(max_step / 0.11, 0.45, 1.0)
+		_cam_bump_vel += clampf(max_step * 2.4, 0.14, 0.34)
+		if _is_controlled and AudioManager != null and AudioManager.has_method("play_curb_bump"):
+			AudioManager.call("play_curb_bump", intensity)
+
+
 # ==============================================================================
 # ORDERLY AI DRIVER ("CÔNG VỤ HÙNG") — PATHFINDING, VEHICLE CONTROL & RECOVERY
 # ==============================================================================
@@ -963,7 +1051,7 @@ func _physics_process_orderly_ai(delta: float, fwd_dir: Vector3, fwd_speed: floa
 		var moved_dz := goal_world.z - _ai_dest_pos.z
 		if (moved_dx * moved_dx + moved_dz * moved_dz) > 64.0 and _ai_replan_timer <= 0.0:
 			_ai_dest_pos = goal_world
-			_plan_route_to(_ai_dest_pos)
+			_plan_route_to(_ai_dest_pos, true)
 			_ai_replan_timer = 1.5
 
 	var dx_goal := goal_world.x - global_position.x
@@ -985,27 +1073,27 @@ func _physics_process_orderly_ai(delta: float, fwd_dir: Vector3, fwd_speed: floa
 
 	_ai_braking_to_stop = false
 
-	# 2. Sensor update throttled to 10 Hz (0 heap allocations!)
+	# 2. 2-Tier 5-Ray obstacle & NPC sensor at 15 Hz (0 heap allocations!)
 	_ai_sense_timer += delta
-	if _ai_sense_timer >= 0.10:
+	if _ai_sense_timer >= AI_SENSE_INTERVAL:
 		_ai_sense_timer = 0.0
 		_sense_ai_obstacles_and_npcs(fwd_dir)
 
-	# 3. Stuck detection (>6.0s with <0.5m horizontal progress -> 1.6s reverse turn + re-plan!)
+	# 3. Stuck detection (>2.0s blocked/stalled -> 1.3s smooth reverse turning nose toward clearer side!)
 	if _recovery_timer > 0.0:
 		_recovery_timer -= delta
-		_steer_current = move_toward(_steer_current, _recovery_steer, STEER_SPEED * delta)
+		_steer_current = move_toward(_steer_current, _recovery_steer, STEER_SPEED * 1.2 * delta)
 		steering = _steer_current
 		brake = 0.0
-		var rev_ratio := clampf(-fwd_speed / (MAX_REVERSE_SPEED_MPS * 0.72), 0.0, 1.0)
-		engine_force = -REVERSE_ENGINE_FORCE * 0.72 * (1.0 - rev_ratio * 0.85)
+		var rev_ratio := clampf(-fwd_speed / (MAX_REVERSE_SPEED_MPS * 0.65), 0.0, 1.0)
+		engine_force = -REVERSE_ENGINE_FORCE * 0.68 * (1.0 - rev_ratio * 0.85)
 		_is_braking_visual = true
 		_is_reversing = true
 		_gear_label = "R"
 		if _recovery_timer <= 0.0:
 			_stuck_timer = 0.0
 			_stuck_check_pos = global_position
-			_plan_route_to(goal_world)
+			_plan_route_to(goal_world, false)
 		return
 
 	var prog_dx := global_position.x - _stuck_check_pos.x
@@ -1014,75 +1102,106 @@ func _physics_process_orderly_ai(delta: float, fwd_dir: Vector3, fwd_speed: floa
 		_stuck_check_pos = global_position
 		_stuck_timer = 0.0
 	else:
+		# Do not trigger reverse recovery while politely yielding to a moving NPC/vehicle unless stalled > 4.5s
+		var eff_stuck_limit := 4.5 if _ai_blocked_by_dynamic else STUCK_TIME_THRESHOLD
 		_stuck_timer += delta
-		if _stuck_timer >= STUCK_TIME_THRESHOLD:
+		if _stuck_timer >= eff_stuck_limit:
 			_recovery_timer = RECOVERY_DURATION
-			_recovery_steer = -signf(_steer_current) * 0.44 if absf(_steer_current) > 0.08 else 0.44
+			# Backing up with front wheels steered opposite to _ai_clearer_side swings nose toward clearer side!
+			_recovery_steer = -_ai_clearer_side * 0.44
 			_stuck_timer = 0.0
 			return
 
-	# 4. Advance waypoint cursor & compute lookahead target along path
+	# 4. Advance waypoint cursor & compute lookahead + upcoming corner bend pre-deceleration
 	var lookahead_pt := goal_world
+	var upcoming_bend_rad := 0.0
 	var psize := _ai_path.size()
 	if psize > 0:
 		while _ai_path_idx < psize - 1:
 			var wp := _ai_path[_ai_path_idx]
 			var wdx := wp.x - global_position.x
 			var wdz := wp.z - global_position.z
-			if (wdx * wdx + wdz * wdz) <= 17.64: # 4.2m waypoint arrival radius
+			if (wdx * wdx + wdz * wdz) <= 13.69: # 3.7m tight centerline waypoint radius
 				_ai_path_idx += 1
 			else:
 				break
 		lookahead_pt = _ai_path[mini(_ai_path_idx, psize - 1)]
-		# Look slightly past immediate waypoint when close so corners flow naturally
 		if _ai_path_idx < psize - 1:
 			var w_cur := _ai_path[_ai_path_idx]
 			var w_nxt := _ai_path[_ai_path_idx + 1]
 			var d_cur := Vector2(w_cur.x - global_position.x, w_cur.z - global_position.z).length()
-			if d_cur < 6.5:
-				lookahead_pt = w_cur.lerp(w_nxt, clampf(1.0 - d_cur / 6.5, 0.0, 0.65))
+			# Look ahead at turn bend angle BEFORE entering the turn (>30 deg -> pre-decelerate to 2.8-3.5 m/s!)
+			var seg_a := Vector2(w_cur.x - global_position.x, w_cur.z - global_position.z)
+			var seg_b := Vector2(w_nxt.x - w_cur.x, w_nxt.z - w_cur.z)
+			if seg_a.length_squared() > 0.25 and seg_b.length_squared() > 0.25 and d_cur < 15.0:
+				upcoming_bend_rad = absf(seg_a.angle_to(seg_b))
+			# Also scan 1 step further for sharp 90-degree corners coming up within 14m
+			if _ai_path_idx + 2 < psize and d_cur < 8.0:
+				var w_nxt2 := _ai_path[_ai_path_idx + 2]
+				var seg_c := Vector2(w_nxt2.x - w_nxt.x, w_nxt2.z - w_nxt.z)
+				if seg_b.length_squared() > 0.25 and seg_c.length_squared() > 0.25:
+					upcoming_bend_rad = maxf(upcoming_bend_rad, absf(seg_b.angle_to(seg_c)) * 0.85)
+			if d_cur < 5.2:
+				lookahead_pt = w_cur.lerp(w_nxt, clampf(1.0 - d_cur / 5.2, 0.0, 0.55))
 
 	# 5. Pure-pursuit steering in local Jeep space (+Z forward, +X left!)
 	var to_wp := Vector3(lookahead_pt.x - global_position.x, 0.0, lookahead_pt.z - global_position.z)
 	var local_wp := global_transform.basis.inverse() * to_wp
 	var angle_err := atan2(local_wp.x, local_wp.z)
 
-	# Smart 3-point turn if waypoint is directly behind us and front bumper is near an obstacle
-	if local_wp.z < -0.5 and absf(angle_err) > 2.10 and _ai_front_blocked and horiz_speed < 2.2:
-		_recovery_timer = 1.35
-		_recovery_steer = -0.45 if local_wp.x >= 0.0 else 0.45
+	# Smart 3-point turn if waypoint is behind us and front bumper is near an obstacle
+	if local_wp.z < -0.5 and absf(angle_err) > 2.05 and _ai_front_blocked and horiz_speed < 2.0:
+		_recovery_timer = RECOVERY_DURATION
+		_recovery_steer = -0.44 if local_wp.x >= 0.0 else 0.44
 		_stuck_timer = 0.0
 		return
 
-	var desired_steer := clampf(angle_err * 0.92 + _ai_avoid_steer, -MAX_STEER_RAD, MAX_STEER_RAD)
-	var speed_steer_scale := lerpf(1.0, 0.56, clampf(horiz_speed / ORDERLY_CRUISE_SPEED_MPS, 0.0, 1.0))
-	_steer_current = move_toward(_steer_current, desired_steer * speed_steer_scale, STEER_SPEED * 1.15 * delta)
+	var desired_steer := clampf(angle_err * 0.96 + _ai_avoid_steer, -MAX_STEER_RAD, MAX_STEER_RAD)
+	var speed_steer_scale := lerpf(1.0, 0.62, clampf(horiz_speed / ORDERLY_CRUISE_SPEED_MPS, 0.0, 1.0))
+	_steer_current = move_toward(_steer_current, desired_steer * speed_steer_scale, STEER_SPEED * 1.25 * delta)
 	steering = _steer_current
 
-	# 6. Target cruise speed (~35 km/h = 9.72 m/s), slowed smoothly on corners, obstacles & final approach
-	var corner_scale := lerpf(1.0, 0.48, clampf(absf(angle_err) / 1.15, 0.0, 1.0))
-	var approach_scale := clampf((dist_goal - stop_dist) / 14.0, 0.28, 1.0)
-	var target_speed := ORDERLY_CRUISE_SPEED_MPS * corner_scale * approach_scale * _ai_obstacle_slow
-	target_speed = maxf(target_speed, 2.2)
+	# 6. Target cruise speed (6.6 m/s ~24 km/h), pre-decelerating before >30 deg turns & FULL STOP on <4.2m block!
+	var target_speed := ORDERLY_CRUISE_SPEED_MPS
+	var corner_scale := lerpf(1.0, 0.44, clampf(absf(angle_err) / 1.05, 0.0, 1.0))
+	var approach_scale := clampf((dist_goal - stop_dist) / 12.0, 0.24, 1.0)
+	target_speed = ORDERLY_CRUISE_SPEED_MPS * corner_scale * approach_scale * _ai_obstacle_slow
+
+	# Pre-decelerate to 2.8-3.5 m/s before entering turns > 30 deg
+	if upcoming_bend_rad > 0.5236: # > 30 deg
+		var bend_cap := lerpf(3.5, 2.8, clampf((upcoming_bend_rad - 0.5236) / 1.05, 0.0, 1.0))
+		target_speed = minf(target_speed, bend_cap)
+	# Slow respectful cap on final off-road leg from arterial road to summoned Commander
+	if _ai_path_idx >= _ai_final_leg_start_idx:
+		target_speed = minf(target_speed, ORDERLY_OFFROAD_SPEED_MPS)
+
+	# CRITICAL: FULL BRAKE STOP (0.0 m/s) when center obstacle < 4.2m (NO floor clamp!)
+	if _ai_emergency_stop:
+		target_speed = 0.0
 
 	_is_braking_visual = false
 	_is_reversing = false
 
-	if fwd_speed < -0.5:
+	if _ai_emergency_stop or target_speed <= 0.10:
 		engine_force = 0.0
 		brake = MAX_BRAKE_FORCE
 		_is_braking_visual = true
 		_gear_label = "B"
-	elif fwd_speed > target_speed + 0.85:
+	elif fwd_speed < -0.5:
 		engine_force = 0.0
-		brake = clampf((fwd_speed - target_speed) * 26.0, 18.0, MAX_BRAKE_FORCE)
+		brake = MAX_BRAKE_FORCE
+		_is_braking_visual = true
+		_gear_label = "B"
+	elif fwd_speed > target_speed + 0.55:
+		engine_force = 0.0
+		brake = clampf((fwd_speed - target_speed) * 32.0, 22.0, MAX_BRAKE_FORCE)
 		_is_braking_visual = true
 		_gear_label = "B"
 	else:
 		brake = 0.0
-		var throttle_cmd := clampf((target_speed - fwd_speed) * 0.42 + 0.35, 0.20, 1.0)
+		var throttle_cmd := clampf((target_speed - fwd_speed) * 0.48 + 0.30, 0.16, 1.0)
 		var spd_ratio := clampf(fwd_speed / ORDERLY_CRUISE_SPEED_MPS, 0.0, 1.0)
-		engine_force = throttle_cmd * MAX_ENGINE_FORCE * 0.86 * (1.0 - spd_ratio * 0.62)
+		engine_force = throttle_cmd * MAX_ENGINE_FORCE * 0.78 * (1.0 - spd_ratio * 0.58)
 		_gear_label = "D"
 
 
@@ -1090,52 +1209,74 @@ func _sense_ai_obstacles_and_npcs(fwd_dir: Vector3) -> void:
 	_ai_avoid_steer = 0.0
 	_ai_obstacle_slow = 1.0
 	_ai_front_blocked = false
+	_ai_emergency_stop = false
+	_ai_blocked_by_dynamic = false
+
+	var min_c := 10.5
+	var min_l := 9.2
+	var min_r := 9.2
+	var hit_dynamic_center := false
 
 	var world := get_world_3d()
 	if world != null and _ai_ray_query != null:
 		var space := world.direct_space_state
 		if space != null:
-			var origin := to_global(Vector3(0.0, 0.92, 2.08))
-			var fwd_flat := Vector3(fwd_dir.x, 0.0, fwd_dir.z).normalized()
-			var left_dir := fwd_flat.rotated(Vector3.UP, 0.42)
-			var right_dir := fwd_flat.rotated(Vector3.UP, -0.42)
+			var fwd_flat := Vector3(fwd_dir.x, 0.0, fwd_dir.z)
+			if fwd_flat.length_squared() > 0.001:
+				fwd_flat = fwd_flat.normalized()
+			else:
+				fwd_flat = Vector3.BACK
+			# 5 rays x 2 height tiers (y=0.45m benches/planters/bollards & y=0.95m walls/trees/trucks)
+			for hi in range(AI_RAY_HEIGHTS.size()):
+				var origin := to_global(Vector3(0.0, AI_RAY_HEIGHTS[hi], 2.08))
+				for ri in range(AI_RAY_ANGLES.size()):
+					var ang := AI_RAY_ANGLES[ri]
+					var rlen := AI_RAY_LENGTHS[ri]
+					var rdir := fwd_flat if ang == 0.0 else fwd_flat.rotated(Vector3.UP, ang)
+					_ai_ray_query.from = origin
+					_ai_ray_query.to = origin + rdir * rlen
+					var hit := space.intersect_ray(_ai_ray_query)
+					if hit.is_empty():
+						continue
+					# Ignore flat upward-facing ground/curb/ramp slopes (normal.y > 0.62) so beveled curbs NEVER trigger brake!
+					var hnorm: Vector3 = hit.get("normal", Vector3.ZERO) as Vector3
+					if hnorm.y > 0.62:
+						continue
+					var d := origin.distance_to(hit["position"] as Vector3)
+					if ri == 2: # Center 0 deg
+						if d < min_c:
+							min_c = d
+							var col_obj: Object = hit.get("collider")
+							hit_dynamic_center = (col_obj is RigidBody3D or col_obj is CharacterBody3D)
+					elif ri > 2: # +14, +32 deg -> Jeep LEFT (+X)
+						min_l = minf(min_l, d)
+						if ri == 3 and d < 3.6:
+							min_c = minf(min_c, d + 0.35)
+					else: # -14, -32 deg -> Jeep RIGHT (-X)
+						min_r = minf(min_r, d)
+						if ri == 1 and d < 3.6:
+							min_c = minf(min_c, d + 0.35)
 
-			# Center feeler (10m)
-			_ai_ray_query.from = origin
-			_ai_ray_query.to = origin + fwd_flat * 10.0
-			var hit_c := space.intersect_ray(_ai_ray_query)
-			var dist_c := 10.0
-			if not hit_c.is_empty():
-				dist_c = origin.distance_to(hit_c["position"] as Vector3)
-				if dist_c < 5.5:
-					_ai_front_blocked = true
-				if dist_c < 7.5:
-					_ai_obstacle_slow = minf(_ai_obstacle_slow, clampf(dist_c / 8.0, 0.35, 1.0))
+			_ai_clearer_side = 1.0 if min_l >= min_r else -1.0
+			if min_c < AI_CENTER_STOP_DIST:
+				_ai_front_blocked = true
+				_ai_emergency_stop = true
+				_ai_obstacle_slow = 0.0
+				_ai_blocked_by_dynamic = hit_dynamic_center
+				if hit_dynamic_center and _ai_npc_horn_cd <= 0.0:
+					_ai_npc_horn_cd = AI_NPC_HORN_COOLDOWN
+					_beep_orderly_horn()
+			elif min_c < 7.8:
+				_ai_front_blocked = (min_c < 5.4)
+				_ai_obstacle_slow = minf(_ai_obstacle_slow, clampf((min_c - AI_CENTER_STOP_DIST) / 4.2, 0.18, 1.0))
 
-			# Left feeler (+24 deg, 8.5m)
-			_ai_ray_query.from = origin
-			_ai_ray_query.to = origin + left_dir * 8.5
-			var hit_l := space.intersect_ray(_ai_ray_query)
-			var dist_l := 8.5
-			if not hit_l.is_empty():
-				dist_l = origin.distance_to(hit_l["position"] as Vector3)
+			if min_l < 6.8 or min_r < 6.8:
+				var steer_bias := (min_l - min_r) / 8.5
+				_ai_avoid_steer = clampf(steer_bias * 0.44, -0.34, 0.34)
+			elif min_c < 6.4:
+				_ai_avoid_steer = _ai_clearer_side * 0.30
 
-			# Right feeler (-24 deg, 8.5m)
-			_ai_ray_query.from = origin
-			_ai_ray_query.to = origin + right_dir * 8.5
-			var hit_r := space.intersect_ray(_ai_ray_query)
-			var dist_r := 8.5
-			if not hit_r.is_empty():
-				dist_r = origin.distance_to(hit_r["position"] as Vector3)
-
-			if dist_l < 7.5 or dist_r < 7.5:
-				# Steer away from whichever side is closer to an obstacle (+X = left, -X = right)
-				var steer_bias := (dist_l - dist_r) / 8.5
-				_ai_avoid_steer = clampf(steer_bias * 0.42, -0.34, 0.34)
-			elif dist_c < 6.5:
-				_ai_avoid_steer = 0.30 if dist_l >= dist_r else -0.30
-
-	# Beep light polite horn if any island NPC is ahead within ~12m forward cone!
+	# Beep light polite horn & yield/stop if any island NPC is directly ahead in bumper cone!
 	var tree := get_tree()
 	if tree == null:
 		return
@@ -1146,6 +1287,7 @@ func _sense_ai_obstacles_and_npcs(fwd_dir: Vector3) -> void:
 	fwd_xz = fwd_xz.normalized()
 	var npc_ahead := false
 	var npc_very_close := false
+	var npc_immediate := false
 	for i in range(npcs.size()):
 		var n := npcs[i]
 		if n == null or not is_instance_valid(n) or not (n is Node3D):
@@ -1165,12 +1307,18 @@ func _sense_ai_obstacles_and_npcs(fwd_dir: Vector3) -> void:
 		var dot_f := (dx * fwd_xz.x + dz * fwd_xz.y) / d
 		if dot_f > 0.72:
 			npc_ahead = true
-			if d < 5.5:
+			if d < 3.8 and dot_f > 0.84:
+				npc_immediate = true
+			elif d < 6.2:
 				npc_very_close = true
 			break
 
-	if npc_very_close:
-		_ai_obstacle_slow = minf(_ai_obstacle_slow, 0.42)
+	if npc_immediate:
+		_ai_emergency_stop = true
+		_ai_obstacle_slow = 0.0
+		_ai_blocked_by_dynamic = true
+	elif npc_very_close:
+		_ai_obstacle_slow = minf(_ai_obstacle_slow, 0.36)
 	if npc_ahead and _ai_npc_horn_cd <= 0.0:
 		_ai_npc_horn_cd = AI_NPC_HORN_COOLDOWN
 		_beep_orderly_horn()
@@ -1216,74 +1364,114 @@ func _finish_orderly_leg() -> void:
 		orderly_announcement.emit("[CÔNG VỤ] Công vụ Hùng: 'Đã tới %s rồi thưa Thủ Trưởng! Mời Thủ Trưởng chọn điểm tiếp theo hoặc xuống xe.'" % arrived_name)
 
 
-func _plan_route_to(target_world_pos: Vector3) -> void:
-	var raw_pts := PackedVector3Array()
+func _find_nearest_road_node(pos: Vector3) -> int:
+	var best_idx := 0
+	var best_d2 := INF
+	for i in range(ROAD_GRAPH_NODES.size()):
+		var np := ROAD_GRAPH_NODES[i]
+		var d2 := Vector2(np.x - pos.x, np.z - pos.z).length_squared()
+		if d2 < best_d2:
+			best_d2 = d2
+			best_idx = i
+	return best_idx
+
+
+func _plan_route_to(target_world_pos: Vector3, preserve_progress: bool = false) -> void:
+	var end_idx := _find_nearest_road_node(target_world_pos)
+	# When Commander shifts slightly during summon, update only the final leg without resetting _ai_path_idx!
+	if preserve_progress and end_idx == _ai_end_graph_node and _ai_path.size() >= 2 and _ai_path_idx < _ai_path.size():
+		var trimmed := PackedVector3Array()
+		var keep_end := mini(_ai_final_leg_start_idx, _ai_path.size())
+		for i in range(keep_end):
+			trimmed.append(_ai_path[i])
+		var anchor_pt := ROAD_GRAPH_NODES[end_idx] if trimmed.is_empty() else trimmed[trimmed.size() - 1]
+		_append_final_connector(trimmed, anchor_pt, target_world_pos)
+		_ai_path = trimmed
+		_ai_path_idx = clampi(_ai_path_idx, 0, maxi(0, _ai_path.size() - 1))
+		return
+
+	_ai_end_graph_node = end_idx
+	var built := _build_road_graph_dijkstra_path(global_position, target_world_pos)
+	_ai_path = built["path"] as PackedVector3Array
+	_ai_final_leg_start_idx = int(built["final_leg_idx"])
+	_ai_path_idx = 0
+
+
+func _append_subdivided_segment(out: PackedVector3Array, p_from: Vector3, p_to: Vector3, step_m: float = 8.0) -> void:
+	var horiz_d := Vector2(p_to.x - p_from.x, p_to.z - p_from.z).length()
+	if horiz_d < 1.0:
+		return
+	var segs := maxi(1, int(ceil(horiz_d / step_m)))
+	for s in range(1, segs + 1):
+		var u := float(s) / float(segs)
+		out.append(p_from.lerp(p_to, u))
+
+
+func _append_final_connector(out: PackedVector3Array, road_end_pos: Vector3, target_pos: Vector3) -> void:
+	var dist_end := Vector2(target_pos.x - road_end_pos.x, target_pos.z - road_end_pos.z).length()
+	if dist_end <= 1.2:
+		return
+	if dist_end <= 16.0:
+		_append_subdivided_segment(out, road_end_pos, target_pos, 6.0)
+		return
+	# Off-road > 16m from arterial graph: query NavMesh ONLY for the final off-road leg!
 	var world := get_world_3d()
 	if world != null:
 		var nav_map := world.navigation_map
 		if nav_map.is_valid():
-			var start_snap := NavigationServer3D.map_get_closest_point(nav_map, global_position)
-			var goal_snap := NavigationServer3D.map_get_closest_point(nav_map, target_world_pos)
-			if start_snap.distance_squared_to(global_position) < 625.0 and goal_snap.distance_squared_to(target_world_pos) < 625.0:
-				raw_pts = NavigationServer3D.map_get_path(nav_map, start_snap, goal_snap, true)
-
-	if raw_pts.size() < 2:
-		raw_pts = _build_road_graph_fallback_path(global_position, target_world_pos)
-
-	# Simplify tightly clustered waypoints (>= 2.8m apart) so the 3.9m Jeep turns cleanly without zigzagging
-	var simplified := PackedVector3Array()
-	if raw_pts.size() > 0:
-		var last_kept := global_position
-		for i in range(raw_pts.size()):
-			var pt := raw_pts[i]
-			var is_last := (i == raw_pts.size() - 1)
-			var d2 := Vector2(pt.x - last_kept.x, pt.z - last_kept.z).length_squared()
-			if is_last or d2 >= 7.84: # >= 2.8m spacing
-				simplified.append(pt)
-				last_kept = pt
-	if simplified.is_empty():
-		simplified.append(target_world_pos)
-
-	_ai_path = simplified
-	_ai_path_idx = 0
+			var s_snap := NavigationServer3D.map_get_closest_point(nav_map, road_end_pos)
+			var g_snap := NavigationServer3D.map_get_closest_point(nav_map, target_pos)
+			if s_snap.distance_squared_to(road_end_pos) < 400.0 and g_snap.distance_squared_to(target_pos) < 400.0:
+				var nav_pts := NavigationServer3D.map_get_path(nav_map, s_snap, g_snap, true)
+				if nav_pts.size() >= 2:
+					var last_pt := road_end_pos
+					for i in range(1, nav_pts.size()):
+						var pt := nav_pts[i]
+						if Vector2(pt.x - last_pt.x, pt.z - last_pt.z).length_squared() >= 6.25 or i == nav_pts.size() - 1:
+							out.append(pt)
+							last_pt = pt
+					return
+	_append_subdivided_segment(out, road_end_pos, target_pos, 6.5)
 
 
-func _build_road_graph_fallback_path(start_pos: Vector3, end_pos: Vector3) -> PackedVector3Array:
+func _build_road_graph_dijkstra_path(start_pos: Vector3, end_pos: Vector3) -> Dictionary:
 	var n := ROAD_GRAPH_NODES.size()
-	var start_idx := 0
-	var end_idx := 0
-	var best_s := INF
-	var best_e := INF
-	for i in range(n):
-		var np := ROAD_GRAPH_NODES[i]
-		var ds := Vector2(np.x - start_pos.x, np.z - start_pos.z).length_squared()
-		if ds < best_s:
-			best_s = ds
-			start_idx = i
-		var de := Vector2(np.x - end_pos.x, np.z - end_pos.z).length_squared()
-		if de < best_e:
-			best_e = de
-			end_idx = i
+	var start_idx := _find_nearest_road_node(start_pos)
+	var end_idx := _find_nearest_road_node(end_pos)
 
 	var result := PackedVector3Array()
-	if start_idx == end_idx or start_pos.distance_to(end_pos) < 28.0:
-		result.append(start_pos)
-		result.append(end_pos)
-		return result
+	var horiz_direct := Vector2(end_pos.x - start_pos.x, end_pos.z - start_pos.z).length()
+	if start_idx == end_idx and horiz_direct <= 16.0:
+		_append_subdivided_segment(result, start_pos, end_pos, 6.0)
+		if result.is_empty():
+			result.append(end_pos)
+		return {"path": result, "final_leg_idx": 0}
 
-	# Shortest hop BFS across arterial island road graph
+	# Euclidean Dijkstra across verified asphalt & causeway centerline road graph!
+	var dist_arr: PackedFloat32Array = PackedFloat32Array()
+	dist_arr.resize(n)
+	var visited: Array[bool] = []
+	visited.resize(n)
 	var parent_idx: Array[int] = []
 	parent_idx.resize(n)
 	for i in range(n):
+		dist_arr[i] = INF
+		visited[i] = false
 		parent_idx[i] = -1
-	var queue: Array[int] = [start_idx]
+	dist_arr[start_idx] = 0.0
 	parent_idx[start_idx] = start_idx
-	var head := 0
-	while head < queue.size():
-		var cur := queue[head]
-		head += 1
-		if cur == end_idx:
+
+	for _step in range(n):
+		var cur := -1
+		var best_d := INF
+		for i in range(n):
+			if not visited[i] and dist_arr[i] < best_d:
+				best_d = dist_arr[i]
+				cur = i
+		if cur == -1 or cur == end_idx:
 			break
+		visited[cur] = true
+		var cur_p := ROAD_GRAPH_NODES[cur]
 		for edge in ROAD_GRAPH_EDGES:
 			var a: int = int(edge[0])
 			var b: int = int(edge[1])
@@ -1292,22 +1480,49 @@ func _build_road_graph_fallback_path(start_pos: Vector3, end_pos: Vector3) -> Pa
 				nxt = b
 			elif b == cur:
 				nxt = a
-			if nxt >= 0 and parent_idx[nxt] == -1:
+			if nxt < 0 or visited[nxt]:
+				continue
+			var nxt_p := ROAD_GRAPH_NODES[nxt]
+			var w := Vector2(nxt_p.x - cur_p.x, nxt_p.z - cur_p.z).length()
+			var cand := best_d + w
+			if cand < dist_arr[nxt]:
+				dist_arr[nxt] = cand
 				parent_idx[nxt] = cur
-				queue.append(nxt)
 
-	var rev_nodes: Array[Vector3] = []
+	var chain: Array[Vector3] = []
 	if parent_idx[end_idx] != -1:
 		var walk := end_idx
 		while walk != start_idx and walk >= 0:
-			rev_nodes.append(ROAD_GRAPH_NODES[walk])
+			chain.append(ROAD_GRAPH_NODES[walk])
 			walk = parent_idx[walk]
-		rev_nodes.append(ROAD_GRAPH_NODES[start_idx])
-		rev_nodes.reverse()
-	for pt in rev_nodes:
-		result.append(pt)
-	result.append(end_pos)
-	return result
+		chain.append(ROAD_GRAPH_NODES[start_idx])
+		chain.reverse()
+	else:
+		chain.append(ROAD_GRAPH_NODES[start_idx])
+		chain.append(ROAD_GRAPH_NODES[end_idx])
+
+	# Prevent backtracking if Jeep is already forward along the first centerline segment!
+	if chain.size() >= 2:
+		var seg := Vector2(chain[1].x - chain[0].x, chain[1].z - chain[0].z)
+		var rel := Vector2(start_pos.x - chain[0].x, start_pos.z - chain[0].z)
+		var seg_len_sq := seg.length_squared()
+		if seg_len_sq > 1.0:
+			var proj_t := rel.dot(seg) / seg_len_sq
+			var perp := (rel - seg * clampf(proj_t, 0.0, 1.0)).length()
+			if proj_t > 0.05 and proj_t < 1.0 and perp < 12.0:
+				chain.remove_at(0)
+
+	# Subdivide every centerline road segment every 8m so Pure-Pursuit stays locked on asphalt!
+	var prev_pt := start_pos
+	for node_pt in chain:
+		_append_subdivided_segment(result, prev_pt, node_pt, 8.0)
+		prev_pt = node_pt
+
+	var final_leg_idx := result.size()
+	_append_final_connector(result, prev_pt, end_pos)
+	if result.is_empty():
+		result.append(end_pos)
+	return {"path": result, "final_leg_idx": final_leg_idx}
 
 
 func _set_drive_mode(new_mode: int) -> void:
@@ -1476,6 +1691,8 @@ func _update_cameras(delta: float) -> void:
 			else:
 				_cam_orbit_yaw = wrapf(_cam_orbit_yaw - kb_cam * 2.1 * delta, -PI, PI)
 	if _is_cabin_cam:
+		var base_cam := PASSENGER_CABIN_CAM_POS if is_chauffeur_mode() else DRIVER_CABIN_CAM_POS
+		_cabin_camera.position = base_cam + Vector3(0.0, _cam_bump_y, 0.0)
 		_cabin_camera.rotation = Vector3(_cabin_look_pitch, PI + _cabin_look_yaw, 0.0)
 	else:
 		# In manual Player Drive, gently recenter orbit behind Jeep; in Chauffeur Mode keep full 360° scenic freedom!
@@ -1484,7 +1701,7 @@ func _update_cameras(delta: float) -> void:
 			_cam_orbit_yaw = lerpf(_cam_orbit_yaw, 0.0, clampf(delta * 2.4, 0.0, 1.0))
 			_cam_orbit_pitch = lerpf(_cam_orbit_pitch, -0.22, clampf(delta * 2.0, 0.0, 1.0))
 
-		var target_pos := global_position + Vector3(0.0, 1.55, 0.0)
+		var target_pos := global_position + Vector3(0.0, 1.55 + _cam_bump_y * 0.75, 0.0)
 		_camera_rig.global_position = _camera_rig.global_position.lerp(target_pos, clampf(delta * 11.0, 0.0, 1.0))
 
 		var fwd := global_transform.basis.z
@@ -1885,6 +2102,11 @@ func set_touch_input(move_vec: Vector2, look_delta: Vector2) -> void:
 		else:
 			_cam_orbit_yaw = wrapf(_cam_orbit_yaw - look_delta.x * 0.0052, -PI, PI)
 			_cam_orbit_pitch = clampf(_cam_orbit_pitch - look_delta.y * 0.0040, -0.68, 0.14)
+
+
+func set_touch_pedal(gas: float, brake_in: float) -> void:
+	_touch_gas_pedal = clampf(gas, 0.0, 1.0)
+	_touch_brake_pedal = clampf(brake_in, 0.0, 1.0)
 
 
 func get_hud_telemetry() -> String:

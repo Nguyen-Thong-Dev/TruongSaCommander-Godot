@@ -38,6 +38,8 @@ var _prop_spin_rad: float = 0.0
 var _anim_t: float = 0.0
 
 var _touch_move: Vector2 = Vector2.ZERO
+var _touch_gas_pedal: float = 0.0
+var _touch_brake_pedal: float = 0.0
 var _orbit_yaw: float = 0.0
 var _orbit_pitch: float = -0.18
 var _rmb_looking: bool = false
@@ -461,8 +463,9 @@ func _physics_process(delta: float) -> void:
 			steer_in = kb_steer
 			if _auto_docking:
 				_auto_docking = false
-		elif _touch_move.length_squared() > 0.0025:
-			throttle = clampf(-_touch_move.y, -1.0, 1.0)
+		elif _touch_move.length_squared() > 0.0025 or _touch_gas_pedal > 0.01 or _touch_brake_pedal > 0.01:
+			var pedal_thr := _touch_gas_pedal - _touch_brake_pedal
+			throttle = clampf(pedal_thr if absf(pedal_thr) > 0.01 else -_touch_move.y, -1.0, 1.0)
 			steer_in = clampf(_touch_move.x, -1.0, 1.0)
 			if _auto_docking:
 				_auto_docking = false
@@ -872,6 +875,11 @@ func set_touch_input(move_vec: Vector2, look_delta: Vector2) -> void:
 	if look_delta.length_squared() > 0.0001:
 		_orbit_yaw = wrapf(_orbit_yaw - look_delta.x * 0.0055, -PI, PI)
 		_orbit_pitch = clampf(_orbit_pitch - look_delta.y * 0.0045, -0.58, 0.28)
+
+
+func set_touch_pedal(gas: float, brake: float) -> void:
+	_touch_gas_pedal = clampf(gas, 0.0, 1.0)
+	_touch_brake_pedal = clampf(brake, 0.0, 1.0)
 
 
 func get_hud_telemetry() -> String:

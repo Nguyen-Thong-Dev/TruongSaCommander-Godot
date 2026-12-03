@@ -1145,6 +1145,8 @@ static func apply_pose(
 			or activity == "pull_up_high"
 			or activity == "parallel_dips"
 			or activity == "pushup"
+			or activity == "swim_tread"
+			or activity == "swim_stroke"
 		)
 		if bool(rig.get("rifle_slung", false)) != should_sling:
 			rig["rifle_slung"] = should_sling
@@ -1273,6 +1275,61 @@ static func apply_pose(
 			thigh_r_e = Vector3(0.28, 0.0, -0.04)
 			shin_r_e = Vector3(-0.62, 0.0, 0.0)
 			foot_r_e = Vector3(-0.22, 0.0, 0.0)
+
+		"swim_tread":
+			# Upright relaxed water treading: horizontal sculling arms + gentle submerged flutter/bicycle kick
+			var scull := sin(t * 2.6)
+			var scull_c := cos(t * 2.6)
+			var kick := sin(t * 3.8)
+			hips_off = Vector3(0.0, sin(t * 2.0) * 0.045, 0.0)
+			hips_e = Vector3(-0.18, 0.0, scull * 0.035)
+			spine_e = Vector3(0.06 + breath * 0.015, 0.0, 0.0)
+			chest_e = Vector3(0.04, scull * 0.04, 0.0)
+			neck_e = Vector3(0.08, 0.0, 0.0)
+			head_e = Vector3(0.10, sin(t * 0.7) * 0.10, 0.0)
+			arm_l_e = Vector3(0.68 + scull * 0.22, 0.0, 0.76 + scull_c * 0.28)
+			fore_l_e = Vector3(0.64 + scull_c * 0.18, 0.0, -0.34)
+			hand_l_e = Vector3(0.22, 0.0, scull * 0.25)
+			arm_r_e = Vector3(0.68 - scull * 0.22, 0.0, -0.76 - scull_c * 0.28)
+			fore_r_e = Vector3(0.64 - scull_c * 0.18, 0.0, 0.34)
+			hand_r_e = Vector3(0.22, 0.0, -scull * 0.25)
+			thigh_l_e = Vector3(0.32 + kick * 0.34, 0.0, 0.08)
+			shin_l_e = Vector3(-0.62 - maxf(0.0, kick) * 0.36, 0.0, 0.0)
+			foot_l_e = Vector3(-0.48, 0.0, 0.0)
+			thigh_r_e = Vector3(0.32 - kick * 0.34, 0.0, -0.08)
+			shin_r_e = Vector3(-0.62 - maxf(0.0, -kick) * 0.36, 0.0, 0.0)
+			foot_r_e = Vector3(-0.48, 0.0, 0.0)
+
+		"swim_stroke":
+			# Prone freestyle crawl parallel to ocean surface (negative hips_e.x = face-down toward -Z!)
+			# Lifted hips_off.y keeps chest skimming waterline & head cleanly above wave crests!
+			var sp := clampf(move_ratio, 0.45, 1.15)
+			var roll_b := sin(t) * 0.22 * sp
+			var kick_f := sin(t * 2.5)
+			hips_off = Vector3(0.0, 0.28 + sin(t * 2.0) * 0.025, 0.0)
+			hips_e = Vector3(-1.24, 0.0, roll_b)
+			spine_e = Vector3(0.08, 0.0, -roll_b * 0.25)
+			chest_e = Vector3(0.06, sin(t) * 0.10, -roll_b * 0.20)
+			neck_e = Vector3(0.24, 0.0, 0.0)
+			head_e = Vector3(0.56, sin(t * 0.5) * 0.14, 0.0)
+			# Alternating 360-deg freestyle arm cycle (Left phase = t, Right phase = t + PI)
+			var sl := sin(t)
+			var cl := cos(t)
+			var sr := -sl
+			var cr := -cl
+			arm_l_e = Vector3(1.58 + sl * 1.32, 0.0, 0.26 + maxf(0.0, cl) * 0.46)
+			fore_l_e = Vector3(0.35 + maxf(0.0, -cl) * 0.72 + maxf(0.0, cl) * 0.38, 0.0, -0.14)
+			hand_l_e = Vector3(0.18, 0.0, 0.0)
+			arm_r_e = Vector3(1.58 + sr * 1.32, 0.0, -0.26 - maxf(0.0, cr) * 0.46)
+			fore_r_e = Vector3(0.35 + maxf(0.0, -cr) * 0.72 + maxf(0.0, cr) * 0.38, 0.0, 0.14)
+			hand_r_e = Vector3(0.18, 0.0, 0.0)
+			# Fast flutter kicks with pointed swimmer toes
+			thigh_l_e = Vector3(-0.14 + kick_f * 0.28 * sp, 0.0, 0.05)
+			shin_l_e = Vector3(-0.26 - maxf(0.0, -kick_f) * 0.28 * sp, 0.0, 0.0)
+			foot_l_e = Vector3(-0.56, 0.0, 0.0)
+			thigh_r_e = Vector3(-0.14 - kick_f * 0.28 * sp, 0.0, -0.05)
+			shin_r_e = Vector3(-0.26 - maxf(0.0, kick_f) * 0.28 * sp, 0.0, 0.0)
+			foot_r_e = Vector3(-0.56, 0.0, 0.0)
 
 		"salute":
 			# EXACT Python-FK Verified Vietnamese Naval Salute:
@@ -1747,7 +1804,8 @@ static func apply_pose(
 
 	# Additive <5m Gaze Look-At split naturally across Chest (18% shoulders) + Neck (28%) + Head (54%) when awake!
 	var is_bar_exercise := (activity == "pull_up" or activity == "pull_up_high" or activity == "parallel_dips")
-	if activity != "sleep_lie" and activity != "pushup" and not is_bar_exercise:
+	var is_swimming_act := (activity == "swim_tread" or activity == "swim_stroke")
+	if activity != "sleep_lie" and activity != "pushup" and not is_bar_exercise and not is_swimming_act:
 		var clamped_yaw := clampf(look_yaw, -0.88, 0.88)
 		var clamped_pitch := clampf(look_pitch, -0.32, 0.32)
 		var turn_shoulders := is_seated_activity(activity) or activity == "idle" or activity == "guard_stand" or activity == "salute" or activity == "wave" or activity == "talk_pair" or activity == "patrol_talk"
@@ -1764,7 +1822,7 @@ static func apply_pose(
 	# V3.0 Wave 4: Natural shoulder-level right-arm umbrella grip pose (NEVER open while seated/sleeping/volleyball/bars!)
 	if str(rig.get("weather_gear", "none")) == "umbrella":
 		var umb_holder: Node3D = rig.get("umbrella_holder") as Node3D
-		var allow_open := (not is_seated_activity(activity)) and activity != "sleep_lie" and activity != "volleyball_play" and activity != "pushup" and not is_bar_exercise
+		var allow_open := (not is_seated_activity(activity)) and activity != "sleep_lie" and activity != "volleyball_play" and activity != "pushup" and not is_bar_exercise and not is_swimming_act
 		if umb_holder != null and umb_holder.visible != allow_open:
 			umb_holder.visible = allow_open
 			var prop_h: Node3D = rig.get("prop_holder") as Node3D

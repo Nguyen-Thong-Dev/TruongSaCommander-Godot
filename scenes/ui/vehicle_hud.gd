@@ -1,26 +1,45 @@
 extends CanvasLayer
 class_name VehicleHUD
 
-## Wave 5 Clean Vehicle HUD (`VehicleHUD.tscn`):
-## Strictly shown ONLY when driving CommanderJeep, sailing CQBoat, or flying HelicopterEC225.
-## 100% Landscape Safe-Area compliant, >= 44x44pt touch buttons, zero submarine clutter!
+## V5.0 Wave 2 — Modern Naval Glass HUD for CommanderJeep (UAZ-469), CQBoat (CQ-01) & HelicopterEC225
+## - Digital speedometer card (KM/H + Gear P/R/N/D for Jeep; KT for CQ-01; KT + ALT m for EC-225)
+## - Top-Center HeadingTapeControl (scrolling compass + GPS target arrow)
+## - Adaptive action buttons (Đèn / Còi / Tài Xế Hùng / Về Bến CQ / Bay Ngắm Đảo / DK1, 100% UIIcons)
+## - Tactile touch Ga / Phanh pedals on Bottom-Right for Jeep & CQ-01 (zero overlap with virtual joystick!)
 
 signal exit_vehicle_pressed
 signal vehicle_action_pressed(action_id: String)
 signal camera_toggle_pressed
 signal tablet_requested(tab_idx: int)
 signal photo_mode_requested
+signal chauffeur_switch_requested
 
 var _active_vehicle: Node = null
+var _vehicle_kind: String = "jeep" # "jeep" | "cq" | "heli"
 var _safe_root: Control = null
-var _lbl_telemetry: Label = null
+
+var _ico_vehicle: TextureRect = null
+var _lbl_speed_num: Label = null
+var _lbl_speed_unit: Label = null
+var _lbl_badge: Label = null
+var _lbl_subinfo: Label = null
+var _heading_tape: TacticalHUDWidgets.HeadingTapeControl = null
 var _action_bar: HBoxContainer = null
 var _action_buttons: Array[Button] = []
+var _pedal_bar: HBoxContainer = null
+var _btn_brake_pedal: Button = null
+var _btn_gas_pedal: Button = null
+var _gas_held: bool = false
+var _brake_held: bool = false
 var _update_timer: float = 0.0
 
-var _style_pill: StyleBoxFlat = null
+var _style_glass: StyleBoxFlat = null
+var _style_badge: StyleBoxFlat = null
 var _style_btn: StyleBoxFlat = null
+var _style_gold: StyleBoxFlat = null
 var _style_exit: StyleBoxFlat = null
+var _style_pedal_gas: StyleBoxFlat = null
+var _style_pedal_brake: StyleBoxFlat = null
 var _style_pressed: StyleBoxFlat = null
 
 
@@ -34,36 +53,30 @@ func _ready() -> void:
 
 
 func _init_styles() -> void:
-	_style_pill = StyleBoxFlat.new()
-	_style_pill.bg_color = Color(0.03, 0.10, 0.19, 0.80)
-	_style_pill.border_width_left = 1
-	_style_pill.border_width_top = 1
-	_style_pill.border_width_right = 1
-	_style_pill.border_width_bottom = 1
-	_style_pill.border_color = Color(0.32, 0.84, 0.98, 0.65)
-	_style_pill.corner_radius_top_left = 20
-	_style_pill.corner_radius_top_right = 20
-	_style_pill.corner_radius_bottom_right = 20
-	_style_pill.corner_radius_bottom_left = 20
-	_style_pill.content_margin_left = 16.0
-	_style_pill.content_margin_top = 8.0
-	_style_pill.content_margin_right = 16.0
-	_style_pill.content_margin_bottom = 8.0
-
-	_style_btn = _style_pill.duplicate() as StyleBoxFlat
-	_style_btn.corner_radius_top_left = 14
-	_style_btn.corner_radius_top_right = 14
-	_style_btn.corner_radius_bottom_right = 14
-	_style_btn.corner_radius_bottom_left = 14
-	_style_btn.content_margin_left = 12.0
-	_style_btn.content_margin_right = 12.0
-
-	_style_exit = _style_btn.duplicate() as StyleBoxFlat
-	_style_exit.bg_color = Color(0.32, 0.10, 0.12, 0.88)
-	_style_exit.border_color = Color(1.0, 0.56, 0.48, 0.88)
-
-	_style_pressed = _style_btn.duplicate() as StyleBoxFlat
-	_style_pressed.bg_color = Color(0.14, 0.42, 0.58, 0.95)
+	_style_glass = TacticalHUDWidgets.make_glass_style(
+		TacticalHUDWidgets.GLASS_BG, TacticalHUDWidgets.BORDER_CYAN, 14, 12.0, 6.0, 1
+	)
+	_style_badge = TacticalHUDWidgets.make_glass_style(
+		Color(0.06, 0.24, 0.36, 0.92), TacticalHUDWidgets.BORDER_BRASS, 8, 8.0, 3.0, 1
+	)
+	_style_btn = TacticalHUDWidgets.make_glass_style(
+		TacticalHUDWidgets.GLASS_BG, TacticalHUDWidgets.BORDER_CYAN, 11, 10.0, 6.0, 1
+	)
+	_style_gold = TacticalHUDWidgets.make_glass_style(
+		Color(0.20, 0.14, 0.04, 0.92), TacticalHUDWidgets.BORDER_BRASS, 11, 10.0, 6.0, 1
+	)
+	_style_exit = TacticalHUDWidgets.make_glass_style(
+		Color(0.32, 0.10, 0.12, 0.90), TacticalHUDWidgets.BORDER_DANGER, 11, 10.0, 6.0, 1
+	)
+	_style_pedal_gas = TacticalHUDWidgets.make_glass_style(
+		Color(0.06, 0.28, 0.22, 0.88), Color(0.36, 0.96, 0.68, 0.90), 14, 10.0, 8.0, 1
+	)
+	_style_pedal_brake = TacticalHUDWidgets.make_glass_style(
+		Color(0.34, 0.10, 0.12, 0.88), Color(1.0, 0.52, 0.44, 0.90), 14, 10.0, 8.0, 1
+	)
+	_style_pressed = TacticalHUDWidgets.make_glass_style(
+		Color(0.14, 0.42, 0.58, 0.96), Color(0.86, 0.98, 1.0, 0.98), 11, 10.0, 6.0, 1
+	)
 
 
 func _build_ui() -> void:
@@ -73,30 +86,86 @@ func _build_ui() -> void:
 	_safe_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(_safe_root)
 
-	# Top-Left Vehicle Telemetry Pill
-	var pill := PanelContainer.new()
-	pill.add_theme_stylebox_override("panel", _style_pill)
-	pill.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_safe_root.add_child(pill)
+	# 1. Top-Left Digital Speedometer & Gear/Altitude Card
+	var speed_card := PanelContainer.new()
+	speed_card.name = "SpeedometerCard"
+	speed_card.add_theme_stylebox_override("panel", _style_glass)
+	speed_card.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_safe_root.add_child(speed_card)
 
-	_lbl_telemetry = Label.new()
-	_lbl_telemetry.add_theme_font_size_override("font_size", 14)
-	_lbl_telemetry.add_theme_color_override("font_color", Color(0.94, 0.98, 1.0))
-	_lbl_telemetry.text = "Phương tiện · Sẵn sàng"
-	pill.add_child(_lbl_telemetry)
+	var sc_hb := HBoxContainer.new()
+	sc_hb.add_theme_constant_override("separation", 9)
+	sc_hb.alignment = BoxContainer.ALIGNMENT_CENTER
+	sc_hb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	speed_card.add_child(sc_hb)
 
-	# Top-Right Compact Controls (44x44+ pt)
+	_ico_vehicle = UIIcons.make_icon_rect("jeep", 22, Color(0.76, 0.96, 0.42))
+	sc_hb.add_child(_ico_vehicle)
+
+	var num_box := HBoxContainer.new()
+	num_box.add_theme_constant_override("separation", 4)
+	num_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	sc_hb.add_child(num_box)
+
+	_lbl_speed_num = Label.new()
+	_lbl_speed_num.add_theme_font_size_override("font_size", 22)
+	_lbl_speed_num.add_theme_color_override("font_color", Color(0.96, 0.99, 1.0))
+	_lbl_speed_num.text = "00"
+	_lbl_speed_num.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	num_box.add_child(_lbl_speed_num)
+
+	_lbl_speed_unit = Label.new()
+	_lbl_speed_unit.vertical_alignment = VERTICAL_ALIGNMENT_BOTTOM
+	_lbl_speed_unit.add_theme_font_size_override("font_size", 10)
+	_lbl_speed_unit.add_theme_color_override("font_color", Color(0.56, 0.88, 0.98))
+	_lbl_speed_unit.text = "KM/H"
+	_lbl_speed_unit.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	num_box.add_child(_lbl_speed_unit)
+
+	var badge_p := PanelContainer.new()
+	badge_p.add_theme_stylebox_override("panel", _style_badge)
+	badge_p.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	sc_hb.add_child(badge_p)
+
+	_lbl_badge = Label.new()
+	_lbl_badge.add_theme_font_size_override("font_size", 12)
+	_lbl_badge.add_theme_color_override("font_color", Color(1.0, 0.90, 0.42))
+	_lbl_badge.text = "P"
+	_lbl_badge.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	badge_p.add_child(_lbl_badge)
+
+	_lbl_subinfo = Label.new()
+	_lbl_subinfo.add_theme_font_size_override("font_size", 11)
+	_lbl_subinfo.add_theme_color_override("font_color", Color(0.76, 0.92, 0.98))
+	_lbl_subinfo.text = "UAZ-469"
+	_lbl_subinfo.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	sc_hb.add_child(_lbl_subinfo)
+
+	# 2. Top-Center Scrolling Heading Tape (HDG + GPS bearing)
+	_heading_tape = TacticalHUDWidgets.HeadingTapeControl.new()
+	_heading_tape.name = "HeadingTape"
+	_heading_tape.accent_color = Color(0.38, 0.90, 1.0)
+	_heading_tape.anchor_left = 0.5
+	_heading_tape.anchor_right = 0.5
+	_heading_tape.offset_left = -132.0
+	_heading_tape.offset_top = 0.0
+	_heading_tape.offset_right = 132.0
+	_heading_tape.offset_bottom = 38.0
+	_safe_root.add_child(_heading_tape)
+
+	# 3. Top-Right Compact Controls (44x44+ pt)
 	var tr := HBoxContainer.new()
+	tr.name = "TopRightBar"
 	tr.anchor_left = 1.0
 	tr.anchor_right = 1.0
-	tr.offset_left = -330.0
-	tr.offset_bottom = 48.0
+	tr.offset_left = -336.0
+	tr.offset_bottom = 46.0
 	tr.alignment = BoxContainer.ALIGNMENT_END
 	tr.add_theme_constant_override("separation", 6)
 	tr.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_safe_root.add_child(tr)
 
-	var b_tab := _make_btn("Tablet", Vector2(92, 44), _style_btn, Color(0.95, 0.99, 1.0), "tablet", Color(0.45, 0.92, 1.0))
+	var b_tab := _make_btn("Tablet", Vector2(88, 44), _style_btn, Color(0.95, 0.99, 1.0), "tablet", Color(0.45, 0.92, 1.0))
 	b_tab.pressed.connect(func() -> void: tablet_requested.emit(0))
 	tr.add_child(b_tab)
 
@@ -104,60 +173,104 @@ func _build_ui() -> void:
 	b_cam_ph.pressed.connect(func() -> void: photo_mode_requested.emit())
 	tr.add_child(b_cam_ph)
 
-	var b_cam := _make_btn("Cam", Vector2(78, 44), _style_btn, Color(0.95, 0.99, 1.0), "eye", Color.WHITE)
+	var b_cam := _make_btn("Camera", Vector2(86, 44), _style_btn, Color(0.95, 0.99, 1.0), "eye", Color.WHITE)
 	b_cam.pressed.connect(func() -> void: camera_toggle_pressed.emit())
 	tr.add_child(b_cam)
 
-	var b_exit := _make_btn("Xuống [E]", Vector2(102, 44), _style_exit, Color(1.0, 0.94, 0.92), "exit", Color(1.0, 0.82, 0.78))
+	var b_exit := _make_btn("Xuống", Vector2(86, 44), _style_exit, Color(1.0, 0.94, 0.92), "exit", Color(1.0, 0.82, 0.78))
 	b_exit.pressed.connect(func() -> void: exit_vehicle_pressed.emit())
 	tr.add_child(b_exit)
 
-	# Bottom-Center Action Strip (Horn/Lights/Tour/DK1)
+	# 4. Bottom-Center Adaptive Action Strip (Đèn / Còi / Tài Xế Hùng / Về Bến / Bay Ngắm Đảo / DK1)
 	_action_bar = HBoxContainer.new()
+	_action_bar.name = "BottomActionBar"
 	_action_bar.anchor_left = 0.5
 	_action_bar.anchor_top = 1.0
 	_action_bar.anchor_right = 0.5
 	_action_bar.anchor_bottom = 1.0
-	_action_bar.offset_left = -320.0
-	_action_bar.offset_top = -62.0
-	_action_bar.offset_right = 320.0
-	_action_bar.offset_bottom = -10.0
+	_action_bar.offset_left = -310.0
+	_action_bar.offset_top = -58.0
+	_action_bar.offset_right = 310.0
+	_action_bar.offset_bottom = -8.0
 	_action_bar.alignment = BoxContainer.ALIGNMENT_CENTER
-	_action_bar.add_theme_constant_override("separation", 8)
+	_action_bar.add_theme_constant_override("separation", 7)
 	_action_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_safe_root.add_child(_action_bar)
 
+	# 5. Bottom-Right Touch Pedals (Phanh + Ga, shown ONLY for Jeep & CQ-01)
+	_pedal_bar = HBoxContainer.new()
+	_pedal_bar.name = "TouchPedalBar"
+	_pedal_bar.anchor_left = 1.0
+	_pedal_bar.anchor_top = 1.0
+	_pedal_bar.anchor_right = 1.0
+	_pedal_bar.anchor_bottom = 1.0
+	_pedal_bar.offset_left = -152.0
+	_pedal_bar.offset_top = -64.0
+	_pedal_bar.offset_right = 0.0
+	_pedal_bar.offset_bottom = -6.0
+	_pedal_bar.alignment = BoxContainer.ALIGNMENT_END
+	_pedal_bar.add_theme_constant_override("separation", 8)
+	_pedal_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_safe_root.add_child(_pedal_bar)
+
+	_btn_brake_pedal = _make_btn("Phanh", Vector2(70, 52), _style_pedal_brake, Color(1.0, 0.92, 0.90), "arrow_down", Color(1.0, 0.72, 0.66))
+	_btn_brake_pedal.button_down.connect(func() -> void: _set_pedal_state(_gas_held, true))
+	_btn_brake_pedal.button_up.connect(func() -> void: _set_pedal_state(_gas_held, false))
+	_pedal_bar.add_child(_btn_brake_pedal)
+
+	_btn_gas_pedal = _make_btn("Ga", Vector2(70, 52), _style_pedal_gas, Color(0.92, 1.0, 0.96), "arrow_up", Color(0.46, 0.98, 0.74))
+	_btn_gas_pedal.button_down.connect(func() -> void: _set_pedal_state(true, _brake_held))
+	_btn_gas_pedal.button_up.connect(func() -> void: _set_pedal_state(false, _brake_held))
+	_pedal_bar.add_child(_btn_gas_pedal)
+
+
+func _set_pedal_state(gas_on: bool, brake_on: bool) -> void:
+	_gas_held = gas_on
+	_brake_held = brake_on
+	if _active_vehicle != null and is_instance_valid(_active_vehicle) and _active_vehicle.has_method("set_touch_pedal"):
+		_active_vehicle.call("set_touch_pedal", 1.0 if _gas_held else 0.0, 1.0 if _brake_held else 0.0)
+
 
 func _make_btn(lbl: String, min_sz: Vector2, style: StyleBox, col: Color = Color(0.95, 0.99, 1.0), icon_id: String = "", icon_tint: Color = Color.WHITE) -> Button:
-	var b := Button.new()
-	b.focus_mode = Control.FOCUS_NONE
-	b.text = lbl
-	b.custom_minimum_size = min_sz
-	b.add_theme_font_size_override("font_size", 13)
-	b.add_theme_color_override("font_color", col)
-	b.add_theme_stylebox_override("normal", style)
-	b.add_theme_stylebox_override("hover", style)
-	b.add_theme_stylebox_override("pressed", _style_pressed)
-	if not icon_id.is_empty():
-		UIIcons.apply_button_icon(b, icon_id, 18 if not lbl.is_empty() else 20, icon_tint)
-	b.pressed.connect(func() -> void:
-		if AudioManager != null and AudioManager.has_method("play_ui_click"):
-			AudioManager.call("play_ui_click")
-	)
-	return b
+	return TacticalHUDWidgets.make_naval_btn(lbl, min_sz, style, _style_pressed, col, icon_id, icon_tint, 12)
 
 
 func show_for_vehicle(vehicle: Node, actions: Array[Dictionary]) -> void:
 	_active_vehicle = vehicle
+	_gas_held = false
+	_brake_held = false
 	visible = (vehicle != null)
+	_detect_vehicle_kind()
 	set_actions(actions)
 	_refresh_telemetry()
 
 
 func hide_hud() -> void:
+	if _active_vehicle != null and is_instance_valid(_active_vehicle) and _active_vehicle.has_method("set_touch_pedal"):
+		_active_vehicle.call("set_touch_pedal", 0.0, 0.0)
+	_gas_held = false
+	_brake_held = false
 	_active_vehicle = null
 	visible = false
 	set_actions([])
+
+
+func _detect_vehicle_kind() -> void:
+	_vehicle_kind = "jeep"
+	if _active_vehicle is CQBoat:
+		_vehicle_kind = "cq"
+	elif _active_vehicle is HelicopterEC225:
+		_vehicle_kind = "heli"
+	if _ico_vehicle != null:
+		match _vehicle_kind:
+			"cq":
+				_ico_vehicle.texture = UIIcons.get_icon("boat", Color(0.38, 0.96, 0.72))
+			"heli":
+				_ico_vehicle.texture = UIIcons.get_icon("helicopter", Color(1.0, 0.80, 0.34))
+			_:
+				_ico_vehicle.texture = UIIcons.get_icon("jeep", Color(0.76, 0.96, 0.42))
+	if _pedal_bar != null:
+		_pedal_bar.visible = (_vehicle_kind == "jeep" or _vehicle_kind == "cq")
 
 
 func set_actions(actions: Array[Dictionary]) -> void:
@@ -172,10 +285,18 @@ func set_actions(actions: Array[Dictionary]) -> void:
 		if aid.is_empty() or aid == "cam":
 			continue
 		var ico := _action_id_to_icon(aid)
-		var btn := _make_btn(str(a.get("label", aid)), Vector2(108, 46), _style_btn, Color(0.95, 0.99, 1.0), ico, Color(0.68, 0.94, 1.0))
+		var st := _style_gold if (aid == "heli_fly_dk1" or aid == "dock") else _style_btn
+		var btn := _make_btn(str(a.get("label", aid)), Vector2(104, 46), st, Color(0.95, 0.99, 1.0), ico, Color(0.68, 0.94, 1.0))
 		btn.pressed.connect(func() -> void: vehicle_action_pressed.emit(aid))
 		_action_bar.add_child(btn)
 		_action_buttons.append(btn)
+
+	# For CommanderJeep: add quick "Tài Xế Hùng" button so Commander can seamlessly hand wheel to Orderly!
+	if _vehicle_kind == "jeep" and _active_vehicle != null:
+		var b_chauf := _make_btn("Tài Xế Hùng", Vector2(118, 46), _style_gold, Color(1.0, 0.95, 0.68), "soldier", Color(1.0, 0.88, 0.42))
+		b_chauf.pressed.connect(func() -> void: chauffeur_switch_requested.emit())
+		_action_bar.add_child(b_chauf)
+		_action_buttons.append(b_chauf)
 
 
 func _action_id_to_icon(aid: String) -> String:
@@ -202,35 +323,72 @@ func _process(delta: float) -> void:
 	if not visible or _active_vehicle == null:
 		return
 	_update_timer += delta
-	if _update_timer >= 0.15:
+	if _update_timer >= 0.08:
 		_update_timer = 0.0
 		_refresh_telemetry()
 
 
 func _refresh_telemetry() -> void:
-	if _lbl_telemetry == null or _active_vehicle == null or not is_instance_valid(_active_vehicle):
+	if _active_vehicle == null or not is_instance_valid(_active_vehicle):
 		return
-	if _active_vehicle.has_method("get_hud_telemetry"):
-		_lbl_telemetry.text = str(_active_vehicle.call("get_hud_telemetry"))
+	var vpos := (_active_vehicle as Node3D).global_position if _active_vehicle is Node3D else Vector3.ZERO
+	var hdg_deg := 0.0
+
+	if _vehicle_kind == "jeep" and _active_vehicle is RigidBody3D:
+		var rb := _active_vehicle as RigidBody3D
+		var fwd := rb.global_transform.basis.z
+		var fwd_mps := rb.linear_velocity.dot(fwd)
+		var kmh := absf(fwd_mps) * 3.6
+		hdg_deg = fposmod(rad_to_deg(atan2(fwd.x, -fwd.z)), 360.0)
+		var gear := "P"
+		if kmh < 0.8:
+			gear = "P" if _brake_held else "N"
+		elif fwd_mps < -0.5:
+			gear = "R"
+		else:
+			gear = "D"
+		if _lbl_speed_num != null:
+			_lbl_speed_num.text = "%02d" % int(round(kmh))
+		if _lbl_speed_unit != null:
+			_lbl_speed_unit.text = "KM/H"
+		if _lbl_badge != null:
+			_lbl_badge.text = gear
+		if _lbl_subinfo != null:
+			_lbl_subinfo.text = "UAZ-469"
+	elif _vehicle_kind == "cq":
+		var spd_mps: float = absf(float(_active_vehicle.get("_speed_mps")))
+		var kts := spd_mps * 1.94384
+		var yaw_v: float = float(_active_vehicle.get("_yaw"))
+		var fwd2 := Vector2(-sin(yaw_v), -cos(yaw_v))
+		hdg_deg = fposmod(rad_to_deg(atan2(fwd2.x, -fwd2.y)), 360.0)
+		var is_dock := bool(_active_vehicle.get("_auto_docking"))
+		if _lbl_speed_num != null:
+			_lbl_speed_num.text = "%.1f" % kts
+		if _lbl_speed_unit != null:
+			_lbl_speed_unit.text = "KT"
+		if _lbl_badge != null:
+			_lbl_badge.text = "AUTO" if is_dock else "RIB"
+		if _lbl_subinfo != null:
+			_lbl_subinfo.text = "Xuồng CQ-01"
+	elif _vehicle_kind == "heli":
+		var spd_mps: float = float(_active_vehicle.get("_cur_speed_mps"))
+		var kts := int(round(spd_mps * 1.94384))
+		var alt_m := int(round(maxf(vpos.y - 2.66, 0.0)))
+		var yaw_v: float = float(_active_vehicle.get("_cur_yaw"))
+		var fwd2 := Vector2(-sin(yaw_v), -cos(yaw_v))
+		hdg_deg = fposmod(rad_to_deg(atan2(fwd2.x, -fwd2.y)), 360.0)
+		if _lbl_speed_num != null:
+			_lbl_speed_num.text = "%d" % kts
+		if _lbl_speed_unit != null:
+			_lbl_speed_unit.text = "KT"
+		if _lbl_badge != null:
+			_lbl_badge.text = "ALT %dm" % alt_m
+		if _lbl_subinfo != null:
+			_lbl_subinfo.text = str(_active_vehicle.call("get_status_label")) if _active_vehicle.has_method("get_status_label") else "EC-225"
+
+	if _heading_tape != null:
+		_heading_tape.set_heading_and_gps(hdg_deg, vpos)
 
 
 func _apply_safe_area() -> void:
-	var vp_size := get_viewport().get_visible_rect().size
-	if vp_size.x <= 0.0 or vp_size.y <= 0.0 or _safe_root == null:
-		return
-	var pad := 12.0
-	var il := pad; var it := pad; var ir := pad; var ib := pad
-	if OS.has_feature("mobile"):
-		var ss := Vector2(DisplayServer.screen_get_size())
-		var safe := DisplayServer.get_display_safe_area()
-		if ss.x > 0.0 and ss.y > 0.0 and safe.size.x > 0 and safe.size.y > 0:
-			var sx := vp_size.x / ss.x
-			var sy := vp_size.y / ss.y
-			il += clampf(float(safe.position.x) * sx, 0.0, vp_size.x * 0.22)
-			it += clampf(float(safe.position.y) * sy, 0.0, vp_size.y * 0.22)
-			ir += clampf((ss.x - float(safe.end.x)) * sx, 0.0, vp_size.x * 0.22)
-			ib += clampf((ss.y - float(safe.end.y)) * sy, 0.0, vp_size.y * 0.22)
-	_safe_root.offset_left = il
-	_safe_root.offset_top = it
-	_safe_root.offset_right = -ir
-	_safe_root.offset_bottom = -ib
+	TacticalHUDWidgets.apply_ios_safe_area(_safe_root, get_viewport(), 12.0)

@@ -208,6 +208,7 @@ var _lbl_pill_stam: Label = null
 var _lbl_pill_prest: Label = null
 var _lbl_pill_morale: Label = null
 var _pill_gps_box: HBoxContainer = null
+var _pill_swim_box: HBoxContainer = null
 var _ico_pill_gps: TextureRect = null
 var _lbl_pill_gps: Label = null
 var _last_pill_weather_id: String = ""
@@ -472,6 +473,27 @@ func _build_ui_tree() -> void:
 	_pill_gps_box.visible = false
 	_pill_gps_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	pill_row.add_child(_pill_gps_box)
+
+	_pill_swim_box = HBoxContainer.new()
+	_pill_swim_box.name = "SwimBadgeBox"
+	_pill_swim_box.add_theme_constant_override("separation", 4)
+	_pill_swim_box.visible = false
+	_pill_swim_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	pill_row.add_child(_pill_swim_box)
+
+	var swim_dot := Label.new()
+	swim_dot.text = "·"
+	swim_dot.add_theme_font_size_override("font_size", 13)
+	swim_dot.add_theme_color_override("font_color", Color(0.38, 0.96, 1.0))
+	swim_dot.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_pill_swim_box.add_child(swim_dot)
+	_pill_swim_box.add_child(UIIcons.make_icon_rect("swim", 15, Color(0.38, 0.96, 1.0)))
+	var swim_lbl := Label.new()
+	swim_lbl.text = "Đang bơi"
+	swim_lbl.add_theme_font_size_override("font_size", 13)
+	swim_lbl.add_theme_color_override("font_color", Color(0.46, 0.98, 1.0))
+	swim_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_pill_swim_box.add_child(swim_lbl)
 
 	var gps_dot := Label.new()
 	gps_dot.text = "·"
@@ -773,23 +795,23 @@ func _build_chauffeur_overlay() -> void:
 	_btn_chauf_exit.pressed.connect(func() -> void: chauffeur_exit_pressed.emit())
 	_chauffeur_top_right.add_child(_btn_chauf_exit)
 
-	# Bottom-Center 6-Destination Quick Picker Bar (compact -> zero overlap on 16:9 & 19.5:9!)
+	# Bottom-Center 8-Destination Quick Picker Bar (compact -> zero overlap on 16:9 & 19.5:9!)
 	_chauffeur_dest_bar = PanelContainer.new()
 	_chauffeur_dest_bar.name = "ChauffeurDestBar"
 	_chauffeur_dest_bar.anchor_left = 0.5
 	_chauffeur_dest_bar.anchor_top = 1.0
 	_chauffeur_dest_bar.anchor_right = 0.5
 	_chauffeur_dest_bar.anchor_bottom = 1.0
-	_chauffeur_dest_bar.offset_left = -330.0
+	_chauffeur_dest_bar.offset_left = -410.0
 	_chauffeur_dest_bar.offset_top = -64.0
-	_chauffeur_dest_bar.offset_right = 330.0
+	_chauffeur_dest_bar.offset_right = 410.0
 	_chauffeur_dest_bar.offset_bottom = -6.0
 	_chauffeur_dest_bar.add_theme_stylebox_override("panel", _style_pill)
 	_chauffeur_layer.add_child(_chauffeur_dest_bar)
 
 	var dest_row := HBoxContainer.new()
 	dest_row.alignment = BoxContainer.ALIGNMENT_CENTER
-	dest_row.add_theme_constant_override("separation", 5)
+	dest_row.add_theme_constant_override("separation", 4)
 	_chauffeur_dest_bar.add_child(dest_row)
 
 	_chauffeur_dest_btns.clear()
@@ -797,16 +819,18 @@ func _build_chauffeur_overlay() -> void:
 		["Nhà Riêng", "home"],
 		["Đài CH", "hq"],
 		["Sân Bay", "plane"],
+		["Chợ Đảo", "market"],
 		["Thị Trấn", "clinic"],
-		["Cầu Cảng", "anchor"],
+		["Quân Cảng", "anchor"],
+		["Cảng Khách", "port"],
 		["Âu Tàu", "fish"],
 	]
 	for i in range(dest_defs.size()):
 		var idx := i
-		var b := _make_btn(str(dest_defs[i][0]), Vector2(84, 44), _style_btn, Color(0.95, 0.99, 1.0), str(dest_defs[i][1]), Color(0.75, 0.95, 1.0))
+		var b := _make_btn(str(dest_defs[i][0]), Vector2(82, 44), _style_btn, Color(0.95, 0.99, 1.0), str(dest_defs[i][1]), Color(0.75, 0.95, 1.0))
 		b.name = "BtnChauffeurDest_%d" % i
 		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		b.add_theme_font_size_override("font_size", 12)
+		b.add_theme_font_size_override("font_size", 11)
 		b.pressed.connect(func() -> void: chauffeur_dest_selected.emit(idx))
 		dest_row.add_child(b)
 		_chauffeur_dest_btns.append(b)
@@ -1183,6 +1207,11 @@ func set_camera_mode_label(is_tpp: bool) -> void:
 		UIIcons.apply_button_icon(_btn_view, "eye", 20, Color(1.0, 0.88, 0.42) if is_tpp else Color(0.62, 0.94, 1.0))
 
 
+func set_swimming_indicator(active: bool) -> void:
+	if _pill_swim_box != null:
+		_pill_swim_box.visible = active
+
+
 func set_interact_prompt(prompt_text: String, show_button: bool) -> void:
 	if _btn_interact == null:
 		return
@@ -1199,6 +1228,8 @@ func set_chauffeur_board_prompt(prompt_text: String, show_button: bool) -> void:
 	_btn_chauffeur_board.visible = show_button and not prompt_text.is_empty()
 	if _btn_chauffeur_board.visible:
 		_btn_chauffeur_board.text = prompt_text
+		var ico := "submarine" if prompt_text.contains("Kilo") else "soldier"
+		UIIcons.apply_button_icon(_btn_chauffeur_board, ico, 18, Color(1.0, 0.90, 0.44))
 	_sync_subtitle_bar_layout()
 
 

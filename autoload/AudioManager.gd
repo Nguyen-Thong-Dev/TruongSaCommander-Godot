@@ -79,6 +79,7 @@ var _wav_ui_click: AudioStreamWAV = null
 var _wav_vls_launch: AudioStreamWAV = null
 var _wav_torp_launch: AudioStreamWAV = null
 var _wav_volleyball_hit: AudioStreamWAV = null
+var _wav_curb_bump: AudioStreamWAV = null
 
 # Live 3D spatial sources attached to world vehicles/aircraft
 var _jeep_ref: Node = null
@@ -178,6 +179,7 @@ func _exit_tree() -> void:
 	_wav_vls_launch = null
 	_wav_torp_launch = null
 	_wav_volleyball_hit = null
+	_wav_curb_bump = null
 
 
 func _build_audio_players() -> void:
@@ -278,6 +280,7 @@ func _synthesize_all_streams() -> void:
 	_wav_step_wood = _gen_footstep_wav("wood")
 	_wav_door_open = _gen_door_wav(true)
 	_wav_door_close = _gen_door_wav(false)
+	_wav_curb_bump = _gen_curb_bump_wav()
 	_wav_ui_click = _gen_ui_click_wav()
 	_wav_vls_launch = _gen_vls_launch_wav(1.35)
 	_wav_torp_launch = _gen_torpedo_launch_wav(0.95)
@@ -721,6 +724,13 @@ func play_vls_launch() -> void:
 
 func play_torpedo_launch() -> void:
 	_play_cue(_wav_torp_launch, -5.5, true)
+
+
+func play_curb_bump(intensity: float = 1.0) -> void:
+	if _wav_curb_bump == null or _is_headless:
+		return
+	var gain_db := lerpf(-17.0, -9.5, clampf(intensity, 0.0, 1.0))
+	_play_cue(_wav_curb_bump, gain_db, true, _step_rng.randf_range(0.92, 1.08))
 
 
 func play_volleyball_hit(world_pos: Vector3 = Vector3.ZERO) -> void:
@@ -1559,4 +1569,26 @@ func _gen_volleyball_hit_wav() -> AudioStreamWAV:
 		phase += TAU * lerpf(210.0, 118.0, clampf(t / 0.09, 0.0, 1.0)) * dt
 		var drum := (sin(phase) * 0.68 + sin(phase * 1.92) * 0.22) * minf(t / 0.004, 1.0) * exp(-t * 24.0)
 		out[i] = clampf((slap + drum) * 0.80, -0.88, 0.88)
+	return _pack_pcm_wav(out, false)
+
+
+func _gen_curb_bump_wav() -> AudioStreamWAV:
+	# Damped off-road rubber tire curb-step thump + chassis suspension bounce (0.15s)
+	var dur := 0.15
+	var n := int(dur * SAMPLE_RATE)
+	var out := PackedFloat32Array()
+	out.resize(n)
+	var lp := 0.0
+	var phase := 0.0
+	var dt := 1.0 / float(SAMPLE_RATE)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 77301
+	for i in range(n):
+		var t := float(i) * dt
+		var w := rng.randf_range(-1.0, 1.0)
+		lp += (w - lp) * 0.22
+		var gravel := lp * exp(-t * 52.0) * 0.34
+		phase += TAU * lerpf(112.0, 56.0, clampf(t / 0.10, 0.0, 1.0)) * dt
+		var thump := sin(phase) * minf(t / 0.005, 1.0) * exp(-t * 22.0) * 0.78
+		out[i] = clampf((gravel + thump) * 0.85, -0.88, 0.88)
 	return _pack_pcm_wav(out, false)

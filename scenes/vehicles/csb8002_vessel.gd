@@ -104,6 +104,7 @@ var _has_cleared_berth: bool = false
 var _buoyancy_blend: float = 0.0
 var _yaw: float = BERTH_YAW
 var _speed_mps: float = 0.0
+var _prev_speed_mps: float = 0.0
 var _rudder: float = 0.0
 var _pitch_rad: float = 0.0
 var _roll_rad: float = 0.0
@@ -1125,6 +1126,9 @@ func _step_manual_dynamics(dt: float, throttle: float, steer_in: float) -> void:
 		target_spd = throttle * MAX_FORWARD_MPS
 	elif throttle < -0.02:
 		target_spd = throttle * MAX_REVERSE_MPS
+	# Authentic hydrodynamic rudder drag (~12% speed loss during hard turns!)
+	var turn_drag := 1.0 - absf(_rudder) * 0.12
+	target_spd *= turn_drag
 
 	# Dignified 2,400-ton Coast Guard cutter acceleration & hydrodynamic drag
 	var accel := 2.45 if absf(target_spd) > absf(_speed_mps) else 1.85
@@ -1168,6 +1172,7 @@ func _sync_transform_and_wake(dt: float) -> void:
 		_yaw = BERTH_YAW
 		_pitch_rad = 0.0
 		_roll_rad = 0.0
+		_prev_speed_mps = 0.0
 		_heave_vel = 0.0
 		_pitch_vel = 0.0
 		_roll_vel = 0.0
@@ -1191,15 +1196,20 @@ func _sync_transform_and_wake(dt: float) -> void:
 		var wave_pitch := clampf(b4.y * 0.62 * _buoyancy_blend, -0.095, 0.095)
 		var wave_roll := clampf(b4.z * 0.52 * _buoyancy_blend, -0.11, 0.11)
 		var fwd_norm := clampf(_speed_mps / MAX_FORWARD_MPS, -0.35, 1.0)
-		var turn_heel := -_rudder * fwd_norm * 0.075
+		# Authentic surface displacement-hull OUTWARD heel:
+		# Turning right (_rudder > 0, -yaw) heels outward to port (+rotation.z, ~6.6 deg max!)
+		var turn_heel := _rudder * fwd_norm * 0.115
 		var bow_lift := clampf(fwd_norm * 0.018, 0.0, 0.02)
+		var accel_mps2 := (_speed_mps - _prev_speed_mps) / maxf(dt, 0.008)
+		_prev_speed_mps = _speed_mps
+		var pitch_accel := clampf(accel_mps2 * 0.0045, -0.025, 0.032)
 
-		var target_pitch := wave_pitch + bow_lift
+		var target_pitch := wave_pitch + bow_lift + pitch_accel
 		var target_roll := wave_roll + turn_heel
 		_pitch_vel += ((target_pitch - _pitch_rad) * 8.5 - _pitch_vel * 5.0) * dt
 		_roll_vel += ((target_roll - _roll_rad) * 8.5 - _roll_vel * 5.0) * dt
-		_pitch_rad = clampf(_pitch_rad + _pitch_vel * dt, -0.14, 0.14)
-		_roll_rad = clampf(_roll_rad + _roll_vel * dt, -0.15, 0.15)
+		_pitch_rad = clampf(_pitch_rad + _pitch_vel * dt, -0.16, 0.16)
+		_roll_rad = clampf(_roll_rad + _roll_vel * dt, -0.18, 0.18)
 
 		rotation_order = EULER_ORDER_YXZ
 		rotation = Vector3(_pitch_rad, _yaw, _roll_rad)
@@ -2389,6 +2399,7 @@ func get_vessel_telemetry_dict() -> Dictionary:
 		"speed_mps": _speed_mps,
 		"heading": hdg,
 		"rudder": _rudder,
+		"heel_deg": rad_to_deg(_roll_rad),
 		"throttle": _throttle_override if _use_throttle_override else clampf(_speed_mps / MAX_FORWARD_MPS, -1.0, 1.0),
 		"moored": _is_moored_at_berth,
 		"cam_mode": _cam_mode,

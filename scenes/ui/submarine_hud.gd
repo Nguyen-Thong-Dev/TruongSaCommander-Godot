@@ -1,13 +1,14 @@
 extends CanvasLayer
 class_name SubmarineHUD
 
-## Dedicated Tàu Ngầm Kilo 636 · HQ-182 Hà Nội Bridge HUD (`SubmarineHUD.tscn`):
+## V5.0 Wave 2 — Modern Naval Glass Bridge HUD for Tàu Ngầm Kilo 636 · HQ-182 Hà Nội
 ## Strictly visible ONLY when Commander directly pilots Kilo 636 · HQ-182 Hà Nội!
 ## Features:
-## - Throttle Ladder (Cần ga), Rudder gauge (Bánh lái), Depth Preset & Step Controls (Độ sâu 0..360m)
-## - Live Active Sonar PPI (128x128) detecting Island, DK1, HQ-561, CSB 8002, Blue Whale Song & Abyss Wreck!
-## - Tactical Weapons & Sensors: Sonar Ping, Periscope, Klub-S, Torpedo, Deep-Sea Floodlight
-## - Prominent `Giao Thuyền Phó` button handing control to AI XO on patrol + `Hải Đồ`!
+## - HeadingTapeControl (top-center compass + GPS), EOTThrottleSlider (left FLANK..ASTERN),
+##   RudderArcGauge (bottom -35..+35 deg + outward/inward HEEL deg)
+## - Crisp Active Sonar PPI (Island, DK1, HQ-561, CSB 8002, Blue Whale, Abyss Wreck)
+## - Compact Depth Scale + 5 Depth Presets (0m Nổi / -14m Tiềm Vọng / -45m Tuần Tra / -120m Sâu / -250m Rãnh Biển)
+## - Tactical Weapons & Sensors bar (100% vector UIIcons, zero emojis, <14% footprint)
 
 signal submarine_action_pressed(action_id: String)
 signal throttle_selected(throttle_norm: float)
@@ -19,36 +20,44 @@ signal exit_submarine_pressed
 
 class SubSonarPPI extends Control:
 	var sub_pos: Vector2 = Vector2(68.0, 16.5)
-	var sub_yaw: float = 0.0
+	var sub_heading_deg: float = 270.0
 	var sweep_ang: float = 0.0
+
+	func _init() -> void:
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
 
 	func _draw() -> void:
 		var r := minf(size.x, size.y) * 0.5 - 3.0
 		var c := size * 0.5
+		if r < 14.0:
+			return
 		var range_m := 2600.0
 		var sc := r / range_m
 
-		draw_circle(c, r, Color(0.01, 0.09, 0.11, 0.88))
+		draw_circle(c, r, Color(0.01, 0.08, 0.11, 0.88))
 		for k in [0.33, 0.66, 1.0]:
-			draw_arc(c, r * k, 0.0, TAU, 36, Color(0.14, 0.78, 0.56, 0.34), 1.0, true)
-		draw_line(c - Vector2(r, 0), c + Vector2(r, 0), Color(0.14, 0.78, 0.56, 0.25), 1.0)
-		draw_line(c - Vector2(0, r), c + Vector2(0, r), Color(0.14, 0.78, 0.56, 0.25), 1.0)
+			draw_arc(c, r * k, 0.0, TAU, 36, Color(0.14, 0.80, 0.62, 0.34), 1.0, true)
+		draw_line(c - Vector2(r, 0.0), c + Vector2(r, 0.0), Color(0.14, 0.80, 0.62, 0.24), 1.0)
+		draw_line(c - Vector2(0.0, r), c + Vector2(0.0, r), Color(0.14, 0.80, 0.62, 0.24), 1.0)
 
-		# Rotating sweep beam
+		# Rotating active sonar sweep beam
 		var sw := Vector2(cos(sweep_ang), sin(sweep_ang)) * r
-		draw_line(c, c + sw, Color(0.32, 1.0, 0.72, 0.90), 2.0, true)
+		draw_line(c, c + sw, Color(0.32, 1.0, 0.74, 0.90), 2.0, true)
 
-		# Contacts: Truong Sa Island, DK1/15, Blue Whale, Abyssal Wreck, HQ-561 & CSB 8002
-		var snap := IslandCommandManager.get_fleet_snapshot()
+		# Live Contacts: Truong Sa Island, DK1/15, Blue Whale, Abyssal Wreck, HQ-561 & CSB 8002
+		var snap := IslandCommandManager.get_fleet_snapshot() if IslandCommandManager != null else {}
 		var csb_pos_v: Variant = snap.get("csb8002_pos", Vector2(236.5, 58.0))
 		var csb_pos: Vector2 = csb_pos_v as Vector2 if csb_pos_v is Vector2 else Vector2(236.5, 58.0)
+		var hq561_v: Variant = snap.get("hq561_pos", Vector2(-66.0, 760.0))
+		var hq561_pos: Vector2 = hq561_v as Vector2 if hq561_v is Vector2 else Vector2(-66.0, 760.0)
+		var whale_p: Vector2 = Vector2(GameState.whale_world_pos.x, GameState.whale_world_pos.z) if GameState != null else Vector2(650.0, 420.0)
 		var contacts := [
-			{"p": Vector2(0.0, -240.0), "col": Color(0.32, 0.96, 0.52), "rad": 4.2, "lbl": ""}, # Island
-			{"p": Vector2(1555.0, 1315.0), "col": Color(1.0, 0.84, 0.24), "rad": 3.5, "lbl": ""}, # DK1
-			{"p": Vector2(GameState.whale_world_pos.x, GameState.whale_world_pos.z), "col": Color(0.45, 0.88, 1.0), "rad": 3.2, "lbl": ""}, # Whale
-			{"p": Vector2(2260.0, -2500.0), "col": Color(0.95, 0.42, 0.95), "rad": 3.5, "lbl": ""}, # Abyss Wreck
-			{"p": snap.get("hq561_pos", Vector2(-66.0, 760.0)), "col": Color(1.0, 0.78, 0.42), "rad": 3.0, "lbl": ""}, # HQ-561
-			{"p": csb_pos, "col": Color(1.0, 0.56, 0.22), "rad": 3.6, "lbl": "CSB 8002"}, # CSB 8002 · DN-2000
+			{"p": Vector2(0.0, -240.0), "col": Color(0.32, 0.96, 0.52), "rad": 4.0, "lbl": "TS"},
+			{"p": Vector2(1555.0, 1315.0), "col": Color(1.0, 0.84, 0.24), "rad": 3.4, "lbl": "DK1"},
+			{"p": whale_p, "col": Color(0.45, 0.88, 1.0), "rad": 3.0, "lbl": ""},
+			{"p": Vector2(2260.0, -2500.0), "col": Color(0.95, 0.44, 0.95), "rad": 3.4, "lbl": "250m"},
+			{"p": hq561_pos, "col": Color(1.0, 0.78, 0.42), "rad": 3.2, "lbl": "HQ-561"},
+			{"p": csb_pos, "col": Color(1.0, 0.56, 0.22), "rad": 3.6, "lbl": "CSB8002"},
 		]
 		var font := ThemeDB.fallback_font
 		for ct in contacts:
@@ -59,26 +68,77 @@ class SubSonarPPI extends Control:
 				draw_circle(pt, float(ct["rad"]), ct["col"])
 				var lbl := str(ct.get("lbl", ""))
 				if not lbl.is_empty():
-					draw_arc(pt, float(ct["rad"]) + 1.8, 0.0, TAU, 16, Color(1.0, 0.92, 0.78, 0.88), 1.1, true)
+					if lbl == "CSB8002" or lbl == "HQ-561":
+						draw_arc(pt, float(ct["rad"]) + 1.6, 0.0, TAU, 16, Color(1.0, 0.92, 0.78, 0.82), 1.0, true)
 					if font != null:
-						var lx := clampf(pt.x + 5.0 if pt.x <= c.x + 12.0 else pt.x - 46.0, 6.0, size.x - 46.0)
-						var ly := clampf(pt.y + 3.0, 11.0, size.y - 6.0)
-						draw_string(font, Vector2(lx, ly), lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color(1.0, 0.88, 0.62, 0.96))
+						var lx := clampf(pt.x + 4.5 if pt.x <= c.x + 8.0 else pt.x - 42.0, 5.0, size.x - 42.0)
+						var ly := clampf(pt.y + 3.0, 10.0, size.y - 5.0)
+						draw_string(font, Vector2(lx, ly), lbl, HORIZONTAL_ALIGNMENT_LEFT, 44.0, 8, ct["col"])
 
-		# Center submarine marker
-		draw_circle(c, 3.5, Color(0.96, 1.0, 0.98))
-		draw_arc(c, r, 0.0, TAU, 44, Color(0.22, 0.92, 0.76, 0.88), 2.0, true)
+		# Own-ship heading vector & center dot
+		var h_rad := deg_to_rad(sub_heading_deg)
+		var h_dir := Vector2(sin(h_rad), -cos(h_rad))
+		draw_line(c, c + h_dir * 12.0, Color(0.42, 1.0, 0.86, 0.95), 1.8, true)
+		draw_circle(c, 3.2, Color(0.96, 1.0, 0.98))
+		draw_arc(c, r, 0.0, TAU, 44, Color(0.22, 0.92, 0.78, 0.86), 1.8, true)
+
+
+class DepthRulerBar extends Control:
+	var current_depth: float = 0.0
+	var target_depth: float = 0.0
+	var max_depth: float = 260.0
+
+	func _init() -> void:
+		custom_minimum_size = Vector2(148.0, 26.0)
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+
+	func set_depths(cur_d: float, tgt_d: float) -> void:
+		if absf(cur_d - current_depth) >= 0.25 or absf(tgt_d - target_depth) >= 0.25:
+			current_depth = cur_d
+			target_depth = tgt_d
+			queue_redraw()
+
+	func _draw() -> void:
+		var w := size.x
+		var h := size.y
+		var font := ThemeDB.fallback_font
+		draw_rect(Rect2(0.0, 0.0, w, h), TacticalHUDWidgets.GLASS_BG, true)
+		draw_rect(Rect2(0.0, 0.0, w, h), TacticalHUDWidgets.BORDER_TEAL, false, 1.0)
+
+		# Horizontal depth bar on bottom half
+		var bx := 6.0
+		var bw := w - 12.0
+		var by := h - 7.0
+		draw_rect(Rect2(bx, by, bw, 4.0), Color(0.02, 0.05, 0.09, 0.92), true)
+		var c_frac := clampf(current_depth / max_depth, 0.0, 1.0)
+		var t_frac := clampf(target_depth / max_depth, 0.0, 1.0)
+		var bar_col := Color(0.32, 0.94, 0.86) if current_depth < 140.0 else Color(0.86, 0.56, 1.0)
+		draw_rect(Rect2(bx, by, bw * c_frac, 4.0), bar_col, true)
+		var tx := bx + bw * t_frac
+		draw_line(Vector2(tx, by - 2.0), Vector2(tx, by + 5.0), Color(1.0, 0.86, 0.34, 0.96), 2.0)
+
+		if font != null:
+			var txt := "SÂU -%.0fm -> -%.0fm" % [current_depth, target_depth]
+			draw_string(font, Vector2(6.0, 13.0), txt, HORIZONTAL_ALIGNMENT_CENTER, w - 12.0, 10, Color(0.68, 0.98, 0.90))
 
 
 var _sub_ref: SSN189Submarine = null
 var _safe_root: Control = null
-var _lbl_bridge: Label = null
-var _lbl_rudder: Label = null
+var _lbl_speed: Label = null
+var _lbl_power: Label = null
+var _heading_tape: TacticalHUDWidgets.HeadingTapeControl = null
+var _eot_slider: TacticalHUDWidgets.EOTThrottleSlider = null
+var _rudder_gauge: TacticalHUDWidgets.RudderArcGauge = null
 var _sonar_ppi: SubSonarPPI = null
+var _depth_ruler: DepthRulerBar = null
+var _depth_preset_btns: Array[Dictionary] = []
+var _btn_periscope: Button = null
+var _btn_floodlight: Button = null
 var _update_timer: float = 0.0
 
-var _style_bridge: StyleBoxFlat = null
+var _style_glass: StyleBoxFlat = null
 var _style_btn: StyleBoxFlat = null
+var _style_active_teal: StyleBoxFlat = null
 var _style_gold: StyleBoxFlat = null
 var _style_danger: StyleBoxFlat = null
 var _style_pressed: StyleBoxFlat = null
@@ -94,40 +154,24 @@ func _ready() -> void:
 
 
 func _init_styles() -> void:
-	_style_bridge = StyleBoxFlat.new()
-	_style_bridge.bg_color = Color(0.02, 0.09, 0.15, 0.86)
-	_style_bridge.border_width_left = 1
-	_style_bridge.border_width_top = 1
-	_style_bridge.border_width_right = 1
-	_style_bridge.border_width_bottom = 1
-	_style_bridge.border_color = Color(0.24, 0.88, 0.78, 0.76)
-	_style_bridge.corner_radius_top_left = 16
-	_style_bridge.corner_radius_top_right = 16
-	_style_bridge.corner_radius_bottom_right = 16
-	_style_bridge.corner_radius_bottom_left = 16
-	_style_bridge.content_margin_left = 14.0
-	_style_bridge.content_margin_top = 7.0
-	_style_bridge.content_margin_right = 14.0
-	_style_bridge.content_margin_bottom = 7.0
-
-	_style_btn = _style_bridge.duplicate() as StyleBoxFlat
-	_style_btn.corner_radius_top_left = 12
-	_style_btn.corner_radius_top_right = 12
-	_style_btn.corner_radius_bottom_right = 12
-	_style_btn.corner_radius_bottom_left = 12
-	_style_btn.content_margin_left = 9.0
-	_style_btn.content_margin_right = 9.0
-
-	_style_gold = _style_btn.duplicate() as StyleBoxFlat
-	_style_gold.bg_color = Color(0.18, 0.14, 0.04, 0.90)
-	_style_gold.border_color = Color(0.98, 0.82, 0.30, 0.95)
-
-	_style_danger = _style_btn.duplicate() as StyleBoxFlat
-	_style_danger.bg_color = Color(0.32, 0.09, 0.11, 0.88)
-	_style_danger.border_color = Color(1.0, 0.50, 0.42, 0.92)
-
-	_style_pressed = _style_btn.duplicate() as StyleBoxFlat
-	_style_pressed.bg_color = Color(0.12, 0.44, 0.42, 0.96)
+	_style_glass = TacticalHUDWidgets.make_glass_style(
+		TacticalHUDWidgets.GLASS_BG, TacticalHUDWidgets.BORDER_TEAL, 14, 12.0, 6.0, 1
+	)
+	_style_btn = TacticalHUDWidgets.make_glass_style(
+		TacticalHUDWidgets.GLASS_BG, TacticalHUDWidgets.BORDER_TEAL, 11, 8.0, 5.0, 1
+	)
+	_style_active_teal = TacticalHUDWidgets.make_glass_style(
+		Color(0.06, 0.34, 0.36, 0.92), Color(0.36, 0.98, 0.86, 0.96), 11, 8.0, 5.0, 1
+	)
+	_style_gold = TacticalHUDWidgets.make_glass_style(
+		Color(0.18, 0.14, 0.04, 0.92), TacticalHUDWidgets.BORDER_BRASS, 11, 9.0, 5.0, 1
+	)
+	_style_danger = TacticalHUDWidgets.make_glass_style(
+		Color(0.32, 0.09, 0.11, 0.90), TacticalHUDWidgets.BORDER_DANGER, 11, 9.0, 5.0, 1
+	)
+	_style_pressed = TacticalHUDWidgets.make_glass_style(
+		Color(0.12, 0.44, 0.42, 0.96), Color(0.84, 1.0, 0.96, 0.98), 11, 8.0, 5.0, 1
+	)
 
 
 func _build_ui() -> void:
@@ -137,151 +181,197 @@ func _build_ui() -> void:
 	_safe_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(_safe_root)
 
-	# 1. Top-Left Bridge Telemetry Pill
+	# 1. Top-Left Compact Bridge Status Pill
 	var top_p := PanelContainer.new()
-	top_p.add_theme_stylebox_override("panel", _style_bridge)
+	top_p.name = "BridgeTelemetryPill"
+	top_p.add_theme_stylebox_override("panel", _style_glass)
 	top_p.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_safe_root.add_child(top_p)
 
 	var top_hb := HBoxContainer.new()
-	top_hb.add_theme_constant_override("separation", 7)
+	top_hb.add_theme_constant_override("separation", 8)
+	top_hb.alignment = BoxContainer.ALIGNMENT_CENTER
 	top_hb.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	top_p.add_child(top_hb)
-	top_hb.add_child(UIIcons.make_icon_rect("submarine", 18, Color(0.45, 0.98, 0.88)))
+	top_hb.add_child(UIIcons.make_icon_rect("submarine", 20, Color(0.42, 0.98, 0.86)))
 
-	_lbl_bridge = Label.new()
-	_lbl_bridge.add_theme_font_size_override("font_size", 13)
-	_lbl_bridge.add_theme_color_override("font_color", Color(0.54, 0.98, 0.88))
-	_lbl_bridge.text = "Tàu Ngầm Kilo 636 · HQ-182 Hà Nội · 0.0 kt · Sâu 0m · HDG 270° · Diesel-Điện 18%"
-	top_hb.add_child(_lbl_bridge)
+	var sp_vb := VBoxContainer.new()
+	sp_vb.add_theme_constant_override("separation", 1)
+	sp_vb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	top_hb.add_child(sp_vb)
 
-	# 2. Top-Right: `Giao Thuyền Phó`, `Hải Đồ`, `Rời Cầu`
+	_lbl_speed = Label.new()
+	_lbl_speed.add_theme_font_size_override("font_size", 14)
+	_lbl_speed.add_theme_color_override("font_color", Color(0.56, 0.99, 0.90))
+	_lbl_speed.text = "Kilo 636 HQ-182 · 0.0 KT"
+	_lbl_speed.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	sp_vb.add_child(_lbl_speed)
+
+	_lbl_power = Label.new()
+	_lbl_power.add_theme_font_size_override("font_size", 11)
+	_lbl_power.add_theme_color_override("font_color", Color(0.74, 0.92, 0.96))
+	_lbl_power.text = "Nổi 0m · Diesel-Điện 18%"
+	_lbl_power.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	sp_vb.add_child(_lbl_power)
+
+	# 2. Top-Center Scrolling Compass HeadingTapeControl
+	_heading_tape = TacticalHUDWidgets.HeadingTapeControl.new()
+	_heading_tape.name = "HeadingTape"
+	_heading_tape.accent_color = Color(0.28, 0.94, 0.80)
+	_heading_tape.anchor_left = 0.5
+	_heading_tape.anchor_right = 0.5
+	_heading_tape.offset_left = -132.0
+	_heading_tape.offset_top = 0.0
+	_heading_tape.offset_right = 132.0
+	_heading_tape.offset_bottom = 38.0
+	_safe_root.add_child(_heading_tape)
+
+	# 3. Top-Right: `Giao Thuyền Phó`, `Hải Đồ`, `Rời Cầu`
 	var tr := HBoxContainer.new()
+	tr.name = "TopRightBar"
 	tr.anchor_left = 1.0
 	tr.anchor_right = 1.0
-	tr.offset_left = -410.0
-	tr.offset_bottom = 48.0
+	tr.offset_left = -362.0
+	tr.offset_bottom = 46.0
 	tr.alignment = BoxContainer.ALIGNMENT_END
 	tr.add_theme_constant_override("separation", 6)
 	tr.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_safe_root.add_child(tr)
 
-	var b_xo := _make_btn("Giao Thuyền Phó", Vector2(158, 44), _style_gold, Color(1.0, 0.94, 0.58), "island", Color(1.0, 0.88, 0.42))
+	var b_xo := _make_btn("Giao Thuyền Phó", Vector2(146, 44), _style_gold, Color(1.0, 0.94, 0.58), "island", Color(1.0, 0.88, 0.42))
 	b_xo.pressed.connect(func() -> void: handover_to_xo_pressed.emit())
 	tr.add_child(b_xo)
 
-	var b_chart := _make_btn("Hải Đồ", Vector2(96, 44), _style_btn, Color(0.92, 0.99, 0.98), "map", Color(0.42, 0.94, 1.0))
+	var b_chart := _make_btn("Hải Đồ", Vector2(92, 44), _style_btn, Color(0.92, 0.99, 0.98), "map", Color(0.42, 0.94, 1.0))
 	b_chart.pressed.connect(func() -> void: open_nautical_chart_pressed.emit())
 	tr.add_child(b_chart)
 
-	var b_exit := _make_btn("Rời Cầu", Vector2(92, 44), _style_danger, Color(1.0, 0.92, 0.90), "exit", Color(1.0, 0.80, 0.76))
+	var b_exit := _make_btn("Rời Cầu", Vector2(88, 44), _style_danger, Color(1.0, 0.92, 0.90), "exit", Color(1.0, 0.80, 0.76))
 	b_exit.pressed.connect(func() -> void: exit_submarine_pressed.emit())
 	tr.add_child(b_exit)
 
-	# 3. Left Vertical Throttle Ladder (Cần Ga) + Rudder Indicator (shifted up to leave room for mobile touch joystick)
-	var left_vb := VBoxContainer.new()
-	left_vb.anchor_top = 0.5
-	left_vb.anchor_bottom = 0.5
-	left_vb.offset_top = -176.0
-	left_vb.offset_right = 104.0
-	left_vb.offset_bottom = 38.0
-	left_vb.add_theme_constant_override("separation", 6)
-	left_vb.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_safe_root.add_child(left_vb)
+	# 4. Left EOT Throttle Slider (FLANK +100%..ASTERN -50%, above touch joystick!)
+	_eot_slider = TacticalHUDWidgets.EOTThrottleSlider.new()
+	_eot_slider.name = "EOTThrottleSlider"
+	_eot_slider.accent_color = Color(0.28, 0.94, 0.80)
+	_eot_slider.anchor_top = 0.5
+	_eot_slider.anchor_bottom = 0.5
+	_eot_slider.offset_left = 0.0
+	_eot_slider.offset_top = -154.0
+	_eot_slider.offset_right = 82.0
+	_eot_slider.offset_bottom = 64.0
+	_eot_slider.throttle_changed.connect(func(v: float) -> void: throttle_selected.emit(v))
+	_safe_root.add_child(_eot_slider)
 
-	for th in [["Toàn", 1.0, "arrow_up"], ["Tiến", 0.55, "arrow_up"], ["Dừng", 0.0, "pause"], ["Lùi", -0.6, "arrow_down"]]:
-		var val: float = float(th[1])
-		var bt := _make_btn(str(th[0]), Vector2(96, 44), _style_btn, Color(0.92, 0.99, 0.98), str(th[2]), Color(0.42, 0.94, 0.86))
-		bt.pressed.connect(func() -> void: throttle_selected.emit(val))
-		left_vb.add_child(bt)
-
-	var rud_p := PanelContainer.new()
-	rud_p.add_theme_stylebox_override("panel", _style_bridge)
-	rud_p.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	left_vb.add_child(rud_p)
-	_lbl_rudder = Label.new()
-	_lbl_rudder.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_lbl_rudder.add_theme_font_size_override("font_size", 11)
-	_lbl_rudder.text = "Lái: 0°"
-	rud_p.add_child(_lbl_rudder)
-
-	# 4. Right Column: Circular Active Sonar PPI + Depth Ladder (Độ Sâu)
+	# 5. Right Column: Active Sonar PPI + Live Depth Ruler + 5 Quick Depth Presets (compact 2-col grid!)
 	var right_vb := VBoxContainer.new()
+	right_vb.name = "RightSonarAndDepth"
 	right_vb.anchor_left = 1.0
 	right_vb.anchor_right = 1.0
-	right_vb.offset_left = -132.0
-	right_vb.offset_top = 56.0
-	right_vb.offset_bottom = 410.0
-	right_vb.add_theme_constant_override("separation", 6)
+	right_vb.offset_left = -152.0
+	right_vb.offset_top = 52.0
+	right_vb.offset_right = 0.0
+	right_vb.offset_bottom = 374.0
+	right_vb.add_theme_constant_override("separation", 5)
 	right_vb.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_safe_root.add_child(right_vb)
 
+	var ppi_wrap := CenterContainer.new()
+	ppi_wrap.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	right_vb.add_child(ppi_wrap)
+
 	_sonar_ppi = SubSonarPPI.new()
 	_sonar_ppi.name = "ActiveSonarPPI"
-	_sonar_ppi.custom_minimum_size = Vector2(126, 126)
-	right_vb.add_child(_sonar_ppi)
+	_sonar_ppi.custom_minimum_size = Vector2(118.0, 118.0)
+	ppi_wrap.add_child(_sonar_ppi)
 
-	for dp in [["Nổi 0m", 0.0, "arrow_up"], ["-25m", 25.0, "depth"], ["-182m Cổ", 182.0, "depth"], ["Lặn +20m", -1.0, "arrow_down"]]:
+	_depth_ruler = DepthRulerBar.new()
+	_depth_ruler.name = "DepthRulerBar"
+	right_vb.add_child(_depth_ruler)
+
+	var depth_grid := GridContainer.new()
+	depth_grid.columns = 2
+	depth_grid.add_theme_constant_override("h_separation", 4)
+	depth_grid.add_theme_constant_override("v_separation", 4)
+	depth_grid.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	right_vb.add_child(depth_grid)
+
+	_depth_preset_btns.clear()
+	var presets := [
+		["0m Nổi", 0.0, "arrow_up"],
+		["-14m TV", 14.0, "periscope"],
+		["-45m TT", 45.0, "depth"],
+		["-120m Sâu", 120.0, "depth"],
+	]
+	for dp in presets:
 		var dm: float = float(dp[1])
-		var bd := _make_btn(str(dp[0]), Vector2(124, 44), _style_btn, Color(0.92, 0.99, 0.98), str(dp[2]), Color(0.42, 0.94, 0.86))
-		if dm >= 0.0:
-			bd.pressed.connect(func() -> void: depth_preset_selected.emit(dm))
-		else:
-			bd.pressed.connect(func() -> void: submarine_action_pressed.emit("depth_down"))
-		right_vb.add_child(bd)
+		var bd := _make_btn(str(dp[0]), Vector2(73, 44), _style_btn, Color(0.92, 0.99, 0.98), str(dp[2]), Color(0.42, 0.94, 0.86), 11)
+		bd.pressed.connect(func() -> void: depth_preset_selected.emit(dm))
+		depth_grid.add_child(bd)
+		_depth_preset_btns.append({"btn": bd, "depth": dm})
 
-	# 5. Bottom-Center Tactical Weapons & Sensors Bar (Sonar, Periscope, VLS, Torpedo, Floodlight)
+	var b_abyss := _make_btn("-250m Rãnh Biển", Vector2(150, 44), _style_btn, Color(0.92, 0.90, 1.0), "arrow_down", Color(0.84, 0.56, 1.0), 11)
+	b_abyss.pressed.connect(func() -> void: depth_preset_selected.emit(250.0))
+	right_vb.add_child(b_abyss)
+	_depth_preset_btns.append({"btn": b_abyss, "depth": 250.0})
+
+	# 6. Bottom-Center: RudderArcGauge + Tactical Weapons & Sensors Bar
 	var bot_hb := HBoxContainer.new()
+	bot_hb.name = "BottomTacticalBar"
 	bot_hb.anchor_left = 0.5
 	bot_hb.anchor_top = 1.0
 	bot_hb.anchor_right = 0.5
 	bot_hb.anchor_bottom = 1.0
-	bot_hb.offset_left = -320.0
-	bot_hb.offset_top = -62.0
-	bot_hb.offset_right = 320.0
-	bot_hb.offset_bottom = -10.0
+	bot_hb.offset_left = -380.0
+	bot_hb.offset_top = -58.0
+	bot_hb.offset_right = 380.0
+	bot_hb.offset_bottom = -6.0
 	bot_hb.alignment = BoxContainer.ALIGNMENT_CENTER
-	bot_hb.add_theme_constant_override("separation", 8)
+	bot_hb.add_theme_constant_override("separation", 6)
 	bot_hb.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_safe_root.add_child(bot_hb)
 
+	_rudder_gauge = TacticalHUDWidgets.RudderArcGauge.new()
+	_rudder_gauge.name = "RudderArcGauge"
+	_rudder_gauge.max_rudder_deg = 35.0
+	_rudder_gauge.accent_color = Color(0.28, 0.94, 0.80)
+	_rudder_gauge.custom_minimum_size = Vector2(138.0, 50.0)
+	bot_hb.add_child(_rudder_gauge)
+
 	var tac := [
-		["Sonar", "sonar_ping", _style_btn, "sonar", Color(0.42, 0.96, 0.86)],
 		["Tiềm Vọng", "periscope", _style_btn, "periscope", Color(0.45, 0.92, 1.0)],
+		["Sonar Ping", "sonar_ping", _style_btn, "sonar", Color(0.42, 0.96, 0.86)],
 		["Klub-S", "vls", _style_danger, "missile", Color(1.0, 0.78, 0.72)],
 		["Ngư Lôi", "torpedo", _style_danger, "torpedo", Color(1.0, 0.78, 0.72)],
-		["Đèn Pha", "floodlight", _style_gold, "light", Color(1.0, 0.90, 0.45)],
+		["Đèn Đáy Biển", "floodlight", _style_gold, "light", Color(1.0, 0.90, 0.45)],
 	]
 	for item in tac:
 		var aid: String = str(item[1])
-		var b := _make_btn(str(item[0]), Vector2(114, 46), item[2], Color(0.92, 0.99, 0.98), str(item[3]), item[4])
+		var b := _make_btn(str(item[0]), Vector2(108, 46), item[2], Color(0.92, 0.99, 0.98), str(item[3]), item[4], 12)
 		b.pressed.connect(func() -> void: submarine_action_pressed.emit(aid))
 		bot_hb.add_child(b)
+		if aid == "periscope":
+			_btn_periscope = b
+		elif aid == "floodlight":
+			_btn_floodlight = b
 
 
-func _make_btn(lbl: String, min_sz: Vector2, style: StyleBox, col: Color = Color(0.92, 0.99, 0.98), icon_id: String = "", icon_tint: Color = Color.WHITE) -> Button:
-	var b := Button.new()
-	b.focus_mode = Control.FOCUS_NONE
-	b.text = lbl
-	b.custom_minimum_size = min_sz
-	b.add_theme_font_size_override("font_size", 12)
-	b.add_theme_color_override("font_color", col)
-	b.add_theme_stylebox_override("normal", style)
-	b.add_theme_stylebox_override("hover", style)
-	b.add_theme_stylebox_override("pressed", _style_pressed)
-	if not icon_id.is_empty():
-		UIIcons.apply_button_icon(b, icon_id, 17, icon_tint)
-	b.pressed.connect(func() -> void:
-		if AudioManager != null and AudioManager.has_method("play_ui_click"):
-			AudioManager.call("play_ui_click")
-	)
-	return b
+func _make_btn(lbl: String, min_sz: Vector2, style: StyleBox, col: Color = Color(0.92, 0.99, 0.98), icon_id: String = "", icon_tint: Color = Color.WHITE, font_size: int = 12) -> Button:
+	return TacticalHUDWidgets.make_naval_btn(lbl, min_sz, style, _style_pressed, col, icon_id, icon_tint, font_size)
+
+
+func _set_btn_style(btn: Button, style: StyleBox) -> void:
+	if btn == null:
+		return
+	btn.add_theme_stylebox_override("normal", style)
+	btn.add_theme_stylebox_override("hover", style)
 
 
 func show_for_submarine(sub: SSN189Submarine) -> void:
 	_sub_ref = sub
 	visible = (sub != null)
-	_refresh_bridge()
+	if visible:
+		_refresh_bridge()
 
 
 func hide_hud() -> void:
@@ -294,10 +384,10 @@ func _process(delta: float) -> void:
 		return
 	if _sonar_ppi != null:
 		_sonar_ppi.sweep_ang = fposmod(_sonar_ppi.sweep_ang + delta * 1.65, TAU)
-		_sonar_ppi.sub_pos = GameState.sub_pos
+		_sonar_ppi.sub_pos = GameState.sub_pos if GameState != null else Vector2(_sub_ref.global_position.x, _sub_ref.global_position.z)
 		_sonar_ppi.queue_redraw()
 	_update_timer += delta
-	if _update_timer >= 0.15:
+	if _update_timer >= 0.10:
 		_update_timer = 0.0
 		_refresh_bridge()
 
@@ -306,40 +396,45 @@ func _refresh_bridge() -> void:
 	if _sub_ref == null or not is_instance_valid(_sub_ref):
 		return
 	var tel := _sub_ref.get_sub_telemetry_dict()
-	if _lbl_bridge != null:
-		var depth_val := float(tel["depth"])
+	var depth_val := float(tel.get("depth", 0.0))
+	var tgt_depth := float(tel.get("target_depth", 0.0))
+	var kts := float(tel.get("knots", 0.0))
+	var hdg := float(tel.get("heading", 270.0))
+	var pwr_pct := int(round(float(tel.get("pwr_pct", 18.0))))
+	var rud := float(tel.get("rudder", 0.0))
+	var heel_deg := float(tel.get("heel_deg", 0.0))
+	var thr_val := float(tel.get("throttle", 0.0))
+	var flood_on := bool(tel.get("floodlight_on", false))
+	var cam_mode := int(tel.get("cam_mode", 0))
+
+	if _lbl_speed != null:
+		_lbl_speed.text = "Kilo 636 HQ-182 · %.1f KT" % kts
+	if _lbl_power != null:
 		var pwr_label := "Ắc Quy" if depth_val > 12.0 else "Diesel-Điện"
-		_lbl_bridge.text = "Tàu Ngầm Kilo 636 · HQ-182 Hà Nội · %.1f kt · Sâu %.0fm (→%.0fm) · HDG %03d° · %s %d%% · Đèn: %s" % [
-			float(tel["knots"]),
-			depth_val,
-			float(tel["target_depth"]),
-			int(tel["heading"]),
-			pwr_label,
-			int(round(float(tel["pwr_pct"]))),
-			"BẬT" if bool(tel["floodlight_on"]) else "TẮT",
-		]
-	if _lbl_rudder != null:
-		var r_deg := int(round(float(tel["rudder"]) * 35.0))
-		_lbl_rudder.text = "Bánh lái: %+d°" % r_deg
+		var state_lbl := "Nổi" if depth_val < 2.0 else ("Tiềm vọng" if depth_val <= 18.0 else "Lặn sâu")
+		_lbl_power.text = "%s -%.0fm · %s %d%%" % [state_lbl, depth_val, pwr_label, pwr_pct]
+
+	if _heading_tape != null:
+		_heading_tape.set_heading_and_gps(hdg, _sub_ref.global_position)
+	if _sonar_ppi != null:
+		_sonar_ppi.sub_heading_deg = hdg
+	if _eot_slider != null:
+		_eot_slider.set_throttle_value(thr_val)
+	if _rudder_gauge != null:
+		_rudder_gauge.set_values(rud * 35.0, heel_deg)
+	if _depth_ruler != null:
+		_depth_ruler.set_depths(depth_val, tgt_depth)
+
+	for dp_entry in _depth_preset_btns:
+		var b: Button = dp_entry["btn"]
+		var d: float = float(dp_entry["depth"])
+		_set_btn_style(b, _style_active_teal if absf(tgt_depth - d) <= 4.0 else _style_btn)
+
+	if _btn_periscope != null:
+		_set_btn_style(_btn_periscope, _style_active_teal if cam_mode == 1 else _style_btn)
+	if _btn_floodlight != null:
+		_set_btn_style(_btn_floodlight, _style_gold if flood_on else _style_btn)
 
 
 func _apply_safe_area() -> void:
-	var vp_size := get_viewport().get_visible_rect().size
-	if vp_size.x <= 0.0 or vp_size.y <= 0.0 or _safe_root == null:
-		return
-	var pad := 12.0
-	var il := pad; var it := pad; var ir := pad; var ib := pad
-	if OS.has_feature("mobile"):
-		var ss := Vector2(DisplayServer.screen_get_size())
-		var safe := DisplayServer.get_display_safe_area()
-		if ss.x > 0.0 and ss.y > 0.0 and safe.size.x > 0 and safe.size.y > 0:
-			var sx := vp_size.x / ss.x
-			var sy := vp_size.y / ss.y
-			il += clampf(float(safe.position.x) * sx, 0.0, vp_size.x * 0.22)
-			it += clampf(float(safe.position.y) * sy, 0.0, vp_size.y * 0.22)
-			ir += clampf((ss.x - float(safe.end.x)) * sx, 0.0, vp_size.x * 0.22)
-			ib += clampf((ss.y - float(safe.end.y)) * sy, 0.0, vp_size.y * 0.22)
-	_safe_root.offset_left = il
-	_safe_root.offset_top = it
-	_safe_root.offset_right = -ir
-	_safe_root.offset_bottom = -ib
+	TacticalHUDWidgets.apply_ios_safe_area(_safe_root, get_viewport(), 12.0)

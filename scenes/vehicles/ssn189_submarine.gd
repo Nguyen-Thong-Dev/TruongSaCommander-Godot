@@ -771,11 +771,14 @@ func _sync_transform_and_wake(delta: float) -> void:
 		var wave_pitch := clampf(b4.y * 0.55 * wave_blend, -0.09, 0.09)
 		var wave_roll := clampf(b4.z * 0.45 * wave_blend, -0.09, 0.09)
 
-		# Hydroplane dive/surface pitch & turning bank roll (right turn _rudder > 0 -> -yaw -> dip stbd -rotation.z!)
+		# Hydroplane dive/surface pitch & depth-blended turning roll:
+		# - Surfaced (surf_factor -> 1.0): outward heel (+_rudder * 0.095 -> right turn heels port down +rotation.z!)
+		# - Deeply submerged (surf_factor -> 0.0): smoothly blends to inward bank (-_rudder * 0.075)
 		var depth_diff := _target_depth - _current_depth
 		var dive_pitch := clampf(-depth_diff * 0.032, -0.28, 0.28)
 		var fwd_norm := clampf(_speed_mps / MAX_FORWARD_MPS, -0.35, 1.0)
-		var turn_roll := -_rudder * fwd_norm * 0.12
+		var turn_roll_coeff := lerpf(-0.075, 0.095, surf_factor)
+		var turn_roll := _rudder * fwd_norm * turn_roll_coeff
 		var target_pitch := wave_pitch + dive_pitch
 		var target_roll := wave_roll + turn_roll
 
@@ -1072,9 +1075,11 @@ func get_sub_telemetry_dict() -> Dictionary:
 		"heading": hdg,
 		"pwr_pct": _reactor_power_pct,
 		"rudder": _rudder,
+		"heel_deg": rad_to_deg(_roll_rad),
 		"throttle": _throttle_override if _use_throttle_override else clampf(_speed_mps / MAX_FORWARD_MPS, -1.0, 1.0),
 		"floodlight_on": flood_on,
 		"periscope_on": _periscope_mode,
+		"cam_mode": 1 if _periscope_mode else 0,
 		"autopilot_active": autopilot_mission,
 		"moored": _is_moored_at_berth,
 		"mission_label": _ap_mission_label if autopilot_mission else ("Đang trực tiếp lái" if _is_controlling else "Neo Cầu Cảng 1 (HQ-182)"),
@@ -1136,18 +1141,45 @@ func launch_torpedo() -> void:
 # SHARED VEHICLE CONTRACT (group: "interactable_vehicles")
 # ==============================================================================
 func get_interact_prompt() -> String:
-	return "[E] Chỉ Huy Tàu Ngầm Kilo 636 · HQ-182 Hà Nội"
+	return "[E] Cầm Lái Tàu Ngầm Kilo 636 · HQ-182"
 
 
 func get_interact_world_pos() -> Vector3:
 	var dist_berth := Vector2(global_position.x - BERTH_POS.x, global_position.z - BERTH_POS.z).length()
 	if dist_berth < 28.0 and _current_depth < 6.0:
 		return PIER_INTERACT_POS
-	return global_position + Vector3(0.0, 6.0, 0.0)
+	return global_position + Vector3(0.0, 4.5, 0.0)
 
 
 func get_interact_radius() -> float:
-	return 22.0
+	return 24.0
+
+
+## Expanded multi-zone boarding check: Pier gangway/center/starboard, dorsal deck, OR swimming beside surfaced hull!
+func is_player_in_boarding_zone(ppos: Vector3) -> bool:
+	if _current_depth > 8.0:
+		return false
+	var dist_berth := Vector2(global_position.x - BERTH_POS.x, global_position.z - BERTH_POS.z).length()
+	if dist_berth < 28.0:
+		# Pier boarding apron (x in [54..84], z in [-3..9], y >= 1.5) — clears gangway door cleanly at x>=61.5!
+		if ppos.x >= 54.0 and ppos.x <= 84.0 and ppos.z >= -3.0 and ppos.z <= 9.0 and ppos.y >= 1.5:
+			return true
+	# Dorsal deck or swimming close alongside the 73.8m x 9.9m Kilo 636 hull in local hull space
+	var local_p := to_local(ppos)
+	if absf(local_p.x) <= 13.5 and absf(local_p.z) <= 40.0 and local_p.y >= -3.5 and local_p.y <= 9.5:
+		return true
+	return ppos.distance_squared_to(get_interact_world_pos()) <= 20.0 * 20.0
+
+
+func get_boarding_distance_sq(ppos: Vector3) -> float:
+	# Return a tight virtual distance when on the right pier apron (x>=61.5), dorsal deck, or swimming beside hull!
+	var dist_berth := Vector2(global_position.x - BERTH_POS.x, global_position.z - BERTH_POS.z).length()
+	if dist_berth < 28.0 and ppos.x >= 61.5 and ppos.x <= 84.0 and ppos.z >= -3.0 and ppos.z <= 9.0 and ppos.y >= 1.5:
+		return 1.2
+	var local_p := to_local(ppos)
+	if absf(local_p.x) <= 13.5 and absf(local_p.z) <= 40.0 and local_p.y >= -3.5 and local_p.y <= 9.5:
+		return 1.5
+	return ppos.distance_squared_to(get_interact_world_pos())
 
 
 func enter_vehicle(player: Node3D) -> void:

@@ -45,6 +45,7 @@ const GUITAR_MINIGAME_SCRIPT := preload("res://scenes/minigames/guitar_minigame.
 @onready var _vehicle_hud: VehicleHUD = $VehicleHUD
 @onready var _sub_hud: SubmarineHUD = $SubmarineHUD
 @onready var _csb8002_hud: CSB8002HUD = $CSB8002HUD
+@onready var _uav_hud: UAVPilotHUD = get_node_or_null("UAVPilotHUD") as UAVPilotHUD
 @onready var _tablet: CommanderTablet = $CommanderTablet
 @onready var _title_screen: WelcomeTitleScreen = $WelcomeTitleScreen
 @onready var _perf_analog_hud: PerfAnalogHUD = get_node_or_null("PerfAnalogHUD") as PerfAnalogHUD
@@ -82,6 +83,7 @@ var _nearby_seat: Dictionary = {}
 var _last_prompt_text: String = ""
 var _last_prompt_visible: bool = false
 var _last_chauffeur_prompt_visible: bool = false
+var _last_secondary_prompt_text: String = ""
 var _chauffeur_status_accum: float = 0.0
 var _scan_timer: float = 0.0
 var _touch_move_cache: Vector2 = Vector2.ZERO
@@ -133,6 +135,9 @@ func _ready() -> void:
 			break
 		elif arg == "--verify-wave2":
 			call_deferred("_run_verify_wave2")
+			break
+		elif arg.begins_with("--verify-script="):
+			call_deferred("_run_external_verify_script", arg.substr("--verify-script=".length()))
 			break
 
 
@@ -634,7 +639,7 @@ func _unhandled_key_input(event: InputEvent) -> void:
 				_exit_active_vehicle()
 				get_viewport().set_input_as_handled()
 				return
-			elif event.keycode >= KEY_1 and event.keycode <= KEY_6:
+			elif event.keycode >= KEY_1 and event.keycode <= KEY_8:
 				_on_chauffeur_dest_selected(event.keycode - KEY_1)
 				get_viewport().set_input_as_handled()
 				return
@@ -644,6 +649,9 @@ func _unhandled_key_input(event: InputEvent) -> void:
 		elif event.keycode == KEY_G and _active_vehicle == null and not InteriorManager.is_inside_interior:
 			if _nearby_target == _commander_jeep and _commander_jeep != null:
 				_enter_jeep_chauffeur()
+				get_viewport().set_input_as_handled()
+			elif not _nearby_door.is_empty() and str(_nearby_door.get("id", "")) == "submarine_interior" and _ssn189 != null:
+				_enter_vehicle(_ssn189)
 				get_viewport().set_input_as_handled()
 
 
@@ -689,6 +697,8 @@ func _connect_ui_and_player() -> void:
 
 	_player.camera_mode_changed.connect(_hud.set_camera_mode_label)
 	_player.commander_saluted.connect(_on_commander_saluted)
+	if _player.has_signal("swimming_changed") and _hud.has_method("set_swimming_indicator"):
+		_player.swimming_changed.connect(_hud.set_swimming_indicator)
 
 	# ExplorationHUD signals
 	_hud.move_changed.connect(_on_hud_move_changed)
@@ -703,7 +713,7 @@ func _connect_ui_and_player() -> void:
 	_hud.photo_mode_opened.connect(_on_photo_mode_opened)
 	_hud.photo_mode_closed.connect(_on_photo_mode_closed)
 	_hud.call_jeep_pressed.connect(_on_call_jeep_pressed)
-	_hud.chauffeur_board_pressed.connect(_enter_jeep_chauffeur)
+	_hud.chauffeur_board_pressed.connect(_on_secondary_board_pressed)
 	_hud.sit_chill_stand_pressed.connect(_on_sit_chill_stand_pressed)
 	_hud.sit_chill_photo_pressed.connect(_on_sit_chill_photo_requested)
 	_hud.chauffeur_dest_selected.connect(_on_chauffeur_dest_selected)
@@ -718,6 +728,8 @@ func _connect_ui_and_player() -> void:
 	_vehicle_hud.camera_toggle_pressed.connect(_on_toggle_camera)
 	_vehicle_hud.tablet_requested.connect(_open_tablet_tab)
 	_vehicle_hud.photo_mode_requested.connect(func() -> void: _hud.open_photo_mode())
+	if _vehicle_hud.has_signal("chauffeur_switch_requested"):
+		_vehicle_hud.chauffeur_switch_requested.connect(_switch_jeep_driver_to_chauffeur)
 
 	# SubmarineHUD signals (SSN-189 ONLY!)
 	_sub_hud.submarine_action_pressed.connect(_on_vehicle_action_pressed)
@@ -739,6 +751,8 @@ func _connect_ui_and_player() -> void:
 		_csb8002.set_hud(_csb8002_hud)
 		if not _csb8002_hud.action_pressed.is_connected(_csb8002.trigger_action):
 			_csb8002_hud.action_pressed.connect(_csb8002.trigger_action)
+		if not _csb8002_hud.throttle_selected.is_connected(_csb8002.set_throttle_override):
+			_csb8002_hud.throttle_selected.connect(_csb8002.set_throttle_override)
 		if not _csb8002_hud.tablet_requested.is_connected(_open_tablet_tab):
 			_csb8002_hud.tablet_requested.connect(_open_tablet_tab)
 		if not _csb8002_hud.photo_mode_requested.is_connected(_hud.open_photo_mode):
@@ -751,6 +765,8 @@ func _connect_ui_and_player() -> void:
 		_hud.register_sibling_hud(_vehicle_hud)
 		_hud.register_sibling_hud(_sub_hud)
 		_hud.register_sibling_hud(_csb8002_hud)
+		if _uav_hud != null:
+			_hud.register_sibling_hud(_uav_hud)
 		_hud.register_sibling_hud(_perf_analog_hud)
 
 	# CommanderTablet signals
@@ -760,6 +776,8 @@ func _connect_ui_and_player() -> void:
 	_tablet.save_requested.connect(_on_save_requested)
 	_tablet.load_requested.connect(_on_load_requested)
 	_tablet.outfit_modal_requested.connect(func() -> void: _hud.open_modal("outfit_picker"))
+	if _tablet.has_signal("direct_command_kilo636_requested"):
+		_tablet.direct_command_kilo636_requested.connect(_command_direct_kilo636)
 
 
 func _connect_world_announcements() -> void:
@@ -1081,12 +1099,19 @@ func _scan_nearby_interactables() -> void:
 	for v in _interactable_vehicles:
 		if v == null or not is_instance_valid(v):
 			continue
-		var vpos: Vector3 = v.call("get_interact_world_pos")
-		var rad: float = float(v.call("get_interact_radius"))
-		var d2 := player_pos.distance_squared_to(vpos)
-		if d2 <= rad * rad and d2 < best_dist_sq:
-			best_dist_sq = d2
-			best_node = v
+		if v.has_method("is_player_in_boarding_zone") and v.has_method("get_boarding_distance_sq"):
+			if bool(v.call("is_player_in_boarding_zone", player_pos)):
+				var bd2: float = float(v.call("get_boarding_distance_sq", player_pos))
+				if bd2 < best_dist_sq:
+					best_dist_sq = bd2
+					best_node = v
+		else:
+			var vpos: Vector3 = v.call("get_interact_world_pos")
+			var rad: float = float(v.call("get_interact_radius"))
+			var d2 := player_pos.distance_squared_to(vpos)
+			if d2 <= rad * rad and d2 < best_dist_sq:
+				best_dist_sq = d2
+				best_node = v
 
 	for s in _interactable_stations:
 		if s == null or not is_instance_valid(s):
@@ -1173,12 +1198,19 @@ func _scan_nearby_interactables() -> void:
 		GameState.has_interact_prompt = show_btn
 		_hud.set_interact_prompt(prompt, show_btn)
 
-	# Dual Jeep prompt: [E] Tự Lái Xe + [G] Ngồi Ghế Phụ (Công Vụ Chở Đi)
-	var show_chauffeur_btn := (_nearby_target == _commander_jeep and _commander_jeep != null)
-	if show_chauffeur_btn != _last_chauffeur_prompt_visible:
-		_last_chauffeur_prompt_visible = show_chauffeur_btn
-		_hud.set_chauffeur_board_prompt("[G] Ngồi Ghế Phụ" if show_chauffeur_btn else "", show_chauffeur_btn)
-	_player.suppress_weather_hotkey_g = show_chauffeur_btn
+	# Secondary [G] quick prompt: Jeep Chauffeur Passenger OR Direct Kilo 636 Helm right beside gangway door!
+	var near_jeep := (_nearby_target == _commander_jeep and _commander_jeep != null)
+	var sec_prompt := ""
+	if near_jeep:
+		sec_prompt = "[G] Ngồi Ghế Phụ"
+	elif not _nearby_door.is_empty() and str(_nearby_door.get("id", "")) == "submarine_interior" and _ssn189 != null:
+		sec_prompt = "[G] Cầm Lái Kilo 636"
+	var show_sec_btn := not sec_prompt.is_empty()
+	if show_sec_btn != _last_chauffeur_prompt_visible or sec_prompt != _last_secondary_prompt_text:
+		_last_chauffeur_prompt_visible = show_sec_btn
+		_last_secondary_prompt_text = sec_prompt
+		_hud.set_chauffeur_board_prompt(sec_prompt, show_sec_btn)
+	_player.suppress_weather_hotkey_g = show_sec_btn
 
 	# Compact Gọi Xe visibility (outdoors on foot on Trường Sa Lớn OR Naval Pier / Mainland Port decks!)
 	var show_call_jeep := false
@@ -1189,7 +1221,7 @@ func _scan_nearby_interactables() -> void:
 		if on_island:
 			var jdist := Vector2(player_pos.x - _commander_jeep.global_position.x, player_pos.z - _commander_jeep.global_position.z).length()
 			is_calling_jeep = _commander_jeep.is_orderly_summoning()
-			show_call_jeep = (jdist > 18.0) or is_calling_jeep or (jdist > 6.5 and not show_chauffeur_btn)
+			show_call_jeep = (jdist > 18.0) or is_calling_jeep or (jdist > 6.5 and not near_jeep)
 	_hud.set_call_jeep_visible(show_call_jeep, is_calling_jeep)
 
 
@@ -1373,6 +1405,11 @@ func _process_room_interact_result(res: Dictionary, action_id: String = "") -> v
 	if portal_target == "exit_to_island":
 		InteriorManager.exit_to_island()
 		return
+	elif portal_target == "pilot_kilo_636":
+		InteriorManager.exit_to_island(true)
+		if _ssn189 != null and is_instance_valid(_ssn189):
+			_enter_vehicle(_ssn189)
+		return
 	elif not portal_target.is_empty():
 		InteriorManager.transfer_to_interior(portal_target)
 		return
@@ -1428,6 +1465,35 @@ func _enter_vehicle(vehicle: Node) -> void:
 		var actions: Array[Dictionary] = _active_vehicle.call("get_action_buttons")
 		_vehicle_hud.show_for_vehicle(_active_vehicle, actions)
 	GameState.has_interact_prompt = false
+
+
+func _on_secondary_board_pressed() -> void:
+	if _nearby_target == _commander_jeep and _commander_jeep != null:
+		_enter_jeep_chauffeur()
+	elif not _nearby_door.is_empty() and str(_nearby_door.get("id", "")) == "submarine_interior" and _ssn189 != null:
+		_enter_vehicle(_ssn189)
+
+
+func _switch_jeep_driver_to_chauffeur() -> void:
+	if _active_vehicle != _commander_jeep or _commander_jeep == null:
+		return
+	_exit_active_vehicle()
+	_enter_jeep_chauffeur()
+
+
+func _command_direct_kilo636() -> void:
+	if _ssn189 == null or not is_instance_valid(_ssn189):
+		return
+	_stop_any_active_minigame()
+	if _sit_chill != null and _sit_chill.is_sitting():
+		_sit_chill.stand_up(true)
+	if InteriorManager.is_inside_interior:
+		InteriorManager.exit_to_island(true)
+	if _active_vehicle != null and is_instance_valid(_active_vehicle) and _active_vehicle != _ssn189:
+		_exit_active_vehicle()
+	if _active_vehicle != _ssn189:
+		_enter_vehicle(_ssn189)
+	_hud.show_toast("[HẠM ĐỘI] Thủ Trưởng nhận lệnh trực tiếp cầm lái Tàu Ngầm Kilo 636 · HQ-182 Hà Nội!", 4.5)
 
 
 func _enter_jeep_chauffeur() -> void:
@@ -1800,6 +1866,18 @@ func set_surface_wetness_immediate(wet: float) -> void:
 		GameState.sun_direction,
 		GameState.light_color
 	)
+
+
+func _run_external_verify_script(script_path: String) -> void:
+	var scr := ResourceLoader.load(script_path) as GDScript
+	if scr == null:
+		push_error("Cannot load verify script: " + script_path)
+		get_tree().quit(2)
+		return
+	var runner := scr.new() as Node
+	if runner != null:
+		add_child(runner)
+		runner.call("run_verification", self)
 
 
 func _build_hardware_occluder() -> void:
@@ -2739,7 +2817,7 @@ func _run_verify_wave2() -> void:
 	check.call(_commander_jeep._orderly_driver.visible, "Orderly stays behind steering wheel in Chauffeur Mode")
 	check.call(_commander_jeep._seated_commander.visible and _commander_jeep._seated_commander.position.distance_to(CommanderJeep.PASSENGER_SEAT_POS) < 0.05, "Thủ Trưởng seated visibly in front passenger seat")
 	check.call(_hud._hud_mode == "chauffeur" and _hud._chauffeur_layer.visible and not _vehicle_hud.visible, "Chauffeur HUD active without VehicleHUD overlap")
-	check.call(_commander_jeep.get_quick_destinations().size() == 6 and _hud._chauffeur_dest_btns.size() == 6, "All 6 quick destinations available")
+	check.call(_commander_jeep.get_quick_destinations().size() == 8 and _hud._chauffeur_dest_btns.size() == 8, "All 8 quick destinations available")
 
 	# GPS auto-drive
 	GameState.set_gps_pin("Đài Chỉ Huy", Vector3(12.0, 2.52, -196.0))

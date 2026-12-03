@@ -290,6 +290,14 @@ func trigger_room_interact(action_id: String) -> Dictionary:
 				"buff_name": "",
 				"portal_target": "exit_to_island",
 			}
+		"pilot_kilo_636":
+			return {
+				"toast": "[HẠM ĐỘI] Thủ Trưởng lên cầu chỉ huy trực tiếp cầm lái Tàu Ngầm Kilo 636 · HQ-182 Hà Nội ra khơi!",
+				"modal": "",
+				"stamina_delta": 0.0,
+				"buff_name": "",
+				"portal_target": "pilot_kilo_636",
+			}
 		"cic_status":
 			return {
 				"toast": "CIC Kilo 636 · HQ-182 Hà Nội: 6 ống 533mm & Klub-S sẵn sàng · 2 máy Diesel-Điện & giàn ắc quy 98.4% · Kính tiềm vọng & Sonar hoạt động tốt!",
@@ -995,6 +1003,7 @@ func _build_compartment_2_cic_and_exit() -> void:
 	for rung_i in range(9):
 		InteriorVisualUtils.add_box(cic, Vector3(0.0, 0.28 + float(rung_i) * 0.30, 14.32), Vector3(0.44, 0.032, 0.036), _m_hazard_yellow, false, false)
 
+	_register_interactable("pilot_kilo_636", "[E] Cầm Lái Tàu Ngầm Kilo 636 · HQ-182 Ra Khơi", Vector3(-1.12, 1.10, 10.50), 2.8)
 	_register_interactable("cic_status", "[E] Kiểm Tra Bảng Điều Khiển CIC Kilo 636", Vector3(1.15, 1.15, 10.50), 2.7)
 	_register_interactable("exit_to_island", "[E] Lên Tháp Chỉ Huy & Boong Tàu Kilo 636", Vector3(0.0, 1.25, 13.85), 2.5)
 	# Preserved exact slot keys + CIC Room-Local Indoor Walking patrol slots!

@@ -1,4 +1,4 @@
-[gd_scene load_steps=36 format=3]
+[gd_scene load_steps=37 format=3]
 
 [ext_resource type="Script" path="res://scenes/world/main_world.gd" id="1_world"]
 [ext_resource type="Shader" path="res://shaders/atmospheric_sky.gdshader" id="2_sky_shader"]
@@ -32,6 +32,7 @@
 [ext_resource type="PackedScene" path="res://scenes/vehicles/CSB8002Vessel.tscn" id="30_csb8002"]
 [ext_resource type="Script" path="res://scenes/ui/csb8002_hud.gd" id="31_csb_hud"]
 [ext_resource type="Script" path="res://scenes/ui/perf_analog_hud.gd" id="32_perf_hud"]
+[ext_resource type="Script" path="res://scenes/ui/uav_pilot_hud.gd" id="33_uav_hud"]
 
 [sub_resource type="ShaderMaterial" id="SkyMat_atmo"]
 shader = ExtResource("2_sky_shader")
@@ -161,6 +162,11 @@ transform = Transform3D(-0.9425, 0, 0.3343, 0, 1, 0, -0.3343, 0, -0.9425, 116.8,
 layer = 13
 visible = false
 script = ExtResource("31_csb_hud")
+
+[node name="UAVPilotHUD" type="CanvasLayer" parent="."]
+layer = 14
+visible = false
+script = ExtResource("33_uav_hud")
 
 [node name="CommanderTablet" parent="." instance=ExtResource("26_tablet")]
 

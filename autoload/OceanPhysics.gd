@@ -159,6 +159,11 @@ func sample_wave_height(x: float, z: float, time_sec: float = -1.0) -> float:
 	return y
 
 
+## Convenience alias for Wave 2 Swimming & Water-Surface queries
+func get_wave_height(x: float, z: float, time_sec: float = -1.0) -> float:
+	return sample_wave_height(x, z, time_sec)
+
+
 ## Computes smooth trochoidal steepness compression ratio (identical 1:1 to gerstner_ocean.gdshader).
 ## Guarantees sum(Q_i * k_i * A_i) <= 0.72 even at 3.2m storm swells (zero inverted crests!).
 func _compute_trochoidal_q_compress(h_scale: float) -> float:

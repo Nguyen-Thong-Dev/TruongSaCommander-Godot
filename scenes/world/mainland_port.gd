@@ -93,6 +93,8 @@ func _build_quay_and_causeway() -> void:
 	# Central West Branch Causeway Roadway: x in [-29.0, -19.0], z in [-108.0, -48.0] (Y=2.52m) + Ramp to 2.85m
 	var c_h := plaza_y + 4.0
 	WorldBuilderUtils.add_box(self, Vector3(-24.0, plaza_y - c_h * 0.5, -78.0), Vector3(10.0, c_h, 60.0), m_conc, true, false, "WestPortCauseway")
+	# Smooth 0.90m transition ramp at West Mainland Port Causeway head (z=-108.0) bridging grass/plaza flush onto causeway!
+	WorldBuilderUtils.add_collider_ramp(self, Vector3(-24.0, OceanPhysics.ISLAND_GROUND_Y, -108.9), Vector3(-24.0, plaza_y, -108.0), 10.0, 0.18)
 	WorldBuilderUtils.add_ramp(
 		self,
 		Vector3(-24.0, plaza_y, -55.0),

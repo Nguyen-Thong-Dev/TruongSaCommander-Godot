@@ -241,31 +241,32 @@ func _build_plaza_and_roads() -> void:
 	var m_conc := WorldBuilderUtils.get_mat("concrete")
 	var py := OceanPhysics.ISLAND_PLAZA_Y
 	var ry := OceanPhysics.ISLAND_BRANCH_ROAD_Y
+	var gy := OceanPhysics.ISLAND_GROUND_Y
 	var ry_ns := ry + 0.015 # +15mm N-S / bypass link tier -> 0 Z-fighting!
 
-	# Central Military Parade Plaza x in [-57, 57], z in [-232, -108]
-	WorldBuilderUtils.add_slab(self, -57.0, 57.0, -232.0, -108.0, py, 0.14, m_plaza, false)
+	# Central Military Parade Plaza x in [-57, 57], z in [-232, -108] — REAL Layer-1 collider + 0.45m beveled curbs!
+	WorldBuilderUtils.add_slab_with_beveled_curbs(self, -57.0, 57.0, -232.0, -108.0, py, 0.14, m_plaza, gy, 0.45, 15)
 
-	# East-West Island Spine Avenue (cleanly split around CivilianHouse_6, Lighthouse & Pagoda — ZERO piercing & 0 Z-fighting!)
+	# East-West Island Spine Avenue (REAL Layer-1 asphalt colliders + 0.45m beveled grass-shoulder curbs!)
 	# 1. West Spine: West Turnaround Square (-192) -> Central Plaza (-57)
-	WorldBuilderUtils.add_slab(self, -192.0, -57.0, -199.5, -192.5, ry, 0.10, m_road, false)
+	WorldBuilderUtils.add_slab_with_beveled_curbs(self, -192.0, -57.0, -199.5, -192.5, ry, 0.10, m_road, gy, 0.45, 12)
 	# 2. East Spine: Plaza East (57) -> West of Lighthouse (76) -> South Bypass around Lighthouse & Pagoda -> Brigade 147 West Gate (148)
-	WorldBuilderUtils.add_slab(self, 57.0, 76.0, -199.5, -192.5, ry, 0.10, m_road, false)
-	WorldBuilderUtils.add_slab(self, 69.0, 76.0, -192.5, -172.0, ry_ns, 0.10, m_road, false)
-	WorldBuilderUtils.add_slab(self, 69.0, 143.0, -179.0, -172.0, ry, 0.10, m_road, false)
-	WorldBuilderUtils.add_slab(self, 136.0, 143.0, -199.5, -179.0, ry_ns, 0.10, m_road, false)
-	WorldBuilderUtils.add_slab(self, 143.0, 148.0, -199.5, -192.5, ry, 0.10, m_road, false)
+	WorldBuilderUtils.add_slab_with_beveled_curbs(self, 57.0, 76.0, -199.5, -192.5, ry, 0.10, m_road, gy, 0.45, 14)
+	WorldBuilderUtils.add_slab_with_beveled_curbs(self, 69.0, 76.0, -192.5, -172.0, ry_ns, 0.10, m_road, gy, 0.45, 3)
+	WorldBuilderUtils.add_slab_with_beveled_curbs(self, 69.0, 143.0, -179.0, -172.0, ry, 0.10, m_road, gy, 0.45, 12)
+	WorldBuilderUtils.add_slab_with_beveled_curbs(self, 136.0, 143.0, -199.5, -179.0, ry_ns, 0.10, m_road, gy, 0.45, 3)
+	WorldBuilderUtils.add_slab_with_beveled_curbs(self, 143.0, 148.0, -199.5, -192.5, ry, 0.10, m_road, gy, 0.45, 12)
 
 	# Non-piercing pedestrian forecourts to Lighthouse (86, -192), Pagoda Tam Quan (105, -192) & Radar (-64, -226)
-	WorldBuilderUtils.add_slab(self, 82.0, 90.0, -187.0, -179.0, ry_ns, 0.10, m_conc, false)
-	WorldBuilderUtils.add_slab(self, 96.0, 105.0, -196.0, -179.0, ry_ns, 0.10, m_conc, false)
-	WorldBuilderUtils.add_slab(self, -72.0, -57.0, -232.0, -216.0, ry_ns, 0.10, m_conc, false)
+	WorldBuilderUtils.add_slab_with_beveled_curbs(self, 82.0, 90.0, -187.0, -179.0, ry_ns, 0.10, m_conc, gy, 0.45, 7)
+	WorldBuilderUtils.add_slab_with_beveled_curbs(self, 96.0, 105.0, -196.0, -179.0, ry_ns, 0.10, m_conc, gy, 0.45, 7)
+	WorldBuilderUtils.add_slab_with_beveled_curbs(self, -72.0, -57.0, -232.0, -216.0, ry_ns, 0.10, m_conc, gy, 0.45, 13)
 	# Walkway leading to Chief's House Reserved SE Coastal Plot edge (stops cleanly outside x=108)
-	WorldBuilderUtils.add_slab(self, 57.0, 107.0, -128.0, -121.0, ry, 0.10, m_conc, false)
+	WorldBuilderUtils.add_slab_with_beveled_curbs(self, 57.0, 107.0, -128.0, -121.0, ry, 0.10, m_conc, gy, 0.45, 14)
 
 	# North-South asphalt approach from Plaza directly through relocated Airfield Main Gate (center x=+24.0, z=-254.0)!
-	# Uses ry (2.48m) strictly below red Jog Track (2.495m) for 0 Z-fighting!
-	WorldBuilderUtils.add_slab(self, 17.5, 30.5, -255.0, -232.0, ry, 0.10, m_road, false)
+	# Uses ry (2.48m) strictly below red Jog Track (2.495m) for 0 Z-fighting + beveled grass shoulders!
+	WorldBuilderUtils.add_slab_with_beveled_curbs(self, 17.5, 30.5, -255.0, -232.0, ry, 0.10, m_road, gy, 0.45, 7)
 
 	# South Causeway linking Plaza South (0, -108) out across lagoon to Main Naval Pier (x in [10, 26], z = -10)
 	var m_pier := WorldBuilderUtils.get_mat("pier_concrete")
@@ -278,6 +279,8 @@ func _build_plaza_and_roads() -> void:
 		false,
 		"SouthNavalCauseway"
 	)
+	# Smooth 0.90m transition ramp at South Naval Causeway head (z=-108.0) so Jeep & boots cross seam seamlessly!
+	WorldBuilderUtils.add_collider_ramp(self, Vector3(14.0, gy, -108.9), Vector3(14.0, py, -108.0), 16.0, 0.18)
 	# Smooth walkable ramp from Causeway (y=2.47 at z=-16) up to Naval Pier deck (y=2.85 at z=-10)
 	WorldBuilderUtils.add_ramp(
 		self,

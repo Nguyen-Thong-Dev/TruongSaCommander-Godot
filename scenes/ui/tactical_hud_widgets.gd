@@ -1,0 +1,536 @@
+extends RefCounted
+class_name TacticalHUDWidgets
+
+## V5.0 Wave 2 — Modern Naval Glass Tactical HUD Widgets (iOS Metal 60 FPS, Zero Emoji)
+## Reusable compact controls styled in translucent tactical navy glass:
+## - HeadingTapeControl: Top-center scrolling compass tape (N/NE/E/SE/S/SW/W/NW + HDG deg + GPS bearing arrow)
+## - EOTThrottleSlider:  Engine Order Telegraph marine throttle (FLANK +100%..ASTERN -50%, touch drag + click detents)
+## - RudderArcGauge:     Semicircular rudder angle gauge (-35..+35 deg) + vessel outward heel indicator (HEEL +/-X.X deg)
+## - SurfaceRadarMini:   Compact 116x116 surface radar PPI for CSB 8002 (Island, DK1, HQ-561, Kilo 636, fishing boats, rescue)
+
+const GLASS_BG := Color(0.03, 0.09, 0.16, 0.84)
+const GLASS_BG_DARK := Color(0.02, 0.07, 0.13, 0.88)
+const BORDER_CYAN := Color(0.32, 0.86, 0.98, 0.72)
+const BORDER_TEAL := Color(0.24, 0.90, 0.78, 0.76)
+const BORDER_BRASS := Color(0.96, 0.78, 0.30, 0.90)
+const BORDER_ORANGE := Color(1.0, 0.56, 0.24, 0.94)
+const BORDER_DANGER := Color(1.0, 0.48, 0.42, 0.92)
+
+
+static func make_glass_style(
+	bg: Color = GLASS_BG,
+	border: Color = BORDER_CYAN,
+	radius: int = 12,
+	pad_h: float = 10.0,
+	pad_v: float = 6.0,
+	border_w: int = 1
+) -> StyleBoxFlat:
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = bg
+	sb.border_width_left = border_w
+	sb.border_width_top = border_w
+	sb.border_width_right = border_w
+	sb.border_width_bottom = border_w
+	sb.border_color = border
+	sb.corner_radius_top_left = radius
+	sb.corner_radius_top_right = radius
+	sb.corner_radius_bottom_right = radius
+	sb.corner_radius_bottom_left = radius
+	sb.content_margin_left = pad_h
+	sb.content_margin_top = pad_v
+	sb.content_margin_right = pad_h
+	sb.content_margin_bottom = pad_v
+	return sb
+
+
+static func make_naval_btn(
+	label_text: String,
+	min_sz: Vector2,
+	style_normal: StyleBox,
+	style_pressed: StyleBox,
+	text_col: Color = Color(0.94, 0.99, 1.0),
+	icon_id: String = "",
+	icon_tint: Color = Color.WHITE,
+	font_size: int = 12
+) -> Button:
+	var b := Button.new()
+	b.focus_mode = Control.FOCUS_NONE
+	b.text = label_text
+	b.custom_minimum_size = min_sz
+	b.add_theme_font_size_override("font_size", font_size)
+	b.add_theme_color_override("font_color", text_col)
+	b.add_theme_stylebox_override("normal", style_normal)
+	b.add_theme_stylebox_override("hover", style_normal)
+	b.add_theme_stylebox_override("pressed", style_pressed)
+	if not icon_id.is_empty():
+		var isz := 17 if not label_text.is_empty() else 20
+		UIIcons.apply_button_icon(b, icon_id, isz, icon_tint)
+	b.pressed.connect(func() -> void:
+		if AudioManager != null and AudioManager.has_method("play_ui_click"):
+			AudioManager.call("play_ui_click")
+	)
+	return b
+
+
+static func apply_ios_safe_area(safe_root: Control, vp: Viewport, base_pad: float = 12.0) -> void:
+	if safe_root == null or vp == null:
+		return
+	var vp_size := vp.get_visible_rect().size
+	if vp_size.x <= 0.0 or vp_size.y <= 0.0:
+		return
+	var il := base_pad
+	var it := base_pad
+	var ir := base_pad
+	var ib := base_pad
+	if OS.has_feature("mobile"):
+		var ss := Vector2(DisplayServer.screen_get_size())
+		var safe := DisplayServer.get_display_safe_area()
+		if ss.x > 0.0 and ss.y > 0.0 and safe.size.x > 0 and safe.size.y > 0:
+			var sx := vp_size.x / ss.x
+			var sy := vp_size.y / ss.y
+			il += clampf(float(safe.position.x) * sx, 0.0, vp_size.x * 0.22)
+			it += clampf(float(safe.position.y) * sy, 0.0, vp_size.y * 0.22)
+			ir += clampf((ss.x - float(safe.end.x)) * sx, 0.0, vp_size.x * 0.22)
+			ib += clampf((ss.y - float(safe.end.y)) * sy, 0.0, vp_size.y * 0.22)
+	safe_root.offset_left = il
+	safe_root.offset_top = it
+	safe_root.offset_right = -ir
+	safe_root.offset_bottom = -ib
+
+
+static func compute_gps_bearing_deg(from_world_pos: Vector3) -> float:
+	if GameState == null or not GameState.gps_active:
+		return 0.0
+	var target: Vector3 = GameState.gps_target
+	var dx: float = target.x - from_world_pos.x
+	var dz: float = target.z - from_world_pos.z
+	if dx * dx + dz * dz < 0.01:
+		return 0.0
+	return fposmod(rad_to_deg(atan2(dx, -dz)), 360.0)
+
+
+# ==============================================================================
+# 1. HEADING TAPE CONTROL (Top-Center Scrolling Military Compass Ribbon)
+# ==============================================================================
+class HeadingTapeControl extends Control:
+	const CARDINALS: Dictionary = {
+		0: "N", 45: "NE", 90: "E", 135: "SE",
+		180: "S", 225: "SW", 270: "W", 315: "NW",
+	}
+
+	var heading_deg: float = 0.0
+	var gps_active: bool = false
+	var gps_bearing_deg: float = 0.0
+	var accent_color: Color = Color(0.36, 0.92, 1.0)
+	var half_fov_deg: float = 55.0
+
+	var _last_drawn_hdg: float = -999.0
+	var _last_drawn_gps: bool = false
+	var _last_drawn_gps_brg: float = -999.0
+
+	func _init() -> void:
+		custom_minimum_size = Vector2(268.0, 38.0)
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+
+	func set_heading_and_gps(hdg_deg: float, viewer_pos: Vector3) -> void:
+		heading_deg = fposmod(hdg_deg, 360.0)
+		var g_act := (GameState != null and GameState.gps_active)
+		var g_brg := TacticalHUDWidgets.compute_gps_bearing_deg(viewer_pos) if g_act else 0.0
+		gps_active = g_act
+		gps_bearing_deg = g_brg
+		if absf(heading_deg - _last_drawn_hdg) >= 0.25 or gps_active != _last_drawn_gps or (gps_active and absf(gps_bearing_deg - _last_drawn_gps_brg) >= 0.5):
+			_last_drawn_hdg = heading_deg
+			_last_drawn_gps = gps_active
+			_last_drawn_gps_brg = gps_bearing_deg
+			queue_redraw()
+
+	func _draw() -> void:
+		var w := size.x
+		var h := size.y
+		if w < 40.0 or h < 18.0:
+			return
+		var cx := w * 0.5
+		var font := ThemeDB.fallback_font
+
+		# Glass strip backdrop + crisp 1px naval border
+		var bg_rect := Rect2(0.0, 0.0, w, h)
+		draw_rect(bg_rect, TacticalHUDWidgets.GLASS_BG, true)
+		draw_rect(bg_rect, Color(accent_color.r, accent_color.g, accent_color.b, 0.62), false, 1.0)
+
+		# Subtle top edge accent line
+		draw_line(Vector2(10.0, 1.5), Vector2(w - 10.0, 1.5), Color(accent_color.r, accent_color.g, accent_color.b, 0.28), 1.0)
+
+		var px_per_deg := (w - 20.0) / (half_fov_deg * 2.0)
+		var start_tick := int(floor((heading_deg - half_fov_deg) / 5.0)) * 5
+		var end_tick := int(ceil((heading_deg + half_fov_deg) / 5.0)) * 5
+
+		for deg_i in range(start_tick, end_tick + 5, 5):
+			var rel := float(deg_i) - heading_deg
+			var tx := cx + rel * px_per_deg
+			if tx < 10.0 or tx > w - 10.0:
+				continue
+			var norm_deg := posmod(deg_i, 360)
+			var is_cardinal := CARDINALS.has(norm_deg)
+			var is_major := (norm_deg % 15 == 0)
+			var edge_fade := clampf(1.0 - absf(tx - cx) / maxf(w * 0.48, 1.0) * 0.65, 0.22, 1.0)
+			var tick_h := 9.0 if is_cardinal else (6.5 if is_major else 4.0)
+			var tick_col := Color(0.98, 0.84, 0.34, 0.92 * edge_fade) if norm_deg == 0 else Color(0.76, 0.94, 1.0, (0.85 if is_cardinal else 0.48) * edge_fade)
+			draw_line(Vector2(tx, h - 2.0), Vector2(tx, h - 2.0 - tick_h), tick_col, 1.5 if is_cardinal else 1.0, true)
+
+			# Skip labels directly underneath center HDG readout badge
+			if absf(tx - cx) < 38.0:
+				continue
+			if font != null:
+				if is_cardinal:
+					var lbl: String = str(CARDINALS[norm_deg])
+					var lc := Color(1.0, 0.86, 0.36, 0.96 * edge_fade) if norm_deg == 0 else Color(0.90, 0.98, 1.0, 0.92 * edge_fade)
+					draw_string(font, Vector2(tx - 10.0, 17.0), lbl, HORIZONTAL_ALIGNMENT_CENTER, 20.0, 11, lc)
+				elif norm_deg % 30 == 0:
+					var num_s := "%02d" % int(norm_deg / 10)
+					draw_string(font, Vector2(tx - 10.0, 16.0), num_s, HORIZONTAL_ALIGNMENT_CENTER, 20.0, 9, Color(0.64, 0.84, 0.94, 0.70 * edge_fade))
+
+		# GPS Target Bearing Marker (golden chevron)
+		if gps_active:
+			var diff := fposmod(gps_bearing_deg - heading_deg + 180.0, 360.0) - 180.0
+			var clamped := clampf(diff, -half_fov_deg + 2.0, half_fov_deg - 2.0)
+			var gx := clampf(cx + clamped * px_per_deg, 12.0, w - 12.0)
+			var gcol := Color(1.0, 0.86, 0.28, 0.98)
+			if absf(diff) > half_fov_deg - 2.0:
+				var sgn := 1.0 if diff > 0.0 else -1.0
+				var edge_x := w - 7.0 if sgn > 0.0 else 7.0
+				var pts := PackedVector2Array([
+					Vector2(edge_x + sgn * 4.0, h * 0.5),
+					Vector2(edge_x - sgn * 3.0, h * 0.5 - 5.0),
+					Vector2(edge_x - sgn * 3.0, h * 0.5 + 5.0),
+				])
+				draw_colored_polygon(pts, gcol)
+			else:
+				var pts := PackedVector2Array([
+					Vector2(gx, h - 10.0),
+					Vector2(gx - 5.0, h - 2.0),
+					Vector2(gx + 5.0, h - 2.0),
+				])
+				draw_colored_polygon(pts, gcol)
+
+		# Center HDG Readout Pill + Lubber Triangle
+		var box_w := 68.0
+		var box_h := 20.0
+		var bx := cx - box_w * 0.5
+		draw_rect(Rect2(bx, 3.0, box_w, box_h), Color(0.02, 0.06, 0.12, 0.96), true)
+		draw_rect(Rect2(bx, 3.0, box_w, box_h), accent_color, false, 1.2)
+		var tri := PackedVector2Array([
+			Vector2(cx, 28.0),
+			Vector2(cx - 4.5, 23.0),
+			Vector2(cx + 4.5, 23.0),
+		])
+		draw_colored_polygon(tri, accent_color)
+		if font != null:
+			var hdg_i := int(round(heading_deg)) % 360
+			draw_string(font, Vector2(bx, 17.5), "HDG %03d°" % hdg_i, HORIZONTAL_ALIGNMENT_CENTER, box_w, 11, Color(0.95, 0.99, 1.0))
+
+
+# ==============================================================================
+# 2. ENGINE ORDER TELEGRAPH (EOT) THROTTLE SLIDER (Continuous + 6 Detents)
+# ==============================================================================
+class EOTThrottleSlider extends Control:
+	signal throttle_changed(norm: float)
+
+	const DETENTS: Array[Dictionary] = [
+		{"val": 1.00,  "code": "FLANK", "pct": "+100%", "col": Color(1.00, 0.60, 0.24)},
+		{"val": 0.75,  "code": "FULL",  "pct": "+75%",  "col": Color(0.32, 0.96, 0.72)},
+		{"val": 0.50,  "code": "HALF",  "pct": "+50%",  "col": Color(0.34, 0.88, 1.00)},
+		{"val": 0.25,  "code": "SLOW",  "pct": "+25%",  "col": Color(0.56, 0.84, 0.98)},
+		{"val": 0.00,  "code": "STOP",  "pct": "0%",    "col": Color(0.96, 0.84, 0.36)},
+		{"val": -0.50, "code": "ASTRN", "pct": "-50%",  "col": Color(1.00, 0.44, 0.40)},
+	]
+	const PAD_TOP: float = 28.0
+	const PAD_BOT: float = 28.0
+
+	var throttle_norm: float = 0.0
+	var accent_color: Color = Color(0.34, 0.90, 1.0)
+	var _dragging: bool = false
+	var _drag_touch_idx: int = -1
+	var _last_emitted: float = -99.0
+
+	func _init() -> void:
+		custom_minimum_size = Vector2(84.0, 224.0)
+		mouse_filter = Control.MOUSE_FILTER_STOP
+
+	func set_throttle_value(val: float) -> void:
+		if _dragging:
+			return
+		var clamped := clampf(val, -0.5, 1.0)
+		if absf(clamped - throttle_norm) >= 0.01:
+			throttle_norm = clamped
+			queue_redraw()
+
+	func _val_to_y(v: float) -> float:
+		var track_h := maxf(size.y - PAD_TOP - PAD_BOT, 20.0)
+		var t := clampf((1.0 - v) / 1.5, 0.0, 1.0)
+		return PAD_TOP + t * track_h
+
+	func _y_to_val(local_y: float, snap_detent: bool) -> float:
+		var track_h := maxf(size.y - PAD_TOP - PAD_BOT, 20.0)
+		var t := clampf((local_y - PAD_TOP) / track_h, 0.0, 1.0)
+		var raw := 1.0 - t * 1.5
+		if snap_detent:
+			var best_v := raw
+			var best_d := 0.14
+			for d in DETENTS:
+				var dv: float = float(d["val"])
+				var dist := absf(raw - dv)
+				if dist < best_d:
+					best_d = dist
+					best_v = dv
+			return clampf(best_v, -0.5, 1.0)
+		# Gentle magnetic pull around STOP (0.0) during smooth drag
+		if absf(raw) < 0.06:
+			return 0.0
+		return clampf(raw, -0.5, 1.0)
+
+	func _apply_drag_y(local_y: float, snap_detent: bool) -> void:
+		var nv := _y_to_val(local_y, snap_detent)
+		throttle_norm = nv
+		if absf(nv - _last_emitted) >= 0.015 or (nv == 0.0 and _last_emitted != 0.0):
+			_last_emitted = nv
+			throttle_changed.emit(nv)
+		queue_redraw()
+
+	func _gui_input(event: InputEvent) -> void:
+		if event is InputEventScreenTouch:
+			var st := event as InputEventScreenTouch
+			if st.device == InputEvent.DEVICE_ID_EMULATION:
+				return
+			if st.pressed and _drag_touch_idx == -1:
+				_drag_touch_idx = st.index
+				_dragging = true
+				_apply_drag_y(st.position.y, true)
+				if AudioManager != null and AudioManager.has_method("play_ui_click"):
+					AudioManager.call("play_ui_click")
+				accept_event()
+			elif not st.pressed and st.index == _drag_touch_idx:
+				_drag_touch_idx = -1
+				_dragging = false
+				accept_event()
+		elif event is InputEventScreenDrag:
+			var sd := event as InputEventScreenDrag
+			if sd.device == InputEvent.DEVICE_ID_EMULATION:
+				return
+			if sd.index == _drag_touch_idx:
+				_apply_drag_y(sd.position.y, false)
+				accept_event()
+		elif event is InputEventMouseButton:
+			var mb := event as InputEventMouseButton
+			if mb.device == InputEvent.DEVICE_ID_EMULATION:
+				return
+			if mb.button_index == MOUSE_BUTTON_LEFT:
+				if mb.pressed:
+					_dragging = true
+					_apply_drag_y(mb.position.y, true)
+					if AudioManager != null and AudioManager.has_method("play_ui_click"):
+						AudioManager.call("play_ui_click")
+				else:
+					_dragging = false
+				accept_event()
+		elif event is InputEventMouseMotion and _dragging:
+			var mm := event as InputEventMouseMotion
+			if mm.device == InputEvent.DEVICE_ID_EMULATION:
+				return
+			if (mm.button_mask & MOUSE_BUTTON_MASK_LEFT) != 0:
+				_apply_drag_y(mm.position.y, false)
+				accept_event()
+			else:
+				_dragging = false
+
+	func _draw() -> void:
+		var w := size.x
+		var h := size.y
+		var font := ThemeDB.fallback_font
+
+		# Glass pill container
+		draw_rect(Rect2(0.0, 0.0, w, h), TacticalHUDWidgets.GLASS_BG, true)
+		draw_rect(Rect2(0.0, 0.0, w, h), Color(accent_color.r, accent_color.g, accent_color.b, 0.68), false, 1.0)
+
+		if font != null:
+			draw_string(font, Vector2(0.0, 12.5), "EOT", HORIZONTAL_ALIGNMENT_CENTER, w, 9, Color(0.68, 0.90, 0.98, 0.85))
+
+		var track_x := 20.0
+		var track_w := 10.0
+		var y_top := PAD_TOP
+		var y_bot := h - PAD_BOT
+		var y_zero := _val_to_y(0.0)
+		var y_cur := _val_to_y(throttle_norm)
+
+		# Recessed groove track
+		draw_rect(Rect2(track_x - track_w * 0.5, y_top, track_w, y_bot - y_top), Color(0.01, 0.04, 0.08, 0.92), true)
+		draw_rect(Rect2(track_x - track_w * 0.5, y_top, track_w, y_bot - y_top), Color(0.32, 0.72, 0.86, 0.36), false, 1.0)
+
+		# Active power fill bar from STOP (0.0) to current handle
+		var fill_col := Color(1.0, 0.44, 0.40, 0.88) if throttle_norm < -0.02 else (Color(1.0, 0.62, 0.24, 0.90) if throttle_norm > 0.85 else Color(accent_color.r, accent_color.g, accent_color.b, 0.86))
+		if absf(y_cur - y_zero) > 1.5:
+			var fy0 := minf(y_cur, y_zero)
+			var fy1 := maxf(y_cur, y_zero)
+			draw_rect(Rect2(track_x - 3.5, fy0, 7.0, fy1 - fy0), fill_col, true)
+
+		# Detent ticks & labels
+		for d in DETENTS:
+			var dv: float = float(d["val"])
+			var dy := _val_to_y(dv)
+			var dc: Color = d["col"]
+			var is_near := absf(throttle_norm - dv) < 0.09
+			var tick_col := dc if is_near else Color(0.72, 0.88, 0.96, 0.45)
+			draw_line(Vector2(track_x + 6.0, dy), Vector2(track_x + 13.0, dy), tick_col, 2.0 if is_near else 1.0)
+			if font != null:
+				var lbl_col := dc if is_near else Color(0.76, 0.88, 0.94, 0.72)
+				draw_string(font, Vector2(track_x + 15.0, dy + 3.5), str(d["code"]), HORIZONTAL_ALIGNMENT_LEFT, 48.0, 9, lbl_col)
+
+		# Knurled Brass/Cyan Telegraph Lever Handle (clean clearance from EOT header & detent codes!)
+		var h_rect := Rect2(5.0, y_cur - 7.0, 28.0, 14.0)
+		draw_rect(h_rect, Color(0.08, 0.22, 0.34, 0.96), true)
+		draw_rect(h_rect, fill_col, false, 1.6)
+		draw_line(Vector2(10.0, y_cur), Vector2(28.0, y_cur), Color(0.96, 0.99, 1.0, 0.92), 1.5)
+
+		# Bottom percentage readout
+		if font != null:
+			var pct_i := int(round(throttle_norm * 100.0))
+			var pct_s := "STOP" if pct_i == 0 else "%+d%%" % pct_i
+			draw_string(font, Vector2(0.0, h - 5.0), pct_s, HORIZONTAL_ALIGNMENT_CENTER, w, 10, fill_col if pct_i != 0 else Color(0.96, 0.86, 0.42))
+
+
+# ==============================================================================
+# 3. RUDDER ARC GAUGE (-35 deg Port <- 0 -> +35 deg Stbd + HEEL +/-X.X deg)
+# ==============================================================================
+class RudderArcGauge extends Control:
+	var rudder_deg: float = 0.0
+	var heel_deg: float = 0.0
+	var max_rudder_deg: float = 35.0
+	var accent_color: Color = Color(0.34, 0.92, 1.0)
+
+	var _last_rud: float = -999.0
+	var _last_heel: float = -999.0
+
+	func _init() -> void:
+		custom_minimum_size = Vector2(138.0, 52.0)
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+
+	func set_values(rud_d: float, heel_d: float) -> void:
+		var cr := clampf(rud_d, -max_rudder_deg, max_rudder_deg)
+		var ch := clampf(heel_d, -25.0, 25.0)
+		if absf(cr - _last_rud) >= 0.15 or absf(ch - _last_heel) >= 0.10:
+			rudder_deg = cr
+			heel_deg = ch
+			_last_rud = cr
+			_last_heel = ch
+			queue_redraw()
+
+	func _draw() -> void:
+		var w := size.x
+		var h := size.y
+		var font := ThemeDB.fallback_font
+
+		draw_rect(Rect2(0.0, 0.0, w, h), TacticalHUDWidgets.GLASS_BG, true)
+		draw_rect(Rect2(0.0, 0.0, w, h), Color(accent_color.r, accent_color.g, accent_color.b, 0.65), false, 1.0)
+
+		var cx := w * 0.5
+		var cy := h - 14.0
+		var rad := minf(w * 0.36, h - 18.0)
+		var a_start := -PI * 0.5 - deg_to_rad(62.0)
+		var a_end := -PI * 0.5 + deg_to_rad(62.0)
+		var a_mid := -PI * 0.5
+
+		# Base semicircular rudder scale (Port red-amber left, Stbd emerald-cyan right)
+		draw_arc(Vector2(cx, cy), rad, a_start, a_mid, 14, Color(1.0, 0.42, 0.36, 0.48), 2.4, true)
+		draw_arc(Vector2(cx, cy), rad, a_mid, a_end, 14, Color(0.28, 0.92, 0.68, 0.48), 2.4, true)
+
+		# Scale ticks (-35, -17.5, 0, +17.5, +35)
+		for frac: float in [-1.0, -0.5, 0.0, 0.5, 1.0]:
+			var a: float = a_mid + frac * deg_to_rad(62.0)
+			var d := Vector2(cos(a), sin(a))
+			draw_line(Vector2(cx, cy) + d * (rad - 4.0), Vector2(cx, cy) + d * (rad + 2.5), Color(0.84, 0.96, 1.0, 0.72), 1.4 if frac == 0.0 else 1.0, true)
+
+		# Live rudder sweep & needle
+		var r_frac := clampf(rudder_deg / maxf(max_rudder_deg, 1.0), -1.0, 1.0)
+		var a_cur := a_mid + r_frac * deg_to_rad(62.0)
+		var needle_col := Color(0.95, 0.98, 1.0) if absf(rudder_deg) < 1.0 else (Color(1.0, 0.50, 0.40) if rudder_deg < 0.0 else Color(0.32, 0.96, 0.72))
+		if absf(r_frac) > 0.02:
+			draw_arc(Vector2(cx, cy), rad, minf(a_mid, a_cur), maxf(a_mid, a_cur), 12, needle_col, 3.4, true)
+		var tip := Vector2(cx, cy) + Vector2(cos(a_cur), sin(a_cur)) * (rad - 2.0)
+		draw_line(Vector2(cx, cy), tip, needle_col, 2.0, true)
+		draw_circle(Vector2(cx, cy), 3.0, accent_color)
+
+		# Compact bottom telemetry: Rudder & Outward Heel readout
+		if font != null:
+			var rud_s := "MID 0°"
+			if rudder_deg <= -1.0:
+				rud_s = "P%02d°" % int(round(absf(rudder_deg)))
+			elif rudder_deg >= 1.0:
+				rud_s = "S%02d°" % int(round(absf(rudder_deg)))
+			draw_string(font, Vector2(6.0, h - 4.0), rud_s, HORIZONTAL_ALIGNMENT_LEFT, 58.0, 10, needle_col)
+			var heel_col := Color(1.0, 0.84, 0.36) if absf(heel_deg) >= 1.2 else Color(0.68, 0.88, 0.96, 0.85)
+			draw_string(font, Vector2(w - 76.0, h - 4.0), "HEEL %+.1f°" % heel_deg, HORIZONTAL_ALIGNMENT_RIGHT, 70.0, 10, heel_col)
+
+
+# ==============================================================================
+# 4. MINI SURFACE RADAR PPI (CSB 8002 Tactical Surface Scope)
+# ==============================================================================
+class SurfaceRadarMini extends Control:
+	var ship_pos: Vector2 = Vector2(236.5, 58.0)
+	var ship_heading_deg: float = 180.0
+	var sweep_ang: float = 0.0
+	var range_m: float = 2200.0
+
+	func _init() -> void:
+		custom_minimum_size = Vector2(116.0, 116.0)
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+
+	func _draw() -> void:
+		var r := minf(size.x, size.y) * 0.5 - 3.0
+		var c := size * 0.5
+		if r < 14.0:
+			return
+		var sc := r / maxf(range_m, 100.0)
+		var font := ThemeDB.fallback_font
+
+		# Circular tactical naval radar background
+		draw_circle(c, r, Color(0.02, 0.08, 0.14, 0.88))
+		for k in [0.33, 0.66, 1.0]:
+			draw_arc(c, r * k, 0.0, TAU, 36, Color(0.24, 0.78, 0.96, 0.30), 1.0, true)
+		draw_line(c - Vector2(r, 0.0), c + Vector2(r, 0.0), Color(0.24, 0.78, 0.96, 0.22), 1.0)
+		draw_line(c - Vector2(0.0, r), c + Vector2(0.0, r), Color(0.24, 0.78, 0.96, 0.22), 1.0)
+
+		# Rotating radar sweep beam
+		var sw := Vector2(cos(sweep_ang), sin(sweep_ang)) * r
+		draw_line(c, c + sw, Color(0.36, 0.94, 1.0, 0.88), 1.8, true)
+
+		# Live maritime contacts (Island, DK1/15, HQ-561, Kilo 636, Fishing Lock, Rescue Target QNg-918)
+		var snap := IslandCommandManager.get_fleet_snapshot() if IslandCommandManager != null else {}
+		var hq561_v: Variant = snap.get("hq561_pos", Vector2(-66.0, 760.0))
+		var hq561_p: Vector2 = hq561_v as Vector2 if hq561_v is Vector2 else Vector2(-66.0, 760.0)
+		var kilo_p: Vector2 = GameState.sub_pos if GameState != null else Vector2(68.0, 16.5)
+
+		var contacts := [
+			{"p": Vector2(0.0, -210.0), "col": Color(0.32, 0.96, 0.52), "rad": 4.2, "lbl": "TS"},
+			{"p": Vector2(1555.0, 1315.0), "col": Color(1.0, 0.84, 0.26), "rad": 3.4, "lbl": "DK1"},
+			{"p": hq561_p, "col": Color(1.0, 0.76, 0.38), "rad": 3.0, "lbl": "561"},
+			{"p": kilo_p, "col": Color(0.26, 0.95, 0.88), "rad": 3.2, "lbl": "182"},
+			{"p": Vector2(-210.0, -90.0), "col": Color(0.46, 0.82, 1.0), "rad": 2.4, "lbl": ""},
+			{"p": Vector2(-480.0, 140.0), "col": Color(1.0, 0.42, 0.22), "rad": 3.4, "lbl": "SAR"},
+		]
+		for ct in contacts:
+			var wp: Vector2 = ct["p"]
+			var off := (wp - ship_pos) * sc
+			if off.length() <= r - 4.0:
+				var pt := c + off
+				draw_circle(pt, float(ct["rad"]), ct["col"])
+				var lbl := str(ct["lbl"])
+				if not lbl.is_empty() and font != null:
+					var lx := clampf(pt.x + 4.0 if pt.x <= c.x + 14.0 else pt.x - 24.0, 6.0, size.x - 24.0)
+					var ly := clampf(pt.y + 3.0, 11.0, size.y - 6.0)
+					draw_string(font, Vector2(lx, ly), lbl, HORIZONTAL_ALIGNMENT_LEFT, 26.0, 8, ct["col"])
+
+		# Own-ship center marker + heading vector tick
+		var h_rad := deg_to_rad(ship_heading_deg)
+		var h_dir := Vector2(sin(h_rad), -cos(h_rad))
+		draw_line(c, c + h_dir * 12.0, Color(1.0, 0.90, 0.46, 0.95), 1.8, true)
+		draw_circle(c, 3.2, Color(0.98, 0.99, 1.0))
+		draw_arc(c, r, 0.0, TAU, 44, Color(0.32, 0.86, 0.98, 0.84), 1.8, true)

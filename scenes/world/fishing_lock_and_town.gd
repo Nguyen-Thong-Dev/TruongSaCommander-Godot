@@ -634,22 +634,22 @@ func _build_residential_town_roads_and_buildings() -> void:
 	var m_wood := WorldBuilderUtils.get_mat("wood_brown")
 	var m_steel := WorldBuilderUtils.get_mat("stainless")
 
-	# Town Roads (0 Z-fighting 15mm tier hierarchy: E-W road = 2.480, N-S lanes = 2.495, Plazas = 2.520!)
+	# Town Roads (REAL Layer-1 colliders + 0.45m beveled curbs + 15mm tier hierarchy -> 0 Z-fighting & flush tire contact!)
 	var ry_ns := ry + 0.015
 	# North-South Avenue: x in [-145.8, -138.2], z in [-229.0, -148.5] — cleanly between School Courtyard & Coastal Promenade!
-	WorldBuilderUtils.add_slab(self, -145.8, -138.2, -229.0, -148.5, ry_ns, 0.10, m_road, false)
+	WorldBuilderUtils.add_slab_with_beveled_curbs(self, -145.8, -138.2, -229.0, -148.5, ry_ns, 0.10, m_road, g, 0.45, 3)
 	# Coastal Promenade: x in [-232.5, -80.0], z in [-148.5, -143.5]
-	WorldBuilderUtils.add_slab(self, -232.5, -80.0, -148.5, -143.5, ry, 0.10, m_plaza, false)
+	WorldBuilderUtils.add_slab_with_beveled_curbs(self, -232.5, -80.0, -148.5, -143.5, ry, 0.10, m_plaza, g, 0.45, 15)
 	# West Turnaround Square (-184, -196)
-	WorldBuilderUtils.add_slab(self, -192.0, -176.0, -204.0, -188.0, py, 0.12, m_plaza, false)
+	WorldBuilderUtils.add_slab_with_beveled_curbs(self, -192.0, -176.0, -204.0, -188.0, py, 0.12, m_plaza, g, 0.45, 15)
 	# School Courtyard (-155..-129, -244..-229)
-	WorldBuilderUtils.add_slab(self, -155.0, -129.0, -244.0, -229.0, py, 0.12, m_plaza, false)
-	# West Service Lanes — cleanly routed AROUND CulturalHallLibrary (-226..-210, -224..-212), TownCafeShop (-224..-212, -176.5..-167.5) & CivilianHouse_6 (-206..-198, -201.25..-190.75)!
-	WorldBuilderUtils.add_slab(self, -232.5, -227.5, -236.0, -148.5, ry_ns, 0.10, m_road, false)
-	WorldBuilderUtils.add_slab(self, -209.0, -204.0, -230.0, -203.0, ry_ns, 0.10, m_road, false)
-	WorldBuilderUtils.add_slab(self, -208.5, -203.5, -189.0, -148.5, ry_ns, 0.10, m_road, false)
-	WorldBuilderUtils.add_slab(self, -227.5, -192.0, -210.0, -204.0, ry, 0.10, m_road, false)
-	WorldBuilderUtils.add_slab(self, -227.5, -192.0, -189.0, -183.0, ry, 0.10, m_road, false)
+	WorldBuilderUtils.add_slab_with_beveled_curbs(self, -155.0, -129.0, -244.0, -229.0, py, 0.12, m_plaza, g, 0.45, 15)
+	# West Service Lanes — cleanly routed AROUND CulturalHallLibrary, TownCafeShop & CivilianHouse_6!
+	WorldBuilderUtils.add_slab_with_beveled_curbs(self, -232.5, -227.5, -236.0, -148.5, ry_ns, 0.10, m_road, g, 0.45, 7)
+	WorldBuilderUtils.add_slab_with_beveled_curbs(self, -209.0, -204.0, -230.0, -203.0, ry_ns, 0.10, m_road, g, 0.45, 7)
+	WorldBuilderUtils.add_slab_with_beveled_curbs(self, -208.5, -203.5, -189.0, -148.5, ry_ns, 0.10, m_road, g, 0.45, 3)
+	WorldBuilderUtils.add_slab_with_beveled_curbs(self, -227.5, -192.0, -210.0, -204.0, ry, 0.10, m_road, g, 0.45, 12)
+	WorldBuilderUtils.add_slab_with_beveled_curbs(self, -227.5, -192.0, -189.0, -183.0, ry, 0.10, m_road, g, 0.45, 12)
 
 	# 6 Civilian Red-Roof Houses — Pitched 2-slope & 4-slope tiled roofs, plinth/pilasters,
 	# recessed front doors + porch canopies + steps (100% clear of InteriorManager doors!),

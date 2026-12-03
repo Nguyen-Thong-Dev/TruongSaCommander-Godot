@@ -14,6 +14,7 @@ signal fast_travel_requested(world_pos: Vector3, yaw_rad: float, label: String)
 signal save_requested
 signal load_requested
 signal outfit_modal_requested
+signal direct_command_kilo636_requested
 
 const MAP_POIS: Array[Dictionary] = [
 	{"id": "home", "icon": "home", "name": "Nhà Riêng Thủ Trưởng", "pos": Vector3(113.2, 2.65, -125.2), "yaw": -PI * 0.5, "col": Color(1.0, 0.86, 0.34), "tp": true},
@@ -634,6 +635,7 @@ func _build_tab_command(parent: Control) -> Control:
 	right_vb.add_child(_lbl_fleet_status)
 
 	_add_fleet_card(right_vb, "submarine", "Tàu Ngầm Kilo 636 HQ-182 Hà Nội (Thuyền phó AI)", [
+		["Chỉ Huy Trực Tiếp Kilo 636", "ssn189", "direct_pilot", "helm"],
 		["Tuần tra Tuyến Bắc", "ssn189", "north_patrol", "compass"],
 		["Cứu hộ ngoài khơi", "ssn189", "rescue", "sos"],
 		["Về neo Cầu Cảng 1", "ssn189", "recall", "anchor"],
@@ -713,8 +715,18 @@ func _add_fleet_card(parent: VBoxContainer, icon_id: String, title: String, acti
 		var uid: String = str(a[1])
 		var mid: String = str(a[2])
 		var ico: String = str(a[3]) if a.size() > 3 else ""
-		var b := _make_btn(str(a[0]), Vector2(124, 44), null, Color(0.95, 0.99, 1.0), ico, Color(0.68, 0.94, 1.0))
-		b.pressed.connect(func() -> void: IslandCommandManager.issue_fleet_order(uid, mid))
+		var is_direct_kilo := (uid == "ssn189" and mid == "direct_pilot")
+		var b_style := _style_btn_gold if is_direct_kilo else null
+		var b_col := Color(1.0, 0.96, 0.72) if is_direct_kilo else Color(0.95, 0.99, 1.0)
+		var b_tint := Color(1.0, 0.90, 0.44) if is_direct_kilo else Color(0.68, 0.94, 1.0)
+		var b := _make_btn(str(a[0]), Vector2(186 if is_direct_kilo else 124, 44), b_style, b_col, ico, b_tint)
+		if is_direct_kilo:
+			b.pressed.connect(func() -> void:
+				close_tablet()
+				direct_command_kilo636_requested.emit()
+			)
+		else:
+			b.pressed.connect(func() -> void: IslandCommandManager.issue_fleet_order(uid, mid))
 		flow.add_child(b)
 
 

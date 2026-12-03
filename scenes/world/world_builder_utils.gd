@@ -715,6 +715,78 @@ static func add_ramp(
 	return body
 
 
+## Collider-only sloped transition ramp (0 extra Draw Calls!) for beveled grass-to-asphalt curbs & causeway heads.
+## Bridges cleanly from `start_pos` (low edge) up to `end_pos` (high edge) across `width` meters perpendicular to slope.
+static func add_collider_ramp(
+	parent: Node3D,
+	start_pos: Vector3,
+	end_pos: Vector3,
+	width: float,
+	thickness: float = 0.16
+) -> StaticBody3D:
+	var diff := end_pos - start_pos
+	var horiz_len := Vector2(diff.x, diff.z).length()
+	var slope_len := diff.length()
+	if horiz_len < 0.02 or width < 0.05:
+		return null
+	var mid := (start_pos + end_pos) * 0.5
+	var yaw := atan2(diff.x, diff.z)
+	var pitch := -atan2(diff.y, horiz_len)
+
+	var body := StaticBody3D.new()
+	body.collision_layer = 1
+	body.collision_mask = 0
+	var local_up := Basis.from_euler(Vector3(pitch, yaw, 0.0)).y
+	body.position = mid - local_up * (thickness * 0.5)
+	body.rotation = Vector3(pitch, yaw, 0.0)
+
+	var col := CollisionShape3D.new()
+	var shape := BoxShape3D.new()
+	shape.size = Vector3(width, thickness, slope_len + 0.08)
+	col.shape = shape
+	body.add_child(col)
+	parent.add_child(body)
+	return body
+
+
+## Paved slab with REAL Layer-1 top collider + beveled curb ramps (0.45m wide, 0.08-0.12m rise) on selected grass edges!
+## edges_mask bitfield: 1 = -X (West), 2 = +X (East), 4 = -Z (North), 8 = +Z (South).
+static func add_slab_with_beveled_curbs(
+	parent: Node3D,
+	x0: float,
+	x1: float,
+	z0: float,
+	z1: float,
+	top_y: float,
+	thickness: float,
+	mat: Material,
+	base_y: float = 2.40,
+	curb_w: float = 0.45,
+	edges_mask: int = 15
+) -> Node3D:
+	var slab := add_slab(parent, x0, x1, z0, z1, top_y, thickness, mat, true)
+	var rise := top_y - base_y
+	if rise <= 0.015 or curb_w <= 0.05:
+		return slab
+	var min_x := minf(x0, x1)
+	var max_x := maxf(x0, x1)
+	var min_z := minf(z0, z1)
+	var max_z := maxf(z0, z1)
+	var cx := (min_x + max_x) * 0.5
+	var cz := (min_z + max_z) * 0.5
+	var sx := max_x - min_x
+	var sz := max_z - min_z
+	if (edges_mask & 1) != 0 and sz > 0.2:
+		add_collider_ramp(parent, Vector3(min_x - curb_w, base_y, cz), Vector3(min_x, top_y, cz), sz, 0.14)
+	if (edges_mask & 2) != 0 and sz > 0.2:
+		add_collider_ramp(parent, Vector3(max_x + curb_w, base_y, cz), Vector3(max_x, top_y, cz), sz, 0.14)
+	if (edges_mask & 4) != 0 and sx > 0.2:
+		add_collider_ramp(parent, Vector3(cx, base_y, min_z - curb_w), Vector3(cx, top_y, min_z), sx, 0.14)
+	if (edges_mask & 8) != 0 and sx > 0.2:
+		add_collider_ramp(parent, Vector3(cx, base_y, max_z + curb_w), Vector3(cx, top_y, max_z), sx, 0.14)
+	return slab
+
+
 ## Procedural 4-legged coastal concrete Tetrapod ArrayMesh for MultiMeshInstance3D instancing
 static func build_tetrapod_mesh(scale_r: float = 1.0) -> ArrayMesh:
 	var st := SurfaceTool.new()
