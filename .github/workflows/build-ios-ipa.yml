@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       version_tag:
-        description: "Release version tag (e.g. v3.1.0)"
+        description: "Release version tag (e.g. v4.0.0)"
         required: false
-        default: "v3.1.0"
+        default: "v4.0.0"
         type: string
       release_notes:
         description: "Optional SideStore release notes"
@@ -38,7 +38,7 @@ jobs:
         run: |
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
             RAW_TAG="${{ inputs.version_tag }}"
-            [ -z "$RAW_TAG" ] && RAW_TAG="v3.1.0"
+            [ -z "$RAW_TAG" ] && RAW_TAG="v4.0.0"
           else
             RAW_TAG="${GITHUB_REF_NAME}"
           fi

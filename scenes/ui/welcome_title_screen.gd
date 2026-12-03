@@ -1,7 +1,7 @@
 extends CanvasLayer
 class_name WelcomeTitleScreen
 
-## Wave 6 Prestigious Naval Welcome / Title Screen (Release v3.0.0)
+## Wave 6 Prestigious Naval Welcome / Title Screen (Release v4.0.0)
 ## Floats cleanly over the live 3D 06:45 golden sunrise view from the Commander's wooden sea-view porch
 ## looking out at SSN-189 Bach Dang — respects iOS Landscape Safe-Area & >= 48pt touch targets!
 
@@ -89,7 +89,7 @@ func _build_ui() -> void:
 
 	# Subtitle + Release Version Badge
 	var sub := Label.new()
-	sub.text = "v3.0.0 — Thế Giới Sống & Tiểu Đoàn UAV"
+	sub.text = "v4.0.0 — Hạm Đội Trường Sa: CSB 8002, Kilo 636 & Đảo Xanh Chân Thật"
 	sub.add_theme_font_size_override("font_size", 14)
 	sub.add_theme_color_override("font_color", Color(0.72, 0.88, 1.0))
 	sub.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
