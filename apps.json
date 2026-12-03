@@ -22,41 +22,17 @@
       "category": "games",
       "screenshots": [],
       "version": "4.0.0",
-      "versionDate": "2026-12-03T17:00:00Z",
-      "versionDescription": "Phát hành lớn v4.0.0 (Wave 1–6): Đồ họa AgX & Matte PBR hết chói trắng; Quân Cảng mở rộng 3 cầu nhánh + Khu Bảo Dưỡng, Ụ Nổi, Cần Trục Cổng chạy ray & 3 tàu tên lửa Molniya 1241.8; Tàu Ngầm Kilo 636.1 Việt Nam hoàn toàn mới (HQ-182 + 5 khoang Diesel-Điện & HQ-183); Tàu Cảnh Sát Biển DN-2000 CSB 8002 lái được, đi bộ liền mạch trong Buồng Lái 270°/CIC/Y Tế/Sàn Đáp khi đang chạy, 2 pháo 23mm, 2 vòi rồng 70m & Trực thăng SAR đuôi tàu; Cổng Chào Cảng Hành Khách, khóa sóng + dây neo/cầu thang cho HQ-561 & 4 tàu cá Âu Tàu, cùng hàng cây xanh & bồn hoa MultiMesh toàn đảo (< 270 DC, 60 FPS Metal).",
+      "versionDate": "2026-12-03T14:32:26Z",
+      "versionDescription": "Bản dựng tự động v4.0.0 (Godot 4.7.2 Native Metal iOS — Jolt Physics).",
       "downloadURL": "https://github.com/Nguyen-Thong-Dev/TruongSaCommander-Godot/releases/download/v4.0.0/TruongSaCommander-4.0.0.ipa",
-      "size": 0,
+      "size": 45407638,
       "versions": [
         {
           "version": "4.0.0",
-          "date": "2026-12-03T17:00:00Z",
-          "localizedDescription": "Phát hành lớn v4.0.0 (Wave 1–6): Đồ họa AgX & Matte PBR hết chói trắng; Quân Cảng mở rộng 3 cầu nhánh + Khu Bảo Dưỡng, Ụ Nổi, Cần Trục Cổng chạy ray & 3 tàu tên lửa Molniya 1241.8; Tàu Ngầm Kilo 636.1 Việt Nam hoàn toàn mới (HQ-182 + 5 khoang Diesel-Điện & HQ-183); Tàu Cảnh Sát Biển DN-2000 CSB 8002 lái được, đi bộ liền mạch trong Buồng Lái 270°/CIC/Y Tế/Sàn Đáp khi đang chạy, 2 pháo 23mm, 2 vòi rồng 70m & Trực thăng SAR đuôi tàu; Cổng Chào Cảng Hành Khách, khóa sóng + dây neo/cầu thang cho HQ-561 & 4 tàu cá Âu Tàu, cùng hàng cây xanh & bồn hoa MultiMesh toàn đảo (< 270 DC, 60 FPS Metal).",
+          "date": "2026-12-03T14:32:26Z",
+          "localizedDescription": "Bản dựng tự động v4.0.0 (Godot 4.7.2 Native Metal iOS — Jolt Physics).",
           "downloadURL": "https://github.com/Nguyen-Thong-Dev/TruongSaCommander-Godot/releases/download/v4.0.0/TruongSaCommander-4.0.0.ipa",
-          "size": 0,
-          "minOSVersion": "16.0"
-        },
-        {
-          "version": "3.1.0",
-          "date": "2026-12-03T12:00:00Z",
-          "localizedDescription": "Phát hành v3.1.0 (Hotfix V3.1A + V3.1B): Tối ưu mạnh iOS Metal 60 FPS (gộp mặt dù/áo mưa 1–2 DC, batch mặt đường ướt, tối ưu UAV Live Feed < 220 DC, lazy-init âm thanh mini-game), sửa chuẩn Roll tàu 4 điểm & cao độ Guitar, dời Cổng Lớn Sân Bay thoáng ra đường băng, mở khóa gọi xe Công Vụ tại Cầu Cảng, học sinh tan học 11:30 đi bộ về nhà & khóa lọt phím toàn diện.",
-          "downloadURL": "https://github.com/Nguyen-Thong-Dev/TruongSaCommander-Godot/releases/download/v3.1.0/TruongSaCommander-3.1.0.ipa",
-          "size": 0,
-          "minOSVersion": "16.0"
-        },
-        {
-          "version": "2.0.0",
-          "date": "2026-12-02T15:00:00Z",
-          "localizedDescription": "Phát hành lớn v2.0.0 (V2.0 Phase 1–5 + V2.1 Metal 60 FPS): Thư viện PBR thật, kiến trúc đảo Việt Nam & tiểu cảnh đường phố, thảm thực vật alpha-cutout, 20 nội thất đổ bóng mềm có cửa sổ biển trời động, 61 NPC 4 biến thể hình thể 17 xương tự nhiên, nén Draw Calls xuống 127–202 DC & Chế độ Biển Tiết Kiệm Pin iOS.",
-          "downloadURL": "https://github.com/Nguyen-Thong-Dev/TruongSaCommander-Godot/releases/download/v2.0.0/TruongSaCommander-2.0.0.ipa",
-          "size": 0,
-          "minOSVersion": "16.0"
-        },
-        {
-          "version": "1.0.0",
-          "date": "2026-12-02T00:00:00Z",
-          "localizedDescription": "Phát hành chính thức v1.0.0 (Wave 1–6 hoàn chỉnh): Đảo Trường Sa Lớn 3D, 20 nội thất LightmapGI, 56 NPC 24h, Hạm đội & Không quân, Tablet Thủ Trưởng 5 Tab, Bão Nhiệt Đới 4 giai đoạn, 3D Spatial Audio & Save/Load tự động.",
-          "downloadURL": "https://github.com/Nguyen-Thong-Dev/TruongSaCommander-Godot/releases/download/v1.0.0/TruongSaCommander-1.0.0.ipa",
-          "size": 0,
+          "size": 45407638,
           "minOSVersion": "16.0"
         }
       ],
