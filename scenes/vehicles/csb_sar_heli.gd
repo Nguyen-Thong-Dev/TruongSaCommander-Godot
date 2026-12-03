@@ -119,18 +119,18 @@ func set_helideck_pad_local(pad_local: Vector3) -> void:
 func command_patrol() -> void:
 	_pending_mission = "patrol"
 	if _state == "patrol":
-		heli_announcement.emit("🚁 Trực thăng SAR CSB 8002 đang bay tuần tra bảo vệ quanh tàu!")
+		heli_announcement.emit("[KHÔNG QUÂN] Trực thăng SAR CSB 8002 đang bay tuần tra bảo vệ quanh tàu!")
 		return
 	if _state == "parked":
 		_set_state("spool_up")
-		heli_announcement.emit("🚁 Trực thăng SAR CSB 8002 khởi động cánh quạt trên sàn đáp — chuẩn bị cất cánh tuần tra!")
+		heli_announcement.emit("[KHÔNG QUÂN] Trực thăng SAR CSB 8002 khởi động cánh quạt trên sàn đáp — chuẩn bị cất cánh tuần tra!")
 	elif _state == "spool_up":
-		heli_announcement.emit("🚁 Đã chuyển lệnh cất cánh sang Tuần Tra Quanh Tàu!")
+		heli_announcement.emit("[KHÔNG QUÂN] Đã chuyển lệnh cất cánh sang Tuần Tra Quanh Tàu!")
 	else:
 		_retract_hoist_immediate()
 		_init_patrol_angle_from_current_pos()
 		_set_state("patrol")
-		heli_announcement.emit("🚁 Trực thăng SAR CSB 8002 chuyển sang quỹ đạo tuần tra R=260m quanh tàu!")
+		heli_announcement.emit("[KHÔNG QUÂN] Trực thăng SAR CSB 8002 chuyển sang quỹ đạo tuần tra R=260m quanh tàu!")
 
 
 func command_rescue(target_xz: Vector2 = DEFAULT_RESCUE_XZ) -> void:
@@ -155,29 +155,29 @@ func command_rescue(target_xz: Vector2 = DEFAULT_RESCUE_XZ) -> void:
 
 	if _state == "parked":
 		_set_state("spool_up")
-		heli_announcement.emit("🆘 Báo động SAR! Trực thăng CSB 8002 khởi động khẩn cấp đi cứu hộ tại %s!" % _rescue_target_label)
+		heli_announcement.emit("[CỨU HỘ] Báo động SAR! Trực thăng CSB 8002 khởi động khẩn cấp đi cứu hộ tại %s!" % _rescue_target_label)
 	elif _state == "spool_up":
-		heli_announcement.emit("🆘 Đã cập nhật tọa độ cứu hộ khẩn cấp: %s!" % _rescue_target_label)
+		heli_announcement.emit("[CỨU HỘ] Đã cập nhật tọa độ cứu hộ khẩn cấp: %s!" % _rescue_target_label)
 	else:
 		_retract_hoist_immediate()
 		_set_state("rescue_outbound")
-		heli_announcement.emit("🆘 Trực thăng SAR CSB 8002 đổi hướng bay thẳng tới %s thực hiện cẩu cứu hộ!" % _rescue_target_label)
+		heli_announcement.emit("[CỨU HỘ] Trực thăng SAR CSB 8002 đổi hướng bay thẳng tới %s thực hiện cẩu cứu hộ!" % _rescue_target_label)
 
 
 func command_recall() -> void:
 	if _state == "parked":
-		heli_announcement.emit("🛬 Trực thăng SAR CSB 8002 hiện đang đậu an toàn trên sàn đáp đuôi tàu.")
+		heli_announcement.emit("[KHÔNG QUÂN] Trực thăng SAR CSB 8002 hiện đang đậu an toàn trên sàn đáp đuôi tàu.")
 		return
 	if _state == "spool_up":
 		_set_state("parked")
-		heli_announcement.emit("🛬 Đã hủy lệnh cất cánh — trực thăng SAR tắt máy tại sàn đáp đuôi tàu.")
+		heli_announcement.emit("[KHÔNG QUÂN] Đã hủy lệnh cất cánh — trực thăng SAR tắt máy tại sàn đáp đuôi tàu.")
 		return
 	if _state == "returning" or _state == "landing":
-		heli_announcement.emit("🛬 Trực thăng SAR CSB 8002 đang tiếp cận sàn đáp đuôi tàu!")
+		heli_announcement.emit("[KHÔNG QUÂN] Trực thăng SAR CSB 8002 đang tiếp cận sàn đáp đuôi tàu!")
 		return
 	_retract_hoist_immediate()
 	_set_state("returning")
-	heli_announcement.emit("🛬 Lệnh thu hồi! Trực thăng SAR CSB 8002 đang bay về hạ cánh trên sàn đáp đuôi tàu.")
+	heli_announcement.emit("[KHÔNG QUÂN] Lệnh thu hồi! Trực thăng SAR CSB 8002 đang bay về hạ cánh trên sàn đáp đuôi tàu.")
 
 
 func get_state() -> String:
@@ -368,11 +368,11 @@ func _tick_takeoff(dt: float) -> void:
 	if _takeoff_height_offset >= TAKEOFF_CLIMB_M - 0.15:
 		if _pending_mission == "rescue":
 			_set_state("rescue_outbound")
-			heli_announcement.emit("🆘 Trực thăng SAR CSB 8002 đã cất cánh khỏi sàn đáp, đang bay nhanh tới %s!" % _rescue_target_label)
+			heli_announcement.emit("[CỨU HỘ] Trực thăng SAR CSB 8002 đã cất cánh khỏi sàn đáp, đang bay nhanh tới %s!" % _rescue_target_label)
 		else:
 			_init_patrol_angle_from_current_pos()
 			_set_state("patrol")
-			heli_announcement.emit("🚁 Trực thăng SAR CSB 8002 cất cánh thành công — thiết lập vòng tuần tra R=260m quanh tàu!")
+			heli_announcement.emit("[KHÔNG QUÂN] Trực thăng SAR CSB 8002 cất cánh thành công — thiết lập vòng tuần tra R=260m quanh tàu!")
 
 
 func _init_patrol_angle_from_current_pos() -> void:
@@ -415,7 +415,7 @@ func _tick_patrol(dt: float) -> void:
 	_patrol_report_timer -= dt
 	if _patrol_report_timer <= 0.0:
 		_patrol_report_timer = 32.0
-		heli_announcement.emit("📡 Trực thăng SAR CSB 8002 báo cáo: Đang bay tuần tra độ cao %.0fm quanh tàu, vùng biển an toàn!" % global_position.y)
+		heli_announcement.emit("[RADAR] Trực thăng SAR CSB 8002 báo cáo: Đang bay tuần tra độ cao %.0fm quanh tàu, vùng biển an toàn!" % global_position.y)
 
 
 func _tick_rescue_outbound(dt: float) -> void:
@@ -450,7 +450,7 @@ func _tick_rescue_outbound(dt: float) -> void:
 
 	if hdist < 4.0 and absf(global_position.y - RESCUE_HOVER_Y) < 1.8:
 		_set_state("rescue_hover")
-		heli_announcement.emit("🆘 Trực thăng SAR CSB 8002 đã tới %s — treo ở độ cao 18m, hạ giỏ cẩu cứu hộ!" % _rescue_target_label)
+		heli_announcement.emit("[CỨU HỘ] Trực thăng SAR CSB 8002 đã tới %s — treo ở độ cao 18m, hạ giỏ cẩu cứu hộ!" % _rescue_target_label)
 
 
 func _tick_rescue_hover(dt: float) -> void:
@@ -480,7 +480,7 @@ func _tick_rescue_hover(dt: float) -> void:
 		if _state_timer >= 2.6:
 			_hoist_phase = 2
 			_state_timer = 0.0
-			heli_announcement.emit("🆘 Đã đưa ngư dân lên giỏ cứu hộ an toàn — đang thu dây tời lên khoang trực thăng!")
+			heli_announcement.emit("[CỨU HỘ] Đã đưa ngư dân lên giỏ cứu hộ an toàn — đang thu dây tời lên khoang trực thăng!")
 	else:
 		# Reel cable & basket smoothly back up into cabin
 		_hoist_len = move_toward(_hoist_len, 0.0, 5.2 * dt)
@@ -494,7 +494,7 @@ func _finish_rescue_and_return() -> void:
 	if not _rescue_resolved_this_sortie:
 		_rescue_resolved_this_sortie = true
 		_notify_island_life_rescue()
-		var msg := "✅ Trực thăng SAR CSB 8002 cứu hộ thành công tại %s! Đang bay về hạ cánh trên sàn đáp đuôi tàu." % _rescue_target_label
+		var msg := "[HOÀN THÀNH] Trực thăng SAR CSB 8002 cứu hộ thành công tại %s! Đang bay về hạ cánh trên sàn đáp đuôi tàu." % _rescue_target_label
 		rescue_completed.emit(msg)
 		heli_announcement.emit(msg)
 	_set_state("returning")
@@ -590,7 +590,7 @@ func _tick_landing(dt: float) -> void:
 	if _landing_height_offset <= 0.05:
 		_snap_to_ship_pad()
 		_set_state("parked")
-		heli_announcement.emit("🛬 Trực thăng SAR CSB 8002 đã hạ cánh an toàn lên sàn đáp chữ H đuôi tàu!")
+		heli_announcement.emit("[KHÔNG QUÂN] Trực thăng SAR CSB 8002 đã hạ cánh an toàn lên sàn đáp chữ H đuôi tàu!")
 
 
 func _estimate_ship_world_vel() -> Vector3:

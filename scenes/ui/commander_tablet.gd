@@ -1,12 +1,12 @@
 extends CanvasLayer
 class_name CommanderTablet
 
-## Wave 5 `📱 Tablet Thủ Trưởng` (`CommanderTablet.tscn` — 5 Full Apps in 1):
-## - Tab 1 (0): 🗺️ Bản Đồ & GPS (2-finger pinch zoom & pan, live fleet/island/open-ocean map, Pin GPS & Fast Travel)
-## - Tab 2 (1): 🎖️ Chỉ Huy Đảo & Hạm Đội (5 Garrison Orders + 5 Fleet/Aviation Autonomous Missions)
-## - Tab 3 (2): 📋 Dân Vận & Đời Sống (Living island civic requests, optional Pin GPS / Dismiss)
-## - Tab 4 (3): 🏡 Hồ Sơ & Nhật Ký (Commander stats, resources, 7 Wonders, user://photos/ Album, Diary, Save/Load)
-## - Tab 5 (4): ⚙️ Cài Đặt (Graphics Mượt/Cao/Tối Đa, Touch Sensitivity, Audio Volume, Time Speed 1x–10x)
+## Wave 5 `Tablet Thủ Trưởng` (`CommanderTablet.tscn` — 5 Full Apps in 1):
+## - Tab 1 (0): Bản Đồ & GPS (2-finger pinch zoom & pan, live fleet/island/open-ocean map, Pin GPS & Fast Travel)
+## - Tab 2 (1): Chỉ Huy Đảo & Hạm Đội (5 Garrison Orders + 5 Fleet/Aviation Autonomous Missions)
+## - Tab 3 (2): Dân Vận & Đời Sống (Living island civic requests, optional Pin GPS / Dismiss)
+## - Tab 4 (3): Hồ Sơ & Nhật Ký (Commander stats, resources, 7 Wonders, user://photos/ Album, Diary, Save/Load)
+## - Tab 5 (4): Cài Đặt (Graphics Mượt/Cao/Tối Đa, Touch Sensitivity, Audio Volume, Time Speed 1x–10x)
 
 signal tablet_closed
 signal tablet_toggle_requested(tab_idx: int)
@@ -16,24 +16,24 @@ signal load_requested
 signal outfit_modal_requested
 
 const MAP_POIS: Array[Dictionary] = [
-	{"id": "home", "icon": "🏡", "name": "Nhà Riêng Thủ Trưởng", "pos": Vector3(113.2, 2.65, -125.2), "yaw": -PI * 0.5, "col": Color(1.0, 0.86, 0.34), "tp": true},
-	{"id": "office", "icon": "🎖️", "name": "Phòng Làm Việc Thủ Trưởng", "pos": Vector3(14.0, 2.65, -206.6), "yaw": 0.0, "col": Color(1.0, 0.44, 0.38), "tp": true},
-	{"id": "plaza", "icon": "🇻🇳", "name": "Quảng Trường & Cột Mốc", "pos": Vector3(0.0, 2.65, -126.0), "yaw": 0.0, "col": Color(1.0, 0.32, 0.28), "tp": true},
-	{"id": "jeep", "icon": "🚙", "name": "Xe Chỉ Huy UAZ-469", "pos": Vector3(104.0, 2.70, -135.0), "yaw": -1.55, "col": Color(0.76, 0.96, 0.42), "tp": true},
-	{"id": "pier", "icon": "⚓", "name": "Quân Cảng & Kilo 636 HQ-182", "pos": Vector3(58.0, 3.05, 1.5), "yaw": 0.0, "col": Color(0.32, 0.92, 1.0), "tp": true},
-	{"id": "csb8002", "icon": "🚢", "name": "Tàu CSB 8002", "pos": Vector3(224.0, 2.85, 58.0), "yaw": -PI * 0.5, "col": Color(1.0, 0.56, 0.24), "tp": true},
-	{"id": "cq", "icon": "🚤", "name": "Xuồng Tuần Tra CQ-01", "pos": Vector3(106.0, 3.05, -8.0), "yaw": 0.0, "col": Color(0.38, 0.98, 0.66), "tp": true},
-	{"id": "heli", "icon": "🚁", "name": "Sân Đỗ Trực Thăng EC-225", "pos": Vector3(121.0, 2.75, -260.0), "yaw": -0.82, "col": Color(0.98, 0.72, 0.28), "tp": true},
-	{"id": "uav", "icon": "🛰️", "name": "Tiểu Đoàn UAV", "pos": Vector3(-84.0, 2.65, -261.8), "yaw": 0.0, "col": Color(0.28, 0.96, 0.64), "tp": true},
-	{"id": "brigade", "icon": "🪖", "name": "Căn Cứ Lữ Đoàn HQĐB 147", "pos": Vector3(196.0, 2.65, -214.0), "yaw": 0.0, "col": Color(0.45, 0.85, 0.42), "tp": true},
-	{"id": "town", "icon": "🏫", "name": "Thị Trấn · Trường Học · Y Tế", "pos": Vector3(-142.0, 2.65, -226.0), "yaw": 0.0, "col": Color(0.86, 0.78, 0.98), "tp": true},
-	{"id": "lock", "icon": "🐟", "name": "Âu Tàu Ngư Dân & Trạm Hải Sản", "pos": Vector3(-174.0, 2.80, -120.2), "yaw": PI, "col": Color(0.36, 0.84, 0.96), "tp": true},
-	{"id": "dk1", "icon": "🛰️", "name": "Nhà Giàn DK1/15 (Ngoài khơi)", "pos": Vector3(1561.0, 17.6, 1320.5), "yaw": 0.7, "col": Color(1.0, 0.76, 0.22), "tp": true},
-	{"id": "stt", "icon": "🏝️", "name": "Đảo Song Tử Tây (Hải đăng 36m)", "pos": Vector3(-720.0, 4.0, -1598.0), "yaw": 0.0, "col": Color(0.44, 0.94, 0.62), "tp": true},
-	{"id": "sinhton", "icon": "🏝️", "name": "Đảo Sinh Tồn", "pos": Vector3(1320.0, 4.0, 382.0), "yaw": 0.0, "col": Color(0.44, 0.94, 0.62), "tp": true},
-	{"id": "namyet", "icon": "🏝️", "name": "Đảo Nam Yết", "pos": Vector3(-1350.0, 4.0, -234.0), "yaw": 0.0, "col": Color(0.44, 0.94, 0.62), "tp": true},
-	{"id": "reef", "icon": "🪸", "name": "Bãi San Hô Cạn & Cá Rạn", "pos": Vector3(-1275.0, 0.0, -1515.0), "yaw": 0.0, "col": Color(0.24, 0.94, 0.86), "tp": false},
-	{"id": "abyss", "icon": "⚓", "name": "Rãnh 250m & Xác Tàu Cổ (-182m)", "pos": Vector3(2260.0, -182.0, -2500.0), "yaw": 0.0, "col": Color(0.86, 0.54, 0.98), "tp": false},
+	{"id": "home", "icon": "home", "name": "Nhà Riêng Thủ Trưởng", "pos": Vector3(113.2, 2.65, -125.2), "yaw": -PI * 0.5, "col": Color(1.0, 0.86, 0.34), "tp": true},
+	{"id": "office", "icon": "hq", "name": "Phòng Làm Việc Thủ Trưởng", "pos": Vector3(14.0, 2.65, -206.6), "yaw": 0.0, "col": Color(1.0, 0.44, 0.38), "tp": true},
+	{"id": "plaza", "icon": "flag", "name": "Quảng Trường & Cột Mốc", "pos": Vector3(0.0, 2.65, -126.0), "yaw": 0.0, "col": Color(1.0, 0.32, 0.28), "tp": true},
+	{"id": "jeep", "icon": "jeep", "name": "Xe Chỉ Huy UAZ-469", "pos": Vector3(104.0, 2.70, -135.0), "yaw": -1.55, "col": Color(0.76, 0.96, 0.42), "tp": true},
+	{"id": "pier", "icon": "submarine", "name": "Quân Cảng & Kilo 636 HQ-182", "pos": Vector3(58.0, 3.05, 1.5), "yaw": 0.0, "col": Color(0.32, 0.92, 1.0), "tp": true},
+	{"id": "csb8002", "icon": "csb", "name": "Tàu CSB 8002", "pos": Vector3(224.0, 2.85, 58.0), "yaw": -PI * 0.5, "col": Color(1.0, 0.56, 0.24), "tp": true},
+	{"id": "cq", "icon": "boat", "name": "Xuồng Tuần Tra CQ-01", "pos": Vector3(106.0, 3.05, -8.0), "yaw": 0.0, "col": Color(0.38, 0.98, 0.66), "tp": true},
+	{"id": "heli", "icon": "helicopter", "name": "Sân Đỗ Trực Thăng EC-225", "pos": Vector3(121.0, 2.75, -260.0), "yaw": -0.82, "col": Color(0.98, 0.72, 0.28), "tp": true},
+	{"id": "uav", "icon": "uav", "name": "Tiểu Đoàn UAV", "pos": Vector3(-84.0, 2.65, -261.8), "yaw": 0.0, "col": Color(0.28, 0.96, 0.64), "tp": true},
+	{"id": "brigade", "icon": "soldier", "name": "Căn Cứ Lữ Đoàn HQĐB 147", "pos": Vector3(196.0, 2.65, -214.0), "yaw": 0.0, "col": Color(0.45, 0.85, 0.42), "tp": true},
+	{"id": "town", "icon": "school", "name": "Thị Trấn · Trường Học · Y Tế", "pos": Vector3(-142.0, 2.65, -226.0), "yaw": 0.0, "col": Color(0.86, 0.78, 0.98), "tp": true},
+	{"id": "lock", "icon": "fish", "name": "Âu Tàu Ngư Dân & Trạm Hải Sản", "pos": Vector3(-174.0, 2.80, -120.2), "yaw": PI, "col": Color(0.36, 0.84, 0.96), "tp": true},
+	{"id": "dk1", "icon": "dk1", "name": "Nhà Giàn DK1/15 (Ngoài khơi)", "pos": Vector3(1561.0, 17.6, 1320.5), "yaw": 0.7, "col": Color(1.0, 0.76, 0.22), "tp": true},
+	{"id": "stt", "icon": "island", "name": "Đảo Song Tử Tây (Hải đăng 36m)", "pos": Vector3(-720.0, 4.0, -1598.0), "yaw": 0.0, "col": Color(0.44, 0.94, 0.62), "tp": true},
+	{"id": "sinhton", "icon": "island", "name": "Đảo Sinh Tồn", "pos": Vector3(1320.0, 4.0, 382.0), "yaw": 0.0, "col": Color(0.44, 0.94, 0.62), "tp": true},
+	{"id": "namyet", "icon": "island", "name": "Đảo Nam Yết", "pos": Vector3(-1350.0, 4.0, -234.0), "yaw": 0.0, "col": Color(0.44, 0.94, 0.62), "tp": true},
+	{"id": "reef", "icon": "swim", "name": "Bãi San Hô Cạn & Cá Rạn", "pos": Vector3(-1275.0, 0.0, -1515.0), "yaw": 0.0, "col": Color(0.24, 0.94, 0.86), "tp": false},
+	{"id": "abyss", "icon": "anchor", "name": "Rãnh 250m & Xác Tàu Cổ (-182m)", "pos": Vector3(2260.0, -182.0, -2500.0), "yaw": 0.0, "col": Color(0.86, 0.54, 0.98), "tp": false},
 ]
 
 
@@ -141,7 +141,7 @@ class ArchipelagoMapCanvas extends Control:
 			var w2 := _screen_to_world(tap_pos)
 			best_poi = {
 				"id": "custom",
-				"icon": "📍",
+				"icon": "gps",
 				"name": "Điểm tọa độ (%.0f, %.0f)" % [w2.x, w2.y],
 				"pos": Vector3(w2.x, 3.0, w2.y),
 				"yaw": 0.0,
@@ -211,39 +211,49 @@ class ArchipelagoMapCanvas extends Control:
 		var csb_pos_v: Variant = snap.get("csb8002_pos", Vector2(236.5, 58.0))
 		var csb_pos: Vector2 = csb_pos_v as Vector2 if csb_pos_v is Vector2 else Vector2(236.5, 58.0)
 		var live_units := [
-			["Kilo 636", GameState.sub_pos, Color(0.32, 0.94, 1.0)],
-			["🚢 Tàu CSB 8002", csb_pos, Color(1.0, 0.58, 0.24)],
-			["HQ-377", snap.get("hq377_pos", Vector2(166.5, 52.0)), Color(0.45, 1.0, 0.65)],
-			["HQ-378", snap.get("hq378_pos", Vector2(201.5, 52.0)), Color(0.45, 1.0, 0.65)],
-			["HQ-375 (Ụ nổi)", snap.get("hq375_pos", Vector2(303.0, 58.0)), Color(1.0, 0.88, 0.42)],
-			["HQ-561", snap.get("hq561_pos", Vector2(-66, 760)), Color(1.0, 0.68, 0.34)],
-			["Cá Voi", Vector2(GameState.whale_world_pos.x, GameState.whale_world_pos.z), Color(0.54, 0.84, 1.0)],
+			["Kilo 636", GameState.sub_pos, Color(0.32, 0.94, 1.0), "submarine"],
+			["Tàu CSB 8002", csb_pos, Color(1.0, 0.58, 0.24), "csb"],
+			["HQ-377", snap.get("hq377_pos", Vector2(166.5, 52.0)), Color(0.45, 1.0, 0.65), "ship"],
+			["HQ-378", snap.get("hq378_pos", Vector2(201.5, 52.0)), Color(0.45, 1.0, 0.65), "ship"],
+			["HQ-375 (Ụ nổi)", snap.get("hq375_pos", Vector2(303.0, 58.0)), Color(1.0, 0.88, 0.42), "ship"],
+			["HQ-561", snap.get("hq561_pos", Vector2(-66, 760)), Color(1.0, 0.68, 0.34), "ship"],
+			["Cá Voi", Vector2(GameState.whale_world_pos.x, GameState.whale_world_pos.z), Color(0.54, 0.84, 1.0), "fish"],
 		]
 		if bool(snap.get("csb_heli_airborne", false)):
 			var hp_v: Variant = snap.get("csb_heli_pos", Vector3(csb_pos.x, 4.65, csb_pos.y))
 			var hp2 := Vector2((hp_v as Vector3).x, (hp_v as Vector3).z) if hp_v is Vector3 else (hp_v as Vector2 if hp_v is Vector2 else csb_pos)
-			live_units.append(["🚁 SAR 8002", hp2, Color(1.0, 0.90, 0.34)])
+			live_units.append(["SAR 8002", hp2, Color(1.0, 0.90, 0.34), "helicopter"])
 		for u in live_units:
 			var up: Vector2 = u[1]
 			var sp := _world_to_screen(up.x, up.y)
 			if Rect2(Vector2(-20, -20), size + Vector2(40, 40)).has_point(sp):
-				draw_circle(sp, 5.2, u[2])
+				var ucol: Color = u[2]
+				draw_circle(sp, 7.5, Color(0.02, 0.08, 0.16, 0.88))
+				draw_arc(sp, 7.5, 0.0, TAU, 16, ucol, 1.2, true)
+				if UIIcons != null:
+					draw_texture_rect(UIIcons.get_icon(str(u[3]), ucol), Rect2(sp - Vector2(6.0, 6.0), Vector2(12.0, 12.0)), false)
 				if font != null:
-					draw_string(font, sp + Vector2(7.0, 4.0), str(u[0]), HORIZONTAL_ALIGNMENT_LEFT, -1, 11, u[2])
+					draw_string(font, sp + Vector2(10.0, 4.0), str(u[0]), HORIZONTAL_ALIGNMENT_LEFT, -1, 11, ucol)
 
-		# 5. Landmark POIs
+		# 5. Landmark POIs (Vector UIIcons + clean labels)
 		for poi in MAP_POIS:
 			var wp: Vector3 = poi["pos"]
 			var sp := _world_to_screen(wp.x, wp.z)
 			if not Rect2(Vector2(-30, -30), size + Vector2(60, 60)).has_point(sp):
 				continue
 			var is_sel := (not selected_poi.is_empty() and str(selected_poi.get("name", "")) == str(poi["name"]))
-			draw_circle(sp, 7.5 if is_sel else 5.0, poi["col"])
+			var pcol: Color = poi["col"]
+			var rad := 9.0 if is_sel else 7.5
+			draw_circle(sp, rad, Color(0.02, 0.08, 0.16, 0.90))
+			draw_arc(sp, rad, 0.0, TAU, 18, pcol, 1.4 if is_sel else 1.1, true)
+			if UIIcons != null:
+				var isz := 14.0 if is_sel else 12.0
+				draw_texture_rect(UIIcons.get_icon(str(poi["icon"]), pcol), Rect2(sp - Vector2(isz * 0.5, isz * 0.5), Vector2(isz, isz)), false)
 			if is_sel:
-				draw_arc(sp, 12.0, 0.0, TAU, 24, Color(1.0, 0.95, 0.45), 2.2, true)
+				draw_arc(sp, 13.0, 0.0, TAU, 24, Color(1.0, 0.95, 0.45), 2.2, true)
 			var skip_dup_csb_lbl := (str(poi["id"]) == "csb8002" and csb_pos.distance_to(Vector2(wp.x, wp.z)) < 45.0)
 			if font != null and not skip_dup_csb_lbl and (zoom_px_per_m > 0.22 or not bool(poi["tp"]) or str(poi["id"]) in ["dk1", "stt", "sinhton", "namyet", "plaza"]):
-				draw_string(font, sp + Vector2(8.0, 4.0), "%s %s" % [poi["icon"], poi["name"]], HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(0.95, 0.98, 1.0, 0.94))
+				draw_string(font, sp + Vector2(11.0, 4.0), str(poi["name"]), HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(0.95, 0.98, 1.0, 0.94))
 
 		# 6. Player Position Marker
 		draw_circle(p_sc, 6.5, Color(1.0, 0.98, 0.96))
@@ -374,7 +384,7 @@ func _init_styles() -> void:
 	_style_btn_pressed.bg_color = Color(0.18, 0.48, 0.64, 0.98)
 
 
-func _make_btn(txt: String, min_sz: Vector2, style: StyleBox = null, col: Color = Color(0.95, 0.99, 1.0)) -> Button:
+func _make_btn(txt: String, min_sz: Vector2, style: StyleBox = null, col: Color = Color(0.95, 0.99, 1.0), icon_id: String = "", icon_tint: Color = Color.WHITE) -> Button:
 	var b := Button.new()
 	b.focus_mode = Control.FOCUS_NONE
 	b.text = txt
@@ -385,6 +395,8 @@ func _make_btn(txt: String, min_sz: Vector2, style: StyleBox = null, col: Color 
 	b.add_theme_stylebox_override("normal", st)
 	b.add_theme_stylebox_override("hover", st)
 	b.add_theme_stylebox_override("pressed", _style_btn_pressed)
+	if not icon_id.is_empty():
+		UIIcons.apply_button_icon(b, icon_id, 17, icon_tint)
 	b.pressed.connect(func() -> void:
 		if AudioManager != null and AudioManager.has_method("play_ui_click"):
 			AudioManager.call("play_ui_click")
@@ -430,21 +442,21 @@ func _build_tablet_ui() -> void:
 	root_vb.add_child(top_bar)
 
 	var tab_defs := [
-		"🗺️ Bản Đồ & GPS",
-		"🎖️ Chỉ Huy Đảo & Hạm Đội",
-		"📋 Dân Vận",
-		"🏡 Hồ Sơ & Nhật Ký",
-		"⚙️ Cài Đặt",
+		["Bản Đồ & GPS", "map", Color(0.45, 0.92, 1.0)],
+		["Chỉ Huy Đảo & Hạm Đội", "hq", Color(1.0, 0.88, 0.40)],
+		["Dân Vận", "clipboard", Color(0.55, 0.96, 0.78)],
+		["Hồ Sơ & Nhật Ký", "home", Color(1.0, 0.88, 0.48)],
+		["Cài Đặt", "settings", Color(0.84, 0.92, 1.0)],
 	]
 	for i in range(tab_defs.size()):
 		var ti := i
-		var tb := _make_btn(tab_defs[i], Vector2(0, 44), _style_btn)
+		var tb := _make_btn(str(tab_defs[i][0]), Vector2(0, 44), _style_btn, Color(0.95, 0.99, 1.0), str(tab_defs[i][1]), tab_defs[i][2])
 		tb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		tb.pressed.connect(func() -> void: select_tab(ti))
 		top_bar.add_child(tb)
 		_tab_buttons.append(tb)
 
-	var btn_close := _make_btn("✕ Đóng", Vector2(88, 44), _style_btn_danger, Color(1.0, 0.94, 0.92))
+	var btn_close := _make_btn("Đóng", Vector2(92, 44), _style_btn_danger, Color(1.0, 0.94, 0.92), "close", Color(1.0, 0.82, 0.78))
 	btn_close.pressed.connect(close_tablet)
 	top_bar.add_child(btn_close)
 
@@ -462,7 +474,7 @@ func _build_tablet_ui() -> void:
 
 
 # ==============================================================================
-# TAB 1 — 🗺️ BẢN ĐỒ & GPS
+# TAB 1 — BẢN ĐỒ & GPS
 # ==============================================================================
 func _build_tab_map(parent: Control) -> Control:
 	var vb := VBoxContainer.new()
@@ -474,19 +486,19 @@ func _build_tab_map(parent: Control) -> Control:
 	toolbar.add_theme_constant_override("separation", 6)
 	vb.add_child(toolbar)
 
-	var b_isl := _make_btn("🏝️ Đảo Trường Sa", Vector2(126, 44))
+	var b_isl := _make_btn("Đảo Trường Sa", Vector2(132, 44), null, Color(0.95, 0.99, 1.0), "island", Color(0.45, 0.96, 0.65))
 	b_isl.pressed.connect(func() -> void: _map_canvas.set_island_view())
 	toolbar.add_child(b_isl)
 
-	var b_arch := _make_btn("🌊 Toàn Quần Đảo", Vector2(132, 44))
+	var b_arch := _make_btn("Toàn Quần Đảo", Vector2(136, 44), null, Color(0.95, 0.99, 1.0), "swim", Color(0.45, 0.92, 1.0))
 	b_arch.pressed.connect(func() -> void: _map_canvas.set_archipelago_view())
 	toolbar.add_child(b_arch)
 
-	var b_zin := _make_btn("＋", Vector2(46, 44))
+	var b_zin := _make_btn("+", Vector2(46, 44))
 	b_zin.pressed.connect(func() -> void: _map_canvas.zoom_by(1.35))
 	toolbar.add_child(b_zin)
 
-	var b_zout := _make_btn("－", Vector2(46, 44))
+	var b_zout := _make_btn("-", Vector2(46, 44))
 	b_zout.pressed.connect(func() -> void: _map_canvas.zoom_by(0.74))
 	toolbar.add_child(b_zout)
 
@@ -514,19 +526,19 @@ func _build_tab_map(parent: Control) -> Control:
 	_lbl_map_sel.text = "Chạm vào bất kỳ công trình, đảo vệ tinh hoặc điểm biển trên bản đồ..."
 	foot.add_child(_lbl_map_sel)
 
-	_btn_map_pin = _make_btn("📍 Ghim GPS", Vector2(124, 44), _style_btn_gold, Color(1.0, 0.94, 0.56))
+	_btn_map_pin = _make_btn("Ghim GPS", Vector2(124, 44), _style_btn_gold, Color(1.0, 0.94, 0.56), "gps", Color(1.0, 0.88, 0.40))
 	_btn_map_pin.disabled = true
 	_btn_map_pin.pressed.connect(_on_pin_selected_poi)
 	foot.add_child(_btn_map_pin)
 
-	var b_clear := _make_btn("❌ Bỏ Ghim", Vector2(104, 44))
+	var b_clear := _make_btn("Bỏ Ghim", Vector2(106, 44), null, Color(0.95, 0.99, 1.0), "close", Color(1.0, 0.65, 0.60))
 	b_clear.pressed.connect(func() -> void:
 		GameState.clear_gps_pin()
 		_map_canvas.queue_redraw()
 	)
 	foot.add_child(b_clear)
 
-	_btn_map_tp = _make_btn("⚡ Đi Nhanh", Vector2(120, 44), _style_btn_active)
+	_btn_map_tp = _make_btn("Đi Nhanh", Vector2(120, 44), _style_btn_active, Color(0.95, 0.99, 1.0), "bolt", Color(0.45, 0.95, 1.0))
 	_btn_map_tp.disabled = true
 	_btn_map_tp.pressed.connect(_on_fast_travel_selected_poi)
 	foot.add_child(_btn_map_tp)
@@ -537,7 +549,7 @@ func _build_tab_map(parent: Control) -> Control:
 func _on_map_poi_selected(poi: Dictionary) -> void:
 	_selected_poi = poi
 	var wp: Vector3 = poi["pos"]
-	_lbl_map_sel.text = "%s %s  (X: %.0f, Z: %.0f)" % [str(poi.get("icon", "📍")), str(poi.get("name", "")), wp.x, wp.z]
+	_lbl_map_sel.text = "%s  (X: %.0f, Z: %.0f)" % [str(poi.get("name", "")), wp.x, wp.z]
 	_btn_map_pin.disabled = false
 	_btn_map_tp.disabled = not bool(poi.get("tp", false))
 
@@ -545,7 +557,7 @@ func _on_map_poi_selected(poi: Dictionary) -> void:
 func _on_pin_selected_poi() -> void:
 	if _selected_poi.is_empty():
 		return
-	GameState.set_gps_pin(str(_selected_poi["name"]), _selected_poi["pos"] as Vector3, str(_selected_poi.get("icon", "📍")))
+	GameState.set_gps_pin(str(_selected_poi["name"]), _selected_poi["pos"] as Vector3, str(_selected_poi.get("icon", "gps")))
 	_map_canvas.queue_redraw()
 
 
@@ -560,7 +572,7 @@ func _on_fast_travel_selected_poi() -> void:
 
 
 # ==============================================================================
-# TAB 2 — 🎖️ CHỈ HUY ĐẢO & HẠM ĐỘI
+# TAB 2 — CHỈ HUY ĐẢO & HẠM ĐỘI
 # ==============================================================================
 func _build_tab_command(parent: Control) -> Control:
 	var hb := HBoxContainer.new()
@@ -579,10 +591,7 @@ func _build_tab_command(parent: Control) -> Control:
 	left_vb.add_theme_constant_override("separation", 7)
 	left_sc.add_child(left_vb)
 
-	var h_gar := Label.new()
-	h_gar.text = "🎖️ 5 LỆNH CHỈ HUY BỘ ĐỘI TRÊN ĐẢO (Hiệu ứng 3D tức thì)"
-	h_gar.add_theme_font_size_override("font_size", 14)
-	h_gar.add_theme_color_override("font_color", Color(1.0, 0.88, 0.36))
+	var h_gar := UIIcons.make_icon_label("hq", "5 LỆNH CHỈ HUY BỘ ĐỘI TRÊN ĐẢO (Hiệu ứng 3D tức thì)", 14, Color(1.0, 0.88, 0.36), Color(1.0, 0.88, 0.36), 18)
 	left_vb.add_child(h_gar)
 
 	_lbl_garrison_status = Label.new()
@@ -593,13 +602,14 @@ func _build_tab_command(parent: Control) -> Control:
 	for o in IslandCommandManager.GARRISON_ORDERS:
 		var oid: String = str(o["id"])
 		var st := _style_btn_danger if oid == "combat_alert" else _style_btn
-		var b := _make_btn("%s %s\n%s" % [o["icon"], o["title"], o["desc"]], Vector2(0, 56), st)
+		var ico_tint := Color(1.0, 0.65, 0.56) if oid == "combat_alert" else Color(1.0, 0.88, 0.44)
+		var b := _make_btn("%s\n%s" % [o["title"], o["desc"]], Vector2(0, 56), st, Color(0.95, 0.99, 1.0), str(o["icon"]), ico_tint)
 		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
 		b.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		b.pressed.connect(func() -> void: IslandCommandManager.issue_garrison_order(oid))
 		left_vb.add_child(b)
 
-	var b_norm := _make_btn("🕊️ Kết thúc lệnh · Trở về lịch sinh hoạt 24h", Vector2(0, 44), _style_card)
+	var b_norm := _make_btn("Kết thúc lệnh · Trở về lịch sinh hoạt 24h", Vector2(0, 44), _style_card, Color(0.95, 0.99, 1.0), "shield", Color(0.54, 0.94, 0.84))
 	b_norm.pressed.connect(func() -> void: IslandCommandManager.clear_garrison_order())
 	left_vb.add_child(b_norm)
 
@@ -614,10 +624,7 @@ func _build_tab_command(parent: Control) -> Control:
 	right_vb.add_theme_constant_override("separation", 7)
 	right_sc.add_child(right_vb)
 
-	var h_flt := Label.new()
-	h_flt.text = "⚓ 5 LỆNH ĐIỀU ĐỘNG HẠM ĐỘI & KHÔNG QUÂN"
-	h_flt.add_theme_font_size_override("font_size", 14)
-	h_flt.add_theme_color_override("font_color", Color(0.44, 0.92, 1.0))
+	var h_flt := UIIcons.make_icon_label("anchor", "5 LỆNH ĐIỀU ĐỘNG HẠM ĐỘI & KHÔNG QUÂN", 14, Color(0.44, 0.92, 1.0), Color(0.44, 0.92, 1.0), 18)
 	right_vb.add_child(h_flt)
 
 	_lbl_fleet_status = Label.new()
@@ -626,21 +633,21 @@ func _build_tab_command(parent: Control) -> Control:
 	_lbl_fleet_status.add_theme_color_override("font_color", Color(0.76, 0.92, 0.98))
 	right_vb.add_child(_lbl_fleet_status)
 
-	_add_fleet_card(right_vb, "⚓ Tàu Ngầm Kilo 636 HQ-182 Hà Nội (Thuyền phó AI)", [
-		["Tuần tra Tuyến Bắc", "ssn189", "north_patrol"],
-		["Cứu hộ ngoài khơi", "ssn189", "rescue"],
-		["Về neo Cầu Cảng 1", "ssn189", "recall"],
+	_add_fleet_card(right_vb, "submarine", "Tàu Ngầm Kilo 636 HQ-182 Hà Nội (Thuyền phó AI)", [
+		["Tuần tra Tuyến Bắc", "ssn189", "north_patrol", "compass"],
+		["Cứu hộ ngoài khơi", "ssn189", "rescue", "sos"],
+		["Về neo Cầu Cảng 1", "ssn189", "recall", "anchor"],
 	])
 	_build_csb8002_fleet_card(right_vb)
-	_add_fleet_card(right_vb, "⚡ Biên Đội Tàu Tên Lửa Molniya 1241.8 (375 · 377 · 378)", [
-		["Báo cáo trực chiến", "hq377", "status"],
+	_add_fleet_card(right_vb, "missile", "Biên Đội Tàu Tên Lửa Molniya 1241.8 (375 · 377 · 378)", [
+		["Báo cáo trực chiến", "hq377", "status", "radio"],
 	])
-	_add_fleet_card(right_vb, "📦 Tàu Tiếp Tế & Khách HQ-561", [
-		["Gọi chuyến hàng & quà khẩn cấp từ đất liền", "hq561", "urgent_supply"],
+	_add_fleet_card(right_vb, "gift", "Tàu Tiếp Tế & Khách HQ-561", [
+		["Gọi chuyến hàng & quà khẩn cấp từ đất liền", "hq561", "urgent_supply", "ship"],
 	])
-	_add_fleet_card(right_vb, "✈️ Không Quân Hải Quân (CASA-212 & EC-225)", [
-		["✈️ CASA-212 Trinh sát biển", "casa212", "recon_sortie"],
-		["🚁 Chuẩn bị EC-225 đón Thủ Trưởng", "ec225", "standby_commander"],
+	_add_fleet_card(right_vb, "plane", "Không Quân Hải Quân (CASA-212 & EC-225)", [
+		["CASA-212 Trinh sát biển", "casa212", "recon_sortie", "plane"],
+		["Chuẩn bị EC-225 đón Thủ Trưởng", "ec225", "standby_commander", "helicopter"],
 	])
 
 	return hb
@@ -654,17 +661,14 @@ func _build_csb8002_fleet_card(parent: VBoxContainer) -> void:
 	vb.add_theme_constant_override("separation", 6)
 	card.add_child(vb)
 
-	var lbl := Label.new()
-	lbl.text = "🚢 Tàu CSB 8002 · DN-2000"
-	lbl.add_theme_font_size_override("font_size", 13)
-	lbl.add_theme_color_override("font_color", Color(1.0, 0.78, 0.42))
+	var lbl := UIIcons.make_icon_label("csb", "Tàu CSB 8002 · DN-2000", 13, Color(1.0, 0.78, 0.42), Color(1.0, 0.72, 0.34), 17)
 	vb.add_child(lbl)
 
 	_lbl_csb8002_status = Label.new()
 	_lbl_csb8002_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_lbl_csb8002_status.add_theme_font_size_override("font_size", 11)
 	_lbl_csb8002_status.add_theme_color_override("font_color", Color(0.76, 0.94, 1.0))
-	_lbl_csb8002_status.text = "Trạng thái: Neo Cầu Cảng 3 · HDG 180° · 0.0 kt | 🚁 SAR: Đậu Sàn Đáp"
+	_lbl_csb8002_status.text = "Trạng thái: Neo Cầu Cảng 3 · HDG 180° · 0.0 kt | SAR: Đậu Sàn Đáp"
 	vb.add_child(_lbl_csb8002_status)
 
 	var flow := HFlowContainer.new()
@@ -673,23 +677,23 @@ func _build_csb8002_fleet_card(parent: VBoxContainer) -> void:
 	vb.add_child(flow)
 
 	for a in [
-		["Tuần Tra Trường Sa", "csb8002", "patrol", _style_btn],
-		["Ra DK1/15", "csb8002", "dk1", _style_btn],
-		["Cứu Hộ Ngoài Khơi", "csb8002", "rescue", _style_btn_gold],
-		["Về Cầu Cảng 3", "csb8002", "return", _style_btn],
+		["Tuần Tra Trường Sa", "csb8002", "patrol", _style_btn, "compass"],
+		["Ra DK1/15", "csb8002", "dk1", _style_btn, "dk1"],
+		["Cứu Hộ Ngoài Khơi", "csb8002", "rescue", _style_btn_gold, "sos"],
+		["Về Cầu Cảng 3", "csb8002", "return", _style_btn, "anchor"],
 	]:
 		var uid: String = str(a[1])
 		var mid: String = str(a[2])
-		var b := _make_btn(str(a[0]), Vector2(124, 44), a[3])
+		var b := _make_btn(str(a[0]), Vector2(128, 44), a[3], Color(0.95, 0.99, 1.0), str(a[4]), Color(0.75, 0.95, 1.0))
 		b.pressed.connect(func() -> void: IslandCommandManager.issue_fleet_order(uid, mid))
 		flow.add_child(b)
 
-	_btn_csb_heli_toggle = _make_btn("🚁 Trực Thăng SAR Tuần Tra/Về Tàu", Vector2(214, 44), _style_btn)
+	_btn_csb_heli_toggle = _make_btn("Trực Thăng SAR Tuần Tra/Về Tàu", Vector2(220, 44), _style_btn, Color(0.95, 0.99, 1.0), "helicopter", Color(1.0, 0.86, 0.42))
 	_btn_csb_heli_toggle.pressed.connect(func() -> void: IslandCommandManager.issue_fleet_order("csb8002", "csb_heli_toggle"))
 	flow.add_child(_btn_csb_heli_toggle)
 
 
-func _add_fleet_card(parent: VBoxContainer, title: String, actions: Array) -> void:
+func _add_fleet_card(parent: VBoxContainer, icon_id: String, title: String, actions: Array) -> void:
 	var card := PanelContainer.new()
 	card.add_theme_stylebox_override("panel", _style_card)
 	parent.add_child(card)
@@ -697,10 +701,7 @@ func _add_fleet_card(parent: VBoxContainer, title: String, actions: Array) -> vo
 	vb.add_theme_constant_override("separation", 6)
 	card.add_child(vb)
 
-	var lbl := Label.new()
-	lbl.text = title
-	lbl.add_theme_font_size_override("font_size", 12)
-	lbl.add_theme_color_override("font_color", Color(0.96, 0.90, 0.56))
+	var lbl := UIIcons.make_icon_label(icon_id, title, 12, Color(0.96, 0.90, 0.56), Color(0.96, 0.86, 0.42), 16)
 	vb.add_child(lbl)
 
 	var flow := HFlowContainer.new()
@@ -711,7 +712,8 @@ func _add_fleet_card(parent: VBoxContainer, title: String, actions: Array) -> vo
 	for a in actions:
 		var uid: String = str(a[1])
 		var mid: String = str(a[2])
-		var b := _make_btn(str(a[0]), Vector2(118, 44))
+		var ico: String = str(a[3]) if a.size() > 3 else ""
+		var b := _make_btn(str(a[0]), Vector2(124, 44), null, Color(0.95, 0.99, 1.0), ico, Color(0.68, 0.94, 1.0))
 		b.pressed.connect(func() -> void: IslandCommandManager.issue_fleet_order(uid, mid))
 		flow.add_child(b)
 
@@ -730,7 +732,7 @@ func _refresh_command_tab() -> void:
 			s.get("ec225_status", ""),
 		]
 	if _lbl_csb8002_status != null:
-		_lbl_csb8002_status.text = "Trạng thái: %s · HDG %03d° · %.1f kt | 🚁 SAR: %s" % [
+		_lbl_csb8002_status.text = "Trạng thái: %s · HDG %03d° · %.1f kt | SAR: %s" % [
 			str(s.get("csb8002_state", "Neo Cầu Cảng 3")),
 			int(s.get("csb8002_heading", 180)),
 			float(s.get("csb8002_knots", 0.0)),
@@ -738,14 +740,15 @@ func _refresh_command_tab() -> void:
 		]
 	if _btn_csb_heli_toggle != null:
 		var heli_busy := bool(s.get("csb_heli_airborne", false)) or str(s.get("csb_heli_state", "parked")) == "spool_up"
-		_btn_csb_heli_toggle.text = "🛬 Thu Hồi Trực Thăng SAR Về Tàu" if heli_busy else "🚁 Trực Thăng SAR Tuần Tra/Về Tàu"
+		_btn_csb_heli_toggle.text = "Thu Hồi Trực Thăng SAR Về Tàu" if heli_busy else "Trực Thăng SAR Tuần Tra/Về Tàu"
+		UIIcons.apply_button_icon(_btn_csb_heli_toggle, "land" if heli_busy else "helicopter", 17, Color(1.0, 0.86, 0.42))
 		var hst := _style_btn_active if heli_busy else _style_btn
 		_btn_csb_heli_toggle.add_theme_stylebox_override("normal", hst)
 		_btn_csb_heli_toggle.add_theme_stylebox_override("hover", hst)
 
 
 # ==============================================================================
-# TAB 3 — 📋 DÂN VẬN & ĐỜI SỐNG
+# TAB 3 — DÂN VẬN & ĐỜI SỐNG
 # ==============================================================================
 func _build_tab_civic(parent: Control) -> Control:
 	var sc := ScrollContainer.new()
@@ -781,14 +784,11 @@ func _refresh_civic_tab() -> void:
 		storm_card.add_child(sv)
 
 		var st_idx := clampi(IslandLifeEvents.storm_stage, 0, IslandLifeEvents.STORM_STAGE_NAMES.size() - 1)
-		var s_hdr := Label.new()
-		s_hdr.text = "🌀 SỰ KIỆN ỨNG PHÓ BÃO NHIỆT ĐỚI (4 GIAI ĐOẠN) · %s (Đã vượt bão: %d lần)" % [
+		var s_hdr := UIIcons.make_icon_label("storm", "SỰ KIỆN ỨNG PHÓ BÃO NHIỆT ĐỚI (4 GIAI ĐOẠN) · %s (Đã vượt bão: %d lần)" % [
 			IslandLifeEvents.STORM_STAGE_NAMES[st_idx],
 			IslandLifeEvents.storm_completed_count,
-		]
-		s_hdr.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		s_hdr.add_theme_font_size_override("font_size", 14)
-		s_hdr.add_theme_color_override("font_color", Color(1.0, 0.88, 0.36))
+		], 14, Color(1.0, 0.88, 0.36), Color(1.0, 0.72, 0.34), 18)
+		(s_hdr.get_child(1) as Label).autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		sv.add_child(s_hdr)
 
 		var s_row := HFlowContainer.new()
@@ -797,30 +797,39 @@ func _refresh_civic_tab() -> void:
 		sv.add_child(s_row)
 
 		if IslandLifeEvents.storm_stage == 0 or IslandLifeEvents.storm_stage == 4:
-			var b_storm := _make_btn("🌀 Diễn Tập Bão Nhiệt Đới (4 Giai Đoạn)", Vector2(280, 44), _style_btn_gold, Color(1.0, 0.94, 0.56))
+			var b_storm := _make_btn("Diễn Tập Bão Nhiệt Đới (4 Giai Đoạn)", Vector2(280, 44), _style_btn_gold, Color(1.0, 0.94, 0.56), "storm", Color(1.0, 0.86, 0.40))
 			b_storm.pressed.connect(func() -> void: IslandLifeEvents.start_tropical_storm_event())
 			s_row.add_child(b_storm)
 		else:
 			var b_boats := _make_btn(
-				("✅ Đã gọi 4 tàu cá vào Âu Tàu" if IslandLifeEvents.storm_prep_boats else "🚤 1. Gọi 4 tàu cá vào Âu Tàu"),
-				Vector2(215, 44),
-				_style_btn_active if IslandLifeEvents.storm_prep_boats else _style_btn_gold
+				("Đã gọi 4 tàu cá vào Âu Tàu" if IslandLifeEvents.storm_prep_boats else "1. Gọi 4 tàu cá vào Âu Tàu"),
+				Vector2(220, 44),
+				_style_btn_active if IslandLifeEvents.storm_prep_boats else _style_btn_gold,
+				Color(0.95, 0.99, 1.0),
+				"check" if IslandLifeEvents.storm_prep_boats else "boat",
+				Color(0.45, 0.98, 0.68) if IslandLifeEvents.storm_prep_boats else Color(1.0, 0.90, 0.45)
 			)
 			b_boats.pressed.connect(func() -> void: IslandLifeEvents.issue_storm_prep_action("shelter_boats"))
 			s_row.add_child(b_boats)
 
 			var b_roofs := _make_btn(
-				("✅ HQĐB 147 đã chằng mái nhà" if IslandLifeEvents.storm_prep_roofs else "🪖 2. Điều HQĐB 147 chằng mái nhà"),
-				Vector2(235, 44),
-				_style_btn_active if IslandLifeEvents.storm_prep_roofs else _style_btn_gold
+				("HQĐB 147 đã chằng mái nhà" if IslandLifeEvents.storm_prep_roofs else "2. Điều HQĐB 147 chằng mái nhà"),
+				Vector2(240, 44),
+				_style_btn_active if IslandLifeEvents.storm_prep_roofs else _style_btn_gold,
+				Color(0.95, 0.99, 1.0),
+				"check" if IslandLifeEvents.storm_prep_roofs else "soldier",
+				Color(0.45, 0.98, 0.68) if IslandLifeEvents.storm_prep_roofs else Color(1.0, 0.90, 0.45)
 			)
 			b_roofs.pressed.connect(func() -> void: IslandLifeEvents.issue_storm_prep_action("brace_roofs"))
 			s_row.add_child(b_roofs)
 
 			var b_resc := _make_btn(
-				("✅ CSB 8002 & SAR đã trực cứu hộ" if IslandLifeEvents.storm_prep_rescue else "🚢 3. Cử Tàu CSB 8002 & SAR trực cứu hộ"),
-				Vector2(260, 44),
-				_style_btn_active if IslandLifeEvents.storm_prep_rescue else _style_btn_gold
+				("CSB 8002 & SAR đã trực cứu hộ" if IslandLifeEvents.storm_prep_rescue else "3. Cử Tàu CSB 8002 & SAR trực cứu hộ"),
+				Vector2(265, 44),
+				_style_btn_active if IslandLifeEvents.storm_prep_rescue else _style_btn_gold,
+				Color(0.95, 0.99, 1.0),
+				"check" if IslandLifeEvents.storm_prep_rescue else "csb",
+				Color(0.45, 0.98, 0.68) if IslandLifeEvents.storm_prep_rescue else Color(1.0, 0.90, 0.45)
 			)
 			b_resc.pressed.connect(func() -> void: IslandLifeEvents.issue_storm_prep_action("rescue_standby"))
 			s_row.add_child(b_resc)
@@ -839,14 +848,11 @@ func _refresh_civic_tab() -> void:
 		g_top.add_theme_constant_override("separation", 8)
 		gv.add_child(g_top)
 
-		var g_hdr := Label.new()
+		var g_hdr := UIIcons.make_icon_label("gift", "CHUỖI PHÁT 4 KIỆN QUÀ & THƯ ĐẤT LIỀN HQ-561 (%d / 4 đã trao tận tay)" % IslandLifeEvents.get_delivered_gift_count(), 14, Color(0.54, 0.94, 1.0), Color(0.54, 0.94, 1.0), 17)
 		g_hdr.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		g_hdr.text = "📦 CHUỖI PHÁT 4 KIỆN QUÀ & THƯ ĐẤT LIỀN HQ-561 (%d / 4 đã trao tận tay)" % IslandLifeEvents.get_delivered_gift_count()
-		g_hdr.add_theme_font_size_override("font_size", 14)
-		g_hdr.add_theme_color_override("font_color", Color(0.54, 0.94, 1.0))
 		g_top.add_child(g_hdr)
 
-		var b_recv := _make_btn("📦 Nhận 4 Kiện Quà HQ-561", Vector2(205, 44), _style_btn_gold, Color(1.0, 0.94, 0.56))
+		var b_recv := _make_btn("Nhận 4 Kiện Quà HQ-561", Vector2(210, 44), _style_btn_gold, Color(1.0, 0.94, 0.56), "gift", Color(1.0, 0.88, 0.42))
 		b_recv.pressed.connect(func() -> void: IslandLifeEvents.start_hq561_gift_chain())
 		g_top.add_child(b_recv)
 
@@ -864,18 +870,16 @@ func _refresh_civic_tab() -> void:
 			g_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			g_grid.add_child(g_row)
 
-			var gl := Label.new()
+			var gcol := Color(0.54, 0.98, 0.68) if done_g else Color(0.95, 0.97, 1.0)
+			var gl := UIIcons.make_icon_label("check" if done_g else "gift", "%s (%dm)" % [str(pd["title"]), int(round(ppos.distance_to(gpos)))], 12, gcol, gcol, 15)
 			gl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			gl.text = "%s %s (%dm)" % ["✅" if done_g else "🎁", str(pd["title"]), int(round(ppos.distance_to(gpos)))]
-			gl.add_theme_font_size_override("font_size", 12)
-			gl.add_theme_color_override("font_color", Color(0.54, 0.98, 0.68) if done_g else Color(0.95, 0.97, 1.0))
 			g_row.add_child(gl)
 
 			if not done_g:
 				var gp_title := str(pd["title"])
-				var b_gpin := _make_btn("📍 GPS", Vector2(74, 44), _style_btn)
+				var b_gpin := _make_btn("GPS", Vector2(78, 44), _style_btn, Color(0.95, 0.99, 1.0), "gps", Color(1.0, 0.86, 0.36))
 				b_gpin.pressed.connect(func() -> void:
-					GameState.set_gps_pin(gp_title, gpos, "🎁")
+					GameState.set_gps_pin(gp_title, gpos, "gift")
 					close_tablet()
 				)
 				g_row.add_child(b_gpin)
@@ -883,10 +887,7 @@ func _refresh_civic_tab() -> void:
 		# ======================================================================
 		# SECTION 3: SỔ DÂN VẬN (8 ORGANIC CIVIC SITUATIONS)
 		# ======================================================================
-		var c8_hdr := Label.new()
-		c8_hdr.text = "📖 SỔ DÂN VẬN TRƯỜNG SA (%d / 8 tình huống đời thường hữu cơ)" % IslandLifeEvents.get_completed_civic_count()
-		c8_hdr.add_theme_font_size_override("font_size", 14)
-		c8_hdr.add_theme_color_override("font_color", Color(1.0, 0.90, 0.42))
+		var c8_hdr := UIIcons.make_icon_label("book", "SỔ DÂN VẬN TRƯỜNG SA (%d / 8 tình huống đời thường hữu cơ)" % IslandLifeEvents.get_completed_civic_count(), 14, Color(1.0, 0.90, 0.42), Color(1.0, 0.90, 0.42), 17)
 		_civic_list_vb.add_child(c8_hdr)
 
 		for sit in IslandLifeEvents.civic_situations:
@@ -907,10 +908,12 @@ func _refresh_civic_tab() -> void:
 			sinfo.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			srow.add_child(sinfo)
 
-			var sl1 := Label.new()
-			sl1.text = "%s %s %s" % [sit["icon"], sit["title"], "✅ ĐÃ XONG" if s_done else ("· Cách %dm (+4⭐ +5❤️)" % sdist)]
-			sl1.add_theme_font_size_override("font_size", 13)
-			sl1.add_theme_color_override("font_color", Color(0.54, 0.98, 0.68) if s_done else Color(1.0, 0.94, 0.56))
+			var scol := Color(0.54, 0.98, 0.68) if s_done else Color(1.0, 0.94, 0.56)
+			var sl1 := UIIcons.make_icon_label(
+				"check" if s_done else str(sit["icon"]),
+				"%s %s" % [sit["title"], "· ĐÃ XONG" if s_done else ("· Cách %dm (+4 Uy tín · +5 QĐ)" % sdist)],
+				13, scol, scol, 16
+			)
 			sinfo.add_child(sl1)
 
 			var sl2 := Label.new()
@@ -921,19 +924,19 @@ func _refresh_civic_tab() -> void:
 
 			if not s_done:
 				if sid == "boat_rescue_choice":
-					var b_self := _make_btn("🚤 Đích Thân Cứu", Vector2(124, 44), _style_btn_gold, Color(1.0, 0.94, 0.56))
+					var b_self := _make_btn("Đích Thân Cứu", Vector2(130, 44), _style_btn_gold, Color(1.0, 0.94, 0.56), "boat", Color(1.0, 0.88, 0.40))
 					b_self.pressed.connect(func() -> void:
-						GameState.set_gps_pin("Tàu cá hỏng máy QNg-918", spos, "🆘")
+						GameState.set_gps_pin("Tàu cá hỏng máy QNg-918", spos, "sos")
 						close_tablet()
 					)
 					srow.add_child(b_self)
-					var b_fleet := _make_btn("🚢 Cử CSB 8002 + SAR", Vector2(148, 44), _style_btn_active)
+					var b_fleet := _make_btn("Cử CSB 8002 + SAR", Vector2(154, 44), _style_btn_active, Color(0.95, 0.99, 1.0), "csb", Color(0.55, 0.94, 1.0))
 					b_fleet.pressed.connect(func() -> void: IslandLifeEvents.resolve_offshore_boat_rescue(true))
 					srow.add_child(b_fleet)
 				else:
 					var stitle := str(sit["title"])
 					var sicon := str(sit["icon"])
-					var b_spin := _make_btn("📍 Ghim GPS", Vector2(108, 44), _style_btn_gold, Color(1.0, 0.94, 0.56))
+					var b_spin := _make_btn("Ghim GPS", Vector2(110, 44), _style_btn_gold, Color(1.0, 0.94, 0.56), "gps", Color(1.0, 0.88, 0.40))
 					b_spin.pressed.connect(func() -> void:
 						GameState.set_gps_pin(stitle, spos, sicon)
 						close_tablet()
@@ -943,10 +946,7 @@ func _refresh_civic_tab() -> void:
 	# ==========================================================================
 	# SECTION 4: ADDITIONAL OPEN-WORLD THỈNH NGUYỆN
 	# ==========================================================================
-	var hdr := Label.new()
-	hdr.text = "📋 THỈNH NGUYỆN MỞ RỘNG (Tự do chọn ghim GPS hoặc bỏ qua)"
-	hdr.add_theme_font_size_override("font_size", 13)
-	hdr.add_theme_color_override("font_color", Color(0.76, 0.92, 0.98))
+	var hdr := UIIcons.make_icon_label("clipboard", "THỈNH NGUYỆN MỞ RỘNG (Tự do chọn ghim GPS hoặc bỏ qua)", 13, Color(0.76, 0.92, 0.98), Color(0.76, 0.92, 0.98), 16)
 	_civic_list_vb.add_child(hdr)
 
 	for task in IslandCommandManager.civic_tasks:
@@ -969,11 +969,9 @@ func _refresh_civic_tab() -> void:
 		info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		row.add_child(info)
 
-		var l1 := Label.new()
-		var badge := " ✅ ĐÃ XONG" if status == "done" else (" · Cách %dm · %s" % [dist, task["reward"]])
-		l1.text = "%s %s%s" % [task["icon"], task["title"], badge]
-		l1.add_theme_font_size_override("font_size", 14)
-		l1.add_theme_color_override("font_color", Color(0.54, 0.98, 0.68) if status == "done" else Color(1.0, 0.94, 0.54))
+		var badge := " · ĐÃ XONG" if status == "done" else (" · Cách %dm · %s" % [dist, task["reward"]])
+		var tcol := Color(0.54, 0.98, 0.68) if status == "done" else Color(1.0, 0.94, 0.54)
+		var l1 := UIIcons.make_icon_label("check" if status == "done" else str(task["icon"]), "%s%s" % [task["title"], badge], 14, tcol, tcol, 16)
 		info.add_child(l1)
 
 		var l2 := Label.new()
@@ -983,7 +981,7 @@ func _refresh_civic_tab() -> void:
 		info.add_child(l2)
 
 		if status != "done":
-			var b_pin := _make_btn("📍 Ghim GPS", Vector2(114, 44), _style_btn_gold, Color(1.0, 0.94, 0.56))
+			var b_pin := _make_btn("Ghim GPS", Vector2(114, 44), _style_btn_gold, Color(1.0, 0.94, 0.56), "gps", Color(1.0, 0.88, 0.40))
 			b_pin.pressed.connect(func() -> void: IslandCommandManager.pin_civic_task(tid))
 			row.add_child(b_pin)
 
@@ -993,7 +991,7 @@ func _refresh_civic_tab() -> void:
 
 
 # ==============================================================================
-# TAB 4 — 🏡 HỒ SƠ, KHO VẬT TƯ, 7 KỲ QUAN, ALBUM ẢNH & SAVE/LOAD
+# TAB 4 — HỒ SƠ, KHO VẬT TƯ, 7 KỲ QUAN, ALBUM ẢNH & SAVE/LOAD
 # ==============================================================================
 func _build_tab_profile(parent: Control) -> Control:
 	var sc := ScrollContainer.new()
@@ -1034,41 +1032,35 @@ func _refresh_profile_tab() -> void:
 	tv.add_theme_constant_override("separation", 8)
 	top_card.add_child(tv)
 
-	var l_stat := Label.new()
-	l_stat.text = "🎖️ HỒ SƠ THỦ TRƯỞNG · Ngày %d (%s)  |  ⚡ Thể lực: %d%%  |  ⭐ Uy tín: %d  |  ❤️ Quân Dân: %d\n👔 Quân phục: %s" % [
+	var l_stat := UIIcons.make_icon_label("hq", "HỒ SƠ THỦ TRƯỞNG · Ngày %d (%s)  |  Thể lực: %d%%  |  Uy tín: %d  |  Quân Dân: %d\nQuân phục: %s" % [
 		GameState.day_count, GameState.get_time_string(),
 		int(round(GameState.stamina)), int(round(GameState.prestige)), int(round(GameState.morale)),
 		GameState.get_outfit_name(),
-	]
-	l_stat.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	l_stat.add_theme_font_size_override("font_size", 13)
-	l_stat.add_theme_color_override("font_color", Color(0.95, 0.98, 1.0))
+	], 13, Color(0.95, 0.98, 1.0), Color(1.0, 0.88, 0.36), 20)
+	(l_stat.get_child(1) as Label).autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	tv.add_child(l_stat)
 
-	var l_inv := Label.new()
-	l_inv.text = "🎒 Kho Thủ Trưởng:  🐟 Hải sản: %d   |   🥬 Rau xanh: %d   |   🎁 Quà đất liền (tặng DK1): %d   |   🩺 Túi quân y: %d" % [
+	var l_inv := UIIcons.make_icon_label("gift", "Kho Thủ Trưởng:  Hải sản: %d   |   Rau xanh: %d   |   Quà đất liền (tặng DK1): %d   |   Túi quân y: %d" % [
 		int(GameState.inventory.get("seafood", 0)),
 		int(GameState.inventory.get("fresh_veg", 0)),
 		int(GameState.inventory.get("mainland_gifts", 0)),
 		int(GameState.inventory.get("med_kits", 0)),
-	]
-	l_inv.add_theme_font_size_override("font_size", 12)
-	l_inv.add_theme_color_override("font_color", Color(0.64, 0.96, 0.84))
+	], 12, Color(0.64, 0.96, 0.84), Color(0.64, 0.96, 0.84), 16)
 	tv.add_child(l_inv)
 
 	var act_row := HBoxContainer.new()
 	act_row.add_theme_constant_override("separation", 8)
 	tv.add_child(act_row)
 
-	var b_save := _make_btn("💾 Lưu Game", Vector2(128, 44), _style_btn_gold, Color(1.0, 0.94, 0.56))
+	var b_save := _make_btn("Lưu Game", Vector2(128, 44), _style_btn_gold, Color(1.0, 0.94, 0.56), "save", Color(1.0, 0.88, 0.42))
 	b_save.pressed.connect(func() -> void: save_requested.emit())
 	act_row.add_child(b_save)
 
-	var b_load := _make_btn("📂 Tải Save", Vector2(122, 44), _style_btn_active)
+	var b_load := _make_btn("Tải Save", Vector2(122, 44), _style_btn_active, Color(0.95, 0.99, 1.0), "load", Color(0.54, 0.94, 1.0))
 	b_load.pressed.connect(func() -> void: load_requested.emit())
 	act_row.add_child(b_load)
 
-	var b_out := _make_btn("👔 Đổi 4 Trang Phục", Vector2(160, 44))
+	var b_out := _make_btn("Đổi 4 Trang Phục", Vector2(165, 44), null, Color(0.95, 0.99, 1.0), "wardrobe", Color(0.84, 0.94, 1.0))
 	b_out.pressed.connect(func() -> void:
 		close_tablet()
 		outfit_modal_requested.emit()
@@ -1076,10 +1068,7 @@ func _refresh_profile_tab() -> void:
 	act_row.add_child(b_out)
 
 	# 2. 7 Wonders of Truong Sa Checklist
-	var w_hdr := Label.new()
-	w_hdr.text = "✨ 7 KỲ QUAN QUẦN ĐẢO TRƯỜNG SA (%d / 7 đã khám phá qua Máy Ảnh 📷)" % GameState.discovered_wonders.size()
-	w_hdr.add_theme_font_size_override("font_size", 14)
-	w_hdr.add_theme_color_override("font_color", Color(1.0, 0.88, 0.36))
+	var w_hdr := UIIcons.make_icon_label("star", "7 KỲ QUAN QUẦN ĐẢO TRƯỜNG SA (%d / 7 đã khám phá qua Máy Ảnh)" % GameState.discovered_wonders.size(), 14, Color(1.0, 0.88, 0.36), Color(1.0, 0.88, 0.36), 17)
 	_profile_vb.add_child(w_hdr)
 
 	var w_grid := GridContainer.new()
@@ -1094,22 +1083,18 @@ func _refresh_profile_tab() -> void:
 		wc.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		wc.add_theme_stylebox_override("panel", _style_btn_active if got else _style_card)
 		w_grid.add_child(wc)
-		var wl := Label.new()
-		wl.text = "%s %s\n%s" % ["✅" if got else "🔒", w["title"], w["desc"]]
-		wl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		wl.add_theme_font_size_override("font_size", 11)
+		var wcol := Color(0.54, 0.98, 0.68) if got else Color(0.76, 0.86, 0.94)
+		var wl := UIIcons.make_icon_label("check" if got else "lock", "%s\n%s" % [w["title"], w["desc"]], 11, wcol, wcol, 16)
+		(wl.get_child(1) as Label).autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		wc.add_child(wl)
 
 	# 3. Photo Album (real PNG thumbnails from user://photos/)
-	var a_hdr := Label.new()
-	a_hdr.text = "🖼️ ALBUM ẢNH THỦ TRƯỞNG (%d ảnh đã lưu tại user://photos/)" % GameState.photo_album.size()
-	a_hdr.add_theme_font_size_override("font_size", 14)
-	a_hdr.add_theme_color_override("font_color", Color(0.54, 0.94, 1.0))
+	var a_hdr := UIIcons.make_icon_label("photo", "ALBUM ẢNH THỦ TRƯỞNG (%d ảnh đã lưu tại user://photos/)" % GameState.photo_album.size(), 14, Color(0.54, 0.94, 1.0), Color(0.54, 0.94, 1.0), 17)
 	_profile_vb.add_child(a_hdr)
 
 	if GameState.photo_album.is_empty():
 		var emp := Label.new()
-		emp.text = "Chưa có ảnh chụp nào. Chạm nút 📷 trên màn hình để lưu lại bình minh, tàu ngầm Kilo 636 HQ-182, CSB 8002 & 7 Kỳ Quan!"
+		emp.text = "Chưa có ảnh chụp nào. Chạm nút Máy Ảnh trên màn hình để lưu lại bình minh, tàu ngầm Kilo 636 HQ-182, CSB 8002 & 7 Kỳ Quan!"
 		emp.add_theme_font_size_override("font_size", 12)
 		_profile_vb.add_child(emp)
 	else:
@@ -1141,10 +1126,7 @@ func _refresh_profile_tab() -> void:
 
 	# 4. 30-Entry Commander Diary ("Nhật Ký Thủ Trưởng")
 	var diary_cnt := IslandLifeEvents.unlocked_diary_ids.size() if IslandLifeEvents != null else 0
-	var d_hdr := Label.new()
-	d_hdr.text = "📖 NHẬT KÝ THỦ TRƯỞNG (%d / 30 dòng hải trình · Tự động ghi nhận khi khám phá)" % diary_cnt
-	d_hdr.add_theme_font_size_override("font_size", 14)
-	d_hdr.add_theme_color_override("font_color", Color(1.0, 0.88, 0.36))
+	var d_hdr := UIIcons.make_icon_label("book", "NHẬT KÝ THỦ TRƯỞNG (%d / 30 dòng hải trình · Tự động ghi nhận khi khám phá)" % diary_cnt, 14, Color(1.0, 0.88, 0.36), Color(1.0, 0.88, 0.36), 17)
 	_profile_vb.add_child(d_hdr)
 
 	if IslandLifeEvents != null:
@@ -1160,20 +1142,15 @@ func _refresh_profile_tab() -> void:
 			dc.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			dc.add_theme_stylebox_override("panel", _style_btn_active if unlocked else _style_card)
 			d_grid.add_child(dc)
-			var dl := Label.new()
-			if unlocked:
-				dl.text = "📖 %s\n%s" % [str(d_item["title"]), str(d_item["text"])]
-				dl.add_theme_color_override("font_color", Color(0.98, 0.96, 0.86))
-			else:
-				dl.text = "🔒 %s\n(Chưa mở khóa — hãy tiếp tục khám phá Trường Sa!)" % str(d_item["title"])
-				dl.add_theme_color_override("font_color", Color(0.58, 0.68, 0.78))
-			dl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-			dl.add_theme_font_size_override("font_size", 11)
+			var dcol := Color(0.98, 0.96, 0.86) if unlocked else Color(0.58, 0.68, 0.78)
+			var dtxt := ("%s\n%s" % [str(d_item["title"]), str(d_item["text"])]) if unlocked else ("%s\n(Chưa mở khóa — hãy tiếp tục khám phá Trường Sa!)" % str(d_item["title"]))
+			var dl := UIIcons.make_icon_label("book" if unlocked else "lock", dtxt, 11, dcol, dcol, 15)
+			(dl.get_child(1) as Label).autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 			dc.add_child(dl)
 
 
 # ==============================================================================
-# TAB 5 — ⚙️ CÀI ĐẶT (GRAPHICS, SENSITIVITY, VOLUME, TIME SPEED 1x–10x)
+# TAB 5 — CÀI ĐẶT (GRAPHICS, SENSITIVITY, VOLUME, TIME SPEED 1x–10x)
 # ==============================================================================
 func _build_tab_settings(parent: Control) -> Control:
 	var sc := ScrollContainer.new()
@@ -1210,7 +1187,7 @@ func _build_tab_settings(parent: Control) -> Control:
 		)
 		r1.add_child(b)
 
-	_btn_ocean_battery = _make_btn("🔋 Chế độ Biển Tiết Kiệm Pin iOS: TẮT", Vector2(360, 44))
+	_btn_ocean_battery = _make_btn("Chế độ Biển Tiết Kiệm Pin iOS: TẮT", Vector2(360, 44), null, Color(0.95, 0.99, 1.0), "battery", Color(0.45, 0.96, 0.70))
 	_btn_ocean_battery.pressed.connect(func() -> void:
 		GameState.apply_ocean_battery_saver(not GameState.ocean_battery_saver)
 		_refresh_settings_tab()
@@ -1224,13 +1201,13 @@ func _build_tab_settings(parent: Control) -> Control:
 	var v2 := VBoxContainer.new()
 	v2.add_theme_constant_override("separation", 8)
 	c2.add_child(v2)
-	_btn_virtual_joystick = _make_btn("🕹️ Joystick Ảo Trên Màn Hình: TẮT", Vector2(360, 44))
+	_btn_virtual_joystick = _make_btn("Joystick Ảo Trên Màn Hình: TẮT", Vector2(360, 44), null, Color(0.95, 0.99, 1.0), "joystick", Color(0.48, 0.92, 1.0))
 	_btn_virtual_joystick.pressed.connect(func() -> void:
 		GameState.apply_show_virtual_joystick(not GameState.show_virtual_joystick)
 		_refresh_settings_tab()
 	)
 	v2.add_child(_btn_virtual_joystick)
-	_btn_perf_analog = _make_btn("📊 Bảng Đồng Hồ Hiệu Suất Analog (FPS/DC/VRAM): TẮT", Vector2(360, 44))
+	_btn_perf_analog = _make_btn("Bảng Đồng Hồ Hiệu Suất Analog (FPS/DC/VRAM): TẮT", Vector2(360, 44), null, Color(0.95, 0.99, 1.0), "chart", Color(1.0, 0.88, 0.42))
 	_btn_perf_analog.pressed.connect(func() -> void:
 		GameState.apply_show_perf_analog_hud(not GameState.show_perf_analog_hud)
 		_refresh_settings_tab()
@@ -1287,26 +1264,26 @@ func _build_tab_settings(parent: Control) -> Control:
 	v4.add_child(r4)
 	for spd in [1.0, 2.0, 5.0, 10.0]:
 		var sv: float = spd
-		var bs := _make_btn("⏩ %.0fx" % sv, Vector2(82, 44))
+		var bs := _make_btn("%.0fx" % sv, Vector2(82, 44), null, Color(0.95, 0.99, 1.0), "fast_forward", Color(0.54, 0.94, 1.0))
 		bs.pressed.connect(func() -> void:
 			GameState.time_paused = false
 			GameState.set_time_speed_multiplier(sv)
 			_refresh_settings_tab()
 		)
 		r4.add_child(bs)
-	var bp := _make_btn("⏸ Tạm dừng", Vector2(114, 44))
+	var bp := _make_btn("Tạm dừng", Vector2(114, 44), null, Color(0.95, 0.99, 1.0), "pause", Color(0.84, 0.94, 1.0))
 	bp.pressed.connect(func() -> void:
 		GameState.time_paused = not GameState.time_paused
 		_refresh_settings_tab()
 	)
 	r4.add_child(bp)
-	var bt2 := _make_btn("🕒 +2 Giờ", Vector2(96, 44), _style_btn_gold, Color(1.0, 0.94, 0.56))
+	var bt2 := _make_btn("+2 Giờ", Vector2(96, 44), _style_btn_gold, Color(1.0, 0.94, 0.56), "clock", Color(1.0, 0.88, 0.42))
 	bt2.pressed.connect(func() -> void:
 		GameState.advance_time_hours(2.0)
 		_refresh_settings_tab()
 	)
 	r4.add_child(bt2)
-	var bw := _make_btn("🌦️ Đổi Thời Tiết", Vector2(138, 44))
+	var bw := _make_btn("Đổi Thời Tiết", Vector2(138, 44), null, Color(0.95, 0.99, 1.0), "cloud", Color(0.54, 0.94, 1.0))
 	bw.pressed.connect(func() -> void:
 		GameState.cycle_weather()
 		_refresh_settings_tab()
@@ -1319,32 +1296,32 @@ func _build_tab_settings(parent: Control) -> Control:
 func _refresh_settings_tab() -> void:
 	var g_labels := ["Mượt", "Cao", "Tối Đa"]
 	if _lbl_gfx_val != null:
-		_lbl_gfx_val.text = "🖥️ Chất lượng đồ họa Metal / Vulkan: %s" % g_labels[clampi(GameState.graphics_quality, 0, 2)]
+		_lbl_gfx_val.text = "[ĐỒ HỌA] Chất lượng đồ họa Metal / Vulkan: %s" % g_labels[clampi(GameState.graphics_quality, 0, 2)]
 	if _btn_ocean_battery != null:
 		var bs_on := GameState.ocean_battery_saver
-		_btn_ocean_battery.text = "🔋 Chế độ Biển Tiết Kiệm Pin iOS: %s (Tắt khúc xạ screen_tex)" % ("BẬT · Nhẹ GPU" if bs_on else "TẮT · Biển trong suốt")
+		_btn_ocean_battery.text = "Chế độ Biển Tiết Kiệm Pin iOS: %s (Tắt khúc xạ screen_tex)" % ("BẬT · Nhẹ GPU" if bs_on else "TẮT · Biển trong suốt")
 		var st := _style_btn_active if bs_on else _style_btn
 		_btn_ocean_battery.add_theme_stylebox_override("normal", st)
 		_btn_ocean_battery.add_theme_stylebox_override("hover", st)
 	if _btn_virtual_joystick != null:
 		var joy_on := GameState.show_virtual_joystick
-		_btn_virtual_joystick.text = "🕹️ Joystick Ảo Trên Màn Hình: %s" % ("BẬT · Kéo bằng tay / chuột trái" if joy_on else "TẮT · Dùng bàn phím WASD")
+		_btn_virtual_joystick.text = "Joystick Ảo Trên Màn Hình: %s" % ("BẬT · Kéo bằng tay / chuột trái" if joy_on else "TẮT · Dùng bàn phím WASD")
 		var jst := _style_btn_active if joy_on else _style_btn
 		_btn_virtual_joystick.add_theme_stylebox_override("normal", jst)
 		_btn_virtual_joystick.add_theme_stylebox_override("hover", jst)
 	if _btn_perf_analog != null:
 		var perf_on := GameState.show_perf_analog_hud
-		_btn_perf_analog.text = "📊 Đồng Hồ Hiệu Suất Analog (FPS · ms · DC · VRAM): %s" % ("BẬT · Phím F3" if perf_on else "TẮT · Phím F3")
+		_btn_perf_analog.text = "Đồng Hồ Hiệu Suất Analog (FPS · ms · DC · VRAM): %s" % ("BẬT · Phím F3" if perf_on else "TẮT · Phím F3")
 		var pst := _style_btn_active if perf_on else _style_btn
 		_btn_perf_analog.add_theme_stylebox_override("normal", pst)
 		_btn_perf_analog.add_theme_stylebox_override("hover", pst)
 	if _lbl_sens_val != null:
-		_lbl_sens_val.text = "👆 Độ nhạy xoay camera cảm ứng: %.1fx" % GameState.touch_sensitivity
+		_lbl_sens_val.text = "[CẢM ỨNG] Độ nhạy xoay camera cảm ứng: %.1fx" % GameState.touch_sensitivity
 	if _lbl_vol_val != null:
-		_lbl_vol_val.text = "🔊 Âm lượng hệ thống (Còi báo động, Sonar, Tiếng Cá Voi): %d%%" % int(round(GameState.master_volume * 100.0))
+		_lbl_vol_val.text = "[ÂM THANH] Âm lượng hệ thống (Còi báo động, Sonar, Tiếng Cá Voi): %d%%" % int(round(GameState.master_volume * 100.0))
 	if _lbl_speed_val != null:
 		var p_txt := "ĐANG TẠM DỪNG" if GameState.time_paused else ("%.0fx" % GameState.time_speed_minutes_per_sec)
-		_lbl_speed_val.text = "⏱️ Tốc độ thời gian 24h: %s  |  Hiện tại: %s · %s" % [p_txt, GameState.get_time_string(), GameState.get_weather_label_vi()]
+		_lbl_speed_val.text = "[THỜI GIAN] Tốc độ thời gian 24h: %s  |  Hiện tại: %s · %s" % [p_txt, GameState.get_time_string(), GameState.get_weather_label_vi()]
 
 
 func bind_player(player: Node3D) -> void:

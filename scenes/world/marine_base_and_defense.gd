@@ -367,9 +367,8 @@ func _build_marine_brigade_147_base() -> void:
 	obs.name = "ObstacleTrainingCourse"
 	obs.position = Vector3(184.0, GROUND_Y, -184.0)
 	root.add_child(obs)
-	# Sandy training pit (36m x 22m, z in [-195..-173] -> clear of central lane z in [-206..-192]!)
-	# Shift local elements slightly South (local z in [-6..+15]) so northern edge stays z <= -190
-	WorldBuilderUtils.add_box(obs, Vector3(0.0, 0.04, 4.5), Vector3(34.0, 0.08, 20.0), _m_sand, false, false)
+	# Sandy training pit (34m x 20m, top Y = 2.54m exact WITH collider so soldiers never sink 14cm into ground!)
+	WorldBuilderUtils.add_box(obs, Vector3(0.0, 0.04, 4.5), Vector3(34.0, 0.08, 20.0), _m_sand, true, false)
 	WorldBuilderUtils.add_box(obs, Vector3(0.0, 0.14, -5.5), Vector3(34.4, 0.20, 0.35), m_white, false, false)
 	WorldBuilderUtils.add_box(obs, Vector3(0.0, 0.14, 14.5), Vector3(34.4, 0.20, 0.35), m_white, false, false)
 	# 1. Climbing wooden assault wall (2.25m high)
@@ -381,14 +380,29 @@ func _build_marine_brigade_147_base() -> void:
 	for bx in [-8.2, -4.0, 0.2]:
 		WorldBuilderUtils.add_box(obs, Vector3(bx, 0.45, -1.5), Vector3(0.32, 0.90, 0.46), m_conc, true, false)
 	WorldBuilderUtils.add_ramp(obs, Vector3(-10.2, 0.05, -1.5), Vector3(-8.6, 0.92, -1.5), 0.55, m_wood, 0.18)
-	# 3. Pull-up bars (3 heights horizontal gymnastic bars)
+	# 3. Pull-up bars (4 posts [2.25, 2.45, 2.45, 2.25] at z_local=+5.5 -> world z=-178.5; 3 flush bars at 2.10m/2.30m/2.10m above sand Y=2.54!)
+	var post_heights: Array[float] = [2.25, 2.45, 2.45, 2.25]
+	var bar_local_ys: Array[float] = [2.18, 2.38, 2.18]
 	for pi in range(4):
 		var px := -7.0 + float(pi) * 2.2
-		var bh := 2.25 + (0.25 if (pi % 2 == 1) else 0.0)
-		WorldBuilderUtils.add_cylinder(obs, Vector3(px, bh * 0.5, 5.5), 0.06, 0.07, bh, m_steel, true, false, 8)
+		var bh: float = post_heights[pi]
+		WorldBuilderUtils.add_cylinder(obs, Vector3(px, bh * 0.5, 5.5), 0.058, 0.068, bh, m_steel, true, false, 8)
 		if pi < 3:
-			var bar := WorldBuilderUtils.add_cylinder(obs, Vector3(px + 1.1, bh - 0.15, 5.5), 0.04, 0.04, 2.25, m_steel, false, false, 8)
+			var by: float = bar_local_ys[pi]
+			var bar := WorldBuilderUtils.add_cylinder(obs, Vector3(px + 1.1, by, 5.5), 0.032, 0.032, 2.22, m_steel, false, false, 8)
 			bar.rotation.z = PI * 0.5
+	# 3b. Military Parallel Bars (Xà Kép) on NE sand pit at local (7.5, 0, -1.5) -> world (191.5, 2.54, -185.5), 2 bars along X, L=3.4m, gap=0.56m, H=1.38m above sand!
+	var pbars := Node3D.new()
+	pbars.name = "ParallelBars"
+	pbars.position = Vector3(7.5, 0.0, -1.5)
+	obs.add_child(pbars)
+	for sx in [-1.35, 1.35]:
+		WorldBuilderUtils.add_box(pbars, Vector3(sx, 0.11, 0.0), Vector3(0.10, 0.06, 0.68), m_steel, false, false)
+		for sz in [-0.28, 0.28]:
+			WorldBuilderUtils.add_cylinder(pbars, Vector3(sx, 0.73, sz), 0.042, 0.048, 1.46, m_steel, true, false, 8)
+	for sz in [-0.28, 0.28]:
+		var rail := WorldBuilderUtils.add_cylinder(pbars, Vector3(0.0, 1.46, sz), 0.030, 0.030, 3.40, m_steel, false, false, 8)
+		rail.rotation.z = PI * 0.5
 	# 4. Low-crawl wire frames
 	for ci in range(4):
 		var cz := 2.2 + float(ci) * 1.8

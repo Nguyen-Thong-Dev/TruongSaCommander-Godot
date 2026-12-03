@@ -67,12 +67,12 @@ const ORDERLY_APPEARANCE: Dictionary = {
 }
 
 const CHAUFFEUR_DESTINATIONS: Array[Dictionary] = [
-	{"id": "home", "short": "🏡 Nhà Riêng", "name": "Nhà Riêng Thủ Trưởng", "pos": Vector3(106.0, 2.65, -135.0)},
-	{"id": "hq", "short": "🎖️ Đài Chỉ Huy", "name": "Đài Chỉ Huy", "pos": Vector3(12.0, 2.52, -196.0)},
-	{"id": "airfield", "short": "✈️ Sân Bay", "name": "Sân Bay / UAV", "pos": Vector3(24.0, 2.52, -261.0)},
-	{"id": "town", "short": "🏥 Thị Trấn", "name": "Bệnh Xá / Thị Trấn", "pos": Vector3(-142.0, 2.48, -172.0)},
-	{"id": "pier", "short": "⚓ Cầu Cảng", "name": "Đầu Cầu Cảng Quân Sự", "pos": Vector3(14.0, 2.52, -72.0)},
-	{"id": "lock", "short": "🐟 Âu Tàu", "name": "Âu Tàu", "pos": Vector3(-174.0, 2.48, -146.0)},
+	{"id": "home", "short": "Nhà Riêng", "name": "Nhà Riêng Thủ Trưởng", "pos": Vector3(106.0, 2.65, -135.0)},
+	{"id": "hq", "short": "Đài Chỉ Huy", "name": "Đài Chỉ Huy", "pos": Vector3(12.0, 2.52, -196.0)},
+	{"id": "airfield", "short": "Sân Bay", "name": "Sân Bay / UAV", "pos": Vector3(24.0, 2.52, -261.0)},
+	{"id": "town", "short": "Thị Trấn", "name": "Bệnh Xá / Thị Trấn", "pos": Vector3(-142.0, 2.48, -172.0)},
+	{"id": "pier", "short": "Cầu Cảng", "name": "Đầu Cầu Cảng Quân Sự", "pos": Vector3(14.0, 2.52, -72.0)},
+	{"id": "lock", "short": "Âu Tàu", "name": "Âu Tàu", "pos": Vector3(-174.0, 2.48, -146.0)},
 ]
 
 # Verified obstacle-free arterial road nodes for fallback routing if NavMesh path unavailable
@@ -951,12 +951,12 @@ func _physics_process_orderly_ai(delta: float, fwd_dir: Vector3, fwd_speed: floa
 			var live_t := float(_ocean_physics.call("get_normalized_island_t", live_p.x, live_p.z))
 			if live_t > 1.75 or live_p.y < 2.0:
 				cancel_orderly()
-				orderly_announcement.emit("📞 Công vụ Hùng: 'Thủ Trưởng đã rời đảo ra biển, em tạm dừng đánh xe ạ!'")
+				orderly_announcement.emit("[CÔNG VỤ] Công vụ Hùng: 'Thủ Trưởng đã rời đảo ra biển, em tạm dừng đánh xe ạ!'")
 				return
 		var resolved_live := _resolve_orderly_land_target(live_p, true)
 		if not bool(resolved_live["valid"]):
 			cancel_orderly()
-			orderly_announcement.emit("📞 Công vụ Hùng: 'Thủ Trưởng đã rời khu vực đường bộ, em tạm dừng đánh xe ạ!'")
+			orderly_announcement.emit("[CÔNG VỤ] Công vụ Hùng: 'Thủ Trưởng đã rời khu vực đường bộ, em tạm dừng đánh xe ạ!'")
 			return
 		goal_world = resolved_live["pos"] as Vector3
 		var moved_dx := goal_world.x - _ai_dest_pos.x
@@ -1206,14 +1206,14 @@ func _finish_orderly_leg() -> void:
 	if _drive_mode == DriveMode.ORDERLY_SUMMON:
 		_set_drive_mode(DriveMode.ORDERLY_WAITING)
 		orderly_arrived_for_pickup.emit()
-		orderly_announcement.emit("🚙 Xe công vụ đã tới nơi! [E] Tự Lái Xe · [G] Ngồi Ghế Phụ (Công Vụ Chở Đi)")
+		orderly_announcement.emit("[CÔNG VỤ] Xe công vụ đã tới nơi! [E] Tự Lái Xe · [G] Ngồi Ghế Phụ (Công Vụ Chở Đi)")
 	elif _drive_mode == DriveMode.CHAUFFEUR_DRIVING:
 		var arrived_name := _ai_dest_name if not _ai_dest_name.is_empty() else "điểm đến"
 		if GameState.gps_active and _ai_dest_pos.distance_to(GameState.gps_target) < 18.0:
 			GameState.clear_gps_pin()
 		_set_drive_mode(DriveMode.CHAUFFEUR_IDLE)
 		chauffeur_arrived.emit(arrived_name)
-		orderly_announcement.emit("🚙 Công vụ Hùng: 'Đã tới %s rồi thưa Thủ Trưởng! Mời Thủ Trưởng chọn điểm tiếp theo hoặc xuống xe.'" % arrived_name)
+		orderly_announcement.emit("[CÔNG VỤ] Công vụ Hùng: 'Đã tới %s rồi thưa Thủ Trưởng! Mời Thủ Trưởng chọn điểm tiếp theo hoặc xuống xe.'" % arrived_name)
 
 
 func _plan_route_to(target_world_pos: Vector3) -> void:
@@ -1646,7 +1646,7 @@ func call_orderly_jeep(target_player: Node3D) -> bool:
 	var p := target_player.global_position
 	var resolved := _resolve_orderly_land_target(p, true)
 	if not bool(resolved["valid"]):
-		orderly_announcement.emit("📞 Công vụ Hùng: 'Báo cáo Thủ Trưởng, xe UAZ-469 chỉ di chuyển trên Đảo Trường Sa Lớn và đầu các Cầu Cảng ạ!'")
+		orderly_announcement.emit("[CÔNG VỤ] Công vụ Hùng: 'Báo cáo Thủ Trưởng, xe UAZ-469 chỉ di chuyển trên Đảo Trường Sa Lớn và đầu các Cầu Cảng ạ!'")
 		return false
 	var pickup_pos: Vector3 = resolved["pos"] as Vector3
 	var redirected_pier: bool = bool(resolved["redirected"])
@@ -1672,18 +1672,18 @@ func call_orderly_jeep(target_player: Node3D) -> bool:
 		_update_lights_state(true)
 		orderly_arrived_for_pickup.emit()
 		if redirected_pier:
-			orderly_announcement.emit("🚙 Xe công vụ đã đỗ chờ sẵn ở đầu lối lên Cầu Cảng! [E] Tự Lái Xe · [G] Ngồi Ghế Phụ")
+			orderly_announcement.emit("[CÔNG VỤ] Xe công vụ đã đỗ chờ sẵn ở đầu lối lên Cầu Cảng! [E] Tự Lái Xe · [G] Ngồi Ghế Phụ")
 		else:
-			orderly_announcement.emit("🚙 Xe công vụ đã tới nơi! [E] Tự Lái Xe · [G] Ngồi Ghế Phụ (Công Vụ Chở Đi)")
+			orderly_announcement.emit("[CÔNG VỤ] Xe công vụ đã tới nơi! [E] Tự Lái Xe · [G] Ngồi Ghế Phụ (Công Vụ Chở Đi)")
 		return true
 
 	_set_drive_mode(DriveMode.ORDERLY_SUMMON)
 	_plan_route_to(_ai_dest_pos)
 	_update_lights_state(true)
 	if redirected_pier:
-		orderly_announcement.emit("📞 Công vụ Hùng: 'Rõ thưa Thủ Trưởng! Em đánh xe UAZ-469 ra đỗ chờ ngay đầu lối lên Cầu Cảng ạ!'")
+		orderly_announcement.emit("[CÔNG VỤ] Công vụ Hùng: 'Rõ thưa Thủ Trưởng! Em đánh xe UAZ-469 ra đỗ chờ ngay đầu lối lên Cầu Cảng ạ!'")
 	else:
-		orderly_announcement.emit("📞 Công vụ Hùng: 'Rõ thưa Thủ Trưởng! Em đánh xe UAZ-469 tới đón Thủ Trưởng ngay!'")
+		orderly_announcement.emit("[CÔNG VỤ] Công vụ Hùng: 'Rõ thưa Thủ Trưởng! Em đánh xe UAZ-469 tới đón Thủ Trưởng ngay!'")
 	return true
 
 
@@ -1736,7 +1736,7 @@ func enter_chauffeur_mode(player: Node3D) -> void:
 			var glabel := GameState.gps_label if not GameState.gps_label.is_empty() else "Điểm GPS đã ghim"
 			set_chauffeur_destination(resolved_gps["pos"] as Vector3, glabel, -1)
 			return
-	orderly_announcement.emit("🚙 Công vụ Hùng: 'Mời Thủ Trưởng chọn điểm đến bên dưới hoặc ghim GPS trên bản đồ!'")
+	orderly_announcement.emit("[CÔNG VỤ] Công vụ Hùng: 'Mời Thủ Trưởng chọn điểm đến bên dưới hoặc ghim GPS trên bản đồ!'")
 
 
 func set_chauffeur_destination(world_pos: Vector3, dest_name: String, dest_idx: int = -1) -> bool:
@@ -1744,7 +1744,7 @@ func set_chauffeur_destination(world_pos: Vector3, dest_name: String, dest_idx: 
 		return false
 	var resolved := _resolve_orderly_land_target(world_pos, false)
 	if not bool(resolved["valid"]):
-		orderly_announcement.emit("🚙 Công vụ Hùng: 'Điểm GPS ngoài đảo xa, em không thể lái xe ra biển thưa Thủ Trưởng!'")
+		orderly_announcement.emit("[CÔNG VỤ] Công vụ Hùng: 'Điểm GPS ngoài đảo xa, em không thể lái xe ra biển thưa Thủ Trưởng!'")
 		return false
 	_ai_dest_pos = resolved["pos"] as Vector3
 	_ai_dest_name = dest_name
@@ -1756,7 +1756,7 @@ func set_chauffeur_destination(world_pos: Vector3, dest_name: String, dest_idx: 
 	sleeping = false
 	_plan_route_to(_ai_dest_pos)
 	_set_drive_mode(DriveMode.CHAUFFEUR_DRIVING)
-	orderly_announcement.emit("🚙 Công vụ Hùng: 'Rõ thưa Thủ Trưởng! Xuất phát tới %s!'" % dest_name)
+	orderly_announcement.emit("[CÔNG VỤ] Công vụ Hùng: 'Rõ thưa Thủ Trưởng! Xuất phát tới %s!'" % dest_name)
 	return true
 
 
@@ -1794,11 +1794,11 @@ func get_active_destination_index() -> int:
 func get_orderly_status_text() -> String:
 	if _drive_mode == DriveMode.CHAUFFEUR_DRIVING:
 		var dist_m := int(round(Vector2(_ai_dest_pos.x - global_position.x, _ai_dest_pos.z - global_position.z).length()))
-		return "🚙 Công vụ Hùng · %d km/h · → %s (%dm)" % [int(round(_speed_kmh)), _ai_dest_name, dist_m]
+		return "Công vụ Hùng · %d km/h · → %s (%dm)" % [int(round(_speed_kmh)), _ai_dest_name, dist_m]
 	if _drive_mode == DriveMode.CHAUFFEUR_IDLE:
-		return "🚙 Ghế Phụ UAZ-469 · Công vụ Hùng chờ lệnh điểm đến"
+		return "Ghế Phụ UAZ-469 · Công vụ Hùng chờ lệnh điểm đến"
 	if _drive_mode == DriveMode.ORDERLY_SUMMON:
-		return "📞 Công vụ Hùng đang đánh xe tới (%d km/h)..." % int(round(_speed_kmh))
+		return "Công vụ Hùng đang đánh xe tới (%d km/h)..." % int(round(_speed_kmh))
 	return get_hud_telemetry()
 
 
@@ -1807,7 +1807,7 @@ func get_orderly_status_text() -> String:
 # ==============================================================================
 
 func get_interact_prompt() -> String:
-	return "[E] 🚙 Tự Lái Xe UAZ-469"
+	return "[E] Tự Lái Xe UAZ-469"
 
 
 func get_interact_world_pos() -> Vector3:

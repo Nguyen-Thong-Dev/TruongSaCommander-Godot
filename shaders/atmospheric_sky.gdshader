@@ -175,7 +175,7 @@ void sky() {
 	}
 
 	if (AT_CUBEMAP_PASS) {
-		col *= 0.68;
+		col *= 0.84;
 	}
 
 	COLOR = col;

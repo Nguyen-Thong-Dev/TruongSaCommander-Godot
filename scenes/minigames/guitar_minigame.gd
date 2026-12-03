@@ -70,7 +70,7 @@ const SONG_CHART_RAW: Array = [
 
 ## Poetic Vietnamese Cultural Night subtitles synchronized to beat ranges [start_beat, text]
 const SONG_LYRICS: Array = [
-	[0.0, "♪ Đêm Văn Nghệ Trường Sa — Khúc Hát Quân Dân (88 BPM) · Chuẩn bị... ♪"],
+	[0.0, "Đêm Văn Nghệ Trường Sa — Khúc Hát Quân Dân (88 BPM) · Chuẩn bị..."],
 	[3.5, "Nơi đảo xa trùng khơi, sóng vỗ bờ cát trắng đêm nay..."],
 	[7.5, "Ánh đèn sân khấu ấm áp, nối tình đất liền với biển khơi..."],
 	[11.5, "Tiếng đàn guitar mộc mạc, ngân vang dưới gió biển Trường Sa..."],
@@ -79,12 +79,12 @@ const SONG_LYRICS: Array = [
 	[23.5, "Tàu đất liền mang thư tới, gửi trọn niềm thương nhớ quê hương..."],
 	[27.5, "Ngọn hải đăng soi sáng, dẫn lối tàu cá vượt trùng dương..."],
 	[31.5, "Hát lên nào đồng đội ơi, đêm Trường Sa rạng rỡ nụ cười!"],
-	[35.5, "♪ Cả hội trường cùng vỗ tay hòa nhịp Khúc Hát Quân Dân! ♪"],
+	[35.5, "Cả hội trường cùng vỗ tay hòa nhịp Khúc Hát Quân Dân!"],
 	[37.5, "Trường Sa ơi, đảo xanh kiên cường giữa Biển Đông mênh mông..."],
 	[41.5, "Tay trong tay quân dân hát, nhịp đàn hòa cùng tiếng sóng đêm..."],
 	[45.5, "Gửi về đất liền yêu dấu, khúc ca bình yên nơi đầu sóng..."],
-	[49.5, "Mãi trong tim người Việt Nam — Trường Sa thân yêu muôn đời! ♪"],
-	[53.5, "✨ Khán phòng vang dội tiếng vỗ tay chúc mừng Thủ Trưởng! ✨"],
+	[49.5, "Mãi trong tim người Việt Nam — Trường Sa thân yêu muôn đời!"],
+	[53.5, "Khán phòng vang dội tiếng vỗ tay chúc mừng Thủ Trưởng!"],
 ]
 
 ## Front-row audience chair coordinates in library_hall (room-local, facing North -Z at yaw = 0.0)
@@ -596,7 +596,7 @@ func press_chord(chord_idx: int) -> String:
 			_score += 100 + mini(_combo, 12) * 10
 			_adjust_hype(5.5)
 			_audience_cheer_burst = 0.85
-			_show_highway_feedback(idx, "✨ TUYỆT VỜI!", Color(1.0, 0.90, 0.34), true)
+			_show_highway_feedback(idx, "TUYỆT VỜI!", Color(1.0, 0.90, 0.34), true)
 			_refresh_ui_labels()
 			return "PERFECT"
 		else:
@@ -604,7 +604,7 @@ func press_chord(chord_idx: int) -> String:
 			_score += 65 + mini(_combo, 10) * 5
 			_adjust_hype(3.5)
 			_audience_cheer_burst = 0.50
-			_show_highway_feedback(idx, "💛 ẤM ÁP!", Color(0.56, 0.96, 0.88), true)
+			_show_highway_feedback(idx, "ẤM ÁP!", Color(0.56, 0.96, 0.88), true)
 			_refresh_ui_labels()
 			return "GOOD"
 
@@ -784,7 +784,7 @@ func _reset_song_state() -> void:
 		_highway.hype_pct = _hype_pct
 		_highway.feedback_text = ""
 		_highway.feedback_timer = 0.0
-		_highway.count_in_text = "♪ Chuẩn bị... 4 ♪"
+		_highway.count_in_text = "Chuẩn bị... 4"
 		for li in range(4):
 			_highway.lane_flash[li] = 0.0
 			_highway.lane_ripple[li] = 0.0
@@ -807,7 +807,7 @@ func _update_count_in() -> void:
 			_play_count_in_tap(beat_idx == 0)
 		if _highway != null:
 			var remain := INTRO_BEATS - beat_idx
-			_highway.count_in_text = "♪ Nhịp đếm vào bài... %d ♪" % remain
+			_highway.count_in_text = "Nhịp đếm vào bài... %d" % remain
 	elif _highway != null and not _highway.count_in_text.is_empty():
 		_highway.count_in_text = ""
 
@@ -922,11 +922,11 @@ func _build_summary_dict(completed: bool) -> Dictionary:
 	var rank := _compute_rank(acc, _hype_pct)
 	var toast_msg := ""
 	if completed:
-		toast_msg = "🎸 Đêm Văn Nghệ Trường Sa hoàn thành · Hạng %s (%.0f%% chính xác · Nhiệt huyết %.0f%%)! (+%.0f⭐ +%.0f❤️ +%.0f⚡)" % [
+		toast_msg = "[VĂN NGHỆ] Đêm Văn Nghệ Trường Sa hoàn thành · Hạng %s (%.0f%% chính xác · Nhiệt huyết %.0f%%)! (+%.0f Uy tín · +%.0f Quân Dân · +%.0f Thể lực)" % [
 			rank, acc, _hype_pct, _last_prestige_award, _last_morale_award, _last_stamina_award,
 		]
 	else:
-		toast_msg = "🎸 Thủ Trưởng tạm rời sân khấu Nhà Văn Hóa."
+		toast_msg = "[VĂN NGHỆ] Thủ Trưởng tạm rời sân khấu Nhà Văn Hóa."
 	return {
 		"minigame_id": "guitar",
 		"song_title": "Nơi Đảo Xa · Khúc Hát Quân Dân",
@@ -1841,7 +1841,7 @@ func _build_ui() -> void:
 	tl_vb.add_child(tl_row)
 
 	_lbl_song_title = Label.new()
-	_lbl_song_title.text = "🎸 Nơi Đảo Xa · Khúc Hát Quân Dân"
+	_lbl_song_title.text = "Nơi Đảo Xa · Khúc Hát Quân Dân"
 	_lbl_song_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_lbl_song_title.add_theme_font_size_override("font_size", 14)
 	_lbl_song_title.add_theme_color_override("font_color", Color(1.0, 0.90, 0.48))
@@ -1897,7 +1897,7 @@ func _build_ui() -> void:
 	hype_vb.add_child(hype_hdr)
 
 	_lbl_hype_value = Label.new()
-	_lbl_hype_value.text = "🔥 Nhiệt Huyết: 22%"
+	_lbl_hype_value.text = "Nhiệt Huyết: 22%"
 	_lbl_hype_value.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_lbl_hype_value.add_theme_font_size_override("font_size", 13)
 	_lbl_hype_value.add_theme_color_override("font_color", Color(1.0, 0.86, 0.54))
@@ -1923,12 +1923,15 @@ func _build_ui() -> void:
 
 	_btn_exit = Button.new()
 	_btn_exit.name = "BtnExitStage"
-	_btn_exit.text = "✕ Rời Sân Khấu"
+	_btn_exit.text = "Rời Sân Khấu"
 	_btn_exit.custom_minimum_size = Vector2(132.0, 48.0)
 	_btn_exit.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	_btn_exit.focus_mode = Control.FOCUS_NONE
 	_btn_exit.add_theme_font_size_override("font_size", 13)
 	_btn_exit.add_theme_color_override("font_color", Color(1.0, 0.95, 0.92))
+	var ui_ico_g := get_node_or_null("/root/UIIcons")
+	if ui_ico_g != null and ui_ico_g.has_method("apply_button_icon"):
+		ui_ico_g.call("apply_button_icon", _btn_exit, "close", 15, Color(1.0, 0.95, 0.92))
 	var exit_st := _make_panel_style(Color(0.38, 0.10, 0.14, 0.88), Color(0.96, 0.48, 0.46, 0.82), 14, 12.0, 8.0)
 	var exit_pr := _make_panel_style(Color(0.54, 0.14, 0.18, 0.96), Color(1.0, 0.72, 0.62, 0.95), 14, 12.0, 8.0)
 	_btn_exit.add_theme_stylebox_override("normal", exit_st)
@@ -2048,7 +2051,7 @@ func _build_ui() -> void:
 	_rank_panel.add_child(rv)
 
 	var lbl_hdr := Label.new()
-	lbl_hdr.text = "🎸 ĐÊM VĂN NGHỆ TRƯỜNG SA · HOÀN THÀNH!"
+	lbl_hdr.text = "ĐÊM VĂN NGHỆ TRƯỜNG SA · HOÀN THÀNH!"
 	lbl_hdr.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	lbl_hdr.add_theme_font_size_override("font_size", 16)
 	lbl_hdr.add_theme_color_override("font_color", Color(1.0, 0.88, 0.44))
@@ -2096,13 +2099,15 @@ func _build_ui() -> void:
 
 	_btn_replay = Button.new()
 	_btn_replay.name = "BtnReplayGuitar"
-	_btn_replay.text = "🎸 Chơi Lại"
+	_btn_replay.text = "Chơi Lại"
 	_btn_replay.custom_minimum_size = Vector2(0.0, 50.0)
 	_btn_replay.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_btn_replay.size_flags_vertical = Control.SIZE_SHRINK_END
 	_btn_replay.focus_mode = Control.FOCUS_NONE
 	_btn_replay.add_theme_font_size_override("font_size", 16)
 	_btn_replay.add_theme_color_override("font_color", Color(0.08, 0.06, 0.04))
+	if ui_ico_g != null and ui_ico_g.has_method("apply_button_icon"):
+		ui_ico_g.call("apply_button_icon", _btn_replay, "guitar", 18, Color(0.08, 0.06, 0.04))
 	var rep_norm := _make_panel_style(Color(0.98, 0.78, 0.24, 0.96), Color(1.0, 0.94, 0.68, 1.0), 14, 14.0, 10.0)
 	var rep_hov := _make_panel_style(Color(1.0, 0.86, 0.36, 1.0), Color(1.0, 0.98, 0.82, 1.0), 14, 14.0, 10.0)
 	_btn_replay.add_theme_stylebox_override("normal", rep_norm)
@@ -2157,7 +2162,7 @@ func _show_rank_card(rank: String, acc_pct: float) -> void:
 		"Độ chính xác: %.0f%%  (%d Tuyệt vời · %d Ấm áp · %d Lỡ nhịp)\n"
 		+ "Combo cao nhất: x%d  ·  Nhiệt Huyết Khán Giả: %.0f%%  ·  Điểm: %d"
 	) % [acc_pct, _perfect_count, _good_count, _miss_count, _max_combo, _hype_pct, _score]
-	_lbl_rank_rewards.text = "Phần thưởng: +%.0f⭐ Uy tín · +%.0f❤️ Tình Quân Dân · +%.0f⚡ Thể lực · 📖 Nhật Ký #21" % [
+	_lbl_rank_rewards.text = "Phần thưởng: +%.0f Uy tín · +%.0f Tình Quân Dân · +%.0f Thể lực · Nhật Ký #21" % [
 		_last_prestige_award, _last_morale_award, _last_stamina_award,
 	]
 
@@ -2221,7 +2226,7 @@ func _update_highway_visuals(dt: float) -> void:
 
 func _refresh_ui_labels() -> void:
 	if _lbl_hype_value != null:
-		_lbl_hype_value.text = "🔥 Nhiệt Huyết: %.0f%%" % _hype_pct
+		_lbl_hype_value.text = "Nhiệt Huyết: %.0f%%" % _hype_pct
 	if _hype_bar != null:
 		_hype_bar.value = _hype_pct
 	if _lbl_combo != null:

@@ -739,7 +739,7 @@ func _build_four_watertight_bulkhead_doors() -> void:
 
 		_register_interactable(
 			"watertight_door_%d" % (i + 1),
-			"[E] 🚪 Đóng / Mở Cửa Kín Nước #%d" % (i + 1),
+			"[E] Đóng / Mở Cửa Kín Nước #%d" % (i + 1),
 			Vector3(0.0, 1.20, bz),
 			2.35
 		)
@@ -995,8 +995,8 @@ func _build_compartment_2_cic_and_exit() -> void:
 	for rung_i in range(9):
 		InteriorVisualUtils.add_box(cic, Vector3(0.0, 0.28 + float(rung_i) * 0.30, 14.32), Vector3(0.44, 0.032, 0.036), _m_hazard_yellow, false, false)
 
-	_register_interactable("cic_status", "[E] 🧭 Kiểm Tra Bảng Điều Khiển CIC Kilo 636", Vector3(1.15, 1.15, 10.50), 2.7)
-	_register_interactable("exit_to_island", "[E] 🚪 Lên Tháp Chỉ Huy & Boong Tàu Kilo 636", Vector3(0.0, 1.25, 13.85), 2.5)
+	_register_interactable("cic_status", "[E] Kiểm Tra Bảng Điều Khiển CIC Kilo 636", Vector3(1.15, 1.15, 10.50), 2.7)
+	_register_interactable("exit_to_island", "[E] Lên Tháp Chỉ Huy & Boong Tàu Kilo 636", Vector3(0.0, 1.25, 13.85), 2.5)
 	# Preserved exact slot keys + CIC Room-Local Indoor Walking patrol slots!
 	_register_slot("sub_cic_helm", "type_console", Vector3(-1.12, 0.0, 9.75), PI * 0.5, 0.525)
 	_register_slot("sub_cic_sonar", "type_console", Vector3(1.12, 0.0, 10.65), -PI * 0.5, 0.525)
@@ -1120,8 +1120,8 @@ func _build_compartment_3_officers_wardroom() -> void:
 	InteriorVisualUtils.add_box(cabin, Vector3(2.04, 0.40, 2.00), Vector3(0.54, 0.80, 2.30), _m_wood_light, true, true, "WardroomCredenza")
 	InteriorVisualUtils.add_cyl(cabin, Vector3(2.00, 0.90, 2.00), 0.045, 0.11, 0.18, _m_brass, false, false, 12)
 
-	_register_interactable("sleep_bed", "[E] 🛏️ Nghỉ ngơi (Chọn 5 khung giờ)", Vector3(-0.90, 0.85, -1.75), 2.6)
-	_register_interactable("wardrobe_4_outfits", "[E] 👔 Thay Trang Phục (4 bộ)", Vector3(1.15, 1.15, -1.75), 2.6)
+	_register_interactable("sleep_bed", "[E] Nghỉ ngơi (Chọn 5 khung giờ)", Vector3(-0.90, 0.85, -1.75), 2.6)
+	_register_interactable("wardrobe_4_outfits", "[E] Thay Trang Phục (4 bộ)", Vector3(1.15, 1.15, -1.75), 2.6)
 	_register_slot("sub_captain_desk", "read_book", Vector3(-0.78, 0.0, 1.72), PI * 0.5, 0.48)
 
 
@@ -1198,7 +1198,7 @@ func _build_compartment_4_galley() -> void:
 		InteriorVisualUtils.add_cyl(gal, Vector3(1.52, 0.88, tz), 0.08, 0.08, 0.02, m_seafood_broth, false, false, 10)
 		InteriorVisualUtils.add_cyl(gal, Vector3(1.88, 0.85, tz), 0.04, 0.04, 0.09, m_white, false, false, 10)
 
-	_register_interactable("cook_meal", "[E] 🍲 Dùng Bữa Hải Sản Nóng Bếp Tàu Ngầm (+40 Thể lực)", Vector3(-0.95, 1.05, -10.50), 2.8)
+	_register_interactable("cook_meal", "[E] Dùng Bữa Hải Sản Nóng Bếp Tàu Ngầm (+40 Thể lực)", Vector3(-0.95, 1.05, -10.50), 2.8)
 	_register_slot("sub_galley_cook", "cook", Vector3(-0.98, 0.0, -9.65), PI * 0.5)
 	_register_slot("sub_galley_prep", "patrol_talk", Vector3(-0.98, 0.0, -11.95), PI * 0.5)
 	_register_slot("sub_galley_serve", "patrol_talk", Vector3(0.72, 0.0, -10.50), -PI * 0.5)
@@ -1309,7 +1309,7 @@ func _build_compartment_5_diesel_electric_bay() -> void:
 		InteriorVisualUtils.add_cyl(eng, Vector3(bx, 2.46, -24.55), 0.042, 0.042, 1.95, _m_brass, false, false, 8).rotation.x = PI * 0.5
 
 	# Preserved exact interaction ID (`reactor_check`) & slot key (`sub_reactor_watch`) + Engine Bay patrol slots!
-	_register_interactable("reactor_check", "[E] ⚙️ Kiểm Tra Máy Phát Diesel-Điện & Giàn Ắc Quy Kilo 636", Vector3(0.0, 1.15, -21.40), 3.6)
+	_register_interactable("reactor_check", "[E] Kiểm Tra Máy Phát Diesel-Điện & Giàn Ắc Quy Kilo 636", Vector3(0.0, 1.15, -21.40), 3.6)
 	_register_slot("sub_reactor_watch", "examine_med", Vector3(-0.46, 0.0, -19.85), PI * 0.5)
 	_register_slot("sub_diesel_stbd", "examine_med", Vector3(0.46, 0.0, -19.85), -PI * 0.5)
 	_register_slot("sub_switchboard_check", "patrol_talk", Vector3(0.0, 0.0, -24.15), 0.0)

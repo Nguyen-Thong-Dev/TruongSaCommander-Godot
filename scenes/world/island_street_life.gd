@@ -732,7 +732,7 @@ func _build_solar_streetlamps() -> void:
 	for lx in [-46.0, -24.0, 14.5, 33.5]:
 		_add_lamp(xforms, Vector3(lx, PY, -230.5), 0.0)
 	_add_lamp(xforms, Vector3(46.0, GY, -233.6), 0.0) # Just North of Plaza curb, 3.6m clear of Kamaz z=-230!
-	for lx in [-46.0, -22.0, 34.0, 52.0]:
+	for lx in [-46.0, -33.5, -14.5, 34.0, 52.0]:
 		_add_lamp(xforms, Vector3(lx, PY, -109.5), PI)
 	for lz in [-210.0, -184.0, -154.0, -132.0]:
 		_add_lamp(xforms, Vector3(-55.5, PY, lz), PI * 0.5)
@@ -751,11 +751,13 @@ func _build_solar_streetlamps() -> void:
 	for lx in [153.0, 181.0, 223.0]:
 		_add_lamp(xforms, Vector3(lx, PIER_Y, -9.2), 0.0)
 
-	# 8. Mainland Port Quay & West Causeway
-	_add_lamp(xforms, Vector3(-28.4, PY, -92.0), PI * 0.5)
-	_add_lamp(xforms, Vector3(-19.6, PY, -68.0), -PI * 0.5)
-	for lx in [-102.0, -74.0, -36.0, -22.0]:
+	# 8. Mainland Port Quay & West Causeway (3 symmetrical sidewalk pairs at Y=2.60 clearing roadway + east pier corner!)
+	for lz in [-91.7, -77.7, -63.7]:
+		_add_lamp(xforms, Vector3(-30.55, 2.60, lz),  PI * 0.5)
+		_add_lamp(xforms, Vector3(-17.45, 2.60, lz), -PI * 0.5)
+	for lx in [-102.0, -74.0, -36.0]:
 		_add_lamp(xforms, Vector3(lx, PIER_Y, -47.4), 0.0)
+	_add_lamp(xforms, Vector3(-17.6, PIER_Y, -47.2), 0.0)
 
 	# 9. Fishing Lock Quay & Jetty Spur (Y = 2.65)
 	for lx in [-238.0, -216.0, -188.0, -162.0]:

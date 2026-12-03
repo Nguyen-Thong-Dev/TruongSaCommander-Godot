@@ -639,7 +639,7 @@ func _build_medical_clinic() -> void:
 
 	_register_interactable(
 		"medical_checkup",
-		"[E] 🩺 Khám Sức Khỏe Quân Dân Y (Hồi 100% Thể lực)",
+		"[E] Khám Sức Khỏe Quân Dân Y (Hồi 100% Thể lực)",
 		doc_pos + Vector3(0.35, 0.95, -0.25),
 		2.8
 	)
@@ -822,7 +822,7 @@ func _build_school() -> void:
 		_add_box_to(g_pivot, patch_pos, Vector3(0.085, 0.095, 0.065), m_green, false, false)
 	_globe_rotor = g_pivot
 
-	_register_interactable("inspect_class", "[E] 📚 Thăm lớp học & Trò chuyện cùng các em nhỏ", Vector3(0.95, 1.05, -3.40), 3.0)
+	_register_interactable("inspect_class", "[E] Thăm lớp học & Trò chuyện cùng các em nhỏ", Vector3(0.95, 1.05, -3.40), 3.0)
 	_register_activity_slot("teacher", "teach", Vector3(0.0, 0.16, -3.55), PI)
 
 	# 5. 6 Detailed Wooden Student Desks & Benches (2 columns x 3 rows, 2.2m clear central aisle!)
@@ -977,7 +977,7 @@ func _build_library_hall() -> void:
 	InteriorVisualUtils.add_potted_plant(_room_root, Vector3(-2.35, 0.0, -2.05), 0.92)
 	InteriorVisualUtils.add_potted_plant(_room_root, Vector3( 2.35, 0.0, -2.05), 0.92)
 
-	_register_interactable("play_guitar", "[E] 🎸 Biểu Diễn Guitar Đêm Văn Nghệ", gtr_pos + Vector3(0.0, 0.65, 0.15), 2.9)
+	_register_interactable("play_guitar", "[E] Biểu Diễn Guitar Đêm Văn Nghệ", gtr_pos + Vector3(0.0, 0.65, 0.15), 2.9)
 	_register_activity_slot("stage_guitar", "play_guitar", Vector3(-1.35, stage_h, -4.15), PI)
 	_register_activity_slot("stage_singer", "sing", Vector3(0.75, stage_h, -4.10), PI)
 
@@ -1056,7 +1056,7 @@ func _build_library_hall() -> void:
 		"street/poster_truong_sa_2.png", m_gold, 0.06
 	)
 
-	_register_interactable("read_archive", "[E] 📖 Đọc Hồ Sơ Truyền Thống Trường Sa", Vector3(hw - 1.25, 1.15, 1.55), 2.9)
+	_register_interactable("read_archive", "[E] Đọc Hồ Sơ Truyền Thống Trường Sa", Vector3(hw - 1.25, 1.15, 1.55), 2.9)
 	# Extra standing cultural hall slots + Event Duty Board + reading nook potted greenery
 	_register_activity_slot("bookshelf_browse", "examine_med", Vector3(-6.45, 0.0, 0.85), PI * 0.5, 0.0)
 	_register_activity_slot("showcase_view", "idle", Vector3(hw - 1.75, 0.0, 1.55), -PI * 0.5, 0.0)
@@ -1169,7 +1169,7 @@ func _build_mainland_terminal() -> void:
 	_add_box(Vector3(-3.15, 1.16, -3.28), Vector3(0.44, 0.14, 0.28), m_post_yel, false, false)
 	_build_chair(Vector3(-4.0, 0.0, -4.15), PI, m_steel, m_bench_pad)
 
-	_register_interactable("check_ferry", "[E] 🚢 Xem Lịch Tàu HQ-561 & Gửi Thư Đất Liền", Vector3(-2.6, 1.10, -2.80), 3.0)
+	_register_interactable("check_ferry", "[E] Xem Lịch Tàu HQ-561 & Gửi Thư Đất Liền", Vector3(-2.6, 1.10, -2.80), 3.0)
 	_register_activity_slot("ticket_desk", "type_console", Vector3(-4.0, 0.0, -4.11), PI, 0.47)
 
 	# 5. NE Truong Sa Post Office Counter w/ Glass Partition, Parcel Scales & Stacked Mainland Boxes!
@@ -1351,7 +1351,7 @@ func _build_town_cafe() -> void:
 	_create_colored_box_multimesh("CafeGroceryBoxesMM", snack_xforms, snack_cols, 0.56)
 	_create_colored_cyl_multimesh("CafeGroceryBottlesMM", drink_xforms, drink_cols, 0.26)
 
-	_register_interactable("drink_cafe", "[E] ☕ Uống cà phê đá & Giao lưu quân dân (+30 Thể lực)", Vector3(0.0, 1.08, bar_z + 0.35), 2.8)
+	_register_interactable("drink_cafe", "[E] Uống cà phê đá & Giao lưu quân dân (+30 Thể lực)", Vector3(0.0, 1.08, bar_z + 0.35), 2.8)
 	_register_activity_slot("barista", "barista", Vector3(0.0, 0.0, -3.65), PI)
 
 	# 4. 3 Cozy Vietnamese Iced-Tea / Coffee Tables & Wooden Stools (4m clear center aisle!)
@@ -1498,7 +1498,7 @@ func _build_seafood_house() -> void:
 	hero_tuna.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 	_room_root.add_child(hero_tuna)
 
-	_register_interactable("inspect_seafood", "[E] 🐟 Kiểm tra sản lượng hải sản & tiếp tế ngư dân", sc_pos + Vector3(0.0, 1.05, 0.25), 2.9)
+	_register_interactable("inspect_seafood", "[E] Kiểm tra sản lượng hải sản & tiếp tế ngư dân", sc_pos + Vector3(0.0, 1.05, 0.25), 2.9)
 	_register_activity_slot("weigh_station", "weigh_fish", sc_pos + Vector3(0.0, 0.0, 1.25), 0.0)
 
 	# 4. West Wing: Shiny Stainless Sorting Tables + Blue/Orange Ice Crates Packed w/ MultiMesh Tuna & Squid!
@@ -2006,7 +2006,7 @@ func _build_exit_door(pos: Vector3, door_w: float, door_h: float, m_door: Materi
 	_add_box(pos + Vector3(0.0, 0.012, -0.48), Vector3(door_w * 0.82, 0.024, 0.56), m_mat, false, false)
 	_add_box(pos + Vector3(0.0, door_h + 0.24, -0.05), Vector3(0.58, 0.18, 0.06), m_exit_sign, false, false)
 
-	_register_interactable("exit_to_island", "[E] 🚪 Ra Ngoài Đảo", pos + Vector3(0.0, 1.15, -0.35), 2.5)
+	_register_interactable("exit_to_island", "[E] Ra Ngoài Đảo", pos + Vector3(0.0, 1.15, -0.35), 2.5)
 
 
 func _build_chair(pos: Vector3, yaw: float, m_frame: Material, m_seat: Material) -> void:

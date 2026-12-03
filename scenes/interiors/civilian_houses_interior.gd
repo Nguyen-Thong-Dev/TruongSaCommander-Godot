@@ -529,7 +529,7 @@ func _build_guest_house() -> void:
 		"street/poster_truong_sa_2.png", m_wood, 0.05
 	)
 
-	_register_interactable("guest_register", "[E] 📒 Ký Sổ Lưu Niệm Đoàn Công Tác Đất Liền", Vector3(0.0, 1.10, desk_z + 0.25), 2.8)
+	_register_interactable("guest_register", "[E] Ký Sổ Lưu Niệm Đoàn Công Tác Đất Liền", Vector3(0.0, 1.10, desk_z + 0.25), 2.8)
 	_register_activity_slot("reception", "sit_chair", Vector3(0.0, 0.0, -4.76), PI, 0.47)
 
 	# 4. West Wing: Reception Tea Lounge ("brew_tea", stamina_delta = 30.0)
@@ -565,7 +565,7 @@ func _build_guest_house() -> void:
 	InteriorVisualUtils.add_potted_plant(_room_root, Vector3(-7.10, 0.0, -4.95), 1.15)
 	InteriorVisualUtils.add_potted_plant(_room_root, Vector3(2.85, 0.0, 4.95), 1.05)
 
-	_register_interactable("brew_tea", "[E] 🍵 Pha Trà Sen Tây Hồ tiếp đoàn (+30 Thể lực)", tea_pos + Vector3(0.0, 0.75, 0.0), 2.8)
+	_register_interactable("brew_tea", "[E] Pha Trà Sen Tây Hồ tiếp đoàn (+30 Thể lực)", tea_pos + Vector3(0.0, 0.75, 0.0), 2.8)
 	_register_activity_slot("sit_tea", "drink_tea", Vector3(-6.50, 0.0, 0.80), -PI * 0.5, 0.535)
 
 	# 5. East Wing: 2 Guest Sleeping Alcoves + Tall Wardrobe ("sleep_bed", "wardrobe_4_outfits")
@@ -585,7 +585,7 @@ func _build_guest_house() -> void:
 	_build_bed(Vector3(6.20, 0.0, 2.60), -PI * 0.5, 1.55, 2.15, m_wood, m_linen, m_runner_navy, m_pillow_accent, false)
 	_build_nightstand(Vector3(7.15, 0.0, 1.15), m_wood, m_wood_light, m_gold, m_lamp_warm)
 	_register_activity_slot("sleep_2", "sleep", Vector3(6.20, 0.56, 2.60), PI * 0.5)
-	_register_interactable("sleep_bed", "[E] 🛏️ Nghỉ ngơi tại Phòng Khách (Chọn giờ ngủ)", Vector3(5.35, 0.80, 2.60), 3.0)
+	_register_interactable("sleep_bed", "[E] Nghỉ ngơi tại Phòng Khách (Chọn giờ ngủ)", Vector3(5.35, 0.80, 2.60), 3.0)
 
 	# Tall Mahogany Wardrobe with Recessed Panels, Full-Length Mirror & Crown Molding
 	var ward_pos := Vector3(7.35, 0.0, -0.70)
@@ -595,7 +595,7 @@ func _build_guest_house() -> void:
 	_add_box(ward_pos + Vector3(-0.39, 1.18,  0.45), Vector3(0.04, 1.82, 0.76), m_mirror, false, false)
 	_add_box(ward_pos + Vector3(-0.41, 1.12, -0.08), Vector3(0.04, 0.24, 0.04), m_gold, false, false)
 	_add_box(ward_pos + Vector3(-0.41, 1.12,  0.08), Vector3(0.04, 0.24, 0.04), m_gold, false, false)
-	_register_interactable("wardrobe_4_outfits", "[E] 👔 Mở Tủ Trang Phục (4 Bộ Quân Phục & Thường Phục)", ward_pos + Vector3(-0.55, 1.10, 0.0), 2.7)
+	_register_interactable("wardrobe_4_outfits", "[E] Mở Tủ Trang Phục (4 Bộ Quân Phục & Thường Phục)", ward_pos + Vector3(-0.55, 1.10, 0.0), 2.7)
 
 	# 6. Spinning 3-Blade Ceiling Fan + Warm-White LED Fixtures + Soft Unshadowed Fill Lights (Metal 60 FPS!)
 	_register_activity_slot("lounge_stand", "idle", Vector3(-2.35, 0.0, 0.80), -PI * 0.5, 0.0)
@@ -859,7 +859,7 @@ func _build_civilian_house(prof: Dictionary) -> void:
 		_add_box(dine_pos + b_off + Vector3(0.095, -0.022, 0.0), Vector3(0.007, 0.007, 0.21), m_wood, false, false)
 		_add_box(dine_pos + b_off + Vector3(0.112, -0.022, 0.0), Vector3(0.007, 0.007, 0.21), m_wood, false, false)
 
-	_register_interactable("family_meal", "[E] 🍚 Thăm hỏi & Dùng bữa cùng gia đình (+35 Thể lực)", dine_pos + Vector3(0.0, 0.90, 0.0), 2.7)
+	_register_interactable("family_meal", "[E] Thăm hỏi & Dùng bữa cùng gia đình (+35 Thể lực)", dine_pos + Vector3(0.0, 0.90, 0.0), 2.7)
 	_register_activity_slot("eat_dinner", "eat_meal", dine_pos + Vector3(-0.38, 0.0, 0.70), 0.0, 0.47)
 	_register_activity_slot("eat_dinner_2", "eat_meal", dine_pos + Vector3(0.38, 0.0, 0.70), 0.0, 0.47)
 
@@ -1240,7 +1240,7 @@ func _build_exit_door(pos: Vector3, door_w: float, door_h: float, m_wood: Materi
 	_add_box(pos + Vector3(0.0, 0.012, -0.50), Vector3(door_w * 0.80, 0.024, 0.56), m_mat, false, false)
 	_add_box(pos + Vector3(0.0, door_h + 0.24, -0.05), Vector3(0.56, 0.17, 0.06), m_exit_sign, false, false)
 
-	_register_interactable("exit_to_island", "[E] 🚪 Ra Ngoài Đảo", pos + Vector3(0.0, 1.15, -0.35), 2.5)
+	_register_interactable("exit_to_island", "[E] Ra Ngoài Đảo", pos + Vector3(0.0, 1.15, -0.35), 2.5)
 
 
 func _build_sofa(pos: Vector3, yaw: float, length: float, m_wood: Material, m_cushion: Material, m_pillow: Material) -> void:

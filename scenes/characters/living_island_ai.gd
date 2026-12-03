@@ -369,18 +369,27 @@ func _resolve_garrison_override(npc: IslandNPC, idx: int, hr: float, _radar_shif
 				var pz := -124.0 - float(row) * 3.2
 				return _plaza_ceremony(px, pz)
 		"brigade_training":
-			# Brigade 147 runs obstacle course, pushups & armed 1.05km jogging around the Runway!
+			# Brigade 147 runs exact pull-ups (all 3 bars), parallel bar dips, flat-sand pushups & armed 1.05km jogging!
 			if grp == "marine":
 				var m_idx := int(id.trim_prefix("mar_")) - 1
-				if m_idx < 4:
-					var loop_goal := _loop_jog(4.4)
-					loop_goal["prop"] = "rifle"
-					loop_goal["alt_prop"] = "rifle"
-					return loop_goal
-				elif m_idx < 7:
-					return _outdoor(Vector3(178.0 + float(m_idx - 4) * 4.2, 2.48, -183.5), 0.0, "climb_obstacle", "pushup", "none", 1.6, "run")
-				else:
-					return _outdoor(Vector3(172.0 + float(m_idx - 7) * 3.8, 2.48, -188.5), 0.2, "pushup", "march", "none", 1.5, "run")
+				match m_idx:
+					0, 1:
+						var loop_goal := _loop_jog(4.4)
+						loop_goal["prop"] = "rifle"
+						loop_goal["alt_prop"] = "rifle"
+						return loop_goal
+					2:
+						return _outdoor(Vector3(178.1, 2.54, -178.5), 0.0, "pull_up", "pull_up", "none", 0.0, "run")
+					3:
+						return _outdoor(Vector3(180.3, 2.54, -178.5), 0.0, "pull_up_high", "pull_up_high", "none", 0.0, "run")
+					4:
+						return _outdoor(Vector3(182.5, 2.54, -178.5), 0.0, "pull_up", "pull_up", "none", 0.0, "run")
+					5:
+						return _outdoor(Vector3(191.5, 2.54, -185.5), PI * 0.5, "parallel_dips", "parallel_dips", "none", 0.0, "run")
+					_:
+						var push_xs := [176.5, 179.5, 182.5, 185.5]
+						var px: float = push_xs[(m_idx - 6) % push_xs.size()]
+						return _outdoor(Vector3(px, 2.54, -171.8), 0.0, "pushup", "pushup", "none", 0.0, "run")
 		"civic_outreach":
 			# Soldiers deploy across Town, Vegetable Garden & Fishing Lock helping families & fishermen!
 			if grp == "marine":
@@ -471,7 +480,7 @@ func _trigger_random_paired_conversation() -> void:
 			continue
 		if npc.goal_mode == "outdoor_loop" or npc.goal_mode == "volleyball":
 			continue
-		if npc.goal_activity == "sleep_lie" or npc.goal_activity == "pushup" or npc.goal_activity == "salute":
+		if npc.goal_activity == "sleep_lie" or npc.goal_activity == "pushup" or npc.goal_activity == "salute" or npc.goal_activity == "pull_up" or npc.goal_activity == "pull_up_high" or npc.goal_activity == "parallel_dips":
 			continue
 		if npc.global_position.distance_squared_to(ppos) <= 28.0 * 28.0:
 			candidates.append(npc)
@@ -761,11 +770,24 @@ func _resolve_goal_for_npc(npc: IslandNPC, idx: int, phase: String, radar_shift:
 				elif post_idx == 2:
 					return _indoor("marine_barracks", "rifle_rack_check", "examine_med", "patrol_talk", "clipboard", "clipboard", Vector3(196.0, 2.52, -216.6))
 				return _plaza_ceremony(6.0 + float(post_idx) * 2.1, -134.0)
-			"morning_work", "hq561_morning":
-				if post_idx == 4:
-					return _outdoor(Vector3(219.0, 2.48, -186.0), -1.5, "repair_weld", "idle", "wrench", 2.6)
-				elif post_idx == 0 or post_idx == 1:
-					return _outdoor(Vector3(180.0 + float(post_idx) * 4.5, 2.48, -183.0), 0.0, "climb_obstacle", "pushup", "none", 1.8)
+			"morning_work":
+				if post_idx == 0:
+					return _outdoor(Vector3(178.1, 2.54, -178.5), 0.0, "pull_up", "pull_up", "none", 0.0, "run")
+				elif post_idx == 1:
+					return _outdoor(Vector3(180.3, 2.54, -178.5), 0.0, "pull_up_high", "pull_up_high", "none", 0.0, "run")
+				elif post_idx == 4:
+					return _outdoor(Vector3(191.5, 2.54, -185.5), PI * 0.5, "parallel_dips", "parallel_dips", "none", 0.0, "run")
+				elif post_idx == 2:
+					return _indoor("marine_barracks", "rifle_rack_check", "examine_med", "patrol_talk", "clipboard", "clipboard", Vector3(196.0, 2.52, -216.6))
+				else:
+					return _indoor("marine_barracks", "duty_desk", "type_console", "sit_talk", "clipboard", "clipboard", Vector3(196.0, 2.52, -216.6))
+			"hq561_morning":
+				if post_idx == 0:
+					return _outdoor(Vector3(180.3, 2.54, -178.5), 0.0, "pull_up_high", "pull_up_high", "none", 0.0, "run")
+				elif post_idx == 1:
+					return _outdoor(Vector3(182.5, 2.54, -178.5), 0.0, "pull_up", "pull_up", "none", 0.0, "run")
+				elif post_idx == 4:
+					return _outdoor(Vector3(191.5, 2.54, -185.5), PI * 0.5, "parallel_dips", "parallel_dips", "none", 0.0, "run")
 				elif post_idx == 2:
 					return _indoor("marine_barracks", "rifle_rack_check", "examine_med", "patrol_talk", "clipboard", "clipboard", Vector3(196.0, 2.52, -216.6))
 				else:
@@ -794,8 +816,10 @@ func _resolve_goal_for_npc(npc: IslandNPC, idx: int, phase: String, radar_shift:
 				elif post_idx == 2:
 					return _indoor("marine_barracks", "roster_check", "patrol_talk", "idle", "clipboard", "clipboard", Vector3(196.0, 2.52, -216.6))
 				elif post_idx == 4:
-					return _outdoor(Vector3(221.0, 2.48, -186.0), -1.2, "repair_weld", "idle", "wrench", 2.2)
-				return _outdoor(Vector3(176.0 + float(post_idx) * 3.8, 2.48, -186.0), 0.0, "pushup", "climb_obstacle", "none", 2.0)
+					return _outdoor(Vector3(191.5, 2.54, -185.5), PI * 0.5, "parallel_dips", "parallel_dips", "none", 0.0, "run")
+				elif post_idx == 0:
+					return _outdoor(Vector3(176.5, 2.54, -171.8), 0.0, "pushup", "pushup", "none", 0.0, "run")
+				return _outdoor(Vector3(179.5, 2.54, -171.8), 0.0, "pushup", "pushup", "none", 0.0, "run")
 			"sports_sunset":
 				if post_idx < 3:
 					return _vball(0, post_idx)

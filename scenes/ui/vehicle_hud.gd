@@ -96,19 +96,19 @@ func _build_ui() -> void:
 	tr.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_safe_root.add_child(tr)
 
-	var b_tab := _make_btn("📱 Tablet", Vector2(88, 44), _style_btn)
+	var b_tab := _make_btn("Tablet", Vector2(92, 44), _style_btn, Color(0.95, 0.99, 1.0), "tablet", Color(0.45, 0.92, 1.0))
 	b_tab.pressed.connect(func() -> void: tablet_requested.emit(0))
 	tr.add_child(b_tab)
 
-	var b_cam_ph := _make_btn("📷", Vector2(46, 44), _style_btn)
+	var b_cam_ph := _make_btn("", Vector2(46, 44), _style_btn, Color(0.95, 0.99, 1.0), "camera", Color.WHITE)
 	b_cam_ph.pressed.connect(func() -> void: photo_mode_requested.emit())
 	tr.add_child(b_cam_ph)
 
-	var b_cam := _make_btn("🎥 Cam", Vector2(72, 44), _style_btn)
+	var b_cam := _make_btn("Cam", Vector2(78, 44), _style_btn, Color(0.95, 0.99, 1.0), "eye", Color.WHITE)
 	b_cam.pressed.connect(func() -> void: camera_toggle_pressed.emit())
 	tr.add_child(b_cam)
 
-	var b_exit := _make_btn("Xuống [E]", Vector2(92, 44), _style_exit, Color(1.0, 0.94, 0.92))
+	var b_exit := _make_btn("Xuống [E]", Vector2(102, 44), _style_exit, Color(1.0, 0.94, 0.92), "exit", Color(1.0, 0.82, 0.78))
 	b_exit.pressed.connect(func() -> void: exit_vehicle_pressed.emit())
 	tr.add_child(b_exit)
 
@@ -128,7 +128,7 @@ func _build_ui() -> void:
 	_safe_root.add_child(_action_bar)
 
 
-func _make_btn(lbl: String, min_sz: Vector2, style: StyleBox, col: Color = Color(0.95, 0.99, 1.0)) -> Button:
+func _make_btn(lbl: String, min_sz: Vector2, style: StyleBox, col: Color = Color(0.95, 0.99, 1.0), icon_id: String = "", icon_tint: Color = Color.WHITE) -> Button:
 	var b := Button.new()
 	b.focus_mode = Control.FOCUS_NONE
 	b.text = lbl
@@ -138,6 +138,8 @@ func _make_btn(lbl: String, min_sz: Vector2, style: StyleBox, col: Color = Color
 	b.add_theme_stylebox_override("normal", style)
 	b.add_theme_stylebox_override("hover", style)
 	b.add_theme_stylebox_override("pressed", _style_pressed)
+	if not icon_id.is_empty():
+		UIIcons.apply_button_icon(b, icon_id, 18 if not lbl.is_empty() else 20, icon_tint)
 	b.pressed.connect(func() -> void:
 		if AudioManager != null and AudioManager.has_method("play_ui_click"):
 			AudioManager.call("play_ui_click")
@@ -169,10 +171,31 @@ func set_actions(actions: Array[Dictionary]) -> void:
 		var aid: String = str(a.get("id", ""))
 		if aid.is_empty() or aid == "cam":
 			continue
-		var btn := _make_btn(str(a.get("label", aid)), Vector2(104, 46), _style_btn)
+		var ico := _action_id_to_icon(aid)
+		var btn := _make_btn(str(a.get("label", aid)), Vector2(108, 46), _style_btn, Color(0.95, 0.99, 1.0), ico, Color(0.68, 0.94, 1.0))
 		btn.pressed.connect(func() -> void: vehicle_action_pressed.emit(aid))
 		_action_bar.add_child(btn)
 		_action_buttons.append(btn)
+
+
+func _action_id_to_icon(aid: String) -> String:
+	match aid:
+		"horn":
+			return "horn"
+		"lights", "beacon":
+			return "light"
+		"dock":
+			return "anchor"
+		"heli_tour_island":
+			return "helicopter"
+		"heli_fly_dk1":
+			return "dk1"
+		"skip_flight":
+			return "fast_forward"
+		"sonar_ping":
+			return "sonar"
+		_:
+			return "helm"
 
 
 func _process(delta: float) -> void:

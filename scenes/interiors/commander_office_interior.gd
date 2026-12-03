@@ -442,7 +442,7 @@ func _build_spawn_and_portals() -> void:
 	InteriorVisualUtils.add_box(exit_d, Vector3( 0.46, 1.18, -0.05), Vector3(0.88, 2.34, 0.08), _m_panel_wood, false, true)
 	InteriorVisualUtils.add_box(exit_d, Vector3(-0.10, 1.05, -0.11), Vector3(0.05, 0.24, 0.05), m_gold, false, false)
 	InteriorVisualUtils.add_box(exit_d, Vector3( 0.10, 1.05, -0.11), Vector3(0.05, 0.24, 0.05), m_gold, false, false)
-	_register_interactable("exit_to_island", "[E] 🚪 Ra Ngoài Đảo", Vector3(0.0, 1.15, 4.95), 2.6)
+	_register_interactable("exit_to_island", "[E] Ra Ngoài Đảo", Vector3(0.0, 1.15, 4.95), 2.6)
 
 	# Portal 2: West Ceremonial Double Doors -> HQ Command Hall ("portal:hq_command")
 	var hq_d := Node3D.new()
@@ -456,7 +456,7 @@ func _build_spawn_and_portals() -> void:
 	InteriorVisualUtils.add_box(hq_d, Vector3(0.10, 1.08,  0.10), Vector3(0.05, 0.26, 0.05), m_gold, false, false)
 	InteriorVisualUtils.add_box(hq_d, Vector3(0.08, 2.86, 0.0), Vector3(0.06, 0.28, 1.56), _m_velvet_red, false, false)
 	InteriorVisualUtils.add_box(hq_d, Vector3(0.11, 2.86, 0.0), Vector3(0.03, 0.20, 1.44), m_gold, false, false)
-	_register_interactable("portal:hq_command", "[E] 🏛️ Sang Sảnh Đài Chỉ Huy", Vector3(-6.35, 1.20, 1.85), 2.7)
+	_register_interactable("portal:hq_command", "[E] Sang Sảnh Đài Chỉ Huy", Vector3(-6.35, 1.20, 1.85), 2.7)
 
 
 func _build_sculpted_ho_chi_minh_bust(parent: Node3D, base_y: float, z_ofs: float) -> void:
@@ -656,7 +656,7 @@ func _build_commander_executive_desk() -> void:
 		for ax: float in [-0.29, 0.29]:
 			InteriorVisualUtils.add_box(desk, Vector3(side_v + ax, 0.54, 1.20), Vector3(0.07, 0.07, 0.54), _m_mahogany, false, true)
 
-	_register_interactable("commander_desk", "[E] 🎖️ Trung Tâm Điều Hành Chỉ Huy", Vector3(0.0, 1.05, -1.25), 3.0)
+	_register_interactable("commander_desk", "[E] Trung Tâm Điều Hành Chỉ Huy", Vector3(0.0, 1.05, -1.25), 3.0)
 	_register_slot("commander_chair", "sit_chair", Vector3(0.0, 0.0, -3.20), PI, 0.585)
 	# Visitor armchair seat cushions sit at Z = -2.25 + 1.20 = -1.05 (clear of backrest at -0.79!)
 	_register_slot("briefing_guest_1", "sit_talk", Vector3(-0.95, 0.0, -1.08), 0.0, 0.47)

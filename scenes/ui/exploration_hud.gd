@@ -3,8 +3,8 @@ class_name ExplorationHUD
 
 ## Wave 5 Minimalist GTA-Style Exploration HUD (`ExplorationHUD.tscn`):
 ## - >90% clean unobstructed 3D viewport on iPhone Landscape Safe-Area (min 44x44pt touch buttons!)
-## - Top-Left: Single sleek pill (`06:45 ☀️ • Nhà Riêng • ⚡95% ⭐85 ❤️80`)
-## - Top-Right: 4 compact buttons (`📱 Tablet`, `📷`, `👁️`, `⚙️`) + Rotating Circular Minimap (tap -> Map!)
+## - Top-Left: Single sleek pill (Time + Vector Weather Icon + Location + Stamina/Prestige/Morale)
+## - Top-Right: 4 compact vector icon buttons (Tablet, Photo, View, Settings) + Rotating Circular Minimap (tap -> Map!)
 ## - Bottom: Dynamic left virtual joystick, contextual [E] button, compact Salute/Jump, & auto-fading subtitle bar
 ## - Built-in Camera Photo Mode (saves PNG to user://photos/ + detects 7 Wonders) & Interior Modals
 
@@ -29,11 +29,11 @@ signal chauffeur_exit_pressed
 signal chauffeur_camera_toggle_pressed
 
 const SLEEP_CHOICES: Array[Dictionary] = [
-	{"label": "05:30 · Chào cờ sáng", "hour": 5.5, "toast": "Thức dậy lúc 05:30 đón bình minh & nghi lễ Chào cờ sáng Trường Sa! (⚡ 100%)"},
-	{"label": "08:15 · Đón tàu HQ-561", "hour": 8.25, "toast": "Thức dậy lúc 08:15 chuẩn bị ra Cảng Đất Liền đón tàu HQ-561! (⚡ 100%)"},
-	{"label": "13:50 · Diễn tập S-400", "hour": 13.8334, "toast": "Thức dậy lúc 13:50 sẵn sàng theo dõi diễn tập S-400 & Bastion-P 14:00! (⚡ 100%)"},
-	{"label": "16:30 · Thể thao chiều", "hour": 16.5, "toast": "Thức dậy lúc 16:30 rèn luyện thể thao chiều cùng cán bộ chiến sĩ! (⚡ 100%)"},
-	{"label": "19:00 · Hoa Bàng Vuông đêm", "hour": 19.0, "toast": "Thức dậy lúc 19:00 ngắm Hoa Bàng Vuông bung nở & Đêm Văn Nghệ Guitar! (⚡ 100%)"},
+	{"label": "05:30 · Chào cờ sáng", "hour": 5.5, "toast": "Thức dậy lúc 05:30 đón bình minh & nghi lễ Chào cờ sáng Trường Sa! (Thể lực 100%)"},
+	{"label": "08:15 · Đón tàu HQ-561", "hour": 8.25, "toast": "Thức dậy lúc 08:15 chuẩn bị ra Cảng Đất Liền đón tàu HQ-561! (Thể lực 100%)"},
+	{"label": "13:50 · Diễn tập S-400", "hour": 13.8334, "toast": "Thức dậy lúc 13:50 sẵn sàng theo dõi diễn tập S-400 & Bastion-P 14:00! (Thể lực 100%)"},
+	{"label": "16:30 · Thể thao chiều", "hour": 16.5, "toast": "Thức dậy lúc 16:30 rèn luyện thể thao chiều cùng cán bộ chiến sĩ! (Thể lực 100%)"},
+	{"label": "19:00 · Hoa Bàng Vuông đêm", "hour": 19.0, "toast": "Thức dậy lúc 19:00 ngắm Hoa Bàng Vuông bung nở & Đêm Văn Nghệ Guitar! (Thể lực 100%)"},
 ]
 
 const OUTFIT_DESCRIPTIONS: PackedStringArray = [
@@ -43,14 +43,14 @@ const OUTFIT_DESCRIPTIONS: PackedStringArray = [
 	"Áo phông kẻ sọc Hải quân + quần short chạy bộ & dạo biển (casual_island)",
 ]
 
-## Static landmark pins drawn cleanly on Rotating Circular Minimap
+## Static landmark pins drawn cleanly on Rotating Circular Minimap (vector UIIcons)
 const MINIMAP_LANDMARKS: Array[Dictionary] = [
-	{"icon": "🏡", "col": Color(1.0, 0.85, 0.32), "pos": Vector2(120.0, -124.0)}, # Nhà Riêng Thủ Trưởng
-	{"icon": "🎖️", "col": Color(1.0, 0.42, 0.36), "pos": Vector2(0.0, -218.0)},   # Đài Chỉ Huy
-	{"icon": "⚓", "col": Color(0.32, 0.92, 1.0),  "pos": Vector2(68.0, 18.0)},    # Quân Cảng / SSN-189
-	{"icon": "🚤", "col": Color(0.38, 0.96, 0.64), "pos": Vector2(106.0, -16.5)},  # Ca nô CQ-01
-	{"icon": "🚙", "col": Color(0.76, 0.96, 0.42), "pos": Vector2(108.0, -135.0)}, # Xe Jeep UAZ-469
-	{"icon": "🚁", "col": Color(0.98, 0.72, 0.28), "pos": Vector2(128.0, -266.0)}, # Sân đỗ EC-225
+	{"icon": "home", "col": Color(1.0, 0.85, 0.32), "pos": Vector2(120.0, -124.0)}, # Nhà Riêng Thủ Trưởng
+	{"icon": "hq", "col": Color(1.0, 0.42, 0.36), "pos": Vector2(0.0, -218.0)},     # Đài Chỉ Huy
+	{"icon": "anchor", "col": Color(0.32, 0.92, 1.0),  "pos": Vector2(68.0, 18.0)}, # Quân Cảng / SSN-189
+	{"icon": "boat", "col": Color(0.38, 0.96, 0.64), "pos": Vector2(106.0, -16.5)}, # Ca nô CQ-01
+	{"icon": "jeep", "col": Color(0.76, 0.96, 0.42), "pos": Vector2(108.0, -135.0)},# Xe Jeep UAZ-469
+	{"icon": "helicopter", "col": Color(0.98, 0.72, 0.28), "pos": Vector2(128.0, -266.0)}, # Sân đỗ EC-225
 ]
 
 
@@ -128,23 +128,26 @@ class RotatingMinimapControl extends Control:
 			draw_circle(g_pt, pr, Color(1.0, 0.86, 0.24, 0.95))
 			draw_arc(g_pt, pr + 2.5, 0.0, TAU, 16, Color(1.0, 0.94, 0.56, 0.75), 1.4, true)
 
-		# Key GPS Landmark Icons (Home, HQ, SSN-189, CQ-01, Jeep, EC-225)
+		# Key GPS Landmark Vector Icons (Home, HQ, SSN-189, CQ-01, Jeep, EC-225)
 		var dyn_pts := [
-			{"label": "🏡", "col": Color(1.0, 0.86, 0.34), "p": Vector2(120.0, -124.0)},
-			{"label": "🎖", "col": Color(1.0, 0.44, 0.38), "p": Vector2(0.0, -218.0)},
-			{"label": "⚓", "col": Color(0.32, 0.92, 1.0),  "p": GameState.sub_pos},
-			{"label": "🚤", "col": Color(0.38, 0.98, 0.66), "p": GameState.aux_pos},
-			{"label": "🚙", "col": Color(0.76, 0.96, 0.42), "p": jeep_pos},
-			{"label": "🚁", "col": Color(0.98, 0.72, 0.28), "p": heli_pos},
+			{"icon": "home", "col": Color(1.0, 0.86, 0.34), "p": Vector2(120.0, -124.0)},
+			{"icon": "hq", "col": Color(1.0, 0.44, 0.38), "p": Vector2(0.0, -218.0)},
+			{"icon": "anchor", "col": Color(0.32, 0.92, 1.0),  "p": GameState.sub_pos},
+			{"icon": "boat", "col": Color(0.38, 0.98, 0.66), "p": GameState.aux_pos},
+			{"icon": "jeep", "col": Color(0.76, 0.96, 0.42), "p": jeep_pos},
+			{"icon": "helicopter", "col": Color(0.98, 0.72, 0.28), "p": heli_pos},
 		]
 		for lm in dyn_pts:
 			var wp: Vector2 = lm["p"]
 			var pt := _world_to_radar(wp.x, wp.y, center, scale_px)
 			var off := pt - center
-			if off.length() <= r - 7.0:
-				draw_circle(pt, 4.0, lm["col"])
-				if font != null:
-					draw_string(font, pt + Vector2(-5.5, -5.0), str(lm["label"]), HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(1.0, 1.0, 1.0, 0.94))
+			if off.length() <= r - 9.0:
+				var lm_col: Color = lm["col"]
+				draw_circle(pt, 7.5, Color(0.02, 0.08, 0.16, 0.88))
+				draw_arc(pt, 7.5, 0.0, TAU, 16, lm_col, 1.1, true)
+				if UIIcons != null:
+					var tex := UIIcons.get_icon(str(lm["icon"]), lm_col)
+					draw_texture_rect(tex, Rect2(pt - Vector2(6.0, 6.0), Vector2(12.0, 12.0)), false)
 
 		# North 'N' indicator on outer compass rim (matches _world_to_radar: dx=0, dz=-1 -> (+sin, -cos))
 		var n_pt := center + Vector2(sin(heading_rad), -cos(heading_rad)) * (r - 8.0)
@@ -199,6 +202,16 @@ var _toast_safe_root: Control = null
 var _joystick_overlay: Control = null
 var _explore_layer: Control = null
 var _lbl_pill: Label = null
+var _lbl_pill_time: Label = null
+var _ico_pill_weather: TextureRect = null
+var _lbl_pill_stam: Label = null
+var _lbl_pill_prest: Label = null
+var _lbl_pill_morale: Label = null
+var _pill_gps_box: HBoxContainer = null
+var _ico_pill_gps: TextureRect = null
+var _lbl_pill_gps: Label = null
+var _last_pill_weather_id: String = ""
+var _last_pill_gps_id: String = ""
 var _btn_tablet: Button = null
 var _btn_photo: Button = null
 var _btn_view: Button = null
@@ -210,6 +223,7 @@ var _btn_call_jeep: Button = null
 var _btn_salute: Button = null
 var _btn_jump: Button = null
 var _subtitle_panel: PanelContainer = null
+var _ico_subtitle: TextureRect = null
 var _lbl_subtitle: Label = null
 var _photo_flash_rect: ColorRect = null
 var _photo_flash_alpha: float = 0.0
@@ -221,7 +235,7 @@ var _sit_chill_panel: PanelContainer = null
 var _lbl_sit_status: Label = null
 var _btn_sit_photo: Button = null
 var _btn_sit_stand: Button = null
-var _sit_status_base: String = "🌊 Đang ngồi hóng gió ngắm biển Trường Sa · Hồi Thể Lực..."
+var _sit_status_base: String = "Đang ngồi hóng gió ngắm biển Trường Sa · Hồi Thể Lực..."
 
 var _chauffeur_layer: Control = null
 var _chauffeur_top_pill: PanelContainer = null
@@ -237,6 +251,7 @@ var _style_btn_exit: StyleBoxFlat = null
 
 # Camera Photo Mode Viewfinder
 var _photo_overlay: Control = null
+var _ico_photo_wonder: TextureRect = null
 var _lbl_photo_wonder: Label = null
 var _btn_shutter: Button = null
 var _btn_photo_close: Button = null
@@ -396,7 +411,7 @@ func _build_ui_tree() -> void:
 	_explore_layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_safe_root.add_child(_explore_layer)
 
-	# Top-Left SINGLE Sleek Pill: `06:45 ☀️ • Nhà Riêng • ⚡95% ⭐85 ❤️80`
+	# Top-Left SINGLE Sleek Pill: Time + Vector Weather + Location + Stamina/Prestige/Morale + GPS
 	var top_pill := PanelContainer.new()
 	top_pill.name = "TopStatusPill"
 	top_pill.add_theme_stylebox_override("panel", _style_pill)
@@ -404,12 +419,74 @@ func _build_ui_tree() -> void:
 	top_pill.position = Vector2(0.0, 0.0)
 	_explore_layer.add_child(top_pill)
 
+	var pill_row := HBoxContainer.new()
+	pill_row.add_theme_constant_override("separation", 6)
+	pill_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	pill_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	top_pill.add_child(pill_row)
+
+	_lbl_pill_time = Label.new()
+	_lbl_pill_time.add_theme_font_size_override("font_size", 14)
+	_lbl_pill_time.add_theme_color_override("font_color", Color(0.95, 0.98, 1.0))
+	_lbl_pill_time.text = "06:45"
+	_lbl_pill_time.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	pill_row.add_child(_lbl_pill_time)
+
+	_ico_pill_weather = UIIcons.make_icon_rect("sun", 16, Color(1.0, 0.88, 0.42))
+	pill_row.add_child(_ico_pill_weather)
+
 	_lbl_pill = Label.new()
 	_lbl_pill.name = "LblStatusPill"
 	_lbl_pill.add_theme_font_size_override("font_size", 14)
 	_lbl_pill.add_theme_color_override("font_color", Color(0.95, 0.98, 1.0))
-	_lbl_pill.text = "06:45 ☀️ • Đảo Trường Sa Lớn • ⚡95% ⭐85 ❤️80"
-	top_pill.add_child(_lbl_pill)
+	_lbl_pill.text = "· Đảo Trường Sa Lớn ·"
+	_lbl_pill.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	pill_row.add_child(_lbl_pill)
+
+	pill_row.add_child(UIIcons.make_icon_rect("bolt", 14, Color(0.38, 0.92, 1.0)))
+	_lbl_pill_stam = Label.new()
+	_lbl_pill_stam.add_theme_font_size_override("font_size", 13)
+	_lbl_pill_stam.add_theme_color_override("font_color", Color(0.86, 0.98, 1.0))
+	_lbl_pill_stam.text = "95%"
+	_lbl_pill_stam.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	pill_row.add_child(_lbl_pill_stam)
+
+	pill_row.add_child(UIIcons.make_icon_rect("star", 14, Color(1.0, 0.86, 0.32)))
+	_lbl_pill_prest = Label.new()
+	_lbl_pill_prest.add_theme_font_size_override("font_size", 13)
+	_lbl_pill_prest.add_theme_color_override("font_color", Color(1.0, 0.94, 0.72))
+	_lbl_pill_prest.text = "85"
+	_lbl_pill_prest.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	pill_row.add_child(_lbl_pill_prest)
+
+	pill_row.add_child(UIIcons.make_icon_rect("heart", 14, Color(1.0, 0.48, 0.48)))
+	_lbl_pill_morale = Label.new()
+	_lbl_pill_morale.add_theme_font_size_override("font_size", 13)
+	_lbl_pill_morale.add_theme_color_override("font_color", Color(1.0, 0.84, 0.84))
+	_lbl_pill_morale.text = "80"
+	_lbl_pill_morale.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	pill_row.add_child(_lbl_pill_morale)
+
+	_pill_gps_box = HBoxContainer.new()
+	_pill_gps_box.add_theme_constant_override("separation", 4)
+	_pill_gps_box.visible = false
+	_pill_gps_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	pill_row.add_child(_pill_gps_box)
+
+	var gps_dot := Label.new()
+	gps_dot.text = "·"
+	gps_dot.add_theme_font_size_override("font_size", 13)
+	gps_dot.add_theme_color_override("font_color", Color(1.0, 0.88, 0.40))
+	_pill_gps_box.add_child(gps_dot)
+
+	_ico_pill_gps = UIIcons.make_icon_rect("gps", 14, Color(1.0, 0.86, 0.34))
+	_pill_gps_box.add_child(_ico_pill_gps)
+
+	_lbl_pill_gps = Label.new()
+	_lbl_pill_gps.add_theme_font_size_override("font_size", 13)
+	_lbl_pill_gps.add_theme_color_override("font_color", Color(1.0, 0.92, 0.56))
+	_lbl_pill_gps.text = "0m"
+	_pill_gps_box.add_child(_lbl_pill_gps)
 
 	# Top-Right Compact 4-Button Bar (>= 44x44 pt) + Rotating Circular Minimap below it
 	var tr_vbox := VBoxContainer.new()
@@ -431,19 +508,19 @@ func _build_ui_tree() -> void:
 	btn_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	tr_vbox.add_child(btn_row)
 
-	_btn_tablet = _make_btn("📱 Tablet", Vector2(96, 44), _style_btn_gold, Color(1.0, 0.92, 0.56))
+	_btn_tablet = _make_btn("Tablet", Vector2(96, 44), _style_btn_gold, Color(1.0, 0.92, 0.56), "tablet", Color(1.0, 0.88, 0.42))
 	_btn_tablet.pressed.connect(func() -> void: tablet_requested.emit(1))
 	btn_row.add_child(_btn_tablet)
 
-	_btn_photo = _make_btn("📷", Vector2(46, 44), _style_btn)
+	_btn_photo = _make_btn("", Vector2(46, 44), _style_btn, Color(0.94, 0.98, 1.0), "camera", Color.WHITE)
 	_btn_photo.pressed.connect(open_photo_mode)
 	btn_row.add_child(_btn_photo)
 
-	_btn_view = _make_btn("👁️", Vector2(46, 44), _style_btn)
+	_btn_view = _make_btn("", Vector2(46, 44), _style_btn, Color(0.94, 0.98, 1.0), "eye", Color(0.62, 0.94, 1.0))
 	_btn_view.pressed.connect(func() -> void: camera_toggle_pressed.emit())
 	btn_row.add_child(_btn_view)
 
-	_btn_settings = _make_btn("⚙️", Vector2(46, 44), _style_btn)
+	_btn_settings = _make_btn("", Vector2(46, 44), _style_btn, Color(0.94, 0.98, 1.0), "settings", Color.WHITE)
 	_btn_settings.pressed.connect(func() -> void: tablet_requested.emit(4))
 	btn_row.add_child(_btn_settings)
 
@@ -476,13 +553,13 @@ func _build_ui_tree() -> void:
 	interact_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_explore_layer.add_child(interact_row)
 
-	_btn_chauffeur_board = _make_btn("[G] 🎖️ Ngồi Ghế Phụ", Vector2(174, 48), _style_btn_gold, Color(1.0, 0.95, 0.66))
+	_btn_chauffeur_board = _make_btn("[G] Ngồi Ghế Phụ", Vector2(174, 48), _style_btn_gold, Color(1.0, 0.95, 0.66), "hq", Color(1.0, 0.90, 0.46))
 	_btn_chauffeur_board.name = "BtnChauffeurBoard"
 	_btn_chauffeur_board.visible = false
 	_btn_chauffeur_board.pressed.connect(func() -> void: chauffeur_board_pressed.emit())
 	interact_row.add_child(_btn_chauffeur_board)
 
-	_btn_interact = _make_btn("[E] Tương tác", Vector2(174, 48), _style_interact, Color(0.95, 1.0, 0.96))
+	_btn_interact = _make_btn("[E] Tương tác", Vector2(174, 48), _style_interact, Color(0.95, 1.0, 0.96), "door", Color(0.75, 1.0, 0.86))
 	_btn_interact.name = "BtnInteract"
 	_btn_interact.visible = false
 	_btn_interact.pressed.connect(func() -> void: interact_pressed.emit())
@@ -503,17 +580,17 @@ func _build_ui_tree() -> void:
 	br_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_explore_layer.add_child(br_row)
 
-	_btn_call_jeep = _make_btn("📞 Gọi Xe", Vector2(108, 48), _style_btn_gold, Color(1.0, 0.94, 0.62))
+	_btn_call_jeep = _make_btn("Gọi Xe", Vector2(108, 48), _style_btn_gold, Color(1.0, 0.94, 0.62), "phone", Color(1.0, 0.88, 0.42))
 	_btn_call_jeep.name = "BtnCallJeep"
 	_btn_call_jeep.visible = false
 	_btn_call_jeep.pressed.connect(func() -> void: call_jeep_pressed.emit())
 	br_row.add_child(_btn_call_jeep)
 
-	_btn_salute = _make_btn("🫡", Vector2(48, 48), _style_btn_gold, Color(1.0, 0.92, 0.56))
+	_btn_salute = _make_btn("", Vector2(48, 48), _style_btn_gold, Color(1.0, 0.92, 0.56), "hq", Color(1.0, 0.88, 0.42))
 	_btn_salute.pressed.connect(func() -> void: salute_pressed.emit())
 	br_row.add_child(_btn_salute)
 
-	_btn_jump = _make_btn("⬆️", Vector2(54, 54), _style_btn)
+	_btn_jump = _make_btn("", Vector2(54, 54), _style_btn, Color(0.94, 0.98, 1.0), "arrow_up", Color.WHITE)
 	_btn_jump.button_down.connect(func() -> void: jump_pressed.emit())
 	br_row.add_child(_btn_jump)
 
@@ -552,13 +629,25 @@ func _build_ui_tree() -> void:
 	_subtitle_panel.add_theme_stylebox_override("panel", _style_pill)
 	_toast_safe_root.add_child(_subtitle_panel)
 
+	var sub_row := HBoxContainer.new()
+	sub_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	sub_row.add_theme_constant_override("separation", 8)
+	sub_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_subtitle_panel.add_child(sub_row)
+
+	_ico_subtitle = UIIcons.make_icon_rect("radio", 18, Color(1.0, 0.88, 0.42))
+	_ico_subtitle.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	sub_row.add_child(_ico_subtitle)
+
 	_lbl_subtitle = Label.new()
-	_lbl_subtitle.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_lbl_subtitle.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_lbl_subtitle.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 	_lbl_subtitle.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	_lbl_subtitle.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_lbl_subtitle.add_theme_font_size_override("font_size", 13)
 	_lbl_subtitle.add_theme_color_override("font_color", Color(1.0, 0.96, 0.84))
-	_subtitle_panel.add_child(_lbl_subtitle)
+	_lbl_subtitle.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	sub_row.add_child(_lbl_subtitle)
 
 	_build_sit_chill_overlay()
 	_build_chauffeur_overlay()
@@ -593,6 +682,8 @@ func _build_sit_chill_overlay() -> void:
 	row.add_theme_constant_override("separation", 10)
 	_sit_chill_panel.add_child(row)
 
+	row.add_child(UIIcons.make_icon_rect("sit", 17, Color(0.45, 0.92, 1.0)))
+
 	_lbl_sit_status = Label.new()
 	_lbl_sit_status.name = "LblSitChillStatus"
 	_lbl_sit_status.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -603,12 +694,12 @@ func _build_sit_chill_overlay() -> void:
 	_lbl_sit_status.text = _sit_status_base
 	row.add_child(_lbl_sit_status)
 
-	_btn_sit_photo = _make_btn("📸", Vector2(48, 44), _style_btn)
+	_btn_sit_photo = _make_btn("", Vector2(48, 44), _style_btn, Color(0.94, 0.98, 1.0), "photo", Color.WHITE)
 	_btn_sit_photo.name = "BtnSitChillPhoto"
 	_btn_sit_photo.pressed.connect(func() -> void: sit_chill_photo_pressed.emit())
 	row.add_child(_btn_sit_photo)
 
-	_btn_sit_stand = _make_btn("Đứng Dậy (E / Space)", Vector2(168, 44), _style_btn_gold, Color(1.0, 0.94, 0.62))
+	_btn_sit_stand = _make_btn("Đứng Dậy (E / Space)", Vector2(174, 44), _style_btn_gold, Color(1.0, 0.94, 0.62), "walk", Color(1.0, 0.90, 0.45))
 	_btn_sit_stand.name = "BtnSitChillStand"
 	_btn_sit_stand.pressed.connect(func() -> void: sit_chill_stand_pressed.emit())
 	row.add_child(_btn_sit_stand)
@@ -637,21 +728,28 @@ func _build_chauffeur_overlay() -> void:
 	_chauffeur_top_pill.offset_bottom = 44.0
 	_chauffeur_layer.add_child(_chauffeur_top_pill)
 
+	var ch_hb := HBoxContainer.new()
+	ch_hb.add_theme_constant_override("separation", 7)
+	ch_hb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_chauffeur_top_pill.add_child(ch_hb)
+	ch_hb.add_child(UIIcons.make_icon_rect("jeep", 17, Color(0.76, 0.96, 0.42)))
+
 	_lbl_chauffeur_status = Label.new()
 	_lbl_chauffeur_status.name = "LblChauffeurStatus"
+	_lbl_chauffeur_status.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_lbl_chauffeur_status.clip_text = true
 	_lbl_chauffeur_status.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	_lbl_chauffeur_status.add_theme_font_size_override("font_size", 13)
 	_lbl_chauffeur_status.add_theme_color_override("font_color", Color(0.95, 0.98, 1.0))
-	_lbl_chauffeur_status.text = "🚙 Ghế Phụ UAZ-469 · Công vụ Hùng chờ lệnh điểm đến"
-	_chauffeur_top_pill.add_child(_lbl_chauffeur_status)
+	_lbl_chauffeur_status.text = "Ghế Phụ UAZ-469 · Công vụ Hùng chờ lệnh điểm đến"
+	ch_hb.add_child(_lbl_chauffeur_status)
 
 	# Top-Right Compact Controls (Camera View, GPS Map, Exit Vehicle)
 	_chauffeur_top_right = HBoxContainer.new()
 	_chauffeur_top_right.name = "ChauffeurTopRight"
 	_chauffeur_top_right.anchor_left = 1.0
 	_chauffeur_top_right.anchor_right = 1.0
-	_chauffeur_top_right.offset_left = -296.0
+	_chauffeur_top_right.offset_left = -310.0
 	_chauffeur_top_right.offset_top = 0.0
 	_chauffeur_top_right.offset_right = 0.0
 	_chauffeur_top_right.offset_bottom = 46.0
@@ -660,17 +758,17 @@ func _build_chauffeur_overlay() -> void:
 	_chauffeur_top_right.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_chauffeur_layer.add_child(_chauffeur_top_right)
 
-	_btn_chauf_cam = _make_btn("🎥 Góc Nhìn", Vector2(96, 44), _style_btn)
+	_btn_chauf_cam = _make_btn("Góc Nhìn", Vector2(100, 44), _style_btn, Color(0.94, 0.98, 1.0), "eye", Color.WHITE)
 	_btn_chauf_cam.name = "BtnChauffeurCam"
 	_btn_chauf_cam.pressed.connect(func() -> void: chauffeur_camera_toggle_pressed.emit())
 	_chauffeur_top_right.add_child(_btn_chauf_cam)
 
-	_btn_chauf_map = _make_btn("🗺️ GPS", Vector2(72, 44), _style_btn)
+	_btn_chauf_map = _make_btn("GPS", Vector2(74, 44), _style_btn, Color(0.94, 0.98, 1.0), "map", Color(0.45, 0.92, 1.0))
 	_btn_chauf_map.name = "BtnChauffeurMap"
 	_btn_chauf_map.pressed.connect(func() -> void: tablet_requested.emit(0))
 	_chauffeur_top_right.add_child(_btn_chauf_map)
 
-	_btn_chauf_exit = _make_btn("Xuống Xe", Vector2(92, 44), _style_btn_exit, Color(1.0, 0.94, 0.92))
+	_btn_chauf_exit = _make_btn("Xuống Xe", Vector2(100, 44), _style_btn_exit, Color(1.0, 0.94, 0.92), "exit", Color(1.0, 0.80, 0.76))
 	_btn_chauf_exit.name = "BtnChauffeurExit"
 	_btn_chauf_exit.pressed.connect(func() -> void: chauffeur_exit_pressed.emit())
 	_chauffeur_top_right.add_child(_btn_chauf_exit)
@@ -695,17 +793,17 @@ func _build_chauffeur_overlay() -> void:
 	_chauffeur_dest_bar.add_child(dest_row)
 
 	_chauffeur_dest_btns.clear()
-	var short_labels: PackedStringArray = [
-		"🏡 Nhà Riêng",
-		"🎖️ Đài CH",
-		"✈️ Sân Bay",
-		"🏥 Thị Trấn",
-		"⚓ Cầu Cảng",
-		"🐟 Âu Tàu",
+	var dest_defs := [
+		["Nhà Riêng", "home"],
+		["Đài CH", "hq"],
+		["Sân Bay", "plane"],
+		["Thị Trấn", "clinic"],
+		["Cầu Cảng", "anchor"],
+		["Âu Tàu", "fish"],
 	]
-	for i in range(short_labels.size()):
+	for i in range(dest_defs.size()):
 		var idx := i
-		var b := _make_btn(short_labels[i], Vector2(84, 44), _style_btn, Color(0.95, 0.99, 1.0))
+		var b := _make_btn(str(dest_defs[i][0]), Vector2(84, 44), _style_btn, Color(0.95, 0.99, 1.0), str(dest_defs[i][1]), Color(0.75, 0.95, 1.0))
 		b.name = "BtnChauffeurDest_%d" % i
 		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		b.add_theme_font_size_override("font_size", 12)
@@ -725,19 +823,27 @@ func _build_camera_photo_overlay() -> void:
 	var wonder_pill := PanelContainer.new()
 	wonder_pill.anchor_left = 0.5
 	wonder_pill.anchor_right = 0.5
-	wonder_pill.offset_left = -240.0
+	wonder_pill.offset_left = -255.0
 	wonder_pill.offset_top = 8.0
-	wonder_pill.offset_right = 240.0
+	wonder_pill.offset_right = 255.0
 	wonder_pill.offset_bottom = 48.0
 	wonder_pill.add_theme_stylebox_override("panel", _style_pill)
 	_photo_overlay.add_child(wonder_pill)
+
+	var wp_row := HBoxContainer.new()
+	wp_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	wp_row.add_theme_constant_override("separation", 7)
+	wonder_pill.add_child(wp_row)
+
+	_ico_photo_wonder = UIIcons.make_icon_rect("camera", 17, Color(1.0, 0.92, 0.44))
+	wp_row.add_child(_ico_photo_wonder)
 
 	_lbl_photo_wonder = Label.new()
 	_lbl_photo_wonder.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_lbl_photo_wonder.add_theme_font_size_override("font_size", 14)
 	_lbl_photo_wonder.add_theme_color_override("font_color", Color(1.0, 0.92, 0.44))
-	_lbl_photo_wonder.text = "📷 CHẾ ĐỘ MÁY ẢNH · Ngắm cảnh Trường Sa & 7 Kỳ Quan"
-	wonder_pill.add_child(_lbl_photo_wonder)
+	_lbl_photo_wonder.text = "CHẾ ĐỘ MÁY ẢNH · Ngắm cảnh Trường Sa & 7 Kỳ Quan"
+	wp_row.add_child(_lbl_photo_wonder)
 
 	var bar := HBoxContainer.new()
 	bar.anchor_left = 0.5
@@ -752,11 +858,11 @@ func _build_camera_photo_overlay() -> void:
 	bar.add_theme_constant_override("separation", 14)
 	_photo_overlay.add_child(bar)
 
-	_btn_shutter = _make_btn("📸 CHỤP ẢNH", Vector2(165, 52), _style_btn_gold, Color(1.0, 0.95, 0.62))
+	_btn_shutter = _make_btn("CHỤP ẢNH", Vector2(165, 52), _style_btn_gold, Color(1.0, 0.95, 0.62), "photo", Color(1.0, 0.92, 0.45))
 	_btn_shutter.pressed.connect(func() -> void: photo_capture_requested.emit())
 	bar.add_child(_btn_shutter)
 
-	_btn_photo_close = _make_btn("✕ Đóng", Vector2(110, 52), _style_btn)
+	_btn_photo_close = _make_btn("Đóng", Vector2(110, 52), _style_btn, Color(0.94, 0.98, 1.0), "close", Color.WHITE)
 	_btn_photo_close.pressed.connect(close_photo_mode)
 	bar.add_child(_btn_photo_close)
 
@@ -803,7 +909,7 @@ func _build_interior_modals() -> void:
 	_lbl_modal_title.add_theme_color_override("font_color", Color(0.98, 0.86, 0.36))
 	hdr.add_child(_lbl_modal_title)
 
-	_btn_modal_close = _make_btn("✕ Đóng", Vector2(88, 44), _style_btn)
+	_btn_modal_close = _make_btn("Đóng", Vector2(92, 44), _style_btn, Color(0.94, 0.98, 1.0), "close", Color.WHITE)
 	_btn_modal_close.pressed.connect(close_modal)
 	hdr.add_child(_btn_modal_close)
 
@@ -866,7 +972,7 @@ func _build_npc_dialogue_panel() -> void:
 	_lbl_dlg_role.add_theme_color_override("font_color", Color(0.62, 0.88, 0.98))
 	hdr.add_child(_lbl_dlg_role)
 
-	_btn_dlg_close = _make_btn("✕ Đóng", Vector2(82, 36), _style_btn)
+	_btn_dlg_close = _make_btn("Đóng", Vector2(86, 36), _style_btn, Color(0.94, 0.98, 1.0), "close", Color.WHITE)
 	_btn_dlg_close.pressed.connect(close_npc_dialogue)
 	hdr.add_child(_btn_dlg_close)
 
@@ -881,12 +987,12 @@ func _build_npc_dialogue_panel() -> void:
 	btn_row.add_theme_constant_override("separation", 10)
 	vb.add_child(btn_row)
 
-	_btn_dlg_encourage = _make_btn("💬 Thăm hỏi / Động viên (+Uy tín)", Vector2(0, 44), _style_modal_btn_hi, Color(0.94, 1.0, 0.95))
+	_btn_dlg_encourage = _make_btn("Thăm hỏi / Động viên (+Uy tín)", Vector2(0, 44), _style_modal_btn_hi, Color(0.94, 1.0, 0.95), "chat", Color(0.70, 1.0, 0.84))
 	_btn_dlg_encourage.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_btn_dlg_encourage.pressed.connect(_on_dlg_encourage_pressed)
 	btn_row.add_child(_btn_dlg_encourage)
 
-	_btn_dlg_report = _make_btn("📋 Nghe báo cáo khu vực", Vector2(0, 44), _style_modal_btn, Color(0.92, 0.97, 1.0))
+	_btn_dlg_report = _make_btn("Nghe báo cáo khu vực", Vector2(0, 44), _style_modal_btn, Color(0.92, 0.97, 1.0), "clipboard", Color(0.56, 0.92, 1.0))
 	_btn_dlg_report.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_btn_dlg_report.pressed.connect(_on_dlg_report_pressed)
 	btn_row.add_child(_btn_dlg_report)
@@ -903,7 +1009,7 @@ func open_npc_dialogue(data: Dictionary) -> void:
 	_lbl_dlg_role.text = "·  " + str(data.get("role", "Quân dân Đảo"))
 	_lbl_dlg_speech.text = "\"%s\"" % str(data.get("speech", ""))
 	var can_boost := bool(data.get("can_boost", true))
-	_btn_dlg_encourage.text = "💬 Thăm hỏi / Động viên (+Uy tín)" if can_boost else "💬 Thăm hỏi / Động viên"
+	_btn_dlg_encourage.text = "Thăm hỏi / Động viên (+Uy tín)" if can_boost else "Thăm hỏi / Động viên"
 	_dialogue_panel.visible = true
 	GameState.modal_open = true
 	if _btn_interact != null:
@@ -934,15 +1040,15 @@ func _on_dlg_encourage_pressed() -> void:
 	if _active_dialogue_npc != null and is_instance_valid(_active_dialogue_npc) and _active_dialogue_npc.has_method("respond_encourage"):
 		var res: Dictionary = _active_dialogue_npc.call("respond_encourage")
 		_lbl_dlg_speech.text = "\"%s\"" % str(res.get("reply", ""))
-		_btn_dlg_encourage.text = "💬 Thăm hỏi / Động viên"
+		_btn_dlg_encourage.text = "Thăm hỏi / Động viên"
 		var tmsg := str(res.get("toast", ""))
 		if not tmsg.is_empty():
-			show_toast(tmsg, 4.2)
+			show_toast(tmsg, 4.2, "heart")
 		_refresh_pill_text()
 	else:
 		GameState.add_morale(1.0)
 		_lbl_dlg_speech.text = "\"Cảm ơn Thủ Trưởng đã quan tâm động viên! Quân dân Trường Sa luôn vững tin!\""
-		show_toast("❤️ +1 Tinh thần quân dân Trường Sa!", 3.6)
+		show_toast("[DÂN VẬN] +1 Tinh thần quân dân Trường Sa!", 3.6, "heart")
 
 
 func _on_dlg_report_pressed() -> void:
@@ -953,7 +1059,7 @@ func _on_dlg_report_pressed() -> void:
 		_lbl_dlg_speech.text = "\"Báo cáo Thủ Trưởng: Khu vực đảm bảo an toàn 100%, mọi hoạt động trực sẵn sàng chiến đấu bình thường!\""
 
 
-func _make_btn(lbl: String, min_sz: Vector2, style: StyleBox, col: Color = Color(0.94, 0.98, 1.0)) -> Button:
+func _make_btn(lbl: String, min_sz: Vector2, style: StyleBox, col: Color = Color(0.94, 0.98, 1.0), icon_id: String = "", icon_tint: Color = Color.WHITE) -> Button:
 	var b := Button.new()
 	b.focus_mode = Control.FOCUS_NONE
 	b.text = lbl
@@ -963,6 +1069,8 @@ func _make_btn(lbl: String, min_sz: Vector2, style: StyleBox, col: Color = Color
 	b.add_theme_stylebox_override("normal", style)
 	b.add_theme_stylebox_override("hover", style)
 	b.add_theme_stylebox_override("pressed", _style_btn_pressed)
+	if not icon_id.is_empty():
+		UIIcons.apply_button_icon(b, icon_id, 18 if not lbl.is_empty() else 20, icon_tint)
 	b.pressed.connect(func() -> void:
 		if AudioManager != null and AudioManager.has_method("play_ui_click"):
 			AudioManager.call("play_ui_click")
@@ -1072,7 +1180,7 @@ func set_hud_hidden_for_capture(hidden_for_shot: bool) -> void:
 func set_camera_mode_label(is_tpp: bool) -> void:
 	_player_is_tpp = is_tpp
 	if _btn_view != null:
-		_btn_view.text = "👁️" if is_tpp else "👁"
+		UIIcons.apply_button_icon(_btn_view, "eye", 20, Color(1.0, 0.88, 0.42) if is_tpp else Color(0.62, 0.94, 1.0))
 
 
 func set_interact_prompt(prompt_text: String, show_button: bool) -> void:
@@ -1081,6 +1189,7 @@ func set_interact_prompt(prompt_text: String, show_button: bool) -> void:
 	_btn_interact.visible = show_button and not prompt_text.is_empty()
 	if _btn_interact.visible:
 		_btn_interact.text = prompt_text
+		UIIcons.apply_button_icon(_btn_interact, UIIcons.infer_icon_from_text(prompt_text), 18, Color(0.75, 1.0, 0.86))
 	_sync_subtitle_bar_layout()
 
 
@@ -1098,18 +1207,19 @@ func set_call_jeep_visible(show_button: bool, is_calling: bool = false) -> void:
 		return
 	_btn_call_jeep.visible = show_button
 	if show_button:
-		_btn_call_jeep.text = "🚙 Đang Tới..." if is_calling else "📞 Gọi Xe"
+		_btn_call_jeep.text = "Đang Tới..." if is_calling else "Gọi Xe"
+		UIIcons.apply_button_icon(_btn_call_jeep, "jeep" if is_calling else "phone", 18, Color(1.0, 0.88, 0.42))
 
 
 func set_sit_chill_status(status_text: String) -> void:
-	_sit_status_base = status_text if not status_text.is_empty() else "🌊 Đang ngồi hóng gió ngắm biển Trường Sa · Hồi Thể Lực..."
+	_sit_status_base = status_text if not status_text.is_empty() else "Đang ngồi hóng gió ngắm biển Trường Sa · Hồi Thể Lực..."
 	_refresh_sit_chill_label()
 
 
 func _refresh_sit_chill_label() -> void:
 	if _lbl_sit_status == null:
 		return
-	_lbl_sit_status.text = "%s  ⚡%d%%" % [_sit_status_base, int(round(GameState.stamina))]
+	_lbl_sit_status.text = "%s  ·  Thể lực %d%%" % [_sit_status_base, int(round(GameState.stamina))]
 
 
 func set_chauffeur_status(status_text: String, active_dest_idx: int = -1) -> void:
@@ -1151,10 +1261,20 @@ func _sync_subtitle_bar_layout() -> void:
 		_subtitle_panel.offset_bottom = -68.0
 
 
-func show_toast(msg: String, duration: float = 4.4) -> void:
+func show_toast(msg: String, duration: float = 4.4, icon_id: String = "") -> void:
 	if _minigame_hidden or _subtitle_panel == null or _lbl_subtitle == null or msg.is_empty():
 		return
 	_lbl_subtitle.text = msg
+	if _ico_subtitle != null and UIIcons != null:
+		var use_id := icon_id if not icon_id.is_empty() else UIIcons.infer_icon_from_text(msg)
+		var ico_tint := Color(1.0, 0.88, 0.42)
+		if use_id == "warning" or use_id == "sos":
+			ico_tint = Color(1.0, 0.46, 0.36)
+		elif use_id == "check":
+			ico_tint = Color(0.42, 0.98, 0.66)
+		elif use_id in ["submarine", "csb", "ship", "radar", "sonar", "uav", "rain", "storm"]:
+			ico_tint = Color(0.45, 0.92, 1.0)
+		_ico_subtitle.texture = UIIcons.get_icon(use_id, ico_tint)
 	_subtitle_time_left = maxf(duration, 1.8)
 	_subtitle_panel.modulate.a = 1.0
 	_subtitle_panel.visible = true
@@ -1218,11 +1338,11 @@ func open_modal(modal_id: String, context: Dictionary = {}) -> void:
 	match modal_id:
 		"sleep_picker":
 			_lbl_modal_title.text = "NGHỈ NGƠI · CHỌN GIỜ THỨC DẬY"
-			_lbl_modal_subtitle.text = "Giờ đảo: %s  |  ⚡ %d%%  ·  Nghỉ ngơi hồi phục 100%% Thể lực." % [GameState.get_time_string(), int(round(GameState.stamina))]
+			_lbl_modal_subtitle.text = "Giờ đảo: %s  |  Thể lực %d%%  ·  Nghỉ ngơi hồi phục 100%% Thể lực." % [GameState.get_time_string(), int(round(GameState.stamina))]
 			for ch in SLEEP_CHOICES:
 				var hr: float = float(ch["hour"])
 				var tmsg: String = str(ch["toast"])
-				var b := _make_btn(str(ch["label"]), Vector2(0, 46), _style_modal_btn)
+				var b := _make_btn(str(ch["label"]), Vector2(0, 46), _style_modal_btn, Color(0.94, 0.98, 1.0), "clock", Color(0.55, 0.92, 1.0))
 				b.alignment = HORIZONTAL_ALIGNMENT_LEFT
 				b.pressed.connect(func() -> void:
 					GameState.set_time_hours(hr)
@@ -1230,23 +1350,22 @@ func open_modal(modal_id: String, context: Dictionary = {}) -> void:
 					if SaveManager != null:
 						SaveManager.auto_save("sleep")
 					close_modal()
-					show_toast(tmsg + " (💾 Đã tự động lưu!)")
+					show_toast(tmsg + " (Đã tự động lưu!)", 4.4, "save")
 				)
 				_modal_body_vbox.add_child(b)
 		"outfit_picker":
 			_lbl_modal_title.text = "TỦ 4 TRANG PHỤC THỦ TRƯỞNG"
-			_lbl_modal_subtitle.text = "Đang mặc: %s  ·  Chạm 👁️ để chuyển góc nhìn TPP ngắm quân phục." % GameState.get_outfit_name()
+			_lbl_modal_subtitle.text = "Đang mặc: %s  ·  Chạm nút Góc Nhìn (góc phải) để chuyển TPP ngắm quân phục." % GameState.get_outfit_name()
 			for i in range(GameState.OUTFIT_NAMES.size()):
 				var is_cur := (i == GameState.current_outfit)
-				var prefix := "✓  " if is_cur else "     "
 				var desc := OUTFIT_DESCRIPTIONS[i] if i < OUTFIT_DESCRIPTIONS.size() else ""
 				var idx := i
-				var b := _make_btn("%s%s — %s" % [prefix, GameState.OUTFIT_NAMES[i], desc], Vector2(0, 48), _style_modal_btn_hi if is_cur else _style_modal_btn)
+				var b := _make_btn("%s — %s" % [GameState.OUTFIT_NAMES[i], desc], Vector2(0, 48), _style_modal_btn_hi if is_cur else _style_modal_btn, Color(0.94, 0.98, 1.0), "check" if is_cur else "wardrobe", Color(0.45, 0.98, 0.68) if is_cur else Color(0.68, 0.88, 1.0))
 				b.alignment = HORIZONTAL_ALIGNMENT_LEFT
 				b.pressed.connect(func() -> void:
 					var nm := GameState.set_outfit(idx)
 					close_modal()
-					show_toast("Đã thay trang phục: %s!" % nm)
+					show_toast("Đã thay trang phục: %s!" % nm, 4.0, "wardrobe")
 				)
 				_modal_body_vbox.add_child(b)
 		"trophy_diary":
@@ -1261,10 +1380,8 @@ func open_modal(modal_id: String, context: Dictionary = {}) -> void:
 					card.add_theme_stylebox_override("panel", _style_modal_btn_hi if unlocked else _style_modal_btn)
 					var cv := VBoxContainer.new()
 					card.add_child(cv)
-					var h := Label.new()
-					h.text = ("📖 " + str(d_item["title"])) if unlocked else ("🔒 " + str(d_item["title"]))
-					h.add_theme_font_size_override("font_size", 13)
-					h.add_theme_color_override("font_color", Color(0.98, 0.86, 0.38) if unlocked else Color(0.58, 0.68, 0.78))
+					var h_col := Color(0.98, 0.86, 0.38) if unlocked else Color(0.58, 0.68, 0.78)
+					var h := UIIcons.make_icon_label("book" if unlocked else "lock", str(d_item["title"]), 13, h_col, h_col, 15)
 					cv.add_child(h)
 					if unlocked:
 						var d := Label.new()
@@ -1296,7 +1413,7 @@ func open_modal(modal_id: String, context: Dictionary = {}) -> void:
 			var snap := IslandCommandManager.get_fleet_snapshot()
 			_lbl_modal_title.text = "RADAR TẦM XA 360° · QUẦN ĐẢO TRƯỜNG SA"
 			_lbl_modal_subtitle.text = "Giờ đảo: %s · %s · Kilo 636 HQ-182: %s" % [GameState.get_time_string(), GameState.get_weather_label_vi(), snap.get("ssn189_status", "")]
-			var b := _make_btn("📡 Phát xung Quét Radar Tầm Xa (+45s)", Vector2(0, 48), _style_modal_btn_hi)
+			var b := _make_btn("Phát xung Quét Radar Tầm Xa (+45s)", Vector2(0, 48), _style_modal_btn_hi, Color(0.94, 1.0, 0.96), "radar", Color(0.45, 0.98, 0.78))
 			b.pressed.connect(func() -> void:
 				close_modal()
 				commander_order_pressed.emit("cmd_radar_scan")
@@ -1358,28 +1475,50 @@ func _update_photo_wonder_label() -> void:
 	var pos := cam.global_position if cam != null else (_player_ref.global_position if _player_ref != null else Vector3.ZERO)
 	var w := GameState.detect_nearby_wonder(pos)
 	if not w.is_empty():
-		_lbl_photo_wonder.text = "✨ PHÁT HIỆN KỲ QUAN: %s · Chạm 📸 Chụp Ảnh!" % str(w["title"])
+		_lbl_photo_wonder.text = "PHÁT HIỆN KỲ QUAN: %s · Chạm Chụp Ảnh!" % str(w["title"])
+		if _ico_photo_wonder != null:
+			_ico_photo_wonder.texture = UIIcons.get_icon("star", Color(1.0, 0.90, 0.36))
 	else:
-		_lbl_photo_wonder.text = "📷 MÁY ẢNH THỦ TRƯỞNG · Kỳ Quan: %d/7 · Chụp lưu Album" % GameState.discovered_wonders.size()
+		_lbl_photo_wonder.text = "MÁY ẢNH THỦ TRƯỞNG · Kỳ Quan: %d/7 · Chụp lưu Album" % GameState.discovered_wonders.size()
+		if _ico_photo_wonder != null:
+			_ico_photo_wonder.texture = UIIcons.get_icon("camera", Color(1.0, 0.92, 0.44))
 
 
 func _refresh_pill_text() -> void:
 	if _lbl_pill == null:
 		return
 	var loc := _get_short_location_vi()
-	var gps_suffix := ""
-	if GameState.gps_active and _player_ref != null and is_instance_valid(_player_ref):
-		var dist := int(round(_player_ref.global_position.distance_to(GameState.gps_target)))
-		gps_suffix = " • %s %dm" % [GameState.gps_icon, dist]
-	_lbl_pill.text = "%s %s • %s • ⚡%d%% ⭐%d ❤️%d%s" % [
-		GameState.get_time_string(),
-		GameState.get_weather_emoji(),
-		loc,
-		int(round(GameState.stamina)),
-		int(round(GameState.prestige)),
-		int(round(GameState.morale)),
-		gps_suffix,
-	]
+	if _lbl_pill_time != null:
+		_lbl_pill_time.text = GameState.get_time_string()
+	var w_id := GameState.get_weather_icon_id()
+	if _ico_pill_weather != null and w_id != _last_pill_weather_id:
+		_last_pill_weather_id = w_id
+		var w_col := Color(1.0, 0.88, 0.42)
+		if w_id == "moon":
+			w_col = Color(0.76, 0.88, 1.0)
+		elif w_id == "rain":
+			w_col = Color(0.48, 0.86, 1.0)
+		elif w_id == "storm":
+			w_col = Color(1.0, 0.62, 0.34)
+		_ico_pill_weather.texture = UIIcons.get_icon(w_id, w_col)
+	_lbl_pill.text = "· %s ·" % loc
+	if _lbl_pill_stam != null:
+		_lbl_pill_stam.text = "%d%%" % int(round(GameState.stamina))
+	if _lbl_pill_prest != null:
+		_lbl_pill_prest.text = "%d" % int(round(GameState.prestige))
+	if _lbl_pill_morale != null:
+		_lbl_pill_morale.text = "%d" % int(round(GameState.morale))
+	if _pill_gps_box != null:
+		var show_gps := GameState.gps_active and _player_ref != null and is_instance_valid(_player_ref)
+		_pill_gps_box.visible = show_gps
+		if show_gps:
+			var dist := int(round(_player_ref.global_position.distance_to(GameState.gps_target)))
+			if _lbl_pill_gps != null:
+				_lbl_pill_gps.text = "%dm" % dist
+			var g_id := UIIcons.resolve_icon_id(GameState.gps_icon)
+			if _ico_pill_gps != null and g_id != _last_pill_gps_id:
+				_last_pill_gps_id = g_id
+				_ico_pill_gps.texture = UIIcons.get_icon(g_id, Color(1.0, 0.86, 0.34))
 
 
 func _get_short_location_vi() -> String:

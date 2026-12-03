@@ -7,7 +7,7 @@ class_name SubmarineHUD
 ## - Throttle Ladder (Cần ga), Rudder gauge (Bánh lái), Depth Preset & Step Controls (Độ sâu 0..360m)
 ## - Live Active Sonar PPI (128x128) detecting Island, DK1, HQ-561, CSB 8002, Blue Whale Song & Abyss Wreck!
 ## - Tactical Weapons & Sensors: Sonar Ping, Periscope, Klub-S, Torpedo, Deep-Sea Floodlight
-## - Prominent `🏝️ Giao Thuyền Phó` button handing control to AI XO on patrol + `🗺️ Hải Đồ`!
+## - Prominent `Giao Thuyền Phó` button handing control to AI XO on patrol + `Hải Đồ`!
 
 signal submarine_action_pressed(action_id: String)
 signal throttle_selected(throttle_norm: float)
@@ -143,32 +143,38 @@ func _build_ui() -> void:
 	top_p.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_safe_root.add_child(top_p)
 
+	var top_hb := HBoxContainer.new()
+	top_hb.add_theme_constant_override("separation", 7)
+	top_hb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	top_p.add_child(top_hb)
+	top_hb.add_child(UIIcons.make_icon_rect("submarine", 18, Color(0.45, 0.98, 0.88)))
+
 	_lbl_bridge = Label.new()
 	_lbl_bridge.add_theme_font_size_override("font_size", 13)
 	_lbl_bridge.add_theme_color_override("font_color", Color(0.54, 0.98, 0.88))
 	_lbl_bridge.text = "Tàu Ngầm Kilo 636 · HQ-182 Hà Nội · 0.0 kt · Sâu 0m · HDG 270° · Diesel-Điện 18%"
-	top_p.add_child(_lbl_bridge)
+	top_hb.add_child(_lbl_bridge)
 
-	# 2. Top-Right: `🏝️ Giao Thuyền Phó`, `🗺️ Hải Đồ`, `Xuống [E]`
+	# 2. Top-Right: `Giao Thuyền Phó`, `Hải Đồ`, `Rời Cầu`
 	var tr := HBoxContainer.new()
 	tr.anchor_left = 1.0
 	tr.anchor_right = 1.0
-	tr.offset_left = -380.0
+	tr.offset_left = -410.0
 	tr.offset_bottom = 48.0
 	tr.alignment = BoxContainer.ALIGNMENT_END
 	tr.add_theme_constant_override("separation", 6)
 	tr.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_safe_root.add_child(tr)
 
-	var b_xo := _make_btn("🏝️ Giao Thuyền Phó", Vector2(152, 44), _style_gold, Color(1.0, 0.94, 0.58))
+	var b_xo := _make_btn("Giao Thuyền Phó", Vector2(158, 44), _style_gold, Color(1.0, 0.94, 0.58), "island", Color(1.0, 0.88, 0.42))
 	b_xo.pressed.connect(func() -> void: handover_to_xo_pressed.emit())
 	tr.add_child(b_xo)
 
-	var b_chart := _make_btn("🗺️ Hải Đồ", Vector2(96, 44), _style_btn)
+	var b_chart := _make_btn("Hải Đồ", Vector2(96, 44), _style_btn, Color(0.92, 0.99, 0.98), "map", Color(0.42, 0.94, 1.0))
 	b_chart.pressed.connect(func() -> void: open_nautical_chart_pressed.emit())
 	tr.add_child(b_chart)
 
-	var b_exit := _make_btn("Rời Cầu", Vector2(82, 44), _style_danger, Color(1.0, 0.92, 0.90))
+	var b_exit := _make_btn("Rời Cầu", Vector2(92, 44), _style_danger, Color(1.0, 0.92, 0.90), "exit", Color(1.0, 0.80, 0.76))
 	b_exit.pressed.connect(func() -> void: exit_submarine_pressed.emit())
 	tr.add_child(b_exit)
 
@@ -183,9 +189,9 @@ func _build_ui() -> void:
 	left_vb.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_safe_root.add_child(left_vb)
 
-	for th in [["▲▲ Toàn", 1.0], ["▲ Tiến", 0.55], ["■ Dừng", 0.0], ["▼ Lùi", -0.6]]:
+	for th in [["Toàn", 1.0, "arrow_up"], ["Tiến", 0.55, "arrow_up"], ["Dừng", 0.0, "pause"], ["Lùi", -0.6, "arrow_down"]]:
 		var val: float = float(th[1])
-		var bt := _make_btn(str(th[0]), Vector2(96, 44), _style_btn)
+		var bt := _make_btn(str(th[0]), Vector2(96, 44), _style_btn, Color(0.92, 0.99, 0.98), str(th[2]), Color(0.42, 0.94, 0.86))
 		bt.pressed.connect(func() -> void: throttle_selected.emit(val))
 		left_vb.add_child(bt)
 
@@ -215,9 +221,9 @@ func _build_ui() -> void:
 	_sonar_ppi.custom_minimum_size = Vector2(126, 126)
 	right_vb.add_child(_sonar_ppi)
 
-	for dp in [["⬆ Nổi 0m", 0.0], ["⬇ -25m", 25.0], ["⬇ -182m Cổ", 182.0], ["⬇ Lặn +20m", -1.0]]:
+	for dp in [["Nổi 0m", 0.0, "arrow_up"], ["-25m", 25.0, "depth"], ["-182m Cổ", 182.0, "depth"], ["Lặn +20m", -1.0, "arrow_down"]]:
 		var dm: float = float(dp[1])
-		var bd := _make_btn(str(dp[0]), Vector2(124, 44), _style_btn)
+		var bd := _make_btn(str(dp[0]), Vector2(124, 44), _style_btn, Color(0.92, 0.99, 0.98), str(dp[2]), Color(0.42, 0.94, 0.86))
 		if dm >= 0.0:
 			bd.pressed.connect(func() -> void: depth_preset_selected.emit(dm))
 		else:
@@ -230,9 +236,9 @@ func _build_ui() -> void:
 	bot_hb.anchor_top = 1.0
 	bot_hb.anchor_right = 0.5
 	bot_hb.anchor_bottom = 1.0
-	bot_hb.offset_left = -310.0
+	bot_hb.offset_left = -320.0
 	bot_hb.offset_top = -62.0
-	bot_hb.offset_right = 310.0
+	bot_hb.offset_right = 320.0
 	bot_hb.offset_bottom = -10.0
 	bot_hb.alignment = BoxContainer.ALIGNMENT_CENTER
 	bot_hb.add_theme_constant_override("separation", 8)
@@ -240,20 +246,20 @@ func _build_ui() -> void:
 	_safe_root.add_child(bot_hb)
 
 	var tac := [
-		["📡 Sonar", "sonar_ping", _style_btn],
-		["🔭 Tiềm Vọng", "periscope", _style_btn],
-		["🚀 Klub-S", "vls", _style_danger],
-		["💥 Ngư Lôi", "torpedo", _style_danger],
-		["🔦 Đèn Pha", "floodlight", _style_gold],
+		["Sonar", "sonar_ping", _style_btn, "sonar", Color(0.42, 0.96, 0.86)],
+		["Tiềm Vọng", "periscope", _style_btn, "periscope", Color(0.45, 0.92, 1.0)],
+		["Klub-S", "vls", _style_danger, "missile", Color(1.0, 0.78, 0.72)],
+		["Ngư Lôi", "torpedo", _style_danger, "torpedo", Color(1.0, 0.78, 0.72)],
+		["Đèn Pha", "floodlight", _style_gold, "light", Color(1.0, 0.90, 0.45)],
 	]
 	for item in tac:
 		var aid: String = str(item[1])
-		var b := _make_btn(str(item[0]), Vector2(110, 46), item[2])
+		var b := _make_btn(str(item[0]), Vector2(114, 46), item[2], Color(0.92, 0.99, 0.98), str(item[3]), item[4])
 		b.pressed.connect(func() -> void: submarine_action_pressed.emit(aid))
 		bot_hb.add_child(b)
 
 
-func _make_btn(lbl: String, min_sz: Vector2, style: StyleBox, col: Color = Color(0.92, 0.99, 0.98)) -> Button:
+func _make_btn(lbl: String, min_sz: Vector2, style: StyleBox, col: Color = Color(0.92, 0.99, 0.98), icon_id: String = "", icon_tint: Color = Color.WHITE) -> Button:
 	var b := Button.new()
 	b.focus_mode = Control.FOCUS_NONE
 	b.text = lbl
@@ -263,6 +269,8 @@ func _make_btn(lbl: String, min_sz: Vector2, style: StyleBox, col: Color = Color
 	b.add_theme_stylebox_override("normal", style)
 	b.add_theme_stylebox_override("hover", style)
 	b.add_theme_stylebox_override("pressed", _style_pressed)
+	if not icon_id.is_empty():
+		UIIcons.apply_button_icon(b, icon_id, 17, icon_tint)
 	b.pressed.connect(func() -> void:
 		if AudioManager != null and AudioManager.has_method("play_ui_click"):
 			AudioManager.call("play_ui_click")

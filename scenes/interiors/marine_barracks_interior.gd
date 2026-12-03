@@ -265,7 +265,7 @@ func _build_spawn_and_exit() -> void:
 	InteriorVisualUtils.add_box(door, Vector3(0.10, 1.05, -0.10), Vector3(0.05, 0.24, 0.05), m_gold, false, false)
 	InteriorVisualUtils.add_box(door, Vector3(0.10, 1.05,  0.10), Vector3(0.05, 0.24, 0.05), m_gold, false, false)
 
-	_register_interactable("exit_to_island", "[E] 🚪 Ra Ngoài Đảo", Vector3(-8.35, 1.15, 0.0), 2.7)
+	_register_interactable("exit_to_island", "[E] Ra Ngoài Đảo", Vector3(-8.35, 1.15, 0.0), 2.7)
 
 
 func _build_six_double_bunk_beds() -> void:
@@ -420,7 +420,7 @@ func _build_red_locked_rifle_rack() -> void:
 	InteriorVisualUtils.add_box(rack, Vector3(-0.02, 2.16, 0.0), Vector3(0.04, 0.22, 1.72), m_white, false, false)
 	InteriorVisualUtils.add_box(rack, Vector3(-0.03, 2.16, 0.0), Vector3(0.025, 0.08, 1.20), m_gold, false, false)
 
-	_register_interactable("inspect_barracks", "[E] 🎖️ Kiểm Tra Nội Vụ & Giá Súng Khóa Đỏ", Vector3(7.15, 1.15, -2.10), 3.0)
+	_register_interactable("inspect_barracks", "[E] Kiểm Tra Nội Vụ & Giá Súng Khóa Đỏ", Vector3(7.15, 1.15, -2.10), 3.0)
 
 
 func _build_schedule_board_and_duty_desk() -> void:

@@ -701,7 +701,7 @@ func _build_tourist_map_board(world_pos: Vector3, rot_y: float) -> void:
 	# Crisp Wrapped Legend inside the light cream bottom bar (<= 2.76m wide, high-contrast navy on cream!)
 	var legend_lbl := Label3D.new()
 	legend_lbl.name = "TouristMapLegend"
-	legend_lbl.text = "★ BẠN ĐANG Ở ĐÂY: CẢNG ĐẤT LIỀN  ·  ĐƯỜNG BĂNG 09/27  ·  QUẢNG TRƯỜNG  ·  CHÙA  ·  HẢI ĐĂNG  ·  ÂU TÀU"
+	legend_lbl.text = "[VỊ TRÍ] BẠN ĐANG Ở ĐÂY: CẢNG ĐẤT LIỀN  ·  ĐƯỜNG BĂNG 09/27  ·  QUẢNG TRƯỜNG  ·  CHÙA  ·  HẢI ĐĂNG  ·  ÂU TÀU"
 	legend_lbl.position = Vector3(0.0, 0.91, 0.128)
 	legend_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD
 	legend_lbl.width = 1420.0

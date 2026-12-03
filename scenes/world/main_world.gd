@@ -50,15 +50,15 @@ const GUITAR_MINIGAME_SCRIPT := preload("res://scenes/minigames/guitar_minigame.
 @onready var _perf_analog_hud: PerfAnalogHUD = get_node_or_null("PerfAnalogHUD") as PerfAnalogHUD
 
 const OUTDOOR_LIFE_SPOTS: Array[Dictionary] = [
-	{"id": "fishing_naval_pier", "pos": Vector3(48.0, 2.85, 3.0), "rad": 4.2, "prompt": "[E] 🎣 Bắt Đầu Câu Cá"},
-	{"id": "fishing_lock_pier", "pos": Vector3(-192.0, 2.65, -120.5), "rad": 4.2, "prompt": "[E] 🎣 Bắt Đầu Câu Cá"},
-	{"id": "hq561_gift_pickup", "pos": Vector3(-56.0, 2.85, -35.0), "rad": 5.5, "prompt": "[E] 📦 Nhận 4 Kiện Quà & Thư Đất Liền Từ Tàu HQ-561"},
-	{"id": "civic_solar_ro", "pos": Vector3(-242.0, 2.52, -246.0), "rad": 5.2, "prompt": "[E] ☀️ Kiểm Tra Trạm Điện Mặt Trời & Lọc RO"},
-	{"id": "civic_ice_fuel", "pos": Vector3(-204.0, 2.65, -124.0), "rad": 5.2, "prompt": "[E] 🧊 Duyệt Lệnh Cấp Đá Lạnh & Dầu Diesel Âu Tàu"},
-	{"id": "civic_lighthouse", "pos": Vector3(86.0, 2.55, -184.0), "rad": 5.5, "prompt": "[E] 🗼 Kiểm Tra Đèn Hải Đăng 30m Trước Đêm Giông"},
-	{"id": "civic_pagoda", "pos": Vector3(114.0, 2.55, -184.0), "rad": 5.5, "prompt": "[E] 🏮 Dâng Hương Cầu Bình An Tại Chùa Trường Sa"},
-	{"id": "civic_veg_garden", "pos": Vector3(-94.0, 2.50, -244.0), "rad": 5.5, "prompt": "[E] 🥬 Hái Rau Xanh & Nấu Liên Hoan Quân Dân"},
-	{"id": "volleyball_court", "pos": Vector3(-16.0, 2.52, -153.0), "rad": 6.5, "prompt": "[E] 🏐 Đánh Bóng Chuyền 3v3"},
+	{"id": "fishing_naval_pier", "pos": Vector3(48.0, 2.85, 3.0), "rad": 4.2, "prompt": "[E] Bắt Đầu Câu Cá"},
+	{"id": "fishing_lock_pier", "pos": Vector3(-192.0, 2.65, -120.5), "rad": 4.2, "prompt": "[E] Bắt Đầu Câu Cá"},
+	{"id": "hq561_gift_pickup", "pos": Vector3(-56.0, 2.85, -35.0), "rad": 5.5, "prompt": "[E] Nhận 4 Kiện Quà & Thư Đất Liền Từ Tàu HQ-561"},
+	{"id": "civic_solar_ro", "pos": Vector3(-242.0, 2.52, -246.0), "rad": 5.2, "prompt": "[E] Kiểm Tra Trạm Điện Mặt Trời & Lọc RO"},
+	{"id": "civic_ice_fuel", "pos": Vector3(-204.0, 2.65, -124.0), "rad": 5.2, "prompt": "[E] Duyệt Lệnh Cấp Đá Lạnh & Dầu Diesel Âu Tàu"},
+	{"id": "civic_lighthouse", "pos": Vector3(86.0, 2.55, -184.0), "rad": 5.5, "prompt": "[E] Kiểm Tra Đèn Hải Đăng 30m Trước Đêm Giông"},
+	{"id": "civic_pagoda", "pos": Vector3(114.0, 2.55, -184.0), "rad": 5.5, "prompt": "[E] Dâng Hương Cầu Bình An Tại Chùa Trường Sa"},
+	{"id": "civic_veg_garden", "pos": Vector3(-94.0, 2.50, -244.0), "rad": 5.5, "prompt": "[E] Hái Rau Xanh & Nấu Liên Hoan Quân Dân"},
+	{"id": "volleyball_court", "pos": Vector3(-16.0, 2.52, -153.0), "rad": 6.5, "prompt": "[E] Đánh Bóng Chuyền 3v3"},
 ]
 
 var _sky_mat: ShaderMaterial = null
@@ -350,11 +350,11 @@ func _on_minigame_finished(summary: Dictionary) -> void:
 			var cnt := int(summary.get("caught_count", 0))
 			if cnt > 0:
 				var w_kg := float(summary.get("total_weight_kg", 0.0))
-				_hud.show_toast("🎣 Kết thúc buổi câu: %d con (%.1fkg)! Về Bếp Nhà Riêng nấu món cá tươi nhé!" % [cnt, w_kg], 5.4)
+				_hud.show_toast("[CÂU CÁ] Kết thúc buổi câu: %d con (%.1fkg)! Về Bếp Nhà Riêng nấu món cá tươi nhé!" % [cnt, w_kg], 5.4)
 		elif str(summary.get("minigame", "")) == "volleyball" and bool(summary.get("completed", false)):
 			var sp := int(summary.get("player_score", 0))
 			var so := int(summary.get("opponent_score", 0))
-			_hud.show_toast("🏐 Kết thúc trận Bóng Chuyền 3v3 (%d–%d)! Toàn đảo rộn vang tiếng cổ vũ!" % [sp, so], 4.8)
+			_hud.show_toast("[THỂ THAO] Kết thúc trận Bóng Chuyền 3v3 (%d–%d)! Toàn đảo rộn vang tiếng cổ vũ!" % [sp, so], 4.8)
 
 
 func _get_life_spot_prompt(spot: Dictionary) -> String:
@@ -362,11 +362,11 @@ func _get_life_spot_prompt(spot: Dictionary) -> String:
 	if sid == "volleyball_court":
 		var tod := GameState.time_of_day
 		if tod >= 16.0 and tod <= 17.75:
-			return "[E] 🏐 Đánh Bóng Chuyền 3v3 (Giờ Thể Thao!)"
+			return "[E] Đánh Bóng Chuyền 3v3 (Giờ Thể Thao!)"
 		elif tod >= 6.0 and tod <= 19.0:
-			return "[E] 🏐 Đánh Bóng Chuyền 3v3"
+			return "[E] Đánh Bóng Chuyền 3v3"
 		else:
-			return "[E] 🏐 Sân Bóng Chuyền (Mở 06:00–19:00)"
+			return "[E] Sân Bóng Chuyền (Mở 06:00–19:00)"
 	return str(spot.get("prompt", ""))
 
 
@@ -407,9 +407,9 @@ func _on_title_new_game() -> void:
 	if IslandLifeEvents != null:
 		IslandLifeEvents.unlock_diary("d01")
 	if GameState.iphone_test_mode:
-		_hud.show_toast("📱 Chế độ Test iPhone: Chuột trái = Ngón tay (trái: Joystick · phải: Xoay Camera) · [F3] Bảng Analog FPS!", 6.0)
+		_hud.show_toast("[HỆ THỐNG] Chế độ Test iPhone: Chuột trái = Ngón tay (trái: Joystick · phải: Xoay Camera) · [F3] Bảng Analog FPS!", 6.0)
 	else:
-		_hud.show_toast("🌅 06:45 — Chào mừng Thủ Trưởng! Phía trước hiên nhà là tàu ngầm Kilo 636 HQ-182 neo uy nghi.", 5.5)
+		_hud.show_toast("[CHỈ HUY] 06:45 — Chào mừng Thủ Trưởng! Phía trước hiên nhà là tàu ngầm Kilo 636 HQ-182 neo uy nghi.", 5.5)
 
 
 func _on_title_continue_game() -> void:
@@ -417,9 +417,9 @@ func _on_title_continue_game() -> void:
 	_hud.set_hud_mode("foot")
 	if SaveManager != null and SaveManager.load_game():
 		if GameState.iphone_test_mode:
-			_hud.show_toast("📱 Test iPhone (Ngày %d · %s): Kéo chuột trái bên trái = Joystick, bên phải = Xoay Camera · [F3] Đồng hồ Analog!" % [GameState.day_count, GameState.get_time_string()], 5.8)
+			_hud.show_toast("[HỆ THỐNG] Test iPhone (Ngày %d · %s): Kéo chuột trái bên trái = Joystick, bên phải = Xoay Camera · [F3] Đồng hồ Analog!" % [GameState.day_count, GameState.get_time_string()], 5.8)
 		else:
-			_hud.show_toast("📂 Chào mừng trở lại! Đã khôi phục tiến trình Ngày %d · %s." % [GameState.day_count, GameState.get_time_string()], 4.8)
+			_hud.show_toast("[LƯU GAME] Chào mừng trở lại! Đã khôi phục tiến trình Ngày %d · %s." % [GameState.day_count, GameState.get_time_string()], 4.8)
 	else:
 		_on_title_new_game()
 
@@ -769,7 +769,7 @@ func _connect_world_announcements() -> void:
 				AudioManager.play_jeep_horn()
 			if IslandLifeEvents != null:
 				IslandLifeEvents.unlock_diary("d04")
-			_hud.show_toast("🚙 Xe Chỉ Huy UAZ-469: Bíp còi hiệu lệnh (quân dân <15m nghiêm chào)!")
+			_hud.show_toast("[CÔNG VỤ] Xe Chỉ Huy UAZ-469: Bíp còi hiệu lệnh (quân dân <15m nghiêm chào)!")
 		)
 		_commander_jeep.orderly_announcement.connect(func(msg: String) -> void:
 			_hud.show_toast(msg, 5.2)
@@ -862,13 +862,13 @@ func _on_fast_travel_requested(world_pos: Vector3, yaw_rad: float, label: String
 	if _active_vehicle != null:
 		_exit_active_vehicle()
 	_player.teleport_to(world_pos, yaw_rad)
-	_hud.show_toast("⚡ Đã di chuyển nhanh tới: %s!" % label)
+	_hud.show_toast("[GPS] Đã di chuyển nhanh tới: %s!" % label)
 	_scan_nearby_interactables()
 
 
 func _on_save_requested() -> void:
 	var ok := SaveManager.save_game("manual") if SaveManager != null else GameState.save_game_state(_player.global_position, _player.rotation.y)
-	_hud.show_toast("💾 Đã lưu toàn bộ tiến trình Thủ Trưởng (Tàu, Jeep, Dân Vận & Nhật Ký)!" if ok else "Không thể lưu file Save!")
+	_hud.show_toast("[LƯU GAME] Đã lưu toàn bộ tiến trình Thủ Trưởng (Tàu, Jeep, Dân Vận & Nhật Ký)!" if ok else "Không thể lưu file Save!")
 
 
 func _on_load_requested() -> void:
@@ -882,7 +882,7 @@ func _on_load_requested() -> void:
 		_hud.show_toast("Chưa có bản Save nào để tải.")
 		return
 	_tablet.close_tablet()
-	_hud.show_toast("📂 Đã khôi phục toàn bộ bản Save Thủ Trưởng (Ngày %d · %s)!" % [GameState.day_count, GameState.get_time_string()])
+	_hud.show_toast("[LƯU GAME] Đã khôi phục toàn bộ bản Save Thủ Trưởng (Ngày %d · %s)!" % [GameState.day_count, GameState.get_time_string()])
 
 
 func _on_photo_capture_requested() -> void:
@@ -931,14 +931,14 @@ func _on_photo_capture_requested() -> void:
 				IslandCommandManager.complete_civic_task("photo_coral_whale")
 			_hud.close_photo_mode()
 			if not wid.is_empty():
-				_hud.show_toast("📸✨ ĐÃ CHỤP KỲ QUAN: %s! (+5⭐ +4❤️ · Xem trong Tablet -> Hồ Sơ)" % title, 5.2)
+				_hud.show_toast("[KỲ QUAN] ĐÃ CHỤP KỲ QUAN: %s! (+5 Uy tín · +4 Quân Dân · Xem trong Tablet -> Hồ Sơ)" % title, 5.2)
 			else:
-				_hud.show_toast("📸 Đã lưu ảnh vào Album Thủ Trưởng (%s)!" % fname, 4.0)
+				_hud.show_toast("[MÁY ẢNH] Đã lưu ảnh vào Album Thủ Trưởng (%s)!" % fname, 4.0)
 	_capturing_photo = false
 
 
 func _on_commander_saluted(_world_pos: Vector3) -> void:
-	_hud.show_toast("🫡 Thủ Trưởng chào điều lệnh! Quân dân xung quanh nghiêm chào đáp lễ.", 3.2)
+	_hud.show_toast("[CHỈ HUY] Thủ Trưởng chào điều lệnh! Quân dân xung quanh nghiêm chào đáp lễ.", 3.2)
 
 
 func _on_hud_salute_pressed() -> void:
@@ -956,7 +956,7 @@ func _on_combat_alert_changed(active: bool, source_name: String) -> void:
 			AudioManager.play_alert_siren()
 		if IslandLifeEvents != null:
 			IslandLifeEvents.unlock_diary("d25")
-		_hud.show_toast("🚨 BÁO ĐỘNG SSCĐ (%s): Nâng bệ phóng S-400 & Bastion-P 90°!" % source_name)
+		_hud.show_toast("[CHỈ HUY] BÁO ĐỘNG SSCĐ (%s): Nâng bệ phóng S-400 & Bastion-P 90°!" % source_name)
 	else:
 		_hud.show_toast("Kết thúc báo động SSCĐ · Các trận địa trở về trực ban.")
 
@@ -973,7 +973,7 @@ func _on_legacy_order_pressed(order_id: String) -> void:
 			AudioManager.play_sonar_ping()
 		else:
 			IslandCommandManager.play_sonar_ping()
-		_hud.show_toast("📡 Quét Radar Tầm Xa 360° (45s): Đã khóa toàn bộ mục tiêu biển & không phận!")
+		_hud.show_toast("[RADAR] Quét Radar Tầm Xa 360° (45s): Đã khóa toàn bộ mục tiêu biển & không phận!")
 
 
 func _scan_nearby_interactables() -> void:
@@ -1177,10 +1177,10 @@ func _scan_nearby_interactables() -> void:
 	var show_chauffeur_btn := (_nearby_target == _commander_jeep and _commander_jeep != null)
 	if show_chauffeur_btn != _last_chauffeur_prompt_visible:
 		_last_chauffeur_prompt_visible = show_chauffeur_btn
-		_hud.set_chauffeur_board_prompt("[G] 🎖️ Ngồi Ghế Phụ" if show_chauffeur_btn else "", show_chauffeur_btn)
+		_hud.set_chauffeur_board_prompt("[G] Ngồi Ghế Phụ" if show_chauffeur_btn else "", show_chauffeur_btn)
 	_player.suppress_weather_hotkey_g = show_chauffeur_btn
 
-	# Compact 📞 Gọi Xe visibility (outdoors on foot on Trường Sa Lớn OR Naval Pier / Mainland Port decks!)
+	# Compact Gọi Xe visibility (outdoors on foot on Trường Sa Lớn OR Naval Pier / Mainland Port decks!)
 	var show_call_jeep := false
 	var is_calling_jeep := false
 	if _commander_jeep != null and is_instance_valid(_commander_jeep) and _active_vehicle == null:
@@ -1207,7 +1207,7 @@ func _handle_interact() -> void:
 			if not str(tel.get("onboard_action", "")).is_empty():
 				_csb8002.trigger_action("onboard_interact")
 			else:
-				_hud.show_toast("🚶 Lại gần Buồng Lái, Bàn Trực Thăng hoặc Cầu Lên Tàu để nhấn [E], hoặc bấm [C] / ⚓ Rời Tàu.", 3.2)
+				_hud.show_toast("[HẠM ĐỘI] Lại gần Buồng Lái, Bàn Trực Thăng hoặc Cầu Lên Tàu để nhấn [E], hoặc bấm [C] / Rời Tàu.", 3.2)
 			return
 		_exit_active_vehicle()
 		return
@@ -1269,27 +1269,27 @@ func _handle_interact() -> void:
 			"hq561_gift_pickup":
 				IslandLifeEvents.start_hq561_gift_chain()
 			"civic_solar_ro":
-				if not IslandLifeEvents.complete_civic_situation("solar_ro_check", "☀️ Đã kiểm tra xong dàn Pin Mặt Trời & Hệ thống Lọc Nước Ngọt RO hoạt động ổn định 100%! (+4⭐ +5❤️)"):
-					_hud.show_toast("☀️ Trạm Điện Mặt Trời & Lọc RO đang vận hành ổn định, nguồn nước ngọt dồi dào.")
+				if not IslandLifeEvents.complete_civic_situation("solar_ro_check", "[DÂN VẬN] Đã kiểm tra xong dàn Pin Mặt Trời & Hệ thống Lọc Nước Ngọt RO hoạt động ổn định 100%! (+4 Uy tín · +5 Quân Dân)"):
+					_hud.show_toast("[DÂN VẬN] Trạm Điện Mặt Trời & Lọc RO đang vận hành ổn định, nguồn nước ngọt dồi dào.")
 			"civic_ice_fuel":
-				if not IslandLifeEvents.complete_civic_situation("ice_fuel_lock", "🧊 Đã duyệt lệnh cấp đá cây miễn phí & tiếp dầu diesel cho bà con ngư dân Âu Tàu! (+4⭐ +5❤️)"):
-					_hud.show_toast("🧊 Trạm Đá Lạnh & Dầu Âu Tàu luôn sẵn sàng tiếp ứng ngư dân 24/24.")
+				if not IslandLifeEvents.complete_civic_situation("ice_fuel_lock", "[DÂN VẬN] Đã duyệt lệnh cấp đá cây miễn phí & tiếp dầu diesel cho bà con ngư dân Âu Tàu! (+4 Uy tín · +5 Quân Dân)"):
+					_hud.show_toast("[DÂN VẬN] Trạm Đá Lạnh & Dầu Âu Tàu luôn sẵn sàng tiếp ứng ngư dân 24/24.")
 			"civic_lighthouse":
-				if not IslandLifeEvents.complete_civic_situation("lighthouse_check", "🗼 Đã kiểm tra xong trục xoay & nguồn điện dự phòng Hải Đăng 30m — sáng rõ suốt đêm giông! (+4⭐ +5❤️)"):
-					_hud.show_toast("🗼 Ngọn Hải Đăng Trường Sa 30m vận hành tin cậy 100%.")
+				if not IslandLifeEvents.complete_civic_situation("lighthouse_check", "[DÂN VẬN] Đã kiểm tra xong trục xoay & nguồn điện dự phòng Hải Đăng 30m — sáng rõ suốt đêm giông! (+4 Uy tín · +5 Quân Dân)"):
+					_hud.show_toast("[HẢI ĐĂNG] Ngọn Hải Đăng Trường Sa 30m vận hành tin cậy 100%.")
 			"civic_pagoda":
-				if not IslandLifeEvents.complete_civic_situation("pagoda_incense", "🏮 Thủ Trưởng dâng nén hương thơm tại Chùa Trường Sa Lớn cầu quốc thái dân an, sóng yên biển lặng! (+4⭐ +5❤️)"):
-					_hud.show_toast("🏮 Tiếng chuông Chùa Trường Sa Lớn ngân vang thanh tịnh giữa biển trời.")
+				if not IslandLifeEvents.complete_civic_situation("pagoda_incense", "[DÂN VẬN] Thủ Trưởng dâng nén hương thơm tại Chùa Trường Sa Lớn cầu quốc thái dân an, sóng yên biển lặng! (+4 Uy tín · +5 Quân Dân)"):
+					_hud.show_toast("[CHÙA ĐẢO] Tiếng chuông Chùa Trường Sa Lớn ngân vang thanh tịnh giữa biển trời.")
 			"civic_veg_garden":
 				GameState.add_inventory("fresh_veg", 2)
-				if not IslandLifeEvents.complete_civic_situation("seafood_feast", "🍲 Đã thu hoạch rau xanh kết hợp hải sản Âu Tàu tổ chức bữa liên hoan quân dân đầm ấm! (+4⭐ +5❤️)"):
-					_hud.show_toast("🥬 Đã hái thêm +2 Rau xanh tươi mướt từ Vườn Tăng Gia Trường Sa!")
+				if not IslandLifeEvents.complete_civic_situation("seafood_feast", "[DÂN VẬN] Đã thu hoạch rau xanh kết hợp hải sản Âu Tàu tổ chức bữa liên hoan quân dân đầm ấm! (+4 Uy tín · +5 Quân Dân)"):
+					_hud.show_toast("[DÂN VẬN] Đã hái thêm +2 Rau xanh tươi mướt từ Vườn Tăng Gia Trường Sa!")
 			"volleyball_court":
 				var tod := GameState.time_of_day
 				if tod >= 6.0 and tod <= 19.0:
 					_start_volleyball_minigame()
 				else:
-					_hud.show_toast("🏐 Sân bóng chuyền 3v3 hoạt động ban ngày (06:00–19:00, sôi nổi nhất giờ thể thao 16:00–17:45)!", 4.5)
+					_hud.show_toast("[THỂ THAO] Sân bóng chuyền 3v3 hoạt động ban ngày (06:00–19:00, sôi nổi nhất giờ thể thao 16:00–17:45)!", 4.5)
 		return
 
 	if InteriorManager.is_inside_interior:
@@ -1352,13 +1352,13 @@ func _process_room_interact_result(res: Dictionary, action_id: String = "") -> v
 		if action_id == "drink_cafe":
 			toast_msg = IslandLifeEvents.get_next_cafe_wonder_clue()
 		elif action_id == "medical_checkup" or action_id == "heal_clinic":
-			IslandLifeEvents.complete_civic_situation("fever_fisherman", "🩺 Thủ Trưởng cùng Bác sĩ Phước khám và hạ sốt kịp thời cho ngư dân Quảng Ngãi tại Bệnh Xá! (+4⭐ +5❤️)")
+			IslandLifeEvents.complete_civic_situation("fever_fisherman", "[QUÂN Y] Thủ Trưởng cùng Bác sĩ Phước khám và hạ sốt kịp thời cho ngư dân Quảng Ngãi tại Bệnh Xá! (+4 Uy tín · +5 Quân Dân)")
 		elif action_id == "inspect_class":
-			IslandLifeEvents.complete_civic_situation("school_story", "🏫 Thủ Trưởng kể chuyện biển đảo & tàu ngầm Kilo 636 HQ-182 cho 6 em nhỏ Trường Tiểu Học Trường Sa! (+4⭐ +5❤️)")
+			IslandLifeEvents.complete_civic_situation("school_story", "[TRƯỜNG HỌC] Thủ Trưởng kể chuyện biển đảo & tàu ngầm Kilo 636 HQ-182 cho 6 em nhỏ Trường Tiểu Học Trường Sa! (+4 Uy tín · +5 Quân Dân)")
 			IslandLifeEvents.deliver_gift_parcel("school")
 		elif action_id == "cook_meal" or action_id == "family_meal":
 			if not cooked_caught:
-				IslandLifeEvents.complete_civic_situation("seafood_feast", "🍲 Bữa cơm hải sản Âu Tàu & rau xanh vườn đảo gắn kết tình quân dân đầm ấm! (+4⭐ +5❤️)")
+				IslandLifeEvents.complete_civic_situation("seafood_feast", "[DÂN VẬN] Bữa cơm hải sản Âu Tàu & rau xanh vườn đảo gắn kết tình quân dân đầm ấm! (+4 Uy tín · +5 Quân Dân)")
 			if action_id == "family_meal":
 				IslandLifeEvents.deliver_gift_parcel("town_families")
 		elif action_id == "inspect_seafood":
@@ -1563,11 +1563,11 @@ func _on_sit_chill_photo_requested() -> void:
 			var title := str(wonder.get("title", "Thư giãn Trường Sa (%s)" % GameState.get_time_string()))
 			var wid := str(wonder.get("id", ""))
 			GameState.register_photo(user_path, title, wid)
-			_hud.show_toast("📸 Đã chụp ảnh khoảnh khắc Trường Sa (%s)!" % fname, 4.0)
+			_hud.show_toast("[MÁY ẢNH] Đã chụp ảnh khoảnh khắc Trường Sa (%s)!" % fname, 4.0)
 		else:
-			_hud.show_toast("📸 Đã ghi nhận khung hình Trường Sa!", 3.2)
+			_hud.show_toast("[MÁY ẢNH] Đã ghi nhận khung hình Trường Sa!", 3.2)
 	else:
-		_hud.show_toast("📸 Đã ghi nhận khung hình thư giãn Trường Sa!", 3.2)
+		_hud.show_toast("[MÁY ẢNH] Đã ghi nhận khung hình thư giãn Trường Sa!", 3.2)
 	_capturing_photo = false
 
 
@@ -1604,7 +1604,7 @@ func _on_sub_handover_to_xo() -> void:
 		_ssn189.set_throttle_override(0.0)
 		_exit_active_vehicle()
 		_ssn189.start_autopilot_patrol()
-		_hud.show_toast("🏝️ Đã giao quyền lái cho Thuyền Phó AI! Kilo 636 HQ-182 tiếp tục hải trình tuần tra & tự về cầu cảng.", 5.0)
+		_hud.show_toast("[HẠM ĐỘI] Đã giao quyền lái cho Thuyền Phó AI! Kilo 636 HQ-182 tiếp tục hải trình tuần tra & tự về cầu cảng.", 5.0)
 
 
 func _sanitize_disembark_pos(pos: Vector3) -> Vector3:
@@ -1688,7 +1688,7 @@ func _apply_graphics_profile() -> void:
 		var env := _world_env.environment
 		var nf := clampf(GameState.night_factor, 0.0, 1.0)
 		env.tonemap_mode = Environment.TONE_MAPPER_AGX
-		env.tonemap_exposure = 0.88
+		env.tonemap_exposure = 1.05
 		env.ambient_light_sky_contribution = 0.62
 		env.glow_enabled = true
 		env.glow_normalized = true
@@ -1738,7 +1738,7 @@ func _sync_atmosphere() -> void:
 		var q := GameState.graphics_quality
 		# V4.0 Wave 1: Photorealistic AgX tonemapping + zero daytime bloom haze + warm nocturnal glow
 		env.tonemap_mode = Environment.TONE_MAPPER_AGX
-		env.tonemap_exposure = 0.88
+		env.tonemap_exposure = 1.05
 		env.ambient_light_sky_contribution = 0.62
 		env.glow_bloom = lerpf(0.0, 0.04, nf)
 		env.glow_hdr_threshold = lerpf(1.85, 1.05, nf)
@@ -1758,7 +1758,7 @@ func _sync_atmosphere() -> void:
 			var c_amb_day := Color(0.56, 0.60, 0.64)
 			var c_amb_gold := Color(0.68, 0.52, 0.38)
 			var c_amb_storm := Color(0.32, 0.37, 0.44)
-			var c_amb_night := Color(0.16, 0.23, 0.34)
+			var c_amb_night := Color(0.24, 0.33, 0.46)
 			var amb_c := c_amb_day.lerp(c_amb_gold, clampf(GameState.sunset_factor * 0.78, 0.0, 1.0))
 			amb_c = amb_c.lerp(c_amb_storm, sf * 0.75).lerp(c_amb_night, nf)
 			env.ambient_light_color = amb_c
@@ -2649,7 +2649,7 @@ func _run_verify_wave2() -> void:
 		for _i in range(4):
 			await get_tree().physics_frame
 		check.call(entered and InteriorManager.current_room != null, "Entered %s" % bid)
-		check.call(not _hud._btn_call_jeep.visible, "📞 Gọi Xe hidden inside %s" % bid)
+		check.call(not _hud._btn_call_jeep.visible, "Gọi Xe hidden inside %s" % bid)
 
 		var room := InteriorManager.current_room
 		var spos := room.global_position
@@ -2708,7 +2708,7 @@ func _run_verify_wave2() -> void:
 		await get_tree().physics_frame
 	_scan_nearby_interactables()
 	var dist0 := Vector2(_commander_jeep.global_position.x - call_pos.x, _commander_jeep.global_position.z - call_pos.z).length()
-	check.call(dist0 > 18.0 and _hud._btn_call_jeep.visible, "📞 Gọi Xe visible outdoors when Jeep >18m away (dist=%.1fm)" % dist0)
+	check.call(dist0 > 18.0 and _hud._btn_call_jeep.visible, "Gọi Xe visible outdoors when Jeep >18m away (dist=%.1fm)" % dist0)
 
 	var ok_call := _commander_jeep.call_orderly_jeep(_player)
 	check.call(ok_call and _commander_jeep.is_orderly_summoning() and _commander_jeep._orderly_driver.visible, "call_orderly_jeep() summoned Công vụ Hùng visibly")
@@ -2808,9 +2808,9 @@ func _run_verify_wave2() -> void:
 			await get_tree().process_frame
 		_hud.set_hud_mode("foot")
 		_hud.set_call_jeep_visible(true, false)
-		_hud.set_interact_prompt("[E] 🚙 Tự Lái Xe UAZ-469", true)
-		_hud.set_chauffeur_board_prompt("[G] 🎖️ Ngồi Ghế Phụ", true)
-		_hud.show_toast("🚙 Xe công vụ đã tới nơi! [E] Tự Lái · [G] Ngồi Ghế Phụ", 4.0)
+		_hud.set_interact_prompt("[E] Tự Lái Xe UAZ-469", true)
+		_hud.set_chauffeur_board_prompt("[G] Ngồi Ghế Phụ", true)
+		_hud.show_toast("[CÔNG VỤ] Xe công vụ đã tới nơi! [E] Tự Lái · [G] Ngồi Ghế Phụ", 4.0)
 		for _i in range(2):
 			await get_tree().process_frame
 		var ov_foot: String = overlap_fn.call([_hud._minimap, _hud._btn_interact, _hud._btn_chauffeur_board, _hud._btn_call_jeep, _hud._btn_salute, _hud._btn_jump, _hud._subtitle_panel])
@@ -2823,7 +2823,7 @@ func _run_verify_wave2() -> void:
 		check.call(ov_sit.is_empty(), "Zero HUD overlap on %s in sit_chill (%s)" % [vp_cfg["name"], ov_sit])
 
 		_hud.set_hud_mode("chauffeur")
-		_hud.set_chauffeur_status("🚙 Công vụ Hùng đang chở tới Bệnh Xá / Thị Trấn · 35 km/h · 142m", 3)
+		_hud.set_chauffeur_status("Công vụ Hùng đang chở tới Bệnh Xá / Thị Trấn · 35 km/h · 142m", 3)
 		for _i in range(2):
 			await get_tree().process_frame
 		var ov_ch: String = overlap_fn.call([_hud._chauffeur_top_pill, _hud._chauffeur_dest_bar, _hud._btn_chauf_cam, _hud._btn_chauf_map, _hud._btn_chauf_exit, _hud._subtitle_panel])

@@ -501,8 +501,8 @@ func set_schedule_goal(goal: Dictionary, immediate_snap: bool = false) -> void:
 		goal_loop_index = _rng_seed % goal_loop_points.size()
 		goal_pos = goal_loop_points[goal_loop_index]
 
-	# Snap goal position onto baked NavMesh cleanly when on island (skip submarine crew / offshore)
-	if goal_mode != "offshore" and goal_building_id != "submarine_interior":
+	# Snap goal position onto baked NavMesh cleanly when on island (skip submarine crew, offshore & exact exercise stations!)
+	if goal_mode != "offshore" and goal_building_id != "submarine_interior" and not (goal_mode == "outdoor_spot" and _is_exact_exercise_station(goal_activity)):
 		goal_pos = _snap_to_navmesh(goal_pos)
 
 	if _staged_indoors:
@@ -811,12 +811,20 @@ func _place_at_interior_slot(activity_slots: Array, room_node: Node3D) -> void:
 	_indoor_dwell_timer = 18.0 + float((_rng_seed * 7 + same_slot_count * 3) % 15)
 
 
+func _is_exact_exercise_station(act: String) -> bool:
+	return act == "pull_up" or act == "pull_up_high" or act == "parallel_dips" or act == "pushup"
+
+
+func _is_bar_exercise_anim(act: String) -> bool:
+	return act == "pull_up" or act == "pull_up_high" or act == "parallel_dips"
+
+
 func _sync_collider_enabled() -> void:
 	if _body_collider == null:
 		return
 	var vis := (_visual_root != null and _visual_root.visible)
 	var indoor_moving := _staged_indoors and (_indoor_move_state != 0)
-	var disable_col := (not vis) or (_current_anim == "sleep_lie") or (goal_mode == "volleyball") or indoor_moving
+	var disable_col := (not vis) or (_current_anim == "sleep_lie") or _is_bar_exercise_anim(_current_anim) or (goal_mode == "volleyball") or indoor_moving
 	if _body_collider.disabled != disable_col:
 		_body_collider.disabled = disable_col
 
@@ -1580,12 +1588,20 @@ func _tick_outdoor_movement(delta: float, use_rvo: bool) -> void:
 			dz_t = target_now.z - global_position.z
 			dist_t = sqrt(dx_t * dx_t + dz_t * dz_t)
 
-	if dist_t <= 0.85:
+	var is_exact_exercise := (not shelter_override) and (goal_mode == "outdoor_spot") and _is_exact_exercise_station(goal_activity)
+	var arrive_r := 1.05 if is_exact_exercise else 0.85
+	if dist_t <= arrive_r:
 		_moving_speed = 0.0
 		if _using_micro_subtarget:
 			_using_micro_subtarget = false
 		if use_rvo and _nav_agent.avoidance_enabled:
 			_nav_agent.set_velocity(Vector3.ZERO)
+		if is_exact_exercise:
+			# Millimeter-exact station lock (no NavMesh drift, no soft separation push!) so hands grip steel bars flush!
+			global_position = goal_pos
+			rotation.y = goal_yaw
+			velocity = Vector3.ZERO
+			return
 		if use_rvo:
 			var sep_stand := _compute_soft_npc_separation()
 			if sep_stand.length_squared() > 0.04 or not is_on_floor():
@@ -1683,7 +1699,7 @@ func _tick_micro_actions(delta: float) -> void:
 		return
 	if goal_mode == "outdoor_loop" or goal_mode == "volleyball":
 		return
-	if goal_activity == "salute" or goal_activity == "pushup" or goal_activity == "meditate_pray" or goal_activity == "climb_obstacle":
+	if goal_activity == "salute" or _is_exact_exercise_station(goal_activity) or goal_activity == "meditate_pray" or goal_activity == "climb_obstacle":
 		return
 
 	_micro_timer -= delta
@@ -1709,7 +1725,7 @@ func _tick_micro_actions(delta: float) -> void:
 func _compute_player_gaze(delta: float, dist_sq: float) -> void:
 	var target_yaw := 0.0
 	var target_pitch := 0.0
-	if dist_sq <= GAZE_DIST_SQ and _player_ref != null and is_instance_valid(_player_ref) and _current_anim != "sleep_lie" and _current_anim != "pushup":
+	if dist_sq <= GAZE_DIST_SQ and _player_ref != null and is_instance_valid(_player_ref) and _current_anim != "sleep_lie" and not _is_exact_exercise_station(_current_anim):
 		var eye_h := 1.10 if body_type == "child" else 1.58
 		var npc_eye := global_position + Vector3(0.0, eye_h, 0.0)
 		var player_eye := _player_ref.global_position + Vector3(0.0, 1.56, 0.0)
@@ -1785,7 +1801,10 @@ func _advance_and_apply_pose(delta: float, dist_sq: float) -> void:
 	if _staged_indoors and _current_slot_is_seated:
 		target_anim = _sanitize_seated_anim(target_anim)
 
+	var prev_bar_ex := _is_bar_exercise_anim(_current_anim)
 	_current_anim = target_anim
+	if prev_bar_ex != _is_bar_exercise_anim(_current_anim):
+		_sync_collider_enabled()
 	_set_prop_safe(target_prop)
 
 	if stride_coupled:
@@ -1801,6 +1820,8 @@ func _advance_and_apply_pose(delta: float, dist_sq: float) -> void:
 	else:
 		var phase_speed := 1.6
 		match target_anim:
+			"pull_up", "pull_up_high": phase_speed = 1.25
+			"parallel_dips": phase_speed = 1.35
 			"pushup": phase_speed = 2.6
 			"climb_obstacle": phase_speed = 3.2
 			"volleyball_play": phase_speed = 2.8
@@ -1816,6 +1837,10 @@ func _advance_and_apply_pose(delta: float, dist_sq: float) -> void:
 	_compute_player_gaze(delta, dist_sq)
 	var jt := _vball_jump_t if _vball_jumping else 0.0
 	var eff_seat_h := _get_local_seat_height()
+	if _is_bar_exercise_anim(_current_anim):
+		var scale_y := _visual_root.scale.y if _visual_root != null else 1.0
+		var world_bar_h := 2.30 if _current_anim == "pull_up_high" else (1.38 if _current_anim == "parallel_dips" else 2.10)
+		eff_seat_h = world_bar_h / maxf(scale_y, 0.5)
 	HumanoidRigHelper.apply_pose(
 		_rig,
 		_current_anim,
@@ -1854,7 +1879,7 @@ func show_speech_bubble(text: String, duration: float = 4.8) -> void:
 
 
 func start_pair_conversation(partner_pos: Vector3, line: String, duration: float = 5.5) -> void:
-	if _reaction_timer > 0.0 or _moving_speed > 0.35 or _indoor_state == 1 or (_staged_indoors and _indoor_move_state != 0):
+	if _reaction_timer > 0.0 or _moving_speed > 0.35 or _indoor_state == 1 or (_staged_indoors and _indoor_move_state != 0) or _is_exact_exercise_station(_current_anim):
 		return
 	var dir := partner_pos - global_position
 	_pair_yaw = atan2(-dir.x, -dir.z)
@@ -1872,7 +1897,7 @@ func trigger_volleyball_jump(ball_target_pos: Vector3) -> void:
 
 ## Wave 2 Commander Jeep Horn Hook (< 15m)
 func on_commander_horn(world_pos: Vector3, radius: float) -> void:
-	if _staged_indoors or InteriorManager.is_inside_interior or not _is_visible_context or _indoor_state != 0:
+	if _staged_indoors or InteriorManager.is_inside_interior or not _is_visible_context or _indoor_state != 0 or _is_bar_exercise_anim(_current_anim):
 		return
 	var d2 := global_position.distance_squared_to(world_pos)
 	if d2 > radius * radius:
@@ -1890,7 +1915,7 @@ func on_commander_horn(world_pos: Vector3, radius: float) -> void:
 
 ## Wave 4 Commander Salute (`F`) Hook (< 18m)
 func on_commander_salute(world_pos: Vector3, radius: float) -> void:
-	if not is_talkable_in_current_context():
+	if not is_talkable_in_current_context() or _is_bar_exercise_anim(_current_anim):
 		return
 	var d2 := global_position.distance_squared_to(world_pos)
 	if d2 > radius * radius:
@@ -1921,7 +1946,7 @@ func get_interact_radius() -> float:
 
 
 func get_interact_prompt() -> String:
-	return "[E] 💬 Trò chuyện: %s (%s)" % [display_name, role_title]
+	return "[E] Trò chuyện: %s (%s)" % [display_name, role_title]
 
 
 func interact_with_commander(player_pos: Vector3) -> String:
@@ -1970,7 +1995,7 @@ func respond_encourage() -> Dictionary:
 	return {
 		"reply": reply,
 		"awarded": awarded,
-		"toast": "⭐ +1 Uy tín · ❤️ +2 Tinh thần — %s phấn khởi cảm ơn Thủ Trưởng!" % display_name if awarded else "💬 %s mỉm cười chào Thủ Trưởng!" % display_name,
+		"toast": "[QUÂN DÂN] +1 Uy tín · +2 Tinh thần — %s phấn khởi cảm ơn Thủ Trưởng!" % display_name if awarded else "[QUÂN DÂN] %s mỉm cười chào Thủ Trưởng!" % display_name,
 	}
 
 

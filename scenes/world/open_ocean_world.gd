@@ -117,8 +117,8 @@ class DK1Soldier extends Node3D:
 		if IslandLifeEvents != null and IslandLifeEvents.gift_parcels.has("dk1_platform"):
 			dk1_done = bool(IslandLifeEvents.gift_parcels["dk1_platform"].get("delivered", false))
 		if not dk1_done and int(GameState.inventory.get("mainland_gifts", 0)) > 0:
-			return "[E] 🎁 Thăm & Tặng Quà: %s" % soldier_name
-		return "[E] 💬 Trò chuyện: %s (%s)" % [soldier_name, soldier_role]
+			return "[E] Thăm & Tặng Quà: %s" % soldier_name
+		return "[E] Trò chuyện: %s (%s)" % [soldier_name, soldier_role]
 
 	func interact_with_commander(player_pos: Vector3) -> String:
 		var dir := player_pos - global_position
@@ -131,7 +131,7 @@ class DK1Soldier extends Node3D:
 		var line := ""
 		if not dk1_done and int(GameState.inventory.get("mainland_gifts", 0)) > 0:
 			gift_delivered = true
-			# Actual inventory deduction (-1) & reward (+4⭐ +5❤️) handled once by main_world -> IslandLifeEvents.deliver_gift_parcel("dk1_platform")
+			# Actual inventory deduction (-1) & reward (+4 Uy tín, +5 Quân Dân) handled once by main_world -> IslandLifeEvents.deliver_gift_parcel("dk1_platform")
 			line = "Cảm ơn Thủ Trưởng mang quà đất liền ra tận Nhà Giàn DK1/15! Còn người còn Nhà Giàn, chúng tôi luôn vững tay súng!"
 		else:
 			line = "Báo cáo Thủ Trưởng! Nhà Giàn DK1/15 trực SSCĐ 24/7, sóng gió lớn đến đâu anh em vẫn kiên cường bám trụ!"
@@ -157,7 +157,7 @@ class DK1Soldier extends Node3D:
 		return {
 			"reply": reply,
 			"awarded": awarded,
-			"toast": "⭐ +1 Uy tín · ❤️ +2 Tinh thần — %s nghiêm chào cảm ơn Thủ Trưởng!" % soldier_name if awarded else "🫡 %s nghiêm chào Thủ Trưởng!" % soldier_name,
+			"toast": "[NHÀ GIÀN DK1] +1 Uy tín · +2 Tinh thần — %s nghiêm chào cảm ơn Thủ Trưởng!" % soldier_name if awarded else "[NHÀ GIÀN DK1] %s nghiêm chào Thủ Trưởng!" % soldier_name,
 		}
 
 	func respond_area_report() -> String:

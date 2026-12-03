@@ -58,7 +58,7 @@ const SPECIES_CATALOG: Array[Dictionary] = [
 		"max_weight": 1.56,
 		"prob_weight": 34.0,
 		"rarity": "Phổ biến",
-		"rarity_stars": "★ Phổ biến",
+		"rarity_stars": "Hạng I · Phổ biến",
 		"rarity_color": Color(0.26, 0.86, 0.68),
 		"zone_hw": 0.220,
 		"drift_speed": 0.72,
@@ -80,7 +80,7 @@ const SPECIES_CATALOG: Array[Dictionary] = [
 		"max_weight": 1.24,
 		"prob_weight": 28.0,
 		"rarity": "Phổ biến",
-		"rarity_stars": "★ Phổ biến",
+		"rarity_stars": "Hạng I · Phổ biến",
 		"rarity_color": Color(0.32, 0.82, 0.98),
 		"zone_hw": 0.205,
 		"drift_speed": 0.96,
@@ -102,7 +102,7 @@ const SPECIES_CATALOG: Array[Dictionary] = [
 		"max_weight": 3.48,
 		"prob_weight": 20.0,
 		"rarity": "Khá hiếm",
-		"rarity_stars": "★★ Khá hiếm",
+		"rarity_stars": "Hạng II · Khá hiếm",
 		"rarity_color": Color(0.76, 0.56, 1.0),
 		"zone_hw": 0.182,
 		"drift_speed": 1.15,
@@ -124,7 +124,7 @@ const SPECIES_CATALOG: Array[Dictionary] = [
 		"max_weight": 5.38,
 		"prob_weight": 12.0,
 		"rarity": "Hiếm",
-		"rarity_stars": "★★★ Hiếm",
+		"rarity_stars": "Hạng III · Hiếm",
 		"rarity_color": Color(1.0, 0.78, 0.24),
 		"zone_hw": 0.160,
 		"drift_speed": 1.38,
@@ -146,7 +146,7 @@ const SPECIES_CATALOG: Array[Dictionary] = [
 		"max_weight": 9.85,
 		"prob_weight": 6.0,
 		"rarity": "Huyền thoại",
-		"rarity_stars": "👑 Huyền thoại",
+		"rarity_stars": "Hạng S · Huyền thoại",
 		"rarity_color": Color(1.0, 0.46, 0.22),
 		"zone_hw": 0.138,
 		"drift_speed": 1.65,
@@ -1423,8 +1423,8 @@ func _build_ui() -> void:
 	_lbl_hint.add_theme_color_override("font_color", Color(0.90, 0.97, 1.0))
 	_hint_pill.add_child(_lbl_hint)
 
-	# 6. Bottom-Right Large Safe-Area Thumb Action Button ([🎣 QUĂNG CẦN] / [⚡ GIẬT CẦN!] / [🎣 KÉO DÂY])
-	_btn_action = _make_button("🎣 QUĂNG CẦN", Vector2(184, 72), _style_btn_primary, Color(0.96, 1.0, 1.0))
+	# 6. Bottom-Right Large Safe-Area Thumb Action Button (QUĂNG CẦN / GIẬT CẦN / KÉO DÂY)
+	_btn_action = _make_button("QUĂNG CẦN", Vector2(184, 72), _style_btn_primary, Color(0.96, 1.0, 1.0), "fish", 20)
 	_btn_action.name = "BtnFishingAction"
 	_btn_action.anchor_left = 1.0
 	_btn_action.anchor_top = 1.0
@@ -1468,7 +1468,7 @@ func _build_ui() -> void:
 	_lbl_reel_header.clip_text = true
 	_lbl_reel_header.add_theme_font_size_override("font_size", 13)
 	_lbl_reel_header.add_theme_color_override("font_color", Color(0.95, 0.99, 1.0))
-	_lbl_reel_header.text = "🎣 GIỮ KÉO DÂY trong vùng xanh!"
+	_lbl_reel_header.text = "GIỮ KÉO DÂY trong vùng xanh!"
 	reel_top.add_child(_lbl_reel_header)
 
 	_lbl_reel_stats = Label.new()
@@ -1507,7 +1507,7 @@ func _build_ui() -> void:
 	_trophy_card.add_child(t_vbox)
 
 	var lbl_t_title := Label.new()
-	lbl_t_title.text = "🏆 CHIẾN LỢI PHẨM TRƯỜNG SA"
+	lbl_t_title.text = "CHIẾN LỢI PHẨM TRƯỜNG SA"
 	lbl_t_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	lbl_t_title.add_theme_font_size_override("font_size", 14)
 	lbl_t_title.add_theme_color_override("font_color", Color(1.0, 0.86, 0.34))
@@ -1550,7 +1550,7 @@ func _build_ui() -> void:
 	btn_row.add_theme_constant_override("separation", 12)
 	t_vbox.add_child(btn_row)
 
-	_btn_continue = _make_button("🎣 Câu Tiếp", Vector2(156, 46), _style_btn_gold, Color(0.10, 0.08, 0.02))
+	_btn_continue = _make_button("Câu Tiếp", Vector2(156, 46), _style_btn_gold, Color(0.10, 0.08, 0.02), "fish", 18)
 	_btn_continue.name = "BtnFishingContinue"
 	_btn_continue.add_theme_font_size_override("font_size", 15)
 	_btn_continue.pressed.connect(_on_continue_pressed)
@@ -1630,7 +1630,7 @@ func _build_ui_styles() -> void:
 	_style_bite_banner.content_margin_bottom = 8.0
 
 
-func _make_button(label_text: String, min_sz: Vector2, style: StyleBox, font_col: Color) -> Button:
+func _make_button(label_text: String, min_sz: Vector2, style: StyleBox, font_col: Color, icon_id: String = "", icon_sz: int = 18) -> Button:
 	var b := Button.new()
 	b.focus_mode = Control.FOCUS_NONE
 	b.text = label_text
@@ -1642,6 +1642,10 @@ func _make_button(label_text: String, min_sz: Vector2, style: StyleBox, font_col
 	b.add_theme_stylebox_override("normal", style)
 	b.add_theme_stylebox_override("hover", style)
 	b.add_theme_stylebox_override("pressed", _style_btn_pressed)
+	if not icon_id.is_empty():
+		var ui_ico := get_node_or_null("/root/UIIcons")
+		if ui_ico != null and ui_ico.has_method("apply_button_icon"):
+			ui_ico.call("apply_button_icon", b, icon_id, icon_sz, font_col)
 	return b
 
 
@@ -1927,7 +1931,7 @@ func _enter_state(new_state: int) -> void:
 func _refresh_ui_for_state() -> void:
 	if _lbl_spot_status != null:
 		var spot_label := "Âu Tàu Trường Sa" if _spot_id == "fishing_lock_pier" else "Cầu Cảng Quân Sự"
-		_lbl_spot_status.text = "🎣 %s  ·  🐟 %d con" % [spot_label, _session_caught_count]
+		_lbl_spot_status.text = "%s  ·  %d con" % [spot_label, _session_caught_count]
 
 	if _bite_banner != null:
 		_bite_banner.visible = (_state == State.BITE_WINDOW)
@@ -1949,13 +1953,13 @@ func _refresh_ui_for_state() -> void:
 				_lbl_hint.text = "Đang quăng cần ra khơi..."
 		State.WAITING:
 			if _lbl_hint != null:
-				_lbl_hint.text = "🌊 Quan sát phao câu trên sóng biển — sẵn sàng GIẬT CẦN khi cá cắn!"
+				_lbl_hint.text = "Quan sát phao câu trên sóng biển — sẵn sàng GIẬT CẦN khi cá cắn!"
 		State.BITE_WINDOW:
 			if _bite_timer_bar != null:
 				_bite_timer_bar.value = 100.0
 		State.REELING:
 			if _lbl_reel_header != null:
-				_lbl_reel_header.text = "🎣 GIỮ KÉO DÂY trong vùng Xanh! Nhả ra nếu dây căng Đỏ!"
+				_lbl_reel_header.text = "GIỮ KÉO DÂY trong vùng Xanh! Nhả ra nếu dây căng Đỏ!"
 
 	_refresh_action_button_visual()
 
@@ -1963,36 +1967,47 @@ func _refresh_ui_for_state() -> void:
 func _refresh_action_button_visual() -> void:
 	if _btn_action == null:
 		return
+	var ui_ico := get_node_or_null("/root/UIIcons")
 	match _state:
 		State.READY:
 			_btn_action.disabled = false
-			_btn_action.text = "🎣 QUĂNG CẦN"
+			_btn_action.text = "QUĂNG CẦN"
 			_btn_action.add_theme_stylebox_override("normal", _style_btn_primary)
 			_btn_action.add_theme_stylebox_override("hover", _style_btn_primary)
 			_btn_action.add_theme_color_override("font_color", Color(0.96, 1.0, 1.0))
+			if ui_ico != null and ui_ico.has_method("apply_button_icon"):
+				ui_ico.call("apply_button_icon", _btn_action, "fish", 20, Color(0.96, 1.0, 1.0))
 		State.CASTING:
 			_btn_action.disabled = true
-			_btn_action.text = "🌊 Đang Quăng..."
+			_btn_action.text = "Đang Quăng..."
 			_btn_action.add_theme_stylebox_override("normal", _style_pill)
 			_btn_action.add_theme_color_override("font_color", Color(0.75, 0.86, 0.94))
+			if ui_ico != null and ui_ico.has_method("apply_button_icon"):
+				ui_ico.call("apply_button_icon", _btn_action, "water_cannon", 18, Color(0.75, 0.86, 0.94))
 		State.WAITING:
 			_btn_action.disabled = true
-			_btn_action.text = "⏳ Đợi Cá Cắn..."
+			_btn_action.text = "Đợi Cá Cắn..."
 			_btn_action.add_theme_stylebox_override("normal", _style_pill)
 			_btn_action.add_theme_color_override("font_color", Color(0.78, 0.90, 0.96))
+			if ui_ico != null and ui_ico.has_method("apply_button_icon"):
+				ui_ico.call("apply_button_icon", _btn_action, "clock", 18, Color(0.78, 0.90, 0.96))
 		State.BITE_WINDOW:
 			_btn_action.disabled = false
-			_btn_action.text = "⚡ GIẬT CẦN!"
+			_btn_action.text = "GIẬT CẦN!"
 			_btn_action.add_theme_stylebox_override("normal", _style_btn_gold)
 			_btn_action.add_theme_stylebox_override("hover", _style_btn_gold)
 			_btn_action.add_theme_color_override("font_color", Color(0.12, 0.06, 0.02))
+			if ui_ico != null and ui_ico.has_method("apply_button_icon"):
+				ui_ico.call("apply_button_icon", _btn_action, "bolt", 20, Color(0.12, 0.06, 0.02))
 		State.REELING:
 			_btn_action.disabled = false
-			_btn_action.text = "🎣 ĐANG KÉO!" if _is_reeling else "🎣 KÉO DÂY"
+			_btn_action.text = "ĐANG KÉO!" if _is_reeling else "KÉO DÂY"
 			var st := _style_btn_pressed if _is_reeling else _style_btn_reel
 			_btn_action.add_theme_stylebox_override("normal", st)
 			_btn_action.add_theme_stylebox_override("hover", st)
 			_btn_action.add_theme_color_override("font_color", Color.WHITE)
+			if ui_ico != null and ui_ico.has_method("apply_button_icon"):
+				ui_ico.call("apply_button_icon", _btn_action, "fish", 20, Color.WHITE)
 
 
 func _show_toast(msg: String, duration: float = 3.2) -> void:
@@ -2262,16 +2277,16 @@ func _tick_reeling(dt: float) -> void:
 		_lbl_reel_stats.text = "Tiến độ: %d%%  ·  %.1fm" % [int(roundf(_catch_progress * 100.0)), _fish_dist]
 	if _lbl_reel_header != null:
 		if _line_tension > RED_ZONE_THRESHOLD:
-			_lbl_reel_header.text = "⚠️ DÂY CĂNG ĐỎ! Nhả tay ngay kẻo đứt dây!"
+			_lbl_reel_header.text = "[CẢNH BÁO] DÂY CĂNG ĐỎ! Nhả tay ngay kẻo đứt dây!"
 			_lbl_reel_header.add_theme_color_override("font_color", Color(1.0, 0.42, 0.36))
 		elif _line_tension <= SLACK_THRESHOLD:
-			_lbl_reel_header.text = "⚠️ Dây chùng! Giữ KÉO DÂY ngay!"
+			_lbl_reel_header.text = "[CHÚ Ý] Dây chùng! Giữ KÉO DÂY ngay!"
 			_lbl_reel_header.add_theme_color_override("font_color", Color(1.0, 0.86, 0.36))
 		elif in_safe_zone:
-			_lbl_reel_header.text = "✅ Tuyệt vời Thủ Trưởng! Cá đang vào gần!"
+			_lbl_reel_header.text = "[TỐT] Tuyệt vời Thủ Trưởng! Cá đang vào gần!"
 			_lbl_reel_header.add_theme_color_override("font_color", Color(0.46, 1.0, 0.72))
 		else:
-			_lbl_reel_header.text = "🎣 Giữ KÉO DÂY đưa kim vào vùng Xanh!"
+			_lbl_reel_header.text = "Giữ KÉO DÂY đưa kim vào vùng Xanh!"
 			_lbl_reel_header.add_theme_color_override("font_color", Color(0.95, 0.99, 1.0))
 
 	# Full Catch!
@@ -2282,7 +2297,7 @@ func _tick_reeling(dt: float) -> void:
 func _complete_catch() -> void:
 	var sp_name := str(_current_species.get("name", "Cá Hồng Trường Sa"))
 	var weight_kg := snappedf(_current_weight_kg, 0.02)
-	var rarity_stars := str(_current_species.get("rarity_stars", "★ Phổ biến"))
+	var rarity_stars := str(_current_species.get("rarity_stars", "Hạng I · Phổ biến"))
 	var rarity_col: Color = _current_species.get("rarity_color", Color(0.32, 0.88, 0.72))
 	var stam_bonus := float(_current_species.get("stamina_bonus", 8.0))
 	var mor_bonus := float(_current_species.get("morale_bonus", 2.0))
@@ -2322,9 +2337,9 @@ func _complete_catch() -> void:
 		_lbl_trophy_rarity.text = rarity_stars
 		_lbl_trophy_rarity.add_theme_color_override("font_color", rarity_col)
 	if _lbl_trophy_species != null:
-		_lbl_trophy_species.text = "🐟 %s" % sp_name
+		_lbl_trophy_species.text = "%s" % sp_name
 	if _lbl_trophy_weight != null:
-		_lbl_trophy_weight.text = "⚖️ %.2f kg   ·   ⚡ +%.0f Thể lực   ·   ❤️ +%.0f Tinh thần" % [weight_kg, stam_bonus, mor_bonus]
+		_lbl_trophy_weight.text = "%.2f kg   ·   +%.0f Thể lực   ·   +%.0f Tinh thần" % [weight_kg, stam_bonus, mor_bonus]
 	if _lbl_trophy_session != null:
 		_lbl_trophy_session.text = "Tổng buổi câu: %d con (%.2f kg)" % [_session_caught_count, _session_total_weight]
 

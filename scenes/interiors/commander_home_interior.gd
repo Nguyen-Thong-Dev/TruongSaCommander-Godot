@@ -14,7 +14,7 @@ class_name CommanderHomeInterior
 const ROOM_W: float = 15.0
 const ROOM_D: float = 12.0
 const ROOM_H: float = 3.60
-const DEFAULT_KITCHEN_PROMPT: String = "[E] 🍲 Nấu cá tươi & rau đảo (Buff)"
+const DEFAULT_KITCHEN_PROMPT: String = "[E] Nấu cá tươi & rau đảo (Buff)"
 
 var _building_id: String = "commander_home"
 var _building_name: String = "Nhà Riêng Thủ Trưởng"
@@ -95,7 +95,7 @@ func _refresh_kitchen_prompt() -> void:
 		var fish: Dictionary = ile.call("get_latest_caught_fish") as Dictionary
 		var sp := str(fish.get("species", "Cá Biển Trường Sa"))
 		var wt := float(fish.get("weight", 1.0))
-		prompt_text = "[E] 🍲 Nấu Món Cá Tươi Vừa Câu (%s %.1fkg)" % [sp, wt]
+		prompt_text = "[E] Nấu Món Cá Tươi Vừa Câu (%s %.1fkg)" % [sp, wt]
 	for i in range(_interactables.size()):
 		if str(_interactables[i].get("id", "")) == "cook_meal":
 			_interactables[i]["prompt"] = prompt_text
@@ -166,7 +166,7 @@ func trigger_room_interact(action_id: String) -> Dictionary:
 					ile.call("unlock_diary", "d11")
 				_refresh_kitchen_prompt()
 				return {
-					"toast": "🍲 Thủ Trưởng nấu món %s (%.1fkg) vừa câu thơm lừng căn bếp! (⚡ Thể lực 100%%, +6❤️ Quân Dân, +2⭐ Uy Tín)" % [sp, wt],
+					"toast": "[BẾP NHÀ RIÊNG] Thủ Trưởng nấu món %s (%.1fkg) vừa câu thơm lừng căn bếp! (Thể lực 100%%, +6 Quân Dân, +2 Uy Tín)" % [sp, wt],
 					"modal": "",
 					"stamina_delta": 0.0,
 					"cooked_caught_fish": true,
@@ -402,7 +402,7 @@ func _build_spawn_and_exit() -> void:
 	# Woven coir welcome mat
 	InteriorVisualUtils.add_box(door, Vector3(0.0, 0.012, -0.62), Vector3(1.50, 0.024, 0.78), _m_wood_oak, false, false)
 
-	_register_interactable("exit_to_island", "[E] 🚪 Ra Ngoài Đảo", Vector3(0.0, 1.15, 5.45), 2.6)
+	_register_interactable("exit_to_island", "[E] Ra Ngoài Đảo", Vector3(0.0, 1.15, 5.45), 2.6)
 
 
 func _build_living_room_tea_area() -> void:
@@ -476,7 +476,7 @@ func _build_living_room_tea_area() -> void:
 	InteriorVisualUtils.add_cyl(living, Vector3(-3.07, 0.57, 0.60), 0.045, 0.048, 0.055, m_green, false, false, 8)
 	InteriorVisualUtils.add_cyl(living, Vector3(-2.99, 0.57, 0.65), 0.042, 0.046, 0.055, m_gold, false, false, 8)
 
-	_register_interactable("brew_tea", "[E] 🍵 Pha trà ấm (+35 Thể lực)", Vector3(-3.60, 0.65, 0.60), 2.6)
+	_register_interactable("brew_tea", "[E] Pha trà ấm (+35 Thể lực)", Vector3(-3.60, 0.65, 0.60), 2.6)
 	_register_slot("sit_tea", "drink_tea", Vector3(-3.60, 0.0, 2.08), 0.0, 0.535)
 
 
@@ -530,7 +530,7 @@ func _build_trophy_and_diary_cabinet() -> void:
 	InteriorVisualUtils.add_box(cab, Vector3(1.12, 1.72, -0.14), Vector3(0.46, 0.34, 0.06), m_red, false, false)
 	InteriorVisualUtils.add_cyl(cab, Vector3(1.12, 1.72, -0.09), 0.09, 0.09, 0.03, m_gold, false, false, 12)
 
-	_register_interactable("trophy_cabinet", "[E] 🏆 Xem Tủ Kỷ Vật & Nhật Ký", Vector3(-1.10, 1.25, -4.75), 2.8)
+	_register_interactable("trophy_cabinet", "[E] Xem Tủ Kỷ Vật & Nhật Ký", Vector3(-1.10, 1.25, -4.75), 2.8)
 	_register_slot("read_diary", "read_diary", Vector3(-1.10, 0.0, -4.05), 0.0)
 
 
@@ -655,7 +655,7 @@ func _build_bedroom_and_wardrobe() -> void:
 		InteriorVisualUtils.add_cyl(bed_area, Vector3(6.74, 0.72, nz), 0.055, 0.09, 0.24, m_gold, false, false, 12)
 		InteriorVisualUtils.add_cyl(bed_area, Vector3(6.74, 0.93, nz), 0.13, 0.20, 0.24, _m_lamp_glow, false, false, 14)
 
-	_register_interactable("sleep_bed", "[E] 🛏️ Nghỉ ngơi (Chọn 5 khung giờ)", Vector3(5.15, 0.80, -3.55), 2.8)
+	_register_interactable("sleep_bed", "[E] Nghỉ ngơi (Chọn 5 khung giờ)", Vector3(5.15, 0.80, -3.55), 2.8)
 	_register_slot("sleep", "sleep", Vector3(4.35, 0.0, -3.55), -PI * 0.5)
 
 	# 4-Door Teak Wardrobe slightly ajar showing hanging Ceremonial/Khaki/Camo/Striped uniforms!
@@ -708,7 +708,7 @@ func _build_bedroom_and_wardrobe() -> void:
 	InteriorVisualUtils.add_box(door_cs, Vector3(0.0, 0.0, -0.27), Vector3(0.045, 2.02, 0.54), _m_wood_mahogany, false, true)
 	InteriorVisualUtils.add_box(door_cs, Vector3(-0.035, -0.06, -0.46), Vector3(0.035, 0.22, 0.035), m_gold, false, false)
 
-	_register_interactable("wardrobe_4_outfits", "[E] 👔 Thay Trang Phục (4 bộ)", Vector3(6.05, 1.20, 2.65), 2.7)
+	_register_interactable("wardrobe_4_outfits", "[E] Thay Trang Phục (4 bộ)", Vector3(6.05, 1.20, 2.65), 2.7)
 
 
 func _build_coastal_windows_and_decor() -> void:

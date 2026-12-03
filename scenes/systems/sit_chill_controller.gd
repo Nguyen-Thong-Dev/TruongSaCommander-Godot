@@ -27,7 +27,7 @@ const ORBIT_DRAG_SENSITIVITY: float = 0.0052
 const MIN_ORBIT_PITCH: float = -0.62
 const MAX_ORBIT_PITCH: float = 0.26
 
-const OUTDOOR_STATUS_TEXT := "🌊 Đang ngồi hóng gió ngắm biển Trường Sa · Hồi Thể Lực..."
+const OUTDOOR_STATUS_TEXT := "Đang ngồi hóng gió ngắm biển Trường Sa · Hồi Thể Lực..."
 
 const INDOOR_SEAT_CATALOG: Dictionary = {
 	"commander_home": {
@@ -36,7 +36,7 @@ const INDOOR_SEAT_CATALOG: Dictionary = {
 			"seat_height": 0.535,
 			"activity": "drink_tea",
 			"prop": "tea_cup",
-			"status": "☕ Đang nhâm nhi trà sen ngắm biển Trường Sa · Hồi Thể Lực...",
+			"status": "Đang nhâm nhi trà sen ngắm biển Trường Sa · Hồi Thể Lực...",
 		},
 	},
 	"commander_office": {
@@ -45,7 +45,7 @@ const INDOOR_SEAT_CATALOG: Dictionary = {
 			"seat_height": 0.585,
 			"activity": "read_book",
 			"prop": "clipboard",
-			"status": "📋 Đang ngồi bàn làm việc xem sổ lệnh · Hồi Thể Lực...",
+			"status": "Đang ngồi bàn làm việc xem sổ lệnh · Hồi Thể Lực...",
 		},
 	},
 	"town_cafe": {
@@ -54,21 +54,21 @@ const INDOOR_SEAT_CATALOG: Dictionary = {
 			"seat_height": 0.445,
 			"activity": "drink_tea",
 			"prop": "coffee_cup",
-			"status": "☕ Đang nhâm nhi cà phê đá nghe bà con trò chuyện · Hồi Thể Lực...",
+			"status": "Đang nhâm nhi cà phê đá nghe bà con trò chuyện · Hồi Thể Lực...",
 		},
 		"table_2": {
 			"seat_name": "Bàn Cà Phê Quán Nước",
 			"seat_height": 0.445,
 			"activity": "drink_tea",
 			"prop": "coffee_cup",
-			"status": "☕ Đang nhâm nhi cà phê đá nghe bà con trò chuyện · Hồi Thể Lực...",
+			"status": "Đang nhâm nhi cà phê đá nghe bà con trò chuyện · Hồi Thể Lực...",
 		},
 		"table_3": {
 			"seat_name": "Bàn Cà Phê Quán Nước",
 			"seat_height": 0.445,
 			"activity": "drink_tea",
 			"prop": "coffee_cup",
-			"status": "☕ Đang nhâm nhi cà phê đá nghe bà con trò chuyện · Hồi Thể Lực...",
+			"status": "Đang nhâm nhi cà phê đá nghe bà con trò chuyện · Hồi Thể Lực...",
 		},
 	},
 }
@@ -210,7 +210,7 @@ func _find_nearest_outdoor_seat(player_pos: Vector3) -> Dictionary:
 				"activity": "sit_chair",
 				"prop": "none",
 				"status": OUTDOOR_STATUS_TEXT,
-				"prompt": "[E] 🪑 Ngồi Nghỉ / Tận Hưởng (%s)" % seat_name,
+				"prompt": "[E] Ngồi Nghỉ / Tận Hưởng (%s)" % seat_name,
 				"is_indoor": false,
 				"dist_sq": d2,
 			}
@@ -295,7 +295,7 @@ func _find_nearest_indoor_seat(player_pos: Vector3) -> Dictionary:
 				"activity": str(spec["activity"]),
 				"prop": str(spec["prop"]),
 				"status": str(spec["status"]),
-				"prompt": "[E] 🪑 Ngồi Nghỉ / Tận Hưởng (%s)" % seat_name,
+				"prompt": "[E] Ngồi Nghỉ / Tận Hưởng (%s)" % seat_name,
 				"is_indoor": true,
 				"dist_sq": d2,
 			}

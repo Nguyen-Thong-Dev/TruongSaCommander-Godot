@@ -117,8 +117,8 @@ var lighthouse_active: bool = false
 var horizon_color: Color = Color(0.55, 0.72, 0.86)
 var zenith_color: Color = Color(0.09, 0.28, 0.58)
 var light_color: Color = Color(1.0, 0.90, 0.74)
-var light_energy: float = 1.15
-var ambient_energy: float = 0.85
+var light_energy: float = 1.38
+var ambient_energy: float = 0.48
 var fog_density: float = 0.00034
 
 ## Live vessel wake & map telemetry
@@ -152,7 +152,7 @@ var inventory: Dictionary = {
 
 var gps_active: bool = false
 var gps_label: String = ""
-var gps_icon: String = "📍"
+var gps_icon: String = "gps"
 var gps_target: Vector3 = Vector3.ZERO
 
 var discovered_wonders: Array[String] = []
@@ -312,14 +312,18 @@ func get_weather_label_vi() -> String:
 			return "Biển lặng"
 
 
-func get_weather_emoji() -> String:
+func get_weather_icon_id() -> String:
 	match weather:
 		"storm":
-			return "⛈️"
+			return "storm"
 		"rain":
-			return "🌧️"
+			return "rain"
 		_:
-			return "🌙" if night_factor > 0.6 else "☀️"
+			return "moon" if night_factor > 0.6 else "sun"
+
+
+func get_weather_emoji() -> String:
+	return get_weather_icon_id()
 
 
 func set_stamina(value: float) -> void:
@@ -355,11 +359,11 @@ func add_inventory(item_key: String, delta_amount: int) -> int:
 	return nxt
 
 
-func set_gps_pin(label: String, world_pos: Vector3, icon: String = "📍") -> void:
+func set_gps_pin(label: String, world_pos: Vector3, icon: String = "gps") -> void:
 	gps_active = true
 	gps_label = label
 	gps_target = world_pos
-	gps_icon = icon
+	gps_icon = UIIcons.resolve_icon_id(icon) if UIIcons != null else "gps"
 	gps_changed.emit(true, label, world_pos)
 
 
@@ -658,14 +662,16 @@ func _recompute_astronomy() -> void:
 		var noon_sun := Color(1.0, 0.96, 0.90)
 		var storm_sun := Color(0.74, 0.80, 0.88)
 		light_color = noon_sun.lerp(warm_sun, clampf(sunset_factor * 0.92, 0.0, 1.0)).lerp(storm_sun, storm_factor * 0.65)
-		light_energy = lerpf(0.28, 1.18, smoothstep(-0.04, 0.65, sun_elev)) * (1.0 - storm_factor * 0.45)
+		light_energy = lerpf(0.42, 1.48, smoothstep(-0.04, 0.65, sun_elev)) * (1.0 - storm_factor * 0.42)
 	else:
 		active_light_direction = Vector3(moon_direction.x, maxf(moon_direction.y, 0.18), moon_direction.z).normalized()
-		light_color = Color(0.52, 0.68, 0.95)
-		light_energy = lerpf(0.18, 0.32, night_factor) * (1.0 - storm_factor * 0.55)
+		light_color = Color(0.62, 0.78, 1.0)
+		light_energy = lerpf(0.26, 0.46, night_factor) * (1.0 - storm_factor * 0.48)
 
-	# Physically balanced sky ambient: rich shadow contrast by day without SSAO, readable moonlit ambiance at night!
-	ambient_energy = lerpf(0.24, 0.34, day_factor) * (1.0 - storm_factor * 0.18)
+	# V5.0 Wave 1: Crisp iPhone OLED AgX ambient (0.48 noon / ~0.42 golden hour / 0.36 readable silver-blue night)
+	var base_ambient := lerpf(0.36, 0.48, day_factor)
+	base_ambient = lerpf(base_ambient, 0.42, clampf(sunset_factor * 0.65, 0.0, 1.0))
+	ambient_energy = base_ambient * (1.0 - storm_factor * 0.16)
 	fog_density = lerpf(0.00022, 0.00135, storm_factor * 0.85 + rain_factor * 0.25)
 	if night_factor > 0.5:
 		fog_density = maxf(fog_density, 0.00042)

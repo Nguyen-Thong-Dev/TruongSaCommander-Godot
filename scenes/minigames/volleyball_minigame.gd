@@ -179,7 +179,7 @@ class TimingRingOverlay extends Control:
 		if in_perfect:
 			ring_col = Color(1.0, 0.92, 0.20, 1.0)
 			ring_w = 6.2
-			hint_txt = "⚡ ĐẬP NGAY!"
+			hint_txt = "ĐẬP NGAY!"
 			hint_col = Color(1.0, 0.94, 0.34, 1.0)
 		elif in_good:
 			ring_col = Color(0.30, 0.98, 0.62, 0.98)
@@ -502,7 +502,7 @@ func force_timing_window_ready() -> void:
 	_active_ai_jump_fired = false
 	_update_ball_parabolic_transform()
 	_update_timing_overlay_position()
-	_update_status_text("🙌 Đồng đội chuyền hai đẹp! Thủ Trưởng đập bóng ngay!")
+	_update_status_text("Đồng đội chuyền hai đẹp! Thủ Trưởng đập bóng ngay!")
 	_update_action_button_visual()
 
 
@@ -683,9 +683,9 @@ func _begin_serve_ready(wait_sec: float) -> void:
 
 	var is_match_pt := (_score_player == TARGET_SCORE - 1) or (_score_opponent == TARGET_SCORE - 1)
 	if is_match_pt:
-		_update_status_text("🔥 MATCH POINT! Trọng tài chuẩn bị thổi còi giao bóng!")
+		_update_status_text("[MATCH POINT] Trọng tài chuẩn bị thổi còi giao bóng!")
 	else:
-		_update_status_text("🏐 Lữ Đoàn 147 chuẩn bị giao bóng · Sẵn sàng đón nhịp!")
+		_update_status_text("Lữ Đoàn 147 chuẩn bị giao bóng · Sẵn sàng đón nhịp!")
 
 
 func _tick_serve_ready(dt: float) -> void:
@@ -733,7 +733,7 @@ func _start_opponent_to_teammate(from_pos: Vector3, tm_idx: int, dur: float) -> 
 	_set_ball_glow(false)
 	if _target_ring_3d != null:
 		_target_ring_3d.visible = false
-	_update_status_text("🏐 Pha bóng thứ %d · Đồng đội Hải quân băng lên đỡ bước 1!" % (_rally_hits + 1))
+	_update_status_text("Pha bóng thứ %d · Đồng đội Hải quân băng lên đỡ bước 1!" % (_rally_hits + 1))
 
 
 func _tick_opponent_to_teammate(dt: float) -> void:
@@ -763,9 +763,9 @@ func _start_incoming_player_window(from_pos: Vector3, is_teammate_set: bool, dur
 		_target_ring_3d.global_position = Vector3(_player_slot_pos.x, _court_center.y + 0.062, _player_slot_pos.z)
 
 	if is_teammate_set:
-		_update_status_text("🙌 Pha bóng thứ %d · Chuyền hai đẹp! Thủ Trưởng sẵn sàng ĐẬP BÓNG!" % (_rally_hits + 1))
+		_update_status_text("Pha bóng thứ %d · Chuyền hai đẹp! Thủ Trưởng sẵn sàng ĐẬP BÓNG!" % (_rally_hits + 1))
 	else:
-		_update_status_text("🏐 Pha bóng thứ %d · Bóng bay sang! Căn Vòng Vàng ĐỠ / ĐẬP BÓNG!" % (_rally_hits + 1))
+		_update_status_text("Pha bóng thứ %d · Bóng bay sang! Căn Vòng Vàng ĐỠ / ĐẬP BÓNG!" % (_rally_hits + 1))
 	_update_ball_parabolic_transform()
 	_update_timing_overlay_position()
 
@@ -809,8 +809,8 @@ func _launch_player_perfect_spike(ring_pos: Vector2) -> void:
 	# Audio + celebratory banner + immediate deterministic point award!
 	_play_spike_thwack()
 	_play_crowd_cheer()
-	_show_banner("⚡ PERFECT! ĐẬP BÓNG ĂN ĐIỂM!", 0)
-	_award_point(true, "⚡ Thủ Trưởng đập bóng chéo sân uy lực! +1 Điểm Đội Thủ Trưởng!", true)
+	_show_banner("PERFECT! ĐẬP BÓNG ĂN ĐIỂM!", 0)
+	_award_point(true, "Thủ Trưởng đập bóng chéo sân uy lực! +1 Điểm Đội Thủ Trưởng!", true)
 
 
 func _launch_player_good_return(ring_pos: Vector2) -> void:
@@ -836,8 +836,8 @@ func _launch_player_good_return(ring_pos: Vector2) -> void:
 	_ball_spin_speed = 7.4
 	_set_ball_glow(false)
 	_play_court_hit_sfx(_ball_from, true)
-	_show_banner("✓ TỐT! BÓNG QUA LƯỚI!", 1)
-	_update_status_text("🔥 Pha bóng thứ %d · Bóng qua lưới sang sân Lữ Đoàn 147!" % _rally_hits)
+	_show_banner("TỐT! BÓNG QUA LƯỚI!", 1)
+	_update_status_text("Pha bóng thứ %d · Bóng qua lưới sang sân Lữ Đoàn 147!" % _rally_hits)
 
 
 func _tick_ball_to_opponent(dt: float) -> void:
@@ -852,8 +852,8 @@ func _tick_ball_to_opponent(dt: float) -> void:
 		# Under sustained rally pressure (>=4 hits), Brigade 147 occasionally errors into the net!
 		if _rally_hits >= 4 and _rng.randf() < 0.30:
 			_play_crowd_cheer()
-			_show_banner("🎯 ĐỐI PHƯƠNG ĐÁNH HỎNG! +1 ĐIỂM!", 1)
-			_award_point(true, "🎯 Đối phương cứu bóng không qua lưới! +1 Điểm Đội Thủ Trưởng!", false)
+			_show_banner("ĐỐI PHƯƠNG ĐÁNH HỎNG! +1 ĐIỂM!", 1)
+			_award_point(true, "Đối phương cứu bóng không qua lưới! +1 Điểm Đội Thủ Trưởng!", false)
 			return
 
 		# Dynamic counter-attack: either straight back to Thu Truong or to a Navy Teammate for a Set!
@@ -880,9 +880,9 @@ func _handle_player_miss(ring_pos: Vector2, was_early: bool) -> void:
 	_apply_ball_and_shadow_pos()
 	_play_whistle_short()
 
-	var banner_txt := "✗ ĐẬP SỚM! LỮ ĐOÀN 147 GHI ĐIỂM!" if was_early else "✗ HỤT NHỊP! LỮ ĐOÀN 147 GHI ĐIỂM!"
+	var banner_txt := "ĐẬP SỚM! LỮ ĐOÀN 147 GHI ĐIỂM!" if was_early else "HỤT NHỊP! LỮ ĐOÀN 147 GHI ĐIỂM!"
 	_show_banner(banner_txt, 2)
-	_award_point(false, "📣 Bóng chạm sân! +1 Điểm Lữ Đoàn 147 — Tập trung pha tiếp theo!", false)
+	_award_point(false, "Bóng chạm sân! +1 Điểm Lữ Đoàn 147 — Tập trung pha tiếp theo!", false)
 
 
 func _award_point(player_scored: bool, status_msg: String, with_spike_flight: bool) -> void:
@@ -961,25 +961,25 @@ func _finish_match() -> void:
 			IslandLifeEvents.call("unlock_diary", "d24")
 
 	if _lbl_result_title != null:
-		_lbl_result_title.text = "🏆 CHIẾN THẮNG! ĐỘI THỦ TRƯỞNG THẮNG SET!" if won else "🏐 KẾT THÚC TRẬN GIAO LƯU 3v3!"
+		_lbl_result_title.text = "CHIẾN THẮNG! ĐỘI THỦ TRƯỞNG THẮNG SET!" if won else "KẾT THÚC TRẬN GIAO LƯU 3v3!"
 		_lbl_result_title.modulate = Color(1.0, 0.90, 0.34) if won else Color(0.76, 0.92, 1.0)
 	if _lbl_result_score != null:
-		_lbl_result_score.text = "🇻🇳 ĐỘI THỦ TRƯỞNG   %d — %d   LỮ ĐOÀN 147 🪖" % [_score_player, _score_opponent]
+		_lbl_result_score.text = "ĐỘI THỦ TRƯỞNG   %d — %d   LỮ ĐOÀN 147" % [_score_player, _score_opponent]
 	if _lbl_result_stats != null:
-		_lbl_result_stats.text = "⚡ Đập Perfect: %d   ·   ✓ Đỡ Tốt: %d   ·   🔥 Chuỗi dài nhất: %d pha" % [
+		_lbl_result_stats.text = "Đập Perfect: %d   ·   Đỡ Tốt: %d   ·   Chuỗi dài nhất: %d pha" % [
 			_perfect_count, _good_count, _max_rally
 		]
 	if _lbl_result_rewards != null:
-		_lbl_result_rewards.text = "🎁 Thưởng: +%.0f⚡ Thể lực  ·  +%.0f⭐ Uy tín  ·  +%.0f❤️ Tình Quân Dân  ·  📖 Nhật ký #24" % [
+		_lbl_result_rewards.text = "Thưởng: +%.0f Thể lực  ·  +%.0f Uy tín  ·  +%.0f Tình Quân Dân  ·  Nhật ký #24" % [
 			_last_stamina_reward, _last_prestige_reward, _last_morale_reward
 		]
 	if _result_panel != null:
 		_result_panel.visible = true
 
 	if won:
-		_update_status_text("🏆 Hoan hô! Đội Thủ Trưởng giành chiến thắng thuyết phục %d–%d!" % [_score_player, _score_opponent])
+		_update_status_text("Hoan hô! Đội Thủ Trưởng giành chiến thắng thuyết phục %d–%d!" % [_score_player, _score_opponent])
 	else:
-		_update_status_text("👏 Trận giao lưu thể thao chiều Trường Sa kết thúc sôi nổi (%d–%d)!" % [_score_player, _score_opponent])
+		_update_status_text("Trận giao lưu thể thao chiều Trường Sa kết thúc sôi nổi (%d–%d)!" % [_score_player, _score_opponent])
 
 
 func _tick_match_over(dt: float) -> void:
@@ -1992,7 +1992,7 @@ func _build_ui() -> void:
 	_scoreboard_panel.add_child(sb_hbox)
 
 	var lbl_team_p := Label.new()
-	lbl_team_p.text = "★ ĐỘI THỦ TRƯỞNG"
+	lbl_team_p.text = "ĐỘI THỦ TRƯỞNG"
 	lbl_team_p.add_theme_font_size_override("font_size", 17)
 	lbl_team_p.add_theme_color_override("font_color", Color(0.98, 0.94, 0.72))
 	sb_hbox.add_child(lbl_team_p)
@@ -2022,7 +2022,7 @@ func _build_ui() -> void:
 	badge_o.add_child(_lbl_score_opponent)
 
 	var lbl_team_o := Label.new()
-	lbl_team_o.text = "LỮ ĐOÀN 147 ★"
+	lbl_team_o.text = "LỮ ĐOÀN 147"
 	lbl_team_o.add_theme_font_size_override("font_size", 17)
 	lbl_team_o.add_theme_color_override("font_color", Color(0.84, 0.96, 0.76))
 	sb_hbox.add_child(lbl_team_o)
@@ -2043,7 +2043,7 @@ func _build_ui() -> void:
 	_safe_root.add_child(_status_pill)
 
 	_lbl_status = Label.new()
-	_lbl_status.text = "🏐 Chạm 5 điểm thắng Set · Sẵn sàng giao bóng!"
+	_lbl_status.text = "Chạm 5 điểm thắng Set · Sẵn sàng giao bóng!"
 	_lbl_status.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_lbl_status.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	_lbl_status.add_theme_font_size_override("font_size", 14)
@@ -2051,12 +2051,15 @@ func _build_ui() -> void:
 	_status_pill.add_child(_lbl_status)
 
 	# 4. Top-Right Exit Button ([Rời Sân (Esc)])
+	var ui_ico_v := get_node_or_null("/root/UIIcons")
 	_btn_exit = Button.new()
 	_btn_exit.name = "ExitCourtButton"
-	_btn_exit.text = "✕ Rời Sân (Esc)"
+	_btn_exit.text = "Rời Sân (Esc)"
 	_btn_exit.focus_mode = Control.FOCUS_NONE
 	_btn_exit.custom_minimum_size = Vector2(148.0, 44.0)
 	_btn_exit.add_theme_font_size_override("font_size", 14)
+	if ui_ico_v != null and ui_ico_v.has_method("apply_button_icon"):
+		ui_ico_v.call("apply_button_icon", _btn_exit, "close", 15, Color(1.0, 0.95, 0.92))
 	_btn_exit.add_theme_stylebox_override("normal", _style_btn_exit)
 	_btn_exit.add_theme_stylebox_override("hover", _style_btn_exit)
 	_btn_exit.add_theme_stylebox_override("pressed", _style_btn_exit)
@@ -2088,7 +2091,7 @@ func _build_ui() -> void:
 	_safe_root.add_child(_banner_panel)
 
 	_lbl_banner = Label.new()
-	_lbl_banner.text = "⚡ PERFECT! ĐẬP BÓNG ĂN ĐIỂM!"
+	_lbl_banner.text = "PERFECT! ĐẬP BÓNG ĂN ĐIỂM!"
 	_lbl_banner.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_lbl_banner.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	_lbl_banner.add_theme_font_size_override("font_size", 18)
@@ -2111,19 +2114,21 @@ func _build_ui() -> void:
 	_safe_root.add_child(_hint_pill)
 
 	var lbl_hint := Label.new()
-	lbl_hint.text = "🏐 Chạm nút hoặc [Space] khi Vòng Căn Nhịp khớp Vòng Vàng!"
+	lbl_hint.text = "Chạm nút hoặc [Space] khi Vòng Căn Nhịp khớp Vòng Vàng!"
 	lbl_hint.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	lbl_hint.add_theme_font_size_override("font_size", 13)
 	lbl_hint.add_theme_color_override("font_color", Color(0.86, 0.95, 1.0))
 	_hint_pill.add_child(lbl_hint)
 
-	# 7. Bottom-Right Big Thumb Action Button ([🏐 ĐỠ / ĐẬP BÓNG!])
+	# 7. Bottom-Right Big Thumb Action Button (ĐỠ / ĐẬP BÓNG!)
 	_btn_action = Button.new()
 	_btn_action.name = "VolleyballActionButton"
-	_btn_action.text = "🏐 ĐỠ / ĐẬP BÓNG!\n[Space / Chạm]"
+	_btn_action.text = "ĐỠ / ĐẬP BÓNG!\n[Space / Chạm]"
 	_btn_action.focus_mode = Control.FOCUS_NONE
 	_btn_action.custom_minimum_size = Vector2(236.0, 74.0)
 	_btn_action.add_theme_font_size_override("font_size", 17)
+	if ui_ico_v != null and ui_ico_v.has_method("apply_button_icon"):
+		ui_ico_v.call("apply_button_icon", _btn_action, "volleyball", 22, Color.WHITE)
 	_btn_action.add_theme_stylebox_override("normal", _style_action_idle)
 	_btn_action.add_theme_stylebox_override("hover", _style_action_idle)
 	_btn_action.add_theme_stylebox_override("pressed", _style_action_pressed)
@@ -2159,27 +2164,27 @@ func _build_ui() -> void:
 	_result_panel.add_child(rvbox)
 
 	_lbl_result_title = Label.new()
-	_lbl_result_title.text = "🏆 CHIẾN THẮNG! ĐỘI THỦ TRƯỞNG THẮNG SET!"
+	_lbl_result_title.text = "CHIẾN THẮNG! ĐỘI THỦ TRƯỞNG THẮNG SET!"
 	_lbl_result_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_lbl_result_title.add_theme_font_size_override("font_size", 20)
 	rvbox.add_child(_lbl_result_title)
 
 	_lbl_result_score = Label.new()
-	_lbl_result_score.text = "🇻🇳 ĐỘI THỦ TRƯỞNG   5 — 0   LỮ ĐOÀN 147 🪖"
+	_lbl_result_score.text = "ĐỘI THỦ TRƯỞNG   5 — 0   LỮ ĐOÀN 147"
 	_lbl_result_score.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_lbl_result_score.add_theme_font_size_override("font_size", 18)
 	_lbl_result_score.add_theme_color_override("font_color", Color(0.98, 0.98, 1.0))
 	rvbox.add_child(_lbl_result_score)
 
 	_lbl_result_stats = Label.new()
-	_lbl_result_stats.text = "⚡ Đập Perfect: 0   ·   ✓ Đỡ Tốt: 0   ·   🔥 Chuỗi dài nhất: 0 pha"
+	_lbl_result_stats.text = "Đập Perfect: 0   ·   Đỡ Tốt: 0   ·   Chuỗi dài nhất: 0 pha"
 	_lbl_result_stats.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_lbl_result_stats.add_theme_font_size_override("font_size", 14)
 	_lbl_result_stats.add_theme_color_override("font_color", Color(0.78, 0.92, 1.0))
 	rvbox.add_child(_lbl_result_stats)
 
 	_lbl_result_rewards = Label.new()
-	_lbl_result_rewards.text = "🎁 Thưởng: +25⚡ Thể lực  ·  +4⭐ Uy tín  ·  +4❤️ Tình Quân Dân  ·  📖 Nhật ký #24"
+	_lbl_result_rewards.text = "Thưởng: +25 Thể lực  ·  +4 Uy tín  ·  +4 Tình Quân Dân  ·  Nhật ký #24"
 	_lbl_result_rewards.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_lbl_result_rewards.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_lbl_result_rewards.add_theme_font_size_override("font_size", 14)
@@ -2193,10 +2198,12 @@ func _build_ui() -> void:
 
 	_btn_rematch = Button.new()
 	_btn_rematch.name = "RematchButton"
-	_btn_rematch.text = "🏐 Đấu Lại"
+	_btn_rematch.text = "Đấu Lại"
 	_btn_rematch.focus_mode = Control.FOCUS_NONE
 	_btn_rematch.custom_minimum_size = Vector2(168.0, 48.0)
 	_btn_rematch.add_theme_font_size_override("font_size", 16)
+	if ui_ico_v != null and ui_ico_v.has_method("apply_button_icon"):
+		ui_ico_v.call("apply_button_icon", _btn_rematch, "volleyball", 18, Color.WHITE)
 	_btn_rematch.add_theme_stylebox_override("normal", _style_btn_rematch)
 	_btn_rematch.add_theme_stylebox_override("hover", _style_btn_rematch)
 	_btn_rematch.add_theme_stylebox_override("pressed", _style_action_pressed)
@@ -2311,19 +2318,26 @@ func _set_action_button_mode(mode: int) -> void:
 	if _btn_action == null or _current_action_style_mode == mode:
 		return
 	_current_action_style_mode = mode
+	var ui_ico_m := get_node_or_null("/root/UIIcons")
 	match mode:
 		2:
 			_btn_action.add_theme_stylebox_override("normal", _style_action_perfect)
 			_btn_action.add_theme_stylebox_override("hover", _style_action_perfect)
-			_btn_action.text = "⚡ ĐẬP BÓNG NGAY!\n[PERFECT ZONE!]"
+			_btn_action.text = "ĐẬP BÓNG NGAY!\n[PERFECT ZONE!]"
+			if ui_ico_m != null and ui_ico_m.has_method("apply_button_icon"):
+				ui_ico_m.call("apply_button_icon", _btn_action, "bolt", 22, Color(1.0, 0.94, 0.34))
 		1:
 			_btn_action.add_theme_stylebox_override("normal", _style_action_good)
 			_btn_action.add_theme_stylebox_override("hover", _style_action_good)
-			_btn_action.text = "🏐 ĐỠ / ĐẬP BÓNG!\n[Space / Chạm]"
+			_btn_action.text = "ĐỠ / ĐẬP BÓNG!\n[Space / Chạm]"
+			if ui_ico_m != null and ui_ico_m.has_method("apply_button_icon"):
+				ui_ico_m.call("apply_button_icon", _btn_action, "volleyball", 22, Color.WHITE)
 		_:
 			_btn_action.add_theme_stylebox_override("normal", _style_action_idle)
 			_btn_action.add_theme_stylebox_override("hover", _style_action_idle)
-			_btn_action.text = "🏐 ĐỠ / ĐẬP BÓNG!\n[Space / Chạm]"
+			_btn_action.text = "ĐỠ / ĐẬP BÓNG!\n[Space / Chạm]"
+			if ui_ico_m != null and ui_ico_m.has_method("apply_button_icon"):
+				ui_ico_m.call("apply_button_icon", _btn_action, "volleyball", 22, Color.WHITE)
 
 
 func _refresh_scoreboard_ui() -> void:

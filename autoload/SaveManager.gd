@@ -80,7 +80,7 @@ func get_save_summary() -> String:
 		var dids: Variant = (life_v as Dictionary).get("unlocked_diary_ids")
 		if dids is Array:
 			diary_cnt = (dids as Array).size()
-	return "Ngày %d · %02d:%02d · ⭐%d ❤️%d · %d/30 Nhật ký" % [day, hh, mm, p, m, diary_cnt]
+	return "Ngày %d · %02d:%02d · Uy tín %d · Quân dân %d · %d/30 Nhật ký" % [day, hh, mm, p, m, diary_cnt]
 
 
 func _notification(what: int) -> void:
@@ -272,7 +272,7 @@ func load_game() -> bool:
 		var gd := gps_v as Dictionary
 		if bool(gd.get("active", false)) and gd.get("pos") is Array and (gd["pos"] as Array).size() == 3:
 			var gp: Array = gd["pos"]
-			GameState.set_gps_pin(str(gd.get("label", "")), Vector3(float(gp[0]), float(gp[1]), float(gp[2])), str(gd.get("icon", "📍")))
+			GameState.set_gps_pin(str(gd.get("label", "")), Vector3(float(gp[0]), float(gp[1]), float(gp[2])), str(gd.get("icon", "gps")))
 		else:
 			GameState.clear_gps_pin()
 

@@ -919,12 +919,13 @@ static func set_prop(rig: Dictionary, prop_type: String) -> void:
 		return
 
 	if p == "rifle":
-		# Primary rifle held in right hand/across chest during patrol...
+		# Primary rifle held in right hand: +Y barrel points straight UP when forearm is horizontal, magazine forward!
 		var mi_hand := MeshInstance3D.new()
 		mi_hand.name = "PropMesh_rifle"
 		mi_hand.cast_shadow = shadow_mode
 		mi_hand.mesh = _get_or_build_prop_mesh("rifle")
-		mi_hand.position = Vector3(0.0, 0.06, -0.04)
+		mi_hand.position = Vector3(0.0, 0.05, 0.03)
+		mi_hand.rotation = Vector3(1.55, 0.0, 0.0)
 		r_holder.add_child(mi_hand)
 
 		# ...AND pre-attach a back-slung rifle on ChestAttach so saluting instantly slings the rifle behind back!
@@ -1130,9 +1131,21 @@ static func apply_pose(
 	var foot_sole_h: float = float(rig.get("foot_sole_h", 0.09))
 	var hips_rest_y: float = float(rig.get("hips_rest_y", 0.93))
 
-	# Auto-sling rifle onto back during Salute, Wave, Sitting, Sleeping, or Praying!
+	# Auto-sling rifle onto back during Salute, Wave, Conversation, Sitting, Sleeping, Praying, or Exercises!
 	if str(rig.get("active_prop", "none")) == "rifle":
-		var should_sling := is_seated_activity(activity) or (activity == "salute" or activity == "wave" or activity == "sleep_lie" or activity == "meditate_pray")
+		var should_sling := (
+			is_seated_activity(activity)
+			or activity == "salute"
+			or activity == "wave"
+			or activity == "sleep_lie"
+			or activity == "meditate_pray"
+			or activity == "talk_pair"
+			or activity == "patrol_talk"
+			or activity == "pull_up"
+			or activity == "pull_up_high"
+			or activity == "parallel_dips"
+			or activity == "pushup"
+		)
 		if bool(rig.get("rifle_slung", false)) != should_sling:
 			rig["rifle_slung"] = should_sling
 			var umb_node: Node3D = rig.get("umbrella_holder") as Node3D
@@ -1219,13 +1232,14 @@ static func apply_pose(
 			var has_rifle: bool = (active_prop_name == "rifle")
 			var has_tray: bool = (active_prop_name == "fish_tray")
 			if has_rifle:
-				# Secure 2-handed patrol rifle carry across chest!
-				arm_r_e = Vector3(0.62 + s * 0.08, 0.0, 0.18)
-				fore_r_e = Vector3(1.18, 0.0, 0.25)
-				hand_r_e = Vector3(-0.15, 0.0, 0.0)
-				arm_l_e = Vector3(0.76 - s * 0.08, 0.0, -0.32)
-				fore_l_e = Vector3(1.15, 0.0, -0.36)
-				hand_l_e = Vector3(-0.10, 0.0, 0.0)
+				# Pose B — Vietnamese Army Patrol / March Diagonal Across-Chest Rifle Carry (FK verified +53 deg!)
+				var bob := s * 0.04 * amp
+				arm_r_e = Vector3(0.22 + bob, 0.0, 0.08)
+				fore_r_e = Vector3(1.32, 0.0, 0.14)
+				hand_r_e = Vector3(-0.06, -0.72, 0.0)
+				arm_l_e = Vector3(0.80 + bob, 0.0, -0.20)
+				fore_l_e = Vector3(1.50, 0.0, -0.35)
+				hand_l_e = Vector3.ZERO
 			elif has_tray:
 				# Two-handed seafood tray carry steady in front of waist!
 				arm_l_e = Vector3(0.32, 0.0, 0.08)
@@ -1560,20 +1574,86 @@ static func apply_pose(
 			hand_r_e = Vector3(0.18 + ex * 0.14, 0.0, 0.0)
 			head_e = Vector3(-0.10, ex * 0.12, 0.0)
 
+		"pull_up", "pull_up_high":
+			# Exact FK-locked Military Pull-Up: palms fixed symmetrically at (+/-0.22m, bar_h, 0.0) with 0mm vertical drift!
+			var bar_h: float = seat_height if seat_height > 1.2 else (2.30 if activity == "pull_up_high" else 2.10)
+			var raw_p := 0.5 - 0.5 * cos(t * 2.1)
+			var rep := raw_p * raw_p * (3.0 - 2.0 * raw_p)
+			spine_e = Vector3(-0.02 - rep * 0.04, 0.0, 0.0)
+			chest_e = Vector3(-0.02 - rep * 0.04, 0.0, 0.0)
+			var arm_x := 3.04 - rep * 2.12
+			var arm_z := -0.045 - rep * 0.56
+			var fore_x := 0.14 + rep * 2.14
+			var fore_z := 0.31 * sin(rep * PI) + 0.025 * rep
+			arm_r_e = Vector3(arm_x, 0.0, arm_z)
+			fore_r_e = Vector3(fore_x, 0.0, fore_z)
+			hand_r_e = Vector3(0.35, 0.0, 0.0)
+			arm_l_e = Vector3(arm_x, 0.0, -arm_z)
+			fore_l_e = Vector3(fore_x, 0.0, -fore_z)
+			hand_l_e = Vector3(0.35, 0.0, 0.0)
+			var palm_pos_pu := _compute_right_palm_fk(rest_pos, rest_rot, hips_e, spine_e, chest_e, arm_r_e, fore_r_e, hand_r_e)
+			hips_off = Vector3(0.0, bar_h - palm_pos_pu.y, -palm_pos_pu.z)
+			# Knees tucked neatly behind & clear of sand pit!
+			thigh_l_e = Vector3(-0.14, 0.0, 0.05)
+			shin_l_e = Vector3(-1.42, 0.0, 0.0)
+			foot_l_e = Vector3(-0.28, 0.0, 0.0)
+			thigh_r_e = Vector3(-0.14, 0.0, -0.05)
+			shin_r_e = Vector3(-1.42, 0.0, 0.0)
+			foot_r_e = Vector3(-0.28, 0.0, 0.0)
+			head_e = Vector3(-0.14 + rep * 0.10, 0.0, 0.0)
+
+		"parallel_dips":
+			# Exact FK-locked Military Parallel Bar Dips: palms fixed at (+/-0.28m, bar_h=1.38m, 0.0) with 0mm vertical drift!
+			var dip_bar_h: float = seat_height if seat_height > 0.9 else 1.38
+			var raw_d := 0.5 - 0.5 * cos(t * 2.2)
+			var rep_d := raw_d * raw_d * (3.0 - 2.0 * raw_d)
+			spine_e = Vector3(0.08 + rep_d * 0.14, 0.0, 0.0)
+			chest_e = Vector3(0.04 + rep_d * 0.08, 0.0, 0.0)
+			var d_arm_x := -0.04 - rep_d * 1.66
+			var d_arm_z := -0.155 - rep_d * 0.20
+			var d_fore_x := 0.08 + rep_d * 1.76
+			var d_fore_z := 0.01 + 0.085 * sin(rep_d * PI) - 0.070 * rep_d
+			arm_r_e = Vector3(d_arm_x, 0.0, d_arm_z)
+			fore_r_e = Vector3(d_fore_x, 0.0, d_fore_z)
+			hand_r_e = Vector3(-0.30, 0.0, 0.0)
+			arm_l_e = Vector3(d_arm_x, 0.0, -d_arm_z)
+			fore_l_e = Vector3(d_fore_x, 0.0, -d_fore_z)
+			hand_l_e = Vector3(-0.30, 0.0, 0.0)
+			var palm_pos_dip := _compute_right_palm_fk(rest_pos, rest_rot, hips_e, spine_e, chest_e, arm_r_e, fore_r_e, hand_r_e)
+			hips_off = Vector3(0.0, dip_bar_h - palm_pos_dip.y, -palm_pos_dip.z)
+			# Legs suspended & neatly folded behind above sand!
+			thigh_l_e = Vector3(-0.12, 0.0, 0.04)
+			shin_l_e = Vector3(-1.40, 0.0, 0.0)
+			foot_l_e = Vector3(-0.26, 0.0, 0.0)
+			thigh_r_e = Vector3(-0.12, 0.0, -0.04)
+			shin_r_e = Vector3(-1.40, 0.0, 0.0)
+			foot_r_e = Vector3(-0.26, 0.0, 0.0)
+			head_e = Vector3(-0.10 - rep_d * 0.08, 0.0, 0.0)
+
 		"pushup":
-			var rep := 0.5 + 0.5 * sin(t * 3.8)
-			hips_off = Vector3(0.0, -0.62 - rep * 0.16, 0.0)
-			hips_e = Vector3(1.42, 0.0, 0.0)
-			spine_e = Vector3(-0.08, 0.0, 0.0)
-			arm_l_e = Vector3(1.42, 0.0, 0.22 + rep * 0.26)
-			fore_l_e = Vector3(0.20 + rep * 1.18, 0.0, 0.0)
-			hand_l_e = Vector3(-1.10, 0.0, 0.0)
-			arm_r_e = Vector3(1.42, 0.0, -0.22 - rep * 0.26)
-			fore_r_e = Vector3(0.20 + rep * 1.18, 0.0, 0.0)
-			hand_r_e = Vector3(-1.10, 0.0, 0.0)
-			foot_l_e = Vector3(0.65, 0.0, 0.0)
-			foot_r_e = Vector3(0.65, 0.0, 0.0)
-			head_e = Vector3(-0.55, 0.0, 0.0)
+			# Exact FK-locked face-down military pushup: palms planted flat at Y=0.03m on sand, toes grounded!
+			var raw_pu := 0.5 - 0.5 * cos(t * 2.4)
+			var rep_pu := raw_pu * raw_pu * (3.0 - 2.0 * raw_pu)
+			hips_e = Vector3(-1.26 - rep_pu * 0.22, 0.0, 0.0)
+			spine_e = Vector3(0.04, 0.0, 0.0)
+			chest_e = Vector3(0.02, 0.0, 0.0)
+			var p_arm_x := 1.30 - rep_pu * 1.12
+			var p_arm_z := -0.18 - rep_pu * 0.44
+			var p_fore_x := 0.14 + rep_pu * 1.46
+			var p_fore_z := 0.14 + rep_pu * 0.36
+			arm_r_e = Vector3(p_arm_x, 0.0, p_arm_z)
+			fore_r_e = Vector3(p_fore_x, 0.0, p_fore_z)
+			hand_r_e = Vector3(-1.15, 0.0, 0.0)
+			arm_l_e = Vector3(p_arm_x, 0.0, -p_arm_z)
+			fore_l_e = Vector3(p_fore_x, 0.0, -p_fore_z)
+			hand_l_e = Vector3(-1.15, 0.0, 0.0)
+			var palm_pu := _compute_right_palm_fk(rest_pos, rest_rot, hips_e, spine_e, chest_e, arm_r_e, fore_r_e, hand_r_e)
+			hips_off = Vector3(0.0, 0.03 - palm_pu.y, -0.45 - palm_pu.z)
+			thigh_l_e = Vector3(0.0, 0.0, 0.04)
+			thigh_r_e = Vector3(0.0, 0.0, -0.04)
+			foot_l_e = Vector3(0.10, 0.0, 0.0)
+			foot_r_e = Vector3(0.10, 0.0, 0.0)
+			head_e = Vector3(0.45, 0.0, 0.0)
 
 		"climb_obstacle":
 			var cl := sin(t * 4.5)
@@ -1642,27 +1722,35 @@ static func apply_pose(
 			head_e = Vector3(sin(t * 2.6) * 0.08, g2 * 0.10, g1 * 0.04)
 
 		_:
-			# Alive relaxed standing idle: organic breathing, subtle weight shift, occasional glance!
-			hips_off = Vector3(slow_sway * 0.014, breath * 0.006, 0.0)
-			hips_e = Vector3(0.0, slow_sway * 0.025, slow_sway * 0.018)
+			# Alive relaxed standing idle (or Pose A Vietnamese Army Guard Stand with rifle vertical beside right shoulder!)
 			if str(rig.get("active_prop", "none")) == "rifle":
-				# Guard standing at port-arms ready stance holding rifle cleanly with both hands
-				arm_r_e = Vector3(0.48, 0.0, 0.14)
-				fore_r_e = Vector3(1.12, 0.0, 0.22)
-				arm_l_e = Vector3(0.58, 0.0, -0.28)
-				fore_l_e = Vector3(1.10, 0.0, -0.32)
+				# Pose A — Crisp Guard Attention: barrel +87 deg straight up beside right shoulder!
+				hips_off = Vector3(0.0, breath * 0.003, 0.0)
+				hips_e = Vector3.ZERO
+				spine_e = Vector3(breath * 0.008, 0.0, 0.0)
+				chest_e = Vector3(breath * 0.012, 0.0, 0.0)
+				arm_r_e = Vector3(0.08, 0.0, 0.04)
+				fore_r_e = Vector3(1.46, 0.0, -0.04)
+				hand_r_e = Vector3(0.02, 0.0, 0.0)
+				arm_l_e = Vector3(0.06, 0.0, -0.05)
+				fore_l_e = Vector3(0.18, 0.0, 0.0)
+				hand_l_e = Vector3.ZERO
+				head_e = Vector3(breath * 0.015, sin(t * 0.45) * 0.08, 0.0)
 			else:
+				hips_off = Vector3(slow_sway * 0.014, breath * 0.006, 0.0)
+				hips_e = Vector3(0.0, slow_sway * 0.025, slow_sway * 0.018)
 				arm_l_e = Vector3(0.05 + breath * 0.02, 0.0, 0.05)
 				fore_l_e = Vector3(0.18 + breath * 0.03, 0.0, 0.0)
 				arm_r_e = Vector3(0.05 - breath * 0.02, 0.0, -0.05)
 				fore_r_e = Vector3(0.18 + breath * 0.03, 0.0, 0.0)
-			head_e = Vector3(breath * 0.02, sin(t * 0.55) * 0.14, slow_sway * 0.025)
+				head_e = Vector3(breath * 0.02, sin(t * 0.55) * 0.14, slow_sway * 0.025)
 
 	# Additive <5m Gaze Look-At split naturally across Chest (18% shoulders) + Neck (28%) + Head (54%) when awake!
-	if activity != "sleep_lie" and activity != "pushup":
+	var is_bar_exercise := (activity == "pull_up" or activity == "pull_up_high" or activity == "parallel_dips")
+	if activity != "sleep_lie" and activity != "pushup" and not is_bar_exercise:
 		var clamped_yaw := clampf(look_yaw, -0.88, 0.88)
 		var clamped_pitch := clampf(look_pitch, -0.32, 0.32)
-		var turn_shoulders := is_seated_activity(activity) or activity == "idle" or activity == "salute" or activity == "wave" or activity == "talk_pair" or activity == "patrol_talk"
+		var turn_shoulders := is_seated_activity(activity) or activity == "idle" or activity == "guard_stand" or activity == "salute" or activity == "wave" or activity == "talk_pair" or activity == "patrol_talk"
 		if turn_shoulders:
 			chest_e.y += clamped_yaw * 0.18
 			neck_e.y += clamped_yaw * 0.28
@@ -1673,10 +1761,10 @@ static func apply_pose(
 		neck_e.x += clamped_pitch * 0.35
 		head_e.x += clamped_pitch * 0.65
 
-	# V3.0 Wave 4: Natural shoulder-level right-arm umbrella grip pose (NEVER open while seated/sleeping/volleyball!)
+	# V3.0 Wave 4: Natural shoulder-level right-arm umbrella grip pose (NEVER open while seated/sleeping/volleyball/bars!)
 	if str(rig.get("weather_gear", "none")) == "umbrella":
 		var umb_holder: Node3D = rig.get("umbrella_holder") as Node3D
-		var allow_open := (not is_seated_activity(activity)) and activity != "sleep_lie" and activity != "volleyball_play" and activity != "pushup"
+		var allow_open := (not is_seated_activity(activity)) and activity != "sleep_lie" and activity != "volleyball_play" and activity != "pushup" and not is_bar_exercise
 		if umb_holder != null and umb_holder.visible != allow_open:
 			umb_holder.visible = allow_open
 			var prop_h: Node3D = rig.get("prop_holder") as Node3D
@@ -1688,8 +1776,8 @@ static func apply_pose(
 			fore_r_e = Vector3(1.12 - u_sway * 0.5, 0.0, 0.08)
 			hand_r_e = Vector3(0.0, 0.0, 0.0)
 
-	# Apply ALL 17 BONES cleanly with smooth Quaternion SLERP blending!
-	var b_a := clampf(blend_alpha, 0.02, 1.0)
+	# Apply ALL 17 BONES cleanly with smooth Quaternion SLERP blending (use exact 1.0 lock during bar exercises!)
+	var b_a := 1.0 if is_bar_exercise else clampf(blend_alpha, 0.02, 1.0)
 	_pose_bone(skel, bones, rest_rot, "Hips", hips_e, b_a)
 	var hips_idx: int = bones.get("Hips", -1)
 	if hips_idx >= 0:
@@ -1717,6 +1805,33 @@ static func apply_pose(
 	_pose_bone(skel, bones, rest_rot, "ThighR", thigh_r_e, b_a)
 	_pose_bone(skel, bones, rest_rot, "ShinR", shin_r_e, b_a)
 	_pose_bone(skel, bones, rest_rot, "FootR", foot_r_e, b_a)
+
+
+static func _compute_right_palm_fk(
+	rest_pos: Dictionary,
+	rest_rot: Dictionary,
+	hips_e: Vector3,
+	spine_e: Vector3,
+	chest_e: Vector3,
+	arm_r_e: Vector3,
+	fore_r_e: Vector3,
+	hand_r_e: Vector3
+) -> Vector3:
+	# Zero-allocation Forward Kinematics from Hips (at rest origin) to right palm grip center (0, 0.065, 0) in HandR!
+	var p: Vector3 = rest_pos.get("Hips", Vector3(0.0, 0.93, 0.0))
+	var q: Quaternion = (rest_rot.get("Hips", Quaternion.IDENTITY) as Quaternion) * Quaternion.from_euler(hips_e)
+	p += q * (rest_pos.get("Spine", Vector3(0.0, 0.12, 0.0)) as Vector3)
+	q = q * (rest_rot.get("Spine", Quaternion.IDENTITY) as Quaternion) * Quaternion.from_euler(spine_e)
+	p += q * (rest_pos.get("Chest", Vector3(0.0, 0.19, 0.0)) as Vector3)
+	q = q * (rest_rot.get("Chest", Quaternion.IDENTITY) as Quaternion) * Quaternion.from_euler(chest_e)
+	p += q * (rest_pos.get("UpperArmR", Vector3(0.195, 0.155, 0.0)) as Vector3)
+	q = q * (rest_rot.get("UpperArmR", Quaternion.IDENTITY) as Quaternion) * Quaternion.from_euler(arm_r_e)
+	p += q * (rest_pos.get("ForearmR", Vector3(0.0, 0.27, 0.0)) as Vector3)
+	q = q * (rest_rot.get("ForearmR", Quaternion.IDENTITY) as Quaternion) * Quaternion.from_euler(fore_r_e)
+	p += q * (rest_pos.get("HandR", Vector3(0.0, 0.24, 0.0)) as Vector3)
+	q = q * (rest_rot.get("HandR", Quaternion.IDENTITY) as Quaternion) * Quaternion.from_euler(hand_r_e)
+	p += q * Vector3(0.0, 0.065, 0.0)
+	return p
 
 
 static func _pose_bone(skel: Skeleton3D, bones: Dictionary, rest_rot: Dictionary, bname: String, euler: Vector3, blend_alpha: float = 1.0) -> void:

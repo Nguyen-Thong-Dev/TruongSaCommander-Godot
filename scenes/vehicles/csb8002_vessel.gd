@@ -1032,14 +1032,14 @@ func _physics_process(delta: float) -> void:
 			_ap_mode = ""
 			_ap_phase = 0
 			_ap_mission_label = "Thủ Trưởng Trực Tiếp Lái"
-			vessel_announcement.emit("⚓ Chỉ Huy Trưởng tiếp quản quyền lái trực tiếp tàu CSB 8002!")
+			vessel_announcement.emit("[HẠM ĐỘI] Chỉ Huy Trưởng tiếp quản quyền lái trực tiếp tàu CSB 8002!")
 	elif _rmb_looking and (not _is_controlling or input_blocked):
 		_rmb_looking = false
 		_release_mouse_capture()
 
 	# Instant unmooring when player engages throttle manually
 	if _is_moored_at_berth and not autopilot_mission and absf(throttle) > 0.02:
-		_unmoor_vessel("⚓ Tháo dây neo & thu cầu lên tàu — Tàu CSB 8002 rời Cầu Cảng 3 Đông ra khơi!")
+		_unmoor_vessel("[HẠM ĐỘI] Tháo dây neo & thu cầu lên tàu — Tàu CSB 8002 rời Cầu Cảng 3 Đông ra khơi!")
 
 	if autopilot_mission:
 		_step_ai_autopilot(dt)
@@ -1153,7 +1153,7 @@ func _step_manual_dynamics(dt: float, throttle: float, steer_in: float) -> void:
 	elif _has_cleared_berth and absf(throttle) < 0.02 and absf(_speed_mps) < 0.35:
 		if d_berth < 4.5 and absf(angle_difference(_yaw, BERTH_YAW)) < 0.28:
 			_set_moored_at_berth(true)
-			vessel_announcement.emit("⚓ Tàu CSB 8002 đã cập Cầu Cảng 3 Đông an toàn, cố định dây neo & hạ cầu lên tàu!")
+			vessel_announcement.emit("[HẠM ĐỘI] Tàu CSB 8002 đã cập Cầu Cảng 3 Đông an toàn, cố định dây neo & hạ cầu lên tàu!")
 
 
 func _sync_transform_and_wake(dt: float) -> void:
@@ -1338,7 +1338,7 @@ func start_autopilot_patrol(mode: String = "patrol") -> void:
 		_ap_mode = ""
 		_ap_phase = 0
 		_ap_mission_label = "Tắt Tự Lái"
-		vessel_announcement.emit("🧭 Đã tắt chế độ Thuyền Phó Tự Lái trên tàu CSB 8002.")
+		vessel_announcement.emit("[HẠM ĐỘI] Đã tắt chế độ Thuyền Phó Tự Lái trên tàu CSB 8002.")
 		return
 
 	_ap_mode = m
@@ -1354,13 +1354,13 @@ func start_autopilot_patrol(mode: String = "patrol") -> void:
 			_ap_route = AUTOPILOT_DK1_WPS.duplicate()
 			_ap_phase = 1 if _is_moored_at_berth else 2
 			_ap_wp_idx = 0 if near_berth else _pick_nearest_wp(_ap_route, cur)
-			vessel_announcement.emit("🧭 Thuyền Phó AI: Kéo còi rời cảng! CSB 8002 xuất kích ra Nhà Giàn DK1/15 (1555, 1315)!")
+			vessel_announcement.emit("[HẠM ĐỘI] Thuyền Phó AI: Kéo còi rời cảng! CSB 8002 xuất kích ra Nhà Giàn DK1/15 (1555, 1315)!")
 		"rescue":
 			_ap_mission_label = "Cứu Hộ Ngoài Khơi"
 			_ap_route = AUTOPILOT_RESCUE_WPS.duplicate()
 			_ap_phase = 1 if _is_moored_at_berth else 2
 			_ap_wp_idx = 0 if near_berth else _pick_nearest_wp(_ap_route, cur)
-			vessel_announcement.emit("🆘 Thuyền Phó AI: CSB 8002 tăng tốc xuất kích cứu hộ tàu cá QNg-918 (-480, 140)!")
+			vessel_announcement.emit("[CỨU HỘ] Thuyền Phó AI: CSB 8002 tăng tốc xuất kích cứu hộ tàu cá QNg-918 (-480, 140)!")
 		"return":
 			_ap_mission_label = "Về Neo Cầu Cảng 3"
 			_ap_route = _build_safe_return_route(cur)
@@ -1368,18 +1368,18 @@ func start_autopilot_patrol(mode: String = "patrol") -> void:
 				autopilot_mission = false
 				_ap_mode = ""
 				_ap_phase = 0
-				vessel_announcement.emit("⚓ Tàu CSB 8002 hiện đã neo đậu an toàn tại Cầu Cảng 3 Đông.")
+				vessel_announcement.emit("[HẠM ĐỘI] Tàu CSB 8002 hiện đã neo đậu an toàn tại Cầu Cảng 3 Đông.")
 				return
 			_ap_phase = 4 if cur.distance_to(Vector2(BERTH_POS.x, BERTH_POS.z)) < 26.0 else 2
 			_ap_wp_idx = 0
-			vessel_announcement.emit("⚓ Thuyền Phó AI: CSB 8002 đang quay về cập Cầu Cảng 3 Đông (236.5, 58.0)!")
+			vessel_announcement.emit("[HẠM ĐỘI] Thuyền Phó AI: CSB 8002 đang quay về cập Cầu Cảng 3 Đông (236.5, 58.0)!")
 		_:
 			_ap_mode = "patrol"
 			_ap_mission_label = "Tuần Tra Trường Sa"
 			_ap_route = AUTOPILOT_PATROL_WPS.duplicate()
 			_ap_phase = 1 if _is_moored_at_berth else 2
 			_ap_wp_idx = 0 if near_berth else _pick_nearest_wp(_ap_route, cur)
-			vessel_announcement.emit("🧭 Thuyền Phó AI: Kéo còi xuất kích! CSB 8002 tuần tra vòng quanh Quần đảo Trường Sa (~18 kt)!")
+			vessel_announcement.emit("[HẠM ĐỘI] Thuyền Phó AI: Kéo còi xuất kích! CSB 8002 tuần tra vòng quanh Quần đảo Trường Sa (~18 kt)!")
 
 	if _ap_phase == 1:
 		_play_ship_horn()
@@ -1447,12 +1447,12 @@ func _step_ai_autopilot(dt: float) -> void:
 					_ap_wp_idx = 1  # Continuous dignified perimeter patrol loop around Truong Sa!
 				elif _ap_mode == "dk1":
 					_ap_wp_idx = 3  # Continuous wide patrol circle around DK1/15!
-					vessel_announcement.emit("🛰️ CSB 8002 đã tới vùng biển Nhà Giàn DK1/15 — duy trì vòng tuần tra bảo vệ!")
+					vessel_announcement.emit("[HẠM ĐỘI] CSB 8002 đã tới vùng biển Nhà Giàn DK1/15 — duy trì vòng tuần tra bảo vệ!")
 				elif _ap_mode == "rescue":
 					_ap_phase = 3
 					if not _rescue_arrival_announced:
 						_rescue_arrival_announced = true
-						vessel_announcement.emit("🆘 CSB 8002 đã tiếp cận tàu cá QNg-918 (-480, 140)! Có thể dùng Vòi Rồng hoặc cử Trực Thăng SAR cứu hộ!")
+						vessel_announcement.emit("[CỨU HỘ] CSB 8002 đã tiếp cận tàu cá QNg-918 (-480, 140)! Có thể dùng Vòi Rồng hoặc cử Trực Thăng SAR cứu hộ!")
 						_resolve_rescue_on_arrival()
 					return
 				elif _ap_mode == "return":
@@ -1504,7 +1504,7 @@ func _step_ai_autopilot(dt: float) -> void:
 			_ap_mission_label = "Neo Cầu Cảng 3"
 			_set_moored_at_berth(true)
 			_play_ship_horn()
-			vessel_announcement.emit("⚓ Tàu CSB 8002 đã cập Cầu Cảng 3 Đông an toàn, cố định dây neo & hạ cầu lên tàu!")
+			vessel_announcement.emit("[HẠM ĐỘI] Tàu CSB 8002 đã cập Cầu Cảng 3 Đông an toàn, cố định dây neo & hạ cầu lên tàu!")
 
 
 func _resolve_rescue_on_arrival() -> void:
@@ -1659,14 +1659,14 @@ func _scan_onboard_interact_prompts() -> void:
 	var d_helm := _onboard_local_pos.distance_to(helm_p)
 	if d_helm < 2.85 and absf(_onboard_local_pos.y - helm_p.y) < 1.5 and d_helm < best_d:
 		best_d = d_helm
-		_active_onboard_prompt = "[E] ☸ Cầm Lái Tàu CSB 8002"
+		_active_onboard_prompt = "[E] Cầm Lái Tàu CSB 8002"
 		_active_onboard_action = "onboard_helm"
 
 	var heli_p: Vector3 = _interact_points.get("heli_ops", Vector3(-2.2, 5.20, 3.5))
 	var d_heli := _onboard_local_pos.distance_to(heli_p)
 	if d_heli < 2.85 and absf(_onboard_local_pos.y - heli_p.y) < 1.5 and d_heli < best_d:
 		best_d = d_heli
-		_active_onboard_prompt = "[E] 🚁 Điều Hành Trực Thăng Đuôi Tàu"
+		_active_onboard_prompt = "[E] Điều Hành Trực Thăng Đuôi Tàu"
 		_active_onboard_action = "onboard_heli_ops"
 
 	if _is_moored_at_berth:
@@ -1674,7 +1674,7 @@ func _scan_onboard_interact_prompts() -> void:
 		var d_gang := _onboard_local_pos.distance_to(gang_p)
 		if d_gang < 3.4 and absf(_onboard_local_pos.y - gang_p.y) < 1.65 and d_gang < best_d:
 			best_d = d_gang
-			_active_onboard_prompt = "[E] ⚓ Xuống Cầu Cảng Quân Sự"
+			_active_onboard_prompt = "[E] Xuống Cầu Cảng Quân Sự"
 			_active_onboard_action = "onboard_disembark"
 
 
@@ -2156,7 +2156,7 @@ func _update_crew_animations(dt: float) -> void:
 # PUBLIC API CONTRACT (main_world.gd, IslandCommandManager, SaveManager, CSB8002HUD)
 # ==============================================================================
 func get_interact_prompt() -> String:
-	return "[E] 🚢 Lên Tàu Cảnh Sát Biển CSB 8002 · DN-2000"
+	return "[E] Lên Tàu Cảnh Sát Biển CSB 8002 · DN-2000"
 
 
 func get_interact_world_pos() -> Vector3:
@@ -2190,7 +2190,7 @@ func enter_vehicle(player: Node3D) -> void:
 	_refresh_active_camera_and_lights()
 	if _hud_ref != null and is_instance_valid(_hud_ref) and _hud_ref.has_method("show_for_vessel"):
 		_hud_ref.call("show_for_vessel", self)
-	vessel_announcement.emit("🚢 Đã lên Tàu Cảnh Sát Biển CSB 8002 · DN-2000! Nhấn [V] đổi Buồng Lái, [C] Đi Dạo Khoang, [F] Pháo 23mm, [R] Vòi Rồng!")
+	vessel_announcement.emit("[HẠM ĐỘI] Đã lên Tàu Cảnh Sát Biển CSB 8002 · DN-2000! Nhấn [V] đổi Buồng Lái, [C] Đi Dạo Khoang, [F] Pháo 23mm, [R] Vòi Rồng!")
 
 
 func exit_vehicle() -> Vector3:
@@ -2267,7 +2267,7 @@ func set_throttle_override(throttle_norm: float) -> void:
 		_ap_phase = 0
 		_ap_mission_label = "Thủ Trưởng Trực Tiếp Lái"
 	if _use_throttle_override and _is_moored_at_berth:
-		_unmoor_vessel("⚓ Tháo dây neo & thu cầu lên tàu — Tàu CSB 8002 rời Cầu Cảng 3 Đông!")
+		_unmoor_vessel("[HẠM ĐỘI] Tháo dây neo & thu cầu lên tàu — Tàu CSB 8002 rời Cầu Cảng 3 Đông!")
 
 
 func trigger_action(action_id: String) -> void:
@@ -2285,7 +2285,7 @@ func trigger_action(action_id: String) -> void:
 			else:
 				_cam_mode = 1 if _cam_mode == 0 else 0
 			_refresh_active_camera_and_lights()
-			vessel_announcement.emit("👁 Đã chuyển sang %s!" % ("Buồng Lái Toàn Cảnh 270°" if _cam_mode == 1 else "Góc Nhìn Ngoài Tàu"))
+			vessel_announcement.emit("[HẠM ĐỘI] Đã chuyển sang %s!" % ("Buồng Lái Toàn Cảnh 270°" if _cam_mode == 1 else "Góc Nhìn Ngoài Tàu"))
 		"toggle_walk", "walk_mode":
 			_is_walking_onboard = not _is_walking_onboard
 			if _is_walking_onboard:
@@ -2297,20 +2297,20 @@ func trigger_action(action_id: String) -> void:
 						_onboard_local_pos = sp
 				_touch_move = Vector2.ZERO
 				_refresh_active_camera_and_lights()
-				vessel_announcement.emit("🚶 Chế độ Đi Dạo Khoang CSB 8002! Tự do di chuyển Buồng Lái ↔ Cầu Thang ↔ CIC ↔ Y Tế ↔ Sàn Đáp Đuôi Tàu!")
+				vessel_announcement.emit("[HẠM ĐỘI] Chế độ Đi Dạo Khoang CSB 8002! Tự do di chuyển Buồng Lái <-> Cầu Thang <-> CIC <-> Y Tế <-> Sàn Đáp Đuôi Tàu!")
 			else:
 				_active_onboard_prompt = ""
 				_active_onboard_action = ""
 				_cam_mode = 1
 				_refresh_active_camera_and_lights()
-				vessel_announcement.emit("☸ Đã quay lại vị trí Cầm Lái tại Buồng Lái CSB 8002!")
+				vessel_announcement.emit("[HẠM ĐỘI] Đã quay lại vị trí Cầm Lái tại Buồng Lái CSB 8002!")
 		"water_cannon":
 			_water_cannons_active = not _water_cannons_active
-			vessel_announcement.emit("💦 Hệ thống 2 Vòi Rồng Chữa Cháy Cao Áp (70m): %s!" % ("PHUN CÔNG SUẤT TỐI ĐA" if _water_cannons_active else "ĐÃ TẮT"))
+			vessel_announcement.emit("[HẠM ĐỘI] Hệ thống 2 Vòi Rồng Chữa Cháy Cao Áp (70m): %s!" % ("PHUN CÔNG SUẤT TỐI ĐA" if _water_cannons_active else "ĐÃ TẮT"))
 		"autocannon", "fire_23mm":
 			_firing_burst_remaining = mini(_firing_burst_remaining + 6, 12)
 			if _is_walking_onboard:
-				vessel_announcement.emit("🔫 Hai tháp Pháo Hải Quân 23mm khai hỏa loạt đạn cảnh cáo!")
+				vessel_announcement.emit("[HẠM ĐỘI] Hai tháp Pháo Hải Quân 23mm khai hỏa loạt đạn cảnh cáo!")
 		"heli_patrol":
 			if _sar_heli != null:
 				_sar_heli.command_patrol()
@@ -2351,7 +2351,7 @@ func trigger_action(action_id: String) -> void:
 			set_throttle_override(-0.55)
 		"horn":
 			_play_ship_horn()
-			vessel_announcement.emit("📯 Tàu CSB 8002 kéo còi chào biển đảo Trường Sa!")
+			vessel_announcement.emit("[HẠM ĐỘI] Tàu CSB 8002 kéo còi chào biển đảo Trường Sa!")
 		"onboard_interact":
 			_execute_onboard_interact()
 		"disembark", "exit":
@@ -2368,7 +2368,7 @@ func _execute_onboard_interact() -> void:
 			_active_onboard_prompt = ""
 			_active_onboard_action = ""
 			_refresh_active_camera_and_lights()
-			vessel_announcement.emit("☸ Thủ Trưởng đã vào vị trí Cầm Lái Tàu CSB 8002!")
+			vessel_announcement.emit("[HẠM ĐỘI] Thủ Trưởng đã vào vị trí Cầm Lái Tàu CSB 8002!")
 		"onboard_heli_ops":
 			if _sar_heli != null:
 				if not _sar_heli.is_airborne() and _sar_heli.get_state() == "parked":
@@ -2409,7 +2409,7 @@ func get_vessel_telemetry_dict() -> Dictionary:
 
 func get_hud_telemetry() -> String:
 	var tel := get_vessel_telemetry_dict()
-	return "🚢 CSB 8002 · DN-2000 | %.1f kt | HDG %03d° | 🚁 %s" % [
+	return "CSB 8002 · DN-2000 | %.1f kt | HDG %03d° | SAR: %s" % [
 		float(tel["knots"]),
 		int(tel["heading"]),
 		str(tel["heli_status"]),

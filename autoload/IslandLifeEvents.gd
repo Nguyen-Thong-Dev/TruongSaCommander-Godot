@@ -21,11 +21,11 @@ const STORM_STAGE_NAMES: PackedStringArray = [
 ]
 
 const WONDER_CLUES: PackedStringArray = [
-	"☕ Tin từ Quán Nước: \"Ngư dân Bình Định kể ngoài khơi Tây Bắc (-1275, -1515) có Bãi San Hô Cạn rực rỡ hàng trăm cá rạn!\"",
-	"☕ Tin từ Quán Nước: \"Thuyền trưởng tàu cá nghe tiếng Cá Voi Xanh hát vang vọng ở vùng biển Đông Nam (580, 680)!\"",
-	"☕ Tin từ Quán Nước: \"Trắc thủ Sonar nói sâu -182m tại Rãnh Đại Dương (2260, -2500) có Xác Tàu Cổ phát sáng sinh học!\"",
-	"☕ Tin từ Quán Nước: \"Sau 18h30 tối, Hoa Bàng Vuông trước Nhà Riêng Thủ Trưởng nở rực rỡ thơm ngát cả hiên nhà!\"",
-	"☕ Tin từ Quán Nước: \"Bay EC-225 ra Nhà Giàn DK1/15 (1555, 1315) hoặc ghé Đảo Song Tử Tây (-720, -1650) ngắm Hải đăng 36m đẹp lắm!\"",
+	"[QUÁN NƯỚC] \"Ngư dân Bình Định kể ngoài khơi Tây Bắc (-1275, -1515) có Bãi San Hô Cạn rực rỡ hàng trăm cá rạn!\"",
+	"[QUÁN NƯỚC] \"Thuyền trưởng tàu cá nghe tiếng Cá Voi Xanh hát vang vọng ở vùng biển Đông Nam (580, 680)!\"",
+	"[QUÁN NƯỚC] \"Trắc thủ Sonar nói sâu -182m tại Rãnh Đại Dương (2260, -2500) có Xác Tàu Cổ phát sáng sinh học!\"",
+	"[QUÁN NƯỚC] \"Sau 18h30 tối, Hoa Bàng Vuông trước Nhà Riêng Thủ Trưởng nở rực rỡ thơm ngát cả hiên nhà!\"",
+	"[QUÁN NƯỚC] \"Bay EC-225 ra Nhà Giàn DK1/15 (1555, 1315) hoặc ghé Đảo Song Tử Tây (-720, -1650) ngắm Hải đăng 36m đẹp lắm!\"",
 ]
 
 ## 30-Entry Nhật Ký Thủ Trưởng catalog (unlocked dynamically by gameplay + milestones!)
@@ -81,14 +81,14 @@ var gift_parcels: Dictionary = {
 
 # --- 8 Organic Civic Outreach Situations ("Sổ Dân Vận") ---
 var civic_situations: Array[Dictionary] = [
-	{"id": "fever_fisherman", "icon": "🩺", "title": "1. Khám cho ngư dân bị sốt cùng Bác sĩ", "pos": Vector3(-134.8, 2.62, -168.0), "done": false, "diary": "d05", "desc": "Ghé Trạm Y Tế (-132, -168) thăm hỏi ngư dân bị sốt và hỗ trợ Bác sĩ Phước cấp thuốc."},
-	{"id": "solar_ro_check", "icon": "☀️", "title": "2. Kiểm tra sự cố Trạm Điện Mặt Trời / Lọc RO", "pos": Vector3(-242.0, 2.52, -246.0), "done": false, "diary": "d06", "desc": "Tới khu Điện Mặt Trời & Lọc RO Tây Bắc (-242, -246) kiểm tra áp suất lọc nước ngọt cho Thị trấn."},
-	{"id": "school_story", "icon": "🏫", "title": "3. Kể chuyện biển đảo tại Trường Tiểu Học", "pos": Vector3(-142.0, 2.65, -230.0), "done": false, "diary": "d07", "desc": "Ghé Trường Tiểu Học Trường Sa (-142, -232) giao lưu kể chuyện chủ quyền cùng 6 em nhỏ."},
-	{"id": "ice_fuel_lock", "icon": "🧊", "title": "4. Cấp đá lạnh & dầu diesel tại Âu Tàu", "pos": Vector3(-204.0, 2.65, -124.0), "done": false, "diary": "d08", "desc": "Tới Trạm Đá Lạnh & Dầu Âu Tàu (-204, -128) duyệt lệnh cấp đá miễn phí cho tàu cá."},
-	{"id": "lighthouse_check", "icon": "🗼", "title": "5. Kiểm tra đèn Hải Đăng 30m trước đêm giông", "pos": Vector3(86.0, 2.55, -184.0), "done": false, "diary": "d09", "desc": "Tới chân Hải Đăng Trường Sa (86, -192) kiểm tra trục xoay và nguồn điện dự phòng."},
-	{"id": "pagoda_incense", "icon": "🏮", "title": "6. Dâng hương cầu bình an tại Chùa Trường Sa", "pos": Vector3(114.0, 2.55, -184.0), "done": false, "diary": "d10", "desc": "Ghé Chùa Trường Sa Lớn (118, -192) dâng hương cùng Thầy Thích Minh Tâm cầu bình an cho đảo."},
-	{"id": "seafood_feast", "icon": "🍲", "title": "7. Mua hải sản Âu Tàu + hái rau nấu liên hoan", "pos": Vector3(-94.0, 2.50, -244.0), "done": false, "diary": "d11", "desc": "Thu hoạch rau xanh (-94, -246) hoặc nấu cá tươi trong Bếp Nhà Riêng tổ chức liên hoan quân dân."},
-	{"id": "boat_rescue_choice", "icon": "🆘", "title": "8. Tàu cá hỏng máy ngoài khơi (-480, 140)", "pos": Vector3(-480.0, 0.0, 140.0), "done": false, "diary": "d12", "desc": "Tàu cá QNg-918 báo hỏng máy! Chọn đích thân lái CSB 8002 / CQ-01 ra cứu HOẶC ra lệnh cử Tàu CSB 8002 & Trực Thăng SAR đi cứu!"},
+	{"id": "fever_fisherman", "icon": "clinic", "title": "1. Khám cho ngư dân bị sốt cùng Bác sĩ", "pos": Vector3(-134.8, 2.62, -168.0), "done": false, "diary": "d05", "desc": "Ghé Trạm Y Tế (-132, -168) thăm hỏi ngư dân bị sốt và hỗ trợ Bác sĩ Phước cấp thuốc."},
+	{"id": "solar_ro_check", "icon": "sun", "title": "2. Kiểm tra sự cố Trạm Điện Mặt Trời / Lọc RO", "pos": Vector3(-242.0, 2.52, -246.0), "done": false, "diary": "d06", "desc": "Tới khu Điện Mặt Trời & Lọc RO Tây Bắc (-242, -246) kiểm tra áp suất lọc nước ngọt cho Thị trấn."},
+	{"id": "school_story", "icon": "school", "title": "3. Kể chuyện biển đảo tại Trường Tiểu Học", "pos": Vector3(-142.0, 2.65, -230.0), "done": false, "diary": "d07", "desc": "Ghé Trường Tiểu Học Trường Sa (-142, -232) giao lưu kể chuyện chủ quyền cùng 6 em nhỏ."},
+	{"id": "ice_fuel_lock", "icon": "fuel", "title": "4. Cấp đá lạnh & dầu diesel tại Âu Tàu", "pos": Vector3(-204.0, 2.65, -124.0), "done": false, "diary": "d08", "desc": "Tới Trạm Đá Lạnh & Dầu Âu Tàu (-204, -128) duyệt lệnh cấp đá miễn phí cho tàu cá."},
+	{"id": "lighthouse_check", "icon": "lighthouse", "title": "5. Kiểm tra đèn Hải Đăng 30m trước đêm giông", "pos": Vector3(86.0, 2.55, -184.0), "done": false, "diary": "d09", "desc": "Tới chân Hải Đăng Trường Sa (86, -192) kiểm tra trục xoay và nguồn điện dự phòng."},
+	{"id": "pagoda_incense", "icon": "pagoda", "title": "6. Dâng hương cầu bình an tại Chùa Trường Sa", "pos": Vector3(114.0, 2.55, -184.0), "done": false, "diary": "d10", "desc": "Ghé Chùa Trường Sa Lớn (118, -192) dâng hương cùng Thầy Thích Minh Tâm cầu bình an cho đảo."},
+	{"id": "seafood_feast", "icon": "cook", "title": "7. Mua hải sản Âu Tàu + hái rau nấu liên hoan", "pos": Vector3(-94.0, 2.50, -244.0), "done": false, "diary": "d11", "desc": "Thu hoạch rau xanh (-94, -246) hoặc nấu cá tươi trong Bếp Nhà Riêng tổ chức liên hoan quân dân."},
+	{"id": "boat_rescue_choice", "icon": "sos", "title": "8. Tàu cá hỏng máy ngoài khơi (-480, 140)", "pos": Vector3(-480.0, 0.0, 140.0), "done": false, "diary": "d12", "desc": "Tàu cá QNg-918 báo hỏng máy! Chọn đích thân lái CSB 8002 / CQ-01 ra cứu HOẶC ra lệnh cử Tàu CSB 8002 & Trực Thăng SAR đi cứu!"},
 ]
 
 var unlocked_diary_ids: Array[String] = ["d01"]
@@ -117,7 +117,7 @@ func _process(delta: float) -> void:
 		unlock_diary("d02")
 		if AudioManager != null:
 			AudioManager.play_flag_bugle()
-		life_event_announced.emit("🎺 06:15 — Tiếng kèn Chào Cờ sáng vang lên trên Quảng trường Cột Mốc Chủ Quyền!")
+		life_event_announced.emit("[CHỈ HUY] 06:15 — Tiếng kèn Chào Cờ sáng vang lên trên Quảng trường Cột Mốc Chủ Quyền!")
 
 	if storm_stage == 0:
 		return
@@ -157,7 +157,7 @@ func start_tropical_storm_event() -> String:
 	storm_prep_rescue = false
 	unlock_diary("d18")
 	_enter_storm_stage(1)
-	return "🌀 TRẠM KHÍ TƯỢNG BÁO BÃO KHẨN: Bão nhiệt đới hướng vào Trường Sa! Hãy mở Tablet -> Dân Vận để triển khai 3 lệnh ứng phó!"
+	return "[THỜI TIẾT] TRẠM KHÍ TƯỢNG BÁO BÃO KHẨN: Bão nhiệt đới hướng vào Trường Sa! Hãy mở Tablet -> Dân Vận để triển khai 3 lệnh ứng phó!"
 
 
 func _enter_storm_stage(st: int) -> void:
@@ -168,15 +168,15 @@ func _enter_storm_stage(st: int) -> void:
 			GameState.set_weather("rain", false)
 			if AudioManager != null:
 				AudioManager.play_ship_horn()
-			life_event_announced.emit("🌀 GIAI ĐOẠN 1/4 — CẢNH BÁO BÃO: Gọi 4 tàu cá vào Âu Tàu, điều HQĐB 147 chằng mái nhà & cử tàu trực cứu hộ!")
+			life_event_announced.emit("[THỜI TIẾT] GIAI ĐOẠN 1/4 — CẢNH BÁO BÃO: Gọi 4 tàu cá vào Âu Tàu, điều HQĐB 147 chằng mái nhà & cử tàu trực cứu hộ!")
 		2:
 			storm_timer = 14.0
 			GameState.set_weather("rain", false)
-			life_event_announced.emit("⛈️ GIAI ĐOẠN 2/4 — CHUẨN BỊ ĐÓN BÃO: Gió giật mạnh dần, Hải đăng bật sáng, tàu cá nối đuôi nhau vào Âu Tàu!")
+			life_event_announced.emit("[THỜI TIẾT] GIAI ĐOẠN 2/4 — CHUẨN BỊ ĐÓN BÃO: Gió giật mạnh dần, Hải đăng bật sáng, tàu cá nối đuôi nhau vào Âu Tàu!")
 		3:
 			storm_timer = 26.0
 			GameState.set_weather("storm", false)
-			life_event_announced.emit("🌊 GIAI ĐOẠN 3/4 — BÃO LỚN ĐỔ BỘ: Mưa rào nặng hạt, sóng cao 2m, gió rít dữ dội — Hải đăng xuyên màn mưa bảo vệ đảo!")
+			life_event_announced.emit("[THỜI TIẾT] GIAI ĐOẠN 3/4 — BÃO LỚN ĐỔ BỘ: Mưa rào nặng hạt, sóng cao 2m, gió rít dữ dội — Hải đăng xuyên màn mưa bảo vệ đảo!")
 		4:
 			storm_timer = 38.0
 			_rainbow_timer = 38.0
@@ -189,7 +189,7 @@ func _enter_storm_stage(st: int) -> void:
 			GameState.add_prestige(p_add)
 			GameState.add_morale(m_add)
 			unlock_diary("d20")
-			life_event_announced.emit("🌈 GIAI ĐOẠN 4/4 — BÃO TAN CẦU VỒNG RỰC RỠ! Toàn đảo an toàn tuyệt đối (+%.0f⭐ Uy tín, +%.0f❤️ Tình Quân Dân)!" % [p_add, m_add])
+			life_event_announced.emit("[THỜI TIẾT] GIAI ĐOẠN 4/4 — BÃO TAN CẦU VỒNG RỰC RỠ! Toàn đảo an toàn tuyệt đối (+%.0f Uy tín, +%.0f Tình Quân Dân)!" % [p_add, m_add])
 	storm_stage_changed.emit(storm_stage, STORM_STAGE_NAMES[clampi(storm_stage, 0, STORM_STAGE_NAMES.size() - 1)])
 	life_data_changed.emit()
 
@@ -205,16 +205,16 @@ func issue_storm_prep_action(prep_id: String) -> String:
 				_fishing_town.call("set_storm_shelter_active", true)
 			if AudioManager != null:
 				AudioManager.play_ship_horn()
-			msg = "🚤 Đã gọi toàn bộ 4 tàu cá vào Âu Tàu Trường Sa neo đậu tránh bão an toàn!"
+			msg = "[HẠM ĐỘI] Đã gọi toàn bộ 4 tàu cá vào Âu Tàu Trường Sa neo đậu tránh bão an toàn!"
 		"brace_roofs":
 			storm_prep_roofs = true
 			IslandCommandManager.issue_garrison_order("civic_outreach")
-			msg = "🪖 Đã điều Lữ đoàn HQĐB 147 tỏa sang Thị trấn giúp 6 hộ dân chằng chống mái nhà!"
+			msg = "[CHỈ HUY] Đã điều Lữ đoàn HQĐB 147 tỏa sang Thị trấn giúp 6 hộ dân chằng chống mái nhà!"
 		"rescue_standby":
 			storm_prep_rescue = true
 			IslandCommandManager.issue_fleet_order("csb8002", "rescue")
 			IslandCommandManager.issue_fleet_order("csb8002", "csb_heli_patrol")
-			msg = "🚢🚁 Đã cử Tàu Cảnh Sát Biển CSB 8002 & Trực Thăng SAR xuất kích ứng trực cứu hộ vùng biển Trường Sa!"
+			msg = "[CỨU HỘ] Đã cử Tàu Cảnh Sát Biển CSB 8002 & Trực Thăng SAR xuất kích ứng trực cứu hộ vùng biển Trường Sa!"
 	if storm_prep_boats and storm_prep_roofs and storm_prep_rescue:
 		unlock_diary("d19")
 		if storm_stage == 1:
@@ -230,11 +230,11 @@ func issue_storm_prep_action(prep_id: String) -> String:
 # ==============================================================================
 func start_hq561_gift_chain() -> String:
 	if _last_gift_pickup_day == GameState.day_count:
-		var cd_msg := "📦 Hôm nay Thủ Trưởng đã tiếp nhận đủ 4 kiện quà HQ-561 rồi! Hãy trao tận tay bà con & chiến sĩ hoặc chờ chuyến tàu ngày mai."
+		var cd_msg := "[DÂN VẬN] Hôm nay Thủ Trưởng đã tiếp nhận đủ 4 kiện quà HQ-561 rồi! Hãy trao tận tay bà con & chiến sĩ hoặc chờ chuyến tàu ngày mai."
 		life_event_announced.emit(cd_msg)
 		return cd_msg
 	if IslandCommandManager != null and not IslandCommandManager.is_hq561_available_for_gifts():
-		var wait_msg := "🚢 Tàu tiếp tế HQ-561 hiện đang ngoài khơi! Hãy chờ tàu cập Cảng Đất Liền (08:30–11:30 / 15:00–18:00) hoặc mở Tablet → Chỉ Huy gọi chuyến tiếp tế khẩn cấp."
+		var wait_msg := "[HẠM ĐỘI] Tàu tiếp tế HQ-561 hiện đang ngoài khơi! Hãy chờ tàu cập Cảng Đất Liền (08:30–11:30 / 15:00–18:00) hoặc mở Tablet -> Chỉ Huy gọi chuyến tiếp tế khẩn cấp."
 		life_event_announced.emit(wait_msg)
 		return wait_msg
 	_last_gift_pickup_day = GameState.day_count
@@ -245,7 +245,7 @@ func start_hq561_gift_chain() -> String:
 	unlock_diary("d13")
 	if AudioManager != null:
 		AudioManager.play_ship_horn()
-	var msg := "📦 Đã tiếp nhận 4 kiện Quà & Thư Đất Liền từ tàu HQ-561! Hãy vào phòng tương tác hoặc trò chuyện trao tận tay Trường Học, Thị Trấn, Âu Tàu và DK1/15!"
+	var msg := "[DÂN VẬN] Đã tiếp nhận 4 kiện Quà & Thư Đất Liền từ tàu HQ-561! Hãy vào phòng tương tác hoặc trò chuyện trao tận tay Trường Học, Thị Trấn, Âu Tàu và DK1/15!"
 	life_event_announced.emit(msg)
 	life_data_changed.emit()
 	return msg
@@ -269,7 +269,7 @@ func deliver_gift_parcel(parcel_key: String) -> String:
 		"town_families": unlock_diary("d15")
 		"fishermen_lock": unlock_diary("d16")
 		"dk1_platform": unlock_diary("d17")
-	var msg := "🎁 " + str(p["thanks"]) + " (+4⭐ +5❤️)"
+	var msg := "[QUÀ ĐẤT LIỀN] " + str(p["thanks"]) + " (+4 Uy tín · +5 QĐ)"
 	life_event_announced.emit(msg)
 	life_data_changed.emit()
 	return msg
@@ -295,7 +295,7 @@ func complete_civic_situation(sit_id: String, custom_msg: String = "") -> bool:
 			GameState.add_prestige(4.0)
 			GameState.add_morale(5.0)
 			unlock_diary(str(s["diary"]))
-			var msg := custom_msg if not custom_msg.is_empty() else ("✅ Hoàn thành Dân Vận: %s (+4⭐ +5❤️)!" % s["title"])
+			var msg := custom_msg if not custom_msg.is_empty() else ("[DÂN VẬN] Hoàn thành: %s (+4 Uy tín · +5 QĐ)!" % s["title"])
 			life_event_announced.emit(msg)
 			life_data_changed.emit()
 			return true
@@ -308,7 +308,7 @@ func resolve_offshore_boat_rescue(mode_or_fleet: Variant = false) -> String:
 		if mode_s == "csb8002" or mode_s == "csb_heli":
 			var completed := complete_civic_situation(
 				"boat_rescue_choice",
-				"🚢🚁 Tàu Cảnh Sát Biển CSB 8002 & Trực Thăng SAR đã cứu hộ thành công tàu cá QNg-918 ngoài khơi! (+5⭐ +6❤️)"
+				"[CỨU HỘ] Tàu Cảnh Sát Biển CSB 8002 & Trực Thăng SAR đã cứu hộ thành công tàu cá QNg-918 ngoài khơi! (+5 Uy tín · +6 QĐ)"
 			)
 			if completed:
 				GameState.add_prestige(1.0)
@@ -325,13 +325,13 @@ func resolve_offshore_boat_rescue(mode_or_fleet: Variant = false) -> String:
 		IslandCommandManager.issue_fleet_order("csb8002", "csb_heli_rescue")
 		complete_civic_situation(
 			"boat_rescue_choice",
-			"🚢🚁 Thủ Trưởng ra lệnh cử Tàu CSB 8002 & Trực Thăng SAR xuất kích cứu hộ thành công tàu cá QNg-918 ngoài khơi! (+4⭐ +5❤️)"
+			"[CỨU HỘ] Thủ Trưởng ra lệnh cử Tàu CSB 8002 & Trực Thăng SAR xuất kích cứu hộ thành công tàu cá QNg-918 ngoài khơi! (+4 Uy tín · +5 QĐ)"
 		)
 		return "Đã cử Tàu CSB 8002 & Trực Thăng SAR xuất kích cứu hộ tàu cá hỏng máy!"
 	else:
 		var completed_self := complete_civic_situation(
 			"boat_rescue_choice",
-			"🚢 Thủ Trưởng đích thân lái tàu vượt sóng cứu hộ thành công ngư dân QNg-918! (+6⭐ +7❤️)"
+			"[CỨU HỘ] Thủ Trưởng đích thân lái tàu vượt sóng cứu hộ thành công ngư dân QNg-918! (+6 Uy tín · +7 QĐ)"
 		)
 		if completed_self:
 			GameState.add_prestige(2.0)
@@ -408,7 +408,7 @@ func perform_pier_fishing() -> String:
 	add_caught_fish(catch_name, 1.5, "fishing_naval_pier")
 	GameState.add_stamina(12.0)
 	GameState.add_morale(2.0)
-	var msg := "🎣 Câu cá thành công: Kéo lên 1 con %s tươi rói (+1 Hải sản, +12⚡ Thể lực)!" % catch_name
+	var msg := "[CÂU CÁ] Câu cá thành công: Kéo lên 1 con %s tươi rói (+1 Hải sản, +12 Thể lực)!" % catch_name
 	life_event_announced.emit(msg)
 	return msg
 

@@ -391,7 +391,7 @@ func _build_spawn_and_exit() -> void:
 	InteriorVisualUtils.add_box(door, Vector3(0.0, 2.56, -0.06), Vector3(0.72, 0.10, 0.08), _m_emerald_glow, false, false)
 	InteriorVisualUtils.add_box(door, Vector3(-0.56, 1.12, -0.10), Vector3(0.08, 0.26, 0.08), WorldBuilderUtils.get_mat("stainless"), false, false)
 
-	_register_interactable("exit_to_island", "[E] 🚪 Ra Ngoài Đảo", Vector3(0.0, 1.15, 5.75), 2.7)
+	_register_interactable("exit_to_island", "[E] Ra Ngoài Đảo", Vector3(0.0, 1.15, 5.75), 2.7)
 
 
 func _build_central_plotting_station() -> void:
@@ -426,7 +426,7 @@ func _build_central_plotting_station() -> void:
 	InteriorVisualUtils.add_box(sweep_arm, Vector3(0.0, 0.0, -0.44), Vector3(0.032, 0.014, 0.86), _m_emerald_glow, false, false)
 	_plotting_sweep_arm = sweep_arm
 
-	_register_interactable("radar_long_scan", "[E] 📡 Quét Radar Tầm Xa Toàn Quần Đảo", Vector3(0.0, 1.10, 0.35), 3.0)
+	_register_interactable("radar_long_scan", "[E] Quét Radar Tầm Xa Toàn Quần Đảo", Vector3(0.0, 1.10, 0.35), 3.0)
 
 
 func _build_three_ppi_radar_consoles() -> void:

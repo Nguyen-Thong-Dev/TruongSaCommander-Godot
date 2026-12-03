@@ -197,7 +197,7 @@ func trigger_room_interact(action_id: String) -> Dictionary:
 			}
 		"trigger_storm_event":
 			var life_ev := get_node_or_null("/root/IslandLifeEvents")
-			var smsg := "🌀 Kích hoạt diễn tập Ứng Phó Bão Nhiệt Đới 4 Giai Đoạn!"
+			var smsg := "[THỜI TIẾT] Kích hoạt diễn tập Ứng Phó Bão Nhiệt Đới 4 Giai Đoạn!"
 			if life_ev != null and life_ev.has_method("start_tropical_storm_event"):
 				smsg = str(life_ev.call("start_tropical_storm_event"))
 			return {
@@ -362,7 +362,7 @@ func _build_spawn_and_exit() -> void:
 	door.add_child(dmi)
 	InteriorVisualUtils.add_box(door, Vector3(0.46, 1.05, -0.10), Vector3(0.055, 0.22, 0.055), _m_steel, false, false)
 
-	_register_interactable("exit_to_island", "[E] 🚪 Ra Ngoài Đảo", Vector3(0.0, 1.15, 3.45), 2.5)
+	_register_interactable("exit_to_island", "[E] Ra Ngoài Đảo", Vector3(0.0, 1.15, 3.45), 2.5)
 
 
 func _build_live_meteo_monitor_and_desk() -> void:
@@ -437,7 +437,7 @@ func _build_live_meteo_monitor_and_desk() -> void:
 		InteriorVisualUtils.add_box(self, Vector3(cx, 0.50, -2.18), Vector3(0.52, 0.10, 0.50), _m_wall_trim, false, true)
 		InteriorVisualUtils.add_box(self, Vector3(cx, 0.85, -1.96), Vector3(0.50, 0.58, 0.10), _m_wall_trim, false, true)
 
-	_register_interactable("meteo_forecast", "[E] 🌦️ Xem Bản Tin Khí Tượng Thủy Văn", Vector3(0.0, 1.05, -2.35), 3.0)
+	_register_interactable("meteo_forecast", "[E] Xem Bản Tin Khí Tượng Thủy Văn", Vector3(0.0, 1.05, -2.35), 3.0)
 	_register_slot("meteo_barograph", "type_console", Vector3(-1.45, 0.0, -2.20), 0.0, 0.55)
 	_register_slot("meteo_radio", "type_console", Vector3( 1.45, 0.0, -2.20), 0.0, 0.55)
 
@@ -520,7 +520,7 @@ func _build_typhoon_chart_and_windows() -> void:
 	InteriorVisualUtils.add_box(self, Vector3(ROOM_W * 0.5 - 0.16, 1.04, 0.20), Vector3(0.24, 0.22, 0.54), _m_desk_lab, false, true)
 	InteriorVisualUtils.add_box(self, Vector3(ROOM_W * 0.5 - 0.29, 1.06, 0.20), Vector3(0.04, 0.10, 0.16), WorldBuilderUtils.get_mat("beacon_red"), false, false)
 
-	_register_interactable("trigger_storm_event", "[E] 🌀 Kích Hoạt Diễn Tập Bão Nhiệt Đới (4 Giai Đoạn)", Vector3(ROOM_W * 0.5 - 0.85, 1.20, 0.20), 2.55)
+	_register_interactable("trigger_storm_event", "[E] Kích Hoạt Diễn Tập Bão Nhiệt Đới (4 Giai Đoạn)", Vector3(ROOM_W * 0.5 - 0.85, 1.20, 0.20), 2.55)
 
 	# West Wall: Large Live Storm-Reactive Coastal Observation Window + Telemetry Equipment Rack
 	InteriorVisualUtils.add_scenic_window(

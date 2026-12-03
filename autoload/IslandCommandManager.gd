@@ -15,35 +15,35 @@ signal civic_tasks_changed()
 const GARRISON_ORDERS: Array[Dictionary] = [
 	{
 		"id": "combat_alert",
-		"icon": "🚨",
+		"icon": "warning",
 		"title": "Báo Động SSCĐ Toàn Đảo",
 		"desc": "Hú còi báo động, S-400 & Bastion-P dựng thẳng 90° bật đèn đỏ, HQĐB 147 chạy vào công sự, BTR/Kamaz tăng tốc.",
 		"duration": 48.0,
 	},
 	{
 		"id": "flag_parade",
-		"icon": "🇻🇳",
+		"icon": "flag",
 		"title": "Tập Hợp Chào Cờ / Duyệt Binh",
 		"desc": "Toàn thể sĩ quan & chiến sĩ tập hợp đội hình chỉnh tề tại Quảng trường Cột Mốc Chủ Quyền.",
 		"duration": 60.0,
 	},
 	{
 		"id": "brigade_training",
-		"icon": "🪖",
+		"icon": "soldier",
 		"title": "Huấn Luyện Lữ Đoàn 147",
 		"desc": "Vượt bãi vật cản, chạy vũ trang quanh đường băng 1.05km và diễn tập cơ động xe thiết giáp BTR-60PB.",
 		"duration": 65.0,
 	},
 	{
 		"id": "civic_outreach",
-		"icon": "🤝",
+		"icon": "shield",
 		"title": "Hành Quân Dân Vận",
 		"desc": "Bộ đội tỏa sang Thị trấn, Vườn rau & Âu Tàu sửa lưới, tưới rau, giúp đỡ bà con và ngư dân.",
 		"duration": 65.0,
 	},
 	{
 		"id": "cultural_sports",
-		"icon": "🎸",
+		"icon": "guitar",
 		"title": "Giao Lưu Văn Nghệ / Thể Thao",
 		"desc": "Ban ngày tổ chức Bóng chuyền 3v3 sôi nổi; buổi tối mở Đêm Nhạc Guitar tại Nhà Văn Hóa.",
 		"duration": 65.0,
@@ -56,62 +56,62 @@ var active_garrison_timer: float = 0.0
 var civic_tasks: Array[Dictionary] = [
 	{
 		"id": "visit_dk1",
-		"icon": "🛰️",
+		"icon": "dk1",
 		"title": "Thăm & Tặng Quà Chiến Sĩ Nhà Giàn DK1/15",
 		"giver": "Đại úy Lê Văn Hùng (Nhà Giàn DK1/15)",
 		"desc": "Bay trực thăng EC-225 hoặc chạy xuồng CQ-01 ra DK1/15 (1555, 1315) trò chuyện & trao quà đất liền cho 3 chiến sĩ.",
 		"pos": Vector3(1555.0, 12.0, 1315.0),
-		"reward": "+8⭐ +8❤️",
+		"reward": "+8 Uy tín · +8 QĐ",
 		"status": "active",
 	},
 	{
 		"id": "fishermen_lock",
-		"icon": "🐟",
+		"icon": "fish",
 		"title": "Thăm Hỏi & Hỗ Trợ Ngư Dân Âu Tàu",
 		"giver": "Thuyền trưởng Huỳnh Văn Ba (Bình Định)",
 		"desc": "Ghé Âu Tàu (-184, -124) kiểm tra nước ngọt, đá lạnh và động viên bà con ngư dân chuẩn bị vươn khơi.",
 		"pos": Vector3(-184.0, 2.65, -124.0),
-		"reward": "+4⭐ +6❤️",
+		"reward": "+4 Uy tín · +6 QĐ",
 		"status": "active",
 	},
 	{
 		"id": "inspect_defense",
-		"icon": "🎯",
+		"icon": "radar",
 		"title": "Kiểm Tra SSCĐ Trận Địa S-400 & Bastion-P",
 		"giver": "Thiếu tá Nguyễn Quang Hùng (Tham mưu trưởng)",
 		"desc": "Kiểm tra trực tiếp trận địa phòng không S-400 Tây Bắc (-203, -285) hoặc phát lệnh huấn luyện Lữ đoàn 147.",
 		"pos": Vector3(-203.4, 2.48, -285.5),
-		"reward": "+6⭐ +3❤️",
+		"reward": "+6 Uy tín · +3 QĐ",
 		"status": "active",
 	},
 	{
 		"id": "visit_school_clinic",
-		"icon": "🏫",
+		"icon": "school",
 		"title": "Thăm Lớp Học Tiểu Học & Trạm Y Tế Quân Dân Y",
 		"giver": "Thầy giáo Trần Minh Khôi & Bác sĩ Phước",
 		"desc": "Ghé thăm lớp học các em nhỏ Trường Sa (-142, -230) và kiểm tra thuốc men tại Trạm Y tế.",
 		"pos": Vector3(-142.0, 2.65, -230.0),
-		"reward": "+4⭐ +6❤️",
+		"reward": "+4 Uy tín · +6 QĐ",
 		"status": "active",
 	},
 	{
 		"id": "photo_coral_whale",
-		"icon": "📷",
+		"icon": "camera",
 		"title": "Chụp Ảnh Kỳ Quan Bãi San Hô & Cá Voi Xanh",
 		"giver": "Nhà báo Trần Thanh Tùng (Đoàn Công tác)",
-		"desc": "Mở Máy Ảnh (📷) lưu lại khoảnh khắc Bãi San Hô Cạn (-1275, -1515) hoặc Cá Voi Xanh ngoài khơi.",
+		"desc": "Mở Máy Ảnh lưu lại khoảnh khắc Bãi San Hô Cạn (-1275, -1515) hoặc Cá Voi Xanh ngoài khơi.",
 		"pos": Vector3(-1275.0, 0.0, -1515.0),
-		"reward": "+6⭐ +5❤️",
+		"reward": "+6 Uy tín · +5 QĐ",
 		"status": "active",
 	},
 	{
 		"id": "explore_abyss_wreck",
-		"icon": "⚓",
+		"icon": "submarine",
 		"title": "Lặn Kilo 636 HQ-182 Thám Hiểm Xác Tàu Cổ -182m",
 		"giver": "Tổ Trinh Sát Thủy Âm Kilo 636 HQ-182",
 		"desc": "Trực tiếp lái tàu ngầm Kilo 636 HQ-182 tới Rãnh Đại Dương (2260, -182, -2500), lặn sâu bật đèn pha khám phá xác tàu cổ.",
 		"pos": Vector3(2260.0, -182.0, -2500.0),
-		"reward": "+9⭐ +5❤️",
+		"reward": "+9 Uy tín · +5 QĐ",
 		"status": "active",
 	},
 ]
@@ -190,7 +190,7 @@ func issue_garrison_order(order_id: String) -> String:
 			if _island_traffic != null:
 				_island_traffic.set_speed_multiplier(1.65)
 			GameState.add_prestige(2.0)
-			msg = "🚨 BÁO ĐỘNG SSCĐ: Còi hú toàn đảo! S-400 & Bastion-P dựng thẳng 90°, HQĐB 147 cơ động vào công sự!"
+			msg = "[CHỈ HUY] BÁO ĐỘNG SSCĐ: Còi hú toàn đảo! S-400 & Bastion-P dựng thẳng 90°, HQĐB 147 cơ động vào công sự!"
 		"flag_parade":
 			active_garrison_order = "flag_parade"
 			active_garrison_timer = 60.0
@@ -200,8 +200,8 @@ func issue_garrison_order(order_id: String) -> String:
 				_island_traffic.set_speed_multiplier(1.0)
 			GameState.add_prestige(4.0)
 			GameState.add_morale(3.0)
-			GameState.set_gps_pin("Quảng Trường Chào Cờ", Vector3(0.0, 2.52, -130.0), "🇻🇳")
-			msg = "🇻🇳 LỆNH TẬP HỢP DUYỆT BINH: Toàn quân tập hợp đội hình tại Quảng trường Cột Mốc Chủ Quyền!"
+			GameState.set_gps_pin("Quảng Trường Chào Cờ", Vector3(0.0, 2.52, -130.0), "flag")
+			msg = "[CHỈ HUY] LỆNH TẬP HỢP DUYỆT BINH: Toàn quân tập hợp đội hình tại Quảng trường Cột Mốc Chủ Quyền!"
 		"brigade_training":
 			active_garrison_order = "brigade_training"
 			active_garrison_timer = 65.0
@@ -211,7 +211,7 @@ func issue_garrison_order(order_id: String) -> String:
 				_island_traffic.set_speed_multiplier(1.45)
 			GameState.add_prestige(3.0)
 			complete_civic_task("inspect_defense")
-			msg = "🪖 HUẤN LUYỆN LỮ ĐOÀN 147: Chạy vũ trang 1.05km quanh đường băng, vượt vật cản & diễn tập BTR-60PB!"
+			msg = "[CHỈ HUY] HUẤN LUYỆN LỮ ĐOÀN 147: Chạy vũ trang 1.05km quanh đường băng, vượt vật cản & diễn tập BTR-60PB!"
 		"civic_outreach":
 			active_garrison_order = "civic_outreach"
 			active_garrison_timer = 65.0
@@ -221,7 +221,7 @@ func issue_garrison_order(order_id: String) -> String:
 				_island_traffic.set_speed_multiplier(1.0)
 			GameState.add_morale(5.0)
 			GameState.add_prestige(3.0)
-			msg = "🤝 HÀNH QUÂN DÂN VẬN: Bộ đội tỏa sang Thị trấn, Vườn rau & Âu Tàu giúp dân, hỗ trợ ngư dân!"
+			msg = "[DÂN VẬN] HÀNH QUÂN DÂN VẬN: Bộ đội tỏa sang Thị trấn, Vườn rau & Âu Tàu giúp dân, hỗ trợ ngư dân!"
 		"cultural_sports":
 			active_garrison_order = "cultural_sports"
 			active_garrison_timer = 65.0
@@ -234,11 +234,11 @@ func issue_garrison_order(order_id: String) -> String:
 			if is_day:
 				if IslandLifeEvents != null:
 					IslandLifeEvents.unlock_diary("d24")
-				GameState.set_gps_pin("Sân Bóng Chuyền 3v3", Vector3(-16.0, 2.52, -153.0), "🏐")
-				msg = "🏐 GIAO LƯU THỂ THAO: Mở trận Bóng chuyền 3v3 sôi nổi tại Sân trung tâm Quảng trường!"
+				GameState.set_gps_pin("Sân Bóng Chuyền 3v3", Vector3(-16.0, 2.52, -153.0), "volleyball")
+				msg = "[CHỈ HUY] GIAO LƯU THỂ THAO: Mở trận Bóng chuyền 3v3 sôi nổi tại Sân trung tâm Quảng trường!"
 			else:
-				GameState.set_gps_pin("Nhà Văn Hóa · Đêm Guitar", Vector3(-206.4, 2.52, -218.0), "🎸")
-				msg = "🎸 ĐÊM VĂN NGHỆ TRƯỜNG SA: Ban nhạc Guitar & quân dân hội tụ tại Nhà Văn Hóa!"
+				GameState.set_gps_pin("Nhà Văn Hóa · Đêm Guitar", Vector3(-206.4, 2.52, -218.0), "guitar")
+				msg = "[CHỈ HUY] ĐÊM VĂN NGHỆ TRƯỜNG SA: Ban nhạc Guitar & quân dân hội tụ tại Nhà Văn Hóa!"
 		_:
 			return clear_garrison_order()
 
@@ -290,7 +290,7 @@ func get_garrison_order_label(order_id: String = "") -> String:
 	var oid := active_garrison_order if order_id.is_empty() else order_id
 	for o in GARRISON_ORDERS:
 		if str(o["id"]) == oid:
-			return "%s %s" % [o["icon"], o["title"]]
+			return str(o["title"])
 	return "Sinh hoạt 24h thường nhật"
 
 
@@ -305,14 +305,14 @@ func issue_fleet_order(unit_id: String, mission_id: String) -> String:
 				match mission_id:
 					"north_patrol":
 						_ssn189.start_north_patrol()
-						msg = "⚓ Kilo 636 HQ-182 Hà Nội: Thuyền phó kéo còi rời cảng đi tuần tra Tuyến Bắc & sẽ tự quay về neo Cầu Cảng 1!"
+						msg = "[HẠM ĐỘI] Kilo 636 HQ-182 Hà Nội: Thuyền phó kéo còi rời cảng đi tuần tra Tuyến Bắc & sẽ tự quay về neo Cầu Cảng 1!"
 					"rescue":
 						_ssn189.start_rescue_mission()
 						GameState.add_morale(3.0)
-						msg = "🛟 Kilo 636 HQ-182 Hà Nội: Xuất kích cứu hộ ngư dân ngoài khơi & tự quay về cầu cảng!"
+						msg = "[CỨU HỘ] Kilo 636 HQ-182 Hà Nội: Xuất kích cứu hộ ngư dân ngoài khơi & tự quay về cầu cảng!"
 					_:
 						_ssn189.recall_to_berth()
-						msg = "⚓ Kilo 636 HQ-182 Hà Nội: Đang thu hồi về neo Cầu Cảng 1 Quân Cảng Trường Sa."
+						msg = "[HẠM ĐỘI] Kilo 636 HQ-182 Hà Nội: Đang thu hồi về neo Cầu Cảng 1 Quân Cảng Trường Sa."
 		"hq015", "csb8002":
 			if _csb8002 != null and is_instance_valid(_csb8002):
 				match mission_id:
@@ -321,45 +321,45 @@ func issue_fleet_order(unit_id: String, mission_id: String) -> String:
 					"dk1", "dk1_patrol":
 						_csb8002.call("start_autopilot_patrol", "dk1")
 						GameState.add_prestige(2.0)
-						msg = "🚢 CSB 8002 · DN-2000: Xuất kích hải trình tuần tra bảo vệ Nhà Giàn DK1/15 (1555, 1315)!"
+						msg = "[HẠM ĐỘI] CSB 8002 · DN-2000: Xuất kích hải trình tuần tra bảo vệ Nhà Giàn DK1/15 (1555, 1315)!"
 					"rescue", "escort_fishermen":
 						_csb8002.call("start_autopilot_patrol", "rescue")
 						GameState.add_morale(3.0)
-						msg = "🆘 CSB 8002 · DN-2000: Tăng tốc xuất kích cứu hộ & hộ tống ngư dân ngoài khơi (-480, 140)!"
+						msg = "[CỨU HỘ] CSB 8002 · DN-2000: Tăng tốc xuất kích cứu hộ & hộ tống ngư dân ngoài khơi (-480, 140)!"
 					"patrol", "sinhton_patrol", "intercept":
 						_csb8002.call("start_autopilot_patrol", "patrol")
 						if mission_id == "intercept":
 							GameState.add_prestige(2.0)
-						msg = "🚢 CSB 8002 · DN-2000: Kéo còi rời Cầu Cảng 3 Đông xuất kích tuần tra Quần đảo Trường Sa!"
+						msg = "[HẠM ĐỘI] CSB 8002 · DN-2000: Kéo còi rời Cầu Cảng 3 Đông xuất kích tuần tra Quần đảo Trường Sa!"
 					"stop", "off":
 						_csb8002.call("start_autopilot_patrol", "stop")
-						msg = "🧭 CSB 8002 · DN-2000: Đã tắt chế độ Thuyền Phó Tự Lái."
+						msg = "[HẠM ĐỘI] CSB 8002 · DN-2000: Đã tắt chế độ Thuyền Phó Tự Lái."
 					_:
 						_csb8002.call("start_autopilot_patrol", "return")
-						msg = "⚓ CSB 8002 · DN-2000: Đang quay về cập Cầu Cảng 3 Đông (236.5, 58.0)!"
+						msg = "[HẠM ĐỘI] CSB 8002 · DN-2000: Đang quay về cập Cầu Cảng 3 Đông (236.5, 58.0)!"
 			elif _ssn189 != null:
 				match mission_id:
 					"escort_fishermen", "rescue":
 						_ssn189.start_rescue_mission()
 						GameState.add_morale(3.0)
-						msg = "⚓ Kilo 636 HQ-182 Hà Nội: Xuất kích hộ tống & cứu hộ ngư dân ngoài khơi Tây Nam!"
+						msg = "[CỨU HỘ] Kilo 636 HQ-182 Hà Nội: Xuất kích hộ tống & cứu hộ ngư dân ngoài khơi Tây Nam!"
 					"sinhton_patrol", "intercept", "patrol":
 						_ssn189.start_north_patrol()
 						if mission_id == "intercept":
 							GameState.add_prestige(2.0)
-						msg = "⚓ Kilo 636 HQ-182 Hà Nội: Xuất kích tuần tra bảo vệ vùng biển Quần đảo Trường Sa!"
+						msg = "[HẠM ĐỘI] Kilo 636 HQ-182 Hà Nội: Xuất kích tuần tra bảo vệ vùng biển Quần đảo Trường Sa!"
 					_:
 						_ssn189.recall_to_berth()
-						msg = "⚓ Kilo 636 HQ-182 Hà Nội: Quay về neo đậu tại Cầu Cảng 1 Quân Cảng Trường Sa."
+						msg = "[HẠM ĐỘI] Kilo 636 HQ-182 Hà Nội: Quay về neo đậu tại Cầu Cảng 1 Quân Cảng Trường Sa."
 		"csb_heli_patrol", "csb_heli_rescue", "csb_heli_recall", "csb_heli_toggle":
 			msg = _dispatch_csb_heli_order(unit_id)
 		"hq377":
 			# V4.0 Wave 2: Molniya 1241.8 Squadron (HQ-377, HQ-378) moored at Finger Piers 2 & 3; HQ-375 in Floating Drydock
 			if mission_id == "dk1_patrol" and _ssn189 != null:
 				_ssn189.start_north_patrol()
-				msg = "⚓ Biên đội Molniya 377/378 trực chiến tại Cầu 2-3; Tàu Ngầm Kilo 636 HQ-182 xuất kích tuần tra thay thế!"
+				msg = "[HẠM ĐỘI] Biên đội Molniya 377/378 trực chiến tại Cầu 2-3; Tàu Ngầm Kilo 636 HQ-182 xuất kích tuần tra thay thế!"
 			else:
-				msg = "⚓ Biên đội Molniya 1241.8 (HQ-377 Cầu 2 · HQ-378 Cầu 3 · HQ-375 Ụ Nổi) giữ vững trạng thái sẵn sàng chiến đấu!"
+				msg = "[HẠM ĐỘI] Biên đội Molniya 1241.8 (HQ-377 Cầu 2 · HQ-378 Cầu 3 · HQ-375 Ụ Nổi) giữ vững trạng thái sẵn sàng chiến đấu!"
 		"hq561":
 			if _surface_fleet != null:
 				_surface_fleet.call_hq561_urgent_supply()
@@ -367,19 +367,19 @@ func issue_fleet_order(unit_id: String, mission_id: String) -> String:
 					_last_urgent_supply_day = GameState.day_count
 					GameState.add_inventory("fresh_veg", 4)
 					GameState.add_morale(5.0)
-					msg = "📦 Tàu HQ-561: Đã gọi chuyến tiếp tế khẩn cấp cập Cảng Đất Liền (+4 Rau xanh, +5❤️)! Thủ Trưởng có thể nhận 4 kiện Quà Đất Liền tại Cảng hoặc Tab Dân Vận."
+					msg = "[HẠM ĐỘI] Tàu HQ-561: Đã gọi chuyến tiếp tế khẩn cấp cập Cảng Đất Liền (+4 Rau xanh, +5 Quân dân)! Thủ Trưởng có thể nhận 4 kiện Quà Đất Liền tại Cảng hoặc Tab Dân Vận."
 				else:
-					msg = "📦 Tàu HQ-561 đang triển khai chuyến tiếp tế khẩn cấp hôm nay về Cảng Đất Liền!"
+					msg = "[HẠM ĐỘI] Tàu HQ-561 đang triển khai chuyến tiếp tế khẩn cấp hôm nay về Cảng Đất Liền!"
 		"casa212":
 			if _casa212 != null:
 				_casa212.force_recon_sortie()
 				play_sonar_ping()
-				msg = "✈️ CASA-212: Cất cánh bay trinh sát Đường băng 09, quét Radar toàn bộ mục tiêu biển (60s)!"
+				msg = "[KHÔNG QUÂN] CASA-212: Cất cánh bay trinh sát Đường băng 09, quét Radar toàn bộ mục tiêu biển (60s)!"
 		"ec225":
 			if _ec225 != null:
 				_ec225.prepare_for_commander()
-				GameState.set_gps_pin("Sân Đỗ Trực Thăng EC-225", Vector3(128.0, 2.7, -266.0), "🚁")
-				msg = "🚁 Trực thăng EC-225: Khởi động cánh quạt sẵn sàng đón Thủ Trưởng tại Sân đỗ H (128, -266)!"
+				GameState.set_gps_pin("Sân Đỗ Trực Thăng EC-225", Vector3(128.0, 2.7, -266.0), "helicopter")
+				msg = "[KHÔNG QUÂN] Trực thăng EC-225: Khởi động cánh quạt sẵn sàng đón Thủ Trưởng tại Sân đỗ H (128, -266)!"
 
 	fleet_status_changed.emit()
 	if not msg.is_empty():
@@ -396,23 +396,23 @@ func _dispatch_csb_heli_order(order_id: String) -> String:
 	match order_id:
 		"csb_heli_patrol", "heli_patrol":
 			heli.call("command_patrol")
-			return "🚁 Trực thăng SAR CSB 8002: Cất cánh bay tuần tra bảo vệ quanh tàu!"
+			return "[KHÔNG QUÂN] Trực thăng SAR CSB 8002: Cất cánh bay tuần tra bảo vệ quanh tàu!"
 		"csb_heli_rescue", "heli_rescue":
 			heli.call("command_rescue")
 			GameState.add_morale(2.0)
-			return "🆘🚁 Trực thăng SAR CSB 8002: Xuất kích cẩu cứu hộ khẩn cấp ngoài khơi!"
+			return "[CỨU HỘ] Trực thăng SAR CSB 8002: Xuất kích cẩu cứu hộ khẩn cấp ngoài khơi!"
 		"csb_heli_recall", "heli_recall":
 			heli.call("command_recall")
-			return "🛬 Trực thăng SAR CSB 8002: Đang bay về hạ cánh lên sàn đáp đuôi tàu!"
+			return "[KHÔNG QUÂN] Trực thăng SAR CSB 8002: Đang bay về hạ cánh lên sàn đáp đuôi tàu!"
 		"csb_heli_toggle":
 			var st := str(heli.call("get_state")) if heli.has_method("get_state") else "parked"
 			var airborne := bool(heli.call("is_airborne")) if heli.has_method("is_airborne") else false
 			if airborne or st == "spool_up":
 				heli.call("command_recall")
-				return "🛬 Trực thăng SAR CSB 8002: Lệnh thu hồi về hạ cánh sàn đáp đuôi tàu!"
+				return "[KHÔNG QUÂN] Trực thăng SAR CSB 8002: Lệnh thu hồi về hạ cánh sàn đáp đuôi tàu!"
 			else:
 				heli.call("command_patrol")
-				return "🚁 Trực thăng SAR CSB 8002: Khởi động cánh quạt cất cánh tuần tra quanh tàu!"
+				return "[KHÔNG QUÂN] Trực thăng SAR CSB 8002: Khởi động cánh quạt cất cánh tuần tra quanh tàu!"
 	return ""
 
 
@@ -492,7 +492,7 @@ func pin_civic_task(task_id: String) -> void:
 		if str(t["id"]) == task_id:
 			t["status"] = "active"
 			GameState.set_gps_pin(str(t["title"]), t["pos"] as Vector3, str(t["icon"]))
-			command_announced.emit("📍 Đã ghim GPS dẫn đường tới: %s" % t["title"])
+			command_announced.emit("[GPS] Đã ghim GPS dẫn đường tới: %s" % t["title"])
 			civic_tasks_changed.emit()
 			return
 
@@ -517,7 +517,7 @@ func complete_civic_task(task_id: String) -> bool:
 			GameState.add_morale(5.0)
 			if GameState.gps_active and GameState.gps_label == str(t["title"]):
 				GameState.clear_gps_pin()
-			command_announced.emit("✅ Hoàn thành công tác: %s (%s)!" % [t["title"], t["reward"]])
+			command_announced.emit("[HOÀN THÀNH] Công tác: %s (%s)!" % [t["title"], t["reward"]])
 			civic_tasks_changed.emit()
 			return true
 	return false

@@ -326,7 +326,7 @@ func _build_spawn_and_portals() -> void:
 	InteriorVisualUtils.add_box(exit_d, Vector3( 0.56, 1.32, -0.05), Vector3(1.08, 2.60, 0.08), _m_wainscot, false, true)
 	InteriorVisualUtils.add_box(exit_d, Vector3(-0.12, 1.15, -0.11), Vector3(0.06, 0.28, 0.06), m_gold, false, false)
 	InteriorVisualUtils.add_box(exit_d, Vector3( 0.12, 1.15, -0.11), Vector3(0.06, 0.28, 0.06), m_gold, false, false)
-	_register_interactable("exit_to_island", "[E] 🚪 Ra Ngoài Đảo", Vector3(0.0, 1.20, 5.85), 2.8)
+	_register_interactable("exit_to_island", "[E] Ra Ngoài Đảo", Vector3(0.0, 1.20, 5.85), 2.8)
 
 	# Portal 2: East Ceremonial Doors -> Commander's Office ("portal:commander_office")
 	var off_d := Node3D.new()
@@ -340,7 +340,7 @@ func _build_spawn_and_portals() -> void:
 	InteriorVisualUtils.add_box(off_d, Vector3(-0.11, 1.12,  0.10), Vector3(0.05, 0.26, 0.05), m_gold, false, false)
 	InteriorVisualUtils.add_box(off_d, Vector3(-0.08, 2.94, 0.0), Vector3(0.06, 0.30, 1.90), _m_velvet_red, false, false)
 	InteriorVisualUtils.add_box(off_d, Vector3(-0.11, 2.94, 0.0), Vector3(0.03, 0.20, 1.76), m_gold, false, false)
-	_register_interactable("portal:commander_office", "[E] 🎖️ Vào Phòng Làm Việc Thủ Trưởng", Vector3(8.30, 1.20, 1.50), 2.8)
+	_register_interactable("portal:commander_office", "[E] Vào Phòng Làm Việc Thủ Trưởng", Vector3(8.30, 1.20, 1.50), 2.8)
 
 
 func _build_sculpted_ho_chi_minh_bust(parent: Node3D, base_y: float, z_ofs: float) -> void:
@@ -508,7 +508,7 @@ func _build_3d_archipelago_sandtable() -> void:
 	# Mini CQ-01 High-Speed Patrol Boat
 	InteriorVisualUtils.add_box(st, Vector3(0.32, 0.970, 0.50), Vector3(0.12, 0.03, 0.042), WorldBuilderUtils.get_mat("beacon_green"), false, false)
 
-	_register_interactable("inspect_sandtable", "[E] 🗺️ Quan sát Sa bàn 3D Quần đảo Trường Sa", Vector3(0.0, 1.05, -0.35), 4.0)
+	_register_interactable("inspect_sandtable", "[E] Quan sát Sa bàn 3D Quần đảo Trường Sa", Vector3(0.0, 1.05, -0.35), 4.0)
 
 
 func _build_briefing_chairs_art_and_windows() -> void:

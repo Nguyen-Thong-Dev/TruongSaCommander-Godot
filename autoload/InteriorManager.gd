@@ -48,7 +48,7 @@ const EXTERIOR_DOORS: Array[Dictionary] = [
 	{
 		"id": "commander_home",
 		"name": "Nhà Riêng Thủ Trưởng",
-		"prompt": "[E] 🏠 Vào Nhà Riêng Thủ Trưởng",
+		"prompt": "[E] Vào Nhà Riêng Thủ Trưởng",
 		"door_pos": Vector3(115.85, 2.85, -125.20),
 		"return_pos": Vector3(113.20, 2.62, -125.20),
 		"return_yaw": PI * 0.5,
@@ -57,7 +57,7 @@ const EXTERIOR_DOORS: Array[Dictionary] = [
 	{
 		"id": "commander_office",
 		"name": "Phòng Làm Việc Thủ Trưởng",
-		"prompt": "[E] 🏛 Vào Phòng Làm Việc Thủ Trưởng (Cánh Đông)",
+		"prompt": "[E] Vào Phòng Làm Việc Thủ Trưởng (Cánh Đông)",
 		"door_pos": Vector3(14.0, 2.52, -209.0),
 		"return_pos": Vector3(14.0, 2.65, -206.6),
 		"return_yaw": PI,
@@ -66,7 +66,7 @@ const EXTERIOR_DOORS: Array[Dictionary] = [
 	{
 		"id": "hq_command",
 		"name": "Sảnh Đài Chỉ Huy Trường Sa",
-		"prompt": "[E] 🏛 Vào Sảnh Đài Chỉ Huy Trường Sa",
+		"prompt": "[E] Vào Sảnh Đài Chỉ Huy Trường Sa",
 		"door_pos": Vector3(0.0, 2.52, -207.2),
 		"return_pos": Vector3(0.0, 2.65, -204.5),
 		"return_yaw": PI,
@@ -75,7 +75,7 @@ const EXTERIOR_DOORS: Array[Dictionary] = [
 	{
 		"id": "radar_ops",
 		"name": "Phòng Điều Hành Trạm Radar",
-		"prompt": "[E] 📡 Vào Phòng Điều Hành Trạm Radar",
+		"prompt": "[E] Vào Phòng Điều Hành Trạm Radar",
 		"door_pos": Vector3(-64.0, 2.52, -219.5),
 		"return_pos": Vector3(-64.0, 2.65, -217.0),
 		"return_yaw": PI,
@@ -84,7 +84,7 @@ const EXTERIOR_DOORS: Array[Dictionary] = [
 	{
 		"id": "marine_barracks",
 		"name": "Doanh Trại Lữ Đoàn HQĐB 147",
-		"prompt": "[E] 🪖 Vào Doanh Trại Lữ Đoàn HQĐB 147",
+		"prompt": "[E] Vào Doanh Trại Lữ Đoàn HQĐB 147",
 		"door_pos": Vector3(196.0, 2.80, -219.2),
 		"return_pos": Vector3(196.0, 2.65, -216.6),
 		"return_yaw": PI,
@@ -93,7 +93,7 @@ const EXTERIOR_DOORS: Array[Dictionary] = [
 	{
 		"id": "meteo_station",
 		"name": "Trạm Khí Tượng Thủy Văn",
-		"prompt": "[E] 🌤 Vào Trạm Khí Tượng Thủy Văn",
+		"prompt": "[E] Vào Trạm Khí Tượng Thủy Văn",
 		"door_pos": Vector3(-174.0, 2.48, -252.8),
 		"return_pos": Vector3(-174.0, 2.65, -250.4),
 		"return_yaw": PI,
@@ -102,7 +102,7 @@ const EXTERIOR_DOORS: Array[Dictionary] = [
 	{
 		"id": "submarine_interior",
 		"name": "Tàu Ngầm Kilo 636 · HQ-182 Hà Nội",
-		"prompt": "[E] ⚓ Xuống Khoang Tàu Ngầm Kilo 636 HQ-182 (5 Khoang)",
+		"prompt": "[E] Xuống Khoang Tàu Ngầm Kilo 636 HQ-182 (5 Khoang)",
 		"door_pos": Vector3(58.0, 2.85, 4.4),
 		"return_pos": Vector3(58.0, 3.02, 2.2),
 		"return_yaw": 0.0,
@@ -111,7 +111,7 @@ const EXTERIOR_DOORS: Array[Dictionary] = [
 	{
 		"id": "guest_house",
 		"name": "Nhà Khách Thủ Đô",
-		"prompt": "[E] 🏨 Vào Nhà Khách Thủ Đô",
+		"prompt": "[E] Vào Nhà Khách Thủ Đô",
 		"door_pos": Vector3(-34.2, 2.52, -172.0),
 		"return_pos": Vector3(-31.8, 2.65, -172.0),
 		"return_yaw": -PI * 0.5,
@@ -120,7 +120,7 @@ const EXTERIOR_DOORS: Array[Dictionary] = [
 	{
 		"id": "civilian_house_1",
 		"name": "Nhà Dân Số 1 (Gia đình Anh Minh)",
-		"prompt": "[E] 🏡 Ghé Thăm Nhà Dân Số 1 (Anh Minh)",
+		"prompt": "[E] Ghé Thăm Nhà Dân Số 1 (Anh Minh)",
 		"door_pos": Vector3(-104.0, 2.48, -213.0),
 		"return_pos": Vector3(-104.0, 2.62, -210.4),
 		"return_yaw": PI,
@@ -129,7 +129,7 @@ const EXTERIOR_DOORS: Array[Dictionary] = [
 	{
 		"id": "civilian_house_2",
 		"name": "Nhà Dân Số 2 (Gia đình Chị Lan)",
-		"prompt": "[E] 🏡 Ghé Thăm Nhà Dân Số 2 (Chị Lan)",
+		"prompt": "[E] Ghé Thăm Nhà Dân Số 2 (Chị Lan)",
 		"door_pos": Vector3(-124.0, 2.48, -213.0),
 		"return_pos": Vector3(-124.0, 2.62, -210.4),
 		"return_yaw": PI,
@@ -138,7 +138,7 @@ const EXTERIOR_DOORS: Array[Dictionary] = [
 	{
 		"id": "civilian_house_3",
 		"name": "Nhà Dân Số 3 (Gia đình Chú Hải)",
-		"prompt": "[E] 🏡 Ghé Thăm Nhà Dân Số 3 (Chú Hải)",
+		"prompt": "[E] Ghé Thăm Nhà Dân Số 3 (Chú Hải)",
 		"door_pos": Vector3(-168.0, 2.48, -213.0),
 		"return_pos": Vector3(-168.0, 2.62, -210.4),
 		"return_yaw": PI,
@@ -147,7 +147,7 @@ const EXTERIOR_DOORS: Array[Dictionary] = [
 	{
 		"id": "civilian_house_4",
 		"name": "Nhà Dân Số 4 (Gia đình Cô Hoa)",
-		"prompt": "[E] 🏡 Ghé Thăm Nhà Dân Số 4 (Cô Hoa)",
+		"prompt": "[E] Ghé Thăm Nhà Dân Số 4 (Cô Hoa)",
 		"door_pos": Vector3(-104.0, 2.48, -177.0),
 		"return_pos": Vector3(-104.0, 2.62, -179.6),
 		"return_yaw": 0.0,
@@ -156,7 +156,7 @@ const EXTERIOR_DOORS: Array[Dictionary] = [
 	{
 		"id": "civilian_house_5",
 		"name": "Nhà Dân Số 5 (Gia đình Anh Tuấn)",
-		"prompt": "[E] 🏡 Ghé Thăm Nhà Dân Số 5 (Anh Tuấn)",
+		"prompt": "[E] Ghé Thăm Nhà Dân Số 5 (Anh Tuấn)",
 		"door_pos": Vector3(-168.0, 2.48, -177.0),
 		"return_pos": Vector3(-168.0, 2.62, -179.6),
 		"return_yaw": 0.0,
@@ -165,7 +165,7 @@ const EXTERIOR_DOORS: Array[Dictionary] = [
 	{
 		"id": "civilian_house_6",
 		"name": "Nhà Dân Số 6 (Gia đình Chú Sơn)",
-		"prompt": "[E] 🏡 Ghé Thăm Nhà Dân Số 6 (Chú Sơn)",
+		"prompt": "[E] Ghé Thăm Nhà Dân Số 6 (Chú Sơn)",
 		"door_pos": Vector3(-195.8, 2.48, -196.0),
 		"return_pos": Vector3(-193.2, 2.62, -196.0),
 		"return_yaw": -PI * 0.5,
@@ -174,7 +174,7 @@ const EXTERIOR_DOORS: Array[Dictionary] = [
 	{
 		"id": "medical_clinic",
 		"name": "Trạm Y Tế Quân Dân Y",
-		"prompt": "[E] 🏥 Vào Trạm Y Tế Quân Dân Y",
+		"prompt": "[E] Vào Trạm Y Tế Quân Dân Y",
 		"door_pos": Vector3(-132.0, 2.48, -168.0),
 		"return_pos": Vector3(-134.8, 2.62, -168.0),
 		"return_yaw": PI * 0.5,
@@ -183,7 +183,7 @@ const EXTERIOR_DOORS: Array[Dictionary] = [
 	{
 		"id": "school",
 		"name": "Trường Tiểu Học Trường Sa",
-		"prompt": "[E] 🏫 Vào Trường Tiểu Học Trường Sa",
+		"prompt": "[E] Vào Trường Tiểu Học Trường Sa",
 		"door_pos": Vector3(-142.0, 2.52, -232.6),
 		"return_pos": Vector3(-142.0, 2.65, -230.0),
 		"return_yaw": PI,
@@ -192,7 +192,7 @@ const EXTERIOR_DOORS: Array[Dictionary] = [
 	{
 		"id": "library_hall",
 		"name": "Nhà Văn Hóa & Thư Viện Trường Sa",
-		"prompt": "[E] 📚 Vào Nhà Văn Hóa & Thư Viện",
+		"prompt": "[E] Vào Nhà Văn Hóa & Thư Viện",
 		"door_pos": Vector3(-209.0, 2.48, -218.0),
 		"return_pos": Vector3(-206.4, 2.62, -218.0),
 		"return_yaw": -PI * 0.5,
@@ -201,7 +201,7 @@ const EXTERIOR_DOORS: Array[Dictionary] = [
 	{
 		"id": "mainland_terminal",
 		"name": "Nhà Ga Cảng Khách & Bưu Cục",
-		"prompt": "[E] 🚢 Vào Nhà Ga Cảng Khách & Bưu Cục",
+		"prompt": "[E] Vào Nhà Ga Cảng Khách & Bưu Cục",
 		"door_pos": Vector3(-56.0, 2.85, -38.8),
 		"return_pos": Vector3(-56.0, 3.02, -36.0),
 		"return_yaw": PI,
@@ -210,7 +210,7 @@ const EXTERIOR_DOORS: Array[Dictionary] = [
 	{
 		"id": "town_cafe",
 		"name": "Quán Nước & Tạp Hóa Quân Dân",
-		"prompt": "[E] ☕ Vào Quán Nước & Tạp Hóa Quân Dân",
+		"prompt": "[E] Vào Quán Nước & Tạp Hóa Quân Dân",
 		"door_pos": Vector3(-210.8, 2.48, -172.0),
 		"return_pos": Vector3(-208.2, 2.62, -172.0),
 		"return_yaw": -PI * 0.5,
@@ -219,7 +219,7 @@ const EXTERIOR_DOORS: Array[Dictionary] = [
 	{
 		"id": "seafood_house",
 		"name": "Trạm Thu Mua Hải Sản Âu Tàu",
-		"prompt": "[E] 🐟 Vào Trạm Thu Mua Hải Sản Âu Tàu",
+		"prompt": "[E] Vào Trạm Thu Mua Hải Sản Âu Tàu",
 		"door_pos": Vector3(-174.0, 2.65, -122.85),
 		"return_pos": Vector3(-174.0, 2.82, -120.2),
 		"return_yaw": PI,
@@ -228,7 +228,7 @@ const EXTERIOR_DOORS: Array[Dictionary] = [
 	{
 		"id": "uav_ops",
 		"name": "Nhà Điều Hành Tiểu Đoàn UAV",
-		"prompt": "[E] 🛰️ Vào Nhà Điều Hành Tiểu Đoàn UAV",
+		"prompt": "[E] Vào Nhà Điều Hành Tiểu Đoàn UAV",
 		"door_pos": Vector3(-84.0, 2.52, -264.0),
 		"return_pos": Vector3(-84.0, 2.65, -261.8),
 		"return_yaw": PI,
@@ -237,7 +237,7 @@ const EXTERIOR_DOORS: Array[Dictionary] = [
 	{
 		"id": "uav_barracks",
 		"name": "Nhà Ở Bộ Đội Tiểu Đoàn UAV",
-		"prompt": "[E] 🛏️ Vào Nhà Ở Tiểu Đoàn UAV",
+		"prompt": "[E] Vào Nhà Ở Tiểu Đoàn UAV",
 		"door_pos": Vector3(-146.0, 2.52, -264.0),
 		"return_pos": Vector3(-146.0, 2.65, -261.8),
 		"return_yaw": PI,

@@ -312,15 +312,15 @@ func trigger_room_interact(action_id: String) -> Dictionary:
 			var alt_m := float(_last_telem.get("altitude_m", 128.0))
 			var spd_k := float(_last_telem.get("speed_kmh", 135.0))
 			if mode_s == "PATROL":
-				res["toast"] = "🛰️ Bản đồ Không phận Tiểu đoàn UAV: UAV-01 đang tuần tra độ cao %.0fm · %.0f km/h · Vùng biển Trường Sa an toàn 100%%!" % [alt_m, spd_k]
+				res["toast"] = "[UAV] Bản đồ Không phận Tiểu đoàn UAV: UAV-01 đang tuần tra độ cao %.0fm · %.0f km/h · Vùng biển Trường Sa an toàn 100%%!" % [alt_m, spd_k]
 			else:
-				res["toast"] = "🛰️ Bản đồ Không phận Tiểu đoàn UAV: UAV-01 đang bảo dưỡng tại Hangar, 3 UAV trực chiến trên sân đỗ sẵn sàng cất cánh!"
+				res["toast"] = "[UAV] Bản đồ Không phận Tiểu đoàn UAV: UAV-01 đang bảo dưỡng tại Hangar, 3 UAV trực chiến trên sân đỗ sẵn sàng cất cánh!"
 		"uav_barracks_tea":
-			res["toast"] = "🍵 Thủ Trưởng thưởng trà nóng cùng cán bộ chiến sĩ Tiểu đoàn UAV, lắng nghe báo cáo công tác trực bay (+25 Thể lực)!"
+			res["toast"] = "[UAV] Thủ Trưởng thưởng trà nóng cùng cán bộ chiến sĩ Tiểu đoàn UAV, lắng nghe báo cáo công tác trực bay (+25 Thể lực)!"
 			res["stamina_delta"] = 25.0
 			res["buff_name"] = "Tinh thần Tiểu đoàn UAV"
 		"uav_emulation_board":
-			res["toast"] = "🏆 Bảng Thi Đua Tiểu Đoàn UAV: 420 giờ bay trinh sát an toàn tuyệt đối · 100%% nội vụ chính quy · Sẵn sàng SSCĐ 24/7!"
+			res["toast"] = "[UAV] Bảng Thi Đua Tiểu Đoàn UAV: 420 giờ bay trinh sát an toàn tuyệt đối · 100%% nội vụ chính quy · Sẵn sàng SSCĐ 24/7!"
 		_:
 			res["toast"] = "Đã kiểm tra khu vực %s." % _building_name
 	return res
@@ -510,7 +510,7 @@ func _build_uav_ops_room() -> void:
 	InteriorVisualUtils.add_box(exit_door, Vector3(-0.46, 1.18, -0.05), Vector3(0.86, 2.30, 0.08), m_console, false, false)
 	InteriorVisualUtils.add_box(exit_door, Vector3( 0.46, 1.18, -0.05), Vector3(0.86, 2.30, 0.08), m_console, false, false)
 	InteriorVisualUtils.add_box(exit_door, Vector3(0.0, 2.58, -0.06), Vector3(0.92, 0.10, 0.06), m_green_hud, false, false)
-	_register_interactable("exit_to_island", "[E] 🚪 Ra Ngoài Đảo", Vector3(0.0, 1.15, 4.82), 2.7)
+	_register_interactable("exit_to_island", "[E] Ra Ngoài Đảo", Vector3(0.0, 1.15, 4.82), 2.7)
 
 	# 6. GIANT CENTRAL LIVE FEED WALL SCREEN (3.6m x 2.1m) + 512x320 SubViewport (Camera3D cull_mask = 1)
 	_build_uav_live_wall_screen(hd, m_steel, m_console, m_green_hud, m_dark)
@@ -650,7 +650,7 @@ func _build_uav_live_wall_screen(
 	InteriorVisualUtils.add_box(term, Vector3(0.0, 1.04, 0.05), Vector3(0.76, 0.03, 0.24), m_dark, false, false)
 	InteriorVisualUtils.add_box(term, Vector3(0.46, 1.04, 0.05), Vector3(0.12, 0.03, 0.10), m_green_hud, false, false)
 
-	_register_interactable("uav_live_fullscreen", "[E] 🛰️ Xem Toàn Màn Hình Camera UAV-01", Vector3(0.0, 1.15, -3.55), 2.85)
+	_register_interactable("uav_live_fullscreen", "[E] Xem Toàn Màn Hình Camera UAV-01", Vector3(0.0, 1.15, -3.55), 2.85)
 
 
 func _build_three_gcs_consoles(
@@ -782,7 +782,7 @@ func _build_tactical_airspace_map_table(
 
 	# Standing slot on West flank of Map Table (x = -1.75) facing East toward table so 3D speech bubble NEVER occludes center Live Feed screen!
 	_register_slot("uav_map_table", "examine_med", Vector3(-1.75, 0.0, 1.95), -PI * 0.5, 0.0)
-	_register_interactable("uav_map_brief", "[E] 🗺️ Kiểm Tra Bản Đồ Không Phận Tiểu Đoàn UAV", Vector3(0.0, 1.05, 2.05), 2.55)
+	_register_interactable("uav_map_brief", "[E] Kiểm Tra Bản Đồ Không Phận Tiểu Đoàn UAV", Vector3(0.0, 1.05, 2.05), 2.55)
 
 
 func _build_uav_ops_racks_and_decor(
@@ -908,11 +908,17 @@ func _build_fullscreen_uav_overlay() -> void:
 	top_bar.add_theme_constant_override("separation", 10)
 	vb.add_child(top_bar)
 
+	var ui_ico_u := get_node_or_null("/root/UIIcons")
+	if ui_ico_u != null and ui_ico_u.has_method("make_icon_rect"):
+		var ico_uav: TextureRect = ui_ico_u.call("make_icon_rect", "uav", 18, Color(0.28, 1.0, 0.56)) as TextureRect
+		if ico_uav != null:
+			top_bar.add_child(ico_uav)
+
 	var lbl_top := Label.new()
 	lbl_top.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	lbl_top.add_theme_font_size_override("font_size", 16)
 	lbl_top.add_theme_color_override("font_color", Color(0.28, 1.0, 0.56))
-	lbl_top.text = "🛰️ CAMERA TRINH SÁT UAV-01 · EO/IR LIVE"
+	lbl_top.text = "CAMERA TRINH SÁT UAV-01 · EO/IR LIVE"
 	top_bar.add_child(lbl_top)
 	_fs_lbl_top = lbl_top
 
@@ -927,9 +933,11 @@ func _build_fullscreen_uav_overlay() -> void:
 	btn_close.name = "BtnCloseUAVFeed"
 	btn_close.focus_mode = Control.FOCUS_NONE
 	btn_close.custom_minimum_size = Vector2(156, 44)
-	btn_close.text = "✕ Đóng (E / Esc)"
+	btn_close.text = "Đóng (E / Esc)"
 	btn_close.add_theme_font_size_override("font_size", 14)
 	btn_close.add_theme_color_override("font_color", Color(1.0, 0.96, 0.94))
+	if ui_ico_u != null and ui_ico_u.has_method("apply_button_icon"):
+		ui_ico_u.call("apply_button_icon", btn_close, "close", 15, Color(1.0, 0.96, 0.94))
 	var st_close := StyleBoxFlat.new()
 	st_close.bg_color = Color(0.42, 0.11, 0.13, 0.95)
 	st_close.border_width_left = 2
@@ -1171,7 +1179,7 @@ func _sync_uav_live_feed(_force: bool) -> void:
 
 	if _fs_open:
 		if _fs_lbl_top != null:
-			_fs_lbl_top.text = "🛰️ " + header_txt
+			_fs_lbl_top.text = header_txt
 			_fs_lbl_top.add_theme_color_override("font_color", Color(0.28, 1.0, 0.56) if is_live else Color(1.0, 0.84, 0.30))
 		if _fs_lbl_clock != null:
 			_fs_lbl_clock.text = "NGÀY %d · %s · ĐẢO TRƯỜNG SA LỚN" % [day_n, clock_s]
@@ -1282,7 +1290,7 @@ func _build_uav_barracks_room() -> void:
 	InteriorVisualUtils.add_box(door, Vector3( 0.50, 1.18, -0.05), Vector3(0.92, 2.34, 0.08), m_olive_steel, false, false)
 	InteriorVisualUtils.add_box(door, Vector3(-0.10, 1.06, -0.10), Vector3(0.05, 0.24, 0.05), m_gold, false, false)
 	InteriorVisualUtils.add_box(door, Vector3( 0.10, 1.06, -0.10), Vector3(0.05, 0.24, 0.05), m_gold, false, false)
-	_register_interactable("exit_to_island", "[E] 🚪 Ra Ngoài Đảo", Vector3(0.0, 1.15, 4.35), 2.7)
+	_register_interactable("exit_to_island", "[E] Ra Ngoài Đảo", Vector3(0.0, 1.15, 4.35), 2.7)
 
 	# 5. FOUR REGULATION DOUBLE-TIER BUNK BEDS WITH SQUARE-FOLDED ARMY BLANKETS (North Wall, z = -3.72)
 	var bunks_root := Node3D.new()
@@ -1368,7 +1376,7 @@ func _build_uav_barracks_room() -> void:
 	_build_wooden_chair(_room_root, Vector3(-3.65, 0.0, 3.10),  PI * 0.5, 0.48, m_wood)
 	_register_slot("uav_tea_1", "drink_tea", Vector3(-5.55, 0.0, 3.10), -PI * 0.5, 0.48)
 	_register_slot("uav_tea_2", "drink_tea", Vector3(-3.65, 0.0, 3.10),  PI * 0.5, 0.48)
-	_register_interactable("uav_barracks_tea", "[E] 🍵 Uống Trà Trò Chuyện Cùng Tiểu Đoàn UAV", tea_pos + Vector3(0.0, 0.95, 0.0), 2.5)
+	_register_interactable("uav_barracks_tea", "[E] Uống Trà Trò Chuyện Cùng Tiểu Đoàn UAV", tea_pos + Vector3(0.0, 0.95, 0.0), 2.5)
 
 	# 8. STUDY / READING DESK WITH UAV TECHNICAL MANUALS & CHAIR (South-East, seat_height = 0.47!)
 	var desk_pos := Vector3(4.90, 0.0, 3.85)
@@ -1426,7 +1434,7 @@ func _build_uav_barracks_room() -> void:
 	_room_root.add_child(board_body)
 
 	_register_slot("uav_board_inspect", "patrol_talk", Vector3(6.45, 0.0, -0.35), -PI * 0.5, 0.0)
-	_register_interactable("uav_emulation_board", "[E] 🏆 Xem Bảng Thi Đua Tiểu Đoàn UAV", Vector3(7.05, 1.35, -0.35), 2.7)
+	_register_interactable("uav_emulation_board", "[E] Xem Bảng Thi Đua Tiểu Đoàn UAV", Vector3(7.05, 1.35, -0.35), 2.7)
 
 	# 10. SUNLIT COASTAL WINDOWS WITH CURTAINS & POTTED TROPICAL PLANTS
 	InteriorVisualUtils.add_scenic_window(_room_root, Vector3(-hw, 1.98, -0.35), PI * 0.5, 2.35, 1.44, Color(0.86, 0.93, 0.88), 0, true, true, true)

@@ -74,10 +74,7 @@ func _build_ui() -> void:
 	_card.add_child(vbox)
 
 	# Top Naval Crest Chip
-	var crest := Label.new()
-	crest.text = "★ HẢI QUÂN NHÂN DÂN VIỆT NAM · TRƯỜNG SA ★"
-	crest.add_theme_font_size_override("font_size", 12)
-	crest.add_theme_color_override("font_color", Color(1.0, 0.84, 0.32))
+	var crest := UIIcons.make_icon_label("star", "HẢI QUÂN NHÂN DÂN VIỆT NAM · TRƯỜNG SA", 12, Color(1.0, 0.84, 0.32), Color(1.0, 0.84, 0.32), 15)
 	vbox.add_child(crest)
 
 	# Main Title
@@ -89,7 +86,7 @@ func _build_ui() -> void:
 
 	# Subtitle + Release Version Badge
 	var sub := Label.new()
-	sub.text = "v4.1.0 — Hạm Đội Trường Sa: CSB 8002, Kilo 636 & Đảo Xanh Chân Thật"
+	sub.text = "v5.0.0 — Hạm Đội Trường Sa: CSB 8002, Kilo 636 & Đảo Xanh Chân Thật"
 	sub.add_theme_font_size_override("font_size", 14)
 	sub.add_theme_color_override("font_color", Color(0.72, 0.88, 1.0))
 	sub.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -98,11 +95,10 @@ func _build_ui() -> void:
 	var sep := HSeparator.new()
 	vbox.add_child(sep)
 
-	var loc := Label.new()
-	loc.text = "🌅 06:45 Bình Minh · Hiên Gỗ Hướng Biển · Nhà Riêng Thủ Trưởng"
-	loc.add_theme_font_size_override("font_size", 13)
-	loc.add_theme_color_override("font_color", Color(1.0, 0.90, 0.65))
-	loc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	var loc := UIIcons.make_icon_label("sun", "06:45 Bình Minh · Hiên Gỗ Hướng Biển · Nhà Riêng Thủ Trưởng", 13, Color(1.0, 0.90, 0.65), Color(1.0, 0.86, 0.40), 16)
+	var loc_lbl := loc.get_child(1) as Label
+	if loc_lbl != null:
+		loc_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	vbox.add_child(loc)
 
 	var spacer := Control.new()
@@ -110,7 +106,7 @@ func _build_ui() -> void:
 	vbox.add_child(spacer)
 
 	# Continue Button (shown prominently first whenever a Save exists!)
-	_btn_continue = _make_action_button("📂 Tiếp Tục Hải Trình", Color(0.10, 0.44, 0.72, 0.96), Color(0.45, 0.85, 1.0))
+	_btn_continue = _make_action_button("Tiếp Tục Hải Trình", Color(0.10, 0.44, 0.72, 0.96), Color(0.45, 0.85, 1.0), "load", Color.WHITE)
 	_btn_continue.pressed.connect(_on_continue_pressed)
 	vbox.add_child(_btn_continue)
 
@@ -121,7 +117,7 @@ func _build_ui() -> void:
 	vbox.add_child(_lbl_save_info)
 
 	# New Game Button
-	var btn_new := _make_action_button("▶ Bắt Đầu Hải Trình Mới", Color(0.84, 0.60, 0.12, 0.98), Color(1.0, 0.90, 0.48))
+	var btn_new := _make_action_button("Bắt Đầu Hải Trình Mới", Color(0.84, 0.60, 0.12, 0.98), Color(1.0, 0.90, 0.48), "play", Color(0.05, 0.08, 0.14))
 	btn_new.add_theme_color_override("font_color", Color(0.05, 0.08, 0.14))
 	btn_new.add_theme_color_override("font_hover_color", Color(0.03, 0.05, 0.10))
 	btn_new.pressed.connect(_on_new_game_pressed)
@@ -129,7 +125,7 @@ func _build_ui() -> void:
 
 	# Footer badge
 	var footer := Label.new()
-	footer.text = "v4.1.0 · 75 NPC 24h · CSB 8002, Kilo 636 & 3 Mini-Game"
+	footer.text = "v5.0.0 · 75 NPC 24h · CSB 8002, Kilo 636 & 3 Mini-Game"
 	footer.add_theme_font_size_override("font_size", 11)
 	footer.add_theme_color_override("font_color", Color(0.62, 0.74, 0.86, 0.88))
 	footer.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -138,7 +134,7 @@ func _build_ui() -> void:
 	# Subtle live caption badge at bottom-right highlighting the live 3D Kilo 636 & CSB 8002 vista
 	var vista_pill := PanelContainer.new()
 	vista_pill.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
-	vista_pill.offset_left = -415.0
+	vista_pill.offset_left = -430.0
 	vista_pill.offset_top = -54.0
 	vista_pill.offset_right = -24.0
 	vista_pill.offset_bottom = -16.0
@@ -152,20 +148,18 @@ func _build_ui() -> void:
 	vista_pill.add_theme_stylebox_override("panel", pill_s)
 	_safe_container.add_child(vista_pill)
 
-	var vista_lbl := Label.new()
-	vista_lbl.text = "⚓ Tàu Ngầm Kilo 636 HQ-182 & CSB 8002 · Quân Cảng Trường Sa"
-	vista_lbl.add_theme_font_size_override("font_size", 12)
-	vista_lbl.add_theme_color_override("font_color", Color(0.86, 0.94, 1.0))
-	vista_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	vista_pill.add_child(vista_lbl)
+	var vista_row := UIIcons.make_icon_label("anchor", "Tàu Ngầm Kilo 636 HQ-182 & CSB 8002 · Quân Cảng Trường Sa", 12, Color(0.86, 0.94, 1.0), Color(0.45, 0.88, 1.0), 16)
+	vista_pill.add_child(vista_row)
 
 
-func _make_action_button(label: String, bg: Color, border: Color) -> Button:
+func _make_action_button(label: String, bg: Color, border: Color, icon_id: String = "", icon_tint: Color = Color.WHITE) -> Button:
 	var btn := Button.new()
 	btn.text = label
 	btn.custom_minimum_size = Vector2(320.0, 50.0)
 	btn.add_theme_font_size_override("font_size", 17)
 	btn.add_theme_color_override("font_color", Color.WHITE)
+	if not icon_id.is_empty():
+		UIIcons.apply_button_icon(btn, icon_id, 20, icon_tint)
 	var st := StyleBoxFlat.new()
 	st.bg_color = bg
 	st.border_color = border
