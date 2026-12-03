@@ -193,12 +193,7 @@ func _build_hull_and_subsystems() -> void:
 	_deck_railings = refs.get("deck_railings") as MeshInstance3D
 	_sail_flag = refs.get("flag") as MeshInstance3D
 
-	# 2. Sail navigation lights (Red port, Green starboard, White masthead - emissive only, 0 dynamic lights!)
-	WorldBuilderUtils.add_box(_hull_root, Vector3(-1.14, 6.85, -14.72), Vector3(0.16, 0.18, 0.22), WorldBuilderUtils.get_mat("beacon_red"), false, false)
-	WorldBuilderUtils.add_box(_hull_root, Vector3( 1.14, 6.85, -14.72), Vector3(0.16, 0.18, 0.22), WorldBuilderUtils.get_mat("beacon_green"), false, false)
-	WorldBuilderUtils.add_box(_hull_root, Vector3( 0.00, 7.90,  -7.20), Vector3(0.18, 0.22, 0.18), WorldBuilderUtils.get_mat("beacon_white"), false, false)
-
-	# 3. Underwater Volumetric Bow Floodlight Cone cleanly below MGK-400 sonar grille (z = -35.98, y = -3.38; 0 SpotLight!)
+	# 2. Underwater Volumetric Bow Floodlight Cone cleanly below MGK-400 sonar grille (z = -35.98, y = -3.38; 0 SpotLight!)
 	_floodlight_lens_mat = StandardMaterial3D.new()
 	_floodlight_lens_mat.albedo_color = Color(0.75, 0.96, 1.0)
 	_floodlight_lens_mat.emission_enabled = true
@@ -800,6 +795,7 @@ func _sync_transform_and_wake(delta: float) -> void:
 		_game_state.sub_dir = fwd2.normalized()
 		_game_state.sub_speed = absf(_speed_mps)
 		_game_state.sub_surf = surf_factor
+		_game_state.sub_depth = _current_depth
 
 
 func _update_subsystems(delta: float, throttle: float) -> void:

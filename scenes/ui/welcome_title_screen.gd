@@ -89,7 +89,7 @@ func _build_ui() -> void:
 
 	# Subtitle + Release Version Badge
 	var sub := Label.new()
-	sub.text = "v4.0.0 — Hạm Đội Trường Sa: CSB 8002, Kilo 636 & Đảo Xanh Chân Thật"
+	sub.text = "v4.1.0 — Hạm Đội Trường Sa: CSB 8002, Kilo 636 & Đảo Xanh Chân Thật"
 	sub.add_theme_font_size_override("font_size", 14)
 	sub.add_theme_color_override("font_color", Color(0.72, 0.88, 1.0))
 	sub.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -129,16 +129,16 @@ func _build_ui() -> void:
 
 	# Footer badge
 	var footer := Label.new()
-	footer.text = "v3.1.0 · 75 NPC 24h · Mini-Game Câu Cá, Bóng Chuyền & Guitar"
+	footer.text = "v4.1.0 · 75 NPC 24h · CSB 8002, Kilo 636 & 3 Mini-Game"
 	footer.add_theme_font_size_override("font_size", 11)
 	footer.add_theme_color_override("font_color", Color(0.62, 0.74, 0.86, 0.88))
 	footer.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	vbox.add_child(footer)
 
-	# Subtle live caption badge at bottom-right highlighting the live 3D SSN-189 vista
+	# Subtle live caption badge at bottom-right highlighting the live 3D Kilo 636 & CSB 8002 vista
 	var vista_pill := PanelContainer.new()
 	vista_pill.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
-	vista_pill.offset_left = -355.0
+	vista_pill.offset_left = -415.0
 	vista_pill.offset_top = -54.0
 	vista_pill.offset_right = -24.0
 	vista_pill.offset_bottom = -16.0
@@ -153,7 +153,7 @@ func _build_ui() -> void:
 	_safe_container.add_child(vista_pill)
 
 	var vista_lbl := Label.new()
-	vista_lbl.text = "⚓ Tàu Ngầm SSN-189 Bạch Đằng · Quân Cảng Trường Sa"
+	vista_lbl.text = "⚓ Tàu Ngầm Kilo 636 HQ-182 & CSB 8002 · Quân Cảng Trường Sa"
 	vista_lbl.add_theme_font_size_override("font_size", 12)
 	vista_lbl.add_theme_color_override("font_color", Color(0.86, 0.94, 1.0))
 	vista_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER

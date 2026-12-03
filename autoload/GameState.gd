@@ -122,10 +122,11 @@ var ambient_energy: float = 0.85
 var fog_density: float = 0.00034
 
 ## Live vessel wake & map telemetry
-var sub_pos: Vector2 = Vector2(68.0, 18.0)
+var sub_pos: Vector2 = Vector2(68.0, 16.5)
 var sub_dir: Vector2 = Vector2(1.0, 0.0)
 var sub_speed: float = 0.0
 var sub_surf: float = 1.0
+var sub_depth: float = 0.0
 
 var aux_pos: Vector2 = Vector2(106.0, -16.5)
 var aux_dir: Vector2 = Vector2(0.7, -0.7).normalized()
@@ -175,8 +176,8 @@ var has_interact_prompt: bool = false
 var trophies_log: Array[Dictionary] = [
 	{
 		"category": "Kỷ vật Hải Quân",
-		"title": "Mô hình Tàu Ngầm Hạt Nhân SSN-189 Bạch Đằng",
-		"detail": "Tỷ lệ 1:100 chế tác từ đồng và gỗ lũa Trường Sa. Ghi dấu chiến công tuần tra bảo vệ thềm lục địa và tuyến hàng hải trọng yếu Biển Đông.",
+		"title": "Mô hình Tàu Ngầm Kilo 636 HQ-182 Hà Nội",
+		"detail": "Tỷ lệ 1:100 chế tác từ đồng và gỗ lũa Trường Sa. Ghi dấu chiến công tuần tra thầm lặng bảo vệ thềm lục địa và tuyến hàng hải trọng yếu Biển Đông.",
 	},
 	{
 		"category": "Kỳ quan Trường Sa",
@@ -529,6 +530,7 @@ func save_game_state(player_pos: Vector3, player_yaw: float) -> bool:
 		"graphics_quality": graphics_quality,
 		"ocean_battery_saver": ocean_battery_saver,
 		"show_virtual_joystick": show_virtual_joystick,
+		"show_perf_analog_hud": show_perf_analog_hud,
 		"touch_sensitivity": touch_sensitivity,
 		"master_volume": master_volume,
 		"time_speed": time_speed_minutes_per_sec,

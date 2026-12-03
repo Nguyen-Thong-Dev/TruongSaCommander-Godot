@@ -728,7 +728,7 @@ func _connect_ui_and_player() -> void:
 	_sub_hud.depth_preset_selected.connect(func(d: float) -> void:
 		if _ssn189 != null:
 			_ssn189.set_target_depth(d)
-			_hud.show_toast("SSN-189 đặt mục tiêu độ sâu: -%.0fm!" % d)
+			_hud.show_toast("Kilo 636 HQ-182 đặt mục tiêu độ sâu: -%.0fm!" % d)
 	)
 	_sub_hud.handover_to_xo_pressed.connect(_on_sub_handover_to_xo)
 	_sub_hud.open_nautical_chart_pressed.connect(func() -> void: _open_tablet_tab(0))
@@ -739,8 +739,19 @@ func _connect_ui_and_player() -> void:
 		_csb8002.set_hud(_csb8002_hud)
 		if not _csb8002_hud.action_pressed.is_connected(_csb8002.trigger_action):
 			_csb8002_hud.action_pressed.connect(_csb8002.trigger_action)
+		if not _csb8002_hud.tablet_requested.is_connected(_open_tablet_tab):
+			_csb8002_hud.tablet_requested.connect(_open_tablet_tab)
+		if not _csb8002_hud.photo_mode_requested.is_connected(_hud.open_photo_mode):
+			_csb8002_hud.photo_mode_requested.connect(_hud.open_photo_mode)
 		if not _csb8002_hud.exit_vessel_pressed.is_connected(_exit_active_vehicle):
 			_csb8002_hud.exit_vessel_pressed.connect(_exit_active_vehicle)
+
+	# Register all sibling HUD layers on ExplorationHUD for bulletproof iOS real multi-touch hit-testing!
+	if _hud != null and _hud.has_method("register_sibling_hud"):
+		_hud.register_sibling_hud(_vehicle_hud)
+		_hud.register_sibling_hud(_sub_hud)
+		_hud.register_sibling_hud(_csb8002_hud)
+		_hud.register_sibling_hud(_perf_analog_hud)
 
 	# CommanderTablet signals
 	_tablet.tablet_closed.connect(_on_tablet_closed)
@@ -1343,7 +1354,7 @@ func _process_room_interact_result(res: Dictionary, action_id: String = "") -> v
 		elif action_id == "medical_checkup" or action_id == "heal_clinic":
 			IslandLifeEvents.complete_civic_situation("fever_fisherman", "🩺 Thủ Trưởng cùng Bác sĩ Phước khám và hạ sốt kịp thời cho ngư dân Quảng Ngãi tại Bệnh Xá! (+4⭐ +5❤️)")
 		elif action_id == "inspect_class":
-			IslandLifeEvents.complete_civic_situation("school_story", "🏫 Thủ Trưởng kể chuyện biển đảo & tàu ngầm SSN-189 cho 6 em nhỏ Trường Tiểu Học Trường Sa! (+4⭐ +5❤️)")
+			IslandLifeEvents.complete_civic_situation("school_story", "🏫 Thủ Trưởng kể chuyện biển đảo & tàu ngầm Kilo 636 HQ-182 cho 6 em nhỏ Trường Tiểu Học Trường Sa! (+4⭐ +5❤️)")
 			IslandLifeEvents.deliver_gift_parcel("school")
 		elif action_id == "cook_meal" or action_id == "family_meal":
 			if not cooked_caught:
@@ -1593,7 +1604,7 @@ func _on_sub_handover_to_xo() -> void:
 		_ssn189.set_throttle_override(0.0)
 		_exit_active_vehicle()
 		_ssn189.start_autopilot_patrol()
-		_hud.show_toast("🏝️ Đã giao quyền lái cho Thuyền Phó AI! SSN-189 tiếp tục hải trình tuần tra & tự về cầu cảng.", 5.0)
+		_hud.show_toast("🏝️ Đã giao quyền lái cho Thuyền Phó AI! Kilo 636 HQ-182 tiếp tục hải trình tuần tra & tự về cầu cảng.", 5.0)
 
 
 func _sanitize_disembark_pos(pos: Vector3) -> Vector3:

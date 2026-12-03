@@ -353,6 +353,8 @@ func _tick_spool_up(dt: float) -> void:
 func _tick_takeoff(dt: float) -> void:
 	_rotor_rpm = 1.0
 	var pad_xf := _get_ship_pad_world_xform()
+	var ship_vel := _estimate_ship_world_vel()
+	global_position += Vector3(ship_vel.x, 0.0, ship_vel.z) * dt
 	var climb_rate := 5.6
 	_takeoff_height_offset = move_toward(_takeoff_height_offset, TAKEOFF_CLIMB_M, climb_rate * dt)
 	var target_pos := pad_xf.origin + Vector3(0.0, _takeoff_height_offset, 0.0)
@@ -524,12 +526,10 @@ func _tick_returning(dt: float) -> void:
 	_update_hoist_visual(0.0)
 	var pad_xf := _get_ship_pad_world_xform()
 	var pad_pos := pad_xf.origin
-	var pad_vel := Vector3.ZERO
-	if _has_prev_pad_pos and dt > 0.0001:
-		pad_vel = (pad_pos - _prev_pad_pos) / dt
-		# Clamp extreme teleport jumps
-		if pad_vel.length() > 35.0:
-			pad_vel = Vector3.ZERO
+	# Read smooth physics-tick ship velocity directly (eliminates 120Hz ProMotion frame-diff jitter!)
+	var pad_vel := _estimate_ship_world_vel()
+	if pad_vel.length() > 35.0:
+		pad_vel = Vector3.ZERO
 	_prev_pad_pos = pad_pos
 	_has_prev_pad_pos = true
 
@@ -574,6 +574,8 @@ func _tick_landing(dt: float) -> void:
 	_rotor_rpm = 1.0
 	_update_hoist_visual(0.0)
 	var pad_xf := _get_ship_pad_world_xform()
+	var ship_vel := _estimate_ship_world_vel()
+	global_position += Vector3(ship_vel.x, 0.0, ship_vel.z) * dt
 	var descent_rate := 3.2 if _landing_height_offset > 3.0 else 1.75
 	_landing_height_offset = move_toward(_landing_height_offset, 0.0, descent_rate * dt)
 
@@ -727,6 +729,11 @@ func _build_visuals() -> void:
 				_apply_coast_guard_livery(inst)
 				_main_rotor = _find_node_by_name(inst, "MainRotorHub")
 				_tail_rotor = _find_node_by_name(inst, "TailRotorHub")
+				if _main_rotor != null:
+					_main_rotor.set_meta("no_batch", true)
+				if _tail_rotor != null:
+					_tail_rotor.set_meta("no_batch", true)
+				WorldBuilderUtils.batch_static_meshes(inst)
 				loaded = true
 
 	if not loaded:

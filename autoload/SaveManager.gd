@@ -104,6 +104,23 @@ func save_game(reason: String = "manual") -> bool:
 	if InteriorManager != null and InteriorManager.is_inside_interior:
 		p_pos = InteriorManager.saved_exterior_pos
 		p_yaw = InteriorManager.saved_exterior_yaw
+	elif is_instance_valid(_csb8002) and _csb8002.has_method("is_player_controlling") and bool(_csb8002.call("is_player_controlling")):
+		# Never save player mid-ocean or inside CSB 8002 hull — land cleanly on Finger Pier 3!
+		p_pos = Vector3(224.8, 2.95, 56.2)
+		p_yaw = -PI * 0.5
+	elif is_instance_valid(_ssn189) and _ssn189.has_method("is_player_controlling") and bool(_ssn189.call("is_player_controlling")):
+		p_pos = Vector3(58.0, 3.05, 2.2)
+		p_yaw = PI
+	elif is_instance_valid(_cq_boat) and _cq_boat.has_method("is_player_controlling") and bool(_cq_boat.call("is_player_controlling")):
+		p_pos = Vector3(106.0, 3.05, -7.5)
+		p_yaw = PI
+	elif is_instance_valid(_helicopter) and _helicopter.has_method("is_player_controlling") and bool(_helicopter.call("is_player_controlling")):
+		p_pos = Vector3(128.0, 2.85, -252.0)
+		p_yaw = 0.0
+	elif is_instance_valid(_jeep) and _jeep.has_method("is_player_controlling") and bool(_jeep.call("is_player_controlling")):
+		var jp := _jeep.global_position
+		p_pos = Vector3(jp.x + 2.2, maxf(jp.y, 2.65), jp.z)
+		p_yaw = _jeep.rotation.y
 	elif is_instance_valid(_player):
 		p_pos = _player.global_position
 		p_yaw = _player.rotation.y
@@ -179,6 +196,7 @@ func save_game(reason: String = "manual") -> bool:
 		"graphics_quality": GameState.graphics_quality,
 		"ocean_battery_saver": GameState.ocean_battery_saver,
 		"show_virtual_joystick": GameState.show_virtual_joystick,
+		"show_perf_analog_hud": GameState.show_perf_analog_hud,
 		"touch_sensitivity": GameState.touch_sensitivity,
 		"master_volume": GameState.master_volume,
 		"time_speed": GameState.time_speed_minutes_per_sec,

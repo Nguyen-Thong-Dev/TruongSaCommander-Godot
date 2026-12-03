@@ -555,7 +555,7 @@ func _build_uav_live_wall_screen(
 	cam.cull_mask = 1 # Visual Layer 1 ONLY (exterior island, ocean, sky, UAV-01!)
 	cam.fov = 58.0
 	cam.near = 0.5
-	cam.far = 950.0
+	cam.far = 750.0
 	cam.current = true
 	vp.add_child(cam)
 	_uav_live_cam = cam

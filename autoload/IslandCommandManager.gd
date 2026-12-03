@@ -107,9 +107,9 @@ var civic_tasks: Array[Dictionary] = [
 	{
 		"id": "explore_abyss_wreck",
 		"icon": "⚓",
-		"title": "Lặn SSN-189 Thám Hiểm Xác Tàu Cổ -182m",
-		"giver": "Tổ Trinh Sát Thủy Âm SSN-189",
-		"desc": "Trực tiếp lái tàu ngầm SSN-189 tới Rãnh Đại Dương (2260, -182, -2500), lặn sâu bật đèn pha khám phá xác tàu cổ.",
+		"title": "Lặn Kilo 636 HQ-182 Thám Hiểm Xác Tàu Cổ -182m",
+		"giver": "Tổ Trinh Sát Thủy Âm Kilo 636 HQ-182",
+		"desc": "Trực tiếp lái tàu ngầm Kilo 636 HQ-182 tới Rãnh Đại Dương (2260, -182, -2500), lặn sâu bật đèn pha khám phá xác tàu cổ.",
 		"pos": Vector3(2260.0, -182.0, -2500.0),
 		"reward": "+9⭐ +5❤️",
 		"status": "active",
@@ -305,14 +305,14 @@ func issue_fleet_order(unit_id: String, mission_id: String) -> String:
 				match mission_id:
 					"north_patrol":
 						_ssn189.start_north_patrol()
-						msg = "⚓ SSN-189 Bạch Đằng: Thuyền phó kéo còi rời cảng đi tuần tra Tuyến Bắc & sẽ tự quay về neo (68, 18)!"
+						msg = "⚓ Kilo 636 HQ-182 Hà Nội: Thuyền phó kéo còi rời cảng đi tuần tra Tuyến Bắc & sẽ tự quay về neo Cầu Cảng 1!"
 					"rescue":
 						_ssn189.start_rescue_mission()
 						GameState.add_morale(3.0)
-						msg = "🛟 SSN-189 Bạch Đằng: Xuất kích cứu hộ ngư dân ngoài khơi & tự quay về cầu cảng!"
+						msg = "🛟 Kilo 636 HQ-182 Hà Nội: Xuất kích cứu hộ ngư dân ngoài khơi & tự quay về cầu cảng!"
 					_:
 						_ssn189.recall_to_berth()
-						msg = "⚓ SSN-189 Bạch Đằng: Đang thu hồi về neo cầu cảng Quân Cảng (68, 18)."
+						msg = "⚓ Kilo 636 HQ-182 Hà Nội: Đang thu hồi về neo Cầu Cảng 1 Quân Cảng Trường Sa."
 		"hq015", "csb8002":
 			if _csb8002 != null and is_instance_valid(_csb8002):
 				match mission_id:
@@ -342,22 +342,22 @@ func issue_fleet_order(unit_id: String, mission_id: String) -> String:
 					"escort_fishermen", "rescue":
 						_ssn189.start_rescue_mission()
 						GameState.add_morale(3.0)
-						msg = "⚓ SSN-189 Bạch Đằng: Xuất kích hộ tống & cứu hộ ngư dân ngoài khơi Tây Nam!"
+						msg = "⚓ Kilo 636 HQ-182 Hà Nội: Xuất kích hộ tống & cứu hộ ngư dân ngoài khơi Tây Nam!"
 					"sinhton_patrol", "intercept", "patrol":
 						_ssn189.start_north_patrol()
 						if mission_id == "intercept":
 							GameState.add_prestige(2.0)
-						msg = "⚓ SSN-189 Bạch Đằng: Xuất kích tuần tra bảo vệ vùng biển Quần đảo Trường Sa!"
+						msg = "⚓ Kilo 636 HQ-182 Hà Nội: Xuất kích tuần tra bảo vệ vùng biển Quần đảo Trường Sa!"
 					_:
 						_ssn189.recall_to_berth()
-						msg = "⚓ SSN-189 Bạch Đằng: Quay về neo đậu tại Cầu Cảng 1 Quân Cảng Trường Sa."
+						msg = "⚓ Kilo 636 HQ-182 Hà Nội: Quay về neo đậu tại Cầu Cảng 1 Quân Cảng Trường Sa."
 		"csb_heli_patrol", "csb_heli_rescue", "csb_heli_recall", "csb_heli_toggle":
 			msg = _dispatch_csb_heli_order(unit_id)
 		"hq377":
 			# V4.0 Wave 2: Molniya 1241.8 Squadron (HQ-377, HQ-378) moored at Finger Piers 2 & 3; HQ-375 in Floating Drydock
 			if mission_id == "dk1_patrol" and _ssn189 != null:
 				_ssn189.start_north_patrol()
-				msg = "⚓ Biên đội Molniya 377/378 trực chiến tại Cầu 2-3; Tàu Ngầm SSN-189 xuất kích tuần tra thay thế!"
+				msg = "⚓ Biên đội Molniya 377/378 trực chiến tại Cầu 2-3; Tàu Ngầm Kilo 636 HQ-182 xuất kích tuần tra thay thế!"
 			else:
 				msg = "⚓ Biên đội Molniya 1241.8 (HQ-377 Cầu 2 · HQ-378 Cầu 3 · HQ-375 Ụ Nổi) giữ vững trạng thái sẵn sàng chiến đấu!"
 		"hq561":
@@ -460,7 +460,7 @@ func get_fleet_snapshot() -> Dictionary:
 					csb_heli_status = str(heli.call("get_status_label"))
 
 	return {
-		"ssn189_status": str(sub_tel.get("mission_label", "Neo Quân Cảng (68, 18)")),
+		"ssn189_status": str(sub_tel.get("mission_label", "Neo Cầu Cảng 1")),
 		"ssn189_autopilot": bool(sub_tel.get("autopilot_active", false)),
 		"csb8002_mode": csb_mode,
 		"csb8002_pos": csb_pos,

@@ -285,16 +285,18 @@ func _on_header_gui_input(event: InputEvent) -> void:
 		_header_bar.accept_event()
 	elif event is InputEventScreenTouch:
 		var st := event as InputEventScreenTouch
+		var vp_pos: Vector2 = _header_bar.get_global_transform_with_canvas() * st.position
 		if st.pressed:
 			_dragging = true
 			_user_moved = true
-			_drag_offset = st.position - _root_panel.position
+			_drag_offset = vp_pos - _root_panel.position
 		else:
 			_dragging = false
 		_header_bar.accept_event()
 	elif event is InputEventScreenDrag and _dragging:
 		var sd := event as InputEventScreenDrag
-		_root_panel.position = sd.position - _drag_offset
+		var vp_pos: Vector2 = _header_bar.get_global_transform_with_canvas() * sd.position
+		_root_panel.position = vp_pos - _drag_offset
 		_clamp_to_viewport()
 		_header_bar.accept_event()
 

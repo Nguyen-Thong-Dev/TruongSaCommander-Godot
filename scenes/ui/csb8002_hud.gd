@@ -11,6 +11,8 @@ class_name CSB8002HUD
 
 signal action_pressed(action_id: String)
 signal throttle_selected(throttle_norm: float)
+signal tablet_requested(tab_idx: int)
+signal photo_mode_requested
 signal exit_vessel_pressed
 
 var _vessel_ref: Node = null
@@ -115,27 +117,32 @@ func _build_ui() -> void:
 	_lbl_telemetry.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	top_p.add_child(_lbl_telemetry)
 
-	# 2. Top-Right Compact Pair: 🧭 Tự Lái & ⚓ Rời Tàu
+	# 2. Top-Right Compact Bar (>= 44pt iOS Safe-Area): 📱 Tablet, 📷 Photo, 🧭 Tự Lái & ⚓ Rời Tàu
 	var top_r := HBoxContainer.new()
 	top_r.name = "TopRightBar"
 	top_r.anchor_left = 1.0
 	top_r.anchor_right = 1.0
-	top_r.offset_left = -268.0
+	top_r.offset_left = -410.0
 	top_r.offset_bottom = 46.0
 	top_r.alignment = BoxContainer.ALIGNMENT_END
 	top_r.add_theme_constant_override("separation", 6)
 	top_r.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_safe_root.add_child(top_r)
 
-	_btn_autopilot = _make_btn("🧭 Tự Lái", Vector2(126, 44), _style_btn)
+	var b_tab := _make_btn("📱 Tablet", Vector2(88, 44), _style_btn)
+	b_tab.pressed.connect(func() -> void: tablet_requested.emit(0))
+	top_r.add_child(b_tab)
+
+	var b_photo := _make_btn("📷", Vector2(46, 44), _style_btn)
+	b_photo.pressed.connect(func() -> void: photo_mode_requested.emit())
+	top_r.add_child(b_photo)
+
+	_btn_autopilot = _make_btn("🧭 Tự Lái", Vector2(118, 44), _style_btn)
 	_btn_autopilot.pressed.connect(func() -> void: action_pressed.emit("autopilot"))
 	top_r.add_child(_btn_autopilot)
 
-	var b_exit := _make_btn("⚓ Rời Tàu", Vector2(104, 44), _style_danger, Color(1.0, 0.93, 0.90))
-	b_exit.pressed.connect(func() -> void:
-		action_pressed.emit("disembark")
-		exit_vessel_pressed.emit()
-	)
+	var b_exit := _make_btn("⚓ Rời Tàu", Vector2(98, 44), _style_danger, Color(1.0, 0.93, 0.90))
+	b_exit.pressed.connect(func() -> void: exit_vessel_pressed.emit())
 	top_r.add_child(b_exit)
 
 	# 3. Top-Center Contextual Onboard [E] Interact Button (shown ONLY in Walk Mode near Helm / Heli Ops / Gangway)

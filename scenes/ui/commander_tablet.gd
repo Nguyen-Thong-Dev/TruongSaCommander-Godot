@@ -20,7 +20,7 @@ const MAP_POIS: Array[Dictionary] = [
 	{"id": "office", "icon": "🎖️", "name": "Phòng Làm Việc Thủ Trưởng", "pos": Vector3(14.0, 2.65, -206.6), "yaw": 0.0, "col": Color(1.0, 0.44, 0.38), "tp": true},
 	{"id": "plaza", "icon": "🇻🇳", "name": "Quảng Trường & Cột Mốc", "pos": Vector3(0.0, 2.65, -126.0), "yaw": 0.0, "col": Color(1.0, 0.32, 0.28), "tp": true},
 	{"id": "jeep", "icon": "🚙", "name": "Xe Chỉ Huy UAZ-469", "pos": Vector3(104.0, 2.70, -135.0), "yaw": -1.55, "col": Color(0.76, 0.96, 0.42), "tp": true},
-	{"id": "pier", "icon": "⚓", "name": "Quân Cảng & SSN-189", "pos": Vector3(58.0, 3.05, 1.5), "yaw": 0.0, "col": Color(0.32, 0.92, 1.0), "tp": true},
+	{"id": "pier", "icon": "⚓", "name": "Quân Cảng & Kilo 636 HQ-182", "pos": Vector3(58.0, 3.05, 1.5), "yaw": 0.0, "col": Color(0.32, 0.92, 1.0), "tp": true},
 	{"id": "csb8002", "icon": "🚢", "name": "Tàu CSB 8002", "pos": Vector3(224.0, 2.85, 58.0), "yaw": -PI * 0.5, "col": Color(1.0, 0.56, 0.24), "tp": true},
 	{"id": "cq", "icon": "🚤", "name": "Xuồng Tuần Tra CQ-01", "pos": Vector3(106.0, 3.05, -8.0), "yaw": 0.0, "col": Color(0.38, 0.98, 0.66), "tp": true},
 	{"id": "heli", "icon": "🚁", "name": "Sân Đỗ Trực Thăng EC-225", "pos": Vector3(121.0, 2.75, -260.0), "yaw": -0.82, "col": Color(0.98, 0.72, 0.28), "tp": true},
@@ -211,7 +211,7 @@ class ArchipelagoMapCanvas extends Control:
 		var csb_pos_v: Variant = snap.get("csb8002_pos", Vector2(236.5, 58.0))
 		var csb_pos: Vector2 = csb_pos_v as Vector2 if csb_pos_v is Vector2 else Vector2(236.5, 58.0)
 		var live_units := [
-			["SSN-189", GameState.sub_pos, Color(0.32, 0.94, 1.0)],
+			["Kilo 636", GameState.sub_pos, Color(0.32, 0.94, 1.0)],
 			["🚢 Tàu CSB 8002", csb_pos, Color(1.0, 0.58, 0.24)],
 			["HQ-377", snap.get("hq377_pos", Vector2(166.5, 52.0)), Color(0.45, 1.0, 0.65)],
 			["HQ-378", snap.get("hq378_pos", Vector2(201.5, 52.0)), Color(0.45, 1.0, 0.65)],
@@ -626,10 +626,10 @@ func _build_tab_command(parent: Control) -> Control:
 	_lbl_fleet_status.add_theme_color_override("font_color", Color(0.76, 0.92, 0.98))
 	right_vb.add_child(_lbl_fleet_status)
 
-	_add_fleet_card(right_vb, "⚓ Tàu Ngầm SSN-189 Bạch Đằng (Thuyền phó AI)", [
+	_add_fleet_card(right_vb, "⚓ Tàu Ngầm Kilo 636 HQ-182 Hà Nội (Thuyền phó AI)", [
 		["Tuần tra Tuyến Bắc", "ssn189", "north_patrol"],
 		["Cứu hộ ngoài khơi", "ssn189", "rescue"],
-		["Về neo (68, 18)", "ssn189", "recall"],
+		["Về neo Cầu Cảng 1", "ssn189", "recall"],
 	])
 	_build_csb8002_fleet_card(right_vb)
 	_add_fleet_card(right_vb, "⚡ Biên Đội Tàu Tên Lửa Molniya 1241.8 (375 · 377 · 378)", [
@@ -723,7 +723,7 @@ func _refresh_command_tab() -> void:
 		_lbl_garrison_status.text = "Trạng thái bộ đội: %s%s" % [IslandCommandManager.get_garrison_order_label(), t_tag]
 	var s := IslandCommandManager.get_fleet_snapshot()
 	if _lbl_fleet_status != null:
-		_lbl_fleet_status.text = "SSN-189: %s  |  CSB 8002: %s\nCASA-212: %s  |  EC-225: %s" % [
+		_lbl_fleet_status.text = "Kilo 636 HQ-182: %s  |  CSB 8002: %s\nCASA-212: %s  |  EC-225: %s" % [
 			s.get("ssn189_status", ""),
 			s.get("csb8002_state", "Neo Cầu Cảng 3"),
 			s.get("casa212_phase", ""),
@@ -1109,7 +1109,7 @@ func _refresh_profile_tab() -> void:
 
 	if GameState.photo_album.is_empty():
 		var emp := Label.new()
-		emp.text = "Chưa có ảnh chụp nào. Chạm nút 📷 trên màn hình để lưu lại bình minh, tàu ngầm SSN-189 & 7 Kỳ Quan!"
+		emp.text = "Chưa có ảnh chụp nào. Chạm nút 📷 trên màn hình để lưu lại bình minh, tàu ngầm Kilo 636 HQ-182, CSB 8002 & 7 Kỳ Quan!"
 		emp.add_theme_font_size_override("font_size", 12)
 		_profile_vb.add_child(emp)
 	else:

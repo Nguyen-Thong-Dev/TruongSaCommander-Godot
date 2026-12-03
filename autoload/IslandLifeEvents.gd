@@ -30,13 +30,13 @@ const WONDER_CLUES: PackedStringArray = [
 
 ## 30-Entry Nhật Ký Thủ Trưởng catalog (unlocked dynamically by gameplay + milestones!)
 const DIARY_CATALOG: Array[Dictionary] = [
-	{"id": "d01", "title": "01. Bình Minh Đầu Tiên Trên Hiên Nhà Thủ Trưởng", "text": "06:45 sáng, đứng từ hiên gỗ hướng biển nhìn ra tàu ngầm SSN-189 Bạch Đằng neo uy nghi giữa nắng vàng Trường Sa."},
+	{"id": "d01", "title": "01. Bình Minh Đầu Tiên Trên Hiên Nhà Thủ Trưởng", "text": "06:45 sáng, đứng từ hiên gỗ hướng biển nhìn ra tàu ngầm Kilo 636 HQ-182 Hà Nội neo uy nghi giữa nắng vàng Trường Sa."},
 	{"id": "d02", "title": "02. Lễ Chào Cờ Dưới Cột Mốc Chủ Quyền", "text": "Toàn quân dân trang nghiêm chào Quốc kỳ giữa gió biển. Lời thề giữ biển khắc sâu trong tim mỗi người lính đảo."},
 	{"id": "d03", "title": "03. Chén Trà Sen Sáng Cùng Tham Mưu Trưởng", "text": "Bàn tác chiến sáng rực bản đồ quần đảo. Mọi đơn vị báo cáo duy trì SSCĐ cấp 1 an toàn tuyệt đối."},
 	{"id": "d04", "title": "04. Còi Xe Jeep UAZ-469 Trên Đường Ven Đảo", "text": "Vòng quanh đảo kiểm tra các phân khu, đi đến đâu bộ đội cũng đứng nghiêm chào, bà con vẫy tay cười rạng rỡ."},
 	{"id": "d05", "title": "05. Khám Bệnh Cho Ngư Dân Bị Sốt Tại Bệnh Xá", "text": "Cùng Bác sĩ Phước và Y tá Nhung truyền nước, hạ sốt kịp thời cho ngư dân Quảng Ngãi vào tránh gió."},
 	{"id": "d06", "title": "06. Đảm Bảo Nguồn Điện Mặt Trời & Nước Ngọt RO", "text": "Kiểm tra dàn pin mặt trời và hệ thống lọc nước biển RO — mạch sống xanh giúp cả thị trấn và vườn rau luôn đủ nước."},
-	{"id": "d07", "title": "07. Tiết Kể Chuyện Biển Đảo Ở Trường Tiểu Học", "text": "Ánh mắt trong veo của 6 em học sinh Trường Sa khi nghe kể về lịch sử Hoàng Sa – Trường Sa và tàu ngầm Bạch Đằng."},
+	{"id": "d07", "title": "07. Tiết Kể Chuyện Biển Đảo Ở Trường Tiểu Học", "text": "Ánh mắt trong veo của 6 em học sinh Trường Sa khi nghe kể về lịch sử Hoàng Sa – Trường Sa và tàu ngầm Kilo 636 Hà Nội."},
 	{"id": "d08", "title": "08. Tiếp Tế Đá Lạnh & Dầu Diesel Tại Âu Tàu", "text": "Những mẻ đá cây và nước ngọt miễn phí giúp tàu cá bà con yên tâm vươn khơi bám biển dài ngày."},
 	{"id": "d09", "title": "09. Kiểm Tra Ngọn Hải Đăng 30m Trước Đêm Giông", "text": "Đèn pha Hải đăng quay đều 360 độ xuyên màn đêm, là điểm tựa vững chãi dẫn đường cho mọi con tàu về bến."},
 	{"id": "d10", "title": "10. Nén Hương Bình An Tại Chùa Trường Sa Lớn", "text": "Tiếng chuông chùa ngân vang giữa sóng biển. Cầu cho quốc thái dân an, sóng yên biển lặng, mọi chuyến hải trình bình an."},
@@ -55,7 +55,7 @@ const DIARY_CATALOG: Array[Dictionary] = [
 	{"id": "d23", "title": "23. Buổi Câu Cá Thư Giãn Bên Cầu Cảng", "text": "Gió chiều mát lành, cần câu rung mạnh kéo lên chú cá mú tươi rói giữa làn nước trong vắt nhìn tận đáy."},
 	{"id": "d24", "title": "24. Trận Bóng Chuyền 3v3 Sôi Nổi Chiều Đảo", "text": "Tiếng hò reo của các em nhỏ và những pha đập bóng đẹp mắt rèn luyện thể lực dẻo dai của lính đảo."},
 	{"id": "d25", "title": "25. Báo Động SSCĐ · S-400 & Bastion-P Dựng Thẳng 90°", "text": "Đội hình phòng không và tên lửa bờ hiệp đồng tác chiến chính xác từng giây, giữ vững vùng trời vùng biển."},
-	{"id": "d26", "title": "26. Hải Trình Chỉ Huy Tàu Ngầm SSN-189 Bạch Đằng", "text": "Tự tay cầm lái con tàu ngầm hạt nhân uy lực rẽ sóng Biển Đông, hoặc tin tưởng giao quyền cho Thuyền phó AI."},
+	{"id": "d26", "title": "26. Hải Trình Chỉ Huy Tàu Ngầm Kilo 636 HQ-182 Hà Nội", "text": "Tự tay cầm lái con tàu ngầm điện-diesel Kilo 636 uy lực lặn êm rẽ sóng Biển Đông, hoặc tin tưởng giao quyền cho Thuyền phó AI."},
 	{"id": "d27", "title": "27. Lặn Sâu -182m Khám Phá Xác Tàu Cổ Rãnh Đại Dương", "text": "Chùm đèn pha xuyên màn nước đen kịt hé lộ con tàu cổ huyền bí giữa rãnh sâu 250m."},
 	{"id": "d28", "title": "28. Tiếng Hát Cá Voi Xanh Vang Vọng Trên Màn Sonar", "text": "Gã khổng lồ hiền hòa của đại dương trồi lên phun nước trắng xóa bên mạn tàu giữa nắng mai."},
 	{"id": "d29", "title": "29. Chuyến Bay Trực Thăng EC-225 Qua Các Đảo Vệ Tinh", "text": "Nhìn từ trên cao, Song Tử Tây, Sinh Tồn, Nam Yết và Trường Sa Lớn như chuỗi ngọc xanh của Tổ quốc."},

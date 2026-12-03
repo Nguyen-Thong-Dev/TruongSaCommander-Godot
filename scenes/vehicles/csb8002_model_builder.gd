@@ -34,9 +34,12 @@ const HELIDECK_PAD_LOCAL := Vector3(0.0, 4.65, 29.5)
 static var _cached_hull_mesh: ArrayMesh = null
 static var _cached_livery_mesh: ArrayMesh = null
 static var _cached_interior_mesh: ArrayMesh = null
+static var _cached_lower_interior_mesh: ArrayMesh = null
 static var _cached_glass_mesh: ArrayMesh = null
 static var _cached_screens_mesh: ArrayMesh = null
+static var _cached_lower_screens_mesh: ArrayMesh = null
 static var _cached_emissive_mesh: ArrayMesh = null
+static var _cached_lower_emissive_mesh: ArrayMesh = null
 static var _cached_turret_yaw_mesh: ArrayMesh = null
 static var _cached_turret_pitch_mesh: ArrayMesh = null
 static var _cached_water_cannon_mesh: ArrayMesh = null
@@ -232,13 +235,27 @@ static func build_vessel(parent: Node3D) -> Dictionary:
 	livery_mi.visibility_range_end = 1400.0
 	model_root.add_child(livery_mi)
 
-	# 3. Seamless 3-Compartment Walkable Interior + Furniture (1 DC)
+	# 3. Seamless Interior Split:
+	#    - Bridge Interior + Bridge Screens stay on model_root (visible through 270° panoramic glass!)
+	#    - LowerInteriorGroup (CIC, Lounge/Medbay, internal stairs, lower screens/LEDs, CIC/Medic NPCs)
+	#      starts HIDDEN and turns visible ONLY when player boards / walks on CSB 8002 -> huge Metal iOS DC savings!
 	var interior_mi := MeshInstance3D.new()
-	interior_mi.name = "CSB_Interior3Comp"
+	interior_mi.name = "CSB_BridgeInterior"
 	interior_mi.mesh = _get_or_build_interior_mesh()
 	interior_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	interior_mi.visibility_range_end = 85.0
+	interior_mi.visibility_range_end = 75.0
 	model_root.add_child(interior_mi)
+
+	var lower_interior_group := Node3D.new()
+	lower_interior_group.name = "LowerInteriorGroup"
+	lower_interior_group.visible = false
+	model_root.add_child(lower_interior_group)
+
+	var lower_int_mi := MeshInstance3D.new()
+	lower_int_mi.name = "CSB_LowerInterior"
+	lower_int_mi.mesh = _get_or_build_lower_interior_mesh()
+	lower_int_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	lower_interior_group.add_child(lower_int_mi)
 
 	# 4. Panoramic 270-deg Transparent Bridge Glass & Porthole Windows (1 DC)
 	var glass_mi := MeshInstance3D.new()
@@ -248,21 +265,33 @@ static func build_vessel(parent: Node3D) -> Dictionary:
 	glass_mi.visibility_range_end = 900.0
 	model_root.add_child(glass_mi)
 
-	# 5. Glowing Tactical ECDIS / Radar / Sandtable / HeliOps Screens (1 DC)
+	# 5. Glowing Tactical Screens (Bridge screens on model_root; CIC/HeliOps screens in LowerInteriorGroup)
 	var screens_mi := MeshInstance3D.new()
-	screens_mi.name = "CSB_TacticalScreens"
+	screens_mi.name = "CSB_BridgeScreens"
 	screens_mi.mesh = _get_or_build_screens_mesh()
 	screens_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	screens_mi.visibility_range_end = 65.0
+	screens_mi.visibility_range_end = 55.0
 	model_root.add_child(screens_mi)
 
-	# 6. Emissive Interior Ceiling LED Strips & Exterior Navigation Lights (1 DC)
+	var lower_screens_mi := MeshInstance3D.new()
+	lower_screens_mi.name = "CSB_LowerTacticalScreens"
+	lower_screens_mi.mesh = _get_or_build_lower_screens_mesh()
+	lower_screens_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	lower_interior_group.add_child(lower_screens_mi)
+
+	# 6. Emissive Navigation Lights & Bridge LEDs (1 DC) + Lower Interior Ceiling LEDs in LowerInteriorGroup
 	var emissive_mi := MeshInstance3D.new()
 	emissive_mi.name = "CSB_EmissiveLights"
 	emissive_mi.mesh = _get_or_build_emissive_mesh()
 	emissive_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	emissive_mi.visibility_range_end = 950.0
 	model_root.add_child(emissive_mi)
+
+	var lower_emissive_mi := MeshInstance3D.new()
+	lower_emissive_mi.name = "CSB_LowerCeilingLEDs"
+	lower_emissive_mi.mesh = _get_or_build_lower_emissive_mesh()
+	lower_emissive_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	lower_interior_group.add_child(lower_emissive_mi)
 
 	# 7. Waving Vietnam National Flag atop White Lattice Radar Mast (1 DC)
 	var flag := WorldBuilderUtils.add_vietnam_flag(model_root, Vector3(0.0, 21.85, -3.55), 2.30, 1.54, false)
@@ -299,7 +328,12 @@ static func build_vessel(parent: Node3D) -> Dictionary:
 		r_piv.add_child(r_mi)
 		radars.append(r_piv)
 
-	# 11. Twin Underwater Bronze Propellers & Twin Rudders beneath Stern
+	# 11. Twin Underwater Bronze Propellers & Twin Rudders beneath Stern (culled when moored/far -> 0 DC!)
+	var underwater_drive_group := Node3D.new()
+	underwater_drive_group.name = "UnderwaterDriveGroup"
+	underwater_drive_group.visible = false
+	model_root.add_child(underwater_drive_group)
+
 	var propellers: Array[Node3D] = []
 	var rudders: Array[Node3D] = []
 	for side_idx in range(2):
@@ -309,24 +343,24 @@ static func build_vessel(parent: Node3D) -> Dictionary:
 		var p_piv := Node3D.new()
 		p_piv.name = "Propeller_%s" % tag
 		p_piv.position = Vector3(sx, -2.22, 34.55)
-		model_root.add_child(p_piv)
+		underwater_drive_group.add_child(p_piv)
 		var p_mi := MeshInstance3D.new()
 		p_mi.name = "PropellerMesh_%s" % tag
 		p_mi.mesh = _get_or_build_prop_mesh()
 		p_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		p_mi.visibility_range_end = 65.0
+		p_mi.visibility_range_end = 55.0
 		p_piv.add_child(p_mi)
 		propellers.append(p_piv)
 
 		var rud_piv := Node3D.new()
 		rud_piv.name = "Rudder_%s" % tag
 		rud_piv.position = Vector3(sx, -2.05, 37.30)
-		model_root.add_child(rud_piv)
+		underwater_drive_group.add_child(rud_piv)
 		var rud_mi := MeshInstance3D.new()
 		rud_mi.name = "RudderMesh_%s" % tag
 		rud_mi.mesh = _get_or_build_rudder_mesh()
 		rud_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		rud_mi.visibility_range_end = 65.0
+		rud_mi.visibility_range_end = 55.0
 		rud_piv.add_child(rud_mi)
 		rudders.append(rud_piv)
 
@@ -346,8 +380,8 @@ static func build_vessel(parent: Node3D) -> Dictionary:
 	# 13. Max 2 Short-Range Interior OmniLight3Ds (shadow_enabled = false, visible = false by default!)
 	var interior_lights: Array[OmniLight3D] = []
 	var light_specs: Array[Array] = [
-		["BridgeInteriorLight", Vector3(0.0, 10.65, -5.20), Color(0.95, 0.97, 1.0), 1.25],
-		["CICLoungeInteriorLight", Vector3(0.0, 7.65, 5.80), Color(0.94, 0.97, 1.0), 1.40],
+		["BridgeInteriorLight", Vector3(0.0, 10.65, -5.20), Color(0.95, 0.97, 1.0), 1.25, model_root],
+		["CICLoungeInteriorLight", Vector3(0.0, 7.65, 5.80), Color(0.94, 0.97, 1.0), 1.40, lower_interior_group],
 	]
 	for ls in light_specs:
 		var omni := OmniLight3D.new()
@@ -359,53 +393,63 @@ static func build_vessel(parent: Node3D) -> Dictionary:
 		omni.omni_attenuation = 1.45
 		omni.shadow_enabled = false
 		omni.visible = false
-		model_root.add_child(omni)
+		(ls[4] as Node3D).add_child(omni)
 		interior_lights.append(omni)
 
-	# 14. 5 Animated Vietnam Coast Guard Crew NPCs attached directly to model_root
-	var crew_rigs := _spawn_coast_guard_crew(model_root)
+	# 14. 5 Animated Vietnam Coast Guard Crew NPCs split cleanly across DeckCrewGroup (<=45m / aboard)
+	#     and LowerInteriorGroup (only when aboard) so distant Naval Port & UAV Live Feed save ~86 surfaces!
+	var deck_crew_group := Node3D.new()
+	deck_crew_group.name = "DeckCrewGroup"
+	deck_crew_group.visible = false
+	model_root.add_child(deck_crew_group)
+	var crew_rigs := _spawn_coast_guard_crew(deck_crew_group, lower_interior_group)
 
-	# 15. Solid Layer-1 Exterior Hull Collider (keeps other ships & walking player on pier from clipping hull!)
+	# 15. Solid Layer-1 Exterior Hull Collider raised to Y = 4.65m matching main deck!
 	var hull_sb := StaticBody3D.new()
 	hull_sb.name = "CSB8002HullCollider"
 	hull_sb.collision_layer = 1
 	hull_sb.collision_mask = 0
 	var hull_col := CollisionShape3D.new()
 	var hull_sh := BoxShape3D.new()
-	hull_sh.size = Vector3(12.2, 5.2, 76.0)
+	hull_sh.size = Vector3(12.2, 7.65, 76.0)
 	hull_col.shape = hull_sh
-	hull_col.position = Vector3(0.0, 1.6, 0.0)
+	hull_col.position = Vector3(0.0, 0.825, 0.0)
 	hull_sb.add_child(hull_col)
 	model_root.add_child(hull_sb)
 
-	# 16. Seamless Overlapping Walk Zones & Z-Aligned Stairs (Bridge <-> Wings <-> Stairs <-> CIC <-> Lounge/Medbay <-> Helideck + Side Boarding Decks!)
+	# 16. V4.1.0 Seamless Walk Zones, Wall-Locked Doorways, Continuous Z-Stairs & CIC Sandtable Cutout!
 	var walk_zones: Array[Dictionary] = [
-		{"id": "bridge_main",          "min_x": -4.15, "max_x":  4.15, "min_z": -7.05, "max_z": -2.00, "floor_y": 8.40},
-		{"id": "bridge_wing_port",     "min_x": -6.15, "max_x": -3.75, "min_z": -7.15, "max_z": -3.75, "floor_y": 8.40},
-		{"id": "bridge_wing_stbd",     "min_x":  3.75, "max_x":  6.15, "min_z": -7.15, "max_z": -3.75, "floor_y": 8.40},
-		# 3 stepped overlapping stair zones covering continuous Bridge(8.40) <-> CIC(5.20) stairwell!
-		{"id": "stairs_bridge_cic_top","min_x":  1.90, "max_x":  3.60, "min_z": -2.45, "max_z": -0.60, "floor_y": 7.80},
-		{"id": "stairs_bridge_cic_mid","min_x":  1.90, "max_x":  3.60, "min_z": -1.20, "max_z":  0.40, "floor_y": 6.80},
-		{"id": "stairs_bridge_cic_bot","min_x":  1.90, "max_x":  3.60, "min_z": -0.15, "max_z":  1.85, "floor_y": 5.80},
-		{"id": "cic_main",             "min_x": -3.95, "max_x":  3.95, "min_z": -3.80, "max_z":  6.35, "floor_y": 5.20},
-		{"id": "door_cic_lounge",      "min_x": -1.05, "max_x":  1.05, "min_z":  5.40, "max_z":  6.65, "floor_y": 5.20},
-		{"id": "lounge_medbay",        "min_x": -3.95, "max_x":  3.95, "min_z":  5.95, "max_z": 16.05, "floor_y": 5.20},
-		{"id": "stairs_aft_helideck",  "min_x": -1.25, "max_x":  1.25, "min_z": 15.65, "max_z": 19.45, "floor_y": 4.90},
+		# Comp 1 Panoramic Bridge + Port/Stbd Bridge Wings connected ONLY via the 2 side doorways (z in [-6.25, -4.55])!
+		{"id": "bridge_main",          "min_x": -4.05, "max_x":  4.05, "min_z": -7.05, "max_z": -2.00, "floor_y": 8.40},
+		{"id": "bridge_wing_port",     "min_x": -6.15, "max_x": -4.45, "min_z": -7.15, "max_z": -3.75, "floor_y": 8.40},
+		{"id": "bridge_wing_stbd",     "min_x":  4.45, "max_x":  6.15, "min_z": -7.15, "max_z": -3.75, "floor_y": 8.40},
+		{"id": "bridge_door_port",     "min_x": -4.55, "max_x": -3.95, "min_z": -6.25, "max_z": -4.55, "floor_y": 8.40},
+		{"id": "bridge_door_stbd",     "min_x":  3.95, "max_x":  4.55, "min_z": -6.25, "max_z": -4.55, "floor_y": 8.40},
+		# Comp 2 CIC split cleanly around the Bridge<->CIC stairwell footprint (x in [1.85..3.65], z in [-2.25..1.45])
+		# and stopped cleanly at the steel bulkhead (z = 5.82) so player cannot walk under stairs or through walls!
+		{"id": "cic_main_port",        "min_x": -3.95, "max_x":  1.82, "min_z": -3.80, "max_z":  5.82, "floor_y": 5.20},
+		{"id": "cic_main_aft",         "min_x":  1.78, "max_x":  3.95, "min_z":  1.40, "max_z":  5.82, "floor_y": 5.20},
+		# Central doorway connecting CIC (max_z=5.82) <-> Comp 3 Lounge/Medbay (min_z=6.18) ONLY through x in [-1.05..+1.05]!
+		{"id": "door_cic_lounge",      "min_x": -1.05, "max_x":  1.05, "min_z":  5.75, "max_z":  6.25, "floor_y": 5.20},
+		{"id": "lounge_medbay",        "min_x": -3.95, "max_x":  3.95, "min_z":  6.18, "max_z": 16.05, "floor_y": 5.20},
 		{"id": "aft_helideck",         "min_x": -5.55, "max_x":  5.55, "min_z": 18.85, "max_z": 37.60, "floor_y": 4.60},
 		# Starboard (pier-side when moored yaw=PI) & Port symmetrical side boarding galleries!
 		{"id": "stbd_boarding_door",   "min_x":  3.60, "max_x":  5.75, "min_z":  1.85, "max_z":  3.95, "floor_y": 5.20},
-		{"id": "stairs_stbd_gangway",  "min_x":  4.45, "max_x":  5.75, "min_z":  0.55, "max_z":  2.40, "floor_y": 4.92},
 		{"id": "stbd_gangway_deck",    "min_x":  4.45, "max_x":  5.95, "min_z": -2.10, "max_z":  1.10, "floor_y": 4.65},
 		{"id": "port_boarding_door",   "min_x": -5.75, "max_x": -3.60, "min_z":  1.85, "max_z":  3.95, "floor_y": 5.20},
-		{"id": "stairs_port_gangway",  "min_x": -5.75, "max_x": -4.45, "min_z":  0.55, "max_z":  2.40, "floor_y": 4.92},
 		{"id": "port_gangway_deck",    "min_x": -5.95, "max_x": -4.45, "min_z": -2.10, "max_z":  1.10, "floor_y": 4.65},
 	]
 
 	var stairs: Array[Dictionary] = [
-		{"id": "stairs_bridge_cic",   "min_x":  1.85, "max_x":  3.65, "z_a": -2.25, "y_a": 8.40, "z_b":  1.45, "y_b": 5.20},
+		{"id": "stairs_bridge_cic",   "min_x":  1.85, "max_x":  3.65, "z_a": -2.25, "y_a": 8.40, "z_b":  1.50, "y_b": 5.20},
 		{"id": "stairs_aft_helideck", "min_x": -1.30, "max_x":  1.30, "z_a": 16.00, "y_a": 5.20, "z_b": 19.05, "y_b": 4.60},
 		{"id": "stairs_stbd_gangway", "min_x":  4.40, "max_x":  5.85, "z_a":  2.15, "y_a": 5.20, "z_b":  0.80, "y_b": 4.65},
 		{"id": "stairs_port_gangway", "min_x": -5.85, "max_x": -4.40, "z_a":  2.15, "y_a": 5.20, "z_b":  0.80, "y_b": 4.65},
+	]
+
+	var walk_blockers: Array[Dictionary] = [
+		# Central CIC Tactical East Sea Sandtable at (-0.40, 5.20, -1.20), size 1.76 x 1.28 + 0.20m body padding
+		{"id": "cic_sandtable", "min_x": -1.48, "max_x": 0.68, "min_z": -2.04, "max_z": -0.36, "min_y": 4.80, "max_y": 6.60},
 	]
 
 	var interact_points: Dictionary = {
@@ -418,6 +462,9 @@ static func build_vessel(parent: Node3D) -> Dictionary:
 
 	return {
 		"model_root": model_root,
+		"lower_interior_group": lower_interior_group,
+		"deck_crew_group": deck_crew_group,
+		"underwater_drive_group": underwater_drive_group,
 		"turret_left_yaw": tl["yaw"],
 		"turret_left_pitch": tl["pitch"],
 		"turret_left_muzzle": tl["muzzle"],
@@ -439,6 +486,7 @@ static func build_vessel(parent: Node3D) -> Dictionary:
 		"crew_rigs": crew_rigs,
 		"walk_zones": walk_zones,
 		"stairs": stairs,
+		"walk_blockers": walk_blockers,
 		"interact_points": interact_points,
 	}
 
@@ -610,11 +658,14 @@ static func _spawn_water_cannon(parent: Node3D, cannon_name: String, pos: Vector
 # 5 ANIMATED VIETNAM COAST GUARD CREW NPCS (HumanoidRigHelper)
 # ==============================================================================
 
-static func _spawn_coast_guard_crew(parent: Node3D) -> Array[Dictionary]:
+static func _spawn_coast_guard_crew(deck_parent: Node3D, lower_parent: Node3D) -> Array[Dictionary]:
 	var crew_list: Array[Dictionary] = []
-	var crew_holder := Node3D.new()
-	crew_holder.name = "CSB8002Crew"
-	parent.add_child(crew_holder)
+	var deck_holder := Node3D.new()
+	deck_holder.name = "CSB8002DeckCrew"
+	deck_parent.add_child(deck_holder)
+	var lower_holder := Node3D.new()
+	lower_holder.name = "CSB8002LowerCrew"
+	lower_parent.add_child(lower_holder)
 
 	var c_csb_blue := Color(0.14, 0.34, 0.64)
 	var c_navy_tr  := Color(0.08, 0.14, 0.28)
@@ -721,7 +772,11 @@ static func _spawn_coast_guard_crew(parent: Node3D) -> Array[Dictionary]:
 		npc_node.position = sp["pos"] as Vector3
 		var base_yaw: float = float(sp["yaw"])
 		npc_node.rotation.y = base_yaw
-		crew_holder.add_child(npc_node)
+		var is_lower := (role_id == "cic_officer" or role_id == "medic")
+		if is_lower:
+			lower_holder.add_child(npc_node)
+		else:
+			deck_holder.add_child(npc_node)
 
 		var rig: Dictionary = HumanoidRigHelper.build_character_rig(npc_node, false, "male_adult")
 		if not rig.is_empty():
@@ -1700,6 +1755,37 @@ static func _get_or_build_interior_mesh() -> ArrayMesh:
 	_st_box(st, Vector3(1.78, 8.90, -1.00), Vector3(0.06, 0.96, 2.40), c_rail)
 	_st_box(st, Vector3(1.78, 9.36, -1.00), Vector3(0.07, 0.06, 2.40), c_brass)
 
+	var m_br := st.commit()
+	m_br.surface_set_material(0, _get_interior_mat())
+	_cached_interior_mesh = m_br
+	return m_br
+
+
+static func _get_or_build_lower_interior_mesh() -> ArrayMesh:
+	if _cached_lower_interior_mesh != null:
+		return _cached_lower_interior_mesh
+
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+
+	var c_wall      := Color(0.84, 0.86, 0.88)
+	var c_ceiling   := Color(0.88, 0.90, 0.91)
+	var c_floor_cic := Color(0.22, 0.27, 0.33)
+	var c_floor_med := Color(0.74, 0.78, 0.80)
+	var c_console   := Color(0.18, 0.21, 0.25)
+	var c_console_hi:= Color(0.28, 0.32, 0.37)
+	var c_wood      := Color(0.56, 0.38, 0.22)
+	var c_wood_lt   := Color(0.68, 0.49, 0.30)
+	var c_brass     := Color(0.84, 0.68, 0.24)
+	var c_chair_nav := Color(0.14, 0.24, 0.42)
+	var c_cot_white := Color(0.92, 0.93, 0.94)
+	var c_blanket   := Color(0.18, 0.44, 0.72)
+	var c_step      := Color(0.32, 0.36, 0.40)
+	var c_rail      := Color(0.82, 0.84, 0.86)
+	var c_trim_dk   := Color(0.16, 0.19, 0.23)
+	var c_red       := Color(0.82, 0.14, 0.14)
+	var c_gold      := Color(0.94, 0.78, 0.18)
+
 	# --------------------------------------------------------------------------
 	# INTERNAL STAIRCASE: BRIDGE (Y = 8.40, z = -2.25) -> CIC (Y = 5.20, z = +1.45)
 	# x in [+1.85 .. +3.65], 12 solid closed-riser treads + sloped backing soffit (zero aliasing slits!)
@@ -1844,7 +1930,7 @@ static func _get_or_build_interior_mesh() -> ArrayMesh:
 
 	var m := st.commit()
 	m.surface_set_material(0, _get_interior_mat())
-	_cached_interior_mesh = m
+	_cached_lower_interior_mesh = m
 	return m
 
 
@@ -1940,6 +2026,19 @@ static func _get_or_build_screens_mesh() -> ArrayMesh:
 		Vector2(0.00, 1.00), Vector2(0.00, 0.50), Vector2(0.50, 0.50), Vector2(0.50, 1.00)
 	)
 
+	var m_br_sc := st.commit()
+	m_br_sc.surface_set_material(0, _get_screens_mat())
+	_cached_screens_mesh = m_br_sc
+	return m_br_sc
+
+
+static func _get_or_build_lower_screens_mesh() -> ArrayMesh:
+	if _cached_lower_screens_mesh != null:
+		return _cached_lower_screens_mesh
+
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+
 	# 3. Comp 2 CIC Tactical East Sea Sandtable Glowing Map (facing +Y at (-0.40, 6.13, -1.20))
 	_st_uv_quad(
 		st,
@@ -1972,7 +2071,7 @@ static func _get_or_build_screens_mesh() -> ArrayMesh:
 
 	var m := st.commit()
 	m.surface_set_material(0, _get_screens_mat())
-	_cached_screens_mesh = m
+	_cached_lower_screens_mesh = m
 	return m
 
 
@@ -1988,27 +2087,14 @@ static func _get_or_build_emissive_mesh() -> ArrayMesh:
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 
 	var c_led_warm := Color(1.00, 0.96, 0.88)
-	var c_led_cool := Color(0.84, 0.96, 1.00)
 	var c_nav_red  := Color(1.00, 0.16, 0.12)
 	var c_nav_grn  := Color(0.14, 1.00, 0.36)
 	var c_nav_wht  := Color(1.00, 0.98, 0.90)
 	var c_heli_amb := Color(1.00, 0.78, 0.18)
 
-	# Interior Recessed Ceiling LED Strips (zero dynamic light cost!)
-	# Comp 1 Bridge ceiling strips
+	# Comp 1 Bridge ceiling strips (visible through panoramic glass)
 	for lx: float in [-2.2, 0.0, 2.2]:
 		_st_box(st, Vector3(lx, 11.00, -5.20), Vector3(0.18, 0.05, 2.40), c_led_warm)
-	# Comp 2 CIC cool-white operational ceiling strips
-	for lz: float in [-2.6, 1.8, 4.8]:
-		_st_box(st, Vector3(-0.60, 8.06, lz), Vector3(2.80, 0.05, 0.18), c_led_cool)
-	# Comp 3 Officers' Lounge & Medbay bright ceiling LED panels + sunlit ocean-blue porthole discs!
-	var c_porthole_sky := Color(0.52, 0.78, 0.94)
-	for lz: float in [8.4, 11.2, 14.0]:
-		_st_box(st, Vector3(-2.10, 8.06, lz), Vector3(1.80, 0.05, 0.22), c_led_warm)
-		_st_box(st, Vector3( 2.10, 8.06, lz), Vector3(1.80, 0.05, 0.22), c_led_warm)
-	for side_sign: float in [-1.0, 1.0]:
-		for pz: float in [8.50, 11.00, 13.50]:
-			_st_cyl(st, Vector3(side_sign * 4.09, 6.72, pz), 0.25, 0.25, 0.04, c_porthole_sky, 12, Vector3(0.0, 0.0, PI * 0.5))
 
 	# Exterior Navigation Lights (Port Red, Starboard Green, Masthead White, Mast Obstruction Red)
 	_st_box(st, Vector3(-6.62, 9.52, -7.28), Vector3(0.20, 0.20, 0.24), c_nav_red)
@@ -2024,6 +2110,34 @@ static func _get_or_build_emissive_mesh() -> ArrayMesh:
 	var m := st.commit()
 	m.surface_set_material(0, _get_emissive_mat())
 	_cached_emissive_mesh = m
+	return m
+
+
+static func _get_or_build_lower_emissive_mesh() -> ArrayMesh:
+	if _cached_lower_emissive_mesh != null:
+		return _cached_lower_emissive_mesh
+
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+
+	var c_led_warm := Color(1.00, 0.96, 0.88)
+	var c_led_cool := Color(0.84, 0.96, 1.00)
+	var c_porthole_sky := Color(0.52, 0.78, 0.94)
+
+	# Comp 2 CIC cool-white operational ceiling strips
+	for lz: float in [-2.6, 1.8, 4.8]:
+		_st_box(st, Vector3(-0.60, 8.06, lz), Vector3(2.80, 0.05, 0.18), c_led_cool)
+	# Comp 3 Officers' Lounge & Medbay bright ceiling LED panels + sunlit ocean-blue porthole discs!
+	for lz: float in [8.4, 11.2, 14.0]:
+		_st_box(st, Vector3(-2.10, 8.06, lz), Vector3(1.80, 0.05, 0.22), c_led_warm)
+		_st_box(st, Vector3( 2.10, 8.06, lz), Vector3(1.80, 0.05, 0.22), c_led_warm)
+	for side_sign: float in [-1.0, 1.0]:
+		for pz: float in [8.50, 11.00, 13.50]:
+			_st_cyl(st, Vector3(side_sign * 4.09, 6.72, pz), 0.25, 0.25, 0.04, c_porthole_sky, 12, Vector3(0.0, 0.0, PI * 0.5))
+
+	var m := st.commit()
+	m.surface_set_material(0, _get_emissive_mat())
+	_cached_lower_emissive_mesh = m
 	return m
 
 

@@ -181,6 +181,7 @@ var _current_move: Vector2 = Vector2.ZERO
 var _player_ref: Node3D = null
 var _jeep_ref: Node3D = null
 var _heli_ref: Node3D = null
+var _sibling_huds: Array[CanvasLayer] = []
 var _player_is_tpp: bool = false
 var _exploration_visible: bool = true
 var _hud_mode: String = "foot" # "title" | "foot" | "vehicle" | "submarine"
@@ -975,6 +976,11 @@ func bind_world_refs(player: Node3D, jeep: Node3D, heli: Node3D) -> void:
 	_heli_ref = heli
 
 
+func register_sibling_hud(hud_layer: CanvasLayer) -> void:
+	if hud_layer != null and not _sibling_huds.has(hud_layer):
+		_sibling_huds.append(hud_layer)
+
+
 func _active_joystick_radius() -> float:
 	if _hud_mode == "vehicle" or _hud_mode == "submarine":
 		return 54.0
@@ -1289,7 +1295,7 @@ func open_modal(modal_id: String, context: Dictionary = {}) -> void:
 		"radar_scan":
 			var snap := IslandCommandManager.get_fleet_snapshot()
 			_lbl_modal_title.text = "RADAR TẦM XA 360° · QUẦN ĐẢO TRƯỜNG SA"
-			_lbl_modal_subtitle.text = "Giờ đảo: %s · %s · SSN-189: %s" % [GameState.get_time_string(), GameState.get_weather_label_vi(), snap.get("ssn189_status", "")]
+			_lbl_modal_subtitle.text = "Giờ đảo: %s · %s · Kilo 636 HQ-182: %s" % [GameState.get_time_string(), GameState.get_weather_label_vi(), snap.get("ssn189_status", "")]
 			var b := _make_btn("📡 Phát xung Quét Radar Tầm Xa (+45s)", Vector2(0, 48), _style_modal_btn_hi)
 			b.pressed.connect(func() -> void:
 				close_modal()
@@ -1514,10 +1520,31 @@ func _is_point_over_interactive_ui(pos: Vector2) -> bool:
 		for ctrl in [_btn_tablet, _btn_photo, _btn_view, _btn_settings, _minimap, _btn_interact, _btn_chauffeur_board, _btn_call_jeep, _btn_salute, _btn_jump]:
 			if ctrl != null and ctrl.visible and ctrl.get_global_rect().has_point(pos):
 				return true
-	# Also avoid stealing touches from VehicleHUD / SubmarineHUD / CSB8002HUD / PerfAnalogHUD interactive controls!
+	# Explicit multi-touch hit-test across ALL registered sibling HUD layers (VehicleHUD, SubmarineHUD, CSB8002HUD, PerfAnalogHUD)
+	# Fixes iOS first-touch & multi-finger (index >= 1) bleed-through where gui_get_hovered_control() is null!
+	for sh in _sibling_huds:
+		if sh != null and is_instance_valid(sh) and sh.visible:
+			if _has_interactive_control_at(sh, pos):
+				return true
+
+	# Fallback hovered check for any transient GUI popups/controls
 	var hovered := get_viewport().gui_get_hovered_control()
 	if hovered != null and hovered != _joystick_overlay:
 		if hovered is BaseButton or hovered is Range or hovered is LineEdit or hovered is TextEdit or hovered.mouse_filter == Control.MOUSE_FILTER_STOP:
+			return true
+	return false
+
+
+func _has_interactive_control_at(node: Node, pos: Vector2) -> bool:
+	if node is Control:
+		var ctrl := node as Control
+		if not ctrl.is_visible_in_tree():
+			return false
+		var interactive := (ctrl is BaseButton or ctrl is Range or ctrl is LineEdit or ctrl is TextEdit or ctrl.mouse_filter == Control.MOUSE_FILTER_STOP)
+		if interactive and ctrl.get_global_rect().has_point(pos):
+			return true
+	for child in node.get_children():
+		if _has_interactive_control_at(child, pos):
 			return true
 	return false
 

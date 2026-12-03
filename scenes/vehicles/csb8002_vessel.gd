@@ -20,7 +20,7 @@ const BUILDER_SCRIPT_PATH: String = "res://scenes/vehicles/csb8002_model_builder
 const BERTH_POS := Vector3(236.5, 0.0, 58.0)
 const BERTH_YAW: float = PI  # Local -Z (bow) points South (+Z) straight out to open sea
 const PIER_INTERACT_POS := Vector3(224.2, 2.85, 58.0)
-const PIER_EXIT_POS := Vector3(224.2, 2.88, 58.0)
+const PIER_EXIT_POS := Vector3(224.8, 2.95, 56.2)
 const DK1_CENTER := Vector2(1555.0, 1315.0)
 const RESCUE_BOAT_XZ := Vector2(-480.0, 140.0)
 
@@ -59,7 +59,11 @@ const AUTOPILOT_RESCUE_WPS: Array[Vector2] = [
 
 # Dynamic Builder Node & Geometry References
 var _model_root: Node3D = null
+var _lower_interior_group: Node3D = null
+var _deck_crew_group: Node3D = null
+var _underwater_drive_group: Node3D = null
 var _berth_mooring_root: Node3D = null
+var _lod_vis_accum: float = 0.0
 var _turret_left_yaw: Node3D = null
 var _turret_left_pitch: Node3D = null
 var _turret_left_muzzle: Node3D = null
@@ -81,6 +85,7 @@ var _helm_wheel: Node3D = null
 var _crew_rigs: Array[Dictionary] = []
 var _walk_zones: Array[Dictionary] = []
 var _stairs: Array[Dictionary] = []
+var _walk_blockers: Array[Dictionary] = []
 var _interact_points: Dictionary = {}
 
 # External & Child References
@@ -155,6 +160,8 @@ var _last_action_id: String = ""
 var _firing_burst_remaining: int = 0
 var _fire_cooldown: float = 0.0
 var _fire_alternate_side: int = 0
+var _flash_left_pivot: Node3D = null
+var _flash_right_pivot: Node3D = null
 var _flash_left_mesh: MeshInstance3D = null
 var _flash_right_mesh: MeshInstance3D = null
 var _flash_left_timer: float = 0.0
@@ -306,6 +313,9 @@ func _init_default_walk_layout() -> void:
 
 func _bind_builder_refs(refs: Dictionary) -> void:
 	_model_root = refs.get("model_root") as Node3D
+	_lower_interior_group = refs.get("lower_interior_group") as Node3D
+	_deck_crew_group = refs.get("deck_crew_group") as Node3D
+	_underwater_drive_group = refs.get("underwater_drive_group") as Node3D
 	_turret_left_yaw = refs.get("turret_left_yaw") as Node3D
 	_turret_left_pitch = refs.get("turret_left_pitch") as Node3D
 	_turret_left_muzzle = refs.get("turret_left_muzzle") as Node3D
@@ -375,6 +385,13 @@ func _bind_builder_refs(refs: Dictionary) -> void:
 		for s in (st_v as Array):
 			if s is Dictionary:
 				_stairs.append(s as Dictionary)
+
+	var wb_v: Variant = refs.get("walk_blockers")
+	if wb_v is Array:
+		_walk_blockers.clear()
+		for b in (wb_v as Array):
+			if b is Dictionary:
+				_walk_blockers.append(b as Dictionary)
 
 	var ip_v: Variant = refs.get("interact_points")
 	if ip_v is Dictionary and not (ip_v as Dictionary).is_empty():
@@ -551,24 +568,30 @@ func _build_weapon_and_water_systems() -> void:
 	flash_cone.material = flash_mat
 
 	if _turret_left_muzzle != null:
+		_flash_left_pivot = Node3D.new()
+		_flash_left_pivot.name = "FlashRollPivotL"
+		_flash_left_pivot.position = Vector3(0.0, 0.0, -0.82)
+		_turret_left_muzzle.add_child(_flash_left_pivot)
 		_flash_left_mesh = MeshInstance3D.new()
 		_flash_left_mesh.name = "MuzzleFlashL"
 		_flash_left_mesh.mesh = flash_cone
-		_flash_left_mesh.position = Vector3(0.0, 0.0, -0.82)
-		_flash_left_mesh.rotation.x = -PI * 0.5
+		_flash_left_mesh.rotation = Vector3(-PI * 0.5, 0.0, 0.0)
 		_flash_left_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		_flash_left_mesh.visible = false
-		_turret_left_muzzle.add_child(_flash_left_mesh)
+		_flash_left_pivot.add_child(_flash_left_mesh)
 
 	if _turret_right_muzzle != null:
+		_flash_right_pivot = Node3D.new()
+		_flash_right_pivot.name = "FlashRollPivotR"
+		_flash_right_pivot.position = Vector3(0.0, 0.0, -0.82)
+		_turret_right_muzzle.add_child(_flash_right_pivot)
 		_flash_right_mesh = MeshInstance3D.new()
 		_flash_right_mesh.name = "MuzzleFlashR"
 		_flash_right_mesh.mesh = flash_cone
-		_flash_right_mesh.position = Vector3(0.0, 0.0, -0.82)
-		_flash_right_mesh.rotation.x = -PI * 0.5
+		_flash_right_mesh.rotation = Vector3(-PI * 0.5, 0.0, 0.0)
 		_flash_right_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		_flash_right_mesh.visible = false
-		_turret_right_muzzle.add_child(_flash_right_mesh)
+		_flash_right_pivot.add_child(_flash_right_mesh)
 
 	# 2. Pre-allocated TracerPool (24 bold emissive golden 23mm tracer bolts, zero runtime alloc!)
 	var tracer_mat := StandardMaterial3D.new()
@@ -1208,7 +1231,27 @@ func _sync_transform_and_wake(dt: float) -> void:
 # Keeps CSB 8002's own berth (236.5, 58.0) 100% navigable departing South (+Z)!
 # ==============================================================================
 func _resolve_nav_boundaries(prev_xz: Vector2, next_xz: Vector2) -> Vector2:
-	var p := next_xz
+	# 3-Point Hull Collision Check (Center, Bow +32m, Stern -32m along ship heading)
+	# Prevents reversing hard into Main Naval Pier 1 or grazing piers with bow/stern overhang!
+	var p := _push_point_out_obstacles(next_xz)
+	var fwd2 := Vector2(-sin(_yaw), -cos(_yaw))
+	var bow_pt := p + fwd2 * 32.0
+	var bow_pushed := _push_point_out_obstacles(bow_pt)
+	p += (bow_pushed - bow_pt)
+	var stern_pt := p - fwd2 * 32.0
+	var stern_pushed := _push_point_out_obstacles(stern_pt)
+	p += (stern_pushed - stern_pt)
+	p = _push_point_out_obstacles(p)
+
+	if p.distance_squared_to(next_xz) > 0.005:
+		var moved := p.distance_to(prev_xz)
+		if moved < 0.02:
+			_speed_mps *= 0.72
+	return p
+
+
+func _push_point_out_obstacles(pt: Vector2) -> Vector2:
+	var p := pt
 	if _ocean_physics != null:
 		var island_t: float = _ocean_physics.get_normalized_island_t(p.x, p.y)
 		if island_t < 1.18:
@@ -1264,11 +1307,6 @@ func _resolve_nav_boundaries(prev_xz: Vector2, next_xz: Vector2) -> Vector2:
 	var r := p.length()
 	if r > 3400.0:
 		p = p * (3400.0 / r)
-
-	if p.distance_squared_to(next_xz) > 0.005:
-		var moved := p.distance_to(prev_xz)
-		if moved < 0.02:
-			_speed_mps *= 0.72
 	return p
 
 
@@ -1557,10 +1595,20 @@ func _resolve_onboard_position(cur_pos: Vector3, cand_pos: Vector3) -> Vector3:
 
 
 func _sample_onboard_floor_y(lx: float, lz: float, cur_y: float) -> float:
-	var best_y := NAN
-	var best_dy := 1.28  # Max vertical step tolerance prevents teleporting between Bridge (8.4m) & CIC (5.2m)!
+	# 1. Enforce interior furniture blockers (e.g. CIC central sandtable cutout)
+	for wb in _walk_blockers:
+		var b_min_x: float = float(wb.get("min_x", 0.0))
+		var b_max_x: float = float(wb.get("max_x", 0.0))
+		var b_min_z: float = float(wb.get("min_z", 0.0))
+		var b_max_z: float = float(wb.get("max_z", 0.0))
+		var b_min_y: float = float(wb.get("min_y", -99.0))
+		var b_max_y: float = float(wb.get("max_y", 99.0))
+		if lx >= b_min_x and lx <= b_max_x and lz >= b_min_z and lz <= b_max_z and cur_y >= b_min_y and cur_y <= b_max_y:
+			return NAN
 
-	# Check stairs first for continuous vertical interpolation
+	# 2. Prioritize continuous inclined stairs cleanly whenever standing inside stair projection (<= 0.95m step match!)
+	var best_stair_y := NAN
+	var best_stair_dy := 0.96
 	for st in _stairs:
 		var min_x: float = float(st.get("min_x", 0.0))
 		var max_x: float = float(st.get("max_x", 0.0))
@@ -1578,11 +1626,15 @@ func _sample_onboard_floor_y(lx: float, lz: float, cur_y: float) -> float:
 				t = clampf((lx - min_x) / maxf(max_x - min_x, 0.05), 0.0, 1.0)
 			var sy := lerpf(y_a, y_b, t)
 			var dy := absf(sy - cur_y)
-			if dy < best_dy:
-				best_dy = dy
-				best_y = sy
+			if dy < best_stair_dy:
+				best_stair_dy = dy
+				best_stair_y = sy
+	if not is_nan(best_stair_y):
+		return best_stair_y
 
-	# Check walkable flat deck/compartment zones
+	# 3. Check walkable flat deck/compartment zones (max vertical tolerance 1.28m prevents deck teleporting!)
+	var best_y := NAN
+	var best_dy := 1.28
 	for wz in _walk_zones:
 		var min_x: float = float(wz.get("min_x", 0.0))
 		var max_x: float = float(wz.get("max_x", 0.0))
@@ -1863,12 +1915,14 @@ func _fire_single_23mm_round() -> void:
 		_flash_left_timer = 0.09
 		if _flash_left_mesh != null:
 			_flash_left_mesh.visible = true
-			_flash_left_mesh.rotation.y = _rng.randf_range(0.0, TAU)
+		if _flash_left_pivot != null:
+			_flash_left_pivot.rotation.z = _rng.randf_range(0.0, TAU)
 	else:
 		_flash_right_timer = 0.09
 		if _flash_right_mesh != null:
 			_flash_right_mesh.visible = true
-			_flash_right_mesh.rotation.y = _rng.randf_range(0.0, TAU)
+		if _flash_right_pivot != null:
+			_flash_right_pivot.rotation.z = _rng.randf_range(0.0, TAU)
 
 	if _cannon_sfx_player != null and is_instance_valid(_cannon_sfx_player) and not _is_headless:
 		_cannon_sfx_player.pitch_scale = _rng.randf_range(0.93, 1.08)
@@ -2023,8 +2077,30 @@ func _update_mechanical_subsystems(dt: float, throttle: float) -> void:
 		_helm_wheel.rotation.z = lerpf(_helm_wheel.rotation.z, -_rudder * 1.55, clampf(dt * 6.0, 0.0, 1.0))
 
 
+func _sync_lod_visibility() -> void:
+	var cam := get_viewport().get_camera_3d()
+	var dist_sq := INF
+	if cam != null:
+		dist_sq = cam.global_position.distance_squared_to(global_position)
+	if _lower_interior_group != null and is_instance_valid(_lower_interior_group):
+		_lower_interior_group.visible = _is_controlling
+	if _deck_crew_group != null and is_instance_valid(_deck_crew_group):
+		_deck_crew_group.visible = _is_controlling or (dist_sq <= 45.0 * 45.0)
+	if _underwater_drive_group != null and is_instance_valid(_underwater_drive_group):
+		_underwater_drive_group.visible = (not _is_moored_at_berth) and (dist_sq <= 55.0 * 55.0)
+
+
 func _update_crew_animations(dt: float) -> void:
+	_lod_vis_accum += dt
+	if _lod_vis_accum >= 0.25:
+		_lod_vis_accum = 0.0
+		_sync_lod_visibility()
+
 	if _crew_rigs.is_empty():
+		return
+	var deck_vis := _deck_crew_group == null or _deck_crew_group.visible
+	var lower_vis := _lower_interior_group == null or _lower_interior_group.visible
+	if not deck_vis and not lower_vis:
 		return
 	# Throttle crew bone updates cleanly to ~20Hz when not directly aboard (saves mobile CPU!)
 	_crew_anim_accum += dt
@@ -2036,7 +2112,7 @@ func _update_crew_animations(dt: float) -> void:
 
 	if not _is_controlling:
 		var cam := get_viewport().get_camera_3d()
-		if cam != null and cam.global_position.distance_squared_to(global_position) > 220.0 * 220.0:
+		if cam != null and cam.global_position.distance_squared_to(global_position) > 48.0 * 48.0:
 			return
 
 	var heli_marshalling := (_sar_heli != null and is_instance_valid(_sar_heli) and _sar_heli.is_taking_off_or_landing())
@@ -2110,6 +2186,7 @@ func enter_vehicle(player: Node3D) -> void:
 	_onboard_local_yaw = 0.0
 	_onboard_local_pitch = -0.04
 	_sync_player_onboard_transform()
+	_sync_lod_visibility()
 	_refresh_active_camera_and_lights()
 	if _hud_ref != null and is_instance_valid(_hud_ref) and _hud_ref.has_method("show_for_vessel"):
 		_hud_ref.call("show_for_vessel", self)
@@ -2128,6 +2205,7 @@ func exit_vehicle() -> Vector3:
 	_water_cannons_active = false
 	_active_onboard_prompt = ""
 	_active_onboard_action = ""
+	_sync_lod_visibility()
 	_refresh_active_camera_and_lights()
 	if _hud_ref != null and is_instance_valid(_hud_ref) and _hud_ref.has_method("hide_hud"):
 		_hud_ref.call("hide_hud")
