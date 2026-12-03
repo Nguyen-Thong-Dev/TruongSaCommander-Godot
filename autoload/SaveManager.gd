@@ -260,8 +260,10 @@ func load_game() -> bool:
 
 	GameState.apply_graphics_quality(int(d.get("graphics_quality", 1)))
 	GameState.apply_ocean_battery_saver(bool(d.get("ocean_battery_saver", false)))
-	var def_joy := OS.has_feature("mobile") or DisplayServer.is_touchscreen_available()
-	GameState.apply_show_virtual_joystick(bool(d.get("show_virtual_joystick", def_joy)))
+	var def_joy := OS.has_feature("mobile") or DisplayServer.is_touchscreen_available() or GameState.iphone_test_mode
+	GameState.apply_show_virtual_joystick(true if GameState.iphone_test_mode else bool(d.get("show_virtual_joystick", def_joy)))
+	if not GameState.iphone_test_mode and d.has("show_perf_analog_hud"):
+		GameState.apply_show_perf_analog_hud(bool(d.get("show_perf_analog_hud", false)))
 	GameState.apply_touch_sensitivity(float(d.get("touch_sensitivity", 1.0)))
 	GameState.apply_master_volume(float(d.get("master_volume", 0.85)))
 	GameState.set_time_speed_multiplier(float(d.get("time_speed", 1.0)))

@@ -160,7 +160,9 @@ var photo_album: Array[Dictionary] = []
 ## Settings (Tab 5 — synced live to viewport, audio & touch controller!)
 var graphics_quality: int = 1  # 0 = Mượt, 1 = Cao, 2 = Tối Đa
 var ocean_battery_saver: bool = false  # True = skip screen_tex refraction on iPhone for max battery/FPS
-var show_virtual_joystick: bool = false  # Auto-enabled on mobile/touchscreen; toggleable in Settings on PC too!
+var show_virtual_joystick: bool = false  # Auto-enabled on mobile/touchscreen & --iphone-test; toggleable in Settings on PC too!
+var iphone_test_mode: bool = false  # Activated via --iphone-test (ChayThuGame.bat): iPhone touch UI + LMB acts as finger!
+var show_perf_analog_hud: bool = false  # Real-time Analog Performance Dashboard (--perf-panel / --iphone-test / F3 / Settings)
 var touch_sensitivity: float = 1.0
 var master_volume: float = 0.85
 
@@ -202,7 +204,11 @@ var _elapsed_time: float = 0.0
 
 
 func _ready() -> void:
-	show_virtual_joystick = OS.has_feature("mobile") or DisplayServer.is_touchscreen_available()
+	var user_args := OS.get_cmdline_user_args()
+	var all_args := OS.get_cmdline_args()
+	iphone_test_mode = user_args.has("--iphone-test") or all_args.has("--iphone-test")
+	show_perf_analog_hud = iphone_test_mode or user_args.has("--perf-panel") or all_args.has("--perf-panel")
+	show_virtual_joystick = OS.has_feature("mobile") or DisplayServer.is_touchscreen_available() or iphone_test_mode
 	_apply_weather_targets(true)
 	_recompute_astronomy()
 	apply_master_volume(master_volume)
@@ -489,6 +495,11 @@ func apply_show_virtual_joystick(enabled: bool) -> void:
 	settings_changed.emit()
 
 
+func apply_show_perf_analog_hud(enabled: bool) -> void:
+	show_perf_analog_hud = enabled
+	settings_changed.emit()
+
+
 func apply_touch_sensitivity(val: float) -> void:
 	touch_sensitivity = clampf(val, 0.4, 2.0)
 	settings_changed.emit()
@@ -564,8 +575,10 @@ func load_game_state() -> Dictionary:
 				photo_album.append(p)
 	apply_graphics_quality(int(d.get("graphics_quality", 1)))
 	apply_ocean_battery_saver(bool(d.get("ocean_battery_saver", false)))
-	var def_joy := OS.has_feature("mobile") or DisplayServer.is_touchscreen_available()
-	apply_show_virtual_joystick(bool(d.get("show_virtual_joystick", def_joy)))
+	var def_joy := OS.has_feature("mobile") or DisplayServer.is_touchscreen_available() or iphone_test_mode
+	apply_show_virtual_joystick(true if iphone_test_mode else bool(d.get("show_virtual_joystick", def_joy)))
+	if not iphone_test_mode and d.has("show_perf_analog_hud"):
+		apply_show_perf_analog_hud(bool(d.get("show_perf_analog_hud", false)))
 	apply_touch_sensitivity(float(d.get("touch_sensitivity", 1.0)))
 	apply_master_volume(float(d.get("master_volume", 0.85)))
 	set_time_speed_multiplier(float(d.get("time_speed", 1.0)))

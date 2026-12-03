@@ -286,6 +286,7 @@ var _lbl_speed_val: Label = null
 var _lbl_gfx_val: Label = null
 var _btn_ocean_battery: Button = null
 var _btn_virtual_joystick: Button = null
+var _btn_perf_analog: Button = null
 
 var _style_panel: StyleBoxFlat = null
 var _style_card: StyleBoxFlat = null
@@ -1229,6 +1230,12 @@ func _build_tab_settings(parent: Control) -> Control:
 		_refresh_settings_tab()
 	)
 	v2.add_child(_btn_virtual_joystick)
+	_btn_perf_analog = _make_btn("📊 Bảng Đồng Hồ Hiệu Suất Analog (FPS/DC/VRAM): TẮT", Vector2(360, 44))
+	_btn_perf_analog.pressed.connect(func() -> void:
+		GameState.apply_show_perf_analog_hud(not GameState.show_perf_analog_hud)
+		_refresh_settings_tab()
+	)
+	v2.add_child(_btn_perf_analog)
 	_lbl_sens_val = Label.new()
 	_lbl_sens_val.add_theme_font_size_override("font_size", 13)
 	v2.add_child(_lbl_sens_val)
@@ -1325,6 +1332,12 @@ func _refresh_settings_tab() -> void:
 		var jst := _style_btn_active if joy_on else _style_btn
 		_btn_virtual_joystick.add_theme_stylebox_override("normal", jst)
 		_btn_virtual_joystick.add_theme_stylebox_override("hover", jst)
+	if _btn_perf_analog != null:
+		var perf_on := GameState.show_perf_analog_hud
+		_btn_perf_analog.text = "📊 Đồng Hồ Hiệu Suất Analog (FPS · ms · DC · VRAM): %s" % ("BẬT · Phím F3" if perf_on else "TẮT · Phím F3")
+		var pst := _style_btn_active if perf_on else _style_btn
+		_btn_perf_analog.add_theme_stylebox_override("normal", pst)
+		_btn_perf_analog.add_theme_stylebox_override("hover", pst)
 	if _lbl_sens_val != null:
 		_lbl_sens_val.text = "👆 Độ nhạy xoay camera cảm ứng: %.1fx" % GameState.touch_sensitivity
 	if _lbl_vol_val != null:

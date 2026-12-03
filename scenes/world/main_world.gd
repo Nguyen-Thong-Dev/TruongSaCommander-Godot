@@ -47,6 +47,7 @@ const GUITAR_MINIGAME_SCRIPT := preload("res://scenes/minigames/guitar_minigame.
 @onready var _csb8002_hud: CSB8002HUD = $CSB8002HUD
 @onready var _tablet: CommanderTablet = $CommanderTablet
 @onready var _title_screen: WelcomeTitleScreen = $WelcomeTitleScreen
+@onready var _perf_analog_hud: PerfAnalogHUD = get_node_or_null("PerfAnalogHUD") as PerfAnalogHUD
 
 const OUTDOOR_LIFE_SPOTS: Array[Dictionary] = [
 	{"id": "fishing_naval_pier", "pos": Vector3(48.0, 2.85, 3.0), "rad": 4.2, "prompt": "[E] 🎣 Bắt Đầu Câu Cá"},
@@ -405,14 +406,20 @@ func _on_title_new_game() -> void:
 		SaveManager.mark_gameplay_started()
 	if IslandLifeEvents != null:
 		IslandLifeEvents.unlock_diary("d01")
-	_hud.show_toast("🌅 06:45 — Chào mừng Thủ Trưởng! Phía trước hiên nhà là tàu ngầm SSN-189 Bạch Đằng neo uy nghi.", 5.5)
+	if GameState.iphone_test_mode:
+		_hud.show_toast("📱 Chế độ Test iPhone: Chuột trái = Ngón tay (trái: Joystick · phải: Xoay Camera) · [F3] Bảng Analog FPS!", 6.0)
+	else:
+		_hud.show_toast("🌅 06:45 — Chào mừng Thủ Trưởng! Phía trước hiên nhà là tàu ngầm Kilo 636 HQ-182 neo uy nghi.", 5.5)
 
 
 func _on_title_continue_game() -> void:
 	GameState.title_screen_open = false
 	_hud.set_hud_mode("foot")
 	if SaveManager != null and SaveManager.load_game():
-		_hud.show_toast("📂 Chào mừng trở lại! Đã khôi phục tiến trình Ngày %d · %s." % [GameState.day_count, GameState.get_time_string()], 4.8)
+		if GameState.iphone_test_mode:
+			_hud.show_toast("📱 Test iPhone (Ngày %d · %s): Kéo chuột trái bên trái = Joystick, bên phải = Xoay Camera · [F3] Đồng hồ Analog!" % [GameState.day_count, GameState.get_time_string()], 5.8)
+		else:
+			_hud.show_toast("📂 Chào mừng trở lại! Đã khôi phục tiến trình Ngày %d · %s." % [GameState.day_count, GameState.get_time_string()], 4.8)
 	else:
 		_on_title_new_game()
 
@@ -879,11 +886,14 @@ func _on_photo_capture_requested() -> void:
 	var prev_v := _vehicle_hud.visible
 	var prev_s := _sub_hud.visible
 	var prev_c := _csb8002_hud != null and _csb8002_hud.visible
+	var prev_p := _perf_analog_hud != null and _perf_analog_hud.visible
 	_hud.set_hud_hidden_for_capture(true)
 	_vehicle_hud.visible = false
 	_sub_hud.visible = false
 	if _csb8002_hud != null:
 		_csb8002_hud.visible = false
+	if _perf_analog_hud != null:
+		_perf_analog_hud.visible = false
 	await get_tree().process_frame
 	await get_tree().process_frame
 
@@ -893,6 +903,8 @@ func _on_photo_capture_requested() -> void:
 	_sub_hud.visible = prev_s
 	if _csb8002_hud != null:
 		_csb8002_hud.visible = prev_c
+	if _perf_analog_hud != null:
+		_perf_analog_hud.visible = prev_p
 
 	if img != null:
 		var abs_dir := ProjectSettings.globalize_path(GameState.PHOTOS_DIR)
@@ -1513,7 +1525,10 @@ func _on_sit_chill_photo_requested() -> void:
 	var ref_pos := cam.global_position if cam != null else _player.global_position
 	var wonder := GameState.detect_nearby_wonder(ref_pos)
 
+	var prev_p := _perf_analog_hud != null and _perf_analog_hud.visible
 	_hud.set_hud_hidden_for_capture(true)
+	if _perf_analog_hud != null:
+		_perf_analog_hud.visible = false
 	await get_tree().process_frame
 	await get_tree().process_frame
 
@@ -1523,6 +1538,8 @@ func _on_sit_chill_photo_requested() -> void:
 		if vp_tex != null:
 			img = vp_tex.get_image()
 	_hud.set_hud_hidden_for_capture(false)
+	if _perf_analog_hud != null:
+		_perf_analog_hud.visible = prev_p
 	_hud.trigger_photo_flash()
 
 	if img != null and not img.is_empty():

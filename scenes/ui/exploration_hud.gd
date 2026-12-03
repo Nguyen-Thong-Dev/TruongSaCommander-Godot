@@ -170,6 +170,8 @@ class RotatingMinimapControl extends Control:
 
 var _joystick_touch_id: int = -1
 var _mouse_joystick_active: bool = false
+var _mouse_look_active: bool = false
+var _mouse_look_pos: Vector2 = Vector2.ZERO
 var _look_touch_id: int = -1
 var _joystick_origin: Vector2 = Vector2.ZERO
 var _joystick_knob: Vector2 = Vector2.ZERO
@@ -983,8 +985,8 @@ func _update_joystick_visibility() -> void:
 	if _joystick_overlay == null:
 		return
 	var no_joy_mode := (_hud_mode == "title" or _hud_mode == "sit_chill" or _hud_mode == "chauffeur")
-	var should_show := _touch_controls_enabled and not no_joy_mode and not _tablet_open and not _camera_mode_open and not is_modal_open()
-	_joystick_overlay.visible = should_show
+	var should_show := _touch_controls_enabled and not no_joy_mode and not _tablet_open and not _camera_mode_open and not is_modal_open() and not _minigame_hidden
+	_joystick_overlay.visible = should_show or _mouse_look_active
 	_joystick_overlay.queue_redraw()
 
 
@@ -1478,6 +1480,7 @@ func _apply_safe_area() -> void:
 func _cancel_active_touches() -> void:
 	_joystick_touch_id = -1
 	_mouse_joystick_active = false
+	_mouse_look_active = false
 	_look_touch_id = -1
 	_joystick_origin = _joystick_default_center
 	_joystick_knob = _joystick_default_center
@@ -1511,10 +1514,11 @@ func _is_point_over_interactive_ui(pos: Vector2) -> bool:
 		for ctrl in [_btn_tablet, _btn_photo, _btn_view, _btn_settings, _minimap, _btn_interact, _btn_chauffeur_board, _btn_call_jeep, _btn_salute, _btn_jump]:
 			if ctrl != null and ctrl.visible and ctrl.get_global_rect().has_point(pos):
 				return true
-	# Also avoid stealing touches from VehicleHUD / SubmarineHUD buttons!
+	# Also avoid stealing touches from VehicleHUD / SubmarineHUD / CSB8002HUD / PerfAnalogHUD interactive controls!
 	var hovered := get_viewport().gui_get_hovered_control()
-	if hovered != null and hovered is Button:
-		return true
+	if hovered != null and hovered != _joystick_overlay:
+		if hovered is BaseButton or hovered is Range or hovered is LineEdit or hovered is TextEdit or hovered.mouse_filter == Control.MOUSE_FILTER_STOP:
+			return true
 	return false
 
 
@@ -1548,22 +1552,52 @@ func _unhandled_key_input(event: InputEvent) -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if GameState.is_gameplay_input_blocked() or _hud_mode == "title":
+	if GameState.is_gameplay_input_blocked() or _hud_mode == "title" or _minigame_hidden:
 		return
 	if event is InputEventMouseButton:
 		var mb := event as InputEventMouseButton
 		if mb.device == InputEvent.DEVICE_ID_EMULATION:
 			return
-		var no_mouse_joy := _camera_mode_open or _hud_mode == "sit_chill" or _hud_mode == "chauffeur"
-		if mb.button_index == MOUSE_BUTTON_LEFT and mb.pressed and _touch_controls_enabled and not no_mouse_joy and _joystick_touch_id == -1 and not _mouse_joystick_active:
+		if mb.button_index == MOUSE_BUTTON_LEFT and mb.pressed:
 			if _is_point_over_interactive_ui(mb.position):
 				return
+			var vp_size := get_viewport().get_visible_rect().size
+			var split_x := vp_size.x * 0.45
 			var j_rad := _active_joystick_radius()
-			if mb.position.distance_to(_joystick_default_center) <= j_rad * 1.45:
-				_mouse_joystick_active = true
-				_joystick_origin = _joystick_default_center
-				_update_joystick_from_pos(mb.position)
-				get_viewport().set_input_as_handled()
+			var orbit_only_mode := _camera_mode_open or _hud_mode == "sit_chill" or _hud_mode == "chauffeur"
+			if GameState.iphone_test_mode:
+				# 100% iPhone-identical mouse-as-finger touch handling:
+				# Left 45% -> Dynamic Floating Virtual Joystick; Right 55% (or orbit-only modes) -> Finger Drag Camera Look!
+				if _touch_controls_enabled and not orbit_only_mode and mb.position.x < split_x and _joystick_touch_id == -1 and not _mouse_joystick_active:
+					var min_y := j_rad + 72.0
+					if _hud_mode == "submarine":
+						min_y = maxf(vp_size.y * 0.5 + 88.0, vp_size.y - 190.0)
+						if mb.position.y < min_y and mb.position.x < 136.0:
+							return
+					_mouse_joystick_active = true
+					if mb.position.distance_to(_joystick_default_center) <= j_rad * 1.25:
+						_joystick_origin = _joystick_default_center
+						_update_joystick_from_pos(mb.position)
+					else:
+						_joystick_origin = Vector2(
+							clampf(mb.position.x, j_rad + 14.0, split_x - 20.0),
+							clampf(mb.position.y, min_y, vp_size.y - j_rad - 14.0)
+						)
+						_joystick_knob = _joystick_origin
+						_set_move_vec(Vector2.ZERO)
+						_joystick_overlay.queue_redraw()
+					get_viewport().set_input_as_handled()
+				elif (mb.position.x >= split_x or orbit_only_mode) and not _mouse_look_active and _look_touch_id == -1:
+					_mouse_look_active = true
+					_mouse_look_pos = mb.position
+					_update_joystick_visibility()
+					get_viewport().set_input_as_handled()
+			elif _touch_controls_enabled and not orbit_only_mode and _joystick_touch_id == -1 and not _mouse_joystick_active:
+				if mb.position.distance_to(_joystick_default_center) <= j_rad * 1.45:
+					_mouse_joystick_active = true
+					_joystick_origin = _joystick_default_center
+					_update_joystick_from_pos(mb.position)
+					get_viewport().set_input_as_handled()
 		return
 	if event is InputEventScreenTouch:
 		var touch := event as InputEventScreenTouch
@@ -1609,8 +1643,8 @@ func _update_joystick_from_pos(pos: Vector2) -> void:
 
 
 func _input(event: InputEvent) -> void:
-	if GameState.is_gameplay_input_blocked() or _hud_mode == "title":
-		if _joystick_touch_id != -1 or _mouse_joystick_active or _look_touch_id != -1:
+	if GameState.is_gameplay_input_blocked() or _hud_mode == "title" or _minigame_hidden:
+		if _joystick_touch_id != -1 or _mouse_joystick_active or _mouse_look_active or _look_touch_id != -1:
 			_cancel_active_touches()
 		return
 	if _mouse_joystick_active:
@@ -1626,7 +1660,34 @@ func _input(event: InputEvent) -> void:
 		elif event is InputEventMouseMotion:
 			var mm := event as InputEventMouseMotion
 			if mm.device != InputEvent.DEVICE_ID_EMULATION:
-				_update_joystick_from_pos(mm.position)
+				if (mm.button_mask & MOUSE_BUTTON_MASK_LEFT) == 0:
+					_mouse_joystick_active = false
+					_joystick_origin = _joystick_default_center
+					_joystick_knob = _joystick_default_center
+					_set_move_vec(Vector2.ZERO)
+					_joystick_overlay.queue_redraw()
+				else:
+					_update_joystick_from_pos(mm.position)
+				return
+	if _mouse_look_active:
+		if event is InputEventMouseButton:
+			var mb := event as InputEventMouseButton
+			if mb.button_index == MOUSE_BUTTON_LEFT and not mb.pressed:
+				_mouse_look_active = false
+				_update_joystick_visibility()
+				get_viewport().set_input_as_handled()
+				return
+		elif event is InputEventMouseMotion:
+			var mm := event as InputEventMouseMotion
+			if mm.device != InputEvent.DEVICE_ID_EMULATION:
+				if (mm.button_mask & MOUSE_BUTTON_MASK_LEFT) == 0:
+					_mouse_look_active = false
+					_update_joystick_visibility()
+				else:
+					_mouse_look_pos = mm.position
+					look_dragged.emit(mm.relative * GameState.touch_sensitivity)
+					_joystick_overlay.queue_redraw()
+					get_viewport().set_input_as_handled()
 				return
 	if event is InputEventScreenTouch:
 		var touch := event as InputEventScreenTouch
@@ -1657,13 +1718,33 @@ func _set_move_vec(vec: Vector2) -> void:
 
 
 func _draw_virtual_joystick() -> void:
-	if not _touch_controls_enabled or _hud_mode == "title" or _hud_mode == "sit_chill" or _hud_mode == "chauffeur" or _tablet_open or _camera_mode_open or is_modal_open():
-		return
-	var j_rad := _active_joystick_radius()
-	var active := (_joystick_touch_id != -1) or _mouse_joystick_active
-	var ring_fill := Color(0.04, 0.12, 0.22, 0.40 if active else 0.22)
-	var ring_border := Color(0.32, 0.86, 0.98, 0.86 if active else 0.52)
-	var knob_fill := Color(0.36, 0.88, 0.98, 0.88 if active else 0.56)
-	_joystick_overlay.draw_circle(_joystick_origin, j_rad, ring_fill)
-	_joystick_overlay.draw_arc(_joystick_origin, j_rad, 0.0, TAU, 36, ring_border, 2.2, true)
-	_joystick_overlay.draw_circle(_joystick_knob, j_rad * 0.36, knob_fill)
+	var no_joy_mode := (_hud_mode == "title" or _hud_mode == "sit_chill" or _hud_mode == "chauffeur")
+	var show_joy := _touch_controls_enabled and not no_joy_mode and not _tablet_open and not _camera_mode_open and not is_modal_open() and not _minigame_hidden
+	if show_joy:
+		var j_rad := _active_joystick_radius()
+		var active := (_joystick_touch_id != -1) or _mouse_joystick_active
+		var sprinting := active and _current_move.length() > 0.90
+		var ring_fill := Color(0.03, 0.11, 0.21, 0.44 if active else 0.26)
+		var ring_border := Color(1.0, 0.86, 0.34, 0.92) if sprinting else Color(0.32, 0.86, 0.98, 0.90 if active else 0.58)
+		var knob_fill := Color(1.0, 0.88, 0.38, 0.92) if sprinting else Color(0.36, 0.88, 0.98, 0.90 if active else 0.62)
+		_joystick_overlay.draw_circle(_joystick_origin, j_rad, ring_fill)
+		_joystick_overlay.draw_arc(_joystick_origin, j_rad, 0.0, TAU, 40, ring_border, 2.4 if active else 2.0, true)
+		_joystick_overlay.draw_arc(_joystick_origin, j_rad * 0.90, 0.0, TAU, 32, Color(ring_border.r, ring_border.g, ring_border.b, 0.22), 1.0, true)
+		# Crisp iPhone directional cardinal ticks inside joystick rim
+		var tick_col := Color(0.75, 0.94, 1.0, 0.52 if active else 0.32)
+		for dir in [Vector2(0, -1), Vector2(0, 1), Vector2(-1, 0), Vector2(1, 0)]:
+			var p0: Vector2 = _joystick_origin + dir * (j_rad - 11.0)
+			var p1: Vector2 = _joystick_origin + dir * (j_rad - 4.0)
+			_joystick_overlay.draw_line(p0, p1, tick_col, 2.0, true)
+		# Thumbstick knob + glossy specular center
+		var knob_r := j_rad * 0.36
+		_joystick_overlay.draw_circle(_joystick_knob, knob_r + 3.0, Color(knob_fill.r, knob_fill.g, knob_fill.b, 0.20 if active else 0.10))
+		_joystick_overlay.draw_circle(_joystick_knob, knob_r, knob_fill)
+		_joystick_overlay.draw_arc(_joystick_knob, knob_r, 0.0, TAU, 24, Color(0.95, 0.99, 1.0, 0.82), 1.4, true)
+		_joystick_overlay.draw_circle(_joystick_knob + Vector2(-knob_r * 0.22, -knob_r * 0.24), knob_r * 0.28, Color(1.0, 1.0, 1.0, 0.32))
+
+	# Subtle iPhone finger-drag indicator ring when rotating camera with LMB in --iphone-test mode
+	if _mouse_look_active and GameState.iphone_test_mode:
+		_joystick_overlay.draw_circle(_mouse_look_pos, 22.0, Color(0.28, 0.86, 1.0, 0.14))
+		_joystick_overlay.draw_arc(_mouse_look_pos, 22.0, 0.0, TAU, 28, Color(0.42, 0.92, 1.0, 0.72), 1.8, true)
+		_joystick_overlay.draw_circle(_mouse_look_pos, 5.0, Color(0.92, 0.98, 1.0, 0.82))

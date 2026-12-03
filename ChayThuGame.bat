@@ -16,5 +16,5 @@ if not exist "%GODOT_EXE%" (
     exit /b 1
 )
 
-start "" "%GODOT_EXE%" --path "%PROJECT_DIR%" --windowed --resolution 1280x720
+start "" "%GODOT_EXE%" --path "%PROJECT_DIR%" --windowed --resolution 1280x720 -- --iphone-test --perf-panel %*
 endlocal
