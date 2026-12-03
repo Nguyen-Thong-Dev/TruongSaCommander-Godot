@@ -24,6 +24,109 @@ const JOG_TRACK_POINTS: Array[Vector2] = [
 	Vector2(-186.0, -347.0),
 ]
 
+# V4.0 Wave 5: Shared obstacle registries (1:1 synced with IslandTraffic, IslandStreetLife & InteriorManager)
+const KAMAZ_ROUTE_2D: Array[Vector2] = [
+	Vector2( 17.5, -106.0), Vector2( 17.5,  -38.0), Vector2( 14.0,  -26.0),
+	Vector2( 10.5,  -38.0), Vector2( 10.5, -108.0), Vector2( 28.0, -118.0),
+	Vector2( 55.5, -120.0), Vector2( 56.5, -148.0), Vector2( 82.0, -153.0),
+	Vector2(122.0, -153.0), Vector2(136.0, -162.0), Vector2(143.0, -178.0),
+	Vector2(143.0, -192.0), Vector2(143.0, -210.0), Vector2(138.0, -229.0),
+	Vector2( 90.0, -230.0), Vector2( 44.0, -230.0), Vector2( 28.0, -220.0),
+	Vector2( 24.0, -196.0), Vector2(-18.0, -196.0), Vector2(-78.0, -196.0),
+	Vector2(-142.0, -196.0), Vector2(-142.0, -168.0), Vector2(-142.0, -146.0),
+	Vector2(-92.0, -146.0), Vector2(-64.0, -124.0), Vector2(-24.0, -116.0),
+	Vector2( 12.0, -112.0),
+]
+
+const AVENUE_STREET_FURNITURE_2D: Array[Vector2] = [
+	# Main E-W Spine streetlamps
+	Vector2(-170.0, -200.4), Vector2(-148.0, -200.4), Vector2(-120.0, -200.4), Vector2(-94.0, -200.4), Vector2(-68.0, -200.4),
+	Vector2(-160.0, -191.6), Vector2(-132.0, -191.6), Vector2(-108.0, -191.6), Vector2(-80.0, -191.6),
+	# East Bypass streetlamps
+	Vector2( 79.0, -179.9), Vector2(114.0, -179.9), Vector2( 96.0, -171.1), Vector2(130.0, -171.1),
+	# Town N-S Avenue streetlamps
+	Vector2(-146.7, -220.0), Vector2(-146.7, -178.0), Vector2(-146.7, -158.0),
+	Vector2(-137.3, -210.0), Vector2(-137.3, -184.0), Vector2(-137.3, -156.0),
+	# Coastal Promenade streetlamps
+	Vector2(-222.0, -142.8), Vector2(-196.0, -142.8), Vector2(-168.0, -142.8),
+	Vector2(-136.0, -142.8), Vector2(-110.0, -142.8), Vector2( -96.0, -142.8),
+	# Central Parade Plaza perimeter streetlamps
+	Vector2(-46.0, -230.5), Vector2(-24.0, -230.5), Vector2(14.5, -230.5), Vector2(33.5, -230.5), Vector2(46.0, -233.6),
+	Vector2(-46.0, -109.5), Vector2(-22.0, -109.5), Vector2(34.0, -109.5), Vector2(52.0, -109.5),
+	Vector2(-55.5, -210.0), Vector2(-55.5, -184.0), Vector2(-55.5, -154.0), Vector2(-55.5, -132.0),
+	Vector2( 55.5, -212.0), Vector2( 55.5, -184.0), Vector2( 55.5, -158.0), Vector2( 60.2, -136.0),
+	# Perimeter Jogging Track streetlamps
+	Vector2(-150.0, -358.8), Vector2(-90.0, -358.8), Vector2(-30.0, -358.8),
+	Vector2(  30.0, -358.8), Vector2( 90.0, -358.8), Vector2(150.0, -358.8),
+	Vector2(-188.8, -330.0), Vector2(-188.8, -290.0), Vector2(-188.8, -260.0),
+	Vector2( 188.8, -330.0), Vector2( 188.8, -290.0), Vector2( 188.8, -260.0),
+	Vector2(-152.0, -252.4), Vector2( -62.0, -252.4), Vector2( 11.0, -252.4),
+	Vector2(  88.0, -252.4), Vector2( 166.0, -252.4),
+	# Utility Power Poles (3 residential runs)
+	Vector2(-174.0, -201.0), Vector2(-152.0, -201.0), Vector2(-132.0, -201.0),
+	Vector2(-112.0, -201.0), Vector2( -92.0, -201.0), Vector2( -72.0, -201.0),
+	Vector2(-147.2, -226.0), Vector2(-147.2, -206.0), Vector2(-147.2, -186.0),
+	Vector2(-147.2, -166.0), Vector2(-147.2, -149.5),
+	Vector2(-233.2, -234.0), Vector2(-233.2, -214.0), Vector2(-233.2, -194.0),
+	Vector2(-233.2, -174.0), Vector2(-233.2, -154.0),
+	# Propaganda Bulletin Boards
+	Vector2(-55.5, -190.0), Vector2(24.0, -110.5), Vector2(-178.0, -190.0), Vector2(-42.0, -45.5),
+	# Coastal Promenade benches, trash bins & Jog Track distance marker post
+	Vector2(-215.0, -142.6), Vector2(-198.0, -142.6), Vector2(-172.0, -142.6),
+	Vector2(-155.0, -142.6), Vector2(-126.0, -142.6), Vector2(-104.0, -142.6),
+	Vector2(-195.5, -142.8), Vector2(-123.5, -142.8), Vector2(-14.0, -246.4),
+]
+
+const AVENUE_DOORWAYS_2D: Array[Vector2] = [
+	Vector2(115.85, -125.20), Vector2(113.20, -125.20),
+	Vector2(  14.0, -209.0),  Vector2(  14.0, -206.6),
+	Vector2(   0.0, -207.2),  Vector2(   0.0, -204.5),
+	Vector2( -64.0, -219.5),  Vector2( -64.0, -217.0),
+	Vector2( 196.0, -219.2),  Vector2( 196.0, -216.6),
+	Vector2(-174.0, -252.8),  Vector2(-174.0, -250.4),
+	Vector2( -34.2, -172.0),  Vector2( -31.8, -172.0),
+	Vector2(-104.0, -213.0),  Vector2(-104.0, -210.4),
+	Vector2(-124.0, -213.0),  Vector2(-124.0, -210.4),
+	Vector2(-168.0, -213.0),  Vector2(-168.0, -210.4),
+	Vector2(-104.0, -177.0),  Vector2(-104.0, -179.6),
+	Vector2(-168.0, -177.0),  Vector2(-168.0, -179.6),
+	Vector2(-195.8, -196.0),  Vector2(-193.2, -196.0),
+	Vector2(-132.0, -168.0),  Vector2(-134.8, -168.0),
+	Vector2(-142.0, -232.6),  Vector2(-142.0, -230.0),
+	Vector2(-209.0, -218.0),  Vector2(-206.4, -218.0),
+	Vector2(-210.8, -172.0),  Vector2(-208.2, -172.0),
+	Vector2(-174.0, -122.85), Vector2(-174.0, -120.2),
+	Vector2( -84.0, -264.0),  Vector2( -84.0, -261.8),
+	Vector2(-146.0, -264.0),  Vector2(-146.0, -261.8),
+	# Non-interior landmark entrances & military gates
+	Vector2(  86.0, -187.0),  Vector2( 105.0, -192.0),
+	Vector2( 149.4, -192.0),  Vector2(  24.0, -254.0), Vector2(122.0, -254.0),
+]
+
+const CONTACT_SHADOW_BENCHES: Array[Array] = [
+	[Vector3(-50.0, 2.52, -150.0),  PI * 0.5],
+	[Vector3(-50.0, 2.52, -138.0),  PI * 0.5],
+	[Vector3(-50.0, 2.52, -126.0),  PI * 0.5],
+	[Vector3( 48.0, 2.52, -182.0), -PI * 0.5],
+	[Vector3( 48.0, 2.52, -168.0), -PI * 0.5],
+	[Vector3( 48.0, 2.52, -154.0), -PI * 0.5],
+	[Vector3(-28.0, 2.52, -124.0),  PI],
+	[Vector3(-14.0, 2.52, -124.0),  PI],
+	[Vector3( 14.0, 2.52, -124.0),  PI],
+	[Vector3(-26.0, 2.52, -188.0),  0.0],
+	[Vector3( 26.0, 2.52, -188.0),  0.0],
+	[Vector3( 97.5, 2.495, -184.0), PI * 0.5],
+	[Vector3( 97.5, 2.495, -194.5), PI * 0.5],
+	[Vector3(-152.5, 2.52, -234.0),  PI * 0.5],
+	[Vector3(-131.5, 2.52, -234.0), -PI * 0.5],
+	[Vector3(-215.0, 2.40, -142.6), 0.0],
+	[Vector3(-198.0, 2.40, -142.6), 0.0],
+	[Vector3(-172.0, 2.40, -142.6), 0.0],
+	[Vector3(-155.0, 2.40, -142.6), 0.0],
+	[Vector3(-126.0, 2.40, -142.6), 0.0],
+	[Vector3(-104.0, 2.40, -142.6), 0.0],
+]
+
 var _wind_materials: Array[ShaderMaterial] = []
 var _bang_vuong_flower_mat: ShaderMaterial = null
 var _bang_vuong_flowers_holder: Node3D = null
@@ -32,6 +135,34 @@ var _rng := RandomNumberGenerator.new()
 var _trunk_colliders_body: StaticBody3D = null
 var _trunk_shapes_cache: Dictionary = {}
 var _tree_roots_2d: Array[Vector2] = []
+
+# Shared species transform accumulators (+0 DC when appending ~80-90 roadside avenue trees!)
+var _bv_trunk_xf: Array[Transform3D] = []
+var _bv_canopy_xf: Array[Transform3D] = []
+var _bv_canopy_col := PackedColorArray()
+var _bv_fruit_xf: Array[Transform3D] = []
+var _bv_flower_xf: Array[Transform3D] = []
+var _bv_flower_col := PackedColorArray()
+
+var _pb_trunk_xf: Array[Transform3D] = []
+var _pb_crown_xf: Array[Transform3D] = []
+var _pb_crown_col := PackedColorArray()
+
+var _pl_trunk_xf: Array[Transform3D] = []
+var _pl_crown_xf: Array[Transform3D] = []
+var _pl_crown_col := PackedColorArray()
+
+var _coc_trunk_xf: Array[Transform3D] = []
+var _coc_crown_xf: Array[Transform3D] = []
+var _coc_nut_xf: Array[Transform3D] = []
+var _coc_crown_col := PackedColorArray()
+
+# Ground contact shadow records & Wave 5 diagnostics
+var _contact_shadow_xf: Array[Transform3D] = []
+var _contact_shadow_col := PackedColorArray()
+var _avenue_trees_added: Array[Dictionary] = []
+var _roadside_flower_bed_count: int = 0
+var _roadside_blossom_count: int = 0
 
 
 func _ready() -> void:
@@ -46,16 +177,38 @@ func _ready() -> void:
 	_build_phong_ba()
 	_build_phi_lao()
 	_build_coconut_palms()
+	_append_roadside_avenue_trees()
+	_finalize_tree_multimeshes()
 	_build_grass_tufts()
+	_build_roadside_flower_beds()
+	_build_ground_contact_shadows()
 	_build_rau_muong_bien()
 	_build_coastal_rocks_and_pebbles()
 	_build_breakwater_wave_splashes()
 	_sync_shader_uniforms()
 
 
-func _add_trunk_collider(wx: float, wz: float, radius: float, height: float) -> void:
+func get_wave5_avenue_stats() -> Dictionary:
+	var by_species := {"bang_vuong": 0, "coconut": 0, "phong_ba": 0, "phi_lao": 0}
+	for rec in _avenue_trees_added:
+		var sp: String = str(rec.get("species", ""))
+		if by_species.has(sp):
+			by_species[sp] = int(by_species[sp]) + 1
+	return {
+		"avenue_trees_total": _avenue_trees_added.size(),
+		"avenue_trees_by_species": by_species,
+		"avenue_trees": _avenue_trees_added.duplicate(true),
+		"total_trees_all": _tree_roots_2d.size(),
+		"roadside_flower_beds": _roadside_flower_bed_count,
+		"roadside_blossoms": _roadside_blossom_count,
+		"ground_contact_shadows": _contact_shadow_xf.size(),
+	}
+
+
+func _add_trunk_collider(wx: float, wz: float, radius: float, height: float, wy: float = -999.0) -> void:
 	if _trunk_colliders_body == null:
 		return
+	var root_y := OceanPhysics.ISLAND_GROUND_Y if wy < -900.0 else wy
 	var key := "%.2f_%.2f" % [radius, height]
 	var shape: CylinderShape3D = _trunk_shapes_cache.get(key, null)
 	if shape == null:
@@ -65,9 +218,15 @@ func _add_trunk_collider(wx: float, wz: float, radius: float, height: float) -> 
 		_trunk_shapes_cache[key] = shape
 	var col := CollisionShape3D.new()
 	col.shape = shape
-	col.position = Vector3(wx, OceanPhysics.ISLAND_GROUND_Y + height * 0.5, wz)
+	col.position = Vector3(wx, root_y + height * 0.5, wz)
 	_trunk_colliders_body.add_child(col)
 	_tree_roots_2d.append(Vector2(wx, wz))
+
+
+func _append_contact_shadow(wx: float, wy: float, wz: float, rx: float, rz: float, yaw: float = 0.0, alpha_scale: float = 1.0) -> void:
+	var b := Basis(Vector3.UP, yaw).scaled(Vector3(rx, 1.0, rz))
+	_contact_shadow_xf.append(Transform3D(b, Vector3(wx, wy + 0.025, wz)))
+	_contact_shadow_col.append(Color(1.0, 1.0, 1.0, clampf(alpha_scale, 0.25, 1.0)))
 
 
 func _process(_delta: float) -> void:
@@ -931,7 +1090,220 @@ func _is_clear_for_grass(wx: float, wz: float) -> bool:
 
 
 # ==============================================================================
-# 1. CAY BANG VUONG (20 ICONIC TREES — 24-CARD UMBRELLA CROWNS + NIGHT BLOSSOMS)
+# V4.0 WAVE 5: FLIGHT-SAFE ROADSIDE AVENUE & FLOWER-BED CLEARANCE GUARDS
+# ==============================================================================
+
+static func is_in_casa212_corridor(wx: float, wz: float) -> bool:
+	# STRICT FLIGHT SAFETY RULE: ZERO tall trees inside CASA-212 Runway 09/27 approach corridor!
+	return absf(wz - (-326.0)) < 24.0 and (wx < -165.0 or wx > 165.0)
+
+
+static func _is_in_worker1_welcome_zone(wx: float, wz: float) -> bool:
+	# Keep West Port Causeway & Monumental Welcome Arch (-24, -106) 100% unobstructed for Worker 1
+	return wx >= -34.0 and wx <= -14.0 and wz >= -114.0 and wz <= -44.0
+
+
+static func _is_in_house_driveway(wx: float, wz: float) -> bool:
+	# Civilian House 1..5 front driveways linking doors to Main E-W Spine curb openings
+	if wx >= -170.8 and wx <= -165.2 and wz >= -213.5 and wz <= -176.5:
+		return true
+	if wx >= -126.8 and wx <= -121.2 and wz >= -213.5 and wz <= -199.0:
+		return true
+	if wx >= -106.8 and wx <= -101.2 and wz >= -213.5 and wz <= -176.5:
+		return true
+	return false
+
+
+static func _dist_to_kamaz_sq(p2: Vector2) -> float:
+	var best := INF
+	var n := KAMAZ_ROUTE_2D.size()
+	for i in range(n):
+		best = minf(best, _dist_to_segment_sq(p2, KAMAZ_ROUTE_2D[i], KAMAZ_ROUTE_2D[(i + 1) % n]))
+	return best
+
+
+func _is_clear_for_avenue_tree(wx: float, wz: float, min_tree_sep: float = 5.0, allow_promenade_south_strip: bool = false) -> bool:
+	if is_in_casa212_corridor(wx, wz):
+		return false
+	if _is_in_worker1_welcome_zone(wx, wz):
+		return false
+	if OceanPhysics.get_normalized_island_t(wx, wz) > 0.888:
+		return false
+	if OceanPhysics.sample_truong_sa_terrain_y(wx, wz) < 2.30:
+		return false
+	if OceanPhysics.is_inside_chief_house_reserve(wx, wz, 5.5):
+		return false
+	if _is_in_house_driveway(wx, wz):
+		return false
+
+	# Keep CommanderJeep parking pad (108, -135) strictly clear
+	var dx_jp := wx - 108.0
+	var dz_jp := wz + 135.0
+	if dx_jp * dx_jp + dz_jp * dz_jp < 6.5 * 6.5:
+		return false
+
+	# Keep all paved roads, plazas, buildings, Jog Track & military bases clear
+	if allow_promenade_south_strip and wx >= -245.0 and wx <= -146.0 and wz >= -142.0 and wz <= -139.6:
+		# Strip between Coastal Promenade South edge (-143.5) and Fishing Quay North edge (-138.0)
+		# Only exclude the Fishing Lock concrete ramp x in [-193.5, -178.5]
+		if wx >= -193.5 and wx <= -178.5:
+			return false
+	else:
+		if not _is_clear_for_grass(wx, wz):
+			return false
+
+	var p2 := Vector2(wx, wz)
+	# Strictly >= 5.0m from all building doorways & returns
+	for dw in AVENUE_DOORWAYS_2D:
+		if p2.distance_squared_to(dw) < 5.0 * 5.0:
+			return false
+	# Strictly >= 5.0m from all streetlamps, utility poles, propaganda boards, benches & markers
+	for sf in AVENUE_STREET_FURNITURE_2D:
+		if p2.distance_squared_to(sf) < 5.0 * 5.0:
+			return false
+	# Strictly >= 4.5m from Kamaz 6x6 autonomous truck route
+	if _dist_to_kamaz_sq(p2) < 4.5 * 4.5:
+		return false
+	# Strictly >= min_tree_sep from all existing & previously added trees
+	var sep2 := min_tree_sep * min_tree_sep
+	for tr in _tree_roots_2d:
+		if p2.distance_squared_to(tr) < sep2:
+			return false
+	return true
+
+
+func _is_clear_for_flower_bed(wx: float, wz: float, yaw: float) -> bool:
+	if is_in_casa212_corridor(wx, wz):
+		return false
+	if _is_in_worker1_welcome_zone(wx, wz):
+		return false
+	if OceanPhysics.is_inside_chief_house_reserve(wx, wz, 3.0):
+		return false
+	var dx_jp := wx - 108.0
+	var dz_jp := wz + 135.0
+	if dx_jp * dx_jp + dz_jp * dz_jp < 5.2 * 5.2:
+		return false
+
+	# Check center AND both strip tips (+-0.95m along local +X) so hedges never poke onto roads or driveways!
+	var axis := Vector2(cos(yaw), -sin(yaw))
+	for s: float in [-0.95, 0.0, 0.95]:
+		var sx := wx + axis.x * s
+		var sz := wz + axis.y * s
+		if _is_in_worker1_welcome_zone(sx, sz) or _is_in_house_driveway(sx, sz):
+			return false
+		if not _is_clear_for_grass(sx, sz):
+			return false
+		if OceanPhysics.sample_truong_sa_terrain_y(sx, sz) < 2.34:
+			return false
+
+	var p2 := Vector2(wx, wz)
+	for dw in AVENUE_DOORWAYS_2D:
+		if p2.distance_squared_to(dw) < 4.5 * 4.5:
+			return false
+	for sf in AVENUE_STREET_FURNITURE_2D:
+		if p2.distance_squared_to(sf) < 2.2 * 2.2:
+			return false
+	if _dist_to_kamaz_sq(p2) < 4.0 * 4.0:
+		return false
+	for tr in _tree_roots_2d:
+		if p2.distance_squared_to(tr) < 1.55 * 1.55:
+			return false
+	return true
+
+
+# ==============================================================================
+# SHARED TREE INSTANCE APPENDERS (+0 DRAW CALLS FOR ALL ROADSIDE AVENUE TREES!)
+# ==============================================================================
+
+func _append_bang_vuong_tree(wx: float, wz: float, wy: float, sc: float, yaw: float) -> void:
+	var tilt_x := _rng.randf_range(-0.04, 0.04)
+	var tilt_z := _rng.randf_range(-0.04, 0.04)
+	var tree_basis := Basis.from_euler(Vector3(tilt_x, yaw, tilt_z)).scaled(Vector3(sc, sc, sc))
+	var root_pos := Vector3(wx, wy, wz)
+
+	_bv_trunk_xf.append(Transform3D(tree_basis, root_pos))
+	_bv_canopy_xf.append(Transform3D(tree_basis, root_pos))
+	_bv_canopy_col.append(Color(
+		_rng.randf_range(0.91, 1.08),
+		_rng.randf_range(0.94, 1.07),
+		_rng.randf_range(0.88, 1.04)
+	))
+	_add_trunk_collider(wx, wz, 0.44, 3.0, wy)
+	if wy >= 2.30:
+		_append_contact_shadow(wx, wy, wz, 2.05 * sc, 2.05 * sc, yaw, 1.0)
+
+	# 6 hanging square lantern fruits tucked cleanly under umbrella boughs
+	for fi in range(6):
+		var fa := (float(fi) / 6.0) * TAU + yaw + _rng.randf_range(-0.18, 0.18)
+		var fr := _rng.randf_range(1.25, 2.25) * sc
+		_bv_fruit_xf.append(Transform3D(
+			Basis.from_euler(Vector3(0.0, fa, 0.0)).scaled(Vector3.ONE * sc),
+			Vector3(wx + cos(fa) * fr, wy + 2.75 * sc, wz + sin(fa) * fr)
+		))
+
+	# 14 nocturnal Hoa Bang Vuong glowing star-burst blossoms crowning the outer canopy rim
+	for bi in range(14):
+		var ba := (float(bi) / 14.0) * TAU + _rng.randf_range(-0.18, 0.18)
+		var br := _rng.randf_range(1.85, 3.20) * sc
+		var by := _rng.randf_range(3.55, 5.05) * sc
+		var fsc := _rng.randf_range(0.86, 1.28) * sc
+		_bv_flower_xf.append(Transform3D(
+			Basis.from_euler(Vector3(_rng.randf_range(-0.25, 0.25), ba, _rng.randf_range(-0.25, 0.25))).scaled(Vector3.ONE * fsc),
+			Vector3(wx + cos(ba) * br, wy + by, wz + sin(ba) * br)
+		))
+		_bv_flower_col.append(Color(1.0, _rng.randf_range(0.88, 1.0), _rng.randf_range(0.93, 1.0)))
+
+
+func _append_phong_ba_tree(wx: float, wz: float, wy: float, sc: float, yaw: float) -> void:
+	var b := Basis(Vector3.UP, yaw).scaled(Vector3(sc * _rng.randf_range(0.92, 1.10), sc, sc * _rng.randf_range(0.92, 1.10)))
+	var root_pos := Vector3(wx, wy, wz)
+	_pb_trunk_xf.append(Transform3D(b, root_pos))
+	_pb_crown_xf.append(Transform3D(b, root_pos))
+	_add_trunk_collider(wx, wz, 0.30 * clampf(sc, 0.65, 1.15), 2.5, wy)
+	if wy >= 2.30:
+		_append_contact_shadow(wx, wy, wz, 1.55 * sc, 1.55 * sc, yaw, 0.86)
+	_pb_crown_col.append(Color(
+		_rng.randf_range(0.90, 1.08),
+		_rng.randf_range(0.94, 1.07),
+		_rng.randf_range(0.92, 1.08)
+	))
+
+
+func _append_phi_lao_tree(wx: float, wz: float, wy: float, sc: float, yaw: float) -> void:
+	var b := Basis.from_euler(Vector3(_rng.randf_range(-0.05, 0.05), yaw, _rng.randf_range(-0.05, 0.05))).scaled(Vector3.ONE * sc)
+	var root_pos := Vector3(wx, wy, wz)
+	_pl_trunk_xf.append(Transform3D(b, root_pos))
+	_pl_crown_xf.append(Transform3D(b, root_pos))
+	_add_trunk_collider(wx, wz, 0.26, 3.0, wy)
+	if wy >= 2.30:
+		_append_contact_shadow(wx, wy, wz, 1.65 * sc, 1.65 * sc, yaw, 0.88)
+	_pl_crown_col.append(Color(
+		_rng.randf_range(0.86, 1.06),
+		_rng.randf_range(0.92, 1.08),
+		_rng.randf_range(0.88, 1.06)
+	))
+
+
+func _append_coconut_tree(wx: float, wz: float, wy: float, sc: float, yaw: float) -> void:
+	var b := Basis.from_euler(Vector3(0.0, yaw, 0.0)).scaled(Vector3.ONE * sc)
+	_coc_trunk_xf.append(Transform3D(b, Vector3(wx, wy, wz)))
+	_add_trunk_collider(wx, wz, 0.32, 3.0, wy)
+	if wy >= 2.30:
+		_append_contact_shadow(wx, wy, wz, 1.60 * sc, 1.60 * sc, yaw, 0.84)
+	# Curved trunk tip at local (1.22, 7.55, 0.0) rotated by yaw
+	var tip := Vector3(1.22, 7.52, 0.0).rotated(Vector3.UP, yaw) * sc
+	var tip_pos := Vector3(wx + tip.x, wy + tip.y, wz + tip.z)
+	_coc_crown_xf.append(Transform3D(b, tip_pos))
+	_coc_nut_xf.append(Transform3D(b, tip_pos))
+	_coc_crown_col.append(Color(
+		_rng.randf_range(0.92, 1.08),
+		_rng.randf_range(0.94, 1.08),
+		_rng.randf_range(0.88, 1.05)
+	))
+
+
+# ==============================================================================
+# 1. CAY BANG VUONG (20 ICONIC TREES + ROADSIDE AVENUE TREES — 24-CARD CROWNS)
 # ==============================================================================
 
 func _build_bang_vuong() -> void:
@@ -942,108 +1314,21 @@ func _build_bang_vuong() -> void:
 		Vector2(138.0, -208.0), Vector2(-84.0, -162.0), Vector2(-84.0, -208.0),
 		Vector2(-114.0, -206.0), Vector2(-156.0, -206.0), Vector2(-156.0, -184.0),
 		Vector2(-190.0, -212.0), Vector2(-190.0, -176.0), Vector2(-236.0, -196.0),
-		Vector2(-32.0, -104.0), Vector2(46.0, -106.0),
+		Vector2(-42.0, -104.5), Vector2(46.0, -106.0),
 	]
-
-	var trunk_mesh := build_bang_vuong_trunk_mesh()
-	var canopy_mesh := build_bang_vuong_canopy_mesh(1.0, 3.95)
-	canopy_mesh.surface_set_material(0, _make_wind_mat(
-		Color(1.0, 1.0, 1.0),
-		Color(0.36, 0.62, 0.26),
-		0.10, 1.35, 0.74, 0.18,
-		"bang_vuong_leaf.png", 0.44
-	))
-
-	var fruit_mesh := build_bang_vuong_fruit_mesh(1.0)
-	fruit_mesh.surface_set_material(0, _make_wind_mat(
-		Color(0.42, 0.58, 0.24),
-		Color(0.50, 0.64, 0.28),
-		0.12, 1.65, 0.74, 0.16
-	))
-
-	# Iconic crossed star-burst nocturnal Hoa Bang Vuong blossom cards (18:30 - 05:30!)
-	var flower_mesh := build_bang_vuong_flower_mesh(0.34)
-	_bang_vuong_flower_mat = _make_wind_mat(
-		Color(1.0, 1.0, 1.0),
-		Color(1.0, 0.80, 0.92),
-		0.13, 1.85, 0.42, 0.28,
-		"bang_vuong_flower.png", 0.34, false,
-		0.28, 1.35, Color(1.0, 0.80, 0.94)
-	)
-	flower_mesh.surface_set_material(0, _bang_vuong_flower_mat)
-
-	var trunk_xf: Array[Transform3D] = []
-	var canopy_xf: Array[Transform3D] = []
-	var canopy_col := PackedColorArray()
-	var fruit_xf: Array[Transform3D] = []
-	var flower_xf: Array[Transform3D] = []
-	var flower_col := PackedColorArray()
 
 	var gy := OceanPhysics.ISLAND_GROUND_Y
 	for sp in tree_spots:
 		var sc := _rng.randf_range(0.92, 1.24)
 		var yaw := _rng.randf_range(0.0, TAU)
-		var tilt_x := _rng.randf_range(-0.04, 0.04)
-		var tilt_z := _rng.randf_range(-0.04, 0.04)
-		var tree_basis := Basis.from_euler(Vector3(tilt_x, yaw, tilt_z)).scaled(Vector3(sc, sc, sc))
-		var root_pos := Vector3(sp.x, gy, sp.y)
-
-		trunk_xf.append(Transform3D(tree_basis, root_pos))
-		canopy_xf.append(Transform3D(tree_basis, root_pos))
-		canopy_col.append(Color(
-			_rng.randf_range(0.91, 1.08),
-			_rng.randf_range(0.94, 1.07),
-			_rng.randf_range(0.88, 1.04)
-		))
-		_add_trunk_collider(sp.x, sp.y, 0.44, 3.0)
-
-		# 6 hanging square lantern fruits tucked cleanly under umbrella boughs
-		for fi in range(6):
-			var fa := (float(fi) / 6.0) * TAU + yaw + _rng.randf_range(-0.18, 0.18)
-			var fr := _rng.randf_range(1.25, 2.25) * sc
-			fruit_xf.append(Transform3D(
-				Basis.from_euler(Vector3(0.0, fa, 0.0)).scaled(Vector3.ONE * sc),
-				Vector3(sp.x + cos(fa) * fr, gy + 2.75 * sc, sp.y + sin(fa) * fr)
-			))
-
-		# 14 nocturnal Hoa Bang Vuong glowing star-burst blossoms crowning the outer canopy rim
-		for bi in range(14):
-			var ba := (float(bi) / 14.0) * TAU + _rng.randf_range(-0.18, 0.18)
-			var br := _rng.randf_range(1.85, 3.20) * sc
-			var by := _rng.randf_range(3.55, 5.05) * sc
-			var fsc := _rng.randf_range(0.86, 1.28) * sc
-			flower_xf.append(Transform3D(
-				Basis.from_euler(Vector3(_rng.randf_range(-0.25, 0.25), ba, _rng.randf_range(-0.25, 0.25))).scaled(Vector3.ONE * fsc),
-				Vector3(sp.x + cos(ba) * br, gy + by, sp.y + sin(ba) * br)
-			))
-			flower_col.append(Color(1.0, _rng.randf_range(0.88, 1.0), _rng.randf_range(0.93, 1.0)))
-
-	WorldBuilderUtils.create_multimesh(self, "BangVuongTrunks", trunk_mesh, trunk_xf, true, 560.0)
-	WorldBuilderUtils.create_multimesh(self, "BangVuongCanopies", canopy_mesh, canopy_xf, true, 620.0, canopy_col)
-	_create_chunked_mm("BangVuongFruitsChunks", fruit_mesh, fruit_xf, 160.0, 120.0)
-	_bang_vuong_flowers_holder = _create_chunked_mm("BangVuongFlowersChunks", flower_mesh, flower_xf, 160.0, 190.0, flower_col)
-	if _bang_vuong_flowers_holder != null:
-		_bang_vuong_flowers_holder.visible = false
+		_append_bang_vuong_tree(sp.x, sp.y, gy, sc, yaw)
 
 
 # ==============================================================================
-# 2. CAY PHONG BA (38+ WIND-SCULPTED COASTAL TREES WITH SILVERY-SEA-GREEN CARDS)
+# 2. CAY PHONG BA (38+ WIND-SCULPTED COASTAL TREES + ROADSIDE SHRUBS)
 # ==============================================================================
 
 func _build_phong_ba() -> void:
-	var trunk_mesh := build_phong_ba_trunk_mesh()
-	var crown_mesh := build_phong_ba_canopy_mesh()
-	crown_mesh.surface_set_material(0, _make_wind_mat(
-		Color(0.74, 0.88, 0.76), # Authentic silvery-sea-green Phong Ba coastal foliage tint
-		Color(0.54, 0.74, 0.58),
-		0.17, 1.85, 0.78, 0.18,
-		"bang_vuong_leaf.png", 0.45
-	))
-
-	var trunk_xf: Array[Transform3D] = []
-	var crown_xf: Array[Transform3D] = []
-	var crown_col := PackedColorArray()
-
 	var cx := OceanPhysics.ISLAND_CENTER.x
 	var cz := OceanPhysics.ISLAND_CENTER.y
 	var gy := OceanPhysics.ISLAND_GROUND_Y
@@ -1056,25 +1341,15 @@ func _build_phong_ba() -> void:
 		var wz := cz + sin(ang) * r
 		if not _is_clear_for_tree(wx, wz):
 			continue
+		if is_in_casa212_corridor(wx, wz):
+			continue
 		if wz > -115.0 and wx > -45.0 and wx < 40.0:
 			continue
 
 		var sc := _rng.randf_range(0.84, 1.20)
 		# Local -X in Phong Ba mesh leans inland -> orient local +X outward along sea radial angle!
 		var yaw := -ang + _rng.randf_range(-0.22, 0.22)
-		var b := Basis(Vector3.UP, yaw).scaled(Vector3(sc * _rng.randf_range(0.92, 1.10), sc, sc * _rng.randf_range(0.92, 1.10)))
-		var root_pos := Vector3(wx, gy, wz)
-		trunk_xf.append(Transform3D(b, root_pos))
-		crown_xf.append(Transform3D(b, root_pos))
-		_add_trunk_collider(wx, wz, 0.30, 2.5)
-		crown_col.append(Color(
-			_rng.randf_range(0.90, 1.08),
-			_rng.randf_range(0.94, 1.07),
-			_rng.randf_range(0.92, 1.08)
-		))
-
-	WorldBuilderUtils.create_multimesh(self, "PhongBaTrunks", trunk_mesh, trunk_xf, false, 380.0)
-	WorldBuilderUtils.create_multimesh(self, "PhongBaCanopies", crown_mesh, crown_xf, false, 420.0, crown_col)
+		_append_phong_ba_tree(wx, wz, gy, sc, yaw)
 
 
 # ==============================================================================
@@ -1082,19 +1357,6 @@ func _build_phong_ba() -> void:
 # ==============================================================================
 
 func _build_phi_lao() -> void:
-	var trunk_mesh := build_phi_lao_trunk_mesh()
-	var crown_mesh := build_phi_lao_crown_mesh()
-	crown_mesh.surface_set_material(0, _make_wind_mat(
-		Color(0.90, 0.94, 0.90),
-		Color(0.30, 0.54, 0.32),
-		0.26, 2.15, 0.80, 0.18,
-		"phi_lao_branch.png", 0.38
-	))
-
-	var trunk_xf: Array[Transform3D] = []
-	var crown_xf: Array[Transform3D] = []
-	var crown_col := PackedColorArray()
-
 	var cx := OceanPhysics.ISLAND_CENTER.x
 	var cz := OceanPhysics.ISLAND_CENTER.y
 	var gy := OceanPhysics.ISLAND_GROUND_Y
@@ -1112,41 +1374,19 @@ func _build_phi_lao() -> void:
 		if not _is_clear_for_tree(wx, wz):
 			continue
 		# Avoid runway approach paths directly West/East of (-170..+170, -326)
-		if absf(wz - (-326.0)) < 24.0 and absf(wx) > 165.0:
+		if is_in_casa212_corridor(wx, wz):
 			continue
 
 		var sc := _rng.randf_range(0.84, 1.34)
 		var yaw := _rng.randf_range(0.0, TAU)
-		var b := Basis.from_euler(Vector3(_rng.randf_range(-0.05, 0.05), yaw, _rng.randf_range(-0.05, 0.05))).scaled(Vector3.ONE * sc)
-		var root_pos := Vector3(wx, gy, wz)
-		trunk_xf.append(Transform3D(b, root_pos))
-		crown_xf.append(Transform3D(b, root_pos))
-		_add_trunk_collider(wx, wz, 0.26, 3.0)
-		crown_col.append(Color(
-			_rng.randf_range(0.86, 1.06),
-			_rng.randf_range(0.92, 1.08),
-			_rng.randf_range(0.88, 1.06)
-		))
-
-	WorldBuilderUtils.create_multimesh(self, "PhiLaoTrunks", trunk_mesh, trunk_xf, true, 440.0)
-	WorldBuilderUtils.create_multimesh(self, "PhiLaoCrowns", crown_mesh, crown_xf, true, 500.0, crown_col)
+		_append_phi_lao_tree(wx, wz, gy, sc, yaw)
 
 
 # ==============================================================================
-# 4. CAY DUA BIEN (28+ CURVED RINGED COCONUT PALMS + 12 FROND CARDS + COCONUTS)
+# 4. CAY DUA BIEN (28+ CURVED RINGED COCONUT PALMS + ROADSIDE PALM AVENUES)
 # ==============================================================================
 
 func _build_coconut_palms() -> void:
-	var trunk_mesh := build_coconut_trunk_mesh()
-	var crown_mesh := build_palm_fronds_mesh(1.0)
-	crown_mesh.surface_set_material(0, _make_wind_mat(
-		Color(1.0, 1.0, 1.0),
-		Color(0.40, 0.62, 0.26),
-		0.22, 1.75, 0.76, 0.18,
-		"palm_frond.png", 0.42
-	))
-	var nut_mesh := build_coconut_cluster_mesh()
-
 	var spots: Array[Vector2] = [
 		Vector2(142.0, -162.0), Vector2(138.0, -142.0), Vector2(142.0, -220.0),
 		Vector2(102.0, -164.0), Vector2(74.0, -166.0), Vector2(76.0, -214.0),
@@ -1161,34 +1401,589 @@ func _build_coconut_palms() -> void:
 		Vector2(66.0, -234.0), Vector2(96.0, -234.0),
 	]
 
-	var trunk_xf: Array[Transform3D] = []
-	var crown_xf: Array[Transform3D] = []
-	var nut_xf: Array[Transform3D] = []
-	var crown_col := PackedColorArray()
 	var gy := OceanPhysics.ISLAND_GROUND_Y
-
 	for sp in spots:
 		if not _is_clear_for_tree(sp.x, sp.y):
 			continue
 		var sc := _rng.randf_range(0.88, 1.24)
 		var yaw := _rng.randf_range(0.0, TAU)
-		var b := Basis.from_euler(Vector3(0.0, yaw, 0.0)).scaled(Vector3.ONE * sc)
-		trunk_xf.append(Transform3D(b, Vector3(sp.x, gy, sp.y)))
-		_add_trunk_collider(sp.x, sp.y, 0.32, 3.0)
-		# Curved trunk tip at local (1.22, 7.55, 0.0) rotated by yaw
-		var tip := Vector3(1.22, 7.52, 0.0).rotated(Vector3.UP, yaw) * sc
-		var tip_pos := Vector3(sp.x + tip.x, gy + tip.y, sp.y + tip.z)
-		crown_xf.append(Transform3D(b, tip_pos))
-		nut_xf.append(Transform3D(b, tip_pos))
-		crown_col.append(Color(
-			_rng.randf_range(0.92, 1.08),
-			_rng.randf_range(0.94, 1.08),
-			_rng.randf_range(0.88, 1.05)
+		_append_coconut_tree(sp.x, sp.y, gy, sc, yaw)
+
+
+# ==============================================================================
+# 4B. V4.0 WAVE 5: ROADSIDE SHADED TREE AVENUES (~80-90 TREES, +0 DRAW CALLS!)
+# ==============================================================================
+
+func _try_add_avenue_tree(
+	species: String,
+	wx: float,
+	wz: float,
+	zone_tag: String,
+	sc_min: float,
+	sc_max: float,
+	fixed_yaw: float = NAN,
+	allow_promenade_south_strip: bool = false,
+	nudge_axis: Vector2 = Vector2.ZERO
+) -> bool:
+	var px := wx
+	var pz := wz
+	var ok := _is_clear_for_avenue_tree(px, pz, 5.0, allow_promenade_south_strip)
+	if not ok and nudge_axis.length_squared() > 0.01:
+		for off: float in [2.5, -2.5, 4.5, -4.5]:
+			var tx := wx + nudge_axis.x * off
+			var tz := wz + nudge_axis.y * off
+			if _is_clear_for_avenue_tree(tx, tz, 5.0, allow_promenade_south_strip):
+				px = tx
+				pz = tz
+				ok = true
+				break
+	if not ok:
+		return false
+
+	var wy := OceanPhysics.sample_truong_sa_terrain_y(px, pz)
+	var sc := _rng.randf_range(sc_min, sc_max)
+	var yaw := _rng.randf_range(0.0, TAU) if is_nan(fixed_yaw) else fixed_yaw
+
+	match species:
+		"bang_vuong":
+			_append_bang_vuong_tree(px, pz, wy, sc, yaw)
+		"coconut":
+			_append_coconut_tree(px, pz, wy, sc, yaw)
+		"phong_ba":
+			_append_phong_ba_tree(px, pz, wy, sc, yaw)
+		"phi_lao":
+			_append_phi_lao_tree(px, pz, wy, sc, yaw)
+		_:
+			return false
+
+	_avenue_trees_added.append({
+		"species": species,
+		"zone": zone_tag,
+		"x": px,
+		"y": wy,
+		"z": pz,
+		"scale": sc,
+	})
+	return true
+
+
+func _append_roadside_avenue_trees() -> void:
+	_avenue_trees_added.clear()
+
+	# 1. West Main Axis Avenue (z = -202.8 & z = -190.0, x in [-174, -70]):
+	#    Alternating Bang Vuong & Dua Bien, strictly >= 5.0m clear of lamps, poles & house doors/driveways!
+	var west_north_specs: Array[Array] = [
+		[-162.5, "bang_vuong"],
+		[-127.0, "coconut"],
+		[-107.0, "bang_vuong"],
+		[ -98.8, "coconut"],
+		[ -86.2, "bang_vuong"],
+		[ -77.2, "coconut"],
+	]
+	for sp in west_north_specs:
+		var kind: String = sp[1]
+		var smin := 0.90 if kind == "bang_vuong" else 0.94
+		var smax := 1.08 if kind == "bang_vuong" else 1.16
+		_try_add_avenue_tree(kind, float(sp[0]), -202.8, "west_main_axis_n", smin, smax, NAN, false, Vector2.RIGHT)
+
+	var west_south_specs: Array[Array] = [
+		[-165.0, "bang_vuong"],
+		[-153.5, "coconut"],
+		[-124.5, "bang_vuong"],
+		[-114.5, "coconut"],
+		[ -99.5, "bang_vuong"],
+		[ -89.5, "coconut"],
+		[ -73.0, "bang_vuong"],
+	]
+	for sp in west_south_specs:
+		var kind: String = sp[1]
+		var smin := 0.90 if kind == "bang_vuong" else 0.94
+		var smax := 1.08 if kind == "bang_vuong" else 1.16
+		_try_add_avenue_tree(kind, float(sp[0]), -190.0, "west_main_axis_s", smin, smax, NAN, false, Vector2.RIGHT)
+
+	# 2. East Bypass Avenue around Lighthouse & Pagoda (x = 63.0, x = 66.5, z = -169.4, x = 133.4):
+	#    Bang Vuong, Dua Bien & Phong Ba — Lighthouse & Pagoda forecourts wide open, Kamaz z=-153 100% clear!
+	var east_bypass_specs: Array[Array] = [
+		[ 63.0, -221.5, "coconut",    0.94, 1.14, Vector2.DOWN],
+		[ 63.0, -157.5, "coconut",    0.94, 1.14, Vector2.DOWN],
+		[ 66.5, -189.0, "coconut",    0.94, 1.14, Vector2.DOWN],
+		[ 66.5, -180.5, "bang_vuong", 0.90, 1.06, Vector2.DOWN],
+		[ 66.5, -172.0, "phong_ba",   0.86, 1.04, Vector2.DOWN],
+		[ 80.5, -169.4, "bang_vuong", 0.90, 1.06, Vector2.RIGHT],
+		[ 89.5, -169.4, "coconut",    0.94, 1.14, Vector2.RIGHT],
+		[108.5, -169.4, "coconut",    0.94, 1.14, Vector2.RIGHT],
+		[116.5, -169.4, "bang_vuong", 0.90, 1.06, Vector2.RIGHT],
+		[123.5, -169.4, "phong_ba",   0.86, 1.04, Vector2.RIGHT],
+		[133.4, -182.5, "coconut",    0.94, 1.14, Vector2.DOWN],
+		[133.4, -190.5, "phong_ba",   0.84, 1.00, Vector2.DOWN],
+		[133.4, -198.5, "coconut",    0.94, 1.14, Vector2.DOWN],
+	]
+	for sp in east_bypass_specs:
+		_try_add_avenue_tree(sp[2], float(sp[0]), float(sp[1]), "east_bypass", float(sp[3]), float(sp[4]), NAN, false, sp[5])
+
+	# 3. Commander Residence Promenade (z = -130.6 & z = -118.4, x in [65, 100]):
+	#    Shaded Coconut Palm avenue — strictly clear of Jeep parking pad (108, -135) & Residence reserve!
+	for cx in [67.0, 75.5, 84.0, 92.5, 100.0]:
+		_try_add_avenue_tree("coconut", cx, -130.6, "residence_promenade_n", 0.96, 1.18, NAN, false, Vector2.RIGHT)
+	for cx in [66.5, 83.5, 98.5]:
+		_try_add_avenue_tree("coconut", cx, -118.4, "residence_promenade_s", 0.96, 1.18, NAN, false, Vector2.RIGHT)
+
+	# 4. New Airfield Gate Entrance (x = 14.8 & x = 33.2, z = -237.5, -244.5):
+	#    4 Tall ceremonial Coconut Palms framing both sides of the relocated Airfield Gate driveway!
+	_try_add_avenue_tree("coconut", 14.8, -237.5, "airfield_gate", 1.12, 1.24, PI * 0.88)
+	_try_add_avenue_tree("coconut", 14.8, -244.5, "airfield_gate", 1.14, 1.26, PI * 0.94)
+	_try_add_avenue_tree("coconut", 33.2, -237.5, "airfield_gate", 1.12, 1.24, 0.14)
+	_try_add_avenue_tree("coconut", 33.2, -244.5, "airfield_gate", 1.14, 1.26, -0.08)
+
+	# 5. Town North-South Avenue (x = -149.2 & x = -135.8, z in [-224, -152]):
+	#    Bang Vuong & Dua Bien — strictly clear of Medical Clinic, Primary School, E-W Spine, lamps & poles!
+	var town_ns_specs: Array[Array] = [
+		[-149.2, -214.0, "bang_vuong", 0.90, 1.06],
+		[-150.5, -182.0, "coconut",    0.94, 1.14],
+		[-149.2, -172.0, "coconut",    0.94, 1.14],
+		[-135.8, -223.5, "coconut",    0.94, 1.14],
+		[-135.8, -216.0, "bang_vuong", 0.90, 1.06],
+		[-135.8, -204.4, "coconut",    0.94, 1.14],
+		[-135.8, -177.8, "bang_vuong", 0.90, 1.06],
+		[-135.8, -161.6, "coconut",    0.94, 1.14],
+	]
+	for sp in town_ns_specs:
+		_try_add_avenue_tree(sp[2], float(sp[0]), float(sp[1]), "town_ns_avenue", float(sp[3]), float(sp[4]), NAN, false, Vector2.DOWN)
+
+	# 6. Town Coastal Promenade (z = -150.8 Coconut Palms & z = -140.4 low Phong Ba shrubs):
+	#    Interleaves seamlessly with existing palms along North verge & keeps ocean panorama wide open on South!
+	for cx in [-222.5, -214.0, -191.5, -166.0, -128.0, -119.0, -101.0, -83.0]:
+		_try_add_avenue_tree("coconut", cx, -150.8, "coastal_promenade_n", 0.95, 1.18, NAN, false, Vector2.RIGHT)
+	for cx in [-207.0, -175.0, -161.8, -146.5, -131.0, -116.5]:
+		# Low coastal Phong Ba shrubs (scale 0.62-0.74) leaning gently inland (-PI*0.5 -> local -X points -Z inland!)
+		_try_add_avenue_tree("phong_ba", cx, -140.4, "coastal_promenade_s", 0.62, 0.74, -PI * 0.5 + _rng.randf_range(-0.22, 0.22), true, Vector2.RIGHT)
+
+	# 7A. West Town Lanes (x = -235.5, -225.2, -201.5):
+	var west_lanes_specs: Array[Array] = [
+		[-235.5, -228.0, "coconut",    0.92, 1.12],
+		[-235.5, -205.5, "bang_vuong", 0.88, 1.04],
+		[-235.5, -184.5, "coconut",    0.92, 1.12],
+		[-225.2, -231.5, "coconut",    0.92, 1.12],
+		[-225.2, -196.5, "bang_vuong", 0.88, 1.04],
+		[-225.2, -158.0, "phong_ba",   0.82, 0.98],
+		[-201.5, -225.5, "coconut",    0.92, 1.12],
+		[-201.5, -213.5, "phong_ba",   0.82, 0.98],
+		[-201.5, -177.5, "bang_vuong", 0.88, 1.04],
+		[-201.5, -165.5, "coconut",    0.92, 1.12],
+	]
+	for sp in west_lanes_specs:
+		_try_add_avenue_tree(sp[2], float(sp[0]), float(sp[1]), "west_town_lanes", float(sp[3]), float(sp[4]), NAN, false, Vector2.DOWN)
+
+	# 7B. 1.05km Perimeter Jogging Track (North z = -361.2 & South z = -245.5):
+	#     STRICTLY OUTSIDE CASA-212 Runway 09/27 approach corridor (|z - (-326)| < 24 at |x| > 165)!
+	#     Phong Ba along North track orient leaning North (-PI*0.5) so zero boughs overhang the red track!
+	var jog_north_specs: Array[Array] = [
+		[-134.0, "phi_lao"],
+		[-102.0, "phong_ba"],
+		[ -64.0, "phi_lao"],
+		[ -20.0, "phong_ba"],
+		[  18.0, "phi_lao"],
+		[  58.0, "phong_ba"],
+		[ 100.0, "phi_lao"],
+		[ 134.0, "phong_ba"],
+	]
+	for sp in jog_north_specs:
+		var kind: String = sp[1]
+		var smin := 0.88 if kind == "phi_lao" else 0.82
+		var smax := 1.14 if kind == "phi_lao" else 0.98
+		var fyaw := (-PI * 0.5 + _rng.randf_range(-0.25, 0.25)) if kind == "phong_ba" else NAN
+		_try_add_avenue_tree(kind, float(sp[0]), -361.2, "jog_track_north", smin, smax, fyaw, false, Vector2.RIGHT)
+
+	var jog_south_specs: Array[Array] = [
+		[-162.5, -244.5, "coconut",    0.92, 1.14],
+		[-120.5, -244.5, "phong_ba",   0.84, 1.02],
+		[ -62.0, -245.5, "phong_ba",   0.84, 1.02],
+		[ -40.0, -245.5, "bang_vuong", 0.90, 1.08],
+		[  -5.5, -245.5, "coconut",    0.94, 1.14],
+		[  45.0, -245.5, "bang_vuong", 0.90, 1.08],
+		[  68.0, -245.5, "coconut",    0.94, 1.14],
+		[  96.0, -245.5, "bang_vuong", 0.90, 1.08],
+		[ 124.0, -245.5, "coconut",    0.94, 1.14],
+	]
+	for sp in jog_south_specs:
+		_try_add_avenue_tree(sp[2], float(sp[0]), float(sp[1]), "jog_track_south", float(sp[3]), float(sp[4]), NAN, false, Vector2.RIGHT)
+
+
+func _finalize_tree_multimeshes() -> void:
+	# 1. Bang Vuong (+0 DC from roadside avenue trees!)
+	var bv_trunk_mesh := build_bang_vuong_trunk_mesh()
+	var bv_canopy_mesh := build_bang_vuong_canopy_mesh(1.0, 3.95)
+	bv_canopy_mesh.surface_set_material(0, _make_wind_mat(
+		Color(1.0, 1.0, 1.0),
+		Color(0.36, 0.62, 0.26),
+		0.10, 1.35, 0.74, 0.18,
+		"bang_vuong_leaf.png", 0.44
+	))
+	var bv_fruit_mesh := build_bang_vuong_fruit_mesh(1.0)
+	bv_fruit_mesh.surface_set_material(0, _make_wind_mat(
+		Color(0.42, 0.58, 0.24),
+		Color(0.50, 0.64, 0.28),
+		0.12, 1.65, 0.74, 0.16
+	))
+	var bv_flower_mesh := build_bang_vuong_flower_mesh(0.34)
+	_bang_vuong_flower_mat = _make_wind_mat(
+		Color(1.0, 1.0, 1.0),
+		Color(1.0, 0.80, 0.92),
+		0.13, 1.85, 0.42, 0.28,
+		"bang_vuong_flower.png", 0.34, false,
+		0.28, 1.35, Color(1.0, 0.80, 0.94)
+	)
+	bv_flower_mesh.surface_set_material(0, _bang_vuong_flower_mat)
+
+	WorldBuilderUtils.create_multimesh(self, "BangVuongTrunks", bv_trunk_mesh, _bv_trunk_xf, true, 560.0)
+	WorldBuilderUtils.create_multimesh(self, "BangVuongCanopies", bv_canopy_mesh, _bv_canopy_xf, true, 620.0, _bv_canopy_col)
+	_create_chunked_mm("BangVuongFruitsChunks", bv_fruit_mesh, _bv_fruit_xf, 160.0, 120.0)
+	_bang_vuong_flowers_holder = _create_chunked_mm("BangVuongFlowersChunks", bv_flower_mesh, _bv_flower_xf, 160.0, 190.0, _bv_flower_col)
+	if _bang_vuong_flowers_holder != null:
+		_bang_vuong_flowers_holder.visible = false
+
+	# 2. Phong Ba (+0 DC from roadside avenue trees!)
+	var pb_trunk_mesh := build_phong_ba_trunk_mesh()
+	var pb_crown_mesh := build_phong_ba_canopy_mesh()
+	pb_crown_mesh.surface_set_material(0, _make_wind_mat(
+		Color(0.74, 0.88, 0.76),
+		Color(0.54, 0.74, 0.58),
+		0.17, 1.85, 0.78, 0.18,
+		"bang_vuong_leaf.png", 0.45
+	))
+	WorldBuilderUtils.create_multimesh(self, "PhongBaTrunks", pb_trunk_mesh, _pb_trunk_xf, false, 380.0)
+	WorldBuilderUtils.create_multimesh(self, "PhongBaCanopies", pb_crown_mesh, _pb_crown_xf, false, 420.0, _pb_crown_col)
+
+	# 3. Phi Lao (+0 DC from roadside avenue trees!)
+	var pl_trunk_mesh := build_phi_lao_trunk_mesh()
+	var pl_crown_mesh := build_phi_lao_crown_mesh()
+	pl_crown_mesh.surface_set_material(0, _make_wind_mat(
+		Color(0.90, 0.94, 0.90),
+		Color(0.30, 0.54, 0.32),
+		0.26, 2.15, 0.80, 0.18,
+		"phi_lao_branch.png", 0.38
+	))
+	WorldBuilderUtils.create_multimesh(self, "PhiLaoTrunks", pl_trunk_mesh, _pl_trunk_xf, true, 440.0)
+	WorldBuilderUtils.create_multimesh(self, "PhiLaoCrowns", pl_crown_mesh, _pl_crown_xf, true, 500.0, _pl_crown_col)
+
+	# 4. Coconut Palms (+0 DC from roadside avenue trees!)
+	var coc_trunk_mesh := build_coconut_trunk_mesh()
+	var coc_crown_mesh := build_palm_fronds_mesh(1.0)
+	coc_crown_mesh.surface_set_material(0, _make_wind_mat(
+		Color(1.0, 1.0, 1.0),
+		Color(0.40, 0.62, 0.26),
+		0.22, 1.75, 0.76, 0.18,
+		"palm_frond.png", 0.42
+	))
+	var coc_nut_mesh := build_coconut_cluster_mesh()
+	WorldBuilderUtils.create_multimesh(self, "CoconutTrunks", coc_trunk_mesh, _coc_trunk_xf, true, 560.0)
+	WorldBuilderUtils.create_multimesh(self, "CoconutFronds", coc_crown_mesh, _coc_crown_xf, true, 620.0, _coc_crown_col)
+	_create_chunked_mm("CoconutFruitsChunks", coc_nut_mesh, _coc_nut_xf, 160.0, 130.0)
+
+
+# ==============================================================================
+# 5B. V4.0 WAVE 5: ROADSIDE FLOWER BEDS & ORNAMENTAL HEDGE STRIPS (CHUNKED 120M)
+# ==============================================================================
+
+static func build_roadside_hedge_bed_mesh() -> ArrayMesh:
+	# Lush 2.1m x 0.85m x 0.54m low tropical ornamental coastal hedge strip built from
+	# 10 curved, domed alpha-cutout bang_vuong_leaf.png spray cards (zero boxy primitives!)
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var norm_origin := Vector3(0.0, 0.05, 0.0)
+
+	# Upper rounded hedge cushion (5 overlapping domed leaf-spray cards along X)
+	for i in range(5):
+		var fx := lerpf(-0.78, 0.78, float(i) / 4.0)
+		var fy := 0.30 + (0.06 if i % 2 == 1 else 0.0)
+		var fz := 0.05 if i % 2 == 0 else -0.05
+		var tilt_z := 0.22 if i % 2 == 0 else -0.22
+		var up_v := Vector3(0.0, 0.54, tilt_z).normalized()
+		var right_v := Vector3(1.0, 0.0, 0.0)
+		_append_curved_card(st, Vector3(fx, fy, fz), right_v, up_v, 0.84, 0.76, 0.18, norm_origin, 0.76)
+
+	# Flanking oblique side-skirt cards giving full 3D depth from street-level & aerial angles
+	var side_specs: Array[Array] = [
+		[Vector3(-0.66, 0.24,  0.24), Vector3( 0.88, 0.0,  0.47).normalized(), Vector3(0.0, 0.82,  0.57).normalized(), 0.78],
+		[Vector3( 0.66, 0.24, -0.24), Vector3( 0.88, 0.0, -0.47).normalized(), Vector3(0.0, 0.82, -0.57).normalized(), 0.78],
+		[Vector3(-0.18, 0.25, -0.26), Vector3( 0.94, 0.0,  0.34).normalized(), Vector3(0.0, 0.80, -0.60).normalized(), 0.80],
+		[Vector3( 0.18, 0.25,  0.26), Vector3( 0.94, 0.0, -0.34).normalized(), Vector3(0.0, 0.80,  0.60).normalized(), 0.80],
+		[Vector3( 0.00, 0.36,  0.00), Vector3( 0.707, 0.0, 0.707), Vector3(-0.32, 0.88, 0.34).normalized(), 0.86],
+	]
+	for sp in side_specs:
+		var pos: Vector3 = sp[0]
+		var r_v: Vector3 = sp[1]
+		var u_v: Vector3 = sp[2]
+		var sz: float = float(sp[3])
+		_append_curved_card(st, pos, r_v, u_v, sz, sz * 0.82, 0.15, norm_origin, 0.76)
+
+	return st.commit()
+
+
+static func _append_flower_rosette(st: SurfaceTool, center: Vector3, radius: float, up_dir: Vector3, phase_rot: float) -> void:
+	# Crisp 5-petal cupped tropical blossom rosette (10 triangles) catching sunlight cleanly!
+	var up_n := up_dir.normalized()
+	var ref := Vector3.RIGHT if absf(up_n.dot(Vector3.RIGHT)) < 0.9 else Vector3.FORWARD
+	var u_ax := up_n.cross(ref).normalized()
+	var v_ax := u_ax.cross(up_n).normalized()
+	var p_center := center - up_n * (radius * 0.10)
+
+	for pi in range(5):
+		var a := phase_rot + (float(pi) / 5.0) * TAU
+		var a_l := a - 0.34
+		var a_r := a + 0.34
+		var dir_m := u_ax * cos(a) + v_ax * sin(a)
+		var dir_l := u_ax * cos(a_l) + v_ax * sin(a_l)
+		var dir_r := u_ax * cos(a_r) + v_ax * sin(a_r)
+
+		var p_tip := center + dir_m * radius + up_n * (radius * 0.12)
+		var p_left := center + dir_l * (radius * 0.62) + up_n * (radius * 0.16)
+		var p_right := center + dir_r * (radius * 0.62) + up_n * (radius * 0.16)
+
+		var n_c := up_n
+		var n_m := (up_n * 0.80 + dir_m * 0.42).normalized()
+		var n_l := (up_n * 0.82 + dir_l * 0.38).normalized()
+		var n_r := (up_n * 0.82 + dir_r * 0.38).normalized()
+
+		st.set_normal(n_c); st.set_uv(Vector2(0.5, 0.5)); st.add_vertex(p_center)
+		st.set_normal(n_l); st.set_uv(Vector2(0.2, 0.2)); st.add_vertex(p_left)
+		st.set_normal(n_m); st.set_uv(Vector2(0.5, 0.0)); st.add_vertex(p_tip)
+
+		st.set_normal(n_c); st.set_uv(Vector2(0.5, 0.5)); st.add_vertex(p_center)
+		st.set_normal(n_m); st.set_uv(Vector2(0.5, 0.0)); st.add_vertex(p_tip)
+		st.set_normal(n_r); st.set_uv(Vector2(0.8, 0.2)); st.add_vertex(p_right)
+
+
+static func build_roadside_blossom_cluster_mesh() -> ArrayMesh:
+	# 10 lush organically clustered 5-petal tropical island flower rosettes crowning each hedge strip
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var blossoms: Array[Array] = [
+		[Vector3(-0.80, 0.48,  0.14), 0.19, Vector3(-0.26, 0.90,  0.30), 0.20],
+		[Vector3(-0.62, 0.54, -0.18), 0.20, Vector3(-0.18, 0.94, -0.28), 1.05],
+		[Vector3(-0.38, 0.59,  0.16), 0.21, Vector3(-0.10, 0.94,  0.28), 2.15],
+		[Vector3(-0.14, 0.62, -0.12), 0.22, Vector3(-0.04, 0.98, -0.18), 0.65],
+		[Vector3( 0.10, 0.64,  0.08), 0.22, Vector3( 0.04, 0.98,  0.14), 1.80],
+		[Vector3( 0.34, 0.59, -0.17), 0.21, Vector3( 0.12, 0.94, -0.28), 2.95],
+		[Vector3( 0.58, 0.55,  0.16), 0.20, Vector3( 0.18, 0.92,  0.28), 0.45],
+		[Vector3( 0.80, 0.47, -0.10), 0.19, Vector3( 0.26, 0.90, -0.22), 1.45],
+		[Vector3(-0.48, 0.44,  0.32), 0.18, Vector3(-0.14, 0.78,  0.60), 2.55],
+		[Vector3( 0.44, 0.44, -0.32), 0.18, Vector3( 0.14, 0.78, -0.60), 0.95],
+	]
+	for bl in blossoms:
+		_append_flower_rosette(st, bl[0], float(bl[1]), bl[2], float(bl[3]))
+	return st.commit()
+
+
+func _build_roadside_flower_beds() -> void:
+	# 2 chunked MultiMeshInstance3D sets (chunk_size=120m, visibility_range_end=85m, cast_shadow=OFF)
+	# Wave-1 matte PBR via shaders/foliage_wind.gdshader (roughness=0.80, specular=0.16)!
+	var hedge_mesh := build_roadside_hedge_bed_mesh()
+	hedge_mesh.surface_set_material(0, _make_wind_mat(
+		Color(0.84, 0.90, 0.78),
+		Color(0.28, 0.50, 0.24),
+		0.048, 1.75, 0.80, 0.22,
+		"bang_vuong_leaf.png", 0.44, false
+	))
+
+	var blossom_mesh := build_roadside_blossom_cluster_mesh()
+	blossom_mesh.surface_set_material(0, _make_wind_mat(
+		Color(1.0, 1.0, 1.0),
+		Color(0.88, 0.84, 0.80),
+		0.058, 1.95, 0.80, 0.24
+	))
+
+	# 4 Authentic natural Vietnamese island flower palettes:
+	# 0: Deep magenta Bougainvillea (Hoa Giay hong dam)
+	# 1: Coral-orange Hibiscus (Dam But cam san ho)
+	# 2: Warm golden Marigold (Cuc vang)
+	# 3: Soft ivory Frangipani (Hoa Su trang)
+	var palettes: Array[Color] = [
+		Color(0.88, 0.15, 0.46),
+		Color(0.94, 0.34, 0.18),
+		Color(0.96, 0.74, 0.14),
+		Color(0.97, 0.94, 0.84),
+	]
+
+	var bed_xf: Array[Transform3D] = []
+	var bed_col := PackedColorArray()
+	var blos_xf: Array[Transform3D] = []
+	var blos_col := PackedColorArray()
+
+	var add_bed := func(wx: float, wz: float, yaw: float, pal_idx: int, len_sc: float = 1.0) -> void:
+		if not _is_clear_for_flower_bed(wx, wz, yaw):
+			return
+		var wy := OceanPhysics.sample_truong_sa_terrain_y(wx, wz)
+		var sx := len_sc * _rng.randf_range(0.92, 1.12)
+		var sy := _rng.randf_range(0.88, 1.12)
+		var sz := _rng.randf_range(0.92, 1.10)
+		var b := Basis(Vector3.UP, yaw + _rng.randf_range(-0.06, 0.06)).scaled(Vector3(sx, sy, sz))
+		var xf := Transform3D(b, Vector3(wx, wy, wz))
+		bed_xf.append(xf)
+		bed_col.append(Color(
+			_rng.randf_range(0.86, 1.04),
+			_rng.randf_range(0.90, 1.06),
+			_rng.randf_range(0.84, 1.00)
+		))
+		blos_xf.append(xf)
+		var base_p: Color = palettes[pal_idx % palettes.size()]
+		var jitter := _rng.randf_range(0.93, 1.06)
+		blos_col.append(Color(
+			clampf(base_p.r * jitter, 0.0, 1.0),
+			clampf(base_p.g * jitter, 0.0, 1.0),
+			clampf(base_p.b * jitter, 0.0, 1.0)
 		))
 
-	WorldBuilderUtils.create_multimesh(self, "CoconutTrunks", trunk_mesh, trunk_xf, true, 560.0)
-	WorldBuilderUtils.create_multimesh(self, "CoconutFronds", crown_mesh, crown_xf, true, 620.0, crown_col)
-	_create_chunked_mm("CoconutFruitsChunks", nut_mesh, nut_xf, 160.0, 130.0)
+	var p_idx := 0
+
+	# 1. Central Parade Plaza outer grass borders & corners (clears Airfield Gate x in [16.5,31.5], Kamaz & Worker 1!)
+	for px in [-52.0, -40.0, -28.0, -16.0, -4.0, 8.0, 38.0, 51.5]:
+		add_bed.call(px, -233.9, 0.0, p_idx, 1.10)
+		p_idx += 1
+	for px in [-51.0, -37.5, 30.0, 40.0, 50.0]:
+		add_bed.call(px, -106.2, 0.0, p_idx, 1.05)
+		p_idx += 1
+	for pz in [-212.0, -203.0, -188.0, -161.0, -150.0, -135.0]:
+		add_bed.call(-59.0, pz, PI * 0.5, p_idx, 1.05)
+		p_idx += 1
+	for pz in [-220.0, -205.0, -187.0, -176.0, -162.0]:
+		add_bed.call(59.0, pz, PI * 0.5, p_idx, 1.05)
+		p_idx += 1
+
+	# 2. New Airfield Gate Entrance driveway flanks (x = 15.4 & 32.6, between Coconut Palms!)
+	for gz in [-234.4, -239.2]:
+		add_bed.call(15.4, gz, PI * 0.5, 0 if gz < -237.0 else 2, 1.08)
+		add_bed.call(32.6, gz, PI * 0.5, 0 if gz < -237.0 else 2, 1.08)
+
+	# 3. West Main Axis Avenue verges (North z = -202.0 & South z = -190.4, tucked between trees, lamps & driveways)
+	for ax in [-159.0, -155.0, -135.0, -130.0, -116.5, -96.2, -89.5, -81.5, -75.0, -64.5]:
+		add_bed.call(ax, -202.0, 0.0, p_idx, 1.02)
+		p_idx += 1
+	for ax in [-173.5, -163.5, -157.0, -150.5, -128.5, -120.0, -112.0, -96.0, -85.5, -76.5, -67.5]:
+		add_bed.call(ax, -190.4, 0.0, p_idx, 1.02)
+		p_idx += 1
+
+	# 4. East Bypass Avenue, Lighthouse & Pagoda paths (Bougainvillea, Frangipani & Marigold accents!)
+	for ez in [-185.0, -176.2]:
+		add_bed.call(67.0, ez, PI * 0.5, p_idx, 1.02)
+		p_idx += 1
+	for ex in [76.5, 85.0, 93.0, 104.0, 112.5, 120.0, 126.5]:
+		add_bed.call(ex, -170.0, 0.0, p_idx, 1.02)
+		p_idx += 1
+	# Lighthouse forecourt flanks & Pagoda West/East garden borders
+	add_bed.call(79.0, -183.0, PI * 0.5, 1, 1.05)
+	add_bed.call(93.0, -183.0, PI * 0.5, 3, 1.05)
+	add_bed.call(94.0, -188.5, PI * 0.5, 2, 1.10)
+	add_bed.call(133.8, -186.5, PI * 0.5, 3, 1.02)
+	add_bed.call(133.8, -194.5, PI * 0.5, 0, 1.02)
+
+	# 5. Commander Residence Promenade (North z = -129.8 & South z = -119.4, graceful Bougainvillea & Frangipani!)
+	var res_pal := [0, 3, 1, 2, 0]
+	var rx_north := [62.5, 71.2, 79.8, 88.2, 96.2]
+	for i in range(rx_north.size()):
+		add_bed.call(rx_north[i], -129.8, 0.0, res_pal[i % res_pal.size()], 1.06)
+	var rx_south := [62.5, 71.2, 79.8, 88.0, 95.5]
+	for i in range(rx_south.size()):
+		add_bed.call(rx_south[i], -119.4, 0.0, res_pal[(i + 1) % res_pal.size()], 1.06)
+
+	# 6. Town North-South Avenue (West x = -148.4 & East x = -136.2, clearing Medical Clinic & School!)
+	for tz in [-223.0, -210.5, -182.0, -174.5, -162.0, -154.0]:
+		add_bed.call(-148.4, tz, PI * 0.5, p_idx, 1.0)
+		p_idx += 1
+	for tz in [-220.0, -213.0, -206.5, -180.5, -159.0, -152.5]:
+		add_bed.call(-136.2, tz, PI * 0.5, p_idx, 1.0)
+		p_idx += 1
+
+	# 7. Town Coastal Promenade North Verge (z = -150.3, tucked between Coconut Palms overlooking sea!)
+	for cx in [-225.5, -218.2, -196.5, -187.8, -171.0, -161.0, -132.5, -123.5, -114.5, -105.5, -96.5, -87.5]:
+		add_bed.call(cx, -150.3, 0.0, p_idx, 1.04)
+		p_idx += 1
+
+	# 8. West Town Lanes (neatly framing Cultural Hall, Town Cafe & House 6 side verges)
+	for wz in [-224.0, -209.5, -189.0, -179.0, -165.0]:
+		add_bed.call(-234.8, wz, PI * 0.5, p_idx, 0.96)
+		p_idx += 1
+	for wz in [-229.0, -199.5, -193.5, -161.5, -154.5]:
+		add_bed.call(-225.4, wz, PI * 0.5, p_idx, 0.96)
+		p_idx += 1
+	for wz in [-222.5, -212.5, -180.5, -168.5, -159.5]:
+		add_bed.call(-201.6, wz, PI * 0.5, p_idx, 0.96)
+		p_idx += 1
+
+	_roadside_flower_bed_count = bed_xf.size()
+	_roadside_blossom_count = blos_xf.size()
+
+	# Align 120m chunk grid to island architectural zones (Plaza [-60..+60], Town [-180..-60], East [+60..+180], Z [-239.3..-119.3]) -> <= +4 DC live!
+	_create_chunked_mm("RoadsideFlowerBedsChunks", hedge_mesh, bed_xf, 120.0, 85.0, bed_col, Vector2(-60.0, -119.3), true)
+	_create_chunked_mm("RoadsideFlowerBlossomsChunks", blossom_mesh, blos_xf, 120.0, 85.0, blos_col, Vector2(-60.0, -119.3), true)
+
+
+# ==============================================================================
+# 5C. V4.0 WAVE 5: GROUND CONTACT SHADOW BLOBS (CHUNKED 140M, VIS 90M, +1 DC)
+# ==============================================================================
+
+static func build_contact_shadow_disc_mesh() -> ArrayMesh:
+	# Unit-radius horizontal quad ([-1..+1] in XZ, CW facing +Y, UV [0..1]x[0..1])
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var n := Vector3.UP
+	var p00 := Vector3(-1.0, 0.0, -1.0)
+	var p10 := Vector3( 1.0, 0.0, -1.0)
+	var p11 := Vector3( 1.0, 0.0,  1.0)
+	var p01 := Vector3(-1.0, 0.0,  1.0)
+
+	st.set_normal(n); st.set_uv(Vector2(0.0, 0.0)); st.add_vertex(p00)
+	st.set_normal(n); st.set_uv(Vector2(1.0, 0.0)); st.add_vertex(p10)
+	st.set_normal(n); st.set_uv(Vector2(1.0, 1.0)); st.add_vertex(p11)
+
+	st.set_normal(n); st.set_uv(Vector2(0.0, 0.0)); st.add_vertex(p00)
+	st.set_normal(n); st.set_uv(Vector2(1.0, 1.0)); st.add_vertex(p11)
+	st.set_normal(n); st.set_uv(Vector2(0.0, 1.0)); st.add_vertex(p01)
+
+	var grad := Gradient.new()
+	grad.offsets = PackedFloat32Array([0.0, 0.30, 0.62, 0.86, 1.0])
+	grad.colors = PackedColorArray([
+		Color(0.04, 0.06, 0.05, 0.29),
+		Color(0.04, 0.06, 0.05, 0.23),
+		Color(0.04, 0.06, 0.05, 0.10),
+		Color(0.04, 0.06, 0.05, 0.02),
+		Color(0.04, 0.06, 0.05, 0.00),
+	])
+	var shadow_tex := GradientTexture2D.new()
+	shadow_tex.width = 64
+	shadow_tex.height = 64
+	shadow_tex.fill = GradientTexture2D.FILL_RADIAL
+	shadow_tex.fill_from = Vector2(0.5, 0.5)
+	shadow_tex.fill_to = Vector2(0.98, 0.5)
+	shadow_tex.gradient = grad
+
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = Color(1.0, 1.0, 1.0, 1.0)
+	mat.albedo_texture = shadow_tex
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	mat.render_priority = 0
+	mat.no_depth_test = false
+	mat.vertex_color_use_as_albedo = true
+	mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+
+	var mesh := st.commit()
+	mesh.surface_set_material(0, mat)
+	return mesh
+
+
+func _build_ground_contact_shadows() -> void:
+	# Add soft oval SSAO-like contact shadows beneath all 21 island stone park benches
+	# (Plaza, Pagoda Forecourt, School Courtyard & Coastal Promenade -> y = surface_y + 0.025)
+	for bs in CONTACT_SHADOW_BENCHES:
+		var bpos: Vector3 = bs[0]
+		var byaw: float = float(bs[1])
+		_append_contact_shadow(bpos.x, bpos.y, bpos.z, 1.32, 0.74, byaw, 0.92)
+
+	var shadow_mesh := build_contact_shadow_disc_mesh()
+	# Align 140m chunk grid to Town [-220..-80], Plaza/Gate [-80..+60], East Bypass/Residence [+60..+200], Z [-248..-108] -> +1 DC live!
+	_create_chunked_mm("GroundContactShadows", shadow_mesh, _contact_shadow_xf, 140.0, 90.0, _contact_shadow_col, Vector2(-80.0, -108.0), true)
 
 
 # ==============================================================================
@@ -1510,7 +2305,9 @@ func _create_chunked_mm(
 	xforms: Array[Transform3D],
 	cell_size: float,
 	local_vis_end: float,
-	colors: PackedColorArray = PackedColorArray()
+	colors: PackedColorArray = PackedColorArray(),
+	grid_offset: Vector2 = Vector2.ZERO,
+	use_strict_vis_end: bool = false
 ) -> Node3D:
 	if xforms.is_empty():
 		return null
@@ -1519,13 +2316,18 @@ func _create_chunked_mm(
 	var cell_colors: Dictionary = {}
 	for i in range(xforms.size()):
 		var xf := xforms[i]
-		var key := Vector2i(int(floor(xf.origin.x / cell_size)), int(floor(xf.origin.z / cell_size)))
+		var key := Vector2i(
+			int(floor((xf.origin.x - grid_offset.x) / cell_size)),
+			int(floor((xf.origin.z - grid_offset.y) / cell_size))
+		)
 		if not cell_xforms.has(key):
 			cell_xforms[key] = []
 			cell_colors[key] = PackedColorArray()
 		(cell_xforms[key] as Array).append(xf)
 		if use_col:
-			(cell_colors[key] as PackedColorArray).append(colors[i])
+			var ca: PackedColorArray = cell_colors[key]
+			ca.append(colors[i])
+			cell_colors[key] = ca
 	var holder := Node3D.new()
 	holder.name = group_name
 	add_child(holder)
@@ -1543,13 +2345,14 @@ func _create_chunked_mm(
 			max_r = maxf(max_r, rel.length())
 			local_xf.append(Transform3D(t3.basis, rel))
 		var col_arr: PackedColorArray = cell_colors[key] if use_col else PackedColorArray()
+		var eff_vis := maxf(local_vis_end, max_r + 14.0) if use_strict_vis_end else (max_r + local_vis_end)
 		var mmi := WorldBuilderUtils.create_multimesh(
 			holder,
 			"%s_%d_%d" % [group_name, key.x, key.y],
 			mesh,
 			local_xf,
 			false,
-			max_r + local_vis_end,
+			eff_vis,
 			col_arr
 		)
 		mmi.position = centroid

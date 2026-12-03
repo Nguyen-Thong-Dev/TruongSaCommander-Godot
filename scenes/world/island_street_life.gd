@@ -545,9 +545,9 @@ func _build_curbstones() -> void:
 	_append_curb_line(red_xf, white_xf, Vector3(-175.9, PY, -191.8), Vector3(-175.9, PY, -188.4), false)
 
 	# 5. Central Parade Plaza North, West, and East Edges (leaving ALL roads, forecourts & Kamaz gates open!)
-	# North edge (z = -232.1), open at Airfield N-S Connector x in [-10, 10]
-	_append_curb_line(red_xf, white_xf, Vector3(-56.0, PY, -232.1), Vector3(-11.2, PY, -232.1), true)
-	_append_curb_line(red_xf, white_xf, Vector3( 11.2, PY, -232.1), Vector3( 56.0, PY, -232.1), false)
+	# North edge (z = -232.1), open cleanly at relocated Airfield Gate driveway x in [+16.8, +31.2]
+	_append_curb_line(red_xf, white_xf, Vector3(-56.0, PY, -232.1), Vector3(16.8, PY, -232.1), true)
+	_append_curb_line(red_xf, white_xf, Vector3( 31.2, PY, -232.1), Vector3(56.0, PY, -232.1), false)
 	# West edge (x = -57.1), open at Radar (-232..-216), E-W Spine (-201..-191), Guest House (-180..-164), Kamaz SW (-129..-115)
 	_append_curb_line(red_xf, white_xf, Vector3(-57.1, PY, -215.2), Vector3(-57.1, PY, -201.0), true)
 	_append_curb_line(red_xf, white_xf, Vector3(-57.1, PY, -191.0), Vector3(-57.1, PY, -180.4), false)

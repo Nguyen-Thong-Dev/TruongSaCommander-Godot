@@ -10,6 +10,7 @@ var occluder_boxes: Array[AABB] = []
 
 var _anemometer_rotor: Node3D = null
 var _fishing_boats: Array[Dictionary] = []
+var _mooring_rig_mat: StandardMaterial3D = null
 var _storm_shelter_active: bool = false
 
 
@@ -28,6 +29,9 @@ func _ready() -> void:
 		var bn: Node = b.get("node", null)
 		if bn != null:
 			bn.set_meta("no_batch", true)
+		var rig: Node = b.get("mooring_rig", null)
+		if rig != null:
+			rig.set_meta("no_batch", true)
 	WorldBuilderUtils.batch_static_meshes(self, 95.0)
 
 
@@ -100,6 +104,51 @@ func _build_fishing_lock_quays_and_stations() -> void:
 	# Jetty Spur: x in [-214, -206], z in [-118, -74]
 	WorldBuilderUtils.add_box(self, Vector3(-210.0, q_cy, -96.0), Vector3(8.0, q_h, 44.0), m_conc, true, false, "FishingJettySpur")
 
+	# Safety yellow perimeter curbs along Main Fishing Quay & Jetty Spur edges (0 extra DC via batching!)
+	var m_yellow := WorldBuilderUtils.get_mat("yellow_paint")
+	var m_rubber := WorldBuilderUtils.get_mat("rubber_black")
+	WorldBuilderUtils.add_box(self, Vector3(-229.5, qy + 0.07, -118.20), Vector3(30.6, 0.14, 0.38), m_yellow, false, false)
+	WorldBuilderUtils.add_box(self, Vector3(-177.0, qy + 0.07, -118.20), Vector3(57.6, 0.14, 0.38), m_yellow, false, false)
+	WorldBuilderUtils.add_box(self, Vector3(-206.19, qy + 0.07, -96.0), Vector3(0.38, 0.14, 43.6), m_yellow, false, false)
+	WorldBuilderUtils.add_box(self, Vector3(-213.81, qy + 0.07, -96.0), Vector3(0.38, 0.14, 43.6), m_yellow, false, false)
+	WorldBuilderUtils.add_box(self, Vector3(-210.0, qy + 0.07, -74.19), Vector3(7.6, 0.14, 0.38), m_yellow, false, false)
+
+	# Full rows of Yellow Bollards & Black Rubber Fenders (2 MultiMeshInstance3D = 2 DC!)
+	# Spacing matches all 4 fishing boats' mooring lines & strictly clears existing buoys (-236,-197,-158, -96E, -77.5W) & lamps!
+	var bol_xforms: Array[Transform3D] = []
+	var fend_xforms: Array[Transform3D] = []
+	var main_quay_bol_xs: Array[float] = [-240.0, -233.0, -224.0, -216.0, -203.0, -191.5, -182.5, -173.5, -165.0, -155.0]
+	for bx in main_quay_bol_xs:
+		bol_xforms.append(Transform3D(Basis.IDENTITY, Vector3(bx, qy + 0.32, -118.8)))
+	var main_quay_fend_xs: Array[float] = [-240.0, -234.0, -228.0, -222.0, -216.0, -203.0, -197.0, -191.0, -185.0, -179.0, -173.0, -167.0, -161.0, -155.0]
+	for fx in main_quay_fend_xs:
+		fend_xforms.append(Transform3D(Basis.IDENTITY, Vector3(fx, 1.45, -117.74)))
+
+	# Fishing Jetty Spur East edge (x = -206.7 bollards, x = -205.74 fenders) & West edge (x = -213.3 bollards, x = -214.26 fenders)
+	var jetty_east_bol_zs: Array[float] = [-111.0, -105.0, -99.5, -85.5, -77.5]
+	for bz in jetty_east_bol_zs:
+		bol_xforms.append(Transform3D(Basis.IDENTITY, Vector3(-206.7, qy + 0.32, bz)))
+	var jetty_west_bol_zs: Array[float] = [-112.0, -101.5, -95.0, -84.0, -75.0]
+	for bz in jetty_west_bol_zs:
+		bol_xforms.append(Transform3D(Basis.IDENTITY, Vector3(-213.3, qy + 0.32, bz)))
+	var rot_jetty := Basis(Vector3.UP, PI * 0.5)
+	for fz: float in [-111.0, -105.0, -99.0, -93.0, -87.0, -81.0, -76.0]:
+		fend_xforms.append(Transform3D(rot_jetty, Vector3(-205.74, 1.45, fz)))
+		fend_xforms.append(Transform3D(rot_jetty, Vector3(-214.26, 1.45, fz)))
+
+	var bol_mesh := CylinderMesh.new()
+	bol_mesh.top_radius = 0.22
+	bol_mesh.bottom_radius = 0.26
+	bol_mesh.height = 0.64
+	bol_mesh.radial_segments = 10
+	bol_mesh.material = m_yellow
+	WorldBuilderUtils.create_multimesh(self, "FishingLockBollardsMM", bol_mesh, bol_xforms, false, 320.0)
+
+	var fend_mesh := BoxMesh.new()
+	fend_mesh.size = Vector3(1.05, 1.65, 0.52)
+	fend_mesh.material = m_rubber
+	WorldBuilderUtils.create_multimesh(self, "FishingLockFendersMM", fend_mesh, fend_xforms, false, 320.0)
+
 	# Smooth walkable connector ramp North into Town coastal road (-186, -144)
 	WorldBuilderUtils.add_ramp(
 		self,
@@ -171,45 +220,245 @@ func _build_fishing_lock_quays_and_stations() -> void:
 		WorldBuilderUtils.add_box(net_yard, Vector3( 0.0, 1.2, rz), Vector3(9.4, 1.65, 0.08), m_net, false, false)
 
 
+func _get_mooring_rig_mat() -> StandardMaterial3D:
+	if _mooring_rig_mat != null:
+		return _mooring_rig_mat
+	var m := StandardMaterial3D.new()
+	m.vertex_color_use_as_albedo = true
+	m.albedo_color = Color.WHITE
+	m.roughness = 0.86
+	m.metallic = 0.04
+	m.metallic_specular = 0.18
+	_mooring_rig_mat = m
+	return m
+
+
+static func _st_quad_cw(st: SurfaceTool, p0: Vector3, p1: Vector3, p2: Vector3, p3: Vector3, col: Color) -> void:
+	var n := (p2 - p0).cross(p1 - p0).normalized()
+	st.set_color(col); st.set_normal(n); st.add_vertex(p0)
+	st.set_color(col); st.set_normal(n); st.add_vertex(p1)
+	st.set_color(col); st.set_normal(n); st.add_vertex(p2)
+	st.set_color(col); st.set_normal(n); st.add_vertex(p0)
+	st.set_color(col); st.set_normal(n); st.add_vertex(p2)
+	st.set_color(col); st.set_normal(n); st.add_vertex(p3)
+
+
+static func _st_box_xf(st: SurfaceTool, xf: Transform3D, size: Vector3, col: Color) -> void:
+	var hx := size.x * 0.5
+	var hy := size.y * 0.5
+	var hz := size.z * 0.5
+	var v: Array[Vector3] = [
+		xf * Vector3(-hx, -hy,  hz),
+		xf * Vector3(-hx,  hy,  hz),
+		xf * Vector3( hx,  hy,  hz),
+		xf * Vector3( hx, -hy,  hz),
+		xf * Vector3(-hx, -hy, -hz),
+		xf * Vector3(-hx,  hy, -hz),
+		xf * Vector3( hx,  hy, -hz),
+		xf * Vector3( hx, -hy, -hz),
+	]
+	_st_quad_cw(st, v[0], v[1], v[2], v[3], col)
+	_st_quad_cw(st, v[7], v[6], v[5], v[4], col)
+	_st_quad_cw(st, v[3], v[2], v[6], v[7], col)
+	_st_quad_cw(st, v[4], v[5], v[1], v[0], col)
+	_st_quad_cw(st, v[1], v[5], v[6], v[2], col)
+	_st_quad_cw(st, v[4], v[0], v[3], v[7], col)
+
+
+static func _st_rope_span(st: SurfaceTool, a: Vector3, b: Vector3, radius: float, sag: float, col_a: Color, col_b: Color) -> void:
+	const SEGS := 4
+	const RING := 6
+	var pts: Array[Vector3] = []
+	for i in range(SEGS + 1):
+		var u := float(i) / float(SEGS)
+		var p := a.lerp(b, u)
+		p.y -= 4.0 * sag * u * (1.0 - u)
+		pts.append(p)
+	var rings: Array[Array] = []
+	for i in range(pts.size()):
+		var tang := (pts[1] - pts[0]).normalized() if i == 0 else ((pts[i] - pts[i - 1]).normalized() if i == pts.size() - 1 else (pts[i + 1] - pts[i - 1]).normalized())
+		var up_ref := Vector3.RIGHT if absf(tang.y) > 0.95 else Vector3.UP
+		var side := tang.cross(up_ref).normalized()
+		var ortho := side.cross(tang).normalized()
+		var ring: Array[Vector3] = []
+		for r in range(RING):
+			var ang := (float(r) / float(RING)) * TAU
+			ring.append(pts[i] + (side * cos(ang) + ortho * sin(ang)) * radius)
+		rings.append(ring)
+	for i in range(SEGS):
+		var r0: Array = rings[i]
+		var r1: Array = rings[i + 1]
+		for r in range(RING):
+			var rn := (r + 1) % RING
+			var c := col_a if ((i + r) % 2 == 0) else col_b
+			_st_quad_cw(st, r0[rn] as Vector3, r1[rn] as Vector3, r1[r] as Vector3, r0[r] as Vector3, c)
+
+
+func _build_boat_mooring_and_gangway_rig(boat_name: String, lines: Array, gw_quay_pt: Vector3, gw_boat_pt: Vector3) -> Dictionary:
+	# Combines 4 taut 3D mooring lines + bollard collars + sturdy wooden/steel boarding gangway w/ handrails
+	# into ONE single batched node (1 DC!) with toggleable visibility & walkable Layer-1 deck collider!
+	var rig := Node3D.new()
+	rig.name = "MooringRig_" + boat_name
+	rig.set_meta("no_batch", true)
+	add_child(rig)
+
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+
+	var c_rope_w := Color(0.90, 0.88, 0.74)
+	var c_rope_y := Color(0.86, 0.74, 0.34)
+	var c_wood := Color(0.56, 0.40, 0.25)
+	var c_cleat := Color(0.42, 0.29, 0.18)
+	var c_steel := Color(0.24, 0.30, 0.36)
+	var c_rail := Color(0.90, 0.91, 0.90)
+
+	# 1. Four taut 3D mooring hawsers + bollard collars
+	for lp in lines:
+		var bol_pt: Vector3 = lp[0]
+		var cleat_pt: Vector3 = lp[1]
+		_st_rope_span(st, bol_pt, cleat_pt, 0.048, 0.05, c_rope_w, c_rope_y)
+		# Small collar wrap right around the yellow bollard
+		for ci in range(8):
+			var a0 := (float(ci) / 8.0) * TAU
+			var a1 := (float(ci + 1) / 8.0) * TAU
+			var p0 := bol_pt + Vector3(cos(a0) * 0.27, 0.0, sin(a0) * 0.27)
+			var p1 := bol_pt + Vector3(cos(a1) * 0.27, 0.0, sin(a1) * 0.27)
+			var d := p1 - p0
+			var yaw_c := atan2(d.x, d.z)
+			_st_box_xf(st, Transform3D(Basis(Vector3.UP, yaw_c), (p0 + p1) * 0.5), Vector3(0.08, 0.09, d.length() + 0.02), c_rope_y)
+
+	# 2. Sturdy wooden/steel boarding gangway bridging quay/jetty (Y=2.65m) cleanly onto boat deck
+	var span := gw_boat_pt - gw_quay_pt
+	var gw_len := maxf(span.length(), 0.5)
+	var dir_x := span / gw_len # Local +X runs along gangway from quay -> boat
+	var dir_z := dir_x.cross(Vector3.UP).normalized()
+	var dir_y := dir_z.cross(dir_x).normalized()
+	var gw_basis := Basis(dir_x, dir_y, dir_z)
+	var gw_mid := (gw_quay_pt + gw_boat_pt) * 0.5
+	var gw_xf := Transform3D(gw_basis, gw_mid)
+
+	var gw_w := 1.24
+	# Main timber plank deck + steel side stringer channels + end transition lips
+	_st_box_xf(st, gw_xf, Vector3(gw_len + 0.24, 0.11, gw_w), c_wood)
+	_st_box_xf(st, gw_xf * Transform3D(Basis.IDENTITY, Vector3(0.0, 0.04, -gw_w * 0.5 - 0.04)), Vector3(gw_len + 0.28, 0.18, 0.08), c_steel)
+	_st_box_xf(st, gw_xf * Transform3D(Basis.IDENTITY, Vector3(0.0, 0.04,  gw_w * 0.5 + 0.04)), Vector3(gw_len + 0.28, 0.18, 0.08), c_steel)
+	# Non-slip foot cleats across timber planks
+	for ki in range(6):
+		var kx := lerpf(-gw_len * 0.42, gw_len * 0.42, float(ki) / 5.0)
+		_st_box_xf(st, gw_xf * Transform3D(Basis.IDENTITY, Vector3(kx, 0.068, 0.0)), Vector3(0.06, 0.028, gw_w - 0.12), c_cleat)
+	# Twin white-painted safety handrails + mid rails + 4 stanchion post pairs
+	for rz: float in [-gw_w * 0.5 - 0.03, gw_w * 0.5 + 0.03]:
+		_st_box_xf(st, gw_xf * Transform3D(Basis.IDENTITY, Vector3(0.0, 0.94, rz)), Vector3(gw_len + 0.18, 0.06, 0.06), c_rail)
+		_st_box_xf(st, gw_xf * Transform3D(Basis.IDENTITY, Vector3(0.0, 0.50, rz)), Vector3(gw_len + 0.14, 0.04, 0.04), c_rail)
+		for si in range(4):
+			var sx := lerpf(-gw_len * 0.44, gw_len * 0.44, float(si) / 3.0)
+			_st_box_xf(st, gw_xf * Transform3D(Basis.IDENTITY, Vector3(sx, 0.49, rz)), Vector3(0.055, 0.92, 0.055), c_rail)
+
+	var mesh := st.commit()
+	mesh.surface_set_material(0, _get_mooring_rig_mat())
+
+	var mi := MeshInstance3D.new()
+	mi.name = "MooringAndGangwayMesh"
+	mi.mesh = mesh
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mi.visibility_range_end = 220.0
+	rig.add_child(mi)
+
+	# Walkable Layer-1 deck collider (automatically disabled the instant this boat departs!)
+	var sb := StaticBody3D.new()
+	sb.name = "GangwayColliderBody"
+	sb.collision_layer = 1
+	sb.collision_mask = 0
+	sb.transform = gw_xf
+	var col := CollisionShape3D.new()
+	var sh := BoxShape3D.new()
+	sh.size = Vector3(gw_len + 0.30, 0.16, gw_w + 0.16)
+	col.shape = sh
+	sb.add_child(col)
+	rig.add_child(sb)
+
+	return {"rig": rig, "col": col}
+
+
 func _build_fishing_fleet_4_boats() -> void:
 	var boat_packed := load("res://assets/models/TauCa.glb") as PackedScene
 	if boat_packed == null:
 		return
 
-	# 4 boats with staggered departure offsets (05:30 -> 06:30) and return (~14:30 -> 16:00)
-	# KH901 & BD942 route cleanly south of FishingJettySpur (z = -64 / -62 > -70) so they NEVER clip concrete jetty!
+	var qy := OceanPhysics.FISHING_QUAY_Y # 2.65m
+	var bol_y := qy + 0.38                # 3.03m yellow bollard mooring collar height
+
+	# 4 boats snug alongside Main Fishing Lock Quay & both flanks of Fishing Jetty Spur (~1.2m off pier edge!).
+	# Staggered departure (05:30 -> 06:30) and return (~14:30 -> 16:00).
+	# All departure/return polylines route cleanly south of FishingJettySpur (z >= -62) & through mouth (-294, -78)!
 	var configs: Array[Dictionary] = [
 		{
 			"name": "FishingBoat_KH901",
-			"berth": Vector2(-178.0, -104.0),
-			"route": [Vector2(-178.0, -104.0), Vector2(-178.0, -64.0), Vector2(-214.0, -62.0), Vector2(-248.0, -74.0), Vector2(-294.0, -78.0)],
+			"berth": Vector2(-178.0, -113.5),
+			"berth_yaw": PI * 0.5,
+			"route": [Vector2(-178.0, -113.5), Vector2(-176.0, -104.0), Vector2(-176.0, -64.0), Vector2(-214.0, -62.0), Vector2(-248.0, -74.0), Vector2(-294.0, -78.0)],
 			"offshore_center": Vector2(-415.0, -105.0),
 			"orbit_rx": 58.0, "orbit_rz": 34.0, "phase": 0.0,
-			"depart_h": 5.50, "return_h": 14.65
-		},
-		{
-			"name": "FishingBoat_BD942",
-			"berth": Vector2(-186.0, -84.0),
-			"route": [Vector2(-186.0, -84.0), Vector2(-186.0, -64.0), Vector2(-216.0, -62.0), Vector2(-250.0, -74.0), Vector2(-294.0, -78.0)],
-			"offshore_center": Vector2(-455.0, -25.0),
-			"orbit_rx": 65.0, "orbit_rz": 42.0, "phase": 1.6,
-			"depart_h": 5.65, "return_h": 14.85
+			"depart_h": 5.50, "return_h": 14.65,
+			"lines": [
+				[Vector3(-191.5, bol_y, -118.8), Vector3(-187.5, 2.95, -116.20)],
+				[Vector3(-182.5, bol_y, -118.8), Vector3(-183.5, 2.68, -116.50)],
+				[Vector3(-173.5, bol_y, -118.8), Vector3(-172.5, 2.72, -116.50)],
+				[Vector3(-165.0, bol_y, -118.8), Vector3(-168.5, 3.10, -116.10)],
+			],
+			"gw_quay": Vector3(-176.0, qy + 0.04, -118.20),
+			"gw_boat": Vector3(-176.0, qy + 0.02, -116.10),
 		},
 		{
 			"name": "FishingBoat_QNg918",
-			"berth": Vector2(-228.0, -102.0),
-			"route": [Vector2(-228.0, -102.0), Vector2(-254.0, -80.0), Vector2(-294.0, -78.0)],
+			"berth": Vector2(-229.0, -113.5),
+			"berth_yaw": PI * 0.5,
+			"route": [Vector2(-229.0, -113.5), Vector2(-240.0, -104.0), Vector2(-258.0, -82.0), Vector2(-294.0, -78.0)],
 			"offshore_center": Vector2(-385.0, 35.0),
 			"orbit_rx": 52.0, "orbit_rz": 38.0, "phase": 3.1,
-			"depart_h": 5.80, "return_h": 15.05
+			"depart_h": 5.80, "return_h": 15.05,
+			"lines": [
+				[Vector3(-240.0, bol_y, -118.8), Vector3(-238.5, 2.95, -116.20)],
+				[Vector3(-233.0, bol_y, -118.8), Vector3(-234.5, 2.68, -116.50)],
+				[Vector3(-224.0, bol_y, -118.8), Vector3(-223.5, 2.72, -116.50)],
+				[Vector3(-216.0, bol_y, -118.8), Vector3(-219.5, 3.10, -116.10)],
+			],
+			"gw_quay": Vector3(-227.0, qy + 0.04, -118.20),
+			"gw_boat": Vector3(-227.0, qy + 0.02, -116.10),
+		},
+		{
+			"name": "FishingBoat_BD942",
+			"berth": Vector2(-201.5, -90.0),
+			"berth_yaw": PI,
+			"route": [Vector2(-201.5, -90.0), Vector2(-196.0, -76.0), Vector2(-202.0, -62.0), Vector2(-224.0, -61.0), Vector2(-252.0, -74.0), Vector2(-294.0, -78.0)],
+			"offshore_center": Vector2(-455.0, -25.0),
+			"orbit_rx": 65.0, "orbit_rz": 42.0, "phase": 1.6,
+			"depart_h": 5.65, "return_h": 14.85,
+			"lines": [
+				[Vector3(-206.7, bol_y, -105.0), Vector3(-204.10, 3.10, -99.5)],
+				[Vector3(-206.7, bol_y,  -99.5), Vector3(-204.50, 2.72, -95.5)],
+				[Vector3(-206.7, bol_y,  -85.5), Vector3(-204.50, 2.68, -84.5)],
+				[Vector3(-206.7, bol_y,  -77.5), Vector3(-204.20, 2.95, -80.5)],
+			],
+			"gw_quay": Vector3(-206.20, qy + 0.04, -92.0),
+			"gw_boat": Vector3(-204.10, qy + 0.02, -92.0),
 		},
 		{
 			"name": "FishingBoat_PY964",
-			"berth": Vector2(-232.0, -68.0),
-			"route": [Vector2(-232.0, -68.0), Vector2(-256.0, -74.0), Vector2(-294.0, -78.0)],
+			"berth": Vector2(-218.5, -90.0),
+			"berth_yaw": PI,
+			"route": [Vector2(-218.5, -90.0), Vector2(-226.0, -76.0), Vector2(-254.0, -75.0), Vector2(-294.0, -78.0)],
 			"offshore_center": Vector2(-485.0, -155.0),
 			"orbit_rx": 62.0, "orbit_rz": 40.0, "phase": 4.7,
-			"depart_h": 5.95, "return_h": 15.25
+			"depart_h": 5.95, "return_h": 15.25,
+			"lines": [
+				[Vector3(-213.3, bol_y, -101.5), Vector3(-215.90, 3.10, -99.5)],
+				[Vector3(-213.3, bol_y,  -95.0), Vector3(-215.50, 2.72, -95.5)],
+				[Vector3(-213.3, bol_y,  -84.0), Vector3(-215.50, 2.68, -84.5)],
+				[Vector3(-213.3, bol_y,  -75.0), Vector3(-215.80, 2.95, -80.5)],
+			],
+			"gw_quay": Vector3(-213.80, qy + 0.04, -88.5),
+			"gw_boat": Vector3(-215.90, qy + 0.02, -88.5),
 		},
 	]
 
@@ -218,6 +467,7 @@ func _build_fishing_fleet_4_boats() -> void:
 		anchor.name = cfg["name"]
 		var berth: Vector2 = cfg["berth"]
 		anchor.position = Vector3(berth.x, 0.0, berth.y)
+		anchor.rotation = Vector3(0.0, float(cfg["berth_yaw"]), 0.0)
 		add_child(anchor)
 
 		var inst := boat_packed.instantiate() as Node3D
@@ -225,7 +475,17 @@ func _build_fishing_fleet_4_boats() -> void:
 		# Normalize 24m fishing vessel with visibility_range_end = 420m LOD for Metal 60 FPS!
 		WorldBuilderUtils.normalize_ship_glb(inst, 24.0, -0.45, PI * 0.5, 420.0)
 
+		var rig_info := _build_boat_mooring_and_gangway_rig(
+			str(cfg["name"]),
+			cfg["lines"] as Array,
+			cfg["gw_quay"] as Vector3,
+			cfg["gw_boat"] as Vector3
+		)
 		cfg["node"] = anchor
+		cfg["mooring_rig"] = rig_info["rig"]
+		cfg["gangway_col"] = rig_info["col"]
+		cfg["state"] = "moored"
+		cfg["buoyancy_blend"] = 0.0
 		_fishing_boats.append(cfg)
 
 	_update_fishing_fleet(-1.0)
@@ -264,10 +524,15 @@ static func _sample_route_polyline(pts: Array, u: float, reversed: bool = false)
 
 func _update_fishing_fleet(delta: float = -1.0) -> void:
 	var h := GameState.time_of_day
-	var smooth_a := 1.0 if delta <= 0.0 else (1.0 - exp(-9.0 * minf(delta, 0.1)))
+	var immediate := (delta <= 0.0)
+	var dt := minf(delta, 0.1) if not immediate else 0.0
+	var smooth_a := 1.0 if immediate else (1.0 - exp(-9.0 * dt))
 	for b in _fishing_boats:
 		var node: Node3D = b["node"]
+		var rig: Node3D = b.get("mooring_rig", null) as Node3D
+		var gw_col: CollisionShape3D = b.get("gangway_col", null) as CollisionShape3D
 		var berth: Vector2 = b["berth"]
+		var berth_yaw: float = float(b["berth_yaw"])
 		var route: Array = b["route"]
 		var center: Vector2 = b["offshore_center"]
 		var rx: float = b["orbit_rx"]
@@ -277,14 +542,17 @@ func _update_fishing_fleet(delta: float = -1.0) -> void:
 		var ret_h: float = b["return_h"]
 
 		var pos2 := berth
-		var heading_vec := Vector2(-1.0, 0.0)
+		var heading_vec := Vector2.ZERO
 		var orbit_entry := Vector2(center.x + cos(phase) * rx, center.y + sin(phase) * rz)
+		var state := "moored"
+		var ret_u := 0.0
 
 		if _storm_shelter_active or GameState.storm_factor > 0.55:
-			# All 4 fishing boats immediately shelter safely inside the Fishing Lock basin!
+			# All 4 fishing boats immediately shelter safely moored inside the Fishing Lock basin!
+			state = "moored"
 			pos2 = berth
-			heading_vec = Vector2(-1.0, 0.0)
 		elif h >= dep_h and h < dep_h + 0.75:
+			state = "departing"
 			var full_pts := route.duplicate()
 			full_pts.append(orbit_entry)
 			var u := (h - dep_h) / 0.75
@@ -292,33 +560,58 @@ func _update_fishing_fleet(delta: float = -1.0) -> void:
 			pos2 = sample["pos"]
 			heading_vec = sample["dir"]
 		elif h >= dep_h + 0.75 and h < ret_h:
-			# Offshore fishing cruise loop
+			state = "fishing"
 			var dur := maxf(ret_h - (dep_h + 0.75), 0.1)
 			var ang := phase + ((h - (dep_h + 0.75)) / dur) * TAU * 2.0
 			pos2 = Vector2(center.x + cos(ang) * rx, center.y + sin(ang) * rz)
 			heading_vec = Vector2(-sin(ang) * rx, cos(ang) * rz)
 		elif h >= ret_h and h < ret_h + 0.75:
+			state = "returning"
 			var full_pts := route.duplicate()
 			full_pts.append(orbit_entry)
-			var u := (h - ret_h) / 0.75
-			var sample := _sample_route_polyline(full_pts, u, true)
+			ret_u = (h - ret_h) / 0.75
+			var sample := _sample_route_polyline(full_pts, ret_u, true)
 			pos2 = sample["pos"]
 			heading_vec = sample["dir"]
 		else:
+			state = "moored"
 			pos2 = berth
-			heading_vec = Vector2(-1.0, 0.0)
+
+		b["state"] = state
+		var is_moored := (state == "moored")
+		if rig != null:
+			rig.visible = is_moored
+		if gw_col != null:
+			gw_col.disabled = not is_moored
+
+		if is_moored:
+			# V4.0 Wave 5: STRICT MOORED WAVE-LOCK (Y=0.0, pitch=0.0, roll=0.0 -> ZERO wave bobbing while moored!)
+			b["buoyancy_blend"] = 0.0
+			node.position = Vector3(berth.x, 0.0, berth.y)
+			node.rotation = Vector3(0.0, berth_yaw, 0.0)
+			continue
 
 		var target_yaw := node.rotation.y
 		if heading_vec.length_squared() > 0.0001:
 			target_yaw = atan2(-heading_vec.x, -heading_vec.y)
-			node.rotation.y = target_yaw
-		var fwd2 := Vector2(-sin(target_yaw), -cos(target_yaw))
-		var right2 := Vector2(cos(target_yaw), -sin(target_yaw))
-		# V3.1A: Frame-rate independent 4-Point Buoyancy (identical damping on 60Hz & 120Hz ProMotion!)
+			if state == "returning" and ret_u > 0.88:
+				target_yaw = lerp_angle(target_yaw, berth_yaw, smoothstep(0.88, 1.0, ret_u))
+			node.rotation.y = target_yaw if immediate else lerp_angle(node.rotation.y, target_yaw, smooth_a)
+
+		var target_blend := 1.0
+		if state == "returning" and ret_u > 0.88:
+			target_blend = 1.0 - smoothstep(0.88, 1.0, ret_u)
+		var buoy_blend: float = float(b.get("buoyancy_blend", 0.0))
+		buoy_blend = target_blend if immediate else move_toward(buoy_blend, target_blend, dt * 0.85)
+		b["buoyancy_blend"] = buoy_blend
+
+		var fwd2 := Vector2(-sin(node.rotation.y), -cos(node.rotation.y))
+		var right2 := Vector2(cos(node.rotation.y), -sin(node.rotation.y))
+		# Smooth 4-Point Buoyancy ONLY while departing / offshore fishing / returning!
 		var b4 := OceanPhysics.sample_vessel_buoyancy_4pt(pos2, fwd2, right2, 6.2, 2.3)
-		var cur_y: float = lerpf(node.position.y, b4.x, smooth_a)
-		var cur_p: float = lerpf(node.rotation.x, clampf(b4.y * 0.78, -0.22, 0.22), smooth_a)
-		var cur_r: float = lerpf(node.rotation.z, clampf(b4.z * 0.85, -0.24, 0.24), smooth_a)
+		var cur_y: float = lerpf(node.position.y, b4.x * buoy_blend, smooth_a)
+		var cur_p: float = lerpf(node.rotation.x, clampf(b4.y * 0.78, -0.22, 0.22) * buoy_blend, smooth_a)
+		var cur_r: float = lerpf(node.rotation.z, clampf(b4.z * 0.85, -0.24, 0.24) * buoy_blend, smooth_a)
 		node.position = Vector3(pos2.x, cur_y, pos2.y)
 		node.rotation.x = cur_p
 		node.rotation.z = cur_r
