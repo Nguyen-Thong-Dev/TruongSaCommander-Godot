@@ -572,19 +572,19 @@ func _resolve_goal_for_npc(npc: IslandNPC, idx: int, phase: String, radar_shift:
 	var id := npc.npc_id
 	var grp := npc.faction_group
 
-	# 0. SSN-189 BACH DANG SUBMARINE CREW — 5 Dedicated Crew Staffing All 5 Compartments 24/7!
+	# 0. KILO 636 HQ-182 HA NOI SUBMARINE CREW — 5 Dedicated Crew Staffing All 5 Compartments 24/7!
 	if grp == "sub_crew":
 		match id:
 			"sub_1":
 				return _indoor("submarine_interior", "torpedo_bay", "examine_med", "patrol_talk", "clipboard", "wrench", Vector3(68.0, 2.52, -26.0))
 			"sub_2":
-				return _indoor("submarine_interior", "sub_cic_helm", "type_console", "type_console", "none", "none", Vector3(68.0, 2.52, -26.0))
+				return _indoor("submarine_interior", "sub_cic_helm", "type_console", "sit_talk", "none", "none", Vector3(68.0, 2.52, -26.0))
 			"sub_3":
-				return _indoor("submarine_interior", "sub_cic_sonar", "examine_med", "patrol_talk", "clipboard", "clipboard", Vector3(68.0, 2.52, -26.0))
+				return _indoor("submarine_interior", "sub_cic_sonar", "type_console", "sit_talk", "none", "clipboard", Vector3(68.0, 2.52, -26.0))
 			"sub_4":
 				return _indoor("submarine_interior", "sub_galley_cook", "cook_stir", "cook_stir", "cooking_pan", "cooking_pan", Vector3(68.0, 2.52, -26.0))
 			_:
-				return _indoor("submarine_interior", "sub_reactor_watch", "examine_med", "patrol_talk", "clipboard", "clipboard", Vector3(68.0, 2.52, -26.0))
+				return _indoor("submarine_interior", "sub_reactor_watch", "examine_med", "patrol_talk", "clipboard", "wrench", Vector3(68.0, 2.52, -26.0))
 
 	# 0b. AIRFIELD MAIN GATE SECURITY GUARDS — 24/7 Armed Guards at (16.8 & 31.2, 2.52, -252.6) facing South!
 	if grp == "airfield_guard":
@@ -1337,8 +1337,10 @@ func _spawn_all_56_npcs() -> void:
 	var pal_officer_white := _make_palette("ceremonial_white", Color(0.96, 0.97, 0.99), Color(0.08, 0.14, 0.26), Color(0.94, 0.78, 0.22), "peaked_cap", Color(0.96, 0.97, 0.99), false, false, "male_adult", "fair")
 	var pal_officer_khaki := _make_palette("khaki", Color(0.72, 0.64, 0.45), Color(0.55, 0.48, 0.33), Color(0.84, 0.68, 0.24), "field_cap", Color(0.64, 0.56, 0.38), false, false, "male_adult", "medium")
 	var pal_sailor := _make_palette("sailor_stripe", Color.WHITE, Color(0.10, 0.18, 0.32), Color(0.16, 0.38, 0.66), "field_cap", Color(0.95, 0.96, 0.98), true, false, "male_adult", "tanned")
-	var pal_sub_officer := _make_palette("khaki", Color(0.24, 0.34, 0.48), Color(0.12, 0.18, 0.28), Color(0.92, 0.78, 0.24), "field_cap", Color(0.14, 0.20, 0.32), false, false, "male_adult", "fair")
-	var pal_sub_sailor := _make_palette("sailor_stripe", Color.WHITE, Color(0.10, 0.16, 0.26), Color(0.16, 0.36, 0.60), "none", Color.WHITE, true, false, "male_adult", "medium")
+	var pal_sub_officer := _make_palette("ceremonial_white", Color(0.95, 0.96, 0.98), Color(0.08, 0.14, 0.26), Color(0.92, 0.78, 0.24), "field_cap", Color(0.10, 0.16, 0.28), false, false, "male_adult", "fair")
+	var pal_sub_engineer := _make_palette("khaki", Color(0.72, 0.64, 0.45), Color(0.08, 0.14, 0.26), Color(0.92, 0.78, 0.24), "field_cap", Color(0.10, 0.16, 0.28), false, false, "male_adult", "medium")
+	var pal_sub_tech := _make_palette("sailor_stripe", Color.WHITE, Color(0.08, 0.14, 0.26), Color(0.16, 0.36, 0.60), "field_cap", Color(0.10, 0.16, 0.28), true, false, "male_adult", "medium")
+	var pal_sub_sailor := _make_palette("sailor_stripe", Color.WHITE, Color(0.08, 0.14, 0.26), Color(0.16, 0.36, 0.60), "none", Color.WHITE, true, false, "male_adult", "tanned")
 	var pal_marine := _make_palette("marine_camo", Color(0.24, 0.35, 0.20), Color(0.20, 0.30, 0.17), Color(0.32, 0.38, 0.22), "helmet", Color(0.22, 0.32, 0.18), false, false, "male_adult", "tanned")
 	var pal_marine_deep := _make_palette("marine_camo", Color(0.24, 0.35, 0.20), Color(0.20, 0.30, 0.17), Color(0.32, 0.38, 0.22), "helmet", Color(0.22, 0.32, 0.18), false, false, "male_adult", "deep")
 	var pal_aviation := _make_palette("khaki", Color(0.22, 0.38, 0.56), Color(0.14, 0.22, 0.34), Color(0.92, 0.78, 0.22), "field_cap", Color(0.18, 0.30, 0.46), false, false, "male_adult", "medium")
@@ -1458,12 +1460,12 @@ func _spawn_all_56_npcs() -> void:
 		{"id": "fam_6", "name": "Chị Hoàng Thị Nga", "role": "Nội trợ · Gia đình Nhà Số 6", "group": "family", "military": false, "home": "civilian_house_6", "work": "civilian_house_6", "appearance": pal_fem_sky, "dialogues": PackedStringArray(["Mời Thủ Trưởng ghé thăm gia đình em! Bé Thảo Nhi vừa vẽ bức tranh tàu hải quân đẹp lắm ạ!"])},
 		{"id": "pagoda_monk", "name": "Thầy Thích Minh Tâm", "role": "Trụ trì Chùa Trường Sa Lớn", "group": "civilian", "military": false, "home": "guest_house", "work": "guest_house", "appearance": pal_monk, "area_report": "Chùa Trường Sa Lớn hương khói thanh tịnh, tiếng chuông sớm chiều cầu quốc thái dân an!", "dialogues": PackedStringArray(["A Di Đà Phật! Nguyện cầu mưa thuận gió hòa, sóng yên biển lặng cho quân dân Trường Sa bình an!", "Chào Thủ Trưởng! Sáng nay hoa Bàng Vuông trước sân chùa tỏa hương thật thanh khiết!", "Thầy cầu chúc các chiến sĩ vững tay súng, bà con ngư dân đi biển bình an!", "Mỗi tiếng chuông chùa ngân vang là thêm một nhịp nối Trường Sa với đất liền thân yêu!"])},
 
-		# --- 9. 5 Dedicated SSN-189 Bạch Đằng Nuclear Submarine Crew (Always Active Indoors!) ---
-		{"id": "sub_1", "name": "Thượng úy Vũ Đức Anh", "role": "Sĩ quan Ngư lôi · SSN-189", "group": "sub_crew", "military": true, "home": "submarine_interior", "work": "submarine_interior", "slot": "torpedo_bay", "appearance": pal_sub_officer, "area_report": "Khoang 1 Ngư lôi: 4 ống phóng 533mm & cơ số đạn dự phòng đạt chuẩn niêm phong sẵn sàng phóng!", "dialogues": PackedStringArray(["Báo cáo Thủ Trưởng! 4 ống phóng ngư lôi 533mm mũi tàu đã kiểm tra áp suất đạt chuẩn 100%!", "Cửa khoang kín nước vận hành trơn tru, giá thủy lực ngư lôi dự phòng chốt chặt an toàn!"])},
-		{"id": "sub_2", "name": "Thiếu úy Nguyễn Quang Minh", "role": "Sĩ quan Lái tàu CIC · SSN-189", "group": "sub_crew", "military": true, "home": "submarine_interior", "work": "submarine_interior", "slot": "sub_cic_helm", "appearance": pal_sub_officer, "area_report": "Khoang 2 CIC Lái tàu: Bánh lái độ sâu, bơm dằn cân bằng và chân vịt không tiếng ồn sẵn sàng ra khơi!", "dialogues": PackedStringArray(["Báo cáo Thủ trưởng! Hệ thống lái thủy lực và van dằn SSN-189 sẵn sàng lệnh lặn khẩn cấp!", "Tàu neo êm tại Quân Cảng, chờ lệnh Thủ Trưởng xuất kích tuần tra Trường Sa!"])},
-		{"id": "sub_3", "name": "Trung úy Trần Quốc Bảo", "role": "Trực Sonar CIC · SSN-189", "group": "sub_crew", "military": true, "home": "submarine_interior", "work": "submarine_interior", "slot": "sub_cic_sonar", "appearance": pal_sub_sailor, "area_report": "Khoang 2 CIC Sonar: Kính tiềm vọng quang điện & Sonar thụ động giám sát toàn vùng biển sạch mục tiêu lạ!", "dialogues": PackedStringArray(["Báo cáo Thủ Trưởng! Sonar chủ động và thụ động bắt rõ tiếng chân vịt tàu mặt nước trong bán kính 40 hải lý!", "Màn hình bản đồ tác chiến Biển Đông đồng bộ trực tiếp với Đài Chỉ Huy Đảo!"])},
-		{"id": "sub_4", "name": "Chiến sĩ Lê Văn Hùng", "role": "Đầu bếp Tàu ngầm · SSN-189", "group": "sub_crew", "military": true, "home": "submarine_interior", "work": "submarine_interior", "slot": "sub_galley_cook", "appearance": pal_sub_sailor, "area_report": "Khoang 4 Bếp Tàu ngầm: Thực đơn cá kho, canh chua & cà phê nóng sẵn sàng tiếp sức kíp trực!", "dialogues": PackedStringArray(["Mời Thủ Trưởng dùng bữa nóng hổi tại Bếp tàu ngầm ạ! Nồi canh chua cá biển vừa nấu xong thơm lừng!", "Anh em thủy thủ đi biển sâu vất vả nên em luôn nấu đủ chất để cả tàu khỏe re!"])},
-		{"id": "sub_5", "name": "Đại úy Phạm Hoàng Long", "role": "Kỹ sư Lò Hạt nhân PWR · SSN-189", "group": "sub_crew", "military": true, "home": "submarine_interior", "work": "submarine_interior", "slot": "sub_reactor_watch", "appearance": pal_sub_officer, "area_report": "Khoang 5 Lò PWR: Công suất ổn định 98.4%, ánh xanh Cherenkov chuẩn mực, an toàn bức xạ 100%!", "dialogues": PackedStringArray(["Báo cáo Thủ Trưởng! Lò phản ứng hạt nhân PWR chạy cực êm ở 98.4% công suất, thanh điều khiển ổn định!", "Vòng làm mát sơ cấp và kính chì bảo vệ Khoang 5 đạt tiêu chuẩn an toàn tuyệt đối!"])},
+		# --- 9. 5 Dedicated Kilo 636 HQ-182 Hà Nội Diesel-Electric Submarine Crew (Always Active Indoors!) ---
+		{"id": "sub_1", "name": "Thượng úy Vũ Đức Anh", "role": "Sĩ quan Ngư lôi · Kilo 636 HQ-182", "group": "sub_crew", "military": true, "home": "submarine_interior", "work": "submarine_interior", "slot": "torpedo_bay", "appearance": pal_sub_officer, "area_report": "Khoang 1 Ngư lôi: 6 ống phóng 533mm (2 hàng × 3 ống), 2 ngư lôi & 2 tên lửa hành trình Klub-S đạt chuẩn niêm phong sẵn sàng chiến đấu!", "dialogues": PackedStringArray(["Báo cáo Thủ Trưởng! Cả 6 ống phóng ngư lôi 533mm mũi tàu Kilo 636 đã kiểm tra áp suất đạt chuẩn 100%!", "Hai quả ngư lôi xanh và hai tên lửa Klub-S 3M-54E trên giá đã chốt an toàn, palăng xích nạp đạn hoạt động êm!"])},
+		{"id": "sub_2", "name": "Thiếu úy Nguyễn Quang Minh", "role": "Sĩ quan Lái tàu CIC · Kilo 636 HQ-182", "group": "sub_crew", "military": true, "home": "submarine_interior", "work": "submarine_interior", "slot": "sub_cic_helm", "appearance": pal_sub_officer, "area_report": "Khoang 2 CIC Lái tàu: Hai cần lái độ sâu, giàn van khí nén dằn cân bằng và chân vịt 7 cánh tĩnh âm sẵn sàng xuất kích!", "dialogues": PackedStringArray(["Báo cáo Thủ Trưởng! Hệ thống lái thủy lực, bánh lái độ sâu và van khí nén dằn Kilo 636 sẵn sàng lệnh lặn khẩn cấp!", "Tàu ngầm HQ-182 Hà Nội neo êm tại Quân Cảng, chờ lệnh Thủ Trưởng xuất kích tuần tra Trường Sa!"])},
+		{"id": "sub_3", "name": "Trung úy Trần Quốc Bảo", "role": "Trực Sonar CIC · Kilo 636 HQ-182", "group": "sub_crew", "military": true, "home": "submarine_interior", "work": "submarine_interior", "slot": "sub_cic_sonar", "appearance": pal_sub_tech, "area_report": "Khoang 2 CIC Sonar: Kính tiềm vọng quang học, bàn hải đồ Biển Đông & tổ hợp Sonar MGK-400EM giám sát sạch mục tiêu lạ!", "dialogues": PackedStringArray(["Báo cáo Thủ Trưởng! Sonar thụ động Kilo 636 bắt rõ tiếng chân vịt tàu mặt nước trong bán kính 40 hải lý!", "Kính tiềm vọng quang học và bàn hải đồ Biển Đông đã đồng bộ tọa độ tác chiến với Sở Chỉ Huy Đảo!"])},
+		{"id": "sub_4", "name": "Chiến sĩ Lê Văn Hùng", "role": "Đầu bếp Tàu ngầm · Kilo 636 HQ-182", "group": "sub_crew", "military": true, "home": "submarine_interior", "work": "submarine_interior", "slot": "sub_galley_cook", "appearance": pal_sub_sailor, "area_report": "Khoang 4 Bếp Tàu ngầm: Nồi hải sản nóng hổi, cá biển kho & cà phê phin sẵn sàng tiếp sức kíp trực Lữ đoàn 189!", "dialogues": PackedStringArray(["Mời Thủ Trưởng dùng bữa hải sản nóng hổi tại Bếp tàu ngầm Kilo 636 ạ! Nồi canh chua cá biển đang sôi thơm lừng!", "Anh em thủy thủ Lữ đoàn 189 đi biển sâu vất vả nên em luôn nấu đủ chất nóng sốt cho cả tàu!"])},
+		{"id": "sub_5", "name": "Đại úy Phạm Hoàng Long", "role": "Kỹ sư Cơ Điện Diesel-Ắc quy · Kilo 636 HQ-182", "group": "sub_crew", "military": true, "home": "submarine_interior", "work": "submarine_interior", "slot": "sub_reactor_watch", "appearance": pal_sub_engineer, "area_report": "Khoang 5 Cơ Điện Diesel-Điện: 2 tổ máy phát 30DG, tủ điện cao thế & giàn ắc quy sạc đầy 98.4%, độ ồn cực thấp!", "dialogues": PackedStringArray(["Báo cáo Thủ Trưởng! Hai tổ máy phát Diesel-Điện Kilo 636 và tủ điện cao thế vận hành ổn định 100%, giàn ắc quy đạt 98.4%!", "Hệ thống đường ống làm mát, nhiên liệu, khí nén và nắp hầm ắc quy dưới sàn đã kiểm tra kín tuyệt đối, sẵn sàng lặn tĩnh âm!"])},
 
 		# --- 10. V3.0 Wave 3: 2 Airfield Gate Guards + 6 UAV Battalion Crew (8 New NPCs -> 75 Total!) ---
 		{"id": "gate_guard_1", "name": "Hạ sĩ Trần Quang Khải", "role": "Vệ Binh Cổng Tây Sân Bay", "group": "airfield_guard", "military": true, "home": "uav_barracks", "work": "uav_ops", "appearance": pal_marine, "area_report": "Cổng Tây Sân Bay Trường Sa kiểm soát nghiêm ngặt 24/24, hàng rào bảo vệ đường băng & Tiểu đoàn UAV an toàn tuyệt đối!", "dialogues": PackedStringArray(["Nghiêm! Chào Thủ Trưởng vào kiểm tra Sân Bay & Tiểu đoàn UAV!", "Báo cáo Thủ Trưởng, thanh chắn tự động và vọng gác Cổng Tây hoạt động chuẩn xác 100%!"])},
@@ -1533,9 +1535,9 @@ func _spawn_all_56_npcs() -> void:
 			"Hôm nay rau vườn đảo xanh tốt, cá biển tươi ngon lắm, Thủ Trưởng ở lại dùng cơm nhé!",
 		]),
 		"sub_crew": PackedStringArray([
-			"Thủy thủ đoàn SSN-189 Bạch Đằng luôn giữ kỷ luật thép, sẵn sàng lặn sâu tuần tra dài ngày!",
-			"Mọi khoang kín nước, van áp suất và thiết bị hàng hải đều được kiểm tra định kỳ mỗi giờ!",
-			"Được phục vụ trên tàu ngầm hạt nhân hiện đại bảo vệ Trường Sa là niềm tự hào lớn nhất của chúng tôi!",
+			"Thủy thủ đoàn Tàu ngầm Kilo 636 HQ-182 Hà Nội luôn giữ kỷ luật thép, sẵn sàng lặn sâu tuần tra dài ngày!",
+			"Mọi cửa khoang kín nước, van khí nén áp suất và máy phát Diesel-Điện đều được kiểm tra định kỳ mỗi giờ!",
+			"Tự hào mang trên vai truyền thống Lữ đoàn Tàu ngầm 189, kiên cường bảo vệ chủ quyền Trường Sa!",
 		]),
 		"airfield_guard": PackedStringArray([
 			"Nghiêm! Chào Thủ Trưởng vào kiểm tra Sân Bay & Tiểu đoàn UAV!",

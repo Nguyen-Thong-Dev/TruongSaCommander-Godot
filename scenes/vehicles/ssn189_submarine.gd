@@ -1,19 +1,19 @@
 extends Node3D
 class_name SSN189Submarine
 
-## SSN-189 Bach Dang Nuclear Attack Submarine (Metal iOS 60 FPS, 0 Dynamic Lights)
-## - Loads res://assets/models/TauNgam.glb (82m, waterline -8.6m, bow aligned to -Z, cast_shadow = OFF)
-## - Moored cleanly alongside Main Naval Pier at (68.0, 0.0, 18.0) facing West (-X, open water ahead)
-## - Full 6-DOF dynamics: throttle, rudder, ballast diving down to 360m depth, PWR reactor output %
-## - Reusable zero-leak VLS cruise missile & bow torpedo launch animations
-## - Telescoping Periscope mast + Periscope Camera3D mode + Volumetric underwater bow floodlight cone
-## - AI XO Autopilot Patrol Mission callable both on-island and aboard, with departure horn & radio signals
-## - Live GameState.sub_pos/dir/speed/surf Kelvin V-wake synchronization
+## Tàu Ngầm Kilo 636 · HQ-182 Hà Nội (Project 636.1 Varshavyanka, Metal iOS 60 FPS, 0 Outdoor Dynamic Lights)
+## - Procedural cached Kilo636Builder exterior (73.8m x 9.9m, matte anechoic rubber tiles, 6 bow torpedo doors,
+##   articulated bow hydroplanes, 3 retractable sail masts, fold-down railings, 7-bladed skewed bronze propeller)
+## - Moored rigidly at Main Naval Pier 1 (68.0, 0.0, 16.5) facing West (-X) with ZERO wave bobbing,
+##   4 taut 3D mooring lines to yellow bollards & walkable boarding gangway from (58.0, 2.85, 6.0) onto dorsal deck!
+## - Instant cast-off (hides ropes & gangway) into smooth 4-point ocean wave buoyancy when propulsion engages!
+## - 100% API & Save compatibility: keeps node $SSN189Submarine, save key "ssn189", GameState.sub_*,
+##   all public methods (enter_vehicle, exit_vehicle, launch_torpedo, launch_vls, start_autopilot_patrol, etc.)
 
 signal submarine_announcement(msg: String)
 
-const BERTH_POS := Vector3(68.0, 0.0, 18.0)
-const BERTH_YAW: float = PI * 0.5  # Local -Z (bow) points -X (West) parallel to Main Naval Pier
+const BERTH_POS := Vector3(68.0, 0.0, 16.5)
+const BERTH_YAW: float = PI * 0.5  # Local -Z (bow) points -X (West) parallel to Main Pier 1
 const PIER_INTERACT_POS := Vector3(68.0, 2.85, 5.0)
 const PIER_EXIT_POS := Vector3(68.0, 3.05, 2.0)
 const DK1_CENTER := Vector2(1555.0, 1315.0)
@@ -28,10 +28,10 @@ const PATROL_WAYPOINTS: Array[Vector2] = [
 	Vector2(55.0, 195.0),
 	Vector2(345.0, 255.0),
 	Vector2(415.0, 95.0),
-	Vector2(280.0, 110.0),
-	Vector2(142.0, 72.0),
-	Vector2(116.0, 24.0),
-	Vector2(68.0, 18.0),
+	Vector2(280.0, 145.0),
+	Vector2(116.0, 118.0),
+	Vector2(106.0, 32.0),
+	Vector2(68.0, 16.5),
 ]
 
 const NORTH_PATROL_WAYPOINTS: Array[Vector2] = [
@@ -41,9 +41,9 @@ const NORTH_PATROL_WAYPOINTS: Array[Vector2] = [
 	Vector2(-420.0, -1120.0),
 	Vector2(180.0, -740.0),
 	Vector2(420.0, -180.0),
-	Vector2(142.0, 72.0),
-	Vector2(116.0, 24.0),
-	Vector2(68.0, 18.0),
+	Vector2(116.0, 118.0),
+	Vector2(106.0, 32.0),
+	Vector2(68.0, 16.5),
 ]
 
 const RESCUE_WAYPOINTS: Array[Vector2] = [
@@ -51,9 +51,9 @@ const RESCUE_WAYPOINTS: Array[Vector2] = [
 	Vector2(-240.0, 115.0),
 	Vector2(-520.0, 180.0),
 	Vector2(-340.0, 260.0),
-	Vector2(142.0, 72.0),
-	Vector2(116.0, 24.0),
-	Vector2(68.0, 18.0),
+	Vector2(116.0, 118.0),
+	Vector2(106.0, 32.0),
+	Vector2(68.0, 16.5),
 ]
 
 ## Public state for Inspector / external UI / AI XO integration
@@ -65,6 +65,9 @@ var _throttle_override: float = 0.0
 var _use_throttle_override: bool = false
 
 var _is_controlling: bool = false
+var _is_moored_at_berth: bool = true
+var _has_cleared_berth: bool = false
+var _buoyancy_blend: float = 0.0
 var _player_ref: Node3D = null
 var _periscope_mode: bool = false
 var _floodlight_manual: int = 0  # 0 = auto (on when submerged/night), 1 = forced ON, -1 = forced OFF
@@ -79,8 +82,10 @@ var _roll_rad: float = 0.0
 var _heave_vel: float = 0.0
 var _pitch_vel: float = 0.0
 var _roll_vel: float = 0.0
-var _reactor_power_pct: float = 18.0
+var _reactor_power_pct: float = 18.0  # Preserved internal var name; represents Diesel-Electric / Battery Load %
 var _periscope_ext: float = 0.0
+var _radar_mast_ext: float = 1.0
+var _snorkel_mast_ext: float = 1.0
 var _anim_t: float = 0.0
 
 # AI XO autopilot patrol state machine
@@ -98,9 +103,16 @@ var _rmb_looking: bool = false
 
 var _hull_root: Node3D = null
 var _hull_collider: CollisionShape3D = null
+var _sail_collider: CollisionShape3D = null
 var _game_state: Node = null
 var _ocean_physics: Node = null
+var _propeller_pivot: Node3D = null
 var _periscope_mast: Node3D = null
+var _radar_mast: Node3D = null
+var _snorkel_mast: Node3D = null
+var _deck_railings: MeshInstance3D = null
+var _sail_flag: MeshInstance3D = null
+var _berth_mooring_root: Node3D = null
 var _floodlight_cone: MeshInstance3D = null
 var _floodlight_lens_mat: StandardMaterial3D = null
 var _horn_ring: MeshInstance3D = null
@@ -110,7 +122,7 @@ var _chase_pivot: Node3D = null
 var _chase_cam: Camera3D = null
 var _periscope_cam: Camera3D = null
 
-# Reusable weapon pools (zero allocations / zero GPU leaks!)
+# Reusable weapon pools (zero runtime allocations / zero GPU leaks!)
 var _vls_pool: Array[Dictionary] = []
 var _torp_pool: Array[Dictionary] = []
 var _vls_next_idx: int = 0
@@ -120,7 +132,7 @@ var _action_buttons: Array[Dictionary] = [
 	{"id": "dive", "label": "Lặn -25m"},
 	{"id": "surface", "label": "Nổi mặt nước"},
 	{"id": "periscope", "label": "Kính tiềm vọng"},
-	{"id": "vls", "label": "Phóng VLS"},
+	{"id": "vls", "label": "Phóng Klub-S"},
 	{"id": "floodlight", "label": "Đèn đáy biển"},
 	{"id": "autopilot", "label": "AI Tuần tra"},
 ]
@@ -133,10 +145,14 @@ func _ready() -> void:
 	global_position = BERTH_POS
 	_yaw = BERTH_YAW
 	rotation = Vector3(0.0, _yaw, 0.0)
+	_is_moored_at_berth = true
+	_buoyancy_blend = 0.0
 
 	_build_hull_and_subsystems()
+	_build_berth_mooring_and_gangway()
 	_build_weapon_pools()
 	_build_cameras()
+	_set_moored_at_berth(true)
 	_sync_transform_and_wake(0.016)
 
 
@@ -145,59 +161,52 @@ func _build_hull_and_subsystems() -> void:
 	_hull_root.name = "SubmarineHullRoot"
 	add_child(_hull_root)
 
-	# Basic hull collider when moored/surfaced and unoccupied (prevents player walking through hull!)
+	# Walkable dorsal deck + sail colliders when moored/surfaced and unoccupied (top of deck sits strictly at Y = 2.72m!)
 	var hull_body := StaticBody3D.new()
 	hull_body.name = "SSN189HullCollider"
 	hull_body.collision_layer = 1
 	hull_body.collision_mask = 0
-	hull_body.position = Vector3(0.0, 1.5, -2.0)
 	var hull_col := CollisionShape3D.new()
 	var hull_box := BoxShape3D.new()
-	hull_box.size = Vector3(11.5, 9.0, 78.0)
+	hull_box.size = Vector3(6.6, 8.72, 66.0)
 	hull_col.shape = hull_box
+	hull_col.position = Vector3(0.0, -1.64, -1.0)
 	hull_body.add_child(hull_col)
+
+	var sail_col := CollisionShape3D.new()
+	var sail_box := BoxShape3D.new()
+	sail_box.size = Vector3(2.2, 4.95, 11.8)
+	sail_col.shape = sail_box
+	sail_col.position = Vector3(0.0, 5.18, Kilo636Builder.SAIL_CENTER_Z)
+	hull_body.add_child(sail_col)
+
 	_hull_root.add_child(hull_body)
 	_hull_collider = hull_col
+	_sail_collider = sail_col
 
-	# 1. Load TauNgam.glb normalized to 82m, waterline -8.6m, rot_y = -PI/2 so bow (-X raw) points -Z forward!
-	var glb_path := "res://assets/models/TauNgam.glb"
-	if ResourceLoader.exists(glb_path):
-		var sub_packed := load(glb_path) as PackedScene
-		if sub_packed != null:
-			var sub_inst := sub_packed.instantiate() as Node3D
-			if sub_inst != null:
-				sub_inst.name = "TauNgamModel"
-				_hull_root.add_child(sub_inst)
-				WorldBuilderUtils.normalize_ship_glb(sub_inst, 82.0, -8.6, -PI * 0.5, 0.0)
+	# 1. Procedural Vietnam People's Navy Project 636.1 Kilo-Class Exterior ("182" — HQ-182 Hà Nội)
+	var refs := Kilo636Builder.spawn_kilo636(_hull_root, "182", Vector3.ZERO, 0.0, false)
+	_propeller_pivot = refs.get("propeller") as Node3D
+	_periscope_mast = refs.get("periscope_mast") as Node3D
+	_radar_mast = refs.get("radar_mast") as Node3D
+	_snorkel_mast = refs.get("snorkel_mast") as Node3D
+	_deck_railings = refs.get("deck_railings") as MeshInstance3D
+	_sail_flag = refs.get("flag") as MeshInstance3D
 
-	# 2. Telescoping Periscope Mast atop conning tower sail (sail is at local z ~ -14.3, top y ~ 15.2)
-	var m_steel := WorldBuilderUtils.get_mat("stainless")
-	var m_dark := WorldBuilderUtils.get_mat("navy_steel")
-	_periscope_mast = Node3D.new()
-	_periscope_mast.name = "PeriscopeMast"
-	_periscope_mast.position = Vector3(0.0, 12.2, -14.3)
-	_hull_root.add_child(_periscope_mast)
-	WorldBuilderUtils.add_cylinder(_periscope_mast, Vector3(0.0, 2.2, 0.0), 0.14, 0.18, 4.4, m_steel, false, false, 10)
-	WorldBuilderUtils.add_box(_periscope_mast, Vector3(0.0, 4.55, -0.14), Vector3(0.32, 0.36, 0.56), m_dark, false, false)
-	var lens_mat := StandardMaterial3D.new()
-	lens_mat.albedo_color = Color(0.18, 0.92, 0.72)
-	lens_mat.emission_enabled = true
-	lens_mat.emission = Color(0.18, 0.95, 0.78)
-	lens_mat.emission_energy_multiplier = 2.0
-	WorldBuilderUtils.add_box(_periscope_mast, Vector3(0.0, 4.55, -0.44), Vector3(0.20, 0.16, 0.05), lens_mat, false, false)
+	# 2. Sail navigation lights (Red port, Green starboard, White masthead - emissive only, 0 dynamic lights!)
+	WorldBuilderUtils.add_box(_hull_root, Vector3(-1.14, 6.85, -14.72), Vector3(0.16, 0.18, 0.22), WorldBuilderUtils.get_mat("beacon_red"), false, false)
+	WorldBuilderUtils.add_box(_hull_root, Vector3( 1.14, 6.85, -14.72), Vector3(0.16, 0.18, 0.22), WorldBuilderUtils.get_mat("beacon_green"), false, false)
+	WorldBuilderUtils.add_box(_hull_root, Vector3( 0.00, 7.90,  -7.20), Vector3(0.18, 0.22, 0.18), WorldBuilderUtils.get_mat("beacon_white"), false, false)
 
-	# Sail navigation lights (Red port, Green starboard, White masthead - emissive only, 0 lights!)
-	WorldBuilderUtils.add_box(_hull_root, Vector3(-1.35, 13.4, -14.8), Vector3(0.22, 0.22, 0.30), WorldBuilderUtils.get_mat("beacon_red"), false, false)
-	WorldBuilderUtils.add_box(_hull_root, Vector3( 1.35, 13.4, -14.8), Vector3(0.22, 0.22, 0.30), WorldBuilderUtils.get_mat("beacon_green"), false, false)
-	WorldBuilderUtils.add_box(_hull_root, Vector3( 0.00, 15.6, -13.2), Vector3(0.20, 0.26, 0.20), WorldBuilderUtils.get_mat("beacon_white"), false, false)
-
-	# 3. Underwater Volumetric Bow Floodlight Cone (additive shader cone, 0 SpotLight / 0 OmniLight!)
+	# 3. Underwater Volumetric Bow Floodlight Cone cleanly below MGK-400 sonar grille (z = -35.98, y = -3.38; 0 SpotLight!)
 	_floodlight_lens_mat = StandardMaterial3D.new()
 	_floodlight_lens_mat.albedo_color = Color(0.75, 0.96, 1.0)
 	_floodlight_lens_mat.emission_enabled = true
 	_floodlight_lens_mat.emission = Color(0.70, 0.95, 1.0)
 	_floodlight_lens_mat.emission_energy_multiplier = 3.5
-	WorldBuilderUtils.add_cylinder(_hull_root, Vector3(0.0, -1.6, -40.7), 0.45, 0.45, 0.22, _floodlight_lens_mat, false, false, 12)
+	var lens_mi := WorldBuilderUtils.add_cylinder(_hull_root, Vector3(0.0, -3.38, -35.98), 0.34, 0.34, 0.18, _floodlight_lens_mat, false, false, 10)
+	lens_mi.name = "SubFloodlight"
+	lens_mi.rotation.x = PI * 0.5
 
 	var cone_shader := Shader.new()
 	cone_shader.code = """
@@ -215,8 +224,8 @@ void fragment() {
 	var cone_mat := ShaderMaterial.new()
 	cone_mat.shader = cone_shader
 	var cone := CylinderMesh.new()
-	cone.top_radius = 0.65
-	cone.bottom_radius = 18.5
+	cone.top_radius = 0.55
+	cone.bottom_radius = 17.5
 	cone.height = 95.0
 	cone.radial_segments = 18
 	cone.rings = 4
@@ -227,13 +236,13 @@ void fragment() {
 	_floodlight_cone = MeshInstance3D.new()
 	_floodlight_cone.name = "UnderwaterBowFloodlightCone"
 	_floodlight_cone.mesh = cone
-	_floodlight_cone.position = Vector3(0.0, -3.5, -88.2)
+	_floodlight_cone.position = Vector3(0.0, -5.2, -83.4)
 	_floodlight_cone.rotation.x = PI * 0.5 - 0.04
 	_floodlight_cone.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_floodlight_cone.visible = false
 	_hull_root.add_child(_floodlight_cone)
 
-	# 4. Lightweight Acoustic Departure Horn Pulse Ring above sail (reused, zero alloc!)
+	# 4. Lightweight Acoustic Departure Horn Pulse Ring above Kilo sail (reused, zero alloc!)
 	_horn_ring_mat = StandardMaterial3D.new()
 	_horn_ring_mat.albedo_color = Color(0.28, 0.88, 1.0, 0.0)
 	_horn_ring_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
@@ -243,9 +252,9 @@ void fragment() {
 	_horn_ring_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
 
 	var ring_mesh := CylinderMesh.new()
-	ring_mesh.top_radius = 4.0
-	ring_mesh.bottom_radius = 4.0
-	ring_mesh.height = 0.35
+	ring_mesh.top_radius = 3.6
+	ring_mesh.bottom_radius = 3.6
+	ring_mesh.height = 0.32
 	ring_mesh.radial_segments = 24
 	ring_mesh.cap_top = false
 	ring_mesh.cap_bottom = false
@@ -254,15 +263,66 @@ void fragment() {
 	_horn_ring = MeshInstance3D.new()
 	_horn_ring.name = "DepartureHornRing"
 	_horn_ring.mesh = ring_mesh
-	_horn_ring.position = Vector3(0.0, 15.8, -14.3)
+	_horn_ring.position = Vector3(0.0, 8.85, Kilo636Builder.SAIL_CENTER_Z)
 	_horn_ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_horn_ring.visible = false
 	_hull_root.add_child(_horn_ring)
 
 
+func _build_berth_mooring_and_gangway() -> void:
+	# Fixed in world space (top_level = true) at Main Pier 1; hidden & colliders disabled the instant HQ-182 departs!
+	var py := OceanPhysics.ISLAND_PIER_Y  # 2.85m
+	var bol_y := py + 0.42
+	# Exact yellow bollards along Main Pier 1 south edge (z = 5.1, range(18, 124, 11) -> 29, 40, 84, 106)
+	# Leaves generous clear zone around the walkable boarding gangway at x = 58.0!
+	var bollards: Array[Vector3] = [
+		Vector3( 29.0, bol_y, 5.1), # Bow line
+		Vector3( 40.0, bol_y, 5.1), # Forward spring
+		Vector3( 84.0, bol_y, 5.1), # Aft spring
+		Vector3(106.0, bol_y, 5.1), # Stern line
+	]
+	_berth_mooring_root = Kilo636Builder.build_berth_mooring_and_gangway(
+		self,
+		"HQ182_BerthMooringAndGangway",
+		BERTH_POS,
+		BERTH_YAW,
+		1.0,  # Starboard (+X local) faces Main Pier 1 (-Z world) when yaw = PI/2
+		bollards,
+		Vector3(58.0, py, 6.0),
+		-10.0,  # Maps directly to world x = 58.0 right at the submarine interior boarding entrance!
+		true
+	)
+	_berth_mooring_root.top_level = true
+	_berth_mooring_root.global_position = Vector3.ZERO
+	_berth_mooring_root.global_rotation = Vector3.ZERO
+
+
+func _set_moored_at_berth(moored: bool) -> void:
+	var changed := (_is_moored_at_berth != moored)
+	_is_moored_at_berth = moored
+	if moored:
+		_has_cleared_berth = false
+		_buoyancy_blend = 0.0
+		_heave_vel = 0.0
+		_pitch_vel = 0.0
+		_roll_vel = 0.0
+		_pitch_rad = 0.0
+		_roll_rad = 0.0
+		global_position = BERTH_POS
+		_yaw = BERTH_YAW
+		rotation = Vector3(0.0, BERTH_YAW, 0.0)
+		if _hull_root != null:
+			_hull_root.rotation = Vector3.ZERO
+	Kilo636Builder.set_mooring_active(_berth_mooring_root, moored)
+	if changed and not moored:
+		_has_cleared_berth = false
+		_buoyancy_blend = 0.0
+
+
 func _build_weapon_pools() -> void:
-	# Preallocate 4 reusable VLS supersonic missiles + 2 reusable heavyweight torpedoes (0 runtime alloc!)
+	# Preallocate 4 reusable Klub-S (3M-54E) cruise missiles + 2 reusable 533mm heavyweight torpedoes (0 runtime alloc!)
 	var m_body := WorldBuilderUtils.get_mat("white_paint")
+	var m_band := WorldBuilderUtils.get_mat("navy_steel")
 	var m_nose := WorldBuilderUtils.get_mat("red_crimson")
 	var m_torp := WorldBuilderUtils.get_mat("navy_steel")
 
@@ -283,12 +343,14 @@ func _build_weapon_pools() -> void:
 
 	for i in range(4):
 		var m_root := Node3D.new()
-		m_root.name = "VLS_Missile_%d" % i
+		m_root.name = "KlubS_Missile_%d" % i
 		m_root.top_level = true
 		m_root.visible = false
 		add_child(m_root)
-		WorldBuilderUtils.add_cylinder(m_root, Vector3(0.0, 0.0, 0.0), 0.26, 0.26, 5.2, m_body, false, false, 10)
-		WorldBuilderUtils.add_cylinder(m_root, Vector3(0.0, 3.1, 0.0), 0.03, 0.26, 1.1, m_nose, false, false, 10)
+		# Authentic banded Klub-S (3M-54E) 533mm submarine-launched cruise missile silhouette
+		WorldBuilderUtils.add_cylinder(m_root, Vector3(0.0, 0.0, 0.0), 0.25, 0.25, 5.4, m_body, false, false, 10)
+		WorldBuilderUtils.add_cylinder(m_root, Vector3(0.0, -1.65, 0.0), 0.27, 0.27, 1.2, m_band, false, false, 10)
+		WorldBuilderUtils.add_cylinder(m_root, Vector3(0.0, 3.25, 0.0), 0.03, 0.25, 1.15, m_nose, false, false, 10)
 		WorldBuilderUtils.add_cylinder(m_root, Vector3(0.0, -4.6, 0.0), 0.12, 0.68, 4.4, flame_mat, false, false, 10)
 		_vls_pool.append({
 			"node": m_root,
@@ -306,9 +368,9 @@ func _build_weapon_pools() -> void:
 		t_root.top_level = true
 		t_root.visible = false
 		add_child(t_root)
-		var cyl := WorldBuilderUtils.add_cylinder(t_root, Vector3(0.0, 0.0, 0.0), 0.27, 0.27, 6.2, m_torp, false, false, 10)
+		var cyl := WorldBuilderUtils.add_cylinder(t_root, Vector3(0.0, 0.0, 0.0), 0.26, 0.26, 6.2, m_torp, false, false, 10)
 		cyl.rotation.x = PI * 0.5
-		var tip := WorldBuilderUtils.add_cylinder(t_root, Vector3(0.0, 0.0, -3.45), 0.05, 0.27, 0.75, m_nose, false, false, 10)
+		var tip := WorldBuilderUtils.add_cylinder(t_root, Vector3(0.0, 0.0, -3.45), 0.05, 0.26, 0.75, m_nose, false, false, 10)
 		tip.rotation.x = -PI * 0.5
 		var wake := WorldBuilderUtils.add_cylinder(t_root, Vector3(0.0, 0.0, 9.2), 0.16, 0.72, 12.4, bubble_mat, false, false, 10)
 		wake.rotation.x = -PI * 0.5
@@ -325,14 +387,14 @@ func _build_weapon_pools() -> void:
 func _build_cameras() -> void:
 	_chase_pivot = Node3D.new()
 	_chase_pivot.name = "SubChasePivot"
-	_chase_pivot.position = Vector3(0.0, 12.0, -4.0)
+	_chase_pivot.position = Vector3(0.0, 8.5, -3.0)
 	add_child(_chase_pivot)
 
 	_chase_cam = Camera3D.new()
 	_chase_cam.name = "SubChaseCamera"
 	_chase_cam.fov = 66.0
 	_chase_cam.far = 9500.0
-	_chase_cam.position = Vector3(0.0, 14.0, 62.0)
+	_chase_cam.position = Vector3(0.0, 12.5, 56.0)
 	_chase_cam.rotation.x = -0.18
 	_chase_pivot.add_child(_chase_cam)
 
@@ -340,8 +402,11 @@ func _build_cameras() -> void:
 	_periscope_cam.name = "PeriscopeCamera"
 	_periscope_cam.fov = 48.0
 	_periscope_cam.far = 9500.0
-	_periscope_cam.position = Vector3(0.0, 4.6, -0.55)
-	_periscope_mast.add_child(_periscope_cam)
+	_periscope_cam.position = Vector3(0.0, 3.60, -0.46)
+	if _periscope_mast != null:
+		_periscope_mast.add_child(_periscope_cam)
+	else:
+		_hull_root.add_child(_periscope_cam)
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -423,24 +488,35 @@ func _physics_process(delta: float) -> void:
 		if manual_override and autopilot_mission:
 			autopilot_mission = false
 			_ap_phase = 0
-			submarine_announcement.emit("Chỉ Huy Trưởng tiếp quản quyền lái SSN-189 trực tiếp.")
+			submarine_announcement.emit("Chỉ Huy Trưởng tiếp quản quyền lái Kilo 636 HQ-182 Hà Nội trực tiếp.")
 	elif _rmb_looking:
 		_rmb_looking = false
 		GameState.release_mouse_capture()
+
+	# Cast off mooring ropes & retract gangway the instant player engages propulsion or dive!
+	if _is_moored_at_berth and not autopilot_mission:
+		if absf(throttle) > 0.02 or _target_depth > 0.5:
+			_set_moored_at_berth(false)
+			submarine_announcement.emit("Tháo dây neo & thu cầu lên tàu — Kilo 636 HQ-182 Hà Nội rời cầu cảng!")
 
 	if autopilot_mission:
 		_step_ai_autopilot(delta)
 	else:
 		_step_manual_dynamics(delta, throttle, steer_in)
 
-	_step_ballast_and_reactor(delta, throttle)
+	_step_ballast_and_propulsion(delta, throttle)
 	_sync_transform_and_wake(delta)
-	_update_subsystems(delta)
+	_update_subsystems(delta, throttle)
 	_update_weapons(delta)
 	_update_cameras(delta)
 
 
 func _step_manual_dynamics(delta: float, throttle: float, steer_in: float) -> void:
+	if _is_moored_at_berth:
+		_speed_mps = 0.0
+		_rudder = lerpf(_rudder, 0.0, clampf(delta * 5.0, 0.0, 1.0))
+		return
+
 	var target_spd := 0.0
 	if throttle > 0.02:
 		target_spd = throttle * MAX_FORWARD_MPS
@@ -467,20 +543,35 @@ func _step_manual_dynamics(delta: float, throttle: float, steer_in: float) -> vo
 	global_position.x = safe_xz.x
 	global_position.z = safe_xz.y
 
+	# Track departure clearance and auto-secure mooring lines once player returns & stops at Main Pier 1 berth
+	var d_berth := Vector2(global_position.x - BERTH_POS.x, global_position.z - BERTH_POS.z).length()
+	if d_berth > 7.0:
+		_has_cleared_berth = true
+	elif _has_cleared_berth and absf(throttle) < 0.02 and absf(_speed_mps) < 0.30 and _current_depth < 0.5 and _target_depth < 0.5:
+		if d_berth < 3.8 and absf(angle_difference(_yaw, BERTH_YAW)) < 0.24:
+			_speed_mps = 0.0
+			_current_depth = 0.0
+			_set_moored_at_berth(true)
+			submarine_announcement.emit("Kilo 636 HQ-182 Hà Nội đã cố định dây neo & hạ cầu lên tàu tại Cầu Cảng 1!")
+
 
 func _step_ai_autopilot(delta: float) -> void:
 	if _ap_phase == 1:
-		# Departure horn & ballast check pause (2.0 seconds before slipping lines)
+		# Departure horn & line-handling check pause (2.0 seconds before slipping lines)
 		_ap_timer += delta
 		_speed_mps = move_toward(_speed_mps, 0.0, 3.0 * delta)
 		_target_depth = 0.0
 		if _ap_timer >= 2.0:
 			_ap_phase = 2
 			_ap_wp_idx = _pick_starting_waypoint(_ap_route if not _ap_route.is_empty() else PATROL_WAYPOINTS)
-			submarine_announcement.emit("SSN-189 Bạch Đằng rời Quân Cảng, bắt đầu hải trình tuần tra Trường Sa!")
+			if _is_moored_at_berth:
+				_set_moored_at_berth(false)
+			submarine_announcement.emit("Kilo 636 HQ-182 Hà Nội tháo dây neo rời Quân Cảng, bắt đầu hải trình tuần tra Trường Sa!")
 		return
 
 	if _ap_phase == 2:
+		if _is_moored_at_berth:
+			_set_moored_at_berth(false)
 		var route := _ap_route if not _ap_route.is_empty() else PATROL_WAYPOINTS
 		var cur := Vector2(global_position.x, global_position.z)
 		var wp := route[clampi(_ap_wp_idx, 0, route.size() - 1)]
@@ -497,9 +588,9 @@ func _step_ai_autopilot(delta: float) -> void:
 		if dist < reach_r:
 			_ap_wp_idx += 1
 			if _ap_wp_idx == 2:
-				submarine_announcement.emit("SSN-189 (%s) đang hoạt động trên vùng biển Trường Sa." % _ap_mission_label)
+				submarine_announcement.emit("Kilo 636 HQ-182 (%s) đang hoạt động trên vùng biển Trường Sa." % _ap_mission_label)
 			elif _ap_wp_idx == route.size() - 3:
-				submarine_announcement.emit("SSN-189 hoàn thành nhiệm vụ %s, đang quay về neo cầu cảng (68, 18)." % _ap_mission_label)
+				submarine_announcement.emit("Kilo 636 HQ-182 hoàn thành nhiệm vụ %s, đang quay về neo cầu cảng (68, 16.5)." % _ap_mission_label)
 			if _ap_wp_idx >= route.size():
 				_ap_phase = 3
 				return
@@ -525,7 +616,7 @@ func _step_ai_autopilot(delta: float) -> void:
 		return
 
 	if _ap_phase == 3:
-		# Smooth final mooring alignment back to exact Naval Pier berth (68.0, 0.0, 18.0)
+		# Smooth final mooring alignment back to exact Main Pier 1 berth (68.0, 0.0, 16.5)
 		_target_depth = 0.0
 		global_position.x = lerpf(global_position.x, BERTH_POS.x, clampf(delta * 1.8, 0.0, 1.0))
 		global_position.z = lerpf(global_position.z, BERTH_POS.z, clampf(delta * 1.8, 0.0, 1.0))
@@ -535,28 +626,26 @@ func _step_ai_autopilot(delta: float) -> void:
 
 		var d_berth := Vector2(global_position.x - BERTH_POS.x, global_position.z - BERTH_POS.z).length()
 		if d_berth < 0.45 and absf(angle_difference(_yaw, BERTH_YAW)) < 0.03 and _current_depth < 0.25:
-			global_position.x = BERTH_POS.x
-			global_position.z = BERTH_POS.z
-			_yaw = BERTH_YAW
 			_speed_mps = 0.0
 			_current_depth = 0.0
 			autopilot_mission = false
 			_ap_phase = 0
-			submarine_announcement.emit("SSN-189 Bạch Đằng đã cập cầu cảng Quân Cảng an toàn, cố định dây neo.")
+			_set_moored_at_berth(true)
+			submarine_announcement.emit("Kilo 636 HQ-182 Hà Nội đã cập Cầu Cảng 1 an toàn, cố định dây neo & hạ cầu lên tàu.")
 
 
-func _step_ballast_and_reactor(delta: float, throttle: float) -> void:
+func _step_ballast_and_propulsion(delta: float, throttle: float) -> void:
 	# Prevent deep diving directly over shallow coastal shelf near Truong Sa piers
 	var island_t: float = _ocean_physics.get_normalized_island_t(global_position.x, global_position.z) if _ocean_physics != null else 2.0
 	var max_safe_depth := MAX_DEPTH_M
 	if island_t < 1.38:
 		max_safe_depth = clampf((island_t - 1.12) * 140.0, 0.0, 28.0)
-	var clamped_target := clampf(_target_depth, 0.0, max_safe_depth)
+	var clamped_target := 0.0 if _is_moored_at_berth else clampf(_target_depth, 0.0, max_safe_depth)
 
 	var dive_rate := 4.4 + clampf(absf(_speed_mps) / MAX_FORWARD_MPS, 0.0, 1.0) * 5.6
 	_current_depth = move_toward(_current_depth, clamped_target, dive_rate * delta)
 
-	# Smooth PWR nuclear reactor output % responding to propulsion, ballast pumps & autopilot
+	# Smooth Diesel-Electric / Main Battery propulsion output % responding to speed, throttle & ballast pumps
 	var spd_load := (absf(_speed_mps) / MAX_FORWARD_MPS) * 66.0
 	var throt_load := absf(throttle) * 14.0
 	var dive_load := 12.0 if absf(clamped_target - _current_depth) > 0.6 else 0.0
@@ -576,13 +665,13 @@ func _resolve_nav_boundaries(prev_xz: Vector2, next_xz: Vector2) -> Vector2:
 			var min_r: float = _ocean_physics.truong_sa_shore_radius(ang) * 1.165
 			p = island_c + rel.normalized() * min_r
 
-	# 2. Keep hull (beam ~12m) cleanly south/clear of Main Naval Pier, East Dockyard & SE Breakwater
-	# Main Naval Pier [10..126, -10..6] -> keep z >= 15.5 when x in [2..134]
+	# 2. Keep 73.8m x 9.9m Kilo hull cleanly clear of piers, HQ-183, Molniya squadron, Drydock & SE Breakwater
+	# Main Naval Pier 1 [10..126, -10..6] -> keep z >= 15.5 when x in [2..134]
 	p = _push_out_rect(p, 2.0, 134.0, -18.0, 15.5)
-	# V4.0 Wave 2: Extended Naval Port Spine [126..250, -10..6]
+	# Extended Naval Port Spine [126..250, -10..6]
 	p = _push_out_rect(p, 124.0, 258.0, -18.0, 15.5)
-	# Finger Pier 2 + Molniya 377 [142..172, 6..100]
-	p = _push_out_rect(p, 134.0, 180.0, 6.0, 108.0)
+	# Finger Pier 2 + Kilo 636 HQ-183 (West at 133.5, 58.0) + Molniya 377 (East) [124..180, 6..108]
+	p = _push_out_rect(p, 124.0, 180.0, 6.0, 108.0)
 	# Finger Pier 3 + Molniya 378 [196..226, 6..108]
 	p = _push_out_rect(p, 188.0, 234.0, 6.0, 116.0)
 	# Zone B Heavy Technical Apron [250..354, -14..14]
@@ -661,52 +750,96 @@ func _sync_transform_and_wake(delta: float) -> void:
 	var fwd2 := Vector2(fwd.x, fwd.z)
 	var right2 := Vector2(right.x, right.z)
 
-	# V3.0 Wave 4: 4-Point Buoyancy for 82m SSN-189 when surfaced + heavy naval inertial spring-damper
-	var b4 := Vector4.ZERO
-	if _ocean_physics != null and surf_factor > 0.001:
-		b4 = _ocean_physics.sample_vessel_buoyancy_4pt(Vector2(wx, wz), fwd2, right2, 36.0, 5.2)
-	var target_y := b4.x * surf_factor - _current_depth
-	_heave_vel += ((target_y - global_position.y) * 9.5 - _heave_vel * 5.2) * dt
-	global_position.y += _heave_vel * dt
+	if _is_moored_at_berth:
+		# STRICT MOORED STABILITY LOCK: ZERO wave bobbing, pitch, or roll while tied to Main Pier 1!
+		global_position = BERTH_POS
+		_yaw = BERTH_YAW
+		rotation = Vector3(0.0, BERTH_YAW, 0.0)
+		_pitch_rad = 0.0
+		_roll_rad = 0.0
+		_heave_vel = 0.0
+		_pitch_vel = 0.0
+		_roll_vel = 0.0
+		if _hull_root != null:
+			_hull_root.rotation = Vector3.ZERO
+	else:
+		# Smooth ramp from rigid berth lock into 4-Point Buoyancy (73.8m x 9.9m baseline: half_len=31.0, half_beam=4.4!)
+		_buoyancy_blend = move_toward(_buoyancy_blend, 1.0, dt * 0.85)
+		var b4 := Vector4.ZERO
+		if _ocean_physics != null and surf_factor > 0.001:
+			b4 = _ocean_physics.sample_vessel_buoyancy_4pt(Vector2(wx, wz), fwd2, right2, 31.0, 4.4)
+		var wave_blend := surf_factor * _buoyancy_blend
+		var target_y := b4.x * wave_blend - _current_depth
+		_heave_vel += ((target_y - global_position.y) * 9.5 - _heave_vel * 5.2) * dt
+		global_position.y += _heave_vel * dt
 
-	var wave_pitch := clampf(b4.y * 0.55 * surf_factor, -0.09, 0.09)
-	var wave_roll := clampf(b4.z * 0.45 * surf_factor, -0.09, 0.09)
+		var wave_pitch := clampf(b4.y * 0.55 * wave_blend, -0.09, 0.09)
+		var wave_roll := clampf(b4.z * 0.45 * wave_blend, -0.09, 0.09)
 
-	# Hydroplane dive/surface pitch & turning bank roll (right turn _rudder > 0 -> -yaw -> dip stbd -rotation.z!)
-	var depth_diff := _target_depth - _current_depth
-	var dive_pitch := clampf(-depth_diff * 0.032, -0.28, 0.28)
-	var fwd_norm := clampf(_speed_mps / MAX_FORWARD_MPS, -0.35, 1.0)
-	var turn_roll := -_rudder * fwd_norm * 0.12
-	var target_pitch := wave_pitch + dive_pitch
-	var target_roll := wave_roll + turn_roll
+		# Hydroplane dive/surface pitch & turning bank roll (right turn _rudder > 0 -> -yaw -> dip stbd -rotation.z!)
+		var depth_diff := _target_depth - _current_depth
+		var dive_pitch := clampf(-depth_diff * 0.032, -0.28, 0.28)
+		var fwd_norm := clampf(_speed_mps / MAX_FORWARD_MPS, -0.35, 1.0)
+		var turn_roll := -_rudder * fwd_norm * 0.12
+		var target_pitch := wave_pitch + dive_pitch
+		var target_roll := wave_roll + turn_roll
 
-	_pitch_vel += ((target_pitch - _pitch_rad) * 10.0 - _pitch_vel * 5.6) * dt
-	_roll_vel += ((target_roll - _roll_rad) * 10.0 - _roll_vel * 5.6) * dt
-	_pitch_rad = clampf(_pitch_rad + _pitch_vel * dt, -0.34, 0.34)
-	_roll_rad = clampf(_roll_rad + _roll_vel * dt, -0.20, 0.20)
+		_pitch_vel += ((target_pitch - _pitch_rad) * 10.0 - _pitch_vel * 5.6) * dt
+		_roll_vel += ((target_roll - _roll_rad) * 10.0 - _roll_vel * 5.6) * dt
+		_pitch_rad = clampf(_pitch_rad + _pitch_vel * dt, -0.34, 0.34)
+		_roll_rad = clampf(_roll_rad + _roll_vel * dt, -0.20, 0.20)
 
-	rotation.y = _yaw
-	if _hull_root != null:
-		_hull_root.rotation.x = _pitch_rad
-		_hull_root.rotation.z = _roll_rad
+		rotation.y = _yaw
+		if _hull_root != null:
+			_hull_root.rotation.x = _pitch_rad
+			_hull_root.rotation.z = _roll_rad
 
 	# Live Ocean Shader Kelvin V-wake telemetry (fades out cleanly when diving!)
 	if _game_state != null:
-		_game_state.sub_pos = Vector2(wx, wz)
+		_game_state.sub_pos = Vector2(global_position.x, global_position.z)
 		_game_state.sub_dir = fwd2.normalized()
 		_game_state.sub_speed = absf(_speed_mps)
 		_game_state.sub_surf = surf_factor
 
 
-func _update_subsystems(delta: float) -> void:
-	# 1. Telescoping periscope mast extension & smooth azimuth pan
-	var desired_ext := 1.0 if _periscope_mode else 0.0
-	_periscope_ext = lerpf(_periscope_ext, desired_ext, clampf(delta * 3.2, 0.0, 1.0))
-	if _periscope_mast != null:
-		_periscope_mast.position.y = lerpf(12.2, 16.4, _periscope_ext)
-		_periscope_mast.rotation.y = _periscope_yaw
+func _update_subsystems(delta: float, throttle: float) -> void:
+	# 1. 7-Bladed Skewed Bronze Propeller spin proportional to propulsion speed & throttle
+	if _propeller_pivot != null and not _is_moored_at_berth:
+		var drive_rate := _speed_mps * 0.85 + throttle * 2.2
+		if absf(drive_rate) > 0.02:
+			_propeller_pivot.rotation.z = wrapf(_propeller_pivot.rotation.z + drive_rate * delta, -PI, PI)
 
-	# 2. Underwater Volumetric Bow Floodlight Cone (auto on when submerged > 6m or night, overrideable!)
+	# 2. Three Retractable Sail Masts (Attack Periscope, Surface Search Radar, Diesel Snorkel)
+	# Keep attack periscope stowed (0 DC) unless periscope mode is active -> 4-6 active DCs in every state!
+	var desired_peri := 1.0 if _periscope_mode else 0.0
+	_periscope_ext = lerpf(_periscope_ext, desired_peri, clampf(delta * 3.0, 0.0, 1.0))
+	if _periscope_mast != null:
+		_periscope_mast.position.y = lerpf(4.20, 7.80, _periscope_ext)
+		_periscope_mast.rotation.y = _periscope_yaw if _periscope_mode else lerp_angle(_periscope_mast.rotation.y, 0.0, clampf(delta * 3.0, 0.0, 1.0))
+		_periscope_mast.visible = (_periscope_ext > 0.04) or _periscope_mode
+
+	var desired_radar := 1.0 if _current_depth < 3.5 else 0.0
+	_radar_mast_ext = lerpf(_radar_mast_ext, desired_radar, clampf(delta * 2.4, 0.0, 1.0))
+	if _radar_mast != null:
+		_radar_mast.position.y = lerpf(4.15, 7.55, _radar_mast_ext)
+		_radar_mast.visible = (_radar_mast_ext > 0.04)
+		if _radar_mast.visible and (not _is_moored_at_berth or _is_controlling):
+			_radar_mast.rotation.y = wrapf(_radar_mast.rotation.y + delta * 0.85, -PI, PI)
+
+	var desired_snorkel := 1.0 if _current_depth <= 12.5 else 0.0
+	_snorkel_mast_ext = lerpf(_snorkel_mast_ext, desired_snorkel, clampf(delta * 2.2, 0.0, 1.0))
+	if _snorkel_mast != null:
+		_snorkel_mast.position.y = lerpf(4.15, 7.15, _snorkel_mast_ext)
+		_snorkel_mast.visible = (_snorkel_mast_ext > 0.04)
+
+	# 3. Fold-down Dorsal Safety Railings & Aft Sail Vietnam National Flag (tuck/hide when diving!)
+	var surfaced_trim := (_current_depth < 1.2)
+	if _deck_railings != null:
+		_deck_railings.visible = surfaced_trim
+	if _sail_flag != null:
+		_sail_flag.visible = surfaced_trim
+
+	# 4. Underwater Volumetric Bow Floodlight Cone (auto on when submerged > 6m or night, overrideable!)
 	var nf: float = _game_state.night_factor if _game_state != null else 0.0
 	var auto_on := _current_depth > 6.0 or nf > 0.55
 	var flood_on := (_floodlight_manual == 1) or (_floodlight_manual == 0 and auto_on)
@@ -715,10 +848,13 @@ func _update_subsystems(delta: float) -> void:
 	if _floodlight_lens_mat != null:
 		_floodlight_lens_mat.emission_energy_multiplier = 4.2 if flood_on else 0.2
 
+	var disable_col := _is_controlling or _current_depth >= 6.0
 	if _hull_collider != null:
-		_hull_collider.disabled = _is_controlling or _current_depth >= 6.0
+		_hull_collider.disabled = disable_col
+	if _sail_collider != null:
+		_sail_collider.disabled = disable_col
 
-	# 3. Departure horn acoustic pulse ring animation
+	# 5. Departure horn acoustic pulse ring animation
 	if _horn_pulse_t > 0.0:
 		_horn_pulse_t = maxf(0.0, _horn_pulse_t - delta)
 		var u := 1.0 - (_horn_pulse_t / 2.2)
@@ -733,7 +869,7 @@ func _update_subsystems(delta: float) -> void:
 
 
 func _update_weapons(delta: float) -> void:
-	# Update active VLS cruise missiles (vertical breach -> smooth pitchover -> supersonic cruise)
+	# Update active Klub-S (3M-54E) cruise missiles (clean water/launch breach -> smooth pitchover -> supersonic cruise)
 	for entry in _vls_pool:
 		if not entry["active"]:
 			continue
@@ -767,7 +903,7 @@ func _update_weapons(delta: float) -> void:
 		var z_axis := x_axis.cross(up_axis).normalized()
 		node.basis = Basis(x_axis, up_axis, z_axis)
 
-	# Update active heavyweight bow torpedoes
+	# Update active 533mm heavyweight bow torpedoes
 	for entry in _torp_pool:
 		if not entry["active"]:
 			continue
@@ -833,7 +969,7 @@ func start_autopilot_patrol() -> void:
 	_ap_wp_idx = _pick_starting_waypoint(_ap_route)
 	_ap_timer = 0.0
 	_horn_pulse_t = 2.2
-	submarine_announcement.emit("Phó Thuyền Trưởng AI: Kéo còi rời bến! SSN-189 Bạch Đằng xuất kích tuần tra Trường Sa!")
+	submarine_announcement.emit("Phó Thuyền Trưởng AI: Kéo còi rời bến! Kilo 636 HQ-182 Hà Nội xuất kích tuần tra Trường Sa!")
 
 
 func start_north_patrol() -> void:
@@ -846,7 +982,7 @@ func start_north_patrol() -> void:
 	_ap_wp_idx = _pick_starting_waypoint(_ap_route)
 	_ap_timer = 0.0
 	_horn_pulse_t = 2.6
-	submarine_announcement.emit("Phó Thuyền Trưởng AI: Kéo còi rời cầu cảng (68, 18)! SSN-189 xuất kích tuần tra Tuyến Bắc hướng Song Tử Tây!")
+	submarine_announcement.emit("Phó Thuyền Trưởng AI: Kéo còi rời cầu cảng! Kilo 636 HQ-182 xuất kích tuần tra Tuyến Bắc hướng Song Tử Tây!")
 
 
 func start_rescue_mission() -> void:
@@ -860,13 +996,13 @@ func start_rescue_mission() -> void:
 	_ap_timer = 0.0
 	_horn_pulse_t = 2.6
 	_floodlight_manual = 1
-	submarine_announcement.emit("Phó Thuyền Trưởng AI: SSN-189 bật đèn hiệu xuất kích cứu hộ ngư dân ngoài khơi và sẽ tự quay về neo cầu cảng!")
+	submarine_announcement.emit("Phó Thuyền Trưởng AI: Kilo 636 HQ-182 bật đèn hiệu xuất kích cứu hộ ngư dân ngoài khơi và sẽ tự quay về neo cầu cảng!")
 
 
 func recall_to_berth() -> void:
 	_ap_route_id = "patrol"
 	_ap_route = PATROL_WAYPOINTS
-	_ap_mission_label = "Đang quay về neo (68, 18)"
+	_ap_mission_label = "Đang quay về neo Cầu Cảng 1"
 	autopilot_mission = true
 	_ap_phase = 2
 	var cur := Vector2(global_position.x, global_position.z)
@@ -876,7 +1012,7 @@ func recall_to_berth() -> void:
 		_ap_wp_idx = 4
 	else:
 		_ap_wp_idx = 5
-	submarine_announcement.emit("Phó Thuyền Trưởng AI: Nhận lệnh thu hồi! SSN-189 đang quay về neo cầu cảng (68, 18).")
+	submarine_announcement.emit("Phó Thuyền Trưởng AI: Nhận lệnh thu hồi! Kilo 636 HQ-182 Hà Nội đang quay về neo Cầu Cảng 1.")
 
 
 func get_autopilot_save_state() -> Dictionary:
@@ -900,17 +1036,31 @@ func restore_autopilot_state(st: Dictionary) -> void:
 	_use_throttle_override = false
 	_throttle_override = 0.0
 
+	# Re-evaluate moored state cleanly (also migrates legacy (68.0, 18.0) moored saves onto (68.0, 16.5)!)
+	var d_berth := Vector2(global_position.x - BERTH_POS.x, global_position.z - BERTH_POS.z).length()
+	var near_berth := (not autopilot_mission) and (_current_depth < 0.5) and (d_berth < 2.2) and (absf(angle_difference(_yaw, BERTH_YAW)) < 0.20)
+	if near_berth:
+		_set_moored_at_berth(true)
+	else:
+		_set_moored_at_berth(false)
+		_buoyancy_blend = 1.0
+
 
 func set_target_depth(depth_m: float) -> void:
 	if autopilot_mission:
 		autopilot_mission = false
 		_ap_phase = 0
 	_target_depth = clampf(depth_m, 0.0, MAX_DEPTH_M)
+	if _target_depth > 0.5 and _is_moored_at_berth:
+		_set_moored_at_berth(false)
 
 
 func set_throttle_override(throttle_norm: float) -> void:
 	_throttle_override = clampf(throttle_norm, -1.0, 1.0)
 	_use_throttle_override = absf(_throttle_override) > 0.02
+	if _use_throttle_override and _is_moored_at_berth:
+		_set_moored_at_berth(false)
+		submarine_announcement.emit("Tháo dây neo & thu cầu lên tàu — Kilo 636 HQ-182 Hà Nội rời cầu cảng!")
 
 
 func get_sub_telemetry_dict() -> Dictionary:
@@ -930,7 +1080,8 @@ func get_sub_telemetry_dict() -> Dictionary:
 		"floodlight_on": flood_on,
 		"periscope_on": _periscope_mode,
 		"autopilot_active": autopilot_mission,
-		"mission_label": _ap_mission_label if autopilot_mission else ("Đang trực tiếp lái" if _is_controlling else "Neo Quân Cảng (68, 18)"),
+		"moored": _is_moored_at_berth,
+		"mission_label": _ap_mission_label if autopilot_mission else ("Đang trực tiếp lái" if _is_controlling else "Neo Cầu Cảng 1 (HQ-182)"),
 	}
 
 
@@ -939,10 +1090,13 @@ func is_autopilot_active() -> bool:
 
 
 func launch_vls() -> void:
+	# Authentic Kilo 636 Klub-S (3M-54E) cruise missile launch breaching cleanly from bow/forward launch zone!
 	var entry := _vls_pool[_vls_next_idx]
+	var slot := _vls_next_idx
 	_vls_next_idx = (_vls_next_idx + 1) % _vls_pool.size()
-	var tube_z := -2.0 + float(_vls_next_idx) * 2.2
-	var launch_pos := _hull_root.to_global(Vector3(0.0, 3.2, tube_z))
+	var side_x := -1.25 if (slot % 2 == 0) else 1.25
+	var local_y := 1.4 if _current_depth < 3.0 else -0.6
+	var launch_pos := _hull_root.to_global(Vector3(side_x, local_y, -33.5))
 	var fwd := Vector3(-sin(_yaw), 0.0, -cos(_yaw)).normalized()
 
 	var node: Node3D = entry["node"]
@@ -957,14 +1111,15 @@ func launch_vls() -> void:
 	node.visible = true
 	if AudioManager != null and AudioManager.has_method("play_vls_launch"):
 		AudioManager.call("play_vls_launch")
-	submarine_announcement.emit("Phóng tên lửa hành trình từ giếng phóng thẳng đứng VLS!")
+	submarine_announcement.emit("Phóng tên lửa hành trình Klub-S (3M-54E) từ tàu ngầm Kilo 636 HQ-182!")
 
 
 func launch_torpedo() -> void:
 	var entry := _torp_pool[_torp_next_idx]
+	var slot := _torp_next_idx
 	_torp_next_idx = (_torp_next_idx + 1) % _torp_pool.size()
-	var side_x := -1.8 if (_torp_next_idx % 2 == 0) else 1.8
-	var launch_pos := _hull_root.to_global(Vector3(side_x, -2.5, -39.5))
+	var side_x := -1.3 if (slot % 2 == 0) else 1.3
+	var launch_pos := _hull_root.to_global(Vector3(side_x, -1.6, -36.5))
 	var fwd := (-_hull_root.global_transform.basis.z).normalized()
 
 	var node: Node3D = entry["node"]
@@ -978,14 +1133,14 @@ func launch_torpedo() -> void:
 	node.visible = true
 	if AudioManager != null and AudioManager.has_method("play_torpedo_launch"):
 		AudioManager.call("play_torpedo_launch")
-	submarine_announcement.emit("Phóng ngư lôi hạng nặng từ ống phóng mũi tàu!")
+	submarine_announcement.emit("Phóng ngư lôi hạng nặng 533mm từ ống phóng mũi Kilo 636 HQ-182!")
 
 
 # ==============================================================================
 # SHARED VEHICLE CONTRACT (group: "interactable_vehicles")
 # ==============================================================================
 func get_interact_prompt() -> String:
-	return "[E] Chỉ Huy Tàu Ngầm SSN-189 Bạch Đằng"
+	return "[E] Chỉ Huy Tàu Ngầm Kilo 636 · HQ-182 Hà Nội"
 
 
 func get_interact_world_pos() -> Vector3:
@@ -1023,6 +1178,13 @@ func exit_vehicle() -> Vector3:
 	_player_ref = null
 
 	var pos2 := Vector2(global_position.x, global_position.z)
+	# If exiting close to Main Pier 1 berth while surfaced and idle, secure mooring lines & gangway cleanly!
+	if not autopilot_mission and _current_depth < 1.0 and pos2.distance_to(Vector2(BERTH_POS.x, BERTH_POS.z)) < 6.5:
+		_speed_mps = 0.0
+		_current_depth = 0.0
+		_target_depth = 0.0
+		_set_moored_at_berth(true)
+
 	if pos2.distance_to(Vector2(BERTH_POS.x, BERTH_POS.z)) < 55.0:
 		return PIER_EXIT_POS
 	if pos2.x >= 8.0 and pos2.x <= 128.0 and pos2.y >= -20.0 and pos2.y <= 35.0:
@@ -1054,9 +1216,11 @@ func get_hud_telemetry() -> String:
 	var fwd := Vector2(-sin(_yaw), -cos(_yaw))
 	var hdg := int(round(fposmod(rad_to_deg(atan2(fwd.x, -fwd.y)), 360.0))) % 360
 	var mode_tag := "AI TUẦN TRA" if autopilot_mission else ("KÍNH TIỀM VỌNG" if _periscope_mode else "CHỈ HUY")
-	return "SSN-189 Bạch Đằng · %.1f kt · Sâu %.0fm · PWR %d%% · HDG %03d° · %s" % [
+	var pwr_label := "Ắc Quy" if _current_depth > 12.0 else "Diesel-Điện"
+	return "Tàu Ngầm Kilo 636 · HQ-182 Hà Nội · %.1f kt · Sâu %.0fm · %s %d%% · HDG %03d° · %s" % [
 		knots,
 		_current_depth,
+		pwr_label,
 		int(round(_reactor_power_pct)),
 		hdg,
 		mode_tag,
@@ -1074,6 +1238,8 @@ func trigger_action(action_id: String) -> void:
 				autopilot_mission = false
 				_ap_phase = 0
 			_target_depth = clampf(_target_depth + 25.0, 0.0, MAX_DEPTH_M)
+			if _is_moored_at_berth:
+				_set_moored_at_berth(false)
 			submarine_announcement.emit("Bơm két dằn: Lặn xuống độ sâu mục tiêu -%.0fm!" % _target_depth)
 		"surface":
 			if autopilot_mission:
@@ -1088,7 +1254,7 @@ func trigger_action(action_id: String) -> void:
 				_periscope_pitch = 0.0
 				if _current_depth > 18.0:
 					_target_depth = 12.5
-				submarine_announcement.emit("Nâng kính tiềm vọng quang điện tử!")
+				submarine_announcement.emit("Nâng kính tiềm vọng tiến công Kilo 636!")
 			_apply_active_camera()
 		"vls":
 			launch_vls()
@@ -1097,7 +1263,7 @@ func trigger_action(action_id: String) -> void:
 		"sonar_ping":
 			if _game_state != null and _game_state.has_method("trigger_radar_long_scan"):
 				_game_state.call("trigger_radar_long_scan", 30.0)
-			submarine_announcement.emit("Sonar Chủ Động SSN-189: Phát xung quét 360° phát hiện mục tiêu & sinh vật biển!")
+			submarine_announcement.emit("Sonar MGK-400 Kilo 636 HQ-182: Phát xung quét 360° phát hiện mục tiêu & sinh vật biển!")
 		"depth_up":
 			set_target_depth(_target_depth - 20.0)
 			submarine_announcement.emit("Tăng độ nổi: Mục tiêu -%.0fm" % _target_depth)
@@ -1113,7 +1279,7 @@ func trigger_action(action_id: String) -> void:
 				_floodlight_manual = -1
 			else:
 				_floodlight_manual = 1
-			submarine_announcement.emit("Đèn pha đáy biển SSN-189: %s" % ("BẬT" if _floodlight_manual == 1 else "TẮT"))
+			submarine_announcement.emit("Đèn pha đáy biển Kilo 636 HQ-182: %s" % ("BẬT" if _floodlight_manual == 1 else "TẮT"))
 		"autopilot":
 			if autopilot_mission:
 				recall_to_berth()

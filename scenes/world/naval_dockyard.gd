@@ -40,6 +40,7 @@ func _ready() -> void:
 	_build_floating_drydock()
 	_build_se_breakwater_and_tetrapods()
 	_spawn_molniya_squadron()
+	_spawn_static_kilo_hq183()
 
 	# Batch all static piers, gates, hangar, drydock hull, scaffolding, mooring ropes & gangways
 	# with detail_vis_end = 0.0 so main_world.gd merges ALL of NavalDockyard into IslandMergedMajorBatches (0 extra DC)!
@@ -920,3 +921,35 @@ func _spawn_molniya_squadron() -> void:
 	if res378.get("radar") is Node3D:
 		_molniya_radars.append(res378["radar"] as Node3D)
 	Molniya12418Builder.add_berth_mooring_and_gangway(self, Vector3(201.5, 0.0, 52.0), 210.0, py, "HQ378")
+
+
+# ==============================================================================
+# V4.0 WAVE 3 — STATIC KILO 636 DISPLAY #2 (HQ-183 TP. HỒ CHÍ MINH AT PIER 2 WEST)
+# ==============================================================================
+func _spawn_static_kilo_hq183() -> void:
+	var py := OceanPhysics.ISLAND_PIER_Y
+	var bol_y := py + 0.42
+	var ship_pos := Vector3(133.5, 0.0, 58.0)
+
+	# Shared cached Kilo636Builder exterior (hull "183", yaw=PI bow facing South +Z, fixed Y=0.0, 0 interiors, 0 AI!)
+	Kilo636Builder.spawn_kilo636(self, "183", ship_pos, PI, true)
+
+	# 4 taut mooring lines tied to Finger Pier 2 West bollards (x=142.9) + walkable boarding gangway (x=142.0 -> deck)!
+	# Order matches Kilo636Builder.CLEAT_STATIONS: [Bow (z=-27->w85), FwdSpring (z=-16->w74), AftSpring (z=+8->w50), Stern (z=+27->w31)]
+	var fp2_west_bollards: Array[Vector3] = [
+		Vector3(142.9, bol_y, 88.5), # Bow line
+		Vector3(142.9, bol_y, 67.5), # Forward spring
+		Vector3(142.9, bol_y, 47.5), # Aft spring
+		Vector3(142.9, bol_y, 26.0), # Stern line
+	]
+	Kilo636Builder.build_berth_mooring_and_gangway(
+		self,
+		"Mooring_Kilo183",
+		ship_pos,
+		PI,
+		-1.0,  # Port (-X local) faces Finger Pier 2 West (+X world) when yaw = PI
+		fp2_west_bollards,
+		Vector3(142.0, py, 52.0),
+		6.0,   # Maps to world z = 58.0 - 6.0 = 52.0 cleanly through the Kilo aft boarding railing gate!
+		false  # Batched into IslandMergedMajorBatches for 0 extra Draw Calls!
+	)

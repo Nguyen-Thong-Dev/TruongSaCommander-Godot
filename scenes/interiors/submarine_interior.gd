@@ -1,17 +1,25 @@
 extends Node3D
 class_name SubmarineInterior
 
-## Walkable 5-Compartment Nuclear Submarine Interior ("Tàu Ngầm SSN-189 Bạch Đằng" — building_id: "submarine_interior")
-## V2.0 Phase 4 Overhaul (52m x 4.8m x 2.9m, Metal iOS 60 FPS):
-## - ZERO LightmapGI! Real shadow-casting bulkheads + compartment-isolated soft-shadow lighting
-## - ZERO Cherenkov Blue light bleed into Galley (Khoang 4): solid shadow-casting bulkheads & door panels +
-##   strictly range-clamped shadow-casting PWR OmniLight3D inside z in [-25, -16.5]
-## - FIXED all 4 Watertight Sliding Bulkhead Doors (z = +15.5, +4.5, -5.5, -15.5):
-##   * Dedicated recessed pocket gap (+0.185m Z offset + shroud + tracks) -> ZERO Z-fighting!
-##   * Anti-Trap Player Safety Check (< 0.75m from BULKHEAD_Z refuses close with clear Vietnamese toast!)
-## - Non-slip perforated steel grating deck (art_steel_grating.png), color-coded pressurized piping
-##   (yellow/red/blue/steel), sculpted red rotary handwheel valves, illuminated pressure gauge dials,
-##   detailed Torpedo Bay, CIC Periscope/Helm/Live Sonar, mahogany Captain's Cabin, stainless Galley & PWR Core!
+## Walkable 5-Compartment Project 636.1 Kilo Diesel-Electric Submarine Interior
+## ("Tàu Ngầm Kilo 636 · HQ-182 Hà Nội" — building_id: "submarine_interior")
+## V4.0 Wave 3 Overhaul (51.6m x 4.8m x 2.9m, Metal iOS 60 FPS, Wave-1 Matte PBR):
+## - Compartment 1 (z in [15.5, 25.2]): Bow Torpedo Room — 6 x 533mm torpedo tube breech doors (2 rows x 3 cols)
+##   in Russian/Vietnamese naval blue-grey technical steel w/ locking handwheels, latches & gauges; storage racks
+##   cradling 2 green 533mm torpedoes & 2 Klub-S (3M-54E) cruise missiles; overhead chain-hoist rail!
+## - Compartment 2 (z in [4.5, 15.5]): Central Command & Control CIC — central optical attack periscope column
+##   w/ folding ergonomic handles & eyepieces; 2 Kilo helm & diving-plane chairs (seat_height = 0.525) w/ dual
+##   control yokes; softly lit East Sea nautical chart table; live 512x256 animated Sonar display & operator chair;
+##   depth & compressed-air ballast gauge wall; steel vertical ladder rising into conning tower escape hatch!
+## - Compartment 3 (z in [-5.5, 4.5]): Officers' Quarters & Wardroom — compact refined Captain's cabin w/ bunk
+##   (`sleep_bed`), 4-uniform military wardrobe (`wardrobe_4_outfits`), light-wood briefing/mess table, framed
+##   portrait of President Ho Chi Minh & Lu doan Tau ngam 189 ceremonial flag!
+## - Compartment 4 (z in [-15.5, -5.5]): Submarine Galley — brushed marine stainless-steel counter, overhead
+##   cabinets & dish rack, steaming seafood cooking pot (`cook_meal`) w/ animated rising steam & compact mess booth!
+## - Compartment 5 (z in [-26.4, -15.5]): Diesel-Electric Engine & Battery Bay — 2 large industrial-green 30DG
+##   Diesel-Electric generator units (cylinder heads, exhaust manifolds, flywheel/alternator housings), stern
+##   high-voltage main electrical switchboard w/ glowing green/amber lamps, maritime color-coded piping
+##   (blue/green/yellow/red), checkered battery-compartment floor hatches & preserved `reactor_check` action!
 
 const HULL_W: float = 4.80
 const HULL_H: float = 2.90
@@ -21,21 +29,23 @@ const SCREEN_REDRAW_INTERVAL: float = 0.10 # ~10 Hz Metal throttle
 
 const BULKHEAD_Z: Array[float] = [15.5, 4.5, -5.5, -15.5]
 const BULKHEAD_LABELS: Array[String] = [
-	"Khoang Ngư Lôi ↔ Phòng CIC",
-	"Phòng CIC ↔ Khoang Thuyền Trưởng",
-	"Khoang Thuyền Trưởng ↔ Bếp Tàu Ngầm",
-	"Bếp Tàu Ngầm ↔ Khoang Lò PWR",
+	"Khoang Ngư Lôi ↔ Phòng Chỉ Huy CIC",
+	"Phòng Chỉ Huy CIC ↔ Khoang Sĩ Quan",
+	"Khoang Sĩ Quan ↔ Bếp Tàu Ngầm",
+	"Bếp Tàu Ngầm ↔ Khoang Máy Diesel-Điện",
 ]
 
 var _building_id: String = "submarine_interior"
-var _building_name: String = "Tàu Ngầm Hạt Nhân SSN-189 Bạch Đằng"
+var _building_name: String = "Tàu Ngầm Kilo 636 · HQ-182 Hà Nội"
 var _spawn_point: Marker3D = null
 var _activity_slots: Array[Dictionary] = []
 var _interactables: Array[Dictionary] = []
 
 var _game_state: Node = null
 var _cic_canvas: Control = null
-var _cherenkov_core_mat: StandardMaterial3D = null
+var _pulse_amber_mat: StandardMaterial3D = null
+var _steam_puffs: Array[MeshInstance3D] = []
+var _steam_base_pos: Vector3 = Vector3(-1.82, 1.24, -9.55)
 var _anim_t: float = 0.0
 var _redraw_accum: float = 0.0
 
@@ -46,68 +56,96 @@ var _door_panels: Array[Node3D] = []
 var _door_colliders: Array[CollisionShape3D] = []
 var _door_lamp_mats: Array[StandardMaterial3D] = []
 
+# Shared Wave-1 Matte PBR Materials (batchable into minimal Metal draw calls!)
 var _m_deck_grating: StandardMaterial3D = null
+var _m_battery_hatch: StandardMaterial3D = null
 var _m_hull_wall: StandardMaterial3D = null
 var _m_hull_rib: StandardMaterial3D = null
 var _m_bulkhead: StandardMaterial3D = null
 var _m_door_panel: StandardMaterial3D = null
+var _m_breech_steel: StandardMaterial3D = null
 var _m_torpedo_green: StandardMaterial3D = null
+var _m_klub_slate: StandardMaterial3D = null
+var _m_klub_red: StandardMaterial3D = null
+var _m_klub_white: StandardMaterial3D = null
+var _m_diesel_green: StandardMaterial3D = null
+var _m_engine_iron: StandardMaterial3D = null
+var _m_switchboard_grey: StandardMaterial3D = null
 var _m_brass: StandardMaterial3D = null
 var _m_stainless: StandardMaterial3D = null
 var _m_pipe_yellow: StandardMaterial3D = null
 var _m_pipe_red: StandardMaterial3D = null
 var _m_pipe_blue: StandardMaterial3D = null
+var _m_pipe_green: StandardMaterial3D = null
 var _m_gauge_glow: StandardMaterial3D = null
-var _m_wood_cabin: StandardMaterial3D = null
+var _m_lamp_green: StandardMaterial3D = null
+var _m_lamp_amber: StandardMaterial3D = null
+var _m_lamp_red: StandardMaterial3D = null
+var _m_wood_light: StandardMaterial3D = null
 var _m_bed_white: StandardMaterial3D = null
 var _m_bed_navy: StandardMaterial3D = null
-var _m_vinyl_blue: StandardMaterial3D = null
+var _m_vinyl_navy: StandardMaterial3D = null
+var _m_crimson_velvet: StandardMaterial3D = null
 var _m_hazard_yellow: StandardMaterial3D = null
 var _m_glass_shield: StandardMaterial3D = null
 var _m_tube_lamp: StandardMaterial3D = null
 var _m_cabin_lamp: StandardMaterial3D = null
-var _m_cherenkov_water: StandardMaterial3D = null
+var _m_engine_lamp: StandardMaterial3D = null
+var _m_chart_top: StandardMaterial3D = null
+var _m_steam_mat: StandardMaterial3D = null
 
 
 class SubCICSonarCanvas extends Control:
 	var clock_str: String = "06:45"
-	var sub_pos: Vector2 = Vector2(68.0, 18.0)
+	var sub_pos: Vector2 = Vector2(68.0, 16.5)
+	var sub_depth: float = 0.0
 	var sweep_t: float = 0.0
 
 	func _draw() -> void:
 		var font := ThemeDB.fallback_font
 		var sz := size
-		draw_rect(Rect2(Vector2.ZERO, sz), Color(0.01, 0.06, 0.10))
-		draw_rect(Rect2(4, 4, sz.x - 8, sz.y - 8), Color(0.14, 0.72, 0.90), false, 2.0)
+		draw_rect(Rect2(Vector2.ZERO, sz), Color(0.015, 0.055, 0.085))
+		draw_rect(Rect2(4, 4, sz.x - 8, sz.y - 8), Color(0.16, 0.72, 0.82), false, 2.0)
 
-		draw_rect(Rect2(8, 8, sz.x - 16, 30), Color(0.04, 0.20, 0.32))
-		draw_string(font, Vector2(16, 28), "SSN-189 BACH DANG · CIC SONAR & CHIEU SAU", HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color(0.38, 0.96, 1.0))
+		draw_rect(Rect2(8, 8, sz.x - 16, 30), Color(0.04, 0.18, 0.26))
+		draw_string(font, Vector2(16, 28), "KILO 636 · HQ-182 HA NOI · CIC SONAR MGK-400EM", HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(0.42, 0.96, 0.92))
 		draw_string(font, Vector2(sz.x - 62, 28), clock_str, HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color(1.0, 0.92, 0.50))
 
-		var sc := Vector2(126.0, 142.0)
-		var sr := 76.0
-		draw_circle(sc, sr, Color(0.01, 0.09, 0.08))
+		# Radial PPI Sonar Scope (left panel)
+		var sc := Vector2(118.0, 144.0)
+		var sr := 78.0
+		draw_circle(sc, sr, Color(0.01, 0.085, 0.065))
 		for ri in range(1, 4):
-			draw_arc(sc, sr * (float(ri) / 3.0), 0.0, TAU, 36, Color(0.10, 0.56, 0.42, 0.65), 1.3)
-		var ang := fposmod(sweep_t * 1.4, TAU)
-		for ti in range(7):
-			var a := ang - float(ti) * 0.07
-			var al := (1.0 - float(ti) / 7.0) * 0.30
-			draw_line(sc, sc + Vector2(cos(a), sin(a)) * sr, Color(0.16, 0.98, 0.64, al), 3.0)
-		draw_line(sc, sc + Vector2(cos(ang), sin(ang)) * sr, Color(0.45, 1.0, 0.80), 2.0)
+			draw_arc(sc, sr * (float(ri) / 3.0), 0.0, TAU, 36, Color(0.12, 0.58, 0.42, 0.65), 1.3)
+		draw_line(sc + Vector2(-sr, 0.0), sc + Vector2(sr, 0.0), Color(0.10, 0.44, 0.34, 0.50), 1.0)
+		draw_line(sc + Vector2(0.0, -sr), sc + Vector2(0.0, sr), Color(0.10, 0.44, 0.34, 0.50), 1.0)
+
+		var ang := fposmod(sweep_t * 1.35, TAU)
+		for ti in range(8):
+			var a := ang - float(ti) * 0.065
+			var al := (1.0 - float(ti) / 8.0) * 0.32
+			draw_line(sc, sc + Vector2(cos(a), sin(a)) * sr, Color(0.18, 0.96, 0.62, al), 3.0)
+		draw_line(sc, sc + Vector2(cos(ang), sin(ang)) * sr, Color(0.50, 1.0, 0.80), 2.0)
+
+		# Live contact blips (friendly patrol & surface vessel)
 		draw_circle(sc + Vector2(36.0, -28.0), 4.0, Color(0.28, 1.0, 0.58))
-		draw_circle(sc + Vector2(-42.0, 22.0), 4.0, Color(1.0, 0.80, 0.25))
+		draw_circle(sc + Vector2(-40.0, 24.0), 4.0, Color(1.0, 0.80, 0.25))
+		draw_circle(sc + Vector2(18.0, 44.0), 3.2, Color(0.32, 0.90, 1.0))
 
-		draw_string(font, Vector2(226, 70), "VI TRI : X=%.1f  Z=%.1f" % [sub_pos.x, sub_pos.y], HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(0.84, 0.96, 1.0))
-		draw_string(font, Vector2(226, 94), "DO SAU : 0.0 m  [NOI CAU CANG]", HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(0.34, 0.96, 1.0))
-		draw_string(font, Vector2(226, 118), "LO PWR : 98.4%  [CHERENKOV ON DINH]", HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(0.28, 0.78, 1.0))
-		draw_string(font, Vector2(226, 142), "ONG NGU LOI 1-4 : SAN SANG", HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(0.32, 1.0, 0.52))
-		draw_string(font, Vector2(226, 166), "AP SUAT KHOANG  : 1.01 ATM (BINH THUONG)", HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(0.76, 0.90, 0.96))
+		# Right-hand Kilo 636.1 Diesel-Electric Telemetry Panel
+		var depth_tag := "[NOI CAU CANG]" if sub_depth < 1.5 else "[LAN TUAN TRA]"
+		draw_string(font, Vector2(214, 68), "VI TRI   : X=%.1f  Z=%.1f" % [sub_pos.x, sub_pos.y], HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(0.86, 0.96, 1.0))
+		draw_string(font, Vector2(214, 92), "DO SAU   : %.1f m  %s" % [sub_depth, depth_tag], HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(0.38, 0.96, 0.94))
+		draw_string(font, Vector2(214, 116), "AC QUY   : 98.4%  [DIESEL-DIEN 30DG]", HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(0.34, 0.96, 0.58))
+		draw_string(font, Vector2(214, 140), "VU KHI   : 6 ONG 533mm + KLUB-S [SAN SANG]", HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(0.98, 0.86, 0.36))
+		draw_string(font, Vector2(214, 164), "AP SUAT  : 1.01 ATM · KHI NEN 200 BAR", HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(0.76, 0.90, 0.94))
 
-		var bx := 226.0
-		for i in range(18):
-			var bh := 8.0 + absf(sin(sweep_t * 4.2 + float(i) * 0.55)) * 28.0
-			draw_rect(Rect2(bx + float(i) * 14.5, 226.0 - bh, 10.0, bh), Color(0.14, 0.84, 0.96, 0.85))
+		# Hydrophone Acoustic Bearing Spectrum Bars
+		var bx := 214.0
+		for i in range(19):
+			var bh := 7.0 + absf(sin(sweep_t * 3.8 + float(i) * 0.52)) * 28.0
+			var col := Color(0.18, 0.88, 0.62, 0.88) if i % 4 != 0 else Color(0.96, 0.78, 0.24, 0.88)
+			draw_rect(Rect2(bx + float(i) * 14.5, 228.0 - bh, 10.0, bh), col)
 
 
 func _ready() -> void:
@@ -118,9 +156,10 @@ func _ready() -> void:
 	_build_four_watertight_bulkhead_doors()
 	_build_compartment_1_torpedo_bay()
 	_build_compartment_2_cic_and_exit()
-	_build_compartment_3_captain_quarters()
+	_build_compartment_3_officers_wardroom()
 	_build_compartment_4_galley()
-	_build_compartment_5_pwr_reactor()
+	_build_compartment_5_diesel_electric_bay()
+	WorldBuilderUtils.batch_static_meshes(self, 0.0)
 	_update_cic_screen()
 
 
@@ -145,9 +184,21 @@ func _process(delta: float) -> void:
 			if i < _door_colliders.size() and _door_colliders[i] != null:
 				_door_colliders[i].disabled = (cur > 0.35)
 
-	# Subtle organic pulse on authentic Cherenkov Blue PWR Reactor Core
-	if _cherenkov_core_mat != null:
-		_cherenkov_core_mat.emission_energy_multiplier = 3.2 + sin(_anim_t * 2.4) * 0.45
+	# Subtle organic pulse on active Diesel-Electric switchboard load indicator lamp
+	if _pulse_amber_mat != null:
+		_pulse_amber_mat.emission_energy_multiplier = 1.85 + sin(_anim_t * 3.1) * 0.45
+
+	# Gentle rising steam wisps above Galley seafood cooking pot (0 allocations!)
+	for si in range(_steam_puffs.size()):
+		var puff := _steam_puffs[si]
+		if puff == null:
+			continue
+		var phase := fposmod(_anim_t * 0.42 + float(si) * 0.333, 1.0)
+		var sway_x := sin(_anim_t * 1.9 + float(si) * 2.1) * 0.045
+		var sway_z := cos(_anim_t * 1.5 + float(si) * 1.7) * 0.040
+		puff.position = _steam_base_pos + Vector3(sway_x, phase * 0.48, sway_z)
+		var sc_v := lerpf(0.55, 1.35, phase) * (1.0 - maxf(0.0, phase - 0.72) * 2.6)
+		puff.scale = Vector3.ONE * maxf(sc_v, 0.05)
 
 	_redraw_accum += delta
 	if _redraw_accum >= SCREEN_REDRAW_INTERVAL:
@@ -198,10 +249,10 @@ func _is_player_in_doorway(door_idx: int) -> bool:
 func _set_door_lamp_state(idx: int, is_open: bool) -> void:
 	if idx < _door_lamp_mats.size() and _door_lamp_mats[idx] != null:
 		if is_open:
-			_door_lamp_mats[idx].albedo_color = Color(0.18, 0.96, 0.46)
+			_door_lamp_mats[idx].albedo_color = Color(0.18, 0.92, 0.44)
 			_door_lamp_mats[idx].emission = Color(0.16, 1.0, 0.44)
 		else:
-			_door_lamp_mats[idx].albedo_color = Color(0.98, 0.24, 0.16)
+			_door_lamp_mats[idx].albedo_color = Color(0.94, 0.22, 0.16)
 			_door_lamp_mats[idx].emission = Color(1.0, 0.22, 0.14)
 
 
@@ -241,7 +292,7 @@ func trigger_room_interact(action_id: String) -> Dictionary:
 			}
 		"cic_status":
 			return {
-				"toast": "CIC SSN-189 Bạch Đằng · 4 ống ngư lôi sẵn sàng · Lò PWR 98.4% · Kính tiềm vọng & Sonar chủ động hoạt động tốt!",
+				"toast": "CIC Kilo 636 · HQ-182 Hà Nội: 6 ống 533mm & Klub-S sẵn sàng · 2 máy Diesel-Điện & giàn ắc quy 98.4% · Kính tiềm vọng & Sonar hoạt động tốt!",
 				"modal": "",
 				"stamina_delta": 0.0,
 				"buff_name": "",
@@ -249,7 +300,7 @@ func trigger_room_interact(action_id: String) -> Dictionary:
 			}
 		"sleep_bed":
 			return {
-				"toast": "Chọn khung giờ nghỉ ngơi tại Khoang Thuyền Trưởng SSN-189...",
+				"toast": "Chọn khung giờ nghỉ ngơi tại Khoang Thuyền Trưởng Kilo 636 HQ-182...",
 				"modal": "sleep_picker",
 				"stamina_delta": 0.0,
 				"buff_name": "",
@@ -257,7 +308,7 @@ func trigger_room_interact(action_id: String) -> Dictionary:
 			}
 		"wardrobe_4_outfits":
 			return {
-				"toast": "Mở Tủ 4 Trang Phục Sĩ Quan Tàu Ngầm...",
+				"toast": "Mở Tủ 4 Trang Phục Sĩ Quan Lữ Đoàn Tàu Ngầm 189...",
 				"modal": "outfit_picker",
 				"stamina_delta": 0.0,
 				"buff_name": "",
@@ -265,15 +316,15 @@ func trigger_room_interact(action_id: String) -> Dictionary:
 			}
 		"cook_meal":
 			return {
-				"toast": "Thưởng thức bữa ăn nóng hổi tại Bếp Tàu Ngầm SSN-189! (+40 Thể lực)",
+				"toast": "Thưởng thức nồi hải sản nóng hổi tại Bếp Tàu Ngầm Kilo 636 HQ-182! (+40 Thể lực)",
 				"modal": "",
 				"stamina_delta": 40.0,
-				"buff_name": "Bữa ăn Thủy thủ SSN-189 (+10% Thể lực)",
+				"buff_name": "Bữa ăn Thủy thủ Kilo 636 (+10% Thể lực)",
 				"portal_target": "",
 			}
 		"reactor_check":
 			return {
-				"toast": "Lò Phản Ứng Hạt Nhân PWR SSN-189: Công suất 98.4% · Hiệu ứng Cherenkov xanh lam ổn định · An toàn bức xạ 100%!",
+				"toast": "Tổ hợp 2 Máy Phát Diesel-Điện 30DG & Giàn Ắc Quy Kilo 636: Sạc đầy 98.4% · Áp suất dầu 4.8 bar · Tủ điện cao thế vận hành êm tuyệt đối!",
 				"modal": "",
 				"stamina_delta": 0.0,
 				"buff_name": "",
@@ -290,12 +341,13 @@ func trigger_room_interact(action_id: String) -> Dictionary:
 
 
 func _init_materials() -> void:
-	# Perforated non-slip diamond-plate submarine steel deck grating!
+	# Wave-1 Matte PBR Submarine Materials (ZERO plastic glare!)
 	_m_deck_grating = StandardMaterial3D.new()
-	_m_deck_grating.albedo_color = Color(0.96, 0.98, 1.0)
+	_m_deck_grating.albedo_color = Color(0.84, 0.87, 0.90)
 	_m_deck_grating.albedo_texture = WorldBuilderUtils.load_tex("interiors/military/art_steel_grating.png")
-	_m_deck_grating.metallic = 0.36
-	_m_deck_grating.roughness = 0.44
+	_m_deck_grating.metallic = 0.28
+	_m_deck_grating.roughness = 0.62
+	_m_deck_grating.metallic_specular = 0.24
 	_m_deck_grating.uv1_triplanar = true
 	_m_deck_grating.uv1_scale = Vector3(0.85, 0.85, 0.85)
 	_m_deck_grating.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
@@ -303,95 +355,153 @@ func _init_materials() -> void:
 	if steel_nrm != null:
 		_m_deck_grating.normal_enabled = true
 		_m_deck_grating.normal_texture = steel_nrm
-		_m_deck_grating.normal_scale = 0.45
+		_m_deck_grating.normal_scale = 0.42
 
-	_m_hull_wall = InteriorVisualUtils.make_pbr_mat("naval_steel", Color(0.76, 0.82, 0.88), Vector3(0.45, 0.45, 0.45), 0.72, 0.62, 0.24)
-	_m_hull_rib = InteriorVisualUtils.make_pbr_mat("naval_steel", Color(0.56, 0.63, 0.70), Vector3(0.55, 0.55, 0.55), 0.65, 0.48, 0.38)
-	_m_bulkhead = InteriorVisualUtils.make_pbr_mat("naval_steel", Color(0.68, 0.75, 0.82), Vector3(0.48, 0.48, 0.48), 0.68, 0.52, 0.30)
-	_m_door_panel = InteriorVisualUtils.make_pbr_mat("naval_steel", Color(0.74, 0.80, 0.86), Vector3(0.60, 0.60, 0.60), 0.60, 0.44, 0.34)
-	_m_torpedo_green = InteriorVisualUtils.make_pbr_mat("naval_steel", Color(0.30, 0.64, 0.38), Vector3(0.75, 0.75, 0.75), 0.40, 0.36, 0.32)
+	# Checkered insulated battery-compartment floor hatch covers
+	_m_battery_hatch = StandardMaterial3D.new()
+	_m_battery_hatch.albedo_color = Color(0.32, 0.36, 0.40)
+	_m_battery_hatch.albedo_texture = WorldBuilderUtils.load_tex("interiors/military/art_steel_grating.png")
+	_m_battery_hatch.metallic = 0.30
+	_m_battery_hatch.roughness = 0.70
+	_m_battery_hatch.metallic_specular = 0.22
+	_m_battery_hatch.uv1_triplanar = true
+	_m_battery_hatch.uv1_scale = Vector3(1.15, 1.15, 1.15)
+	_m_battery_hatch.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+
+	# Authentic Project 636.1 Kilo matte painted naval enamel (normal-mapped steel WITHOUT dark albedo double-multiply!)
+	_m_hull_wall = _make_painted_steel_mat(Color(0.56, 0.64, 0.67), 0.84, 0.10, 0.42, 0.18)
+	_m_hull_rib = _make_painted_steel_mat(Color(0.36, 0.43, 0.48), 0.86, 0.12, 0.46, 0.16)
+	_m_bulkhead = _make_painted_steel_mat(Color(0.46, 0.53, 0.58), 0.82, 0.14, 0.44, 0.18)
+	_m_door_panel = _make_painted_steel_mat(Color(0.50, 0.58, 0.63), 0.78, 0.18, 0.42, 0.20)
+	# Russian/Vietnamese naval blue-grey technical steel for the 6 x 533mm torpedo tube breech doors
+	_m_breech_steel = _make_painted_steel_mat(Color(0.42, 0.56, 0.70), 0.68, 0.22, 0.44, 0.24)
+	# Vivid matte military olive-green 533mm naval torpedoes
+	_m_torpedo_green = _make_painted_steel_mat(Color(0.28, 0.58, 0.34), 0.68, 0.16, 0.36, 0.24)
+
+	# Klub-S (3M-54E) cruise missile distinctive banded canister/nosecone materials
+	_m_klub_slate = _make_painted_steel_mat(Color(0.44, 0.49, 0.55), 0.66, 0.22, 0.38, 0.24)
+	_m_klub_red = StandardMaterial3D.new()
+	_m_klub_red.albedo_color = Color(0.76, 0.18, 0.16)
+	_m_klub_red.roughness = 0.68
+	_m_klub_red.metallic = 0.12
+	_m_klub_red.metallic_specular = 0.22
+
+	_m_klub_white = StandardMaterial3D.new()
+	_m_klub_white.albedo_color = Color(0.88, 0.89, 0.87)
+	_m_klub_white.roughness = 0.74
+	_m_klub_white.metallic_specular = 0.20
+
+	# Industrial-green Kilo 636.1 Diesel-Electric 30DG generator units & sculpted cast-iron components
+	_m_diesel_green = _make_painted_steel_mat(Color(0.24, 0.56, 0.38), 0.68, 0.18, 0.42, 0.24)
+	_m_engine_iron = _make_painted_steel_mat(Color(0.30, 0.33, 0.37), 0.72, 0.30, 0.46, 0.26)
+	_m_switchboard_grey = _make_painted_steel_mat(Color(0.42, 0.48, 0.54), 0.68, 0.20, 0.38, 0.24)
+
 	_m_brass = WorldBuilderUtils.get_mat("gold")
 	_m_stainless = WorldBuilderUtils.get_mat("stainless")
-	_m_wood_cabin = InteriorVisualUtils.make_pbr_mat("wood_interior", Color(0.76, 0.58, 0.42), Vector3(0.55, 0.55, 0.55), 0.58, 0.52)
-	_m_bed_white = InteriorVisualUtils.make_fabric_mat(Color(0.95, 0.96, 0.97), 0.88)
-	_m_bed_navy = InteriorVisualUtils.make_fabric_mat(Color(0.12, 0.24, 0.42), 0.86)
-	_m_vinyl_blue = InteriorVisualUtils.make_pbr_mat("concrete_plaza", Color(0.16, 0.38, 0.58), Vector3(1.4, 1.4, 1.4), 0.14, 0.48)
+	_m_wood_light = InteriorVisualUtils.make_pbr_mat("wood_interior", Color(0.84, 0.70, 0.52), Vector3(0.55, 0.55, 0.55), 0.52, 0.68)
+	_m_bed_white = InteriorVisualUtils.make_fabric_mat(Color(0.92, 0.93, 0.94), 0.90)
+	_m_bed_navy = InteriorVisualUtils.make_fabric_mat(Color(0.11, 0.22, 0.38), 0.88)
+	_m_vinyl_navy = InteriorVisualUtils.make_fabric_mat(Color(0.14, 0.24, 0.36), 0.76)
+	_m_crimson_velvet = InteriorVisualUtils.make_fabric_mat(Color(0.68, 0.10, 0.12), 0.90)
 	_m_hazard_yellow = WorldBuilderUtils.get_mat("yellow_paint")
 
-	# Color-coded submarine pressurized pipes & red handwheel valves
-	_m_pipe_yellow = StandardMaterial3D.new()
-	_m_pipe_yellow.albedo_color = Color(0.90, 0.70, 0.14)
-	_m_pipe_yellow.roughness = 0.36
-	_m_pipe_yellow.metallic = 0.40
+	# Maritime Color-Coded Pressurized Piping (Blue seawater, Green freshwater/coolant, Yellow air/fuel, Red fire/hydraulic)
+	_m_pipe_yellow = _make_pipe_mat(Color(0.84, 0.66, 0.16))
+	_m_pipe_red = _make_pipe_mat(Color(0.76, 0.16, 0.14))
+	_m_pipe_blue = _make_pipe_mat(Color(0.16, 0.44, 0.72))
+	_m_pipe_green = _make_pipe_mat(Color(0.18, 0.54, 0.30))
 
-	_m_pipe_red = StandardMaterial3D.new()
-	_m_pipe_red.albedo_color = Color(0.84, 0.14, 0.12)
-	_m_pipe_red.roughness = 0.34
-	_m_pipe_red.metallic = 0.35
-
-	_m_pipe_blue = StandardMaterial3D.new()
-	_m_pipe_blue.albedo_color = Color(0.16, 0.48, 0.78)
-	_m_pipe_blue.roughness = 0.36
-	_m_pipe_blue.metallic = 0.42
-
-	_m_gauge_glow = InteriorVisualUtils.make_emissive_mat(Color(0.92, 0.98, 0.94), Color(0.72, 0.96, 0.88), 1.45)
+	# Crisp Emissive Accents, Backlit Dials & Overhead Fixtures
+	_m_gauge_glow = InteriorVisualUtils.make_emissive_mat(Color(0.90, 0.96, 0.90), Color(0.70, 0.92, 0.80), 1.35)
+	_m_lamp_green = InteriorVisualUtils.make_emissive_mat(Color(0.14, 0.88, 0.38), Color(0.16, 1.0, 0.44), 2.15)
+	_m_lamp_amber = InteriorVisualUtils.make_emissive_mat(Color(0.96, 0.66, 0.12), Color(1.0, 0.68, 0.14), 2.10)
+	_m_lamp_red = InteriorVisualUtils.make_emissive_mat(Color(0.90, 0.18, 0.14), Color(1.0, 0.20, 0.14), 2.15)
+	_pulse_amber_mat = InteriorVisualUtils.make_emissive_mat(Color(0.98, 0.70, 0.16), Color(1.0, 0.72, 0.16), 2.0)
 
 	_m_glass_shield = StandardMaterial3D.new()
-	_m_glass_shield.albedo_color = Color(0.42, 0.82, 0.98, 0.20)
-	_m_glass_shield.roughness = 0.06
-	_m_glass_shield.metallic = 0.16
+	_m_glass_shield.albedo_color = Color(0.52, 0.78, 0.86, 0.20)
+	_m_glass_shield.roughness = 0.12
+	_m_glass_shield.metallic = 0.14
 	_m_glass_shield.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 
-	_m_tube_lamp = InteriorVisualUtils.make_emissive_mat(Color(0.96, 0.99, 1.0), Color(0.90, 0.97, 1.0), 2.4)
-	_m_cabin_lamp = InteriorVisualUtils.make_emissive_mat(Color(1.0, 0.95, 0.82), Color(1.0, 0.86, 0.56), 2.3)
+	_m_tube_lamp = InteriorVisualUtils.make_emissive_mat(Color(0.94, 0.98, 1.0), Color(0.86, 0.95, 1.0), 2.1)
+	_m_cabin_lamp = InteriorVisualUtils.make_emissive_mat(Color(1.0, 0.94, 0.82), Color(1.0, 0.86, 0.58), 2.0)
+	_m_engine_lamp = InteriorVisualUtils.make_emissive_mat(Color(0.98, 0.95, 0.86), Color(0.96, 0.90, 0.72), 2.1)
 
-	# Authentic Cherenkov Blue (#1898ff) Reactor Core Emissive Material!
-	_cherenkov_core_mat = StandardMaterial3D.new()
-	_cherenkov_core_mat.albedo_color = Color(0.10, 0.60, 1.0)
-	_cherenkov_core_mat.emission_enabled = true
-	_cherenkov_core_mat.emission = Color(0.094, 0.596, 1.0) # Exact #1898ff
-	_cherenkov_core_mat.emission_energy_multiplier = 3.2
+	# Softly lit horizontal East Sea nautical chart surface
+	var map_tex := WorldBuilderUtils.load_tex("interiors/military/art_tactical_east_sea_map.png")
+	_m_chart_top = StandardMaterial3D.new()
+	_m_chart_top.albedo_color = Color(0.92, 0.95, 0.94)
+	_m_chart_top.albedo_texture = map_tex
+	_m_chart_top.roughness = 0.54
+	_m_chart_top.metallic_specular = 0.22
+	_m_chart_top.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+	if map_tex != null:
+		_m_chart_top.emission_enabled = true
+		_m_chart_top.emission_texture = map_tex
+		_m_chart_top.emission_energy_multiplier = 0.48
 
-	_m_cherenkov_water = StandardMaterial3D.new()
-	_m_cherenkov_water.albedo_color = Color(0.04, 0.26, 0.58, 0.48)
-	_m_cherenkov_water.emission_enabled = true
-	_m_cherenkov_water.emission = Color(0.08, 0.48, 0.94)
-	_m_cherenkov_water.emission_energy_multiplier = 1.25
-	_m_cherenkov_water.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_m_steam_mat = StandardMaterial3D.new()
+	_m_steam_mat.albedo_color = Color(0.96, 0.97, 0.98, 0.24)
+	_m_steam_mat.roughness = 1.0
+	_m_steam_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_m_steam_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 
 
-func _add_red_handwheel_valve(parent: Node3D, pos: Vector3, rot_euler: Vector3 = Vector3.ZERO, wheel_r: float = 0.11) -> void:
+func _make_painted_steel_mat(col: Color, rough: float, metal: float, nrm_scale: float = 0.40, spec: float = 0.22) -> StandardMaterial3D:
+	var m := StandardMaterial3D.new()
+	m.albedo_color = col
+	m.roughness = rough
+	m.metallic = metal
+	m.metallic_specular = spec
+	var nrm := WorldBuilderUtils.load_tex("naval_steel_normal.png")
+	if nrm != null:
+		m.normal_enabled = true
+		m.normal_texture = nrm
+		m.normal_scale = nrm_scale
+		m.uv1_triplanar = true
+		m.uv1_scale = Vector3(0.58, 0.58, 0.58)
+		m.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+	return m
+
+
+func _make_pipe_mat(col: Color) -> StandardMaterial3D:
+	var m := StandardMaterial3D.new()
+	m.albedo_color = col
+	m.roughness = 0.56
+	m.metallic = 0.30
+	m.metallic_specular = 0.26
+	return m
+
+
+func _add_handwheel_valve(parent: Node3D, pos: Vector3, rot_euler: Vector3 = Vector3.ZERO, wheel_r: float = 0.11, rim_mat: Material = null) -> void:
+	# 100% Batchable 8-segment octagonal handwheel + crossed spokes + brass hub (0 extra draw calls!)
+	var mat_use: Material = rim_mat if rim_mat != null else _m_pipe_red
 	var v := Node3D.new()
 	v.position = pos
 	v.rotation = rot_euler
 	parent.add_child(v)
-	# Valve stem
 	InteriorVisualUtils.add_cyl(v, Vector3(0.0, 0.0, -0.04), 0.018, 0.024, 0.09, _m_brass, false, false, 8).rotation.x = PI * 0.5
-	# Sculpted red torus handwheel + crossed spokes
-	var tm := TorusMesh.new()
-	tm.inner_radius = wheel_r * 0.72
-	tm.outer_radius = wheel_r
-	tm.rings = 12
-	tm.ring_segments = 8
-	tm.material = _m_pipe_red
-	var mi := MeshInstance3D.new()
-	mi.mesh = tm
-	mi.rotation.x = PI * 0.5
-	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	v.add_child(mi)
-	InteriorVisualUtils.add_box(v, Vector3.ZERO, Vector3(wheel_r * 1.7, 0.022, 0.018), _m_pipe_red, false, false)
-	InteriorVisualUtils.add_box(v, Vector3.ZERO, Vector3(0.022, wheel_r * 1.7, 0.018), _m_pipe_red, false, false)
+	InteriorVisualUtils.add_cyl(v, Vector3(0.0, 0.0, 0.008), 0.024, 0.024, 0.026, _m_brass, false, false, 8).rotation.x = PI * 0.5
+	var seg_len := wheel_r * 0.80
+	var tube_t := clampf(wheel_r * 0.21, 0.018, 0.028)
+	for si in range(8):
+		var a := float(si) * (TAU / 8.0)
+		var seg := InteriorVisualUtils.add_box(v, Vector3(cos(a) * wheel_r, sin(a) * wheel_r, 0.0), Vector3(tube_t, seg_len, tube_t), mat_use, false, false)
+		seg.rotation.z = a
+	InteriorVisualUtils.add_box(v, Vector3.ZERO, Vector3(wheel_r * 1.85, tube_t * 0.85, tube_t * 0.80), mat_use, false, false)
+	InteriorVisualUtils.add_box(v, Vector3.ZERO, Vector3(tube_t * 0.85, wheel_r * 1.85, tube_t * 0.80), mat_use, false, false)
 
 
-func _add_pressure_gauge(parent: Node3D, pos: Vector3, rot_y: float) -> void:
+func _add_pressure_gauge(parent: Node3D, pos: Vector3, rot_y: float, radius: float = 0.095, needle_angle: float = -0.58) -> void:
 	var g := Node3D.new()
 	g.position = pos
 	g.rotation.y = rot_y
 	parent.add_child(g)
-	InteriorVisualUtils.add_cyl(g, Vector3(0.0, 0.0, 0.02), 0.10, 0.105, 0.04, _m_brass, false, false, 14).rotation.x = PI * 0.5
-	InteriorVisualUtils.add_cyl(g, Vector3(0.0, 0.0, 0.042), 0.082, 0.082, 0.012, _m_gauge_glow, false, false, 14).rotation.x = PI * 0.5
-	var needle := InteriorVisualUtils.add_box(g, Vector3(0.015, 0.015, 0.052), Vector3(0.012, 0.068, 0.008), _m_pipe_red, false, false)
-	needle.rotation.z = -0.58
+	InteriorVisualUtils.add_cyl(g, Vector3(0.0, 0.0, 0.02), radius, radius * 1.05, 0.04, _m_brass, false, false, 12).rotation.x = PI * 0.5
+	InteriorVisualUtils.add_cyl(g, Vector3(0.0, 0.0, 0.042), radius * 0.82, radius * 0.82, 0.012, _m_gauge_glow, false, false, 12).rotation.x = PI * 0.5
+	var needle := InteriorVisualUtils.add_box(g, Vector3(0.012, 0.012, 0.052), Vector3(0.011, radius * 0.72, 0.008), _m_pipe_red, false, false)
+	needle.rotation.z = needle_angle
 
 
 func _register_slot(slot_name: String, activity: String, pos: Vector3, rot_y: float, seat_height: float = 0.0) -> void:
@@ -424,74 +534,63 @@ func _register_interactable(action_id: String, prompt: String, pos: Vector3, rad
 
 
 func _setup_lighting_and_environment() -> void:
-	# Atmospheric pressure-hull interior environment with crisp Cherenkov & console Bloom (ZERO LightmapGI!)
+	# Clean Metal iOS 60 FPS interior environment (ZERO LightmapGI, balanced 5-compartment lighting!)
 	InteriorVisualUtils.setup_interior_environment(
 		self,
-		Color(0.04, 0.06, 0.09),
-		Color(0.52, 0.60, 0.68),
-		0.32,
-		0.52,
-		0.14
+		Color(0.05, 0.065, 0.085),
+		Color(0.68, 0.74, 0.78),
+		0.46,
+		0.38,
+		0.08
 	)
 
-	# STRICTLY SEALED PER-COMPARTMENT LIGHTING (ZERO Cherenkov Blue Bleed into Galley!)
-	# Comp 1 (Torpedo Bay, z in [+15.5, +25.2]): Crisp naval steel fill light
+	# 1 light per compartment (only 2 soft-shadow lights total -> crisp Metal 60 FPS headroom!)
+	# Comp 1 (Bow Torpedo Room, z in [+15.5, +25.2]): Crisp naval technical steel illumination
 	InteriorVisualUtils.add_fill_omni_light(
 		self,
-		Vector3(0.0, 2.48, 20.40),
-		Color(0.86, 0.95, 1.0),
-		1.95,
-		10.0,
-		1.25
-	)
-	# Comp 2 (CIC Command, z in [+4.5, +15.5]): Primary soft-shadow tactical light (+25% for sharp steel/pipes!)
-	InteriorVisualUtils.add_shadow_omni_light(
-		self,
-		Vector3(0.0, 2.48, 10.40),
-		Color(0.82, 0.95, 1.0),
+		Vector3(0.0, 2.46, 20.50),
+		Color(0.90, 0.96, 1.0),
 		2.45,
 		10.8,
-		2.0,
-		1.18
+		1.16
 	)
-	# Comp 3 (Captain Quarters, z in [-5.5, +4.5]): Warm cozy teak cabin light (+25%)
-	InteriorVisualUtils.add_fill_omni_light(
-		self,
-		Vector3(0.0, 2.48, -0.50),
-		Color(1.0, 0.90, 0.74),
-		2.05,
-		9.6,
-		1.22
-	)
-	# Comp 4 (Submarine Galley, z in [-15.5, -5.5]): Bright warm stainless galley light (+25%, ZERO Cherenkov bleed!)
-	InteriorVisualUtils.add_fill_omni_light(
-		self,
-		Vector3(0.0, 2.48, -10.50),
-		Color(1.0, 0.95, 0.85),
-		2.35,
-		9.2,
-		1.26
-	)
-	# Comp 5 (PWR Nuclear Reactor, z in [-26.4, -15.5]):
-	# Dedicated SHADOW-CASTING Cherenkov Blue (#1898ff) OmniLight3D strictly inside z in [-25, -16.5]
-	# with tight range 7.8m + shadow_enabled=true so ZERO blue light bleeds across Bulkhead #4 (z = -15.5) into Galley!
+	# Comp 2 (CIC Central Command, z in [+4.5, +15.5]): Primary soft-shadow tactical light
 	InteriorVisualUtils.add_shadow_omni_light(
 		self,
-		Vector3(0.0, 2.08, -22.35),
-		Color(0.094, 0.596, 1.0),
-		2.55,
-		7.8,
+		Vector3(0.0, 2.46, 10.20),
+		Color(0.86, 0.95, 1.0),
+		2.40,
+		10.8,
 		2.0,
-		1.42
+		1.16
 	)
-	# Short-range inner containment pool glow strictly inside reactor tank
+	# Comp 3 (Officers' Quarters & Wardroom, z in [-5.5, +4.5]): Warm refined birch cabin light
 	InteriorVisualUtils.add_fill_omni_light(
 		self,
-		Vector3(0.0, 1.60, -24.60),
-		Color(0.094, 0.596, 1.0),
-		1.55,
-		4.4,
-		1.30
+		Vector3(0.0, 2.46, -0.45),
+		Color(1.0, 0.92, 0.78),
+		2.15,
+		9.8,
+		1.20
+	)
+	# Comp 4 (Submarine Galley, z in [-15.5, -5.5]): Bright warm stainless galley light
+	InteriorVisualUtils.add_fill_omni_light(
+		self,
+		Vector3(0.0, 2.46, -10.50),
+		Color(1.0, 0.95, 0.86),
+		2.25,
+		9.4,
+		1.22
+	)
+	# Comp 5 (Diesel-Electric Engine & Battery Bay, z in [-26.4, -15.5]): Bright warm-industrial work light (ZERO nuclear blue!)
+	InteriorVisualUtils.add_shadow_omni_light(
+		self,
+		Vector3(0.0, 2.44, -21.00),
+		Color(0.98, 0.94, 0.84),
+		2.85,
+		11.4,
+		2.0,
+		1.12
 	)
 
 
@@ -508,8 +607,8 @@ func _build_pressure_hull_shell() -> void:
 	# Sealed Non-Slip Perforated Steel Grating Deck Floor strictly at Y = 0.0 (cast_shadow = false)
 	InteriorVisualUtils.add_box(shell, Vector3(0.0, -0.20, mid_z), Vector3(HULL_W + wt * 2.0, 0.40, total_len + wt * 2.0), _m_deck_grating, true, false, "SubDeckFloor")
 	# Subtle center walkway safety border stripes
-	InteriorVisualUtils.add_box(shell, Vector3(-0.72, 0.006, mid_z), Vector3(0.05, 0.010, total_len - 1.2), _m_hazard_yellow, false, false)
-	InteriorVisualUtils.add_box(shell, Vector3( 0.72, 0.006, mid_z), Vector3(0.05, 0.010, total_len - 1.2), _m_hazard_yellow, false, false)
+	InteriorVisualUtils.add_box(shell, Vector3(-0.72, 0.006, mid_z), Vector3(0.045, 0.010, total_len - 1.2), _m_hazard_yellow, false, false)
+	InteriorVisualUtils.add_box(shell, Vector3( 0.72, 0.006, mid_z), Vector3(0.045, 0.010, total_len - 1.2), _m_hazard_yellow, false, false)
 	# Sealed Upper Pressure Ceiling at Y = HULL_H (2.90m, cast_shadow = false)
 	InteriorVisualUtils.add_box(shell, Vector3(0.0, HULL_H + 0.18, mid_z), Vector3(HULL_W + wt * 2.0, 0.36, total_len + wt * 2.0), _m_hull_rib, true, false, "SubCeiling")
 
@@ -519,16 +618,15 @@ func _build_pressure_hull_shell() -> void:
 	InteriorVisualUtils.add_box(shell, Vector3(0.0, HULL_H * 0.5, Z_BOW + wt * 0.5), Vector3(HULL_W + wt * 2.0, HULL_H, wt), _m_bulkhead, true, true, "HullBow")
 	InteriorVisualUtils.add_box(shell, Vector3(0.0, HULL_H * 0.5, Z_STERN - wt * 0.5), Vector3(HULL_W + wt * 2.0, HULL_H, wt), _m_bulkhead, true, true, "HullStern")
 
-	# Curved-Feel Chamfered Upper Pressure Haunches + Color-Coded Pressurized Piping Runs!
+	# Curved-Feel Chamfered Upper Pressure Haunches + Maritime Color-Coded Overhead Piping (Blue/Green/Yellow/Red)
 	for side_x: float in [-1.0, 1.0]:
 		var haunch := InteriorVisualUtils.add_box(shell, Vector3(side_x * 2.05, 2.52, mid_z), Vector3(0.86, 0.16, total_len), _m_hull_wall, false, true)
 		haunch.rotation.z = side_x * 0.65
-		# Triple parallel color-coded pressurized overhead pipes (Yellow air, Red hydraulic, Blue/Steel coolant)
-		InteriorVisualUtils.add_cyl(shell, Vector3(side_x * 1.48, 2.68, mid_z), 0.055, 0.055, total_len - 0.6, _m_pipe_yellow if side_x < 0.0 else _m_stainless, false, false, 8).rotation.x = PI * 0.5
-		InteriorVisualUtils.add_cyl(shell, Vector3(side_x * 1.28, 2.74, mid_z), 0.042, 0.042, total_len - 0.6, _m_pipe_red if side_x < 0.0 else _m_pipe_blue, false, false, 8).rotation.x = PI * 0.5
+		InteriorVisualUtils.add_cyl(shell, Vector3(side_x * 1.48, 2.68, mid_z), 0.052, 0.052, total_len - 0.6, _m_pipe_yellow if side_x < 0.0 else _m_pipe_green, false, false, 8).rotation.x = PI * 0.5
+		InteriorVisualUtils.add_cyl(shell, Vector3(side_x * 1.28, 2.74, mid_z), 0.040, 0.040, total_len - 0.6, _m_pipe_red if side_x < 0.0 else _m_pipe_blue, false, false, 8).rotation.x = PI * 0.5
 		InteriorVisualUtils.add_cyl(shell, Vector3(side_x * 1.66, 2.56, mid_z), 0.036, 0.036, total_len - 0.6, _m_pipe_blue if side_x < 0.0 else _m_pipe_yellow, false, false, 8).rotation.x = PI * 0.5
 
-	# Structural Curved Pressure Hull Ribs every 2.6m + Overhead Emissive Compartment Lamps
+	# Structural Curved Pressure Hull Ribs every 2.6m + Overhead Emissive Compartment Tube Fixtures
 	var rib_z := Z_STERN + 1.4
 	var lamp_idx := 0
 	while rib_z < Z_BOW - 0.8:
@@ -538,32 +636,37 @@ func _build_pressure_hull_shell() -> void:
 				near_bh = true
 				break
 		if not near_bh:
-			InteriorVisualUtils.add_box(shell, Vector3(-hw + 0.07, 1.32, rib_z), Vector3(0.14, 2.58, 0.16), _m_hull_rib, false, true)
-			InteriorVisualUtils.add_box(shell, Vector3( hw - 0.07, 1.32, rib_z), Vector3(0.14, 2.58, 0.16), _m_hull_rib, false, true)
+			# Skip vertical side-wall ribs inside wood-paneled Comp 3 (z in [-4.9, 3.9]) & Comp 2 chart/ballast wall (z in [5.6, 8.2])
+			# so ribs NEVER clip through framed flags, Bac Ho portrait, East Sea wall chart, or ballast gauge board!
+			var in_wood_cabin := (rib_z >= -4.9 and rib_z <= 3.9)
+			var in_cic_wall_panel := (rib_z >= 5.6 and rib_z <= 8.2)
+			if not in_wood_cabin and not in_cic_wall_panel:
+				InteriorVisualUtils.add_box(shell, Vector3(-hw + 0.07, 1.32, rib_z), Vector3(0.14, 2.58, 0.16), _m_hull_rib, false, true)
+				InteriorVisualUtils.add_box(shell, Vector3( hw - 0.07, 1.32, rib_z), Vector3(0.14, 2.58, 0.16), _m_hull_rib, false, true)
 			InteriorVisualUtils.add_box(shell, Vector3(0.0, HULL_H - 0.07, rib_z), Vector3(3.40, 0.14, 0.16), _m_hull_rib, false, true)
 			for side_x: float in [-1.0, 1.0]:
 				var brace := InteriorVisualUtils.add_box(shell, Vector3(side_x * 1.98, 2.48, rib_z), Vector3(0.92, 0.14, 0.16), _m_hull_rib, false, true)
 				brace.rotation.z = side_x * 0.65
 			if lamp_idx % 2 == 0:
-				var lamp_m: Material = _cherenkov_core_mat if rib_z < -16.0 else (_m_cabin_lamp if (rib_z > -15.5 and rib_z < 4.5) else _m_tube_lamp)
-				InteriorVisualUtils.add_box(shell, Vector3(0.0, HULL_H - 0.16, rib_z + 1.20), Vector3(0.18, 0.055, 1.15), lamp_m, false, false)
+				var lamp_m: Material = _m_engine_lamp if rib_z < -15.5 else (_m_cabin_lamp if (rib_z > -15.5 and rib_z < 4.5) else _m_tube_lamp)
+				InteriorVisualUtils.add_box(shell, Vector3(0.0, HULL_H - 0.14, rib_z + 1.18), Vector3(0.24, 0.04, 1.22), _m_hull_rib, false, false)
+				InteriorVisualUtils.add_box(shell, Vector3(0.0, HULL_H - 0.175, rib_z + 1.18), Vector3(0.16, 0.045, 1.14), lamp_m, false, false)
 			lamp_idx += 1
 		rib_z += 2.6
 
-	# Red Rotary Handwheel Valves & Illuminated Pressure Gauges mounted along hull pipe manifolds
-	var valve_z_list: Array[float] = [21.6, 17.6, 13.0, 6.8, -7.8, -13.2, -17.8, -21.8]
+	# Red Rotary Handwheel Valves & Backlit Pressure Gauges mounted along hull manifolds
+	var valve_z_list: Array[float] = [21.6, 17.6, 13.0, -7.8, -13.2, -17.4, -22.2]
 	for vz: float in valve_z_list:
 		var side_x := -1.0 if int(absf(vz)) % 2 == 0 else 1.0
 		var wx := side_x * (hw - 0.14)
-		# Vertical riser pipe + red handwheel valve + illuminated pressure gauge
 		InteriorVisualUtils.add_cyl(shell, Vector3(wx, 1.55, vz), 0.032, 0.032, 2.15, _m_pipe_blue if side_x > 0.0 else _m_pipe_yellow, false, false, 8)
-		_add_red_handwheel_valve(shell, Vector3(wx - side_x * 0.08, 1.42, vz), Vector3(0.0, -side_x * PI * 0.5, 0.0), 0.115)
+		_add_handwheel_valve(shell, Vector3(wx - side_x * 0.08, 1.42, vz), Vector3(0.0, -side_x * PI * 0.5, 0.0), 0.115)
 		_add_pressure_gauge(shell, Vector3(wx - side_x * 0.02, 1.82, vz + 0.34), -side_x * PI * 0.5)
 
 
 func _build_four_watertight_bulkhead_doors() -> void:
 	# 4 Solid Shadow-Casting Watertight Bulkheads at z = +15.5, +4.5, -5.5, -15.5
-	# Door panel rides cleanly at z_local = +0.185 inside a recessed steel pocket (+0.020m clear gap -> ZERO Z-fighting!)
+	# Door panel rides cleanly at z_local = +0.185 inside a recessed steel pocket -> ZERO Z-fighting!
 	var doors_root := Node3D.new()
 	doors_root.name = "WatertightBulkheadDoors"
 	add_child(doors_root)
@@ -580,33 +683,36 @@ func _build_four_watertight_bulkhead_doors() -> void:
 		InteriorVisualUtils.add_box(bh, Vector3( 1.60, HULL_H * 0.5, 0.0), Vector3(1.64, HULL_H, 0.24), _m_bulkhead, true, true)
 		InteriorVisualUtils.add_box(bh, Vector3( 0.00, 2.54, 0.0), Vector3(1.62, 0.72, 0.24), _m_bulkhead, true, true)
 
-		# Recessed Pocket Shroud on Starboard (+X) face at z = +0.255 covering the open door panel cleanly!
+		# Recessed Pocket Shroud on Starboard (+X) face at z = +0.265 covering open door panel cleanly!
 		InteriorVisualUtils.add_box(bh, Vector3(1.60, 1.12, 0.265), Vector3(1.56, 2.24, 0.045), _m_hull_rib, true, true)
 		# Upper & Lower Steel Sliding Door Guide Track Rails at z = +0.185
 		InteriorVisualUtils.add_box(bh, Vector3(0.78, 2.23, 0.185), Vector3(3.16, 0.08, 0.14), _m_hull_rib, false, true)
 		InteriorVisualUtils.add_box(bh, Vector3(0.78, 0.012, 0.185), Vector3(3.16, 0.024, 0.12), _m_hull_rib, false, false)
 
-		# Yellow-Black Naval Safety Door Frame Trim (no raised snagging threshold lip!)
+		# Yellow-Black Naval Safety Door Frame Trim (flush floor threshold -> zero snagging!)
 		InteriorVisualUtils.add_box(bh, Vector3(-0.79, 1.09, 0.0), Vector3(0.08, 2.18, 0.28), _m_hazard_yellow, false, false)
 		InteriorVisualUtils.add_box(bh, Vector3( 0.79, 1.09, 0.0), Vector3(0.08, 2.18, 0.28), _m_hazard_yellow, false, false)
 		InteriorVisualUtils.add_box(bh, Vector3( 0.00, 2.20, 0.0), Vector3(1.66, 0.08, 0.28), _m_hazard_yellow, false, false)
 
-		# Illuminated Pressure Gauge mounted beside each bulkhead door
+		# Backlit Pressure Gauges mounted beside each bulkhead doorway
 		_add_pressure_gauge(bh, Vector3(-1.12, 1.68,  0.13), 0.0)
 		_add_pressure_gauge(bh, Vector3(-1.12, 1.68, -0.13), PI)
 
-		# Open/Closed Emissive Status Lamp above bulkhead on both sides
-		var lamp_mat := InteriorVisualUtils.make_emissive_mat(Color(0.18, 0.96, 0.46), Color(0.16, 1.0, 0.44), 2.4)
+		# Open/Closed Dynamic Emissive Status Lamp above bulkhead on both sides (marked no_batch!)
+		var lamp_mat := InteriorVisualUtils.make_emissive_mat(Color(0.18, 0.92, 0.44), Color(0.16, 1.0, 0.44), 2.3)
 		_door_lamp_mats.append(lamp_mat)
-		InteriorVisualUtils.add_box(bh, Vector3(0.0, 2.44,  0.145), Vector3(0.38, 0.10, 0.045), lamp_mat, false, false)
-		InteriorVisualUtils.add_box(bh, Vector3(0.0, 2.44, -0.145), Vector3(0.38, 0.10, 0.045), lamp_mat, false, false)
+		var lamp_fwd := InteriorVisualUtils.add_box(bh, Vector3(0.0, 2.44,  0.145), Vector3(0.38, 0.10, 0.045), lamp_mat, false, false)
+		lamp_fwd.set_meta("no_batch", true)
+		var lamp_aft := InteriorVisualUtils.add_box(bh, Vector3(0.0, 2.44, -0.145), Vector3(0.38, 0.10, 0.045), lamp_mat, false, false)
+		lamp_aft.set_meta("no_batch", true)
 
-		# Animated Sliding Armored Door Panel cleanly offset at z = +0.185 (thickness 0.09 -> [+0.140..+0.230], ZERO Z-fight!)
+		# Animated Sliding Armored Door Panel cleanly offset at z = +0.185 (marked no_batch so sliding works!)
 		var panel_body := StaticBody3D.new()
 		panel_body.name = "SlidingDoorPanel_%d" % (i + 1)
 		panel_body.position = Vector3(1.56, 1.09, 0.185) # Starts OPEN cleanly tucked inside pocket!
 		panel_body.collision_layer = 1
 		panel_body.collision_mask = 0
+		panel_body.set_meta("no_batch", true)
 		bh.add_child(panel_body)
 
 		var p_mesh := BoxMesh.new()
@@ -614,10 +720,10 @@ func _build_four_watertight_bulkhead_doors() -> void:
 		p_mesh.material = _m_door_panel
 		var p_mi := MeshInstance3D.new()
 		p_mi.mesh = p_mesh
-		p_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON # Seals compartment light when closed!
+		p_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 		panel_body.add_child(p_mi)
 
-		# Flush Armored Viewport Glass & Recessed Brass Locking Wheel (depth 0.105 stays strictly inside [+0.132..+0.238]!)
+		# Flush Armored Viewport Glass & Recessed Brass Locking Wheel
 		InteriorVisualUtils.add_cyl(panel_body, Vector3(0.0, 0.46, 0.0), 0.21, 0.21, 0.105, _m_glass_shield, false, false, 14).rotation.x = PI * 0.5
 		InteriorVisualUtils.add_cyl(panel_body, Vector3(-0.38, -0.05, 0.0), 0.16, 0.16, 0.115, _m_brass, false, false, 12).rotation.x = PI * 0.5
 
@@ -640,66 +746,124 @@ func _build_four_watertight_bulkhead_doors() -> void:
 
 
 func _build_compartment_1_torpedo_bay() -> void:
-	# Khoang Ngư Lôi (z: +16..+25): 4 Bow Torpedo Tubes + Breech Latches + Spare 533mm Green Torpedoes
+	# Compartment 1 — Bow Torpedo Room (z in [15.5, 25.2]):
+	# 6 x 533mm Torpedo Tube Breech Doors (2 rows x 3 cols) + 2 Green Torpedoes + 2 Klub-S (3M-54E) Missiles + Chain-Hoist Rail!
 	var bay := Node3D.new()
 	bay.name = "Compartment1_TorpedoBay"
 	add_child(bay)
 
-	var m_red := WorldBuilderUtils.get_mat("beacon_red")
-	var m_green := WorldBuilderUtils.get_mat("beacon_green")
+	# 1. 6 x 533mm Bow Torpedo Tube Breech Doors (2 rows x 3 columns) in Naval Blue-Grey Technical Steel
+	var col_xs: Array[float] = [-1.24, 0.0, 1.24]
+	var row_ys: Array[float] = [0.88, 1.84]
+	var tube_idx := 0
+	for ty: float in row_ys:
+		for tx: float in col_xs:
+			# Heavy steel pressure tube collar embedded into bow bulkhead (z = 24.78)
+			InteriorVisualUtils.add_cyl(bay, Vector3(tx, ty, 24.78), 0.36, 0.38, 0.86, _m_hull_rib, true, true, 16).rotation.x = PI * 0.5
+			# Hinged round breech door painted Russian/Vietnamese naval blue-grey technical steel
+			InteriorVisualUtils.add_cyl(bay, Vector3(tx, ty, 24.30), 0.315, 0.315, 0.10, _m_breech_steel, false, true, 16).rotation.x = PI * 0.5
+			# Beveled rim flange + heavy side hinge knuckle
+			InteriorVisualUtils.add_box(bay, Vector3(tx - 0.33, ty, 24.32), Vector3(0.075, 0.24, 0.12), _m_engine_iron, false, false)
+			# Horizontal locking yoke bar & top pressure latch lever
+			InteriorVisualUtils.add_box(bay, Vector3(tx, ty, 24.22), Vector3(0.56, 0.055, 0.045), _m_stainless, false, false)
+			InteriorVisualUtils.add_box(bay, Vector3(tx, ty + 0.34, 24.33), Vector3(0.10, 0.09, 0.08), _m_brass, false, false)
+			InteriorVisualUtils.add_box(bay, Vector3(tx + 0.09, ty + 0.36, 24.27), Vector3(0.14, 0.025, 0.025), _m_pipe_red, false, false)
+			# Central locking handwheel (batchable 8-segment wheel)
+			_add_handwheel_valve(bay, Vector3(tx, ty, 24.13), Vector3(0.0, PI, 0.0), 0.135, _m_pipe_red)
+			# Individual tube pressure gauge dial + ready/armed status indicator lamps
+			_add_pressure_gauge(bay, Vector3(tx + 0.36, ty + 0.27, 24.44), PI, 0.068, -0.45 + float(tube_idx) * 0.14)
+			InteriorVisualUtils.add_box(bay, Vector3(tx + 0.36, ty + 0.10, 24.45), Vector3(0.055, 0.055, 0.04), _m_lamp_green, false, false)
+			InteriorVisualUtils.add_box(bay, Vector3(tx + 0.36, ty + 0.01, 24.45), Vector3(0.055, 0.055, 0.04), _m_lamp_amber if tube_idx >= 3 else _m_lamp_red, false, false)
+			tube_idx += 1
 
-	# 4 Bow Torpedo Tube Breeches embedded into forward bulkhead (z = +24.80)
-	var tube_pts: Array[Vector2] = [
-		Vector2(-0.88, 0.96), Vector2(0.88, 0.96),
-		Vector2(-0.88, 1.92), Vector2(0.88, 1.92),
-	]
-	for tp: Vector2 in tube_pts:
-		InteriorVisualUtils.add_cyl(bay, Vector3(tp.x, tp.y, 24.78), 0.39, 0.41, 0.85, _m_hull_rib, true, true, 16).rotation.x = PI * 0.5
-		InteriorVisualUtils.add_cyl(bay, Vector3(tp.x, tp.y, 24.30), 0.35, 0.35, 0.10, _m_door_panel, false, true, 16).rotation.x = PI * 0.5
-		# Breech locking latch bar + sculpted red/brass handwheel + pressure gauge
-		InteriorVisualUtils.add_box(bay, Vector3(tp.x, tp.y, 24.22), Vector3(0.56, 0.06, 0.05), _m_brass, false, false)
-		_add_red_handwheel_valve(bay, Vector3(tp.x, tp.y, 24.14), Vector3(0.0, PI, 0.0), 0.13)
-		InteriorVisualUtils.add_box(bay, Vector3(tp.x + 0.38, tp.y + 0.24, 24.42), Vector3(0.07, 0.07, 0.05), m_green, false, false)
-		InteriorVisualUtils.add_box(bay, Vector3(tp.x + 0.38, tp.y + 0.14, 24.42), Vector3(0.07, 0.07, 0.05), m_red, false, false)
-	# Overhead torpedo loading gantry rail
-	InteriorVisualUtils.add_box(bay, Vector3(0.0, 2.66, 20.6), Vector3(0.16, 0.12, 8.2), _m_hazard_yellow, false, true)
+	# Bow pneumatic firing air & hydraulic cross-manifold spanning all 6 tubes
+	for row_y: float in [1.36, 2.30]:
+		InteriorVisualUtils.add_cyl(bay, Vector3(0.0, row_y, 24.66), 0.036, 0.036, 3.85, _m_pipe_yellow if row_y > 1.8 else _m_pipe_red, false, false, 8).rotation.z = PI * 0.5
+	InteriorVisualUtils.add_cyl(bay, Vector3(0.0, 2.38, 24.66), 0.030, 0.030, 3.85, _m_pipe_blue, false, false, 8).rotation.z = PI * 0.5
 
-	# Spare 533mm Green Torpedoes on Port & Starboard Hydraulic Racks (2.4m wide central aisle!)
+	# 2. Overhead Torpedo Loading Chain-Hoist Rail & Trolley Block on Ceiling (y = 2.66)
+	InteriorVisualUtils.add_box(bay, Vector3(0.0, 2.68, 20.30), Vector3(0.18, 0.12, 8.20), _m_hazard_yellow, false, true)
+	InteriorVisualUtils.add_box(bay, Vector3(0.0, 2.62, 20.30), Vector3(0.26, 0.035, 8.20), _m_engine_iron, false, false)
+	for cross_z: float in [18.4, 22.0]:
+		InteriorVisualUtils.add_box(bay, Vector3(0.0, 2.66, cross_z), Vector3(3.40, 0.08, 0.10), _m_hazard_yellow, false, false)
+	# Suspended Chain-Hoist Trolley Block at (0.0, 2.38, 20.40) (bottom hook cleanly at Y = 2.12m -> walks under freely!)
+	InteriorVisualUtils.add_box(bay, Vector3(0.0, 2.52, 20.40), Vector3(0.34, 0.14, 0.44), _m_engine_iron, false, true)
+	InteriorVisualUtils.add_cyl(bay, Vector3(0.0, 2.40, 20.40), 0.10, 0.10, 0.28, _m_hazard_yellow, false, false, 12).rotation.z = PI * 0.5
+	InteriorVisualUtils.add_cyl(bay, Vector3(-0.07, 2.26, 20.40), 0.014, 0.014, 0.24, _m_stainless, false, false, 6)
+	InteriorVisualUtils.add_cyl(bay, Vector3( 0.07, 2.26, 20.40), 0.014, 0.014, 0.24, _m_stainless, false, false, 6)
+	InteriorVisualUtils.add_box(bay, Vector3(0.0, 2.14, 20.40), Vector3(0.18, 0.06, 0.08), _m_brass, false, false)
+
+	# 3. Port & Starboard Storage Racks cradling 2 Green 533mm Naval Torpedoes (lower) & 2 Klub-S 3M-54E Cruise Missiles (upper)!
 	for side_x: float in [-1.0, 1.0]:
-		var rx: float = side_x * 1.76
-		for cz: float in [18.2, 20.6, 22.8]:
-			InteriorVisualUtils.add_box(bay, Vector3(rx, 0.78, cz), Vector3(0.92, 1.56, 0.14), _m_hull_rib, true, true)
-		for ty: float in [0.76, 1.58]:
-			InteriorVisualUtils.add_cyl(bay, Vector3(rx, ty, 20.5), 0.26, 0.26, 4.90, _m_torpedo_green, false, true, 14).rotation.x = PI * 0.5
-			var nose := MeshInstance3D.new()
-			var ns := SphereMesh.new()
-			ns.radius = 0.26
-			ns.height = 0.52
-			ns.material = _m_brass
-			nose.mesh = ns
-			nose.position = Vector3(rx, ty, 22.95)
-			nose.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-			bay.add_child(nose)
-			InteriorVisualUtils.add_box(bay, Vector3(rx, ty, 17.98), Vector3(0.44, 0.04, 0.22), _m_brass, false, false)
-			InteriorVisualUtils.add_box(bay, Vector3(rx, ty, 17.98), Vector3(0.04, 0.44, 0.22), _m_brass, false, false)
+		var rx: float = side_x * 1.78
+		# Heavy bolted steel rack cradles (leaves 2.45m clear central aisle!)
+		for cz: float in [17.95, 20.25, 22.55]:
+			InteriorVisualUtils.add_box(bay, Vector3(rx, 0.90, cz), Vector3(0.92, 1.80, 0.13), _m_hull_rib, true, true)
+			InteriorVisualUtils.add_box(bay, Vector3(rx - side_x * 0.36, 0.52, cz), Vector3(0.18, 0.07, 0.18), _m_hazard_yellow, false, false)
+			InteriorVisualUtils.add_box(bay, Vector3(rx - side_x * 0.36, 1.34, cz), Vector3(0.18, 0.07, 0.18), _m_hazard_yellow, false, false)
 
-	_register_slot("torpedo_bay", "inspect_torpedoes", Vector3(0.0, 0.0, 20.2), PI)
+		# Lower Tier (y = 0.78): 533mm Green Naval Torpedo (2 total: Port & Starboard!)
+		var torp_y := 0.78
+		InteriorVisualUtils.add_cyl(bay, Vector3(rx, torp_y, 20.25), 0.25, 0.25, 4.90, _m_torpedo_green, false, true, 14).rotation.x = PI * 0.5
+		InteriorVisualUtils.add_cyl(bay, Vector3(rx, torp_y, 22.15), 0.256, 0.256, 0.22, _m_hazard_yellow, false, false, 14).rotation.x = PI * 0.5
+		var t_nose := MeshInstance3D.new()
+		var t_sph := SphereMesh.new()
+		t_sph.radius = 0.25
+		t_sph.height = 0.50
+		t_sph.material = _m_brass
+		t_nose.mesh = t_sph
+		t_nose.position = Vector3(rx, torp_y, 22.70)
+		t_nose.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		bay.add_child(t_nose)
+		# Tail shroud & cruciform stabilizing fins (taper narrower toward -Z aft!)
+		InteriorVisualUtils.add_cyl(bay, Vector3(rx, torp_y, 17.70), 0.24, 0.16, 0.34, _m_engine_iron, false, false, 12).rotation.x = PI * 0.5
+		InteriorVisualUtils.add_box(bay, Vector3(rx, torp_y, 17.64), Vector3(0.46, 0.035, 0.24), _m_brass, false, false)
+		InteriorVisualUtils.add_box(bay, Vector3(rx, torp_y, 17.64), Vector3(0.035, 0.46, 0.24), _m_brass, false, false)
+
+		# Upper Tier (y = 1.62): Klub-S (3M-54E) Submarine-Launched Cruise Missile (2 total: Port & Starboard!)
+		var klub_y := 1.62
+		# Main cylindrical slate-steel missile body & launch canister frame
+		InteriorVisualUtils.add_cyl(bay, Vector3(rx, klub_y, 20.05), 0.245, 0.245, 4.35, _m_klub_slate, false, true, 14).rotation.x = PI * 0.5
+		# Crisp tactical identification bands (white, red, yellow) distinctive of 3M-54E Klub-S!
+		InteriorVisualUtils.add_cyl(bay, Vector3(rx, klub_y, 21.75), 0.252, 0.252, 0.26, _m_klub_white, false, false, 14).rotation.x = PI * 0.5
+		InteriorVisualUtils.add_cyl(bay, Vector3(rx, klub_y, 21.25), 0.252, 0.252, 0.22, _m_klub_red, false, false, 14).rotation.x = PI * 0.5
+		InteriorVisualUtils.add_cyl(bay, Vector3(rx, klub_y, 18.85), 0.252, 0.252, 0.18, _m_hazard_yellow, false, false, 14).rotation.x = PI * 0.5
+		# Pointed conical supersonic seeker nosecone (top_r = 0.045 toward +Z bow, bot_r = 0.245) in red/white!
+		InteriorVisualUtils.add_cyl(bay, Vector3(rx, klub_y, 22.58), 0.045, 0.245, 0.72, _m_klub_red, false, true, 14).rotation.x = PI * 0.5
+		InteriorVisualUtils.add_cyl(bay, Vector3(rx, klub_y, 22.98), 0.015, 0.045, 0.14, _m_stainless, false, false, 10).rotation.x = PI * 0.5
+		# Folded cruise-wing fairings along missile fuselage + solid-fuel booster nozzle at aft
+		InteriorVisualUtils.add_box(bay, Vector3(rx, klub_y, 20.05), Vector3(0.56, 0.05, 1.35), _m_engine_iron, false, false)
+		InteriorVisualUtils.add_cyl(bay, Vector3(rx, klub_y, 17.72), 0.23, 0.20, 0.34, _m_engine_iron, false, false, 12).rotation.x = PI * 0.5
+		InteriorVisualUtils.add_box(bay, Vector3(rx, klub_y, 17.76), Vector3(0.52, 0.035, 0.28), _m_klub_red, false, false)
+		InteriorVisualUtils.add_box(bay, Vector3(rx, klub_y, 17.76), Vector3(0.035, 0.52, 0.28), _m_klub_red, false, false)
+
+	# Aft bulkhead pressure gauges & firing control junction boxes (z = 15.85)
+	for side_g: float in [-1.45, 1.45]:
+		_add_pressure_gauge(bay, Vector3(side_g, 1.72, 15.72), 0.0, 0.085, -0.35)
+		_add_pressure_gauge(bay, Vector3(side_g, 1.46, 15.72), 0.0, 0.085,  0.42)
+
+	# Preserve exact primary slot + add compartment patrol slots for Room-Local Indoor Walking AI
+	_register_slot("torpedo_bay", "examine_med", Vector3(0.0, 0.0, 22.85), PI)
+	_register_slot("sub_torpedo_port", "examine_med", Vector3(-0.74, 0.0, 19.65), PI * 0.5)
+	_register_slot("sub_torpedo_stbd", "patrol_talk", Vector3(0.74, 0.0, 20.85), -PI * 0.5)
 
 
 func _build_compartment_2_cic_and_exit() -> void:
-	# Phòng Chỉ Huy CIC (z: +5..+15): Live SubViewport Sonar Console, Periscope Well, Helm Chairs & Conning Tower Exit!
+	# Compartment 2 — Central Command & Control CIC (z in [4.5, 15.5]):
+	# Optical attack periscope, 2 Kilo helm & diving-plane chairs w/ dual control yokes, softly lit East Sea
+	# nautical chart table, live 512x256 animated Sonar display, depth/ballast gauge wall & conning tower ladder!
 	var cic := Node3D.new()
 	cic.name = "Compartment2_CIC"
 	add_child(cic)
 
-	# SpawnPoint faces forward (+Z, slightly angled +4.5 deg toward glowing Starboard Sonar console & Periscope!)
+	# SpawnPoint faces forward (+Z, slightly angled toward live Sonar console & central Periscope!)
 	_spawn_point = Marker3D.new()
 	_spawn_point.name = "SpawnPoint"
 	_spawn_point.position = Vector3(0.0, 0.08, 7.60)
 	_spawn_point.rotation = Vector3(0.0, PI + 0.08, 0.0)
 	add_child(_spawn_point)
 
-	# Live CIC Tactical Sonar & Depth SubViewport (512x256, throttled 10 Hz)
+	# 1. Live CIC Tactical Sonar & Depth SubViewport (512x256, throttled 10 Hz)
 	var vp := SubViewport.new()
 	vp.name = "SubCICSonarViewport"
 	vp.size = Vector2i(512, 256)
@@ -714,121 +878,257 @@ func _build_compartment_2_cic_and_exit() -> void:
 	vp.add_child(canvas)
 	_cic_canvas = canvas
 
-	# Starboard CIC Tactical Sonar/Depth Console Bank (x = +1.96, z = +10.5)
-	InteriorVisualUtils.add_box(cic, Vector3(1.98, 0.52, 10.50), Vector3(0.76, 1.04, 3.24), _m_hull_rib, true, true, "CICStarboardConsole")
-	InteriorVisualUtils.add_box(cic, Vector3(2.10, 1.56, 10.50), Vector3(0.50, 1.12, 3.24), _m_bulkhead, true, true)
+	# Starboard CIC Live Sonar Console Bank (x = +1.98, z = +10.65)
+	InteriorVisualUtils.add_box(cic, Vector3(1.98, 0.50, 10.65), Vector3(0.76, 1.00, 3.10), _m_hull_rib, true, true, "CICStarboardConsole")
+	InteriorVisualUtils.add_box(cic, Vector3(2.10, 1.54, 10.65), Vector3(0.50, 1.12, 3.10), _m_bulkhead, true, true)
+	# Sloped operator keyboard desk ledge
+	InteriorVisualUtils.add_box(cic, Vector3(1.66, 0.96, 10.65), Vector3(0.28, 0.06, 2.86), _m_engine_iron, false, false)
 
 	var scr_mat := StandardMaterial3D.new()
 	scr_mat.albedo_texture = vp.get_texture()
 	scr_mat.emission_enabled = true
 	scr_mat.emission_texture = vp.get_texture()
-	scr_mat.emission_energy_multiplier = 1.40
-	scr_mat.roughness = 0.16
+	scr_mat.emission_energy_multiplier = 1.42
+	scr_mat.roughness = 0.22
 	var qm := QuadMesh.new()
-	qm.size = Vector2(1.92, 0.94)
+	qm.size = Vector2(1.94, 0.96)
 	qm.material = scr_mat
 	var smi := MeshInstance3D.new()
+	smi.name = "LiveCICSonarScreen"
 	smi.mesh = qm
-	smi.position = Vector3(1.83, 1.56, 10.50)
+	smi.position = Vector3(1.83, 1.54, 10.65)
 	smi.rotation.y = -PI * 0.5 # Faces -X into CIC!
 	smi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	smi.set_meta("no_batch", true)
 	cic.add_child(smi)
 
-	# Illuminated East Sea Strategic Chart mounted Starboard-Aft in CIC (z = +7.3)
+	# Flanking Sonar status lamps & hydrophone gain dials
+	for sz_l: float in [9.40, 11.90]:
+		InteriorVisualUtils.add_box(cic, Vector3(1.83, 1.66, sz_l), Vector3(0.04, 0.08, 0.08), _m_lamp_green, false, false)
+		InteriorVisualUtils.add_box(cic, Vector3(1.83, 1.50, sz_l), Vector3(0.04, 0.08, 0.08), _m_lamp_amber, false, false)
+		_add_pressure_gauge(cic, Vector3(1.84, 1.26, sz_l), -PI * 0.5, 0.072, 0.35)
+
+	# Calibrated Swivel Sonar Operator Chair at (1.12, 0.0, 10.65) — exact Wave-1 seat_height = 0.525!
+	_build_cic_operator_chair(cic, Vector3(1.12, 0.0, 10.65), -1.0)
+
+	# 2. Softly Lit East Sea (Bien Dong) Nautical Chart Table (Starboard-Aft of CIC, x = +1.66, z = +6.85)
+	InteriorVisualUtils.add_box(cic, Vector3(1.66, 0.42, 6.85), Vector3(1.14, 0.84, 1.88), _m_hull_rib, true, true, "EastSeaChartTable")
+	InteriorVisualUtils.add_box(cic, Vector3(1.66, 0.87, 6.85), Vector3(1.20, 0.06, 1.94), _m_stainless, false, true)
+	# Backlit East Sea nautical chart surface embedded on tabletop
+	var chart_quad := QuadMesh.new()
+	chart_quad.size = Vector2(1.06, 1.76)
+	chart_quad.material = _m_chart_top
+	var chart_mi := MeshInstance3D.new()
+	chart_mi.mesh = chart_quad
+	chart_mi.position = Vector3(1.66, 0.908, 6.85)
+	chart_mi.rotation.x = -PI * 0.5 # Horizontal face up (+Y)
+	chart_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	cic.add_child(chart_mi)
+	# Brass parallel navigation ruler, dividers & hooded chart lamp over table
+	InteriorVisualUtils.add_box(cic, Vector3(1.52, 0.92, 6.55), Vector3(0.38, 0.016, 0.045), _m_brass, false, false).rotation.y = 0.35
+	InteriorVisualUtils.add_cyl(cic, Vector3(1.86, 0.94, 7.32), 0.055, 0.062, 0.06, _m_brass, false, false, 10)
+	InteriorVisualUtils.add_box(cic, Vector3(1.90, 1.48, 6.85), Vector3(0.28, 0.05, 0.86), _m_hull_rib, false, false)
+	InteriorVisualUtils.add_box(cic, Vector3(1.90, 1.445, 6.85), Vector3(0.18, 0.025, 0.78), _m_cabin_lamp, false, false)
+	# Companion framed East Sea strategic wall chart above chart table
 	InteriorVisualUtils.add_framed_artwork(
 		cic,
-		Vector3(HULL_W * 0.5 - 0.08, 1.62, 7.25),
+		Vector3(HULL_W * 0.5 - 0.08, 1.98, 6.85),
 		-PI * 0.5,
-		Vector2(2.05, 1.02),
+		Vector2(1.76, 0.88),
 		"interiors/military/art_tactical_east_sea_map.png",
 		_m_hull_rib,
-		0.32
+		0.24
 	)
 
-	# Port Helm & Diving Control Console + 2 Swivel Helm Chairs (x = -1.96, z = +10.5)
-	var m_dark := WorldBuilderUtils.get_mat("rubber_black")
-	var m_green := WorldBuilderUtils.get_mat("beacon_green")
-	InteriorVisualUtils.add_box(cic, Vector3(-1.98, 0.52, 10.50), Vector3(0.76, 1.04, 3.04), _m_hull_rib, true, true, "CICPortHelm")
-	InteriorVisualUtils.add_box(cic, Vector3(-2.10, 1.50, 10.50), Vector3(0.48, 0.98, 3.04), _m_bulkhead, true, true)
+	# 3. Port Kilo Helm & Diving-Plane Console + Dual Control Yokes + 2 Calibrated Operator Chairs (x = -1.98, z = 10.50)
+	InteriorVisualUtils.add_box(cic, Vector3(-1.98, 0.50, 10.50), Vector3(0.76, 1.00, 3.24), _m_hull_rib, true, true, "CICPortHelm")
+	InteriorVisualUtils.add_box(cic, Vector3(-2.10, 1.52, 10.50), Vector3(0.48, 1.04, 3.24), _m_bulkhead, true, true)
 	for hz: float in [9.75, 11.25]:
-		InteriorVisualUtils.add_cyl(cic, Vector3(-1.55, 0.98, hz), 0.04, 0.04, 0.24, _m_stainless, false, false, 10).rotation.z = PI * 0.5
-		InteriorVisualUtils.add_box(cic, Vector3(-1.42, 0.98, hz), Vector3(0.05, 0.24, 0.36), m_dark, false, false)
-		InteriorVisualUtils.add_box(cic, Vector3(-1.82, 1.48, hz), Vector3(0.04, 0.28, 0.42), m_green, false, false)
-		_add_pressure_gauge(cic, Vector3(-1.84, 1.76, hz), PI * 0.5)
-		InteriorVisualUtils.add_cyl(cic, Vector3(-1.12, 0.22, hz), 0.045, 0.20, 0.44, m_dark, true, true, 10)
-		InteriorVisualUtils.add_box(cic, Vector3(-1.12, 0.48, hz), Vector3(0.44, 0.09, 0.44), _m_vinyl_blue, false, true)
-		InteriorVisualUtils.add_box(cic, Vector3(-0.92, 0.78, hz), Vector3(0.09, 0.54, 0.42), _m_vinyl_blue, false, true)
+		# Steering column + authentic Kilo U-shaped twin-grip control yoke (steering wheel + twin vertical horns!)
+		InteriorVisualUtils.add_cyl(cic, Vector3(-1.56, 0.96, hz), 0.042, 0.042, 0.26, _m_stainless, false, false, 10).rotation.z = PI * 0.5
+		InteriorVisualUtils.add_cyl(cic, Vector3(-1.43, 0.96, hz), 0.062, 0.062, 0.05, _m_engine_iron, false, false, 10).rotation.z = PI * 0.5
+		InteriorVisualUtils.add_box(cic, Vector3(-1.42, 0.92, hz), Vector3(0.036, 0.045, 0.42), _m_engine_iron, false, false)
+		InteriorVisualUtils.add_cyl(cic, Vector3(-1.41, 1.02, hz - 0.20), 0.022, 0.024, 0.22, _m_engine_iron, false, false, 8)
+		InteriorVisualUtils.add_cyl(cic, Vector3(-1.41, 1.02, hz + 0.20), 0.022, 0.024, 0.22, _m_engine_iron, false, false, 8)
+		# Backlit depth/trim inclinometer + dual pressure gauges above each helm station
+		InteriorVisualUtils.add_box(cic, Vector3(-1.84, 1.46, hz), Vector3(0.04, 0.26, 0.46), _m_lamp_green, false, false)
+		InteriorVisualUtils.add_box(cic, Vector3(-1.84, 1.24, hz - 0.16), Vector3(0.04, 0.07, 0.14), _m_lamp_amber, false, false)
+		_add_pressure_gauge(cic, Vector3(-1.84, 1.78, hz - 0.14), PI * 0.5, 0.082, -0.42)
+		_add_pressure_gauge(cic, Vector3(-1.84, 1.78, hz + 0.14), PI * 0.5, 0.082,  0.38)
+		# Calibrated Kilo Helm & Diving-Plane Operator Chair (seat cushion top strictly at Y = 0.525!)
+		_build_cic_operator_chair(cic, Vector3(-1.12, 0.0, hz), 1.0)
 
-	# Periscope Well Column at (0.0, 0.0, +12.25) — leaves 1.45m+ walkable aisle on both Port & Starboard!
-	InteriorVisualUtils.add_cyl(cic, Vector3(0.0, 1.45, 12.25), 0.20, 0.22, 2.90, _m_stainless, true, true, 16)
-	InteriorVisualUtils.add_cyl(cic, Vector3(0.0, 0.14, 12.25), 0.38, 0.42, 0.28, _m_hull_rib, true, true, 16)
-	InteriorVisualUtils.add_cyl(cic, Vector3(0.0, 0.014, 12.25), 0.62, 0.62, 0.02, _m_brass, false, false, 18)
-	# Optical rangefinder eyepiece box + brass fold-out grips at eye level
-	InteriorVisualUtils.add_box(cic, Vector3(0.0, 1.62, 11.98), Vector3(0.32, 0.18, 0.22), _m_bulkhead, false, true)
-	InteriorVisualUtils.add_box(cic, Vector3(-0.28, 1.54, 11.96), Vector3(0.18, 0.04, 0.04), _m_brass, false, false)
-	InteriorVisualUtils.add_box(cic, Vector3( 0.28, 1.54, 11.96), Vector3(0.18, 0.04, 0.04), _m_brass, false, false)
+	# 4. Depth & Compressed-Air Ballast Gauge Wall (Port-Aft of CIC, x = -2.26, z = 6.90)
+	InteriorVisualUtils.add_box(cic, Vector3(-2.30, 1.42, 6.90), Vector3(0.14, 1.65, 2.25), _m_switchboard_grey, false, true)
+	for gz_i in range(3):
+		var gz := 6.18 + float(gz_i) * 0.72
+		_add_pressure_gauge(cic, Vector3(-2.22, 1.92, gz), PI * 0.5, 0.095, -0.65 + float(gz_i) * 0.55)
+		_add_pressure_gauge(cic, Vector3(-2.22, 1.56, gz), PI * 0.5, 0.088,  0.48 - float(gz_i) * 0.40)
+		_add_handwheel_valve(cic, Vector3(-2.14, 1.12, gz), Vector3(0.0, PI * 0.5, 0.0), 0.115, _m_pipe_yellow if gz_i == 1 else _m_pipe_blue)
+		InteriorVisualUtils.add_cyl(cic, Vector3(-2.24, 0.56, gz), 0.028, 0.028, 1.12, _m_pipe_yellow if gz_i == 1 else _m_pipe_blue, false, false, 8)
+	InteriorVisualUtils.add_box(cic, Vector3(-2.22, 2.15, 6.90), Vector3(0.04, 0.06, 1.90), _m_hazard_yellow, false, false)
 
-	# Conning Tower Ladder & Illuminated Escape Hatch ("exit_to_island") at (0.0, 0.0, +13.95)
-	InteriorVisualUtils.add_cyl(cic, Vector3(0.0, 2.74, 13.95), 0.58, 0.62, 0.34, _m_hull_rib, false, true, 16)
+	# 5. Central Optical Attack Periscope Column (0.0, 0.0, 12.25) w/ Twin Folding Ergonomic Handles & Viewing Eyepiece!
+	InteriorVisualUtils.add_cyl(cic, Vector3(0.0, 1.45, 12.25), 0.185, 0.20, 2.90, _m_stainless, true, true, 16)
+	InteriorVisualUtils.add_cyl(cic, Vector3(0.0, 0.16, 12.25), 0.36, 0.40, 0.32, _m_hull_rib, true, true, 16)
+	InteriorVisualUtils.add_cyl(cic, Vector3(0.0, 0.014, 12.25), 0.58, 0.58, 0.02, _m_brass, false, false, 18)
+	# Azimuth bearing collar ring & optical head housing
+	InteriorVisualUtils.add_cyl(cic, Vector3(0.0, 1.78, 12.25), 0.23, 0.23, 0.12, _m_brass, false, false, 16)
+	InteriorVisualUtils.add_box(cic, Vector3(0.0, 1.60, 12.00), Vector3(0.34, 0.20, 0.24), _m_engine_iron, false, true)
+	# Twin rubberized binocular viewing eyepieces facing aft (-Z)
+	InteriorVisualUtils.add_cyl(cic, Vector3(-0.06, 1.61, 11.85), 0.032, 0.036, 0.10, _m_engine_iron, false, false, 10).rotation.x = PI * 0.5
+	InteriorVisualUtils.add_cyl(cic, Vector3( 0.06, 1.61, 11.85), 0.032, 0.036, 0.10, _m_engine_iron, false, false, 10).rotation.x = PI * 0.5
+	InteriorVisualUtils.add_cyl(cic, Vector3(-0.06, 1.61, 11.79), 0.024, 0.024, 0.02, _m_gauge_glow, false, false, 8).rotation.x = PI * 0.5
+	InteriorVisualUtils.add_cyl(cic, Vector3( 0.06, 1.61, 11.79), 0.024, 0.024, 0.02, _m_gauge_glow, false, false, 8).rotation.x = PI * 0.5
+	# Twin folding ergonomic control handles (horizontal hinge arms + vertical rubber grips)
+	for side_h: float in [-1.0, 1.0]:
+		InteriorVisualUtils.add_box(cic, Vector3(side_h * 0.27, 1.54, 11.98), Vector3(0.22, 0.036, 0.036), _m_brass, false, false)
+		InteriorVisualUtils.add_cyl(cic, Vector3(side_h * 0.37, 1.45, 11.98), 0.022, 0.024, 0.20, _m_engine_iron, false, false, 8)
+		InteriorVisualUtils.add_cyl(cic, Vector3(side_h * 0.37, 1.56, 11.98), 0.026, 0.026, 0.03, _m_brass, false, false, 8)
+
+	# 6. Steel Vertical Ladder Rising into Conning Tower Access Hatch ("exit_to_island") at (0.0, 0.0, 13.95)
+	InteriorVisualUtils.add_cyl(cic, Vector3(0.0, 2.72, 13.95), 0.58, 0.62, 0.38, _m_hull_rib, false, true, 16)
 	InteriorVisualUtils.add_cyl(cic, Vector3(0.0, 2.86, 13.95), 0.48, 0.48, 0.06, _m_tube_lamp, false, false, 14)
-	InteriorVisualUtils.add_box(cic, Vector3(-0.22, 1.42, 14.32), Vector3(0.045, 2.84, 0.045), _m_hazard_yellow, true, true)
-	InteriorVisualUtils.add_box(cic, Vector3( 0.22, 1.42, 14.32), Vector3(0.045, 2.84, 0.045), _m_hazard_yellow, true, true)
+	_add_handwheel_valve(cic, Vector3(0.0, 2.79, 13.95), Vector3(PI * 0.5, 0.0, 0.0), 0.16, _m_brass)
+	InteriorVisualUtils.add_box(cic, Vector3(-0.22, 1.42, 14.32), Vector3(0.045, 2.84, 0.045), _m_stainless, true, true)
+	InteriorVisualUtils.add_box(cic, Vector3( 0.22, 1.42, 14.32), Vector3(0.045, 2.84, 0.045), _m_stainless, true, true)
 	for rung_i in range(9):
-		InteriorVisualUtils.add_box(cic, Vector3(0.0, 0.28 + float(rung_i) * 0.30, 14.32), Vector3(0.44, 0.035, 0.04), _m_hazard_yellow, false, false)
+		InteriorVisualUtils.add_box(cic, Vector3(0.0, 0.28 + float(rung_i) * 0.30, 14.32), Vector3(0.44, 0.032, 0.036), _m_hazard_yellow, false, false)
 
-	_register_interactable("cic_status", "[E] 🧭 Kiểm Tra Bảng Điều Khiển CIC SSN-189", Vector3(1.15, 1.15, 10.50), 2.7)
-	_register_interactable("exit_to_island", "[E] 🚪 Lên Boong Tàu Ngầm", Vector3(0.0, 1.25, 13.85), 2.5)
+	_register_interactable("cic_status", "[E] 🧭 Kiểm Tra Bảng Điều Khiển CIC Kilo 636", Vector3(1.15, 1.15, 10.50), 2.7)
+	_register_interactable("exit_to_island", "[E] 🚪 Lên Tháp Chỉ Huy & Boong Tàu Kilo 636", Vector3(0.0, 1.25, 13.85), 2.5)
+	# Preserved exact slot keys + CIC Room-Local Indoor Walking patrol slots!
 	_register_slot("sub_cic_helm", "type_console", Vector3(-1.12, 0.0, 9.75), PI * 0.5, 0.525)
-	_register_slot("sub_cic_sonar", "operate_sub_sonar", Vector3(1.06, 0.0, 10.50), -PI * 0.5)
+	_register_slot("sub_cic_sonar", "type_console", Vector3(1.12, 0.0, 10.65), -PI * 0.5, 0.525)
+	_register_slot("sub_cic_chart", "examine_med", Vector3(0.62, 0.0, 6.85), -PI * 0.5, 0.0)
+	_register_slot("sub_cic_periscope", "examine_med", Vector3(0.0, 0.0, 11.35), PI, 0.0)
 
 
-func _build_compartment_3_captain_quarters() -> void:
-	# Khoang Thuyền Trưởng & Sinh Hoạt (z: -5..+4): Cozy Wood-Trimmed Cabin, Bunk, Logbook Desk & 4-Outfit Locker
+func _build_cic_operator_chair(parent: Node3D, base_pos: Vector3, back_side_x: float) -> void:
+	# Exact Wave-1 seated alignment: seat cushion center Y = 0.48, thickness = 0.09 -> top surface strictly Y = 0.525!
+	# `back_side_x` = +1.0 for Port chair facing -X (backrest at +X); -1.0 for Starboard chair facing +X (backrest at -X).
+	InteriorVisualUtils.add_cyl(parent, base_pos + Vector3(0.0, 0.215, 0.0), 0.048, 0.19, 0.43, _m_engine_iron, true, true, 10)
+	InteriorVisualUtils.add_box(parent, base_pos + Vector3(0.0, 0.48, 0.0), Vector3(0.44, 0.09, 0.44), _m_vinyl_navy, false, true)
+	InteriorVisualUtils.add_box(parent, base_pos + Vector3(back_side_x * 0.20, 0.80, 0.0), Vector3(0.09, 0.56, 0.42), _m_vinyl_navy, false, true)
+	for arm_z: float in [-0.21, 0.21]:
+		InteriorVisualUtils.add_box(parent, base_pos + Vector3(back_side_x * 0.04, 0.65, arm_z), Vector3(0.32, 0.04, 0.045), _m_engine_iron, false, false)
+
+
+func _build_compartment_3_officers_wardroom() -> void:
+	# Compartment 3 — Officers' Quarters & Wardroom (z in [-5.5, 4.5]):
+	# Compact refined Captain's cabin w/ bunk (`sleep_bed`), 4-uniform military wardrobe (`wardrobe_4_outfits`),
+	# light-wood briefing/mess table, framed portrait of President Ho Chi Minh & Lu doan Tau ngam 189 ceremonial flag!
 	var cabin := Node3D.new()
-	cabin.name = "Compartment3_CaptainQuarters"
+	cabin.name = "Compartment3_OfficersWardroom"
 	add_child(cabin)
 
 	var m_white := WorldBuilderUtils.get_mat("white_paint")
-	var m_khaki := InteriorVisualUtils.make_fabric_mat(Color(0.70, 0.62, 0.44), 0.82)
+	var m_khaki := InteriorVisualUtils.make_fabric_mat(Color(0.70, 0.62, 0.44), 0.84)
 	var m_camo := InteriorVisualUtils.make_pbr_mat("camo_military", Color.WHITE, Vector3(1.2, 1.2, 1.2), 0.35, 0.88)
-	var m_polo := InteriorVisualUtils.make_fabric_mat(Color(0.18, 0.48, 0.72), 0.82)
+	var m_polo := InteriorVisualUtils.make_fabric_mat(Color(0.16, 0.42, 0.66), 0.84)
 
-	# Warm Teak Wall Paneling Trim along Port & Starboard of Captain's Quarters (z in [-4.8, +3.8])
-	InteriorVisualUtils.add_box(cabin, Vector3(-HULL_W * 0.5 + 0.03, 1.15, -0.50), Vector3(0.06, 2.24, 8.60), _m_wood_cabin, false, false)
-	InteriorVisualUtils.add_box(cabin, Vector3( HULL_W * 0.5 - 0.03, 1.15, -0.50), Vector3(0.06, 2.24, 8.60), _m_wood_cabin, false, false)
+	# Warm Light-Wood Wall Paneling Trim along Port & Starboard of Officers' Quarters (z in [-4.9, +3.9])
+	InteriorVisualUtils.add_box(cabin, Vector3(-HULL_W * 0.5 + 0.03, 1.15, -0.50), Vector3(0.06, 2.24, 8.80), _m_wood_light, false, false)
+	InteriorVisualUtils.add_box(cabin, Vector3( HULL_W * 0.5 - 0.03, 1.15, -0.50), Vector3(0.06, 2.24, 8.80), _m_wood_light, false, false)
 
-	# Captain's Built-In Teak Naval Bunk on Port Side (x = -1.72, z = -1.35)
-	InteriorVisualUtils.add_box(cabin, Vector3(-1.72, 0.30, -1.35), Vector3(1.22, 0.60, 2.18), _m_wood_cabin, true, true, "CaptainBunk")
-	InteriorVisualUtils.add_box(cabin, Vector3(-1.72, 0.67, -1.35), Vector3(1.12, 0.16, 2.06), _m_bed_white, false, true)
-	InteriorVisualUtils.add_box(cabin, Vector3(-1.72, 0.77, -1.65), Vector3(1.14, 0.07, 1.38), _m_bed_navy, false, true)
-	InteriorVisualUtils.add_box(cabin, Vector3(-1.72, 0.80, -0.52), Vector3(0.62, 0.13, 0.40), _m_bed_white, false, false)
-	# Warm brass reading sconce + framed miniature Truong Sa Sunrise painting above Captain's bunk
-	InteriorVisualUtils.add_box(cabin, Vector3(-2.30, 1.52, -0.55), Vector3(0.12, 0.16, 0.26), _m_cabin_lamp, false, false)
-	InteriorVisualUtils.add_framed_artwork(cabin, Vector3(-2.32, 1.62, -1.65), PI * 0.5, Vector2(1.15, 0.58), "interiors/military/art_truong_sa_sunrise.png", _m_brass, 0.08)
+	# 1. Compact Refined Captain's Cabin Alcove & Built-In Bunk on Port-Aft (x = -1.72, z = -1.75)
+	InteriorVisualUtils.add_box(cabin, Vector3(-1.74, 1.12, 0.35), Vector3(1.24, 2.24, 0.08), _m_wood_light, true, true, "CaptainCabinDivider")
+	InteriorVisualUtils.add_box(cabin, Vector3(-1.72, 0.30, -1.75), Vector3(1.22, 0.60, 2.18), _m_wood_light, true, true, "CaptainBunk")
+	InteriorVisualUtils.add_box(cabin, Vector3(-1.72, 0.67, -1.75), Vector3(1.12, 0.16, 2.06), _m_bed_white, false, true)
+	InteriorVisualUtils.add_box(cabin, Vector3(-1.72, 0.77, -2.05), Vector3(1.14, 0.07, 1.38), _m_bed_navy, false, true)
+	InteriorVisualUtils.add_box(cabin, Vector3(-1.72, 0.80, -0.92), Vector3(0.62, 0.13, 0.40), _m_bed_white, false, false)
+	# Warm brass reading sconce + framed Truong Sa sunrise painting above Captain's bunk
+	InteriorVisualUtils.add_box(cabin, Vector3(-2.30, 1.52, -0.95), Vector3(0.10, 0.16, 0.24), _m_cabin_lamp, false, false)
+	InteriorVisualUtils.add_framed_artwork(cabin, Vector3(-2.32, 1.62, -2.05), PI * 0.5, Vector2(1.12, 0.56), "interiors/military/art_truong_sa_sunrise.png", _m_brass, 0.06)
 
-	# Captain's Logbook & Navigation Desk on Port-Forward (x = -1.80, z = +2.15)
-	InteriorVisualUtils.add_box(cabin, Vector3(-1.80, 0.76, 2.15), Vector3(1.02, 0.07, 1.66), _m_wood_cabin, true, true, "CaptainLogbookDesk")
-	InteriorVisualUtils.add_box(cabin, Vector3(-1.80, 0.37, 1.44), Vector3(0.92, 0.74, 0.12), _m_wood_cabin, true, true)
-	InteriorVisualUtils.add_box(cabin, Vector3(-1.80, 0.37, 2.86), Vector3(0.92, 0.74, 0.12), _m_wood_cabin, true, true)
-	InteriorVisualUtils.add_box(cabin, Vector3(-1.72, 0.815, 2.15), Vector3(0.38, 0.04, 0.52), m_white, false, false)
-	InteriorVisualUtils.add_cyl(cabin, Vector3(-2.05, 0.84, 1.62), 0.10, 0.11, 0.08, _m_brass, false, false, 12)
-	InteriorVisualUtils.add_box(cabin, Vector3(-0.98, 0.24, 2.15), Vector3(0.46, 0.48, 0.46), _m_wood_cabin, true, true)
+	# 2. Officers' Wardroom Light-Wood Briefing & Mess Table on Port-Forward (x = -1.62, z = +2.15)
+	InteriorVisualUtils.add_box(cabin, Vector3(-1.62, 0.76, 2.15), Vector3(1.06, 0.07, 1.84), _m_wood_light, true, true, "WardroomBriefingTable")
+	InteriorVisualUtils.add_cyl(cabin, Vector3(-1.62, 0.37, 1.55), 0.065, 0.11, 0.74, _m_stainless, true, true, 10)
+	InteriorVisualUtils.add_cyl(cabin, Vector3(-1.62, 0.37, 2.75), 0.065, 0.11, 0.74, _m_stainless, true, true, 10)
+	# Open ship's logbook, brass ship's chronometer & officer ceramic tea service on table
+	InteriorVisualUtils.add_box(cabin, Vector3(-1.54, 0.812, 2.25), Vector3(0.36, 0.035, 0.48), m_white, false, false)
+	InteriorVisualUtils.add_cyl(cabin, Vector3(-1.90, 0.84, 1.65), 0.095, 0.105, 0.075, _m_brass, false, false, 12)
+	InteriorVisualUtils.add_cyl(cabin, Vector3(-1.46, 0.85, 1.72), 0.065, 0.052, 0.11, m_white, false, false, 10)
+	InteriorVisualUtils.add_cyl(cabin, Vector3(-1.32, 0.835, 1.90), 0.034, 0.028, 0.065, m_white, false, false, 10)
+	# 2 Bolted Wardroom Chairs (cushion top strictly Y = 0.48!)
+	for cz: float in [1.72, 2.58]:
+		InteriorVisualUtils.add_cyl(cabin, Vector3(-0.78, 0.21, cz), 0.04, 0.14, 0.42, _m_engine_iron, true, true, 8)
+		InteriorVisualUtils.add_box(cabin, Vector3(-0.78, 0.445, cz), Vector3(0.42, 0.07, 0.42), _m_vinyl_navy, false, true)
+		InteriorVisualUtils.add_box(cabin, Vector3(-0.59, 0.72, cz), Vector3(0.07, 0.48, 0.40), _m_vinyl_navy, false, true)
 
-	# 4-Outfit Naval Officer Uniform Locker on Starboard Side (x = +1.92, z = -0.55)
-	InteriorVisualUtils.add_box(cabin, Vector3(1.94, 1.12, -0.55), Vector3(0.76, 2.24, 2.20), _m_wood_cabin, true, true, "SubUniformLocker")
+	# 3. 4-Uniform Military Wardrobe on Starboard-Aft (x = +1.94, z = -1.75)
+	InteriorVisualUtils.add_box(cabin, Vector3(1.94, 1.12, -1.75), Vector3(0.76, 2.24, 2.20), _m_wood_light, true, true, "SubUniformLocker")
 	var outfit_mats: Array[Material] = [m_white, m_khaki, m_camo, m_polo]
 	for oi in range(4):
-		var oz := -1.32 + float(oi) * 0.51
+		var oz := -2.52 + float(oi) * 0.51
 		InteriorVisualUtils.add_box(cabin, Vector3(1.56, 1.35, oz), Vector3(0.10, 0.76, 0.32), outfit_mats[oi], false, false)
-	InteriorVisualUtils.add_box(cabin, Vector3(1.52, 1.18, -0.55), Vector3(0.02, 1.66, 2.02), _m_glass_shield, false, false)
+	InteriorVisualUtils.add_box(cabin, Vector3(1.52, 1.18, -1.75), Vector3(0.02, 1.66, 2.02), _m_glass_shield, false, false)
 
-	_register_interactable("sleep_bed", "[E] 🛏️ Nghỉ ngơi (Chọn 5 khung giờ)", Vector3(-0.90, 0.85, -1.35), 2.5)
-	_register_interactable("wardrobe_4_outfits", "[E] 👔 Thay Trang Phục (4 bộ)", Vector3(1.15, 1.15, -0.55), 2.5)
-	_register_slot("sub_captain_desk", "read_book", Vector3(-0.98, 0.0, 2.15), PI * 0.5, 0.48)
+	# 4. Ceremonial Heritage Wall on Starboard-Forward (x = +2.30, z in [0.4, 3.6]):
+	# Framed Portrait of President Ho Chi Minh + Vietnam National Flag + Lu doan Tau ngam 189 Ceremonial Flag!
+	InteriorVisualUtils.add_framed_artwork(
+		cabin,
+		Vector3(HULL_W * 0.5 - 0.10, 1.76, 2.00),
+		-PI * 0.5,
+		Vector2(0.76, 1.00),
+		"interiors/civilian/portrait_bac_ho.png",
+		_m_brass,
+		0.08
+	)
+	InteriorVisualUtils.add_framed_artwork(
+		cabin,
+		Vector3(HULL_W * 0.5 - 0.10, 1.76, 3.16),
+		-PI * 0.5,
+		Vector2(0.84, 0.56),
+		"vn_flag.png",
+		_m_brass,
+		0.05
+	)
+
+	# Lu doan Tau ngam 189 Ceremonial Crimson-Gold Flag Banner (z = +0.84, facing -X into Wardroom!)
+	var flag_root := Node3D.new()
+	flag_root.name = "Brigade189CeremonialFlag"
+	flag_root.position = Vector3(HULL_W * 0.5 - 0.12, 1.74, 0.84)
+	flag_root.rotation.y = -PI * 0.5
+	cabin.add_child(flag_root)
+	# Polished brass horizontal crossbar, side finials & wall mount brackets
+	InteriorVisualUtils.add_cyl(flag_root, Vector3(0.0, 0.52, 0.03), 0.018, 0.018, 0.96, _m_brass, false, false, 10).rotation.z = PI * 0.5
+	InteriorVisualUtils.add_cyl(flag_root, Vector3(-0.50, 0.52, 0.03), 0.028, 0.016, 0.07, _m_brass, false, false, 8).rotation.z = PI * 0.5
+	InteriorVisualUtils.add_cyl(flag_root, Vector3( 0.50, 0.52, 0.03), 0.028, 0.016, 0.07, _m_brass, false, false, 8).rotation.z = -PI * 0.5
+	# Crimson velvet ceremonial banner with golden trim border & bottom gold fringe
+	InteriorVisualUtils.add_box(flag_root, Vector3(0.0, 0.04, 0.016), Vector3(0.84, 0.94, 0.022), _m_crimson_velvet, false, false)
+	InteriorVisualUtils.add_box(flag_root, Vector3(0.0, 0.49, 0.030), Vector3(0.86, 0.032, 0.012), _m_brass, false, false)
+	InteriorVisualUtils.add_box(flag_root, Vector3(0.0, -0.43, 0.030), Vector3(0.86, 0.055, 0.016), _m_brass, false, false)
+	InteriorVisualUtils.add_box(flag_root, Vector3(-0.415, 0.04, 0.030), Vector3(0.030, 0.94, 0.012), _m_brass, false, false)
+	InteriorVisualUtils.add_box(flag_root, Vector3( 0.415, 0.04, 0.030), Vector3(0.030, 0.94, 0.012), _m_brass, false, false)
+	# Golden Naval Emblem Star Medallion on upper banner
+	InteriorVisualUtils.add_cyl(flag_root, Vector3(0.0, 0.28, 0.034), 0.085, 0.085, 0.014, _m_brass, false, false, 5).rotation.x = PI * 0.5
+	# Crisp Gold Inscription Label3D (skipped cleanly by batch_static_meshes!)
+	var flag_lbl := Label3D.new()
+	flag_lbl.name = "Brigade189FlagText"
+	flag_lbl.text = "LỮ ĐOÀN TÀU NGẦM 189\nHẢI QUÂN NHÂN DÂN VIỆT NAM\nKILO 636 · HQ-182 HÀ NỘI"
+	flag_lbl.position = Vector3(0.0, -0.08, 0.036)
+	flag_lbl.font_size = 24
+	flag_lbl.pixel_size = 0.0017
+	flag_lbl.outline_size = 5
+	flag_lbl.modulate = Color(1.0, 0.88, 0.34)
+	flag_lbl.outline_modulate = Color(0.28, 0.04, 0.04)
+	flag_lbl.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	flag_root.add_child(flag_lbl)
+
+	# Slim light-wood ceremonial credenza beneath Heritage Wall + brass ship's bell
+	InteriorVisualUtils.add_box(cabin, Vector3(2.04, 0.40, 2.00), Vector3(0.54, 0.80, 2.30), _m_wood_light, true, true, "WardroomCredenza")
+	InteriorVisualUtils.add_cyl(cabin, Vector3(2.00, 0.90, 2.00), 0.045, 0.11, 0.18, _m_brass, false, false, 12)
+
+	_register_interactable("sleep_bed", "[E] 🛏️ Nghỉ ngơi (Chọn 5 khung giờ)", Vector3(-0.90, 0.85, -1.75), 2.6)
+	_register_interactable("wardrobe_4_outfits", "[E] 👔 Thay Trang Phục (4 bộ)", Vector3(1.15, 1.15, -1.75), 2.6)
+	_register_slot("sub_captain_desk", "read_book", Vector3(-0.78, 0.0, 1.72), PI * 0.5, 0.48)
 
 
 func _build_compartment_4_galley() -> void:
-	# Bếp Ăn Tàu Ngầm (z: -15..-6): Gleaming Stainless Galley Stove, Sink, Mess Table & Blue-Vinyl Booths!
+	# Compartment 4 — Submarine Galley (z in [-15.5, -5.5]):
+	# Clean marine stainless-steel galley counter, overhead rack & locking cabinets, steaming seafood pot (`cook_meal`)
+	# & compact submarine dining table!
 	var gal := Node3D.new()
 	gal.name = "Compartment4_Galley"
 	add_child(gal)
@@ -836,87 +1136,183 @@ func _build_compartment_4_galley() -> void:
 	var m_dark := WorldBuilderUtils.get_mat("rubber_black")
 	var m_white := WorldBuilderUtils.get_mat("white_paint")
 	var m_red := WorldBuilderUtils.get_mat("red_crimson")
-	var m_warm_food := InteriorVisualUtils.make_pbr_mat("stucco_cream", Color(0.92, 0.68, 0.32), Vector3(1.5, 1.5, 1.5), 0.25, 0.52)
+	var m_seafood_broth := InteriorVisualUtils.make_pbr_mat("stucco_cream", Color(0.92, 0.58, 0.24), Vector3(1.5, 1.5, 1.5), 0.25, 0.44)
 
-	# Port Side: Gleaming Brushed Stainless Marine Galley Counter, Recessed Sink & Electric Range
+	# Port Side: Brushed Marine Stainless-Steel Galley Counter, Sea Fiddle-Rail, Recessed Sink & Electric Range
 	InteriorVisualUtils.add_box(gal, Vector3(-1.84, 0.44, -10.50), Vector3(0.96, 0.88, 4.44), _m_stainless, true, true, "GalleyCounter")
 	InteriorVisualUtils.add_box(gal, Vector3(-1.84, 0.90, -10.50), Vector3(1.02, 0.05, 4.50), _m_stainless, false, true)
-	InteriorVisualUtils.add_box(gal, Vector3(-2.06, 2.04, -10.50), Vector3(0.52, 0.68, 4.24), _m_stainless, false, true)
-	InteriorVisualUtils.add_box(gal, Vector3(-1.84, 1.69, -10.50), Vector3(0.06, 0.025, 3.80), _m_cabin_lamp, false, false)
+	# Marine anti-roll sea fiddle-rail along counter edge
+	InteriorVisualUtils.add_cyl(gal, Vector3(-1.36, 0.965, -10.50), 0.012, 0.012, 4.38, _m_brass, false, false, 6).rotation.x = PI * 0.5
+	# Overhead locking marine stainless cabinets + dish rack + under-cabinet warm work light
+	InteriorVisualUtils.add_box(gal, Vector3(-2.04, 2.04, -10.50), Vector3(0.54, 0.68, 4.24), _m_stainless, false, true)
+	InteriorVisualUtils.add_box(gal, Vector3(-1.75, 1.98, -10.50), Vector3(0.03, 0.04, 3.90), _m_brass, false, false)
+	InteriorVisualUtils.add_box(gal, Vector3(-1.84, 1.685, -10.50), Vector3(0.06, 0.025, 3.80), _m_cabin_lamp, false, false)
+	# Overhead hanging marine utensil & plate rack
+	InteriorVisualUtils.add_box(gal, Vector3(-1.46, 1.66, -9.85), Vector3(0.32, 0.03, 1.25), _m_engine_iron, false, false)
+	for ui in range(4):
+		InteriorVisualUtils.add_cyl(gal, Vector3(-1.46, 1.52, -10.30 + float(ui) * 0.30), 0.010, 0.014, 0.24, _m_stainless, false, false, 6)
+
 	# Recessed sink & marine gooseneck faucet
 	InteriorVisualUtils.add_box(gal, Vector3(-1.82, 0.93, -12.05), Vector3(0.54, 0.02, 0.62), m_dark, false, false)
 	InteriorVisualUtils.add_cyl(gal, Vector3(-2.14, 1.10, -12.05), 0.016, 0.020, 0.32, _m_stainless, false, false, 8)
-	# 2-Burner Marine Range + Steaming Soup Cauldron + Coffee Urn
+	InteriorVisualUtils.add_cyl(gal, Vector3(-2.06, 1.25, -12.05), 0.014, 0.014, 0.16, _m_stainless, false, false, 8).rotation.z = PI * 0.5
+
+	# 2-Burner Marine Range + Steaming Seafood Cooking Pot + Coffee Urn
 	InteriorVisualUtils.add_box(gal, Vector3(-1.82, 0.95, -9.75), Vector3(0.68, 0.06, 1.05), m_dark, false, false)
-	InteriorVisualUtils.add_cyl(gal, Vector3(-1.82, 1.10, -9.55), 0.18, 0.17, 0.24, _m_stainless, false, false, 14)
+	InteriorVisualUtils.add_cyl(gal, Vector3(-1.82, 1.10, -9.55), 0.19, 0.18, 0.24, _m_stainless, false, false, 14)
+	InteriorVisualUtils.add_cyl(gal, Vector3(-1.82, 1.215, -9.55), 0.165, 0.165, 0.02, m_seafood_broth, false, false, 12)
 	InteriorVisualUtils.add_cyl(gal, Vector3(-1.82, 1.09, -11.20), 0.13, 0.14, 0.32, _m_stainless, false, false, 12)
 	InteriorVisualUtils.add_box(gal, Vector3(-1.68, 1.06, -11.20), Vector3(0.05, 0.06, 0.05), m_red, false, false)
 
-	# Starboard Side: Bolted Submarine Mess Table & Blue-Vinyl Booths (x = +1.64, z = -10.50)
-	InteriorVisualUtils.add_box(gal, Vector3(1.64, 0.76, -10.50), Vector3(1.12, 0.07, 2.12), m_white, true, true, "SubMessTable")
+	# Animated soft rising steam wisps above seafood pot (marked no_batch!)
+	_steam_puffs.clear()
+	_steam_base_pos = Vector3(-1.82, 1.26, -9.55)
+	for si in range(3):
+		var sm := SphereMesh.new()
+		sm.radius = 0.085
+		sm.height = 0.14
+		sm.radial_segments = 8
+		sm.rings = 6
+		sm.material = _m_steam_mat
+		var pmi := MeshInstance3D.new()
+		pmi.name = "SeafoodSteamPuff_%d" % si
+		pmi.mesh = sm
+		pmi.position = _steam_base_pos + Vector3(0.0, float(si) * 0.15, 0.0)
+		pmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		pmi.set_meta("no_batch", true)
+		gal.add_child(pmi)
+		_steam_puffs.append(pmi)
+
+	# Starboard Side: Compact Bolted Submarine Dining Table & Cushioned Booths (x = +1.64, z = -10.50)
+	InteriorVisualUtils.add_box(gal, Vector3(1.64, 0.76, -10.50), Vector3(1.12, 0.07, 2.12), _m_wood_light, true, true, "SubMessTable")
+	InteriorVisualUtils.add_box(gal, Vector3(1.09, 0.79, -10.50), Vector3(0.03, 0.04, 2.14), _m_stainless, false, false)
 	InteriorVisualUtils.add_cyl(gal, Vector3(1.64, 0.37, -10.50), 0.10, 0.16, 0.74, _m_stainless, true, true, 12)
 	for bz: float in [-8.75, -12.25]:
-		InteriorVisualUtils.add_box(gal, Vector3(1.68, 0.24, bz), Vector3(1.16, 0.48, 0.64), _m_vinyl_blue, true, true)
+		InteriorVisualUtils.add_box(gal, Vector3(1.68, 0.24, bz), Vector3(1.16, 0.48, 0.64), _m_vinyl_navy, true, true)
 		var back_z := bz + (0.28 if bz > -10.5 else -0.28)
-		InteriorVisualUtils.add_box(gal, Vector3(1.68, 0.72, back_z), Vector3(1.16, 0.56, 0.12), _m_vinyl_blue, false, true)
-	# Hot meal trays, steaming soup bowls & stainless mugs on mess table
+		InteriorVisualUtils.add_box(gal, Vector3(1.68, 0.72, back_z), Vector3(1.16, 0.56, 0.12), _m_vinyl_navy, false, true)
+	# Hot seafood meal trays, steaming soup bowls & stainless mugs on dining table
 	for tz: float in [-10.95, -10.05]:
 		InteriorVisualUtils.add_box(gal, Vector3(1.56, 0.81, tz), Vector3(0.42, 0.03, 0.34), _m_stainless, false, false)
 		InteriorVisualUtils.add_cyl(gal, Vector3(1.52, 0.86, tz), 0.095, 0.075, 0.07, m_white, false, false, 10)
-		InteriorVisualUtils.add_cyl(gal, Vector3(1.52, 0.88, tz), 0.08, 0.08, 0.02, m_warm_food, false, false, 10)
+		InteriorVisualUtils.add_cyl(gal, Vector3(1.52, 0.88, tz), 0.08, 0.08, 0.02, m_seafood_broth, false, false, 10)
 		InteriorVisualUtils.add_cyl(gal, Vector3(1.88, 0.85, tz), 0.04, 0.04, 0.09, m_white, false, false, 10)
 
-	_register_interactable("cook_meal", "[E] 🍲 Dùng Bữa Ấm Bếp Tàu Ngầm (+40 Thể lực)", Vector3(-0.95, 1.05, -10.50), 2.8)
-	_register_slot("sub_galley_cook", "cook_mess", Vector3(-0.98, 0.0, -9.75), PI * 0.5)
+	_register_interactable("cook_meal", "[E] 🍲 Dùng Bữa Hải Sản Nóng Bếp Tàu Ngầm (+40 Thể lực)", Vector3(-0.95, 1.05, -10.50), 2.8)
+	_register_slot("sub_galley_cook", "cook", Vector3(-0.98, 0.0, -9.65), PI * 0.5)
+	_register_slot("sub_galley_prep", "patrol_talk", Vector3(-0.98, 0.0, -11.95), PI * 0.5)
+	_register_slot("sub_galley_serve", "patrol_talk", Vector3(0.72, 0.0, -10.50), -PI * 0.5)
 	_register_slot("sub_galley_mess", "eat_meal", Vector3(1.64, 0.0, -8.82), 0.0, 0.48)
 
 
-func _build_compartment_5_pwr_reactor() -> void:
-	# Khoang Lò Phản Ứng Hạt Nhân PWR (z: -26..-16): Shielded Lead-Glass Window + Authentic Cherenkov Blue Core!
-	var pwr := Node3D.new()
-	pwr.name = "Compartment5_PWRReactor"
-	add_child(pwr)
+func _build_compartment_5_diesel_electric_bay() -> void:
+	# Compartment 5 — Diesel-Electric Engine & Battery Bay (z in [-26.4, -15.5]):
+	# 2 Large Industrial-Green 30DG Diesel-Electric Generator Units + Stern High-Voltage Main Electrical Switchboard
+	# w/ green/amber indicator lamps + Maritime Color-Coded Piping (blue/green/yellow/red) + Checkered Battery Floor Hatches!
+	var eng := Node3D.new()
+	eng.name = "Compartment5_DieselElectricBay"
+	add_child(eng)
 
-	var m_dark := WorldBuilderUtils.get_mat("rubber_black")
-	var m_green := WorldBuilderUtils.get_mat("beacon_green")
-	var m_red := WorldBuilderUtils.get_mat("beacon_red")
+	# 1. Checkered Battery-Compartment Floor Hatches along center aisle (z = -17.4 .. -24.0)
+	for hz: float in [-17.40, -19.55, -21.70, -23.85]:
+		InteriorVisualUtils.add_box(eng, Vector3(0.0, 0.012, hz), Vector3(1.22, 0.022, 1.72), _m_battery_hatch, false, false)
+		InteriorVisualUtils.add_box(eng, Vector3(0.0, 0.015, hz + 0.84), Vector3(1.24, 0.024, 0.055), _m_hazard_yellow, false, false)
+		InteriorVisualUtils.add_box(eng, Vector3(0.0, 0.015, hz - 0.84), Vector3(1.24, 0.024, 0.055), _m_hazard_yellow, false, false)
+		# Recessed brass hatch lifting handles
+		InteriorVisualUtils.add_box(eng, Vector3(0.0, 0.026, hz + 0.62), Vector3(0.18, 0.018, 0.045), _m_brass, false, false)
+		InteriorVisualUtils.add_box(eng, Vector3(0.0, 0.026, hz - 0.62), Vector3(0.18, 0.018, 0.045), _m_brass, false, false)
 
-	# Shielded Containment Partition Wall at z = -23.30 with wide Radiation-Shielded Viewing Window!
-	InteriorVisualUtils.add_box(pwr, Vector3(0.0, 0.46, -23.30), Vector3(HULL_W, 0.92, 0.34), _m_bulkhead, true, true, "ReactorShieldWallLower")
-	InteriorVisualUtils.add_box(pwr, Vector3(0.0, 2.58, -23.30), Vector3(HULL_W, 0.64, 0.34), _m_bulkhead, true, true, "ReactorShieldWallUpper")
-	InteriorVisualUtils.add_box(pwr, Vector3(-1.90, 1.60, -23.30), Vector3(1.00, 1.40, 0.34), _m_bulkhead, true, true)
-	InteriorVisualUtils.add_box(pwr, Vector3( 1.90, 1.60, -23.30), Vector3(1.00, 1.40, 0.34), _m_bulkhead, true, true)
-	# Yellow-Black Radiation Warning Window Frame & Thick Transparent Lead-Glass Pane (cast_shadow = false so glow streams cleanly!)
-	InteriorVisualUtils.add_box(pwr, Vector3(0.0, 0.95, -23.12), Vector3(2.96, 0.09, 0.08), _m_hazard_yellow, false, false)
-	InteriorVisualUtils.add_box(pwr, Vector3(0.0, 2.24, -23.12), Vector3(2.96, 0.09, 0.08), _m_hazard_yellow, false, false)
-	InteriorVisualUtils.add_box(pwr, Vector3(0.0, 1.60, -23.30), Vector3(2.84, 1.32, 0.14), _m_glass_shield, true, false, "ReactorLeadGlass")
+	# 2. Twin Large Industrial-Green 30DG Diesel-Electric Generator Units (Port & Starboard: x = +/- 1.52, z in [-23.4, -17.8])
+	for side_x: float in [-1.0, 1.0]:
+		var gx := side_x * 1.52
+		var inner_face_x := gx - side_x * 0.62 # Faces center aisle (x = -/+ 0.90 -> 1.80m clear aisle!)
+		var face_yaw := PI * 0.5 if side_x < 0.0 else -PI * 0.5
 
-	# Authentic Cherenkov Blue (#1898ff) PWR Reactor Vessel Core inside Containment Chamber (z = -24.85)!
-	InteriorVisualUtils.add_cyl(pwr, Vector3(0.0, 1.42, -24.85), 1.38, 1.38, 2.40, _m_cherenkov_water, false, false, 20)
-	InteriorVisualUtils.add_cyl(pwr, Vector3(0.0, 1.42, -24.85), 0.56, 0.56, 1.55, _cherenkov_core_mat, false, false, 18)
-	for ri in range(6):
-		var ang := (float(ri) / 6.0) * TAU
-		InteriorVisualUtils.add_cyl(pwr, Vector3(cos(ang) * 0.78, 1.42, -24.85 + sin(ang) * 0.78), 0.11, 0.11, 1.85, _cherenkov_core_mat, false, false, 10)
-	# Upper steel control-rod drive cap & primary coolant loops
-	InteriorVisualUtils.add_cyl(pwr, Vector3(0.0, 2.52, -24.85), 0.92, 1.15, 0.42, _m_stainless, false, true, 16)
-	for side_p: float in [-1.0, 1.0]:
-		InteriorVisualUtils.add_cyl(pwr, Vector3(side_p * 1.42, 1.45, -24.55), 0.16, 0.16, 1.40, _m_stainless, false, true, 10).rotation.z = PI * 0.5
+		# Heavy bolted dark cast-iron bedplate & vibration mounts
+		InteriorVisualUtils.add_box(eng, Vector3(gx, 0.14, -20.60), Vector3(1.24, 0.28, 5.56), _m_engine_iron, true, true, "DieselBedplate_%s" % ("Port" if side_x < 0.0 else "Stbd"))
+		# Main Industrial-Green Diesel Engine Crankcase & Cylinder Block (z in [-21.15, -17.90])
+		InteriorVisualUtils.add_box(eng, Vector3(gx, 0.78, -19.52), Vector3(1.10, 1.00, 3.24), _m_diesel_green, true, true, "DieselBlock_%s" % ("Port" if side_x < 0.0 else "Stbd"))
+		# Side crankcase inspection doors & brass latch plates facing aisle
+		for di in range(4):
+			var dz := -18.38 - float(di) * 0.76
+			InteriorVisualUtils.add_box(eng, Vector3(inner_face_x + side_x * 0.05, 0.68, dz), Vector3(0.06, 0.44, 0.54), _m_engine_iron, false, false)
+			InteriorVisualUtils.add_box(eng, Vector3(inner_face_x + side_x * 0.02, 0.68, dz), Vector3(0.04, 0.08, 0.14), _m_brass, false, false)
 
-	# Reactor Monitoring & Control Console on Port Side (x = -1.88, z = -20.20)
-	InteriorVisualUtils.add_box(pwr, Vector3(-1.88, 0.54, -20.20), Vector3(0.84, 1.08, 2.64), _m_hull_rib, true, true, "ReactorControlConsole")
-	InteriorVisualUtils.add_box(pwr, Vector3(-2.04, 1.52, -20.20), Vector3(0.52, 0.96, 2.64), _m_bulkhead, true, true)
-	for bi in range(4):
-		InteriorVisualUtils.add_box(pwr, Vector3(-1.76, 1.54, -21.05 + float(bi) * 0.45), Vector3(0.04, 0.44, 0.24), _cherenkov_core_mat, false, false)
-	InteriorVisualUtils.add_box(pwr, Vector3(-1.76, 1.24, -19.25), Vector3(0.05, 0.12, 0.22), m_green, false, false)
-	InteriorVisualUtils.add_box(pwr, Vector3(-1.58, 1.12, -19.35), Vector3(0.14, 0.08, 0.14), m_red, false, false)
-	# Starboard secondary cooling pump manifold + red rotary handwheel valves + gauges
-	InteriorVisualUtils.add_cyl(pwr, Vector3(1.88, 0.95, -20.20), 0.42, 0.46, 1.90, _m_hull_rib, true, true, 14)
-	InteriorVisualUtils.add_box(pwr, Vector3(1.42, 1.35, -20.20), Vector3(0.08, 0.22, 0.22), m_dark, false, false)
-	_add_red_handwheel_valve(pwr, Vector3(1.40, 1.00, -20.20), Vector3(0.0, -PI * 0.5, 0.0), 0.15)
-	_add_pressure_gauge(pwr, Vector3(1.40, 1.66, -20.20), -PI * 0.5)
+		# 6 Sculpted Cast-Iron Cylinder Heads + Valve Covers + Brass Fuel Injector Rails along top (y = 1.28..1.58)
+		for ci in range(6):
+			var cz := -18.22 - float(ci) * 0.52
+			InteriorVisualUtils.add_box(eng, Vector3(gx, 1.40, cz), Vector3(0.84, 0.24, 0.36), _m_engine_iron, false, true)
+			InteriorVisualUtils.add_cyl(eng, Vector3(gx - side_x * 0.18, 1.56, cz), 0.06, 0.06, 0.14, _m_brass, false, false, 8)
+		# Heavy Exhaust Manifold Collector Pipe running across all 6 cylinders + vertical snorkel exhaust riser!
+		InteriorVisualUtils.add_cyl(eng, Vector3(gx + side_x * 0.38, 1.56, -19.52), 0.115, 0.115, 3.20, _m_engine_iron, false, true, 12).rotation.x = PI * 0.5
+		InteriorVisualUtils.add_cyl(eng, Vector3(gx + side_x * 0.38, 2.22, -21.02), 0.125, 0.125, 1.32, _m_engine_iron, false, true, 12)
+		# Turbocharger scroll drum at aft end of exhaust manifold
+		InteriorVisualUtils.add_cyl(eng, Vector3(gx + side_x * 0.22, 1.58, -21.06), 0.22, 0.22, 0.30, _m_engine_iron, false, true, 12).rotation.z = PI * 0.5
 
-	_register_interactable("reactor_check", "[E] ⚛️ Kiểm Tra Lò Phản Ứng Hạt Nhân PWR", Vector3(-0.95, 1.15, -20.20), 2.9)
-	_register_slot("sub_reactor_watch", "monitor_reactor", Vector3(-0.85, 0.0, -20.20), PI * 0.5)
+		# Coupled Heavy Flywheel Shroud & Cylindrical Alternator/Generator Housing (z in [-23.35, -21.20])
+		InteriorVisualUtils.add_cyl(eng, Vector3(gx, 0.86, -21.38), 0.58, 0.58, 0.30, _m_engine_iron, false, true, 16).rotation.x = PI * 0.5
+		InteriorVisualUtils.add_cyl(eng, Vector3(gx, 0.86, -22.36), 0.52, 0.52, 1.66, _m_diesel_green, true, true, 16).rotation.x = PI * 0.5
+		# Ribbed cooling endbell & top copper/brass high-voltage generator terminal box
+		InteriorVisualUtils.add_cyl(eng, Vector3(gx, 0.86, -23.26), 0.50, 0.44, 0.22, _m_engine_iron, false, true, 14).rotation.x = PI * 0.5
+		InteriorVisualUtils.add_box(eng, Vector3(gx, 1.48, -22.36), Vector3(0.42, 0.26, 0.62), _m_switchboard_grey, false, true)
+		InteriorVisualUtils.add_box(eng, Vector3(gx, 1.62, -22.36), Vector3(0.32, 0.04, 0.52), _m_hazard_yellow, false, false)
+
+		# Local Engine Gauge Cluster, Green Run Lamp & Red Shutoff Handwheel facing aisle
+		InteriorVisualUtils.add_box(eng, Vector3(inner_face_x + side_x * 0.02, 1.24, -19.85), Vector3(0.08, 0.34, 0.78), _m_switchboard_grey, false, false)
+		_add_pressure_gauge(eng, Vector3(inner_face_x - side_x * 0.02, 1.28, -19.62), face_yaw, 0.072, -0.45)
+		_add_pressure_gauge(eng, Vector3(inner_face_x - side_x * 0.02, 1.28, -19.85), face_yaw, 0.072,  0.22)
+		_add_pressure_gauge(eng, Vector3(inner_face_x - side_x * 0.02, 1.28, -20.08), face_yaw, 0.072, -0.18)
+		InteriorVisualUtils.add_box(eng, Vector3(inner_face_x - side_x * 0.03, 1.13, -19.72), Vector3(0.04, 0.06, 0.12), _m_lamp_green, false, false)
+		InteriorVisualUtils.add_box(eng, Vector3(inner_face_x - side_x * 0.03, 1.13, -19.98), Vector3(0.04, 0.06, 0.12), _m_lamp_amber, false, false)
+		_add_handwheel_valve(eng, Vector3(inner_face_x - side_x * 0.06, 1.02, -18.55), Vector3(0.0, face_yaw, 0.0), 0.125, _m_pipe_red)
+
+		# Maritime Color-Coded Cooling / Fuel / Compressed-Air Pipe Risers along Port & Starboard walls!
+		var wall_x := side_x * (HULL_W * 0.5 - 0.15)
+		InteriorVisualUtils.add_cyl(eng, Vector3(wall_x, 2.04, -20.60), 0.046, 0.046, 8.80, _m_pipe_blue, false, false, 8).rotation.x = PI * 0.5
+		InteriorVisualUtils.add_cyl(eng, Vector3(wall_x, 1.88, -20.60), 0.042, 0.042, 8.80, _m_pipe_green, false, false, 8).rotation.x = PI * 0.5
+		InteriorVisualUtils.add_cyl(eng, Vector3(wall_x, 1.72, -20.60), 0.038, 0.038, 8.80, _m_pipe_yellow, false, false, 8).rotation.x = PI * 0.5
+		InteriorVisualUtils.add_cyl(eng, Vector3(wall_x, 1.56, -20.60), 0.034, 0.034, 8.80, _m_pipe_red, false, false, 8).rotation.x = PI * 0.5
+		# Transverse crossover feed pipes into generator & diesel manifold
+		InteriorVisualUtils.add_cyl(eng, Vector3(gx + side_x * 0.36, 1.88, -18.50), 0.036, 0.036, 0.84, _m_pipe_green, false, false, 8).rotation.z = PI * 0.5
+		InteriorVisualUtils.add_cyl(eng, Vector3(gx + side_x * 0.36, 1.72, -19.20), 0.034, 0.034, 0.84, _m_pipe_yellow, false, false, 8).rotation.z = PI * 0.5
+		InteriorVisualUtils.add_cyl(eng, Vector3(gx + side_x * 0.36, 2.04, -22.20), 0.040, 0.040, 0.84, _m_pipe_blue, false, false, 8).rotation.z = PI * 0.5
+
+	# 3. Stern High-Voltage Main Electrical Switchboard Cabinet (x = 0.0, z = -25.60, facing +Z forward!)
+	InteriorVisualUtils.add_box(eng, Vector3(0.0, 1.12, -25.60), Vector3(3.56, 2.24, 0.72), _m_switchboard_grey, true, true, "HighVoltageSwitchboard")
+	InteriorVisualUtils.add_box(eng, Vector3(0.0, 0.06, -25.22), Vector3(3.58, 0.12, 0.08), _m_hazard_yellow, false, false)
+	InteriorVisualUtils.add_box(eng, Vector3(0.0, 2.22, -25.22), Vector3(3.58, 0.08, 0.08), _m_hazard_yellow, false, false)
+	# Insulated dark rubber safety floor mat in front of high-voltage switchboard
+	InteriorVisualUtils.add_box(eng, Vector3(0.0, 0.008, -24.75), Vector3(2.90, 0.016, 0.88), WorldBuilderUtils.get_mat("rubber_black"), false, false)
+
+	# 3 Vertical Electrical Switchgear Bays (Port Gen #1 | Main Battery Bus | Stbd Gen #2)
+	for bay_i in range(3):
+		var bx := -1.10 + float(bay_i) * 1.10
+		# Recessed dark instrument faceplate
+		InteriorVisualUtils.add_box(eng, Vector3(bx, 1.56, -25.23), Vector3(0.92, 0.96, 0.04), _m_engine_iron, false, false)
+		InteriorVisualUtils.add_box(eng, Vector3(bx, 0.62, -25.23), Vector3(0.92, 0.78, 0.04), _m_hull_rib, false, false)
+		# Volt / Amp / Battery-Bank analog dial gauges
+		_add_pressure_gauge(eng, Vector3(bx - 0.24, 1.82, -25.21), 0.0, 0.092, -0.35 + float(bay_i) * 0.25)
+		_add_pressure_gauge(eng, Vector3(bx + 0.24, 1.82, -25.21), 0.0, 0.092,  0.42 - float(bay_i) * 0.20)
+		# Bank of crisp glowing Green & Amber status indicator lamps!
+		for li in range(4):
+			var lx := bx - 0.30 + float(li) * 0.20
+			var use_amber := (bay_i == 1 and (li == 1 or li == 2)) or (li == 3)
+			var lmat: Material = _pulse_amber_mat if (bay_i == 1 and li == 1) else (_m_lamp_amber if use_amber else _m_lamp_green)
+			var lamp_box := InteriorVisualUtils.add_box(eng, Vector3(lx, 1.48, -25.20), Vector3(0.09, 0.075, 0.04), lmat, false, false)
+			if lmat == _pulse_amber_mat:
+				lamp_box.set_meta("no_batch", true)
+		# Heavy-duty rotary breaker handles & busbar toggle levers
+		for si in range(3):
+			var sx := bx - 0.26 + float(si) * 0.26
+			InteriorVisualUtils.add_box(eng, Vector3(sx, 1.24, -25.18), Vector3(0.06, 0.14, 0.08), _m_brass if si == 1 else _m_pipe_red, false, false)
+		# Overhead heavy insulated copper-colored busbar conduit linking generators into switchboard
+		InteriorVisualUtils.add_cyl(eng, Vector3(bx, 2.46, -24.55), 0.042, 0.042, 1.95, _m_brass, false, false, 8).rotation.x = PI * 0.5
+
+	# Preserved exact interaction ID (`reactor_check`) & slot key (`sub_reactor_watch`) + Engine Bay patrol slots!
+	_register_interactable("reactor_check", "[E] ⚙️ Kiểm Tra Máy Phát Diesel-Điện & Giàn Ắc Quy Kilo 636", Vector3(0.0, 1.15, -21.40), 3.6)
+	_register_slot("sub_reactor_watch", "examine_med", Vector3(-0.46, 0.0, -19.85), PI * 0.5)
+	_register_slot("sub_diesel_stbd", "examine_med", Vector3(0.46, 0.0, -19.85), -PI * 0.5)
+	_register_slot("sub_switchboard_check", "patrol_talk", Vector3(0.0, 0.0, -24.15), 0.0)
 
 
 func _update_cic_screen() -> void:
@@ -927,5 +1323,10 @@ func _update_cic_screen() -> void:
 	if _game_state != null:
 		if _game_state.has_method("get_time_string"):
 			sc.clock_str = str(_game_state.call("get_time_string"))
-		sc.sub_pos = _game_state.get("sub_pos") as Vector2
+		var sp: Variant = _game_state.get("sub_pos")
+		if sp is Vector2:
+			sc.sub_pos = sp as Vector2
+		var sd: Variant = _game_state.get("sub_depth")
+		if sd is float or sd is int:
+			sc.sub_depth = maxf(0.0, float(sd))
 	sc.queue_redraw()

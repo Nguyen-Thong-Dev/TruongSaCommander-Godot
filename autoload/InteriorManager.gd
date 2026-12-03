@@ -101,8 +101,8 @@ const EXTERIOR_DOORS: Array[Dictionary] = [
 	},
 	{
 		"id": "submarine_interior",
-		"name": "Tàu Ngầm Hạt Nhân SSN-189 Bạch Đằng",
-		"prompt": "[E] ⚓ Xuống Khoang Tàu Ngầm SSN-189 (5 Khoang)",
+		"name": "Tàu Ngầm Kilo 636 · HQ-182 Hà Nội",
+		"prompt": "[E] ⚓ Xuống Khoang Tàu Ngầm Kilo 636 HQ-182 (5 Khoang)",
 		"door_pos": Vector3(58.0, 2.85, 4.4),
 		"return_pos": Vector3(58.0, 3.02, 2.2),
 		"return_yaw": 0.0,

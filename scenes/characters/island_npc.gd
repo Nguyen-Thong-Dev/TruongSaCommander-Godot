@@ -1176,10 +1176,14 @@ func _is_slot_allowed_for_npc(entry: Dictionary, room_node: Node3D) -> bool:
 				return false
 			return true
 		"submarine_interior":
-			# Keep submarine crew within their own watertight compartment (avoid walking through bulkheads)
+			# Keep Kilo 636 crew strictly within their own watertight compartment (never walk through bulkheads!)
 			if sname == "sub_cic_helm":
 				return false
-			return absf(spos.z - global_position.z) < 4.5
+			if npc_id == "sub_4" and sname == "sub_galley_mess":
+				return false
+			var cur_lz := room_node.to_local(global_position).z
+			var tgt_lz := room_node.to_local(spos).z
+			return _get_sub_compartment_idx(cur_lz) == _get_sub_compartment_idx(tgt_lz)
 		_:
 			if goal_building_id.begins_with("civilian_house_"):
 				if sname == "study" and not is_child:
@@ -1218,6 +1222,26 @@ func _resolve_indoor_slot_activity_and_prop(slot_name: String, raw_act: String, 
 		act = "examine_med"
 		alt_act = "patrol_talk"
 		prop = "stethoscope" if npc_id == "med_doc" else "clipboard"
+		alt_prop = "clipboard"
+	elif slot_name == "torpedo_bay" or slot_name == "sub_torpedo_port" or slot_name == "sub_torpedo_stbd" or slot_name == "sub_reactor_watch" or slot_name == "sub_diesel_stbd":
+		act = "examine_med"
+		alt_act = "patrol_talk"
+		prop = "clipboard"
+		alt_prop = "wrench"
+	elif slot_name == "sub_cic_chart" or slot_name == "sub_cic_periscope" or slot_name == "sub_switchboard_check":
+		act = "examine_med"
+		alt_act = "patrol_talk"
+		prop = "clipboard"
+		alt_prop = "clipboard"
+	elif slot_name == "sub_galley_cook":
+		act = "cook_stir"
+		alt_act = "cook_stir"
+		prop = "cooking_pan"
+		alt_prop = "cooking_pan"
+	elif slot_name == "sub_galley_prep" or slot_name == "sub_galley_serve":
+		act = "patrol_talk"
+		alt_act = "idle"
+		prop = "tea_cup"
 		alt_prop = "clipboard"
 	elif slot_name == "tea_table_stand" or slot_name == "lounge_stand" or slot_name == "counter_chat" or slot_name == "window_observe" or slot_name == "desk_log":
 		act = "idle"
@@ -1304,8 +1328,25 @@ func _resolve_indoor_slot_activity_and_prop(slot_name: String, raw_act: String, 
 	return {"act": act, "alt_act": alt_act, "prop": prop, "alt_prop": alt_prop}
 
 
+func _get_sub_compartment_idx(local_z: float) -> int:
+	if local_z > 15.5:
+		return 1
+	if local_z > 4.5:
+		return 2
+	if local_z > -5.5:
+		return 3
+	if local_z > -15.5:
+		return 4
+	return 5
+
+
 func _get_room_clearance_local_pos() -> Vector3:
 	match goal_building_id:
+		"submarine_interior":
+			var sub_z := 0.0
+			if _indoor_room_ref != null and is_instance_valid(_indoor_room_ref):
+				sub_z = _indoor_room_ref.to_local(global_position).z
+			return Vector3(0.0, 0.0, sub_z) # Center aisle strictly inside own watertight compartment!
 		"hq_command":
 			return Vector3(0.0, 0.0, 3.35) # Wide open walkway south of 3D Sandtable!
 		"radar_ops":
@@ -1942,7 +1983,7 @@ func respond_area_report() -> String:
 	if rep.is_empty():
 		match faction_group:
 			"sub_crew":
-				rep = "Báo cáo lúc %s: Tàu ngầm hạt nhân SSN-189 Bạch Đằng ổn định 100%, lò PWR 98.4%%, 4 ống ngư lôi sẵn sàng xuất kích!" % hr_str
+				rep = "Báo cáo lúc %s: Tàu ngầm Kilo 636 HQ-182 Hà Nội ổn định 100%%, 2 máy phát Diesel-Điện & giàn ắc quy 98.4%%, 6 ống phóng 533mm & tên lửa Klub-S sẵn sàng chiến đấu!" % hr_str
 			"marine":
 				rep = "Báo cáo lúc %s: Trận địa Lữ đoàn HQĐB 147 bảo đảm 100%% quân số trực, tổ hợp S-400 & Bastion-P sẵn sàng chiến đấu!" % hr_str
 			"radar":

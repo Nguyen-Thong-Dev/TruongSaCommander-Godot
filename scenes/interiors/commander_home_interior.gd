@@ -7,7 +7,7 @@ class_name CommanderHomeInterior
 ## - 100% PBR textures (teak wood floor, stucco cream, woven rug art, marble/granite, fabric upholstery)
 ## - Live time-of-day/weather Scenic Coastal Windows with curtains & daytime angled sunbeam shafts
 ## - Sculpted teak living room sofa set, glass-top coffee table, 3-blade animated ceiling fan
-## - Lit glass Trophy Cabinet showcasing real scaled-down TauNgam.glb submarine model + framed Truong Sa Sunrise art
+## - Lit glass Trophy Cabinet showcasing scaled-down Kilo 636 (HQ-182) submarine miniature + framed Truong Sa Sunrise art
 ## - Upgraded Kitchenette (granite counter, recessed sink & curved faucet, induction stove, pot/pan, tiled backsplash)
 ## - Cozy Bedroom with twin glowing bedside lamps & 4-door teak wardrobe slightly ajar showing 4 hanging naval uniforms!
 
@@ -507,30 +507,13 @@ func _build_trophy_and_diary_cabinet() -> void:
 	# Front clear showcase glass panes
 	InteriorVisualUtils.add_box(cab, Vector3(0.0, 1.56, 0.37), Vector3(3.26, 1.58, 0.025), _m_glass_clear, false, false)
 
-	# Centerpiece: REAL Scaled-Down TauNgam.glb Submarine Model (~1.15m) on Walnut-Brass Plinth!
+	# Centerpiece: Scaled-Down Kilo 636 (HQ-182) Submarine Miniature (~1.15m) on Walnut-Brass Plinth!
 	InteriorVisualUtils.add_box(cab, Vector3(0.0, 1.435, 0.02), Vector3(1.24, 0.07, 0.36), _m_wood_oak, false, false)
 	InteriorVisualUtils.add_box(cab, Vector3(0.0, 1.435, 0.205), Vector3(0.46, 0.05, 0.02), m_gold, false, false)
 	for px: float in [-0.32, 0.32]:
 		InteriorVisualUtils.add_box(cab, Vector3(px, 1.53, 0.02), Vector3(0.05, 0.14, 0.14), m_gold, false, false)
 
-	var glb_path := "res://assets/models/TauNgam.glb"
-	var loaded_glb := false
-	if ResourceLoader.exists(glb_path):
-		var sub_packed := load(glb_path) as PackedScene
-		if sub_packed != null:
-			var sub_inst := sub_packed.instantiate() as Node3D
-			if sub_inst != null:
-				var holder := Node3D.new()
-				holder.name = "MiniSSN189DisplayModel"
-				holder.position = Vector3(0.0, 1.55, 0.02)
-				cab.add_child(holder)
-				holder.add_child(sub_inst)
-				# Raw bow points -X; rot_y = PI aligns hull cleanly along X broadside facing +Z viewer!
-				WorldBuilderUtils.normalize_ship_glb(sub_inst, 1.15, 0.0, PI, 0.0)
-				loaded_glb = true
-	if not loaded_glb:
-		var fallback := InteriorVisualUtils.add_cyl(cab, Vector3(0.0, 1.70, 0.02), 0.10, 0.10, 1.05, WorldBuilderUtils.get_mat("navy_steel"), false, false, 14)
-		fallback.rotation.z = PI * 0.5
+	Kilo636Builder.spawn_trophy_miniature(cab, Vector3(0.0, 1.58, 0.02), -PI * 0.5, 1.15)
 
 	# Left Shelf: Framed Truong Sa Mini Art Cards & Golden Brass Cup
 	InteriorVisualUtils.add_framed_artwork(cab, Vector3(-1.14, 1.72, -0.26), 0.0, Vector2(0.76, 0.40), "interiors/military/art_truong_sa_sunrise.png", m_gold, 0.05)

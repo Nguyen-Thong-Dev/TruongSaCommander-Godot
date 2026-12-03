@@ -1,12 +1,12 @@
 extends CanvasLayer
 class_name SubmarineHUD
 
-## Wave 5 Dedicated SSN-189 Bach Dang Submarine Bridge HUD (`SubmarineHUD.tscn`):
-## Strictly visible ONLY when Commander directly pilots SSN-189 Bach Dang!
+## Dedicated Tàu Ngầm Kilo 636 · HQ-182 Hà Nội Bridge HUD (`SubmarineHUD.tscn`):
+## Strictly visible ONLY when Commander directly pilots Kilo 636 · HQ-182 Hà Nội!
 ## Features:
 ## - Throttle Ladder (Cần ga), Rudder gauge (Bánh lái), Depth Preset & Step Controls (Độ sâu 0..360m)
 ## - Live Active Sonar PPI (128x128) detecting Island, DK1, HQ-561, Blue Whale Song & Abyss Wreck!
-## - Tactical Weapons & Sensors: Sonar Ping, Periscope, VLS, Torpedo, Deep-Sea Floodlight
+## - Tactical Weapons & Sensors: Sonar Ping, Periscope, Klub-S, Torpedo, Deep-Sea Floodlight
 ## - Prominent `🏝️ Giao Thuyền Phó` button handing control to AI XO on patrol + `🗺️ Hải Đồ`!
 
 signal submarine_action_pressed(action_id: String)
@@ -18,7 +18,7 @@ signal exit_submarine_pressed
 
 
 class SubSonarPPI extends Control:
-	var sub_pos: Vector2 = Vector2(68.0, 18.0)
+	var sub_pos: Vector2 = Vector2(68.0, 16.5)
 	var sub_yaw: float = 0.0
 	var sweep_ang: float = 0.0
 
@@ -134,7 +134,7 @@ func _build_ui() -> void:
 	_lbl_bridge = Label.new()
 	_lbl_bridge.add_theme_font_size_override("font_size", 13)
 	_lbl_bridge.add_theme_color_override("font_color", Color(0.54, 0.98, 0.88))
-	_lbl_bridge.text = "SSN-189 Bạch Đằng · 0.0 kt · Sâu 0m · HDG 270° · PWR 18%"
+	_lbl_bridge.text = "Tàu Ngầm Kilo 636 · HQ-182 Hà Nội · 0.0 kt · Sâu 0m · HDG 270° · Diesel-Điện 18%"
 	top_p.add_child(_lbl_bridge)
 
 	# 2. Top-Right: `🏝️ Giao Thuyền Phó`, `🗺️ Hải Đồ`, `Xuống [E]`
@@ -230,7 +230,7 @@ func _build_ui() -> void:
 	var tac := [
 		["📡 Sonar", "sonar_ping", _style_btn],
 		["🔭 Tiềm Vọng", "periscope", _style_btn],
-		["🚀 VLS", "vls", _style_danger],
+		["🚀 Klub-S", "vls", _style_danger],
 		["💥 Ngư Lôi", "torpedo", _style_danger],
 		["🔦 Đèn Pha", "floodlight", _style_gold],
 	]
@@ -287,11 +287,14 @@ func _refresh_bridge() -> void:
 		return
 	var tel := _sub_ref.get_sub_telemetry_dict()
 	if _lbl_bridge != null:
-		_lbl_bridge.text = "SSN-189 · %.1f kt · Sâu %.0fm (→%.0fm) · HDG %03d° · PWR %d%% · Đèn: %s" % [
+		var depth_val := float(tel["depth"])
+		var pwr_label := "Ắc Quy" if depth_val > 12.0 else "Diesel-Điện"
+		_lbl_bridge.text = "Tàu Ngầm Kilo 636 · HQ-182 Hà Nội · %.1f kt · Sâu %.0fm (→%.0fm) · HDG %03d° · %s %d%% · Đèn: %s" % [
 			float(tel["knots"]),
-			float(tel["depth"]),
+			depth_val,
 			float(tel["target_depth"]),
 			int(tel["heading"]),
+			pwr_label,
 			int(round(float(tel["pwr_pct"]))),
 			"BẬT" if bool(tel["floodlight_on"]) else "TẮT",
 		]
