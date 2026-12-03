@@ -124,6 +124,7 @@ var _ssn189: SSN189Submarine = null
 var _surface_fleet: SurfaceFleet = null
 var _casa212: Casa212Aviation = null
 var _ec225: HelicopterEC225 = null
+var _csb8002: Node = null
 var _last_urgent_supply_day: int = -1
 
 
@@ -134,7 +135,8 @@ func register_world_units(
 	ssn189: SSN189Submarine,
 	surface_fleet: SurfaceFleet,
 	casa212: Casa212Aviation,
-	ec225: HelicopterEC225
+	ec225: HelicopterEC225,
+	csb8002: Node = null
 ) -> void:
 	_marine_base = marine_base
 	_living_ai = living_ai
@@ -143,6 +145,7 @@ func register_world_units(
 	_surface_fleet = surface_fleet
 	_casa212 = casa212
 	_ec225 = ec225
+	_csb8002 = csb8002
 
 
 func _process(delta: float) -> void:
@@ -311,10 +314,29 @@ func issue_fleet_order(unit_id: String, mission_id: String) -> String:
 						_ssn189.recall_to_berth()
 						msg = "⚓ SSN-189 Bạch Đằng: Đang thu hồi về neo cầu cảng Quân Cảng (68, 18)."
 		"hq015", "csb8002":
-			# V4.0 Wave 2: Legacy HQ-015 orders & Wave 4 CSB-8002 hook safely route to SSN-189 Bach Dang until CSB-8002 enters service!
-			if _surface_fleet != null and _surface_fleet.has_method("set_csb8002_mode"):
-				_surface_fleet.call("set_csb8002_mode", mission_id)
-				msg = "🚢 CSB 8002: Triển khai nhiệm vụ %s!" % mission_id
+			if _csb8002 != null and is_instance_valid(_csb8002):
+				match mission_id:
+					"csb_heli_patrol", "heli_patrol", "csb_heli_rescue", "heli_rescue", "csb_heli_recall", "heli_recall", "csb_heli_toggle":
+						msg = _dispatch_csb_heli_order(mission_id)
+					"dk1", "dk1_patrol":
+						_csb8002.call("start_autopilot_patrol", "dk1")
+						GameState.add_prestige(2.0)
+						msg = "🚢 CSB 8002 · DN-2000: Xuất kích hải trình tuần tra bảo vệ Nhà Giàn DK1/15 (1555, 1315)!"
+					"rescue", "escort_fishermen":
+						_csb8002.call("start_autopilot_patrol", "rescue")
+						GameState.add_morale(3.0)
+						msg = "🆘 CSB 8002 · DN-2000: Tăng tốc xuất kích cứu hộ & hộ tống ngư dân ngoài khơi (-480, 140)!"
+					"patrol", "sinhton_patrol", "intercept":
+						_csb8002.call("start_autopilot_patrol", "patrol")
+						if mission_id == "intercept":
+							GameState.add_prestige(2.0)
+						msg = "🚢 CSB 8002 · DN-2000: Kéo còi rời Cầu Cảng 3 Đông xuất kích tuần tra Quần đảo Trường Sa!"
+					"stop", "off":
+						_csb8002.call("start_autopilot_patrol", "stop")
+						msg = "🧭 CSB 8002 · DN-2000: Đã tắt chế độ Thuyền Phó Tự Lái."
+					_:
+						_csb8002.call("start_autopilot_patrol", "return")
+						msg = "⚓ CSB 8002 · DN-2000: Đang quay về cập Cầu Cảng 3 Đông (236.5, 58.0)!"
 			elif _ssn189 != null:
 				match mission_id:
 					"escort_fishermen", "rescue":
@@ -329,6 +351,8 @@ func issue_fleet_order(unit_id: String, mission_id: String) -> String:
 					_:
 						_ssn189.recall_to_berth()
 						msg = "⚓ SSN-189 Bạch Đằng: Quay về neo đậu tại Cầu Cảng 1 Quân Cảng Trường Sa."
+		"csb_heli_patrol", "csb_heli_rescue", "csb_heli_recall", "csb_heli_toggle":
+			msg = _dispatch_csb_heli_order(unit_id)
 		"hq377":
 			# V4.0 Wave 2: Molniya 1241.8 Squadron (HQ-377, HQ-378) moored at Finger Piers 2 & 3; HQ-375 in Floating Drydock
 			if mission_id == "dk1_patrol" and _ssn189 != null:
@@ -363,14 +387,90 @@ func issue_fleet_order(unit_id: String, mission_id: String) -> String:
 	return msg
 
 
+func _dispatch_csb_heli_order(order_id: String) -> String:
+	if _csb8002 == null or not is_instance_valid(_csb8002) or not _csb8002.has_method("get_sar_heli"):
+		return ""
+	var heli: Node = _csb8002.call("get_sar_heli") as Node
+	if heli == null or not is_instance_valid(heli):
+		return ""
+	match order_id:
+		"csb_heli_patrol", "heli_patrol":
+			heli.call("command_patrol")
+			return "🚁 Trực thăng SAR CSB 8002: Cất cánh bay tuần tra bảo vệ quanh tàu!"
+		"csb_heli_rescue", "heli_rescue":
+			heli.call("command_rescue")
+			GameState.add_morale(2.0)
+			return "🆘🚁 Trực thăng SAR CSB 8002: Xuất kích cẩu cứu hộ khẩn cấp ngoài khơi!"
+		"csb_heli_recall", "heli_recall":
+			heli.call("command_recall")
+			return "🛬 Trực thăng SAR CSB 8002: Đang bay về hạ cánh lên sàn đáp đuôi tàu!"
+		"csb_heli_toggle":
+			var st := str(heli.call("get_state")) if heli.has_method("get_state") else "parked"
+			var airborne := bool(heli.call("is_airborne")) if heli.has_method("is_airborne") else false
+			if airborne or st == "spool_up":
+				heli.call("command_recall")
+				return "🛬 Trực thăng SAR CSB 8002: Lệnh thu hồi về hạ cánh sàn đáp đuôi tàu!"
+			else:
+				heli.call("command_patrol")
+				return "🚁 Trực thăng SAR CSB 8002: Khởi động cánh quạt cất cánh tuần tra quanh tàu!"
+	return ""
+
+
 func get_fleet_snapshot() -> Dictionary:
 	var fleet_pos := _surface_fleet.get_fleet_world_positions() if _surface_fleet != null else {}
 	var sub_tel := _ssn189.get_sub_telemetry_dict() if _ssn189 != null else {}
+	var csb_pos: Vector2 = fleet_pos.get("csb8002", Vector2(236.5, 58.0))
+	var csb_heading: int = 180
+	var csb_state: String = "Neo Cầu Cảng 3"
+	var csb_mode: String = str(fleet_pos.get("csb8002_mode", "standby"))
+	var csb_knots: float = 0.0
+	var csb_heli_pos: Vector3 = Vector3(236.5, 4.65, 28.5)
+	var csb_heli_airborne: bool = false
+	var csb_heli_state: String = "parked"
+	var csb_heli_status: String = "Đậu Sàn Đáp"
+
+	if _csb8002 != null and is_instance_valid(_csb8002):
+		if _csb8002 is Node3D:
+			var gp := (_csb8002 as Node3D).global_position
+			csb_pos = Vector2(gp.x, gp.z)
+		if _csb8002.has_method("get_vessel_telemetry_dict"):
+			var csb_tel_v: Variant = _csb8002.call("get_vessel_telemetry_dict")
+			if csb_tel_v is Dictionary:
+				var csb_tel := csb_tel_v as Dictionary
+				var wp_v: Variant = csb_tel.get("world_pos")
+				if wp_v is Vector2:
+					csb_pos = wp_v as Vector2
+				csb_heading = int(csb_tel.get("heading", 180))
+				csb_state = str(csb_tel.get("mission_label", "Neo Cầu Cảng 3"))
+				csb_knots = float(csb_tel.get("knots", 0.0))
+				var ap_m := str(csb_tel.get("autopilot_mode", ""))
+				csb_mode = ap_m if not ap_m.is_empty() else ("moored" if bool(csb_tel.get("moored", true)) else "manual")
+				csb_heli_airborne = bool(csb_tel.get("heli_airborne", false))
+				csb_heli_state = str(csb_tel.get("heli_state", "parked"))
+				csb_heli_status = str(csb_tel.get("heli_status", "Đậu Sàn Đáp"))
+		if _csb8002.has_method("get_sar_heli"):
+			var heli: Node = _csb8002.call("get_sar_heli") as Node
+			if heli != null and is_instance_valid(heli) and heli is Node3D:
+				csb_heli_pos = (heli as Node3D).global_position
+				if heli.has_method("is_airborne"):
+					csb_heli_airborne = bool(heli.call("is_airborne"))
+				if heli.has_method("get_state"):
+					csb_heli_state = str(heli.call("get_state"))
+				if heli.has_method("get_status_label"):
+					csb_heli_status = str(heli.call("get_status_label"))
+
 	return {
 		"ssn189_status": str(sub_tel.get("mission_label", "Neo Quân Cảng (68, 18)")),
 		"ssn189_autopilot": bool(sub_tel.get("autopilot_active", false)),
-		"csb8002_mode": str(fleet_pos.get("csb8002_mode", "standby")),
-		"csb8002_pos": fleet_pos.get("csb8002", Vector2(236.5, 58.0)),
+		"csb8002_mode": csb_mode,
+		"csb8002_pos": csb_pos,
+		"csb8002_heading": csb_heading,
+		"csb8002_state": csb_state,
+		"csb8002_knots": csb_knots,
+		"csb_heli_pos": csb_heli_pos,
+		"csb_heli_airborne": csb_heli_airborne,
+		"csb_heli_state": csb_heli_state,
+		"csb_heli_status": csb_heli_status,
 		"hq377_pos": fleet_pos.get("hq377", Vector2(166.5, 52.0)),
 		"hq378_pos": fleet_pos.get("hq378", Vector2(201.5, 52.0)),
 		"hq375_pos": fleet_pos.get("hq375", Vector2(303.0, 58.0)),

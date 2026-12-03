@@ -30,6 +30,7 @@ const GUITAR_MINIGAME_SCRIPT := preload("res://scenes/minigames/guitar_minigame.
 @onready var _cq_boat: CQBoat = $CQBoat
 @onready var _ssn189: SSN189Submarine = $SSN189Submarine
 @onready var _surface_fleet: SurfaceFleet = $SurfaceFleet
+@onready var _csb8002: CSB8002Vessel = $CSB8002Vessel
 @onready var _casa212: Casa212Aviation = $Casa212Aviation
 @onready var _helicopter: HelicopterEC225 = $HelicopterEC225
 @onready var _flora: Node3D = $IslandNavRegion/FloraMultiMesh
@@ -43,6 +44,7 @@ const GUITAR_MINIGAME_SCRIPT := preload("res://scenes/minigames/guitar_minigame.
 @onready var _hud: ExplorationHUD = $ExplorationHUD
 @onready var _vehicle_hud: VehicleHUD = $VehicleHUD
 @onready var _sub_hud: SubmarineHUD = $SubmarineHUD
+@onready var _csb8002_hud: CSB8002HUD = $CSB8002HUD
 @onready var _tablet: CommanderTablet = $CommanderTablet
 @onready var _title_screen: WelcomeTitleScreen = $WelcomeTitleScreen
 
@@ -144,6 +146,7 @@ func _register_interior_context() -> void:
 		_cq_boat,
 		_ssn189,
 		_surface_fleet,
+		_csb8002,
 		_casa212,
 		_helicopter,
 		_flora,
@@ -173,7 +176,8 @@ func _register_command_manager() -> void:
 		_ssn189,
 		_surface_fleet,
 		_casa212,
-		_helicopter
+		_helicopter,
+		_csb8002
 	)
 	if not IslandCommandManager.command_announced.is_connected(_on_command_announced):
 		IslandCommandManager.command_announced.connect(_on_command_announced)
@@ -194,7 +198,7 @@ func _register_wave6_systems() -> void:
 	if AudioManager != null:
 		AudioManager.attach_spatial_sources(_commander_jeep, _helicopter, _casa212, _cq_boat)
 	if SaveManager != null:
-		SaveManager.register_world_refs(_player, _commander_jeep, _cq_boat, _ssn189, _surface_fleet, _helicopter)
+		SaveManager.register_world_refs(_player, _commander_jeep, _cq_boat, _ssn189, _surface_fleet, _helicopter, _csb8002)
 	if _airfield_uav != null:
 		_airfield_uav.setup_gate_targets(_player, _commander_jeep, _island_traffic)
 
@@ -602,6 +606,8 @@ func _cache_interactables() -> void:
 	for v in tree.get_nodes_in_group("interactable_vehicles"):
 		if is_instance_valid(v):
 			_interactable_vehicles.append(v)
+	if _csb8002 != null and is_instance_valid(_csb8002) and not _interactable_vehicles.has(_csb8002):
+		_interactable_vehicles.append(_csb8002)
 	for s in tree.get_nodes_in_group("interactable_stations"):
 		if is_instance_valid(s):
 			_interactable_stations.append(s)
@@ -655,7 +661,7 @@ func _process(delta: float) -> void:
 
 		# Check Personal Offshore Boat Rescue & Abyssal Shipwreck Discovery when sailing!
 		var vpos := (_active_vehicle as Node3D).global_position if _active_vehicle is Node3D else _player.global_position
-		if (_active_vehicle == _cq_boat or _active_vehicle == _ssn189) and IslandLifeEvents != null:
+		if (_active_vehicle == _cq_boat or _active_vehicle == _ssn189 or _active_vehicle == _csb8002) and IslandLifeEvents != null:
 			if vpos.distance_to(Vector3(-480.0, 0.0, 140.0)) < 115.0:
 				for sit in IslandLifeEvents.civic_situations:
 					if str(sit["id"]) == "boat_rescue_choice" and not bool(sit["done"]):
@@ -721,6 +727,14 @@ func _connect_ui_and_player() -> void:
 	_sub_hud.open_nautical_chart_pressed.connect(func() -> void: _open_tablet_tab(0))
 	_sub_hud.exit_submarine_pressed.connect(_exit_active_vehicle)
 
+	# CSB8002HUD signals (Tàu CSB 8002 · DN-2000 ONLY!)
+	if _csb8002 != null and _csb8002_hud != null:
+		_csb8002.set_hud(_csb8002_hud)
+		if not _csb8002_hud.action_pressed.is_connected(_csb8002.trigger_action):
+			_csb8002_hud.action_pressed.connect(_csb8002.trigger_action)
+		if not _csb8002_hud.exit_vessel_pressed.is_connected(_exit_active_vehicle):
+			_csb8002_hud.exit_vessel_pressed.connect(_exit_active_vehicle)
+
 	# CommanderTablet signals
 	_tablet.tablet_closed.connect(_on_tablet_closed)
 	_tablet.tablet_toggle_requested.connect(_open_tablet_tab)
@@ -765,6 +779,11 @@ func _connect_world_announcements() -> void:
 			_hud.show_toast(msg)
 		)
 		_surface_fleet.fleet_announcement.connect(_hud.show_toast)
+	if _csb8002 != null:
+		if not _csb8002.vessel_announcement.is_connected(_hud.show_toast):
+			_csb8002.vessel_announcement.connect(_hud.show_toast)
+		if not _csb8002.disembark_requested.is_connected(_exit_active_vehicle):
+			_csb8002.disembark_requested.connect(_exit_active_vehicle)
 	if _marine_base != null:
 		_marine_base.combat_alert_changed.connect(_on_combat_alert_changed)
 	if _helicopter != null:
@@ -792,6 +811,8 @@ func _on_photo_mode_opened() -> void:
 		_vehicle_hud.visible = false
 	if _sub_hud != null:
 		_sub_hud.visible = false
+	if _csb8002_hud != null:
+		_csb8002_hud.visible = false
 
 
 func _on_photo_mode_closed() -> void:
@@ -799,6 +820,9 @@ func _on_photo_mode_closed() -> void:
 		if _active_vehicle == _ssn189:
 			if _sub_hud != null:
 				_sub_hud.visible = true
+		elif _active_vehicle == _csb8002:
+			if _csb8002_hud != null:
+				_csb8002_hud.visible = true
 		elif _active_vehicle == _commander_jeep and _commander_jeep != null and _commander_jeep.is_chauffeur_mode():
 			if _vehicle_hud != null:
 				_vehicle_hud.visible = false
@@ -854,9 +878,12 @@ func _on_photo_capture_requested() -> void:
 	# Hide all HUD layers briefly so saved photo is pure 3D scenery!
 	var prev_v := _vehicle_hud.visible
 	var prev_s := _sub_hud.visible
+	var prev_c := _csb8002_hud != null and _csb8002_hud.visible
 	_hud.set_hud_hidden_for_capture(true)
 	_vehicle_hud.visible = false
 	_sub_hud.visible = false
+	if _csb8002_hud != null:
+		_csb8002_hud.visible = false
 	await get_tree().process_frame
 	await get_tree().process_frame
 
@@ -864,6 +891,8 @@ func _on_photo_capture_requested() -> void:
 	_hud.set_hud_hidden_for_capture(false)
 	_vehicle_hud.visible = prev_v
 	_sub_hud.visible = prev_s
+	if _csb8002_hud != null:
+		_csb8002_hud.visible = prev_c
 
 	if img != null:
 		var abs_dir := ProjectSettings.globalize_path(GameState.PHOTOS_DIR)
@@ -1150,6 +1179,13 @@ func _handle_interact() -> void:
 		return
 
 	if _active_vehicle != null and is_instance_valid(_active_vehicle):
+		if _active_vehicle == _csb8002 and _csb8002 != null and is_instance_valid(_csb8002) and _csb8002.is_walking_onboard():
+			var tel := _csb8002.get_vessel_telemetry_dict()
+			if not str(tel.get("onboard_action", "")).is_empty():
+				_csb8002.trigger_action("onboard_interact")
+			else:
+				_hud.show_toast("🚶 Lại gần Buồng Lái, Bàn Trực Thăng hoặc Cầu Lên Tàu để nhấn [E], hoặc bấm [C] / ⚓ Rời Tàu.", 3.2)
+			return
 		_exit_active_vehicle()
 		return
 
@@ -1344,18 +1380,28 @@ func _enter_vehicle(vehicle: Node) -> void:
 	_player.set_player_active(false)
 	_active_vehicle.call("enter_vehicle", _player)
 
-	# STRICT HUD SEPARATION: SubmarineHUD ONLY for SSN-189; VehicleHUD for Jeep/CQ-01/EC-225!
+	# STRICT HUD SEPARATION: SubmarineHUD for SSN-189; CSB8002HUD for CSB 8002; VehicleHUD for Jeep/CQ-01/EC-225!
 	if _active_vehicle == _ssn189:
 		_hud.set_hud_mode("submarine")
 		if IslandLifeEvents != null:
 			IslandLifeEvents.unlock_diary("d26")
 		_vehicle_hud.hide_hud()
+		if _csb8002_hud != null:
+			_csb8002_hud.hide_hud()
 		_sub_hud.show_for_submarine(_ssn189)
+	elif _active_vehicle == _csb8002:
+		_hud.set_hud_mode("submarine")
+		_vehicle_hud.hide_hud()
+		_sub_hud.hide_hud()
+		if _csb8002_hud != null:
+			_csb8002_hud.show_for_vessel(_csb8002)
 	else:
 		_hud.set_hud_mode("vehicle")
 		if _active_vehicle == _helicopter and IslandLifeEvents != null:
 			IslandLifeEvents.unlock_diary("d29")
 		_sub_hud.hide_hud()
+		if _csb8002_hud != null:
+			_csb8002_hud.hide_hud()
 		var actions: Array[Dictionary] = _active_vehicle.call("get_action_buttons")
 		_vehicle_hud.show_for_vehicle(_active_vehicle, actions)
 	GameState.has_interact_prompt = false
@@ -1382,6 +1428,8 @@ func _enter_jeep_chauffeur() -> void:
 
 	_vehicle_hud.hide_hud()
 	_sub_hud.hide_hud()
+	if _csb8002_hud != null:
+		_csb8002_hud.hide_hud()
 	_hud.set_interact_prompt("", false)
 	_hud.set_chauffeur_board_prompt("", false)
 	_hud.set_call_jeep_visible(false)
@@ -1509,6 +1557,8 @@ func _exit_active_vehicle() -> void:
 
 	_vehicle_hud.hide_hud()
 	_sub_hud.hide_hud()
+	if _csb8002_hud != null:
+		_csb8002_hud.hide_hud()
 	_hud.set_hud_mode("foot")
 	_hud.set_camera_mode_label(_player.is_third_person)
 	_last_prompt_visible = false
@@ -1578,7 +1628,7 @@ func _on_toggle_camera() -> void:
 	if _active_vehicle != null and is_instance_valid(_active_vehicle):
 		var cam_action := "periscope" if _active_vehicle == _ssn189 else "cam"
 		_active_vehicle.call("trigger_action", cam_action)
-		if _active_vehicle != _ssn189 and not (_active_vehicle == _commander_jeep and _commander_jeep.is_chauffeur_mode()):
+		if _active_vehicle != _ssn189 and _active_vehicle != _csb8002 and not (_active_vehicle == _commander_jeep and _commander_jeep.is_chauffeur_mode()):
 			_vehicle_hud.set_actions(_active_vehicle.call("get_action_buttons"))
 		return
 	var is_tpp := _player.toggle_camera_mode()
@@ -1594,7 +1644,7 @@ func _on_vehicle_action_pressed(action_id: String) -> void:
 		else:
 			IslandCommandManager.play_sonar_ping()
 	_active_vehicle.call("trigger_action", action_id)
-	if _active_vehicle != _ssn189:
+	if _active_vehicle != _ssn189 and _active_vehicle != _csb8002:
 		_vehicle_hud.set_actions(_active_vehicle.call("get_action_buttons"))
 
 

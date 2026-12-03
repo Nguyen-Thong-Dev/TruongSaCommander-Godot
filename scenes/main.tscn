@@ -1,4 +1,4 @@
-[gd_scene load_steps=33 format=3]
+[gd_scene load_steps=35 format=3]
 
 [ext_resource type="Script" path="res://scenes/world/main_world.gd" id="1_world"]
 [ext_resource type="Shader" path="res://shaders/atmospheric_sky.gdshader" id="2_sky_shader"]
@@ -29,6 +29,8 @@
 [ext_resource type="PackedScene" path="res://scenes/ui/WelcomeTitleScreen.tscn" id="27_title"]
 [ext_resource type="PackedScene" path="res://scenes/world/IslandStreetLife.tscn" id="28_streetlife"]
 [ext_resource type="PackedScene" path="res://scenes/world/AirfieldSecurityAndUAV.tscn" id="29_airfield_uav"]
+[ext_resource type="PackedScene" path="res://scenes/vehicles/CSB8002Vessel.tscn" id="30_csb8002"]
+[ext_resource type="Script" path="res://scenes/ui/csb8002_hud.gd" id="31_csb_hud"]
 
 [sub_resource type="ShaderMaterial" id="SkyMat_atmo"]
 shader = ExtResource("2_sky_shader")
@@ -131,6 +133,9 @@ navigation_mesh = ExtResource("11_navmesh")
 
 [node name="SurfaceFleet" parent="." instance=ExtResource("18_fleet")]
 
+[node name="CSB8002Vessel" parent="." instance=ExtResource("30_csb8002")]
+transform = Transform3D(-1, 0, 0, 0, 1, 0, 0, 0, -1, 236.5, 0, 58)
+
 [node name="Casa212Aviation" parent="." instance=ExtResource("19_casa")]
 
 [node name="HelicopterEC225" parent="." instance=ExtResource("20_heli")]
@@ -150,6 +155,11 @@ transform = Transform3D(-0.9425, 0, 0.3343, 0, 1, 0, -0.3343, 0, -0.9425, 116.8,
 [node name="VehicleHUD" parent="." instance=ExtResource("24_vhud")]
 
 [node name="SubmarineHUD" parent="." instance=ExtResource("25_shud")]
+
+[node name="CSB8002HUD" type="CanvasLayer" parent="."]
+layer = 13
+visible = false
+script = ExtResource("31_csb_hud")
 
 [node name="CommanderTablet" parent="." instance=ExtResource("26_tablet")]
 

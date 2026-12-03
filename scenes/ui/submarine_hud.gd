@@ -5,7 +5,7 @@ class_name SubmarineHUD
 ## Strictly visible ONLY when Commander directly pilots Kilo 636 · HQ-182 Hà Nội!
 ## Features:
 ## - Throttle Ladder (Cần ga), Rudder gauge (Bánh lái), Depth Preset & Step Controls (Độ sâu 0..360m)
-## - Live Active Sonar PPI (128x128) detecting Island, DK1, HQ-561, Blue Whale Song & Abyss Wreck!
+## - Live Active Sonar PPI (128x128) detecting Island, DK1, HQ-561, CSB 8002, Blue Whale Song & Abyss Wreck!
 ## - Tactical Weapons & Sensors: Sonar Ping, Periscope, Klub-S, Torpedo, Deep-Sea Floodlight
 ## - Prominent `🏝️ Giao Thuyền Phó` button handing control to AI XO on patrol + `🗺️ Hải Đồ`!
 
@@ -38,20 +38,32 @@ class SubSonarPPI extends Control:
 		var sw := Vector2(cos(sweep_ang), sin(sweep_ang)) * r
 		draw_line(c, c + sw, Color(0.32, 1.0, 0.72, 0.90), 2.0, true)
 
-		# Contacts: Truong Sa Island, DK1/15, Blue Whale, Abyssal Wreck, HQ-561 & Naval Port Molniya Squadron
+		# Contacts: Truong Sa Island, DK1/15, Blue Whale, Abyssal Wreck, HQ-561 & CSB 8002
 		var snap := IslandCommandManager.get_fleet_snapshot()
+		var csb_pos_v: Variant = snap.get("csb8002_pos", Vector2(236.5, 58.0))
+		var csb_pos: Vector2 = csb_pos_v as Vector2 if csb_pos_v is Vector2 else Vector2(236.5, 58.0)
 		var contacts := [
-			{"p": Vector2(0.0, -240.0), "col": Color(0.32, 0.96, 0.52), "rad": 4.2}, # Island
-			{"p": Vector2(1555.0, 1315.0), "col": Color(1.0, 0.84, 0.24), "rad": 3.5}, # DK1
-			{"p": Vector2(GameState.whale_world_pos.x, GameState.whale_world_pos.z), "col": Color(0.45, 0.88, 1.0), "rad": 3.2}, # Whale
-			{"p": Vector2(2260.0, -2500.0), "col": Color(0.95, 0.42, 0.95), "rad": 3.5}, # Abyss Wreck
-			{"p": snap.get("hq561_pos", Vector2(-66.0, 760.0)), "col": Color(1.0, 0.78, 0.42), "rad": 3.0}, # HQ-561
+			{"p": Vector2(0.0, -240.0), "col": Color(0.32, 0.96, 0.52), "rad": 4.2, "lbl": ""}, # Island
+			{"p": Vector2(1555.0, 1315.0), "col": Color(1.0, 0.84, 0.24), "rad": 3.5, "lbl": ""}, # DK1
+			{"p": Vector2(GameState.whale_world_pos.x, GameState.whale_world_pos.z), "col": Color(0.45, 0.88, 1.0), "rad": 3.2, "lbl": ""}, # Whale
+			{"p": Vector2(2260.0, -2500.0), "col": Color(0.95, 0.42, 0.95), "rad": 3.5, "lbl": ""}, # Abyss Wreck
+			{"p": snap.get("hq561_pos", Vector2(-66.0, 760.0)), "col": Color(1.0, 0.78, 0.42), "rad": 3.0, "lbl": ""}, # HQ-561
+			{"p": csb_pos, "col": Color(1.0, 0.56, 0.22), "rad": 3.6, "lbl": "CSB 8002"}, # CSB 8002 · DN-2000
 		]
+		var font := ThemeDB.fallback_font
 		for ct in contacts:
 			var wp: Vector2 = ct["p"]
 			var off := (wp - sub_pos) * sc
 			if off.length() <= r - 4.0:
-				draw_circle(c + off, float(ct["rad"]), ct["col"])
+				var pt := c + off
+				draw_circle(pt, float(ct["rad"]), ct["col"])
+				var lbl := str(ct.get("lbl", ""))
+				if not lbl.is_empty():
+					draw_arc(pt, float(ct["rad"]) + 1.8, 0.0, TAU, 16, Color(1.0, 0.92, 0.78, 0.88), 1.1, true)
+					if font != null:
+						var lx := clampf(pt.x + 5.0 if pt.x <= c.x + 12.0 else pt.x - 46.0, 6.0, size.x - 46.0)
+						var ly := clampf(pt.y + 3.0, 11.0, size.y - 6.0)
+						draw_string(font, Vector2(lx, ly), lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color(1.0, 0.88, 0.62, 0.96))
 
 		# Center submarine marker
 		draw_circle(c, 3.5, Color(0.96, 1.0, 0.98))

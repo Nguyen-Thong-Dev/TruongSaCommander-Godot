@@ -21,6 +21,7 @@ const MAP_POIS: Array[Dictionary] = [
 	{"id": "plaza", "icon": "🇻🇳", "name": "Quảng Trường & Cột Mốc", "pos": Vector3(0.0, 2.65, -126.0), "yaw": 0.0, "col": Color(1.0, 0.32, 0.28), "tp": true},
 	{"id": "jeep", "icon": "🚙", "name": "Xe Chỉ Huy UAZ-469", "pos": Vector3(104.0, 2.70, -135.0), "yaw": -1.55, "col": Color(0.76, 0.96, 0.42), "tp": true},
 	{"id": "pier", "icon": "⚓", "name": "Quân Cảng & SSN-189", "pos": Vector3(58.0, 3.05, 1.5), "yaw": 0.0, "col": Color(0.32, 0.92, 1.0), "tp": true},
+	{"id": "csb8002", "icon": "🚢", "name": "Tàu CSB 8002", "pos": Vector3(224.0, 2.85, 58.0), "yaw": -PI * 0.5, "col": Color(1.0, 0.56, 0.24), "tp": true},
 	{"id": "cq", "icon": "🚤", "name": "Xuồng Tuần Tra CQ-01", "pos": Vector3(106.0, 3.05, -8.0), "yaw": 0.0, "col": Color(0.38, 0.98, 0.66), "tp": true},
 	{"id": "heli", "icon": "🚁", "name": "Sân Đỗ Trực Thăng EC-225", "pos": Vector3(121.0, 2.75, -260.0), "yaw": -0.82, "col": Color(0.98, 0.72, 0.28), "tp": true},
 	{"id": "uav", "icon": "🛰️", "name": "Tiểu Đoàn UAV", "pos": Vector3(-84.0, 2.65, -261.8), "yaw": 0.0, "col": Color(0.28, 0.96, 0.64), "tp": true},
@@ -207,19 +208,26 @@ class ArchipelagoMapCanvas extends Control:
 
 		# 4. Live Fleet & Whale Moving Markers
 		var snap := IslandCommandManager.get_fleet_snapshot()
+		var csb_pos_v: Variant = snap.get("csb8002_pos", Vector2(236.5, 58.0))
+		var csb_pos: Vector2 = csb_pos_v as Vector2 if csb_pos_v is Vector2 else Vector2(236.5, 58.0)
 		var live_units := [
 			["SSN-189", GameState.sub_pos, Color(0.32, 0.94, 1.0)],
+			["🚢 Tàu CSB 8002", csb_pos, Color(1.0, 0.58, 0.24)],
 			["HQ-377", snap.get("hq377_pos", Vector2(166.5, 52.0)), Color(0.45, 1.0, 0.65)],
 			["HQ-378", snap.get("hq378_pos", Vector2(201.5, 52.0)), Color(0.45, 1.0, 0.65)],
 			["HQ-375 (Ụ nổi)", snap.get("hq375_pos", Vector2(303.0, 58.0)), Color(1.0, 0.88, 0.42)],
 			["HQ-561", snap.get("hq561_pos", Vector2(-66, 760)), Color(1.0, 0.68, 0.34)],
 			["Cá Voi", Vector2(GameState.whale_world_pos.x, GameState.whale_world_pos.z), Color(0.54, 0.84, 1.0)],
 		]
+		if bool(snap.get("csb_heli_airborne", false)):
+			var hp_v: Variant = snap.get("csb_heli_pos", Vector3(csb_pos.x, 4.65, csb_pos.y))
+			var hp2 := Vector2((hp_v as Vector3).x, (hp_v as Vector3).z) if hp_v is Vector3 else (hp_v as Vector2 if hp_v is Vector2 else csb_pos)
+			live_units.append(["🚁 SAR 8002", hp2, Color(1.0, 0.90, 0.34)])
 		for u in live_units:
 			var up: Vector2 = u[1]
 			var sp := _world_to_screen(up.x, up.y)
 			if Rect2(Vector2(-20, -20), size + Vector2(40, 40)).has_point(sp):
-				draw_circle(sp, 5.0, u[2])
+				draw_circle(sp, 5.2, u[2])
 				if font != null:
 					draw_string(font, sp + Vector2(7.0, 4.0), str(u[0]), HORIZONTAL_ALIGNMENT_LEFT, -1, 11, u[2])
 
@@ -233,7 +241,8 @@ class ArchipelagoMapCanvas extends Control:
 			draw_circle(sp, 7.5 if is_sel else 5.0, poi["col"])
 			if is_sel:
 				draw_arc(sp, 12.0, 0.0, TAU, 24, Color(1.0, 0.95, 0.45), 2.2, true)
-			if font != null and (zoom_px_per_m > 0.22 or not bool(poi["tp"]) or str(poi["id"]) in ["dk1", "stt", "sinhton", "namyet", "plaza"]):
+			var skip_dup_csb_lbl := (str(poi["id"]) == "csb8002" and csb_pos.distance_to(Vector2(wp.x, wp.z)) < 45.0)
+			if font != null and not skip_dup_csb_lbl and (zoom_px_per_m > 0.22 or not bool(poi["tp"]) or str(poi["id"]) in ["dk1", "stt", "sinhton", "namyet", "plaza"]):
 				draw_string(font, sp + Vector2(8.0, 4.0), "%s %s" % [poi["icon"], poi["name"]], HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(0.95, 0.98, 1.0, 0.94))
 
 		# 6. Player Position Marker
@@ -258,6 +267,8 @@ var _selected_poi: Dictionary = {}
 # Tab 2 Command refs
 var _lbl_garrison_status: Label = null
 var _lbl_fleet_status: Label = null
+var _lbl_csb8002_status: Label = null
+var _btn_csb_heli_toggle: Button = null
 
 # Tab 3 Civic refs
 var _civic_list_vb: VBoxContainer = null
@@ -619,9 +630,8 @@ func _build_tab_command(parent: Control) -> Control:
 		["Cứu hộ ngoài khơi", "ssn189", "rescue"],
 		["Về neo (68, 18)", "ssn189", "recall"],
 	])
+	_build_csb8002_fleet_card(right_vb)
 	_add_fleet_card(right_vb, "⚡ Biên Đội Tàu Tên Lửa Molniya 1241.8 (375 · 377 · 378)", [
-		["Tuần tra Trường Sa", "csb8002", "patrol"],
-		["Hộ tống ngư dân", "csb8002", "escort_fishermen"],
 		["Báo cáo trực chiến", "hq377", "status"],
 	])
 	_add_fleet_card(right_vb, "📦 Tàu Tiếp Tế & Khách HQ-561", [
@@ -633,6 +643,49 @@ func _build_tab_command(parent: Control) -> Control:
 	])
 
 	return hb
+
+
+func _build_csb8002_fleet_card(parent: VBoxContainer) -> void:
+	var card := PanelContainer.new()
+	card.add_theme_stylebox_override("panel", _style_card)
+	parent.add_child(card)
+	var vb := VBoxContainer.new()
+	vb.add_theme_constant_override("separation", 6)
+	card.add_child(vb)
+
+	var lbl := Label.new()
+	lbl.text = "🚢 Tàu CSB 8002 · DN-2000"
+	lbl.add_theme_font_size_override("font_size", 13)
+	lbl.add_theme_color_override("font_color", Color(1.0, 0.78, 0.42))
+	vb.add_child(lbl)
+
+	_lbl_csb8002_status = Label.new()
+	_lbl_csb8002_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_lbl_csb8002_status.add_theme_font_size_override("font_size", 11)
+	_lbl_csb8002_status.add_theme_color_override("font_color", Color(0.76, 0.94, 1.0))
+	_lbl_csb8002_status.text = "Trạng thái: Neo Cầu Cảng 3 · HDG 180° · 0.0 kt | 🚁 SAR: Đậu Sàn Đáp"
+	vb.add_child(_lbl_csb8002_status)
+
+	var flow := HFlowContainer.new()
+	flow.add_theme_constant_override("h_separation", 6)
+	flow.add_theme_constant_override("v_separation", 6)
+	vb.add_child(flow)
+
+	for a in [
+		["Tuần Tra Trường Sa", "csb8002", "patrol", _style_btn],
+		["Ra DK1/15", "csb8002", "dk1", _style_btn],
+		["Cứu Hộ Ngoài Khơi", "csb8002", "rescue", _style_btn_gold],
+		["Về Cầu Cảng 3", "csb8002", "return", _style_btn],
+	]:
+		var uid: String = str(a[1])
+		var mid: String = str(a[2])
+		var b := _make_btn(str(a[0]), Vector2(124, 44), a[3])
+		b.pressed.connect(func() -> void: IslandCommandManager.issue_fleet_order(uid, mid))
+		flow.add_child(b)
+
+	_btn_csb_heli_toggle = _make_btn("🚁 Trực Thăng SAR Tuần Tra/Về Tàu", Vector2(214, 44), _style_btn)
+	_btn_csb_heli_toggle.pressed.connect(func() -> void: IslandCommandManager.issue_fleet_order("csb8002", "csb_heli_toggle"))
+	flow.add_child(_btn_csb_heli_toggle)
 
 
 func _add_fleet_card(parent: VBoxContainer, title: String, actions: Array) -> void:
@@ -667,13 +720,27 @@ func _refresh_command_tab() -> void:
 		var t_left := int(ceil(IslandCommandManager.active_garrison_timer))
 		var t_tag := (" (còn %ds)" % t_left) if t_left > 0 else ""
 		_lbl_garrison_status.text = "Trạng thái bộ đội: %s%s" % [IslandCommandManager.get_garrison_order_label(), t_tag]
+	var s := IslandCommandManager.get_fleet_snapshot()
 	if _lbl_fleet_status != null:
-		var s := IslandCommandManager.get_fleet_snapshot()
-		_lbl_fleet_status.text = "SSN-189: %s  |  Molniya 377/378: Trực Bến 2-3 · 375: Ụ Nổi\nCASA-212: %s  |  EC-225: %s" % [
+		_lbl_fleet_status.text = "SSN-189: %s  |  CSB 8002: %s\nCASA-212: %s  |  EC-225: %s" % [
 			s.get("ssn189_status", ""),
+			s.get("csb8002_state", "Neo Cầu Cảng 3"),
 			s.get("casa212_phase", ""),
 			s.get("ec225_status", ""),
 		]
+	if _lbl_csb8002_status != null:
+		_lbl_csb8002_status.text = "Trạng thái: %s · HDG %03d° · %.1f kt | 🚁 SAR: %s" % [
+			str(s.get("csb8002_state", "Neo Cầu Cảng 3")),
+			int(s.get("csb8002_heading", 180)),
+			float(s.get("csb8002_knots", 0.0)),
+			str(s.get("csb_heli_status", "Đậu Sàn Đáp")),
+		]
+	if _btn_csb_heli_toggle != null:
+		var heli_busy := bool(s.get("csb_heli_airborne", false)) or str(s.get("csb_heli_state", "parked")) == "spool_up"
+		_btn_csb_heli_toggle.text = "🛬 Thu Hồi Trực Thăng SAR Về Tàu" if heli_busy else "🚁 Trực Thăng SAR Tuần Tra/Về Tàu"
+		var hst := _style_btn_active if heli_busy else _style_btn
+		_btn_csb_heli_toggle.add_theme_stylebox_override("normal", hst)
+		_btn_csb_heli_toggle.add_theme_stylebox_override("hover", hst)
 
 
 # ==============================================================================
@@ -750,8 +817,8 @@ func _refresh_civic_tab() -> void:
 			s_row.add_child(b_roofs)
 
 			var b_resc := _make_btn(
-				("✅ Đã cử tàu trực cứu hộ" if IslandLifeEvents.storm_prep_rescue else "⚓ 3. Cử Tàu Ngầm SSN-189 trực cứu hộ"),
-				Vector2(250, 44),
+				("✅ CSB 8002 & SAR đã trực cứu hộ" if IslandLifeEvents.storm_prep_rescue else "🚢 3. Cử Tàu CSB 8002 & SAR trực cứu hộ"),
+				Vector2(260, 44),
 				_style_btn_active if IslandLifeEvents.storm_prep_rescue else _style_btn_gold
 			)
 			b_resc.pressed.connect(func() -> void: IslandLifeEvents.issue_storm_prep_action("rescue_standby"))
@@ -859,7 +926,7 @@ func _refresh_civic_tab() -> void:
 						close_tablet()
 					)
 					srow.add_child(b_self)
-					var b_fleet := _make_btn("⚓ Cử SSN-189 Cứu", Vector2(132, 44), _style_btn_active)
+					var b_fleet := _make_btn("🚢 Cử CSB 8002 + SAR", Vector2(148, 44), _style_btn_active)
 					b_fleet.pressed.connect(func() -> void: IslandLifeEvents.resolve_offshore_boat_rescue(true))
 					srow.add_child(b_fleet)
 				else:

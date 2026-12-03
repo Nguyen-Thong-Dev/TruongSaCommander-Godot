@@ -1,0 +1,2419 @@
+extends Node3D
+class_name CSB8002Vessel
+
+## Tàu Cảnh Sát Biển Đa Năng CSB 8002 · DN-2000 (Damen OPV 9014, 80.0m x 12.5m, Metal iOS 60 FPS)
+## - Dynamically loads res://scenes/vehicles/csb8002_model_builder.gd (safe null check + clean fallback)
+## - Strict Moored Stability Lock at Finger Pier 3 East (236.5, 0.0, 58.0, yaw = PI, bow South +Z)
+## - Smooth 4-Point Multi-Point Ocean Buoyancy (half_len=34.0, half_beam=5.6, max 14.5 m/s ~ 28.2 kt)
+## - 3 Modes: Exterior Chase Cam, Panoramic 270° Bridge Helm Cam, & Zero-Drift Seamless Onboard Walk Mode
+##   (works smoothly inside Bridge, Bridge Wings, Stairs, CIC, Lounge/Medbay & Aft Helideck even at 18+ knots!)
+## - XO Autopilot ("patrol", "dk1", "rescue", "return") operable onboard OR remotely from Tablet/CommandManager
+## - Twin 23mm Naval Autocannons (aimed to camera ray, zero-alloc TracerPool + 0.06s muzzle flash + SplashPool)
+## - Twin High-Pressure Fire Water Cannons (65-75m parabolic ImmediateMesh ribbons + ocean impact mist GPUParticles3D)
+## - Shipborne CSBSarHeli (Patrol R=260m, Offshore Hoist Rescue, Live Moving Helideck Recall & Landing)
+## - Live Animation of 5 Coast Guard Crew NPCs (helmsman, lookout, cic_officer, medic, flight_deck marshaller)
+
+signal vessel_announcement(msg: String)
+signal disembark_requested()
+
+const BUILDER_SCRIPT_PATH: String = "res://scenes/vehicles/csb8002_model_builder.gd"
+const BERTH_POS := Vector3(236.5, 0.0, 58.0)
+const BERTH_YAW: float = PI  # Local -Z (bow) points South (+Z) straight out to open sea
+const PIER_INTERACT_POS := Vector3(224.2, 2.85, 58.0)
+const PIER_EXIT_POS := Vector3(224.2, 2.88, 58.0)
+const DK1_CENTER := Vector2(1555.0, 1315.0)
+const RESCUE_BOAT_XZ := Vector2(-480.0, 140.0)
+
+const MAX_FORWARD_MPS: float = 14.5  # ~28.2 knots flank speed
+const MAX_REVERSE_MPS: float = 4.8   # ~9.3 knots astern
+const MPS_TO_KNOTS: float = 1.94384
+const SAMPLE_RATE: int = 22050
+
+const AUTOPILOT_PATROL_WPS: Array[Vector2] = [
+	Vector2(236.5, 175.0),
+	Vector2(415.0, 265.0),
+	Vector2(475.0, 25.0),
+	Vector2(380.0, -365.0),
+	Vector2(45.0, -495.0),
+	Vector2(-375.0, -355.0),
+	Vector2(-435.0, 55.0),
+	Vector2(-120.0, 255.0),
+]
+
+const AUTOPILOT_DK1_WPS: Array[Vector2] = [
+	Vector2(236.5, 175.0),
+	Vector2(560.0, 390.0),
+	Vector2(1060.0, 820.0),
+	Vector2(1415.0, 1215.0),
+	Vector2(1695.0, 1215.0),
+	Vector2(1695.0, 1455.0),
+	Vector2(1415.0, 1455.0),
+]
+
+const AUTOPILOT_RESCUE_WPS: Array[Vector2] = [
+	Vector2(236.5, 175.0),
+	Vector2(65.0, 240.0),
+	Vector2(-245.0, 220.0),
+	Vector2(-425.0, 155.0),
+]
+
+# Dynamic Builder Node & Geometry References
+var _model_root: Node3D = null
+var _berth_mooring_root: Node3D = null
+var _turret_left_yaw: Node3D = null
+var _turret_left_pitch: Node3D = null
+var _turret_left_muzzle: Node3D = null
+var _turret_right_yaw: Node3D = null
+var _turret_right_pitch: Node3D = null
+var _turret_right_muzzle: Node3D = null
+var _wc_left_yaw: Node3D = null
+var _wc_left_pitch: Node3D = null
+var _wc_left_nozzle: Node3D = null
+var _wc_right_yaw: Node3D = null
+var _wc_right_pitch: Node3D = null
+var _wc_right_nozzle: Node3D = null
+var _radars: Array[Node3D] = []
+var _propellers: Array[Node3D] = []
+var _rudders: Array[Node3D] = []
+var _interior_lights: Array[OmniLight3D] = []
+var _helideck_pad_local: Vector3 = Vector3(0.0, 4.65, 29.5)
+var _helm_wheel: Node3D = null
+var _crew_rigs: Array[Dictionary] = []
+var _walk_zones: Array[Dictionary] = []
+var _stairs: Array[Dictionary] = []
+var _interact_points: Dictionary = {}
+
+# External & Child References
+var _game_state: Node = null
+var _ocean_physics: Node = null
+var _audio_mgr: Node = null
+var _life_events: Node = null
+var _hud_ref: Node = null
+var _player_ref: Node3D = null
+var _sar_heli: CSBSarHeli = null
+
+# Vessel Dynamics & Moored State
+var _is_controlling: bool = false
+var _is_moored_at_berth: bool = true
+var _has_cleared_berth: bool = false
+var _buoyancy_blend: float = 0.0
+var _yaw: float = BERTH_YAW
+var _speed_mps: float = 0.0
+var _rudder: float = 0.0
+var _pitch_rad: float = 0.0
+var _roll_rad: float = 0.0
+var _heave_vel: float = 0.0
+var _pitch_vel: float = 0.0
+var _roll_vel: float = 0.0
+var _world_vel: Vector3 = Vector3.ZERO
+var _prev_world_pos: Vector3 = BERTH_POS
+var _throttle_override: float = 0.0
+var _use_throttle_override: bool = false
+var _anim_t: float = 0.0
+var _crew_anim_accum: float = 0.0
+
+# XO Autopilot State Machine
+var autopilot_mission: bool = false
+var _ap_mode: String = ""       # "", "patrol", "dk1", "rescue", "return"
+var _ap_phase: int = 0          # 0=idle, 1=horn_depart, 2=cruising, 3=station_hold, 4=berthing
+var _ap_wp_idx: int = 0
+var _ap_timer: float = 0.0
+var _ap_route: Array[Vector2] = []
+var _ap_mission_label: String = "Neo Cầu Cảng 3"
+var _rescue_arrival_announced: bool = false
+
+# Camera Modes & Seamless Onboard Walk State
+var _cam_mode: int = 0  # 0 = Exterior Chase, 1 = Panoramic Bridge Helm
+var _is_walking_onboard: bool = false
+var _chase_pivot: Node3D = null
+var _chase_cam: Camera3D = null
+var _bridge_pivot: Node3D = null
+var _bridge_cam: Camera3D = null
+var _walk_cam_pivot: Node3D = null
+var _walk_cam: Camera3D = null
+
+var _orbit_yaw: float = 0.0
+var _orbit_pitch: float = -0.20
+var _orbit_dist: float = 46.0
+var _bridge_yaw: float = 0.0
+var _bridge_pitch: float = -0.05
+
+var _onboard_local_pos: Vector3 = Vector3(0.0, 8.40, -5.0)
+var _onboard_local_yaw: float = 0.0
+var _onboard_local_pitch: float = -0.04
+var _onboard_step_accum: float = 0.0
+var _active_onboard_prompt: String = ""
+var _active_onboard_action: String = ""
+
+var _touch_move: Vector2 = Vector2.ZERO
+var _rmb_looking: bool = false
+var _touch_look_sens: float = 0.0046
+var _last_action_frame: int = -1
+var _last_action_id: String = ""
+
+# Twin 23mm Naval Autocannons (Zero-Allocation TracerPool, Muzzle Flashes & SplashPool)
+var _firing_burst_remaining: int = 0
+var _fire_cooldown: float = 0.0
+var _fire_alternate_side: int = 0
+var _flash_left_mesh: MeshInstance3D = null
+var _flash_right_mesh: MeshInstance3D = null
+var _flash_left_timer: float = 0.0
+var _flash_right_timer: float = 0.0
+var _tracer_pool: Array[Dictionary] = []
+var _tracer_next_idx: int = 0
+var _splash_pool: Array[Dictionary] = []
+var _splash_next_idx: int = 0
+var _rng := RandomNumberGenerator.new()
+
+# Twin High-Pressure Water Cannons (ImmediateMesh Ribbons + Dynamic Impact Mist GPUParticles3D)
+var _water_cannons_active: bool = false
+var _wc_mesh_l: ImmediateMesh = null
+var _wc_mesh_r: ImmediateMesh = null
+var _wc_mi_l: MeshInstance3D = null
+var _wc_mi_r: MeshInstance3D = null
+var _wc_mat: StandardMaterial3D = null
+var _wc_mist_l: GPUParticles3D = null
+var _wc_mist_r: GPUParticles3D = null
+
+# Bow Spray & Wake
+var _wake_root: Node3D = null
+var _wake_mat: StandardMaterial3D = null
+var _bow_spray_l: GPUParticles3D = null
+var _bow_spray_r: GPUParticles3D = null
+
+# Weapon & Water Jet Audio (Zero Leaks on _exit_tree!)
+var _cannon_sfx_player: AudioStreamPlayer = null
+var _water_jet_player: AudioStreamPlayer = null
+var _wav_cannon_shot: AudioStreamWAV = null
+var _wav_water_jet: AudioStreamWAV = null
+var _is_headless: bool = false
+
+
+func _ready() -> void:
+	_rng.seed = 80022026
+	_is_headless = (DisplayServer.get_name() == "headless")
+	_game_state = get_node_or_null("/root/GameState")
+	_ocean_physics = get_node_or_null("/root/OceanPhysics")
+	_audio_mgr = get_node_or_null("/root/AudioManager")
+	_life_events = get_node_or_null("/root/IslandLifeEvents")
+	rotation_order = EULER_ORDER_YXZ
+	add_to_group("interactable_vehicles")
+
+	global_position = BERTH_POS
+	_prev_world_pos = BERTH_POS
+	_yaw = BERTH_YAW
+	rotation = Vector3(0.0, BERTH_YAW, 0.0)
+	_is_moored_at_berth = true
+	_buoyancy_blend = 0.0
+
+	_build_vessel_visuals_and_mooring()
+	_build_sar_helicopter()
+	_build_cameras()
+	_build_weapon_and_water_systems()
+	_build_bow_wake_and_spray()
+	_build_weapon_audio()
+
+	_set_interior_lights_visible(false)
+	_set_moored_at_berth(true)
+	_sync_transform_and_wake(0.016)
+
+
+func _exit_tree() -> void:
+	if _rmb_looking:
+		_rmb_looking = false
+		if _game_state != null and _game_state.has_method("release_mouse_capture"):
+			_game_state.call("release_mouse_capture")
+	for gp in [_bow_spray_l, _bow_spray_r, _wc_mist_l, _wc_mist_r]:
+		if gp != null and is_instance_valid(gp):
+			gp.emitting = false
+	if _wc_mesh_l != null:
+		_wc_mesh_l.clear_surfaces()
+	if _wc_mesh_r != null:
+		_wc_mesh_r.clear_surfaces()
+	for p in [_cannon_sfx_player, _water_jet_player]:
+		if p != null and is_instance_valid(p):
+			p.stop()
+			p.stream = null
+	_wav_cannon_shot = null
+	_wav_water_jet = null
+
+
+# ==============================================================================
+# VESSEL ASSEMBLY (DYNAMIC WORKER 1 LOADER + CLEAN FALLBACK)
+# ==============================================================================
+func _build_vessel_visuals_and_mooring() -> void:
+	_init_default_walk_layout()
+
+	var builder_script: Resource = null
+	if ResourceLoader.exists(BUILDER_SCRIPT_PATH):
+		builder_script = load(BUILDER_SCRIPT_PATH)
+
+	if builder_script != null and builder_script.has_method("build_vessel"):
+		var built_v: Variant = builder_script.call("build_vessel", self)
+		if built_v is Dictionary:
+			_bind_builder_refs(built_v as Dictionary)
+	else:
+		_build_fallback_vessel()
+
+	if builder_script != null and builder_script.has_method("build_berth_mooring_and_gangway"):
+		var pier_y: float = float(_ocean_physics.get("ISLAND_PIER_Y")) if _ocean_physics != null else 2.85
+		var rig_v: Variant = builder_script.call(
+			"build_berth_mooring_and_gangway",
+			self,
+			BERTH_POS,
+			226.0,
+			pier_y
+		)
+		if rig_v is Node3D:
+			_berth_mooring_root = rig_v as Node3D
+			var orig_pos := _berth_mooring_root.position
+			var orig_rot := _berth_mooring_root.rotation
+			_berth_mooring_root.top_level = true
+			_berth_mooring_root.global_position = orig_pos
+			_berth_mooring_root.global_rotation = orig_rot
+	else:
+		_build_fallback_mooring_rig()
+
+	var spawn_v: Variant = _interact_points.get("walk_spawn", Vector3(0.0, 8.40, -5.0))
+	if spawn_v is Vector3:
+		_onboard_local_pos = spawn_v as Vector3
+
+
+func _init_default_walk_layout() -> void:
+	_helideck_pad_local = Vector3(0.0, 4.65, 29.5)
+	_interact_points = {
+		"helm": Vector3(0.0, 8.40, -6.5),
+		"heli_ops": Vector3(-2.2, 5.20, 3.5),
+		"gangway_deck": Vector3(-5.0, 4.65, 0.0),
+		"bridge_cam": Vector3(0.0, 10.05, -6.2),
+		"walk_spawn": Vector3(0.0, 8.40, -5.0),
+	}
+	_walk_zones = [
+		{"id": "bridge", "min_x": -4.2, "max_x": 4.2, "min_z": -8.6, "max_z": -1.7, "floor_y": 8.40},
+		{"id": "bridge_wing_l", "min_x": -6.3, "max_x": -3.8, "min_z": -7.4, "max_z": -3.5, "floor_y": 8.40},
+		{"id": "bridge_wing_r", "min_x": 3.8, "max_x": 6.3, "min_z": -7.4, "max_z": -3.5, "floor_y": 8.40},
+		{"id": "cic", "min_x": -4.0, "max_x": 4.0, "min_z": -4.8, "max_z": 6.2, "floor_y": 5.20},
+		{"id": "lounge_medbay", "min_x": -4.0, "max_x": 4.0, "min_z": 5.8, "max_z": 16.3, "floor_y": 5.20},
+		{"id": "helideck", "min_x": -5.6, "max_x": 5.6, "min_z": 19.2, "max_z": 37.5, "floor_y": 4.60},
+		{"id": "port_gangway_deck", "min_x": -5.9, "max_x": -3.6, "min_z": -2.2, "max_z": 8.2, "floor_y": 4.65},
+	]
+	_stairs = [
+		{"id": "bridge_to_cic", "min_x": 1.6, "max_x": 3.8, "z_a": -2.1, "y_a": 8.40, "z_b": 1.4, "y_b": 5.20},
+		{"id": "lounge_to_helideck", "min_x": -1.8, "max_x": 1.8, "z_a": 15.8, "y_a": 5.20, "z_b": 19.7, "y_b": 4.60},
+		{"id": "cic_to_gangway", "min_x": -5.6, "max_x": -3.6, "z_a": 2.0, "y_a": 5.20, "z_b": 0.0, "y_b": 4.65},
+	]
+
+
+func _bind_builder_refs(refs: Dictionary) -> void:
+	_model_root = refs.get("model_root") as Node3D
+	_turret_left_yaw = refs.get("turret_left_yaw") as Node3D
+	_turret_left_pitch = refs.get("turret_left_pitch") as Node3D
+	_turret_left_muzzle = refs.get("turret_left_muzzle") as Node3D
+	_turret_right_yaw = refs.get("turret_right_yaw") as Node3D
+	_turret_right_pitch = refs.get("turret_right_pitch") as Node3D
+	_turret_right_muzzle = refs.get("turret_right_muzzle") as Node3D
+
+	_wc_left_yaw = refs.get("water_cannon_left_yaw") as Node3D
+	_wc_left_pitch = refs.get("water_cannon_left_pitch") as Node3D
+	_wc_left_nozzle = refs.get("water_cannon_left_nozzle") as Node3D
+	_wc_right_yaw = refs.get("water_cannon_right_yaw") as Node3D
+	_wc_right_pitch = refs.get("water_cannon_right_pitch") as Node3D
+	_wc_right_nozzle = refs.get("water_cannon_right_nozzle") as Node3D
+
+	_helm_wheel = refs.get("helm_wheel") as Node3D
+	var pad_v: Variant = refs.get("helideck_pad_local")
+	if pad_v is Vector3:
+		_helideck_pad_local = pad_v as Vector3
+
+	_radars.clear()
+	var rad_v: Variant = refs.get("radars")
+	if rad_v is Array:
+		for r in (rad_v as Array):
+			if r is Node3D:
+				_radars.append(r as Node3D)
+
+	_propellers.clear()
+	var prop_v: Variant = refs.get("propellers")
+	if prop_v is Array:
+		for p in (prop_v as Array):
+			if p is Node3D:
+				_propellers.append(p as Node3D)
+
+	_rudders.clear()
+	var rud_v: Variant = refs.get("rudders")
+	if rud_v is Array:
+		for r in (rud_v as Array):
+			if r is Node3D:
+				_rudders.append(r as Node3D)
+
+	_interior_lights.clear()
+	var lgt_v: Variant = refs.get("interior_lights")
+	if lgt_v is Array:
+		for l in (lgt_v as Array):
+			if l is OmniLight3D:
+				var ol := l as OmniLight3D
+				ol.visible = false
+				_interior_lights.append(ol)
+
+	_crew_rigs.clear()
+	var cr_v: Variant = refs.get("crew_rigs")
+	if cr_v is Array:
+		for entry in (cr_v as Array):
+			if entry is Dictionary:
+				_crew_rigs.append(entry as Dictionary)
+
+	var wz_v: Variant = refs.get("walk_zones")
+	if wz_v is Array and not (wz_v as Array).is_empty():
+		_walk_zones.clear()
+		for z in (wz_v as Array):
+			if z is Dictionary:
+				_walk_zones.append(z as Dictionary)
+
+	var st_v: Variant = refs.get("stairs")
+	if st_v is Array:
+		_stairs.clear()
+		for s in (st_v as Array):
+			if s is Dictionary:
+				_stairs.append(s as Dictionary)
+
+	var ip_v: Variant = refs.get("interact_points")
+	if ip_v is Dictionary and not (ip_v as Dictionary).is_empty():
+		for k in (ip_v as Dictionary).keys():
+			_interact_points[k] = (ip_v as Dictionary)[k]
+
+
+func _build_fallback_vessel() -> void:
+	## Clean standalone Coast Guard fallback geometry used ONLY if csb8002_model_builder.gd is absent!
+	_model_root = Node3D.new()
+	_model_root.name = "CSB8002FallbackModel"
+	add_child(_model_root)
+
+	var m_white := WorldBuilderUtils.get_mat("white_paint")
+	var m_navy := WorldBuilderUtils.get_mat("navy_steel")
+	var m_orange := WorldBuilderUtils.get_mat("container_orange")
+	var m_dark := WorldBuilderUtils.get_mat("concrete_dark")
+	var m_red := WorldBuilderUtils.get_mat("red_crimson")
+
+	# Hull + Deck + Superstructure + Bridge + Aft Helideck (cast_shadow = OFF, 0 dynamic lights)
+	WorldBuilderUtils.add_box(_model_root, Vector3(0.0, 0.8, 0.0), Vector3(12.2, 6.2, 78.0), m_white, false, false)
+	WorldBuilderUtils.add_box(_model_root, Vector3(0.0, -2.0, 0.0), Vector3(11.6, 2.4, 76.0), m_red, false, false)
+	WorldBuilderUtils.add_box(_model_root, Vector3(0.0, 6.6, 3.0), Vector3(9.4, 3.6, 24.0), m_white, false, false)
+	WorldBuilderUtils.add_box(_model_root, Vector3(0.0, 9.8, -5.5), Vector3(9.2, 2.8, 7.2), m_white, false, false)
+	WorldBuilderUtils.add_box(_model_root, Vector3(0.0, 4.5, 29.5), Vector3(11.8, 0.25, 18.0), m_dark, false, false)
+
+	# Twin 23mm Turret Pivots
+	for side_idx in [0, 1]:
+		var sx := -3.1 if side_idx == 0 else 3.1
+		var yaw_n := Node3D.new()
+		yaw_n.name = "TurretLeftYaw" if side_idx == 0 else "TurretRightYaw"
+		yaw_n.position = Vector3(sx, 6.2, -15.5)
+		_model_root.add_child(yaw_n)
+		WorldBuilderUtils.add_cylinder(yaw_n, Vector3(0.0, 0.35, 0.0), 0.62, 0.72, 0.70, m_navy, false, false, 10)
+		var pitch_n := Node3D.new()
+		pitch_n.name = "Pitch"
+		pitch_n.position = Vector3(0.0, 0.72, 0.0)
+		yaw_n.add_child(pitch_n)
+		WorldBuilderUtils.add_box(pitch_n, Vector3(0.0, 0.0, -1.1), Vector3(0.24, 0.16, 2.2), m_navy, false, false)
+		var muz := Node3D.new()
+		muz.name = "Muzzle"
+		muz.position = Vector3(0.0, 0.0, -2.25)
+		pitch_n.add_child(muz)
+		if side_idx == 0:
+			_turret_left_yaw = yaw_n; _turret_left_pitch = pitch_n; _turret_left_muzzle = muz
+		else:
+			_turret_right_yaw = yaw_n; _turret_right_pitch = pitch_n; _turret_right_muzzle = muz
+
+	# Twin Bridge-Roof Fire Water Cannons
+	for side_idx in [0, 1]:
+		var sx := -2.8 if side_idx == 0 else 2.8
+		var yaw_n := Node3D.new()
+		yaw_n.name = "WaterCannonLeftYaw" if side_idx == 0 else "WaterCannonRightYaw"
+		yaw_n.position = Vector3(sx, 11.4, -7.6)
+		_model_root.add_child(yaw_n)
+		WorldBuilderUtils.add_cylinder(yaw_n, Vector3(0.0, 0.3, 0.0), 0.18, 0.24, 0.6, m_orange, false, false, 8)
+		var pitch_n := Node3D.new()
+		pitch_n.name = "Pitch"
+		pitch_n.position = Vector3(0.0, 0.58, 0.0)
+		yaw_n.add_child(pitch_n)
+		WorldBuilderUtils.add_box(pitch_n, Vector3(0.0, 0.0, -0.55), Vector3(0.16, 0.16, 1.15), m_orange, false, false)
+		var noz := Node3D.new()
+		noz.name = "Nozzle"
+		noz.position = Vector3(0.0, 0.0, -1.18)
+		pitch_n.add_child(noz)
+		if side_idx == 0:
+			_wc_left_yaw = yaw_n; _wc_left_pitch = pitch_n; _wc_left_nozzle = noz
+		else:
+			_wc_right_yaw = yaw_n; _wc_right_pitch = pitch_n; _wc_right_nozzle = noz
+
+	# Mast Radar
+	var radar := Node3D.new()
+	radar.name = "MainRadar"
+	radar.position = Vector3(0.0, 16.5, -5.2)
+	_model_root.add_child(radar)
+	WorldBuilderUtils.add_box(radar, Vector3.ZERO, Vector3(2.8, 0.2, 0.3), m_white, false, false)
+	_radars.append(radar)
+
+
+func _build_fallback_mooring_rig() -> void:
+	_berth_mooring_root = Node3D.new()
+	_berth_mooring_root.name = "CSB8002MooringRig"
+	add_child(_berth_mooring_root)
+	_berth_mooring_root.top_level = true
+	_berth_mooring_root.global_position = Vector3.ZERO
+	_berth_mooring_root.global_rotation = Vector3.ZERO
+	var m_white := WorldBuilderUtils.get_mat("white_paint")
+	var m_conc := WorldBuilderUtils.get_mat("concrete_dark")
+	WorldBuilderUtils.add_box(_berth_mooring_root, Vector3(228.2, 3.72, 58.0), Vector3(4.8, 0.18, 2.0), m_conc, true, false)
+	WorldBuilderUtils.add_box(_berth_mooring_root, Vector3(228.2, 4.25, 57.05), Vector3(4.8, 0.10, 0.10), m_white, false, false)
+	WorldBuilderUtils.add_box(_berth_mooring_root, Vector3(228.2, 4.25, 58.95), Vector3(4.8, 0.10, 0.10), m_white, false, false)
+
+
+func _build_sar_helicopter() -> void:
+	_sar_heli = CSBSarHeli.new()
+	_sar_heli.name = "CSBSarHeli"
+	add_child(_sar_heli)
+	_sar_heli.setup(self, _helideck_pad_local)
+	_sar_heli.heli_announcement.connect(func(msg: String) -> void:
+		vessel_announcement.emit(msg)
+	)
+	_sar_heli.rescue_completed.connect(func(_msg: String) -> void:
+		if _game_state != null:
+			if _game_state.has_method("add_prestige"):
+				_game_state.call("add_prestige", 3.0)
+			if _game_state.has_method("add_morale"):
+				_game_state.call("add_morale", 4.0)
+	)
+
+
+func _build_cameras() -> void:
+	# 1. Exterior Chase Camera Pivot (horizon-level world orientation updated in _update_cameras)
+	_chase_pivot = Node3D.new()
+	_chase_pivot.name = "CSBChasePivot"
+	_chase_pivot.top_level = true
+	add_child(_chase_pivot)
+
+	_chase_cam = Camera3D.new()
+	_chase_cam.name = "CSBChaseCamera"
+	_chase_cam.fov = 64.0
+	_chase_cam.near = 0.25
+	_chase_cam.far = 9500.0
+	_chase_cam.current = false
+	_chase_pivot.add_child(_chase_cam)
+
+	# 2. Panoramic 270° Bridge Helm Camera (child of self so it moves seamlessly with ship)
+	_bridge_pivot = Node3D.new()
+	_bridge_pivot.name = "CSBBridgeCamPivot"
+	var bpos: Vector3 = _interact_points.get("bridge_cam", Vector3(0.0, 10.05, -6.2))
+	_bridge_pivot.position = bpos
+	add_child(_bridge_pivot)
+
+	_bridge_cam = Camera3D.new()
+	_bridge_cam.name = "CSBBridgeCamera"
+	_bridge_cam.fov = 72.0
+	_bridge_cam.near = 0.10
+	_bridge_cam.far = 9500.0
+	_bridge_cam.current = false
+	_bridge_pivot.add_child(_bridge_cam)
+
+	# 3. Seamless Onboard Walk Camera (child of self in exact local ship space -> ZERO drift!)
+	_walk_cam_pivot = Node3D.new()
+	_walk_cam_pivot.name = "CSBOnboardWalkPivot"
+	_walk_cam_pivot.position = _onboard_local_pos + Vector3(0.0, 1.62, 0.0)
+	add_child(_walk_cam_pivot)
+
+	_walk_cam = Camera3D.new()
+	_walk_cam.name = "CSBOnboardWalkCamera"
+	_walk_cam.fov = 72.0
+	_walk_cam.near = 0.08
+	_walk_cam.far = 9500.0
+	_walk_cam.current = false
+	_walk_cam_pivot.add_child(_walk_cam)
+
+
+func _build_weapon_and_water_systems() -> void:
+	# 1. Twin 23mm Muzzle Flash Cones (0.09s unshaded additive cone, render_priority=3 above ocean, 0 dynamic lights!)
+	var flash_mat := StandardMaterial3D.new()
+	flash_mat.albedo_color = Color(1.0, 0.86, 0.36, 0.96)
+	flash_mat.emission_enabled = true
+	flash_mat.emission = Color(1.0, 0.74, 0.20)
+	flash_mat.emission_energy_multiplier = 4.6
+	flash_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	flash_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	flash_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	flash_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	flash_mat.render_priority = 3
+
+	var flash_cone := CylinderMesh.new()
+	flash_cone.top_radius = 0.06
+	flash_cone.bottom_radius = 0.44
+	flash_cone.height = 1.65
+	flash_cone.radial_segments = 10
+	flash_cone.material = flash_mat
+
+	if _turret_left_muzzle != null:
+		_flash_left_mesh = MeshInstance3D.new()
+		_flash_left_mesh.name = "MuzzleFlashL"
+		_flash_left_mesh.mesh = flash_cone
+		_flash_left_mesh.position = Vector3(0.0, 0.0, -0.82)
+		_flash_left_mesh.rotation.x = -PI * 0.5
+		_flash_left_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		_flash_left_mesh.visible = false
+		_turret_left_muzzle.add_child(_flash_left_mesh)
+
+	if _turret_right_muzzle != null:
+		_flash_right_mesh = MeshInstance3D.new()
+		_flash_right_mesh.name = "MuzzleFlashR"
+		_flash_right_mesh.mesh = flash_cone
+		_flash_right_mesh.position = Vector3(0.0, 0.0, -0.82)
+		_flash_right_mesh.rotation.x = -PI * 0.5
+		_flash_right_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		_flash_right_mesh.visible = false
+		_turret_right_muzzle.add_child(_flash_right_mesh)
+
+	# 2. Pre-allocated TracerPool (24 bold emissive golden 23mm tracer bolts, zero runtime alloc!)
+	var tracer_mat := StandardMaterial3D.new()
+	tracer_mat.albedo_color = Color(1.0, 0.90, 0.38)
+	tracer_mat.emission_enabled = true
+	tracer_mat.emission = Color(1.0, 0.84, 0.24)
+	tracer_mat.emission_energy_multiplier = 2.8
+	tracer_mat.roughness = 0.20
+	tracer_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	var tracer_mesh := BoxMesh.new()
+	tracer_mesh.size = Vector3(0.22, 0.22, 4.2)
+	tracer_mesh.material = tracer_mat
+
+	for i in range(24):
+		var mi := MeshInstance3D.new()
+		mi.name = "Tracer23mm_%d" % i
+		mi.mesh = tracer_mesh
+		mi.top_level = true
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		mi.visible = false
+		add_child(mi)
+		_tracer_pool.append({
+			"node": mi,
+			"active": false,
+			"age": 0.0,
+			"pos": Vector3.ZERO,
+			"vel": Vector3.ZERO,
+		})
+
+	# 3. Pre-allocated SplashPool (12 rising white ocean water plumes on tracer sea impact, render_priority=2 above ocean!)
+	var plume_cyl := CylinderMesh.new()
+	plume_cyl.top_radius = 0.32
+	plume_cyl.bottom_radius = 1.15
+	plume_cyl.height = 1.0
+	plume_cyl.radial_segments = 10
+	var ring_cyl := CylinderMesh.new()
+	ring_cyl.top_radius = 1.85
+	ring_cyl.bottom_radius = 2.35
+	ring_cyl.height = 0.30
+	ring_cyl.radial_segments = 12
+
+	for i in range(12):
+		var sroot := Node3D.new()
+		sroot.name = "OceanSplash_%d" % i
+		sroot.top_level = true
+		sroot.visible = false
+		add_child(sroot)
+
+		var smat := StandardMaterial3D.new()
+		smat.albedo_color = Color(0.96, 0.99, 1.0, 0.92)
+		smat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		smat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		smat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+		smat.cull_mode = BaseMaterial3D.CULL_DISABLED
+		smat.render_priority = 2
+
+		var col_mi := MeshInstance3D.new()
+		col_mi.mesh = plume_cyl
+		col_mi.material_override = smat
+		col_mi.position = Vector3(0.0, 0.5, 0.0)
+		col_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		sroot.add_child(col_mi)
+
+		var ring_mi := MeshInstance3D.new()
+		ring_mi.mesh = ring_cyl
+		ring_mi.material_override = smat
+		ring_mi.position = Vector3(0.0, 0.14, 0.0)
+		ring_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		sroot.add_child(ring_mi)
+
+		_splash_pool.append({
+			"node": sroot,
+			"col_mi": col_mi,
+			"ring_mi": ring_mi,
+			"mat": smat,
+			"active": false,
+			"age": 0.0,
+			"base_pos": Vector3.ZERO,
+		})
+
+	# 4. Twin High-Pressure Water Cannons (2 reusable ImmediateMesh parabolic ribbons, render_priority=2 above ocean!)
+	_wc_mat = StandardMaterial3D.new()
+	_wc_mat.albedo_color = Color(0.96, 0.99, 1.0, 0.94)
+	_wc_mat.vertex_color_use_as_albedo = true
+	_wc_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_wc_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_wc_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	_wc_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	_wc_mat.render_priority = 2
+
+	_wc_mesh_l = ImmediateMesh.new()
+	_wc_mi_l = MeshInstance3D.new()
+	_wc_mi_l.name = "WaterCannonArcL"
+	_wc_mi_l.mesh = _wc_mesh_l
+	_wc_mi_l.material_override = _wc_mat
+	_wc_mi_l.top_level = true
+	_wc_mi_l.extra_cull_margin = 120.0
+	_wc_mi_l.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_wc_mi_l.visible = false
+	add_child(_wc_mi_l)
+
+	_wc_mesh_r = ImmediateMesh.new()
+	_wc_mi_r = MeshInstance3D.new()
+	_wc_mi_r.name = "WaterCannonArcR"
+	_wc_mi_r.mesh = _wc_mesh_r
+	_wc_mi_r.material_override = _wc_mat
+	_wc_mi_r.top_level = true
+	_wc_mi_r.extra_cull_margin = 120.0
+	_wc_mi_r.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_wc_mi_r.visible = false
+	add_child(_wc_mi_r)
+
+	_wc_mist_l = _create_water_impact_mist("WaterCannonMistL")
+	_wc_mist_r = _create_water_impact_mist("WaterCannonMistR")
+
+
+func _create_water_impact_mist(node_name: String) -> GPUParticles3D:
+	var gp := GPUParticles3D.new()
+	gp.name = node_name
+	gp.top_level = true
+	gp.amount = 24
+	gp.lifetime = 0.85
+	gp.emitting = false
+	gp.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	gp.visibility_aabb = AABB(Vector3(-8.0, -2.0, -8.0), Vector3(16.0, 12.0, 16.0))
+
+	var pmat := ParticleProcessMaterial.new()
+	pmat.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_SPHERE
+	pmat.emission_sphere_radius = 1.6
+	pmat.direction = Vector3(0.0, 1.0, 0.0)
+	pmat.spread = 48.0
+	pmat.initial_velocity_min = 3.2
+	pmat.initial_velocity_max = 7.4
+	pmat.gravity = Vector3(0.0, -6.5, 0.0)
+	pmat.scale_min = 1.1
+	pmat.scale_max = 2.6
+	var ramp := Gradient.new()
+	ramp.offsets = PackedFloat32Array([0.0, 0.22, 0.72, 1.0])
+	ramp.colors = PackedColorArray([
+		Color(0.95, 0.99, 1.0, 0.0),
+		Color(0.96, 0.99, 1.0, 0.78),
+		Color(0.92, 0.98, 1.0, 0.36),
+		Color(0.90, 0.97, 1.0, 0.0),
+	])
+	var ramp_tex := GradientTexture1D.new()
+	ramp_tex.gradient = ramp
+	pmat.color_ramp = ramp_tex
+	gp.process_material = pmat
+
+	var q := QuadMesh.new()
+	q.size = Vector2(2.6, 2.6)
+	var smat := StandardMaterial3D.new()
+	smat.albedo_color = Color(0.97, 0.99, 1.0, 0.86)
+	smat.albedo_texture = WorldBuilderUtils.get_soft_particle_tex()
+	smat.vertex_color_use_as_albedo = true
+	smat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	smat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	smat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	smat.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+	smat.render_priority = 3
+	q.material = smat
+	gp.draw_pass_1 = q
+	gp.visible = false
+	add_child(gp)
+	return gp
+
+
+func _build_bow_wake_and_spray() -> void:
+	_wake_root = Node3D.new()
+	_wake_root.name = "CSB8002WakeFoam"
+	add_child(_wake_root)
+
+	_wake_mat = StandardMaterial3D.new()
+	_wake_mat.albedo_color = Color(0.95, 0.99, 1.0, 0.0)
+	_wake_mat.albedo_texture = WorldBuilderUtils.load_tex("wake_v_foam.png")
+	_wake_mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+	_wake_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_wake_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_wake_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	_wake_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	_wake_mat.render_priority = 1
+
+	var wm := PlaneMesh.new()
+	wm.size = Vector2(22.0, 74.0)
+	wm.material = _wake_mat
+	var wake_mi := MeshInstance3D.new()
+	wake_mi.mesh = wm
+	wake_mi.position = Vector3(0.0, 0.14, 68.0)
+	wake_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	wake_mi.visibility_range_end = 420.0
+	_wake_root.add_child(wake_mi)
+
+	# 24 + 24 = 48 bow foam particles (well within 64 Metal iOS mobile budget)
+	_bow_spray_l = _create_bow_spray_emitter("CSBBowSprayL", Vector3(-3.2, 1.15, -35.0), -1.0)
+	_bow_spray_r = _create_bow_spray_emitter("CSBBowSprayR", Vector3( 3.2, 1.15, -35.0),  1.0)
+
+
+func _create_bow_spray_emitter(node_name: String, local_pos: Vector3, side_sign: float) -> GPUParticles3D:
+	var gp := GPUParticles3D.new()
+	gp.name = node_name
+	gp.position = local_pos
+	gp.amount = 24
+	gp.lifetime = 0.80
+	gp.emitting = false
+	gp.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	gp.visibility_aabb = AABB(Vector3(-8.0, -3.0, -8.0), Vector3(16.0, 8.0, 16.0))
+
+	var pmat := ParticleProcessMaterial.new()
+	pmat.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
+	pmat.emission_box_extents = Vector3(0.45, 0.25, 2.2)
+	pmat.direction = Vector3(side_sign * 0.85, 0.65, 0.55).normalized()
+	pmat.spread = 26.0
+	pmat.initial_velocity_min = 3.2
+	pmat.initial_velocity_max = 6.2
+	pmat.gravity = Vector3(0.0, -9.2, 0.0)
+	pmat.scale_min = 0.65
+	pmat.scale_max = 1.55
+	var ramp := Gradient.new()
+	ramp.offsets = PackedFloat32Array([0.0, 0.2, 0.72, 1.0])
+	ramp.colors = PackedColorArray([
+		Color(1.0, 1.0, 1.0, 0.0),
+		Color(0.97, 0.99, 1.0, 0.82),
+		Color(0.95, 0.98, 1.0, 0.40),
+		Color(0.94, 0.98, 1.0, 0.0),
+	])
+	var ramp_tex := GradientTexture1D.new()
+	ramp_tex.gradient = ramp
+	pmat.color_ramp = ramp_tex
+	gp.process_material = pmat
+
+	var q := QuadMesh.new()
+	q.size = Vector2(1.15, 1.15)
+	var smat := StandardMaterial3D.new()
+	smat.albedo_color = Color(0.96, 0.99, 1.0, 0.78)
+	smat.albedo_texture = WorldBuilderUtils.get_soft_particle_tex()
+	smat.vertex_color_use_as_albedo = true
+	smat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	smat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	smat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	smat.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+	smat.render_priority = 2
+	q.material = smat
+	gp.draw_pass_1 = q
+	gp.visible = false
+	add_child(gp)
+	return gp
+
+
+func _build_weapon_audio() -> void:
+	_wav_cannon_shot = _gen_autocannon_wav(0.15)
+	_wav_water_jet = _gen_water_jet_loop(1.2)
+
+	_cannon_sfx_player = AudioStreamPlayer.new()
+	_cannon_sfx_player.name = "CSB23mmSfxPlayer"
+	_cannon_sfx_player.stream = _wav_cannon_shot
+	_cannon_sfx_player.volume_db = -7.5
+	add_child(_cannon_sfx_player)
+
+	_water_jet_player = AudioStreamPlayer.new()
+	_water_jet_player.name = "CSBWaterJetLoop"
+	_water_jet_player.stream = _wav_water_jet
+	_water_jet_player.volume_db = -68.0
+	add_child(_water_jet_player)
+	if not _is_headless:
+		_water_jet_player.play()
+
+
+func _gen_autocannon_wav(duration: float) -> AudioStreamWAV:
+	var n := int(duration * float(SAMPLE_RATE))
+	var buf := PackedByteArray()
+	buf.resize(n * 2)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 23008002
+	var lp := 0.0
+	for i in range(n):
+		var t := float(i) / float(SAMPLE_RATE)
+		var env := exp(-t * 28.0)
+		var crack := exp(-t * 95.0)
+		var thump := sin(TAU * (155.0 * exp(-t * 14.0) + 46.0) * t)
+		var w := rng.randf_range(-1.0, 1.0)
+		lp += (w - lp) * 0.34
+		var sig := (thump * 0.58 + lp * 0.65) * env + w * 0.38 * crack
+		var v := clampi(int(roundf(clampf(sig * 0.85, -0.95, 0.95) * 32767.0)), -32767, 32767)
+		buf[i * 2] = v & 0xFF
+		buf[i * 2 + 1] = (v >> 8) & 0xFF
+	var wav := AudioStreamWAV.new()
+	wav.format = AudioStreamWAV.FORMAT_16_BITS
+	wav.mix_rate = SAMPLE_RATE
+	wav.stereo = false
+	wav.data = buf
+	return wav
+
+
+func _gen_water_jet_loop(duration: float) -> AudioStreamWAV:
+	var n := int(duration * float(SAMPLE_RATE))
+	var buf := PackedByteArray()
+	buf.resize(n * 2)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 800244
+	var lp1 := 0.0
+	var lp2 := 0.0
+	for i in range(n):
+		var t := float(i) / float(SAMPLE_RATE)
+		var mod := 0.88 + 0.12 * sin(TAU * 2.5 * t)
+		var w := rng.randf_range(-1.0, 1.0)
+		lp1 += (w - lp1) * 0.28
+		lp2 += (lp1 - lp2) * 0.06
+		var hiss := (lp1 - lp2) * 0.68 + lp2 * 0.45
+		var sig := clampf(hiss * mod * 0.78, -0.9, 0.9)
+		var v := clampi(int(roundf(sig * 32767.0)), -32767, 32767)
+		buf[i * 2] = v & 0xFF
+		buf[i * 2 + 1] = (v >> 8) & 0xFF
+	var wav := AudioStreamWAV.new()
+	wav.format = AudioStreamWAV.FORMAT_16_BITS
+	wav.mix_rate = SAMPLE_RATE
+	wav.stereo = false
+	wav.data = buf
+	wav.loop_mode = AudioStreamWAV.LOOP_FORWARD
+	wav.loop_begin = 0
+	wav.loop_end = n
+	return wav
+
+
+# ==============================================================================
+# INPUT HANDLING (MOUSE LOOK, WEAPON KEYS, ONBOARD WALK INTERACT)
+# ==============================================================================
+func _is_input_blocked() -> bool:
+	return _game_state != null and _game_state.has_method("is_gameplay_input_blocked") and bool(_game_state.call("is_gameplay_input_blocked"))
+
+
+func _release_mouse_capture() -> void:
+	if _game_state != null and _game_state.has_method("release_mouse_capture"):
+		_game_state.call("release_mouse_capture")
+	elif Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+
+
+func _play_ship_horn() -> void:
+	if _audio_mgr != null and _audio_mgr.has_method("play_ship_horn"):
+		_audio_mgr.call("play_ship_horn")
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if not _is_controlling:
+		return
+	if _is_input_blocked():
+		if _rmb_looking:
+			_rmb_looking = false
+			_release_mouse_capture()
+		return
+	if event is InputEventMouseButton:
+		var mb := event as InputEventMouseButton
+		if mb.device == InputEvent.DEVICE_ID_EMULATION:
+			return
+		if mb.button_index == MOUSE_BUTTON_RIGHT:
+			_rmb_looking = mb.pressed
+			if _rmb_looking:
+				Input.set_mouse_mode(Input.MOUSE_MODE_CAPTURED)
+			else:
+				_release_mouse_capture()
+			get_viewport().set_input_as_handled()
+		elif mb.button_index == MOUSE_BUTTON_WHEEL_UP and mb.pressed and not _is_walking_onboard and _cam_mode == 0:
+			_orbit_dist = clampf(_orbit_dist - 3.5, 28.0, 74.0)
+			get_viewport().set_input_as_handled()
+		elif mb.button_index == MOUSE_BUTTON_WHEEL_DOWN and mb.pressed and not _is_walking_onboard and _cam_mode == 0:
+			_orbit_dist = clampf(_orbit_dist + 3.5, 28.0, 74.0)
+			get_viewport().set_input_as_handled()
+	elif event is InputEventMouseMotion and _rmb_looking:
+		var mm := event as InputEventMouseMotion
+		if mm.device == InputEvent.DEVICE_ID_EMULATION:
+			return
+		var sens: float = float(_game_state.get("touch_sensitivity")) if _game_state != null else 1.0
+		set_touch_input(_touch_move, mm.relative * sens)
+		get_viewport().set_input_as_handled()
+
+
+func _unhandled_key_input(event: InputEvent) -> void:
+	if not _is_controlling or _is_input_blocked():
+		return
+	if event is InputEventKey and event.pressed and not event.echo:
+		match event.keycode:
+			KEY_V:
+				trigger_action("toggle_cam")
+				get_viewport().set_input_as_handled()
+			KEY_C:
+				trigger_action("toggle_walk")
+				get_viewport().set_input_as_handled()
+			KEY_F:
+				trigger_action("autocannon")
+				get_viewport().set_input_as_handled()
+			KEY_R:
+				trigger_action("water_cannon")
+				get_viewport().set_input_as_handled()
+			KEY_H:
+				trigger_action("horn")
+				get_viewport().set_input_as_handled()
+			KEY_P:
+				trigger_action("autopilot")
+				get_viewport().set_input_as_handled()
+			KEY_E:
+				if _is_walking_onboard and not _active_onboard_action.is_empty():
+					trigger_action("onboard_interact")
+					get_viewport().set_input_as_handled()
+
+
+# ==============================================================================
+# PHYSICS & VISUAL LOOP
+# ==============================================================================
+func _physics_process(delta: float) -> void:
+	var dt := minf(delta, 0.05)
+	_anim_t += dt
+
+	var throttle := 0.0
+	var steer_in := 0.0
+	var manual_override := false
+	var input_blocked := _is_input_blocked()
+
+	if _is_controlling and not input_blocked and not _is_walking_onboard:
+		var kb_fwd := float(Input.is_key_pressed(KEY_W) or Input.is_key_pressed(KEY_UP)) \
+			- float(Input.is_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN))
+		var kb_steer := float(Input.is_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT)) \
+			- float(Input.is_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT))
+
+		if absf(kb_fwd) > 0.01 or absf(kb_steer) > 0.01:
+			throttle = kb_fwd
+			steer_in = kb_steer
+			manual_override = true
+		elif _touch_move.length_squared() > 0.0025:
+			throttle = clampf(-_touch_move.y, -1.0, 1.0)
+			steer_in = clampf(_touch_move.x, -1.0, 1.0)
+			manual_override = true
+		elif _use_throttle_override:
+			throttle = _throttle_override
+			manual_override = true
+
+		if manual_override and autopilot_mission:
+			autopilot_mission = false
+			_ap_mode = ""
+			_ap_phase = 0
+			_ap_mission_label = "Thủ Trưởng Trực Tiếp Lái"
+			vessel_announcement.emit("⚓ Chỉ Huy Trưởng tiếp quản quyền lái trực tiếp tàu CSB 8002!")
+	elif _rmb_looking and (not _is_controlling or input_blocked):
+		_rmb_looking = false
+		_release_mouse_capture()
+
+	# Instant unmooring when player engages throttle manually
+	if _is_moored_at_berth and not autopilot_mission and absf(throttle) > 0.02:
+		_unmoor_vessel("⚓ Tháo dây neo & thu cầu lên tàu — Tàu CSB 8002 rời Cầu Cảng 3 Đông ra khơi!")
+
+	if autopilot_mission:
+		_step_ai_autopilot(dt)
+	else:
+		_step_manual_dynamics(dt, throttle, steer_in)
+
+	_sync_transform_and_wake(dt)
+
+	if dt > 0.0001:
+		_world_vel = (global_position - _prev_world_pos) / dt
+	_prev_world_pos = global_position
+
+	# Step Seamless Onboard Walk AFTER ship buoyancy transform updates -> ZERO sliding / ZERO drift!
+	if _is_controlling:
+		if _is_walking_onboard:
+			_step_onboard_walk(dt, input_blocked)
+		_sync_player_onboard_transform()
+
+	_update_mechanical_subsystems(dt, throttle)
+	_update_cameras(dt)
+	_update_weapons_and_aim(dt)
+	_update_crew_animations(dt)
+
+
+func _process(delta: float) -> void:
+	var dt := minf(delta, 0.05)
+	_update_water_cannon_ribbons(dt)
+
+
+# ==============================================================================
+# MOORING, MANUAL DYNAMICS & 4-POINT BUOYANCY
+# ==============================================================================
+func _set_moored_at_berth(moored: bool) -> void:
+	_is_moored_at_berth = moored
+	if moored:
+		_has_cleared_berth = false
+		_buoyancy_blend = 0.0
+		_speed_mps = 0.0
+		_rudder = 0.0
+		_heave_vel = 0.0
+		_pitch_vel = 0.0
+		_roll_vel = 0.0
+		_pitch_rad = 0.0
+		_roll_rad = 0.0
+		_yaw = BERTH_YAW
+		global_position = BERTH_POS
+		rotation = Vector3(0.0, BERTH_YAW, 0.0)
+	_set_mooring_rig_active(moored)
+
+
+func _unmoor_vessel(announce_msg: String) -> void:
+	if not _is_moored_at_berth:
+		return
+	_set_moored_at_berth(false)
+	_has_cleared_berth = false
+	_buoyancy_blend = 0.0
+	_play_ship_horn()
+	if not announce_msg.is_empty():
+		vessel_announcement.emit(announce_msg)
+
+
+func _set_mooring_rig_active(active: bool) -> void:
+	if _berth_mooring_root == null or not is_instance_valid(_berth_mooring_root):
+		return
+	_berth_mooring_root.visible = active
+	var stack: Array[Node] = [_berth_mooring_root]
+	while not stack.is_empty():
+		var n: Node = stack.pop_back()
+		if n is CollisionShape3D:
+			(n as CollisionShape3D).disabled = not active
+		for c in n.get_children():
+			stack.push_back(c)
+
+
+func _step_manual_dynamics(dt: float, throttle: float, steer_in: float) -> void:
+	if _is_moored_at_berth:
+		_speed_mps = 0.0
+		_rudder = lerpf(_rudder, 0.0, clampf(dt * 4.0, 0.0, 1.0))
+		return
+
+	var target_spd := 0.0
+	if throttle > 0.02:
+		target_spd = throttle * MAX_FORWARD_MPS
+	elif throttle < -0.02:
+		target_spd = throttle * MAX_REVERSE_MPS
+
+	# Dignified 2,400-ton Coast Guard cutter acceleration & hydrodynamic drag
+	var accel := 2.45 if absf(target_spd) > absf(_speed_mps) else 1.85
+	if not _is_controlling and absf(throttle) < 0.01:
+		accel = 1.45
+	_speed_mps = move_toward(_speed_mps, target_spd, accel * dt)
+	_rudder = lerpf(_rudder, clampf(steer_in, -1.0, 1.0), clampf(dt * 2.8, 0.0, 1.0))
+
+	var spd_norm := clampf(absf(_speed_mps) / MAX_FORWARD_MPS, 0.0, 1.0)
+	var turn_rate := 0.14 + spd_norm * 0.24
+	if absf(_speed_mps) > 0.15 or absf(throttle) > 0.08:
+		var dir_sign := -1.0 if _speed_mps < -0.2 else 1.0
+		_yaw = wrapf(_yaw - _rudder * turn_rate * dir_sign * dt, -PI, PI)
+
+	var fwd := Vector3(-sin(_yaw), 0.0, -cos(_yaw))
+	var cur_xz := Vector2(global_position.x, global_position.z)
+	var next_xz := cur_xz + Vector2(fwd.x, fwd.z) * _speed_mps * dt
+	var safe_xz := _resolve_nav_boundaries(cur_xz, next_xz)
+	global_position.x = safe_xz.x
+	global_position.z = safe_xz.y
+
+	# Auto-moor cleanly if player sails back and stops neatly alongside Finger Pier 3 East berth!
+	var d_berth := Vector2(global_position.x - BERTH_POS.x, global_position.z - BERTH_POS.z).length()
+	if d_berth > 10.0:
+		_has_cleared_berth = true
+	elif _has_cleared_berth and absf(throttle) < 0.02 and absf(_speed_mps) < 0.35:
+		if d_berth < 4.5 and absf(angle_difference(_yaw, BERTH_YAW)) < 0.28:
+			_set_moored_at_berth(true)
+			vessel_announcement.emit("⚓ Tàu CSB 8002 đã cập Cầu Cảng 3 Đông an toàn, cố định dây neo & hạ cầu lên tàu!")
+
+
+func _sync_transform_and_wake(dt: float) -> void:
+	var fwd := Vector3(-sin(_yaw), 0.0, -cos(_yaw))
+	var right := Vector3(cos(_yaw), 0.0, -sin(_yaw))
+	var fwd2 := Vector2(fwd.x, fwd.z)
+	var right2 := Vector2(right.x, right.z)
+
+	if _is_moored_at_berth:
+		# STRICT MOORED STABILITY LOCK: ZERO wave bobbing, pitch, or roll while tied to Finger Pier 3!
+		global_position = BERTH_POS
+		_yaw = BERTH_YAW
+		_pitch_rad = 0.0
+		_roll_rad = 0.0
+		_heave_vel = 0.0
+		_pitch_vel = 0.0
+		_roll_vel = 0.0
+		rotation = Vector3(0.0, BERTH_YAW, 0.0)
+	else:
+		# Smooth ramp into 4-Point Multi-Point Buoyancy (80.0m x 12.5m: half_len=34.0, half_beam=5.6)
+		_buoyancy_blend = move_toward(_buoyancy_blend, 1.0, dt * 0.72)
+		var b4 := Vector4.ZERO
+		if _ocean_physics != null:
+			b4 = _ocean_physics.sample_vessel_buoyancy_4pt(
+				Vector2(global_position.x, global_position.z),
+				fwd2,
+				right2,
+				34.0,
+				5.6
+			)
+		var target_y := b4.x * _buoyancy_blend
+		_heave_vel += ((target_y - global_position.y) * 8.2 - _heave_vel * 4.8) * dt
+		global_position.y += _heave_vel * dt
+
+		var wave_pitch := clampf(b4.y * 0.62 * _buoyancy_blend, -0.095, 0.095)
+		var wave_roll := clampf(b4.z * 0.52 * _buoyancy_blend, -0.11, 0.11)
+		var fwd_norm := clampf(_speed_mps / MAX_FORWARD_MPS, -0.35, 1.0)
+		var turn_heel := -_rudder * fwd_norm * 0.075
+		var bow_lift := clampf(fwd_norm * 0.018, 0.0, 0.02)
+
+		var target_pitch := wave_pitch + bow_lift
+		var target_roll := wave_roll + turn_heel
+		_pitch_vel += ((target_pitch - _pitch_rad) * 8.5 - _pitch_vel * 5.0) * dt
+		_roll_vel += ((target_roll - _roll_rad) * 8.5 - _roll_vel * 5.0) * dt
+		_pitch_rad = clampf(_pitch_rad + _pitch_vel * dt, -0.14, 0.14)
+		_roll_rad = clampf(_roll_rad + _roll_vel * dt, -0.15, 0.15)
+
+		rotation_order = EULER_ORDER_YXZ
+		rotation = Vector3(_pitch_rad, _yaw, _roll_rad)
+
+	# Drive Ocean Shader Kelvin V-Wake via GameState.aux_* whenever moving or controlled!
+	var spd_abs := absf(_speed_mps)
+	if _game_state != null and (spd_abs > 0.25 or _is_controlling or autopilot_mission):
+		_game_state.aux_pos = Vector2(global_position.x, global_position.z)
+		_game_state.aux_dir = fwd2.normalized()
+		_game_state.aux_speed = spd_abs
+
+	# Surface foam ribbon & bow spray particles
+	var wake_alpha := clampf((spd_abs - 0.8) / 8.5, 0.0, 0.72)
+	if _wake_mat != null:
+		_wake_mat.albedo_color.a = wake_alpha
+	if _wake_root != null:
+		_wake_root.visible = wake_alpha > 0.02
+	var spraying := (not _is_moored_at_berth) and spd_abs > 3.2
+	if _bow_spray_l != null:
+		_bow_spray_l.emitting = spraying
+		_bow_spray_l.visible = not _is_moored_at_berth and (spraying or spd_abs > 1.0)
+	if _bow_spray_r != null:
+		_bow_spray_r.emitting = spraying
+		_bow_spray_r.visible = not _is_moored_at_berth and (spraying or spd_abs > 1.0)
+
+
+# ==============================================================================
+# MARINE OBSTACLE AVOIDANCE (Truong Sa Piers, HQ-183, Molniya, Drydock, Breakwater, Islands & DK1)
+# Keeps CSB 8002's own berth (236.5, 58.0) 100% navigable departing South (+Z)!
+# ==============================================================================
+func _resolve_nav_boundaries(prev_xz: Vector2, next_xz: Vector2) -> Vector2:
+	var p := next_xz
+	if _ocean_physics != null:
+		var island_t: float = _ocean_physics.get_normalized_island_t(p.x, p.y)
+		if island_t < 1.18:
+			var island_c: Vector2 = _ocean_physics.ISLAND_CENTER
+			var rel := p - island_c
+			var ang := atan2(rel.y, rel.x)
+			var min_r: float = float(_ocean_physics.truong_sa_shore_radius(ang)) * 1.185
+			p = island_c + rel.normalized() * min_r
+
+	# Main Naval Pier 1 + Extended Naval Spine [10..250, -10..6]
+	p = _push_out_rect(p, 2.0, 258.0, -18.0, 16.5)
+	# Finger Pier 2 + Kilo 636 HQ-183 (West 133.5) + Molniya 377 (East 166.5) [124..182, 6..110]
+	p = _push_out_rect(p, 124.0, 182.0, 6.0, 110.0)
+	# Finger Pier 3 + Molniya 378 (West 201.5) -> max_x = 234.0 leaves CSB 8002 berth x=236.5 cleanly navigable!
+	p = _push_out_rect(p, 188.0, 234.0, 6.0, 114.0)
+	# Zone B Heavy Technical Apron [250..354, -14..14]
+	p = _push_out_rect(p, 246.0, 362.0, -22.0, 22.0)
+	# Floating Drydock + Molniya 375 [292..314, 14..96]
+	p = _push_out_rect(p, 282.0, 324.0, 14.0, 106.0)
+	# Expanded SE Breakwater [346..362, -14..118] + South Harbor Spur [322..362, 110..124]
+	p = _push_out_rect(p, 336.0, 374.0, -22.0, 134.0)
+	p = _push_out_rect(p, 312.0, 374.0, 102.0, 134.0)
+	# South Naval Causeway [6..22, -108..-10]
+	p = _push_out_rect(p, -2.0, 30.0, -118.0, -4.0)
+	# Mainland Port [-118..-12, -56..-22]
+	p = _push_out_rect(p, -120.0, -10.0, -58.0, -20.0)
+	# SW Fishing Lock [-298..-138, -144..-30]
+	p = _push_out_rect(p, -300.0, -136.0, -146.0, -28.0)
+
+	# 3 Satellite Islands (oval shorelines + cutter draft margin)
+	for isl in [
+		[Vector2(-720.0, -1650.0), 124.0, 94.0],  # Song Tu Tay
+		[Vector2(1320.0, 340.0), 110.0, 82.0],    # Sinh Ton
+		[Vector2(-1350.0, -280.0), 118.0, 88.0],  # Nam Yet
+	]:
+		var ic: Vector2 = isl[0]
+		var irx: float = isl[1]
+		var irz: float = isl[2]
+		var d := p - ic
+		var norm_e := Vector2(d.x / irx, d.y / irz)
+		var el := norm_e.length()
+		if el < 1.0 and el > 0.0001:
+			var push_n := norm_e / el
+			p = ic + Vector2(push_n.x * irx, push_n.y * irz)
+
+	# DK1/15 offshore steel pilings
+	var dk_rel := p - DK1_CENTER
+	var dk_dist := dk_rel.length()
+	if dk_dist < 52.0 and dk_dist > 0.001:
+		p = DK1_CENTER + (dk_rel / dk_dist) * 52.0
+
+	# World outer patrol radius
+	var r := p.length()
+	if r > 3400.0:
+		p = p * (3400.0 / r)
+
+	if p.distance_squared_to(next_xz) > 0.005:
+		var moved := p.distance_to(prev_xz)
+		if moved < 0.02:
+			_speed_mps *= 0.72
+	return p
+
+
+func _push_out_rect(p: Vector2, x0: float, x1: float, z0: float, z1: float) -> Vector2:
+	if p.x > x0 and p.x < x1 and p.y > z0 and p.y < z1:
+		var dl := p.x - x0
+		var dr := x1 - p.x
+		var dn := p.y - z0
+		var ds := z1 - p.y
+		var m := minf(minf(dl, dr), minf(dn, ds))
+		if m == dl:
+			return Vector2(x0, p.y)
+		elif m == dr:
+			return Vector2(x1, p.y)
+		elif m == dn:
+			return Vector2(p.x, z0)
+		else:
+			return Vector2(p.x, z1)
+	return p
+
+
+# ==============================================================================
+# XO AUTOPILOT ("patrol", "dk1", "rescue", "return")
+# ==============================================================================
+func start_autopilot_patrol(mode: String = "patrol") -> void:
+	var m := mode.to_lower()
+	if m == "stop" or m == "off" or m == "cancel":
+		autopilot_mission = false
+		_ap_mode = ""
+		_ap_phase = 0
+		_ap_mission_label = "Tắt Tự Lái"
+		vessel_announcement.emit("🧭 Đã tắt chế độ Thuyền Phó Tự Lái trên tàu CSB 8002.")
+		return
+
+	_ap_mode = m
+	_ap_timer = 0.0
+	_rescue_arrival_announced = false
+	autopilot_mission = true
+	var cur := Vector2(global_position.x, global_position.z)
+	var near_berth := cur.distance_to(Vector2(BERTH_POS.x, BERTH_POS.z)) < 45.0
+
+	match m:
+		"dk1":
+			_ap_mission_label = "Hải Trình DK1/15"
+			_ap_route = AUTOPILOT_DK1_WPS.duplicate()
+			_ap_phase = 1 if _is_moored_at_berth else 2
+			_ap_wp_idx = 0 if near_berth else _pick_nearest_wp(_ap_route, cur)
+			vessel_announcement.emit("🧭 Thuyền Phó AI: Kéo còi rời cảng! CSB 8002 xuất kích ra Nhà Giàn DK1/15 (1555, 1315)!")
+		"rescue":
+			_ap_mission_label = "Cứu Hộ Ngoài Khơi"
+			_ap_route = AUTOPILOT_RESCUE_WPS.duplicate()
+			_ap_phase = 1 if _is_moored_at_berth else 2
+			_ap_wp_idx = 0 if near_berth else _pick_nearest_wp(_ap_route, cur)
+			vessel_announcement.emit("🆘 Thuyền Phó AI: CSB 8002 tăng tốc xuất kích cứu hộ tàu cá QNg-918 (-480, 140)!")
+		"return":
+			_ap_mission_label = "Về Neo Cầu Cảng 3"
+			_ap_route = _build_safe_return_route(cur)
+			if _is_moored_at_berth:
+				autopilot_mission = false
+				_ap_mode = ""
+				_ap_phase = 0
+				vessel_announcement.emit("⚓ Tàu CSB 8002 hiện đã neo đậu an toàn tại Cầu Cảng 3 Đông.")
+				return
+			_ap_phase = 4 if cur.distance_to(Vector2(BERTH_POS.x, BERTH_POS.z)) < 26.0 else 2
+			_ap_wp_idx = 0
+			vessel_announcement.emit("⚓ Thuyền Phó AI: CSB 8002 đang quay về cập Cầu Cảng 3 Đông (236.5, 58.0)!")
+		_:
+			_ap_mode = "patrol"
+			_ap_mission_label = "Tuần Tra Trường Sa"
+			_ap_route = AUTOPILOT_PATROL_WPS.duplicate()
+			_ap_phase = 1 if _is_moored_at_berth else 2
+			_ap_wp_idx = 0 if near_berth else _pick_nearest_wp(_ap_route, cur)
+			vessel_announcement.emit("🧭 Thuyền Phó AI: Kéo còi xuất kích! CSB 8002 tuần tra vòng quanh Quần đảo Trường Sa (~18 kt)!")
+
+	if _ap_phase == 1:
+		_play_ship_horn()
+
+
+func _build_safe_return_route(cur: Vector2) -> Array[Vector2]:
+	var wps: Array[Vector2] = []
+	# If north of Truong Sa island, route cleanly around East breakwater side first
+	if cur.y < -60.0:
+		if cur.x < 120.0:
+			wps.append(Vector2(-380.0, 145.0))
+			wps.append(Vector2(40.0, 240.0))
+		else:
+			wps.append(Vector2(450.0, -80.0))
+			wps.append(Vector2(430.0, 210.0))
+	elif cur.x > 330.0 and cur.y < 145.0:
+		wps.append(Vector2(420.0, 200.0))
+	wps.append(Vector2(246.0, 185.0))
+	wps.append(Vector2(236.5, 118.0))
+	wps.append(Vector2(BERTH_POS.x, BERTH_POS.z))
+	return wps
+
+
+func _pick_nearest_wp(route: Array[Vector2], cur: Vector2) -> int:
+	if route.size() <= 1:
+		return 0
+	var best_i := 0
+	var best_d := INF
+	for i in range(route.size()):
+		var d := cur.distance_to(route[i])
+		if d < best_d:
+			best_d = d
+			best_i = i
+	if best_d < 35.0 and best_i + 1 < route.size():
+		best_i += 1
+	return best_i
+
+
+func _step_ai_autopilot(dt: float) -> void:
+	if _ap_phase == 1:
+		# Departure line-slip pause (1.6s) after ship horn blast
+		_ap_timer += dt
+		_speed_mps = move_toward(_speed_mps, 0.0, 2.5 * dt)
+		if _ap_timer >= 1.6:
+			_ap_phase = 2
+			_unmoor_vessel("")
+		return
+
+	if _ap_phase == 2:
+		if _is_moored_at_berth:
+			_unmoor_vessel("")
+		if _ap_route.is_empty():
+			_ap_route = AUTOPILOT_PATROL_WPS.duplicate()
+		var cur := Vector2(global_position.x, global_position.z)
+		var wp := _ap_route[clampi(_ap_wp_idx, 0, _ap_route.size() - 1)]
+		var to_wp := wp - cur
+		var dist := to_wp.length()
+
+		var is_last := (_ap_wp_idx >= _ap_route.size() - 1)
+		var reach_r := 14.0 if (_ap_mode == "return" and is_last) else 28.0
+		if dist < reach_r:
+			_ap_wp_idx += 1
+			if _ap_wp_idx >= _ap_route.size():
+				if _ap_mode == "patrol":
+					_ap_wp_idx = 1  # Continuous dignified perimeter patrol loop around Truong Sa!
+				elif _ap_mode == "dk1":
+					_ap_wp_idx = 3  # Continuous wide patrol circle around DK1/15!
+					vessel_announcement.emit("🛰️ CSB 8002 đã tới vùng biển Nhà Giàn DK1/15 — duy trì vòng tuần tra bảo vệ!")
+				elif _ap_mode == "rescue":
+					_ap_phase = 3
+					if not _rescue_arrival_announced:
+						_rescue_arrival_announced = true
+						vessel_announcement.emit("🆘 CSB 8002 đã tiếp cận tàu cá QNg-918 (-480, 140)! Có thể dùng Vòi Rồng hoặc cử Trực Thăng SAR cứu hộ!")
+						_resolve_rescue_on_arrival()
+					return
+				elif _ap_mode == "return":
+					_ap_phase = 4
+					return
+			wp = _ap_route[clampi(_ap_wp_idx, 0, _ap_route.size() - 1)]
+			to_wp = wp - cur
+			dist = to_wp.length()
+
+		var desired_yaw := atan2(-to_wp.x, -to_wp.y)
+		var yaw_err := angle_difference(_yaw, desired_yaw)
+		_rudder = clampf(-yaw_err * 1.15, -1.0, 1.0)
+		_yaw = wrapf(_yaw + clampf(yaw_err, -0.36 * dt, 0.36 * dt), -PI, PI)
+
+		# Cruising ~9.8 m/s (~19 knots) during patrol/DK1, brisk 12.2 m/s (~23.7 kt) on rescue, gentle docking approach
+		var cruise_spd := 9.8 if _ap_mode != "rescue" else 12.2
+		if _ap_mode == "return" and _ap_wp_idx >= _ap_route.size() - 2:
+			cruise_spd = clampf(dist * 0.18, 3.0, 7.2)
+		if absf(yaw_err) > 0.85:
+			cruise_spd *= 0.48
+		_speed_mps = move_toward(_speed_mps, cruise_spd, 2.4 * dt)
+
+		var fwd := Vector3(-sin(_yaw), 0.0, -cos(_yaw))
+		var next_xz := cur + Vector2(fwd.x, fwd.z) * _speed_mps * dt
+		var safe_xz := _resolve_nav_boundaries(cur, next_xz)
+		global_position.x = safe_xz.x
+		global_position.z = safe_xz.y
+		return
+
+	if _ap_phase == 3:
+		# Holding station safely beside distressed fishing boat
+		_speed_mps = move_toward(_speed_mps, 0.0, 2.2 * dt)
+		_rudder = lerpf(_rudder, 0.0, clampf(dt * 3.0, 0.0, 1.0))
+		return
+
+	if _ap_phase == 4:
+		# Final precision berthing alignment onto Finger Pier 3 East (236.5, 0.0, 58.0) facing South (+Z = PI)
+		global_position.x = lerpf(global_position.x, BERTH_POS.x, clampf(dt * 1.6, 0.0, 1.0))
+		global_position.z = lerpf(global_position.z, BERTH_POS.z, clampf(dt * 1.6, 0.0, 1.0))
+		_yaw = lerp_angle(_yaw, BERTH_YAW, clampf(dt * 1.8, 0.0, 1.0))
+		_speed_mps = move_toward(_speed_mps, 0.0, 3.2 * dt)
+		_rudder = lerpf(_rudder, 0.0, clampf(dt * 3.5, 0.0, 1.0))
+
+		var d_berth := Vector2(global_position.x - BERTH_POS.x, global_position.z - BERTH_POS.z).length()
+		if d_berth < 0.55 and absf(angle_difference(_yaw, BERTH_YAW)) < 0.04:
+			autopilot_mission = false
+			_ap_mode = ""
+			_ap_phase = 0
+			_ap_mission_label = "Neo Cầu Cảng 3"
+			_set_moored_at_berth(true)
+			_play_ship_horn()
+			vessel_announcement.emit("⚓ Tàu CSB 8002 đã cập Cầu Cảng 3 Đông an toàn, cố định dây neo & hạ cầu lên tàu!")
+
+
+func _resolve_rescue_on_arrival() -> void:
+	if _life_events == null:
+		_life_events = get_node_or_null("/root/IslandLifeEvents")
+	if _life_events == null:
+		return
+	if _life_events.has_method("resolve_offshore_boat_rescue"):
+		var expects_bool := false
+		for m in _life_events.get_method_list():
+			if str(m.get("name", "")) == "resolve_offshore_boat_rescue":
+				var args_v: Variant = m.get("args", [])
+				if args_v is Array and not (args_v as Array).is_empty():
+					var arg0: Dictionary = (args_v as Array)[0] as Dictionary
+					expects_bool = (int(arg0.get("type", TYPE_NIL)) == TYPE_BOOL)
+				break
+		if expects_bool:
+			_life_events.call("resolve_offshore_boat_rescue", false)
+		else:
+			_life_events.call("resolve_offshore_boat_rescue", "csb8002")
+
+
+# ==============================================================================
+# SEAMLESS ONBOARD WALK MODE (ZERO-DRIFT LOCAL SHIP COORDS + STAIRS + PROMPTS)
+# ==============================================================================
+func _step_onboard_walk(dt: float, input_blocked: bool) -> void:
+	if not input_blocked:
+		var kb_x := float(Input.is_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT)) \
+			- float(Input.is_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT))
+		var kb_y := float(Input.is_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN)) \
+			- float(Input.is_key_pressed(KEY_W) or Input.is_key_pressed(KEY_UP))
+		var kb_active := absf(kb_x) > 0.01 or absf(kb_y) > 0.01
+		var in_vec := Vector2(kb_x, kb_y).limit_length(1.0) if kb_active else _touch_move.limit_length(1.0)
+
+		if Input.is_key_pressed(KEY_Q):
+			_onboard_local_yaw = wrapf(_onboard_local_yaw + 1.8 * dt, -PI, PI)
+
+		var wants_sprint := Input.is_key_pressed(KEY_SHIFT) if kb_active else (_touch_move.length() > 0.90)
+		var walk_spd := 4.8 if wants_sprint else 3.2
+		var local_move := Basis(Vector3.UP, _onboard_local_yaw) * Vector3(in_vec.x, 0.0, in_vec.y)
+		local_move.y = 0.0
+
+		if local_move.length_squared() > 0.0004:
+			var step_vec := local_move.normalized() * (walk_spd * in_vec.length() * dt)
+			var resolved := _resolve_onboard_position(_onboard_local_pos, _onboard_local_pos + step_vec)
+			var moved_dist := Vector2(resolved.x - _onboard_local_pos.x, resolved.z - _onboard_local_pos.z).length()
+			_onboard_local_pos.x = resolved.x
+			_onboard_local_pos.z = resolved.z
+			_onboard_local_pos.y = lerpf(_onboard_local_pos.y, resolved.y, clampf(dt * 18.0, 0.0, 1.0))
+
+			# Deck footstep cadence
+			_onboard_step_accum += moved_dist
+			var stride := 2.05 if wants_sprint else 1.55
+			if _onboard_step_accum >= stride:
+				_onboard_step_accum = 0.0
+				if _audio_mgr != null and _audio_mgr.has_method("play_footstep"):
+					_audio_mgr.call("play_footstep", "concrete")
+		else:
+			var floor_y := _sample_onboard_floor_y(_onboard_local_pos.x, _onboard_local_pos.z, _onboard_local_pos.y)
+			if not is_nan(floor_y):
+				_onboard_local_pos.y = lerpf(_onboard_local_pos.y, floor_y, clampf(dt * 16.0, 0.0, 1.0))
+
+	if _walk_cam_pivot != null:
+		_walk_cam_pivot.position = _onboard_local_pos + Vector3(0.0, 1.62, 0.0)
+		_walk_cam_pivot.rotation = Vector3(_onboard_local_pitch, _onboard_local_yaw, 0.0)
+
+	_scan_onboard_interact_prompts()
+
+
+func _resolve_onboard_position(cur_pos: Vector3, cand_pos: Vector3) -> Vector3:
+	# 1. Full diagonal move
+	var y_full := _sample_onboard_floor_y(cand_pos.x, cand_pos.z, cur_pos.y)
+	if not is_nan(y_full):
+		return Vector3(cand_pos.x, y_full, cand_pos.z)
+	# 2. Smooth wall-slide along X
+	var y_x := _sample_onboard_floor_y(cand_pos.x, cur_pos.z, cur_pos.y)
+	if not is_nan(y_x):
+		return Vector3(cand_pos.x, y_x, cur_pos.z)
+	# 3. Smooth wall-slide along Z
+	var y_z := _sample_onboard_floor_y(cur_pos.x, cand_pos.z, cur_pos.y)
+	if not is_nan(y_z):
+		return Vector3(cur_pos.x, y_z, cand_pos.z)
+	# 4. Stay cleanly inside current zone
+	var y_stay := _sample_onboard_floor_y(cur_pos.x, cur_pos.z, cur_pos.y)
+	if not is_nan(y_stay):
+		return Vector3(cur_pos.x, y_stay, cur_pos.z)
+	return cur_pos
+
+
+func _sample_onboard_floor_y(lx: float, lz: float, cur_y: float) -> float:
+	var best_y := NAN
+	var best_dy := 1.28  # Max vertical step tolerance prevents teleporting between Bridge (8.4m) & CIC (5.2m)!
+
+	# Check stairs first for continuous vertical interpolation
+	for st in _stairs:
+		var min_x: float = float(st.get("min_x", 0.0))
+		var max_x: float = float(st.get("max_x", 0.0))
+		var z_a: float = float(st.get("z_a", 0.0))
+		var z_b: float = float(st.get("z_b", 0.0))
+		var y_a: float = float(st.get("y_a", 0.0))
+		var y_b: float = float(st.get("y_b", 0.0))
+		var z_lo := minf(z_a, z_b)
+		var z_hi := maxf(z_a, z_b)
+		if lx >= min_x and lx <= max_x and lz >= z_lo and lz <= z_hi:
+			var t := 0.0
+			if absf(z_b - z_a) > 0.05:
+				t = clampf((lz - z_a) / (z_b - z_a), 0.0, 1.0)
+			else:
+				t = clampf((lx - min_x) / maxf(max_x - min_x, 0.05), 0.0, 1.0)
+			var sy := lerpf(y_a, y_b, t)
+			var dy := absf(sy - cur_y)
+			if dy < best_dy:
+				best_dy = dy
+				best_y = sy
+
+	# Check walkable flat deck/compartment zones
+	for wz in _walk_zones:
+		var min_x: float = float(wz.get("min_x", 0.0))
+		var max_x: float = float(wz.get("max_x", 0.0))
+		var min_z: float = float(wz.get("min_z", 0.0))
+		var max_z: float = float(wz.get("max_z", 0.0))
+		if lx >= min_x and lx <= max_x and lz >= min_z and lz <= max_z:
+			var fy: float = float(wz.get("floor_y", 5.20))
+			var dy := absf(fy - cur_y)
+			if dy < best_dy:
+				best_dy = dy
+				best_y = fy
+
+	return best_y
+
+
+func _scan_onboard_interact_prompts() -> void:
+	_active_onboard_prompt = ""
+	_active_onboard_action = ""
+	var best_d := INF
+
+	var helm_p: Vector3 = _interact_points.get("helm", Vector3(0.0, 8.40, -6.5))
+	var d_helm := _onboard_local_pos.distance_to(helm_p)
+	if d_helm < 2.85 and absf(_onboard_local_pos.y - helm_p.y) < 1.5 and d_helm < best_d:
+		best_d = d_helm
+		_active_onboard_prompt = "[E] ☸ Cầm Lái Tàu CSB 8002"
+		_active_onboard_action = "onboard_helm"
+
+	var heli_p: Vector3 = _interact_points.get("heli_ops", Vector3(-2.2, 5.20, 3.5))
+	var d_heli := _onboard_local_pos.distance_to(heli_p)
+	if d_heli < 2.85 and absf(_onboard_local_pos.y - heli_p.y) < 1.5 and d_heli < best_d:
+		best_d = d_heli
+		_active_onboard_prompt = "[E] 🚁 Điều Hành Trực Thăng Đuôi Tàu"
+		_active_onboard_action = "onboard_heli_ops"
+
+	if _is_moored_at_berth:
+		var gang_p: Vector3 = _interact_points.get("gangway_deck", Vector3(-5.0, 4.65, 0.0))
+		var d_gang := _onboard_local_pos.distance_to(gang_p)
+		if d_gang < 3.4 and absf(_onboard_local_pos.y - gang_p.y) < 1.65 and d_gang < best_d:
+			best_d = d_gang
+			_active_onboard_prompt = "[E] ⚓ Xuống Cầu Cảng Quân Sự"
+			_active_onboard_action = "onboard_disembark"
+
+
+func _sync_player_onboard_transform() -> void:
+	if _player_ref == null or not is_instance_valid(_player_ref):
+		return
+	if _is_walking_onboard:
+		_player_ref.global_transform = self.global_transform * Transform3D(Basis(Vector3.UP, _onboard_local_yaw), _onboard_local_pos)
+	else:
+		var helm_p: Vector3 = _interact_points.get("helm", Vector3(0.0, 8.40, -6.5))
+		_player_ref.global_transform = self.global_transform * Transform3D(Basis.IDENTITY, helm_p)
+
+
+func _set_interior_lights_visible(show_lights: bool) -> void:
+	for ol in _interior_lights:
+		if ol != null and is_instance_valid(ol):
+			ol.visible = show_lights
+
+
+func _refresh_active_camera_and_lights() -> void:
+	if not _is_controlling:
+		if _chase_cam != null:
+			_chase_cam.current = false
+		if _bridge_cam != null:
+			_bridge_cam.current = false
+		if _walk_cam != null:
+			_walk_cam.current = false
+		_set_interior_lights_visible(false)
+		return
+
+	if _is_walking_onboard:
+		if _chase_cam != null:
+			_chase_cam.current = false
+		if _bridge_cam != null:
+			_bridge_cam.current = false
+		if _walk_cam != null:
+			_walk_cam.make_current()
+		_set_interior_lights_visible(true)
+	elif _cam_mode == 1:
+		if _chase_cam != null:
+			_chase_cam.current = false
+		if _walk_cam != null:
+			_walk_cam.current = false
+		if _bridge_cam != null:
+			_bridge_cam.make_current()
+		_set_interior_lights_visible(true)
+	else:
+		if _bridge_cam != null:
+			_bridge_cam.current = false
+		if _walk_cam != null:
+			_walk_cam.current = false
+		if _chase_cam != null:
+			_chase_cam.make_current()
+		_set_interior_lights_visible(false)
+
+
+func _update_cameras(dt: float) -> void:
+	# Horizon-level smooth exterior chase camera orbit around 80m vessel
+	if _chase_pivot != null and _chase_cam != null:
+		if _is_controlling and not _is_walking_onboard and _cam_mode == 0 and not _rmb_looking and absf(_speed_mps) > 2.2:
+			_orbit_yaw = lerpf(_orbit_yaw, 0.0, clampf(dt * 0.25, 0.0, 1.0))
+		var focus_pos := global_position + Vector3(0.0, 8.8, 0.0)
+		_chase_pivot.global_position = focus_pos
+		var total_yaw := _yaw + _orbit_yaw
+		var horiz := cos(_orbit_pitch) * _orbit_dist
+		var vert := -sin(_orbit_pitch) * _orbit_dist
+		_chase_cam.position = Vector3(sin(total_yaw) * horiz, maxf(vert, 3.2), cos(total_yaw) * horiz)
+		_chase_cam.look_at(focus_pos, Vector3.UP)
+
+	if _bridge_pivot != null:
+		_bridge_pivot.rotation = Vector3(_bridge_pitch, _bridge_yaw, 0.0)
+
+
+# ==============================================================================
+# TWIN 23mm AUTOCANNONS & TWIN HIGH-PRESSURE FIRE WATER CANNONS
+# ==============================================================================
+func _compute_camera_aim_world_point() -> Vector3:
+	var cam: Camera3D = null
+	if _is_controlling:
+		if _is_walking_onboard:
+			cam = _walk_cam
+		elif _cam_mode == 1:
+			cam = _bridge_cam
+		else:
+			cam = _chase_cam
+	if cam == null or not is_instance_valid(cam):
+		var fwd := Vector3(-sin(_yaw), -0.04, -cos(_yaw)).normalized()
+		return global_position + Vector3(0.0, 6.0, 0.0) + fwd * 180.0
+
+	var origin := cam.global_position
+	var ray_dir := -cam.global_transform.basis.z.normalized()
+	# Intersect ray with sea level Y = 0 when aiming downward so guns & water cannons converge on target point!
+	if ray_dir.y < -0.015:
+		var t_sea := (0.0 - origin.y) / ray_dir.y
+		if t_sea > 14.0 and t_sea < 320.0:
+			return origin + ray_dir * t_sea
+	return origin + ray_dir * 210.0
+
+
+func _aim_pivot_pair(yaw_node: Node3D, pitch_node: Node3D, aim_world: Vector3, dt: float, max_yaw: float, min_pitch: float, max_pitch: float, stow: bool) -> void:
+	if yaw_node == null or not is_instance_valid(yaw_node):
+		return
+	var target_yaw := 0.0
+	var target_pitch := 0.0 if stow else min_pitch
+	if not stow:
+		var yaw_parent := yaw_node.get_parent() as Node3D
+		if yaw_parent != null:
+			var local_t := yaw_parent.to_local(aim_world) - yaw_node.position
+			target_yaw = clampf(atan2(-local_t.x, -local_t.z), -max_yaw, max_yaw)
+			var horiz := sqrt(local_t.x * local_t.x + local_t.z * local_t.z)
+			target_pitch = clampf(atan2(local_t.y, maxf(horiz, 0.5)), min_pitch, max_pitch)
+	yaw_node.rotation.y = lerp_angle(yaw_node.rotation.y, target_yaw, clampf(dt * 4.8, 0.0, 1.0))
+	if pitch_node != null and is_instance_valid(pitch_node):
+		pitch_node.rotation.x = lerpf(pitch_node.rotation.x, target_pitch, clampf(dt * 4.8, 0.0, 1.0))
+
+
+func _update_weapons_and_aim(dt: float) -> void:
+	var aim_world := _compute_camera_aim_world_point()
+	var can_aim := _is_controlling and not _is_walking_onboard
+	var stow_guns := not can_aim
+	var stow_wc := (not can_aim) and (not _water_cannons_active)
+
+	# Aim twin 23mm autocannons smoothly toward camera ray
+	_aim_pivot_pair(_turret_left_yaw, _turret_left_pitch, aim_world, dt, 2.35, -0.18, 0.68, stow_guns)
+	_aim_pivot_pair(_turret_right_yaw, _turret_right_pitch, aim_world, dt, 2.35, -0.18, 0.68, stow_guns)
+
+	# Aim twin bridge-roof water cannons smoothly (elevated parabolic arc 0.14..0.52 rad -> 65-75m reach!)
+	var wc_aim := aim_world + Vector3(0.0, 18.0, 0.0)
+	_aim_pivot_pair(_wc_left_yaw, _wc_left_pitch, wc_aim, dt, 2.05, 0.18, 0.50, stow_wc)
+	_aim_pivot_pair(_wc_right_yaw, _wc_right_pitch, wc_aim, dt, 2.05, 0.18, 0.50, stow_wc)
+
+	# Continuous firing while holding F OR active burst rounds
+	var holding_fire := _is_controlling and not _is_walking_onboard and not _is_input_blocked() and Input.is_key_pressed(KEY_F)
+	_fire_cooldown = maxf(0.0, _fire_cooldown - dt)
+	if (holding_fire or _firing_burst_remaining > 0) and _fire_cooldown <= 0.0:
+		_fire_single_23mm_round()
+		_fire_cooldown = 0.11
+		if _firing_burst_remaining > 0:
+			_firing_burst_remaining -= 1
+
+	# 0.06s Unshaded Muzzle Flash Cone Timers (0 dynamic lights!)
+	if _flash_left_timer > 0.0:
+		_flash_left_timer = maxf(0.0, _flash_left_timer - dt)
+		if _flash_left_mesh != null:
+			_flash_left_mesh.visible = _flash_left_timer > 0.0
+	if _flash_right_timer > 0.0:
+		_flash_right_timer = maxf(0.0, _flash_right_timer - dt)
+		if _flash_right_mesh != null:
+			_flash_right_mesh.visible = _flash_right_timer > 0.0
+
+	# Step Active 23mm TracerPool Bolts & Ocean SplashPool Plumes
+	for entry in _tracer_pool:
+		if not bool(entry["active"]):
+			continue
+		var age: float = float(entry["age"]) + dt
+		entry["age"] = age
+		var mi: MeshInstance3D = entry["node"] as MeshInstance3D
+		if age >= 3.2:
+			entry["active"] = false
+			mi.visible = false
+			continue
+		var pos: Vector3 = entry["pos"] as Vector3
+		var vel: Vector3 = entry["vel"] as Vector3
+		vel.y -= 9.81 * dt
+		pos += vel * dt
+		entry["pos"] = pos
+		entry["vel"] = vel
+		mi.global_position = pos
+		if vel.length_squared() > 0.1:
+			mi.look_at(pos + vel, Vector3.UP)
+
+		var wave_y := 0.0
+		if _ocean_physics != null:
+			wave_y = _ocean_physics.sample_wave_height(pos.x, pos.z)
+		if pos.y <= wave_y:
+			entry["active"] = false
+			mi.visible = false
+			_spawn_ocean_splash(Vector3(pos.x, wave_y, pos.z))
+
+	for sp in _splash_pool:
+		if not bool(sp["active"]):
+			continue
+		var age: float = float(sp["age"]) + dt
+		sp["age"] = age
+		var sroot: Node3D = sp["node"] as Node3D
+		if age >= 1.05:
+			sp["active"] = false
+			sroot.visible = false
+			continue
+		var u := age / 1.05
+		var rise := sin(clampf(u * 1.15, 0.0, 1.0) * PI)
+		var col_mi: MeshInstance3D = sp["col_mi"] as MeshInstance3D
+		var ring_mi: MeshInstance3D = sp["ring_mi"] as MeshInstance3D
+		var smat: StandardMaterial3D = sp["mat"] as StandardMaterial3D
+		var h := maxf(0.35, rise * 7.8)
+		col_mi.scale = Vector3(0.75 + u * 1.05, h, 0.75 + u * 1.05)
+		col_mi.position.y = h * 0.5
+		var ring_s := 0.65 + u * 2.5
+		ring_mi.scale = Vector3(ring_s, 1.0, ring_s)
+		smat.albedo_color.a = clampf((1.0 - u) * 0.94, 0.0, 0.94)
+
+	# Water Cannon Pressurized Audio Loop
+	if _water_jet_player != null and is_instance_valid(_water_jet_player) and not _is_headless:
+		var target_db := -11.5 if _water_cannons_active else -68.0
+		_water_jet_player.volume_db = lerpf(_water_jet_player.volume_db, target_db, clampf(dt * 7.0, 0.0, 1.0))
+
+
+func _fire_single_23mm_round() -> void:
+	var use_left := (_fire_alternate_side % 2 == 0)
+	_fire_alternate_side += 1
+	var muzzle: Node3D = _turret_left_muzzle if use_left else _turret_right_muzzle
+	if muzzle == null:
+		muzzle = _turret_right_muzzle if use_left else _turret_left_muzzle
+	if muzzle == null:
+		return
+
+	var launch_pos := muzzle.global_position
+	var barrel_dir := (-muzzle.global_transform.basis.z).normalized()
+	# Slight realistic naval autocannon dispersion
+	barrel_dir = (barrel_dir + Vector3(
+		_rng.randf_range(-0.012, 0.012),
+		_rng.randf_range(-0.009, 0.009),
+		_rng.randf_range(-0.012, 0.012)
+	)).normalized()
+
+	var entry := _tracer_pool[_tracer_next_idx]
+	_tracer_next_idx = (_tracer_next_idx + 1) % _tracer_pool.size()
+	var mi: MeshInstance3D = entry["node"] as MeshInstance3D
+	entry["active"] = true
+	entry["age"] = 0.0
+	entry["pos"] = launch_pos
+	entry["vel"] = barrel_dir * 185.0 + _world_vel
+	mi.global_position = launch_pos
+	mi.look_at(launch_pos + barrel_dir * 10.0, Vector3.UP)
+	mi.visible = true
+
+	if use_left:
+		_flash_left_timer = 0.09
+		if _flash_left_mesh != null:
+			_flash_left_mesh.visible = true
+			_flash_left_mesh.rotation.y = _rng.randf_range(0.0, TAU)
+	else:
+		_flash_right_timer = 0.09
+		if _flash_right_mesh != null:
+			_flash_right_mesh.visible = true
+			_flash_right_mesh.rotation.y = _rng.randf_range(0.0, TAU)
+
+	if _cannon_sfx_player != null and is_instance_valid(_cannon_sfx_player) and not _is_headless:
+		_cannon_sfx_player.pitch_scale = _rng.randf_range(0.93, 1.08)
+		_cannon_sfx_player.play()
+
+
+func _spawn_ocean_splash(hit_pos: Vector3) -> void:
+	var sp := _splash_pool[_splash_next_idx]
+	_splash_next_idx = (_splash_next_idx + 1) % _splash_pool.size()
+	var sroot: Node3D = sp["node"] as Node3D
+	sp["active"] = true
+	sp["age"] = 0.0
+	sp["base_pos"] = hit_pos
+	sroot.global_position = hit_pos
+	sroot.rotation.y = _rng.randf_range(0.0, TAU)
+	sroot.visible = true
+
+
+func _update_water_cannon_ribbons(_dt: float) -> void:
+	if not _water_cannons_active:
+		if _wc_mi_l != null and _wc_mi_l.visible:
+			_wc_mesh_l.clear_surfaces()
+			_wc_mi_l.visible = false
+		if _wc_mi_r != null and _wc_mi_r.visible:
+			_wc_mesh_r.clear_surfaces()
+			_wc_mi_r.visible = false
+		if _wc_mist_l != null:
+			_wc_mist_l.emitting = false
+			_wc_mist_l.visible = false
+		if _wc_mist_r != null:
+			_wc_mist_r.emitting = false
+			_wc_mist_r.visible = false
+		return
+
+	_rebuild_single_water_arc(_wc_left_nozzle, _wc_mesh_l, _wc_mi_l, _wc_mist_l, 0.0)
+	_rebuild_single_water_arc(_wc_right_nozzle, _wc_mesh_r, _wc_mi_r, _wc_mist_r, 1.7)
+
+
+func _rebuild_single_water_arc(
+	nozzle: Node3D,
+	mesh: ImmediateMesh,
+	mi: MeshInstance3D,
+	mist: GPUParticles3D,
+	phase_off: float
+) -> void:
+	if nozzle == null or mesh == null or mi == null:
+		return
+	mesh.clear_surfaces()
+	var p0 := nozzle.global_position
+	# Anchor ImmediateMesh MeshInstance3D directly at nozzle p0 using local offsets (pt - p0)
+	# so frustum culling ALWAYS stays centered on the live arc even far from world origin (0,0,0)!
+	mi.global_position = p0
+	mi.global_basis = Basis.IDENTITY
+
+	var launch_dir := (-nozzle.global_transform.basis.z).normalized()
+	# Pressurized naval monitor jet velocity (~29.5 m/s + ship velocity -> dramatic 65-75m parabolic arc!)
+	var v0 := launch_dir * 29.5 + _world_vel * 0.65
+	var g := -9.81
+
+	# Solve approximate time until hitting sea Y = 0
+	var disc := v0.y * v0.y - 2.0 * g * p0.y
+	var t_hit := 2.8
+	if disc >= 0.0:
+		t_hit = clampf((-v0.y - sqrt(disc)) / g, 0.6, 4.8)
+
+	const SEGS := 22
+	var pts := PackedVector3Array()
+	pts.resize(SEGS + 1)
+	for i in range(SEGS + 1):
+		var u := float(i) / float(SEGS)
+		var t := u * t_hit
+		var pt := p0 + v0 * t + Vector3(0.0, 0.5 * g * t * t, 0.0)
+		# Subtle organic spray flutter expanding near impact
+		var wobble := sin(_anim_t * 14.0 - u * 11.0 + phase_off) * (0.04 + u * 0.24)
+		pt.y += wobble * 0.45
+		pts[i] = pt - p0
+	var hit_pos := p0 + pts[SEGS]
+	if _ocean_physics != null:
+		hit_pos.y = _ocean_physics.sample_wave_height(hit_pos.x, hit_pos.z)
+
+	mesh.surface_begin(Mesh.PRIMITIVE_TRIANGLES, _wc_mat)
+	for i in range(SEGS):
+		var u0 := float(i) / float(SEGS)
+		var u1 := float(i + 1) / float(SEGS)
+		var a := pts[i]
+		var b := pts[i + 1]
+		var seg_dir := (b - a).normalized()
+		var side := seg_dir.cross(Vector3.UP)
+		if side.length_squared() < 0.001:
+			side = Vector3.RIGHT
+		else:
+			side = side.normalized()
+		var up_v := side.cross(seg_dir).normalized()
+
+		var w0 := lerpf(0.24, 1.65, pow(u0, 1.12))
+		var w1 := lerpf(0.24, 1.65, pow(u1, 1.12))
+		var pulse0 := 0.88 + 0.12 * sin(_anim_t * 18.0 - u0 * 14.0 + phase_off)
+		var pulse1 := 0.88 + 0.12 * sin(_anim_t * 18.0 - u1 * 14.0 + phase_off)
+		var c0 := Color(0.96, 0.99, 1.0, clampf(lerpf(0.96, 0.56, u0) * pulse0, 0.25, 0.98))
+		var c1 := Color(0.96, 0.99, 1.0, clampf(lerpf(0.96, 0.56, u1) * pulse1, 0.25, 0.98))
+
+		# Crossed ribbon (+ cross-section) looks volumetric from Bridge, Chase, AND Walk deck angles!
+		for axis: Vector3 in [side, up_v]:
+			var a_l: Vector3 = a - axis * w0
+			var a_r: Vector3 = a + axis * w0
+			var b_l: Vector3 = b - axis * w1
+			var b_r: Vector3 = b + axis * w1
+
+			mesh.surface_set_color(c0); mesh.surface_add_vertex(a_l)
+			mesh.surface_set_color(c0); mesh.surface_add_vertex(a_r)
+			mesh.surface_set_color(c1); mesh.surface_add_vertex(b_r)
+
+			mesh.surface_set_color(c0); mesh.surface_add_vertex(a_l)
+			mesh.surface_set_color(c1); mesh.surface_add_vertex(b_r)
+			mesh.surface_set_color(c1); mesh.surface_add_vertex(b_l)
+	mesh.surface_end()
+	mi.visible = true
+
+	if mist != null and is_instance_valid(mist):
+		mist.global_position = hit_pos + Vector3(0.0, 0.45, 0.0)
+		mist.visible = true
+		mist.emitting = true
+
+
+# ==============================================================================
+# MECHANICAL SUBSYSTEMS & LIVE ANIMATION OF 5 COAST GUARD CREW NPCS
+# ==============================================================================
+func _update_mechanical_subsystems(dt: float, throttle: float) -> void:
+	# 1. Twin Mast Radars spinning continuously
+	for i in range(_radars.size()):
+		var rad := _radars[i]
+		if rad != null and is_instance_valid(rad):
+			rad.rotation.y = wrapf(rad.rotation.y + dt * (1.55 + float(i) * 0.72), -PI, PI)
+
+	# 2. Twin Underwater Bronze Propellers proportional to speed
+	if not _is_moored_at_berth:
+		var spin := (_speed_mps * 1.05 + throttle * 1.8) * dt
+		if absf(spin) > 0.001:
+			for i in range(_propellers.size()):
+				var prop := _propellers[i]
+				if prop != null and is_instance_valid(prop):
+					var dir_s := 1.0 if (i % 2 == 0) else -1.0
+					prop.rotation.z = wrapf(prop.rotation.z + spin * dir_s, -PI, PI)
+
+	# 3. Twin Rudders deflecting cleanly with helm
+	for rud in _rudders:
+		if rud != null and is_instance_valid(rud):
+			rud.rotation.y = lerpf(rud.rotation.y, _rudder * 0.52, clampf(dt * 6.0, 0.0, 1.0))
+
+	# 4. Bridge Helm Wheel rotating with rudder input
+	if _helm_wheel != null and is_instance_valid(_helm_wheel):
+		_helm_wheel.rotation.z = lerpf(_helm_wheel.rotation.z, -_rudder * 1.55, clampf(dt * 6.0, 0.0, 1.0))
+
+
+func _update_crew_animations(dt: float) -> void:
+	if _crew_rigs.is_empty():
+		return
+	# Throttle crew bone updates cleanly to ~20Hz when not directly aboard (saves mobile CPU!)
+	_crew_anim_accum += dt
+	var min_interval := 0.033 if _is_controlling else 0.066
+	if _crew_anim_accum < min_interval:
+		return
+	var step_dt := _crew_anim_accum
+	_crew_anim_accum = 0.0
+
+	if not _is_controlling:
+		var cam := get_viewport().get_camera_3d()
+		if cam != null and cam.global_position.distance_squared_to(global_position) > 220.0 * 220.0:
+			return
+
+	var heli_marshalling := (_sar_heli != null and is_instance_valid(_sar_heli) and _sar_heli.is_taking_off_or_landing())
+	var blend := clampf(step_dt * 10.0, 0.05, 0.65)
+
+	for i in range(_crew_rigs.size()):
+		var entry: Dictionary = _crew_rigs[i]
+		var rig_v: Variant = entry.get("rig")
+		if not (rig_v is Dictionary) or (rig_v as Dictionary).is_empty():
+			continue
+		var rig := rig_v as Dictionary
+		var role := str(entry.get("role", ""))
+		var seated := bool(entry.get("seated", false))
+		var t_off := _anim_t + float(i) * 1.17
+
+		match role:
+			"helmsman":
+				if seated:
+					HumanoidRigHelper.apply_pose(rig, "steer_wheel", t_off, 1.0, blend, 0.0, _rudder * 0.35, -0.04, _rudder * 0.65, 0.52)
+				else:
+					HumanoidRigHelper.apply_pose(rig, "idle", t_off, 1.0, blend, 0.0, _rudder * 0.45, -0.04, _rudder * 0.65)
+			"lookout":
+				var scan_yaw := sin(_anim_t * 0.42) * 0.72
+				var scan_pitch := -0.03 + sin(_anim_t * 0.28) * 0.05
+				HumanoidRigHelper.apply_pose(rig, "idle", t_off, 1.0, blend, 0.0, scan_yaw, scan_pitch)
+			"cic_officer":
+				HumanoidRigHelper.apply_pose(rig, "type_radar", t_off, 1.0, blend, 0.0, sin(_anim_t * 0.65) * 0.18, -0.06, 0.0, 0.525)
+			"medic":
+				HumanoidRigHelper.apply_pose(rig, "examine_med", t_off, 1.0, blend, 0.0, sin(_anim_t * 0.52) * 0.22, -0.08)
+			"flight_deck":
+				if heli_marshalling:
+					# Energetic flight-deck wand marshalling during SAR Heli spool-up, takeoff & landing!
+					HumanoidRigHelper.apply_pose(rig, "wave", _anim_t * 1.35, 1.0, blend, 0.0, sin(_anim_t * 1.6) * 0.24, 0.18)
+				else:
+					HumanoidRigHelper.apply_pose(rig, "idle", t_off, 1.0, blend, 0.0, sin(_anim_t * 0.48) * 0.35, 0.02)
+			_:
+				HumanoidRigHelper.apply_pose(rig, "sit_chair" if seated else "idle", t_off, 1.0, blend)
+
+
+# ==============================================================================
+# PUBLIC API CONTRACT (main_world.gd, IslandCommandManager, SaveManager, CSB8002HUD)
+# ==============================================================================
+func get_interact_prompt() -> String:
+	return "[E] 🚢 Lên Tàu Cảnh Sát Biển CSB 8002 · DN-2000"
+
+
+func get_interact_world_pos() -> Vector3:
+	var dist_berth := Vector2(global_position.x - BERTH_POS.x, global_position.z - BERTH_POS.z).length()
+	if dist_berth < 26.0:
+		return PIER_INTERACT_POS
+	return global_position + Vector3(0.0, 5.5, 0.0)
+
+
+func get_interact_radius() -> float:
+	return 18.0
+
+
+func enter_vehicle(player: Node3D) -> void:
+	_player_ref = player
+	_is_controlling = true
+	_is_walking_onboard = false
+	_cam_mode = 0
+	_touch_move = Vector2.ZERO
+	_orbit_yaw = 0.0
+	_orbit_pitch = -0.20
+	_bridge_yaw = 0.0
+	_bridge_pitch = -0.05
+	var spawn_v: Variant = _interact_points.get("walk_spawn", Vector3(0.0, 8.40, -5.0))
+	if spawn_v is Vector3:
+		_onboard_local_pos = spawn_v as Vector3
+	_onboard_local_yaw = 0.0
+	_onboard_local_pitch = -0.04
+	_sync_player_onboard_transform()
+	_refresh_active_camera_and_lights()
+	if _hud_ref != null and is_instance_valid(_hud_ref) and _hud_ref.has_method("show_for_vessel"):
+		_hud_ref.call("show_for_vessel", self)
+	vessel_announcement.emit("🚢 Đã lên Tàu Cảnh Sát Biển CSB 8002 · DN-2000! Nhấn [V] đổi Buồng Lái, [C] Đi Dạo Khoang, [F] Pháo 23mm, [R] Vòi Rồng!")
+
+
+func exit_vehicle() -> Vector3:
+	_is_controlling = false
+	_is_walking_onboard = false
+	_rmb_looking = false
+	_release_mouse_capture()
+	_touch_move = Vector2.ZERO
+	_use_throttle_override = false
+	_throttle_override = 0.0
+	_firing_burst_remaining = 0
+	_water_cannons_active = false
+	_active_onboard_prompt = ""
+	_active_onboard_action = ""
+	_refresh_active_camera_and_lights()
+	if _hud_ref != null and is_instance_valid(_hud_ref) and _hud_ref.has_method("hide_hud"):
+		_hud_ref.call("hide_hud")
+	_player_ref = null
+
+	var pos2 := Vector2(global_position.x, global_position.z)
+	if not autopilot_mission and pos2.distance_to(Vector2(BERTH_POS.x, BERTH_POS.z)) < 8.0 and absf(_speed_mps) < 1.2:
+		_set_moored_at_berth(true)
+
+	if pos2.distance_to(Vector2(BERTH_POS.x, BERTH_POS.z)) < 58.0:
+		return PIER_EXIT_POS
+	if pos2.x >= 10.0 and pos2.x <= 250.0 and pos2.y >= -18.0 and pos2.y <= 35.0:
+		return Vector3(clampf(pos2.x, 24.0, 238.0), 2.95, 2.0)
+	if pos2.distance_to(DK1_CENTER) < 95.0:
+		return Vector3(DK1_CENTER.x + 8.0, 12.25, DK1_CENTER.y + 7.5)
+	return PIER_EXIT_POS
+
+
+func is_player_controlling() -> bool:
+	return _is_controlling
+
+
+func is_walking_onboard() -> bool:
+	return _is_controlling and _is_walking_onboard
+
+
+func set_touch_input(move_vec: Vector2, look_delta: Vector2) -> void:
+	if not _is_controlling:
+		return
+	_touch_move = move_vec.limit_length(1.0)
+	if look_delta.length_squared() <= 0.0001:
+		return
+	if _is_walking_onboard:
+		_onboard_local_yaw = wrapf(_onboard_local_yaw - look_delta.x * _touch_look_sens, -PI, PI)
+		_onboard_local_pitch = clampf(_onboard_local_pitch - look_delta.y * _touch_look_sens, -1.12, 1.08)
+	elif _cam_mode == 1:
+		_bridge_yaw = clampf(_bridge_yaw - look_delta.x * _touch_look_sens, -1.95, 1.95)
+		_bridge_pitch = clampf(_bridge_pitch - look_delta.y * _touch_look_sens, -0.48, 0.42)
+	else:
+		_orbit_yaw = wrapf(_orbit_yaw - look_delta.x * _touch_look_sens, -PI, PI)
+		_orbit_pitch = clampf(_orbit_pitch - look_delta.y * _touch_look_sens, -0.82, 0.14)
+
+
+func set_hud(hud: Node) -> void:
+	_hud_ref = hud
+	if _hud_ref != null and is_instance_valid(_hud_ref):
+		if _hud_ref.has_signal("action_pressed") and not _hud_ref.is_connected("action_pressed", trigger_action):
+			_hud_ref.connect("action_pressed", trigger_action)
+		if _hud_ref.has_signal("throttle_selected") and not _hud_ref.is_connected("throttle_selected", set_throttle_override):
+			_hud_ref.connect("throttle_selected", set_throttle_override)
+
+
+func set_throttle_override(throttle_norm: float) -> void:
+	_throttle_override = clampf(throttle_norm, -1.0, 1.0)
+	_use_throttle_override = absf(_throttle_override) > 0.02
+	if _use_throttle_override and autopilot_mission:
+		autopilot_mission = false
+		_ap_mode = ""
+		_ap_phase = 0
+		_ap_mission_label = "Thủ Trưởng Trực Tiếp Lái"
+	if _use_throttle_override and _is_moored_at_berth:
+		_unmoor_vessel("⚓ Tháo dây neo & thu cầu lên tàu — Tàu CSB 8002 rời Cầu Cảng 3 Đông!")
+
+
+func trigger_action(action_id: String) -> void:
+	var cur_frame := Engine.get_process_frames()
+	if _last_action_frame == cur_frame and _last_action_id == action_id:
+		return
+	_last_action_frame = cur_frame
+	_last_action_id = action_id
+
+	match action_id:
+		"cam", "toggle_cam":
+			if _is_walking_onboard:
+				_is_walking_onboard = false
+				_cam_mode = 1
+			else:
+				_cam_mode = 1 if _cam_mode == 0 else 0
+			_refresh_active_camera_and_lights()
+			vessel_announcement.emit("👁 Đã chuyển sang %s!" % ("Buồng Lái Toàn Cảnh 270°" if _cam_mode == 1 else "Góc Nhìn Ngoài Tàu"))
+		"toggle_walk", "walk_mode":
+			_is_walking_onboard = not _is_walking_onboard
+			if _is_walking_onboard:
+				var spawn_v: Variant = _interact_points.get("walk_spawn", Vector3(0.0, 8.40, -5.0))
+				if spawn_v is Vector3:
+					var sp := spawn_v as Vector3
+					var valid_y := _sample_onboard_floor_y(_onboard_local_pos.x, _onboard_local_pos.z, _onboard_local_pos.y)
+					if is_nan(valid_y):
+						_onboard_local_pos = sp
+				_touch_move = Vector2.ZERO
+				_refresh_active_camera_and_lights()
+				vessel_announcement.emit("🚶 Chế độ Đi Dạo Khoang CSB 8002! Tự do di chuyển Buồng Lái ↔ Cầu Thang ↔ CIC ↔ Y Tế ↔ Sàn Đáp Đuôi Tàu!")
+			else:
+				_active_onboard_prompt = ""
+				_active_onboard_action = ""
+				_cam_mode = 1
+				_refresh_active_camera_and_lights()
+				vessel_announcement.emit("☸ Đã quay lại vị trí Cầm Lái tại Buồng Lái CSB 8002!")
+		"water_cannon":
+			_water_cannons_active = not _water_cannons_active
+			vessel_announcement.emit("💦 Hệ thống 2 Vòi Rồng Chữa Cháy Cao Áp (70m): %s!" % ("PHUN CÔNG SUẤT TỐI ĐA" if _water_cannons_active else "ĐÃ TẮT"))
+		"autocannon", "fire_23mm":
+			_firing_burst_remaining = mini(_firing_burst_remaining + 6, 12)
+			if _is_walking_onboard:
+				vessel_announcement.emit("🔫 Hai tháp Pháo Hải Quân 23mm khai hỏa loạt đạn cảnh cáo!")
+		"heli_patrol":
+			if _sar_heli != null:
+				_sar_heli.command_patrol()
+		"heli_rescue":
+			if _sar_heli != null:
+				_sar_heli.command_rescue(RESCUE_BOAT_XZ)
+		"heli_recall":
+			if _sar_heli != null:
+				_sar_heli.command_recall()
+		"autopilot", "autopilot_cycle":
+			if not autopilot_mission:
+				start_autopilot_patrol("patrol")
+			elif _ap_mode == "patrol":
+				start_autopilot_patrol("dk1")
+			elif _ap_mode == "dk1":
+				start_autopilot_patrol("rescue")
+			elif _ap_mode == "rescue":
+				start_autopilot_patrol("return")
+			else:
+				start_autopilot_patrol("stop")
+		"autopilot_patrol":
+			start_autopilot_patrol("patrol")
+		"autopilot_dk1":
+			start_autopilot_patrol("dk1")
+		"autopilot_rescue":
+			start_autopilot_patrol("rescue")
+		"autopilot_return":
+			start_autopilot_patrol("return")
+		"autopilot_stop":
+			start_autopilot_patrol("stop")
+		"throttle_full":
+			set_throttle_override(1.0)
+		"throttle_half":
+			set_throttle_override(0.55)
+		"throttle_stop":
+			set_throttle_override(0.0)
+		"throttle_rev":
+			set_throttle_override(-0.55)
+		"horn":
+			_play_ship_horn()
+			vessel_announcement.emit("📯 Tàu CSB 8002 kéo còi chào biển đảo Trường Sa!")
+		"onboard_interact":
+			_execute_onboard_interact()
+		"disembark", "exit":
+			disembark_requested.emit()
+	if _hud_ref != null and is_instance_valid(_hud_ref) and _hud_ref.has_method("update_telemetry"):
+		_hud_ref.call("update_telemetry", get_vessel_telemetry_dict())
+
+
+func _execute_onboard_interact() -> void:
+	match _active_onboard_action:
+		"onboard_helm":
+			_is_walking_onboard = false
+			_cam_mode = 1
+			_active_onboard_prompt = ""
+			_active_onboard_action = ""
+			_refresh_active_camera_and_lights()
+			vessel_announcement.emit("☸ Thủ Trưởng đã vào vị trí Cầm Lái Tàu CSB 8002!")
+		"onboard_heli_ops":
+			if _sar_heli != null:
+				if not _sar_heli.is_airborne() and _sar_heli.get_state() == "parked":
+					_sar_heli.command_patrol()
+				else:
+					_sar_heli.command_recall()
+		"onboard_disembark":
+			disembark_requested.emit()
+
+
+func get_vessel_telemetry_dict() -> Dictionary:
+	var fwd := Vector2(-sin(_yaw), -cos(_yaw))
+	var hdg := int(round(fposmod(rad_to_deg(atan2(fwd.x, -fwd.y)), 360.0))) % 360
+	var heli_lbl := _sar_heli.get_status_label() if _sar_heli != null else "Đậu Sàn Đáp"
+	var heli_state := _sar_heli.get_state() if _sar_heli != null else "parked"
+	return {
+		"knots": absf(_speed_mps) * MPS_TO_KNOTS,
+		"speed_mps": _speed_mps,
+		"heading": hdg,
+		"rudder": _rudder,
+		"throttle": _throttle_override if _use_throttle_override else clampf(_speed_mps / MAX_FORWARD_MPS, -1.0, 1.0),
+		"moored": _is_moored_at_berth,
+		"cam_mode": _cam_mode,
+		"walking_onboard": _is_walking_onboard,
+		"water_cannon_on": _water_cannons_active,
+		"firing_23mm": _firing_burst_remaining > 0,
+		"autopilot_active": autopilot_mission,
+		"autopilot_mode": _ap_mode,
+		"mission_label": _ap_mission_label if autopilot_mission else ("Đang trực tiếp lái" if _is_controlling else ("Neo Cầu Cảng 3" if _is_moored_at_berth else "Trực chiến ngoài khơi")),
+		"heli_state": heli_state,
+		"heli_status": heli_lbl,
+		"heli_airborne": _sar_heli.is_airborne() if _sar_heli != null else false,
+		"onboard_prompt": _active_onboard_prompt if _is_walking_onboard else "",
+		"onboard_action": _active_onboard_action if _is_walking_onboard else "",
+		"world_pos": Vector2(global_position.x, global_position.z),
+	}
+
+
+func get_hud_telemetry() -> String:
+	var tel := get_vessel_telemetry_dict()
+	return "🚢 CSB 8002 · DN-2000 | %.1f kt | HDG %03d° | 🚁 %s" % [
+		float(tel["knots"]),
+		int(tel["heading"]),
+		str(tel["heli_status"]),
+	]
+
+
+func get_action_buttons() -> Array[Dictionary]:
+	return [
+		{"id": "toggle_cam", "label": "Buồng Lái"},
+		{"id": "toggle_walk", "label": "Đi Dạo Khoang"},
+		{"id": "water_cannon", "label": "Vòi Rồng"},
+		{"id": "autocannon", "label": "Pháo 23mm"},
+		{"id": "heli_patrol", "label": "Trực Thăng"},
+		{"id": "autopilot", "label": "Tự Lái"},
+	]
+
+
+func get_world_velocity() -> Vector3:
+	return _world_vel
+
+
+func get_sar_heli() -> CSBSarHeli:
+	return _sar_heli
+
+
+func get_save_state() -> Dictionary:
+	return {
+		"pos": [global_position.x, global_position.y, global_position.z],
+		"yaw": _yaw,
+		"moored": _is_moored_at_berth,
+		"autopilot": autopilot_mission,
+		"ap_mode": _ap_mode,
+		"ap_phase": _ap_phase,
+		"ap_wp_idx": _ap_wp_idx,
+		"ap_label": _ap_mission_label,
+		"sar_heli": _sar_heli.get_save_state() if _sar_heli != null else {},
+	}
+
+
+func restore_save_state(data: Dictionary) -> void:
+	if data.is_empty():
+		_set_moored_at_berth(true)
+		if _sar_heli != null:
+			_sar_heli.restore_save_state({})
+		return
+
+	var pv: Variant = data.get("pos")
+	if pv is Array and (pv as Array).size() == 3:
+		global_position = Vector3(float(pv[0]), float(pv[1]), float(pv[2]))
+		_prev_world_pos = global_position
+	_yaw = float(data.get("yaw", BERTH_YAW))
+	_speed_mps = 0.0
+	_rudder = 0.0
+	_use_throttle_override = false
+	_throttle_override = 0.0
+	_water_cannons_active = false
+	_firing_burst_remaining = 0
+
+	autopilot_mission = bool(data.get("autopilot", false))
+	_ap_mode = str(data.get("ap_mode", ""))
+	_ap_phase = int(data.get("ap_phase", 2 if autopilot_mission else 0))
+	_ap_mission_label = str(data.get("ap_label", "Neo Cầu Cảng 3"))
+	match _ap_mode:
+		"dk1":
+			_ap_route = AUTOPILOT_DK1_WPS.duplicate()
+		"rescue":
+			_ap_route = AUTOPILOT_RESCUE_WPS.duplicate()
+		"return":
+			_ap_route = _build_safe_return_route(Vector2(global_position.x, global_position.z))
+		_:
+			_ap_route = AUTOPILOT_PATROL_WPS.duplicate()
+	_ap_wp_idx = clampi(int(data.get("ap_wp_idx", 0)), 0, maxi(0, _ap_route.size() - 1))
+
+	var d_berth := Vector2(global_position.x - BERTH_POS.x, global_position.z - BERTH_POS.z).length()
+	var wants_moored := bool(data.get("moored", false)) or ((not autopilot_mission) and d_berth < 3.5 and absf(angle_difference(_yaw, BERTH_YAW)) < 0.25)
+	if wants_moored:
+		_set_moored_at_berth(true)
+	else:
+		_set_moored_at_berth(false)
+		_buoyancy_blend = 1.0
+		rotation = Vector3(0.0, _yaw, 0.0)
+
+	var hv: Variant = data.get("sar_heli")
+	if _sar_heli != null:
+		_sar_heli.restore_save_state(hv as Dictionary if hv is Dictionary else {})

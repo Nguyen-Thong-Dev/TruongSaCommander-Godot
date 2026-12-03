@@ -23,6 +23,7 @@ var _cq_boat: Node3D = null
 var _ssn189: Node3D = null
 var _surface_fleet: Node3D = null
 var _helicopter: Node3D = null
+var _csb8002: Node = null
 
 
 func register_world_refs(
@@ -31,7 +32,8 @@ func register_world_refs(
 	cq_boat: Node3D,
 	ssn189: Node3D,
 	surface_fleet: Node3D,
-	helicopter: Node3D
+	helicopter: Node3D,
+	csb8002: Node = null
 ) -> void:
 	_player = player
 	_jeep = jeep
@@ -39,6 +41,7 @@ func register_world_refs(
 	_ssn189 = ssn189
 	_surface_fleet = surface_fleet
 	_helicopter = helicopter
+	_csb8002 = csb8002
 
 
 func mark_gameplay_started() -> void:
@@ -137,6 +140,10 @@ func save_game(reason: String = "manual") -> bool:
 		vessels_dict["surface_fleet"] = sf_st
 	if is_instance_valid(_helicopter):
 		vessels_dict["ec225_pad"] = int(_helicopter.get("_current_pad"))
+	if is_instance_valid(_csb8002) and _csb8002.has_method("get_save_state"):
+		var csb_st: Variant = _csb8002.call("get_save_state")
+		if csb_st is Dictionary:
+			vessels_dict["csb8002"] = csb_st
 
 	var cmd_done: Array[String] = []
 	var cmd_dismissed: Array[String] = []
@@ -329,6 +336,23 @@ func load_game() -> bool:
 			var pad_i := int(vd.get("ec225_pad", 0))
 			_helicopter.set("_current_pad", pad_i)
 			_helicopter.global_position = HelicopterEC225.PAD_DK1 if pad_i == 1 else HelicopterEC225.PAD_TRUONG_SA
+
+	if is_instance_valid(_csb8002) and _csb8002.has_method("restore_save_state"):
+		var csb_data: Dictionary = {}
+		if vv is Dictionary and (vv as Dictionary).get("csb8002") is Dictionary:
+			csb_data = (vv as Dictionary)["csb8002"] as Dictionary
+		elif d.get("csb8002") is Dictionary:
+			csb_data = d["csb8002"] as Dictionary
+		if csb_data.is_empty():
+			# 100% safe when loading legacy V3 / Wave-2 saves lacking "csb8002": reset cleanly to Finger Pier 3 East berth!
+			csb_data = {
+				"moored": true,
+				"autopilot": false,
+				"ap_mode": "",
+				"ap_phase": 0,
+				"ap_label": "Neo Cầu Cảng 3",
+			}
+		_csb8002.call("restore_save_state", csb_data)
 
 	# 5. IslandCommandManager (restore garrison order & reset non-done civic tasks cleanly to "active"!)
 	var cm_v: Variant = d.get("command_mgr")

@@ -88,7 +88,7 @@ var civic_situations: Array[Dictionary] = [
 	{"id": "lighthouse_check", "icon": "🗼", "title": "5. Kiểm tra đèn Hải Đăng 30m trước đêm giông", "pos": Vector3(86.0, 2.55, -184.0), "done": false, "diary": "d09", "desc": "Tới chân Hải Đăng Trường Sa (86, -192) kiểm tra trục xoay và nguồn điện dự phòng."},
 	{"id": "pagoda_incense", "icon": "🏮", "title": "6. Dâng hương cầu bình an tại Chùa Trường Sa", "pos": Vector3(114.0, 2.55, -184.0), "done": false, "diary": "d10", "desc": "Ghé Chùa Trường Sa Lớn (118, -192) dâng hương cùng Thầy Thích Minh Tâm cầu bình an cho đảo."},
 	{"id": "seafood_feast", "icon": "🍲", "title": "7. Mua hải sản Âu Tàu + hái rau nấu liên hoan", "pos": Vector3(-94.0, 2.50, -244.0), "done": false, "diary": "d11", "desc": "Thu hoạch rau xanh (-94, -246) hoặc nấu cá tươi trong Bếp Nhà Riêng tổ chức liên hoan quân dân."},
-	{"id": "boat_rescue_choice", "icon": "🆘", "title": "8. Tàu cá hỏng máy ngoài khơi (-480, 140)", "pos": Vector3(-480.0, 0.0, 140.0), "done": false, "diary": "d12", "desc": "Tàu cá QNg-918 báo hỏng máy! Chọn đích thân lái CQ-01/SSN-189 ra cứu HOẶC ra lệnh cử Tàu Ngầm SSN-189 AI đi cứu!"},
+	{"id": "boat_rescue_choice", "icon": "🆘", "title": "8. Tàu cá hỏng máy ngoài khơi (-480, 140)", "pos": Vector3(-480.0, 0.0, 140.0), "done": false, "diary": "d12", "desc": "Tàu cá QNg-918 báo hỏng máy! Chọn đích thân lái CSB 8002 / CQ-01 ra cứu HOẶC ra lệnh cử Tàu CSB 8002 & Trực Thăng SAR đi cứu!"},
 ]
 
 var unlocked_diary_ids: Array[String] = ["d01"]
@@ -212,8 +212,9 @@ func issue_storm_prep_action(prep_id: String) -> String:
 			msg = "🪖 Đã điều Lữ đoàn HQĐB 147 tỏa sang Thị trấn giúp 6 hộ dân chằng chống mái nhà!"
 		"rescue_standby":
 			storm_prep_rescue = true
-			IslandCommandManager.issue_fleet_order("ssn189", "rescue")
-			msg = "⚓ Đã cử Tàu Ngầm SSN-189 Bạch Đằng ứng trực cứu hộ vùng biển Trường Sa!"
+			IslandCommandManager.issue_fleet_order("csb8002", "rescue")
+			IslandCommandManager.issue_fleet_order("csb8002", "csb_heli_patrol")
+			msg = "🚢🚁 Đã cử Tàu Cảnh Sát Biển CSB 8002 & Trực Thăng SAR xuất kích ứng trực cứu hộ vùng biển Trường Sa!"
 	if storm_prep_boats and storm_prep_roofs and storm_prep_rescue:
 		unlock_diary("d19")
 		if storm_stage == 1:
@@ -301,15 +302,40 @@ func complete_civic_situation(sit_id: String, custom_msg: String = "") -> bool:
 	return false
 
 
-func resolve_offshore_boat_rescue(by_fleet_order: bool) -> String:
+func resolve_offshore_boat_rescue(mode_or_fleet: Variant = false) -> String:
+	if mode_or_fleet is String:
+		var mode_s := (mode_or_fleet as String).to_lower()
+		if mode_s == "csb8002" or mode_s == "csb_heli":
+			var completed := complete_civic_situation(
+				"boat_rescue_choice",
+				"🚢🚁 Tàu Cảnh Sát Biển CSB 8002 & Trực Thăng SAR đã cứu hộ thành công tàu cá QNg-918 ngoài khơi! (+5⭐ +6❤️)"
+			)
+			if completed:
+				GameState.add_prestige(1.0)
+				GameState.add_morale(1.0)
+			return "Tàu CSB 8002 & Trực Thăng SAR đã hoàn thành cứu hộ tàu cá ngoài khơi!"
+		elif mode_s == "fleet" or mode_s == "order" or mode_s == "true":
+			mode_or_fleet = true
+		else:
+			mode_or_fleet = false
+
+	var by_fleet_order := bool(mode_or_fleet)
 	if by_fleet_order:
-		IslandCommandManager.issue_fleet_order("ssn189", "rescue")
-		complete_civic_situation("boat_rescue_choice", "⚓ Thủ Trưởng ra lệnh cử Tàu Ngầm SSN-189 Bạch Đằng xuất kích cứu hộ thành công tàu cá QNg-918 ngoài khơi! (+4⭐ +5❤️)")
-		return "Đã cử Tàu Ngầm SSN-189 Bạch Đằng cứu hộ tàu cá hỏng máy thành công!"
+		IslandCommandManager.issue_fleet_order("csb8002", "rescue")
+		IslandCommandManager.issue_fleet_order("csb8002", "csb_heli_rescue")
+		complete_civic_situation(
+			"boat_rescue_choice",
+			"🚢🚁 Thủ Trưởng ra lệnh cử Tàu CSB 8002 & Trực Thăng SAR xuất kích cứu hộ thành công tàu cá QNg-918 ngoài khơi! (+4⭐ +5❤️)"
+		)
+		return "Đã cử Tàu CSB 8002 & Trực Thăng SAR xuất kích cứu hộ tàu cá hỏng máy!"
 	else:
-		complete_civic_situation("boat_rescue_choice", "🚤 Thủ Trưởng đích thân lái tàu vượt sóng cứu hộ thành công ngư dân QNg-918! (+6⭐ +7❤️)")
-		GameState.add_prestige(2.0)
-		GameState.add_morale(2.0)
+		var completed_self := complete_civic_situation(
+			"boat_rescue_choice",
+			"🚢 Thủ Trưởng đích thân lái tàu vượt sóng cứu hộ thành công ngư dân QNg-918! (+6⭐ +7❤️)"
+		)
+		if completed_self:
+			GameState.add_prestige(2.0)
+			GameState.add_morale(2.0)
 		return "Thủ Trưởng đích thân cứu hộ thành công tàu cá ngoài khơi!"
 
 
