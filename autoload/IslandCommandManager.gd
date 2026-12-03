@@ -4,7 +4,7 @@ extends Node
 ## (Autoload: IslandCommandManager)
 ## Connects CommanderTablet Tab 2, Tab 3, and Commander Office Desk directly to live 3D systems:
 ## - 5 Garrison Orders with immediate 3D troop/vehicle/missile/audio effects
-## - 5 Autonomous Fleet & Aviation Missions (SSN-189, HQ-015, TT-400TP HQ-377, HQ-561, CASA-212 & EC-225)
+## - Autonomous Fleet & Aviation Missions (SSN-189, Molniya 1241.8 Squadron, HQ-561, CASA-212, EC-225 + Wave 4 CSB-8002 hook)
 ## - Living Civic Requests (optional pin-to-GPS or dismiss tasks from civilians, fishermen & DK1/15)
 
 signal command_announced(msg: String)
@@ -310,30 +310,32 @@ func issue_fleet_order(unit_id: String, mission_id: String) -> String:
 					_:
 						_ssn189.recall_to_berth()
 						msg = "⚓ SSN-189 Bạch Đằng: Đang thu hồi về neo cầu cảng Quân Cảng (68, 18)."
-		"hq015":
-			if _surface_fleet != null:
-				_surface_fleet.set_hq015_mode(mission_id)
+		"hq015", "csb8002":
+			# V4.0 Wave 2: Legacy HQ-015 orders & Wave 4 CSB-8002 hook safely route to SSN-189 Bach Dang until CSB-8002 enters service!
+			if _surface_fleet != null and _surface_fleet.has_method("set_csb8002_mode"):
+				_surface_fleet.call("set_csb8002_mode", mission_id)
+				msg = "🚢 CSB 8002: Triển khai nhiệm vụ %s!" % mission_id
+			elif _ssn189 != null:
 				match mission_id:
-					"sinhton_patrol":
-						msg = "🚢 HQ-015 Trần Hưng Đạo: Xuất kích tuần tra bảo vệ Đảo Sinh Tồn (1320, 340)!"
-					"escort_fishermen":
+					"escort_fishermen", "rescue":
+						_ssn189.start_rescue_mission()
 						GameState.add_morale(3.0)
-						msg = "🚢 HQ-015 Trần Hưng Đạo: Hộ tống đội tàu cá ngư dân ngoài khơi Tây Nam!"
-					"intercept":
-						GameState.add_prestige(2.0)
-						msg = "🚢 HQ-015 Trần Hưng Đạo: Tăng tốc đánh chặn mục tiêu lạ ngoài khơi!"
-					"resupply":
-						msg = "🚢 HQ-015 Trần Hưng Đạo: Chuyển hướng về Quân Cảng Đông tiếp liệu (210, 58)."
+						msg = "⚓ SSN-189 Bạch Đằng: Xuất kích hộ tống & cứu hộ ngư dân ngoài khơi Tây Nam!"
+					"sinhton_patrol", "intercept", "patrol":
+						_ssn189.start_north_patrol()
+						if mission_id == "intercept":
+							GameState.add_prestige(2.0)
+						msg = "⚓ SSN-189 Bạch Đằng: Xuất kích tuần tra bảo vệ vùng biển Quần đảo Trường Sa!"
 					_:
-						msg = "🚢 HQ-015 Trần Hưng Đạo: Thực hiện tuần tra vòng ngoài Trường Sa."
+						_ssn189.recall_to_berth()
+						msg = "⚓ SSN-189 Bạch Đằng: Quay về neo đậu tại Cầu Cảng 1 Quân Cảng Trường Sa."
 		"hq377":
-			if _surface_fleet != null:
-				if mission_id == "dk1_patrol":
-					_surface_fleet.dispatch_hq377_dk1_patrol()
-					msg = "⚡ TT-400TP HQ-377: Xuất kích tốc độ cao tuần tra Nhà Giàn DK1/15 rồi tự về Xưởng Đông!"
-				else:
-					_surface_fleet.recall_hq377_to_dockyard()
-					msg = "⚡ TT-400TP HQ-377: Rút về bến bảo dưỡng Xưởng Đông (178, 16)."
+			# V4.0 Wave 2: Molniya 1241.8 Squadron (HQ-377, HQ-378) moored at Finger Piers 2 & 3; HQ-375 in Floating Drydock
+			if mission_id == "dk1_patrol" and _ssn189 != null:
+				_ssn189.start_north_patrol()
+				msg = "⚓ Biên đội Molniya 377/378 trực chiến tại Cầu 2-3; Tàu Ngầm SSN-189 xuất kích tuần tra thay thế!"
+			else:
+				msg = "⚓ Biên đội Molniya 1241.8 (HQ-377 Cầu 2 · HQ-378 Cầu 3 · HQ-375 Ụ Nổi) giữ vững trạng thái sẵn sàng chiến đấu!"
 		"hq561":
 			if _surface_fleet != null:
 				_surface_fleet.call_hq561_urgent_supply()
@@ -367,10 +369,11 @@ func get_fleet_snapshot() -> Dictionary:
 	return {
 		"ssn189_status": str(sub_tel.get("mission_label", "Neo Quân Cảng (68, 18)")),
 		"ssn189_autopilot": bool(sub_tel.get("autopilot_active", false)),
-		"hq015_mode": str(fleet_pos.get("hq015_mode", "patrol")),
-		"hq015_pos": fleet_pos.get("hq015", Vector2(460.0, 180.0)),
-		"hq377_patrol": bool(fleet_pos.get("hq377_patrol", false)),
-		"hq377_pos": fleet_pos.get("hq377", Vector2(178.0, 16.0)),
+		"csb8002_mode": str(fleet_pos.get("csb8002_mode", "standby")),
+		"csb8002_pos": fleet_pos.get("csb8002", Vector2(236.5, 58.0)),
+		"hq377_pos": fleet_pos.get("hq377", Vector2(166.5, 52.0)),
+		"hq378_pos": fleet_pos.get("hq378", Vector2(201.5, 52.0)),
+		"hq375_pos": fleet_pos.get("hq375", Vector2(303.0, 58.0)),
 		"hq561_status": _surface_fleet.get_hq561_status() if _surface_fleet != null else "Đang hải trình",
 		"hq561_pos": fleet_pos.get("hq561", Vector2(-66.0, 760.0)),
 		"casa212_phase": _casa212.get_flight_phase() if _casa212 != null else "Đậu sân đỗ",

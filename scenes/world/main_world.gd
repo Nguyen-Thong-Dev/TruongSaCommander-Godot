@@ -1133,7 +1133,7 @@ func _scan_nearby_interactables() -> void:
 	var is_calling_jeep := false
 	if _commander_jeep != null and is_instance_valid(_commander_jeep) and _active_vehicle == null:
 		var island_t := OceanPhysics.get_normalized_island_t(player_pos.x, player_pos.z)
-		var on_island := (island_t <= 1.15) or (island_t <= 1.75 and player_pos.y >= 2.2)
+		var on_island := (island_t <= 1.15) or (island_t <= 2.60 and player_pos.y >= 2.2)
 		if on_island:
 			var jdist := Vector2(player_pos.x - _commander_jeep.global_position.x, player_pos.z - _commander_jeep.global_position.z).length()
 			is_calling_jeep = _commander_jeep.is_orderly_summoning()
@@ -1816,7 +1816,7 @@ func _run_offline_navmesh_bake() -> void:
 	nav_mesh.filter_low_hanging_obstacles = true
 	nav_mesh.filter_ledge_spans = true
 	nav_mesh.filter_walkable_low_height_spans = true
-	nav_mesh.filter_baking_aabb = AABB(Vector3(-340.0, 2.25, -435.0), Vector3(680.0, 1.15, 465.0))
+	nav_mesh.filter_baking_aabb = AABB(Vector3(-340.0, 2.25, -435.0), Vector3(715.0, 1.15, 575.0))
 	var src_data := NavigationMeshSourceGeometryData3D.new()
 	NavigationServer3D.parse_source_geometry_data(nav_mesh, src_data, _nav_region)
 	NavigationServer3D.bake_from_source_geometry_data(nav_mesh, src_data)

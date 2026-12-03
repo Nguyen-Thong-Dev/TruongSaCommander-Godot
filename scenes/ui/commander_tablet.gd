@@ -209,8 +209,9 @@ class ArchipelagoMapCanvas extends Control:
 		var snap := IslandCommandManager.get_fleet_snapshot()
 		var live_units := [
 			["SSN-189", GameState.sub_pos, Color(0.32, 0.94, 1.0)],
-			["HQ-015", snap.get("hq015_pos", Vector2(460, 180)), Color(1.0, 0.92, 0.45)],
-			["HQ-377", snap.get("hq377_pos", Vector2(178, 16)), Color(0.45, 1.0, 0.65)],
+			["HQ-377", snap.get("hq377_pos", Vector2(166.5, 52.0)), Color(0.45, 1.0, 0.65)],
+			["HQ-378", snap.get("hq378_pos", Vector2(201.5, 52.0)), Color(0.45, 1.0, 0.65)],
+			["HQ-375 (Ụ nổi)", snap.get("hq375_pos", Vector2(303.0, 58.0)), Color(1.0, 0.88, 0.42)],
 			["HQ-561", snap.get("hq561_pos", Vector2(-66, 760)), Color(1.0, 0.68, 0.34)],
 			["Cá Voi", Vector2(GameState.whale_world_pos.x, GameState.whale_world_pos.z), Color(0.54, 0.84, 1.0)],
 		]
@@ -618,15 +619,10 @@ func _build_tab_command(parent: Control) -> Control:
 		["Cứu hộ ngoài khơi", "ssn189", "rescue"],
 		["Về neo (68, 18)", "ssn189", "recall"],
 	])
-	_add_fleet_card(right_vb, "🚢 Tàu Hộ Vệ HQ-015 Trần Hưng Đạo", [
-		["Tuần tra Sinh Tồn", "hq015", "sinhton_patrol"],
-		["Hộ tống tàu cá", "hq015", "escort_fishermen"],
-		["Đánh chặn", "hq015", "intercept"],
-		["Tiếp liệu (210, 58)", "hq015", "resupply"],
-	])
-	_add_fleet_card(right_vb, "⚡ Tàu Tên Lửa TT-400TP HQ-377", [
-		["Xuất kích tuần tra DK1", "hq377", "dk1_patrol"],
-		["Về Xưởng Đông", "hq377", "recall"],
+	_add_fleet_card(right_vb, "⚡ Biên Đội Tàu Tên Lửa Molniya 1241.8 (375 · 377 · 378)", [
+		["Tuần tra Trường Sa", "csb8002", "patrol"],
+		["Hộ tống ngư dân", "csb8002", "escort_fishermen"],
+		["Báo cáo trực chiến", "hq377", "status"],
 	])
 	_add_fleet_card(right_vb, "📦 Tàu Tiếp Tế & Khách HQ-561", [
 		["Gọi chuyến hàng & quà khẩn cấp từ đất liền", "hq561", "urgent_supply"],
@@ -673,10 +669,8 @@ func _refresh_command_tab() -> void:
 		_lbl_garrison_status.text = "Trạng thái bộ đội: %s%s" % [IslandCommandManager.get_garrison_order_label(), t_tag]
 	if _lbl_fleet_status != null:
 		var s := IslandCommandManager.get_fleet_snapshot()
-		_lbl_fleet_status.text = "SSN-189: %s  |  HQ-015: %s  |  HQ-377: %s\nCASA-212: %s  |  EC-225: %s" % [
+		_lbl_fleet_status.text = "SSN-189: %s  |  Molniya 377/378: Trực Bến 2-3 · 375: Ụ Nổi\nCASA-212: %s  |  EC-225: %s" % [
 			s.get("ssn189_status", ""),
-			str(s.get("hq015_mode", "patrol")).to_upper(),
-			"Tuần tra DK1" if bool(s.get("hq377_patrol", false)) else "Xưởng Đông",
 			s.get("casa212_phase", ""),
 			s.get("ec225_status", ""),
 		]
@@ -756,7 +750,7 @@ func _refresh_civic_tab() -> void:
 			s_row.add_child(b_roofs)
 
 			var b_resc := _make_btn(
-				("✅ Đã cử tàu trực cứu hộ" if IslandLifeEvents.storm_prep_rescue else "⚓ 3. Cử tàu HQ-015/SSN-189 trực cứu hộ"),
+				("✅ Đã cử tàu trực cứu hộ" if IslandLifeEvents.storm_prep_rescue else "⚓ 3. Cử Tàu Ngầm SSN-189 trực cứu hộ"),
 				Vector2(250, 44),
 				_style_btn_active if IslandLifeEvents.storm_prep_rescue else _style_btn_gold
 			)
@@ -865,7 +859,7 @@ func _refresh_civic_tab() -> void:
 						close_tablet()
 					)
 					srow.add_child(b_self)
-					var b_fleet := _make_btn("⚓ Cử HQ-015/SSN", Vector2(132, 44), _style_btn_active)
+					var b_fleet := _make_btn("⚓ Cử SSN-189 Cứu", Vector2(132, 44), _style_btn_active)
 					b_fleet.pressed.connect(func() -> void: IslandLifeEvents.resolve_offshore_boat_rescue(true))
 					srow.add_child(b_fleet)
 				else:

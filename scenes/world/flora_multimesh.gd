@@ -1612,7 +1612,7 @@ func _build_breakwater_wave_splashes() -> void:
 	scale_tex.curve = scale_curve
 
 	var tips: Array[Array] = [
-		["SEBreakwaterWaveSplash", Vector3(228.0, 1.8, 36.5), Vector3(0.35, 1.0, 0.55).normalized()],
+		["SEBreakwaterWaveSplash", Vector3(361.5, 1.8, 122.0), Vector3(0.42, 1.0, 0.58).normalized()],
 		["FishingLockNorthWaveSplash", Vector3(-285.0, 1.5, -94.0), Vector3(-0.55, 1.0, -0.25).normalized()],
 		["FishingLockSouthWaveSplash", Vector3(-285.0, 1.5, -62.0), Vector3(-0.55, 1.0, 0.25).normalized()],
 	]

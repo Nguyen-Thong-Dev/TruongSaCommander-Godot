@@ -745,11 +745,11 @@ func _build_solar_streetlamps() -> void:
 		_add_lamp(xforms, Vector3( 6.5, PY, lz), PI * 0.5)
 		_add_lamp(xforms, Vector3(21.5, PY, lz), -PI * 0.5)
 
-	# 7. Main Naval Pier & East Dockyard Quay (Y = 2.85, clear of CQ-01 boarding, crane & workshop!)
+	# 7. Main Naval Pier & Expanded Naval Port Spine (Y = 2.85, clear of CQ-01 boarding, bollards & NavalPierLampPolesMM!)
 	for lx in [34.0, 64.0, 94.0, 120.0]:
 		_add_lamp(xforms, Vector3(lx, PIER_Y, -9.2), 0.0)
-	for lx in [148.0, 178.0, 214.0]:
-		_add_lamp(xforms, Vector3(lx, PIER_Y, -13.2), 0.0)
+	for lx in [153.0, 181.0, 223.0]:
+		_add_lamp(xforms, Vector3(lx, PIER_Y, -9.2), 0.0)
 
 	# 8. Mainland Port Quay & West Causeway
 	_add_lamp(xforms, Vector3(-28.4, PY, -92.0), PI * 0.5)
@@ -1432,7 +1432,8 @@ func _build_trash_bins_and_boards() -> void:
 		[Vector3(-123.5, GY,     -142.8),  PI],       # Coastal Promenade East
 		[Vector3( -68.5, PIER_Y,  -41.5),  0.0],      # Mainland Port Terminal
 		[Vector3(  36.0, PIER_Y,   -8.5),  0.0],      # Main Naval Pier
-		[Vector3( 146.0, PIER_Y,  -12.5),  0.0],      # East Naval Dockyard
+		[Vector3( 135.0, PIER_Y,   -8.4),  0.0],      # Expanded Naval Port Spine
+		[Vector3( 262.0, PIER_Y,  -12.8),  0.0],      # Zone B Heavy Technical Apron
 		[Vector3(-184.0, QUAY_Y, -122.5),  0.0],      # Fishing Lock Quay
 	]
 
@@ -1643,12 +1644,12 @@ func _build_cargo_pallet_mesh() -> ArrayMesh:
 func _build_harbor_nautical_props() -> void:
 	# 9a. Coiled Mooring Ropes & Bollard Rope Wraps (DC #18)
 	var rope_xf: Array[Transform3D] = []
-	# Direct rope wraps around key bollards (Main Naval Pier, East Dockyard, Mainland Port)
+	# Direct rope wraps around key bollards (Main Naval Pier, Expanded Naval Port Finger Piers, Mainland Port)
 	var bollard_wraps: Array[Vector3] = [
 		Vector3( 29.0, PIER_Y,  5.1), Vector3( 51.0, PIER_Y,  5.1),
 		Vector3( 73.0, PIER_Y,  5.1), Vector3( 95.0, PIER_Y,  5.1),
-		Vector3(117.0, PIER_Y,  5.1), Vector3(144.0, PIER_Y,  3.1),
-		Vector3(180.0, PIER_Y,  3.1),
+		Vector3(117.0, PIER_Y,  5.1), Vector3(157.1, PIER_Y, 16.0),
+		Vector3(180.0, PIER_Y,  5.1), Vector3(225.1, PIER_Y, 36.5),
 		Vector3(-94.0, PIER_Y, -32.9), Vector3(-74.0, PIER_Y, -32.9),
 		Vector3(-54.0, PIER_Y, -32.9), Vector3(-34.0, PIER_Y, -32.9),
 	]
@@ -1658,7 +1659,8 @@ func _build_harbor_nautical_props() -> void:
 	# Concentric deck rope coils beside bollards on all 3 harbors (outer + nested inner coil!)
 	var deck_coils: Array[Vector3] = [
 		Vector3( 30.4, PIER_Y,  4.4), Vector3( 74.4, PIER_Y,  4.4),
-		Vector3( 96.4, PIER_Y,  4.4), Vector3(145.4, PIER_Y,  2.4),
+		Vector3( 96.4, PIER_Y,  4.4), Vector3(155.8, PIER_Y, 16.8),
+		Vector3(181.2, PIER_Y,  4.3), Vector3(223.8, PIER_Y, 37.2),
 		Vector3(-82.5, PIER_Y, -33.5), Vector3(-44.0, PIER_Y, -33.5),
 		Vector3(-164.0, QUAY_Y, -119.2), Vector3(-186.5, QUAY_Y, -119.2),
 		Vector3(-218.5, QUAY_Y, -119.2), Vector3(-207.2, QUAY_Y, -104.0),
@@ -1674,14 +1676,17 @@ func _build_harbor_nautical_props() -> void:
 
 	# 9b. Red-White Marine Life Buoys on Harbor Posts (DC #19)
 	var buoy_specs: Array[Array] = [
-		# Main Naval Pier & East Dockyard (clear of SSN door (58,4.4) & CQ-01 boarding (106,-9.5)!)
+		# Main Naval Pier & Expanded Naval Port Finger Piers / Zone B Apron (clear of bollards, gangways & rails!)
 		[Vector3( 24.0, PIER_Y,   5.2), PI],
 		[Vector3( 45.0, PIER_Y,   5.2), PI],
 		[Vector3( 80.0, PIER_Y,   5.2), PI],
 		[Vector3(112.0, PIER_Y,   5.2), PI],
 		[Vector3(120.0, PIER_Y,  -9.2), 0.0],
-		[Vector3(150.0, PIER_Y,   3.2), PI],
-		[Vector3(190.0, PIER_Y,   3.2), PI],
+		[Vector3(157.1, PIER_Y,  31.0), -PI * 0.5],
+		[Vector3(187.0, PIER_Y,   5.2), PI],
+		[Vector3(210.9, PIER_Y,  31.0),  PI * 0.5],
+		[Vector3(225.1, PIER_Y,  62.0), -PI * 0.5],
+		[Vector3(286.0, PIER_Y,  13.3), PI],
 		# Mainland Port Quay
 		[Vector3(-99.0, PIER_Y, -33.0), PI],
 		[Vector3(-69.0, PIER_Y, -33.0), PI],
@@ -1771,16 +1776,16 @@ func _build_harbor_nautical_props() -> void:
 		Color(0.84, 0.64, 0.16), # Industrial Yellow Drum
 	]
 	var pallet_specs: Array[Array] = [
-		# Zone A: Naval Dockyard Crane (154..170, 2.85, -11..-8, flanking crane legs cleanly!)
-		[Vector3(155.2, PIER_Y, -10.2),  0.05],
-		[Vector3(156.9, PIER_Y, -10.2), -0.04],
-		[Vector3(167.8, PIER_Y, -10.2), -0.06],
-		[Vector3(169.5, PIER_Y, -10.2),  0.08],
-		# Zone B: Maintenance Workshop (188..208, 2.85, -11.5, neatly against rear interior wall)
-		[Vector3(189.2, PIER_Y, -11.5),  0.02],
-		[Vector3(190.9, PIER_Y, -11.5), -0.03],
-		[Vector3(204.2, PIER_Y, -11.5), -0.05],
-		[Vector3(205.9, PIER_Y, -11.5),  0.04],
+		# Zone A: Naval Maintenance Zone B Apron West of Hangar (255..265, 2.85, -11.4, clear of Gate & rails!)
+		[Vector3(255.6, PIER_Y, -11.4),  0.05],
+		[Vector3(257.3, PIER_Y, -11.4), -0.04],
+		[Vector3(262.4, PIER_Y, -11.4), -0.06],
+		[Vector3(264.1, PIER_Y, -11.4),  0.08],
+		# Zone B: Naval Maintenance Zone B Apron East of Hangar (323..335, 2.85, -4.0, clear of Containers & rails!)
+		[Vector3(323.2, PIER_Y,  -4.0),  0.02],
+		[Vector3(324.9, PIER_Y,  -4.0), -0.03],
+		[Vector3(333.2, PIER_Y,  -4.0), -0.05],
+		[Vector3(334.9, PIER_Y,  -4.0),  0.04],
 		# Zone C: Logistics Warehouse (42..51, 2.52, -129.2, East of existing crates at 36..38.6 & clear of Kamaz!)
 		[Vector3( 42.4, PY,     -129.2),  0.00],
 		[Vector3( 44.1, PY,     -129.2),  0.04],
@@ -1792,21 +1797,21 @@ func _build_harbor_nautical_props() -> void:
 		[Vector3(-77.1, PIER_Y,  -44.8),  0.04],
 	]
 	var drum_specs: Array[Array] = [
-		# Zone A: Naval Dockyard Crane
-		[Vector3(154.0, PIER_Y,  -9.2), 0],
-		[Vector3(154.7, PIER_Y,  -8.9), 2],
-		[Vector3(154.1, PIER_Y,  -8.4), 1],
-		[Vector3(155.4, PIER_Y,  -8.8), 3],
-		[Vector3(167.2, PIER_Y,  -8.7), 1],
-		[Vector3(167.9, PIER_Y,  -8.5), 0],
-		[Vector3(168.6, PIER_Y,  -8.8), 2],
-		# Zone B: Maintenance Workshop
-		[Vector3(192.4, PIER_Y, -11.8), 0],
-		[Vector3(193.1, PIER_Y, -11.6), 2],
-		[Vector3(192.6, PIER_Y, -11.0), 3],
-		[Vector3(207.4, PIER_Y, -11.8), 1],
-		[Vector3(208.1, PIER_Y, -11.5), 0],
-		[Vector3(207.6, PIER_Y, -10.9), 2],
+		# Zone A: Maintenance Zone B West Staging Yard
+		[Vector3(255.0, PIER_Y,  -9.8), 0],
+		[Vector3(255.7, PIER_Y,  -9.5), 2],
+		[Vector3(255.1, PIER_Y,  -9.0), 1],
+		[Vector3(256.4, PIER_Y,  -9.4), 3],
+		[Vector3(262.0, PIER_Y,  -9.7), 1],
+		[Vector3(262.7, PIER_Y,  -9.4), 0],
+		[Vector3(263.4, PIER_Y,  -9.8), 2],
+		# Zone B: Maintenance Zone B East Staging Yard
+		[Vector3(326.5, PIER_Y,  -4.2), 0],
+		[Vector3(327.2, PIER_Y,  -3.9), 2],
+		[Vector3(326.7, PIER_Y,  -3.3), 3],
+		[Vector3(336.5, PIER_Y,  -4.2), 1],
+		[Vector3(337.2, PIER_Y,  -3.9), 0],
+		[Vector3(336.7, PIER_Y,  -3.3), 2],
 		# Zone C: Logistics Warehouse
 		[Vector3( 47.4, PY,     -129.4), 1],
 		[Vector3( 48.1, PY,     -129.2), 1],
@@ -1837,10 +1842,10 @@ func _build_harbor_nautical_props() -> void:
 		drum_cols.append(drum_palette[ci % drum_palette.size()])
 
 	# Simple StaticBody3D box colliders covering the 7 heavy cargo pallet stacks
-	_add_static_box_collider("PalletStack_CraneW_Col",    Vector3(156.05, PIER_Y + 0.55, -10.2), Vector3(3.3, 1.1, 1.3))
-	_add_static_box_collider("PalletStack_CraneE_Col",    Vector3(168.65, PIER_Y + 0.55, -10.2), Vector3(3.3, 1.1, 1.3))
-	_add_static_box_collider("PalletStack_WorkshopW_Col", Vector3(190.05, PIER_Y + 0.55, -11.5), Vector3(3.3, 1.1, 1.3))
-	_add_static_box_collider("PalletStack_WorkshopE_Col", Vector3(205.05, PIER_Y + 0.55, -11.5), Vector3(3.3, 1.1, 1.3))
+	_add_static_box_collider("PalletStack_CraneW_Col",    Vector3(256.45, PIER_Y + 0.55, -11.4), Vector3(3.3, 1.1, 1.3))
+	_add_static_box_collider("PalletStack_CraneE_Col",    Vector3(263.25, PIER_Y + 0.55, -11.4), Vector3(3.3, 1.1, 1.3))
+	_add_static_box_collider("PalletStack_WorkshopW_Col", Vector3(324.05, PIER_Y + 0.55,  -4.0), Vector3(3.3, 1.1, 1.3))
+	_add_static_box_collider("PalletStack_WorkshopE_Col", Vector3(334.05, PIER_Y + 0.55,  -4.0), Vector3(3.3, 1.1, 1.3))
 	_add_static_box_collider("PalletStack_Warehouse_Col", Vector3( 44.10, PY     + 0.55,-129.2), Vector3(4.9, 1.1, 1.3))
 	_add_static_box_collider("PalletStack_MainlandW_Col", Vector3(-86.55, PIER_Y + 0.55, -44.8), Vector3(3.3, 1.1, 1.3))
 	_add_static_box_collider("PalletStack_MainlandE_Col", Vector3(-77.95, PIER_Y + 0.55, -44.8), Vector3(3.3, 1.1, 1.3))

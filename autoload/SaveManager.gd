@@ -5,7 +5,7 @@ extends Node
 ## - Clock, Day, Weather, Stats (Stamina/Prestige/Morale), 4 Outfits, Inventory, GPS, 7 Wonders, Photo Album, Settings
 ## - Player exterior position & yaw (safe even if saved indoors!)
 ## - CommanderJeep UAZ-469 position & yaw
-## - Fleet & Vessels: SSN-189 (pos/yaw/depth/autopilot), CQ-01, HQ-015, TT-400TP HQ-377, HQ-561, EC-225 Pad
+## - Fleet & Vessels: SSN-189 (pos/yaw/depth/autopilot), CQ-01, HQ-561, EC-225 Pad (safely ignores legacy V3 hq015_* keys!)
 ## - IslandCommandManager garrison orders & civic tasks
 ## - IslandLifeEvents (4-stage storm count, 4 HQ-561 gifts, 8 civic situations, 30-entry Nhật Ký Thủ Trưởng)
 ## Auto-saves automatically on: Sleep, Exiting any building, iOS Backgrounding, and Manual Tablet Save.
@@ -133,19 +133,6 @@ func save_game(reason: String = "manual") -> bool:
 		}
 	if is_instance_valid(_surface_fleet):
 		var sf_st: Dictionary = _surface_fleet.call("get_fleet_save_state") if _surface_fleet.has_method("get_fleet_save_state") else {}
-		if sf_st.is_empty():
-			var p015_v: Variant = _surface_fleet.get("_hq015_pos")
-			var p015 := p015_v as Vector2 if p015_v is Vector2 else Vector2(460.0, 180.0)
-			var p377_v: Variant = _surface_fleet.get("_hq377_pos")
-			var p377 := p377_v as Vector2 if p377_v is Vector2 else Vector2(178.0, 16.0)
-			sf_st = {
-				"hq015_pos": [p015.x, p015.y],
-				"hq015_yaw": float(_surface_fleet.get("_hq015_yaw")),
-				"hq015_mode": str(_surface_fleet.get("_hq015_mode")),
-				"hq377_pos": [p377.x, p377.y],
-				"hq377_yaw": float(_surface_fleet.get("_hq377_yaw")),
-				"hq377_patrol": bool(_surface_fleet.get("_hq377_on_patrol")),
-			}
 		sf_st["hq561_urgent"] = float(_surface_fleet.get("_hq561_urgent_timer"))
 		vessels_dict["surface_fleet"] = sf_st
 	if is_instance_valid(_helicopter):
@@ -333,19 +320,9 @@ func load_game() -> bool:
 
 		if is_instance_valid(_surface_fleet) and vd.get("surface_fleet") is Dictionary:
 			var sf := vd["surface_fleet"] as Dictionary
+			# V4.0 Wave 2: Safely ignore legacy V3 hq015_* / hq377_* save keys!
 			if _surface_fleet.has_method("restore_fleet_save_state"):
 				_surface_fleet.call("restore_fleet_save_state", sf)
-			else:
-				var p015_arr: Variant = sf.get("hq015_pos")
-				if p015_arr is Array and (p015_arr as Array).size() == 2:
-					_surface_fleet.set("_hq015_pos", Vector2(float(p015_arr[0]), float(p015_arr[1])))
-				_surface_fleet.set("_hq015_yaw", float(sf.get("hq015_yaw", 0.0)))
-				_surface_fleet.set("_hq015_mode", str(sf.get("hq015_mode", "patrol")))
-				var p377_arr: Variant = sf.get("hq377_pos")
-				if p377_arr is Array and (p377_arr as Array).size() == 2:
-					_surface_fleet.set("_hq377_pos", Vector2(float(p377_arr[0]), float(p377_arr[1])))
-				_surface_fleet.set("_hq377_yaw", float(sf.get("hq377_yaw", PI * 0.5)))
-				_surface_fleet.set("_hq377_on_patrol", bool(sf.get("hq377_patrol", false)))
 			_surface_fleet.set("_hq561_urgent_timer", float(sf.get("hq561_urgent", 0.0)))
 
 		if is_instance_valid(_helicopter) and vd.has("ec225_pad"):

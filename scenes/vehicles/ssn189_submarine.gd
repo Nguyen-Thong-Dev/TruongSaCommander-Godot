@@ -579,10 +579,19 @@ func _resolve_nav_boundaries(prev_xz: Vector2, next_xz: Vector2) -> Vector2:
 	# 2. Keep hull (beam ~12m) cleanly south/clear of Main Naval Pier, East Dockyard & SE Breakwater
 	# Main Naval Pier [10..126, -10..6] -> keep z >= 15.5 when x in [2..134]
 	p = _push_out_rect(p, 2.0, 134.0, -18.0, 15.5)
-	# East Dockyard + HQ-377 berth [124..226, -18..22]
-	p = _push_out_rect(p, 124.0, 226.0, -20.0, 24.0)
-	# SE Breakwater [216..244, -18..44]
-	p = _push_out_rect(p, 214.0, 244.0, -20.0, 44.0)
+	# V4.0 Wave 2: Extended Naval Port Spine [126..250, -10..6]
+	p = _push_out_rect(p, 124.0, 258.0, -18.0, 15.5)
+	# Finger Pier 2 + Molniya 377 [142..172, 6..100]
+	p = _push_out_rect(p, 134.0, 180.0, 6.0, 108.0)
+	# Finger Pier 3 + Molniya 378 [196..226, 6..108]
+	p = _push_out_rect(p, 188.0, 234.0, 6.0, 116.0)
+	# Zone B Heavy Technical Apron [250..354, -14..14]
+	p = _push_out_rect(p, 246.0, 362.0, -22.0, 22.0)
+	# Floating Drydock [292..314, 14..96]
+	p = _push_out_rect(p, 284.0, 322.0, 14.0, 104.0)
+	# Expanded SE Breakwater [346..362, -14..118] + South Harbor Spur [322..362, 110..124]
+	p = _push_out_rect(p, 338.0, 372.0, -22.0, 132.0)
+	p = _push_out_rect(p, 314.0, 372.0, 102.0, 132.0)
 	# South Naval Causeway [6..22, -108..-10] with submarine beam margin
 	p = _push_out_rect(p, -2.0, 30.0, -116.0, -4.0)
 	# Mainland Port [-118..-12, -56..-22]

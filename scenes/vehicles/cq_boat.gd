@@ -583,10 +583,19 @@ func _resolve_obstacle_avoidance(prev_xz: Vector2, next_xz: Vector2) -> Vector2:
 	# Each AABB: [min_x, max_x, min_z, max_z] with 3.2m hull clearance margin
 	# Main Naval Pier [10..126, -10..6] + CQ boarding step [101..111, -12.7..-10] -> safe z <= -14.2 or z >= 9.4
 	p = _push_out_rect(p, 7.0, 127.5, -13.6, 9.2)
-	# East Dockyard Quay [126..224, -14..4]
-	p = _push_out_rect(p, 123.5, 226.5, -17.2, 7.2)
-	# SE Breakwater [220..236, -14..36]
-	p = _push_out_rect(p, 217.0, 240.5, -17.2, 40.5)
+	# V4.0 Wave 2: Extended Naval Port Spine [126..250, -10..6]
+	p = _push_out_rect(p, 124.0, 253.0, -13.2, 9.2)
+	# Finger Pier 2 [142..158, 6..100] + Molniya 377 [161.4..171.6, 23.5..80.5]
+	p = _push_out_rect(p, 138.8, 175.0, 6.0, 103.5)
+	# Finger Pier 3 [210..226, 6..108] + Molniya 378 [196.4..206.6, 23.5..80.5]
+	p = _push_out_rect(p, 193.0, 229.5, 6.0, 111.5)
+	# Zone B Heavy Technical Apron [250..354, -14..14]
+	p = _push_out_rect(p, 247.0, 357.5, -17.2, 17.2)
+	# Floating Drydock [292..314, 20..96] + Access Bridge [296..310, 14..20]
+	p = _push_out_rect(p, 288.8, 317.5, 14.0, 99.5)
+	# Expanded SE Breakwater [346..362, -14..118] + South Harbor Spur [322..362, 110..124]
+	p = _push_out_rect(p, 342.8, 366.0, -17.2, 127.5)
+	p = _push_out_rect(p, 318.8, 366.0, 106.8, 127.5)
 	# South Naval Causeway [6..22, -108..-10] with hull margin
 	p = _push_out_rect(p, 2.5, 25.5, -111.5, -6.5)
 	# Mainland Port Quay [-110..-18, -48..-32] + West Causeway [-29..-19, -108..-48]

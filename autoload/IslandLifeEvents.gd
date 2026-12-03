@@ -88,7 +88,7 @@ var civic_situations: Array[Dictionary] = [
 	{"id": "lighthouse_check", "icon": "🗼", "title": "5. Kiểm tra đèn Hải Đăng 30m trước đêm giông", "pos": Vector3(86.0, 2.55, -184.0), "done": false, "diary": "d09", "desc": "Tới chân Hải Đăng Trường Sa (86, -192) kiểm tra trục xoay và nguồn điện dự phòng."},
 	{"id": "pagoda_incense", "icon": "🏮", "title": "6. Dâng hương cầu bình an tại Chùa Trường Sa", "pos": Vector3(114.0, 2.55, -184.0), "done": false, "diary": "d10", "desc": "Ghé Chùa Trường Sa Lớn (118, -192) dâng hương cùng Thầy Thích Minh Tâm cầu bình an cho đảo."},
 	{"id": "seafood_feast", "icon": "🍲", "title": "7. Mua hải sản Âu Tàu + hái rau nấu liên hoan", "pos": Vector3(-94.0, 2.50, -244.0), "done": false, "diary": "d11", "desc": "Thu hoạch rau xanh (-94, -246) hoặc nấu cá tươi trong Bếp Nhà Riêng tổ chức liên hoan quân dân."},
-	{"id": "boat_rescue_choice", "icon": "🆘", "title": "8. Tàu cá hỏng máy ngoài khơi (-480, 140)", "pos": Vector3(-480.0, 0.0, 140.0), "done": false, "diary": "d12", "desc": "Tàu cá QNg-918 báo hỏng máy! Chọn đích thân lái CQ-01/SSN-189 ra cứu HOẶC ra lệnh cử HQ-015/SSN-189 AI đi cứu!"},
+	{"id": "boat_rescue_choice", "icon": "🆘", "title": "8. Tàu cá hỏng máy ngoài khơi (-480, 140)", "pos": Vector3(-480.0, 0.0, 140.0), "done": false, "diary": "d12", "desc": "Tàu cá QNg-918 báo hỏng máy! Chọn đích thân lái CQ-01/SSN-189 ra cứu HOẶC ra lệnh cử Tàu Ngầm SSN-189 AI đi cứu!"},
 ]
 
 var unlocked_diary_ids: Array[String] = ["d01"]
@@ -212,8 +212,8 @@ func issue_storm_prep_action(prep_id: String) -> String:
 			msg = "🪖 Đã điều Lữ đoàn HQĐB 147 tỏa sang Thị trấn giúp 6 hộ dân chằng chống mái nhà!"
 		"rescue_standby":
 			storm_prep_rescue = true
-			IslandCommandManager.issue_fleet_order("hq015", "escort_fishermen")
-			msg = "⚓ Đã cử tàu HQ-015 & SSN-189 ứng trực cứu hộ vùng biển Trường Sa!"
+			IslandCommandManager.issue_fleet_order("ssn189", "rescue")
+			msg = "⚓ Đã cử Tàu Ngầm SSN-189 Bạch Đằng ứng trực cứu hộ vùng biển Trường Sa!"
 	if storm_prep_boats and storm_prep_roofs and storm_prep_rescue:
 		unlock_diary("d19")
 		if storm_stage == 1:
@@ -304,9 +304,8 @@ func complete_civic_situation(sit_id: String, custom_msg: String = "") -> bool:
 func resolve_offshore_boat_rescue(by_fleet_order: bool) -> String:
 	if by_fleet_order:
 		IslandCommandManager.issue_fleet_order("ssn189", "rescue")
-		IslandCommandManager.issue_fleet_order("hq015", "escort_fishermen")
-		complete_civic_situation("boat_rescue_choice", "⚓ Thủ Trưởng ra lệnh cử HQ-015 & SSN-189 xuất kích cứu hộ thành công tàu cá QNg-918 ngoài khơi! (+4⭐ +5❤️)")
-		return "Đã cử biên đội HQ-015 & SSN-189 cứu hộ tàu cá hỏng máy thành công!"
+		complete_civic_situation("boat_rescue_choice", "⚓ Thủ Trưởng ra lệnh cử Tàu Ngầm SSN-189 Bạch Đằng xuất kích cứu hộ thành công tàu cá QNg-918 ngoài khơi! (+4⭐ +5❤️)")
+		return "Đã cử Tàu Ngầm SSN-189 Bạch Đằng cứu hộ tàu cá hỏng máy thành công!"
 	else:
 		complete_civic_situation("boat_rescue_choice", "🚤 Thủ Trưởng đích thân lái tàu vượt sóng cứu hộ thành công ngư dân QNg-918! (+6⭐ +7❤️)")
 		GameState.add_prestige(2.0)

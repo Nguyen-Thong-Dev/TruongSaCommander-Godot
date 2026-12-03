@@ -104,7 +104,7 @@ func trigger_room_interact(action_id: String) -> Dictionary:
 			}
 		"inspect_sandtable":
 			return {
-				"toast": "Sa bàn 3D Quần đảo Trường Sa: Đảo Trường Sa Lớn, Song Tử Tây, Sinh Tồn, Nam Yết, DK1/15 & biên đội SSN-189 / HQ-015 / HQ-561!",
+				"toast": "Sa bàn 3D Quần đảo Trường Sa: Đảo Trường Sa Lớn, Song Tử Tây, Sinh Tồn, Nam Yết, DK1/15 & biên đội SSN-189 / Molniya 375-377-378 / HQ-561!",
 				"modal": "",
 				"stamina_delta": 0.0,
 				"buff_name": "",
@@ -495,7 +495,7 @@ func _build_3d_archipelago_sandtable() -> void:
 	mini_sub.rotation.z = PI * 0.5
 	InteriorVisualUtils.add_box(st, Vector3(0.08, 1.015, 0.80), Vector3(0.07, 0.05, 0.026), m_sub, false, false)
 	InteriorVisualUtils.add_box(st, Vector3(0.08, 1.022, 0.80), Vector3(0.025, 0.01, 0.08), m_sub, false, false)
-	# Mini HQ-015 Gepard Frigate (hull + bridge + mast)
+	# Mini Molniya 1241.8 Missile Corvette (hull + bridge + mast)
 	InteriorVisualUtils.add_box(st, Vector3(0.80, 0.975, 0.36), Vector3(0.32, 0.045, 0.065), m_ship, false, false)
 	InteriorVisualUtils.add_box(st, Vector3(0.78, 1.020, 0.36), Vector3(0.12, 0.048, 0.045), m_white, false, false)
 	InteriorVisualUtils.add_cyl(st, Vector3(0.81, 1.065, 0.36), 0.008, 0.012, 0.07, m_ship, false, false, 6)

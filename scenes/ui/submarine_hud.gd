@@ -5,7 +5,7 @@ class_name SubmarineHUD
 ## Strictly visible ONLY when Commander directly pilots SSN-189 Bach Dang!
 ## Features:
 ## - Throttle Ladder (Cần ga), Rudder gauge (Bánh lái), Depth Preset & Step Controls (Độ sâu 0..360m)
-## - Live Active Sonar PPI (128x128) detecting Island, DK1, HQ-015, Blue Whale Song & Abyss Wreck!
+## - Live Active Sonar PPI (128x128) detecting Island, DK1, HQ-561, Blue Whale Song & Abyss Wreck!
 ## - Tactical Weapons & Sensors: Sonar Ping, Periscope, VLS, Torpedo, Deep-Sea Floodlight
 ## - Prominent `🏝️ Giao Thuyền Phó` button handing control to AI XO on patrol + `🗺️ Hải Đồ`!
 
@@ -38,14 +38,14 @@ class SubSonarPPI extends Control:
 		var sw := Vector2(cos(sweep_ang), sin(sweep_ang)) * r
 		draw_line(c, c + sw, Color(0.32, 1.0, 0.72, 0.90), 2.0, true)
 
-		# Contacts: Truong Sa Island, DK1/15, Blue Whale, Abyssal Wreck, Coral Reef, HQ-015
+		# Contacts: Truong Sa Island, DK1/15, Blue Whale, Abyssal Wreck, HQ-561 & Naval Port Molniya Squadron
 		var snap := IslandCommandManager.get_fleet_snapshot()
 		var contacts := [
 			{"p": Vector2(0.0, -240.0), "col": Color(0.32, 0.96, 0.52), "rad": 4.2}, # Island
 			{"p": Vector2(1555.0, 1315.0), "col": Color(1.0, 0.84, 0.24), "rad": 3.5}, # DK1
 			{"p": Vector2(GameState.whale_world_pos.x, GameState.whale_world_pos.z), "col": Color(0.45, 0.88, 1.0), "rad": 3.2}, # Whale
 			{"p": Vector2(2260.0, -2500.0), "col": Color(0.95, 0.42, 0.95), "rad": 3.5}, # Abyss Wreck
-			{"p": snap.get("hq015_pos", Vector2(460.0, 180.0)), "col": Color(1.0, 0.95, 0.55), "rad": 3.0}, # HQ-015
+			{"p": snap.get("hq561_pos", Vector2(-66.0, 760.0)), "col": Color(1.0, 0.78, 0.42), "rad": 3.0}, # HQ-561
 		]
 		for ct in contacts:
 			var wp: Vector2 = ct["p"]

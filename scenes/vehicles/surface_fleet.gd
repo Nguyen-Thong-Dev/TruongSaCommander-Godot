@@ -1,68 +1,18 @@
 extends Node3D
 class_name SurfaceFleet
 
-## Truong Sa Naval Surface Fleet Orchestrator (Metal iOS 60 FPS, 0 Dynamic Lights)
-## 1. HQ-015 Tran Hung Dao (TauKhuTruc.glb, 108m, waterline -4.8m, LOD 2400m):
-##    Offshore patrol loop, SSN-189 escort mode, & East Naval Resupply Berth (210, 0, 58)
-## 2. TT-400TP HQ-377 Fast Attack Missile Craft (TT400TP_HQ377.glb, 54m):
-##    Moored at East Dockyard (178, 0, 16) with rotating radar + GPUParticles3D welding sparks,
-##    plus dispatch_hq377_dk1_patrol() sailing past SE Breakwater (228, 34) to DK1/15 (1555, 1315) & back!
-## 3. HQ-561 Supply & Passenger Ship (HQ561_Vessel.glb, 56m x 11m):
-##    Live 24h schedule via GameState.time_of_day — sails from Southern horizon (z=760),
-##    berths at Mainland Passenger Port (-66, 0, -18) during 08:30-11:30 & 15:00-18:00
-##    with animated boarding gangway, swinging deck crane, and hq561_announcement signals!
+## Truong Sa Naval Surface Fleet Orchestrator (V4.0 Wave 2 — Metal iOS 60 FPS, 0 Dynamic Lights)
+## - HQ-561 Supply & Passenger Ship (HQ561_Vessel.glb, 56m x 11m):
+##   Live 24h schedule via GameState.time_of_day — sails from Southern horizon (z=760),
+##   berths at Mainland Passenger Port (-66, 0, -18) during 08:30-11:30 & 15:00-18:00
+##   with animated boarding gangway, swinging deck crane, and hq561_announcement signals!
+## - Cleanly prepared for Wave 4 CSB 8002 (DN-2000) Coast Guard vessel at Finger Pier 3 East Berth (236.5, 58.0).
+## - Molniya 1241.8 Squadron (HQ-377, HQ-378, HQ-375 Drydock) are rendered inside NavalDockyard via Molniya12418Builder.
 
 signal hq561_announcement(msg: String)
 signal fleet_announcement(msg: String)
 
-const HQ015_RESUPPLY_BERTH := Vector2(210.0, 58.0)
-const HQ015_RESUPPLY_YAW: float = PI * 0.5  # Facing West (-X) parallel to East Dockyard / SE channel
-const HQ015_PATROL_LOOP: Array[Vector2] = [
-	Vector2(520.0, -90.0),
-	Vector2(440.0, 265.0),
-	Vector2(-120.0, 325.0),
-	Vector2(-540.0, 115.0),
-	Vector2(-520.0, -335.0),
-	Vector2(-90.0, -610.0),
-	Vector2(430.0, -510.0),
-]
-
-const HQ015_SINHTON_LOOP: Array[Vector2] = [
-	Vector2(540.0, 140.0),
-	Vector2(1160.0, 480.0),
-	Vector2(1480.0, 440.0),
-	Vector2(1460.0, 140.0),
-	Vector2(980.0, 110.0),
-	Vector2(520.0, -60.0),
-]
-
-const HQ015_FISHER_ESCORT_LOOP: Array[Vector2] = [
-	Vector2(-380.0, 95.0),
-	Vector2(-680.0, 180.0),
-	Vector2(-860.0, -140.0),
-	Vector2(-640.0, -440.0),
-	Vector2(-360.0, -180.0),
-]
-
-const HQ377_BERTH := Vector2(178.0, 16.0)
-const HQ377_BERTH_YAW: float = PI * 0.5  # Facing West (-X) cleanly inside East Dockyard
 const DK1_POS := Vector2(1555.0, 1315.0)
-const HQ377_DK1_ROUTE: Array[Vector2] = [
-	Vector2(146.0, 28.0),
-	Vector2(198.0, 58.0),
-	Vector2(266.0, 56.0),     # Cleanly past SE Breakwater (228, 34)
-	Vector2(760.0, 480.0),
-	Vector2(1435.0, 1245.0),  # Approach DK1/15
-	Vector2(1660.0, 1250.0),  # Circle East of DK1/15 (radius ~115m)
-	Vector2(1620.0, 1425.0),  # Circle South of DK1/15
-	Vector2(1445.0, 1385.0),  # Circle West of DK1/15
-	Vector2(820.0, 560.0),
-	Vector2(266.0, 62.0),     # Return past SE Breakwater (228, 34)
-	Vector2(204.0, 48.0),
-	Vector2(198.0, 22.0),
-	Vector2(178.0, 16.0),     # Final East Dockyard berth
-]
-
 const HQ561_BERTH := Vector2(-66.0, -18.0)
 const HQ561_BERTH_YAW: float = PI * 0.5  # Facing West (-X): starboard side (+X local -> -Z North) faces Mainland Quay z=-32!
 const HQ561_HORIZON_POS := Vector2(-66.0, 760.0)
@@ -71,33 +21,6 @@ const HQ561_APPROACH_TURN := Vector2(-18.0, 52.0)
 var _anim_t: float = 0.0
 var _game_state: Node = null
 var _ocean_physics: Node = null
-
-# --- HQ-015 Tran Hung Dao state ---
-var _hq015_root: Node3D = null
-var _hq015_hull: Node3D = null
-var _hq015_wake: MeshInstance3D = null
-var _hq015_wake_mat: StandardMaterial3D = null
-var _hq015_mode: String = "patrol"  # "patrol", "escort", "resupply"
-var _hq015_pos: Vector2 = Vector2(460.0, 180.0)
-var _hq015_yaw: float = 0.0
-var _hq015_speed: float = 10.5
-var _hq015_wp_idx: int = 1
-var _hq015_resupply_stage: int = 0  # 0=staging (315,115), 1=approach (258,72), 2=berthed (210,58)
-
-# --- TT-400TP HQ-377 state ---
-var _hq377_root: Node3D = null
-var _hq377_hull: Node3D = null
-var _hq377_radar: Node3D = null
-var _hq377_welding_fx: GPUParticles3D = null
-var _hq377_weld_glow_mat: StandardMaterial3D = null
-var _hq377_wake: MeshInstance3D = null
-var _hq377_wake_mat: StandardMaterial3D = null
-var _hq377_pos: Vector2 = HQ377_BERTH
-var _hq377_yaw: float = HQ377_BERTH_YAW
-var _hq377_speed: float = 0.0
-var _hq377_on_patrol: bool = false
-var _hq377_wp_idx: int = 0
-var _hq377_docking: bool = false
 
 # --- HQ-561 Supply & Passenger Ship state ---
 var _hq561_root: Node3D = null
@@ -118,94 +41,25 @@ var _hq561_urgent_timer: float = 0.0
 func _ready() -> void:
 	_game_state = get_node_or_null("/root/GameState")
 	_ocean_physics = get_node_or_null("/root/OceanPhysics")
-	_build_hq015_frigate()
-	_build_hq377_missile_craft()
 	_build_hq561_supply_ship()
 	# Initial placement synchronized with live GameState.time_of_day
 	_update_hq561(0.016, true)
-	_apply_ship_buoyancy(_hq015_root, _hq015_hull, _hq015_pos, _hq015_yaw, 0.24, 0.06, 1.0)
-	_apply_ship_buoyancy(_hq377_root, _hq377_hull, _hq377_pos, _hq377_yaw, 0.38, 0.10, 1.0)
 
 
 func _process(delta: float) -> void:
 	_anim_t += delta
-	_update_hq015(delta)
-	_update_hq377(delta)
 	_update_hq561(delta, false)
-
-
-# ==============================================================================
-# 1. HQ-015 TRAN HUNG DAO (Gepard 3.9 Frigate - TauKhuTruc.glb)
-# ==============================================================================
-func _build_hq015_frigate() -> void:
-	_hq015_root = Node3D.new()
-	_hq015_root.name = "HQ015_TranHungDao"
-	add_child(_hq015_root)
-
-	_hq015_hull = Node3D.new()
-	_hq015_hull.name = "HullPivot"
-	_hq015_root.add_child(_hq015_hull)
-	_add_basic_ship_collider(_hq015_hull, "HQ015HullCollider", Vector3(13.5, 9.0, 102.0), Vector3(0.0, 2.0, 0.0))
-
-	var glb_path := "res://assets/models/TauKhuTruc.glb"
-	if ResourceLoader.exists(glb_path):
-		var packed := load(glb_path) as PackedScene
-		if packed != null:
-			var inst := packed.instantiate() as Node3D
-			if inst != null:
-				inst.name = "TauKhuTrucModel"
-				_hq015_hull.add_child(inst)
-				# Raw TauKhuTruc.glb bow is -X -> rot_y = -PI/2 aligns bow cleanly to -Z forward!
-				WorldBuilderUtils.normalize_ship_glb(inst, 108.0, -4.8, -PI * 0.5, 2400.0)
-
-	# Lightweight emissive nav light beads (0 dynamic lights)
-	WorldBuilderUtils.add_box(_hq015_hull, Vector3(-5.8, 12.2, -10.0), Vector3(0.35, 0.35, 0.45), WorldBuilderUtils.get_mat("beacon_red"), false, false)
-	WorldBuilderUtils.add_box(_hq015_hull, Vector3( 5.8, 12.2, -10.0), Vector3(0.35, 0.35, 0.45), WorldBuilderUtils.get_mat("beacon_green"), false, false)
-	WorldBuilderUtils.add_box(_hq015_hull, Vector3( 0.0, 24.5,  -8.0), Vector3(0.32, 0.40, 0.32), WorldBuilderUtils.get_mat("beacon_white"), false, false)
-
-	var wake_pair := _create_ship_wake_ribbon(_hq015_root, 12.0, 78.0, 92.0)
-	_hq015_wake = wake_pair[0]
-	_hq015_wake_mat = wake_pair[1]
-
-	_hq015_pos = HQ015_PATROL_LOOP[0]
-	var init_dir := HQ015_PATROL_LOOP[1] - _hq015_pos
-	_hq015_yaw = atan2(-init_dir.x, -init_dir.y)
-
-
-func set_hq015_mode(mode: String) -> void:
-	var m := mode.to_lower()
-	if not ["patrol", "sinhton_patrol", "escort", "escort_fishermen", "intercept", "resupply"].has(m):
-		m = "patrol"
-	_hq015_mode = m
-	_hq015_wp_idx = 0
-	match m:
-		"resupply":
-			_hq015_resupply_stage = 0
-			fleet_announcement.emit("HQ-015 Trần Hưng Đạo quay về Quân Cảng Đông tiếp liệu (210, 58).")
-		"sinhton_patrol":
-			fleet_announcement.emit("HQ-015 Trần Hưng Đạo xuất kích tuần tra bảo vệ Đảo Sinh Tồn (1320, 340)!")
-		"escort_fishermen":
-			fleet_announcement.emit("HQ-015 Trần Hưng Đạo cơ động hộ tống đội tàu cá ngư dân khu Tây Nam!")
-		"intercept":
-			fleet_announcement.emit("HQ-015 Trần Hưng Đạo tăng tốc 28 hải lý/giờ đánh chặn mục tiêu lạ ngoài khơi!")
-		"escort":
-			fleet_announcement.emit("HQ-015 Trần Hưng Đạo vào đội hình hộ tống tàu ngầm SSN-189 Bạch Đằng!")
-		_:
-			fleet_announcement.emit("HQ-015 Trần Hưng Đạo thực hiện hải trình tuần tra vòng ngoài Trường Sa.")
-
-
-func get_hq015_mode() -> String:
-	return _hq015_mode
 
 
 func get_fleet_world_positions() -> Dictionary:
 	return {
-		"hq015": _hq015_pos,
-		"hq377": _hq377_pos,
 		"hq561": _hq561_last_pos,
-		"hq015_mode": _hq015_mode,
-		"hq377_patrol": _hq377_on_patrol,
 		"hq561_phase": _hq561_phase,
+		"hq377": Vector2(166.5, 52.0),
+		"hq378": Vector2(201.5, 52.0),
+		"hq375": Vector2(303.0, 58.0),
+		"csb8002": Vector2(236.5, 58.0),
+		"csb8002_mode": "standby",
 	}
 
 
@@ -220,38 +74,15 @@ func is_hq561_available_for_gifts() -> bool:
 
 func get_fleet_save_state() -> Dictionary:
 	return {
-		"hq015_mode": _hq015_mode,
-		"hq015_pos": [_hq015_pos.x, _hq015_pos.y],
-		"hq015_yaw": _hq015_yaw,
-		"hq015_wp_idx": _hq015_wp_idx,
-		"hq377_patrol": _hq377_on_patrol,
-		"hq377_pos": [_hq377_pos.x, _hq377_pos.y],
-		"hq377_yaw": _hq377_yaw,
-		"hq377_wp_idx": _hq377_wp_idx,
-		"hq377_docking": _hq377_docking,
+		"hq561_urgent": _hq561_urgent_timer,
 	}
 
 
 func restore_fleet_save_state(st: Dictionary) -> void:
 	if st.is_empty():
 		return
-	_hq015_mode = str(st.get("hq015_mode", "patrol"))
-	var p15: Array = st.get("hq015_pos", [])
-	if p15.size() >= 2:
-		_hq015_pos = Vector2(float(p15[0]), float(p15[1]))
-	_hq015_yaw = float(st.get("hq015_yaw", _hq015_yaw))
-	_hq015_wp_idx = int(st.get("hq015_wp_idx", 1))
-	_hq377_on_patrol = bool(st.get("hq377_patrol", false))
-	var p377: Array = st.get("hq377_pos", [])
-	if p377.size() >= 2:
-		_hq377_pos = Vector2(float(p377[0]), float(p377[1]))
-	_hq377_yaw = float(st.get("hq377_yaw", HQ377_BERTH_YAW))
-	_hq377_wp_idx = clampi(int(st.get("hq377_wp_idx", 0)), 0, HQ377_DK1_ROUTE.size() - 1)
-	_hq377_docking = bool(st.get("hq377_docking", false))
-	_hq015_speed = 0.0
-	_hq377_speed = 0.0
-	_apply_ship_buoyancy(_hq015_root, _hq015_hull, _hq015_pos, _hq015_yaw, 0.24, 0.06, 1.0)
-	_apply_ship_buoyancy(_hq377_root, _hq377_hull, _hq377_pos, _hq377_yaw, 0.36, 0.10, 1.0)
+	# V4.0 Wave 2: Safely ignore any legacy V3 surface_fleet keys (hq015_*, hq377_*) without error!
+	_hq561_urgent_timer = float(st.get("hq561_urgent", 0.0))
 
 
 func _add_basic_ship_collider(parent: Node3D, body_name: String, box_size: Vector3, offset: Vector3) -> void:
@@ -268,6 +99,24 @@ func _add_basic_ship_collider(parent: Node3D, body_name: String, box_size: Vecto
 	parent.add_child(sb)
 
 
+func _push_out_rect_2d(p: Vector2, min_x: float, max_x: float, min_z: float, max_z: float) -> Vector2:
+	if p.x > min_x and p.x < max_x and p.y > min_z and p.y < max_z:
+		var dl := p.x - min_x
+		var dr := max_x - p.x
+		var dn := p.y - min_z
+		var ds := max_z - p.y
+		var m := minf(minf(dl, dr), minf(dn, ds))
+		if m == dl:
+			p.x = min_x
+		elif m == dr:
+			p.x = max_x
+		elif m == dn:
+			p.y = min_z
+		else:
+			p.y = max_z
+	return p
+
+
 func _avoid_marine_obstacles(p: Vector2, ship_margin: float, check_main_shelf: bool = true) -> Vector2:
 	var out := p
 	# 1. Main Truong Sa island shelf
@@ -277,21 +126,20 @@ func _avoid_marine_obstacles(p: Vector2, ship_margin: float, check_main_shelf: b
 		var a := atan2(rel.y, rel.x)
 		out = island_c + rel.normalized() * (float(_ocean_physics.truong_sa_shore_radius(a)) * 1.285)
 	# 2. South Naval Causeway [6..22, -108..-10]
-	var cx0 := 6.0 - ship_margin
-	var cx1 := 22.0 + ship_margin
-	var cz0 := -108.0 - ship_margin
-	var cz1 := -10.0 + ship_margin
-	if out.x > cx0 and out.x < cx1 and out.y > cz0 and out.y < cz1:
-		var dl := out.x - cx0
-		var dr := cx1 - out.x
-		var ds := cz1 - out.y
-		var m := minf(minf(dl, dr), ds)
-		if m == dl:
-			out.x = cx0
-		elif m == dr:
-			out.x = cx1
-		else:
-			out.y = cz1
+	out = _push_out_rect_2d(out, 6.0 - ship_margin, 22.0 + ship_margin, -108.0 - ship_margin, -10.0 + ship_margin)
+	# 2b. V4.0 Wave 2 Expanded Naval Port & Maintenance Complex:
+	#     Main Naval Pier + Spine [10..250, -10..6]
+	out = _push_out_rect_2d(out, 10.0 - ship_margin, 250.0 + ship_margin, -10.0 - ship_margin, 6.0 + ship_margin)
+	#     Finger Pier 2 [142..158, 6..100] + Molniya 377 East Berth [158..174, 20..84]
+	out = _push_out_rect_2d(out, 142.0 - ship_margin, 174.0 + ship_margin, 6.0 - ship_margin, 100.0 + ship_margin)
+	#     Finger Pier 3 [210..226, 6..108] + Molniya 378 West Berth [194..210, 20..84]
+	out = _push_out_rect_2d(out, 194.0 - ship_margin, 226.0 + ship_margin, 6.0 - ship_margin, 108.0 + ship_margin)
+	#     Zone B Heavy Apron [250..354, -14..14] & Floating Drydock [292..314, 14..96]
+	out = _push_out_rect_2d(out, 250.0 - ship_margin, 354.0 + ship_margin, -14.0 - ship_margin, 14.0 + ship_margin)
+	out = _push_out_rect_2d(out, 292.0 - ship_margin, 314.0 + ship_margin, 14.0 - ship_margin, 96.0 + ship_margin)
+	#     Expanded SE Breakwater [346..364, -14..124] & South Entrance Spur [322..364, 110..124]
+	out = _push_out_rect_2d(out, 346.0 - ship_margin, 364.0 + ship_margin, -14.0 - ship_margin, 124.0 + ship_margin)
+	out = _push_out_rect_2d(out, 322.0 - ship_margin, 364.0 + ship_margin, 110.0 - ship_margin, 124.0 + ship_margin)
 	# 3. DK1/15 pilings
 	var dk_rel := out - DK1_POS
 	var dk_min := 28.0 + ship_margin
@@ -315,278 +163,8 @@ func _avoid_marine_obstacles(p: Vector2, ship_margin: float, check_main_shelf: b
 	return out
 
 
-func _update_hq015(delta: float) -> void:
-	var target_pos := _hq015_pos
-	var desired_speed := 10.5
-	var docking_now := false
-
-	# During midday 11:45-12:45 in patrol mode, HQ-015 naturally conducts a resupply call at East Berth
-	var effective_mode := _hq015_mode
-	var tod: float = _game_state.time_of_day if _game_state != null else 6.75
-	if _hq015_mode == "patrol" and tod >= 11.75 and tod <= 12.75:
-		effective_mode = "resupply"
-
-	if effective_mode == "patrol" or effective_mode == "sinhton_patrol" or effective_mode == "escort_fishermen" or effective_mode == "intercept":
-		_hq015_resupply_stage = 0
-		var loop := HQ015_PATROL_LOOP
-		if effective_mode == "sinhton_patrol":
-			loop = HQ015_SINHTON_LOOP
-		elif effective_mode == "escort_fishermen":
-			loop = HQ015_FISHER_ESCORT_LOOP
-		_hq015_wp_idx = _hq015_wp_idx % loop.size()
-		target_pos = loop[_hq015_wp_idx]
-		if _hq015_pos.distance_to(target_pos) < 42.0:
-			_hq015_wp_idx = (_hq015_wp_idx + 1) % loop.size()
-			target_pos = loop[_hq015_wp_idx]
-		desired_speed = 16.0 if effective_mode == "intercept" else (13.5 if effective_mode == "sinhton_patrol" else 11.5)
-
-	elif effective_mode == "escort":
-		_hq015_resupply_stage = 0
-		var sub_p: Vector2 = _game_state.sub_pos if _game_state != null else Vector2(68.0, 18.0)
-		var raw_sub_d: Vector2 = _game_state.sub_dir if _game_state != null else Vector2(-1.0, 0.0)
-		var sub_d := raw_sub_d.normalized() if raw_sub_d.length_squared() > 0.01 else Vector2(-1.0, 0.0)
-		var sub_r := Vector2(-sub_d.y, sub_d.x)
-		# Escort station 175m off starboard quarter, staying cleanly south/east of harbor if SSN-189 is moored
-		if sub_p.distance_to(Vector2(68.0, 18.0)) < 110.0:
-			var ang := _anim_t * 0.055
-			target_pos = Vector2(280.0 + cos(ang) * 140.0, 235.0 + sin(ang) * 95.0)
-			desired_speed = 9.5
-		else:
-			target_pos = sub_p + sub_r * 165.0 - sub_d * 85.0
-			# Keep escort clear of Truong Sa island shelf
-			if _ocean_physics != null and _ocean_physics.get_normalized_island_t(target_pos.x, target_pos.y) < 1.38:
-				var island_c: Vector2 = _ocean_physics.ISLAND_CENTER
-				var rel := target_pos - island_c
-				var a := atan2(rel.y, rel.x)
-				target_pos = island_c + rel.normalized() * (float(_ocean_physics.truong_sa_shore_radius(a)) * 1.42)
-			var dist_s := _hq015_pos.distance_to(target_pos)
-			var sub_spd: float = _game_state.sub_speed if _game_state != null else 0.0
-			desired_speed = clampf(maxf(sub_spd, 4.0) + dist_s * 0.06, 4.5, 16.0)
-
-	elif effective_mode == "resupply":
-		if _hq015_resupply_stage == 0:
-			target_pos = Vector2(335.0, 125.0)
-			desired_speed = 11.0
-			if _hq015_pos.distance_to(target_pos) < 34.0:
-				_hq015_resupply_stage = 1
-		elif _hq015_resupply_stage == 1:
-			target_pos = Vector2(262.0, 70.0)
-			desired_speed = 7.0
-			if _hq015_pos.distance_to(target_pos) < 22.0:
-				_hq015_resupply_stage = 2
-		else:
-			target_pos = HQ015_RESUPPLY_BERTH
-			var d := _hq015_pos.distance_to(target_pos)
-			if d < 6.0:
-				docking_now = true
-			else:
-				desired_speed = clampf(d * 0.16, 1.8, 5.5)
-
-	if docking_now:
-		_hq015_pos = _hq015_pos.lerp(HQ015_RESUPPLY_BERTH, clampf(delta * 1.2, 0.0, 1.0))
-		_hq015_yaw = lerp_angle(_hq015_yaw, HQ015_RESUPPLY_YAW, clampf(delta * 1.4, 0.0, 1.0))
-		_hq015_speed = move_toward(_hq015_speed, 0.0, 3.0 * delta)
-	else:
-		var to_t := target_pos - _hq015_pos
-		if to_t.length_squared() > 0.1:
-			var want_yaw := atan2(-to_t.x, -to_t.y)
-			var err := angle_difference(_hq015_yaw, want_yaw)
-			_hq015_yaw = wrapf(_hq015_yaw + clampf(err, -0.34 * delta, 0.34 * delta), -PI, PI)
-			if absf(err) > 1.05:
-				desired_speed *= 0.45
-		_hq015_speed = move_toward(_hq015_speed, desired_speed, 2.8 * delta)
-		var fwd := Vector2(-sin(_hq015_yaw), -cos(_hq015_yaw))
-		var next_p := _hq015_pos + fwd * _hq015_speed * delta
-		# Keep HQ-015 safely clear of Truong Sa shelf, South Causeway, DK1 & 3 Satellite Islands!
-		_hq015_pos = _avoid_marine_obstacles(next_p, 28.0, true)
-
-	_apply_ship_buoyancy(_hq015_root, _hq015_hull, _hq015_pos, _hq015_yaw, 0.24, 0.06, clampf(delta * 5.0, 0.0, 1.0))
-	_update_wake_ribbon(_hq015_wake, _hq015_wake_mat, _hq015_speed, 14.0)
-
-
 # ==============================================================================
-# 2. TT-400TP HQ-377 FAST ATTACK MISSILE CRAFT (East Dockyard + DK1/15 Patrol)
-# ==============================================================================
-func _build_hq377_missile_craft() -> void:
-	_hq377_root = Node3D.new()
-	_hq377_root.name = "TT400TP_HQ377"
-	add_child(_hq377_root)
-
-	_hq377_hull = Node3D.new()
-	_hq377_hull.name = "HullPivot"
-	_hq377_root.add_child(_hq377_hull)
-	_add_basic_ship_collider(_hq377_hull, "HQ377HullCollider", Vector3(9.4, 6.5, 52.0), Vector3(0.0, 2.0, 0.0))
-
-	var glb_path := "res://assets/models/TT400TP_HQ377.glb"
-	var loaded_glb := false
-	if ResourceLoader.exists(glb_path):
-		var packed := load(glb_path) as PackedScene
-		if packed != null:
-			var inst := packed.instantiate() as Node3D
-			if inst != null:
-				inst.name = "TT400TPModel"
-				_hq377_hull.add_child(inst)
-				_configure_metal_meshes(inst, 2000.0)
-				loaded_glb = true
-
-	if not loaded_glb:
-		var m_grey := WorldBuilderUtils.get_mat("roof_metal")
-		var m_navy := WorldBuilderUtils.get_mat("navy_steel")
-		WorldBuilderUtils.add_box(_hq377_hull, Vector3(0.0, 1.0, 0.0), Vector3(9.2, 4.2, 54.0), m_grey, false, false)
-		WorldBuilderUtils.add_box(_hq377_hull, Vector3(0.0, 5.2, -4.0), Vector3(6.2, 4.5, 16.0), m_navy, false, false)
-
-	# Rotating masthead search radar bar at Blender (0, 2.35, 16.65) -> Godot (0, 16.75, -2.35)
-	_hq377_radar = Node3D.new()
-	_hq377_radar.name = "HQ377RadarBar"
-	_hq377_radar.position = Vector3(0.0, 16.75, -2.35)
-	_hq377_hull.add_child(_hq377_radar)
-	var m_white := WorldBuilderUtils.get_mat("white_paint")
-	WorldBuilderUtils.add_box(_hq377_radar, Vector3.ZERO, Vector3(3.1, 0.24, 0.34), m_white, false, false)
-
-	# Emissive bridge navigation light beads (0 dynamic lights!)
-	WorldBuilderUtils.add_box(_hq377_hull, Vector3(-4.2, 7.1, -6.4), Vector3(0.22, 0.22, 0.30), WorldBuilderUtils.get_mat("beacon_red"), false, false)
-	WorldBuilderUtils.add_box(_hq377_hull, Vector3( 4.2, 7.1, -6.4), Vector3(0.22, 0.22, 0.30), WorldBuilderUtils.get_mat("beacon_green"), false, false)
-	WorldBuilderUtils.add_box(_hq377_hull, Vector3( 0.0, 17.2, -2.35), Vector3(0.22, 0.26, 0.22), WorldBuilderUtils.get_mat("beacon_white"), false, false)
-
-	# Lightweight GPUParticles3D Dockyard Maintenance Welding Sparks (active when moored!)
-	_hq377_welding_fx = GPUParticles3D.new()
-	_hq377_welding_fx.name = "DockyardWeldingSparks"
-	_hq377_welding_fx.position = Vector3(3.8, 3.3, -4.5)  # Starboard side facing East Dockyard pier
-	_hq377_welding_fx.amount = 36
-	_hq377_welding_fx.lifetime = 0.65
-	_hq377_welding_fx.explosiveness = 0.32
-	_hq377_welding_fx.emitting = true
-	_hq377_welding_fx.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	_hq377_welding_fx.visibility_range_end = 260.0
-	_hq377_welding_fx.visibility_aabb = AABB(Vector3(-3.0, -3.0, -3.0), Vector3(6.0, 6.0, 6.0))
-
-	var pmat := ParticleProcessMaterial.new()
-	pmat.direction = Vector3(0.65, 1.0, 0.15)
-	pmat.spread = 42.0
-	pmat.initial_velocity_min = 2.6
-	pmat.initial_velocity_max = 6.2
-	pmat.gravity = Vector3(0.0, -9.8, 0.0)
-	pmat.scale_min = 0.6
-	pmat.scale_max = 1.25
-	_hq377_welding_fx.process_material = pmat
-
-	var spark_mesh := BoxMesh.new()
-	spark_mesh.size = Vector3(0.06, 0.18, 0.06)
-	var spark_mat := StandardMaterial3D.new()
-	spark_mat.albedo_color = Color(1.0, 0.82, 0.28)
-	spark_mat.emission_enabled = true
-	spark_mat.emission = Color(1.0, 0.68, 0.16)
-	spark_mat.emission_energy_multiplier = 5.0
-	spark_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	spark_mesh.material = spark_mat
-	_hq377_welding_fx.draw_pass_1 = spark_mesh
-	_hq377_hull.add_child(_hq377_welding_fx)
-
-	# Emissive welding arc bead (flickers without any OmniLight!)
-	_hq377_weld_glow_mat = StandardMaterial3D.new()
-	_hq377_weld_glow_mat.albedo_color = Color(0.75, 0.92, 1.0)
-	_hq377_weld_glow_mat.emission_enabled = true
-	_hq377_weld_glow_mat.emission = Color(0.65, 0.88, 1.0)
-	_hq377_weld_glow_mat.emission_energy_multiplier = 4.0
-	var arc_bead := WorldBuilderUtils.add_box(_hq377_hull, Vector3(3.8, 3.25, -4.5), Vector3(0.22, 0.22, 0.22), _hq377_weld_glow_mat, false, false)
-	arc_bead.name = "WeldingArcBead"
-
-	var wake_pair := _create_ship_wake_ribbon(_hq377_root, 7.5, 42.0, 48.0)
-	_hq377_wake = wake_pair[0]
-	_hq377_wake_mat = wake_pair[1]
-
-
-func dispatch_hq377_dk1_patrol() -> void:
-	if _hq377_on_patrol:
-		return
-	_hq377_on_patrol = true
-	_hq377_docking = false
-	_hq377_wp_idx = 0
-	if _hq377_welding_fx != null:
-		_hq377_welding_fx.emitting = false
-	fleet_announcement.emit("Tàu tên lửa TT-400TP HQ-377 ngừng bảo dưỡng, rời Xưởng Đông xuất kích tuần tra Nhà Giàn DK1/15!")
-
-
-func recall_hq377_to_dockyard() -> void:
-	if not _hq377_on_patrol:
-		return
-	_hq377_wp_idx = maxi(_hq377_wp_idx, 9)  # Jump onto return leg via SE Breakwater (266, 62)
-	fleet_announcement.emit("TT-400TP HQ-377 nhận lệnh rút về Xưởng Bảo Dưỡng Đông.")
-
-
-func is_hq377_on_patrol() -> bool:
-	return _hq377_on_patrol
-
-
-func _update_hq377(delta: float) -> void:
-	if _hq377_radar != null:
-		_hq377_radar.rotation.y += delta * (3.6 if _hq377_on_patrol else 1.4)
-
-	if not _hq377_on_patrol:
-		# Moored at East Dockyard (178, 0, 16) with intermittent welding sparks
-		var weld_burst := sin(_anim_t * 1.7) > -0.15
-		if _hq377_welding_fx != null:
-			_hq377_welding_fx.emitting = weld_burst
-		if _hq377_weld_glow_mat != null:
-			var flicker := 0.5 + 0.5 * sin(_anim_t * 37.0)
-			_hq377_weld_glow_mat.emission_energy_multiplier = (2.5 + flicker * 4.5) if weld_burst else 0.0
-		_hq377_speed = move_toward(_hq377_speed, 0.0, 4.0 * delta)
-	else:
-		if _hq377_welding_fx != null and _hq377_welding_fx.emitting:
-			_hq377_welding_fx.emitting = false
-		if _hq377_weld_glow_mat != null:
-			_hq377_weld_glow_mat.emission_energy_multiplier = 0.0
-
-		if _hq377_docking:
-			_hq377_pos = _hq377_pos.lerp(HQ377_BERTH, clampf(delta * 1.8, 0.0, 1.0))
-			_hq377_yaw = lerp_angle(_hq377_yaw, HQ377_BERTH_YAW, clampf(delta * 2.0, 0.0, 1.0))
-			_hq377_speed = move_toward(_hq377_speed, 0.0, 5.0 * delta)
-			if _hq377_pos.distance_to(HQ377_BERTH) < 0.45 and absf(angle_difference(_hq377_yaw, HQ377_BERTH_YAW)) < 0.03:
-				_hq377_pos = HQ377_BERTH
-				_hq377_yaw = HQ377_BERTH_YAW
-				_hq377_speed = 0.0
-				_hq377_on_patrol = false
-				_hq377_docking = false
-				fleet_announcement.emit("TT-400TP HQ-377 đã cập Xưởng Đông an toàn, tiếp tục bảo dưỡng kỹ thuật.")
-		else:
-			var wp := HQ377_DK1_ROUTE[_hq377_wp_idx]
-			var to_wp := wp - _hq377_pos
-			var reach := 28.0 if (_hq377_wp_idx >= 3 and _hq377_wp_idx <= 8) else 10.0
-			if to_wp.length() < reach:
-				_hq377_wp_idx += 1
-				if _hq377_wp_idx == 4:
-					fleet_announcement.emit("HQ-377 tiến vào vùng biển Nhà Giàn DK1/15 thực hiện tuần tra bảo vệ!")
-				elif _hq377_wp_idx == 8:
-					fleet_announcement.emit("HQ-377 hoàn thành tuần tra DK1/15, hành trình quay về Đảo Trường Sa Lớn.")
-				if _hq377_wp_idx >= HQ377_DK1_ROUTE.size():
-					_hq377_docking = true
-				else:
-					wp = HQ377_DK1_ROUTE[_hq377_wp_idx]
-					to_wp = wp - _hq377_pos
-
-			if not _hq377_docking and to_wp.length_squared() > 0.05:
-				var want_yaw := atan2(-to_wp.x, -to_wp.y)
-				var err := angle_difference(_hq377_yaw, want_yaw)
-				_hq377_yaw = wrapf(_hq377_yaw + clampf(err, -0.78 * delta, 0.78 * delta), -PI, PI)
-
-				# Slow carefully inside dockyard channel, sprint 24 m/s (~46 kt) across open sea to DK1!
-				var target_spd := 24.0 if (_hq377_wp_idx >= 3 and _hq377_wp_idx <= 8) else 7.5
-				if _hq377_wp_idx >= 11:
-					target_spd = clampf(to_wp.length() * 0.25, 2.5, 6.0)
-				if absf(err) > 0.85:
-					target_spd *= 0.45
-				_hq377_speed = move_toward(_hq377_speed, target_spd, 6.0 * delta)
-				var fwd := Vector2(-sin(_hq377_yaw), -cos(_hq377_yaw))
-				var next_377 := _hq377_pos + fwd * _hq377_speed * delta
-				# Guard offshore patrol legs against Satellite Islands, South Causeway & DK1 pilings
-				_hq377_pos = _avoid_marine_obstacles(next_377, 18.0, _hq377_wp_idx >= 3 and _hq377_wp_idx <= 8)
-
-	_apply_ship_buoyancy(_hq377_root, _hq377_hull, _hq377_pos, _hq377_yaw, 0.36, 0.10, clampf(delta * 6.0, 0.0, 1.0))
-	_update_wake_ribbon(_hq377_wake, _hq377_wake_mat, _hq377_speed, 22.0)
-
-
-# ==============================================================================
-# 3. HQ-561 SUPPLY & PASSENGER SHIP (24h Live Schedule: 08:30-11:30 & 15:00-18:00)
+# HQ-561 SUPPLY & PASSENGER SHIP (24h Live Schedule: 08:30-11:30 & 15:00-18:00)
 # ==============================================================================
 func _build_hq561_supply_ship() -> void:
 	_hq561_root = Node3D.new()
@@ -648,7 +226,6 @@ func _build_hq561_supply_ship() -> void:
 	WorldBuilderUtils.add_box(_hq561_crane_boom, Vector3(0.0, -1.8, -11.4), Vector3(1.4, 1.1, 1.4), m_orange, false, false)
 
 	# Animated Starboard Boarding Gangway (deploys onto Mainland Port Quay z=-32 when berthed!)
-	# When HQ-561 faces West (yaw = +PI/2), local +X points North (-Z) right onto the Mainland Quay!
 	_hq561_gangway = Node3D.new()
 	_hq561_gangway.name = "BoardingGangway"
 	_hq561_gangway.position = Vector3(5.35, 3.45, -1.8)
@@ -864,7 +441,6 @@ func _create_ship_wake_ribbon(parent: Node3D, width: float, length: float, z_off
 	wmat.cull_mode = BaseMaterial3D.CULL_DISABLED
 
 	var pm := PlaneMesh.new()
-	# Generous V-wake footprint so soft feathery Kelvin arms spread organically astern
 	pm.size = Vector2(width * 2.4, length * 1.15)
 	pm.material = wmat
 
