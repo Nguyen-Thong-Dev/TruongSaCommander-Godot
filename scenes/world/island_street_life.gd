@@ -180,27 +180,31 @@ func _add_static_box_collider(col_name: String, world_pos: Vector3, box_size: Ve
 
 
 func _make_vertex_color_mat(
-	rough: float = 0.68,
+	rough: float = 0.80,
 	metal: float = 0.0,
 	pbr_prefix: String = "",
 	uv_scale: Vector3 = Vector3(0.45, 0.45, 0.45),
-	normal_scale: float = 0.45
+	normal_scale: float = 0.45,
+	spec: float = 0.22,
+	use_rough_tex: bool = true
 ) -> StandardMaterial3D:
 	var m := StandardMaterial3D.new()
 	m.vertex_color_use_as_albedo = true
 	m.albedo_color = Color.WHITE
 	m.roughness = rough
 	m.metallic = metal
+	m.metallic_specular = spec
 	if not pbr_prefix.is_empty():
 		var nrm := WorldBuilderUtils.load_tex(pbr_prefix + "_normal.png")
 		if nrm != null:
 			m.normal_enabled = true
 			m.normal_texture = nrm
 			m.normal_scale = normal_scale
-		var rgh := WorldBuilderUtils.load_tex(pbr_prefix + "_rough.png")
-		if rgh != null:
-			m.roughness_texture = rgh
-			m.roughness_texture_channel = BaseMaterial3D.TEXTURE_CHANNEL_RED
+		if use_rough_tex:
+			var rgh := WorldBuilderUtils.load_tex(pbr_prefix + "_rough.png")
+			if rgh != null:
+				m.roughness_texture = rgh
+				m.roughness_texture_channel = BaseMaterial3D.TEXTURE_CHANNEL_RED
 		m.uv1_scale = uv_scale
 		m.uv1_triplanar = true
 		m.uv1_triplanar_sharpness = 4.0
@@ -210,9 +214,10 @@ func _make_vertex_color_mat(
 
 func _load_poster_mat(rel_path: String) -> StandardMaterial3D:
 	var m := StandardMaterial3D.new()
-	m.albedo_color = Color(0.96, 0.96, 0.96)
-	m.roughness = 0.52
-	m.metallic = 0.04
+	m.albedo_color = Color(0.88, 0.88, 0.87)
+	m.roughness = 0.78
+	m.metallic = 0.0
+	m.metallic_specular = 0.20
 	m.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
 	var tex := WorldBuilderUtils.load_tex(rel_path)
 	if tex == null:
@@ -488,15 +493,13 @@ func _append_curb_line(
 
 func _build_curbstones() -> void:
 	var m_red := StandardMaterial3D.new()
-	m_red.albedo_color = Color(0.76, 0.14, 0.12)
-	m_red.roughness = 0.72
-	WorldBuilderUtils.apply_pbr_set(m_red, "concrete_plaza", Vector3(0.45, 0.45, 0.45), 0.35, 0.92)
+	m_red.albedo_color = Color(0.70, 0.14, 0.12)
+	WorldBuilderUtils.apply_pbr_set(m_red, "concrete_plaza", Vector3(0.45, 0.45, 0.45), 0.35, 0.92, true, 0.18, false)
 	m_red.albedo_texture = null # Pure painted crimson concrete with subtle concrete micro-normal!
 
 	var m_white := StandardMaterial3D.new()
-	m_white.albedo_color = Color(0.90, 0.91, 0.89)
-	m_white.roughness = 0.68
-	WorldBuilderUtils.apply_pbr_set(m_white, "concrete_plaza", Vector3(0.45, 0.45, 0.45), 0.32, 0.90)
+	m_white.albedo_color = Color(0.80, 0.81, 0.79)
+	WorldBuilderUtils.apply_pbr_set(m_white, "concrete_plaza", Vector3(0.45, 0.45, 0.45), 0.32, 0.92, true, 0.18, false)
 	m_white.albedo_texture = null
 
 	var red_mesh := _build_beveled_curb_mesh(m_red)
@@ -566,8 +569,9 @@ func _build_curbstones() -> void:
 
 func _build_road_markings() -> void:
 	var m_paint := StandardMaterial3D.new()
-	m_paint.albedo_color = Color(0.93, 0.94, 0.93)
-	m_paint.roughness = 0.72
+	m_paint.albedo_color = Color(0.82, 0.83, 0.81)
+	m_paint.roughness = 0.90
+	m_paint.metallic_specular = 0.16
 
 	var stripe_mesh := BoxMesh.new()
 	stripe_mesh.size = Vector3(1.0, 0.012, 1.0)
@@ -808,7 +812,7 @@ func _build_utility_pole_mesh() -> ArrayMesh:
 		_st_add_cyl(st, Vector3(ix, 7.02, 0.0), 0.065, 0.048, 0.10, c_porc, 8)
 
 	var m := st.commit()
-	m.surface_set_material(0, _make_vertex_color_mat(0.76, 0.12, "concrete_plaza", Vector3(0.4, 0.4, 0.4), 0.30))
+	m.surface_set_material(0, _make_vertex_color_mat(0.86, 0.06, "concrete_plaza", Vector3(0.4, 0.4, 0.4), 0.30, 0.20, false))
 	return m
 
 
@@ -994,7 +998,7 @@ func _build_stone_bench_mesh() -> ArrayMesh:
 	_st_add_cyl(st, Vector3(0.0, 0.865, -0.245), 0.032, 0.032, 1.66, c_trim, 8, Vector3(0.0, 0.0, PI * 0.5))
 
 	var m := st.commit()
-	m.surface_set_material(0, _make_vertex_color_mat(0.54, 0.04, "concrete_plaza", Vector3(0.55, 0.55, 0.55), 0.38))
+	m.surface_set_material(0, _make_vertex_color_mat(0.84, 0.0, "concrete_plaza", Vector3(0.55, 0.55, 0.55), 0.38, 0.22, false))
 	return m
 
 
@@ -1112,7 +1116,7 @@ func _build_terracotta_pot_mesh() -> ArrayMesh:
 	_st_add_cyl(st, Vector3(0.0, 0.525, 0.0), 0.31, 0.31, 0.03, c_soil, 10)
 
 	var m := st.commit()
-	m.surface_set_material(0, _make_vertex_color_mat(0.74, 0.02))
+	m.surface_set_material(0, _make_vertex_color_mat(0.84, 0.0, "", Vector3(0.45, 0.45, 0.45), 0.45, 0.20))
 	return m
 
 
@@ -1155,7 +1159,7 @@ func _build_floral_crown_mesh() -> ArrayMesh:
 		_st_add_ellipsoid(st, pos, Vector3(r * 1.15, r * 0.90, r * 1.15), col, 6, 4)
 
 	var m := st.commit()
-	m.surface_set_material(0, _make_vertex_color_mat(0.58, 0.0))
+	m.surface_set_material(0, _make_vertex_color_mat(0.82, 0.0, "", Vector3(0.45, 0.45, 0.45), 0.45, 0.20))
 	return m
 
 
@@ -1368,7 +1372,7 @@ func _build_trash_bin_mesh() -> ArrayMesh:
 	_st_add_box(st, Vector3(0.0, 0.80,  0.195), Vector3(0.28, 0.13, 0.03), c_slot)
 
 	var m := st.commit()
-	m.surface_set_material(0, _make_vertex_color_mat(0.48, 0.04))
+	m.surface_set_material(0, _make_vertex_color_mat(0.76, 0.02, "", Vector3(0.45, 0.45, 0.45), 0.45, 0.20))
 	return m
 
 
@@ -1405,7 +1409,7 @@ func _build_propaganda_frame_mesh() -> ArrayMesh:
 	_st_add_box(st, Vector3(0.0, 3.49,  0.00), Vector3(4.92, 0.10, 0.16), c_gold)
 
 	var m := st.commit()
-	m.surface_set_material(0, _make_vertex_color_mat(0.56, 0.14))
+	m.surface_set_material(0, _make_vertex_color_mat(0.80, 0.06, "", Vector3(0.45, 0.45, 0.45), 0.45, 0.20))
 	return m
 
 
@@ -1537,7 +1541,7 @@ func _build_life_buoy_station_mesh() -> ArrayMesh:
 	_st_add_torus(st, Vector3(0.0, 0.90, 0.13), 0.30, 0.082, buoy_col_fn, 20, 8, Vector3(PI * 0.5, 0.0, 0.0))
 
 	var m := st.commit()
-	m.surface_set_material(0, _make_vertex_color_mat(0.46, 0.08))
+	m.surface_set_material(0, _make_vertex_color_mat(0.74, 0.04, "", Vector3(0.45, 0.45, 0.45), 0.45, 0.22))
 	return m
 
 
@@ -1562,7 +1566,7 @@ func _build_seafood_crate_mesh() -> ArrayMesh:
 	_st_add_box(st, Vector3(-0.355, 0.325, 0.0), Vector3(0.055, 0.04, 0.44), c_rim)
 
 	var m := st.commit()
-	m.surface_set_material(0, _make_vertex_color_mat(0.46, 0.04))
+	m.surface_set_material(0, _make_vertex_color_mat(0.74, 0.02, "", Vector3(0.45, 0.45, 0.45), 0.45, 0.20))
 	return m
 
 
@@ -1583,7 +1587,7 @@ func _build_ice_cooler_mesh() -> ArrayMesh:
 	_st_add_box(st, Vector3( 0.49, 0.34, 0.0), Vector3(0.04, 0.08, 0.22), c_latch)
 
 	var m := st.commit()
-	m.surface_set_material(0, _make_vertex_color_mat(0.36, 0.04))
+	m.surface_set_material(0, _make_vertex_color_mat(0.68, 0.02, "", Vector3(0.45, 0.45, 0.45), 0.45, 0.22))
 	return m
 
 
@@ -1603,7 +1607,7 @@ func _build_oil_drum_mesh() -> ArrayMesh:
 	_st_add_cyl(st, Vector3(-0.14, 0.895, 0.05), 0.022, 0.022, 0.03, c_cap, 6)
 
 	var m := st.commit()
-	m.surface_set_material(0, _make_vertex_color_mat(0.42, 0.48))
+	m.surface_set_material(0, _make_vertex_color_mat(0.66, 0.22, "", Vector3(0.45, 0.45, 0.45), 0.45, 0.28))
 	return m
 
 
@@ -1632,7 +1636,7 @@ func _build_cargo_pallet_mesh() -> ArrayMesh:
 	_st_add_box(st, Vector3( 0.34, 0.44, -0.04), Vector3(0.56, 0.04, 0.88), c_strap)
 
 	var m := st.commit()
-	m.surface_set_material(0, _make_vertex_color_mat(0.76, 0.05, "wood_deck", Vector3(0.6, 0.6, 0.6), 0.45))
+	m.surface_set_material(0, _make_vertex_color_mat(0.84, 0.02, "wood_deck", Vector3(0.6, 0.6, 0.6), 0.45, 0.20, false))
 	return m
 
 

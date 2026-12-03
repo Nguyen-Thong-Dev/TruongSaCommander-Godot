@@ -1608,11 +1608,15 @@ func _apply_graphics_profile() -> void:
 		_sun_light.directional_shadow_max_distance = 95.0 if q == 0 else 110.0
 	if _world_env != null and _world_env.environment != null:
 		var env := _world_env.environment
+		var nf := clampf(GameState.night_factor, 0.0, 1.0)
+		env.tonemap_mode = Environment.TONE_MAPPER_AGX
+		env.tonemap_exposure = 0.88
+		env.ambient_light_sky_contribution = 0.62
 		env.glow_enabled = true
 		env.glow_normalized = true
-		env.glow_intensity = 0.25 if q == 0 else 0.35
-		env.glow_bloom = 0.06 if q == 0 else 0.08
-		env.glow_hdr_threshold = 1.15
+		env.glow_intensity = lerpf(0.14, 0.28, nf) if q == 0 else lerpf(0.18, 0.38, nf)
+		env.glow_bloom = lerpf(0.0, 0.04, nf)
+		env.glow_hdr_threshold = lerpf(1.85, 1.05, nf)
 		# SSAO is only supported on Forward+/Compatibility renderers (guard prevents Mobile renderer warning!)
 		var supports_ssao := RenderingServer.get_current_rendering_method() != "mobile"
 		env.ssao_enabled = supports_ssao and ((not is_mobile and q >= 1) or (is_mobile and q >= 2))
@@ -1651,6 +1655,16 @@ func _sync_atmosphere() -> void:
 
 	if _world_env != null and _world_env.environment != null:
 		var env := _world_env.environment
+		var nf := clampf(GameState.night_factor, 0.0, 1.0)
+		var sf := clampf(GameState.storm_factor, 0.0, 1.0)
+		var q := GameState.graphics_quality
+		# V4.0 Wave 1: Photorealistic AgX tonemapping + zero daytime bloom haze + warm nocturnal glow
+		env.tonemap_mode = Environment.TONE_MAPPER_AGX
+		env.tonemap_exposure = 0.88
+		env.ambient_light_sky_contribution = 0.62
+		env.glow_bloom = lerpf(0.0, 0.04, nf)
+		env.glow_hdr_threshold = lerpf(1.85, 1.05, nf)
+		env.glow_intensity = lerpf(0.14, 0.28, nf) if q == 0 else lerpf(0.18, 0.38, nf)
 		if is_submerged:
 			# Deep Ocean Trench darkening: shallow turquoise -> dark indigo -> pitch-black abyss (-182m)!
 			var d_norm := clampf(underwater_depth / 170.0, 0.0, 1.0)
@@ -1662,10 +1676,18 @@ func _sync_atmosphere() -> void:
 			env.ambient_light_energy = lerpf(0.45, 0.06, d_norm)
 		else:
 			env.ambient_light_energy = GameState.ambient_energy
+			# V4.0 Wave 1: Coastal ground-bounce ambient fill (replaces Godot's pitch-black default ambient_light_color!)
+			var c_amb_day := Color(0.56, 0.60, 0.64)
+			var c_amb_gold := Color(0.68, 0.52, 0.38)
+			var c_amb_storm := Color(0.32, 0.37, 0.44)
+			var c_amb_night := Color(0.16, 0.23, 0.34)
+			var amb_c := c_amb_day.lerp(c_amb_gold, clampf(GameState.sunset_factor * 0.78, 0.0, 1.0))
+			amb_c = amb_c.lerp(c_amb_storm, sf * 0.75).lerp(c_amb_night, nf)
+			env.ambient_light_color = amb_c
 			env.fog_light_color = GameState.horizon_color
 			# Subtle distant rain mist enhancement when raining/storming
 			env.fog_density = GameState.fog_density + GameState.rain_factor * 0.00055
-			env.fog_sky_affect = 0.32
+			env.fog_sky_affect = lerpf(0.18, 0.35, sf)
 
 	# V3.0 Wave 4: Smoothly wet paved surfaces in 12s during rain and dry over 25s when calm
 	var dt := get_process_delta_time()

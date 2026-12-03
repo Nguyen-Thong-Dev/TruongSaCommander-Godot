@@ -10,8 +10,8 @@ uniform float u_sunset_factor : hint_range(0.0, 1.0) = 0.35;
 uniform float u_storm_factor : hint_range(0.0, 1.0) = 0.0;
 uniform float u_time = 0.0;
 
-uniform vec3 u_horizon_color : source_color = vec3(0.54, 0.76, 0.90);
-uniform vec3 u_zenith_color : source_color = vec3(0.065, 0.27, 0.64);
+uniform vec3 u_horizon_color : source_color = vec3(0.48, 0.68, 0.84);
+uniform vec3 u_zenith_color : source_color = vec3(0.075, 0.25, 0.56);
 uniform vec3 u_ground_color : source_color = vec3(0.025, 0.115, 0.22);
 
 highp float hash21(highp vec2 p) {
@@ -83,8 +83,8 @@ void sky() {
 
 	// Warm horizon sunrise/sunset atmospheric belt
 	float sun_az = max(dot(normalize(vec2(dir.x, dir.z) + vec2(1e-5)), normalize(vec2(sun_d.x, sun_d.z) + vec2(1e-5))), 0.0);
-	float golden_band = pow(1.0 - elev, 4.6) * (0.45 + 0.55 * pow(sun_az, 2.0)) * u_sunset_factor * (1.0 - u_storm_factor * 0.75);
-	col += vec3(0.98, 0.46, 0.16) * golden_band * 0.62 * max(u_day_factor, 0.28);
+	float golden_band = pow(1.0 - elev, 4.2) * (0.42 + 0.58 * pow(sun_az, 1.8)) * u_sunset_factor * (1.0 - u_storm_factor * 0.75);
+	col += vec3(1.0, 0.50, 0.16) * golden_band * 0.78 * max(u_day_factor, 0.28);
 
 	// Below horizon blends cleanly into deep marine ocean bounce for IBL
 	if (dir.y < 0.0) {
@@ -98,11 +98,16 @@ void sky() {
 	float g = 0.80;
 	float mie = (1.0 - g * g) / (12.56637 * pow(max(1.0 + g * g - 2.0 * g * cos_sun, 0.001), 1.5));
 	vec3 sun_tint = mix(vec3(1.0, 0.95, 0.86), vec3(1.0, 0.56, 0.24), u_sunset_factor);
-	col += sun_tint * mie * 0.13 * u_day_factor * (1.0 - u_storm_factor * 0.78);
 
-	// Crisp HDR Solar Disc
+	// Crisp HDR Solar Disc (clamped inside AT_CUBEMAP_PASS to eliminate double solar reflections & plastic sheen!)
 	float sun_disc = smoothstep(0.9990, 0.99978, cos_sun);
-	col += sun_tint * sun_disc * 3.8 * u_day_factor * (1.0 - u_storm_factor * 0.88);
+	if (AT_CUBEMAP_PASS) {
+		col += sun_tint * mie * 0.05 * u_day_factor * (1.0 - u_storm_factor * 0.78);
+		col += sun_tint * sun_disc * 0.35 * u_day_factor * (1.0 - u_storm_factor * 0.88);
+	} else {
+		col += sun_tint * mie * 0.13 * u_day_factor * (1.0 - u_storm_factor * 0.78);
+		col += sun_tint * sun_disc * 3.8 * u_day_factor * (1.0 - u_storm_factor * 0.88);
+	}
 
 	// 3. Night Moon Disc + Halo & Twinkling Starfield
 	float night_vis = (1.0 - u_day_factor) * (1.0 - u_storm_factor * 0.85);
@@ -167,6 +172,10 @@ void sky() {
 
 			col = mix(col, cloud_col, cloud_alpha * horizon_fade * mix(0.86, 0.96, u_storm_factor));
 		}
+	}
+
+	if (AT_CUBEMAP_PASS) {
+		col *= 0.68;
 	}
 
 	COLOR = col;

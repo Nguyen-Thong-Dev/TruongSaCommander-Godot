@@ -383,10 +383,10 @@ func _make_sat_foliage_mat(
 	mat.shader = load("res://shaders/foliage_wind.gdshader")
 	mat.set_shader_parameter("u_base_color", base_col)
 	mat.set_shader_parameter("u_under_bounce_color", under_col)
-	mat.set_shader_parameter("u_under_bounce_amount", 0.34)
+	mat.set_shader_parameter("u_under_bounce_amount", 0.18)
 	mat.set_shader_parameter("u_sway_amp", sway_amp)
 	mat.set_shader_parameter("u_sway_freq", sway_freq)
-	mat.set_shader_parameter("u_roughness", 0.52)
+	mat.set_shader_parameter("u_roughness", 0.75)
 	mat.set_shader_parameter("u_alpha_scissor", alpha_scissor)
 	var tex := FloraMultiMesh.load_foliage_tex(tex_name)
 	if tex != null:

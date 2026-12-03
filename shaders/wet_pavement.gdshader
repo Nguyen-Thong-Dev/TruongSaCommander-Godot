@@ -15,18 +15,18 @@ uniform bool u_has_albedo = true;
 uniform bool u_has_normal = true;
 uniform bool u_has_rough = true;
 
-uniform vec4 u_albedo_color : source_color = vec4(0.95, 0.97, 1.0, 1.0);
+uniform vec4 u_albedo_color : source_color = vec4(0.84, 0.85, 0.86, 1.0);
 uniform float u_uv_scale = 0.22;
 uniform float u_normal_scale = 0.55;
-uniform float u_dry_roughness = 0.78;
+uniform float u_dry_roughness = 0.91;
 uniform float u_wet_roughness = 0.12;
 
 uniform float u_wetness : hint_range(0.0, 1.0) = 0.0;
 uniform float u_rain_factor : hint_range(0.0, 1.0) = 0.0;
 uniform float u_night_factor : hint_range(0.0, 1.0) = 0.0;
 uniform float u_time = 0.0;
-uniform vec3 u_horizon_color : source_color = vec3(0.56, 0.77, 0.91);
-uniform vec3 u_zenith_color : source_color = vec3(0.085, 0.31, 0.68);
+uniform vec3 u_horizon_color : source_color = vec3(0.48, 0.68, 0.84);
+uniform vec3 u_zenith_color : source_color = vec3(0.075, 0.25, 0.56);
 uniform vec3 u_sun_dir = vec3(0.85, 0.28, -0.44);
 uniform vec3 u_sun_color : source_color = vec3(1.0, 0.92, 0.78);
 
@@ -72,43 +72,56 @@ vec2 puddle_ripple_layer(vec2 xz, float cell_scale, float spd, float t) {
 	return dir * (wave * ring);
 }
 
-// Evaluates warm glistening wet-asphalt reflection streak from nearest periodic streetlamp corridor
+// Evaluates single lamp reflection with smooth zero-seam distance cutoff
+vec3 eval_single_lamp(vec2 xz, vec2 lamp_xz, vec2 view_xz, float max_r, float shimmer) {
+	vec2 to_lamp = lamp_xz - xz;
+	float d = length(to_lamp);
+	if (d >= max_r) {
+		return vec3(0.0);
+	}
+	float fade = smoothstep(max_r, max_r * 0.18, d);
+	vec2 ldir = (d > 0.001) ? (to_lamp / d) : vec2(0.0, 1.0);
+	// Grazing specular streak elongated toward camera!
+	float align = max(0.0, dot(-view_xz, ldir));
+	float streak = pow(align, 5.2) * exp(-d * 0.095);
+	float pool = exp(-d * d * 0.022) * 0.36;
+	float glisten = (streak * 1.15 + pool) * fade * (0.76 + 0.24 * shimmer);
+	return vec3(1.0, 0.76, 0.38) * glisten;
+}
+
+// V4.0 Wave 1: 100% C1-continuous seamless wet-asphalt reflection streaks from neighboring streetlamp pairs (ZERO grid seams!)
 vec3 eval_lamp_reflection(vec2 xz, vec2 view_xz, float puddle_gloss, float shimmer) {
 	vec3 accum = vec3(0.0);
-	// 1. Main Truong Sa Blvd & Plaza lamp rows (x = +/-10.5, +/-38.0, z spaced every 20m)
-	float z_cell = round(xz.y / 20.0) * 20.0;
-	for (int side = 0; side < 2; side++) {
-		float lx = (side == 0) ? -10.5 : 10.5;
-		if (abs(xz.x) > 24.0) {
-			float base_x = floor(xz.x / 26.0) * 26.0;
-			lx = (side == 0) ? base_x : (base_x + 26.0);
-		}
-		vec2 to_lamp = vec2(lx, z_cell) - xz;
-		float d = length(to_lamp);
-		if (d < 28.0) {
-			vec2 ldir = to_lamp / max(d, 0.001);
-			// Grazing specular streak elongated toward camera!
-			float align = max(0.0, dot(-view_xz, ldir));
-			float streak = pow(align, 5.5) * exp(-d * 0.085);
-			float pool = exp(-d * d * 0.018) * 0.55;
-			float glisten = (streak * 1.35 + pool) * (0.72 + 0.28 * shimmer);
-			accum += vec3(1.0, 0.78, 0.42) * glisten;
+	// 1. Seamless 2x2 periodic lamp lattice (spacing 26m along X, 22m along Z) — blends all 4 surrounding lamps smoothly!
+	float cell_x = 26.0;
+	float cell_z = 22.0;
+	float bx = floor(xz.x / cell_x) * cell_x;
+	float bz = floor(xz.y / cell_z) * cell_z;
+	for (int ix = 0; ix < 2; ix++) {
+		float lx = bx + float(ix) * cell_x;
+		for (int iz = 0; iz < 2; iz++) {
+			float lz = bz + float(iz) * cell_z;
+			accum += eval_single_lamp(xz, vec2(lx, lz), view_xz, 21.0, shimmer);
 		}
 	}
-	// 2. Plaza Monument / HQ / Town warm architectural glow reflections
+	// 2. Plaza Monument / Command HQ warm architectural glow reflection
 	vec2 hq_v = vec2(0.0, -206.0) - xz;
 	float hq_d = length(hq_v);
-	if (hq_d < 46.0) {
+	if (hq_d < 44.0) {
+		float hq_fade = smoothstep(44.0, 6.0, hq_d);
 		vec2 hq_dir = (hq_d > 0.001) ? (hq_v / hq_d) : vec2(0.0, 1.0);
 		float align_hq = max(0.0, dot(-view_xz, hq_dir));
-		accum += vec3(1.0, 0.84, 0.52) * (pow(align_hq, 3.0) * 0.55 + 0.28) * exp(-hq_d * 0.048);
+		accum += vec3(1.0, 0.80, 0.44) * (pow(align_hq, 3.2) * 0.48 + 0.18) * exp(-hq_d * 0.055) * hq_fade;
 	}
-	// 3. Coastal Pier & Seawall cool-cyan + warm amber beacon shimmer
+	// 3. Coastal Pier & Seawall amber beacon shimmer (smooth 2-neighbor X blend!)
 	float pier_d = abs(xz.y - (-2.0));
-	if (pier_d < 16.0 && xz.x > -10.0 && xz.x < 130.0) {
-		float px_cell = round(xz.x / 18.0) * 18.0;
-		float pd = length(xz - vec2(px_cell, -4.0));
-		accum += vec3(0.95, 0.80, 0.48) * exp(-pd * 0.14) * 0.85;
+	if (pier_d < 16.0 && xz.x > -14.0 && xz.x < 134.0) {
+		float pier_fade = smoothstep(16.0, 2.0, pier_d);
+		float pbx = floor(xz.x / 18.0) * 18.0;
+		for (int px = 0; px < 2; px++) {
+			float pd = length(xz - vec2(pbx + float(px) * 18.0, -4.0));
+			accum += vec3(0.95, 0.78, 0.44) * exp(-pd * 0.16) * smoothstep(16.0, 2.0, pd) * pier_fade * 0.68;
+		}
 	}
 	return accum * puddle_gloss;
 }
@@ -135,6 +148,9 @@ void fragment() {
 			+ texture(u_albedo_tex, uv_z).rgb * w_n.z;
 		base_alb *= tex_alb;
 	}
+	// V4.0 Wave 1: Subtle +-6% world-space weathering variation so dry roads & plaza look naturally lived-in
+	float macro_n = value_noise(v_world_pos.xz * 0.045) * 0.65 + value_noise(v_world_pos.xz * 0.14 + vec2(9.7, -5.3)) * 0.35;
+	base_alb *= mix(0.94, 1.06, macro_n);
 
 	float tex_r = 1.0;
 	if (u_has_rough) {
@@ -150,7 +166,7 @@ void fragment() {
 			+ texture(u_normal_tex, uv_z).rgb * w_n.z;
 	}
 
-	float dry_r = clamp(u_dry_roughness * mix(0.75, 1.12, tex_r), 0.42, 0.96);
+	float dry_r = clamp(u_dry_roughness * mix(0.86, 1.06, tex_r), 0.78, 0.98);
 	float up_mask = smoothstep(0.65, 0.92, v_world_normal.y);
 	float wet = clamp(u_wetness, 0.0, 1.0);
 
@@ -219,16 +235,16 @@ void fragment() {
 			if (u_night_factor > 0.05) {
 				vec2 view_xz = (length(w_view.xz) > 0.001) ? normalize(w_view.xz) : vec2(0.0, 1.0);
 				float shimmer = 0.5 + 0.5 * sin(v_world_pos.x * 3.8 + v_world_pos.z * 3.2 + length(ripple_xy) * 18.0 + u_time * 3.0);
-				vec3 lamp_refl = eval_lamp_reflection(v_world_pos.xz, view_xz, gloss_w * (0.48 + 0.52 * fresnel), shimmer);
+				vec3 lamp_refl = eval_lamp_reflection(v_world_pos.xz, view_xz, gloss_w * (0.42 + 0.58 * fresnel), shimmer);
 				// Cool twilight sky + glowing golden streetlamp streaks dancing inside rain puddles
-				vec3 night_sky_glint = vec3(0.14, 0.26, 0.48) * fresnel * gloss_w * 0.48;
-				wet_emit += (lamp_refl * 1.42 + night_sky_glint) * u_night_factor;
+				vec3 night_sky_glint = vec3(0.10, 0.18, 0.34) * fresnel * gloss_w * 0.36;
+				wet_emit += (lamp_refl * 0.88 + night_sky_glint) * u_night_factor;
 			}
 	}
 
 	ALBEDO = final_alb;
 	ROUGHNESS = final_rough;
 	METALLIC = mix(0.0, 0.10, puddle_mask);
-	SPECULAR = mix(0.45, 0.92, wet * up_mask);
+	SPECULAR = mix(0.18, 0.85, wet * up_mask);
 	EMISSION = wet_emit;
 }

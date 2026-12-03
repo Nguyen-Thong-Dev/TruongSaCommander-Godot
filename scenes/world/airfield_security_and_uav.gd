@@ -446,8 +446,9 @@ func _init_custom_materials() -> void:
 	# 1. Military-green painted steel for fence posts, rails, bars & barbed-wire outriggers
 	_m_fence_steel = StandardMaterial3D.new()
 	_m_fence_steel.albedo_color = Color(0.24, 0.34, 0.25)
-	_m_fence_steel.metallic = 0.36
-	_m_fence_steel.roughness = 0.56
+	_m_fence_steel.metallic = 0.22
+	_m_fence_steel.roughness = 0.70
+	_m_fence_steel.metallic_specular = 0.28
 
 	# 2. Procedural 64x64 tileable B40 diamond steel wire mesh (ALPHA_SCISSOR -> crisp, zero alpha-sort issues!)
 	var mesh_img := Image.create(64, 64, false, Image.FORMAT_RGBA8)
@@ -472,8 +473,9 @@ func _init_custom_materials() -> void:
 	_m_fence_mesh.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
 	_m_fence_mesh.alpha_scissor_threshold = 0.42
 	_m_fence_mesh.cull_mode = BaseMaterial3D.CULL_DISABLED
-	_m_fence_mesh.metallic = 0.30
-	_m_fence_mesh.roughness = 0.54
+	_m_fence_mesh.metallic = 0.20
+	_m_fence_mesh.roughness = 0.68
+	_m_fence_mesh.metallic_specular = 0.26
 	_m_fence_mesh.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
 
 	# 3. Procedural 64x64 crisp red-white diagonal reflective warning stripes for 1.8m runway-end safety fence
@@ -490,9 +492,10 @@ func _init_custom_materials() -> void:
 
 	_m_runway_warn = StandardMaterial3D.new()
 	_m_runway_warn.albedo_texture = warn_tex
-	_m_runway_warn.albedo_color = Color.WHITE
-	_m_runway_warn.roughness = 0.42
-	_m_runway_warn.metallic = 0.08
+	_m_runway_warn.albedo_color = Color(0.88, 0.88, 0.87)
+	_m_runway_warn.roughness = 0.78
+	_m_runway_warn.metallic = 0.02
+	_m_runway_warn.metallic_specular = 0.20
 	_m_runway_warn.cull_mode = BaseMaterial3D.CULL_DISABLED
 	_m_runway_warn.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
 
@@ -500,8 +503,9 @@ func _init_custom_materials() -> void:
 	_m_vc_details = StandardMaterial3D.new()
 	_m_vc_details.vertex_color_use_as_albedo = true
 	_m_vc_details.albedo_color = Color.WHITE
-	_m_vc_details.roughness = 0.62
-	_m_vc_details.metallic = 0.14
+	_m_vc_details.roughness = 0.84
+	_m_vc_details.metallic = 0.02
+	_m_vc_details.metallic_specular = 0.20
 
 	# 5. Shared sleek composite-airframe vertex-color PBR material for MALE UAVs
 	_m_vc_uav = StandardMaterial3D.new()

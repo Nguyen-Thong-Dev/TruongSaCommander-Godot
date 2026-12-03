@@ -74,14 +74,23 @@ void fragment() {
 		surf_rgb *= tex.rgb;
 	}
 
-	// Brighten underside of broad glossy Bang Vuong / coastal leaves + subtle sun transmission
+	// V4.0 Wave 1: Tame neon-green foliage saturation ~18% into natural coastal botanical greens (preserve night blossom glow!)
+	vec3 under_rgb = u_under_bounce_color * v_inst_color.rgb;
+	if (u_bloom_emission < 0.001) {
+		float luma = dot(surf_rgb, vec3(0.299, 0.587, 0.114));
+		surf_rgb = mix(surf_rgb, vec3(luma), 0.18) * vec3(0.94, 0.91, 0.89);
+		float u_luma = dot(under_rgb, vec3(0.299, 0.587, 0.114));
+		under_rgb = mix(under_rgb, vec3(u_luma), 0.18) * vec3(0.94, 0.91, 0.88);
+	}
+
+	// Natural leaf underside bounce + subtle sun transmission without plastic sheen
 	float under_mask = clamp(-v_local_normal.y * 0.65 + 0.35, 0.0, 1.0);
 	float bounce_mix = u_use_texture ? (u_under_bounce_amount * 0.25) : u_under_bounce_amount;
-	ALBEDO = mix(surf_rgb, u_under_bounce_color * v_inst_color.rgb, under_mask * bounce_mix);
-	BACKLIGHT = u_under_bounce_color * u_under_bounce_amount;
+	ALBEDO = mix(surf_rgb, under_rgb, under_mask * bounce_mix);
+	BACKLIGHT = under_rgb * u_under_bounce_amount;
 	ROUGHNESS = u_roughness;
 	METALLIC = 0.0;
-	SPECULAR = 0.35;
+	SPECULAR = 0.16;
 
 	if (u_bloom_emission > 0.001 && u_night_bloom > 0.005) {
 		vec3 emit_base = u_use_texture ? (surf_rgb * 0.45 + u_bloom_color * 0.55) : u_bloom_color;

@@ -612,7 +612,7 @@ func _recompute_astronomy() -> void:
 	var sun_elev := sun_direction.y
 	day_factor = smoothstep(-0.08, 0.24, sun_elev)
 	night_factor = 1.0 - day_factor
-	sunset_factor = clampf(1.0 - absf(sun_elev - 0.11) * 4.4, 0.0, 1.0) * (1.0 - storm_factor * 0.65)
+	sunset_factor = clampf(1.0 - absf(sun_elev - 0.16) * 2.8, 0.0, 1.0) * (1.0 - storm_factor * 0.65)
 
 	if time_of_day >= 18.25:
 		bang_vuong_bloom = smoothstep(18.25, 18.75, time_of_day)
@@ -623,7 +623,7 @@ func _recompute_astronomy() -> void:
 
 	lighthouse_active = (time_of_day >= 17.85 or time_of_day <= 5.85) or storm_factor > 0.65
 
-	var c_day_horiz := Color(0.54, 0.76, 0.90)
+	var c_day_horiz := Color(0.48, 0.68, 0.84)
 	var c_storm_horiz := Color(0.26, 0.33, 0.40)
 	var c_sunset_horiz := Color(0.94, 0.54, 0.30)
 	var c_night_horiz := Color(0.025, 0.068, 0.135)
@@ -632,25 +632,25 @@ func _recompute_astronomy() -> void:
 	h = h.lerp(c_sunset_horiz, sunset_factor * 0.62)
 	horizon_color = h.lerp(c_night_horiz, night_factor)
 
-	var c_day_zen := Color(0.065, 0.27, 0.64)
+	var c_day_zen := Color(0.075, 0.25, 0.56)
 	var c_storm_zen := Color(0.13, 0.18, 0.25)
 	var c_night_zen := Color(0.008, 0.020, 0.055)
 	zenith_color = c_day_zen.lerp(c_storm_zen, storm_factor * 0.82).lerp(c_night_zen, night_factor)
 
 	if sun_elev >= -0.02:
 		active_light_direction = sun_direction
-		var warm_sun := Color(1.0, 0.70, 0.42)
-		var noon_sun := Color(1.0, 0.96, 0.89)
+		var warm_sun := Color(1.0, 0.62, 0.30)
+		var noon_sun := Color(1.0, 0.96, 0.90)
 		var storm_sun := Color(0.74, 0.80, 0.88)
-		light_color = noon_sun.lerp(warm_sun, sunset_factor * 0.84).lerp(storm_sun, storm_factor * 0.65)
-		light_energy = lerpf(0.26, 1.52, day_factor) * (1.0 - storm_factor * 0.48)
+		light_color = noon_sun.lerp(warm_sun, clampf(sunset_factor * 0.92, 0.0, 1.0)).lerp(storm_sun, storm_factor * 0.65)
+		light_energy = lerpf(0.28, 1.18, smoothstep(-0.04, 0.65, sun_elev)) * (1.0 - storm_factor * 0.45)
 	else:
 		active_light_direction = Vector3(moon_direction.x, maxf(moon_direction.y, 0.18), moon_direction.z).normalized()
 		light_color = Color(0.52, 0.68, 0.95)
-		light_energy = lerpf(0.18, 0.34, night_factor) * (1.0 - storm_factor * 0.55)
+		light_energy = lerpf(0.18, 0.32, night_factor) * (1.0 - storm_factor * 0.55)
 
-	# Physically balanced sky ambient: rich shadow contrast by day, readable moonlit ambiance at night!
-	ambient_energy = lerpf(0.32, 0.50, day_factor) * (1.0 - storm_factor * 0.22)
+	# Physically balanced sky ambient: rich shadow contrast by day without SSAO, readable moonlit ambiance at night!
+	ambient_energy = lerpf(0.24, 0.34, day_factor) * (1.0 - storm_factor * 0.18)
 	fog_density = lerpf(0.00022, 0.00135, storm_factor * 0.85 + rain_factor * 0.25)
 	if night_factor > 0.5:
 		fog_density = maxf(fog_density, 0.00042)

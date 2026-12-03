@@ -72,23 +72,26 @@ void fragment() {
 
 	if (w_grass > 0.005) {
 		vec3 g_alb = mix(texture(u_grass_albedo, uv * 1.15).rgb, texture(u_grass_albedo, uv_macro).rgb, 0.30);
+		// V4.0 Wave 1: Desaturate neon turf ~22% into natural coastal sea-moss green
+		float g_luma = dot(g_alb, vec3(0.299, 0.587, 0.114));
+		g_alb = mix(g_alb, vec3(g_luma), 0.22) * vec3(0.95, 0.91, 0.87);
 		// Organic turf sunlight & moisture tinting (zero repetitive grid!)
-		g_alb *= mix(vec3(0.86, 0.91, 0.84), vec3(1.08, 1.05, 0.92), macro_var);
+		g_alb *= mix(vec3(0.85, 0.89, 0.83), vec3(1.03, 1.00, 0.88), macro_var);
 		col += g_alb * w_grass;
 		nrm += texture(u_grass_normal, uv * 1.15).rgb * w_grass;
 		rgh += texture(u_grass_rough, uv * 1.15).r * w_grass;
 	}
 
 	if (w_stone > 0.005) {
-		vec3 st_alb = texture(u_stone_albedo, uv * 1.45).rgb * mix(0.88, 1.08, macro_var);
+		vec3 st_alb = texture(u_stone_albedo, uv * 1.45).rgb * mix(0.84, 1.00, macro_var);
 		col += st_alb * w_stone;
 		nrm += texture(u_stone_normal, uv * 1.45).rgb * w_stone;
 		rgh += texture(u_stone_rough, uv * 1.45).r * w_stone;
 	}
 
-	vec3 sa_alb = vec3(0.82, 0.78, 0.68);
+	vec3 sa_alb = vec3(0.70, 0.67, 0.58);
 	if (w_sand > 0.005 || underwater_sand > 0.005) {
-		sa_alb = mix(texture(u_sand_albedo, uv * 0.95).rgb, texture(u_sand_albedo, uv_macro * 1.2).rgb, 0.28);
+		sa_alb = mix(texture(u_sand_albedo, uv * 0.95).rgb, texture(u_sand_albedo, uv_macro * 1.2).rgb, 0.28) * 0.86;
 		if (w_sand > 0.005) {
 			col += sa_alb * w_sand;
 			nrm += texture(u_sand_normal, uv * 0.95).rgb * w_sand;
@@ -96,17 +99,20 @@ void fragment() {
 		}
 	}
 
-	// Wet exposed beach sand is darker & glossy; submerged seabed stays bright ivory coral sand so crystal water shows it!
+	// Wet exposed beach sand is darker & slightly damp; submerged seabed stays natural ivory coral sand so crystal water shows it!
 	float exposed_wet = wet_band * (1.0 - underwater_sand * 0.65);
 	col = mix(col, col * vec3(0.64, 0.62, 0.58), exposed_wet * 0.78);
-	// Slight sunlit coral-sand brightness boost on shallow submerged seabed
+	// Slight sunlit coral-sand brightness on shallow submerged seabed
 	col = mix(col, sa_alb * vec3(1.04, 1.05, 0.98), underwater_sand * 0.65);
-	rgh = mix(rgh, 0.24, exposed_wet * 0.85);
+
+	float sand_mask = clamp(w_sand, 0.0, 1.0);
+	float dry_r = mix(0.93, 0.96, sand_mask);
+	float final_r = mix(dry_r, 0.34, exposed_wet * 0.82);
 
 	ALBEDO = col;
 	NORMAL_MAP = normalize(nrm * 2.0 - 1.0) * 0.5 + 0.5;
 	NORMAL_MAP_DEPTH = w_grass * 0.26 + w_sand * 0.42 + w_stone * 0.88;
-	ROUGHNESS = clamp(rgh, 0.22, 0.98);
+	ROUGHNESS = clamp(final_r, 0.30, 0.98);
 	METALLIC = 0.0;
-	SPECULAR = mix(0.36, 0.62, exposed_wet);
+	SPECULAR = mix(0.16, 0.40, exposed_wet);
 }

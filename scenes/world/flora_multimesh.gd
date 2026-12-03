@@ -659,8 +659,9 @@ static func build_coconut_cluster_mesh() -> ArrayMesh:
 	st.generate_normals()
 	var m := st.commit()
 	var mat := StandardMaterial3D.new()
-	mat.albedo_color = Color(0.28, 0.50, 0.16)
-	mat.roughness = 0.42
+	mat.albedo_color = Color(0.28, 0.46, 0.18)
+	mat.roughness = 0.72
+	mat.metallic_specular = 0.18
 	m.surface_set_material(0, mat)
 	return m
 
@@ -948,16 +949,16 @@ func _build_bang_vuong() -> void:
 	var canopy_mesh := build_bang_vuong_canopy_mesh(1.0, 3.95)
 	canopy_mesh.surface_set_material(0, _make_wind_mat(
 		Color(1.0, 1.0, 1.0),
-		Color(0.42, 0.76, 0.30),
-		0.10, 1.35, 0.46, 0.36,
+		Color(0.36, 0.62, 0.26),
+		0.10, 1.35, 0.74, 0.18,
 		"bang_vuong_leaf.png", 0.44
 	))
 
 	var fruit_mesh := build_bang_vuong_fruit_mesh(1.0)
 	fruit_mesh.surface_set_material(0, _make_wind_mat(
-		Color(0.44, 0.64, 0.22),
-		Color(0.56, 0.74, 0.28),
-		0.12, 1.65, 0.56, 0.24
+		Color(0.42, 0.58, 0.24),
+		Color(0.50, 0.64, 0.28),
+		0.12, 1.65, 0.74, 0.16
 	))
 
 	# Iconic crossed star-burst nocturnal Hoa Bang Vuong blossom cards (18:30 - 05:30!)
@@ -1033,9 +1034,9 @@ func _build_phong_ba() -> void:
 	var trunk_mesh := build_phong_ba_trunk_mesh()
 	var crown_mesh := build_phong_ba_canopy_mesh()
 	crown_mesh.surface_set_material(0, _make_wind_mat(
-		Color(0.76, 0.96, 0.80), # Authentic silvery-sea-green Phong Ba coastal foliage tint
-		Color(0.58, 0.84, 0.64),
-		0.17, 1.85, 0.66, 0.30,
+		Color(0.74, 0.88, 0.76), # Authentic silvery-sea-green Phong Ba coastal foliage tint
+		Color(0.54, 0.74, 0.58),
+		0.17, 1.85, 0.78, 0.18,
 		"bang_vuong_leaf.png", 0.45
 	))
 
@@ -1084,9 +1085,9 @@ func _build_phi_lao() -> void:
 	var trunk_mesh := build_phi_lao_trunk_mesh()
 	var crown_mesh := build_phi_lao_crown_mesh()
 	crown_mesh.surface_set_material(0, _make_wind_mat(
-		Color(0.94, 1.0, 0.96),
-		Color(0.32, 0.62, 0.34),
-		0.26, 2.15, 0.72, 0.26,
+		Color(0.90, 0.94, 0.90),
+		Color(0.30, 0.54, 0.32),
+		0.26, 2.15, 0.80, 0.18,
 		"phi_lao_branch.png", 0.38
 	))
 
@@ -1140,8 +1141,8 @@ func _build_coconut_palms() -> void:
 	var crown_mesh := build_palm_fronds_mesh(1.0)
 	crown_mesh.surface_set_material(0, _make_wind_mat(
 		Color(1.0, 1.0, 1.0),
-		Color(0.46, 0.74, 0.28),
-		0.22, 1.75, 0.56, 0.34,
+		Color(0.40, 0.62, 0.26),
+		0.22, 1.75, 0.76, 0.18,
 		"palm_frond.png", 0.42
 	))
 	var nut_mesh := build_coconut_cluster_mesh()
@@ -1197,9 +1198,9 @@ func _build_coconut_palms() -> void:
 func _build_grass_tufts() -> void:
 	var grass_mesh := build_grass_tuft_mesh()
 	grass_mesh.surface_set_material(0, _make_wind_mat(
-		Color(0.96, 1.0, 0.94),
-		Color(0.46, 0.72, 0.28),
-		0.15, 2.35, 0.72, 0.30,
+		Color(1.0, 1.0, 0.96),
+		Color(0.46, 0.66, 0.30),
+		0.15, 2.35, 0.84, 0.22,
 		"grass_tuft.png", 0.42, true
 	))
 
@@ -1346,9 +1347,9 @@ func _build_grass_tufts() -> void:
 func _build_rau_muong_bien() -> void:
 	var vine_mesh := build_rau_muong_mat_mesh()
 	vine_mesh.surface_set_material(0, _make_wind_mat(
-		Color(1.0, 1.0, 1.0),
-		Color(0.32, 0.64, 0.28),
-		0.035, 2.0, 0.68, 0.22,
+		Color(0.96, 0.96, 0.94),
+		Color(0.30, 0.56, 0.26),
+		0.035, 2.0, 0.78, 0.16,
 		"rau_muong_vine.png", 0.42
 	))
 
@@ -1359,8 +1360,9 @@ func _build_rau_muong_bien() -> void:
 	flw_mesh.height = 0.11
 	flw_mesh.radial_segments = 6
 	var flw_mat := StandardMaterial3D.new()
-	flw_mat.albedo_color = Color(0.88, 0.38, 0.78)
-	flw_mat.roughness = 0.50
+	flw_mat.albedo_color = Color(0.84, 0.38, 0.74)
+	flw_mat.roughness = 0.78
+	flw_mat.metallic_specular = 0.18
 	flw_mesh.material = flw_mat
 
 	var vine_xf: Array[Transform3D] = []

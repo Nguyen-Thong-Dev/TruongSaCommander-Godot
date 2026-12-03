@@ -17,9 +17,9 @@ static var _soft_puff_tex: GradientTexture2D = null
 
 const WET_STD_DRY_ROUGH: Dictionary = {
 	"rock_breakwater": 1.0,
-	"tetrapod": 1.0,
+	"tetrapod": 0.96,
 	"granite_plinth": 0.86,
-	"plinth_base": 0.96,
+	"plinth_base": 0.94,
 }
 
 
@@ -63,7 +63,9 @@ static func apply_pbr_set(
 	uv_scale: Vector3 = Vector3(0.30, 0.30, 0.30),
 	normal_scale: float = 1.0,
 	rough_val: float = 1.0,
-	use_triplanar: bool = true
+	use_triplanar: bool = true,
+	metallic_specular: float = 0.22,
+	use_rough_tex: bool = true
 ) -> StandardMaterial3D:
 	var alb := load_tex(prefix + "_albedo.png")
 	if alb != null:
@@ -73,11 +75,13 @@ static func apply_pbr_set(
 		mat.normal_enabled = true
 		mat.normal_texture = nrm
 		mat.normal_scale = normal_scale
-	var rgh := load_tex(prefix + "_rough.png")
-	if rgh != null:
-		mat.roughness_texture = rgh
-		mat.roughness_texture_channel = BaseMaterial3D.TEXTURE_CHANNEL_RED
-		mat.roughness = rough_val
+	if use_rough_tex:
+		var rgh := load_tex(prefix + "_rough.png")
+		if rgh != null:
+			mat.roughness_texture = rgh
+			mat.roughness_texture_channel = BaseMaterial3D.TEXTURE_CHANNEL_RED
+	mat.roughness = rough_val
+	mat.metallic_specular = metallic_specular
 	mat.uv1_scale = uv_scale
 	mat.uv1_triplanar = use_triplanar
 	mat.uv1_triplanar_sharpness = 4.5
@@ -89,15 +93,16 @@ static func make_decal_mat(
 	filename: String,
 	alpha_blend: bool = false,
 	cull_off: bool = false,
-	rough: float = 0.62
+	rough: float = 0.74
 ) -> StandardMaterial3D:
 	var key := "decal_%s_%s_%s" % [filename, str(alpha_blend), str(cull_off)]
 	if _mats.has(key):
 		return _mats[key]
 	var m := StandardMaterial3D.new()
-	m.albedo_color = Color(0.94, 0.94, 0.94)
+	m.albedo_color = Color(0.88, 0.88, 0.87)
 	m.albedo_texture = load_tex(filename)
 	m.roughness = rough
+	m.metallic_specular = 0.20
 	m.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
 	if alpha_blend:
 		m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
@@ -119,7 +124,7 @@ static func add_sign_panel(
 ) -> MeshInstance3D:
 	var qm := QuadMesh.new()
 	qm.size = panel_size
-	qm.material = make_decal_mat(filename, alpha_blend, false, 0.56)
+	qm.material = make_decal_mat(filename, alpha_blend, false, 0.72)
 	var mi := MeshInstance3D.new()
 	mi.mesh = qm
 	mi.position = pos
@@ -258,7 +263,7 @@ static func _make_wet_pavement_mat(
 	prefix: String,
 	uv_scale: float,
 	normal_scale: float,
-	dry_roughness: float = 0.78
+	dry_roughness: float = 0.91
 ) -> ShaderMaterial:
 	if _wet_pavement_shader == null:
 		_wet_pavement_shader = load("res://shaders/wet_pavement.gdshader") as Shader
@@ -292,146 +297,154 @@ static func get_mat(key: String) -> Material:
 	if _mats.has(key):
 		return _mats[key]
 
-	# V3.0 Wave 4: Shared wet-reflective PBR shader for all island roads, plaza, runway, apron & piers (+0 Draw Calls!)
+	# V4.0 Wave 1: Matte weathered dry pavement (rough 0.90-0.93, specular 0.18) + wet-reflective rain puddles (+0 Draw Calls!)
 	match key:
 		"concrete":
-			var sm := _make_wet_pavement_mat(Color(0.84, 0.85, 0.84), "concrete_plaza", 0.22, 0.42, 0.80)
+			var sm := _make_wet_pavement_mat(Color(0.76, 0.77, 0.75), "concrete_plaza", 0.22, 0.42, 0.92)
 			_mats[key] = sm
 			return sm
 		"pier_concrete":
-			var sm := _make_wet_pavement_mat(Color(0.95, 0.96, 0.96), "pier_concrete", 0.18, 0.62, 0.78)
+			var sm := _make_wet_pavement_mat(Color(0.80, 0.81, 0.80), "pier_concrete", 0.18, 0.62, 0.91)
 			_mats[key] = sm
 			return sm
 		"concrete_dark":
-			var sm := _make_wet_pavement_mat(Color(0.76, 0.78, 0.79), "pier_concrete", 0.20, 0.62, 0.78)
+			var sm := _make_wet_pavement_mat(Color(0.68, 0.70, 0.71), "pier_concrete", 0.20, 0.62, 0.92)
 			_mats[key] = sm
 			return sm
 		"plaza":
-			var sm := _make_wet_pavement_mat(Color(0.96, 0.95, 0.92), "concrete_plaza", 0.15, 0.42, 0.76)
+			var sm := _make_wet_pavement_mat(Color(0.82, 0.81, 0.78), "concrete_plaza", 0.15, 0.42, 0.91)
 			_mats[key] = sm
 			return sm
 		"road_asphalt":
-			var sm := _make_wet_pavement_mat(Color(0.95, 0.97, 1.0), "asphalt_road", 0.22, 0.55, 0.78)
+			var sm := _make_wet_pavement_mat(Color(0.84, 0.85, 0.86), "asphalt_road", 0.22, 0.55, 0.92)
 			_mats[key] = sm
 			return sm
 		"runway_asphalt":
-			var sm := _make_wet_pavement_mat(Color(0.84, 0.86, 0.89), "asphalt_road", 0.16, 0.50, 0.78)
+			var sm := _make_wet_pavement_mat(Color(0.78, 0.80, 0.83), "asphalt_road", 0.16, 0.50, 0.92)
 			_mats[key] = sm
 			return sm
 		"jog_track":
-			var sm := _make_wet_pavement_mat(Color(0.96, 0.94, 0.92), "jog_track_red", 0.42, 0.48, 0.80)
+			var sm := _make_wet_pavement_mat(Color(0.78, 0.72, 0.70), "jog_track_red", 0.42, 0.48, 0.93)
 			_mats[key] = sm
 			return sm
 
 	var m := StandardMaterial3D.new()
 	match key:
 		"white_paint":
-			# Calibrated smooth coastal off-white plaster (effective albedo ~0.70 -> crisp, smooth, ZERO blowout!)
-			m.albedo_color = Color(0.93, 0.94, 0.94)
-			apply_pbr_set(m, "stucco_white", Vector3(0.32, 0.32, 0.32), 0.18, 0.92)
+			# V4.0 Wave 1: Matte coastal lime-wash plaster (true roughness 0.92, specular 0.15 -> ZERO plastic shine!)
+			m.albedo_color = Color(0.82, 0.83, 0.81)
+			apply_pbr_set(m, "stucco_white", Vector3(0.32, 0.32, 0.32), 0.18, 0.92, true, 0.15, false)
 		"yellow_paint":
-			m.albedo_color = Color(0.88, 0.71, 0.15)
-			m.roughness = 0.56
+			m.albedo_color = Color(0.82, 0.65, 0.16)
+			m.roughness = 0.84
+			m.metallic_specular = 0.20
 		"stucco_cream":
-			m.albedo_color = Color(0.98, 0.95, 0.90)
-			apply_pbr_set(m, "stucco_cream", Vector3(0.28, 0.28, 0.28), 0.24, 1.0)
+			m.albedo_color = Color(0.86, 0.83, 0.77)
+			apply_pbr_set(m, "stucco_cream", Vector3(0.28, 0.28, 0.28), 0.24, 0.92, true, 0.15, false)
 		"stucco_mint":
-			m.albedo_color = Color(0.76, 0.88, 0.81)
-			apply_pbr_set(m, "stucco_white", Vector3(0.28, 0.28, 0.28), 0.22, 1.0)
+			m.albedo_color = Color(0.68, 0.79, 0.72)
+			apply_pbr_set(m, "stucco_white", Vector3(0.28, 0.28, 0.28), 0.22, 0.92, true, 0.15, false)
 		"stucco_sky":
-			m.albedo_color = Color(0.75, 0.85, 0.94)
-			apply_pbr_set(m, "stucco_white", Vector3(0.28, 0.28, 0.28), 0.22, 1.0)
+			m.albedo_color = Color(0.67, 0.77, 0.85)
+			apply_pbr_set(m, "stucco_white", Vector3(0.28, 0.28, 0.28), 0.22, 0.92, true, 0.15, false)
 		"stucco_peach":
-			m.albedo_color = Color(0.98, 0.87, 0.77)
-			apply_pbr_set(m, "stucco_cream", Vector3(0.28, 0.28, 0.28), 0.22, 1.0)
+			m.albedo_color = Color(0.86, 0.76, 0.67)
+			apply_pbr_set(m, "stucco_cream", Vector3(0.28, 0.28, 0.28), 0.22, 0.92, true, 0.15, false)
 		"roof_red":
-			m.albedo_color = Color(1.0, 0.98, 0.96)
-			apply_pbr_set(m, "red_clay_roof", Vector3(0.42, 0.42, 0.42), 1.30, 1.0)
+			m.albedo_color = Color(0.84, 0.80, 0.78)
+			apply_pbr_set(m, "red_clay_roof", Vector3(0.42, 0.42, 0.42), 0.95, 0.88, true, 0.22, false)
 		"roof_pagoda":
-			m.albedo_color = Color(0.96, 0.88, 0.82)
-			apply_pbr_set(m, "red_clay_roof", Vector3(0.48, 0.48, 0.48), 1.35, 0.96)
+			m.albedo_color = Color(0.84, 0.76, 0.72)
+			apply_pbr_set(m, "red_clay_roof", Vector3(0.48, 0.48, 0.48), 0.95, 0.87, true, 0.22, false)
 		"roof_blue":
-			m.albedo_color = Color(0.28, 0.54, 0.82)
-			m.metallic = 0.22
-			apply_pbr_set(m, "corrugated_metal", Vector3(0.34, 0.34, 0.34), 1.15, 0.92)
+			m.albedo_color = Color(0.26, 0.48, 0.72)
+			m.metallic = 0.16
+			apply_pbr_set(m, "corrugated_metal", Vector3(0.34, 0.34, 0.34), 0.95, 0.68, true, 0.32, false)
 		"roof_metal":
-			m.albedo_color = Color(0.86, 0.90, 0.94)
-			m.metallic = 0.36
-			apply_pbr_set(m, "corrugated_metal", Vector3(0.30, 0.30, 0.30), 1.15, 0.95)
+			m.albedo_color = Color(0.76, 0.80, 0.84)
+			m.metallic = 0.16
+			apply_pbr_set(m, "corrugated_metal", Vector3(0.30, 0.30, 0.30), 0.95, 0.66, true, 0.32, false)
 		"navy_steel":
-			m.albedo_color = Color(0.92, 0.96, 1.0)
-			m.metallic = 0.34
-			apply_pbr_set(m, "naval_steel", Vector3(0.34, 0.34, 0.34), 1.05, 1.0)
-		"camo_military":
-			m.albedo_color = Color(1.0, 1.0, 1.0)
-			apply_pbr_set(m, "camo_military", Vector3(0.44, 0.44, 0.44), 0.90, 1.0)
-		"crane_yellow":
-			m.albedo_color = Color(0.96, 0.74, 0.18)
+			m.albedo_color = Color(0.84, 0.88, 0.92)
 			m.metallic = 0.22
-			apply_pbr_set(m, "corrugated_metal", Vector3(0.35, 0.35, 0.35), 0.55, 0.88)
+			apply_pbr_set(m, "naval_steel", Vector3(0.34, 0.34, 0.34), 0.90, 0.68, true, 0.32, false)
+		"camo_military":
+			m.albedo_color = Color(0.92, 0.92, 0.90)
+			apply_pbr_set(m, "camo_military", Vector3(0.44, 0.44, 0.44), 0.85, 1.0, true, 0.18, true)
+		"crane_yellow":
+			m.albedo_color = Color(0.86, 0.66, 0.18)
+			m.metallic = 0.16
+			apply_pbr_set(m, "corrugated_metal", Vector3(0.35, 0.35, 0.35), 0.55, 0.68, true, 0.32, false)
 		"crane_blue":
-			m.albedo_color = Color(0.20, 0.48, 0.74)
-			m.metallic = 0.24
-			apply_pbr_set(m, "naval_steel", Vector3(0.35, 0.35, 0.35), 0.65, 0.94)
+			m.albedo_color = Color(0.20, 0.44, 0.68)
+			m.metallic = 0.16
+			apply_pbr_set(m, "naval_steel", Vector3(0.35, 0.35, 0.35), 0.65, 0.70, true, 0.32, false)
 		"red_crimson":
-			m.albedo_color = Color(0.76, 0.12, 0.11)
-			m.roughness = 0.60
+			m.albedo_color = Color(0.70, 0.13, 0.12)
+			m.roughness = 0.84
+			m.metallic_specular = 0.20
 		"gold":
-			m.albedo_color = Color(0.92, 0.76, 0.20)
-			m.roughness = 0.32
-			m.metallic = 0.58
+			m.albedo_color = Color(0.88, 0.72, 0.20)
+			m.roughness = 0.36
+			m.metallic = 0.56
+			m.metallic_specular = 0.42
 		"glass_navy":
 			m.albedo_color = Color(0.10, 0.24, 0.36)
-			m.roughness = 0.14
-			m.metallic = 0.42
+			m.roughness = 0.16
+			m.metallic = 0.40
+			m.metallic_specular = 0.48
 		"window_glow":
 			m.albedo_color = Color(0.18, 0.28, 0.38)
-			m.roughness = 0.20
-			m.metallic = 0.20
+			m.roughness = 0.22
+			m.metallic = 0.18
+			m.metallic_specular = 0.42
 			m.emission_enabled = true
 			m.emission = Color(1.0, 0.82, 0.48)
 			m.emission_energy_multiplier = 0.15
 		"rubber_black":
 			m.albedo_color = Color(0.12, 0.13, 0.14)
-			m.roughness = 0.88
+			m.roughness = 0.90
+			m.metallic_specular = 0.18
 		"rock_breakwater":
-			m.albedo_color = Color(0.94, 0.94, 0.91)
-			apply_pbr_set(m, "seawall_stone", Vector3(0.24, 0.24, 0.24), 1.35, 1.0)
+			m.albedo_color = Color(0.84, 0.84, 0.81)
+			apply_pbr_set(m, "seawall_stone", Vector3(0.24, 0.24, 0.24), 1.20, 1.0, true, 0.18, true)
 		"tetrapod":
-			m.albedo_color = Color(1.12, 1.10, 1.05)
-			apply_pbr_set(m, "seawall_stone", Vector3(0.45, 0.45, 0.45), 1.10, 1.0)
+			m.albedo_color = Color(0.84, 0.83, 0.80)
+			apply_pbr_set(m, "seawall_stone", Vector3(0.45, 0.45, 0.45), 1.05, 0.96, true, 0.18, true)
 		"solar_panel":
-			m.albedo_color = Color(1.0, 1.0, 1.0)
-			m.metallic = 0.38
-			apply_pbr_set(m, "solar_cell", Vector3(0.55, 0.55, 0.55), 0.90, 0.92)
+			m.albedo_color = Color(0.94, 0.94, 0.96)
+			m.metallic = 0.34
+			apply_pbr_set(m, "solar_cell", Vector3(0.55, 0.55, 0.55), 0.90, 0.92, true, 0.48, true)
 		"stainless":
-			m.albedo_color = Color(0.76, 0.80, 0.84)
-			m.roughness = 0.26
-			m.metallic = 0.72
+			m.albedo_color = Color(0.72, 0.76, 0.80)
+			m.roughness = 0.32
+			m.metallic = 0.68
+			m.metallic_specular = 0.45
 		"wood_brown":
-			m.albedo_color = Color(1.0, 0.97, 0.94)
-			apply_pbr_set(m, "bark_tropical", Vector3(0.55, 0.38, 0.55), 1.20, 1.0)
+			m.albedo_color = Color(0.90, 0.88, 0.84)
+			apply_pbr_set(m, "bark_tropical", Vector3(0.55, 0.38, 0.55), 1.15, 1.0, true, 0.16, true)
 		"wood_deck":
-			m.albedo_color = Color(1.0, 0.97, 0.94)
-			apply_pbr_set(m, "wood_deck", Vector3(0.45, 0.45, 0.45), 1.15, 1.0)
+			m.albedo_color = Color(0.90, 0.87, 0.84)
+			apply_pbr_set(m, "wood_deck", Vector3(0.45, 0.45, 0.45), 1.05, 0.86, true, 0.20, false)
 		"wood_interior":
 			m.albedo_color = Color(1.0, 0.98, 0.95)
-			apply_pbr_set(m, "wood_interior", Vector3(0.48, 0.48, 0.48), 0.95, 1.0)
+			apply_pbr_set(m, "wood_interior", Vector3(0.48, 0.48, 0.48), 0.95, 1.0, true, 0.22, true)
 		"tile_floor_vn":
 			m.albedo_color = Color(0.94, 0.94, 0.93)
-			apply_pbr_set(m, "tile_floor_vn", Vector3(0.52, 0.52, 0.52), 0.85, 1.0)
+			apply_pbr_set(m, "tile_floor_vn", Vector3(0.52, 0.52, 0.52), 0.85, 1.0, true, 0.26, true)
 		"soil_dark":
 			m.albedo_color = Color(0.28, 0.20, 0.14)
 			m.roughness = 0.96
+			m.metallic_specular = 0.14
 		"tropical_grass":
-			m.albedo_color = Color(1.0, 1.0, 1.0)
-			apply_pbr_set(m, "tropical_grass", Vector3(0.16, 0.16, 0.16), 0.28, 1.0)
+			m.albedo_color = Color(0.84, 0.84, 0.80)
+			apply_pbr_set(m, "tropical_grass", Vector3(0.16, 0.16, 0.16), 0.28, 1.0, true, 0.16, true)
 		"crop_green":
-			m.albedo_color = Color(0.96, 1.12, 0.90)
-			apply_pbr_set(m, "tropical_grass", Vector3(0.32, 0.32, 0.32), 0.32, 1.0)
+			m.albedo_color = Color(0.76, 0.82, 0.70)
+			apply_pbr_set(m, "tropical_grass", Vector3(0.32, 0.32, 0.32), 0.32, 1.0, true, 0.16, true)
 		"court_blue":
-			m.albedo_color = Color(0.18, 0.44, 0.66)
-			apply_pbr_set(m, "concrete_plaza", Vector3(0.25, 0.25, 0.25), 0.55, 0.96)
+			m.albedo_color = Color(0.18, 0.40, 0.60)
+			apply_pbr_set(m, "concrete_plaza", Vector3(0.25, 0.25, 0.25), 0.50, 0.90, true, 0.18, false)
 		"beacon_red":
 			m.albedo_color = Color(0.95, 0.15, 0.12)
 			m.emission_enabled = true
@@ -448,47 +461,56 @@ static func get_mat(key: String) -> Material:
 			m.emission = Color(1.0, 0.96, 0.80)
 			m.emission_energy_multiplier = 2.8
 		"container_orange":
-			m.albedo_color = Color(0.84, 0.38, 0.14)
-			apply_pbr_set(m, "corrugated_metal", Vector3(0.45, 0.45, 0.45), 1.10, 0.88)
+			m.albedo_color = Color(0.78, 0.36, 0.15)
+			m.metallic = 0.16
+			apply_pbr_set(m, "corrugated_metal", Vector3(0.45, 0.45, 0.45), 0.95, 0.72, true, 0.32, false)
 		"container_teal":
-			m.albedo_color = Color(0.14, 0.50, 0.52)
-			apply_pbr_set(m, "corrugated_metal", Vector3(0.45, 0.45, 0.45), 1.10, 0.88)
+			m.albedo_color = Color(0.15, 0.46, 0.48)
+			m.metallic = 0.16
+			apply_pbr_set(m, "corrugated_metal", Vector3(0.45, 0.45, 0.45), 0.95, 0.72, true, 0.32, false)
 		"fishing_net":
 			m.albedo_color = Color(0.14, 0.44, 0.34)
 			m.roughness = 0.92
+			m.metallic_specular = 0.16
 		"sand_beach":
-			m.albedo_color = Color(1.0, 0.98, 0.95)
-			apply_pbr_set(m, "coral_sand", Vector3(0.14, 0.14, 0.14), 1.05, 1.0)
+			m.albedo_color = Color(0.86, 0.85, 0.82)
+			apply_pbr_set(m, "coral_sand", Vector3(0.14, 0.14, 0.14), 0.95, 1.0, true, 0.16, true)
 		"wood_door":
-			m.albedo_color = Color(0.76, 0.58, 0.44)
-			apply_pbr_set(m, "wood_interior", Vector3(0.55, 0.55, 0.55), 0.90, 0.72)
+			m.albedo_color = Color(0.68, 0.52, 0.39)
+			apply_pbr_set(m, "wood_interior", Vector3(0.55, 0.55, 0.55), 0.85, 0.84, true, 0.20, false)
 		"shutter_green":
-			m.albedo_color = Color(0.22, 0.46, 0.39)
-			m.roughness = 0.62
+			m.albedo_color = Color(0.20, 0.42, 0.35)
+			m.roughness = 0.84
+			m.metallic_specular = 0.20
 		"bronze_temple":
 			m.albedo_color = Color(0.42, 0.33, 0.20)
-			m.metallic = 0.76
-			m.roughness = 0.38
+			m.metallic = 0.72
+			m.roughness = 0.42
+			m.metallic_specular = 0.42
 		"granite_plinth":
-			m.albedo_color = Color(0.86, 0.87, 0.88)
-			apply_pbr_set(m, "concrete_plaza", Vector3(0.32, 0.32, 0.32), 0.36, 0.86)
+			m.albedo_color = Color(0.78, 0.79, 0.79)
+			apply_pbr_set(m, "concrete_plaza", Vector3(0.32, 0.32, 0.32), 0.36, 0.86, true, 0.20, false)
 		"plinth_base":
-			m.albedo_color = Color(0.68, 0.70, 0.71)
-			apply_pbr_set(m, "pier_concrete", Vector3(0.26, 0.26, 0.26), 0.48, 0.96)
+			m.albedo_color = Color(0.50, 0.52, 0.51)
+			apply_pbr_set(m, "pier_concrete", Vector3(0.26, 0.26, 0.26), 0.48, 0.94, true, 0.16, false)
 		"trim_terracotta":
-			m.albedo_color = Color(0.60, 0.21, 0.14)
-			m.roughness = 0.58
+			m.albedo_color = Color(0.56, 0.21, 0.15)
+			m.roughness = 0.86
+			m.metallic_specular = 0.20
 		"ac_offwhite":
-			m.albedo_color = Color(0.84, 0.85, 0.84)
-			m.metallic = 0.16
-			m.roughness = 0.44
+			m.albedo_color = Color(0.78, 0.79, 0.78)
+			m.metallic = 0.12
+			m.roughness = 0.68
+			m.metallic_specular = 0.24
 		"dark_grille":
 			m.albedo_color = Color(0.14, 0.16, 0.18)
-			m.metallic = 0.30
-			m.roughness = 0.74
+			m.metallic = 0.26
+			m.roughness = 0.78
+			m.metallic_specular = 0.24
 		_:
 			m.albedo_color = Color(0.72, 0.72, 0.70)
-			m.roughness = 0.82
+			m.roughness = 0.88
+			m.metallic_specular = 0.20
 
 	m.set_meta("dry_roughness", m.roughness)
 	_mats[key] = m
@@ -507,8 +529,8 @@ static func update_wet_surfaces(
 	rain_factor: float = 0.0,
 	night_factor: float = 0.0,
 	time_sec: float = 0.0,
-	horizon_col: Color = Color(0.56, 0.77, 0.91),
-	zenith_col: Color = Color(0.085, 0.31, 0.68),
+	horizon_col: Color = Color(0.48, 0.68, 0.84),
+	zenith_col: Color = Color(0.075, 0.25, 0.56),
 	sun_dir: Vector3 = Vector3(0.85, 0.28, -0.44),
 	sun_col: Color = Color(1.0, 0.92, 0.78)
 ) -> void:

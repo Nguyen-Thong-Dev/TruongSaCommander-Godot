@@ -626,8 +626,8 @@ func _build_corner_bang_vuong_tree() -> void:
 	var br4 := WorldBuilderUtils.add_cylinder(tree, Vector3(0.24, 3.10, -0.50), 0.075, 0.12, 1.26, m_bark, false, true, 8)
 	br4.rotation = Vector3(0.50, 0.0, -0.20)
 
-	# Glossy GPU-swaying alpha-cutout Bang Vuong 24-card umbrella canopy (radius <= 2.05m, cleanly inside plot!)
-	var leaf_mat := _make_foliage_wind_mat(Color(1.0, 1.0, 1.0), Color(0.42, 0.76, 0.30), 0.09, 1.4, 0.46, 0.36)
+	# Natural matte GPU-swaying alpha-cutout Bang Vuong 24-card umbrella canopy (radius <= 2.05m, cleanly inside plot!)
+	var leaf_mat := _make_foliage_wind_mat(Color(1.0, 1.0, 1.0), Color(0.36, 0.62, 0.26), 0.09, 1.4, 0.74, 0.18)
 	var leaf_tex := FloraMultiMesh.load_foliage_tex("bang_vuong_leaf.png")
 	if leaf_tex != null:
 		leaf_mat.set_shader_parameter("u_albedo_tex", leaf_tex)
@@ -639,7 +639,7 @@ func _build_corner_bang_vuong_tree() -> void:
 	WorldBuilderUtils.create_multimesh(tree, "BangVuongCanopy", canopy_mesh, canopy_xf, true, 260.0)
 
 	# Hanging 4-sided lantern square Qua Bang Vuong fruits
-	var fruit_mat := _make_foliage_wind_mat(Color(0.44, 0.64, 0.22), Color(0.56, 0.74, 0.28), 0.12, 1.7, 0.56, 0.24)
+	var fruit_mat := _make_foliage_wind_mat(Color(0.42, 0.58, 0.24), Color(0.50, 0.64, 0.28), 0.12, 1.7, 0.74, 0.16)
 	var fruit_mesh := FloraMultiMesh.build_bang_vuong_fruit_mesh(0.84)
 	fruit_mesh.surface_set_material(0, fruit_mat)
 	var fruit_xf: Array[Transform3D] = []

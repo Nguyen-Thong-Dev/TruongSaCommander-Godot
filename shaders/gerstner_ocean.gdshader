@@ -20,8 +20,8 @@ uniform float u_battery_saver : hint_range(0.0, 1.0) = 0.0;
 
 uniform vec3 u_sun_dir = vec3(0.85, 0.28, -0.44);
 uniform vec3 u_sun_color : source_color = vec3(1.0, 0.92, 0.78);
-uniform vec3 u_horizon_color : source_color = vec3(0.56, 0.77, 0.91);
-uniform vec3 u_zenith_color : source_color = vec3(0.085, 0.31, 0.68);
+uniform vec3 u_horizon_color : source_color = vec3(0.48, 0.68, 0.84);
+uniform vec3 u_zenith_color : source_color = vec3(0.075, 0.25, 0.56);
 uniform float u_day_factor : hint_range(0.0, 1.0) = 0.85;
 uniform float u_storm_factor : hint_range(0.0, 1.0) = 0.0;
 uniform float u_rain_factor : hint_range(0.0, 1.0) = 0.0;
@@ -39,8 +39,8 @@ uniform float u_aux_speed = 0.0;
 
 uniform vec3 u_deep_color : source_color = vec3(0.012, 0.095, 0.215);
 uniform vec3 u_shallow_color : source_color = vec3(0.036, 0.475, 0.545);
-uniform vec3 u_sss_color : source_color = vec3(0.045, 0.74, 0.62);
-uniform vec3 u_foam_color : source_color = vec3(0.94, 0.97, 0.99);
+uniform vec3 u_sss_color : source_color = vec3(0.04, 0.46, 0.42);
+uniform vec3 u_foam_color : source_color = vec3(0.88, 0.91, 0.94);
 
 varying vec3 v_world_pos;
 varying float v_crest_foam;
@@ -348,13 +348,13 @@ void fragment() {
 		float crest_norm = clamp(v_wave_y / max(u_wave_height, 0.45), -0.5, 1.2);
 		float crest_thin = smoothstep(0.08, 0.82, crest_norm + 0.12) * (0.48 + 0.52 * max(shallow_mask, u_storm_factor * 0.72));
 		float sss_energy = (0.28 + back_lit * 0.95 + wrap_sun * 0.22) * mix(0.22, 1.0, u_day_factor) * (1.0 - u_storm_factor * 0.30);
-		water_col += u_sss_color * crest_thin * sss_energy;
+		water_col += u_sss_color * crest_thin * sss_energy * 0.55;
 
-		// 5. Schlick Fresnel Reflection (with distance AA softening to remove far horizon fireflies)
+		// 5. Schlick Fresnel Reflection (clamped <= 0.48 to prevent daytime double-sky white glare!)
 		vec3 perturbed_n = normalize(NORMAL + (TANGENT * n_detail.x + BINORMAL * n_detail.y) * (0.30 * far_aa));
 		float ndotv = clamp(dot(perturbed_n, view_dir), 0.0, 1.0);
 		float fresnel = 0.025 + 0.975 * pow(1.0 - ndotv, 4.8);
-		float refl_weight = clamp(fresnel * mix(0.55, 0.82, 1.0 - depth_shallow), 0.0, 0.85);
+		float refl_weight = clamp(fresnel * mix(0.32, 0.56, 1.0 - depth_shallow), 0.0, 0.48);
 		vec3 sky_refl = mix(u_zenith_color, u_horizon_color, pow(1.0 - ndotv, 1.85));
 		water_col = mix(water_col, sky_refl, refl_weight);
 
@@ -428,9 +428,9 @@ void fragment() {
 		ALBEDO = final_col;
 		NORMAL_MAP = normalize(mix(vec3(0.0, 0.0, 1.0), n_detail, 0.82 * far_aa * (1.0 - total_foam * 0.65))) * 0.5 + 0.5;
 		NORMAL_MAP_DEPTH = mix(0.75, 1.25, u_storm_factor) * (0.18 + 0.82 * far_aa);
-		float far_rough = mix(0.042 + u_storm_factor * 0.10, 0.34, 1.0 - far_aa);
-		ROUGHNESS = mix(clamp(far_rough, 0.035, 0.36), 0.78, total_foam);
-		METALLIC = mix(0.04, 0.0, max(total_foam, total_haze));
-		SPECULAR = mix(0.88, 0.18, max(total_foam, total_haze * 0.85));
+		float far_rough = mix(0.095 + u_storm_factor * 0.10, 0.38, 1.0 - far_aa);
+		ROUGHNESS = mix(clamp(far_rough, 0.095, 0.40), 0.82, total_foam);
+		METALLIC = 0.0;
+		SPECULAR = mix(0.30, 0.14, max(total_foam, total_haze * 0.85));
 	}
 }
