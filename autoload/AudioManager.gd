@@ -150,6 +150,14 @@ func _exit_tree() -> void:
 		if is_instance_valid(p3):
 			p3.stop()
 			p3.stream = null
+	_jeep_ref = null
+	_jeep_audio_3d = null
+	_heli_ref = null
+	_heli_audio_3d = null
+	_casa_ref = null
+	_casa_audio_3d = null
+	_cq_ref = null
+	_cq_audio_3d = null
 	_csb_ref = null
 	_sub_ref = null
 	_wav_surf = null
@@ -434,10 +442,17 @@ func _apply_indoor_tone_stream(profile: String) -> void:
 			_indoor_tone_player.play()
 
 
+func _is_listener_underwater(pos: Vector3, in_interior: bool) -> bool:
+	if in_interior:
+		return false
+	var surf_y := OceanPhysics.sample_wave_height(pos.x, pos.z) if OceanPhysics != null else 0.0
+	return pos.y < (surf_y - 0.85)
+
+
 ## Evaluates spatial ocean surf attenuation & all 6 Island Environmental Ambience channels.
 ## Called every 0.10s (and immediately on interior transitions); zero runtime allocations.
 func update_spatial_ambience(listener_pos: Vector3, in_interior: bool, cur_bldg: String) -> void:
-	var cam_underwater := (not in_interior) and listener_pos.y < -1.2
+	var cam_underwater := _is_listener_underwater(listener_pos, in_interior)
 	var storm := clampf(GameState.storm_factor, 0.0, 1.0)
 	var rain := clampf(GameState.rain_factor, 0.0, 1.0)
 	var hr := fposmod(GameState.time_of_day, 24.0)
@@ -582,7 +597,7 @@ func _process(delta: float) -> void:
 	var in_interior := InteriorManager != null and InteriorManager.is_in_interior()
 	var cur_bldg := InteriorManager.current_building_id if in_interior else ""
 	var listener_pos := _get_listener_pos()
-	var cam_underwater := (not in_interior) and listener_pos.y < -1.2
+	var cam_underwater := _is_listener_underwater(listener_pos, in_interior)
 
 	# Spatial ambience evaluation throttled to every 0.10s (plus instant update on building transitions)
 	_amb_eval_accum += dt
@@ -667,7 +682,7 @@ func _process(delta: float) -> void:
 				var csb_moored := bool(_csb_ref.get("_is_moored_at_berth"))
 				var csb_n := clampf(csb_spd / 14.5, 0.0, 1.0)
 				var cabin_damp := -2.5 if (bool(_csb_ref.get("_is_walking_onboard")) or int(_csb_ref.get("_cam_mode")) == 1) else 0.0
-				marine_db = (-32.0 if (csb_moored and csb_n < 0.015) else lerpf(-26.5, -14.5, sqrt(csb_n))) + cabin_damp
+				marine_db = (-27.0 if (csb_moored and csb_n < 0.015) else lerpf(-21.5, -9.5, sqrt(csb_n))) + cabin_damp
 				marine_pitch = lerpf(0.78, 1.22, csb_n)
 			elif sub_ctrl:
 				var sub_spd := absf(float(_sub_ref.get("_speed_mps")))
@@ -675,11 +690,11 @@ func _process(delta: float) -> void:
 				var sub_moored := bool(_sub_ref.get("_is_moored_at_berth"))
 				var sub_n := clampf(sub_spd / 16.5, 0.0, 1.0)
 				if sub_depth > 12.0:
-					# Stealth electric motor underwater: ultra-quiet low purr
-					marine_db = lerpf(-31.0, -19.5, sqrt(sub_n))
+					# Stealth electric motor underwater: warm low purr (+5.0 dB vs V6.0)
+					marine_db = lerpf(-26.0, -14.5, sqrt(sub_n))
 					marine_pitch = lerpf(0.66, 1.02, sub_n)
 				else:
-					marine_db = -33.0 if (sub_moored and sub_n < 0.015) else lerpf(-27.5, -15.5, sqrt(sub_n))
+					marine_db = -28.0 if (sub_moored and sub_n < 0.015) else lerpf(-22.5, -10.5, sqrt(sub_n))
 					marine_pitch = lerpf(0.74, 1.16, sub_n)
 		_marine_engine_player.volume_db = lerpf(_marine_engine_player.volume_db, marine_db, dt * 4.5)
 		_marine_engine_player.pitch_scale = lerpf(_marine_engine_player.pitch_scale, marine_pitch, dt * 4.0)
@@ -1098,13 +1113,13 @@ func _gen_indoor_room_tone_ops(duration: float) -> AudioStreamWAV:
 
 
 func _gen_indoor_room_tone_sub(duration: float) -> AudioStreamWAV:
-	# V6.0 Wave 1: Pure deep warm submarine hull & ventilation hum (ZERO 1360 Hz repeating ping!)
+	# V6.0.1: Pure deep warm submarine hull & ventilation hum (integer fundamental cycles -> seamless loop!)
 	var fade_n := int(LOOP_CROSSFADE_SEC * SAMPLE_RATE)
-	var base_n := int(duration * SAMPLE_RATE)
+	var fund_cycles := maxi(1, int(round(duration * 46.0)))
+	var base_n := int(round((float(fund_cycles) / 46.0) * float(SAMPLE_RATE)))
 	var n := base_n + fade_n
 	var out := PackedFloat32Array()
 	out.resize(n)
-	var dt := 1.0 / float(SAMPLE_RATE)
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 30203
 	var lp1 := 0.0
@@ -1112,12 +1127,12 @@ func _gen_indoor_room_tone_sub(duration: float) -> AudioStreamWAV:
 	var inv_base := 1.0 / float(base_n)
 	for i in range(n):
 		var frac := float(i % base_n) * inv_base
-		var t := float(i) * dt
+		var base_ph := TAU * float(fund_cycles) * frac
 		var w := rng.randf_range(-1.0, 1.0)
 		lp1 += (w - lp1) * 0.045
 		lp2 += (lp1 - lp2) * 0.035
 		var thrum := 0.90 + 0.10 * sin(TAU * 2.0 * frac)
-		var engine := (sin(TAU * 46.0 * t) * 0.22 + sin(TAU * 92.0 * t) * 0.10) * thrum
+		var engine := (sin(base_ph) * 0.22 + sin(base_ph * 2.0) * 0.10) * thrum
 		out[i] = clampf(engine + lp2 * 0.38, -0.75, 0.75)
 	return _pack_pcm_wav(out, true)
 
@@ -1191,7 +1206,7 @@ func _gen_storm_wind_loop(duration: float) -> AudioStreamWAV:
 
 
 func _gen_rain_loop(duration: float) -> AudioStreamWAV:
-	# Natural tropical sea rain: pink-filtered sheet noise + soft sporadic droplet impulses
+	# V6.0.1: Natural tropical sea rain — pink-filtered sheet noise + bandpass/highpass noise droplets (ZERO sine pings!)
 	var fade_n := int(LOOP_CROSSFADE_SEC * SAMPLE_RATE)
 	var base_n := int(duration * SAMPLE_RATE)
 	var n := base_n + fade_n
@@ -1200,10 +1215,9 @@ func _gen_rain_loop(duration: float) -> AudioStreamWAV:
 	var b0 := 0.0
 	var b1 := 0.0
 	var b2 := 0.0
+	var hp_drop := 0.0
+	var bp_drop := 0.0
 	var drop_env := 0.0
-	var drop_phase := 0.0
-	var drop_freq := 1600.0
-	var dt := 1.0 / float(SAMPLE_RATE)
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 18907
 	for i in range(n):
@@ -1212,12 +1226,13 @@ func _gen_rain_loop(duration: float) -> AudioStreamWAV:
 		b1 = 0.985 * b1 + w * 0.032
 		b2 = 0.950 * b2 + w * 0.048
 		var sheet := (b0 + b1 + b2 + w * 0.09) * 0.85
-		if rng.randf() < 0.0022:
-			drop_env = rng.randf_range(0.08, 0.22)
-			drop_freq = rng.randf_range(1200.0, 2900.0)
-		drop_env *= 0.986
-		drop_phase += TAU * drop_freq * dt
-		var droplet := sin(drop_phase) * drop_env
+		if rng.randf() < 0.0028:
+			drop_env = rng.randf_range(0.14, 0.34)
+		drop_env *= 0.978
+		var w2 := rng.randf_range(-1.0, 1.0)
+		hp_drop = 0.62 * hp_drop + 0.38 * w2
+		bp_drop = 0.86 * bp_drop + 0.14 * (w2 - hp_drop)
+		var droplet := bp_drop * drop_env * 2.2
 		out[i] = clampf(sheet + droplet, -0.85, 0.85)
 	return _pack_pcm_wav(out, true)
 
@@ -1437,28 +1452,33 @@ func _gen_jeep_engine_loop(duration: float) -> AudioStreamWAV:
 
 
 func _gen_cq_outboard_loop(duration: float) -> AudioStreamWAV:
-	# Twin 250HP CQ-01 outboard engine thrum + propeller water churn (seamless 150ms crossfade loop!)
+	# V6.0.1: Twin 250HP CQ-01 outboard engine thrum + propeller water churn (exact integer 4Hz/68Hz/12Hz cycles!)
 	var fade_n := int(LOOP_CROSSFADE_SEC * SAMPLE_RATE)
-	var n := int(duration * SAMPLE_RATE) + fade_n
+	var gcd_cycles := maxi(1, int(round(duration * 4.0)))
+	var base_n := int(round((float(gcd_cycles) / 4.0) * float(SAMPLE_RATE)))
+	var n := base_n + fade_n
 	var out := PackedFloat32Array()
 	out.resize(n)
 	var lp := 0.0
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 90101
+	var inv_base := 1.0 / float(base_n)
 	for i in range(n):
-		var t := float(i) / float(SAMPLE_RATE)
+		var frac := float(i % base_n) * inv_base
+		var p4 := TAU * float(gcd_cycles) * frac
 		var w := rng.randf_range(-1.0, 1.0)
 		lp += (w - lp) * 0.15
-		var motor := sin(TAU * 68.0 * t) * 0.38 + sin(TAU * 136.0 * t) * 0.26 + sin(TAU * 204.0 * t) * 0.14
-		var churn := lp * (0.34 + 0.12 * sin(TAU * 12.0 * t))
+		var motor := sin(p4 * 17.0) * 0.38 + sin(p4 * 34.0) * 0.26 + sin(p4 * 51.0) * 0.14
+		var churn := lp * (0.34 + 0.12 * sin(p4 * 3.0))
 		out[i] = clampf((motor + churn) * 0.58, -0.85, 0.85)
 	return _pack_pcm_wav(out, true)
 
 
 func _gen_marine_diesel_loop(duration: float) -> AudioStreamWAV:
-	# V6.0 Wave 1: Warm deep marine diesel-electric engine thrum for CSB 8002 & Kilo 636 (zero harsh treble!)
+	# V6.0.1: Warm deep marine diesel-electric engine thrum for CSB 8002 & Kilo 636 (exact integer 42Hz cycles!)
 	var fade_n := int(LOOP_CROSSFADE_SEC * SAMPLE_RATE)
-	var base_n := int(duration * SAMPLE_RATE)
+	var fund_cycles := maxi(1, int(round(duration * 42.0)))
+	var base_n := int(round((float(fund_cycles) / 42.0) * float(SAMPLE_RATE)))
 	var n := base_n + fade_n
 	var out := PackedFloat32Array()
 	out.resize(n)
@@ -1469,15 +1489,15 @@ func _gen_marine_diesel_loop(duration: float) -> AudioStreamWAV:
 	var inv_base := 1.0 / float(base_n)
 	for i in range(n):
 		var frac := float(i % base_n) * inv_base
-		var t := float(i) / float(SAMPLE_RATE)
+		var base_ph := TAU * float(fund_cycles) * frac
 		var w := rng.randf_range(-1.0, 1.0)
 		lp1 += (w - lp1) * 0.065
 		lp2 += (lp1 - lp2) * 0.045
 		var shaft_beat := 0.88 + 0.12 * sin(TAU * 4.0 * frac)
 		var diesel := (
-			sin(TAU * 42.0 * t) * 0.42
-			+ sin(TAU * 84.0 * t) * 0.24
-			+ sin(TAU * 126.0 * t) * 0.10
+			sin(base_ph) * 0.42
+			+ sin(base_ph * 2.0) * 0.24
+			+ sin(base_ph * 3.0) * 0.10
 		) * shaft_beat
 		var hull_rumble := lp2 * (0.52 + 0.16 * sin(TAU * 2.0 * frac))
 		out[i] = clampf((diesel + hull_rumble) * 0.62, -0.82, 0.82)

@@ -555,7 +555,7 @@ func apply_master_volume(val: float) -> void:
 
 func save_game_state(player_pos: Vector3, player_yaw: float) -> bool:
 	var data := {
-		"version": 5,
+		"version": 6,
 		"time_of_day": time_of_day,
 		"day_count": day_count,
 		"weather": weather,

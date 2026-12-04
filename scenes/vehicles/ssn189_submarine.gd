@@ -30,8 +30,8 @@ const PATROL_WAYPOINTS: Array[Vector2] = [
 	Vector2(345.0, 255.0),
 	Vector2(415.0, 95.0),
 	Vector2(280.0, 145.0),
-	Vector2(116.0, 118.0),
-	Vector2(106.0, 32.0),
+	Vector2(108.0, 118.0),
+	Vector2(104.0, 28.0),
 	Vector2(68.0, 16.5),
 ]
 
@@ -42,8 +42,8 @@ const NORTH_PATROL_WAYPOINTS: Array[Vector2] = [
 	Vector2(-420.0, -1120.0),
 	Vector2(180.0, -740.0),
 	Vector2(420.0, -180.0),
-	Vector2(116.0, 118.0),
-	Vector2(106.0, 32.0),
+	Vector2(108.0, 118.0),
+	Vector2(104.0, 28.0),
 	Vector2(68.0, 16.5),
 ]
 
@@ -52,8 +52,8 @@ const RESCUE_WAYPOINTS: Array[Vector2] = [
 	Vector2(-240.0, 115.0),
 	Vector2(-520.0, 180.0),
 	Vector2(-340.0, 260.0),
-	Vector2(116.0, 118.0),
-	Vector2(106.0, 32.0),
+	Vector2(108.0, 118.0),
+	Vector2(104.0, 28.0),
 	Vector2(68.0, 16.5),
 ]
 
@@ -660,7 +660,8 @@ func _step_ai_autopilot(delta: float) -> void:
 				_target_depth = 0.0
 
 		var is_last := (_ap_wp_idx >= route.size() - 1)
-		var reach_r := 18.0 if (_ap_route_id == "gps" and is_last) else (10.0 if (_ap_route_id == "return" and is_last) else (24.0 if _ap_wp_idx < route.size() - 1 else 6.0))
+		var is_pre_berth := (_ap_route_id == "return" and _ap_wp_idx == route.size() - 2)
+		var reach_r := 18.0 if (_ap_route_id == "gps" and is_last) else (10.0 if (_ap_route_id == "return" and is_last) else (14.0 if is_pre_berth else (24.0 if _ap_wp_idx < route.size() - 1 else 6.0)))
 		if dist < reach_r:
 			_ap_wp_idx += 1
 			if _ap_route_id != "gps" and _ap_route_id != "return":
@@ -709,11 +710,11 @@ func _step_ai_autopilot(delta: float) -> void:
 		return
 
 	if _ap_phase == 3:
-		# Smooth final mooring alignment back to exact Main Pier 1 berth (68.0, 0.0, 16.5)
+		# Smooth final mooring alignment back to exact Main Pier 1 berth (68.0, 0.0, 16.5) without ever clipping Pier 1!
 		_target_depth = 0.0
 		global_position.x = lerpf(global_position.x, BERTH_POS.x, clampf(delta * 1.8, 0.0, 1.0))
-		global_position.z = lerpf(global_position.z, BERTH_POS.z, clampf(delta * 1.8, 0.0, 1.0))
-		_yaw = lerp_angle(_yaw, BERTH_YAW, clampf(delta * 2.0, 0.0, 1.0))
+		global_position.z = maxf(lerpf(global_position.z, BERTH_POS.z, clampf(delta * 1.8, 0.0, 1.0)), BERTH_POS.z)
+		_yaw = lerp_angle(_yaw, BERTH_YAW, clampf(delta * 2.2, 0.0, 1.0))
 		_speed_mps = move_toward(_speed_mps, 0.0, 4.0 * delta)
 		_rudder = lerpf(_rudder, 0.0, clampf(delta * 4.0, 0.0, 1.0))
 
@@ -1094,6 +1095,9 @@ func start_autopilot_patrol() -> void:
 	_ap_route_id = "patrol"
 	_ap_route = PATROL_WAYPOINTS
 	_ap_mission_label = "Tuần tra AI"
+	_use_throttle_override = false
+	_throttle_override = 0.0
+	_touch_rudder = 0.0
 	autopilot_mission = true
 	var near_berth := Vector2(global_position.x, global_position.z).distance_to(Vector2(BERTH_POS.x, BERTH_POS.z)) < 75.0
 	_ap_phase = 1 if near_berth else 2
@@ -1107,6 +1111,9 @@ func start_north_patrol() -> void:
 	_ap_route_id = "north"
 	_ap_route = NORTH_PATROL_WAYPOINTS
 	_ap_mission_label = "Tuần tra Tuyến Bắc"
+	_use_throttle_override = false
+	_throttle_override = 0.0
+	_touch_rudder = 0.0
 	autopilot_mission = true
 	var near_berth := Vector2(global_position.x, global_position.z).distance_to(Vector2(BERTH_POS.x, BERTH_POS.z)) < 75.0
 	_ap_phase = 1 if near_berth else 2
@@ -1120,6 +1127,9 @@ func start_rescue_mission() -> void:
 	_ap_route_id = "rescue"
 	_ap_route = RESCUE_WAYPOINTS
 	_ap_mission_label = "Cứu hộ ngoài khơi"
+	_use_throttle_override = false
+	_throttle_override = 0.0
+	_touch_rudder = 0.0
 	autopilot_mission = true
 	var near_berth := Vector2(global_position.x, global_position.z).distance_to(Vector2(BERTH_POS.x, BERTH_POS.z)) < 75.0
 	_ap_phase = 1 if near_berth else 2
@@ -1141,9 +1151,10 @@ func start_gps_autopilot(target_xz: Vector2, label: String = "") -> void:
 	_ap_route_id = "gps"
 	_ap_route = route
 	_ap_mission_label = "Tự Lái GPS" if label.is_empty() else ("GPS: " + label)
-	autopilot_mission = true
 	_use_throttle_override = false
 	_throttle_override = 0.0
+	_touch_rudder = 0.0
+	autopilot_mission = true
 	_ap_phase = 1 if _is_moored_at_berth else 2
 	_ap_wp_idx = 0
 	_ap_timer = 0.0
@@ -1155,15 +1166,24 @@ func start_gps_autopilot(target_xz: Vector2, label: String = "") -> void:
 
 func _build_safe_return_route(cur: Vector2) -> Array[Vector2]:
 	var wps: Array[Vector2] = []
-	var gate := Vector2(68.0, 140.0)
-	if cur.distance_to(gate) > 52.0 and _ocean_physics != null and _ocean_physics.has_method("build_safe_marine_route"):
+	# V6.0.1: Approach strictly from East parallel to Main Pier 1: (108, 118) -> (104, 28) -> (68, 16.5)
+	# so bow enters heading West (yaw ~ PI/2) cleanly alongside Pier 1 with zero concrete clipping!
+	var gate := Vector2(108.0, 118.0)
+	var east_turn := Vector2(104.0, 28.0)
+	var berth := Vector2(BERTH_POS.x, BERTH_POS.z)
+	if cur.x >= 84.0 and cur.x <= 120.0 and cur.y >= 16.0 and cur.y <= 52.0:
+		if cur.distance_to(east_turn) > 14.0:
+			wps.append(east_turn)
+		wps.append(berth)
+		return wps
+	if cur.distance_to(gate) > 45.0 and _ocean_physics != null and _ocean_physics.has_method("build_safe_marine_route"):
 		var routed: Array[Vector2] = _ocean_physics.call("build_safe_marine_route", cur, gate, false)
 		for wp in routed:
 			wps.append(wp)
-	else:
+	if wps.is_empty() or wps[wps.size() - 1].distance_to(gate) > 8.0:
 		wps.append(gate)
-	wps.append(Vector2(68.0, 62.0))
-	wps.append(Vector2(BERTH_POS.x, BERTH_POS.z))
+	wps.append(east_turn)
+	wps.append(berth)
 	return wps
 
 
@@ -1181,14 +1201,15 @@ func recall_to_berth() -> void:
 	_target_depth = 0.0
 	_use_throttle_override = false
 	_throttle_override = 0.0
+	_touch_rudder = 0.0
 	autopilot_mission = true
 	_ap_wp_idx = 0
 	_ap_timer = 0.0
-	if cur.distance_to(Vector2(BERTH_POS.x, BERTH_POS.z)) < 52.0 and cur.y > 6.0 and cur.x > 18.0 and cur.x < 135.0:
+	if cur.distance_to(Vector2(BERTH_POS.x, BERTH_POS.z)) < 22.0 and cur.y >= 15.5 and absf(angle_difference(_yaw, BERTH_YAW)) < 0.65:
 		_ap_phase = 3
 	else:
 		_ap_phase = 2
-	submarine_announcement.emit("Phó Thuyền Trưởng AI: Nhận lệnh Neo Cảng! Kilo 636 HQ-182 nổi mặt nước & tự hành về Cầu Cảng 1 (68, 16.5).")
+	submarine_announcement.emit("Phó Thuyền Trưởng AI: Nhận lệnh Neo Cảng! Kilo 636 HQ-182 nổi mặt nước & tiếp cận song song về Cầu Cảng 1 (68, 16.5).")
 
 
 func get_autopilot_save_state() -> Dictionary:
@@ -1206,12 +1227,15 @@ func restore_autopilot_state(st: Dictionary) -> void:
 	_ap_mission_label = str(st.get("ap_mission_label", "Neo Quân Cảng"))
 	autopilot_mission = bool(st.get("autopilot", false))
 	_ap_phase = int(st.get("ap_phase", 2 if autopilot_mission else 0))
+	var rebuilt_dynamic_route := false
 	if _ap_route_id == "return":
 		_ap_route = _build_safe_return_route(Vector2(global_position.x, global_position.z))
+		rebuilt_dynamic_route = true
 	elif _ap_route_id == "gps":
 		if _game_state != null and bool(_game_state.gps_active):
 			var gp: Vector3 = _game_state.gps_target
 			_ap_route = _ocean_physics.call("build_safe_marine_route", Vector2(global_position.x, global_position.z), Vector2(gp.x, gp.z), false) if (_ocean_physics != null and _ocean_physics.has_method("build_safe_marine_route")) else [Vector2(gp.x, gp.z)]
+			rebuilt_dynamic_route = true
 		else:
 			autopilot_mission = false
 			_ap_phase = 0
@@ -1219,7 +1243,7 @@ func restore_autopilot_state(st: Dictionary) -> void:
 			_ap_route = PATROL_WAYPOINTS
 	else:
 		_ap_route = _route_from_id(_ap_route_id)
-	_ap_wp_idx = clampi(int(st.get("ap_wp_idx", 0)), 0, maxi(0, _ap_route.size() - 1))
+	_ap_wp_idx = 0 if rebuilt_dynamic_route else clampi(int(st.get("ap_wp_idx", 0)), 0, maxi(0, _ap_route.size() - 1))
 	_ap_timer = 0.0
 	_use_throttle_override = false
 	_throttle_override = 0.0
@@ -1248,9 +1272,11 @@ func set_target_depth(depth_m: float) -> void:
 func set_throttle_override(throttle_norm: float) -> void:
 	_throttle_override = clampf(throttle_norm, -1.0, 1.0)
 	_use_throttle_override = absf(_throttle_override) > 0.02
-	if _use_throttle_override and autopilot_mission:
+	if autopilot_mission:
 		autopilot_mission = false
 		_ap_phase = 0
+		_ap_mission_label = "Thủ Trưởng Trực Tiếp Lái"
+		submarine_announcement.emit("Chỉ Huy Trưởng chuyển sang lái trực tiếp (EOT) tàu ngầm Kilo 636 HQ-182!")
 	if _use_throttle_override and _is_moored_at_berth:
 		_set_moored_at_berth(false)
 		submarine_announcement.emit("Tháo dây neo & thu cầu lên tàu — Kilo 636 HQ-182 Hà Nội rời cầu cảng!")

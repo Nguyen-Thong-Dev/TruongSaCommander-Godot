@@ -80,6 +80,12 @@ var _lbl_speed_unit: Label = null
 var _lbl_badge: Label = null
 var _lbl_subinfo: Label = null
 var _heading_tape: TacticalHUDWidgets.HeadingTapeControl = null
+var _top_right_bar: HBoxContainer = null
+var _btn_tablet: Button = null
+var _btn_photo: Button = null
+var _btn_cam: Button = null
+var _btn_exit: Button = null
+var _is_compact_w: bool = false
 var _action_bar: HBoxContainer = null
 var _action_buttons: Array[Button] = []
 
@@ -241,32 +247,32 @@ func _build_ui() -> void:
 	_safe_root.add_child(_heading_tape)
 
 	# 3. Top-Right Compact Controls (44x44+ pt)
-	var tr := HBoxContainer.new()
-	tr.name = "TopRightBar"
-	tr.anchor_left = 1.0
-	tr.anchor_right = 1.0
-	tr.offset_left = -336.0
-	tr.offset_bottom = 46.0
-	tr.alignment = BoxContainer.ALIGNMENT_END
-	tr.add_theme_constant_override("separation", 6)
-	tr.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_safe_root.add_child(tr)
+	_top_right_bar = HBoxContainer.new()
+	_top_right_bar.name = "TopRightBar"
+	_top_right_bar.anchor_left = 1.0
+	_top_right_bar.anchor_right = 1.0
+	_top_right_bar.offset_left = -336.0
+	_top_right_bar.offset_bottom = 46.0
+	_top_right_bar.alignment = BoxContainer.ALIGNMENT_END
+	_top_right_bar.add_theme_constant_override("separation", 6)
+	_top_right_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_safe_root.add_child(_top_right_bar)
 
-	var b_tab := _make_btn("Tablet", Vector2(88, 44), _style_btn, Color(0.95, 0.99, 1.0), "tablet", Color(0.45, 0.92, 1.0))
-	b_tab.pressed.connect(func() -> void: tablet_requested.emit(0))
-	tr.add_child(b_tab)
+	_btn_tablet = _make_btn("Tablet", Vector2(88, 44), _style_btn, Color(0.95, 0.99, 1.0), "tablet", Color(0.45, 0.92, 1.0))
+	_btn_tablet.pressed.connect(func() -> void: tablet_requested.emit(0))
+	_top_right_bar.add_child(_btn_tablet)
 
-	var b_cam_ph := _make_btn("", Vector2(46, 44), _style_btn, Color(0.95, 0.99, 1.0), "camera", Color.WHITE)
-	b_cam_ph.pressed.connect(func() -> void: photo_mode_requested.emit())
-	tr.add_child(b_cam_ph)
+	_btn_photo = _make_btn("", Vector2(46, 44), _style_btn, Color(0.95, 0.99, 1.0), "camera", Color.WHITE)
+	_btn_photo.pressed.connect(func() -> void: photo_mode_requested.emit())
+	_top_right_bar.add_child(_btn_photo)
 
-	var b_cam := _make_btn("Camera", Vector2(86, 44), _style_btn, Color(0.95, 0.99, 1.0), "eye", Color.WHITE)
-	b_cam.pressed.connect(func() -> void: camera_toggle_pressed.emit())
-	tr.add_child(b_cam)
+	_btn_cam = _make_btn("Camera", Vector2(86, 44), _style_btn, Color(0.95, 0.99, 1.0), "eye", Color.WHITE)
+	_btn_cam.pressed.connect(func() -> void: camera_toggle_pressed.emit())
+	_top_right_bar.add_child(_btn_cam)
 
-	var b_exit := _make_btn("Xuống", Vector2(86, 44), _style_exit, Color(1.0, 0.94, 0.92), "exit", Color(1.0, 0.82, 0.78))
-	b_exit.pressed.connect(func() -> void: exit_vehicle_pressed.emit())
-	tr.add_child(b_exit)
+	_btn_exit = _make_btn("Xuống", Vector2(86, 44), _style_exit, Color(1.0, 0.94, 0.92), "exit", Color(1.0, 0.82, 0.78))
+	_btn_exit.pressed.connect(func() -> void: exit_vehicle_pressed.emit())
+	_top_right_bar.add_child(_btn_exit)
 
 	# 4. Bottom-Center Adaptive Action Strip (clear between Bottom-Left Steer & Bottom-Right Pedals!)
 	_action_bar = HBoxContainer.new()
@@ -666,6 +672,7 @@ func set_actions(actions: Array[Dictionary]) -> void:
 		b_chauf.pressed.connect(func() -> void: chauffeur_switch_requested.emit())
 		_action_bar.add_child(b_chauf)
 		_action_buttons.append(b_chauf)
+	_apply_responsive_layout()
 
 
 func _action_id_to_icon(aid: String) -> String:
@@ -781,3 +788,63 @@ func _refresh_telemetry() -> void:
 
 func _apply_safe_area() -> void:
 	TacticalHUDWidgets.apply_ios_safe_area(_safe_root, get_viewport(), 12.0)
+	_apply_responsive_layout()
+
+
+func _apply_responsive_layout() -> void:
+	if _safe_root == null or get_viewport() == null:
+		return
+	var vp_sz := get_viewport().get_visible_rect().size
+	var safe_w := maxf(vp_sz.x - _safe_root.offset_left + _safe_root.offset_right, 320.0)
+	_is_compact_w = safe_w < 860.0
+	var ultra_narrow := safe_w < 780.0
+
+	var pad_h := 5.0 if _is_compact_w else 10.0
+	for sb in [_style_btn, _style_active_cyan, _style_gold, _style_exit, _style_pressed]:
+		if sb != null:
+			sb.content_margin_left = pad_h
+			sb.content_margin_right = pad_h
+
+	if _lbl_speed_num != null:
+		_lbl_speed_num.add_theme_font_size_override("font_size", 18 if _is_compact_w else 22)
+	if _lbl_subinfo != null:
+		_lbl_subinfo.add_theme_font_size_override("font_size", 10 if _is_compact_w else 11)
+
+	if _heading_tape != null:
+		var tape_w := 192.0 if ultra_narrow else (200.0 if _is_compact_w else 264.0)
+		var tape_h := 36.0 if _is_compact_w else 38.0
+		_heading_tape.custom_minimum_size = Vector2(tape_w, tape_h)
+		_heading_tape.offset_left = -tape_w * 0.5
+		_heading_tape.offset_right = tape_w * 0.5
+		_heading_tape.offset_bottom = tape_h
+
+	var btn_fs := 11 if _is_compact_w else 12
+	var ico_sz := 15 if _is_compact_w else 17
+	if _top_right_bar != null:
+		_top_right_bar.add_theme_constant_override("separation", 3 if ultra_narrow else (4 if _is_compact_w else 6))
+		_top_right_bar.offset_left = -232.0 if ultra_narrow else (-280.0 if _is_compact_w else -336.0)
+		_top_right_bar.offset_bottom = 44.0 if _is_compact_w else 46.0
+	if _btn_tablet != null:
+		_btn_tablet.text = "" if ultra_narrow else "Tablet"
+		_btn_tablet.custom_minimum_size = Vector2(44.0 if ultra_narrow else (70.0 if _is_compact_w else 88.0), 44.0)
+		_btn_tablet.add_theme_font_size_override("font_size", btn_fs)
+		UIIcons.apply_button_icon(_btn_tablet, "tablet", 19 if ultra_narrow else ico_sz, Color(0.45, 0.92, 1.0))
+	if _btn_photo != null:
+		_btn_photo.custom_minimum_size = Vector2(44.0 if _is_compact_w else 46.0, 44.0)
+	if _btn_cam != null:
+		_btn_cam.text = "Cam" if ultra_narrow else "Camera"
+		_btn_cam.custom_minimum_size = Vector2(60.0 if ultra_narrow else (74.0 if _is_compact_w else 86.0), 44.0)
+		_btn_cam.add_theme_font_size_override("font_size", btn_fs)
+		UIIcons.apply_button_icon(_btn_cam, "eye", ico_sz, Color.WHITE)
+	if _btn_exit != null:
+		_btn_exit.custom_minimum_size = Vector2(68.0 if ultra_narrow else (74.0 if _is_compact_w else 86.0), 44.0)
+		_btn_exit.add_theme_font_size_override("font_size", btn_fs)
+		UIIcons.apply_button_icon(_btn_exit, "exit", ico_sz, Color(1.0, 0.82, 0.78))
+
+	if _action_bar != null:
+		_action_bar.add_theme_constant_override("separation", 4 if _is_compact_w else 6)
+		for b in _action_buttons:
+			if is_instance_valid(b):
+				b.add_theme_font_size_override("font_size", 11 if _is_compact_w else 12)
+				if _is_compact_w and b.custom_minimum_size.x > 84.0:
+					b.custom_minimum_size.x = maxf(b.custom_minimum_size.x - 14.0, 72.0)

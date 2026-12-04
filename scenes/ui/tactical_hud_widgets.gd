@@ -250,6 +250,7 @@ class EOTThrottleSlider extends Control:
 	var throttle_norm: float = 0.0
 	var accent_color: Color = Color(0.34, 0.90, 1.0)
 	var _dragging: bool = false
+	var _mouse_dragging: bool = false
 	var _drag_touch_idx: int = -1
 	var _last_emitted: float = -99.0
 
@@ -260,7 +261,16 @@ class EOTThrottleSlider extends Control:
 	func _notification(what: int) -> void:
 		if what == NOTIFICATION_VISIBILITY_CHANGED and not is_visible_in_tree():
 			_dragging = false
+			_mouse_dragging = false
 			_drag_touch_idx = -1
+
+	func reset_throttle_neutral() -> void:
+		_dragging = false
+		_mouse_dragging = false
+		_drag_touch_idx = -1
+		throttle_norm = 0.0
+		_last_emitted = 0.0
+		queue_redraw()
 
 	func set_throttle_value(val: float) -> void:
 		if _dragging:
@@ -297,56 +307,80 @@ class EOTThrottleSlider extends Control:
 	func _apply_drag_y(local_y: float, snap_detent: bool) -> void:
 		var nv := _y_to_val(local_y, snap_detent)
 		throttle_norm = nv
-		if absf(nv - _last_emitted) >= 0.015 or (nv == 0.0 and _last_emitted != 0.0):
+		if snap_detent or absf(nv - _last_emitted) >= 0.015 or (nv == 0.0 and _last_emitted != 0.0):
 			_last_emitted = nv
 			throttle_changed.emit(nv)
 		queue_redraw()
 
-	func _gui_input(event: InputEvent) -> void:
+	func _input(event: InputEvent) -> void:
+		if not is_visible_in_tree():
+			return
+		if GameState != null and GameState.is_gameplay_input_blocked():
+			if _dragging or _mouse_dragging or _drag_touch_idx != -1:
+				_dragging = false
+				_mouse_dragging = false
+				_drag_touch_idx = -1
+			return
 		if event is InputEventScreenTouch:
 			var st := event as InputEventScreenTouch
 			if st.device == InputEvent.DEVICE_ID_EMULATION:
 				return
-			if st.pressed and _drag_touch_idx == -1:
-				_drag_touch_idx = st.index
-				_dragging = true
-				_apply_drag_y(st.position.y, true)
-				if AudioManager != null and AudioManager.has_method("play_ui_click"):
-					AudioManager.call("play_ui_click")
-				accept_event()
-			elif not st.pressed and st.index == _drag_touch_idx:
+			var rect := get_global_rect()
+			if st.pressed:
+				if _drag_touch_idx == -1 and rect.has_point(st.position):
+					_drag_touch_idx = st.index
+					_dragging = true
+					_apply_drag_y(st.position.y - rect.position.y, true)
+					if AudioManager != null and AudioManager.has_method("play_ui_click"):
+						AudioManager.call("play_ui_click")
+					get_viewport().set_input_as_handled()
+			elif st.index == _drag_touch_idx:
 				_drag_touch_idx = -1
 				_dragging = false
-				accept_event()
+				get_viewport().set_input_as_handled()
 		elif event is InputEventScreenDrag:
 			var sd := event as InputEventScreenDrag
 			if sd.device == InputEvent.DEVICE_ID_EMULATION:
 				return
 			if sd.index == _drag_touch_idx:
-				_apply_drag_y(sd.position.y, false)
-				accept_event()
-		elif event is InputEventMouseButton:
+				_apply_drag_y(sd.position.y - get_global_rect().position.y, false)
+				get_viewport().set_input_as_handled()
+		elif _mouse_dragging and event is InputEventMouseButton:
+			var mb := event as InputEventMouseButton
+			if mb.device != InputEvent.DEVICE_ID_EMULATION and mb.button_index == MOUSE_BUTTON_LEFT and not mb.pressed:
+				_mouse_dragging = false
+				_dragging = false
+				get_viewport().set_input_as_handled()
+		elif _mouse_dragging and event is InputEventMouseMotion:
+			var mm := event as InputEventMouseMotion
+			if mm.device != InputEvent.DEVICE_ID_EMULATION:
+				if (mm.button_mask & MOUSE_BUTTON_MASK_LEFT) != 0:
+					_apply_drag_y(mm.position.y - get_global_rect().position.y, false)
+					get_viewport().set_input_as_handled()
+				else:
+					_mouse_dragging = false
+					_dragging = false
+
+	func _gui_input(event: InputEvent) -> void:
+		if not is_visible_in_tree():
+			return
+		if GameState != null and GameState.is_gameplay_input_blocked():
+			return
+		if event is InputEventMouseButton:
 			var mb := event as InputEventMouseButton
 			if mb.device == InputEvent.DEVICE_ID_EMULATION:
 				return
 			if mb.button_index == MOUSE_BUTTON_LEFT:
 				if mb.pressed:
+					_mouse_dragging = true
 					_dragging = true
 					_apply_drag_y(mb.position.y, true)
 					if AudioManager != null and AudioManager.has_method("play_ui_click"):
 						AudioManager.call("play_ui_click")
 				else:
+					_mouse_dragging = false
 					_dragging = false
 				accept_event()
-		elif event is InputEventMouseMotion and _dragging:
-			var mm := event as InputEventMouseMotion
-			if mm.device == InputEvent.DEVICE_ID_EMULATION:
-				return
-			if (mm.button_mask & MOUSE_BUTTON_MASK_LEFT) != 0:
-				_apply_drag_y(mm.position.y, false)
-				accept_event()
-			else:
-				_dragging = false
 
 	func _draw() -> void:
 		var w := size.x

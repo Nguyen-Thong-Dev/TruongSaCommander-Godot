@@ -32,7 +32,7 @@ const UNLOADING_DURATION: float = 22.0
 const PARKED_YAW_ISLAND: float = -PI * 0.25
 const PARKED_YAW_DK1: float = PI * 0.75
 const HOVER_SLING_YAW: float = 0.0  # Nose North (-Z) -> starboard cargo winch boom (+X = +1.95m) drops cleanly at DK1 local x = +12.95m!
-const WINCH_BOOM_TIP_LOCAL := Vector3(1.95, 2.10, -0.35)
+const WINCH_BOOM_TIP_LOCAL := Vector3(1.95, 2.58, -0.35)
 const SAMPLE_RATE: int = 22050
 
 var _player_heli: Node3D = null
@@ -600,11 +600,11 @@ func _build_visuals() -> void:
 	_main_rotor = built.get("main_rotor") as Node3D
 	_tail_rotor = built.get("tail_rotor") as Node3D
 
-	# Crisp "VN-8618" side tail/fuselage markings (culled cleanly > 70m!)
+	# Crisp "VN-8618" side markings on lower fuselage band strictly below cabin windows (culled cleanly > 70m!)
 	for sx: float in [-1.0, 1.0]:
 		var lbl := Label3D.new()
 		lbl.text = "VN-8618"
-		lbl.position = Vector3(sx * 1.22, 1.92, -1.65)
+		lbl.position = Vector3(sx * 1.22, 1.44, -1.65)
 		lbl.rotation.y = PI * 0.5 if sx > 0.0 else -PI * 0.5
 		lbl.font_size = 56
 		lbl.pixel_size = 0.0048
@@ -672,13 +672,13 @@ func _build_cargo_sling_rig(parent: Node3D) -> void:
 	st_boom.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var c_boom_steel := Color(0.24, 0.30, 0.38)
 	var c_winch_y := Color(0.88, 0.68, 0.16)
-	# Upper horizontal davit arm extending from cabin roof (+1.05 -> +2.02)
-	_append_colored_box(st_boom, Transform3D(Basis.IDENTITY, Vector3(1.52, 2.20, -0.35)), Vector3(1.00, 0.12, 0.14), c_boom_steel)
-	# Diagonal lower brace strut transferring cargo load back into starboard cabin frame
-	_append_colored_box(st_boom, Transform3D(Basis(Vector3.BACK, 0.68), Vector3(1.46, 1.84, -0.35)), Vector3(0.98, 0.09, 0.10), c_boom_steel)
+	# V6.0.1: Upper horizontal davit arm mounted cleanly on upper roof beam ABOVE windows (y = 2.66m -> ZERO window piercing!)
+	_append_colored_box(st_boom, Transform3D(Basis.IDENTITY, Vector3(1.52, 2.66, -0.35)), Vector3(1.00, 0.12, 0.14), c_boom_steel)
+	# Compact upper diagonal brace strut anchored strictly above cabin window top (y >= 2.38 > 2.315m!)
+	_append_colored_box(st_boom, Transform3D(Basis(Vector3.BACK, 0.28), Vector3(1.44, 2.52, -0.35)), Vector3(0.86, 0.08, 0.10), c_boom_steel)
 	# Yellow naval winch motor housing + tip pulley sheave at WINCH_BOOM_TIP_LOCAL
-	_append_colored_box(st_boom, Transform3D(Basis.IDENTITY, Vector3(1.42, 2.34, -0.35)), Vector3(0.38, 0.24, 0.32), c_winch_y)
-	_append_colored_box(st_boom, Transform3D(Basis.IDENTITY, Vector3(1.95, 2.12, -0.35)), Vector3(0.18, 0.18, 0.18), c_winch_y)
+	_append_colored_box(st_boom, Transform3D(Basis.IDENTITY, Vector3(1.42, 2.80, -0.35)), Vector3(0.38, 0.24, 0.32), c_winch_y)
+	_append_colored_box(st_boom, Transform3D(Basis.IDENTITY, Vector3(1.95, 2.58, -0.35)), Vector3(0.18, 0.18, 0.18), c_winch_y)
 	var boom_mat := StandardMaterial3D.new()
 	boom_mat.vertex_color_use_as_albedo = true
 	boom_mat.roughness = 0.72

@@ -782,6 +782,14 @@ func _sync_buoyancy_and_wake(delta: float) -> void:
 	var wave_roll: float = clampf(b4.z * 0.88, -0.32, 0.32)
 	var bow_wave_y: float = b4.w
 
+	# V6.0.1: Berth mooring line damping when CQ-01 is unattended alongside Naval Pier berth!
+	var moored_idle := (not _is_controlling) and (not _auto_docking) and (not _gps_autopilot) and absf(_speed_mps) < 0.55 and Vector2(wx - BERTH_POS.x, wz - BERTH_POS.z).length() < 12.0
+	if moored_idle:
+		target_wy *= 0.28
+		wave_pitch *= 0.22
+		wave_roll *= 0.22
+		bow_wave_y *= 0.28
+
 	# Hydrodynamic planing trim, V-hull wave-crest hop & head-sea chop at high speed (Level 3-4 swells!)
 	var wave_h: float = float(_game_state.wave_height) if _game_state != null else 0.62
 	var speed_norm := clampf(absf(_speed_mps) / MAX_FORWARD_MPS, 0.0, 1.0)
@@ -970,6 +978,7 @@ func enter_vehicle(player: Node3D) -> void:
 	_player_ref = player
 	_is_controlling = true
 	_auto_docking = false
+	_gps_autopilot = false
 	_touch_move = Vector2.ZERO
 	_touch_steer = 0.0
 	_touch_gas_pedal = 0.0
@@ -985,6 +994,8 @@ func enter_vehicle(player: Node3D) -> void:
 
 func exit_vehicle() -> Vector3:
 	_is_controlling = false
+	_auto_docking = false
+	_gps_autopilot = false
 	_rmb_looking = false
 	GameState.release_mouse_capture()
 	_touch_move = Vector2.ZERO

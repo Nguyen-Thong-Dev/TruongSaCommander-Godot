@@ -483,6 +483,9 @@ static func build_vessel(parent: Node3D) -> Dictionary:
 	]
 
 	var walk_blockers: Array[Dictionary] = [
+		# 2 Bridge Wing Control Pedestals at (-5.82, 11.40, -6.58) & (+5.82, 11.40, -6.58)
+		{"id": "bridge_wing_pedestal_port", "min_x": -6.22, "max_x": -5.42, "min_z": -6.96, "max_z": -6.20, "min_y": 11.00, "max_y": 13.60},
+		{"id": "bridge_wing_pedestal_stbd", "min_x":  5.42, "max_x":  6.22, "min_z": -6.96, "max_z": -6.20, "min_y": 11.00, "max_y": 13.60},
 		# 2 Bridge Captain & Watch-Officer Leather Chairs at (-1.62, 11.40, -6.72) & (+1.62, 11.40, -6.72)
 		{"id": "bridge_chair_port",        "min_x": -2.06, "max_x": -1.18, "min_z": -7.12, "max_z": -6.26, "min_y": 11.00, "max_y": 13.60},
 		{"id": "bridge_chair_stbd",        "min_x":  1.18, "max_x":  2.06, "min_z": -7.12, "max_z": -6.26, "min_y": 11.00, "max_y": 13.60},
@@ -1405,13 +1408,18 @@ static func _get_or_build_hull_mesh() -> ArrayMesh:
 	_st_box(st, Vector3( 4.08, 11.94, -8.70), Vector3(1.38, 1.08, 0.28), c_white, Vector3(0.0, -0.66, 0.0))
 
 	# Side Bridge Waist Walls (Y = 11.40 .. 12.48m, leaving OPEN wing doors at z in [-6.4 .. -4.4])
+	# V6.0.1: Full-length continuous side upper header beams + forward/chamfer header beams seal 100% up to roof Y=14.08!
 	for side_sign: float in [-1.0, 1.0]:
 		var sx: float = side_sign * 4.42
 		_st_box(st, Vector3(sx, 11.94, -7.45), Vector3(0.24, 1.08, 2.05), c_white)
 		_st_box(st, Vector3(sx, 11.94, -3.20), Vector3(0.24, 1.08, 2.40), c_white)
-		_st_box(st, Vector3(sx, 14.06, -5.40), Vector3(0.28, 0.28, 2.15), c_white)
+		_st_box(st, Vector3(side_sign * 4.50, 14.02, -5.15), Vector3(0.28, 0.22, 6.76), c_white)
 		_st_box(st, Vector3(sx, 12.74, -6.42), Vector3(0.28, 2.68, 0.10), c_mullion)
 		_st_box(st, Vector3(sx, 12.74, -4.38), Vector3(0.28, 2.68, 0.10), c_mullion)
+		# Angled forward-chamfer upper header beam sealing corner glass top (Y=13.92) flush into roof (Y=14.08)
+		_st_box(st, Vector3(side_sign * 4.10, 14.02, -9.01), Vector3(1.52, 0.22, 0.28), c_white, Vector3(0.0, -side_sign * 0.66, 0.0))
+	# Forward upper header beam sealing front panoramic windshield top (Y=13.92) cleanly into roof (Y=14.08)
+	_st_box(st, Vector3(0.0, 14.02, -9.56), Vector3(7.56, 0.22, 0.26), c_white)
 
 	# FULL-WIDTH Aft Bridge Waist Wall & Upper Header (x in [-4.45..+4.45], z = -1.96; 100% glass band Y=12.48..13.92!)
 	_st_box(st, Vector3(0.0, 11.94, -1.96), Vector3(8.90, 1.08, 0.24), c_white)
@@ -1433,16 +1441,21 @@ static func _get_or_build_hull_mesh() -> ArrayMesh:
 		_st_strut(st, wip_top, wip_mid, 0.014, c_mullion)
 		_st_strut(st, wip_mid + Vector3(0.0, 0.22, -0.04), wip_bot, 0.018, c_dark_recess)
 
-	# Port & Starboard Reverse-Raked Side Mullions + Window Frame Gaskets
+	# Port & Starboard Reverse-Raked Side Mullions + Sealed Chamfer Corner Mullions & Gaskets
 	for side_sign: float in [-1.0, 1.0]:
-		for mz: float in [-8.28, -7.35, -3.20]:
+		# Forward chamfer corner reverse-raked mullion matching exact corner/side glass seam (-8.30 -> -8.46, 0cm gap!)
+		_st_strut(st, Vector3(side_sign * 4.42, 12.48, -8.30), Vector3(side_sign * 4.52, 13.92, -8.46), 0.068, c_mullion)
+		for mz: float in [-7.35, -3.20]:
 			_st_strut(st, Vector3(side_sign * 4.42, 12.48, mz), Vector3(side_sign * 4.52, 13.92, mz), 0.055, c_mullion)
 		# Rear corner reverse-raked slender mullion (0.14m) joining side & rear panoramic glass seamlessly
 		_st_strut(st, Vector3(side_sign * 4.42, 12.48, -1.96), Vector3(side_sign * 4.52, 13.92, -1.84), 0.068, c_mullion)
-		_st_box(st, Vector3(side_sign * 4.42, 12.48, -7.38), Vector3(0.09, 0.06, 1.88), c_mullion)
-		_st_box(st, Vector3(side_sign * 4.52, 13.92, -7.38), Vector3(0.10, 0.07, 1.98), c_mullion)
-		_st_box(st, Vector3(side_sign * 4.42, 12.48, -3.16), Vector3(0.09, 0.06, 2.40), c_mullion)
-		_st_box(st, Vector3(side_sign * 4.52, 13.92, -3.10), Vector3(0.10, 0.07, 2.52), c_mullion)
+		# Chamfer lower & upper frame gaskets bridging front windshield <-> forward side window
+		_st_strut(st, Vector3(side_sign * 3.68, 12.48, -9.28), Vector3(side_sign * 4.42, 12.48, -8.30), 0.050, c_mullion)
+		_st_strut(st, Vector3(side_sign * 3.68, 13.92, -9.56), Vector3(side_sign * 4.52, 13.92, -8.46), 0.055, c_mullion)
+		_st_box(st, Vector3(side_sign * 4.42, 12.48, -7.38), Vector3(0.09, 0.06, 1.92), c_mullion)
+		_st_box(st, Vector3(side_sign * 4.52, 13.92, -7.45), Vector3(0.10, 0.07, 2.06), c_mullion)
+		_st_box(st, Vector3(side_sign * 4.42, 12.48, -3.16), Vector3(0.09, 0.06, 2.42), c_mullion)
+		_st_box(st, Vector3(side_sign * 4.52, 13.92, -3.10), Vector3(0.10, 0.07, 2.54), c_mullion)
 
 	# Full-Width Rear Panoramic Glass Slender Mullions (0.14m) & Gaskets (x in [-4.30..+4.30], z = -1.96 -> -1.84)
 	for amx: float in [-2.65, -0.90, 0.90, 2.65]:
@@ -2402,11 +2415,11 @@ static func _get_or_build_glass_mesh() -> ArrayMesh:
 	# 2. Angled forward bridge corner panes (reverse-raked outward!)
 	_st_quad(st, Vector3(-4.42, y_b, -8.30), Vector3(-4.52, y_t, -8.46), Vector3(-3.68, y_t, z_ft), Vector3(-3.68, y_b, z_fb), c_g)
 	_st_quad(st, Vector3( 3.68, y_b, z_fb),  Vector3( 3.68, y_t, z_ft),  Vector3( 4.52, y_t, -8.46), Vector3( 4.42, y_b, -8.30), c_g)
-	# 3. Port & Starboard Side Bridge Windows (leaving wing doors at z in [-6.45..-4.35] OPEN; aft corners join rear glass cleanly!)
+	# 3. Port & Starboard Side Bridge Windows (forward corners meet chamfer panes at z=-8.46, aft corners at z=-1.84 -> 0cm gap!)
 	for side_sign: float in [-1.0, 1.0]:
 		var sx_b: float = side_sign * 4.42
 		var sx_t: float = side_sign * 4.52
-		_st_quad(st, Vector3(sx_b, y_b, -6.45), Vector3(sx_t, y_t, -6.45), Vector3(sx_t, y_t, -8.30), Vector3(sx_b, y_b, -8.30), c_g)
+		_st_quad(st, Vector3(sx_b, y_b, -6.45), Vector3(sx_t, y_t, -6.45), Vector3(sx_t, y_t, -8.46), Vector3(sx_b, y_b, -8.30), c_g)
 		_st_quad(st, Vector3(sx_b, y_b, -1.96), Vector3(sx_t, y_t, -1.84), Vector3(sx_t, y_t, -4.35), Vector3(sx_b, y_b, -4.35), c_g)
 	# 4. ENTIRE REAR WALL 360-DEG PANORAMIC GLASS (x in [-4.42..+4.42], covering [-4.30..+4.30] completely, z = -1.96 -> -1.84!)
 	_st_quad(st, Vector3(-4.42, y_b, -1.96), Vector3(-4.52, y_t, -1.84), Vector3(4.52, y_t, -1.84), Vector3(4.42, y_b, -1.96), c_g)

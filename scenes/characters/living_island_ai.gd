@@ -32,9 +32,9 @@ const GUARD_POSTS: Array[Dictionary] = [
 	{"name": "Trận Địa Bastion-P Đông Nam", "pos": Vector3(143.0, 2.48, -138.0), "yaw": -0.45},
 ]
 
-## V6.0 Wave 4: Command HQ Gate Sentries & Audited Courtyard Perimeter Patrol Loop (Y = 2.52)
-const HQ_GATE_SENTRY_W := Vector3(-5.6, 2.52, -201.4)
-const HQ_GATE_SENTRY_E := Vector3( 5.6, 2.52, -201.4)
+## V6.0.1: Command HQ Gate Sentries (clear of barrier plinths & squarely on NavMesh) + Courtyard Patrol Loop (Y = 2.52)
+const HQ_GATE_SENTRY_W := Vector3(-5.20, 2.52, -202.25)
+const HQ_GATE_SENTRY_E := Vector3( 5.20, 2.52, -202.25)
 const HQ_COURTYARD_PATROL_POINTS: Array[Vector3] = [
 	Vector3(-19.2, 2.52, -227.0),
 	Vector3( 19.2, 2.52, -227.0),

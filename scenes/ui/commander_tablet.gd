@@ -73,24 +73,47 @@ class ArchipelagoMapCanvas extends Control:
 	func _screen_to_world(sp: Vector2) -> Vector2:
 		return pan_world + (sp - size * 0.5) / maxf(zoom_px_per_m, 0.001)
 
-	func _gui_input(event: InputEvent) -> void:
+	func _notification(what: int) -> void:
+		if what == NOTIFICATION_VISIBILITY_CHANGED and not is_visible_in_tree():
+			_touches.clear()
+			_mouse_dragging = false
+			_prev_pinch_dist = 0.0
+			_drag_moved_px = 0.0
+
+	func _input(event: InputEvent) -> void:
+		if not is_visible_in_tree():
+			return
 		if event is InputEventScreenTouch:
 			var t := event as InputEventScreenTouch
+			if t.device == InputEvent.DEVICE_ID_EMULATION:
+				return
+			var rect := get_global_rect()
+			var local_pos := t.position - rect.position
 			if t.pressed:
-				_touches[t.index] = t.position
+				if not rect.has_point(t.position):
+					return
+				_touches[t.index] = local_pos
 				_drag_moved_px = 0.0
 				if _touches.size() == 2:
 					var ks := _touches.keys()
 					_prev_pinch_dist = (_touches[ks[0]] as Vector2).distance_to(_touches[ks[1]] as Vector2)
+				get_viewport().set_input_as_handled()
 			else:
+				if not _touches.has(t.index):
+					return
 				if _touches.size() == 1 and _drag_moved_px < 14.0:
-					_handle_tap(t.position)
+					_handle_tap(local_pos)
 				_touches.erase(t.index)
 				_prev_pinch_dist = 0.0
-			accept_event()
+				get_viewport().set_input_as_handled()
 		elif event is InputEventScreenDrag:
 			var d := event as InputEventScreenDrag
-			_touches[d.index] = d.position
+			if d.device == InputEvent.DEVICE_ID_EMULATION:
+				return
+			if not _touches.has(d.index):
+				return
+			var rect := get_global_rect()
+			_touches[d.index] = d.position - rect.position
 			_drag_moved_px += d.relative.length()
 			if _touches.size() >= 2:
 				var ks := _touches.keys()
@@ -101,8 +124,10 @@ class ArchipelagoMapCanvas extends Control:
 			else:
 				pan_world -= d.relative / maxf(zoom_px_per_m, 0.001)
 				queue_redraw()
-			accept_event()
-		elif event is InputEventMouseButton:
+			get_viewport().set_input_as_handled()
+
+	func _gui_input(event: InputEvent) -> void:
+		if event is InputEventMouseButton:
 			var mb := event as InputEventMouseButton
 			if mb.device == InputEvent.DEVICE_ID_EMULATION or _touches.size() > 0:
 				return

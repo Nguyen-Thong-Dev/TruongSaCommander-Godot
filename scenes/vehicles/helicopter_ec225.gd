@@ -40,6 +40,7 @@ var _hull_root: Node3D = null
 var _hull_collider_shape: CollisionShape3D = null
 var _main_rotor: Node3D = null
 var _tail_rotor: Node3D = null
+var _rotor_blur_disc: MeshInstance3D = null
 var _rotor_blur_mat: StandardMaterial3D = null
 var _strobe_mat: StandardMaterial3D = null
 var _beacon_mat: StandardMaterial3D = null
@@ -542,10 +543,13 @@ func _update_rotors_and_lights(dt: float) -> void:
 	if _tail_rotor != null:
 		_tail_rotor.rotation.x += tail_spin
 
-	# Subtle translucent main rotor blur disc fades in cleanly at high RPM
-	if _rotor_blur_mat != null:
-		var blur_alpha := clampf((_rotor_rpm - 0.50) * 0.44, 0.0, 0.22)
-		_rotor_blur_mat.albedo_color = Color(0.16, 0.19, 0.22, blur_alpha)
+	# V6.0.1: Hide MainRotorBlurDisc completely while parked (0 DC parked) and render cleanly above ocean!
+	if _rotor_blur_disc != null:
+		var show_blur := (_flight_mode != FlightMode.PARKED) and (_rotor_rpm >= 0.45)
+		_rotor_blur_disc.visible = show_blur
+		if show_blur and _rotor_blur_mat != null:
+			var blur_alpha := clampf((_rotor_rpm - 0.45) * 0.44, 0.0, 0.22)
+			_rotor_blur_mat.albedo_color = Color(0.16, 0.19, 0.22, blur_alpha)
 
 	if _strobe_mat != null:
 		var cyc := fposmod(_anim_t, 1.25)
@@ -660,25 +664,27 @@ func _build_helicopter_visuals() -> void:
 	_main_rotor = built.get("main_rotor") as Node3D
 	_tail_rotor = built.get("tail_rotor") as Node3D
 
-	# Subtle translucent main rotor blur disc (scales in cleanly at high RPM, 0 Z-fighting!)
+	# Subtle translucent main rotor blur disc (hidden when parked, render_priority=2 above ocean!)
 	_rotor_blur_mat = StandardMaterial3D.new()
 	_rotor_blur_mat.albedo_color = Color(0.16, 0.19, 0.22, 0.0)
 	_rotor_blur_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	_rotor_blur_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
 	_rotor_blur_mat.roughness = 0.42
+	_rotor_blur_mat.render_priority = 2
 
-	var blur_disc := MeshInstance3D.new()
-	blur_disc.name = "MainRotorBlurDisc"
+	_rotor_blur_disc = MeshInstance3D.new()
+	_rotor_blur_disc.name = "MainRotorBlurDisc"
 	var cm := CylinderMesh.new()
 	cm.top_radius = 7.55
 	cm.bottom_radius = 7.55
 	cm.height = 0.04
 	cm.radial_segments = 28
 	cm.material = _rotor_blur_mat
-	blur_disc.mesh = cm
-	blur_disc.position = Vector3(0.0, 4.26, -0.65)
-	blur_disc.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	_hull_root.add_child(blur_disc)
+	_rotor_blur_disc.mesh = cm
+	_rotor_blur_disc.position = Vector3(0.0, 4.26, -0.65)
+	_rotor_blur_disc.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_rotor_blur_disc.visible = false
+	_hull_root.add_child(_rotor_blur_disc)
 
 	# Aviation Nav Lights & Strobes (emissive only, 0 OmniLight / SpotLight!)
 	_strobe_mat = StandardMaterial3D.new()

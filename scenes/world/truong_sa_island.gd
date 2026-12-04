@@ -1936,7 +1936,7 @@ func _build_command_hq_courtyard_and_gate(
 		var leaf := Node3D.new()
 		leaf.name = "GateLeafOpen_%s" % ("West" if side < 0.0 else "East")
 		leaf.position = Vector3(side * 4.58, 0.0, -0.35)
-		leaf.rotation.y = side * 0.06 # Slightly angled open against pillar flank, strictly outside [-4.50..+4.50]!
+		leaf.rotation.y = -side * 0.06 # Angled cleanly outward away from 9.0m gate opening (strictly outside [-4.50..+4.50]!)
 		gate_root.add_child(leaf)
 		var leaf_len := 2.75
 		var leaf_h := 2.08

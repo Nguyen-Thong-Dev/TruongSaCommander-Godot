@@ -3,7 +3,7 @@ extends Node3D
 ## Wave 5 Main World Orchestrator:
 ## - Single DirectionalLight3D + Atmospheric Sky + Dynamic Deep-Abyss Underwater Fog (0..250m)
 ## - Hardware ArrayOccluder3D across Truong Sa Island, 3 Ports, Brigade 147, Commander Residence & DK1/15
-## - 20 Walkable LightmapGI Interiors via InteriorManager + 80 Living Island NPCs + 5 DK1/15 Soldiers
+## - 22 Walkable Isolated Interiors via InteriorManager (0 LightmapGI) + 84 Living Island NPCs + 5 DK1/15 Soldiers
 ## - Open Ocean Archipelago (Song Tu Tay, Sinh Ton, Nam Yet, Coral Reef, 250m Abyss Wreck, Blue Whale/Dolphins/Manta/Seagulls)
 ## - Cleanly Separated GTA HUDs: ExplorationHUD (>90% open), VehicleHUD (Jeep/CQ-01/EC-225), SubmarineHUD (SSN-189 ONLY!)
 ## - 5-Tab CommanderTablet + IslandCommandManager (5 Garrison Orders + 5 Fleet/Aviation Missions) + Photo Album (user://photos/)
@@ -2425,10 +2425,14 @@ func _sync_atmosphere() -> void:
 	if InteriorManager.is_inside_interior and not is_live_layer_interior and not is_uav_pilot_view:
 		return
 
-	# Check if active camera is diving deep underwater (never apply abyssal fog to Layer-2 live interiors at y=-180!)
+	# Check if active camera is submerged beneath live Gerstner wave surface (never apply abyssal fog to Layer-2 live interiors at y=-180!)
 	var cam := get_viewport().get_camera_3d()
-	var underwater_depth := 0.0 if (is_live_layer_interior or is_uav_pilot_view) else (maxf(0.0, -(cam.global_position.y)) if cam != null else 0.0)
-	var is_submerged := underwater_depth > 1.8
+	var underwater_depth := 0.0
+	var is_submerged := false
+	if not is_live_layer_interior and not is_uav_pilot_view and cam != null:
+		var surf_y := OceanPhysics.sample_wave_height(cam.global_position.x, cam.global_position.z) if OceanPhysics != null else 0.0
+		underwater_depth = maxf(0.0, surf_y - cam.global_position.y)
+		is_submerged = cam.global_position.y < (surf_y - 0.85)
 
 	if _sun_light != null:
 		var dir := GameState.active_light_direction
@@ -2585,7 +2589,10 @@ func _update_rain_particles() -> void:
 		return
 	var cam := get_viewport().get_camera_3d()
 	var is_ext_uav := InteriorManager.is_external_uav_pilot_view_active()
-	var submerged := cam != null and cam.global_position.y < -1.0
+	var submerged := false
+	if cam != null:
+		var surf_y := OceanPhysics.sample_wave_height(cam.global_position.x, cam.global_position.z) if OceanPhysics != null else 0.0
+		submerged = cam.global_position.y < (surf_y - 0.45)
 	var active := GameState.rain_factor > 0.08 and (not InteriorManager.is_inside_interior or is_ext_uav) and not submerged
 	_rain_particles.emitting = active
 	if active and cam != null:

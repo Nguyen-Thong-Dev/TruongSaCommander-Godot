@@ -1751,9 +1751,9 @@ func _is_point_over_interactive_ui(pos: Vector2) -> bool:
 			if _has_interactive_control_at(sh, pos):
 				return true
 
-	# Fallback hovered check for any transient GUI popups/controls
+	# Fallback hovered check for any transient GUI popups/controls (must actually contain `pos` for multi-touch!)
 	var hovered := get_viewport().gui_get_hovered_control()
-	if hovered != null and hovered != _joystick_overlay:
+	if hovered != null and hovered != _joystick_overlay and hovered.is_visible_in_tree() and hovered.get_global_rect().has_point(pos):
 		if hovered is BaseButton or hovered is Range or hovered is LineEdit or hovered is TextEdit or hovered.mouse_filter == Control.MOUSE_FILTER_STOP:
 			return true
 	return false

@@ -613,9 +613,9 @@ func _build_road_markings() -> void:
 		z += 5.4
 
 	# 5 Zebra Crosswalks:
-	# CW 1: Command HQ forecourt (0, -203), bars along Z across x in [-5.1, +5.1]
+	# CW 1: Main Spine Road in front of Command HQ gate (0, -196.0 — strictly outside HQ courtyard!)
 	for bi in range(-6, 7):
-		xforms.append(Transform3D(Basis.IDENTITY.scaled(Vector3(0.42, 1.0, 2.4)), Vector3(float(bi) * 0.85, PY + 0.025, -203.0)))
+		xforms.append(Transform3D(Basis.IDENTITY.scaled(Vector3(0.42, 1.0, 2.4)), Vector3(float(bi) * 0.85, PY + 0.025, -196.0)))
 
 	# CW 2: School (-142, -227.8), bars along Z across N-S Avenue width x in [-145.0, -139.0]
 	for bi in range(-3, 4):

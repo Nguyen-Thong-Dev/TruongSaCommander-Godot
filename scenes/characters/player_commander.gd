@@ -663,10 +663,11 @@ func _physics_process(delta: float) -> void:
 	if not in_interior and OceanPhysics != null:
 		wave_y = OceanPhysics.sample_wave_height(global_position.x, global_position.z)
 		submerge_depth = wave_y - global_position.y
-		if not _is_swimming and submerge_depth >= SWIM_ENTER_DEPTH:
+		var on_solid_pier := is_on_floor() and global_position.y >= 2.50
+		if not _is_swimming and not on_solid_pier and submerge_depth >= SWIM_ENTER_DEPTH:
 			_set_swimming(true)
 			velocity.y = maxf(velocity.y * 0.35, -2.4)
-		elif _is_swimming and is_on_floor() and submerge_depth < SWIM_EXIT_DEPTH:
+		elif _is_swimming and (on_solid_pier or (is_on_floor() and submerge_depth < SWIM_EXIT_DEPTH)):
 			_set_swimming(false)
 	elif _is_swimming:
 		_set_swimming(false)

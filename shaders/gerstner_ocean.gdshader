@@ -177,7 +177,17 @@ void vertex() {
 	float lock_dz = max(max(-118.0 - xz.y, xz.y - (-42.0)), 0.0);
 	float lock_calm = mix(0.22, 1.0, smoothstep(0.0, 26.0, length(vec2(lock_dx, lock_dz))));
 
-	float H = u_wave_height * dist_atten * island_calm * lock_calm;
+	// V6.0.1 1:1 Harbor Shelter (Naval Harbor inside SE Breakwater + Mainland Civilian Port -> 0.24 inside, 1.0 outside!)
+	float nav_dx = max(max(4.0 - xz.x, xz.x - 354.0), 0.0);
+	float nav_dz = max(max(-86.0 - xz.y, xz.y - 108.0), 0.0);
+	float nav_calm = mix(0.24, 1.0, smoothstep(0.0, 48.0, length(vec2(nav_dx, nav_dz))));
+
+	float civ_dx = max(max(-126.0 - xz.x, xz.x - 4.0), 0.0);
+	float civ_dz = max(max(-92.0 - xz.y, xz.y - 12.0), 0.0);
+	float civ_calm = mix(0.24, 1.0, smoothstep(0.0, 42.0, length(vec2(civ_dx, civ_dz))));
+
+	float harbor_calm = min(nav_calm, civ_calm);
+	float H = u_wave_height * dist_atten * island_calm * lock_calm * harbor_calm;
 
 	// V3.0 Trochoidal Steepness Limiter: sum(Q_i * k_i * A_i) <= 0.72 (exact 1:1 with OceanPhysics.gd!)
 	float storm_gain = clamp(H / 1.9, 0.20, 1.35);
@@ -333,13 +343,13 @@ void fragment() {
 		float depth_shallow = (u_battery_saver < 0.5) ? exp(-opt_depth * 0.14) : 0.0;
 		float shallow_mask = clamp(max(depth_shallow, max(ts_shallow * 0.85, coral_shallow * 0.90)), 0.0, 1.0);
 
-		vec3 day_scale = vec3(max(0.20, u_day_factor));
-		vec3 storm_deep = vec3(0.016, 0.072, 0.125) * max(0.25, u_day_factor);
+		vec3 day_scale = vec3(max(0.22, u_day_factor));
+		vec3 storm_deep = vec3(0.022, 0.095, 0.165) * max(0.28, u_day_factor);
 		vec3 base_deep = mix(u_deep_color * day_scale, storm_deep, u_storm_factor * 0.65);
 		vec3 base_shallow = vec3(0.022, 0.445, 0.525) * mix(0.24, 1.0, u_day_factor) * (1.0 - u_storm_factor * 0.34);
 		vec3 scatter_col = mix(base_deep, base_shallow, shallow_mask * 0.92);
 
-		vec3 water_col = under_col * transmittance + scatter_col * (1.0 - transmittance);
+		vec3 water_col = max(under_col * transmittance + scatter_col * (1.0 - transmittance), base_deep * 0.55);
 
 		// Enhanced Backlit Emerald Subsurface Scattering through thin sunlit & storm wave ridges!
 		vec3 w_norm = normalize((INV_VIEW_MATRIX * vec4(NORMAL, 0.0)).xyz);
@@ -381,21 +391,24 @@ void fragment() {
 			dk1_foam = leg_ring * leg_pulse * (0.5 + 0.5 * foam_lace);
 		}
 
-		// 6e. Rich Breaking Wave Crest Whitecaps (V6.0 W2: responsive across 5 wave levels 0.18m..4.20m!)
+		// 6e. Natural Breaking Wave Crest Whitecaps (V6.0.1: normalized h_norm -> 15-25% natural crests at L4, deep blue troughs!)
 		float calm_wave_damp = smoothstep(0.24, 0.56, u_wave_height);
-		float high_wave_boost = smoothstep(1.38, 3.10, u_wave_height);
-		float crest_signal = v_crest_foam + smoothstep(0.42, 1.48, v_wave_y) * (0.42 + high_wave_boost * 0.34) + u_storm_factor * 0.28 + high_wave_boost * 0.24;
+		float high_wave_boost = smoothstep(1.38, 3.30, u_wave_height);
+		float h_norm = v_wave_y / max(u_wave_height, 0.65);
+		float crest_band = smoothstep(0.58, 1.28, h_norm);
+		float steep_crest = clamp(v_crest_foam * 0.70, 0.0, 0.62) * smoothstep(0.28, 0.88, h_norm);
+		float crest_signal = crest_band * (0.72 + high_wave_boost * 0.16) + steep_crest + u_storm_factor * 0.10 * crest_band;
 		float whitecap = clamp(
-			smoothstep(0.28 - high_wave_boost * 0.06, 0.72 - high_wave_boost * 0.10, crest_signal + (foam_lace - 0.44) * 0.42)
+			smoothstep(0.46, 0.92, crest_signal + (foam_lace - 0.52) * 0.36)
 			* calm_wave_damp
-			* (0.38 + 0.62 * max(u_storm_factor, smoothstep(0.85, 2.05, u_wave_height)) + high_wave_boost * 0.28)
-			* (0.42 + 0.58 * foam_lace),
+			* (0.42 + 0.36 * max(u_storm_factor, smoothstep(0.85, 2.40, u_wave_height)))
+			* (0.45 + 0.55 * foam_lace),
 			0.0,
-			1.0
+			0.78
 		);
 
-		// 6f. Wind-Driven Langmuir Foam Streaks (elongated foam ribbons aligned to swell/wind when waves > 1.4m or storm!)
-		float langmuir_enable = max(smoothstep(0.25, 0.85, u_storm_factor), smoothstep(1.18, 2.25, u_wave_height));
+		// 6f. Wind-Driven Langmuir Foam Streaks (subtle elongated wind ribbons without spiderweb saturation!)
+		float langmuir_enable = max(smoothstep(0.30, 0.90, u_storm_factor), smoothstep(1.35, 2.85, u_wave_height));
 		float langmuir_foam = 0.0;
 		if (langmuir_enable > 0.01) {
 			vec2 w_dir = vec2(0.891, 0.454);
@@ -407,12 +420,13 @@ void fragment() {
 			vec2 l_uv2 = vec2(along * 0.0110 - u_time * 0.032, (across - meander * 0.7) * 0.088);
 			float l1 = texture(u_foam_tex, l_uv1).r;
 			float l2 = texture(u_foam_tex, l_uv2).r;
-			float lane_wave = smoothstep(0.32, 0.86, sin((across + meander) * 0.34) * 0.5 + 0.5);
+			float lane_wave = smoothstep(0.56, 0.94, sin((across + meander) * 0.28) * 0.5 + 0.5);
+			float slope_mask = smoothstep(-0.25, 0.65, h_norm);
 			langmuir_foam = clamp(
-				smoothstep(0.34 - high_wave_boost * 0.05, 0.76 - high_wave_boost * 0.08, l1 * 0.62 + l2 * 0.38)
-				* lane_wave * langmuir_enable * (0.48 + 0.52 * mid_fade) * (1.0 + high_wave_boost * 0.38),
+				smoothstep(0.54, 0.86, l1 * 0.62 + l2 * 0.38)
+				* lane_wave * slope_mask * langmuir_enable * (0.42 + 0.58 * mid_fade) * 0.38,
 				0.0,
-				1.0
+				0.36
 			);
 		}
 
@@ -423,10 +437,10 @@ void fragment() {
 
 		float total_foam = clamp(
 			max(max(contact_foam * 0.90, shore_foam * 0.86), max(sat_foam * 0.84, dk1_foam * 0.90))
-			+ whitecap * (0.74 + high_wave_boost * 0.16) + langmuir_foam * (0.52 + high_wave_boost * 0.16)
+			+ whitecap * 0.88 + langmuir_foam * 0.65
 			+ sub_wake * 0.88 + aux_wake * 0.84 + hull_lap,
 			0.0,
-			0.95
+			0.92
 		);
 		vec3 foam_lit = u_foam_color * mix(0.28, 1.0, u_day_factor) * mix(vec3(1.0), vec3(0.86, 0.91, 0.96), u_storm_factor * 0.5);
 
@@ -439,8 +453,8 @@ void fragment() {
 		final_col = mix(final_col, u_horizon_color, total_haze);
 
 		ALBEDO = final_col;
-		NORMAL_MAP = normalize(mix(vec3(0.0, 0.0, 1.0), n_detail, 0.82 * far_aa * (1.0 - total_foam * 0.65))) * 0.5 + 0.5;
-		NORMAL_MAP_DEPTH = (mix(0.45, 0.75, calm_wave_damp) + u_storm_factor * 0.45 + high_wave_boost * 0.22) * (0.18 + 0.82 * far_aa);
+		NORMAL_MAP = normalize(mix(vec3(0.0, 0.0, 1.0), n_detail, 0.78 * far_aa * (1.0 - total_foam * 0.65))) * 0.5 + 0.5;
+		NORMAL_MAP_DEPTH = (mix(0.42, 0.68, calm_wave_damp) + u_storm_factor * 0.22 + high_wave_boost * 0.10) * (0.18 + 0.82 * far_aa);
 		float base_rough = mix(0.055, 0.095, calm_wave_damp);
 		float far_rough = mix(base_rough + u_storm_factor * 0.10 + high_wave_boost * 0.04, 0.38, 1.0 - far_aa);
 		ROUGHNESS = mix(clamp(far_rough, 0.055, 0.40), 0.82, total_foam);

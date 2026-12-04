@@ -17,7 +17,7 @@ const ROOM_H: float = 3.60
 const DEFAULT_KITCHEN_PROMPT: String = "[E] Nấu cá tươi & rau đảo (Buff)"
 const PORT_VIEW_SIZE := Vector2i(512, 288)
 const PORT_VIEW_REFRESH_INTERVAL: float = 1.0 / 15.0 # 15 Hz Metal mobile throttle
-const PORT_CAM_BASE_POS := Vector3(123.0, 4.77, -120.8)
+const PORT_CAM_BASE_POS := Vector3(123.0, 4.77, -117.30)
 const PORT_CAM_BASE_TARGET := Vector3(105.0, 1.5, 40.0)
 const PORT_PARALLAX_MAX_M: float = 0.90
 
@@ -167,9 +167,10 @@ func update_port_view_parallax(room_local_pos: Vector3, immediate: bool = false,
 	else:
 		_parallax_cur = _parallax_cur.lerp(target_par, clampf(delta * 5.5, 0.0, 1.0))
 
-	# Keep exterior camera strictly South of Villa exterior facade (z = -121.4) while applying smooth +/-0.9m parallax!
-	var cam_z_ofs := clampf(_parallax_cur.y, -0.35, PORT_PARALLAX_MAX_M)
+	# Keep exterior camera strictly South of Villa porch columns & lanterns (z >= -117.55) while applying smooth +/-0.9m parallax!
+	var cam_z_ofs := clampf(_parallax_cur.y, -0.25, PORT_PARALLAX_MAX_M)
 	var cam_pos := PORT_CAM_BASE_POS + Vector3(_parallax_cur.x, 0.0, cam_z_ofs)
+	cam_pos.z = maxf(cam_pos.z, -117.55)
 	var look_target := PORT_CAM_BASE_TARGET + Vector3(-_parallax_cur.x * 12.0, 0.0, -_parallax_cur.y * 6.0)
 	_port_cam.cull_mask = 1
 	_port_cam.global_transform = Transform3D(Basis.IDENTITY, cam_pos).looking_at(look_target, Vector3.UP)

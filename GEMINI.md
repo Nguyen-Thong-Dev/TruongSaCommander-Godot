@@ -1,7 +1,7 @@
-# GEMINI.md — Quy Tắc Hệ Thống & Hiệu Năng iOS Metal (Trường Sa: Chỉ Huy Trưởng `v6.0.0`)
+# GEMINI.md — Quy Tắc Hệ Thống & Hiệu Năng iOS Metal (Trường Sa: Chỉ Huy Trưởng `v6.0.1`)
 
 > **Dự án:** Trường Sa: Chỉ Huy Trưởng (`C:\TruongSaCommander_Godot4`)  
-> **Phiên bản hiện tại:** **`v6.0.0`**  
+> **Phiên bản hiện tại:** **`v6.0.1`**  
 > **Engine:** Godot `4.7.2-stable` (`4.7.2.stable.official.ed1daf0bf`) — Renderer `mobile` (`Metal` trên iOS, `Vulkan` trên Windows)  
 > **Physics:** `Jolt Physics`  
 > **Shell cục bộ:** Windows PowerShell 5.1 — **bắt buộc dùng `; if ($?) { ... }`, tuyệt đối không dùng `&&`**  
@@ -48,27 +48,28 @@
   - `ambient_light_energy`: ngày `0.48` / hoàng hôn `0.42` / đêm `0.36`; `glow_bloom = 0.0` ban ngày (`0.04` ban đêm).
 - **Matte PBR cho toàn bộ công trình, trực thăng & tàu chiến ngoài trời:**
   - `roughness = 0.72–0.84`, `metallic_specular = 0.16–0.24` — giữ chất sơn hải quân, bê tông, thép thật, không bóng nhựa.
-- **5 Cấp Độ Sóng Biển (`GameState.wave_scale_level` `0..4`) đồng bộ tuyệt đối CPU <-> GPU:**
+- **5 Cấp Độ Sóng Biển (`GameState.wave_scale_level` `0..4`) đồng bộ tuyệt đối CPU <-> GPU + Chắn Sóng Quân Cảng 1:1:**
   - 5 cấp: `0` Êm Ả (`0.35x`), `1` Sóng Nhẹ (`0.65x`), `2` Tiêu Chuẩn (`1.00x`), `3` Sóng Lớn (`1.55x`), `4` Biển Động (`2.15x`), kẹp biên độ an toàn `[0.18m, 4.20m]` (`u_wave_height : hint_range(0.0, 4.5)`), chuyển cấp mượt `~1.2s`.
-  - Bộ giới hạn độ dốc Trochoidal (`sum(Q*k*A) <= 0.72`) khớp 1:1 giữa [OceanPhysics.gd](file:///C:/TruongSaCommander_Godot4/autoload/OceanPhysics.gd) và [gerstner_ocean.gdshader](file:///C:/TruongSaCommander_Godot4/shaders/gerstner_ocean.gdshader) đảm bảo **0 đỉnh sóng xoắn ngược / xuyên lưới** ngay cả ở Cấp 4 Bão `4.20m`.
+  - Bộ giới hạn độ dốc Trochoidal (`sum(Q*k*A) <= 0.72`), đảo ngược dịch ngang Gerstner 1 bước (`sample_wave_height`), vùng chắn sóng `harbor_calm` (`0.24` trong đê chắn sóng Quân Cảng & Cảng Dân Sự -> `1.0` ngoài khơi) và chuẩn hóa bọt đỉnh sóng (`h_norm = v_wave_y / max(u_wave_height, 0.65)`, `whitecap <= 0.78`) khớp 1:1 giữa [OceanPhysics.gd](file:///C:/TruongSaCommander_Godot4/autoload/OceanPhysics.gd) và [gerstner_ocean.gdshader](file:///C:/TruongSaCommander_Godot4/shaders/gerstner_ocean.gdshader) — **0 đỉnh sóng xoắn ngược, 0 bão hòa mạng nhện/hố đen, 0 tràn cầu cảng** ngay cả ở Cấp 4 Bão `4.20m`.
 
 ### 2.3. Ngân Sách Draw Call, Batching CPU & Dung Lượng `.ipa`
-- **Ngân sách Draw Calls 3D ngoài trời:** Luôn giữ **`< 300 3D Draw Calls`** trên mọi góc máy gameplay (đo thực tế GPU Vulkan `v6.0.0`: `36–297 3D DC`; `ATCTowerBuilder` `11 DC < 14`, `EC225ModelBuilder` `5 DC < 7`, `NavalDockyard` gộp 100% thiết bị tĩnh mới).
+- **Ngân sách Draw Calls 3D ngoài trời:** Luôn giữ **`< 300 3D Draw Calls`** trên mọi góc máy gameplay (đo thực tế GPU Vulkan `v6.0.1`: `32–207 3D DC`; `ATCTowerBuilder` `11 DC < 14`, `EC225ModelBuilder` `5 DC < 7`, `NavalDockyard` gộp 100% thiết bị tĩnh mới).
 - **Batch tĩnh bằng CPU (`0` GPU readback) & Bảo vệ Kính Trong Suốt:**
   - Gộp hình khối tĩnh bằng `WorldBuilderUtils.batch_static_meshes` / `SurfaceTool` cached `ArrayMesh` (kính trong suốt 360° Tháp ATC, vọng gác Sở Chỉ Huy và cửa sổ sống bắt buộc gắn `set_meta("no_batch", true)` để không bị gộp mất độ trong suốt).
 - **Gộp đối tượng lặp bằng `MultiMeshInstance3D`:** Cây xanh, cỏ, cọc bích, khối Tetrapod, đèn đường băng, tiểu cảnh bờ biển, hàng rào song sắt Sở Chỉ Huy bắt buộc dùng `MultiMeshInstance3D`.
-- **Điều hướng NPC & LOD:** 60 NPC `LivingIslandAI` (gồm 4 chiến sĩ vệ binh `hq_guard_1..4` tại Sở Chỉ Huy) dùng `NavigationServer3D` theo NavMesh nướng offline; 6 kỹ sư xưởng `NavalDockyard` (`< 95m`) và 2 KSV Không Lưu Tháp ATC (`< 60m`) dùng `HumanoidRigHelper` không cần NavMesh, zero-allocation trong `_process`/`_physics_process`.
-- **Ngân sách dung lượng:** Nén VRAM `ETC2/ASTC` (`import_etc2_astc=true`), âm thanh tổng hợp PCM thuần GDScript (`0 MB` file nặng, đã loại bỏ tạp âm bíp cao tần & cân bằng tiếng sóng/động cơ êm dịu), giữ tổng `.ipa` **`< 58 MB`**.
+- **Điều hướng NPC & LOD:** **84 NPC** `LivingIslandAI` (gồm 4 chiến sĩ vệ binh `hq_guard_1..4` tại Sở Chỉ Huy với 2 lính gác cổng `(±5.20, 2.52, -202.25)` nằm trọn trên NavMesh) dùng `NavigationServer3D` theo NavMesh nướng offline; 6 kỹ sư xưởng `NavalDockyard` (`< 95m`) và 2 KSV Không Lưu Tháp ATC (`< 60m`) dùng `HumanoidRigHelper` không cần NavMesh, zero-allocation trong `_process`/`_physics_process`.
+- **Ngân sách dung lượng:** Nén VRAM `ETC2/ASTC` (`import_etc2_astc=true`), âm thanh tổng hợp PCM thuần GDScript (`0 MB` file nặng, mưa lọc noise tự nhiên không xung sine, máy tàu diesel `+5 dB` tròn bội chu kỳ sóng cơ bản), giữ tổng `.ipa` **`< 58 MB`**.
 
 ### 2.4. Zero Unicode Emoji Trên iOS
 - **Tuyệt đối không dùng bất kỳ ký tự Unicode emoji nào** (kể cả ký hiệu biểu tượng hay mũi tên non-ASCII như `→`, `↔`) trong mọi file `.gd` của UI, HUD, Minimap, Tablet, nhãn 3D hay Toast thông báo.
 - Mọi biểu tượng bắt buộc lấy từ Autoload **`UIIcons`** (`res://autoload/UIIcons.gd`, **94** icon vector/procedural); ký tự mũi tên trong chuỗi chỉ dùng ASCII (`->`, `<->`).
 
 ### 2.5. Cảm Ứng Đa Điểm Đặc Thù Từng Phương Tiện & Safe-Area Landscape iOS
-- **Safe-Area & Vùng chạm:** Mọi HUD tương tác tôn trọng `DisplayServer.get_display_safe_area()`, nút chạm tối thiểu **`>= 44pt`**, khung nền đặt `MOUSE_FILTER_IGNORE`, giữ `pointing/emulate_touch_from_mouse=false`.
+- **Safe-Area & Vùng chạm (`844×390` & `812×375` tai thỏ 47pt):** Mọi HUD tương tác tôn trọng `DisplayServer.get_display_safe_area()`, tự thu gọn đáp ứng khi `safe_w < 860` (`>= 12px` khe ngang cạnh `HeadingTape`, `>= 10px` khe dọc trên `RudderHelmControl`), nút chạm tối thiểu **`>= 44pt`**, khung nền đặt `MOUSE_FILTER_IGNORE`, giữ `pointing/emulate_touch_from_mouse=false`.
+- **Chuẩn xử lý `InputEventScreenTouch`/`InputEventScreenDrag` trên iPhone thật:** Mọi widget cảm ứng tùy biến (`EOTThrottleSlider`, `RudderHelmControl`, `ArchipelagoMapCanvas`, `VehicleHUD`) bắt buộc xử lý sự kiện cảm ứng thực trong `_input(event)` (hit-test `get_global_rect().has_point(...)`, lọc `device != DEVICE_ID_EMULATION`), tuyệt đối không dựa vào `_gui_input()` cho cảm ứng iOS.
 - **Ẩn hoàn toàn Joystick 4 hướng khi lái phương tiện (`vehicle` / `submarine`), CHỈ hiện lại khi bật *Đi Dạo Khoang* (`onboard_walk`) trên `CSB 8002`:**
   - **Xe Jeep UAZ-469 & Xuồng CQ-01 (`VehicleHUD`):** Cụm 2 nút rẽ đa chạm `TRÁI` / `PHẢI` (`>= 72×68pt`) + chỉ báo góc vô-lăng ở góc dưới-trái, cụm bàn đạp đa chạm `PHANH / LÙI` & `GA` ở góc dưới-phải; ẩn cả 2 cụm ở chế độ trực thăng `EC-225`.
-  - **Tàu `CSB 8002` & Tàu ngầm `Kilo 636` (`CSB8002HUD` / `SubmarineHUD`):** Cần ga `EOTThrottleSlider` bên trái + bánh lái đa chạm `RudderHelmControl` (`-35°..+35°`, 3 nút `TRÁI / GIỮA 0° / PHẢI`) ở góc dưới-phải (bẻ lái tuyệt đối không reset ga EOT) + 2 nút riêng `Chạy GPS` & `Neo Cảng`.
+  - **Tàu `CSB 8002` & Tàu ngầm `Kilo 636` (`CSB8002HUD` / `SubmarineHUD`):** Cần ga `EOTThrottleSlider` bên trái (gạt về `STOP 0%` hủy tự lái vô điều kiện) + bánh lái đa chạm `RudderHelmControl` (`-35°..+35°`, 3 nút `TRÁI / GIỮA 0° / PHẢI`, tự reset neutral khi kích hoạt tự lái) ở góc dưới-phải + 2 nút riêng `Chạy GPS` & `Neo Cảng`.
   - **Camera tự động bám đuôi mượt:** Mọi phương tiện dùng `lerp_angle` tự động xoay `_orbit_yaw` về sau đuôi sau `1.35s` thả tay (`2.0s` cho `EC-225`); riêng Buồng Lái `CSB 8002` mở xoay trọn 360° (`wrapf(..., -PI, PI)`).
 
 ---

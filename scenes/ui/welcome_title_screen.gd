@@ -86,7 +86,7 @@ func _build_ui() -> void:
 
 	# Subtitle + Release Version Badge
 	var sub := Label.new()
-	sub.text = "v6.0.0 — Hạm Đội & Thế Giới Sống: Buồng Lái 360°, EC-225 & Tháp ATC 4 Tầng"
+	sub.text = "v6.0.1 — Hạm Đội & Thế Giới Sống: Buồng Lái 360°, EC-225 & Tháp ATC 4 Tầng"
 	sub.add_theme_font_size_override("font_size", 14)
 	sub.add_theme_color_override("font_color", Color(0.72, 0.88, 1.0))
 	sub.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART

@@ -59,7 +59,7 @@ static func build_atc_tower(parent: Node3D, base_world_pos: Vector3) -> Dictiona
 
 	# Matte PBR materials for batched static architecture (2 Draw Calls after batch_static_meshes!)
 	var m_concrete := StandardMaterial3D.new()
-	m_concrete.albedo_color = Color(0.87, 0.85, 0.80)
+	m_concrete.albedo_color = Color(0.93, 0.91, 0.87)
 	m_concrete.roughness = 0.82
 	m_concrete.metallic = 0.0
 	m_concrete.metallic_specular = 0.18
@@ -283,8 +283,16 @@ static func _build_tower_shaft(
 			# East / West angled corbels
 			var c_ew := Vector3(side_dir * 4.48, 12.02, ofs)
 			WorldBuilderUtils.add_box(static_arch, c_ew, Vector3(1.72, 0.34, 0.36), m_conc, false, true)
-	# Under-cab stepped architectural flare collar (Y = 12.16..12.56m)
-	WorldBuilderUtils.add_box(static_arch, Vector3(0.0, 12.36, 0.0), Vector3(9.30, 0.40, 9.30), m_conc, false, true)
+	# V6.0.1: Hollow 4-strip stepped architectural flare collar strictly OUTSIDE [-3.50..+3.50] shaft (Y = 12.16..12.56m)!
+	# Keeps Floor 3->4 stairwell cutout, Flight 3B & Floor 3 ceiling light strips 100% open & unobstructed!
+	var collar_out := 4.65
+	var collar_in := SHAFT_INT_HALF # 3.50m
+	var collar_w := collar_out - collar_in # 1.15m
+	var collar_mid := (collar_out + collar_in) * 0.5 # 4.075m
+	WorldBuilderUtils.add_box(static_arch, Vector3(0.0, 12.36, -collar_mid), Vector3(collar_out * 2.0, 0.40, collar_w), m_conc, false, true)
+	WorldBuilderUtils.add_box(static_arch, Vector3(0.0, 12.36,  collar_mid), Vector3(collar_out * 2.0, 0.40, collar_w), m_conc, false, true)
+	WorldBuilderUtils.add_box(static_arch, Vector3(-collar_mid, 12.36, 0.0), Vector3(collar_w, 0.40, collar_in * 2.0), m_conc, false, true)
+	WorldBuilderUtils.add_box(static_arch, Vector3( collar_mid, 12.36, 0.0), Vector3(collar_w, 0.40, collar_in * 2.0), m_conc, false, true)
 
 	# Build segmented concrete walls around windows & South Ground Lobby doorway for Floors 0, 1, 2, 3
 	for fl in range(4):
@@ -466,8 +474,8 @@ static func _build_floors_and_staircase(
 	m_conc: Material,
 	m_steel: Material
 ) -> void:
-	var c_floor_tile := Color(0.76, 0.77, 0.75)
-	var c_tread := Color(0.32, 0.36, 0.41)
+	var c_floor_tile := Color(0.84, 0.85, 0.83)
+	var c_tread := Color(0.46, 0.50, 0.54)
 	var c_nosing := Color(0.88, 0.72, 0.18)
 	var c_stringer := Color(0.22, 0.28, 0.36)
 	var c_post := Color(0.72, 0.76, 0.80)
@@ -834,9 +842,10 @@ static func _build_lower_story_interiors(
 	_add_collider_box(col_root, Vector3(3.02, fy0 + 0.26, 1.95), Vector3(0.54, 0.52, 1.62))
 	# Red Fire Extinguisher beside stairwell entry
 	_st_add_cyl(st_int, Vector3(-1.82, fy0 + 0.30, 3.12), 0.09, 0.09, 0.58, c_red, 8)
-	# Ceiling emissive light strips (Ground floor underside Y = 3.00m)
+	# Ceiling emissive light strips (Ground floor underside Y = 3.00m + stairwell landing fill, 0 dynamic lights!)
 	_st_add_box(st_emit, Vector3( 0.40, 2.97,  0.40), Vector3(0.18, 0.04, 2.40), c_ceil_light)
 	_st_add_box(st_emit, Vector3(-1.10, 2.97,  1.65), Vector3(1.80, 0.04, 0.18), c_ceil_light)
+	_st_add_box(st_emit, Vector3(-2.85, 2.97,  2.55), Vector3(0.95, 0.04, 0.16), c_ceil_light)
 
 	# --- FLOOR 1 (Y = 3.20m): VHF/UHF Radio Communications Racks & Backup Power Cabinets ---
 	# Strictly inside center-south safe zone (x in [-2.00..+1.80], z in [-1.80..+1.95]) — 100% clear of East Flight 1A & South Flight 1B!
@@ -856,8 +865,9 @@ static func _build_lower_story_interiors(
 	_st_add_box(st_int, Vector3(-1.50, fy1 + 0.88, -0.45), Vector3(0.86, 1.76, 1.24), c_panel)
 	_st_add_box(st_emit, Vector3(-1.06, fy1 + 1.48, -0.45), Vector3(0.02, 0.06, 0.58), c_led_green)
 	_add_collider_box(col_root, Vector3(-1.50, fy1 + 0.88, -0.45), Vector3(0.90, 1.76, 1.28))
-	# Ceiling light strips (Floor 1 underside Y = 6.20m)
+	# Ceiling light strips (Floor 1 underside Y = 6.20m + stairwell fill)
 	_st_add_box(st_emit, Vector3(0.0, 6.17, -0.20), Vector3(2.40, 0.04, 0.18), c_ceil_light)
+	_st_add_box(st_emit, Vector3(2.85, 6.17, -2.55), Vector3(0.95, 0.04, 0.16), c_ceil_light)
 
 	# --- FLOOR 2 (Y = 6.40m): Airport Surveillance Radar & Meteorology Equipment Consoles ---
 	# Strictly inside center-north safe zone (x in [-1.95..+1.85], z in [-1.95..+1.85]) — 100% clear of West Flight 2A & North Flight 2B!
@@ -876,8 +886,9 @@ static func _build_lower_story_interiors(
 	_st_add_box(st_emit, Vector3(0.32, fy2 + 1.19, -1.42), Vector3(0.54, 0.34, 0.02), c_led_green)
 	_st_add_box(st_emit, Vector3(1.24, fy2 + 1.19, -1.42), Vector3(0.54, 0.34, 0.02), c_led_cyan)
 	_add_collider_box(col_root, Vector3(0.78, fy2 + 0.68, -1.42), Vector3(2.04, 1.36, 0.92))
-	# Ceiling light strips (Floor 2 underside Y = 9.40m)
+	# Ceiling light strips (Floor 2 underside Y = 9.40m + stairwell fill)
 	_st_add_box(st_emit, Vector3(-0.20, 9.37, 0.15), Vector3(2.40, 0.04, 0.18), c_ceil_light)
+	_st_add_box(st_emit, Vector3(-2.85, 9.37, 2.55), Vector3(0.95, 0.04, 0.16), c_ceil_light)
 
 	# --- FLOOR 3 (Y = 9.60m): Air-Traffic Shift Briefing & Crew Rest Room ---
 	# Strictly inside center safe zone (x in [-1.95..+1.85], z in [-1.85..+1.95]) — 100% clear of East Flight 3A & South Flight 3B!
@@ -907,8 +918,9 @@ static func _build_lower_story_interiors(
 	# Shift Whiteboard on East NE Foyer wall (x = +3.43, z = -2.42, strictly north of Flight 3A start z = -1.35!)
 	_st_add_box(st_int, Vector3(3.43, fy3 + 1.65, -2.42), Vector3(0.05, 1.04, 1.56), c_white)
 	_st_add_box(st_int, Vector3(3.44, fy3 + 1.65, -2.42), Vector3(0.04, 1.12, 1.64), c_rack)
-	# Ceiling light strips (Floor 3 underside Y = 12.56m)
+	# Ceiling light strips (Floor 3 underside Y = 12.56m + stairwell fill, 100% open below hollow collar!)
 	_st_add_box(st_emit, Vector3(-0.15, 12.53, 0.20), Vector3(2.40, 0.04, 0.18), c_ceil_light)
+	_st_add_box(st_emit, Vector3( 2.85, 12.53, -2.55), Vector3(0.95, 0.04, 0.16), c_ceil_light)
 
 
 # ==============================================================================
@@ -1029,11 +1041,14 @@ static func _build_floor4_control_cab_and_roof(
 		Vector3(CAB_DOOR_X1, yt, rt), Vector3(CAB_DOOR_X0, yt, rt),
 		Vector3(0.0, -sin(rake_rad), cos(rake_rad))
 	)
-	# Slender Steel Walk-Out Doorway Frame (jambs + header lintel at Y = 15.20m)
-	var d_frame_z := rb + 0.04
-	WorldBuilderUtils.add_box(static_arch, Vector3(CAB_DOOR_X0 - 0.04, fy + 1.22, d_frame_z), Vector3(0.08, 2.44, 0.22), m_steel, false, false)
-	WorldBuilderUtils.add_box(static_arch, Vector3(CAB_DOOR_X1 + 0.04, fy + 1.22, d_frame_z), Vector3(0.08, 2.44, 0.22), m_steel, false, false)
-	WorldBuilderUtils.add_box(static_arch, Vector3((CAB_DOOR_X0 + CAB_DOOR_X1) * 0.5, CAB_DOOR_TOP_Y + 0.04, z_door_top), Vector3(CAB_DOOR_X1 - CAB_DOOR_X0 + 0.16, 0.09, 0.20), m_steel, false, false)
+	# V6.0.1: Sealed Steel Walk-Out Doorway Frame — lower vertical waist jambs + 12-deg raked mullions flush to glass & header (0cm gap!)
+	var d_waist_h := yb - fy # 0.92m
+	WorldBuilderUtils.add_box(static_arch, Vector3(CAB_DOOR_X0 - 0.045, fy + d_waist_h * 0.5, rb), Vector3(0.09, d_waist_h, 0.24), m_steel, false, false)
+	WorldBuilderUtils.add_box(static_arch, Vector3(CAB_DOOR_X1 + 0.045, fy + d_waist_h * 0.5, rb), Vector3(0.09, d_waist_h, 0.24), m_steel, false, false)
+	# Continuous 12-deg raked steel doorway jamb mullions flush with glass pane edges from waist (Y=13.72) to roof (Y=15.72)!
+	_st_add_strut(st_int, Vector3(CAB_DOOR_X0 - 0.045, yb - 0.02, rb), Vector3(CAB_DOOR_X0 - 0.045, yt + 0.02, rt), 0.068, Color(0.20, 0.28, 0.38), 6)
+	_st_add_strut(st_int, Vector3(CAB_DOOR_X1 + 0.045, yb - 0.02, rb), Vector3(CAB_DOOR_X1 + 0.045, yt + 0.02, rt), 0.068, Color(0.20, 0.28, 0.38), 6)
+	WorldBuilderUtils.add_box(static_arch, Vector3((CAB_DOOR_X0 + CAB_DOOR_X1) * 0.5, CAB_DOOR_TOP_Y + 0.04, z_door_top), Vector3(CAB_DOOR_X1 - CAB_DOOR_X0 + 0.18, 0.09, 0.22), m_steel, false, false)
 
 	# Slender Tilted Steel Corner Mullions (0.16m) & Mid-Span Mullions (0.10m) — minimal visual occlusion!
 	for sx: float in [-1.0, 1.0]:
@@ -1354,28 +1369,29 @@ static func _build_signage_atlas_mesh(tower_root: Node3D) -> void:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 
-	# Panel 1: Exterior South Facade Signboard above Ground Lobby Doorway (facing +Z, 3.80m x 0.76m)
+	# Panel 1: Exterior South Facade Signboard raised cleanly above Y=3.20 belt course (y in [3.38..4.08], 3.80m x 0.70m, zero slicing!)
 	_st_add_uv_quad(
 		st,
-		Vector3(-1.90, 2.88, 3.86),
-		Vector3( 1.90, 2.88, 3.86),
-		Vector3( 1.90, 3.64, 3.86),
-		Vector3(-1.90, 3.64, 3.86),
+		Vector3(-1.90, 3.38, 3.84),
+		Vector3( 1.90, 3.38, 3.84),
+		Vector3( 1.90, 4.08, 3.84),
+		Vector3(-1.90, 4.08, 3.84),
 		Vector3(0.0, 0.0, 1.0),
 		Vector2(0.0, 224.0 / 512.0), Vector2(1.0, 224.0 / 512.0),
 		Vector2(1.0, 0.0), Vector2(0.0, 0.0)
 	)
 
-	# Panel 2: Ground Lobby Flight Schedule Board on East interior wall (x = +3.46, facing West -X, 2.10m x 1.05m)
+	# Panel 2: Ground Lobby Flight Schedule Board on solid East interior wall South of window (z in [1.35..3.25], x = +3.46, facing West -X!)
+	# Facing +X toward East wall: left is -Z (z=1.35, u=0.0) and right is +Z (z=3.25, u=1.0) -> crisp left-to-right text!
 	_st_add_uv_quad(
 		st,
-		Vector3(3.46, 1.24,  2.15),
-		Vector3(3.46, 1.24,  0.05),
-		Vector3(3.46, 2.29,  0.05),
-		Vector3(3.46, 2.29,  2.15),
+		Vector3(3.46, 1.24,  3.25),
+		Vector3(3.46, 1.24,  1.35),
+		Vector3(3.46, 2.24,  1.35),
+		Vector3(3.46, 2.24,  3.25),
 		Vector3(-1.0, 0.0, 0.0),
-		Vector2(0.0, 1.0), Vector2(1.0, 1.0),
-		Vector2(1.0, 232.0 / 512.0), Vector2(0.0, 232.0 / 512.0)
+		Vector2(1.0, 1.0), Vector2(0.0, 1.0),
+		Vector2(0.0, 232.0 / 512.0), Vector2(1.0, 232.0 / 512.0)
 	)
 
 	var mi := _commit_st_mesh(st, mat, "ATCSignageAtlasMesh", false)

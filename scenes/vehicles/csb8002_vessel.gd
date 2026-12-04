@@ -1414,6 +1414,9 @@ func start_autopilot_patrol(mode: String = "patrol") -> void:
 		autopilot_mission = false
 		_ap_mode = ""
 		_ap_phase = 0
+		_use_throttle_override = false
+		_throttle_override = 0.0
+		_touch_rudder = 0.0
 		_ap_mission_label = "Tắt Tự Lái"
 		vessel_announcement.emit("[HẠM ĐỘI] Đã tắt chế độ Thuyền Phó Tự Lái trên tàu CSB 8002.")
 		return
@@ -1421,6 +1424,9 @@ func start_autopilot_patrol(mode: String = "patrol") -> void:
 	_ap_mode = m
 	_ap_timer = 0.0
 	_rescue_arrival_announced = false
+	_use_throttle_override = false
+	_throttle_override = 0.0
+	_touch_rudder = 0.0
 	autopilot_mission = true
 	var cur := Vector2(global_position.x, global_position.z)
 	var near_berth := cur.distance_to(Vector2(BERTH_POS.x, BERTH_POS.z)) < 45.0
@@ -1440,16 +1446,25 @@ func start_autopilot_patrol(mode: String = "patrol") -> void:
 			vessel_announcement.emit("[CỨU HỘ] Thuyền Phó AI: CSB 8002 tăng tốc xuất kích cứu hộ tàu cá QNg-918 (-480, 140)!")
 		"return":
 			_ap_mission_label = "Về Neo Cầu Cảng 3"
-			_ap_route = _build_safe_return_route(cur)
 			if _is_moored_at_berth:
 				autopilot_mission = false
 				_ap_mode = ""
 				_ap_phase = 0
 				vessel_announcement.emit("[HẠM ĐỘI] Tàu CSB 8002 hiện đã neo đậu an toàn tại Cầu Cảng 3 Đông.")
 				return
-			_ap_phase = 4 if cur.distance_to(Vector2(BERTH_POS.x, BERTH_POS.z)) < 26.0 else 2
+			_ap_route = _build_safe_return_route(cur)
 			_ap_wp_idx = 0
-			vessel_announcement.emit("[HẠM ĐỘI] Thuyền Phó AI: CSB 8002 đang quay về cập Cầu Cảng 3 Đông (236.5, 58.0)!")
+			var aligned_south := absf(angle_difference(_yaw, BERTH_YAW)) < 0.45
+			var in_slip_corridor := cur.x >= 234.5 and cur.x <= 264.0 and cur.y >= 48.0 and cur.y <= 145.0
+			if cur.distance_to(Vector2(BERTH_POS.x, BERTH_POS.z)) < 14.0 and aligned_south:
+				_ap_phase = 4
+			elif in_slip_corridor and aligned_south:
+				_ap_phase = 6
+			elif cur.distance_to(Vector2(254.0, 155.0)) < 22.0:
+				_ap_phase = 5
+			else:
+				_ap_phase = 2
+			vessel_announcement.emit("[HẠM ĐỘI] Thuyền Phó AI: CSB 8002 dàn hàng ngoài vùng trống & lùi đuôi cập Cầu Cảng 3 Đông (236.5, 58.0)!")
 		_:
 			_ap_mode = "patrol"
 			_ap_mission_label = "Tuần Tra Trường Sa"
@@ -1473,9 +1488,10 @@ func start_gps_autopilot(target_xz: Vector2, label: String = "") -> void:
 	_ap_mode = "gps"
 	_ap_timer = 0.0
 	_rescue_arrival_announced = false
-	autopilot_mission = true
 	_use_throttle_override = false
 	_throttle_override = 0.0
+	_touch_rudder = 0.0
+	autopilot_mission = true
 	_ap_route = route
 	_ap_wp_idx = 0
 	_ap_phase = 1 if _is_moored_at_berth else 2
@@ -1488,15 +1504,15 @@ func start_gps_autopilot(target_xz: Vector2, label: String = "") -> void:
 
 func _build_safe_return_route(cur: Vector2) -> Array[Vector2]:
 	var wps: Array[Vector2] = []
-	var approach_gate := Vector2(246.0, 185.0)
-	if cur.distance_to(approach_gate) > 55.0 and _ocean_physics != null and _ocean_physics.has_method("build_safe_marine_route"):
-		var routed: Array[Vector2] = _ocean_physics.call("build_safe_marine_route", cur, approach_gate, false)
+	# V6.0.1: Stage in open water South of Finger Pier 3 (254, 155), rotate bow South (PI) clear of all piers,
+	# then back stern straight along (236.5, 118) -> (236.5, 58) without ever sweeping Finger Pier 3 or Molniya 378!
+	var stage_pt := Vector2(254.0, 155.0)
+	if cur.distance_to(stage_pt) > 45.0 and _ocean_physics != null and _ocean_physics.has_method("build_safe_marine_route"):
+		var routed: Array[Vector2] = _ocean_physics.call("build_safe_marine_route", cur, stage_pt, false)
 		for wp in routed:
 			wps.append(wp)
-	else:
-		wps.append(approach_gate)
-	wps.append(Vector2(236.5, 118.0))
-	wps.append(Vector2(BERTH_POS.x, BERTH_POS.z))
+	if wps.is_empty() or wps[wps.size() - 1].distance_to(stage_pt) > 8.0:
+		wps.append(stage_pt)
 	return wps
 
 
@@ -1558,7 +1574,7 @@ func _step_ai_autopilot(dt: float) -> void:
 						_resolve_rescue_on_arrival()
 					return
 				elif _ap_mode == "return":
-					_ap_phase = 4
+					_ap_phase = 5
 					return
 			wp = _ap_route[clampi(_ap_wp_idx, 0, _ap_route.size() - 1)]
 			to_wp = wp - cur
@@ -1573,8 +1589,8 @@ func _step_ai_autopilot(dt: float) -> void:
 		var cruise_spd := 10.8 if _ap_mode == "gps" else (9.8 if _ap_mode != "rescue" else 12.2)
 		if _ap_mode == "gps" and is_last and dist < 95.0:
 			cruise_spd = clampf(dist * 0.14, 2.2, 10.8)
-		elif _ap_mode == "return" and _ap_wp_idx >= _ap_route.size() - 2:
-			cruise_spd = clampf(dist * 0.18, 3.0, 7.2)
+		elif _ap_mode == "return" and is_last and dist < 85.0:
+			cruise_spd = clampf(dist * 0.16, 2.6, 7.6)
 		if absf(yaw_err) > 0.85:
 			cruise_spd *= 0.48
 		_speed_mps = move_toward(_speed_mps, cruise_spd, 2.4 * dt)
@@ -1592,11 +1608,49 @@ func _step_ai_autopilot(dt: float) -> void:
 		_rudder = lerpf(_rudder, 0.0, clampf(dt * 3.0, 0.0, 1.0))
 		return
 
+	if _ap_phase == 5:
+		# Open-water staging south of Finger Pier 3 (z >= 145): rotate bow cleanly South (BERTH_YAW = PI)
+		# using bow thruster + twin screws well outside Finger Pier 3 (z <= 114) and Floating Drydock!
+		_speed_mps = move_toward(_speed_mps, 0.0, 3.0 * dt)
+		var yaw_err := angle_difference(_yaw, BERTH_YAW)
+		_rudder = clampf(-yaw_err * 0.9, -0.8, 0.8)
+		_yaw = wrapf(_yaw + clampf(yaw_err, -0.44 * dt, 0.44 * dt), -PI, PI)
+		var hold_x := lerpf(global_position.x, 246.0, clampf(dt * 0.65, 0.0, 1.0))
+		var hold_z := lerpf(global_position.z, maxf(global_position.z, 152.0), clampf(dt * 0.8, 0.0, 1.0))
+		var safe_stage := _resolve_nav_boundaries(Vector2(global_position.x, global_position.z), Vector2(hold_x, hold_z))
+		global_position.x = safe_stage.x
+		global_position.z = safe_stage.y
+		if absf(yaw_err) < 0.08 and absf(_speed_mps) < 0.8:
+			_ap_phase = 6
+		return
+
+	if _ap_phase == 6:
+		# Controlled stern-first backing along (236.5, 118.0) -> (236.5, 58.0) parallel to Finger Pier 3!
+		var cur := Vector2(global_position.x, global_position.z)
+		var tgt_z := 118.0 if cur.y > 120.0 else BERTH_POS.z
+		var dz := cur.y - BERTH_POS.z
+		var rev_spd := -clampf(dz * 0.11, 1.2, 4.0)
+		_speed_mps = move_toward(_speed_mps, rev_spd, 2.2 * dt)
+		# Keep hull strictly aligned to BERTH_YAW (bow South) with gentle lateral alignment onto x = 236.5
+		var lat_err := BERTH_POS.x - cur.x
+		var corr_yaw := wrapf(BERTH_YAW + clampf(lat_err * 0.008, -0.09, 0.09), -PI, PI)
+		_yaw = lerp_angle(_yaw, corr_yaw, clampf(dt * 2.2, 0.0, 1.0))
+		_rudder = clampf(lat_err * 0.08, -0.35, 0.35)
+		var fwd := Vector3(-sin(_yaw), 0.0, -cos(_yaw))
+		var next_x := lerpf(cur.x, BERTH_POS.x, clampf(dt * (1.1 if cur.y > 118.0 else 1.8), 0.0, 1.0))
+		var next_z := maxf(BERTH_POS.z, cur.y + fwd.z * _speed_mps * dt)
+		var safe_xz := _resolve_nav_boundaries(cur, Vector2(maxf(next_x, 236.2), next_z))
+		global_position.x = safe_xz.x
+		global_position.z = safe_xz.y
+		if tgt_z <= BERTH_POS.z + 1.0 and cur.distance_to(Vector2(BERTH_POS.x, BERTH_POS.z)) < 9.5:
+			_ap_phase = 4
+		return
+
 	if _ap_phase == 4:
 		# Final precision berthing alignment onto Finger Pier 3 East (236.5, 0.0, 58.0) facing South (+Z = PI)
-		global_position.x = lerpf(global_position.x, BERTH_POS.x, clampf(dt * 1.6, 0.0, 1.0))
-		global_position.z = lerpf(global_position.z, BERTH_POS.z, clampf(dt * 1.6, 0.0, 1.0))
-		_yaw = lerp_angle(_yaw, BERTH_YAW, clampf(dt * 1.8, 0.0, 1.0))
+		global_position.x = maxf(lerpf(global_position.x, BERTH_POS.x, clampf(dt * 1.8, 0.0, 1.0)), 236.2)
+		global_position.z = lerpf(global_position.z, BERTH_POS.z, clampf(dt * 1.8, 0.0, 1.0))
+		_yaw = lerp_angle(_yaw, BERTH_YAW, clampf(dt * 2.2, 0.0, 1.0))
 		_speed_mps = move_toward(_speed_mps, 0.0, 3.2 * dt)
 		_rudder = lerpf(_rudder, 0.0, clampf(dt * 3.5, 0.0, 1.0))
 
@@ -2445,11 +2499,12 @@ func set_hud(hud: Node) -> void:
 func set_throttle_override(throttle_norm: float) -> void:
 	_throttle_override = clampf(throttle_norm, -1.0, 1.0)
 	_use_throttle_override = absf(_throttle_override) > 0.02
-	if _use_throttle_override and autopilot_mission:
+	if autopilot_mission:
 		autopilot_mission = false
 		_ap_mode = ""
 		_ap_phase = 0
 		_ap_mission_label = "Thủ Trưởng Trực Tiếp Lái"
+		vessel_announcement.emit("[HẠM ĐỘI] Thủ Trưởng chuyển về lái trực tiếp (EOT) trên tàu CSB 8002!")
 	if _use_throttle_override and _is_moored_at_berth:
 		_unmoor_vessel("[HẠM ĐỘI] Tháo dây neo & thu cầu lên tàu — Tàu CSB 8002 rời Cầu Cảng 3 Đông!")
 
@@ -2686,6 +2741,7 @@ func restore_save_state(data: Dictionary) -> void:
 	_ap_mode = str(data.get("ap_mode", ""))
 	_ap_phase = int(data.get("ap_phase", 2 if autopilot_mission else 0))
 	_ap_mission_label = str(data.get("ap_label", "Neo Cầu Cảng 3"))
+	var rebuilt_dynamic_route := false
 	match _ap_mode:
 		"dk1":
 			_ap_route = AUTOPILOT_DK1_WPS.duplicate()
@@ -2693,10 +2749,12 @@ func restore_save_state(data: Dictionary) -> void:
 			_ap_route = AUTOPILOT_RESCUE_WPS.duplicate()
 		"return":
 			_ap_route = _build_safe_return_route(Vector2(global_position.x, global_position.z))
+			rebuilt_dynamic_route = true
 		"gps":
 			if _game_state != null and bool(_game_state.gps_active):
 				var gp: Vector3 = _game_state.gps_target
 				_ap_route = _ocean_physics.call("build_safe_marine_route", Vector2(global_position.x, global_position.z), Vector2(gp.x, gp.z), false) if (_ocean_physics != null and _ocean_physics.has_method("build_safe_marine_route")) else [Vector2(gp.x, gp.z)]
+				rebuilt_dynamic_route = true
 			else:
 				autopilot_mission = false
 				_ap_mode = ""
@@ -2704,7 +2762,7 @@ func restore_save_state(data: Dictionary) -> void:
 				_ap_route = AUTOPILOT_PATROL_WPS.duplicate()
 		_:
 			_ap_route = AUTOPILOT_PATROL_WPS.duplicate()
-	_ap_wp_idx = clampi(int(data.get("ap_wp_idx", 0)), 0, maxi(0, _ap_route.size() - 1))
+	_ap_wp_idx = 0 if rebuilt_dynamic_route else clampi(int(data.get("ap_wp_idx", 0)), 0, maxi(0, _ap_route.size() - 1))
 
 	var d_berth := Vector2(global_position.x - BERTH_POS.x, global_position.z - BERTH_POS.z).length()
 	var wants_moored := bool(data.get("moored", false)) or ((not autopilot_mission) and d_berth < 3.5 and absf(angle_difference(_yaw, BERTH_YAW)) < 0.25)

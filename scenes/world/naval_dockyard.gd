@@ -12,7 +12,7 @@ class_name NavalDockyard
 ##   5. Heavy Technical Apron [250..354, -14..14]
 ##   6. Large Maintenance Hangar [268..314, -13.5..4.5] (46m x 18m x 13.5m) with open South bay & interior machines/props!
 ##   7. Animated Rail Portal Gantry Crane (rails x in [264..344], z=6.5 & 12.8; moves, slews & hoists 06:30-18:00!)
-##   8. Floating Drydock [292..314, 20..96] cradling Molniya 375 (303, 1.8, 58) on keel blocks & bilge shores,
+##   8. Floating Drydock [292..314, 20..96] cradling Molniya 375 (303, 2.12, 58) on keel blocks & bilge shores,
 ##      extended bow/stern 2-tier scaffolding, 2 rotating mini wing-wall cranes, 2 ballast water pumps,
 ##      3 live arc-welding spark spots + 1 high-pressure hull wash mist, amber beacons, East Fabrication &
 ##      Spare Parts staging yards, and 6 articulated 17-bone HumanoidRigHelper engineers & mechanics!
@@ -750,11 +750,11 @@ func _build_floating_drydock() -> void:
 			WorldBuilderUtils.add_box(dd, Vector3(sc_x + 0.62, 3.15, sz), Vector3(0.08, 4.38, 0.08), m_steel, false, false)
 			WorldBuilderUtils.add_box(dd, Vector3(sc_x, 2.25, sz), Vector3(1.32, 0.08, 0.08), m_steel, false, false)
 			WorldBuilderUtils.add_box(dd, Vector3(sc_x, 4.25, sz), Vector3(1.32, 0.08, 0.08), m_steel, false, false)
-	# Stern Transom Upper Inspection Catwalk (z = 29.8, Y = 4.35 -> keeps floor & twin bronze propellers below 100% open!)
-	WorldBuilderUtils.add_box(dd, Vector3(303.0, 4.35, 29.8), Vector3(12.2, 0.12, 1.15), m_wood, false, false)
-	WorldBuilderUtils.add_box(dd, Vector3(303.0, 5.25, 29.25), Vector3(12.2, 0.06, 0.06), m_yellow, false, false)
+	# Stern Transom Upper Inspection Catwalk (z = 28.80, Y = 4.35 -> 17.5cm clear of HQ-375 transom z = 29.55, zero clipping!)
+	WorldBuilderUtils.add_box(dd, Vector3(303.0, 4.35, 28.80), Vector3(12.2, 0.12, 1.15), m_wood, false, false)
+	WorldBuilderUtils.add_box(dd, Vector3(303.0, 5.25, 28.25), Vector3(12.2, 0.06, 0.06), m_yellow, false, false)
 	for st_x: float in [299.2, 303.0, 306.8]:
-		WorldBuilderUtils.add_box(dd, Vector3(st_x, 4.80, 29.25), Vector3(0.07, 0.92, 0.07), m_steel, false, false)
+		WorldBuilderUtils.add_box(dd, Vector3(st_x, 4.80, 28.25), Vector3(0.07, 0.92, 0.07), m_steel, false, false)
 	# Steel access ladders linking drydock floor -> scaffolding tiers at stern (z = 30.2)
 	for lad_x: float in [295.72, 310.28]:
 		WorldBuilderUtils.add_box(dd, Vector3(lad_x, 2.65, 30.05), Vector3(0.06, 3.40, 0.06), m_yellow, false, false)

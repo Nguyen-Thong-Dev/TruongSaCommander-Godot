@@ -714,11 +714,11 @@ func _build_visuals() -> void:
 	_main_rotor = built.get("main_rotor") as Node3D
 	_tail_rotor = built.get("tail_rotor") as Node3D
 
-	# Crisp "CSB · SAR" side markings (culled tightly at 50m so 0 DC at Naval Port overview!)
+	# Crisp "CSB · SAR" side markings on lower fuselage band strictly below cabin windows (culled tightly at 50m!)
 	for sx: float in [-1.0, 1.0]:
 		var lbl := Label3D.new()
 		lbl.text = "CSB · SAR"
-		lbl.position = Vector3(sx * 1.05, 1.64, -1.75)
+		lbl.position = Vector3(sx * 1.05, 1.24, -1.75)
 		lbl.rotation.y = PI * 0.5 if sx > 0.0 else -PI * 0.5
 		lbl.font_size = 56
 		lbl.pixel_size = 0.0046
@@ -811,10 +811,10 @@ void fragment() {
 	_searchlight_cone.visible = false
 	_hull_root.add_child(_searchlight_cone)
 
-	# 3D Hoist Cable & Orange SAR Rescue Basket mounted to starboard rescue winch
+	# 3D Hoist Cable & Orange SAR Rescue Basket attached directly to starboard rescue hoist pod (0.86x scale!)
 	_hoist_root = Node3D.new()
 	_hoist_root.name = "SarHoistRig"
-	_hoist_root.position = Vector3(1.12, 1.35, -0.95)
+	_hoist_root.position = Vector3(1.084, 2.305, -0.989)
 	_hoist_root.visible = false
 	_hull_root.add_child(_hoist_root)
 

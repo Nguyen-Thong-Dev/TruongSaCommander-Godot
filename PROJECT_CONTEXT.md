@@ -1,9 +1,9 @@
-# PROJECT_CONTEXT.md — Kiến Trúc & Bản Đồ Hệ Thống (Trường Sa: Chỉ Huy Trưởng `v6.0.0`)
+# PROJECT_CONTEXT.md — Kiến Trúc & Bản Đồ Hệ Thống (Trường Sa: Chỉ Huy Trưởng `v6.0.1`)
 
 > **Dự án:** Trường Sa: Chỉ Huy Trưởng (`C:\TruongSaCommander_Godot4`)  
-> **Phiên bản:** **`v6.0.0`**  
+> **Phiên bản:** **`v6.0.1`**  
 > **Engine:** Godot `4.7.2-stable` (`Forward Mobile` -> `Metal` iOS / `Vulkan` Windows) | **Physics:** `Jolt Physics`  
-> **Trạng thái kiểm toán `v6.0.0`:** `69` script `.gd`, `39` scene `.tscn`, `8` shader `.gdshader` | Thư mục `assets/` `25.47 MB` (`.ipa` `< 58 MB`) | GPU Vulkan 3D Draw Calls `36–297 DC` trên các góc máy gameplay (`< 300 DC`) | `0` đèn động ngoài trời | `0/69` file `.gd` chứa Unicode emoji (`94` icon vector `UIIcons`) | `0` ObjectDB leak | NavMesh offline `245.2 KB` (`3,268` đỉnh / `4,624` đa giác).
+> **Trạng thái kiểm toán `v6.0.1`:** `69` script `.gd`, `39` scene `.tscn`, `8` shader `.gdshader` | Thư mục `assets/` `25.47 MB` (`.ipa` `< 58 MB`) | GPU Vulkan 3D Draw Calls `32–207 DC` trên các góc máy gameplay (`< 300 DC`) | `0` đèn động ngoài trời | `0/69` file `.gd` chứa Unicode emoji/mũi tên (`94` icon vector `UIIcons`) | `0` ObjectDB leak | **84 NPC** `LivingIslandAI` + 6 thợ xưởng + 2 KSV ATC + 5 chiến sĩ DK1 | NavMesh offline `245.2 KB` (`3,268` đỉnh / `4,624` đa giác) | **54/54** kiểm định live GPU + cảm ứng tổng hợp ĐẠT.
 
 ---
 
@@ -23,15 +23,15 @@
 
 ---
 
-## 2. Cây Thư Mục Thực Tế (`v6.0.0`)
+## 2. Cây Thư Mục Thực Tế (`v6.0.1`)
 
 ```text
 C:\TruongSaCommander_Godot4\
-├── project.godot                  # Config Godot 4.7.2, v6.0.0, Jolt, Metal iOS, 8 Autoloads
-├── export_presets.cfg             # Preset iOS (UNSIGNED01 + export_project_only=true, v6.0.0) & Windows x64
+├── project.godot                  # Config Godot 4.7.2, v6.0.1, Jolt, Metal iOS, 8 Autoloads
+├── export_presets.cfg             # Preset iOS (UNSIGNED01 + export_project_only=true, v6.0.1) & Windows x64
 ├── apps.json                      # SideStore/AltStore Source metadata (auto-update bởi CI)
-├── GEMINI.md                      # Quy tắc bất biến Metal iOS 60 FPS & quy trình xác minh v6.0.0
-├── PROJECT_CONTEXT.md             # Tài liệu kiến trúc & bản đồ tọa độ hệ thống v6.0.0 (file này)
+├── GEMINI.md                      # Quy tắc bất biến Metal iOS 60 FPS & quy trình xác minh v6.0.1
+├── PROJECT_CONTEXT.md             # Tài liệu kiến trúc & bản đồ tọa độ hệ thống v6.0.1 (file này)
 ├── .github/workflows/
 │   └── build-ios-ipa.yml          # CI macos-latest: export Xcode + xcodebuild unsigned .ipa + Release
 ├── autoload/ (8)                  # UIIcons.gd, GameState.gd, OceanPhysics.gd, InteriorManager.gd,
@@ -89,9 +89,9 @@ C:\TruongSaCommander_Godot4\
 │   │   ├── humanoid_rig_helper.gd                                  # Khung xương 17 xương chuẩn FK (đi bộ, bơi, chào, hàn điện, gõ radar)
 │   │   ├── PlayerCommander.tscn + player_commander.gd              # Thủ Trưởng (đi bộ, chạy, bơi biển, leo cầu thang ATC/DK1/CSB, tương tác)
 │   │   ├── IslandNPC.tscn + island_npc.gd                          # Hành vi đơn thể NPC, thoại, trang phục học sinh/quân phục
-│   │   └── LivingIslandAI.tscn + living_island_ai.gd               # [V6.0] Điều phối 60 NPC có tên riêng (gồm 4 vệ binh Sở Chỉ Huy hq_guard_1..4)
+│   │   └── LivingIslandAI.tscn + living_island_ai.gd               # [V6.0.1] Điều phối 84 NPC có tên riêng (gồm 4 vệ binh HQ, 2 lính gác cổng ±5.20, -202.25)
 │   ├── ui/
-│   │   ├── WelcomeTitleScreen.tscn + welcome_title_screen.gd       # Màn hình chào v6.0.0, chọn tiếp tục/chơi mới
+│   │   ├── WelcomeTitleScreen.tscn + welcome_title_screen.gd       # Màn hình chào v6.0.1, chọn tiếp tục/chơi mới
 │   │   ├── tactical_hud_widgets.gd                                 # [V6.0] Widget Modern Naval Glass: HeadingTape, EOTSlider, RudderHelmControl
 │   │   ├── ExplorationHUD.tscn + exploration_hud.gd                # HUD đi bộ/bơi (ẩn joystick khi lái xe/tàu, chỉ hiện lại khi onboard_walk)
 │   │   ├── VehicleHUD.tscn + vehicle_hud.gd                        # [V6.0] Cụm lái Trái/Phải + bàn đạp Ga/Phanh đa chạm, nút Chạy GPS & Neo Cảng (CQ-01)
@@ -168,6 +168,7 @@ C:\TruongSaCommander_Godot4\
 - **V1.0–V4.1:** Nền tảng Godot 4.7.2 + Jolt + Gerstner + Quân Cảng 3 cầu + ánh sáng AgX/Matte PBR + CPU batching + SideStore CI.
 - **V5.0.0–V5.0.1 (`bd8e1c8`):** Zero Unicode Emoji (`UIIcons`), Modern Naval Glass HUD, Outward Heel, Tài xế Hùng Dijkstra, bơi biển, đại tu 3 lớp tàu, `UAV-01` & `CommanderDrone`, Chợ Trường Sa, 3 trận địa tên lửa, `DK1/15` Thế Hệ 3 & `VN-8618`, hotfix QA 20 hạng mục trên GPU Vulkan.
 - **V6.0.0:** Đại nâng cấp 5 Wave — Bộ điều khiển đa chạm đặc thù từng phương tiện (bỏ Joystick 4 hướng), camera bám đuôi `lerp_angle` & tinh chỉnh âm thanh PCM; 5 cấp sóng biển + thủy động lực học cưỡi sóng/bọt đập mũi + GPS Autopilot & 1 chạm Neo Cảng; Buồng Lái kính 360° `CSB 8002` nâng vượt ống khói + cầu thang 2 nhịp; `EC225ModelBuilder` siêu thực cho cả 3 trực thăng + sửa hướng đậu tiến trên `CSB 8002`; Xưởng & Ụ nổi `Molniya HQ-375` sống động (6 kỹ sư, 3 điểm hàn, 2 bãi xưởng); Cửa sổ Nhà Thủ Trưởng nhìn Quân Cảng thật 15 Hz, dời cột Hải Đồ Sở Chỉ Huy, Cổng/Khuôn viên & 4 vệ binh HQ, Tháp ATC 4 tầng đi bộ kính 360° kèm báo cáo không lưu `[E]` và nướng lại NavMesh offline toàn đảo.
+- **V6.0.1:** Bản vá toàn diện 19 hạng mục (4 CRITICAL, 11 HIGH, 10 MEDIUM/LOW) trước phát hành `.ipa` — sửa cảm ứng iPhone thật qua `_input()` cho `EOTThrottleSlider` & `ArchipelagoMapCanvas` + mở khóa xoay camera đa chạm trên `ExplorationHUD`; sửa `Neo Cảng`/`Chạy GPS` sống qua Frame 1 & gạt `STOP (0%)` hủy tự lái vô điều kiện; chuẩn hóa bọt sóng Cấp 4 `h_norm` hết mạng nhện/hố đen + chắn sóng Quân Cảng/Cảng Dân Sự 1:1 (`0.24`) + đảo ngược dịch ngang Gerstner + phát hiện dưới nước theo mặt sóng động + khử xung sine tiếng mưa & tăng `+5 dB` máy tàu diesel; thu gọn HUD đáp ứng chống chồng cho iPhone tai thỏ `844×390` & `812×375`; định tuyến biển 2 chiều qua cổng Đông vịnh CQ & pha cuối cập cảng song song/lùi đuôi sạch 100%; sửa cổ bê tông rỗng cầu thang tầng 3->4 Tháp ATC + dời biển tên/bảng lịch bay + bịt khe cửa tầng 4; dời sàn kỹ thuật đuôi `HQ-375`, vạch `CW1` Sở Chỉ Huy, mở cánh cổng ra ngoài & lính gác cổng trên NavMesh; dời cần tời/nhãn `EC-225` + ẩn rotor blur disc khi đậu; dịch camera cửa sổ Nhà Thủ Trưởng qua hàng cột hiên & bịt kín khe góc vát cầu lái `CSB 8002`.
 
 ---
 
@@ -180,6 +181,6 @@ C:\TruongSaCommander_Godot4\
 # 2. Nướng lại NavMesh offline khi sửa địa hình/công trình đảo
 & "C:\Tools\Godot\Godot_v4.7.2-stable_win64_console.exe" --headless --path "C:\TruongSaCommander_Godot4" -- --bake-navmesh
 
-# 3. Gắn tag & kích hoạt GitHub Actions dựng TruongSaCommander-6.0.0.ipa + cập nhật SideStore apps.json
-git tag v6.0.0; if ($?) { git push origin main --tags }
+# 3. Gắn tag & kích hoạt GitHub Actions dựng TruongSaCommander-6.0.1.ipa + cập nhật SideStore apps.json
+git tag v6.0.1; if ($?) { git push origin main --tags }
 ```
