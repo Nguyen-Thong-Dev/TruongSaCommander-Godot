@@ -16,6 +16,7 @@ signal photo_saved(entry: Dictionary)
 signal settings_changed()
 
 const SAVE_PATH: String = "user://truongsa_save.json"
+const SETTINGS_PATH: String = "user://truongsa_settings.json"
 const PHOTOS_DIR: String = "user://photos"
 
 const WEATHER_STATES: PackedStringArray = ["calm", "rain", "storm"]
@@ -183,9 +184,14 @@ var _ocean_battery_saver_user_disabled: bool = false
 var show_virtual_joystick: bool = false  # Auto-enabled on mobile/touchscreen & --iphone-test; toggleable in Settings on PC too!
 var iphone_test_mode: bool = false  # Activated via --iphone-test (ChayThuGame.bat): iPhone touch UI + LMB acts as finger!
 var show_perf_analog_hud: bool = false  # Real-time Analog Performance Dashboard (--perf-panel / --iphone-test / F3 / Settings)
+var hud_ui_scale: float = 1.0  # 0.90 Nho / 1.00 Chuan PC / 1.15 Lon (mobile default) / 1.30 Rat Lon
+var joystick_fixed: bool = true  # Default fixed joystick at customizable bottom-left anchor
+var joystick_scale: float = 1.0  # 0.75..1.50
+var joystick_offset: Vector2 = Vector2(0.12, 0.12)  # Normalized [0..1, 0..1] in bottom-left safe zone
 var touch_sensitivity: float = 1.0
 var touch_look_active: bool = false  # True while player holds touch/mouse camera drag (blocks vehicle cam auto-recenter)
 var master_volume: float = 0.85
+var _loading_settings: bool = false
 
 ## Centralized UI Input Lock State (prevents movement, camera look & hotkeys behind Title/Tablet/Modals)
 var title_screen_open: bool = false
@@ -231,14 +237,28 @@ func _ready() -> void:
 	iphone_test_mode = user_args.has("--iphone-test") or all_args.has("--iphone-test")
 	show_perf_analog_hud = iphone_test_mode or user_args.has("--perf-panel") or all_args.has("--perf-panel")
 	show_virtual_joystick = is_mob or DisplayServer.is_touchscreen_available() or iphone_test_mode
+	hud_ui_scale = 1.15 if (is_mob or iphone_test_mode) else 1.0
+	joystick_fixed = true
+	joystick_scale = 1.0
+	joystick_offset = Vector2(0.12, 0.12)
 	resolution_3d_scale = 0.84 if is_mob else 1.0
 	ocean_battery_saver = is_mob
 	_ocean_battery_saver_user_disabled = false
 	_apply_weather_targets(true)
 	_recompute_astronomy()
-	apply_graphics_quality(graphics_quality, false)
-	apply_fps_cap(fps_cap, false)
-	apply_master_volume(master_volume)
+	var loaded_user_cfg := load_settings()
+	if not loaded_user_cfg:
+		_loading_settings = true
+		apply_graphics_quality(graphics_quality, false)
+		apply_fps_cap(fps_cap, false)
+		apply_hud_ui_scale(hud_ui_scale, false)
+		apply_master_volume(master_volume, false)
+		_loading_settings = false
+	elif iphone_test_mode:
+		# Keep iPhone test mode tactile defaults convenient unless user explicitly turned them off after launch
+		show_virtual_joystick = true
+		if user_args.has("--perf-panel") or all_args.has("--perf-panel"):
+			show_perf_analog_hud = true
 
 
 func is_mobile_platform() -> bool:
@@ -328,6 +348,8 @@ func cycle_weather() -> String:
 func set_wave_scale_level(level: int, immediate: bool = false) -> void:
 	wave_scale_level = clampi(level, 0, WAVE_LEVEL_SCALES.size() - 1)
 	_apply_weather_targets(immediate)
+	if not _loading_settings:
+		save_settings()
 	settings_changed.emit()
 
 
@@ -572,6 +594,8 @@ func apply_graphics_quality(level: int, emit_changed: bool = true) -> void:
 			resolution_3d_scale = 0.92 if is_mob else 1.0
 	sync_viewport_graphics_settings()
 	if emit_changed:
+		if not _loading_settings:
+			save_settings()
 		settings_changed.emit()
 
 
@@ -579,6 +603,8 @@ func apply_fps_cap(cap: int, emit_changed: bool = true) -> void:
 	fps_cap = clampi(cap, 30, 60)
 	Engine.max_fps = fps_cap
 	if emit_changed:
+		if not _loading_settings:
+			save_settings()
 		settings_changed.emit()
 
 
@@ -589,6 +615,8 @@ func apply_resolution_3d_scale(val: float, emit_changed: bool = true) -> void:
 		vp.scaling_3d_mode = _resolve_viewport_scaling_mode()
 		vp.scaling_3d_scale = resolution_3d_scale
 	if emit_changed:
+		if not _loading_settings:
+			save_settings()
 		settings_changed.emit()
 
 
@@ -596,29 +624,176 @@ func apply_ocean_battery_saver(enabled: bool, emit_changed: bool = true) -> void
 	ocean_battery_saver = enabled
 	_ocean_battery_saver_user_disabled = not enabled
 	if emit_changed:
+		if not _loading_settings:
+			save_settings()
 		settings_changed.emit()
 
 
-func apply_show_virtual_joystick(enabled: bool) -> void:
+func apply_hud_ui_scale(scale: float, emit_changed: bool = true) -> void:
+	hud_ui_scale = clampf(scale, 0.85, 1.35)
+	var win := get_window()
+	if win != null:
+		win.content_scale_factor = hud_ui_scale
+	if emit_changed:
+		if not _loading_settings:
+			save_settings()
+		settings_changed.emit()
+
+
+func apply_joystick_fixed(fixed: bool, emit_changed: bool = true) -> void:
+	joystick_fixed = fixed
+	if emit_changed:
+		if not _loading_settings:
+			save_settings()
+		settings_changed.emit()
+
+
+func apply_joystick_scale(scale: float, emit_changed: bool = true) -> void:
+	joystick_scale = clampf(scale, 0.75, 1.50)
+	if emit_changed:
+		if not _loading_settings:
+			save_settings()
+		settings_changed.emit()
+
+
+func apply_joystick_offset(offset: Vector2, emit_changed: bool = true) -> void:
+	joystick_offset = Vector2(clampf(offset.x, 0.0, 1.0), clampf(offset.y, 0.0, 1.0))
+	if emit_changed:
+		if not _loading_settings:
+			save_settings()
+		settings_changed.emit()
+
+
+func reset_joystick_defaults() -> void:
+	joystick_fixed = true
+	joystick_scale = 1.0
+	joystick_offset = Vector2(0.12, 0.12)
+	if not _loading_settings:
+		save_settings()
+	settings_changed.emit()
+
+
+func apply_show_virtual_joystick(enabled: bool, emit_changed: bool = true) -> void:
 	show_virtual_joystick = enabled
-	settings_changed.emit()
+	if emit_changed:
+		if not _loading_settings:
+			save_settings()
+		settings_changed.emit()
 
 
-func apply_show_perf_analog_hud(enabled: bool) -> void:
+func apply_show_perf_analog_hud(enabled: bool, emit_changed: bool = true) -> void:
 	show_perf_analog_hud = enabled
-	settings_changed.emit()
+	if emit_changed:
+		if not _loading_settings:
+			save_settings()
+		settings_changed.emit()
 
 
-func apply_touch_sensitivity(val: float) -> void:
+func apply_touch_sensitivity(val: float, emit_changed: bool = true) -> void:
 	touch_sensitivity = clampf(val, 0.4, 2.0)
-	settings_changed.emit()
+	if emit_changed:
+		if not _loading_settings:
+			save_settings()
+		settings_changed.emit()
 
 
-func apply_master_volume(val: float) -> void:
+func apply_master_volume(val: float, emit_changed: bool = true) -> void:
 	master_volume = clampf(val, 0.0, 1.0)
 	var db := -80.0 if master_volume <= 0.01 else linear_to_db(master_volume)
 	AudioServer.set_bus_volume_db(0, db)
+	if emit_changed:
+		if not _loading_settings:
+			save_settings()
+		settings_changed.emit()
+
+
+func export_settings_dict() -> Dictionary:
+	return {
+		"graphics_quality": graphics_quality,
+		"resolution_3d_scale": resolution_3d_scale,
+		"fps_cap": fps_cap,
+		"ocean_battery_saver": ocean_battery_saver,
+		"ocean_battery_saver_user_disabled": _ocean_battery_saver_user_disabled,
+		"hud_ui_scale": hud_ui_scale,
+		"touch_sensitivity": touch_sensitivity,
+		"master_volume": master_volume,
+		"wave_scale_level": wave_scale_level,
+		"virtual_joystick_enabled": show_virtual_joystick,
+		"joystick_fixed": joystick_fixed,
+		"joystick_scale": joystick_scale,
+		"joystick_offset": [joystick_offset.x, joystick_offset.y],
+		"show_perf_analog_hud": show_perf_analog_hud,
+	}
+
+
+func import_settings_dict(d: Dictionary, persist: bool = false) -> void:
+	if d.is_empty():
+		return
+	var prev_loading := _loading_settings
+	_loading_settings = true
+	var is_mob := is_mobile_platform()
+	if d.has("ocean_battery_saver_user_disabled"):
+		_ocean_battery_saver_user_disabled = bool(d.get("ocean_battery_saver_user_disabled", false))
+	else:
+		_ocean_battery_saver_user_disabled = false
+	apply_graphics_quality(int(d.get("graphics_quality", graphics_quality)), false)
+	if d.has("resolution_3d_scale"):
+		apply_resolution_3d_scale(float(d.get("resolution_3d_scale", resolution_3d_scale)), false)
+	apply_fps_cap(int(d.get("fps_cap", fps_cap)), false)
+	if d.has("ocean_battery_saver"):
+		ocean_battery_saver = bool(d.get("ocean_battery_saver", is_mob))
+	var default_scale := 1.15 if (is_mob or iphone_test_mode) else 1.0
+	apply_hud_ui_scale(float(d.get("hud_ui_scale", default_scale)), false)
+	apply_touch_sensitivity(float(d.get("touch_sensitivity", touch_sensitivity)), false)
+	apply_master_volume(float(d.get("master_volume", master_volume)), false)
+	if d.has("wave_scale_level"):
+		wave_scale_level = clampi(int(d.get("wave_scale_level", 2)), 0, WAVE_LEVEL_SCALES.size() - 1)
+		_apply_weather_targets(true)
+	var def_joy := is_mob or DisplayServer.is_touchscreen_available() or iphone_test_mode
+	if d.has("virtual_joystick_enabled"):
+		show_virtual_joystick = bool(d.get("virtual_joystick_enabled", def_joy))
+	elif d.has("show_virtual_joystick"):
+		show_virtual_joystick = bool(d.get("show_virtual_joystick", def_joy))
+	joystick_fixed = bool(d.get("joystick_fixed", true))
+	joystick_scale = clampf(float(d.get("joystick_scale", 1.0)), 0.75, 1.50)
+	var joff: Variant = d.get("joystick_offset")
+	if joff is Array and (joff as Array).size() >= 2:
+		joystick_offset = Vector2(clampf(float(joff[0]), 0.0, 1.0), clampf(float(joff[1]), 0.0, 1.0))
+	elif joff is Vector2:
+		var jv := joff as Vector2
+		joystick_offset = Vector2(clampf(jv.x, 0.0, 1.0), clampf(jv.y, 0.0, 1.0))
+	if d.has("show_perf_analog_hud"):
+		show_perf_analog_hud = bool(d.get("show_perf_analog_hud", show_perf_analog_hud))
+	_loading_settings = prev_loading
+	if persist:
+		save_settings()
 	settings_changed.emit()
+
+
+func save_settings() -> bool:
+	if _loading_settings:
+		return false
+	var f := FileAccess.open(SETTINGS_PATH, FileAccess.WRITE)
+	if f == null:
+		return false
+	f.store_string(JSON.stringify(export_settings_dict(), "\t"))
+	f.close()
+	return true
+
+
+func load_settings() -> bool:
+	if not FileAccess.file_exists(SETTINGS_PATH):
+		return false
+	var f := FileAccess.open(SETTINGS_PATH, FileAccess.READ)
+	if f == null:
+		return false
+	var txt := f.get_as_text()
+	f.close()
+	var parsed: Variant = JSON.parse_string(txt)
+	if not (parsed is Dictionary):
+		return false
+	import_settings_dict(parsed as Dictionary, false)
+	return true
 
 
 func save_game_state(player_pos: Vector3, player_yaw: float) -> bool:
@@ -646,6 +821,7 @@ func save_game_state(player_pos: Vector3, player_yaw: float) -> bool:
 		"touch_sensitivity": touch_sensitivity,
 		"master_volume": master_volume,
 		"time_speed": time_speed_minutes_per_sec,
+		"settings": export_settings_dict(),
 		"player_pos": [player_pos.x, player_pos.y, player_pos.z],
 		"player_yaw": player_yaw,
 	}

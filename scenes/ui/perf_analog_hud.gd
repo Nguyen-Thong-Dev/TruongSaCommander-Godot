@@ -11,15 +11,15 @@ class_name PerfAnalogHUD
 ## - Toggleable anytime via [F3] or Tablet Settings; draggable & collapsible with 1 click/tap.
 ## - Zero CPU/GPU/VRAM overhead when hidden (normal iOS production builds default OFF).
 
-const PANEL_W: float = 396.0
-const CANVAS_W: float = 380.0
-const HEADER_H: float = 30.0
-const GAUGE_CANVAS_H: float = 182.0
+const PANEL_W: float = 440.0
+const CANVAS_W: float = 424.0
+const HEADER_H: float = 40.0
+const GAUGE_CANVAS_H: float = 212.0
 const HISTORY_LEN: int = 90
 
-const DIAL_R: float = 38.0
-const DIAL_Y: float = 44.0
-const GRAPH_RECT := Rect2(4.0, 102.0, 372.0, 40.0)
+const DIAL_R: float = 44.0
+const DIAL_Y: float = 48.0
+const GRAPH_RECT := Rect2(4.0, 118.0, 416.0, 44.0)
 
 var _root_panel: PanelContainer = null
 var _header_bar: Control = null
@@ -170,9 +170,9 @@ func _build_ui() -> void:
 	_lbl_header = Label.new()
 	_lbl_header.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_lbl_header.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	_lbl_header.add_theme_font_size_override("font_size", 11)
+	_lbl_header.add_theme_font_size_override("font_size", 12)
 	_lbl_header.add_theme_color_override("font_color", Color(0.62, 0.94, 1.0))
-	_lbl_header.text = "ANALOG HIỆU SUẤT · [F3]  (Kéo để di chuyển)"
+	_lbl_header.text = "HIỆU SUẤT ANALOG · [F3] (Kéo di chuyển)"
 	_lbl_header.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_header_bar.add_child(_lbl_header)
 
@@ -189,7 +189,7 @@ func _build_ui() -> void:
 	# Compact single-line summary (shown only when collapsed)
 	_compact_lbl = Label.new()
 	_compact_lbl.visible = false
-	_compact_lbl.add_theme_font_size_override("font_size", 11)
+	_compact_lbl.add_theme_font_size_override("font_size", 12)
 	_compact_lbl.add_theme_color_override("font_color", Color(0.90, 0.98, 0.94))
 	_compact_lbl.text = "60 FPS · 16.7ms · 0 DC · 0 MB"
 	_compact_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -209,8 +209,8 @@ func _make_small_btn(lbl: String, tip: String) -> Button:
 	b.focus_mode = Control.FOCUS_NONE
 	b.text = lbl
 	b.tooltip_text = tip
-	b.custom_minimum_size = Vector2(24.0, 22.0)
-	b.add_theme_font_size_override("font_size", 11)
+	b.custom_minimum_size = Vector2(38.0, 36.0)
+	b.add_theme_font_size_override("font_size", 14)
 	b.add_theme_color_override("font_color", Color(0.92, 0.98, 1.0))
 	b.add_theme_stylebox_override("normal", _style_btn)
 	b.add_theme_stylebox_override("hover", _style_btn_hi)
@@ -235,6 +235,7 @@ func _sync_visibility() -> void:
 	var want := GameState.show_perf_analog_hud
 	visible = want
 	set_process(want)
+	_clamp_to_viewport()
 	if want:
 		if _bg_plate_tex == null and DisplayServer.get_name() != "headless":
 			_bake_static_dial_plate()
@@ -583,22 +584,22 @@ func _draw_analog_dashboard() -> void:
 	# 4. Single-Atlas Text Pass (ZERO emoji font-atlas switches -> ~1-2 Draw Calls!)
 	_draw_dial_labels(c, font, c0, "FPS", "%.0f" % _fps_live, "L%.0f/%.0f" % [_fps_low1, fps_max], fps_col)
 	_draw_dial_labels(c, font, c1, "FRAME", "%.1f" % _frame_ms, "ms·%.0f%%" % clampf((_frame_ms / 16.67) * 100.0, 0.0, 999.0), ms_col)
-	_draw_dial_labels(c, font, c2, "DRAW CALL", "%d" % _draw_calls, "/ 300 DC", dc_col)
-	_draw_dial_labels(c, font, c3, "VRAM", "%.0f" % _vram_texbuf_mb, "MB / 240", vram_col)
+	_draw_dial_labels(c, font, c2, "DRAW", "%d" % _draw_calls, "/300 DC", dc_col)
+	_draw_dial_labels(c, font, c3, "VRAM", "%.0f" % _vram_texbuf_mb, "MB/240", vram_col)
 
-	var wave_lbl := "FPS WAVE · Avg %.1f · 1%%Low %.0f · CPU %.1fms · Phy %.1fms" % [_fps_avg, _fps_low1, _cpu_ms, _phy_ms]
-	c.draw_string(font, Vector2(6.0, 97.0), wave_lbl, HORIZONTAL_ALIGNMENT_LEFT, int(w - 10.0), 9, Color(0.84, 0.94, 1.0, 0.90))
-	c.draw_string(font, Vector2(GRAPH_RECT.position.x + 4.0, GRAPH_RECT.position.y + 10.0), "60", HORIZONTAL_ALIGNMENT_LEFT, -1, 8, Color(0.42, 0.96, 0.68, 0.80))
-	c.draw_string(font, Vector2(GRAPH_RECT.position.x + 4.0, GRAPH_RECT.position.y + 26.0), "30", HORIZONTAL_ALIGNMENT_LEFT, -1, 8, Color(0.98, 0.80, 0.36, 0.74))
+	var wave_lbl := "FPS · Avg %.1f · 1%%Low %.0f · CPU %.1fms · Phy %.1fms" % [_fps_avg, _fps_low1, _cpu_ms, _phy_ms]
+	c.draw_string(font, Vector2(6.0, 112.0), wave_lbl, HORIZONTAL_ALIGNMENT_LEFT, int(w - 10.0), 12, Color(0.84, 0.94, 1.0, 0.92))
+	c.draw_string(font, Vector2(GRAPH_RECT.position.x + 4.0, GRAPH_RECT.position.y + 13.0), "60", HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(0.42, 0.96, 0.68, 0.84))
+	c.draw_string(font, Vector2(GRAPH_RECT.position.x + 4.0, GRAPH_RECT.position.y + 30.0), "30", HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(0.98, 0.80, 0.36, 0.78))
 
-	var line1 := "TRIS %.0fK  |  RAM %.0f MB  |  OBJ %d  |  PHY %d" % [
+	var line1 := "TRIS %.0fK | RAM %.0f MB | OBJ %d | PHY %d" % [
 		_primitives_k, _ram_mb, _obj_count, _phy_bodies
 	]
-	c.draw_string(font, Vector2(6.0, 158.0), line1, HORIZONTAL_ALIGNMENT_LEFT, int(w - 10.0), 10, Color(0.86, 0.95, 0.99, 0.95))
+	c.draw_string(font, Vector2(6.0, 182.0), line1, HORIZONTAL_ALIGNMENT_LEFT, int(w - 10.0), 12, Color(0.86, 0.95, 0.99, 0.95))
 
-	var touch_tag := "[iPhone Touch]" if GameState.iphone_test_mode else ("[Mobile]" if OS.has_feature("mobile") else "[PC]")
-	var line2 := "GPU %s · Tex %.0f / Buf %.0f MB  |  %s" % [_gpu_short, _tex_mb, _buf_mb, touch_tag]
-	c.draw_string(font, Vector2(6.0, 174.0), line2, HORIZONTAL_ALIGNMENT_LEFT, int(w - 10.0), 10, Color(0.56, 0.88, 0.98, 0.94))
+	var touch_tag := "[iPhone]" if GameState.iphone_test_mode else ("[Mobile]" if OS.has_feature("mobile") else "[PC]")
+	var line2 := "GPU %s · Tex %.0f / Buf %.0f MB | %s" % [_gpu_short, _tex_mb, _buf_mb, touch_tag]
+	c.draw_string(font, Vector2(6.0, 202.0), line2, HORIZONTAL_ALIGNMENT_LEFT, int(w - 10.0), 12, Color(0.56, 0.88, 0.98, 0.94))
 
 
 func _draw_needle_quad(c: Control, center: Vector2, norm_val: float, accent: Color) -> void:
@@ -641,14 +642,14 @@ func _draw_dial_labels(
 	sub_str: String,
 	accent: Color
 ) -> void:
-	var title_sz := font.get_string_size(title, HORIZONTAL_ALIGNMENT_CENTER, -1, 8)
-	c.draw_string(font, Vector2(center.x - title_sz.x * 0.5, center.y - 12.0), title, HORIZONTAL_ALIGNMENT_LEFT, -1, 8, Color(0.68, 0.88, 0.96, 0.92))
+	var title_sz := font.get_string_size(title, HORIZONTAL_ALIGNMENT_CENTER, -1, 11)
+	c.draw_string(font, Vector2(center.x - title_sz.x * 0.5, center.y - 14.0), title, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(0.72, 0.90, 0.98, 0.94))
 
-	var val_sz := font.get_string_size(val_str, HORIZONTAL_ALIGNMENT_CENTER, -1, 13)
-	c.draw_string(font, Vector2(center.x - val_sz.x * 0.5, center.y + 18.0), val_str, HORIZONTAL_ALIGNMENT_LEFT, -1, 13, accent)
+	var val_sz := font.get_string_size(val_str, HORIZONTAL_ALIGNMENT_CENTER, -1, 14)
+	c.draw_string(font, Vector2(center.x - val_sz.x * 0.5, center.y + 19.0), val_str, HORIZONTAL_ALIGNMENT_LEFT, -1, 14, accent)
 
-	var sub_sz := font.get_string_size(sub_str, HORIZONTAL_ALIGNMENT_CENTER, -1, 8)
-	c.draw_string(font, Vector2(center.x - sub_sz.x * 0.5, center.y + 29.0), sub_str, HORIZONTAL_ALIGNMENT_LEFT, -1, 8, Color(0.76, 0.88, 0.94, 0.86))
+	var sub_sz := font.get_string_size(sub_str, HORIZONTAL_ALIGNMENT_CENTER, -1, 11)
+	c.draw_string(font, Vector2(center.x - sub_sz.x * 0.5, center.y + 33.0), sub_str, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(0.78, 0.90, 0.96, 0.90))
 
 
 func _grade_color_high(val: float, good_min: float, warn_min: float) -> Color:

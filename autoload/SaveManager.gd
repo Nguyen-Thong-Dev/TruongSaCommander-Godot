@@ -212,6 +212,7 @@ func save_game(reason: String = "manual") -> bool:
 		"touch_sensitivity": GameState.touch_sensitivity,
 		"master_volume": GameState.master_volume,
 		"time_speed": GameState.time_speed_minutes_per_sec,
+		"settings": GameState.export_settings_dict(),
 		"player_pos": [p_pos.x, p_pos.y, p_pos.z],
 		"player_yaw": p_yaw,
 		"jeep": jeep_dict,
@@ -232,6 +233,7 @@ func save_game(reason: String = "manual") -> bool:
 		return false
 	f.store_string(JSON.stringify(data, "\t"))
 	f.close()
+	GameState.save_settings()
 	save_completed.emit(true, reason)
 	return true
 
@@ -259,7 +261,8 @@ func load_game() -> bool:
 	GameState.set_time_hours(float(d.get("time_of_day", 6.75)))
 	GameState.day_count = int(d.get("day_count", 1))
 	GameState.set_weather(str(d.get("weather", "calm")), true)
-	GameState.set_wave_scale_level(int(d.get("wave_scale_level", 2)), true)
+	if not FileAccess.file_exists(GameState.SETTINGS_PATH):
+		GameState.set_wave_scale_level(int(d.get("wave_scale_level", 2)), true)
 	GameState.set_stamina(float(d.get("stamina", 95.0)))
 	GameState.prestige = clampf(float(d.get("prestige", 85.0)), 0.0, 100.0)
 	GameState.morale = clampf(float(d.get("morale", 80.0)), 0.0, 100.0)
@@ -291,26 +294,26 @@ func load_game() -> bool:
 		else:
 			GameState.clear_gps_pin()
 
-	var default_bs := GameState.is_mobile_platform()
-	if d.has("ocean_battery_saver_user_disabled"):
-		GameState._ocean_battery_saver_user_disabled = bool(d.get("ocean_battery_saver_user_disabled", false))
-	else:
-		GameState._ocean_battery_saver_user_disabled = false
-	GameState.apply_graphics_quality(int(d.get("graphics_quality", 1)), false)
-	if d.has("resolution_3d_scale"):
-		GameState.apply_resolution_3d_scale(float(d.get("resolution_3d_scale", GameState.resolution_3d_scale)), false)
-	GameState.apply_fps_cap(int(d.get("fps_cap", 60)), false)
-	if d.has("ocean_battery_saver_user_disabled") or not GameState.is_mobile_platform():
-		GameState.ocean_battery_saver = bool(d.get("ocean_battery_saver", default_bs))
-	else:
-		GameState.ocean_battery_saver = true if GameState.graphics_quality <= 1 else bool(d.get("ocean_battery_saver", false))
-	GameState.settings_changed.emit()
-	var def_joy := OS.has_feature("mobile") or DisplayServer.is_touchscreen_available() or GameState.iphone_test_mode
-	GameState.apply_show_virtual_joystick(true if GameState.iphone_test_mode else bool(d.get("show_virtual_joystick", def_joy)))
-	if not GameState.iphone_test_mode and d.has("show_perf_analog_hud"):
-		GameState.apply_show_perf_analog_hud(bool(d.get("show_perf_analog_hud", false)))
-	GameState.apply_touch_sensitivity(float(d.get("touch_sensitivity", 1.0)))
-	GameState.apply_master_volume(float(d.get("master_volume", 0.85)))
+	# Only backfill settings from save file when standalone user://truongsa_settings.json does not exist yet
+	# so preferences configured in Main Menu are NEVER overwritten when pressing Continue!
+	if not FileAccess.file_exists(GameState.SETTINGS_PATH):
+		if d.get("settings") is Dictionary:
+			GameState.import_settings_dict(d["settings"] as Dictionary, true)
+		else:
+			var default_bs := GameState.is_mobile_platform()
+			var legacy_cfg := {
+				"graphics_quality": int(d.get("graphics_quality", 1)),
+				"resolution_3d_scale": float(d.get("resolution_3d_scale", GameState.resolution_3d_scale)),
+				"fps_cap": int(d.get("fps_cap", 60)),
+				"ocean_battery_saver": bool(d.get("ocean_battery_saver", default_bs)),
+				"ocean_battery_saver_user_disabled": bool(d.get("ocean_battery_saver_user_disabled", false)),
+				"virtual_joystick_enabled": true if GameState.iphone_test_mode else bool(d.get("show_virtual_joystick", OS.has_feature("mobile") or DisplayServer.is_touchscreen_available() or GameState.iphone_test_mode)),
+				"show_perf_analog_hud": GameState.show_perf_analog_hud if GameState.iphone_test_mode else bool(d.get("show_perf_analog_hud", false)),
+				"touch_sensitivity": float(d.get("touch_sensitivity", 1.0)),
+				"master_volume": float(d.get("master_volume", 0.85)),
+				"wave_scale_level": int(d.get("wave_scale_level", 2)),
+			}
+			GameState.import_settings_dict(legacy_cfg, true)
 	GameState.set_time_speed_multiplier(float(d.get("time_speed", 1.0)))
 	GameState.commander_stats_changed.emit()
 

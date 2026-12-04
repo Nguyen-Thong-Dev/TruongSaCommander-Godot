@@ -58,8 +58,8 @@ class SubSonarPPI extends Control:
 			{"p": Vector2(1555.0, 1315.0), "col": Color(1.0, 0.84, 0.24), "rad": 3.4, "lbl": "DK1"},
 			{"p": whale_p, "col": Color(0.45, 0.88, 1.0), "rad": 3.0, "lbl": ""},
 			{"p": Vector2(2260.0, -2500.0), "col": Color(0.95, 0.44, 0.95), "rad": 3.4, "lbl": "250m"},
-			{"p": hq561_pos, "col": Color(1.0, 0.78, 0.42), "rad": 3.2, "lbl": "HQ-571"},
-			{"p": csb_pos, "col": Color(1.0, 0.56, 0.22), "rad": 3.6, "lbl": "CSB8002"},
+			{"p": hq561_pos, "col": Color(1.0, 0.78, 0.42), "rad": 3.2, "lbl": "571"},
+			{"p": csb_pos, "col": Color(1.0, 0.56, 0.22), "rad": 3.6, "lbl": "8002"},
 		]
 		var font := ThemeDB.fallback_font
 		for ct in contacts:
@@ -70,12 +70,12 @@ class SubSonarPPI extends Control:
 				draw_circle(pt, float(ct["rad"]), ct["col"])
 				var lbl := str(ct.get("lbl", ""))
 				if not lbl.is_empty():
-					if lbl == "CSB8002" or lbl == "HQ-571":
+					if lbl == "8002" or lbl == "571":
 						draw_arc(pt, float(ct["rad"]) + 1.6, 0.0, TAU, 16, Color(1.0, 0.92, 0.78, 0.82), 1.0, true)
 					if font != null:
-						var lx := clampf(pt.x + 4.5 if pt.x <= c.x + 8.0 else pt.x - 42.0, 5.0, size.x - 42.0)
-						var ly := clampf(pt.y + 3.0, 10.0, size.y - 5.0)
-						draw_string(font, Vector2(lx, ly), lbl, HORIZONTAL_ALIGNMENT_LEFT, 44.0, 8, ct["col"])
+						var lx := clampf(pt.x + 4.5 if pt.x <= c.x + 12.0 else pt.x - 32.0, 8.0, size.x - 36.0)
+						var ly := clampf(pt.y + 4.0, 14.0, size.y - 8.0)
+						draw_string(font, Vector2(lx, ly), lbl, HORIZONTAL_ALIGNMENT_LEFT, 36.0, 11, ct["col"])
 
 		# Own-ship heading vector & center dot
 		var h_rad := deg_to_rad(sub_heading_deg)
@@ -91,7 +91,7 @@ class DepthRulerBar extends Control:
 	var max_depth: float = 260.0
 
 	func _init() -> void:
-		custom_minimum_size = Vector2(114.0, 26.0)
+		custom_minimum_size = Vector2(132.0, 28.0)
 		mouse_filter = Control.MOUSE_FILTER_IGNORE
 
 	func set_depths(cur_d: float, tgt_d: float) -> void:
@@ -121,7 +121,7 @@ class DepthRulerBar extends Control:
 
 		if font != null:
 			var txt := "SÂU -%.0fm -> -%.0fm" % [current_depth, target_depth]
-			draw_string(font, Vector2(6.0, 13.0), txt, HORIZONTAL_ALIGNMENT_CENTER, w - 12.0, 10, Color(0.68, 0.98, 0.90))
+			draw_string(font, Vector2(6.0, 15.0), txt, HORIZONTAL_ALIGNMENT_CENTER, w - 12.0, 12, Color(0.68, 0.98, 0.90))
 
 
 var _sub_ref: SSN189Submarine = null
@@ -163,7 +163,14 @@ func _ready() -> void:
 	_init_styles()
 	_build_ui()
 	get_viewport().size_changed.connect(_apply_safe_area)
+	if GameState != null and not GameState.settings_changed.is_connected(_apply_safe_area):
+		GameState.settings_changed.connect(_apply_safe_area)
 	_apply_safe_area()
+
+
+func _exit_tree() -> void:
+	if GameState != null and GameState.settings_changed.is_connected(_apply_safe_area):
+		GameState.settings_changed.disconnect(_apply_safe_area)
 
 
 func _init_styles() -> void:
@@ -221,85 +228,85 @@ func _build_ui() -> void:
 	sp_vb.add_child(_lbl_speed)
 
 	_lbl_power = Label.new()
-	_lbl_power.add_theme_font_size_override("font_size", 11)
+	_lbl_power.add_theme_font_size_override("font_size", 12)
 	_lbl_power.add_theme_color_override("font_color", Color(0.74, 0.92, 0.96))
 	_lbl_power.text = "Nổi 0m · Diesel-Điện 18%"
 	_lbl_power.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	sp_vb.add_child(_lbl_power)
 
-	# 2. Top-Center Scrolling Compass HeadingTapeControl
+	# 2. Top-Center Scrolling Compass HeadingTapeControl (296x44)
 	_heading_tape = TacticalHUDWidgets.HeadingTapeControl.new()
 	_heading_tape.name = "HeadingTape"
 	_heading_tape.accent_color = Color(0.28, 0.94, 0.80)
 	_heading_tape.anchor_left = 0.5
 	_heading_tape.anchor_right = 0.5
-	_heading_tape.offset_left = -132.0
+	_heading_tape.offset_left = -148.0
 	_heading_tape.offset_top = 0.0
-	_heading_tape.offset_right = 132.0
-	_heading_tape.offset_bottom = 38.0
+	_heading_tape.offset_right = 148.0
+	_heading_tape.offset_bottom = 44.0
 	_safe_root.add_child(_heading_tape)
 
-	# 3. Top-Right: `Giao Thuyền Phó`, `Hải Đồ`, `Rời Cầu`
+	# 3. Top-Right: `Giao Thuyền Phó`, `Hải Đồ`, `Rời Cầu` (50pt height)
 	_top_right_bar = HBoxContainer.new()
 	_top_right_bar.name = "TopRightBar"
 	_top_right_bar.anchor_left = 1.0
 	_top_right_bar.anchor_right = 1.0
-	_top_right_bar.offset_left = -362.0
-	_top_right_bar.offset_bottom = 46.0
+	_top_right_bar.offset_left = -384.0
+	_top_right_bar.offset_bottom = 52.0
 	_top_right_bar.alignment = BoxContainer.ALIGNMENT_END
 	_top_right_bar.add_theme_constant_override("separation", 6)
 	_top_right_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_safe_root.add_child(_top_right_bar)
 
-	_btn_xo = _make_btn("Giao Thuyền Phó", Vector2(146, 44), _style_gold, Color(1.0, 0.94, 0.58), "island", Color(1.0, 0.88, 0.42))
+	_btn_xo = _make_btn("Giao Thuyền Phó", Vector2(156, 50), _style_gold, Color(1.0, 0.94, 0.58), "island", Color(1.0, 0.88, 0.42), 13)
 	_btn_xo.pressed.connect(func() -> void:
 		_reset_manual_helm_and_eot()
 		handover_to_xo_pressed.emit()
 	)
 	_top_right_bar.add_child(_btn_xo)
 
-	_btn_chart = _make_btn("Hải Đồ", Vector2(92, 44), _style_btn, Color(0.92, 0.99, 0.98), "map", Color(0.42, 0.94, 1.0))
+	_btn_chart = _make_btn("Hải Đồ", Vector2(98, 50), _style_btn, Color(0.92, 0.99, 0.98), "map", Color(0.42, 0.94, 1.0), 13)
 	_btn_chart.pressed.connect(func() -> void: open_nautical_chart_pressed.emit())
 	_top_right_bar.add_child(_btn_chart)
 
-	_btn_exit = _make_btn("Rời Cầu", Vector2(88, 44), _style_danger, Color(1.0, 0.92, 0.90), "exit", Color(1.0, 0.80, 0.76))
+	_btn_exit = _make_btn("Rời Cầu", Vector2(96, 50), _style_danger, Color(1.0, 0.92, 0.90), "exit", Color(1.0, 0.80, 0.76), 13)
 	_btn_exit.pressed.connect(func() -> void: exit_submarine_pressed.emit())
 	_top_right_bar.add_child(_btn_exit)
 
-	# 4. Left EOT Throttle Slider (FLANK +100%..ASTERN -50%)
+	# 4. Left EOT Throttle Slider (96x244, FLANK +100%..ASTERN -50%)
 	_eot_slider = TacticalHUDWidgets.EOTThrottleSlider.new()
 	_eot_slider.name = "EOTThrottleSlider"
 	_eot_slider.accent_color = Color(0.28, 0.94, 0.80)
 	_eot_slider.anchor_top = 0.5
 	_eot_slider.anchor_bottom = 0.5
 	_eot_slider.offset_left = 0.0
-	_eot_slider.offset_top = -112.0
-	_eot_slider.offset_right = 82.0
-	_eot_slider.offset_bottom = 112.0
+	_eot_slider.offset_top = -122.0
+	_eot_slider.offset_right = 96.0
+	_eot_slider.offset_bottom = 122.0
 	_eot_slider.throttle_changed.connect(func(v: float) -> void: throttle_selected.emit(v))
 	_safe_root.add_child(_eot_slider)
 
-	# 5. Right Column (y: 50..248): Active Sonar PPI + Depth Presets + GPS Auto / Auto-Dock (clears Bottom-Right Helm!)
+	# 5. Right Column: Active Sonar PPI (108x108) + Depth Presets (64x48) + GPS Auto / Auto-Dock
 	_right_stack = VBoxContainer.new()
 	_right_stack.name = "RightSonarAndDepth"
 	_right_stack.anchor_left = 1.0
 	_right_stack.anchor_right = 1.0
-	_right_stack.offset_left = -218.0
-	_right_stack.offset_top = 50.0
+	_right_stack.offset_left = -248.0
+	_right_stack.offset_top = 56.0
 	_right_stack.offset_right = 0.0
-	_right_stack.offset_bottom = 248.0
-	_right_stack.add_theme_constant_override("separation", 4)
+	_right_stack.offset_bottom = 276.0
+	_right_stack.add_theme_constant_override("separation", 5)
 	_right_stack.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_safe_root.add_child(_right_stack)
 
 	var top_sonar_hb := HBoxContainer.new()
-	top_sonar_hb.add_theme_constant_override("separation", 4)
+	top_sonar_hb.add_theme_constant_override("separation", 6)
 	top_sonar_hb.alignment = BoxContainer.ALIGNMENT_END
 	top_sonar_hb.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_right_stack.add_child(top_sonar_hb)
 
 	var shallow_vb := VBoxContainer.new()
-	shallow_vb.add_theme_constant_override("separation", 4)
+	shallow_vb.add_theme_constant_override("separation", 5)
 	shallow_vb.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	top_sonar_hb.add_child(shallow_vb)
 
@@ -318,18 +325,18 @@ func _build_ui() -> void:
 		["-14m", 14.0, "periscope"],
 	]:
 		var dm: float = float(dp[1])
-		var bd := _make_btn(str(dp[0]), Vector2(55, 44), _style_btn, Color(0.92, 0.99, 0.98), str(dp[2]), Color(0.42, 0.94, 0.86), 11)
+		var bd := _make_btn(str(dp[0]), Vector2(64, 48), _style_btn, Color(0.92, 0.99, 0.98), str(dp[2]), Color(0.42, 0.94, 0.86), 12)
 		bd.pressed.connect(func() -> void: depth_preset_selected.emit(dm))
 		shallow_row.add_child(bd)
 		_depth_preset_btns.append({"btn": bd, "depth": dm, "row": 0})
 
 	_sonar_ppi = SubSonarPPI.new()
 	_sonar_ppi.name = "ActiveSonarPPI"
-	_sonar_ppi.custom_minimum_size = Vector2(98.0, 98.0)
+	_sonar_ppi.custom_minimum_size = Vector2(108.0, 108.0)
 	top_sonar_hb.add_child(_sonar_ppi)
 
 	var deep_row := HBoxContainer.new()
-	deep_row.add_theme_constant_override("separation", 4)
+	deep_row.add_theme_constant_override("separation", 5)
 	deep_row.alignment = BoxContainer.ALIGNMENT_END
 	deep_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_right_stack.add_child(deep_row)
@@ -340,20 +347,20 @@ func _build_ui() -> void:
 		["-250m", 250.0, "arrow_down", Color(0.92, 0.90, 1.0), Color(0.84, 0.56, 1.0)],
 	]:
 		var dm: float = float(dp[1])
-		var bd := _make_btn(str(dp[0]), Vector2(70, 44), _style_btn, dp[3], str(dp[2]), dp[4], 11)
+		var bd := _make_btn(str(dp[0]), Vector2(78, 48), _style_btn, dp[3], str(dp[2]), dp[4], 12)
 		bd.pressed.connect(func() -> void: depth_preset_selected.emit(dm))
 		deep_row.add_child(bd)
 		_depth_preset_btns.append({"btn": bd, "depth": dm, "row": 1})
 
-	# V6.0 Wave 2: Separate GPS Autopilot & One-Tap Auto-Dock buttons (y: 200..244, clears RudderHelmControl!)
+	# Separate GPS Autopilot & One-Tap Auto-Dock buttons
 	var nav_row := HBoxContainer.new()
 	nav_row.name = "GPSAndDockRow"
-	nav_row.add_theme_constant_override("separation", 4)
+	nav_row.add_theme_constant_override("separation", 5)
 	nav_row.alignment = BoxContainer.ALIGNMENT_END
 	nav_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_right_stack.add_child(nav_row)
 
-	_btn_gps_auto = _make_btn("Chạy GPS", Vector2(107, 44), _style_btn, Color(0.92, 0.99, 0.98), "gps", Color(1.0, 0.90, 0.42), 11)
+	_btn_gps_auto = _make_btn("Chạy GPS", Vector2(118, 48), _style_btn, Color(0.92, 0.99, 0.98), "gps", Color(1.0, 0.90, 0.42), 12)
 	_btn_gps_auto.name = "GPSAutopilotBtn"
 	_btn_gps_auto.pressed.connect(func() -> void:
 		_reset_manual_helm_and_eot()
@@ -361,7 +368,7 @@ func _build_ui() -> void:
 	)
 	nav_row.add_child(_btn_gps_auto)
 
-	_btn_dock_port = _make_btn("Neo Cảng", Vector2(107, 44), _style_btn, Color(0.92, 0.99, 0.98), "anchor", Color(0.45, 0.96, 0.88), 11)
+	_btn_dock_port = _make_btn("Neo Cảng", Vector2(118, 48), _style_btn, Color(0.92, 0.99, 0.98), "anchor", Color(0.45, 0.96, 0.88), 12)
 	_btn_dock_port.name = "AutoDockPortBtn"
 	_btn_dock_port.pressed.connect(func() -> void:
 		_reset_manual_helm_and_eot()
@@ -369,7 +376,7 @@ func _build_ui() -> void:
 	)
 	nav_row.add_child(_btn_dock_port)
 
-	# 6. Bottom-Right Multi-Touch Rudder Helm Control (Slider + PORT / GIỮA 0° / STBD + HEEL)
+	# 6. Bottom-Right Multi-Touch Rudder Helm Control (240x102)
 	_rudder_helm = TacticalHUDWidgets.RudderHelmControl.new()
 	_rudder_helm.name = "RudderHelmControl"
 	_rudder_helm.max_rudder_deg = 35.0
@@ -378,41 +385,41 @@ func _build_ui() -> void:
 	_rudder_helm.anchor_top = 1.0
 	_rudder_helm.anchor_right = 1.0
 	_rudder_helm.anchor_bottom = 1.0
-	_rudder_helm.offset_left = -218.0
-	_rudder_helm.offset_top = -92.0
+	_rudder_helm.offset_left = -240.0
+	_rudder_helm.offset_top = -106.0
 	_rudder_helm.offset_right = 0.0
 	_rudder_helm.offset_bottom = -4.0
 	_rudder_helm.rudder_changed.connect(_on_rudder_helm_changed)
 	_safe_root.add_child(_rudder_helm)
 
-	# 7. Bottom-Center Tactical Weapons & Sensors Bar (clear between EOT Slider & RudderHelmControl!)
+	# 7. Bottom-Center Tactical Weapons & Sensors Bar (50pt buttons, clear between EOT Slider & RudderHelmControl!)
 	_bot_bar = HBoxContainer.new()
 	_bot_bar.name = "BottomTacticalBar"
 	_bot_bar.anchor_left = 0.0
 	_bot_bar.anchor_top = 1.0
 	_bot_bar.anchor_right = 1.0
 	_bot_bar.anchor_bottom = 1.0
-	_bot_bar.offset_left = 90.0
-	_bot_bar.offset_top = -52.0
-	_bot_bar.offset_right = -226.0
+	_bot_bar.offset_left = 104.0
+	_bot_bar.offset_top = -56.0
+	_bot_bar.offset_right = -248.0
 	_bot_bar.offset_bottom = -4.0
 	_bot_bar.alignment = BoxContainer.ALIGNMENT_CENTER
-	_bot_bar.add_theme_constant_override("separation", 4)
+	_bot_bar.add_theme_constant_override("separation", 5)
 	_bot_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_safe_root.add_child(_bot_bar)
 
 	_tac_btns.clear()
 	var tac := [
-		["Vào Khoang", "Vào Khoang", "interior_walk", _style_active_teal, "walk", Color(0.56, 0.98, 0.90), 92.0, 76.0, 72.0],
-		["Tiềm Vọng", "T.Vọng", "periscope", _style_btn, "periscope", Color(0.45, 0.92, 1.0), 86.0, 68.0, 58.0],
-		["Sonar", "Sonar", "sonar_ping", _style_btn, "sonar", Color(0.42, 0.96, 0.86), 72.0, 58.0, 52.0],
-		["Klub-S", "Klub-S", "vls", _style_danger, "missile", Color(1.0, 0.78, 0.72), 76.0, 62.0, 56.0],
-		["Ngư Lôi", "N.Lôi", "torpedo", _style_danger, "torpedo", Color(1.0, 0.78, 0.72), 80.0, 64.0, 54.0],
-		["Đèn Biển", "Đèn", "floodlight", _style_gold, "light", Color(1.0, 0.90, 0.45), 82.0, 66.0, 50.0],
+		["Vào Khoang", "Khoang", "interior_walk", _style_active_teal, "walk", Color(0.56, 0.98, 0.90), 112.0, 96.0, 80.0],
+		["Tiềm Vọng", "T.Vọng", "periscope", _style_btn, "periscope", Color(0.45, 0.92, 1.0), 104.0, 84.0, 68.0],
+		["Sonar", "Sonar", "sonar_ping", _style_btn, "sonar", Color(0.42, 0.96, 0.86), 84.0, 74.0, 62.0],
+		["Klub-S", "Klub-S", "vls", _style_danger, "missile", Color(1.0, 0.78, 0.72), 88.0, 78.0, 66.0],
+		["Ngư Lôi", "N.Lôi", "torpedo", _style_danger, "torpedo", Color(1.0, 0.78, 0.72), 94.0, 76.0, 64.0],
+		["Đèn Biển", "Đèn", "floodlight", _style_gold, "light", Color(1.0, 0.90, 0.45), 96.0, 68.0, 58.0],
 	]
 	for item in tac:
 		var aid: String = str(item[2])
-		var b := _make_btn(str(item[0]), Vector2(float(item[6]), 46), item[3], Color(0.92, 0.99, 0.98), str(item[4]), item[5], 11)
+		var b := _make_btn(str(item[0]), Vector2(float(item[6]), 50), item[3], Color(0.92, 0.99, 0.98), str(item[4]), item[5], 12)
 		if aid == "interior_walk":
 			b.name = "BtnEnterSubInterior"
 			b.pressed.connect(func() -> void: enter_interior_walk_pressed.emit())
@@ -562,96 +569,100 @@ func _apply_responsive_layout() -> void:
 	var vp_sz := get_viewport().get_visible_rect().size
 	var safe_w := maxf(vp_sz.x - _safe_root.offset_left + _safe_root.offset_right, 320.0)
 	var safe_h := maxf(vp_sz.y - _safe_root.offset_top + _safe_root.offset_bottom, 260.0)
-	var compact_w := safe_w < 860.0
-	var compact_h := safe_h < 395.0
-	var ultra_narrow := safe_w < 780.0
+	var compact_w := safe_w < 1080.0
+	var compact_h := safe_h < 460.0
+	var ultra_narrow := safe_w < 860.0
 
-	var pad_h := 4.5 if compact_w else 8.0
+	var pad_h := 5.5 if compact_w else 8.0
 	for sb in [_style_btn, _style_active_teal, _style_gold, _style_danger, _style_pressed]:
 		if sb != null:
 			sb.content_margin_left = pad_h
 			sb.content_margin_right = pad_h
 
 	if _lbl_speed != null:
-		_lbl_speed.add_theme_font_size_override("font_size", 12 if compact_w else 14)
+		_lbl_speed.add_theme_font_size_override("font_size", 13 if compact_w else 14)
 	if _lbl_power != null:
-		_lbl_power.add_theme_font_size_override("font_size", 10 if compact_w else 11)
+		_lbl_power.add_theme_font_size_override("font_size", 12)
 
 	if _heading_tape != null:
-		var tape_w := 192.0 if ultra_narrow else (200.0 if compact_w else 264.0)
-		var tape_h := 36.0 if compact_w else 38.0
+		var tape_w := 204.0 if ultra_narrow else (236.0 if compact_w else 296.0)
+		var tape_h := 40.0 if ultra_narrow else (42.0 if compact_w else 44.0)
 		_heading_tape.custom_minimum_size = Vector2(tape_w, tape_h)
 		_heading_tape.offset_left = -tape_w * 0.5
 		_heading_tape.offset_right = tape_w * 0.5
 		_heading_tape.offset_bottom = tape_h
 
-	var btn_fs := 11 if compact_w else 12
-	var ico_sz := 14 if compact_w else 17
+	var btn_fs := 12 if compact_w else 13
+	var ico_sz := 16 if compact_w else 18
 	if _top_right_bar != null:
 		_top_right_bar.add_theme_constant_override("separation", 4 if compact_w else 6)
-		_top_right_bar.offset_left = -224.0 if ultra_narrow else (-262.0 if compact_w else -362.0)
-		_top_right_bar.offset_bottom = 44.0 if compact_w else 46.0
+		_top_right_bar.offset_left = -260.0 if ultra_narrow else (-308.0 if compact_w else -384.0)
+		_top_right_bar.offset_bottom = 52.0
 	if _btn_xo != null:
 		_btn_xo.text = "Giao XO" if ultra_narrow else ("Giao Phó" if compact_w else "Giao Thuyền Phó")
-		_btn_xo.custom_minimum_size = Vector2(76.0 if ultra_narrow else (86.0 if compact_w else 146.0), 44.0)
+		_btn_xo.custom_minimum_size = Vector2(88.0 if ultra_narrow else (100.0 if compact_w else 156.0), 50.0)
 		_btn_xo.add_theme_font_size_override("font_size", btn_fs)
 		UIIcons.apply_button_icon(_btn_xo, "island", ico_sz, Color(1.0, 0.88, 0.42))
 	if _btn_chart != null:
-		_btn_chart.custom_minimum_size = Vector2(72.0 if compact_w else 92.0, 44.0)
+		_btn_chart.custom_minimum_size = Vector2(82.0 if compact_w else 98.0, 50.0)
 		_btn_chart.add_theme_font_size_override("font_size", btn_fs)
 		UIIcons.apply_button_icon(_btn_chart, "map", ico_sz, Color(0.42, 0.94, 1.0))
 	if _btn_exit != null:
 		_btn_exit.text = "Rời" if ultra_narrow else "Rời Cầu"
-		_btn_exit.custom_minimum_size = Vector2(58.0 if ultra_narrow else (76.0 if compact_w else 88.0), 44.0)
+		_btn_exit.custom_minimum_size = Vector2(68.0 if ultra_narrow else (86.0 if compact_w else 96.0), 50.0)
 		_btn_exit.add_theme_font_size_override("font_size", btn_fs)
 		UIIcons.apply_button_icon(_btn_exit, "exit", ico_sz, Color(1.0, 0.80, 0.76))
 
 	if _eot_slider != null:
-		var eot_w := 76.0 if compact_w else 82.0
-		var eot_hh := 94.0 if compact_h else 112.0
+		var eot_w := 88.0 if compact_w else 96.0
+		var eot_hh := 102.0 if compact_h else 122.0
 		_eot_slider.offset_right = eot_w
 		_eot_slider.offset_top = -eot_hh
 		_eot_slider.offset_bottom = eot_hh
 
 	if _rudder_helm != null:
-		var helm_w := 196.0 if compact_w else 218.0
-		_rudder_helm.custom_minimum_size = Vector2(helm_w, 88.0)
+		var helm_w := 220.0 if compact_w else 240.0
+		var helm_h := 96.0 if compact_h else 102.0
+		_rudder_helm.custom_minimum_size = Vector2(helm_w, helm_h)
 		_rudder_helm.offset_left = -helm_w
-		_rudder_helm.offset_top = -90.0 if compact_h else -92.0
-		_rudder_helm.offset_bottom = -2.0 if compact_h else -4.0
+		_rudder_helm.offset_top = -(helm_h + 4.0)
+		_rudder_helm.offset_bottom = -4.0
 
 	if _right_stack != null:
-		_right_stack.offset_top = 48.0 if compact_h else 50.0
-		_right_stack.offset_left = -202.0 if compact_w else -218.0
-		_right_stack.offset_bottom = 222.0 if compact_h else 248.0
-		_right_stack.add_theme_constant_override("separation", 3 if compact_h else 4)
+		_right_stack.offset_top = 56.0
+		_right_stack.offset_left = -236.0 if compact_w else -248.0
+		_right_stack.offset_bottom = 250.0 if compact_h else 276.0
+		_right_stack.add_theme_constant_override("separation", 4 if compact_h else 5)
 	if _sonar_ppi != null:
-		var ssz := 76.0 if compact_h else 98.0
+		var ssz := 92.0 if compact_h else 108.0
 		_sonar_ppi.custom_minimum_size = Vector2(ssz, ssz)
 	if _depth_ruler != null:
-		_depth_ruler.custom_minimum_size = Vector2(106.0 if compact_w else 114.0, 22.0 if compact_h else 26.0)
+		_depth_ruler.custom_minimum_size = Vector2(124.0 if compact_w else 132.0, 26.0 if compact_h else 28.0)
 	for dp_entry in _depth_preset_btns:
 		var bd: Button = dp_entry["btn"]
 		var row_i: int = int(dp_entry.get("row", 1))
 		if bd != null:
-			var bw := (52.0 if compact_w else 55.0) if row_i == 0 else (64.0 if compact_w else 70.0)
-			bd.custom_minimum_size = Vector2(bw, 44.0)
+			var bw := (60.0 if compact_w else 64.0) if row_i == 0 else (72.0 if compact_w else 78.0)
+			bd.custom_minimum_size = Vector2(bw, 46.0 if compact_h else 48.0)
+			bd.add_theme_font_size_override("font_size", 12)
 	if _btn_gps_auto != null:
-		_btn_gps_auto.custom_minimum_size = Vector2(96.0 if compact_w else 107.0, 44.0)
+		_btn_gps_auto.custom_minimum_size = Vector2(110.0 if compact_w else 118.0, 46.0 if compact_h else 48.0)
+		_btn_gps_auto.add_theme_font_size_override("font_size", 12)
 	if _btn_dock_port != null:
-		_btn_dock_port.custom_minimum_size = Vector2(96.0 if compact_w else 107.0, 44.0)
+		_btn_dock_port.custom_minimum_size = Vector2(110.0 if compact_w else 118.0, 46.0 if compact_h else 48.0)
+		_btn_dock_port.add_theme_font_size_override("font_size", 12)
 
 	if _bot_bar != null:
-		_bot_bar.add_theme_constant_override("separation", 3 if compact_w else 4)
-		_bot_bar.offset_left = 80.0 if compact_w else 90.0
-		_bot_bar.offset_right = -200.0 if compact_w else -226.0
-		_bot_bar.offset_top = -48.0 if compact_h else -52.0
-		_bot_bar.offset_bottom = -2.0 if compact_h else -4.0
+		_bot_bar.add_theme_constant_override("separation", 3 if compact_w else 5)
+		_bot_bar.offset_left = 94.0 if compact_w else 104.0
+		_bot_bar.offset_right = -226.0 if compact_w else -248.0
+		_bot_bar.offset_top = -54.0 if compact_h else -56.0
+		_bot_bar.offset_bottom = -4.0
 	for tb in _tac_btns:
 		var b: Button = tb["btn"]
 		if b != null:
-			b.text = str(tb["lbl_un"]) if ultra_narrow else str(tb["lbl_std"])
+			b.text = str(tb["lbl_un"]) if compact_w else str(tb["lbl_std"])
 			var bw := float(tb["w_un"]) if ultra_narrow else (float(tb["w_cmp"]) if compact_w else float(tb["w_std"]))
-			b.custom_minimum_size = Vector2(bw, 44.0 if compact_h else 46.0)
-			b.add_theme_font_size_override("font_size", 10 if compact_w else 11)
-			UIIcons.apply_button_icon(b, str(tb["icon"]), 13 if ultra_narrow else (14 if compact_w else 17), tb["tint"])
+			b.custom_minimum_size = Vector2(bw, 48.0 if compact_h else 50.0)
+			b.add_theme_font_size_override("font_size", 12)
+			UIIcons.apply_button_icon(b, str(tb["icon"]), 14 if ultra_narrow else (15 if compact_w else 17), tb["tint"])

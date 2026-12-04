@@ -111,6 +111,13 @@ var _capturing_photo: bool = false
 var _far_cull_accum: float = 0.0
 var _far_island_culled: bool = false
 var _tablet_3d_culled: bool = false
+var _joystick_customizer: JoystickCustomizerOverlay = null
+var _customizer_return_target: String = ""
+var _title_scenic_cam: Camera3D = null
+var _title_cam_base_yaw: float = 0.0
+var _title_cam_base_pitch: float = -0.05
+var _title_cam_time: float = 0.0
+var _has_started_session: bool = false
 
 
 func _ready() -> void:
@@ -428,48 +435,154 @@ func _on_life_event_announced(msg: String) -> void:
 
 
 func _setup_title_screen() -> void:
+	if _title_scenic_cam == null:
+		_title_scenic_cam = Camera3D.new()
+		_title_scenic_cam.name = "TitleScenicCamera"
+		_title_scenic_cam.fov = 52.0
+		_title_scenic_cam.near = 0.25
+		_title_scenic_cam.far = 6500.0
+		add_child(_title_scenic_cam)
+		# Overlooks Commander's Residence harbor promenade framing Kilo 636 HQ-182, Molniya piers & CSB 8002 at 06:45 sunrise!
+		_title_scenic_cam.look_at_from_position(Vector3(117.6, 6.2, -112.0), Vector3(106.0, 2.6, 28.0), Vector3.UP)
+		_title_cam_base_pitch = _title_scenic_cam.rotation.x
+		_title_cam_base_yaw = _title_scenic_cam.rotation.y
+		_title_scenic_cam.current = false
 	if _title_screen == null:
 		return
 	if not _title_screen.new_game_requested.is_connected(_on_title_new_game):
 		_title_screen.new_game_requested.connect(_on_title_new_game)
 	if not _title_screen.continue_game_requested.is_connected(_on_title_continue_game):
 		_title_screen.continue_game_requested.connect(_on_title_continue_game)
+	if _title_screen.has_signal("joystick_customizer_requested") and not _title_screen.joystick_customizer_requested.is_connected(_on_title_joystick_customizer_requested):
+		_title_screen.joystick_customizer_requested.connect(_on_title_joystick_customizer_requested)
 	if OS.get_cmdline_user_args().has("--skip-title"):
 		dismiss_title_screen()
 	else:
 		GameState.title_screen_open = true
 		GameState.release_mouse_capture()
 		_hud.set_hud_mode("title")
+		_activate_title_scenic_camera(true)
+
+
+func _activate_title_scenic_camera(active: bool) -> void:
+	if _title_scenic_cam != null and is_instance_valid(_title_scenic_cam):
+		_title_scenic_cam.current = active
+	if active:
+		_title_cam_time = 0.0
+		if _player != null and is_instance_valid(_player):
+			_player.set_player_active(false)
+	else:
+		if _active_vehicle == null and _active_aerial_mode.is_empty() and _player != null and is_instance_valid(_player):
+			_player.set_player_active(true)
+
+
+func _on_title_joystick_customizer_requested() -> void:
+	_open_joystick_customizer("title")
+
+
+func _open_joystick_customizer(return_target: String) -> void:
+	if _joystick_customizer == null:
+		return
+	_customizer_return_target = return_target
+	if return_target == "tablet":
+		if _tablet != null:
+			_tablet.visible = false
+		_set_tablet_background_cull(false)
+	elif return_target == "title":
+		if _title_screen != null and _title_screen.has_method("set_temporarily_hidden_for_customizer"):
+			_title_screen.set_temporarily_hidden_for_customizer(true)
+	_joystick_customizer.open_customizer()
+
+
+func _on_joystick_customizer_closed() -> void:
+	var target := _customizer_return_target
+	_customizer_return_target = ""
+	if target == "tablet":
+		if _tablet != null:
+			_tablet.visible = true
+			_tablet.select_tab(4)
+		_set_tablet_background_cull(true)
+	elif target == "title":
+		if _title_screen != null and _title_screen.has_method("set_temporarily_hidden_for_customizer"):
+			_title_screen.set_temporarily_hidden_for_customizer(false)
+
+
+func _return_to_main_menu() -> void:
+	if InteriorManager.is_transitioning:
+		return
+	# Persist gameplay progress BEFORE tearing down vehicles/interiors!
+	if SaveManager != null:
+		SaveManager.save_game("return_main_menu")
+	if _tablet != null and _tablet.is_tablet_open():
+		_tablet.close_tablet()
+	_stop_any_active_minigame()
+	exit_active_aerial_mode(true)
+	if _commander_jeep != null and is_instance_valid(_commander_jeep):
+		_commander_jeep.cancel_orderly()
+	if _sit_chill != null and _sit_chill.is_sitting():
+		_sit_chill.stand_up(true)
+	if InteriorManager.is_inside_interior:
+		await InteriorManager.exit_to_island(true)
+	if _ssn189 != null and is_instance_valid(_ssn189):
+		_ssn189.set("_is_walking_interior", false)
+	if _active_vehicle != null:
+		_exit_active_vehicle()
+	_hud.close_npc_dialogue()
+	_hud.close_modal()
+	if _hud.is_photo_mode_open():
+		_hud.close_photo_mode()
+	GameState.title_screen_open = true
+	GameState.release_mouse_capture()
+	_hud.set_hud_mode("title")
+	_activate_title_scenic_camera(true)
+	_sync_atmosphere(true)
+	_sync_far_island_detail_culling()
+	if _title_screen != null and _title_screen.has_method("reopen_main_menu"):
+		_title_screen.reopen_main_menu()
 
 
 func dismiss_title_screen() -> void:
 	if _title_screen != null and _title_screen.is_open:
 		_title_screen.dismiss_immediate()
 	GameState.title_screen_open = false
+	_has_started_session = true
+	_activate_title_scenic_camera(false)
 	_hud.set_hud_mode("foot")
 	if SaveManager != null:
 		SaveManager.mark_gameplay_started()
 
 
 func _on_title_new_game() -> void:
+	var returning := _has_started_session
+	_has_started_session = true
 	GameState.title_screen_open = false
+	_activate_title_scenic_camera(false)
+	if returning:
+		GameState.day_count = 1
+		GameState.set_time_hours(6.75)
+		GameState.set_stamina(100.0)
+		GameState.set_weather("calm", true)
+		if _player != null and is_instance_valid(_player):
+			_player.teleport_to(Vector3(116.8, 2.95, -119.6), 2.799)
 	_hud.set_hud_mode("foot")
 	if SaveManager != null:
 		SaveManager.mark_gameplay_started()
 	if IslandLifeEvents != null:
 		IslandLifeEvents.unlock_diary("d01")
 	if GameState.iphone_test_mode:
-		_hud.show_toast("[HỆ THỐNG] Chế độ Test iPhone: Chuột trái = Ngón tay (trái: Joystick · phải: Xoay Camera) · [F3] Bảng Analog FPS!", 6.0)
+		_hud.show_toast("[HỆ THỐNG] Chế độ Test iPhone: Joystick Cố Định (tùy chỉnh trong Cài Đặt) · Vuốt màn hình xoay Camera · [F3] Analog FPS!", 6.0)
 	else:
 		_hud.show_toast("[CHỈ HUY] 06:45 — Chào mừng Thủ Trưởng! Phía trước hiên nhà là tàu ngầm Kilo 636 HQ-182 neo uy nghi.", 5.5)
 
 
 func _on_title_continue_game() -> void:
+	_has_started_session = true
 	GameState.title_screen_open = false
+	_activate_title_scenic_camera(false)
 	_hud.set_hud_mode("foot")
 	if SaveManager != null and SaveManager.load_game():
 		if GameState.iphone_test_mode:
-			_hud.show_toast("[HỆ THỐNG] Test iPhone (Ngày %d · %s): Kéo chuột trái bên trái = Joystick, bên phải = Xoay Camera · [F3] Đồng hồ Analog!" % [GameState.day_count, GameState.get_time_string()], 5.8)
+			_hud.show_toast("[HỆ THỐNG] Test iPhone (Ngày %d · %s): Joystick Cố Định · Vuốt màn hình xoay Camera · [F3] Đồng hồ Analog!" % [GameState.day_count, GameState.get_time_string()], 5.8)
 		else:
 			_hud.show_toast("[LƯU GAME] Chào mừng trở lại! Đã khôi phục tiến trình Ngày %d · %s." % [GameState.day_count, GameState.get_time_string()], 4.8)
 	else:
@@ -742,6 +855,10 @@ func _unhandled_key_input(event: InputEvent) -> void:
 
 
 func _process(delta: float) -> void:
+	if GameState.title_screen_open and _title_scenic_cam != null and is_instance_valid(_title_scenic_cam) and _title_scenic_cam.current:
+		_title_cam_time += delta
+		var sway_rad := sin(_title_cam_time * 0.24) * deg_to_rad(3.5)
+		_title_scenic_cam.rotation = Vector3(_title_cam_base_pitch, _title_cam_base_yaw + sway_rad, 0.0)
 	_sync_atmosphere()
 	_update_rain_particles()
 	_far_cull_accum += delta
@@ -891,6 +1008,13 @@ func _connect_ui_and_player() -> void:
 		if not _uav_hud.exit_uav_pressed.is_connected(_on_uav_exit_pressed):
 			_uav_hud.exit_uav_pressed.connect(_on_uav_exit_pressed)
 
+	# V6.0.2 Wave 3: Direct-Drag Joystick Customizer Overlay (layer = 48, shared by Main Menu & Tablet Tab 5)
+	if _joystick_customizer == null:
+		_joystick_customizer = JoystickCustomizerOverlay.new()
+		_joystick_customizer.name = "JoystickCustomizerOverlay"
+		add_child(_joystick_customizer)
+		_joystick_customizer.customizer_closed.connect(_on_joystick_customizer_closed)
+
 	# Register all sibling HUD layers on ExplorationHUD for bulletproof iOS real multi-touch hit-testing!
 	if _hud != null and _hud.has_method("register_sibling_hud"):
 		_hud.register_sibling_hud(_vehicle_hud)
@@ -899,6 +1023,8 @@ func _connect_ui_and_player() -> void:
 		if _uav_hud != null:
 			_hud.register_sibling_hud(_uav_hud)
 		_hud.register_sibling_hud(_perf_analog_hud)
+		if _joystick_customizer != null:
+			_hud.register_sibling_hud(_joystick_customizer)
 
 	# CommanderTablet signals
 	_tablet.tablet_closed.connect(_on_tablet_closed)
@@ -911,6 +1037,10 @@ func _connect_ui_and_player() -> void:
 		_tablet.direct_command_kilo636_requested.connect(_command_direct_kilo636)
 	if _tablet.has_signal("flycam_requested"):
 		_tablet.flycam_requested.connect(_deploy_commander_drone)
+	if _tablet.has_signal("joystick_customizer_requested"):
+		_tablet.joystick_customizer_requested.connect(func() -> void: _open_joystick_customizer("tablet"))
+	if _tablet.has_signal("return_to_main_menu_requested"):
+		_tablet.return_to_main_menu_requested.connect(_return_to_main_menu)
 
 
 func _connect_world_announcements() -> void:

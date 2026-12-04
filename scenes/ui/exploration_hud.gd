@@ -188,9 +188,9 @@ class RotatingMinimapControl extends Control:
 					draw_texture_rect(tex, Rect2(pt - Vector2(6.0, 6.0), Vector2(12.0, 12.0)), false)
 
 		# North 'N' indicator on outer compass rim (matches _world_to_radar: dx=0, dz=-1 -> (+sin, -cos))
-		var n_pt := center + Vector2(sin_h, -cos_h) * (r - 8.0)
+		var n_pt := center + Vector2(sin_h, -cos_h) * (r - 9.0)
 		if font != null:
-			draw_string(font, n_pt + Vector2(-4.0, 4.0), "N", HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(1.0, 0.42, 0.36))
+			draw_string(font, n_pt + Vector2(-4.5, 4.5), "N", HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(1.0, 0.42, 0.36))
 
 		# Player Center Arrow (always pointing UP in heading-up GTA minimap!)
 		_arrow_scratch[0] = center + Vector2(0.0, -7.5)
@@ -203,7 +203,7 @@ class RotatingMinimapControl extends Control:
 		draw_arc(center, r, 0.0, TAU, 48, Color(0.36, 0.86, 0.98, 0.86), 2.2, true)
 
 
-@export var joystick_radius: float = 64.0
+@export var joystick_radius: float = 68.0
 @export var joystick_deadzone: float = 0.08
 @export var safe_padding: float = 12.0
 
@@ -354,7 +354,11 @@ func _on_settings_changed() -> void:
 		_touch_controls_enabled = want_joy
 		if not _touch_controls_enabled:
 			_cancel_active_touches()
-		_update_joystick_visibility()
+	_apply_safe_area()
+	if _joystick_touch_id == -1 and not _mouse_joystick_active:
+		_joystick_origin = _joystick_default_center
+		_joystick_knob = _joystick_default_center
+	_update_joystick_visibility()
 
 
 func _init_styles() -> void:
@@ -560,7 +564,7 @@ func _build_ui_tree() -> void:
 	_lbl_pill_gps.text = "0m"
 	_pill_gps_box.add_child(_lbl_pill_gps)
 
-	# V6.0.2 Wave 2: Compact Kilo 636 Submarine Interior Live Status Bar + 1-Tap "Lái Ngoài Tàu" (Top-Left below TopStatusPill)
+	# V6.0.2 Wave 2/3: Compact Kilo 636 Submarine Interior Live Status Bar + 1-Tap "Lái Ngoài Tàu" (Top-Left below TopStatusPill)
 	_sub_interior_bar = PanelContainer.new()
 	_sub_interior_bar.name = "SubmarineInteriorStatusBar"
 	_sub_interior_bar.visible = false
@@ -571,7 +575,7 @@ func _build_ui_tree() -> void:
 	_sub_interior_bar.anchor_right = 0.0
 	_sub_interior_bar.anchor_bottom = 0.0
 	_sub_interior_bar.offset_left = 0.0
-	_sub_interior_bar.offset_top = 46.0
+	_sub_interior_bar.offset_top = 48.0
 	_explore_layer.add_child(_sub_interior_bar)
 
 	var sub_bar_row := HBoxContainer.new()
@@ -580,30 +584,30 @@ func _build_ui_tree() -> void:
 	sub_bar_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_sub_interior_bar.add_child(sub_bar_row)
 
-	sub_bar_row.add_child(UIIcons.make_icon_rect("submarine", 16, Color(0.32, 0.96, 0.84)))
+	sub_bar_row.add_child(UIIcons.make_icon_rect("submarine", 18, Color(0.32, 0.96, 0.84)))
 
 	_lbl_sub_int_status = Label.new()
 	_lbl_sub_int_status.name = "LblSubInteriorStatus"
-	_lbl_sub_int_status.add_theme_font_size_override("font_size", 13)
+	_lbl_sub_int_status.add_theme_font_size_override("font_size", 14)
 	_lbl_sub_int_status.add_theme_color_override("font_color", Color(0.88, 0.98, 1.0))
 	_lbl_sub_int_status.text = "Kilo 636 · 0.0 KT · -0m · HDG 270°"
 	_lbl_sub_int_status.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	sub_bar_row.add_child(_lbl_sub_int_status)
 
-	_btn_sub_ext_pilot = _make_btn("Lái Ngoài Tàu", Vector2(138, 44), _style_btn_gold, Color(1.0, 0.95, 0.64), "submarine", Color(1.0, 0.90, 0.44))
+	_btn_sub_ext_pilot = _make_btn("Lái Ngoài Tàu", Vector2(152, 48), _style_btn_gold, Color(1.0, 0.95, 0.64), "submarine", Color(1.0, 0.90, 0.44))
 	_btn_sub_ext_pilot.name = "BtnReturnKiloExterior"
 	_btn_sub_ext_pilot.pressed.connect(func() -> void: return_to_kilo_exterior_pressed.emit())
 	sub_bar_row.add_child(_btn_sub_ext_pilot)
 
-	# Top-Right Compact 5-Button Bar (>= 44x44 pt) + Rotating Circular Minimap below it
+	# Top-Right Ergonomic 5-Button Bar (54x50 pt) + Rotating Circular Minimap (148x148) below it
 	var tr_vbox := VBoxContainer.new()
 	tr_vbox.name = "TopRightCluster"
 	tr_vbox.anchor_left = 1.0
 	tr_vbox.anchor_right = 1.0
-	tr_vbox.offset_left = -326.0
+	tr_vbox.offset_left = -368.0
 	tr_vbox.offset_right = 0.0
 	tr_vbox.offset_top = 0.0
-	tr_vbox.offset_bottom = 196.0
+	tr_vbox.offset_bottom = 218.0
 	tr_vbox.alignment = BoxContainer.ALIGNMENT_BEGIN
 	tr_vbox.add_theme_constant_override("separation", 8)
 	tr_vbox.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -615,29 +619,29 @@ func _build_ui_tree() -> void:
 	btn_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	tr_vbox.add_child(btn_row)
 
-	_btn_tablet = _make_btn("Tablet", Vector2(96, 44), _style_btn_gold, Color(1.0, 0.92, 0.56), "tablet", Color(1.0, 0.88, 0.42))
+	_btn_tablet = _make_btn("Tablet", Vector2(108, 50), _style_btn_gold, Color(1.0, 0.92, 0.56), "tablet", Color(1.0, 0.88, 0.42))
 	_btn_tablet.pressed.connect(func() -> void: tablet_requested.emit(1))
 	btn_row.add_child(_btn_tablet)
 
-	_btn_flycam = _make_btn("", Vector2(46, 44), _style_btn, Color(0.94, 0.98, 1.0), "drone", Color(0.46, 0.98, 0.88))
+	_btn_flycam = _make_btn("", Vector2(54, 50), _style_btn, Color(0.94, 0.98, 1.0), "drone", Color(0.46, 0.98, 0.88))
 	_btn_flycam.name = "BtnFlycam"
 	_btn_flycam.tooltip_text = "Triển khai Flycam Cá Nhân"
 	_btn_flycam.pressed.connect(func() -> void: flycam_requested.emit())
 	btn_row.add_child(_btn_flycam)
 
-	_btn_photo = _make_btn("", Vector2(46, 44), _style_btn, Color(0.94, 0.98, 1.0), "camera", Color.WHITE)
+	_btn_photo = _make_btn("", Vector2(54, 50), _style_btn, Color(0.94, 0.98, 1.0), "camera", Color.WHITE)
 	_btn_photo.pressed.connect(open_photo_mode)
 	btn_row.add_child(_btn_photo)
 
-	_btn_view = _make_btn("", Vector2(46, 44), _style_btn, Color(0.94, 0.98, 1.0), "eye", Color(0.62, 0.94, 1.0))
+	_btn_view = _make_btn("", Vector2(54, 50), _style_btn, Color(0.94, 0.98, 1.0), "eye", Color(0.62, 0.94, 1.0))
 	_btn_view.pressed.connect(func() -> void: camera_toggle_pressed.emit())
 	btn_row.add_child(_btn_view)
 
-	_btn_settings = _make_btn("", Vector2(46, 44), _style_btn, Color(0.94, 0.98, 1.0), "settings", Color.WHITE)
+	_btn_settings = _make_btn("", Vector2(54, 50), _style_btn, Color(0.94, 0.98, 1.0), "settings", Color.WHITE)
 	_btn_settings.pressed.connect(func() -> void: tablet_requested.emit(4))
 	btn_row.add_child(_btn_settings)
 
-	# Rotating Circular Minimap right-aligned underneath the 4 buttons
+	# Rotating Circular Minimap right-aligned underneath the top buttons
 	var map_align := HBoxContainer.new()
 	map_align.alignment = BoxContainer.ALIGNMENT_END
 	map_align.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -645,7 +649,7 @@ func _build_ui_tree() -> void:
 
 	_minimap = RotatingMinimapControl.new()
 	_minimap.name = "RotatingMinimap"
-	_minimap.custom_minimum_size = Vector2(136.0, 136.0)
+	_minimap.custom_minimum_size = Vector2(148.0, 148.0)
 	_minimap.mouse_filter = Control.MOUSE_FILTER_STOP
 	_minimap.minimap_tapped.connect(func() -> void: tablet_requested.emit(0))
 	map_align.add_child(_minimap)
@@ -657,22 +661,22 @@ func _build_ui_tree() -> void:
 	interact_row.anchor_top = 1.0
 	interact_row.anchor_right = 1.0
 	interact_row.anchor_bottom = 1.0
-	interact_row.offset_left = -560.0
-	interact_row.offset_top = -124.0
+	interact_row.offset_left = -580.0
+	interact_row.offset_top = -138.0
 	interact_row.offset_right = -4.0
-	interact_row.offset_bottom = -74.0
+	interact_row.offset_bottom = -80.0
 	interact_row.alignment = BoxContainer.ALIGNMENT_END
 	interact_row.add_theme_constant_override("separation", 8)
 	interact_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_explore_layer.add_child(interact_row)
 
-	_btn_chauffeur_board = _make_btn("[G] Ngồi Ghế Phụ", Vector2(174, 48), _style_btn_gold, Color(1.0, 0.95, 0.66), "hq", Color(1.0, 0.90, 0.46))
+	_btn_chauffeur_board = _make_btn("[G] Ngồi Ghế Phụ", Vector2(196, 54), _style_btn_gold, Color(1.0, 0.95, 0.66), "hq", Color(1.0, 0.90, 0.46))
 	_btn_chauffeur_board.name = "BtnChauffeurBoard"
 	_btn_chauffeur_board.visible = false
 	_btn_chauffeur_board.pressed.connect(func() -> void: chauffeur_board_pressed.emit())
 	interact_row.add_child(_btn_chauffeur_board)
 
-	_btn_interact = _make_btn("[E] Tương tác", Vector2(174, 48), _style_interact, Color(0.95, 1.0, 0.96), "door", Color(0.75, 1.0, 0.86))
+	_btn_interact = _make_btn("[E] Tương tác", Vector2(196, 54), _style_interact, Color(0.95, 1.0, 0.96), "door", Color(0.75, 1.0, 0.86))
 	_btn_interact.name = "BtnInteract"
 	_btn_interact.visible = false
 	_btn_interact.pressed.connect(func() -> void: interact_pressed.emit())
@@ -684,26 +688,26 @@ func _build_ui_tree() -> void:
 	br_row.anchor_top = 1.0
 	br_row.anchor_right = 1.0
 	br_row.anchor_bottom = 1.0
-	br_row.offset_left = -256.0
-	br_row.offset_top = -60.0
+	br_row.offset_left = -290.0
+	br_row.offset_top = -70.0
 	br_row.offset_right = -4.0
 	br_row.offset_bottom = -6.0
 	br_row.alignment = BoxContainer.ALIGNMENT_END
-	br_row.add_theme_constant_override("separation", 8)
+	br_row.add_theme_constant_override("separation", 10)
 	br_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_explore_layer.add_child(br_row)
 
-	_btn_call_jeep = _make_btn("Gọi Xe", Vector2(108, 48), _style_btn_gold, Color(1.0, 0.94, 0.62), "phone", Color(1.0, 0.88, 0.42))
+	_btn_call_jeep = _make_btn("Gọi Xe", Vector2(118, 52), _style_btn_gold, Color(1.0, 0.94, 0.62), "phone", Color(1.0, 0.88, 0.42))
 	_btn_call_jeep.name = "BtnCallJeep"
 	_btn_call_jeep.visible = false
 	_btn_call_jeep.pressed.connect(func() -> void: call_jeep_pressed.emit())
 	br_row.add_child(_btn_call_jeep)
 
-	_btn_salute = _make_btn("", Vector2(48, 48), _style_btn_gold, Color(1.0, 0.92, 0.56), "hq", Color(1.0, 0.88, 0.42))
+	_btn_salute = _make_btn("", Vector2(56, 56), _style_btn_gold, Color(1.0, 0.92, 0.56), "hq", Color(1.0, 0.88, 0.42))
 	_btn_salute.pressed.connect(func() -> void: salute_pressed.emit())
 	br_row.add_child(_btn_salute)
 
-	_btn_jump = _make_btn("", Vector2(54, 54), _style_btn, Color(0.94, 0.98, 1.0), "arrow_up", Color.WHITE)
+	_btn_jump = _make_btn("", Vector2(62, 62), _style_btn, Color(0.94, 0.98, 1.0), "arrow_up", Color.WHITE)
 	_btn_jump.button_down.connect(func() -> void: jump_pressed.emit())
 	br_row.add_child(_btn_jump)
 
@@ -757,7 +761,7 @@ func _build_ui_tree() -> void:
 	_lbl_subtitle.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 	_lbl_subtitle.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	_lbl_subtitle.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_lbl_subtitle.add_theme_font_size_override("font_size", 13)
+	_lbl_subtitle.add_theme_font_size_override("font_size", 14)
 	_lbl_subtitle.add_theme_color_override("font_color", Color(1.0, 0.96, 0.84))
 	_lbl_subtitle.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	sub_row.add_child(_lbl_subtitle)
@@ -784,7 +788,7 @@ func _build_sit_chill_overlay() -> void:
 	_sit_chill_panel.anchor_right = 0.5
 	_sit_chill_panel.anchor_bottom = 1.0
 	_sit_chill_panel.offset_left = -340.0
-	_sit_chill_panel.offset_top = -66.0
+	_sit_chill_panel.offset_top = -72.0
 	_sit_chill_panel.offset_right = 340.0
 	_sit_chill_panel.offset_bottom = -8.0
 	_sit_chill_panel.add_theme_stylebox_override("panel", _style_pill)
@@ -795,24 +799,24 @@ func _build_sit_chill_overlay() -> void:
 	row.add_theme_constant_override("separation", 10)
 	_sit_chill_panel.add_child(row)
 
-	row.add_child(UIIcons.make_icon_rect("sit", 17, Color(0.45, 0.92, 1.0)))
+	row.add_child(UIIcons.make_icon_rect("sit", 18, Color(0.45, 0.92, 1.0)))
 
 	_lbl_sit_status = Label.new()
 	_lbl_sit_status.name = "LblSitChillStatus"
 	_lbl_sit_status.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_lbl_sit_status.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	_lbl_sit_status.clip_text = true
-	_lbl_sit_status.add_theme_font_size_override("font_size", 13)
+	_lbl_sit_status.add_theme_font_size_override("font_size", 14)
 	_lbl_sit_status.add_theme_color_override("font_color", Color(0.95, 0.98, 1.0))
 	_lbl_sit_status.text = _sit_status_base
 	row.add_child(_lbl_sit_status)
 
-	_btn_sit_photo = _make_btn("", Vector2(48, 44), _style_btn, Color(0.94, 0.98, 1.0), "photo", Color.WHITE)
+	_btn_sit_photo = _make_btn("", Vector2(52, 48), _style_btn, Color(0.94, 0.98, 1.0), "photo", Color.WHITE)
 	_btn_sit_photo.name = "BtnSitChillPhoto"
 	_btn_sit_photo.pressed.connect(func() -> void: sit_chill_photo_pressed.emit())
 	row.add_child(_btn_sit_photo)
 
-	_btn_sit_stand = _make_btn("Đứng Dậy (E / Space)", Vector2(174, 44), _style_btn_gold, Color(1.0, 0.94, 0.62), "walk", Color(1.0, 0.90, 0.45))
+	_btn_sit_stand = _make_btn("Đứng Dậy (E / Space)", Vector2(188, 48), _style_btn_gold, Color(1.0, 0.94, 0.62), "walk", Color(1.0, 0.90, 0.45))
 	_btn_sit_stand.name = "BtnSitChillStand"
 	_btn_sit_stand.pressed.connect(func() -> void: sit_chill_stand_pressed.emit())
 	row.add_child(_btn_sit_stand)
@@ -852,7 +856,7 @@ func _build_chauffeur_overlay() -> void:
 	_lbl_chauffeur_status.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_lbl_chauffeur_status.clip_text = true
 	_lbl_chauffeur_status.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-	_lbl_chauffeur_status.add_theme_font_size_override("font_size", 13)
+	_lbl_chauffeur_status.add_theme_font_size_override("font_size", 14)
 	_lbl_chauffeur_status.add_theme_color_override("font_color", Color(0.95, 0.98, 1.0))
 	_lbl_chauffeur_status.text = "Ghế Phụ UAZ-469 · Công vụ Hùng chờ lệnh điểm đến"
 	ch_hb.add_child(_lbl_chauffeur_status)
@@ -862,26 +866,26 @@ func _build_chauffeur_overlay() -> void:
 	_chauffeur_top_right.name = "ChauffeurTopRight"
 	_chauffeur_top_right.anchor_left = 1.0
 	_chauffeur_top_right.anchor_right = 1.0
-	_chauffeur_top_right.offset_left = -310.0
+	_chauffeur_top_right.offset_left = -332.0
 	_chauffeur_top_right.offset_top = 0.0
 	_chauffeur_top_right.offset_right = 0.0
-	_chauffeur_top_right.offset_bottom = 46.0
+	_chauffeur_top_right.offset_bottom = 50.0
 	_chauffeur_top_right.alignment = BoxContainer.ALIGNMENT_END
 	_chauffeur_top_right.add_theme_constant_override("separation", 6)
 	_chauffeur_top_right.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_chauffeur_layer.add_child(_chauffeur_top_right)
 
-	_btn_chauf_cam = _make_btn("Góc Nhìn", Vector2(100, 44), _style_btn, Color(0.94, 0.98, 1.0), "eye", Color.WHITE)
+	_btn_chauf_cam = _make_btn("Góc Nhìn", Vector2(108, 48), _style_btn, Color(0.94, 0.98, 1.0), "eye", Color.WHITE)
 	_btn_chauf_cam.name = "BtnChauffeurCam"
 	_btn_chauf_cam.pressed.connect(func() -> void: chauffeur_camera_toggle_pressed.emit())
 	_chauffeur_top_right.add_child(_btn_chauf_cam)
 
-	_btn_chauf_map = _make_btn("GPS", Vector2(74, 44), _style_btn, Color(0.94, 0.98, 1.0), "map", Color(0.45, 0.92, 1.0))
+	_btn_chauf_map = _make_btn("GPS", Vector2(80, 48), _style_btn, Color(0.94, 0.98, 1.0), "map", Color(0.45, 0.92, 1.0))
 	_btn_chauf_map.name = "BtnChauffeurMap"
 	_btn_chauf_map.pressed.connect(func() -> void: tablet_requested.emit(0))
 	_chauffeur_top_right.add_child(_btn_chauf_map)
 
-	_btn_chauf_exit = _make_btn("Xuống Xe", Vector2(100, 44), _style_btn_exit, Color(1.0, 0.94, 0.92), "exit", Color(1.0, 0.80, 0.76))
+	_btn_chauf_exit = _make_btn("Xuống Xe", Vector2(110, 48), _style_btn_exit, Color(1.0, 0.94, 0.92), "exit", Color(1.0, 0.80, 0.76))
 	_btn_chauf_exit.name = "BtnChauffeurExit"
 	_btn_chauf_exit.pressed.connect(func() -> void: chauffeur_exit_pressed.emit())
 	_chauffeur_top_right.add_child(_btn_chauf_exit)
@@ -893,9 +897,9 @@ func _build_chauffeur_overlay() -> void:
 	_chauffeur_dest_bar.anchor_top = 1.0
 	_chauffeur_dest_bar.anchor_right = 0.5
 	_chauffeur_dest_bar.anchor_bottom = 1.0
-	_chauffeur_dest_bar.offset_left = -410.0
-	_chauffeur_dest_bar.offset_top = -64.0
-	_chauffeur_dest_bar.offset_right = 410.0
+	_chauffeur_dest_bar.offset_left = -420.0
+	_chauffeur_dest_bar.offset_top = -68.0
+	_chauffeur_dest_bar.offset_right = 420.0
 	_chauffeur_dest_bar.offset_bottom = -6.0
 	_chauffeur_dest_bar.add_theme_stylebox_override("panel", _style_pill)
 	_chauffeur_layer.add_child(_chauffeur_dest_bar)
@@ -921,11 +925,11 @@ func _build_chauffeur_overlay() -> void:
 	]
 	for i in range(dest_defs.size()):
 		var idx := i
-		var b := _make_btn(str(dest_defs[i][0]), Vector2(74, 44), _style_btn, Color(0.95, 0.99, 1.0), str(dest_defs[i][1]), Color(0.75, 0.95, 1.0))
+		var b := _make_btn(str(dest_defs[i][0]), Vector2(78, 48), _style_btn, Color(0.95, 0.99, 1.0), str(dest_defs[i][1]), Color(0.75, 0.95, 1.0))
 		b.name = "BtnChauffeurDest_%d" % i
 		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		b.clip_text = true
-		b.add_theme_font_size_override("font_size", 11)
+		b.add_theme_font_size_override("font_size", 12)
 		b.pressed.connect(func() -> void: chauffeur_dest_selected.emit(idx))
 		_chauffeur_dest_grid.add_child(b)
 		_chauffeur_dest_btns.append(b)
@@ -1028,13 +1032,13 @@ func _build_interior_modals() -> void:
 	_lbl_modal_title.add_theme_color_override("font_color", Color(0.98, 0.86, 0.36))
 	hdr.add_child(_lbl_modal_title)
 
-	_btn_modal_close = _make_btn("Đóng", Vector2(92, 44), _style_btn, Color(0.94, 0.98, 1.0), "close", Color.WHITE)
+	_btn_modal_close = _make_btn("Đóng", Vector2(98, 48), _style_btn, Color(0.94, 0.98, 1.0), "close", Color.WHITE)
 	_btn_modal_close.pressed.connect(close_modal)
 	hdr.add_child(_btn_modal_close)
 
 	_lbl_modal_subtitle = Label.new()
 	_lbl_modal_subtitle.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_lbl_modal_subtitle.add_theme_font_size_override("font_size", 12)
+	_lbl_modal_subtitle.add_theme_font_size_override("font_size", 13)
 	_lbl_modal_subtitle.add_theme_color_override("font_color", Color(0.76, 0.92, 0.98))
 	vb.add_child(_lbl_modal_subtitle)
 
@@ -1058,10 +1062,10 @@ func _build_npc_dialogue_panel() -> void:
 	_dialogue_panel.anchor_top = 1.0
 	_dialogue_panel.anchor_right = 0.5
 	_dialogue_panel.anchor_bottom = 1.0
-	_dialogue_panel.offset_left = -340.0
-	_dialogue_panel.offset_top = -178.0
-	_dialogue_panel.offset_right = 340.0
-	_dialogue_panel.offset_bottom = -12.0
+	_dialogue_panel.offset_left = -350.0
+	_dialogue_panel.offset_top = -196.0
+	_dialogue_panel.offset_right = 350.0
+	_dialogue_panel.offset_bottom = -10.0
 	_dialogue_panel.add_theme_stylebox_override("panel", _style_modal)
 	_safe_root.add_child(_dialogue_panel)
 
@@ -1081,17 +1085,17 @@ func _build_npc_dialogue_panel() -> void:
 	vb.add_child(hdr)
 
 	_lbl_dlg_name = Label.new()
-	_lbl_dlg_name.add_theme_font_size_override("font_size", 15)
+	_lbl_dlg_name.add_theme_font_size_override("font_size", 16)
 	_lbl_dlg_name.add_theme_color_override("font_color", Color(0.99, 0.86, 0.36))
 	hdr.add_child(_lbl_dlg_name)
 
 	_lbl_dlg_role = Label.new()
 	_lbl_dlg_role.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_lbl_dlg_role.add_theme_font_size_override("font_size", 12)
+	_lbl_dlg_role.add_theme_font_size_override("font_size", 13)
 	_lbl_dlg_role.add_theme_color_override("font_color", Color(0.62, 0.88, 0.98))
 	hdr.add_child(_lbl_dlg_role)
 
-	_btn_dlg_close = _make_btn("Đóng", Vector2(86, 36), _style_btn, Color(0.94, 0.98, 1.0), "close", Color.WHITE)
+	_btn_dlg_close = _make_btn("Đóng", Vector2(98, 48), _style_btn, Color(0.94, 0.98, 1.0), "close", Color.WHITE)
 	_btn_dlg_close.pressed.connect(close_npc_dialogue)
 	hdr.add_child(_btn_dlg_close)
 
@@ -1106,12 +1110,12 @@ func _build_npc_dialogue_panel() -> void:
 	btn_row.add_theme_constant_override("separation", 10)
 	vb.add_child(btn_row)
 
-	_btn_dlg_encourage = _make_btn("Thăm hỏi / Động viên (+Uy tín)", Vector2(0, 44), _style_modal_btn_hi, Color(0.94, 1.0, 0.95), "chat", Color(0.70, 1.0, 0.84))
+	_btn_dlg_encourage = _make_btn("Thăm hỏi / Động viên (+Uy tín)", Vector2(0, 48), _style_modal_btn_hi, Color(0.94, 1.0, 0.95), "chat", Color(0.70, 1.0, 0.84))
 	_btn_dlg_encourage.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_btn_dlg_encourage.pressed.connect(_on_dlg_encourage_pressed)
 	btn_row.add_child(_btn_dlg_encourage)
 
-	_btn_dlg_report = _make_btn("Nghe báo cáo khu vực", Vector2(0, 44), _style_modal_btn, Color(0.92, 0.97, 1.0), "clipboard", Color(0.56, 0.92, 1.0))
+	_btn_dlg_report = _make_btn("Nghe báo cáo khu vực", Vector2(0, 48), _style_modal_btn, Color(0.92, 0.97, 1.0), "clipboard", Color(0.56, 0.92, 1.0))
 	_btn_dlg_report.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_btn_dlg_report.pressed.connect(_on_dlg_report_pressed)
 	btn_row.add_child(_btn_dlg_report)
@@ -1135,8 +1139,8 @@ func open_npc_dialogue(data: Dictionary) -> void:
 		_btn_interact.visible = false
 	# Lift Toast SubtitleBar cleanly ABOVE NPCDialoguePanel so they NEVER overlap!
 	if _subtitle_panel != null:
-		_subtitle_panel.offset_top = -236.0
-		_subtitle_panel.offset_bottom = -190.0
+		_subtitle_panel.offset_top = -254.0
+		_subtitle_panel.offset_bottom = -204.0
 	_update_joystick_visibility()
 
 
@@ -1183,13 +1187,13 @@ func _make_btn(lbl: String, min_sz: Vector2, style: StyleBox, col: Color = Color
 	b.focus_mode = Control.FOCUS_NONE
 	b.text = lbl
 	b.custom_minimum_size = min_sz
-	b.add_theme_font_size_override("font_size", 13)
+	b.add_theme_font_size_override("font_size", 14)
 	b.add_theme_color_override("font_color", col)
 	b.add_theme_stylebox_override("normal", style)
 	b.add_theme_stylebox_override("hover", style)
 	b.add_theme_stylebox_override("pressed", _style_btn_pressed)
 	if not icon_id.is_empty():
-		UIIcons.apply_button_icon(b, icon_id, 18 if not lbl.is_empty() else 20, icon_tint)
+		UIIcons.apply_button_icon(b, icon_id, 20 if not lbl.is_empty() else 22, icon_tint)
 	b.pressed.connect(func() -> void:
 		if AudioManager != null and AudioManager.has_method("play_ui_click"):
 			AudioManager.call("play_ui_click")
@@ -1220,9 +1224,8 @@ func register_sibling_hud(hud_layer: CanvasLayer) -> void:
 
 
 func _active_joystick_radius() -> float:
-	if _hud_mode == "onboard_walk":
-		return 58.0
-	return joystick_radius
+	var base_r := 58.0 if _hud_mode == "onboard_walk" else joystick_radius
+	return JoystickCustomizerOverlay.compute_joystick_radius(base_r)
 
 
 func _update_joystick_visibility() -> void:
@@ -1408,18 +1411,18 @@ func _sync_subtitle_bar_layout() -> void:
 	if _subtitle_panel == null:
 		return
 	if is_npc_dialogue_open():
-		_subtitle_panel.offset_top = -236.0
-		_subtitle_panel.offset_bottom = -190.0
+		_subtitle_panel.offset_top = -254.0
+		_subtitle_panel.offset_bottom = -204.0
 	elif _hud_mode == "sit_chill" or _hud_mode == "chauffeur" or _hud_mode == "uav":
-		_subtitle_panel.offset_top = -126.0
-		_subtitle_panel.offset_bottom = -80.0
+		_subtitle_panel.offset_top = -132.0
+		_subtitle_panel.offset_bottom = -82.0
 	elif (_btn_interact != null and _btn_interact.visible) or (_btn_chauffeur_board != null and _btn_chauffeur_board.visible):
 		# Lift Toast cleanly ABOVE bottom-right contextual [E]/[G] buttons -> zero overlap on 19.5:9!
-		_subtitle_panel.offset_top = -176.0
-		_subtitle_panel.offset_bottom = -132.0
+		_subtitle_panel.offset_top = -194.0
+		_subtitle_panel.offset_bottom = -144.0
 	else:
-		_subtitle_panel.offset_top = -114.0
-		_subtitle_panel.offset_bottom = -68.0
+		_subtitle_panel.offset_top = -122.0
+		_subtitle_panel.offset_bottom = -74.0
 
 
 func show_toast(msg: String, duration: float = 4.4, icon_id: String = "") -> void:
@@ -1760,74 +1763,71 @@ func _get_short_location_vi() -> String:
 
 
 func _apply_safe_area() -> void:
-	var vp_size := get_viewport().get_visible_rect().size
+	var vp := get_viewport()
+	if vp == null or _safe_root == null:
+		return
+	var vp_size := vp.get_visible_rect().size
 	if vp_size.x <= 0.0 or vp_size.y <= 0.0:
 		return
-	var win := get_window()
-	var win_size := Vector2(win.size) if win != null else vp_size
-	var inset_l := safe_padding
-	var inset_t := safe_padding
-	var inset_r := safe_padding
-	var inset_b := safe_padding
-
-	if OS.has_feature("mobile"):
-		var screen_size := Vector2(DisplayServer.screen_get_size())
-		var ref_size := screen_size if (screen_size.x > 0.0 and screen_size.y > 0.0) else win_size
-		var safe := DisplayServer.get_display_safe_area()
-		if ref_size.x > 0.0 and ref_size.y > 0.0 and safe.size.x > 0 and safe.size.y > 0:
-			var sx := vp_size.x / ref_size.x
-			var sy := vp_size.y / ref_size.y
-			inset_l += clampf(float(safe.position.x) * sx, 0.0, vp_size.x * 0.22)
-			inset_t += clampf(float(safe.position.y) * sy, 0.0, vp_size.y * 0.22)
-			inset_r += clampf((ref_size.x - float(safe.end.x)) * sx, 0.0, vp_size.x * 0.22)
-			inset_b += clampf((ref_size.y - float(safe.end.y)) * sy, 0.0, vp_size.y * 0.22)
-
-	_safe_root.offset_left = inset_l
-	_safe_root.offset_top = inset_t
-	_safe_root.offset_right = -inset_r
-	_safe_root.offset_bottom = -inset_b
+	TacticalHUDWidgets.apply_ios_safe_area(_safe_root, vp, safe_padding)
+	var inset_l := _safe_root.offset_left
+	var inset_t := _safe_root.offset_top
+	var inset_r := -_safe_root.offset_right
+	var inset_b := -_safe_root.offset_bottom
 	if _toast_safe_root != null:
 		_toast_safe_root.offset_left = inset_l
 		_toast_safe_root.offset_top = inset_t
 		_toast_safe_root.offset_right = -inset_r
 		_toast_safe_root.offset_bottom = -inset_b
 
-	# Responsive clamping so bottom bars & toasts NEVER overflow or collide on 16:9 OR 19.5:9 iPhone Safe-Area!
+	# Responsive clamping so bottom bars, modals & toasts NEVER overflow or collide at 1.15x/1.30x UI scale!
 	var safe_w := maxf(320.0, vp_size.x - inset_l - inset_r)
+	var safe_h := maxf(240.0, vp_size.y - inset_t - inset_b)
 	if _subtitle_panel != null:
-		var sub_hw := minf(300.0, safe_w * 0.44) if safe_w >= 960.0 else minf(240.0, safe_w * 0.36)
+		var sub_hw := minf(310.0, safe_w * 0.44) if safe_w >= 960.0 else minf(248.0, safe_w * 0.36)
 		_subtitle_panel.offset_left = -sub_hw
 		_subtitle_panel.offset_right = sub_hw
 	if _sit_chill_panel != null:
-		var sit_hw := minf(340.0, safe_w * 0.48)
+		var sit_hw := minf(350.0, safe_w * 0.48)
 		_sit_chill_panel.offset_left = -sit_hw
 		_sit_chill_panel.offset_right = sit_hw
 	if _chauffeur_top_pill != null:
-		_chauffeur_top_pill.offset_right = clampf(safe_w - 310.0, 210.0, 520.0)
+		_chauffeur_top_pill.offset_right = clampf(safe_w - 344.0, 210.0, 520.0)
 	if _chauffeur_dest_bar != null:
 		var btn_count := maxi(_chauffeur_dest_btns.size(), 1)
-		var use_two_rows := (safe_w < 820.0)
+		var use_two_rows := (safe_w < 920.0)
 		var cols := 4 if use_two_rows else btn_count
 		if _chauffeur_dest_grid != null:
 			_chauffeur_dest_grid.columns = cols
-		var ch_hw := minf(340.0, safe_w * 0.48) if use_two_rows else minf(430.0, safe_w * 0.49)
+		var ch_hw := minf(350.0, safe_w * 0.48) if use_two_rows else minf(440.0, safe_w * 0.49)
 		_chauffeur_dest_bar.offset_left = -ch_hw
 		_chauffeur_dest_bar.offset_right = ch_hw
-		_chauffeur_dest_bar.offset_top = -108.0 if use_two_rows else -62.0
+		_chauffeur_dest_bar.offset_top = -118.0 if use_two_rows else -68.0
 		_chauffeur_dest_bar.offset_bottom = -6.0
 		var pad_total := 24.0 + float(cols - 1) * 4.0
-		var btn_min_w := clampf((ch_hw * 2.0 - pad_total) / float(cols), 64.0, 140.0)
+		var btn_min_w := clampf((ch_hw * 2.0 - pad_total) / float(cols), 68.0, 144.0)
 		for b in _chauffeur_dest_btns:
 			if b != null:
-				b.custom_minimum_size = Vector2(btn_min_w, 44.0)
+				b.custom_minimum_size = Vector2(btn_min_w, 48.0)
 	if _sub_interior_bar != null:
-		var narrow := safe_w < 780.0
-		_sub_interior_bar.offset_top = 44.0 if narrow else 46.0
+		var narrow := safe_w < 840.0
+		_sub_interior_bar.offset_top = 46.0 if narrow else 48.0
 		if _lbl_sub_int_status != null:
-			_lbl_sub_int_status.add_theme_font_size_override("font_size", 12 if narrow else 13)
+			_lbl_sub_int_status.add_theme_font_size_override("font_size", 12 if narrow else 14)
 		if _btn_sub_ext_pilot != null:
-			_btn_sub_ext_pilot.custom_minimum_size = Vector2(124.0 if narrow else 138.0, 44.0)
-			_btn_sub_ext_pilot.add_theme_font_size_override("font_size", 12 if narrow else 13)
+			_btn_sub_ext_pilot.custom_minimum_size = Vector2(138.0 if narrow else 152.0, 48.0)
+			_btn_sub_ext_pilot.add_theme_font_size_override("font_size", 13 if narrow else 14)
+	if _modal_panel != null:
+		var modal_hw := minf(290.0, (safe_w - 24.0) * 0.5)
+		var modal_hh := minf(210.0, (safe_h - 24.0) * 0.5)
+		_modal_panel.offset_left = -modal_hw
+		_modal_panel.offset_right = modal_hw
+		_modal_panel.offset_top = -modal_hh
+		_modal_panel.offset_bottom = modal_hh
+	if _dialogue_panel != null:
+		var dlg_hw := minf(350.0, (safe_w - 20.0) * 0.5)
+		_dialogue_panel.offset_left = -dlg_hw
+		_dialogue_panel.offset_right = dlg_hw
 	_sync_subtitle_bar_layout()
 	_recalc_joystick_default_center()
 
@@ -1841,13 +1841,13 @@ func _recalc_joystick_default_center() -> void:
 	var inset_l := _safe_root.offset_left
 	var inset_b := -_safe_root.offset_bottom
 	var j_rad := _active_joystick_radius()
-	_joystick_default_center = Vector2(
-		inset_l + j_rad + 22.0,
-		vp_size.y - inset_b - j_rad - 18.0
-	)
+	var joy_off := GameState.joystick_offset if GameState != null else Vector2(0.12, 0.12)
+	_joystick_default_center = JoystickCustomizerOverlay.compute_joystick_center(vp_size, inset_l, inset_b, j_rad, joy_off)
 	if _joystick_touch_id == -1 and not _mouse_joystick_active:
 		_joystick_origin = _joystick_default_center
 		_joystick_knob = _joystick_default_center
+	elif GameState != null and GameState.joystick_fixed:
+		_joystick_origin = _joystick_default_center
 	if _joystick_overlay != null:
 		_joystick_overlay.queue_redraw()
 
@@ -1966,11 +1966,20 @@ func _unhandled_input(event: InputEvent) -> void:
 			var vp_size := get_viewport().get_visible_rect().size
 			var split_x := vp_size.x * 0.45
 			var j_rad := _active_joystick_radius()
+			var is_fixed := (GameState == null or GameState.joystick_fixed)
 			var orbit_only_mode := _camera_mode_open or _hud_mode == "sit_chill" or _hud_mode == "chauffeur" or _hud_mode == "vehicle" or _hud_mode == "submarine"
 			if GameState.iphone_test_mode:
 				# 100% iPhone-identical mouse-as-finger touch handling:
-				# Left 45% -> Dynamic Floating Virtual Joystick (foot / onboard_walk only); Right 55% (or orbit-only/vehicle modes) -> Finger Drag Camera Look!
-				if _touch_controls_enabled and not orbit_only_mode and mb.position.x < split_x and _joystick_touch_id == -1 and not _mouse_joystick_active:
+				# Fixed mode: touches within 1.45*r of _joystick_default_center lock to joystick; ANY other touch rotates camera!
+				# Floating mode: left 45% -> floating joystick; right 55% (or orbit-only modes) -> camera look!
+				var hit_fixed_joy := is_fixed and _touch_controls_enabled and not orbit_only_mode and _joystick_touch_id == -1 and not _mouse_joystick_active and mb.position.distance_to(_joystick_default_center) <= j_rad * 1.45
+				var hit_float_joy := (not is_fixed) and _touch_controls_enabled and not orbit_only_mode and mb.position.x < split_x and _joystick_touch_id == -1 and not _mouse_joystick_active
+				if hit_fixed_joy:
+					_mouse_joystick_active = true
+					_joystick_origin = _joystick_default_center
+					_update_joystick_from_pos(mb.position)
+					get_viewport().set_input_as_handled()
+				elif hit_float_joy:
 					var min_y := j_rad + 72.0
 					_mouse_joystick_active = true
 					if mb.position.distance_to(_joystick_default_center) <= j_rad * 1.25:
@@ -1985,7 +1994,7 @@ func _unhandled_input(event: InputEvent) -> void:
 						_set_move_vec(Vector2.ZERO)
 						_joystick_overlay.queue_redraw()
 					get_viewport().set_input_as_handled()
-				elif (mb.position.x >= split_x or orbit_only_mode) and not _mouse_look_active and _look_touch_id == -1:
+				elif not _mouse_look_active and _look_touch_id == -1:
 					_mouse_look_active = true
 					_mouse_look_pos = mb.position
 					_sync_touch_look_state()
@@ -2009,8 +2018,15 @@ func _unhandled_input(event: InputEvent) -> void:
 		var vp_size := get_viewport().get_visible_rect().size
 		var split_x := vp_size.x * 0.45
 		var j_rad := _active_joystick_radius()
+		var is_fixed := (GameState == null or GameState.joystick_fixed)
 		var orbit_only_mode := _camera_mode_open or _hud_mode == "sit_chill" or _hud_mode == "chauffeur" or _hud_mode == "vehicle" or _hud_mode == "submarine"
-		if _touch_controls_enabled and not orbit_only_mode and touch.position.x < split_x and _joystick_touch_id == -1:
+		var hit_fixed_joy := is_fixed and _touch_controls_enabled and not orbit_only_mode and _joystick_touch_id == -1 and touch.position.distance_to(_joystick_default_center) <= j_rad * 1.45
+		var hit_float_joy := (not is_fixed) and _touch_controls_enabled and not orbit_only_mode and touch.position.x < split_x and _joystick_touch_id == -1
+		if hit_fixed_joy:
+			_joystick_touch_id = touch.index
+			_joystick_origin = _joystick_default_center
+			_update_joystick_from_pos(touch.position)
+		elif hit_float_joy:
 			var min_y := j_rad + 72.0
 			_joystick_touch_id = touch.index
 			_joystick_origin = Vector2(
@@ -2020,7 +2036,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			_joystick_knob = _joystick_origin
 			_set_move_vec(Vector2.ZERO)
 			_joystick_overlay.queue_redraw()
-		elif (touch.position.x >= split_x or orbit_only_mode) and _look_touch_id == -1:
+		elif _look_touch_id == -1:
 			_look_touch_id = touch.index
 			_sync_touch_look_state()
 

@@ -72,7 +72,7 @@ class UAVReticleControl extends Control:
 
 			if font != null:
 				var sensor_tag := "IR-FLIR · %.0fx" % zoom_mult if is_ir else "EO-OPT · %.0fx" % zoom_mult
-				draw_string(font, c + Vector2(-bw + 6.0, -bh + 14.0), sensor_tag, HORIZONTAL_ALIGNMENT_LEFT, 120.0, 10, ret_col)
+				draw_string(font, c + Vector2(-bw + 6.0, -bh + 16.0), sensor_tag, HORIZONTAL_ALIGNMENT_LEFT, 140.0, 12, ret_col)
 
 
 const STICK_DEADZONE: float = 0.08
@@ -177,6 +177,7 @@ func _exit_tree() -> void:
 
 
 func _on_settings_changed() -> void:
+	_apply_safe_area()
 	_sync_touch_controls_visibility()
 
 
@@ -257,18 +258,18 @@ func _build_ui() -> void:
 	top_hb.add_child(_ico_callsign)
 
 	_lbl_callsign = Label.new()
-	_lbl_callsign.add_theme_font_size_override("font_size", 12)
+	_lbl_callsign.add_theme_font_size_override("font_size", 13)
 	_lbl_callsign.add_theme_color_override("font_color", Color(0.94, 0.99, 1.0))
 	_lbl_callsign.text = "UAV-01 · Trinh Sát Biển"
 	_lbl_callsign.clip_text = true
 	_lbl_callsign.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-	_lbl_callsign.custom_minimum_size = Vector2(128.0, 16.0)
+	_lbl_callsign.custom_minimum_size = Vector2(138.0, 18.0)
 	_lbl_callsign.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	top_hb.add_child(_lbl_callsign)
 
-	top_hb.add_child(UIIcons.make_icon_rect("battery", 15, Color(0.46, 0.98, 0.68)))
+	top_hb.add_child(UIIcons.make_icon_rect("battery", 16, Color(0.46, 0.98, 0.68)))
 	_lbl_bat = Label.new()
-	_lbl_bat.add_theme_font_size_override("font_size", 12)
+	_lbl_bat.add_theme_font_size_override("font_size", 13)
 	_lbl_bat.add_theme_color_override("font_color", Color(0.56, 0.98, 0.74))
 	_lbl_bat.text = "98%"
 	_lbl_bat.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -284,50 +285,50 @@ func _build_ui() -> void:
 
 	_lbl_status = Label.new()
 	_lbl_status.name = "LblUAVStatusText"
-	_lbl_status.add_theme_font_size_override("font_size", 10)
+	_lbl_status.add_theme_font_size_override("font_size", 12)
 	_lbl_status.add_theme_color_override("font_color", Color(0.76, 0.96, 0.98))
 	_lbl_status.text = ""
 	_lbl_status.clip_text = true
 	_lbl_status.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-	_lbl_status.custom_minimum_size = Vector2(0.0, 14.0)
+	_lbl_status.custom_minimum_size = Vector2(0.0, 16.0)
 	_lbl_status.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_status_pill.add_child(_lbl_status)
 
-	# 2. Top-Center HeadingTapeControl
+	# 2. Top-Center HeadingTapeControl (296x44)
 	_heading_tape = TacticalHUDWidgets.HeadingTapeControl.new()
 	_heading_tape.name = "HeadingTape"
 	_heading_tape.accent_color = Color(0.34, 0.98, 0.76)
 	_heading_tape.anchor_left = 0.5
 	_heading_tape.anchor_right = 0.5
-	_heading_tape.offset_left = -132.0
+	_heading_tape.offset_left = -148.0
 	_heading_tape.offset_top = 0.0
-	_heading_tape.offset_right = 132.0
-	_heading_tape.offset_bottom = 38.0
+	_heading_tape.offset_right = 148.0
+	_heading_tape.offset_bottom = 44.0
 	_safe_root.add_child(_heading_tape)
 
-	# 3. Top-Right: Chụp Ảnh + Rời Ghế / Thu Hồi (>= 44pt)
+	# 3. Top-Right: Chụp Ảnh + Rời Ghế / Thu Hồi (50pt height)
 	_top_right_hb = HBoxContainer.new()
 	_top_right_hb.name = "TopRightBar"
 	_top_right_hb.anchor_left = 1.0
 	_top_right_hb.anchor_right = 1.0
-	_top_right_hb.offset_left = -240.0
-	_top_right_hb.offset_bottom = 46.0
+	_top_right_hb.offset_left = -260.0
+	_top_right_hb.offset_bottom = 52.0
 	_top_right_hb.alignment = BoxContainer.ALIGNMENT_END
 	_top_right_hb.add_theme_constant_override("separation", 6)
 	_top_right_hb.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_safe_root.add_child(_top_right_hb)
 
-	_btn_photo = _make_btn("Chụp Ảnh", Vector2(100, 44), _style_gold, Color(1.0, 0.96, 0.70), "photo", Color(1.0, 0.90, 0.44))
+	_btn_photo = _make_btn("Chụp Ảnh", Vector2(108, 50), _style_gold, Color(1.0, 0.96, 0.70), "photo", Color(1.0, 0.90, 0.44))
 	_btn_photo.name = "BtnUAVPhoto"
 	_btn_photo.pressed.connect(func() -> void: photo_requested.emit())
 	_top_right_hb.add_child(_btn_photo)
 
-	_btn_exit = _make_btn("Rời Ghế", Vector2(104, 44), _style_danger, Color(1.0, 0.94, 0.92), "exit", Color(1.0, 0.80, 0.76))
+	_btn_exit = _make_btn("Rời Ghế", Vector2(110, 50), _style_danger, Color(1.0, 0.94, 0.92), "exit", Color(1.0, 0.80, 0.76))
 	_btn_exit.name = "BtnUAVExit"
 	_btn_exit.pressed.connect(func() -> void: exit_uav_pressed.emit())
 	_top_right_hb.add_child(_btn_exit)
 
-	# 4. Left-Upper Compact Flight Telemetry Readouts (ALT / SPD / DIST)
+	# 4. Left-Upper Compact Flight Telemetry Readouts (ALT / SPD / DIST, 12px legible)
 	_tel_panel = PanelContainer.new()
 	_tel_panel.name = "FlightTelemetryBox"
 	_tel_panel.anchor_left = 0.0
@@ -335,9 +336,9 @@ func _build_ui() -> void:
 	_tel_panel.anchor_right = 0.0
 	_tel_panel.anchor_bottom = 0.0
 	_tel_panel.offset_left = 0.0
-	_tel_panel.offset_top = 70.0
-	_tel_panel.offset_right = 114.0
-	_tel_panel.offset_bottom = 144.0
+	_tel_panel.offset_top = 74.0
+	_tel_panel.offset_right = 132.0
+	_tel_panel.offset_bottom = 156.0
 	_tel_panel.add_theme_stylebox_override("panel", _style_glass)
 	_tel_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_safe_root.add_child(_tel_panel)
@@ -348,21 +349,21 @@ func _build_ui() -> void:
 	_tel_panel.add_child(tel_vb)
 
 	_lbl_alt = Label.new()
-	_lbl_alt.add_theme_font_size_override("font_size", 11)
+	_lbl_alt.add_theme_font_size_override("font_size", 12)
 	_lbl_alt.add_theme_color_override("font_color", Color(0.46, 0.98, 0.86))
 	_lbl_alt.text = "ALT   65 m"
 	_lbl_alt.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	tel_vb.add_child(_lbl_alt)
 
 	_lbl_spd = Label.new()
-	_lbl_spd.add_theme_font_size_override("font_size", 11)
+	_lbl_spd.add_theme_font_size_override("font_size", 12)
 	_lbl_spd.add_theme_color_override("font_color", Color(0.86, 0.96, 1.0))
 	_lbl_spd.text = "SPD   42 kt"
 	_lbl_spd.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	tel_vb.add_child(_lbl_spd)
 
 	_lbl_dist = Label.new()
-	_lbl_dist.add_theme_font_size_override("font_size", 11)
+	_lbl_dist.add_theme_font_size_override("font_size", 12)
 	_lbl_dist.add_theme_color_override("font_color", Color(1.0, 0.88, 0.42))
 	_lbl_dist.text = "DIST 240 m"
 	_lbl_dist.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -375,12 +376,12 @@ func _build_ui() -> void:
 	_right_rails_hb.anchor_top = 0.5
 	_right_rails_hb.anchor_right = 1.0
 	_right_rails_hb.anchor_bottom = 0.5
-	_right_rails_hb.offset_left = -132.0
-	_right_rails_hb.offset_top = -74.0
+	_right_rails_hb.offset_left = -146.0
+	_right_rails_hb.offset_top = -84.0
 	_right_rails_hb.offset_right = 0.0
-	_right_rails_hb.offset_bottom = 74.0
+	_right_rails_hb.offset_bottom = 84.0
 	_right_rails_hb.alignment = BoxContainer.ALIGNMENT_END
-	_right_rails_hb.add_theme_constant_override("separation", 6)
+	_right_rails_hb.add_theme_constant_override("separation", 8)
 	_right_rails_hb.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_safe_root.add_child(_right_rails_hb)
 
@@ -391,13 +392,13 @@ func _build_ui() -> void:
 	_alt_vb.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_right_rails_hb.add_child(_alt_vb)
 
-	_btn_alt_up = _make_btn("+ALT", Vector2(66, 48), _style_btn, Color(0.68, 1.0, 0.90), "arrow_up", Color(0.42, 0.98, 0.82))
+	_btn_alt_up = _make_btn("+ALT", Vector2(72, 52), _style_btn, Color(0.68, 1.0, 0.90), "arrow_up", Color(0.42, 0.98, 0.82))
 	_btn_alt_up.name = "BtnAltUp"
 	_btn_alt_up.button_down.connect(_on_alt_up_down)
 	_btn_alt_up.button_up.connect(_on_alt_up_up)
 	_alt_vb.add_child(_btn_alt_up)
 
-	_btn_alt_down = _make_btn("-ALT", Vector2(66, 48), _style_btn, Color(1.0, 0.92, 0.66), "arrow_down", Color(1.0, 0.84, 0.42))
+	_btn_alt_down = _make_btn("-ALT", Vector2(72, 52), _style_btn, Color(1.0, 0.92, 0.66), "arrow_down", Color(1.0, 0.84, 0.42))
 	_btn_alt_down.name = "BtnAltDown"
 	_btn_alt_down.button_down.connect(_on_alt_down_down)
 	_btn_alt_down.button_up.connect(_on_alt_down_up)
@@ -413,22 +414,22 @@ func _build_ui() -> void:
 	for z_def: Array in [["1x", 1.0], ["2x", 2.0], ["4x", 4.0]]:
 		var z_lbl: String = str(z_def[0])
 		var z_val: float = float(z_def[1])
-		var bz := _make_btn(z_lbl, Vector2(54, 44), _style_btn, Color(0.94, 0.99, 1.0), "", Color.WHITE)
+		var bz := _make_btn(z_lbl, Vector2(58, 48), _style_btn, Color(0.94, 0.99, 1.0), "", Color.WHITE)
 		bz.name = "BtnZoom_" + z_lbl
 		bz.pressed.connect(func() -> void: _select_zoom(z_val))
 		_zoom_vb.add_child(bz)
 		_zoom_btns[z_lbl] = bz
 
-	# 6. Bottom-Center Controls: Camera Modes (TPP/EO/IR) + Dynamic Flight Modes
+	# 6. Bottom-Center Controls: Camera Modes (TPP/EO/IR) + Dynamic Flight Modes (50pt buttons)
 	_bot_hb = HBoxContainer.new()
 	_bot_hb.name = "BottomUAVControls"
 	_bot_hb.anchor_left = 0.5
 	_bot_hb.anchor_top = 1.0
 	_bot_hb.anchor_right = 0.5
 	_bot_hb.anchor_bottom = 1.0
-	_bot_hb.offset_left = -360.0
-	_bot_hb.offset_top = -50.0
-	_bot_hb.offset_right = 360.0
+	_bot_hb.offset_left = -390.0
+	_bot_hb.offset_top = -56.0
+	_bot_hb.offset_right = 390.0
 	_bot_hb.offset_bottom = -4.0
 	_bot_hb.alignment = BoxContainer.ALIGNMENT_CENTER
 	_bot_hb.add_theme_constant_override("separation", 8)
@@ -447,7 +448,7 @@ func _build_ui() -> void:
 		["ir", "IR Hồng Ngoại", "radar"],
 	]:
 		var cid: String = str(c_def[0])
-		var bc := _make_btn(str(c_def[1]), Vector2(64, 44), _style_btn, Color(0.94, 0.99, 1.0), str(c_def[2]), Color(0.46, 0.96, 0.88))
+		var bc := _make_btn(str(c_def[1]), Vector2(70, 50), _style_btn, Color(0.94, 0.99, 1.0), str(c_def[2]), Color(0.46, 0.96, 0.88))
 		bc.name = "BtnCam_" + cid
 		bc.pressed.connect(func() -> void: _select_cam_mode(cid))
 		_cam_hb.add_child(bc)
@@ -490,7 +491,7 @@ func _rebuild_flight_mode_buttons(hud_mode: String) -> void:
 		var mid: String = str(m_def[0])
 		var mlbl: String = str(m_def[1])
 		var mico: String = str(m_def[2])
-		var bm := _make_btn(mlbl, Vector2(66, 44), _style_btn, Color(0.94, 0.99, 1.0), mico, Color(1.0, 0.88, 0.44))
+		var bm := _make_btn(mlbl, Vector2(72, 50), _style_btn, Color(0.94, 0.99, 1.0), mico, Color(1.0, 0.88, 0.44))
 		bm.name = "BtnMode_" + mid
 		bm.pressed.connect(func() -> void: _select_flight_mode(mid))
 		_mode_hb.add_child(bm)
@@ -498,7 +499,7 @@ func _rebuild_flight_mode_buttons(hud_mode: String) -> void:
 
 	if _btn_exit != null:
 		_btn_exit.text = "Thu Hồi" if _hud_mode == "drone" else "Rời Ghế"
-		UIIcons.apply_button_icon(_btn_exit, "land" if _hud_mode == "drone" else "exit", 17, Color(1.0, 0.80, 0.76))
+		UIIcons.apply_button_icon(_btn_exit, "land" if _hud_mode == "drone" else "exit", 18, Color(1.0, 0.80, 0.76))
 
 	if _ico_callsign != null:
 		_ico_callsign.texture = UIIcons.get_icon("drone" if _hud_mode == "drone" else "uav", Color(0.34, 0.98, 0.76))
@@ -512,25 +513,35 @@ func _apply_responsive_bottom_labels() -> void:
 		"eo": "EO" if _is_compact_layout else "EO Quang Học",
 		"ir": "IR" if _is_compact_layout else "IR Hồng Ngoại",
 	}
-	var icon_sz := 14 if _is_compact_layout else 16
-	var font_sz := 10 if _is_compact_layout else 11
+	var mode_labels: Dictionary = {
+		"manual": "Tự Lái",
+		"orbit_player": "Orbit" if _is_compact_layout else "Orbit Thủ Trưởng",
+		"scenic_island": "Toàn Cảnh" if _is_compact_layout else "Toàn Cảnh Đảo",
+		"rth": "RTH" if (_is_compact_layout and _hud_mode == "drone") else ("RTH Thu Hồi" if _hud_mode == "drone" else "Về Đảo"),
+		"orbit": "Tuần Tra",
+	}
+	var icon_sz := 16 if _is_compact_layout else 18
+	var font_sz := 12 if _is_compact_layout else 13
+	var btn_h := 48.0 if _is_compact_layout else 50.0
 	for cid: String in _cam_btns.keys():
 		var bc := _cam_btns[cid] as Button
 		if bc != null:
 			bc.text = str(cam_labels.get(cid, cid.to_upper()))
-			bc.custom_minimum_size = Vector2(56.0 if _is_compact_layout else 96.0, 44.0)
+			bc.custom_minimum_size = Vector2(62.0 if _is_compact_layout else 102.0, btn_h)
 			bc.add_theme_font_size_override("font_size", font_sz)
 			bc.add_theme_constant_override("icon_max_width", icon_sz)
 	for mid: String in _mode_btns.keys():
 		var bm := _mode_btns[mid] as Button
 		if bm != null:
-			bm.custom_minimum_size = Vector2(62.0 if _is_compact_layout else 82.0, 44.0)
+			if mode_labels.has(mid):
+				bm.text = str(mode_labels[mid])
+			bm.custom_minimum_size = Vector2(68.0 if _is_compact_layout else 88.0, btn_h)
 			bm.add_theme_font_size_override("font_size", font_sz)
 			bm.add_theme_constant_override("icon_max_width", icon_sz)
 
 
 func _make_btn(lbl: String, min_sz: Vector2, style: StyleBox, col: Color = Color(0.94, 0.99, 1.0), icon_id: String = "", icon_tint: Color = Color.WHITE) -> Button:
-	return TacticalHUDWidgets.make_naval_btn(lbl, min_sz, style, _style_pressed, col, icon_id, icon_tint, 11)
+	return TacticalHUDWidgets.make_naval_btn(lbl, min_sz, style, _style_pressed, col, icon_id, icon_tint, 13)
 
 
 func _set_btn_style(btn: Button, style: StyleBox) -> void:
@@ -947,8 +958,17 @@ func _unhandled_input(event: InputEvent) -> void:
 			if _is_point_over_interactive_ui(mb.position):
 				return
 			var is_iphone_test := (GameState != null and GameState.iphone_test_mode)
+			var is_fixed := (GameState == null or GameState.joystick_fixed)
 			if is_iphone_test:
-				if mb.position.x < split_x and _stick_touch_id == -1 and not _mouse_stick_active:
+				var hit_fixed := is_fixed and _stick_touch_id == -1 and not _mouse_stick_active and mb.position.distance_to(_stick_default_center) <= _stick_radius * 1.45
+				var hit_float := (not is_fixed) and mb.position.x < split_x and _stick_touch_id == -1 and not _mouse_stick_active
+				if hit_fixed:
+					_mouse_stick_active = true
+					_stick_origin = _stick_default_center
+					_update_stick_from_pos(mb.position)
+					_sync_touch_controls_visibility()
+					vp.set_input_as_handled()
+				elif hit_float:
 					_mouse_stick_active = true
 					if mb.position.distance_to(_stick_default_center) <= _stick_radius * 1.35:
 						_stick_origin = _stick_default_center
@@ -960,7 +980,7 @@ func _unhandled_input(event: InputEvent) -> void:
 						_forward_flight_input(Vector2.ZERO)
 					_sync_touch_controls_visibility()
 					vp.set_input_as_handled()
-				elif mb.position.x >= split_x and not _mouse_look_active and _look_touch_id == -1:
+				elif not _mouse_look_active and _look_touch_id == -1:
 					_mouse_look_active = true
 					_mouse_look_pos = mb.position
 					_sync_touch_controls_visibility()
@@ -981,7 +1001,15 @@ func _unhandled_input(event: InputEvent) -> void:
 		_touch_seen = true
 		if _is_point_over_interactive_ui(touch.position):
 			return
-		if touch.position.x < split_x and _stick_touch_id == -1:
+		var is_fixed := (GameState == null or GameState.joystick_fixed)
+		var hit_fixed := is_fixed and _stick_touch_id == -1 and touch.position.distance_to(_stick_default_center) <= _stick_radius * 1.45
+		var hit_float := (not is_fixed) and touch.position.x < split_x and _stick_touch_id == -1
+		if hit_fixed:
+			_stick_touch_id = touch.index
+			_stick_origin = _stick_default_center
+			_update_stick_from_pos(touch.position)
+			_sync_touch_controls_visibility()
+		elif hit_float:
 			_stick_touch_id = touch.index
 			if touch.position.distance_to(_stick_default_center) <= _stick_radius * 1.35:
 				_stick_origin = _stick_default_center
@@ -1059,51 +1087,51 @@ func _apply_safe_area() -> void:
 	var safe_w := maxf(320.0, vp_size.x - inset_l - (-_safe_root.offset_right))
 	var safe_h := maxf(240.0, vp_size.y - _safe_root.offset_top - inset_b)
 
-	_is_compact_layout = (safe_w < 1020.0)
+	_is_compact_layout = (safe_w < 1140.0)
 	_apply_responsive_bottom_labels()
 
-	# Heading tape width adapts cleanly between compact iPhone and desktop
+	# Heading tape width adapts cleanly between compact iPhone (1.30x) and desktop
+	var tape_hw := 124.0 if safe_w < 1060.0 else 148.0
 	if _heading_tape != null:
-		var tape_hw := 106.0 if safe_w < 920.0 else 132.0
 		_heading_tape.offset_left = -tape_hw
 		_heading_tape.offset_right = tape_hw
+		_heading_tape.offset_bottom = 42.0 if safe_w < 1060.0 else 44.0
 
-	# [M2] Clamp top-left status pill & callsign <= 210px so it NEVER overlaps top-center HeadingTape on compact iPhone!
-	var tape_left_x := safe_w * 0.5 - (106.0 if safe_w < 920.0 else 132.0)
-	var max_left_w := clampf(tape_left_x - 14.0, 156.0, 210.0)
+	# Clamp top-left status pill & callsign so it NEVER overlaps top-center HeadingTape at 1.15x/1.30x!
+	var tape_left_x := safe_w * 0.5 - tape_hw
+	var max_left_w := clampf(tape_left_x - 14.0, 168.0, 240.0)
 	if _top_left_vb != null:
 		_top_left_vb.offset_right = max_left_w
 	if _lbl_callsign != null:
-		_lbl_callsign.custom_minimum_size = Vector2(clampf(max_left_w - 88.0, 72.0, 134.0), 16.0)
+		_lbl_callsign.custom_minimum_size = Vector2(clampf(max_left_w - 92.0, 76.0, 146.0), 18.0)
 	if _lbl_status != null:
-		_lbl_status.custom_minimum_size = Vector2(minf(max_left_w - 18.0, 192.0), 14.0)
+		_lbl_status.custom_minimum_size = Vector2(minf(max_left_w - 18.0, 210.0), 16.0)
 
 	# Bottom bar width stays strictly inside safe_w and centered
+	var bot_hw := minf(safe_w * 0.48, 310.0 if _is_compact_layout else 450.0)
 	if _bot_hb != null:
-		var bot_hw := minf(safe_w * 0.49, 430.0)
 		_bot_hb.offset_left = -bot_hw
 		_bot_hb.offset_right = bot_hw
+		_bot_hb.offset_top = -54.0 if _is_compact_layout else -56.0
+		_bot_hb.offset_bottom = -4.0
 
 	# Telemetry box clears top-left status pill vertically
 	if _tel_panel != null:
-		var tel_top := 68.0 if safe_h >= 340.0 else 60.0
+		var tel_top := 74.0 if safe_h >= 420.0 else 64.0
 		_tel_panel.offset_top = tel_top
-		_tel_panel.offset_bottom = tel_top + 68.0
+		_tel_panel.offset_bottom = tel_top + 82.0
 
-	# Virtual Flight Stick anchor (clears both bottom bar AND telemetry box on 844x390 & 1280x720!)
-	if vp_size.y <= 480.0:
-		_stick_radius = 44.0
-		_stick_default_center = Vector2(
-			inset_l + _stick_radius + 14.0,
-			vp_size.y - inset_b - _stick_radius - 60.0
-		)
-	else:
-		_stick_radius = 54.0
-		_stick_default_center = Vector2(
-			inset_l + _stick_radius + 20.0,
-			vp_size.y - inset_b - _stick_radius - 20.0
-		)
+	# Virtual Flight Stick synced with GameState.joystick_scale & joystick_offset (clears bottom bar!)
+	var base_stick_r := 52.0 if safe_h <= 520.0 else 60.0
+	_stick_radius = JoystickCustomizerOverlay.compute_joystick_radius(base_stick_r)
+	var joy_off := GameState.joystick_offset if GameState != null else Vector2(0.12, 0.12)
+	_stick_default_center = JoystickCustomizerOverlay.compute_joystick_center(vp_size, inset_l, inset_b, _stick_radius, joy_off)
+	var bot_left_x := vp_size.x * 0.5 - bot_hw
+	if _stick_default_center.x + _stick_radius > bot_left_x - 8.0:
+		_stick_default_center.y = minf(_stick_default_center.y, vp_size.y - inset_b - 62.0 - _stick_radius)
 	if _stick_touch_id == -1 and not _mouse_stick_active:
 		_stick_origin = _stick_default_center
 		_stick_knob = _stick_default_center
+	elif GameState != null and GameState.joystick_fixed:
+		_stick_origin = _stick_default_center
 	_sync_touch_controls_visibility()

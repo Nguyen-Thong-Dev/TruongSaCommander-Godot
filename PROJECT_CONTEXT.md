@@ -1,9 +1,9 @@
-# PROJECT_CONTEXT.md — Kiến Trúc & Bản Đồ Hệ Thống (Trường Sa: Chỉ Huy Trưởng `v6.0.1`)
+# PROJECT_CONTEXT.md — Kiến Trúc & Bản Đồ Hệ Thống (Trường Sa: Chỉ Huy Trưởng `v6.0.2`)
 
 > **Dự án:** Trường Sa: Chỉ Huy Trưởng (`C:\TruongSaCommander_Godot4`)  
-> **Phiên bản:** **`v6.0.1`**  
+> **Phiên bản:** **`v6.0.2`**  
 > **Engine:** Godot `4.7.2-stable` (`Forward Mobile` -> `Metal` iOS / `Vulkan` Windows) | **Physics:** `Jolt Physics`  
-> **Trạng thái kiểm toán `v6.0.1`:** `69` script `.gd`, `39` scene `.tscn`, `8` shader `.gdshader` | Thư mục `assets/` `25.47 MB` (`.ipa` `< 58 MB`) | GPU Vulkan 3D Draw Calls `32–207 DC` trên các góc máy gameplay (`< 300 DC`) | `0` đèn động ngoài trời | `0/69` file `.gd` chứa Unicode emoji/mũi tên (`94` icon vector `UIIcons`) | `0` ObjectDB leak | **84 NPC** `LivingIslandAI` + 6 thợ xưởng + 2 KSV ATC + 5 chiến sĩ DK1 | NavMesh offline `245.2 KB` (`3,268` đỉnh / `4,624` đa giác) | **54/54** kiểm định live GPU + cảm ứng tổng hợp ĐẠT.
+> **Trạng thái kiểm toán `v6.0.2`:** `71` script `.gd`, `39` scene `.tscn`, `9` shader `.gdshader` | Thư mục `assets/` `25.47 MB` (`.ipa` `< 58 MB`) | GPU Vulkan 3D Draw Calls `42–275 DC` trên các góc máy gameplay & Flycam (`< 300 DC`) | `0` đèn động ngoài trời | `0/71` file `.gd` chứa Unicode emoji/mũi tên (`94` icon vector `UIIcons`) | `0` ObjectDB leak | **84 NPC** `LivingIslandAI` (LOD theo camera hoạt động) + 6 thợ xưởng + 2 KSV ATC + 5 chiến sĩ DK1 | NavMesh offline `245.2 KB` (`3,268` đỉnh / `4,624` đa giác) | **73/73** kiểm định live Vulkan GPU + 0px overlap (`1.15x` & `1.30x`) + cảm ứng tổng hợp ĐẠT.
 
 ---
 
@@ -13,9 +13,9 @@
 - **Physics Layers:** Layer 1 `World`, Layer 2 `Vehicles_Player`, Layer 4 `NPCs`.
 - **8 Autoloads (theo thứ tự khởi chạy):**
   1. `UIIcons` (`autoload/UIIcons.gd`) — Bộ **94** biểu tượng vector/procedural thuần mã (gồm `arrow_left`, `arrow_right`, `gps`, `anchor`, `radar`, ...) cho toàn bộ HUD, Tablet, Minimap & Toast (**Zero Unicode Emoji trên iOS**).
-  2. `GameState` (`autoload/GameState.gd`) — Thời gian 24h, thời tiết, **5 cấp độ sóng biển (`wave_scale_level` `0..4`: `0.35x..2.15x`, kẹp `[0.18m, 4.20m]`, nội suy ~1.2s)**, chu kỳ nắng/trăng AgX (`1.48` trưa / `0.46` đêm), GPS pin & trạng thái phương tiện.
+  2. `GameState` (`autoload/GameState.gd`) — Thời gian 24h, thời tiết, **5 cấp độ sóng biển (`wave_scale_level` `0..4`)**, **Full HD+ MetalFX (`resolution_3d_scale`, `fps_cap` 30/60)**, **cài đặt độc lập bền vững (`user://truongsa_settings.json`: `hud_ui_scale`, `joystick_fixed`, `joystick_scale`, `joystick_offset`)**, chu kỳ nắng/trăng AgX, GPS pin & trạng thái phương tiện.
   3. `OceanPhysics` (`autoload/OceanPhysics.gd`) — 6 sóng Gerstner Trochoidal (`sum(Q*k*A) <= 0.72` khớp 1:1 GPU shader), lực nổi 4 điểm cho tàu/bơi và **bộ định tuyến biển tránh vật cản dùng chung** (`clamp_marine_destination`, `build_safe_marine_route` tránh Trường Sa, cầu cảng/đê Đông Nam, 3 đảo vệ tinh & DK1/15).
-  4. `InteriorManager` (`autoload/InteriorManager.gd`) — Quản lý 22 nội thất cô lập tại `InteriorStage` (`Y = -180m`), chuyển cảnh mượt 0.25s, **cách ly Visual Layer 1/2 cho cả `uav_ops` (#21) lẫn `commander_home` (#1)** & đồng bộ NPC theo khung giờ.
+  4. `InteriorManager` (`autoload/InteriorManager.gd`) — Quản lý 22 nội thất cô lập tại `InteriorStage` (`Y = -180m`), chuyển cảnh mượt 0.25s, **chuyển đổi liền mạch Ngoài <-> 5 Khoang FPP `Kilo 636` đang hành trình/lặn (`enter_building_with_swap` / `exit_to_vehicle_with_swap`)**, **cách ly Visual Layer 1/2 cho cả `uav_ops` (#21) lẫn `commander_home` (#1)** & đồng bộ NPC theo khung giờ.
   5. `IslandCommandManager` (`autoload/IslandCommandManager.gd`) — Lệnh trực chiến toàn đảo, điều động tàu `HQ-571`, trực thăng tiếp tế `VN-8618`, báo động S-400/Bastion-P & nhiệm vụ chỉ huy.
   6. `AudioManager` (`autoload/AudioManager.gd`) — Tổng hợp âm thanh PCM thuần GDScript (biển vỗ êm dịu đã loại tạp âm cao tần, động cơ ấm trầm, còi tàu, sonar, súng/trực thăng, nhạc đệm) với `0` file âm thanh nặng và `0` ObjectDB leak.
   7. `IslandLifeEvents` (`autoload/IslandLifeEvents.gd`) — Lịch sinh hoạt quân dân, sự kiện cầu cảng, phiên chợ sáng/chiều & thông báo phát thanh đảo.
@@ -23,21 +23,21 @@
 
 ---
 
-## 2. Cây Thư Mục Thực Tế (`v6.0.1`)
+## 2. Cây Thư Mục Thực Tế (`v6.0.2`)
 
 ```text
 C:\TruongSaCommander_Godot4\
-├── project.godot                  # Config Godot 4.7.2, v6.0.1, Jolt, Metal iOS, 8 Autoloads
-├── export_presets.cfg             # Preset iOS (UNSIGNED01 + export_project_only=true, v6.0.1) & Windows x64
+├── project.godot                  # Config Godot 4.7.2, v6.0.2, Jolt, Metal iOS, 8 Autoloads
+├── export_presets.cfg             # Preset iOS (UNSIGNED01 + export_project_only + shader_baker + gaming_tier, v6.0.2) & Windows x64
 ├── apps.json                      # SideStore/AltStore Source metadata (auto-update bởi CI)
-├── GEMINI.md                      # Quy tắc bất biến Metal iOS 60 FPS & quy trình xác minh v6.0.1
-├── PROJECT_CONTEXT.md             # Tài liệu kiến trúc & bản đồ tọa độ hệ thống v6.0.1 (file này)
+├── GEMINI.md                      # Quy tắc bất biến Metal iOS 60 FPS & quy trình xác minh v6.0.2
+├── PROJECT_CONTEXT.md             # Tài liệu kiến trúc & bản đồ tọa độ hệ thống v6.0.2 (file này)
 ├── .github/workflows/
 │   └── build-ios-ipa.yml          # CI macos-latest: export Xcode + xcodebuild unsigned .ipa + Release
 ├── autoload/ (8)                  # UIIcons.gd, GameState.gd, OceanPhysics.gd, InteriorManager.gd,
 │                                  # IslandCommandManager.gd, AudioManager.gd, IslandLifeEvents.gd, SaveManager.gd
-├── shaders/ (8)                   # atmospheric_sky.gdshader, flag_wind.gdshader, foliage_wind.gdshader,
-│                                  # gerstner_ocean.gdshader (u_wave_height 0..4.5m + whitecap/Langmuir),
+├── shaders/ (9)                   # atmospheric_sky.gdshader, flag_wind.gdshader, foliage_wind.gdshader,
+│                                  # gerstner_ocean.gdshader, gerstner_ocean_mobile_fast.gdshader (0 screen/depth TBDR flush),
 │                                  # island_terrain.gdshader, scenic_window.gdshader, seagull_flap.gdshader, wet_pavement.gdshader
 ├── scenes/
 │   ├── main.tscn                  # Root scene khởi chạy MainWorld + HUDs
@@ -91,15 +91,17 @@ C:\TruongSaCommander_Godot4\
 │   │   ├── IslandNPC.tscn + island_npc.gd                          # Hành vi đơn thể NPC, thoại, trang phục học sinh/quân phục
 │   │   └── LivingIslandAI.tscn + living_island_ai.gd               # [V6.0.1] Điều phối 84 NPC có tên riêng (gồm 4 vệ binh HQ, 2 lính gác cổng ±5.20, -202.25)
 │   ├── ui/
-│   │   ├── WelcomeTitleScreen.tscn + welcome_title_screen.gd       # Màn hình chào v6.0.1, chọn tiếp tục/chơi mới
-│   │   ├── tactical_hud_widgets.gd                                 # [V6.0] Widget Modern Naval Glass: HeadingTape, EOTSlider, RudderHelmControl
-│   │   ├── ExplorationHUD.tscn + exploration_hud.gd                # HUD đi bộ/bơi (ẩn joystick khi lái xe/tàu, chỉ hiện lại khi onboard_walk)
-│   │   ├── VehicleHUD.tscn + vehicle_hud.gd                        # [V6.0] Cụm lái Trái/Phải + bàn đạp Ga/Phanh đa chạm, nút Chạy GPS & Neo Cảng (CQ-01)
-│   │   ├── SubmarineHUD.tscn + submarine_hud.gd                    # [V6.0] EOT + RudderHelmControl + Chạy GPS & Neo Cảng cho Kilo 636
-│   │   ├── csb8002_hud.gd                                          # [V6.0] EOT + RudderHelmControl + Chạy GPS & Neo Cảng + SAR-01 cho CSB 8002
-│   │   ├── uav_pilot_hud.gd                                        # HUD điều khiển UAV-01 & CommanderDrone
-│   │   ├── CommanderTablet.tscn + commander_tablet.gd              # [V6.0] Bản đồ GPS (gợi ý Chạy GPS), chỉ huy, Tab 5 chọn nhanh 5 cấp sóng biển
-│   │   └── perf_analog_hud.gd                                      # Bảng đo FPS/Draw Calls/VRAM thực thời trên iPhone/Desktop
+│   │   ├── WelcomeTitleScreen.tscn + welcome_title_screen.gd       # [V6.0.2] Menu Chính chuẩn AAA (Tiếp Tục, Chơi Mới + xác nhận, Cài Đặt, Hướng Dẫn) + TitleScenicCamera
+│   │   ├── settings_panel_view.gd                                  # [V6.0.2] Giao diện Cài Đặt 4 nhóm dùng chung (Menu Chính & Tablet Tab 5), lưu user://truongsa_settings.json
+│   │   ├── joystick_customizer_overlay.gd                          # [V6.0.2] Lớp kéo thả vị trí & cỡ Joystick 75%-150% trực tiếp (layer=48)
+│   │   ├── tactical_hud_widgets.gd                                 # [V6.0.2] Widget Modern Naval Glass chuẩn iPhone 13: HeadingTape 296x44, EOT 96x244, RudderHelm 240x102
+│   │   ├── ExplorationHUD.tscn + exploration_hud.gd                # [V6.0.2] HUD đi bộ/bơi + Joystick Cố Định tùy chỉnh + thanh Kilo 636 FPP + nút 54-62pt
+│   │   ├── VehicleHUD.tscn + vehicle_hud.gd                        # [V6.0.2] Nút lái Trái/Phải 88x74 + bàn đạp Ga/Phanh 94x74 đa chạm + Chạy GPS & Neo Cảng
+│   │   ├── SubmarineHUD.tscn + submarine_hud.gd                    # [V6.0.2] EOT + RudderHelm + nút Vào Khoang [C] + preset độ sâu 64x48 + Sonar 108x108
+│   │   ├── csb8002_hud.gd                                          # [V6.0.2] EOT + RudderHelm + Chạy GPS & Neo Cảng + SAR-01 + Đi Trong Tàu [C]
+│   │   ├── uav_pilot_hud.gd                                        # [V6.0.2] HUD điều khiển UAV-01 & CommanderDrone đồng bộ Joystick Cố Định/Di Động
+│   │   ├── CommanderTablet.tscn + commander_tablet.gd              # [V6.0.2] Bản đồ GPS (vùng chạm POI 36px), Chỉ Huy, Dân Vận, Hồ Sơ, Tab 5 dùng chung SettingsPanelView
+│   │   └── perf_analog_hud.gd                                      # [V6.0.2] Bảng đo FPS/Draw Calls/VRAM thực thời (font 12-14px, nút 38x36)
 │   ├── minigames/ (3)             # fishing_minigame.gd, guitar_minigame.gd, volleyball_minigame.gd
 │   └── systems/ (1)               # sit_chill_controller.gd (ngồi nghỉ băng ghế, ngắm biển/quảng trường)
 ├── scripts/ (8 Python)            # Sinh texture PBR/biển hiệu/lá cây/nội thất/nhân vật & update_apps_json.py
@@ -169,6 +171,10 @@ C:\TruongSaCommander_Godot4\
 - **V5.0.0–V5.0.1 (`bd8e1c8`):** Zero Unicode Emoji (`UIIcons`), Modern Naval Glass HUD, Outward Heel, Tài xế Hùng Dijkstra, bơi biển, đại tu 3 lớp tàu, `UAV-01` & `CommanderDrone`, Chợ Trường Sa, 3 trận địa tên lửa, `DK1/15` Thế Hệ 3 & `VN-8618`, hotfix QA 20 hạng mục trên GPU Vulkan.
 - **V6.0.0:** Đại nâng cấp 5 Wave — Bộ điều khiển đa chạm đặc thù từng phương tiện (bỏ Joystick 4 hướng), camera bám đuôi `lerp_angle` & tinh chỉnh âm thanh PCM; 5 cấp sóng biển + thủy động lực học cưỡi sóng/bọt đập mũi + GPS Autopilot & 1 chạm Neo Cảng; Buồng Lái kính 360° `CSB 8002` nâng vượt ống khói + cầu thang 2 nhịp; `EC225ModelBuilder` siêu thực cho cả 3 trực thăng + sửa hướng đậu tiến trên `CSB 8002`; Xưởng & Ụ nổi `Molniya HQ-375` sống động (6 kỹ sư, 3 điểm hàn, 2 bãi xưởng); Cửa sổ Nhà Thủ Trưởng nhìn Quân Cảng thật 15 Hz, dời cột Hải Đồ Sở Chỉ Huy, Cổng/Khuôn viên & 4 vệ binh HQ, Tháp ATC 4 tầng đi bộ kính 360° kèm báo cáo không lưu `[E]` và nướng lại NavMesh offline toàn đảo.
 - **V6.0.1:** Bản vá toàn diện 19 hạng mục (4 CRITICAL, 11 HIGH, 10 MEDIUM/LOW) trước phát hành `.ipa` — sửa cảm ứng iPhone thật qua `_input()` cho `EOTThrottleSlider` & `ArchipelagoMapCanvas` + mở khóa xoay camera đa chạm trên `ExplorationHUD`; sửa `Neo Cảng`/`Chạy GPS` sống qua Frame 1 & gạt `STOP (0%)` hủy tự lái vô điều kiện; chuẩn hóa bọt sóng Cấp 4 `h_norm` hết mạng nhện/hố đen + chắn sóng Quân Cảng/Cảng Dân Sự 1:1 (`0.24`) + đảo ngược dịch ngang Gerstner + phát hiện dưới nước theo mặt sóng động + khử xung sine tiếng mưa & tăng `+5 dB` máy tàu diesel; thu gọn HUD đáp ứng chống chồng cho iPhone tai thỏ `844×390` & `812×375`; định tuyến biển 2 chiều qua cổng Đông vịnh CQ & pha cuối cập cảng song song/lùi đuôi sạch 100%; sửa cổ bê tông rỗng cầu thang tầng 3->4 Tháp ATC + dời biển tên/bảng lịch bay + bịt khe cửa tầng 4; dời sàn kỹ thuật đuôi `HQ-375`, vạch `CW1` Sở Chỉ Huy, mở cánh cổng ra ngoài & lính gác cổng trên NavMesh; dời cần tời/nhãn `EC-225` + ẩn rotor blur disc khi đậu; dịch camera cửa sổ Nhà Thủ Trưởng qua hàng cột hiên & bịt kín khe góc vát cầu lái `CSB 8002`.
+- **V6.0.2:** 3 Wave nâng cấp toàn diện hiệu năng MetalFX 1080p, nội thất FPP khi đang hành trình & UX chuẩn tay bấm iPhone 13:
+  - *Wave 1 (Hiệu Năng Full HD+ MetalFX, Tản Nhiệt iPhone 13 & Fix Drone NPC/Occluder):* Bật `SCALING_3D_MODE_METALFX_SPATIAL` (`0.84` chuẩn 1080p mặc định mobile), `fps_cap` 30/60, `shader_baker/enabled=true` & `performance_gaming_tier=true` chống khựng PSO; tách `gerstner_ocean_mobile_fast.gdshader` 0 TBDR flush (`RADIAL_SECTORS = 96`), `Sky.PROCESS_MODE_INCREMENTAL`, sửa LOD NPC theo camera hoạt động (bay Drone sát Quảng trường thấy rõ 20+ NPC) và đảo chiều CW chuẩn cho `ArrayOccluder3D`.
+  - *Wave 2 (Xem Khoang Nội Thất FPP Khi Đang Hành Trình/Lặn cho Cả `Kilo 636` & `CSB 8002`):* Thêm `InteriorManager.enter_building_with_swap` / `exit_to_vehicle_with_swap` giúp vào/ra 5 khoang FPP `Kilo 636` ngay cả khi đang chạy/lặn sâu `-45m..-250m` không mất tốc độ hay độ sâu; thống nhất phím `[C]` & nút `Vào Khoang` / `Lái Ngoài Tàu` kèm thanh trạng thái sống ở góc trên; chuyển phím lặn xuống sang `[Z]`/`[PageDown]`.
+  - *Wave 3 (UX Tay Bấm iPhone 13, Joystick Cố Định Tùy Chỉnh & Menu Chính AAA):* Lưu cài đặt độc lập tại `user://truongsa_settings.json` (`hud_ui_scale` mặc định `1.15x` mobile, hỗ trợ lên `1.30x` với `0px` chồng lấn trên mọi HUD); nâng cỡ chữ `>= 12-14px` & nút `48-62px` toàn bộ giao diện; mặc định Joystick Cố Định (`1.45×r` điều khiển, vùng trống ngoài vòng kể cả bên trái đều xoay camera) + `JoystickCustomizerOverlay` kéo thả vị trí & chỉnh cỡ `75%..150%` trực tiếp; dựng Menu Chính chuẩn AAA (`WelcomeTitleScreen` + `TitleScenicCamera` lướt Quân Cảng bình minh + hộp thoại xác nhận Chơi Mới + Hướng Dẫn) dùng chung `SettingsPanelView` với Tablet Tab 5 và nút *Lưu & Về Menu Chính*.
 
 ---
 
@@ -181,6 +187,6 @@ C:\TruongSaCommander_Godot4\
 # 2. Nướng lại NavMesh offline khi sửa địa hình/công trình đảo
 & "C:\Tools\Godot\Godot_v4.7.2-stable_win64_console.exe" --headless --path "C:\TruongSaCommander_Godot4" -- --bake-navmesh
 
-# 3. Gắn tag & kích hoạt GitHub Actions dựng TruongSaCommander-6.0.1.ipa + cập nhật SideStore apps.json
-git tag v6.0.1; if ($?) { git push origin main --tags }
+# 3. Gắn tag & kích hoạt GitHub Actions dựng TruongSaCommander-6.0.2.ipa + cập nhật SideStore apps.json
+git tag v6.0.2; if ($?) { git push origin main --tags }
 ```

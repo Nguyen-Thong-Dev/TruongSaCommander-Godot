@@ -16,6 +16,8 @@ signal load_requested
 signal outfit_modal_requested
 signal direct_command_kilo636_requested
 signal flycam_requested
+signal joystick_customizer_requested
+signal return_to_main_menu_requested
 
 const MAP_POIS: Array[Dictionary] = [
 	{"id": "home", "icon": "home", "name": "Nhà Riêng Thủ Trưởng", "pos": Vector3(113.2, 2.65, -125.2), "yaw": -PI * 0.5, "col": Color(1.0, 0.86, 0.34), "tp": true},
@@ -157,7 +159,7 @@ class ArchipelagoMapCanvas extends Control:
 
 	func _handle_tap(tap_pos: Vector2) -> void:
 		var best_poi: Dictionary = {}
-		var best_d := 26.0
+		var best_d := 36.0
 		for poi in MAP_POIS:
 			var wp: Vector3 = poi["pos"]
 			var sp := _world_to_screen(wp.x, wp.z)
@@ -273,7 +275,7 @@ class ArchipelagoMapCanvas extends Control:
 				if UIIcons != null:
 					draw_texture_rect(UIIcons.get_icon(str(u[3]), ucol), Rect2(sp - Vector2(6.0, 6.0), Vector2(12.0, 12.0)), false)
 				if font != null:
-					draw_string(font, sp + Vector2(10.0, 4.0), str(u[0]), HORIZONTAL_ALIGNMENT_LEFT, -1, 11, ucol)
+					draw_string(font, sp + Vector2(10.0, 4.0), str(u[0]), HORIZONTAL_ALIGNMENT_LEFT, -1, 12, ucol)
 
 		# 5. Landmark POIs (Vector UIIcons + clean labels)
 		for poi in MAP_POIS:
@@ -293,7 +295,7 @@ class ArchipelagoMapCanvas extends Control:
 				draw_arc(sp, 13.0, 0.0, TAU, 24, Color(1.0, 0.95, 0.45), 2.2, true)
 			var skip_dup_csb_lbl := (str(poi["id"]) == "csb8002" and csb_pos.distance_to(Vector2(wp.x, wp.z)) < 45.0)
 			if font != null and not skip_dup_csb_lbl and (zoom_px_per_m > 0.22 or not bool(poi["tp"]) or str(poi["id"]) in ["dk1", "stt", "sinhton", "namyet", "plaza"]):
-				draw_string(font, sp + Vector2(11.0, 4.0), str(poi["name"]), HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(0.95, 0.98, 1.0, 0.94))
+				draw_string(font, sp + Vector2(11.0, 4.0), str(poi["name"]), HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(0.95, 0.98, 1.0, 0.94))
 
 		# 6. Player Position Marker
 		draw_circle(p_sc, 6.5, Color(1.0, 0.98, 0.96))
@@ -302,6 +304,7 @@ class ArchipelagoMapCanvas extends Control:
 
 
 var _safe_root: Control = null
+var _frame: PanelContainer = null
 var _tab_buttons: Array[Button] = []
 var _tab_pages: Array[Control] = []
 var _active_tab: int = 0
@@ -330,16 +333,8 @@ var _photo_thumb_cache: Dictionary = {} # path -> ImageTexture
 var _pending_thumb_loads: Array[Dictionary] = []
 var _cmd_refresh_accum: float = 0.0
 
-# Tab 5 Settings refs
-var _lbl_sens_val: Label = null
-var _lbl_vol_val: Label = null
-var _lbl_speed_val: Label = null
-var _lbl_wave_val: Label = null
-var _wave_level_btns: Array[Button] = []
-var _lbl_gfx_val: Label = null
-var _btn_ocean_battery: Button = null
-var _btn_virtual_joystick: Button = null
-var _btn_perf_analog: Button = null
+# Tab 5 Shared SettingsPanelView
+var _settings_view: SettingsPanelView = null
 
 var _style_panel: StyleBoxFlat = null
 var _style_card: StyleBoxFlat = null
@@ -356,7 +351,14 @@ func _ready() -> void:
 	_init_styles()
 	_build_tablet_ui()
 	get_viewport().size_changed.connect(_apply_safe_area)
+	if GameState != null and not GameState.settings_changed.is_connected(_apply_safe_area):
+		GameState.settings_changed.connect(_apply_safe_area)
 	_apply_safe_area()
+
+
+func _exit_tree() -> void:
+	if GameState != null and GameState.settings_changed.is_connected(_apply_safe_area):
+		GameState.settings_changed.disconnect(_apply_safe_area)
 
 	IslandCommandManager.garrison_order_changed.connect(func(_a, _b, _c) -> void: _refresh_command_tab())
 	IslandCommandManager.fleet_status_changed.connect(_refresh_command_tab)
@@ -432,14 +434,14 @@ func _make_btn(txt: String, min_sz: Vector2, style: StyleBox = null, col: Color 
 	b.focus_mode = Control.FOCUS_NONE
 	b.text = txt
 	b.custom_minimum_size = min_sz
-	b.add_theme_font_size_override("font_size", 12)
+	b.add_theme_font_size_override("font_size", 14)
 	b.add_theme_color_override("font_color", col)
 	var st := style if style != null else _style_btn
 	b.add_theme_stylebox_override("normal", st)
 	b.add_theme_stylebox_override("hover", st)
 	b.add_theme_stylebox_override("pressed", _style_btn_pressed)
 	if not icon_id.is_empty():
-		UIIcons.apply_button_icon(b, icon_id, 17, icon_tint)
+		UIIcons.apply_button_icon(b, icon_id, 18, icon_tint)
 	b.pressed.connect(func() -> void:
 		if AudioManager != null and AudioManager.has_method("play_ui_click"):
 			AudioManager.call("play_ui_click")
@@ -458,28 +460,28 @@ func _build_tablet_ui() -> void:
 	_safe_root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	add_child(_safe_root)
 
-	var frame := PanelContainer.new()
-	frame.name = "TabletFrame"
-	frame.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	frame.offset_left = 10.0
-	frame.offset_top = 6.0
-	frame.offset_right = -10.0
-	frame.offset_bottom = -6.0
-	frame.add_theme_stylebox_override("panel", _style_panel)
-	_safe_root.add_child(frame)
+	_frame = PanelContainer.new()
+	_frame.name = "TabletFrame"
+	_frame.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_frame.offset_left = 8.0
+	_frame.offset_top = 4.0
+	_frame.offset_right = -8.0
+	_frame.offset_bottom = -4.0
+	_frame.add_theme_stylebox_override("panel", _style_panel)
+	_safe_root.add_child(_frame)
 
 	var marg := MarginContainer.new()
 	marg.add_theme_constant_override("margin_left", 14)
 	marg.add_theme_constant_override("margin_top", 10)
 	marg.add_theme_constant_override("margin_right", 14)
 	marg.add_theme_constant_override("margin_bottom", 10)
-	frame.add_child(marg)
+	_frame.add_child(marg)
 
 	var root_vb := VBoxContainer.new()
 	root_vb.add_theme_constant_override("separation", 8)
 	marg.add_child(root_vb)
 
-	# Header + 5 App Tabs + Close Button (all >= 44pt height!)
+	# Header + 5 App Tabs + Close Button (ergonomic 50pt height!)
 	var top_bar := HBoxContainer.new()
 	top_bar.add_theme_constant_override("separation", 6)
 	root_vb.add_child(top_bar)
@@ -493,13 +495,13 @@ func _build_tablet_ui() -> void:
 	]
 	for i in range(tab_defs.size()):
 		var ti := i
-		var tb := _make_btn(str(tab_defs[i][0]), Vector2(0, 44), _style_btn, Color(0.95, 0.99, 1.0), str(tab_defs[i][1]), tab_defs[i][2])
+		var tb := _make_btn(str(tab_defs[i][0]), Vector2(0, 50), _style_btn, Color(0.95, 0.99, 1.0), str(tab_defs[i][1]), tab_defs[i][2])
 		tb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		tb.pressed.connect(func() -> void: select_tab(ti))
 		top_bar.add_child(tb)
 		_tab_buttons.append(tb)
 
-	var btn_close := _make_btn("Đóng", Vector2(92, 44), _style_btn_danger, Color(1.0, 0.94, 0.92), "close", Color(1.0, 0.82, 0.78))
+	var btn_close := _make_btn("Đóng", Vector2(104, 50), _style_btn_danger, Color(1.0, 0.94, 0.92), "close", Color(1.0, 0.82, 0.78))
 	btn_close.pressed.connect(close_tablet)
 	top_bar.add_child(btn_close)
 
@@ -680,7 +682,7 @@ func _build_tab_command(parent: Control) -> Control:
 
 	_lbl_fleet_status = Label.new()
 	_lbl_fleet_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_lbl_fleet_status.add_theme_font_size_override("font_size", 11)
+	_lbl_fleet_status.add_theme_font_size_override("font_size", 13)
 	_lbl_fleet_status.add_theme_color_override("font_color", Color(0.76, 0.92, 0.98))
 	right_vb.add_child(_lbl_fleet_status)
 
@@ -720,7 +722,7 @@ func _build_csb8002_fleet_card(parent: VBoxContainer) -> void:
 
 	_lbl_csb8002_status = Label.new()
 	_lbl_csb8002_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_lbl_csb8002_status.add_theme_font_size_override("font_size", 11)
+	_lbl_csb8002_status.add_theme_font_size_override("font_size", 13)
 	_lbl_csb8002_status.add_theme_color_override("font_color", Color(0.76, 0.94, 1.0))
 	_lbl_csb8002_status.text = "Trạng thái: Neo Cầu Cảng 3 · HDG 180° · 0.0 kt | SAR: Đậu Sàn Đáp"
 	vb.add_child(_lbl_csb8002_status)
@@ -1008,7 +1010,7 @@ func _refresh_civic_tab() -> void:
 			var sl2 := Label.new()
 			sl2.text = str(sit["desc"])
 			sl2.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-			sl2.add_theme_font_size_override("font_size", 11)
+			sl2.add_theme_font_size_override("font_size", 13)
 			sinfo.add_child(sl2)
 
 			if not s_done:
@@ -1173,7 +1175,7 @@ func _refresh_profile_tab() -> void:
 		wc.add_theme_stylebox_override("panel", _style_btn_active if got else _style_card)
 		w_grid.add_child(wc)
 		var wcol := Color(0.54, 0.98, 0.68) if got else Color(0.76, 0.86, 0.94)
-		var wl := UIIcons.make_icon_label("check" if got else "lock", "%s\n%s" % [w["title"], w["desc"]], 11, wcol, wcol, 16)
+		var wl := UIIcons.make_icon_label("check" if got else "lock", "%s\n%s" % [w["title"], w["desc"]], 13, wcol, wcol, 16)
 		(wl.get_child(1) as Label).autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		wc.add_child(wl)
 
@@ -1210,7 +1212,7 @@ func _refresh_profile_tab() -> void:
 					_pending_thumb_loads.append({"path": fpath, "rect": tr})
 			var pl := Label.new()
 			pl.text = "%s (%s)" % [str(pe.get("title", "Ảnh Trường Sa")), str(pe.get("time", ""))]
-			pl.add_theme_font_size_override("font_size", 11)
+			pl.add_theme_font_size_override("font_size", 12)
 			pvb.add_child(pl)
 
 	# 4. 30-Entry Commander Diary ("Nhật Ký Thủ Trưởng")
@@ -1233,229 +1235,28 @@ func _refresh_profile_tab() -> void:
 			d_grid.add_child(dc)
 			var dcol := Color(0.98, 0.96, 0.86) if unlocked else Color(0.58, 0.68, 0.78)
 			var dtxt := ("%s\n%s" % [str(d_item["title"]), str(d_item["text"])]) if unlocked else ("%s\n(Chưa mở khóa — hãy tiếp tục khám phá Trường Sa!)" % str(d_item["title"]))
-			var dl := UIIcons.make_icon_label("book" if unlocked else "lock", dtxt, 11, dcol, dcol, 15)
+			var dl := UIIcons.make_icon_label("book" if unlocked else "lock", dtxt, 13, dcol, dcol, 15)
 			(dl.get_child(1) as Label).autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 			dc.add_child(dl)
 
 
 # ==============================================================================
-# TAB 5 — CÀI ĐẶT (GRAPHICS, SENSITIVITY, VOLUME, TIME SPEED 1x–10x)
+# TAB 5 — CÀI ĐẶT (SHARED SettingsPanelView IN "ingame" MODE)
 # ==============================================================================
 func _build_tab_settings(parent: Control) -> Control:
-	var sc := ScrollContainer.new()
-	sc.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	parent.add_child(sc)
-
-	var vb := VBoxContainer.new()
-	vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	vb.add_theme_constant_override("separation", 12)
-	sc.add_child(vb)
-
-	# 1. Graphics Quality (Mượt / Cao / Tối Đa)
-	var c1 := PanelContainer.new()
-	c1.add_theme_stylebox_override("panel", _style_card)
-	vb.add_child(c1)
-	var v1 := VBoxContainer.new()
-	v1.add_theme_constant_override("separation", 8)
-	c1.add_child(v1)
-	_lbl_gfx_val = Label.new()
-	_lbl_gfx_val.add_theme_font_size_override("font_size", 14)
-	_lbl_gfx_val.add_theme_color_override("font_color", Color(1.0, 0.90, 0.42))
-	v1.add_child(_lbl_gfx_val)
-	var r1 := HBoxContainer.new()
-	r1.add_theme_constant_override("separation", 8)
-	v1.add_child(r1)
-	var gfx_names := ["Mượt (Pin lâu · 60 FPS)", "Cao (Metal 2x MSAA)", "Tối Đa (4x MSAA)"]
-	for gi in range(3):
-		var g_idx := gi
-		var b := _make_btn(gfx_names[gi], Vector2(180, 46))
-		b.pressed.connect(func() -> void:
-			GameState.apply_graphics_quality(g_idx)
-			_refresh_settings_tab()
-		)
-		r1.add_child(b)
-
-	_btn_ocean_battery = _make_btn("Chế độ Biển Tiết Kiệm Pin iOS: TẮT", Vector2(360, 44), null, Color(0.95, 0.99, 1.0), "battery", Color(0.45, 0.96, 0.70))
-	_btn_ocean_battery.pressed.connect(func() -> void:
-		GameState.apply_ocean_battery_saver(not GameState.ocean_battery_saver)
-		_refresh_settings_tab()
-	)
-	v1.add_child(_btn_ocean_battery)
-
-	# 2. Virtual Joystick Toggle & Touch Look Sensitivity
-	var c2 := PanelContainer.new()
-	c2.add_theme_stylebox_override("panel", _style_card)
-	vb.add_child(c2)
-	var v2 := VBoxContainer.new()
-	v2.add_theme_constant_override("separation", 8)
-	c2.add_child(v2)
-	_btn_virtual_joystick = _make_btn("Joystick Ảo Trên Màn Hình: TẮT", Vector2(360, 44), null, Color(0.95, 0.99, 1.0), "joystick", Color(0.48, 0.92, 1.0))
-	_btn_virtual_joystick.pressed.connect(func() -> void:
-		GameState.apply_show_virtual_joystick(not GameState.show_virtual_joystick)
-		_refresh_settings_tab()
-	)
-	v2.add_child(_btn_virtual_joystick)
-	_btn_perf_analog = _make_btn("Bảng Đồng Hồ Hiệu Suất Analog (FPS/DC/VRAM): TẮT", Vector2(360, 44), null, Color(0.95, 0.99, 1.0), "chart", Color(1.0, 0.88, 0.42))
-	_btn_perf_analog.pressed.connect(func() -> void:
-		GameState.apply_show_perf_analog_hud(not GameState.show_perf_analog_hud)
-		_refresh_settings_tab()
-	)
-	v2.add_child(_btn_perf_analog)
-	_lbl_sens_val = Label.new()
-	_lbl_sens_val.add_theme_font_size_override("font_size", 13)
-	v2.add_child(_lbl_sens_val)
-	var sl_sens := HSlider.new()
-	sl_sens.min_value = 0.4
-	sl_sens.max_value = 2.0
-	sl_sens.step = 0.1
-	sl_sens.value = GameState.touch_sensitivity
-	sl_sens.custom_minimum_size = Vector2(0, 36)
-	sl_sens.value_changed.connect(func(v: float) -> void:
-		GameState.apply_touch_sensitivity(v)
-		_refresh_settings_tab()
-	)
-	v2.add_child(sl_sens)
-
-	# 3. Master Audio Volume
-	var c3 := PanelContainer.new()
-	c3.add_theme_stylebox_override("panel", _style_card)
-	vb.add_child(c3)
-	var v3 := VBoxContainer.new()
-	c3.add_child(v3)
-	_lbl_vol_val = Label.new()
-	_lbl_vol_val.add_theme_font_size_override("font_size", 13)
-	v3.add_child(_lbl_vol_val)
-	var sl_vol := HSlider.new()
-	sl_vol.min_value = 0.0
-	sl_vol.max_value = 1.0
-	sl_vol.step = 0.05
-	sl_vol.value = GameState.master_volume
-	sl_vol.custom_minimum_size = Vector2(0, 36)
-	sl_vol.value_changed.connect(func(v: float) -> void:
-		GameState.apply_master_volume(v)
-		_refresh_settings_tab()
-	)
-	v3.add_child(sl_vol)
-
-	# 4. Time Speed (1x–10x) & Quick Weather Controls
-	var c4 := PanelContainer.new()
-	c4.add_theme_stylebox_override("panel", _style_card)
-	vb.add_child(c4)
-	var v4 := VBoxContainer.new()
-	v4.add_theme_constant_override("separation", 8)
-	c4.add_child(v4)
-	_lbl_speed_val = Label.new()
-	_lbl_speed_val.add_theme_font_size_override("font_size", 13)
-	v4.add_child(_lbl_speed_val)
-	var r4 := HBoxContainer.new()
-	r4.add_theme_constant_override("separation", 8)
-	v4.add_child(r4)
-	for spd in [1.0, 2.0, 5.0, 10.0]:
-		var sv: float = spd
-		var bs := _make_btn("%.0fx" % sv, Vector2(82, 44), null, Color(0.95, 0.99, 1.0), "fast_forward", Color(0.54, 0.94, 1.0))
-		bs.pressed.connect(func() -> void:
-			GameState.time_paused = false
-			GameState.set_time_speed_multiplier(sv)
-			_refresh_settings_tab()
-		)
-		r4.add_child(bs)
-	var bp := _make_btn("Tạm dừng", Vector2(114, 44), null, Color(0.95, 0.99, 1.0), "pause", Color(0.84, 0.94, 1.0))
-	bp.pressed.connect(func() -> void:
-		GameState.time_paused = not GameState.time_paused
-		_refresh_settings_tab()
-	)
-	r4.add_child(bp)
-	var bt2 := _make_btn("+2 Giờ", Vector2(96, 44), _style_btn_gold, Color(1.0, 0.94, 0.56), "clock", Color(1.0, 0.88, 0.42))
-	bt2.pressed.connect(func() -> void:
-		GameState.advance_time_hours(2.0)
-		_refresh_settings_tab()
-	)
-	r4.add_child(bt2)
-	var bw := _make_btn("Đổi Thời Tiết", Vector2(138, 44), null, Color(0.95, 0.99, 1.0), "cloud", Color(0.54, 0.94, 1.0))
-	bw.pressed.connect(func() -> void:
-		GameState.cycle_weather()
-		_refresh_settings_tab()
-	)
-	r4.add_child(bw)
-
-	# 4b. V6.0 Wave 2: 5-Level Ocean Wave Scale Setting (Êm Ả | Nhẹ | Chuẩn | Lớn | Biển Động)
-	var sep_wave := HSeparator.new()
-	v4.add_child(sep_wave)
-
-	_lbl_wave_val = Label.new()
-	_lbl_wave_val.add_theme_font_size_override("font_size", 13)
-	_lbl_wave_val.add_theme_color_override("font_color", Color(0.62, 0.92, 1.0))
-	v4.add_child(_lbl_wave_val)
-
-	var r_wave := HBoxContainer.new()
-	r_wave.add_theme_constant_override("separation", 6)
-	v4.add_child(r_wave)
-	_wave_level_btns.clear()
-	var wave_cols: Array[Color] = [
-		Color(0.52, 0.96, 0.88),
-		Color(0.48, 0.90, 1.0),
-		Color(0.68, 0.94, 0.62),
-		Color(1.0, 0.86, 0.40),
-		Color(1.0, 0.56, 0.44),
-	]
-	for wi in range(GameState.WAVE_LEVEL_SHORT_LABELS.size()):
-		var w_idx := wi
-		var w_ico := "storm" if wi == 4 else "swim"
-		var b_wave := _make_btn(GameState.WAVE_LEVEL_SHORT_LABELS[wi], Vector2(0, 44), null, Color(0.95, 0.99, 1.0), w_ico, wave_cols[wi])
-		b_wave.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		b_wave.pressed.connect(func() -> void:
-			GameState.set_wave_scale_level(w_idx, false)
-			_refresh_settings_tab()
-		)
-		r_wave.add_child(b_wave)
-		_wave_level_btns.append(b_wave)
-
-	return sc
+	_settings_view = SettingsPanelView.new()
+	_settings_view.name = "TabletSettingsPanelView"
+	_settings_view.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_settings_view.setup("ingame")
+	_settings_view.joystick_customizer_requested.connect(func() -> void: joystick_customizer_requested.emit())
+	_settings_view.return_to_main_menu_requested.connect(func() -> void: return_to_main_menu_requested.emit())
+	parent.add_child(_settings_view)
+	return _settings_view
 
 
 func _refresh_settings_tab() -> void:
-	var g_labels := ["Mượt", "Cao", "Tối Đa"]
-	if _lbl_gfx_val != null:
-		_lbl_gfx_val.text = "[ĐỒ HỌA] Chất lượng đồ họa Metal / Vulkan: %s" % g_labels[clampi(GameState.graphics_quality, 0, 2)]
-	if _btn_ocean_battery != null:
-		var bs_on := GameState.ocean_battery_saver
-		_btn_ocean_battery.text = "Chế độ Biển Tiết Kiệm Pin iOS: %s (Tắt khúc xạ screen_tex)" % ("BẬT · Nhẹ GPU" if bs_on else "TẮT · Biển trong suốt")
-		var st := _style_btn_active if bs_on else _style_btn
-		_btn_ocean_battery.add_theme_stylebox_override("normal", st)
-		_btn_ocean_battery.add_theme_stylebox_override("hover", st)
-	if _btn_virtual_joystick != null:
-		var joy_on := GameState.show_virtual_joystick
-		_btn_virtual_joystick.text = "Joystick Ảo Trên Màn Hình: %s" % ("BẬT · Kéo bằng tay / chuột trái" if joy_on else "TẮT · Dùng bàn phím WASD")
-		var jst := _style_btn_active if joy_on else _style_btn
-		_btn_virtual_joystick.add_theme_stylebox_override("normal", jst)
-		_btn_virtual_joystick.add_theme_stylebox_override("hover", jst)
-	if _btn_perf_analog != null:
-		var perf_on := GameState.show_perf_analog_hud
-		_btn_perf_analog.text = "Đồng Hồ Hiệu Suất Analog (FPS · ms · DC · VRAM): %s" % ("BẬT · Phím F3" if perf_on else "TẮT · Phím F3")
-		var pst := _style_btn_active if perf_on else _style_btn
-		_btn_perf_analog.add_theme_stylebox_override("normal", pst)
-		_btn_perf_analog.add_theme_stylebox_override("hover", pst)
-	if _lbl_sens_val != null:
-		_lbl_sens_val.text = "[CẢM ỨNG] Độ nhạy xoay camera cảm ứng: %.1fx" % GameState.touch_sensitivity
-	if _lbl_vol_val != null:
-		_lbl_vol_val.text = "[ÂM THANH] Âm lượng hệ thống (Còi báo động, Sonar, Tiếng Cá Voi): %d%%" % int(round(GameState.master_volume * 100.0))
-	if _lbl_speed_val != null:
-		var p_txt := "ĐANG TẠM DỪNG" if GameState.time_paused else ("%.0fx" % GameState.time_speed_minutes_per_sec)
-		_lbl_speed_val.text = "[THỜI GIAN] Tốc độ thời gian 24h: %s  |  Hiện tại: %s · %s" % [p_txt, GameState.get_time_string(), GameState.get_weather_label_vi()]
-	if _lbl_wave_val != null:
-		_lbl_wave_val.text = "[SÓNG BIỂN] Cấp Độ Sóng Biển: %s (%.2fx · Biên độ mục tiêu %.2fm)" % [
-			GameState.get_wave_level_label(),
-			GameState.get_wave_level_scale(),
-			GameState._target_wave_height,
-		]
-	for wi in range(_wave_level_btns.size()):
-		var wb := _wave_level_btns[wi]
-		if wb == null:
-			continue
-		var wst := _style_btn_active if wi == GameState.wave_scale_level else _style_btn
-		wb.add_theme_stylebox_override("normal", wst)
-		wb.add_theme_stylebox_override("hover", wst)
+	if _settings_view != null:
+		_settings_view.refresh_from_state()
 
 
 func bind_player(player: Node3D) -> void:
@@ -1552,22 +1353,25 @@ func _unhandled_key_input(event: InputEvent) -> void:
 
 
 func _apply_safe_area() -> void:
-	var vp_size := get_viewport().get_visible_rect().size
-	if vp_size.x <= 0.0 or vp_size.y <= 0.0 or _safe_root == null:
+	var vp := get_viewport()
+	if vp == null or _safe_root == null:
 		return
-	var pad := 10.0
-	var il := pad; var it := pad; var ir := pad; var ib := pad
-	if OS.has_feature("mobile"):
-		var ss := Vector2(DisplayServer.screen_get_size())
-		var safe := DisplayServer.get_display_safe_area()
-		if ss.x > 0.0 and ss.y > 0.0 and safe.size.x > 0 and safe.size.y > 0:
-			var sx := vp_size.x / ss.x
-			var sy := vp_size.y / ss.y
-			il += clampf(float(safe.position.x) * sx, 0.0, vp_size.x * 0.22)
-			it += clampf(float(safe.position.y) * sy, 0.0, vp_size.y * 0.22)
-			ir += clampf((ss.x - float(safe.end.x)) * sx, 0.0, vp_size.x * 0.22)
-			ib += clampf((ss.y - float(safe.end.y)) * sy, 0.0, vp_size.y * 0.22)
-	_safe_root.offset_left = il
-	_safe_root.offset_top = it
-	_safe_root.offset_right = -ir
-	_safe_root.offset_bottom = -ib
+	var vp_size := vp.get_visible_rect().size
+	if vp_size.x <= 0.0 or vp_size.y <= 0.0:
+		return
+	TacticalHUDWidgets.apply_ios_safe_area(_safe_root, vp, 12.0)
+	var safe_w := maxf(320.0, vp_size.x - _safe_root.offset_left + _safe_root.offset_right)
+	if _frame != null:
+		# Strictly clamp TabletFrame within safe_h - 24px (12px safe_root top+bottom) so 1.30x UI scale never clips!
+		_frame.offset_left = 4.0
+		_frame.offset_top = 0.0
+		_frame.offset_right = -4.0
+		_frame.offset_bottom = 0.0
+	var compact_tabs := safe_w < 1040.0
+	var short_titles := ["Bản Đồ", "Chỉ Huy", "Dân Vận", "Hồ Sơ", "Cài Đặt"]
+	var full_titles := ["Bản Đồ & GPS", "Chỉ Huy Đảo & Hạm Đội", "Dân Vận", "Hồ Sơ & Nhật Ký", "Cài Đặt"]
+	for i in range(mini(_tab_buttons.size(), 5)):
+		var tb := _tab_buttons[i]
+		if tb != null:
+			tb.text = short_titles[i] if compact_tabs else full_titles[i]
+			tb.add_theme_font_size_override("font_size", 13 if compact_tabs else 14)
