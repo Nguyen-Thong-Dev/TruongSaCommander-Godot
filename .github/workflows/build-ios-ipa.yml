@@ -15,6 +15,7 @@ on:
         type: choice
         options:
           - "macos-15-intel"
+          - "macos-26-intel"
           - "macos-15"
           - "macos-latest"
       release_notes:
@@ -116,6 +117,19 @@ jobs:
               f.write(txt)
           print(f"Synced export_presets.cfg iOS version -> {ver}")
           PY
+
+      - name: Select Xcode 26+ SDK (required by Godot 4.7.2 iOS template)
+        shell: bash
+        run: |
+          set -euo pipefail
+          XCODE_APP="$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -n 1 || true)"
+          if [ -n "$XCODE_APP" ] && [ -d "$XCODE_APP/Contents/Developer" ]; then
+            echo "Selecting ${XCODE_APP}..."
+            sudo xcode-select -s "${XCODE_APP}/Contents/Developer"
+          fi
+          xcode-select -p
+          xcodebuild -version
+          xcodebuild -showsdks | grep -i iphoneos || true
 
       - name: Import Godot project & export unsigned iOS Xcode project
         shell: bash
