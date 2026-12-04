@@ -1,12 +1,12 @@
 extends CanvasLayer
 class_name VehicleHUD
 
-## V6.0 Wave 1 — Modern Naval Glass HUD for CommanderJeep (UAZ-469), CQBoat (CQ-01) & HelicopterEC225
-## - Digital speedometer card (KM/H + Gear P/R/N/D for Jeep; KT for CQ-01; KT + ALT m for EC-225)
+## V6.0.4 — Modern Naval Glass HUD for CommanderJeep (UAZ-469), CQBoat (CQ-01), CSBRhibCano (CSB 8002-01) & HelicopterEC225
+## - Digital speedometer card (KM/H + Gear P/R/N/D for Jeep; KT for CQ-01 & RHIB; KT + ALT m for EC-225)
 ## - Top-Center HeadingTapeControl (scrolling compass + GPS target arrow)
-## - Adaptive action buttons (Đèn / Còi / Tài Xế Hùng / Về Bến CQ / Bay Ngắm Đảo / DK1, 100% UIIcons)
+## - Adaptive action buttons (Đèn / Còi / Tài Xế Hùng / Thủy Thủ Lái / Cẩu Lên Tàu / Chạy GPS / Neo Cảng, 100% UIIcons)
 ## - Dedicated multi-touch Left/Right Steer buttons + Steering Wheel Indicator (Bottom-Left) &
-##   PHANH / LÙI + GA pedals (Bottom-Right) for Jeep & CQ-01; hidden completely for EC-225!
+##   PHANH / LÙI + GA pedals (Bottom-Right) for Jeep, CQ-01 & RHIB; hidden completely for EC-225!
 
 signal exit_vehicle_pressed
 signal vehicle_action_pressed(action_id: String)
@@ -71,7 +71,7 @@ class SteerAngleIndicator extends Control:
 
 
 var _active_vehicle: Node = null
-var _vehicle_kind: String = "jeep" # "jeep" | "cq" | "heli"
+var _vehicle_kind: String = "jeep" # "jeep" | "cq" | "rhib" | "heli"
 var _safe_root: Control = null
 
 var _ico_vehicle: TextureRect = null
@@ -111,6 +111,8 @@ var _gas_touch_id: int = -1
 var _brake_touch_id: int = -1
 var _btn_gps_auto: Button = null
 var _btn_dock_port: Button = null
+var _btn_hoist: Button = null
+var _btn_chauffeur_switch: Button = null
 var _update_timer: float = 0.0
 
 var _style_glass: StyleBoxFlat = null
@@ -615,7 +617,9 @@ func hide_hud() -> void:
 
 func _detect_vehicle_kind() -> void:
 	_vehicle_kind = "jeep"
-	if _active_vehicle is CQBoat:
+	if _active_vehicle != null and _active_vehicle.has_method("get_vehicle_hud_kind"):
+		_vehicle_kind = str(_active_vehicle.call("get_vehicle_hud_kind"))
+	elif _active_vehicle is CQBoat:
 		_vehicle_kind = "cq"
 	elif _active_vehicle is HelicopterEC225:
 		_vehicle_kind = "heli"
@@ -623,11 +627,13 @@ func _detect_vehicle_kind() -> void:
 		match _vehicle_kind:
 			"cq":
 				_ico_vehicle.texture = UIIcons.get_icon("boat", Color(0.38, 0.96, 0.72))
+			"rhib":
+				_ico_vehicle.texture = UIIcons.get_icon("boat", Color(1.0, 0.56, 0.24))
 			"heli":
 				_ico_vehicle.texture = UIIcons.get_icon("helicopter", Color(1.0, 0.80, 0.34))
 			_:
 				_ico_vehicle.texture = UIIcons.get_icon("jeep", Color(0.76, 0.96, 0.42))
-	var show_drive_ctrls := (_vehicle_kind == "jeep" or _vehicle_kind == "cq")
+	var show_drive_ctrls := (_vehicle_kind == "jeep" or _vehicle_kind == "cq" or _vehicle_kind == "rhib")
 	if _steer_cluster != null:
 		_steer_cluster.visible = show_drive_ctrls
 	if _pedal_bar != null:
@@ -640,28 +646,36 @@ func _detect_vehicle_kind() -> void:
 func set_actions(actions: Array[Dictionary]) -> void:
 	for b in _action_buttons:
 		if is_instance_valid(b):
+			if b.get_parent() != null:
+				b.get_parent().remove_child(b)
 			b.queue_free()
 	_action_buttons.clear()
 	_btn_gps_auto = null
 	_btn_dock_port = null
+	_btn_hoist = null
+	_btn_chauffeur_switch = null
 	if _action_bar == null:
 		return
+	var drive_mode := (_vehicle_kind == "jeep" or _vehicle_kind == "cq" or _vehicle_kind == "rhib")
 	for a in actions:
 		var aid: String = str(a.get("id", ""))
 		if aid.is_empty() or aid == "cam":
 			continue
 		var ico := _action_id_to_icon(aid)
-		var st := _style_gold if (aid == "heli_fly_dk1") else _style_btn
-		var min_w := 92.0 if (_vehicle_kind == "jeep" or _vehicle_kind == "cq") else 108.0
+		var st := _style_gold if (aid == "heli_fly_dk1" or aid == "hoist") else _style_btn
+		var min_w := 92.0 if drive_mode else 108.0
 		var ico_tint := Color(0.68, 0.94, 1.0)
 		if aid == "gps_auto":
-			min_w = 104.0
+			min_w = 98.0 if _vehicle_kind == "rhib" else 104.0
 			ico_tint = Color(1.0, 0.90, 0.42)
 		elif aid == "dock":
 			min_w = 104.0
 			ico_tint = Color(0.56, 0.94, 1.0)
-		elif aid == "beacon" and _vehicle_kind == "cq":
-			min_w = 82.0
+		elif aid == "hoist":
+			min_w = 108.0
+			ico_tint = Color(1.0, 0.90, 0.42)
+		elif aid == "beacon" and (_vehicle_kind == "cq" or _vehicle_kind == "rhib"):
+			min_w = 78.0 if _vehicle_kind == "rhib" else 82.0
 		var btn := _make_btn(str(a.get("label", aid)), Vector2(min_w, 50), st, Color(0.95, 0.99, 1.0), ico, ico_tint)
 		btn.set_meta("base_min_w", min_w)
 		if aid == "gps_auto":
@@ -670,18 +684,56 @@ func set_actions(actions: Array[Dictionary]) -> void:
 		elif aid == "dock":
 			btn.name = "AutoDockPortBtn"
 			_btn_dock_port = btn
+		elif aid == "hoist":
+			btn.name = "HoistRhibBtn"
+			_btn_hoist = btn
 		btn.pressed.connect(func() -> void: vehicle_action_pressed.emit(aid))
 		_action_bar.add_child(btn)
 		_action_buttons.append(btn)
 
-	# For CommanderJeep: add quick "Tài Xế Hùng" button so Commander can seamlessly hand wheel to Orderly!
+	# Ensure contextual "Cẩu Lên Tàu" button exists for RHIB even if custom actions omitted it
+	if _vehicle_kind == "rhib" and _btn_hoist == null and _active_vehicle != null and _active_vehicle.has_method("can_hoist_now"):
+		var b_hoist := _make_btn("Cẩu Lên Tàu", Vector2(108, 50), _style_gold, Color(1.0, 0.95, 0.68), "csb", Color(1.0, 0.90, 0.42))
+		b_hoist.name = "HoistRhibBtn"
+		b_hoist.set_meta("base_min_w", 108.0)
+		b_hoist.pressed.connect(func() -> void: vehicle_action_pressed.emit("hoist"))
+		_action_bar.add_child(b_hoist)
+		_action_buttons.append(b_hoist)
+		_btn_hoist = b_hoist
+
+	# Quick gold Chauffeur / Coxswain handover button for Jeep ("Tài Xế Hùng") & RHIB ("Thủy Thủ Lái")!
 	if _vehicle_kind == "jeep" and _active_vehicle != null:
 		var b_chauf := _make_btn("Tài Xế Hùng", Vector2(124, 50), _style_gold, Color(1.0, 0.95, 0.68), "soldier", Color(1.0, 0.88, 0.42))
+		b_chauf.name = "ChauffeurSwitchBtn"
 		b_chauf.set_meta("base_min_w", 124.0)
 		b_chauf.pressed.connect(func() -> void: chauffeur_switch_requested.emit())
 		_action_bar.add_child(b_chauf)
 		_action_buttons.append(b_chauf)
+		_btn_chauffeur_switch = b_chauf
+	elif _vehicle_kind == "rhib" and _active_vehicle != null:
+		var b_cox := _make_btn("Thủy Thủ Lái", Vector2(118, 50), _style_gold, Color(1.0, 0.95, 0.68), "soldier", Color(1.0, 0.88, 0.42))
+		b_cox.name = "CoxswainSwitchBtn"
+		b_cox.set_meta("base_min_w", 118.0)
+		b_cox.pressed.connect(func() -> void: chauffeur_switch_requested.emit())
+		_action_bar.add_child(b_cox)
+		_action_buttons.append(b_cox)
+		_btn_chauffeur_switch = b_cox
+
+	_sync_rhib_hoist_button()
 	_apply_responsive_layout()
+
+
+func _sync_rhib_hoist_button() -> void:
+	if _btn_hoist == null or not is_instance_valid(_btn_hoist):
+		return
+	var can_hoist := false
+	if _active_vehicle != null and is_instance_valid(_active_vehicle) and _active_vehicle.has_method("can_hoist_now"):
+		can_hoist = bool(_active_vehicle.call("can_hoist_now"))
+	_btn_hoist.visible = can_hoist
+	_btn_hoist.disabled = not can_hoist
+	var hst := _style_gold if can_hoist else _style_btn
+	_btn_hoist.add_theme_stylebox_override("normal", hst)
+	_btn_hoist.add_theme_stylebox_override("hover", hst)
 
 
 func _action_id_to_icon(aid: String) -> String:
@@ -692,6 +744,8 @@ func _action_id_to_icon(aid: String) -> String:
 			return "light"
 		"dock", "return_berth":
 			return "anchor"
+		"hoist":
+			return "csb"
 		"gps_auto", "autopilot_gps":
 			return "gps"
 		"heli_tour_island":
@@ -775,6 +829,32 @@ func _refresh_telemetry() -> void:
 			var dst := _style_gold if is_dock else _style_btn
 			_btn_dock_port.add_theme_stylebox_override("normal", dst)
 			_btn_dock_port.add_theme_stylebox_override("hover", dst)
+	elif _vehicle_kind == "rhib":
+		var spd_mps: float = absf(float(_active_vehicle.get("_speed_mps")))
+		var kts := spd_mps * 1.94384
+		var yaw_v: float = float(_active_vehicle.get("_yaw"))
+		var fwd2 := Vector2(-sin(yaw_v), -cos(yaw_v))
+		hdg_deg = fposmod(rad_to_deg(atan2(fwd2.x, -fwd2.y)), 360.0)
+		var is_gps := bool(_active_vehicle.get("_gps_autopilot"))
+		var can_hoist := bool(_active_vehicle.call("can_hoist_now")) if _active_vehicle.has_method("can_hoist_now") else false
+		if _lbl_speed_num != null:
+			_lbl_speed_num.text = "%.1f" % kts
+		if _lbl_speed_unit != null:
+			_lbl_speed_unit.text = "KT"
+		if _lbl_badge != null:
+			_lbl_badge.text = "GPS" if is_gps else ("CẨU" if can_hoist else "RHIB")
+		if _lbl_subinfo != null:
+			_lbl_subinfo.text = "CSB 8002-01"
+		if _steer_indicator != null:
+			var rhib_steer := float(_active_vehicle.get("_steer_angle"))
+			_steer_indicator.set_steer_norm(rhib_steer, 28.0, "BÁNH LÁI")
+		if _btn_gps_auto != null and is_instance_valid(_btn_gps_auto):
+			var gps_pinned := GameState != null and bool(GameState.gps_active)
+			_btn_gps_auto.text = "Dừng GPS" if is_gps else "Chạy GPS"
+			var gst := _style_gold if is_gps else (_style_active_cyan if gps_pinned else _style_btn)
+			_btn_gps_auto.add_theme_stylebox_override("normal", gst)
+			_btn_gps_auto.add_theme_stylebox_override("hover", gst)
+		_sync_rhib_hoist_button()
 	elif _vehicle_kind == "heli":
 		var spd_mps: float = float(_active_vehicle.get("_cur_speed_mps"))
 		var kts := int(round(spd_mps * 1.94384))

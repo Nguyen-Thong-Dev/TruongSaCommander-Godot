@@ -285,9 +285,21 @@ var _btn_sit_photo: Button = null
 var _btn_sit_stand: Button = null
 var _sit_status_base: String = "Đang ngồi hóng gió ngắm biển Trường Sa · Hồi Thể Lực..."
 
+const DEFAULT_CHAUFFEUR_DEST_DEFS: Array = [
+	["Nhà Riêng", "home"],
+	["Đài CH", "hq"],
+	["Sân Bay", "plane"],
+	["Chợ Đảo", "market"],
+	["Thị Trấn", "clinic"],
+	["Quân Cảng", "anchor"],
+	["Cảng Khách", "port"],
+	["Âu Tàu", "fish"],
+]
+
 var _chauffeur_layer: Control = null
 var _chauffeur_top_pill: PanelContainer = null
 var _chauffeur_top_right: HBoxContainer = null
+var _ico_chauffeur: TextureRect = null
 var _lbl_chauffeur_status: Label = null
 var _btn_chauf_cam: Button = null
 var _btn_chauf_map: Button = null
@@ -849,7 +861,8 @@ func _build_chauffeur_overlay() -> void:
 	ch_hb.add_theme_constant_override("separation", 7)
 	ch_hb.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_chauffeur_top_pill.add_child(ch_hb)
-	ch_hb.add_child(UIIcons.make_icon_rect("jeep", 17, Color(0.76, 0.96, 0.42)))
+	_ico_chauffeur = UIIcons.make_icon_rect("jeep", 17, Color(0.76, 0.96, 0.42))
+	ch_hb.add_child(_ico_chauffeur)
 
 	_lbl_chauffeur_status = Label.new()
 	_lbl_chauffeur_status.name = "LblChauffeurStatus"
@@ -912,27 +925,7 @@ func _build_chauffeur_overlay() -> void:
 	_chauffeur_dest_grid.add_theme_constant_override("v_separation", 4)
 	_chauffeur_dest_bar.add_child(_chauffeur_dest_grid)
 
-	_chauffeur_dest_btns.clear()
-	var dest_defs := [
-		["Nhà Riêng", "home"],
-		["Đài CH", "hq"],
-		["Sân Bay", "plane"],
-		["Chợ Đảo", "market"],
-		["Thị Trấn", "clinic"],
-		["Quân Cảng", "anchor"],
-		["Cảng Khách", "port"],
-		["Âu Tàu", "fish"],
-	]
-	for i in range(dest_defs.size()):
-		var idx := i
-		var b := _make_btn(str(dest_defs[i][0]), Vector2(78, 48), _style_btn, Color(0.95, 0.99, 1.0), str(dest_defs[i][1]), Color(0.75, 0.95, 1.0))
-		b.name = "BtnChauffeurDest_%d" % i
-		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		b.clip_text = true
-		b.add_theme_font_size_override("font_size", 12)
-		b.pressed.connect(func() -> void: chauffeur_dest_selected.emit(idx))
-		_chauffeur_dest_grid.add_child(b)
-		_chauffeur_dest_btns.append(b)
+	set_chauffeur_profile(DEFAULT_CHAUFFEUR_DEST_DEFS, "Xuống Xe", "Ghế Phụ UAZ-469 · Công vụ Hùng chờ lệnh điểm đến")
 
 
 func _build_camera_photo_overlay() -> void:
@@ -1384,6 +1377,62 @@ func _refresh_sit_chill_label() -> void:
 	if _lbl_sit_status == null:
 		return
 	_lbl_sit_status.text = "%s  ·  Thể lực %d%%" % [_sit_status_base, int(round(GameState.stamina))]
+
+
+func set_chauffeur_profile(dest_defs: Array, exit_label: String = "Xuống Xe", header_title: String = "") -> void:
+	if _chauffeur_dest_grid == null:
+		return
+	var use_defs: Array = dest_defs if not dest_defs.is_empty() else DEFAULT_CHAUFFEUR_DEST_DEFS
+	for b in _chauffeur_dest_btns:
+		if b != null and is_instance_valid(b):
+			if b.get_parent() != null:
+				b.get_parent().remove_child(b)
+			b.queue_free()
+	_chauffeur_dest_btns.clear()
+	_chauffeur_active_dest = -1
+
+	var first_icon := ""
+	for i in range(use_defs.size()):
+		var idx := i
+		var entry: Variant = use_defs[i]
+		var lbl := ""
+		var ico := "gps"
+		if entry is Array:
+			var arr := entry as Array
+			if arr.size() >= 1:
+				lbl = str(arr[0])
+			if arr.size() >= 2:
+				ico = str(arr[1])
+		elif entry is Dictionary:
+			var d := entry as Dictionary
+			lbl = str(d.get("short", d.get("label", d.get("name", ""))))
+			ico = str(d.get("icon", "gps"))
+		else:
+			lbl = str(entry)
+		if i == 0:
+			first_icon = ico
+		var b := _make_btn(lbl, Vector2(78, 48), _style_btn, Color(0.95, 0.99, 1.0), ico, Color(0.75, 0.95, 1.0))
+		b.name = "BtnChauffeurDest_%d" % i
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		b.clip_text = true
+		b.add_theme_font_size_override("font_size", 12)
+		b.pressed.connect(func() -> void: chauffeur_dest_selected.emit(idx))
+		_chauffeur_dest_grid.add_child(b)
+		_chauffeur_dest_btns.append(b)
+
+	if _btn_chauf_exit != null:
+		_btn_chauf_exit.text = exit_label if not exit_label.is_empty() else "Xuống Xe"
+	if _lbl_chauffeur_status != null:
+		if not header_title.is_empty():
+			_lbl_chauffeur_status.text = header_title
+		elif dest_defs.is_empty():
+			_lbl_chauffeur_status.text = "Ghế Phụ UAZ-469 · Công vụ Hùng chờ lệnh điểm đến"
+	if _ico_chauffeur != null and UIIcons != null:
+		var h_lo := (header_title + " " + exit_label).to_lower()
+		var is_marine := (first_icon == "csb" or first_icon == "boat" or h_lo.contains("xuồng") or h_lo.contains("rhib") or h_lo.contains("thủy thủ"))
+		_ico_chauffeur.texture = UIIcons.get_icon("boat", Color(1.0, 0.58, 0.26)) if is_marine else UIIcons.get_icon("jeep", Color(0.76, 0.96, 0.42))
+	if _safe_root != null and is_inside_tree():
+		_apply_safe_area()
 
 
 func set_chauffeur_status(status_text: String, active_dest_idx: int = -1) -> void:

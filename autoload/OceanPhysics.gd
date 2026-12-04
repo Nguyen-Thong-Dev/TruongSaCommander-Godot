@@ -317,8 +317,38 @@ func _segment_hits_truong_sa_complex(a: Vector2, b: Vector2, is_small_boat: bool
 	return false
 
 
-func _get_offshore_obstacles(is_small_boat: bool) -> Array[Array]:
+func _is_inside_fishing_lock_basin(p: Vector2) -> bool:
+	return p.x >= -278.0 and p.x <= -155.0 and p.y >= -115.5 and p.y <= -49.0
+
+
+func _push_out_rect_xz(p: Vector2, x0: float, x1: float, z0: float, z1: float) -> Vector2:
+	if p.x > x0 and p.x < x1 and p.y > z0 and p.y < z1:
+		var d_left := p.x - x0
+		var d_right := x1 - p.x
+		var d_north := p.y - z0
+		var d_south := z1 - p.y
+		var m := minf(minf(d_left, d_right), minf(d_north, d_south))
+		if m == d_left:
+			return Vector2(x0, p.y)
+		elif m == d_right:
+			return Vector2(x1, p.y)
+		elif m == d_north:
+			return Vector2(p.x, z0)
+		else:
+			return Vector2(p.x, z1)
+	return p
+
+
+func _get_offshore_obstacles(is_small_boat: bool, is_shallow_rhib: bool = false) -> Array[Array]:
 	# Each entry: [center: Vector2, rx: float, rz: float]
+	if is_shallow_rhib:
+		return [
+			[Vector2(-720.0, -1650.0), 92.0 * 1.07, 62.0 * 1.07], # Song Tu Tay t_min = 1.07
+			[Vector2(1320.0,   340.0), 78.0 * 1.07, 50.0 * 1.07], # Sinh Ton t_min = 1.07
+			[Vector2(-1350.0, -280.0), 86.0 * 1.07, 56.0 * 1.07], # Nam Yet t_min = 1.07
+			[Vector2(1555.0,  1315.0), 19.5,        19.5],        # DK1/15 Block A R = 19.5m (West boat landing!)
+			[Vector2(1555.0,  1285.0), 13.5,        13.5],        # DK1/15 Block B pilings
+		]
 	if is_small_boat:
 		return [
 			[Vector2(-720.0, -1650.0), 124.0, 94.0],  # Song Tu Tay + 32m
@@ -335,13 +365,66 @@ func _get_offshore_obstacles(is_small_boat: bool) -> Array[Array]:
 
 
 ## Clamps any user GPS pin (even inside Truong Sa Island, piers, satellite islands or DK1/15)
-## to safe navigable offshore water (48-65m offshore for large ships, 26-35m for CQ-01).
-func clamp_marine_destination(raw_target_xz: Vector2, is_small_boat: bool = false) -> Vector2:
+## to safe navigable offshore water (48-65m offshore for large ships, 26-35m for CQ-01,
+## or shallow-draft RHIB beach/pier/DK1-landing limits when is_shallow_rhib == true).
+func clamp_marine_destination(raw_target_xz: Vector2, is_small_boat: bool = false, is_shallow_rhib: bool = false) -> Vector2:
 	var p := raw_target_xz
-	var max_r := 2680.0 if is_small_boat else 3320.0
+	var max_r := 2680.0 if (is_small_boat or is_shallow_rhib) else 3320.0
 	var r_len := p.length()
 	if r_len > max_r and r_len > 0.001:
 		p = p * (max_r / r_len)
+
+	if is_shallow_rhib:
+		for _pass in range(2):
+			# 1. Truong Sa Lon shallow sandy beach shelf (t_min = 1.095 -> depth ~= -0.26m; preserve dredged SW Fishing Lock!)
+			if not _is_inside_fishing_lock_basin(p):
+				var t_isl := get_normalized_island_t(p.x, p.y)
+				if t_isl < 1.095:
+					var rel := p - ISLAND_CENTER
+					if rel.length_squared() < 1.0:
+						rel = Vector2(0.0, 1.0)
+					var ang := atan2(rel.y, rel.x)
+					var safe_r := truong_sa_shore_radius(ang) * 1.0955
+					p = ISLAND_CENTER + rel.normalized() * safe_r
+
+			# 2. Tight pier & breakwater footprints (2.4m RHIB clearance -> allows docking alongside all piers & inside Fishing Lock!)
+			p = _push_out_rect_xz(p, 7.6, 252.4, -14.8, 8.4)          # Main Naval Pier + CQ step + Extended Spine
+			p = _push_out_rect_xz(p, 139.6, 174.5, 6.0, 102.5)        # Finger Pier 2 + Molniya 377
+			p = _push_out_rect_xz(p, 193.5, 228.5, 6.0, 110.5)        # Finger Pier 3 + Molniya 378
+			p = _push_out_rect_xz(p, 247.6, 356.5, -16.5, 16.5)       # Zone B Technical Apron
+			p = _push_out_rect_xz(p, 289.5, 316.5, 14.0, 98.5)        # Floating Drydock
+			p = _push_out_rect_xz(p, 343.5, 364.5, -16.5, 126.5)      # SE Breakwater
+			p = _push_out_rect_xz(p, 319.5, 364.5, 107.5, 126.5)      # SE Breakwater South Spur
+			p = _push_out_rect_xz(p, 3.5, 24.5, -110.5, -7.5)         # South Naval Causeway
+			p = _push_out_rect_xz(p, -112.4, -14.5, -50.4, -29.6)     # Mainland Passenger Port Quay
+			p = _push_out_rect_xz(p, -76.4, -35.6, -58.4, -47.0)      # Mainland Terminal North Apron
+			p = _push_out_rect_xz(p, -31.4, -16.6, -110.4, -46.0)     # West Port Causeway
+			# SW Fishing Lock breakwaters & quays (26m West mouth x=-285, z in [-88.5..-67.5] stays open!)
+			p = _push_out_rect_xz(p, -281.5, -242.5, -141.5, -124.5)  # LockArmNW_Horiz
+			p = _push_out_rect_xz(p, -293.5, -276.5, -141.5, -88.5)   # LockArmNW_Vert
+			p = _push_out_rect_xz(p, -293.5, -276.5, -67.5, -45.5)    # LockArmSW_Vert
+			p = _push_out_rect_xz(p, -293.5, -139.5, -50.5, -33.5)    # LockArmSouth
+			p = _push_out_rect_xz(p, -156.5, -139.5, -120.5, -45.5)   # LockArmEast
+			p = _push_out_rect_xz(p, -247.5, -145.5, -140.5, -115.5)  # Main Fishing Quay
+			p = _push_out_rect_xz(p, -214.8, -205.2, -118.0, -72.5)   # Fishing Jetty Spur
+
+			# 3. 3 Satellite Islands (t_min = 1.07 right alongside South concrete piers!) & DK1/15 (R = 19.5m West boat landing!)
+			for obs in _get_offshore_obstacles(true, true):
+				var oc: Vector2 = obs[0]
+				var orx: float = obs[1]
+				var orz: float = obs[2]
+				var d := p - oc
+				var en := Vector2(d.x / orx, d.y / orz)
+				var el := en.length()
+				if el < 1.0:
+					var dir_n := Vector2(-1.0, 0.0) if (el < 0.001 and oc.x > 1400.0 and oc.y > 1000.0) else (Vector2(0.0, 1.0) if el < 0.001 else (en / el))
+					p = oc + Vector2(dir_n.x * (orx + 0.10), dir_n.y * (orz + 0.10))
+
+			# 4. Keep clear of solid Satellite Island South Concrete Piers while allowing alongside berthing (x_local = +-7.8)
+			p = _push_out_rect_xz(p, -726.8, -713.2, -1604.5, -1577.2) # Song Tu Tay South Pier
+			p = _push_out_rect_xz(p, 1313.2, 1326.8, 376.5, 404.2)     # Sinh Ton South Pier
+			p = _push_out_rect_xz(p, -1356.8, -1343.2, -239.0, -211.5) # Nam Yet South Pier
+		return p
 
 	# V6.0.1: Preserve navigable North-of-Pier CQ Cove targets for small boats (and gate large vessels cleanly to East Gate!)
 	if p.x >= 18.0 and p.x <= 355.0 and p.y >= -95.0 and p.y <= -12.0:
@@ -396,7 +479,7 @@ func clamp_marine_destination(raw_target_xz: Vector2, is_small_boat: bool = fals
 				p.x = fx0 - 8.0
 
 		# 4. Push out of 3 Satellite Islands & DK1/15
-		for obs in _get_offshore_obstacles(is_small_boat):
+		for obs in _get_offshore_obstacles(is_small_boat, false):
 			var oc: Vector2 = obs[0]
 			var orx: float = obs[1]
 			var orz: float = obs[2]
@@ -412,20 +495,35 @@ func clamp_marine_destination(raw_target_xz: Vector2, is_small_boat: bool = fals
 
 ## Builds a safe obstacle-avoidance marine waypoint route from `from_xz` to `raw_target_xz`.
 ## Handles harbor departure clearance, Truong Sa / Breakwater perimeter detour, and tangent bypass
-## around Song Tu Tay, Sinh Ton, Nam Yet & DK1/15.
-func build_safe_marine_route(from_xz: Vector2, raw_target_xz: Vector2, is_small_boat: bool = false) -> Array[Vector2]:
-	var goal_xz := clamp_marine_destination(raw_target_xz, is_small_boat)
+## around Song Tu Tay, Sinh Ton, Nam Yet & DK1/15 (with shallow-draft RHIB gates when is_shallow_rhib == true).
+func build_safe_marine_route(from_xz: Vector2, raw_target_xz: Vector2, is_small_boat: bool = false, is_shallow_rhib: bool = false) -> Array[Vector2]:
+	var small_mode := is_small_boat or is_shallow_rhib
+	var goal_xz := clamp_marine_destination(raw_target_xz, small_mode, is_shallow_rhib)
 	var route: Array[Vector2] = []
 	var cur := from_xz
 
-	# 1. Harbor Departure & Bidirectional North-of-Pier CQ Cove Gate (165, -52) <-> (428, -52)
-	var start_in_north_cove := cur.x >= 18.0 and cur.x <= 355.0 and cur.y >= -95.0 and cur.y <= -10.0
-	var goal_in_north_cove := goal_xz.x >= 18.0 and goal_xz.x <= 355.0 and goal_xz.y >= -95.0 and goal_xz.y <= -10.0
-	var route_goal := goal_xz
-	var append_north_cove_entry := false
+	# 1. Harbor Departure & Bidirectional Shallow-Harbor Gates
+	var cove_min_z := -115.0 if is_shallow_rhib else -95.0
+	var start_in_north_cove := cur.x >= 18.0 and cur.x <= 355.0 and cur.y >= cove_min_z and cur.y <= -10.0
+	var goal_in_north_cove := goal_xz.x >= 18.0 and goal_xz.x <= 355.0 and goal_xz.y >= cove_min_z and goal_xz.y <= -10.0
+	var start_in_lock := is_shallow_rhib and _is_inside_fishing_lock_basin(cur)
+	var goal_in_lock := is_shallow_rhib and _is_inside_fishing_lock_basin(goal_xz)
+	var start_in_mainland := is_shallow_rhib and cur.x >= -135.0 and cur.x <= 6.0 and cur.y >= -34.0 and cur.y <= 14.0
+	var goal_in_mainland := is_shallow_rhib and goal_xz.x >= -135.0 and goal_xz.x <= 6.0 and goal_xz.y >= -34.0 and goal_xz.y <= 14.0
+	var start_in_south_harbor := cur.x >= -24.0 and cur.x <= 355.0 and cur.y >= -10.0 and cur.y <= 152.0
+	var goal_in_south_harbor := is_shallow_rhib and goal_xz.x >= -10.0 and goal_xz.x <= 344.0 and goal_xz.y >= 6.0 and goal_xz.y <= 152.0
 
-	if start_in_north_cove:
-		# Departing North-of-Pier CQ cove: ALWAYS route East around SE Breakwater via (165, -52) -> (428, -52)
+	var route_goal := goal_xz
+	var post_waypoints: Array[Vector2] = []
+
+	if start_in_lock:
+		if not goal_in_lock:
+			for wp_l: Vector2 in [Vector2(-248.0, -78.0), Vector2(-285.0, -78.0), Vector2(-322.0, -78.0)]:
+				if cur.distance_to(wp_l) > 10.0:
+					route.append(wp_l)
+					cur = wp_l
+	elif start_in_north_cove:
+		# Departing North-of-Pier CQ cove / SE Beach: ALWAYS route East around SE Breakwater via (165, -52) -> (428, -52)
 		if not goal_in_north_cove:
 			var stage_cq := Vector2(165.0, -52.0)
 			if cur.distance_to(stage_cq) > 18.0:
@@ -435,9 +533,15 @@ func build_safe_marine_route(from_xz: Vector2, raw_target_xz: Vector2, is_small_
 			if cur.distance_to(east_exit) > 18.0:
 				route.append(east_exit)
 				cur = east_exit
-	else:
-		if cur.x >= -24.0 and cur.x <= 355.0 and cur.y >= -10.0 and cur.y <= 152.0:
-			# South Naval Harbor Basin (CSB 8002 Finger Pier 3 East, Kilo 636 Main Pier 1, etc.)
+	elif start_in_mainland:
+		if not goal_in_mainland:
+			var ml_exit := Vector2(clampf(cur.x, -112.0, -28.0), 28.0)
+			if cur.distance_to(ml_exit) > 14.0:
+				route.append(ml_exit)
+				cur = ml_exit
+	elif start_in_south_harbor:
+		# South Naval Harbor Basin (CSB 8002 Finger Pier 3 East, Kilo 636 Main Pier 1, etc.)
+		if not (goal_in_south_harbor and cur.distance_to(goal_xz) < 95.0 and not _segment_hits_truong_sa_complex(cur, goal_xz, small_mode)):
 			var exit_pt: Vector2
 			if cur.x >= 224.0:
 				exit_pt = Vector2(maxf(cur.x, 246.0), 185.0)
@@ -448,49 +552,68 @@ func build_safe_marine_route(from_xz: Vector2, raw_target_xz: Vector2, is_small_
 			if cur.distance_to(exit_pt) > 20.0 and (goal_xz.distance_to(cur) > 35.0):
 				route.append(exit_pt)
 				cur = exit_pt
-		if goal_in_north_cove:
-			# Entering North-of-Pier CQ cove from outside: route around island/breakwater to East Gate (428, -52) -> (165, -52) -> goal!
-			route_goal = Vector2(428.0, -52.0)
-			append_north_cove_entry = true
+
+	# Entry gates when target is inside a sheltered harbor / cove / basin
+	if goal_in_lock and not start_in_lock:
+		route_goal = Vector2(-322.0, -78.0)
+		post_waypoints.append(Vector2(-322.0, -78.0))
+		post_waypoints.append(Vector2(-285.0, -78.0))
+		post_waypoints.append(Vector2(-248.0, -78.0))
+		post_waypoints.append(goal_xz)
+	elif goal_in_north_cove and not start_in_north_cove:
+		route_goal = Vector2(428.0, -52.0)
+		post_waypoints.append(Vector2(428.0, -52.0))
+		post_waypoints.append(Vector2(165.0, -52.0))
+		post_waypoints.append(goal_xz)
+	elif goal_in_mainland and not start_in_mainland:
+		var ml_gate := Vector2(clampf(goal_xz.x, -112.0, -28.0), 28.0)
+		route_goal = ml_gate
+		post_waypoints.append(ml_gate)
+		post_waypoints.append(goal_xz)
+	elif goal_in_south_harbor and not start_in_south_harbor:
+		var sh_gate := Vector2(clampf(goal_xz.x, 42.0, 268.0), 185.0)
+		route_goal = sh_gate
+		post_waypoints.append(sh_gate)
+		post_waypoints.append(goal_xz)
 
 	# 2. Truong Sa Island + Breakwater Perimeter Detour (if direct open leg crosses the island/piers)
-	if _segment_hits_truong_sa_complex(cur, route_goal, is_small_boat):
-		var ring: Array[Vector2] = MARINE_RING_SMALL if is_small_boat else MARINE_RING_LARGE
-		var n := ring.size()
-		var s_idx := _find_best_ring_entry(cur, ring, is_small_boat)
-		var e_idx := _find_best_ring_entry(route_goal, ring, is_small_boat)
+	if not (start_in_north_cove and goal_in_north_cove) and not (start_in_lock and goal_in_lock) and not (start_in_mainland and goal_in_mainland):
+		if _segment_hits_truong_sa_complex(cur, route_goal, small_mode):
+			var ring: Array[Vector2] = MARINE_RING_SMALL if small_mode else MARINE_RING_LARGE
+			var n := ring.size()
+			var s_idx := _find_best_ring_entry(cur, ring, small_mode)
+			var e_idx := _find_best_ring_entry(route_goal, ring, small_mode)
 
-		var cw_pts := _collect_ring_arc(ring, s_idx, e_idx, 1, n)
-		var ccw_pts := _collect_ring_arc(ring, s_idx, e_idx, -1, n)
-		var cw_len := _polyline_length(cur, cw_pts, route_goal)
-		var ccw_len := _polyline_length(cur, ccw_pts, route_goal)
-		var best_arc: Array[Vector2] = cw_pts if cw_len <= ccw_len else ccw_pts
+			var cw_pts := _collect_ring_arc(ring, s_idx, e_idx, 1, n)
+			var ccw_pts := _collect_ring_arc(ring, s_idx, e_idx, -1, n)
+			var cw_len := _polyline_length(cur, cw_pts, route_goal)
+			var ccw_len := _polyline_length(cur, ccw_pts, route_goal)
+			var best_arc: Array[Vector2] = cw_pts if cw_len <= ccw_len else ccw_pts
 
-		# Trim redundant start/end ring vertices when direct leg is already unobstructed!
-		while best_arc.size() >= 2 and not _segment_hits_truong_sa_complex(cur, best_arc[1], is_small_boat):
-			best_arc.remove_at(0)
-		while best_arc.size() >= 2 and not _segment_hits_truong_sa_complex(best_arc[best_arc.size() - 2], route_goal, is_small_boat):
-			best_arc.remove_at(best_arc.size() - 1)
-		if best_arc.size() == 1 and not _segment_hits_truong_sa_complex(cur, route_goal, is_small_boat):
-			best_arc.clear()
+			# Trim redundant start/end ring vertices when direct leg is already unobstructed!
+			while best_arc.size() >= 2 and not _segment_hits_truong_sa_complex(cur, best_arc[1], small_mode):
+				best_arc.remove_at(0)
+			while best_arc.size() >= 2 and not _segment_hits_truong_sa_complex(best_arc[best_arc.size() - 2], route_goal, small_mode):
+				best_arc.remove_at(best_arc.size() - 1)
+			if best_arc.size() == 1 and not _segment_hits_truong_sa_complex(cur, route_goal, small_mode):
+				best_arc.clear()
 
-		for wp in best_arc:
-			route.append(wp)
+			for wp in best_arc:
+				route.append(wp)
 
-	if append_north_cove_entry:
-		route.append(Vector2(428.0, -52.0))
-		route.append(Vector2(165.0, -52.0))
-		route.append(goal_xz)
+	if not post_waypoints.is_empty():
+		for pw in post_waypoints:
+			route.append(pw)
 	else:
 		route.append(goal_xz)
 
 	# 3. Offshore Tangent Bypass around 3 Satellite Islands & DK1/15 (2 passes for clean clearance)
-	var obstacles := _get_offshore_obstacles(is_small_boat)
+	var obstacles := _get_offshore_obstacles(small_mode, is_shallow_rhib)
 	for _pass in range(2):
 		var refined: Array[Vector2] = []
 		var prev := from_xz
 		for nxt in route:
-			var detour := _find_offshore_detour(prev, nxt, obstacles)
+			var detour := _find_offshore_detour(prev, nxt, obstacles, is_shallow_rhib)
 			if detour != Vector2.INF:
 				refined.append(detour)
 			refined.append(nxt)
@@ -500,8 +623,9 @@ func build_safe_marine_route(from_xz: Vector2, raw_target_xz: Vector2, is_small_
 	# 4. Deduplicate near-coincident consecutive waypoints
 	var cleaned: Array[Vector2] = []
 	var last_p := from_xz
+	var dedup_min := 8.0 if is_shallow_rhib else 12.0
 	for wp in route:
-		if wp.distance_to(last_p) > 12.0 or wp == route[route.size() - 1]:
+		if wp.distance_to(last_p) > dedup_min or wp == route[route.size() - 1]:
 			cleaned.append(wp)
 			last_p = wp
 	if cleaned.is_empty():
@@ -543,23 +667,26 @@ func _polyline_length(start_p: Vector2, mid: Array[Vector2], end_p: Vector2) -> 
 	return total
 
 
-func _find_offshore_detour(a: Vector2, b: Vector2, obstacles: Array[Array]) -> Vector2:
+func _find_offshore_detour(a: Vector2, b: Vector2, obstacles: Array[Array], is_shallow_rhib: bool = false) -> Vector2:
 	var ab := b - a
 	var ab_len_sq := ab.length_squared()
 	if ab_len_sq < 4.0:
 		return Vector2.INF
+	var max_t := 0.94 if is_shallow_rhib else 1.0
+	var hit_thresh := 0.92 if is_shallow_rhib else 0.96
+	var clear_pad := 14.0 if is_shallow_rhib else 32.0
 	for obs in obstacles:
 		var oc: Vector2 = obs[0]
 		var orx: float = obs[1]
 		var orz: float = obs[2]
 		var r_max := maxf(orx, orz)
-		var t := clampf((oc - a).dot(ab) / ab_len_sq, 0.0, 1.0)
+		var t := clampf((oc - a).dot(ab) / ab_len_sq, 0.0, max_t)
 		var closest := a + ab * t
 		var rel := closest - oc
 		var norm_e := Vector2(rel.x / orx, rel.y / orz)
-		if norm_e.length() < 0.96:
+		if norm_e.length() < hit_thresh:
 			var perp := Vector2(-ab.y, ab.x).normalized()
 			if rel.length() > 1.0 and rel.dot(perp) < 0.0:
 				perp = -perp
-			return oc + perp * (r_max + 32.0)
+			return oc + perp * (r_max + clear_pad)
 	return Vector2.INF

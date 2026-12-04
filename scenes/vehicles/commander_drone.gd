@@ -48,11 +48,21 @@ const HAND_UP_OFFSET_M: float = 1.5
 const ORBIT_RADIUS_M: float = 28.0
 const ORBIT_ALT_OFFSET_M: float = 22.0
 const ORBIT_ANGULAR_SPEED: float = 0.24
+const CARRIER_ORBIT_RADIUS_M: float = 58.0
+const CARRIER_ORBIT_ALT_OFFSET_M: float = 24.0
+const CARRIER_ORBIT_ANGULAR_SPEED: float = 0.20
+const CARRIER_PANORAMIC_RADIUS_M: float = 80.0
+const CARRIER_PANORAMIC_ALT_OFFSET_M: float = 34.0
+const CARRIER_PANORAMIC_ANGULAR_SPEED: float = 0.16
+const CARRIER_PANORAMIC_ISLAND_DIST_M: float = 950.0
 const SCENIC_CRUISE_SPEED_MPS: float = 16.5
 const SCENIC_ALT_MIN_M: float = 55.0
 const SCENIC_ALT_MAX_M: float = 85.0
 const SCENIC_SPLINE_SAMPLES: int = 120
 const RTH_TRANSIT_CLEARANCE_M: float = 22.0
+const CARRIER_RTH_MIN_TRANSIT_ALT_M: float = 28.0
+const CARRIER_RTH_PURSUIT_SPEED_MPS: float = 24.0
+const CARRIER_RTH_RECOVER_DIST_M: float = 1.05
 const RTH_SKIP_CLIMB_HORIZ_M: float = 4.5
 const LOOK_SENS_RAD_PER_PX: float = 0.0046
 const KEY_LOOK_YAW_SPEED: float = 1.65
@@ -103,6 +113,9 @@ var _buzz_wav: AudioStreamWAV = null
 
 ## Autoload & world references
 var _player_ref: Node3D = null
+var _carrier_node: Node3D = null
+var _carrier_local_pad: Vector3 = Vector3.ZERO
+var _carrier_exclude_rids: Array[RID] = []
 var _ocean_physics: Node = null
 var _game_state: Node = null
 var _ray_query: PhysicsRayQueryParameters3D = null
@@ -189,7 +202,11 @@ func _exit_tree() -> void:
 	if _tpp_cam != null and is_instance_valid(_tpp_cam):
 		_tpp_cam.current = false
 	_ir_env = null
+	if _ray_query != null:
+		_ray_query.exclude = []
 	_ray_query = null
+	_carrier_exclude_rids.clear()
+	_carrier_node = null
 	_player_ref = null
 
 
@@ -201,6 +218,7 @@ func deploy_from_player(player: Node3D) -> bool:
 	if player == null or not is_instance_valid(player):
 		return false
 	_player_ref = player
+	_clear_carrier_binding()
 	if _state != DroneState.STOWED:
 		_sync_active_camera()
 		return true
@@ -252,6 +270,68 @@ func deploy_from_player(player: Node3D) -> bool:
 	return true
 
 
+func deploy_from_carrier(player: Node3D, carrier: Node3D, local_pad: Vector3) -> bool:
+	if carrier == null or not is_instance_valid(carrier):
+		return false
+	_player_ref = player
+	_carrier_node = carrier
+	_carrier_local_pad = local_pad
+	_carrier_exclude_rids = _collect_carrier_rids(carrier)
+	if _ray_query != null:
+		_ray_query.exclude = _carrier_exclude_rids
+
+	if _state != DroneState.STOWED:
+		_sync_active_camera()
+		return true
+
+	var pad_world := carrier.to_global(local_pad)
+	var cfwd := _get_player_flat_forward(carrier)
+	_launch_home_pos = pad_world
+	_launch_home_fwd = cfwd
+	_launch_start_pos = pad_world
+	var target_hover_y := maxf(
+		pad_world.y + LAUNCH_HOVER_ABOVE_PLAYER_M,
+		_compute_min_altitude(pad_world.x, pad_world.z)
+	)
+	_launch_end_pos = Vector3(pad_world.x, clampf(target_hover_y, MIN_ALTITUDE_FLOOR, MAX_ALTITUDE), pad_world.z)
+
+	var cvel := _get_carrier_velocity()
+	global_position = pad_world
+	_yaw = atan2(-cfwd.x, -cfwd.z)
+	_chassis_pitch = 0.0
+	_chassis_roll = 0.0
+	_gimbal_yaw_offset_rad = 0.0
+	_gimbal_pitch_rad = deg_to_rad(-12.0)
+	_velocity = Vector3(cvel.x, 0.0, cvel.z)
+	_prev_velocity = _velocity
+	_touch_move_xy = Vector2.ZERO
+	_touch_vertical = 0.0
+	_battery_pct = 100.0
+	_launch_elapsed = 0.0
+	_cam_mode = "tpp"
+	_zoom_mult = 1.0
+
+	_launch_has_prev_cam = false
+	var vp := get_viewport()
+	if vp != null:
+		var prev_cam := vp.get_camera_3d()
+		if prev_cam != null and prev_cam != _tpp_cam and prev_cam != _gimbal_cam:
+			_launch_cam_start_xf = prev_cam.global_transform
+			_launch_has_prev_cam = true
+
+	_state = DroneState.LAUNCHING
+	visible = true
+	_tpp_cam_initialized = false
+	_apply_rig_transforms(0.0, true)
+	_sync_active_camera()
+	_update_tpp_camera(0.0, true)
+	_start_buzz_audio()
+
+	drone_deployed.emit()
+	drone_mode_changed.emit("manual")
+	return true
+
+
 func recall_rth() -> void:
 	if _state == DroneState.STOWED:
 		return
@@ -262,12 +342,14 @@ func recall_rth() -> void:
 	var hand_pos := _get_hand_hover_pos()
 	var horiz_dist := Vector2(global_position.x - hand_pos.x, global_position.z - hand_pos.z).length()
 	var home_y := _get_home_pos().y
+	var safe_transit_y := maxf(home_y + RTH_TRANSIT_CLEARANCE_M, CARRIER_RTH_MIN_TRANSIT_ALT_M) if _has_valid_carrier() else (home_y + RTH_TRANSIT_CLEARANCE_M)
 	_rth_transit_y = clampf(
-		maxf(global_position.y, home_y + RTH_TRANSIT_CLEARANCE_M),
+		maxf(global_position.y, safe_transit_y),
 		_compute_min_altitude(global_position.x, global_position.z),
 		MAX_ALTITUDE
 	)
-	_rth_phase = 2 if horiz_dist <= RTH_SKIP_CLIMB_HORIZ_M else 0
+	var skip_climb := (horiz_dist <= RTH_SKIP_CLIMB_HORIZ_M) and ((not _has_valid_carrier()) or (global_position.y >= hand_pos.y))
+	_rth_phase = 2 if skip_climb else 0
 	_rth_timer = 0.0
 	_state = DroneState.RTH
 	drone_mode_changed.emit("rth")
@@ -288,7 +370,7 @@ func set_flight_mode(mode_id: String) -> void:
 			_gimbal_yaw_offset_rad = 0.0
 			drone_mode_changed.emit("manual")
 		"orbit_player", "orbit":
-			var home := _get_home_pos()
+			var home := _carrier_node.global_position if _has_valid_carrier() else _get_home_pos()
 			var rel_xz := Vector2(global_position.x - home.x, global_position.z - home.z)
 			if rel_xz.length_squared() > 1.0:
 				_orbit_angle = atan2(rel_xz.y, rel_xz.x)
@@ -299,7 +381,15 @@ func set_flight_mode(mode_id: String) -> void:
 			_touch_vertical = 0.0
 			drone_mode_changed.emit("orbit_player")
 		"scenic_island", "scenic":
-			_scenic_dist = _find_nearest_scenic_dist(global_position)
+			if _should_panoramic_orbit_carrier():
+				var cpos := _carrier_node.global_position
+				var rel_xz := Vector2(global_position.x - cpos.x, global_position.z - cpos.z)
+				if rel_xz.length_squared() > 1.0:
+					_orbit_angle = atan2(rel_xz.y, rel_xz.x)
+				else:
+					_orbit_angle = _yaw + PI * 0.5
+			else:
+				_scenic_dist = _find_nearest_scenic_dist(global_position)
 			_state = DroneState.SCENIC_ISLAND
 			_touch_move_xy = Vector2.ZERO
 			_touch_vertical = 0.0
@@ -508,7 +598,19 @@ func _process(delta: float) -> void:
 func _tick_launching(dt: float) -> void:
 	_launch_elapsed += dt
 	var u := clampf(_launch_elapsed / LAUNCH_DURATION_SEC, 0.0, 1.0)
-	# Smooth cubic ease-out lift from Commander's hand to +3.2m hover (with [M3] ceiling/roof raycast guard!)
+	var on_carrier := _has_valid_carrier()
+	if on_carrier:
+		var pad_world := _carrier_node.to_global(_carrier_local_pad)
+		_launch_home_pos = pad_world
+		_launch_start_pos = pad_world
+		var target_hover_y := clampf(
+			maxf(pad_world.y + LAUNCH_HOVER_ABOVE_PLAYER_M, _compute_min_altitude(pad_world.x, pad_world.z)),
+			MIN_ALTITUDE_FLOOR,
+			MAX_ALTITUDE
+		)
+		_launch_end_pos = Vector3(pad_world.x, target_hover_y, pad_world.z)
+
+	# Smooth cubic ease-out lift from Commander's hand / moving carrier pad to +3.2m hover (with ceiling raycast guard!)
 	var ease_u := 1.0 - pow(1.0 - u, 3.0)
 	var next_pos := _launch_start_pos.lerp(_launch_end_pos, ease_u)
 	var hit_ceiling := false
@@ -534,7 +636,11 @@ func _tick_launching(dt: float) -> void:
 	if hit_ceiling or u >= 1.0:
 		if not hit_ceiling:
 			global_position = _launch_end_pos
-		_velocity = Vector3.ZERO
+		if on_carrier:
+			var cvel := _get_carrier_velocity()
+			_velocity = Vector3(cvel.x, 0.0, cvel.z)
+		else:
+			_velocity = Vector3.ZERO
 		_state = DroneState.MANUAL
 
 
@@ -608,21 +714,32 @@ func _tick_manual(dt: float) -> void:
 
 
 func _tick_orbit_player(dt: float) -> void:
-	var home := _get_home_pos()
-	var look_pt := home + Vector3(0.0, 1.4, 0.0)
-	_orbit_angle = wrapf(_orbit_angle + ORBIT_ANGULAR_SPEED * dt, -PI, PI)
+	var on_carrier := _has_valid_carrier()
+	var orbit_center := _carrier_node.global_position if on_carrier else _get_home_pos()
+	var look_pt := (orbit_center + Vector3(0.0, 7.5, 0.0)) if on_carrier else (orbit_center + Vector3(0.0, 1.4, 0.0))
+	var radius := CARRIER_ORBIT_RADIUS_M if on_carrier else ORBIT_RADIUS_M
+	var alt_off := CARRIER_ORBIT_ALT_OFFSET_M if on_carrier else ORBIT_ALT_OFFSET_M
+	var ang_spd := CARRIER_ORBIT_ANGULAR_SPEED if on_carrier else ORBIT_ANGULAR_SPEED
+	var cvel := _get_carrier_velocity() if on_carrier else Vector3.ZERO
+	var cvel_h := Vector3(cvel.x, 0.0, cvel.z)
 
-	var target_x := home.x + cos(_orbit_angle) * ORBIT_RADIUS_M
-	var target_z := home.z + sin(_orbit_angle) * ORBIT_RADIUS_M
+	_orbit_angle = wrapf(_orbit_angle + ang_spd * dt, -PI, PI)
+
+	var target_x := orbit_center.x + cos(_orbit_angle) * radius
+	var target_z := orbit_center.z + sin(_orbit_angle) * radius
 	var target_y := clampf(
-		home.y + ORBIT_ALT_OFFSET_M,
+		orbit_center.y + alt_off,
 		_compute_min_altitude(target_x, target_z),
 		MAX_ALTITUDE
 	)
 	var target_pos := Vector3(target_x, target_y, target_z)
-	_steer_towards_target(target_pos, MAX_HORIZ_SPEED, MAX_VERT_SPEED, dt, 3.2)
+	if on_carrier:
+		var tan_ff := Vector3(-sin(_orbit_angle), 0.0, cos(_orbit_angle)) * (radius * ang_spd)
+		_steer_towards_target_ff(target_pos, MAX_HORIZ_SPEED, MAX_VERT_SPEED, dt, 3.6, cvel_h + tan_ff * 0.65, 34.0)
+	else:
+		_steer_towards_target(target_pos, MAX_HORIZ_SPEED, MAX_VERT_SPEED, dt, 3.2)
 
-	# Smoothly face & track Commander below
+	# Smoothly face & track Commander / CSB 8002 below
 	var to_cmd := look_pt - global_position
 	var flat_dist := Vector2(to_cmd.x, to_cmd.z).length()
 	if flat_dist > 0.5:
@@ -634,6 +751,33 @@ func _tick_orbit_player(dt: float) -> void:
 
 
 func _tick_scenic_island(dt: float) -> void:
+	# Offshore Panoramic Carrier Tour: when > 950m from Truong Sa island center, orbit panoramically at 80m around CSB 8002!
+	if _should_panoramic_orbit_carrier():
+		var cpos := _carrier_node.global_position
+		var cvel := _get_carrier_velocity()
+		var cvel_h := Vector3(cvel.x, 0.0, cvel.z)
+		_orbit_angle = wrapf(_orbit_angle + CARRIER_PANORAMIC_ANGULAR_SPEED * dt, -PI, PI)
+		var target_x := cpos.x + cos(_orbit_angle) * CARRIER_PANORAMIC_RADIUS_M
+		var target_z := cpos.z + sin(_orbit_angle) * CARRIER_PANORAMIC_RADIUS_M
+		var target_y := clampf(
+			cpos.y + CARRIER_PANORAMIC_ALT_OFFSET_M + sin(_anim_t * 0.35) * 5.0,
+			_compute_min_altitude(target_x, target_z),
+			MAX_ALTITUDE
+		)
+		var tan_ff := Vector3(-sin(_orbit_angle), 0.0, cos(_orbit_angle)) * (CARRIER_PANORAMIC_RADIUS_M * CARRIER_PANORAMIC_ANGULAR_SPEED)
+		_steer_towards_target_ff(Vector3(target_x, target_y, target_z), MAX_HORIZ_SPEED, MAX_VERT_SPEED, dt, 4.5, cvel_h + tan_ff * 0.65, 34.0)
+
+		var look_ship := cpos + Vector3(0.0, 7.0, 0.0)
+		var to_ship := look_ship - global_position
+		var flat_d := Vector2(to_ship.x, to_ship.z).length()
+		if flat_d > 1.0:
+			var want_y := atan2(-to_ship.x, -to_ship.z)
+			_yaw = lerp_angle(_yaw, want_y, clampf(dt * 3.8, 0.0, 1.0))
+		var want_p := clampf(atan2(to_ship.y, maxf(flat_d, 1.0)), MIN_GIMBAL_PITCH_RAD, MAX_GIMBAL_PITCH_RAD)
+		_gimbal_pitch_rad = lerpf(_gimbal_pitch_rad, want_p, clampf(dt * 3.8, 0.0, 1.0))
+		_gimbal_yaw_offset_rad = lerp_angle(_gimbal_yaw_offset_rad, 0.0, clampf(dt * 3.0, 0.0, 1.0))
+		return
+
 	var cur_target := _sample_scenic_spline(_scenic_dist)
 	var dist_to_spline := global_position.distance_to(cur_target)
 	# Only advance spline once drone smoothly intercepts the loop (zero teleporting!)
@@ -665,41 +809,66 @@ func _tick_scenic_island(dt: float) -> void:
 
 func _tick_rth(dt: float) -> void:
 	_rth_timer += dt
+	var on_carrier := _has_valid_carrier()
 	var hand_pos := _get_hand_hover_pos()
 	var home_y := _get_home_pos().y
+	var cvel := _get_carrier_velocity() if on_carrier else Vector3.ZERO
+	var cvel_h := Vector3(cvel.x, 0.0, cvel.z)
+	var min_transit_y := maxf(home_y + RTH_TRANSIT_CLEARANCE_M, CARRIER_RTH_MIN_TRANSIT_ALT_M) if on_carrier else (home_y + RTH_TRANSIT_CLEARANCE_M)
 	_rth_transit_y = clampf(
-		maxf(_rth_transit_y, home_y + RTH_TRANSIT_CLEARANCE_M),
+		maxf(_rth_transit_y, min_transit_y),
 		_compute_min_altitude(global_position.x, global_position.z),
 		MAX_ALTITUDE
 	)
 
 	match _rth_phase:
-		0: # Phase 0: Climb safely to transit altitude above island obstacles
+		0: # Phase 0: Climb safely to transit altitude (clears CSB 8002 24.8m radar mast!)
 			var climb_goal := Vector3(global_position.x, _rth_transit_y, global_position.z)
-			_steer_towards_target(climb_goal, 6.0, MAX_VERT_SPEED, dt, 2.5)
+			if on_carrier:
+				_steer_towards_target_ff(climb_goal, 8.0, MAX_VERT_SPEED, dt, 2.5, cvel_h, 34.0)
+			else:
+				_steer_towards_target(climb_goal, 6.0, MAX_VERT_SPEED, dt, 2.5)
 			if global_position.y >= _rth_transit_y - 0.85 or _rth_timer > 6.0:
 				_rth_phase = 1
-		1: # Phase 1: Fly smoothly over Commander's position at transit altitude
+		1: # Phase 1: Pursuit & align over moving carrier pad (24 m/s + carrier_vel feedforward!) or Commander
 			var over_home := Vector3(hand_pos.x, _rth_transit_y, hand_pos.z)
-			_steer_towards_target(over_home, MAX_HORIZ_SPEED, MAX_VERT_SPEED, dt, 3.0)
+			if on_carrier:
+				_steer_towards_target_ff(over_home, CARRIER_RTH_PURSUIT_SPEED_MPS, MAX_VERT_SPEED, dt, 3.2, cvel_h, 38.0)
+			else:
+				_steer_towards_target(over_home, MAX_HORIZ_SPEED, MAX_VERT_SPEED, dt, 3.0)
 			var to_home_xz := Vector2(hand_pos.x - global_position.x, hand_pos.z - global_position.z)
 			if to_home_xz.length() > 1.0:
 				var want_yaw := atan2(-to_home_xz.x, -to_home_xz.y)
 				_yaw = lerp_angle(_yaw, want_yaw, clampf(dt * 5.0, 0.0, 1.0))
 			_gimbal_pitch_rad = lerpf(_gimbal_pitch_rad, deg_to_rad(-38.0), clampf(dt * 4.0, 0.0, 1.0))
 			_gimbal_yaw_offset_rad = lerp_angle(_gimbal_yaw_offset_rad, 0.0, clampf(dt * 5.0, 0.0, 1.0))
-			if to_home_xz.length() <= 1.25:
+			var align_r := 2.25 if on_carrier else 1.25
+			if to_home_xz.length() <= align_r:
 				_rth_phase = 2
-		2: # Phase 2: Smooth precision descent into Commander's hand hover position (with [M3] roof/canopy raycast guard!)
+		2: # Phase 2: Smooth precision descent onto moving carrier pad (auto-recover <= 1.05m) or Commander hand
 			var diff := hand_pos - global_position
 			var dist := diff.length()
-			if dist <= 0.45 or _rth_timer > 75.0:
+			var recover_r := CARRIER_RTH_RECOVER_DIST_M if on_carrier else 0.45
+			if dist <= recover_r or _rth_timer > 75.0:
 				global_position = hand_pos
 				_complete_stow_internal(true)
 				return
-			var approach_spd := clampf(dist * 2.2, 2.2, 8.5)
-			var desired_v := (diff / maxf(dist, 0.001)) * approach_spd
-			_velocity = _velocity.move_toward(desired_v, 18.0 * dt)
+
+			var desired_v := Vector3.ZERO
+			if on_carrier:
+				var diff_h := Vector3(diff.x, 0.0, diff.z)
+				var dist_h := diff_h.length()
+				var close_h := clampf(dist_h * 3.8, 0.0, CARRIER_RTH_PURSUIT_SPEED_MPS)
+				var desired_h := cvel_h + ((diff_h / dist_h) * close_h if dist_h > 0.01 else Vector3.ZERO)
+				var vert_mag := clampf(maxf(absf(diff.y) * 2.2, 2.2), 0.0, 9.5)
+				var desired_vy := signf(diff.y) * vert_mag + cvel.y
+				desired_v = Vector3(desired_h.x, desired_vy, desired_h.z)
+				_velocity = _velocity.move_toward(desired_v, 38.0 * dt)
+			else:
+				var approach_spd := clampf(dist * 2.2, 2.2, 8.5)
+				desired_v = (diff / maxf(dist, 0.001)) * approach_spd
+				_velocity = _velocity.move_toward(desired_v, 18.0 * dt)
+
 			var step_rth := _velocity * dt
 			var blocked_by_roof := false
 			if is_inside_tree() and _ray_query != null and step_rth.length_squared() > 0.00001:
@@ -716,12 +885,15 @@ func _tick_rth(dt: float) -> void:
 						_velocity = Vector3.ZERO
 						blocked_by_roof = true
 			if blocked_by_roof:
-				# Commander is standing under a roof/canopy (Market or DK1 overhang) -> stow safely without clipping roof!
+				# Standing under a non-carrier roof/canopy (Market or DK1 overhang) -> stow safely without clipping!
 				_complete_stow_internal(true)
 				return
 			global_position += step_rth
 			var want_yaw := atan2(-_launch_home_fwd.x, -_launch_home_fwd.z)
-			if _player_ref != null and is_instance_valid(_player_ref):
+			if on_carrier:
+				var cf := _get_player_flat_forward(_carrier_node)
+				want_yaw = atan2(-cf.x, -cf.z)
+			elif _player_ref != null and is_instance_valid(_player_ref):
 				var pf := _get_player_flat_forward(_player_ref)
 				want_yaw = atan2(-pf.x, -pf.z)
 			_yaw = lerp_angle(_yaw, want_yaw, clampf(dt * 5.5, 0.0, 1.0))
@@ -730,16 +902,28 @@ func _tick_rth(dt: float) -> void:
 
 
 func _steer_towards_target(target_pos: Vector3, max_h_spd: float, max_v_spd: float, dt: float, slow_radius: float) -> void:
+	_steer_towards_target_ff(target_pos, max_h_spd, max_v_spd, dt, slow_radius, Vector3.ZERO, HORIZ_ACCEL)
+
+
+func _steer_towards_target_ff(
+	target_pos: Vector3,
+	max_h_spd: float,
+	max_v_spd: float,
+	dt: float,
+	slow_radius: float,
+	ff_horiz_vel: Vector3,
+	h_accel: float
+) -> void:
 	var diff := target_pos - global_position
 	var diff_h := Vector3(diff.x, 0.0, diff.z)
 	var dist_h := diff_h.length()
-	var desired_h := Vector3.ZERO
+	var desired_h := Vector3(ff_horiz_vel.x, 0.0, ff_horiz_vel.z)
 	if dist_h > 0.05:
 		var spd_h := max_h_spd * clampf(dist_h / maxf(slow_radius, 0.5), 0.0, 1.0)
-		desired_h = (diff_h / dist_h) * spd_h
+		desired_h += (diff_h / dist_h) * spd_h
 
 	var desired_vy := clampf(diff.y * 2.4, -max_v_spd, max_v_spd)
-	var cur_h := Vector3(_velocity.x, 0.0, _velocity.z).move_toward(desired_h, HORIZ_ACCEL * dt)
+	var cur_h := Vector3(_velocity.x, 0.0, _velocity.z).move_toward(desired_h, h_accel * dt)
 	var cur_vy := move_toward(_velocity.y, desired_vy, VERT_ACCEL * dt)
 	_velocity = Vector3(cur_h.x, cur_vy, cur_h.z)
 	_move_with_collision_avoidance(dt)
@@ -881,7 +1065,8 @@ func _update_tpp_camera(dt: float, immediate: bool) -> void:
 	var desired_look := Vector3.ZERO
 
 	if _state == DroneState.SCENIC_ISLAND:
-		var to_heart := SCENIC_LOOK_TARGET - drone_pos
+		var look_center := (_carrier_node.global_position + Vector3(0.0, 7.0, 0.0)) if _should_panoramic_orbit_carrier() else SCENIC_LOOK_TARGET
+		var to_heart := look_center - drone_pos
 		var flat_h := Vector3(to_heart.x, 0.0, to_heart.z)
 		if flat_h.length_squared() > 25.0:
 			var away_dir := (-flat_h).normalized()
@@ -952,13 +1137,60 @@ func _complete_stow_internal(emit_signal_flag: bool) -> void:
 		_gimbal_cam.current = false
 	if _buzz_audio != null and _buzz_audio.playing:
 		_buzz_audio.stop()
+	_clear_carrier_binding()
 	if emit_signal_flag:
 		drone_recalled.emit()
 
 
 # ==============================================================================
-# HELPERS: ALTITUDE, HOME POSITION, CAMERA LENS, SPLINE, TELEMETRY
+# HELPERS: CARRIER BINDING, ALTITUDE, HOME POSITION, CAMERA LENS, SPLINE, TELEMETRY
 # ==============================================================================
+
+func _has_valid_carrier() -> bool:
+	return _carrier_node != null and is_instance_valid(_carrier_node)
+
+
+func _clear_carrier_binding() -> void:
+	_carrier_node = null
+	_carrier_local_pad = Vector3.ZERO
+	_carrier_exclude_rids.clear()
+	if _ray_query != null:
+		_ray_query.exclude = []
+
+
+func _collect_carrier_rids(carrier: Node3D) -> Array[RID]:
+	var rids: Array[RID] = []
+	if carrier == null or not is_instance_valid(carrier):
+		return rids
+	var stack: Array[Node] = [carrier]
+	while not stack.is_empty():
+		var n: Node = stack.pop_back()
+		if n is CollisionObject3D:
+			rids.append((n as CollisionObject3D).get_rid())
+		for c in n.get_children():
+			stack.push_back(c)
+	return rids
+
+
+func _get_carrier_velocity() -> Vector3:
+	if _has_valid_carrier() and _carrier_node.has_method("get_world_velocity"):
+		var v: Variant = _carrier_node.call("get_world_velocity")
+		if v is Vector3:
+			return v as Vector3
+	return Vector3.ZERO
+
+
+func _should_panoramic_orbit_carrier() -> bool:
+	if not _has_valid_carrier():
+		return false
+	var isl_c := Vector2(0.0, -240.0)
+	if _ocean_physics != null:
+		var cv: Variant = _ocean_physics.get("ISLAND_CENTER")
+		if cv is Vector2:
+			isl_c = cv as Vector2
+	var carrier_xz := Vector2(_carrier_node.global_position.x, _carrier_node.global_position.z)
+	return carrier_xz.distance_to(isl_c) > CARRIER_PANORAMIC_ISLAND_DIST_M
+
 
 func _compute_min_altitude(wx: float, wz: float) -> float:
 	var wave_y := 0.0
@@ -968,12 +1200,16 @@ func _compute_min_altitude(wx: float, wz: float) -> float:
 
 
 func _get_home_pos() -> Vector3:
+	if _has_valid_carrier():
+		return _carrier_node.to_global(_carrier_local_pad)
 	if _player_ref != null and is_instance_valid(_player_ref):
 		return _player_ref.global_position
 	return _launch_home_pos
 
 
 func _get_hand_hover_pos() -> Vector3:
+	if _has_valid_carrier():
+		return _carrier_node.to_global(_carrier_local_pad)
 	if _player_ref != null and is_instance_valid(_player_ref):
 		var pfwd := _get_player_flat_forward(_player_ref)
 		return _player_ref.global_position + pfwd * HAND_FWD_OFFSET_M + Vector3(0.0, HAND_UP_OFFSET_M, 0.0)
@@ -1046,18 +1282,27 @@ func _get_telemetry_flight_mode_id() -> String:
 
 
 func _build_status_text(alt_m: float, spd_mps: float, dist_m: float) -> String:
+	var on_carrier := _has_valid_carrier()
 	match _state:
 		DroneState.STOWED:
 			return "FLYCAM THU GỌN · SẴN SÀNG TRIỂN KHAI"
 		DroneState.LAUNCHING:
+			if on_carrier:
+				return "FLYCAM CẤT CÁNH TỪ CSB 8002 · ALT %dM" % roundi(alt_m)
 			return "FLYCAM CẤT CÁNH · ALT %dM" % roundi(alt_m)
 		DroneState.MANUAL:
 			return "FLYCAM TỰ LÁI · ALT %dM · %d M/S · CÁCH %dM" % [roundi(alt_m), roundi(spd_mps), roundi(dist_m)]
 		DroneState.ORBIT_PLAYER:
+			if on_carrier:
+				return "FLYCAM QUỸ ĐẠO CSB 8002 · R=58M · ALT %dM" % roundi(alt_m)
 			return "FLYCAM QUỸ ĐẠO THỦ TRƯỞNG · R=28M · ALT %dM" % roundi(alt_m)
 		DroneState.SCENIC_ISLAND:
+			if _should_panoramic_orbit_carrier():
+				return "FLYCAM TOÀN CẢNH CSB 8002 · R=80M · ALT %dM" % roundi(alt_m)
 			return "FLYCAM NGẮM TOÀN CẢNH ĐẢO TRƯỜNG SA · ALT %dM" % roundi(alt_m)
 		DroneState.RTH:
+			if on_carrier:
+				return "FLYCAM RTH · ĐANG HẠ CÁNH VỀ BOONG CSB 8002 (%dM)" % roundi(dist_m)
 			return "FLYCAM RTH · ĐANG BAY VỀ THỦ TRƯỞNG (%dM)" % roundi(dist_m)
 	return "FLYCAM THỦ TRƯỞNG"
 

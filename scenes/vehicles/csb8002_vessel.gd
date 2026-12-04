@@ -35,6 +35,21 @@ const MAX_REVERSE_MPS: float = 4.8   # ~9.3 knots astern
 const MPS_TO_KNOTS: float = 1.94384
 const SAMPLE_RATE: int = 22050
 
+const GUN76_COOLDOWN_SEC: float = 1.15
+const GUN76_RECOIL_Z: float = 0.38
+const GUN76_MUZZLE_VEL: float = 155.0
+const GUN76_GRAVITY: float = 18.0
+const GUN76_MAX_YAW_RAD: float = 2.70526   # +-155 deg
+const GUN76_MIN_PITCH_RAD: float = -0.13963 # -8 deg
+const GUN76_MAX_PITCH_RAD: float = 1.18682  # +68 deg
+const GUN76_SHELL_POOL_SIZE: int = 6
+const GUN76_SPLASH_POOL_SIZE: int = 4
+const GUN76_SPLASH_PEAK_H: float = 14.0
+const WC_MAX_YAW_RAD: float = 2.15
+const WC_MIN_PITCH_RAD: float = 0.08
+const WC_MAX_PITCH_RAD: float = 0.56
+const XO_OBSTACLE_LOOKAHEAD_M: float = 120.0
+
 const AUTOPILOT_PATROL_WPS: Array[Vector2] = [
 	Vector2(236.5, 175.0),
 	Vector2(415.0, 265.0),
@@ -147,7 +162,7 @@ var _use_throttle_override: bool = false
 var _anim_t: float = 0.0
 var _crew_anim_accum: float = 0.0
 
-# XO Autopilot State Machine
+# XO Autopilot & Moving-Ship Drone Handover State Machine
 var autopilot_mission: bool = false
 var _ap_mode: String = ""       # "", "patrol", "dk1", "rescue", "return"
 var _ap_phase: int = 0          # 0=idle, 1=horn_depart, 2=cruising, 3=station_hold, 4=berthing
@@ -156,16 +171,34 @@ var _ap_timer: float = 0.0
 var _ap_route: Array[Vector2] = []
 var _ap_mission_label: String = "Neo Cầu Cảng 3"
 var _rescue_arrival_announced: bool = false
+var _drone_remote_paused: bool = false
+var _xo_temp_hold_active: bool = false
+var _xo_hold_speed_mps: float = 0.0
+var _xo_hold_yaw: float = BERTH_YAW
+var _pre_drone_cam_mode: int = 0
+var _pre_drone_walking: bool = false
+var _pre_drone_cic_station: String = ""
+var _pre_drone_hud_visible: bool = false
 
-# Camera Modes & Seamless Onboard Walk State
+# Camera Modes, CIC Combat Stations & Seamless Onboard Walk State
 var _cam_mode: int = 0  # 0 = Exterior Chase, 1 = Panoramic Bridge Helm
 var _is_walking_onboard: bool = false
+var _cic_station: String = ""  # "", "gun_76mm", "gun_23mm", "water_cannon"
+var _cic_return_local_pos: Vector3 = Vector3(-2.55, 5.20, -3.35)
+var _cic_return_local_yaw: float = 0.0
+var _cic_return_local_pitch: float = -0.04
 var _chase_pivot: Node3D = null
 var _chase_cam: Camera3D = null
 var _bridge_pivot: Node3D = null
 var _bridge_cam: Camera3D = null
 var _walk_cam_pivot: Node3D = null
 var _walk_cam: Camera3D = null
+var _cic_76mm_cam_pivot: Node3D = null
+var _cic_76mm_cam: Camera3D = null
+var _cic_23mm_cam_pivot: Node3D = null
+var _cic_23mm_cam: Camera3D = null
+var _cic_wc_cam_pivot: Node3D = null
+var _cic_wc_cam: Camera3D = null
 
 var _orbit_yaw: float = 0.0
 var _orbit_pitch: float = -0.20
@@ -174,6 +207,13 @@ var _cam_idle_timer: float = 0.0
 var _cam_follow_yaw: float = BERTH_YAW
 var _bridge_yaw: float = 0.0
 var _bridge_pitch: float = -0.05
+var _cic_76mm_aim_yaw: float = 0.0
+var _cic_76mm_aim_pitch: float = 0.14
+var _cic_23mm_aim_yaw: float = 0.0
+var _cic_23mm_aim_pitch: float = -0.06
+var _cic_23mm_holding: bool = false
+var _cic_wc_cam_yaw: float = 0.0
+var _cic_wc_cam_pitch: float = -0.14
 
 var _onboard_local_pos: Vector3 = Vector3(0.0, 11.40, -5.0)
 var _onboard_local_yaw: float = 0.0
@@ -181,6 +221,7 @@ var _onboard_local_pitch: float = -0.04
 var _onboard_step_accum: float = 0.0
 var _active_onboard_prompt: String = ""
 var _active_onboard_action: String = ""
+var _in_engine_room: bool = false
 
 var _touch_move: Vector2 = Vector2.ZERO
 var _touch_rudder: float = 0.0
@@ -188,6 +229,17 @@ var _rmb_looking: bool = false
 var _touch_look_sens: float = 0.0046
 var _last_action_frame: int = -1
 var _last_action_id: String = ""
+
+# Bow 76mm Naval Gun System (Zero-Allocation 6-Shell Pool, 4x 14m Splash Pool, Recoil & Unshaded Flash)
+var _gun76_cooldown: float = 0.0
+var _gun76_recoil_z: float = 0.0
+var _gun76_flash_pivot: Node3D = null
+var _gun76_flash_mesh: MeshInstance3D = null
+var _gun76_flash_timer: float = 0.0
+var _shell76_pool: Array[Dictionary] = []
+var _shell76_next_idx: int = 0
+var _splash76_pool: Array[Dictionary] = []
+var _splash76_next_idx: int = 0
 
 # Twin 23mm Naval Autocannons (Zero-Allocation TracerPool, Muzzle Flashes & SplashPool)
 var _firing_burst_remaining: int = 0
@@ -205,8 +257,16 @@ var _splash_pool: Array[Dictionary] = []
 var _splash_next_idx: int = 0
 var _rng := RandomNumberGenerator.new()
 
-# Twin High-Pressure Water Cannons (ImmediateMesh Ribbons + Dynamic Impact Mist GPUParticles3D)
-var _water_cannons_active: bool = false
+# Independent Port & Starboard High-Pressure Water Cannons (ImmediateMesh Ribbons + Impact Mist GPUParticles3D)
+var _wc_active_l: bool = false
+var _wc_yaw_l: float = 0.0
+var _wc_pitch_l: float = 0.30
+var _wc_active_r: bool = false
+var _wc_yaw_r: float = 0.0
+var _wc_pitch_r: float = 0.30
+var _wc_control_side: String = "both" # "left" | "right" | "both"
+var _wc_independent_lock_l: bool = false
+var _wc_independent_lock_r: bool = false
 var _wc_mesh_l: ImmediateMesh = null
 var _wc_mesh_r: ImmediateMesh = null
 var _wc_mi_l: MeshInstance3D = null
@@ -222,11 +282,13 @@ var _wake_mat: ShaderMaterial = null
 var _bow_spray_l: GPUParticles3D = null
 var _bow_spray_r: GPUParticles3D = null
 
-# Weapon & Water Jet Audio (Zero Leaks on _exit_tree!)
+# Weapon, Water Jet & Engine Room Audio (Zero Leaks on _exit_tree!)
 var _cannon_sfx_player: AudioStreamPlayer = null
 var _water_jet_player: AudioStreamPlayer = null
+var _engine_room_player: AudioStreamPlayer = null
 var _wav_cannon_shot: AudioStreamWAV = null
 var _wav_water_jet: AudioStreamWAV = null
+var _wav_engine_room: AudioStreamWAV = null
 var _is_headless: bool = false
 
 
@@ -274,12 +336,19 @@ func _exit_tree() -> void:
 		_wc_mesh_l.clear_surfaces()
 	if _wc_mesh_r != null:
 		_wc_mesh_r.clear_surfaces()
-	for p: AudioStreamPlayer in [_cannon_sfx_player, _water_jet_player]:
+	for p: AudioStreamPlayer in [_cannon_sfx_player, _water_jet_player, _engine_room_player]:
 		if p != null and is_instance_valid(p):
 			p.stop()
 			p.stream = null
 	_wav_cannon_shot = null
 	_wav_water_jet = null
+	_wav_engine_room = null
+	_shell76_pool.clear()
+	_splash76_pool.clear()
+	_tracer_pool.clear()
+	_splash_pool.clear()
+	_hud_ref = null
+	_player_ref = null
 
 
 # ==============================================================================
@@ -484,6 +553,28 @@ func _build_fallback_vessel() -> void:
 	WorldBuilderUtils.add_box(_model_root, Vector3(0.0, 6.6, 3.0), Vector3(9.4, 3.6, 24.0), m_white, false, false)
 	WorldBuilderUtils.add_box(_model_root, Vector3(0.0, 12.8, -5.5), Vector3(9.2, 2.8, 7.2), m_white, false, false)
 	WorldBuilderUtils.add_box(_model_root, Vector3(0.0, 4.5, 29.5), Vector3(11.8, 0.25, 18.0), m_dark, false, false)
+
+	# Bow 76mm Naval Gun Fallback Pivot
+	_turret_76mm_root = Node3D.new()
+	_turret_76mm_root.name = "Turret76mm"
+	_turret_76mm_root.position = Vector3(0.0, 5.88, -26.20)
+	_model_root.add_child(_turret_76mm_root)
+	_turret_76mm_yaw = Node3D.new()
+	_turret_76mm_yaw.name = "Turret76mmYaw"
+	_turret_76mm_root.add_child(_turret_76mm_yaw)
+	WorldBuilderUtils.add_box(_turret_76mm_yaw, Vector3(0.0, 0.95, 0.0), Vector3(2.8, 1.9, 3.4), m_white, false, false)
+	_turret_76mm_pitch = Node3D.new()
+	_turret_76mm_pitch.name = "Turret76mmPitch"
+	_turret_76mm_pitch.position = Vector3(0.0, 1.08, -1.25)
+	_turret_76mm_yaw.add_child(_turret_76mm_pitch)
+	_turret_76mm_barrel = Node3D.new()
+	_turret_76mm_barrel.name = "Turret76mmBarrel"
+	_turret_76mm_pitch.add_child(_turret_76mm_barrel)
+	WorldBuilderUtils.add_box(_turret_76mm_barrel, Vector3(0.0, 0.0, -1.9), Vector3(0.22, 0.22, 3.8), m_navy, false, false)
+	_turret_76mm_muzzle = Node3D.new()
+	_turret_76mm_muzzle.name = "Turret76mmMuzzle"
+	_turret_76mm_muzzle.position = Vector3(0.0, 0.0, -3.88)
+	_turret_76mm_barrel.add_child(_turret_76mm_muzzle)
 
 	# Twin 23mm Turret Pivots
 	for side_idx: int in [0, 1]:
@@ -706,6 +797,49 @@ func _build_cameras() -> void:
 	_walk_cam.current = false
 	_walk_cam_pivot.add_child(_walk_cam)
 
+	# 4. CIC Bow 76mm Naval Gun EO/FCS Camera (mounted cleanly above stealth cupola so barrel recoil & flash stay framed!)
+	_cic_76mm_cam_pivot = Node3D.new()
+	_cic_76mm_cam_pivot.name = "CSBCIC76mmCamPivot"
+	_cic_76mm_cam_pivot.position = Vector3(0.0, 8.75, -26.20)
+	add_child(_cic_76mm_cam_pivot)
+
+	_cic_76mm_cam = Camera3D.new()
+	_cic_76mm_cam.name = "CSBCIC76mmCamera"
+	_cic_76mm_cam.position = Vector3(0.0, 0.55, 1.85)
+	_cic_76mm_cam.fov = 52.0
+	_cic_76mm_cam.near = 0.20
+	_cic_76mm_cam.far = 9500.0
+	_cic_76mm_cam.current = false
+	_cic_76mm_cam_pivot.add_child(_cic_76mm_cam)
+
+	# 5. CIC Twin 23mm Autocannon Gunnery Camera (panoramic view forward of bridge overlooking both 23mm turrets)
+	_cic_23mm_cam_pivot = Node3D.new()
+	_cic_23mm_cam_pivot.name = "CSBCIC23mmCamPivot"
+	_cic_23mm_cam_pivot.position = Vector3(0.0, 10.60, -10.80)
+	add_child(_cic_23mm_cam_pivot)
+
+	_cic_23mm_cam = Camera3D.new()
+	_cic_23mm_cam.name = "CSBCIC23mmCamera"
+	_cic_23mm_cam.fov = 58.0
+	_cic_23mm_cam.near = 0.20
+	_cic_23mm_cam.far = 9500.0
+	_cic_23mm_cam.current = false
+	_cic_23mm_cam_pivot.add_child(_cic_23mm_cam)
+
+	# 6. CIC Elevated Bridge-Roof Water Cannon Observation Camera (clear of radar mast, glides port/stbd/center!)
+	_cic_wc_cam_pivot = Node3D.new()
+	_cic_wc_cam_pivot.name = "CSBCICWaterCannonCamPivot"
+	_cic_wc_cam_pivot.position = Vector3(0.0, 16.65, -8.35)
+	add_child(_cic_wc_cam_pivot)
+
+	_cic_wc_cam = Camera3D.new()
+	_cic_wc_cam.name = "CSBCICWaterCannonCamera"
+	_cic_wc_cam.fov = 66.0
+	_cic_wc_cam.near = 0.20
+	_cic_wc_cam.far = 9500.0
+	_cic_wc_cam.current = false
+	_cic_wc_cam_pivot.add_child(_cic_wc_cam)
+
 
 func _build_weapon_and_water_systems() -> void:
 	# 1. Twin 23mm Muzzle Flash Cones (0.09s unshaded additive cone, render_priority=3 above ocean, 0 dynamic lights!)
@@ -867,6 +1001,143 @@ func _build_weapon_and_water_systems() -> void:
 	_wc_mist_l = _create_water_impact_mist("WaterCannonMistL")
 	_wc_mist_r = _create_water_impact_mist("WaterCannonMistR")
 
+	# 5. Bow 76mm Naval Gun Unshaded Muzzle Flash + 6-Shell Ballistic Pool + 4x 14m Explosive Splash Pool (0 dynamic lights!)
+	if _turret_76mm_muzzle != null:
+		var flash76_mat := StandardMaterial3D.new()
+		flash76_mat.albedo_color = Color(1.0, 0.88, 0.42, 0.96)
+		flash76_mat.emission_enabled = true
+		flash76_mat.emission = Color(1.0, 0.68, 0.16)
+		flash76_mat.emission_energy_multiplier = 5.4
+		flash76_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		flash76_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+		flash76_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		flash76_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+		flash76_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+		flash76_mat.render_priority = 3
+
+		var flash76_cone := CylinderMesh.new()
+		flash76_cone.top_radius = 0.12
+		flash76_cone.bottom_radius = 1.05
+		flash76_cone.height = 3.45
+		flash76_cone.radial_segments = 12
+		flash76_cone.material = flash76_mat
+
+		_gun76_flash_pivot = Node3D.new()
+		_gun76_flash_pivot.name = "Gun76MuzzleFlashPivot"
+		_gun76_flash_pivot.position = Vector3(0.0, 0.0, -1.70)
+		_turret_76mm_muzzle.add_child(_gun76_flash_pivot)
+
+		_gun76_flash_mesh = MeshInstance3D.new()
+		_gun76_flash_mesh.name = "Gun76MuzzleFlashMesh"
+		_gun76_flash_mesh.mesh = flash76_cone
+		_gun76_flash_mesh.rotation = Vector3(-PI * 0.5, 0.0, 0.0)
+		_gun76_flash_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		_gun76_flash_mesh.visible = false
+		_gun76_flash_pivot.add_child(_gun76_flash_mesh)
+
+	var shell76_mat := StandardMaterial3D.new()
+	shell76_mat.albedo_color = Color(1.0, 0.92, 0.50)
+	shell76_mat.emission_enabled = true
+	shell76_mat.emission = Color(1.0, 0.72, 0.18)
+	shell76_mat.emission_energy_multiplier = 3.6
+	shell76_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	shell76_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	var shell76_mesh := BoxMesh.new()
+	shell76_mesh.size = Vector3(0.32, 0.32, 5.4)
+	shell76_mesh.material = shell76_mat
+
+	_shell76_pool.clear()
+	for i in range(GUN76_SHELL_POOL_SIZE):
+		var smi := MeshInstance3D.new()
+		smi.name = "Shell76mm_%d" % i
+		smi.mesh = shell76_mesh
+		smi.top_level = true
+		smi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		smi.visible = false
+		add_child(smi)
+		_shell76_pool.append({
+			"node": smi,
+			"active": false,
+			"age": 0.0,
+			"pos": Vector3.ZERO,
+			"vel": Vector3.ZERO,
+		})
+
+	# Reusable pool of 4x 14m explosive water splash plumes (unshaded translucent, 0 dynamic lights!)
+	var sp76_core_cyl := CylinderMesh.new()
+	sp76_core_cyl.top_radius = 0.65
+	sp76_core_cyl.bottom_radius = 2.45
+	sp76_core_cyl.height = 1.0
+	sp76_core_cyl.radial_segments = 12
+	var sp76_skirt_cyl := CylinderMesh.new()
+	sp76_skirt_cyl.top_radius = 1.85
+	sp76_skirt_cyl.bottom_radius = 3.90
+	sp76_skirt_cyl.height = 1.0
+	sp76_skirt_cyl.radial_segments = 12
+	var sp76_ring_cyl := CylinderMesh.new()
+	sp76_ring_cyl.top_radius = 3.60
+	sp76_ring_cyl.bottom_radius = 5.20
+	sp76_ring_cyl.height = 0.42
+	sp76_ring_cyl.radial_segments = 14
+
+	_splash76_pool.clear()
+	for i in range(GUN76_SPLASH_POOL_SIZE):
+		var root76 := Node3D.new()
+		root76.name = "Shell76Splash_%d" % i
+		root76.top_level = true
+		root76.visible = false
+		add_child(root76)
+
+		var mat_core := StandardMaterial3D.new()
+		mat_core.albedo_color = Color(0.96, 0.99, 1.0, 0.94)
+		mat_core.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		mat_core.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		mat_core.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+		mat_core.cull_mode = BaseMaterial3D.CULL_DISABLED
+		mat_core.render_priority = 2
+
+		var mat_skirt := StandardMaterial3D.new()
+		mat_skirt.albedo_color = Color(0.90, 0.97, 1.0, 0.72)
+		mat_skirt.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		mat_skirt.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		mat_skirt.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+		mat_skirt.cull_mode = BaseMaterial3D.CULL_DISABLED
+		mat_skirt.render_priority = 2
+
+		var core_mi := MeshInstance3D.new()
+		core_mi.mesh = sp76_core_cyl
+		core_mi.material_override = mat_core
+		core_mi.position = Vector3(0.0, 0.5, 0.0)
+		core_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		root76.add_child(core_mi)
+
+		var skirt_mi := MeshInstance3D.new()
+		skirt_mi.mesh = sp76_skirt_cyl
+		skirt_mi.material_override = mat_skirt
+		skirt_mi.position = Vector3(0.0, 0.5, 0.0)
+		skirt_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		root76.add_child(skirt_mi)
+
+		var ring_mi := MeshInstance3D.new()
+		ring_mi.mesh = sp76_ring_cyl
+		ring_mi.material_override = mat_core
+		ring_mi.position = Vector3(0.0, 0.20, 0.0)
+		ring_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		root76.add_child(ring_mi)
+
+		_splash76_pool.append({
+			"node": root76,
+			"core_mi": core_mi,
+			"skirt_mi": skirt_mi,
+			"ring_mi": ring_mi,
+			"mat_core": mat_core,
+			"mat_skirt": mat_skirt,
+			"active": false,
+			"age": 0.0,
+			"peak_height": GUN76_SPLASH_PEAK_H,
+			"base_pos": Vector3.ZERO,
+		})
+
 
 func _create_water_impact_mist(node_name: String) -> GPUParticles3D:
 	var gp := GPUParticles3D.new()
@@ -1020,6 +1291,7 @@ func _create_bow_spray_emitter(node_name: String, local_pos: Vector3, side_sign:
 func _build_weapon_audio() -> void:
 	_wav_cannon_shot = _gen_autocannon_wav(0.15)
 	_wav_water_jet = _gen_water_jet_loop(1.2)
+	_wav_engine_room = _gen_engine_room_mtu_loop(1.5)
 
 	_cannon_sfx_player = AudioStreamPlayer.new()
 	_cannon_sfx_player.name = "CSB23mmSfxPlayer"
@@ -1032,8 +1304,53 @@ func _build_weapon_audio() -> void:
 	_water_jet_player.stream = _wav_water_jet
 	_water_jet_player.volume_db = -68.0
 	add_child(_water_jet_player)
+
+	_engine_room_player = AudioStreamPlayer.new()
+	_engine_room_player.name = "CSBEngineRoomMTULoop"
+	_engine_room_player.stream = _wav_engine_room
+	_engine_room_player.volume_db = -68.0
+	add_child(_engine_room_player)
+
 	if not _is_headless:
 		_water_jet_player.play()
+		_engine_room_player.play()
+
+
+func _gen_engine_room_mtu_loop(duration: float) -> AudioStreamWAV:
+	# Warm twin MTU 16V 4000 diesel bass thrum (exact integer 36Hz fundamental cycles for click-free seamless loop!)
+	var fund_cycles := maxi(1, int(round(duration * 36.0)))
+	var n := int(round((float(fund_cycles) / 36.0) * float(SAMPLE_RATE)))
+	var buf := PackedByteArray()
+	buf.resize(n * 2)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 16400080
+	var lp1 := 0.0
+	var lp2 := 0.0
+	for i in range(n):
+		var frac := float(i) / float(n)
+		var base_ph := TAU * float(fund_cycles) * frac
+		var w := rng.randf_range(-1.0, 1.0)
+		lp1 += (w - lp1) * 0.14
+		lp2 += (lp1 - lp2) * 0.032
+		var beat := 0.88 + 0.12 * sin(TAU * 3.0 * frac)
+		var mtu := (
+			sin(base_ph) * 0.44
+			+ sin(base_ph * 2.0 + 0.4) * 0.26
+			+ sin(base_ph * 3.0 + 1.1) * 0.12
+		) * beat
+		var sig := clampf((mtu + lp2 * 0.50) * 0.64, -0.86, 0.86)
+		var v := clampi(int(roundf(sig * 32767.0)), -32767, 32767)
+		buf[i * 2] = v & 0xFF
+		buf[i * 2 + 1] = (v >> 8) & 0xFF
+	var wav := AudioStreamWAV.new()
+	wav.format = AudioStreamWAV.FORMAT_16_BITS
+	wav.mix_rate = SAMPLE_RATE
+	wav.stereo = false
+	wav.data = buf
+	wav.loop_mode = AudioStreamWAV.LOOP_FORWARD
+	wav.loop_begin = 0
+	wav.loop_end = n
+	return wav
 
 
 func _gen_autocannon_wav(duration: float) -> AudioStreamWAV:
@@ -1112,12 +1429,13 @@ func _play_ship_horn() -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if not _is_controlling:
+	if not _is_controlling or _drone_remote_paused:
 		return
 	if _is_input_blocked():
 		if _rmb_looking:
 			_rmb_looking = false
 			_release_mouse_capture()
+		_cic_23mm_holding = false
 		return
 	if event is InputEventMouseButton:
 		var mb := event as InputEventMouseButton
@@ -1131,10 +1449,20 @@ func _unhandled_input(event: InputEvent) -> void:
 			else:
 				_release_mouse_capture()
 			get_viewport().set_input_as_handled()
-		elif mb.button_index == MOUSE_BUTTON_WHEEL_UP and mb.pressed and not _is_walking_onboard and _cam_mode == 0:
+		elif mb.button_index == MOUSE_BUTTON_LEFT and not _cic_station.is_empty():
+			if _cic_station == "gun_76mm":
+				if mb.pressed:
+					fire_76mm()
+					get_viewport().set_input_as_handled()
+			elif _cic_station == "gun_23mm":
+				_cic_23mm_holding = mb.pressed
+				if mb.pressed:
+					_firing_burst_remaining = maxi(_firing_burst_remaining, 2)
+				get_viewport().set_input_as_handled()
+		elif mb.button_index == MOUSE_BUTTON_WHEEL_UP and mb.pressed and not _is_walking_onboard and _cic_station.is_empty() and _cam_mode == 0:
 			_orbit_dist = clampf(_orbit_dist - 3.5, 28.0, 74.0)
 			get_viewport().set_input_as_handled()
-		elif mb.button_index == MOUSE_BUTTON_WHEEL_DOWN and mb.pressed and not _is_walking_onboard and _cam_mode == 0:
+		elif mb.button_index == MOUSE_BUTTON_WHEEL_DOWN and mb.pressed and not _is_walking_onboard and _cic_station.is_empty() and _cam_mode == 0:
 			_orbit_dist = clampf(_orbit_dist + 3.5, 28.0, 74.0)
 			get_viewport().set_input_as_handled()
 	elif event is InputEventMouseMotion and _rmb_looking:
@@ -1148,9 +1476,49 @@ func _unhandled_input(event: InputEvent) -> void:
 
 
 func _unhandled_key_input(event: InputEvent) -> void:
-	if not _is_controlling or _is_input_blocked():
+	if not _is_controlling or _drone_remote_paused or _is_input_blocked():
 		return
 	if event is InputEventKey and event.pressed and not event.echo:
+		if not _cic_station.is_empty():
+			match event.keycode:
+				KEY_ESCAPE, KEY_E, KEY_C:
+					exit_cic_station()
+					get_viewport().set_input_as_handled()
+					return
+				KEY_SPACE, KEY_F:
+					if _cic_station == "gun_76mm":
+						fire_76mm()
+						get_viewport().set_input_as_handled()
+						return
+					elif _cic_station == "gun_23mm":
+						trigger_action("autocannon")
+						get_viewport().set_input_as_handled()
+						return
+					elif _cic_station == "water_cannon":
+						toggle_water_cannon_side(_wc_control_side)
+						get_viewport().set_input_as_handled()
+						return
+				KEY_R:
+					if _cic_station == "water_cannon":
+						toggle_water_cannon_side(_wc_control_side)
+						get_viewport().set_input_as_handled()
+						return
+				KEY_1:
+					if _cic_station == "water_cannon":
+						set_water_cannon_side("left")
+						get_viewport().set_input_as_handled()
+						return
+				KEY_2:
+					if _cic_station == "water_cannon":
+						set_water_cannon_side("right")
+						get_viewport().set_input_as_handled()
+						return
+				KEY_3:
+					if _cic_station == "water_cannon":
+						set_water_cannon_side("both")
+						get_viewport().set_input_as_handled()
+						return
+			return
 		match event.keycode:
 			KEY_V:
 				trigger_action("toggle_cam")
@@ -1188,9 +1556,9 @@ func _physics_process(delta: float) -> void:
 	var throttle := 0.0
 	var steer_in := 0.0
 	var manual_override := false
-	var input_blocked := _is_input_blocked()
+	var input_blocked := _is_input_blocked() or _drone_remote_paused
 
-	if _is_controlling and not input_blocked and not _is_walking_onboard:
+	if _is_controlling and not input_blocked and not _is_walking_onboard and _cic_station.is_empty():
 		var kb_fwd := float(Input.is_key_pressed(KEY_W) or Input.is_key_pressed(KEY_UP)) \
 			- float(Input.is_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN))
 		var kb_steer := float(Input.is_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT)) \
@@ -1220,19 +1588,31 @@ func _physics_process(delta: float) -> void:
 			_ap_phase = 0
 			_ap_mission_label = "Thủ Trưởng Trực Tiếp Lái"
 			vessel_announcement.emit("[HẠM ĐỘI] Chỉ Huy Trưởng tiếp quản quyền lái trực tiếp tàu CSB 8002!")
-	elif _is_controlling and _is_walking_onboard and not autopilot_mission and _use_throttle_override:
-		# [H1] Maintain live EOT cruise speed while Commander walks freely across the bridge & decks!
+	elif _is_controlling and not _drone_remote_paused and (_is_walking_onboard or not _cic_station.is_empty()) and not autopilot_mission and _use_throttle_override:
+		# [H1] Maintain live EOT cruise speed while Commander walks across decks or operates CIC combat stations!
 		throttle = _throttle_override
 	elif _rmb_looking and (not _is_controlling or input_blocked):
 		_rmb_looking = false
 		_release_mouse_capture()
 
+	# Keyboard fine-aiming while seated in any CIC combat station (Arrow keys / WASD)
+	if _is_controlling and not input_blocked and not _cic_station.is_empty():
+		var aim_x := float(Input.is_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT)) \
+			- float(Input.is_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT))
+		var aim_y := float(Input.is_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN)) \
+			- float(Input.is_key_pressed(KEY_W) or Input.is_key_pressed(KEY_UP))
+		if absf(aim_x) > 0.01 or absf(aim_y) > 0.01:
+			var px_rate := 215.0 * dt
+			set_touch_input(Vector2.ZERO, Vector2(aim_x * px_rate, aim_y * px_rate))
+
 	# Instant unmooring when player engages throttle manually
-	if _is_moored_at_berth and not autopilot_mission and absf(throttle) > 0.02:
+	if _is_moored_at_berth and not autopilot_mission and not _drone_remote_paused and absf(throttle) > 0.02:
 		_unmoor_vessel("[HẠM ĐỘI] Tháo dây neo & thu cầu lên tàu — Tàu CSB 8002 rời Cầu Cảng 3 Đông ra khơi!")
 
 	if autopilot_mission:
 		_step_ai_autopilot(dt)
+	elif _drone_remote_paused and _xo_temp_hold_active:
+		_step_xo_temp_hold(dt)
 	else:
 		_step_manual_dynamics(dt, throttle, steer_in)
 
@@ -1243,10 +1623,19 @@ func _physics_process(delta: float) -> void:
 	_prev_world_pos = global_position
 
 	# Step Seamless Onboard Walk AFTER ship buoyancy transform updates -> ZERO sliding / ZERO drift!
-	if _is_controlling:
-		if _is_walking_onboard:
+	if _is_controlling and not _drone_remote_paused:
+		if _is_walking_onboard and _cic_station.is_empty():
 			_step_onboard_walk(dt, input_blocked)
 		_sync_player_onboard_transform()
+
+	_in_engine_room = (
+		_is_controlling
+		and not _drone_remote_paused
+		and _is_walking_onboard
+		and _cic_station.is_empty()
+		and _onboard_local_pos.y < 4.5
+		and _onboard_local_pos.z > 3.5
+	)
 
 	_update_mechanical_subsystems(dt, throttle)
 	_update_cameras(dt)
@@ -1670,6 +2059,64 @@ func _pick_nearest_wp(route: Array[Vector2], cur: Vector2) -> int:
 	if best_d < 35.0 and best_i + 1 < route.size():
 		best_i += 1
 	return best_i
+
+
+func _step_xo_temp_hold(dt: float) -> void:
+	## Executive Officer (XO) temporary course & speed hold while Commander operates Flycam.
+	## Automatically steers clear of Truong Sa island, piers, satellite islands & DK1 120m ahead via OceanPhysics!
+	if _is_moored_at_berth:
+		_speed_mps = 0.0
+		_rudder = lerpf(_rudder, 0.0, clampf(dt * 4.0, 0.0, 1.0))
+		return
+
+	var cur_xz := Vector2(global_position.x, global_position.z)
+	var dir_sign := -1.0 if _xo_hold_speed_mps < -0.2 else 1.0
+	var probe_yaw := _xo_hold_yaw if dir_sign >= 0.0 else wrapf(_xo_hold_yaw + PI, -PI, PI)
+
+	if _is_xo_heading_obstructed(cur_xz, probe_yaw):
+		# Search smallest deviation clear course left/right (preferring seaward side from OceanPhysics clamp)
+		var best_yaw := _xo_hold_yaw
+		var found_clear := false
+		for deg_off: float in [25.0, -25.0, 50.0, -50.0, 78.0, -78.0, 110.0, -110.0, 145.0, -145.0, 180.0]:
+			var cand_probe := wrapf(probe_yaw + deg_to_rad(deg_off), -PI, PI)
+			if not _is_xo_heading_obstructed(cur_xz, cand_probe):
+				best_yaw = cand_probe if dir_sign >= 0.0 else wrapf(cand_probe + PI, -PI, PI)
+				found_clear = true
+				break
+		if found_clear:
+			var steer_step := angle_difference(_xo_hold_yaw, best_yaw)
+			_xo_hold_yaw = wrapf(_xo_hold_yaw + clampf(steer_step, -0.58 * dt, 0.58 * dt), -PI, PI)
+		else:
+			_xo_hold_yaw = wrapf(_xo_hold_yaw + 0.45 * dt, -PI, PI)
+
+	var yaw_err := angle_difference(_yaw, _xo_hold_yaw)
+	_rudder = lerpf(_rudder, clampf(-yaw_err * 1.35 * dir_sign, -1.0, 1.0), clampf(dt * 4.0, 0.0, 1.0))
+	_yaw = wrapf(_yaw + clampf(yaw_err, -0.38 * dt, 0.38 * dt), -PI, PI)
+
+	var turn_drag := 1.0 - absf(_rudder) * 0.10
+	var target_spd := _xo_hold_speed_mps * turn_drag
+	_speed_mps = move_toward(_speed_mps, target_spd, 2.2 * dt)
+
+	var fwd := Vector3(-sin(_yaw), 0.0, -cos(_yaw))
+	var next_xz := cur_xz + Vector2(fwd.x, fwd.z) * _speed_mps * dt
+	var safe_xz := _resolve_nav_boundaries(cur_xz, next_xz)
+	global_position.x = safe_xz.x
+	global_position.z = safe_xz.y
+
+
+func _is_xo_heading_obstructed(origin_xz: Vector2, heading_yaw: float) -> bool:
+	var fwd2 := Vector2(-sin(heading_yaw), -cos(heading_yaw))
+	for dist_m: float in [45.0, 85.0, XO_OBSTACLE_LOOKAHEAD_M]:
+		var probe := origin_xz + fwd2 * dist_m
+		if _ocean_physics != null and _ocean_physics.has_method("clamp_marine_destination"):
+			var safe_pt: Vector2 = _ocean_physics.call("clamp_marine_destination", probe, false)
+			if safe_pt.distance_squared_to(probe) > 2.25:
+				return true
+		else:
+			var pushed := _push_point_out_obstacles(probe)
+			if pushed.distance_squared_to(probe) > 2.25:
+				return true
+	return false
 
 
 func _step_ai_autopilot(dt: float) -> void:
@@ -2098,8 +2545,8 @@ func _set_interior_lights_visible(show_lights: bool) -> void:
 
 
 func _update_interior_lights_for_state() -> void:
-	# STRICT INDOOR LIGHT LOCK: Outdoors or in _cam_mode == 0 -> 100% of OmniLight3D OFF!
-	if not _is_controlling:
+	# STRICT INDOOR LIGHT LOCK: Outdoors, CIC exterior sight, Drone handover, or _cam_mode == 0 -> 100% of OmniLight3D OFF!
+	if not _is_controlling or _drone_remote_paused or not _cic_station.is_empty():
 		_set_interior_lights_visible(false)
 		return
 	if not _is_walking_onboard:
@@ -2134,36 +2581,40 @@ func _update_interior_lights_for_state() -> void:
 					ol.position.z = clampf(_onboard_local_pos.z, -3.0, 12.5)
 
 
+func _disable_all_ship_cameras() -> void:
+	for c: Camera3D in [_chase_cam, _bridge_cam, _walk_cam, _cic_76mm_cam, _cic_23mm_cam, _cic_wc_cam]:
+		if c != null and is_instance_valid(c):
+			c.current = false
+
+
 func _refresh_active_camera_and_lights() -> void:
-	if not _is_controlling:
-		if _chase_cam != null:
-			_chase_cam.current = false
-		if _bridge_cam != null:
-			_bridge_cam.current = false
-		if _walk_cam != null:
-			_walk_cam.current = false
+	if not _is_controlling or _drone_remote_paused:
+		_disable_all_ship_cameras()
 		_update_interior_lights_for_state()
 		return
 
-	if _is_walking_onboard:
-		if _chase_cam != null:
-			_chase_cam.current = false
-		if _bridge_cam != null:
-			_bridge_cam.current = false
+	_disable_all_ship_cameras()
+	if not _cic_station.is_empty():
+		match _cic_station:
+			"gun_76mm":
+				if _cic_76mm_cam != null:
+					_cic_76mm_cam.make_current()
+			"gun_23mm":
+				if _cic_23mm_cam != null:
+					_cic_23mm_cam.make_current()
+			"water_cannon":
+				if _cic_wc_cam != null:
+					_cic_wc_cam.make_current()
+			_:
+				if _walk_cam != null:
+					_walk_cam.make_current()
+	elif _is_walking_onboard:
 		if _walk_cam != null:
 			_walk_cam.make_current()
 	elif _cam_mode == 1:
-		if _chase_cam != null:
-			_chase_cam.current = false
-		if _walk_cam != null:
-			_walk_cam.current = false
 		if _bridge_cam != null:
 			_bridge_cam.make_current()
 	else:
-		if _bridge_cam != null:
-			_bridge_cam.current = false
-		if _walk_cam != null:
-			_walk_cam.current = false
 		if _chase_cam != null:
 			_chase_cam.make_current()
 	_update_interior_lights_for_state()
@@ -2173,12 +2624,12 @@ func _update_cameras(dt: float) -> void:
 	# Horizon-level smooth exterior chase camera orbit around 80m vessel
 	if _chase_pivot != null and _chase_cam != null:
 		var is_user_looking := _rmb_looking or (_game_state != null and bool(_game_state.get("touch_look_active")))
-		if is_user_looking or _is_walking_onboard or _cam_mode != 0:
+		if is_user_looking or _is_walking_onboard or not _cic_station.is_empty() or _cam_mode != 0 or _drone_remote_paused:
 			_cam_idle_timer = 0.0
 		elif _is_controlling:
 			_cam_idle_timer += dt
 		var moving_or_steering := (absf(_speed_mps) > 0.4) or (absf(_rudder) > 0.04) or (absf(_touch_rudder) > 0.04)
-		if _is_controlling and not _is_walking_onboard and _cam_mode == 0 and not is_user_looking and _cam_idle_timer > 1.35 and moving_or_steering:
+		if _is_controlling and not _drone_remote_paused and not _is_walking_onboard and _cic_station.is_empty() and _cam_mode == 0 and not is_user_looking and _cam_idle_timer > 1.35 and moving_or_steering:
 			_orbit_yaw = lerp_angle(_orbit_yaw, 0.0, clampf(dt * 2.3, 0.0, 1.0))
 			_orbit_pitch = lerpf(_orbit_pitch, -0.20, clampf(dt * 2.0, 0.0, 1.0))
 		_cam_follow_yaw = lerp_angle(_cam_follow_yaw, _yaw, clampf(dt * 3.6, 0.0, 1.0))
@@ -2193,31 +2644,60 @@ func _update_cameras(dt: float) -> void:
 	if _bridge_pivot != null:
 		_bridge_pivot.rotation = Vector3(_bridge_pitch, _bridge_yaw, 0.0)
 
+	# CIC 76mm EO/FCS camera tracks bow 76mm turret yaw & elevation directly above stealth cupola
+	if _cic_76mm_cam_pivot != null and _cic_76mm_cam != null:
+		var t_yaw := _turret_76mm_yaw.rotation.y if _turret_76mm_yaw != null else _cic_76mm_aim_yaw
+		var t_pitch := _turret_76mm_pitch.rotation.x if _turret_76mm_pitch != null else _cic_76mm_aim_pitch
+		_cic_76mm_cam_pivot.rotation = Vector3(0.0, t_yaw, 0.0)
+		_cic_76mm_cam.rotation = Vector3(t_pitch, 0.0, 0.0)
+
+	# CIC Twin 23mm gunnery camera forward of bridge
+	if _cic_23mm_cam_pivot != null:
+		_cic_23mm_cam_pivot.rotation = Vector3(_cic_23mm_aim_pitch, _cic_23mm_aim_yaw, 0.0)
+
+	# CIC Elevated Bridge-Roof Water Cannon observation camera (smoothly slides to port/stbd/center clear of mast!)
+	if _cic_wc_cam_pivot != null:
+		var target_wc_pos := Vector3(0.0, 16.65, -8.35)
+		if _wc_control_side == "left":
+			target_wc_pos = Vector3(-2.80, 16.35, -7.60)
+		elif _wc_control_side == "right":
+			target_wc_pos = Vector3(2.80, 16.35, -7.60)
+		_cic_wc_cam_pivot.position = _cic_wc_cam_pivot.position.lerp(target_wc_pos, clampf(dt * 6.5, 0.0, 1.0))
+		_cic_wc_cam_pivot.rotation = Vector3(_cic_wc_cam_pitch, _cic_wc_cam_yaw, 0.0)
+
 
 # ==============================================================================
-# TWIN 23mm AUTOCANNONS & TWIN HIGH-PRESSURE FIRE WATER CANNONS
+# BOW 76mm NAVAL GUN, TWIN 23mm AUTOCANNONS & INDEPENDENT PORT/STBD WATER CANNONS
 # ==============================================================================
+func _compute_cam_ray_world_point(cam: Camera3D) -> Vector3:
+	if cam == null or not is_instance_valid(cam):
+		var fwd := Vector3(-sin(_yaw), -0.04, -cos(_yaw)).normalized()
+		return global_position + Vector3(0.0, 6.0, 0.0) + fwd * 180.0
+	var origin := cam.global_position
+	var ray_dir := -cam.global_transform.basis.z.normalized()
+	if ray_dir.y < -0.015:
+		var t_sea := (0.0 - origin.y) / ray_dir.y
+		if t_sea > 14.0 and t_sea < 480.0:
+			return origin + ray_dir * t_sea
+	return origin + ray_dir * 220.0
+
+
 func _compute_camera_aim_world_point() -> Vector3:
 	var cam: Camera3D = null
-	if _is_controlling:
-		if _is_walking_onboard:
+	if _is_controlling and not _drone_remote_paused:
+		if _cic_station == "gun_76mm":
+			cam = _cic_76mm_cam
+		elif _cic_station == "gun_23mm":
+			cam = _cic_23mm_cam
+		elif _cic_station == "water_cannon":
+			cam = _cic_wc_cam
+		elif _is_walking_onboard:
 			cam = _walk_cam
 		elif _cam_mode == 1:
 			cam = _bridge_cam
 		else:
 			cam = _chase_cam
-	if cam == null or not is_instance_valid(cam):
-		var fwd := Vector3(-sin(_yaw), -0.04, -cos(_yaw)).normalized()
-		return global_position + Vector3(0.0, 6.0, 0.0) + fwd * 180.0
-
-	var origin := cam.global_position
-	var ray_dir := -cam.global_transform.basis.z.normalized()
-	# Intersect ray with sea level Y = 0 when aiming downward so guns & water cannons converge on target point!
-	if ray_dir.y < -0.015:
-		var t_sea := (0.0 - origin.y) / ray_dir.y
-		if t_sea > 14.0 and t_sea < 320.0:
-			return origin + ray_dir * t_sea
-	return origin + ray_dir * 210.0
+	return _compute_cam_ray_world_point(cam)
 
 
 func _aim_pivot_pair(yaw_node: Node3D, pitch_node: Node3D, aim_world: Vector3, dt: float, max_yaw: float, min_pitch: float, max_pitch: float, stow: bool) -> void:
@@ -2237,32 +2717,112 @@ func _aim_pivot_pair(yaw_node: Node3D, pitch_node: Node3D, aim_world: Vector3, d
 		pitch_node.rotation.x = lerpf(pitch_node.rotation.x, target_pitch, clampf(dt * 4.8, 0.0, 1.0))
 
 
+func _compute_wc_target_angles_for_pivot(yaw_node: Node3D, aim_world: Vector3) -> Vector2:
+	if yaw_node == null or not is_instance_valid(yaw_node):
+		return Vector2(0.0, 0.30)
+	var yaw_parent := yaw_node.get_parent() as Node3D
+	if yaw_parent == null:
+		return Vector2(0.0, 0.30)
+	var local_t := yaw_parent.to_local(aim_world) - yaw_node.position
+	var ty := clampf(atan2(-local_t.x, -local_t.z), -WC_MAX_YAW_RAD, WC_MAX_YAW_RAD)
+	var horiz := sqrt(local_t.x * local_t.x + local_t.z * local_t.z)
+	var tp := clampf(atan2(local_t.y, maxf(horiz, 0.5)), WC_MIN_PITCH_RAD, WC_MAX_PITCH_RAD)
+	return Vector2(ty, tp)
+
+
+func _slew_pivot_angles(yaw_node: Node3D, pitch_node: Node3D, target_yaw: float, target_pitch: float, dt: float, rate: float = 5.4) -> void:
+	var blend := clampf(dt * rate, 0.0, 1.0)
+	if yaw_node != null and is_instance_valid(yaw_node):
+		yaw_node.rotation.y = lerp_angle(yaw_node.rotation.y, target_yaw, blend)
+	if pitch_node != null and is_instance_valid(pitch_node):
+		pitch_node.rotation.x = lerpf(pitch_node.rotation.x, target_pitch, blend)
+
+
 func _update_weapons_and_aim(dt: float) -> void:
 	var aim_world := _compute_camera_aim_world_point()
-	var can_aim := _is_controlling and not _is_walking_onboard
-	var stow_guns := not can_aim
-	var stow_wc := (not can_aim) and (not _water_cannons_active)
+	var can_helm_aim := _is_controlling and not _drone_remote_paused and not _is_walking_onboard and _cic_station.is_empty()
+	var in_76_cic := _is_controlling and not _drone_remote_paused and _cic_station == "gun_76mm"
+	var in_23_cic := _is_controlling and not _drone_remote_paused and _cic_station == "gun_23mm"
+	var in_wc_cic := _is_controlling and not _drone_remote_paused and _cic_station == "water_cannon"
 
-	# Aim bow 76mm naval turret & twin 23mm autocannons smoothly toward camera ray (stowed forward when walking/idle)
-	_aim_pivot_pair(_turret_76mm_yaw, _turret_76mm_pitch, aim_world, dt, 2.35, -0.10, 1.15, stow_guns)
-	_aim_pivot_pair(_turret_left_yaw, _turret_left_pitch, aim_world, dt, 2.35, -0.18, 0.68, stow_guns)
-	_aim_pivot_pair(_turret_right_yaw, _turret_right_pitch, aim_world, dt, 2.35, -0.18, 0.68, stow_guns)
+	# 1. Bow 76mm Naval Gun Turret Aiming (+-155 deg yaw, -8..+68 deg pitch) & Recoil Recovery
+	if in_76_cic:
+		_slew_pivot_angles(_turret_76mm_yaw, _turret_76mm_pitch, _cic_76mm_aim_yaw, _cic_76mm_aim_pitch, dt, 6.2)
+	elif can_helm_aim:
+		_aim_pivot_pair(_turret_76mm_yaw, _turret_76mm_pitch, aim_world, dt, GUN76_MAX_YAW_RAD, GUN76_MIN_PITCH_RAD, GUN76_MAX_PITCH_RAD, false)
+	else:
+		_slew_pivot_angles(_turret_76mm_yaw, _turret_76mm_pitch, 0.0, 0.0, dt, 3.8)
 
-	# Aim twin bridge-roof water cannons smoothly (elevated parabolic arc 0.14..0.52 rad -> 65-75m reach!)
-	var wc_aim := aim_world + Vector3(0.0, 18.0, 0.0)
-	_aim_pivot_pair(_wc_left_yaw, _wc_left_pitch, wc_aim, dt, 2.05, 0.18, 0.50, stow_wc)
-	_aim_pivot_pair(_wc_right_yaw, _wc_right_pitch, wc_aim, dt, 2.05, 0.18, 0.50, stow_wc)
+	_gun76_cooldown = maxf(0.0, _gun76_cooldown - dt)
+	if _gun76_recoil_z > 0.0005:
+		_gun76_recoil_z = lerpf(_gun76_recoil_z, 0.0, clampf(dt * 7.2, 0.0, 1.0))
+		if _gun76_recoil_z < 0.001:
+			_gun76_recoil_z = 0.0
+	if _turret_76mm_barrel != null and is_instance_valid(_turret_76mm_barrel):
+		_turret_76mm_barrel.position.z = _gun76_recoil_z
 
-	# Continuous firing while holding F OR active burst rounds
-	var holding_fire := _is_controlling and not _is_walking_onboard and not _is_input_blocked() and Input.is_key_pressed(KEY_F)
+	if _gun76_flash_timer > 0.0:
+		_gun76_flash_timer = maxf(0.0, _gun76_flash_timer - dt)
+		if _gun76_flash_mesh != null:
+			_gun76_flash_mesh.visible = _gun76_flash_timer > 0.0
+			if _gun76_flash_mesh.visible:
+				var f_s := lerpf(0.65, 1.25, _gun76_flash_timer / 0.13)
+				_gun76_flash_mesh.scale = Vector3(f_s, f_s, f_s)
+
+	# 2. Twin 23mm Naval Autocannons Aiming
+	var aim_23_world := _compute_cam_ray_world_point(_cic_23mm_cam) if in_23_cic else aim_world
+	var stow_23 := (not can_helm_aim) and (not in_23_cic)
+	_aim_pivot_pair(_turret_left_yaw, _turret_left_pitch, aim_23_world, dt, 2.35, -0.22, 0.72, stow_23)
+	_aim_pivot_pair(_turret_right_yaw, _turret_right_pitch, aim_23_world, dt, 2.35, -0.22, 0.72, stow_23)
+
+	# 3. Independent Port & Starboard Bridge-Roof Water Cannons (100% isolated L vs R state!)
+	var wc_helm_aim := aim_world + Vector3(0.0, 18.0, 0.0)
+	if in_wc_cic:
+		_slew_pivot_angles(_wc_left_yaw, _wc_left_pitch, _wc_yaw_l, _wc_pitch_l, dt, 7.2)
+		_slew_pivot_angles(_wc_right_yaw, _wc_right_pitch, _wc_yaw_r, _wc_pitch_r, dt, 7.2)
+	else:
+		# Port monitor
+		if _wc_independent_lock_l:
+			_slew_pivot_angles(_wc_left_yaw, _wc_left_pitch, _wc_yaw_l, _wc_pitch_l, dt, 5.4)
+		elif can_helm_aim:
+			var ang_l := _compute_wc_target_angles_for_pivot(_wc_left_yaw, wc_helm_aim)
+			_wc_yaw_l = ang_l.x
+			_wc_pitch_l = ang_l.y
+			_slew_pivot_angles(_wc_left_yaw, _wc_left_pitch, _wc_yaw_l, _wc_pitch_l, dt, 4.8)
+		elif _wc_active_l:
+			_slew_pivot_angles(_wc_left_yaw, _wc_left_pitch, _wc_yaw_l, _wc_pitch_l, dt, 4.8)
+		else:
+			_slew_pivot_angles(_wc_left_yaw, _wc_left_pitch, 0.0, 0.0, dt, 4.0)
+
+		# Starboard monitor
+		if _wc_independent_lock_r:
+			_slew_pivot_angles(_wc_right_yaw, _wc_right_pitch, _wc_yaw_r, _wc_pitch_r, dt, 5.4)
+		elif can_helm_aim:
+			var ang_r := _compute_wc_target_angles_for_pivot(_wc_right_yaw, wc_helm_aim)
+			_wc_yaw_r = ang_r.x
+			_wc_pitch_r = ang_r.y
+			_slew_pivot_angles(_wc_right_yaw, _wc_right_pitch, _wc_yaw_r, _wc_pitch_r, dt, 4.8)
+		elif _wc_active_r:
+			_slew_pivot_angles(_wc_right_yaw, _wc_right_pitch, _wc_yaw_r, _wc_pitch_r, dt, 4.8)
+		else:
+			_slew_pivot_angles(_wc_right_yaw, _wc_right_pitch, 0.0, 0.0, dt, 4.0)
+
+	# 4. Continuous 23mm Firing (Exterior/Bridge helm [F] OR CIC 23mm Station [F]/Space/Hold Button)
+	var input_ok := _is_controlling and not _drone_remote_paused and not _is_input_blocked()
+	var holding_fire_23 := false
+	if input_ok:
+		if in_23_cic:
+			holding_fire_23 = _cic_23mm_holding or Input.is_key_pressed(KEY_F) or Input.is_key_pressed(KEY_SPACE)
+		elif not _is_walking_onboard and _cic_station.is_empty():
+			holding_fire_23 = Input.is_key_pressed(KEY_F)
 	_fire_cooldown = maxf(0.0, _fire_cooldown - dt)
-	if (holding_fire or _firing_burst_remaining > 0) and _fire_cooldown <= 0.0:
+	if (holding_fire_23 or _firing_burst_remaining > 0) and _fire_cooldown <= 0.0:
 		_fire_single_23mm_round()
 		_fire_cooldown = 0.11
 		if _firing_burst_remaining > 0:
 			_firing_burst_remaining -= 1
 
-	# 0.06s Unshaded Muzzle Flash Cone Timers (0 dynamic lights!)
+	# 0.09s Unshaded 23mm Muzzle Flash Cone Timers (0 dynamic lights!)
 	if _flash_left_timer > 0.0:
 		_flash_left_timer = maxf(0.0, _flash_left_timer - dt)
 		if _flash_left_mesh != null:
@@ -2272,7 +2832,68 @@ func _update_weapons_and_aim(dt: float) -> void:
 		if _flash_right_mesh != null:
 			_flash_right_mesh.visible = _flash_right_timer > 0.0
 
-	# Step Active 23mm TracerPool Bolts & Ocean SplashPool Plumes
+	# 5. Step Active 76mm Ballistic Shells (Pool of 6, g = 18.0, v0 = 155 m/s) & 14m Explosive Splash Plumes (Pool of 4)
+	for sh in _shell76_pool:
+		if not bool(sh["active"]):
+			continue
+		var age: float = float(sh["age"]) + dt
+		sh["age"] = age
+		var smi: MeshInstance3D = sh["node"] as MeshInstance3D
+		if age >= 18.0:
+			sh["active"] = false
+			smi.visible = false
+			continue
+		var pos: Vector3 = sh["pos"] as Vector3
+		var vel: Vector3 = sh["vel"] as Vector3
+		vel.y -= GUN76_GRAVITY * dt
+		pos += vel * dt
+		sh["pos"] = pos
+		sh["vel"] = vel
+		smi.global_position = pos
+		if vel.length_squared() > 0.1:
+			smi.look_at(pos + vel, Vector3.UP)
+
+		var wave_y := 0.0
+		if _ocean_physics != null and _ocean_physics.has_method("sample_wave_height"):
+			wave_y = float(_ocean_physics.call("sample_wave_height", pos.x, pos.z))
+		if pos.y <= wave_y:
+			sh["active"] = false
+			smi.visible = false
+			_spawn_76mm_splash(Vector3(pos.x, wave_y, pos.z))
+
+	for sp76 in _splash76_pool:
+		if not bool(sp76["active"]):
+			continue
+		var age: float = float(sp76["age"]) + dt
+		sp76["age"] = age
+		var root76: Node3D = sp76["node"] as Node3D
+		const SPLASH76_DUR: float = 1.95
+		if age >= SPLASH76_DUR:
+			sp76["active"] = false
+			root76.visible = false
+			continue
+		var u := age / SPLASH76_DUR
+		var rise := sin(clampf(pow(u, 0.62) * 1.06, 0.0, 1.0) * PI)
+		var peak_h: float = float(sp76.get("peak_height", GUN76_SPLASH_PEAK_H))
+		var core_h := maxf(0.60, rise * peak_h)
+		var skirt_h := maxf(0.45, rise * peak_h * 0.56)
+		var core_mi: MeshInstance3D = sp76["core_mi"] as MeshInstance3D
+		var skirt_mi: MeshInstance3D = sp76["skirt_mi"] as MeshInstance3D
+		var ring_mi: MeshInstance3D = sp76["ring_mi"] as MeshInstance3D
+		var mat_core: StandardMaterial3D = sp76["mat_core"] as StandardMaterial3D
+		var mat_skirt: StandardMaterial3D = sp76["mat_skirt"] as StandardMaterial3D
+		var col_w := 0.72 + u * 1.45
+		core_mi.scale = Vector3(col_w, core_h, col_w)
+		core_mi.position.y = core_h * 0.5
+		var sk_w := 0.85 + u * 1.90
+		skirt_mi.scale = Vector3(sk_w, skirt_h, sk_w)
+		skirt_mi.position.y = skirt_h * 0.5
+		var ring_s := 0.65 + u * 2.85
+		ring_mi.scale = Vector3(ring_s, 1.0, ring_s)
+		mat_core.albedo_color.a = clampf((1.0 - u * u) * 0.94, 0.0, 0.94)
+		mat_skirt.albedo_color.a = clampf((1.0 - u) * 0.74, 0.0, 0.74)
+
+	# 6. Step Active 23mm TracerPool Bolts & Ocean SplashPool Plumes
 	for entry in _tracer_pool:
 		if not bool(entry["active"]):
 			continue
@@ -2323,10 +2944,70 @@ func _update_weapons_and_aim(dt: float) -> void:
 		ring_mi.scale = Vector3(ring_s, 1.0, ring_s)
 		smat.albedo_color.a = clampf((1.0 - u) * 0.94, 0.0, 0.94)
 
-	# Water Cannon Pressurized Audio Loop
+	# 7. Water Cannon Pressurized Audio Loop & Engine Room MTU Diesel Warmth Boost
 	if _water_jet_player != null and is_instance_valid(_water_jet_player) and not _is_headless:
-		var target_db := -11.5 if _water_cannons_active else -68.0
-		_water_jet_player.volume_db = lerpf(_water_jet_player.volume_db, target_db, clampf(dt * 7.0, 0.0, 1.0))
+		var wc_db := -11.5 if (_wc_active_l and _wc_active_r) else (-14.5 if (_wc_active_l or _wc_active_r) else -68.0)
+		_water_jet_player.volume_db = lerpf(_water_jet_player.volume_db, wc_db, clampf(dt * 7.0, 0.0, 1.0))
+
+	if _engine_room_player != null and is_instance_valid(_engine_room_player) and not _is_headless:
+		var spd_n := clampf(absf(_speed_mps) / MAX_FORWARD_MPS, 0.0, 1.0)
+		var er_target_db := lerpf(-15.5, -9.5, sqrt(spd_n)) if _in_engine_room else -68.0
+		_engine_room_player.volume_db = lerpf(_engine_room_player.volume_db, er_target_db, clampf(dt * 4.5, 0.0, 1.0))
+		_engine_room_player.pitch_scale = lerpf(_engine_room_player.pitch_scale, lerpf(0.84, 1.24, spd_n), clampf(dt * 4.0, 0.0, 1.0))
+
+
+func fire_76mm() -> bool:
+	if _gun76_cooldown > 0.01:
+		return false
+	if _turret_76mm_muzzle == null or not is_instance_valid(_turret_76mm_muzzle):
+		return false
+	if _shell76_pool.is_empty():
+		return false
+
+	_gun76_cooldown = GUN76_COOLDOWN_SEC
+	_gun76_recoil_z = GUN76_RECOIL_Z
+	if _turret_76mm_barrel != null and is_instance_valid(_turret_76mm_barrel):
+		_turret_76mm_barrel.position.z = _gun76_recoil_z
+
+	var launch_pos := _turret_76mm_muzzle.global_position
+	var barrel_dir := (-_turret_76mm_muzzle.global_transform.basis.z).normalized()
+
+	var sh := _shell76_pool[_shell76_next_idx]
+	_shell76_next_idx = (_shell76_next_idx + 1) % _shell76_pool.size()
+	var smi: MeshInstance3D = sh["node"] as MeshInstance3D
+	sh["active"] = true
+	sh["age"] = 0.0
+	sh["pos"] = launch_pos
+	sh["vel"] = barrel_dir * GUN76_MUZZLE_VEL + _world_vel
+	smi.global_position = launch_pos
+	smi.look_at(launch_pos + barrel_dir * 12.0, Vector3.UP)
+	smi.visible = true
+
+	_gun76_flash_timer = 0.13
+	if _gun76_flash_mesh != null:
+		_gun76_flash_mesh.visible = true
+		_gun76_flash_mesh.scale = Vector3(1.25, 1.25, 1.25)
+	if _gun76_flash_pivot != null:
+		_gun76_flash_pivot.rotation.z = _rng.randf_range(0.0, TAU)
+
+	if _audio_mgr != null and _audio_mgr.has_method("play_cannon_76mm"):
+		_audio_mgr.call("play_cannon_76mm")
+	return true
+
+
+func _spawn_76mm_splash(hit_pos: Vector3) -> void:
+	if _splash76_pool.is_empty():
+		return
+	var sp76 := _splash76_pool[_splash76_next_idx]
+	_splash76_next_idx = (_splash76_next_idx + 1) % _splash76_pool.size()
+	var root76: Node3D = sp76["node"] as Node3D
+	sp76["active"] = true
+	sp76["age"] = 0.0
+	sp76["peak_height"] = GUN76_SPLASH_PEAK_H
+	sp76["base_pos"] = hit_pos
+	root76.global_position = hit_pos
+	root76.rotation.y = _rng.randf_range(0.0, TAU)
+	root76.visible = true
 
 
 func _fire_single_23mm_round() -> void:
@@ -2389,23 +3070,25 @@ func _spawn_ocean_splash(hit_pos: Vector3) -> void:
 
 
 func _update_water_cannon_ribbons(_dt: float) -> void:
-	if not _water_cannons_active:
+	if _wc_active_l:
+		_rebuild_single_water_arc(_wc_left_nozzle, _wc_mesh_l, _wc_mi_l, _wc_mist_l, 0.0)
+	else:
 		if _wc_mi_l != null and _wc_mi_l.visible:
 			_wc_mesh_l.clear_surfaces()
 			_wc_mi_l.visible = false
-		if _wc_mi_r != null and _wc_mi_r.visible:
-			_wc_mesh_r.clear_surfaces()
-			_wc_mi_r.visible = false
 		if _wc_mist_l != null:
 			_wc_mist_l.emitting = false
 			_wc_mist_l.visible = false
+
+	if _wc_active_r:
+		_rebuild_single_water_arc(_wc_right_nozzle, _wc_mesh_r, _wc_mi_r, _wc_mist_r, 1.7)
+	else:
+		if _wc_mi_r != null and _wc_mi_r.visible:
+			_wc_mesh_r.clear_surfaces()
+			_wc_mi_r.visible = false
 		if _wc_mist_r != null:
 			_wc_mist_r.emitting = false
 			_wc_mist_r.visible = false
-		return
-
-	_rebuild_single_water_arc(_wc_left_nozzle, _wc_mesh_l, _wc_mi_l, _wc_mist_l, 0.0)
-	_rebuild_single_water_arc(_wc_right_nozzle, _wc_mesh_r, _wc_mi_r, _wc_mist_r, 1.7)
 
 
 func _rebuild_single_water_arc(
@@ -2570,14 +3253,15 @@ func _sync_lod_visibility() -> void:
 	var dist_sq := INF
 	if cam != null:
 		dist_sq = cam.global_position.distance_squared_to(global_position)
+	var viewing_interior_walk := _is_controlling and not _drone_remote_paused and _is_walking_onboard and _cic_station.is_empty()
 	if _lower_interior_group != null and is_instance_valid(_lower_interior_group):
-		_lower_interior_group.visible = _is_controlling and _is_walking_onboard
+		_lower_interior_group.visible = viewing_interior_walk
 	if _bridge_controls_group != null and is_instance_valid(_bridge_controls_group):
-		_bridge_controls_group.visible = _is_controlling and ((not _is_walking_onboard and _cam_mode == 1) or (_is_walking_onboard and _onboard_local_pos.y >= 9.5))
+		_bridge_controls_group.visible = _is_controlling and not _drone_remote_paused and _cic_station.is_empty() and ((not _is_walking_onboard and _cam_mode == 1) or (_is_walking_onboard and _onboard_local_pos.y >= 9.5))
 	if _deck_crew_group != null and is_instance_valid(_deck_crew_group):
-		_deck_crew_group.visible = _is_controlling or (dist_sq <= 45.0 * 45.0)
+		_deck_crew_group.visible = (_is_controlling and not _drone_remote_paused) or (dist_sq <= 65.0 * 65.0)
 	if _underwater_drive_group != null and is_instance_valid(_underwater_drive_group):
-		_underwater_drive_group.visible = (not _is_moored_at_berth) and (not _is_walking_onboard) and (dist_sq <= 55.0 * 55.0)
+		_underwater_drive_group.visible = (not _is_moored_at_berth) and (not viewing_interior_walk) and (dist_sq <= 55.0 * 55.0)
 
 
 func _update_crew_animations(dt: float) -> void:
@@ -2685,6 +3369,11 @@ func enter_vehicle(player: Node3D) -> void:
 	_player_ref = player
 	_is_controlling = true
 	_is_walking_onboard = false
+	_cic_station = ""
+	_cic_23mm_holding = false
+	_drone_remote_paused = false
+	_xo_temp_hold_active = false
+	_in_engine_room = false
 	_cam_mode = 0
 	_touch_move = Vector2.ZERO
 	_touch_rudder = 0.0
@@ -2711,6 +3400,11 @@ func enter_vehicle(player: Node3D) -> void:
 func exit_vehicle() -> Vector3:
 	_is_controlling = false
 	_is_walking_onboard = false
+	_cic_station = ""
+	_cic_23mm_holding = false
+	_drone_remote_paused = false
+	_xo_temp_hold_active = false
+	_in_engine_room = false
 	_rmb_looking = false
 	_release_mouse_capture()
 	_touch_move = Vector2.ZERO
@@ -2718,7 +3412,10 @@ func exit_vehicle() -> Vector3:
 	_use_throttle_override = false
 	_throttle_override = 0.0
 	_firing_burst_remaining = 0
-	_water_cannons_active = false
+	_wc_active_l = false
+	_wc_active_r = false
+	_wc_independent_lock_l = false
+	_wc_independent_lock_r = false
 	_active_onboard_prompt = ""
 	_active_onboard_action = ""
 	_sync_lod_visibility()
@@ -2772,6 +3469,11 @@ func board_from_rope_ladder(player: Node3D) -> void:
 	_player_ref = player
 	_is_controlling = true
 	_is_walking_onboard = true
+	_cic_station = ""
+	_cic_23mm_holding = false
+	_drone_remote_paused = false
+	_xo_temp_hold_active = false
+	_in_engine_room = false
 	_cam_mode = 1
 	_use_pending_exit_override = false
 	_touch_move = Vector2.ZERO
@@ -2799,6 +3501,8 @@ func board_from_rope_ladder(player: Node3D) -> void:
 
 
 func get_turret_76mm_refs() -> Dictionary:
+	var in_eng_room := is_in_engine_room()
+	_in_engine_room = in_eng_room
 	return {
 		"root": _turret_76mm_root,
 		"yaw": _turret_76mm_yaw,
@@ -2809,6 +3513,8 @@ func get_turret_76mm_refs() -> Dictionary:
 
 
 func get_port_davit_refs() -> Dictionary:
+	var in_eng_room := is_in_engine_room()
+	_in_engine_room = in_eng_room
 	return {
 		"arm_fwd": _port_davit_arm_fwd,
 		"arm_aft": _port_davit_arm_aft,
@@ -2841,17 +3547,285 @@ func is_player_controlling() -> bool:
 
 
 func is_walking_onboard() -> bool:
-	return _is_controlling and _is_walking_onboard
+	return _is_controlling and _is_walking_onboard and _cic_station.is_empty()
+
+
+func is_in_engine_room() -> bool:
+	return (
+		_is_controlling
+		and not _drone_remote_paused
+		and _is_walking_onboard
+		and _cic_station.is_empty()
+		and _onboard_local_pos.y < 4.5
+		and _onboard_local_pos.z > 3.5
+	)
+
+
+func get_active_cic_station() -> String:
+	return _cic_station
+
+
+func set_cic_23mm_trigger_held(held: bool) -> void:
+	_cic_23mm_holding = held and (_cic_station == "gun_23mm") and _is_controlling and not _drone_remote_paused
+
+
+func enter_cic_station(station_id: String) -> void:
+	var sid := station_id.strip_edges().to_lower()
+	if sid != "gun_76mm" and sid != "gun_23mm" and sid != "water_cannon":
+		return
+	if not _is_controlling:
+		return
+
+	# Preserve clean walkable standing position right beside the CIC chair for seamless return
+	var chair_key := "cic_" + sid
+	var chair_v: Variant = _interact_points.get(chair_key, Vector3(-2.55, 5.20, -3.35))
+	var chair_p: Vector3 = chair_v as Vector3 if chair_v is Vector3 else Vector3(-2.55, 5.20, -3.35)
+	if _is_walking_onboard and not is_nan(_sample_onboard_floor_y(_onboard_local_pos.x, _onboard_local_pos.z, _onboard_local_pos.y)):
+		_cic_return_local_pos = _onboard_local_pos
+		_cic_return_local_yaw = _onboard_local_yaw
+		_cic_return_local_pitch = _onboard_local_pitch
+	else:
+		_cic_return_local_pos = chair_p
+		_cic_return_local_yaw = 0.0 if sid != "water_cannon" else PI
+		_cic_return_local_pitch = -0.04
+
+	# Preserve ship cruise speed under EOT if moving manually without autopilot
+	if not autopilot_mission and absf(_speed_mps) > 0.45 and not _use_throttle_override:
+		if _speed_mps < 0.0:
+			_throttle_override = clampf(_speed_mps / MAX_REVERSE_MPS, -1.0, 0.0)
+		else:
+			_throttle_override = clampf(_speed_mps / MAX_FORWARD_MPS, 0.0, 1.0)
+		_use_throttle_override = true
+
+	_cic_station = sid
+	_cic_23mm_holding = false
+	_touch_move = Vector2.ZERO
+	_touch_rudder = 0.0
+	_active_onboard_prompt = ""
+	_active_onboard_action = ""
+
+	match sid:
+		"gun_76mm":
+			if _turret_76mm_yaw != null:
+				_cic_76mm_aim_yaw = clampf(_turret_76mm_yaw.rotation.y, -GUN76_MAX_YAW_RAD, GUN76_MAX_YAW_RAD)
+			if _turret_76mm_pitch != null:
+				_cic_76mm_aim_pitch = clampf(maxf(_turret_76mm_pitch.rotation.x, 0.06), GUN76_MIN_PITCH_RAD, GUN76_MAX_PITCH_RAD)
+			else:
+				_cic_76mm_aim_pitch = 0.14
+			vessel_announcement.emit("[CIC] Đã vào đài EO/FCS Pháo Hạm 76mm! Kéo màn hình để ngắm mục tiêu, nhấn KHAI HỎA 76MM / [Space].")
+		"gun_23mm":
+			_cic_23mm_aim_yaw = 0.0
+			_cic_23mm_aim_pitch = -0.06
+			vessel_announcement.emit("[CIC] Đã vào đài Pháo Hải Quân 23mm Đôi! Kéo ngắm tự do và giữ BẮN 23MM / [F] để khai hỏa.")
+		"water_cannon":
+			# Lock both cannons to independent CIC angles so neither side overwrites the other!
+			_wc_independent_lock_l = true
+			_wc_independent_lock_r = true
+			if _wc_control_side == "left":
+				_cic_wc_cam_yaw = _wc_yaw_l
+			elif _wc_control_side == "right":
+				_cic_wc_cam_yaw = _wc_yaw_r
+			else:
+				_cic_wc_cam_yaw = 0.5 * (_wc_yaw_l + _wc_yaw_r)
+			_cic_wc_cam_pitch = -0.14
+			vessel_announcement.emit("[CIC] Đã vào Đài Điều Khiển Vòi Rồng Độc Lập! Chọn Vòi Trái / Vòi Phải / Cả 2 để ngắm và phun riêng biệt.")
+
+	_sync_lod_visibility()
+	_refresh_active_camera_and_lights()
+	# Hide virtual walk joystick so 100% of open screen acts as precision touch aim pad!
+	walk_mode_changed.emit(false)
+	cic_station_selected.emit(sid)
+	if _hud_ref != null and is_instance_valid(_hud_ref) and _hud_ref.has_method("update_telemetry"):
+		_hud_ref.call("update_telemetry", get_vessel_telemetry_dict())
+
+
+func exit_cic_station() -> void:
+	if _cic_station.is_empty():
+		return
+	var prev_sid := _cic_station
+	_cic_station = ""
+	_cic_23mm_holding = false
+	_touch_move = Vector2.ZERO
+	_touch_rudder = 0.0
+	_is_walking_onboard = true
+
+	var valid_y := _sample_onboard_floor_y(_cic_return_local_pos.x, _cic_return_local_pos.z, _cic_return_local_pos.y)
+	if not is_nan(valid_y):
+		_onboard_local_pos = Vector3(_cic_return_local_pos.x, valid_y, _cic_return_local_pos.z)
+	else:
+		var fallback_v: Variant = _interact_points.get("cic_" + prev_sid, Vector3(-2.55, 5.20, -3.35))
+		_onboard_local_pos = fallback_v as Vector3 if fallback_v is Vector3 else Vector3(-2.55, 5.20, -3.35)
+	_onboard_local_yaw = _cic_return_local_yaw
+	_onboard_local_pitch = _cic_return_local_pitch
+
+	if _walk_cam_pivot != null:
+		_walk_cam_pivot.position = _onboard_local_pos + Vector3(0.0, 1.62, 0.0)
+		_walk_cam_pivot.rotation = Vector3(_onboard_local_pitch, _onboard_local_yaw, 0.0)
+
+	_sync_player_onboard_transform()
+	_sync_lod_visibility()
+	_refresh_active_camera_and_lights()
+	walk_mode_changed.emit(true)
+	vessel_announcement.emit("[CIC] Đã rời ghế tác chiến — Thủ Trưởng trở lại chế độ đi bộ trong Phòng CIC!")
+	if _hud_ref != null and is_instance_valid(_hud_ref) and _hud_ref.has_method("update_telemetry"):
+		_hud_ref.call("update_telemetry", get_vessel_telemetry_dict())
+
+
+func set_water_cannon_side(side: String) -> void:
+	var s := side.strip_edges().to_lower()
+	if s != "left" and s != "right" and s != "both":
+		return
+	_wc_control_side = s
+	# Sync observation camera smoothly toward selected monitor WITHOUT touching either cannon's aim or spray state!
+	if s == "left":
+		_cic_wc_cam_yaw = _wc_yaw_l
+	elif s == "right":
+		_cic_wc_cam_yaw = _wc_yaw_r
+	else:
+		_cic_wc_cam_yaw = 0.5 * (_wc_yaw_l + _wc_yaw_r)
+	if _hud_ref != null and is_instance_valid(_hud_ref) and _hud_ref.has_method("update_telemetry"):
+		_hud_ref.call("update_telemetry", get_vessel_telemetry_dict())
+
+
+func set_water_cannon_active(side: String, active: bool) -> void:
+	var s := side.strip_edges().to_lower()
+	match s:
+		"left":
+			_wc_active_l = active
+			_wc_independent_lock_l = true
+		"right":
+			_wc_active_r = active
+			_wc_independent_lock_r = true
+		"both":
+			_wc_active_l = active
+			_wc_active_r = active
+	if _hud_ref != null and is_instance_valid(_hud_ref) and _hud_ref.has_method("update_telemetry"):
+		_hud_ref.call("update_telemetry", get_vessel_telemetry_dict())
+
+
+func toggle_water_cannon_side(side: String) -> void:
+	var s := side.strip_edges().to_lower()
+	match s:
+		"left":
+			_wc_active_l = not _wc_active_l
+			_wc_independent_lock_l = true
+			vessel_announcement.emit("[CIC] Vòi Rồng Mạn Trái: %s!" % ("ĐANG PHUN CAO ÁP" if _wc_active_l else "ĐÃ TẮT"))
+		"right":
+			_wc_active_r = not _wc_active_r
+			_wc_independent_lock_r = true
+			vessel_announcement.emit("[CIC] Vòi Rồng Mạn Phải: %s!" % ("ĐANG PHUN CAO ÁP" if _wc_active_r else "ĐÃ TẮT"))
+		"both":
+			var any_on := _wc_active_l or _wc_active_r
+			_wc_active_l = not any_on
+			_wc_active_r = not any_on
+			vessel_announcement.emit("[CIC] Hệ thống 2 Vòi Rồng Cao Áp: %s!" % ("PHUN CẢ 2 MẠN" if not any_on else "ĐÃ TẮT"))
+	if _hud_ref != null and is_instance_valid(_hud_ref) and _hud_ref.has_method("update_telemetry"):
+		_hud_ref.call("update_telemetry", get_vessel_telemetry_dict())
+
+
+func aim_water_cannon_delta(dyaw: float, dpitch: float) -> void:
+	# Strictly mutates ONLY the active control side so Port and Starboard stay 100% independent!
+	if _wc_control_side == "left":
+		_wc_yaw_l = clampf(_wc_yaw_l + dyaw, -WC_MAX_YAW_RAD, WC_MAX_YAW_RAD)
+		_wc_pitch_l = clampf(_wc_pitch_l + dpitch, WC_MIN_PITCH_RAD, WC_MAX_PITCH_RAD)
+		_wc_independent_lock_l = true
+	elif _wc_control_side == "right":
+		_wc_yaw_r = clampf(_wc_yaw_r + dyaw, -WC_MAX_YAW_RAD, WC_MAX_YAW_RAD)
+		_wc_pitch_r = clampf(_wc_pitch_r + dpitch, WC_MIN_PITCH_RAD, WC_MAX_PITCH_RAD)
+		_wc_independent_lock_r = true
+	else:
+		_wc_yaw_l = clampf(_wc_yaw_l + dyaw, -WC_MAX_YAW_RAD, WC_MAX_YAW_RAD)
+		_wc_pitch_l = clampf(_wc_pitch_l + dpitch, WC_MIN_PITCH_RAD, WC_MAX_PITCH_RAD)
+		_wc_yaw_r = clampf(_wc_yaw_r + dyaw, -WC_MAX_YAW_RAD, WC_MAX_YAW_RAD)
+		_wc_pitch_r = clampf(_wc_pitch_r + dpitch, WC_MIN_PITCH_RAD, WC_MAX_PITCH_RAD)
+		_wc_independent_lock_l = true
+		_wc_independent_lock_r = true
+
+
+func get_drone_launch_local_pad() -> Vector3:
+	# Open deck above Commander when walking outdoors; open aft deck forward of helipad otherwise!
+	if _is_walking_onboard and _cic_station.is_empty() and not _is_local_pos_indoors(_onboard_local_pos):
+		return _onboard_local_pos + Vector3(0.0, 1.35, 0.0)
+	return Vector3(0.0, 5.20, 21.80)
+
+
+func set_drone_remote_handover(active: bool) -> void:
+	if active:
+		if _drone_remote_paused:
+			return
+		_pre_drone_cam_mode = _cam_mode
+		_pre_drone_walking = _is_walking_onboard
+		_pre_drone_cic_station = _cic_station
+		_pre_drone_hud_visible = (_hud_ref != null and is_instance_valid(_hud_ref) and bool(_hud_ref.get("visible")))
+		if _rmb_looking:
+			_rmb_looking = false
+			_release_mouse_capture()
+		_touch_move = Vector2.ZERO
+		_touch_rudder = 0.0
+		_cic_23mm_holding = false
+		_firing_burst_remaining = 0
+		_drone_remote_paused = true
+
+		# Hand over bridge watch to Executive Officer (XO) without breaking autopilot or manual speed!
+		if autopilot_mission:
+			_xo_temp_hold_active = false
+		elif absf(_speed_mps) > 0.6 and not _is_moored_at_berth:
+			_xo_temp_hold_active = true
+			_xo_hold_speed_mps = _speed_mps
+			_xo_hold_yaw = _yaw
+		else:
+			_xo_temp_hold_active = false
+
+		_disable_all_ship_cameras()
+		_set_interior_lights_visible(false)
+		_sync_lod_visibility()
+		if _hud_ref != null and is_instance_valid(_hud_ref):
+			_hud_ref.set("visible", false)
+	else:
+		if not _drone_remote_paused:
+			return
+		var was_xo_hold := _xo_temp_hold_active
+		_drone_remote_paused = false
+		_xo_temp_hold_active = false
+		_cam_mode = _pre_drone_cam_mode
+		_is_walking_onboard = _pre_drone_walking
+		_cic_station = _pre_drone_cic_station
+		_cam_follow_yaw = _yaw
+		# Maintain smooth speed continuity if returning from XO hold into walking/CIC mode
+		if was_xo_hold and not autopilot_mission and (_is_walking_onboard or not _cic_station.is_empty()) and absf(_speed_mps) > 0.45:
+			if _speed_mps < 0.0:
+				_throttle_override = clampf(_speed_mps / MAX_REVERSE_MPS, -1.0, 0.0)
+			else:
+				_throttle_override = clampf(_speed_mps / MAX_FORWARD_MPS, 0.0, 1.0)
+			_use_throttle_override = true
+		_sync_lod_visibility()
+		_refresh_active_camera_and_lights()
+		if _is_controlling and _pre_drone_hud_visible and _hud_ref != null and is_instance_valid(_hud_ref):
+			_hud_ref.set("visible", true)
+			if _hud_ref.has_method("update_telemetry"):
+				_hud_ref.call("update_telemetry", get_vessel_telemetry_dict())
 
 
 func set_touch_input(move_vec: Vector2, look_delta: Vector2) -> void:
-	if not _is_controlling:
+	if not _is_controlling or _drone_remote_paused:
 		return
 	_touch_move = move_vec.limit_length(1.0)
 	if look_delta.length_squared() <= 0.0001:
 		return
 	_cam_idle_timer = 0.0
-	if _is_walking_onboard:
+	if _cic_station == "gun_76mm":
+		_cic_76mm_aim_yaw = clampf(_cic_76mm_aim_yaw - look_delta.x * _touch_look_sens * 0.85, -GUN76_MAX_YAW_RAD, GUN76_MAX_YAW_RAD)
+		_cic_76mm_aim_pitch = clampf(_cic_76mm_aim_pitch - look_delta.y * _touch_look_sens * 0.85, GUN76_MIN_PITCH_RAD, GUN76_MAX_PITCH_RAD)
+	elif _cic_station == "gun_23mm":
+		_cic_23mm_aim_yaw = clampf(_cic_23mm_aim_yaw - look_delta.x * _touch_look_sens * 0.90, -2.44, 2.44)
+		_cic_23mm_aim_pitch = clampf(_cic_23mm_aim_pitch - look_delta.y * _touch_look_sens * 0.90, -0.49, 0.73)
+	elif _cic_station == "water_cannon":
+		var dyaw := -look_delta.x * _touch_look_sens * 0.92
+		var dpitch := -look_delta.y * _touch_look_sens * 0.80
+		_cic_wc_cam_yaw = clampf(_cic_wc_cam_yaw + dyaw, -WC_MAX_YAW_RAD, WC_MAX_YAW_RAD)
+		_cic_wc_cam_pitch = clampf(_cic_wc_cam_pitch + dpitch * 0.65, -0.52, 0.38)
+		aim_water_cannon_delta(dyaw, dpitch)
+	elif _is_walking_onboard:
 		_onboard_local_yaw = wrapf(_onboard_local_yaw - look_delta.x * _touch_look_sens, -PI, PI)
 		_onboard_local_pitch = clampf(_onboard_local_pitch - look_delta.y * _touch_look_sens, -1.12, 1.08)
 	elif _cam_mode == 1:
@@ -2899,6 +3873,9 @@ func trigger_action(action_id: String) -> void:
 
 	match action_id:
 		"cam", "toggle_cam":
+			if not _cic_station.is_empty():
+				_cic_station = ""
+				_cic_23mm_holding = false
 			if _is_walking_onboard:
 				_is_walking_onboard = false
 				_active_onboard_prompt = ""
@@ -2911,6 +3888,9 @@ func trigger_action(action_id: String) -> void:
 			_refresh_active_camera_and_lights()
 			vessel_announcement.emit("[HẠM ĐỘI] Đã chuyển sang %s!" % ("Buồng Lái Toàn Cảnh 360°" if _cam_mode == 1 else "Góc Nhìn Ngoài Tàu"))
 		"toggle_walk", "walk_mode":
+			if not _cic_station.is_empty():
+				exit_cic_station()
+				return
 			_is_walking_onboard = not _is_walking_onboard
 			if _is_walking_onboard:
 				if not autopilot_mission and absf(_speed_mps) > 0.45 and not _use_throttle_override:
@@ -2940,11 +3920,34 @@ func trigger_action(action_id: String) -> void:
 				walk_mode_changed.emit(false)
 				vessel_announcement.emit("[HẠM ĐỘI] Đã quay lại vị trí Cầm Lái tại Buồng Lái 360° CSB 8002!")
 		"water_cannon":
-			_water_cannons_active = not _water_cannons_active
-			vessel_announcement.emit("[HẠM ĐỘI] Hệ thống 2 Vòi Rồng Chữa Cháy Cao Áp (70m): %s!" % ("PHUN CÔNG SUẤT TỐI ĐA" if _water_cannons_active else "ĐÃ TẮT"))
+			var any_wc := _wc_active_l or _wc_active_r
+			var next_on := not any_wc
+			_wc_active_l = next_on
+			_wc_active_r = next_on
+			if _cic_station != "water_cannon":
+				_wc_independent_lock_l = false
+				_wc_independent_lock_r = false
+			vessel_announcement.emit("[HẠM ĐỘI] Hệ thống 2 Vòi Rồng Chữa Cháy Cao Áp (70m): %s!" % ("PHUN CÔNG SUẤT TỐI ĐA" if next_on else "ĐÃ TẮT"))
+		"wc_select_left":
+			set_water_cannon_side("left")
+		"wc_select_right":
+			set_water_cannon_side("right")
+		"wc_select_both":
+			set_water_cannon_side("both")
+		"wc_toggle_left":
+			toggle_water_cannon_side("left")
+		"wc_toggle_right":
+			toggle_water_cannon_side("right")
+		"wc_toggle_both":
+			toggle_water_cannon_side("both")
+		"fire_76mm":
+			fire_76mm()
+		"exit_cic_station":
+			exit_cic_station()
+			return
 		"autocannon", "fire_23mm":
 			_firing_burst_remaining = mini(_firing_burst_remaining + 6, 12)
-			if _is_walking_onboard:
+			if _is_walking_onboard and _cic_station.is_empty():
 				vessel_announcement.emit("[HẠM ĐỘI] Hai tháp Pháo Hải Quân 23mm khai hỏa loạt đạn cảnh cáo!")
 		"heli_patrol":
 			if _sar_heli != null:
@@ -3039,14 +4042,11 @@ func _execute_onboard_interact() -> void:
 				else:
 					_sar_heli.command_recall()
 		"cic_gun_76mm":
-			cic_station_selected.emit("gun_76mm")
-			vessel_announcement.emit("[CIC] Đã vào Ghế Điều Khiển Pháo Hạm 76mm mũi tàu! Hệ thống điều khiển hỏa lực sẵn sàng trực chiến.")
+			enter_cic_station("gun_76mm")
 		"cic_gun_23mm":
-			cic_station_selected.emit("gun_23mm")
-			trigger_action("autocannon")
+			enter_cic_station("gun_23mm")
 		"cic_water_cannon":
-			cic_station_selected.emit("water_cannon")
-			trigger_action("water_cannon")
+			enter_cic_station("water_cannon")
 		"port_davit_panel":
 			toggle_port_davit()
 		"port_rope_ladder_deploy":
@@ -3062,11 +4062,33 @@ func _execute_onboard_interact() -> void:
 			disembark_requested.emit()
 
 
+func _compute_gun76_ballistic_range_m() -> float:
+	var elev_rad := _turret_76mm_pitch.rotation.x if (_turret_76mm_pitch != null and is_instance_valid(_turret_76mm_pitch)) else _cic_76mm_aim_pitch
+	var muz_y := _turret_76mm_muzzle.global_position.y if (_turret_76mm_muzzle != null and is_instance_valid(_turret_76mm_muzzle)) else 7.1
+	var vy := GUN76_MUZZLE_VEL * sin(elev_rad)
+	var vh := GUN76_MUZZLE_VEL * cos(elev_rad)
+	var disc := vy * vy + 2.0 * GUN76_GRAVITY * maxf(muz_y, 1.0)
+	if disc <= 0.0:
+		return 0.0
+	var t_hit := maxf(0.0, (vy + sqrt(disc)) / GUN76_GRAVITY)
+	return vh * t_hit
+
+
 func get_vessel_telemetry_dict() -> Dictionary:
 	var fwd := Vector2(-sin(_yaw), -cos(_yaw))
 	var hdg := int(round(fposmod(rad_to_deg(atan2(fwd.x, -fwd.y)), 360.0))) % 360
 	var heli_lbl := _sar_heli.get_status_label() if _sar_heli != null else "Đậu Sàn Đáp"
 	var heli_state := _sar_heli.get_state() if _sar_heli != null else "parked"
+	var g76_yaw_rad := _turret_76mm_yaw.rotation.y if (_turret_76mm_yaw != null and is_instance_valid(_turret_76mm_yaw)) else _cic_76mm_aim_yaw
+	var g76_pitch_rad := _turret_76mm_pitch.rotation.x if (_turret_76mm_pitch != null and is_instance_valid(_turret_76mm_pitch)) else _cic_76mm_aim_pitch
+	var g76_azm_deg := -rad_to_deg(g76_yaw_rad) # +Right (Starboard), -Left (Port)
+	var g76_brg_deg := int(round(fposmod(float(hdg) + g76_azm_deg, 360.0))) % 360
+	var spd_norm := clampf(absf(_speed_mps) / MAX_FORWARD_MPS, 0.0, 1.0)
+	var engine_rpm := int(round(lerpf(520.0, 1860.0, spd_norm))) if not _is_moored_at_berth else 480
+	var engine_load_pct := int(round(lerpf(12.0, 96.0, spd_norm))) if not _is_moored_at_berth else 8
+	var engine_temp_c := lerpf(62.0, 84.5, spd_norm) if not _is_moored_at_berth else 56.0
+	var in_eng_room := is_in_engine_room()
+	_in_engine_room = in_eng_room
 	return {
 		"knots": absf(_speed_mps) * MPS_TO_KNOTS,
 		"speed_mps": _speed_mps,
@@ -3076,17 +4098,39 @@ func get_vessel_telemetry_dict() -> Dictionary:
 		"throttle": _throttle_override if _use_throttle_override else clampf(_speed_mps / MAX_FORWARD_MPS, -1.0, 1.0),
 		"moored": _is_moored_at_berth,
 		"cam_mode": _cam_mode,
-		"walking_onboard": _is_walking_onboard,
-		"water_cannon_on": _water_cannons_active,
-		"firing_23mm": _firing_burst_remaining > 0,
+		"walking_onboard": _is_walking_onboard and _cic_station.is_empty(),
+		"cic_station": _cic_station,
+		"water_cannon_on": _wc_active_l or _wc_active_r,
+		"wc_active_l": _wc_active_l,
+		"wc_active_r": _wc_active_r,
+		"wc_yaw_l_deg": -rad_to_deg(_wc_yaw_l),
+		"wc_pitch_l_deg": rad_to_deg(_wc_pitch_l),
+		"wc_yaw_r_deg": -rad_to_deg(_wc_yaw_r),
+		"wc_pitch_r_deg": rad_to_deg(_wc_pitch_r),
+		"wc_control_side": _wc_control_side,
+		"gun76_azimuth_deg": g76_azm_deg,
+		"gun76_bearing_deg": g76_brg_deg,
+		"gun76_elev_deg": rad_to_deg(g76_pitch_rad),
+		"gun76_range_m": _compute_gun76_ballistic_range_m(),
+		"gun76_ready": _gun76_cooldown <= 0.01,
+		"gun76_cooldown_pct": clampf(1.0 - (_gun76_cooldown / GUN76_COOLDOWN_SEC), 0.0, 1.0),
+		"gun23_azimuth_deg": -rad_to_deg(_cic_23mm_aim_yaw),
+		"gun23_elev_deg": rad_to_deg(_cic_23mm_aim_pitch),
+		"firing_23mm": _firing_burst_remaining > 0 or _cic_23mm_holding,
+		"in_engine_room": in_eng_room,
+		"engine_rpm": engine_rpm,
+		"engine_load_pct": engine_load_pct,
+		"engine_temp_c": engine_temp_c,
 		"autopilot_active": autopilot_mission,
 		"autopilot_mode": _ap_mode,
-		"mission_label": _ap_mission_label if autopilot_mission else ("Đang trực tiếp lái" if _is_controlling else ("Neo Cầu Cảng 3" if _is_moored_at_berth else "Trực chiến ngoài khơi")),
+		"xo_temp_hold": _xo_temp_hold_active,
+		"drone_remote_paused": _drone_remote_paused,
+		"mission_label": _ap_mission_label if autopilot_mission else ("Thuyền Phó Giữ Hướng (Flycam)" if _xo_temp_hold_active else ("Đang trực tiếp lái" if _is_controlling else ("Neo Cầu Cảng 3" if _is_moored_at_berth else "Trực chiến ngoài khơi"))),
 		"heli_state": heli_state,
 		"heli_status": heli_lbl,
 		"heli_airborne": _sar_heli.is_airborne() if _sar_heli != null else false,
-		"onboard_prompt": _active_onboard_prompt if _is_walking_onboard else "",
-		"onboard_action": _active_onboard_action if _is_walking_onboard else "",
+		"onboard_prompt": _active_onboard_prompt if (_is_walking_onboard and _cic_station.is_empty()) else "",
+		"onboard_action": _active_onboard_action if (_is_walking_onboard and _cic_station.is_empty()) else "",
 		"rope_ladder_deployed": _rope_ladder_deployed,
 		"port_davit_deployed": _port_davit_deployed,
 		"world_pos": Vector2(global_position.x, global_position.z),
@@ -3114,6 +4158,10 @@ func get_action_buttons() -> Array[Dictionary]:
 
 
 func get_world_velocity() -> Vector3:
+	if _is_moored_at_berth:
+		return Vector3.ZERO
+	if _world_vel.length_squared() < 0.0001 and absf(_speed_mps) > 0.05:
+		return Vector3(-sin(_yaw), 0.0, -cos(_yaw)) * _speed_mps
 	return _world_vel
 
 
@@ -3122,6 +4170,8 @@ func get_sar_heli() -> CSBSarHeli:
 
 
 func get_save_state() -> Dictionary:
+	var in_eng_room := is_in_engine_room()
+	_in_engine_room = in_eng_room
 	return {
 		"pos": [global_position.x, global_position.y, global_position.z],
 		"yaw": _yaw,
@@ -3162,7 +4212,15 @@ func restore_save_state(data: Dictionary) -> void:
 	_touch_rudder = 0.0
 	_use_throttle_override = false
 	_throttle_override = 0.0
-	_water_cannons_active = false
+	_cic_station = ""
+	_cic_23mm_holding = false
+	_drone_remote_paused = false
+	_xo_temp_hold_active = false
+	_in_engine_room = false
+	_wc_active_l = false
+	_wc_active_r = false
+	_wc_independent_lock_l = false
+	_wc_independent_lock_r = false
 	_firing_burst_remaining = 0
 
 	autopilot_mission = bool(data.get("autopilot", false))

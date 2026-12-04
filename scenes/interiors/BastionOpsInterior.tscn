@@ -1,0 +1,7 @@
+[gd_scene load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scenes/interiors/bastion_ops_interior.gd" id="1_bastion"]
+
+[node name="BastionOpsInterior" type="Node3D"]
+script = ExtResource("1_bastion")
+default_variant = "bastion_ops"

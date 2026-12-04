@@ -376,7 +376,7 @@ func _resolve_garrison_override(npc: IslandNPC, idx: int, hr: float, _radar_shif
 				var combat_pts := [
 					Vector3(-200.0, 2.48, -282.0), Vector3(-194.0, 2.48, -286.0),
 					Vector3(195.0, 2.48, -282.0),  Vector3(190.0, 2.48, -286.0),
-					Vector3(156.0, 2.48, -135.0),  Vector3(160.0, 2.48, -140.0),
+					Vector3(156.0, 2.48, -135.0),  Vector3(158.0, 2.48, -137.0),
 					Vector3(145.5, 2.48, -192.0),  Vector3(8.5, 2.52, -138.0),
 					Vector3(184.0, 2.48, -184.0),  Vector3(218.0, 2.48, -186.0),
 				]

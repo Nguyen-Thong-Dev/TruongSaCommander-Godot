@@ -1,11 +1,12 @@
 extends Node
 
 ## Wave 3 Interior Streaming & Isolation Manager (Autoload: InteriorManager)
-## Manages all 22 walkable building interiors on Dao Truong Sa Lon & SSN-189 Bach Dang:
+## Manages all 25 walkable building interiors on Dao Truong Sa Lon & SSN-189 Bach Dang:
 ## - Smooth 0.25s fade-out -> interior swap -> 0.25s fade-in via CanvasLayer (layer = 95)
 ## - Standard isolation for rooms #2..20 & #22 (`uav_barracks`): hides exterior world, DirectionalLight3D & outdoor WorldEnvironment
-## - Visual Layer 1/2 Live-Feed Isolation for #21 (`uav_ops`) & #1 (`commander_home`): keeps real island, ocean, sky & vessels alive on Layer 1
-##   for live SubViewport windows/feeds while rendering the interior room, Player Avatar & staged NPCs strictly on Layer 2!
+## - Visual Layer 1/2 Live-Feed Isolation for #21 (`uav_ops`), #1 (`commander_home`), `bastion_ops`, `s400_ops_nw` & `s400_ops_ne`:
+##   keeps real island, ocean, sky, launchers & missiles alive on Layer 1 for live SubViewport feeds & observation cameras
+##   while rendering the interior room, Player Avatar & staged NPCs strictly on Layer 2!
 ## - Instant non-tweened mode (`immediate = true`) for automated headless verification
 ## - Clean Wave 4 NPC activity-slot hook (`sync_npcs_for_building`)
 
@@ -17,7 +18,7 @@ const FADE_DURATION: float = 0.25
 const INTERIOR_STAGE_POS := Vector3(0.0, -180.0, 0.0)
 const DOOR_INTERACT_RADIUS: float = 3.4
 
-## Scene registry mapping all 22 building_ids to their packed interior scenes
+## Scene registry mapping all 25 building_ids to their packed interior scenes
 const BUILDING_SCENES: Dictionary = {
 	"commander_home": "res://scenes/interiors/CommanderHomeInterior.tscn",
 	"commander_office": "res://scenes/interiors/CommanderOfficeInterior.tscn",
@@ -41,9 +42,12 @@ const BUILDING_SCENES: Dictionary = {
 	"seafood_house": "res://scenes/interiors/PublicServicesInterior.tscn",
 	"uav_ops": "res://scenes/interiors/UAVOpsInterior.tscn",
 	"uav_barracks": "res://scenes/interiors/UAVBarracksInterior.tscn",
+	"bastion_ops": "res://scenes/interiors/BastionOpsInterior.tscn",
+	"s400_ops_nw": "res://scenes/interiors/S400OpsInterior.tscn",
+	"s400_ops_ne": "res://scenes/interiors/S400OpsInterior.tscn",
 }
 
-## Verified 22 Exterior Door Catalog — every door & return coordinate clears wall colliders >= 1.0m
+## Verified 25 Exterior Door Catalog - every door & return coordinate clears wall colliders >= 1.0m
 const EXTERIOR_DOORS: Array[Dictionary] = [
 	{
 		"id": "commander_home",
@@ -243,6 +247,33 @@ const EXTERIOR_DOORS: Array[Dictionary] = [
 		"return_yaw": PI,
 		"radius": 3.4,
 	},
+	{
+		"id": "bastion_ops",
+		"name": "Phòng Chỉ Huy Tên Lửa Bastion-P",
+		"prompt": "[E] Vào Phòng Chỉ Huy Tên Lửa Bastion-P",
+		"door_pos": Vector3(161.20, 2.54, -140.50),
+		"return_pos": Vector3(159.80, 2.62, -140.50),
+		"return_yaw": PI * 0.5,
+		"radius": 3.4,
+	},
+	{
+		"id": "s400_ops_nw",
+		"name": "Đài Chỉ Huy Phòng Không S-400 (Tây Bắc)",
+		"prompt": "[E] Vào Đài Chỉ Huy Phòng Không S-400 (Tây Bắc)",
+		"door_pos": Vector3(-233.30, 2.54, -268.60),
+		"return_pos": Vector3(-231.80, 2.62, -268.60),
+		"return_yaw": -PI * 0.5,
+		"radius": 3.4,
+	},
+	{
+		"id": "s400_ops_ne",
+		"name": "Đài Chỉ Huy Phòng Không S-400 (Đông Bắc)",
+		"prompt": "[E] Vào Đài Chỉ Huy Phòng Không S-400 (Đông Bắc)",
+		"door_pos": Vector3(233.30, 2.54, -264.60),
+		"return_pos": Vector3(231.80, 2.62, -264.60),
+		"return_yaw": PI * 0.5,
+		"radius": 3.4,
+	},
 ]
 
 var is_transitioning: bool = false
@@ -339,7 +370,7 @@ func is_external_uav_pilot_view_active() -> bool:
 
 func set_external_uav_pilot_view(active: bool) -> void:
 	if active:
-		if not is_inside_interior or current_building_id != "uav_ops":
+		if not is_inside_interior or not _is_live_ops_room(current_building_id):
 			return
 		if _external_uav_pilot_view:
 			return
@@ -351,7 +382,7 @@ func set_external_uav_pilot_view(active: bool) -> void:
 			_saved_outdoor_sun_shadow_mode = _outdoor_sun.directional_shadow_mode
 			_outdoor_sun.visible = true
 			_outdoor_sun.light_cull_mask = 1
-			# Skip faded aerial shadow pass while flying high-altitude UAV-01 (~30-40 DC saved -> strictly < 300 DC on Metal!)
+			# Skip faded aerial shadow pass during external UAV / missile observation (~30-40 DC saved -> strictly < 300 DC on Metal!)
 			_outdoor_sun.shadow_enabled = false
 		if _outdoor_env != null and is_instance_valid(_outdoor_env) and _saved_outdoor_environment != null:
 			_outdoor_env.environment = _saved_outdoor_environment
@@ -368,7 +399,7 @@ func set_external_uav_pilot_view(active: bool) -> void:
 			_outdoor_sun.directional_shadow_mode = _saved_outdoor_sun_shadow_mode
 		if current_room != null and is_instance_valid(current_room):
 			current_room.visible = true
-		if is_inside_interior and current_building_id == "uav_ops" and _live_layer_isolation_active:
+		if is_inside_interior and _is_live_ops_room(current_building_id) and _live_layer_isolation_active:
 			_set_uav_live_subpixel_muted(true)
 			_sync_live_layer_npcs(true)
 			if _outdoor_sun != null and is_instance_valid(_outdoor_sun):
@@ -759,8 +790,17 @@ func _unmount_current_room() -> void:
 	current_room = null
 
 
+func _is_live_ops_room(building_id: String) -> bool:
+	return (
+		building_id == "uav_ops"
+		or building_id == "bastion_ops"
+		or building_id == "s400_ops_nw"
+		or building_id == "s400_ops_ne"
+	)
+
+
 func _uses_live_layer_isolation(building_id: String) -> bool:
-	return building_id == "uav_ops" or building_id == "commander_home"
+	return building_id == "commander_home" or _is_live_ops_room(building_id)
 
 
 func _set_exterior_isolated(isolated: bool) -> void:
@@ -794,14 +834,14 @@ func _set_uav_live_subpixel_muted(muted: bool) -> void:
 	if muted:
 		if not _uav_live_muted_nodes.is_empty():
 			return
-		var is_uav_ops := (current_building_id == "uav_ops")
-		# For uav_ops: mute subpixel/far-off exterior subtrees invisible on 384x240 aerial feed.
+		var is_ops_feed := _is_live_ops_room(current_building_id)
+		# For live ops rooms (uav_ops / bastion_ops / s400_ops_nw / s400_ops_ne): mute subpixel/far-off exterior subtrees invisible on 384x240 wall feed.
 		# For commander_home: keep CQBoat, OpenOceanWorld, DK1Platform & IslandStreetLife visible through port windows; only hide DoorMarkersMM!
 		var targets: Array[Node3D] = []
 		for node in _exterior_nodes:
 			if node == null or not is_instance_valid(node):
 				continue
-			if is_uav_ops:
+			if is_ops_feed:
 				if node.name in ["OpenOceanWorld", "DK1Platform", "CommanderJeep", "IslandTraffic", "CQBoat", "DoorMarkersMM"]:
 					targets.append(node)
 				elif node.name == "IslandNavRegion":
