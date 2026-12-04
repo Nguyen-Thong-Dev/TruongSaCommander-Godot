@@ -59,6 +59,8 @@ var _station_lamp_mat: StandardMaterial3D = null
 var _bunker_led_mat: StandardMaterial3D = null
 var _welding_arc_mesh: MeshInstance3D = null
 var _welding_particles: GPUParticles3D = null
+var _brigade_flag_cloth: Node3D = null
+var _base_lamp_mat: StandardMaterial3D = null
 var _game_state: Node = null
 
 var _manual_alert_remaining: float = 0.0
@@ -90,6 +92,7 @@ static var _m_vc_defense: StandardMaterial3D = null
 static var _m_camo_net: StandardMaterial3D = null
 static var _m_bigbird_mat: StandardMaterial3D = null
 static var _m_signboard_mat: StandardMaterial3D = null
+static var _m_brigade_atlas_mat: StandardMaterial3D = null
 
 static var _cached_s400_chassis_mesh: ArrayMesh = null
 static var _cached_s400_cradle_mesh: ArrayMesh = null
@@ -140,10 +143,12 @@ func _ready() -> void:
 	add_to_group("marine_base_defense")
 	_game_state = get_node_or_null("/root/GameState")
 	_init_military_materials()
+	# Ensure shared vertex-color & procedural signboard resources exist before Brigade 147 & missile sites build
+	_ensure_defense_shared_resources()
+	_ensure_brigade_atlas_material()
 	_build_marine_brigade_147_base()
 
 	# Prepare cross-compound 1-DC shared builders for all 3 fortified missile defense sites
-	_ensure_defense_shared_resources()
 	_st_camo_all = SurfaceTool.new()
 	_st_camo_all.begin(Mesh.PRIMITIVE_TRIANGLES)
 	_st_signs_all = SurfaceTool.new()
@@ -172,11 +177,33 @@ func _ready() -> void:
 			c.set_meta("no_batch", true)
 	if _welding_arc_mesh != null:
 		_welding_arc_mesh.set_meta("no_batch", true)
-	for dyn_name: String in ["PT76_AmphibiousTank", "BTR60PB_GarageAPC"]:
+	if _brigade_flag_cloth != null:
+		_brigade_flag_cloth.set_meta("no_batch", true)
+	for dyn_name: String in ["PT76_AmphibiousTank", "BTR60PB_GarageAPC", "MotorPool_Kamaz6x6", "MotorPool_UAZ469"]:
 		var dn := _find_node_by_name(self, dyn_name)
 		if dn != null:
 			dn.set_meta("no_batch", true)
 	WorldBuilderUtils.batch_static_meshes(self, 150.0)
+
+
+func _exit_tree() -> void:
+	_launcher_cradles.clear()
+	_radars.clear()
+	_osc_radars.clear()
+	_welding_arc_mesh = null
+	_welding_particles = null
+	_brigade_flag_cloth = null
+	_base_lamp_mat = null
+	_alert_beacon_mat = null
+	_station_lamp_mat = null
+	_bunker_led_mat = null
+	_m_olive = null
+	_m_olive_dark = null
+	_m_camo = null
+	_m_sand = null
+	_m_weld_arc = null
+	_game_state = null
+	occluder_boxes.clear()
 
 
 func _process(delta: float) -> void:
@@ -272,6 +299,15 @@ func _process(delta: float) -> void:
 		if spark_on and _m_weld_arc != null:
 			var flicker := 2.5 + absf(sin(_anim_t * 43.0) * cos(_anim_t * 29.0)) * 5.5
 			_m_weld_arc.emission_energy_multiplier = flicker
+
+	# 6. Brigade 147 ceremonial flag wind sway & nocturnal emissive base lamps / searchlights (0 dynamic lights!)
+	if _brigade_flag_cloth != null:
+		var wind_s: float = float(_game_state.get("wind_strength")) if _game_state != null else 0.55
+		var wind_mult: float = 0.7 + wind_s * 1.1
+		_brigade_flag_cloth.rotation.y = sin(_anim_t * 1.18 * wind_mult + 0.9) * (0.07 + wind_s * 0.05)
+	if _base_lamp_mat != null:
+		var glow := clampf(cur_night * 1.15 + cur_storm * 0.30, 0.0, 1.0)
+		_base_lamp_mat.emission_energy_multiplier = lerpf(0.16, 3.85, glow)
 
 
 func trigger_combat_alert(duration_sec: float = 38.0, source_name: String = "Báo động SSCĐ") -> void:
@@ -399,6 +435,15 @@ func _init_military_materials() -> void:
 	_bunker_led_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	_bunker_led_mat.albedo_color = Color(0.22, 1.15, 0.48)
 
+	# Shared emissive warm-white lens material for Brigade 147 watchtower searchlights, gate globes & base lamps (0 lights!)
+	_base_lamp_mat = StandardMaterial3D.new()
+	_base_lamp_mat.albedo_color = Color(0.98, 0.94, 0.80)
+	_base_lamp_mat.roughness = 0.74
+	_base_lamp_mat.metallic_specular = 0.20
+	_base_lamp_mat.emission_enabled = true
+	_base_lamp_mat.emission = Color(1.0, 0.90, 0.62)
+	_base_lamp_mat.emission_energy_multiplier = 0.20
+
 
 # ==============================================================================
 # 1. MARINE BRIGADE 147 BASE (x in [148, 246], z in [-245.5, -150.5])
@@ -420,6 +465,10 @@ func _build_marine_brigade_147_base() -> void:
 	var m_steel := WorldBuilderUtils.get_mat("navy_steel")
 	var m_wood := WorldBuilderUtils.get_mat("wood_brown")
 	var m_rubber := WorldBuilderUtils.get_mat("rubber_black")
+
+	# Single-DC build-time SurfaceTool packing ALL 7 Brigade 147 QĐNDVN signboards & Emulation Board (+1 DC total!)
+	var st_brigade_signs := SurfaceTool.new()
+	st_brigade_signs.begin(Mesh.PRIMITIVE_TRIANGLES)
 
 	# Base concrete compound apron & central East-West access lane connecting to West Gate (tiered 0.015m -> 0 Z-fighting)
 	WorldBuilderUtils.add_slab(root, 148.5, 245.5, -245.0, -151.0, GROUND_Y, 0.08, m_conc, false)
@@ -477,32 +526,106 @@ func _build_marine_brigade_147_base() -> void:
 	_add_invisible_collider(root, Vector3(148.5, GROUND_Y + 1.2, -222.0), Vector3(0.4, 2.4, 47.0))
 	_add_invisible_collider(root, Vector3(148.5, GROUND_Y + 1.2, -168.0), Vector3(0.4, 2.4, 35.0))
 
-	# ---- A1. West Entrance Gate at (149.4, 2.48, -192.0) ----
+	# ---- A1. West Entrance Gate at (149.4, 2.48, -192.0) — Grand QĐNDVN Main Gate ----
 	var gate := Node3D.new()
 	gate.name = "WestEntranceGate"
 	gate.position = Vector3(149.4, PAD_Y, -192.0)
 	root.add_child(gate)
+	var m_granite := WorldBuilderUtils.get_mat("granite_plinth")
+	var m_soil := WorldBuilderUtils.get_mat("soil_dark")
+	var m_bush := WorldBuilderUtils.get_mat("crop_green")
 	# Wide twin naval pillars at z = +-6.4 -> 11.4m wide clear vehicle & NPC passage!
-	WorldBuilderUtils.add_box(gate, Vector3(0.0, 3.2, -6.4), Vector3(1.5, 6.4, 1.5), m_white, true, true)
-	WorldBuilderUtils.add_box(gate, Vector3(0.0, 3.2,  6.4), Vector3(1.5, 6.4, 1.5), m_white, true, true)
-	WorldBuilderUtils.add_box(gate, Vector3(0.0, 0.65, -6.4), Vector3(1.75, 1.3, 1.75), m_steel, false, false)
-	WorldBuilderUtils.add_box(gate, Vector3(0.0, 0.65,  6.4), Vector3(1.75, 1.3, 1.75), m_steel, false, false)
+	for side_z: float in [-1.0, 1.0]:
+		var pz: float = side_z * 6.4
+		WorldBuilderUtils.add_box(gate, Vector3(0.0, 3.2, pz), Vector3(1.5, 6.4, 1.5), m_white, true, true)
+		WorldBuilderUtils.add_box(gate, Vector3(0.0, 0.65, pz), Vector3(1.75, 1.3, 1.75), m_steel, false, false)
+		# Pillar cornice capital, crimson-gold collar & emissive crown lantern globe (0 dynamic lights!)
+		WorldBuilderUtils.add_box(gate, Vector3(0.0, 5.42, pz), Vector3(1.70, 0.16, 1.70), m_red, false, false)
+		WorldBuilderUtils.add_box(gate, Vector3(0.0, 6.46, pz), Vector3(1.86, 0.24, 1.86), m_white, false, false)
+		WorldBuilderUtils.add_box(gate, Vector3(0.0, 6.62, pz), Vector3(1.94, 0.10, 1.94), m_gold, false, false)
+		WorldBuilderUtils.add_box(gate, Vector3(0.0, 6.92, pz), Vector3(0.76, 0.48, 0.76), m_white, false, false)
+		var globe_mi := MeshInstance3D.new()
+		var gsm := SphereMesh.new()
+		gsm.radius = 0.24
+		gsm.height = 0.48
+		gsm.radial_segments = 10
+		gsm.rings = 6
+		gsm.material = _base_lamp_mat
+		globe_mi.mesh = gsm
+		globe_mi.position = Vector3(0.0, 7.38, pz)
+		globe_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		gate.add_child(globe_mi)
+		# Embossed National Emblem & Gold Star Medallion on BOTH West (outward) & East (inward) pillar faces
+		for face_x: float in [-1.0, 1.0]:
+			var fx: float = face_x * 0.78
+			var med_g := WorldBuilderUtils.add_cylinder(gate, Vector3(fx, 3.35, pz), 0.50, 0.52, 0.06, m_gold, false, false, 14)
+			med_g.rotation.z = PI * 0.5
+			var med_r := WorldBuilderUtils.add_cylinder(gate, Vector3(fx + face_x * 0.032, 3.35, pz), 0.42, 0.42, 0.03, m_red, false, false, 14)
+			med_r.rotation.z = PI * 0.5
+			WorldBuilderUtils.add_sign_panel(
+				gate,
+				Vector3(fx + face_x * 0.056, 3.35, pz),
+				Vector2(0.76, 0.76),
+				"national_emblem.png",
+				PI * 0.5 if face_x > 0.0 else -PI * 0.5,
+				true
+			)
+			# Decorative vertical crimson-gold pillar strips below medallion
+			WorldBuilderUtils.add_box(gate, Vector3(fx, 1.95, pz), Vector3(0.05, 1.15, 0.28), m_red, false, false)
+			WorldBuilderUtils.add_box(gate, Vector3(fx + face_x * 0.025, 1.95, pz), Vector3(0.03, 0.96, 0.10), m_gold, false, false)
+
 	# Overhead crimson & gold Brigade 147 naval signboard arch (bottom clearance = 5.6m!)
 	WorldBuilderUtils.add_box(gate, Vector3(0.0, 6.45, 0.0), Vector3(1.1, 1.7, 14.8), m_red, false, true)
 	WorldBuilderUtils.add_box(gate, Vector3(0.0, 7.38, 0.0), Vector3(1.3, 0.24, 15.2), m_gold, false, false)
 	WorldBuilderUtils.add_box(gate, Vector3(0.0, 5.56, 0.0), Vector3(1.3, 0.18, 15.2), m_gold, false, false)
-	# Golden Naval Star crest centered atop arch + High-res Brigade 147 Signboard (West & East faces)
-	WorldBuilderUtils.add_cylinder(gate, Vector3(0.0, 8.15, 0.0), 0.72, 0.72, 0.26, m_gold, false, false, 12)
+	# Sculpted Golden Naval Star Crest centered atop arch + High-res Brigade 147 Signboard (West & East faces)
+	var crest_g := WorldBuilderUtils.add_cylinder(gate, Vector3(0.0, 8.15, 0.0), 0.74, 0.74, 0.24, m_gold, false, false, 14)
+	crest_g.rotation.z = PI * 0.5
+	var crest_r := WorldBuilderUtils.add_cylinder(gate, Vector3(0.0, 8.15, 0.0), 0.60, 0.60, 0.28, m_red, false, false, 14)
+	crest_r.rotation.z = PI * 0.5
+	WorldBuilderUtils.add_sign_panel(gate, Vector3(-0.155, 8.15, 0.0), Vector2(1.06, 1.06), "national_emblem.png", -PI * 0.5, true)
+	WorldBuilderUtils.add_sign_panel(gate, Vector3( 0.155, 8.15, 0.0), Vector2(1.06, 1.06), "national_emblem.png",  PI * 0.5, true)
 	WorldBuilderUtils.add_sign_panel(gate, Vector3(-0.57, 6.45, 0.0), Vector2(6.8, 1.7), "sign_brigade_147.png", -PI * 0.5)
 	WorldBuilderUtils.add_sign_panel(gate, Vector3( 0.57, 6.45, 0.0), Vector2(6.8, 1.7), "sign_brigade_147.png",  PI * 0.5)
-	# Guard Booth tucked neatly North of gate clearance (z = -8.6 -> world z = -200.6, clear of BTR x=156 lane)
-	WorldBuilderUtils.add_box(gate, Vector3(2.0, 1.55, -8.6), Vector3(3.0, 3.1, 3.0), m_cream, true, true)
-	WorldBuilderUtils.add_hip_roof(gate, Vector3(2.0, 3.1, -8.6), 3.0, 3.0, 0.95, m_roof, 0.45, true)
-	WorldBuilderUtils.add_recessed_window(gate, Vector3(0.50, 1.85, -8.6), -PI * 0.5, 1.75, 1.15, false, false)
-	WorldBuilderUtils.add_recessed_window(gate, Vector3(2.0, 1.85, -7.10), 0.0, 1.75, 1.15, false, false)
-	WorldBuilderUtils.add_framed_doorway(gate, Vector3(3.50, 0.0, -8.6), PI * 0.5, 1.05, 2.25, false, "wood", false, false)
-	# Raised barrier arm (open upward 74 deg so vehicles roll smoothly through!)
-	var bar_arm := WorldBuilderUtils.add_box(gate, Vector3(1.2, 3.6, -5.2), Vector3(0.14, 5.2, 0.14), m_red, false, false)
+
+	# Symmetric Twin Guardhouses: North (151.4, -200.6) & South (151.4, -183.4), both >= 2.86m clear of BTR lane!
+	for side_z: float in [-1.0, 1.0]:
+		var gh_z: float = side_z * 8.6
+		WorldBuilderUtils.add_box(gate, Vector3(2.0, 1.55, gh_z), Vector3(3.0, 3.1, 3.0), m_cream, true, true)
+		WorldBuilderUtils.add_box(gate, Vector3(2.0, 0.22, gh_z), Vector3(3.14, 0.44, 3.14), m_granite, false, false)
+		WorldBuilderUtils.add_box(gate, Vector3(2.0, 3.04, gh_z), Vector3(3.16, 0.16, 3.16), m_white, false, false)
+		WorldBuilderUtils.add_box(gate, Vector3(2.0, 2.90, gh_z), Vector3(3.18, 0.08, 3.18), m_red, false, false)
+		WorldBuilderUtils.add_hip_roof(gate, Vector3(2.0, 3.1, gh_z), 3.0, 3.0, 0.95, m_roof, 0.45, true)
+		WorldBuilderUtils.add_recessed_window(gate, Vector3(0.50, 1.85, gh_z), -PI * 0.5, 1.75, 1.15, false, false)
+		# Inner gate-facing observation window (North booth faces +Z, South booth faces -Z)
+		WorldBuilderUtils.add_recessed_window(
+			gate,
+			Vector3(2.0, 1.85, gh_z - side_z * 1.50),
+			0.0 if side_z < 0.0 else PI,
+			1.75, 1.15, false, false
+		)
+		WorldBuilderUtils.add_framed_doorway(gate, Vector3(3.50, 0.0, gh_z), PI * 0.5, 1.05, 2.25, false, "wood", false, false)
+		# Subtle emissive porch strip above doorway (0 dynamic lights!)
+		WorldBuilderUtils.add_box(gate, Vector3(3.56, 2.52, gh_z), Vector3(0.08, 0.08, 0.72), _base_lamp_mat, false, false)
+
+		# Ceremonial Red-Yellow Sentry Podium ("Buc Gac Tieu Binh") tucked neatly behind pillar (world x=151.05, z=-198.35/-185.65)
+		var pod_pos := Vector3(1.65, 0.0, side_z * 6.35)
+		WorldBuilderUtils.add_box(gate, pod_pos + Vector3(0.0, 0.11, 0.0), Vector3(0.96, 0.22, 0.96), m_red, false, false)
+		WorldBuilderUtils.add_box(gate, pod_pos + Vector3(0.0, 0.24, 0.0), Vector3(0.88, 0.05, 0.88), m_gold, false, false)
+		WorldBuilderUtils.add_box(gate, pod_pos + Vector3(0.0, 0.28, 0.0), Vector3(0.76, 0.04, 0.76), m_white, false, false)
+		# Sleek rear ceremonial sun-canopy stanchion + red-gold pyramidal sentry shade (headroom 2.38m)
+		WorldBuilderUtils.add_cylinder(gate, pod_pos + Vector3(0.38, 1.24, 0.0), 0.04, 0.05, 2.28, m_gold, false, false, 8)
+		WorldBuilderUtils.add_box(gate, pod_pos + Vector3(0.0, 2.40, 0.0), Vector3(1.12, 0.08, 1.12), m_gold, false, false)
+		WorldBuilderUtils.add_hip_roof(gate, pod_pos + Vector3(0.0, 2.44, 0.0), 1.04, 1.04, 0.34, m_red, 0.08, false)
+		WorldBuilderUtils.add_cylinder(gate, pod_pos + Vector3(0.0, 2.84, 0.0), 0.02, 0.06, 0.16, m_gold, false, false, 6)
+
+		# Symmetric Military Flowerbed flanking outer side of each guardhouse (world x=151.4, z=-203.6/-180.4, >=3.0m clear of BTR!)
+		_add_brigade_flowerbed(gate, Vector3(2.0, 0.0, side_z * 11.6), 2.80, 1.60, 0.0, m_granite, m_white, m_red, m_gold, m_soil, m_bush, true)
+
+	# Grounded barrier housing pedestal + raised red-white striped barrier arm (open upward 74 deg -> 11m road 100% clear!)
+	WorldBuilderUtils.add_box(gate, Vector3(1.2, 0.50, -5.55), Vector3(0.36, 1.00, 0.36), m_red, false, false)
+	WorldBuilderUtils.add_box(gate, Vector3(1.2, 1.04, -5.55), Vector3(0.40, 0.08, 0.40), m_gold, false, false)
+	var bar_arm := WorldBuilderUtils.add_box(gate, Vector3(1.2, 3.6, -4.83), Vector3(0.14, 5.2, 0.14), m_red, false, false)
 	bar_arm.rotation.x = 0.28
 
 	# ---- A2. 2-Story Marine Barracks at (196.0, 2.48, -228.0), South doorway z = -219.2 ----
@@ -524,7 +647,15 @@ func _build_marine_brigade_147_base() -> void:
 	WorldBuilderUtils.add_box(brk, Vector3(0.0, 0.08, 10.58), Vector3(8.0, 0.16, 0.48), WorldBuilderUtils.get_mat("granite_plinth"), false, false)
 	WorldBuilderUtils.add_pitched_gable_roof(brk, Vector3(0.0, 9.15, 7.95), 8.6, 2.6, 1.30, m_roof, m_white, 0.35, true, false)
 	WorldBuilderUtils.add_box(brk, Vector3(0.0, 7.95, 8.68), Vector3(10.6, 1.35, 0.20), m_red, false, false)
-	WorldBuilderUtils.add_box(brk, Vector3(0.0, 7.95, 8.80), Vector3(9.8, 0.18, 0.08), m_gold, false, false)
+	WorldBuilderUtils.add_box(brk, Vector3(0.0, 7.95, 8.76), Vector3(10.2, 1.24, 0.06), m_gold, false, false)
+	# Slogan 1 ("TRUNG VOI DANG, HIEU VOI DAN") mounted on Barracks South portico frieze (1-DC shared atlas!)
+	_append_brigade_atlas_panel(
+		st_brigade_signs,
+		Vector3(196.0, PAD_Y + 7.95, -228.0 + 8.81),
+		0.0,
+		Vector2(9.90, 1.14),
+		_brigade_atlas_uv(1)
+	)
 	# Real recessed wooden/glass entrance doorway + 2nd-floor balcony double doors
 	WorldBuilderUtils.add_framed_doorway(brk, Vector3(0.0, 0.16, 6.8), 0.0, 3.1, 2.95, true, "wood", false, false)
 	WorldBuilderUtils.add_framed_doorway(brk, Vector3(0.0, 4.68, 6.8), 0.0, 2.2, 2.38, true, "glass", false, false)
@@ -666,6 +797,784 @@ func _build_marine_brigade_147_base() -> void:
 
 	# Lightweight maintenance welding sparks (GPUParticles3D, 0 OmniLight!) beside PT-76 hull
 	_setup_welding_sparks(gar, Vector3(-2.4, 1.35, -4.4))
+
+	# ---- A5. 4 Corner Military Watchtowers (8.5m tall, >= 5.39m clear of BTR60PBPatrol!) ----
+	_build_brigade_watchtowers(root)
+
+	# ---- A6. NW Brigade 147 Command & Traditions Building (2-story, facing East +X) ----
+	_build_brigade_command_traditions_building(root, st_brigade_signs)
+
+	# ---- A7. NE Logistics Hall (Armory/Mess) & Covered Motor Pool Shelter (Kamaz6x6 + UAZ469) ----
+	_build_brigade_logistics_and_motor_pool(root, st_brigade_signs)
+
+	# ---- A8. Central Ceremonial Flagpole (16.5m) & Review Dais + Parade Ground Grid ----
+	_build_brigade_flagpole_and_parade_ground(root, st_brigade_signs)
+
+	# ---- A9. QĐNDVN Slogan Boards, Emulation Board, South Strip Bunkers, Lamps & Landscaping ----
+	_build_brigade_slogans_and_south_strip(root, st_brigade_signs)
+
+	# Commit all 7 Brigade 147 procedural Vietnamese signboards & Emulation Board as 1 single Draw Call!
+	var b_sign_mesh: ArrayMesh = st_brigade_signs.commit()
+	if b_sign_mesh.get_surface_count() > 0:
+		b_sign_mesh.surface_set_material(0, _m_brigade_atlas_mat)
+		var b_sign_mi := MeshInstance3D.new()
+		b_sign_mi.name = "Brigade147SignboardsAll"
+		b_sign_mi.mesh = b_sign_mesh
+		b_sign_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		b_sign_mi.set_meta("no_batch", true)
+		root.add_child(b_sign_mi)
+
+
+func _brigade_atlas_uv(slot_idx: int) -> Rect2:
+	# 1024x1024 atlas with 2px bleed margin on every slot -> crisp anisotropic mipmaps, 0 border bleed!
+	const INV_S := 1.0 / 1024.0
+	match slot_idx:
+		0: return Rect2(2.0 * INV_S,   2.0 * INV_S, 1020.0 * INV_S, 112.0 * INV_S) # Command & Traditions nameplate
+		1: return Rect2(2.0 * INV_S, 118.0 * INV_S, 1020.0 * INV_S, 112.0 * INV_S) # Slogan 1 (Barracks South)
+		2: return Rect2(2.0 * INV_S, 234.0 * INV_S, 1020.0 * INV_S, 112.0 * INV_S) # Slogan 2 (Garage West)
+		3: return Rect2(2.0 * INV_S, 350.0 * INV_S, 1020.0 * INV_S, 112.0 * INV_S) # Slogan 3 (Obstacle Berm)
+		4: return Rect2(2.0 * INV_S, 466.0 * INV_S, 1020.0 * INV_S, 112.0 * INV_S) # Slogan 4 (NE Logistics West)
+		5: return Rect2(2.0 * INV_S, 582.0 * INV_S, 1020.0 * INV_S, 156.0 * INV_S) # Review Dais backdrop
+		_: return Rect2(2.0 * INV_S, 742.0 * INV_S, 1020.0 * INV_S, 280.0 * INV_S) # Emulation Bulletin Board
+
+
+func _append_brigade_atlas_panel(
+	st: SurfaceTool,
+	world_pos: Vector3,
+	yaw_rad: float,
+	panel_size: Vector2,
+	uv_rect: Rect2
+) -> void:
+	var xf := Transform3D(Basis(Vector3.UP, yaw_rad), world_pos)
+	_st_uv_quad_xf(st, xf, panel_size.x, panel_size.y, uv_rect)
+
+
+func _add_brigade_flowerbed(
+	parent: Node3D,
+	local_pos: Vector3,
+	length_x: float,
+	width_z: float,
+	rot_y: float,
+	m_granite: Material,
+	m_white: Material,
+	m_red: Material,
+	m_gold: Material,
+	m_soil: Material,
+	m_bush: Material,
+	with_collider: bool = true
+) -> Node3D:
+	var fb := Node3D.new()
+	fb.position = local_pos
+	fb.rotation.y = rot_y
+	parent.add_child(fb)
+
+	WorldBuilderUtils.add_box(fb, Vector3(0.0, 0.20, 0.0), Vector3(length_x, 0.40, width_z), m_granite, with_collider, false)
+	WorldBuilderUtils.add_box(fb, Vector3(0.0, 0.42, 0.0), Vector3(length_x + 0.12, 0.06, width_z + 0.12), m_white, false, false)
+	WorldBuilderUtils.add_box(fb, Vector3(0.0, 0.20, 0.0), Vector3(length_x + 0.04, 0.08, width_z + 0.04), m_red, false, false)
+	WorldBuilderUtils.add_box(fb, Vector3(0.0, 0.41, 0.0), Vector3(maxf(length_x - 0.28, 0.4), 0.05, maxf(width_z - 0.28, 0.4)), m_soil, false, false)
+
+	# Trimmed green ornamental shrubs & red-gold coastal flowers (cast_shadow = OFF!)
+	var shrub_n := clampi(int(round(length_x / 1.15)), 2, 6)
+	var shrub_r := clampf(minf(width_z * 0.34, 0.42), 0.24, 0.42)
+	for si: int in range(shrub_n):
+		var u: float = 0.5 if shrub_n == 1 else float(si) / float(shrub_n - 1)
+		var sx: float = lerpf(-length_x * 0.36, length_x * 0.36, u)
+		var bush_mi := MeshInstance3D.new()
+		var bsm := SphereMesh.new()
+		bsm.radius = shrub_r
+		bsm.height = shrub_r * 1.35
+		bsm.radial_segments = 8
+		bsm.rings = 5
+		bsm.material = m_bush
+		bush_mi.mesh = bsm
+		bush_mi.position = Vector3(sx, 0.42 + shrub_r * 0.55, 0.0)
+		bush_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		fb.add_child(bush_mi)
+		for fi: int in range(3):
+			var ang: float = float(fi) * (TAU / 3.0) + float(si) * 0.65
+			WorldBuilderUtils.add_box(
+				fb,
+				Vector3(sx + cos(ang) * shrub_r * 0.58, 0.42 + shrub_r * 1.05, sin(ang) * shrub_r * 0.52),
+				Vector3(0.10, 0.08, 0.10),
+				m_red if ((fi + si) % 2 == 0) else m_gold,
+				false,
+				false
+			)
+	return fb
+
+
+func _build_brigade_watchtowers(root: Node3D) -> void:
+	# 4 Corner Military Watchtowers (8.5m total height, 3.0m x 3.0m footprint, >= 5.39m clear of BTR60PBPatrol!)
+	var m_conc := WorldBuilderUtils.get_mat("concrete")
+	var m_dark := WorldBuilderUtils.get_mat("concrete_dark")
+	var m_white := WorldBuilderUtils.get_mat("white_paint")
+	var m_roof := WorldBuilderUtils.get_mat("roof_red")
+	var m_steel := WorldBuilderUtils.get_mat("navy_steel")
+	var m_red := WorldBuilderUtils.get_mat("red_crimson")
+	var m_gold := WorldBuilderUtils.get_mat("gold")
+
+	# Each entry: [name, world_pos, inward_yaw_rad]
+	var specs: Array[Array] = [
+		["Watchtower_NW", Vector3(150.5, PAD_Y, -243.5),  PI * 0.25],
+		["Watchtower_NE", Vector3(244.0, PAD_Y, -243.5), -PI * 0.25],
+		["Watchtower_SE", Vector3(244.0, PAD_Y, -152.5), -PI * 0.75],
+		["Watchtower_SW", Vector3(150.5, PAD_Y, -152.5),  PI * 0.75],
+	]
+
+	for sp: Array in specs:
+		var wt := Node3D.new()
+		wt.name = sp[0] as String
+		wt.position = sp[1] as Vector3
+		root.add_child(wt)
+
+		var in_yaw: float = float(sp[2])
+		# Grounded 3.0m x 3.0m concrete base plinth + solid bounding collider (2.90m x 5.80m x 2.90m)
+		WorldBuilderUtils.add_box(wt, Vector3(0.0, 0.12, 0.0), Vector3(3.0, 0.24, 3.0), m_dark, false, false)
+		_add_invisible_collider(wt, Vector3(0.0, 2.95, 0.0), Vector3(2.90, 5.90, 2.90))
+
+		# 4 reinforced concrete footings + steel corner legs rising to platform Y = 5.80m
+		var leg_off := 1.24
+		for sx: float in [-1.0, 1.0]:
+			for sz: float in [-1.0, 1.0]:
+				var lx: float = sx * leg_off
+				var lz: float = sz * leg_off
+				WorldBuilderUtils.add_box(wt, Vector3(lx, 0.56, lz), Vector3(0.42, 0.88, 0.42), m_conc, false, false)
+				WorldBuilderUtils.add_box(wt, Vector3(lx, 3.02, lz), Vector3(0.24, 5.56, 0.24), m_steel, false, true)
+
+		# Horizontal tie beams at mid-height (Y = 3.00m) & under platform (Y = 5.66m) + 2-tier X-bracing on all 4 faces
+		for y_beam: float in [3.00, 5.66]:
+			for sz: float in [-leg_off, leg_off]:
+				WorldBuilderUtils.add_box(wt, Vector3(0.0, y_beam, sz), Vector3(leg_off * 2.0, 0.14, 0.14), m_steel, false, false)
+			for sx: float in [-leg_off, leg_off]:
+				WorldBuilderUtils.add_box(wt, Vector3(sx, y_beam, 0.0), Vector3(0.14, 0.14, leg_off * 2.0), m_steel, false, false)
+
+		var tiers: Array[Vector2] = [Vector2(0.40, 2.96), Vector2(3.04, 5.64)]
+		for tr: Vector2 in tiers:
+			var y0: float = tr.x
+			var y1: float = tr.y
+			for sz: float in [-leg_off, leg_off]:
+				WorldBuilderUtils._add_beam_between(wt, Vector3(-leg_off, y0, sz), Vector3( leg_off, y1, sz), 0.07, 0.07, m_steel, false)
+				WorldBuilderUtils._add_beam_between(wt, Vector3( leg_off, y0, sz), Vector3(-leg_off, y1, sz), 0.07, 0.07, m_steel, false)
+			for sx: float in [-leg_off, leg_off]:
+				WorldBuilderUtils._add_beam_between(wt, Vector3(sx, y0, -leg_off), Vector3(sx, y1,  leg_off), 0.07, 0.07, m_steel, false)
+				WorldBuilderUtils._add_beam_between(wt, Vector3(sx, y0,  leg_off), Vector3(sx, y1, -leg_off), 0.07, 0.07, m_steel, false)
+
+		# Steel vertical access ladder inside tower frame (cast_shadow = OFF!)
+		for r_x: float in [-0.24, 0.24]:
+			WorldBuilderUtils.add_box(wt, Vector3(r_x, 3.00, 0.72), Vector3(0.05, 5.65, 0.05), m_steel, false, false)
+		for ri: int in range(13):
+			WorldBuilderUtils.add_box(wt, Vector3(0.0, 0.55 + float(ri) * 0.42, 0.72), Vector3(0.52, 0.035, 0.035), m_steel, false, false)
+
+		# Guard Platform Deck at Y = 5.80m (3.30m x 3.30m cantilevered walkway deck)
+		WorldBuilderUtils.add_box(wt, Vector3(0.0, 5.80, 0.0), Vector3(3.30, 0.22, 3.30), m_conc, false, true)
+		WorldBuilderUtils.add_box(wt, Vector3(0.0, 5.93, 0.0), Vector3(3.36, 0.06, 3.36), m_white, false, false)
+
+		# Waist-high military armored parapet (Y = 5.90..6.86m) + safety handrail (Y = 6.96m)
+		var pw := 3.16
+		var po := 1.50
+		for sz: float in [-po, po]:
+			WorldBuilderUtils.add_box(wt, Vector3(0.0, 6.38, sz), Vector3(pw, 0.92, 0.14), _m_olive_dark, false, false)
+			WorldBuilderUtils.add_box(wt, Vector3(0.0, 6.88, sz), Vector3(pw + 0.08, 0.08, 0.18), m_white, false, false)
+		for sx: float in [-po, po]:
+			WorldBuilderUtils.add_box(wt, Vector3(sx, 6.38, 0.0), Vector3(0.14, 0.92, pw), _m_olive_dark, false, false)
+			WorldBuilderUtils.add_box(wt, Vector3(sx, 6.88, 0.0), Vector3(0.18, 0.08, pw + 0.08), m_white, false, false)
+
+		# 4 upper cabin shelter corner posts (Y = 5.90..7.72m -> 360-deg observation slits!) + crimson frieze
+		for sx: float in [-1.42, 1.42]:
+			for sz: float in [-1.42, 1.42]:
+				WorldBuilderUtils.add_box(wt, Vector3(sx, 6.82, sz), Vector3(0.16, 1.84, 0.16), m_white, false, false)
+		WorldBuilderUtils.add_box(wt, Vector3(0.0, 7.66, 0.0), Vector3(3.12, 0.18, 3.12), m_red, false, false)
+
+		# 4-slope Red-Tile Hipped Roof (base Y = 7.75m, ridge +0.75m -> exact 8.50m total height!)
+		WorldBuilderUtils.add_hip_roof(wt, Vector3(0.0, 7.75, 0.0), 3.16, 3.16, 0.75, m_roof, 0.36, true)
+		WorldBuilderUtils.add_cylinder(wt, Vector3(0.0, 8.78, 0.0), 0.02, 0.04, 0.56, m_gold, false, false, 6)
+
+		# Roof-mounted Military Searchlight facing inward over base (emissive unshaded lens, 0 dynamic lights!)
+		var sl := Node3D.new()
+		sl.position = Vector3(sin(in_yaw) * 1.48, 7.22, cos(in_yaw) * 1.48)
+		sl.rotation.y = in_yaw
+		wt.add_child(sl)
+		WorldBuilderUtils.add_box(sl, Vector3(0.0, -0.14, 0.0), Vector3(0.10, 0.30, 0.10), m_steel, false, false)
+		var sl_body := WorldBuilderUtils.add_cylinder(sl, Vector3(0.0, 0.08, 0.14), 0.20, 0.15, 0.38, m_steel, false, false, 10)
+		sl_body.rotation.x = PI * 0.5 + 0.24
+		var sl_lens := WorldBuilderUtils.add_cylinder(sl, Vector3(0.0, 0.03, 0.33), 0.18, 0.18, 0.04, _base_lamp_mat, false, false, 10)
+		sl_lens.rotation.x = PI * 0.5 + 0.24
+
+
+func _build_brigade_command_traditions_building(root: Node3D, st_signs: SurfaceTool) -> void:
+	# NW Zone x[160.5..175.0], z[-235.5..-211.0]: 2-Story Brigade 147 Command & Traditions Building
+	# Core: 11.4m(X) x 22.0m(Z) x 9.0m(H) + 2.2m East veranda = 13.6m x 22.0m, facing East (+X)!
+	# World extents: x[160.5..174.1] (steps to 174.9), z[-234.2..-212.2] -> >= 4.03m clear of BTR, >= 3.1m West of Barracks!
+	var m_cream := WorldBuilderUtils.get_mat("stucco_cream")
+	var m_white := WorldBuilderUtils.get_mat("white_paint")
+	var m_roof := WorldBuilderUtils.get_mat("roof_red")
+	var m_granite := WorldBuilderUtils.get_mat("granite_plinth")
+	var m_red := WorldBuilderUtils.get_mat("red_crimson")
+	var m_gold := WorldBuilderUtils.get_mat("gold")
+
+	var cmd := Node3D.new()
+	cmd.name = "Brigade147CommandBuilding"
+	cmd.position = Vector3(166.2, PAD_Y, -223.2)
+	root.add_child(cmd)
+
+	# Main 2-story solid concrete core: x_local in [-5.7..+5.7] (world 160.5..171.9), z in [-11.0..+11.0] (world -234.2..-212.2)
+	WorldBuilderUtils.add_box(cmd, Vector3(0.0, 4.50, 0.0), Vector3(11.4, 9.0, 22.0), m_cream, true, true)
+	WorldBuilderUtils.add_building_trim(cmd, 11.4, 9.0, 22.0, m_white, 0.54, 4.55)
+	WorldBuilderUtils.add_box(cmd, Vector3(0.0, 8.94, 0.0), Vector3(11.68, 0.14, 22.28), m_red, false, false)
+
+	# Full-length East (+X) 1st & 2nd floor colonnaded corridors: x_local in [+5.7..+7.9] (world 171.9..174.1)
+	WorldBuilderUtils.add_box(cmd, Vector3(6.80, 0.18, 0.0), Vector3(2.20, 0.36, 22.0), m_granite, true, false)
+	WorldBuilderUtils.add_balcony(cmd, Vector3(5.70, 4.50, 0.0), PI * 0.5, 22.0, 2.20, false)
+	# 1st-floor corridor white balustrade wings (leaving central z in [-2.8..+2.8] open for entrance steps!)
+	for sz_wing: float in [-6.85, 6.85]:
+		var wing_len := 8.10
+		WorldBuilderUtils.add_box(cmd, Vector3(7.80, 1.18, sz_wing), Vector3(0.11, 0.09, wing_len), m_white, false, false)
+		WorldBuilderUtils.add_box(cmd, Vector3(7.80, 0.74, sz_wing), Vector3(0.07, 0.06, wing_len), m_white, false, false)
+		for pi: int in range(7):
+			var pz: float = lerpf(sz_wing - wing_len * 0.46, sz_wing + wing_len * 0.46, float(pi) / 6.0)
+			WorldBuilderUtils.add_box(cmd, Vector3(7.80, 0.77, pz), Vector3(0.08, 0.82, 0.08), m_white, false, false)
+	# 6 crisp 2-story white corridor columns along East veranda front (x_local = +7.72)
+	for cz: float in [-10.5, -6.4, -2.7, 2.7, 6.4, 10.5]:
+		WorldBuilderUtils.add_box(cmd, Vector3(7.72, 0.46, cz), Vector3(0.52, 0.24, 0.52), m_granite, false, false)
+		WorldBuilderUtils.add_box(cmd, Vector3(7.72, 4.64, cz), Vector3(0.40, 8.68, 0.40), m_white, true, false)
+		WorldBuilderUtils.add_box(cmd, Vector3(7.72, 8.86, cz), Vector3(0.48, 0.14, 0.48), m_gold, false, false)
+	# Upper veranda fascia entablature beam tying columns under roof eaves
+	WorldBuilderUtils.add_box(cmd, Vector3(6.80, 8.80, 0.0), Vector3(2.24, 0.42, 22.0), m_white, false, true)
+	WorldBuilderUtils.add_box(cmd, Vector3(7.92, 8.64, 0.0), Vector3(0.06, 0.12, 22.0), m_red, false, false)
+
+	# Grand 4-slope Vietnamese Hipped Red-Tile Roof covering BOTH core & East corridor seamlessly!
+	WorldBuilderUtils.add_hip_roof(cmd, Vector3(1.10, 9.00, 0.0), 13.6, 22.0, 2.85, m_roof, 0.72, true)
+	# Central East Entrance Pediment Gable + National Emblem Medallion overlooking the Parade Ground
+	WorldBuilderUtils.add_pitched_gable_roof(cmd, Vector3(6.95, 9.02, 0.0), 2.8, 7.6, 1.48, m_roof, m_white, 0.30, false, false)
+	var cmd_med_g := WorldBuilderUtils.add_cylinder(cmd, Vector3(8.18, 9.65, 0.0), 0.56, 0.58, 0.08, m_gold, false, false, 14)
+	cmd_med_g.rotation.z = PI * 0.5
+	var cmd_med_r := WorldBuilderUtils.add_cylinder(cmd, Vector3(8.22, 9.65, 0.0), 0.47, 0.47, 0.04, m_red, false, false, 14)
+	cmd_med_r.rotation.z = PI * 0.5
+	WorldBuilderUtils.add_sign_panel(cmd, Vector3(8.26, 9.65, 0.0), Vector2(0.86, 0.86), "national_emblem.png", PI * 0.5, true)
+
+	# Red-Yellow Formal Nameplate: "NHA CHI HUY . PHONG TRUYEN THONG LU DOAN 147" (1-DC shared atlas!)
+	WorldBuilderUtils.add_box(cmd, Vector3(7.96, 8.05, 0.0), Vector3(0.14, 1.12, 7.80), m_gold, false, false)
+	_append_brigade_atlas_panel(
+		st_signs,
+		Vector3(166.2 + 8.05, PAD_Y + 8.05, -223.2),
+		PI * 0.5,
+		Vector2(7.60, 0.98),
+		_brigade_atlas_uv(0)
+	)
+
+	# Front East Ceremonial Granite Steps + Red Carpet Runner + Smooth Walkable Collider Ramp (x_local +7.9..+8.7)
+	WorldBuilderUtils.add_box(cmd, Vector3(8.12, 0.12, 0.0), Vector3(0.46, 0.24, 5.6), m_granite, true, false)
+	WorldBuilderUtils.add_box(cmd, Vector3(8.52, 0.06, 0.0), Vector3(0.42, 0.12, 6.0), m_granite, true, false)
+	WorldBuilderUtils.add_collider_ramp(cmd, Vector3(8.78, 0.0, 0.0), Vector3(7.88, 0.36, 0.0), 5.4, 0.08)
+	# Ceremonial red carpet runner with gold edges on steps & landing
+	WorldBuilderUtils.add_box(cmd, Vector3(6.80, 0.372, 0.0), Vector3(2.18, 0.02, 2.40), m_red, false, false)
+	WorldBuilderUtils.add_box(cmd, Vector3(8.12, 0.252, 0.0), Vector3(0.48, 0.02, 2.40), m_red, false, false)
+	WorldBuilderUtils.add_box(cmd, Vector3(8.52, 0.132, 0.0), Vector3(0.44, 0.02, 2.40), m_red, false, false)
+	for cz_e: float in [-1.14, 1.14]:
+		WorldBuilderUtils.add_box(cmd, Vector3(6.80, 0.378, cz_e), Vector3(2.16, 0.018, 0.07), m_gold, false, false)
+	for cz_chk: float in [-3.02, 3.02]:
+		WorldBuilderUtils.add_box(cmd, Vector3(8.30, 0.28, cz_chk), Vector3(0.86, 0.56, 0.26), m_granite, true, false)
+		WorldBuilderUtils.add_box(cmd, Vector3(8.30, 0.58, cz_chk), Vector3(0.92, 0.06, 0.32), m_gold, false, false)
+
+	# Formal Framed Entrance Doors (1F wood double door, 2F glass double door facing East +X)
+	WorldBuilderUtils.add_framed_doorway(cmd, Vector3(5.70, 0.36, 0.0), PI * 0.5, 2.85, 2.95, true, "wood", false, false)
+	WorldBuilderUtils.add_framed_doorway(cmd, Vector3(5.70, 4.62, 0.0), PI * 0.5, 2.20, 2.38, true, "glass", false, false)
+
+	# 4-Sided Recessed Shuttered Windows on 1st & 2nd Floors (cast_shadow = OFF!)
+	for wz: float in [-8.4, -4.4, 4.4, 8.4]:
+		WorldBuilderUtils.add_recessed_window(cmd, Vector3( 5.70, 2.40, wz),  PI * 0.5, 1.80, 1.50, true, false, "shutter_green")
+		WorldBuilderUtils.add_recessed_window(cmd, Vector3( 5.70, 6.70, wz),  PI * 0.5, 1.80, 1.50, true, false, "shutter_green")
+		WorldBuilderUtils.add_recessed_window(cmd, Vector3(-5.70, 2.40, wz), -PI * 0.5, 1.80, 1.50, true, false, "shutter_green")
+		WorldBuilderUtils.add_recessed_window(cmd, Vector3(-5.70, 6.70, wz), -PI * 0.5, 1.80, 1.50, true, false, "shutter_green")
+	for wx: float in [-2.6, 2.6]:
+		WorldBuilderUtils.add_recessed_window(cmd, Vector3(wx, 2.40, -11.0), PI,  1.75, 1.50, true, false, "shutter_green")
+		WorldBuilderUtils.add_recessed_window(cmd, Vector3(wx, 6.70, -11.0), PI,  1.75, 1.50, true, false, "shutter_green")
+		WorldBuilderUtils.add_recessed_window(cmd, Vector3(wx, 2.40,  11.0), 0.0, 1.75, 1.50, true, false, "shutter_green")
+		WorldBuilderUtils.add_recessed_window(cmd, Vector3(wx, 6.70,  11.0), 0.0, 1.75, 1.50, true, false, "shutter_green")
+
+	# Rooftop stainless water tanks + West/North wall split AC units
+	WorldBuilderUtils.add_box(cmd, Vector3(-3.2, 9.75, -6.5), Vector3(3.6, 1.6, 4.2), m_white, false, false)
+	WorldBuilderUtils.add_rooftop_water_tank(cmd, Vector3(-3.2, 10.55, -7.4), 0.0, 0.88)
+	WorldBuilderUtils.add_rooftop_water_tank(cmd, Vector3(-3.2, 10.55, -5.6), 0.0, 0.88)
+	WorldBuilderUtils.add_ac_unit(cmd, Vector3(-5.70, 4.20, 0.0), -PI * 0.5)
+	WorldBuilderUtils.add_ac_unit(cmd, Vector3( 0.0, 4.20, -11.0), PI)
+
+	# Hardware Occluder AABB strictly inside opaque core walls (x[160.8..171.6], z[-233.9..-212.5])
+	occluder_boxes.append(AABB(Vector3(160.8, PAD_Y, -233.9), Vector3(10.8, 8.8, 21.4)))
+
+
+func _build_brigade_logistics_and_motor_pool(root: Node3D, st_signs: SurfaceTool) -> void:
+	# NE Zone x[217.5..236.0], z[-235.5..-204.0]:
+	#   1. Armory / Equipment Warehouse & Soldiers' Mess Hall: x[219.0..235.0], z[-235.0..-221.0] (>= 4.86m clear of BTR!)
+	#   2. Covered Military Motor Pool Shelter: x[218.5..235.0], z[-218.0..-205.0] (>= 6.25m clear of BTR!)
+	var m_dark := WorldBuilderUtils.get_mat("concrete_dark")
+	var m_cream := WorldBuilderUtils.get_mat("stucco_cream")
+	var m_white := WorldBuilderUtils.get_mat("white_paint")
+	var m_roof := WorldBuilderUtils.get_mat("roof_red")
+	var m_metal := WorldBuilderUtils.get_mat("roof_metal")
+	var m_steel := WorldBuilderUtils.get_mat("navy_steel")
+	var m_red := WorldBuilderUtils.get_mat("red_crimson")
+	var m_gold := WorldBuilderUtils.get_mat("gold")
+	var m_yellow := WorldBuilderUtils.get_mat("yellow_paint")
+	var m_wood := WorldBuilderUtils.get_mat("wood_brown")
+
+	# ---- 1. Armory / Equipment Warehouse & Soldiers' Mess Hall at (227.0, PAD_Y, -228.0) ----
+	var log_hall := Node3D.new()
+	log_hall.name = "Brigade147LogisticsHall"
+	log_hall.position = Vector3(227.0, PAD_Y, -228.0)
+	root.add_child(log_hall)
+
+	WorldBuilderUtils.add_box(log_hall, Vector3(0.0, 0.04, 0.0), Vector3(16.8, 0.08, 14.8), m_dark, false, false)
+	WorldBuilderUtils.add_box(log_hall, Vector3(0.0, 2.75, 0.0), Vector3(16.0, 5.5, 14.0), m_cream, true, true)
+	WorldBuilderUtils.add_building_trim(log_hall, 16.0, 5.5, 14.0, m_white, 0.50, -1.0)
+	WorldBuilderUtils.add_box(log_hall, Vector3(0.0, 5.42, 0.0), Vector3(16.24, 0.14, 14.24), m_red, false, false)
+	WorldBuilderUtils.add_pitched_gable_roof(log_hall, Vector3(0.0, 5.50, 0.0), 16.0, 14.0, 2.25, m_roof, m_cream, 0.72, false, true)
+
+	# West-facing (-X) Heavy Military Steel Armory Cargo Doors (North bay) + Soldiers' Mess Hall Double Doors (South bay)
+	WorldBuilderUtils.add_framed_doorway(log_hall, Vector3(-8.0, 0.0, -3.4), -PI * 0.5, 2.90, 3.05, true, "steel", true, true, 0.45)
+	WorldBuilderUtils.add_framed_doorway(log_hall, Vector3(-8.0, 0.0,  3.5), -PI * 0.5, 2.30, 2.60, true, "wood", true, true, 0.45)
+
+	# High-level shuttered military security windows on all 4 facades
+	for wz: float in [-4.0, 0.0, 4.0]:
+		WorldBuilderUtils.add_recessed_window(log_hall, Vector3( 8.0, 3.45, wz),  PI * 0.5, 1.75, 1.20, true, false, "shutter_green")
+	WorldBuilderUtils.add_recessed_window(log_hall, Vector3(-8.0, 3.20, 0.2), -PI * 0.5, 1.50, 1.15, true, false, "shutter_green")
+	for wx: float in [-4.5, 0.0, 4.5]:
+		WorldBuilderUtils.add_recessed_window(log_hall, Vector3(wx, 3.45, -7.0), PI,  1.80, 1.20, true, false, "shutter_green")
+		WorldBuilderUtils.add_recessed_window(log_hall, Vector3(wx, 3.45,  7.0), 0.0, 1.80, 1.20, true, false, "shutter_green")
+
+	# Mechanical kitchen exhaust chimney + rooftop water tank + wall AC condensers
+	WorldBuilderUtils.add_cylinder(log_hall, Vector3(5.6, 6.85, 4.2), 0.24, 0.28, 2.6, m_steel, false, false, 10)
+	WorldBuilderUtils.add_cylinder(log_hall, Vector3(5.6, 8.20, 4.2), 0.42, 0.36, 0.22, m_steel, false, false, 10)
+	WorldBuilderUtils.add_ac_unit(log_hall, Vector3(8.0, 2.2, -1.8), PI * 0.5)
+	WorldBuilderUtils.add_ac_unit(log_hall, Vector3(8.0, 2.2,  1.8), PI * 0.5)
+
+	# Slogan 4 ("VUNG TAY SUNG BAO VE BIEN DAO TO QUOC") mounted prominently on West upper facade facing Parade Ground!
+	WorldBuilderUtils.add_box(log_hall, Vector3(-8.08, 4.48, 0.0), Vector3(0.12, 1.16, 9.60), m_gold, false, false)
+	_append_brigade_atlas_panel(
+		st_signs,
+		Vector3(227.0 - 8.16, PAD_Y + 4.48, -228.0),
+		-PI * 0.5,
+		Vector2(9.40, 1.04),
+		_brigade_atlas_uv(4)
+	)
+	# Hardware Occluder AABB inside Armory/Mess Hall core
+	occluder_boxes.append(AABB(Vector3(219.4, PAD_Y, -234.6), Vector3(15.2, 5.3, 13.2)))
+
+	# ---- 2. Covered Military Motor Pool Shelter at (226.75, PAD_Y, -211.5) ----
+	# Footprint: x[218.5..235.0] (16.5m), z[-218.0..-205.0] (13.0m) -> open West drive-in facing Parade Square!
+	var mp := Node3D.new()
+	mp.name = "Brigade147MotorPool"
+	mp.position = Vector3(226.75, PAD_Y, -211.5)
+	root.add_child(mp)
+
+	# Concrete parking apron slab (top local Y = 0.10m -> world Y = 2.58m) + crisp yellow bay markings
+	WorldBuilderUtils.add_box(mp, Vector3(0.0, 0.05, 0.0), Vector3(16.5, 0.10, 13.0), m_dark, true, false)
+	for bz: float in [-5.4, 0.0, 5.4]:
+		WorldBuilderUtils.add_box(mp, Vector3(-1.4, 0.108, bz), Vector3(12.2, 0.015, 0.14), m_yellow, false, false)
+
+	# 8 perimeter steel support columns along North (z=-6.0) & South (z=+6.0) -> West bays 100% open & drive-through!
+	for sx: float in [-7.8, -2.6, 2.6, 7.8]:
+		for sz: float in [-6.0, 6.0]:
+			WorldBuilderUtils.add_box(mp, Vector3(sx, 0.25, sz), Vector3(0.54, 0.30, 0.54), m_white, false, false)
+			WorldBuilderUtils.add_box(mp, Vector3(sx, 2.65, sz), Vector3(0.32, 5.10, 0.32), m_steel, true, true)
+	# Rear East masonry windbreak wall (height 2.8m) + upper steel bracing posts to roof eaves
+	WorldBuilderUtils.add_box(mp, Vector3(7.95, 1.45, 0.0), Vector3(0.45, 2.70, 12.2), m_cream, true, true)
+	WorldBuilderUtils.add_box(mp, Vector3(7.95, 2.84, 0.0), Vector3(0.52, 0.10, 12.3), m_white, false, false)
+	for ez: float in [-2.4, 2.4]:
+		WorldBuilderUtils.add_box(mp, Vector3(7.95, 4.00, ez), Vector3(0.24, 2.40, 0.24), m_steel, false, false)
+
+	# Overhead steel perimeter beams & diagonal knee braces (cast_shadow = OFF!)
+	for sz: float in [-6.0, 6.0]:
+		WorldBuilderUtils.add_box(mp, Vector3(0.0, 5.12, sz), Vector3(16.2, 0.26, 0.26), m_steel, false, false)
+	for sx: float in [-7.8, -2.6, 2.6, 7.8]:
+		WorldBuilderUtils.add_box(mp, Vector3(sx, 5.12, 0.0), Vector3(0.22, 0.24, 12.2), m_steel, false, false)
+		WorldBuilderUtils._add_beam_between(mp, Vector3(sx, 4.10, -6.0), Vector3(sx, 5.10, -4.9), 0.08, 0.08, m_steel, false)
+		WorldBuilderUtils._add_beam_between(mp, Vector3(sx, 4.10,  6.0), Vector3(sx, 5.10,  4.9), 0.08, 0.08, m_steel, false)
+
+	# Pitched military corrugated steel canopy roof + crimson-gold West entrance safety fascia
+	WorldBuilderUtils.add_pitched_gable_roof(mp, Vector3(0.0, 5.24, 0.0), 16.5, 13.0, 1.45, m_metal, m_steel, 0.50, true, true)
+	WorldBuilderUtils.add_box(mp, Vector3(-8.28, 4.92, 0.0), Vector3(0.18, 0.62, 13.2), m_red, false, false)
+	WorldBuilderUtils.add_box(mp, Vector3(-8.36, 4.92, 0.0), Vector3(0.05, 0.10, 12.8), m_gold, false, false)
+
+	# Bay 1 (North): Parked Kamaz 6x6 Military Cargo Truck facing West (-X -> rot_y = +PI/2)
+	var kamaz_anchor := Node3D.new()
+	kamaz_anchor.name = "MotorPool_Kamaz6x6"
+	kamaz_anchor.position = Vector3(-1.10, 0.10, -2.70)
+	kamaz_anchor.rotation.y = PI * 0.5
+	kamaz_anchor.set_meta("no_batch", true)
+	mp.add_child(kamaz_anchor)
+	if not _try_instantiate_parked_vehicle_glb("res://assets/models/Kamaz6x6.glb", kamaz_anchor, 260.0):
+		_build_kamaz_fallback(kamaz_anchor)
+	_add_invisible_collider(kamaz_anchor, Vector3(0.0, 1.45, 0.0), Vector3(2.55, 2.90, 7.80))
+
+	# Bay 2 (South): Parked UAZ-469 Military Command Jeep facing West (-X -> rot_y = +PI/2)
+	var uaz_anchor := Node3D.new()
+	uaz_anchor.name = "MotorPool_UAZ469"
+	uaz_anchor.position = Vector3(-1.60, 0.10, 2.70)
+	uaz_anchor.rotation.y = PI * 0.5
+	uaz_anchor.set_meta("no_batch", true)
+	mp.add_child(uaz_anchor)
+	if not _try_instantiate_parked_vehicle_glb("res://assets/models/UAZ469_Jeep.glb", uaz_anchor, 260.0):
+		_build_uaz469_fallback(uaz_anchor)
+	_add_invisible_collider(uaz_anchor, Vector3(0.0, 1.00, 0.0), Vector3(1.90, 2.00, 4.10))
+
+	# Fuel Drum & Spare Supply Rack neatly tucked along East back wall (x_local in [+5.6..+7.4])
+	# 1. 2-Tier Heavy Steel Supply Rack (North-East rear corner)
+	WorldBuilderUtils.add_box(mp, Vector3(6.65, 0.95, -3.4), Vector3(1.30, 0.08, 4.40), m_steel, false, false)
+	WorldBuilderUtils.add_box(mp, Vector3(6.65, 1.85, -3.4), Vector3(1.30, 0.08, 4.40), m_steel, false, false)
+	for rx: float in [6.05, 7.25]:
+		for rz: float in [-5.5, -3.4, -1.3]:
+			WorldBuilderUtils.add_box(mp, Vector3(rx, 1.15, rz), Vector3(0.08, 2.10, 0.08), m_steel, false, false)
+	_add_invisible_collider(mp, Vector3(6.65, 1.05, -3.4), Vector3(1.35, 2.10, 4.50))
+	# Military ammo boxes & wooden spare-parts crates on rack shelves
+	for cz: float in [-4.8, -3.4, -2.0]:
+		WorldBuilderUtils.add_box(mp, Vector3(6.65, 0.44, cz), Vector3(0.95, 0.68, 1.05), m_wood, false, false)
+		WorldBuilderUtils.add_box(mp, Vector3(6.65, 1.30, cz), Vector3(0.88, 0.60, 0.95), _m_olive, false, false)
+		WorldBuilderUtils.add_box(mp, Vector3(6.65, 2.16, cz), Vector3(0.82, 0.52, 0.88), _m_olive_dark, false, false)
+	# 2. Military Fuel Drum Depot + Fire Safety Post (South-East rear corner)
+	WorldBuilderUtils.add_box(mp, Vector3(6.55, 0.16, 3.0), Vector3(1.80, 0.12, 4.40), m_white, true, false)
+	for di: int in range(6):
+		var col_i: int = di % 2
+		var row_i: int = di / 2
+		var dx: float = 6.10 + float(col_i) * 0.82
+		var dz: float = 1.65 + float(row_i) * 1.15
+		var d_mat: Material = m_red if (di % 3 == 0) else _m_olive_dark
+		WorldBuilderUtils.add_cylinder(mp, Vector3(dx, 0.67, dz), 0.30, 0.30, 0.90, d_mat, false, false, 10)
+		WorldBuilderUtils.add_cylinder(mp, Vector3(dx, 0.67, dz), 0.315, 0.315, 0.05, m_steel, false, false, 10)
+	_add_invisible_collider(mp, Vector3(6.55, 0.68, 2.80), Vector3(1.75, 1.15, 3.30))
+	# Red Fire-Safety Equipment Post ("Tieu Lenh PCCC")
+	WorldBuilderUtils.add_box(mp, Vector3(7.45, 0.62, 5.20), Vector3(0.32, 1.05, 0.85), m_red, false, false)
+	WorldBuilderUtils.add_cylinder(mp, Vector3(7.20, 0.44, 5.05), 0.09, 0.09, 0.58, m_red, false, false, 8)
+	WorldBuilderUtils.add_cylinder(mp, Vector3(7.20, 0.44, 5.35), 0.09, 0.09, 0.58, m_red, false, false, 8)
+
+
+func _build_brigade_flagpole_and_parade_ground(root: Node3D, st_signs: SurfaceTool) -> void:
+	# Central Ceremonial Flagpole (16.5m) & Review Dais at (181.0, 2.48, -209.5) — 15m West of marine_barracks door!
+	# Footprint: 7.5m (X) x 4.6m (Z) -> x[177.25..184.75], z[-211.8..-207.2] (1.2m clear North of asphalt road!)
+	var m_granite := WorldBuilderUtils.get_mat("granite_plinth")
+	var m_white := WorldBuilderUtils.get_mat("white_paint")
+	var m_red := WorldBuilderUtils.get_mat("red_crimson")
+	var m_gold := WorldBuilderUtils.get_mat("gold")
+	var m_inox := WorldBuilderUtils.get_mat("stainless")
+
+	var dais := Node3D.new()
+	dais.name = "Brigade147FlagpoleDais"
+	dais.position = Vector3(181.0, PAD_Y, -209.5)
+	root.add_child(dais)
+
+	# 3-Step Grey-Red Ceremonial Stone Dais (7.50m x 4.60m -> 6.70m x 3.90m -> 5.90m x 3.20m, top Y = +0.62m)
+	WorldBuilderUtils.add_box(dais, Vector3(0.0, 0.10, 0.0), Vector3(7.50, 0.20, 4.60), m_granite, true, true)
+	WorldBuilderUtils.add_box(dais, Vector3(0.0, 0.21, 0.0), Vector3(7.56, 0.04, 4.66), m_red, false, false)
+
+	WorldBuilderUtils.add_box(dais, Vector3(0.0, 0.30, 0.0), Vector3(6.70, 0.20, 3.90), m_granite, true, true)
+	WorldBuilderUtils.add_box(dais, Vector3(0.0, 0.41, 0.0), Vector3(6.76, 0.04, 3.96), m_red, false, false)
+
+	WorldBuilderUtils.add_box(dais, Vector3(0.0, 0.51, 0.0), Vector3(5.90, 0.22, 3.20), m_white, true, true)
+	WorldBuilderUtils.add_box(dais, Vector3(0.0, 0.63, 0.0), Vector3(5.98, 0.04, 3.28), m_gold, false, false)
+
+	# Smooth walkable South ceremonial stair entry + red carpet runner (width 2.40m, centered at x=0)
+	WorldBuilderUtils.add_box(dais, Vector3(0.0, 0.632, 0.30), Vector3(2.40, 0.02, 2.60), m_red, false, false)
+	WorldBuilderUtils.add_box(dais, Vector3(0.0, 0.422, 1.78), Vector3(2.40, 0.02, 0.40), m_red, false, false)
+	WorldBuilderUtils.add_box(dais, Vector3(0.0, 0.222, 2.12), Vector3(2.40, 0.02, 0.40), m_red, false, false)
+	WorldBuilderUtils.add_collider_ramp(dais, Vector3(0.0, 0.0, 2.38), Vector3(0.0, 0.62, 1.54), 2.36, 0.10)
+
+	# White-Red Ceremonial Balustrade Railing wrapping West, East & South wings (leaving 2.4m stair opening!)
+	var rail_y := 0.62
+	var rail_h := 0.86
+	# West & East return railings (x = +-2.86, z in [-1.48..+1.48])
+	for sx: float in [-2.86, 2.86]:
+		WorldBuilderUtils.add_box(dais, Vector3(sx, rail_y + rail_h, 0.0), Vector3(0.11, 0.09, 3.04), m_red, false, false)
+		WorldBuilderUtils.add_box(dais, Vector3(sx, rail_y + rail_h * 0.50, 0.0), Vector3(0.07, 0.06, 3.00), m_white, false, false)
+		for pi: int in range(5):
+			var pz: float = lerpf(-1.46, 1.46, float(pi) / 4.0)
+			var is_end := (pi == 0 or pi == 4)
+			var ps := 0.15 if is_end else 0.075
+			WorldBuilderUtils.add_box(dais, Vector3(sx, rail_y + rail_h * 0.5, pz), Vector3(ps, rail_h, ps), m_white, false, false)
+			if is_end:
+				WorldBuilderUtils.add_box(dais, Vector3(sx, rail_y + rail_h + 0.08, pz), Vector3(0.18, 0.08, 0.18), m_gold, false, false)
+	# South flank railing wings (z = +1.48, x in [-2.86..-1.30] and [+1.30..+2.86])
+	for side_x: float in [-1.0, 1.0]:
+		var wx_c: float = side_x * 2.08
+		WorldBuilderUtils.add_box(dais, Vector3(wx_c, rail_y + rail_h, 1.48), Vector3(1.56, 0.09, 0.11), m_red, false, false)
+		WorldBuilderUtils.add_box(dais, Vector3(wx_c, rail_y + rail_h * 0.50, 1.48), Vector3(1.52, 0.06, 0.07), m_white, false, false)
+		for px: float in [side_x * 1.32, side_x * 2.08]:
+			var is_gate := absf(px) < 1.5
+			var ps := 0.15 if is_gate else 0.075
+			WorldBuilderUtils.add_box(dais, Vector3(px, rail_y + rail_h * 0.5, 1.48), Vector3(ps, rail_h, ps), m_white, false, false)
+			if is_gate:
+				WorldBuilderUtils.add_box(dais, Vector3(px, rail_y + rail_h + 0.08, 1.48), Vector3(0.18, 0.08, 0.18), m_gold, false, false)
+
+	# Red Ceremonial Review Backdrop Wall at North side of Dais (z_local = -1.24, y = 0.62..3.06m)
+	WorldBuilderUtils.add_box(dais, Vector3(0.0, 1.84, -1.24), Vector3(5.50, 2.44, 0.34), m_red, true, true)
+	WorldBuilderUtils.add_box(dais, Vector3(0.0, 3.12, -1.24), Vector3(5.80, 0.14, 0.44), m_gold, false, false)
+	WorldBuilderUtils.add_box(dais, Vector3(0.0, 0.70, -1.24), Vector3(5.68, 0.16, 0.42), m_white, false, false)
+	for px: float in [-2.74, 2.74]:
+		WorldBuilderUtils.add_box(dais, Vector3(px, 1.88, -1.24), Vector3(0.32, 2.52, 0.42), m_white, false, false)
+		WorldBuilderUtils.add_box(dais, Vector3(px, 3.22, -1.24), Vector3(0.36, 0.10, 0.46), m_gold, false, false)
+	# Backdrop Signboard: "QUYET CHIEN . QUYET THANG" (1-DC shared atlas!)
+	_append_brigade_atlas_panel(
+		st_signs,
+		Vector3(181.0, PAD_Y + 2.04, -209.5 - 1.055),
+		0.0,
+		Vector2(5.04, 1.18),
+		_brigade_atlas_uv(5)
+	)
+	# Central commander review lectern podium on dais deck
+	WorldBuilderUtils.add_box(dais, Vector3(0.0, 1.16, 0.48), Vector3(0.76, 1.08, 0.56), m_red, false, false)
+	WorldBuilderUtils.add_box(dais, Vector3(0.0, 1.72, 0.48), Vector3(0.84, 0.08, 0.64), m_gold, false, false)
+
+	# 16.5m Tapered Stainless Steel Flagpole rising cleanly behind the backdrop center (z_local = -1.78)
+	WorldBuilderUtils.add_box(dais, Vector3(0.0, 0.72, -1.78), Vector3(1.18, 1.44, 1.04), m_granite, true, true)
+	WorldBuilderUtils.add_box(dais, Vector3(0.0, 1.48, -1.78), Vector3(1.26, 0.10, 1.12), m_gold, false, false)
+	WorldBuilderUtils.add_cylinder(dais, Vector3(0.0, 8.95, -1.78), 0.078, 0.185, 15.0, m_inox, true, true, 12)
+	for cy: float in [5.4, 9.8, 13.8]:
+		var cr: float = lerpf(0.185, 0.078, (cy - 1.45) / 15.0) + 0.022
+		WorldBuilderUtils.add_cylinder(dais, Vector3(0.0, cy, -1.78), cr, cr, 0.12, m_gold, false, false, 10)
+	# Golden apex orb at exact Y = 16.50m + halyard pulley & line
+	WorldBuilderUtils.add_cylinder(dais, Vector3(0.0, 16.46, -1.78), 0.16, 0.13, 0.16, m_gold, false, false, 10)
+	var orb_mi := MeshInstance3D.new()
+	var orb_sm := SphereMesh.new()
+	orb_sm.radius = 0.20
+	orb_sm.height = 0.40
+	orb_sm.radial_segments = 10
+	orb_sm.rings = 6
+	orb_sm.material = m_gold
+	orb_mi.mesh = orb_sm
+	orb_mi.position = Vector3(0.0, 16.70, -1.78)
+	orb_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	dais.add_child(orb_mi)
+	WorldBuilderUtils.add_cylinder(dais, Vector3(0.28, 8.90, -1.78), 0.010, 0.010, 14.8, m_white, false, false, 6)
+
+	# National Flag using flag_wind.gdshader (no_batch = true, exact 2:3 ratio: 3.9m x 2.6m)
+	var flag_pivot := Node3D.new()
+	flag_pivot.name = "Brigade147FlagCloth"
+	flag_pivot.position = Vector3(0.0, 14.85, -1.78)
+	flag_pivot.set_meta("no_batch", true)
+	dais.add_child(flag_pivot)
+	WorldBuilderUtils.add_vietnam_flag(flag_pivot, Vector3(2.04, 0.0, 0.0), 3.9, 2.6, false)
+	_brigade_flag_cloth = flag_pivot
+
+	# ---- Crisp White Parade Formation Grid Markings on Central Square x[172..210], z[-214..-206.5] ----
+	# Concrete parade apron top is PAD_Y + 0.015 = 2.495m -> lines sit at Y = 2.508m (0 Z-fighting, 0 colliders!)
+	var line_y := PAD_Y + 0.028
+	var line_t := 0.014
+	var line_w := 0.11
+	# Outer perimeter border lines (North z=-214.0, South z=-206.5, West x=172.0, East x=210.0)
+	WorldBuilderUtils.add_box(root, Vector3(191.0, line_y, -214.0), Vector3(38.0, line_t, line_w), m_white, false, false)
+	WorldBuilderUtils.add_box(root, Vector3(191.0, line_y, -206.5), Vector3(38.0, line_t, line_w), m_white, false, false)
+	WorldBuilderUtils.add_box(root, Vector3(172.0, line_y, -210.25), Vector3(line_w, line_t, 7.6), m_white, false, false)
+	WorldBuilderUtils.add_box(root, Vector3(210.0, line_y, -210.25), Vector3(line_w, line_t, 7.6), m_white, false, false)
+	# Crisp platoon formation grid across the open East parade sector x[186.5..209.5], z[-213.6..-206.9] (clear of Dais!)
+	for gz: float in [-212.2, -210.3, -208.4]:
+		WorldBuilderUtils.add_box(root, Vector3(198.0, line_y, gz), Vector3(23.0, line_t, 0.08), m_white, false, false)
+	for gx: float in [186.5, 192.25, 198.0, 203.75]:
+		WorldBuilderUtils.add_box(root, Vector3(gx, line_y, -210.25), Vector3(0.08, line_t, 7.4), m_white, false, false)
+	# Platoon commander front-rank alignment cross ticks (x in [188..208])
+	for px: float in [189.4, 195.1, 200.9, 206.6]:
+		WorldBuilderUtils.add_box(root, Vector3(px, line_y, -207.4), Vector3(0.55, line_t, 0.12), m_gold, false, false)
+	# West flank ceremonial alignment stripe (x[172.6..176.0], skipping Flagpole Dais footprint cleanly!)
+	WorldBuilderUtils.add_box(root, Vector3(174.3, line_y, -210.25), Vector3(0.08, line_t, 7.2), m_white, false, false)
+
+
+func _build_brigade_slogans_and_south_strip(root: Node3D, st_signs: SurfaceTool) -> void:
+	var m_granite := WorldBuilderUtils.get_mat("granite_plinth")
+	var m_white := WorldBuilderUtils.get_mat("white_paint")
+	var m_red := WorldBuilderUtils.get_mat("red_crimson")
+	var m_gold := WorldBuilderUtils.get_mat("gold")
+	var m_roof := WorldBuilderUtils.get_mat("roof_red")
+	var m_steel := WorldBuilderUtils.get_mat("navy_steel")
+	var m_soil := WorldBuilderUtils.get_mat("soil_dark")
+	var m_bush := WorldBuilderUtils.get_mat("crop_green")
+
+	# 1. Slogan 2 ("KY LUAT LA SUC MANH CUA QUAN DOI") mounted cleanly on Armored Vehicle Garage West fascia (-X)!
+	#    Garage center is (226.0, PAD_Y, -186.0), crimson fascia outer face is at x = 226.0 - 11.22 = 214.78
+	WorldBuilderUtils.add_box(root, Vector3(214.80, PAD_Y + 6.75, -186.0), Vector3(0.08, 0.92, 10.60), m_gold, false, false)
+	_append_brigade_atlas_panel(
+		st_signs,
+		Vector3(214.74, PAD_Y + 6.75, -186.0),
+		-PI * 0.5,
+		Vector2(10.40, 0.84),
+		_brigade_atlas_uv(2)
+	)
+
+	# 2. Slogan 3 ("THAO TRUONG DO MO HOI, CHIEN TRUONG BOT DO MAU") framed billboard atop Obstacle Course East berm (-X)!
+	#    Berm center is at world (184.0 + 14.8, 2.46 + 1.45, -184.0 + 4.5) = (198.8, 3.91, -179.5), top Y = 2.46 + 2.90 = 5.36
+	var sl3_pos := Vector3(198.8, GROUND_Y + 2.90, -179.5)
+	for sz_p: float in [-3.9, 3.9]:
+		WorldBuilderUtils.add_box(root, sl3_pos + Vector3(0.0, 0.72, sz_p), Vector3(0.18, 1.44, 0.18), m_steel, false, false)
+	WorldBuilderUtils.add_box(root, sl3_pos + Vector3(0.0, 1.02, 0.0), Vector3(0.18, 1.32, 9.80), m_red, false, false)
+	WorldBuilderUtils.add_box(root, sl3_pos + Vector3(-0.08, 1.02, 0.0), Vector3(0.06, 1.24, 9.64), m_gold, false, false)
+	_append_brigade_atlas_panel(
+		st_signs,
+		sl3_pos + Vector3(-0.125, 1.02, 0.0),
+		-PI * 0.5,
+		Vector2(9.45, 1.12),
+		_brigade_atlas_uv(3)
+	)
+
+	# 3. Emulation Bulletin Board ("Bang Tin Thi Dua Quyet Thang") with Red-Yellow Canopy at (184.0, 2.48, -164.5)
+	#    Faces North (-Z) toward Obstacle Course & Parade Ground (>= 6.20m clear of BTR!)
+	var emu := Node3D.new()
+	emu.name = "Brigade147EmulationBoard"
+	emu.position = Vector3(184.0, PAD_Y, -164.5)
+	root.add_child(emu)
+	# Granite stepped display base + twin white masonry pillars with red-gold bands
+	WorldBuilderUtils.add_box(emu, Vector3(0.0, 0.12, 0.0), Vector3(6.60, 0.24, 1.56), m_granite, true, false)
+	WorldBuilderUtils.add_box(emu, Vector3(0.0, 0.26, 0.0), Vector3(6.68, 0.05, 1.64), m_white, false, false)
+	for sx: float in [-2.96, 2.96]:
+		WorldBuilderUtils.add_box(emu, Vector3(sx, 1.72, 0.0), Vector3(0.42, 2.96, 0.42), m_white, true, true)
+		WorldBuilderUtils.add_box(emu, Vector3(sx, 0.55, 0.0), Vector3(0.48, 0.54, 0.48), m_granite, false, false)
+		WorldBuilderUtils.add_box(emu, Vector3(sx, 3.12, 0.0), Vector3(0.48, 0.14, 0.48), m_red, false, false)
+		WorldBuilderUtils.add_box(emu, Vector3(sx, 3.22, 0.0), Vector3(0.52, 0.08, 0.52), m_gold, false, false)
+	# Framed crimson-gold bulletin cabinet body (width 5.64m, height 1.90m, y = 1.05..2.95m)
+	WorldBuilderUtils.add_box(emu, Vector3(0.0, 2.00, 0.0), Vector3(5.64, 1.90, 0.26), m_red, true, true)
+	WorldBuilderUtils.add_box(emu, Vector3(0.0, 2.00, -0.14), Vector3(5.54, 1.80, 0.04), m_gold, false, false)
+	WorldBuilderUtils.add_box(emu, Vector3(0.0, 2.00,  0.14), Vector3(5.54, 1.80, 0.04), m_gold, false, false)
+	# Emulation Board graphic face on BOTH North (facing Obstacle Course) & South (facing BTR lane) -> 1-DC shared atlas!
+	_append_brigade_atlas_panel(
+		st_signs,
+		Vector3(184.0, PAD_Y + 2.00, -164.5 - 0.175),
+		PI,
+		Vector2(5.38, 1.66),
+		_brigade_atlas_uv(6)
+	)
+	_append_brigade_atlas_panel(
+		st_signs,
+		Vector3(184.0, PAD_Y + 2.00, -164.5 + 0.175),
+		0.0,
+		Vector2(5.38, 1.66),
+		_brigade_atlas_uv(6)
+	)
+	# Red-Yellow Pitched Ceremonial Canopy Roof + Golden Apex Star Finial + Emissive Cabinet Hood Strip (0 lights!)
+	WorldBuilderUtils.add_pitched_gable_roof(emu, Vector3(0.0, 3.26, 0.0), 6.60, 1.72, 0.72, m_roof, m_gold, 0.34, true, true)
+	WorldBuilderUtils.add_box(emu, Vector3(0.0, 3.16, -0.52), Vector3(4.80, 0.05, 0.10), _base_lamp_mat, false, false)
+	WorldBuilderUtils.add_cylinder(emu, Vector3(0.0, 4.18, 0.0), 0.12, 0.20, 0.24, m_gold, false, false, 8)
+
+	# 4. 2 Combat-Readiness Sandbag Emplacements / Bunkers at (170.0, 2.48, -164.5) & (204.0, 2.48, -164.5)
+	#    Merged into 1 single vertex-color SurfaceTool mesh using _m_vc_defense (+1 DC total, >= 5.07m clear of BTR!)
+	var st_fort := SurfaceTool.new()
+	st_fort.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for b_center: Vector3 in [Vector3(170.0, PAD_Y, -164.5), Vector3(204.0, PAD_Y, -164.5)]:
+		_append_brigade_sandbag_bunker(st_fort, root, b_center)
+	var fort_mesh: ArrayMesh = st_fort.commit()
+	if fort_mesh.get_surface_count() > 0:
+		fort_mesh.surface_set_material(0, _m_vc_defense)
+		var fort_mi := MeshInstance3D.new()
+		fort_mi.name = "Brigade147Fortifications"
+		fort_mi.mesh = fort_mesh
+		fort_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		fort_mi.set_meta("no_batch", true)
+		root.add_child(fort_mi)
+
+	# 5. Base Lamp Post Row along Central Axis & South Strip (emissive lenses only, STRICTLY 0 dynamic lights!)
+	#    Every post verified >= 4.5m clear of BTR corridor & clear of roads/walkways!
+	var lamp_specs: Array[Array] = [
+		# North shoulder of E-W road (arms pointing South +Z over asphalt road, skipping Flagpole Dais!)
+		[Vector3(161.5, PAD_Y, -206.3), 0.0],
+		[Vector3(171.5, PAD_Y, -206.3), 0.0],
+		[Vector3(190.5, PAD_Y, -206.3), 0.0],
+		[Vector3(200.5, PAD_Y, -206.3), 0.0],
+		[Vector3(210.5, PAD_Y, -206.3), 0.0],
+		# South shoulder of E-W road (arms pointing North -Z over asphalt road, 2.0m clear of Obstacle Course!)
+		[Vector3(161.5, PAD_Y, -191.5), PI],
+		[Vector3(172.0, PAD_Y, -191.5), PI],
+		[Vector3(184.0, PAD_Y, -191.5), PI],
+		[Vector3(196.0, PAD_Y, -191.5), PI],
+		[Vector3(208.0, PAD_Y, -191.5), PI],
+		# South Strip promenade lamps (arms pointing North -Z toward Obstacle Course & Emulation Board!)
+		[Vector3(173.8, PAD_Y, -164.5), PI],
+		[Vector3(189.4, PAD_Y, -164.5), PI],
+		[Vector3(198.2, PAD_Y, -164.5), PI],
+	]
+	for lsp: Array in lamp_specs:
+		var lp: Vector3 = lsp[0] as Vector3
+		var lyaw: float = float(lsp[1])
+		var lnode := Node3D.new()
+		lnode.position = lp
+		lnode.rotation.y = lyaw
+		root.add_child(lnode)
+		WorldBuilderUtils.add_box(lnode, Vector3(0.0, 0.24, 0.0), Vector3(0.38, 0.48, 0.38), m_white, true, false)
+		WorldBuilderUtils.add_cylinder(lnode, Vector3(0.0, 2.95, 0.0), 0.065, 0.10, 5.45, m_steel, false, false, 8)
+		WorldBuilderUtils.add_box(lnode, Vector3(0.0, 5.56, 0.58), Vector3(0.08, 0.08, 1.24), m_steel, false, false)
+		WorldBuilderUtils.add_box(lnode, Vector3(0.0, 5.52, 1.14), Vector3(0.34, 0.12, 0.58), m_steel, false, false)
+		WorldBuilderUtils.add_box(lnode, Vector3(0.0, 5.44, 1.14), Vector3(0.26, 0.04, 0.48), _base_lamp_mat, false, false)
+
+	# 6. Trimmed Military Flowerbeds & Ornamental Shrubs (Parade Ground, Command Building & South Strip)
+	# Flanking front East veranda of NW Command & Traditions Building (leaving 2.65m walkway to Barracks!)
+	_add_brigade_flowerbed(root, Vector3(174.90, PAD_Y, -216.5), 4.40, 0.88, PI * 0.5, m_granite, m_white, m_red, m_gold, m_soil, m_bush, true)
+	_add_brigade_flowerbed(root, Vector3(174.90, PAD_Y, -229.9), 4.40, 0.88, PI * 0.5, m_granite, m_white, m_red, m_gold, m_soil, m_bush, true)
+	# South forecourt planters framing NW Command Building approach
+	_add_brigade_flowerbed(root, Vector3(163.50, PAD_Y, -209.5), 3.40, 1.56, 0.0, m_granite, m_white, m_red, m_gold, m_soil, m_bush, true)
+	_add_brigade_flowerbed(root, Vector3(170.50, PAD_Y, -209.5), 3.40, 1.56, 0.0, m_granite, m_white, m_red, m_gold, m_soil, m_bush, true)
+	# Symmetric Parade Ground & Marine Barracks wing flowerbeds (8.5m clear of marine_barracks door & exit!)
+	_add_brigade_flowerbed(root, Vector3(184.50, PAD_Y, -217.0), 6.00, 1.28, 0.0, m_granite, m_white, m_red, m_gold, m_soil, m_bush, true)
+	_add_brigade_flowerbed(root, Vector3(207.50, PAD_Y, -217.0), 6.00, 1.28, 0.0, m_granite, m_white, m_red, m_gold, m_soil, m_bush, true)
+	# South Strip ornamental flowerbeds framing Emulation Board & Sandbag Emplacements
+	_add_brigade_flowerbed(root, Vector3(176.60, PAD_Y, -164.5), 3.60, 1.48, 0.0, m_granite, m_white, m_red, m_gold, m_soil, m_bush, true)
+	_add_brigade_flowerbed(root, Vector3(193.20, PAD_Y, -164.5), 3.60, 1.48, 0.0, m_granite, m_white, m_red, m_gold, m_soil, m_bush, true)
+
+
+func _append_brigade_sandbag_bunker(st: SurfaceTool, parent: Node3D, world_center: Vector3) -> void:
+	# U-shaped combat-readiness sandbag emplacement facing South (+Z) with timber overhead cover & open North entry!
+	# Footprint: 5.4m (X) x 4.2m (Z) -> strictly >= 5.07m clear of BTR60PBPatrol South lane!
+	var xf := Transform3D(Basis.IDENTITY, world_center)
+	var c_bag1 := Color(0.68, 0.62, 0.46)
+	var c_bag2 := Color(0.60, 0.55, 0.41)
+	var c_wood := Color(0.36, 0.27, 0.18)
+	var c_olive := Color(0.27, 0.34, 0.22)
+	var c_conc := Color(0.48, 0.50, 0.49)
+
+	# Concrete floor pad & timber duckboard interior
+	_st_box_xf(st, xf, Vector3(0.0, 0.04, 0.0), Vector3(5.2, 0.08, 4.0), c_conc)
+	for di: int in range(6):
+		_st_box_xf(st, xf, Vector3(0.0, 0.10, -1.25 + float(di) * 0.50), Vector3(3.4, 0.05, 0.34), c_wood)
+
+	# Front South sandbag firing wall (5 courses below firing slit, z_local = +1.72, x in [-2.3..+2.3])
+	for row: int in range(5):
+		var ry: float = 0.14 + float(row) * 0.22
+		var stagger: float = 0.20 if (row % 2 == 1) else 0.0
+		for bi: int in range(6):
+			var bx: float = -2.05 + float(bi) * 0.82 + stagger * (0.0 if (bi == 0 or bi == 5) else 1.0)
+			var bcol: Color = c_bag1 if ((bi + row) % 2 == 0) else c_bag2
+			_st_sandbag_xf(st, xf, Vector3(bx, ry, 1.72), 0.78, 0.22, 0.44, bcol)
+			if row < 3:
+				_st_sandbag_xf(st, xf, Vector3(bx, ry, 1.28), 0.78, 0.22, 0.42, c_bag2 if bcol == c_bag1 else c_bag1)
+
+	# Flanking West & East sandbag blast walls (6 courses, x_local = +-2.35, z in [-1.5..+1.5])
+	for side_x: float in [-1.0, 1.0]:
+		var wx: float = side_x * 2.32
+		for row: int in range(6):
+			var ry: float = 0.14 + float(row) * 0.22
+			for bi: int in range(4):
+				var bz: float = -1.25 + float(bi) * 0.84
+				var bcol: Color = c_bag1 if ((bi + row) % 2 == 0) else c_bag2
+				_st_sandbag_xf(st, xf, Vector3(wx, ry, bz), 0.46, 0.22, 0.80, bcol)
+
+	# 4 Sturdy Timber Corner Support Posts + Overhead Log-and-Sandbag Splinter-Proof Roof (clear headroom 2.05m!)
+	for px: float in [-2.05, 2.05]:
+		for pz: float in [-1.45, 1.45]:
+			_st_box_xf(st, xf, Vector3(px, 1.08, pz), Vector3(0.20, 2.16, 0.20), c_wood)
+	# Overhead heavy timber roof beams + corrugated olive blast sheet
+	for gz: float in [-1.45, -0.72, 0.0, 0.72, 1.45]:
+		_st_box_xf(st, xf, Vector3(0.0, 2.18, gz), Vector3(4.90, 0.16, 0.22), c_wood)
+	_st_box_xf(st, xf, Vector3(0.0, 2.30, 0.0), Vector3(5.05, 0.08, 3.60), c_olive)
+	# 2-course sandbag top overhead armor layer on roof (Y = 2.44..2.66m)
+	for row_r: int in range(2):
+		var ry: float = 2.44 + float(row_r) * 0.21
+		for bi: int in range(5):
+			var bx: float = -1.70 + float(bi) * 0.85
+			for bz: float in [-1.10, 0.0, 1.10]:
+				var bcol: Color = c_bag1 if ((bi + row_r) % 2 == 0) else c_bag2
+				_st_sandbag_xf(st, xf, Vector3(bx, ry, bz), 0.82, 0.20, 0.96, bcol)
+
+	# Interior olive ammo crate stack tucked against East flank wall
+	_st_box_xf(st, xf, Vector3(1.55, 0.34, 0.25), Vector3(0.68, 0.46, 0.96), c_olive)
+	_st_box_xf(st, xf, Vector3(1.55, 0.76, 0.25), Vector3(0.58, 0.38, 0.84), c_olive.lightened(0.08))
+
+	# Clean U-shaped colliders on South, West, and East walls (leaving North entry open to walk inside!)
+	_add_invisible_collider(parent, world_center + Vector3(0.0, 0.65, 1.60), Vector3(5.20, 1.30, 0.85))
+	_add_invisible_collider(parent, world_center + Vector3(-2.32, 1.05, 0.0), Vector3(0.60, 2.10, 3.60))
+	_add_invisible_collider(parent, world_center + Vector3( 2.32, 1.05, 0.0), Vector3(0.60, 2.10, 3.60))
 
 
 func _setup_welding_sparks(parent: Node3D, local_pos: Vector3) -> void:
@@ -2686,6 +3595,163 @@ func _build_bigbird_radar_texture() -> ImageTexture:
 	return ImageTexture.create_from_image(img)
 
 
+func _ensure_brigade_atlas_material() -> void:
+	if _m_brigade_atlas_mat != null:
+		return
+	var m := StandardMaterial3D.new()
+	m.albedo_color = Color.WHITE
+	m.albedo_texture = _build_brigade_signboard_atlas_texture()
+	m.roughness = 0.76
+	m.metallic = 0.04
+	m.metallic_specular = 0.20
+	m.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+	_m_brigade_atlas_mat = m
+
+
+func _build_brigade_signboard_atlas_texture() -> ImageTexture:
+	# 1024 x 1024 procedural QĐNDVN Vietnamese signboard & Emulation Board atlas for Brigade 147 (+1 DC total, 0 Emojis!)
+	var w: int = 1024
+	var h: int = 1024
+	var img := Image.create(w, h, false, Image.FORMAT_RGB8)
+	img.fill(Color(0.56, 0.09, 0.09))
+
+	# Slots 0..4: Red-Yellow QĐNDVN Command Nameplate & 4 Slogan Banners (each 1024 x 116)
+	_draw_brigade_slogan_banner(img,   0, 116, "NHÀ CHỈ HUY · PHÒNG TRUYỀN THỐNG LỮ ĐOÀN 147", 14.5, 44.0, 3.6)
+	_draw_brigade_slogan_banner(img, 116, 116, "TRUNG VỚI ĐẢNG, HIẾU VỚI DÂN", 21.0, 48.0, 5.2)
+	_draw_brigade_slogan_banner(img, 232, 116, "KỶ LUẬT LÀ SỨC MẠNH CỦA QUÂN ĐỘI", 19.0, 46.0, 4.6)
+	_draw_brigade_slogan_banner(img, 348, 116, "THAO TRƯỜNG ĐỔ MỒ HÔI, CHIẾN TRƯỜNG BỚT ĐỔ MÁU", 13.8, 42.0, 3.4)
+	_draw_brigade_slogan_banner(img, 464, 116, "VỮNG TAY SÚNG BẢO VỆ BIỂN ĐẢO TỔ QUỐC", 16.8, 44.0, 4.0)
+
+	# Slot 5 (y: 580..740, 1024 x 160): Ceremonial Review Dais Backdrop ("QUYET CHIEN . QUYET THANG")
+	_draw_brigade_dais_backdrop(img, 580, 160)
+
+	# Slot 6 (y: 740..1024, 1024 x 284): Emulation Bulletin Board ("BANG TIN THI DUA QUYET THANG")
+	_draw_brigade_emulation_board(img, 740, 284)
+
+	img.generate_mipmaps()
+	return ImageTexture.create_from_image(img)
+
+
+func _draw_brigade_slogan_banner(
+	img: Image,
+	y0: int,
+	ph: int,
+	text: String,
+	char_w: float,
+	char_h: float,
+	gap: float
+) -> void:
+	var pw: int = img.get_width()
+	var c_crimson := Color(0.64, 0.09, 0.09)
+	var c_dark_red := Color(0.48, 0.06, 0.07)
+	var c_gold := Color(0.98, 0.84, 0.22)
+
+	_img_fill_rect(img, 0, y0, pw, ph, c_crimson)
+	_img_fill_rect(img, 0, y0, pw, 8, c_dark_red)
+	_img_fill_rect(img, 0, y0 + ph - 8, pw, 8, c_dark_red)
+	_img_stroke_rect(img, 6, y0 + 6, pw - 12, ph - 12, 4, c_gold)
+	_img_stroke_rect(img, 14, y0 + 13, pw - 28, ph - 26, 2, c_gold.darkened(0.12))
+
+	_img_draw_star(img, 46.0, float(y0) + float(ph) * 0.5, 19.0, 7.8, c_gold)
+	_img_draw_star(img, float(pw) - 46.0, float(y0) + float(ph) * 0.5, 19.0, 7.8, c_gold)
+
+	var text_y: float = float(y0) + (float(ph) - char_h) * 0.5 + 3.0
+	var ht: float = clampf(char_w * 0.145, 2.0, 3.0)
+	_img_draw_text_centered(img, text, float(pw) * 0.5, text_y, char_w, char_h, gap, ht, c_gold)
+
+
+func _draw_brigade_dais_backdrop(img: Image, y0: int, ph: int) -> void:
+	var pw: int = img.get_width()
+	var c_crimson := Color(0.62, 0.08, 0.09)
+	var c_deep := Color(0.45, 0.05, 0.06)
+	var c_gold := Color(0.98, 0.85, 0.24)
+	var c_cream := Color(0.97, 0.94, 0.84)
+
+	_img_fill_rect(img, 0, y0, pw, ph, c_crimson)
+	_img_fill_rect(img, 0, y0, pw, 12, c_deep)
+	_img_fill_rect(img, 0, y0 + ph - 12, pw, 12, c_deep)
+	_img_stroke_rect(img, 8, y0 + 8, pw - 16, ph - 16, 4, c_gold)
+	_img_stroke_rect(img, 16, y0 + 16, pw - 32, ph - 32, 2, c_gold)
+	_img_fill_rect(img, 140, y0 + 104, pw - 280, 3, c_gold)
+
+	_img_draw_star(img, 62.0, float(y0) + 64.0, 28.0, 11.4, c_gold)
+	_img_draw_star(img, float(pw) - 62.0, float(y0) + 64.0, 28.0, 11.4, c_gold)
+
+	_img_draw_text_centered(img, "QUYẾT CHIẾN · QUYẾT THẮNG", float(pw) * 0.5, float(y0) + 34.0, 24.0, 54.0, 6.0, 3.2, c_gold)
+	_img_draw_text_centered(img, "LỮ ĐOÀN HẢI QUÂN ĐÁNH BỘ 147", float(pw) * 0.5, float(y0) + 116.0, 15.0, 24.0, 4.0, 2.0, c_cream)
+
+
+func _draw_brigade_emulation_board(img: Image, y0: int, ph: int) -> void:
+	var pw: int = img.get_width()
+	var c_bg := Color(0.12, 0.23, 0.15)
+	var c_crimson := Color(0.64, 0.09, 0.09)
+	var c_gold := Color(0.97, 0.83, 0.22)
+	var c_paper := Color(0.95, 0.93, 0.87)
+	var c_ink := Color(0.18, 0.20, 0.22)
+	var c_ink_lt := Color(0.46, 0.48, 0.46)
+	var c_green := Color(0.18, 0.54, 0.26)
+
+	_img_fill_rect(img, 0, y0, pw, ph, c_bg)
+	_img_stroke_rect(img, 6, y0 + 6, pw - 12, ph - 12, 4, c_gold)
+	# Top Crimson Emulation Banner
+	_img_fill_rect(img, 12, y0 + 12, pw - 24, 62, c_crimson)
+	_img_fill_rect(img, 12, y0 + 74, pw - 24, 3, c_gold)
+	_img_draw_star(img, 48.0, float(y0) + 43.0, 19.0, 7.8, c_gold)
+	_img_draw_star(img, float(pw) - 48.0, float(y0) + 43.0, 19.0, 7.8, c_gold)
+	_img_draw_text_centered(img, "BẢNG TIN THI ĐUA QUYẾT THẮNG", float(pw) * 0.5, float(y0) + 25.0, 20.0, 36.0, 4.8, 2.6, c_gold)
+
+	# Sub-header band
+	_img_draw_text_centered(
+		img,
+		"LỮ ĐOÀN HẢI QUÂN ĐÁNH BỘ 147 - ĐẢO TRƯỜNG SA LỚN",
+		float(pw) * 0.5, float(y0) + 84.0, 11.0, 17.0, 3.0, 1.4, Color(0.96, 0.95, 0.90)
+	)
+
+	# 3 Structured Military Bulletin Paper Columns
+	var cols: Array[Array] = [
+		[22, 308, "GƯƠNG ĐIỂN HÌNH"],
+		[350, 324, "HUẤN LUYỆN SSCĐ"],
+		[694, 308, "LỊCH CÔNG TÁC"],
+	]
+	for ci: int in range(cols.size()):
+		var cx0: int = int(cols[ci][0])
+		var cw: int = int(cols[ci][1])
+		var title: String = str(cols[ci][2])
+		var cy0: int = y0 + 112
+		var ch: int = ph - 128
+		_img_fill_rect(img, cx0, cy0, cw, ch, c_paper)
+		_img_stroke_rect(img, cx0, cy0, cw, ch, 2, c_gold.darkened(0.20))
+		_img_fill_rect(img, cx0 + 2, cy0 + 2, cw - 4, 28, c_crimson)
+		_img_draw_text_centered(img, title, float(cx0) + float(cw) * 0.5, float(cy0) + 8.0, 10.5, 16.0, 2.6, 1.35, c_gold)
+
+		if ci == 0:
+			# Commendation photo frame + gold star badge + citation lines
+			_img_fill_rect(img, cx0 + 14, cy0 + 40, 82, 92, Color(0.20, 0.34, 0.24))
+			_img_stroke_rect(img, cx0 + 14, cy0 + 40, 82, 92, 2, c_gold)
+			_img_draw_star(img, float(cx0) + 55.0, float(cy0) + 86.0, 24.0, 9.8, c_gold)
+			for li: int in range(6):
+				var lw: int = cw - 122 if (li % 2 == 0) else cw - 148
+				_img_fill_rect(img, cx0 + 108, cy0 + 44 + li * 15, lw, 6, c_ink if li == 0 else c_ink_lt)
+			_img_fill_rect(img, cx0 + 14, cy0 + 140, cw - 28, 7, c_crimson)
+		elif ci == 1:
+			# Combat Readiness Bar Chart (100% KPI bars for Infantry, Armor, Missile, Physical)
+			var bar_fracs: Array[float] = [0.96, 0.92, 0.98, 0.90]
+			var bar_cols: Array[Color] = [c_crimson, c_green, c_gold.darkened(0.12), c_green]
+			for bi: int in range(bar_fracs.size()):
+				var by: int = cy0 + 42 + bi * 28
+				_img_fill_rect(img, cx0 + 14, by, 72, 12, c_ink)
+				_img_fill_rect(img, cx0 + 96, by - 2, cw - 112, 16, Color(0.84, 0.82, 0.76))
+				var fill_w: int = int(float(cw - 116) * bar_fracs[bi])
+				_img_fill_rect(img, cx0 + 98, by, fill_w, 12, bar_cols[bi])
+		else:
+			# Weekly Duty Schedule Grid Table
+			for ri: int in range(5):
+				var ry: int = cy0 + 38 + ri * 23
+				_img_fill_rect(img, cx0 + 12, ry, cw - 24, 18, Color(0.88, 0.86, 0.80) if (ri % 2 == 0) else c_paper)
+				_img_fill_rect(img, cx0 + 16, ry + 5, 48, 7, c_crimson if ri == 0 else c_ink)
+				_img_fill_rect(img, cx0 + 76, ry + 5, cw - 100, 6, c_ink_lt)
+
+
 func _build_signboard_atlas_texture() -> ImageTexture:
 	# 1024 x 512 procedural Vietnamese military signboard atlas (Top = S-400, Bottom = Bastion-P, 0 Emojis!)
 	var w: int = 1024
@@ -2822,6 +3888,88 @@ func _img_draw_star(img: Image, cx: float, cy: float, r_out: float, r_in: float,
 					img.set_pixel(x, y, col)
 
 
+func _vn_decompose_char(ch: String) -> Array:
+	match ch:
+		"Á": return ["A", "", "acute"]
+		"À": return ["A", "", "grave"]
+		"Ả": return ["A", "", "hook"]
+		"Ã": return ["A", "", "tilde"]
+		"Ạ": return ["A", "", "dot"]
+		"Ă": return ["A", "breve", ""]
+		"Ắ": return ["A", "breve", "acute"]
+		"Ằ": return ["A", "breve", "grave"]
+		"Ẳ": return ["A", "breve", "hook"]
+		"Ẵ": return ["A", "breve", "tilde"]
+		"Ặ": return ["A", "breve", "dot"]
+		"Â": return ["A", "circ", ""]
+		"Ấ": return ["A", "circ", "acute"]
+		"Ầ": return ["A", "circ", "grave"]
+		"Ẩ": return ["A", "circ", "hook"]
+		"Ẫ": return ["A", "circ", "tilde"]
+		"Ậ": return ["A", "circ", "dot"]
+		"Đ": return ["D", "bar", ""]
+		"É": return ["E", "", "acute"]
+		"È": return ["E", "", "grave"]
+		"Ẻ": return ["E", "", "hook"]
+		"Ẽ": return ["E", "", "tilde"]
+		"Ẹ": return ["E", "", "dot"]
+		"Ê": return ["E", "circ", ""]
+		"Ế": return ["E", "circ", "acute"]
+		"Ề": return ["E", "circ", "grave"]
+		"Ể": return ["E", "circ", "hook"]
+		"Ễ": return ["E", "circ", "tilde"]
+		"Ệ": return ["E", "circ", "dot"]
+		"Í": return ["I", "", "acute"]
+		"Ì": return ["I", "", "grave"]
+		"Ỉ": return ["I", "", "hook"]
+		"Ĩ": return ["I", "", "tilde"]
+		"Ị": return ["I", "", "dot"]
+		"Ó": return ["O", "", "acute"]
+		"Ò": return ["O", "", "grave"]
+		"Ỏ": return ["O", "", "hook"]
+		"Õ": return ["O", "", "tilde"]
+		"Ọ": return ["O", "", "dot"]
+		"Ô": return ["O", "circ", ""]
+		"Ố": return ["O", "circ", "acute"]
+		"Ồ": return ["O", "circ", "grave"]
+		"Ổ": return ["O", "circ", "hook"]
+		"Ỗ": return ["O", "circ", "tilde"]
+		"Ộ": return ["O", "circ", "dot"]
+		"Ơ": return ["O", "horn", ""]
+		"Ớ": return ["O", "horn", "acute"]
+		"Ờ": return ["O", "horn", "grave"]
+		"Ở": return ["O", "horn", "hook"]
+		"Ỡ": return ["O", "horn", "tilde"]
+		"Ợ": return ["O", "horn", "dot"]
+		"Ú": return ["U", "", "acute"]
+		"Ù": return ["U", "", "grave"]
+		"Ủ": return ["U", "", "hook"]
+		"Ũ": return ["U", "", "tilde"]
+		"Ụ": return ["U", "", "dot"]
+		"Ư": return ["U", "horn", ""]
+		"Ứ": return ["U", "horn", "acute"]
+		"Ừ": return ["U", "horn", "grave"]
+		"Ử": return ["U", "horn", "hook"]
+		"Ữ": return ["U", "horn", "tilde"]
+		"Ự": return ["U", "horn", "dot"]
+		"Ý": return ["Y", "", "acute"]
+		"Ỳ": return ["Y", "", "grave"]
+		"Ỷ": return ["Y", "", "hook"]
+		"Ỹ": return ["Y", "", "tilde"]
+		"Ỵ": return ["Y", "", "dot"]
+		_: return [ch, "", ""]
+
+
+func _sign_char_width_scale(base_ch: String) -> float:
+	if base_ch == "I":
+		return 0.52
+	if base_ch == "," or base_ch == "." or base_ch == "·":
+		return 0.44
+	if base_ch == "1":
+		return 0.70
+	return 1.0
+
+
 func _img_draw_text_centered(
 	img: Image,
 	text: String,
@@ -2836,7 +3984,11 @@ func _img_draw_text_centered(
 	var total_w: float = 0.0
 	for i: int in range(text.length()):
 		var ch: String = text.substr(i, 1)
-		total_w += (char_w * 0.52 if ch == " " else (char_w * 0.55 if (ch == "I" or ch == "Ị") else char_w))
+		if ch == " ":
+			total_w += char_w * 0.52
+		else:
+			var info: Array = _vn_decompose_char(ch)
+			total_w += char_w * _sign_char_width_scale(str(info[0]))
 		if i < text.length() - 1:
 			total_w += gap
 	var cx: float = center_x - total_w * 0.5
@@ -2845,74 +3997,106 @@ func _img_draw_text_centered(
 		if ch == " ":
 			cx += char_w * 0.52 + gap
 			continue
-		var w: float = char_w * 0.55 if (ch == "I" or ch == "Ị") else char_w
-		var base_ch: String = ch
-		var accent: String = ""
-		match ch:
-			"Â": base_ch = "A"; accent = "circ"
-			"Ậ": base_ch = "A"; accent = "circ_dot"
-			"Ấ": base_ch = "A"; accent = "circ_acute"
-			"À": base_ch = "A"; accent = "grave"
-			"Ả": base_ch = "A"; accent = "hook"
-			"Đ": base_ch = "D"; accent = "bar"
-			"Ê": base_ch = "E"; accent = "circ"
-			"Ệ": base_ch = "E"; accent = "circ_dot"
-			"Ị": base_ch = "I"; accent = "dot"
-			"Ò": base_ch = "O"; accent = "grave"
-			"Ô": base_ch = "O"; accent = "circ"
-			"Ộ": base_ch = "O"; accent = "circ_dot"
-			"Ờ": base_ch = "O"; accent = "horn_grave"
-			"Ư": base_ch = "U"; accent = "horn"
-			"Ử": base_ch = "U"; accent = "horn_hook"
-			"Ự": base_ch = "U"; accent = "horn_dot"
+		var info: Array = _vn_decompose_char(ch)
+		var base_ch: String = str(info[0])
+		var mod: String = str(info[1])
+		var tone: String = str(info[2])
+		var w: float = char_w * _sign_char_width_scale(base_ch)
 		_draw_sign_glyph(img, base_ch, cx, start_y, w, char_h, ht, col)
-		if not accent.is_empty():
-			_draw_vn_accent(img, accent, cx, start_y, w, char_h, ht, col)
+		if not mod.is_empty() or not tone.is_empty():
+			_draw_vn_diacritics(img, mod, tone, cx, start_y, w, char_h, ht, col)
 		cx += w + gap
 
 
-func _draw_vn_accent(img: Image, accent: String, x: float, y: float, w: float, h: float, ht: float, col: Color) -> void:
+func _draw_vn_diacritics(
+	img: Image,
+	mod: String,
+	tone: String,
+	x: float,
+	y: float,
+	w: float,
+	h: float,
+	ht: float,
+	col: Color
+) -> void:
 	var mx: float = x + w * 0.5
-	var ah: float = h * 0.22
-	var aht: float = ht * 0.72
-	match accent:
-		"bar":
-			_img_thick_line(img, x - w * 0.16, y + h * 0.50, x + w * 0.54, y + h * 0.50, aht, col)
-		"dot":
-			_img_fill_circle(img, mx, y + h + ah * 0.62, ht * 0.85, col)
-		"grave":
-			_img_thick_line(img, mx - w * 0.20, y - ah * 1.15, mx + w * 0.14, y - ah * 0.30, aht, col)
-		"hook":
-			_img_thick_line(img, mx - w * 0.12, y - ah * 1.15, mx + w * 0.14, y - ah * 1.25, aht * 0.9, col)
-			_img_thick_line(img, mx + w * 0.14, y - ah * 1.25, mx + w * 0.04, y - ah * 0.42, aht * 0.9, col)
-		"circ", "circ_dot", "circ_acute":
-			_img_thick_line(img, mx - w * 0.26, y - ah * 0.26, mx, y - ah * 0.96, aht, col)
-			_img_thick_line(img, mx, y - ah * 0.96, mx + w * 0.26, y - ah * 0.26, aht, col)
-			if accent == "circ_dot":
-				_img_fill_circle(img, mx, y + h + ah * 0.62, ht * 0.85, col)
-			elif accent == "circ_acute":
-				_img_thick_line(img, mx + w * 0.10, y - ah * 0.88, mx + w * 0.38, y - ah * 1.60, aht * 0.85, col)
-		"horn", "horn_grave", "horn_hook", "horn_dot":
-			# Horn whisker attached cleanly on top-right of O / U
-			_img_thick_line(img, x + w * 0.94, y + h * 0.18, x + w * 1.18, y + h * 0.02, aht * 0.9, col)
-			_img_thick_line(img, x + w * 1.18, y + h * 0.02, x + w * 1.12, y - h * 0.10, aht * 0.85, col)
-			if accent == "horn_grave":
-				_img_thick_line(img, mx - w * 0.22, y - ah * 1.15, mx + w * 0.12, y - ah * 0.30, aht, col)
-			elif accent == "horn_hook":
-				_img_thick_line(img, mx - w * 0.14, y - ah * 1.15, mx + w * 0.14, y - ah * 1.25, aht * 0.9, col)
-				_img_thick_line(img, mx + w * 0.14, y - ah * 1.25, mx + w * 0.02, y - ah * 0.42, aht * 0.9, col)
-			elif accent == "horn_dot":
-				_img_fill_circle(img, mx, y + h + ah * 0.62, ht * 0.85, col)
+	var ah: float = h * 0.21
+	var aht: float = maxf(ht * 0.72, 1.0)
+	var tone_y: float = y - ah * 0.34
+
+	if mod == "bar":
+		_img_thick_line(img, x - w * 0.16, y + h * 0.50, x + w * 0.54, y + h * 0.50, aht, col)
+	elif mod == "circ":
+		_img_thick_line(img, mx - w * 0.28, y - ah * 0.26, mx, y - ah * 1.02, aht, col)
+		_img_thick_line(img, mx, y - ah * 1.02, mx + w * 0.28, y - ah * 0.26, aht, col)
+		tone_y = y - ah * 1.16
+	elif mod == "breve":
+		_img_thick_line(img, mx - w * 0.26, y - ah * 0.92, mx, y - ah * 0.30, aht, col)
+		_img_thick_line(img, mx, y - ah * 0.30, mx + w * 0.26, y - ah * 0.92, aht, col)
+		tone_y = y - ah * 1.12
+	elif mod == "horn":
+		_img_thick_line(img, x + w * 0.90, y + h * 0.14, x + w * 1.16, y - ah * 0.18, aht * 0.9, col)
+		_img_thick_line(img, x + w * 1.16, y - ah * 0.18, x + w * 1.08, y + h * 0.24, aht * 0.82, col)
+
+	if tone == "acute":
+		var tx: float = mx + (w * 0.20 if mod == "circ" else 0.0)
+		_img_thick_line(img, tx - w * 0.10, tone_y, tx + w * 0.22, tone_y - ah * 0.95, aht, col)
+	elif tone == "grave":
+		var tx: float = mx - (w * 0.20 if mod == "circ" else 0.0)
+		_img_thick_line(img, tx + w * 0.10, tone_y, tx - w * 0.22, tone_y - ah * 0.95, aht, col)
+	elif tone == "hook":
+		var tx: float = mx + (w * 0.18 if mod == "circ" else 0.0)
+		_img_thick_line(img, tx - w * 0.12, tone_y - ah * 0.85, tx + w * 0.14, tone_y - ah * 0.95, aht * 0.9, col)
+		_img_thick_line(img, tx + w * 0.14, tone_y - ah * 0.95, tx + w * 0.04, tone_y - ah * 0.10, aht * 0.9, col)
+	elif tone == "tilde":
+		_img_thick_line(img, mx - w * 0.26, tone_y - ah * 0.20, mx - w * 0.06, tone_y - ah * 0.78, aht * 0.9, col)
+		_img_thick_line(img, mx - w * 0.06, tone_y - ah * 0.78, mx + w * 0.08, tone_y - ah * 0.26, aht * 0.9, col)
+		_img_thick_line(img, mx + w * 0.08, tone_y - ah * 0.26, mx + w * 0.26, tone_y - ah * 0.82, aht * 0.9, col)
+	elif tone == "dot":
+		_img_fill_circle(img, mx, y + h + ah * 0.65, maxf(ht * 0.85, 1.2), col)
 
 
 func _draw_sign_glyph(img: Image, ch: String, x: float, y: float, w: float, h: float, ht: float, col: Color) -> void:
+	if ch == "·":
+		_img_fill_circle(img, x + w * 0.5, y + h * 0.50, maxf(ht * 1.15, 2.0), col)
+		return
+	if ch == ".":
+		_img_fill_circle(img, x + w * 0.5, y + h * 0.92, maxf(ht * 1.0, 1.6), col)
+		return
 	var segs: Array[Array] = []
 	match ch:
 		"0":
 			segs = [[0.18, 0.0, 0.82, 0.0], [0.82, 0.0, 1.0, 0.18], [1.0, 0.18, 1.0, 0.82], [1.0, 0.82, 0.82, 1.0],
 				[0.82, 1.0, 0.18, 1.0], [0.18, 1.0, 0.0, 0.82], [0.0, 0.82, 0.0, 0.18], [0.0, 0.18, 0.18, 0.0]]
+		"1":
+			segs = [[0.18, 0.22, 0.56, 0.0], [0.56, 0.0, 0.56, 1.0], [0.16, 1.0, 0.92, 1.0]]
+		"2":
+			segs = [[0.06, 0.22, 0.24, 0.0], [0.24, 0.0, 0.78, 0.0], [0.78, 0.0, 0.98, 0.18], [0.98, 0.18, 0.98, 0.40],
+				[0.98, 0.40, 0.04, 1.0], [0.04, 1.0, 1.0, 1.0]]
+		"3":
+			segs = [[0.08, 0.14, 0.26, 0.0], [0.26, 0.0, 0.80, 0.0], [0.80, 0.0, 0.98, 0.18], [0.98, 0.18, 0.98, 0.36],
+				[0.98, 0.36, 0.76, 0.48], [0.36, 0.48, 0.78, 0.48], [0.78, 0.48, 1.0, 0.64], [1.0, 0.64, 1.0, 0.84],
+				[1.0, 0.84, 0.80, 1.0], [0.80, 1.0, 0.24, 1.0], [0.24, 1.0, 0.06, 0.84]]
 		"4":
 			segs = [[0.76, 1.0, 0.76, 0.0], [0.76, 0.0, 0.0, 0.66], [0.0, 0.66, 1.0, 0.66]]
+		"5":
+			segs = [[0.94, 0.0, 0.08, 0.0], [0.08, 0.0, 0.06, 0.44], [0.06, 0.44, 0.78, 0.44], [0.78, 0.44, 0.98, 0.60],
+				[0.98, 0.60, 0.98, 0.84], [0.98, 0.84, 0.78, 1.0], [0.78, 1.0, 0.20, 1.0], [0.20, 1.0, 0.04, 0.84]]
+		"6":
+			segs = [[0.86, 0.08, 0.70, 0.0], [0.70, 0.0, 0.22, 0.0], [0.22, 0.0, 0.04, 0.22], [0.04, 0.22, 0.04, 0.82],
+				[0.04, 0.82, 0.22, 1.0], [0.22, 1.0, 0.78, 1.0], [0.78, 1.0, 0.98, 0.82], [0.98, 0.82, 0.98, 0.60],
+				[0.98, 0.60, 0.78, 0.46], [0.78, 0.46, 0.06, 0.46]]
+		"7":
+			segs = [[0.04, 0.0, 0.98, 0.0], [0.98, 0.0, 0.36, 1.0]]
+		"8":
+			segs = [[0.22, 0.0, 0.78, 0.0], [0.78, 0.0, 0.96, 0.16], [0.96, 0.16, 0.96, 0.34], [0.96, 0.34, 0.78, 0.48],
+				[0.78, 0.48, 0.22, 0.48], [0.22, 0.48, 0.04, 0.34], [0.04, 0.34, 0.04, 0.16], [0.04, 0.16, 0.22, 0.0],
+				[0.22, 0.48, 0.02, 0.64], [0.02, 0.64, 0.02, 0.84], [0.02, 0.84, 0.22, 1.0], [0.22, 1.0, 0.78, 1.0],
+				[0.78, 1.0, 0.98, 0.84], [0.98, 0.84, 0.98, 0.64], [0.98, 0.64, 0.78, 0.48]]
+		"9":
+			segs = [[0.96, 0.52, 0.22, 0.52], [0.22, 0.52, 0.04, 0.36], [0.04, 0.36, 0.04, 0.16], [0.04, 0.16, 0.22, 0.0],
+				[0.22, 0.0, 0.78, 0.0], [0.78, 0.0, 0.96, 0.18], [0.96, 0.18, 0.96, 0.82], [0.96, 0.82, 0.76, 1.0],
+				[0.76, 1.0, 0.16, 1.0]]
 		"A":
 			segs = [[0.0, 1.0, 0.48, 0.0], [0.52, 0.0, 1.0, 1.0], [0.18, 0.68, 0.82, 0.68]]
 		"B":
@@ -2927,6 +4111,8 @@ func _draw_sign_glyph(img: Image, ch: String, x: float, y: float, w: float, h: f
 				[1.0, 0.76, 0.68, 1.0], [0.68, 1.0, 0.0, 1.0]]
 		"E":
 			segs = [[0.0, 0.0, 0.0, 1.0], [0.0, 0.0, 0.96, 0.0], [0.0, 0.48, 0.82, 0.48], [0.0, 1.0, 0.98, 1.0]]
+		"F":
+			segs = [[0.0, 0.0, 0.0, 1.0], [0.0, 0.0, 0.96, 0.0], [0.0, 0.48, 0.80, 0.48]]
 		"G":
 			segs = [[0.96, 0.18, 0.78, 0.0], [0.78, 0.0, 0.22, 0.0], [0.22, 0.0, 0.0, 0.20], [0.0, 0.20, 0.0, 0.80],
 				[0.0, 0.80, 0.22, 1.0], [0.22, 1.0, 0.84, 1.0], [0.84, 1.0, 1.0, 0.84], [1.0, 0.84, 1.0, 0.52],
@@ -2966,8 +4152,14 @@ func _draw_sign_glyph(img: Image, ch: String, x: float, y: float, w: float, h: f
 			segs = [[0.0, 0.0, 0.0, 0.80], [0.0, 0.80, 0.20, 1.0], [0.20, 1.0, 0.80, 1.0], [0.80, 1.0, 1.0, 0.80], [1.0, 0.80, 1.0, 0.0]]
 		"V":
 			segs = [[0.0, 0.0, 0.50, 1.0], [0.50, 1.0, 1.0, 0.0]]
+		"X":
+			segs = [[0.0, 0.0, 1.0, 1.0], [1.0, 0.0, 0.0, 1.0]]
+		"Y":
+			segs = [[0.0, 0.0, 0.50, 0.52], [1.0, 0.0, 0.50, 0.52], [0.50, 0.52, 0.50, 1.0]]
 		"-":
 			segs = [[0.10, 0.50, 0.90, 0.50]]
+		",":
+			segs = [[0.56, 0.82, 0.34, 1.12]]
 	for sg: Array in segs:
 		_img_thick_line(
 			img,
@@ -3268,6 +4460,71 @@ func _try_instantiate_glb(res_path: String, parent: Node3D) -> bool:
 	parent.add_child(inst)
 	_apply_metal_safe_mesh_flags(inst)
 	return true
+
+
+func _try_instantiate_parked_vehicle_glb(res_path: String, parent: Node3D, vis_end: float = 260.0) -> bool:
+	if not ResourceLoader.exists(res_path):
+		return false
+	var packed := load(res_path) as PackedScene
+	if packed == null:
+		return false
+	var inst := packed.instantiate() as Node3D
+	if inst == null:
+		return false
+	inst.set_meta("no_batch", true)
+	parent.add_child(inst)
+
+	# Compute exact minimum local Y across all mesh descendants so tires rest flush on parking slab (0 floating/sinking!)
+	var min_y: float = INF
+	var stack: Array[Array] = [[inst, Transform3D.IDENTITY]]
+	while not stack.is_empty():
+		var item: Array = stack.pop_back()
+		var n: Node = item[0] as Node
+		var xf: Transform3D = item[1] as Transform3D
+		if n is MeshInstance3D:
+			var mi := n as MeshInstance3D
+			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			mi.visibility_range_end = vis_end
+			mi.visibility_range_end_margin = 30.0
+			mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+			mi.set_meta("no_batch", true)
+			if mi.mesh != null:
+				var aabb: AABB = mi.mesh.get_aabb()
+				for ci: int in range(8):
+					var corner: Vector3 = xf * aabb.get_endpoint(ci)
+					if corner.y < min_y:
+						min_y = corner.y
+		for c in n.get_children():
+			var next_xf: Transform3D = xf * (c as Node3D).transform if (c is Node3D) else xf
+			stack.push_back([c, next_xf])
+
+	if min_y < INF and absf(min_y) > 0.01 and absf(min_y) < 1.5:
+		inst.position.y = -min_y
+	return true
+
+
+func _build_kamaz_fallback(parent: Node3D) -> void:
+	var m_rubber := WorldBuilderUtils.get_mat("rubber_black")
+	var m_glass := WorldBuilderUtils.get_mat("glass_navy")
+	WorldBuilderUtils.add_box(parent, Vector3(0.0, 1.72, -2.25), Vector3(2.38, 1.56, 2.25), _m_olive, false, false)
+	WorldBuilderUtils.add_box(parent, Vector3(0.0, 2.02, -3.38), Vector3(2.05, 0.56, 0.06), m_glass, false, false)
+	WorldBuilderUtils.add_box(parent, Vector3(0.0, 1.98,  1.25), Vector3(2.44, 1.85, 4.75), _m_olive_dark, false, false)
+	for wz: float in [-2.35, 0.95, 2.35]:
+		for sx: float in [-1.12, 1.12]:
+			var wh := WorldBuilderUtils.add_cylinder(parent, Vector3(sx, 0.56, wz), 0.56, 0.56, 0.36, m_rubber, false, false, 10)
+			wh.rotation.z = PI * 0.5
+
+
+func _build_uaz469_fallback(parent: Node3D) -> void:
+	var m_rubber := WorldBuilderUtils.get_mat("rubber_black")
+	var m_glass := WorldBuilderUtils.get_mat("glass_navy")
+	WorldBuilderUtils.add_box(parent, Vector3(0.0, 0.92, 0.15), Vector3(1.68, 0.68, 3.65), _m_olive, false, false)
+	WorldBuilderUtils.add_box(parent, Vector3(0.0, 1.52, 0.45), Vector3(1.56, 0.62, 2.25), _m_olive_dark, false, false)
+	WorldBuilderUtils.add_box(parent, Vector3(0.0, 1.48, -0.72), Vector3(1.44, 0.48, 0.05), m_glass, false, false)
+	for wz: float in [-1.22, 1.22]:
+		for sx: float in [-0.82, 0.82]:
+			var wh := WorldBuilderUtils.add_cylinder(parent, Vector3(sx, 0.40, wz), 0.40, 0.40, 0.28, m_rubber, false, false, 10)
+			wh.rotation.z = PI * 0.5
 
 
 func _apply_metal_safe_mesh_flags(root_node: Node) -> void:
