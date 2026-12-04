@@ -260,7 +260,7 @@ func _build_satellite_island(island_name: String, center: Vector3, rx: float, rz
 	root.name = "Island_" + island_name
 	root.position = center
 	add_child(root)
-	_register_stream_zone(root, center, 4200.0)
+	_register_stream_zone(root, center, 2600.0)
 
 	# 1-4. Organic 3-layer splatted island terrain, stone revetment + Tetrapods, pier, 2-story HQ,
 	# stepped Sovereignty Stele, waving 16x10 GPU cloth Vietnam flag & Song Tu Tay 36m Lighthouse

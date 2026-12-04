@@ -117,12 +117,20 @@ func save_game(reason: String = "manual") -> bool:
 	elif is_instance_valid(_helicopter) and _helicopter.has_method("is_player_controlling") and bool(_helicopter.call("is_player_controlling")):
 		p_pos = Vector3(128.0, 2.85, -252.0)
 		p_yaw = 0.0
-	elif is_instance_valid(_jeep) and _jeep.has_method("is_player_controlling") and bool(_jeep.call("is_player_controlling")):
+	elif is_instance_valid(_jeep) and (
+		(_jeep.has_method("is_player_controlling") and bool(_jeep.call("is_player_controlling")))
+		or (_jeep.has_method("is_chauffeur_mode") and bool(_jeep.call("is_chauffeur_mode")))
+	):
 		var jp := _jeep.global_position
-		p_pos = Vector3(jp.x + 2.2, maxf(jp.y, 2.65), jp.z)
+		p_pos = _resolve_safe_exterior_pos(Vector3(jp.x + 2.2, maxf(jp.y, 2.65), jp.z))
 		p_yaw = _jeep.rotation.y
 	elif is_instance_valid(_player):
-		p_pos = _player.global_position
+		var raw_p := _player.global_position
+		var is_swim := _player.has_method("is_swimming") and bool(_player.call("is_swimming"))
+		if is_swim or raw_p.y < 1.85:
+			p_pos = _resolve_safe_exterior_pos(raw_p)
+		else:
+			p_pos = _resolve_safe_exterior_pos(raw_p)
 		p_yaw = _player.rotation.y
 
 	var jeep_dict := {}
@@ -272,7 +280,9 @@ func load_game() -> bool:
 		var gd := gps_v as Dictionary
 		if bool(gd.get("active", false)) and gd.get("pos") is Array and (gd["pos"] as Array).size() == 3:
 			var gp: Array = gd["pos"]
-			GameState.set_gps_pin(str(gd.get("label", "")), Vector3(float(gp[0]), float(gp[1]), float(gp[2])), str(gd.get("icon", "gps")))
+			var gps_lbl := str(gd.get("label", ""))
+			var gps_ico := _sanitize_legacy_icon_id(str(gd.get("icon", "gps")), gps_lbl)
+			GameState.set_gps_pin(gps_lbl, Vector3(float(gp[0]), float(gp[1]), float(gp[2])), gps_ico)
 		else:
 			GameState.clear_gps_pin()
 
@@ -287,11 +297,12 @@ func load_game() -> bool:
 	GameState.set_time_speed_multiplier(float(d.get("time_speed", 1.0)))
 	GameState.commander_stats_changed.emit()
 
-	# 2. PlayerCommander position & yaw
+	# 2. PlayerCommander position & yaw (V5.0 safe land/deck validation -> never drops into ocean!)
 	if is_instance_valid(_player):
 		var pp: Variant = d.get("player_pos")
 		if pp is Array and (pp as Array).size() == 3:
-			var pos := Vector3(float(pp[0]), maxf(float(pp[1]), 2.45), float(pp[2]))
+			var raw_loaded := Vector3(float(pp[0]), float(pp[1]), float(pp[2]))
+			var pos := _resolve_safe_exterior_pos(raw_loaded)
 			var yaw := float(d.get("player_yaw", 2.78))
 			if _player.has_method("teleport_to"):
 				_player.call("teleport_to", pos, yaw)
@@ -408,3 +419,65 @@ func load_game() -> bool:
 	_gameplay_started = true
 	load_completed.emit(true)
 	return true
+
+
+func _sanitize_legacy_icon_id(raw_icon: String, fallback_label: String) -> String:
+	var trimmed := raw_icon.strip_edges()
+	var is_ascii_id := not trimmed.is_empty()
+	if is_ascii_id:
+		for i in range(trimmed.length()):
+			var ch := trimmed.unicode_at(i)
+			var ok_ch := (ch >= 48 and ch <= 57) or (ch >= 65 and ch <= 90) or (ch >= 97 and ch <= 122) or ch == 95 or ch == 45
+			if not ok_ch:
+				is_ascii_id = false
+				break
+	if is_ascii_id:
+		if UIIcons != null and UIIcons.has_method("resolve_icon_id"):
+			return str(UIIcons.call("resolve_icon_id", trimmed))
+		return trimmed.to_lower()
+	if UIIcons != null and UIIcons.has_method("infer_icon_from_text") and not fallback_label.is_empty():
+		return str(UIIcons.call("infer_icon_from_text", fallback_label))
+	return "gps"
+
+
+func _resolve_safe_exterior_pos(raw_pos: Vector3) -> Vector3:
+	if not is_finite(raw_pos.x) or not is_finite(raw_pos.y) or not is_finite(raw_pos.z):
+		return Vector3(116.8, 2.95, -119.6)
+
+	var p2 := Vector2(raw_pos.x, raw_pos.z)
+	# 1. Valid DK1/15 deck/helipad/Block-B position
+	var dk1_dist := p2.distance_to(Vector2(1555.0, 1300.0))
+	if dk1_dist <= 56.0 and raw_pos.y >= 11.4 and raw_pos.y <= 24.0:
+		return raw_pos
+
+	# 2. Valid Truong Sa Lon island plateau
+	var island_t := OceanPhysics.get_normalized_island_t(raw_pos.x, raw_pos.z) if OceanPhysics != null else 0.0
+	if island_t <= 1.00 and raw_pos.y >= 2.15 and raw_pos.y <= 32.0:
+		return Vector3(raw_pos.x, maxf(raw_pos.y, 2.48), raw_pos.z)
+
+	# 3. Valid harbor piers, Mainland Port, Finger Piers 1-3, Drydock, or Fishing Lock Quays
+	var on_naval_piers := (raw_pos.x >= -95.0 and raw_pos.x <= 320.0 and raw_pos.z >= -120.0 and raw_pos.z <= 115.0)
+	var on_fishing_quay := (raw_pos.x >= -295.0 and raw_pos.x <= -140.0 and raw_pos.z >= -145.0 and raw_pos.z <= -36.0)
+	if (on_naval_piers or on_fishing_quay) and raw_pos.y >= 2.20 and raw_pos.y <= 18.0:
+		return raw_pos
+
+	# 4. Valid 3 satellite islands (Song Tu Tay, Sinh Ton, Nam Yet)
+	var sat_centers: Array[Vector2] = [
+		Vector2(-720.0, -1650.0),
+		Vector2(1320.0, 340.0),
+		Vector2(-1350.0, -280.0),
+	]
+	for sc in sat_centers:
+		if p2.distance_to(sc) <= 102.0 and raw_pos.y >= 2.20 and raw_pos.y <= 24.0:
+			return raw_pos
+
+	# 5. Swimming / mid-ocean / invalid altitude -> snap cleanly to nearest safe deck or pier!
+	if p2.distance_to(Vector2(1555.0, 1315.0)) <= 180.0:
+		return Vector3(1555.0, 12.15, 1322.5)
+	if p2.distance_to(Vector2(236.5, 58.0)) <= 95.0:
+		return Vector3(224.8, 2.95, 56.2)
+	if raw_pos.z > -45.0 and raw_pos.x > -95.0 and raw_pos.x < 140.0:
+		return Vector3(58.0, 3.05, 2.2)
+	if raw_pos.z > -145.0 and raw_pos.x <= -95.0 and raw_pos.x > -310.0:
+		return Vector3(-174.0, 2.82, -120.2)
+	return Vector3(116.8, 2.95, -119.6)

@@ -1796,6 +1796,8 @@ static func _generate_sovereignty_stele_tex() -> ImageTexture:
 	_lm_draw_text_centered(img, "08°38'30\"B", 512.0, 1575.0, 48.0, 90.0, 10.5, 9.6, c_crimson_deep)
 	_lm_draw_text_centered(img, "111°55'55\"Đ", 512.0, 1715.0, 46.0, 90.0, 10.0, 9.6, c_crimson_deep)
 
+	# 2x supersampled Lanczos downsample -> 512x1024 (strictly <=1024^2 Metal VRAM budget, -8MB!)
+	img.resize(512, 1024, Image.INTERPOLATE_LANCZOS)
 	img.generate_mipmaps()
 	return ImageTexture.create_from_image(img)
 

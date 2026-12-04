@@ -1167,6 +1167,12 @@ func set_tablet_open(is_open: bool) -> void:
 	if is_open:
 		_cancel_active_touches()
 		GameState.release_mouse_capture()
+	if _explore_layer != null:
+		_explore_layer.visible = _exploration_visible and not _camera_mode_open and not _tablet_open
+	if _sit_chill_layer != null:
+		_sit_chill_layer.visible = (_hud_mode == "sit_chill") and not _camera_mode_open and not _tablet_open
+	if _chauffeur_layer != null:
+		_chauffeur_layer.visible = (_hud_mode == "chauffeur") and not _camera_mode_open and not _tablet_open
 	_update_joystick_visibility()
 
 

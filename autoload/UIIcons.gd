@@ -179,6 +179,8 @@ func infer_icon_from_text(msg: String) -> String:
 		return "storm"
 	if lo.contains("mưa") or lo.contains("khí tượng"):
 		return "rain"
+	if lo.contains("flycam") or lo.contains("drone"):
+		return "drone"
 	if lo.contains("uav") or lo.contains("không phận"):
 		return "uav"
 	if lo.contains("radar"):
@@ -227,9 +229,13 @@ func infer_icon_from_text(msg: String) -> String:
 		return "coffee"
 	if lo.contains("nấu") or lo.contains("bữa") or lo.contains("cơm"):
 		return "cook"
+	if lo.contains("chợ "):
+		return "market"
+	if lo.contains("quảng trường") or lo.contains("cột mốc") or lo.contains("cột cờ"):
+		return "flag"
 	if lo.contains("y tế") or lo.contains("bác sĩ") or lo.contains("khám"):
 		return "clinic"
-	if lo.contains("trường") or lo.contains("lớp học"):
+	if lo.contains("trường học") or lo.contains("tiểu học") or lo.contains("lớp học"):
 		return "school"
 	if lo.contains("chùa") or lo.contains("dâng hương"):
 		return "pagoda"

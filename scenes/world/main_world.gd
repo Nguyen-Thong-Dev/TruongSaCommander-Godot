@@ -96,6 +96,9 @@ var _touch_move_cache: Vector2 = Vector2.ZERO
 var _interactable_vehicles: Array[Node] = []
 var _interactable_stations: Array[Node] = []
 var _capturing_photo: bool = false
+var _far_cull_accum: float = 0.0
+var _far_island_culled: bool = false
+var _tablet_3d_culled: bool = false
 
 
 func _ready() -> void:
@@ -580,6 +583,8 @@ func _update_proximity_door_marker(player_pos: Vector3) -> void:
 
 
 func _on_interior_entered(building_id: String, _room_node: Node3D, _slots: Array) -> void:
+	_far_island_culled = false
+	_tablet_3d_culled = false
 	if _active_aerial_mode == "drone":
 		exit_active_aerial_mode(true)
 	if _commander_jeep != null and is_instance_valid(_commander_jeep):
@@ -633,6 +638,8 @@ func _on_interior_exited(_building_id: String) -> void:
 		_player.suppress_weather_hotkey_g = false
 	_sync_atmosphere()
 	_update_rain_particles()
+	_apply_detail_cull_state()
+	_sync_far_island_detail_culling()
 	if _rainbow_mesh != null and IslandLifeEvents != null:
 		_rainbow_mesh.visible = (IslandLifeEvents.storm_stage == 4)
 	_scan_timer = PROXIMITY_SCAN_INTERVAL
@@ -706,6 +713,10 @@ func _unhandled_key_input(event: InputEvent) -> void:
 func _process(delta: float) -> void:
 	_sync_atmosphere()
 	_update_rain_particles()
+	_far_cull_accum += delta
+	if _far_cull_accum >= 0.35:
+		_far_cull_accum = 0.0
+		_sync_far_island_detail_culling()
 
 	if _active_vehicle == null and _active_aerial_mode.is_empty() and not is_any_minigame_active():
 		_scan_timer += delta
@@ -906,10 +917,62 @@ func _open_tablet_tab(tab_idx: int) -> void:
 	_hud.close_modal()
 	_hud.set_tablet_open(true)
 	_tablet.open_tablet(tab_idx)
+	_set_tablet_background_cull(true)
 
 
 func _on_tablet_closed() -> void:
+	_set_tablet_background_cull(false)
 	_hud.set_tablet_open(false)
+
+
+func _set_tablet_background_cull(active: bool) -> void:
+	if active == _tablet_3d_culled:
+		return
+	_tablet_3d_culled = active
+	_apply_detail_cull_state()
+
+
+func _sync_far_island_detail_culling() -> void:
+	if InteriorManager.is_inside_interior and not InteriorManager.is_external_uav_pilot_view_active():
+		if _far_island_culled:
+			_far_island_culled = false
+			_apply_detail_cull_state()
+		return
+	var cam := get_viewport().get_camera_3d()
+	if cam == null:
+		return
+	var cp := cam.global_position
+	var dx := cp.x
+	var dz := cp.z + 180.0
+	var d2 := dx * dx + dz * dz
+	var want_far := (d2 > 1550.0 * 1550.0) if not _far_island_culled else (d2 > 1450.0 * 1450.0)
+	if want_far != _far_island_culled:
+		_far_island_culled = want_far
+		_apply_detail_cull_state()
+
+
+func _apply_detail_cull_state() -> void:
+	if InteriorManager.is_inside_interior and not InteriorManager.is_external_uav_pilot_view_active():
+		return
+	var hide_details := _far_island_culled or _tablet_3d_culled
+	var targets: Array[Node3D] = [
+		_flora,
+		_street_life,
+		_marine_base,
+		_commander_residence,
+		_fishing_town,
+		_island_traffic,
+		_living_ai,
+	]
+	for t in targets:
+		if t != null and is_instance_valid(t):
+			t.visible = not hide_details
+	if _tablet_3d_culled:
+		if _nav_region != null and is_instance_valid(_nav_region):
+			_nav_region.visible = false
+	elif not InteriorManager.is_inside_interior:
+		if _nav_region != null and is_instance_valid(_nav_region):
+			_nav_region.visible = true
 
 
 func _on_photo_mode_opened() -> void:
@@ -951,6 +1014,7 @@ func _on_fast_travel_requested(world_pos: Vector3, yaw_rad: float, label: String
 	if _active_vehicle != null:
 		_exit_active_vehicle()
 	_player.teleport_to(world_pos, yaw_rad)
+	_sync_far_island_detail_culling()
 	_hud.show_toast("[GPS] Đã di chuyển nhanh tới: %s!" % label)
 	_scan_nearby_interactables()
 
