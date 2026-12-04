@@ -361,6 +361,7 @@ func load_game() -> bool:
 			_ssn189.set("_current_depth", float(sd.get("depth", 0.0)))
 			_ssn189.set("_target_depth", float(sd.get("target_depth", 0.0)))
 			_ssn189.set("_speed_mps", 0.0)
+			_ssn189.set("_is_walking_interior", false)
 			if _ssn189.has_method("restore_autopilot_state"):
 				_ssn189.call("restore_autopilot_state", {
 					"autopilot": bool(sd.get("autopilot", false)),

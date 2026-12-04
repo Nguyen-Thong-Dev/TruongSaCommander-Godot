@@ -581,6 +581,8 @@ func _update_proximity_door_marker(player_pos: Vector3) -> void:
 	var best_pos := Vector3.ZERO
 	var found := false
 	for door in InteriorManager.get_exterior_doors():
+		if str(door.get("id", "")) == "submarine_interior" and not _is_kilo636_at_pier_for_boarding():
+			continue
 		var dpos: Vector3 = door["door_pos"]
 		var d2 := player_pos.distance_squared_to(dpos)
 		if d2 < best_dist_sq:
@@ -632,9 +634,20 @@ func _on_interior_entered(building_id: String, _room_node: Node3D, _slots: Array
 		IslandCommandManager.complete_civic_task("fishermen_lock")
 
 
+func _is_kilo636_at_pier_for_boarding() -> bool:
+	if _ssn189 == null or not is_instance_valid(_ssn189):
+		return false
+	var d_berth := Vector2(_ssn189.global_position.x - SSN189Submarine.BERTH_POS.x, _ssn189.global_position.z - SSN189Submarine.BERTH_POS.z).length()
+	var dep := float(_ssn189.get("_current_depth"))
+	return d_berth < 28.0 and dep < 6.0
+
+
 func _on_interior_exited(_building_id: String) -> void:
+	var skip_exit_side_effects := InteriorManager.suppress_next_exit_autosave
 	if _sit_chill != null and _sit_chill.is_sitting():
 		_sit_chill.stand_up(true)
+	if not skip_exit_side_effects and _ssn189 != null and is_instance_valid(_ssn189):
+		_ssn189.set("_is_walking_interior", false)
 	_nearby_target = null
 	_nearby_npc = null
 	_nearby_door = {}
@@ -656,10 +669,11 @@ func _on_interior_exited(_building_id: String) -> void:
 	_sync_far_island_detail_culling()
 	if _rainbow_mesh != null and IslandLifeEvents != null:
 		_rainbow_mesh.visible = (IslandLifeEvents.storm_stage == 4)
-	_scan_timer = PROXIMITY_SCAN_INTERVAL
-	_scan_nearby_interactables()
-	if SaveManager != null:
-		SaveManager.auto_save("interior_exit")
+	if not skip_exit_side_effects:
+		_scan_timer = PROXIMITY_SCAN_INTERVAL
+		_scan_nearby_interactables()
+		if SaveManager != null:
+			SaveManager.auto_save("interior_exit")
 
 
 func _cache_interactables() -> void:
@@ -722,6 +736,9 @@ func _unhandled_key_input(event: InputEvent) -> void:
 			elif not _nearby_door.is_empty() and str(_nearby_door.get("id", "")) == "submarine_interior" and _ssn189 != null:
 				_enter_vehicle(_ssn189)
 				get_viewport().set_input_as_handled()
+		elif event.keycode == KEY_C and _active_vehicle == null and InteriorManager.is_inside_interior and InteriorManager.current_building_id == "submarine_interior":
+			_return_to_kilo636_exterior()
+			get_viewport().set_input_as_handled()
 
 
 func _process(delta: float) -> void:
@@ -765,6 +782,8 @@ func _process(delta: float) -> void:
 
 func _connect_ui_and_player() -> void:
 	_hud.bind_world_refs(_player, _commander_jeep, _helicopter)
+	if _hud.has_method("bind_submarine_ref"):
+		_hud.bind_submarine_ref(_ssn189)
 	_hud.set_camera_mode_label(_player.is_third_person)
 	_tablet.bind_player(_player)
 
@@ -794,6 +813,8 @@ func _connect_ui_and_player() -> void:
 	_hud.chauffeur_camera_toggle_pressed.connect(_on_toggle_camera)
 	if _hud.has_signal("flycam_requested"):
 		_hud.flycam_requested.connect(_deploy_commander_drone)
+	if _hud.has_signal("return_to_kilo_exterior_pressed"):
+		_hud.return_to_kilo_exterior_pressed.connect(_return_to_kilo636_exterior)
 	if not GameState.gps_changed.is_connected(_on_gps_changed):
 		GameState.gps_changed.connect(_on_gps_changed)
 
@@ -825,10 +846,16 @@ func _connect_ui_and_player() -> void:
 	_sub_hud.handover_to_xo_pressed.connect(_on_sub_handover_to_xo)
 	_sub_hud.open_nautical_chart_pressed.connect(func() -> void: _open_tablet_tab(0))
 	_sub_hud.exit_submarine_pressed.connect(_exit_active_vehicle)
+	if _sub_hud.has_signal("enter_interior_walk_pressed"):
+		_sub_hud.enter_interior_walk_pressed.connect(_enter_kilo636_interior_walk)
+	if _ssn189 != null and _ssn189.has_signal("interior_walk_requested") and not _ssn189.interior_walk_requested.is_connected(_enter_kilo636_interior_walk):
+		_ssn189.interior_walk_requested.connect(_enter_kilo636_interior_walk)
 
 	# CSB8002HUD signals (Tàu CSB 8002 · DN-2000 ONLY!)
 	if _csb8002 != null and _csb8002_hud != null:
 		_csb8002.set_hud(_csb8002_hud)
+		if _csb8002_hud.has_method("set_exploration_hud"):
+			_csb8002_hud.set_exploration_hud(_hud)
 		if not _csb8002_hud.action_pressed.is_connected(_csb8002.trigger_action):
 			_csb8002_hud.action_pressed.connect(_csb8002.trigger_action)
 		if not _csb8002_hud.throttle_selected.is_connected(_csb8002.set_throttle_override):
@@ -1041,6 +1068,8 @@ func _on_fast_travel_requested(world_pos: Vector3, yaw_rad: float, label: String
 		_sit_chill.stand_up(true)
 	if InteriorManager.is_inside_interior:
 		await InteriorManager.exit_to_island(true)
+	if _ssn189 != null and is_instance_valid(_ssn189):
+		_ssn189.set("_is_walking_interior", false)
 	if _active_vehicle != null:
 		_exit_active_vehicle()
 	_player.teleport_to(world_pos, yaw_rad)
@@ -1059,6 +1088,8 @@ func _on_load_requested() -> void:
 	exit_active_aerial_mode(true)
 	if _sit_chill != null and _sit_chill.is_sitting():
 		_sit_chill.stand_up(true)
+	if _ssn189 != null and is_instance_valid(_ssn189):
+		_ssn189.set("_is_walking_interior", false)
 	if _active_vehicle != null:
 		_exit_active_vehicle()
 	var ok := SaveManager.load_game() if SaveManager != null else not GameState.load_game_state().is_empty()
@@ -1290,6 +1321,8 @@ func _scan_nearby_interactables() -> void:
 			best_node = s
 
 	var near_door := InteriorManager.find_nearest_door(player_pos)
+	if not near_door.is_empty() and str(near_door.get("id", "")) == "submarine_interior" and not _is_kilo636_at_pier_for_boarding():
+		near_door = {}
 	if not near_door.is_empty():
 		var dpos: Vector3 = near_door["door_pos"]
 		var door_d2 := player_pos.distance_squared_to(dpos)
@@ -1595,9 +1628,7 @@ func _process_room_interact_result(res: Dictionary, action_id: String = "") -> v
 		InteriorManager.exit_to_island()
 		return
 	elif portal_target == "pilot_kilo_636":
-		InteriorManager.exit_to_island(true)
-		if _ssn189 != null and is_instance_valid(_ssn189):
-			_enter_vehicle(_ssn189)
+		_return_to_kilo636_exterior()
 		return
 	elif not portal_target.is_empty():
 		InteriorManager.transfer_to_interior(portal_target)
@@ -1678,12 +1709,80 @@ func _command_direct_kilo636() -> void:
 	if _sit_chill != null and _sit_chill.is_sitting():
 		_sit_chill.stand_up(true)
 	if InteriorManager.is_inside_interior:
+		if InteriorManager.current_building_id == "submarine_interior":
+			await _return_to_kilo636_exterior(true)
+			_hud.show_toast("[HẠM ĐỘI] Thủ Trưởng nhận lệnh trực tiếp cầm lái Tàu Ngầm Kilo 636 · HQ-182 Hà Nội!", 4.5)
+			return
 		InteriorManager.exit_to_island(true)
 	if _active_vehicle != null and is_instance_valid(_active_vehicle) and _active_vehicle != _ssn189:
 		_exit_active_vehicle()
 	if _active_vehicle != _ssn189:
 		_enter_vehicle(_ssn189)
 	_hud.show_toast("[HẠM ĐỘI] Thủ Trưởng nhận lệnh trực tiếp cầm lái Tàu Ngầm Kilo 636 · HQ-182 Hà Nội!", 4.5)
+
+
+func _enter_kilo636_interior_walk(immediate: bool = false) -> void:
+	if _ssn189 == null or not is_instance_valid(_ssn189):
+		return
+	if _active_vehicle != _ssn189 or InteriorManager.is_transitioning:
+		return
+	var on_black := func() -> void:
+		_touch_move_cache = Vector2.ZERO
+		_ssn189.enter_interior_walk_mode()
+		_active_vehicle = null
+		_sub_hud.hide_hud()
+		_vehicle_hud.hide_hud()
+		if _csb8002_hud != null:
+			_csb8002_hud.hide_hud()
+		_player.suppress_weather_hotkey_g = false
+		_player.set_player_active(true)
+		_hud.set_hud_mode("foot")
+	var ok := await InteriorManager.enter_building_with_swap(
+		"submarine_interior",
+		on_black,
+		Vector3(58.0, 3.02, 2.2),
+		immediate
+	)
+	if ok and _hud != null:
+		_hud.show_toast("[HẠM ĐỘI] Đã vào 5 khoang nội thất Kilo 636 HQ-182! Nhấn [C] hoặc 'Lái Ngoài Tàu' bất cứ lúc nào để quay lại lái góc ngoài.", 4.8)
+
+
+func _return_to_kilo636_exterior(immediate: bool = false) -> void:
+	if _ssn189 == null or not is_instance_valid(_ssn189):
+		return
+	if not InteriorManager.is_inside_interior or InteriorManager.current_building_id != "submarine_interior" or InteriorManager.is_transitioning:
+		return
+	var on_black := func() -> void:
+		_touch_move_cache = Vector2.ZERO
+		_active_vehicle = _ssn189
+		_nearby_target = null
+		_nearby_npc = null
+		_nearby_door = {}
+		_nearby_life_spot = {}
+		_nearby_room_interactable = {}
+		_nearby_seat = {}
+		_last_prompt_visible = false
+		_last_prompt_text = ""
+		_last_chauffeur_prompt_visible = false
+		GameState.has_interact_prompt = false
+		_hud.set_interact_prompt("", false)
+		_hud.set_chauffeur_board_prompt("", false)
+		_hud.set_call_jeep_visible(false)
+		_player.suppress_weather_hotkey_g = false
+		_player.set_player_active(false)
+		_ssn189.exit_interior_walk_mode(_player)
+		_hud.set_hud_mode("submarine")
+		if IslandLifeEvents != null:
+			IslandLifeEvents.unlock_diary("d26")
+		_vehicle_hud.hide_hud()
+		if _csb8002_hud != null:
+			_csb8002_hud.hide_hud()
+		_sub_hud.show_for_submarine(_ssn189)
+		_sync_atmosphere(true)
+		_update_rain_particles()
+		_apply_detail_cull_state()
+		_sync_far_island_detail_culling()
+	await InteriorManager.exit_to_vehicle_with_swap(on_black, immediate)
 
 
 func _enter_jeep_chauffeur() -> void:

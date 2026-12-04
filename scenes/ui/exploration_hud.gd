@@ -28,6 +28,7 @@ signal chauffeur_dest_selected(dest_idx: int)
 signal chauffeur_exit_pressed
 signal chauffeur_camera_toggle_pressed
 signal flycam_requested
+signal return_to_kilo_exterior_pressed
 
 const SLEEP_CHOICES: Array[Dictionary] = [
 	{"label": "05:30 · Chào cờ sáng", "hour": 5.5, "toast": "Thức dậy lúc 05:30 đón bình minh & nghi lễ Chào cờ sáng Trường Sa! (Thể lực 100%)"},
@@ -219,6 +220,7 @@ var _current_move: Vector2 = Vector2.ZERO
 var _player_ref: Node3D = null
 var _jeep_ref: Node3D = null
 var _heli_ref: Node3D = null
+var _sub_ref: Node = null
 var _sibling_huds: Array[CanvasLayer] = []
 var _player_is_tpp: bool = false
 var _exploration_visible: bool = true
@@ -260,6 +262,9 @@ var _btn_photo: Button = null
 var _btn_view: Button = null
 var _btn_settings: Button = null
 var _minimap: RotatingMinimapControl = null
+var _sub_interior_bar: PanelContainer = null
+var _lbl_sub_int_status: Label = null
+var _btn_sub_ext_pilot: Button = null
 var _btn_interact: Button = null
 var _btn_chauffeur_board: Button = null
 var _btn_call_jeep: Button = null
@@ -554,6 +559,41 @@ func _build_ui_tree() -> void:
 	_lbl_pill_gps.add_theme_color_override("font_color", Color(1.0, 0.92, 0.56))
 	_lbl_pill_gps.text = "0m"
 	_pill_gps_box.add_child(_lbl_pill_gps)
+
+	# V6.0.2 Wave 2: Compact Kilo 636 Submarine Interior Live Status Bar + 1-Tap "Lái Ngoài Tàu" (Top-Left below TopStatusPill)
+	_sub_interior_bar = PanelContainer.new()
+	_sub_interior_bar.name = "SubmarineInteriorStatusBar"
+	_sub_interior_bar.visible = false
+	_sub_interior_bar.add_theme_stylebox_override("panel", _style_pill)
+	_sub_interior_bar.mouse_filter = Control.MOUSE_FILTER_STOP
+	_sub_interior_bar.anchor_left = 0.0
+	_sub_interior_bar.anchor_top = 0.0
+	_sub_interior_bar.anchor_right = 0.0
+	_sub_interior_bar.anchor_bottom = 0.0
+	_sub_interior_bar.offset_left = 0.0
+	_sub_interior_bar.offset_top = 46.0
+	_explore_layer.add_child(_sub_interior_bar)
+
+	var sub_bar_row := HBoxContainer.new()
+	sub_bar_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	sub_bar_row.add_theme_constant_override("separation", 8)
+	sub_bar_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_sub_interior_bar.add_child(sub_bar_row)
+
+	sub_bar_row.add_child(UIIcons.make_icon_rect("submarine", 16, Color(0.32, 0.96, 0.84)))
+
+	_lbl_sub_int_status = Label.new()
+	_lbl_sub_int_status.name = "LblSubInteriorStatus"
+	_lbl_sub_int_status.add_theme_font_size_override("font_size", 13)
+	_lbl_sub_int_status.add_theme_color_override("font_color", Color(0.88, 0.98, 1.0))
+	_lbl_sub_int_status.text = "Kilo 636 · 0.0 KT · -0m · HDG 270°"
+	_lbl_sub_int_status.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	sub_bar_row.add_child(_lbl_sub_int_status)
+
+	_btn_sub_ext_pilot = _make_btn("Lái Ngoài Tàu", Vector2(138, 44), _style_btn_gold, Color(1.0, 0.95, 0.64), "submarine", Color(1.0, 0.90, 0.44))
+	_btn_sub_ext_pilot.name = "BtnReturnKiloExterior"
+	_btn_sub_ext_pilot.pressed.connect(func() -> void: return_to_kilo_exterior_pressed.emit())
+	sub_bar_row.add_child(_btn_sub_ext_pilot)
 
 	# Top-Right Compact 5-Button Bar (>= 44x44 pt) + Rotating Circular Minimap below it
 	var tr_vbox := VBoxContainer.new()
@@ -1163,6 +1203,17 @@ func bind_world_refs(player: Node3D, jeep: Node3D, heli: Node3D) -> void:
 	_heli_ref = heli
 
 
+func bind_submarine_ref(sub: Node) -> void:
+	_sub_ref = sub
+	_refresh_sub_interior_bar()
+
+
+func get_joystick_right_edge_px() -> float:
+	if not _touch_controls_enabled:
+		return _safe_root.offset_left if _safe_root != null else safe_padding
+	return _joystick_default_center.x + _active_joystick_radius()
+
+
 func register_sibling_hud(hud_layer: CanvasLayer) -> void:
 	if hud_layer != null and not _sibling_huds.has(hud_layer):
 		_sibling_huds.append(hud_layer)
@@ -1184,6 +1235,7 @@ func _update_joystick_visibility() -> void:
 
 
 func set_hud_mode(mode: String) -> void:
+	var prev_mode := _hud_mode
 	_hud_mode = mode
 	_exploration_visible = (mode == "foot")
 	if mode == "title" or mode == "sit_chill" or mode == "chauffeur" or mode == "uav" or mode == "vehicle" or mode == "submarine":
@@ -1194,7 +1246,10 @@ func set_hud_mode(mode: String) -> void:
 		_sit_chill_layer.visible = (mode == "sit_chill") and not _camera_mode_open
 	if _chauffeur_layer != null:
 		_chauffeur_layer.visible = (mode == "chauffeur") and not _camera_mode_open
+	if (prev_mode == "onboard_walk") != (mode == "onboard_walk"):
+		_recalc_joystick_default_center()
 	_sync_flycam_button_visibility()
+	_refresh_sub_interior_bar()
 	_sync_subtitle_bar_layout()
 	_update_joystick_visibility()
 
@@ -1401,6 +1456,7 @@ func set_interior_mode(inside: bool) -> void:
 	close_npc_dialogue()
 	close_modal()
 	_sync_flycam_button_visibility()
+	_refresh_sub_interior_bar()
 	_refresh_pill_text()
 
 
@@ -1542,6 +1598,7 @@ func _process(delta: float) -> void:
 	if _stats_timer >= 0.25:
 		_stats_timer = 0.0
 		_refresh_pill_text()
+		_refresh_sub_interior_bar()
 		if _hud_mode == "sit_chill":
 			_refresh_sit_chill_label()
 		if _camera_mode_open:
@@ -1597,6 +1654,37 @@ func _update_photo_wonder_label() -> void:
 		_lbl_photo_wonder.text = "MÁY ẢNH THỦ TRƯỞNG · Kỳ Quan: %d/7 · Chụp lưu Album" % GameState.discovered_wonders.size()
 		if _ico_photo_wonder != null:
 			_ico_photo_wonder.texture = UIIcons.get_icon("camera", Color(1.0, 0.92, 0.44))
+
+
+func _refresh_sub_interior_bar() -> void:
+	if _sub_interior_bar == null:
+		return
+	var show_sub_bar := (
+		_hud_mode == "foot"
+		and InteriorManager != null
+		and InteriorManager.is_inside_interior
+		and InteriorManager.current_building_id == "submarine_interior"
+	)
+	_sub_interior_bar.visible = show_sub_bar
+	if not show_sub_bar or _lbl_sub_int_status == null:
+		return
+	var kts := 0.0
+	var depth_m := 0.0
+	var hdg := 270
+	if _sub_ref != null and is_instance_valid(_sub_ref) and _sub_ref.has_method("get_sub_telemetry_dict"):
+		var tel_v: Variant = _sub_ref.call("get_sub_telemetry_dict")
+		if tel_v is Dictionary:
+			var tel := tel_v as Dictionary
+			kts = float(tel.get("knots", 0.0))
+			depth_m = maxf(0.0, float(tel.get("depth", 0.0)))
+			hdg = int(tel.get("heading", 270)) % 360
+	elif GameState != null:
+		kts = absf(GameState.sub_speed) * 1.94384
+		depth_m = maxf(0.0, GameState.sub_depth)
+		var sd := GameState.sub_dir
+		if sd.length_squared() > 0.001:
+			hdg = int(round(fposmod(rad_to_deg(atan2(sd.x, -sd.y)), 360.0))) % 360
+	_lbl_sub_int_status.text = "Kilo 636 · %.1f KT · -%.0fm · HDG %03d°" % [kts, depth_m, hdg]
 
 
 func _refresh_pill_text() -> void:
@@ -1732,8 +1820,26 @@ func _apply_safe_area() -> void:
 		for b in _chauffeur_dest_btns:
 			if b != null:
 				b.custom_minimum_size = Vector2(btn_min_w, 44.0)
+	if _sub_interior_bar != null:
+		var narrow := safe_w < 780.0
+		_sub_interior_bar.offset_top = 44.0 if narrow else 46.0
+		if _lbl_sub_int_status != null:
+			_lbl_sub_int_status.add_theme_font_size_override("font_size", 12 if narrow else 13)
+		if _btn_sub_ext_pilot != null:
+			_btn_sub_ext_pilot.custom_minimum_size = Vector2(124.0 if narrow else 138.0, 44.0)
+			_btn_sub_ext_pilot.add_theme_font_size_override("font_size", 12 if narrow else 13)
 	_sync_subtitle_bar_layout()
+	_recalc_joystick_default_center()
 
+
+func _recalc_joystick_default_center() -> void:
+	if get_viewport() == null or _safe_root == null:
+		return
+	var vp_size := get_viewport().get_visible_rect().size
+	if vp_size.x <= 0.0 or vp_size.y <= 0.0:
+		return
+	var inset_l := _safe_root.offset_left
+	var inset_b := -_safe_root.offset_bottom
 	var j_rad := _active_joystick_radius()
 	_joystick_default_center = Vector2(
 		inset_l + j_rad + 22.0,
@@ -1742,7 +1848,8 @@ func _apply_safe_area() -> void:
 	if _joystick_touch_id == -1 and not _mouse_joystick_active:
 		_joystick_origin = _joystick_default_center
 		_joystick_knob = _joystick_default_center
-	_joystick_overlay.queue_redraw()
+	if _joystick_overlay != null:
+		_joystick_overlay.queue_redraw()
 
 
 func _sync_touch_look_state() -> void:
@@ -1785,7 +1892,7 @@ func _is_point_over_interactive_ui(pos: Vector2) -> bool:
 				return true
 		return false
 	if _explore_layer != null and _explore_layer.visible:
-		for ctrl in [_btn_tablet, _btn_flycam, _btn_photo, _btn_view, _btn_settings, _minimap, _btn_interact, _btn_chauffeur_board, _btn_call_jeep, _btn_salute, _btn_jump]:
+		for ctrl in [_btn_tablet, _btn_flycam, _btn_photo, _btn_view, _btn_settings, _minimap, _btn_sub_ext_pilot, _sub_interior_bar, _btn_interact, _btn_chauffeur_board, _btn_call_jeep, _btn_salute, _btn_jump]:
 			if ctrl != null and ctrl.visible and ctrl.get_global_rect().has_point(pos):
 				return true
 	# Explicit multi-touch hit-test across ALL registered sibling HUD layers (VehicleHUD, SubmarineHUD, CSB8002HUD, PerfAnalogHUD)

@@ -255,6 +255,7 @@ var current_building_name: String = ""
 var current_room: Node3D = null
 var saved_exterior_pos: Vector3 = Vector3.ZERO
 var saved_exterior_yaw: float = 0.0
+var suppress_next_exit_autosave: bool = false
 
 var _main_root: Node3D = null
 var _player: CharacterBody3D = null
@@ -579,6 +580,97 @@ func exit_to_island(immediate: bool = false) -> bool:
 	current_building_id = ""
 	current_building_name = ""
 	interior_exited.emit(exiting_id)
+
+	if not immediate:
+		await _fade_to(0.0, FADE_DURATION)
+
+	is_transitioning = false
+	return true
+
+
+func enter_building_with_swap(building_id: String, on_black: Callable, fallback_ext_pos: Vector3, immediate: bool = false) -> bool:
+	if is_transitioning:
+		return false
+	if not BUILDING_SCENES.has(building_id):
+		push_error("[InteriorManager] Unknown building_id: %s" % building_id)
+		return false
+	if _stage_node == null or _player == null:
+		push_error("[InteriorManager] World context not registered before enter_building_with_swap(%s)" % building_id)
+		return false
+
+	if is_inside_interior:
+		if current_building_id == building_id:
+			return true
+		return await transfer_to_interior(building_id, immediate)
+
+	is_transitioning = true
+
+	if not immediate:
+		if AudioManager != null and AudioManager.has_method("play_door_sound"):
+			AudioManager.call("play_door_sound", true)
+		await _fade_to(1.0, FADE_DURATION)
+
+	if on_black.is_valid():
+		on_black.call()
+
+	var door := get_door_by_id(building_id)
+	saved_exterior_pos = fallback_ext_pos
+	saved_exterior_yaw = float(door.get("return_yaw", PI)) if not door.is_empty() else PI
+
+	var use_live_layers := _uses_live_layer_isolation(building_id)
+	if not use_live_layers:
+		_set_exterior_isolated(true)
+	var ok := _mount_room(building_id)
+	if not ok:
+		_apply_live_layer_isolation(false, null)
+		_set_exterior_isolated(false)
+		if not immediate:
+			await _fade_to(0.0, FADE_DURATION)
+		is_transitioning = false
+		return false
+
+	if not immediate:
+		await _fade_to(0.0, FADE_DURATION)
+
+	is_transitioning = false
+	return true
+
+
+func exit_to_vehicle_with_swap(on_black: Callable, immediate: bool = false) -> bool:
+	if is_transitioning or not is_inside_interior:
+		return false
+
+	is_transitioning = true
+	var exiting_id := current_building_id
+
+	if not immediate:
+		if AudioManager != null and AudioManager.has_method("play_door_sound"):
+			AudioManager.call("play_door_sound", false)
+		await _fade_to(1.0, FADE_DURATION)
+
+	interior_exiting.emit(exiting_id)
+	_external_uav_pilot_view = false
+	_set_door_markers_muted(false)
+	if current_room != null and is_instance_valid(current_room):
+		current_room.visible = true
+	if _outdoor_sun != null and is_instance_valid(_outdoor_sun):
+		_outdoor_sun.directional_shadow_mode = _saved_outdoor_sun_shadow_mode
+	_apply_live_layer_isolation(false, null)
+	sync_npcs_for_building("", [])
+	_unmount_current_room()
+	_set_exterior_isolated(false)
+
+	# Skip _place_player at Pier 1 and suppress exit autosave spam; hand straight over to vehicle camera at black peak!
+	suppress_next_exit_autosave = true
+	is_inside_interior = false
+	current_building_id = ""
+	current_building_name = ""
+	interior_exited.emit(exiting_id)
+
+	if on_black.is_valid():
+		on_black.call()
+
+	suppress_next_exit_autosave = false
 
 	if not immediate:
 		await _fade_to(0.0, FADE_DURATION)

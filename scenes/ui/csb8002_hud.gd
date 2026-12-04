@@ -16,6 +16,7 @@ signal photo_mode_requested
 signal exit_vessel_pressed
 
 var _vessel_ref: Node = null
+var _exploration_hud_ref: Node = null
 var _safe_root: Control = null
 var _lbl_speed: Label = null
 var _lbl_substatus: Label = null
@@ -46,6 +47,8 @@ var _heli_row2: HBoxContainer = null
 var _nav_vb: VBoxContainer = null
 var _is_compact_w: bool = false
 var _is_compact_h: bool = false
+var _is_walking_state: bool = false
+var _last_btn_visual_key: String = ""
 var _was_autopilot_active: bool = false
 
 var _update_timer: float = 0.0
@@ -317,7 +320,7 @@ func _build_ui() -> void:
 	_btn_cam.pressed.connect(func() -> void: action_pressed.emit("toggle_cam"))
 	_bot_bar.add_child(_btn_cam)
 
-	_btn_walk = _make_btn("Đi Dạo", Vector2(102, 46), _style_btn, Color(0.94, 0.99, 1.0), "walk", Color(0.56, 0.94, 1.0))
+	_btn_walk = _make_btn("Đi Trong Tàu", Vector2(110, 46), _style_btn, Color(0.94, 0.99, 1.0), "walk", Color(0.56, 0.94, 1.0))
 	_btn_walk.pressed.connect(func() -> void: action_pressed.emit("toggle_walk"))
 	_bot_bar.add_child(_btn_walk)
 
@@ -363,8 +366,14 @@ func _set_btn_style(btn: Button, style: StyleBox) -> void:
 # ==============================================================================
 # PUBLIC API
 # ==============================================================================
+func set_exploration_hud(hud: Node) -> void:
+	_exploration_hud_ref = hud
+	_sync_bottom_bar_layout(_is_walking_state)
+
+
 func show_for_vessel(vessel: Node) -> void:
 	_vessel_ref = vessel
+	_last_btn_visual_key = ""
 	if _rudder_helm != null:
 		_rudder_helm.reset_rudder(true)
 	visible = (vessel != null)
@@ -373,6 +382,8 @@ func show_for_vessel(vessel: Node) -> void:
 
 
 func hide_hud() -> void:
+	_is_walking_state = false
+	_last_btn_visual_key = ""
 	if _rudder_helm != null:
 		_rudder_helm.reset_rudder(true)
 	if _vessel_ref != null and is_instance_valid(_vessel_ref) and _vessel_ref.has_method("set_touch_rudder"):
@@ -428,11 +439,8 @@ func update_telemetry(tel: Dictionary) -> void:
 		_rudder_helm.visible = not walking
 		_rudder_helm.set_actual_rudder(rudder_norm, heel_deg)
 
-	if _bot_bar != null:
-		var eot_r := 82.0 if _is_compact_w else 90.0
-		var helm_l := -202.0 if _is_compact_w else -226.0
-		_bot_bar.offset_left = 152.0 if walking else eot_r
-		_bot_bar.offset_right = -12.0 if walking else helm_l
+	_is_walking_state = walking
+	_sync_bottom_bar_layout(walking)
 
 	if _surface_radar != null:
 		_surface_radar.ship_pos = wpos2
@@ -445,21 +453,34 @@ func update_telemetry(tel: Dictionary) -> void:
 			_btn_onboard_interact.text = onboard_prompt
 			UIIcons.apply_button_icon(_btn_onboard_interact, UIIcons.infer_icon_from_text(onboard_prompt), 18, Color(1.0, 0.92, 0.50))
 
+	var vis_key := "%d_%d_%d" % [1 if walking else 0, cam_mode, 1 if _is_compact_w else 0]
+	var ico_sz := 15 if _is_compact_w else 17
 	if _btn_cam != null:
-		_btn_cam.text = "Ngoài Tàu" if (cam_mode == 1 and not walking) else "Buồng Lái"
-		_set_btn_style(_btn_cam, _style_active_cyan if (cam_mode == 1 and not walking) else _style_btn)
+		var show_ext := walking or (cam_mode == 1)
+		_btn_cam.text = "Ngoài Tàu" if show_ext else "Buồng Lái"
+		if vis_key != _last_btn_visual_key:
+			var cam_ico := "camera" if walking else "eye"
+			var cam_tint := Color(0.56, 0.94, 1.0) if walking else Color.WHITE
+			UIIcons.apply_button_icon(_btn_cam, cam_ico, ico_sz, cam_tint)
+		_set_btn_style(_btn_cam, _style_active_cyan if show_ext else _style_btn)
 
 	if _btn_walk != null:
-		_btn_walk.text = "Về Lái" if walking else "Đi Dạo"
-		UIIcons.apply_button_icon(_btn_walk, "helm" if walking else "walk", 15 if _is_compact_w else 17, Color(1.0, 0.92, 0.50) if walking else Color(0.56, 0.94, 1.0))
+		_btn_walk.text = "Về Buồng Lái" if walking else "Đi Trong Tàu"
+		if vis_key != _last_btn_visual_key:
+			UIIcons.apply_button_icon(_btn_walk, "helm" if walking else "walk", ico_sz, Color(1.0, 0.92, 0.50) if walking else Color(0.56, 0.94, 1.0))
 		_set_btn_style(_btn_walk, _style_gold if walking else _style_btn)
+	_last_btn_visual_key = vis_key
 
 	if _btn_water != null:
-		_btn_water.text = "Vòi Rồng"
-		_set_btn_style(_btn_water, _style_active_cyan if water_on else _style_btn)
+		_btn_water.visible = not walking
+		if not walking:
+			_btn_water.text = "Vòi Rồng"
+			_set_btn_style(_btn_water, _style_active_cyan if water_on else _style_btn)
 
 	if _btn_cannon != null:
-		_set_btn_style(_btn_cannon, _style_gold if firing else _style_active_orange)
+		_btn_cannon.visible = not walking
+		if not walking:
+			_set_btn_style(_btn_cannon, _style_gold if firing else _style_active_orange)
 
 	if _btn_autopilot != null:
 		if ap_active:
@@ -623,17 +644,39 @@ func _apply_responsive_layout() -> void:
 
 	if _bot_bar != null:
 		_bot_bar.add_theme_constant_override("separation", 4 if _is_compact_w else 5)
-		_bot_bar.offset_left = 82.0 if _is_compact_w else 90.0
-		_bot_bar.offset_right = -202.0 if _is_compact_w else -226.0
 		_bot_bar.offset_top = -48.0 if _is_compact_h else -52.0
 		_bot_bar.offset_bottom = -2.0 if _is_compact_h else -4.0
+	_last_btn_visual_key = ""
+	_sync_bottom_bar_layout(_is_walking_state)
+
+
+func _sync_bottom_bar_layout(walking: bool) -> void:
+	if _bot_bar != null:
+		var eot_r := 82.0 if _is_compact_w else 90.0
+		var helm_l := -202.0 if _is_compact_w else -226.0
+		if walking:
+			var joy_left := 152.0
+			if _exploration_hud_ref != null and is_instance_valid(_exploration_hud_ref) and _exploration_hud_ref.has_method("get_joystick_right_edge_px"):
+				var joy_right_global := float(_exploration_hud_ref.call("get_joystick_right_edge_px"))
+				var safe_l := _safe_root.offset_left if _safe_root != null else 12.0
+				joy_left = maxf(12.0, joy_right_global - safe_l + 14.0)
+			_bot_bar.offset_left = joy_left
+			_bot_bar.offset_right = -12.0
+		else:
+			_bot_bar.offset_left = eot_r
+			_bot_bar.offset_right = helm_l
+
+	var btn_h := 44.0 if _is_compact_h else 46.0
+	var btn_fs := 11 if _is_compact_w else 12
+	var cam_w := (104.0 if _is_compact_w else 118.0) if walking else (84.0 if _is_compact_w else 96.0)
+	var walk_w := (116.0 if _is_compact_w else 134.0) if walking else (96.0 if _is_compact_w else 110.0)
 	for b_cfg in [
-		[_btn_cam, 86.0, 98.0],
-		[_btn_walk, 78.0, 102.0],
-		[_btn_water, 82.0, 96.0],
-		[_btn_cannon, 90.0, 106.0],
+		[_btn_cam, cam_w],
+		[_btn_walk, walk_w],
+		[_btn_water, 78.0 if _is_compact_w else 92.0],
+		[_btn_cannon, 86.0 if _is_compact_w else 102.0],
 	]:
 		var btn: Button = b_cfg[0]
 		if btn != null:
-			btn.custom_minimum_size = Vector2(float(b_cfg[1]) if _is_compact_w else float(b_cfg[2]), 44.0 if _is_compact_h else 46.0)
-			btn.add_theme_font_size_override("font_size", 11 if _is_compact_w else 12)
+			btn.custom_minimum_size = Vector2(float(b_cfg[1]), btn_h)
+			btn.add_theme_font_size_override("font_size", btn_fs)

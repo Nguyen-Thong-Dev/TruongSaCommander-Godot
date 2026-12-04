@@ -746,6 +746,11 @@ func _process(delta: float) -> void:
 				else:
 					marine_db = -28.0 if (sub_moored and sub_n < 0.015) else lerpf(-22.5, -10.5, sqrt(sub_n))
 					marine_pitch = lerpf(0.74, 1.16, sub_n)
+		elif cur_bldg == "submarine_interior" and GameState.sub_speed > 0.4:
+			# Muffled low diesel-electric propulsion hum inside Kilo 636 compartments while underway (-24..-18 dB)
+			var sub_n := clampf(GameState.sub_speed / 16.5, 0.0, 1.0)
+			marine_db = lerpf(-24.0, -18.0, sqrt(sub_n))
+			marine_pitch = lerpf(0.64, 0.94, sub_n) if GameState.sub_depth > 12.0 else lerpf(0.70, 1.04, sub_n)
 		_marine_engine_player.volume_db = lerpf(_marine_engine_player.volume_db, marine_db, dt * 4.5)
 		_marine_engine_player.pitch_scale = lerpf(_marine_engine_player.pitch_scale, marine_pitch, dt * 4.0)
 		_sync_pause_2d(_marine_engine_player)

@@ -12,6 +12,7 @@ class_name SSN189Submarine
 
 signal submarine_announcement(msg: String)
 signal gps_pin_needed()
+signal interior_walk_requested()
 
 const BERTH_POS := Vector3(68.0, 0.0, 16.5)
 const BERTH_YAW: float = PI * 0.5  # Local -Z (bow) points -X (West) parallel to Main Pier 1
@@ -66,6 +67,7 @@ var _throttle_override: float = 0.0
 var _use_throttle_override: bool = false
 
 var _is_controlling: bool = false
+var _is_walking_interior: bool = false
 var _is_moored_at_berth: bool = true
 var _has_cleared_berth: bool = false
 var _buoyancy_blend: float = 0.0
@@ -509,6 +511,9 @@ func _unhandled_key_input(event: InputEvent) -> void:
 		elif event.keycode == KEY_P:
 			trigger_action("autopilot")
 			get_viewport().set_input_as_handled()
+		elif event.keycode == KEY_C:
+			interior_walk_requested.emit()
+			get_viewport().set_input_as_handled()
 
 
 func _physics_process(delta: float) -> void:
@@ -523,7 +528,7 @@ func _physics_process(delta: float) -> void:
 			- float(Input.is_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN))
 		var kb_steer := float(Input.is_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT)) \
 			- float(Input.is_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT))
-		var kb_depth := float(Input.is_key_pressed(KEY_C) or Input.is_key_pressed(KEY_PAGEDOWN)) \
+		var kb_depth := float(Input.is_key_pressed(KEY_Z) or Input.is_key_pressed(KEY_PAGEDOWN)) \
 			- float(Input.is_key_pressed(KEY_Q) or Input.is_key_pressed(KEY_PAGEUP))
 
 		# Independent rudder steering (PC A/D or RudderHelmControl) & EOT throttle (PC W/S or EOT Slider ONLY!)
@@ -552,6 +557,8 @@ func _physics_process(delta: float) -> void:
 			autopilot_mission = false
 			_ap_phase = 0
 			submarine_announcement.emit("Chỉ Huy Trưởng tiếp quản quyền lái Kilo 636 HQ-182 Hà Nội trực tiếp.")
+	elif _is_walking_interior and not autopilot_mission and _use_throttle_override:
+		throttle = _throttle_override
 	elif _rmb_looking:
 		_rmb_looking = false
 		GameState.release_mouse_capture()
@@ -1307,12 +1314,57 @@ func get_sub_telemetry_dict() -> Dictionary:
 		"autopilot_active": autopilot_mission,
 		"autopilot_mode": _ap_route_id if autopilot_mission else "",
 		"moored": _is_moored_at_berth,
-		"mission_label": _ap_mission_label if autopilot_mission else ("Đang trực tiếp lái" if _is_controlling else "Neo Cầu Cảng 1 (HQ-182)"),
+		"walking_interior": _is_walking_interior,
+		"mission_label": _ap_mission_label if autopilot_mission else ("Đang đi trong khoang" if _is_walking_interior else ("Đang trực tiếp lái" if _is_controlling else "Neo Cầu Cảng 1 (HQ-182)")),
 	}
 
 
 func is_autopilot_active() -> bool:
 	return autopilot_mission
+
+
+func is_moored_at_berth() -> bool:
+	return _is_moored_at_berth
+
+
+func is_walking_interior() -> bool:
+	return _is_walking_interior
+
+
+func is_near_berth_surface(max_dist_m: float = 28.0, max_depth_m: float = 1.5) -> bool:
+	if _is_moored_at_berth:
+		return true
+	var d_berth := Vector2(global_position.x - BERTH_POS.x, global_position.z - BERTH_POS.z).length()
+	return d_berth < max_dist_m and _current_depth < max_depth_m
+
+
+func enter_interior_walk_mode() -> void:
+	_is_controlling = false
+	_is_walking_interior = true
+	_rmb_looking = false
+	GameState.release_mouse_capture()
+	_touch_move = Vector2.ZERO
+	_touch_rudder = 0.0
+	if _chase_cam != null:
+		_chase_cam.current = false
+	if _periscope_cam != null:
+		_periscope_cam.current = false
+	if not autopilot_mission and absf(_speed_mps) > 0.45 and not _use_throttle_override:
+		_throttle_override = clampf(_speed_mps / MAX_FORWARD_MPS, -0.5, 1.0)
+		_use_throttle_override = true
+
+
+func exit_interior_walk_mode(player: Node3D = null) -> void:
+	_is_walking_interior = false
+	if player != null:
+		_player_ref = player
+	_is_controlling = true
+	_rmb_looking = false
+	_touch_move = Vector2.ZERO
+	_touch_rudder = 0.0
+	_cam_idle_timer = 0.0
+	_cam_follow_yaw = _yaw
+	_apply_active_camera()
 
 
 func launch_vls() -> void:
@@ -1409,6 +1461,7 @@ func get_boarding_distance_sq(ppos: Vector3) -> float:
 
 func enter_vehicle(player: Node3D) -> void:
 	_player_ref = player
+	_is_walking_interior = false
 	_is_controlling = true
 	_touch_move = Vector2.ZERO
 	_touch_rudder = 0.0
@@ -1421,6 +1474,7 @@ func enter_vehicle(player: Node3D) -> void:
 
 func exit_vehicle() -> Vector3:
 	_is_controlling = false
+	_is_walking_interior = false
 	_rmb_looking = false
 	GameState.release_mouse_capture()
 	_touch_move = Vector2.ZERO
@@ -1557,6 +1611,8 @@ func trigger_action(action_id: String) -> void:
 				gps_pin_needed.emit()
 		"return_berth", "dock":
 			recall_to_berth()
+		"interior_walk", "enter_interior":
+			interior_walk_requested.emit()
 
 
 func _apply_active_camera() -> void:
@@ -1564,5 +1620,9 @@ func _apply_active_camera() -> void:
 		return
 	if _chase_cam != null:
 		_chase_cam.current = not _periscope_mode
+		if not _periscope_mode:
+			_chase_cam.make_current()
 	if _periscope_cam != null:
 		_periscope_cam.current = _periscope_mode
+		if _periscope_mode:
+			_periscope_cam.make_current()

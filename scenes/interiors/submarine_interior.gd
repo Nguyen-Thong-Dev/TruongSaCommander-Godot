@@ -42,6 +42,7 @@ var _activity_slots: Array[Dictionary] = []
 var _interactables: Array[Dictionary] = []
 
 var _game_state: Node = null
+var _sub_node: Node = null
 var _cic_vp: SubViewport = null
 var _cic_canvas: Control = null
 var _pulse_amber_mat: StandardMaterial3D = null
@@ -134,7 +135,8 @@ class SubCICSonarCanvas extends Control:
 		draw_circle(sc + Vector2(18.0, 44.0), 3.2, Color(0.32, 0.90, 1.0))
 
 		# Right-hand Kilo 636.1 Diesel-Electric Telemetry Panel
-		var depth_tag := "[NOI CAU CANG]" if sub_depth < 1.5 else "[LAN TUAN TRA]"
+		var at_berth := sub_pos.distance_to(Vector2(68.0, 16.5)) < 28.0
+		var depth_tag := "[NOI CAU CANG]" if (sub_depth < 1.5 and at_berth) else ("[HAI TRINH NOI]" if sub_depth < 1.5 else "[LAN TUAN TRA]")
 		draw_string(font, Vector2(214, 68), "VI TRI   : X=%.1f  Z=%.1f" % [sub_pos.x, sub_pos.y], HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(0.86, 0.96, 1.0))
 		draw_string(font, Vector2(214, 92), "DO SAU   : %.1f m  %s" % [sub_depth, depth_tag], HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(0.38, 0.96, 0.94))
 		draw_string(font, Vector2(214, 116), "AC QUY   : 98.4%  [DIESEL-DIEN 30DG]", HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(0.34, 0.96, 0.58))
@@ -231,7 +233,62 @@ func get_activity_slots() -> Array[Dictionary]:
 
 
 func get_interactables() -> Array[Dictionary]:
+	_sync_exit_hatch_prompt()
 	return _interactables
+
+
+func _get_live_submarine() -> Node:
+	if _sub_node != null and is_instance_valid(_sub_node):
+		return _sub_node
+	var tree := get_tree()
+	if tree != null:
+		for v in tree.get_nodes_in_group("interactable_vehicles"):
+			if v != null and is_instance_valid(v) and v is SSN189Submarine:
+				_sub_node = v
+				return _sub_node
+	return null
+
+
+func _get_sub_depth_m() -> float:
+	var sub := _get_live_submarine()
+	if sub != null:
+		return maxf(0.0, float(sub.get("_current_depth")))
+	if _game_state != null:
+		return maxf(0.0, float(_game_state.get("sub_depth")))
+	return 0.0
+
+
+func _is_sub_moored_at_pier() -> bool:
+	var sub := _get_live_submarine()
+	if sub != null:
+		if sub.has_method("is_near_berth_surface"):
+			return bool(sub.call("is_near_berth_surface", 28.0, 1.5))
+		if sub.has_method("is_moored_at_berth") and bool(sub.call("is_moored_at_berth")):
+			return true
+		var sub3 := sub as Node3D
+		var d_berth := Vector2(sub3.global_position.x - SSN189Submarine.BERTH_POS.x, sub3.global_position.z - SSN189Submarine.BERTH_POS.z).length()
+		return d_berth < 28.0 and float(sub.get("_current_depth")) < 1.5
+	if _game_state != null:
+		var sp: Variant = _game_state.get("sub_pos")
+		var sd := float(_game_state.get("sub_depth"))
+		if sp is Vector2:
+			return (sp as Vector2).distance_to(Vector2(68.0, 16.5)) < 28.0 and sd < 1.5
+	return true
+
+
+func _sync_exit_hatch_prompt() -> void:
+	for i in range(_interactables.size()):
+		var entry: Dictionary = _interactables[i]
+		if str(entry.get("id", "")) == "exit_to_island":
+			if _is_sub_moored_at_pier():
+				entry["prompt"] = "[E] Lên Tháp Chỉ Huy & Boong Tàu Kilo 636"
+			else:
+				var dep := _get_sub_depth_m()
+				if dep >= 1.5:
+					entry["prompt"] = "[E] Ra Góc Nhìn Ngoài Lái Kilo 636 (Đang lặn -%.0fm)" % dep
+				else:
+					entry["prompt"] = "[E] Ra Góc Nhìn Ngoài Lái Kilo 636 (Đang ngoài khơi)"
+			break
 
 
 func _is_player_in_doorway(door_idx: int) -> bool:
@@ -284,6 +341,16 @@ func trigger_room_interact(action_id: String) -> Dictionary:
 
 	match action_id:
 		"exit_to_island":
+			if not _is_sub_moored_at_pier():
+				var dep := _get_sub_depth_m()
+				var state_str := ("đang lặn -%.0fm" % dep) if dep >= 1.5 else "đang hành trình ngoài khơi"
+				return {
+					"toast": "[HẠM ĐỘI] Quay lại góc nhìn ngoài điều khiển Kilo 636 · HQ-182 (%s)!" % state_str,
+					"modal": "",
+					"stamina_delta": 0.0,
+					"buff_name": "",
+					"portal_target": "pilot_kilo_636",
+				}
 			return {
 				"toast": "",
 				"modal": "",

@@ -137,6 +137,7 @@ var _rescue_arrival_announced: bool = false
 
 # Camera Modes & Seamless Onboard Walk State
 var _cam_mode: int = 0  # 0 = Exterior Chase, 1 = Panoramic Bridge Helm
+var _pre_walk_cam_mode: int = 0
 var _is_walking_onboard: bool = false
 var _chase_pivot: Node3D = null
 var _chase_cam: Camera3D = null
@@ -2400,6 +2401,7 @@ func enter_vehicle(player: Node3D) -> void:
 	_is_controlling = true
 	_is_walking_onboard = false
 	_cam_mode = 0
+	_pre_walk_cam_mode = 0
 	_touch_move = Vector2.ZERO
 	_touch_rudder = 0.0
 	_orbit_yaw = 0.0
@@ -2520,7 +2522,9 @@ func trigger_action(action_id: String) -> void:
 		"cam", "toggle_cam":
 			if _is_walking_onboard:
 				_is_walking_onboard = false
-				_cam_mode = 1
+				_active_onboard_prompt = ""
+				_active_onboard_action = ""
+				_cam_mode = 0
 				walk_mode_changed.emit(false)
 			else:
 				_cam_mode = 1 if _cam_mode == 0 else 0
@@ -2529,6 +2533,10 @@ func trigger_action(action_id: String) -> void:
 		"toggle_walk", "walk_mode":
 			_is_walking_onboard = not _is_walking_onboard
 			if _is_walking_onboard:
+				_pre_walk_cam_mode = _cam_mode
+				if not autopilot_mission and absf(_speed_mps) > 0.45 and not _use_throttle_override:
+					_throttle_override = clampf(_speed_mps / MAX_FORWARD_MPS, -0.5, 1.0)
+					_use_throttle_override = true
 				var spawn_v: Variant = _interact_points.get("walk_spawn", Vector3(0.0, 11.40, -5.0))
 				if spawn_v is Vector3:
 					var sp := spawn_v as Vector3
@@ -2539,14 +2547,14 @@ func trigger_action(action_id: String) -> void:
 				_touch_rudder = 0.0
 				_refresh_active_camera_and_lights()
 				walk_mode_changed.emit(true)
-				vessel_announcement.emit("[HẠM ĐỘI] Chế độ Đi Dạo Khoang CSB 8002! Tự do di chuyển Buồng Lái <-> Cầu Thang <-> CIC <-> Y Tế <-> Sàn Đáp Đuôi Tàu!")
+				vessel_announcement.emit("[HẠM ĐỘI] Chế độ Đi Trong Tàu CSB 8002! Tự do di chuyển Buồng Lái <-> Cầu Thang <-> CIC <-> Y Tế <-> Sàn Đáp Đuôi Tàu!")
 			else:
 				_active_onboard_prompt = ""
 				_active_onboard_action = ""
 				_cam_mode = 1
 				_refresh_active_camera_and_lights()
 				walk_mode_changed.emit(false)
-				vessel_announcement.emit("[HẠM ĐỘI] Đã quay lại vị trí Cầm Lái tại Buồng Lái CSB 8002!")
+				vessel_announcement.emit("[HẠM ĐỘI] Đã quay lại vị trí Cầm Lái tại Buồng Lái 360° CSB 8002!")
 		"water_cannon":
 			_water_cannons_active = not _water_cannons_active
 			vessel_announcement.emit("[HẠM ĐỘI] Hệ thống 2 Vòi Rồng Chữa Cháy Cao Áp (70m): %s!" % ("PHUN CÔNG SUẤT TỐI ĐA" if _water_cannons_active else "ĐÃ TẮT"))
@@ -2686,7 +2694,7 @@ func get_hud_telemetry() -> String:
 func get_action_buttons() -> Array[Dictionary]:
 	return [
 		{"id": "toggle_cam", "label": "Buồng Lái"},
-		{"id": "toggle_walk", "label": "Đi Dạo Khoang"},
+		{"id": "toggle_walk", "label": "Đi Trong Tàu"},
 		{"id": "water_cannon", "label": "Vòi Rồng"},
 		{"id": "autocannon", "label": "Pháo 23mm"},
 		{"id": "heli_patrol", "label": "Trực Thăng"},

@@ -17,6 +17,7 @@ signal depth_preset_selected(depth_m: float)
 signal handover_to_xo_pressed
 signal open_nautical_chart_pressed
 signal exit_submarine_pressed
+signal enter_interior_walk_pressed
 
 
 class SubSonarPPI extends Control:
@@ -133,6 +134,7 @@ var _rudder_helm: TacticalHUDWidgets.RudderHelmControl = null
 var _sonar_ppi: SubSonarPPI = null
 var _depth_ruler: DepthRulerBar = null
 var _depth_preset_btns: Array[Dictionary] = []
+var _btn_walk_interior: Button = null
 var _btn_periscope: Button = null
 var _btn_floodlight: Button = null
 var _btn_gps_auto: Button = null
@@ -401,18 +403,33 @@ func _build_ui() -> void:
 
 	_tac_btns.clear()
 	var tac := [
-		["Tiềm Vọng", "periscope", _style_btn, "periscope", Color(0.45, 0.92, 1.0), 90.0, 78.0],
-		["Sonar", "sonar_ping", _style_btn, "sonar", Color(0.42, 0.96, 0.86), 78.0, 66.0],
-		["Klub-S", "vls", _style_danger, "missile", Color(1.0, 0.78, 0.72), 82.0, 70.0],
-		["Ngư Lôi", "torpedo", _style_danger, "torpedo", Color(1.0, 0.78, 0.72), 86.0, 74.0],
-		["Đèn Biển", "floodlight", _style_gold, "light", Color(1.0, 0.90, 0.45), 88.0, 76.0],
+		["Vào Khoang", "Vào Khoang", "interior_walk", _style_active_teal, "walk", Color(0.56, 0.98, 0.90), 92.0, 76.0, 72.0],
+		["Tiềm Vọng", "T.Vọng", "periscope", _style_btn, "periscope", Color(0.45, 0.92, 1.0), 86.0, 68.0, 58.0],
+		["Sonar", "Sonar", "sonar_ping", _style_btn, "sonar", Color(0.42, 0.96, 0.86), 72.0, 58.0, 52.0],
+		["Klub-S", "Klub-S", "vls", _style_danger, "missile", Color(1.0, 0.78, 0.72), 76.0, 62.0, 56.0],
+		["Ngư Lôi", "N.Lôi", "torpedo", _style_danger, "torpedo", Color(1.0, 0.78, 0.72), 80.0, 64.0, 54.0],
+		["Đèn Biển", "Đèn", "floodlight", _style_gold, "light", Color(1.0, 0.90, 0.45), 82.0, 66.0, 50.0],
 	]
 	for item in tac:
-		var aid: String = str(item[1])
-		var b := _make_btn(str(item[0]), Vector2(float(item[5]), 46), item[2], Color(0.92, 0.99, 0.98), str(item[3]), item[4], 11)
-		b.pressed.connect(func() -> void: submarine_action_pressed.emit(aid))
+		var aid: String = str(item[2])
+		var b := _make_btn(str(item[0]), Vector2(float(item[6]), 46), item[3], Color(0.92, 0.99, 0.98), str(item[4]), item[5], 11)
+		if aid == "interior_walk":
+			b.name = "BtnEnterSubInterior"
+			b.pressed.connect(func() -> void: enter_interior_walk_pressed.emit())
+			_btn_walk_interior = b
+		else:
+			b.pressed.connect(func() -> void: submarine_action_pressed.emit(aid))
 		_bot_bar.add_child(b)
-		_tac_btns.append({"btn": b, "w_std": float(item[5]), "w_cmp": float(item[6]), "icon": str(item[3]), "tint": item[4]})
+		_tac_btns.append({
+			"btn": b,
+			"lbl_std": str(item[0]),
+			"lbl_un": str(item[1]),
+			"w_std": float(item[6]),
+			"w_cmp": float(item[7]),
+			"w_un": float(item[8]),
+			"icon": str(item[4]),
+			"tint": item[5],
+		})
 		if aid == "periscope":
 			_btn_periscope = b
 		elif aid == "floodlight":
@@ -633,6 +650,8 @@ func _apply_responsive_layout() -> void:
 	for tb in _tac_btns:
 		var b: Button = tb["btn"]
 		if b != null:
-			b.custom_minimum_size = Vector2(float(tb["w_cmp"]) if compact_w else float(tb["w_std"]), 44.0 if compact_h else 46.0)
+			b.text = str(tb["lbl_un"]) if ultra_narrow else str(tb["lbl_std"])
+			var bw := float(tb["w_un"]) if ultra_narrow else (float(tb["w_cmp"]) if compact_w else float(tb["w_std"]))
+			b.custom_minimum_size = Vector2(bw, 44.0 if compact_h else 46.0)
 			b.add_theme_font_size_override("font_size", 10 if compact_w else 11)
-			UIIcons.apply_button_icon(b, str(tb["icon"]), 14 if compact_w else 17, tb["tint"])
+			UIIcons.apply_button_icon(b, str(tb["icon"]), 13 if ultra_narrow else (14 if compact_w else 17), tb["tint"])
