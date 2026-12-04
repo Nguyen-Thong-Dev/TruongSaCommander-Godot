@@ -11,6 +11,7 @@ var occluder_boxes: Array[AABB] = []
 var _anemometer_rotor: Node3D = null
 var _fishing_boats: Array[Dictionary] = []
 var _mooring_rig_mat: StandardMaterial3D = null
+var _school_sign_atlas_tex: ImageTexture = null
 var _storm_shelter_active: bool = false
 
 
@@ -653,8 +654,8 @@ func _build_residential_town_roads_and_buildings() -> void:
 	WorldBuilderUtils.add_slab_with_beveled_curbs(self, -232.5, -80.0, -148.5, -143.5, ry, 0.10, m_plaza, g, 0.45, 15)
 	# West Turnaround Square (-184, -196)
 	WorldBuilderUtils.add_slab_with_beveled_curbs(self, -192.0, -176.0, -204.0, -188.0, py, 0.12, m_plaza, g, 0.45, 15)
-	# School Courtyard (-155..-129, -244..-229)
-	WorldBuilderUtils.add_slab_with_beveled_curbs(self, -155.0, -129.0, -244.0, -229.0, py, 0.12, m_plaza, g, 0.45, 15)
+	# School Courtyard (expanded v6.1.0: X[-159.0..-124.5], Z[-244.6..-229.0], 34.5m x 15.6m, top_y = 2.52)
+	WorldBuilderUtils.add_slab_with_beveled_curbs(self, -159.0, -124.5, -244.6, -229.0, py, 0.12, m_plaza, g, 0.45, 15)
 	# West Service Lanes — cleanly routed AROUND CulturalHallLibrary, TownCafeShop & CivilianHouse_6!
 	WorldBuilderUtils.add_slab_with_beveled_curbs(self, -232.5, -227.5, -236.0, -148.5, ry_ns, 0.10, m_road, g, 0.45, 7)
 	WorldBuilderUtils.add_slab_with_beveled_curbs(self, -209.0, -204.0, -230.0, -203.0, ry_ns, 0.10, m_road, g, 0.45, 7)
@@ -736,6 +737,7 @@ func _build_residential_town_roads_and_buildings() -> void:
 	WorldBuilderUtils.add_ac_unit(sch, Vector3( 9.5, 2.8, -2.5),  PI * 0.5)
 	WorldBuilderUtils.add_ac_unit(sch, Vector3(-9.5, 2.8, -2.5), -PI * 0.5)
 	occluder_boxes.append(AABB(Vector3(-151.0, g, -242.0), Vector3(18.0, 4.8, 8.2)))
+	_build_vietnamese_primary_school_campus(py)
 
 	# Tram Y Te Quan Dan Y (-124, -168) — 4-slope hipped blue roof, West glazed clinic door
 	# (door (-132, -168) = local (-8.0, 0) 100% clear!), sign_medical_clinic.png & 4-sided windows
@@ -917,3 +919,726 @@ func _build_residential_town_roads_and_buildings() -> void:
 	sc.shape = sb
 	solar_col_body.add_child(sc)
 	sro.add_child(solar_col_body)
+
+
+# ==============================================================================
+# V6.1.0: VIETNAMESE PRIMARY SCHOOL CAMPUS (TRUONG TIEU HOC TRUONG SA)
+# Courtyard X[-159.0..-124.5], Z[-244.6..-229.0], top_y = 2.52m
+# Strictly preserves classroom (-142, 2.40, -238), door (-142, 2.52, -232.6) & return (-142, 2.65, -230.0)
+# Draw-call budget: +1 fence pickets MM, +1 procedural sign atlas, +1 3x Flamboyant trees MM, +1 waving flag
+# ==============================================================================
+
+func _build_vietnamese_primary_school_campus(py: float) -> void:
+	var campus := Node3D.new()
+	campus.name = "TruongSaPrimarySchoolCampus"
+	campus.position = Vector3(0.0, py, 0.0)
+	add_child(campus)
+
+	var m_cream := WorldBuilderUtils.get_mat("stucco_cream")
+	var m_peach := WorldBuilderUtils.get_mat("stucco_peach")
+	var m_white := WorldBuilderUtils.get_mat("white_paint")
+	var m_granite := WorldBuilderUtils.get_mat("granite_plinth")
+	var m_terra := WorldBuilderUtils.get_mat("trim_terracotta")
+	var m_roof_r := WorldBuilderUtils.get_mat("roof_red")
+	var m_roof_b := WorldBuilderUtils.get_mat("roof_blue")
+	var m_iron := WorldBuilderUtils.get_mat("shutter_green")
+	var m_red := WorldBuilderUtils.get_mat("red_crimson")
+	var m_yellow := WorldBuilderUtils.get_mat("yellow_paint")
+	var m_gold := WorldBuilderUtils.get_mat("gold")
+	var m_wood := WorldBuilderUtils.get_mat("wood_brown")
+	var m_steel := WorldBuilderUtils.get_mat("stainless")
+	var m_soil := WorldBuilderUtils.get_mat("soil_dark")
+	var m_rubber := WorldBuilderUtils.get_mat("rubber_black")
+	var m_tile_red := WorldBuilderUtils.get_mat("jog_track")
+
+	# ------------------------------------------------------------------
+	# 1. RED-CREAM VIETNAMESE SCHOOLYARD TILE ACCENTS (+0 DC via batching)
+	# ------------------------------------------------------------------
+	# Outer terracotta-red tile border bands cleanly inset inside the perimeter fence (top +10mm -> 0 Z-fighting)
+	WorldBuilderUtils.add_box(campus, Vector3(-152.10, 0.005, -229.80), Vector3(11.60, 0.010, 0.65), m_tile_red, false, false)
+	WorldBuilderUtils.add_box(campus, Vector3(-131.65, 0.005, -229.80), Vector3(12.20, 0.010, 0.65), m_tile_red, false, false)
+	WorldBuilderUtils.add_box(campus, Vector3(-141.75, 0.005, -243.80), Vector3(32.90, 0.010, 0.65), m_tile_red, false, false)
+	WorldBuilderUtils.add_box(campus, Vector3(-158.15, 0.005, -236.80), Vector3(0.65, 0.010, 14.65), m_tile_red, false, false)
+	WorldBuilderUtils.add_box(campus, Vector3(-125.35, 0.005, -236.80), Vector3(0.65, 0.010, 14.65), m_tile_red, false, false)
+	# Central ceremonial red-cream tiled walkway from Main Gate (-142, -229.0) to Classroom Door (-142, -233.2)
+	WorldBuilderUtils.add_box(campus, Vector3(-142.0, 0.005, -231.15), Vector3(5.20, 0.010, 4.10), m_tile_red, false, false)
+	for trim_x: float in [-144.72, -139.28]:
+		WorldBuilderUtils.add_box(campus, Vector3(trim_x, 0.007, -231.15), Vector3(0.24, 0.014, 4.10), m_white, false, false)
+	# Soft terracotta-red recess pad under the East student playground X[-131.6..-125.4], Z[-240.1..-234.4]
+	WorldBuilderUtils.add_box(campus, Vector3(-128.50, 0.005, -237.25), Vector3(6.20, 0.010, 5.70), m_tile_red, false, false)
+
+	# ------------------------------------------------------------------
+	# 2. 4-SIDED VIETNAMESE SCHOOL PERIMETER FENCE (total height = 1.85m)
+	#    Cream-yellow brick base wall (0.65m) + square pillars w/ red brick caps
+	#    + green/blue iron pickets (MultiMeshInstance3D, cast_shadow = OFF)
+	#    Clear 7.6m South gate opening X[-145.80 .. -138.20] (NO collider across gate!)
+	# ------------------------------------------------------------------
+	var fx_min := -158.85
+	var fx_max := -124.65
+	var fz_north := -244.45
+	var fz_south := -229.15
+	var gate_cx := -142.0
+	var gate_half_open := 3.80 # Exact 7.60m clear opening: X[-145.80 .. -138.20]
+	var gate_pillar_hw := 0.38 # Pillar width 0.76m -> centers at -146.18 & -137.82
+	var gate_pillar_w_x := gate_cx - gate_half_open - gate_pillar_hw # -146.18
+	var gate_pillar_e_x := gate_cx + gate_half_open + gate_pillar_hw # -137.82
+	var wall_h := 0.65
+	var fence_h := 1.85 # 0.65m brick base wall + 1.20m iron pickets
+
+	var fence_segments: Array[Array] = [
+		[Vector2(fx_min, fz_north), Vector2(fx_max, fz_north), 9],                          # North wall (34.2m)
+		[Vector2(fx_min, fz_north), Vector2(fx_min, fz_south), 4],                          # West wall (15.3m)
+		[Vector2(fx_max, fz_north), Vector2(fx_max, fz_south), 4],                          # East wall (15.3m)
+		[Vector2(fx_min, fz_south), Vector2(gate_pillar_w_x - gate_pillar_hw, fz_south), 3], # South-West wing (12.29m)
+		[Vector2(gate_pillar_e_x + gate_pillar_hw, fz_south), Vector2(fx_max, fz_south), 3], # South-East wing (12.79m)
+	]
+
+	var picket_xforms: Array[Transform3D] = []
+	var pillar_pts: Array[Vector2] = []
+
+	for seg: Array in fence_segments:
+		var a: Vector2 = seg[0]
+		var b: Vector2 = seg[1]
+		var bays: int = int(seg[2])
+		var diff := b - a
+		var seg_len := diff.length()
+		var mid := (a + b) * 0.5
+		var yaw := atan2(diff.x, diff.y)
+		var seg_basis := Basis(Vector3.UP, yaw)
+
+		# Solid Layer-1 perimeter fence collider (strictly outside 7.6m open gate!)
+		var col_body := StaticBody3D.new()
+		col_body.name = "SchoolFenceCollider"
+		col_body.collision_layer = 1
+		col_body.collision_mask = 0
+		col_body.position = Vector3(mid.x, fence_h * 0.5, mid.y)
+		col_body.rotation.y = yaw
+		var col_shape := CollisionShape3D.new()
+		var box_sh := BoxShape3D.new()
+		box_sh.size = Vector3(0.36, fence_h, seg_len)
+		col_shape.shape = box_sh
+		col_body.add_child(col_shape)
+		campus.add_child(col_body)
+
+		# Cream-yellow brick base wall (height 0.65m) + granite bottom skirt + terracotta brick coping
+		var skirt_mi := WorldBuilderUtils.add_box(campus, Vector3(mid.x, 0.08, mid.y), Vector3(0.34, 0.16, seg_len), m_granite, false, false)
+		skirt_mi.rotation.y = yaw
+		var wall_mi := WorldBuilderUtils.add_box(campus, Vector3(mid.x, 0.16 + (wall_h - 0.16) * 0.5, mid.y), Vector3(0.28, wall_h - 0.16, seg_len), m_cream, false, false)
+		wall_mi.rotation.y = yaw
+		var cap_mi := WorldBuilderUtils.add_box(campus, Vector3(mid.x, wall_h + 0.03, mid.y), Vector3(0.36, 0.06, seg_len), m_terra, false, false)
+		cap_mi.rotation.y = yaw
+
+		# Horizontal green-blue iron rails (bottom, mid, top)
+		for rail_y: float in [0.78, 1.46, 1.80]:
+			var rail_mi := WorldBuilderUtils.add_box(campus, Vector3(mid.x, rail_y, mid.y), Vector3(0.055, 0.055, seg_len), m_iron, false, false)
+			rail_mi.rotation.y = yaw
+
+		# Vertical green-blue iron pickets collected into 1 MultiMeshInstance3D (cast_shadow = OFF!)
+		var n_pickets := maxi(4, int(floor(seg_len / 0.28)))
+		for ki: int in range(1, n_pickets):
+			var u := float(ki) / float(n_pickets)
+			var pt := a.lerp(b, u)
+			picket_xforms.append(Transform3D(seg_basis, Vector3(pt.x, wall_h + 0.60, pt.y)))
+
+		# Deduplicated square fence pillar locations along bays
+		for bi: int in range(bays + 1):
+			var u := float(bi) / float(bays)
+			var pt := a.lerp(b, u)
+			if is_equal_approx(pt.y, fz_south) and absf(pt.x - gate_cx) < (gate_half_open + gate_pillar_hw * 2.0 + 0.35):
+				continue
+			var dup := false
+			for ex_p: Vector2 in pillar_pts:
+				if ex_p.distance_squared_to(pt) < 0.20:
+					dup = true
+					break
+			if not dup:
+				pillar_pts.append(pt)
+
+	# Square cream-yellow masonry fence pillars with terracotta brick caps (height 1.85m + cap)
+	for pp: Vector2 in pillar_pts:
+		WorldBuilderUtils.add_box(campus, Vector3(pp.x, 0.325, pp.y), Vector3(0.44, 0.65, 0.44), m_peach, false, false)
+		WorldBuilderUtils.add_box(campus, Vector3(pp.x, 1.25, pp.y), Vector3(0.38, 1.20, 0.38), m_cream, false, false)
+		WorldBuilderUtils.add_box(campus, Vector3(pp.x, 1.89, pp.y), Vector3(0.48, 0.09, 0.48), m_terra, false, false)
+		WorldBuilderUtils.add_box(campus, Vector3(pp.x, 1.97, pp.y), Vector3(0.34, 0.07, 0.34), m_roof_r, false, false)
+
+	# ------------------------------------------------------------------
+	# 3. MAIN SCHOOL GATE AT (X = -142.0, Z = -229.15), CLEAR OPENING 7.6m
+	#    2 cream-yellow brick gate pillars w/ small red-tile roofs,
+	#    2 iron gate leaves opened neatly inward (NO collider),
+	#    overhead transom w/ red-yellow signboard (packed into 1 sign atlas!)
+	# ------------------------------------------------------------------
+	var gate_root := Node3D.new()
+	gate_root.name = "SchoolMainGate"
+	gate_root.position = Vector3(gate_cx, 0.0, fz_south)
+	campus.add_child(gate_root)
+
+	var pillar_local_x := gate_half_open + gate_pillar_hw # 4.18 -> inner face at +/-3.80 (exact 7.60m!)
+	for side: float in [-1.0, 1.0]:
+		var px := side * pillar_local_x
+		# Solid gate pillar collider (strictly outside [-3.80 .. +3.80] clear opening!)
+		WorldBuilderUtils.add_box(gate_root, Vector3(px, 0.32, 0.0), Vector3(0.76, 0.64, 0.78), m_granite, true, false, "SchoolGatePillarBase")
+		WorldBuilderUtils.add_box(gate_root, Vector3(px, 2.34, 0.0), Vector3(0.74, 3.40, 0.74), m_cream, true, true, "SchoolGatePillarShaft")
+		# Warm peach recessed panel strips on South & North faces + terracotta cornice molding
+		WorldBuilderUtils.add_box(gate_root, Vector3(px, 2.15, 0.38), Vector3(0.44, 2.40, 0.03), m_peach, false, false)
+		WorldBuilderUtils.add_box(gate_root, Vector3(px, 2.15, -0.38), Vector3(0.44, 2.40, 0.03), m_peach, false, false)
+		WorldBuilderUtils.add_box(gate_root, Vector3(px, 4.02, 0.0), Vector3(0.86, 0.14, 0.86), m_terra, false, false)
+		WorldBuilderUtils.add_box(gate_root, Vector3(px, 4.12, 0.0), Vector3(0.92, 0.08, 0.92), m_white, false, false)
+		# Small 4-slope hipped red-tile roof crowning each brick gate pillar
+		WorldBuilderUtils.add_hip_roof(gate_root, Vector3(px, 4.16, 0.0), 0.94, 0.94, 0.56, m_roof_r, 0.24, false)
+		WorldBuilderUtils.add_cylinder(gate_root, Vector3(px, 4.78, 0.0), 0.03, 0.09, 0.16, m_gold, false, false, 8)
+
+		# Open iron gate leaf swung neatly North-inward into courtyard (NO collider, outside 7.6m opening!)
+		var leaf := Node3D.new()
+		leaf.name = "SchoolGateLeafOpen_%s" % ("West" if side < 0.0 else "East")
+		leaf.position = Vector3(side * 3.84, 0.0, -0.36)
+		leaf.rotation.y = -side * 0.12 # Swung slightly outward from opening center so 7.6m path stays 100% wide open!
+		gate_root.add_child(leaf)
+		var leaf_len := 2.48
+		var leaf_h := 1.76
+		WorldBuilderUtils.add_box(leaf, Vector3(0.0, 0.20, -leaf_len * 0.5), Vector3(0.055, 0.065, leaf_len), m_iron, false, false)
+		WorldBuilderUtils.add_box(leaf, Vector3(0.0, 1.04, -leaf_len * 0.5), Vector3(0.050, 0.055, leaf_len), m_iron, false, false)
+		WorldBuilderUtils.add_box(leaf, Vector3(0.0, leaf_h, -leaf_len * 0.5), Vector3(0.055, 0.065, leaf_len), m_iron, false, false)
+		WorldBuilderUtils.add_box(leaf, Vector3(0.0, leaf_h * 0.5 + 0.10, -0.04), Vector3(0.065, leaf_h, 0.065), m_iron, false, false)
+		WorldBuilderUtils.add_box(leaf, Vector3(0.0, leaf_h * 0.5 + 0.10, -leaf_len + 0.04), Vector3(0.065, leaf_h, 0.065), m_iron, false, false)
+		# Vertical iron bars on each gate leaf
+		for li: int in range(1, 9):
+			var lz := -float(li) * (leaf_len / 9.0)
+			WorldBuilderUtils.add_box(leaf, Vector3(0.0, leaf_h * 0.5 + 0.10, lz), Vector3(0.030, leaf_h - 0.12, 0.030), m_iron, false, false)
+		# Cheerful red-gold circular school crest at center of each iron gate leaf
+		WorldBuilderUtils.add_box(leaf, Vector3(0.0, 1.04, -leaf_len * 0.5), Vector3(0.075, 0.30, 0.30), m_red, false, false)
+		WorldBuilderUtils.add_box(leaf, Vector3(0.0, 1.04, -leaf_len * 0.5), Vector3(0.085, 0.18, 0.18), m_gold, false, false)
+
+	# Overhead gate transom beam spanning both pillars (clear headroom 3.22m, signboard centered at y = 3.74m)
+	WorldBuilderUtils.add_box(gate_root, Vector3(0.0, 3.74, 0.0), Vector3(8.36, 1.12, 0.24), m_red, false, false)
+	WorldBuilderUtils.add_box(gate_root, Vector3(0.0, 3.18, 0.0), Vector3(8.50, 0.08, 0.34), m_gold, false, false)
+	WorldBuilderUtils.add_box(gate_root, Vector3(0.0, 4.30, 0.0), Vector3(8.56, 0.08, 0.38), m_gold, false, false)
+	WorldBuilderUtils.add_box(gate_root, Vector3(0.0, 4.40, 0.0), Vector3(8.72, 0.12, 0.52), m_roof_r, false, false)
+
+	# 1 Single MultiMeshInstance3D for ALL vertical green-blue iron fence pickets (+1 DC, cast_shadow = OFF!)
+	var picket_mesh := BoxMesh.new()
+	picket_mesh.size = Vector3(0.032, 1.20, 0.032)
+	picket_mesh.material = m_iron
+	WorldBuilderUtils.create_multimesh(campus, "SchoolFencePicketsMM", picket_mesh, picket_xforms, false, 180.0)
+
+	# ------------------------------------------------------------------
+	# 4. BULLETIN / EMULATION BOARD "NGHIN VIEC TOT" AT (-148.0, py, -229.9)
+	#    Frame + mini red-tile canopy roof (+0 DC batched); sign face shares gate atlas!
+	# ------------------------------------------------------------------
+	var bul := Node3D.new()
+	bul.name = "SchoolBulletinBoard"
+	bul.position = Vector3(-148.0, 0.0, -229.9)
+	campus.add_child(bul)
+	var bul_col_body := StaticBody3D.new()
+	bul_col_body.name = "BulletinBoardCollider"
+	bul_col_body.collision_layer = 1
+	bul_col_body.collision_mask = 0
+	bul_col_body.position = Vector3(0.0, 1.18, 0.0)
+	var bul_col := CollisionShape3D.new()
+	var bul_sh := BoxShape3D.new()
+	bul_sh.size = Vector3(2.46, 2.36, 0.42)
+	bul_col.shape = bul_sh
+	bul_col_body.add_child(bul_col)
+	bul.add_child(bul_col_body)
+	for sx: float in [-1.14, 1.14]:
+		WorldBuilderUtils.add_box(bul, Vector3(sx, 0.12, 0.0), Vector3(0.28, 0.24, 0.28), m_granite, false, false)
+		WorldBuilderUtils.add_box(bul, Vector3(sx, 1.16, 0.0), Vector3(0.11, 2.08, 0.11), m_red, false, false)
+	WorldBuilderUtils.add_box(bul, Vector3(0.0, 1.48, 0.0), Vector3(2.24, 1.16, 0.10), m_red, false, false)
+	WorldBuilderUtils.add_box(bul, Vector3(0.0, 2.08, 0.0), Vector3(2.32, 0.06, 0.15), m_gold, false, false)
+	WorldBuilderUtils.add_box(bul, Vector3(0.0, 0.88, 0.0), Vector3(2.32, 0.06, 0.15), m_gold, false, false)
+	WorldBuilderUtils.add_pitched_gable_roof(bul, Vector3(0.0, 2.16, 0.0), 2.52, 0.78, 0.36, m_roof_r, m_cream, 0.16, true, false)
+
+	# Single Procedural ImageTexture Atlas Mesh (+1 DC TOTAL for Gate South + Gate North + Bulletin North/South!)
+	_build_school_signboards_atlas_mesh(campus, gate_cx, fz_south)
+
+	# ------------------------------------------------------------------
+	# 5. THREE RED FLAMBOYANT (PHUONG VI) TREES WITH BRICK PLANTER BEDS
+	#    SW (-156.2, py, -231.8), SE (-127.6, py, -231.8), NE (-127.2, py, -241.6)
+	#    Brick planters (+0 DC batched) + 3 trees in 1 MultiMeshInstance3D (+1 DC, cast_shadow = OFF!)
+	# ------------------------------------------------------------------
+	var flamboyant_specs: Array[Array] = [
+		[Vector3(-156.2, 0.0, -231.8), 0.35, 1.02], # SW corner
+		[Vector3(-127.6, 0.0, -231.8), 2.15, 1.00], # SE corner
+		[Vector3(-127.2, 0.0, -241.6), 4.25, 0.94], # NE corner
+	]
+	var flam_xforms: Array[Transform3D] = []
+	for fs: Array in flamboyant_specs:
+		var tpos: Vector3 = fs[0]
+		var tyaw: float = float(fs[1])
+		var tsc: float = float(fs[2])
+		# Brick planter bed with cream coping & dark soil + compact trunk/planter collider
+		WorldBuilderUtils.add_box(campus, tpos + Vector3(0.0, 0.21, 0.0), Vector3(1.74, 0.42, 1.74), m_terra, true, false, "FlamboyantPlanterCol")
+		WorldBuilderUtils.add_box(campus, tpos + Vector3(0.0, 0.44, 0.0), Vector3(1.86, 0.07, 1.86), m_cream, false, false)
+		WorldBuilderUtils.add_box(campus, tpos + Vector3(0.0, 0.42, 0.0), Vector3(1.48, 0.06, 1.48), m_soil, false, false)
+		# Compact vertical trunk collider rising through planter center
+		var tcol_body := StaticBody3D.new()
+		tcol_body.collision_layer = 1
+		tcol_body.collision_mask = 0
+		tcol_body.position = tpos + Vector3(0.0, 1.50, 0.0)
+		var tcol := CollisionShape3D.new()
+		var tcyl := CylinderShape3D.new()
+		tcyl.radius = 0.34
+		tcyl.height = 2.60
+		tcol.shape = tcyl
+		tcol_body.add_child(tcol)
+		campus.add_child(tcol_body)
+		flam_xforms.append(Transform3D(Basis(Vector3.UP, tyaw).scaled(Vector3.ONE * tsc), tpos + Vector3(0.0, 0.36, 0.0)))
+
+	var flam_mesh := _build_flamboyant_tree_mesh()
+	WorldBuilderUtils.create_multimesh(campus, "SchoolFlamboyantTreesMM", flam_mesh, flam_xforms, false, 260.0)
+
+	# ------------------------------------------------------------------
+	# 6. SCHOOL FLAGPOLE (height = 8.5m) ON 2-STEP BRICK PLINTH AT (-151.0, py, -231.2)
+	# ------------------------------------------------------------------
+	var fp := Node3D.new()
+	fp.name = "SchoolFlagpole"
+	fp.position = Vector3(-151.0, 0.0, -231.2)
+	campus.add_child(fp)
+	WorldBuilderUtils.add_box(fp, Vector3(0.0, 0.11, 0.0), Vector3(1.48, 0.22, 1.48), m_terra, true, false, "SchoolFlagPlinth1")
+	WorldBuilderUtils.add_box(fp, Vector3(0.0, 0.23, 0.0), Vector3(1.54, 0.04, 1.54), m_white, false, false)
+	WorldBuilderUtils.add_box(fp, Vector3(0.0, 0.34, 0.0), Vector3(1.00, 0.22, 1.00), m_cream, true, false, "SchoolFlagPlinth2")
+	WorldBuilderUtils.add_box(fp, Vector3(0.0, 0.46, 0.0), Vector3(1.06, 0.04, 1.06), m_terra, false, false)
+	WorldBuilderUtils.add_cylinder(fp, Vector3(0.0, 0.56, 0.0), 0.14, 0.18, 0.20, m_granite, false, false, 10)
+	# Stainless flagpole rising to exact height 8.50m above courtyard slab + golden finial ball
+	WorldBuilderUtils.add_cylinder(fp, Vector3(0.0, 4.48, 0.0), 0.042, 0.082, 8.04, m_steel, false, false, 10)
+	WorldBuilderUtils.add_cylinder(fp, Vector3(0.0, 8.54, 0.0), 0.08, 0.08, 0.14, m_gold, false, false, 10)
+	var school_flag := WorldBuilderUtils.add_vietnam_flag(fp, Vector3(0.92, 7.82, 0.0), 1.76, 1.18, false)
+	school_flag.name = "SchoolVietnamFlag"
+	school_flag.set_meta("no_batch", true)
+
+	# ------------------------------------------------------------------
+	# 7. RED PAINTED SCHOOL DRUM ("TRONG TRUONG") ON WOODEN STAND AT (-146.5, py, -233.1)
+	#    Tucked cleanly under front veranda near classroom door (-142, -232.6)
+	# ------------------------------------------------------------------
+	var drum := Node3D.new()
+	drum.name = "SchoolDrumStand"
+	drum.position = Vector3(-146.5, 0.0, -233.1)
+	drum.rotation.y = 0.24
+	campus.add_child(drum)
+	var drum_col_body := StaticBody3D.new()
+	drum_col_body.collision_layer = 1
+	drum_col_body.collision_mask = 0
+	drum_col_body.position = Vector3(0.0, 0.56, 0.0)
+	var drum_col := CollisionShape3D.new()
+	var drum_sh := BoxShape3D.new()
+	drum_sh.size = Vector3(0.84, 1.12, 0.66)
+	drum_col.shape = drum_sh
+	drum_col_body.add_child(drum_col)
+	drum.add_child(drum_col_body)
+	# Traditional Vietnamese wooden X-frame drum stand
+	for sx: float in [-0.24, 0.24]:
+		var leg_a := WorldBuilderUtils.add_box(drum, Vector3(sx, 0.44, 0.0), Vector3(0.055, 0.94, 0.055), m_wood, false, false)
+		leg_a.rotation.x = 0.40
+		var leg_b := WorldBuilderUtils.add_box(drum, Vector3(sx, 0.44, 0.0), Vector3(0.055, 0.94, 0.055), m_wood, false, false)
+		leg_b.rotation.x = -0.40
+	WorldBuilderUtils.add_box(drum, Vector3(0.0, 0.26, 0.0), Vector3(0.56, 0.055, 0.055), m_wood, false, false)
+	WorldBuilderUtils.add_box(drum, Vector3(0.0, 0.62, -0.16), Vector3(0.54, 0.05, 0.05), m_wood, false, false)
+	WorldBuilderUtils.add_box(drum, Vector3(0.0, 0.62,  0.16), Vector3(0.54, 0.05, 0.05), m_wood, false, false)
+	# Lacquered crimson-red barrel drum body + wider belly + cream hide drumheads + gold brass hoops
+	var d_body := WorldBuilderUtils.add_cylinder(drum, Vector3(0.0, 0.86, 0.0), 0.275, 0.275, 0.64, m_red, false, false, 14)
+	d_body.rotation.z = PI * 0.5
+	var d_belly := WorldBuilderUtils.add_cylinder(drum, Vector3(0.0, 0.86, 0.0), 0.305, 0.305, 0.36, m_red, false, false, 14)
+	d_belly.rotation.z = PI * 0.5
+	var d_hide := WorldBuilderUtils.add_cylinder(drum, Vector3(0.0, 0.86, 0.0), 0.260, 0.260, 0.665, m_cream, false, false, 14)
+	d_hide.rotation.z = PI * 0.5
+	for hx: float in [-0.27, 0.27]:
+		var hoop := WorldBuilderUtils.add_cylinder(drum, Vector3(hx, 0.86, 0.0), 0.286, 0.286, 0.045, m_gold, false, false, 14)
+		hoop.rotation.z = PI * 0.5
+	# Wooden drumstick resting on stand crossbar
+	var stick := WorldBuilderUtils.add_cylinder(drum, Vector3(0.04, 0.66, 0.20), 0.014, 0.016, 0.42, m_wood, false, false, 6)
+	stick.rotation.z = PI * 0.5 - 0.08
+
+	# ------------------------------------------------------------------
+	# 8. LIGHT CORRUGATED-ROOF BICYCLE SHED IN WEST CORNER
+	#    X[-158.0..-153.2], Z[-241.5..-236.5], sheltering the 2 existing bicycles (-153.2, -237.5/-239.2)
+	# ------------------------------------------------------------------
+	var shed := Node3D.new()
+	shed.name = "SchoolBicycleShed"
+	campus.add_child(shed)
+	var shed_posts: Array[Array] = [
+		[Vector3(-157.85, 0.0, -241.35), 2.15, true],
+		[Vector3(-157.85, 0.0, -239.00), 2.15, true],
+		[Vector3(-157.85, 0.0, -236.65), 2.15, true],
+		[Vector3(-153.40, 0.0, -241.35), 2.52, true],
+		[Vector3(-153.40, 0.0, -236.65), 2.52, true],
+	]
+	for sp: Array in shed_posts:
+		var p: Vector3 = sp[0]
+		var ph: float = float(sp[1])
+		WorldBuilderUtils.add_cylinder(shed, Vector3(p.x, ph * 0.5, p.z), 0.055, 0.062, ph, m_iron, false, false, 8)
+		WorldBuilderUtils.add_box(shed, Vector3(p.x, 0.06, p.z), Vector3(0.20, 0.12, 0.20), m_granite, false, false)
+		if bool(sp[2]):
+			var pcol := StaticBody3D.new()
+			pcol.collision_layer = 1
+			pcol.collision_mask = 0
+			pcol.position = Vector3(p.x, ph * 0.5, p.z)
+			var cs := CollisionShape3D.new()
+			var bs := BoxShape3D.new()
+			bs.size = Vector3(0.22, ph, 0.22)
+			cs.shape = bs
+			pcol.add_child(cs)
+			shed.add_child(pcol)
+	# Longitudinal steel eave beams + 3 sloped rafters + light corrugated blue roof sheet (overhangs bikes at X=-153.2!)
+	WorldBuilderUtils.add_box(shed, Vector3(-157.85, 2.15, -239.00), Vector3(0.08, 0.09, 4.90), m_steel, false, false)
+	WorldBuilderUtils.add_box(shed, Vector3(-153.40, 2.52, -239.00), Vector3(0.08, 0.09, 4.90), m_steel, false, false)
+	var roof_slope := atan2(2.52 - 2.15, 4.45) # ~0.083 rad sloping down toward West fence
+	for rz: float in [-241.35, -239.00, -236.65]:
+		var rafter := WorldBuilderUtils.add_box(shed, Vector3(-155.55, 2.34, rz), Vector3(5.20, 0.07, 0.06), m_steel, false, false)
+		rafter.rotation.z = roof_slope
+	var shed_roof := WorldBuilderUtils.add_box(shed, Vector3(-155.30, 2.42, -239.00), Vector3(5.75, 0.07, 5.45), m_roof_b, false, false)
+	shed_roof.rotation.z = roof_slope
+	# Low wheel-stop curb & tidy steel parking rail along West interior of bike shed (clear of bikes at -153.2!)
+	WorldBuilderUtils.add_box(shed, Vector3(-156.60, 0.06, -239.00), Vector3(0.16, 0.12, 4.20), m_granite, false, false)
+	WorldBuilderUtils.add_box(shed, Vector3(-156.50, 0.52, -239.00), Vector3(0.05, 0.05, 4.00), m_steel, false, false)
+	for rkz: float in [-240.6, -239.0, -237.4]:
+		WorldBuilderUtils.add_box(shed, Vector3(-156.50, 0.28, rkz), Vector3(0.05, 0.48, 0.05), m_steel, false, false)
+
+	# ------------------------------------------------------------------
+	# 9. SMALL STUDENT PLAYGROUND IN OPEN EAST YARD X[-131.5..-125.5], Z[-240.0..-234.5]
+	#    Double swing + mini slide + seesaw (+0 DC batched, compact colliders!)
+	# ------------------------------------------------------------------
+	var pg := Node3D.new()
+	pg.name = "SchoolStudentPlayground"
+	campus.add_child(pg)
+
+	# (9A) Double Swing Set ("Xich du doi") centered at (-128.4, 0, -238.9)
+	var sw := Node3D.new()
+	sw.position = Vector3(-128.4, 0.0, -238.9)
+	pg.add_child(sw)
+	var sw_col := StaticBody3D.new()
+	sw_col.collision_layer = 1
+	sw_col.collision_mask = 0
+	sw_col.position = Vector3(0.0, 1.12, 0.0)
+	var sw_cs := CollisionShape3D.new()
+	var sw_bs := BoxShape3D.new()
+	sw_bs.size = Vector3(3.15, 2.24, 1.32)
+	sw_cs.shape = sw_bs
+	sw_col.add_child(sw_cs)
+	sw.add_child(sw_col)
+	for sx: float in [-1.52, 1.52]:
+		var a_f := WorldBuilderUtils.add_cylinder(sw, Vector3(sx, 1.12, 0.32), 0.042, 0.045, 2.34, m_roof_b, false, false, 8)
+		a_f.rotation.x = -0.27
+		var a_b := WorldBuilderUtils.add_cylinder(sw, Vector3(sx, 1.12, -0.32), 0.042, 0.045, 2.34, m_roof_b, false, false, 8)
+		a_b.rotation.x = 0.27
+		WorldBuilderUtils.add_box(sw, Vector3(sx, 0.86, 0.0), Vector3(0.05, 0.05, 0.88), m_yellow, false, false)
+	var sw_top := WorldBuilderUtils.add_cylinder(sw, Vector3(0.0, 2.24, 0.0), 0.050, 0.050, 3.24, m_yellow, false, false, 8)
+	sw_top.rotation.z = PI * 0.5
+	var seat_xs: Array[float] = [-0.62, 0.62]
+	for si: int in range(seat_xs.size()):
+		var scx: float = seat_xs[si]
+		var smat: Material = m_red if (si == 0) else m_yellow
+		WorldBuilderUtils.add_box(sw, Vector3(scx, 0.54, 0.0), Vector3(0.48, 0.055, 0.26), smat, false, false)
+		for cx: float in [-0.21, 0.21]:
+			WorldBuilderUtils.add_cylinder(sw, Vector3(scx + cx, 1.40, 0.0), 0.012, 0.012, 1.68, m_steel, false, false, 6)
+
+	# (9B) Mini Slide ("Cau truot mini") centered at (-126.9, 0, -236.0)
+	var sl := Node3D.new()
+	sl.position = Vector3(-126.9, 0.0, -236.0)
+	pg.add_child(sl)
+	var sl_col := StaticBody3D.new()
+	sl_col.collision_layer = 1
+	sl_col.collision_mask = 0
+	sl_col.position = Vector3(0.0, 0.88, -0.02)
+	var sl_cs := CollisionShape3D.new()
+	var sl_bs := BoxShape3D.new()
+	sl_bs.size = Vector3(1.12, 1.76, 2.45)
+	sl_cs.shape = sl_bs
+	sl_col.add_child(sl_cs)
+	sl.add_child(sl_col)
+	# Platform tower at local z = -0.68 (North end)
+	for lx: float in [-0.42, 0.42]:
+		for lz: float in [-1.10, -0.26]:
+			WorldBuilderUtils.add_cylinder(sl, Vector3(lx, 0.96, lz), 0.036, 0.038, 1.92, m_yellow, false, false, 8)
+		# Platform side safety rails
+		WorldBuilderUtils.add_box(sl, Vector3(lx, 1.84, -0.68), Vector3(0.05, 0.05, 0.88), m_red, false, false)
+		WorldBuilderUtils.add_box(sl, Vector3(lx, 1.56, -0.68), Vector3(0.04, 0.04, 0.88), m_red, false, false)
+		# North climbing ladder side rails + rungs
+		var lrail := WorldBuilderUtils.add_cylinder(sl, Vector3(lx * 0.72, 0.64, -1.24), 0.024, 0.024, 1.38, m_roof_b, false, false, 6)
+		lrail.rotation.x = 0.22
+	WorldBuilderUtils.add_box(sl, Vector3(0.0, 1.26, -0.68), Vector3(0.90, 0.07, 0.90), m_roof_b, false, false)
+	for ri: int in range(4):
+		var ry_rung := 0.28 + float(ri) * 0.27
+		var rz_rung := -1.34 + float(ri) * 0.06
+		WorldBuilderUtils.add_box(sl, Vector3(0.0, ry_rung, rz_rung), Vector3(0.62, 0.04, 0.06), m_steel, false, false)
+	# Sloped crimson-red slide chute descending South toward local z = +1.18
+	var chute_ang := atan2(1.04, 1.44) # ~0.625 rad
+	var chute := WorldBuilderUtils.add_box(sl, Vector3(0.0, 0.74, 0.44), Vector3(0.58, 0.06, 1.76), m_red, false, false)
+	chute.rotation.x = chute_ang
+	for sx: float in [-0.31, 0.31]:
+		var srail := WorldBuilderUtils.add_box(sl, Vector3(sx, 0.84, 0.44), Vector3(0.055, 0.18, 1.76), m_yellow, false, false)
+		srail.rotation.x = chute_ang
+	# Flat run-out landing lip at bottom of slide
+	WorldBuilderUtils.add_box(sl, Vector3(0.0, 0.24, 1.18), Vector3(0.60, 0.06, 0.34), m_red, false, false)
+	WorldBuilderUtils.add_cylinder(sl, Vector3(0.0, 0.12, 1.24), 0.032, 0.036, 0.24, m_yellow, false, false, 8)
+
+	# (9C) Seesaw ("Bap benh") centered at (-129.8, 0, -236.1), aligned along Z
+	var see := Node3D.new()
+	see.position = Vector3(-129.8, 0.0, -236.1)
+	pg.add_child(see)
+	var see_col := StaticBody3D.new()
+	see_col.collision_layer = 1
+	see_col.collision_mask = 0
+	see_col.position = Vector3(0.0, 0.44, 0.0)
+	var see_cs := CollisionShape3D.new()
+	var see_bs := BoxShape3D.new()
+	see_bs.size = Vector3(0.68, 0.88, 2.68)
+	see_cs.shape = see_bs
+	see_col.add_child(see_cs)
+	see.add_child(see_col)
+	# Central pivot fulcrum stand + rubber end bumpers
+	WorldBuilderUtils.add_box(see, Vector3(0.0, 0.04, 0.0), Vector3(0.46, 0.08, 0.46), m_granite, false, false)
+	for sx: float in [-0.14, 0.14]:
+		WorldBuilderUtils.add_box(see, Vector3(sx, 0.28, 0.0), Vector3(0.055, 0.46, 0.12), m_steel, false, false)
+	var piv := WorldBuilderUtils.add_cylinder(see, Vector3(0.0, 0.48, 0.0), 0.040, 0.040, 0.42, m_steel, false, false, 8)
+	piv.rotation.z = PI * 0.5
+	for bz: float in [-1.18, 1.18]:
+		WorldBuilderUtils.add_cylinder(see, Vector3(0.0, 0.11, bz), 0.14, 0.14, 0.22, m_rubber, false, false, 10)
+	# Tilted seesaw beam with twin red seats & blue safety handles
+	var beam := Node3D.new()
+	beam.position = Vector3(0.0, 0.50, 0.0)
+	beam.rotation.x = 0.14
+	see.add_child(beam)
+	WorldBuilderUtils.add_box(beam, Vector3(0.0, 0.0, 0.0), Vector3(0.28, 0.065, 2.66), m_yellow, false, false)
+	for sz: float in [-1.10, 1.10]:
+		WorldBuilderUtils.add_box(beam, Vector3(0.0, 0.055, sz), Vector3(0.32, 0.045, 0.34), m_red, false, false)
+		var hz := sz * 0.72
+		WorldBuilderUtils.add_cylinder(beam, Vector3(0.0, 0.16, hz), 0.022, 0.022, 0.26, m_roof_b, false, false, 6)
+		var grip := WorldBuilderUtils.add_cylinder(beam, Vector3(0.0, 0.29, hz), 0.018, 0.018, 0.30, m_roof_b, false, false, 6)
+		grip.rotation.z = PI * 0.5
+
+
+func _build_school_signboards_atlas_mesh(campus: Node3D, gate_cx: float, fz_south: float) -> void:
+	_school_sign_atlas_tex = _generate_school_sign_atlas()
+
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+
+	# Top half UV (0..1, 0..0.5): Main Gate Signboard ("TRUONG TIEU HOC TRUONG SA" / "TIEN HOC LE - HAU HOC VAN")
+	var uv_gate := Rect2(0.0, 0.0, 1.0, 0.5)
+	_st_uv_quad_xf(st, Transform3D(Basis.IDENTITY, Vector3(gate_cx, 3.74, fz_south + 0.135)), 7.36, 1.02, uv_gate)
+	_st_uv_quad_xf(st, Transform3D(Basis(Vector3.UP, PI), Vector3(gate_cx, 3.74, fz_south - 0.135)), 7.36, 1.02, uv_gate)
+
+	# Bottom half UV (0..1, 0.5..1.0): Emulation Bulletin Board ("NGHIN VIEC TOT") at (-148.0, 1.48, -229.9)
+	var uv_bul := Rect2(0.0, 0.5, 1.0, 0.5)
+	_st_uv_quad_xf(st, Transform3D(Basis(Vector3.UP, PI), Vector3(-148.0, 1.48, -229.9 - 0.062)), 2.12, 1.06, uv_bul)
+	_st_uv_quad_xf(st, Transform3D(Basis.IDENTITY, Vector3(-148.0, 1.48, -229.9 + 0.062)), 2.12, 1.06, uv_bul)
+
+	var smat := StandardMaterial3D.new()
+	smat.albedo_color = Color(0.95, 0.94, 0.92)
+	smat.albedo_texture = _school_sign_atlas_tex
+	smat.roughness = 0.76
+	smat.metallic = 0.0
+	smat.metallic_specular = 0.20
+	smat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+
+	var mesh := st.commit()
+	mesh.surface_set_material(0, smat)
+
+	var mi := MeshInstance3D.new()
+	mi.name = "SchoolSignboardsAtlasMesh"
+	mi.mesh = mesh
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mi.visibility_range_end = 165.0
+	mi.visibility_range_end_margin = 16.0
+	mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+	mi.set_meta("no_batch", true)
+	campus.add_child(mi)
+
+
+static func _generate_school_sign_atlas() -> ImageTexture:
+	const W := 1024
+	const H := 512
+	var img := Image.create(W, H, false, Image.FORMAT_RGBA8)
+
+	var c_red := Color(0.68, 0.09, 0.10, 1.0)
+	var c_red_deep := Color(0.54, 0.07, 0.08, 1.0)
+	var c_gold := Color(0.98, 0.84, 0.22, 1.0)
+	var c_cream := Color(0.98, 0.95, 0.84, 1.0)
+	var c_green := Color(0.11, 0.36, 0.26, 1.0)
+	var c_paper := Color(0.95, 0.94, 0.88, 1.0)
+	var c_ink := Color(0.24, 0.30, 0.36, 1.0)
+	var c_blue := Color(0.14, 0.38, 0.64, 1.0)
+
+	# --- TOP HALF (0..1024, 0..256): MAIN GATE SIGNBOARD ---
+	img.fill_rect(Rect2i(0, 0, W, 256), c_red)
+	img.fill_rect(Rect2i(0, 0, W, 14), c_red_deep)
+	img.fill_rect(Rect2i(0, 242, W, 14), c_red_deep)
+	# Crisp golden double border frame
+	img.fill_rect(Rect2i(14, 16, W - 28, 6), c_gold)
+	img.fill_rect(Rect2i(14, 234, W - 28, 6), c_gold)
+	img.fill_rect(Rect2i(14, 16, 6, 224), c_gold)
+	img.fill_rect(Rect2i(W - 20, 16, 6, 224), c_gold)
+	# Twin golden 5-pointed stars flanking school name
+	TruongSaIsland._lm_fill_star5(img, 66.0, 128.0, 28.0, 11.5, c_gold)
+	TruongSaIsland._lm_fill_star5(img, 958.0, 128.0, 28.0, 11.5, c_gold)
+	# Main school name & classic Vietnamese school slogan
+	TruongSaIsland._lm_draw_text_centered(img, "TRƯỜNG TIỂU HỌC TRƯỜNG SA", 512.0, 62.0, 24.0, 56.0, 6.0, 5.6, c_gold)
+	img.fill_rect(Rect2i(180, 142, W - 360, 4), c_gold)
+	TruongSaIsland._lm_draw_text_centered(img, "TIÊN HỌC LỄ - HẬU HỌC VĂN", 512.0, 168.0, 17.5, 34.0, 4.6, 3.6, c_cream)
+
+	# --- BOTTOM HALF (0..1024, 256..512): EMULATION BULLETIN BOARD "NGHIN VIEC TOT" ---
+	img.fill_rect(Rect2i(0, 256, W, 256), c_cream)
+	# Outer crimson & inner gold border
+	img.fill_rect(Rect2i(0, 256, W, 10), c_red_deep)
+	img.fill_rect(Rect2i(0, 502, W, 10), c_red_deep)
+	img.fill_rect(Rect2i(0, 256, 10, 256), c_red_deep)
+	img.fill_rect(Rect2i(W - 10, 256, 10, 256), c_red_deep)
+	# Top crimson header banner "NGHIN VIEC TOT"
+	img.fill_rect(Rect2i(14, 270, W - 28, 84), c_red)
+	img.fill_rect(Rect2i(18, 274, W - 36, 4), c_gold)
+	img.fill_rect(Rect2i(18, 348, W - 36, 4), c_gold)
+	TruongSaIsland._lm_fill_star5(img, 76.0, 312.0, 22.0, 9.0, c_gold)
+	TruongSaIsland._lm_fill_star5(img, 948.0, 312.0, 22.0, 9.0, c_gold)
+	TruongSaIsland._lm_draw_text_centered(img, "NGHÌN VIỆC TỐT", 512.0, 292.0, 28.0, 44.0, 7.0, 5.0, c_gold)
+	# School-green emulation ribbon subtitle
+	img.fill_rect(Rect2i(20, 360, W - 40, 38), c_green)
+	TruongSaIsland._lm_draw_text_centered(img, "THI ĐUA DẠY TỐT - HỌC TỐT", 512.0, 370.0, 14.0, 20.0, 3.8, 2.6, c_cream)
+	# Three pinned student commendation & notice sheets with star badges
+	var card_xs: Array[int] = [36, 362, 688]
+	var hdr_cols: Array[Color] = [c_blue, c_red, c_green]
+	for ci: int in range(3):
+		var cx0: int = card_xs[ci]
+		img.fill_rect(Rect2i(cx0, 408, 300, 86), c_paper)
+		img.fill_rect(Rect2i(cx0, 408, 300, 18), hdr_cols[ci])
+		img.fill_rect(Rect2i(cx0, 408, 300, 2), c_ink)
+		img.fill_rect(Rect2i(cx0, 492, 300, 2), c_ink)
+		img.fill_rect(Rect2i(cx0, 408, 2, 86), c_ink)
+		img.fill_rect(Rect2i(cx0 + 298, 408, 2, 86), c_ink)
+		TruongSaIsland._lm_fill_star5(img, float(cx0 + 28), 454.0, 14.0, 6.0, c_gold)
+		for row_i: int in range(4):
+			var ry_line: int = 436 + row_i * 13
+			var rw: int = 210 if (row_i < 3) else 155
+			img.fill_rect(Rect2i(cx0 + 54, ry_line, rw, 5), c_ink)
+
+	img.generate_mipmaps()
+	return ImageTexture.create_from_image(img)
+
+
+static func _st_uv_quad_xf(st: SurfaceTool, xf: Transform3D, w: float, h: float, uv_rect: Rect2) -> void:
+	var hw := w * 0.5
+	var hh := h * 0.5
+	var p0 := xf * Vector3(-hw, -hh, 0.0)
+	var p1 := xf * Vector3(-hw,  hh, 0.0)
+	var p2 := xf * Vector3( hw,  hh, 0.0)
+	var p3 := xf * Vector3( hw, -hh, 0.0)
+	var n := (p2 - p0).cross(p1 - p0).normalized()
+	var uv0 := Vector2(uv_rect.position.x, uv_rect.end.y)
+	var uv1 := Vector2(uv_rect.position.x, uv_rect.position.y)
+	var uv2 := Vector2(uv_rect.end.x, uv_rect.position.y)
+	var uv3 := Vector2(uv_rect.end.x, uv_rect.end.y)
+	st.set_color(Color.WHITE); st.set_normal(n); st.set_uv(uv0); st.add_vertex(p0)
+	st.set_color(Color.WHITE); st.set_normal(n); st.set_uv(uv1); st.add_vertex(p1)
+	st.set_color(Color.WHITE); st.set_normal(n); st.set_uv(uv2); st.add_vertex(p2)
+	st.set_color(Color.WHITE); st.set_normal(n); st.set_uv(uv0); st.add_vertex(p0)
+	st.set_color(Color.WHITE); st.set_normal(n); st.set_uv(uv2); st.add_vertex(p2)
+	st.set_color(Color.WHITE); st.set_normal(n); st.set_uv(uv3); st.add_vertex(p3)
+
+
+static func _st_branch_segment(st: SurfaceTool, a: Vector3, b: Vector3, r_bot: float, r_top: float, col: Color, segs: int = 7) -> void:
+	var diff := b - a
+	var seg_len := diff.length()
+	if seg_len < 0.01:
+		return
+	var up_ax := diff / seg_len
+	var ref := Vector3.RIGHT if absf(up_ax.dot(Vector3.UP)) > 0.92 else Vector3.UP
+	var x_ax := up_ax.cross(ref).normalized()
+	var z_ax := x_ax.cross(up_ax).normalized()
+	for s: int in range(segs):
+		var a0 := (float(s) / float(segs)) * TAU
+		var a1 := (float(s + 1) / float(segs)) * TAU
+		var dir0 := x_ax * cos(a0) + z_ax * sin(a0)
+		var dir1 := x_ax * cos(a1) + z_ax * sin(a1)
+		var pb0 := a + dir0 * r_bot
+		var pb1 := a + dir1 * r_bot
+		var pt0 := b + dir0 * r_top
+		var pt1 := b + dir1 * r_top
+		_st_quad_cw(st, pb1, pt1, pt0, pb0, col)
+
+
+static func _st_ellipsoid_vc(st: SurfaceTool, center: Vector3, radii: Vector3, col: Color, segs: int = 8, rings: int = 4) -> void:
+	for ri: int in range(rings):
+		var p0 := -PI * 0.5 + (float(ri) / float(rings)) * PI
+		var p1 := -PI * 0.5 + (float(ri + 1) / float(rings)) * PI
+		var y0 := sin(p0) * radii.y
+		var r0 := cos(p0)
+		var y1 := sin(p1) * radii.y
+		var r1 := cos(p1)
+		for si: int in range(segs):
+			var a0 := (float(si) / float(segs)) * TAU
+			var a1 := (float(si + 1) / float(segs)) * TAU
+			var v00 := center + Vector3(cos(a0) * r0 * radii.x, y0, sin(a0) * r0 * radii.z)
+			var v10 := center + Vector3(cos(a1) * r0 * radii.x, y0, sin(a1) * r0 * radii.z)
+			var v11 := center + Vector3(cos(a1) * r1 * radii.x, y1, sin(a1) * r1 * radii.z)
+			var v01 := center + Vector3(cos(a0) * r1 * radii.x, y1, sin(a0) * r1 * radii.z)
+			_st_quad_cw(st, v10, v11, v01, v00, col)
+
+
+static func _build_flamboyant_tree_mesh() -> ArrayMesh:
+	# Authentic Vietnamese Red Flamboyant ("Cay Phuong Vi"):
+	# Spreading grey-brown trunk & umbrella boughs + layered fern-green canopy + vibrant scarlet flower clusters
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+
+	var c_bark_dark := Color(0.36, 0.28, 0.22)
+	var c_bark_mid := Color(0.45, 0.36, 0.28)
+	var c_leaf_deep := Color(0.16, 0.44, 0.18)
+	var c_leaf_mid := Color(0.24, 0.54, 0.22)
+	var c_leaf_sun := Color(0.32, 0.62, 0.25)
+	var c_blossom_crimson := Color(0.88, 0.12, 0.08)
+	var c_blossom_scarlet := Color(0.96, 0.20, 0.09)
+	var c_blossom_flame := Color(0.98, 0.30, 0.11)
+
+	# 1. Sturdy slightly curved trunk with root flare (y = 0.0 .. 2.45m)
+	_st_branch_segment(st, Vector3(0.0, 0.0, 0.0), Vector3(0.05, 1.25, -0.04), 0.33, 0.24, c_bark_dark, 8)
+	_st_branch_segment(st, Vector3(0.05, 1.25, -0.04), Vector3(0.02, 2.38, 0.02), 0.24, 0.19, c_bark_mid, 8)
+
+	# 2. Five wide-spreading upward-arching primary boughs forming the iconic umbrella silhouette
+	var bough_fork := Vector3(0.02, 2.28, 0.02)
+	for bi: int in range(5):
+		var ang := (float(bi) / 5.0) * TAU + 0.18
+		var mid_r := 1.15 + (0.14 if bi % 2 == 0 else -0.08)
+		var tip_r := 2.25 + (0.20 if bi % 2 == 1 else -0.10)
+		var mid_y := 3.35 + (0.16 if bi % 2 == 0 else 0.0)
+		var tip_y := 4.18 + (0.22 if bi % 2 == 1 else -0.08)
+		var p_mid := Vector3(cos(ang) * mid_r, mid_y, sin(ang) * mid_r)
+		var p_tip := Vector3(cos(ang) * tip_r, tip_y, sin(ang) * tip_r)
+		_st_branch_segment(st, bough_fork, p_mid, 0.145, 0.105, c_bark_dark, 6)
+		_st_branch_segment(st, p_mid, p_tip, 0.105, 0.060, c_bark_mid, 6)
+
+		# Secondary side fork branch for organic breadth
+		var sub_ang := ang + 0.42
+		var p_sub := Vector3(cos(sub_ang) * (tip_r * 0.88), tip_y + 0.18, sin(sub_ang) * (tip_r * 0.88))
+		_st_branch_segment(st, p_mid, p_sub, 0.085, 0.048, c_bark_mid, 5)
+
+		# Layered umbrella fern-green foliage pads crowning each bough
+		_st_ellipsoid_vc(st, p_tip + Vector3(0.0, 0.24, 0.0), Vector3(1.42, 0.62, 1.32), c_leaf_deep if (bi % 2 == 0) else c_leaf_mid, 8, 4)
+		_st_ellipsoid_vc(st, p_sub + Vector3(0.0, 0.30, 0.0), Vector3(1.18, 0.56, 1.14), c_leaf_sun if (bi % 2 == 1) else c_leaf_mid, 7, 4)
+
+		# Rich red flamboyant flower clusters ("hoa phuong do") crowning upper canopy pads & outer rim
+		_st_ellipsoid_vc(st, p_tip + Vector3(cos(ang) * 0.32, 0.68, sin(ang) * 0.32), Vector3(0.74, 0.38, 0.68), c_blossom_scarlet, 7, 3)
+		_st_ellipsoid_vc(st, p_tip + Vector3(-sin(ang) * 0.52, 0.52, cos(ang) * 0.52), Vector3(0.58, 0.34, 0.56), c_blossom_crimson, 6, 3)
+		_st_ellipsoid_vc(st, p_sub + Vector3(cos(sub_ang) * 0.24, 0.62, sin(sub_ang) * 0.24), Vector3(0.66, 0.36, 0.62), c_blossom_flame if (bi % 2 == 0) else c_blossom_scarlet, 7, 3)
+		_st_ellipsoid_vc(st, p_mid + Vector3(cos(ang) * 0.28, 1.05, sin(ang) * 0.28), Vector3(0.56, 0.34, 0.54), c_blossom_crimson, 6, 3)
+
+	# 3. High central sunlit umbrella crown + crimson-scarlet summit floral clusters
+	_st_ellipsoid_vc(st, Vector3(0.0, 4.78, 0.0), Vector3(1.95, 0.78, 1.88), c_leaf_mid, 9, 4)
+	_st_ellipsoid_vc(st, Vector3(0.24, 5.10, -0.18), Vector3(1.38, 0.60, 1.32), c_leaf_sun, 8, 4)
+	_st_ellipsoid_vc(st, Vector3(-0.36, 5.26, 0.28), Vector3(0.84, 0.42, 0.78), c_blossom_scarlet, 7, 3)
+	_st_ellipsoid_vc(st, Vector3(0.54, 5.20, -0.40), Vector3(0.78, 0.40, 0.74), c_blossom_flame, 7, 3)
+	_st_ellipsoid_vc(st, Vector3(0.06, 5.44, 0.04), Vector3(0.68, 0.36, 0.66), c_blossom_crimson, 7, 3)
+
+	# 4. Delicate fallen red flamboyant petals resting on the planter soil bed
+	for pi: int in range(6):
+		var pa := (float(pi) / 6.0) * TAU + 0.4
+		var pr := 0.44 + (0.14 if pi % 2 == 0 else 0.0)
+		_st_ellipsoid_vc(st, Vector3(cos(pa) * pr, 0.11, sin(pa) * pr), Vector3(0.14, 0.035, 0.11), c_blossom_scarlet if (pi % 2 == 0) else c_blossom_crimson, 5, 2)
+
+	var mat := StandardMaterial3D.new()
+	mat.vertex_color_use_as_albedo = true
+	mat.albedo_color = Color.WHITE
+	mat.roughness = 0.80
+	mat.metallic = 0.0
+	mat.metallic_specular = 0.18
+
+	var mesh := st.commit()
+	mesh.surface_set_material(0, mat)
+	return mesh

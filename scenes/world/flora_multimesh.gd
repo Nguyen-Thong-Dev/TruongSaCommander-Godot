@@ -72,8 +72,8 @@ const AVENUE_STREET_FURNITURE_2D: Array[Vector2] = [
 	# Propaganda Bulletin Boards
 	Vector2(-55.5, -190.0), Vector2(24.0, -110.5), Vector2(-178.0, -190.0), Vector2(-42.0, -45.5),
 	# Coastal Promenade benches, trash bins & Jog Track distance marker post
-	Vector2(-215.0, -142.6), Vector2(-198.0, -142.6), Vector2(-172.0, -142.6),
-	Vector2(-155.0, -142.6), Vector2(-126.0, -142.6), Vector2(-104.0, -142.6),
+	Vector2(-215.0, -141.5), Vector2(-200.5, -141.5), Vector2(-171.5, -141.5),
+	Vector2(-154.5, -141.5), Vector2(-126.0, -141.4), Vector2(-104.0, -141.4),
 	Vector2(-195.5, -142.8), Vector2(-123.5, -142.8), Vector2(-14.0, -246.4),
 ]
 
@@ -110,21 +110,25 @@ const CONTACT_SHADOW_BENCHES: Array[Array] = [
 	[Vector3( 48.0, 2.52, -182.0), -PI * 0.5],
 	[Vector3( 48.0, 2.52, -168.0), -PI * 0.5],
 	[Vector3( 48.0, 2.52, -154.0), -PI * 0.5],
-	[Vector3(-28.0, 2.52, -124.0),  PI],
-	[Vector3(-14.0, 2.52, -124.0),  PI],
-	[Vector3( 14.0, 2.52, -124.0),  PI],
+	[Vector3(-42.0, 2.52, -111.5),  PI],
+	[Vector3(-36.0, 2.52, -111.5),  PI],
+	[Vector3( 42.0, 2.52, -111.5),  PI],
 	[Vector3(-26.0, 2.52, -188.0),  0.0],
 	[Vector3( 26.0, 2.52, -188.0),  0.0],
 	[Vector3( 97.5, 2.495, -184.0), PI * 0.5],
 	[Vector3( 97.5, 2.495, -194.5), PI * 0.5],
-	[Vector3(-152.5, 2.52, -234.0),  PI * 0.5],
-	[Vector3(-131.5, 2.52, -234.0), -PI * 0.5],
-	[Vector3(-215.0, 2.40, -142.6), 0.0],
-	[Vector3(-198.0, 2.40, -142.6), 0.0],
-	[Vector3(-172.0, 2.40, -142.6), 0.0],
-	[Vector3(-155.0, 2.40, -142.6), 0.0],
-	[Vector3(-126.0, 2.40, -142.6), 0.0],
-	[Vector3(-104.0, 2.40, -142.6), 0.0],
+	[Vector3(-153.5, 2.52, -231.4),  PI * 0.5],
+	[Vector3(-130.5, 2.52, -231.4), -PI * 0.5],
+	[Vector3(-215.0, 2.40, -141.5), 0.0],
+	[Vector3(-200.5, 2.40, -141.5), 0.0],
+	[Vector3(-171.5, 2.40, -141.5), 0.0],
+	[Vector3(-154.5, 2.40, -141.5), 0.0],
+	[Vector3(-126.0, 2.40, -141.4), 0.0],
+	[Vector3(-104.0, 2.40, -141.4), 0.0],
+	[Vector3(-70.8, 2.85, -41.5),   0.0],
+	[Vector3(-39.5, 2.85, -41.5),   0.0],
+	[Vector3(-64.0, 2.85, -52.4),   PI],
+	[Vector3(-48.0, 2.85, -52.4),   PI],
 ]
 
 var _wind_materials: Array[ShaderMaterial] = []
@@ -938,6 +942,11 @@ func _is_clear_for_tree(wx: float, wz: float) -> bool:
 	# Keep Fishing Lock Concrete Quay & Breakwater clear of Phong Ba / coastal trees
 	if wx >= -252.0 and wx <= -142.0 and wz >= -142.0 and wz <= -114.0:
 		return false
+	# Keep expanded Primary School campus & South Coastal Volleyball Sports Park clear of procedural trees
+	if wx >= -159.5 and wx <= -124.0 and wz >= -245.1 and wz <= -228.5:
+		return false
+	if wx >= -129.0 and wx <= -103.0 and wz >= -143.5 and wz <= -116.5:
+		return false
 	# Keep Cho Thi Tran Truong Sa hall, North entry forecourt & South veranda slab clear (preserves shade Bang Vuong at (-84, -162)!)
 	if wx >= -93.5 and wx <= -72.5 and wz >= -192.5 and wz <= -170.5:
 		return false
@@ -1039,7 +1048,11 @@ func _is_clear_for_grass(wx: float, wz: float) -> bool:
 		return false
 	if wx >= -193.0 and wx <= -175.0 and wz >= -205.0 and wz <= -187.0:
 		return false
-	if wx >= -156.0 and wx <= -128.0 and wz >= -245.5 and wz <= -228.0:
+	# Expanded Primary School Courtyard (v6.1.0: X[-159.5..-124.0], Z[-245.1..-228.5])
+	if wx >= -159.5 and wx <= -124.0 and wz >= -245.1 and wz <= -228.5:
+		return false
+	# South Coastal Volleyball Sports Park & Walkway (v6.1.0: X[-129.0..-103.0], Z[-143.5..-116.5])
+	if wx >= -129.0 and wx <= -103.0 and wz >= -143.5 and wz <= -116.5:
 		return false
 	# West service lanes
 	if wx >= -233.5 and wx <= -226.5 and wz >= -237.0 and wz <= -147.5:
@@ -1406,7 +1419,7 @@ func _build_coconut_palms() -> void:
 		Vector2(-72.0, -116.0), Vector2(-52.0, -102.0), Vector2(54.0, -112.0),
 		Vector2(76.0, -116.0), Vector2(92.0, -114.0), Vector2(136.0, -146.0),
 		Vector2(86.0, -148.0), Vector2(112.0, -152.0), Vector2(126.0, -152.0),
-		Vector2(-132.0, -188.0), Vector2(-154.0, -228.0), Vector2(-188.0, -234.0),
+		Vector2(-132.0, -188.0), Vector2(-161.2, -228.0), Vector2(-188.0, -234.0),
 		Vector2(-238.0, -222.0), Vector2(-218.0, -236.0), Vector2(-78.0, -234.0),
 		Vector2(66.0, -234.0), Vector2(96.0, -234.0),
 	]
@@ -1984,8 +1997,8 @@ static func build_contact_shadow_disc_mesh() -> ArrayMesh:
 
 
 func _build_ground_contact_shadows() -> void:
-	# Add soft oval SSAO-like contact shadows beneath all 21 island stone park benches
-	# (Plaza, Pagoda Forecourt, School Courtyard & Coastal Promenade -> y = surface_y + 0.025)
+	# Add soft oval SSAO-like contact shadows beneath all 25 island stone park benches
+	# (Plaza, Pagoda Forecourt, School Courtyard, Coastal Promenade & Mainland Port -> y = surface_y + 0.025)
 	for bs in CONTACT_SHADOW_BENCHES:
 		var bpos: Vector3 = bs[0]
 		var byaw: float = float(bs[1])

@@ -1017,29 +1017,29 @@ func _build_stone_park_benches() -> void:
 		[Vector3( 48.0, PY, -182.0), -PI * 0.5, "Ghế đá Quảng trường"],
 		[Vector3( 48.0, PY, -168.0), -PI * 0.5, "Ghế đá Quảng trường"],
 		[Vector3( 48.0, PY, -154.0), -PI * 0.5, "Ghế đá Quảng trường"],
-		[Vector3(-28.0, PY, -124.0),  PI,       "Ghế đá Quảng trường"],
-		[Vector3(-14.0, PY, -124.0),  PI,       "Ghế đá Quảng trường"],
-		[Vector3( 14.0, PY, -124.0),  PI,       "Ghế đá Quảng trường"],
+		[Vector3(-42.0, PY, -111.5),  PI,       "Ghế đá Quảng trường"],
+		[Vector3(-36.0, PY, -111.5),  PI,       "Ghế đá Quảng trường"],
+		[Vector3( 42.0, PY, -111.5),  PI,       "Ghế đá Quảng trường"],
 		[Vector3(-26.0, PY, -188.0),  0.0,      "Ghế đá Quảng trường"],
 		[Vector3( 26.0, PY, -188.0),  0.0,      "Ghế đá Quảng trường"],
 		# 2. Pagoda West Forecourt (facing Tam Quan entrance East)
 		[Vector3( 97.5, RY_NS, -184.0), PI * 0.5, "Ghế đá Chùa Trường Sa"],
 		[Vector3( 97.5, RY_NS, -194.5), PI * 0.5, "Ghế đá Chùa Trường Sa"],
-		# 3. School Courtyard (flanking outer courtyard, >= 10m from door!)
-		[Vector3(-152.5, PY, -234.0),  PI * 0.5, "Ghế đá Sân trường Tiểu học"],
-		[Vector3(-131.5, PY, -234.0), -PI * 0.5, "Ghế đá Sân trường Tiểu học"],
+		# 3. School Courtyard (flanking outer courtyard, facing inward, >= 10m from door!)
+		[Vector3(-153.5, PY, -231.4),  PI * 0.5, "Ghế đá Sân trường Tiểu học"],
+		[Vector3(-130.5, PY, -231.4), -PI * 0.5, "Ghế đá Sân trường Tiểu học"],
 		# 4. Coastal Promenade seaside edge overlooking ocean & Fishing Lock (cleanly South of Kamaz!)
-		[Vector3(-215.0, GY, -142.6), 0.0, "Ghế đá Đại lộ Trường Sa"],
-		[Vector3(-198.0, GY, -142.6), 0.0, "Ghế đá Đại lộ Trường Sa"],
-		[Vector3(-172.0, GY, -142.6), 0.0, "Ghế đá Đại lộ Trường Sa"],
-		[Vector3(-155.0, GY, -142.6), 0.0, "Ghế đá Đại lộ Trường Sa"],
-		[Vector3(-126.0, GY, -142.6), 0.0, "Ghế đá Đại lộ Trường Sa"],
-		[Vector3(-104.0, GY, -142.6), 0.0, "Ghế đá Đại lộ Trường Sa"],
-		# 5. Mainland Port waiting apron (clear of Terminal door (-56,-38.8) & roof eaves!)
+		[Vector3(-215.0, GY, -141.5), 0.0, "Ghế đá Đại lộ Trường Sa"],
+		[Vector3(-200.5, GY, -141.5), 0.0, "Ghế đá Đại lộ Trường Sa"],
+		[Vector3(-171.5, GY, -141.5), 0.0, "Ghế đá Đại lộ Trường Sa"],
+		[Vector3(-154.5, GY, -141.5), 0.0, "Ghế đá Đại lộ Trường Sa"],
+		[Vector3(-126.0, GY, -141.4), 0.0, "Ghế đá Đại lộ Trường Sa"],
+		[Vector3(-104.0, GY, -141.4), 0.0, "Ghế đá Đại lộ Trường Sa"],
+		# 5. Mainland Port waiting apron (clear of Terminal door (-56,-38.8), roof eaves & seawall edge!)
 		[Vector3(-70.8, PIER_Y, -41.5), 0.0, "Ghế đá Cầu Cảng"],
 		[Vector3(-39.5, PIER_Y, -41.5), 0.0, "Ghế đá Cầu Cảng"],
-		[Vector3(-64.0, PIER_Y, -53.8), PI,  "Ghế đá Cầu Cảng"],
-		[Vector3(-48.0, PIER_Y, -53.8), PI,  "Ghế đá Cầu Cảng"],
+		[Vector3(-64.0, PIER_Y, -52.4), PI,  "Ghế đá Cầu Cảng"],
+		[Vector3(-48.0, PIER_Y, -52.4), PI,  "Ghế đá Cầu Cảng"],
 	]
 
 	# Single combined lightweight Layer-1 StaticBody3D for all 25 stone benches (minimal physics overhead!)
@@ -1422,13 +1422,13 @@ func _build_trash_bins_and_boards() -> void:
 	var bin_specs: Array[Array] = [
 		[Vector3( -51.5, PY,     -148.0),  PI * 0.5], # Plaza West benches
 		[Vector3(  49.5, PY,     -166.0), -PI * 0.5], # Plaza East benches
-		[Vector3( -28.0, PY,     -122.2),  PI],       # Plaza South benches
+		[Vector3( -44.0, PY,     -111.5),  PI],       # Plaza South benches (Bin_PlazaS)
 		[Vector3(  28.0, PY,     -187.5),  0.0],      # Plaza North benches
 		[Vector3( -18.5, PY,     -210.5),  0.0],      # Command HQ West apron
 		[Vector3( -35.0, PY,     -164.5),  PI * 0.5], # Guest House South corner
 		[Vector3(  97.0, RY_NS,  -181.2),  PI * 0.5], # Pagoda Forecourt
 		[Vector3(  82.5, RY_NS,  -181.2),  0.0],      # Lighthouse Forecourt
-		[Vector3(-130.5, PY,     -231.5), -PI * 0.5], # Primary School Courtyard
+		[Vector3(-130.5, PY,     -230.0), -PI * 0.5], # Primary School Courtyard (cleanly South of Bench #15)
 		[Vector3(-131.5, GY,     -174.2), -PI * 0.5], # Medical Clinic North flank
 		[Vector3(-210.2, GY,     -167.2),  PI * 0.5], # Town Cafe corner
 		[Vector3(-209.2, GY,     -223.8),  PI * 0.5], # Cultural Hall corner (outside wall, 5.8m from door!)
