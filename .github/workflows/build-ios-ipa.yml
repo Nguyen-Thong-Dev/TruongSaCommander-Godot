@@ -4,10 +4,19 @@ on:
   workflow_dispatch:
     inputs:
       version_tag:
-        description: "Release version tag (e.g. v4.1.0)"
+        description: "Release version tag (e.g. v6.0.5)"
         required: false
-        default: "v4.1.0"
+        default: "v6.0.5"
         type: string
+      runner:
+        description: "macOS runner pool (macos-15-intel avoids arm64 queue congestion)"
+        required: false
+        default: "macos-15-intel"
+        type: choice
+        options:
+          - "macos-15-intel"
+          - "macos-15"
+          - "macos-latest"
       release_notes:
         description: "Optional SideStore release notes"
         required: false
@@ -19,7 +28,7 @@ on:
 
 jobs:
   build-ios-ipa:
-    runs-on: macos-latest
+    runs-on: ${{ github.event_name == 'workflow_dispatch' && inputs.runner || 'macos-15-intel' }}
     permissions:
       contents: write
     env:
@@ -38,7 +47,7 @@ jobs:
         run: |
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
             RAW_TAG="${{ inputs.version_tag }}"
-            [ -z "$RAW_TAG" ] && RAW_TAG="v4.1.0"
+            [ -z "$RAW_TAG" ] && RAW_TAG="v6.0.5"
           else
             RAW_TAG="${GITHUB_REF_NAME}"
           fi
