@@ -131,6 +131,8 @@ var _has_safe_vel: bool = false
 var _moving_speed: float = 0.0
 var _cached_horiz_vel: Vector2 = Vector2.ZERO
 var _is_phys_stationary: bool = true
+var _wall_stuck_timer: float = 0.0
+var _wall_stuck_count: int = 0
 var _player_ref: Node3D = null
 var _peer_npcs: Array[IslandNPC] = []
 var _rng_seed: int = 1
@@ -253,8 +255,8 @@ func _ready() -> void:
 	_nav_agent.avoidance_enabled = true
 	_nav_agent.radius = 0.42 if not is_child else 0.34
 	_nav_agent.height = 1.75 if not is_child else 1.25
-	_nav_agent.path_desired_distance = 0.90
-	_nav_agent.target_desired_distance = 0.72
+	_nav_agent.path_desired_distance = 0.45
+	_nav_agent.target_desired_distance = 0.50
 	_nav_agent.neighbor_distance = 4.6
 	_nav_agent.max_neighbors = 6
 	_nav_agent.time_horizon_agents = 1.0
@@ -563,6 +565,8 @@ func set_schedule_goal(goal: Dictionary, immediate_snap: bool = false) -> void:
 	_using_micro_subtarget = false
 	_micro_stage = 0
 	_micro_timer = 8.5 + float((_rng_seed + int(GameState.time_of_day * 10.0)) % 8)
+	_wall_stuck_timer = 0.0
+	_wall_stuck_count = 0
 
 	if goal_mode == "outdoor_loop" and not goal_loop_points.is_empty():
 		goal_loop_index = _rng_seed % goal_loop_points.size()
@@ -1670,6 +1674,7 @@ func _tick_outdoor_movement(delta: float, use_rvo: bool, phys_delta: float = -1.
 		velocity = Vector3.ZERO
 		_cached_horiz_vel = Vector2.ZERO
 		_is_phys_stationary = true
+		_wall_stuck_timer = 0.0
 		if use_rvo and _nav_agent != null and _nav_agent.avoidance_enabled:
 			_nav_agent.set_velocity(Vector3.ZERO)
 		var look_yaw := _reaction_yaw if _reaction_timer > 0.0 else _pair_yaw
@@ -1689,10 +1694,13 @@ func _tick_outdoor_movement(delta: float, use_rvo: bool, phys_delta: float = -1.
 
 	# Continuous loop (e.g. 1.05km morning/afternoon jogging track or patrol loop) — pause loop while sheltering from rain
 	if not shelter_override and goal_mode == "outdoor_loop" and not goal_loop_points.is_empty():
-		if dist_t < 2.2:
+		var loop_adv_r := 2.2 if goal_move_anim == "run" else 0.70
+		if dist_t < loop_adv_r:
 			goal_loop_index = (goal_loop_index + 1) % goal_loop_points.size()
 			goal_pos = _snap_to_navmesh(goal_loop_points[goal_loop_index])
 			_nav_agent.target_position = goal_pos
+			_wall_stuck_timer = 0.0
+			_wall_stuck_count = 0
 			target_now = goal_pos
 			dx_t = target_now.x - global_position.x
 			dz_t = target_now.z - global_position.z
@@ -1700,11 +1708,13 @@ func _tick_outdoor_movement(delta: float, use_rvo: bool, phys_delta: float = -1.
 
 	var is_exact_exercise := (not shelter_override) and (goal_mode == "outdoor_spot") and _is_exact_exercise_station(goal_activity)
 	var is_exact_seat := (not shelter_override) and (goal_mode == "outdoor_spot") and HumanoidRigHelper.is_seated_activity(goal_activity)
-	var arrive_r := 1.05 if (is_exact_exercise or is_exact_seat) else 0.85
+	var arrive_r := 1.05 if (is_exact_exercise or is_exact_seat) else (0.55 if (not shelter_override and goal_mode == "outdoor_loop") else 0.85)
 	if dist_t <= arrive_r:
 		_moving_speed = 0.0
 		_cached_horiz_vel = Vector2.ZERO
 		_is_phys_stationary = true
+		_wall_stuck_timer = 0.0
+		_wall_stuck_count = 0
 		if _using_micro_subtarget:
 			_using_micro_subtarget = false
 		if use_rvo and _nav_agent.avoidance_enabled:
@@ -1812,6 +1822,40 @@ func _tick_outdoor_movement(delta: float, use_rvo: bool, phys_delta: float = -1.
 		_moving_speed = 0.0
 		if near_player_yield:
 			rotation.y = lerp_angle(rotation.y, yaw_to_player, clampf(delta * 5.0, 0.0, 1.0))
+
+	# Zero-allocation wall-stuck recovery: if stalled (> 1.8s at < 0.18 m/s while dist_t > arrive_r and not yielding),
+	# gently nudge back onto NavMesh & force path recalculation; skip jammed outdoor_loop waypoint on 2nd consecutive stall!
+	if not near_player_yield and _moving_speed < 0.18:
+		_wall_stuck_timer += delta
+		if _wall_stuck_timer > 1.8:
+			_wall_stuck_timer = 0.0
+			_wall_stuck_count += 1
+			var safe_nav := _snap_to_navmesh(global_position)
+			var pull_dx := safe_nav.x - global_position.x
+			var pull_dz := safe_nav.z - global_position.z
+			var pull_len := sqrt(pull_dx * pull_dx + pull_dz * pull_dz)
+			if pull_len > 0.04:
+				var pull_step := minf(pull_len, 0.45)
+				global_position.x += (pull_dx / pull_len) * pull_step
+				global_position.z += (pull_dz / pull_len) * pull_step
+				if safe_nav.y >= 2.22:
+					global_position.y = maxf(global_position.y, safe_nav.y)
+			if _wall_stuck_count >= 2 and not shelter_override and goal_mode == "outdoor_loop" and not goal_loop_points.is_empty():
+				goal_loop_index = (goal_loop_index + 1) % goal_loop_points.size()
+				goal_pos = _snap_to_navmesh(goal_loop_points[goal_loop_index])
+				target_now = goal_pos
+				_wall_stuck_count = 0
+			elif _wall_stuck_count >= 2 and _using_micro_subtarget:
+				_using_micro_subtarget = false
+				target_now = goal_pos
+				_wall_stuck_count = 0
+			_has_safe_vel = false
+			_nav_agent.target_position = target_now + Vector3(0.0, 0.02, 0.0)
+			_nav_agent.target_position = target_now
+	else:
+		_wall_stuck_timer = 0.0
+		if _moving_speed >= 0.18:
+			_wall_stuck_count = 0
 
 
 func _tick_micro_actions(delta: float) -> void:

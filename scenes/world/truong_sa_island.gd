@@ -1120,19 +1120,75 @@ void fragment() {
 		beam_pivot.add_child(c_mi)
 	_lighthouse_beam_pivot = beam_pivot
 
-	# 8. San Bong Chuyen (-16, -153)
+	# 8. Cong Vien The Thao Ven Bien Nam — San Bong Chuyen 3v3 (-116, 2.52, -125)
+	#    Relocated from Central Plaza so Sovereignty Monument & Flagpole stay clean & symmetric!
+	#    Slab 24m x 16m (X[-128..-104], Z[-133..-117]), 4m tiled walkway from Coastal Promenade (Z=-143.5),
+	#    2 North mini wood/steel spectator bleachers (Z=-131.6) & 4 emissive floodlight poles (0 dynamic lights!).
 	var vb := Node3D.new()
 	vb.name = "VolleyballCourt"
-	vb.position = Vector3(-16.0, g, -153.0)
+	vb.position = Vector3(-116.0, g, -125.0)
+	vb.rotation.y = 0.0
 	add_child(vb)
-	WorldBuilderUtils.add_box(vb, Vector3(0, 0.02, 0), Vector3(18.0, 0.04, 9.6), WorldBuilderUtils.get_mat("court_blue"), false, false)
-	WorldBuilderUtils.add_box(vb, Vector3(0, 0.045, 4.6), Vector3(17.6, 0.02, 0.14), m_white, false, false)
-	WorldBuilderUtils.add_box(vb, Vector3(0, 0.045, -4.6), Vector3(17.6, 0.02, 0.14), m_white, false, false)
-	WorldBuilderUtils.add_box(vb, Vector3(0, 1.25, -4.8), Vector3(0.14, 2.5, 0.14), m_steel, true, false)
-	WorldBuilderUtils.add_box(vb, Vector3(0, 1.25,  4.8), Vector3(0.14, 2.5, 0.14), m_steel, true, false)
+
+	var gy_local := OceanPhysics.ISLAND_GROUND_Y - g # -0.12m (island grass plateau)
+	var ry_local := OceanPhysics.ISLAND_BRANCH_ROAD_Y - g # -0.04m (Coastal Promenade top)
+	var m_plaza := WorldBuilderUtils.get_mat("plaza")
+
+	# Flat concrete sports court slab 24.0m x 16.0m (world X[-128..-104], Z[-133..-117], top_y = 2.52)
+	WorldBuilderUtils.add_slab(vb, -12.0, 12.0, -8.0, 8.0, 0.0, 0.18, m_conc, true)
+	# Smooth beveled grass-to-slab collider curbs (0 DC), keeping the 4m North walkway mouth X[-2..+2] flush!
+	WorldBuilderUtils.add_collider_ramp(vb, Vector3(-12.45, gy_local, 0.0), Vector3(-12.0, 0.0, 0.0), 16.0, 0.14)
+	WorldBuilderUtils.add_collider_ramp(vb, Vector3( 12.45, gy_local, 0.0), Vector3( 12.0, 0.0, 0.0), 16.0, 0.14)
+	WorldBuilderUtils.add_collider_ramp(vb, Vector3(0.0, gy_local,  8.45), Vector3(0.0, 0.0,  8.0), 24.0, 0.14)
+	WorldBuilderUtils.add_collider_ramp(vb, Vector3(-7.0, gy_local, -8.45), Vector3(-7.0, 0.0, -8.0), 10.0, 0.14)
+	WorldBuilderUtils.add_collider_ramp(vb, Vector3( 7.0, gy_local, -8.45), Vector3( 7.0, 0.0, -8.0), 10.0, 0.14)
+	# Crisp flush granite coping border around slab perimeter (open at 4m North walkway entrance)
+	WorldBuilderUtils.add_box(vb, Vector3(-11.91, 0.006, 0.0), Vector3(0.18, 0.012, 16.0), m_granite, false, false)
+	WorldBuilderUtils.add_box(vb, Vector3( 11.91, 0.006, 0.0), Vector3(0.18, 0.012, 16.0), m_granite, false, false)
+	WorldBuilderUtils.add_box(vb, Vector3(0.0, 0.006,  7.91), Vector3(23.64, 0.012, 0.18), m_granite, false, false)
+	WorldBuilderUtils.add_box(vb, Vector3(-7.0, 0.006, -7.91), Vector3(9.64, 0.012, 0.18), m_granite, false, false)
+	WorldBuilderUtils.add_box(vb, Vector3( 7.0, 0.006, -7.91), Vector3(9.64, 0.012, 0.18), m_granite, false, false)
+
+	# 4.0m-wide tiled walkway from Coastal Promenade (Z=-143.5, y=2.48) down to court (Z=-133.0, y=2.52)
+	# Endpoints inset 0.20m because add_ramp extends +/-0.20m -> exact Z[-18.5..-8.0] with 0 Z-fighting!
+	WorldBuilderUtils.add_ramp(
+		vb,
+		Vector3(0.0, ry_local - 0.002, -18.3),
+		Vector3(0.0, -0.002, -8.2),
+		4.0,
+		m_plaza,
+		0.16
+	)
+	# Smooth beveled side collider curbs & crisp white edging along the 4m tiled walkway
+	WorldBuilderUtils.add_collider_ramp(vb, Vector3(-2.45, gy_local, -13.25), Vector3(-2.0, (ry_local) * 0.5, -13.25), 10.1, 0.14)
+	WorldBuilderUtils.add_collider_ramp(vb, Vector3( 2.45, gy_local, -13.25), Vector3( 2.0, (ry_local) * 0.5, -13.25), 10.1, 0.14)
+	var walk_pitch := -atan2(-ry_local, 10.5)
+	for wx_e: float in [-2.08, 2.08]:
+		var curb_mi := WorldBuilderUtils.add_box(vb, Vector3(wx_e, ry_local * 0.5 - 0.008, -13.25), Vector3(0.16, 0.036, 10.46), m_white, false, false)
+		curb_mi.rotation.x = walk_pitch
+
+	# Blue playing court surface (18.4m x 9.6m, top +0.026m -> strictly below +0.058m ball shadow & +0.062m target ring!)
+	WorldBuilderUtils.add_box(vb, Vector3(0.0, 0.013, 0.0), Vector3(18.4, 0.026, 9.6), WorldBuilderUtils.get_mat("court_blue"), false, false)
+	# Crisp FIVB 18m x 9m white court lines (sidelines, endlines, centerline & 3m attack lines)
+	WorldBuilderUtils.add_box(vb, Vector3(0.0, 0.031,  4.50), Vector3(18.12, 0.010, 0.12), m_white, false, false)
+	WorldBuilderUtils.add_box(vb, Vector3(0.0, 0.031, -4.50), Vector3(18.12, 0.010, 0.12), m_white, false, false)
+	WorldBuilderUtils.add_box(vb, Vector3(-9.00, 0.031, 0.0), Vector3(0.12, 0.010, 9.12), m_white, false, false)
+	WorldBuilderUtils.add_box(vb, Vector3( 9.00, 0.031, 0.0), Vector3(0.12, 0.010, 9.12), m_white, false, false)
+	WorldBuilderUtils.add_box(vb, Vector3( 0.00, 0.031, 0.0), Vector3(0.10, 0.010, 9.00), m_white, false, false)
+	WorldBuilderUtils.add_box(vb, Vector3(-3.00, 0.031, 0.0), Vector3(0.09, 0.010, 9.00), m_white, false, false)
+	WorldBuilderUtils.add_box(vb, Vector3( 3.00, 0.031, 0.0), Vector3(0.09, 0.010, 9.00), m_white, false, false)
+
+	# Steel net posts + base collars + fiberglass red-white antennas
+	for post_z: float in [-4.85, 4.85]:
+		WorldBuilderUtils.add_box(vb, Vector3(0.0, 0.04, post_z), Vector3(0.28, 0.08, 0.28), m_white, false, false)
+		WorldBuilderUtils.add_box(vb, Vector3(0.0, 1.25, post_z), Vector3(0.14, 2.50, 0.14), m_steel, true, false)
+		WorldBuilderUtils.add_box(vb, Vector3(0.0, 2.53, post_z), Vector3(0.18, 0.06, 0.18), m_gold, false, false)
+	for ant_z: float in [-4.50, 4.50]:
+		WorldBuilderUtils.add_box(vb, Vector3(0.0, 2.65, ant_z), Vector3(0.028, 0.40, 0.028), m_red, false, false)
+		WorldBuilderUtils.add_box(vb, Vector3(0.0, 3.02, ant_z), Vector3(0.028, 0.34, 0.028), m_white, false, false)
 	# Crisp realistic translucent woven-cord volleyball net with top & bottom white canvas tape!
-	WorldBuilderUtils.add_box(vb, Vector3(0, 2.45, 0), Vector3(0.055, 0.08, 9.52), m_white, false, false)
-	WorldBuilderUtils.add_box(vb, Vector3(0, 1.54, 0), Vector3(0.045, 0.05, 9.52), m_white, false, false)
+	WorldBuilderUtils.add_box(vb, Vector3(0.0, 2.45, 0.0), Vector3(0.055, 0.08, 9.62), m_white, false, false)
+	WorldBuilderUtils.add_box(vb, Vector3(0.0, 1.54, 0.0), Vector3(0.045, 0.05, 9.62), m_white, false, false)
 	var net_img := Image.create(64, 64, false, Image.FORMAT_RGBA8)
 	net_img.fill(Color(0.0, 0.0, 0.0, 0.0))
 	for py in range(64):
@@ -1150,7 +1206,7 @@ void fragment() {
 	net_mat.roughness = 0.85
 	net_mat.uv1_scale = Vector3(16.0, 2.0, 1.0)
 	var net_quad := QuadMesh.new()
-	net_quad.size = Vector2(9.48, 0.88)
+	net_quad.size = Vector2(9.58, 0.88)
 	net_quad.material = net_mat
 	var net_mi := MeshInstance3D.new()
 	net_mi.name = "VolleyballWovenNet"
@@ -1160,6 +1216,56 @@ void fragment() {
 	net_mi.rotation.y = PI * 0.5
 	net_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	vb.add_child(net_mi)
+
+	# 2 Mini Wood/Steel Spectator Bleachers along North edge (world Z = -131.6 -> local z = -6.6)
+	# Flanking the 4m North walkway & cheering apron cleanly; strictly behind court from SW broadcast camera!
+	for b_side: float in [-1.0, 1.0]:
+		var bx := b_side * 7.8 # World X = -123.8 (West) & -108.2 (East), width 4.8m
+		var bl := Node3D.new()
+		bl.name = "VolleyballBleacher_%s" % ("West" if b_side < 0.0 else "East")
+		bl.position = Vector3(bx, 0.0, -6.60)
+		vb.add_child(bl)
+		# Compact static collider (4.80m x 1.20m x 0.90m -> world Z[-132.05..-131.15])
+		var bl_body := StaticBody3D.new()
+		bl_body.collision_layer = 1
+		bl_body.collision_mask = 0
+		bl_body.position = Vector3(0.0, 0.60, 0.0)
+		var bl_col := CollisionShape3D.new()
+		var bl_sh := BoxShape3D.new()
+		bl_sh.size = Vector3(4.80, 1.20, 0.90)
+		bl_col.shape = bl_sh
+		bl_body.add_child(bl_col)
+		bl.add_child(bl_body)
+		# 2-tier wooden bench planks + footrest + top backrest rail facing South (+Z)
+		WorldBuilderUtils.add_box(bl, Vector3(0.0, 0.44,  0.28), Vector3(4.80, 0.06, 0.34), m_wood, false, false)
+		WorldBuilderUtils.add_box(bl, Vector3(0.0, 0.42, -0.02), Vector3(4.80, 0.05, 0.22), m_wood, false, false)
+		WorldBuilderUtils.add_box(bl, Vector3(0.0, 0.82, -0.22), Vector3(4.80, 0.06, 0.34), m_wood, false, false)
+		WorldBuilderUtils.add_box(bl, Vector3(0.0, 1.16, -0.41), Vector3(4.80, 0.14, 0.05), m_wood, false, false)
+		# 3 stepped navy-steel A-frame supports per bleacher
+		for fx: float in [-1.95, 0.0, 1.95]:
+			WorldBuilderUtils.add_box(bl, Vector3(fx, 0.03, 0.0), Vector3(0.08, 0.06, 0.88), m_steel, false, false)
+			WorldBuilderUtils.add_box(bl, Vector3(fx, 0.22,  0.34), Vector3(0.08, 0.40, 0.08), m_steel, false, false)
+			WorldBuilderUtils.add_box(bl, Vector3(fx, 0.41, -0.04), Vector3(0.08, 0.78, 0.08), m_steel, false, false)
+			WorldBuilderUtils.add_box(bl, Vector3(fx, 0.60, -0.39), Vector3(0.08, 1.18, 0.08), m_steel, false, false)
+			WorldBuilderUtils.add_box(bl, Vector3(fx, 0.40,  0.14), Vector3(0.06, 0.06, 0.44), m_steel, false, false)
+			WorldBuilderUtils.add_box(bl, Vector3(fx, 0.78, -0.21), Vector3(0.06, 0.06, 0.40), m_steel, false, false)
+
+	# 4 Emissive Sports Floodlight Poles at the 4 slab corners (0 dynamic lights, cast_shadow = OFF!)
+	# Placed at local (+/-11.80, +/-7.80) so SW pole stays strictly BEHIND the broadcast camera (-11.5, 4.28, +7.5)!
+	for p_sx: float in [-1.0, 1.0]:
+		for p_sz: float in [-1.0, 1.0]:
+			var pole := Node3D.new()
+			pole.position = Vector3(p_sx * 11.80, 0.0, p_sz * 7.80)
+			pole.rotation.y = atan2(-p_sx * 11.80, -p_sz * 7.80)
+			vb.add_child(pole)
+			WorldBuilderUtils.add_box(pole, Vector3(0.0, 0.22, 0.0), Vector3(0.34, 0.44, 0.34), m_granite, true, false)
+			WorldBuilderUtils.add_cylinder(pole, Vector3(0.0, 3.60, 0.0), 0.065, 0.105, 6.80, m_steel, false, false, 8)
+			WorldBuilderUtils.add_box(pole, Vector3(0.0, 6.95, 0.14), Vector3(1.16, 0.08, 0.12), m_steel, false, false)
+			for lx_h: float in [-0.36, 0.36]:
+				var lamp_box := WorldBuilderUtils.add_box(pole, Vector3(lx_h, 6.84, 0.26), Vector3(0.42, 0.22, 0.14), m_steel, false, false)
+				lamp_box.rotation.x = 0.48
+				var led_face := WorldBuilderUtils.add_box(pole, Vector3(lx_h, 6.81, 0.33), Vector3(0.36, 0.16, 0.03), _night_uplight_mat, false, false)
+				led_face.rotation.x = 0.48
 
 	# ------------------------------------------------------------------
 	# 9. Kho Hau Can (42, -136) — Pitched corrugated gable roof, framed
@@ -1952,6 +2058,17 @@ func _build_command_hq_courtyard_and_gate(
 		# Golden center star crest on each wrought-iron gate leaf
 		WorldBuilderUtils.add_box(leaf, Vector3(0.0, 1.15, -leaf_len * 0.5), Vector3(0.08, 0.34, 0.34), m_red, false, false)
 		WorldBuilderUtils.add_box(leaf, Vector3(0.0, 1.15, -leaf_len * 0.5), Vector3(0.09, 0.20, 0.20), m_gold, false, false)
+
+	# 2 Ceremonial Red-Yellow Guard Podiums IN FRONT OF (outside) HQ Gate at world (+/-5.40, 2.52, -198.95)
+	# Relative to gate_root (world 0, 2.52, -200.4): local (+/-5.40, 0.0, +1.45), no collider, CPU batched (+0 DC!)
+	for side_p: float in [-1.0, 1.0]:
+		var pod_x := side_p * 5.40
+		var pod_z := 1.45
+		WorldBuilderUtils.add_box(gate_root, Vector3(pod_x, 0.030, pod_z), Vector3(0.88, 0.06, 0.88), m_red, false, false)
+		WorldBuilderUtils.add_box(gate_root, Vector3(pod_x, 0.062, pod_z - 0.39), Vector3(0.84, 0.008, 0.06), m_gold, false, false)
+		WorldBuilderUtils.add_box(gate_root, Vector3(pod_x, 0.062, pod_z + 0.39), Vector3(0.84, 0.008, 0.06), m_gold, false, false)
+		WorldBuilderUtils.add_box(gate_root, Vector3(pod_x - 0.39, 0.062, pod_z), Vector3(0.06, 0.008, 0.72), m_gold, false, false)
+		WorldBuilderUtils.add_box(gate_root, Vector3(pod_x + 0.39, 0.062, pod_z), Vector3(0.06, 0.008, 0.72), m_gold, false, false)
 
 	# Ceremonial Gate Arch Beam spanning across both pillars (clear headroom 4.02m, peak height 5.20m!)
 	WorldBuilderUtils.add_box(gate_root, Vector3(0.0, 4.54, 0.0), Vector3(10.50, 1.04, 0.72), m_white, false, true)

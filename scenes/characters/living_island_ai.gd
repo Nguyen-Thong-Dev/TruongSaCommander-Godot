@@ -4,23 +4,23 @@ class_name LivingIslandAI
 ## Wave 4 GTA 24h Living Island AI Orchestrator (`LivingIslandAI.tscn`):
 ## - Spawns 56 uniquely named Vietnamese NPCs across all island factions & civilian families
 ## - Drives full 8-phase 24h Living Island schedule + 3-shift 24/7 Radar + 4-hour rotating Guards
-## - Runs real 3v3 Volleyball match (16:15–18:15) at Court (-16, 2.52, -153) with parabolic flying ball
+## - Runs real 3v3 Volleyball match (16:15-18:15) at South Coastal Sports Park (-116, 2.52, -125) with parabolic flying ball
 ## - Coordinates spontaneous paired conversations & contextual Vietnamese speech bubbles
 ## - Seamless InteriorManager sync: re-stages NPCs inside rooms if clock changes while indoors!
 
 const NPC_SCENE: PackedScene = preload("res://scenes/characters/IslandNPC.tscn")
 
-## Volleyball court (-16, 2.52, -153), net along x = -16 (top y = 5.0m)
-const VBALL_CENTER := Vector3(-16.0, 2.52, -153.0)
+## Volleyball court at South Coastal Sports Park (-116, 2.52, -125), net along x = -116 (top y = 5.0m)
+const VBALL_CENTER := Vector3(-116.0, 2.52, -125.0)
 const VBALL_SLOTS: Array[Vector3] = [
 	# Team 0 (West side, facing East: yaw = -PI/2)
-	Vector3(-19.2, 2.52, -155.4),
-	Vector3(-21.8, 2.52, -153.0),
-	Vector3(-19.2, 2.52, -150.6),
+	VBALL_CENTER + Vector3(-3.2, 0.0, -2.4),
+	VBALL_CENTER + Vector3(-5.8, 0.0,  0.0),
+	VBALL_CENTER + Vector3(-3.2, 0.0,  2.4),
 	# Team 1 (East side, facing West: yaw = +PI/2)
-	Vector3(-12.8, 2.52, -155.4),
-	Vector3(-10.2, 2.52, -153.0),
-	Vector3(-12.8, 2.52, -150.6),
+	VBALL_CENTER + Vector3( 3.2, 0.0, -2.4),
+	VBALL_CENTER + Vector3( 5.8, 0.0,  0.0),
+	VBALL_CENTER + Vector3( 3.2, 0.0,  2.4),
 ]
 
 ## 5 Strategic 24/7 Guard Posts (rotated every 4 hours among Brigade 147 Marines — never empty!)
@@ -32,18 +32,14 @@ const GUARD_POSTS: Array[Dictionary] = [
 	{"name": "Trận Địa Bastion-P Đông Nam", "pos": Vector3(143.0, 2.48, -138.0), "yaw": -0.45},
 ]
 
-## V6.0.1: Command HQ Gate Sentries (clear of barrier plinths & squarely on NavMesh) + Courtyard Patrol Loop (Y = 2.52)
-const HQ_GATE_SENTRY_W := Vector3(-5.20, 2.52, -202.25)
-const HQ_GATE_SENTRY_E := Vector3( 5.20, 2.52, -202.25)
+## V6.1.0: Command HQ Gate Sentries OUTSIDE gate on ceremonial podiums (clear of Kamaz 3.15m corridor) + Front Courtyard Patrol Loop (Y = 2.52)
+const HQ_GATE_SENTRY_W := Vector3(-5.40, 2.52, -198.95)
+const HQ_GATE_SENTRY_E := Vector3( 5.40, 2.52, -198.95)
 const HQ_COURTYARD_PATROL_POINTS: Array[Vector3] = [
-	Vector3(-19.2, 2.52, -227.0),
-	Vector3( 19.2, 2.52, -227.0),
-	Vector3( 19.2, 2.52, -202.8),
-	Vector3( 10.2, 2.52, -202.8),
-	Vector3( 10.2, 2.52, -204.8),
-	Vector3(-10.2, 2.52, -204.8),
-	Vector3(-10.2, 2.52, -202.8),
-	Vector3(-19.2, 2.52, -202.8),
+	Vector3(-17.80, 2.52, -206.40),
+	Vector3( 17.80, 2.52, -206.40),
+	Vector3( 17.80, 2.52, -204.50),
+	Vector3(-17.80, 2.52, -204.50),
 ]
 
 const PAIR_LINES_CALM: PackedStringArray = [
@@ -87,8 +83,8 @@ var _vball_mesh: MeshInstance3D = null
 var _vball_active: bool = false
 var _vball_t: float = 0.0
 var _vball_duration: float = 1.45
-var _vball_from: Vector3 = Vector3(-19.2, 4.1, -153.0)
-var _vball_to: Vector3 = Vector3(-12.8, 4.1, -153.0)
+var _vball_from: Vector3 = VBALL_CENTER + Vector3(-3.2, 1.58, 0.0)
+var _vball_to: Vector3 = VBALL_CENTER + Vector3(3.2, 1.58, 0.0)
 var _vball_to_team: int = 1
 var _vball_players: Array[IslandNPC] = []
 var _vball_shout_cd: float = 5.0
@@ -481,7 +477,8 @@ func _resolve_garrison_override(npc: IslandNPC, idx: int, hr: float, radar_shift
 				if v_pos >= 0:
 					return _vball(0 if v_pos < 3 else 1, v_pos)
 				if grp == "marine" or grp == "visitor":
-					return _outdoor(Vector3(-24.0 + float(idx % 6) * 2.6, 2.52, -145.5), 0.0, "wave", "talk_pair", "none", 2.4, "run")
+					# SE cheering edge (Z = -117.8, X in [-117.5..-106.5]), strictly outside SW camera zone X[-130..-120], Z[-122..-114]!
+					return _outdoor(VBALL_CENTER + Vector3(-1.5 + float(idx % 6) * 2.2, 0.0, 7.2), 0.0, "wave", "talk_pair", "none", 1.4, "run")
 			else:
 				if id == "lib_guitar":
 					return _indoor("library_hall", "stage_guitar", "play_guitar", "play_guitar", "guitar", "guitar", Vector3(-206.4, 2.52, -218.0))
@@ -826,7 +823,8 @@ func _resolve_goal_for_npc(
 				var sunset_bunker := _resolve_radar_bunker_shift(id, radar_shift)
 				if not sunset_bunker.is_empty():
 					return sunset_bunker
-				return _outdoor(Vector3(-25.0 + float(idx % 3) * 2.4, 2.52, -147.0), -0.3, "wave", "idle", "none")
+				# North central cheering terrace (Z = -132.5, clear of West/East bleachers), facing South onto court!
+				return _outdoor(VBALL_CENTER + Vector3(-2.4 + float(idx % 3) * 2.2, 0.0, -7.5), PI, "wave", "idle", "none", 1.2)
 			"cultural_night":
 				if id == "radar_s2b":
 					return _indoor("library_hall", "audience_1", "sit_chair", "sit_talk", "none", "none", Vector3(-206.4, 2.52, -218.0))
@@ -1067,7 +1065,8 @@ func _resolve_goal_for_npc(
 					return _indoor("guest_house", "reception", "sit_chair", "sit_talk", "none", "none", Vector3(-31.8, 2.52, -172.0))
 				elif v_idx == 3:
 					return _indoor("guest_house", "sit_tea", "drink_tea", "sit_talk", "tea_cup", "tea_cup", Vector3(-31.8, 2.52, -172.0))
-				return _outdoor(Vector3(-26.0 + float(v_idx) * 2.2, 2.52, -146.5), -0.4, "wave", "talk_pair", "none", 2.5)
+				# SE cheering edge (Z = -117.8, X = -113.0 / -110.6), well clear of SW broadcast camera!
+				return _outdoor(VBALL_CENTER + Vector3(3.0 + float(v_idx) * 2.4, 0.0, 7.2), 0.25, "wave", "talk_pair", "none", 1.6)
 			"cultural_night":
 				# Nghệ sĩ ưu tú Phạm Ngọc Anh sings on Cultural Hall stage; vis_3 & vis_4 chat over tea in guest_house!
 				if v_idx == 1:
@@ -1170,13 +1169,17 @@ func _resolve_goal_for_npc(
 				"afternoon_drill":
 					if s_num == 2 or s_num == 4 or s_num == 6:
 						return _indoor(house_id, "study", "study_class", "read_book", "book", "book", house_door)
-					return _outdoor(Vector3(-152.0 + float(s_num) * 4.2, 2.48, -206.0), 0.0, "wave", "talk_pair", "volleyball" if s_num == 1 else "book", 4.5, "run")
+					# Play safely inside the new Primary School yard (X[-152..-130], Z[-232.0..-230.5], clear of flagpole/drum/benches!)
+					var yard_x := -144.8 if s_num == 1 else (-138.8 if s_num == 3 else -133.4)
+					var yard_z := -231.2 if s_num == 1 else (-231.4 if s_num == 3 else -231.0)
+					return _outdoor(Vector3(yard_x, 2.52, yard_z), 0.0, "wave", "talk_pair", "volleyball" if s_num == 1 else "book", 1.6, "run")
 				"fleet_return":
 					if s_num == 3 or s_num == 6:
 						return _indoor(house_id, "study", "study_class", "read_book", "book", "book", house_door)
 					return _outdoor(Vector3(-152.0 + float(s_num) * 4.2, 2.48, -206.0), 0.0, "wave", "talk_pair", "volleyball" if s_num == 1 else "book", 4.5, "run")
 				"sports_sunset":
-					return _outdoor(Vector3(-24.0 + float(s_num) * 2.2, 2.52, -160.0), 0.0, "wave", "talk_pair", "none", 3.0, "run")
+					# Cheering along North central terrace (Z = -132.5, X in [-120.2..-111.7]), clear of bleachers & SW camera!
+					return _outdoor(VBALL_CENTER + Vector3(-4.2 + float(s_num - 1) * 1.7, 0.0, -7.5), PI, "wave", "talk_pair", "none", 1.2, "run")
 				"cultural_night":
 					return _indoor(house_id, "study", "study_class", "read_book", "book", "book", house_door)
 				_:
@@ -1186,7 +1189,7 @@ func _resolve_goal_for_npc(
 		if id == "lib_guitar":
 			match phase:
 				"flag_ceremony": return _plaza_ceremony(-14.0, -134.0)
-				"sports_sunset": return _outdoor(Vector3(-21.0, 2.52, -145.0), 0.2, "play_guitar", "wave", "guitar", 1.8)
+				"sports_sunset": return _outdoor(VBALL_CENTER + Vector3(7.5, 0.0, 7.2), 0.45, "play_guitar", "wave", "guitar", 1.4)
 				"cultural_night":
 					# Đêm Văn Nghệ — plays Guitar on Stage inside library_hall!
 					return _indoor("library_hall", "stage_guitar", "play_guitar", "play_guitar", "guitar", "guitar", Vector3(-206.4, 2.52, -218.0))
@@ -1328,7 +1331,7 @@ func _resolve_goal_for_npc(
 			return _outdoor(Vector3(-130.0 - float(c_num) * 7.5, 2.48, -196.0), 0.4, "talk_pair", "idle", "none", 3.8)
 		"sports_sunset":
 			if c_num == 1:
-				return _outdoor(Vector3(-12.0, 2.52, -145.0), 0.0, "wave", "talk_pair", "none", 2.5)
+				return _outdoor(VBALL_CENTER + Vector3(0.8, 0.0, 7.2), 0.0, "wave", "talk_pair", "none", 1.6)
 			elif c_num == 4:
 				return _indoor(my_house, "cook", "cook_stir", "idle", "cooking_pan", "tea_cup", my_door)
 			elif c_num == 5:
@@ -1478,7 +1481,7 @@ func _resolve_hq_guard_goal(id: String, combat_alert: bool, parade_salute: bool)
 		var alt := "salute" if parade_salute else "idle"
 		return _outdoor(sentry_pos, PI, act, alt, "rifle", 0.0, "march")
 
-	# hq_guard_3 & hq_guard_4 walk steadily on opposite sides of the audited 8-waypoint courtyard loop!
+	# hq_guard_3 & hq_guard_4 walk steadily on opposite sides of the audited 4-waypoint front-courtyard loop!
 	var loop_pts := _hq_patrol_loop_guard3 if id == "hq_guard_3" else _hq_patrol_loop_guard4
 	if loop_pts.is_empty():
 		loop_pts = PackedVector3Array(HQ_COURTYARD_PATROL_POINTS)
@@ -1862,7 +1865,7 @@ func _spawn_all_56_npcs() -> void:
 		elif npc.npc_id == "hq_guard_3":
 			_hq_patrol_loop_guard3 = _build_shifted_hq_patrol_loop(seed_val, 0)
 		elif npc.npc_id == "hq_guard_4":
-			_hq_patrol_loop_guard4 = _build_shifted_hq_patrol_loop(seed_val, 4)
+			_hq_patrol_loop_guard4 = _build_shifted_hq_patrol_loop(seed_val, 2)
 
 	# Wire zero-allocation peer reference for multi-directional soft NPC separation!
 	for npc in npcs:

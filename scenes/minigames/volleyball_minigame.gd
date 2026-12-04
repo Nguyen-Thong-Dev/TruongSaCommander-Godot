@@ -4,7 +4,7 @@ class_name VolleyballMinigame
 ## V3.0.0 Interactive 3v3 Volleyball Mini-Game (`scenes/minigames/volleyball_minigame.gd`)
 ## - Metal iOS 60 FPS Guardrails: 0 dynamic lights, cast_shadow = OFF on match players/ball/trail,
 ##   zero runtime allocations in _process(), 16-bit PCM procedural SFX (0 MB assets, 0 ObjectDB leaks).
-## - 3v3 Court Match at Truong Sa Volleyball Court (-16.0, 2.52, -153.0), First-to-5 Set Format (45-60s):
+## - 3v3 Court Match at Truong Sa Volleyball Court (-116.0, 2.52, -125.0), First-to-5 Set Format (45-60s):
 ##   * Team Thu Truong (West, facing East yaw = -PI/2): Live Thu Truong player avatar (3rd-person) + 2 Navy Teammates
 ##   * Team Lu Doan 147 (East, facing West yaw = +PI/2): 3 Brigade 147 Marine Opponents
 ## - True 3D parabolic ball arcs, animated jump-spikes, glowing 6-sphere golden-cyan spike trail,
@@ -13,14 +13,14 @@ class_name VolleyballMinigame
 signal minigame_started()
 signal minigame_finished(summary: Dictionary)
 
-const DEFAULT_COURT_CENTER := Vector3(-16.0, 2.52, -153.0)
+const DEFAULT_COURT_CENTER := Vector3(-116.0, 2.52, -125.0)
 const TARGET_SCORE: int = 5
 const BALL_RADIUS: float = 0.15
 const TRAIL_COUNT: int = 6
 const SAMPLE_RATE: int = 22050
 
 # Relative court offsets (Net along local X = 0, top Y ~ +2.48m above court_center.y)
-const PLAYER_SLOT_OFFSET := Vector3(-3.2, 0.0, 0.0) # (-19.2, 2.52, -153.0)
+const PLAYER_SLOT_OFFSET := Vector3(-3.2, 0.0, 0.0) # (-119.2, 2.52, -125.0)
 const TEAMMATE_OFFSETS: Array[Vector3] = [
 	Vector3(-4.4, 0.0, -2.6), # Navy Teammate 1 (North-West Setter)
 	Vector3(-5.8, 0.0, 2.4),  # Navy Teammate 2 (South-West Defender)
@@ -32,8 +32,8 @@ const OPPONENT_OFFSETS: Array[Vector3] = [
 ]
 
 # Elevated scenic broadcast camera angled behind-and-above Team Thu Truong
-const CAM_OFFSET := Vector3(-11.5, 4.28, 7.5)    # Default -> (-27.5, 6.80, -145.5)
-const CAM_LOOK_OFFSET := Vector3(1.5, 1.08, 0.0) # Default -> (-14.5, 3.60, -153.0)
+const CAM_OFFSET := Vector3(-11.5, 4.28, 7.5)    # Default -> (-127.5, 6.80, -117.5)
+const CAM_LOOK_OFFSET := Vector3(1.5, 1.08, 0.0) # Default -> (-114.5, 3.60, -125.0)
 
 # Shrinking Timing Ring calibration (u in [0..1] along incoming flight toward Thu Truong)
 const TARGET_U: float = 0.78

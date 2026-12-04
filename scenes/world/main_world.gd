@@ -59,7 +59,7 @@ const OUTDOOR_LIFE_SPOTS: Array[Dictionary] = [
 	{"id": "civic_lighthouse", "pos": Vector3(86.0, 2.55, -184.0), "rad": 5.5, "prompt": "[E] Kiểm Tra Đèn Hải Đăng 30m Trước Đêm Giông"},
 	{"id": "civic_pagoda", "pos": Vector3(114.0, 2.55, -184.0), "rad": 5.5, "prompt": "[E] Dâng Hương Cầu Bình An Tại Chùa Trường Sa"},
 	{"id": "civic_veg_garden", "pos": Vector3(-94.0, 2.50, -244.0), "rad": 5.5, "prompt": "[E] Hái Rau Xanh & Nấu Liên Hoan Quân Dân"},
-	{"id": "volleyball_court", "pos": Vector3(-16.0, 2.52, -153.0), "rad": 6.5, "prompt": "[E] Đánh Bóng Chuyền 3v3"},
+	{"id": "volleyball_court", "pos": Vector3(-116.0, 2.52, -125.0), "rad": 6.5, "prompt": "[E] Đánh Bóng Chuyền 3v3"},
 ]
 
 var _sky_mat: ShaderMaterial = null
@@ -389,7 +389,7 @@ func _start_volleyball_minigame() -> void:
 		return
 	_prepare_for_minigame()
 	_volleyball_minigame.call("start_minigame", _player, {
-		"court_center": Vector3(-16.0, 2.52, -153.0),
+		"court_center": Vector3(-116.0, 2.52, -125.0),
 		"living_ai": _living_ai,
 	})
 

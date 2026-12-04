@@ -240,8 +240,8 @@ func issue_garrison_order(order_id: String) -> String:
 			if is_day:
 				if IslandLifeEvents != null:
 					IslandLifeEvents.unlock_diary("d24")
-				GameState.set_gps_pin("Sân Bóng Chuyền 3v3", Vector3(-16.0, 2.52, -153.0), "volleyball")
-				msg = "[CHỈ HUY] GIAO LƯU THỂ THAO: Mở trận Bóng chuyền 3v3 sôi nổi tại Sân trung tâm Quảng trường!"
+				GameState.set_gps_pin("Sân Bóng Chuyền 3v3", Vector3(-116.0, 2.52, -125.0), "volleyball")
+				msg = "[CHỈ HUY] GIAO LƯU THỂ THAO: Mở trận Bóng chuyền 3v3 sôi nổi tại Công viên Thể thao Ven Biển Nam!"
 			else:
 				GameState.set_gps_pin("Nhà Văn Hóa · Đêm Guitar", Vector3(-206.4, 2.52, -218.0), "guitar")
 				msg = "[CHỈ HUY] ĐÊM VĂN NGHỆ TRƯỜNG SA: Ban nhạc Guitar & quân dân hội tụ tại Nhà Văn Hóa!"
