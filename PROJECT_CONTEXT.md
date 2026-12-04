@@ -1,9 +1,9 @@
-# PROJECT_CONTEXT.md — Kiến Trúc & Bản Đồ Hệ Thống (Trường Sa: Chỉ Huy Trưởng `v6.0.3`)
+# PROJECT_CONTEXT.md — Kiến Trúc & Bản Đồ Hệ Thống (Trường Sa: Chỉ Huy Trưởng `v6.0.4`)
 
 > **Dự án:** Trường Sa: Chỉ Huy Trưởng (`C:\TruongSaCommander_Godot4`)  
-> **Phiên bản:** **`v6.0.3`**  
+> **Phiên bản:** **`v6.0.4`**  
 > **Engine:** Godot `4.7.2-stable` (`Forward Mobile` -> `Metal` iOS / `Vulkan` Windows) | **Physics:** `Jolt Physics`  
-> **Trạng thái kiểm toán `v6.0.3`:** `71` script `.gd`, `39` scene `.tscn`, `9` shader `.gdshader` | Thư mục `assets/` `25.47 MB` (`.ipa` `< 58 MB`) | GPU Vulkan 3D Draw Calls `146–242 DC` trên các góc máy gameplay (`< 300 DC`) | `0` đèn động ngoài trời | `0/71` file `.gd` chứa Unicode emoji/mũi tên (`94` icon vector `UIIcons`) | `0` ObjectDB leak | **84 NPC** `LivingIslandAI` (đúng 100% tốc độ `move_and_slide` 60 Hz, 0 trượt chân, LOD theo camera hoạt động) + 6 thợ xưởng + 2 KSV ATC + 5 chiến sĩ DK1 | NavMesh offline `245.2 KB` (`3,268` đỉnh / `4,624` đa giác) | **54/54** kiểm định live Vulkan GPU & CLI ĐẠT.
+> **Trạng thái kiểm toán `v6.0.4`:** `76` script `.gd`, `41` scene `.tscn`, `9` shader `.gdshader` | Thư mục `assets/` `25.47 MB` (`.ipa` `< 58 MB`) | GPU Vulkan 3D Draw Calls `22–199 DC` (Peak **`199 DC < 300 DC`** cả khi phóng tên lửa `S-400`/`Bastion-P`; `CSB 8002 = 24 DC`, `CSBRhibCano = 3 DC`) | `0` đèn động ngoài trời | `0/76` file `.gd` & `0/41` file `.tscn` chứa Unicode emoji/mũi tên (`UIIcons`) | `0` ObjectDB leak | **25 nội thất cô lập** (5 phòng Layer 1/2) + **5 khoang `CSB 8002`** + **84 NPC** `LivingIslandAI` + 6 thợ xưởng + 2 KSV ATC + 5 chiến sĩ DK1 | NavMesh offline `245.2 KB` (`3,268` đỉnh / `4,624` đa giác) | **71/71** kiểm định live Vulkan GPU ĐẠT.
 
 ---
 
@@ -14,24 +14,24 @@
 - **8 Autoloads (theo thứ tự khởi chạy):**
   1. `UIIcons` (`autoload/UIIcons.gd`) — Bộ **94** biểu tượng vector/procedural thuần mã (gồm `arrow_left`, `arrow_right`, `gps`, `anchor`, `radar`, ...) cho toàn bộ HUD, Tablet, Minimap & Toast (**Zero Unicode Emoji trên iOS**).
   2. `GameState` (`autoload/GameState.gd`) — Thời gian 24h, thời tiết, **5 cấp độ sóng biển (`wave_scale_level` `0..4`)**, **Full HD+ MetalFX (`resolution_3d_scale`, `fps_cap` 30/60)**, **cài đặt độc lập bền vững (`user://truongsa_settings.json`: `hud_ui_scale`, `joystick_fixed`, `joystick_scale`, `joystick_offset`)**, chu kỳ nắng/trăng AgX, GPS pin & trạng thái phương tiện.
-  3. `OceanPhysics` (`autoload/OceanPhysics.gd`) — 6 sóng Gerstner Trochoidal (`sum(Q*k*A) <= 0.72` khớp 1:1 GPU shader), lực nổi 4 điểm cho tàu/bơi và **bộ định tuyến biển tránh vật cản dùng chung** (`clamp_marine_destination`, `build_safe_marine_route` tránh Trường Sa, cầu cảng/đê Đông Nam, 3 đảo vệ tinh & DK1/15).
-  4. `InteriorManager` (`autoload/InteriorManager.gd`) — Quản lý 22 nội thất cô lập tại `InteriorStage` (`Y = -180m`), chuyển cảnh mượt 0.25s, **chuyển đổi liền mạch Ngoài <-> 5 Khoang FPP `Kilo 636` đang hành trình/lặn (`enter_building_with_swap` / `exit_to_vehicle_with_swap`)**, **cách ly Visual Layer 1/2 cho cả `uav_ops` (#21) lẫn `commander_home` (#1)** & đồng bộ NPC theo khung giờ.
+  3. `OceanPhysics` (`autoload/OceanPhysics.gd`) — 6 sóng Gerstner Trochoidal (`sum(Q*k*A) <= 0.72` khớp 1:1 GPU shader), lực nổi 4 điểm cho tàu/bơi và **bộ định tuyến biển tránh vật cản dùng chung** (`clamp_marine_destination`, `build_safe_marine_route` hỗ trợ thêm profile mớn nước nông `"rhib"` cập sát bãi cát Trường Sa `t=1.095`, cầu cảng 6 đảo vệ tinh `1.07` & bờ Tây DK1 `R=19.5m`).
+  4. `InteriorManager` (`autoload/InteriorManager.gd`) — Quản lý **25 nội thất cô lập** tại `InteriorStage` (`Y = -180m`), chuyển cảnh mượt 0.25s, **chuyển đổi liền mạch Ngoài <-> 5 Khoang FPP `Kilo 636` đang hành trình/lặn (`enter_building_with_swap` / `exit_to_vehicle_with_swap`)**, **cách ly Visual Layer 1/2 cho 5 phòng (`commander_home` #1, `uav_ops` #21, `bastion_ops` #23, `s400_ops_nw` #24, `s400_ops_ne` #25)** & tổng quát hóa `set_external_uav_pilot_view()` cho cả UAV lẫn quan sát phóng tên lửa thực địa.
   5. `IslandCommandManager` (`autoload/IslandCommandManager.gd`) — Lệnh trực chiến toàn đảo, điều động tàu `HQ-571`, trực thăng tiếp tế `VN-8618`, báo động S-400/Bastion-P & nhiệm vụ chỉ huy.
-  6. `AudioManager` (`autoload/AudioManager.gd`) — Tổng hợp âm thanh PCM thuần GDScript (biển vỗ êm dịu đã loại tạp âm cao tần, động cơ ấm trầm, còi tàu, sonar, súng/trực thăng, nhạc đệm) với `0` file âm thanh nặng và `0` ObjectDB leak.
+  6. `AudioManager` (`autoload/AudioManager.gd`) — Tổng hợp âm thanh PCM thuần GDScript (biển vỗ êm dịu, động cơ ấm trầm, pháo hạm 76mm, phóng lạnh tên lửa, động cơ xoay hướng, kích nổ ramjet, khóa radar, vụ nổ tên lửa/cột nước, còi tàu, sonar, súng/trực thăng) với `0` file âm thanh nặng và `0` ObjectDB leak.
   7. `IslandLifeEvents` (`autoload/IslandLifeEvents.gd`) — Lịch sinh hoạt quân dân, sự kiện cầu cảng, phiên chợ sáng/chiều & thông báo phát thanh đảo.
   8. `SaveManager` (`autoload/SaveManager.gd`) — Lưu/nạp JSON tại `user://truongsa_save.json` (lưu bền vững `wave_scale_level` mặc định `2` cho save cũ v4/v5, hỗ trợ lưu an toàn trên tầng 4 Tháp ATC, khuôn viên Sở Chỉ Huy và khu xưởng Zone B Molniya).
 
 ---
 
-## 2. Cây Thư Mục Thực Tế (`v6.0.3`)
+## 2. Cây Thư Mục Thực Tế (`v6.0.4`)
 
 ```text
 C:\TruongSaCommander_Godot4\
-├── project.godot                  # Config Godot 4.7.2, v6.0.3, Jolt, Metal iOS, 8 Autoloads
-├── export_presets.cfg             # Preset iOS (UNSIGNED01 + export_project_only + shader_baker + gaming_tier, v6.0.3) & Windows x64
+├── project.godot                  # Config Godot 4.7.2, v6.0.4, Jolt, Metal iOS, 8 Autoloads
+├── export_presets.cfg             # Preset iOS (UNSIGNED01 + export_project_only + shader_baker + gaming_tier, v6.0.4) & Windows x64
 ├── apps.json                      # SideStore/AltStore Source metadata (auto-update bởi CI)
-├── GEMINI.md                      # Quy tắc bất biến Metal iOS 60 FPS & quy trình xác minh v6.0.3
-├── PROJECT_CONTEXT.md             # Tài liệu kiến trúc & bản đồ tọa độ hệ thống v6.0.3 (file này)
+├── GEMINI.md                      # Quy tắc bất biến Metal iOS 60 FPS & quy trình xác minh v6.0.4
+├── PROJECT_CONTEXT.md             # Tài liệu kiến trúc & bản đồ tọa độ hệ thống v6.0.4 (file này)
 ├── .github/workflows/
 │   └── build-ios-ipa.yml          # CI macos-latest: export Xcode + xcodebuild unsigned .ipa + Release
 ├── autoload/ (8)                  # UIIcons.gd, GameState.gd, OceanPhysics.gd, InteriorManager.gd,
@@ -61,7 +61,7 @@ C:\TruongSaCommander_Godot4\
 │   │   ├── FloraMultiMesh.tscn + flora_multimesh.gd                # MultiMesh cây Bàng Vuông, Phong Ba, Phi Lao, cỏ ven biển
 │   │   ├── IslandStreetLife.tscn + island_street_life.gd           # Tiểu cảnh đường phố, đèn, băng rôn, ghế nghỉ, cọc bích
 │   │   └── truong_sa_navmesh.tres                                  # Offline NavMesh (245.2 KB; 3,268 đỉnh / 4,624 đa giác)
-│   ├── interiors/ (11 .tscn + 12 .gd)
+│   ├── interiors/ (13 .tscn + 13 .gd)
 │   │   ├── interior_visual_utils.gd                                # Chuẩn chiếu sáng mềm nội thất (0 LightmapGI)
 │   │   ├── CommanderHomeInterior.tscn + commander_home_interior.gd # [V6.0] 2 cửa sổ Nam SubViewport 512x288 15Hz nhìn Quân Cảng thật + parallax
 │   │   ├── CommanderOfficeInterior.tscn + commander_office_interior.gd
@@ -72,19 +72,22 @@ C:\TruongSaCommander_Godot4\
 │   │   ├── SubmarineInterior.tscn + submarine_interior.gd          # 5 khoang Kilo 636 HQ-182 (lái tàu ngay từ khoang CIC)
 │   │   ├── CivilianHousesInterior.tscn + civilian_houses_interior.gd # 7 biến thể (Nhà Khách Thủ Đô + 6 Nhà Dân)
 │   │   ├── PublicServicesInterior.tscn + public_services_interior.gd # 6 biến thể (Y tế, Trường, Thư viện, Nhà Ga, Quán, Âu Tàu)
-│   │   └── UAVOpsInterior.tscn + UAVBarracksInterior.tscn + uav_battalion_interior.gd
+│   │   ├── UAVOpsInterior.tscn + UAVBarracksInterior.tscn + uav_battalion_interior.gd
+│   │   ├── BastionOpsInterior.tscn + bastion_ops_interior.gd       # [V6.0.4] Hầm Chỉ Huy Bastion-P Layer 1/2 (SubViewport 384x240 8Hz + Monolit-B)
+│   │   └── S400OpsInterior.tscn + s400_ops_interior.gd             # [V6.0.4] Hầm Chỉ Huy S-400 NW/NE Layer 1/2 (SubViewport 384x240 8Hz + 55K6E)
 │   ├── vehicles/
 │   │   ├── CommanderJeep.tscn + commander_jeep.gd                  # Jeep UAZ-469 (nút lái Trái/Phải + Ga/Phanh đa chạm, bám đuôi mượt, Tài xế Hùng)
 │   │   ├── IslandTraffic.tscn + island_traffic.gd                  # Xe vận tải Kamaz 6x6, xe tra nạp sân bay, BTR-60PB tuần tra
 │   │   ├── CQBoat.tscn + cq_boat.gd                                # [V6.0] Xuồng CQ-01 (lướt bật đỉnh sóng, GPS Autopilot + Neo Cảng)
 │   │   ├── SSN189Submarine.tscn + ssn189_submarine.gd + kilo_636_builder.gd # [V6.0] Kilo 636 HQ-182 (bọt cắt mũi nổi, lặn <-10m êm, GPS Autopilot + Neo Cảng)
-│   │   ├── CSB8002Vessel.tscn + csb8002_vessel.gd + csb8002_model_builder.gd + csb_sar_heli.gd # [V6.0] Buồng lái 360° Y=11.40m vượt ống khói 12.84m, cầu thang 2 nhịp, sóng/bọt đập mũi, đuôi bọt cong, GPS + Neo Cảng, SAR đậu tiến
+│   │   ├── CSB8002Vessel.tscn + csb8002_vessel.gd + csb8002_model_builder.gd + csb_sar_heli.gd # [V6.0.4] 24 DC: Pháo hạm 76mm mũi, hành lang 360°, 5 khoang nội thất, 3 ghế CIC (76mm/23mm/2 vòi rồng độc lập), thang dây & davit mạn trái, Thuyền Phó AI bàn giao Flycam
+│   │   ├── csb_rhib_cano.gd                                        # [V6.0.4] Canô cao tốc RHIB CSB 8002-01 (3 DC, 0 đèn động, hạ/cẩu davit 2.2s, mớn nước nông & Thủy Thủ Lái 8 đích)
 │   │   ├── ec225_model_builder.gd                                  # [V6.0] Airbus H225/EC-225 siêu thực 16 mặt cắt, 3 livery cached (5 DC)
 │   │   ├── SurfaceFleet.tscn + surface_fleet.gd + hq571_model_builder.gd # Tàu vận tải HQ-571 Trường Sa (K122, 5 pha)
 │   │   ├── Casa212Aviation.tscn + casa212_aviation.gd              # Máy bay tuần thám biển CASA-212 hoạt động tại sân bay
 │   │   ├── HelicopterEC225.tscn + helicopter_ec225.gd              # Trực thăng EC-225 Thủ Trưởng (dùng EC225ModelBuilder, HUD thoáng)
 │   │   ├── dk1_resupply_heli.gd                                    # Trực thăng tiếp tế tự hành VN-8618 (dùng EC225ModelBuilder)
-│   │   └── commander_drone.gd                                      # Flycam cá nhân CommanderDrone (Manual/Orbit/Tour/RTH)
+│   │   └── commander_drone.gd                                      # [V6.0.4] Flycam cá nhân & Hạm Đội (phóng/RTH bám đuổi tàu CSB 8002 đang chạy vượt cột radar 24.8m)
 │   ├── characters/
 │   │   ├── humanoid_rig_helper.gd                                  # Khung xương 17 xương chuẩn FK (đi bộ, bơi, chào, hàn điện, gõ radar)
 │   │   ├── PlayerCommander.tscn + player_commander.gd              # Thủ Trưởng (đi bộ, chạy, bơi biển, leo cầu thang ATC/DK1/CSB, tương tác)
@@ -98,12 +101,13 @@ C:\TruongSaCommander_Godot4\
 │   │   ├── ExplorationHUD.tscn + exploration_hud.gd                # [V6.0.2] HUD đi bộ/bơi + Joystick Cố Định tùy chỉnh + thanh Kilo 636 FPP + nút 54-62pt
 │   │   ├── VehicleHUD.tscn + vehicle_hud.gd                        # [V6.0.2] Nút lái Trái/Phải 88x74 + bàn đạp Ga/Phanh 94x74 đa chạm + Chạy GPS & Neo Cảng
 │   │   ├── SubmarineHUD.tscn + submarine_hud.gd                    # [V6.0.2] EOT + RudderHelm + nút Vào Khoang [C] + preset độ sâu 64x48 + Sonar 108x108
-│   │   ├── csb8002_hud.gd                                          # [V6.0.2] EOT + RudderHelm + Chạy GPS & Neo Cảng + SAR-01 + Đi Trong Tàu [C]
+│   │   ├── csb8002_hud.gd                                          # [V6.0.4] EOT + RudderHelm + Flycam + Hạ/Thu Canô + tâm ngắm EO/FCS 76mm/23mm + thanh tác chiến CIC 2 vòi rồng độc lập
+│   │   ├── defense_fire_control_hud.gd                             # [V6.0.4] Bảng điều khiển hỏa lực Radar Bastion-P / S-400 + thanh góc máy 1 chạm (Mặt Đất / Bám Tên Lửa / Đầu Dò / Về Phòng Chỉ Huy)
 │   │   ├── uav_pilot_hud.gd                                        # [V6.0.2] HUD điều khiển UAV-01 & CommanderDrone đồng bộ Joystick Cố Định/Di Động
-│   │   ├── CommanderTablet.tscn + commander_tablet.gd              # [V6.0.2] Bản đồ GPS (vùng chạm POI 36px), Chỉ Huy, Dân Vận, Hồ Sơ, Tab 5 dùng chung SettingsPanelView
+│   │   ├── CommanderTablet.tscn + commander_tablet.gd              # [V6.0.4] Bản đồ GPS (thêm điểm đi nhanh Trận Địa Bastion-P & S-400), Chỉ Huy, Dân Vận, Hồ Sơ, Tab 5 dùng chung SettingsPanelView
 │   │   └── perf_analog_hud.gd                                      # [V6.0.2] Bảng đo FPS/Draw Calls/VRAM thực thời (font 12-14px, nút 38x36)
 │   ├── minigames/ (3)             # fishing_minigame.gd, guitar_minigame.gd, volleyball_minigame.gd
-│   └── systems/ (1)               # sit_chill_controller.gd (ngồi nghỉ băng ghế, ngắm biển/quảng trường)
+│   └── systems/ (2)               # sit_chill_controller.gd (ngồi nghỉ), missile_defense_simulator.gd ([V6.0.4] động cơ phóng lạnh 6 pha Bastion-P P-800 Oniks & S-400 48N6E3)
 ├── scripts/ (8 Python)            # Sinh texture PBR/biển hiệu/lá cây/nội thất/nhân vật & update_apps_json.py
 └── assets/                        # models, textures, icons (25.47 MB)
 ```
@@ -122,7 +126,7 @@ C:\TruongSaCommander_Godot4\
 | **Chợ Thị Trấn Trường Sa** | `(-83.0, 2.48, -179.0)` | Pocket B (`18m x 14m`), lối nối mở rộng `9m` ra đường trục, tiểu thương cố định & lịch đi chợ theo khung giờ |
 | **Nhà Riêng Thủ Trưởng** | `(115.85, 2.85, -125.2)` | Gara Jeep, giường ngủ (lưu game & qua ngày), **2 cửa sổ mặt Nam nhìn trực tiếp ra Quân Cảng thật** (`SubViewport 512×288 @ 15 Hz` + parallax) |
 | **Doanh Trại Lữ Đoàn HQĐB 147** | `x ∈ [148..246], z ∈ [-245.5..-150.5]` | Cửa `(196, 2.80, -219.2)`, bãi vượt vật cản & khu xà đơn/xà kép hoạt ảnh chuẩn FK |
-| **3 Trận Địa Tên Lửa (`S-400` & `Bastion-P`)** | NW `(-221, -280)` · NE `(221, -278)` · SE `(169, -134)` | Khuôn viên quân sự kiên cố kèm cổng & bục kiểm tra SSCĐ |
+| **3 Trận Địa Tên Lửa (`S-400` & `Bastion-P`)** | NW `(-221, -280)` · NE `(221, -278)` · SE `(169, -134)` | Khuôn viên kiên cố có **3 cửa hầm chỉ huy Layer 1/2 (`bastion_ops`, `s400_ops_nw`, `s400_ops_ne`)**, bệ phóng K-340P & 5P85SM nâng hạ 90° thật, điểm đi nhanh Tab 1 `(146, 2.65, -138)` & `(-196, 2.65, -280)` |
 | **Sân Bay & Tiểu Đoàn UAV** | Cổng `(24.0, 2.52, -254.0)` | Đường băng `09/27` CASA-212, bãi `EC-225` `(128, 2.66, -266)`, bãi tiếp tế `VN-8618` `(156, 2.66, -266)` (cả 2 dùng `EC225ModelBuilder`), hangar UAV `(-116, 2.52, -274.5)` |
 
 ### 3.2. Hạm Đội, Quân Cảng Mở Rộng & Khu Xưởng Sửa Chữa Molniya
@@ -130,7 +134,7 @@ C:\TruongSaCommander_Godot4\
 |---|---|---|
 | **Quân Cảng — Cầu 1** | `x ∈ [10..126], z ∈ [-10..6]` | Bến tàu ngầm **`Kilo 636 HQ-182`** `(68, 0, 16.5)` (bọt cắt mũi nổi, lặn dưới `-10m` êm tuyệt đối, GPS Autopilot cả nổi/lặn + 1 chạm Neo Cảng), bến **`CQ-01`** `(106, 0, -17.6)` (lướt bật đỉnh sóng, GPS + Neo Cảng) |
 | **Quân Cảng — Cầu 2** | `x ∈ [142..158], z ∈ [6..100]` | Mạn Tây: **`Kilo 636 HQ-183`** (tĩnh); Mạn Đông: **`Molniya 1241.8 HQ-377`** |
-| **Quân Cảng — Cầu 3** | `x ∈ [210..226], z ∈ [6..108]` | Mạn Tây: **`Molniya 1241.8 HQ-378`**; Mạn Đông: **`CSB 8002` (DN-2000)** `(236.5, 0, 58)` — **Buồng Lái kính 360° nâng lên `Y = 11.40m` (mắt `13.36m`) vượt hẳn 2 ống khói (`12.84m`)**, cầu thang 2 nhịp liền mạch, trực thăng **`EC-225 SAR-01`** đậu **thuận chiều mũi tàu**, GPS Autopilot + 1 chạm Neo Cảng |
+| **Quân Cảng — Cầu 3** | `x ∈ [210..226], z ∈ [6..108]` | Mạn Tây: **`Molniya 1241.8 HQ-378`**; Mạn Đông: **`CSB 8002` (DN-2000)** `(236.5, 0, 58)` (`24 DC`) — **Buồng Lái kính 360° (`Y = 11.40m`), tháp pháo hạm 76mm mũi tàu, lối đi 360° quanh thân, 5 khoang nội thất (CIC 3 ghế vũ khí / Phòng Nghỉ / Phòng Ăn / Hậu Cần / Phòng Máy), Thang Dây & Cần Cẩu Davit hạ/cẩu Canô RHIB `CSB 8002-01` (`3 DC`), phóng Flycam từ tàu đang chạy & trực thăng `EC-225 SAR-01`** |
 | **Khu Xưởng Bảo Dưỡng & Ụ Nổi `Molniya`** | Ụ nổi `(303, 58)` · Bãi Đông `x[315.5..344.5], z[-1.8..4.8]` · Bãi Phụ Tùng `x[315.5..322.5], z[-12.5..-5.5]` | Ụ nổi nâng **`HQ-375`** có giàn giáo 2 tầng ôm mũi/đuôi, đà kê & thanh chống mạn, **3 điểm hàn điện (tia lửa + hồ quang unshaded) + 1 vòi phun rửa vỏ tàu**, **6 kỹ sư/thợ máy 17 xương `HumanoidRigHelper`**, lán hàn, 2 xe oxy–axetylen, máy phát, giá chân vịt/mỏ neo dự phòng — **giữ trống 100% hành lang ray cần cẩu `x ∈ [263.5..344.5], z ∈ [5.6..13.6]`** |
 | **Cảng Hành Khách Đất Liền** | Nhà ga `(-56.0, 2.85, -38.8)` | Tàu vận tải **`HQ-571 Trường Sa`** (K122, `68m x 12.6m`) tự hành 5 pha spline cập bến `(-66.0, 0.0, -24.8)` |
 
@@ -144,13 +148,13 @@ C:\TruongSaCommander_Godot4\
 
 ---
 
-## 4. Danh Mục Nội Thất (22 Nội Thất Cô Lập + 3 Cụm Đi Bộ Liền Mạch Ngoài Trời)
+## 4. Danh Mục Nội Thất (25 Nội Thất Cô Lập + 3 Cụm Đi Bộ Liền Mạch Ngoài Trời)
 
-### 4.1. 22 Nội Thất Cô Lập Quản Lý Bởi `InteriorManager` (`InteriorStage` tại `Y = -180m`, 0 `LightmapGI`)
-- `#1 commander_home` *(Layer 1/2 Live Port Windows 15 Hz)*, `#2 commander_office`, `#3 hq_command` *(Hải Đồ Đông thoáng 100%)*, `#4 radar_ops`, `#5 marine_barracks`, `#6 meteo_station`, `#7 submarine_interior` *(5 khoang Kilo 636)*, `#8 guest_house`, `#9–14 civilian_house_1..6`, `#15 medical_clinic`, `#16 school`, `#17 library_hall`, `#18 mainland_terminal`, `#19 town_cafe`, `#20 seafood_house`, `#21 uav_ops` *(Layer 1/2 Live UAV Feed)*, `#22 uav_barracks`.
+### 4.1. 25 Nội Thất Cô Lập Quản Lý Bởi `InteriorManager` (`InteriorStage` tại `Y = -180m`, 0 `LightmapGI`)
+- `#1 commander_home` *(Layer 1/2 Live Port Windows 15 Hz)*, `#2 commander_office`, `#3 hq_command` *(Hải Đồ Đông thoáng 100%)*, `#4 radar_ops`, `#5 marine_barracks`, `#6 meteo_station`, `#7 submarine_interior` *(5 khoang Kilo 636)*, `#8 guest_house`, `#9–14 civilian_house_1..6`, `#15 medical_clinic`, `#16 school`, `#17 library_hall`, `#18 mainland_terminal`, `#19 town_cafe`, `#20 seafood_house`, `#21 uav_ops` *(Layer 1/2 Live UAV Feed)*, `#22 uav_barracks`, `#23 bastion_ops` *(Layer 1/2 Bastion-P Live TEL + Monolit-B)*, `#24 s400_ops_nw` *(Layer 1/2 S-400 Tây Bắc 55K6E)*, `#25 s400_ops_ne` *(Layer 1/2 S-400 Đông Bắc 55K6E)*.
 
 ### 4.2. 3 Cụm Nội Thất Đi Bộ Liền Mạch Gắn Trực Tiếp Trên Ngoại Thất
-1. **Tàu `CSB 8002` (DN-2000):** Đi bộ không giật qua **Buồng Lái kính 360° (`Y = 11.40m`) <-> Chiếu nghỉ Tầng 2 (`8.40m`) <-> Cầu thang 2 nhịp <-> Phòng CIC (`5.20m`) <-> Phòng sinh hoạt/Y tế <-> Sàn đáp đuôi `SAR-01`** ngay cả khi hành trình `18+ knots`.
+1. **Tàu `CSB 8002` (DN-2000):** Đi bộ 360° ngoài trời (Mũi pháo 76mm <-> Hành lang mạn 1.5m <-> Sàn đáp đuôi `SAR-01`) & **5 khoang nội thất liền mạch** (**Buồng Lái 360° `Y=11.40m` <-> Phòng CIC `5.20m` với 3 ghế tác chiến 76mm/23mm/2 vòi rồng độc lập <-> Phòng Nghỉ & Phòng Ăn `5.20m` <-> Phòng Hậu Cần & Phòng Máy `1.90m`**) + Thang Dây & Bảng Điều Khiển Cần Cẩu Canô RHIB mạn trái ngay cả khi hành trình `18+ knots`.
 2. **Tháp Kiểm Soát Không Lưu `ATC` 4 Tầng:** Đi bộ liền mạch từ sảnh trệt (`2.52m`) qua 8 nhịp cầu thang xoắn (`24.26°`) lên Đài Chỉ Huy kính 360° Tầng 4 (`15.32m`) và bước ra hành lang quan sát bên ngoài (`11.4m x 11.4m`).
 3. **Nhà Giàn `DK1/15` Thế Hệ 3:** Đi bộ liền mạch 2 khối cabin, hành lang, cầu nối, sàn trực thăng `Y = 17.5m` & cầu thang xuống bến mặt nước.
 
@@ -180,6 +184,11 @@ C:\TruongSaCommander_Godot4\
   - *9 HIGH:* Di trú đầy đủ cài đặt save cũ trong `SaveManager.load_game()` chỉ ghi đĩa 1 lần; thêm `SSN189Submarine.clear_interior_walk_and_throttle()` xóa ga tồn đọng ở mọi đường rời khoang; gỡ khóa cứng `ocean_battery_saver = true` khi chuyển chất lượng đồ họa; sửa `UAVPilotHUD._is_point_over_interactive_ui()` kiểm tra `is_visible_in_tree()` + `has_point(pos)`; reset toàn diện `GameState`/phương tiện/NPC khi bấm *Bắt Đầu Hải Trình Mới* sau *Lưu & Về Menu Chính*; chống double-save & ghi đè save khi khóa máy ngoài Menu Chính; khóa `GameState.modal_open` & chặn chạm rơi trên `JoystickCustomizerOverlay`; chặn race condition `InteriorManager.is_transitioning` & tự đóng Photo Mode khi nhấn `[C]`; sửa công thức khóa ga lùi chia đúng `MAX_REVERSE_MPS` trên cả `Kilo 636` và `CSB 8002`.
   - *5 MEDIUM/LOW:* Lưu `base_min_w` chống teo nút `VehicleHUD`, tối ưu kéo `HSlider` chỉ ghi đĩa ở `drag_ended` & cache profile đồ họa ở `MainWorld._apply_graphics_profile()`; tách cờ CLI `--perf-panel` không làm bẩn cấu hình PC & bảo vệ JSON rỗng/sai kiểu; nâng ngưỡng compact `UAVPilotHUD` (`1220px`), `VehicleHUD` (`1060px`), bật `clip_text` cho `_lbl_map_sel`, safe-area + kéo cảm ứng `_input()` cho `PerfAnalogHUD`, nâng Toast `+14px` ở chế độ `submarine` `1.30x`; đồng bộ điều kiện cửa Pier 1 / nắp Kilo 636 (`speed < 0.8`), chạy `on_black` trước `interior_exited` + đồng bộ `_player`, chặn `KEY_F`/`KEY_R` khi đi dạo `CSB 8002`, chuẩn hóa `resolution_3d_scale` mobile `0.75/0.85/0.95` + kiểm tra `SUPPORTS_METALFX_SPATIAL`, miễn trừ `is_external_uav_pilot_view_active()` ở `OpenOceanWorld`, dừng đồng hồ & hiển thị giờ/thời tiết thực tại Menu Chính.
 
+- **V6.0.4 (CSB 8002 76mm/5 Khoang/Canô RHIB/Flycam Hạm Đội & Động Cơ Tên Lửa Phóng Lạnh `Bastion-P`/`S-400`):** 3 Wave mở rộng tác chiến hải quân & phòng không bờ biển chuẩn Metal iOS 60 FPS (**71/71** Live GPU Vulkan PASS, Peak **`199 DC < 300`**, `0` đèn động ngoài trời, `0` emoji Unicode, `0` ObjectDB leak):
+  - *Wave 1 (`CSB 8002` Thân/76mm/360°/5 Khoang/Thang Dây & Động Cơ Tên Lửa Phóng Lạnh):* Nâng cấp thân tàu DN-2000 & Buồng Lái 360°, lắp tháp pháo hạm 76mm tàng hình ở mũi tàu (`Turret76mm` giật nòng `0.38m`), mở thông suốt hành lang đi bộ 360° quanh thân tàu & hoàn thiện **5 khoang nội thất** (CIC, Phòng Nghỉ, Phòng Ăn, Phòng Hậu Cần, Phòng Máy) với khóa đèn nội thất tuyệt đối, bổ sung Thang Dây & Cần Cẩu Davit mạn trái (`24 DC < 25`); xây dựng **`MissileDefenseSimulator`** (6 pha phóng lạnh `P-800 Oniks`: nâng 90° -> phóng lạnh -> tia phụt vector xoay hướng -> văng chóp -> đốt ramjet/bám biển -> đánh chìm bia tàu/GPS cột nước 32m; & đánh chặn tên lửa `S-400 48N6E3` dẫn đường tỉ lệ 3D bắn hạ máy bay bia trên không trung), **`DefenseFireControlHUD`** cảm ứng iOS + 3 góc máy `Mặt Đất <-> Bám Tên Lửa <-> Đầu Dò` và tổng hợp 6 SFX tên lửa/pháo 76mm trong `AudioManager`.
+  - *Wave 2 (CIC Tác Chiến, Flycam Hạm Đội, Canô RHIB Mớn Nước Nông & 2 Hầm Tên Lửa Layer 1/2):* Kích hoạt 3 ghế CIC `CSB 8002` (EO/FCS 76mm đạn cầu vồng + cột nước 14m, pháo 23mm, **2 vòi rồng Trái/Phải hoàn toàn độc lập phun 2 hướng cùng lúc**), Thuyền Phó AI giữ hướng/tốc độ tự né đảo `120m` khi phóng **Flycam (`CommanderDrone`)** từ tàu đang chạy (RTH leo vượt cột radar `24.8m` bám đuổi bắt kịp `14.5 m/s`); xây dựng **`CSBRhibCano`** (`3 DC`, `0` đèn động, hạ/cẩu cáp `2.2s`, profile `"rhib"` cập sát bãi cát Trường Sa `t=1.095` & cầu tàu đảo vệ tinh `1.07` + **Thủy Thủ Lái** 8 đích dùng chung `ExplorationHUD.set_chauffeur_profile()`); dựng **3 cửa hầm & 2 phòng chỉ huy cách ly Layer 1/2** (`BastionOpsInterior` #23, `S400OpsInterior` #24/#25 với live feed `384×240 @ 8 Hz`, `0` `WorldEnvironment`).
+  - *Wave 3 (Tích Hợp `MainWorld` & Nghiệm Thu Live GPU Vulkan):* Đấu nối toàn bộ Davit/RHIB/Hoist/Thang Dây mạn trái leo ngược từ mặt biển, tổng quát hóa Chauffeur Jeep+RHIB, phóng/RTH Flycam từ `CSB 8002`, mở bảng hỏa lực `Bastion-P`/`S-400` + chuyển mượt góc máy thực địa Layer 1 (khôi phục `_far_island_culled = false` trước khi trở lại hầm), thêm 2 điểm đi nhanh Tab 1 (`Trận Địa Bastion-P` & `Trận Địa S-400`) và dọn sạch trạng thái ở mọi đường Menu/Fast-Travel/Load/New Game.
+
 ---
 
 ## 7. Lệnh Kiểm Định & Phát Hành (PowerShell 5.1)
@@ -191,6 +200,6 @@ C:\TruongSaCommander_Godot4\
 # 2. Nướng lại NavMesh offline khi sửa địa hình/công trình đảo
 & "C:\Tools\Godot\Godot_v4.7.2-stable_win64_console.exe" --headless --path "C:\TruongSaCommander_Godot4" -- --bake-navmesh
 
-# 3. Gắn tag & kích hoạt GitHub Actions dựng TruongSaCommander-6.0.3.ipa + cập nhật SideStore apps.json
-git tag v6.0.3; if ($?) { git push origin main --tags }
+# 3. Gắn tag & kích hoạt GitHub Actions dựng TruongSaCommander-6.0.4.ipa + cập nhật SideStore apps.json
+git tag v6.0.4; if ($?) { git push origin main --tags }
 ```

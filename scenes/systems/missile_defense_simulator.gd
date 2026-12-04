@@ -608,6 +608,46 @@ func exit_live_observation() -> void:
 	live_observation_changed.emit(false, _cam_view)
 
 
+func reset_active_engagements(reset_ammo_and_targets: bool = false) -> void:
+	exit_live_observation()
+	_pending_active = false
+	_pending_count = 0
+	_pending_stagger = 0.0
+	for m: Dictionary in _missiles:
+		m["active"] = false
+		m["phase"] = MissilePhase.IDLE
+		m["phase_t"] = 0.0
+		m["flight_t"] = 0.0
+		m["linger_t"] = 0.0
+		var ages_v: Variant = m.get("trail_ages")
+		if ages_v is PackedFloat32Array:
+			(ages_v as PackedFloat32Array).fill(99.0)
+	for cap: Dictionary in _caps:
+		cap["active"] = false
+	for cr: Dictionary in _cold_rings:
+		cr["active"] = false
+	for ev: Dictionary in _vfx_events:
+		ev["active"] = false
+	if _bastion_mm_inst != null:
+		_bastion_mm_inst.visible = false
+	if _s400_mm_inst != null:
+		_s400_mm_inst.visible = false
+	if _parts_mesh != null:
+		_parts_mesh.clear_surfaces()
+	if _smoke_mesh != null:
+		_smoke_mesh.clear_surfaces()
+	if _vfx_mesh != null:
+		_vfx_mesh.clear_surfaces()
+	if reset_ammo_and_targets:
+		despawn_target_barge()
+		despawn_target_drone()
+		reload_bastion()
+		reload_s400("")
+		elevate_site("bastion_se", false)
+		elevate_site("s400_nw", false)
+		elevate_site("s400_ne", false)
+
+
 func get_active_camera() -> Camera3D:
 	match _cam_view:
 		CameraView.MISSILE_CHASE_CAM:

@@ -76,8 +76,14 @@ var _door_markers_mm: Node3D = null
 var _door_marker_mat: StandardMaterial3D = null
 
 var _active_vehicle: Node = null
+var _csb_rhib_cano: CSBRhibCano = null
+var _missile_sim: MissileDefenseSimulator = null
+var _defense_hud: DefenseFireControlHUD = null
+var _defense_live_cam_active: bool = false
 var _dk1_resupply_heli: DK1ResupplyHeli = null
 var _commander_drone: CommanderDrone = null
+var _drone_carrier_vehicle: Node = null
+var _drone_csb_was_walking: bool = false
 var _active_aerial_mode: String = "" # "" | "uav" | "drone"
 var _uav_seat_stand_local: Vector3 = Vector3(3.15, 0.08, -1.00)
 var _uav_seat_stand_yaw: float = -0.48
@@ -98,6 +104,8 @@ var _atc_console_spot: Dictionary = {
 }
 var _nearby_room_interactable: Dictionary = {}
 var _nearby_seat: Dictionary = {}
+var _nearby_rope_ladder_csb: bool = false
+var _rhib_hud_sync_accum: float = 0.0
 var _last_prompt_text: String = ""
 var _last_prompt_visible: bool = false
 var _last_chauffeur_prompt_visible: bool = false
@@ -138,6 +146,8 @@ func _ready() -> void:
 	_dk1_resupply_heli = DK1ResupplyHeli.new()
 	_dk1_resupply_heli.name = "DK1ResupplyHeli"
 	add_child(_dk1_resupply_heli)
+	_setup_csb_rhib_cano()
+	_setup_missile_defense_systems()
 	if _island != null and is_instance_valid(_island) and _island.has_method("get_atc_console_world_pos"):
 		_atc_console_spot["pos"] = _island.get_atc_console_world_pos()
 	_register_interior_context()
@@ -192,6 +202,8 @@ func _register_interior_context() -> void:
 		_ssn189,
 		_surface_fleet,
 		_csb8002,
+		_csb_rhib_cano,
+		_missile_sim,
 		_casa212,
 		_helicopter,
 		_dk1_resupply_heli,
@@ -274,6 +286,41 @@ func _setup_commander_drone() -> void:
 		_commander_drone.drone_recalled.connect(_on_commander_drone_recalled)
 	if not _commander_drone.drone_mode_changed.is_connected(_on_commander_drone_mode_changed):
 		_commander_drone.drone_mode_changed.connect(_on_commander_drone_mode_changed)
+
+
+func _setup_csb_rhib_cano() -> void:
+	_csb_rhib_cano = CSBRhibCano.new()
+	_csb_rhib_cano.name = "CSBRhibCano"
+	add_child(_csb_rhib_cano)
+	if _csb8002 != null and is_instance_valid(_csb8002):
+		_csb_rhib_cano.bind_carrier(_csb8002)
+
+
+func _setup_missile_defense_systems() -> void:
+	_missile_sim = MissileDefenseSimulator.new()
+	_missile_sim.name = "MissileDefenseSimulator"
+	add_child(_missile_sim)
+	if _marine_base != null and is_instance_valid(_marine_base):
+		_missile_sim.bind_marine_base(_marine_base)
+	_missile_sim.bind_world_aircraft_sources(
+		_airfield_uav,
+		_casa212,
+		_helicopter,
+		_dk1_resupply_heli,
+		_csb8002
+	)
+	_defense_hud = DefenseFireControlHUD.new()
+	_defense_hud.name = "DefenseFireControlHUD"
+	add_child(_defense_hud)
+	_defense_hud.bind_simulator(_missile_sim)
+	if not _defense_hud.live_cam_entered.is_connected(_on_defense_live_cam_entered):
+		_defense_hud.live_cam_entered.connect(_on_defense_live_cam_entered)
+	if not _defense_hud.live_cam_exited.is_connected(_on_defense_live_cam_exited):
+		_defense_hud.live_cam_exited.connect(_on_defense_live_cam_exited)
+	if not _defense_hud.console_closed.is_connected(_on_defense_console_closed):
+		_defense_hud.console_closed.connect(_on_defense_console_closed)
+	if not _defense_hud.toast_requested.is_connected(_on_defense_toast_requested):
+		_defense_hud.toast_requested.connect(_on_defense_toast_requested)
 
 
 func _setup_minigames() -> void:
@@ -520,6 +567,7 @@ func _return_to_main_menu() -> void:
 		SaveManager.set_gameplay_started(false)
 	if _tablet != null and _tablet.is_tablet_open():
 		_tablet.close_tablet()
+	_cleanup_v604_active_systems(false)
 	_stop_any_active_minigame()
 	exit_active_aerial_mode(true)
 	if _commander_jeep != null and is_instance_valid(_commander_jeep):
@@ -615,6 +663,7 @@ func _reset_world_for_new_game() -> void:
 			"ap_phase": 0,
 			"ap_label": "Neo Cầu Cảng 3",
 		})
+	_cleanup_v604_active_systems(true)
 	if _helicopter != null and is_instance_valid(_helicopter):
 		_helicopter.set("_current_pad", 0)
 		_helicopter.set("_flight_mode", 0)
@@ -639,6 +688,8 @@ func _on_title_new_game() -> void:
 	_activate_title_scenic_camera(false)
 	if returning:
 		_reset_world_for_new_game()
+	else:
+		_cleanup_v604_active_systems(false)
 	_hud.set_hud_mode("foot")
 	if SaveManager != null:
 		SaveManager.mark_gameplay_started()
@@ -878,6 +929,8 @@ func _cache_interactables() -> void:
 			_interactable_vehicles.append(v)
 	if _csb8002 != null and is_instance_valid(_csb8002) and not _interactable_vehicles.has(_csb8002):
 		_interactable_vehicles.append(_csb8002)
+	if _csb_rhib_cano != null and is_instance_valid(_csb_rhib_cano) and not _interactable_vehicles.has(_csb_rhib_cano):
+		_interactable_vehicles.append(_csb_rhib_cano)
 	for s in tree.get_nodes_in_group("interactable_stations"):
 		if is_instance_valid(s):
 			_interactable_stations.append(s)
@@ -899,16 +952,18 @@ func _unhandled_key_input(event: InputEvent) -> void:
 				get_viewport().set_input_as_handled()
 			return
 		if event.keycode == KEY_F6:
-			if _active_vehicle == null and not InteriorManager.is_inside_interior and not (_sit_chill != null and _sit_chill.is_sitting()):
+			if (_active_vehicle == null or _active_vehicle == _csb8002) and not InteriorManager.is_inside_interior and not _defense_live_cam_active and not (_sit_chill != null and _sit_chill.is_sitting()):
 				_deploy_commander_drone()
 				get_viewport().set_input_as_handled()
+			return
+		if _defense_live_cam_active:
 			return
 		if _sit_chill != null and _sit_chill.is_sitting():
 			if event.keycode == KEY_E or event.keycode == KEY_SPACE or event.keycode == KEY_ESCAPE:
 				_sit_chill.stand_up()
 				get_viewport().set_input_as_handled()
 			return
-		if _active_vehicle == _commander_jeep and _commander_jeep != null and _commander_jeep.is_chauffeur_mode():
+		if _is_active_vehicle_in_chauffeur_mode():
 			if event.keycode == KEY_E or event.keycode == KEY_F:
 				_exit_active_vehicle()
 				get_viewport().set_input_as_handled()
@@ -922,7 +977,10 @@ func _unhandled_key_input(event: InputEvent) -> void:
 			get_viewport().set_input_as_handled()
 		elif event.keycode == KEY_G and _active_vehicle == null and not InteriorManager.is_inside_interior:
 			if _nearby_target == _commander_jeep and _commander_jeep != null:
-				_enter_jeep_chauffeur()
+				_enter_vehicle_as_chauffeur(_commander_jeep)
+				get_viewport().set_input_as_handled()
+			elif _nearby_target == _csb_rhib_cano and _csb_rhib_cano != null and _csb_rhib_cano.is_deployed():
+				_enter_vehicle_as_chauffeur(_csb_rhib_cano)
 				get_viewport().set_input_as_handled()
 			elif not _nearby_door.is_empty() and str(_nearby_door.get("id", "")) == "submarine_interior" and _ssn189 != null:
 				_enter_vehicle(_ssn189)
@@ -946,24 +1004,32 @@ func _process(delta: float) -> void:
 		_far_cull_accum = 0.0
 		_sync_far_island_detail_culling()
 
-	if _active_vehicle == null and _active_aerial_mode.is_empty() and not is_any_minigame_active():
+	if _active_vehicle == null and _active_aerial_mode.is_empty() and not _defense_live_cam_active and not is_any_minigame_active():
 		_scan_timer += delta
 		if _scan_timer >= PROXIMITY_SCAN_INTERVAL:
 			_scan_timer = 0.0
 			_scan_nearby_interactables()
 	elif _active_vehicle != null:
-		# Keep player position & Chauffeur HUD telemetry live while Orderly drives Thủ Trưởng!
-		if _active_vehicle == _commander_jeep and _commander_jeep != null and _commander_jeep.is_chauffeur_mode():
-			if _player != null and is_instance_valid(_player):
-				_player.global_position = _commander_jeep.global_position
+		# Keep player position & Chauffeur HUD telemetry live while Orderly / Coxswain drives Thủ Trưởng!
+		if _is_active_vehicle_in_chauffeur_mode():
+			if _player != null and is_instance_valid(_player) and _active_vehicle is Node3D:
+				_player.global_position = (_active_vehicle as Node3D).global_position
 			_chauffeur_status_accum += delta
 			if _chauffeur_status_accum >= 0.15:
 				_chauffeur_status_accum = 0.0
-				_hud.set_chauffeur_status(_commander_jeep.get_orderly_status_text(), _commander_jeep.get_active_destination_index())
+				_hud.set_chauffeur_status(
+					str(_active_vehicle.call("get_orderly_status_text")),
+					int(_active_vehicle.call("get_active_destination_index"))
+				)
+		elif _active_vehicle == _csb8002 and _active_aerial_mode.is_empty():
+			_rhib_hud_sync_accum += delta
+			if _rhib_hud_sync_accum >= 0.22:
+				_rhib_hud_sync_accum = 0.0
+				_sync_csb8002_rhib_hud_state()
 
 		# Check Personal Offshore Boat Rescue & Abyssal Shipwreck Discovery when sailing!
 		var vpos := (_active_vehicle as Node3D).global_position if _active_vehicle is Node3D else _player.global_position
-		if (_active_vehicle == _cq_boat or _active_vehicle == _ssn189 or _active_vehicle == _csb8002) and IslandLifeEvents != null:
+		if (_active_vehicle == _cq_boat or _active_vehicle == _ssn189 or _active_vehicle == _csb8002 or _active_vehicle == _csb_rhib_cano) and IslandLifeEvents != null:
 			if vpos.distance_to(Vector3(-480.0, 0.0, 140.0)) < 115.0:
 				for sit in IslandLifeEvents.civic_situations:
 					if str(sit["id"]) == "boat_rescue_choice" and not bool(sit["done"]):
@@ -1022,7 +1088,7 @@ func _connect_ui_and_player() -> void:
 	_vehicle_hud.tablet_requested.connect(_open_tablet_tab)
 	_vehicle_hud.photo_mode_requested.connect(func() -> void: _hud.open_photo_mode())
 	if _vehicle_hud.has_signal("chauffeur_switch_requested"):
-		_vehicle_hud.chauffeur_switch_requested.connect(_switch_jeep_driver_to_chauffeur)
+		_vehicle_hud.chauffeur_switch_requested.connect(_switch_driver_to_chauffeur)
 
 	# SubmarineHUD signals (SSN-189 ONLY!)
 	_sub_hud.submarine_action_pressed.connect(_on_vehicle_action_pressed)
@@ -1069,6 +1135,20 @@ func _connect_ui_and_player() -> void:
 			_csb8002_hud.photo_mode_requested.connect(_hud.open_photo_mode)
 		if not _csb8002_hud.exit_vessel_pressed.is_connected(_exit_active_vehicle):
 			_csb8002_hud.exit_vessel_pressed.connect(_exit_active_vehicle)
+		if _csb8002_hud.has_signal("deploy_drone_requested") and not _csb8002_hud.deploy_drone_requested.is_connected(_deploy_commander_drone):
+			_csb8002_hud.deploy_drone_requested.connect(_deploy_commander_drone)
+		if _csb8002_hud.has_signal("davit_toggle_requested") and not _csb8002_hud.davit_toggle_requested.is_connected(_on_csb_davit_toggle_requested):
+			_csb8002_hud.davit_toggle_requested.connect(_on_csb_davit_toggle_requested)
+		if _csb8002.has_signal("port_davit_panel_requested") and not _csb8002.port_davit_panel_requested.is_connected(_on_csb_davit_toggle_requested):
+			_csb8002.port_davit_panel_requested.connect(_on_csb_davit_toggle_requested)
+
+	if _csb_rhib_cano != null and is_instance_valid(_csb_rhib_cano):
+		if _csb_rhib_cano.has_signal("gps_pin_needed") and not _csb_rhib_cano.gps_pin_needed.is_connected(_on_marine_gps_pin_needed):
+			_csb_rhib_cano.gps_pin_needed.connect(_on_marine_gps_pin_needed)
+		if _csb_rhib_cano.has_signal("hoist_requested") and not _csb_rhib_cano.hoist_requested.is_connected(_on_rhib_hoist_requested):
+			_csb_rhib_cano.hoist_requested.connect(_on_rhib_hoist_requested)
+		if _csb_rhib_cano.has_signal("davit_state_changed") and not _csb_rhib_cano.davit_state_changed.is_connected(_on_rhib_davit_state_changed):
+			_csb_rhib_cano.davit_state_changed.connect(_on_rhib_davit_state_changed)
 
 	if _ssn189 != null and _ssn189.has_signal("gps_pin_needed") and not _ssn189.gps_pin_needed.is_connected(_on_marine_gps_pin_needed):
 		_ssn189.gps_pin_needed.connect(_on_marine_gps_pin_needed)
@@ -1102,6 +1182,8 @@ func _connect_ui_and_player() -> void:
 		_hud.register_sibling_hud(_csb8002_hud)
 		if _uav_hud != null:
 			_hud.register_sibling_hud(_uav_hud)
+		if _defense_hud != null:
+			_hud.register_sibling_hud(_defense_hud)
 		_hud.register_sibling_hud(_perf_analog_hud)
 		if _joystick_customizer != null:
 			_hud.register_sibling_hud(_joystick_customizer)
@@ -1163,6 +1245,13 @@ func _connect_world_announcements() -> void:
 			_csb8002.vessel_announcement.connect(_hud.show_toast)
 		if not _csb8002.disembark_requested.is_connected(_exit_active_vehicle):
 			_csb8002.disembark_requested.connect(_exit_active_vehicle)
+	if _csb_rhib_cano != null and is_instance_valid(_csb_rhib_cano):
+		if not _csb_rhib_cano.rhib_announcement.is_connected(_hud.show_toast):
+			_csb_rhib_cano.rhib_announcement.connect(_hud.show_toast)
+		_csb_rhib_cano.chauffeur_arrived.connect(func(_dest_name: String) -> void:
+			if _active_vehicle == _csb_rhib_cano and _csb_rhib_cano != null:
+				_hud.set_chauffeur_status(_csb_rhib_cano.get_orderly_status_text(), -1)
+		)
 	if _marine_base != null:
 		_marine_base.combat_alert_changed.connect(_on_combat_alert_changed)
 	if _helicopter != null:
@@ -1176,7 +1265,9 @@ func _connect_world_announcements() -> void:
 
 
 func _open_tablet_tab(tab_idx: int) -> void:
-	if GameState.title_screen_open or is_any_minigame_active() or not _active_aerial_mode.is_empty():
+	if GameState.title_screen_open or is_any_minigame_active() or not _active_aerial_mode.is_empty() or _defense_live_cam_active:
+		return
+	if _defense_hud != null and (_defense_hud.is_console_open() or _defense_hud.is_live_cam_open()):
 		return
 	if _hud.is_photo_mode_open():
 		_hud.close_photo_mode()
@@ -1259,7 +1350,7 @@ func _on_photo_mode_closed() -> void:
 		elif _active_vehicle == _csb8002:
 			if _csb8002_hud != null:
 				_csb8002_hud.visible = true
-		elif _active_vehicle == _commander_jeep and _commander_jeep != null and _commander_jeep.is_chauffeur_mode():
+		elif _is_active_vehicle_in_chauffeur_mode():
 			if _vehicle_hud != null:
 				_vehicle_hud.visible = false
 		else:
@@ -1270,6 +1361,7 @@ func _on_photo_mode_closed() -> void:
 func _on_fast_travel_requested(world_pos: Vector3, yaw_rad: float, label: String) -> void:
 	if InteriorManager.is_transitioning:
 		return
+	_cleanup_v604_active_systems(false)
 	_stop_any_active_minigame()
 	exit_active_aerial_mode(true)
 	if _commander_jeep != null and is_instance_valid(_commander_jeep):
@@ -1296,6 +1388,7 @@ func _on_save_requested() -> void:
 func _on_load_requested() -> void:
 	if InteriorManager.is_transitioning:
 		return
+	_cleanup_v604_active_systems(true)
 	_stop_any_active_minigame()
 	exit_active_aerial_mode(true)
 	if _sit_chill != null and _sit_chill.is_sitting():
@@ -1308,6 +1401,9 @@ func _on_load_requested() -> void:
 	if not ok:
 		_hud.show_toast("Chưa có bản Save nào để tải.")
 		return
+	if _csb_rhib_cano != null and is_instance_valid(_csb_rhib_cano):
+		_csb_rhib_cano.restore_save_state({})
+	_sync_csb8002_rhib_hud_state()
 	_tablet.close_tablet()
 	_hud.show_toast("[LƯU GAME] Đã khôi phục toàn bộ bản Save Thủ Trưởng (Ngày %d · %s)!" % [GameState.day_count, GameState.get_time_string()])
 
@@ -1415,6 +1511,7 @@ func _scan_nearby_interactables() -> void:
 		_nearby_life_spot = {}
 		_nearby_room_interactable = {}
 		_nearby_seat = {}
+		_nearby_rope_ladder_csb = false
 		if _last_prompt_visible:
 			_last_prompt_visible = false
 			_last_prompt_text = ""
@@ -1434,6 +1531,7 @@ func _scan_nearby_interactables() -> void:
 	_nearby_life_spot = {}
 	_nearby_room_interactable = {}
 	_nearby_seat = {}
+	_nearby_rope_ladder_csb = false
 
 	# Case A: Inside walkable interior room
 	if InteriorManager.is_inside_interior:
@@ -1606,9 +1704,35 @@ func _scan_nearby_interactables() -> void:
 				_nearby_seat = near_bench
 
 	_nearby_target = best_node
+
+	# V6.0.4: Port Rope Ladder climb-up while swimming near CSB 8002 (R <= 5.5m, |speed| < 2.5 m/s)
+	if _csb8002 != null and is_instance_valid(_csb8002) and _csb8002.is_rope_ladder_deployed():
+		var is_swim := (_player.has_method("is_swimming") and bool(_player.call("is_swimming"))) or (player_pos.y < 1.85)
+		var csb_spd := absf(float(_csb8002.get("_speed_mps")))
+		if is_swim and csb_spd < 2.5:
+			var rl_w := _csb8002.get_rope_ladder_water_world_pos()
+			var rl_d2 := Vector2(player_pos.x - rl_w.x, player_pos.z - rl_w.z).length_squared()
+			if rl_d2 <= 5.5 * 5.5:
+				var rhib_closer := (
+					_nearby_target == _csb_rhib_cano
+					and _csb_rhib_cano != null
+					and is_instance_valid(_csb_rhib_cano)
+					and _csb_rhib_cano.is_deployed()
+					and player_pos.distance_squared_to(_csb_rhib_cano.global_position) < rl_d2
+				)
+				if not rhib_closer:
+					_nearby_rope_ladder_csb = true
+					_nearby_target = _csb8002
+					_nearby_door = {}
+					_nearby_npc = null
+					_nearby_life_spot = {}
+					_nearby_seat = {}
+
 	var show_btn := (_nearby_npc != null) or (_nearby_target != null) or (not _nearby_door.is_empty()) or (not _nearby_life_spot.is_empty()) or (not _nearby_seat.is_empty())
 	var prompt := ""
-	if _nearby_npc != null:
+	if _nearby_rope_ladder_csb:
+		prompt = "[E] Leo Thang Dây Lên Tàu CSB 8002"
+	elif _nearby_npc != null:
 		prompt = str(_nearby_npc.call("get_interact_prompt"))
 	elif not _nearby_seat.is_empty():
 		prompt = str(_nearby_seat.get("prompt", ""))
@@ -1624,11 +1748,14 @@ func _scan_nearby_interactables() -> void:
 		GameState.has_interact_prompt = show_btn
 		_hud.set_interact_prompt(prompt, show_btn)
 
-	# Secondary [G] quick prompt: Jeep Chauffeur Passenger OR Direct Kilo 636 Helm right beside gangway door!
+	# Secondary [G] quick prompt: Jeep Chauffeur Passenger, RHIB Coxswain OR Direct Kilo 636 Helm!
 	var near_jeep := (_nearby_target == _commander_jeep and _commander_jeep != null)
+	var near_rhib := (_nearby_target == _csb_rhib_cano and _csb_rhib_cano != null and _csb_rhib_cano.is_deployed())
 	var sec_prompt := ""
 	if near_jeep:
 		sec_prompt = "[G] Ngồi Ghế Phụ"
+	elif near_rhib:
+		sec_prompt = "[G] Thủy Thủ Lái Xuồng"
 	elif not _nearby_door.is_empty() and str(_nearby_door.get("id", "")) == "submarine_interior" and _ssn189 != null:
 		sec_prompt = "[G] Cầm Lái Kilo 636"
 	var show_sec_btn := not sec_prompt.is_empty()
@@ -1652,7 +1779,7 @@ func _scan_nearby_interactables() -> void:
 
 
 func _handle_interact() -> void:
-	if GameState.is_gameplay_input_blocked() or is_any_minigame_active() or not _active_aerial_mode.is_empty() or (_title_screen != null and _title_screen.is_open) or InteriorManager.is_transitioning or _hud.is_ui_blocking_input():
+	if GameState.is_gameplay_input_blocked() or is_any_minigame_active() or not _active_aerial_mode.is_empty() or _defense_live_cam_active or (_title_screen != null and _title_screen.is_open) or InteriorManager.is_transitioning or _hud.is_ui_blocking_input():
 		return
 
 	if _sit_chill != null and _sit_chill.is_sitting():
@@ -1848,6 +1975,9 @@ func _process_room_interact_result(res: Dictionary, action_id: String = "") -> v
 
 	var modal_id: String = str(res.get("modal", ""))
 	if not modal_id.is_empty():
+		if modal_id == "bastion_fire_control" or modal_id == "s400_fire_control":
+			_open_defense_fire_control(modal_id)
+			return
 		if modal_id == "radar_scan":
 			GameState.trigger_radar_long_scan(45.0)
 		_hud.open_modal(modal_id)
@@ -1856,23 +1986,31 @@ func _process_room_interact_result(res: Dictionary, action_id: String = "") -> v
 		_scan_nearby_interactables()
 
 
-func _enter_vehicle(vehicle: Node) -> void:
+func _enter_vehicle(vehicle: Node, csb_board_mode: String = "") -> void:
 	if _commander_jeep != null and is_instance_valid(_commander_jeep):
 		_commander_jeep.cancel_orderly()
 	if _sit_chill != null and _sit_chill.is_sitting():
 		_sit_chill.stand_up(true)
+	var use_rope_ladder := (vehicle == _csb8002) and (csb_board_mode == "rope_ladder" or (csb_board_mode.is_empty() and _nearby_rope_ladder_csb))
+	var use_rhib_hoist := (vehicle == _csb8002) and (csb_board_mode == "rhib_hoist")
 	_touch_move_cache = Vector2.ZERO
 	_active_vehicle = vehicle
 	_nearby_target = null
 	_nearby_seat = {}
+	_nearby_rope_ladder_csb = false
 	_last_chauffeur_prompt_visible = false
 	_hud.set_chauffeur_board_prompt("", false)
 	_hud.set_call_jeep_visible(false)
 	_player.suppress_weather_hotkey_g = false
 	_player.set_player_active(false)
-	_active_vehicle.call("enter_vehicle", _player)
+	if use_rope_ladder and _csb8002 != null and _csb8002.has_method("board_from_rope_ladder"):
+		_csb8002.board_from_rope_ladder(_player)
+	elif use_rhib_hoist and _csb8002 != null and _csb8002.has_method("board_from_rhib_hoist"):
+		_csb8002.board_from_rhib_hoist(_player)
+	else:
+		_active_vehicle.call("enter_vehicle", _player)
 
-	# STRICT HUD SEPARATION: SubmarineHUD for SSN-189; CSB8002HUD for CSB 8002; VehicleHUD for Jeep/CQ-01/EC-225!
+	# STRICT HUD SEPARATION: SubmarineHUD for SSN-189; CSB8002HUD for CSB 8002; VehicleHUD for Jeep/CQ-01/RHIB/EC-225!
 	if _active_vehicle == _ssn189:
 		_hud.set_hud_mode("submarine")
 		if IslandLifeEvents != null:
@@ -1882,11 +2020,12 @@ func _enter_vehicle(vehicle: Node) -> void:
 			_csb8002_hud.hide_hud()
 		_sub_hud.show_for_submarine(_ssn189)
 	elif _active_vehicle == _csb8002:
-		_hud.set_hud_mode("submarine")
+		_hud.set_hud_mode("onboard_walk" if (use_rope_ladder or use_rhib_hoist) else "submarine")
 		_vehicle_hud.hide_hud()
 		_sub_hud.hide_hud()
 		if _csb8002_hud != null:
 			_csb8002_hud.show_for_vessel(_csb8002)
+		_sync_csb8002_rhib_hud_state()
 	else:
 		_hud.set_hud_mode("vehicle")
 		if _active_vehicle == _helicopter and IslandLifeEvents != null:
@@ -1901,16 +2040,25 @@ func _enter_vehicle(vehicle: Node) -> void:
 
 func _on_secondary_board_pressed() -> void:
 	if _nearby_target == _commander_jeep and _commander_jeep != null:
-		_enter_jeep_chauffeur()
+		_enter_vehicle_as_chauffeur(_commander_jeep)
+	elif _nearby_target == _csb_rhib_cano and _csb_rhib_cano != null and _csb_rhib_cano.is_deployed():
+		_enter_vehicle_as_chauffeur(_csb_rhib_cano)
 	elif not _nearby_door.is_empty() and str(_nearby_door.get("id", "")) == "submarine_interior" and _ssn189 != null:
 		_enter_vehicle(_ssn189)
 
 
-func _switch_jeep_driver_to_chauffeur() -> void:
-	if _active_vehicle != _commander_jeep or _commander_jeep == null:
+func _switch_driver_to_chauffeur() -> void:
+	var v := _active_vehicle
+	if v == null or not is_instance_valid(v):
+		return
+	if v != _commander_jeep and v != _csb_rhib_cano:
 		return
 	_exit_active_vehicle()
-	_enter_jeep_chauffeur()
+	_enter_vehicle_as_chauffeur(v)
+
+
+func _switch_jeep_driver_to_chauffeur() -> void:
+	_switch_driver_to_chauffeur()
 
 
 func _command_direct_kilo636() -> void:
@@ -2001,24 +2149,49 @@ func _return_to_kilo636_exterior(immediate: bool = false) -> void:
 	await InteriorManager.exit_to_vehicle_with_swap(on_black, immediate)
 
 
-func _enter_jeep_chauffeur() -> void:
-	if _commander_jeep == null or not is_instance_valid(_commander_jeep):
+func _is_active_vehicle_in_chauffeur_mode() -> bool:
+	return (
+		_active_vehicle != null
+		and is_instance_valid(_active_vehicle)
+		and _active_vehicle.has_method("is_chauffeur_mode")
+		and bool(_active_vehicle.call("is_chauffeur_mode"))
+	)
+
+
+func _enter_vehicle_as_chauffeur(vehicle: Node) -> void:
+	if vehicle == null or not is_instance_valid(vehicle):
 		return
-	if _active_vehicle != null or not _active_aerial_mode.is_empty() or InteriorManager.is_inside_interior or is_any_minigame_active():
+	if vehicle == _csb_rhib_cano and not _csb_rhib_cano.is_deployed():
+		return
+	if _active_vehicle != null or not _active_aerial_mode.is_empty() or _defense_live_cam_active or InteriorManager.is_inside_interior or is_any_minigame_active():
 		return
 	if _sit_chill != null and _sit_chill.is_sitting():
 		_sit_chill.stand_up(true)
 	_touch_move_cache = Vector2.ZERO
-	_active_vehicle = _commander_jeep
+	_active_vehicle = vehicle
 	_nearby_target = null
 	_nearby_seat = {}
+	_nearby_rope_ladder_csb = false
 	_last_prompt_visible = false
 	_last_prompt_text = ""
 	_last_chauffeur_prompt_visible = false
 	_chauffeur_status_accum = 0.0
 	_player.suppress_weather_hotkey_g = true
 	_player.set_chauffeur_passenger_state(true)
-	_commander_jeep.enter_chauffeur_mode(_player)
+	if _hud != null and _hud.has_method("set_chauffeur_profile"):
+		if vehicle == _csb_rhib_cano:
+			_hud.set_chauffeur_profile(
+				_csb_rhib_cano.get_chauffeur_profile_defs(),
+				"Rời Xuồng",
+				"Xuồng CSB 8002-01 · Thủy Thủ Hải Quân chờ lệnh điểm đến"
+			)
+		else:
+			_hud.set_chauffeur_profile(
+				[],
+				"Xuống Xe",
+				"Ghế Phụ UAZ-469 · Công vụ Hùng chờ lệnh điểm đến"
+			)
+	vehicle.call("enter_chauffeur_mode", _player)
 
 	_vehicle_hud.hide_hud()
 	_sub_hud.hide_hud()
@@ -2027,15 +2200,19 @@ func _enter_jeep_chauffeur() -> void:
 	_hud.set_interact_prompt("", false)
 	_hud.set_chauffeur_board_prompt("", false)
 	_hud.set_call_jeep_visible(false)
-	_hud.set_chauffeur_status(_commander_jeep.get_orderly_status_text(), _commander_jeep.get_active_destination_index())
+	_hud.set_chauffeur_status(str(vehicle.call("get_orderly_status_text")), int(vehicle.call("get_active_destination_index")))
 	_hud.set_hud_mode("chauffeur")
 	GameState.has_interact_prompt = false
+
+
+func _enter_jeep_chauffeur() -> void:
+	_enter_vehicle_as_chauffeur(_commander_jeep)
 
 
 func _on_call_jeep_pressed() -> void:
 	if _commander_jeep == null or not is_instance_valid(_commander_jeep):
 		return
-	if _active_vehicle != null or not _active_aerial_mode.is_empty() or InteriorManager.is_inside_interior or is_any_minigame_active():
+	if _active_vehicle != null or not _active_aerial_mode.is_empty() or _defense_live_cam_active or InteriorManager.is_inside_interior or is_any_minigame_active():
 		return
 	if _sit_chill != null and _sit_chill.is_sitting():
 		return
@@ -2044,9 +2221,9 @@ func _on_call_jeep_pressed() -> void:
 
 
 func _on_chauffeur_dest_selected(dest_idx: int) -> void:
-	if _active_vehicle == _commander_jeep and _commander_jeep != null and _commander_jeep.is_chauffeur_mode():
-		if _commander_jeep.select_quick_destination(dest_idx):
-			_hud.set_chauffeur_status(_commander_jeep.get_orderly_status_text(), dest_idx)
+	if _is_active_vehicle_in_chauffeur_mode():
+		if bool(_active_vehicle.call("select_quick_destination", dest_idx)):
+			_hud.set_chauffeur_status(str(_active_vehicle.call("get_orderly_status_text")), dest_idx)
 
 
 func _on_marine_gps_pin_needed() -> void:
@@ -2059,11 +2236,11 @@ func _on_marine_gps_pin_needed() -> void:
 
 
 func _on_gps_changed(active: bool, label: String, world_pos: Vector3) -> void:
-	if active and _active_vehicle == _commander_jeep and _commander_jeep != null and _commander_jeep.is_chauffeur_mode():
+	if active and _is_active_vehicle_in_chauffeur_mode():
 		var lbl := label if not label.is_empty() else "Điểm GPS đã ghim"
-		if _commander_jeep.set_chauffeur_destination(world_pos, lbl, -1):
-			_hud.set_chauffeur_status(_commander_jeep.get_orderly_status_text(), -1)
-	elif active and (_active_vehicle == _csb8002 or _active_vehicle == _ssn189 or _active_vehicle == _cq_boat):
+		if bool(_active_vehicle.call("set_chauffeur_destination", world_pos, lbl, -1)):
+			_hud.set_chauffeur_status(str(_active_vehicle.call("get_orderly_status_text")), -1)
+	elif active and (_active_vehicle == _csb8002 or _active_vehicle == _ssn189 or _active_vehicle == _cq_boat or _active_vehicle == _csb_rhib_cano):
 		var hint := "Đã ghim GPS! Bấm nút [Chạy GPS] trên bảng lái để tàu tự hành tới điểm đã chọn."
 		if _tablet != null and _tablet.has_method("show_map_hint"):
 			_tablet.call("show_map_hint", hint)
@@ -2329,23 +2506,26 @@ func _exit_uav01_pilot_mode(silent: bool = false) -> void:
 func _deploy_commander_drone() -> bool:
 	if _commander_drone == null or not is_instance_valid(_commander_drone):
 		return false
-	if GameState.title_screen_open or InteriorManager.is_transitioning:
+	if GameState.title_screen_open or InteriorManager.is_transitioning or _defense_live_cam_active:
+		return false
+	if _defense_hud != null and (_defense_hud.is_console_open() or _defense_hud.is_live_cam_open()):
 		return false
 	if _active_aerial_mode == "drone":
 		return true
-	if _active_vehicle != null or not _active_aerial_mode.is_empty() or is_any_minigame_active():
+	var from_csb := (_active_vehicle == _csb8002 and _csb8002 != null and is_instance_valid(_csb8002))
+	if (not from_csb and _active_vehicle != null) or not _active_aerial_mode.is_empty() or is_any_minigame_active():
 		if _hud != null:
-			_hud.show_toast("[FLYCAM] Chỉ có thể tung Flycam cá nhân khi đang đi bộ ngoài trời trên đảo!", 3.6)
+			_hud.show_toast("[FLYCAM] Chỉ có thể tung Flycam cá nhân khi đang đi bộ ngoài trời hoặc ở trên Tàu CSB 8002!", 3.6)
 		return false
 	if InteriorManager.is_inside_interior:
 		if _hud != null:
 			_hud.show_toast("[FLYCAM] Hãy bước ra ngoài trời trước khi phóng Flycam cá nhân!", 3.6)
 		return false
-	if _sit_chill != null and _sit_chill.is_sitting():
+	if not from_csb and _sit_chill != null and _sit_chill.is_sitting():
 		if _hud != null:
 			_hud.show_toast("[FLYCAM] Hãy đứng dậy trước khi phóng Flycam cá nhân!", 3.4)
 		return false
-	if _player != null and _player.has_method("is_swimming") and bool(_player.call("is_swimming")):
+	if not from_csb and _player != null and _player.has_method("is_swimming") and bool(_player.call("is_swimming")):
 		if _hud != null:
 			_hud.show_toast("[FLYCAM] Không thể phóng Flycam khi đang bơi dưới nước!", 3.6)
 		return false
@@ -2367,6 +2547,35 @@ func _deploy_commander_drone() -> bool:
 	_last_chauffeur_prompt_visible = false
 	GameState.has_interact_prompt = false
 
+	if from_csb:
+		_drone_carrier_vehicle = _csb8002
+		_drone_csb_was_walking = _csb8002.is_walking_onboard()
+		var pad_local := _csb8002.get_drone_launch_local_pad()
+		# Launch drone BEFORE disabling ship camera so 0.85s camera transition blends smoothly from CSB 8002!
+		var deployed_csb := _commander_drone.deploy_from_carrier(_player, _csb8002, pad_local)
+		if not deployed_csb:
+			_drone_carrier_vehicle = null
+			_drone_csb_was_walking = false
+			return false
+		_csb8002.set_drone_remote_handover(true)
+		if _csb8002_hud != null:
+			_csb8002_hud.visible = false
+		var csb_drone_cam := _commander_drone.get_active_pilot_camera()
+		if csb_drone_cam != null:
+			csb_drone_cam.current = true
+			csb_drone_cam.make_current()
+		_active_aerial_mode = "drone"
+		_silent_drone_recall = false
+		if _hud != null:
+			_hud.set_hud_mode("uav")
+		if _uav_hud != null:
+			_uav_hud.show_for_uav(_commander_drone, "FLYCAM · CSB 8002", "drone")
+		if _hud != null:
+			_hud.show_toast("[FLYCAM] Đã phóng Flycam từ tàu CSB 8002 — Thuyền Phó AI tiếp quản giữ hải trình an toàn!", 5.0)
+		return true
+
+	_drone_carrier_vehicle = null
+	_drone_csb_was_walking = false
 	# Launch drone while player camera is still active so 0.85s camera transition blends seamlessly!
 	var deployed := _commander_drone.deploy_from_player(_player)
 	if not deployed:
@@ -2408,16 +2617,45 @@ func _request_exit_commander_drone() -> void:
 	else:
 		_commander_drone.recall_rth()
 		if _hud != null:
-			_hud.show_toast("[FLYCAM] Đang kích hoạt RTH — Flycam tự bay về vị trí Thủ Trưởng...", 4.5)
+			if _drone_carrier_vehicle == _csb8002:
+				_hud.show_toast("[FLYCAM] Đang kích hoạt RTH — Flycam tăng tốc bám đuổi về sân đáp tàu CSB 8002...", 4.5)
+			else:
+				_hud.show_toast("[FLYCAM] Đang kích hoạt RTH — Flycam tự bay về vị trí Thủ Trưởng...", 4.5)
 
 
 func _on_commander_drone_recalled() -> void:
 	if _active_aerial_mode != "drone" and (_uav_hud == null or not _uav_hud.visible):
 		_silent_drone_recall = false
+		_drone_carrier_vehicle = null
+		_drone_csb_was_walking = false
 		return
+	var carrier := _drone_carrier_vehicle
+	var was_walking := _drone_csb_was_walking
+	_drone_carrier_vehicle = null
+	_drone_csb_was_walking = false
 	_active_aerial_mode = ""
 	if _uav_hud != null:
 		_uav_hud.hide_hud()
+
+	if carrier == _csb8002 and _active_vehicle == _csb8002 and _csb8002 != null and is_instance_valid(_csb8002):
+		if _player != null and is_instance_valid(_player):
+			_player.suppress_weather_hotkey_g = false
+			_player.set_player_active(false)
+		_csb8002.set_drone_remote_handover(false)
+		if _csb8002_hud != null:
+			_csb8002_hud.show_for_vessel(_csb8002)
+		_sync_csb8002_rhib_hud_state()
+		if _hud != null:
+			_hud.set_hud_mode("onboard_walk" if was_walking else "submarine")
+		_last_prompt_visible = false
+		_last_prompt_text = ""
+		_last_chauffeur_prompt_visible = false
+		GameState.has_interact_prompt = false
+		if not _silent_drone_recall and _hud != null:
+			_hud.show_toast("[FLYCAM] Đã thu hồi Flycam hạ cánh an toàn về sân đáp tàu CSB 8002!", 4.4)
+		_silent_drone_recall = false
+		return
+
 	if _player != null and is_instance_valid(_player):
 		_player.suppress_weather_hotkey_g = false
 		_player.set_player_active(true)
@@ -2645,7 +2883,7 @@ func get_active_aerial_mode() -> String:
 
 
 func _on_hud_move_changed(move_vec: Vector2) -> void:
-	if is_any_minigame_active():
+	if is_any_minigame_active() or not _active_aerial_mode.is_empty() or _defense_live_cam_active:
 		_touch_move_cache = Vector2.ZERO
 		return
 	_touch_move_cache = move_vec
@@ -2658,7 +2896,7 @@ func _on_hud_move_changed(move_vec: Vector2) -> void:
 
 
 func _on_hud_look_dragged(delta_px: Vector2) -> void:
-	if is_any_minigame_active():
+	if is_any_minigame_active() or not _active_aerial_mode.is_empty() or _defense_live_cam_active:
 		return
 	if _sit_chill != null and _sit_chill.is_sitting():
 		_sit_chill.apply_orbit_drag(delta_px)
@@ -2670,7 +2908,7 @@ func _on_hud_look_dragged(delta_px: Vector2) -> void:
 
 
 func _on_hud_jump_pressed() -> void:
-	if is_any_minigame_active() or not _active_aerial_mode.is_empty():
+	if is_any_minigame_active() or not _active_aerial_mode.is_empty() or _defense_live_cam_active:
 		return
 	if _sit_chill != null and _sit_chill.is_sitting():
 		_sit_chill.stand_up()
@@ -2680,14 +2918,14 @@ func _on_hud_jump_pressed() -> void:
 
 
 func _on_toggle_camera() -> void:
-	if is_any_minigame_active() or not _active_aerial_mode.is_empty():
+	if is_any_minigame_active() or not _active_aerial_mode.is_empty() or _defense_live_cam_active:
 		return
 	if _sit_chill != null and _sit_chill.is_sitting():
 		return
 	if _active_vehicle != null and is_instance_valid(_active_vehicle):
 		var cam_action := "periscope" if _active_vehicle == _ssn189 else "cam"
 		_active_vehicle.call("trigger_action", cam_action)
-		if _active_vehicle != _ssn189 and _active_vehicle != _csb8002 and not (_active_vehicle == _commander_jeep and _commander_jeep.is_chauffeur_mode()):
+		if _active_vehicle != _ssn189 and _active_vehicle != _csb8002 and not _is_active_vehicle_in_chauffeur_mode():
 			_vehicle_hud.set_actions(_active_vehicle.call("get_action_buttons"))
 		return
 	var is_tpp := _player.toggle_camera_mode()
@@ -2695,10 +2933,197 @@ func _on_toggle_camera() -> void:
 
 
 func _on_csb8002_walk_mode_changed(walking: bool) -> void:
-	if _active_vehicle != _csb8002 or _hud == null:
+	if _active_vehicle != _csb8002 or _hud == null or not _active_aerial_mode.is_empty():
 		return
 	_touch_move_cache = Vector2.ZERO
 	_hud.set_hud_mode("onboard_walk" if walking else "submarine")
+
+
+# ==============================================================================
+# V6.0.4 WAVE 3 — PORT RHIB DAVIT, HOIST & BASTION-P / S-400 FIRE CONTROL FLOW
+# ==============================================================================
+func _sync_csb8002_rhib_hud_state() -> void:
+	if _csb8002_hud == null or not is_instance_valid(_csb8002_hud):
+		return
+	if _csb_rhib_cano == null or not is_instance_valid(_csb_rhib_cano):
+		_csb8002_hud.set_rhib_state(false, false)
+		return
+	var deployed := _csb_rhib_cano.get_rhib_state() != CSBRhibCano.RhibState.STOWED_ON_DAVIT
+	_csb8002_hud.set_rhib_state(deployed, _csb_rhib_cano.can_hoist_now())
+
+
+func _on_rhib_davit_state_changed(_new_state: int) -> void:
+	_sync_csb8002_rhib_hud_state()
+
+
+func _on_csb_davit_toggle_requested() -> void:
+	if _csb_rhib_cano == null or not is_instance_valid(_csb_rhib_cano):
+		if _csb8002 != null and is_instance_valid(_csb8002):
+			_csb8002.toggle_port_davit()
+		return
+	var st := _csb_rhib_cano.get_rhib_state()
+	if st == CSBRhibCano.RhibState.STOWED_ON_DAVIT:
+		_csb_rhib_cano.request_lower_from_davit()
+		_sync_csb8002_rhib_hud_state()
+	elif st == CSBRhibCano.RhibState.DEPLOYED_WATER:
+		if _csb_rhib_cano.can_hoist_now():
+			_handle_rhib_hoist_to_csb(false)
+		elif _hud != null:
+			_hud.show_toast("[XUỒNG CSB 8002-01] Canô RHIB đang ở xa mạn trái (> 24m) hoặc tốc độ chênh lệch lớn (> 8.5 kt). Hãy đưa Canô áp sát CSB 8002 trước khi cẩu!", 4.8)
+	elif _hud != null:
+		_hud.show_toast("[XUỒNG CSB 8002-01] Cần cẩu mạn trái đang vận hành cáp, vui lòng chờ giây lát...", 3.0)
+
+
+func _on_rhib_hoist_requested() -> void:
+	_handle_rhib_hoist_to_csb(_active_vehicle == _csb_rhib_cano)
+
+
+func _handle_rhib_hoist_to_csb(from_inside_rhib: bool) -> void:
+	if _csb_rhib_cano == null or not is_instance_valid(_csb_rhib_cano):
+		return
+	if not _csb_rhib_cano.can_hoist_now():
+		if _hud != null:
+			_hud.show_toast("[XUỒNG CSB 8002-01] Cần áp sát mạn trái CSB 8002 (< 24m) và giảm tốc (< 8.5 kt) trước khi cẩu lên tàu!", 4.5)
+		return
+	if from_inside_rhib and _active_vehicle == _csb_rhib_cano:
+		_touch_move_cache = Vector2.ZERO
+		_csb_rhib_cano.exit_vehicle()
+		_active_vehicle = null
+		_vehicle_hud.hide_hud()
+		_sub_hud.hide_hud()
+		if _csb8002 != null and is_instance_valid(_csb8002):
+			_enter_vehicle(_csb8002, "rhib_hoist")
+		else:
+			_player.set_player_active(true)
+			_hud.set_hud_mode("foot")
+	_csb_rhib_cano.request_hoist_to_davit()
+	_sync_csb8002_rhib_hud_state()
+
+
+func _open_defense_fire_control(modal_id: String) -> void:
+	if _defense_hud == null or not is_instance_valid(_defense_hud) or _missile_sim == null or not is_instance_valid(_missile_sim):
+		return
+	if _hud != null:
+		if _hud.is_photo_mode_open():
+			_hud.close_photo_mode()
+		_hud.close_npc_dialogue()
+		_hud.close_modal()
+		_hud.set_interact_prompt("", false)
+		_hud.set_chauffeur_board_prompt("", false)
+		_hud.set_call_jeep_visible(false)
+	_touch_move_cache = Vector2.ZERO
+	_last_prompt_visible = false
+	_last_prompt_text = ""
+	GameState.has_interact_prompt = false
+	GameState.modal_open = true
+	GameState.release_mouse_capture()
+	if modal_id == "s400_fire_control":
+		var site_id := "s400_ne" if InteriorManager.current_building_id == "s400_ops_ne" else "s400_nw"
+		_missile_sim.select_s400_site(site_id)
+		_defense_hud.open_console("console_s400")
+	else:
+		_defense_hud.open_console("console_bastion")
+
+
+func _on_defense_live_cam_entered(_system_type: String, _cam_mode: int) -> void:
+	_defense_live_cam_active = true
+	GameState.modal_open = false
+	_touch_move_cache = Vector2.ZERO
+	_last_prompt_visible = false
+	_last_prompt_text = ""
+	_last_chauffeur_prompt_visible = false
+	GameState.has_interact_prompt = false
+	if _player != null and is_instance_valid(_player):
+		_player.suppress_weather_hotkey_g = true
+		_player.set_player_active(false)
+	InteriorManager.set_external_uav_pilot_view(true)
+	if _hud != null:
+		_hud.set_hud_mode("uav")
+	if _missile_sim != null and is_instance_valid(_missile_sim):
+		var cam := _missile_sim.get_active_camera()
+		if cam != null and is_instance_valid(cam):
+			cam.current = true
+			cam.make_current()
+	_sync_atmosphere(true)
+	_update_rain_particles()
+
+
+func _on_defense_live_cam_exited() -> void:
+	if not _defense_live_cam_active:
+		return
+	_defense_live_cam_active = false
+	# Restore all 7 far-culled island detail subtrees BEFORE exiting external Layer-1 view!
+	_far_island_culled = false
+	_tablet_3d_culled = false
+	for detail_node: Node3D in [_flora, _street_life, _marine_base, _commander_residence, _fishing_town, _island_traffic, _living_ai]:
+		if detail_node != null and is_instance_valid(detail_node):
+			detail_node.visible = true
+	if _nav_region != null and is_instance_valid(_nav_region):
+		_nav_region.visible = true
+	InteriorManager.set_external_uav_pilot_view(false)
+	if _player != null and is_instance_valid(_player):
+		_player.suppress_weather_hotkey_g = false
+		_player.set_player_active(true)
+	if _hud != null:
+		_hud.set_hud_mode("foot")
+		_hud.set_interior_mode(InteriorManager.is_inside_interior)
+		if _player != null:
+			_hud.set_camera_mode_label(_player.is_third_person)
+	_last_prompt_visible = false
+	_last_prompt_text = ""
+	_last_chauffeur_prompt_visible = false
+	GameState.has_interact_prompt = false
+	_sync_atmosphere(true)
+	_update_rain_particles()
+	_scan_timer = PROXIMITY_SCAN_INTERVAL
+	_scan_nearby_interactables()
+
+
+func _on_defense_console_closed() -> void:
+	GameState.modal_open = false
+	if _defense_live_cam_active:
+		_on_defense_live_cam_exited()
+
+
+func _on_defense_toast_requested(msg: String) -> void:
+	if _hud != null and not msg.is_empty():
+		_hud.show_toast(msg, 4.8)
+
+
+func _cleanup_v604_active_systems(reset_world_objects: bool = false) -> void:
+	if _defense_hud != null and is_instance_valid(_defense_hud):
+		if _defense_hud.is_console_open() or _defense_hud.is_live_cam_open() or _defense_live_cam_active:
+			_defense_hud.close_hud()
+	if _defense_live_cam_active:
+		_on_defense_live_cam_exited()
+	GameState.modal_open = false
+	if _missile_sim != null and is_instance_valid(_missile_sim):
+		_missile_sim.reset_active_engagements(reset_world_objects)
+	if not _active_aerial_mode.is_empty():
+		exit_active_aerial_mode(true)
+	_drone_carrier_vehicle = null
+	_drone_csb_was_walking = false
+	if reset_world_objects and _csb_rhib_cano != null and is_instance_valid(_csb_rhib_cano):
+		if _active_vehicle == _csb_rhib_cano:
+			_exit_active_vehicle()
+		_csb_rhib_cano.restore_save_state({})
+		_sync_csb8002_rhib_hud_state()
+
+
+func get_csb_rhib_cano() -> CSBRhibCano:
+	return _csb_rhib_cano
+
+
+func get_missile_defense_simulator() -> MissileDefenseSimulator:
+	return _missile_sim
+
+
+func get_defense_fire_control_hud() -> DefenseFireControlHUD:
+	return _defense_hud
+
+
+func is_defense_live_cam_active() -> bool:
+	return _defense_live_cam_active
 
 
 func _on_vehicle_action_pressed(action_id: String) -> void:

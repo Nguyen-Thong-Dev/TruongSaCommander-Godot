@@ -1335,10 +1335,7 @@ func _select_live_camera(cam_mode: int) -> void:
 
 
 func _on_return_to_command_pressed() -> void:
-	if _sim != null and is_instance_valid(_sim):
-		_sim.exit_live_observation()
-	live_cam_exited.emit()
-	open_console(_return_console_mode)
+	close_hud()
 
 
 func _on_sim_announcement(msg: String) -> void:

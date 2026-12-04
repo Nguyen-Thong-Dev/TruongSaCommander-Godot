@@ -20,6 +20,7 @@ signal walk_mode_changed(is_walking: bool)
 signal gps_pin_needed()
 signal cic_station_selected(station_id: String)
 signal port_davit_toggled(deployed: bool)
+signal port_davit_panel_requested()
 signal rope_ladder_toggled(deployed: bool)
 
 const BUILDER_SCRIPT_PATH: String = "res://scenes/vehicles/csb8002_model_builder.gd"
@@ -3500,6 +3501,37 @@ func board_from_rope_ladder(player: Node3D) -> void:
 	vessel_announcement.emit("[HẠM ĐỘI] Thủ Trưởng đã leo thang dây mạn trái lên boong tàu CSB 8002!")
 
 
+func board_from_rhib_hoist(player: Node3D) -> void:
+	_player_ref = player
+	_is_controlling = true
+	_is_walking_onboard = true
+	_cic_station = ""
+	_cic_23mm_holding = false
+	_drone_remote_paused = false
+	_xo_temp_hold_active = false
+	_in_engine_room = false
+	_cam_mode = 1
+	_use_pending_exit_override = false
+	_touch_move = Vector2.ZERO
+	_touch_rudder = 0.0
+	_orbit_yaw = 0.0
+	_orbit_pitch = -0.20
+	_cam_idle_timer = 0.0
+	_cam_follow_yaw = _yaw
+	_bridge_yaw = 0.0
+	_bridge_pitch = -0.05
+	_onboard_local_pos = Vector3(-5.15, 4.65, 5.10)
+	_onboard_local_yaw = PI * 0.5
+	_onboard_local_pitch = -0.10
+	_sync_player_onboard_transform()
+	_sync_lod_visibility()
+	_refresh_active_camera_and_lights()
+	walk_mode_changed.emit(true)
+	if _hud_ref != null and is_instance_valid(_hud_ref) and _hud_ref.has_method("show_for_vessel"):
+		_hud_ref.call("show_for_vessel", self)
+	vessel_announcement.emit("[HẠM ĐỘI] Thủ Trưởng đã lên boong mạn trái tàu CSB 8002 — Cần cẩu đang kéo xuồng RHIB lên vị trí an toàn!")
+
+
 func get_turret_76mm_refs() -> Dictionary:
 	var in_eng_room := is_in_engine_room()
 	_in_engine_room = in_eng_room
@@ -4048,7 +4080,10 @@ func _execute_onboard_interact() -> void:
 		"cic_water_cannon":
 			enter_cic_station("water_cannon")
 		"port_davit_panel":
-			toggle_port_davit()
+			if port_davit_panel_requested.get_connections().size() > 0:
+				port_davit_panel_requested.emit()
+			else:
+				toggle_port_davit()
 		"port_rope_ladder_deploy":
 			if not _rope_ladder_deployed:
 				toggle_rope_ladder()
