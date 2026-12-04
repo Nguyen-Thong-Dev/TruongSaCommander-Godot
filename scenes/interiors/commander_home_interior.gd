@@ -15,6 +15,11 @@ const ROOM_W: float = 15.0
 const ROOM_D: float = 12.0
 const ROOM_H: float = 3.60
 const DEFAULT_KITCHEN_PROMPT: String = "[E] Nấu cá tươi & rau đảo (Buff)"
+const PORT_VIEW_SIZE := Vector2i(512, 288)
+const PORT_VIEW_REFRESH_INTERVAL: float = 1.0 / 15.0 # 15 Hz Metal mobile throttle
+const PORT_CAM_BASE_POS := Vector3(123.0, 4.77, -120.8)
+const PORT_CAM_BASE_TARGET := Vector3(105.0, 1.5, 40.0)
+const PORT_PARALLAX_MAX_M: float = 0.90
 
 var _building_id: String = "commander_home"
 var _building_name: String = "Nhà Riêng Thủ Trưởng"
@@ -22,6 +27,17 @@ var _spawn_point: Marker3D = null
 var _activity_slots: Array[Dictionary] = []
 var _interactables: Array[Dictionary] = []
 var _ceiling_fan_rotor: Node3D = null
+var _camera_env: Environment = null
+
+# Live Naval Port-View SubViewport & Layer 1 Camera3D (512x288 @ 15 Hz, smooth parallax)
+var _port_vp: SubViewport = null
+var _port_cam: Camera3D = null
+var _port_window_mat: StandardMaterial3D = null
+var _south_window_meshes: Array[MeshInstance3D] = []
+var _port_vp_accum: float = 0.0
+var _port_vp_init_frames: int = 0
+var _player_ref: Node3D = null
+var _parallax_cur: Vector2 = Vector2.ZERO
 
 var _m_floor_wood: StandardMaterial3D = null
 var _m_wall_cream: StandardMaterial3D = null
@@ -52,12 +68,120 @@ func _ready() -> void:
 	_build_trophy_and_diary_cabinet()
 	_build_kitchen_area()
 	_build_bedroom_and_wardrobe()
+	_build_port_view_subviewport()
 	_build_coastal_windows_and_decor()
+	_trigger_port_view_refresh(true)
+
+
+func _exit_tree() -> void:
+	if _port_vp != null and is_instance_valid(_port_vp):
+		_port_vp.render_target_update_mode = SubViewport.UPDATE_DISABLED
+	if _port_window_mat != null:
+		_port_window_mat.albedo_texture = null
+	for mi in _south_window_meshes:
+		if mi != null and is_instance_valid(mi):
+			mi.material_override = null
+			if mi.mesh is PrimitiveMesh:
+				(mi.mesh as PrimitiveMesh).material = null
+	_south_window_meshes.clear()
+	_port_window_mat = null
+	_port_vp = null
+	_port_cam = null
+	_camera_env = null
+	_player_ref = null
+	_ceiling_fan_rotor = null
+	_spawn_point = null
+	_activity_slots.clear()
+	_interactables.clear()
+	_m_floor_wood = null
+	_m_wall_cream = null
+	_m_wainscot = null
+	_m_ceiling = null
+	_m_rug_art = null
+	_m_sofa_fabric = null
+	_m_cushion_cream = null
+	_m_cushion_gold = null
+	_m_wood_mahogany = null
+	_m_wood_oak = null
+	_m_granite = null
+	_m_glass_clear = null
+	_m_lamp_glow = null
+	_m_bed_sheet = null
+	_m_bed_navy = null
+	_m_tile_kitchen = null
+	_m_backsplash = null
+	_m_pot_steam = null
 
 
 func _process(delta: float) -> void:
 	if _ceiling_fan_rotor != null:
 		_ceiling_fan_rotor.rotation.y = fposmod(_ceiling_fan_rotor.rotation.y + delta * 2.1, TAU)
+
+	if _port_vp != null and is_instance_valid(_port_vp) and _port_cam != null and is_instance_valid(_port_cam):
+		var room_local_pos := _get_commander_room_local_pos()
+		update_port_view_parallax(room_local_pos, false, delta)
+		_port_vp_accum += delta
+		if _port_vp_init_frames < 3 or _port_vp_accum >= PORT_VIEW_REFRESH_INTERVAL:
+			_port_vp_accum = 0.0
+			if _port_vp_init_frames < 3:
+				_port_vp_init_frames += 1
+			_trigger_port_view_refresh(false)
+
+
+func get_camera_environment() -> Environment:
+	return _camera_env
+
+
+func get_port_view_viewport() -> SubViewport:
+	return _port_vp
+
+
+func get_port_view_camera() -> Camera3D:
+	return _port_cam
+
+
+func get_south_window_meshes() -> Array[MeshInstance3D]:
+	return _south_window_meshes
+
+
+func _get_commander_room_local_pos() -> Vector3:
+	if _player_ref == null or not is_instance_valid(_player_ref):
+		var tree := get_tree()
+		if tree != null:
+			var p := tree.get_first_node_in_group("player")
+			if p is Node3D:
+				_player_ref = p as Node3D
+	if _player_ref != null and is_instance_valid(_player_ref):
+		return to_local(_player_ref.global_position)
+	return Vector3.ZERO
+
+
+func update_port_view_parallax(room_local_pos: Vector3, immediate: bool = false, delta: float = 0.016) -> void:
+	if _port_cam == null or not is_instance_valid(_port_cam):
+		return
+	var target_x := clampf(room_local_pos.x / (ROOM_W * 0.5), -1.0, 1.0) * PORT_PARALLAX_MAX_M
+	var target_z := clampf(room_local_pos.z / (ROOM_D * 0.5), -1.0, 1.0) * PORT_PARALLAX_MAX_M
+	var target_par := Vector2(target_x, target_z)
+	if immediate:
+		_parallax_cur = target_par
+	else:
+		_parallax_cur = _parallax_cur.lerp(target_par, clampf(delta * 5.5, 0.0, 1.0))
+
+	# Keep exterior camera strictly South of Villa exterior facade (z = -121.4) while applying smooth +/-0.9m parallax!
+	var cam_z_ofs := clampf(_parallax_cur.y, -0.35, PORT_PARALLAX_MAX_M)
+	var cam_pos := PORT_CAM_BASE_POS + Vector3(_parallax_cur.x, 0.0, cam_z_ofs)
+	var look_target := PORT_CAM_BASE_TARGET + Vector3(-_parallax_cur.x * 12.0, 0.0, -_parallax_cur.y * 6.0)
+	_port_cam.cull_mask = 1
+	_port_cam.global_transform = Transform3D(Basis.IDENTITY, cam_pos).looking_at(look_target, Vector3.UP)
+
+
+func _trigger_port_view_refresh(force_base_pose: bool) -> void:
+	if _port_vp == null or not is_instance_valid(_port_vp):
+		return
+	if force_base_pose and _port_cam != null and is_instance_valid(_port_cam):
+		_port_cam.cull_mask = 1
+		_port_cam.global_transform = Transform3D(Basis.IDENTITY, PORT_CAM_BASE_POS).looking_at(PORT_CAM_BASE_TARGET, Vector3.UP)
+	_port_vp.render_target_update_mode = SubViewport.UPDATE_ONCE
 
 
 func get_building_id() -> String:
@@ -274,18 +398,30 @@ func _register_interactable(action_id: String, prompt: String, pos: Vector3, rad
 
 
 func _setup_lighting_and_environment() -> void:
-	# Warm sunlit island villa environment (ZERO LightmapGI!)
-	InteriorVisualUtils.setup_interior_environment(
-		self,
-		Color(0.13, 0.11, 0.09),
-		Color(0.84, 0.78, 0.68),
-		0.34,
-		0.42,
-		0.10
-	)
+	# Clean Interior Camera3D Environment (NO WorldEnvironment node so Layer 1 outdoor Truong Sa sky stays live!)
+	var cam_env := Environment.new()
+	cam_env.background_mode = Environment.BG_COLOR
+	cam_env.background_color = Color(0.13, 0.11, 0.09)
+	cam_env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	cam_env.ambient_light_color = Color(0.84, 0.78, 0.68)
+	cam_env.ambient_light_energy = 0.34
+	cam_env.tonemap_mode = Environment.TONE_MAPPER_ACES
+	cam_env.tonemap_exposure = 1.05
+	cam_env.tonemap_white = 6.0
+	cam_env.glow_enabled = true
+	cam_env.glow_normalized = true
+	cam_env.glow_intensity = 0.42
+	cam_env.glow_bloom = 0.10
+	cam_env.glow_blend_mode = Environment.GLOW_BLEND_MODE_SOFTLIGHT
+	cam_env.glow_hdr_threshold = 1.05
+	if RenderingServer.get_current_rendering_method() != "mobile":
+		cam_env.ssao_enabled = true
+		cam_env.ssao_radius = 0.85
+		cam_env.ssao_intensity = 1.15
+	_camera_env = cam_env
 
-	# 2 Real Soft-Shadow OmniLight3D (Living Room & Bedroom) + 1 Shadowless Bounce Fill (Kitchen/Window)
-	InteriorVisualUtils.add_shadow_omni_light(
+	# 2 Real Soft-Shadow OmniLight3D (Living Room & Bedroom) + 1 Shadowless Bounce Fill strictly on Layer 2
+	var l_living := InteriorVisualUtils.add_shadow_omni_light(
 		self,
 		Vector3(-2.35, 3.05, 0.55),
 		Color(1.0, 0.92, 0.76),
@@ -294,7 +430,7 @@ func _setup_lighting_and_environment() -> void:
 		2.2,
 		1.08
 	)
-	InteriorVisualUtils.add_shadow_omni_light(
+	var l_bed := InteriorVisualUtils.add_shadow_omni_light(
 		self,
 		Vector3(4.95, 3.05, -1.55),
 		Color(1.0, 0.88, 0.68),
@@ -303,7 +439,7 @@ func _setup_lighting_and_environment() -> void:
 		2.2,
 		1.10
 	)
-	InteriorVisualUtils.add_fill_omni_light(
+	var l_kit := InteriorVisualUtils.add_fill_omni_light(
 		self,
 		Vector3(-4.85, 2.85, -3.55),
 		Color(0.96, 0.94, 0.88),
@@ -311,6 +447,8 @@ func _setup_lighting_and_environment() -> void:
 		13.5,
 		1.05
 	)
+	for fl: OmniLight3D in [l_living, l_bed, l_kit]:
+		fl.light_cull_mask = 2
 
 	# Warm Flush Ceiling Fixtures + Spinning 3-Blade Coastal Ceiling Fan
 	InteriorVisualUtils.add_ceiling_fixture(self, Vector3(-5.20, ROOM_H, -3.60), Color(1.0, 0.92, 0.76), 0.32, 2.4)
@@ -711,6 +849,56 @@ func _build_bedroom_and_wardrobe() -> void:
 	_register_interactable("wardrobe_4_outfits", "[E] Thay Trang Phục (4 bộ)", Vector3(6.05, 1.20, 2.65), 2.7)
 
 
+func _build_port_view_subviewport() -> void:
+	# Lightweight 512x288 SubViewport sharing main World3D (own_world_3d = false) capturing REAL Naval Port on Layer 1!
+	var vp := SubViewport.new()
+	vp.name = "CommanderHomePortViewport"
+	vp.size = PORT_VIEW_SIZE
+	vp.own_world_3d = false
+	vp.transparent_bg = false
+	vp.msaa_3d = Viewport.MSAA_DISABLED
+	vp.positional_shadow_atlas_size = 0
+	vp.mesh_lod_threshold = 3.0
+	vp.use_occlusion_culling = true
+	vp.render_target_clear_mode = SubViewport.CLEAR_MODE_ALWAYS
+	vp.render_target_update_mode = SubViewport.UPDATE_ONCE
+	add_child(vp)
+	_port_vp = vp
+
+	var cam := Camera3D.new()
+	cam.name = "PortViewCamera"
+	cam.cull_mask = 1 # Visual Layer 1 ONLY (island, Gerstner ocean, Kilo 636 HQ-182, CQ-01, CSB 8002, live sky!)
+	cam.fov = 58.0
+	cam.near = 0.25
+	cam.far = 4500.0
+	cam.current = true
+	cam.transform = Transform3D(Basis.IDENTITY, PORT_CAM_BASE_POS).looking_at(PORT_CAM_BASE_TARGET, Vector3.UP)
+	vp.add_child(cam)
+	_port_cam = cam
+
+	var wmat := StandardMaterial3D.new()
+	wmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	wmat.albedo_color = Color(0.95, 0.985, 1.0)
+	wmat.albedo_texture = vp.get_texture()
+	wmat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR
+	_port_window_mat = wmat
+
+
+func _bind_live_port_view_to_window(win_node: Node3D) -> void:
+	if win_node == null or _port_window_mat == null:
+		return
+	var pane := win_node.get_node_or_null("WindowOceanBackdrop") as MeshInstance3D
+	if pane == null:
+		return
+	pane.set_meta("no_batch", true)
+	if pane.mesh is PrimitiveMesh:
+		(pane.mesh as PrimitiveMesh).material = _port_window_mat
+	else:
+		pane.material_override = _port_window_mat
+	pane.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_south_window_meshes.append(pane)
+
+
 func _build_coastal_windows_and_decor() -> void:
 	var decor := Node3D.new()
 	decor.name = "CoastalWindowsAndDecor"
@@ -719,9 +907,9 @@ func _build_coastal_windows_and_decor() -> void:
 	var m_gold := WorldBuilderUtils.get_mat("gold")
 	var m_white := WorldBuilderUtils.get_mat("white_paint")
 
-	# Live Sunlit Coastal Sea-View Windows with warm cream curtains & daytime sunbeams!
-	# South wall (+Z = +6.0, rot_y = PI so +Z faces North INTO room)
-	InteriorVisualUtils.add_scenic_window(
+	# Live Naval Port-View South Windows (+Z = +6.0, rot_y = PI so +Z faces North INTO room)
+	# Backed by shared 512x288 SubViewport (Layer 1 real ocean, HQ-182, CQ-01, CSB 8002, live sky & weather!)
+	var south_win_w := InteriorVisualUtils.add_scenic_window(
 		decor,
 		Vector3(-4.40, 1.92, ROOM_D * 0.5),
 		PI,
@@ -734,7 +922,9 @@ func _build_coastal_windows_and_decor() -> void:
 		true,
 		_m_wood_mahogany
 	)
-	InteriorVisualUtils.add_scenic_window(
+	_bind_live_port_view_to_window(south_win_w)
+
+	var south_win_e := InteriorVisualUtils.add_scenic_window(
 		decor,
 		Vector3(4.30, 1.92, ROOM_D * 0.5),
 		PI,
@@ -747,6 +937,7 @@ func _build_coastal_windows_and_decor() -> void:
 		true,
 		_m_wood_mahogany
 	)
+	_bind_live_port_view_to_window(south_win_e)
 	# West wall (-X = -7.5, rot_y = +PI*0.5 so +Z faces East INTO living room onto the rug!)
 	InteriorVisualUtils.add_scenic_window(
 		decor,

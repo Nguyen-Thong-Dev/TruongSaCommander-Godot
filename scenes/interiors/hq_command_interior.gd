@@ -564,7 +564,9 @@ func _build_room_shell() -> void:
 	InteriorVisualUtils.add_box(shell, Vector3(-hw + 0.035, 0.72, 0.0), Vector3(0.07, 1.44, ROOM_D), _m_wainscot, false, false)
 	InteriorVisualUtils.add_box(shell, Vector3( hw - 0.035, 0.72, 0.0), Vector3(0.07, 1.44, ROOM_D), _m_wainscot, false, false)
 	for px: float in [-hw + 0.24, hw - 0.24]:
-		for pz: float in [-7.60, -0.40, 7.60]:
+		# Shift East wall middle pilaster to z=+1.32 so it sits cleanly between East Sea Map (z<=+1.015) and Commander Office doorway (z>=+1.61)!
+		var mid_pz: float = 1.32 if px > 0.0 else -0.40
+		for pz: float in [-7.60, mid_pz, 7.60]:
 			InteriorVisualUtils.add_box(shell, Vector3(px, ROOM_H * 0.5, pz), Vector3(0.44, ROOM_H, 0.44), _m_marble_white, false, false)
 			InteriorVisualUtils.add_box(shell, Vector3(px, ROOM_H - 0.24, pz), Vector3(0.50, 0.14, 0.50), m_gold, false, false)
 

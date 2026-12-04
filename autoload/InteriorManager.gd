@@ -3,9 +3,9 @@ extends Node
 ## Wave 3 Interior Streaming & Isolation Manager (Autoload: InteriorManager)
 ## Manages all 22 walkable building interiors on Dao Truong Sa Lon & SSN-189 Bach Dang:
 ## - Smooth 0.25s fade-out -> interior swap -> 0.25s fade-in via CanvasLayer (layer = 95)
-## - Standard isolation for rooms #1..20 & #22 (`uav_barracks`): hides exterior world, DirectionalLight3D & outdoor WorldEnvironment
-## - Visual Layer 1/2 Live-Feed Isolation for #21 (`uav_ops`): keeps real island, ocean, sky & UAV-01 alive on Layer 1
-##   for the Live UAV Camera SubViewport while rendering `uav_ops`, Player Avatar & staged NPCs strictly on Layer 2!
+## - Standard isolation for rooms #2..20 & #22 (`uav_barracks`): hides exterior world, DirectionalLight3D & outdoor WorldEnvironment
+## - Visual Layer 1/2 Live-Feed Isolation for #21 (`uav_ops`) & #1 (`commander_home`): keeps real island, ocean, sky & vessels alive on Layer 1
+##   for live SubViewport windows/feeds while rendering the interior room, Player Avatar & staged NPCs strictly on Layer 2!
 ## - Instant non-tweened mode (`immediate = true`) for automated headless verification
 ## - Clean Wave 4 NPC activity-slot hook (`sync_npcs_for_building`)
 
@@ -665,7 +665,7 @@ func _unmount_current_room() -> void:
 
 
 func _uses_live_layer_isolation(building_id: String) -> bool:
-	return building_id == "uav_ops"
+	return building_id == "uav_ops" or building_id == "commander_home"
 
 
 func _set_exterior_isolated(isolated: bool) -> void:
@@ -699,17 +699,23 @@ func _set_uav_live_subpixel_muted(muted: bool) -> void:
 	if muted:
 		if not _uav_live_muted_nodes.is_empty():
 			return
-		# Subpixel/far-off exterior subtrees invisible on 384x240 EO/IR aerial feed (restored 1:1 on exit!)
+		var is_uav_ops := (current_building_id == "uav_ops")
+		# For uav_ops: mute subpixel/far-off exterior subtrees invisible on 384x240 aerial feed.
+		# For commander_home: keep CQBoat, OpenOceanWorld, DK1Platform & IslandStreetLife visible through port windows; only hide DoorMarkersMM!
 		var targets: Array[Node3D] = []
 		for node in _exterior_nodes:
 			if node == null or not is_instance_valid(node):
 				continue
-			if node.name in ["OpenOceanWorld", "DK1Platform", "CommanderJeep", "IslandTraffic", "CQBoat", "DoorMarkersMM"]:
-				targets.append(node)
-			elif node.name == "IslandNavRegion":
-				var sl := node.get_node_or_null("IslandStreetLife") as Node3D
-				if sl != null:
-					targets.append(sl)
+			if is_uav_ops:
+				if node.name in ["OpenOceanWorld", "DK1Platform", "CommanderJeep", "IslandTraffic", "CQBoat", "DoorMarkersMM"]:
+					targets.append(node)
+				elif node.name == "IslandNavRegion":
+					var sl := node.get_node_or_null("IslandStreetLife") as Node3D
+					if sl != null:
+						targets.append(sl)
+			else:
+				if node.name == "DoorMarkersMM":
+					targets.append(node)
 		for t in targets:
 			_uav_live_muted_nodes.append(t)
 			_uav_live_muted_vis.append(t.visible)

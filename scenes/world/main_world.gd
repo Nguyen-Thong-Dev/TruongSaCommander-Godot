@@ -84,6 +84,12 @@ var _nearby_target: Node = null
 var _nearby_npc: Node = null
 var _nearby_door: Dictionary = {}
 var _nearby_life_spot: Dictionary = {}
+var _atc_console_spot: Dictionary = {
+	"id": "atc_flight_report",
+	"pos": Vector3(46.0, 15.32, -277.20),
+	"rad": 3.4,
+	"prompt": "[E] Nghe Báo Cáo Không Lưu Sân Bay",
+}
 var _nearby_room_interactable: Dictionary = {}
 var _nearby_seat: Dictionary = {}
 var _last_prompt_text: String = ""
@@ -115,6 +121,8 @@ func _ready() -> void:
 	_dk1_resupply_heli = DK1ResupplyHeli.new()
 	_dk1_resupply_heli.name = "DK1ResupplyHeli"
 	add_child(_dk1_resupply_heli)
+	if _island != null and is_instance_valid(_island) and _island.has_method("get_atc_console_world_pos"):
+		_atc_console_spot["pos"] = _island.get_atc_console_world_pos()
 	_register_interior_context()
 	_register_command_manager()
 	_register_wave6_systems()
@@ -1318,6 +1326,21 @@ func _scan_nearby_interactables() -> void:
 			_nearby_npc = null
 			_nearby_life_spot = spot
 
+	# Check V6.0 Wave 4 4th-Floor ATC Tower Control Console (strict Floor 4 height check!)
+	var atc_pos: Vector3 = _atc_console_spot["pos"] as Vector3
+	if player_pos.y >= atc_pos.y - 0.85 and player_pos.y <= atc_pos.y + 2.40:
+		var atc_dx := player_pos.x - atc_pos.x
+		var atc_dz := player_pos.z - atc_pos.z
+		var atc_rad: float = float(_atc_console_spot["rad"])
+		if atc_dx * atc_dx + atc_dz * atc_dz <= atc_rad * atc_rad:
+			var atc_d2 := player_pos.distance_squared_to(atc_pos)
+			if atc_d2 < best_dist_sq:
+				best_dist_sq = atc_d2
+				best_node = null
+				_nearby_door = {}
+				_nearby_npc = null
+				_nearby_life_spot = _atc_console_spot
+
 	# Check V3.0 Wave 2 Outdoor Sittable Stone Benches (group "sittable_anchors")
 	if _sit_chill != null:
 		var near_bench := _sit_chill.find_nearest_seat(player_pos)
@@ -1444,36 +1467,40 @@ func _handle_interact() -> void:
 		_hud.open_npc_dialogue(dlg_data)
 		return
 
-	if not _nearby_life_spot.is_empty() and IslandLifeEvents != null:
+	if not _nearby_life_spot.is_empty():
 		var sid := str(_nearby_life_spot.get("id", ""))
-		match sid:
-			"fishing_naval_pier", "fishing_lock_pier":
-				var spot_pos: Vector3 = _nearby_life_spot["pos"] as Vector3
-				_start_fishing_minigame(sid, spot_pos, PI)
-			"hq561_gift_pickup":
-				IslandLifeEvents.start_hq561_gift_chain()
-			"civic_solar_ro":
-				if not IslandLifeEvents.complete_civic_situation("solar_ro_check", "[DÂN VẬN] Đã kiểm tra xong dàn Pin Mặt Trời & Hệ thống Lọc Nước Ngọt RO hoạt động ổn định 100%! (+4 Uy tín · +5 Quân Dân)"):
-					_hud.show_toast("[DÂN VẬN] Trạm Điện Mặt Trời & Lọc RO đang vận hành ổn định, nguồn nước ngọt dồi dào.")
-			"civic_ice_fuel":
-				if not IslandLifeEvents.complete_civic_situation("ice_fuel_lock", "[DÂN VẬN] Đã duyệt lệnh cấp đá cây miễn phí & tiếp dầu diesel cho bà con ngư dân Âu Tàu! (+4 Uy tín · +5 Quân Dân)"):
-					_hud.show_toast("[DÂN VẬN] Trạm Đá Lạnh & Dầu Âu Tàu luôn sẵn sàng tiếp ứng ngư dân 24/24.")
-			"civic_lighthouse":
-				if not IslandLifeEvents.complete_civic_situation("lighthouse_check", "[DÂN VẬN] Đã kiểm tra xong trục xoay & nguồn điện dự phòng Hải Đăng 30m — sáng rõ suốt đêm giông! (+4 Uy tín · +5 Quân Dân)"):
-					_hud.show_toast("[HẢI ĐĂNG] Ngọn Hải Đăng Trường Sa 30m vận hành tin cậy 100%.")
-			"civic_pagoda":
-				if not IslandLifeEvents.complete_civic_situation("pagoda_incense", "[DÂN VẬN] Thủ Trưởng dâng nén hương thơm tại Chùa Trường Sa Lớn cầu quốc thái dân an, sóng yên biển lặng! (+4 Uy tín · +5 Quân Dân)"):
-					_hud.show_toast("[CHÙA ĐẢO] Tiếng chuông Chùa Trường Sa Lớn ngân vang thanh tịnh giữa biển trời.")
-			"civic_veg_garden":
-				GameState.add_inventory("fresh_veg", 2)
-				if not IslandLifeEvents.complete_civic_situation("seafood_feast", "[DÂN VẬN] Đã thu hoạch rau xanh kết hợp hải sản Âu Tàu tổ chức bữa liên hoan quân dân đầm ấm! (+4 Uy tín · +5 Quân Dân)"):
-					_hud.show_toast("[DÂN VẬN] Đã hái thêm +2 Rau xanh tươi mướt từ Vườn Tăng Gia Trường Sa!")
-			"volleyball_court":
-				var tod := GameState.time_of_day
-				if tod >= 6.0 and tod <= 19.0:
-					_start_volleyball_minigame()
-				else:
-					_hud.show_toast("[THỂ THAO] Sân bóng chuyền 3v3 hoạt động ban ngày (06:00–19:00, sôi nổi nhất giờ thể thao 16:00–17:45)!", 4.5)
+		if sid == "atc_flight_report":
+			_hud.show_toast(build_atc_flight_report(), 7.2, "radar")
+			return
+		if IslandLifeEvents != null:
+			match sid:
+				"fishing_naval_pier", "fishing_lock_pier":
+					var spot_pos: Vector3 = _nearby_life_spot["pos"] as Vector3
+					_start_fishing_minigame(sid, spot_pos, PI)
+				"hq561_gift_pickup":
+					IslandLifeEvents.start_hq561_gift_chain()
+				"civic_solar_ro":
+					if not IslandLifeEvents.complete_civic_situation("solar_ro_check", "[DÂN VẬN] Đã kiểm tra xong dàn Pin Mặt Trời & Hệ thống Lọc Nước Ngọt RO hoạt động ổn định 100%! (+4 Uy tín · +5 Quân Dân)"):
+						_hud.show_toast("[DÂN VẬN] Trạm Điện Mặt Trời & Lọc RO đang vận hành ổn định, nguồn nước ngọt dồi dào.")
+				"civic_ice_fuel":
+					if not IslandLifeEvents.complete_civic_situation("ice_fuel_lock", "[DÂN VẬN] Đã duyệt lệnh cấp đá cây miễn phí & tiếp dầu diesel cho bà con ngư dân Âu Tàu! (+4 Uy tín · +5 Quân Dân)"):
+						_hud.show_toast("[DÂN VẬN] Trạm Đá Lạnh & Dầu Âu Tàu luôn sẵn sàng tiếp ứng ngư dân 24/24.")
+				"civic_lighthouse":
+					if not IslandLifeEvents.complete_civic_situation("lighthouse_check", "[DÂN VẬN] Đã kiểm tra xong trục xoay & nguồn điện dự phòng Hải Đăng 30m — sáng rõ suốt đêm giông! (+4 Uy tín · +5 Quân Dân)"):
+						_hud.show_toast("[HẢI ĐĂNG] Ngọn Hải Đăng Trường Sa 30m vận hành tin cậy 100%.")
+				"civic_pagoda":
+					if not IslandLifeEvents.complete_civic_situation("pagoda_incense", "[DÂN VẬN] Thủ Trưởng dâng nén hương thơm tại Chùa Trường Sa Lớn cầu quốc thái dân an, sóng yên biển lặng! (+4 Uy tín · +5 Quân Dân)"):
+						_hud.show_toast("[CHÙA ĐẢO] Tiếng chuông Chùa Trường Sa Lớn ngân vang thanh tịnh giữa biển trời.")
+				"civic_veg_garden":
+					GameState.add_inventory("fresh_veg", 2)
+					if not IslandLifeEvents.complete_civic_situation("seafood_feast", "[DÂN VẬN] Đã thu hoạch rau xanh kết hợp hải sản Âu Tàu tổ chức bữa liên hoan quân dân đầm ấm! (+4 Uy tín · +5 Quân Dân)"):
+						_hud.show_toast("[DÂN VẬN] Đã hái thêm +2 Rau xanh tươi mướt từ Vườn Tăng Gia Trường Sa!")
+				"volleyball_court":
+					var tod := GameState.time_of_day
+					if tod >= 6.0 and tod <= 19.0:
+						_start_volleyball_minigame()
+					else:
+						_hud.show_toast("[THỂ THAO] Sân bóng chuyền 3v3 hoạt động ban ngày (06:00–19:00, sôi nổi nhất giờ thể thao 16:00–17:45)!", 4.5)
 		return
 
 	if InteriorManager.is_inside_interior:
@@ -2229,6 +2256,40 @@ func get_dk1_resupply_heli() -> DK1ResupplyHeli:
 	return _dk1_resupply_heli
 
 
+func build_atc_flight_report() -> String:
+	var casa_str := "Đậu sân đỗ"
+	if _casa212 != null and is_instance_valid(_casa212):
+		casa_str = _casa212.get_flight_phase()
+		var kts := _casa212.get_airspeed_knots()
+		if kts > 5.0:
+			casa_str = "%s (%d kt)" % [casa_str, roundi(kts)]
+
+	var uav_str := "Trực sẵn sàng (Hangar)"
+	if _airfield_uav != null and is_instance_valid(_airfield_uav):
+		var uav_tel := _airfield_uav.get_uav01_telemetry()
+		if bool(uav_tel.get("active", false)):
+			var uav_mode := str(uav_tel.get("mode", "PATROL"))
+			var mode_vi := "Tuần tra"
+			if uav_mode == "MANUAL":
+				mode_vi = "Điều khiển tay"
+			elif uav_mode == "RTH":
+				mode_vi = "Quay về quỹ đạo"
+			uav_str = "%s %dm (%d km/h)" % [mode_vi, roundi(float(uav_tel.get("altitude_m", 0.0))), roundi(float(uav_tel.get("speed_kmh", 0.0)))]
+
+	var vn_str := "Đậu Sân Đỗ Tiếp Tế"
+	if _dk1_resupply_heli != null and is_instance_valid(_dk1_resupply_heli):
+		vn_str = _dk1_resupply_heli.get_status_label()
+
+	var weather_vi := GameState.get_weather_label_vi()
+	var wind_kt := maxi(1, roundi(GameState.wind_strength * 18.0))
+	var wave_m := GameState.wave_height
+	var rwy_state := "Hạn chế gió giật" if GameState.storm_factor >= 0.55 else "Khai thác tốt"
+
+	return "[KHÔNG LƯU ATC 09/27] CASA-212: %s | UAV-01: %s | VN-8618: %s | ĐB 09/27: %s (%s, gió %d kt, sóng %.1fm)" % [
+		casa_str, uav_str, vn_str, rwy_state, weather_vi, wind_kt, wave_m
+	]
+
+
 func deploy_commander_drone() -> bool:
 	return _deploy_commander_drone()
 
@@ -2360,13 +2421,13 @@ func _apply_graphics_profile() -> void:
 
 func _sync_atmosphere() -> void:
 	var is_uav_pilot_view := InteriorManager.is_external_uav_pilot_view_active()
-	var is_uav_ops_live := InteriorManager.is_inside_interior and InteriorManager.current_building_id == "uav_ops"
-	if InteriorManager.is_inside_interior and not is_uav_ops_live and not is_uav_pilot_view:
+	var is_live_layer_interior := InteriorManager.is_inside_interior and InteriorManager._uses_live_layer_isolation(InteriorManager.current_building_id)
+	if InteriorManager.is_inside_interior and not is_live_layer_interior and not is_uav_pilot_view:
 		return
 
-	# Check if active camera is diving deep underwater (never apply abyssal fog to Layer-2 uav_ops at y=-180!)
+	# Check if active camera is diving deep underwater (never apply abyssal fog to Layer-2 live interiors at y=-180!)
 	var cam := get_viewport().get_camera_3d()
-	var underwater_depth := 0.0 if (is_uav_ops_live or is_uav_pilot_view) else (maxf(0.0, -(cam.global_position.y)) if cam != null else 0.0)
+	var underwater_depth := 0.0 if (is_live_layer_interior or is_uav_pilot_view) else (maxf(0.0, -(cam.global_position.y)) if cam != null else 0.0)
 	var is_submerged := underwater_depth > 1.8
 
 	if _sun_light != null:

@@ -183,7 +183,7 @@ func infer_icon_from_text(msg: String) -> String:
 		return "drone"
 	if lo.contains("uav") or lo.contains("không phận"):
 		return "uav"
-	if lo.contains("radar"):
+	if lo.contains("radar") or lo.contains("không lưu"):
 		return "radar"
 	if lo.contains("sonar"):
 		return "sonar"

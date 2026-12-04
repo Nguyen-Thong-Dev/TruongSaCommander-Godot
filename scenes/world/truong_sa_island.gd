@@ -23,6 +23,9 @@ var occluder_boxes: Array[AABB] = []
 var _flag_cloth: Node3D = null
 var _radar_dish: Node3D = null
 var _atc_radar: Node3D = null
+var _atc_controllers: Array = []
+var _atc_console_world_pos: Vector3 = Vector3(46.0, OceanPhysics.ISLAND_PLAZA_Y + 12.80, -277.20)
+var _player_ref: Node3D = null
 var _lighthouse_beam_pivot: Node3D = null
 var _lighthouse_lantern_mat: StandardMaterial3D = null
 var _night_uplight_mat: StandardMaterial3D = null
@@ -43,7 +46,6 @@ func _ready() -> void:
 		WorldBuilderUtils.batch_static_meshes(_radar_dish, 0.0)
 		_radar_dish.set_meta("no_batch", true)
 	if _atc_radar != null:
-		WorldBuilderUtils.batch_static_meshes(_atc_radar, 0.0)
 		_atc_radar.set_meta("no_batch", true)
 	if _lighthouse_beam_pivot != null:
 		_lighthouse_beam_pivot.set_meta("no_batch", true)
@@ -54,6 +56,8 @@ func _exit_tree() -> void:
 	_flag_cloth = null
 	_radar_dish = null
 	_atc_radar = null
+	_atc_controllers.clear()
+	_player_ref = null
 	_lighthouse_beam_pivot = null
 	_lighthouse_lantern_mat = null
 	_night_uplight_mat = null
@@ -72,6 +76,15 @@ func _process(delta: float) -> void:
 		_radar_dish.rotation.y += delta * 0.95
 	if _atc_radar != null:
 		_atc_radar.rotation.y += delta * 1.45
+	if not _atc_controllers.is_empty():
+		if _player_ref == null or not is_instance_valid(_player_ref):
+			var tree := get_tree()
+			if tree != null:
+				var p := tree.get_first_node_in_group("player")
+				if p is Node3D:
+					_player_ref = p as Node3D
+		var p_pos := _player_ref.global_position if (_player_ref != null and is_instance_valid(_player_ref)) else Vector3(0.0, OceanPhysics.ISLAND_PLAZA_Y, -9999.0)
+		ATCTowerBuilder.update_controllers(_atc_controllers, _anim_t, p_pos)
 	if _lighthouse_beam_pivot != null:
 		_lighthouse_beam_pivot.visible = GameState.lighthouse_active
 		if GameState.lighthouse_active:
@@ -81,6 +94,14 @@ func _process(delta: float) -> void:
 	if _night_uplight_mat != null:
 		var glow := clampf(GameState.night_factor * 1.15 + GameState.storm_factor * 0.28, 0.0, 1.0)
 		_night_uplight_mat.emission_energy_multiplier = lerpf(0.10, 2.85, glow)
+
+
+func get_atc_console_world_pos() -> Vector3:
+	return _atc_console_world_pos
+
+
+func get_atc_controllers() -> Array:
+	return _atc_controllers
 
 
 func _build_superellipse_terrain() -> void:
@@ -801,6 +822,20 @@ func _build_central_landmarks() -> void:
 	for cx_u: float in [-4.92, -2.25, 2.25, 4.92]:
 		WorldBuilderUtils.add_box(hq, Vector3(cx_u, 0.66, 9.28), Vector3(0.92, 0.05, 0.18), _night_uplight_mat, false, false)
 
+	# V6.0 Wave 4: Dignified Command HQ Courtyard Fence, Grand Main Gate, 2 Guardhouses, Flowerbeds & Walkways
+	_build_command_hq_courtyard_and_gate(
+		hq,
+		m_granite,
+		m_white,
+		m_cream,
+		m_red,
+		m_gold,
+		m_roof,
+		m_soil,
+		m_bush,
+		hq_sign_mat
+	)
+
 	# Updated Hardware Occluder Boxes matching exact 3-Story Command HQ massing
 	occluder_boxes.append(AABB(Vector3(-17.4, g, -224.4), Vector3(34.8, 9.4, 13.0)))
 	occluder_boxes.append(AABB(Vector3(-8.8, g + 9.4, -224.2), Vector3(17.6, 4.2, 12.6)))
@@ -1308,7 +1343,6 @@ func _build_airfield_and_jog_track() -> void:
 	var m_jog := WorldBuilderUtils.get_mat("jog_track")
 	var m_cream := WorldBuilderUtils.get_mat("stucco_cream")
 	var m_metal := WorldBuilderUtils.get_mat("roof_metal")
-	var m_glass := WorldBuilderUtils.get_mat("glass_navy")
 
 	# Unified Airfield Concrete Foundation Pad (Y = 2.52, clean 12cm above grass -> 0 Z-fighting!)
 	WorldBuilderUtils.add_slab(self, -180.0, 180.0, -347.0, -255.0, OceanPhysics.ISLAND_PLAZA_Y, 0.16, m_apron, false)
@@ -1385,43 +1419,11 @@ func _build_airfield_and_jog_track() -> void:
 	WorldBuilderUtils.add_framed_sign(hng, Vector3(0.0, 10.65,  11.08), Vector2(10.0, 2.50), "signs/sign_hangar.png", 0.0, m_yellow)
 	occluder_boxes.append(AABB(Vector3(-28.0, OceanPhysics.ISLAND_PLAZA_Y, -288.5), Vector3(28.0, 9.4, 21.0)))
 
-	# ATC Tower (46, -274) — Grounded tower shaft, stairwell windows, entrance door,
-	# cantilevered observation gallery catwalk + railings, glazed cab, hipped cap & spinning radar
-	var atc := Node3D.new()
-	atc.name = "ATCTower"
-	atc.position = Vector3(46.0, OceanPhysics.ISLAND_PLAZA_Y, -274.0)
-	add_child(atc)
-	WorldBuilderUtils.add_box(atc, Vector3(0, 5.5, 0), Vector3(6.2, 11.0, 6.2), m_cream, true, true)
-	WorldBuilderUtils.add_building_trim(atc, 6.2, 11.0, 6.2, m_white, 0.55, 5.5)
-	WorldBuilderUtils.add_framed_doorway(atc, Vector3(0.0, 0.0, 3.1), 0.0, 1.55, 2.35, false, "steel", true, true, 0.45)
-	for wy in [4.2, 7.6]:
-		WorldBuilderUtils.add_recessed_window(atc, Vector3(0.0, wy,  3.1), 0.0, 1.4, 1.3, false, false)
-		WorldBuilderUtils.add_recessed_window(atc, Vector3(0.0, wy, -3.1), PI,  1.4, 1.3, false, false)
-		WorldBuilderUtils.add_recessed_window(atc, Vector3( 3.1, wy, 0.0),  PI * 0.5, 1.4, 1.3, false, false)
-		WorldBuilderUtils.add_recessed_window(atc, Vector3(-3.1, wy, 0.0), -PI * 0.5, 1.4, 1.3, false, false)
-	WorldBuilderUtils.add_ac_unit(atc, Vector3(3.1, 2.2, -1.6), PI * 0.5)
-	# Cantilevered observation gallery platform + safety railings around 360-deg glass control cab
-	WorldBuilderUtils.add_box(atc, Vector3(0, 10.95, 0), Vector3(9.4, 0.40, 9.4), m_white, false, true)
-	for s_dir in [-1.0, 1.0]:
-		WorldBuilderUtils.add_box(atc, Vector3(0.0, 11.95, s_dir * 4.58), Vector3(9.2, 0.09, 0.09), m_steel, false, false)
-		WorldBuilderUtils.add_box(atc, Vector3(s_dir * 4.58, 11.95, 0.0), Vector3(0.09, 0.09, 9.2), m_steel, false, false)
-		for ofs in [-4.5, -2.25, 0.0, 2.25, 4.5]:
-			WorldBuilderUtils.add_box(atc, Vector3(ofs, 11.55, s_dir * 4.58), Vector3(0.08, 0.85, 0.08), m_white, false, false)
-			WorldBuilderUtils.add_box(atc, Vector3(s_dir * 4.58, 11.55, ofs), Vector3(0.08, 0.85, 0.08), m_white, false, false)
-	# Glazed 360-degree air traffic control cab with corner mullions + overhanging hipped roof
-	WorldBuilderUtils.add_box(atc, Vector3(0, 12.45, 0), Vector3(7.4, 2.6, 7.4), m_glass, true, true)
-	for sx in [-3.72, 3.72]:
-		for sz in [-3.72, 3.72]:
-			WorldBuilderUtils.add_box(atc, Vector3(sx, 12.45, sz), Vector3(0.24, 2.75, 0.24), m_white, false, false)
-	WorldBuilderUtils.add_hip_roof(atc, Vector3(0.0, 13.78, 0.0), 8.2, 8.2, 1.35, m_blue, 0.90, true)
-	# Rooftop aviation comms mast & spinning ATC radar bar
-	WorldBuilderUtils.add_cylinder(atc, Vector3(0, 15.65, 0), 0.14, 0.20, 1.35, m_steel, false, false, 8)
-	var atc_rad := Node3D.new()
-	atc_rad.position = Vector3(0, 16.45, 0)
-	atc.add_child(atc_rad)
-	WorldBuilderUtils.add_box(atc_rad, Vector3(0, 0, 0), Vector3(3.4, 0.45, 0.30), m_white, false, false)
-	WorldBuilderUtils.add_box(atc_rad, Vector3(0, 0, 0.18), Vector3(2.8, 0.26, 0.08), m_yellow, false, false)
-	_atc_radar = atc_rad
+	# V6.0 Wave 4: Walkable 4-Story 360-Degree Transparent Glass ATC Tower (46, 2.52, -274)
+	var atc_res := ATCTowerBuilder.build_atc_tower(self, Vector3(46.0, OceanPhysics.ISLAND_PLAZA_Y, -274.0))
+	_atc_radar = atc_res.get("radar") as Node3D
+	_atc_controllers = atc_res.get("controllers", [])
+	_atc_console_world_pos = atc_res.get("console_interact_world_pos", Vector3(46.0, OceanPhysics.ISLAND_PLAZA_Y + 12.80, -277.20))
 
 	# Helipad H (128, -266)
 	var heli := Node3D.new()
@@ -1744,6 +1746,355 @@ func _add_hq_lattice_comms_mast(
 	bcn.position = Vector3(0.0, 10.12, 0.0)
 	bcn.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	mast.add_child(bcn)
+
+
+# ==============================================================================
+# V6.0 WAVE 4: COMMAND HQ COURTYARD FENCE, GRAND GATE, GUARDHOUSES & WALKWAYS
+# ==============================================================================
+
+func _build_command_hq_courtyard_and_gate(
+	hq: Node3D,
+	m_granite: Material,
+	m_white: Material,
+	m_cream: Material,
+	m_red: Material,
+	m_gold: Material,
+	m_roof: Material,
+	m_soil: Material,
+	m_bush: Material,
+	hq_sign_mat: StandardMaterial3D
+) -> void:
+	# Audited clear perimeter rectangle around CommandHQ (world center 0, 2.52, -218):
+	# World x in [-20.8 .. +20.8], z in [-228.8 .. -200.4] -> local x in [-20.8 .. +20.8], z in [-10.8 .. +17.6]
+	# Grand Main Gate at world (0.0, 2.52, -200.4) -> local (0.0, 0.0, +17.6), clear 9.0m opening x in [-4.5 .. +4.5]!
+	var cy_root := Node3D.new()
+	cy_root.name = "CommandHQCourtyardAndGate"
+	hq.add_child(cy_root)
+
+	# Matte PBR dark naval-green military iron railing material (0 outdoor dynamic lights!)
+	var m_fence_iron := StandardMaterial3D.new()
+	m_fence_iron.albedo_color = Color(0.11, 0.24, 0.18)
+	m_fence_iron.roughness = 0.76
+	m_fence_iron.metallic = 0.22
+	m_fence_iron.metallic_specular = 0.20
+
+	# Transparent guardhouse window glass (no_batch -> preserves exact alpha transparency after island batching!)
+	var m_gh_glass := StandardMaterial3D.new()
+	m_gh_glass.albedo_color = Color(0.62, 0.84, 0.92, 0.26)
+	m_gh_glass.roughness = 0.10
+	m_gh_glass.metallic = 0.12
+	m_gh_glass.metallic_specular = 0.24
+	m_gh_glass.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	m_gh_glass.cull_mode = BaseMaterial3D.CULL_DISABLED
+	m_gh_glass.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+
+	var x_min := -20.8
+	var x_max :=  20.8
+	var z_north := -10.8
+	var z_south :=  17.6
+	var gate_pillar_x := 4.85
+	var gate_pillar_hw := 0.35 # Inner face strictly at +/-4.50 -> exact 9.0m clear opening!
+	var plinth_h := 0.75
+	var total_h := 2.40 # Plinth 0.75m + iron railing 1.65m -> top Y = 2.52 + 2.40 = 4.92m!
+
+	# ------------------------------------------------------------------
+	# 1. PERIMETER COURTYARD FENCE (Granite Plinth 0.75m + Iron Railing 1.65m + Night-Glowing Post Globes)
+	# ------------------------------------------------------------------
+	var fence_segments: Array[Array] = [
+		[Vector2(x_min, z_north), Vector2(x_max, z_north), 8], # North wall (41.6m)
+		[Vector2(x_min, z_north), Vector2(x_min, z_south), 6], # West wall (28.4m)
+		[Vector2(x_max, z_north), Vector2(x_max, z_south), 6], # East wall (28.4m)
+		[Vector2(x_min, z_south), Vector2(-(gate_pillar_x + gate_pillar_hw), z_south), 3], # South-West wing (15.6m)
+		[Vector2(gate_pillar_x + gate_pillar_hw, z_south), Vector2(x_max, z_south), 3],    # South-East wing (15.6m)
+	]
+
+	var picket_xforms: Array[Transform3D] = []
+	var post_positions: Array[Vector2] = []
+
+	for seg: Array in fence_segments:
+		var a: Vector2 = seg[0]
+		var b: Vector2 = seg[1]
+		var bays: int = int(seg[2])
+		var diff := b - a
+		var seg_len := diff.length()
+		var mid := (a + b) * 0.5
+		var yaw := atan2(diff.x, diff.y)
+		var basis := Basis(Vector3.UP, yaw)
+
+		# Solid perimeter collider along segment (NEVER intruding into 9.0m gate opening!)
+		var col_body := StaticBody3D.new()
+		col_body.name = "HQFenceCollider"
+		col_body.collision_layer = 1
+		col_body.collision_mask = 0
+		col_body.position = Vector3(mid.x, total_h * 0.5, mid.y)
+		col_body.rotation.y = yaw
+		var col_shape := CollisionShape3D.new()
+		var box_sh := BoxShape3D.new()
+		box_sh.size = Vector3(0.40, total_h, seg_len)
+		col_shape.shape = box_sh
+		col_body.add_child(col_shape)
+		cy_root.add_child(col_body)
+
+		# Granite plinth base wall (height = 0.75m) + crisp white stone coping ledge
+		var plinth_mi := WorldBuilderUtils.add_box(cy_root, Vector3(mid.x, plinth_h * 0.5, mid.y), Vector3(0.34, plinth_h, seg_len), m_granite, false, true)
+		plinth_mi.rotation.y = yaw
+		var cope_mi := WorldBuilderUtils.add_box(cy_root, Vector3(mid.x, plinth_h + 0.03, mid.y), Vector3(0.40, 0.06, seg_len), m_white, false, false)
+		cope_mi.rotation.y = yaw
+
+		# Horizontal dark naval-green & white military iron railing bars (y = 0.75 .. 2.40m)
+		for rail_y: float in [0.92, 2.04, 2.34]:
+			var rmat: Material = m_white if is_equal_approx(rail_y, 2.04) else m_fence_iron
+			var rail_mi := WorldBuilderUtils.add_box(cy_root, Vector3(mid.x, rail_y, mid.y), Vector3(0.06, 0.06, seg_len), rmat, false, false)
+			rail_mi.rotation.y = yaw
+
+		# Vertical iron pickets batched via MultiMeshInstance3D (1 Draw Call, cast_shadow = OFF!)
+		var n_pickets := maxi(4, int(floor(seg_len / 0.34)))
+		for ki: int in range(1, n_pickets):
+			var u := float(ki) / float(n_pickets)
+			var pt := a.lerp(b, u)
+			picket_xforms.append(Transform3D(basis, Vector3(pt.x, plinth_h + 0.825, pt.y)))
+
+		# Fence post locations along bays (deduplicated at corners)
+		for bi: int in range(bays + 1):
+			var u := float(bi) / float(bays)
+			var pt := a.lerp(b, u)
+			# Skip posts right adjacent to the monumental gate pillars
+			if is_equal_approx(pt.y, z_south) and absf(pt.x) < gate_pillar_x + 1.0:
+				continue
+			var dup := false
+			for ex_p: Vector2 in post_positions:
+				if ex_p.distance_squared_to(pt) < 0.25:
+					dup = true
+					break
+			if not dup:
+				post_positions.append(pt)
+
+	# 1 MultiMesh draw call for all vertical iron fence pickets!
+	var picket_mesh := BoxMesh.new()
+	picket_mesh.size = Vector3(0.035, 1.65, 0.035)
+	picket_mesh.material = m_fence_iron
+	WorldBuilderUtils.create_multimesh(cy_root, "HQFenceIronPicketsMM", picket_mesh, picket_xforms, false, 220.0)
+
+	# Masonry Fence Posts with Emissive Night-Glowing Globes (0 dynamic lights!)
+	for pp: Vector2 in post_positions:
+		WorldBuilderUtils.add_box(cy_root, Vector3(pp.x, 0.40, pp.y), Vector3(0.50, 0.80, 0.50), m_granite, false, false)
+		WorldBuilderUtils.add_box(cy_root, Vector3(pp.x, 1.60, pp.y), Vector3(0.42, 1.64, 0.42), m_white, false, false)
+		WorldBuilderUtils.add_box(cy_root, Vector3(pp.x, 2.44, pp.y), Vector3(0.50, 0.08, 0.50), m_gold, false, false)
+		WorldBuilderUtils.add_cylinder(cy_root, Vector3(pp.x, 2.54, pp.y), 0.06, 0.09, 0.12, m_fence_iron, false, false, 8)
+		var globe_mi := MeshInstance3D.new()
+		var gsm := SphereMesh.new()
+		gsm.radius = 0.145
+		gsm.height = 0.29
+		gsm.radial_segments = 10
+		gsm.rings = 6
+		gsm.material = _night_uplight_mat
+		globe_mi.mesh = gsm
+		globe_mi.position = Vector3(pp.x, 2.72, pp.y)
+		globe_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		cy_root.add_child(globe_mi)
+
+	# ------------------------------------------------------------------
+	# 2. GRAND MAIN GATE AT (0.0, 2.52, -200.4) -> LOCAL (0.0, 0.0, +17.6)
+	#    Clear 9.0m Opening (x in [-4.50 .. +4.50]), Monumental Stone Pillars at x = +/-4.85,
+	#    Ceremonial Arch up to height 5.20m + Procedural Signboard "SO CHI HUY QUAN DAO TRUONG SA"
+	# ------------------------------------------------------------------
+	var gate_root := Node3D.new()
+	gate_root.name = "CommandHQMainGate"
+	gate_root.position = Vector3(0.0, 0.0, z_south)
+	cy_root.add_child(gate_root)
+
+	for side: float in [-1.0, 1.0]:
+		var px := side * gate_pillar_x # +/-4.85
+		# Monumental square stone gate pillar (0.70m wide -> inner face strictly at +/-4.50 -> 9.0m clear!)
+		WorldBuilderUtils.add_box(gate_root, Vector3(px, 0.42, 0.0), Vector3(0.70, 0.84, 0.78), m_granite, true, true, "HQGatePillarBase")
+		WorldBuilderUtils.add_box(gate_root, Vector3(px, 2.52, 0.0), Vector3(0.68, 3.36, 0.72), m_white, true, true, "HQGatePillarShaft")
+		WorldBuilderUtils.add_box(gate_root, Vector3(px, 4.24, 0.0), Vector3(0.78, 0.16, 0.84), m_red, false, false)
+		WorldBuilderUtils.add_box(gate_root, Vector3(px, 4.38, 0.0), Vector3(0.84, 0.12, 0.90), m_gold, false, false)
+		# Ceremonial lantern urn crowning each gate pillar (emissive only, 0 dynamic lights!)
+		WorldBuilderUtils.add_box(gate_root, Vector3(px, 4.62, 0.0), Vector3(0.56, 0.36, 0.56), m_white, false, false)
+		var g_orb := MeshInstance3D.new()
+		var g_sm := SphereMesh.new()
+		g_sm.radius = 0.21
+		g_sm.height = 0.42
+		g_sm.radial_segments = 10
+		g_sm.rings = 6
+		g_sm.material = _night_uplight_mat
+		g_orb.mesh = g_sm
+		g_orb.position = Vector3(px, 5.02, 0.0)
+		g_orb.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		gate_root.add_child(g_orb)
+
+		# Gold Star / National Emblem Medallion on South outward face of each monumental pillar
+		var med_g := WorldBuilderUtils.add_cylinder(gate_root, Vector3(px, 2.58, 0.39), 0.30, 0.31, 0.05, m_gold, false, false, 14)
+		med_g.rotation.x = PI * 0.5
+		var med_r := WorldBuilderUtils.add_cylinder(gate_root, Vector3(px, 2.58, 0.42), 0.25, 0.25, 0.025, m_red, false, false, 14)
+		med_r.rotation.x = PI * 0.5
+		WorldBuilderUtils.add_sign_panel(gate_root, Vector3(px, 2.58, 0.445), Vector2(0.46, 0.46), "national_emblem.png", 0.0, true)
+
+		# Wrought-Iron Gate Leaf Swung Wide Open to the side (NO collider blocking 9.0m entrance or patrol!)
+		# Hinged at x = side * 4.58, z = -0.35 (world -200.75), swinging North-inward to local z = -3.15 (world -203.55)
+		var leaf := Node3D.new()
+		leaf.name = "GateLeafOpen_%s" % ("West" if side < 0.0 else "East")
+		leaf.position = Vector3(side * 4.58, 0.0, -0.35)
+		leaf.rotation.y = side * 0.06 # Slightly angled open against pillar flank, strictly outside [-4.50..+4.50]!
+		gate_root.add_child(leaf)
+		var leaf_len := 2.75
+		var leaf_h := 2.08
+		WorldBuilderUtils.add_box(leaf, Vector3(0.0, 0.22, -leaf_len * 0.5), Vector3(0.06, 0.08, leaf_len), m_fence_iron, false, false)
+		WorldBuilderUtils.add_box(leaf, Vector3(0.0, leaf_h, -leaf_len * 0.5), Vector3(0.06, 0.08, leaf_len), m_fence_iron, false, false)
+		WorldBuilderUtils.add_box(leaf, Vector3(0.0, 1.15, -leaf_len * 0.5), Vector3(0.05, 0.06, leaf_len), m_gold, false, false)
+		WorldBuilderUtils.add_box(leaf, Vector3(0.0, leaf_h * 0.5 + 0.11, -0.04), Vector3(0.07, leaf_h, 0.07), m_fence_iron, false, false)
+		WorldBuilderUtils.add_box(leaf, Vector3(0.0, leaf_h * 0.5 + 0.11, -leaf_len + 0.04), Vector3(0.07, leaf_h, 0.07), m_fence_iron, false, false)
+		for li: int in range(1, 9):
+			var lz := -float(li) * (leaf_len / 9.0)
+			WorldBuilderUtils.add_box(leaf, Vector3(0.0, leaf_h * 0.5 + 0.11, lz), Vector3(0.032, leaf_h - 0.08, 0.032), m_fence_iron, false, false)
+			WorldBuilderUtils.add_box(leaf, Vector3(0.0, leaf_h + 0.10, lz), Vector3(0.045, 0.12, 0.045), m_gold, false, false)
+		# Golden center star crest on each wrought-iron gate leaf
+		WorldBuilderUtils.add_box(leaf, Vector3(0.0, 1.15, -leaf_len * 0.5), Vector3(0.08, 0.34, 0.34), m_red, false, false)
+		WorldBuilderUtils.add_box(leaf, Vector3(0.0, 1.15, -leaf_len * 0.5), Vector3(0.09, 0.20, 0.20), m_gold, false, false)
+
+	# Ceremonial Gate Arch Beam spanning across both pillars (clear headroom 4.02m, peak height 5.20m!)
+	WorldBuilderUtils.add_box(gate_root, Vector3(0.0, 4.54, 0.0), Vector3(10.50, 1.04, 0.72), m_white, false, true)
+	WorldBuilderUtils.add_box(gate_root, Vector3(0.0, 4.00, 0.0), Vector3(10.66, 0.08, 0.80), m_gold, false, false)
+	WorldBuilderUtils.add_box(gate_root, Vector3(0.0, 5.08, 0.0), Vector3(10.76, 0.10, 0.84), m_gold, false, false)
+	WorldBuilderUtils.add_box(gate_root, Vector3(0.0, 5.18, 0.0), Vector3(10.90, 0.14, 0.96), m_roof, false, false)
+	# Subtle night-glowing strip under the arch cornice (emissive only, 0 dynamic lights!)
+	WorldBuilderUtils.add_box(gate_root, Vector3(0.0, 3.95, 0.0), Vector3(8.60, 0.04, 0.16), _night_uplight_mat, false, false)
+
+	# Crisp Procedural Texture Signboard "SO CHI HUY QUAN DAO TRUONG SA" on South & North arch faces
+	for face_s: float in [1.0, -1.0]:
+		WorldBuilderUtils.add_box(gate_root, Vector3(0.0, 4.54, face_s * 0.375), Vector3(8.38, 1.00, 0.05), m_gold, false, false)
+		var gsign_qm := QuadMesh.new()
+		gsign_qm.size = Vector2(8.22, 0.88)
+		gsign_qm.material = hq_sign_mat
+		var gsign_mi := MeshInstance3D.new()
+		gsign_mi.name = "HQGateSignboard_%s" % ("South" if face_s > 0.0 else "North")
+		gsign_mi.mesh = gsign_qm
+		gsign_mi.position = Vector3(0.0, 4.54, face_s * 0.415)
+		gsign_mi.rotation.y = 0.0 if face_s > 0.0 else PI
+		gsign_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		gate_root.add_child(gsign_mi)
+
+	# ------------------------------------------------------------------
+	# 3. TWO CEREMONIAL GUARDHOUSES (2.0m x 2.0m) AT WORLD (+/-7.0, 2.52, -201.8) -> LOCAL (+/-7.0, 0.0, +16.2)
+	# ------------------------------------------------------------------
+	var st_gh_glass := SurfaceTool.new()
+	st_gh_glass.begin(Mesh.PRIMITIVE_TRIANGLES)
+
+	for side: float in [-1.0, 1.0]:
+		var gh_pos := Vector3(side * 7.0, 0.0, 16.2)
+		var gh := Node3D.new()
+		gh.name = "HQGuardhouse_%s" % ("West" if side < 0.0 else "East")
+		gh.position = gh_pos
+		cy_root.add_child(gh)
+
+		# Solid booth core collider (1.90m x 2.45m x 1.90m -> keeps sentries at +/-5.6 completely clear!)
+		var gh_body := StaticBody3D.new()
+		gh_body.collision_layer = 1
+		gh_body.collision_mask = 0
+		gh_body.position = Vector3(0.0, 1.225, 0.0)
+		var gh_col := CollisionShape3D.new()
+		var gh_sh := BoxShape3D.new()
+		gh_sh.size = Vector3(1.90, 2.45, 1.90)
+		gh_col.shape = gh_sh
+		gh_body.add_child(gh_col)
+		gh.add_child(gh_body)
+
+		# Granite base plinth + lower cream masonry waist wall (2.0m x 2.0m)
+		WorldBuilderUtils.add_box(gh, Vector3(0.0, 0.07, 0.0), Vector3(2.12, 0.14, 2.12), m_granite, false, false)
+		WorldBuilderUtils.add_box(gh, Vector3(0.0, 0.58, 0.0), Vector3(2.00, 0.96, 2.00), m_cream, false, true)
+		WorldBuilderUtils.add_box(gh, Vector3(0.0, 1.08, 0.0), Vector3(2.08, 0.07, 2.08), m_white, false, false)
+
+		# 4 White corner structural posts + upper window header cornice
+		for cx: float in [-0.92, 0.92]:
+			for cz: float in [-0.92, 0.92]:
+				WorldBuilderUtils.add_box(gh, Vector3(cx, 1.24, cz), Vector3(0.16, 2.24, 0.16), m_white, false, false)
+		WorldBuilderUtils.add_box(gh, Vector3(0.0, 2.30, 0.0), Vector3(2.12, 0.20, 2.12), m_white, false, false)
+		WorldBuilderUtils.add_box(gh, Vector3(0.0, 2.22, 0.0), Vector3(2.16, 0.05, 2.16), m_red, false, false)
+
+		# Transparent glass windows on all 4 upper faces merged into 1 Draw Call (no_batch -> preserves exact alpha!)
+		var gw := 0.83
+		var gh_y0 := 1.12
+		var gh_y1 := 2.18
+		var g_off := 0.95
+		# South (+Z), North (-Z), East (+X), West (-X)
+		WorldBuilderUtils._st_add_quad_outward(st_gh_glass, gh_pos + Vector3(-gw, gh_y1,  g_off), gh_pos + Vector3( gw, gh_y1,  g_off), gh_pos + Vector3( gw, gh_y0,  g_off), gh_pos + Vector3(-gw, gh_y0,  g_off), Vector3(0.0, 0.0,  1.0))
+		WorldBuilderUtils._st_add_quad_outward(st_gh_glass, gh_pos + Vector3( gw, gh_y1, -g_off), gh_pos + Vector3(-gw, gh_y1, -g_off), gh_pos + Vector3(-gw, gh_y0, -g_off), gh_pos + Vector3( gw, gh_y0, -g_off), Vector3(0.0, 0.0, -1.0))
+		WorldBuilderUtils._st_add_quad_outward(st_gh_glass, gh_pos + Vector3( g_off, gh_y1,  gw), gh_pos + Vector3( g_off, gh_y1, -gw), gh_pos + Vector3( g_off, gh_y0, -gw), gh_pos + Vector3( g_off, gh_y0,  gw), Vector3( 1.0, 0.0, 0.0))
+		WorldBuilderUtils._st_add_quad_outward(st_gh_glass, gh_pos + Vector3(-g_off, gh_y1, -gw), gh_pos + Vector3(-g_off, gh_y1,  gw), gh_pos + Vector3(-g_off, gh_y0,  gw), gh_pos + Vector3(-g_off, gh_y0, -gw), Vector3(-1.0, 0.0, 0.0))
+
+		# Interior guard desk & subtle emissive ceiling strip (visible through glass, 0 dynamic lights!)
+		WorldBuilderUtils.add_box(gh, Vector3(0.0, 0.92, 0.45), Vector3(1.50, 0.08, 0.52), m_granite, false, false)
+		WorldBuilderUtils.add_box(gh, Vector3(0.0, 2.16, 0.0), Vector3(0.85, 0.04, 0.24), _night_uplight_mat, false, false)
+
+		# Red-Tiled Hip Roof + Golden Finial
+		WorldBuilderUtils.add_hip_roof(gh, Vector3(0.0, 2.40, 0.0), 2.12, 2.12, 0.78, m_roof, 0.34, false)
+		WorldBuilderUtils.add_cylinder(gh, Vector3(0.0, 3.24, 0.0), 0.04, 0.12, 0.22, m_gold, false, false, 8)
+
+		# Raised Red-and-White Striped Security Barrier Arm mounted beside inner front corner (raised +76 deg upward -> 0 obstruction!)
+		var bar_ped := Node3D.new()
+		bar_ped.position = Vector3(-side * 1.18, 0.0, 0.92) # World x = +/-5.82, z = -200.88 (outside 9.0m opening!)
+		gh.add_child(bar_ped)
+		WorldBuilderUtils.add_box(bar_ped, Vector3(0.0, 0.48, 0.0), Vector3(0.32, 0.96, 0.32), m_red, false, false)
+		WorldBuilderUtils.add_box(bar_ped, Vector3(0.0, 0.98, 0.0), Vector3(0.36, 0.08, 0.36), m_white, false, false)
+		var bar_arm := Node3D.new()
+		bar_arm.position = Vector3(0.0, 0.84, 0.0)
+		bar_arm.rotation.z = -side * deg_to_rad(76.0) # Right-hand rule: +76 deg lifts +X arm up, -76 deg lifts -X arm up!
+		bar_ped.add_child(bar_arm)
+		for bi: int in range(6):
+			var bmat: Material = m_red if (bi % 2 == 0) else m_white
+			var bx := -side * (0.30 + float(bi) * 0.52)
+			WorldBuilderUtils.add_box(bar_arm, Vector3(bx, 0.0, 0.0), Vector3(0.50, 0.09, 0.06), bmat, false, false)
+
+	st_gh_glass.generate_normals()
+	var gh_glass_mesh := st_gh_glass.commit()
+	gh_glass_mesh.surface_set_material(0, m_gh_glass)
+	var gh_glass_mi := MeshInstance3D.new()
+	gh_glass_mi.name = "HQGuardhousesGlassMerged"
+	gh_glass_mi.set_meta("no_batch", true)
+	gh_glass_mi.mesh = gh_glass_mesh
+	gh_glass_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	gh_glass_mi.visibility_range_end = 140.0
+	cy_root.add_child(gh_glass_mi)
+
+	# ------------------------------------------------------------------
+	# 4. TWO ORNAMENTAL FLOWERBEDS + PAVED STONE WALKWAYS TO BOTH ENTRANCES
+	#    Flowerbeds at local (+/-9.6, 0.0, +8.4) -> well clear of Portico, Doors & Patrol Loop!
+	# ------------------------------------------------------------------
+	for side: float in [-1.0, 1.0]:
+		var fb := Node3D.new()
+		fb.name = "HQFlowerbed_%s" % ("West" if side < 0.0 else "East")
+		fb.position = Vector3(side * 9.6, 0.0, 8.4)
+		cy_root.add_child(fb)
+		WorldBuilderUtils.add_box(fb, Vector3(0.0, 0.21, 0.0), Vector3(3.20, 0.42, 1.40), m_granite, true, false)
+		WorldBuilderUtils.add_box(fb, Vector3(0.0, 0.44, 0.0), Vector3(3.32, 0.06, 1.52), m_white, false, false)
+		WorldBuilderUtils.add_box(fb, Vector3(0.0, 0.43, 0.0), Vector3(2.94, 0.05, 1.14), m_soil, false, false)
+		for si: int in range(3):
+			var sx := -0.95 + float(si) * 0.95
+			var bush_mi := MeshInstance3D.new()
+			var bsm := SphereMesh.new()
+			bsm.radius = 0.42
+			bsm.height = 0.56
+			bsm.radial_segments = 10
+			bsm.rings = 6
+			bsm.material = m_bush
+			bush_mi.mesh = bsm
+			bush_mi.position = Vector3(sx, 0.64, 0.0)
+			bush_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			fb.add_child(bush_mi)
+			for fi: int in range(4):
+				var a := float(fi) * (PI * 0.5) + float(si) * 0.4
+				WorldBuilderUtils.add_box(fb, Vector3(sx + cos(a) * 0.26, 0.86, sin(a) * 0.24), Vector3(0.11, 0.09, 0.11), m_red if (fi % 2 == 0) else m_gold, false, false)
+
+	# Paved Stone Walkways from Main Gate (local z=+17.6) -> hq_command portico (0, +10.4) & commander_office (+14.0, +9.0)!
+	# Kept at local y = 0.008 (top 0.016) cleanly above Plaza (0.0) and strictly below CW1 crosswalk stripes (+0.019..0.031)!
+	WorldBuilderUtils.add_box(cy_root, Vector3(0.0, 0.007, 14.1), Vector3(5.40, 0.014, 7.40), m_granite, false, false)
+	for edge_x: float in [-2.82, 2.82]:
+		WorldBuilderUtils.add_box(cy_root, Vector3(edge_x, 0.010, 14.1), Vector3(0.24, 0.018, 7.40), m_white, false, false)
+	# East & West paved courtyard connecting arms leading cleanly to commander_office (+14, +9.0) & West wing (-14, +9.0)
+	for side: float in [-1.0, 1.0]:
+		WorldBuilderUtils.add_box(cy_root, Vector3(side * 9.0, 0.007, 11.4), Vector3(12.12, 0.014, 2.20), m_granite, false, false)
+		WorldBuilderUtils.add_box(cy_root, Vector3(side * 14.0, 0.007, 8.85), Vector3(2.40, 0.014, 2.90), m_granite, false, false)
 
 
 # ==============================================================================

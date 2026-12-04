@@ -32,6 +32,20 @@ const GUARD_POSTS: Array[Dictionary] = [
 	{"name": "Trận Địa Bastion-P Đông Nam", "pos": Vector3(143.0, 2.48, -138.0), "yaw": -0.45},
 ]
 
+## V6.0 Wave 4: Command HQ Gate Sentries & Audited Courtyard Perimeter Patrol Loop (Y = 2.52)
+const HQ_GATE_SENTRY_W := Vector3(-5.6, 2.52, -201.4)
+const HQ_GATE_SENTRY_E := Vector3( 5.6, 2.52, -201.4)
+const HQ_COURTYARD_PATROL_POINTS: Array[Vector3] = [
+	Vector3(-19.2, 2.52, -227.0),
+	Vector3( 19.2, 2.52, -227.0),
+	Vector3( 19.2, 2.52, -202.8),
+	Vector3( 10.2, 2.52, -202.8),
+	Vector3( 10.2, 2.52, -204.8),
+	Vector3(-10.2, 2.52, -204.8),
+	Vector3(-10.2, 2.52, -202.8),
+	Vector3(-19.2, 2.52, -202.8),
+]
+
 const PAIR_LINES_CALM: PackedStringArray = [
 	"Sóng hôm nay êm quá, nhìn ra tận Nhà Giàn DK1 luôn!",
 	"Chiều nay 16h15 ra sân làm trận bóng chuyền 3v3 nhé!",
@@ -83,10 +97,12 @@ var _vball_jump_triggered: bool = false
 var _pair_rng_offset: int = 0
 var _parade_slot_counter: int = 0
 
-# V3.0 Wave 3: Airfield Gate Guards automatic proximity salute tracker (zero allocations!)
+# V3.0 Wave 3 + V6.0 Wave 4: Airfield & Command HQ Gate Guards automatic proximity salute tracker (zero allocations!)
 var _gate_guards: Array[IslandNPC] = []
 var _gate_guard_cd: Array[float] = []
 var _gate_guard_scan_accum: float = 0.0
+var _hq_patrol_loop_guard3: PackedVector3Array = PackedVector3Array()
+var _hq_patrol_loop_guard4: PackedVector3Array = PackedVector3Array()
 
 
 func _ready() -> void:
@@ -261,7 +277,10 @@ func _update_airfield_gate_guards(delta: float) -> void:
 			guard._reaction_yaw = atan2(-dir.x, -dir.z)
 			guard._reaction_anim = "salute"
 			guard._reaction_timer = 3.8
-			guard.show_speech_bubble("Nghiêm! Chào Thủ Trưởng vào kiểm tra Sân Bay & Tiểu đoàn UAV!", 4.6)
+			if guard.faction_group == "hq_guard":
+				guard.show_speech_bubble("Nghiêm! Chào Thủ Trưởng vào Sở Chỉ Huy Quần đảo Trường Sa!", 4.6)
+			else:
+				guard.show_speech_bubble("Nghiêm! Chào Thủ Trưởng vào kiểm tra Sân Bay & Tiểu đoàn UAV!", 4.6)
 			_gate_guard_cd[i] = 20.0
 
 
@@ -381,6 +400,8 @@ func _resolve_garrison_override(npc: IslandNPC, idx: int, hr: float, _radar_shif
 			elif grp == "airfield_guard":
 				var gpos := Vector3(16.8, 2.52, -252.6) if id == "gate_guard_1" else Vector3(31.2, 2.52, -252.6)
 				return _outdoor(gpos, PI, "salute", "idle", "rifle", 0.0, "march")
+			elif grp == "hq_guard":
+				return _resolve_hq_guard_goal(id, true, false)
 			elif grp == "uav_battalion":
 				if id == "uav_cmd_1":
 					return _indoor("uav_ops", "uav_map_table", "examine_med", "patrol_talk", "clipboard", "clipboard", Vector3(-84.0, 2.65, -261.8))
@@ -391,10 +412,12 @@ func _resolve_garrison_override(npc: IslandNPC, idx: int, hr: float, _radar_shif
 				elif id == "uav_tech_2":
 					return _indoor("uav_ops", "uav_gcs_3", "type_console", "sit_talk", "none", "clipboard", Vector3(-84.0, 2.65, -261.8))
 		"flag_parade":
-			# Airfield Gate Guards maintain 24/7 security posts even during parade!
+			# Airfield & Command HQ Gate Guards maintain 24/7 security posts even during parade!
 			if grp == "airfield_guard":
 				var gpos_p := Vector3(16.8, 2.52, -252.6) if id == "gate_guard_1" else Vector3(31.2, 2.52, -252.6)
 				return _outdoor(gpos_p, PI, "salute", "salute", "rifle", 0.0, "march")
+			if grp == "hq_guard":
+				return _resolve_hq_guard_goal(id, false, true)
 			# [M5] All garrison & officers assemble in 2 wide East/West ceremonial wings (x in [-28..-8] & [+8..+28], z in [-130..-118]) -> 0 stacking!
 			if npc.is_military:
 				var pslot := _parade_slot_counter
@@ -678,6 +701,10 @@ func _resolve_goal_for_npc(
 		# Alternate slight patrol watch between shifts while keeping both gate posts anchored at (16.8 / 31.2, 2.52, -252.6)
 		var patrol_r := 0.95 if ((guard_shift == 0 and is_west) or (guard_shift == 1 and not is_west)) else 0.0
 		return _outdoor(post_pos, PI, "idle", "salute", "rifle", patrol_r, "march")
+
+	# 0b2. V6.0 WAVE 4: COMMAND HQ HONOR GATE SENTRIES (hq_guard_1..2) & COURTYARD PERIMETER PATROL (hq_guard_3..4) — 24/7!
+	if grp == "hq_guard":
+		return _resolve_hq_guard_goal(id, false, false)
 
 	# 0c. UAV BATTALION (6 Officers & Technicians — ALWAYS 2-3 active in uav_ops & 2-3+ in uav_barracks!)
 	if grp == "uav_battalion":
@@ -1442,6 +1469,42 @@ func _indoor(
 	}
 
 
+func _resolve_hq_guard_goal(id: String, combat_alert: bool, parade_salute: bool) -> Dictionary:
+	# IslandNPC local forward is -Z -> yaw = PI faces strictly South (+Z) out the Grand Main Gate toward Plaza!
+	if id == "hq_guard_1" or id == "hq_guard_2":
+		var sentry_pos := HQ_GATE_SENTRY_W if id == "hq_guard_1" else HQ_GATE_SENTRY_E
+		var act := "salute" if (combat_alert or parade_salute) else "idle"
+		var alt := "salute" if parade_salute else "idle"
+		return _outdoor(sentry_pos, PI, act, alt, "rifle", 0.0, "march")
+
+	# hq_guard_3 & hq_guard_4 walk steadily on opposite sides of the audited 8-waypoint courtyard loop!
+	var loop_pts := _hq_patrol_loop_guard3 if id == "hq_guard_3" else _hq_patrol_loop_guard4
+	if loop_pts.is_empty():
+		loop_pts = PackedVector3Array(HQ_COURTYARD_PATROL_POINTS)
+	return {
+		"mode": "outdoor_loop",
+		"loop_points": loop_pts,
+		"activity": "march",
+		"alt_activity": "march",
+		"prop": "rifle",
+		"alt_prop": "rifle",
+		"move_anim": "march",
+		"speed": 2.45 if combat_alert else 2.05,
+		"patrol_radius": 0.0,
+	}
+
+
+func _build_shifted_hq_patrol_loop(rng_seed: int, start_wp_idx: int) -> PackedVector3Array:
+	# Pre-aligns loop array so IslandNPC's `goal_loop_index = _rng_seed % size` starts strictly at `start_wp_idx`!
+	var n := HQ_COURTYARD_PATROL_POINTS.size()
+	var out := PackedVector3Array()
+	out.resize(n)
+	var seed_slot := rng_seed % n
+	for j: int in range(n):
+		out[(seed_slot + j) % n] = HQ_COURTYARD_PATROL_POINTS[(start_wp_idx + j) % n]
+	return out
+
+
 func _loop_jog(speed: float) -> Dictionary:
 	return {
 		"mode": "outdoor_loop",
@@ -1651,10 +1714,16 @@ func _spawn_all_56_npcs() -> void:
 		{"id": "uav_tech_2", "name": "Trung úy QNCN Hoàng Đức Anh", "role": "Kỹ thuật viên động cơ & dữ liệu UAV", "group": "uav_battalion", "military": true, "home": "uav_barracks", "work": "uav_ops", "slot": "uav_gcs_3", "appearance": pal_aviation, "area_report": "Động cơ cánh quạt đẩy và trạm máy chủ dữ liệu GCS-3 đồng bộ tín hiệu độ trễ cực thấp!", "dialogues": PackedStringArray(["Báo cáo Thủ Trưởng! Động cơ đẩy UAV-01 vận hành cực êm, hệ thống máy chủ lưu trữ dữ liệu bay ổn định 100%!", "Tín hiệu anten vệ tinh trên mái Nhà Điều Hành khóa vững mục tiêu suốt hành trình!"])},
 		{"id": "uav_crew_1", "name": "Chiến sĩ Đặng Quốc Huy", "role": "Hậu cần & Nội vụ Tiểu đoàn UAV", "group": "uav_battalion", "military": true, "home": "uav_barracks", "work": "uav_barracks", "slot": "uav_tea_1", "appearance": pal_sailor, "area_report": "Nhà ở Tiểu đoàn UAV sạch thoáng chính quy, chăn màn gấp vuông 100%, nước trà nóng luôn sẵn sàng đón kíp trực!", "dialogues": PackedStringArray(["Báo cáo Thủ Trưởng! Nhà ở Tiểu đoàn UAV gọn gàng sáng sủa, mời Thủ Trưởng ghé uống chén trà nóng!", "Bảng Thi Đua Tiểu đoàn UAV tháng này dẫn đầu toàn đảo về 420 giờ bay an toàn tuyệt đối ạ!"])},
 
-		# --- 11. V5.0 Wave 5: 3 Dedicated Truong Sa Town Market Vendors (78 Named NPCs Total!) ---
+		# --- 11. V5.0 Wave 5: 3 Dedicated Truong Sa Town Market Vendors ---
 		{"id": "mkt_seafood", "name": "Cô Ba Hải Sản", "role": "Tiểu thương Hải Sản · Chợ Trường Sa", "group": "market_vendor", "military": false, "home": "civilian_house_4", "work": "civilian_house_4", "appearance": pal_vendor_seafood, "area_report": "Quầy Hải Sản Chợ Thị Trấn Trường Sa sáng nào cũng ngập cá thu, cá ngừ, mực ống và tôm hùm tươi từ Âu Tàu!", "dialogues": PackedStringArray(["Chào Thủ Trưởng đi chợ sáng! Cá thu, mực ống tàu cá vừa cập Âu Tàu tươi roi rói luôn ạ!", "Cô vừa cân Nhơn Hòa xong mẻ tôm hùm đỏ au, Thủ Trưởng ghé chọn đãi anh em chiến sĩ nhé!"])},
 		{"id": "mkt_veggie", "name": "Chị Tư Rau Xanh", "role": "Tiểu thương Rau Xanh · Chợ Trường Sa", "group": "market_vendor", "military": false, "home": "civilian_house_1", "work": "civilian_house_1", "appearance": pal_vendor_veggie, "area_report": "Sạp Rau Xanh Vườn Đảo cung cấp đầy đủ rau muống, cải xanh, bầu bí tươi hái tận vườn tăng gia mỗi sáng!", "dialogues": PackedStringArray(["Em chào anh Thủ Trưởng! Rau muống và cải xanh vườn đảo mới tưới sương sớm xanh mướt đây ạ!", "Mùa này bầu bí và rau xanh trên đảo tốt lắm, bà con với bộ đội tha hồ nấu canh ngọt!"])},
 		{"id": "mkt_drinks", "name": "Chú Bảy Nước Mía", "role": "Quầy Nước Mía & Tạp Hóa · Chợ Trường Sa", "group": "market_vendor", "military": false, "home": "civilian_house_5", "work": "civilian_house_5", "appearance": pal_vendor_drinks, "area_report": "Quầy Nước Mía, Trà Đá & Nhu Yếu Phẩm Đất Liền luôn đủ gạo ngon, nước mắm, trái cây và giải khát mát lạnh!", "dialogues": PackedStringArray(["Mời Thủ Trưởng ra hiên ngồi ghế nhựa dưới tán Bàng Vuông làm ly nước mía trà đá giải nhiệt nhé!", "Gạo thơm, mì tôm, nước mắm và dưa hấu tàu HQ-561 vừa mang từ đất liền ra đầy sạp luôn Thủ Trưởng ơi!"])},
+
+		# --- 12. V6.0 Wave 4: 4 Command HQ Honor Sentries & Courtyard Perimeter Patrol Guards (82 Total!) ---
+		{"id": "hq_guard_1", "name": "Hạ sĩ Nguyễn Thanh Hải", "role": "Vệ Binh Danh Dự Cổng Tây · Sở Chỉ Huy", "group": "hq_guard", "military": true, "home": "marine_barracks", "work": "hq_command", "appearance": pal_officer_white, "area_report": "Cổng Chính Sở Chỉ Huy Quần đảo Trường Sa bảo vệ nghiêm ngặt 24/24, vọng gác Tây luôn giữ nghiêm điều lệnh!", "dialogues": PackedStringArray(["Nghiêm! Chào Thủ Trưởng vào Sở Chỉ Huy Quần đảo Trường Sa!", "Báo cáo Thủ Trưởng, cổng chính Sở Chỉ Huy và khu vực sân tiền sảnh an toàn tuyệt đối!"])},
+		{"id": "hq_guard_2", "name": "Hạ sĩ Phạm Minh Đức", "role": "Vệ Binh Danh Dự Cổng Đông · Sở Chỉ Huy", "group": "hq_guard", "military": true, "home": "marine_barracks", "work": "hq_command", "appearance": pal_officer_white, "area_report": "Vọng gác Đông Cổng Sở Chỉ Huy kiểm soát chặt chẽ người và phương tiện ra vào 24/7!", "dialogues": PackedStringArray(["Nghiêm! Chào Thủ Trưởng vào Sở Chỉ Huy Quần đảo Trường Sa!", "Báo cáo Thủ Trưởng, ca trực vệ binh danh dự đảm bảo 100% quân số và kỷ luật!"])},
+		{"id": "hq_guard_3", "name": "Trung sĩ Lê Quốc Anh", "role": "Tuần Tra Khuôn Viên · Sở Chỉ Huy", "group": "hq_guard", "military": true, "home": "marine_barracks", "work": "hq_command", "appearance": pal_officer_khaki, "area_report": "Tổ tuần tra vòng trong khuôn viên Sở Chỉ Huy kiểm tra liên tục hàng rào, sảnh chính và cánh Đông phòng Thủ Trưởng!", "dialogues": PackedStringArray(["Báo cáo Thủ Trưởng! Tổ tuần tra khuôn viên Sở Chỉ Huy đang kiểm tra vòng ngoài an toàn 100%!", "Hàng rào chu vi, hai chòi gác và hệ thống thông tin liên lạc Sở Chỉ Huy đều bình thường ạ!"])},
+		{"id": "hq_guard_4", "name": "Hạ sĩ Trần Văn Tùng", "role": "Tuần Tra Khuôn Viên · Sở Chỉ Huy", "group": "hq_guard", "military": true, "home": "marine_barracks", "work": "hq_command", "appearance": pal_officer_khaki, "area_report": "Hai tổ tuần tra đối xứng luân phiên khép kín toàn bộ khuôn viên Sở Chỉ Huy ngày đêm!", "dialogues": PackedStringArray(["Báo cáo Thủ Trưởng! Khuôn viên Sở Chỉ Huy Quần đảo Trường Sa giữ vững an ninh tuyệt đối 24/7!", "Nghiêm! Chúc Thủ Trưởng một ngày chỉ huy công tác thật nhiều sức khỏe!"])},
 	]
 
 	var group_extra_lines: Dictionary = {
@@ -1733,10 +1802,17 @@ func _spawn_all_56_npcs() -> void:
 			"Cảm ơn Thủ Trưởng xây khu chợ mái tôn thoáng mát sạch sẽ cho bà con yên tâm buôn bán!",
 			"Cá biển Âu Tàu, rau vườn đảo với hàng đất liền về đủ cả, sống giữa trùng khơi mà ấm áp như quê nhà!",
 		]),
+		"hq_guard": PackedStringArray([
+			"Nghiêm! Chào Thủ Trưởng vào Sở Chỉ Huy Quần đảo Trường Sa!",
+			"Vệ binh Sở Chỉ Huy giữ vững kỷ luật thép, bảo vệ tuyệt đối an toàn Trung tâm Chỉ huy 24/24!",
+			"Báo cáo Thủ Trưởng, khuôn viên, cổng chính và các tuyến tuần tra đều bảo đảm an ninh 100%!",
+		]),
 	}
 
 	_gate_guards.clear()
 	_gate_guard_cd.clear()
+	_hq_patrol_loop_guard3.clear()
+	_hq_patrol_loop_guard4.clear()
 
 	for i in range(roster.size()):
 		var profile := roster[i]
@@ -1753,12 +1829,17 @@ func _spawn_all_56_npcs() -> void:
 		profile["dialogues"] = merged
 
 		var npc := NPC_SCENE.instantiate() as IslandNPC
-		npc.configure_profile(profile, _player_ref, 100 + i * 17)
+		var seed_val := 100 + i * 17
+		npc.configure_profile(profile, _player_ref, seed_val)
 		add_child(npc)
 		npcs.append(npc)
-		if npc.faction_group == "airfield_guard":
+		if npc.faction_group == "airfield_guard" or npc.npc_id == "hq_guard_1" or npc.npc_id == "hq_guard_2":
 			_gate_guards.append(npc)
 			_gate_guard_cd.append(0.0)
+		elif npc.npc_id == "hq_guard_3":
+			_hq_patrol_loop_guard3 = _build_shifted_hq_patrol_loop(seed_val, 0)
+		elif npc.npc_id == "hq_guard_4":
+			_hq_patrol_loop_guard4 = _build_shifted_hq_patrol_loop(seed_val, 4)
 
 	# Wire zero-allocation peer reference for multi-directional soft NPC separation!
 	for npc in npcs:
