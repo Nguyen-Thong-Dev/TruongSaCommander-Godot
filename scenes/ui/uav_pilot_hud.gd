@@ -513,21 +513,23 @@ func _apply_responsive_bottom_labels() -> void:
 		"eo": "EO" if _is_compact_layout else "EO Quang Học",
 		"ir": "IR" if _is_compact_layout else "IR Hồng Ngoại",
 	}
+	var ultra_narrow := (_safe_root != null and get_viewport() != null and (get_viewport().get_visible_rect().size.x - _safe_root.offset_left + _safe_root.offset_right) < 660.0)
 	var mode_labels: Dictionary = {
 		"manual": "Tự Lái",
 		"orbit_player": "Orbit" if _is_compact_layout else "Orbit Thủ Trưởng",
-		"scenic_island": "Toàn Cảnh" if _is_compact_layout else "Toàn Cảnh Đảo",
+		"scenic_island": "Cảnh" if ultra_narrow else ("Toàn Cảnh" if _is_compact_layout else "Toàn Cảnh Đảo"),
 		"rth": "RTH" if (_is_compact_layout and _hud_mode == "drone") else ("RTH Thu Hồi" if _hud_mode == "drone" else "Về Đảo"),
 		"orbit": "Tuần Tra",
 	}
-	var icon_sz := 16 if _is_compact_layout else 18
+	var icon_sz := 14 if ultra_narrow else (16 if _is_compact_layout else 18)
 	var font_sz := 12 if _is_compact_layout else 13
 	var btn_h := 48.0 if _is_compact_layout else 50.0
 	for cid: String in _cam_btns.keys():
 		var bc := _cam_btns[cid] as Button
 		if bc != null:
 			bc.text = str(cam_labels.get(cid, cid.to_upper()))
-			bc.custom_minimum_size = Vector2(62.0 if _is_compact_layout else 102.0, btn_h)
+			bc.clip_text = true
+			bc.custom_minimum_size = Vector2(54.0 if ultra_narrow else (62.0 if _is_compact_layout else 102.0), btn_h)
 			bc.add_theme_font_size_override("font_size", font_sz)
 			bc.add_theme_constant_override("icon_max_width", icon_sz)
 	for mid: String in _mode_btns.keys():
@@ -535,7 +537,8 @@ func _apply_responsive_bottom_labels() -> void:
 		if bm != null:
 			if mode_labels.has(mid):
 				bm.text = str(mode_labels[mid])
-			bm.custom_minimum_size = Vector2(68.0 if _is_compact_layout else 88.0, btn_h)
+			bm.clip_text = true
+			bm.custom_minimum_size = Vector2(58.0 if ultra_narrow else (68.0 if _is_compact_layout else 88.0), btn_h)
 			bm.add_theme_font_size_override("font_size", font_sz)
 			bm.add_theme_constant_override("icon_max_width", icon_sz)
 
@@ -1077,43 +1080,71 @@ func _apply_safe_area() -> void:
 	var vp := get_viewport()
 	if vp == null or _safe_root == null:
 		return
-	TacticalHUDWidgets.apply_ios_safe_area(_safe_root, vp, 12.0)
-
 	var vp_size := vp.get_visible_rect().size
 	if vp_size.x <= 0.0 or vp_size.y <= 0.0:
 		return
+	var base_pad := 6.0 if vp_size.y < 360.0 else 12.0
+	TacticalHUDWidgets.apply_ios_safe_area(_safe_root, vp, base_pad)
+
 	var inset_l := _safe_root.offset_left
 	var inset_b := -_safe_root.offset_bottom
 	var safe_w := maxf(320.0, vp_size.x - inset_l - (-_safe_root.offset_right))
 	var safe_h := maxf(240.0, vp_size.y - _safe_root.offset_top - inset_b)
 
 	_is_compact_layout = (safe_w < 1220.0)
+	var ultra_narrow := safe_w < 680.0
 	_apply_responsive_bottom_labels()
 
-	# Heading tape width adapts cleanly between compact iPhone (1.30x) and desktop
-	var tape_hw := 124.0 if safe_w < 1060.0 else 148.0
-	if _heading_tape != null:
-		_heading_tape.offset_left = -tape_hw
-		_heading_tape.offset_right = tape_hw
-		_heading_tape.offset_bottom = 42.0 if safe_w < 1060.0 else 44.0
+	# Compact top-right Photo + Exit bar on narrow iPhone 1.30x screens so HeadingTape stays cleanly centered!
+	var top_h := 48.0 if safe_h < 360.0 else 50.0
+	var tr_sep := 4 if ultra_narrow else 6
+	var w_photo := 74.0 if ultra_narrow else (94.0 if safe_w < 860.0 else 108.0)
+	var w_exit := 82.0 if ultra_narrow else (96.0 if safe_w < 860.0 else 110.0)
+	var tr_total_w := w_photo + w_exit + float(tr_sep) + 2.0
+	if _top_right_hb != null:
+		_top_right_hb.add_theme_constant_override("separation", tr_sep)
+		_top_right_hb.offset_left = -tr_total_w
+		_top_right_hb.offset_bottom = top_h + 2.0
+	if _btn_photo != null:
+		_btn_photo.text = "Chụp" if ultra_narrow else "Chụp Ảnh"
+		_btn_photo.custom_minimum_size = Vector2(w_photo, top_h)
+		_btn_photo.add_theme_font_size_override("font_size", 12 if ultra_narrow else 13)
+	if _btn_exit != null:
+		_btn_exit.text = ("Thu Hồi" if _hud_mode == "drone" else "Rời") if ultra_narrow else ("Thu Hồi" if _hud_mode == "drone" else "Rời Ghế")
+		_btn_exit.custom_minimum_size = Vector2(w_exit, top_h)
+		_btn_exit.add_theme_font_size_override("font_size", 12 if ultra_narrow else 13)
 
-	# Clamp top-left status pill & callsign so it NEVER overlaps top-center HeadingTape at 1.15x/1.30x!
-	var tape_left_x := safe_w * 0.5 - tape_hw
-	var max_left_w := clampf(tape_left_x - 14.0, 168.0, 240.0)
+	# Heading tape half-width scales down smoothly for 812x375 @ 1.30x so 0px overlap on BOTH left callsign & right bar!
+	var tape_hw := 74.0 if safe_w < 660.0 else (96.0 if safe_w < 840.0 else (124.0 if safe_w < 1060.0 else 148.0))
+	var tr_left := safe_w - tr_total_w
+	var tape_w := minf(tape_hw * 2.0, maxf(tr_left - 144.0, 112.0))
+	var tape_l := clampf((safe_w - tape_w) * 0.5, 132.0, maxf(132.0, tr_left - tape_w - 6.0))
+	if _heading_tape != null:
+		_heading_tape.anchor_left = 0.0
+		_heading_tape.anchor_right = 0.0
+		_heading_tape.offset_left = tape_l
+		_heading_tape.offset_right = tape_l + tape_w
+		_heading_tape.offset_top = 0.0
+		_heading_tape.offset_bottom = 40.0 if ultra_narrow else (42.0 if safe_w < 1060.0 else 44.0)
+
+	# Clamp top-left status pill & callsign strictly to left of HeadingTape -> 0px overlap at 812x375 @ 1.30x!
+	var max_left_w := clampf(tape_l - 8.0, 124.0, 240.0)
 	if _top_left_vb != null:
 		_top_left_vb.offset_right = max_left_w
 	if _lbl_callsign != null:
-		_lbl_callsign.custom_minimum_size = Vector2(clampf(max_left_w - 92.0, 76.0, 146.0), 18.0)
+		_lbl_callsign.add_theme_font_size_override("font_size", 12 if ultra_narrow else 13)
+		_lbl_callsign.custom_minimum_size = Vector2(clampf(max_left_w - 86.0, 48.0, 146.0), 18.0)
 	if _lbl_status != null:
-		_lbl_status.custom_minimum_size = Vector2(minf(max_left_w - 18.0, 210.0), 16.0)
+		_lbl_status.custom_minimum_size = Vector2(maxf(48.0, minf(max_left_w - 16.0, 210.0)), 16.0)
 
 	# Bottom bar width stays strictly inside safe_w and centered
-	var bot_hw := minf(safe_w * 0.48, 310.0 if _is_compact_layout else 450.0)
+	var bot_hw := minf(safe_w * 0.49, 310.0 if _is_compact_layout else 450.0)
 	if _bot_hb != null:
+		_bot_hb.add_theme_constant_override("separation", 3 if ultra_narrow else 5)
 		_bot_hb.offset_left = -bot_hw
 		_bot_hb.offset_right = bot_hw
-		_bot_hb.offset_top = -54.0 if _is_compact_layout else -56.0
-		_bot_hb.offset_bottom = -4.0
+		_bot_hb.offset_top = -52.0 if ultra_narrow else (-54.0 if _is_compact_layout else -56.0)
+		_bot_hb.offset_bottom = -2.0 if ultra_narrow else -4.0
 
 	# Telemetry box clears top-left status pill vertically
 	if _tel_panel != null:

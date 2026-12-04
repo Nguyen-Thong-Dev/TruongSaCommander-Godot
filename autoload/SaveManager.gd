@@ -24,6 +24,7 @@ var _ssn189: Node3D = null
 var _surface_fleet: Node3D = null
 var _helicopter: Node3D = null
 var _csb8002: Node = null
+var _csb_rhib_cano: Node = null
 
 
 func register_world_refs(
@@ -33,7 +34,8 @@ func register_world_refs(
 	ssn189: Node3D,
 	surface_fleet: Node3D,
 	helicopter: Node3D,
-	csb8002: Node = null
+	csb8002: Node = null,
+	csb_rhib_cano: Node = null
 ) -> void:
 	_player = player
 	_jeep = jeep
@@ -42,6 +44,7 @@ func register_world_refs(
 	_surface_fleet = surface_fleet
 	_helicopter = helicopter
 	_csb8002 = csb8002
+	_csb_rhib_cano = csb_rhib_cano
 
 
 func mark_gameplay_started() -> void:
@@ -112,6 +115,14 @@ func save_game(reason: String = "manual") -> bool:
 		# Never save player mid-ocean or inside CSB 8002 hull — land cleanly on Finger Pier 3!
 		p_pos = Vector3(224.8, 2.95, 56.2)
 		p_yaw = -PI * 0.5
+	elif is_instance_valid(_csb_rhib_cano) and (
+		(_csb_rhib_cano.has_method("is_player_controlling") and bool(_csb_rhib_cano.call("is_player_controlling")))
+		or (_csb_rhib_cano.has_method("is_chauffeur_mode") and bool(_csb_rhib_cano.call("is_chauffeur_mode")))
+	):
+		# Never save player mid-ocean inside CSB RHIB — land safely on nearest pier/deck!
+		var rhib_pos: Vector3 = (_csb_rhib_cano as Node3D).global_position if _csb_rhib_cano is Node3D else Vector3(224.8, 2.95, 56.2)
+		p_pos = _resolve_safe_exterior_pos(rhib_pos)
+		p_yaw = -PI * 0.5
 	elif is_instance_valid(_ssn189) and _ssn189.has_method("is_player_controlling") and bool(_ssn189.call("is_player_controlling")):
 		p_pos = Vector3(58.0, 3.05, 2.2)
 		p_yaw = PI
@@ -173,6 +184,10 @@ func save_game(reason: String = "manual") -> bool:
 		var csb_st: Variant = _csb8002.call("get_save_state")
 		if csb_st is Dictionary:
 			vessels_dict["csb8002"] = csb_st
+	if is_instance_valid(_csb_rhib_cano) and _csb_rhib_cano.has_method("get_save_state"):
+		var rhib_st: Variant = _csb_rhib_cano.call("get_save_state")
+		if rhib_st is Dictionary:
+			vessels_dict["csb_rhib"] = rhib_st
 
 	var cmd_done: Array[String] = []
 	var cmd_dismissed: Array[String] = []
@@ -258,9 +273,11 @@ func load_game() -> bool:
 	var d := parsed as Dictionary
 	var had_settings_file := FileAccess.file_exists(GameState.SETTINGS_PATH)
 
-	# Exit interior cleanly before restoring exterior positions
+	# Exit interior cleanly before restoring exterior positions without overwriting the save file!
 	if InteriorManager != null and InteriorManager.is_inside_interior:
+		InteriorManager.suppress_next_exit_autosave = true
 		InteriorManager.exit_to_island(true)
+		InteriorManager.suppress_next_exit_autosave = false
 
 	# 1. Core GameState
 	GameState.set_time_hours(float(d.get("time_of_day", 6.75)))
@@ -433,6 +450,12 @@ func load_game() -> bool:
 				"ap_label": "Neo Cầu Cảng 3",
 			}
 		_csb8002.call("restore_save_state", csb_data)
+
+	if is_instance_valid(_csb_rhib_cano) and _csb_rhib_cano.has_method("restore_save_state"):
+		var rhib_data: Dictionary = {}
+		if vv is Dictionary and (vv as Dictionary).get("csb_rhib") is Dictionary:
+			rhib_data = (vv as Dictionary)["csb_rhib"] as Dictionary
+		_csb_rhib_cano.call("restore_save_state", rhib_data)
 
 	# 5. IslandCommandManager (restore garrison order & reset non-done civic tasks cleanly to "active"!)
 	var cm_v: Variant = d.get("command_mgr")

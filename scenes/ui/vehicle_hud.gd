@@ -73,6 +73,7 @@ class SteerAngleIndicator extends Control:
 var _active_vehicle: Node = null
 var _vehicle_kind: String = "jeep" # "jeep" | "cq" | "rhib" | "heli"
 var _safe_root: Control = null
+var _speed_card: PanelContainer = null
 
 var _ico_vehicle: TextureRect = null
 var _lbl_speed_num: Label = null
@@ -86,8 +87,12 @@ var _btn_photo: Button = null
 var _btn_cam: Button = null
 var _btn_exit: Button = null
 var _is_compact_w: bool = false
-var _action_bar: HBoxContainer = null
+var _is_super_compact: bool = false
+var _action_bar: VBoxContainer = null
+var _action_row_top: HBoxContainer = null
+var _action_row_bot: HBoxContainer = null
 var _action_buttons: Array[Button] = []
+var _steer_hb: HBoxContainer = null
 
 var _steer_cluster: VBoxContainer = null
 var _steer_indicator: SteerAngleIndicator = null
@@ -141,8 +146,13 @@ func _ready() -> void:
 
 
 func _exit_tree() -> void:
+	_clear_all_touch_holds()
+	var vp := get_viewport()
+	if vp != null and vp.size_changed.is_connected(_apply_safe_area):
+		vp.size_changed.disconnect(_apply_safe_area)
 	if GameState != null and GameState.settings_changed.is_connected(_apply_safe_area):
 		GameState.settings_changed.disconnect(_apply_safe_area)
+	_active_vehicle = null
 
 
 func _init_styles() -> void:
@@ -189,17 +199,17 @@ func _build_ui() -> void:
 	add_child(_safe_root)
 
 	# 1. Top-Left Digital Speedometer & Gear/Altitude Card
-	var speed_card := PanelContainer.new()
-	speed_card.name = "SpeedometerCard"
-	speed_card.add_theme_stylebox_override("panel", _style_glass)
-	speed_card.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_safe_root.add_child(speed_card)
+	_speed_card = PanelContainer.new()
+	_speed_card.name = "SpeedometerCard"
+	_speed_card.add_theme_stylebox_override("panel", _style_glass)
+	_speed_card.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_safe_root.add_child(_speed_card)
 
 	var sc_hb := HBoxContainer.new()
 	sc_hb.add_theme_constant_override("separation", 9)
 	sc_hb.alignment = BoxContainer.ALIGNMENT_CENTER
 	sc_hb.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	speed_card.add_child(sc_hb)
+	_speed_card.add_child(sc_hb)
 
 	_ico_vehicle = UIIcons.make_icon_rect("jeep", 22, Color(0.76, 0.96, 0.42))
 	sc_hb.add_child(_ico_vehicle)
@@ -240,6 +250,8 @@ func _build_ui() -> void:
 	_lbl_subinfo.add_theme_font_size_override("font_size", 13)
 	_lbl_subinfo.add_theme_color_override("font_color", Color(0.76, 0.92, 0.98))
 	_lbl_subinfo.text = "UAZ-469"
+	_lbl_subinfo.clip_text = true
+	_lbl_subinfo.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	_lbl_subinfo.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	sc_hb.add_child(_lbl_subinfo)
 
@@ -283,21 +295,36 @@ func _build_ui() -> void:
 	_btn_exit.pressed.connect(func() -> void: exit_vehicle_pressed.emit())
 	_top_right_bar.add_child(_btn_exit)
 
-	# 4. Bottom-Center Adaptive Action Strip (clear between Bottom-Left Steer & Bottom-Right Pedals!)
-	_action_bar = HBoxContainer.new()
+	# 4. Bottom-Center Adaptive Action Strip (1-row desktop / auto 2-row compact so 0px overlap with Steer & Pedals!)
+	_action_bar = VBoxContainer.new()
 	_action_bar.name = "BottomActionBar"
 	_action_bar.anchor_left = 0.0
 	_action_bar.anchor_top = 1.0
 	_action_bar.anchor_right = 1.0
 	_action_bar.anchor_bottom = 1.0
 	_action_bar.offset_left = 192.0
-	_action_bar.offset_top = -58.0
+	_action_bar.offset_top = -108.0
 	_action_bar.offset_right = -204.0
 	_action_bar.offset_bottom = -6.0
-	_action_bar.alignment = BoxContainer.ALIGNMENT_CENTER
-	_action_bar.add_theme_constant_override("separation", 6)
+	_action_bar.alignment = BoxContainer.ALIGNMENT_END
+	_action_bar.add_theme_constant_override("separation", 4)
 	_action_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_safe_root.add_child(_action_bar)
+
+	_action_row_top = HBoxContainer.new()
+	_action_row_top.name = "ActionRowTop"
+	_action_row_top.alignment = BoxContainer.ALIGNMENT_CENTER
+	_action_row_top.add_theme_constant_override("separation", 5)
+	_action_row_top.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_action_row_top.visible = false
+	_action_bar.add_child(_action_row_top)
+
+	_action_row_bot = HBoxContainer.new()
+	_action_row_bot.name = "ActionRowBottom"
+	_action_row_bot.alignment = BoxContainer.ALIGNMENT_CENTER
+	_action_row_bot.add_theme_constant_override("separation", 6)
+	_action_row_bot.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_action_bar.add_child(_action_row_bot)
 
 	# 5. Bottom-Left Dedicated Multi-Touch Steering Cluster (SteerAngleIndicator + TRÁI / PHẢI 88x74pt)
 	_steer_cluster = VBoxContainer.new()
@@ -318,19 +345,19 @@ func _build_ui() -> void:
 	_steer_indicator.name = "SteerAngleIndicator"
 	_steer_cluster.add_child(_steer_indicator)
 
-	var steer_hb := HBoxContainer.new()
-	steer_hb.name = "SteerButtonsRow"
-	steer_hb.add_theme_constant_override("separation", 8)
-	steer_hb.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_steer_cluster.add_child(steer_hb)
+	_steer_hb = HBoxContainer.new()
+	_steer_hb.name = "SteerButtonsRow"
+	_steer_hb.add_theme_constant_override("separation", 8)
+	_steer_hb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_steer_cluster.add_child(_steer_hb)
 
 	_btn_steer_left = _make_tactile_control_btn("TRÁI", Vector2(88, 74), _style_steer, Color(0.92, 0.99, 1.0), "arrow_left", Color(0.45, 0.95, 1.0), 14)
 	_btn_steer_left.name = "SteerLeftBtn"
-	steer_hb.add_child(_btn_steer_left)
+	_steer_hb.add_child(_btn_steer_left)
 
 	_btn_steer_right = _make_tactile_control_btn("PHẢI", Vector2(88, 74), _style_steer, Color(0.92, 0.99, 1.0), "arrow_right", Color(0.45, 0.95, 1.0), 14)
 	_btn_steer_right.name = "SteerRightBtn"
-	steer_hb.add_child(_btn_steer_right)
+	_steer_hb.add_child(_btn_steer_right)
 
 	# 6. Bottom-Right Multi-Touch Pedals (PHANH / LÙI + GA 94x74pt, shown ONLY for Jeep & CQ-01!)
 	_pedal_bar = HBoxContainer.new()
@@ -638,9 +665,7 @@ func _detect_vehicle_kind() -> void:
 		_steer_cluster.visible = show_drive_ctrls
 	if _pedal_bar != null:
 		_pedal_bar.visible = show_drive_ctrls
-	if _action_bar != null:
-		_action_bar.offset_left = 192.0 if show_drive_ctrls else 12.0
-		_action_bar.offset_right = -204.0 if show_drive_ctrls else -12.0
+	_apply_responsive_layout()
 
 
 func set_actions(actions: Array[Dictionary]) -> void:
@@ -654,7 +679,7 @@ func set_actions(actions: Array[Dictionary]) -> void:
 	_btn_dock_port = null
 	_btn_hoist = null
 	_btn_chauffeur_switch = null
-	if _action_bar == null:
+	if _action_row_bot == null:
 		return
 	var drive_mode := (_vehicle_kind == "jeep" or _vehicle_kind == "cq" or _vehicle_kind == "rhib")
 	for a in actions:
@@ -676,8 +701,12 @@ func set_actions(actions: Array[Dictionary]) -> void:
 			ico_tint = Color(1.0, 0.90, 0.42)
 		elif aid == "beacon" and (_vehicle_kind == "cq" or _vehicle_kind == "rhib"):
 			min_w = 78.0 if _vehicle_kind == "rhib" else 82.0
-		var btn := _make_btn(str(a.get("label", aid)), Vector2(min_w, 50), st, Color(0.95, 0.99, 1.0), ico, ico_tint)
+		var full_lbl := str(a.get("label", aid))
+		var btn := _make_btn(full_lbl, Vector2(min_w, 50), st, Color(0.95, 0.99, 1.0), ico, ico_tint)
+		btn.clip_text = true
 		btn.set_meta("base_min_w", min_w)
+		btn.set_meta("action_id", aid)
+		btn.set_meta("full_label", full_lbl)
 		if aid == "gps_auto":
 			btn.name = "GPSAutopilotBtn"
 			_btn_gps_auto = btn
@@ -688,16 +717,19 @@ func set_actions(actions: Array[Dictionary]) -> void:
 			btn.name = "HoistRhibBtn"
 			_btn_hoist = btn
 		btn.pressed.connect(func() -> void: vehicle_action_pressed.emit(aid))
-		_action_bar.add_child(btn)
+		_action_row_bot.add_child(btn)
 		_action_buttons.append(btn)
 
 	# Ensure contextual "Cẩu Lên Tàu" button exists for RHIB even if custom actions omitted it
 	if _vehicle_kind == "rhib" and _btn_hoist == null and _active_vehicle != null and _active_vehicle.has_method("can_hoist_now"):
 		var b_hoist := _make_btn("Cẩu Lên Tàu", Vector2(108, 50), _style_gold, Color(1.0, 0.95, 0.68), "csb", Color(1.0, 0.90, 0.42))
 		b_hoist.name = "HoistRhibBtn"
+		b_hoist.clip_text = true
 		b_hoist.set_meta("base_min_w", 108.0)
+		b_hoist.set_meta("action_id", "hoist")
+		b_hoist.set_meta("full_label", "Cẩu Lên Tàu")
 		b_hoist.pressed.connect(func() -> void: vehicle_action_pressed.emit("hoist"))
-		_action_bar.add_child(b_hoist)
+		_action_row_bot.add_child(b_hoist)
 		_action_buttons.append(b_hoist)
 		_btn_hoist = b_hoist
 
@@ -705,35 +737,44 @@ func set_actions(actions: Array[Dictionary]) -> void:
 	if _vehicle_kind == "jeep" and _active_vehicle != null:
 		var b_chauf := _make_btn("Tài Xế Hùng", Vector2(124, 50), _style_gold, Color(1.0, 0.95, 0.68), "soldier", Color(1.0, 0.88, 0.42))
 		b_chauf.name = "ChauffeurSwitchBtn"
+		b_chauf.clip_text = true
 		b_chauf.set_meta("base_min_w", 124.0)
+		b_chauf.set_meta("action_id", "chauffeur_jeep")
+		b_chauf.set_meta("full_label", "Tài Xế Hùng")
 		b_chauf.pressed.connect(func() -> void: chauffeur_switch_requested.emit())
-		_action_bar.add_child(b_chauf)
+		_action_row_bot.add_child(b_chauf)
 		_action_buttons.append(b_chauf)
 		_btn_chauffeur_switch = b_chauf
 	elif _vehicle_kind == "rhib" and _active_vehicle != null:
 		var b_cox := _make_btn("Thủy Thủ Lái", Vector2(118, 50), _style_gold, Color(1.0, 0.95, 0.68), "soldier", Color(1.0, 0.88, 0.42))
 		b_cox.name = "CoxswainSwitchBtn"
+		b_cox.clip_text = true
 		b_cox.set_meta("base_min_w", 118.0)
+		b_cox.set_meta("action_id", "chauffeur_rhib")
+		b_cox.set_meta("full_label", "Thủy Thủ Lái")
 		b_cox.pressed.connect(func() -> void: chauffeur_switch_requested.emit())
-		_action_bar.add_child(b_cox)
+		_action_row_bot.add_child(b_cox)
 		_action_buttons.append(b_cox)
 		_btn_chauffeur_switch = b_cox
 
-	_sync_rhib_hoist_button()
+	_sync_rhib_hoist_button(false)
 	_apply_responsive_layout()
 
 
-func _sync_rhib_hoist_button() -> void:
+func _sync_rhib_hoist_button(relayout_on_change: bool = true) -> void:
 	if _btn_hoist == null or not is_instance_valid(_btn_hoist):
 		return
 	var can_hoist := false
 	if _active_vehicle != null and is_instance_valid(_active_vehicle) and _active_vehicle.has_method("can_hoist_now"):
 		can_hoist = bool(_active_vehicle.call("can_hoist_now"))
+	var vis_changed := (_btn_hoist.visible != can_hoist)
 	_btn_hoist.visible = can_hoist
 	_btn_hoist.disabled = not can_hoist
 	var hst := _style_gold if can_hoist else _style_btn
 	_btn_hoist.add_theme_stylebox_override("normal", hst)
 	_btn_hoist.add_theme_stylebox_override("hover", hst)
+	if vis_changed and relayout_on_change:
+		_apply_responsive_layout()
 
 
 func _action_id_to_icon(aid: String) -> String:
@@ -820,12 +861,12 @@ func _refresh_telemetry() -> void:
 			_steer_indicator.set_steer_norm(cq_steer, 28.0, "BÁNH LÁI")
 		if _btn_gps_auto != null and is_instance_valid(_btn_gps_auto):
 			var gps_pinned := GameState != null and bool(GameState.gps_active)
-			_btn_gps_auto.text = "Dừng GPS" if is_gps else "Chạy GPS"
+			_btn_gps_auto.text = ("Dừng" if _is_super_compact else "Dừng GPS") if is_gps else ("GPS" if _is_super_compact else "Chạy GPS")
 			var gst := _style_gold if is_gps else (_style_active_cyan if gps_pinned else _style_btn)
 			_btn_gps_auto.add_theme_stylebox_override("normal", gst)
 			_btn_gps_auto.add_theme_stylebox_override("hover", gst)
 		if _btn_dock_port != null and is_instance_valid(_btn_dock_port):
-			_btn_dock_port.text = "Đang Neo" if is_dock else "Neo Cảng"
+			_btn_dock_port.text = ("Neo..." if _is_super_compact else "Đang Neo") if is_dock else ("Neo" if _is_super_compact else "Neo Cảng")
 			var dst := _style_gold if is_dock else _style_btn
 			_btn_dock_port.add_theme_stylebox_override("normal", dst)
 			_btn_dock_port.add_theme_stylebox_override("hover", dst)
@@ -850,11 +891,11 @@ func _refresh_telemetry() -> void:
 			_steer_indicator.set_steer_norm(rhib_steer, 28.0, "BÁNH LÁI")
 		if _btn_gps_auto != null and is_instance_valid(_btn_gps_auto):
 			var gps_pinned := GameState != null and bool(GameState.gps_active)
-			_btn_gps_auto.text = "Dừng GPS" if is_gps else "Chạy GPS"
+			_btn_gps_auto.text = ("Dừng" if _is_super_compact else "Dừng GPS") if is_gps else ("GPS" if _is_super_compact else "Chạy GPS")
 			var gst := _style_gold if is_gps else (_style_active_cyan if gps_pinned else _style_btn)
 			_btn_gps_auto.add_theme_stylebox_override("normal", gst)
 			_btn_gps_auto.add_theme_stylebox_override("hover", gst)
-		_sync_rhib_hoist_button()
+		_sync_rhib_hoist_button(true)
 	elif _vehicle_kind == "heli":
 		var spd_mps: float = float(_active_vehicle.get("_cur_speed_mps"))
 		var kts := int(round(spd_mps * 1.94384))
@@ -876,7 +917,9 @@ func _refresh_telemetry() -> void:
 
 
 func _apply_safe_area() -> void:
-	TacticalHUDWidgets.apply_ios_safe_area(_safe_root, get_viewport(), 12.0)
+	var vp := get_viewport()
+	var base_pad := 6.0 if (vp != null and vp.get_visible_rect().size.y < 360.0) else 12.0
+	TacticalHUDWidgets.apply_ios_safe_area(_safe_root, vp, base_pad)
 	_apply_responsive_layout()
 
 
@@ -885,58 +928,187 @@ func _apply_responsive_layout() -> void:
 		return
 	var vp_sz := get_viewport().get_visible_rect().size
 	var safe_w := maxf(vp_sz.x - _safe_root.offset_left + _safe_root.offset_right, 320.0)
+	var safe_h := maxf(vp_sz.y - _safe_root.offset_top + _safe_root.offset_bottom, 240.0)
 	_is_compact_w = safe_w < 1060.0
 	var ultra_narrow := safe_w < 860.0
+	_is_super_compact = safe_w < 680.0
+	var is_short_h := safe_h < 340.0
 
-	var pad_h := 6.0 if _is_compact_w else 10.0
+	var pad_h := 4.0 if _is_super_compact else (6.0 if _is_compact_w else 10.0)
 	for sb in [_style_btn, _style_active_cyan, _style_gold, _style_exit, _style_pressed]:
 		if sb != null:
 			sb.content_margin_left = pad_h
 			sb.content_margin_right = pad_h
 
 	if _lbl_speed_num != null:
-		_lbl_speed_num.add_theme_font_size_override("font_size", 20 if _is_compact_w else 24)
+		_lbl_speed_num.add_theme_font_size_override("font_size", 18 if _is_super_compact else (20 if _is_compact_w else 24))
 	if _lbl_subinfo != null:
+		_lbl_subinfo.visible = not _is_super_compact
 		_lbl_subinfo.add_theme_font_size_override("font_size", 12 if _is_compact_w else 13)
 
-	if _heading_tape != null:
-		var tape_w := 206.0 if ultra_narrow else (238.0 if _is_compact_w else 296.0)
-		var tape_h := 40.0 if ultra_narrow else (42.0 if _is_compact_w else 44.0)
-		_heading_tape.custom_minimum_size = Vector2(tape_w, tape_h)
-		_heading_tape.offset_left = -tape_w * 0.5
-		_heading_tape.offset_right = tape_w * 0.5
-		_heading_tape.offset_bottom = tape_h
-
 	var btn_fs := 12 if _is_compact_w else 13
-	var ico_sz := 16 if _is_compact_w else 18
+	var ico_sz := 15 if _is_super_compact else (16 if _is_compact_w else 18)
+	var top_h := 48.0 if is_short_h else 50.0
+	var tr_sep := 3 if _is_super_compact else (4 if _is_compact_w else 6)
+	var w_tab := 48.0 if ultra_narrow else (82.0 if _is_compact_w else 96.0)
+	var w_pho := 48.0 if _is_compact_w else 52.0
+	var w_cam := 58.0 if _is_super_compact else (72.0 if ultra_narrow else (78.0 if _is_compact_w else 96.0))
+	var w_ext := 62.0 if _is_super_compact else (76.0 if ultra_narrow else (84.0 if _is_compact_w else 94.0))
+	var tr_total_w := w_tab + w_pho + w_cam + w_ext + float(tr_sep * 3) + 2.0
+
 	if _top_right_bar != null:
-		_top_right_bar.add_theme_constant_override("separation", 4 if _is_compact_w else 6)
-		_top_right_bar.offset_left = -256.0 if ultra_narrow else (-316.0 if _is_compact_w else -362.0)
-		_top_right_bar.offset_bottom = 52.0
+		_top_right_bar.add_theme_constant_override("separation", tr_sep)
+		_top_right_bar.offset_left = -tr_total_w
+		_top_right_bar.offset_bottom = top_h + 2.0
 	if _btn_tablet != null:
 		_btn_tablet.text = "" if ultra_narrow else "Tablet"
-		_btn_tablet.custom_minimum_size = Vector2(48.0 if ultra_narrow else (82.0 if _is_compact_w else 96.0), 50.0)
+		_btn_tablet.custom_minimum_size = Vector2(w_tab, top_h)
 		_btn_tablet.add_theme_font_size_override("font_size", btn_fs)
 		UIIcons.apply_button_icon(_btn_tablet, "tablet", 20 if ultra_narrow else ico_sz, Color(0.45, 0.92, 1.0))
 	if _btn_photo != null:
-		_btn_photo.custom_minimum_size = Vector2(48.0 if _is_compact_w else 52.0, 50.0)
+		_btn_photo.custom_minimum_size = Vector2(w_pho, top_h)
 	if _btn_cam != null:
 		_btn_cam.text = "Cam" if _is_compact_w else "Camera"
-		_btn_cam.custom_minimum_size = Vector2(72.0 if ultra_narrow else (78.0 if _is_compact_w else 96.0), 50.0)
+		_btn_cam.custom_minimum_size = Vector2(w_cam, top_h)
 		_btn_cam.add_theme_font_size_override("font_size", btn_fs)
 		UIIcons.apply_button_icon(_btn_cam, "eye", ico_sz, Color.WHITE)
 	if _btn_exit != null:
-		_btn_exit.custom_minimum_size = Vector2(76.0 if ultra_narrow else (84.0 if _is_compact_w else 94.0), 50.0)
+		_btn_exit.text = "Rời" if _is_super_compact else "Xuống"
+		_btn_exit.custom_minimum_size = Vector2(w_ext, top_h)
 		_btn_exit.add_theme_font_size_override("font_size", btn_fs)
 		UIIcons.apply_button_icon(_btn_exit, "exit", ico_sz, Color(1.0, 0.82, 0.78))
 
-	if _action_bar != null:
-		_action_bar.add_theme_constant_override("separation", 4 if _is_compact_w else 6)
+	# Cap SpeedometerCard cleanly & center HeadingTape inside exact open gap [speed_right + 6, tr_left - 6]!
+	var tr_left := safe_w - tr_total_w
+	var speed_right := 152.0 if _is_super_compact else (216.0 if ultra_narrow else 258.0)
+	if _speed_card != null:
+		var sc_min_w := _speed_card.get_combined_minimum_size().x
+		var max_speed_w := maxf(tr_left - 116.0, 128.0)
+		speed_right = clampf(maxf(sc_min_w, 136.0 if _is_super_compact else 196.0), 128.0, max_speed_w)
+		_speed_card.offset_left = 0.0
+		_speed_card.offset_right = speed_right
+
+	if _heading_tape != null:
+		var want_tape_w := 178.0 if _is_super_compact else (206.0 if ultra_narrow else (238.0 if _is_compact_w else 296.0))
+		var tape_h := 40.0 if ultra_narrow else (42.0 if _is_compact_w else 44.0)
+		var avail_mid := maxf(tr_left - speed_right - 12.0, 92.0)
+		var tape_w := minf(want_tape_w, avail_mid)
+		var gap_cx := (speed_right + tr_left) * 0.5
+		var clamped_l := clampf(gap_cx - tape_w * 0.5, speed_right + 6.0, maxf(speed_right + 6.0, tr_left - tape_w - 6.0))
+		_heading_tape.anchor_left = 0.0
+		_heading_tape.anchor_right = 0.0
+		_heading_tape.custom_minimum_size = Vector2(tape_w, tape_h)
+		_heading_tape.offset_left = clamped_l
+		_heading_tape.offset_right = clamped_l + tape_w
+		_heading_tape.offset_top = 0.0
+		_heading_tape.offset_bottom = tape_h
+
+	# Compact Steer & Pedal clusters on small iPhone viewports so center Action Bar always has comfortable room
+	var show_drive_ctrls := (_vehicle_kind == "jeep" or _vehicle_kind == "cq" or _vehicle_kind == "rhib")
+	var steer_btn_w := 74.0 if _is_super_compact else (82.0 if ultra_narrow else 88.0)
+	var steer_btn_h := 66.0 if is_short_h else 74.0
+	var steer_sep := 4 if _is_super_compact else 8
+	var steer_cluster_w := steer_btn_w * 2.0 + float(steer_sep)
+	var steer_ind_h := 28.0 if is_short_h else 30.0
+	var bot_m := 4.0 if is_short_h else 6.0
+
+	if _steer_indicator != null:
+		_steer_indicator.custom_minimum_size = Vector2(steer_cluster_w, steer_ind_h)
+	if _steer_hb != null:
+		_steer_hb.add_theme_constant_override("separation", steer_sep)
+	if _btn_steer_left != null:
+		_btn_steer_left.custom_minimum_size = Vector2(steer_btn_w, steer_btn_h)
+		_btn_steer_left.add_theme_font_size_override("font_size", 12 if _is_super_compact else 14)
+	if _btn_steer_right != null:
+		_btn_steer_right.custom_minimum_size = Vector2(steer_btn_w, steer_btn_h)
+		_btn_steer_right.add_theme_font_size_override("font_size", 12 if _is_super_compact else 14)
+	if _steer_cluster != null:
+		_steer_cluster.offset_left = 0.0
+		_steer_cluster.offset_right = steer_cluster_w
+		_steer_cluster.offset_bottom = -bot_m
+		_steer_cluster.offset_top = -(steer_ind_h + 4.0 + steer_btn_h + bot_m)
+
+	var pedal_btn_w := 78.0 if _is_super_compact else (86.0 if ultra_narrow else 94.0)
+	var pedal_btn_h := 66.0 if is_short_h else 74.0
+	var pedal_sep := 4 if _is_super_compact else 8
+	var pedal_bar_w := pedal_btn_w * 2.0 + float(pedal_sep)
+	if _pedal_bar != null:
+		_pedal_bar.add_theme_constant_override("separation", pedal_sep)
+		_pedal_bar.offset_left = -pedal_bar_w
+		_pedal_bar.offset_right = 0.0
+		_pedal_bar.offset_bottom = -bot_m
+		_pedal_bar.offset_top = -(pedal_btn_h + bot_m)
+	if _btn_brake_pedal != null:
+		_btn_brake_pedal.text = "PHANH" if _is_super_compact else "PHANH / LÙI"
+		_btn_brake_pedal.custom_minimum_size = Vector2(pedal_btn_w, pedal_btn_h)
+		_btn_brake_pedal.add_theme_font_size_override("font_size", 12 if _is_super_compact else 13)
+	if _btn_gas_pedal != null:
+		_btn_gas_pedal.custom_minimum_size = Vector2(pedal_btn_w, pedal_btn_h)
+		_btn_gas_pedal.add_theme_font_size_override("font_size", 13 if _is_super_compact else 14)
+
+	# Adaptive 1-row / 2-row BottomActionBar strictly inside [steer_cluster_w + 6, safe_w - pedal_bar_w - 6] -> 0px overlap!
+	if _action_bar != null and _action_row_top != null and _action_row_bot != null:
+		var act_left := (steer_cluster_w + 6.0) if show_drive_ctrls else 12.0
+		var act_right := (pedal_bar_w + 6.0) if show_drive_ctrls else 12.0
+		var avail_act_w := maxf(safe_w - act_left - act_right, 160.0)
+		var act_sep := 4 if _is_compact_w else 6
+		var act_h := 48.0 if is_short_h else 50.0
+		_action_bar.offset_left = act_left
+		_action_bar.offset_right = -act_right
+		_action_bar.offset_bottom = -bot_m
+		_action_row_top.add_theme_constant_override("separation", act_sep)
+		_action_row_bot.add_theme_constant_override("separation", act_sep)
+
+		var vis_btns: Array[Button] = []
+		var total_1row_w := 0.0
 		for b in _action_buttons:
-			if is_instance_valid(b):
-				b.add_theme_font_size_override("font_size", 12 if _is_compact_w else 13)
+			if not is_instance_valid(b):
+				continue
+			b.add_theme_font_size_override("font_size", 12 if _is_compact_w else 13)
+			var aid := str(b.get_meta("action_id", ""))
+			var full_lbl := str(b.get_meta("full_label", b.text))
+			if _is_super_compact:
+				match aid:
+					"hoist":
+						b.text = "Cẩu Tàu"
+					"chauffeur_jeep":
+						b.text = "Tài Xế"
+					"chauffeur_rhib":
+						b.text = "Thủy Thủ"
+					"beacon", "lights":
+						b.text = "Đèn"
+					"horn":
+						b.text = "Còi"
+			else:
+				if aid in ["hoist", "chauffeur_jeep", "chauffeur_rhib", "beacon", "lights", "horn"]:
+					b.text = full_lbl
+			if b.visible:
+				vis_btns.append(b)
 				var base_w := float(b.get_meta("base_min_w", b.custom_minimum_size.x))
-				if _is_compact_w and base_w > 88.0:
-					b.custom_minimum_size.x = maxf(base_w - 10.0, 80.0)
-				else:
-					b.custom_minimum_size.x = base_w
+				var want_w := maxf(base_w - 10.0, 74.0) if _is_compact_w else base_w
+				total_1row_w += want_w
+		if vis_btns.size() > 1:
+			total_1row_w += float(act_sep * (vis_btns.size() - 1))
+
+		var use_two_rows := (vis_btns.size() >= 3) and (total_1row_w > avail_act_w)
+		_action_row_top.visible = use_two_rows
+		var top_count := int(ceil(float(vis_btns.size()) * 0.5)) if use_two_rows else 0
+		var max_cols := maxi(top_count, vis_btns.size() - top_count) if use_two_rows else maxi(vis_btns.size(), 1)
+		var max_btn_w := floorf((avail_act_w - float(act_sep * maxi(max_cols - 1, 0))) / float(max_cols))
+
+		var vis_idx := 0
+		for b in _action_buttons:
+			if not is_instance_valid(b):
+				continue
+			var base_w := float(b.get_meta("base_min_w", b.custom_minimum_size.x))
+			var want_w := maxf(base_w - 10.0, 72.0) if _is_compact_w else base_w
+			b.custom_minimum_size = Vector2(clampf(want_w, 56.0, maxf(max_btn_w, 56.0)), act_h)
+			if b.visible:
+				var target_row := _action_row_top if (use_two_rows and vis_idx < top_count) else _action_row_bot
+				if b.get_parent() != target_row:
+					b.reparent(target_row, false)
+				vis_idx += 1
+			elif b.get_parent() != _action_row_bot:
+				b.reparent(_action_row_bot, false)
+
+		_action_bar.offset_top = -(act_h * 2.0 + 4.0 + bot_m) if use_two_rows else -(act_h + bot_m)

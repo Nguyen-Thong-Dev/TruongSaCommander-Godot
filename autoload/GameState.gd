@@ -203,6 +203,7 @@ var _persisted_hud_ui_scale: float = 1.0
 var title_screen_open: bool = false
 var tablet_open: bool = false
 var modal_open: bool = false
+var photo_mode_open: bool = false
 var has_interact_prompt: bool = false
 
 var trophies_log: Array[Dictionary] = [
@@ -288,6 +289,7 @@ func _ready() -> void:
 
 
 func reset_session_for_new_game() -> void:
+	photo_mode_open = false
 	time_paused = false
 	time_speed_minutes_per_sec = 1.0
 	day_count = 1

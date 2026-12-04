@@ -30,6 +30,7 @@ class DefenseRadarCanvas extends Control:
 
 	var radar_mode: String = "bastion" # "bastion" | "s400"
 	var simulator: MissileDefenseSimulator = null
+	var perf_hud: Node = null
 	var pan_world: Vector2 = Vector2(360.0, -180.0)
 	var zoom_px_per_m: float = 0.14
 	var sweep_ang: float = 0.0
@@ -83,6 +84,14 @@ class DefenseRadarCanvas extends Control:
 			_prev_pinch_dist = 0.0
 			_drag_moved_px = 0.0
 
+	func _is_point_over_perf_hud(screen_pos: Vector2) -> bool:
+		if perf_hud == null or not is_instance_valid(perf_hud):
+			return false
+		if perf_hud is CanvasLayer and not (perf_hud as CanvasLayer).visible:
+			return false
+		var panel := perf_hud.get_node_or_null("PerfAnalogPanel") as Control
+		return panel != null and panel.is_visible_in_tree() and panel.get_global_rect().has_point(screen_pos)
+
 	func _input(event: InputEvent) -> void:
 		if not is_visible_in_tree():
 			return
@@ -93,7 +102,7 @@ class DefenseRadarCanvas extends Control:
 			var rect := get_global_rect()
 			var local_pos := t.position - rect.position
 			if t.pressed:
-				if not rect.has_point(t.position):
+				if not rect.has_point(t.position) or _is_point_over_perf_hud(t.position):
 					return
 				_touches[t.index] = local_pos
 				_drag_moved_px = 0.0
@@ -144,6 +153,8 @@ class DefenseRadarCanvas extends Control:
 				accept_event()
 			elif mb.button_index == MOUSE_BUTTON_LEFT:
 				if mb.pressed:
+					if _is_point_over_perf_hud(get_global_rect().position + mb.position):
+						return
 					_mouse_dragging = true
 					_drag_moved_px = 0.0
 				else:
@@ -223,7 +234,7 @@ class DefenseRadarCanvas extends Control:
 			if font != null and r_px > 26.0:
 				var lbl_pos := origin_sc + Vector2(6.0, -r_px + 13.0)
 				if Rect2(Vector2(4.0, 14.0), size - Vector2(44.0, 20.0)).has_point(lbl_pos):
-					draw_string(font, lbl_pos, "%.0fm" % r_m, HORIZONTAL_ALIGNMENT_LEFT, 54.0, 11, Color(ring_col.r, ring_col.g, ring_col.b, 0.72))
+					draw_string(font, lbl_pos, "%.0fm" % r_m, HORIZONTAL_ALIGNMENT_LEFT, 54.0, 12, Color(ring_col.r, ring_col.g, ring_col.b, 0.72))
 
 		draw_line(Vector2(origin_sc.x, 0.0), Vector2(origin_sc.x, h), Color(ring_col.r, ring_col.g, ring_col.b, 0.20), 1.0)
 		draw_line(Vector2(0.0, origin_sc.y), Vector2(w, origin_sc.y), Color(ring_col.r, ring_col.g, ring_col.b, 0.20), 1.0)
@@ -244,7 +255,7 @@ class DefenseRadarCanvas extends Control:
 			draw_rect(cor_rect, Color(1.0, 0.34, 0.26, 0.06), true)
 			draw_rect(cor_rect, Color(1.0, 0.44, 0.32, 0.42), false, 1.2)
 			if font != null and cor_rect.position.y > 4.0:
-				draw_string(font, cor_rect.position + Vector2(6.0, 14.0), "VÙNG DIỄN TẬP BẮN ĐẠN THẬT PHÍA BẮC", HORIZONTAL_ALIGNMENT_LEFT, 260.0, 11, Color(1.0, 0.62, 0.48, 0.85))
+				draw_string(font, cor_rect.position + Vector2(6.0, 14.0), "VÙNG DIỄN TẬP BẮN ĐẠN THẬT PHÍA BẮC", HORIZONTAL_ALIGNMENT_LEFT, 260.0, 12, Color(1.0, 0.62, 0.48, 0.85))
 
 		# 4. Truong Sa Island Coastline + Satellite Islands + DK1/15
 		if _island_poly_world.size() >= 3:
@@ -272,7 +283,7 @@ class DefenseRadarCanvas extends Control:
 				var rad := maxf(4.5, float(om[1]) * zoom_px_per_m)
 				draw_circle(sp, rad, om[2])
 				if font != null:
-					draw_string(font, sp + Vector2(rad + 4.0, 4.0), str(om[3]), HORIZONTAL_ALIGNMENT_LEFT, 90.0, 11, Color(0.76, 0.92, 0.88, 0.82))
+					draw_string(font, sp + Vector2(rad + 4.0, 4.0), str(om[3]), HORIZONTAL_ALIGNMENT_LEFT, 96.0, 12, Color(0.76, 0.92, 0.88, 0.82))
 
 		# 5. Friendly Surface Fleet (Bastion-P mode) OR Friendly Green IFF Aircraft (S-400 mode)
 		if not is_s400:
@@ -288,14 +299,14 @@ class DefenseRadarCanvas extends Control:
 				if Rect2(Vector2.ZERO, size).has_point(sp):
 					draw_circle(sp, 4.2, ship_u[2])
 					if font != null:
-						draw_string(font, sp + Vector2(6.0, 4.0), str(ship_u[0]), HORIZONTAL_ALIGNMENT_LEFT, 72.0, 11, ship_u[2])
+						draw_string(font, sp + Vector2(6.0, 4.0), str(ship_u[0]), HORIZONTAL_ALIGNMENT_LEFT, 76.0, 12, ship_u[2])
 
 			# Bastion-P SE Battery Site Marker
 			var bat_sc := _world_to_screen(169.0, -134.0)
 			draw_circle(bat_sc, 6.5, Color(1.0, 0.74, 0.24))
 			draw_arc(bat_sc, 10.0, 0.0, TAU, 20, Color(1.0, 0.86, 0.36), 1.8, true)
 			if font != null:
-				draw_string(font, bat_sc + Vector2(11.0, 4.0), "BASTION-P", HORIZONTAL_ALIGNMENT_LEFT, 90.0, 11, Color(1.0, 0.88, 0.42))
+				draw_string(font, bat_sc + Vector2(11.0, 4.0), "BASTION-P", HORIZONTAL_ALIGNMENT_LEFT, 96.0, 12, Color(1.0, 0.88, 0.42))
 
 			# Target Barge (pulsing red/orange diamond)
 			if bool(snap.get("barge_active", false)):
@@ -338,7 +349,7 @@ class DefenseRadarCanvas extends Control:
 				if is_sel:
 					draw_arc(ssc, 10.5, 0.0, TAU, 20, scol, 2.0, true)
 				if font != null:
-					draw_string(font, ssc + Vector2(9.0, 4.0), str(site_def[2]), HORIZONTAL_ALIGNMENT_LEFT, 80.0, 11, scol)
+					draw_string(font, ssc + Vector2(9.0, 4.0), str(site_def[2]), HORIZONTAL_ALIGNMENT_LEFT, 86.0, 12, scol)
 
 			# Friendly Aircraft Marked in Crisp GREEN IFF Squares (Anti-Friendly-Fire!)
 			var friendlies: Array = snap.get("friendly_aircraft", [])
@@ -352,7 +363,7 @@ class DefenseRadarCanvas extends Control:
 						draw_rect(Rect2(fsp - Vector2(6.5, 6.5), Vector2(13.0, 13.0)), Color(0.04, 0.24, 0.14, 0.85), true)
 						draw_rect(Rect2(fsp - Vector2(6.5, 6.5), Vector2(13.0, 13.0)), iff_col, false, 1.6)
 						if font != null:
-							draw_string(font, fsp + Vector2(9.0, 4.0), "IFF %s" % str(fd.get("name", "")), HORIZONTAL_ALIGNMENT_LEFT, 96.0, 11, iff_col)
+							draw_string(font, fsp + Vector2(9.0, 4.0), "IFF %s" % str(fd.get("name", "")), HORIZONTAL_ALIGNMENT_LEFT, 102.0, 12, iff_col)
 
 			# Hostile / Practice Target Drone Marked in RED Diamond + Heading Vector!
 			if bool(snap.get("drone_active", false)):
@@ -395,13 +406,17 @@ class DefenseRadarCanvas extends Control:
 		if font != null:
 			draw_string(font, Vector2(w * 0.5 - 12.0, 16.0), "N", HORIZONTAL_ALIGNMENT_CENTER, 24.0, 12, Color(1.0, 0.88, 0.38, 0.92))
 			var tag := "91N6E / 92N6E KHÔNG PHẬN" if is_s400 else "MONOLIT-B MẶT BIỂN"
-			draw_string(font, Vector2(8.0, h - 8.0), tag, HORIZONTAL_ALIGNMENT_LEFT, 220.0, 11, Color(border_col.r, border_col.g, border_col.b, 0.85))
+			draw_string(font, Vector2(8.0, h - 8.0), tag, HORIZONTAL_ALIGNMENT_LEFT, 240.0, 12, Color(border_col.r, border_col.g, border_col.b, 0.85))
 		draw_rect(Rect2(Vector2.ZERO, size), border_col, false, 1.6)
 
 
 var _sim: MissileDefenseSimulator = null
+var _exploration_hud: Node = null
+var _perf_hud: Node = null
 var _mode: String = "" # "" | "console_bastion" | "console_s400" | "live_cam"
 var _return_console_mode: String = "console_bastion"
+var _is_narrow_safe: bool = false
+var _local_elev_requested: Dictionary = {}
 
 var _safe_root: Control = null
 
@@ -411,6 +426,7 @@ var _console_frame: PanelContainer = null
 var _lbl_header_title: Label = null
 var _ico_header: TextureRect = null
 var _lbl_header_status: Label = null
+var _btn_close: Button = null
 var _radar_canvas: DefenseRadarCanvas = null
 var _lbl_radar_hint: Label = null
 var _right_scroll: ScrollContainer = null
@@ -427,6 +443,8 @@ var _btn_s400_ne: Button = null
 var _btn_s400_elev: Button = null
 var _btn_s400_lock: Button = null
 var _btn_s400_fire: Button = null
+var _compact_label_entries: Array[Dictionary] = []
+var _compact_btn_entries: Array[Dictionary] = []
 
 # Mode B: Live Observation Bar nodes
 var _live_root: Control = null
@@ -438,6 +456,7 @@ var _lbl_live_alt: Label = null
 var _lbl_live_range: Label = null
 var _btn_live_return: Button = null
 var _cam_bar_panel: PanelContainer = null
+var _cam_hb: HBoxContainer = null
 var _cam_btns: Dictionary = {} # CameraView int -> Button
 
 # Reusable Naval Glass styles
@@ -469,6 +488,7 @@ func _ready() -> void:
 
 
 func _exit_tree() -> void:
+	_sync_exploration_hud_visibility(false)
 	var vp := get_viewport()
 	if vp != null and vp.size_changed.is_connected(_apply_safe_area):
 		vp.size_changed.disconnect(_apply_safe_area)
@@ -476,7 +496,49 @@ func _exit_tree() -> void:
 		GameState.settings_changed.disconnect(_apply_safe_area)
 	_disconnect_simulator()
 	_cam_btns.clear()
+	_compact_label_entries.clear()
+	_compact_btn_entries.clear()
 	_sim = null
+	_exploration_hud = null
+	_perf_hud = null
+
+
+func set_exploration_hud(hud: Node) -> void:
+	_exploration_hud = hud
+
+
+func set_perf_hud(perf_hud: Node) -> void:
+	_perf_hud = perf_hud
+	if _radar_canvas != null:
+		_radar_canvas.perf_hud = perf_hud
+
+
+func _resolve_sibling_refs() -> void:
+	var p := get_parent()
+	if p == null:
+		return
+	if _exploration_hud == null or not is_instance_valid(_exploration_hud):
+		_exploration_hud = p.get_node_or_null("ExplorationHUD")
+	if _perf_hud == null or not is_instance_valid(_perf_hud):
+		_perf_hud = p.get_node_or_null("PerfAnalogHUD")
+	if _radar_canvas != null:
+		_radar_canvas.perf_hud = _perf_hud
+
+
+func _sync_exploration_hud_visibility(console_open: bool) -> void:
+	_resolve_sibling_refs()
+	if _exploration_hud != null and is_instance_valid(_exploration_hud) and _exploration_hud.has_method("set_defense_console_open"):
+		_exploration_hud.call("set_defense_console_open", console_open)
+
+
+func _is_site_elev_requested(site_id: String) -> bool:
+	if _sim == null or not is_instance_valid(_sim):
+		return false
+	if _sim.has_method("is_site_elevated_requested"):
+		return bool(_sim.call("is_site_elevated_requested", site_id))
+	if _local_elev_requested.has(site_id):
+		return bool(_local_elev_requested[site_id])
+	return _sim.is_site_ready(site_id)
 
 
 func bind_simulator(sim: MissileDefenseSimulator) -> void:
@@ -504,12 +566,14 @@ func _disconnect_simulator() -> void:
 
 
 func open_console(console_mode: String = "console_bastion") -> void:
+	_resolve_sibling_refs()
 	var norm := "console_s400" if console_mode.to_lower().contains("s400") else "console_bastion"
 	_mode = norm
 	_return_console_mode = norm
 	visible = true
 	if _sim != null and is_instance_valid(_sim) and _sim.is_live_observation_active():
 		_sim.exit_live_observation()
+	_sync_exploration_hud_visibility(true)
 	_apply_mode_visibility()
 	var is_s400 := (norm == "console_s400")
 	if _radar_canvas != null:
@@ -518,18 +582,22 @@ func open_console(console_mode: String = "console_bastion") -> void:
 		_right_scroll.scroll_vertical = 0
 	if GameState != null:
 		GameState.release_mouse_capture()
+	_apply_safe_area()
 	_refresh_ui_state()
 
 
 func open_live_cam(system_type: String = "", cam_mode: int = MissileDefenseSimulator.CameraView.GROUND_CAM) -> void:
+	_resolve_sibling_refs()
 	var sys := system_type.strip_edges().to_lower()
 	if sys.is_empty():
 		sys = "s400" if _return_console_mode == "console_s400" else "bastion"
 	_mode = "live_cam"
 	visible = true
+	_sync_exploration_hud_visibility(false)
 	if _sim != null and is_instance_valid(_sim):
 		_sim.enter_live_observation(sys, cam_mode)
 	_apply_mode_visibility()
+	_apply_safe_area()
 	_update_cam_button_highlights(cam_mode)
 	_refresh_ui_state()
 	live_cam_entered.emit(sys, cam_mode)
@@ -539,6 +607,7 @@ func close_hud() -> void:
 	var was_live := (_mode == "live_cam")
 	_mode = ""
 	visible = false
+	_sync_exploration_hud_visibility(false)
 	if _sim != null and is_instance_valid(_sim) and _sim.is_live_observation_active():
 		_sim.exit_live_observation()
 	if was_live:
@@ -558,7 +627,7 @@ func get_current_mode() -> String:
 	return _mode
 
 
-func _unhandled_input(event: InputEvent) -> void:
+func _unhandled_key_input(event: InputEvent) -> void:
 	if not visible or _mode.is_empty():
 		return
 	if event is InputEventKey:
@@ -641,9 +710,30 @@ func _make_btn(
 	icon_tint: Color = Color.WHITE,
 	font_size: int = 13
 ) -> Button:
-	return TacticalHUDWidgets.make_naval_btn(
+	var b := TacticalHUDWidgets.make_naval_btn(
 		txt, min_sz, style if style != null else _style_btn, _style_btn_pressed, col, icon_id, icon_tint, font_size
 	)
+	b.clip_text = true
+	b.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	return b
+
+
+func _make_section_header(icon_id: String, full_txt: String, short_txt: String, font_size: int, col: Color, icon_tint: Color, ico_sz: int = 16) -> HBoxContainer:
+	var hb := UIIcons.make_icon_label(icon_id, full_txt, font_size, col, icon_tint, ico_sz)
+	hb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	for ch in hb.get_children():
+		if ch is Label:
+			var lb := ch as Label
+			lb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			lb.clip_text = true
+			lb.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+			_compact_label_entries.append({"lbl": lb, "full": full_txt, "short": short_txt})
+	return hb
+
+
+func _register_compact_btn(btn: Button, full_txt: String, short_txt: String) -> void:
+	if btn != null:
+		_compact_btn_entries.append({"btn": btn, "full": full_txt, "short": short_txt})
 
 
 func _apply_scroll_pass_filters(node: Node) -> void:
@@ -705,14 +795,16 @@ func _build_console_mode_ui() -> void:
 	hdr.add_child(_lbl_header_title)
 
 	_lbl_header_status = Label.new()
+	_lbl_header_status.clip_text = true
+	_lbl_header_status.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	_lbl_header_status.add_theme_font_size_override("font_size", 12)
 	_lbl_header_status.add_theme_color_override("font_color", Color(0.48, 0.96, 0.80))
 	_lbl_header_status.text = "Bệ: 0° | Đạn: 4/4"
 	hdr.add_child(_lbl_header_status)
 
-	var btn_close := _make_btn("Đóng", Vector2(88, 42), _style_btn_danger, Color(1.0, 0.94, 0.92), "close", Color(1.0, 0.80, 0.76), 13)
-	btn_close.pressed.connect(close_hud)
-	hdr.add_child(btn_close)
+	_btn_close = _make_btn("Đóng", Vector2(88, 42), _style_btn_danger, Color(1.0, 0.94, 0.92), "close", Color(1.0, 0.80, 0.76), 13)
+	_btn_close.pressed.connect(close_hud)
+	hdr.add_child(_btn_close)
 
 	# 2. Split Body: Left Interactive PPI Radar | Right Scrollable Fire Control Cards
 	var split := HBoxContainer.new()
@@ -788,13 +880,15 @@ func _build_bastion_panel(parent: VBoxContainer) -> void:
 
 	# Card 1: Target Barge Presets & GPS Target Lock
 	var card_tgt := PanelContainer.new()
+	card_tgt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	card_tgt.add_theme_stylebox_override("panel", _style_card)
 	_bastion_controls_vb.add_child(card_tgt)
 	var vb1 := VBoxContainer.new()
+	vb1.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	vb1.add_theme_constant_override("separation", 6)
 	card_tgt.add_child(vb1)
 
-	vb1.add_child(UIIcons.make_icon_label("gps", "THẢ BIA TÀU MỤC TIÊU & KHÓA GPS", 13, Color(1.0, 0.88, 0.38), Color(1.0, 0.84, 0.32), 16))
+	vb1.add_child(_make_section_header("gps", "THẢ BIA TÀU MỤC TIÊU & KHÓA GPS", "BIA TÀU & KHÓA GPS", 13, Color(1.0, 0.88, 0.38), Color(1.0, 0.84, 0.32), 16))
 
 	_lbl_bastion_target = Label.new()
 	_lbl_bastion_target.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -804,33 +898,37 @@ func _build_bastion_panel(parent: VBoxContainer) -> void:
 	vb1.add_child(_lbl_bastion_target)
 
 	var barge_row := HBoxContainer.new()
-	barge_row.add_theme_constant_override("separation", 6)
+	barge_row.add_theme_constant_override("separation", 5)
 	vb1.add_child(barge_row)
 
 	for preset in [
-		["Bia Đông", "east"],
-		["Đông Nam", "se"],
-		["Đông Bắc", "ne"],
+		["Bia Đông", "Đông", "east"],
+		["Đông Nam", "Đ.Nam", "se"],
+		["Đông Bắc", "Đ.Bắc", "ne"],
 	]:
-		var pid: String = str(preset[1])
+		var pid: String = str(preset[2])
 		var b := _make_btn(str(preset[0]), Vector2(0, 44), _style_btn, Color(0.96, 0.99, 1.0), "ship", Color(1.0, 0.62, 0.34), 12)
 		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		b.pressed.connect(func() -> void: _on_spawn_barge_preset(pid))
 		barge_row.add_child(b)
+		_register_compact_btn(b, str(preset[0]), str(preset[1]))
 
 	var btn_lock_pin := _make_btn("Khóa Điểm GPS Đang Ghim", Vector2(0, 44), _style_btn_gold, Color(1.0, 0.95, 0.62), "gps", Color(1.0, 0.86, 0.34), 13)
 	btn_lock_pin.pressed.connect(_on_lock_pinned_gps_pressed)
 	vb1.add_child(btn_lock_pin)
+	_register_compact_btn(btn_lock_pin, "Khóa Điểm GPS Đang Ghim", "Khóa GPS Đã Ghim")
 
 	# Card 2: Hydraulic Elevation, Launch P-800 Oniks, Reload & Live Observation
 	var card_fire := PanelContainer.new()
+	card_fire.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	card_fire.add_theme_stylebox_override("panel", _style_card)
 	_bastion_controls_vb.add_child(card_fire)
 	var vb2 := VBoxContainer.new()
+	vb2.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	vb2.add_theme_constant_override("separation", 6)
 	card_fire.add_child(vb2)
 
-	vb2.add_child(UIIcons.make_icon_label("missile", "ĐIỀU KHIỂN BỆ PHÓNG K-340P & KHAI HỎA", 13, Color(1.0, 0.64, 0.36), Color(1.0, 0.56, 0.28), 16))
+	vb2.add_child(_make_section_header("missile", "ĐIỀU KHIỂN BỆ PHÓNG K-340P & KHAI HỎA", "BỆ PHÓNG K-340P & HỎA LỰC", 13, Color(1.0, 0.64, 0.36), Color(1.0, 0.56, 0.28), 16))
 
 	_btn_bastion_elev = _make_btn("Nâng Bệ 90°", Vector2(0, 44), _style_btn, Color(0.94, 0.99, 1.0), "arrow_up", Color(0.42, 0.96, 0.80), 13)
 	_btn_bastion_elev.pressed.connect(_on_bastion_elevate_pressed)
@@ -839,13 +937,14 @@ func _build_bastion_panel(parent: VBoxContainer) -> void:
 	_btn_bastion_fire1 = _make_btn("PHÓNG P-800 ONIKS (1 QUẢ)", Vector2(0, 48), _style_btn_fire, Color(1.0, 0.96, 0.92), "missile", Color(1.0, 0.86, 0.42), 13)
 	_btn_bastion_fire1.pressed.connect(func() -> void: _on_fire_bastion_pressed(1))
 	vb2.add_child(_btn_bastion_fire1)
+	_register_compact_btn(_btn_bastion_fire1, "PHÓNG P-800 ONIKS (1 QUẢ)", "PHÓNG P-800 (1 QUẢ)")
 
 	_btn_bastion_fire2 = _make_btn("LOẠT 2 QUẢ", Vector2(0, 46), _style_btn_fire, Color(1.0, 0.95, 0.88), "fire", Color(1.0, 0.82, 0.34), 13)
 	_btn_bastion_fire2.pressed.connect(func() -> void: _on_fire_bastion_pressed(2))
 	vb2.add_child(_btn_bastion_fire2)
 
 	var util_row := HBoxContainer.new()
-	util_row.add_theme_constant_override("separation", 6)
+	util_row.add_theme_constant_override("separation", 5)
 	vb2.add_child(util_row)
 
 	var btn_reload := _make_btn("Nạp Đạn", Vector2(0, 44), _style_btn, Color(0.94, 0.99, 1.0), "load", Color(0.68, 0.92, 1.0), 12)
@@ -857,6 +956,7 @@ func _build_bastion_panel(parent: VBoxContainer) -> void:
 	btn_live.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	btn_live.pressed.connect(func() -> void: open_live_cam("bastion", MissileDefenseSimulator.CameraView.GROUND_CAM))
 	util_row.add_child(btn_live)
+	_register_compact_btn(btn_live, "Quan Sát Thực Địa", "Thực Địa")
 
 
 func _build_s400_panel(parent: VBoxContainer) -> void:
@@ -868,16 +968,18 @@ func _build_s400_panel(parent: VBoxContainer) -> void:
 
 	# Card 1: Site Toggle + Airspace Target Drone Spawner & 92N6E Radar Lock
 	var card_air := PanelContainer.new()
+	card_air.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	card_air.add_theme_stylebox_override("panel", _style_card)
 	_s400_controls_vb.add_child(card_air)
 	var vb1 := VBoxContainer.new()
+	vb1.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	vb1.add_theme_constant_override("separation", 6)
 	card_air.add_child(vb1)
 
-	vb1.add_child(UIIcons.make_icon_label("radar", "TRẬN ĐỊA S-400 & MỤC TIÊU KHÔNG PHẬN", 13, Color(0.38, 0.98, 0.68), Color(0.34, 0.98, 0.66), 16))
+	vb1.add_child(_make_section_header("radar", "TRẬN ĐỊA S-400 & MỤC TIÊU KHÔNG PHẬN", "S-400 & KHÔNG PHẬN", 13, Color(0.38, 0.98, 0.68), Color(0.34, 0.98, 0.66), 16))
 
 	var site_row := HBoxContainer.new()
-	site_row.add_theme_constant_override("separation", 6)
+	site_row.add_theme_constant_override("separation", 5)
 	vb1.add_child(site_row)
 
 	_btn_s400_nw = _make_btn("Tây Bắc", Vector2(0, 42), _style_btn_active, Color(0.94, 1.0, 0.96), "radar", Color(0.42, 1.0, 0.72), 13)
@@ -905,33 +1007,37 @@ func _build_s400_panel(parent: VBoxContainer) -> void:
 	vb1.add_child(_lbl_s400_target)
 
 	var drone_row := HBoxContainer.new()
-	drone_row.add_theme_constant_override("separation", 6)
+	drone_row.add_theme_constant_override("separation", 5)
 	vb1.add_child(drone_row)
 
 	for route in [
-		["Bay Ngang", "crossing"],
-		["Lao Vào", "inbound"],
-		["Bay Vòng", "orbit"],
+		["Bay Ngang", "Ngang", "crossing"],
+		["Lao Vào", "Lao Vào", "inbound"],
+		["Bay Vòng", "Vòng", "orbit"],
 	]:
-		var rid: String = str(route[1])
+		var rid: String = str(route[2])
 		var b := _make_btn(str(route[0]), Vector2(0, 44), _style_btn, Color(0.96, 0.99, 1.0), "plane", Color(1.0, 0.44, 0.34), 12)
 		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		b.pressed.connect(func() -> void: _on_spawn_drone_route(rid))
 		drone_row.add_child(b)
+		_register_compact_btn(b, str(route[0]), str(route[1]))
 
 	_btn_s400_lock = _make_btn("Khóa Mục Tiêu 92N6E", Vector2(0, 44), _style_btn_gold, Color(1.0, 0.95, 0.62), "radar", Color(1.0, 0.84, 0.32), 13)
 	_btn_s400_lock.pressed.connect(_on_lock_s400_pressed)
 	vb1.add_child(_btn_s400_lock)
+	_register_compact_btn(_btn_s400_lock, "Khóa Mục Tiêu 92N6E", "Khóa 92N6E")
 
 	# Card 2: Elevate 90 deg, Fire 48N6E3 Intercept, Reload & Live Observation
 	var card_fire := PanelContainer.new()
+	card_fire.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	card_fire.add_theme_stylebox_override("panel", _style_card)
 	_s400_controls_vb.add_child(card_fire)
 	var vb2 := VBoxContainer.new()
+	vb2.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	vb2.add_theme_constant_override("separation", 6)
 	card_fire.add_child(vb2)
 
-	vb2.add_child(UIIcons.make_icon_label("missile", "KHAI HỎA ĐÁNH CHẶN 48N6E3 (PN 3D)", 13, Color(1.0, 0.62, 0.36), Color(1.0, 0.56, 0.28), 16))
+	vb2.add_child(_make_section_header("missile", "KHAI HỎA ĐÁNH CHẶN 48N6E3 (PN 3D)", "KHAI HỎA 48N6E3 (PN 3D)", 13, Color(1.0, 0.62, 0.36), Color(1.0, 0.56, 0.28), 16))
 
 	_btn_s400_elev = _make_btn("Nâng Bệ 90°", Vector2(0, 44), _style_btn, Color(0.94, 0.99, 1.0), "arrow_up", Color(0.42, 0.96, 0.80), 13)
 	_btn_s400_elev.pressed.connect(_on_s400_elevate_pressed)
@@ -940,9 +1046,10 @@ func _build_s400_panel(parent: VBoxContainer) -> void:
 	_btn_s400_fire = _make_btn("PHÓNG ĐÁNH CHẶN S-400", Vector2(0, 48), _style_btn_fire, Color(1.0, 0.96, 0.92), "missile", Color(1.0, 0.86, 0.42), 13)
 	_btn_s400_fire.pressed.connect(_on_fire_s400_pressed)
 	vb2.add_child(_btn_s400_fire)
+	_register_compact_btn(_btn_s400_fire, "PHÓNG ĐÁNH CHẶN S-400", "PHÓNG S-400")
 
 	var util_row := HBoxContainer.new()
-	util_row.add_theme_constant_override("separation", 6)
+	util_row.add_theme_constant_override("separation", 5)
 	vb2.add_child(util_row)
 
 	var btn_reload := _make_btn("Nạp Đạn", Vector2(0, 44), _style_btn, Color(0.94, 0.99, 1.0), "load", Color(0.68, 0.92, 1.0), 12)
@@ -954,6 +1061,7 @@ func _build_s400_panel(parent: VBoxContainer) -> void:
 	btn_live.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	btn_live.pressed.connect(func() -> void: open_live_cam("s400", MissileDefenseSimulator.CameraView.GROUND_CAM))
 	util_row.add_child(btn_live)
+	_register_compact_btn(btn_live, "Quan Sát Thực Địa", "Thực Địa")
 
 
 func _build_live_cam_mode_ui() -> void:
@@ -1053,23 +1161,24 @@ func _build_live_cam_mode_ui() -> void:
 	_cam_bar_panel.add_theme_stylebox_override("panel", _style_glass_bar)
 	_live_root.add_child(_cam_bar_panel)
 
-	var cam_hb := HBoxContainer.new()
-	cam_hb.add_theme_constant_override("separation", 8)
-	cam_hb.alignment = BoxContainer.ALIGNMENT_CENTER
-	_cam_bar_panel.add_child(cam_hb)
+	_cam_hb = HBoxContainer.new()
+	_cam_hb.add_theme_constant_override("separation", 8)
+	_cam_hb.alignment = BoxContainer.ALIGNMENT_CENTER
+	_cam_bar_panel.add_child(_cam_hb)
 
 	var cam_defs := [
-		[MissileDefenseSimulator.CameraView.GROUND_CAM, "Mặt Đất", "eye"],
-		[MissileDefenseSimulator.CameraView.MISSILE_CHASE_CAM, "Bám Tên Lửa", "missile"],
-		[MissileDefenseSimulator.CameraView.MISSILE_NOSE_CAM, "Đầu Dò", "radar"],
+		[MissileDefenseSimulator.CameraView.GROUND_CAM, "Mặt Đất", "Mặt Đất", "eye"],
+		[MissileDefenseSimulator.CameraView.MISSILE_CHASE_CAM, "Bám Tên Lửa", "Bám Đạn", "missile"],
+		[MissileDefenseSimulator.CameraView.MISSILE_NOSE_CAM, "Đầu Dò", "Đầu Dò", "radar"],
 	]
 	for cd in cam_defs:
 		var cid: int = int(cd[0])
-		var b := _make_btn(str(cd[1]), Vector2(124, 46), _style_btn, Color(0.95, 0.99, 1.0), str(cd[2]), Color(0.74, 0.96, 1.0), 13)
+		var b := _make_btn(str(cd[1]), Vector2(124, 46), _style_btn, Color(0.95, 0.99, 1.0), str(cd[3]), Color(0.74, 0.96, 1.0), 13)
 		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		b.pressed.connect(func() -> void: _select_live_camera(cid))
-		cam_hb.add_child(b)
+		_cam_hb.add_child(b)
 		_cam_btns[cid] = b
+		_register_compact_btn(b, str(cd[1]), str(cd[2]))
 
 
 func _apply_safe_area() -> void:
@@ -1080,11 +1189,60 @@ func _apply_safe_area() -> void:
 	var compact := vp_size.x < 760.0 or vp_size.y < 380.0
 	var base_pad := 6.0 if compact else 12.0
 	TacticalHUDWidgets.apply_ios_safe_area(_safe_root, vp, base_pad)
+
+	var safe_w := maxf(vp_size.x - _safe_root.offset_left + _safe_root.offset_right, 320.0)
+	if _safe_root.size.x > 300.0:
+		safe_w = minf(safe_w, _safe_root.size.x)
+	_is_narrow_safe = safe_w < 640.0
+
+	var btn_pad_h := 5.0 if _is_narrow_safe else 8.0
+	for sb in [_style_btn, _style_btn_active, _style_btn_gold, _style_btn_danger, _style_btn_pressed]:
+		if sb != null:
+			sb.content_margin_left = btn_pad_h
+			sb.content_margin_right = btn_pad_h
+	if _style_card != null:
+		_style_card.content_margin_left = 7.0 if _is_narrow_safe else 10.0
+		_style_card.content_margin_right = 7.0 if _is_narrow_safe else 10.0
+
+	if _lbl_header_title != null:
+		_lbl_header_title.add_theme_font_size_override("font_size", 12 if _is_narrow_safe else 14)
+	if _btn_close != null:
+		_btn_close.custom_minimum_size = Vector2(72.0 if _is_narrow_safe else 88.0, 40.0 if _is_narrow_safe else 42.0)
+
+	for entry in _compact_label_entries:
+		var lb := entry.get("lbl") as Label
+		if lb != null and is_instance_valid(lb):
+			lb.text = str(entry["short"]) if _is_narrow_safe else str(entry["full"])
+			lb.add_theme_font_size_override("font_size", 12 if _is_narrow_safe else 13)
+	for entry in _compact_btn_entries:
+		var b := entry.get("btn") as Button
+		if b != null and is_instance_valid(b):
+			b.text = str(entry["short"]) if _is_narrow_safe else str(entry["full"])
+
+	var ret_w := 124.0 if _is_narrow_safe else 158.0
+	if _btn_live_return != null:
+		_btn_live_return.text = "Về Chỉ Huy" if _is_narrow_safe else "Về Phòng Chỉ Huy"
+		_btn_live_return.custom_minimum_size = Vector2(ret_w, 46.0)
+		_btn_live_return.offset_left = -(ret_w + 4.0)
+		_btn_live_return.offset_right = 0.0
+		_btn_live_return.add_theme_font_size_override("font_size", 12 if _is_narrow_safe else 13)
 	if _live_tel_panel != null:
-		var tel_w := clampf(vp_size.x * 0.48, 255.0, 360.0)
+		var max_tel_w := maxf(safe_w - ret_w - 14.0, 200.0)
+		var tel_w := clampf(safe_w * 0.56, 200.0, minf(360.0, max_tel_w))
 		_live_tel_panel.offset_right = tel_w
+
+	var cam_btn_w := 96.0 if _is_narrow_safe else 124.0
+	var cam_btn_h := 46.0
+	if _cam_hb != null:
+		_cam_hb.add_theme_constant_override("separation", 5 if _is_narrow_safe else 8)
+	for cid_v: Variant in _cam_btns.keys():
+		var cb := _cam_btns[cid_v] as Button
+		if cb != null and is_instance_valid(cb):
+			cb.custom_minimum_size = Vector2(cam_btn_w, cam_btn_h)
+			cb.add_theme_font_size_override("font_size", 12 if _is_narrow_safe else 13)
 	if _cam_bar_panel != null:
-		var bar_w := clampf(vp_size.x * 0.72, 340.0, 440.0)
+		var min_bar_w := cam_btn_w * 3.0 + (30.0 if _is_narrow_safe else 40.0)
+		var bar_w := clampf(safe_w * (0.90 if _is_narrow_safe else 0.72), min_bar_w, minf(440.0, safe_w - 8.0))
 		_cam_bar_panel.offset_left = -bar_w * 0.5
 		_cam_bar_panel.offset_right = bar_w * 0.5
 
@@ -1114,17 +1272,25 @@ func _refresh_ui_state() -> void:
 		var elev := float(tel.get("elev_bastion", 0.0))
 		var ammo := int(tel.get("ammo_bastion", 0))
 		var ready := elev >= 88.5
+		var elev_req := _is_site_elev_requested("bastion_se")
 		if _ico_header != null:
 			_ico_header.texture = UIIcons.get_icon("missile", Color(1.0, 0.78, 0.32))
 		if _lbl_header_title != null:
-			_lbl_header_title.text = "BẢNG ĐIỀU KHIỂN HỎA LỰC K-300P BASTION-P"
+			_lbl_header_title.text = "K-300P BASTION-P" if _is_narrow_safe else "BẢNG ĐIỀU KHIỂN HỎA LỰC K-300P BASTION-P"
 		if _lbl_header_status != null:
-			_lbl_header_status.text = "Bệ: %.0f°%s | Đạn: %d/4" % [elev, " (SẴN SÀNG)" if ready else "", ammo]
+			_lbl_header_status.text = "%.0f° | %d/4" % [elev, ammo] if _is_narrow_safe else ("Bệ: %.0f°%s | Đạn: %d/4" % [elev, " (SẴN SÀNG)" if ready else "", ammo])
 		if _lbl_radar_hint != null:
 			_lbl_radar_hint.text = "Chạm biển để khóa GPS · Chạm Bia Tàu để bắt mục tiêu"
 		if _btn_bastion_elev != null:
-			_btn_bastion_elev.text = "Bệ Đã Nâng 90° (Hạ Bệ)" if ready else ("Đang Nâng Bệ (%.0f°)" % elev if elev > 2.0 else "Nâng Bệ 90°")
-			var st := _style_btn_active if ready else _style_btn
+			if ready:
+				_btn_bastion_elev.text = "Hạ Bệ (90°)" if _is_narrow_safe else "Bệ Đã Nâng 90° (Hạ Bệ)"
+			elif elev_req:
+				_btn_bastion_elev.text = "Hủy Nâng (%.0f°)" % elev if _is_narrow_safe else "Đang Nâng (%.0f°) · Hủy" % elev
+			elif elev > 2.0:
+				_btn_bastion_elev.text = "Đang Hạ (%.0f°)" % elev
+			else:
+				_btn_bastion_elev.text = "Nâng Bệ 90°"
+			var st := _style_btn_active if ready else (_style_btn_gold if elev_req else _style_btn)
 			_btn_bastion_elev.add_theme_stylebox_override("normal", st)
 			_btn_bastion_elev.add_theme_stylebox_override("hover", st)
 		if _lbl_bastion_target != null:
@@ -1143,13 +1309,14 @@ func _refresh_ui_state() -> void:
 		var elev := float(tel.get("elev_s400_nw", 0.0)) if sel_site == "s400_nw" else float(tel.get("elev_s400_ne", 0.0))
 		var ammo := int(tel.get("ammo_s400_nw", 0)) if sel_site == "s400_nw" else int(tel.get("ammo_s400_ne", 0))
 		var ready := elev >= 88.5
+		var elev_req := _is_site_elev_requested(sel_site)
 		if _ico_header != null:
 			_ico_header.texture = UIIcons.get_icon("radar", Color(0.36, 0.98, 0.66))
 		if _lbl_header_title != null:
-			_lbl_header_title.text = "PHÒNG KHÔNG S-400 (RADAR 91N6E / 92N6E)"
+			_lbl_header_title.text = "S-400 PHÒNG KHÔNG" if _is_narrow_safe else "PHÒNG KHÔNG S-400 (RADAR 91N6E / 92N6E)"
 		if _lbl_header_status != null:
-			var s_tag := "Tây Bắc" if sel_site == "s400_nw" else "Đông Bắc"
-			_lbl_header_status.text = "%s · %.0f° | Đạn: %d/8" % [s_tag, elev, ammo]
+			var s_tag := "TB" if (_is_narrow_safe and sel_site == "s400_nw") else ("ĐB" if _is_narrow_safe else ("Tây Bắc" if sel_site == "s400_nw" else "Đông Bắc"))
+			_lbl_header_status.text = "%s · %.0f° | %d/8" % [s_tag, elev, ammo] if _is_narrow_safe else "%s · %.0f° | Đạn: %d/8" % [s_tag, elev, ammo]
 		if _lbl_radar_hint != null:
 			_lbl_radar_hint.text = "Đỏ: Bia bay tập | Xanh IFF: Máy bay ta (khóa an toàn)"
 		if _btn_s400_nw != null and _btn_s400_ne != null:
@@ -1160,8 +1327,15 @@ func _refresh_ui_state() -> void:
 			_btn_s400_ne.add_theme_stylebox_override("normal", ne_st)
 			_btn_s400_ne.add_theme_stylebox_override("hover", ne_st)
 		if _btn_s400_elev != null:
-			_btn_s400_elev.text = "Bệ Đã Nâng 90° (Hạ Bệ)" if ready else ("Đang Nâng Bệ (%.0f°)" % elev if elev > 2.0 else "Nâng Bệ 90°")
-			var est := _style_btn_active if ready else _style_btn
+			if ready:
+				_btn_s400_elev.text = "Hạ Bệ (90°)" if _is_narrow_safe else "Bệ Đã Nâng 90° (Hạ Bệ)"
+			elif elev_req:
+				_btn_s400_elev.text = "Hủy Nâng (%.0f°)" % elev if _is_narrow_safe else "Đang Nâng (%.0f°) · Hủy" % elev
+			elif elev > 2.0:
+				_btn_s400_elev.text = "Đang Hạ (%.0f°)" % elev
+			else:
+				_btn_s400_elev.text = "Nâng Bệ 90°"
+			var est := _style_btn_active if ready else (_style_btn_gold if elev_req else _style_btn)
 			_btn_s400_elev.add_theme_stylebox_override("normal", est)
 			_btn_s400_elev.add_theme_stylebox_override("hover", est)
 		if _lbl_s400_target != null:
@@ -1260,8 +1434,9 @@ func _on_lock_pinned_gps_pressed() -> void:
 func _on_bastion_elevate_pressed() -> void:
 	if _sim == null:
 		return
-	var cur_ready := _sim.is_site_ready("bastion_se")
-	_sim.elevate_site("bastion_se", not cur_ready)
+	var next_req := not _is_site_elev_requested("bastion_se")
+	_local_elev_requested["bastion_se"] = next_req
+	_sim.elevate_site("bastion_se", next_req)
 	_refresh_ui_state()
 
 
@@ -1306,8 +1481,9 @@ func _on_s400_elevate_pressed() -> void:
 	if _sim == null:
 		return
 	var sid := _sim.get_selected_s400_site()
-	var cur_ready := _sim.is_site_ready(sid)
-	_sim.elevate_site(sid, not cur_ready)
+	var next_req := not _is_site_elev_requested(sid)
+	_local_elev_requested[sid] = next_req
+	_sim.elevate_site(sid, next_req)
 	_refresh_ui_state()
 
 

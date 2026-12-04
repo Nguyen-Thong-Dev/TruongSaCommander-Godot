@@ -514,10 +514,30 @@ class RudderArcGauge extends Control:
 # 4. MINI SURFACE RADAR PPI (CSB 8002 Tactical Surface Scope)
 # ==============================================================================
 class SurfaceRadarMini extends Control:
+	const RING_SCALES: PackedFloat32Array = [0.33, 0.66, 1.0]
+	const CONTACT_COLORS: PackedColorArray = [
+		Color(0.32, 0.96, 0.52),
+		Color(1.0, 0.84, 0.26),
+		Color(1.0, 0.76, 0.38),
+		Color(0.26, 0.95, 0.88),
+		Color(0.46, 0.82, 1.0),
+		Color(1.0, 0.42, 0.22),
+	]
+	const CONTACT_RADII: PackedFloat32Array = [4.2, 3.4, 3.0, 3.2, 2.4, 3.4]
+	const CONTACT_LABELS: PackedStringArray = ["TS", "DK1", "571", "182", "", "SAR"]
+
 	var ship_pos: Vector2 = Vector2(236.5, 58.0)
 	var ship_heading_deg: float = 180.0
 	var sweep_ang: float = 0.0
 	var range_m: float = 2200.0
+	var _contact_positions: PackedVector2Array = PackedVector2Array([
+		Vector2(0.0, -210.0),
+		Vector2(1555.0, 1315.0),
+		Vector2(-66.0, 760.0),
+		Vector2(68.0, 16.5),
+		Vector2(-210.0, -90.0),
+		Vector2(-480.0, 140.0),
+	])
 
 	func _init() -> void:
 		custom_minimum_size = Vector2(108.0, 108.0)
@@ -533,7 +553,7 @@ class SurfaceRadarMini extends Control:
 
 		# Circular tactical naval radar background
 		draw_circle(c, r, Color(0.02, 0.08, 0.14, 0.88))
-		for k in [0.33, 0.66, 1.0]:
+		for k in RING_SCALES:
 			draw_arc(c, r * k, 0.0, TAU, 36, Color(0.24, 0.78, 0.96, 0.30), 1.0, true)
 		draw_line(c - Vector2(r, 0.0), c + Vector2(r, 0.0), Color(0.24, 0.78, 0.96, 0.22), 1.0)
 		draw_line(c - Vector2(0.0, r), c + Vector2(0.0, r), Color(0.24, 0.78, 0.96, 0.22), 1.0)
@@ -543,30 +563,28 @@ class SurfaceRadarMini extends Control:
 		draw_line(c, c + sw, Color(0.36, 0.94, 1.0, 0.88), 1.8, true)
 
 		# Live maritime contacts (Island, DK1/15, HQ-561, Kilo 636, Fishing Lock, Rescue Target QNg-918)
-		var snap := IslandCommandManager.get_fleet_snapshot() if IslandCommandManager != null else {}
-		var hq561_v: Variant = snap.get("hq561_pos", Vector2(-66.0, 760.0))
-		var hq561_p: Vector2 = hq561_v as Vector2 if hq561_v is Vector2 else Vector2(-66.0, 760.0)
+		var hq561_p := Vector2(-66.0, 760.0)
+		if IslandCommandManager != null:
+			var snap := IslandCommandManager.get_fleet_snapshot()
+			var hq561_v: Variant = snap.get("hq561_pos", hq561_p)
+			if hq561_v is Vector2:
+				hq561_p = hq561_v as Vector2
 		var kilo_p: Vector2 = GameState.sub_pos if GameState != null else Vector2(68.0, 16.5)
+		_contact_positions[2] = hq561_p
+		_contact_positions[3] = kilo_p
 
-		var contacts := [
-			{"p": Vector2(0.0, -210.0), "col": Color(0.32, 0.96, 0.52), "rad": 4.2, "lbl": "TS"},
-			{"p": Vector2(1555.0, 1315.0), "col": Color(1.0, 0.84, 0.26), "rad": 3.4, "lbl": "DK1"},
-			{"p": hq561_p, "col": Color(1.0, 0.76, 0.38), "rad": 3.0, "lbl": "571"},
-			{"p": kilo_p, "col": Color(0.26, 0.95, 0.88), "rad": 3.2, "lbl": "182"},
-			{"p": Vector2(-210.0, -90.0), "col": Color(0.46, 0.82, 1.0), "rad": 2.4, "lbl": ""},
-			{"p": Vector2(-480.0, 140.0), "col": Color(1.0, 0.42, 0.22), "rad": 3.4, "lbl": "SAR"},
-		]
-		for ct in contacts:
-			var wp: Vector2 = ct["p"]
+		for i in range(_contact_positions.size()):
+			var wp: Vector2 = _contact_positions[i]
 			var off := (wp - ship_pos) * sc
 			if off.length() <= r - 4.0:
 				var pt := c + off
-				draw_circle(pt, float(ct["rad"]), ct["col"])
-				var lbl := str(ct["lbl"])
+				var col: Color = CONTACT_COLORS[i]
+				draw_circle(pt, CONTACT_RADII[i], col)
+				var lbl: String = CONTACT_LABELS[i]
 				if not lbl.is_empty() and font != null:
-					var lx := clampf(pt.x + 4.0 if pt.x <= c.x + 14.0 else pt.x - 30.0, 6.0, size.x - 30.0)
-					var ly := clampf(pt.y + 4.0, 13.0, size.y - 6.0)
-					draw_string(font, Vector2(lx, ly), lbl, HORIZONTAL_ALIGNMENT_LEFT, 32.0, 11, ct["col"])
+					var lx := clampf(pt.x + 4.0 if pt.x <= c.x + 14.0 else pt.x - 32.0, 6.0, maxf(6.0, size.x - 32.0))
+					var ly := clampf(pt.y + 4.0, 13.0, maxf(13.0, size.y - 6.0))
+					draw_string(font, Vector2(lx, ly), lbl, HORIZONTAL_ALIGNMENT_LEFT, 34.0, 12, col)
 
 		# Own-ship center marker + heading vector tick
 		var h_rad := deg_to_rad(ship_heading_deg)
@@ -760,6 +778,8 @@ class RudderHelmControl extends Control:
 
 	func _gui_input(event: InputEvent) -> void:
 		if not is_visible_in_tree():
+			return
+		if GameState != null and GameState.is_gameplay_input_blocked():
 			return
 		if event is InputEventMouseButton:
 			var mb := event as InputEventMouseButton

@@ -83,6 +83,9 @@ var _rhib_deployed: bool = false
 var _rhib_can_hoist: bool = false
 var _last_btn_visual_key: String = ""
 var _was_autopilot_active: bool = false
+var _fire23_touch_idx: int = -1
+var _fire23_mouse_held: bool = false
+var _radar_redraw_accum: float = 0.0
 
 var _update_timer: float = 0.0
 
@@ -108,6 +111,10 @@ func _ready() -> void:
 
 
 func _exit_tree() -> void:
+	_release_fire_23mm_hold()
+	var vp := get_viewport()
+	if vp != null and vp.size_changed.is_connected(_apply_safe_area):
+		vp.size_changed.disconnect(_apply_safe_area)
 	if GameState != null and GameState.settings_changed.is_connected(_apply_safe_area):
 		GameState.settings_changed.disconnect(_apply_safe_area)
 	_vessel_ref = null
@@ -172,6 +179,7 @@ func _build_ui() -> void:
 
 	var sp_vb := VBoxContainer.new()
 	sp_vb.add_theme_constant_override("separation", 1)
+	sp_vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	sp_vb.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	top_hb.add_child(sp_vb)
 
@@ -179,6 +187,9 @@ func _build_ui() -> void:
 	_lbl_speed.add_theme_font_size_override("font_size", 14)
 	_lbl_speed.add_theme_color_override("font_color", Color(0.95, 0.99, 1.0))
 	_lbl_speed.text = "CSB 8002 · 0.0 KT"
+	_lbl_speed.clip_text = true
+	_lbl_speed.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	_lbl_speed.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_lbl_speed.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	sp_vb.add_child(_lbl_speed)
 
@@ -186,6 +197,9 @@ func _build_ui() -> void:
 	_lbl_substatus.add_theme_font_size_override("font_size", 12)
 	_lbl_substatus.add_theme_color_override("font_color", Color(0.68, 0.90, 0.98))
 	_lbl_substatus.text = "SAR: Đậu Sàn Đáp"
+	_lbl_substatus.clip_text = true
+	_lbl_substatus.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	_lbl_substatus.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_lbl_substatus.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	sp_vb.add_child(_lbl_substatus)
 
@@ -402,18 +416,22 @@ func _build_ui() -> void:
 	_safe_root.add_child(_bot_bar)
 
 	_btn_cam = _make_btn("Buồng Lái", Vector2(106, 50), _style_btn, Color(0.94, 0.99, 1.0), "eye", Color.WHITE)
+	_btn_cam.clip_text = true
 	_btn_cam.pressed.connect(func() -> void: action_pressed.emit("toggle_cam"))
 	_bot_bar.add_child(_btn_cam)
 
 	_btn_walk = _make_btn("Đi Trong Tàu", Vector2(122, 50), _style_btn, Color(0.94, 0.99, 1.0), "walk", Color(0.56, 0.94, 1.0))
+	_btn_walk.clip_text = true
 	_btn_walk.pressed.connect(func() -> void: action_pressed.emit("toggle_walk"))
 	_bot_bar.add_child(_btn_walk)
 
 	_btn_water = _make_btn("Vòi Rồng", Vector2(104, 50), _style_btn, Color(0.94, 0.99, 1.0), "water_cannon", Color(0.46, 0.92, 1.0))
+	_btn_water.clip_text = true
 	_btn_water.pressed.connect(func() -> void: action_pressed.emit("water_cannon"))
 	_bot_bar.add_child(_btn_water)
 
 	_btn_cannon = _make_btn("Pháo 23mm", Vector2(114, 50), _style_active_orange, Color(1.0, 0.95, 0.88), "cannon", Color(1.0, 0.88, 0.54))
+	_btn_cannon.clip_text = true
 	_btn_cannon.pressed.connect(func() -> void: action_pressed.emit("autocannon"))
 	_bot_bar.add_child(_btn_cannon)
 
@@ -455,15 +473,7 @@ func _build_ui() -> void:
 
 	_btn_cic_fire_23 = _make_btn("BẮN 23MM", Vector2(150, 52), _style_active_orange, Color(1.0, 0.96, 0.86), "cannon", Color(1.0, 0.88, 0.44))
 	_btn_cic_fire_23.name = "BtnCICFire23mm"
-	_btn_cic_fire_23.pressed.connect(func() -> void: action_pressed.emit("fire_23mm"))
-	_btn_cic_fire_23.button_down.connect(func() -> void:
-		if _vessel_ref != null and is_instance_valid(_vessel_ref) and _vessel_ref.has_method("set_cic_23mm_trigger_held"):
-			_vessel_ref.call("set_cic_23mm_trigger_held", true)
-	)
-	_btn_cic_fire_23.button_up.connect(func() -> void:
-		if _vessel_ref != null and is_instance_valid(_vessel_ref) and _vessel_ref.has_method("set_cic_23mm_trigger_held"):
-			_vessel_ref.call("set_cic_23mm_trigger_held", false)
-	)
+	_btn_cic_fire_23.mouse_filter = Control.MOUSE_FILTER_STOP
 	_cic_row_bot.add_child(_btn_cic_fire_23)
 
 	_btn_wc_sel_left = _make_btn("Vòi Trái", Vector2(104, 48), _style_btn, Color(0.94, 0.99, 1.0), "arrow_left", Color(0.56, 0.94, 1.0))
@@ -506,15 +516,79 @@ func _reset_manual_helm_and_eot() -> void:
 		_eot_slider.reset_throttle_neutral()
 
 
+func _set_fire_23mm_held(held: bool) -> void:
+	if held:
+		if AudioManager != null and AudioManager.has_method("play_ui_click"):
+			AudioManager.call("play_ui_click")
+		action_pressed.emit("fire_23mm")
+	if _vessel_ref != null and is_instance_valid(_vessel_ref) and _vessel_ref.has_method("set_cic_23mm_trigger_held"):
+		_vessel_ref.call("set_cic_23mm_trigger_held", held)
+
+
+func _release_fire_23mm_hold() -> void:
+	var was_held := (_fire23_touch_idx != -1) or _fire23_mouse_held
+	_fire23_touch_idx = -1
+	_fire23_mouse_held = false
+	if was_held and _vessel_ref != null and is_instance_valid(_vessel_ref) and _vessel_ref.has_method("set_cic_23mm_trigger_held"):
+		_vessel_ref.call("set_cic_23mm_trigger_held", false)
+
+
+func _input(event: InputEvent) -> void:
+	if not visible or _btn_cic_fire_23 == null or not _btn_cic_fire_23.is_visible_in_tree() or _cic_station_state != "gun_23mm":
+		if _fire23_touch_idx != -1 or _fire23_mouse_held:
+			_release_fire_23mm_hold()
+		return
+	if GameState != null and GameState.is_gameplay_input_blocked():
+		if _fire23_touch_idx != -1 or _fire23_mouse_held:
+			_release_fire_23mm_hold()
+		return
+	var rect := _btn_cic_fire_23.get_global_rect()
+	if event is InputEventScreenTouch:
+		var st := event as InputEventScreenTouch
+		if st.device == InputEvent.DEVICE_ID_EMULATION:
+			return
+		if st.pressed:
+			if _fire23_touch_idx == -1 and rect.has_point(st.position):
+				_fire23_touch_idx = st.index
+				_set_fire_23mm_held(true)
+				get_viewport().set_input_as_handled()
+		elif st.index == _fire23_touch_idx:
+			_fire23_touch_idx = -1
+			_set_fire_23mm_held(false)
+			get_viewport().set_input_as_handled()
+	elif event is InputEventScreenDrag:
+		var sd := event as InputEventScreenDrag
+		if sd.device == InputEvent.DEVICE_ID_EMULATION:
+			return
+		if sd.index == _fire23_touch_idx:
+			if not rect.grow(36.0).has_point(sd.position):
+				_fire23_touch_idx = -1
+				_set_fire_23mm_held(false)
+			get_viewport().set_input_as_handled()
+	elif event is InputEventMouseButton:
+		var mb := event as InputEventMouseButton
+		if mb.device == InputEvent.DEVICE_ID_EMULATION or mb.button_index != MOUSE_BUTTON_LEFT:
+			return
+		if mb.pressed:
+			if rect.has_point(mb.position):
+				_fire23_mouse_held = true
+				_set_fire_23mm_held(true)
+				get_viewport().set_input_as_handled()
+		elif _fire23_mouse_held:
+			_fire23_mouse_held = false
+			_set_fire_23mm_held(false)
+			get_viewport().set_input_as_handled()
+
+
 func _on_eot_throttle_changed(val: float) -> void:
 	throttle_selected.emit(val)
-	if _vessel_ref != null and is_instance_valid(_vessel_ref) and _vessel_ref.has_method("set_throttle_override"):
+	if throttle_selected.get_connections().is_empty() and _vessel_ref != null and is_instance_valid(_vessel_ref) and _vessel_ref.has_method("set_throttle_override"):
 		_vessel_ref.call("set_throttle_override", val)
 
 
 func _on_rudder_helm_changed(val: float) -> void:
 	rudder_changed.emit(val)
-	if _vessel_ref != null and is_instance_valid(_vessel_ref) and _vessel_ref.has_method("set_touch_rudder"):
+	if rudder_changed.get_connections().is_empty() and _vessel_ref != null and is_instance_valid(_vessel_ref) and _vessel_ref.has_method("set_touch_rudder"):
 		_vessel_ref.call("set_touch_rudder", val)
 
 
@@ -569,6 +643,7 @@ func show_for_vessel(vessel: Node) -> void:
 
 
 func hide_hud() -> void:
+	_release_fire_23mm_hold()
 	_is_walking_state = false
 	_cic_station_state = ""
 	_last_btn_visual_key = ""
@@ -744,9 +819,15 @@ func update_telemetry(tel: Dictionary) -> void:
 
 func _sync_cic_station_ui(cic_st: String, tel: Dictionary) -> void:
 	var in_cic := not cic_st.is_empty()
+	if cic_st != "gun_23mm" and (_fire23_touch_idx != -1 or _fire23_mouse_held):
+		_release_fire_23mm_hold()
 	if _cic_reticle != null:
 		_cic_reticle.visible = in_cic
 		if in_cic:
+			if _cic_bar_root != null and _cic_bar_root.is_visible_in_tree():
+				_cic_reticle.bottom_reserved_h = maxf(get_viewport().get_visible_rect().size.y - _cic_bar_root.get_global_rect().position.y + 6.0, 64.0)
+			else:
+				_cic_reticle.bottom_reserved_h = 114.0 if _is_compact_w else 68.0
 			_cic_reticle.set_telemetry(cic_st, tel)
 	if _cic_bar_root != null:
 		_cic_bar_root.visible = in_cic
@@ -806,10 +887,17 @@ func _sync_cic_station_ui(cic_st: String, tel: Dictionary) -> void:
 
 func _process(delta: float) -> void:
 	if not visible or _vessel_ref == null or not is_instance_valid(_vessel_ref):
+		if _fire23_touch_idx != -1 or _fire23_mouse_held:
+			_release_fire_23mm_hold()
 		return
+	if GameState != null and GameState.is_gameplay_input_blocked() and (_fire23_touch_idx != -1 or _fire23_mouse_held):
+		_release_fire_23mm_hold()
 	if _surface_radar != null and _surface_radar.visible:
-		_surface_radar.sweep_ang = fposmod(_surface_radar.sweep_ang + delta * 1.8, TAU)
-		_surface_radar.queue_redraw()
+		_radar_redraw_accum += delta
+		if _radar_redraw_accum >= (1.0 / 15.0):
+			_surface_radar.sweep_ang = fposmod(_surface_radar.sweep_ang + _radar_redraw_accum * 1.8, TAU)
+			_radar_redraw_accum = 0.0
+			_surface_radar.queue_redraw()
 	_update_timer += delta
 	var refresh_iv := 0.05 if not _cic_station_state.is_empty() else 0.10
 	if _update_timer >= refresh_iv:
@@ -827,7 +915,11 @@ func _refresh_from_vessel() -> void:
 
 
 func _apply_safe_area() -> void:
-	TacticalHUDWidgets.apply_ios_safe_area(_safe_root, get_viewport(), 12.0)
+	var vp := get_viewport()
+	var base_pad := 12.0
+	if vp != null and vp.get_visible_rect().size.y < 360.0:
+		base_pad = 6.0
+	TacticalHUDWidgets.apply_ios_safe_area(_safe_root, vp, base_pad)
 	_apply_responsive_layout()
 
 
@@ -841,9 +933,10 @@ func _apply_responsive_layout() -> void:
 	_is_compact_h = safe_h < 460.0
 	_is_ultra_narrow = safe_w < 740.0
 	_is_ultra_short = safe_h < 312.0
+	var is_super_compact := safe_w < 620.0
 	var pack_heli_1row := safe_h < 430.0
 
-	var pad_h := 5.0 if _is_ultra_narrow else (6.0 if _is_compact_w else 10.0)
+	var pad_h := 3.0 if is_super_compact else (5.0 if _is_ultra_narrow else (6.0 if _is_compact_w else 10.0))
 	for sb in [_style_btn, _style_active_cyan, _style_active_orange, _style_gold, _style_danger, _style_disabled, _style_pressed]:
 		if sb != null:
 			sb.content_margin_left = pad_h
@@ -854,15 +947,23 @@ func _apply_responsive_layout() -> void:
 	if _lbl_substatus != null:
 		_lbl_substatus.add_theme_font_size_override("font_size", 12)
 
+	var pill_max_w := 144.0 if is_super_compact else (156.0 if _is_ultra_narrow else (188.0 if _is_compact_w else 228.0))
+	var pill_h := 44.0 if _is_compact_h else 48.0
+	if _top_pill != null:
+		_top_pill.offset_left = 0.0
+		_top_pill.offset_top = 0.0
+		_top_pill.offset_right = pill_max_w
+		_top_pill.offset_bottom = pill_h
+
 	var btn_fs := 12 if _is_compact_w else 13
-	var ico_sz := 16 if _is_compact_w else 18
+	var ico_sz := 14 if is_super_compact else (16 if _is_compact_w else 18)
 	var top_btn_h := 48.0 if _is_compact_h else 50.0
 	var tr_sep := 3 if _is_ultra_narrow else (4 if _is_compact_w else 6)
 
 	var w_tab := 48.0 if _is_ultra_narrow else (70.0 if _is_compact_w else 96.0)
 	var w_pho := 48.0 if _is_compact_w else 52.0
-	var w_aut := 64.0 if _is_ultra_narrow else (92.0 if _is_compact_w else 114.0)
-	var w_ext := 58.0 if _is_ultra_narrow else (88.0 if _is_compact_w else 104.0)
+	var w_aut := 60.0 if is_super_compact else (64.0 if _is_ultra_narrow else (92.0 if _is_compact_w else 114.0))
+	var w_ext := 54.0 if is_super_compact else (58.0 if _is_ultra_narrow else (88.0 if _is_compact_w else 104.0))
 	var tr_total_w := w_tab + w_pho + w_aut + w_ext + float(tr_sep * 3) + 4.0
 
 	if _top_right_bar != null:
@@ -890,9 +991,9 @@ func _apply_responsive_layout() -> void:
 	if _heading_tape != null:
 		var want_tape_w := 176.0 if _is_ultra_narrow else (236.0 if _is_compact_w else 296.0)
 		var tape_h := 40.0 if _is_ultra_narrow else (42.0 if _is_compact_w else 44.0)
-		var pill_right_est := 156.0 if _is_ultra_narrow else (188.0 if _is_compact_w else 224.0)
+		var pill_right_est := pill_max_w
 		var tr_left := safe_w - tr_total_w
-		var avail_mid := maxf(tr_left - pill_right_est - 12.0, 110.0)
+		var avail_mid := maxf(tr_left - pill_right_est - 12.0, 96.0)
 		var tape_w := minf(want_tape_w, avail_mid)
 		var ideal_l := (safe_w - tape_w) * 0.5
 		var clamped_l := clampf(ideal_l, pill_right_est + 6.0, maxf(pill_right_est + 6.0, tr_left - tape_w - 6.0))
@@ -904,9 +1005,9 @@ func _apply_responsive_layout() -> void:
 		_heading_tape.offset_top = 0.0
 		_heading_tape.offset_bottom = tape_h
 
-	# Top-Left Aux Utility Row (Flycam & Hạ Canô / Thu Canô) sitting cleanly below TelemetryPill (y = 50..98)
+	# Top-Left Aux Utility Row (Flycam & Hạ Canô / Thu Canô) sitting cleanly below TelemetryPill
 	var aux_h := 48.0 if _is_compact_h else 50.0
-	var aux_top := 48.0 if _is_compact_h else 54.0
+	var aux_top := pill_h + (3.0 if _is_ultra_short else 6.0)
 	if _aux_ops_bar != null:
 		_aux_ops_bar.add_theme_constant_override("separation", 4 if _is_compact_w else 6)
 		_aux_ops_bar.offset_left = 0.0
@@ -914,18 +1015,18 @@ func _apply_responsive_layout() -> void:
 		_aux_ops_bar.offset_bottom = aux_top + aux_h
 	if _btn_flycam != null:
 		_btn_flycam.text = "Cam" if _is_ultra_narrow else "Flycam"
-		_btn_flycam.custom_minimum_size = Vector2(72.0 if _is_ultra_narrow else (88.0 if _is_compact_w else 100.0), aux_h)
+		_btn_flycam.custom_minimum_size = Vector2(68.0 if is_super_compact else (72.0 if _is_ultra_narrow else (88.0 if _is_compact_w else 100.0)), aux_h)
 		_btn_flycam.add_theme_font_size_override("font_size", btn_fs)
 		UIIcons.apply_button_icon(_btn_flycam, "drone", ico_sz, Color(0.48, 0.94, 1.0))
 	if _btn_davit != null:
-		_btn_davit.custom_minimum_size = Vector2(76.0 if _is_ultra_narrow else (94.0 if _is_compact_w else 108.0), aux_h)
+		_btn_davit.custom_minimum_size = Vector2(72.0 if is_super_compact else (76.0 if _is_ultra_narrow else (94.0 if _is_compact_w else 108.0)), aux_h)
 		_btn_davit.add_theme_font_size_override("font_size", btn_fs)
 	_refresh_davit_button()
 
-	# Left EOT Throttle Slider guaranteed strictly below _aux_ops_bar (top >= aux_top + aux_h + 6)!
+	# Left EOT Throttle Slider guaranteed strictly below _aux_ops_bar (top >= aux_top + aux_h + 4)!
+	var eot_w := 74.0 if is_super_compact else (80.0 if _is_ultra_narrow else (88.0 if _is_compact_w else 96.0))
 	if _eot_slider != null:
-		var eot_w := 80.0 if _is_ultra_narrow else (88.0 if _is_compact_w else 96.0)
-		var min_eot_top := aux_top + aux_h + 6.0
+		var min_eot_top := aux_top + aux_h + (4.0 if _is_ultra_short else 6.0)
 		var avail_eot_h := maxf(safe_h - min_eot_top - 4.0, 128.0)
 		var eot_h := minf(244.0 if not _is_compact_h else 204.0, avail_eot_h)
 		var ideal_top := (safe_h - eot_h) * 0.5
@@ -935,43 +1036,59 @@ func _apply_responsive_layout() -> void:
 		_eot_slider.offset_left = 0.0
 		_eot_slider.offset_right = eot_w
 		_eot_slider.offset_top = final_top
-		_eot_slider.offset_bottom = minf(final_top + eot_h, safe_h - 4.0)
+		_eot_slider.offset_bottom = minf(final_top + eot_h, safe_h - 2.0)
 
-	# Bottom-Right Rudder Helm Control
+	# Bottom-Right Rudder Helm Control — strictly >= 102px height so 52pt buttons NEVER clip at bottom!
+	var helm_w := 184.0 if is_super_compact else (196.0 if _is_ultra_narrow else (220.0 if _is_compact_w else 240.0))
+	var helm_h := 102.0
+	var helm_bot_margin := 2.0 if _is_ultra_short else 4.0
 	if _rudder_helm != null:
-		var helm_w := 196.0 if _is_ultra_narrow else (220.0 if _is_compact_w else 240.0)
-		var helm_h := 88.0 if _is_ultra_short else (96.0 if _is_compact_h else 102.0)
 		_rudder_helm.custom_minimum_size = Vector2(helm_w, helm_h)
 		_rudder_helm.offset_left = -helm_w
-		_rudder_helm.offset_top = -(helm_h + 4.0)
-		_rudder_helm.offset_bottom = -4.0
+		_rudder_helm.offset_top = -(helm_h + helm_bot_margin)
+		_rudder_helm.offset_bottom = -helm_bot_margin
 
-	# Right Tactical Stack (automatically packs compactly on ultra-short 1.30x iPhone screens for 0px overlap above helm!)
-	var target_nav_box: BoxContainer = _nav_hb if _is_ultra_short else _nav_vb
+	# Right Tactical Stack: dynamically size SurfaceRadarMini to fit cleanly above the 102px RudderHelmControl (0px overlap!)
+	var rs_top := top_btn_h + 4.0
+	var helm_top_y := safe_h - (helm_h + helm_bot_margin)
+	var avail_rs_h := maxf(helm_top_y - rs_top - 4.0, 96.0)
+	var use_nav_hb := avail_rs_h < 154.0
+	var show_radar := avail_rs_h >= 124.0
+	var radar_sz := 108.0
+	if show_radar:
+		if use_nav_hb:
+			radar_sz = clampf(floorf(avail_rs_h - 54.0), 72.0, 88.0)
+		elif _is_compact_h:
+			radar_sz = clampf(floorf(avail_rs_h - 54.0), 82.0, 96.0)
+
+	var target_nav_box: BoxContainer = _nav_hb if use_nav_hb else _nav_vb
 	if target_nav_box != null and _nav_box != target_nav_box:
 		for nb: Button in [_btn_gps_auto, _btn_dock_port]:
 			if nb != null and nb.get_parent() != target_nav_box:
 				nb.reparent(target_nav_box, false)
 		_nav_box = target_nav_box
 	if _nav_vb != null:
-		_nav_vb.visible = not _is_ultra_short
+		_nav_vb.visible = not use_nav_hb
 		_nav_vb.add_theme_constant_override("separation", 4 if _is_compact_h else 6)
 	if _nav_hb != null:
-		_nav_hb.visible = _is_ultra_short
+		_nav_hb.visible = use_nav_hb
 	if _surface_radar != null:
-		_surface_radar.visible = not _is_ultra_short
-		var rsz := 94.0 if _is_compact_h else 108.0
-		_surface_radar.custom_minimum_size = Vector2(rsz, rsz)
+		_surface_radar.visible = show_radar
+		_surface_radar.custom_minimum_size = Vector2(radar_sz, radar_sz)
 
-	var rs_top := top_btn_h + 4.0
+	var rs_sep := 4 if _is_compact_h else 5
+	var rs_est_h := (radar_sz if show_radar else 48.0) + float(rs_sep) + (48.0 if pack_heli_1row else 104.0)
+	if not use_nav_hb:
+		rs_est_h = maxf(radar_sz, 100.0) + float(rs_sep) + (48.0 if pack_heli_1row else 104.0)
 	if _right_stack != null:
 		_right_stack.offset_top = rs_top
-		_right_stack.offset_left = -246.0 if pack_heli_1row else -228.0
-		_right_stack.offset_bottom = rs_top + (108.0 if _is_ultra_short else (164.0 if pack_heli_1row else 222.0))
-		_right_stack.add_theme_constant_override("separation", 4 if _is_compact_h else 5)
+		var rs_w := 248.0 if (use_nav_hb and show_radar) else (240.0 if pack_heli_1row else 228.0)
+		_right_stack.offset_left = -rs_w
+		_right_stack.offset_bottom = minf(rs_top + rs_est_h + 4.0, helm_top_y - 2.0)
+		_right_stack.add_theme_constant_override("separation", rs_sep)
 
 	var nav_h := 48.0 if _is_compact_h else 50.0
-	var nav_w := 82.0 if _is_ultra_short else (100.0 if _is_compact_w else 108.0)
+	var nav_w := 74.0 if (use_nav_hb and show_radar) else (80.0 if use_nav_hb else (100.0 if _is_compact_w else 108.0))
 	if _btn_gps_auto != null:
 		_btn_gps_auto.custom_minimum_size = Vector2(nav_w, nav_h)
 		_btn_gps_auto.add_theme_font_size_override("font_size", btn_fs)
@@ -986,13 +1103,13 @@ func _apply_responsive_layout() -> void:
 		_heli_row2.visible = not pack_heli_1row
 	var heli_h := 48.0 if _is_compact_h else 50.0
 	if _btn_heli_patrol != null:
-		_btn_heli_patrol.custom_minimum_size = Vector2(78.0 if pack_heli_1row else 108.0, heli_h)
+		_btn_heli_patrol.custom_minimum_size = Vector2(74.0 if pack_heli_1row else 108.0, heli_h)
 		_btn_heli_patrol.add_theme_font_size_override("font_size", btn_fs)
 	if _btn_heli_rescue != null:
-		_btn_heli_rescue.custom_minimum_size = Vector2(76.0 if pack_heli_1row else 104.0, heli_h)
+		_btn_heli_rescue.custom_minimum_size = Vector2(72.0 if pack_heli_1row else 104.0, heli_h)
 		_btn_heli_rescue.add_theme_font_size_override("font_size", btn_fs)
 	if _btn_heli_recall != null:
-		_btn_heli_recall.custom_minimum_size = Vector2(74.0 if pack_heli_1row else 120.0, heli_h)
+		_btn_heli_recall.custom_minimum_size = Vector2(70.0 if pack_heli_1row else 120.0, heli_h)
 		_btn_heli_recall.add_theme_font_size_override("font_size", btn_fs)
 
 	# Contextual Onboard Interact Button: top-center on wide screens, cleanly above bottom bar on narrow iPhone!
@@ -1019,38 +1136,46 @@ func _apply_responsive_layout() -> void:
 
 	if _bot_bar != null:
 		_bot_bar.add_theme_constant_override("separation", 3 if _is_ultra_narrow else (4 if _is_compact_w else 6))
-		_bot_bar.offset_top = -52.0 if _is_compact_h else -56.0
-		_bot_bar.offset_bottom = -4.0
+		_bot_bar.offset_top = -50.0 if _is_ultra_short else (-52.0 if _is_compact_h else -56.0)
+		_bot_bar.offset_bottom = -2.0 if _is_ultra_short else -4.0
 
 	# CIC Action Bar button sizing (>= 48pt tall, crisp 1-row desktop / 2-row compact)
 	var cic_h := 48.0 if _is_compact_h else 52.0
 	if _cic_bar_root != null:
-		_cic_bar_root.add_theme_constant_override("separation", 5 if _is_compact_h else 6)
-		_cic_bar_root.offset_top = -(cic_h * 2.0 + 12.0)
-		_cic_bar_root.offset_bottom = -4.0
+		_cic_bar_root.add_theme_constant_override("separation", 4 if _is_ultra_short else (5 if _is_compact_h else 6))
+		_cic_bar_root.offset_top = -(cic_h * 2.0 + 10.0)
+		_cic_bar_root.offset_bottom = -2.0 if _is_ultra_short else -4.0
 	for cic_cfg in [
-		[_btn_cic_fire_76, 156.0 if _is_compact_w else 178.0],
-		[_btn_cic_fire_23, 134.0 if _is_compact_w else 154.0],
-		[_btn_wc_sel_left, 94.0 if _is_compact_w else 104.0],
-		[_btn_wc_sel_right, 94.0 if _is_compact_w else 104.0],
-		[_btn_wc_sel_both, 82.0 if _is_compact_w else 90.0],
-		[_btn_wc_toggle_left, 108.0 if _is_compact_w else 124.0],
-		[_btn_wc_toggle_right, 108.0 if _is_compact_w else 124.0],
-		[_btn_cic_exit, 122.0 if _is_compact_w else 138.0],
+		[_btn_cic_fire_76, 152.0 if _is_compact_w else 178.0],
+		[_btn_cic_fire_23, 130.0 if _is_compact_w else 154.0],
+		[_btn_wc_sel_left, 90.0 if _is_compact_w else 104.0],
+		[_btn_wc_sel_right, 90.0 if _is_compact_w else 104.0],
+		[_btn_wc_sel_both, 78.0 if _is_compact_w else 90.0],
+		[_btn_wc_toggle_left, 102.0 if _is_compact_w else 124.0],
+		[_btn_wc_toggle_right, 102.0 if _is_compact_w else 124.0],
+		[_btn_cic_exit, 118.0 if _is_compact_w else 138.0],
 	]:
 		var cb: Button = cic_cfg[0]
 		if cb != null:
 			cb.custom_minimum_size = Vector2(float(cic_cfg[1]), cic_h)
 			cb.add_theme_font_size_override("font_size", btn_fs)
 
+	if _cic_reticle != null:
+		var bot_inset := absf(_safe_root.offset_bottom)
+		_cic_reticle.bottom_reserved_h = (cic_h * 2.0 + 14.0 if _is_compact_w else cic_h + 14.0) + bot_inset
+
 	_last_btn_visual_key = ""
 	_sync_bottom_bar_layout(_is_walking_state)
 
 
 func _sync_bottom_bar_layout(walking: bool) -> void:
+	var vp_sz := get_viewport().get_visible_rect().size if get_viewport() != null else Vector2(1280.0, 720.0)
+	var safe_w := maxf(vp_sz.x - _safe_root.offset_left + _safe_root.offset_right, 320.0) if _safe_root != null else vp_sz.x
+	var is_super_compact := safe_w < 620.0
+	var eot_r := 78.0 if is_super_compact else (84.0 if _is_ultra_narrow else (94.0 if _is_compact_w else 104.0))
+	var helm_l := -188.0 if is_super_compact else (-202.0 if _is_ultra_narrow else (-226.0 if _is_compact_w else -248.0))
+	var sep := 3 if _is_ultra_narrow else (4 if _is_compact_w else 6)
 	if _bot_bar != null:
-		var eot_r := 84.0 if _is_ultra_narrow else (94.0 if _is_compact_w else 104.0)
-		var helm_l := -202.0 if _is_ultra_narrow else (-226.0 if _is_compact_w else -248.0)
 		if walking:
 			var joy_left := 168.0
 			if _exploration_hud_ref != null and is_instance_valid(_exploration_hud_ref) and _exploration_hud_ref.has_method("get_joystick_right_edge_px"):
@@ -1065,10 +1190,12 @@ func _sync_bottom_bar_layout(walking: bool) -> void:
 
 	var btn_h := 48.0 if _is_compact_h else 50.0
 	var btn_fs := 12 if _is_compact_w else 13
-	var cam_w := (108.0 if _is_compact_w else 124.0) if walking else (64.0 if _is_ultra_narrow else (92.0 if _is_compact_w else 106.0))
-	var walk_w := (120.0 if _is_compact_w else 142.0) if walking else (68.0 if _is_ultra_narrow else (96.0 if _is_compact_w else 122.0))
-	var water_w := 60.0 if _is_ultra_narrow else (86.0 if _is_compact_w else 104.0)
-	var cannon_w := 66.0 if _is_ultra_narrow else (86.0 if _is_compact_w else 114.0)
+	var avail_bot_w := maxf(safe_w - eot_r - absf(helm_l), 180.0)
+	var max_each := floorf((avail_bot_w - float(sep * 3)) / 4.0)
+	var cam_w := (108.0 if _is_compact_w else 124.0) if walking else minf(64.0 if _is_ultra_narrow else (92.0 if _is_compact_w else 106.0), max_each)
+	var walk_w := (120.0 if _is_compact_w else 142.0) if walking else minf(68.0 if _is_ultra_narrow else (96.0 if _is_compact_w else 122.0), max_each)
+	var water_w := minf(60.0 if _is_ultra_narrow else (86.0 if _is_compact_w else 104.0), max_each)
+	var cannon_w := minf(66.0 if _is_ultra_narrow else (86.0 if _is_compact_w else 114.0), max_each)
 	for b_cfg in [
 		[_btn_cam, cam_w],
 		[_btn_walk, walk_w],
@@ -1077,7 +1204,7 @@ func _sync_bottom_bar_layout(walking: bool) -> void:
 	]:
 		var btn: Button = b_cfg[0]
 		if btn != null:
-			btn.custom_minimum_size = Vector2(float(b_cfg[1]), btn_h)
+			btn.custom_minimum_size = Vector2(maxf(float(b_cfg[1]), 48.0), btn_h)
 			btn.add_theme_font_size_override("font_size", btn_fs)
 
 
@@ -1087,6 +1214,7 @@ func _sync_bottom_bar_layout(walking: bool) -> void:
 class _CICReticleOverlay extends Control:
 	var _station: String = ""
 	var _tel: Dictionary = {}
+	var bottom_reserved_h: float = 114.0
 
 	func set_telemetry(station: String, tel: Dictionary) -> void:
 		_station = station
@@ -1101,18 +1229,19 @@ class _CICReticleOverlay extends Control:
 			return
 		var c := sz * 0.5
 		var font := ThemeDB.fallback_font
-		var compact := sz.x < 860.0
-		var fs_title := 13 if compact else 14
+		var compact := sz.x < 860.0 or sz.y < 360.0
+		var fs_title := 12 if sz.y < 330.0 else (13 if compact else 14)
 		var fs_data := 12 if compact else 13
+		var max_bot_y := maxf(sz.y - bottom_reserved_h - 6.0, c.y + 34.0)
 
 		if _station == "gun_76mm":
-			_draw_76mm_fcs(c, font, fs_title, fs_data, compact)
+			_draw_76mm_fcs(c, sz, max_bot_y, font, fs_title, fs_data, compact)
 		elif _station == "gun_23mm":
-			_draw_23mm_sight(c, font, fs_title, fs_data, compact)
+			_draw_23mm_sight(c, sz, max_bot_y, font, fs_title, fs_data, compact)
 		elif _station == "water_cannon":
-			_draw_water_cannon_sight(c, font, fs_title, fs_data, compact)
+			_draw_water_cannon_sight(c, sz, max_bot_y, font, fs_title, fs_data, compact)
 
-	func _draw_76mm_fcs(c: Vector2, font: Font, fs_title: int, fs_data: int, compact: bool) -> void:
+	func _draw_76mm_fcs(c: Vector2, _sz: Vector2, max_bot_y: float, font: Font, fs_title: int, fs_data: int, compact: bool) -> void:
 		var g_ready := bool(_tel.get("gun76_ready", true))
 		var cd_pct := clampf(float(_tel.get("gun76_cooldown_pct", 1.0)), 0.0, 1.0)
 		var azm := float(_tel.get("gun76_azimuth_deg", 0.0))
@@ -1123,8 +1252,8 @@ class _CICReticleOverlay extends Control:
 		var col_main := Color(0.28, 0.96, 0.86, 0.90) if g_ready else Color(1.0, 0.78, 0.24, 0.92)
 		var col_dim := Color(0.28, 0.92, 0.96, 0.45)
 		var col_bg := Color(0.02, 0.08, 0.14, 0.68)
-		var br_r := 52.0 if compact else 68.0
-		var br_l := 14.0 if compact else 18.0
+		var br_r := 40.0 if _sz.y < 330.0 else (52.0 if compact else 68.0)
+		var br_l := 12.0 if _sz.y < 330.0 else (14.0 if compact else 18.0)
 
 		# Outer EO/FCS optical corner brackets
 		for sx: float in [-1.0, 1.0]:
@@ -1139,15 +1268,15 @@ class _CICReticleOverlay extends Control:
 		draw_line(c + Vector2(-arm, 0.0), c + Vector2(-gap, 0.0), col_main, 1.6, true)
 		draw_line(c + Vector2(gap, 0.0), c + Vector2(arm, 0.0), col_main, 1.6, true)
 		draw_line(c + Vector2(0.0, -arm), c + Vector2(0.0, -gap), col_main, 1.6, true)
-		draw_line(c + Vector2(0.0, gap), c + Vector2(0.0, arm + 10.0), col_main, 1.6, true)
+		draw_line(c + Vector2(0.0, gap), c + Vector2(0.0, arm + 8.0), col_main, 1.6, true)
 		for ti: int in [1, 2, 3]:
-			var ty := c.y + gap + float(ti) * 11.0
+			var ty := c.y + gap + float(ti) * (8.5 if _sz.y < 330.0 else 11.0)
 			var hw := 9.0 - float(ti) * 1.8
 			draw_line(Vector2(c.x - hw, ty), Vector2(c.x + hw, ty), col_dim, 1.4, true)
 		draw_circle(c, 2.8, col_main)
 
 		# Reload cycle progress arc around reticle center
-		var arc_r := 22.0 if compact else 26.0
+		var arc_r := 18.0 if _sz.y < 330.0 else (22.0 if compact else 26.0)
 		draw_arc(c, arc_r, 0.0, TAU, 36, col_dim, 1.5, true)
 		if cd_pct > 0.01:
 			draw_arc(c, arc_r, -PI * 0.5, -PI * 0.5 + TAU * cd_pct, 36, col_main, 2.6, true)
@@ -1155,7 +1284,8 @@ class _CICReticleOverlay extends Control:
 		# Crisp flanking FCS telemetry cards (zero overlap with center sight or bottom bar)
 		var title := "PHÁO HẠM 76MM · EO/FCS"
 		var title_w := font.get_string_size(title, HORIZONTAL_ALIGNMENT_LEFT, -1, fs_title).x
-		var title_rect := Rect2(c.x - title_w * 0.5 - 10.0, c.y - br_r - 30.0, title_w + 20.0, 22.0)
+		var title_y := maxf(c.y - br_r - 28.0, 56.0)
+		var title_rect := Rect2(c.x - title_w * 0.5 - 10.0, title_y, title_w + 20.0, 22.0)
 		draw_rect(title_rect, col_bg, true)
 		draw_rect(title_rect, col_dim, false, 1.0)
 		draw_string(font, Vector2(c.x - title_w * 0.5, title_rect.position.y + 16.0), title, HORIZONTAL_ALIGNMENT_LEFT, -1, fs_title, col_main)
@@ -1178,42 +1308,45 @@ class _CICReticleOverlay extends Control:
 
 		var st_txt := "SẴN SÀNG KHAI HỎA" if g_ready else ("NẠP ĐẠN... %d%%" % roundi(cd_pct * 100.0))
 		var st_w := font.get_string_size(st_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fs_data).x
-		var st_rect := Rect2(c.x - st_w * 0.5 - 10.0, c.y + br_r + 12.0, st_w + 20.0, 22.0)
+		var st_y := minf(c.y + br_r + 10.0, max_bot_y - 22.0)
+		var st_rect := Rect2(c.x - st_w * 0.5 - 10.0, st_y, st_w + 20.0, 22.0)
 		draw_rect(st_rect, col_bg, true)
 		draw_rect(st_rect, col_main, false, 1.0)
 		draw_string(font, Vector2(c.x - st_w * 0.5, st_rect.position.y + 16.0), st_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fs_data, col_main)
 
-	func _draw_23mm_sight(c: Vector2, font: Font, fs_title: int, fs_data: int, compact: bool) -> void:
+	func _draw_23mm_sight(c: Vector2, _sz: Vector2, max_bot_y: float, font: Font, fs_title: int, fs_data: int, compact: bool) -> void:
 		var firing := bool(_tel.get("firing_23mm", false))
 		var azm := float(_tel.get("gun23_azimuth_deg", 0.0))
 		var elv := float(_tel.get("gun23_elev_deg", 0.0))
 		var col := Color(1.0, 0.64, 0.24, 0.94) if firing else Color(0.36, 0.92, 1.0, 0.88)
 		var col_bg := Color(0.02, 0.08, 0.14, 0.66)
-		var r := 34.0 if compact else 44.0
+		var r := 26.0 if _sz.y < 330.0 else (34.0 if compact else 44.0)
 
 		draw_arc(c, r, 0.0, TAU, 40, col, 2.0, true)
 		draw_arc(c, r * 0.45, 0.0, TAU, 28, Color(col.r, col.g, col.b, 0.45), 1.2, true)
 		for ang_deg: float in [0.0, 90.0, 180.0, 270.0]:
 			var rad := deg_to_rad(ang_deg)
 			var d := Vector2(cos(rad), sin(rad))
-			draw_line(c + d * (r * 0.55), c + d * (r + 12.0), col, 1.8, true)
+			draw_line(c + d * (r * 0.55), c + d * (r + 10.0), col, 1.8, true)
 		draw_circle(c, 2.6, col)
 
 		var title := "PHÁO HẢI QUÂN 23MM ĐÔI · CIC"
 		var tw := font.get_string_size(title, HORIZONTAL_ALIGNMENT_LEFT, -1, fs_title).x
-		var trect := Rect2(c.x - tw * 0.5 - 10.0, c.y - r - 34.0, tw + 20.0, 22.0)
+		var ty := maxf(c.y - r - 30.0, 56.0)
+		var trect := Rect2(c.x - tw * 0.5 - 10.0, ty, tw + 20.0, 22.0)
 		draw_rect(trect, col_bg, true)
 		draw_rect(trect, col, false, 1.0)
 		draw_string(font, Vector2(c.x - tw * 0.5, trect.position.y + 16.0), title, HORIZONTAL_ALIGNMENT_LEFT, -1, fs_title, col)
 
 		var info := "AZM %+04.0f DEG | ELV %+04.1f DEG | %s" % [azm, elv, "ĐANG KHAI HỎA" if firing else "SẴN SÀNG"]
 		var iw := font.get_string_size(info, HORIZONTAL_ALIGNMENT_LEFT, -1, fs_data).x
-		var irect := Rect2(c.x - iw * 0.5 - 10.0, c.y + r + 14.0, iw + 20.0, 22.0)
+		var iy := minf(c.y + r + 12.0, max_bot_y - 22.0)
+		var irect := Rect2(c.x - iw * 0.5 - 10.0, iy, iw + 20.0, 22.0)
 		draw_rect(irect, col_bg, true)
 		draw_rect(irect, Color(col.r, col.g, col.b, 0.55), false, 1.0)
 		draw_string(font, Vector2(c.x - iw * 0.5, irect.position.y + 16.0), info, HORIZONTAL_ALIGNMENT_LEFT, -1, fs_data, Color(0.94, 0.99, 1.0))
 
-	func _draw_water_cannon_sight(c: Vector2, font: Font, fs_title: int, fs_data: int, compact: bool) -> void:
+	func _draw_water_cannon_sight(c: Vector2, sz: Vector2, max_bot_y: float, font: Font, fs_title: int, fs_data: int, compact: bool) -> void:
 		var side := str(_tel.get("wc_control_side", "both"))
 		var on_l := bool(_tel.get("wc_active_l", false))
 		var on_r := bool(_tel.get("wc_active_r", false))
@@ -1225,7 +1358,7 @@ class _CICReticleOverlay extends Control:
 		var col_c := Color(0.42, 0.94, 1.0, 0.90)
 		var col_gold := Color(1.0, 0.88, 0.36, 0.95)
 		var col_bg := Color(0.02, 0.08, 0.14, 0.70)
-		var r := 28.0 if compact else 36.0
+		var r := 22.0 if sz.y < 330.0 else (28.0 if compact else 36.0)
 
 		draw_arc(c, r, -PI * 0.85, -PI * 0.15, 24, col_c, 2.0, true)
 		draw_arc(c, r, PI * 0.15, PI * 0.85, 24, col_c, 2.0, true)
@@ -1235,27 +1368,60 @@ class _CICReticleOverlay extends Control:
 
 		var mode_str := "ĐIỀU KHIỂN VÒI TRÁI" if side == "left" else ("ĐIỀU KHIỂN VÒI PHẢI" if side == "right" else "ĐIỀU KHIỂN CẢ 2 VÒI RỒNG")
 		var mw := font.get_string_size(mode_str, HORIZONTAL_ALIGNMENT_LEFT, -1, fs_title).x
-		var mrect := Rect2(c.x - mw * 0.5 - 10.0, c.y - r - 32.0, mw + 20.0, 22.0)
+		var my := maxf(c.y - r - 28.0, 56.0)
+		var mrect := Rect2(c.x - mw * 0.5 - 10.0, my, mw + 20.0, 22.0)
 		draw_rect(mrect, col_bg, true)
 		draw_rect(mrect, col_gold, false, 1.0)
 		draw_string(font, Vector2(c.x - mw * 0.5, mrect.position.y + 16.0), mode_str, HORIZONTAL_ALIGNMENT_LEFT, -1, fs_title, col_gold)
 
-		var l_txt := "TRÁI: %s (AZM %+03.0f | ELV %02.0f)" % ["PHUN" if on_l else "TẮT", yaw_l, pit_l]
-		var r_txt := "PHẢI: %s (AZM %+03.0f | ELV %02.0f)" % ["PHUN" if on_r else "TẮT", yaw_r, pit_r]
 		var l_col := col_c if on_l else Color(0.72, 0.82, 0.88, 0.85)
 		var r_col := col_c if on_r else Color(0.72, 0.82, 0.88, 0.85)
 		var l_bdr := col_gold if (side == "left" or side == "both") else Color(0.32, 0.64, 0.78, 0.50)
 		var r_bdr := col_gold if (side == "right" or side == "both") else Color(0.32, 0.64, 0.78, 0.50)
 
-		var bw := 196.0 if compact else 218.0
-		var bh := 24.0
-		var py := c.y + r + 12.0
-		var lrect := Rect2(c.x - bw - 6.0, py, bw, bh)
-		var rrect := Rect2(c.x + 6.0, py, bw, bh)
-		draw_rect(lrect, col_bg, true)
-		draw_rect(lrect, l_bdr, false, 1.2)
-		draw_string(font, lrect.position + Vector2(8.0, 17.0), l_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fs_data, l_col)
+		# Place status cards flanking the reticle on compact/short screens so they NEVER collide with 2-row CIC bar or clip horizontally!
+		var use_flank := compact or (c.y + r + 36.0 > max_bot_y)
+		if use_flank:
+			var l_l1 := "TRÁI: %s" % ("PHUN" if on_l else "TẮT")
+			var l_l2 := "AZM %+03.0f | ELV %02.0f" % [yaw_l, pit_l]
+			var r_l1 := "PHẢI: %s" % ("PHUN" if on_r else "TẮT")
+			var r_l2 := "AZM %+03.0f | ELV %02.0f" % [yaw_r, pit_r]
+			var need_w := maxf(
+				maxf(font.get_string_size(l_l1, HORIZONTAL_ALIGNMENT_LEFT, -1, fs_data).x, font.get_string_size(l_l2, HORIZONTAL_ALIGNMENT_LEFT, -1, fs_data).x),
+				maxf(font.get_string_size(r_l1, HORIZONTAL_ALIGNMENT_LEFT, -1, fs_data).x, font.get_string_size(r_l2, HORIZONTAL_ALIGNMENT_LEFT, -1, fs_data).x)
+			) + 18.0
+			var side_off := r + 10.0
+			var max_side_w := maxf(c.x - side_off - 12.0, 118.0)
+			var bw := clampf(need_w, 118.0, max_side_w)
+			var bh := 40.0
+			var by := clampf(c.y - bh * 0.5, my + 26.0, maxf(my + 26.0, max_bot_y - bh))
+			var lrect := Rect2(c.x - side_off - bw, by, bw, bh)
+			var rrect := Rect2(c.x + side_off, by, bw, bh)
+			draw_rect(lrect, col_bg, true)
+			draw_rect(lrect, l_bdr, false, 1.2)
+			draw_string(font, lrect.position + Vector2(8.0, 16.0), l_l1, HORIZONTAL_ALIGNMENT_LEFT, bw - 14.0, fs_data, l_col)
+			draw_string(font, lrect.position + Vector2(8.0, 33.0), l_l2, HORIZONTAL_ALIGNMENT_LEFT, bw - 14.0, fs_data, Color(0.86, 0.96, 1.0, 0.92))
 
-		draw_rect(rrect, col_bg, true)
-		draw_rect(rrect, r_bdr, false, 1.2)
-		draw_string(font, rrect.position + Vector2(8.0, 17.0), r_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fs_data, r_col)
+			draw_rect(rrect, col_bg, true)
+			draw_rect(rrect, r_bdr, false, 1.2)
+			draw_string(font, rrect.position + Vector2(8.0, 16.0), r_l1, HORIZONTAL_ALIGNMENT_LEFT, bw - 14.0, fs_data, r_col)
+			draw_string(font, rrect.position + Vector2(8.0, 33.0), r_l2, HORIZONTAL_ALIGNMENT_LEFT, bw - 14.0, fs_data, Color(0.86, 0.96, 1.0, 0.92))
+		else:
+			var l_txt := "TRÁI: %s (AZM %+03.0f | ELV %02.0f)" % ["PHUN" if on_l else "TẮT", yaw_l, pit_l]
+			var r_txt := "PHẢI: %s (AZM %+03.0f | ELV %02.0f)" % ["PHUN" if on_r else "TẮT", yaw_r, pit_r]
+			var need_w := maxf(
+				font.get_string_size(l_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fs_data).x,
+				font.get_string_size(r_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fs_data).x
+			) + 18.0
+			var bw := clampf(need_w, 206.0, maxf(206.0, (sz.x - 36.0) * 0.5))
+			var bh := 24.0
+			var py := minf(c.y + r + 12.0, max_bot_y - bh)
+			var lrect := Rect2(c.x - bw - 6.0, py, bw, bh)
+			var rrect := Rect2(c.x + 6.0, py, bw, bh)
+			draw_rect(lrect, col_bg, true)
+			draw_rect(lrect, l_bdr, false, 1.2)
+			draw_string(font, lrect.position + Vector2(8.0, 17.0), l_txt, HORIZONTAL_ALIGNMENT_LEFT, bw - 14.0, fs_data, l_col)
+
+			draw_rect(rrect, col_bg, true)
+			draw_rect(rrect, r_bdr, false, 1.2)
+			draw_string(font, rrect.position + Vector2(8.0, 17.0), r_txt, HORIZONTAL_ALIGNMENT_LEFT, bw - 14.0, fs_data, r_col)

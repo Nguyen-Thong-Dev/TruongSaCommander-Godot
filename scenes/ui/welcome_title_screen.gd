@@ -161,9 +161,9 @@ func _build_ui() -> void:
 	title.add_theme_color_override("font_color", Color(0.98, 0.99, 1.0))
 	vbox.add_child(title)
 
-	# Subtitle + Release Version Badge (v6.0.4)
+	# Subtitle + Release Version Badge (v6.0.5)
 	var sub := Label.new()
-	sub.text = "v6.0.4 — CSB 8002 76mm & Canô RHIB · Flycam Hạm Đội · Tên Lửa Phóng Lạnh Bastion-P / S-400"
+	sub.text = "v6.0.5 — CSB 8002 76mm & Canô RHIB · Flycam Hạm Đội · Tên Lửa Phóng Lạnh Bastion-P / S-400"
 	sub.add_theme_font_size_override("font_size", 13)
 	sub.add_theme_color_override("font_color", Color(0.74, 0.90, 1.0))
 	sub.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -211,9 +211,9 @@ func _build_ui() -> void:
 	_btn_guide.pressed.connect(open_guide_modal)
 	vbox.add_child(_btn_guide)
 
-	# Footer badge (v6.0.4)
+	# Footer badge (v6.0.5)
 	var footer := Label.new()
-	footer.text = "v6.0.4 · Metal Native 60 FPS · 5 Cấp Sóng Biển · GPS Tự Hành · 25 Nội Thất"
+	footer.text = "v6.0.5 · Metal Native 60 FPS · 5 Cấp Sóng Biển · GPS Tự Hành · 25 Nội Thất"
 	footer.add_theme_font_size_override("font_size", 12)
 	footer.add_theme_color_override("font_color", Color(0.66, 0.78, 0.90, 0.90))
 	footer.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -278,7 +278,7 @@ func _build_modals() -> void:
 	s_hdr.add_theme_constant_override("separation", 10)
 	s_vb.add_child(s_hdr)
 
-	var s_title := UIIcons.make_icon_label("settings", "CÀI ĐẶT HỆ THỐNG · TRƯỜNG SA CHỈ HUY TRƯỞNG v6.0.4", 16, Color(1.0, 0.88, 0.42), Color(0.42, 0.92, 1.0), 20)
+	var s_title := UIIcons.make_icon_label("settings", "CÀI ĐẶT HỆ THỐNG · TRƯỜNG SA CHỈ HUY TRƯỞNG v6.0.5", 16, Color(1.0, 0.88, 0.42), Color(0.42, 0.92, 1.0), 20)
 	s_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	s_hdr.add_child(s_title)
 
@@ -336,18 +336,23 @@ func _build_modals() -> void:
 	var guide_sections: Array[Array] = [
 		[
 			"joystick",
-			"1. Điều Khiển Cảm Ứng iPhone (Joystick Cố Định Tùy Chỉnh)",
-			"- Chế độ Cố Định (Mặc định): chạm trong vòng Joystick góc dưới-trái để di chuyển; vuốt bất kỳ vùng trống nào (kể cả nửa trái ngoài vòng Joystick!) để xoay camera mượt.\n- Vào Cài Đặt -> Kéo Chỉnh Trực Tiếp để kéo đặt lại vị trí Joystick và chỉnh kích thước 75% - 150% ngay trên màn hình.\n- Cỡ Giao Diện (HUD) mặc định Lớn (1.15x) tối ưu tay bấm iPhone 13 6.1 inch; hỗ trợ lên 1.30x không chồng tai thỏ.",
+			"1. Điều Khiển Cảm Ứng iPhone (Joystick Cố Định & Safe-Area 1.15x/1.30x)",
+			"- Chế độ Cố Định (Mặc định): chạm trong vòng Joystick góc dưới-trái để di chuyển; vuốt bất kỳ vùng trống nào (kể cả nửa trái ngoài vòng Joystick!) để xoay camera mượt.\n- Vào Cài Đặt -> Kéo Chỉnh Trực Tiếp để kéo đặt lại vị trí Joystick và chỉnh kích thước 75% - 150% ngay trên màn hình.\n- Cỡ Giao Diện (HUD) mặc định Lớn (1.15x) tối ưu tay bấm iPhone 13 6.1 inch; hỗ trợ lên 1.30x không chồng tai thỏ và tương thích MetalFX Full HD+.",
+		],
+		[
+			"csb",
+			"2. Tàu CSB 8002 (5 Khoang CIC, Pháo 76mm, Canô RHIB & Flycam Hạm Đội)",
+			"- Đi bộ liền mạch 360° quanh Pháo mũi 76mm, Buồng Lái, Boong & 5 khoang nội thất (CIC, Phòng Nghỉ, Phòng Ăn, Hậu Cần, Phòng Máy).\n- Trong khoang CIC: ngồi 3 ghế tác chiến điều khiển Pháo 76mm (EO/FCS), Pháo 23mm (nhấn giữ đa chạm bắn liên thanh trong lúc kéo ngắm) và 2 Vòi Rồng trái/phải độc lập.\n- Cần cẩu Davit mạn trái hạ/cẩu Canô RHIB CSB 8002-01 (tự lái hoặc chọn Thủy Thủ Lái tới 8 điểm quanh đảo + nút Cẩu Lên Tàu khi áp sát mạn trái < 24m) và thả/leo Thang Dây từ mặt nước.\n- Phóng Flycam Hạm Đội trực tiếp ngay khi CSB 8002 đang chạy (Thuyền Phó AI giữ hải trình né đảo; RTH tự bám đuổi hạ cánh về sân đáp tàu).",
+		],
+		[
+			"missile",
+			"3. Hỏa Lực Tên Lửa Phóng Lạnh Bastion-P & Phòng Không S-400",
+			"- Bước vào Hầm Chỉ Huy Bastion-P hoặc 2 Hầm S-400 (Tây Bắc / Đông Bắc — hỗ trợ Dịch Chuyển Nhanh trên Bản Đồ Tablet) để mở Bảng Điều Khiển Hỏa Lực.\n- Bastion-P: chạm radar Monolit-B khóa GPS mặt biển hoặc thả Bia Tàu mục tiêu, nâng bệ 90° (hỗ trợ hủy nâng giữa chừng), phóng đơn hoặc loạt 2 quả P-800 Oniks siêu thanh.\n- S-400: theo dõi không phận 91N6E/92N6E với IFF Xanh bảo vệ tuyệt đối UAV-01, CASA-212, EC-225 & VN-8618; thả Bia Bay tập và đánh chặn 48N6E3.\n- Quan sát 3 góc máy thực địa 1 chạm: Mặt Đất | Bám Tên Lửa | Đầu Dò ([1]/[2]/[3] trên PC).",
 		],
 		[
 			"submarine",
-			"2. Xem Khoang Nội Thất FPP Khi Đang Hành Trình (Kilo 636 & CSB 8002)",
-			"- Tàu Ngầm Kilo 636 HQ-182: nhấn phím [C] hoặc chạm nút 'Vào Khoang' ngay cả khi đang chạy hoặc lặn sâu -45m / -120m để bước vào đi dạo 5 khoang nội thất góc nhìn thứ nhất (FPP), trong khi tàu vẫn duy trì tốc độ & hành trình ổn định! Chạm 'Lái Ngoài Tàu' hoặc nhấn [C] để trở lại góc lái bên ngoài.\n- Tàu CSB 8002: nhấn [C] hoặc chạm 'Đi Trong Tàu' để đi bộ liền mạch từ Buồng Lái 360° ra Boong Tàu & Sàn Đáp trực thăng; nhấn [V] hoặc 'Ngoài Tàu' để chuyển góc nhìn.",
-		],
-		[
-			"helm",
-			"3. Phương Tiện, Flycam Cá Nhân & Phím Tắt PC",
-			"- Di chuyển: WASD · Chạy nhanh: Shift · Nhảy: Space · Tương tác: [E] · Ngồi Ghế Phụ UAZ-469 / Cầm lái Kilo: [G].\n- Tablet Thủ Trưởng: [M] Bản Đồ GPS · [Tab] Chỉ Huy Hạm Đội · Chụp Ảnh: [P] · Flycam Cá Nhân: [F6] · Đồng hồ FPS Analog: [F3].\n- Tàu Ngầm Kilo 636: [E]/[PageUp] Nổi lên · [Z]/[PageDown] Lặn xuống · [C] Vào/Ra 5 Khoang FPP · [V] Kính Tiềm Vọng.",
+			"4. Tàu Ngầm Kilo 636 HQ-182, Phương Tiện & Phím Tắt PC",
+			"- Tàu Ngầm Kilo 636: nhấn [C] hoặc chạm 'Vào Khoang' ngay cả khi đang chạy/lặn sâu -45m/-120m để dạo 5 khoang FPP; chạm 'Lái Ngoài Tàu' hoặc [C] để trở lại góc lái ngoài.\n- Di chuyển PC: WASD · Chạy nhanh: Shift · Nhảy: Space · Tương tác: [E] · Ngồi Ghế Phụ UAZ-469 / Thủy Thủ Lái RHIB / Cầm lái Kilo: [G].\n- Tablet Thủ Trưởng: [M] Bản Đồ GPS · [Tab] Chỉ Huy Hạm Đội · Flycam Cá Nhân: [F6] · Đồng hồ FPS Analog: [F3] · Chụp Ảnh: [P] (khóa phím thao tác tránh bấm nhầm khi căn góc máy).",
 		],
 	]
 	for sec: Array in guide_sections:
