@@ -31,7 +31,7 @@ signal flycam_requested
 
 const SLEEP_CHOICES: Array[Dictionary] = [
 	{"label": "05:30 · Chào cờ sáng", "hour": 5.5, "toast": "Thức dậy lúc 05:30 đón bình minh & nghi lễ Chào cờ sáng Trường Sa! (Thể lực 100%)"},
-	{"label": "08:15 · Đón tàu HQ-561", "hour": 8.25, "toast": "Thức dậy lúc 08:15 chuẩn bị ra Cảng Đất Liền đón tàu HQ-561! (Thể lực 100%)"},
+	{"label": "08:15 · Đón tàu HQ-571", "hour": 8.25, "toast": "Thức dậy lúc 08:15 chuẩn bị ra Cảng Đất Liền đón tàu HQ-571! (Thể lực 100%)"},
 	{"label": "13:50 · Diễn tập S-400", "hour": 13.8334, "toast": "Thức dậy lúc 13:50 sẵn sàng theo dõi diễn tập S-400 & Bastion-P 14:00! (Thể lực 100%)"},
 	{"label": "16:30 · Thể thao chiều", "hour": 16.5, "toast": "Thức dậy lúc 16:30 rèn luyện thể thao chiều cùng cán bộ chiến sĩ! (Thể lực 100%)"},
 	{"label": "19:00 · Hoa Bàng Vuông đêm", "hour": 19.0, "toast": "Thức dậy lúc 19:00 ngắm Hoa Bàng Vuông bung nở & Đêm Văn Nghệ Guitar! (Thể lực 100%)"},
@@ -251,6 +251,7 @@ var _btn_chauf_cam: Button = null
 var _btn_chauf_map: Button = null
 var _btn_chauf_exit: Button = null
 var _chauffeur_dest_bar: PanelContainer = null
+var _chauffeur_dest_grid: GridContainer = null
 var _chauffeur_dest_btns: Array[Button] = []
 var _chauffeur_active_dest: int = -1
 var _style_btn_exit: StyleBoxFlat = null
@@ -822,10 +823,13 @@ func _build_chauffeur_overlay() -> void:
 	_chauffeur_dest_bar.add_theme_stylebox_override("panel", _style_pill)
 	_chauffeur_layer.add_child(_chauffeur_dest_bar)
 
-	var dest_row := HBoxContainer.new()
-	dest_row.alignment = BoxContainer.ALIGNMENT_CENTER
-	dest_row.add_theme_constant_override("separation", 4)
-	_chauffeur_dest_bar.add_child(dest_row)
+	_chauffeur_dest_grid = GridContainer.new()
+	_chauffeur_dest_grid.name = "ChauffeurDestGrid"
+	_chauffeur_dest_grid.columns = 8
+	_chauffeur_dest_grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_chauffeur_dest_grid.add_theme_constant_override("h_separation", 4)
+	_chauffeur_dest_grid.add_theme_constant_override("v_separation", 4)
+	_chauffeur_dest_bar.add_child(_chauffeur_dest_grid)
 
 	_chauffeur_dest_btns.clear()
 	var dest_defs := [
@@ -840,12 +844,13 @@ func _build_chauffeur_overlay() -> void:
 	]
 	for i in range(dest_defs.size()):
 		var idx := i
-		var b := _make_btn(str(dest_defs[i][0]), Vector2(82, 44), _style_btn, Color(0.95, 0.99, 1.0), str(dest_defs[i][1]), Color(0.75, 0.95, 1.0))
+		var b := _make_btn(str(dest_defs[i][0]), Vector2(74, 44), _style_btn, Color(0.95, 0.99, 1.0), str(dest_defs[i][1]), Color(0.75, 0.95, 1.0))
 		b.name = "BtnChauffeurDest_%d" % i
 		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		b.clip_text = true
 		b.add_theme_font_size_override("font_size", 11)
 		b.pressed.connect(func() -> void: chauffeur_dest_selected.emit(idx))
-		dest_row.add_child(b)
+		_chauffeur_dest_grid.add_child(b)
 		_chauffeur_dest_btns.append(b)
 
 
@@ -1668,10 +1673,18 @@ func _apply_safe_area() -> void:
 	if _chauffeur_top_pill != null:
 		_chauffeur_top_pill.offset_right = clampf(safe_w - 310.0, 210.0, 520.0)
 	if _chauffeur_dest_bar != null:
-		var ch_hw := minf(330.0, safe_w * 0.49)
+		var btn_count := maxi(_chauffeur_dest_btns.size(), 1)
+		var use_two_rows := (safe_w < 820.0)
+		var cols := 4 if use_two_rows else btn_count
+		if _chauffeur_dest_grid != null:
+			_chauffeur_dest_grid.columns = cols
+		var ch_hw := minf(340.0, safe_w * 0.48) if use_two_rows else minf(430.0, safe_w * 0.49)
 		_chauffeur_dest_bar.offset_left = -ch_hw
 		_chauffeur_dest_bar.offset_right = ch_hw
-		var btn_min_w := clampf((ch_hw * 2.0 - 52.0) / 6.0, 68.0, 104.0)
+		_chauffeur_dest_bar.offset_top = -108.0 if use_two_rows else -62.0
+		_chauffeur_dest_bar.offset_bottom = -6.0
+		var pad_total := 24.0 + float(cols - 1) * 4.0
+		var btn_min_w := clampf((ch_hw * 2.0 - pad_total) / float(cols), 64.0, 140.0)
 		for b in _chauffeur_dest_btns:
 			if b != null:
 				b.custom_minimum_size = Vector2(btn_min_w, 44.0)

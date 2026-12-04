@@ -36,7 +36,7 @@ const PAIR_LINES_CALM: PackedStringArray = [
 	"Sóng hôm nay êm quá, nhìn ra tận Nhà Giàn DK1 luôn!",
 	"Chiều nay 16h15 ra sân làm trận bóng chuyền 3v3 nhé!",
 	"Vườn rau cải xanh tốt ghê, tối nay canh ngon rồi!",
-	"Tàu HQ-561 chuyến này mang nhiều thư đất liền lắm!",
+	"Tàu HQ-571 chuyến này mang nhiều thư đất liền lắm!",
 	"Thủ Trưởng dạo này đi kiểm tra sát sao anh em yên tâm hẳn!",
 	"Tối nay 19h Nhà Văn Hóa có đàn guitar hát về Trường Sa đấy!",
 	"Hoa Bàng Vuông đêm nay nở thơm khắp sân luôn!",
@@ -81,6 +81,7 @@ var _vball_shout_cd: float = 5.0
 var _vball_target_slot: int = 3
 var _vball_jump_triggered: bool = false
 var _pair_rng_offset: int = 0
+var _parade_slot_counter: int = 0
 
 # V3.0 Wave 3: Airfield Gate Guards automatic proximity salute tracker (zero allocations!)
 var _gate_guards: Array[IslandNPC] = []
@@ -320,6 +321,7 @@ func apply_schedule_for_hour(hr: float, immediate_snap: bool = false) -> void:
 	var guard_shift := int(floor(hr / 4.0)) % 2
 
 	_vball_players.clear()
+	_parade_slot_counter = 0
 	_vball_active = (phase == "sports_sunset") or (_garrison_order == "cultural_sports" and hr >= 6.0 and hr < 18.0)
 
 	for i in range(npcs.size()):
@@ -393,12 +395,16 @@ func _resolve_garrison_override(npc: IslandNPC, idx: int, hr: float, _radar_shif
 			if grp == "airfield_guard":
 				var gpos_p := Vector3(16.8, 2.52, -252.6) if id == "gate_guard_1" else Vector3(31.2, 2.52, -252.6)
 				return _outdoor(gpos_p, PI, "salute", "salute", "rifle", 0.0, "march")
-			# All garrison & officers assemble in crisp ranks at Sovereignty Monument Plaza!
+			# [M5] All garrison & officers assemble in 2 wide East/West ceremonial wings (x in [-28..-8] & [+8..+28], z in [-130..-118]) -> 0 stacking!
 			if npc.is_military:
-				var col := idx % 8
-				var row := int(idx / 8)
-				var px := -14.0 + float(col) * 4.0
-				var pz := -124.0 - float(row) * 3.2
+				var pslot := _parade_slot_counter
+				_parade_slot_counter += 1
+				var wing := pslot % 2
+				var wing_slot := int(pslot / 2)
+				var col := wing_slot % 6
+				var row := int(wing_slot / 6)
+				var px := (-28.0 + float(col) * 4.0) if wing == 0 else (8.0 + float(col) * 4.0)
+				var pz := -130.0 + float(row) * 3.0
 				return _plaza_ceremony(px, pz)
 		"brigade_training":
 			# Brigade 147 runs exact pull-ups (all 3 bars), parallel bar dips, flat-sand pushups & armed 1.05km jogging!
@@ -777,7 +783,7 @@ func _resolve_goal_for_npc(
 			"flag_ceremony":
 				if my_shift == next_shift and is_b:
 					return _indoor("town_cafe", "table_2", "drink_tea", "sit_talk", "tea_cup", "tea_cup", Vector3(-208.2, 2.52, -172.0))
-				return _plaza_ceremony(-8.0 + float(idx % 6) * 2.2, -133.5)
+				return _plaza_ceremony(-22.0 + float(idx % 6) * 2.4, -129.0)
 			"morning_work", "hq561_morning":
 				if my_shift == next_shift and is_b:
 					return _indoor("town_cafe", "table_1", "drink_tea", "sit_talk", "tea_cup", "tea_cup", Vector3(-208.2, 2.52, -172.0))
@@ -839,7 +845,7 @@ func _resolve_goal_for_npc(
 					return _indoor("marine_barracks", "duty_desk", "type_console", "sit_talk", "clipboard", "clipboard", Vector3(196.0, 2.52, -216.6))
 				elif post_idx == 2:
 					return _indoor("marine_barracks", "rifle_rack_check", "examine_med", "patrol_talk", "clipboard", "clipboard", Vector3(196.0, 2.52, -216.6))
-				return _plaza_ceremony(6.0 + float(post_idx) * 2.1, -134.0)
+				return _plaza_ceremony(8.5 + float(post_idx) * 2.4, -129.0)
 			"morning_work":
 				if post_idx == 0:
 					return _outdoor(Vector3(178.1, 2.54, -178.5), 0.0, "pull_up", "pull_up", "none", 0.0, "run")
@@ -1451,16 +1457,15 @@ func _loop_jog(speed: float) -> Dictionary:
 
 
 func _plaza_ceremony(px: float, pz: float) -> Dictionary:
-	# Keep clear of expanded Sovereignty Monument stepped plinth & bollards (x in [-6.2, 6.2], z in [-144.2, -131.8])!
-	var safe_z := pz
-	if absf(px) < 6.4 and safe_z < -130.8:
-		safe_z = -129.2
-	elif safe_z < -131.5:
-		safe_z = -130.8
+	# [M5] Keep clear of Sovereignty Monument stepped plinth (x in [-6.8, 6.8], z in [-144.8, -131.2]) without collapsing distinct rows!
+	var safe_x := px
+	var safe_z := clampf(pz, -142.0, -116.0)
+	if absf(safe_x) < 7.2 and safe_z < -130.8:
+		safe_x = -8.5 if safe_x < 0.0 else 8.5
 	# Face North toward National Flagpole at (0, -155)!
-	var dir := Vector3(0.0, 2.52, -155.0) - Vector3(px, 2.52, safe_z)
+	var dir := Vector3(0.0, 2.52, -155.0) - Vector3(safe_x, 2.52, safe_z)
 	var yaw := atan2(-dir.x, -dir.z)
-	return _outdoor(Vector3(px, 2.52, safe_z), yaw, "salute", "salute", "none", 0.0, "march")
+	return _outdoor(Vector3(safe_x, 2.52, safe_z), yaw, "salute", "salute", "none", 0.0, "march")
 
 
 func _vball(team: int, slot_idx: int) -> Dictionary:
@@ -1559,7 +1564,7 @@ func _spawn_all_56_npcs() -> void:
 		# --- 2. Radar Ops 3 Shifts × 2 (6) ---
 		{"id": "radar_s1a", "name": "Thượng úy Đỗ Hoàng Nam", "role": "Trực Radar Ca 1 (00–08h)", "group": "radar", "military": true, "home": "marine_barracks", "work": "radar_ops", "slot": "radar_console_1", "appearance": pal_officer_khaki, "dialogues": PackedStringArray(["Báo cáo Thủ Trưởng! Ca trực đêm Radar quét 360° sạch mục tiêu lạ!", "Vòng quét PPI hiển thị rõ đường bay CASA-212 và tàu cá ngư dân ta!"])},
 		{"id": "radar_s1b", "name": "Trung sĩ Vũ Đình Hải", "role": "Trắc thủ Radar Ca 1", "group": "radar", "military": true, "home": "marine_barracks", "work": "radar_ops", "slot": "radar_console_2", "appearance": pal_sailor, "dialogues": PackedStringArray(["Thưa Thủ Trưởng, thiết bị máy hỏi – đáp hoạt động ổn định 100%!"])},
-		{"id": "radar_s2a", "name": "Trung úy Bùi Văn Long", "role": "Trực Radar Ca 2 (08–16h)", "group": "radar", "military": true, "home": "marine_barracks", "work": "radar_ops", "slot": "radar_console_1", "appearance": pal_officer_khaki, "dialogues": PackedStringArray(["Báo cáo Thủ Trưởng, tàu HQ-561 đang bám đúng luồng dẫn thủy vào Cảng Đất Liền!"])},
+		{"id": "radar_s2a", "name": "Trung úy Bùi Văn Long", "role": "Trực Radar Ca 2 (08–16h)", "group": "radar", "military": true, "home": "marine_barracks", "work": "radar_ops", "slot": "radar_console_1", "appearance": pal_officer_khaki, "dialogues": PackedStringArray(["Báo cáo Thủ Trưởng, tàu HQ-571 đang bám đúng luồng dẫn thủy vào Cảng Đất Liền!"])},
 		{"id": "radar_s2b", "name": "Hạ sĩ Ngô Quốc Bảo", "role": "Trắc thủ Radar Ca 2", "group": "radar", "military": true, "home": "marine_barracks", "work": "radar_ops", "slot": "radar_console_2", "appearance": pal_sailor, "dialogues": PackedStringArray(["Báo cáo Thủ trưởng! Hết ca 16h em xin phép ra sân bóng chuyền cùng anh em ạ!"])},
 		{"id": "radar_s3a", "name": "Thượng úy Nguyễn Tiến Dũng", "role": "Trực Radar Ca 3 (16–24h)", "group": "radar", "military": true, "home": "marine_barracks", "work": "radar_ops", "slot": "radar_console_1", "appearance": pal_officer_khaki, "dialogues": PackedStringArray(["Báo cáo Thủ Trưởng! Ca tối trực 100% quân số, theo dõi sát mọi hải trình ban đêm!"])},
 		{"id": "radar_s3b", "name": "Trung sĩ Hoàng Mạnh Cường", "role": "Trắc thủ Radar Ca 3", "group": "radar", "military": true, "home": "marine_barracks", "work": "radar_ops", "slot": "radar_console_3", "appearance": pal_sailor, "dialogues": PackedStringArray(["Báo cáo Thủ Trưởng, màn hình Sonar & Radar tầm xa đồng bộ hoàn hảo!"])},
@@ -1581,7 +1586,7 @@ func _spawn_all_56_npcs() -> void:
 		{"id": "av_2", "name": "Thượng úy Lý Văn Quân", "role": "Kỹ thuật Hàng không CASA-212", "group": "aviation", "military": true, "home": "marine_barracks", "work": "marine_barracks", "appearance": pal_aviation, "dialogues": PackedStringArray(["Báo cáo Thủ trưởng, xe bồn vừa tiếp đầy dầu cho máy bay tuần thám CASA-212!"])},
 		{"id": "met_1", "name": "Kỹ sư Trịnh Văn Hậu", "role": "Trưởng Trạm Khí Tượng", "group": "aviation", "military": false, "home": "meteo_station", "work": "meteo_station", "slot": "meteo_barograph", "appearance": pal_civ_a, "dialogues": PackedStringArray(["Chào Thủ Trưởng! Khí áp kế báo thời tiết Trường Sa 24h tới rất thuận lợi cho tàu thuyền!", "Dữ liệu gió và sóng biển được phát điện về đất liền mỗi 3 tiếng ạ!"])},
 		{"id": "met_2", "name": "Chị Đinh Thị Mai", "role": "Quan trắc viên Khí tượng", "group": "aviation", "military": false, "home": "guest_house", "work": "meteo_station", "slot": "meteo_radio", "appearance": pal_fem_sky, "dialogues": PackedStringArray(["Em chào Thủ Trưởng! Em vừa đo tốc độ gió ngoài cầu cảng xong ạ!"])},
-		{"id": "term_1", "name": "Chị Nguyễn Thị Thu Hà", "role": "Nhân viên Cảng Khách", "group": "aviation", "military": false, "home": "guest_house", "work": "mainland_terminal", "slot": "ticket_desk", "appearance": pal_fem_teal, "dialogues": PackedStringArray(["Chào Thủ Trưởng! Bảng LED Nhà Ga đã cập nhật lịch tàu HQ-561 cập bến 08:30 và 15:00 rồi ạ!"])},
+		{"id": "term_1", "name": "Chị Nguyễn Thị Thu Hà", "role": "Nhân viên Cảng Khách", "group": "aviation", "military": false, "home": "guest_house", "work": "mainland_terminal", "slot": "ticket_desk", "appearance": pal_fem_teal, "dialogues": PackedStringArray(["Chào Thủ Trưởng! Bảng LED Nhà Ga đã cập nhật lịch tàu HQ-571 cập bến 08:30 và 15:00 rồi ạ!"])},
 		{"id": "term_2", "name": "Anh Cao Minh Đức", "role": "Bưu tá Bưu cục Trường Sa", "group": "aviation", "military": false, "home": "guest_house", "work": "mainland_terminal", "slot": "postal_sort", "appearance": pal_civ_a, "dialogues": PackedStringArray(["Thủ Trưởng ơi, tàu đất liền vừa mang hơn 200 lá thư tay và bưu kiện cho cán bộ chiến sĩ!"])},
 
 		# --- 5. HQ-561 Mainland Visitors (4) ---

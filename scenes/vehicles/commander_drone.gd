@@ -508,16 +508,32 @@ func _process(delta: float) -> void:
 func _tick_launching(dt: float) -> void:
 	_launch_elapsed += dt
 	var u := clampf(_launch_elapsed / LAUNCH_DURATION_SEC, 0.0, 1.0)
-	# Smooth cubic ease-out lift from Commander's hand to +3.2m hover
+	# Smooth cubic ease-out lift from Commander's hand to +3.2m hover (with [M3] ceiling/roof raycast guard!)
 	var ease_u := 1.0 - pow(1.0 - u, 3.0)
 	var next_pos := _launch_start_pos.lerp(_launch_end_pos, ease_u)
+	var hit_ceiling := false
+	if is_inside_tree() and _ray_query != null:
+		var w3d := get_world_3d()
+		if w3d != null and w3d.direct_space_state != null:
+			var step_v := next_pos - global_position
+			if step_v.length_squared() > 0.00001:
+				var sdir := step_v.normalized()
+				_ray_query.from = global_position
+				_ray_query.to = next_pos + sdir * 0.45
+				var hit: Dictionary = w3d.direct_space_state.intersect_ray(_ray_query)
+				if not hit.is_empty():
+					var hpos: Vector3 = hit["position"] as Vector3
+					var hnorm: Vector3 = hit["normal"] as Vector3
+					next_pos = hpos + hnorm * 0.45
+					hit_ceiling = true
 	if dt > 0.0001:
 		_velocity = (next_pos - global_position) / dt
 	global_position = next_pos
 	_gimbal_yaw_offset_rad = lerp_angle(_gimbal_yaw_offset_rad, 0.0, clampf(dt * 8.0, 0.0, 1.0))
 
-	if u >= 1.0:
-		global_position = _launch_end_pos
+	if hit_ceiling or u >= 1.0:
+		if not hit_ceiling:
+			global_position = _launch_end_pos
 		_velocity = Vector3.ZERO
 		_state = DroneState.MANUAL
 
@@ -674,7 +690,7 @@ func _tick_rth(dt: float) -> void:
 			_gimbal_yaw_offset_rad = lerp_angle(_gimbal_yaw_offset_rad, 0.0, clampf(dt * 5.0, 0.0, 1.0))
 			if to_home_xz.length() <= 1.25:
 				_rth_phase = 2
-		2: # Phase 2: Smooth precision descent into Commander's hand hover position
+		2: # Phase 2: Smooth precision descent into Commander's hand hover position (with [M3] roof/canopy raycast guard!)
 			var diff := hand_pos - global_position
 			var dist := diff.length()
 			if dist <= 0.45 or _rth_timer > 75.0:
@@ -684,7 +700,26 @@ func _tick_rth(dt: float) -> void:
 			var approach_spd := clampf(dist * 2.2, 2.2, 8.5)
 			var desired_v := (diff / maxf(dist, 0.001)) * approach_spd
 			_velocity = _velocity.move_toward(desired_v, 18.0 * dt)
-			global_position += _velocity * dt
+			var step_rth := _velocity * dt
+			var blocked_by_roof := false
+			if is_inside_tree() and _ray_query != null and step_rth.length_squared() > 0.00001:
+				var w3d := get_world_3d()
+				if w3d != null and w3d.direct_space_state != null:
+					var rdir := step_rth.normalized()
+					_ray_query.from = global_position
+					_ray_query.to = global_position + step_rth + rdir * 0.45
+					var rhit: Dictionary = w3d.direct_space_state.intersect_ray(_ray_query)
+					if not rhit.is_empty():
+						var rpos: Vector3 = rhit["position"] as Vector3
+						var rnorm: Vector3 = rhit["normal"] as Vector3
+						global_position = rpos + rnorm * 0.45
+						_velocity = Vector3.ZERO
+						blocked_by_roof = true
+			if blocked_by_roof:
+				# Commander is standing under a roof/canopy (Market or DK1 overhang) -> stow safely without clipping roof!
+				_complete_stow_internal(true)
+				return
+			global_position += step_rth
 			var want_yaw := atan2(-_launch_home_fwd.x, -_launch_home_fwd.z)
 			if _player_ref != null and is_instance_valid(_player_ref):
 				var pf := _get_player_flat_forward(_player_ref)

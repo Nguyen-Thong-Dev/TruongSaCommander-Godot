@@ -19,7 +19,7 @@ const MARKET_GREETINGS: PackedStringArray = [
 	"[CHỢ TRƯỜNG SA] Cô Ba Hải Sản: Cá thu và mực ống tàu cá vừa cập Âu Tàu tươi rói, Thủ Trưởng thưởng thức nhé! (+15 Thể lực · Buff Hương Vị Chợ Đảo)",
 	"[CHỢ TRƯỜNG SA] Chị Tư Rau Xanh: Rau muống và cải xanh vườn đảo sáng nay mơn mởn lắm, bà con biếu Thủ Trưởng thêm phần canh ngọt! (+15 Thể lực)",
 	"[CHỢ TRƯỜNG SA] Chú Bảy Nước Mía: Mời Thủ Trưởng làm ly nước mía trà đá mát lạnh giữa gió biển Trường Sa cho khỏe người ạ! (+15 Thể lực)",
-	"[CHỢ TRƯỜNG SA] Bà con Thị trấn phấn khởi trò chuyện cùng Thủ Trưởng bên sạp trái cây và hàng nhu yếu phẩm tàu HQ-561 mới mang ra! (+15 Thể lực)",
+	"[CHỢ TRƯỜNG SA] Bà con Thị trấn phấn khởi trò chuyện cùng Thủ Trưởng bên sạp trái cây và hàng nhu yếu phẩm tàu HQ-571 mới mang ra! (+15 Thể lực)",
 	"[CHỢ TRƯỜNG SA] Ngư dân Âu Tàu vừa ghé quầy ngư cụ mua dây thừng, ai nấy đều cảm ơn Thủ Trưởng và bộ đội chăm lo đời sống chu đáo! (+15 Thể lực)",
 	"[CHỢ TRƯỜNG SA] Không khí chợ đảo rộn ràng tiếng cười quân dân, hoa Bàng Vuông tỏa bóng mát rượi hiên quán trà đá! (+15 Thể lực)",
 ]

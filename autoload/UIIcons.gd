@@ -197,7 +197,7 @@ func infer_icon_from_text(msg: String) -> String:
 		return "plane"
 	if lo.contains("xuồng") or lo.contains("cq-01") or lo.contains("tàu cá"):
 		return "boat"
-	if lo.contains("hq-561") or lo.contains("tàu ") or lo.contains("cầu cảng") or lo.contains("quân cảng"):
+	if lo.contains("hq-571") or lo.contains("hq-561") or lo.contains("tàu ") or lo.contains("cầu cảng") or lo.contains("quân cảng"):
 		return "ship"
 	if lo.contains("uaz") or lo.contains("jeep") or lo.contains("xe ") or lo.contains("công vụ") or lo.contains("ghế phụ"):
 		return "jeep"

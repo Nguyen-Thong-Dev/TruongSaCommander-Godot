@@ -31,6 +31,10 @@ var _btn_brake_pedal: Button = null
 var _btn_gas_pedal: Button = null
 var _gas_held: bool = false
 var _brake_held: bool = false
+var _gas_mouse_held: bool = false
+var _brake_mouse_held: bool = false
+var _gas_touch_id: int = -1
+var _brake_touch_id: int = -1
 var _update_timer: float = 0.0
 
 var _style_glass: StyleBoxFlat = null
@@ -214,19 +218,68 @@ func _build_ui() -> void:
 	_safe_root.add_child(_pedal_bar)
 
 	_btn_brake_pedal = _make_btn("Phanh", Vector2(70, 52), _style_pedal_brake, Color(1.0, 0.92, 0.90), "arrow_down", Color(1.0, 0.72, 0.66))
-	_btn_brake_pedal.button_down.connect(func() -> void: _set_pedal_state(_gas_held, true))
-	_btn_brake_pedal.button_up.connect(func() -> void: _set_pedal_state(_gas_held, false))
+	_btn_brake_pedal.button_down.connect(func() -> void:
+		_brake_mouse_held = true
+		_sync_pedal_state()
+	)
+	_btn_brake_pedal.button_up.connect(func() -> void:
+		_brake_mouse_held = false
+		_sync_pedal_state()
+	)
 	_pedal_bar.add_child(_btn_brake_pedal)
 
 	_btn_gas_pedal = _make_btn("Ga", Vector2(70, 52), _style_pedal_gas, Color(0.92, 1.0, 0.96), "arrow_up", Color(0.46, 0.98, 0.74))
-	_btn_gas_pedal.button_down.connect(func() -> void: _set_pedal_state(true, _brake_held))
-	_btn_gas_pedal.button_up.connect(func() -> void: _set_pedal_state(false, _brake_held))
+	_btn_gas_pedal.button_down.connect(func() -> void:
+		_gas_mouse_held = true
+		_sync_pedal_state()
+	)
+	_btn_gas_pedal.button_up.connect(func() -> void:
+		_gas_mouse_held = false
+		_sync_pedal_state()
+	)
 	_pedal_bar.add_child(_btn_gas_pedal)
+
+
+func _input(event: InputEvent) -> void:
+	if not visible or _active_vehicle == null or _pedal_bar == null or not _pedal_bar.is_visible_in_tree():
+		return
+	if event is InputEventScreenTouch:
+		var touch := event as InputEventScreenTouch
+		if touch.device == InputEvent.DEVICE_ID_EMULATION:
+			return
+		if touch.pressed:
+			if _btn_gas_pedal != null and _btn_gas_pedal.is_visible_in_tree() and _btn_gas_pedal.get_global_rect().has_point(touch.position) and _gas_touch_id == -1:
+				_gas_touch_id = touch.index
+				_sync_pedal_state()
+				get_viewport().set_input_as_handled()
+				return
+			if _btn_brake_pedal != null and _btn_brake_pedal.is_visible_in_tree() and _btn_brake_pedal.get_global_rect().has_point(touch.position) and _brake_touch_id == -1:
+				_brake_touch_id = touch.index
+				_sync_pedal_state()
+				get_viewport().set_input_as_handled()
+				return
+		else:
+			if touch.index == _gas_touch_id:
+				_gas_touch_id = -1
+				_sync_pedal_state()
+				return
+			if touch.index == _brake_touch_id:
+				_brake_touch_id = -1
+				_sync_pedal_state()
+				return
+
+
+func _sync_pedal_state() -> void:
+	_set_pedal_state(_gas_mouse_held or (_gas_touch_id != -1), _brake_mouse_held or (_brake_touch_id != -1))
 
 
 func _set_pedal_state(gas_on: bool, brake_on: bool) -> void:
 	_gas_held = gas_on
 	_brake_held = brake_on
+	if _btn_gas_pedal != null:
+		_btn_gas_pedal.modulate = Color(1.18, 1.25, 1.18, 1.0) if _gas_held else Color.WHITE
+	if _btn_brake_pedal != null:
+		_btn_brake_pedal.modulate = Color(1.25, 1.12, 1.12, 1.0) if _brake_held else Color.WHITE
 	if _active_vehicle != null and is_instance_valid(_active_vehicle) and _active_vehicle.has_method("set_touch_pedal"):
 		_active_vehicle.call("set_touch_pedal", 1.0 if _gas_held else 0.0, 1.0 if _brake_held else 0.0)
 
@@ -239,6 +292,11 @@ func show_for_vehicle(vehicle: Node, actions: Array[Dictionary]) -> void:
 	_active_vehicle = vehicle
 	_gas_held = false
 	_brake_held = false
+	_gas_mouse_held = false
+	_brake_mouse_held = false
+	_gas_touch_id = -1
+	_brake_touch_id = -1
+	_sync_pedal_state()
 	visible = (vehicle != null)
 	_detect_vehicle_kind()
 	set_actions(actions)
@@ -250,6 +308,14 @@ func hide_hud() -> void:
 		_active_vehicle.call("set_touch_pedal", 0.0, 0.0)
 	_gas_held = false
 	_brake_held = false
+	_gas_mouse_held = false
+	_brake_mouse_held = false
+	_gas_touch_id = -1
+	_brake_touch_id = -1
+	if _btn_gas_pedal != null:
+		_btn_gas_pedal.modulate = Color.WHITE
+	if _btn_brake_pedal != null:
+		_btn_brake_pedal.modulate = Color.WHITE
 	_active_vehicle = null
 	visible = false
 	set_actions([])

@@ -738,9 +738,10 @@ func _build_solar_streetlamps() -> void:
 		_add_lamp(xforms, Vector3(lx, PY, -109.5), PI)
 	for lz in [-210.0, -184.0, -154.0, -132.0]:
 		_add_lamp(xforms, Vector3(-55.5, PY, lz), PI * 0.5)
+	# [M7] Shifted East Plaza lamps inward to x=53.5 & SE corner lamp North to z=-137.4 -> 100% clear of Jeep x=56 / z=-135!
 	for lz in [-212.0, -184.0, -158.0]:
-		_add_lamp(xforms, Vector3( 55.5, PY, lz), -PI * 0.5)
-	_add_lamp(xforms, Vector3( 60.2, GY, -136.0), -PI * 0.5) # Just East of Kamaz SE corridor!
+		_add_lamp(xforms, Vector3( 53.5, PY, lz), -PI * 0.5)
+	_add_lamp(xforms, Vector3( 60.2, GY, -137.4), -PI * 0.5)
 
 	# 6. South Naval Causeway (x=6.5 facing +X, x=21.5 facing -X)
 	for lz in [-92.0, -68.0, -44.0, -22.0]:

@@ -81,7 +81,7 @@ const CHAUFFEUR_DESTINATIONS: Array[Dictionary] = [
 	{"id": "market", "short": "Chợ Đảo", "name": "Chợ Thị Trấn Trường Sa", "pos": Vector3(-83.0, 2.52, -196.0)},
 	{"id": "town", "short": "Thị Trấn", "name": "Bệnh Xá / Thị Trấn", "pos": Vector3(-142.0, 2.48, -172.0)},
 	{"id": "pier", "short": "Quân Cảng", "name": "Đầu Cầu Cảng Quân Sự", "pos": Vector3(14.0, 2.52, -72.0)},
-	{"id": "mainland_port", "short": "Cảng Khách", "name": "Cảng Hành Khách", "pos": Vector3(-34.0, 2.85, -42.0)},
+	{"id": "mainland_port", "short": "Cảng Khách", "name": "Cảng Hành Khách", "pos": Vector3(-34.0, 2.85, -38.5)},
 	{"id": "lock", "short": "Âu Tàu", "name": "Âu Tàu", "pos": Vector3(-174.0, 2.48, -146.0)},
 ]
 
@@ -108,8 +108,8 @@ const ROAD_GRAPH_NODES: Array[Vector3] = [
 	Vector3(-24.0, 2.52, -114.0),  # 16: Plaza SW / Mainland Port Axis
 	Vector3(-24.0, 2.52, -106.0),  # 17: Grand Welcome Arch Center
 	Vector3(-24.0, 2.52,  -72.0),  # 18: West Mainland Port Causeway Mid
-	Vector3(-24.0, 2.85,  -42.0),  # 19: Mainland Port Quay Entry
-	Vector3(-34.0, 2.85,  -42.0),  # 20: Mainland Passenger Port Stand (Cảng Hành Khách)
+	Vector3(-24.0, 2.85,  -38.5),  # 19: Mainland Port Quay Entry (clear South of Waiting Hall & flowerbed!)
+	Vector3(-34.0, 2.85,  -38.5),  # 20: Mainland Passenger Port Stand (Cảng Hành Khách)
 	Vector3( 24.0, 2.52, -232.0),  # 21: Plaza North Airfield Approach
 	Vector3( 24.0, 2.52, -254.0),  # 22: Relocated Airfield Main Gate Center
 	Vector3( 24.0, 2.52, -261.0),  # 23: Airfield South Service Road
@@ -2011,7 +2011,7 @@ func get_active_destination_index() -> int:
 func get_orderly_status_text() -> String:
 	if _drive_mode == DriveMode.CHAUFFEUR_DRIVING:
 		var dist_m := int(round(Vector2(_ai_dest_pos.x - global_position.x, _ai_dest_pos.z - global_position.z).length()))
-		return "Công vụ Hùng · %d km/h · → %s (%dm)" % [int(round(_speed_kmh)), _ai_dest_name, dist_m]
+		return "Công vụ Hùng · %d km/h · -> %s (%dm)" % [int(round(_speed_kmh)), _ai_dest_name, dist_m]
 	if _drive_mode == DriveMode.CHAUFFEUR_IDLE:
 		return "Ghế Phụ UAZ-469 · Công vụ Hùng chờ lệnh điểm đến"
 	if _drive_mode == DriveMode.ORDERLY_SUMMON:

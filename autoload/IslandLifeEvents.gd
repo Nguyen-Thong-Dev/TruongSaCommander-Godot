@@ -42,7 +42,7 @@ const DIARY_CATALOG: Array[Dictionary] = [
 	{"id": "d10", "title": "10. Nén Hương Bình An Tại Chùa Trường Sa Lớn", "text": "Tiếng chuông chùa ngân vang giữa sóng biển. Cầu cho quốc thái dân an, sóng yên biển lặng, mọi chuyến hải trình bình an."},
 	{"id": "d11", "title": "11. Bữa Cơm Liên Hoan Hải Sản & Rau Xanh Đảo", "text": "Cá tươi Âu tàu kho tộ cùng rau cải xanh mướt hái tận vườn — hương vị mộc mạc mà ấm áp tình đồng đội."},
 	{"id": "d12", "title": "12. Cứu Hộ Tàu Cá Hỏng Máy Giữa Trùng Khơi", "text": "Không để bất kỳ ngư dân nào đơn độc giữa đại dương. Tàu cá đã được lai dắt an toàn về Âu tàu Trường Sa!"},
-	{"id": "d13", "title": "13. Chuyến Tàu HQ-561 Mang Quà & Thư Đất Liền", "text": "Còi tàu HQ-561 vang lên từ chân trời mang theo hàng trăm lá thư tay và tình cảm nồng hậu từ đất liền."},
+	{"id": "d13", "title": "13. Chuyến Tàu HQ-571 Mang Quà & Thư Đất Liền", "text": "Còi tàu HQ-571 vang lên từ chân trời mang theo hàng trăm lá thư tay và tình cảm nồng hậu từ đất liền."},
 	{"id": "d14", "title": "14. Trao Quà & Sách Vở Tận Tay Trường Tiểu Học", "text": "Tiếng cười reo vang của các cháu nhỏ khi ôm bộ sách truyện và bút màu mới gửi ra từ Hà Nội và TP.HCM."},
 	{"id": "d15", "title": "15. Thăm Hỏi & Tặng Quà 6 Hộ Dân Thị Trấn", "text": "Tình quân dân cá nước bền chặt trong từng ngôi nhà mái ngói đỏ giữa Trường Sa Lớn."},
 	{"id": "d16", "title": "16. Gửi Quà Động Viên Ngư Dân Âu Tàu", "text": "Bà con ngư dân xúc động nhận lá cờ Tổ quốc mới và hộp thuốc y tế trước chuyến đánh bắt xa bờ."},
@@ -230,11 +230,11 @@ func issue_storm_prep_action(prep_id: String) -> String:
 # ==============================================================================
 func start_hq561_gift_chain() -> String:
 	if _last_gift_pickup_day == GameState.day_count:
-		var cd_msg := "[DÂN VẬN] Hôm nay Thủ Trưởng đã tiếp nhận đủ 4 kiện quà HQ-561 rồi! Hãy trao tận tay bà con & chiến sĩ hoặc chờ chuyến tàu ngày mai."
+		var cd_msg := "[DÂN VẬN] Hôm nay Thủ Trưởng đã tiếp nhận đủ 4 kiện quà HQ-571 rồi! Hãy trao tận tay bà con & chiến sĩ hoặc chờ chuyến tàu ngày mai."
 		life_event_announced.emit(cd_msg)
 		return cd_msg
 	if IslandCommandManager != null and not IslandCommandManager.is_hq561_available_for_gifts():
-		var wait_msg := "[HẠM ĐỘI] Tàu tiếp tế HQ-561 hiện đang ngoài khơi! Hãy chờ tàu cập Cảng Đất Liền (08:30–11:30 / 15:00–18:00) hoặc mở Tablet -> Chỉ Huy gọi chuyến tiếp tế khẩn cấp."
+		var wait_msg := "[HẠM ĐỘI] Tàu tiếp tế HQ-571 hiện đang ngoài khơi! Hãy chờ tàu cập Cảng Đất Liền (08:30–11:30 / 15:00–18:00) hoặc mở Tablet -> Chỉ Huy gọi chuyến tiếp tế khẩn cấp."
 		life_event_announced.emit(wait_msg)
 		return wait_msg
 	_last_gift_pickup_day = GameState.day_count
@@ -245,7 +245,7 @@ func start_hq561_gift_chain() -> String:
 	unlock_diary("d13")
 	if AudioManager != null:
 		AudioManager.play_ship_horn()
-	var msg := "[DÂN VẬN] Đã tiếp nhận 4 kiện Quà & Thư Đất Liền từ tàu HQ-561! Hãy vào phòng tương tác hoặc trò chuyện trao tận tay Trường Học, Thị Trấn, Âu Tàu và DK1/15!"
+	var msg := "[DÂN VẬN] Đã tiếp nhận 4 kiện Quà & Thư Đất Liền từ tàu HQ-571! Hãy vào phòng tương tác hoặc trò chuyện trao tận tay Trường Học, Thị Trấn, Âu Tàu và DK1/15!"
 	life_event_announced.emit(msg)
 	life_data_changed.emit()
 	return msg

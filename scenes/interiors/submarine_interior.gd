@@ -29,10 +29,10 @@ const SCREEN_REDRAW_INTERVAL: float = 0.10 # ~10 Hz Metal throttle
 
 const BULKHEAD_Z: Array[float] = [15.5, 4.5, -5.5, -15.5]
 const BULKHEAD_LABELS: Array[String] = [
-	"Khoang Ngư Lôi ↔ Phòng Chỉ Huy CIC",
-	"Phòng Chỉ Huy CIC ↔ Khoang Sĩ Quan",
-	"Khoang Sĩ Quan ↔ Bếp Tàu Ngầm",
-	"Bếp Tàu Ngầm ↔ Khoang Máy Diesel-Điện",
+	"Khoang Ngư Lôi <-> Phòng Chỉ Huy CIC",
+	"Phòng Chỉ Huy CIC <-> Khoang Sĩ Quan",
+	"Khoang Sĩ Quan <-> Bếp Tàu Ngầm",
+	"Bếp Tàu Ngầm <-> Khoang Máy Diesel-Điện",
 ]
 
 var _building_id: String = "submarine_interior"

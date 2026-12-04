@@ -1163,8 +1163,8 @@ func _build_right_screen_template() -> Image:
 	img.fill_rect(Rect2i(0, 0, SCREEN_W, 34), Color(0.56, 0.10, 0.10, 1.0))
 	img.fill_rect(Rect2i(0, 34, SCREEN_W, 2), Color(0.96, 0.80, 0.24, 1.0))
 	_draw_text(img, "THÔNG TIN ĐẢO & QUÂN DÂN", 18, 12, 2, Color(1.0, 0.92, 0.56, 1.0))
-	# Subtle section divider lines
-	for dy: int in [88, 146, 206, 248]:
+	# Subtle section divider lines matched to enlarged sc=2 typography [M11]
+	for dy: int in [96, 152, 208, 246]:
 		img.fill_rect(Rect2i(14, dy, SCREEN_W - 28, 1), Color(0.14, 0.36, 0.52, 1.0))
 	_draw_rect_outline(img, 2, 2, SCREEN_W - 4, SCREEN_H - 4, Color(0.20, 0.62, 0.84, 1.0))
 	return img
@@ -1323,23 +1323,20 @@ func _refresh_live_tactical_screens() -> void:
 	_tex_center.update(_img_center)
 
 	# ------------------------------------------------------------------
-	# 3. RIGHT SCREEN: THÔNG TIN ĐẢO & QUÂN DÂN
+	# 3. RIGHT SCREEN: THÔNG TIN ĐẢO & QUÂN DÂN ([M11] Enlarged crisp 2x text!)
 	# ------------------------------------------------------------------
 	_img_right.blit_rect(_bg_right, Rect2i(0, 0, SCREEN_W, SCREEN_H), Vector2i.ZERO)
-	_draw_text(_img_right, "GIỜ ĐẢO: %s  |  NGÀY %d" % [clock_str, day_num], 16, 46, 2, Color(0.46, 0.96, 1.0, 1.0))
-	_draw_text(_img_right, "THỜI TIẾT: %s  |  GIÓ %.1f M/S  |  SÓNG %.2f M" % [weather_vi, wind_mps, wave_m], 16, 70, 1, Color(0.88, 0.95, 1.0, 1.0))
+	_draw_text(_img_right, "GIỜ %s | NGÀY %d" % [clock_str, day_num], 16, 46, 2, Color(0.46, 0.96, 1.0, 1.0))
+	_draw_text(_img_right, "%s · GIÓ %.0fM/S · SÓNG %.1fM" % [weather_vi.left(14), wind_mps, wave_m], 16, 74, 2, Color(0.90, 0.96, 1.0, 1.0))
 
 	var sscd_col := Color(1.0, 0.36, 0.30, 1.0) if alert_active else Color(0.36, 1.0, 0.58, 1.0)
-	_draw_text(_img_right, "TRỰC SSCĐ: 100% (5 CHỐT GÁC · 3 TRẬN ĐỊA · 6 SĨ QUAN HQ)", 16, 98, 1, sscd_col)
-	_draw_text(_img_right, "NHÀ GIÀN DK1/15: AN TOÀN · 5 CHIẾN SĨ TRỰC ĐÀI", 16, 118, 1, Color(1.0, 0.86, 0.40, 1.0))
-	_draw_text(_img_right, "CỨU HỘ & TUẦN TRA: CSB 8002 · KILO 636 HQ-182", 16, 132, 1, Color(0.62, 0.90, 1.0, 1.0))
+	_draw_text(_img_right, "SSCĐ: 100% · 3 TRẬN ĐỊA · 6 HQ", 16, 104, 2, sscd_col)
+	_draw_text(_img_right, "DK1/15: AN TOÀN · 5 CHIẾN SĨ", 16, 132, 2, Color(1.0, 0.86, 0.40, 1.0))
 
-	_draw_text(_img_right, "TIẾP TẾ DK1 VN-8618 (%d CHUYẾN):" % dk1_heli_delivered, 16, 156, 1, Color(1.0, 0.88, 0.42, 1.0))
-	_draw_text(_img_right, dk1_heli_status.left(48), 22, 172, 1, Color(0.94, 0.97, 1.0, 1.0))
-	_draw_text(_img_right, "TÀU HQ-571: %s" % _shorten_hq571_status(hq571_status).left(38), 16, 190, 1, Color(0.76, 0.92, 1.0, 1.0))
+	_draw_text(_img_right, "VN-8618: %d CHUYẾN TIẾP TẾ DK1" % dk1_heli_delivered, 16, 160, 2, Color(1.0, 0.88, 0.42, 1.0))
+	_draw_text(_img_right, "CSB 8002 · KILO 182 · HQ-571", 16, 188, 2, Color(0.72, 0.94, 1.0, 1.0))
 
-	_draw_text(_img_right, "CHỢ THỊ TRẤN TRƯỜNG SA: SÁNG 06H30 · CHIỀU 15H30", 16, 216, 1, Color(0.68, 0.98, 0.74, 1.0))
-	_draw_text(_img_right, "BỆNH XÁ QUÂN DÂN Y: TRỰC 24/7 · 6 HỘ DÂN AN KHANG", 16, 232, 1, Color(0.84, 0.96, 0.92, 1.0))
+	_draw_text(_img_right, "CHỢ ĐẢO 06H30 · BỆNH XÁ 24/7", 16, 218, 2, Color(0.72, 0.98, 0.78, 1.0))
 
 	# Live telemetry activity equalizer bar along bottom strip
 	for bi: int in range(28):

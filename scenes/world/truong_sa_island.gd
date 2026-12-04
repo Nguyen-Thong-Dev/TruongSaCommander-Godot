@@ -562,13 +562,14 @@ func _build_central_landmarks() -> void:
 	WorldBuilderUtils.add_box(fp, Vector3(0.0, 0.99, 0.0), Vector3(4.2, 0.30, 4.2), m_granite, true, true)
 	WorldBuilderUtils.add_box(fp, Vector3(0.0, 1.16, 0.0), Vector3(4.34, 0.06, 4.34), m_gold, false, false)
 
-	# Open Ceremonial Stair Entry from the South (+Z) with flanked stepped granite cheek walls
+	# [M4] Open Ceremonial Stair Entry from the South (+Z) with solid colliders & smooth walkable stair ramp!
 	for si: int in range(4):
 		var sy := 0.14 + float(si) * 0.28
 		var sz := 4.35 - float(si) * 0.62
-		WorldBuilderUtils.add_box(fp, Vector3(0.0, sy, sz), Vector3(2.85, 0.28, 0.66), m_white if (si % 2 == 1) else m_granite, false, false)
+		WorldBuilderUtils.add_box(fp, Vector3(0.0, sy, sz), Vector3(2.85, 0.28, 0.66), m_white if (si % 2 == 1) else m_granite, true, false)
+	WorldBuilderUtils.add_collider_ramp(fp, Vector3(0.0, 0.0, 4.72), Vector3(0.0, 1.14, 2.12), 2.82, 0.12)
 	for sx: float in [-1.58, 1.58]:
-		WorldBuilderUtils.add_box(fp, Vector3(sx, 0.42, 3.65), Vector3(0.28, 0.84, 2.25), m_granite, false, false)
+		WorldBuilderUtils.add_box(fp, Vector3(sx, 0.42, 3.65), Vector3(0.28, 0.84, 2.25), m_granite, true, false)
 		WorldBuilderUtils.add_box(fp, Vector3(sx, 0.86, 3.65), Vector3(0.34, 0.07, 2.32), m_gold, false, false)
 
 	# Low Stone Balustrades on West, North & East (plus short South return wings outside stair opening!)
@@ -666,10 +667,11 @@ func _build_central_landmarks() -> void:
 		WorldBuilderUtils.add_pitched_gable_roof(hq, Vector3(wx_c, 11.20, 5.85), 3.3, 1.8, 0.78, m_roof, m_white, 0.25, true, false)
 		WorldBuilderUtils.add_recessed_window(hq, Vector3(wx_c, 10.58, 6.66), 0.0, 1.45, 0.95, false, false)
 
-	# Grand Granite South Portico (local x in [-5.8, +5.8], z in [+6.9, +9.60] -> Door (0, +10.8) & Pots (+/-6.5, +9.8) 100% CLEAR!)
-	WorldBuilderUtils.add_box(hq, Vector3(0.0, 0.16, 8.25), Vector3(11.6, 0.32, 2.70), m_granite, false, false)
-	WorldBuilderUtils.add_box(hq, Vector3(0.0, 0.10, 9.80), Vector3(12.0, 0.20, 0.44), m_granite, false, false)
-	WorldBuilderUtils.add_box(hq, Vector3(0.0, 0.045, 10.18), Vector3(12.4, 0.09, 0.38), m_granite, false, false)
+	# [M4] Grand Granite South Portico with solid colliders & smooth walkable stair ramp (no 32cm foot sinking!)
+	WorldBuilderUtils.add_box(hq, Vector3(0.0, 0.16, 8.25), Vector3(11.6, 0.32, 2.70), m_granite, true, false)
+	WorldBuilderUtils.add_box(hq, Vector3(0.0, 0.10, 9.80), Vector3(12.0, 0.20, 0.44), m_granite, true, false)
+	WorldBuilderUtils.add_box(hq, Vector3(0.0, 0.045, 10.18), Vector3(12.4, 0.09, 0.38), m_granite, true, false)
+	WorldBuilderUtils.add_collider_ramp(hq, Vector3(0.0, 0.0, 10.42), Vector3(0.0, 0.32, 9.56), 11.4, 0.08)
 	# Red-carpeted ceremonial steps flowing from portico threshold down to South plaza approach!
 	WorldBuilderUtils.add_box(hq, Vector3(0.0, 0.332, 8.28), Vector3(3.30, 0.025, 2.66), m_red, false, false)
 	WorldBuilderUtils.add_box(hq, Vector3(0.0, 0.212, 9.80), Vector3(3.30, 0.025, 0.46), m_red, false, false)
@@ -1433,6 +1435,18 @@ func _build_airfield_and_jog_track() -> void:
 	WorldBuilderUtils.add_box(heli, Vector3(-2.6, 0.185, 0), Vector3(1.1, 0.02, 7.6), m_yellow, false, false)
 	WorldBuilderUtils.add_box(heli, Vector3( 2.6, 0.185, 0), Vector3(1.1, 0.02, 7.6), m_yellow, false, false)
 	WorldBuilderUtils.add_box(heli, Vector3( 0.0, 0.185, 0), Vector3(5.6, 0.02, 1.1), m_yellow, false, false)
+
+	# [H9] Dedicated Resupply Helipad H_Supply (156, 2.52, -266) — top Y = 2.66m flush under VN-8618 wheels (0cm gap!)
+	var heli_sup := Node3D.new()
+	heli_sup.name = "HelipadH_Supply"
+	heli_sup.position = Vector3(156.0, OceanPhysics.ISLAND_PLAZA_Y, -266.0)
+	add_child(heli_sup)
+	WorldBuilderUtils.add_cylinder(heli_sup, Vector3(0, 0.07, 0), 9.6, 9.9, 0.14, m_rwy, true, false, 24)
+	WorldBuilderUtils.add_cylinder(heli_sup, Vector3(0, 0.145, 0), 8.0, 8.0, 0.016, m_yellow, false, false, 24)
+	WorldBuilderUtils.add_cylinder(heli_sup, Vector3(0, 0.151, 0), 7.4, 7.4, 0.016, m_rwy, false, false, 24)
+	WorldBuilderUtils.add_box(heli_sup, Vector3(-2.1, 0.160, 0), Vector3(0.92, 0.016, 6.2), m_yellow, false, false)
+	WorldBuilderUtils.add_box(heli_sup, Vector3( 2.1, 0.160, 0), Vector3(0.92, 0.016, 6.2), m_yellow, false, false)
+	WorldBuilderUtils.add_box(heli_sup, Vector3( 0.0, 0.160, 0), Vector3(4.6, 0.016, 0.92), m_yellow, false, false)
 
 	# 1.05km Closed Perimeter Jogging Track (x in [-186,+186], z in [-356,-250], Y = 2.495 -> 0 Z-fighting!)
 	var track_y := OceanPhysics.ISLAND_JOG_TRACK_Y

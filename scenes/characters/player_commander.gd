@@ -516,6 +516,8 @@ func apply_look_delta(delta_px: Vector2) -> void:
 		deg_to_rad(max_pitch_deg)
 	)
 	_camera_pivot.rotation.x = _pitch_rad
+	if _is_swimming and OceanPhysics != null:
+		_clamp_swim_tpp_camera(OceanPhysics.sample_wave_height(global_position.x, global_position.z))
 
 
 func request_jump() -> void:
@@ -692,8 +694,11 @@ func _physics_process(delta: float) -> void:
 		var dy := target_y - global_position.y
 		velocity.y += (dy * 18.0 - velocity.y * 6.8) * delta
 		velocity.y = clampf(velocity.y, -4.2, 4.2)
+		# [C2] Smooth ramp-climb assist so swimming onto submerged DK1/shore ramps glides straight onto dry stairs!
+		if is_on_floor() and submerge_depth < 1.38 and velocity.y < -0.6:
+			velocity.y = -0.6
 		var wants_climb := _jump_requested or Input.is_key_pressed(KEY_SPACE)
-		if wants_climb and is_on_floor() and submerge_depth < 1.15:
+		if wants_climb and is_on_floor() and submerge_depth < 1.35:
 			velocity.y = 3.6
 		_jump_requested = false
 		target_speed = (SWIM_SPRINT_SPEED if is_sprinting else SWIM_SPEED) * speed_mult
@@ -745,6 +750,7 @@ func _physics_process(delta: float) -> void:
 			var min_pivot_y := (wave_y + 0.34) - global_position.y
 			var want_pivot_y := maxf(_base_cam_pivot_y, min_pivot_y)
 			_camera_pivot.position.y = lerpf(_camera_pivot.position.y, want_pivot_y, clampf(delta * 12.0, 0.0, 1.0))
+		_clamp_swim_tpp_camera(wave_y)
 		if _swim_ripple_mesh != null:
 			_swim_ripple_t += delta * (1.8 + horiz_spd * 0.45)
 			var pulse := 0.86 + 0.24 * sin(_swim_ripple_t * 2.2)
@@ -754,6 +760,9 @@ func _physics_process(delta: float) -> void:
 				_swim_ripple_mat.albedo_color.a = clampf(0.42 + horiz_spd * 0.11, 0.42, 0.84)
 		_step_dist_accum = 0.0
 	else:
+		if _camera != null and (_camera.position.x != 0.0 or _camera.position.y != 0.0):
+			_camera.position.x = 0.0
+			_camera.position.y = 0.0
 		if _camera_pivot != null and absf(_camera_pivot.position.y - _base_cam_pivot_y) > 0.002:
 			_camera_pivot.position.y = lerpf(_camera_pivot.position.y, _base_cam_pivot_y, clampf(delta * 10.0, 0.0, 1.0))
 		# Footstep cadence audio (grass / concrete / wood)
@@ -823,6 +832,27 @@ func _physics_process(delta: float) -> void:
 		HumanoidRigHelper.apply_pose(_rig, anim_name, _anim_phase, move_ratio, clampf(delta * 14.0, 0.0, 1.0))
 	elif _avatar_root != null:
 		_avatar_root.rotation.y = 0.0
+
+
+func _process(_delta: float) -> void:
+	if _is_swimming and is_third_person and OceanPhysics != null:
+		_clamp_swim_tpp_camera(OceanPhysics.sample_wave_height(global_position.x, global_position.z))
+
+
+func _clamp_swim_tpp_camera(wave_y: float) -> void:
+	if _camera == null or not is_instance_valid(_camera):
+		return
+	if not _is_swimming or not is_third_person:
+		if _camera.position.x != 0.0 or _camera.position.y != 0.0:
+			_camera.position.x = 0.0
+			_camera.position.y = 0.0
+		return
+	_camera.position.x = 0.0
+	_camera.position.y = 0.0
+	var min_cam_y := wave_y + 0.28
+	var cur_gp := _camera.global_position
+	if cur_gp.y < min_cam_y:
+		_camera.global_position = Vector3(cur_gp.x, min_cam_y, cur_gp.z)
 
 
 func _detect_footstep_surface() -> String:

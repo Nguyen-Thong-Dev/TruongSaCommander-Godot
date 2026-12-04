@@ -739,12 +739,12 @@ func _build_s400_site(
 	var gen_pos := Vector3(gate_side * 0.4, 0.08, cmd_z + 0.3)
 	_append_generator_trailer(st, site, gen_pos, cmd_yaw)
 
-	# Secondary low camo netting canopy over Generator & front/mid 55K6E shelter (mirrored cleanly so >= 1.85m clear of rear 8m comms mast on BOTH NW & NE!)
-	var cg_x0: float = (cmd_pos.x - 1.4) if mirror_east else (gen_pos.x - 3.4)
-	var cg_x1: float = (gen_pos.x + 3.4) if mirror_east else (cmd_pos.x + 1.4)
+	# [H8] Secondary low camo netting canopy over Generator & front/mid 55K6E shelter (+1.2m wider Z & 0 end posts -> 0 pole/truck overlap!)
+	var cg_x0: float = (cmd_pos.x - 1.4) if mirror_east else (gen_pos.x - 4.0)
+	var cg_x1: float = (gen_pos.x + 4.0) if mirror_east else (cmd_pos.x + 1.4)
 	_append_camo_gantry(
 		st, _st_camo_all, site, world_pos,
-		Rect2(cg_x0, cmd_z - 3.4, cg_x1 - cg_x0, 6.8),
+		Rect2(cg_x0, cmd_z - 4.0, cg_x1 - cg_x0, 8.0),
 		4.85, []
 	)
 
@@ -850,17 +850,17 @@ func _build_bastion_se_site() -> void:
 
 	# 6. K-342P Transloader / Reloader Truck (2 spare P-800 Oniks canisters + folding hydraulic jib crane + ammo crates)
 	var reload_pos := Vector3(-6.2, 0.08, 5.4)
-	var crates_pos := Vector3(-6.2, 0.08, 9.0)
+	var crates_pos := Vector3(-6.2, 0.08, 8.7)
 	_append_k342p_reloader_and_crates(st, site, reload_pos, -PI * 0.5, crates_pos)
 
 	# 7. Compact Mobile Diesel Power Generator Trailer tucked NW of Bunker
 	var gen_pos := Vector3(-15.0, 0.08, -7.8)
 	_append_generator_trailer(st, site, gen_pos, PI * 0.5)
 
-	# 8. Camouflage Netting Gantry over K-342P Reload & Munitions Bay (leaving both K-340P launch arcs 100% open!)
+	# 8. [H8] Camouflage Netting Gantry over K-342P Reload & Munitions Bay (+1.6m wider X, posts ONLY along N/S flanks -> 0 truck/crate intersection!)
 	_append_camo_gantry(
 		st, _st_camo_all, site, BASTION_SE_POS,
-		Rect2(-11.8, 2.6, 11.2, 7.4),
+		Rect2(-12.6, 2.5, 12.8, 7.9),
 		5.0, []
 	)
 
@@ -1757,11 +1757,14 @@ func _append_camo_gantry(
 		z_lines.append(lerpf(z0, z1, float(iz) / float(nz)))
 	z_lines.append(z1)
 
-	# Perimeter olive steel pipe posts + bolted steel base plates + diagonal knee braces
+	# [H8] Perimeter steel pipe posts ONLY on the 2 open-drive-through flanking sides + 4 outer corners!
+	# - TEL bays (open_slots non-empty, vehicles along Z): posts strictly on West/East flanks (ix==0 or ix==last) -> North/South drive lanes 100% clear!
+	# - Command/Reloader bays (vehicles along X): posts strictly on North/South flanks (iz==0 or iz==last) -> West/East vehicle front/rear 100% clear!
+	var flank_along_z := (not open_slots.is_empty()) or (rect.size.y > rect.size.x)
 	for ix: int in range(x_lines.size()):
 		for iz: int in range(z_lines.size()):
-			var is_edge: bool = (ix == 0 or ix == x_lines.size() - 1 or iz == 0 or iz == z_lines.size() - 1)
-			if not is_edge:
+			var place_post: bool = (ix == 0 or ix == x_lines.size() - 1) if flank_along_z else (iz == 0 or iz == z_lines.size() - 1)
+			if not place_post:
 				continue
 			var px: float = x_lines[ix]
 			var pz: float = z_lines[iz]

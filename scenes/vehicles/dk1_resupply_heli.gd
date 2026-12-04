@@ -186,12 +186,12 @@ func is_using_hover_sling() -> bool:
 	return _use_hover_sling
 
 
-func is_player_heli_occupying_dk1() -> bool:
+func is_player_heli_occupying_dk1(clearance_m: float = PLAYER_HELI_CLEARANCE_M) -> bool:
 	if _player_heli == null or not is_instance_valid(_player_heli):
 		return false
 	var gp := _player_heli.global_position
 	var hdist := Vector2(gp.x - PAD_DK1.x, gp.z - PAD_DK1.z).length()
-	return hdist <= PLAYER_HELI_CLEARANCE_M
+	return hdist <= clearance_m
 
 
 # ==============================================================================
@@ -324,8 +324,8 @@ func _tick_approach_dk1(dt: float) -> void:
 	_rotor_rpm = 1.0
 	_update_sling_visual(0.0, false)
 
-	# Continuous live safety check: if Commander's EC-225 is occupying DK1 pad (<= 18m), switch seamlessly to hover-sling!
-	_use_hover_sling = is_player_heli_occupying_dk1()
+	# [M6] Continuous 2-way safety check: if Commander's EC-225 is within 35m of DK1 pad, yield seamlessly to East hover-sling!
+	_use_hover_sling = is_player_heli_occupying_dk1(35.0)
 	var goal_pos := HOVER_SLING_DK1 if _use_hover_sling else PAD_DK1
 
 	var cur_xz := Vector2(global_position.x, global_position.z)
@@ -403,13 +403,19 @@ func _tick_unloading_dk1(dt: float) -> void:
 			_sling_len = 0.0
 			_update_sling_visual(0.0, false)
 	else:
-		# Landed cleanly on DK1 Helipad H (1555, 17.5, 1315)
-		global_position = PAD_DK1
-		_update_sling_visual(0.0, false)
-		var target_rpm := 0.65 if _phase_timer < 17.5 else 1.0
-		_rotor_rpm = move_toward(_rotor_rpm, target_rpm, dt * 0.25)
-		if _phase_timer >= 4.0 and not _delivery_done_this_sortie:
-			_deliver_resupply_cargo()
+		# [M6] If Commander's EC-225 enters within 35m of DK1 while VN-8618 is parked on PAD_DK1, immediately lift into East hover-sling (+11m)!
+		if is_player_heli_occupying_dk1(35.0):
+			_use_hover_sling = true
+			_rotor_rpm = 1.0
+			radio_announced.emit("[KHÔNG QUÂN HẢI QUÂN] VN-8618 cất cánh nhường sàn đáp H DK1/15 cho trực thăng Thủ Trưởng, chuyển sang treo cẩu phía Đông!")
+		else:
+			# Landed cleanly on DK1 Helipad H (1555, 17.5, 1315)
+			global_position = PAD_DK1
+			_update_sling_visual(0.0, false)
+			var target_rpm := 0.65 if _phase_timer < 17.5 else 1.0
+			_rotor_rpm = move_toward(_rotor_rpm, target_rpm, dt * 0.25)
+			if _phase_timer >= 4.0 and not _delivery_done_this_sortie:
+				_deliver_resupply_cargo()
 
 	if _phase_timer >= UNLOADING_DURATION:
 		if not _delivery_done_this_sortie:

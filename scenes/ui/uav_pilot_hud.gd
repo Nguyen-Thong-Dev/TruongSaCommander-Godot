@@ -260,6 +260,9 @@ func _build_ui() -> void:
 	_lbl_callsign.add_theme_font_size_override("font_size", 12)
 	_lbl_callsign.add_theme_color_override("font_color", Color(0.94, 0.99, 1.0))
 	_lbl_callsign.text = "UAV-01 · Trinh Sát Biển"
+	_lbl_callsign.clip_text = true
+	_lbl_callsign.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	_lbl_callsign.custom_minimum_size = Vector2(128.0, 16.0)
 	_lbl_callsign.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	top_hb.add_child(_lbl_callsign)
 
@@ -1065,13 +1068,15 @@ func _apply_safe_area() -> void:
 		_heading_tape.offset_left = -tape_hw
 		_heading_tape.offset_right = tape_hw
 
-	# Clamp top-left status pill width so it NEVER touches top-center heading tape
+	# [M2] Clamp top-left status pill & callsign <= 210px so it NEVER overlaps top-center HeadingTape on compact iPhone!
 	var tape_left_x := safe_w * 0.5 - (106.0 if safe_w < 920.0 else 132.0)
-	var max_left_w := clampf(tape_left_x - 12.0, 170.0, 340.0)
+	var max_left_w := clampf(tape_left_x - 14.0, 156.0, 210.0)
 	if _top_left_vb != null:
 		_top_left_vb.offset_right = max_left_w
+	if _lbl_callsign != null:
+		_lbl_callsign.custom_minimum_size = Vector2(clampf(max_left_w - 88.0, 72.0, 134.0), 16.0)
 	if _lbl_status != null:
-		_lbl_status.custom_minimum_size = Vector2(minf(max_left_w - 18.0, 290.0), 14.0)
+		_lbl_status.custom_minimum_size = Vector2(minf(max_left_w - 18.0, 192.0), 14.0)
 
 	# Bottom bar width stays strictly inside safe_w and centered
 	if _bot_hb != null:

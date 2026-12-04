@@ -493,11 +493,18 @@ func _tick_dk1_transfer(dt: float) -> void:
 		_cur_roll = lerpf(_cur_roll, 0.08 * cos(u * PI), clampf(dt * 2.5, 0.0, 1.0))
 		global_position = target_pos
 	else:
-		# Smooth hover arrest & vertical landing right onto target Helipad H (Truong Sa 2.66m or DK1 17.5m)
+		# [M6] Smooth hover arrest & vertical landing right onto target Helipad H (2-way anti-overlap guard with VN-8618!)
 		_rotor_rpm = 1.0
 		var u := smoothstep(cruise_end, _flight_duration, t)
-		var hover_top := Vector3(_flight_dest_pos.x, DK1_CRUISE_ALTITUDE, _flight_dest_pos.z)
-		global_position = hover_top.lerp(_flight_dest_pos, u)
+		var land_target := _flight_dest_pos
+		if _flight_dest_pad == PadLocation.DK1_PLATFORM and get_parent() != null:
+			var sup_heli := get_parent().get_node_or_null("DK1ResupplyHeli") as Node3D
+			if sup_heli != null and is_instance_valid(sup_heli):
+				var sup_d := Vector2(sup_heli.global_position.x - PAD_DK1.x, sup_heli.global_position.z - PAD_DK1.z).length()
+				if sup_d < 9.5 and absf(sup_heli.global_position.y - PAD_DK1.y) < 7.0:
+					land_target = Vector3(_flight_dest_pos.x - 4.2, maxf(_flight_dest_pos.y, 28.0), _flight_dest_pos.z)
+		var hover_top := Vector3(land_target.x, DK1_CRUISE_ALTITUDE, land_target.z)
+		global_position = hover_top.lerp(land_target, u)
 		var flare := sin(u * PI) * 0.10
 		_cur_pitch = lerpf(_cur_pitch, flare, clampf(dt * 3.2, 0.0, 1.0))
 		_cur_roll = lerpf(_cur_roll, 0.0, clampf(dt * 3.5, 0.0, 1.0))

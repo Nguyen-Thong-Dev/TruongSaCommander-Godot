@@ -464,13 +464,23 @@ func _physics_process(delta: float) -> void:
 		var kb_depth := float(Input.is_key_pressed(KEY_C) or Input.is_key_pressed(KEY_PAGEDOWN)) \
 			- float(Input.is_key_pressed(KEY_Q) or Input.is_key_pressed(KEY_PAGEUP))
 
-		if absf(kb_fwd) > 0.01 or absf(kb_steer) > 0.01:
-			throttle = kb_fwd
+		# [H1] Independent rudder steering & EOT throttle (turning left/right preserves EOT speed!)
+		if absf(kb_steer) > 0.01:
 			steer_in = kb_steer
 			manual_override = true
-		elif _touch_move.length_squared() > 0.0025:
-			throttle = clampf(-_touch_move.y, -1.0, 1.0)
+		elif absf(_touch_move.x) > 0.05:
 			steer_in = clampf(_touch_move.x, -1.0, 1.0)
+			manual_override = true
+
+		if absf(kb_fwd) > 0.01:
+			throttle = kb_fwd
+			_use_throttle_override = false
+			_throttle_override = 0.0
+			manual_override = true
+		elif absf(_touch_move.y) > 0.14:
+			throttle = clampf(-_touch_move.y, -1.0, 1.0)
+			_use_throttle_override = false
+			_throttle_override = 0.0
 			manual_override = true
 		elif _use_throttle_override:
 			throttle = _throttle_override
@@ -1220,7 +1230,7 @@ func exit_vehicle() -> Vector3:
 	if pos2.x >= -114.0 and pos2.x <= -14.0 and pos2.y >= -58.0 and pos2.y <= 15.0:
 		return Vector3(clampf(pos2.x, -102.0, -24.0), 3.05, -36.0)
 	if pos2.distance_to(DK1_CENTER) < 75.0:
-		return Vector3(DK1_CENTER.x, 12.5, DK1_CENTER.y - 4.0)
+		return Vector3(1541.2, 3.35, 1320.0)
 	return PIER_EXIT_POS
 
 

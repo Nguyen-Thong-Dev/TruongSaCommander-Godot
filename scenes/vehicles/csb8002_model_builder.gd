@@ -448,8 +448,8 @@ static func build_vessel(parent: Node3D) -> Dictionary:
 
 	# 16. Seamless 3-Compartment Walk Zones, Stairs & Furniture Blockers (preserved 100% + IBS Chart Table)
 	var walk_zones: Array[Dictionary] = [
-		# Comp 1 Panoramic Damen IBS Bridge + Port/Stbd Bridge Wings connected via side doors (z in [-6.25, -4.55])
-		{"id": "bridge_main",          "min_x": -4.05, "max_x":  4.05, "min_z": -7.05, "max_z": -2.00, "floor_y": 8.40},
+		# [M9] Comp 1 Panoramic Damen IBS Bridge (min_z clamped to -6.85 -> 0 console clipping!) + Bridge Wings
+		{"id": "bridge_main",          "min_x": -4.05, "max_x":  4.05, "min_z": -6.85, "max_z": -2.00, "floor_y": 8.40},
 		{"id": "bridge_wing_port",     "min_x": -6.15, "max_x": -4.45, "min_z": -7.15, "max_z": -3.75, "floor_y": 8.40},
 		{"id": "bridge_wing_stbd",     "min_x":  4.45, "max_x":  6.15, "min_z": -7.15, "max_z": -3.75, "floor_y": 8.40},
 		{"id": "bridge_door_port",     "min_x": -4.55, "max_x": -3.95, "min_z": -6.25, "max_z": -4.55, "floor_y": 8.40},
@@ -476,12 +476,22 @@ static func build_vessel(parent: Node3D) -> Dictionary:
 	]
 
 	var walk_blockers: Array[Dictionary] = [
-		# Central CIC Tactical East Sea Sandtable at (-0.40, 5.20, -1.20)
-		{"id": "cic_sandtable",            "min_x": -1.48, "max_x":  0.68, "min_z": -2.04, "max_z": -0.36, "min_y": 4.80, "max_y": 6.60},
+		# [M9] 2 Bridge Captain & Watch-Officer Leather Chairs at (-1.62, 8.40, -6.72) & (+1.62, 8.40, -6.72)
+		{"id": "bridge_chair_port",        "min_x": -2.06, "max_x": -1.18, "min_z": -7.12, "max_z": -6.26, "min_y": 8.00, "max_y": 10.60},
+		{"id": "bridge_chair_stbd",        "min_x":  1.18, "max_x":  2.06, "min_z": -7.12, "max_z": -6.26, "min_y": 8.00, "max_y": 10.60},
 		# Bridge Aft-Port Paper Chart Table at (-2.45, 8.40, -2.85)
 		{"id": "bridge_chart_table",       "min_x": -3.62, "max_x": -1.28, "min_z": -3.48, "max_z": -2.18, "min_y": 8.00, "max_y": 10.60},
 		# Bridge Aft Bulkhead Spare Lifejacket Locker at (-0.62, 8.40, -2.30)
 		{"id": "bridge_lifejacket_locker", "min_x": -1.18, "max_x": -0.06, "min_z": -2.62, "max_z": -1.92, "min_y": 8.00, "max_y": 10.60},
+		# Central CIC Tactical East Sea Sandtable at (-0.40, 5.20, -1.20) + SAR HeliOps Console at (-2.35, 5.20, +4.35)
+		{"id": "cic_sandtable",            "min_x": -1.48, "max_x":  0.68, "min_z": -2.04, "max_z": -0.36, "min_y": 4.80, "max_y": 6.60},
+		{"id": "cic_heli_console",         "min_x": -3.35, "max_x": -1.35, "min_z":  3.88, "max_z":  4.96, "min_y": 4.80, "max_y": 7.00},
+		# [M9] Comp 3 Officers' Lounge Table, Chairs & Sofa (starboard x in [1.22..4.05], z in [9.45..12.15])
+		{"id": "lounge_table_sofa",        "min_x":  1.22, "max_x":  4.05, "min_z":  9.45, "max_z": 12.15, "min_y": 4.80, "max_y": 6.60},
+		# [M9] Comp 3 Rescue Medbay 2 Medical Beds & Medical Supply Cabinet (port side)
+		{"id": "medbay_bed_fwd",           "min_x": -4.05, "max_x": -2.02, "min_z":  8.08, "max_z":  9.22, "min_y": 4.80, "max_y": 6.60},
+		{"id": "medbay_cabinet",           "min_x": -4.05, "max_x": -3.08, "min_z": 10.42, "max_z": 11.58, "min_y": 4.80, "max_y": 7.20},
+		{"id": "medbay_bed_aft",           "min_x": -4.05, "max_x": -2.02, "min_z": 12.88, "max_z": 14.02, "min_y": 4.80, "max_y": 6.60},
 	]
 
 	var interact_points: Dictionary = {
@@ -1941,7 +1951,8 @@ static func _get_or_build_interior_mesh() -> ArrayMesh:
 	# --------------------------------------------------------------------------
 	# FLOOR, CEILING SOFFIT & FORWARD WINDOW SILL LEDGE
 	# --------------------------------------------------------------------------
-	_st_box(st, Vector3( 0.00, 8.39, -5.85), Vector3(8.56, 0.04, 6.75), c_floor_br)
+	# [M9] Extended aft floor lip to z=-2.20 -> closes 10cm stairwell top seam seamlessly (z=-2.375..-2.275)!
+	_st_box(st, Vector3( 0.00, 8.39, -5.725), Vector3(8.56, 0.04, 7.05), c_floor_br)
 	_st_box(st, Vector3(-1.35, 8.39, -2.25), Vector3(5.85, 0.04, 0.55), c_floor_br)
 	_st_box(st, Vector3( 0.00, 11.06, -5.65), Vector3(8.65, 0.08, 7.35), c_ceiling)
 	# Anti-glare matte charcoal forward window sill ledge (Y = 9.50, z = -8.92)

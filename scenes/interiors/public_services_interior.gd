@@ -220,13 +220,13 @@ class FerryLEDBoardCanvas extends Control:
 		draw_line(Vector2(18.0, 102.0), Vector2(w - 18.0, 102.0), Color(0.22, 0.36, 0.52), 2.0)
 
 		draw_rect(Rect2(16.0, 114.0, w - 32.0, 62.0), Color(0.06, 0.10, 0.16), true)
-		draw_string(font, Vector2(24.0, 152.0), "HQ-561A", HORIZONTAL_ALIGNMENT_LEFT, -1, 20, Color(1.0, 0.94, 0.62))
+		draw_string(font, Vector2(24.0, 152.0), "HQ-571A", HORIZONTAL_ALIGNMENT_LEFT, -1, 20, Color(1.0, 0.94, 0.62))
 		draw_string(font, Vector2(148.0, 152.0), "08:30 - 11:30", HORIZONTAL_ALIGNMENT_LEFT, -1, 20, Color(0.95, 0.98, 1.0))
 		draw_string(font, Vector2(308.0, 152.0), "CAM RANH", HORIZONTAL_ALIGNMENT_LEFT, -1, 19, Color(0.78, 0.92, 1.0))
 		draw_string(font, Vector2(440.0, 152.0), am_status, HORIZONTAL_ALIGNMENT_LEFT, -1, 18, am_col)
 
 		draw_rect(Rect2(16.0, 186.0, w - 32.0, 62.0), Color(0.06, 0.10, 0.16), true)
-		draw_string(font, Vector2(24.0, 224.0), "HQ-561B", HORIZONTAL_ALIGNMENT_LEFT, -1, 20, Color(1.0, 0.94, 0.62))
+		draw_string(font, Vector2(24.0, 224.0), "HQ-571B", HORIZONTAL_ALIGNMENT_LEFT, -1, 20, Color(1.0, 0.94, 0.62))
 		draw_string(font, Vector2(148.0, 224.0), "15:00 - 18:00", HORIZONTAL_ALIGNMENT_LEFT, -1, 20, Color(0.95, 0.98, 1.0))
 		draw_string(font, Vector2(308.0, 224.0), "ĐẤT LIỀN", HORIZONTAL_ALIGNMENT_LEFT, -1, 19, Color(0.78, 0.92, 1.0))
 		draw_string(font, Vector2(440.0, 224.0), pm_status, HORIZONTAL_ALIGNMENT_LEFT, -1, 18, pm_col)
@@ -381,14 +381,14 @@ func _build_ferry_status_toast() -> String:
 	var h: float = float(_game_state.time_of_day) if _game_state != null else 6.75
 	var clock: String = String(_game_state.get_time_string()) if _game_state != null else "06:45"
 	if (h >= 8.50 and h <= 11.50) or (h >= 15.00 and h <= 18.00):
-		return "Lịch tàu HQ-561 (%s): Tàu ĐANG CẬP CẢNG ĐẤT LIỀN! Đã chuyển túi thư từ đảo về đất liền thành công." % clock
+		return "Lịch tàu HQ-571 (%s): Tàu ĐANG CẬP CẢNG ĐẤT LIỀN! Đã chuyển túi thư từ đảo về đất liền thành công." % clock
 	elif (h >= 7.833 and h < 8.50) or (h >= 14.333 and h < 15.00):
-		return "Lịch tàu HQ-561 (%s): Tàu ĐANG TIẾN VÀO CẦU CẢNG! Bưu cục đã đóng gói xong bưu phẩm gửi đất liền." % clock
+		return "Lịch tàu HQ-571 (%s): Tàu ĐANG TIẾN VÀO CẦU CẢNG! Bưu cục đã đóng gói xong bưu phẩm gửi đất liền." % clock
 	elif h < 8.50:
-		return "Lịch tàu HQ-561 (%s): Chuyến sáng cập cảng lúc 08:30 (chuyến chiều 15:00). Đã gửi thư vào hòm thư Bưu cục Trường Sa!" % clock
+		return "Lịch tàu HQ-571 (%s): Chuyến sáng cập cảng lúc 08:30 (chuyến chiều 15:00). Đã gửi thư vào hòm thư Bưu cục Trường Sa!" % clock
 	elif h < 15.00:
-		return "Lịch tàu HQ-561 (%s): Chuyến chiều cập cảng lúc 15:00. Đã niêm phong thư gửi về đất liền!" % clock
-	return "Lịch tàu HQ-561 (%s): Chuyến kế tiếp cập cảng lúc 08:30 sáng mai. Đã gửi thư tại Bưu cục Trường Sa!" % clock
+		return "Lịch tàu HQ-571 (%s): Chuyến chiều cập cảng lúc 15:00. Đã niêm phong thư gửi về đất liền!" % clock
+	return "Lịch tàu HQ-571 (%s): Chuyến kế tiếp cập cảng lúc 08:30 sáng mai. Đã gửi thư tại Bưu cục Trường Sa!" % clock
 
 
 # ==============================================================================
@@ -1169,7 +1169,7 @@ func _build_mainland_terminal() -> void:
 	_add_box(Vector3(-3.15, 1.16, -3.28), Vector3(0.44, 0.14, 0.28), m_post_yel, false, false)
 	_build_chair(Vector3(-4.0, 0.0, -4.15), PI, m_steel, m_bench_pad)
 
-	_register_interactable("check_ferry", "[E] Xem Lịch Tàu HQ-561 & Gửi Thư Đất Liền", Vector3(-2.6, 1.10, -2.80), 3.0)
+	_register_interactable("check_ferry", "[E] Xem Lịch Tàu HQ-571 & Gửi Thư Đất Liền", Vector3(-2.6, 1.10, -2.80), 3.0)
 	_register_activity_slot("ticket_desk", "type_console", Vector3(-4.0, 0.0, -4.11), PI, 0.47)
 
 	# 5. NE Truong Sa Post Office Counter w/ Glass Partition, Parcel Scales & Stacked Mainland Boxes!

@@ -521,7 +521,7 @@ func _build_arrival_plaza_amenities() -> void:
 	WorldBuilderUtils.add_box(bay, Vector3(0.0, 2.66, 1.92), Vector3(6.36, 0.06, 0.12), m_gold, false, false)
 	var bay_lbl := Label3D.new()
 	bay_lbl.name = "LuggageBayLabel"
-	bay_lbl.text = "KHU HÀNH LÝ & HÀNG HÓA TÀU HQ-561"
+	bay_lbl.text = "KHU HÀNH LÝ & HÀNG HÓA TÀU HQ-571"
 	bay_lbl.position = Vector3(0.0, 2.84, 2.00)
 	bay_lbl.font_size = 48
 	bay_lbl.pixel_size = 0.0040

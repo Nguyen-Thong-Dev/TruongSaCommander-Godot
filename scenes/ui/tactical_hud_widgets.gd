@@ -256,6 +256,11 @@ class EOTThrottleSlider extends Control:
 		custom_minimum_size = Vector2(84.0, 224.0)
 		mouse_filter = Control.MOUSE_FILTER_STOP
 
+	func _notification(what: int) -> void:
+		if what == NOTIFICATION_VISIBILITY_CHANGED and not is_visible_in_tree():
+			_dragging = false
+			_drag_touch_idx = -1
+
 	func set_throttle_value(val: float) -> void:
 		if _dragging:
 			return
@@ -511,7 +516,7 @@ class SurfaceRadarMini extends Control:
 		var contacts := [
 			{"p": Vector2(0.0, -210.0), "col": Color(0.32, 0.96, 0.52), "rad": 4.2, "lbl": "TS"},
 			{"p": Vector2(1555.0, 1315.0), "col": Color(1.0, 0.84, 0.26), "rad": 3.4, "lbl": "DK1"},
-			{"p": hq561_p, "col": Color(1.0, 0.76, 0.38), "rad": 3.0, "lbl": "561"},
+			{"p": hq561_p, "col": Color(1.0, 0.76, 0.38), "rad": 3.0, "lbl": "571"},
 			{"p": kilo_p, "col": Color(0.26, 0.95, 0.88), "rad": 3.2, "lbl": "182"},
 			{"p": Vector2(-210.0, -90.0), "col": Color(0.46, 0.82, 1.0), "rad": 2.4, "lbl": ""},
 			{"p": Vector2(-480.0, 140.0), "col": Color(1.0, 0.42, 0.22), "rad": 3.4, "lbl": "SAR"},

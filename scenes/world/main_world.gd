@@ -53,7 +53,7 @@ const GUITAR_MINIGAME_SCRIPT := preload("res://scenes/minigames/guitar_minigame.
 const OUTDOOR_LIFE_SPOTS: Array[Dictionary] = [
 	{"id": "fishing_naval_pier", "pos": Vector3(48.0, 2.85, 3.0), "rad": 4.2, "prompt": "[E] Bắt Đầu Câu Cá"},
 	{"id": "fishing_lock_pier", "pos": Vector3(-192.0, 2.65, -120.5), "rad": 4.2, "prompt": "[E] Bắt Đầu Câu Cá"},
-	{"id": "hq561_gift_pickup", "pos": Vector3(-56.0, 2.85, -35.0), "rad": 5.5, "prompt": "[E] Nhận 4 Kiện Quà & Thư Đất Liền Từ Tàu HQ-561"},
+	{"id": "hq561_gift_pickup", "pos": Vector3(-56.0, 2.85, -35.0), "rad": 5.5, "prompt": "[E] Nhận 4 Kiện Quà & Thư Đất Liền Từ Tàu HQ-571"},
 	{"id": "civic_solar_ro", "pos": Vector3(-242.0, 2.52, -246.0), "rad": 5.2, "prompt": "[E] Kiểm Tra Trạm Điện Mặt Trời & Lọc RO"},
 	{"id": "civic_ice_fuel", "pos": Vector3(-204.0, 2.65, -124.0), "rad": 5.2, "prompt": "[E] Duyệt Lệnh Cấp Đá Lạnh & Dầu Diesel Âu Tàu"},
 	{"id": "civic_lighthouse", "pos": Vector3(86.0, 2.55, -184.0), "rad": 5.5, "prompt": "[E] Kiểm Tra Đèn Hải Đăng 30m Trước Đêm Giông"},
@@ -909,7 +909,7 @@ func _connect_world_announcements() -> void:
 
 
 func _open_tablet_tab(tab_idx: int) -> void:
-	if GameState.title_screen_open or is_any_minigame_active():
+	if GameState.title_screen_open or is_any_minigame_active() or not _active_aerial_mode.is_empty():
 		return
 	if _hud.is_photo_mode_open():
 		_hud.close_photo_mode()
@@ -970,7 +970,7 @@ func _apply_detail_cull_state() -> void:
 	if _tablet_3d_culled:
 		if _nav_region != null and is_instance_valid(_nav_region):
 			_nav_region.visible = false
-	elif not InteriorManager.is_inside_interior:
+	elif (not InteriorManager.is_inside_interior) or InteriorManager.is_external_uav_pilot_view_active():
 		if _nav_region != null and is_instance_valid(_nav_region):
 			_nav_region.visible = true
 
@@ -1909,6 +1909,14 @@ func _exit_uav01_pilot_mode(silent: bool = false) -> void:
 		_airfield_uav.exit_uav_manual_control()
 	if _uav_hud != null:
 		_uav_hud.hide_hud()
+	# [H3] Restore all 7 far-culled island detail subtrees BEFORE exiting external UAV pilot view!
+	_far_island_culled = false
+	_tablet_3d_culled = false
+	for detail_node: Node3D in [_flora, _street_life, _marine_base, _commander_residence, _fishing_town, _island_traffic, _living_ai]:
+		if detail_node != null and is_instance_valid(detail_node):
+			detail_node.visible = true
+	if _nav_region != null and is_instance_valid(_nav_region):
+		_nav_region.visible = true
 	InteriorManager.set_external_uav_pilot_view(false)
 
 	var room := InteriorManager.current_room
@@ -2006,7 +2014,7 @@ func _deploy_commander_drone() -> bool:
 	if _hud != null:
 		_hud.set_hud_mode("uav")
 	if _uav_hud != null:
-		_uav_hud.show_for_uav(_commander_drone, "FLYCAM THỦ TRƯỞNG · ĐẢO TRƯỜNG SA", "drone")
+		_uav_hud.show_for_uav(_commander_drone, "FLYCAM · TRƯỜNG SA", "drone")
 	if _hud != null:
 		_hud.show_toast("[FLYCAM] Đã phóng Flycam cá nhân! Chọn Tự Lái, Orbit Thủ Trưởng, Toàn Cảnh Đảo hoặc RTH Thu Hồi.", 5.0)
 	return true
@@ -2518,7 +2526,7 @@ func _run_offline_navmesh_bake() -> void:
 	nav_mesh.filter_low_hanging_obstacles = true
 	nav_mesh.filter_ledge_spans = true
 	nav_mesh.filter_walkable_low_height_spans = true
-	nav_mesh.filter_baking_aabb = AABB(Vector3(-340.0, 2.25, -435.0), Vector3(715.0, 1.15, 575.0))
+	nav_mesh.filter_baking_aabb = AABB(Vector3(-340.0, 2.25, -435.0), Vector3(715.0, 3.20, 575.0))
 	var src_data := NavigationMeshSourceGeometryData3D.new()
 	NavigationServer3D.parse_source_geometry_data(nav_mesh, src_data, _nav_region)
 	NavigationServer3D.bake_from_source_geometry_data(nav_mesh, src_data)

@@ -373,9 +373,9 @@ func issue_fleet_order(unit_id: String, mission_id: String) -> String:
 					_last_urgent_supply_day = GameState.day_count
 					GameState.add_inventory("fresh_veg", 4)
 					GameState.add_morale(5.0)
-					msg = "[HẠM ĐỘI] Tàu HQ-561: Đã gọi chuyến tiếp tế khẩn cấp cập Cảng Đất Liền (+4 Rau xanh, +5 Quân dân)! Thủ Trưởng có thể nhận 4 kiện Quà Đất Liền tại Cảng hoặc Tab Dân Vận."
+					msg = "[HẠM ĐỘI] Tàu HQ-571: Đã gọi chuyến tiếp tế khẩn cấp cập Cảng Đất Liền (+4 Rau xanh, +5 Quân dân)! Thủ Trưởng có thể nhận 4 kiện Quà Đất Liền tại Cảng hoặc Tab Dân Vận."
 				else:
-					msg = "[HẠM ĐỘI] Tàu HQ-561 đang triển khai chuyến tiếp tế khẩn cấp hôm nay về Cảng Đất Liền!"
+					msg = "[HẠM ĐỘI] Tàu HQ-571 đang triển khai chuyến tiếp tế khẩn cấp hôm nay về Cảng Đất Liền!"
 		"casa212":
 			if _casa212 != null:
 				_casa212.force_recon_sortie()

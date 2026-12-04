@@ -624,11 +624,17 @@ func _resolve_obstacle_avoidance(prev_xz: Vector2, next_xz: Vector2) -> Vector2:
 			p = ic + Vector2(push_n.x * irx, push_n.y * irz)
 			collided = true
 
-	# 3. Keep clear of DK1/15 offshore steel-jacket pilings (radius 24m around (1555, 1315))
+	# 3. Keep clear of DK1/15 offshore steel-jacket pilings (Block A (1555,1315) R=24.5m + Block B (1555,1285) R=14.5m!)
 	var dk_rel := p - DK1_CENTER
 	var dk_dist := dk_rel.length()
 	if dk_dist < 24.5 and dk_dist > 0.001:
 		p = DK1_CENTER + (dk_rel / dk_dist) * 24.5
+		collided = true
+	var dk_b_center := Vector2(1555.0, 1285.0)
+	var dk_b_rel := p - dk_b_center
+	var dk_b_dist := dk_b_rel.length()
+	if dk_b_dist < 14.5 and dk_b_dist > 0.001:
+		p = dk_b_center + (dk_b_rel / dk_b_dist) * 14.5
 		collided = true
 
 	# 4. Soft outer world boundary (2800m radius)
@@ -824,6 +830,23 @@ func get_interact_radius() -> float:
 	return 12.0
 
 
+## [H5] Allow boarding CQ-01 from either pier berth OR anywhere within 12m around its live hull (e.g. swimming)!
+func is_player_in_boarding_zone(world_pos: Vector3) -> bool:
+	var dist_berth := Vector2(global_position.x - BERTH_POS.x, global_position.z - BERTH_POS.z).length()
+	if dist_berth < 16.0 and world_pos.distance_squared_to(PIER_INTERACT_POS) <= 12.0 * 12.0:
+		return true
+	var hull_ref := global_position + Vector3(0.0, 1.0, 0.0)
+	return world_pos.distance_squared_to(hull_ref) <= 12.0 * 12.0
+
+
+func get_boarding_distance_sq(world_pos: Vector3) -> float:
+	var hull_d2 := world_pos.distance_squared_to(global_position + Vector3(0.0, 1.0, 0.0))
+	var dist_berth := Vector2(global_position.x - BERTH_POS.x, global_position.z - BERTH_POS.z).length()
+	if dist_berth < 16.0:
+		return minf(world_pos.distance_squared_to(PIER_INTERACT_POS), hull_d2)
+	return hull_d2
+
+
 func enter_vehicle(player: Node3D) -> void:
 	_player_ref = player
 	_is_controlling = true
@@ -859,9 +882,9 @@ func exit_vehicle() -> Vector3:
 	# 3. Near Mainland Passenger Port
 	if pos2.x >= -114.0 and pos2.x <= -14.0 and pos2.y >= -58.0 and pos2.y <= 2.0:
 		return Vector3(clampf(pos2.x, -104.0, -24.0), 3.05, -36.0)
-	# 4. Near DK1/15 Offshore Platform -> disembark onto DK1 working deck
+	# 4. Near DK1/15 Offshore Platform -> disembark onto open West DK1 boat-landing pier!
 	if pos2.distance_to(DK1_CENTER) < 48.0:
-		return Vector3(DK1_CENTER.x, 12.5, DK1_CENTER.y - 4.0)
+		return Vector3(1541.2, 3.35, 1320.0)
 	# 5. Open-sea fallback: return cleanly to Naval Pier CQ berth landing
 	return PIER_EXIT_POS
 

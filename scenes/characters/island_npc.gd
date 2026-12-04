@@ -35,7 +35,7 @@ const INDOOR_WORK_CHAT_LINES: PackedStringArray = [
 	"Ca trực hôm nay mọi thông số đều ổn định 100% nhé đồng chí!",
 	"Để tôi kiểm tra lại sổ trực và bảng phân công cho thật chuẩn!",
 	"Cà phê phin mới nhỏ giọt xong đây, làm một ngụm cho tỉnh táo nào!",
-	"Tàu đất liền HQ-561 chuyến này mang nhiều nhu yếu phẩm và thư tay lắm!",
+	"Tàu đất liền HQ-571 chuyến này mang nhiều nhu yếu phẩm và thư tay lắm!",
 	"Báo cáo trực ban đã cập nhật đầy đủ để trình Thủ Trưởng kiểm tra!",
 	"Mọi trang thiết bị trong phòng đều hoạt động trơn tru, yên tâm nhé!",
 ]

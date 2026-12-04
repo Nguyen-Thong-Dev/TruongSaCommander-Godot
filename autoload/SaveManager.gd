@@ -445,9 +445,9 @@ func _resolve_safe_exterior_pos(raw_pos: Vector3) -> Vector3:
 		return Vector3(116.8, 2.95, -119.6)
 
 	var p2 := Vector2(raw_pos.x, raw_pos.z)
-	# 1. Valid DK1/15 deck/helipad/Block-B position
+	# 1. Valid DK1/15 boat-landing, stairs, working deck, helipad & Block-B position ([M11] y >= 2.8m!)
 	var dk1_dist := p2.distance_to(Vector2(1555.0, 1300.0))
-	if dk1_dist <= 56.0 and raw_pos.y >= 11.4 and raw_pos.y <= 24.0:
+	if dk1_dist <= 56.0 and raw_pos.y >= 2.8 and raw_pos.y <= 24.0:
 		return raw_pos
 
 	# 2. Valid Truong Sa Lon island plateau

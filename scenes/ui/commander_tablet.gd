@@ -219,7 +219,7 @@ class ArchipelagoMapCanvas extends Control:
 			["HQ-377", snap.get("hq377_pos", Vector2(166.5, 52.0)), Color(0.45, 1.0, 0.65), "ship"],
 			["HQ-378", snap.get("hq378_pos", Vector2(201.5, 52.0)), Color(0.45, 1.0, 0.65), "ship"],
 			["HQ-375 (Ụ nổi)", snap.get("hq375_pos", Vector2(303.0, 58.0)), Color(1.0, 0.88, 0.42), "ship"],
-			["HQ-561", snap.get("hq561_pos", Vector2(-66, 760)), Color(1.0, 0.68, 0.34), "ship"],
+			["HQ-571", snap.get("hq561_pos", Vector2(-66, 760)), Color(1.0, 0.68, 0.34), "ship"],
 			["Cá Voi", Vector2(GameState.whale_world_pos.x, GameState.whale_world_pos.z), Color(0.54, 0.84, 1.0), "fish"],
 		]
 		if bool(snap.get("csb_heli_airborne", false)):
@@ -659,7 +659,7 @@ func _build_tab_command(parent: Control) -> Control:
 	_add_fleet_card(right_vb, "missile", "Biên Đội Tàu Tên Lửa Molniya 1241.8 (375 · 377 · 378)", [
 		["Báo cáo trực chiến", "hq377", "status", "radio"],
 	])
-	_add_fleet_card(right_vb, "gift", "Tàu Tiếp Tế & Khách HQ-561", [
+	_add_fleet_card(right_vb, "gift", "Tàu Vận Tải & Tiếp Tế HQ-571 Trường Sa", [
 		["Gọi chuyến hàng & quà khẩn cấp từ đất liền", "hq561", "urgent_supply", "ship"],
 	])
 	_add_fleet_card(right_vb, "plane", "Không Quân Hải Quân & Flycam (CASA-212 · EC-225 · VN-8618 · Flycam)", [
@@ -902,11 +902,11 @@ func _refresh_civic_tab() -> void:
 		g_top.add_theme_constant_override("separation", 8)
 		gv.add_child(g_top)
 
-		var g_hdr := UIIcons.make_icon_label("gift", "CHUỖI PHÁT 4 KIỆN QUÀ & THƯ ĐẤT LIỀN HQ-561 (%d / 4 đã trao tận tay)" % IslandLifeEvents.get_delivered_gift_count(), 14, Color(0.54, 0.94, 1.0), Color(0.54, 0.94, 1.0), 17)
+		var g_hdr := UIIcons.make_icon_label("gift", "CHUỖI PHÁT 4 KIỆN QUÀ & THƯ ĐẤT LIỀN HQ-571 (%d / 4 đã trao tận tay)" % IslandLifeEvents.get_delivered_gift_count(), 14, Color(0.54, 0.94, 1.0), Color(0.54, 0.94, 1.0), 17)
 		g_hdr.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		g_top.add_child(g_hdr)
 
-		var b_recv := _make_btn("Nhận 4 Kiện Quà HQ-561", Vector2(210, 44), _style_btn_gold, Color(1.0, 0.94, 0.56), "gift", Color(1.0, 0.88, 0.42))
+		var b_recv := _make_btn("Nhận 4 Kiện Quà HQ-571", Vector2(210, 44), _style_btn_gold, Color(1.0, 0.94, 0.56), "gift", Color(1.0, 0.88, 0.42))
 		b_recv.pressed.connect(func() -> void: IslandLifeEvents.start_hq561_gift_chain())
 		g_top.add_child(b_recv)
 
@@ -1466,7 +1466,7 @@ func _unhandled_key_input(event: InputEvent) -> void:
 			if visible:
 				close_tablet()
 				get_viewport().set_input_as_handled()
-			elif not GameState.modal_open:
+			elif not GameState.modal_open and not InteriorManager.is_external_uav_pilot_view_active():
 				tablet_toggle_requested.emit(0 if event.keycode == KEY_M else 1)
 				get_viewport().set_input_as_handled()
 

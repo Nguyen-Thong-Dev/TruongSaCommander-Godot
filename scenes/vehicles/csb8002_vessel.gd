@@ -1024,13 +1024,23 @@ func _physics_process(delta: float) -> void:
 		var kb_steer := float(Input.is_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT)) \
 			- float(Input.is_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT))
 
-		if absf(kb_fwd) > 0.01 or absf(kb_steer) > 0.01:
-			throttle = kb_fwd
+		# [H1] Independent rudder steering & EOT throttle (turning left/right preserves EOT speed!)
+		if absf(kb_steer) > 0.01:
 			steer_in = kb_steer
 			manual_override = true
-		elif _touch_move.length_squared() > 0.0025:
-			throttle = clampf(-_touch_move.y, -1.0, 1.0)
+		elif absf(_touch_move.x) > 0.05:
 			steer_in = clampf(_touch_move.x, -1.0, 1.0)
+			manual_override = true
+
+		if absf(kb_fwd) > 0.01:
+			throttle = kb_fwd
+			_use_throttle_override = false
+			_throttle_override = 0.0
+			manual_override = true
+		elif absf(_touch_move.y) > 0.14:
+			throttle = clampf(-_touch_move.y, -1.0, 1.0)
+			_use_throttle_override = false
+			_throttle_override = 0.0
 			manual_override = true
 		elif _use_throttle_override:
 			throttle = _throttle_override
@@ -1042,6 +1052,9 @@ func _physics_process(delta: float) -> void:
 			_ap_phase = 0
 			_ap_mission_label = "Thủ Trưởng Trực Tiếp Lái"
 			vessel_announcement.emit("[HẠM ĐỘI] Chỉ Huy Trưởng tiếp quản quyền lái trực tiếp tàu CSB 8002!")
+	elif _is_controlling and _is_walking_onboard and not autopilot_mission and _use_throttle_override:
+		# [H1] Maintain live EOT cruise speed while Commander walks freely across the bridge & decks!
+		throttle = _throttle_override
 	elif _rmb_looking and (not _is_controlling or input_blocked):
 		_rmb_looking = false
 		_release_mouse_capture()
@@ -2215,6 +2228,27 @@ func get_interact_world_pos() -> Vector3:
 
 func get_interact_radius() -> float:
 	return 18.0
+
+
+## [H5] Hull-box boarding check: Finger Pier 3 gangway OR anywhere alongside the 90m Damen OPV hull (including swimmers)!
+func is_player_in_boarding_zone(world_pos: Vector3) -> bool:
+	var dist_berth := Vector2(global_position.x - BERTH_POS.x, global_position.z - BERTH_POS.z).length()
+	if dist_berth < 26.0 and world_pos.distance_squared_to(PIER_INTERACT_POS) <= 18.0 * 18.0:
+		return true
+	var local_p := to_local(world_pos)
+	if absf(local_p.x) <= 12.5 and absf(local_p.z) <= 44.0 and local_p.y >= -4.0 and local_p.y <= 14.0:
+		return true
+	return world_pos.distance_squared_to(get_interact_world_pos()) <= 18.0 * 18.0
+
+
+func get_boarding_distance_sq(world_pos: Vector3) -> float:
+	var dist_berth := Vector2(global_position.x - BERTH_POS.x, global_position.z - BERTH_POS.z).length()
+	if dist_berth < 26.0 and world_pos.distance_squared_to(PIER_INTERACT_POS) <= 18.0 * 18.0:
+		return minf(world_pos.distance_squared_to(PIER_INTERACT_POS), 2.0)
+	var local_p := to_local(world_pos)
+	if absf(local_p.x) <= 12.5 and absf(local_p.z) <= 44.0 and local_p.y >= -4.0 and local_p.y <= 14.0:
+		return 1.8
+	return world_pos.distance_squared_to(get_interact_world_pos())
 
 
 func enter_vehicle(player: Node3D) -> void:

@@ -64,17 +64,34 @@ class DK1InteractStation extends Node3D:
 		return prompt_text
 
 	func get_interact_world_pos() -> Vector3:
+		if station_id == "dk1_sea_climb":
+			return global_position
 		return global_position + Vector3(0.0, 1.0, 0.0)
 
 	func get_interact_radius() -> float:
 		return interact_radius
 
 	func trigger_interact() -> String:
+		if station_id == "dk1_sea_climb":
+			return _climb_onto_dk1_boat_landing()
 		if station_id == "dk1_commander_brief":
 			return _build_live_situation_brief()
 		if station_id == "dk1_guestbook":
 			return _sign_dk1_guestbook()
 		return "[NHÀ GIÀN DK1/15] Trạm công tác đang hoạt động ổn định."
+
+	func _climb_onto_dk1_boat_landing() -> String:
+		var tree := get_tree()
+		if tree != null:
+			var player := tree.get_first_node_in_group("player") as Node3D
+			if player != null and is_instance_valid(player):
+				var landing_world := DK1_WORLD_ORIGIN + Vector3(-14.6, 3.25, 3.6)
+				if player.has_method("teleport_to"):
+					player.call("teleport_to", landing_world, PI)
+				else:
+					player.global_position = landing_world
+					player.rotation.y = PI
+		return "[NHÀ GIÀN DK1/15] Thủ Trưởng đã bám thang leo lên sàn bến cập xuồng Tây DK1/15 an toàn!"
 
 	func _build_live_situation_brief() -> String:
 		var gs := get_node_or_null("/root/GameState")
@@ -731,8 +748,8 @@ func _build_decks_bridge_and_boat_stairs(st_arch: SurfaceTool) -> void:
 	# Flush top surfaces meet exact landing leading faces (z = +5.00, z = +8.20, z = +9.80 -> ZERO vertical lip!)
 	_add_flush_stair_ramp(deck, Vector3(-15.2, 1.60, 8.20), Vector3(-15.2, 3.20, 5.00), 2.52, m_dark, 0.24)
 	WorldBuilderUtils.add_box(deck, Vector3(-15.2, 1.60 - 0.16, 9.00), Vector3(2.52, 0.32, 1.60), m_dark, true, false, "DK1LowSeaStep")
-	# Gentle water-entry toe ramp (Y = 0.15m -> 1.60m) so swimming Commander walks smoothly straight out of sea!
-	_add_flush_stair_ramp(deck, Vector3(-15.2, 0.15, 12.20), Vector3(-15.2, 1.60, 9.80), 2.52, m_dark, 0.24)
+	# Gentle submerged water-entry toe ramp (Y = -1.55m -> 1.60m, 32.2 deg) extending below swimmer feet (-1.28m)!
+	_add_flush_stair_ramp(deck, Vector3(-15.2, -1.55, 14.80), Vector3(-15.2, 1.60, 9.80), 2.68, m_dark, 0.24)
 	# Visual non-slip yellow step nosings on sea boarding stairs + East handrail (West/South kept open for boat/swimmer!)
 	for si in range(7):
 		var fu := float(si + 1) / 8.0
@@ -1192,7 +1209,8 @@ func _build_helipad_and_south_stairs(st_arch: SurfaceTool, st_green: SurfaceTool
 	_st_add_box(st_arch, Vector3(0.0, HELIPAD_DECK_Y - 0.05, -11.75), Vector3(22.4, 0.08, 1.5), c_net, Vector3(0.22, 0.0, 0.0))
 	_st_add_box(st_arch, Vector3(-11.75, HELIPAD_DECK_Y - 0.05, 0.0), Vector3(1.5, 0.08, 22.4), c_net, Vector3(0.0, 0.0, -0.22))
 	_st_add_box(st_arch, Vector3( 11.52, HELIPAD_DECK_Y - 0.04, 0.0), Vector3(1.05, 0.08, 22.4), c_net, Vector3(0.0, 0.0,  0.22))
-	_st_add_box(st_arch, Vector3(-2.2, HELIPAD_DECK_Y - 0.05,  11.75), Vector3(18.0, 0.08, 1.5), c_net, Vector3(-0.22, 0.0, 0.0))
+	# [H9] South helipad safety netting trimmed to x in [-11.2, +1.8] (stops cleanly before Flight 2 stairs at x=+2.0!)
+	_st_add_box(st_arch, Vector3(-4.7, HELIPAD_DECK_Y - 0.05,  11.75), Vector3(13.0, 0.08, 1.5), c_net, Vector3(-0.22, 0.0, 0.0))
 
 	# Low perimeter safety curbs (leaving SE stair entry x in [7.2, 10.6], z = +11.0 OPEN!)
 	_st_add_box(st_arch, Vector3(0.0, HELIPAD_DECK_Y + 0.14, -10.92), Vector3(22.0, 0.28, 0.18), c_yellow)
@@ -1630,6 +1648,15 @@ func _build_dk1_interactables_and_seat() -> void:
 	st_book.interact_radius = 3.0
 	st_book.position = Vector3(1.75, CABIN_FLOOR_Y, 2.25)
 	add_child(st_book)
+
+	# Station 3 [C2]: Sea-Level Climb-Up Ladder at West Boat-Landing Toe (-14.2, 1.6, 12.2, R=6.5m)
+	var st_climb := DK1InteractStation.new()
+	st_climb.name = "DK1Station_SeaClimb"
+	st_climb.station_id = "dk1_sea_climb"
+	st_climb.prompt_text = "[E] Leo Lên Nhà Giàn DK1/15"
+	st_climb.interact_radius = 6.5
+	st_climb.position = Vector3(-14.2, 1.6, 12.2)
+	add_child(st_climb)
 
 	# 1 Sit & Chill Anchor on SE Working Deck Sea-View Tea Bench
 	var seat_local := Vector3(9.8, WORKING_DECK_Y, 8.8)

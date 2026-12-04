@@ -56,7 +56,7 @@ class SubSonarPPI extends Control:
 			{"p": Vector2(1555.0, 1315.0), "col": Color(1.0, 0.84, 0.24), "rad": 3.4, "lbl": "DK1"},
 			{"p": whale_p, "col": Color(0.45, 0.88, 1.0), "rad": 3.0, "lbl": ""},
 			{"p": Vector2(2260.0, -2500.0), "col": Color(0.95, 0.44, 0.95), "rad": 3.4, "lbl": "250m"},
-			{"p": hq561_pos, "col": Color(1.0, 0.78, 0.42), "rad": 3.2, "lbl": "HQ-561"},
+			{"p": hq561_pos, "col": Color(1.0, 0.78, 0.42), "rad": 3.2, "lbl": "HQ-571"},
 			{"p": csb_pos, "col": Color(1.0, 0.56, 0.22), "rad": 3.6, "lbl": "CSB8002"},
 		]
 		var font := ThemeDB.fallback_font
@@ -68,7 +68,7 @@ class SubSonarPPI extends Control:
 				draw_circle(pt, float(ct["rad"]), ct["col"])
 				var lbl := str(ct.get("lbl", ""))
 				if not lbl.is_empty():
-					if lbl == "CSB8002" or lbl == "HQ-561":
+					if lbl == "CSB8002" or lbl == "HQ-571":
 						draw_arc(pt, float(ct["rad"]) + 1.6, 0.0, TAU, 16, Color(1.0, 0.92, 0.78, 0.82), 1.0, true)
 					if font != null:
 						var lx := clampf(pt.x + 4.5 if pt.x <= c.x + 8.0 else pt.x - 42.0, 5.0, size.x - 42.0)

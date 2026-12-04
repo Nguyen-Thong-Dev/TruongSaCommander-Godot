@@ -191,7 +191,7 @@ var trophies_log: Array[Dictionary] = [
 	},
 	{
 		"category": "Thư Đất Liền",
-		"title": "Tập Thư Tay Chuyến Tàu HQ-561",
+		"title": "Tập Thư Tay Chuyến Tàu HQ-571",
 		"detail": "Những lá thư đầy yêu thương từ gia đình, học sinh cả nước và Bộ Tư lệnh Vùng 4 Hải Quân gửi ra qua Bưu cục Cảng Đất Liền.",
 	},
 	{
