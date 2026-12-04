@@ -819,7 +819,7 @@ func _is_point_over_interactive_ui(pos: Vector2) -> bool:
 	var vp := get_viewport()
 	if vp != null:
 		var hovered := vp.gui_get_hovered_control()
-		if hovered != null and hovered != _reticle and hovered != _touch_overlay:
+		if hovered != null and hovered != _reticle and hovered != _touch_overlay and hovered.is_visible_in_tree() and hovered.get_global_rect().has_point(pos):
 			if hovered is BaseButton or hovered is Range or hovered is LineEdit or hovered is TextEdit or hovered.mouse_filter == Control.MOUSE_FILTER_STOP:
 				return true
 	return false
@@ -1087,7 +1087,7 @@ func _apply_safe_area() -> void:
 	var safe_w := maxf(320.0, vp_size.x - inset_l - (-_safe_root.offset_right))
 	var safe_h := maxf(240.0, vp_size.y - _safe_root.offset_top - inset_b)
 
-	_is_compact_layout = (safe_w < 1140.0)
+	_is_compact_layout = (safe_w < 1220.0)
 	_apply_responsive_bottom_labels()
 
 	# Heading tape width adapts cleanly between compact iPhone (1.30x) and desktop

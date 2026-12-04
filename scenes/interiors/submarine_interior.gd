@@ -262,17 +262,18 @@ func _is_sub_moored_at_pier() -> bool:
 	var sub := _get_live_submarine()
 	if sub != null:
 		if sub.has_method("is_near_berth_surface"):
-			return bool(sub.call("is_near_berth_surface", 28.0, 1.5))
+			return bool(sub.call("is_near_berth_surface", 28.0, 1.5, 0.8))
 		if sub.has_method("is_moored_at_berth") and bool(sub.call("is_moored_at_berth")):
 			return true
 		var sub3 := sub as Node3D
 		var d_berth := Vector2(sub3.global_position.x - SSN189Submarine.BERTH_POS.x, sub3.global_position.z - SSN189Submarine.BERTH_POS.z).length()
-		return d_berth < 28.0 and float(sub.get("_current_depth")) < 1.5
+		return d_berth < 28.0 and float(sub.get("_current_depth")) < 1.5 and absf(float(sub.get("_speed_mps"))) < 0.8
 	if _game_state != null:
 		var sp: Variant = _game_state.get("sub_pos")
 		var sd := float(_game_state.get("sub_depth"))
+		var spd := absf(float(_game_state.get("sub_speed")))
 		if sp is Vector2:
-			return (sp as Vector2).distance_to(Vector2(68.0, 16.5)) < 28.0 and sd < 1.5
+			return (sp as Vector2).distance_to(Vector2(68.0, 16.5)) < 28.0 and sd < 1.5 and spd < 0.8
 	return true
 
 

@@ -1277,7 +1277,7 @@ func set_tablet_open(is_open: bool) -> void:
 
 
 func open_photo_mode() -> void:
-	if GameState.title_screen_open or _tablet_open or is_modal_open() or _minigame_hidden or GameState.modal_open:
+	if GameState.title_screen_open or _tablet_open or is_modal_open() or _minigame_hidden or GameState.modal_open or InteriorManager.is_transitioning:
 		return
 	_camera_mode_open = true
 	_cancel_active_touches()
@@ -1416,13 +1416,14 @@ func _sync_subtitle_bar_layout() -> void:
 	elif _hud_mode == "sit_chill" or _hud_mode == "chauffeur" or _hud_mode == "uav":
 		_subtitle_panel.offset_top = -132.0
 		_subtitle_panel.offset_bottom = -82.0
-	elif (_btn_interact != null and _btn_interact.visible) or (_btn_chauffeur_board != null and _btn_chauffeur_board.visible):
+	elif _exploration_visible and ((_btn_interact != null and _btn_interact.visible) or (_btn_chauffeur_board != null and _btn_chauffeur_board.visible)):
 		# Lift Toast cleanly ABOVE bottom-right contextual [E]/[G] buttons -> zero overlap on 19.5:9!
 		_subtitle_panel.offset_top = -194.0
 		_subtitle_panel.offset_bottom = -144.0
 	else:
-		_subtitle_panel.offset_top = -122.0
-		_subtitle_panel.offset_bottom = -74.0
+		var sub_lift := 14.0 if (_hud_mode == "submarine" and GameState != null and GameState.hud_ui_scale >= 1.25) else 0.0
+		_subtitle_panel.offset_top = -122.0 - sub_lift
+		_subtitle_panel.offset_bottom = -74.0 - sub_lift
 
 
 func show_toast(msg: String, duration: float = 4.4, icon_id: String = "") -> void:

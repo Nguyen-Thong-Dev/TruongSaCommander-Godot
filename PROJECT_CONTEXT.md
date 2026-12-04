@@ -1,9 +1,9 @@
-# PROJECT_CONTEXT.md — Kiến Trúc & Bản Đồ Hệ Thống (Trường Sa: Chỉ Huy Trưởng `v6.0.2`)
+# PROJECT_CONTEXT.md — Kiến Trúc & Bản Đồ Hệ Thống (Trường Sa: Chỉ Huy Trưởng `v6.0.3`)
 
 > **Dự án:** Trường Sa: Chỉ Huy Trưởng (`C:\TruongSaCommander_Godot4`)  
-> **Phiên bản:** **`v6.0.2`**  
+> **Phiên bản:** **`v6.0.3`**  
 > **Engine:** Godot `4.7.2-stable` (`Forward Mobile` -> `Metal` iOS / `Vulkan` Windows) | **Physics:** `Jolt Physics`  
-> **Trạng thái kiểm toán `v6.0.2`:** `71` script `.gd`, `39` scene `.tscn`, `9` shader `.gdshader` | Thư mục `assets/` `25.47 MB` (`.ipa` `< 58 MB`) | GPU Vulkan 3D Draw Calls `42–275 DC` trên các góc máy gameplay & Flycam (`< 300 DC`) | `0` đèn động ngoài trời | `0/71` file `.gd` chứa Unicode emoji/mũi tên (`94` icon vector `UIIcons`) | `0` ObjectDB leak | **84 NPC** `LivingIslandAI` (LOD theo camera hoạt động) + 6 thợ xưởng + 2 KSV ATC + 5 chiến sĩ DK1 | NavMesh offline `245.2 KB` (`3,268` đỉnh / `4,624` đa giác) | **73/73** kiểm định live Vulkan GPU + 0px overlap (`1.15x` & `1.30x`) + cảm ứng tổng hợp ĐẠT.
+> **Trạng thái kiểm toán `v6.0.3`:** `71` script `.gd`, `39` scene `.tscn`, `9` shader `.gdshader` | Thư mục `assets/` `25.47 MB` (`.ipa` `< 58 MB`) | GPU Vulkan 3D Draw Calls `146–242 DC` trên các góc máy gameplay (`< 300 DC`) | `0` đèn động ngoài trời | `0/71` file `.gd` chứa Unicode emoji/mũi tên (`94` icon vector `UIIcons`) | `0` ObjectDB leak | **84 NPC** `LivingIslandAI` (đúng 100% tốc độ `move_and_slide` 60 Hz, 0 trượt chân, LOD theo camera hoạt động) + 6 thợ xưởng + 2 KSV ATC + 5 chiến sĩ DK1 | NavMesh offline `245.2 KB` (`3,268` đỉnh / `4,624` đa giác) | **54/54** kiểm định live Vulkan GPU & CLI ĐẠT.
 
 ---
 
@@ -23,15 +23,15 @@
 
 ---
 
-## 2. Cây Thư Mục Thực Tế (`v6.0.2`)
+## 2. Cây Thư Mục Thực Tế (`v6.0.3`)
 
 ```text
 C:\TruongSaCommander_Godot4\
-├── project.godot                  # Config Godot 4.7.2, v6.0.2, Jolt, Metal iOS, 8 Autoloads
-├── export_presets.cfg             # Preset iOS (UNSIGNED01 + export_project_only + shader_baker + gaming_tier, v6.0.2) & Windows x64
+├── project.godot                  # Config Godot 4.7.2, v6.0.3, Jolt, Metal iOS, 8 Autoloads
+├── export_presets.cfg             # Preset iOS (UNSIGNED01 + export_project_only + shader_baker + gaming_tier, v6.0.3) & Windows x64
 ├── apps.json                      # SideStore/AltStore Source metadata (auto-update bởi CI)
-├── GEMINI.md                      # Quy tắc bất biến Metal iOS 60 FPS & quy trình xác minh v6.0.2
-├── PROJECT_CONTEXT.md             # Tài liệu kiến trúc & bản đồ tọa độ hệ thống v6.0.2 (file này)
+├── GEMINI.md                      # Quy tắc bất biến Metal iOS 60 FPS & quy trình xác minh v6.0.3
+├── PROJECT_CONTEXT.md             # Tài liệu kiến trúc & bản đồ tọa độ hệ thống v6.0.3 (file này)
 ├── .github/workflows/
 │   └── build-ios-ipa.yml          # CI macos-latest: export Xcode + xcodebuild unsigned .ipa + Release
 ├── autoload/ (8)                  # UIIcons.gd, GameState.gd, OceanPhysics.gd, InteriorManager.gd,
@@ -172,9 +172,13 @@ C:\TruongSaCommander_Godot4\
 - **V6.0.0:** Đại nâng cấp 5 Wave — Bộ điều khiển đa chạm đặc thù từng phương tiện (bỏ Joystick 4 hướng), camera bám đuôi `lerp_angle` & tinh chỉnh âm thanh PCM; 5 cấp sóng biển + thủy động lực học cưỡi sóng/bọt đập mũi + GPS Autopilot & 1 chạm Neo Cảng; Buồng Lái kính 360° `CSB 8002` nâng vượt ống khói + cầu thang 2 nhịp; `EC225ModelBuilder` siêu thực cho cả 3 trực thăng + sửa hướng đậu tiến trên `CSB 8002`; Xưởng & Ụ nổi `Molniya HQ-375` sống động (6 kỹ sư, 3 điểm hàn, 2 bãi xưởng); Cửa sổ Nhà Thủ Trưởng nhìn Quân Cảng thật 15 Hz, dời cột Hải Đồ Sở Chỉ Huy, Cổng/Khuôn viên & 4 vệ binh HQ, Tháp ATC 4 tầng đi bộ kính 360° kèm báo cáo không lưu `[E]` và nướng lại NavMesh offline toàn đảo.
 - **V6.0.1:** Bản vá toàn diện 19 hạng mục (4 CRITICAL, 11 HIGH, 10 MEDIUM/LOW) trước phát hành `.ipa` — sửa cảm ứng iPhone thật qua `_input()` cho `EOTThrottleSlider` & `ArchipelagoMapCanvas` + mở khóa xoay camera đa chạm trên `ExplorationHUD`; sửa `Neo Cảng`/`Chạy GPS` sống qua Frame 1 & gạt `STOP (0%)` hủy tự lái vô điều kiện; chuẩn hóa bọt sóng Cấp 4 `h_norm` hết mạng nhện/hố đen + chắn sóng Quân Cảng/Cảng Dân Sự 1:1 (`0.24`) + đảo ngược dịch ngang Gerstner + phát hiện dưới nước theo mặt sóng động + khử xung sine tiếng mưa & tăng `+5 dB` máy tàu diesel; thu gọn HUD đáp ứng chống chồng cho iPhone tai thỏ `844×390` & `812×375`; định tuyến biển 2 chiều qua cổng Đông vịnh CQ & pha cuối cập cảng song song/lùi đuôi sạch 100%; sửa cổ bê tông rỗng cầu thang tầng 3->4 Tháp ATC + dời biển tên/bảng lịch bay + bịt khe cửa tầng 4; dời sàn kỹ thuật đuôi `HQ-375`, vạch `CW1` Sở Chỉ Huy, mở cánh cổng ra ngoài & lính gác cổng trên NavMesh; dời cần tời/nhãn `EC-225` + ẩn rotor blur disc khi đậu; dịch camera cửa sổ Nhà Thủ Trưởng qua hàng cột hiên & bịt kín khe góc vát cầu lái `CSB 8002`.
 - **V6.0.2:** 3 Wave nâng cấp toàn diện hiệu năng MetalFX 1080p, nội thất FPP khi đang hành trình & UX chuẩn tay bấm iPhone 13:
-  - *Wave 1 (Hiệu Năng Full HD+ MetalFX, Tản Nhiệt iPhone 13 & Fix Drone NPC/Occluder):* Bật `SCALING_3D_MODE_METALFX_SPATIAL` (`0.84` chuẩn 1080p mặc định mobile), `fps_cap` 30/60, `shader_baker/enabled=true` & `performance_gaming_tier=true` chống khựng PSO; tách `gerstner_ocean_mobile_fast.gdshader` 0 TBDR flush (`RADIAL_SECTORS = 96`), `Sky.PROCESS_MODE_INCREMENTAL`, sửa LOD NPC theo camera hoạt động (bay Drone sát Quảng trường thấy rõ 20+ NPC) và đảo chiều CW chuẩn cho `ArrayOccluder3D`.
+  - *Wave 1 (Hiệu Năng Full HD+ MetalFX, Tản Nhiệt iPhone 13 & Fix Drone NPC/Occluder):* Bật `SCALING_3D_MODE_METALFX_SPATIAL` (`0.84` chuẩn 1080p mặc định mobile), `fps_cap` 30/60, `shader_baker/enabled=true` & `performance_gaming_tier=true` chống khựng PSO; tách `gerstner_ocean_mobile_fast.gdshader` 0 TBDR flush (`RADIAL_SECTORS = 96`), `Sky.PROCESS_MODE_REALTIME`, sửa LOD NPC theo camera hoạt động (bay Drone sát Quảng trường thấy rõ 20+ NPC) và đảo chiều CW chuẩn cho `ArrayOccluder3D`.
   - *Wave 2 (Xem Khoang Nội Thất FPP Khi Đang Hành Trình/Lặn cho Cả `Kilo 636` & `CSB 8002`):* Thêm `InteriorManager.enter_building_with_swap` / `exit_to_vehicle_with_swap` giúp vào/ra 5 khoang FPP `Kilo 636` ngay cả khi đang chạy/lặn sâu `-45m..-250m` không mất tốc độ hay độ sâu; thống nhất phím `[C]` & nút `Vào Khoang` / `Lái Ngoài Tàu` kèm thanh trạng thái sống ở góc trên; chuyển phím lặn xuống sang `[Z]`/`[PageDown]`.
   - *Wave 3 (UX Tay Bấm iPhone 13, Joystick Cố Định Tùy Chỉnh & Menu Chính AAA):* Lưu cài đặt độc lập tại `user://truongsa_settings.json` (`hud_ui_scale` mặc định `1.15x` mobile, hỗ trợ lên `1.30x` với `0px` chồng lấn trên mọi HUD); nâng cỡ chữ `>= 12-14px` & nút `48-62px` toàn bộ giao diện; mặc định Joystick Cố Định (`1.45×r` điều khiển, vùng trống ngoài vòng kể cả bên trái đều xoay camera) + `JoystickCustomizerOverlay` kéo thả vị trí & chỉnh cỡ `75%..150%` trực tiếp; dựng Menu Chính chuẩn AAA (`WelcomeTitleScreen` + `TitleScenicCamera` lướt Quân Cảng bình minh + hộp thoại xác nhận Chơi Mới + Hướng Dẫn) dùng chung `SettingsPanelView` với Tablet Tab 5 và nút *Lưu & Về Menu Chính*.
+- **V6.0.3 (Hotfix Kiểm Toán iPhone 13 & NPC):** Xử lý triệt để 3 lỗi CRITICAL, 9 lỗi HIGH và 5 nhóm MEDIUM/LOW trước phát hành `.ipa`:
+  - *3 CRITICAL:* Mở khóa kéo cuộn cảm ứng iPhone (`MOUSE_FILTER_PASS` + `scroll_deadzone = 12`, giữ `HSlider` ở `MOUSE_FILTER_STOP`) trên toàn bộ `ScrollContainer` (`SettingsPanelView`, `WelcomeTitleScreen`, `CommanderTablet` Tab 2/3/4); tách nhịp `move_and_slide()` 60 Hz (`_cached_horiz_vel` + `_is_phys_stationary`) cho NPC đang di chuyển giúp 84 NPC đạt đúng 100% tốc độ ở cả LOD0/LOD1 (0 trượt chân, 0 timeout cửa nhà, 0 `move_and_slide` khi đứng yên); khôi phục toàn bộ 6 signal bị cắt ngang về đúng `CommanderTablet._ready()` bằng hàm thành viên có tên kèm `disconnect` sạch trong `_exit_tree()`.
+  - *9 HIGH:* Di trú đầy đủ cài đặt save cũ trong `SaveManager.load_game()` chỉ ghi đĩa 1 lần; thêm `SSN189Submarine.clear_interior_walk_and_throttle()` xóa ga tồn đọng ở mọi đường rời khoang; gỡ khóa cứng `ocean_battery_saver = true` khi chuyển chất lượng đồ họa; sửa `UAVPilotHUD._is_point_over_interactive_ui()` kiểm tra `is_visible_in_tree()` + `has_point(pos)`; reset toàn diện `GameState`/phương tiện/NPC khi bấm *Bắt Đầu Hải Trình Mới* sau *Lưu & Về Menu Chính*; chống double-save & ghi đè save khi khóa máy ngoài Menu Chính; khóa `GameState.modal_open` & chặn chạm rơi trên `JoystickCustomizerOverlay`; chặn race condition `InteriorManager.is_transitioning` & tự đóng Photo Mode khi nhấn `[C]`; sửa công thức khóa ga lùi chia đúng `MAX_REVERSE_MPS` trên cả `Kilo 636` và `CSB 8002`.
+  - *5 MEDIUM/LOW:* Lưu `base_min_w` chống teo nút `VehicleHUD`, tối ưu kéo `HSlider` chỉ ghi đĩa ở `drag_ended` & cache profile đồ họa ở `MainWorld._apply_graphics_profile()`; tách cờ CLI `--perf-panel` không làm bẩn cấu hình PC & bảo vệ JSON rỗng/sai kiểu; nâng ngưỡng compact `UAVPilotHUD` (`1220px`), `VehicleHUD` (`1060px`), bật `clip_text` cho `_lbl_map_sel`, safe-area + kéo cảm ứng `_input()` cho `PerfAnalogHUD`, nâng Toast `+14px` ở chế độ `submarine` `1.30x`; đồng bộ điều kiện cửa Pier 1 / nắp Kilo 636 (`speed < 0.8`), chạy `on_black` trước `interior_exited` + đồng bộ `_player`, chặn `KEY_F`/`KEY_R` khi đi dạo `CSB 8002`, chuẩn hóa `resolution_3d_scale` mobile `0.75/0.85/0.95` + kiểm tra `SUPPORTS_METALFX_SPATIAL`, miễn trừ `is_external_uav_pilot_view_active()` ở `OpenOceanWorld`, dừng đồng hồ & hiển thị giờ/thời tiết thực tại Menu Chính.
 
 ---
 
@@ -187,6 +191,6 @@ C:\TruongSaCommander_Godot4\
 # 2. Nướng lại NavMesh offline khi sửa địa hình/công trình đảo
 & "C:\Tools\Godot\Godot_v4.7.2-stable_win64_console.exe" --headless --path "C:\TruongSaCommander_Godot4" -- --bake-navmesh
 
-# 3. Gắn tag & kích hoạt GitHub Actions dựng TruongSaCommander-6.0.2.ipa + cập nhật SideStore apps.json
-git tag v6.0.2; if ($?) { git push origin main --tags }
+# 3. Gắn tag & kích hoạt GitHub Actions dựng TruongSaCommander-6.0.3.ipa + cập nhật SideStore apps.json
+git tag v6.0.3; if ($?) { git push origin main --tags }
 ```

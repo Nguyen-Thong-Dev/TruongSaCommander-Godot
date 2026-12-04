@@ -23,6 +23,8 @@ var _card: PanelContainer = null
 var _vista_pill: PanelContainer = null
 var _btn_continue: Button = null
 var _lbl_save_info: Label = null
+var _ico_vista: TextureRect = null
+var _lbl_vista_info: Label = null
 var _btn_new_game: Button = null
 var _btn_settings: Button = null
 var _btn_guide: Button = null
@@ -42,11 +44,15 @@ func _ready() -> void:
 	layer = 40
 	_build_ui()
 	_refresh_save_button()
+	_refresh_vista_subtitle()
 	var vp := get_viewport()
 	if vp != null and not vp.size_changed.is_connected(_apply_safe_area):
 		vp.size_changed.connect(_apply_safe_area)
-	if GameState != null and not GameState.settings_changed.is_connected(_apply_safe_area):
-		GameState.settings_changed.connect(_apply_safe_area)
+	if GameState != null:
+		if not GameState.settings_changed.is_connected(_apply_safe_area):
+			GameState.settings_changed.connect(_apply_safe_area)
+		if not GameState.weather_changed.is_connected(_on_weather_changed):
+			GameState.weather_changed.connect(_on_weather_changed)
 	_apply_safe_area()
 
 
@@ -54,8 +60,48 @@ func _exit_tree() -> void:
 	var vp := get_viewport()
 	if vp != null and vp.size_changed.is_connected(_apply_safe_area):
 		vp.size_changed.disconnect(_apply_safe_area)
-	if GameState != null and GameState.settings_changed.is_connected(_apply_safe_area):
-		GameState.settings_changed.disconnect(_apply_safe_area)
+	if GameState != null:
+		if GameState.settings_changed.is_connected(_apply_safe_area):
+			GameState.settings_changed.disconnect(_apply_safe_area)
+		if GameState.weather_changed.is_connected(_on_weather_changed):
+			GameState.weather_changed.disconnect(_on_weather_changed)
+
+
+func _on_weather_changed(_w: String) -> void:
+	_refresh_vista_subtitle()
+
+
+func _refresh_vista_subtitle() -> void:
+	if _lbl_vista_info == null or GameState == null:
+		return
+	var tod := GameState.time_of_day
+	var phase_vi := "Ban Đêm"
+	if tod >= 5.0 and tod < 8.5:
+		phase_vi = "Bình Minh"
+	elif tod >= 8.5 and tod < 16.5:
+		phase_vi = "Ban Ngày"
+	elif tod >= 16.5 and tod < 18.75:
+		phase_vi = "Hoàng Hôn"
+	_lbl_vista_info.text = "%s %s · %s · Quân Cảng Trường Sa · Kilo 636 & CSB 8002" % [
+		GameState.get_time_string(),
+		phase_vi,
+		GameState.get_weather_label_vi(),
+	]
+	if _ico_vista != null and UIIcons != null:
+		var ico_id := GameState.get_weather_icon_id()
+		var ico_col := Color(1.0, 0.86, 0.40) if ico_id == "sun" else (Color(0.76, 0.90, 1.0) if ico_id == "moon" else Color(0.56, 0.90, 1.0))
+		_ico_vista.texture = UIIcons.get_icon(ico_id, ico_col)
+
+
+func _apply_scroll_pass_filters(node: Node) -> void:
+	if node is Control:
+		var ctrl := node as Control
+		if ctrl is Range:
+			ctrl.mouse_filter = Control.MOUSE_FILTER_STOP
+		else:
+			ctrl.mouse_filter = Control.MOUSE_FILTER_PASS
+	for child in node.get_children():
+		_apply_scroll_pass_filters(child)
 
 
 func _build_ui() -> void:
@@ -93,6 +139,7 @@ func _build_ui() -> void:
 
 	var card_scroll := ScrollContainer.new()
 	card_scroll.name = "CardScroll"
+	card_scroll.scroll_deadzone = 12
 	card_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	card_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	card_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
@@ -114,9 +161,9 @@ func _build_ui() -> void:
 	title.add_theme_color_override("font_color", Color(0.98, 0.99, 1.0))
 	vbox.add_child(title)
 
-	# Subtitle + Release Version Badge (v6.0.2)
+	# Subtitle + Release Version Badge (v6.0.3)
 	var sub := Label.new()
-	sub.text = "v6.0.2 — Full HD MetalFX · Khoang FPP Kilo 636 & CSB 8002 · Chuẩn Tay Bấm iPhone"
+	sub.text = "v6.0.3 — Full HD MetalFX · Khoang FPP Kilo 636 & CSB 8002 · Chuẩn Tay Bấm iPhone"
 	sub.add_theme_font_size_override("font_size", 13)
 	sub.add_theme_color_override("font_color", Color(0.74, 0.90, 1.0))
 	sub.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -124,10 +171,11 @@ func _build_ui() -> void:
 
 	vbox.add_child(HSeparator.new())
 
-	var loc := UIIcons.make_icon_label("sun", "06:45 Bình Minh · Quân Cảng Trường Sa · Kilo 636 & CSB 8002", 13, Color(1.0, 0.90, 0.65), Color(1.0, 0.86, 0.40), 16)
-	var loc_lbl := loc.get_child(1) as Label
-	if loc_lbl != null:
-		loc_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	var loc := UIIcons.make_icon_label("sun", "06:45 Bình Minh · Biển lặng · Quân Cảng Trường Sa · Kilo 636 & CSB 8002", 13, Color(1.0, 0.90, 0.65), Color(1.0, 0.86, 0.40), 16)
+	_ico_vista = loc.get_child(0) as TextureRect
+	_lbl_vista_info = loc.get_child(1) as Label
+	if _lbl_vista_info != null:
+		_lbl_vista_info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	vbox.add_child(loc)
 
 	# 1. Continue Button (shown prominently first whenever a Save exists!)
@@ -163,14 +211,16 @@ func _build_ui() -> void:
 	_btn_guide.pressed.connect(open_guide_modal)
 	vbox.add_child(_btn_guide)
 
-	# Footer badge (v6.0.2)
+	# Footer badge (v6.0.3)
 	var footer := Label.new()
-	footer.text = "v6.0.2 · Metal Native 60 FPS · 5 Cấp Sóng Biển · GPS Tự Hành · 22 Nội Thất"
+	footer.text = "v6.0.3 · Metal Native 60 FPS · 5 Cấp Sóng Biển · GPS Tự Hành · 22 Nội Thất"
 	footer.add_theme_font_size_override("font_size", 12)
 	footer.add_theme_color_override("font_color", Color(0.66, 0.78, 0.90, 0.90))
 	footer.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	footer.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	vbox.add_child(footer)
+
+	_apply_scroll_pass_filters(vbox)
 
 	# Subtle live caption badge at bottom-right highlighting the live 3D Kilo 636 & CSB 8002 vista
 	_vista_pill = PanelContainer.new()
@@ -228,7 +278,7 @@ func _build_modals() -> void:
 	s_hdr.add_theme_constant_override("separation", 10)
 	s_vb.add_child(s_hdr)
 
-	var s_title := UIIcons.make_icon_label("settings", "CÀI ĐẶT HỆ THỐNG · TRƯỜNG SA CHỈ HUY TRƯỞNG v6.0.2", 16, Color(1.0, 0.88, 0.42), Color(0.42, 0.92, 1.0), 20)
+	var s_title := UIIcons.make_icon_label("settings", "CÀI ĐẶT HỆ THỐNG · TRƯỜNG SA CHỈ HUY TRƯỞNG v6.0.3", 16, Color(1.0, 0.88, 0.42), Color(0.42, 0.92, 1.0), 20)
 	s_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	s_hdr.add_child(s_title)
 
@@ -273,6 +323,7 @@ func _build_modals() -> void:
 	g_hdr.add_child(btn_g_close)
 
 	var g_scroll := ScrollContainer.new()
+	g_scroll.scroll_deadzone = 12
 	g_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	g_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	g_vb.add_child(g_scroll)
@@ -313,6 +364,8 @@ func _build_modals() -> void:
 		dl.add_theme_font_size_override("font_size", 13)
 		dl.add_theme_color_override("font_color", Color(0.90, 0.96, 1.0))
 		bvb.add_child(dl)
+
+	_apply_scroll_pass_filters(g_body)
 
 	# 3. New Game Overwrite Confirmation Modal (shown only when a save already exists)
 	_confirm_modal = PanelContainer.new()
@@ -539,6 +592,7 @@ func reopen_main_menu() -> void:
 	_paused_for_customizer = false
 	_close_all_modals()
 	_refresh_save_button()
+	_refresh_vista_subtitle()
 	if _card != null:
 		_card.visible = true
 	is_open = true

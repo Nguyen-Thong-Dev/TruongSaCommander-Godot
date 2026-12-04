@@ -33,6 +33,7 @@ var _bg_plate_tex: ImageTexture = null
 
 var _collapsed: bool = false
 var _dragging: bool = false
+var _drag_touch_idx: int = -1
 var _drag_offset: Vector2 = Vector2.ZERO
 var _user_moved: bool = false
 
@@ -244,13 +245,39 @@ func _sync_visibility() -> void:
 			_gauge_canvas.queue_redraw()
 
 
+func _get_safe_insets() -> Vector4:
+	var vp := get_viewport()
+	var il := 6.0
+	var it := 6.0
+	var ir := 6.0
+	var ib := 6.0
+	if vp == null:
+		return Vector4(il, it, ir, ib)
+	var vp_size := vp.get_visible_rect().size
+	if OS.has_feature("mobile") and vp_size.x > 0.0 and vp_size.y > 0.0:
+		var ss := Vector2(DisplayServer.screen_get_size())
+		var safe := DisplayServer.get_display_safe_area()
+		if ss.x > 0.0 and ss.y > 0.0 and safe.size.x > 0 and safe.size.y > 0:
+			var sx := vp_size.x / ss.x
+			var sy := vp_size.y / ss.y
+			il += clampf(float(safe.position.x) * sx, 0.0, vp_size.x * 0.22)
+			it += clampf(float(safe.position.y) * sy, 0.0, vp_size.y * 0.22)
+			ir += clampf((ss.x - float(safe.end.x)) * sx, 0.0, vp_size.x * 0.22)
+			ib += clampf((ss.y - float(safe.end.y)) * sy, 0.0, vp_size.y * 0.22)
+	return Vector4(il, it, ir, ib)
+
+
 func _reset_default_position() -> void:
 	if _root_panel == null or _user_moved:
 		return
 	var vp := get_viewport().get_visible_rect().size
-	# Default position (x=132, y=56): clear of Top-Left pill, Left Sub/CSB Throttle Rail, Top-Right Minimap & Bottom-Left Joystick!
-	var px := clampf(132.0, 10.0, maxf(10.0, vp.x - PANEL_W - 12.0))
-	_root_panel.position = Vector2(px, 56.0)
+	var ins := _get_safe_insets()
+	# Default position clear of notch/safe-area, Top-Left pill, Left Sub/CSB Throttle Rail & Top-Right Minimap!
+	var min_x := ins.x + 6.0
+	var max_x := maxf(min_x, vp.x - ins.z - PANEL_W - 6.0)
+	var px := clampf(ins.x + 126.0, min_x, max_x)
+	var py := clampf(ins.y + 50.0, ins.y + 4.0, maxf(ins.y + 4.0, vp.y - ins.w - 48.0))
+	_root_panel.position = Vector2(px, py)
 
 
 func _clamp_to_viewport() -> void:
@@ -260,14 +287,59 @@ func _clamp_to_viewport() -> void:
 		_reset_default_position()
 		return
 	var vp := get_viewport().get_visible_rect().size
+	var ins := _get_safe_insets()
 	var sz := _root_panel.size
-	_root_panel.position.x = clampf(_root_panel.position.x, 6.0, maxf(6.0, vp.x - maxf(sz.x, PANEL_W) - 6.0))
-	_root_panel.position.y = clampf(_root_panel.position.y, 6.0, maxf(6.0, vp.y - maxf(sz.y, 44.0) - 6.0))
+	var min_x := ins.x
+	var max_x := maxf(min_x, vp.x - ins.z - maxf(sz.x, PANEL_W))
+	var min_y := ins.y
+	var max_y := maxf(min_y, vp.y - ins.w - maxf(sz.y, 44.0))
+	_root_panel.position.x = clampf(_root_panel.position.x, min_x, max_x)
+	_root_panel.position.y = clampf(_root_panel.position.y, min_y, max_y)
+
+
+func _is_point_on_header_buttons(pos: Vector2) -> bool:
+	if _btn_collapse != null and _btn_collapse.is_visible_in_tree() and _btn_collapse.get_global_rect().has_point(pos):
+		return true
+	if _btn_close != null and _btn_close.is_visible_in_tree() and _btn_close.get_global_rect().has_point(pos):
+		return true
+	return false
+
+
+func _input(event: InputEvent) -> void:
+	if not visible or _root_panel == null or _header_bar == null:
+		return
+	if event is InputEventScreenTouch:
+		var st := event as InputEventScreenTouch
+		if st.device == InputEvent.DEVICE_ID_EMULATION:
+			return
+		if st.pressed:
+			if _drag_touch_idx == -1 and _header_bar.is_visible_in_tree() and _header_bar.get_global_rect().has_point(st.position) and not _is_point_on_header_buttons(st.position):
+				_drag_touch_idx = st.index
+				_dragging = true
+				_user_moved = true
+				_drag_offset = st.position - _root_panel.position
+				get_viewport().set_input_as_handled()
+		elif st.index == _drag_touch_idx:
+			_drag_touch_idx = -1
+			_dragging = false
+			get_viewport().set_input_as_handled()
+	elif event is InputEventScreenDrag:
+		var sd := event as InputEventScreenDrag
+		if sd.device == InputEvent.DEVICE_ID_EMULATION:
+			return
+		if sd.index == _drag_touch_idx:
+			_root_panel.position = sd.position - _drag_offset
+			_clamp_to_viewport()
+			get_viewport().set_input_as_handled()
 
 
 func _on_header_gui_input(event: InputEvent) -> void:
+	if _drag_touch_idx != -1:
+		return
 	if event is InputEventMouseButton:
 		var mb := event as InputEventMouseButton
+		if mb.device == InputEvent.DEVICE_ID_EMULATION:
+			return
 		if mb.button_index == MOUSE_BUTTON_LEFT:
 			if mb.pressed:
 				_dragging = true
@@ -278,27 +350,13 @@ func _on_header_gui_input(event: InputEvent) -> void:
 			_header_bar.accept_event()
 	elif event is InputEventMouseMotion and _dragging:
 		var mm := event as InputEventMouseMotion
+		if mm.device == InputEvent.DEVICE_ID_EMULATION:
+			return
 		if (mm.button_mask & MOUSE_BUTTON_MASK_LEFT) == 0:
 			_dragging = false
 		else:
 			_root_panel.position = get_viewport().get_mouse_position() - _drag_offset
 			_clamp_to_viewport()
-		_header_bar.accept_event()
-	elif event is InputEventScreenTouch:
-		var st := event as InputEventScreenTouch
-		var vp_pos: Vector2 = _header_bar.get_global_transform_with_canvas() * st.position
-		if st.pressed:
-			_dragging = true
-			_user_moved = true
-			_drag_offset = vp_pos - _root_panel.position
-		else:
-			_dragging = false
-		_header_bar.accept_event()
-	elif event is InputEventScreenDrag and _dragging:
-		var sd := event as InputEventScreenDrag
-		var vp_pos: Vector2 = _header_bar.get_global_transform_with_canvas() * sd.position
-		_root_panel.position = vp_pos - _drag_offset
-		_clamp_to_viewport()
 		_header_bar.accept_event()
 
 

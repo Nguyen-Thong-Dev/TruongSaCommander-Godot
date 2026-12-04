@@ -137,7 +137,6 @@ var _rescue_arrival_announced: bool = false
 
 # Camera Modes & Seamless Onboard Walk State
 var _cam_mode: int = 0  # 0 = Exterior Chase, 1 = Panoramic Bridge Helm
-var _pre_walk_cam_mode: int = 0
 var _is_walking_onboard: bool = false
 var _chase_pivot: Node3D = null
 var _chase_cam: Camera3D = null
@@ -1021,11 +1020,13 @@ func _unhandled_key_input(event: InputEvent) -> void:
 				trigger_action("toggle_walk")
 				get_viewport().set_input_as_handled()
 			KEY_F:
-				trigger_action("autocannon")
-				get_viewport().set_input_as_handled()
+				if not _is_walking_onboard:
+					trigger_action("autocannon")
+					get_viewport().set_input_as_handled()
 			KEY_R:
-				trigger_action("water_cannon")
-				get_viewport().set_input_as_handled()
+				if not _is_walking_onboard:
+					trigger_action("water_cannon")
+					get_viewport().set_input_as_handled()
 			KEY_H:
 				trigger_action("horn")
 				get_viewport().set_input_as_handled()
@@ -2401,7 +2402,6 @@ func enter_vehicle(player: Node3D) -> void:
 	_is_controlling = true
 	_is_walking_onboard = false
 	_cam_mode = 0
-	_pre_walk_cam_mode = 0
 	_touch_move = Vector2.ZERO
 	_touch_rudder = 0.0
 	_orbit_yaw = 0.0
@@ -2533,9 +2533,11 @@ func trigger_action(action_id: String) -> void:
 		"toggle_walk", "walk_mode":
 			_is_walking_onboard = not _is_walking_onboard
 			if _is_walking_onboard:
-				_pre_walk_cam_mode = _cam_mode
 				if not autopilot_mission and absf(_speed_mps) > 0.45 and not _use_throttle_override:
-					_throttle_override = clampf(_speed_mps / MAX_FORWARD_MPS, -0.5, 1.0)
+					if _speed_mps < 0.0:
+						_throttle_override = clampf(_speed_mps / MAX_REVERSE_MPS, -1.0, 0.0)
+					else:
+						_throttle_override = clampf(_speed_mps / MAX_FORWARD_MPS, 0.0, 1.0)
 					_use_throttle_override = true
 				var spawn_v: Variant = _interact_points.get("walk_spawn", Vector3(0.0, 11.40, -5.0))
 				if spawn_v is Vector3:

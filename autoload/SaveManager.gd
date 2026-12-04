@@ -48,6 +48,10 @@ func mark_gameplay_started() -> void:
 	_gameplay_started = true
 
 
+func set_gameplay_started(started: bool) -> void:
+	_gameplay_started = started
+
+
 func has_save_file() -> bool:
 	return FileAccess.file_exists(SAVE_PATH)
 
@@ -84,7 +88,7 @@ func get_save_summary() -> String:
 
 
 func _notification(what: int) -> void:
-	if not _gameplay_started or not is_instance_valid(_player):
+	if not _gameplay_started or GameState.title_screen_open or not is_instance_valid(_player):
 		return
 	# Never overwrite save on desktop Alt-Tab (NOTIFICATION_APPLICATION_FOCUS_OUT)!
 	# Only auto-save when backgrounded on iOS/Android or on clean app close.
@@ -93,7 +97,7 @@ func _notification(what: int) -> void:
 
 
 func auto_save(reason: String = "auto") -> bool:
-	if not _gameplay_started or not is_instance_valid(_player):
+	if not _gameplay_started or GameState.title_screen_open or not is_instance_valid(_player):
 		return false
 	return save_game(reason)
 
@@ -252,6 +256,7 @@ func load_game() -> bool:
 		load_completed.emit(false)
 		return false
 	var d := parsed as Dictionary
+	var had_settings_file := FileAccess.file_exists(GameState.SETTINGS_PATH)
 
 	# Exit interior cleanly before restoring exterior positions
 	if InteriorManager != null and InteriorManager.is_inside_interior:
@@ -261,8 +266,6 @@ func load_game() -> bool:
 	GameState.set_time_hours(float(d.get("time_of_day", 6.75)))
 	GameState.day_count = int(d.get("day_count", 1))
 	GameState.set_weather(str(d.get("weather", "calm")), true)
-	if not FileAccess.file_exists(GameState.SETTINGS_PATH):
-		GameState.set_wave_scale_level(int(d.get("wave_scale_level", 2)), true)
 	GameState.set_stamina(float(d.get("stamina", 95.0)))
 	GameState.prestige = clampf(float(d.get("prestige", 85.0)), 0.0, 100.0)
 	GameState.morale = clampf(float(d.get("morale", 80.0)), 0.0, 100.0)
@@ -294,11 +297,20 @@ func load_game() -> bool:
 		else:
 			GameState.clear_gps_pin()
 
-	# Only backfill settings from save file when standalone user://truongsa_settings.json does not exist yet
-	# so preferences configured in Main Menu are NEVER overwritten when pressing Continue!
-	if not FileAccess.file_exists(GameState.SETTINGS_PATH):
+	# Only migrate settings from legacy save when standalone user://truongsa_settings.json did NOT exist at load start,
+	# applying all fields in RAM first (no per-step disk writes) and persisting ONCE at the end!
+	if not had_settings_file:
+		var prev_cli_joy := GameState._cli_force_joystick
+		var prev_cli_perf := GameState._cli_force_perf_hud
+		var prev_cli_scale := GameState._cli_force_hud_scale
+		var prev_joy_live := GameState.show_virtual_joystick
+		var prev_perf_live := GameState.show_perf_analog_hud
+		var prev_scale_live := GameState.hud_ui_scale
 		if d.get("settings") is Dictionary:
-			GameState.import_settings_dict(d["settings"] as Dictionary, true)
+			var migrated := (d["settings"] as Dictionary).duplicate()
+			if not migrated.has("wave_scale_level"):
+				migrated["wave_scale_level"] = int(d.get("wave_scale_level", 2))
+			GameState.import_settings_dict(migrated, false)
 		else:
 			var default_bs := GameState.is_mobile_platform()
 			var legacy_cfg := {
@@ -307,13 +319,26 @@ func load_game() -> bool:
 				"fps_cap": int(d.get("fps_cap", 60)),
 				"ocean_battery_saver": bool(d.get("ocean_battery_saver", default_bs)),
 				"ocean_battery_saver_user_disabled": bool(d.get("ocean_battery_saver_user_disabled", false)),
-				"virtual_joystick_enabled": true if GameState.iphone_test_mode else bool(d.get("show_virtual_joystick", OS.has_feature("mobile") or DisplayServer.is_touchscreen_available() or GameState.iphone_test_mode)),
-				"show_perf_analog_hud": GameState.show_perf_analog_hud if GameState.iphone_test_mode else bool(d.get("show_perf_analog_hud", false)),
+				"virtual_joystick_enabled": bool(d.get("show_virtual_joystick", OS.has_feature("mobile") or DisplayServer.is_touchscreen_available())),
+				"show_perf_analog_hud": bool(d.get("show_perf_analog_hud", false)),
 				"touch_sensitivity": float(d.get("touch_sensitivity", 1.0)),
 				"master_volume": float(d.get("master_volume", 0.85)),
 				"wave_scale_level": int(d.get("wave_scale_level", 2)),
 			}
-			GameState.import_settings_dict(legacy_cfg, true)
+			GameState.import_settings_dict(legacy_cfg, false)
+		GameState.save_settings()
+		# Restore active CLI test flags for this session without saving them to disk!
+		if prev_cli_joy and not GameState.show_virtual_joystick:
+			GameState._cli_force_joystick = true
+			GameState.show_virtual_joystick = prev_joy_live
+		if prev_cli_perf and not GameState.show_perf_analog_hud:
+			GameState._cli_force_perf_hud = true
+			GameState.show_perf_analog_hud = prev_perf_live
+		if prev_cli_scale:
+			GameState._cli_force_hud_scale = true
+			GameState._loading_settings = true
+			GameState.apply_hud_ui_scale(prev_scale_live, false)
+			GameState._loading_settings = false
 	GameState.set_time_speed_multiplier(float(d.get("time_speed", 1.0)))
 	GameState.commander_stats_changed.emit()
 
@@ -364,7 +389,10 @@ func load_game() -> bool:
 			_ssn189.set("_current_depth", float(sd.get("depth", 0.0)))
 			_ssn189.set("_target_depth", float(sd.get("target_depth", 0.0)))
 			_ssn189.set("_speed_mps", 0.0)
-			_ssn189.set("_is_walking_interior", false)
+			if _ssn189.has_method("clear_interior_walk_and_throttle"):
+				_ssn189.call("clear_interior_walk_and_throttle")
+			else:
+				_ssn189.set("_is_walking_interior", false)
 			if _ssn189.has_method("restore_autopilot_state"):
 				_ssn189.call("restore_autopilot_state", {
 					"autopilot": bool(sd.get("autopilot", false)),

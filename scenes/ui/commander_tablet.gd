@@ -350,34 +350,82 @@ func _ready() -> void:
 	visible = false
 	_init_styles()
 	_build_tablet_ui()
-	get_viewport().size_changed.connect(_apply_safe_area)
-	if GameState != null and not GameState.settings_changed.is_connected(_apply_safe_area):
-		GameState.settings_changed.connect(_apply_safe_area)
+	var vp := get_viewport()
+	if vp != null and not vp.size_changed.is_connected(_apply_safe_area):
+		vp.size_changed.connect(_apply_safe_area)
+	if GameState != null:
+		if not GameState.settings_changed.is_connected(_apply_safe_area):
+			GameState.settings_changed.connect(_apply_safe_area)
+		if not GameState.commander_stats_changed.is_connected(_on_commander_stats_changed):
+			GameState.commander_stats_changed.connect(_on_commander_stats_changed)
+		if not GameState.photo_saved.is_connected(_on_photo_saved):
+			GameState.photo_saved.connect(_on_photo_saved)
+	if IslandCommandManager != null:
+		if not IslandCommandManager.garrison_order_changed.is_connected(_on_garrison_order_changed):
+			IslandCommandManager.garrison_order_changed.connect(_on_garrison_order_changed)
+		if not IslandCommandManager.fleet_status_changed.is_connected(_refresh_command_tab):
+			IslandCommandManager.fleet_status_changed.connect(_refresh_command_tab)
+		if not IslandCommandManager.civic_tasks_changed.is_connected(_refresh_civic_tab):
+			IslandCommandManager.civic_tasks_changed.connect(_refresh_civic_tab)
+	if IslandLifeEvents != null:
+		if not IslandLifeEvents.life_data_changed.is_connected(_on_life_data_changed):
+			IslandLifeEvents.life_data_changed.connect(_on_life_data_changed)
 	_apply_safe_area()
 
 
 func _exit_tree() -> void:
-	if GameState != null and GameState.settings_changed.is_connected(_apply_safe_area):
-		GameState.settings_changed.disconnect(_apply_safe_area)
-
-	IslandCommandManager.garrison_order_changed.connect(func(_a, _b, _c) -> void: _refresh_command_tab())
-	IslandCommandManager.fleet_status_changed.connect(_refresh_command_tab)
-	IslandCommandManager.civic_tasks_changed.connect(_refresh_civic_tab)
+	var vp := get_viewport()
+	if vp != null and vp.size_changed.is_connected(_apply_safe_area):
+		vp.size_changed.disconnect(_apply_safe_area)
+	if GameState != null:
+		if GameState.settings_changed.is_connected(_apply_safe_area):
+			GameState.settings_changed.disconnect(_apply_safe_area)
+		if GameState.commander_stats_changed.is_connected(_on_commander_stats_changed):
+			GameState.commander_stats_changed.disconnect(_on_commander_stats_changed)
+		if GameState.photo_saved.is_connected(_on_photo_saved):
+			GameState.photo_saved.disconnect(_on_photo_saved)
+	if IslandCommandManager != null:
+		if IslandCommandManager.garrison_order_changed.is_connected(_on_garrison_order_changed):
+			IslandCommandManager.garrison_order_changed.disconnect(_on_garrison_order_changed)
+		if IslandCommandManager.fleet_status_changed.is_connected(_refresh_command_tab):
+			IslandCommandManager.fleet_status_changed.disconnect(_refresh_command_tab)
+		if IslandCommandManager.civic_tasks_changed.is_connected(_refresh_civic_tab):
+			IslandCommandManager.civic_tasks_changed.disconnect(_refresh_civic_tab)
 	if IslandLifeEvents != null:
-		IslandLifeEvents.life_data_changed.connect(func() -> void:
-			if visible and _active_tab == 2:
-				_refresh_civic_tab()
-			elif visible and _active_tab == 3:
-				_refresh_profile_tab()
-		)
-	GameState.commander_stats_changed.connect(func() -> void:
-		if visible and _active_tab == 3:
-			_refresh_profile_tab()
-	)
-	GameState.photo_saved.connect(func(_e) -> void:
-		if visible and _active_tab == 3:
-			_refresh_profile_tab()
-	)
+		if IslandLifeEvents.life_data_changed.is_connected(_on_life_data_changed):
+			IslandLifeEvents.life_data_changed.disconnect(_on_life_data_changed)
+
+
+func _on_garrison_order_changed(_a: Variant = null, _b: Variant = null, _c: Variant = null) -> void:
+	_refresh_command_tab()
+
+
+func _on_life_data_changed() -> void:
+	if visible and _active_tab == 2:
+		_refresh_civic_tab()
+	elif visible and _active_tab == 3:
+		_refresh_profile_tab()
+
+
+func _on_commander_stats_changed() -> void:
+	if visible and _active_tab == 3:
+		_refresh_profile_tab()
+
+
+func _on_photo_saved(_entry: Dictionary) -> void:
+	if visible and _active_tab == 3:
+		_refresh_profile_tab()
+
+
+func _apply_scroll_pass_filters(node: Node) -> void:
+	if node is Control:
+		var ctrl := node as Control
+		if ctrl is Range:
+			ctrl.mouse_filter = Control.MOUSE_FILTER_STOP
+		else:
+			ctrl.mouse_filter = Control.MOUSE_FILTER_PASS
+	for child in node.get_children():
+		_apply_scroll_pass_filters(child)
 
 
 func _init_styles() -> void:
@@ -566,6 +614,7 @@ func _build_tab_map(parent: Control) -> Control:
 
 	_lbl_map_sel = Label.new()
 	_lbl_map_sel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_lbl_map_sel.clip_text = true
 	_lbl_map_sel.add_theme_font_size_override("font_size", 13)
 	_lbl_map_sel.add_theme_color_override("font_color", Color(1.0, 0.92, 0.48))
 	_lbl_map_sel.text = "Chạm vào bất kỳ công trình, đảo vệ tinh hoặc điểm biển trên bản đồ..."
@@ -635,6 +684,7 @@ func _build_tab_command(parent: Control) -> Control:
 
 	# LEFT COLUMN: 5 Garrison Orders on Island
 	var left_sc := ScrollContainer.new()
+	left_sc.scroll_deadzone = 12
 	left_sc.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	left_sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	hb.add_child(left_sc)
@@ -668,6 +718,7 @@ func _build_tab_command(parent: Control) -> Control:
 
 	# RIGHT COLUMN: 5 Fleet & Aviation Autonomous Orders
 	var right_sc := ScrollContainer.new()
+	right_sc.scroll_deadzone = 12
 	right_sc.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	right_sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	hb.add_child(right_sc)
@@ -706,6 +757,8 @@ func _build_tab_command(parent: Control) -> Control:
 		["Tung Flycam Cá Nhân (F6)", "flycam", "deploy", "drone"],
 	])
 
+	_apply_scroll_pass_filters(left_vb)
+	_apply_scroll_pass_filters(right_vb)
 	return hb
 
 
@@ -843,6 +896,7 @@ func _refresh_command_tab() -> void:
 # ==============================================================================
 func _build_tab_civic(parent: Control) -> Control:
 	var sc := ScrollContainer.new()
+	sc.scroll_deadzone = 12
 	sc.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	parent.add_child(sc)
@@ -1080,12 +1134,15 @@ func _refresh_civic_tab() -> void:
 			b_skip.pressed.connect(func() -> void: IslandCommandManager.dismiss_civic_task(tid))
 			row.add_child(b_skip)
 
+	_apply_scroll_pass_filters(_civic_list_vb)
+
 
 # ==============================================================================
 # TAB 4 — HỒ SƠ, KHO VẬT TƯ, 7 KỲ QUAN, ALBUM ẢNH & SAVE/LOAD
 # ==============================================================================
 func _build_tab_profile(parent: Control) -> Control:
 	var sc := ScrollContainer.new()
+	sc.scroll_deadzone = 12
 	sc.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	parent.add_child(sc)
@@ -1239,6 +1296,8 @@ func _refresh_profile_tab() -> void:
 			(dl.get_child(1) as Label).autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 			dc.add_child(dl)
 
+	_apply_scroll_pass_filters(_profile_vb)
+
 
 # ==============================================================================
 # TAB 5 — CÀI ĐẶT (SHARED SettingsPanelView IN "ingame" MODE)
@@ -1337,7 +1396,7 @@ func _process(delta: float) -> void:
 
 
 func _unhandled_key_input(event: InputEvent) -> void:
-	if GameState.title_screen_open:
+	if GameState.title_screen_open or InteriorManager.is_transitioning:
 		return
 	if event is InputEventKey and event.pressed and not event.echo:
 		if event.keycode == KEY_ESCAPE and visible:

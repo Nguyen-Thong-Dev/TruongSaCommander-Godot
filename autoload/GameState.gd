@@ -177,7 +177,7 @@ var photo_album: Array[Dictionary] = []
 
 ## Settings (Tab 5 — synced live to viewport, audio & touch controller!)
 var graphics_quality: int = 1  # 0 = Mượt, 1 = Cao, 2 = Tối Đa
-var resolution_3d_scale: float = 0.84  # Mobile default 0.84 (Full HD 1080p MetalFX), Desktop 1.00
+var resolution_3d_scale: float = 0.85  # Mobile default 0.85 (Full HD+ MetalFX), Desktop 1.00
 var fps_cap: int = 60  # Thermal FPS cap: 30 or 60
 var ocean_battery_saver: bool = false  # True = fast mobile ocean shader without screen/depth copy
 var _ocean_battery_saver_user_disabled: bool = false
@@ -192,6 +192,12 @@ var touch_sensitivity: float = 1.0
 var touch_look_active: bool = false  # True while player holds touch/mouse camera drag (blocks vehicle cam auto-recenter)
 var master_volume: float = 0.85
 var _loading_settings: bool = false
+var _cli_force_joystick: bool = false
+var _cli_force_perf_hud: bool = false
+var _cli_force_hud_scale: bool = false
+var _persisted_virtual_joystick: bool = false
+var _persisted_perf_analog_hud: bool = false
+var _persisted_hud_ui_scale: float = 1.0
 
 ## Centralized UI Input Lock State (prevents movement, camera look & hotkeys behind Title/Tablet/Modals)
 var title_screen_open: bool = false
@@ -235,17 +241,24 @@ func _ready() -> void:
 	var all_args := OS.get_cmdline_args()
 	var is_mob := is_mobile_platform()
 	iphone_test_mode = user_args.has("--iphone-test") or all_args.has("--iphone-test")
-	show_perf_analog_hud = iphone_test_mode or user_args.has("--perf-panel") or all_args.has("--perf-panel")
-	show_virtual_joystick = is_mob or DisplayServer.is_touchscreen_available() or iphone_test_mode
-	hud_ui_scale = 1.15 if (is_mob or iphone_test_mode) else 1.0
+	var cli_perf_panel := user_args.has("--perf-panel") or all_args.has("--perf-panel")
+
+	# Base platform defaults (kept clean from transient CLI test flags when persisting user://truongsa_settings.json!)
+	show_perf_analog_hud = false
+	_persisted_perf_analog_hud = false
+	show_virtual_joystick = is_mob or DisplayServer.is_touchscreen_available()
+	_persisted_virtual_joystick = show_virtual_joystick
+	hud_ui_scale = 1.15 if is_mob else 1.0
+	_persisted_hud_ui_scale = hud_ui_scale
 	joystick_fixed = true
 	joystick_scale = 1.0
 	joystick_offset = Vector2(0.12, 0.12)
-	resolution_3d_scale = 0.84 if is_mob else 1.0
+	resolution_3d_scale = 0.85 if is_mob else 1.0
 	ocean_battery_saver = is_mob
 	_ocean_battery_saver_user_disabled = false
 	_apply_weather_targets(true)
 	_recompute_astronomy()
+
 	var loaded_user_cfg := load_settings()
 	if not loaded_user_cfg:
 		_loading_settings = true
@@ -254,11 +267,79 @@ func _ready() -> void:
 		apply_hud_ui_scale(hud_ui_scale, false)
 		apply_master_volume(master_volume, false)
 		_loading_settings = false
-	elif iphone_test_mode:
-		# Keep iPhone test mode tactile defaults convenient unless user explicitly turned them off after launch
-		show_virtual_joystick = true
-		if user_args.has("--perf-panel") or all_args.has("--perf-panel"):
+
+	# Apply transient CLI test flags AFTER loading settings without polluting user://truongsa_settings.json!
+	if iphone_test_mode:
+		if not show_virtual_joystick:
+			_cli_force_joystick = true
+			show_virtual_joystick = true
+		if not show_perf_analog_hud:
+			_cli_force_perf_hud = true
 			show_perf_analog_hud = true
+		if not loaded_user_cfg:
+			_cli_force_hud_scale = true
+			_loading_settings = true
+			apply_hud_ui_scale(1.15, false)
+			_loading_settings = false
+	if cli_perf_panel:
+		if not show_perf_analog_hud:
+			_cli_force_perf_hud = true
+			show_perf_analog_hud = true
+
+
+func reset_session_for_new_game() -> void:
+	time_paused = false
+	time_speed_minutes_per_sec = 1.0
+	day_count = 1
+	set_time_hours(6.75)
+	set_weather("calm", true)
+	stamina = 100.0
+	prestige = 85.0
+	morale = 80.0
+	active_buff = ""
+	buff_timer = 0.0
+	radar_long_scan_timer = 0.0
+	clear_gps_pin()
+	inventory = {
+		"seafood": 6,
+		"fresh_veg": 8,
+		"mainland_gifts": 5,
+		"med_kits": 3,
+	}
+	discovered_wonders.clear()
+	photo_album.clear()
+	trophies_log = [
+		{
+			"category": "Kỷ vật Hải Quân",
+			"title": "Mô hình Tàu Ngầm Kilo 636 HQ-182 Hà Nội",
+			"detail": "Tỷ lệ 1:100 chế tác từ đồng và gỗ lũa Trường Sa. Ghi dấu chiến công tuần tra thầm lặng bảo vệ thềm lục địa và tuyến hàng hải trọng yếu Biển Đông.",
+		},
+		{
+			"category": "Kỳ quan Trường Sa",
+			"title": "Cột Mốc Chủ Quyền & Hải Đăng 30m",
+			"detail": "Tọa độ thiêng liêng 08°38'30\" Bắc - 111°55'55\" Đông. Ngọn hải đăng chiếu sáng suốt đêm dẫn đường cho tàu cá ngư dân về Âu tàu tránh bão.",
+		},
+		{
+			"category": "Thiên nhiên Đảo Xa",
+			"title": "Tiêu bản Quả & Hoa Bàng Vuông Nở Đêm",
+			"detail": "Loài hoa kiên cường chỉ bung nở rực rỡ từ 18:30 đến 05:30 sáng dưới gió mặn trùng khơi, tỏa hương dịu nhẹ khắp khuôn viên Nhà Thủ Trưởng.",
+		},
+		{
+			"category": "Thư Đất Liền",
+			"title": "Tập Thư Tay Chuyến Tàu HQ-571",
+			"detail": "Những lá thư đầy yêu thương từ gia đình, học sinh cả nước và Bộ Tư lệnh Vùng 4 Hải Quân gửi ra qua Bưu cục Cảng Đất Liền.",
+		},
+		{
+			"category": "Nhật Ký Thủ Trưởng",
+			"title": "Sổ Trực Ban & Ghi Chép Hải Trình",
+			"detail": "Ngày 1: Kiểm tra SSCĐ hai trận địa S-400 & Bastion-P, thăm bà con thị trấn, tiếp tế nước ngọt Âu tàu và chuẩn bị chuyến bay thăm Nhà Giàn DK1/15.",
+		},
+	]
+	set_outfit(0)
+	stamina_changed.emit(stamina)
+	buff_changed.emit("", 0.0)
+	commander_stats_changed.emit()
+	settings_changed.emit()
 
 
 func is_mobile_platform() -> bool:
@@ -287,7 +368,7 @@ func release_mouse_capture() -> void:
 func _process(delta: float) -> void:
 	_elapsed_time += delta
 
-	if not time_paused:
+	if not time_paused and not title_screen_open:
 		time_of_day += (delta * time_speed_minutes_per_sec) / 60.0
 		if time_of_day >= 24.0:
 			time_of_day -= 24.0
@@ -555,10 +636,10 @@ func register_photo(file_path: String, title: String, wonder_id: String = "") ->
 
 
 func _resolve_viewport_scaling_mode() -> Viewport.Scaling3DMode:
-	var is_mob := is_mobile_platform()
-	if is_mob:
-		var drv := RenderingServer.get_current_rendering_driver_name().to_lower()
-		if OS.has_feature("ios") or drv == "metal":
+	var drv := RenderingServer.get_current_rendering_driver_name().to_lower()
+	if OS.has_feature("ios") and drv == "metal":
+		var rd := RenderingServer.get_rendering_device()
+		if rd != null and rd.has_feature(RenderingDevice.SUPPORTS_METALFX_SPATIAL):
 			return Viewport.SCALING_3D_MODE_METALFX_SPATIAL
 	return Viewport.SCALING_3D_MODE_BILINEAR
 
@@ -584,14 +665,14 @@ func apply_graphics_quality(level: int, emit_changed: bool = true) -> void:
 	var is_mob := is_mobile_platform()
 	match graphics_quality:
 		0: # Mượt (Thermal / battery priority)
-			resolution_3d_scale = 0.72 if is_mob else 0.85
+			resolution_3d_scale = 0.75 if is_mob else 0.85
 			ocean_battery_saver = true
-		1: # Cao · Mặc định (Full HD 1080p MetalFX on iPhone / native on PC)
-			resolution_3d_scale = 0.84 if is_mob else 1.0
-			if is_mob and not _ocean_battery_saver_user_disabled:
-				ocean_battery_saver = true
-		2: # Tối Đa (Full 1080p vertical MetalFX + 2x MSAA on iPhone; 4x MSAA on PC only)
-			resolution_3d_scale = 0.92 if is_mob else 1.0
+		1: # Cao · Mặc định (Full HD+ MetalFX on iPhone / native on PC)
+			resolution_3d_scale = 0.85 if is_mob else 1.0
+			ocean_battery_saver = is_mob and not _ocean_battery_saver_user_disabled
+		2: # Tối Đa (95% MetalFX + 2x MSAA on iPhone; 100% + 4x MSAA on PC)
+			resolution_3d_scale = 0.95 if is_mob else 1.0
+			ocean_battery_saver = false
 	sync_viewport_graphics_settings()
 	if emit_changed:
 		if not _loading_settings:
@@ -631,6 +712,9 @@ func apply_ocean_battery_saver(enabled: bool, emit_changed: bool = true) -> void
 
 func apply_hud_ui_scale(scale: float, emit_changed: bool = true) -> void:
 	hud_ui_scale = clampf(scale, 0.85, 1.35)
+	if not _loading_settings:
+		_cli_force_hud_scale = false
+		_persisted_hud_ui_scale = hud_ui_scale
 	var win := get_window()
 	if win != null:
 		win.content_scale_factor = hud_ui_scale
@@ -648,18 +732,18 @@ func apply_joystick_fixed(fixed: bool, emit_changed: bool = true) -> void:
 		settings_changed.emit()
 
 
-func apply_joystick_scale(scale: float, emit_changed: bool = true) -> void:
+func apply_joystick_scale(scale: float, emit_changed: bool = true, persist: bool = true) -> void:
 	joystick_scale = clampf(scale, 0.75, 1.50)
 	if emit_changed:
-		if not _loading_settings:
+		if persist and not _loading_settings:
 			save_settings()
 		settings_changed.emit()
 
 
-func apply_joystick_offset(offset: Vector2, emit_changed: bool = true) -> void:
+func apply_joystick_offset(offset: Vector2, emit_changed: bool = true, persist: bool = true) -> void:
 	joystick_offset = Vector2(clampf(offset.x, 0.0, 1.0), clampf(offset.y, 0.0, 1.0))
 	if emit_changed:
-		if not _loading_settings:
+		if persist and not _loading_settings:
 			save_settings()
 		settings_changed.emit()
 
@@ -675,6 +759,9 @@ func reset_joystick_defaults() -> void:
 
 func apply_show_virtual_joystick(enabled: bool, emit_changed: bool = true) -> void:
 	show_virtual_joystick = enabled
+	if not _loading_settings:
+		_cli_force_joystick = false
+		_persisted_virtual_joystick = enabled
 	if emit_changed:
 		if not _loading_settings:
 			save_settings()
@@ -683,26 +770,29 @@ func apply_show_virtual_joystick(enabled: bool, emit_changed: bool = true) -> vo
 
 func apply_show_perf_analog_hud(enabled: bool, emit_changed: bool = true) -> void:
 	show_perf_analog_hud = enabled
+	if not _loading_settings:
+		_cli_force_perf_hud = false
+		_persisted_perf_analog_hud = enabled
 	if emit_changed:
 		if not _loading_settings:
 			save_settings()
 		settings_changed.emit()
 
 
-func apply_touch_sensitivity(val: float, emit_changed: bool = true) -> void:
+func apply_touch_sensitivity(val: float, emit_changed: bool = true, persist: bool = true) -> void:
 	touch_sensitivity = clampf(val, 0.4, 2.0)
 	if emit_changed:
-		if not _loading_settings:
+		if persist and not _loading_settings:
 			save_settings()
 		settings_changed.emit()
 
 
-func apply_master_volume(val: float, emit_changed: bool = true) -> void:
+func apply_master_volume(val: float, emit_changed: bool = true, persist: bool = true) -> void:
 	master_volume = clampf(val, 0.0, 1.0)
 	var db := -80.0 if master_volume <= 0.01 else linear_to_db(master_volume)
 	AudioServer.set_bus_volume_db(0, db)
 	if emit_changed:
-		if not _loading_settings:
+		if persist and not _loading_settings:
 			save_settings()
 		settings_changed.emit()
 
@@ -714,21 +804,19 @@ func export_settings_dict() -> Dictionary:
 		"fps_cap": fps_cap,
 		"ocean_battery_saver": ocean_battery_saver,
 		"ocean_battery_saver_user_disabled": _ocean_battery_saver_user_disabled,
-		"hud_ui_scale": hud_ui_scale,
+		"hud_ui_scale": _persisted_hud_ui_scale if _cli_force_hud_scale else hud_ui_scale,
 		"touch_sensitivity": touch_sensitivity,
 		"master_volume": master_volume,
 		"wave_scale_level": wave_scale_level,
-		"virtual_joystick_enabled": show_virtual_joystick,
+		"virtual_joystick_enabled": _persisted_virtual_joystick if _cli_force_joystick else show_virtual_joystick,
 		"joystick_fixed": joystick_fixed,
 		"joystick_scale": joystick_scale,
 		"joystick_offset": [joystick_offset.x, joystick_offset.y],
-		"show_perf_analog_hud": show_perf_analog_hud,
+		"show_perf_analog_hud": _persisted_perf_analog_hud if _cli_force_perf_hud else show_perf_analog_hud,
 	}
 
 
 func import_settings_dict(d: Dictionary, persist: bool = false) -> void:
-	if d.is_empty():
-		return
 	var prev_loading := _loading_settings
 	_loading_settings = true
 	var is_mob := is_mobile_platform()
@@ -742,28 +830,38 @@ func import_settings_dict(d: Dictionary, persist: bool = false) -> void:
 	apply_fps_cap(int(d.get("fps_cap", fps_cap)), false)
 	if d.has("ocean_battery_saver"):
 		ocean_battery_saver = bool(d.get("ocean_battery_saver", is_mob))
-	var default_scale := 1.15 if (is_mob or iphone_test_mode) else 1.0
-	apply_hud_ui_scale(float(d.get("hud_ui_scale", default_scale)), false)
-	apply_touch_sensitivity(float(d.get("touch_sensitivity", touch_sensitivity)), false)
-	apply_master_volume(float(d.get("master_volume", master_volume)), false)
+	var default_scale := 1.15 if is_mob else 1.0
+	var next_scale := float(d.get("hud_ui_scale", default_scale))
+	_persisted_hud_ui_scale = clampf(next_scale, 0.85, 1.35)
+	_cli_force_hud_scale = false
+	apply_hud_ui_scale(next_scale, false)
+	apply_touch_sensitivity(float(d.get("touch_sensitivity", touch_sensitivity)), false, false)
+	apply_master_volume(float(d.get("master_volume", master_volume)), false, false)
 	if d.has("wave_scale_level"):
 		wave_scale_level = clampi(int(d.get("wave_scale_level", 2)), 0, WAVE_LEVEL_SCALES.size() - 1)
 		_apply_weather_targets(true)
-	var def_joy := is_mob or DisplayServer.is_touchscreen_available() or iphone_test_mode
+	var def_joy := is_mob or DisplayServer.is_touchscreen_available()
 	if d.has("virtual_joystick_enabled"):
 		show_virtual_joystick = bool(d.get("virtual_joystick_enabled", def_joy))
 	elif d.has("show_virtual_joystick"):
 		show_virtual_joystick = bool(d.get("show_virtual_joystick", def_joy))
+	_persisted_virtual_joystick = show_virtual_joystick
+	_cli_force_joystick = false
 	joystick_fixed = bool(d.get("joystick_fixed", true))
 	joystick_scale = clampf(float(d.get("joystick_scale", 1.0)), 0.75, 1.50)
 	var joff: Variant = d.get("joystick_offset")
 	if joff is Array and (joff as Array).size() >= 2:
-		joystick_offset = Vector2(clampf(float(joff[0]), 0.0, 1.0), clampf(float(joff[1]), 0.0, 1.0))
+		var jx: Variant = (joff as Array)[0]
+		var jy: Variant = (joff as Array)[1]
+		if (jx is float or jx is int) and (jy is float or jy is int):
+			joystick_offset = Vector2(clampf(float(jx), 0.0, 1.0), clampf(float(jy), 0.0, 1.0))
 	elif joff is Vector2:
 		var jv := joff as Vector2
 		joystick_offset = Vector2(clampf(jv.x, 0.0, 1.0), clampf(jv.y, 0.0, 1.0))
 	if d.has("show_perf_analog_hud"):
 		show_perf_analog_hud = bool(d.get("show_perf_analog_hud", show_perf_analog_hud))
+	_persisted_perf_analog_hud = show_perf_analog_hud
+	_cli_force_perf_hud = false
 	_loading_settings = prev_loading
 	if persist:
 		save_settings()

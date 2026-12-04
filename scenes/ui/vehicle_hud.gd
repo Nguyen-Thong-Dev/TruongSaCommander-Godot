@@ -663,6 +663,7 @@ func set_actions(actions: Array[Dictionary]) -> void:
 		elif aid == "beacon" and _vehicle_kind == "cq":
 			min_w = 82.0
 		var btn := _make_btn(str(a.get("label", aid)), Vector2(min_w, 50), st, Color(0.95, 0.99, 1.0), ico, ico_tint)
+		btn.set_meta("base_min_w", min_w)
 		if aid == "gps_auto":
 			btn.name = "GPSAutopilotBtn"
 			_btn_gps_auto = btn
@@ -676,6 +677,7 @@ func set_actions(actions: Array[Dictionary]) -> void:
 	# For CommanderJeep: add quick "Tài Xế Hùng" button so Commander can seamlessly hand wheel to Orderly!
 	if _vehicle_kind == "jeep" and _active_vehicle != null:
 		var b_chauf := _make_btn("Tài Xế Hùng", Vector2(124, 50), _style_gold, Color(1.0, 0.95, 0.68), "soldier", Color(1.0, 0.88, 0.42))
+		b_chauf.set_meta("base_min_w", 124.0)
 		b_chauf.pressed.connect(func() -> void: chauffeur_switch_requested.emit())
 		_action_bar.add_child(b_chauf)
 		_action_buttons.append(b_chauf)
@@ -803,7 +805,7 @@ func _apply_responsive_layout() -> void:
 		return
 	var vp_sz := get_viewport().get_visible_rect().size
 	var safe_w := maxf(vp_sz.x - _safe_root.offset_left + _safe_root.offset_right, 320.0)
-	_is_compact_w = safe_w < 1040.0
+	_is_compact_w = safe_w < 1060.0
 	var ultra_narrow := safe_w < 860.0
 
 	var pad_h := 6.0 if _is_compact_w else 10.0
@@ -853,5 +855,8 @@ func _apply_responsive_layout() -> void:
 		for b in _action_buttons:
 			if is_instance_valid(b):
 				b.add_theme_font_size_override("font_size", 12 if _is_compact_w else 13)
-				if _is_compact_w and b.custom_minimum_size.x > 88.0:
-					b.custom_minimum_size.x = maxf(b.custom_minimum_size.x - 10.0, 80.0)
+				var base_w := float(b.get_meta("base_min_w", b.custom_minimum_size.x))
+				if _is_compact_w and base_w > 88.0:
+					b.custom_minimum_size.x = maxf(base_w - 10.0, 80.0)
+				else:
+					b.custom_minimum_size.x = base_w

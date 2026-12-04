@@ -179,7 +179,7 @@ func _ready() -> void:
 
 
 func _process(delta: float) -> void:
-	if InteriorManager.is_inside_interior:
+	if InteriorManager.is_inside_interior and not InteriorManager.is_external_uav_pilot_view_active():
 		return
 	var dt := minf(delta, 0.05)
 	_anim_t += dt

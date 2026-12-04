@@ -118,6 +118,10 @@ var _title_cam_base_yaw: float = 0.0
 var _title_cam_base_pitch: float = -0.05
 var _title_cam_time: float = 0.0
 var _has_started_session: bool = false
+var _applied_gfx_quality: int = -1
+var _applied_res_3d_scale: float = -1.0
+var _applied_fps_cap: int = -1
+var _applied_ocean_fast: int = -1
 
 
 func _ready() -> void:
@@ -510,9 +514,10 @@ func _on_joystick_customizer_closed() -> void:
 func _return_to_main_menu() -> void:
 	if InteriorManager.is_transitioning:
 		return
-	# Persist gameplay progress BEFORE tearing down vehicles/interiors!
+	# Persist gameplay progress BEFORE tearing down vehicles/interiors, then disable background auto-save & interior-exit autosave!
 	if SaveManager != null:
 		SaveManager.save_game("return_main_menu")
+		SaveManager.set_gameplay_started(false)
 	if _tablet != null and _tablet.is_tablet_open():
 		_tablet.close_tablet()
 	_stop_any_active_minigame()
@@ -522,9 +527,11 @@ func _return_to_main_menu() -> void:
 	if _sit_chill != null and _sit_chill.is_sitting():
 		_sit_chill.stand_up(true)
 	if InteriorManager.is_inside_interior:
+		InteriorManager.suppress_next_exit_autosave = true
 		await InteriorManager.exit_to_island(true)
+		InteriorManager.suppress_next_exit_autosave = false
 	if _ssn189 != null and is_instance_valid(_ssn189):
-		_ssn189.set("_is_walking_interior", false)
+		_ssn189.clear_interior_walk_and_throttle()
 	if _active_vehicle != null:
 		_exit_active_vehicle()
 	_hud.close_npc_dialogue()
@@ -552,18 +559,86 @@ func dismiss_title_screen() -> void:
 		SaveManager.mark_gameplay_started()
 
 
+func _reset_world_for_new_game() -> void:
+	GameState.reset_session_for_new_game()
+	if IslandCommandManager != null:
+		for t in IslandCommandManager.civic_tasks:
+			t["status"] = "active"
+		IslandCommandManager._last_urgent_supply_day = -1
+		IslandCommandManager.clear_garrison_order_silent()
+		IslandCommandManager.civic_tasks_changed.emit()
+	if IslandLifeEvents != null:
+		IslandLifeEvents.import_save_dict({"unlocked_diary_ids": ["d01"]})
+	if _player != null and is_instance_valid(_player):
+		_player.teleport_to(Vector3(116.8, 2.95, -119.6), 2.799)
+	if _commander_jeep != null and is_instance_valid(_commander_jeep):
+		_commander_jeep.cancel_orderly()
+		if _commander_jeep is RigidBody3D:
+			(_commander_jeep as RigidBody3D).linear_velocity = Vector3.ZERO
+			(_commander_jeep as RigidBody3D).angular_velocity = Vector3.ZERO
+		_commander_jeep.global_position = CommanderJeep.SPAWN_POS
+		_commander_jeep.rotation = Vector3(0.0, CommanderJeep.SPAWN_YAW, 0.0)
+	if _cq_boat != null and is_instance_valid(_cq_boat):
+		_cq_boat.global_position = CQBoat.BERTH_POS
+		_cq_boat.set("_yaw", CQBoat.BERTH_YAW)
+		_cq_boat.rotation = Vector3(0.0, CQBoat.BERTH_YAW, 0.0)
+		_cq_boat.set("_speed_mps", 0.0)
+		_cq_boat.set("_auto_docking", false)
+		_cq_boat.set("_gps_autopilot", false)
+		var cq_gps: Variant = _cq_boat.get("_gps_route")
+		if cq_gps is Array:
+			(cq_gps as Array).clear()
+		var cq_dock: Variant = _cq_boat.get("_dock_route")
+		if cq_dock is Array:
+			(cq_dock as Array).clear()
+	if _ssn189 != null and is_instance_valid(_ssn189):
+		_ssn189.clear_interior_walk_and_throttle()
+		_ssn189.global_position = SSN189Submarine.BERTH_POS
+		_ssn189.set("_yaw", SSN189Submarine.BERTH_YAW)
+		_ssn189.rotation = Vector3(0.0, SSN189Submarine.BERTH_YAW, 0.0)
+		_ssn189.set("_current_depth", 0.0)
+		_ssn189.set("_target_depth", 0.0)
+		_ssn189.set("_speed_mps", 0.0)
+		if _ssn189.has_method("restore_autopilot_state"):
+			_ssn189.call("restore_autopilot_state", {
+				"autopilot": false,
+				"ap_phase": 0,
+				"ap_wp_idx": 0,
+				"ap_route_id": "patrol",
+				"ap_mission_label": "Neo Quân Cảng",
+			})
+	if _csb8002 != null and is_instance_valid(_csb8002) and _csb8002.has_method("restore_save_state"):
+		_csb8002.call("restore_save_state", {
+			"moored": true,
+			"autopilot": false,
+			"ap_mode": "",
+			"ap_phase": 0,
+			"ap_label": "Neo Cầu Cảng 3",
+		})
+	if _helicopter != null and is_instance_valid(_helicopter):
+		_helicopter.set("_current_pad", 0)
+		_helicopter.set("_flight_mode", 0)
+		_helicopter.set("_cur_speed_mps", 0.0)
+		_helicopter.set("_rotor_rpm", 0.08)
+		_helicopter.global_position = HelicopterEC225.PAD_TRUONG_SA
+	if _surface_fleet != null and is_instance_valid(_surface_fleet):
+		_surface_fleet.set("_hq561_urgent_timer", 0.0)
+	if _rainbow_mesh != null:
+		_rainbow_mesh.visible = false
+	if _living_ai != null and _living_ai.has_method("apply_schedule_for_hour"):
+		_living_ai.call("apply_schedule_for_hour", 6.75, true)
+	_sync_atmosphere(true)
+	_update_rain_particles()
+	_sync_far_island_detail_culling()
+
+
 func _on_title_new_game() -> void:
 	var returning := _has_started_session
 	_has_started_session = true
 	GameState.title_screen_open = false
 	_activate_title_scenic_camera(false)
 	if returning:
-		GameState.day_count = 1
-		GameState.set_time_hours(6.75)
-		GameState.set_stamina(100.0)
-		GameState.set_weather("calm", true)
-		if _player != null and is_instance_valid(_player):
-			_player.teleport_to(Vector3(116.8, 2.95, -119.6), 2.799)
+		_reset_world_for_new_game()
 	_hud.set_hud_mode("foot")
 	if SaveManager != null:
 		SaveManager.mark_gameplay_started()
@@ -750,9 +825,12 @@ func _on_interior_entered(building_id: String, _room_node: Node3D, _slots: Array
 func _is_kilo636_at_pier_for_boarding() -> bool:
 	if _ssn189 == null or not is_instance_valid(_ssn189):
 		return false
+	if _ssn189.has_method("is_near_berth_surface"):
+		return bool(_ssn189.call("is_near_berth_surface", 28.0, 1.5, 0.8))
 	var d_berth := Vector2(_ssn189.global_position.x - SSN189Submarine.BERTH_POS.x, _ssn189.global_position.z - SSN189Submarine.BERTH_POS.z).length()
 	var dep := float(_ssn189.get("_current_depth"))
-	return d_berth < 28.0 and dep < 6.0
+	var spd := absf(float(_ssn189.get("_speed_mps")))
+	return d_berth < 28.0 and dep < 1.5 and spd < 0.8
 
 
 func _on_interior_exited(_building_id: String) -> void:
@@ -760,7 +838,7 @@ func _on_interior_exited(_building_id: String) -> void:
 	if _sit_chill != null and _sit_chill.is_sitting():
 		_sit_chill.stand_up(true)
 	if not skip_exit_side_effects and _ssn189 != null and is_instance_valid(_ssn189):
-		_ssn189.set("_is_walking_interior", false)
+		_ssn189.clear_interior_walk_and_throttle()
 	_nearby_target = null
 	_nearby_npc = null
 	_nearby_door = {}
@@ -849,7 +927,9 @@ func _unhandled_key_input(event: InputEvent) -> void:
 			elif not _nearby_door.is_empty() and str(_nearby_door.get("id", "")) == "submarine_interior" and _ssn189 != null:
 				_enter_vehicle(_ssn189)
 				get_viewport().set_input_as_handled()
-		elif event.keycode == KEY_C and _active_vehicle == null and InteriorManager.is_inside_interior and InteriorManager.current_building_id == "submarine_interior":
+		elif event.keycode == KEY_C and _active_vehicle == null and InteriorManager.is_inside_interior and InteriorManager.current_building_id == "submarine_interior" and not InteriorManager.is_transitioning:
+			if _hud != null and _hud.is_photo_mode_open():
+				_hud.close_photo_mode()
 			_return_to_kilo636_exterior()
 			get_viewport().set_input_as_handled()
 
@@ -1199,7 +1279,7 @@ func _on_fast_travel_requested(world_pos: Vector3, yaw_rad: float, label: String
 	if InteriorManager.is_inside_interior:
 		await InteriorManager.exit_to_island(true)
 	if _ssn189 != null and is_instance_valid(_ssn189):
-		_ssn189.set("_is_walking_interior", false)
+		_ssn189.clear_interior_walk_and_throttle()
 	if _active_vehicle != null:
 		_exit_active_vehicle()
 	_player.teleport_to(world_pos, yaw_rad)
@@ -1214,12 +1294,14 @@ func _on_save_requested() -> void:
 
 
 func _on_load_requested() -> void:
+	if InteriorManager.is_transitioning:
+		return
 	_stop_any_active_minigame()
 	exit_active_aerial_mode(true)
 	if _sit_chill != null and _sit_chill.is_sitting():
 		_sit_chill.stand_up(true)
 	if _ssn189 != null and is_instance_valid(_ssn189):
-		_ssn189.set("_is_walking_interior", false)
+		_ssn189.clear_interior_walk_and_throttle()
 	if _active_vehicle != null:
 		_exit_active_vehicle()
 	var ok := SaveManager.load_game() if SaveManager != null else not GameState.load_game_state().is_empty()
@@ -1832,7 +1914,7 @@ func _switch_jeep_driver_to_chauffeur() -> void:
 
 
 func _command_direct_kilo636() -> void:
-	if _ssn189 == null or not is_instance_valid(_ssn189):
+	if _ssn189 == null or not is_instance_valid(_ssn189) or InteriorManager.is_transitioning:
 		return
 	_stop_any_active_minigame()
 	exit_active_aerial_mode(true)
@@ -1843,7 +1925,7 @@ func _command_direct_kilo636() -> void:
 			await _return_to_kilo636_exterior(true)
 			_hud.show_toast("[HẠM ĐỘI] Thủ Trưởng nhận lệnh trực tiếp cầm lái Tàu Ngầm Kilo 636 · HQ-182 Hà Nội!", 4.5)
 			return
-		InteriorManager.exit_to_island(true)
+		await InteriorManager.exit_to_island(true)
 	if _active_vehicle != null and is_instance_valid(_active_vehicle) and _active_vehicle != _ssn189:
 		_exit_active_vehicle()
 	if _active_vehicle != _ssn189:
@@ -1856,6 +1938,8 @@ func _enter_kilo636_interior_walk(immediate: bool = false) -> void:
 		return
 	if _active_vehicle != _ssn189 or InteriorManager.is_transitioning:
 		return
+	if _hud != null and _hud.is_photo_mode_open():
+		_hud.close_photo_mode()
 	var on_black := func() -> void:
 		_touch_move_cache = Vector2.ZERO
 		_ssn189.enter_interior_walk_mode()
@@ -1882,6 +1966,8 @@ func _return_to_kilo636_exterior(immediate: bool = false) -> void:
 		return
 	if not InteriorManager.is_inside_interior or InteriorManager.current_building_id != "submarine_interior" or InteriorManager.is_transitioning:
 		return
+	if _hud != null and _hud.is_photo_mode_open():
+		_hud.close_photo_mode()
 	var on_black := func() -> void:
 		_touch_move_cache = Vector2.ZERO
 		_active_vehicle = _ssn189
@@ -2629,6 +2715,16 @@ func _on_vehicle_action_pressed(action_id: String) -> void:
 
 
 func _apply_graphics_profile() -> void:
+	var want_q := GameState.graphics_quality
+	var want_res := GameState.resolution_3d_scale
+	var want_fps := GameState.fps_cap
+	var want_ocean_fast := 1 if GameState.should_use_fast_ocean_shader() else 0
+	if want_q == _applied_gfx_quality and is_equal_approx(want_res, _applied_res_3d_scale) and want_fps == _applied_fps_cap and want_ocean_fast == _applied_ocean_fast:
+		return
+	_applied_gfx_quality = want_q
+	_applied_res_3d_scale = want_res
+	_applied_fps_cap = want_fps
+	_applied_ocean_fast = want_ocean_fast
 	var is_mobile := OS.has_feature("mobile") or OS.has_feature("ios") or OS.has_feature("android")
 	GameState.sync_viewport_graphics_settings()
 	var q := GameState.graphics_quality

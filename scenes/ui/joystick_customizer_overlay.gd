@@ -15,6 +15,7 @@ const MIN_JOYSTICK_RADIUS: float = 46.0
 const MAX_JOYSTICK_RADIUS: float = 96.0
 
 var _is_open: bool = false
+var _prev_modal_open: bool = false
 var _scrim: ColorRect = null
 var _canvas: Control = null
 var _safe_root: Control = null
@@ -94,6 +95,9 @@ func _ready() -> void:
 
 
 func _exit_tree() -> void:
+	if _is_open and GameState != null:
+		GameState.modal_open = _prev_modal_open
+		_is_open = false
 	var vp := get_viewport()
 	if vp != null and vp.size_changed.is_connected(_apply_safe_area):
 		vp.size_changed.disconnect(_apply_safe_area)
@@ -250,7 +254,10 @@ func _build_ui() -> void:
 	_sl_scale.value_changed.connect(func(v: float) -> void:
 		if _syncing_ui:
 			return
-		GameState.apply_joystick_scale(v)
+		GameState.apply_joystick_scale(v, true, false)
+	)
+	_sl_scale.drag_ended.connect(func(_changed: bool) -> void:
+		GameState.save_settings()
 	)
 	vb.add_child(_sl_scale)
 
@@ -287,6 +294,9 @@ func _build_ui() -> void:
 
 
 func open_customizer() -> void:
+	if not _is_open and GameState != null:
+		_prev_modal_open = GameState.modal_open
+		GameState.modal_open = true
 	_is_open = true
 	_dragging_mouse = false
 	_drag_touch_idx = -1
@@ -303,6 +313,8 @@ func close_customizer() -> void:
 	_dragging_mouse = false
 	_drag_touch_idx = -1
 	visible = false
+	if GameState != null:
+		GameState.modal_open = _prev_modal_open
 	GameState.save_settings()
 	customizer_closed.emit()
 
@@ -418,9 +430,13 @@ func _input(event: InputEvent) -> void:
 				_drag_touch_idx = st.index
 				_apply_drag_point(st.position)
 				get_viewport().set_input_as_handled()
+			elif not _is_point_on_card(st.position):
+				get_viewport().set_input_as_handled()
 		elif st.index == _drag_touch_idx:
 			_drag_touch_idx = -1
-			GameState.apply_joystick_offset(GameState.joystick_offset, true)
+			GameState.apply_joystick_offset(GameState.joystick_offset, true, true)
+			get_viewport().set_input_as_handled()
+		elif not _is_point_on_card(st.position):
 			get_viewport().set_input_as_handled()
 	elif event is InputEventScreenDrag:
 		var sd := event as InputEventScreenDrag
@@ -429,18 +445,27 @@ func _input(event: InputEvent) -> void:
 		if sd.index == _drag_touch_idx:
 			_apply_drag_point(sd.position)
 			get_viewport().set_input_as_handled()
+		elif not _is_point_on_card(sd.position):
+			get_viewport().set_input_as_handled()
 	elif event is InputEventMouseButton:
 		var mb := event as InputEventMouseButton
-		if mb.device == InputEvent.DEVICE_ID_EMULATION or mb.button_index != MOUSE_BUTTON_LEFT:
+		if mb.device == InputEvent.DEVICE_ID_EMULATION:
 			return
-		if mb.pressed:
-			if _can_start_drag(mb.position):
-				_dragging_mouse = true
-				_apply_drag_point(mb.position)
+		if mb.button_index == MOUSE_BUTTON_LEFT:
+			if mb.pressed:
+				if _can_start_drag(mb.position):
+					_dragging_mouse = true
+					_apply_drag_point(mb.position)
+					get_viewport().set_input_as_handled()
+				elif not _is_point_on_card(mb.position):
+					get_viewport().set_input_as_handled()
+			elif _dragging_mouse:
+				_dragging_mouse = false
+				GameState.apply_joystick_offset(GameState.joystick_offset, true, true)
 				get_viewport().set_input_as_handled()
-		elif _dragging_mouse:
-			_dragging_mouse = false
-			GameState.apply_joystick_offset(GameState.joystick_offset, true)
+			elif not _is_point_on_card(mb.position):
+				get_viewport().set_input_as_handled()
+		elif not _is_point_on_card(mb.position):
 			get_viewport().set_input_as_handled()
 	elif event is InputEventMouseMotion and _dragging_mouse:
 		var mm := event as InputEventMouseMotion
@@ -448,7 +473,7 @@ func _input(event: InputEvent) -> void:
 			return
 		if (mm.button_mask & MOUSE_BUTTON_MASK_LEFT) == 0:
 			_dragging_mouse = false
-			GameState.apply_joystick_offset(GameState.joystick_offset, true)
+			GameState.apply_joystick_offset(GameState.joystick_offset, true, true)
 		else:
 			_apply_drag_point(mm.position)
 			get_viewport().set_input_as_handled()

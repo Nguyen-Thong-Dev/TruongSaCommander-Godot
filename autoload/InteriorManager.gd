@@ -660,16 +660,19 @@ func exit_to_vehicle_with_swap(on_black: Callable, immediate: bool = false) -> b
 	_unmount_current_room()
 	_set_exterior_isolated(false)
 
-	# Skip _place_player at Pier 1 and suppress exit autosave spam; hand straight over to vehicle camera at black peak!
+	# Skip Pier 1 snap and suppress exit autosave spam; run on_black BEFORE interior_exited so active vehicle & player transform are synced!
 	suppress_next_exit_autosave = true
 	is_inside_interior = false
 	current_building_id = ""
 	current_building_name = ""
-	interior_exited.emit(exiting_id)
-
 	if on_black.is_valid():
 		on_black.call()
-
+	if _player != null and is_instance_valid(_player):
+		if _player.global_position.distance_squared_to(INTERIOR_STAGE_POS) < 40.0 * 40.0:
+			_place_player(saved_exterior_pos, saved_exterior_yaw)
+		else:
+			_player.velocity = Vector3.ZERO
+	interior_exited.emit(exiting_id)
 	suppress_next_exit_autosave = false
 
 	if not immediate:

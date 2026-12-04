@@ -496,7 +496,7 @@ func _unhandled_input(event: InputEvent) -> void:
 
 
 func _unhandled_key_input(event: InputEvent) -> void:
-	if not _is_controlling or GameState.is_gameplay_input_blocked():
+	if not _is_controlling or GameState.is_gameplay_input_blocked() or InteriorManager.is_transitioning:
 		return
 	if event is InputEventKey and event.pressed and not event.echo:
 		if event.keycode == KEY_V:
@@ -1307,7 +1307,7 @@ func get_sub_telemetry_dict() -> Dictionary:
 		"pwr_pct": _reactor_power_pct,
 		"rudder": _rudder,
 		"heel_deg": rad_to_deg(_roll_rad),
-		"throttle": _throttle_override if _use_throttle_override else clampf(_speed_mps / MAX_FORWARD_MPS, -1.0, 1.0),
+		"throttle": _throttle_override if _use_throttle_override else (clampf(_speed_mps / MAX_REVERSE_MPS, -1.0, 0.0) if _speed_mps < 0.0 else clampf(_speed_mps / MAX_FORWARD_MPS, 0.0, 1.0)),
 		"floodlight_on": flood_on,
 		"periscope_on": _periscope_mode,
 		"cam_mode": 1 if _periscope_mode else 0,
@@ -1331,11 +1331,18 @@ func is_walking_interior() -> bool:
 	return _is_walking_interior
 
 
-func is_near_berth_surface(max_dist_m: float = 28.0, max_depth_m: float = 1.5) -> bool:
+func is_near_berth_surface(max_dist_m: float = 28.0, max_depth_m: float = 1.5, max_speed_mps: float = 0.8) -> bool:
 	if _is_moored_at_berth:
 		return true
 	var d_berth := Vector2(global_position.x - BERTH_POS.x, global_position.z - BERTH_POS.z).length()
-	return d_berth < max_dist_m and _current_depth < max_depth_m
+	return d_berth < max_dist_m and _current_depth < max_depth_m and absf(_speed_mps) < max_speed_mps
+
+
+func clear_interior_walk_and_throttle() -> void:
+	_is_walking_interior = false
+	_use_throttle_override = false
+	_throttle_override = 0.0
+	_touch_rudder = 0.0
 
 
 func enter_interior_walk_mode() -> void:
@@ -1350,14 +1357,20 @@ func enter_interior_walk_mode() -> void:
 	if _periscope_cam != null:
 		_periscope_cam.current = false
 	if not autopilot_mission and absf(_speed_mps) > 0.45 and not _use_throttle_override:
-		_throttle_override = clampf(_speed_mps / MAX_FORWARD_MPS, -0.5, 1.0)
+		if _speed_mps < 0.0:
+			_throttle_override = clampf(_speed_mps / MAX_REVERSE_MPS, -1.0, 0.0)
+		else:
+			_throttle_override = clampf(_speed_mps / MAX_FORWARD_MPS, 0.0, 1.0)
 		_use_throttle_override = true
 
 
 func exit_interior_walk_mode(player: Node3D = null) -> void:
 	_is_walking_interior = false
-	if player != null:
+	if player != null and is_instance_valid(player):
 		_player_ref = player
+		player.global_position = global_position + Vector3(0.0, 4.0, 0.0)
+		if player is CharacterBody3D:
+			(player as CharacterBody3D).velocity = Vector3.ZERO
 	_is_controlling = true
 	_rmb_looking = false
 	_touch_move = Vector2.ZERO
@@ -1461,7 +1474,14 @@ func get_boarding_distance_sq(ppos: Vector3) -> float:
 
 func enter_vehicle(player: Node3D) -> void:
 	_player_ref = player
-	_is_walking_interior = false
+	if not _is_walking_interior:
+		clear_interior_walk_and_throttle()
+	else:
+		_is_walking_interior = false
+	if player != null and is_instance_valid(player):
+		player.global_position = global_position + Vector3(0.0, 4.0, 0.0)
+		if player is CharacterBody3D:
+			(player as CharacterBody3D).velocity = Vector3.ZERO
 	_is_controlling = true
 	_touch_move = Vector2.ZERO
 	_touch_rudder = 0.0

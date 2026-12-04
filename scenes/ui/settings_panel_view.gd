@@ -83,6 +83,7 @@ var _style_btn_pressed: StyleBoxFlat = null
 
 func _ready() -> void:
 	horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll_deadzone = 12
 	size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	size_flags_vertical = Control.SIZE_EXPAND_FILL
 	if not _built:
@@ -162,6 +163,7 @@ func _init_styles() -> void:
 func _make_btn(txt: String, min_sz: Vector2, style: StyleBox = null, col: Color = Color(0.95, 0.99, 1.0), icon_id: String = "", icon_tint: Color = Color.WHITE, font_size: int = 14) -> Button:
 	var b := Button.new()
 	b.focus_mode = Control.FOCUS_NONE
+	b.mouse_filter = Control.MOUSE_FILTER_PASS
 	b.text = txt
 	b.custom_minimum_size = min_sz
 	b.add_theme_font_size_override("font_size", font_size)
@@ -189,11 +191,13 @@ func _set_btn_active(btn: Button, active: bool) -> void:
 
 func _make_section_card(icon_id: String, title: String, icon_col: Color) -> VBoxContainer:
 	var card := PanelContainer.new()
+	card.mouse_filter = Control.MOUSE_FILTER_PASS
 	card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	card.add_theme_stylebox_override("panel", _style_card)
 	_root_vb.add_child(card)
 
 	var vb := VBoxContainer.new()
+	vb.mouse_filter = Control.MOUSE_FILTER_PASS
 	vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	vb.add_theme_constant_override("separation", 10)
 	card.add_child(vb)
@@ -205,12 +209,24 @@ func _make_section_card(icon_id: String, title: String, icon_col: Color) -> VBox
 
 func _make_slider(min_v: float, max_v: float, step_v: float) -> HSlider:
 	var sl := HSlider.new()
+	sl.mouse_filter = Control.MOUSE_FILTER_STOP
 	sl.min_value = min_v
 	sl.max_value = max_v
 	sl.step = step_v
 	sl.custom_minimum_size = Vector2(0, 44)
 	sl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	return sl
+
+
+func _apply_scroll_pass_filters(node: Node) -> void:
+	if node is Control:
+		var ctrl := node as Control
+		if ctrl is Range:
+			ctrl.mouse_filter = Control.MOUSE_FILTER_STOP
+		else:
+			ctrl.mouse_filter = Control.MOUSE_FILTER_PASS
+	for child in node.get_children():
+		_apply_scroll_pass_filters(child)
 
 
 func _build_ui() -> void:
@@ -329,7 +345,10 @@ func _build_ui() -> void:
 	_sl_sens.value_changed.connect(func(v: float) -> void:
 		if _syncing_ui:
 			return
-		GameState.apply_touch_sensitivity(v)
+		GameState.apply_touch_sensitivity(v, true, false)
+	)
+	_sl_sens.drag_ended.connect(func(_changed: bool) -> void:
+		GameState.save_settings()
 	)
 	v2.add_child(_sl_sens)
 
@@ -362,7 +381,10 @@ func _build_ui() -> void:
 	_sl_joy_scale.value_changed.connect(func(v: float) -> void:
 		if _syncing_ui:
 			return
-		GameState.apply_joystick_scale(v)
+		GameState.apply_joystick_scale(v, true, false)
+	)
+	_sl_joy_scale.drag_ended.connect(func(_changed: bool) -> void:
+		GameState.save_settings()
 	)
 	v2.add_child(_sl_joy_scale)
 
@@ -383,7 +405,10 @@ func _build_ui() -> void:
 	_sl_joy_x.value_changed.connect(func(v: float) -> void:
 		if _syncing_ui:
 			return
-		GameState.apply_joystick_offset(Vector2(v, GameState.joystick_offset.y))
+		GameState.apply_joystick_offset(Vector2(v, GameState.joystick_offset.y), true, false)
+	)
+	_sl_joy_x.drag_ended.connect(func(_changed: bool) -> void:
+		GameState.save_settings()
 	)
 	x_box.add_child(_sl_joy_x)
 
@@ -398,7 +423,10 @@ func _build_ui() -> void:
 	_sl_joy_y.value_changed.connect(func(v: float) -> void:
 		if _syncing_ui:
 			return
-		GameState.apply_joystick_offset(Vector2(GameState.joystick_offset.x, v))
+		GameState.apply_joystick_offset(Vector2(GameState.joystick_offset.x, v), true, false)
+	)
+	_sl_joy_y.drag_ended.connect(func(_changed: bool) -> void:
+		GameState.save_settings()
 	)
 	y_box.add_child(_sl_joy_y)
 
@@ -428,7 +456,10 @@ func _build_ui() -> void:
 	_sl_vol.value_changed.connect(func(v: float) -> void:
 		if _syncing_ui:
 			return
-		GameState.apply_master_volume(v)
+		GameState.apply_master_volume(v, true, false)
+	)
+	_sl_vol.drag_ended.connect(func(_changed: bool) -> void:
+		GameState.save_settings()
 	)
 	v3.add_child(_sl_vol)
 
@@ -537,6 +568,8 @@ func _build_ui() -> void:
 	_btn_return_menu.pressed.connect(func() -> void: return_to_main_menu_requested.emit())
 	_root_vb.add_child(_btn_return_menu)
 
+	_apply_scroll_pass_filters(_root_vb)
+
 
 func refresh_from_state() -> void:
 	if not _built or GameState == null:
@@ -554,7 +587,7 @@ func refresh_from_state() -> void:
 	for rp in _res_btns:
 		var b := rp["btn"] as Button
 		var rv := float(rp["val"])
-		_set_btn_active(b, absf(GameState.resolution_3d_scale - rv) < 0.045)
+		_set_btn_active(b, absf(GameState.resolution_3d_scale - rv) <= 0.052)
 
 	if _lbl_fps_val != null:
 		_lbl_fps_val.text = "Giới hạn khung hình (Tản nhiệt iPhone): %d FPS" % GameState.fps_cap

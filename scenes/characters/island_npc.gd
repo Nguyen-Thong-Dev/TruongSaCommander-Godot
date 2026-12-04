@@ -129,6 +129,8 @@ var _dialogue_cursor: int = 0
 var _safe_velocity: Vector3 = Vector3.ZERO
 var _has_safe_vel: bool = false
 var _moving_speed: float = 0.0
+var _cached_horiz_vel: Vector2 = Vector2.ZERO
+var _is_phys_stationary: bool = true
 var _player_ref: Node3D = null
 var _peer_npcs: Array[IslandNPC] = []
 var _rng_seed: int = 1
@@ -594,6 +596,8 @@ func set_schedule_goal(goal: Dictionary, immediate_snap: bool = false) -> void:
 			_bubble_label.visible = false
 		global_position = goal_pos
 		velocity = Vector3.ZERO
+		_cached_horiz_vel = Vector2.ZERO
+		_is_phys_stationary = true
 		rotation.y = goal_yaw
 		_saved_outdoor_pos = goal_pos
 		_saved_outdoor_yaw = goal_yaw
@@ -615,6 +619,8 @@ func set_schedule_goal(goal: Dictionary, immediate_snap: bool = false) -> void:
 			_indoor_state = 2
 			global_position = goal_pos
 			velocity = Vector3.ZERO
+			_cached_horiz_vel = Vector2.ZERO
+			_is_phys_stationary = true
 			_apply_context_visibility(false)
 		else:
 			# Switching from a DIFFERENT building (e.g., 11:30 students leaving school -> civilian_house_1..6):
@@ -962,6 +968,8 @@ func _physics_process(delta: float) -> void:
 
 	# Case 1: Staged inside the active walkable interior room with the player
 	if _staged_indoors:
+		_cached_horiz_vel = Vector2.ZERO
+		_is_phys_stationary = true
 		_update_staged_indoor(delta)
 		return
 
@@ -970,6 +978,8 @@ func _physics_process(delta: float) -> void:
 	if hide_for_interior or goal_mode == "offshore" or (goal_mode == "indoor" and _indoor_state == 2):
 		_lod_tier = 2
 		_is_visible_context = false
+		_cached_horiz_vel = Vector2.ZERO
+		_is_phys_stationary = true
 		if _visual_root != null and _visual_root.visible:
 			_visual_root.visible = false
 		if _bubble_label != null and _bubble_label.visible:
@@ -1017,40 +1027,47 @@ func _physics_process(delta: float) -> void:
 		_sync_collider_enabled()
 
 	if _lod_tier == 2:
+		_cached_horiz_vel = Vector2.ZERO
+		_is_phys_stationary = true
 		_logic_accum += delta
 		if _logic_accum < LOD2_LOGIC_INTERVAL:
 			return
 		var step_dt := _logic_accum
 		_logic_accum = 0.0
-		_tick_outdoor_movement(step_dt, false)
+		_tick_outdoor_movement(step_dt, false, delta)
 		return
 
 	if _bubble_label != null and _bubble_timer > 0.0:
 		_bubble_label.visible = (player_dist_sq <= BUBBLE_DIST_SQ)
 
-	# Alternating 30 Hz step at LOD0 (<30m) and 12 Hz step at LOD1 (30..185m / 240m aerial)
+	# Decoupled 60 Hz move_and_slide() for moving NPCs + 30 Hz (LOD0) / 12 Hz (LOD1) NavMesh/RVO/Separation/Pose!
+	# Stationary NPCs skip move_and_slide() completely for zero Jolt overhead while moving NPCs achieve exact 100% speed & 0 foot sliding!
 	_move_accum += delta
 	if _lod_tier == 0:
 		_lod0_pose_accum += delta
 		if not became_visible and ((_npc_id_hash + Engine.get_physics_frames()) % 2) != 0:
+			if not _is_phys_stationary and _reaction_timer <= 0.0 and _pair_timer <= 0.0:
+				_apply_character_slide(_cached_horiz_vel, delta)
 			return
 		var step_dt0 := minf(_move_accum, 0.10)
 		var pose_dt0 := minf(_lod0_pose_accum, 0.10)
 		_move_accum = 0.0
 		_lod0_pose_accum = 0.0
-		_tick_outdoor_movement(step_dt0, true)
+		_tick_outdoor_movement(step_dt0, true, delta)
 		if _indoor_state == 0:
 			_tick_micro_actions(step_dt0)
 		_advance_and_apply_pose(pose_dt0, player_dist_sq)
 	else:
 		_anim_accum += delta
 		if not became_visible and _anim_accum < LOD1_ANIM_INTERVAL:
+			if not _is_phys_stationary and _reaction_timer <= 0.0 and _pair_timer <= 0.0:
+				_apply_character_slide(_cached_horiz_vel, delta)
 			return
 		var step_dt1 := minf(_move_accum, 0.14)
 		var pose_dt1 := minf(_anim_accum, 0.14)
 		_move_accum = 0.0
 		_anim_accum = 0.0
-		_tick_outdoor_movement(step_dt1, true)
+		_tick_outdoor_movement(step_dt1, true, delta)
 		if _indoor_state == 0:
 			_tick_micro_actions(step_dt1)
 		_advance_and_apply_pose(pose_dt1, player_dist_sq)
@@ -1626,7 +1643,7 @@ func _apply_character_slide(horiz_vel: Vector2, delta: float) -> void:
 			velocity.y = 0.0
 
 
-func _tick_outdoor_movement(delta: float, use_rvo: bool) -> void:
+func _tick_outdoor_movement(delta: float, use_rvo: bool, phys_delta: float = -1.0) -> void:
 	# Handle door entry arrival pause cleanly before stepping inside building!
 	if _indoor_state == 1:
 		_door_walk_timeout -= delta
@@ -1634,6 +1651,8 @@ func _tick_outdoor_movement(delta: float, use_rvo: bool) -> void:
 		if d_door <= 1.55 or _door_walk_timeout <= 0.0:
 			_moving_speed = 0.0
 			velocity = Vector3.ZERO
+			_cached_horiz_vel = Vector2.ZERO
+			_is_phys_stationary = true
 			if use_rvo and _nav_agent != null and _nav_agent.avoidance_enabled:
 				_nav_agent.set_velocity(Vector3.ZERO)
 			_door_pause_timer += delta
@@ -1649,6 +1668,8 @@ func _tick_outdoor_movement(delta: float, use_rvo: bool) -> void:
 	if _reaction_timer > 0.0 or _pair_timer > 0.0:
 		_moving_speed = 0.0
 		velocity = Vector3.ZERO
+		_cached_horiz_vel = Vector2.ZERO
+		_is_phys_stationary = true
 		if use_rvo and _nav_agent != null and _nav_agent.avoidance_enabled:
 			_nav_agent.set_velocity(Vector3.ZERO)
 		var look_yaw := _reaction_yaw if _reaction_timer > 0.0 else _pair_yaw
@@ -1656,6 +1677,8 @@ func _tick_outdoor_movement(delta: float, use_rvo: bool) -> void:
 		return
 
 	if _nav_agent == null:
+		_cached_horiz_vel = Vector2.ZERO
+		_is_phys_stationary = true
 		return
 
 	var shelter_override := _weather_shelter_active and _indoor_state != 1
@@ -1680,6 +1703,8 @@ func _tick_outdoor_movement(delta: float, use_rvo: bool) -> void:
 	var arrive_r := 1.05 if (is_exact_exercise or is_exact_seat) else 0.85
 	if dist_t <= arrive_r:
 		_moving_speed = 0.0
+		_cached_horiz_vel = Vector2.ZERO
+		_is_phys_stationary = true
 		if _using_micro_subtarget:
 			_using_micro_subtarget = false
 		if use_rvo and _nav_agent.avoidance_enabled:
@@ -1709,8 +1734,10 @@ func _tick_outdoor_movement(delta: float, use_rvo: bool) -> void:
 	var spd := minf(eff_move_spd, dist_t / maxf(delta, 0.016))
 	var desired_vel := desired_dir * spd
 
-	# Far-away LOD2 (> 120m, hidden & collider disabled): advance lightweight NavMesh simulation at 2 Hz
+	# Far-away LOD2 (> 185m / 240m aerial, hidden & collider disabled): advance lightweight NavMesh simulation at 2 Hz
 	if not use_rvo:
+		_cached_horiz_vel = Vector2.ZERO
+		_is_phys_stationary = true
 		var far_candidate := global_position + desired_vel * delta
 		global_position = _snap_to_navmesh(far_candidate)
 		_moving_speed = Vector2(desired_vel.x, desired_vel.z).length()
@@ -1765,17 +1792,26 @@ func _tick_outdoor_movement(delta: float, use_rvo: bool) -> void:
 	if move_2d.length_squared() > max_v * max_v:
 		move_2d = move_2d.normalized() * max_v
 
-	# Move physically via Jolt CharacterBody3D velocity + move_and_slide() (ZERO ghosting/clipping!)
-	_apply_character_slide(move_2d, delta)
+	_cached_horiz_vel = move_2d
+	_is_phys_stationary = (move_2d.length_squared() < 0.0004 and is_on_floor())
 
-	var real_v := get_real_velocity()
-	_moving_speed = Vector2(real_v.x, real_v.z).length()
-	if _moving_speed > 0.16:
-		var move_yaw := atan2(-real_v.x, -real_v.z)
-		rotation.y = lerp_angle(rotation.y, move_yaw, clampf(delta * 7.5, 0.0, 1.0))
-	elif near_player_yield:
-		# Face Thủ Trưởng politely while yielding instead of staring at a wall
-		rotation.y = lerp_angle(rotation.y, yaw_to_player, clampf(delta * 5.0, 0.0, 1.0))
+	# Move physically via Jolt CharacterBody3D velocity + move_and_slide() at 60 Hz (ZERO ghosting/clipping/slowdown!)
+	if not _is_phys_stationary:
+		var slide_dt := phys_delta if phys_delta > 0.0 else minf(delta, 0.05)
+		_apply_character_slide(_cached_horiz_vel, slide_dt)
+		var real_v := get_real_velocity()
+		_moving_speed = Vector2(real_v.x, real_v.z).length()
+		if _moving_speed > 0.16:
+			var move_yaw := atan2(-real_v.x, -real_v.z)
+			rotation.y = lerp_angle(rotation.y, move_yaw, clampf(delta * 7.5, 0.0, 1.0))
+		elif near_player_yield:
+			# Face Thủ Trưởng politely while yielding instead of staring at a wall
+			rotation.y = lerp_angle(rotation.y, yaw_to_player, clampf(delta * 5.0, 0.0, 1.0))
+	else:
+		velocity = Vector3.ZERO
+		_moving_speed = 0.0
+		if near_player_yield:
+			rotation.y = lerp_angle(rotation.y, yaw_to_player, clampf(delta * 5.0, 0.0, 1.0))
 
 
 func _tick_micro_actions(delta: float) -> void:
