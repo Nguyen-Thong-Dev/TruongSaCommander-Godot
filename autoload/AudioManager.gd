@@ -328,6 +328,43 @@ func _start_ambient_loops() -> void:
 		_town_murmur_player.play()
 		_indoor_tone_player.play()
 		_marine_engine_player.play()
+		_sync_pause_2d(_surf_player)
+		_sync_pause_2d(_wind_player)
+		_sync_pause_2d(_rain_player)
+		_sync_pause_2d(_guitar_loop_player)
+		_sync_pause_2d(_foliage_birds_player)
+		_sync_pause_2d(_crickets_player)
+		_sync_pause_2d(_town_murmur_player)
+		_sync_pause_2d(_indoor_tone_player)
+		_sync_pause_2d(_marine_engine_player)
+
+
+func _sync_pause_2d(p: AudioStreamPlayer) -> void:
+	if p == null or _is_headless:
+		return
+	var db := p.volume_db
+	if not p.stream_paused:
+		if db <= -60.0:
+			p.stream_paused = true
+	else:
+		if db > -58.0:
+			p.stream_paused = false
+			if not p.playing and p.stream != null:
+				p.play()
+
+
+func _sync_pause_3d(p3: AudioStreamPlayer3D) -> void:
+	if not is_instance_valid(p3) or _is_headless:
+		return
+	var db := p3.volume_db
+	if not p3.stream_paused:
+		if db <= -60.0:
+			p3.stream_paused = true
+	else:
+		if db > -58.0:
+			p3.stream_paused = false
+			if not p3.playing and p3.stream != null:
+				p3.play()
 
 
 func _bind_3d_cleanup(p3: AudioStreamPlayer3D) -> void:
@@ -440,6 +477,7 @@ func _apply_indoor_tone_stream(profile: String) -> void:
 		_indoor_tone_player.stream = target_wav
 		if not _is_headless:
 			_indoor_tone_player.play()
+			_sync_pause_2d(_indoor_tone_player)
 
 
 func _is_listener_underwater(pos: Vector3, in_interior: bool) -> bool:
@@ -614,6 +652,11 @@ func _process(delta: float) -> void:
 	_crickets_player.volume_db = lerpf(_crickets_player.volume_db, _target_crickets_db, dt * 3.0)
 	_town_murmur_player.volume_db = lerpf(_town_murmur_player.volume_db, _target_town_db, dt * 3.5)
 	_indoor_tone_player.volume_db = lerpf(_indoor_tone_player.volume_db, _target_indoor_db, dt * 5.0)
+	_sync_pause_2d(_surf_player)
+	_sync_pause_2d(_foliage_birds_player)
+	_sync_pause_2d(_crickets_player)
+	_sync_pause_2d(_town_murmur_player)
+	_sync_pause_2d(_indoor_tone_player)
 	_tick_periodic_island_cues(dt)
 
 	# 2. Storm Howling Wind Loop
@@ -624,6 +667,7 @@ func _process(delta: float) -> void:
 		wind_intensity = 0.0
 	var wind_db := linear_to_db(maxf(wind_intensity * 0.40, 0.0001)) if wind_intensity > 0.03 else -65.0
 	_wind_player.volume_db = lerpf(_wind_player.volume_db, clampf(wind_db, -65.0, -7.0), dt * 3.5)
+	_sync_pause_2d(_wind_player)
 
 	# 3. Tropical Rain Patter Loop (driven by GameState.rain_factor)
 	var rain_intensity := clampf(GameState.rain_factor, 0.0, 1.0)
@@ -633,12 +677,14 @@ func _process(delta: float) -> void:
 		rain_intensity = 0.0
 	var rain_db := linear_to_db(maxf(rain_intensity * 0.36, 0.0001)) if rain_intensity > 0.04 else -65.0
 	_rain_player.volume_db = lerpf(_rain_player.volume_db, clampf(rain_db, -65.0, -8.0), dt * 4.0)
+	_sync_pause_2d(_rain_player)
 
 	# 4. Cultural Night Acoustic Guitar Loop inside Nhà Văn Hóa (library_hall)
 	var cultural_night := GameState.time_of_day >= 18.25 and GameState.time_of_day <= 21.5
 	var play_guitar_amb := (in_interior and cur_bldg == "library_hall" and (cultural_night or _guitar_boost_timer > 0.0)) or _guitar_boost_timer > 0.0
 	var guitar_db := -10.5 if play_guitar_amb else -68.0
 	_guitar_loop_player.volume_db = lerpf(_guitar_loop_player.volume_db, clampf(guitar_db, -68.0, -6.0), dt * 3.0)
+	_sync_pause_2d(_guitar_loop_player)
 
 	# 5. Update 3D Spatial Audio Sources (Jeep, EC-225, CASA-212, CQ-01 — boosted +2.5..+3.5 dB over surf!)
 	var exterior_mute := in_interior or cam_underwater
@@ -650,18 +696,21 @@ func _process(delta: float) -> void:
 		var target_db := -65.0 if exterior_mute or (not jeep_active and speed < 0.4) else clampf(-11.0 + minf(speed * 0.48, 5.5), -38.0, -3.5)
 		_jeep_audio_3d.volume_db = lerpf(_jeep_audio_3d.volume_db, target_db, dt * 6.0)
 		_jeep_audio_3d.pitch_scale = clampf(0.82 + speed * 0.048, 0.80, 1.95)
+		_sync_pause_3d(_jeep_audio_3d)
 
 	if is_instance_valid(_heli_audio_3d) and is_instance_valid(_heli_ref):
 		var rpm := float(_heli_ref.get("_rotor_rpm"))
 		var target_db := -65.0 if exterior_mute or rpm < 0.06 else clampf(-19.0 + rpm * 16.0, -42.0, -2.5)
 		_heli_audio_3d.volume_db = lerpf(_heli_audio_3d.volume_db, target_db, dt * 4.5)
 		_heli_audio_3d.pitch_scale = clampf(0.55 + rpm * 0.72, 0.50, 1.35)
+		_sync_pause_3d(_heli_audio_3d)
 
 	if is_instance_valid(_casa_audio_3d) and is_instance_valid(_casa_ref):
 		var prop_rpm := float(_casa_ref.get("_prop_rpm_norm"))
 		var target_db := -65.0 if exterior_mute or prop_rpm < 0.12 else clampf(-21.0 + prop_rpm * 15.5, -42.0, -3.0)
 		_casa_audio_3d.volume_db = lerpf(_casa_audio_3d.volume_db, target_db, dt * 4.5)
 		_casa_audio_3d.pitch_scale = clampf(0.68 + prop_rpm * 0.65, 0.65, 1.42)
+		_sync_pause_3d(_casa_audio_3d)
 
 	if is_instance_valid(_cq_audio_3d) and is_instance_valid(_cq_ref):
 		var cq_ctrl := bool(_cq_ref.get("_is_controlling"))
@@ -669,6 +718,7 @@ func _process(delta: float) -> void:
 		var cq_target_db := -65.0 if exterior_mute or (not cq_ctrl and cq_spd < 0.3) else clampf(-13.5 + minf(cq_spd * 0.58, 9.5), -38.0, -3.5)
 		_cq_audio_3d.volume_db = lerpf(_cq_audio_3d.volume_db, cq_target_db, dt * 5.5)
 		_cq_audio_3d.pitch_scale = clampf(0.76 + cq_spd * 0.055, 0.72, 1.85)
+		_sync_pause_3d(_cq_audio_3d)
 
 	# 6. Warm Low-Frequency Marine Diesel Engine Loop when piloting CSB 8002 or Kilo 636
 	if is_instance_valid(_marine_engine_player):
@@ -698,6 +748,7 @@ func _process(delta: float) -> void:
 					marine_pitch = lerpf(0.74, 1.16, sub_n)
 		_marine_engine_player.volume_db = lerpf(_marine_engine_player.volume_db, marine_db, dt * 4.5)
 		_marine_engine_player.pitch_scale = lerpf(_marine_engine_player.pitch_scale, marine_pitch, dt * 4.0)
+		_sync_pause_2d(_marine_engine_player)
 
 
 # ==============================================================================

@@ -58,11 +58,47 @@ const MINIMAP_LANDMARKS: Array[Dictionary] = [
 class RotatingMinimapControl extends Control:
 	signal minimap_tapped
 
+	const SHORE_POINTS: int = 28
+	const LANDMARK_ICONS: PackedStringArray = ["home", "hq", "anchor", "boat", "jeep", "helicopter"]
+	const LANDMARK_COLORS: PackedColorArray = [
+		Color(1.0, 0.86, 0.34),
+		Color(1.0, 0.44, 0.38),
+		Color(0.32, 0.92, 1.0),
+		Color(0.38, 0.98, 0.66),
+		Color(0.76, 0.96, 0.42),
+		Color(0.98, 0.72, 0.28),
+	]
+
 	var player_pos: Vector3 = Vector3(44.0, 3.0, -2.0)
 	var heading_rad: float = 0.0
 	var jeep_pos: Vector2 = Vector2(108.0, -135.0)
 	var heli_pos: Vector2 = Vector2(128.0, -266.0)
 	var pulse_t: float = 0.0
+
+	var _shore_world_pts: PackedVector2Array = PackedVector2Array()
+	var _poly_scratch: PackedVector2Array = PackedVector2Array()
+	var _arrow_scratch: PackedVector2Array = PackedVector2Array()
+	var _lm_positions: PackedVector2Array = PackedVector2Array()
+	var _lm_textures: Array[Texture2D] = []
+
+	func _ready() -> void:
+		_shore_world_pts.resize(SHORE_POINTS)
+		_poly_scratch.resize(SHORE_POINTS)
+		for i in range(SHORE_POINTS):
+			var ang := (float(i) / float(SHORE_POINTS)) * TAU
+			var sr := OceanPhysics.truong_sa_shore_radius(ang)
+			_shore_world_pts[i] = Vector2(
+				OceanPhysics.ISLAND_CENTER.x + cos(ang) * sr,
+				OceanPhysics.ISLAND_CENTER.y + sin(ang) * sr
+			)
+		_arrow_scratch.resize(4)
+		_lm_positions.resize(LANDMARK_ICONS.size())
+		_lm_positions[0] = Vector2(120.0, -124.0)
+		_lm_positions[1] = Vector2(0.0, -218.0)
+		_lm_textures.resize(LANDMARK_ICONS.size())
+		if UIIcons != null:
+			for i in range(LANDMARK_ICONS.size()):
+				_lm_textures[i] = UIIcons.get_icon(LANDMARK_ICONS[i], LANDMARK_COLORS[i])
 
 	func _gui_input(event: InputEvent) -> void:
 		if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
@@ -72,14 +108,12 @@ class RotatingMinimapControl extends Control:
 			minimap_tapped.emit()
 			accept_event()
 
-	func _world_to_radar(wx: float, wz: float, center: Vector2, scale_px: float) -> Vector2:
+	func _world_to_radar(wx: float, wz: float, center: Vector2, scale_px: float, cos_h: float, sin_h: float) -> Vector2:
 		# Rotate world offset into camera-facing frame (-Z forward points UP on minimap!)
 		var dx := wx - player_pos.x
 		var dz := wz - player_pos.z
-		var c := cos(heading_rad)
-		var s := sin(heading_rad)
-		var rx := dx * c - dz * s
-		var rz := dx * s + dz * c
+		var rx := dx * cos_h - dz * sin_h
+		var rz := dx * sin_h + dz * cos_h
 		return center + Vector2(rx * scale_px, rz * scale_px)
 
 	func _draw() -> void:
@@ -87,32 +121,33 @@ class RotatingMinimapControl extends Control:
 		var center := size * 0.5
 		var scale_px := r / 260.0 # ~260m radius view around player
 		var font := ThemeDB.fallback_font
+		var cos_h := cos(heading_rad)
+		var sin_h := sin(heading_rad)
 
 		# Deep maritime glass circular backdrop
 		draw_circle(center, r, Color(0.03, 0.11, 0.21, 0.84))
 		draw_arc(center, r * 0.5, 0.0, TAU, 36, Color(0.22, 0.68, 0.86, 0.22), 1.0, true)
 
-		# Truong Sa Lon island superellipse footprint rotated by player heading (only when within 560m!)
+		# Truong Sa Lon island superellipse footprint rotated by player heading (cached 28 pts, 0 heap allocs!)
 		var dist_island := Vector2(player_pos.x - OceanPhysics.ISLAND_CENTER.x, player_pos.z - OceanPhysics.ISLAND_CENTER.y).length()
-		if dist_island < 560.0:
-			var poly := PackedVector2Array()
-			for i in range(28):
-				var ang := (float(i) / 28.0) * TAU
-				var sr := OceanPhysics.truong_sa_shore_radius(ang)
-				var wx := OceanPhysics.ISLAND_CENTER.x + cos(ang) * sr
-				var wz := OceanPhysics.ISLAND_CENTER.y + sin(ang) * sr
-				var pt := _world_to_radar(wx, wz, center, scale_px)
+		if dist_island < 560.0 and _shore_world_pts.size() == SHORE_POINTS:
+			var max_r := r - 2.0
+			var max_r_sq := max_r * max_r
+			for i in range(SHORE_POINTS):
+				var sp := _shore_world_pts[i]
+				var pt := _world_to_radar(sp.x, sp.y, center, scale_px, cos_h, sin_h)
 				var off := pt - center
-				if off.length() > r - 2.0:
-					pt = center + off.normalized() * (r - 2.0)
-				poly.append(pt)
-			if poly.size() >= 3 and Geometry2D.triangulate_polygon(poly).size() >= 3:
-				draw_colored_polygon(poly, Color(0.18, 0.44, 0.24, 0.78))
-				draw_polyline(poly, Color(0.76, 0.72, 0.52, 0.70), 1.4, true)
+				var off_len_sq := off.length_squared()
+				if off_len_sq > max_r_sq:
+					pt = center + off * (max_r / sqrt(off_len_sq))
+				_poly_scratch[i] = pt
+			if Geometry2D.triangulate_polygon(_poly_scratch).size() >= 3:
+				draw_colored_polygon(_poly_scratch, Color(0.18, 0.44, 0.24, 0.78))
+				draw_polyline(_poly_scratch, Color(0.76, 0.72, 0.52, 0.70), 1.4, true)
 
 		# Runway 09/27 strip
-		var rwy_a := _world_to_radar(-165.0, -326.0, center, scale_px)
-		var rwy_b := _world_to_radar( 165.0, -326.0, center, scale_px)
+		var rwy_a := _world_to_radar(-165.0, -326.0, center, scale_px, cos_h, sin_h)
+		var rwy_b := _world_to_radar( 165.0, -326.0, center, scale_px, cos_h, sin_h)
 		if rwy_a.distance_to(center) < r + 40.0 or rwy_b.distance_to(center) < r + 40.0:
 			var ca := center + (rwy_a - center).limit_length(r - 3.0)
 			var cb := center + (rwy_b - center).limit_length(r - 3.0)
@@ -120,7 +155,7 @@ class RotatingMinimapControl extends Control:
 
 		# Live GPS Pin & dashed route line
 		if GameState.gps_active:
-			var g_raw := _world_to_radar(GameState.gps_target.x, GameState.gps_target.z, center, scale_px)
+			var g_raw := _world_to_radar(GameState.gps_target.x, GameState.gps_target.z, center, scale_px, cos_h, sin_h)
 			var g_off := g_raw - center
 			var clamped := g_off.length() > (r - 7.0)
 			var g_pt := center + g_off.normalized() * (r - 7.0) if clamped else g_raw
@@ -129,40 +164,39 @@ class RotatingMinimapControl extends Control:
 			draw_circle(g_pt, pr, Color(1.0, 0.86, 0.24, 0.95))
 			draw_arc(g_pt, pr + 2.5, 0.0, TAU, 16, Color(1.0, 0.94, 0.56, 0.75), 1.4, true)
 
-		# Key GPS Landmark Vector Icons (Home, HQ, SSN-189, CQ-01, Jeep, EC-225)
-		var dyn_pts := [
-			{"icon": "home", "col": Color(1.0, 0.86, 0.34), "p": Vector2(120.0, -124.0)},
-			{"icon": "hq", "col": Color(1.0, 0.44, 0.38), "p": Vector2(0.0, -218.0)},
-			{"icon": "anchor", "col": Color(0.32, 0.92, 1.0),  "p": GameState.sub_pos},
-			{"icon": "boat", "col": Color(0.38, 0.98, 0.66), "p": GameState.aux_pos},
-			{"icon": "jeep", "col": Color(0.76, 0.96, 0.42), "p": jeep_pos},
-			{"icon": "helicopter", "col": Color(0.98, 0.72, 0.28), "p": heli_pos},
-		]
-		for lm in dyn_pts:
-			var wp: Vector2 = lm["p"]
-			var pt := _world_to_radar(wp.x, wp.y, center, scale_px)
+		# Key GPS Landmark Vector Icons (Home, HQ, SSN-189, CQ-01, Jeep, EC-225 — zero Dictionary allocations!)
+		_lm_positions[2] = GameState.sub_pos
+		_lm_positions[3] = GameState.aux_pos
+		_lm_positions[4] = jeep_pos
+		_lm_positions[5] = heli_pos
+		var lm_max_r := r - 9.0
+		var lm_max_r_sq := lm_max_r * lm_max_r
+		for i in range(LANDMARK_ICONS.size()):
+			var wp := _lm_positions[i]
+			var pt := _world_to_radar(wp.x, wp.y, center, scale_px, cos_h, sin_h)
 			var off := pt - center
-			if off.length() <= r - 9.0:
-				var lm_col: Color = lm["col"]
+			if off.length_squared() <= lm_max_r_sq:
+				var lm_col := LANDMARK_COLORS[i]
 				draw_circle(pt, 7.5, Color(0.02, 0.08, 0.16, 0.88))
 				draw_arc(pt, 7.5, 0.0, TAU, 16, lm_col, 1.1, true)
-				if UIIcons != null:
-					var tex := UIIcons.get_icon(str(lm["icon"]), lm_col)
+				var tex: Texture2D = _lm_textures[i]
+				if tex == null and UIIcons != null:
+					tex = UIIcons.get_icon(LANDMARK_ICONS[i], lm_col)
+					_lm_textures[i] = tex
+				if tex != null:
 					draw_texture_rect(tex, Rect2(pt - Vector2(6.0, 6.0), Vector2(12.0, 12.0)), false)
 
 		# North 'N' indicator on outer compass rim (matches _world_to_radar: dx=0, dz=-1 -> (+sin, -cos))
-		var n_pt := center + Vector2(sin(heading_rad), -cos(heading_rad)) * (r - 8.0)
+		var n_pt := center + Vector2(sin_h, -cos_h) * (r - 8.0)
 		if font != null:
 			draw_string(font, n_pt + Vector2(-4.0, 4.0), "N", HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(1.0, 0.42, 0.36))
 
 		# Player Center Arrow (always pointing UP in heading-up GTA minimap!)
-		var arrow := PackedVector2Array([
-			center + Vector2(0.0, -7.5),
-			center + Vector2(5.5, 5.5),
-			center + Vector2(0.0, 2.5),
-			center + Vector2(-5.5, 5.5),
-		])
-		draw_colored_polygon(arrow, Color(0.98, 0.99, 1.0))
+		_arrow_scratch[0] = center + Vector2(0.0, -7.5)
+		_arrow_scratch[1] = center + Vector2(5.5, 5.5)
+		_arrow_scratch[2] = center + Vector2(0.0, 2.5)
+		_arrow_scratch[3] = center + Vector2(-5.5, 5.5)
+		draw_colored_polygon(_arrow_scratch, Color(0.98, 0.99, 1.0))
 
 		# Crisp outer bezel ring
 		draw_arc(center, r, 0.0, TAU, 48, Color(0.36, 0.86, 0.98, 0.86), 2.2, true)
@@ -197,6 +231,9 @@ var _tablet_open: bool = false
 var _camera_mode_open: bool = false
 
 var _stats_timer: float = 0.0
+var _minimap_redraw_accum: float = 0.0
+var _minimap_last_pos: Vector3 = Vector3(1e9, 0.0, 0.0)
+var _minimap_last_heading: float = 1e9
 var _subtitle_time_left: float = 0.0
 var _active_modal_id: String = ""
 
@@ -1528,7 +1565,14 @@ func _process(delta: float) -> void:
 			_minimap.jeep_pos = Vector2(_jeep_ref.global_position.x, _jeep_ref.global_position.z)
 		if _heli_ref != null and is_instance_valid(_heli_ref):
 			_minimap.heli_pos = Vector2(_heli_ref.global_position.x, _heli_ref.global_position.z)
-		_minimap.queue_redraw()
+		_minimap_redraw_accum += delta
+		var pos_moved := _minimap.player_pos.distance_squared_to(_minimap_last_pos) > 0.25
+		var yaw_turned := absf(wrapf(_minimap.heading_rad - _minimap_last_heading, -PI, PI)) > 0.034906585
+		if _minimap_redraw_accum >= 0.083333 or pos_moved or yaw_turned:
+			_minimap_redraw_accum = 0.0
+			_minimap_last_pos = _minimap.player_pos
+			_minimap_last_heading = _minimap.heading_rad
+			_minimap.queue_redraw()
 
 	if _subtitle_time_left > 0.0:
 		_subtitle_time_left = maxf(0.0, _subtitle_time_left - delta)

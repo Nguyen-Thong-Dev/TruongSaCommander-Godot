@@ -63,6 +63,12 @@ const OUTDOOR_LIFE_SPOTS: Array[Dictionary] = [
 ]
 
 var _sky_mat: ShaderMaterial = null
+var _sky_sync_accum: float = 0.5
+var _last_sky_sun_dir: Vector3 = Vector3.ZERO
+var _last_sky_weather: String = ""
+var _last_sky_storm: float = -1.0
+var _last_sky_rain: float = -1.0
+var _wet_surfaces_synced_dry: bool = false
 var _rain_particles: GPUParticles3D = null
 var _rainbow_mesh: MeshInstance3D = null
 var _surface_wetness: float = 0.0
@@ -137,7 +143,7 @@ func _ready() -> void:
 	_apply_graphics_profile()
 	if not GameState.settings_changed.is_connected(_apply_graphics_profile):
 		GameState.settings_changed.connect(_apply_graphics_profile)
-	_sync_atmosphere()
+	_sync_atmosphere(true)
 	_setup_title_screen()
 
 	if OS.get_cmdline_user_args().has("--bake-navmesh"):
@@ -644,7 +650,7 @@ func _on_interior_exited(_building_id: String) -> void:
 	_hud.set_interior_mode(false)
 	if _player != null:
 		_player.suppress_weather_hotkey_g = false
-	_sync_atmosphere()
+	_sync_atmosphere(true)
 	_update_rain_particles()
 	_apply_detail_cull_state()
 	_sync_far_island_detail_culling()
@@ -1946,7 +1952,7 @@ func _enter_uav01_pilot_mode(ctx: Dictionary) -> bool:
 		pilot_cam.make_current()
 
 	_active_aerial_mode = "uav"
-	_sync_atmosphere()
+	_sync_atmosphere(true)
 	_update_rain_particles()
 	if _hud != null:
 		_hud.set_hud_mode("uav")
@@ -1996,7 +2002,7 @@ func _exit_uav01_pilot_mode(silent: bool = false) -> void:
 	_last_prompt_text = ""
 	_last_chauffeur_prompt_visible = false
 	GameState.has_interact_prompt = false
-	_sync_atmosphere()
+	_sync_atmosphere(true)
 	_update_rain_particles()
 	_scan_timer = PROXIMITY_SCAN_INTERVAL
 	_scan_nearby_interactables()
@@ -2395,19 +2401,33 @@ func _on_vehicle_action_pressed(action_id: String) -> void:
 
 func _apply_graphics_profile() -> void:
 	var is_mobile := OS.has_feature("mobile") or OS.has_feature("ios") or OS.has_feature("android")
+	GameState.sync_viewport_graphics_settings()
 	var q := GameState.graphics_quality
 	if _sun_light != null:
 		_sun_light.shadow_bias = 0.03
 		_sun_light.shadow_normal_bias = 1.5
-		_sun_light.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
-		_sun_light.directional_shadow_max_distance = 95.0 if q == 0 else 110.0
+		if q == 0:
+			_sun_light.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
+			_sun_light.directional_shadow_blend_splits = false
+			_sun_light.directional_shadow_max_distance = 95.0
+		elif q == 1:
+			_sun_light.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
+			_sun_light.directional_shadow_blend_splits = false
+			_sun_light.directional_shadow_max_distance = 110.0
+		else:
+			_sun_light.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
+			_sun_light.directional_shadow_blend_splits = not is_mobile
+			_sun_light.directional_shadow_max_distance = 110.0
 	if _world_env != null and _world_env.environment != null:
 		var env := _world_env.environment
 		var nf := clampf(GameState.night_factor, 0.0, 1.0)
+		if env.sky != null:
+			env.sky.process_mode = Sky.PROCESS_MODE_REALTIME
+			env.sky.radiance_size = Sky.RADIANCE_SIZE_128 if is_mobile else Sky.RADIANCE_SIZE_256
 		env.tonemap_mode = Environment.TONE_MAPPER_AGX
 		env.tonemap_exposure = 1.05
 		env.ambient_light_sky_contribution = 0.62
-		env.glow_enabled = true
+		env.glow_enabled = (nf > 0.08)
 		env.glow_normalized = true
 		env.glow_intensity = lerpf(0.14, 0.28, nf) if q == 0 else lerpf(0.18, 0.38, nf)
 		env.glow_bloom = lerpf(0.0, 0.04, nf)
@@ -2417,9 +2437,11 @@ func _apply_graphics_profile() -> void:
 		env.ssao_enabled = supports_ssao and ((not is_mobile and q >= 1) or (is_mobile and q >= 2))
 		env.ssao_radius = 1.2
 		env.ssao_intensity = 0.85
+	if _ocean_mesh != null and _ocean_mesh.has_method("sync_shader_variant"):
+		_ocean_mesh.call("sync_shader_variant")
 
 
-func _sync_atmosphere() -> void:
+func _sync_atmosphere(force_sky_sync: bool = false) -> void:
 	var is_uav_pilot_view := InteriorManager.is_external_uav_pilot_view_active()
 	var is_live_layer_interior := InteriorManager.is_inside_interior and InteriorManager._uses_live_layer_isolation(InteriorManager.current_building_id)
 	if InteriorManager.is_inside_interior and not is_live_layer_interior and not is_uav_pilot_view:
@@ -2434,34 +2456,54 @@ func _sync_atmosphere() -> void:
 		underwater_depth = maxf(0.0, surf_y - cam.global_position.y)
 		is_submerged = cam.global_position.y < (surf_y - 0.85)
 
+	var dt := get_process_delta_time()
+	_sky_sync_accum += dt
+	var sun_moved := true
+	if _last_sky_sun_dir.length_squared() > 0.5:
+		# Chord^2 threshold for > 0.15 deg sun direction change: (2*sin(0.075 deg))^2 ~= 6.85e-6
+		sun_moved = _last_sky_sun_dir.distance_squared_to(GameState.sun_direction) > 0.00000685
+	var weather_changed := (
+		GameState.weather != _last_sky_weather
+		or absf(GameState.storm_factor - _last_sky_storm) > 0.015
+		or absf(GameState.rain_factor - _last_sky_rain) > 0.015
+	)
+	var need_sky_sync := force_sky_sync or _sky_sync_accum >= 0.5 or sun_moved or weather_changed
+
 	if _sun_light != null:
-		var dir := GameState.active_light_direction
-		if dir.length_squared() > 0.001:
-			var up_ref := Vector3.FORWARD if absf(dir.y) > 0.97 else Vector3.UP
-			_sun_light.basis = Basis.looking_at(-dir, up_ref)
-		_sun_light.light_color = GameState.light_color
+		if need_sky_sync:
+			var dir := GameState.active_light_direction
+			if dir.length_squared() > 0.001:
+				var up_ref := Vector3.FORWARD if absf(dir.y) > 0.97 else Vector3.UP
+				_sun_light.basis = Basis.looking_at(-dir, up_ref)
+			_sun_light.light_color = GameState.light_color
 		var depth_atten := clampf(1.0 - underwater_depth / 120.0, 0.04, 1.0) if is_submerged else 1.0
 		_sun_light.light_energy = GameState.light_energy * depth_atten
 
-	if _sky_mat != null:
-		_sky_mat.set_shader_parameter("u_sun_dir", GameState.sun_direction)
-		_sky_mat.set_shader_parameter("u_moon_dir", GameState.moon_direction)
-		_sky_mat.set_shader_parameter("u_day_factor", GameState.day_factor)
-		_sky_mat.set_shader_parameter("u_sunset_factor", GameState.sunset_factor)
-		_sky_mat.set_shader_parameter("u_storm_factor", GameState.storm_factor)
-		_sky_mat.set_shader_parameter("u_horizon_color", GameState.horizon_color)
-		_sky_mat.set_shader_parameter("u_zenith_color", GameState.zenith_color)
-		_sky_mat.set_shader_parameter("u_time", OceanPhysics.ocean_time)
+	if need_sky_sync:
+		_sky_sync_accum = 0.0
+		_last_sky_sun_dir = GameState.sun_direction
+		_last_sky_weather = GameState.weather
+		_last_sky_storm = GameState.storm_factor
+		_last_sky_rain = GameState.rain_factor
+		if _sky_mat != null:
+			_sky_mat.set_shader_parameter("u_sun_dir", GameState.sun_direction)
+			_sky_mat.set_shader_parameter("u_moon_dir", GameState.moon_direction)
+			_sky_mat.set_shader_parameter("u_day_factor", GameState.day_factor)
+			_sky_mat.set_shader_parameter("u_sunset_factor", GameState.sunset_factor)
+			_sky_mat.set_shader_parameter("u_storm_factor", GameState.storm_factor)
+			_sky_mat.set_shader_parameter("u_horizon_color", GameState.horizon_color)
+			_sky_mat.set_shader_parameter("u_zenith_color", GameState.zenith_color)
 
 	if _world_env != null and _world_env.environment != null:
 		var env := _world_env.environment
 		var nf := clampf(GameState.night_factor, 0.0, 1.0)
 		var sf := clampf(GameState.storm_factor, 0.0, 1.0)
 		var q := GameState.graphics_quality
-		# V4.0 Wave 1: Photorealistic AgX tonemapping + zero daytime bloom haze + warm nocturnal glow
+		# V4.0 Wave 1 + V6.0.2: Photorealistic AgX tonemapping + disable 5-mip HDR Glow completely in daytime!
 		env.tonemap_mode = Environment.TONE_MAPPER_AGX
 		env.tonemap_exposure = 1.05
 		env.ambient_light_sky_contribution = 0.62
+		env.glow_enabled = (nf > 0.08)
 		env.glow_bloom = lerpf(0.0, 0.04, nf)
 		env.glow_hdr_threshold = lerpf(1.85, 1.05, nf)
 		env.glow_intensity = lerpf(0.14, 0.28, nf) if q == 0 else lerpf(0.18, 0.38, nf)
@@ -2489,8 +2531,7 @@ func _sync_atmosphere() -> void:
 			env.fog_density = GameState.fog_density + GameState.rain_factor * 0.00055
 			env.fog_sky_affect = lerpf(0.18, 0.35, sf)
 
-	# V3.0 Wave 4: Smoothly wet paved surfaces in 12s during rain and dry over 25s when calm
-	var dt := get_process_delta_time()
+	# V3.0 Wave 4 + V6.0.2: Smoothly wet paved surfaces in 12s during rain; skip uniform push when completely dry!
 	if GameState.rain_factor > 0.08:
 		_surface_wetness = move_toward(_surface_wetness, clampf(maxf(GameState.rain_factor, GameState.storm_factor), 0.35, 1.0), dt / 12.0)
 	else:
@@ -2498,20 +2539,24 @@ func _sync_atmosphere() -> void:
 
 	WorldBuilderUtils.update_night_window_glow(GameState.night_factor)
 	WorldBuilderUtils.update_flag_wind(GameState.wind_strength)
-	WorldBuilderUtils.update_wet_surfaces(
-		_surface_wetness,
-		GameState.rain_factor,
-		GameState.night_factor,
-		OceanPhysics.ocean_time,
-		GameState.horizon_color,
-		GameState.zenith_color,
-		GameState.sun_direction,
-		GameState.light_color
-	)
+	var is_dry_now := (_surface_wetness <= 0.0001 and GameState.rain_factor <= 0.0001)
+	if not is_dry_now or not _wet_surfaces_synced_dry:
+		_wet_surfaces_synced_dry = is_dry_now
+		WorldBuilderUtils.update_wet_surfaces(
+			_surface_wetness,
+			GameState.rain_factor,
+			GameState.night_factor,
+			OceanPhysics.ocean_time,
+			GameState.horizon_color,
+			GameState.zenith_color,
+			GameState.sun_direction,
+			GameState.light_color
+		)
 
 
 func set_surface_wetness_immediate(wet: float) -> void:
 	_surface_wetness = clampf(wet, 0.0, 1.0)
+	_wet_surfaces_synced_dry = (_surface_wetness <= 0.0001 and GameState.rain_factor <= 0.0001)
 	WorldBuilderUtils.update_wet_surfaces(
 		_surface_wetness,
 		GameState.rain_factor,

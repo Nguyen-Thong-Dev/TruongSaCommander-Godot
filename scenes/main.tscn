@@ -48,7 +48,7 @@ shader_parameter/u_ground_color = Color(0.025, 0.115, 0.22, 1)
 
 [sub_resource type="Sky" id="Sky_truongsa"]
 sky_material = SubResource("SkyMat_atmo")
-process_mode = 2
+process_mode = 3
 
 [sub_resource type="Environment" id="Env_truongsa"]
 background_mode = 2
@@ -62,7 +62,7 @@ tonemap_exposure = 1.05
 tonemap_white = 6.0
 ssao_radius = 1.2
 ssao_intensity = 0.85
-glow_enabled = true
+glow_enabled = false
 glow_levels/1 = 0.0
 glow_levels/2 = 0.55
 glow_levels/3 = 0.95
@@ -92,8 +92,8 @@ shadow_enabled = true
 shadow_bias = 0.03
 shadow_normal_bias = 1.5
 shadow_blur = 1.35
-directional_shadow_mode = 2
-directional_shadow_blend_splits = true
+directional_shadow_mode = 1
+directional_shadow_blend_splits = false
 directional_shadow_max_distance = 110.0
 
 [node name="OceanMesh" type="MeshInstance3D" parent="."]

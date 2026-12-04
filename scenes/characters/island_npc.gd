@@ -9,12 +9,14 @@ class_name IslandNPC
 ## - Exact dynamic seat_height sitting poses (NEVER stands up inside chairs on reactions/alt_activity!)
 ## - Smooth < 5m Head/Neck/Shoulder gaze look-at toward Thủ Trưởng + 3-Tier Metal 60 FPS LOD
 
-const LOD0_DIST_SQ: float = 45.0 * 45.0
-const LOD1_DIST_SQ: float = 120.0 * 120.0
+const LOD0_DIST_SQ: float = 30.0 * 30.0
+const LOD1_DIST_SQ: float = 185.0 * 185.0
+const LOD1_AERIAL_DIST_SQ: float = 240.0 * 240.0
+const NPC_VISIBILITY_RANGE_END: float = 240.0
 const BUBBLE_DIST_SQ: float = 22.0 * 22.0
 const GAZE_DIST_SQ: float = 5.0 * 5.0
 const INTERACT_RADIUS: float = 3.2
-const LOD1_ANIM_INTERVAL: float = 0.066 # ~15 Hz
+const LOD1_ANIM_INTERVAL: float = 1.0 / 12.0 # ~12 Hz at LOD1
 const LOD2_LOGIC_INTERVAL: float = 0.50 # 2 Hz
 const NPC_GRAVITY: float = 18.0
 const NPC_MIN_SEP_DIST: float = 0.72
@@ -98,7 +100,10 @@ var _door_walk_timeout: float = 0.0
 
 var _anim_phase: float = 0.0
 var _anim_accum: float = 0.0
+var _move_accum: float = 0.0
+var _lod0_pose_accum: float = 0.0
 var _logic_accum: float = 0.0
+var _npc_id_hash: int = 0
 var _current_anim: String = "idle"
 var _current_prop: String = "none"
 
@@ -289,13 +294,15 @@ func _ready() -> void:
 	# V3.0 Wave 4: Pre-attach hidden 3D umbrella or military olive rain poncho once at spawn (0 runtime allocs!)
 	# Weather changes are dispatched once centrally by LivingIslandAI._on_weather_changed (no duplicate signal!).
 	_uses_rain_poncho = is_military or faction_group in ["military", "marine", "radar", "aviation", "sub_crew", "uav", "airfield_guard", "uav_battalion"]
-	_umbrella_color_idx = absi(npc_id.hash()) % HumanoidRigHelper.UMBRELLA_COLORS.size()
+	_npc_id_hash = absi(npc_id.hash())
+	_umbrella_color_idx = _npc_id_hash % HumanoidRigHelper.UMBRELLA_COLORS.size()
 	HumanoidRigHelper.prebuild_weather_gear(_rig, _umbrella_color_idx, _uses_rain_poncho)
-	_apply_npc_visibility_range(_visual_root, 165.0)
+	_apply_npc_visibility_range(_visual_root, NPC_VISIBILITY_RANGE_END)
 	if GameState != null and (GameState.weather == "rain" or GameState.weather == "storm"):
 		on_weather_changed(GameState.weather, true)
 
 	_anim_phase = float(_rng_seed % 100) * 0.17
+	_anim_accum = float(_npc_id_hash % 5) * (LOD1_ANIM_INTERVAL * 0.2)
 	_micro_timer = 7.0 + float(_rng_seed % 9)
 	_saved_outdoor_pos = global_position
 	_saved_outdoor_yaw = rotation.y
@@ -370,7 +377,7 @@ func _apply_npc_visibility_range(node: Node, max_dist: float) -> void:
 			var gi := cur as GeometryInstance3D
 			gi.visibility_range_end = max_dist
 			gi.visibility_range_end_margin = 18.0
-			gi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+			gi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
 		for ch in cur.get_children():
 			stack.push_back(ch)
 
@@ -507,6 +514,7 @@ func sync_student_outfit_and_backpack(hour: float) -> void:
 
 func configure_profile(profile: Dictionary, player_ref: Node3D, seed_val: int) -> void:
 	npc_id = str(profile.get("id", "npc_%d" % seed_val))
+	_npc_id_hash = absi(npc_id.hash())
 	name = "NPC_" + npc_id
 	display_name = str(profile.get("name", "Chiến sĩ"))
 	role_title = str(profile.get("role", "Cán bộ"))
@@ -902,7 +910,8 @@ func _apply_context_visibility(staged_in_active_room: bool) -> void:
 		_sync_collider_enabled()
 		return
 
-	if InteriorManager.is_inside_interior:
+	var hide_for_interior := InteriorManager.is_inside_interior and not InteriorManager.is_external_uav_pilot_view_active()
+	if hide_for_interior:
 		_is_visible_context = false
 		_lod_tier = 2
 		if _visual_root != null:
@@ -956,8 +965,9 @@ func _physics_process(delta: float) -> void:
 		_update_staged_indoor(delta)
 		return
 
-	# Case 2: Player is indoors (in another room) OR NPC is already inside building / offshore -> hidden idle
-	if InteriorManager.is_inside_interior or goal_mode == "offshore" or (goal_mode == "indoor" and _indoor_state == 2):
+	# Case 2: Player is indoors (and NOT in external UAV/Drone view) OR NPC is inside building / offshore -> hidden idle
+	var hide_for_interior := InteriorManager.is_inside_interior and not InteriorManager.is_external_uav_pilot_view_active()
+	if hide_for_interior or goal_mode == "offshore" or (goal_mode == "indoor" and _indoor_state == 2):
 		_lod_tier = 2
 		_is_visible_context = false
 		if _visual_root != null and _visual_root.visible:
@@ -969,22 +979,29 @@ func _physics_process(delta: float) -> void:
 		_sync_collider_enabled()
 		return
 
-	# Case 3: Player & NPC are both outdoors (including walking toward exterior door!) -> 3-Tier Metal 60 FPS LOD
+	# Case 3: Active camera & NPC are outdoors -> Camera3D-relative 3-Tier Metal 60 FPS LOD (185m / 240m aerial!)
 	_is_visible_context = true
-	var dist_sq := 0.0
-	if _player_ref != null and is_instance_valid(_player_ref):
-		dist_sq = global_position.distance_squared_to(_player_ref.global_position)
+	var cam := get_viewport().get_camera_3d()
+	var has_player := _player_ref != null and is_instance_valid(_player_ref)
+	var ref_pos := cam.global_position if (cam != null and is_instance_valid(cam)) else (_player_ref.global_position if has_player else global_position)
+	var dist_sq := global_position.distance_squared_to(ref_pos)
+	var player_dist_sq := global_position.distance_squared_to(_player_ref.global_position) if has_player else dist_sq
 
+	var lod1_limit_sq := LOD1_AERIAL_DIST_SQ if ref_pos.y > 18.0 else LOD1_DIST_SQ
 	var new_tier := 0
-	if dist_sq > LOD1_DIST_SQ:
+	if dist_sq > lod1_limit_sq:
 		new_tier = 2
 	elif dist_sq > LOD0_DIST_SQ:
 		new_tier = 1
 	else:
 		new_tier = 0
 
+	var became_visible := false
 	if new_tier != _lod_tier:
+		became_visible = (_lod_tier == 2 and new_tier < 2)
 		_lod_tier = new_tier
+		_move_accum = 0.0
+		_lod0_pose_accum = 0.0
 		if _visual_root != null:
 			_visual_root.visible = (_lod_tier < 2)
 		if _nav_agent != null:
@@ -993,6 +1010,7 @@ func _physics_process(delta: float) -> void:
 			_bubble_label.visible = false
 		_sync_collider_enabled()
 	elif _lod_tier < 2 and _visual_root != null and not _visual_root.visible:
+		became_visible = true
 		_visual_root.visible = true
 		if _nav_agent != null:
 			_nav_agent.avoidance_enabled = true
@@ -1008,22 +1026,34 @@ func _physics_process(delta: float) -> void:
 		return
 
 	if _bubble_label != null and _bubble_timer > 0.0:
-		_bubble_label.visible = (dist_sq <= BUBBLE_DIST_SQ)
+		_bubble_label.visible = (player_dist_sq <= BUBBLE_DIST_SQ)
 
-	_tick_outdoor_movement(delta, true)
-	if _indoor_state == 0:
-		_tick_micro_actions(delta)
-
-	var anim_rate := 1.0
-	if _lod_tier == 1:
-		_anim_accum += delta
-		if _anim_accum < LOD1_ANIM_INTERVAL:
+	# Alternating 30 Hz step at LOD0 (<30m) and 12 Hz step at LOD1 (30..185m / 240m aerial)
+	_move_accum += delta
+	if _lod_tier == 0:
+		_lod0_pose_accum += delta
+		if not became_visible and ((_npc_id_hash + Engine.get_physics_frames()) % 2) != 0:
 			return
-		anim_rate = _anim_accum / maxf(delta, 0.001)
+		var step_dt0 := minf(_move_accum, 0.10)
+		var pose_dt0 := minf(_lod0_pose_accum, 0.10)
+		_move_accum = 0.0
+		_lod0_pose_accum = 0.0
+		_tick_outdoor_movement(step_dt0, true)
+		if _indoor_state == 0:
+			_tick_micro_actions(step_dt0)
+		_advance_and_apply_pose(pose_dt0, player_dist_sq)
+	else:
+		_anim_accum += delta
+		if not became_visible and _anim_accum < LOD1_ANIM_INTERVAL:
+			return
+		var step_dt1 := minf(_move_accum, 0.14)
+		var pose_dt1 := minf(_anim_accum, 0.14)
+		_move_accum = 0.0
 		_anim_accum = 0.0
-
-	var dt_pose := delta * anim_rate
-	_advance_and_apply_pose(dt_pose, dist_sq)
+		_tick_outdoor_movement(step_dt1, true)
+		if _indoor_state == 0:
+			_tick_micro_actions(step_dt1)
+		_advance_and_apply_pose(pose_dt1, player_dist_sq)
 
 
 func _update_staged_indoor(delta: float) -> void:
@@ -1618,14 +1648,9 @@ func _tick_outdoor_movement(delta: float, use_rvo: bool) -> void:
 
 	if _reaction_timer > 0.0 or _pair_timer > 0.0:
 		_moving_speed = 0.0
+		velocity = Vector3.ZERO
 		if use_rvo and _nav_agent != null and _nav_agent.avoidance_enabled:
 			_nav_agent.set_velocity(Vector3.ZERO)
-		if use_rvo:
-			var sep_idle := _compute_soft_npc_separation()
-			if sep_idle.length_squared() > 0.04 or not is_on_floor():
-				_apply_character_slide(sep_idle * 0.65, delta)
-			else:
-				velocity = Vector3.ZERO
 		var look_yaw := _reaction_yaw if _reaction_timer > 0.0 else _pair_yaw
 		rotation.y = lerp_angle(rotation.y, look_yaw, clampf(delta * 7.5, 0.0, 1.0))
 		return
@@ -1665,12 +1690,8 @@ func _tick_outdoor_movement(delta: float, use_rvo: bool) -> void:
 			rotation.y = goal_yaw
 			velocity = Vector3.ZERO
 			return
-		if use_rvo:
-			var sep_stand := _compute_soft_npc_separation()
-			if sep_stand.length_squared() > 0.04 or not is_on_floor():
-				_apply_character_slide(sep_stand * 0.70, delta)
-			else:
-				velocity = Vector3.ZERO
+		# Stationary arrived NPC: completely skip separation & move_and_slide()!
+		velocity = Vector3.ZERO
 		var stand_yaw := _weather_shelter_yaw if shelter_override else goal_yaw
 		rotation.y = lerp_angle(rotation.y, stand_yaw, clampf(delta * 5.0, 0.0, 1.0))
 		return
@@ -1929,9 +1950,9 @@ func _set_prop_safe(prop_id: String) -> void:
 	_current_prop = prop_id
 	if not _rig.is_empty():
 		HumanoidRigHelper.set_prop(_rig, prop_id)
-		_apply_npc_visibility_range(_rig.get("prop_holder") as Node, 165.0)
-		_apply_npc_visibility_range(_rig.get("chest_prop_holder") as Node, 165.0)
-		_apply_npc_visibility_range(_rig.get("rifle_sling_holder") as Node, 165.0)
+		_apply_npc_visibility_range(_rig.get("prop_holder") as Node, NPC_VISIBILITY_RANGE_END)
+		_apply_npc_visibility_range(_rig.get("chest_prop_holder") as Node, NPC_VISIBILITY_RANGE_END)
+		_apply_npc_visibility_range(_rig.get("rifle_sling_holder") as Node, NPC_VISIBILITY_RANGE_END)
 
 
 func show_speech_bubble(text: String, duration: float = 4.8) -> void:

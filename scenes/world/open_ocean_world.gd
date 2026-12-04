@@ -211,7 +211,7 @@ func _process(delta: float) -> void:
 	if _sat_palm_mat != null:
 		_sat_palm_mat.set_shader_parameter("u_time", o_time)
 		_sat_palm_mat.set_shader_parameter("u_wind_strength", wind_s)
-	if _seagull_mat != null:
+	if _seagull_mat != null and _seagulls_mm != null and _seagulls_mm.visible:
 		_seagull_mat.set_shader_parameter("u_time", _anim_t)
 	if _reef_fish_mat != null:
 		_reef_fish_mat.set_shader_parameter("u_time", _anim_t)
@@ -220,7 +220,7 @@ func _process(delta: float) -> void:
 	_update_manta_rays(dt)
 	_update_dolphins(dt)
 	_update_reef_fish(dt)
-	_update_seagulls(dt)
+	_update_seagulls(dt, ref_pos)
 
 
 func _register_stream_zone(node: Node3D, center: Vector3, max_dist: float) -> void:
@@ -769,10 +769,22 @@ func _build_seagulls() -> void:
 	_seagulls_mm.multimesh = mm
 	_seagulls_mm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(_seagulls_mm)
+	_update_seagulls(0.0, Vector3(0.0, 3.0, -180.0))
 
 
-func _update_seagulls(_dt: float) -> void:
+func _update_seagulls(_dt: float, ref_pos: Vector3) -> void:
 	if _seagulls_mm == null:
+		return
+	if InteriorManager.is_inside_interior:
+		if _seagulls_mm.visible:
+			_seagulls_mm.visible = false
+		return
+	var dx := ref_pos.x
+	var dz := ref_pos.z + 180.0
+	var near_island := (dx * dx + dz * dz) <= 350.0 * 350.0
+	if _seagulls_mm.visible != near_island:
+		_seagulls_mm.visible = near_island
+	if not near_island:
 		return
 	var mm := _seagulls_mm.multimesh
 	for i in range(18):

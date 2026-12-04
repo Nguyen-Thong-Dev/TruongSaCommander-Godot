@@ -56,6 +56,8 @@ const UAV_AUDIO_SAMPLE_RATE: int = 22050
 const UAV_AUDIO_FADE_SEC: float = 0.14
 const UAV_TRAIL_MAX_POINTS: int = 32
 const UAV_TRAIL_SAMPLE_INTERVAL: float = 0.045
+const UAV_TRAIL_REBUILD_INTERVAL: float = 1.0 / 22.0
+const UAV_TRAIL_MAX_CAM_DIST_SQ: float = 350.0 * 350.0
 const UAV01_WINGTIP_LOCAL_PORT := Vector3(5.12, 1.38, -0.24)
 const UAV01_WINGTIP_LOCAL_STBD := Vector3(-5.12, 1.38, -0.24)
 
@@ -121,6 +123,7 @@ var _trail_right_pts: PackedVector3Array = PackedVector3Array()
 var _trail_head: int = 0
 var _trail_count: int = 0
 var _trail_sample_accum: float = 0.0
+var _trail_rebuild_accum: float = 0.0
 
 var _uav01_state: int = UAVState.STANDBY
 var _uav01_active: bool = false
@@ -916,6 +919,7 @@ func _reset_wingtip_trails() -> void:
 	_trail_head = 0
 	_trail_count = 0
 	_trail_sample_accum = 0.0
+	_trail_rebuild_accum = UAV_TRAIL_REBUILD_INTERVAL
 	if _trail_mesh != null:
 		_trail_mesh.clear_surfaces()
 
@@ -924,6 +928,20 @@ func _update_wingtip_trails(dt: float, airborne: bool, cur_night: float) -> void
 	if _trail_mi == null or _trail_mesh == null:
 		return
 	if not airborne:
+		_trail_mi.visible = false
+		if _trail_count > 0:
+			_reset_wingtip_trails()
+		return
+
+	var cam_pos := _pilot_pos + Vector3(0.0, -70.0, 0.0)
+	var vp := get_viewport()
+	if vp != null:
+		var active_cam := vp.get_camera_3d()
+		if active_cam != null and active_cam.is_inside_tree():
+			cam_pos = active_cam.global_position
+
+	var uav_world_pos := _uav01_root.global_position if _uav01_root.is_inside_tree() else _uav01_root.position
+	if cam_pos.distance_squared_to(uav_world_pos) > UAV_TRAIL_MAX_CAM_DIST_SQ:
 		_trail_mi.visible = false
 		if _trail_count > 0:
 			_reset_wingtip_trails()
@@ -940,6 +958,7 @@ func _update_wingtip_trails(dt: float, airborne: bool, cur_night: float) -> void
 		_trail_left_pts[0] = p_left
 		_trail_right_pts[0] = p_right
 		_trail_sample_accum = 0.0
+		_trail_rebuild_accum = UAV_TRAIL_REBUILD_INTERVAL
 		_trail_mesh.clear_surfaces()
 		return
 
@@ -957,12 +976,10 @@ func _update_wingtip_trails(dt: float, airborne: bool, cur_night: float) -> void
 	if _trail_count < 2:
 		return
 
-	var cam_pos := _pilot_pos + Vector3(0.0, -70.0, 0.0)
-	var vp := get_viewport()
-	if vp != null:
-		var active_cam := vp.get_camera_3d()
-		if active_cam != null and active_cam.is_inside_tree():
-			cam_pos = active_cam.global_position
+	_trail_rebuild_accum += dt
+	if _trail_rebuild_accum < UAV_TRAIL_REBUILD_INTERVAL:
+		return
+	_trail_rebuild_accum = 0.0
 
 	var base_alpha := lerpf(0.46, 0.22, cur_night)
 	_trail_mesh.clear_surfaces()

@@ -23,6 +23,8 @@ var _activity_slots: Array[Dictionary] = []
 var _interactables: Array[Dictionary] = []
 
 var _game_state: Node = null
+var _status_vp: SubViewport = null
+var _tacmap_vp: SubViewport = null
 var _status_canvas: Control = null
 var _tacmap_canvas: Control = null
 var _redraw_accum: float = 0.0
@@ -606,15 +608,16 @@ func _build_commander_executive_desk() -> void:
 	InteriorVisualUtils.add_cyl(phone, Vector3( 0.14, 0.125, -0.02), 0.045, 0.045, 0.075, _m_hotline_red, false, false, 10).rotation.z = PI * 0.5
 	InteriorVisualUtils.add_box(phone, Vector3(0.085, 0.115, 0.075), Vector3(0.04, 0.018, 0.04), m_green, false, false)
 
-	# Live Island Status Report Monitor (SubViewport 512x256, throttled 10Hz) on Right side of desk!
+	# Live Island Status Report Monitor (SubViewport 512x256, UPDATE_ONCE @ 10Hz) on Right side of desk!
 	var vp := SubViewport.new()
 	vp.name = "IslandStatusViewport"
 	vp.size = Vector2i(512, 256)
 	vp.disable_3d = true
 	vp.transparent_bg = false
-	vp.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	vp.render_target_update_mode = SubViewport.UPDATE_ONCE
 	vp.render_target_clear_mode = SubViewport.CLEAR_MODE_ALWAYS
 	add_child(vp)
+	_status_vp = vp
 
 	var canvas := StatusMonitorCanvas.new()
 	canvas.size = Vector2(512.0, 256.0)
@@ -664,15 +667,16 @@ func _build_commander_executive_desk() -> void:
 
 
 func _build_tactical_map_wall() -> void:
-	# East Wall: Crisp Strategic East Sea Map (North half) + Live SubViewport Tactical Plot (South-center)
+	# East Wall: Crisp Strategic East Sea Map (North half) + Live SubViewport Tactical Plot (South-center, UPDATE_ONCE @ 10Hz)
 	var vp := SubViewport.new()
 	vp.name = "TacticalMapViewport"
 	vp.size = Vector2i(512, 512)
 	vp.disable_3d = true
 	vp.transparent_bg = false
-	vp.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	vp.render_target_update_mode = SubViewport.UPDATE_ONCE
 	vp.render_target_clear_mode = SubViewport.CLEAR_MODE_ALWAYS
 	add_child(vp)
+	_tacmap_vp = vp
 
 	var canvas := TacticalMapWallCanvas.new()
 	canvas.size = Vector2(512.0, 512.0)
@@ -822,6 +826,8 @@ func _update_live_screens() -> void:
 		sc.aux_pos = a_pos
 		sc.pulse_t = _sweep_angle
 		sc.queue_redraw()
+		if _status_vp != null:
+			_status_vp.render_target_update_mode = SubViewport.UPDATE_ONCE
 
 	if _tacmap_canvas is TacticalMapWallCanvas:
 		var tc := _tacmap_canvas as TacticalMapWallCanvas
@@ -831,3 +837,5 @@ func _update_live_screens() -> void:
 		tc.clock_str = clock_s
 		tc.weather_vi = weather_s
 		tc.queue_redraw()
+		if _tacmap_vp != null:
+			_tacmap_vp.render_target_update_mode = SubViewport.UPDATE_ONCE

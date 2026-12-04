@@ -176,7 +176,10 @@ var photo_album: Array[Dictionary] = []
 
 ## Settings (Tab 5 — synced live to viewport, audio & touch controller!)
 var graphics_quality: int = 1  # 0 = Mượt, 1 = Cao, 2 = Tối Đa
-var ocean_battery_saver: bool = false  # True = skip screen_tex refraction on iPhone for max battery/FPS
+var resolution_3d_scale: float = 0.84  # Mobile default 0.84 (Full HD 1080p MetalFX), Desktop 1.00
+var fps_cap: int = 60  # Thermal FPS cap: 30 or 60
+var ocean_battery_saver: bool = false  # True = fast mobile ocean shader without screen/depth copy
+var _ocean_battery_saver_user_disabled: bool = false
 var show_virtual_joystick: bool = false  # Auto-enabled on mobile/touchscreen & --iphone-test; toggleable in Settings on PC too!
 var iphone_test_mode: bool = false  # Activated via --iphone-test (ChayThuGame.bat): iPhone touch UI + LMB acts as finger!
 var show_perf_analog_hud: bool = false  # Real-time Analog Performance Dashboard (--perf-panel / --iphone-test / F3 / Settings)
@@ -224,12 +227,32 @@ var _elapsed_time: float = 0.0
 func _ready() -> void:
 	var user_args := OS.get_cmdline_user_args()
 	var all_args := OS.get_cmdline_args()
+	var is_mob := is_mobile_platform()
 	iphone_test_mode = user_args.has("--iphone-test") or all_args.has("--iphone-test")
 	show_perf_analog_hud = iphone_test_mode or user_args.has("--perf-panel") or all_args.has("--perf-panel")
-	show_virtual_joystick = OS.has_feature("mobile") or DisplayServer.is_touchscreen_available() or iphone_test_mode
+	show_virtual_joystick = is_mob or DisplayServer.is_touchscreen_available() or iphone_test_mode
+	resolution_3d_scale = 0.84 if is_mob else 1.0
+	ocean_battery_saver = is_mob
+	_ocean_battery_saver_user_disabled = false
 	_apply_weather_targets(true)
 	_recompute_astronomy()
+	apply_graphics_quality(graphics_quality, false)
+	apply_fps_cap(fps_cap, false)
 	apply_master_volume(master_volume)
+
+
+func is_mobile_platform() -> bool:
+	return OS.has_feature("ios") or OS.has_feature("mobile")
+
+
+func should_use_fast_ocean_shader() -> bool:
+	if graphics_quality == 0:
+		return true
+	if ocean_battery_saver:
+		return true
+	if is_mobile_platform() and graphics_quality <= 1 and not _ocean_battery_saver_user_disabled:
+		return true
+	return false
 
 
 func is_gameplay_input_blocked() -> bool:
@@ -509,26 +532,71 @@ func register_photo(file_path: String, title: String, wonder_id: String = "") ->
 	return entry
 
 
-func apply_graphics_quality(level: int) -> void:
-	graphics_quality = clampi(level, 0, 2)
+func _resolve_viewport_scaling_mode() -> Viewport.Scaling3DMode:
+	var is_mob := is_mobile_platform()
+	if is_mob:
+		var drv := RenderingServer.get_current_rendering_driver_name().to_lower()
+		if OS.has_feature("ios") or drv == "metal":
+			return Viewport.SCALING_3D_MODE_METALFX_SPATIAL
+	return Viewport.SCALING_3D_MODE_BILINEAR
+
+
+func sync_viewport_graphics_settings() -> void:
+	var is_mob := is_mobile_platform()
 	var vp := get_viewport()
 	if vp != null:
+		vp.scaling_3d_mode = _resolve_viewport_scaling_mode()
+		vp.scaling_3d_scale = clampf(resolution_3d_scale, 0.65, 1.0)
 		match graphics_quality:
-			0: # Mượt (Battery / older iPhones)
+			0:
 				vp.msaa_3d = Viewport.MSAA_DISABLED
-				vp.scaling_3d_scale = 0.85
-			1: # Cao (Balanced Metal 60 FPS)
+			1:
 				vp.msaa_3d = Viewport.MSAA_2X
-				vp.scaling_3d_scale = 1.0
-			2: # Tối Đa (iPhone Pro / Desktop)
-				vp.msaa_3d = Viewport.MSAA_4X
-				vp.scaling_3d_scale = 1.0
-	settings_changed.emit()
+			2:
+				vp.msaa_3d = Viewport.MSAA_2X if is_mob else Viewport.MSAA_4X
+	Engine.max_fps = clampi(fps_cap, 30, 60)
 
 
-func apply_ocean_battery_saver(enabled: bool) -> void:
+func apply_graphics_quality(level: int, emit_changed: bool = true) -> void:
+	graphics_quality = clampi(level, 0, 2)
+	var is_mob := is_mobile_platform()
+	match graphics_quality:
+		0: # Mượt (Thermal / battery priority)
+			resolution_3d_scale = 0.72 if is_mob else 0.85
+			ocean_battery_saver = true
+		1: # Cao · Mặc định (Full HD 1080p MetalFX on iPhone / native on PC)
+			resolution_3d_scale = 0.84 if is_mob else 1.0
+			if is_mob and not _ocean_battery_saver_user_disabled:
+				ocean_battery_saver = true
+		2: # Tối Đa (Full 1080p vertical MetalFX + 2x MSAA on iPhone; 4x MSAA on PC only)
+			resolution_3d_scale = 0.92 if is_mob else 1.0
+	sync_viewport_graphics_settings()
+	if emit_changed:
+		settings_changed.emit()
+
+
+func apply_fps_cap(cap: int, emit_changed: bool = true) -> void:
+	fps_cap = clampi(cap, 30, 60)
+	Engine.max_fps = fps_cap
+	if emit_changed:
+		settings_changed.emit()
+
+
+func apply_resolution_3d_scale(val: float, emit_changed: bool = true) -> void:
+	resolution_3d_scale = clampf(val, 0.65, 1.0)
+	var vp := get_viewport()
+	if vp != null:
+		vp.scaling_3d_mode = _resolve_viewport_scaling_mode()
+		vp.scaling_3d_scale = resolution_3d_scale
+	if emit_changed:
+		settings_changed.emit()
+
+
+func apply_ocean_battery_saver(enabled: bool, emit_changed: bool = true) -> void:
 	ocean_battery_saver = enabled
-	settings_changed.emit()
+	_ocean_battery_saver_user_disabled = not enabled
+	if emit_changed:
+		settings_changed.emit()
 
 
 func apply_show_virtual_joystick(enabled: bool) -> void:
@@ -569,7 +637,10 @@ func save_game_state(player_pos: Vector3, player_yaw: float) -> bool:
 		"photo_album": photo_album,
 		"trophies_log": trophies_log,
 		"graphics_quality": graphics_quality,
+		"resolution_3d_scale": resolution_3d_scale,
+		"fps_cap": fps_cap,
 		"ocean_battery_saver": ocean_battery_saver,
+		"ocean_battery_saver_user_disabled": _ocean_battery_saver_user_disabled,
 		"show_virtual_joystick": show_virtual_joystick,
 		"show_perf_analog_hud": show_perf_analog_hud,
 		"touch_sensitivity": touch_sensitivity,
@@ -617,8 +688,20 @@ func load_game_state() -> Dictionary:
 		for p in d["photo_album"]:
 			if p is Dictionary:
 				photo_album.append(p)
-	apply_graphics_quality(int(d.get("graphics_quality", 1)))
-	apply_ocean_battery_saver(bool(d.get("ocean_battery_saver", false)))
+	var default_bs := is_mobile_platform()
+	if d.has("ocean_battery_saver_user_disabled"):
+		_ocean_battery_saver_user_disabled = bool(d.get("ocean_battery_saver_user_disabled", false))
+	else:
+		_ocean_battery_saver_user_disabled = false
+	apply_graphics_quality(int(d.get("graphics_quality", 1)), false)
+	if d.has("resolution_3d_scale"):
+		apply_resolution_3d_scale(float(d.get("resolution_3d_scale", resolution_3d_scale)), false)
+	apply_fps_cap(int(d.get("fps_cap", 60)), false)
+	if d.has("ocean_battery_saver_user_disabled") or not is_mobile_platform():
+		ocean_battery_saver = bool(d.get("ocean_battery_saver", default_bs))
+	else:
+		ocean_battery_saver = true if graphics_quality <= 1 else bool(d.get("ocean_battery_saver", false))
+	settings_changed.emit()
 	var def_joy := OS.has_feature("mobile") or DisplayServer.is_touchscreen_available() or iphone_test_mode
 	apply_show_virtual_joystick(true if iphone_test_mode else bool(d.get("show_virtual_joystick", def_joy)))
 	if not iphone_test_mode and d.has("show_perf_analog_hud"):

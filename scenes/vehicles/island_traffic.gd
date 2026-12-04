@@ -11,13 +11,16 @@ class_name IslandTraffic
 ## Smart yield braking for players, NPCs, and CommanderJeep within <10m ahead along forward vector.
 
 const YIELD_DISTANCE_AHEAD := 10.0
-const TARGET_REFRESH_INTERVAL := 0.35
+const YIELD_CHECK_INTERVAL := 1.0 / 15.0 # 15 Hz traffic yield checks
+const TARGET_CACHE_RETRY_INTERVAL := 1.0
 
 var _game_state: Node = null
 var _shared_beam_mat: ShaderMaterial = null
 var _vehicles: Array[Dictionary] = []
 var _yield_targets: Array[Node3D] = []
+var _targets_cached: bool = false
 var _target_refresh_timer: float = 0.0
+var _yield_check_accum: float = 0.0
 var _anim_t: float = 0.0
 var _lights_on: bool = false
 var _speed_multiplier: float = 1.0
@@ -34,6 +37,7 @@ func _ready() -> void:
 	_spawn_airfield_fuel_truck()
 	_spawn_btr60pb()
 	_refresh_yield_targets()
+	call_deferred("_refresh_yield_targets")
 	_update_night_lights(true)
 
 
@@ -399,6 +403,7 @@ func _create_autonomous_vehicle(cfg: Dictionary) -> void:
 		"pause_duration": float(cfg["pause_duration"]),
 		"pause_timer": 0.0,
 		"pause_cooldown": 0.0,
+		"yielding": false,
 		"phase_offset": float(_vehicles.size()) * 2.1,
 	})
 
@@ -505,6 +510,7 @@ func _refresh_yield_targets() -> void:
 		return
 
 	var has_player := false
+	var npc_count := 0
 	for grp in ["player", "island_npcs", "interactable_vehicles"]:
 		var nodes := tree.get_nodes_in_group(grp)
 		for n in nodes:
@@ -512,6 +518,8 @@ func _refresh_yield_targets() -> void:
 				var n3 := n as Node3D
 				if grp == "player":
 					has_player = true
+				elif grp == "island_npcs":
+					npc_count += 1
 				_yield_targets.append(n3)
 
 	# Fallback lookup in case Wave 1 Player node has not been added to group "player" yet
@@ -520,7 +528,11 @@ func _refresh_yield_targets() -> void:
 		if root_node != null:
 			var p := root_node.get_node_or_null("Player") as Node3D
 			if p != null and is_instance_valid(p):
+				has_player = true
 				_yield_targets.append(p)
+
+	if has_player and npc_count > 0:
+		_targets_cached = true
 
 
 func _should_yield_ahead(pf: PathFollow3D, half_len: float, half_width: float) -> bool:
@@ -574,10 +586,17 @@ func _process(delta: float) -> void:
 	if delta <= 0.00001:
 		return
 	_anim_t += delta
-	_target_refresh_timer += delta
-	if _target_refresh_timer >= TARGET_REFRESH_INTERVAL:
-		_target_refresh_timer = 0.0
-		_refresh_yield_targets()
+	if not _targets_cached:
+		_target_refresh_timer += delta
+		if _target_refresh_timer >= TARGET_CACHE_RETRY_INTERVAL:
+			_target_refresh_timer = 0.0
+			_refresh_yield_targets()
+
+	_yield_check_accum += delta
+	var run_yield_check := false
+	if _yield_check_accum >= YIELD_CHECK_INTERVAL:
+		_yield_check_accum = 0.0
+		run_yield_check = true
 
 	_update_night_lights(false)
 
@@ -605,8 +624,10 @@ func _process(delta: float) -> void:
 		v["pause_timer"] = pause_timer
 		v["pause_cooldown"] = pause_cooldown
 
-		# Smart yield check for player / NPCs / CommanderJeep within <10m ahead
-		var yielding := _should_yield_ahead(pf, half_len, half_width)
+		# Smart yield check for player / NPCs / CommanderJeep within <10m ahead (15 Hz)
+		if run_yield_check:
+			v["yielding"] = _should_yield_ahead(pf, half_len, half_width)
+		var yielding: bool = bool(v["yielding"])
 		var want_stop := yielding or (pause_timer > 0.0)
 
 		var target_speed := 0.0 if want_stop else (cruise_speed * _speed_multiplier)

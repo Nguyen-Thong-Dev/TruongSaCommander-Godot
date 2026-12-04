@@ -22,6 +22,7 @@ var _activity_slots: Array[Dictionary] = []
 var _interactables: Array[Dictionary] = []
 
 var _game_state: Node = null
+var _ppi_viewports: Array[SubViewport] = []
 var _ppi_canvases: Array[Control] = []
 var _pulse_ring_mat: StandardMaterial3D = null
 var _plotting_sweep_arm: Node3D = null
@@ -455,9 +456,10 @@ func _build_three_ppi_radar_consoles() -> void:
 		vp.size = Vector2i(384, 384)
 		vp.disable_3d = true
 		vp.transparent_bg = false
-		vp.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+		vp.render_target_update_mode = SubViewport.UPDATE_ONCE
 		vp.render_target_clear_mode = SubViewport.CLEAR_MODE_ALWAYS
 		add_child(vp)
+		_ppi_viewports.append(vp)
 
 		var ppi := PPIRadarCanvas.new()
 		ppi.mode_index = mode_idx
@@ -612,3 +614,5 @@ func _update_ppi_screens() -> void:
 		c.aux_pos = a_pos
 		c.clock_str = clock_s
 		c.queue_redraw()
+		if i < _ppi_viewports.size() and _ppi_viewports[i] != null:
+			_ppi_viewports[i].render_target_update_mode = SubViewport.UPDATE_ONCE

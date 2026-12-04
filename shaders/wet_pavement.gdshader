@@ -132,39 +132,49 @@ void vertex() {
 }
 
 void fragment() {
-	// World-space triplanar blend (matches StandardMaterial3D uv1_triplanar = true 1:1!)
-	vec3 w_n = abs(v_world_normal);
-	w_n = pow(w_n, vec3(4.0));
-	w_n /= max(w_n.x + w_n.y + w_n.z, 0.0001);
-
+	// Fast 3-tap top-down XZ projection for flat horizontal roads/plaza/runway/piers (-67% texture bandwidth!)
+	vec3 raw_n = abs(v_world_normal);
 	vec2 uv_y = v_world_pos.xz * u_uv_scale;
-	vec2 uv_x = v_world_pos.zy * u_uv_scale;
-	vec2 uv_z = v_world_pos.xy * u_uv_scale;
 
 	vec3 base_alb = u_albedo_color.rgb;
-	if (u_has_albedo) {
-		vec3 tex_alb = texture(u_albedo_tex, uv_y).rgb * w_n.y
-			+ texture(u_albedo_tex, uv_x).rgb * w_n.x
-			+ texture(u_albedo_tex, uv_z).rgb * w_n.z;
-		base_alb *= tex_alb;
+	float tex_r = 1.0;
+	vec3 tex_n = vec3(0.5, 0.5, 1.0);
+
+	if (raw_n.y > 0.85) {
+		if (u_has_albedo) {
+			base_alb *= texture(u_albedo_tex, uv_y).rgb;
+		}
+		if (u_has_rough) {
+			tex_r = texture(u_rough_tex, uv_y).r;
+		}
+		if (u_has_normal) {
+			tex_n = texture(u_normal_tex, uv_y).rgb;
+		}
+	} else {
+		vec3 w_n = pow(raw_n, vec3(4.0));
+		w_n /= max(w_n.x + w_n.y + w_n.z, 0.0001);
+		vec2 uv_x = v_world_pos.zy * u_uv_scale;
+		vec2 uv_z = v_world_pos.xy * u_uv_scale;
+		if (u_has_albedo) {
+			vec3 tex_alb = texture(u_albedo_tex, uv_y).rgb * w_n.y
+				+ texture(u_albedo_tex, uv_x).rgb * w_n.x
+				+ texture(u_albedo_tex, uv_z).rgb * w_n.z;
+			base_alb *= tex_alb;
+		}
+		if (u_has_rough) {
+			tex_r = texture(u_rough_tex, uv_y).r * w_n.y
+				+ texture(u_rough_tex, uv_x).r * w_n.x
+				+ texture(u_rough_tex, uv_z).r * w_n.z;
+		}
+		if (u_has_normal) {
+			tex_n = texture(u_normal_tex, uv_y).rgb * w_n.y
+				+ texture(u_normal_tex, uv_x).rgb * w_n.x
+				+ texture(u_normal_tex, uv_z).rgb * w_n.z;
+		}
 	}
 	// V4.0 Wave 1: Subtle +-6% world-space weathering variation so dry roads & plaza look naturally lived-in
 	float macro_n = value_noise(v_world_pos.xz * 0.045) * 0.65 + value_noise(v_world_pos.xz * 0.14 + vec2(9.7, -5.3)) * 0.35;
 	base_alb *= mix(0.94, 1.06, macro_n);
-
-	float tex_r = 1.0;
-	if (u_has_rough) {
-		tex_r = texture(u_rough_tex, uv_y).r * w_n.y
-			+ texture(u_rough_tex, uv_x).r * w_n.x
-			+ texture(u_rough_tex, uv_z).r * w_n.z;
-	}
-
-	vec3 tex_n = vec3(0.5, 0.5, 1.0);
-	if (u_has_normal) {
-		tex_n = texture(u_normal_tex, uv_y).rgb * w_n.y
-			+ texture(u_normal_tex, uv_x).rgb * w_n.x
-			+ texture(u_normal_tex, uv_z).rgb * w_n.z;
-	}
 
 	float dry_r = clamp(u_dry_roughness * mix(0.86, 1.06, tex_r), 0.78, 0.98);
 	float up_mask = smoothstep(0.65, 0.92, v_world_normal.y);

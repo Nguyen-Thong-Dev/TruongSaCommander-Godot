@@ -5,23 +5,58 @@ class_name RadialOceanMesh
 ## SNAP_GRID_M = 3.0m matches exact multiple of inner vertex spacing -> zero wave-snap jitter when moving!
 ## Single draw call, zero runtime allocations, full ARRAY_TANGENT for 3-octave normal sparkles, cast_shadow = OFF.
 
-const RADIAL_SECTORS: int = 128
+const RADIAL_SECTORS_DESKTOP: int = 128
+const RADIAL_SECTORS_MOBILE: int = 96
 const MAX_RADIUS: float = 8000.0
 const SNAP_GRID_M: float = 3.0
 
 var _ocean_mat: ShaderMaterial = null
+var _shader_full: Shader = null
+var _shader_fast: Shader = null
+var _using_fast_shader: bool = false
+var _ocean_normal_tex: Texture2D = null
+var _foam_tex: Texture2D = null
 
 
 func _ready() -> void:
 	cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	extra_cull_margin = 160.0
 	mesh = _build_radial_grid_mesh()
+	_shader_full = load("res://shaders/gerstner_ocean.gdshader") as Shader
+	_shader_fast = load("res://shaders/gerstner_ocean_mobile_fast.gdshader") as Shader
+	_ocean_normal_tex = WorldBuilderUtils.load_tex("ocean_normal.png")
+	_foam_tex = WorldBuilderUtils.load_tex("ocean_foam.png")
 	_ocean_mat = ShaderMaterial.new()
-	_ocean_mat.shader = load("res://shaders/gerstner_ocean.gdshader")
-	_ocean_mat.set_shader_parameter("u_ocean_normal", WorldBuilderUtils.load_tex("ocean_normal.png"))
-	_ocean_mat.set_shader_parameter("u_foam_tex", WorldBuilderUtils.load_tex("ocean_foam.png"))
+	_using_fast_shader = GameState.should_use_fast_ocean_shader()
+	_ocean_mat.shader = _shader_fast if _using_fast_shader else _shader_full
+	_ocean_mat.set_shader_parameter("u_ocean_normal", _ocean_normal_tex)
+	_ocean_mat.set_shader_parameter("u_foam_tex", _foam_tex)
 	material_override = _ocean_mat
+	if not GameState.settings_changed.is_connected(sync_shader_variant):
+		GameState.settings_changed.connect(sync_shader_variant)
 	_sync_uniforms()
+
+
+func _exit_tree() -> void:
+	if GameState != null and GameState.settings_changed.is_connected(sync_shader_variant):
+		GameState.settings_changed.disconnect(sync_shader_variant)
+
+
+func sync_shader_variant() -> void:
+	if _ocean_mat == null:
+		return
+	var want_fast := GameState.should_use_fast_ocean_shader()
+	if want_fast == _using_fast_shader and _ocean_mat.shader != null:
+		return
+	_using_fast_shader = want_fast
+	_ocean_mat.shader = _shader_fast if _using_fast_shader else _shader_full
+	_ocean_mat.set_shader_parameter("u_ocean_normal", _ocean_normal_tex)
+	_ocean_mat.set_shader_parameter("u_foam_tex", _foam_tex)
+	_sync_uniforms()
+
+
+func is_using_fast_shader() -> bool:
+	return _using_fast_shader
 
 
 func _process(_delta: float) -> void:
@@ -57,6 +92,8 @@ func _sync_uniforms() -> void:
 
 
 func _build_radial_grid_mesh() -> ArrayMesh:
+	var is_mobile := OS.has_feature("ios") or OS.has_feature("mobile")
+	var sectors := RADIAL_SECTORS_MOBILE if is_mobile else RADIAL_SECTORS_DESKTOP
 	# V3.0 Wave 4 ultra-smooth multi-tier concentric ring spacing aligned to SNAP_GRID_M = 3.0m
 	var radii: PackedFloat32Array = PackedFloat32Array()
 	var r := 0.0
@@ -95,8 +132,8 @@ func _build_radial_grid_mesh() -> ArrayMesh:
 
 	for ri in range(1, ring_count):
 		var rad := radii[ri]
-		for si in range(RADIAL_SECTORS):
-			var ang := (float(si) / float(RADIAL_SECTORS)) * TAU
+		for si in range(sectors):
+			var ang := (float(si) / float(sectors)) * TAU
 			var vx := cos(ang) * rad
 			var vz := sin(ang) * rad
 			verts.append(Vector3(vx, 0.0, vz))
@@ -105,18 +142,18 @@ func _build_radial_grid_mesh() -> ArrayMesh:
 			uvs.append(Vector2(vx * 0.001, vz * 0.001))
 
 	# Center triangle fan (winding CCW viewed from +Y -> front-face up)
-	for si in range(RADIAL_SECTORS):
-		var next_si := (si + 1) % RADIAL_SECTORS
+	for si in range(sectors):
+		var next_si := (si + 1) % sectors
 		indices.append(0)
 		indices.append(1 + si)
 		indices.append(1 + next_si)
 
 	# Concentric quad strips between rings
 	for ri in range(1, ring_count - 1):
-		var inner_base := 1 + (ri - 1) * RADIAL_SECTORS
-		var outer_base := 1 + ri * RADIAL_SECTORS
-		for si in range(RADIAL_SECTORS):
-			var next_si := (si + 1) % RADIAL_SECTORS
+		var inner_base := 1 + (ri - 1) * sectors
+		var outer_base := 1 + ri * sectors
+		for si in range(sectors):
+			var next_si := (si + 1) % sectors
 			var i0 := inner_base + si
 			var i1 := inner_base + next_si
 			var o0 := outer_base + si

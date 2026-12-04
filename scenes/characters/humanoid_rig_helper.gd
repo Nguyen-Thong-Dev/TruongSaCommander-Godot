@@ -43,6 +43,27 @@ const BONE_NAMES: PackedStringArray = [
 	"ThighR", "ShinR", "FootR",
 ]
 
+enum BoneSlot {
+	HIPS = 0,
+	SPINE = 1,
+	CHEST = 2,
+	NECK = 3,
+	HEAD = 4,
+	UPPER_ARM_L = 5,
+	FOREARM_L = 6,
+	HAND_L = 7,
+	UPPER_ARM_R = 8,
+	FOREARM_R = 9,
+	HAND_R = 10,
+	THIGH_L = 11,
+	SHIN_L = 12,
+	FOOT_L = 13,
+	THIGH_R = 14,
+	SHIN_R = 15,
+	FOOT_R = 16,
+	COUNT = 17,
+}
+
 static var _rig_scene_cache: Dictionary = {}
 static var _tex_cache: Dictionary = {}
 static var _prop_mesh_cache: Dictionary = {}
@@ -106,17 +127,33 @@ static func build_character_rig(parent: Node3D, cast_shadow: bool = false, body_
 		return {}
 
 	body_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if cast_shadow else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	body_mesh.extra_cull_margin = 1.8
 
 	var bones: Dictionary = {}
 	var rest_rot: Dictionary = {}
 	var rest_pos: Dictionary = {}
-	for bname in BONE_NAMES:
+	var bone_ids := PackedInt32Array()
+	bone_ids.resize(BoneSlot.COUNT)
+	var rest_rots: Array[Quaternion] = []
+	rest_rots.resize(BoneSlot.COUNT)
+	var rest_positions := PackedVector3Array()
+	rest_positions.resize(BoneSlot.COUNT)
+	for bi in range(BoneSlot.COUNT):
+		var bname := BONE_NAMES[bi]
 		var idx := skel.find_bone(bname)
 		bones[bname] = idx
+		bone_ids[bi] = idx
 		if idx >= 0:
 			var rest := skel.get_bone_rest(idx)
-			rest_rot[bname] = rest.basis.get_rotation_quaternion()
-			rest_pos[bname] = rest.origin
+			var rq := rest.basis.get_rotation_quaternion()
+			var rp := rest.origin
+			rest_rot[bname] = rq
+			rest_pos[bname] = rp
+			rest_rots[bi] = rq
+			rest_positions[bi] = rp
+		else:
+			rest_rots[bi] = Quaternion.IDENTITY
+			rest_positions[bi] = Vector3.ZERO
 
 	# Compute exact skeleton leg/hip metrics so sitting/sleeping/walking fit EVERY body variant!
 	var hips_rest_y: float = (rest_pos.get("Hips", Vector3(0.0, 0.93, 0.0)) as Vector3).y
@@ -211,6 +248,9 @@ static func build_character_rig(parent: Node3D, cast_shadow: bool = false, body_
 		"bones": bones,
 		"rest_rot": rest_rot,
 		"rest_pos": rest_pos,
+		"bone_ids": bone_ids,
+		"rest_rots": rest_rots,
+		"rest_positions": rest_positions,
 		"hips_rest_y": hips_rest_y,
 		"thigh_dy": thigh_dy,
 		"thigh_r": thigh_r,
@@ -1121,9 +1161,9 @@ static func apply_pose(
 	if rig.is_empty():
 		return
 	var skel: Skeleton3D = rig["skeleton"]
-	var bones: Dictionary = rig["bones"]
-	var rest_rot: Dictionary = rig["rest_rot"]
-	var rest_pos: Dictionary = rig["rest_pos"]
+	var bone_ids: PackedInt32Array = rig["bone_ids"]
+	var rest_rots: Array[Quaternion] = rig["rest_rots"]
+	var rest_positions: PackedVector3Array = rig["rest_positions"]
 	var thigh_len: float = float(rig.get("thigh_len", 0.43))
 	var thigh_dy: float = float(rig.get("thigh_dy", -0.01))
 	var thigh_r: float = float(rig.get("thigh_r", 0.072))
@@ -1648,7 +1688,7 @@ static func apply_pose(
 			arm_l_e = Vector3(arm_x, 0.0, -arm_z)
 			fore_l_e = Vector3(fore_x, 0.0, -fore_z)
 			hand_l_e = Vector3(0.35, 0.0, 0.0)
-			var palm_pos_pu := _compute_right_palm_fk(rest_pos, rest_rot, hips_e, spine_e, chest_e, arm_r_e, fore_r_e, hand_r_e)
+			var palm_pos_pu := _compute_right_palm_fk(rest_positions, rest_rots, hips_e, spine_e, chest_e, arm_r_e, fore_r_e, hand_r_e)
 			hips_off = Vector3(0.0, bar_h - palm_pos_pu.y, -palm_pos_pu.z)
 			# Knees tucked neatly behind & clear of sand pit!
 			thigh_l_e = Vector3(-0.14, 0.0, 0.05)
@@ -1676,7 +1716,7 @@ static func apply_pose(
 			arm_l_e = Vector3(d_arm_x, 0.0, -d_arm_z)
 			fore_l_e = Vector3(d_fore_x, 0.0, -d_fore_z)
 			hand_l_e = Vector3(-0.30, 0.0, 0.0)
-			var palm_pos_dip := _compute_right_palm_fk(rest_pos, rest_rot, hips_e, spine_e, chest_e, arm_r_e, fore_r_e, hand_r_e)
+			var palm_pos_dip := _compute_right_palm_fk(rest_positions, rest_rots, hips_e, spine_e, chest_e, arm_r_e, fore_r_e, hand_r_e)
 			hips_off = Vector3(0.0, dip_bar_h - palm_pos_dip.y, -palm_pos_dip.z)
 			# Legs suspended & neatly folded behind above sand!
 			thigh_l_e = Vector3(-0.12, 0.0, 0.04)
@@ -1704,7 +1744,7 @@ static func apply_pose(
 			arm_l_e = Vector3(p_arm_x, 0.0, -p_arm_z)
 			fore_l_e = Vector3(p_fore_x, 0.0, -p_fore_z)
 			hand_l_e = Vector3(-1.15, 0.0, 0.0)
-			var palm_pu := _compute_right_palm_fk(rest_pos, rest_rot, hips_e, spine_e, chest_e, arm_r_e, fore_r_e, hand_r_e)
+			var palm_pu := _compute_right_palm_fk(rest_positions, rest_rots, hips_e, spine_e, chest_e, arm_r_e, fore_r_e, hand_r_e)
 			hips_off = Vector3(0.0, 0.03 - palm_pu.y, -0.45 - palm_pu.z)
 			thigh_l_e = Vector3(0.0, 0.0, 0.04)
 			thigh_r_e = Vector3(0.0, 0.0, -0.04)
@@ -1834,12 +1874,12 @@ static func apply_pose(
 			fore_r_e = Vector3(1.12 - u_sway * 0.5, 0.0, 0.08)
 			hand_r_e = Vector3(0.0, 0.0, 0.0)
 
-	# Apply ALL 17 BONES cleanly with smooth Quaternion SLERP blending (use exact 1.0 lock during bar exercises!)
+	# Apply ALL 17 BONES cleanly with cached bone-index array (zero Dictionary string lookups!)
 	var b_a := 1.0 if is_bar_exercise else clampf(blend_alpha, 0.02, 1.0)
-	_pose_bone(skel, bones, rest_rot, "Hips", hips_e, b_a)
-	var hips_idx: int = bones.get("Hips", -1)
+	_pose_bone(skel, bone_ids, rest_rots, BoneSlot.HIPS, hips_e, b_a)
+	var hips_idx: int = bone_ids[BoneSlot.HIPS]
 	if hips_idx >= 0:
-		var base_p: Vector3 = rest_pos.get("Hips", Vector3(0.0, 0.93, 0.0))
+		var base_p: Vector3 = rest_positions[BoneSlot.HIPS]
 		var target_p := base_p + hips_off
 		if b_a >= 0.99:
 			skel.set_bone_pose_position(hips_idx, target_p)
@@ -1847,27 +1887,27 @@ static func apply_pose(
 			var cur_p := skel.get_bone_pose_position(hips_idx)
 			skel.set_bone_pose_position(hips_idx, cur_p.lerp(target_p, b_a))
 
-	_pose_bone(skel, bones, rest_rot, "Spine", spine_e, b_a)
-	_pose_bone(skel, bones, rest_rot, "Chest", chest_e, b_a)
-	_pose_bone(skel, bones, rest_rot, "Neck", neck_e, b_a)
-	_pose_bone(skel, bones, rest_rot, "Head", head_e, b_a)
-	_pose_bone(skel, bones, rest_rot, "UpperArmL", arm_l_e, b_a)
-	_pose_bone(skel, bones, rest_rot, "ForearmL", fore_l_e, b_a)
-	_pose_bone(skel, bones, rest_rot, "HandL", hand_l_e, b_a)
-	_pose_bone(skel, bones, rest_rot, "UpperArmR", arm_r_e, b_a)
-	_pose_bone(skel, bones, rest_rot, "ForearmR", fore_r_e, b_a)
-	_pose_bone(skel, bones, rest_rot, "HandR", hand_r_e, b_a)
-	_pose_bone(skel, bones, rest_rot, "ThighL", thigh_l_e, b_a)
-	_pose_bone(skel, bones, rest_rot, "ShinL", shin_l_e, b_a)
-	_pose_bone(skel, bones, rest_rot, "FootL", foot_l_e, b_a)
-	_pose_bone(skel, bones, rest_rot, "ThighR", thigh_r_e, b_a)
-	_pose_bone(skel, bones, rest_rot, "ShinR", shin_r_e, b_a)
-	_pose_bone(skel, bones, rest_rot, "FootR", foot_r_e, b_a)
+	_pose_bone(skel, bone_ids, rest_rots, BoneSlot.SPINE, spine_e, b_a)
+	_pose_bone(skel, bone_ids, rest_rots, BoneSlot.CHEST, chest_e, b_a)
+	_pose_bone(skel, bone_ids, rest_rots, BoneSlot.NECK, neck_e, b_a)
+	_pose_bone(skel, bone_ids, rest_rots, BoneSlot.HEAD, head_e, b_a)
+	_pose_bone(skel, bone_ids, rest_rots, BoneSlot.UPPER_ARM_L, arm_l_e, b_a)
+	_pose_bone(skel, bone_ids, rest_rots, BoneSlot.FOREARM_L, fore_l_e, b_a)
+	_pose_bone(skel, bone_ids, rest_rots, BoneSlot.HAND_L, hand_l_e, b_a)
+	_pose_bone(skel, bone_ids, rest_rots, BoneSlot.UPPER_ARM_R, arm_r_e, b_a)
+	_pose_bone(skel, bone_ids, rest_rots, BoneSlot.FOREARM_R, fore_r_e, b_a)
+	_pose_bone(skel, bone_ids, rest_rots, BoneSlot.HAND_R, hand_r_e, b_a)
+	_pose_bone(skel, bone_ids, rest_rots, BoneSlot.THIGH_L, thigh_l_e, b_a)
+	_pose_bone(skel, bone_ids, rest_rots, BoneSlot.SHIN_L, shin_l_e, b_a)
+	_pose_bone(skel, bone_ids, rest_rots, BoneSlot.FOOT_L, foot_l_e, b_a)
+	_pose_bone(skel, bone_ids, rest_rots, BoneSlot.THIGH_R, thigh_r_e, b_a)
+	_pose_bone(skel, bone_ids, rest_rots, BoneSlot.SHIN_R, shin_r_e, b_a)
+	_pose_bone(skel, bone_ids, rest_rots, BoneSlot.FOOT_R, foot_r_e, b_a)
 
 
 static func _compute_right_palm_fk(
-	rest_pos: Dictionary,
-	rest_rot: Dictionary,
+	rest_positions: PackedVector3Array,
+	rest_rots: Array[Quaternion],
 	hips_e: Vector3,
 	spine_e: Vector3,
 	chest_e: Vector3,
@@ -1876,27 +1916,34 @@ static func _compute_right_palm_fk(
 	hand_r_e: Vector3
 ) -> Vector3:
 	# Zero-allocation Forward Kinematics from Hips (at rest origin) to right palm grip center (0, 0.065, 0) in HandR!
-	var p: Vector3 = rest_pos.get("Hips", Vector3(0.0, 0.93, 0.0))
-	var q: Quaternion = (rest_rot.get("Hips", Quaternion.IDENTITY) as Quaternion) * Quaternion.from_euler(hips_e)
-	p += q * (rest_pos.get("Spine", Vector3(0.0, 0.12, 0.0)) as Vector3)
-	q = q * (rest_rot.get("Spine", Quaternion.IDENTITY) as Quaternion) * Quaternion.from_euler(spine_e)
-	p += q * (rest_pos.get("Chest", Vector3(0.0, 0.19, 0.0)) as Vector3)
-	q = q * (rest_rot.get("Chest", Quaternion.IDENTITY) as Quaternion) * Quaternion.from_euler(chest_e)
-	p += q * (rest_pos.get("UpperArmR", Vector3(0.195, 0.155, 0.0)) as Vector3)
-	q = q * (rest_rot.get("UpperArmR", Quaternion.IDENTITY) as Quaternion) * Quaternion.from_euler(arm_r_e)
-	p += q * (rest_pos.get("ForearmR", Vector3(0.0, 0.27, 0.0)) as Vector3)
-	q = q * (rest_rot.get("ForearmR", Quaternion.IDENTITY) as Quaternion) * Quaternion.from_euler(fore_r_e)
-	p += q * (rest_pos.get("HandR", Vector3(0.0, 0.24, 0.0)) as Vector3)
-	q = q * (rest_rot.get("HandR", Quaternion.IDENTITY) as Quaternion) * Quaternion.from_euler(hand_r_e)
+	var p: Vector3 = rest_positions[BoneSlot.HIPS]
+	var q: Quaternion = rest_rots[BoneSlot.HIPS] * Quaternion.from_euler(hips_e)
+	p += q * rest_positions[BoneSlot.SPINE]
+	q = q * rest_rots[BoneSlot.SPINE] * Quaternion.from_euler(spine_e)
+	p += q * rest_positions[BoneSlot.CHEST]
+	q = q * rest_rots[BoneSlot.CHEST] * Quaternion.from_euler(chest_e)
+	p += q * rest_positions[BoneSlot.UPPER_ARM_R]
+	q = q * rest_rots[BoneSlot.UPPER_ARM_R] * Quaternion.from_euler(arm_r_e)
+	p += q * rest_positions[BoneSlot.FOREARM_R]
+	q = q * rest_rots[BoneSlot.FOREARM_R] * Quaternion.from_euler(fore_r_e)
+	p += q * rest_positions[BoneSlot.HAND_R]
+	q = q * rest_rots[BoneSlot.HAND_R] * Quaternion.from_euler(hand_r_e)
 	p += q * Vector3(0.0, 0.065, 0.0)
 	return p
 
 
-static func _pose_bone(skel: Skeleton3D, bones: Dictionary, rest_rot: Dictionary, bname: String, euler: Vector3, blend_alpha: float = 1.0) -> void:
-	var idx: int = bones.get(bname, -1)
+static func _pose_bone(
+	skel: Skeleton3D,
+	bone_ids: PackedInt32Array,
+	rest_rots: Array[Quaternion],
+	slot: int,
+	euler: Vector3,
+	blend_alpha: float = 1.0
+) -> void:
+	var idx: int = bone_ids[slot]
 	if idx < 0:
 		return
-	var r: Quaternion = rest_rot.get(bname, Quaternion.IDENTITY)
+	var r: Quaternion = rest_rots[slot]
 	var target_q := r * Quaternion.from_euler(euler)
 	if blend_alpha >= 0.99:
 		skel.set_bone_pose_rotation(idx, target_q)

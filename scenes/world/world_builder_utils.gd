@@ -968,12 +968,12 @@ static func append_occluder_box(
 	verts.append(center + Vector3(-hx,  hy,  hz))
 
 	var box_tris: PackedInt32Array = [
-		0, 2, 1, 0, 3, 2, # -Z
-		4, 5, 6, 4, 6, 7, # +Z
-		0, 1, 5, 0, 5, 4, # -Y
-		3, 7, 6, 3, 6, 2, # +Y
-		0, 4, 7, 0, 7, 3, # -X
-		1, 2, 6, 1, 6, 5, # +X
+		0, 1, 2, 0, 2, 3, # -Z (CW outward)
+		4, 6, 5, 4, 7, 6, # +Z (CW outward)
+		0, 5, 1, 0, 4, 5, # -Y (CW outward)
+		3, 6, 7, 3, 2, 6, # +Y (CW outward)
+		0, 7, 4, 0, 3, 7, # -X (CW outward)
+		1, 6, 2, 1, 5, 6, # +X (CW outward)
 	]
 	for idx in box_tris:
 		indices.append(base + idx)

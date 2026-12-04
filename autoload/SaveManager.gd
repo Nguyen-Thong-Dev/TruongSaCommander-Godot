@@ -203,7 +203,10 @@ func save_game(reason: String = "manual") -> bool:
 		"photo_album": GameState.photo_album,
 		"trophies_log": GameState.trophies_log,
 		"graphics_quality": GameState.graphics_quality,
+		"resolution_3d_scale": GameState.resolution_3d_scale,
+		"fps_cap": GameState.fps_cap,
 		"ocean_battery_saver": GameState.ocean_battery_saver,
+		"ocean_battery_saver_user_disabled": GameState._ocean_battery_saver_user_disabled,
 		"show_virtual_joystick": GameState.show_virtual_joystick,
 		"show_perf_analog_hud": GameState.show_perf_analog_hud,
 		"touch_sensitivity": GameState.touch_sensitivity,
@@ -288,8 +291,20 @@ func load_game() -> bool:
 		else:
 			GameState.clear_gps_pin()
 
-	GameState.apply_graphics_quality(int(d.get("graphics_quality", 1)))
-	GameState.apply_ocean_battery_saver(bool(d.get("ocean_battery_saver", false)))
+	var default_bs := GameState.is_mobile_platform()
+	if d.has("ocean_battery_saver_user_disabled"):
+		GameState._ocean_battery_saver_user_disabled = bool(d.get("ocean_battery_saver_user_disabled", false))
+	else:
+		GameState._ocean_battery_saver_user_disabled = false
+	GameState.apply_graphics_quality(int(d.get("graphics_quality", 1)), false)
+	if d.has("resolution_3d_scale"):
+		GameState.apply_resolution_3d_scale(float(d.get("resolution_3d_scale", GameState.resolution_3d_scale)), false)
+	GameState.apply_fps_cap(int(d.get("fps_cap", 60)), false)
+	if d.has("ocean_battery_saver_user_disabled") or not GameState.is_mobile_platform():
+		GameState.ocean_battery_saver = bool(d.get("ocean_battery_saver", default_bs))
+	else:
+		GameState.ocean_battery_saver = true if GameState.graphics_quality <= 1 else bool(d.get("ocean_battery_saver", false))
+	GameState.settings_changed.emit()
 	var def_joy := OS.has_feature("mobile") or DisplayServer.is_touchscreen_available() or GameState.iphone_test_mode
 	GameState.apply_show_virtual_joystick(true if GameState.iphone_test_mode else bool(d.get("show_virtual_joystick", def_joy)))
 	if not GameState.iphone_test_mode and d.has("show_perf_analog_hud"):

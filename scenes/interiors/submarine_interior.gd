@@ -42,6 +42,7 @@ var _activity_slots: Array[Dictionary] = []
 var _interactables: Array[Dictionary] = []
 
 var _game_state: Node = null
+var _cic_vp: SubViewport = null
 var _cic_canvas: Control = null
 var _pulse_amber_mat: StandardMaterial3D = null
 var _steam_puffs: Array[MeshInstance3D] = []
@@ -871,15 +872,16 @@ func _build_compartment_2_cic_and_exit() -> void:
 	_spawn_point.rotation = Vector3(0.0, PI + 0.08, 0.0)
 	add_child(_spawn_point)
 
-	# 1. Live CIC Tactical Sonar & Depth SubViewport (512x256, throttled 10 Hz)
+	# 1. Live CIC Tactical Sonar & Depth SubViewport (512x256, UPDATE_ONCE @ 10 Hz)
 	var vp := SubViewport.new()
 	vp.name = "SubCICSonarViewport"
 	vp.size = Vector2i(512, 256)
 	vp.disable_3d = true
 	vp.transparent_bg = false
-	vp.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	vp.render_target_update_mode = SubViewport.UPDATE_ONCE
 	vp.render_target_clear_mode = SubViewport.CLEAR_MODE_ALWAYS
 	add_child(vp)
+	_cic_vp = vp
 
 	var canvas := SubCICSonarCanvas.new()
 	canvas.size = Vector2(512.0, 256.0)
@@ -1339,3 +1341,5 @@ func _update_cic_screen() -> void:
 		if sd is float or sd is int:
 			sc.sub_depth = maxf(0.0, float(sd))
 	sc.queue_redraw()
+	if _cic_vp != null:
+		_cic_vp.render_target_update_mode = SubViewport.UPDATE_ONCE

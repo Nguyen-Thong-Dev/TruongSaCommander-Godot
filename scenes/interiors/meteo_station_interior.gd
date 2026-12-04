@@ -22,6 +22,7 @@ var _activity_slots: Array[Dictionary] = []
 var _interactables: Array[Dictionary] = []
 
 var _game_state: Node = null
+var _meteo_vp: SubViewport = null
 var _meteo_canvas: Control = null
 var _barograph_drum: Node3D = null
 var _barograph_needle: Node3D = null
@@ -366,15 +367,16 @@ func _build_spawn_and_exit() -> void:
 
 
 func _build_live_meteo_monitor_and_desk() -> void:
-	# Owned Compact SubViewport (512x256, disable_3d=true, UPDATE_ALWAYS, throttled 10 Hz)
+	# Owned Compact SubViewport (512x256, disable_3d=true, UPDATE_ONCE @ 10 Hz)
 	var vp := SubViewport.new()
 	vp.name = "MeteoMonitorViewport"
 	vp.size = Vector2i(512, 256)
 	vp.disable_3d = true
 	vp.transparent_bg = false
-	vp.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	vp.render_target_update_mode = SubViewport.UPDATE_ONCE
 	vp.render_target_clear_mode = SubViewport.CLEAR_MODE_ALWAYS
 	add_child(vp)
+	_meteo_vp = vp
 
 	var canvas := MeteoMonitorCanvas.new()
 	canvas.size = Vector2(512.0, 256.0)
@@ -608,3 +610,5 @@ func _update_live_monitor() -> void:
 		mc.wave_val = float(_game_state.get("wave_height"))
 		mc.storm_val = float(_game_state.get("storm_factor"))
 	mc.queue_redraw()
+	if _meteo_vp != null:
+		_meteo_vp.render_target_update_mode = SubViewport.UPDATE_ONCE
