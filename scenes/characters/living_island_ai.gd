@@ -362,7 +362,7 @@ func apply_schedule_for_hour(hr: float, immediate_snap: bool = false) -> void:
 		InteriorManager.sync_npcs_for_building(InteriorManager.current_building_id, slots)
 
 
-func _resolve_garrison_override(npc: IslandNPC, idx: int, hr: float, _radar_shift: int) -> Dictionary:
+func _resolve_garrison_override(npc: IslandNPC, idx: int, hr: float, radar_shift: int) -> Dictionary:
 	if _garrison_order.is_empty():
 		return {}
 	var grp := npc.faction_group
@@ -370,8 +370,12 @@ func _resolve_garrison_override(npc: IslandNPC, idx: int, hr: float, _radar_shif
 
 	match _garrison_order:
 		"combat_alert":
-			# S-400 & Bastion-P combat positions: all Brigade 147 Marines sprint with rifles into trenches & batteries!
+			# S-400 & Bastion-P combat positions: dedicated missile bunker operators man consoles while Brigade 147 Marines sprint into trenches!
 			if grp == "marine":
+				if id == "mar_8":
+					return _indoor("bastion_ops", "bastion_console_2", "type_console", "sit_talk", "none", "clipboard", _get_door_return_pos("bastion_ops"))
+				elif id == "mar_4":
+					return _indoor("s400_ops_ne", "s400_console_92n6e", "type_console", "sit_talk", "none", "clipboard", _get_door_return_pos("s400_ops_ne"))
 				var m_idx := int(id.trim_prefix("mar_")) - 1
 				var combat_pts := [
 					Vector3(-200.0, 2.48, -282.0), Vector3(-194.0, 2.48, -286.0),
@@ -381,6 +385,10 @@ func _resolve_garrison_override(npc: IslandNPC, idx: int, hr: float, _radar_shif
 					Vector3(184.0, 2.48, -184.0),  Vector3(218.0, 2.48, -186.0),
 				]
 				return _outdoor(combat_pts[m_idx % combat_pts.size()], 0.0, "salute", "idle", "rifle", 1.8, "run")
+			elif grp == "radar":
+				var alert_bunker := _resolve_radar_bunker_shift(id, radar_shift)
+				if not alert_bunker.is_empty():
+					return alert_bunker
 			elif grp == "military":
 				match id:
 					"cmd_cos":
@@ -799,7 +807,7 @@ func _resolve_goal_for_npc(
 		var prev_shift := (radar_shift + 2) % 3
 		var is_b := id.ends_with("b")
 
-		# Off-duty Radar Ops join island life & keep town_cafe / marine_barracks lively!
+		# Off-duty Radar Ops: 4 soldiers cover daytime Bastion-P / S-400 NW / S-400 NE command consoles (preserving 24/7 radar_ops & 3v3 volleyball!)
 		match phase:
 			"dawn_jog":
 				if my_shift == next_shift and is_b:
@@ -807,33 +815,17 @@ func _resolve_goal_for_npc(
 				elif my_shift == prev_shift and not is_b:
 					return _indoor("marine_barracks", "seat_4", "sit_chair", "sit_talk", "none", "none", Vector3(196.0, 2.52, -216.6))
 				return _loop_jog(3.8)
-			"flag_ceremony":
-				if my_shift == next_shift and is_b:
-					return _indoor("town_cafe", "table_2", "drink_tea", "sit_talk", "tea_cup", "tea_cup", Vector3(-208.2, 2.52, -172.0))
-				return _plaza_ceremony(-22.0 + float(idx % 6) * 2.4, -129.0)
-			"morning_work", "hq561_morning":
-				if my_shift == next_shift and is_b:
-					return _indoor("town_cafe", "table_1", "drink_tea", "sit_talk", "tea_cup", "tea_cup", Vector3(-208.2, 2.52, -172.0))
-				elif my_shift == prev_shift and is_b:
-					return _indoor("town_cafe", "table_2", "drink_tea", "sit_talk", "tea_cup", "tea_cup", Vector3(-208.2, 2.52, -172.0))
-				return _outdoor(Vector3(-56.0 + float(idx % 4) * 3.0, 2.52, -212.0), 0.2, "idle", "talk_pair", "clipboard", 3.0)
-			"noon_lunch":
-				if my_shift == prev_shift and not is_b:
-					return _indoor("town_cafe", "table_2", "drink_tea", "sit_talk", "tea_cup", "tea_cup", Vector3(-208.2, 2.52, -172.0))
-				return _indoor("marine_barracks", "seat_%d" % (1 + (idx % 6)), "eat_meal", "sit_chair", "none", "none", Vector3(196.0, 2.52, -216.6))
-			"afternoon_drill":
-				if my_shift == next_shift and is_b:
-					return _indoor("marine_barracks", "seat_4", "sit_chair", "sit_talk", "none", "none", Vector3(196.0, 2.52, -216.6))
-				return _outdoor(Vector3(-56.0 + float(idx % 4) * 3.0, 2.52, -212.0), 0.2, "idle", "talk_pair", "clipboard", 3.0)
-			"fleet_return":
-				if my_shift == next_shift and is_b:
-					return _indoor("town_cafe", "table_2", "drink_tea", "sit_talk", "tea_cup", "tea_cup", Vector3(-208.2, 2.52, -172.0))
+			"flag_ceremony", "morning_work", "hq561_morning", "noon_lunch", "afternoon_drill", "fleet_return":
+				var bunker_goal := _resolve_radar_bunker_shift(id, radar_shift)
+				if not bunker_goal.is_empty():
+					return bunker_goal
 				return _outdoor(Vector3(-56.0 + float(idx % 4) * 3.0, 2.52, -212.0), 0.2, "idle", "talk_pair", "clipboard", 3.0)
 			"sports_sunset":
 				if id == "radar_s2a":
 					return _vball(1, 3)
-				elif my_shift == next_shift and is_b:
-					return _indoor("marine_barracks", "seat_4", "sit_chair", "sit_talk", "none", "none", Vector3(196.0, 2.52, -216.6))
+				var sunset_bunker := _resolve_radar_bunker_shift(id, radar_shift)
+				if not sunset_bunker.is_empty():
+					return sunset_bunker
 				return _outdoor(Vector3(-25.0 + float(idx % 3) * 2.4, 2.52, -147.0), -0.3, "wave", "idle", "none")
 			"cultural_night":
 				if id == "radar_s2b":
@@ -848,7 +840,7 @@ func _resolve_goal_for_npc(
 			_:
 				return _outdoor(Vector3(-56.0 + float(idx % 4) * 3.0, 2.52, -212.0), 0.2, "idle", "talk_pair", "clipboard", 3.0)
 
-	# 2. BRIGADE 147 MARINES — 4-HOUR ROTATING GUARD SHIFTS (5 POSTS NEVER EMPTY 24/7 + >=2 ALWAYS IN BARRACKS!)
+	# 2. BRIGADE 147 MARINES — 4-HOUR ROTATING GUARD SHIFTS (5 POSTS NEVER EMPTY 24/7 + 2 DAYTIME MISSILE BUNKER OPERATORS + BARRACKS!)
 	if grp == "marine":
 		var m_idx := int(id.trim_prefix("mar_")) - 1 # 0..9
 		var my_pool := 0 if m_idx < 5 else 1
@@ -859,7 +851,8 @@ func _resolve_goal_for_npc(
 			var post := GUARD_POSTS[post_idx]
 			return _outdoor(post["pos"], float(post["yaw"]), "idle", "salute", "rifle", 2.4, "march")
 
-		# Off-guard Marines: post_idx 3 always staffs Duty Desk & post_idx 2 (or 4 during volleyball) keeps barracks active!
+		# Off-guard Marines: post_idx 2 (mar_3/mar_8) staffs bastion_ops console_2 & post_idx 3 (mar_4/mar_9) staffs s400_ops_ne console_92n6e during daytime,
+		# while post_idx 1 staffs marine_barracks duty_desk & post_idx 0/4 keep Brigade 147 exercises & volleyball active!
 		match phase:
 			"dawn_jog":
 				if post_idx == 3:
@@ -868,40 +861,48 @@ func _resolve_goal_for_npc(
 					return _indoor("marine_barracks", "rifle_rack_check", "examine_med", "patrol_talk", "clipboard", "clipboard", Vector3(196.0, 2.52, -216.6))
 				return _loop_jog(4.2)
 			"flag_ceremony":
-				if post_idx == 3:
+				if post_idx == 2:
+					return _indoor("bastion_ops", "bastion_console_2", "type_console", "sit_talk", "none", "clipboard", _get_door_return_pos("bastion_ops"))
+				elif post_idx == 3:
+					return _indoor("s400_ops_ne", "s400_console_92n6e", "type_console", "sit_talk", "none", "clipboard", _get_door_return_pos("s400_ops_ne"))
+				elif post_idx == 1:
 					return _indoor("marine_barracks", "duty_desk", "type_console", "sit_talk", "clipboard", "clipboard", Vector3(196.0, 2.52, -216.6))
-				elif post_idx == 2:
-					return _indoor("marine_barracks", "rifle_rack_check", "examine_med", "patrol_talk", "clipboard", "clipboard", Vector3(196.0, 2.52, -216.6))
 				return _plaza_ceremony(8.5 + float(post_idx) * 2.4, -129.0)
 			"morning_work":
 				if post_idx == 0:
 					return _outdoor(Vector3(178.1, 2.54, -178.5), 0.0, "pull_up", "pull_up", "none", 0.0, "run")
 				elif post_idx == 1:
-					return _outdoor(Vector3(180.3, 2.54, -178.5), 0.0, "pull_up_high", "pull_up_high", "none", 0.0, "run")
+					return _indoor("marine_barracks", "duty_desk", "type_console", "sit_talk", "clipboard", "clipboard", Vector3(196.0, 2.52, -216.6))
 				elif post_idx == 4:
 					return _outdoor(Vector3(191.5, 2.54, -185.5), PI * 0.5, "parallel_dips", "parallel_dips", "none", 0.0, "run")
 				elif post_idx == 2:
-					return _indoor("marine_barracks", "rifle_rack_check", "examine_med", "patrol_talk", "clipboard", "clipboard", Vector3(196.0, 2.52, -216.6))
+					return _indoor("bastion_ops", "bastion_console_2", "type_console", "sit_talk", "none", "clipboard", _get_door_return_pos("bastion_ops"))
 				else:
-					return _indoor("marine_barracks", "duty_desk", "type_console", "sit_talk", "clipboard", "clipboard", Vector3(196.0, 2.52, -216.6))
+					return _indoor("s400_ops_ne", "s400_console_92n6e", "type_console", "sit_talk", "none", "clipboard", _get_door_return_pos("s400_ops_ne"))
 			"hq561_morning":
 				if post_idx == 0:
 					return _outdoor(Vector3(180.3, 2.54, -178.5), 0.0, "pull_up_high", "pull_up_high", "none", 0.0, "run")
 				elif post_idx == 1:
-					return _outdoor(Vector3(182.5, 2.54, -178.5), 0.0, "pull_up", "pull_up", "none", 0.0, "run")
+					return _indoor("marine_barracks", "duty_desk", "type_console", "sit_talk", "clipboard", "clipboard", Vector3(196.0, 2.52, -216.6))
 				elif post_idx == 4:
 					return _outdoor(Vector3(191.5, 2.54, -185.5), PI * 0.5, "parallel_dips", "parallel_dips", "none", 0.0, "run")
 				elif post_idx == 2:
-					return _indoor("marine_barracks", "rifle_rack_check", "examine_med", "patrol_talk", "clipboard", "clipboard", Vector3(196.0, 2.52, -216.6))
+					return _indoor("bastion_ops", "bastion_console_2", "type_console", "sit_talk", "none", "clipboard", _get_door_return_pos("bastion_ops"))
 				else:
-					return _indoor("marine_barracks", "duty_desk", "type_console", "sit_talk", "clipboard", "clipboard", Vector3(196.0, 2.52, -216.6))
+					return _indoor("s400_ops_ne", "s400_console_92n6e", "type_console", "sit_talk", "none", "clipboard", _get_door_return_pos("s400_ops_ne"))
 			"noon_lunch":
+				if post_idx == 2:
+					return _indoor("bastion_ops", "bastion_console_2", "type_console", "sit_talk", "none", "clipboard", _get_door_return_pos("bastion_ops"))
+				elif post_idx == 3:
+					return _indoor("s400_ops_ne", "s400_console_92n6e", "type_console", "sit_talk", "none", "clipboard", _get_door_return_pos("s400_ops_ne"))
 				return _indoor("marine_barracks", "seat_%d" % (1 + post_idx), "eat_meal", "sit_chair", "none", "none", Vector3(196.0, 2.52, -216.6))
 			"afternoon_drill":
-				if post_idx == 3:
+				if post_idx == 2:
+					return _indoor("bastion_ops", "bastion_console_2", "type_console", "sit_talk", "none", "clipboard", _get_door_return_pos("bastion_ops"))
+				elif post_idx == 3:
+					return _indoor("s400_ops_ne", "s400_console_92n6e", "type_console", "sit_talk", "none", "clipboard", _get_door_return_pos("s400_ops_ne"))
+				elif post_idx == 1:
 					return _indoor("marine_barracks", "duty_desk", "type_console", "sit_talk", "clipboard", "clipboard", Vector3(196.0, 2.52, -216.6))
-				elif post_idx == 2:
-					return _indoor("marine_barracks", "rifle_rack_check", "examine_med", "patrol_talk", "clipboard", "clipboard", Vector3(196.0, 2.52, -216.6))
 				# 14:00 S-400 & Bastion-P Combat Drill!
 				var drill_pts := [
 					Vector3(-194.0, 2.48, -280.0),
@@ -914,21 +915,21 @@ func _resolve_goal_for_npc(
 				var prop := "wrench" if post_idx == 4 else "rifle"
 				return _outdoor(drill_pts[post_idx], 0.0, act, "idle", prop, 2.4, "run")
 			"fleet_return":
-				if post_idx == 3:
+				if post_idx == 2:
+					return _indoor("bastion_ops", "bastion_console_2", "type_console", "sit_talk", "none", "clipboard", _get_door_return_pos("bastion_ops"))
+				elif post_idx == 3:
+					return _indoor("s400_ops_ne", "s400_console_92n6e", "type_console", "sit_talk", "none", "clipboard", _get_door_return_pos("s400_ops_ne"))
+				elif post_idx == 1:
 					return _indoor("marine_barracks", "duty_desk", "type_console", "sit_talk", "clipboard", "clipboard", Vector3(196.0, 2.52, -216.6))
-				elif post_idx == 2:
-					return _indoor("marine_barracks", "roster_check", "patrol_talk", "idle", "clipboard", "clipboard", Vector3(196.0, 2.52, -216.6))
 				elif post_idx == 4:
 					return _outdoor(Vector3(191.5, 2.54, -185.5), PI * 0.5, "parallel_dips", "parallel_dips", "none", 0.0, "run")
-				elif post_idx == 0:
-					return _outdoor(Vector3(176.5, 2.54, -171.8), 0.0, "pushup", "pushup", "none", 0.0, "run")
-				return _outdoor(Vector3(179.5, 2.54, -171.8), 0.0, "pushup", "pushup", "none", 0.0, "run")
+				return _outdoor(Vector3(176.5, 2.54, -171.8), 0.0, "pushup", "pushup", "none", 0.0, "run")
 			"sports_sunset":
 				if post_idx < 3:
 					return _vball(0, post_idx)
 				elif post_idx == 3:
-					return _indoor("marine_barracks", "duty_desk", "type_console", "sit_talk", "clipboard", "clipboard", Vector3(196.0, 2.52, -216.6))
-				return _indoor("marine_barracks", "rifle_rack_check", "examine_med", "patrol_talk", "clipboard", "clipboard", Vector3(196.0, 2.52, -216.6))
+					return _indoor("s400_ops_ne", "s400_console_92n6e", "type_console", "sit_talk", "none", "clipboard", _get_door_return_pos("s400_ops_ne"))
+				return _indoor("bastion_ops", "bastion_console_2", "type_console", "sit_talk", "none", "clipboard", _get_door_return_pos("bastion_ops"))
 			"cultural_night":
 				if post_idx == 0:
 					return _indoor("library_hall", "audience_2", "sit_chair", "sit_talk", "none", "none", Vector3(-206.4, 2.52, -218.0))
@@ -1547,6 +1548,28 @@ func _vball(team: int, slot_idx: int) -> Dictionary:
 		"volleyball_team": team,
 		"volleyball_slot": slot_idx,
 	}
+
+
+func _resolve_radar_bunker_shift(id: String, radar_shift: int) -> Dictionary:
+	var my_shift := 2
+	if id.begins_with("radar_s1"):
+		my_shift = 0
+	elif id.begins_with("radar_s2"):
+		my_shift = 1
+	if my_shift == radar_shift:
+		return {}
+	var next_shift := (radar_shift + 1) % 3
+	var prev_shift := (radar_shift + 2) % 3
+	var is_b := id.ends_with("b")
+	if my_shift == prev_shift and not is_b:
+		return _indoor("bastion_ops", "bastion_console_1", "type_console", "sit_talk", "none", "clipboard", _get_door_return_pos("bastion_ops"))
+	if my_shift == next_shift and not is_b:
+		return _indoor("s400_ops_nw", "s400_console_91n6e", "type_console", "sit_talk", "none", "clipboard", _get_door_return_pos("s400_ops_nw"))
+	if my_shift == prev_shift and is_b:
+		return _indoor("s400_ops_nw", "s400_console_92n6e", "type_console", "sit_talk", "none", "clipboard", _get_door_return_pos("s400_ops_nw"))
+	if my_shift == next_shift and is_b:
+		return _indoor("s400_ops_ne", "s400_console_91n6e", "type_console", "sit_talk", "none", "clipboard", _get_door_return_pos("s400_ops_ne"))
+	return {}
 
 
 func _get_door_return_pos(building_id: String) -> Vector3:

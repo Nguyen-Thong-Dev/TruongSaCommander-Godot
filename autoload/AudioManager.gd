@@ -44,6 +44,7 @@ var _marine_engine_player: AudioStreamPlayer = null
 var _sfx_player: AudioStreamPlayer = null
 var _sfx_secondary: AudioStreamPlayer = null
 var _missile_sfx_player: AudioStreamPlayer = null
+var _missile_sfx_player_2: AudioStreamPlayer = null
 var _footstep_player: AudioStreamPlayer = null
 var _ui_sfx_player: AudioStreamPlayer = null
 
@@ -149,7 +150,7 @@ func _exit_tree() -> void:
 		_foliage_birds_player, _seagull_player, _crickets_player,
 		_pagoda_bell_player, _town_murmur_player, _indoor_tone_player,
 		_marine_engine_player, _sfx_player, _sfx_secondary, _missile_sfx_player,
-		_footstep_player, _ui_sfx_player,
+		_missile_sfx_player_2, _footstep_player, _ui_sfx_player,
 	]:
 		if is_instance_valid(p):
 			p.stop()
@@ -278,6 +279,10 @@ func _build_audio_players() -> void:
 	_missile_sfx_player = AudioStreamPlayer.new()
 	_missile_sfx_player.name = "MissileSfxPlayer"
 	add_child(_missile_sfx_player)
+
+	_missile_sfx_player_2 = AudioStreamPlayer.new()
+	_missile_sfx_player_2.name = "MissileSfxPlayer2"
+	add_child(_missile_sfx_player_2)
 
 	_footstep_player = AudioStreamPlayer.new()
 	_footstep_player.name = "FootstepSfxPlayer"
@@ -656,7 +661,7 @@ func _process(delta: float) -> void:
 		_guitar_boost_timer = maxf(0.0, _guitar_boost_timer - dt)
 
 	# NOTE: Master volume is applied ONCE via AudioServer Master Bus (GameState.apply_master_volume)!
-	var in_interior := InteriorManager != null and InteriorManager.is_in_interior()
+	var in_interior := InteriorManager != null and InteriorManager.is_in_interior() and not InteriorManager.is_external_uav_pilot_view_active()
 	var cur_bldg := InteriorManager.current_building_id if in_interior else ""
 	var listener_pos := _get_listener_pos()
 	var cam_underwater := _is_listener_underwater(listener_pos, in_interior)
@@ -871,11 +876,23 @@ func play_torpedo_launch() -> void:
 func _play_missile_cue(wav: AudioStreamWAV, gain_db: float = -4.0, pitch: float = 1.0, prefer_secondary: bool = false) -> void:
 	if wav == null or _is_headless:
 		return
-	var p: AudioStreamPlayer = _missile_sfx_player
+	var p: AudioStreamPlayer = null
 	if prefer_secondary:
-		p = _sfx_secondary if _sfx_secondary != null else _missile_sfx_player
-	elif p != null and p.playing and _sfx_player != null and not _sfx_player.playing:
-		p = _sfx_player
+		if _sfx_secondary != null and not _sfx_secondary.playing:
+			p = _sfx_secondary
+		elif _missile_sfx_player_2 != null and not _missile_sfx_player_2.playing:
+			p = _missile_sfx_player_2
+		else:
+			p = _sfx_secondary if _sfx_secondary != null else _missile_sfx_player
+	else:
+		if _missile_sfx_player != null and not _missile_sfx_player.playing:
+			p = _missile_sfx_player
+		elif _missile_sfx_player_2 != null and not _missile_sfx_player_2.playing:
+			p = _missile_sfx_player_2
+		elif _sfx_player != null and not _sfx_player.playing:
+			p = _sfx_player
+		else:
+			p = _missile_sfx_player_2 if _missile_sfx_player_2 != null else _missile_sfx_player
 	if p == null:
 		return
 	p.stream = wav
@@ -1844,7 +1861,7 @@ func _gen_cannon_76mm_wav(duration: float) -> AudioStreamWAV:
 		phase += TAU * freq * dt
 		var punch := tanh(sin(phase) * 1.65) * minf(t / 0.004, 1.0) * exp(-t * 8.8) * 0.78
 		var blast := (lp_boom * 0.85 + lp_tail * 1.15) * minf(t / 0.012, 1.0) * exp(-t * 3.6)
-		out[i] = clampf((crack + punch + blast) * tail_fade * 0.86, -0.88, 0.88)
+		out[i] = clampf(tanh((crack + punch + blast) * 1.05) * tail_fade * 0.86, -0.88, 0.88)
 	return _pack_pcm_wav(out, false)
 
 
@@ -1871,7 +1888,7 @@ func _gen_cold_launch_thump_wav(duration: float) -> AudioStreamWAV:
 		var piston := (sin(phase) * 0.74 + sin(phase * 2.0) * 0.18) * minf(t / 0.008, 1.0) * exp(-t * 6.4)
 		var gas_env := minf(t / 0.018, 1.0) * exp(-t * 4.5)
 		var air_burst := (lp_air * 0.72 + lp_low * 0.95) * gas_env
-		var valve_pop := lp_air * exp(-t * 85.0) * 0.45
+		var valve_pop := lp_air * minf(t / 0.0015, 1.0) * exp(-t * 85.0) * 0.45
 		out[i] = clampf(tanh((piston + air_burst + valve_pop) * 1.18) * tail_fade * 0.86, -0.88, 0.88)
 	return _pack_pcm_wav(out, false)
 

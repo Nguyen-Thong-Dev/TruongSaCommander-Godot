@@ -78,6 +78,8 @@ class MonolitBRadarCanvas extends Control:
 	var barge_xz: Vector2 = Vector2(880.0, -180.0)
 	var lock_active: bool = false
 	var lock_xz: Vector2 = Vector2(880.0, -180.0)
+	var csb8002_xz: Vector2 = Vector2(236.5, 58.0)
+	var kilo636_xz: Vector2 = Vector2(68.0, 16.5)
 	var clock_str: String = "06:45"
 
 	func _draw() -> void:
@@ -117,20 +119,27 @@ class MonolitBRadarCanvas extends Control:
 		draw_circle(center, 4.5, green)
 		draw_arc(center, 9.0, 0.0, TAU, 16, primary, 1.2)
 
-		# Surface maritime contacts (scale ~1200m -> max_r)
+		# Surface maritime contacts (live world XZ -> PPI scope, scale ~1250m -> max_r)
 		var scale_m := max_r / 1250.0
 		var site_xz := Vector2(169.0, -134.0)
 		var contacts: Array[Array] = [
-			[Vector2(18.0, 26.0), "HQ-182", primary],
-			[Vector2(30.0, 38.0), "CSB-8002", green],
-			[Vector2(54.0, 44.0), "DK1/15", amber],
+			[kilo636_xz, "Kilo 636", primary],
+			[csb8002_xz, "CSB 8002", green],
+			[Vector2(1555.0, 1315.0), "DK1/15", amber],
 		]
 		for c_arr: Array in contacts:
-			var cp := center + (c_arr[0] as Vector2)
+			var cofs := ((c_arr[0] as Vector2) - site_xz) * scale_m
+			if cofs.length() > max_r * 0.90:
+				cofs = cofs.normalized() * (max_r * 0.90)
+			var cp := center + cofs
 			var ccol: Color = c_arr[2] as Color
 			draw_circle(cp, 3.0, ccol)
 			if font != null:
-				draw_string(font, cp + Vector2(5.0, 3.0), str(c_arr[1]), HORIZONTAL_ALIGNMENT_LEFT, 54.0, 9, ccol)
+				var lbl := str(c_arr[1])
+				if cp.x < center.x - 1.0:
+					draw_string(font, cp + Vector2(-50.0, 3.0), lbl, HORIZONTAL_ALIGNMENT_RIGHT, 45.0, 9, ccol)
+				else:
+					draw_string(font, cp + Vector2(5.0, 3.0), lbl, HORIZONTAL_ALIGNMENT_LEFT, 54.0, 9, ccol)
 
 		if barge_active:
 			var bofs := (barge_xz - site_xz) * scale_m
@@ -934,7 +943,11 @@ func _get_marine_base() -> Node:
 	var tree := get_tree()
 	if tree == null or tree.root == null:
 		return null
-	_marine_base_cache = tree.root.get_node_or_null("MainWorld/IslandNavRegion/MarineBaseAndDefense")
+	var grouped := tree.get_first_node_in_group("marine_base_defense")
+	if grouped != null:
+		_marine_base_cache = grouped
+		return _marine_base_cache
+	_marine_base_cache = tree.root.get_node_or_null("Main/IslandNavRegion/MarineBaseAndDefense")
 	return _marine_base_cache
 
 
@@ -944,15 +957,11 @@ func _get_defense_simulator() -> Node:
 	var tree := get_tree()
 	if tree == null or tree.root == null:
 		return null
-	var mw := tree.root.get_node_or_null("MainWorld")
-	if mw != null:
-		var sim := mw.get_node_or_null("MissileDefenseSimulator")
-		if sim != null:
-			_defense_sim_cache = sim
-			return _defense_sim_cache
 	var grouped := tree.get_first_node_in_group("missile_defense_simulator")
 	if grouped != null:
 		_defense_sim_cache = grouped
+		return _defense_sim_cache
+	_defense_sim_cache = tree.root.get_node_or_null("Main/MissileDefenseSimulator")
 	return _defense_sim_cache
 
 
@@ -1021,6 +1030,17 @@ func _sync_radar_display() -> void:
 			rc.elev_deg = float(mb.call("get_site_elevation_deg", "bastion_se"))
 		if mb.has_method("is_combat_alert_active"):
 			rc.alert_active = bool(mb.call("is_combat_alert_active"))
+
+	var fleet_mgr := get_node_or_null("/root/IslandCommandManager")
+	if fleet_mgr != null and fleet_mgr.has_method("get_fleet_snapshot"):
+		var fleet: Dictionary = fleet_mgr.call("get_fleet_snapshot") as Dictionary
+		var csb_v: Variant = fleet.get("csb8002_pos")
+		if csb_v is Vector2:
+			rc.csb8002_xz = csb_v as Vector2
+	if _game_state != null:
+		var sub_v: Variant = _game_state.get("sub_pos")
+		if sub_v is Vector2:
+			rc.kilo636_xz = sub_v as Vector2
 
 	var sim := _get_defense_simulator()
 	if sim != null:

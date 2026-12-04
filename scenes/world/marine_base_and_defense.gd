@@ -39,9 +39,9 @@ const S400_MUZZLES_LOCAL: Array[Vector3] = [
 	Vector3( 0.560, 1.680, -7.913),
 ]
 const BUNKER_DOOR_LED_POSITIONS: Array[Vector3] = [
-	Vector3( 162.45, 5.15, -140.50), # bastion_se
-	Vector3(-234.65, 5.35, -268.60), # s400_nw
-	Vector3( 234.65, 5.35, -264.60), # s400_ne
+	Vector3( 161.70, 5.04, -140.50), # bastion_se
+	Vector3(-233.92, 5.04, -268.60), # s400_nw
+	Vector3( 233.92, 5.04, -264.60), # s400_ne
 ]
 
 var occluder_boxes: Array[AABB] = []
@@ -137,6 +137,7 @@ class DefenseInspectionStation extends Node3D:
 
 
 func _ready() -> void:
+	add_to_group("marine_base_defense")
 	_game_state = get_node_or_null("/root/GameState")
 	_init_military_materials()
 	_build_marine_brigade_147_base()

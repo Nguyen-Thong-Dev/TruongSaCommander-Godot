@@ -979,7 +979,11 @@ func _get_marine_base() -> Node:
 	var tree := get_tree()
 	if tree == null or tree.root == null:
 		return null
-	_marine_base_cache = tree.root.get_node_or_null("MainWorld/IslandNavRegion/MarineBaseAndDefense")
+	var grouped := tree.get_first_node_in_group("marine_base_defense")
+	if grouped != null:
+		_marine_base_cache = grouped
+		return _marine_base_cache
+	_marine_base_cache = tree.root.get_node_or_null("Main/IslandNavRegion/MarineBaseAndDefense")
 	return _marine_base_cache
 
 
@@ -989,15 +993,11 @@ func _get_defense_simulator() -> Node:
 	var tree := get_tree()
 	if tree == null or tree.root == null:
 		return null
-	var mw := tree.root.get_node_or_null("MainWorld")
-	if mw != null:
-		var sim := mw.get_node_or_null("MissileDefenseSimulator")
-		if sim != null:
-			_defense_sim_cache = sim
-			return _defense_sim_cache
 	var grouped := tree.get_first_node_in_group("missile_defense_simulator")
 	if grouped != null:
 		_defense_sim_cache = grouped
+		return _defense_sim_cache
+	_defense_sim_cache = tree.root.get_node_or_null("Main/MissileDefenseSimulator")
 	return _defense_sim_cache
 
 

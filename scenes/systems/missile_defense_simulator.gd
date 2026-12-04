@@ -172,15 +172,40 @@ var _site_tube_cursor: Dictionary = {
 	"s400_ne": 0,
 }
 
-## Pending queued launches (when waiting for ELEVATING -> 90 deg or salvo stagger)
-var _pending_active: bool = false
-var _pending_system: String = ""
-var _pending_site: String = ""
-var _pending_count: int = 0
-var _pending_stagger: float = 0.0
-var _pending_target_is_barge: bool = false
-var _pending_target_xz: Vector2 = Vector2.ZERO
-var _pending_target_label: String = ""
+## Pending queued launches per site (when waiting for ELEVATING -> 90 deg or salvo stagger; 0 runtime allocs)
+const PENDING_SITE_IDS: PackedStringArray = ["bastion_se", "s400_nw", "s400_ne"]
+var _pending_by_site: Dictionary = {
+	"bastion_se": {
+		"active": false,
+		"system": "bastion",
+		"site_id": "bastion_se",
+		"count": 0,
+		"stagger": 0.0,
+		"target_is_barge": false,
+		"target_xz": Vector2.ZERO,
+		"target_label": "",
+	},
+	"s400_nw": {
+		"active": false,
+		"system": "s400",
+		"site_id": "s400_nw",
+		"count": 0,
+		"stagger": 0.0,
+		"target_is_barge": false,
+		"target_xz": Vector2.ZERO,
+		"target_label": "",
+	},
+	"s400_ne": {
+		"active": false,
+		"system": "s400",
+		"site_id": "s400_ne",
+		"count": 0,
+		"stagger": 0.0,
+		"target_is_barge": false,
+		"target_xz": Vector2.ZERO,
+		"target_label": "",
+	},
+}
 
 ## Floating Target Barge state (48m high-contrast target vessel)
 var _barge_state: int = BargeState.INACTIVE
@@ -238,6 +263,7 @@ var _rng := RandomNumberGenerator.new()
 
 
 func _ready() -> void:
+	add_to_group("missile_defense_simulator")
 	_rng.seed = 20260604
 	_init_materials()
 	_init_pools()
@@ -247,6 +273,7 @@ func _ready() -> void:
 
 func _exit_tree() -> void:
 	_live_obs_active = false
+	_clear_all_pending_launches()
 	for cam: Camera3D in [_cam_ground, _cam_chase, _cam_nose]:
 		if cam != null and is_instance_valid(cam):
 			cam.current = false
@@ -408,6 +435,9 @@ func despawn_target_drone() -> void:
 	_drone_state = DroneState.INACTIVE
 	_s400_locked = false
 	_drone_trail_count = 0
+	_drone_trail_head = 0
+	_drone_trail_accum = 0.0
+	_drone_trail_ages.fill(99.0)
 	if _drone_mi != null:
 		_drone_mi.visible = false
 
@@ -439,11 +469,19 @@ func elevate_site(site_id: String, elevated: bool = true) -> void:
 	var key := site_id.strip_edges().to_lower()
 	if key != "bastion_se" and key != "s400_nw" and key != "s400_ne":
 		return
+	if not elevated:
+		_cancel_pending_for_site(key)
 	if _marine_base != null and is_instance_valid(_marine_base):
 		_marine_base.set_site_combat_override(key, elevated)
 	if elevated and AudioManager != null and AudioManager.has_method("play_alert_siren"):
 		AudioManager.play_alert_siren()
 	site_state_changed.emit(key)
+
+
+func is_site_elevated_requested(site_id: String) -> bool:
+	if _marine_base != null and is_instance_valid(_marine_base):
+		return _marine_base.get_site_combat_override(site_id)
+	return false
 
 
 func is_site_ready(site_id: String) -> bool:
@@ -510,14 +548,16 @@ func fire_bastion(salvo_count: int = 1) -> bool:
 			spawn_target_barge("east")
 
 	_live_obs_system = "bastion"
-	_pending_active = true
-	_pending_system = "bastion"
-	_pending_site = "bastion_se"
-	_pending_count = req_count
-	_pending_stagger = 0.0
-	_pending_target_is_barge = _bastion_lock_is_barge and (_barge_state != BargeState.INACTIVE)
-	_pending_target_xz = _barge_xz if _pending_target_is_barge else _bastion_lock_xz
-	_pending_target_label = _barge_label if _pending_target_is_barge else _bastion_lock_label
+	var tgt_is_barge := _bastion_lock_is_barge and (_barge_state != BargeState.INACTIVE)
+	var q: Dictionary = _pending_by_site["bastion_se"]
+	q["active"] = true
+	q["system"] = "bastion"
+	q["site_id"] = "bastion_se"
+	q["count"] = req_count
+	q["stagger"] = 0.0
+	q["target_is_barge"] = tgt_is_barge
+	q["target_xz"] = _barge_xz if tgt_is_barge else _bastion_lock_xz
+	q["target_label"] = _barge_label if tgt_is_barge else _bastion_lock_label
 
 	if not is_site_ready("bastion_se"):
 		elevate_site("bastion_se", true)
@@ -525,7 +565,7 @@ func fire_bastion(salvo_count: int = 1) -> bool:
 		announcement_requested.emit("[BASTION-P] Đang nâng bệ phóng K-340P lên 90° -> Tự động phóng lạnh %d quả P-800 Oniks!" % req_count)
 	else:
 		# Launch first missile immediately on next tick (stagger = 0.0)
-		_tick_pending_launch(0.0)
+		_tick_pending_site("bastion_se", 0.0)
 	return true
 
 
@@ -550,14 +590,15 @@ func fire_s400(site_id: String = "") -> bool:
 		return false
 
 	_live_obs_system = "s400"
-	_pending_active = true
-	_pending_system = "s400"
-	_pending_site = key
-	_pending_count = 1
-	_pending_stagger = 0.0
-	_pending_target_is_barge = false
-	_pending_target_xz = Vector2(_drone_pos.x, _drone_pos.z)
-	_pending_target_label = "Máy Bay Bia (%s)" % str(DRONE_ROUTE_LABELS.get(_drone_route, ""))
+	var q: Dictionary = _pending_by_site[key]
+	q["active"] = true
+	q["system"] = "s400"
+	q["site_id"] = key
+	q["count"] = 1
+	q["stagger"] = 0.0
+	q["target_is_barge"] = false
+	q["target_xz"] = Vector2(_drone_pos.x, _drone_pos.z)
+	q["target_label"] = "Máy Bay Bia (%s)" % str(DRONE_ROUTE_LABELS.get(_drone_route, ""))
 
 	if not is_site_ready(key):
 		elevate_site(key, true)
@@ -565,7 +606,7 @@ func fire_s400(site_id: String = "") -> bool:
 		var nm := "S-400 Tây Bắc" if key == "s400_nw" else "S-400 Đông Bắc"
 		announcement_requested.emit("[%s] Đang nâng ống phóng 90° -> Khai hỏa tên lửa đánh chặn 48N6E3!" % nm)
 	else:
-		_tick_pending_launch(0.0)
+		_tick_pending_site(key, 0.0)
 	return true
 
 
@@ -610,15 +651,26 @@ func exit_live_observation() -> void:
 
 func reset_active_engagements(reset_ammo_and_targets: bool = false) -> void:
 	exit_live_observation()
-	_pending_active = false
-	_pending_count = 0
-	_pending_stagger = 0.0
+	_clear_all_pending_launches()
+	_focus_missile_slot = -1
+	_last_impact_timer = 0.0
+	_drone_trail_count = 0
+	_drone_trail_head = 0
+	_drone_trail_accum = 0.0
+	_drone_trail_ages.fill(99.0)
 	for m: Dictionary in _missiles:
 		m["active"] = false
 		m["phase"] = MissilePhase.IDLE
 		m["phase_t"] = 0.0
 		m["flight_t"] = 0.0
 		m["linger_t"] = 0.0
+		m["trail_count"] = 0
+		m["trail_head"] = 0
+		m["trail_accum"] = 0.0
+		m["thruster_active"] = false
+		m["exhaust_active"] = false
+		m["has_nose_cap"] = false
+		m["fin_deploy"] = 0.0
 		var ages_v: Variant = m.get("trail_ages")
 		if ages_v is PackedFloat32Array:
 			(ages_v as PackedFloat32Array).fill(99.0)
@@ -634,15 +686,30 @@ func reset_active_engagements(reset_ammo_and_targets: bool = false) -> void:
 		_s400_mm_inst.visible = false
 	if _parts_mesh != null:
 		_parts_mesh.clear_surfaces()
+	if _parts_mi != null:
+		_parts_mi.visible = false
 	if _smoke_mesh != null:
 		_smoke_mesh.clear_surfaces()
+	if _smoke_mi != null:
+		_smoke_mi.visible = false
 	if _vfx_mesh != null:
 		_vfx_mesh.clear_surfaces()
+	if _vfx_mi != null:
+		_vfx_mi.visible = false
 	if reset_ammo_and_targets:
 		despawn_target_barge()
 		despawn_target_drone()
-		reload_bastion()
-		reload_s400("")
+		_bastion_locked = false
+		_bastion_lock_is_barge = false
+		_bastion_lock_label = ""
+		_s400_locked = false
+		# Silent full reload across all 3 sites (no sound / no toast spam on New Game or Load)
+		_site_ammo["bastion_se"] = BASTION_MAX_AMMO
+		_site_tube_cursor["bastion_se"] = 0
+		_site_ammo["s400_nw"] = S400_MAX_AMMO_PER_SITE
+		_site_tube_cursor["s400_nw"] = 0
+		_site_ammo["s400_ne"] = S400_MAX_AMMO_PER_SITE
+		_site_tube_cursor["s400_ne"] = 0
 		elevate_site("bastion_se", false)
 		elevate_site("s400_nw", false)
 		elevate_site("s400_ne", false)
@@ -748,6 +815,9 @@ func get_telemetry_snapshot() -> Dictionary:
 	var range_m := 0.0
 	var active_flight := false
 
+	var pending_q := _get_primary_pending_queue()
+	var any_pending := not pending_q.is_empty()
+
 	if slot >= 0 and slot < _missiles.size():
 		var m: Dictionary = _missiles[slot]
 		var ph: int = int(m["phase"])
@@ -763,14 +833,14 @@ func get_telemetry_snapshot() -> Dictionary:
 			range_m = pos.distance_to(tgt)
 			phase_id = _phase_to_id(sys, ph)
 			phase_label = _phase_to_vi_label(sys, ph)
-	elif _pending_active and _pending_count > 0:
-		sys = _pending_system
-		site_id = _pending_site
+	elif any_pending:
+		sys = str(pending_q["system"])
+		site_id = str(pending_q["site_id"])
 		phase_id = "ELEVATING"
 		var el := get_site_elevation_deg(site_id)
 		phase_label = "Đang nâng bệ %.0f° / 90°" % el
 		if sys == "bastion":
-			range_m = Vector2(174.0, -133.5).distance_to(_pending_target_xz)
+			range_m = Vector2(174.0, -133.5).distance_to(pending_q["target_xz"] as Vector2)
 		else:
 			var sc := _get_site_center_xz(site_id)
 			range_m = sc.distance_to(Vector2(_drone_pos.x, _drone_pos.z))
@@ -795,7 +865,7 @@ func get_telemetry_snapshot() -> Dictionary:
 		t_label = "Máy Bay Bia (%s)" % str(DRONE_ROUTE_LABELS.get(_drone_route, "")) if _drone_state == DroneState.FLYING else "Chưa thả bia bay"
 
 	return {
-		"active": active_flight or _pending_active,
+		"active": active_flight or any_pending,
 		"system_type": sys,
 		"site_id": site_id,
 		"phase_id": phase_id,
@@ -897,31 +967,88 @@ func _process(delta: float) -> void:
 	_telemetry_emit_accum += dt
 	if _telemetry_emit_accum >= 0.08:
 		_telemetry_emit_accum = 0.0
-		if _live_obs_active or _pending_active or _has_any_active_missile():
+		if _live_obs_active or _has_any_pending_launch() or _has_any_active_missile():
 			telemetry_updated.emit(get_telemetry_snapshot())
 
 
+func _has_any_pending_launch() -> bool:
+	for site_id: String in PENDING_SITE_IDS:
+		var q: Dictionary = _pending_by_site[site_id]
+		if bool(q["active"]) and int(q["count"]) > 0:
+			return true
+	return false
+
+
+func _get_primary_pending_queue() -> Dictionary:
+	var preferred_site := "bastion_se" if _live_obs_system == "bastion" else _selected_s400_site
+	if _pending_by_site.has(preferred_site):
+		var pq: Dictionary = _pending_by_site[preferred_site]
+		if bool(pq["active"]) and int(pq["count"]) > 0:
+			return pq
+	for site_id: String in PENDING_SITE_IDS:
+		var q: Dictionary = _pending_by_site[site_id]
+		if bool(q["active"]) and int(q["count"]) > 0:
+			return q
+	return {}
+
+
+func _cancel_pending_for_site(site_id: String) -> void:
+	if not _pending_by_site.has(site_id):
+		return
+	var q: Dictionary = _pending_by_site[site_id]
+	q["active"] = false
+	q["count"] = 0
+	q["stagger"] = 0.0
+
+
+func _clear_all_pending_launches() -> void:
+	for site_id: String in PENDING_SITE_IDS:
+		_cancel_pending_for_site(site_id)
+
+
 func _tick_pending_launch(dt: float) -> void:
-	if not _pending_active or _pending_count <= 0:
-		_pending_active = false
+	for site_id: String in PENDING_SITE_IDS:
+		_tick_pending_site(site_id, dt)
+
+
+func _tick_pending_site(site_id: String, dt: float) -> void:
+	if not _pending_by_site.has(site_id):
 		return
-	if not is_site_ready(_pending_site):
+	var q: Dictionary = _pending_by_site[site_id]
+	if not bool(q["active"]) or int(q["count"]) <= 0:
+		q["active"] = false
 		return
-	if _pending_stagger > 0.0:
-		_pending_stagger = maxf(0.0, _pending_stagger - dt)
+	if not is_site_ready(site_id):
 		return
-	var launched := _spawn_missile_from_pool(_pending_system, _pending_site)
+	var stag: float = float(q["stagger"])
+	if stag > 0.0:
+		q["stagger"] = maxf(0.0, stag - dt)
+		return
+	var launched := _spawn_missile_from_pool(
+		str(q["system"]),
+		site_id,
+		bool(q["target_is_barge"]),
+		q["target_xz"] as Vector2,
+		str(q["target_label"])
+	)
 	if launched:
-		_pending_count -= 1
-		if _pending_count > 0:
-			_pending_stagger = 0.78
+		var rem: int = int(q["count"]) - 1
+		q["count"] = rem
+		if rem > 0:
+			q["stagger"] = 0.78
 		else:
-			_pending_active = false
+			q["active"] = false
 	else:
-		_pending_active = false
+		q["active"] = false
 
 
-func _spawn_missile_from_pool(sys_type: String, site_id: String) -> bool:
+func _spawn_missile_from_pool(
+	sys_type: String,
+	site_id: String,
+	target_is_barge: bool,
+	target_xz: Vector2,
+	target_label: String
+) -> bool:
 	var start_idx := 0 if sys_type == "bastion" else BASTION_POOL_SIZE
 	var end_idx := BASTION_POOL_SIZE if sys_type == "bastion" else TOTAL_MISSILE_SLOTS
 	var chosen := -1
@@ -979,9 +1106,9 @@ func _spawn_missile_from_pool(sys_type: String, site_id: String) -> bool:
 	m["thruster_sign"] = 1.0
 	m["exhaust_active"] = false
 	m["exhaust_power"] = 0.0
-	m["target_is_barge"] = _pending_target_is_barge
-	m["target_xz"] = _pending_target_xz
-	m["target_label"] = _pending_target_label
+	m["target_is_barge"] = target_is_barge
+	m["target_xz"] = target_xz
+	m["target_label"] = target_label
 	m["trail_head"] = 0
 	m["trail_count"] = 0
 	m["trail_accum"] = 0.0
@@ -1100,13 +1227,20 @@ func _evaluate_drone_route_position(t: float, reset_prev: bool = false) -> void:
 
 
 func _tick_target_drone(dt: float) -> void:
+	# Age drone damage smoke trail points BEFORE DroneState.INACTIVE early return so smoke always fades cleanly!
+	if _drone_trail_count > 0:
+		var any_alive := false
+		for i: int in range(_drone_trail_count):
+			var idx := posmod(_drone_trail_head - 1 - i, DRONE_TRAIL_MAX_PTS)
+			var next_age := _drone_trail_ages[idx] + dt
+			_drone_trail_ages[idx] = next_age
+			if next_age < 3.8:
+				any_alive = true
+		if not any_alive:
+			_drone_trail_count = 0
+
 	if _drone_state == DroneState.INACTIVE or _drone_mi == null:
 		return
-
-	# Age drone damage smoke trail points
-	for i: int in range(_drone_trail_count):
-		var idx := posmod(_drone_trail_head - 1 - i, DRONE_TRAIL_MAX_PTS)
-		_drone_trail_ages[idx] += dt
 
 	if _drone_state == DroneState.FLYING:
 		_drone_prev_pos = _drone_pos
@@ -1643,7 +1777,7 @@ func _update_observation_cameras(dt: float, snap: bool) -> void:
 	elif _last_impact_timer > 0.0:
 		g_look = _last_impact_pos + Vector3(0.0, 12.0, 0.0)
 		g_fov = 34.0
-	elif _live_obs_system == "s400" and _drone_state == DroneState.FLYING and not _pending_active:
+	elif _live_obs_system == "s400" and _drone_state == DroneState.FLYING and not _has_any_pending_launch():
 		# Still frame elevated launchers clearly when idle on ground cam
 		g_look = SITE_DEFAULT_LOOK_POS.get(site_id, g_look) as Vector3
 
@@ -1713,13 +1847,16 @@ func _update_observation_cameras(dt: float, snap: bool) -> void:
 	# 3. MISSILE_NOSE_CAM (seeker head view mounted at nose looking straight down target track!)
 	var n_pos := c_pos
 	var n_look := c_look
+	var n_up := Vector3.UP
 	var n_fov := 46.0
 	if slot >= 0:
 		var m: Dictionary = _missiles[slot]
 		var m_pos: Vector3 = m["pos"] as Vector3
 		var m_dir: Vector3 = (m["dir"] as Vector3).normalized()
-		var nose_off := 4.75 if str(m["system"]) == "bastion" else 4.05
+		var is_bastion_slot := (str(m["system"]) == "bastion")
+		var nose_off := (5.90 if bool(m["has_nose_cap"]) else 5.45) if is_bastion_slot else 4.05
 		n_pos = m_pos + m_dir * nose_off
+		n_up = m["up"] as Vector3
 		var tgt := _get_missile_target_pos(m)
 		var ph: int = int(m["phase"])
 		if ph == MissilePhase.SEA_SKIMMING_CRUISE or ph == MissilePhase.BOOSTER_IGNITION_INTERCEPT:
@@ -1734,18 +1871,18 @@ func _update_observation_cameras(dt: float, snap: bool) -> void:
 		n_look = _last_impact_pos + Vector3(0.0, 10.0, 0.0)
 	if _cam_nose != null:
 		_cam_nose.fov = n_fov
-		_safe_look_at_from(_cam_nose, n_pos, n_look)
+		_safe_look_at_from(_cam_nose, n_pos, n_look, n_up)
 
 
-func _safe_look_at_from(cam: Camera3D, pos: Vector3, target: Vector3) -> void:
+func _safe_look_at_from(cam: Camera3D, pos: Vector3, target: Vector3, ref_up: Vector3 = Vector3.UP) -> void:
 	var diff := target - pos
 	if diff.length_squared() < 0.001:
 		cam.global_position = pos
 		return
 	var dir := diff.normalized()
-	var up := Vector3.UP
+	var up := ref_up.normalized() if ref_up.length_squared() > 0.001 else Vector3.UP
 	if absf(dir.dot(up)) > 0.985:
-		up = Vector3.FORWARD
+		up = Vector3.UP if absf(dir.dot(Vector3.UP)) <= 0.985 else Vector3.FORWARD
 	cam.look_at_from_position(pos, target, up)
 
 
@@ -1783,7 +1920,13 @@ func _sync_missile_multimeshes() -> void:
 
 
 func _rebuild_dynamic_immediate_meshes() -> void:
-	var cam := get_viewport().get_camera_3d() if get_viewport() != null else null
+	var cam: Camera3D = null
+	if not _live_obs_active and InteriorManager != null and InteriorManager.is_in_interior() and not InteriorManager.is_external_uav_pilot_view_active():
+		var room := InteriorManager.current_room
+		if room != null and is_instance_valid(room) and room.has_method("get_live_feed_camera"):
+			cam = room.call("get_live_feed_camera") as Camera3D
+	if cam == null or not is_instance_valid(cam) or not cam.is_inside_tree():
+		cam = get_viewport().get_camera_3d() if get_viewport() != null else null
 	var cam_pos := cam.global_position if (cam != null and is_instance_valid(cam)) else Vector3(158.0, 12.0, -114.0)
 
 	# 1. Dynamic Solid Parts ImmediateMesh (Bastion deploying 4 fins + attached/jettisoned red nose caps) — 1 DC!

@@ -836,20 +836,20 @@ func _set_uav_live_subpixel_muted(muted: bool) -> void:
 			return
 		var is_ops_feed := _is_live_ops_room(current_building_id)
 		# For live ops rooms (uav_ops / bastion_ops / s400_ops_nw / s400_ops_ne): mute subpixel/far-off exterior subtrees invisible on 384x240 wall feed.
-		# For commander_home: keep CQBoat, OpenOceanWorld, DK1Platform & IslandStreetLife visible through port windows; only hide DoorMarkersMM!
+		# For commander_home: keep CQBoat, OpenOceanWorld, DK1Platform & IslandStreetLife visible through port windows; only hide DoorThresholdMarkers!
 		var targets: Array[Node3D] = []
 		for node in _exterior_nodes:
 			if node == null or not is_instance_valid(node):
 				continue
 			if is_ops_feed:
-				if node.name in ["OpenOceanWorld", "DK1Platform", "CommanderJeep", "IslandTraffic", "CQBoat", "DoorMarkersMM"]:
+				if node.name in ["OpenOceanWorld", "DK1Platform", "CommanderJeep", "IslandTraffic", "CQBoat", "DoorThresholdMarkers"]:
 					targets.append(node)
 				elif node.name == "IslandNavRegion":
 					var sl := node.get_node_or_null("IslandStreetLife") as Node3D
 					if sl != null:
 						targets.append(sl)
 			else:
-				if node.name == "DoorMarkersMM":
+				if node.name == "DoorThresholdMarkers":
 					targets.append(node)
 		for t in targets:
 			_uav_live_muted_nodes.append(t)
@@ -870,7 +870,7 @@ func _set_door_markers_muted(muted: bool) -> void:
 			_saved_door_markers_node.visible = false
 			return
 		for node in _exterior_nodes:
-			if node != null and is_instance_valid(node) and node.name == "DoorMarkersMM":
+			if node != null and is_instance_valid(node) and node.name == "DoorThresholdMarkers":
 				_saved_door_markers_node = node
 				_saved_door_markers_vis = node.visible
 				node.visible = false
