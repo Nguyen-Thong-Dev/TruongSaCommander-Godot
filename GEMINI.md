@@ -1,7 +1,7 @@
-# GEMINI.md — Quy Tắc Hệ Thống & Hiệu Năng iOS Metal (Trường Sa: Chỉ Huy Trưởng `v5.0.1`)
+# GEMINI.md — Quy Tắc Hệ Thống & Hiệu Năng iOS Metal (Trường Sa: Chỉ Huy Trưởng `v6.0.0`)
 
 > **Dự án:** Trường Sa: Chỉ Huy Trưởng (`C:\TruongSaCommander_Godot4`)  
-> **Phiên bản hiện tại:** **`v5.0.1`** (mã nguồn chốt tại commit `bd8e1c8`)  
+> **Phiên bản hiện tại:** **`v6.0.0`**  
 > **Engine:** Godot `4.7.2-stable` (`4.7.2.stable.official.ed1daf0bf`) — Renderer `mobile` (`Metal` trên iOS, `Vulkan` trên Windows)  
 > **Physics:** `Jolt Physics`  
 > **Shell cục bộ:** Windows PowerShell 5.1 — **bắt buộc dùng `; if ($?) { ... }`, tuyệt đối không dùng `&&`**  
@@ -24,54 +24,59 @@
   ```powershell
   & "C:\Tools\Godot\Godot_v4.7.2-stable_win64_console.exe" --headless --path "C:\TruongSaCommander_Godot4" -- --bake-navmesh
   ```
-  Xuất ra [truong_sa_navmesh.tres](file:///C:/TruongSaCommander_Godot4/scenes/world/truong_sa_navmesh.tres).
+  Xuất ra [truong_sa_navmesh.tres](file:///C:/TruongSaCommander_Godot4/scenes/world/truong_sa_navmesh.tres) (`3,268` đỉnh / `4,624` đa giác).
 
 ---
 
-## 2. Quy Tắc Bất Biến Hiệu Năng Metal iOS & Trải Nghiệm V5.0.1 (60 FPS Guardrails)
+## 2. Quy Tắc Bất Biến Hiệu Năng Metal iOS & Chuẩn Trải Nghiệm V6.0 (60 FPS Guardrails)
 
 ### 2.1. Ánh Sáng Ngoài Trời, Nội Thất Cô Lập & 0 `LightmapGI`
 - **Đúng 1 `DirectionalLight3D` ngoài trời (`directional_shadow_max_distance <= 110m`):**
   - Dùng duy nhất 1 `DirectionalLight3D` (`SHADOW_PARALLEL_2_SPLITS`, `95m` ở mức chất lượng thấp / `110m` mức chuẩn) kết hợp `WorldEnvironment` (`atmospheric_sky.gdshader` + `ambient_light_sky_contribution = 0.62`).
-  - **Ngoài trời tuyệt đối 0 `OmniLight3D`/`SpotLight3D` bật mặc định.** Mọi đèn cột, đèn hàng hải, đèn chân đài đều dùng vật liệu phát sáng emissive. Chỉ cho phép đèn tầm ngắn **tắt mặc định** (`visible = false`) bên trong cabin đi bộ liền mạch của `CSB 8002` và `DK1/15` (chỉ bật khi Thủ Trưởng ở trong cabin).
-  - Tắt đổ bóng (`cast_shadow = SHADOW_CASTING_SETTING_OFF`) trên các tàu poly cao, 56 NPC, cầu vồng 3D, mặt biển và chi tiết nhỏ.
-- **0 `LightmapGI` — Chuẩn Nội Thất Cô Lập (`InteriorStage`):**
+  - **Ngoài trời tuyệt đối 0 `OmniLight3D`/`SpotLight3D` bật mặc định.** Toàn bộ đèn cổng Sở Chỉ Huy, đèn công trường & hồ quang hàn tại xưởng Molniya, đèn đỉnh & màn hình radar Tháp ATC 4 tầng, đèn trực thăng `EC225ModelBuilder`, đèn hàng hải đều dùng vật liệu emissive/unshaded. Chỉ cho phép đèn tầm ngắn **tắt mặc định** (`visible = false`) bên trong cabin đi bộ liền mạch của `CSB 8002` (tầng Buồng Lái `Y = 13.65m` & khoang trong) và `DK1/15` (chỉ bật khi Thủ Trưởng ở trong cabin).
+  - Tắt đổ bóng (`cast_shadow = SHADOW_CASTING_SETTING_OFF`) trên các tàu poly cao, cả 3 trực thăng `EC225ModelBuilder`, toàn bộ NPC (`LivingIslandAI` + 6 thợ xưởng `NavalDockyard` + 2 KSV Không Lưu Tháp ATC), hạt bọt/tia lửa `GPUParticles3D`, kính 360° Tháp ATC, mặt biển và chi tiết nhỏ.
+- **0 `LightmapGI` — Chuẩn Nội Thất Cô Lập (`InteriorStage`) & Cách Ly Layer 1/2:**
   - **Không dùng `LightmapGI`.** Toàn bộ 22 nội thất cô lập được nạp tại `InteriorStage` (`Y = -180m`) qua `InteriorManager`, sử dụng `InteriorVisualUtils` kết hợp 1–2 đèn động mềm cục bộ và ẩn hoàn toàn ngoại thất + `DirectionalLight3D` khi ở trong phòng.
-  - Riêng phòng điều hành `uav_ops` (#21) dùng cơ chế cách ly **Visual Layer 1 / Layer 2** để giữ đảo thật, đại dương và `UAV-01` sống trên Layer 1 cho Live Video Feed, trong khi phòng `uav_ops`, Thủ Trưởng và NPC phòng trực chỉ render trên Layer 2.
+  - **2 phòng dùng cơ chế cách ly Visual Layer 1 / Layer 2** (`InteriorManager._uses_live_layer_isolation`):
+    - **`uav_ops` (#21):** Giữ đảo thật, đại dương và `UAV-01` sống trên Layer 1 cho Live Video Feed; phòng điều hành, Thủ Trưởng và NPC trực chỉ render trên Layer 2.
+    - **`commander_home` (#1):** Giữ Quân Cảng & đại dương sống trên Layer 1 (đồng bộ khí quyển không bị sương đáy biển ở `Y = -180m`) cho 1 `SubViewport` nhẹ (`512×288`, `MSAA_DISABLED`, `positional_shadow_atlas_size = 0`, cập nhật `15 Hz`) chiếu trực tiếp qua 2 cửa sổ mặt Nam kèm hiệu ứng parallax mượt `±0.9m`, dọn sạch trong `_exit_tree()`.
 
-### 2.2. Ánh Sáng AgX & Vật Liệu Matte PBR Chuẩn Màn Hình iPhone
+### 2.2. Ánh Sáng AgX, Vật Liệu Matte PBR & 5 Cấp Độ Sóng Biển Đồng Bộ 1:1
 - **Tonemapping & Phơi sáng (`main_world.gd` + `GameState.gd`):**
-  - `tonemap_mode = 4` (`Environment.TONE_MAPPER_AGX`)
-  - `tonemap_exposure = 1.05`
+  - `tonemap_mode = 4` (`Environment.TONE_MAPPER_AGX`), `tonemap_exposure = 1.05`
   - Nắng đỉnh trưa `light_energy = 1.48` / ánh trăng đêm `0.46`
-  - `ambient_light_energy`: ngày `0.48` / hoàng hôn `0.42` / đêm `0.36` (bù sáng phản xạ mặt đất ven biển `ambient_light_color`, không để bóng đêm đen bệt)
-  - `glow_bloom = 0.0` vào ban ngày (`0.04` vào ban đêm để giữ hình ảnh trong trẻo, không lóa sương mù).
-- **Matte PBR cho toàn bộ công trình & tàu chiến ngoài trời:**
-  - `roughness = 0.72–0.84`, `metallic_specular = 0.16–0.24` — tuyệt đối không để bề mặt sơn tàu, bê tông hay thép bóng loáng như nhựa.
+  - `ambient_light_energy`: ngày `0.48` / hoàng hôn `0.42` / đêm `0.36`; `glow_bloom = 0.0` ban ngày (`0.04` ban đêm).
+- **Matte PBR cho toàn bộ công trình, trực thăng & tàu chiến ngoài trời:**
+  - `roughness = 0.72–0.84`, `metallic_specular = 0.16–0.24` — giữ chất sơn hải quân, bê tông, thép thật, không bóng nhựa.
+- **5 Cấp Độ Sóng Biển (`GameState.wave_scale_level` `0..4`) đồng bộ tuyệt đối CPU <-> GPU:**
+  - 5 cấp: `0` Êm Ả (`0.35x`), `1` Sóng Nhẹ (`0.65x`), `2` Tiêu Chuẩn (`1.00x`), `3` Sóng Lớn (`1.55x`), `4` Biển Động (`2.15x`), kẹp biên độ an toàn `[0.18m, 4.20m]` (`u_wave_height : hint_range(0.0, 4.5)`), chuyển cấp mượt `~1.2s`.
+  - Bộ giới hạn độ dốc Trochoidal (`sum(Q*k*A) <= 0.72`) khớp 1:1 giữa [OceanPhysics.gd](file:///C:/TruongSaCommander_Godot4/autoload/OceanPhysics.gd) và [gerstner_ocean.gdshader](file:///C:/TruongSaCommander_Godot4/shaders/gerstner_ocean.gdshader) đảm bảo **0 đỉnh sóng xoắn ngược / xuyên lưới** ngay cả ở Cấp 4 Bão `4.20m`.
 
 ### 2.3. Ngân Sách Draw Call, Batching CPU & Dung Lượng `.ipa`
-- **Ngân sách Draw Calls ngoài trời:** Luôn giữ **`< 300 Draw Calls`** trên mọi góc nhìn ngoài trời (mức đo thực tế `v5.0.1`: `57–282 DC`).
-- **Batch tĩnh bằng CPU (`0` GPU readback):** Gộp toàn bộ hình khối tĩnh kiến trúc, cầu cảng, thân tàu và trận địa bằng `WorldBuilderUtils.batch_static_meshes` / `SurfaceTool` cached `ArrayMesh` (mỗi lớp tàu lớn chỉ tiêu tốn ~6–16 Draw Calls).
-- **Gộp đối tượng lặp bằng `MultiMeshInstance3D`:** Cây xanh (Bàng Vuông, Phong Ba, Phi Lao), cỏ, cọc bích, khối Tetrapod, đèn đường băng, tiểu cảnh bờ biển bắt buộc dùng `MultiMeshInstance3D`.
-- **Điều hướng NPC & LOD:** 56 NPC dùng `NavigationServer3D` / `NavigationAgent3D` theo NavMesh nướng offline ([truong_sa_navmesh.tres](file:///C:/TruongSaCommander_Godot4/scenes/world/truong_sa_navmesh.tres)), giảm tần suất cập nhật theo khoảng cách và giữ zero-allocation trong `_physics_process`.
-- **Ngân sách dung lượng:** Bật nén VRAM `ETC2/ASTC` (`import_etc2_astc=true`), giữ texture hợp lý (`<= 1024²` hero, `<= 512²` prop), âm thanh tổng hợp PCM thuần GDScript (0 MB file nặng) để giữ tổng `.ipa` **`< 58 MB`** (dư địa lớn dưới trần `< 150 MB` của SideStore).
+- **Ngân sách Draw Calls 3D ngoài trời:** Luôn giữ **`< 300 3D Draw Calls`** trên mọi góc máy gameplay (đo thực tế GPU Vulkan `v6.0.0`: `36–297 3D DC`; `ATCTowerBuilder` `11 DC < 14`, `EC225ModelBuilder` `5 DC < 7`, `NavalDockyard` gộp 100% thiết bị tĩnh mới).
+- **Batch tĩnh bằng CPU (`0` GPU readback) & Bảo vệ Kính Trong Suốt:**
+  - Gộp hình khối tĩnh bằng `WorldBuilderUtils.batch_static_meshes` / `SurfaceTool` cached `ArrayMesh` (kính trong suốt 360° Tháp ATC, vọng gác Sở Chỉ Huy và cửa sổ sống bắt buộc gắn `set_meta("no_batch", true)` để không bị gộp mất độ trong suốt).
+- **Gộp đối tượng lặp bằng `MultiMeshInstance3D`:** Cây xanh, cỏ, cọc bích, khối Tetrapod, đèn đường băng, tiểu cảnh bờ biển, hàng rào song sắt Sở Chỉ Huy bắt buộc dùng `MultiMeshInstance3D`.
+- **Điều hướng NPC & LOD:** 60 NPC `LivingIslandAI` (gồm 4 chiến sĩ vệ binh `hq_guard_1..4` tại Sở Chỉ Huy) dùng `NavigationServer3D` theo NavMesh nướng offline; 6 kỹ sư xưởng `NavalDockyard` (`< 95m`) và 2 KSV Không Lưu Tháp ATC (`< 60m`) dùng `HumanoidRigHelper` không cần NavMesh, zero-allocation trong `_process`/`_physics_process`.
+- **Ngân sách dung lượng:** Nén VRAM `ETC2/ASTC` (`import_etc2_astc=true`), âm thanh tổng hợp PCM thuần GDScript (`0 MB` file nặng, đã loại bỏ tạp âm bíp cao tần & cân bằng tiếng sóng/động cơ êm dịu), giữ tổng `.ipa` **`< 58 MB`**.
 
 ### 2.4. Zero Unicode Emoji Trên iOS
-- **Tuyệt đối không dùng bất kỳ ký tự Unicode emoji nào** (kể cả ký hiệu biểu tượng hay mũi tên non-ASCII như `→`, `↔`) trong mọi file `.gd` của UI, HUD, Minimap, Tablet, nhãn 3D hay Toast thông báo (iOS font hệ thống / Godot fallback dễ vỡ ký tự hoặc lệch baseline).
-- Mọi biểu tượng bắt buộc lấy từ Autoload **`UIIcons`** (`res://autoload/UIIcons.gd`, 92 icon vector/procedural); ký tự mũi tên trong chuỗi chỉ dùng ASCII (`->`, `<->`).
+- **Tuyệt đối không dùng bất kỳ ký tự Unicode emoji nào** (kể cả ký hiệu biểu tượng hay mũi tên non-ASCII như `→`, `↔`) trong mọi file `.gd` của UI, HUD, Minimap, Tablet, nhãn 3D hay Toast thông báo.
+- Mọi biểu tượng bắt buộc lấy từ Autoload **`UIIcons`** (`res://autoload/UIIcons.gd`, **94** icon vector/procedural); ký tự mũi tên trong chuỗi chỉ dùng ASCII (`->`, `<->`).
 
-### 2.5. Cảm Ứng Đa Điểm & Safe-Area Landscape iOS
-- **Safe-Area & Kích thước nút chạm:** Mọi HUD tương tác phải tôn trọng `DisplayServer.get_display_safe_area()` (tránh Dynamic Island / tai thỏ và thanh Home Indicator), vùng chạm nút tối thiểu **`>= 44pt`**, toàn bộ khung nền HUD đặt `MOUSE_FILTER_IGNORE` để không cản cử chỉ vuốt xoay camera.
-- **Đa điểm thật (`InputEventScreenTouch` / `InputEventScreenDrag`):** Mọi nút giữ đồng thời với Joystick trái hoặc xoay camera phải (như `Ga`/`Phanh`, `+ALT`/`-ALT`, lái tàu/máy bay/UAV) **bắt buộc** xử lý trực tiếp qua `InputEventScreenTouch` theo `event.index` — **không phụ thuộc `BaseButton.button_down` đơn chạm**.
-- Giữ `pointing/emulate_touch_from_mouse=false` trong `project.godot` để không sinh sự kiện chạm trùng lặp trên desktop/iOS.
+### 2.5. Cảm Ứng Đa Điểm Đặc Thù Từng Phương Tiện & Safe-Area Landscape iOS
+- **Safe-Area & Vùng chạm:** Mọi HUD tương tác tôn trọng `DisplayServer.get_display_safe_area()`, nút chạm tối thiểu **`>= 44pt`**, khung nền đặt `MOUSE_FILTER_IGNORE`, giữ `pointing/emulate_touch_from_mouse=false`.
+- **Ẩn hoàn toàn Joystick 4 hướng khi lái phương tiện (`vehicle` / `submarine`), CHỈ hiện lại khi bật *Đi Dạo Khoang* (`onboard_walk`) trên `CSB 8002`:**
+  - **Xe Jeep UAZ-469 & Xuồng CQ-01 (`VehicleHUD`):** Cụm 2 nút rẽ đa chạm `TRÁI` / `PHẢI` (`>= 72×68pt`) + chỉ báo góc vô-lăng ở góc dưới-trái, cụm bàn đạp đa chạm `PHANH / LÙI` & `GA` ở góc dưới-phải; ẩn cả 2 cụm ở chế độ trực thăng `EC-225`.
+  - **Tàu `CSB 8002` & Tàu ngầm `Kilo 636` (`CSB8002HUD` / `SubmarineHUD`):** Cần ga `EOTThrottleSlider` bên trái + bánh lái đa chạm `RudderHelmControl` (`-35°..+35°`, 3 nút `TRÁI / GIỮA 0° / PHẢI`) ở góc dưới-phải (bẻ lái tuyệt đối không reset ga EOT) + 2 nút riêng `Chạy GPS` & `Neo Cảng`.
+  - **Camera tự động bám đuôi mượt:** Mọi phương tiện dùng `lerp_angle` tự động xoay `_orbit_yaw` về sau đuôi sau `1.35s` thả tay (`2.0s` cho `EC-225`); riêng Buồng Lái `CSB 8002` mở xoay trọn 360° (`wrapf(..., -PI, PI)`).
 
 ---
 
 ## 3. Quy Ước Kỹ Thuật, CI/CD & Đồng Bộ Tài Liệu
 
-- **Khóa phiên bản Godot CI:** `4.7.2-stable` khớp tuyệt đối giữa máy Windows cục bộ và runner `macos-latest` trên GitHub Actions ([build-ios-ipa.yml](file:///C:/TruongSaCommander_Godot4/.github/workflows/build-ios-ipa.yml)).
-- **iOS Unsigned Export (`export_presets.cfg`):**
-  - Bắt buộc giữ **`application/app_store_team_id="UNSIGNED01"`** cùng **`application/export_project_only=true`** trong [export_presets.cfg](file:///C:/TruongSaCommander_Godot4/export_presets.cfg) để Godot CLI xuất `.xcodeproj` sạch không báo thiếu Team ID; sau đó bước `xcodebuild` trên CI tự ghi đè `DEVELOPMENT_TEAM="" CODE_SIGNING_ALLOWED=NO` để đóng gói `.ipa` unsigned cho SideStore/AltStore mà không cần tài khoản Apple Developer trả phí.
-- **SideStore Source (`apps.json`):** Mọi bản phát hành gắn tag `v*` hoặc chạy `workflow_dispatch` đều tự động tạo GitHub Release đính kèm `TruongSaCommander-<ver>.ipa` và cập nhật `apps.json` (`version`, `date`, `downloadURL`, `size` chính xác theo byte) qua `scripts/update_apps_json.py`.
-- **Âm Thanh & Lưu Game:** `AudioManager` tổng hợp PCM thuần GDScript (dừng và giải phóng sạch stream trong `_exit_tree()` để đạt `0` ObjectDB leak); `SaveManager` tự lưu JSON (`user://truongsa_save.json`) khi ngủ, khi rời nội thất và khi iOS chuyển nền (`NOTIFICATION_APPLICATION_PAUSED`).
-- **Quy tắc chống lỗi thời tài liệu (Doc Sync Guardrail):** Bắt buộc rà soát và cập nhật đồng bộ cả 2 file **`GEMINI.md`** và **`PROJECT_CONTEXT.md`** ở bước chốt mọi bản Release (`v*.*.*`) **trước khi** gắn `git tag` và đẩy lên GitHub.
+- **Khóa phiên bản Godot CI:** `4.7.2-stable` khớp tuyệt đối giữa Windows cục bộ và runner `macos-latest` ([build-ios-ipa.yml](file:///C:/TruongSaCommander_Godot4/.github/workflows/build-ios-ipa.yml)).
+- **iOS Unsigned Export (`export_presets.cfg`):** Bắt buộc giữ **`application/app_store_team_id="UNSIGNED01"`** cùng **`application/export_project_only=true`** trong [export_presets.cfg](file:///C:/TruongSaCommander_Godot4/export_presets.cfg).
+- **SideStore Source (`apps.json`):** Mọi bản phát hành gắn tag `v*` tự động dựng GitHub Release đính kèm `TruongSaCommander-<ver>.ipa` và cập nhật `apps.json` qua `scripts/update_apps_json.py`.
+- **Âm Thanh & Lưu Game:** `AudioManager` tổng hợp PCM thuần GDScript (giải phóng sạch trong `_exit_tree()` -> `0` ObjectDB leak); `SaveManager` tự lưu JSON (`user://truongsa_save.json`, bảo toàn `wave_scale_level` với mặc định `2` cho save cũ v4/v5, hỗ trợ lưu an toàn trên tầng 4 Tháp ATC, khuôn viên Sở Chỉ Huy và khu xưởng Zone B Molniya).
+- **Quy tắc chống lỗi thời tài liệu (Doc Sync Guardrail):** Bắt buộc rà soát và cập nhật đồng bộ cả **`GEMINI.md`** và **`PROJECT_CONTEXT.md`** ở bước chốt mọi bản Release (`v*.*.*`) **trước khi** gắn `git tag` và đẩy lên GitHub.

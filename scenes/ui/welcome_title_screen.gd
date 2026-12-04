@@ -86,7 +86,7 @@ func _build_ui() -> void:
 
 	# Subtitle + Release Version Badge
 	var sub := Label.new()
-	sub.text = "v5.0.0 — Hạm Đội Trường Sa: CSB 8002, Kilo 636 & Đảo Xanh Chân Thật"
+	sub.text = "v6.0.0 — Hạm Đội & Thế Giới Sống: Buồng Lái 360°, EC-225 & Tháp ATC 4 Tầng"
 	sub.add_theme_font_size_override("font_size", 14)
 	sub.add_theme_color_override("font_color", Color(0.72, 0.88, 1.0))
 	sub.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -125,7 +125,7 @@ func _build_ui() -> void:
 
 	# Footer badge
 	var footer := Label.new()
-	footer.text = "v5.0.0 · 75 NPC 24h · CSB 8002, Kilo 636 & 3 Mini-Game"
+	footer.text = "v6.0.0 · 5 Cấp Sóng Biển · GPS Tự Hành · CSB 8002, Kilo 636 & 3 Mini-Game"
 	footer.add_theme_font_size_override("font_size", 11)
 	footer.add_theme_color_override("font_color", Color(0.62, 0.74, 0.86, 0.88))
 	footer.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER

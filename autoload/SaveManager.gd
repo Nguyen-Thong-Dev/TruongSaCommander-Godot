@@ -457,8 +457,8 @@ func _resolve_safe_exterior_pos(raw_pos: Vector3) -> Vector3:
 	if island_t <= 1.00 and raw_pos.y >= 2.15 and raw_pos.y <= 32.0:
 		return Vector3(raw_pos.x, maxf(raw_pos.y, 2.48), raw_pos.z)
 
-	# 3. Valid harbor piers, Mainland Port, Finger Piers 1-3, Drydock, or Fishing Lock Quays
-	var on_naval_piers := (raw_pos.x >= -95.0 and raw_pos.x <= 320.0 and raw_pos.z >= -120.0 and raw_pos.z <= 115.0)
+	# 3. Valid harbor piers, Mainland Port, Finger Piers 1-3, Drydock, Zone B Shipyard, or Fishing Lock Quays
+	var on_naval_piers := (raw_pos.x >= -95.0 and raw_pos.x <= 355.0 and raw_pos.z >= -120.0 and raw_pos.z <= 115.0)
 	var on_fishing_quay := (raw_pos.x >= -295.0 and raw_pos.x <= -140.0 and raw_pos.z >= -145.0 and raw_pos.z <= -36.0)
 	if (on_naval_piers or on_fishing_quay) and raw_pos.y >= 2.20 and raw_pos.y <= 18.0:
 		return raw_pos
