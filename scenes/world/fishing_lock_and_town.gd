@@ -2,7 +2,7 @@ extends Node3D
 class_name FishingLockAndTown
 
 ## SW Fishermen's Logistics Lock (basin x in [-285,-148], z in [-118,-42], 26m mouth at (-285,-78))
-## + 4 TauCa.glb Fishing Boats on live 24h schedule (depart 05:30, return ~15:00, visibility_range_end LOD)
+## + 4 Procedural Fishing Boats (FishingBoatBuilder) on live 24h schedule (depart 05:30, return ~15:00, visibility_range_end LOD)
 ## + Complete Truong Sa Residential Town (6 red-roof homes, School, Medical Clinic at (-124,-168),
 ##   Vegetable Garden, Cultural Hall (-218,-218), Cafe (-218,-172), Meteo Station (-174,-257), Solar/RO (-242,-246)).
 
@@ -387,10 +387,6 @@ func _build_boat_mooring_and_gangway_rig(boat_name: String, lines: Array, gw_qua
 
 
 func _build_fishing_fleet_4_boats() -> void:
-	var boat_packed := load("res://assets/models/TauCa.glb") as PackedScene
-	if boat_packed == null:
-		return
-
 	var qy := OceanPhysics.FISHING_QUAY_Y # 2.65m
 	var bol_y := qy + 0.38                # 3.03m yellow bollard mooring collar height
 
@@ -399,7 +395,9 @@ func _build_fishing_fleet_4_boats() -> void:
 	# All departure/return polylines route cleanly south of FishingJettySpur (z >= -62) & through mouth (-294, -78)!
 	var configs: Array[Dictionary] = [
 		{
-			"name": "FishingBoat_KH901",
+			"name": "FishingBoat_KH902",
+			"reg_code": "KH-902",
+			"variant": 2,
 			"berth": Vector2(-178.0, -113.5),
 			"berth_yaw": PI * 0.5,
 			"route": [Vector2(-178.0, -113.5), Vector2(-176.0, -104.0), Vector2(-176.0, -64.0), Vector2(-214.0, -62.0), Vector2(-248.0, -74.0), Vector2(-294.0, -78.0)],
@@ -417,6 +415,8 @@ func _build_fishing_fleet_4_boats() -> void:
 		},
 		{
 			"name": "FishingBoat_QNg918",
+			"reg_code": "QNg-918",
+			"variant": 0,
 			"berth": Vector2(-229.0, -113.5),
 			"berth_yaw": PI * 0.5,
 			"route": [Vector2(-229.0, -113.5), Vector2(-240.0, -104.0), Vector2(-258.0, -82.0), Vector2(-294.0, -78.0)],
@@ -433,7 +433,9 @@ func _build_fishing_fleet_4_boats() -> void:
 			"gw_boat": Vector3(-227.0, qy + 0.02, -116.10),
 		},
 		{
-			"name": "FishingBoat_BD942",
+			"name": "FishingBoat_BD954",
+			"reg_code": "BĐ-954",
+			"variant": 1,
 			"berth": Vector2(-201.5, -90.0),
 			"berth_yaw": PI,
 			"route": [Vector2(-201.5, -90.0), Vector2(-196.0, -76.0), Vector2(-202.0, -62.0), Vector2(-224.0, -61.0), Vector2(-252.0, -74.0), Vector2(-294.0, -78.0)],
@@ -450,7 +452,9 @@ func _build_fishing_fleet_4_boats() -> void:
 			"gw_boat": Vector3(-204.10, qy + 0.02, -92.0),
 		},
 		{
-			"name": "FishingBoat_PY964",
+			"name": "FishingBoat_PY936",
+			"reg_code": "PY-936",
+			"variant": 3,
 			"berth": Vector2(-218.5, -90.0),
 			"berth_yaw": PI,
 			"route": [Vector2(-218.5, -90.0), Vector2(-226.0, -76.0), Vector2(-254.0, -75.0), Vector2(-294.0, -78.0)],
@@ -476,10 +480,11 @@ func _build_fishing_fleet_4_boats() -> void:
 		anchor.rotation = Vector3(0.0, float(cfg["berth_yaw"]), 0.0)
 		add_child(anchor)
 
-		var inst := boat_packed.instantiate() as Node3D
+		var inst := FishingBoatBuilder.create_fishing_boat(
+			str(cfg["reg_code"]),
+			int(cfg["variant"])
+		)
 		anchor.add_child(inst)
-		# Normalize 24m fishing vessel with visibility_range_end = 420m LOD for Metal 60 FPS!
-		WorldBuilderUtils.normalize_ship_glb(inst, 24.0, -0.45, PI * 0.5, 420.0)
 
 		var rig_info := _build_boat_mooring_and_gangway_rig(
 			str(cfg["name"]),
