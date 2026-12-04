@@ -823,12 +823,19 @@ func _connect_ui_and_player() -> void:
 			_csb8002_hud.rudder_changed.connect(_csb8002.set_touch_rudder)
 		if _csb8002.has_signal("walk_mode_changed") and not _csb8002.walk_mode_changed.is_connected(_on_csb8002_walk_mode_changed):
 			_csb8002.walk_mode_changed.connect(_on_csb8002_walk_mode_changed)
+		if _csb8002.has_signal("gps_pin_needed") and not _csb8002.gps_pin_needed.is_connected(_on_marine_gps_pin_needed):
+			_csb8002.gps_pin_needed.connect(_on_marine_gps_pin_needed)
 		if not _csb8002_hud.tablet_requested.is_connected(_open_tablet_tab):
 			_csb8002_hud.tablet_requested.connect(_open_tablet_tab)
 		if not _csb8002_hud.photo_mode_requested.is_connected(_hud.open_photo_mode):
 			_csb8002_hud.photo_mode_requested.connect(_hud.open_photo_mode)
 		if not _csb8002_hud.exit_vessel_pressed.is_connected(_exit_active_vehicle):
 			_csb8002_hud.exit_vessel_pressed.connect(_exit_active_vehicle)
+
+	if _ssn189 != null and _ssn189.has_signal("gps_pin_needed") and not _ssn189.gps_pin_needed.is_connected(_on_marine_gps_pin_needed):
+		_ssn189.gps_pin_needed.connect(_on_marine_gps_pin_needed)
+	if _cq_boat != null and _cq_boat.has_signal("gps_pin_needed") and not _cq_boat.gps_pin_needed.is_connected(_on_marine_gps_pin_needed):
+		_cq_boat.gps_pin_needed.connect(_on_marine_gps_pin_needed)
 
 	# UAVPilotHUD signals (UAV-01 Trinh Sát Biển Đảo & Flycam Cá Nhân Thủ Trưởng)
 	if _uav_hud != null:
@@ -1694,11 +1701,26 @@ func _on_chauffeur_dest_selected(dest_idx: int) -> void:
 			_hud.set_chauffeur_status(_commander_jeep.get_orderly_status_text(), dest_idx)
 
 
+func _on_marine_gps_pin_needed() -> void:
+	_open_tablet_tab(0)
+	var msg := "Hãy chạm chọn điểm trên biển và bấm Ghim GPS!"
+	if _tablet != null and _tablet.has_method("show_map_hint"):
+		_tablet.call("show_map_hint", msg)
+	if _hud != null:
+		_hud.show_toast(msg, 4.5, "gps")
+
+
 func _on_gps_changed(active: bool, label: String, world_pos: Vector3) -> void:
 	if active and _active_vehicle == _commander_jeep and _commander_jeep != null and _commander_jeep.is_chauffeur_mode():
 		var lbl := label if not label.is_empty() else "Điểm GPS đã ghim"
 		if _commander_jeep.set_chauffeur_destination(world_pos, lbl, -1):
 			_hud.set_chauffeur_status(_commander_jeep.get_orderly_status_text(), -1)
+	elif active and (_active_vehicle == _csb8002 or _active_vehicle == _ssn189 or _active_vehicle == _cq_boat):
+		var hint := "Đã ghim GPS! Bấm nút [Chạy GPS] trên bảng lái để tàu tự hành tới điểm đã chọn."
+		if _tablet != null and _tablet.has_method("show_map_hint"):
+			_tablet.call("show_map_hint", hint)
+		if _hud != null:
+			_hud.show_toast(hint, 5.0, "gps")
 
 
 func _on_sit_chill_started(seat_info: Dictionary) -> void:

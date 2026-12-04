@@ -187,6 +187,7 @@ func save_game(reason: String = "manual") -> bool:
 		"time_of_day": GameState.time_of_day,
 		"day_count": GameState.day_count,
 		"weather": GameState.weather,
+		"wave_scale_level": GameState.wave_scale_level,
 		"stamina": GameState.stamina,
 		"prestige": GameState.prestige,
 		"morale": GameState.morale,
@@ -255,6 +256,7 @@ func load_game() -> bool:
 	GameState.set_time_hours(float(d.get("time_of_day", 6.75)))
 	GameState.day_count = int(d.get("day_count", 1))
 	GameState.set_weather(str(d.get("weather", "calm")), true)
+	GameState.set_wave_scale_level(int(d.get("wave_scale_level", 2)), true)
 	GameState.set_stamina(float(d.get("stamina", 95.0)))
 	GameState.prestige = clampf(float(d.get("prestige", 85.0)), 0.0, 100.0)
 	GameState.morale = clampf(float(d.get("morale", 80.0)), 0.0, 100.0)

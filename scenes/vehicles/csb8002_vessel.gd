@@ -17,6 +17,7 @@ signal vessel_announcement(msg: String)
 signal disembark_requested()
 signal nautical_chart_requested()
 signal walk_mode_changed(is_walking: bool)
+signal gps_pin_needed()
 
 const BUILDER_SCRIPT_PATH: String = "res://scenes/vehicles/csb8002_model_builder.gd"
 const BERTH_POS := Vector3(236.5, 0.0, 58.0)
@@ -115,6 +116,8 @@ var _roll_rad: float = 0.0
 var _heave_vel: float = 0.0
 var _pitch_vel: float = 0.0
 var _roll_vel: float = 0.0
+var _bow_slam_factor: float = 0.0
+var _wake_curve: float = 0.0
 var _world_vel: Vector3 = Vector3.ZERO
 var _prev_world_pos: Vector3 = BERTH_POS
 var _throttle_override: float = 0.0
@@ -193,7 +196,7 @@ var _wc_pts_buf: PackedVector3Array = PackedVector3Array()
 
 # Bow Spray & Wake
 var _wake_root: Node3D = null
-var _wake_mat: StandardMaterial3D = null
+var _wake_mat: ShaderMaterial = null
 var _bow_spray_l: GPUParticles3D = null
 var _bow_spray_r: GPUParticles3D = null
 
@@ -775,24 +778,41 @@ func _create_water_impact_mist(node_name: String) -> GPUParticles3D:
 func _build_bow_wake_and_spray() -> void:
 	_wake_root = Node3D.new()
 	_wake_root.name = "CSB8002WakeFoam"
+	_wake_root.position = Vector3(0.0, 0.0, 31.0)
 	add_child(_wake_root)
 
-	_wake_mat = StandardMaterial3D.new()
-	_wake_mat.albedo_color = Color(0.95, 0.99, 1.0, 0.0)
-	_wake_mat.albedo_texture = WorldBuilderUtils.load_tex("wake_v_foam.png")
-	_wake_mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
-	_wake_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	_wake_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	_wake_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
-	_wake_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	# V6.0 Wave 2: Parabolic rudder-curved wake ribbon shader (1 DC, zero CPU alloc!)
+	var wake_shader := Shader.new()
+	wake_shader.code = """
+shader_type spatial;
+render_mode unshaded, cull_disabled, depth_draw_never;
+uniform sampler2D u_tex : source_color, filter_linear_mipmap_anisotropic;
+uniform float u_alpha = 0.0;
+uniform float u_curve = 0.0;
+void vertex() {
+	float t = clamp(UV.y, 0.0, 1.0);
+	VERTEX.x -= u_curve * t * t * 22.0;
+}
+void fragment() {
+	vec4 tex = texture(u_tex, UV);
+	ALBEDO = vec3(0.95, 0.99, 1.0) * tex.rgb;
+	ALPHA = tex.a * u_alpha;
+}
+"""
+	_wake_mat = ShaderMaterial.new()
+	_wake_mat.shader = wake_shader
 	_wake_mat.render_priority = 1
+	_wake_mat.set_shader_parameter("u_tex", WorldBuilderUtils.load_tex("wake_v_foam.png"))
+	_wake_mat.set_shader_parameter("u_alpha", 0.0)
+	_wake_mat.set_shader_parameter("u_curve", 0.0)
 
 	var wm := PlaneMesh.new()
 	wm.size = Vector2(22.0, 74.0)
+	wm.subdivide_depth = 10
 	wm.material = _wake_mat
 	var wake_mi := MeshInstance3D.new()
 	wake_mi.mesh = wm
-	wake_mi.position = Vector3(0.0, 0.14, 68.0)
+	wake_mi.position = Vector3(0.0, 0.14, 37.0)
 	wake_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	wake_mi.visibility_range_end = 420.0
 	_wake_root.add_child(wake_mi)
@@ -1150,9 +1170,10 @@ func _step_manual_dynamics(dt: float, throttle: float, steer_in: float) -> void:
 		target_spd = throttle * MAX_FORWARD_MPS
 	elif throttle < -0.02:
 		target_spd = throttle * MAX_REVERSE_MPS
-	# Authentic hydrodynamic rudder drag (~12% speed loss during hard turns!)
+	# Authentic hydrodynamic rudder drag (~12% during hard turns) + head-sea wave slam drag!
 	var turn_drag := 1.0 - absf(_rudder) * 0.12
-	target_spd *= turn_drag
+	var head_sea_drag := 1.0 - clampf(_bow_slam_factor * 0.22, 0.0, 0.18)
+	target_spd *= turn_drag * head_sea_drag
 
 	# Dignified 2,400-ton Coast Guard cutter acceleration & hydrodynamic drag
 	var accel := 2.45 if absf(target_spd) > absf(_speed_mps) else 1.85
@@ -1200,6 +1221,8 @@ func _sync_transform_and_wake(dt: float) -> void:
 		_heave_vel = 0.0
 		_pitch_vel = 0.0
 		_roll_vel = 0.0
+		_bow_slam_factor = 0.0
+		_wake_curve = 0.0
 		rotation = Vector3(0.0, BERTH_YAW, 0.0)
 	else:
 		# Smooth ramp into 4-Point Multi-Point Buoyancy (80.0m x 12.5m: half_len=34.0, half_beam=5.6)
@@ -1213,30 +1236,41 @@ func _sync_transform_and_wake(dt: float) -> void:
 				34.0,
 				5.6
 			)
-		var target_y := b4.x * _buoyancy_blend
-		_heave_vel += ((target_y - global_position.y) * 8.2 - _heave_vel * 4.8) * dt
+		var spd_norm_live := clampf(absf(_speed_mps) / MAX_FORWARD_MPS, 0.0, 1.0)
+		var fwd_spd_pos := clampf(maxf(_speed_mps, 0.0) / MAX_FORWARD_MPS, 0.0, 1.0)
+		# V6.0 Wave 2: Bow slam into oncoming crests -> inertial pitch lift, head-sea drag & dynamic bow spray bursts!
+		var raw_bow_slam := maxf(0.0, b4.w - b4.x) * fwd_spd_pos * _buoyancy_blend
+		_bow_slam_factor = lerpf(_bow_slam_factor, raw_bow_slam, clampf(dt * 4.5, 0.0, 1.0))
+
+		var target_y := (b4.x + clampf(_bow_slam_factor * 0.12, 0.0, 0.24)) * _buoyancy_blend
+		_heave_vel += ((target_y - global_position.y) * 7.8 - _heave_vel * 4.6) * dt
 		global_position.y += _heave_vel * dt
 
-		var wave_pitch := clampf(b4.y * 0.62 * _buoyancy_blend, -0.095, 0.095)
-		var wave_roll := clampf(b4.z * 0.52 * _buoyancy_blend, -0.11, 0.11)
+		# Expanded 2,400-ton Coast Guard cutter wave motion (pitch ±8.3°, roll ±9.5°) with smooth spring-damper inertia
+		var wave_pitch := clampf(b4.y * 0.88 * _buoyancy_blend, -0.145, 0.145)
+		var wave_roll := clampf(b4.z * 0.82 * _buoyancy_blend, -0.165, 0.165)
 		var fwd_norm := clampf(_speed_mps / MAX_FORWARD_MPS, -0.35, 1.0)
 		# Authentic surface displacement-hull OUTWARD heel:
 		# Turning right (_rudder > 0, -yaw) heels outward to port (+rotation.z, ~6.6 deg max!)
 		var turn_heel := _rudder * fwd_norm * 0.115
-		var bow_lift := clampf(fwd_norm * 0.018, 0.0, 0.02)
+		var bow_lift := clampf(fwd_norm * 0.018, 0.0, 0.022)
+		var slam_pitch := clampf(_bow_slam_factor * 0.058 - maxf(0.0, -_heave_vel) * 0.010 * fwd_spd_pos, -0.032, 0.052)
 		var accel_mps2 := (_speed_mps - _prev_speed_mps) / maxf(dt, 0.008)
 		_prev_speed_mps = _speed_mps
 		var pitch_accel := clampf(accel_mps2 * 0.0045, -0.025, 0.032)
 
-		var target_pitch := wave_pitch + bow_lift + pitch_accel
+		var target_pitch := wave_pitch + bow_lift + slam_pitch + pitch_accel
 		var target_roll := wave_roll + turn_heel
-		_pitch_vel += ((target_pitch - _pitch_rad) * 8.5 - _pitch_vel * 5.0) * dt
-		_roll_vel += ((target_roll - _roll_rad) * 8.5 - _roll_vel * 5.0) * dt
-		_pitch_rad = clampf(_pitch_rad + _pitch_vel * dt, -0.16, 0.16)
-		_roll_rad = clampf(_roll_rad + _roll_vel * dt, -0.18, 0.18)
+		_pitch_vel += ((target_pitch - _pitch_rad) * 7.6 - _pitch_vel * 4.7) * dt
+		_roll_vel += ((target_roll - _roll_rad) * 7.4 - _roll_vel * 4.6) * dt
+		_pitch_rad = clampf(_pitch_rad + _pitch_vel * dt, -0.20, 0.20)
+		_roll_rad = clampf(_roll_rad + _roll_vel * dt, -0.22, 0.22)
 
 		rotation_order = EULER_ORDER_YXZ
 		rotation = Vector3(_pitch_rad, _yaw, _roll_rad)
+		_wake_curve = lerpf(_wake_curve, _rudder * clampf(fwd_norm, -0.45, 1.0), clampf(dt * 1.9, 0.0, 1.0))
+		if spd_norm_live < 0.02:
+			_wake_curve = lerpf(_wake_curve, 0.0, clampf(dt * 3.0, 0.0, 1.0))
 
 	# Drive Ocean Shader Kelvin V-Wake via GameState.aux_* whenever moving or controlled!
 	var spd_abs := absf(_speed_mps)
@@ -1245,19 +1279,24 @@ func _sync_transform_and_wake(dt: float) -> void:
 		_game_state.aux_dir = fwd2.normalized()
 		_game_state.aux_speed = spd_abs
 
-	# Surface foam ribbon & bow spray particles
+	# Surface curved foam ribbon & dynamic wave-scaled bow spray particles
+	var wave_h: float = float(_game_state.wave_height) if _game_state != null else 0.62
+	var spd_ratio := clampf(spd_abs / MAX_FORWARD_MPS, 0.0, 1.0)
 	var wake_alpha := clampf((spd_abs - 0.8) / 8.5, 0.0, 0.72)
 	if _wake_mat != null:
-		_wake_mat.albedo_color.a = wake_alpha
+		_wake_mat.set_shader_parameter("u_alpha", wake_alpha)
+		_wake_mat.set_shader_parameter("u_curve", _wake_curve)
 	if _wake_root != null:
 		_wake_root.visible = wake_alpha > 0.02
-	var spraying := (not _is_moored_at_berth) and spd_abs > 3.2
-	if _bow_spray_l != null:
-		_bow_spray_l.emitting = spraying
-		_bow_spray_l.visible = not _is_moored_at_berth and (spraying or spd_abs > 1.0)
-	if _bow_spray_r != null:
-		_bow_spray_r.emitting = spraying
-		_bow_spray_r.visible = not _is_moored_at_berth and (spraying or spd_abs > 1.0)
+	var spray_intensity := clampf(spd_ratio * (0.35 + wave_h * 0.65) + _bow_slam_factor * 0.85, 0.0, 1.45)
+	var spraying := (not _is_moored_at_berth) and (spd_abs > 2.2 or (_bow_slam_factor > 0.12 and spd_abs > 1.0))
+	for sp in [_bow_spray_l, _bow_spray_r]:
+		if sp != null:
+			sp.emitting = spraying
+			sp.visible = (not _is_moored_at_berth) and (spraying or spd_abs > 0.9)
+			if spraying:
+				sp.amount_ratio = clampf(spray_intensity, 0.20, 1.0)
+				sp.speed_scale = lerpf(0.85, 1.95, clampf(spray_intensity / 1.35, 0.0, 1.0))
 
 
 # ==============================================================================
@@ -1418,19 +1457,39 @@ func start_autopilot_patrol(mode: String = "patrol") -> void:
 		_play_ship_horn()
 
 
+func start_gps_autopilot(target_xz: Vector2, label: String = "") -> void:
+	var cur := Vector2(global_position.x, global_position.z)
+	var route: Array[Vector2] = []
+	if _ocean_physics != null and _ocean_physics.has_method("build_safe_marine_route"):
+		route = _ocean_physics.call("build_safe_marine_route", cur, target_xz, false)
+	if route.is_empty():
+		route = [target_xz]
+	var final_wp := route[route.size() - 1]
+	_ap_mode = "gps"
+	_ap_timer = 0.0
+	_rescue_arrival_announced = false
+	autopilot_mission = true
+	_use_throttle_override = false
+	_throttle_override = 0.0
+	_ap_route = route
+	_ap_wp_idx = 0
+	_ap_phase = 1 if _is_moored_at_berth else 2
+	_ap_mission_label = "Tự Lái GPS" if label.is_empty() else ("GPS: " + label)
+	if _ap_phase == 1:
+		_play_ship_horn()
+	var tag := ("[%s] " % label) if not label.is_empty() else ""
+	vessel_announcement.emit("[CSB 8002] Thuyền Phó AI: Bắt đầu tự lái tới điểm định vị GPS %s(%.0f, %.0f)!" % [tag, final_wp.x, final_wp.y])
+
+
 func _build_safe_return_route(cur: Vector2) -> Array[Vector2]:
 	var wps: Array[Vector2] = []
-	# If north of Truong Sa island, route cleanly around East breakwater side first
-	if cur.y < -60.0:
-		if cur.x < 120.0:
-			wps.append(Vector2(-380.0, 145.0))
-			wps.append(Vector2(40.0, 240.0))
-		else:
-			wps.append(Vector2(450.0, -80.0))
-			wps.append(Vector2(430.0, 210.0))
-	elif cur.x > 330.0 and cur.y < 145.0:
-		wps.append(Vector2(420.0, 200.0))
-	wps.append(Vector2(246.0, 185.0))
+	var approach_gate := Vector2(246.0, 185.0)
+	if cur.distance_to(approach_gate) > 55.0 and _ocean_physics != null and _ocean_physics.has_method("build_safe_marine_route"):
+		var routed: Array[Vector2] = _ocean_physics.call("build_safe_marine_route", cur, approach_gate, false)
+		for wp in routed:
+			wps.append(wp)
+	else:
+		wps.append(approach_gate)
 	wps.append(Vector2(236.5, 118.0))
 	wps.append(Vector2(BERTH_POS.x, BERTH_POS.z))
 	return wps
@@ -1472,7 +1531,7 @@ func _step_ai_autopilot(dt: float) -> void:
 		var dist := to_wp.length()
 
 		var is_last := (_ap_wp_idx >= _ap_route.size() - 1)
-		var reach_r := 14.0 if (_ap_mode == "return" and is_last) else 28.0
+		var reach_r := 14.0 if (_ap_mode == "return" and is_last) else (20.0 if (_ap_mode == "gps" and is_last) else 28.0)
 		if dist < reach_r:
 			_ap_wp_idx += 1
 			if _ap_wp_idx >= _ap_route.size():
@@ -1481,6 +1540,11 @@ func _step_ai_autopilot(dt: float) -> void:
 				elif _ap_mode == "dk1":
 					_ap_wp_idx = 3  # Continuous wide patrol circle around DK1/15!
 					vessel_announcement.emit("[HẠM ĐỘI] CSB 8002 đã tới vùng biển Nhà Giàn DK1/15 — duy trì vòng tuần tra bảo vệ!")
+				elif _ap_mode == "gps":
+					_ap_phase = 3
+					_ap_mission_label = "Giữ Vị Trí GPS"
+					vessel_announcement.emit("[CSB 8002] Đã tới điểm định vị GPS! Tàu giảm tốc về 0 kt và giữ vị trí an toàn.")
+					return
 				elif _ap_mode == "rescue":
 					_ap_phase = 3
 					if not _rescue_arrival_announced:
@@ -1500,9 +1564,11 @@ func _step_ai_autopilot(dt: float) -> void:
 		_rudder = clampf(-yaw_err * 1.15, -1.0, 1.0)
 		_yaw = wrapf(_yaw + clampf(yaw_err, -0.36 * dt, 0.36 * dt), -PI, PI)
 
-		# Cruising ~9.8 m/s (~19 knots) during patrol/DK1, brisk 12.2 m/s (~23.7 kt) on rescue, gentle docking approach
-		var cruise_spd := 9.8 if _ap_mode != "rescue" else 12.2
-		if _ap_mode == "return" and _ap_wp_idx >= _ap_route.size() - 2:
+		# Cruising ~9.8 m/s (~19 knots) during patrol/DK1, ~10.8 m/s (~21 kt) on GPS, brisk 12.2 m/s on rescue, gentle docking approach
+		var cruise_spd := 10.8 if _ap_mode == "gps" else (9.8 if _ap_mode != "rescue" else 12.2)
+		if _ap_mode == "gps" and is_last and dist < 95.0:
+			cruise_spd = clampf(dist * 0.14, 2.2, 10.8)
+		elif _ap_mode == "return" and _ap_wp_idx >= _ap_route.size() - 2:
 			cruise_spd = clampf(dist * 0.18, 3.0, 7.2)
 		if absf(yaw_err) > 0.85:
 			cruise_spd *= 0.48
@@ -2446,8 +2512,16 @@ func trigger_action(action_id: String) -> void:
 			start_autopilot_patrol("dk1")
 		"autopilot_rescue":
 			start_autopilot_patrol("rescue")
-		"autopilot_return":
+		"autopilot_return", "return_berth":
 			start_autopilot_patrol("return")
+		"gps_auto", "autopilot_gps":
+			if autopilot_mission and _ap_mode == "gps":
+				start_autopilot_patrol("stop")
+			elif _game_state != null and bool(_game_state.gps_active):
+				var gp: Vector3 = _game_state.gps_target
+				start_gps_autopilot(Vector2(gp.x, gp.z), str(_game_state.gps_label))
+			else:
+				gps_pin_needed.emit()
 		"autopilot_stop":
 			start_autopilot_patrol("stop")
 		"throttle_full":
@@ -2606,6 +2680,15 @@ func restore_save_state(data: Dictionary) -> void:
 			_ap_route = AUTOPILOT_RESCUE_WPS.duplicate()
 		"return":
 			_ap_route = _build_safe_return_route(Vector2(global_position.x, global_position.z))
+		"gps":
+			if _game_state != null and bool(_game_state.gps_active):
+				var gp: Vector3 = _game_state.gps_target
+				_ap_route = _ocean_physics.call("build_safe_marine_route", Vector2(global_position.x, global_position.z), Vector2(gp.x, gp.z), false) if (_ocean_physics != null and _ocean_physics.has_method("build_safe_marine_route")) else [Vector2(gp.x, gp.z)]
+			else:
+				autopilot_mission = false
+				_ap_mode = ""
+				_ap_phase = 0
+				_ap_route = AUTOPILOT_PATROL_WPS.duplicate()
 		_:
 			_ap_route = AUTOPILOT_PATROL_WPS.duplicate()
 	_ap_wp_idx = clampi(int(data.get("ap_wp_idx", 0)), 0, maxi(0, _ap_route.size() - 1))

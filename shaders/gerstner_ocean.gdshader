@@ -15,7 +15,7 @@ uniform sampler2D u_ocean_normal : hint_normal, filter_linear_mipmap_anisotropic
 uniform sampler2D u_foam_tex : filter_linear_mipmap_anisotropic, repeat_enable;
 
 uniform float u_time = 0.0;
-uniform float u_wave_height : hint_range(0.0, 3.5) = 0.62;
+uniform float u_wave_height : hint_range(0.0, 4.5) = 0.62;
 uniform float u_battery_saver : hint_range(0.0, 1.0) = 0.0;
 
 uniform vec3 u_sun_dir = vec3(0.85, 0.28, -0.44);
@@ -381,14 +381,21 @@ void fragment() {
 			dk1_foam = leg_ring * leg_pulse * (0.5 + 0.5 * foam_lace);
 		}
 
-		// 6e. Rich Breaking Wave Crest Whitecaps
-		float crest_signal = v_crest_foam + smoothstep(0.45, 1.55, v_wave_y) * 0.42 + u_storm_factor * 0.28;
-		float whitecap = smoothstep(0.28, 0.72, crest_signal + (foam_lace - 0.44) * 0.42)
-			* (0.38 + 0.62 * max(u_storm_factor, smoothstep(0.9, 2.2, u_wave_height)))
-			* (0.42 + 0.58 * foam_lace);
+		// 6e. Rich Breaking Wave Crest Whitecaps (V6.0 W2: responsive across 5 wave levels 0.18m..4.20m!)
+		float calm_wave_damp = smoothstep(0.24, 0.56, u_wave_height);
+		float high_wave_boost = smoothstep(1.38, 3.10, u_wave_height);
+		float crest_signal = v_crest_foam + smoothstep(0.42, 1.48, v_wave_y) * (0.42 + high_wave_boost * 0.34) + u_storm_factor * 0.28 + high_wave_boost * 0.24;
+		float whitecap = clamp(
+			smoothstep(0.28 - high_wave_boost * 0.06, 0.72 - high_wave_boost * 0.10, crest_signal + (foam_lace - 0.44) * 0.42)
+			* calm_wave_damp
+			* (0.38 + 0.62 * max(u_storm_factor, smoothstep(0.85, 2.05, u_wave_height)) + high_wave_boost * 0.28)
+			* (0.42 + 0.58 * foam_lace),
+			0.0,
+			1.0
+		);
 
-		// 6f. Wind-Driven Langmuir Foam Streaks (elongated foam ribbons aligned to storm wind!)
-		float langmuir_enable = max(smoothstep(0.25, 0.85, u_storm_factor), smoothstep(1.2, 2.4, u_wave_height));
+		// 6f. Wind-Driven Langmuir Foam Streaks (elongated foam ribbons aligned to swell/wind when waves > 1.4m or storm!)
+		float langmuir_enable = max(smoothstep(0.25, 0.85, u_storm_factor), smoothstep(1.18, 2.25, u_wave_height));
 		float langmuir_foam = 0.0;
 		if (langmuir_enable > 0.01) {
 			vec2 w_dir = vec2(0.891, 0.454);
@@ -401,7 +408,12 @@ void fragment() {
 			float l1 = texture(u_foam_tex, l_uv1).r;
 			float l2 = texture(u_foam_tex, l_uv2).r;
 			float lane_wave = smoothstep(0.32, 0.86, sin((across + meander) * 0.34) * 0.5 + 0.5);
-			langmuir_foam = smoothstep(0.34, 0.76, l1 * 0.62 + l2 * 0.38) * lane_wave * langmuir_enable * (0.48 + 0.52 * mid_fade);
+			langmuir_foam = clamp(
+				smoothstep(0.34 - high_wave_boost * 0.05, 0.76 - high_wave_boost * 0.08, l1 * 0.62 + l2 * 0.38)
+				* lane_wave * langmuir_enable * (0.48 + 0.52 * mid_fade) * (1.0 + high_wave_boost * 0.38),
+				0.0,
+				1.0
+			);
 		}
 
 		float sub_wake = eval_kelvin_wake(v_world_pos.xz, u_sub_pos, u_sub_dir, u_sub_speed, 165.0, 12.0) * u_sub_surf * (0.55 + 0.45 * foam_lace);
@@ -411,7 +423,8 @@ void fragment() {
 
 		float total_foam = clamp(
 			max(max(contact_foam * 0.90, shore_foam * 0.86), max(sat_foam * 0.84, dk1_foam * 0.90))
-			+ whitecap * 0.74 + langmuir_foam * 0.52 + sub_wake * 0.88 + aux_wake * 0.84 + hull_lap,
+			+ whitecap * (0.74 + high_wave_boost * 0.16) + langmuir_foam * (0.52 + high_wave_boost * 0.16)
+			+ sub_wake * 0.88 + aux_wake * 0.84 + hull_lap,
 			0.0,
 			0.95
 		);
@@ -427,9 +440,10 @@ void fragment() {
 
 		ALBEDO = final_col;
 		NORMAL_MAP = normalize(mix(vec3(0.0, 0.0, 1.0), n_detail, 0.82 * far_aa * (1.0 - total_foam * 0.65))) * 0.5 + 0.5;
-		NORMAL_MAP_DEPTH = mix(0.75, 1.25, u_storm_factor) * (0.18 + 0.82 * far_aa);
-		float far_rough = mix(0.095 + u_storm_factor * 0.10, 0.38, 1.0 - far_aa);
-		ROUGHNESS = mix(clamp(far_rough, 0.095, 0.40), 0.82, total_foam);
+		NORMAL_MAP_DEPTH = (mix(0.45, 0.75, calm_wave_damp) + u_storm_factor * 0.45 + high_wave_boost * 0.22) * (0.18 + 0.82 * far_aa);
+		float base_rough = mix(0.055, 0.095, calm_wave_damp);
+		float far_rough = mix(base_rough + u_storm_factor * 0.10 + high_wave_boost * 0.04, 0.38, 1.0 - far_aa);
+		ROUGHNESS = mix(clamp(far_rough, 0.055, 0.40), 0.82, total_foam);
 		METALLIC = 0.0;
 		SPECULAR = mix(0.30, 0.14, max(total_foam, total_haze * 0.85));
 	}

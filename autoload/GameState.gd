@@ -19,6 +19,21 @@ const SAVE_PATH: String = "user://truongsa_save.json"
 const PHOTOS_DIR: String = "user://photos"
 
 const WEATHER_STATES: PackedStringArray = ["calm", "rain", "storm"]
+const WAVE_LEVEL_LABELS: PackedStringArray = [
+	"Êm Ả",
+	"Sóng Nhẹ",
+	"Tiêu Chuẩn",
+	"Sóng Lớn",
+	"Biển Động",
+]
+const WAVE_LEVEL_SHORT_LABELS: PackedStringArray = [
+	"Êm Ả",
+	"Nhẹ",
+	"Chuẩn",
+	"Lớn",
+	"Biển Động",
+]
+const WAVE_LEVEL_SCALES: PackedFloat32Array = [0.35, 0.65, 1.00, 1.55, 2.15]
 const OUTFIT_IDS: PackedStringArray = [
 	"ceremonial_white",
 	"tactical_khaki",
@@ -92,8 +107,9 @@ var time_speed_minutes_per_sec: float = 1.0
 var time_paused: bool = false
 var day_count: int = 1
 
-## Weather state: "calm", "rain", "storm"
+## Weather state: "calm", "rain", "storm" & 5-level wave scale (0..4, default 2 = Tiêu Chuẩn)
 var weather: String = "calm"
+var wave_scale_level: int = 2
 var _target_rain: float = 0.0
 var _target_storm: float = 0.0
 var _target_wave_height: float = 0.62
@@ -236,9 +252,10 @@ func _process(delta: float) -> void:
 			day_changed.emit(day_count)
 
 	var blend := clampf(delta * 0.85, 0.0, 1.0)
+	var wave_blend := clampf(delta * 2.5, 0.0, 1.0)
 	rain_factor = lerpf(rain_factor, _target_rain, blend)
 	storm_factor = lerpf(storm_factor, _target_storm, blend)
-	wave_height = lerpf(wave_height, _target_wave_height, blend)
+	wave_height = lerpf(wave_height, _target_wave_height, wave_blend)
 	wind_strength = lerpf(wind_strength, _target_wind, blend)
 
 	if buff_timer > 0.0:
@@ -283,6 +300,24 @@ func cycle_weather() -> String:
 	var next_w := WEATHER_STATES[(idx + 1) % WEATHER_STATES.size()]
 	set_weather(next_w, false)
 	return next_w
+
+
+func set_wave_scale_level(level: int, immediate: bool = false) -> void:
+	wave_scale_level = clampi(level, 0, WAVE_LEVEL_SCALES.size() - 1)
+	_apply_weather_targets(immediate)
+	settings_changed.emit()
+
+
+func get_wave_level_label(level: int = -1) -> String:
+	var idx := wave_scale_level if level < 0 else level
+	idx = clampi(idx, 0, WAVE_LEVEL_LABELS.size() - 1)
+	return WAVE_LEVEL_LABELS[idx]
+
+
+func get_wave_level_scale(level: int = -1) -> float:
+	var idx := wave_scale_level if level < 0 else level
+	idx = clampi(idx, 0, WAVE_LEVEL_SCALES.size() - 1)
+	return WAVE_LEVEL_SCALES[idx]
 
 
 func cycle_time_speed() -> float:
@@ -524,6 +559,7 @@ func save_game_state(player_pos: Vector3, player_yaw: float) -> bool:
 		"time_of_day": time_of_day,
 		"day_count": day_count,
 		"weather": weather,
+		"wave_scale_level": wave_scale_level,
 		"stamina": stamina,
 		"prestige": prestige,
 		"morale": morale,
@@ -565,6 +601,7 @@ func load_game_state() -> Dictionary:
 	set_time_hours(float(d.get("time_of_day", 6.75)))
 	day_count = int(d.get("day_count", 1))
 	set_weather(str(d.get("weather", "calm")), true)
+	set_wave_scale_level(int(d.get("wave_scale_level", 2)), true)
 	set_stamina(float(d.get("stamina", 95.0)))
 	prestige = clampf(float(d.get("prestige", 85.0)), 0.0, 100.0)
 	morale = clampf(float(d.get("morale", 80.0)), 0.0, 100.0)
@@ -594,22 +631,26 @@ func load_game_state() -> Dictionary:
 
 
 func _apply_weather_targets(immediate: bool) -> void:
+	var base_wave := 0.62
 	match weather:
 		"rain":
 			_target_rain = 0.78
 			_target_storm = 0.36
-			_target_wave_height = 1.12
+			base_wave = 1.12
 			_target_wind = 0.92
 		"storm":
 			_target_rain = 1.0
 			_target_storm = 1.0
-			_target_wave_height = 2.05
+			base_wave = 2.05
 			_target_wind = 1.75
 		_:
 			_target_rain = 0.0
 			_target_storm = 0.0
-			_target_wave_height = 0.62
+			base_wave = 0.62
 			_target_wind = 0.45
+
+	var wave_scale := WAVE_LEVEL_SCALES[clampi(wave_scale_level, 0, WAVE_LEVEL_SCALES.size() - 1)]
+	_target_wave_height = clampf(base_wave * wave_scale, 0.18, 4.20)
 
 	if immediate:
 		rain_factor = _target_rain

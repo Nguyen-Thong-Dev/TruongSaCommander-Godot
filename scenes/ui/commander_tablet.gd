@@ -309,6 +309,8 @@ var _cmd_refresh_accum: float = 0.0
 var _lbl_sens_val: Label = null
 var _lbl_vol_val: Label = null
 var _lbl_speed_val: Label = null
+var _lbl_wave_val: Label = null
+var _wave_level_btns: Array[Button] = []
 var _lbl_gfx_val: Label = null
 var _btn_ocean_battery: Button = null
 var _btn_virtual_joystick: Button = null
@@ -573,8 +575,16 @@ func _on_map_poi_selected(poi: Dictionary) -> void:
 func _on_pin_selected_poi() -> void:
 	if _selected_poi.is_empty():
 		return
-	GameState.set_gps_pin(str(_selected_poi["name"]), _selected_poi["pos"] as Vector3, str(_selected_poi.get("icon", "gps")))
+	var nm := str(_selected_poi["name"])
+	GameState.set_gps_pin(nm, _selected_poi["pos"] as Vector3, str(_selected_poi.get("icon", "gps")))
+	if _lbl_map_sel != null and _lbl_map_sel.text.find("Chạy GPS") == -1:
+		_lbl_map_sel.text = "Đã ghim GPS: %s" % nm
 	_map_canvas.queue_redraw()
+
+
+func show_map_hint(msg: String) -> void:
+	if _lbl_map_sel != null and not msg.is_empty():
+		_lbl_map_sel.text = msg
 
 
 func _on_fast_travel_selected_poi() -> void:
@@ -1344,6 +1354,38 @@ func _build_tab_settings(parent: Control) -> Control:
 	)
 	r4.add_child(bw)
 
+	# 4b. V6.0 Wave 2: 5-Level Ocean Wave Scale Setting (Êm Ả | Nhẹ | Chuẩn | Lớn | Biển Động)
+	var sep_wave := HSeparator.new()
+	v4.add_child(sep_wave)
+
+	_lbl_wave_val = Label.new()
+	_lbl_wave_val.add_theme_font_size_override("font_size", 13)
+	_lbl_wave_val.add_theme_color_override("font_color", Color(0.62, 0.92, 1.0))
+	v4.add_child(_lbl_wave_val)
+
+	var r_wave := HBoxContainer.new()
+	r_wave.add_theme_constant_override("separation", 6)
+	v4.add_child(r_wave)
+	_wave_level_btns.clear()
+	var wave_cols: Array[Color] = [
+		Color(0.52, 0.96, 0.88),
+		Color(0.48, 0.90, 1.0),
+		Color(0.68, 0.94, 0.62),
+		Color(1.0, 0.86, 0.40),
+		Color(1.0, 0.56, 0.44),
+	]
+	for wi in range(GameState.WAVE_LEVEL_SHORT_LABELS.size()):
+		var w_idx := wi
+		var w_ico := "storm" if wi == 4 else "swim"
+		var b_wave := _make_btn(GameState.WAVE_LEVEL_SHORT_LABELS[wi], Vector2(0, 44), null, Color(0.95, 0.99, 1.0), w_ico, wave_cols[wi])
+		b_wave.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		b_wave.pressed.connect(func() -> void:
+			GameState.set_wave_scale_level(w_idx, false)
+			_refresh_settings_tab()
+		)
+		r_wave.add_child(b_wave)
+		_wave_level_btns.append(b_wave)
+
 	return sc
 
 
@@ -1376,6 +1418,19 @@ func _refresh_settings_tab() -> void:
 	if _lbl_speed_val != null:
 		var p_txt := "ĐANG TẠM DỪNG" if GameState.time_paused else ("%.0fx" % GameState.time_speed_minutes_per_sec)
 		_lbl_speed_val.text = "[THỜI GIAN] Tốc độ thời gian 24h: %s  |  Hiện tại: %s · %s" % [p_txt, GameState.get_time_string(), GameState.get_weather_label_vi()]
+	if _lbl_wave_val != null:
+		_lbl_wave_val.text = "[SÓNG BIỂN] Cấp Độ Sóng Biển: %s (%.2fx · Biên độ mục tiêu %.2fm)" % [
+			GameState.get_wave_level_label(),
+			GameState.get_wave_level_scale(),
+			GameState._target_wave_height,
+		]
+	for wi in range(_wave_level_btns.size()):
+		var wb := _wave_level_btns[wi]
+		if wb == null:
+			continue
+		var wst := _style_btn_active if wi == GameState.wave_scale_level else _style_btn
+		wb.add_theme_stylebox_override("normal", wst)
+		wb.add_theme_stylebox_override("hover", wst)
 
 
 func bind_player(player: Node3D) -> void:

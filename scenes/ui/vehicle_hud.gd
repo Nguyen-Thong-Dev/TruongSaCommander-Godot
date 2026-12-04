@@ -103,11 +103,14 @@ var _gas_mouse_held: bool = false
 var _brake_mouse_held: bool = false
 var _gas_touch_id: int = -1
 var _brake_touch_id: int = -1
+var _btn_gps_auto: Button = null
+var _btn_dock_port: Button = null
 var _update_timer: float = 0.0
 
 var _style_glass: StyleBoxFlat = null
 var _style_badge: StyleBoxFlat = null
 var _style_btn: StyleBoxFlat = null
+var _style_active_cyan: StyleBoxFlat = null
 var _style_gold: StyleBoxFlat = null
 var _style_exit: StyleBoxFlat = null
 var _style_steer: StyleBoxFlat = null
@@ -136,6 +139,9 @@ func _init_styles() -> void:
 	)
 	_style_btn = TacticalHUDWidgets.make_glass_style(
 		TacticalHUDWidgets.GLASS_BG, TacticalHUDWidgets.BORDER_CYAN, 11, 10.0, 6.0, 1
+	)
+	_style_active_cyan = TacticalHUDWidgets.make_glass_style(
+		Color(0.06, 0.34, 0.48, 0.92), Color(0.46, 0.95, 1.0, 0.96), 11, 10.0, 6.0, 1
 	)
 	_style_gold = TacticalHUDWidgets.make_glass_style(
 		Color(0.20, 0.14, 0.04, 0.92), TacticalHUDWidgets.BORDER_BRASS, 11, 10.0, 6.0, 1
@@ -623,6 +629,8 @@ func set_actions(actions: Array[Dictionary]) -> void:
 		if is_instance_valid(b):
 			b.queue_free()
 	_action_buttons.clear()
+	_btn_gps_auto = null
+	_btn_dock_port = null
 	if _action_bar == null:
 		return
 	for a in actions:
@@ -630,9 +638,24 @@ func set_actions(actions: Array[Dictionary]) -> void:
 		if aid.is_empty() or aid == "cam":
 			continue
 		var ico := _action_id_to_icon(aid)
-		var st := _style_gold if (aid == "heli_fly_dk1" or aid == "dock") else _style_btn
+		var st := _style_gold if (aid == "heli_fly_dk1") else _style_btn
 		var min_w := 92.0 if (_vehicle_kind == "jeep" or _vehicle_kind == "cq") else 108.0
-		var btn := _make_btn(str(a.get("label", aid)), Vector2(min_w, 46), st, Color(0.95, 0.99, 1.0), ico, Color(0.68, 0.94, 1.0))
+		var ico_tint := Color(0.68, 0.94, 1.0)
+		if aid == "gps_auto":
+			min_w = 104.0
+			ico_tint = Color(1.0, 0.90, 0.42)
+		elif aid == "dock":
+			min_w = 104.0
+			ico_tint = Color(0.56, 0.94, 1.0)
+		elif aid == "beacon" and _vehicle_kind == "cq":
+			min_w = 82.0
+		var btn := _make_btn(str(a.get("label", aid)), Vector2(min_w, 46), st, Color(0.95, 0.99, 1.0), ico, ico_tint)
+		if aid == "gps_auto":
+			btn.name = "GPSAutopilotBtn"
+			_btn_gps_auto = btn
+		elif aid == "dock":
+			btn.name = "AutoDockPortBtn"
+			_btn_dock_port = btn
 		btn.pressed.connect(func() -> void: vehicle_action_pressed.emit(aid))
 		_action_bar.add_child(btn)
 		_action_buttons.append(btn)
@@ -651,8 +674,10 @@ func _action_id_to_icon(aid: String) -> String:
 			return "horn"
 		"lights", "beacon":
 			return "light"
-		"dock":
+		"dock", "return_berth":
 			return "anchor"
+		"gps_auto", "autopilot_gps":
+			return "gps"
 		"heli_tour_island":
 			return "helicopter"
 		"heli_fly_dk1":
@@ -711,17 +736,29 @@ func _refresh_telemetry() -> void:
 		var fwd2 := Vector2(-sin(yaw_v), -cos(yaw_v))
 		hdg_deg = fposmod(rad_to_deg(atan2(fwd2.x, -fwd2.y)), 360.0)
 		var is_dock := bool(_active_vehicle.get("_auto_docking"))
+		var is_gps := bool(_active_vehicle.get("_gps_autopilot"))
 		if _lbl_speed_num != null:
 			_lbl_speed_num.text = "%.1f" % kts
 		if _lbl_speed_unit != null:
 			_lbl_speed_unit.text = "KT"
 		if _lbl_badge != null:
-			_lbl_badge.text = "AUTO" if is_dock else "RIB"
+			_lbl_badge.text = "GPS" if is_gps else ("NEO" if is_dock else "RIB")
 		if _lbl_subinfo != null:
 			_lbl_subinfo.text = "Xuồng CQ-01"
 		if _steer_indicator != null:
 			var cq_steer := float(_active_vehicle.get("_steer_angle"))
 			_steer_indicator.set_steer_norm(cq_steer, 28.0, "BÁNH LÁI")
+		if _btn_gps_auto != null and is_instance_valid(_btn_gps_auto):
+			var gps_pinned := GameState != null and bool(GameState.gps_active)
+			_btn_gps_auto.text = "Dừng GPS" if is_gps else "Chạy GPS"
+			var gst := _style_gold if is_gps else (_style_active_cyan if gps_pinned else _style_btn)
+			_btn_gps_auto.add_theme_stylebox_override("normal", gst)
+			_btn_gps_auto.add_theme_stylebox_override("hover", gst)
+		if _btn_dock_port != null and is_instance_valid(_btn_dock_port):
+			_btn_dock_port.text = "Đang Neo" if is_dock else "Neo Cảng"
+			var dst := _style_gold if is_dock else _style_btn
+			_btn_dock_port.add_theme_stylebox_override("normal", dst)
+			_btn_dock_port.add_theme_stylebox_override("hover", dst)
 	elif _vehicle_kind == "heli":
 		var spd_mps: float = float(_active_vehicle.get("_cur_speed_mps"))
 		var kts := int(round(spd_mps * 1.94384))

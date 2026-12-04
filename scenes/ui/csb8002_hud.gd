@@ -31,6 +31,8 @@ var _btn_walk: Button = null
 var _btn_water: Button = null
 var _btn_cannon: Button = null
 var _btn_autopilot: Button = null
+var _btn_gps_auto: Button = null
+var _btn_dock_port: Button = null
 var _btn_heli_patrol: Button = null
 var _btn_heli_rescue: Button = null
 var _btn_heli_recall: Button = null
@@ -201,8 +203,26 @@ func _build_ui() -> void:
 
 	var radar_row := HBoxContainer.new()
 	radar_row.alignment = BoxContainer.ALIGNMENT_END
+	radar_row.add_theme_constant_override("separation", 6)
 	radar_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	right_vb.add_child(radar_row)
+
+	# V6.0 Wave 2: Separate GPS Autopilot & One-Tap Auto-Dock buttons cleanly flanking SurfaceRadarMini
+	var nav_vb := VBoxContainer.new()
+	nav_vb.name = "GPSAndDockStack"
+	nav_vb.add_theme_constant_override("separation", 6)
+	nav_vb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	radar_row.add_child(nav_vb)
+
+	_btn_gps_auto = _make_btn("Chạy GPS", Vector2(100, 46), _style_btn, Color(0.94, 0.99, 1.0), "gps", Color(1.0, 0.90, 0.42))
+	_btn_gps_auto.name = "GPSAutopilotBtn"
+	_btn_gps_auto.pressed.connect(func() -> void: action_pressed.emit("gps_auto"))
+	nav_vb.add_child(_btn_gps_auto)
+
+	_btn_dock_port = _make_btn("Neo Cảng", Vector2(100, 46), _style_btn, Color(0.94, 0.99, 1.0), "anchor", Color(0.56, 0.94, 1.0))
+	_btn_dock_port.name = "AutoDockPortBtn"
+	_btn_dock_port.pressed.connect(func() -> void: action_pressed.emit("autopilot_return"))
+	nav_vb.add_child(_btn_dock_port)
 
 	_surface_radar = TacticalHUDWidgets.SurfaceRadarMini.new()
 	_surface_radar.name = "SurfaceRadarMini"
@@ -405,11 +425,23 @@ func update_telemetry(tel: Dictionary) -> void:
 				"dk1": mode_short = "DK1/15"
 				"rescue": mode_short = "Cứu Hộ"
 				"return": mode_short = "Về Bến"
+				"gps": mode_short = "GPS Auto"
 			_btn_autopilot.text = mode_short
 			_set_btn_style(_btn_autopilot, _style_gold)
 		else:
 			_btn_autopilot.text = "Tự Lái"
 			_set_btn_style(_btn_autopilot, _style_btn)
+
+	if _btn_gps_auto != null:
+		var gps_running := ap_active and ap_mode == "gps"
+		var gps_pinned := GameState != null and bool(GameState.gps_active)
+		_btn_gps_auto.text = "Dừng GPS" if gps_running else "Chạy GPS"
+		_set_btn_style(_btn_gps_auto, _style_gold if gps_running else (_style_active_cyan if gps_pinned else _style_btn))
+
+	if _btn_dock_port != null:
+		var dock_running := ap_active and ap_mode == "return"
+		_btn_dock_port.text = "Đang Neo" if dock_running else "Neo Cảng"
+		_set_btn_style(_btn_dock_port, _style_gold if dock_running else _style_btn)
 
 	if _btn_heli_patrol != null:
 		_set_btn_style(_btn_heli_patrol, _style_active_cyan if heli_state == "patrol" else _style_btn)

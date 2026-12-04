@@ -11,6 +11,7 @@ class_name SSN189Submarine
 ##   all public methods (enter_vehicle, exit_vehicle, launch_torpedo, launch_vls, start_autopilot_patrol, etc.)
 
 signal submarine_announcement(msg: String)
+signal gps_pin_needed()
 
 const BERTH_POS := Vector3(68.0, 0.0, 16.5)
 const BERTH_YAW: float = PI * 0.5  # Local -Z (bow) points -X (West) parallel to Main Pier 1
@@ -120,6 +121,7 @@ var _floodlight_cone: MeshInstance3D = null
 var _floodlight_lens_mat: StandardMaterial3D = null
 var _horn_ring: MeshInstance3D = null
 var _horn_ring_mat: StandardMaterial3D = null
+var _surface_spray: GPUParticles3D = null
 
 var _chase_pivot: Node3D = null
 var _chase_cam: Camera3D = null
@@ -265,6 +267,61 @@ void fragment() {
 	_horn_ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_horn_ring.visible = false
 	_hull_root.add_child(_horn_ring)
+
+	# 5. V6.0 Wave 2: Bow & Sail-Base Surface Wave Spray GPUParticles3D (34 <= 36 particles, 0 shadows, 0 lights!)
+	_surface_spray = GPUParticles3D.new()
+	_surface_spray.name = "KiloSurfaceSpray"
+	_surface_spray.position = Vector3(0.0, 1.35, -22.5)
+	_surface_spray.amount = 34
+	_surface_spray.lifetime = 0.78
+	_surface_spray.emitting = false
+	_surface_spray.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_surface_spray.visibility_aabb = AABB(Vector3(-9.0, -3.0, -18.0), Vector3(18.0, 9.0, 36.0))
+
+	var sp_pmat := ParticleProcessMaterial.new()
+	sp_pmat.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
+	sp_pmat.emission_box_extents = Vector3(3.4, 0.75, 12.5)
+	sp_pmat.direction = Vector3(0.0, 0.78, 0.62).normalized()
+	sp_pmat.spread = 38.0
+	sp_pmat.initial_velocity_min = 2.4
+	sp_pmat.initial_velocity_max = 5.6
+	sp_pmat.gravity = Vector3(0.0, -8.8, 0.0)
+	sp_pmat.scale_min = 0.75
+	sp_pmat.scale_max = 1.65
+	var sp_ramp := Gradient.new()
+	sp_ramp.offsets = PackedFloat32Array([0.0, 0.22, 0.74, 1.0])
+	sp_ramp.colors = PackedColorArray([
+		Color(1.0, 1.0, 1.0, 0.0),
+		Color(0.96, 0.99, 1.0, 0.80),
+		Color(0.94, 0.98, 1.0, 0.36),
+		Color(0.92, 0.98, 1.0, 0.0),
+	])
+	var sp_ramp_tex := GradientTexture1D.new()
+	sp_ramp_tex.gradient = sp_ramp
+	sp_pmat.color_ramp = sp_ramp_tex
+	_surface_spray.process_material = sp_pmat
+
+	var sp_quad := QuadMesh.new()
+	sp_quad.size = Vector2(1.35, 1.35)
+	var sp_mat := StandardMaterial3D.new()
+	sp_mat.albedo_color = Color(0.96, 0.99, 1.0, 0.78)
+	sp_mat.albedo_texture = WorldBuilderUtils.get_soft_particle_tex()
+	sp_mat.vertex_color_use_as_albedo = true
+	sp_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	sp_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	sp_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	sp_mat.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+	sp_mat.render_priority = 2
+	sp_quad.material = sp_mat
+	_surface_spray.draw_pass_1 = sp_quad
+	_surface_spray.visible = false
+	_hull_root.add_child(_surface_spray)
+
+
+func _exit_tree() -> void:
+	if _surface_spray != null and is_instance_valid(_surface_spray):
+		_surface_spray.emitting = false
+		_surface_spray.visible = false
 
 
 func _build_berth_mooring_and_gangway() -> void:
@@ -563,16 +620,24 @@ func _step_manual_dynamics(delta: float, throttle: float, steer_in: float) -> vo
 
 func _step_ai_autopilot(delta: float) -> void:
 	if _ap_phase == 1:
-		# Departure horn & line-handling check pause (2.0 seconds before slipping lines)
+		# Departure horn & line-handling check pause before slipping lines
 		_ap_timer += delta
 		_speed_mps = move_toward(_speed_mps, 0.0, 3.0 * delta)
-		_target_depth = 0.0
-		if _ap_timer >= 2.0:
+		if _ap_route_id != "gps":
+			_target_depth = 0.0
+		var wait_dur := 1.4 if _ap_route_id == "gps" else 2.0
+		if _ap_timer >= wait_dur:
 			_ap_phase = 2
-			_ap_wp_idx = _pick_starting_waypoint(_ap_route if not _ap_route.is_empty() else PATROL_WAYPOINTS)
+			if _ap_route_id == "gps" or _ap_route_id == "return":
+				_ap_wp_idx = 0
+			else:
+				_ap_wp_idx = _pick_starting_waypoint(_ap_route if not _ap_route.is_empty() else PATROL_WAYPOINTS)
 			if _is_moored_at_berth:
 				_set_moored_at_berth(false)
-			submarine_announcement.emit("Kilo 636 HQ-182 Hà Nội tháo dây neo rời Quân Cảng, bắt đầu hải trình tuần tra Trường Sa!")
+			if _ap_route_id == "gps":
+				submarine_announcement.emit("[Kilo 636] Tháo dây neo rời Quân Cảng, bắt đầu hải trình tự lái GPS!")
+			else:
+				submarine_announcement.emit("Kilo 636 HQ-182 Hà Nội tháo dây neo rời Quân Cảng, bắt đầu hải trình tuần tra Trường Sa!")
 		return
 
 	if _ap_phase == 2:
@@ -584,32 +649,48 @@ func _step_ai_autopilot(delta: float) -> void:
 		var to_wp := wp - cur
 		var dist := to_wp.length()
 
-		# Keep surfaced near berth & showcase shallow trim offshore so visible from island
-		if _ap_wp_idx >= 2 and _ap_wp_idx <= 3:
-			_target_depth = 2.0
-		else:
+		# Depth trim: preserve user's chosen depth during GPS autopilot (works surfaced OR submerged!),
+		# force surface (0m) for auto-docking ("return"), and showcase shallow trim on patrol routes.
+		if _ap_route_id == "return":
 			_target_depth = 0.0
+		elif _ap_route_id != "gps":
+			if _ap_wp_idx >= 2 and _ap_wp_idx <= 3:
+				_target_depth = 2.0
+			else:
+				_target_depth = 0.0
 
-		var reach_r := 20.0 if _ap_wp_idx < route.size() - 1 else 6.0
+		var is_last := (_ap_wp_idx >= route.size() - 1)
+		var reach_r := 18.0 if (_ap_route_id == "gps" and is_last) else (10.0 if (_ap_route_id == "return" and is_last) else (24.0 if _ap_wp_idx < route.size() - 1 else 6.0))
 		if dist < reach_r:
 			_ap_wp_idx += 1
-			if _ap_wp_idx == 2:
-				submarine_announcement.emit("Kilo 636 HQ-182 (%s) đang hoạt động trên vùng biển Trường Sa." % _ap_mission_label)
-			elif _ap_wp_idx == route.size() - 3:
-				submarine_announcement.emit("Kilo 636 HQ-182 hoàn thành nhiệm vụ %s, đang quay về neo cầu cảng (68, 16.5)." % _ap_mission_label)
+			if _ap_route_id != "gps" and _ap_route_id != "return":
+				if _ap_wp_idx == 2:
+					submarine_announcement.emit("Kilo 636 HQ-182 (%s) đang hoạt động trên vùng biển Trường Sa." % _ap_mission_label)
+				elif _ap_wp_idx == route.size() - 3:
+					submarine_announcement.emit("Kilo 636 HQ-182 hoàn thành nhiệm vụ %s, đang quay về neo cầu cảng (68, 16.5)." % _ap_mission_label)
 			if _ap_wp_idx >= route.size():
-				_ap_phase = 3
+				if _ap_route_id == "gps":
+					_ap_phase = 4
+					_ap_mission_label = "Giữ Vị Trí GPS"
+					submarine_announcement.emit("[Kilo 636] Đã tới điểm định vị GPS! Tàu giữ vị trí 0 kt, sẵn sàng chờ lệnh Thủ Trưởng.")
+				else:
+					_ap_phase = 3
 				return
 			wp = route[_ap_wp_idx]
 			to_wp = wp - cur
 			dist = to_wp.length()
+			is_last = (_ap_wp_idx >= route.size() - 1)
 
 		var desired_yaw := atan2(-to_wp.x, -to_wp.y)
 		var yaw_err := angle_difference(_yaw, desired_yaw)
 		_rudder = clampf(-yaw_err * 1.1, -1.0, 1.0)
 		_yaw = wrapf(_yaw + clampf(yaw_err, -0.52 * delta, 0.52 * delta), -PI, PI)
 
-		var cruise_spd := 12.5 if _ap_wp_idx < route.size() - 2 else clampf(dist * 0.25, 3.2, 8.5)
+		var cruise_spd := 12.5
+		if _ap_route_id == "gps":
+			cruise_spd = clampf(dist * 0.16, 2.4, 11.8) if (is_last and dist < 90.0) else 11.8
+		elif _ap_wp_idx >= route.size() - 2:
+			cruise_spd = clampf(dist * 0.25, 3.2, 8.5)
 		if absf(yaw_err) > 0.85:
 			cruise_spd *= 0.45
 		_speed_mps = move_toward(_speed_mps, cruise_spd, 3.2 * delta)
@@ -619,6 +700,12 @@ func _step_ai_autopilot(delta: float) -> void:
 		var safe_xz := _resolve_nav_boundaries(cur, next_xz)
 		global_position.x = safe_xz.x
 		global_position.z = safe_xz.y
+		return
+
+	if _ap_phase == 4:
+		# Holding station cleanly at arrived GPS coordinate (preserves current surfaced/submerged depth!)
+		_speed_mps = move_toward(_speed_mps, 0.0, 3.0 * delta)
+		_rudder = lerpf(_rudder, 0.0, clampf(delta * 3.5, 0.0, 1.0))
 		return
 
 	if _ap_phase == 3:
@@ -636,6 +723,8 @@ func _step_ai_autopilot(delta: float) -> void:
 			_current_depth = 0.0
 			autopilot_mission = false
 			_ap_phase = 0
+			_ap_route_id = "patrol"
+			_ap_mission_label = "Neo Quân Cảng"
 			_set_moored_at_berth(true)
 			submarine_announcement.emit("Kilo 636 HQ-182 Hà Nội đã cập Cầu Cảng 1 an toàn, cố định dây neo & hạ cầu lên tàu.")
 
@@ -750,11 +839,14 @@ func _sync_transform_and_wake(delta: float) -> void:
 	var dt := minf(delta, 0.05)
 	var wx := global_position.x
 	var wz := global_position.z
-	var surf_factor := clampf(1.0 - _current_depth / 12.0, 0.0, 1.0)
+	# V6.0 Wave 2: 100% calm from surface waves once submerged below -10m!
+	var surf_factor := clampf(1.0 - _current_depth / 10.0, 0.0, 1.0)
+	var wave_h: float = float(_game_state.wave_height) if _game_state != null else 0.62
 	var fwd := Vector3(-sin(_yaw), 0.0, -cos(_yaw))
 	var right := Vector3(cos(_yaw), 0.0, -sin(_yaw))
 	var fwd2 := Vector2(fwd.x, fwd.z)
 	var right2 := Vector2(right.x, right.z)
+	var bow_slam := 0.0
 
 	if _is_moored_at_berth:
 		# STRICT MOORED STABILITY LOCK: ZERO wave bobbing, pitch, or roll while tied to Main Pier 1!
@@ -779,8 +871,13 @@ func _sync_transform_and_wake(delta: float) -> void:
 		_heave_vel += ((target_y - global_position.y) * 9.5 - _heave_vel * 5.2) * dt
 		global_position.y += _heave_vel * dt
 
-		var wave_pitch := clampf(b4.y * 0.55 * wave_blend, -0.09, 0.09)
-		var wave_roll := clampf(b4.z * 0.45 * wave_blend, -0.09, 0.09)
+		# Heavy semi-submerged cylindrical hull roll when surfaced (< 3.0m), fading cleanly to 0 below -10m!
+		var shallow_surf := 1.0 - smoothstep(1.5, 3.2, _current_depth)
+		var cyl_roll_gain := lerpf(0.50, 0.96 + clampf((wave_h - 0.55) * 0.24, 0.0, 0.44), shallow_surf)
+		var cyl_sway := sin(_anim_t * 1.12 + wx * 0.025) * clampf((wave_h - 0.32) * 0.028, 0.0, 0.056) * shallow_surf * wave_blend
+		var wave_pitch := clampf(b4.y * 0.68 * wave_blend, -0.125, 0.125)
+		var wave_roll := clampf(b4.z * cyl_roll_gain * wave_blend + cyl_sway, -0.185, 0.185)
+		bow_slam = maxf(0.0, b4.w - b4.x) * clampf(absf(_speed_mps) / MAX_FORWARD_MPS, 0.0, 1.0) * shallow_surf * _buoyancy_blend
 
 		# Hydroplane dive/surface pitch & depth-blended turning roll:
 		# - Surfaced (surf_factor -> 1.0): outward heel (+_rudder * 0.095 -> right turn heels port down +rotation.z!)
@@ -793,15 +890,29 @@ func _sync_transform_and_wake(delta: float) -> void:
 		var target_pitch := wave_pitch + dive_pitch
 		var target_roll := wave_roll + turn_roll
 
-		_pitch_vel += ((target_pitch - _pitch_rad) * 10.0 - _pitch_vel * 5.6) * dt
-		_roll_vel += ((target_roll - _roll_rad) * 10.0 - _roll_vel * 5.6) * dt
+		var roll_k := lerpf(10.0, 7.6, shallow_surf)
+		var roll_c := lerpf(5.6, 4.4, shallow_surf)
+		_pitch_vel += ((target_pitch - _pitch_rad) * 9.5 - _pitch_vel * 5.4) * dt
+		_roll_vel += ((target_roll - _roll_rad) * roll_k - _roll_vel * roll_c) * dt
 		_pitch_rad = clampf(_pitch_rad + _pitch_vel * dt, -0.34, 0.34)
-		_roll_rad = clampf(_roll_rad + _roll_vel * dt, -0.20, 0.20)
+		_roll_rad = clampf(_roll_rad + _roll_vel * dt, -0.24, 0.24)
 
 		rotation.y = _yaw
 		if _hull_root != null:
 			_hull_root.rotation.x = _pitch_rad
 			_hull_root.rotation.z = _roll_rad
+
+	# Bow & sail-base surface foam spray (active ONLY when running surfaced, OFF when submerged or moored!)
+	if _surface_spray != null:
+		var spd_abs := absf(_speed_mps)
+		var spd_norm := clampf(spd_abs / MAX_FORWARD_MPS, 0.0, 1.0)
+		var surf_spray_on := (not _is_moored_at_berth) and (_current_depth < 3.0) and (spd_abs > 1.8 or (wave_h > 1.15 and spd_abs > 0.5))
+		_surface_spray.emitting = surf_spray_on
+		_surface_spray.visible = (not _is_moored_at_berth) and (_current_depth < 3.4) and (surf_spray_on or spd_abs > 0.8)
+		if surf_spray_on:
+			var intensity := clampf(spd_norm * (0.40 + wave_h * 0.55) + bow_slam * 0.85, 0.0, 1.40)
+			_surface_spray.amount_ratio = clampf(intensity, 0.22, 1.0)
+			_surface_spray.speed_scale = lerpf(0.85, 1.75, clampf(intensity / 1.35, 0.0, 1.0))
 
 	# Live Ocean Shader Kelvin V-wake telemetry (fades out cleanly when diving!)
 	if _game_state != null:
@@ -1019,20 +1130,65 @@ func start_rescue_mission() -> void:
 	submarine_announcement.emit("Phó Thuyền Trưởng AI: Kilo 636 HQ-182 bật đèn hiệu xuất kích cứu hộ ngư dân ngoài khơi và sẽ tự quay về neo cầu cảng!")
 
 
-func recall_to_berth() -> void:
-	_ap_route_id = "patrol"
-	_ap_route = PATROL_WAYPOINTS
-	_ap_mission_label = "Đang quay về neo Cầu Cảng 1"
-	autopilot_mission = true
-	_ap_phase = 2
+func start_gps_autopilot(target_xz: Vector2, label: String = "") -> void:
 	var cur := Vector2(global_position.x, global_position.z)
-	if cur.distance_to(Vector2(BERTH_POS.x, BERTH_POS.z)) < 58.0:
-		_ap_phase = 3
-	elif cur.x > 170.0:
-		_ap_wp_idx = 4
+	var route: Array[Vector2] = []
+	if _ocean_physics != null and _ocean_physics.has_method("build_safe_marine_route"):
+		route = _ocean_physics.call("build_safe_marine_route", cur, target_xz, false)
+	if route.is_empty():
+		route = [target_xz]
+	var final_wp := route[route.size() - 1]
+	_ap_route_id = "gps"
+	_ap_route = route
+	_ap_mission_label = "Tự Lái GPS" if label.is_empty() else ("GPS: " + label)
+	autopilot_mission = true
+	_use_throttle_override = false
+	_throttle_override = 0.0
+	_ap_phase = 1 if _is_moored_at_berth else 2
+	_ap_wp_idx = 0
+	_ap_timer = 0.0
+	_horn_pulse_t = 2.0 if _is_moored_at_berth else 0.0
+	var tag := ("[%s] " % label) if not label.is_empty() else ""
+	var depth_note := " (nổi mặt nước)" if _target_depth < 1.0 else (" (giữ độ sâu -%.0fm)" % _target_depth)
+	submarine_announcement.emit("[Kilo 636] Phó Thuyền Trưởng AI: Bắt đầu tự hành tới điểm GPS %s(%.0f, %.0f)%s!" % [tag, final_wp.x, final_wp.y, depth_note])
+
+
+func _build_safe_return_route(cur: Vector2) -> Array[Vector2]:
+	var wps: Array[Vector2] = []
+	var gate := Vector2(68.0, 140.0)
+	if cur.distance_to(gate) > 52.0 and _ocean_physics != null and _ocean_physics.has_method("build_safe_marine_route"):
+		var routed: Array[Vector2] = _ocean_physics.call("build_safe_marine_route", cur, gate, false)
+		for wp in routed:
+			wps.append(wp)
 	else:
-		_ap_wp_idx = 5
-	submarine_announcement.emit("Phó Thuyền Trưởng AI: Nhận lệnh thu hồi! Kilo 636 HQ-182 Hà Nội đang quay về neo Cầu Cảng 1.")
+		wps.append(gate)
+	wps.append(Vector2(68.0, 62.0))
+	wps.append(Vector2(BERTH_POS.x, BERTH_POS.z))
+	return wps
+
+
+func recall_to_berth() -> void:
+	if _is_moored_at_berth:
+		autopilot_mission = false
+		_ap_phase = 0
+		_ap_mission_label = "Neo Quân Cảng"
+		submarine_announcement.emit("[Kilo 636] Tàu ngầm HQ-182 Hà Nội hiện đã neo đậu an toàn tại Cầu Cảng 1.")
+		return
+	var cur := Vector2(global_position.x, global_position.z)
+	_ap_route_id = "return"
+	_ap_route = _build_safe_return_route(cur)
+	_ap_mission_label = "Tự Động Neo Cảng"
+	_target_depth = 0.0
+	_use_throttle_override = false
+	_throttle_override = 0.0
+	autopilot_mission = true
+	_ap_wp_idx = 0
+	_ap_timer = 0.0
+	if cur.distance_to(Vector2(BERTH_POS.x, BERTH_POS.z)) < 52.0 and cur.y > 6.0 and cur.x > 18.0 and cur.x < 135.0:
+		_ap_phase = 3
+	else:
+		_ap_phase = 2
+	submarine_announcement.emit("Phó Thuyền Trưởng AI: Nhận lệnh Neo Cảng! Kilo 636 HQ-182 nổi mặt nước & tự hành về Cầu Cảng 1 (68, 16.5).")
 
 
 func get_autopilot_save_state() -> Dictionary:
@@ -1047,10 +1203,22 @@ func get_autopilot_save_state() -> Dictionary:
 
 func restore_autopilot_state(st: Dictionary) -> void:
 	_ap_route_id = str(st.get("ap_route_id", "patrol"))
-	_ap_route = _route_from_id(_ap_route_id)
 	_ap_mission_label = str(st.get("ap_mission_label", "Neo Quân Cảng"))
 	autopilot_mission = bool(st.get("autopilot", false))
 	_ap_phase = int(st.get("ap_phase", 2 if autopilot_mission else 0))
+	if _ap_route_id == "return":
+		_ap_route = _build_safe_return_route(Vector2(global_position.x, global_position.z))
+	elif _ap_route_id == "gps":
+		if _game_state != null and bool(_game_state.gps_active):
+			var gp: Vector3 = _game_state.gps_target
+			_ap_route = _ocean_physics.call("build_safe_marine_route", Vector2(global_position.x, global_position.z), Vector2(gp.x, gp.z), false) if (_ocean_physics != null and _ocean_physics.has_method("build_safe_marine_route")) else [Vector2(gp.x, gp.z)]
+		else:
+			autopilot_mission = false
+			_ap_phase = 0
+			_ap_route_id = "patrol"
+			_ap_route = PATROL_WAYPOINTS
+	else:
+		_ap_route = _route_from_id(_ap_route_id)
 	_ap_wp_idx = clampi(int(st.get("ap_wp_idx", 0)), 0, maxi(0, _ap_route.size() - 1))
 	_ap_timer = 0.0
 	_use_throttle_override = false
@@ -1111,6 +1279,7 @@ func get_sub_telemetry_dict() -> Dictionary:
 		"periscope_on": _periscope_mode,
 		"cam_mode": 1 if _periscope_mode else 0,
 		"autopilot_active": autopilot_mission,
+		"autopilot_mode": _ap_route_id if autopilot_mission else "",
 		"moored": _is_moored_at_berth,
 		"mission_label": _ap_mission_label if autopilot_mission else ("Đang trực tiếp lái" if _is_controlling else "Neo Cầu Cảng 1 (HQ-182)"),
 	}
@@ -1348,6 +1517,20 @@ func trigger_action(action_id: String) -> void:
 				recall_to_berth()
 			else:
 				start_autopilot_patrol()
+		"gps_auto", "autopilot_gps":
+			if autopilot_mission and _ap_route_id == "gps":
+				autopilot_mission = false
+				_ap_phase = 0
+				_ap_route_id = "patrol"
+				_ap_mission_label = "Thủ Trưởng Trực Tiếp Lái"
+				submarine_announcement.emit("[Kilo 636] Đã tắt chế độ Tự Lái GPS.")
+			elif _game_state != null and bool(_game_state.gps_active):
+				var gp: Vector3 = _game_state.gps_target
+				start_gps_autopilot(Vector2(gp.x, gp.z), str(_game_state.gps_label))
+			else:
+				gps_pin_needed.emit()
+		"return_berth", "dock":
+			recall_to_berth()
 
 
 func _apply_active_camera() -> void:

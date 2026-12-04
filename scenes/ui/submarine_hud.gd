@@ -135,6 +135,8 @@ var _depth_ruler: DepthRulerBar = null
 var _depth_preset_btns: Array[Dictionary] = []
 var _btn_periscope: Button = null
 var _btn_floodlight: Button = null
+var _btn_gps_auto: Button = null
+var _btn_dock_port: Button = null
 var _update_timer: float = 0.0
 
 var _style_glass: StyleBoxFlat = null
@@ -264,7 +266,7 @@ func _build_ui() -> void:
 	_eot_slider.throttle_changed.connect(func(v: float) -> void: throttle_selected.emit(v))
 	_safe_root.add_child(_eot_slider)
 
-	# 5. Right Column (y: 50..198): Compact Active Sonar PPI + Depth Ruler + 5 Depth Presets (clears Bottom-Right Helm!)
+	# 5. Right Column (y: 50..248): Active Sonar PPI + Depth Presets + GPS Auto / Auto-Dock (clears Bottom-Right Helm!)
 	var right_vb := VBoxContainer.new()
 	right_vb.name = "RightSonarAndDepth"
 	right_vb.anchor_left = 1.0
@@ -272,7 +274,7 @@ func _build_ui() -> void:
 	right_vb.offset_left = -218.0
 	right_vb.offset_top = 50.0
 	right_vb.offset_right = 0.0
-	right_vb.offset_bottom = 204.0
+	right_vb.offset_bottom = 248.0
 	right_vb.add_theme_constant_override("separation", 4)
 	right_vb.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_safe_root.add_child(right_vb)
@@ -329,6 +331,24 @@ func _build_ui() -> void:
 		bd.pressed.connect(func() -> void: depth_preset_selected.emit(dm))
 		deep_row.add_child(bd)
 		_depth_preset_btns.append({"btn": bd, "depth": dm})
+
+	# V6.0 Wave 2: Separate GPS Autopilot & One-Tap Auto-Dock buttons (y: 200..244, clears RudderHelmControl!)
+	var nav_row := HBoxContainer.new()
+	nav_row.name = "GPSAndDockRow"
+	nav_row.add_theme_constant_override("separation", 4)
+	nav_row.alignment = BoxContainer.ALIGNMENT_END
+	nav_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	right_vb.add_child(nav_row)
+
+	_btn_gps_auto = _make_btn("Chạy GPS", Vector2(107, 44), _style_btn, Color(0.92, 0.99, 0.98), "gps", Color(1.0, 0.90, 0.42), 11)
+	_btn_gps_auto.name = "GPSAutopilotBtn"
+	_btn_gps_auto.pressed.connect(func() -> void: submarine_action_pressed.emit("gps_auto"))
+	nav_row.add_child(_btn_gps_auto)
+
+	_btn_dock_port = _make_btn("Neo Cảng", Vector2(107, 44), _style_btn, Color(0.92, 0.99, 0.98), "anchor", Color(0.45, 0.96, 0.88), 11)
+	_btn_dock_port.name = "AutoDockPortBtn"
+	_btn_dock_port.pressed.connect(func() -> void: submarine_action_pressed.emit("return_berth"))
+	nav_row.add_child(_btn_dock_port)
 
 	# 6. Bottom-Right Multi-Touch Rudder Helm Control (Slider + PORT / GIỮA 0° / STBD + HEEL)
 	_rudder_helm = TacticalHUDWidgets.RudderHelmControl.new()
@@ -442,9 +462,12 @@ func _refresh_bridge() -> void:
 	var thr_val := float(tel.get("throttle", 0.0))
 	var flood_on := bool(tel.get("floodlight_on", false))
 	var cam_mode := int(tel.get("cam_mode", 0))
+	var ap_active := bool(tel.get("autopilot_active", false))
+	var ap_mode := str(tel.get("autopilot_mode", ""))
 
 	if _lbl_speed != null:
-		_lbl_speed.text = "Kilo 636 HQ-182 · %.1f KT" % kts
+		var ap_tag := " · TỰ LÁI" if ap_active else ""
+		_lbl_speed.text = "Kilo 636 HQ-182 · %.1f KT%s" % [kts, ap_tag]
 	if _lbl_power != null:
 		var pwr_label := "Ắc Quy" if depth_val > 12.0 else "Diesel-Điện"
 		var state_lbl := "Nổi" if depth_val < 2.0 else ("Tiềm vọng" if depth_val <= 18.0 else "Lặn sâu")
@@ -470,6 +493,15 @@ func _refresh_bridge() -> void:
 		_set_btn_style(_btn_periscope, _style_active_teal if cam_mode == 1 else _style_btn)
 	if _btn_floodlight != null:
 		_set_btn_style(_btn_floodlight, _style_gold if flood_on else _style_btn)
+	if _btn_gps_auto != null:
+		var gps_running := ap_active and ap_mode == "gps"
+		var gps_pinned := GameState != null and bool(GameState.gps_active)
+		_btn_gps_auto.text = "Dừng GPS" if gps_running else "Chạy GPS"
+		_set_btn_style(_btn_gps_auto, _style_gold if gps_running else (_style_active_teal if gps_pinned else _style_btn))
+	if _btn_dock_port != null:
+		var dock_running := ap_active and ap_mode == "return"
+		_btn_dock_port.text = "Đang Neo" if dock_running else "Neo Cảng"
+		_set_btn_style(_btn_dock_port, _style_gold if dock_running else _style_btn)
 
 
 func _apply_safe_area() -> void:

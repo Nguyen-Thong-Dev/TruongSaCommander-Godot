@@ -10,6 +10,7 @@ class_name CQBoat
 ## - Smooth obstacle avoidance keeping clear of Truong Sa island, piers, breakwaters & DK1 pilings
 
 signal boat_announcement(msg: String)
+signal gps_pin_needed()
 
 const BERTH_POS := Vector3(106.0, 0.0, -17.6)
 const BERTH_YAW: float = -PI * 0.25
@@ -25,6 +26,12 @@ var _player_ref: Node3D = null
 var _camera_mode: int = 0  # 0 = 3rd-person chase, 1 = 1st-person cabin helm
 var _beacon_enabled: bool = true
 var _auto_docking: bool = false
+var _gps_autopilot: bool = false
+var _gps_route: Array[Vector2] = []
+var _gps_wp_idx: int = 0
+var _gps_target_label: String = ""
+var _dock_route: Array[Vector2] = []
+var _dock_wp_idx: int = 0
 
 var _yaw: float = BERTH_YAW
 var _speed_mps: float = 0.0
@@ -34,6 +41,7 @@ var _roll_rad: float = 0.0
 var _heave_vel: float = 0.0
 var _pitch_vel: float = 0.0
 var _roll_vel: float = 0.0
+var _head_sea_chop: float = 0.0
 var _prop_spin_rad: float = 0.0
 var _anim_t: float = 0.0
 
@@ -73,8 +81,9 @@ var _cabin_cam: Camera3D = null
 # Preallocated reusable action button list (zero allocations)
 var _action_buttons: Array[Dictionary] = [
 	{"id": "cam", "label": "Góc nhìn"},
-	{"id": "beacon", "label": "Đèn tuần tra"},
-	{"id": "dock", "label": "Về bến CQ"},
+	{"id": "gps_auto", "label": "Chạy GPS"},
+	{"id": "dock", "label": "Neo Cảng"},
+	{"id": "beacon", "label": "Đèn"},
 ]
 
 
@@ -266,6 +275,7 @@ func _build_outboard_engine(node_name: String, mount_pos: Vector3) -> Array[Node
 func _build_dynamic_wake_meshes() -> void:
 	_wake_root = Node3D.new()
 	_wake_root.name = "DynamicFoamWake"
+	_wake_root.position = Vector3(0.0, 0.0, 3.8)
 	add_child(_wake_root)
 
 	_wake_mat = StandardMaterial3D.new()
@@ -277,13 +287,13 @@ func _build_dynamic_wake_meshes() -> void:
 	_wake_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
 	_wake_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
 
-	# Soft feathery alpha-textured Kelvin V-wake + propeller wash (replaces solid white rectangles!)
+	# Soft feathery alpha-textured Kelvin V-wake + propeller wash (pivoted at stern for smooth turn curve!)
 	var wake_mesh := PlaneMesh.new()
 	wake_mesh.size = Vector2(10.5, 22.0)
 	wake_mesh.material = _wake_mat
 	var wake_v := MeshInstance3D.new()
 	wake_v.mesh = wake_mesh
-	wake_v.position = Vector3(0.0, 0.09, 14.5)
+	wake_v.position = Vector3(0.0, 0.09, 10.7)
 	wake_v.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_wake_root.add_child(wake_v)
 
@@ -469,12 +479,16 @@ func _physics_process(delta: float) -> void:
 		if absf(throttle) > 0.01 or absf(steer_in) > 0.01:
 			if _auto_docking:
 				_auto_docking = false
+			if _gps_autopilot:
+				_gps_autopilot = false
 	elif _rmb_looking:
 		_rmb_looking = false
 		GameState.release_mouse_capture()
 
 	if _auto_docking:
 		_step_auto_dock(delta)
+	elif _gps_autopilot:
+		_step_gps_autopilot(delta)
 	else:
 		_step_manual_dynamics(delta, throttle, steer_in)
 
@@ -489,6 +503,8 @@ func _step_manual_dynamics(delta: float, throttle: float, steer_in: float) -> vo
 		target_spd = throttle * MAX_FORWARD_MPS
 	elif throttle < -0.02:
 		target_spd = throttle * MAX_REVERSE_MPS
+	# Subtle head-sea wave chop resistance when punching into steep opposing swells
+	target_spd *= (1.0 - clampf(_head_sea_chop * 0.16, 0.0, 0.14))
 
 	var accel := 9.5 if absf(target_spd) > absf(_speed_mps) else 6.8
 	if not _is_controlling and absf(throttle) < 0.01:
@@ -513,28 +529,91 @@ func _step_manual_dynamics(delta: float, throttle: float, steer_in: float) -> vo
 	global_position.z = safe_xz.y
 
 
+func start_gps_autopilot(target_xz: Vector2, label: String = "") -> void:
+	var cur := Vector2(global_position.x, global_position.z)
+	var route: Array[Vector2] = []
+	if _ocean_physics != null and _ocean_physics.has_method("build_safe_marine_route"):
+		route = _ocean_physics.call("build_safe_marine_route", cur, target_xz, true)
+	if route.is_empty():
+		route = [target_xz]
+	var final_wp := route[route.size() - 1]
+	_auto_docking = false
+	_gps_autopilot = true
+	_gps_route = route
+	_gps_wp_idx = 0
+	_gps_target_label = label
+	var tag := ("[%s] " % label) if not label.is_empty() else ""
+	boat_announcement.emit("[Xuồng CQ-01] Bắt đầu tự lái tới điểm định vị GPS %s(%.0f, %.0f)!" % [tag, final_wp.x, final_wp.y])
+
+
+func start_auto_dock() -> void:
+	var cur := Vector2(global_position.x, global_position.z)
+	var berth := Vector2(BERTH_POS.x, BERTH_POS.z)
+	_gps_autopilot = false
+	_auto_docking = true
+	_dock_route.clear()
+	_dock_wp_idx = 0
+	var in_cq_cove := (cur.x >= 26.0 and cur.x <= 345.0 and cur.y >= -95.0 and cur.y <= -12.0)
+	if not in_cq_cove and cur.distance_to(berth) > 45.0:
+		if _ocean_physics != null and _ocean_physics.has_method("build_safe_marine_route"):
+			var routed: Array[Vector2] = _ocean_physics.call("build_safe_marine_route", cur, Vector2(428.0, -52.0), true)
+			for wp in routed:
+				_dock_route.append(wp)
+		else:
+			_dock_route.append(Vector2(428.0, -52.0))
+		_dock_route.append(Vector2(165.0, -52.0))
+	elif cur.distance_to(berth) > 36.0:
+		_dock_route.append(Vector2(138.0, -46.0))
+	_dock_route.append(berth)
+	boat_announcement.emit("[Xuồng CQ-01] Bắt đầu tự hành vòng tránh chướng ngại vật quay về neo Cầu Cảng!")
+
+
+func _step_gps_autopilot(delta: float) -> void:
+	if _gps_route.is_empty():
+		_gps_autopilot = false
+		return
+	var cur := Vector2(global_position.x, global_position.z)
+	var wp := _gps_route[clampi(_gps_wp_idx, 0, _gps_route.size() - 1)]
+	var to_wp := wp - cur
+	var dist := to_wp.length()
+	var is_last := (_gps_wp_idx >= _gps_route.size() - 1)
+	var reach_r := 14.0 if is_last else 22.0
+	if dist < reach_r:
+		_gps_wp_idx += 1
+		if _gps_wp_idx >= _gps_route.size():
+			_gps_autopilot = false
+			_speed_mps = move_toward(_speed_mps, 0.0, 9.0 * delta)
+			_steer_angle = 0.0
+			boat_announcement.emit("[Xuồng CQ-01] Đã tới điểm định vị GPS! Dừng máy giữ vị trí an toàn.")
+			return
+		wp = _gps_route[_gps_wp_idx]
+		to_wp = wp - cur
+		dist = to_wp.length()
+		is_last = (_gps_wp_idx >= _gps_route.size() - 1)
+
+	var desired_yaw := atan2(-to_wp.x, -to_wp.y)
+	var yaw_err := angle_difference(_yaw, desired_yaw)
+	_steer_angle = clampf(-yaw_err * 1.4, -1.0, 1.0)
+	_yaw = wrapf(_yaw + clampf(yaw_err, -1.65 * delta, 1.65 * delta), -PI, PI)
+
+	var desired_spd := clampf(dist * 0.32, 3.0, 14.8) if (is_last and dist < 52.0) else 14.8
+	if absf(yaw_err) > 0.8:
+		desired_spd *= 0.45
+	_speed_mps = move_toward(_speed_mps, desired_spd, 8.2 * delta)
+
+	var fwd := Vector3(-sin(_yaw), 0.0, -cos(_yaw))
+	var next_p := Vector2(global_position.x + fwd.x * _speed_mps * delta, global_position.z + fwd.z * _speed_mps * delta)
+	var safe_p := _resolve_obstacle_avoidance(cur, next_p)
+	global_position.x = safe_p.x
+	global_position.z = safe_p.y
+
+
 func _step_auto_dock(delta: float) -> void:
 	var cur := Vector2(global_position.x, global_position.z)
 	var berth := Vector2(BERTH_POS.x, BERTH_POS.z)
 	var dist := cur.distance_to(berth)
 
-	# Always route cleanly around SE Breakwater if South of Main Naval Pier or West of South Causeway (never ram pier wall!)
-	var stage := Vector2(138.0, -46.0)
-	var goal := berth
-	var on_wrong_side := (cur.y > -14.0 and cur.x < 246.0) or (cur.x < 26.0 and cur.y < 14.0)
-	if on_wrong_side:
-		if cur.x < 18.0 and cur.y < 36.0:
-			goal = Vector2(-6.0, 50.0)
-		else:
-			goal = Vector2(256.0, maxf(cur.y, 50.0))
-	elif cur.x >= 232.0 and cur.y > -36.0:
-		goal = Vector2(256.0, -46.0)
-	elif dist > 38.0 or (cur.y > -14.0 and cur.distance_to(stage) > 22.0):
-		goal = stage
-
-	var to_goal := goal - cur
-	var d_goal := to_goal.length()
-	if dist < 2.2:
+	if dist < 2.4:
 		# Smooth final berth alignment to exact position & NE bow heading
 		global_position.x = lerpf(global_position.x, BERTH_POS.x, clampf(delta * 4.5, 0.0, 1.0))
 		global_position.z = lerpf(global_position.z, BERTH_POS.z, clampf(delta * 4.5, 0.0, 1.0))
@@ -547,18 +626,32 @@ func _step_auto_dock(delta: float) -> void:
 			_yaw = BERTH_YAW
 			_speed_mps = 0.0
 			_auto_docking = false
+			_dock_route.clear()
 			boat_announcement.emit("Xuồng CQ-01 đã cập bến Quân Cảng an toàn.")
 		return
+
+	if _dock_route.is_empty():
+		_dock_route = [Vector2(138.0, -46.0), berth] if dist > 38.0 else [berth]
+		_dock_wp_idx = 0
+
+	var goal := _dock_route[clampi(_dock_wp_idx, 0, _dock_route.size() - 1)]
+	var to_goal := goal - cur
+	var d_goal := to_goal.length()
+	if _dock_wp_idx < _dock_route.size() - 1 and d_goal < 20.0:
+		_dock_wp_idx += 1
+		goal = _dock_route[_dock_wp_idx]
+		to_goal = goal - cur
+		d_goal = to_goal.length()
 
 	var desired_yaw := atan2(-to_goal.x, -to_goal.y)
 	var yaw_err := angle_difference(_yaw, desired_yaw)
 	_steer_angle = clampf(-yaw_err * 1.4, -1.0, 1.0)
-	_yaw = wrapf(_yaw + clampf(yaw_err, -1.45 * delta, 1.45 * delta), -PI, PI)
+	_yaw = wrapf(_yaw + clampf(yaw_err, -1.55 * delta, 1.55 * delta), -PI, PI)
 
-	var desired_spd := clampf(d_goal * 0.45, 2.5, 13.5)
+	var desired_spd := clampf(d_goal * 0.45, 2.5, 14.2)
 	if absf(yaw_err) > 0.8:
 		desired_spd *= 0.45
-	_speed_mps = move_toward(_speed_mps, desired_spd, 7.5 * delta)
+	_speed_mps = move_toward(_speed_mps, desired_spd, 7.8 * delta)
 
 	var fwd := Vector3(-sin(_yaw), 0.0, -cos(_yaw))
 	var next_p := Vector2(global_position.x + fwd.x * _speed_mps * delta, global_position.z + fwd.z * _speed_mps * delta)
@@ -689,46 +782,57 @@ func _sync_buoyancy_and_wake(delta: float) -> void:
 	var wave_roll: float = clampf(b4.z * 0.88, -0.32, 0.32)
 	var bow_wave_y: float = b4.w
 
-	# Hydrodynamic planing trim & lift at speed (bow lifts cleanly over crests and slams with real water weight!)
+	# Hydrodynamic planing trim, V-hull wave-crest hop & head-sea chop at high speed (Level 3-4 swells!)
+	var wave_h: float = float(_game_state.wave_height) if _game_state != null else 0.62
 	var speed_norm := clampf(absf(_speed_mps) / MAX_FORWARD_MPS, 0.0, 1.0)
 	var fwd_norm := clampf(_speed_mps / MAX_FORWARD_MPS, -0.3, 1.0)
-	var plane_lift := speed_norm * speed_norm * 0.28 + maxf(0.0, bow_wave_y - target_wy) * speed_norm * 0.18
+	var crest_diff := maxf(0.0, bow_wave_y - target_wy)
+	_head_sea_chop = lerpf(_head_sea_chop, crest_diff * maxf(fwd_norm, 0.0), clampf(dt * 4.5, 0.0, 1.0))
+
+	var crest_hop := 0.0
+	if speed_norm > 0.55 and wave_h > 0.85 and fwd_norm > 0.45:
+		var swell_scale := clampf((wave_h - 0.72) * 0.85, 0.0, 1.65)
+		crest_hop = clampf(crest_diff * (speed_norm - 0.50) * 1.35 * swell_scale, 0.0, 0.92)
+		if crest_hop > 0.12 and global_position.y < target_wy + 0.65:
+			_heave_vel += crest_hop * 6.8 * dt
+
+	var plane_lift := speed_norm * speed_norm * 0.28 + crest_diff * speed_norm * 0.22 + crest_hop * 0.42
 	var target_y := target_wy + plane_lift
 
-	# 2nd-order spring-damper heave (stiffer when slamming into wave face, fluid rebound on crest!)
+	# 2nd-order spring-damper heave (fluid rebound off crest, cushioned splashdown on landing!)
 	var heave_k := 26.0 + speed_norm * 14.0
-	var heave_c := 7.8 + speed_norm * 2.4
+	var heave_c := 7.6 + speed_norm * 2.2
 	_heave_vel += ((target_y - global_position.y) * heave_k - _heave_vel * heave_c) * dt
 	global_position.y += _heave_vel * dt
 
-	var planing_pitch := fwd_norm * (0.115 + speed_norm * 0.055)
+	var planing_pitch := fwd_norm * (0.115 + speed_norm * 0.055) + crest_hop * 0.14
 	# Bank INWARD into turn: right turn (_steer_angle > 0, -yaw) dips starboard (+X) -> negative rotation.z!
 	var turn_bank := -_steer_angle * fwd_norm * 0.22
-	var target_pitch := clampf(wave_pitch + planing_pitch, -0.30, 0.36)
-	var target_roll := clampf(wave_roll + turn_bank, -0.34, 0.34)
+	var target_pitch := clampf(wave_pitch + planing_pitch, -0.32, 0.40)
+	var target_roll := clampf(wave_roll + turn_bank, -0.36, 0.36)
 
 	var ang_k := 22.0 + speed_norm * 10.0
 	var ang_c := 6.8 + speed_norm * 1.8
 	_pitch_vel += ((target_pitch - _pitch_rad) * ang_k - _pitch_vel * ang_c) * dt
 	_roll_vel += ((target_roll - _roll_rad) * ang_k - _roll_vel * ang_c) * dt
-	_pitch_rad = clampf(_pitch_rad + _pitch_vel * dt, -0.36, 0.40)
-	_roll_rad = clampf(_roll_rad + _roll_vel * dt, -0.38, 0.38)
+	_pitch_rad = clampf(_pitch_rad + _pitch_vel * dt, -0.38, 0.44)
+	_roll_rad = clampf(_roll_rad + _roll_vel * dt, -0.40, 0.40)
 
 	rotation.y = _yaw
 	if _hull_root != null:
 		_hull_root.rotation.x = _pitch_rad
 		_hull_root.rotation.z = _roll_rad
 
-	# Scale GPUParticles3D bow spray proportionally to speed x wave height!
-	var wave_h: float = float(_game_state.wave_height) if _game_state != null else 0.6
-	var spray_intensity := clampf(speed_norm * (0.45 + wave_h * 0.55) + maxf(0.0, -_heave_vel) * 0.16 * speed_norm, 0.0, 1.0)
-	var spray_on := speed_norm > 0.16 and spray_intensity > 0.12
+	# Scale GPUParticles3D side/bow spray strongly by speed x wave height + crest landing splash!
+	var landing_slap := maxf(0.0, -_heave_vel) * 0.24 * speed_norm
+	var spray_intensity := clampf(speed_norm * (0.38 + wave_h * 0.68) + landing_slap + _head_sea_chop * 0.55, 0.0, 1.40)
+	var spray_on := speed_norm > 0.15 and spray_intensity > 0.12
 	for sp in [_bow_spray_particles_l, _bow_spray_particles_r]:
 		if sp != null:
 			sp.emitting = spray_on
 			if spray_on:
 				sp.amount_ratio = clampf(spray_intensity, 0.22, 1.0)
-				sp.speed_scale = lerpf(0.85, 1.55, spray_intensity)
+				sp.speed_scale = lerpf(0.85, 1.85, clampf(spray_intensity / 1.35, 0.0, 1.0))
 
 	# Update ocean shader Kelvin V-wake uniforms via GameState
 	if _game_state != null:
@@ -780,8 +884,10 @@ func _update_animated_parts(delta: float) -> void:
 	if _stbd_prop != null:
 		_stbd_prop.rotation.z = -_prop_spin_rad  # counter-rotating twin outboards!
 
-	# 5. Dynamic foam wake & bow spray scaled smoothly by speed
+	# 5. Dynamic curved foam wake & wave-scaled bow spray sheets
 	var spd_ratio := clampf(absf(_speed_mps) / MAX_FORWARD_MPS, 0.0, 1.0)
+	var fwd_sign_ratio := clampf(_speed_mps / MAX_FORWARD_MPS, -0.45, 1.0)
+	var wave_h_vis: float = float(_game_state.wave_height) if _game_state != null else 0.62
 	if _wake_mat != null:
 		_wake_mat.albedo_color.a = clampf(spd_ratio * 0.68, 0.0, 0.68)
 	if _wake_root != null:
@@ -789,7 +895,8 @@ func _update_animated_parts(delta: float) -> void:
 		var len_s := 0.45 + spd_ratio * 1.15
 		var wid_s := 0.72 + spd_ratio * 0.55
 		_wake_root.scale = Vector3(wid_s, 1.0, len_s)
-	var spray_s := clampf((spd_ratio - 0.15) * 1.25, 0.0, 1.15)
+		_wake_root.rotation.y = lerpf(_wake_root.rotation.y, -_steer_angle * fwd_sign_ratio * 0.24, clampf(delta * 4.5, 0.0, 1.0))
+	var spray_s := clampf((spd_ratio - 0.15) * (1.10 + clampf(wave_h_vis * 0.24, 0.0, 0.55)), 0.0, 1.45)
 	if _bow_spray_l != null:
 		_bow_spray_l.visible = spray_s > 0.05
 		_bow_spray_l.scale = Vector3(spray_s, spray_s, 1.0)
@@ -930,11 +1037,19 @@ func set_touch_steer(steer_x: float) -> void:
 	_touch_steer = clampf(steer_x, -1.0, 1.0)
 
 
+func is_gps_autopilot_active() -> bool:
+	return _gps_autopilot
+
+
+func is_auto_docking() -> bool:
+	return _auto_docking
+
+
 func get_hud_telemetry() -> String:
 	var knots := absf(_speed_mps) * MPS_TO_KNOTS
 	var fwd := Vector2(-sin(_yaw), -cos(_yaw))
 	var hdg := int(round(fposmod(rad_to_deg(atan2(fwd.x, -fwd.y)), 360.0))) % 360
-	var mode_str := "VỀ BẾN" if _auto_docking else ("CẦU LÁI" if _camera_mode == 1 else "TUẦN TRA")
+	var mode_str := "NEO CẢNG" if _auto_docking else ("TỰ LÁI GPS" if _gps_autopilot else ("CẦU LÁI" if _camera_mode == 1 else "TUẦN TRA"))
 	var bcn_str := "ĐÈN XANH" if _beacon_enabled else "TẮT ĐÈN"
 	return "Xuồng CQ-01 · %.1f kt · HDG %03d° · %s · %s" % [knots, hdg, mode_str, bcn_str]
 
@@ -950,20 +1065,28 @@ func trigger_action(action_id: String) -> void:
 			_apply_active_camera()
 		"beacon":
 			_beacon_enabled = not _beacon_enabled
-		"dock":
-			var dist := Vector2(global_position.x - BERTH_POS.x, global_position.z - BERTH_POS.z).length()
-			if _auto_docking or dist > 260.0:
-				# Second press or very far out -> clean quick-moor at CQ berth
+		"gps_auto", "autopilot_gps":
+			if _gps_autopilot:
+				_gps_autopilot = false
+				boat_announcement.emit("[Xuồng CQ-01] Đã tắt chế độ Tự Lái GPS.")
+			elif _game_state != null and bool(_game_state.gps_active):
+				var gp: Vector3 = _game_state.gps_target
+				start_gps_autopilot(Vector2(gp.x, gp.z), str(_game_state.gps_label))
+			else:
+				gps_pin_needed.emit()
+		"dock", "return_berth":
+			if _auto_docking:
+				# Second press while already auto-docking -> immediate crisp mooring at CQ berth
 				var berth_wy: float = _ocean_physics.sample_wave_height(BERTH_POS.x, BERTH_POS.z) if _ocean_physics != null else 0.0
 				global_position = Vector3(BERTH_POS.x, berth_wy, BERTH_POS.z)
 				_yaw = BERTH_YAW
 				_speed_mps = 0.0
 				_steer_angle = 0.0
 				_auto_docking = false
+				_dock_route.clear()
 				boat_announcement.emit("Xuồng CQ-01 đã cập bến Quân Cảng (106, -17.6).")
 			else:
-				_auto_docking = true
-				boat_announcement.emit("CQ-01 đang tự hành quay về bến Quân Cảng...")
+				start_auto_dock()
 
 
 func _apply_active_camera() -> void:
