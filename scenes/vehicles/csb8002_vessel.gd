@@ -16,6 +16,7 @@ class_name CSB8002Vessel
 signal vessel_announcement(msg: String)
 signal disembark_requested()
 signal nautical_chart_requested()
+signal walk_mode_changed(is_walking: bool)
 
 const BUILDER_SCRIPT_PATH: String = "res://scenes/vehicles/csb8002_model_builder.gd"
 const BERTH_POS := Vector3(236.5, 0.0, 58.0)
@@ -144,6 +145,8 @@ var _walk_cam: Camera3D = null
 var _orbit_yaw: float = 0.0
 var _orbit_pitch: float = -0.20
 var _orbit_dist: float = 46.0
+var _cam_idle_timer: float = 0.0
+var _cam_follow_yaw: float = BERTH_YAW
 var _bridge_yaw: float = 0.0
 var _bridge_pitch: float = -0.05
 
@@ -155,6 +158,7 @@ var _active_onboard_prompt: String = ""
 var _active_onboard_action: String = ""
 
 var _touch_move: Vector2 = Vector2.ZERO
+var _touch_rudder: float = 0.0
 var _rmb_looking: bool = false
 var _touch_look_sens: float = 0.0046
 var _last_action_frame: int = -1
@@ -958,6 +962,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		if mb.button_index == MOUSE_BUTTON_RIGHT:
 			_rmb_looking = mb.pressed
 			if _rmb_looking:
+				_cam_idle_timer = 0.0
 				Input.set_mouse_mode(Input.MOUSE_MODE_CAPTURED)
 			else:
 				_release_mouse_capture()
@@ -972,6 +977,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		var mm := event as InputEventMouseMotion
 		if mm.device == InputEvent.DEVICE_ID_EMULATION:
 			return
+		_cam_idle_timer = 0.0
 		var sens: float = float(_game_state.get("touch_sensitivity")) if _game_state != null else 1.0
 		set_touch_input(_touch_move, mm.relative * sens)
 		get_viewport().set_input_as_handled()
@@ -1024,21 +1030,17 @@ func _physics_process(delta: float) -> void:
 		var kb_steer := float(Input.is_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT)) \
 			- float(Input.is_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT))
 
-		# [H1] Independent rudder steering & EOT throttle (turning left/right preserves EOT speed!)
+		# Independent rudder steering (PC A/D or RudderHelmControl) & EOT throttle (PC W/S or EOT Slider ONLY!)
+		# Turning the rudder NEVER resets _throttle_override!
 		if absf(kb_steer) > 0.01:
 			steer_in = kb_steer
 			manual_override = true
-		elif absf(_touch_move.x) > 0.05:
-			steer_in = clampf(_touch_move.x, -1.0, 1.0)
+		elif absf(_touch_rudder) > 0.01:
+			steer_in = _touch_rudder
 			manual_override = true
 
 		if absf(kb_fwd) > 0.01:
 			throttle = kb_fwd
-			_use_throttle_override = false
-			_throttle_override = 0.0
-			manual_override = true
-		elif absf(_touch_move.y) > 0.14:
-			throttle = clampf(-_touch_move.y, -1.0, 1.0)
 			_use_throttle_override = false
 			_throttle_override = 0.0
 			manual_override = true
@@ -1107,6 +1109,7 @@ func _set_moored_at_berth(moored: bool) -> void:
 		_pitch_rad = 0.0
 		_roll_rad = 0.0
 		_yaw = BERTH_YAW
+		_cam_follow_yaw = BERTH_YAW
 		global_position = BERTH_POS
 		rotation = Vector3(0.0, BERTH_YAW, 0.0)
 	_set_mooring_rig_active(moored)
@@ -1775,11 +1778,19 @@ func _refresh_active_camera_and_lights() -> void:
 func _update_cameras(dt: float) -> void:
 	# Horizon-level smooth exterior chase camera orbit around 80m vessel
 	if _chase_pivot != null and _chase_cam != null:
-		if _is_controlling and not _is_walking_onboard and _cam_mode == 0 and not _rmb_looking and absf(_speed_mps) > 2.2:
-			_orbit_yaw = lerpf(_orbit_yaw, 0.0, clampf(dt * 0.25, 0.0, 1.0))
+		var is_user_looking := _rmb_looking or (_game_state != null and bool(_game_state.get("touch_look_active")))
+		if is_user_looking or _is_walking_onboard or _cam_mode != 0:
+			_cam_idle_timer = 0.0
+		elif _is_controlling:
+			_cam_idle_timer += dt
+		var moving_or_steering := (absf(_speed_mps) > 0.4) or (absf(_rudder) > 0.04) or (absf(_touch_rudder) > 0.04)
+		if _is_controlling and not _is_walking_onboard and _cam_mode == 0 and not is_user_looking and _cam_idle_timer > 1.35 and moving_or_steering:
+			_orbit_yaw = lerp_angle(_orbit_yaw, 0.0, clampf(dt * 2.3, 0.0, 1.0))
+			_orbit_pitch = lerpf(_orbit_pitch, -0.20, clampf(dt * 2.0, 0.0, 1.0))
+		_cam_follow_yaw = lerp_angle(_cam_follow_yaw, _yaw, clampf(dt * 3.6, 0.0, 1.0))
 		var focus_pos := global_position + Vector3(0.0, 8.8, 0.0)
 		_chase_pivot.global_position = focus_pos
-		var total_yaw := _yaw + _orbit_yaw
+		var total_yaw := _cam_follow_yaw + _orbit_yaw
 		var horiz := cos(_orbit_pitch) * _orbit_dist
 		var vert := -sin(_orbit_pitch) * _orbit_dist
 		_chase_cam.position = Vector3(sin(total_yaw) * horiz, maxf(vert, 3.2), cos(total_yaw) * horiz)
@@ -2257,8 +2268,11 @@ func enter_vehicle(player: Node3D) -> void:
 	_is_walking_onboard = false
 	_cam_mode = 0
 	_touch_move = Vector2.ZERO
+	_touch_rudder = 0.0
 	_orbit_yaw = 0.0
 	_orbit_pitch = -0.20
+	_cam_idle_timer = 0.0
+	_cam_follow_yaw = _yaw
 	_bridge_yaw = 0.0
 	_bridge_pitch = -0.05
 	var spawn_v: Variant = _interact_points.get("walk_spawn", Vector3(0.0, 8.40, -5.0))
@@ -2269,6 +2283,7 @@ func enter_vehicle(player: Node3D) -> void:
 	_sync_player_onboard_transform()
 	_sync_lod_visibility()
 	_refresh_active_camera_and_lights()
+	walk_mode_changed.emit(false)
 	if _hud_ref != null and is_instance_valid(_hud_ref) and _hud_ref.has_method("show_for_vessel"):
 		_hud_ref.call("show_for_vessel", self)
 	vessel_announcement.emit("[HẠM ĐỘI] Đã lên Tàu Cảnh Sát Biển CSB 8002 · DN-2000! Nhấn [V] đổi Buồng Lái, [C] Đi Dạo Khoang, [F] Pháo 23mm, [R] Vòi Rồng!")
@@ -2280,6 +2295,7 @@ func exit_vehicle() -> Vector3:
 	_rmb_looking = false
 	_release_mouse_capture()
 	_touch_move = Vector2.ZERO
+	_touch_rudder = 0.0
 	_use_throttle_override = false
 	_throttle_override = 0.0
 	_firing_burst_remaining = 0
@@ -2288,6 +2304,7 @@ func exit_vehicle() -> Vector3:
 	_active_onboard_action = ""
 	_sync_lod_visibility()
 	_refresh_active_camera_and_lights()
+	walk_mode_changed.emit(false)
 	if _hud_ref != null and is_instance_valid(_hud_ref) and _hud_ref.has_method("hide_hud"):
 		_hud_ref.call("hide_hud")
 	_player_ref = null
@@ -2319,6 +2336,7 @@ func set_touch_input(move_vec: Vector2, look_delta: Vector2) -> void:
 	_touch_move = move_vec.limit_length(1.0)
 	if look_delta.length_squared() <= 0.0001:
 		return
+	_cam_idle_timer = 0.0
 	if _is_walking_onboard:
 		_onboard_local_yaw = wrapf(_onboard_local_yaw - look_delta.x * _touch_look_sens, -PI, PI)
 		_onboard_local_pitch = clampf(_onboard_local_pitch - look_delta.y * _touch_look_sens, -1.12, 1.08)
@@ -2330,6 +2348,10 @@ func set_touch_input(move_vec: Vector2, look_delta: Vector2) -> void:
 		_orbit_pitch = clampf(_orbit_pitch - look_delta.y * _touch_look_sens, -0.82, 0.14)
 
 
+func set_touch_rudder(rudder_in: float) -> void:
+	_touch_rudder = clampf(rudder_in, -1.0, 1.0)
+
+
 func set_hud(hud: Node) -> void:
 	_hud_ref = hud
 	if _hud_ref != null and is_instance_valid(_hud_ref):
@@ -2337,6 +2359,8 @@ func set_hud(hud: Node) -> void:
 			_hud_ref.connect("action_pressed", trigger_action)
 		if _hud_ref.has_signal("throttle_selected") and not _hud_ref.is_connected("throttle_selected", set_throttle_override):
 			_hud_ref.connect("throttle_selected", set_throttle_override)
+		if _hud_ref.has_signal("rudder_changed") and not _hud_ref.is_connected("rudder_changed", set_touch_rudder):
+			_hud_ref.connect("rudder_changed", set_touch_rudder)
 
 
 func set_throttle_override(throttle_norm: float) -> void:
@@ -2363,6 +2387,7 @@ func trigger_action(action_id: String) -> void:
 			if _is_walking_onboard:
 				_is_walking_onboard = false
 				_cam_mode = 1
+				walk_mode_changed.emit(false)
 			else:
 				_cam_mode = 1 if _cam_mode == 0 else 0
 			_refresh_active_camera_and_lights()
@@ -2377,13 +2402,16 @@ func trigger_action(action_id: String) -> void:
 					if is_nan(valid_y):
 						_onboard_local_pos = sp
 				_touch_move = Vector2.ZERO
+				_touch_rudder = 0.0
 				_refresh_active_camera_and_lights()
+				walk_mode_changed.emit(true)
 				vessel_announcement.emit("[HẠM ĐỘI] Chế độ Đi Dạo Khoang CSB 8002! Tự do di chuyển Buồng Lái <-> Cầu Thang <-> CIC <-> Y Tế <-> Sàn Đáp Đuôi Tàu!")
 			else:
 				_active_onboard_prompt = ""
 				_active_onboard_action = ""
 				_cam_mode = 1
 				_refresh_active_camera_and_lights()
+				walk_mode_changed.emit(false)
 				vessel_announcement.emit("[HẠM ĐỘI] Đã quay lại vị trí Cầm Lái tại Buồng Lái CSB 8002!")
 		"water_cannon":
 			_water_cannons_active = not _water_cannons_active
@@ -2449,6 +2477,7 @@ func _execute_onboard_interact() -> void:
 			_active_onboard_prompt = ""
 			_active_onboard_action = ""
 			_refresh_active_camera_and_lights()
+			walk_mode_changed.emit(false)
 			vessel_announcement.emit("[HẠM ĐỘI] Thủ Trưởng đã vào vị trí Cầm Lái Tàu CSB 8002!")
 		"onboard_chart":
 			nautical_chart_requested.emit()
@@ -2557,8 +2586,10 @@ func restore_save_state(data: Dictionary) -> void:
 		global_position = Vector3(float(pv[0]), float(pv[1]), float(pv[2]))
 		_prev_world_pos = global_position
 	_yaw = float(data.get("yaw", BERTH_YAW))
+	_cam_follow_yaw = _yaw
 	_speed_mps = 0.0
 	_rudder = 0.0
+	_touch_rudder = 0.0
 	_use_throttle_override = false
 	_throttle_override = 0.0
 	_water_cannons_active = false

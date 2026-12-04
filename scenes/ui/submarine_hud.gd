@@ -1,17 +1,18 @@
 extends CanvasLayer
 class_name SubmarineHUD
 
-## V5.0 Wave 2 — Modern Naval Glass Bridge HUD for Tàu Ngầm Kilo 636 · HQ-182 Hà Nội
+## V6.0 Wave 1 — Modern Naval Glass Bridge HUD for Tàu Ngầm Kilo 636 · HQ-182 Hà Nội
 ## Strictly visible ONLY when Commander directly pilots Kilo 636 · HQ-182 Hà Nội!
 ## Features:
 ## - HeadingTapeControl (top-center compass + GPS), EOTThrottleSlider (left FLANK..ASTERN),
-##   RudderArcGauge (bottom -35..+35 deg + outward/inward HEEL deg)
+##   Bottom-Right RudderHelmControl (-35..+35 deg multi-touch slider + PORT / GIỮA 0 deg / STBD + HEEL)
 ## - Crisp Active Sonar PPI (Island, DK1, HQ-561, CSB 8002, Blue Whale, Abyss Wreck)
 ## - Compact Depth Scale + 5 Depth Presets (0m Nổi / -14m Tiềm Vọng / -45m Tuần Tra / -120m Sâu / -250m Rãnh Biển)
 ## - Tactical Weapons & Sensors bar (100% vector UIIcons, zero emojis, <14% footprint)
 
 signal submarine_action_pressed(action_id: String)
 signal throttle_selected(throttle_norm: float)
+signal rudder_changed(rudder_norm: float)
 signal depth_preset_selected(depth_m: float)
 signal handover_to_xo_pressed
 signal open_nautical_chart_pressed
@@ -89,7 +90,7 @@ class DepthRulerBar extends Control:
 	var max_depth: float = 260.0
 
 	func _init() -> void:
-		custom_minimum_size = Vector2(148.0, 26.0)
+		custom_minimum_size = Vector2(114.0, 26.0)
 		mouse_filter = Control.MOUSE_FILTER_IGNORE
 
 	func set_depths(cur_d: float, tgt_d: float) -> void:
@@ -128,7 +129,7 @@ var _lbl_speed: Label = null
 var _lbl_power: Label = null
 var _heading_tape: TacticalHUDWidgets.HeadingTapeControl = null
 var _eot_slider: TacticalHUDWidgets.EOTThrottleSlider = null
-var _rudder_gauge: TacticalHUDWidgets.RudderArcGauge = null
+var _rudder_helm: TacticalHUDWidgets.RudderHelmControl = null
 var _sonar_ppi: SubSonarPPI = null
 var _depth_ruler: DepthRulerBar = null
 var _depth_preset_btns: Array[Dictionary] = []
@@ -250,110 +251,139 @@ func _build_ui() -> void:
 	b_exit.pressed.connect(func() -> void: exit_submarine_pressed.emit())
 	tr.add_child(b_exit)
 
-	# 4. Left EOT Throttle Slider (FLANK +100%..ASTERN -50%, above touch joystick!)
+	# 4. Left EOT Throttle Slider (FLANK +100%..ASTERN -50%)
 	_eot_slider = TacticalHUDWidgets.EOTThrottleSlider.new()
 	_eot_slider.name = "EOTThrottleSlider"
 	_eot_slider.accent_color = Color(0.28, 0.94, 0.80)
 	_eot_slider.anchor_top = 0.5
 	_eot_slider.anchor_bottom = 0.5
 	_eot_slider.offset_left = 0.0
-	_eot_slider.offset_top = -154.0
+	_eot_slider.offset_top = -112.0
 	_eot_slider.offset_right = 82.0
-	_eot_slider.offset_bottom = 64.0
+	_eot_slider.offset_bottom = 112.0
 	_eot_slider.throttle_changed.connect(func(v: float) -> void: throttle_selected.emit(v))
 	_safe_root.add_child(_eot_slider)
 
-	# 5. Right Column: Active Sonar PPI + Live Depth Ruler + 5 Quick Depth Presets (compact 2-col grid!)
+	# 5. Right Column (y: 50..198): Compact Active Sonar PPI + Depth Ruler + 5 Depth Presets (clears Bottom-Right Helm!)
 	var right_vb := VBoxContainer.new()
 	right_vb.name = "RightSonarAndDepth"
 	right_vb.anchor_left = 1.0
 	right_vb.anchor_right = 1.0
-	right_vb.offset_left = -152.0
-	right_vb.offset_top = 52.0
+	right_vb.offset_left = -218.0
+	right_vb.offset_top = 50.0
 	right_vb.offset_right = 0.0
-	right_vb.offset_bottom = 374.0
-	right_vb.add_theme_constant_override("separation", 5)
+	right_vb.offset_bottom = 204.0
+	right_vb.add_theme_constant_override("separation", 4)
 	right_vb.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_safe_root.add_child(right_vb)
 
-	var ppi_wrap := CenterContainer.new()
-	ppi_wrap.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	right_vb.add_child(ppi_wrap)
+	var top_sonar_hb := HBoxContainer.new()
+	top_sonar_hb.add_theme_constant_override("separation", 4)
+	top_sonar_hb.alignment = BoxContainer.ALIGNMENT_END
+	top_sonar_hb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	right_vb.add_child(top_sonar_hb)
 
-	_sonar_ppi = SubSonarPPI.new()
-	_sonar_ppi.name = "ActiveSonarPPI"
-	_sonar_ppi.custom_minimum_size = Vector2(118.0, 118.0)
-	ppi_wrap.add_child(_sonar_ppi)
+	var shallow_vb := VBoxContainer.new()
+	shallow_vb.add_theme_constant_override("separation", 4)
+	shallow_vb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	top_sonar_hb.add_child(shallow_vb)
 
 	_depth_ruler = DepthRulerBar.new()
 	_depth_ruler.name = "DepthRulerBar"
-	right_vb.add_child(_depth_ruler)
+	shallow_vb.add_child(_depth_ruler)
 
-	var depth_grid := GridContainer.new()
-	depth_grid.columns = 2
-	depth_grid.add_theme_constant_override("h_separation", 4)
-	depth_grid.add_theme_constant_override("v_separation", 4)
-	depth_grid.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	right_vb.add_child(depth_grid)
+	var shallow_row := HBoxContainer.new()
+	shallow_row.add_theme_constant_override("separation", 4)
+	shallow_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	shallow_vb.add_child(shallow_row)
 
 	_depth_preset_btns.clear()
-	var presets := [
-		["0m Nổi", 0.0, "arrow_up"],
-		["-14m TV", 14.0, "periscope"],
-		["-45m TT", 45.0, "depth"],
-		["-120m Sâu", 120.0, "depth"],
-	]
-	for dp in presets:
+	for dp in [
+		["0m", 0.0, "arrow_up"],
+		["-14m", 14.0, "periscope"],
+	]:
 		var dm: float = float(dp[1])
-		var bd := _make_btn(str(dp[0]), Vector2(73, 44), _style_btn, Color(0.92, 0.99, 0.98), str(dp[2]), Color(0.42, 0.94, 0.86), 11)
+		var bd := _make_btn(str(dp[0]), Vector2(55, 44), _style_btn, Color(0.92, 0.99, 0.98), str(dp[2]), Color(0.42, 0.94, 0.86), 11)
 		bd.pressed.connect(func() -> void: depth_preset_selected.emit(dm))
-		depth_grid.add_child(bd)
+		shallow_row.add_child(bd)
 		_depth_preset_btns.append({"btn": bd, "depth": dm})
 
-	var b_abyss := _make_btn("-250m Rãnh Biển", Vector2(150, 44), _style_btn, Color(0.92, 0.90, 1.0), "arrow_down", Color(0.84, 0.56, 1.0), 11)
-	b_abyss.pressed.connect(func() -> void: depth_preset_selected.emit(250.0))
-	right_vb.add_child(b_abyss)
-	_depth_preset_btns.append({"btn": b_abyss, "depth": 250.0})
+	_sonar_ppi = SubSonarPPI.new()
+	_sonar_ppi.name = "ActiveSonarPPI"
+	_sonar_ppi.custom_minimum_size = Vector2(98.0, 98.0)
+	top_sonar_hb.add_child(_sonar_ppi)
 
-	# 6. Bottom-Center: RudderArcGauge + Tactical Weapons & Sensors Bar
+	var deep_row := HBoxContainer.new()
+	deep_row.add_theme_constant_override("separation", 4)
+	deep_row.alignment = BoxContainer.ALIGNMENT_END
+	deep_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	right_vb.add_child(deep_row)
+
+	for dp in [
+		["-45m", 45.0, "depth", Color(0.92, 0.99, 0.98), Color(0.42, 0.94, 0.86)],
+		["-120m", 120.0, "depth", Color(0.92, 0.99, 0.98), Color(0.42, 0.94, 0.86)],
+		["-250m", 250.0, "arrow_down", Color(0.92, 0.90, 1.0), Color(0.84, 0.56, 1.0)],
+	]:
+		var dm: float = float(dp[1])
+		var bd := _make_btn(str(dp[0]), Vector2(70, 44), _style_btn, dp[3], str(dp[2]), dp[4], 11)
+		bd.pressed.connect(func() -> void: depth_preset_selected.emit(dm))
+		deep_row.add_child(bd)
+		_depth_preset_btns.append({"btn": bd, "depth": dm})
+
+	# 6. Bottom-Right Multi-Touch Rudder Helm Control (Slider + PORT / GIỮA 0° / STBD + HEEL)
+	_rudder_helm = TacticalHUDWidgets.RudderHelmControl.new()
+	_rudder_helm.name = "RudderHelmControl"
+	_rudder_helm.max_rudder_deg = 35.0
+	_rudder_helm.accent_color = Color(0.28, 0.94, 0.80)
+	_rudder_helm.anchor_left = 1.0
+	_rudder_helm.anchor_top = 1.0
+	_rudder_helm.anchor_right = 1.0
+	_rudder_helm.anchor_bottom = 1.0
+	_rudder_helm.offset_left = -218.0
+	_rudder_helm.offset_top = -92.0
+	_rudder_helm.offset_right = 0.0
+	_rudder_helm.offset_bottom = -4.0
+	_rudder_helm.rudder_changed.connect(_on_rudder_helm_changed)
+	_safe_root.add_child(_rudder_helm)
+
+	# 7. Bottom-Center Tactical Weapons & Sensors Bar (clear between EOT Slider & RudderHelmControl!)
 	var bot_hb := HBoxContainer.new()
 	bot_hb.name = "BottomTacticalBar"
-	bot_hb.anchor_left = 0.5
+	bot_hb.anchor_left = 0.0
 	bot_hb.anchor_top = 1.0
-	bot_hb.anchor_right = 0.5
+	bot_hb.anchor_right = 1.0
 	bot_hb.anchor_bottom = 1.0
-	bot_hb.offset_left = -380.0
-	bot_hb.offset_top = -58.0
-	bot_hb.offset_right = 380.0
-	bot_hb.offset_bottom = -6.0
+	bot_hb.offset_left = 90.0
+	bot_hb.offset_top = -52.0
+	bot_hb.offset_right = -226.0
+	bot_hb.offset_bottom = -4.0
 	bot_hb.alignment = BoxContainer.ALIGNMENT_CENTER
-	bot_hb.add_theme_constant_override("separation", 6)
+	bot_hb.add_theme_constant_override("separation", 4)
 	bot_hb.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_safe_root.add_child(bot_hb)
 
-	_rudder_gauge = TacticalHUDWidgets.RudderArcGauge.new()
-	_rudder_gauge.name = "RudderArcGauge"
-	_rudder_gauge.max_rudder_deg = 35.0
-	_rudder_gauge.accent_color = Color(0.28, 0.94, 0.80)
-	_rudder_gauge.custom_minimum_size = Vector2(138.0, 50.0)
-	bot_hb.add_child(_rudder_gauge)
-
 	var tac := [
-		["Tiềm Vọng", "periscope", _style_btn, "periscope", Color(0.45, 0.92, 1.0)],
-		["Sonar Ping", "sonar_ping", _style_btn, "sonar", Color(0.42, 0.96, 0.86)],
-		["Klub-S", "vls", _style_danger, "missile", Color(1.0, 0.78, 0.72)],
-		["Ngư Lôi", "torpedo", _style_danger, "torpedo", Color(1.0, 0.78, 0.72)],
-		["Đèn Đáy Biển", "floodlight", _style_gold, "light", Color(1.0, 0.90, 0.45)],
+		["Tiềm Vọng", "periscope", _style_btn, "periscope", Color(0.45, 0.92, 1.0), 90.0],
+		["Sonar", "sonar_ping", _style_btn, "sonar", Color(0.42, 0.96, 0.86), 78.0],
+		["Klub-S", "vls", _style_danger, "missile", Color(1.0, 0.78, 0.72), 82.0],
+		["Ngư Lôi", "torpedo", _style_danger, "torpedo", Color(1.0, 0.78, 0.72), 86.0],
+		["Đèn Biển", "floodlight", _style_gold, "light", Color(1.0, 0.90, 0.45), 88.0],
 	]
 	for item in tac:
 		var aid: String = str(item[1])
-		var b := _make_btn(str(item[0]), Vector2(108, 46), item[2], Color(0.92, 0.99, 0.98), str(item[3]), item[4], 12)
+		var b := _make_btn(str(item[0]), Vector2(float(item[5]), 46), item[2], Color(0.92, 0.99, 0.98), str(item[3]), item[4], 11)
 		b.pressed.connect(func() -> void: submarine_action_pressed.emit(aid))
 		bot_hb.add_child(b)
 		if aid == "periscope":
 			_btn_periscope = b
 		elif aid == "floodlight":
 			_btn_floodlight = b
+
+
+func _on_rudder_helm_changed(val: float) -> void:
+	rudder_changed.emit(val)
+	if _sub_ref != null and is_instance_valid(_sub_ref) and _sub_ref.has_method("set_touch_rudder"):
+		_sub_ref.call("set_touch_rudder", val)
 
 
 func _make_btn(lbl: String, min_sz: Vector2, style: StyleBox, col: Color = Color(0.92, 0.99, 0.98), icon_id: String = "", icon_tint: Color = Color.WHITE, font_size: int = 12) -> Button:
@@ -369,12 +399,18 @@ func _set_btn_style(btn: Button, style: StyleBox) -> void:
 
 func show_for_submarine(sub: SSN189Submarine) -> void:
 	_sub_ref = sub
+	if _rudder_helm != null:
+		_rudder_helm.reset_rudder(true)
 	visible = (sub != null)
 	if visible:
 		_refresh_bridge()
 
 
 func hide_hud() -> void:
+	if _rudder_helm != null:
+		_rudder_helm.reset_rudder(true)
+	if _sub_ref != null and is_instance_valid(_sub_ref) and _sub_ref.has_method("set_touch_rudder"):
+		_sub_ref.call("set_touch_rudder", 0.0)
 	_sub_ref = null
 	visible = false
 
@@ -420,8 +456,8 @@ func _refresh_bridge() -> void:
 		_sonar_ppi.sub_heading_deg = hdg
 	if _eot_slider != null:
 		_eot_slider.set_throttle_value(thr_val)
-	if _rudder_gauge != null:
-		_rudder_gauge.set_values(rud * 35.0, heel_deg)
+	if _rudder_helm != null:
+		_rudder_helm.set_actual_rudder(rud, heel_deg)
 	if _depth_ruler != null:
 		_depth_ruler.set_depths(depth_val, tgt_depth)
 

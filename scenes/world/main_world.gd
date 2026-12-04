@@ -220,7 +220,7 @@ func _register_wave6_systems() -> void:
 		if not IslandLifeEvents.rainbow_visibility_changed.is_connected(_set_rainbow_visible):
 			IslandLifeEvents.rainbow_visibility_changed.connect(_set_rainbow_visible)
 	if AudioManager != null:
-		AudioManager.attach_spatial_sources(_commander_jeep, _helicopter, _casa212, _cq_boat)
+		AudioManager.attach_spatial_sources(_commander_jeep, _helicopter, _casa212, _cq_boat, _csb8002, _ssn189)
 	if SaveManager != null:
 		SaveManager.register_world_refs(_player, _commander_jeep, _cq_boat, _ssn189, _surface_fleet, _helicopter, _csb8002)
 	if _airfield_uav != null:
@@ -798,6 +798,11 @@ func _connect_ui_and_player() -> void:
 		if _ssn189 != null:
 			_ssn189.set_throttle_override(v)
 	)
+	if _sub_hud.has_signal("rudder_changed"):
+		_sub_hud.rudder_changed.connect(func(r: float) -> void:
+			if _ssn189 != null and _ssn189.has_method("set_touch_rudder"):
+				_ssn189.set_touch_rudder(r)
+		)
 	_sub_hud.depth_preset_selected.connect(func(d: float) -> void:
 		if _ssn189 != null:
 			_ssn189.set_target_depth(d)
@@ -814,6 +819,10 @@ func _connect_ui_and_player() -> void:
 			_csb8002_hud.action_pressed.connect(_csb8002.trigger_action)
 		if not _csb8002_hud.throttle_selected.is_connected(_csb8002.set_throttle_override):
 			_csb8002_hud.throttle_selected.connect(_csb8002.set_throttle_override)
+		if _csb8002_hud.has_signal("rudder_changed") and not _csb8002_hud.rudder_changed.is_connected(_csb8002.set_touch_rudder):
+			_csb8002_hud.rudder_changed.connect(_csb8002.set_touch_rudder)
+		if _csb8002.has_signal("walk_mode_changed") and not _csb8002.walk_mode_changed.is_connected(_on_csb8002_walk_mode_changed):
+			_csb8002.walk_mode_changed.connect(_on_csb8002_walk_mode_changed)
 		if not _csb8002_hud.tablet_requested.is_connected(_open_tablet_tab):
 			_csb8002_hud.tablet_requested.connect(_open_tablet_tab)
 		if not _csb8002_hud.photo_mode_requested.is_connected(_hud.open_photo_mode):
@@ -2279,6 +2288,13 @@ func _on_toggle_camera() -> void:
 		return
 	var is_tpp := _player.toggle_camera_mode()
 	_hud.set_camera_mode_label(is_tpp)
+
+
+func _on_csb8002_walk_mode_changed(walking: bool) -> void:
+	if _active_vehicle != _csb8002 or _hud == null:
+		return
+	_touch_move_cache = Vector2.ZERO
+	_hud.set_hud_mode("onboard_walk" if walking else "submarine")
 
 
 func _on_vehicle_action_pressed(action_id: String) -> void:

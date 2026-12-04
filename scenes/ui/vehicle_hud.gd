@@ -1,11 +1,12 @@
 extends CanvasLayer
 class_name VehicleHUD
 
-## V5.0 Wave 2 — Modern Naval Glass HUD for CommanderJeep (UAZ-469), CQBoat (CQ-01) & HelicopterEC225
+## V6.0 Wave 1 — Modern Naval Glass HUD for CommanderJeep (UAZ-469), CQBoat (CQ-01) & HelicopterEC225
 ## - Digital speedometer card (KM/H + Gear P/R/N/D for Jeep; KT for CQ-01; KT + ALT m for EC-225)
 ## - Top-Center HeadingTapeControl (scrolling compass + GPS target arrow)
 ## - Adaptive action buttons (Đèn / Còi / Tài Xế Hùng / Về Bến CQ / Bay Ngắm Đảo / DK1, 100% UIIcons)
-## - Tactile touch Ga / Phanh pedals on Bottom-Right for Jeep & CQ-01 (zero overlap with virtual joystick!)
+## - Dedicated multi-touch Left/Right Steer buttons + Steering Wheel Indicator (Bottom-Left) &
+##   PHANH / LÙI + GA pedals (Bottom-Right) for Jeep & CQ-01; hidden completely for EC-225!
 
 signal exit_vehicle_pressed
 signal vehicle_action_pressed(action_id: String)
@@ -13,6 +14,61 @@ signal camera_toggle_pressed
 signal tablet_requested(tab_idx: int)
 signal photo_mode_requested
 signal chauffeur_switch_requested
+
+
+class SteerAngleIndicator extends Control:
+	var steer_norm: float = 0.0    # -1.0 = full left, 0.0 = center, +1.0 = full right
+	var max_deg: float = 29.0
+	var title_prefix: String = "VÔ-LĂNG"
+	var accent_color: Color = Color(0.38, 0.90, 1.0)
+	var _last_drawn: float = -999.0
+
+	func _init() -> void:
+		custom_minimum_size = Vector2(164.0, 26.0)
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+
+	func set_steer_norm(val: float, max_angle_deg: float = 29.0, prefix: String = "VÔ-LĂNG") -> void:
+		var clamped := clampf(val, -1.0, 1.0)
+		if absf(clamped - _last_drawn) >= 0.015 or title_prefix != prefix or absf(max_deg - max_angle_deg) > 0.5:
+			steer_norm = clamped
+			max_deg = max_angle_deg
+			title_prefix = prefix
+			_last_drawn = clamped
+			queue_redraw()
+
+	func _draw() -> void:
+		var w := size.x
+		var h := size.y
+		if w < 60.0 or h < 16.0:
+			return
+		var font := ThemeDB.fallback_font
+		draw_rect(Rect2(0.0, 0.0, w, h), TacticalHUDWidgets.GLASS_BG, true)
+		draw_rect(Rect2(0.0, 0.0, w, h), Color(accent_color.r, accent_color.g, accent_color.b, 0.65), false, 1.0)
+
+		var deg_i := int(round(absf(steer_norm) * max_deg))
+		var lbl := "%s 0°" % title_prefix
+		var col := Color(0.92, 0.98, 1.0)
+		if steer_norm < -0.04:
+			lbl = "TRÁI %02d°" % deg_i
+			col = Color(0.42, 0.96, 1.0)
+		elif steer_norm > 0.04:
+			lbl = "PHẢI %02d°" % deg_i
+			col = Color(0.38, 0.98, 0.72)
+
+		if font != null:
+			draw_string(font, Vector2(0.0, 11.5), lbl, HORIZONTAL_ALIGNMENT_CENTER, w, 9, col)
+
+		var bar_l := 10.0
+		var bar_w := w - 20.0
+		var bar_cx := bar_l + bar_w * 0.5
+		var bar_y := h - 8.5
+		draw_rect(Rect2(bar_l, bar_y, bar_w, 5.0), Color(0.01, 0.04, 0.08, 0.92), true)
+		var fill_x := bar_cx + steer_norm * (bar_w * 0.5)
+		if absf(fill_x - bar_cx) > 1.0:
+			draw_rect(Rect2(minf(bar_cx, fill_x), bar_y + 0.5, absf(fill_x - bar_cx), 4.0), col, true)
+		draw_line(Vector2(bar_cx, bar_y - 1.5), Vector2(bar_cx, bar_y + 6.5), Color(0.96, 0.99, 1.0, 0.85), 1.4)
+		draw_circle(Vector2(fill_x, bar_y + 2.5), 3.0, col)
+
 
 var _active_vehicle: Node = null
 var _vehicle_kind: String = "jeep" # "jeep" | "cq" | "heli"
@@ -26,6 +82,18 @@ var _lbl_subinfo: Label = null
 var _heading_tape: TacticalHUDWidgets.HeadingTapeControl = null
 var _action_bar: HBoxContainer = null
 var _action_buttons: Array[Button] = []
+
+var _steer_cluster: VBoxContainer = null
+var _steer_indicator: SteerAngleIndicator = null
+var _btn_steer_left: Button = null
+var _btn_steer_right: Button = null
+var _steer_left_held: bool = false
+var _steer_right_held: bool = false
+var _steer_left_mouse_held: bool = false
+var _steer_right_mouse_held: bool = false
+var _steer_left_touch_id: int = -1
+var _steer_right_touch_id: int = -1
+
 var _pedal_bar: HBoxContainer = null
 var _btn_brake_pedal: Button = null
 var _btn_gas_pedal: Button = null
@@ -42,6 +110,8 @@ var _style_badge: StyleBoxFlat = null
 var _style_btn: StyleBoxFlat = null
 var _style_gold: StyleBoxFlat = null
 var _style_exit: StyleBoxFlat = null
+var _style_steer: StyleBoxFlat = null
+var _style_steer_active: StyleBoxFlat = null
 var _style_pedal_gas: StyleBoxFlat = null
 var _style_pedal_brake: StyleBoxFlat = null
 var _style_pressed: StyleBoxFlat = null
@@ -52,6 +122,7 @@ func _ready() -> void:
 	visible = false
 	_init_styles()
 	_build_ui()
+	visibility_changed.connect(_on_visibility_changed)
 	get_viewport().size_changed.connect(_apply_safe_area)
 	_apply_safe_area()
 
@@ -72,11 +143,17 @@ func _init_styles() -> void:
 	_style_exit = TacticalHUDWidgets.make_glass_style(
 		Color(0.32, 0.10, 0.12, 0.90), TacticalHUDWidgets.BORDER_DANGER, 11, 10.0, 6.0, 1
 	)
+	_style_steer = TacticalHUDWidgets.make_glass_style(
+		Color(0.04, 0.14, 0.24, 0.88), Color(0.38, 0.90, 1.0, 0.86), 14, 6.0, 6.0, 1
+	)
+	_style_steer_active = TacticalHUDWidgets.make_glass_style(
+		Color(0.10, 0.36, 0.52, 0.96), Color(0.84, 0.98, 1.0, 0.98), 14, 6.0, 6.0, 2
+	)
 	_style_pedal_gas = TacticalHUDWidgets.make_glass_style(
-		Color(0.06, 0.28, 0.22, 0.88), Color(0.36, 0.96, 0.68, 0.90), 14, 10.0, 8.0, 1
+		Color(0.06, 0.28, 0.22, 0.88), Color(0.36, 0.96, 0.68, 0.90), 14, 6.0, 6.0, 1
 	)
 	_style_pedal_brake = TacticalHUDWidgets.make_glass_style(
-		Color(0.34, 0.10, 0.12, 0.88), Color(1.0, 0.52, 0.44, 0.90), 14, 10.0, 8.0, 1
+		Color(0.34, 0.10, 0.12, 0.88), Color(1.0, 0.52, 0.44, 0.90), 14, 6.0, 6.0, 1
 	)
 	_style_pressed = TacticalHUDWidgets.make_glass_style(
 		Color(0.14, 0.42, 0.58, 0.96), Color(0.86, 0.98, 1.0, 0.98), 11, 10.0, 6.0, 1
@@ -185,31 +262,64 @@ func _build_ui() -> void:
 	b_exit.pressed.connect(func() -> void: exit_vehicle_pressed.emit())
 	tr.add_child(b_exit)
 
-	# 4. Bottom-Center Adaptive Action Strip (Đèn / Còi / Tài Xế Hùng / Về Bến / Bay Ngắm Đảo / DK1)
+	# 4. Bottom-Center Adaptive Action Strip (clear between Bottom-Left Steer & Bottom-Right Pedals!)
 	_action_bar = HBoxContainer.new()
 	_action_bar.name = "BottomActionBar"
-	_action_bar.anchor_left = 0.5
+	_action_bar.anchor_left = 0.0
 	_action_bar.anchor_top = 1.0
-	_action_bar.anchor_right = 0.5
+	_action_bar.anchor_right = 1.0
 	_action_bar.anchor_bottom = 1.0
-	_action_bar.offset_left = -310.0
-	_action_bar.offset_top = -58.0
-	_action_bar.offset_right = 310.0
-	_action_bar.offset_bottom = -8.0
+	_action_bar.offset_left = 174.0
+	_action_bar.offset_top = -54.0
+	_action_bar.offset_right = -178.0
+	_action_bar.offset_bottom = -6.0
 	_action_bar.alignment = BoxContainer.ALIGNMENT_CENTER
-	_action_bar.add_theme_constant_override("separation", 7)
+	_action_bar.add_theme_constant_override("separation", 6)
 	_action_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_safe_root.add_child(_action_bar)
 
-	# 5. Bottom-Right Touch Pedals (Phanh + Ga, shown ONLY for Jeep & CQ-01)
+	# 5. Bottom-Left Dedicated Multi-Touch Steering Cluster (SteerAngleIndicator + TRÁI / PHẢI >= 72x68pt)
+	_steer_cluster = VBoxContainer.new()
+	_steer_cluster.name = "TouchSteerCluster"
+	_steer_cluster.anchor_left = 0.0
+	_steer_cluster.anchor_top = 1.0
+	_steer_cluster.anchor_right = 0.0
+	_steer_cluster.anchor_bottom = 1.0
+	_steer_cluster.offset_left = 0.0
+	_steer_cluster.offset_top = -104.0
+	_steer_cluster.offset_right = 166.0
+	_steer_cluster.offset_bottom = -6.0
+	_steer_cluster.add_theme_constant_override("separation", 4)
+	_steer_cluster.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_safe_root.add_child(_steer_cluster)
+
+	_steer_indicator = SteerAngleIndicator.new()
+	_steer_indicator.name = "SteerAngleIndicator"
+	_steer_cluster.add_child(_steer_indicator)
+
+	var steer_hb := HBoxContainer.new()
+	steer_hb.name = "SteerButtonsRow"
+	steer_hb.add_theme_constant_override("separation", 8)
+	steer_hb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_steer_cluster.add_child(steer_hb)
+
+	_btn_steer_left = _make_tactile_control_btn("TRÁI", Vector2(78, 68), _style_steer, Color(0.92, 0.99, 1.0), "arrow_left", Color(0.45, 0.95, 1.0), 13)
+	_btn_steer_left.name = "SteerLeftBtn"
+	steer_hb.add_child(_btn_steer_left)
+
+	_btn_steer_right = _make_tactile_control_btn("PHẢI", Vector2(78, 68), _style_steer, Color(0.92, 0.99, 1.0), "arrow_right", Color(0.45, 0.95, 1.0), 13)
+	_btn_steer_right.name = "SteerRightBtn"
+	steer_hb.add_child(_btn_steer_right)
+
+	# 6. Bottom-Right Multi-Touch Pedals (PHANH / LÙI + GA, shown ONLY for Jeep & CQ-01!)
 	_pedal_bar = HBoxContainer.new()
 	_pedal_bar.name = "TouchPedalBar"
 	_pedal_bar.anchor_left = 1.0
 	_pedal_bar.anchor_top = 1.0
 	_pedal_bar.anchor_right = 1.0
 	_pedal_bar.anchor_bottom = 1.0
-	_pedal_bar.offset_left = -152.0
-	_pedal_bar.offset_top = -64.0
+	_pedal_bar.offset_left = -170.0
+	_pedal_bar.offset_top = -74.0
 	_pedal_bar.offset_right = 0.0
 	_pedal_bar.offset_bottom = -6.0
 	_pedal_bar.alignment = BoxContainer.ALIGNMENT_END
@@ -217,48 +327,104 @@ func _build_ui() -> void:
 	_pedal_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_safe_root.add_child(_pedal_bar)
 
-	_btn_brake_pedal = _make_btn("Phanh", Vector2(70, 52), _style_pedal_brake, Color(1.0, 0.92, 0.90), "arrow_down", Color(1.0, 0.72, 0.66))
-	_btn_brake_pedal.button_down.connect(func() -> void:
-		_brake_mouse_held = true
-		_sync_pedal_state()
-	)
-	_btn_brake_pedal.button_up.connect(func() -> void:
-		_brake_mouse_held = false
-		_sync_pedal_state()
-	)
+	_btn_brake_pedal = _make_tactile_control_btn("PHANH / LÙI", Vector2(86, 68), _style_pedal_brake, Color(1.0, 0.93, 0.90), "arrow_down", Color(1.0, 0.72, 0.66), 11)
+	_btn_brake_pedal.name = "BrakePedalBtn"
 	_pedal_bar.add_child(_btn_brake_pedal)
 
-	_btn_gas_pedal = _make_btn("Ga", Vector2(70, 52), _style_pedal_gas, Color(0.92, 1.0, 0.96), "arrow_up", Color(0.46, 0.98, 0.74))
-	_btn_gas_pedal.button_down.connect(func() -> void:
-		_gas_mouse_held = true
-		_sync_pedal_state()
-	)
-	_btn_gas_pedal.button_up.connect(func() -> void:
-		_gas_mouse_held = false
-		_sync_pedal_state()
-	)
+	_btn_gas_pedal = _make_tactile_control_btn("GA", Vector2(76, 68), _style_pedal_gas, Color(0.92, 1.0, 0.96), "arrow_up", Color(0.46, 0.98, 0.74), 13)
+	_btn_gas_pedal.name = "GasPedalBtn"
 	_pedal_bar.add_child(_btn_gas_pedal)
 
 
+func _make_tactile_control_btn(lbl: String, min_sz: Vector2, style: StyleBox, col: Color, icon_id: String, icon_tint: Color, font_size: int) -> Button:
+	var b := Button.new()
+	b.focus_mode = Control.FOCUS_NONE
+	b.mouse_filter = Control.MOUSE_FILTER_STOP
+	b.text = lbl
+	b.custom_minimum_size = min_sz
+	b.add_theme_font_size_override("font_size", font_size)
+	b.add_theme_color_override("font_color", col)
+	b.add_theme_stylebox_override("normal", style)
+	b.add_theme_stylebox_override("hover", style)
+	b.add_theme_stylebox_override("pressed", _style_pressed)
+	if not icon_id.is_empty():
+		b.icon = UIIcons.get_icon(icon_id, icon_tint)
+		b.expand_icon = true
+		b.add_theme_constant_override("icon_max_width", 22)
+		b.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		b.vertical_icon_alignment = VERTICAL_ALIGNMENT_TOP
+	return b
+
+
+func _on_visibility_changed() -> void:
+	if not visible:
+		_clear_all_touch_holds()
+
+
+func _clear_all_touch_holds() -> void:
+	_steer_left_held = false
+	_steer_right_held = false
+	_steer_left_mouse_held = false
+	_steer_right_mouse_held = false
+	_steer_left_touch_id = -1
+	_steer_right_touch_id = -1
+	_gas_held = false
+	_brake_held = false
+	_gas_mouse_held = false
+	_brake_mouse_held = false
+	_gas_touch_id = -1
+	_brake_touch_id = -1
+	_set_steer_state(false, false)
+	_set_pedal_state(false, false)
+
+
 func _input(event: InputEvent) -> void:
-	if not visible or _active_vehicle == null or _pedal_bar == null or not _pedal_bar.is_visible_in_tree():
+	if not visible or _active_vehicle == null or _vehicle_kind == "heli":
 		return
+	if GameState != null and GameState.is_gameplay_input_blocked():
+		if _steer_left_held or _steer_right_held or _gas_held or _brake_held:
+			_clear_all_touch_holds()
+		return
+	var steer_vis := _steer_cluster != null and _steer_cluster.is_visible_in_tree()
+	var pedal_vis := _pedal_bar != null and _pedal_bar.is_visible_in_tree()
+	if not steer_vis and not pedal_vis:
+		return
+
+	# 1. Real iOS Multi-Touch (InputEventScreenTouch + InputEventScreenDrag tracked strictly by event.index!)
 	if event is InputEventScreenTouch:
 		var touch := event as InputEventScreenTouch
 		if touch.device == InputEvent.DEVICE_ID_EMULATION:
 			return
 		if touch.pressed:
-			if _btn_gas_pedal != null and _btn_gas_pedal.is_visible_in_tree() and _btn_gas_pedal.get_global_rect().has_point(touch.position) and _gas_touch_id == -1:
+			if steer_vis and _btn_steer_left != null and _btn_steer_left.get_global_rect().has_point(touch.position) and _steer_left_touch_id == -1:
+				_steer_left_touch_id = touch.index
+				_sync_steer_state()
+				get_viewport().set_input_as_handled()
+				return
+			if steer_vis and _btn_steer_right != null and _btn_steer_right.get_global_rect().has_point(touch.position) and _steer_right_touch_id == -1:
+				_steer_right_touch_id = touch.index
+				_sync_steer_state()
+				get_viewport().set_input_as_handled()
+				return
+			if pedal_vis and _btn_gas_pedal != null and _btn_gas_pedal.get_global_rect().has_point(touch.position) and _gas_touch_id == -1:
 				_gas_touch_id = touch.index
 				_sync_pedal_state()
 				get_viewport().set_input_as_handled()
 				return
-			if _btn_brake_pedal != null and _btn_brake_pedal.is_visible_in_tree() and _btn_brake_pedal.get_global_rect().has_point(touch.position) and _brake_touch_id == -1:
+			if pedal_vis and _btn_brake_pedal != null and _btn_brake_pedal.get_global_rect().has_point(touch.position) and _brake_touch_id == -1:
 				_brake_touch_id = touch.index
 				_sync_pedal_state()
 				get_viewport().set_input_as_handled()
 				return
 		else:
+			if touch.index == _steer_left_touch_id:
+				_steer_left_touch_id = -1
+				_sync_steer_state()
+				return
+			if touch.index == _steer_right_touch_id:
+				_steer_right_touch_id = -1
+				_sync_steer_state()
+				return
 			if touch.index == _gas_touch_id:
 				_gas_touch_id = -1
 				_sync_pedal_state()
@@ -267,6 +433,130 @@ func _input(event: InputEvent) -> void:
 				_brake_touch_id = -1
 				_sync_pedal_state()
 				return
+	elif event is InputEventScreenDrag:
+		var drag := event as InputEventScreenDrag
+		if drag.device == InputEvent.DEVICE_ID_EMULATION:
+			return
+		# Seamless thumb sliding between TRÁI <-> PHẢI without losing finger tracking!
+		if drag.index == _steer_left_touch_id:
+			if _btn_steer_right != null and _btn_steer_right.get_global_rect().has_point(drag.position) and _steer_right_touch_id == -1:
+				_steer_left_touch_id = -1
+				_steer_right_touch_id = drag.index
+				_sync_steer_state()
+			elif _steer_cluster != null and not _steer_cluster.get_global_rect().grow(44.0).has_point(drag.position):
+				_steer_left_touch_id = -1
+				_sync_steer_state()
+			get_viewport().set_input_as_handled()
+			return
+		if drag.index == _steer_right_touch_id:
+			if _btn_steer_left != null and _btn_steer_left.get_global_rect().has_point(drag.position) and _steer_left_touch_id == -1:
+				_steer_right_touch_id = -1
+				_steer_left_touch_id = drag.index
+				_sync_steer_state()
+			elif _steer_cluster != null and not _steer_cluster.get_global_rect().grow(44.0).has_point(drag.position):
+				_steer_right_touch_id = -1
+				_sync_steer_state()
+			get_viewport().set_input_as_handled()
+			return
+		# Seamless thumb sliding between GA <-> PHANH / LÙI!
+		if drag.index == _gas_touch_id:
+			if _btn_brake_pedal != null and _btn_brake_pedal.get_global_rect().has_point(drag.position) and _brake_touch_id == -1:
+				_gas_touch_id = -1
+				_brake_touch_id = drag.index
+				_sync_pedal_state()
+			elif _pedal_bar != null and not _pedal_bar.get_global_rect().grow(44.0).has_point(drag.position):
+				_gas_touch_id = -1
+				_sync_pedal_state()
+			get_viewport().set_input_as_handled()
+			return
+		if drag.index == _brake_touch_id:
+			if _btn_gas_pedal != null and _btn_gas_pedal.get_global_rect().has_point(drag.position) and _gas_touch_id == -1:
+				_brake_touch_id = -1
+				_gas_touch_id = drag.index
+				_sync_pedal_state()
+			elif _pedal_bar != null and not _pedal_bar.get_global_rect().grow(44.0).has_point(drag.position):
+				_brake_touch_id = -1
+				_sync_pedal_state()
+			get_viewport().set_input_as_handled()
+			return
+	# 2. Desktop / --iphone-test Mouse Fallback (zero reliance on single-touch BaseButton.button_down!)
+	elif event is InputEventMouseButton:
+		var mb := event as InputEventMouseButton
+		if mb.device == InputEvent.DEVICE_ID_EMULATION or mb.button_index != MOUSE_BUTTON_LEFT:
+			return
+		if mb.pressed:
+			if steer_vis and _btn_steer_left != null and _btn_steer_left.get_global_rect().has_point(mb.position):
+				_steer_left_mouse_held = true
+				_sync_steer_state()
+				get_viewport().set_input_as_handled()
+				return
+			if steer_vis and _btn_steer_right != null and _btn_steer_right.get_global_rect().has_point(mb.position):
+				_steer_right_mouse_held = true
+				_sync_steer_state()
+				get_viewport().set_input_as_handled()
+				return
+			if pedal_vis and _btn_gas_pedal != null and _btn_gas_pedal.get_global_rect().has_point(mb.position):
+				_gas_mouse_held = true
+				_sync_pedal_state()
+				get_viewport().set_input_as_handled()
+				return
+			if pedal_vis and _btn_brake_pedal != null and _btn_brake_pedal.get_global_rect().has_point(mb.position):
+				_brake_mouse_held = true
+				_sync_pedal_state()
+				get_viewport().set_input_as_handled()
+				return
+		else:
+			var changed_steer := _steer_left_mouse_held or _steer_right_mouse_held
+			var changed_pedal := _gas_mouse_held or _brake_mouse_held
+			_steer_left_mouse_held = false
+			_steer_right_mouse_held = false
+			_gas_mouse_held = false
+			_brake_mouse_held = false
+			if changed_steer:
+				_sync_steer_state()
+			if changed_pedal:
+				_sync_pedal_state()
+	elif event is InputEventMouseMotion:
+		var mm := event as InputEventMouseMotion
+		if mm.device == InputEvent.DEVICE_ID_EMULATION:
+			return
+		if (mm.button_mask & MOUSE_BUTTON_MASK_LEFT) == 0:
+			if _steer_left_mouse_held or _steer_right_mouse_held:
+				_steer_left_mouse_held = false
+				_steer_right_mouse_held = false
+				_sync_steer_state()
+			if _gas_mouse_held or _brake_mouse_held:
+				_gas_mouse_held = false
+				_brake_mouse_held = false
+				_sync_pedal_state()
+
+
+func _sync_steer_state() -> void:
+	_set_steer_state(
+		_steer_left_mouse_held or (_steer_left_touch_id != -1),
+		_steer_right_mouse_held or (_steer_right_touch_id != -1)
+	)
+
+
+func _set_steer_state(left_on: bool, right_on: bool) -> void:
+	_steer_left_held = left_on
+	_steer_right_held = right_on
+	if _btn_steer_left != null:
+		var st_l := _style_steer_active if _steer_left_held else _style_steer
+		_btn_steer_left.add_theme_stylebox_override("normal", st_l)
+		_btn_steer_left.add_theme_stylebox_override("hover", st_l)
+		_btn_steer_left.modulate = Color(1.16, 1.24, 1.28, 1.0) if _steer_left_held else Color.WHITE
+	if _btn_steer_right != null:
+		var st_r := _style_steer_active if _steer_right_held else _style_steer
+		_btn_steer_right.add_theme_stylebox_override("normal", st_r)
+		_btn_steer_right.add_theme_stylebox_override("hover", st_r)
+		_btn_steer_right.modulate = Color(1.16, 1.24, 1.28, 1.0) if _steer_right_held else Color.WHITE
+	# Raw direction: -1.0 = Left, +1.0 = Right.
+	# CommanderJeep expects +1.0 Left / -1.0 Right; CQBoat expects -1.0 Left / +1.0 Right!
+	var raw_dir := (-1.0 if _steer_left_held else 0.0) + (1.0 if _steer_right_held else 0.0)
+	var vehicle_steer := -raw_dir if _vehicle_kind == "jeep" else raw_dir
+	if _active_vehicle != null and is_instance_valid(_active_vehicle) and _active_vehicle.has_method("set_touch_steer"):
+		_active_vehicle.call("set_touch_steer", vehicle_steer)
 
 
 func _sync_pedal_state() -> void:
@@ -290,32 +580,15 @@ func _make_btn(lbl: String, min_sz: Vector2, style: StyleBox, col: Color = Color
 
 func show_for_vehicle(vehicle: Node, actions: Array[Dictionary]) -> void:
 	_active_vehicle = vehicle
-	_gas_held = false
-	_brake_held = false
-	_gas_mouse_held = false
-	_brake_mouse_held = false
-	_gas_touch_id = -1
-	_brake_touch_id = -1
-	_sync_pedal_state()
-	visible = (vehicle != null)
 	_detect_vehicle_kind()
+	_clear_all_touch_holds()
+	visible = (vehicle != null)
 	set_actions(actions)
 	_refresh_telemetry()
 
 
 func hide_hud() -> void:
-	if _active_vehicle != null and is_instance_valid(_active_vehicle) and _active_vehicle.has_method("set_touch_pedal"):
-		_active_vehicle.call("set_touch_pedal", 0.0, 0.0)
-	_gas_held = false
-	_brake_held = false
-	_gas_mouse_held = false
-	_brake_mouse_held = false
-	_gas_touch_id = -1
-	_brake_touch_id = -1
-	if _btn_gas_pedal != null:
-		_btn_gas_pedal.modulate = Color.WHITE
-	if _btn_brake_pedal != null:
-		_btn_brake_pedal.modulate = Color.WHITE
+	_clear_all_touch_holds()
 	_active_vehicle = null
 	visible = false
 	set_actions([])
@@ -335,8 +608,14 @@ func _detect_vehicle_kind() -> void:
 				_ico_vehicle.texture = UIIcons.get_icon("helicopter", Color(1.0, 0.80, 0.34))
 			_:
 				_ico_vehicle.texture = UIIcons.get_icon("jeep", Color(0.76, 0.96, 0.42))
+	var show_drive_ctrls := (_vehicle_kind == "jeep" or _vehicle_kind == "cq")
+	if _steer_cluster != null:
+		_steer_cluster.visible = show_drive_ctrls
 	if _pedal_bar != null:
-		_pedal_bar.visible = (_vehicle_kind == "jeep" or _vehicle_kind == "cq")
+		_pedal_bar.visible = show_drive_ctrls
+	if _action_bar != null:
+		_action_bar.offset_left = 174.0 if show_drive_ctrls else 12.0
+		_action_bar.offset_right = -178.0 if show_drive_ctrls else -12.0
 
 
 func set_actions(actions: Array[Dictionary]) -> void:
@@ -352,14 +631,15 @@ func set_actions(actions: Array[Dictionary]) -> void:
 			continue
 		var ico := _action_id_to_icon(aid)
 		var st := _style_gold if (aid == "heli_fly_dk1" or aid == "dock") else _style_btn
-		var btn := _make_btn(str(a.get("label", aid)), Vector2(104, 46), st, Color(0.95, 0.99, 1.0), ico, Color(0.68, 0.94, 1.0))
+		var min_w := 92.0 if (_vehicle_kind == "jeep" or _vehicle_kind == "cq") else 108.0
+		var btn := _make_btn(str(a.get("label", aid)), Vector2(min_w, 46), st, Color(0.95, 0.99, 1.0), ico, Color(0.68, 0.94, 1.0))
 		btn.pressed.connect(func() -> void: vehicle_action_pressed.emit(aid))
 		_action_bar.add_child(btn)
 		_action_buttons.append(btn)
 
 	# For CommanderJeep: add quick "Tài Xế Hùng" button so Commander can seamlessly hand wheel to Orderly!
 	if _vehicle_kind == "jeep" and _active_vehicle != null:
-		var b_chauf := _make_btn("Tài Xế Hùng", Vector2(118, 46), _style_gold, Color(1.0, 0.95, 0.68), "soldier", Color(1.0, 0.88, 0.42))
+		var b_chauf := _make_btn("Tài Xế Hùng", Vector2(114, 46), _style_gold, Color(1.0, 0.95, 0.68), "soldier", Color(1.0, 0.88, 0.42))
 		b_chauf.pressed.connect(func() -> void: chauffeur_switch_requested.emit())
 		_action_bar.add_child(b_chauf)
 		_action_buttons.append(b_chauf)
@@ -421,6 +701,9 @@ func _refresh_telemetry() -> void:
 			_lbl_badge.text = gear
 		if _lbl_subinfo != null:
 			_lbl_subinfo.text = "UAZ-469"
+		if _steer_indicator != null:
+			var jeep_steer_rad := float(_active_vehicle.get("_steer_current"))
+			_steer_indicator.set_steer_norm(-jeep_steer_rad / CommanderJeep.MAX_STEER_RAD, 29.0, "VÔ-LĂNG")
 	elif _vehicle_kind == "cq":
 		var spd_mps: float = absf(float(_active_vehicle.get("_speed_mps")))
 		var kts := spd_mps * 1.94384
@@ -436,6 +719,9 @@ func _refresh_telemetry() -> void:
 			_lbl_badge.text = "AUTO" if is_dock else "RIB"
 		if _lbl_subinfo != null:
 			_lbl_subinfo.text = "Xuồng CQ-01"
+		if _steer_indicator != null:
+			var cq_steer := float(_active_vehicle.get("_steer_angle"))
+			_steer_indicator.set_steer_norm(cq_steer, 28.0, "BÁNH LÁI")
 	elif _vehicle_kind == "heli":
 		var spd_mps: float = float(_active_vehicle.get("_cur_speed_mps"))
 		var kts := int(round(spd_mps * 1.94384))

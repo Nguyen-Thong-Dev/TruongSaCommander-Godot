@@ -188,7 +188,7 @@ var _heli_ref: Node3D = null
 var _sibling_huds: Array[CanvasLayer] = []
 var _player_is_tpp: bool = false
 var _exploration_visible: bool = true
-var _hud_mode: String = "foot" # "title" | "foot" | "vehicle" | "submarine" | "sit_chill" | "chauffeur" | "uav"
+var _hud_mode: String = "foot" # "title" | "foot" | "vehicle" | "submarine" | "onboard_walk" | "sit_chill" | "chauffeur" | "uav"
 var _is_inside_interior: bool = false
 var _is_swimming: bool = false
 var _flycam_allowed: bool = true
@@ -1132,15 +1132,15 @@ func register_sibling_hud(hud_layer: CanvasLayer) -> void:
 
 
 func _active_joystick_radius() -> float:
-	if _hud_mode == "vehicle" or _hud_mode == "submarine":
-		return 54.0
+	if _hud_mode == "onboard_walk":
+		return 58.0
 	return joystick_radius
 
 
 func _update_joystick_visibility() -> void:
 	if _joystick_overlay == null:
 		return
-	var no_joy_mode := (_hud_mode == "title" or _hud_mode == "sit_chill" or _hud_mode == "chauffeur" or _hud_mode == "uav")
+	var no_joy_mode := (_hud_mode == "title" or _hud_mode == "sit_chill" or _hud_mode == "chauffeur" or _hud_mode == "uav" or _hud_mode == "vehicle" or _hud_mode == "submarine")
 	var should_show := _touch_controls_enabled and not no_joy_mode and not _tablet_open and not _camera_mode_open and not is_modal_open() and not _minigame_hidden
 	_joystick_overlay.visible = should_show or _mouse_look_active
 	_joystick_overlay.queue_redraw()
@@ -1149,7 +1149,7 @@ func _update_joystick_visibility() -> void:
 func set_hud_mode(mode: String) -> void:
 	_hud_mode = mode
 	_exploration_visible = (mode == "foot")
-	if mode == "title" or mode == "sit_chill" or mode == "chauffeur" or mode == "uav":
+	if mode == "title" or mode == "sit_chill" or mode == "chauffeur" or mode == "uav" or mode == "vehicle" or mode == "submarine":
 		_cancel_active_touches()
 	if _explore_layer != null:
 		_explore_layer.visible = _exploration_visible and not _camera_mode_open
@@ -1701,11 +1701,17 @@ func _apply_safe_area() -> void:
 	_joystick_overlay.queue_redraw()
 
 
+func _sync_touch_look_state() -> void:
+	if GameState != null:
+		GameState.touch_look_active = (_look_touch_id != -1) or _mouse_look_active
+
+
 func _cancel_active_touches() -> void:
 	_joystick_touch_id = -1
 	_mouse_joystick_active = false
 	_mouse_look_active = false
 	_look_touch_id = -1
+	_sync_touch_look_state()
 	_joystick_origin = _joystick_default_center
 	_joystick_knob = _joystick_default_center
 	_set_move_vec(Vector2.ZERO)
@@ -1782,8 +1788,8 @@ func _unhandled_key_input(event: InputEvent) -> void:
 				close_modal()
 				get_viewport().set_input_as_handled()
 		elif event.keycode == KEY_P and not _tablet_open and not is_modal_open() and (_camera_mode_open or (not _minigame_hidden and not GameState.modal_open)):
-			# Do NOT hijack KEY_P when piloting SSN-189 Submarine or UAV/Flycam!
-			if (_hud_mode == "submarine" or _hud_mode == "uav") and not _camera_mode_open:
+			# Do NOT hijack KEY_P when piloting SSN-189 Submarine, CSB 8002, or UAV/Flycam!
+			if (_hud_mode == "submarine" or _hud_mode == "onboard_walk" or _hud_mode == "uav") and not _camera_mode_open:
 				return
 			if _hud_mode == "sit_chill" and not _camera_mode_open:
 				sit_chill_photo_pressed.emit()
@@ -1809,16 +1815,12 @@ func _unhandled_input(event: InputEvent) -> void:
 			var vp_size := get_viewport().get_visible_rect().size
 			var split_x := vp_size.x * 0.45
 			var j_rad := _active_joystick_radius()
-			var orbit_only_mode := _camera_mode_open or _hud_mode == "sit_chill" or _hud_mode == "chauffeur"
+			var orbit_only_mode := _camera_mode_open or _hud_mode == "sit_chill" or _hud_mode == "chauffeur" or _hud_mode == "vehicle" or _hud_mode == "submarine"
 			if GameState.iphone_test_mode:
 				# 100% iPhone-identical mouse-as-finger touch handling:
-				# Left 45% -> Dynamic Floating Virtual Joystick; Right 55% (or orbit-only modes) -> Finger Drag Camera Look!
+				# Left 45% -> Dynamic Floating Virtual Joystick (foot / onboard_walk only); Right 55% (or orbit-only/vehicle modes) -> Finger Drag Camera Look!
 				if _touch_controls_enabled and not orbit_only_mode and mb.position.x < split_x and _joystick_touch_id == -1 and not _mouse_joystick_active:
 					var min_y := j_rad + 72.0
-					if _hud_mode == "submarine":
-						min_y = maxf(vp_size.y * 0.5 + 88.0, vp_size.y - 190.0)
-						if mb.position.y < min_y and mb.position.x < 136.0:
-							return
 					_mouse_joystick_active = true
 					if mb.position.distance_to(_joystick_default_center) <= j_rad * 1.25:
 						_joystick_origin = _joystick_default_center
@@ -1835,6 +1837,7 @@ func _unhandled_input(event: InputEvent) -> void:
 				elif (mb.position.x >= split_x or orbit_only_mode) and not _mouse_look_active and _look_touch_id == -1:
 					_mouse_look_active = true
 					_mouse_look_pos = mb.position
+					_sync_touch_look_state()
 					_update_joystick_visibility()
 					get_viewport().set_input_as_handled()
 			elif _touch_controls_enabled and not orbit_only_mode and _joystick_touch_id == -1 and not _mouse_joystick_active:
@@ -1855,14 +1858,9 @@ func _unhandled_input(event: InputEvent) -> void:
 		var vp_size := get_viewport().get_visible_rect().size
 		var split_x := vp_size.x * 0.45
 		var j_rad := _active_joystick_radius()
-		var orbit_only_mode := _camera_mode_open or _hud_mode == "sit_chill" or _hud_mode == "chauffeur"
+		var orbit_only_mode := _camera_mode_open or _hud_mode == "sit_chill" or _hud_mode == "chauffeur" or _hud_mode == "vehicle" or _hud_mode == "submarine"
 		if _touch_controls_enabled and not orbit_only_mode and touch.position.x < split_x and _joystick_touch_id == -1:
-			# In Submarine mode, keep touch joystick below the left throttle ladder (avoid overlap!)
 			var min_y := j_rad + 72.0
-			if _hud_mode == "submarine":
-				min_y = maxf(vp_size.y * 0.5 + 88.0, vp_size.y - 190.0)
-				if touch.position.y < min_y and touch.position.x < 136.0:
-					return
 			_joystick_touch_id = touch.index
 			_joystick_origin = Vector2(
 				clampf(touch.position.x, j_rad + 14.0, split_x - 20.0),
@@ -1873,6 +1871,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			_joystick_overlay.queue_redraw()
 		elif (touch.position.x >= split_x or orbit_only_mode) and _look_touch_id == -1:
 			_look_touch_id = touch.index
+			_sync_touch_look_state()
 
 
 func _update_joystick_from_pos(pos: Vector2) -> void:
@@ -1919,6 +1918,7 @@ func _input(event: InputEvent) -> void:
 			var mb := event as InputEventMouseButton
 			if mb.button_index == MOUSE_BUTTON_LEFT and not mb.pressed:
 				_mouse_look_active = false
+				_sync_touch_look_state()
 				_update_joystick_visibility()
 				get_viewport().set_input_as_handled()
 				return
@@ -1927,6 +1927,7 @@ func _input(event: InputEvent) -> void:
 			if mm.device != InputEvent.DEVICE_ID_EMULATION:
 				if (mm.button_mask & MOUSE_BUTTON_MASK_LEFT) == 0:
 					_mouse_look_active = false
+					_sync_touch_look_state()
 					_update_joystick_visibility()
 				else:
 					_mouse_look_pos = mm.position
@@ -1947,6 +1948,7 @@ func _input(event: InputEvent) -> void:
 				_joystick_overlay.queue_redraw()
 			elif touch.index == _look_touch_id:
 				_look_touch_id = -1
+				_sync_touch_look_state()
 	elif event is InputEventScreenDrag:
 		var drag := event as InputEventScreenDrag
 		if drag.device == InputEvent.DEVICE_ID_EMULATION:
@@ -1963,7 +1965,7 @@ func _set_move_vec(vec: Vector2) -> void:
 
 
 func _draw_virtual_joystick() -> void:
-	var no_joy_mode := (_hud_mode == "title" or _hud_mode == "sit_chill" or _hud_mode == "chauffeur" or _hud_mode == "uav")
+	var no_joy_mode := (_hud_mode == "title" or _hud_mode == "sit_chill" or _hud_mode == "chauffeur" or _hud_mode == "uav" or _hud_mode == "vehicle" or _hud_mode == "submarine")
 	var show_joy := _touch_controls_enabled and not no_joy_mode and not _tablet_open and not _camera_mode_open and not is_modal_open() and not _minigame_hidden
 	if show_joy:
 		var j_rad := _active_joystick_radius()

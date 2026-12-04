@@ -40,6 +40,7 @@ var _crickets_player: AudioStreamPlayer = null
 var _pagoda_bell_player: AudioStreamPlayer = null
 var _town_murmur_player: AudioStreamPlayer = null
 var _indoor_tone_player: AudioStreamPlayer = null
+var _marine_engine_player: AudioStreamPlayer = null
 var _sfx_player: AudioStreamPlayer = null
 var _sfx_secondary: AudioStreamPlayer = null
 var _footstep_player: AudioStreamPlayer = null
@@ -70,6 +71,7 @@ var _wav_heli_rotor: AudioStreamWAV = null
 var _wav_prop_engine: AudioStreamWAV = null
 var _wav_jeep_engine: AudioStreamWAV = null
 var _wav_cq_engine: AudioStreamWAV = null
+var _wav_marine_diesel: AudioStreamWAV = null
 var _wav_step_grass: AudioStreamWAV = null
 var _wav_step_concrete: AudioStreamWAV = null
 var _wav_step_wood: AudioStreamWAV = null
@@ -90,6 +92,8 @@ var _casa_ref: Node = null
 var _casa_audio_3d: AudioStreamPlayer3D = null
 var _cq_ref: Node = null
 var _cq_audio_3d: AudioStreamPlayer3D = null
+var _csb_ref: Node = null
+var _sub_ref: Node = null
 
 var _guitar_boost_timer: float = 0.0
 var _last_siren_msec: int = -10000
@@ -137,7 +141,7 @@ func _exit_tree() -> void:
 		_surf_player, _wind_player, _rain_player, _guitar_loop_player,
 		_foliage_birds_player, _seagull_player, _crickets_player,
 		_pagoda_bell_player, _town_murmur_player, _indoor_tone_player,
-		_sfx_player, _sfx_secondary, _footstep_player, _ui_sfx_player,
+		_marine_engine_player, _sfx_player, _sfx_secondary, _footstep_player, _ui_sfx_player,
 	]:
 		if is_instance_valid(p):
 			p.stop()
@@ -146,6 +150,8 @@ func _exit_tree() -> void:
 		if is_instance_valid(p3):
 			p3.stop()
 			p3.stream = null
+	_csb_ref = null
+	_sub_ref = null
 	_wav_surf = null
 	_wav_wind = null
 	_wav_rain = null
@@ -170,6 +176,7 @@ func _exit_tree() -> void:
 	_wav_prop_engine = null
 	_wav_jeep_engine = null
 	_wav_cq_engine = null
+	_wav_marine_diesel = null
 	_wav_step_grass = null
 	_wav_step_concrete = null
 	_wav_step_wood = null
@@ -233,6 +240,11 @@ func _build_audio_players() -> void:
 	_indoor_tone_player.volume_db = -72.0
 	add_child(_indoor_tone_player)
 
+	_marine_engine_player = AudioStreamPlayer.new()
+	_marine_engine_player.name = "MarineDieselEngineLoop"
+	_marine_engine_player.volume_db = -72.0
+	add_child(_marine_engine_player)
+
 	_sfx_player = AudioStreamPlayer.new()
 	_sfx_player.name = "PrimarySfxPlayer"
 	add_child(_sfx_player)
@@ -255,7 +267,7 @@ func _synthesize_all_streams() -> void:
 	_wav_wind = _gen_storm_wind_loop(3.2)
 	_wav_rain = _gen_rain_loop(2.8)
 	_wav_guitar_loop = _gen_acoustic_guitar_arpeggio(4.8)
-	_wav_foliage_birds = _gen_foliage_birds_loop(6.8)
+	_wav_foliage_birds = _gen_foliage_birds_loop(9.6)
 	_wav_seagull = _gen_seagull_call(1.25)
 	_wav_crickets = _gen_night_crickets_loop(4.6)
 	_wav_pagoda_bell = _gen_pagoda_bell(3.4)
@@ -275,6 +287,7 @@ func _synthesize_all_streams() -> void:
 	_wav_prop_engine = _gen_turboprop_loop(1.4)
 	_wav_jeep_engine = _gen_jeep_engine_loop(1.1)
 	_wav_cq_engine = _gen_cq_outboard_loop(1.2)
+	_wav_marine_diesel = _gen_marine_diesel_loop(1.6)
 	_wav_step_grass = _gen_footstep_wav("grass")
 	_wav_step_concrete = _gen_footstep_wav("concrete")
 	_wav_step_wood = _gen_footstep_wav("wood")
@@ -296,6 +309,7 @@ func _start_ambient_loops() -> void:
 	_crickets_player.stream = _wav_crickets
 	_town_murmur_player.stream = _wav_town_murmur
 	_indoor_tone_player.stream = _wav_room_home
+	_marine_engine_player.stream = _wav_marine_diesel
 	if not _is_headless:
 		_surf_player.play()
 		_wind_player.play()
@@ -305,6 +319,7 @@ func _start_ambient_loops() -> void:
 		_crickets_player.play()
 		_town_murmur_player.play()
 		_indoor_tone_player.play()
+		_marine_engine_player.play()
 
 
 func _bind_3d_cleanup(p3: AudioStreamPlayer3D) -> void:
@@ -315,11 +330,13 @@ func _bind_3d_cleanup(p3: AudioStreamPlayer3D) -> void:
 	)
 
 
-func attach_spatial_sources(jeep: Node, ec225: Node, casa212: Node, cq_boat: Node = null) -> void:
+func attach_spatial_sources(jeep: Node, ec225: Node, casa212: Node, cq_boat: Node = null, csb8002: Node = null, ssn189: Node = null) -> void:
 	_jeep_ref = jeep
 	_heli_ref = ec225
 	_casa_ref = casa212
 	_cq_ref = cq_boat
+	_csb_ref = csb8002
+	_sub_ref = ssn189
 
 	if is_instance_valid(_jeep_ref) and _jeep_audio_3d == null:
 		_jeep_audio_3d = AudioStreamPlayer3D.new()
@@ -429,27 +446,28 @@ func update_spatial_ambience(listener_pos: Vector3, in_interior: bool, cur_bldg:
 		island_t = OceanPhysics.get_normalized_island_t(listener_pos.x, listener_pos.z)
 	last_island_t = island_t
 
-	# 1. Distance-Attenuated Ocean Surf
+	# 1. Distance-Attenuated Ocean Surf (V6.0 W1: lowered -7..-9 dB for clean iPhone balance!)
+	# Calm coast ~ -18.5 dB, heavy storm max -12.5 dB, island interior (island_t < 0.68) ~ -39.8 dB
 	var surf_gain := 0.0
 	if in_interior:
 		if cur_bldg == "commander_home":
-			surf_gain = 0.12
+			surf_gain = 0.08
 		else:
 			surf_gain = 0.0
 	elif cam_underwater:
-		surf_gain = 0.08
+		surf_gain = 0.05
 	else:
-		var coast_t := smoothstep(0.66, 0.98, island_t)
-		var storm_mul := lerpf(0.75, 1.35, storm)
-		surf_gain = lerpf(0.05, 1.0, coast_t) * storm_mul
+		var coast_t := smoothstep(0.68, 0.98, island_t)
+		var storm_mul := lerpf(0.75, 1.45, storm)
+		surf_gain = lerpf(0.085, 1.0, coast_t) * storm_mul
 	last_surf_gain = surf_gain
 	if surf_gain <= 0.001:
 		_target_surf_db = -72.0
 	else:
-		var surf_lin := surf_gain * (0.34 + clampf(GameState.wave_height * 0.08, 0.0, 0.16))
-		_target_surf_db = clampf(linear_to_db(maxf(surf_lin, 0.0001)), -72.0, -5.0)
+		var surf_lin := surf_gain * (0.140 + clampf(GameState.wave_height * 0.032, 0.0, 0.075))
+		_target_surf_db = clampf(linear_to_db(maxf(surf_lin, 0.0001)), -72.0, -12.5)
 
-	# 2. Island Foliage Wind & Tropical Birdsong (island_t < 0.92, daytime 05:30-18:00, calm)
+	# 2. Island Foliage Breeze & Ultra-Sparse Natural Birdsong (island_t < 0.92, daytime, calm, max -25.0 dB!)
 	var foliage_gain := 0.0
 	if not in_interior and not cam_underwater and island_t < 0.92:
 		var day_fade := smoothstep(5.25, 5.75, hr) * (1.0 - smoothstep(17.75, 18.25, hr))
@@ -457,7 +475,7 @@ func update_spatial_ambience(listener_pos: Vector3, in_interior: bool, cur_bldg:
 		var inland := 1.0 - smoothstep(0.76, 0.92, island_t)
 		foliage_gain = clampf(day_fade * calm * inland, 0.0, 1.0)
 	last_foliage_gain = foliage_gain
-	_target_foliage_db = clampf(linear_to_db(maxf(foliage_gain * 0.22, 0.0001)), -72.0, -12.5) if foliage_gain > 0.01 else -72.0
+	_target_foliage_db = clampf(linear_to_db(maxf(foliage_gain * 0.056, 0.0001)), -72.0, -25.0) if foliage_gain > 0.01 else -72.0
 
 	# 3. Coastal Seagull Eligibility (island_t > 0.78, daytime 05:30-18:00, non-storm)
 	var seagull_gain := 0.0
@@ -465,7 +483,7 @@ func update_spatial_ambience(listener_pos: Vector3, in_interior: bool, cur_bldg:
 		seagull_gain = smoothstep(0.78, 1.05, island_t) * (1.0 - storm)
 	last_seagull_gain = seagull_gain
 
-	# 4. Night Crickets & Tropical Insects (island_t < 0.92, night 18:30-05:00, calm)
+	# 4. Night Crickets & Tropical Insects (island_t < 0.92, night 18:30-05:00, calm, soft ceiling -24.0 dB!)
 	var crickets_gain := 0.0
 	if not in_interior and not cam_underwater and island_t < 0.92:
 		var night_fade := 0.0
@@ -477,7 +495,7 @@ func update_spatial_ambience(listener_pos: Vector3, in_interior: bool, cur_bldg:
 		var inland_n := 1.0 - smoothstep(0.78, 0.92, island_t)
 		crickets_gain = clampf(night_fade * calm_n * inland_n, 0.0, 1.0)
 	last_crickets_gain = crickets_gain
-	_target_crickets_db = clampf(linear_to_db(maxf(crickets_gain * 0.16, 0.0001)), -72.0, -15.5) if crickets_gain > 0.01 else -72.0
+	_target_crickets_db = clampf(linear_to_db(maxf(crickets_gain * 0.063, 0.0001)), -72.0, -24.0) if crickets_gain > 0.01 else -72.0
 
 	# 5. Chua Truong Sa Bronze Bell proximity (within 55m of (118, -192))
 	var pagoda_gain := 0.0
@@ -508,20 +526,20 @@ func update_spatial_ambience(listener_pos: Vector3, in_interior: bool, cur_bldg:
 	last_town_gain = town_gain
 	_target_town_db = clampf(linear_to_db(maxf(town_gain * 0.17, 0.0001)), -72.0, -15.5) if town_gain > 0.01 else -72.0
 
-	# 7. Indoor Room Tone (Home fan/TV, Ops console/radar, Sub reactor/sonar, Cafe chatter/tea)
+	# 7. Indoor Room Tone (Ultra-soft HVAC/fan/hull warmth -25 dB, zero electronic beeps!)
 	if in_interior:
 		var prof := _resolve_indoor_profile(cur_bldg)
 		last_indoor_profile = prof
 		_apply_indoor_tone_stream(prof)
 		match prof:
 			"sub":
-				_target_indoor_db = -17.0
+				_target_indoor_db = -25.0
 			"cafe":
-				_target_indoor_db = -17.5
+				_target_indoor_db = -20.5
 			"ops":
-				_target_indoor_db = -19.5
+				_target_indoor_db = -25.0
 			_:
-				_target_indoor_db = -21.0
+				_target_indoor_db = -24.5
 	else:
 		last_indoor_profile = "none"
 		_target_indoor_db = -72.0
@@ -535,7 +553,7 @@ func _tick_periodic_island_cues(dt: float) -> void:
 			if not _is_headless and _seagull_player != null and _wav_seagull != null:
 				_seagull_player.stream = _wav_seagull
 				_seagull_player.pitch_scale = _amb_rng.randf_range(0.90, 1.12)
-				_seagull_player.volume_db = lerpf(-24.0, -14.5, clampf(last_seagull_gain, 0.0, 1.0))
+				_seagull_player.volume_db = lerpf(-21.5, -12.0, clampf(last_seagull_gain, 0.0, 1.0))
 				_seagull_player.play()
 	else:
 		_seagull_timer = maxf(_seagull_timer, 3.0)
@@ -547,7 +565,7 @@ func _tick_periodic_island_cues(dt: float) -> void:
 			if not _is_headless and _pagoda_bell_player != null and _wav_pagoda_bell != null:
 				_pagoda_bell_player.stream = _wav_pagoda_bell
 				_pagoda_bell_player.pitch_scale = _amb_rng.randf_range(0.985, 1.015)
-				_pagoda_bell_player.volume_db = lerpf(-29.0, -10.5, clampf(last_pagoda_gain, 0.0, 1.0))
+				_pagoda_bell_player.volume_db = lerpf(-25.5, -7.5, clampf(last_pagoda_gain, 0.0, 1.0))
 				_pagoda_bell_player.play()
 	else:
 		_pagoda_bell_timer = maxf(_pagoda_bell_timer, 3.5)
@@ -607,35 +625,64 @@ func _process(delta: float) -> void:
 	var guitar_db := -10.5 if play_guitar_amb else -68.0
 	_guitar_loop_player.volume_db = lerpf(_guitar_loop_player.volume_db, clampf(guitar_db, -68.0, -6.0), dt * 3.0)
 
-	# 5. Update 3D Spatial Audio Sources (Jeep, EC-225, CASA-212, CQ-01)
+	# 5. Update 3D Spatial Audio Sources (Jeep, EC-225, CASA-212, CQ-01 — boosted +2.5..+3.5 dB over surf!)
 	var exterior_mute := in_interior or cam_underwater
 	if is_instance_valid(_jeep_audio_3d) and is_instance_valid(_jeep_ref):
 		var jeep_active := bool(_jeep_ref.get("_is_controlled"))
 		var speed := 0.0
 		if _jeep_ref is RigidBody3D:
 			speed = (_jeep_ref as RigidBody3D).linear_velocity.length()
-		var target_db := -65.0 if exterior_mute or (not jeep_active and speed < 0.4) else clampf(-14.0 + minf(speed * 0.45, 5.0), -40.0, -6.0)
+		var target_db := -65.0 if exterior_mute or (not jeep_active and speed < 0.4) else clampf(-11.0 + minf(speed * 0.48, 5.5), -38.0, -3.5)
 		_jeep_audio_3d.volume_db = lerpf(_jeep_audio_3d.volume_db, target_db, dt * 6.0)
 		_jeep_audio_3d.pitch_scale = clampf(0.82 + speed * 0.048, 0.80, 1.95)
 
 	if is_instance_valid(_heli_audio_3d) and is_instance_valid(_heli_ref):
 		var rpm := float(_heli_ref.get("_rotor_rpm"))
-		var target_db := -65.0 if exterior_mute or rpm < 0.06 else clampf(-22.0 + rpm * 16.0, -45.0, -4.0)
+		var target_db := -65.0 if exterior_mute or rpm < 0.06 else clampf(-19.0 + rpm * 16.0, -42.0, -2.5)
 		_heli_audio_3d.volume_db = lerpf(_heli_audio_3d.volume_db, target_db, dt * 4.5)
 		_heli_audio_3d.pitch_scale = clampf(0.55 + rpm * 0.72, 0.50, 1.35)
 
 	if is_instance_valid(_casa_audio_3d) and is_instance_valid(_casa_ref):
 		var prop_rpm := float(_casa_ref.get("_prop_rpm_norm"))
-		var target_db := -65.0 if exterior_mute or prop_rpm < 0.12 else clampf(-24.0 + prop_rpm * 15.0, -45.0, -5.0)
+		var target_db := -65.0 if exterior_mute or prop_rpm < 0.12 else clampf(-21.0 + prop_rpm * 15.5, -42.0, -3.0)
 		_casa_audio_3d.volume_db = lerpf(_casa_audio_3d.volume_db, target_db, dt * 4.5)
 		_casa_audio_3d.pitch_scale = clampf(0.68 + prop_rpm * 0.65, 0.65, 1.42)
 
 	if is_instance_valid(_cq_audio_3d) and is_instance_valid(_cq_ref):
 		var cq_ctrl := bool(_cq_ref.get("_is_controlling"))
 		var cq_spd := absf(float(_cq_ref.get("_speed_mps")))
-		var cq_target_db := -65.0 if exterior_mute or (not cq_ctrl and cq_spd < 0.3) else clampf(-17.0 + minf(cq_spd * 0.62, 10.0), -42.0, -5.0)
+		var cq_target_db := -65.0 if exterior_mute or (not cq_ctrl and cq_spd < 0.3) else clampf(-13.5 + minf(cq_spd * 0.58, 9.5), -38.0, -3.5)
 		_cq_audio_3d.volume_db = lerpf(_cq_audio_3d.volume_db, cq_target_db, dt * 5.5)
 		_cq_audio_3d.pitch_scale = clampf(0.76 + cq_spd * 0.055, 0.72, 1.85)
+
+	# 6. Warm Low-Frequency Marine Diesel Engine Loop when piloting CSB 8002 or Kilo 636
+	if is_instance_valid(_marine_engine_player):
+		var marine_db := -72.0
+		var marine_pitch := 0.80
+		if not in_interior:
+			var csb_ctrl := is_instance_valid(_csb_ref) and bool(_csb_ref.get("_is_controlling"))
+			var sub_ctrl := is_instance_valid(_sub_ref) and bool(_sub_ref.get("_is_controlling"))
+			if csb_ctrl:
+				var csb_spd := absf(float(_csb_ref.get("_speed_mps")))
+				var csb_moored := bool(_csb_ref.get("_is_moored_at_berth"))
+				var csb_n := clampf(csb_spd / 14.5, 0.0, 1.0)
+				var cabin_damp := -2.5 if (bool(_csb_ref.get("_is_walking_onboard")) or int(_csb_ref.get("_cam_mode")) == 1) else 0.0
+				marine_db = (-32.0 if (csb_moored and csb_n < 0.015) else lerpf(-26.5, -14.5, sqrt(csb_n))) + cabin_damp
+				marine_pitch = lerpf(0.78, 1.22, csb_n)
+			elif sub_ctrl:
+				var sub_spd := absf(float(_sub_ref.get("_speed_mps")))
+				var sub_depth := float(_sub_ref.get("_current_depth"))
+				var sub_moored := bool(_sub_ref.get("_is_moored_at_berth"))
+				var sub_n := clampf(sub_spd / 16.5, 0.0, 1.0)
+				if sub_depth > 12.0:
+					# Stealth electric motor underwater: ultra-quiet low purr
+					marine_db = lerpf(-31.0, -19.5, sqrt(sub_n))
+					marine_pitch = lerpf(0.66, 1.02, sub_n)
+				else:
+					marine_db = -33.0 if (sub_moored and sub_n < 0.015) else lerpf(-27.5, -15.5, sqrt(sub_n))
+					marine_pitch = lerpf(0.74, 1.16, sub_n)
+		_marine_engine_player.volume_db = lerpf(_marine_engine_player.volume_db, marine_db, dt * 4.5)
+		_marine_engine_player.pitch_scale = lerpf(_marine_engine_player.pitch_scale, marine_pitch, dt * 4.0)
 
 
 # ==============================================================================
@@ -658,11 +705,11 @@ func play_flag_bugle() -> void:
 
 
 func play_ship_horn() -> void:
-	_play_cue(_wav_ship_horn, -5.5, false)
+	_play_cue(_wav_ship_horn, -3.0, false)
 
 
 func play_jeep_horn() -> void:
-	_play_cue(_wav_jeep_horn, -6.0, true)
+	_play_cue(_wav_jeep_horn, -3.5, true)
 
 
 func play_sonar_ping() -> void:
@@ -690,13 +737,13 @@ func play_footstep(surface: String = "concrete") -> void:
 	if _footstep_player == null or _is_headless:
 		return
 	var wav := _wav_step_concrete
-	var gain := -15.5
+	var gain := -12.5
 	if surface == "grass":
 		wav = _wav_step_grass
-		gain = -16.5
+		gain = -13.5
 	elif surface == "wood":
 		wav = _wav_step_wood
-		gain = -14.5
+		gain = -11.5
 	if wav == null:
 		return
 	_footstep_player.stream = wav
@@ -820,7 +867,7 @@ func _gen_ocean_surf_loop(duration: float) -> AudioStreamWAV:
 
 
 func _gen_foliage_birds_loop(duration: float) -> AudioStreamWAV:
-	# Gentle tropical island wind rustling Bang Vuong / Phi Lao canopy + melodious birdsong chirps
+	# V6.0 Wave 1: Gentle pink-filtered island canopy breeze + ultra-sparse soft natural birdsong (ZERO electronic beeping!)
 	var fade_n := int(LOOP_CROSSFADE_SEC * SAMPLE_RATE)
 	var base_n := int(duration * SAMPLE_RATE)
 	var n := base_n + fade_n
@@ -828,43 +875,51 @@ func _gen_foliage_birds_loop(duration: float) -> AudioStreamWAV:
 	out.resize(n)
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 30101
-	var lp1 := 0.0
-	var lp2 := 0.0
+	var b0 := 0.0
+	var b1 := 0.0
+	var b2 := 0.0
+	var lp_leaf := 0.0
+	var lp_cut := 0.0
 	var inv_base := 1.0 / float(base_n)
-	# Layer 1: Gentle canopy leaf rustle (bandpass noise modulated by slow island breeze)
+	# Layer 1: Warm pink-filtered tropical breeze whispering through Bang Vuong / Phi Lao canopy
 	for i in range(n):
 		var frac := float(i % base_n) * inv_base
-		var breeze := 0.45 + 0.35 * sin(TAU * frac + 0.3) + 0.20 * sin(TAU * 2.0 * frac + 1.9)
+		var breeze := 0.42 + 0.34 * sin(TAU * frac + 0.4) + 0.24 * sin(TAU * 2.0 * frac + 2.1)
 		var w := rng.randf_range(-1.0, 1.0)
-		lp1 += (w - lp1) * (0.14 + breeze * 0.10)
-		lp2 += (lp1 - lp2) * 0.045
-		out[i] = (lp1 - lp2) * breeze * 0.42
-	# Layer 2: 5 short natural tropical island songbird calls spaced across the loop
-	var bird_starts: PackedFloat32Array = PackedFloat32Array([0.55, 1.85, 3.15, 4.45, 5.65])
-	var bird_base_f: PackedFloat32Array = PackedFloat32Array([2550.0, 3150.0, 2280.0, 2860.0, 3420.0])
-	var bird_sweeps: PackedFloat32Array = PackedFloat32Array([580.0, -640.0, 460.0, 720.0, -520.0])
+		b0 = 0.996 * b0 + w * 0.032
+		b1 = 0.982 * b1 + w * 0.038
+		b2 = 0.942 * b2 + w * 0.052
+		var pink := (b0 + b1 + b2) * 0.68
+		lp_leaf += (pink - lp_leaf) * (0.12 + breeze * 0.08)
+		lp_cut += (lp_leaf - lp_cut) * 0.038
+		out[i] = clampf((lp_leaf - lp_cut * 0.72) * breeze * 0.65, -0.75, 0.75)
+	# Layer 2: Only 2 ultra-sparse, soft distant songbird glides across 9.6s (warm low-amplitude natural sweep!)
+	var bird_starts: PackedFloat32Array = PackedFloat32Array([2.15, 6.85])
+	var bird_f0: PackedFloat32Array = PackedFloat32Array([1880.0, 1740.0])
+	var bird_sweep: PackedFloat32Array = PackedFloat32Array([310.0, -260.0])
 	var dt := 1.0 / float(SAMPLE_RATE)
 	for bi in range(bird_starts.size()):
 		var t0 := bird_starts[bi]
-		var f0 := bird_base_f[bi]
-		var sw := bird_sweeps[bi]
-		var notes := 2 if (bi % 2 == 0) else 3
-		for ni in range(notes):
-			var note_dur := 0.11 if ni < notes - 1 else 0.16
-			var start_i := int((t0 + float(ni) * 0.165) * float(SAMPLE_RATE))
-			var seg_n := int(note_dur * float(SAMPLE_RATE))
-			var phase := 0.0
-			for k in range(seg_n):
-				var idx := (start_i + k) % base_n
-				var lt := float(k) * dt
-				var u := lt / note_dur
-				var env := sin(u * PI) * pow(1.0 - 0.35 * u, 1.2)
-				var freq := f0 + float(ni) * 185.0 + sw * sin(u * PI * 0.85) + 48.0 * sin(TAU * 24.0 * lt)
-				phase += TAU * freq * dt
-				var chirp := (sin(phase) * 0.78 + sin(phase * 2.0) * 0.18) * env * 0.24
-				out[idx] = clampf(out[idx] + chirp, -0.85, 0.85)
-				if idx < fade_n:
-					out[base_n + idx] = out[idx]
+		var f0 := bird_f0[bi]
+		var sw := bird_sweep[bi]
+		var note_dur := 0.14
+		var start_i := int(t0 * float(SAMPLE_RATE))
+		var seg_n := int(note_dur * float(SAMPLE_RATE))
+		var phase := 0.0
+		var b_lp := 0.0
+		for k in range(seg_n):
+			var idx := (start_i + k) % base_n
+			var lt := float(k) * dt
+			var u := lt / note_dur
+			var env := sin(u * PI) * pow(1.0 - 0.45 * u, 1.4)
+			var freq := f0 + sw * sin(u * PI * 0.75) + 18.0 * sin(TAU * 16.0 * lt)
+			phase += TAU * freq * dt
+			var breath := rng.randf_range(-1.0, 1.0)
+			b_lp += (breath - b_lp) * 0.16
+			var chirp := (sin(phase) * 0.72 + b_lp * 0.18) * env * 0.065
+			out[idx] = clampf(out[idx] + chirp, -0.80, 0.80)
+			if idx < fade_n:
+				out[base_n + idx] = out[idx]
 	return _pack_pcm_wav(out, true)
 
 
@@ -905,7 +960,7 @@ func _gen_seagull_call(duration: float) -> AudioStreamWAV:
 
 
 func _gen_night_crickets_loop(duration: float) -> AudioStreamWAV:
-	# Soft warm tropical night crickets & coastal evening insects
+	# V6.0 Wave 1: Soft low-pass-mellowed tropical night crickets (zero piercing high-freq whine on iPhone!)
 	var fade_n := int(LOOP_CROSSFADE_SEC * SAMPLE_RATE)
 	var base_n := int(duration * SAMPLE_RATE)
 	var n := base_n + fade_n
@@ -915,24 +970,26 @@ func _gen_night_crickets_loop(duration: float) -> AudioStreamWAV:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 30103
 	var lp := 0.0
+	var lp_soft := 0.0
 	var p1 := 0.0
 	var p2 := 0.0
 	var inv_base := 1.0 / float(base_n)
 	for i in range(n):
 		var frac := float(i % base_n) * inv_base
 		var t := float(i) * dt
-		# Organic rhythmic chirp gates (3 bursts per loop for cricket A, 4 bursts for cricket B)
-		var gate_a := smoothstep(0.18, 0.42, sin(TAU * 3.0 * frac))
-		var pulse_a := pow(0.5 + 0.5 * sin(TAU * 22.0 * t), 2.5)
-		var gate_b := smoothstep(0.28, 0.55, sin(TAU * 4.0 * frac + 1.85))
-		var pulse_b := pow(0.5 + 0.5 * sin(TAU * 18.5 * t + 0.7), 2.5)
-		p1 += TAU * 4120.0 * dt
-		p2 += TAU * 4590.0 * dt
-		var c_a := sin(p1) * gate_a * pulse_a * 0.24
-		var c_b := sin(p2) * gate_b * pulse_b * 0.18
+		var gate_a := smoothstep(0.24, 0.50, sin(TAU * 2.0 * frac))
+		var pulse_a := pow(0.5 + 0.5 * sin(TAU * 19.0 * t), 2.8)
+		var gate_b := smoothstep(0.32, 0.60, sin(TAU * 3.0 * frac + 1.95))
+		var pulse_b := pow(0.5 + 0.5 * sin(TAU * 16.0 * t + 0.7), 2.8)
+		p1 += TAU * 3280.0 * dt
+		p2 += TAU * 3620.0 * dt
+		var c_a := sin(p1) * gate_a * pulse_a * 0.13
+		var c_b := sin(p2) * gate_b * pulse_b * 0.095
 		var w := rng.randf_range(-1.0, 1.0)
-		lp += (w - lp) * 0.06
-		out[i] = clampf(c_a + c_b + lp * 0.06, -0.82, 0.82)
+		lp += (w - lp) * 0.055
+		var raw := c_a + c_b + lp * 0.08
+		lp_soft += (raw - lp_soft) * 0.34
+		out[i] = clampf(lp_soft, -0.78, 0.78)
 	return _pack_pcm_wav(out, true)
 
 
@@ -1019,7 +1076,7 @@ func _gen_indoor_room_tone_home(duration: float) -> AudioStreamWAV:
 
 
 func _gen_indoor_room_tone_ops(duration: float) -> AudioStreamWAV:
-	# Tactical HQ / Radar / Meteo ops room tone: quiet HVAC/equipment hum + gentle radar telemetry beeps
+	# V6.0 Wave 1: Pure warm HVAC & equipment airflow hum (ZERO 1180/1460 Hz electronic beeps!)
 	var fade_n := int(LOOP_CROSSFADE_SEC * SAMPLE_RATE)
 	var base_n := int(duration * SAMPLE_RATE)
 	var n := base_n + fade_n
@@ -1028,32 +1085,20 @@ func _gen_indoor_room_tone_ops(duration: float) -> AudioStreamWAV:
 	var dt := 1.0 / float(SAMPLE_RATE)
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 30202
-	var lp := 0.0
+	var lp1 := 0.0
+	var lp2 := 0.0
 	for i in range(n):
 		var t := float(i) * dt
 		var w := rng.randf_range(-1.0, 1.0)
-		lp += (w - lp) * 0.065
-		var hum := sin(TAU * 60.0 * t) * 0.14 + sin(TAU * 120.0 * t) * 0.09 + sin(TAU * 180.0 * t) * 0.04
-		out[i] = clampf(hum + lp * 0.36, -0.78, 0.78)
-	# Subtle radar/console telemetry pulses at 0.9s and 2.85s
-	var beep_times: PackedFloat32Array = PackedFloat32Array([0.90, 2.85])
-	var beep_freqs: PackedFloat32Array = PackedFloat32Array([1180.0, 1460.0])
-	for bi in range(beep_times.size()):
-		var start_i := int(beep_times[bi] * float(SAMPLE_RATE))
-		var seg_n := int(0.11 * float(SAMPLE_RATE))
-		var bf := beep_freqs[bi]
-		for k in range(seg_n):
-			var idx := (start_i + k) % base_n
-			var lt := float(k) * dt
-			var env := minf(lt / 0.008, 1.0) * exp(-lt * 26.0)
-			out[idx] = clampf(out[idx] + sin(TAU * bf * lt) * env * 0.14, -0.78, 0.78)
-			if idx < fade_n:
-				out[base_n + idx] = out[idx]
+		lp1 += (w - lp1) * 0.060
+		lp2 += (lp1 - lp2) * 0.040
+		var hum := sin(TAU * 55.0 * t) * 0.12 + sin(TAU * 110.0 * t) * 0.06
+		out[i] = clampf(hum + lp2 * 0.42, -0.75, 0.75)
 	return _pack_pcm_wav(out, true)
 
 
 func _gen_indoor_room_tone_sub(duration: float) -> AudioStreamWAV:
-	# SSN-189 submarine interior hull tone: steady deep PWR/turbine hum + soft distant active sonar echo
+	# V6.0 Wave 1: Pure deep warm submarine hull & ventilation hum (ZERO 1360 Hz repeating ping!)
 	var fade_n := int(LOOP_CROSSFADE_SEC * SAMPLE_RATE)
 	var base_n := int(duration * SAMPLE_RATE)
 	var n := base_n + fade_n
@@ -1062,26 +1107,18 @@ func _gen_indoor_room_tone_sub(duration: float) -> AudioStreamWAV:
 	var dt := 1.0 / float(SAMPLE_RATE)
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 30203
-	var lp := 0.0
+	var lp1 := 0.0
+	var lp2 := 0.0
 	var inv_base := 1.0 / float(base_n)
 	for i in range(n):
 		var frac := float(i % base_n) * inv_base
 		var t := float(i) * dt
 		var w := rng.randf_range(-1.0, 1.0)
-		lp += (w - lp) * 0.042
-		var thrum := 0.88 + 0.12 * sin(TAU * 2.0 * frac)
-		var engine := (sin(TAU * 48.0 * t) * 0.24 + sin(TAU * 96.0 * t) * 0.14 + sin(TAU * 144.0 * t) * 0.06) * thrum
-		out[i] = clampf(engine + lp * 0.34, -0.80, 0.80)
-	# Soft distant sonar pulse at 1.6s
-	var s_start := int(1.60 * float(SAMPLE_RATE))
-	var s_len := int(0.45 * float(SAMPLE_RATE))
-	for k in range(s_len):
-		var idx := (s_start + k) % base_n
-		var lt := float(k) * dt
-		var env := minf(lt / 0.010, 1.0) * exp(-lt * 8.5)
-		out[idx] = clampf(out[idx] + sin(TAU * 1360.0 * lt) * env * 0.16, -0.80, 0.80)
-		if idx < fade_n:
-			out[base_n + idx] = out[idx]
+		lp1 += (w - lp1) * 0.045
+		lp2 += (lp1 - lp2) * 0.035
+		var thrum := 0.90 + 0.10 * sin(TAU * 2.0 * frac)
+		var engine := (sin(TAU * 46.0 * t) * 0.22 + sin(TAU * 92.0 * t) * 0.10) * thrum
+		out[i] = clampf(engine + lp2 * 0.38, -0.75, 0.75)
 	return _pack_pcm_wav(out, true)
 
 
@@ -1120,7 +1157,7 @@ func _gen_indoor_room_tone_cafe(duration: float) -> AudioStreamWAV:
 			var idx := (start_i + k) % base_n
 			var lt := float(k) * dt
 			var env := minf(lt / 0.002, 1.0) * exp(-lt * 34.0)
-			var clink := (sin(TAU * 2420.0 * lt) * 0.55 + sin(TAU * 3890.0 * lt) * 0.32) * env * 0.16
+			var clink := (sin(TAU * 2420.0 * lt) * 0.55 + sin(TAU * 3890.0 * lt) * 0.32) * env * 0.065
 			out[idx] = clampf(out[idx] + clink, -0.80, 0.80)
 			if idx < fade_n:
 				out[base_n + idx] = out[idx]
@@ -1418,36 +1455,85 @@ func _gen_cq_outboard_loop(duration: float) -> AudioStreamWAV:
 	return _pack_pcm_wav(out, true)
 
 
+func _gen_marine_diesel_loop(duration: float) -> AudioStreamWAV:
+	# V6.0 Wave 1: Warm deep marine diesel-electric engine thrum for CSB 8002 & Kilo 636 (zero harsh treble!)
+	var fade_n := int(LOOP_CROSSFADE_SEC * SAMPLE_RATE)
+	var base_n := int(duration * SAMPLE_RATE)
+	var n := base_n + fade_n
+	var out := PackedFloat32Array()
+	out.resize(n)
+	var lp1 := 0.0
+	var lp2 := 0.0
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 8002182
+	var inv_base := 1.0 / float(base_n)
+	for i in range(n):
+		var frac := float(i % base_n) * inv_base
+		var t := float(i) / float(SAMPLE_RATE)
+		var w := rng.randf_range(-1.0, 1.0)
+		lp1 += (w - lp1) * 0.065
+		lp2 += (lp1 - lp2) * 0.045
+		var shaft_beat := 0.88 + 0.12 * sin(TAU * 4.0 * frac)
+		var diesel := (
+			sin(TAU * 42.0 * t) * 0.42
+			+ sin(TAU * 84.0 * t) * 0.24
+			+ sin(TAU * 126.0 * t) * 0.10
+		) * shaft_beat
+		var hull_rumble := lp2 * (0.52 + 0.16 * sin(TAU * 2.0 * frac))
+		out[i] = clampf((diesel + hull_rumble) * 0.62, -0.82, 0.82)
+	return _pack_pcm_wav(out, true)
+
+
 func _gen_footstep_wav(surface: String) -> AudioStreamWAV:
-	var dur := 0.11 if surface == "concrete" else 0.14
+	# V6.0 Wave 1: 100% filtered broadband impact noise + micro-grit (ZERO sine oscillators -> 0% electronic beep!)
+	var dur := 0.065 if surface == "concrete" else (0.072 if surface == "wood" else 0.075)
 	var n := int(dur * SAMPLE_RATE)
 	var out := PackedFloat32Array()
 	out.resize(n)
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 3101 if surface == "grass" else (3102 if surface == "wood" else 3103)
-	var lp := 0.0
-	var phase := 0.0
+	var lp_sub1 := 0.0
+	var lp_sub2 := 0.0
+	var lp_mid := 0.0
+	var lp_lo := 0.0
 	var dt := 1.0 / float(SAMPLE_RATE)
 	for i in range(n):
 		var t := float(i) * dt
+		var u := t / dur
 		var w := rng.randf_range(-1.0, 1.0)
+		var tail_fade := clampf((dur - t) / 0.010, 0.0, 1.0)
 		if surface == "grass":
-			lp += (w - lp) * 0.28
-			var env := minf(t / 0.015, 1.0) * exp(-t * 24.0)
-			var thump := sin(TAU * 82.0 * t) * exp(-t * 36.0) * 0.35
-			out[i] = clampf((lp * 0.65 + thump) * env * 0.72, -0.85, 0.85)
+			# Soft muted earth impact + gentle dry grass/sand blade brush
+			lp_sub1 += (w - lp_sub1) * 0.055
+			lp_sub2 += (lp_sub1 - lp_sub2) * 0.065
+			lp_mid += (w - lp_mid) * 0.24
+			lp_lo += (w - lp_lo) * 0.095
+			var thud_env := minf(t / 0.008, 1.0) * exp(-t * 42.0)
+			var brush_env := sin(u * PI) * pow(1.0 - u, 0.65)
+			var sig := lp_sub2 * 2.4 * thud_env + (lp_mid - lp_lo) * 0.72 * brush_env
+			out[i] = clampf(sig * tail_fade * 0.85, -0.85, 0.85)
 		elif surface == "wood":
-			lp += (w - lp) * 0.18
-			var env := minf(t / 0.005, 1.0) * exp(-t * 28.0)
-			phase += TAU * (145.0 - 35.0 * (t / dur)) * dt
-			var hollow := sin(phase) * 0.55 + sin(phase * 1.85) * 0.24
-			out[i] = clampf((hollow + lp * 0.32) * env * 0.78, -0.85, 0.85)
+			# Warm dull deck/plank footfall (2-pole low-pass noise + soft dry sole scuff)
+			lp_sub1 += (w - lp_sub1) * 0.068
+			lp_sub2 += (lp_sub1 - lp_sub2) * 0.075
+			lp_mid += (w - lp_mid) * 0.20
+			lp_lo += (w - lp_lo) * 0.085
+			var heel_env := minf(t / 0.004, 1.0) * exp(-t * 48.0)
+			var scuff_env := minf(t / 0.010, 1.0) * exp(-t * 62.0)
+			var sig := lp_sub2 * 2.8 * heel_env + (lp_mid - lp_lo) * 0.68 * scuff_env
+			out[i] = clampf(sig * tail_fade * 0.88, -0.85, 0.85)
 		else: # concrete
-			lp += (w - lp) * 0.42
-			var env := minf(t / 0.004, 1.0) * exp(-t * 38.0)
-			phase += TAU * (210.0 - 90.0 * (t / dur)) * dt
-			var tap := sin(phase) * 0.42 + lp * 0.52
-			out[i] = clampf(tap * env * 0.74, -0.85, 0.85)
+			# Natural rubber-boot sole on concrete: dull low-pass thump + tiny crisp 55-65ms gravel/grit transient
+			lp_sub1 += (w - lp_sub1) * 0.078
+			lp_sub2 += (lp_sub1 - lp_sub2) * 0.085
+			lp_mid += (w - lp_mid) * 0.30
+			lp_lo += (w - lp_lo) * 0.115
+			var heel_env := minf(t / 0.003, 1.0) * exp(-t * 58.0)
+			var toe_t := maxf(t - 0.018, 0.0)
+			var toe_env := (minf(toe_t / 0.004, 1.0) * exp(-toe_t * 85.0)) if t >= 0.018 else 0.0
+			var grit_env := minf(t / 0.002, 1.0) * exp(-t * 95.0)
+			var sig := lp_sub2 * 2.6 * (heel_env + toe_env * 0.52) + (lp_mid - lp_lo) * (0.85 * grit_env + 0.42 * toe_env)
+			out[i] = clampf(sig * tail_fade * 0.88, -0.85, 0.85)
 	return _pack_pcm_wav(out, false)
 
 

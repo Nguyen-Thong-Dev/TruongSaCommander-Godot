@@ -6,6 +6,7 @@ class_name TacticalHUDWidgets
 ## - HeadingTapeControl: Top-center scrolling compass tape (N/NE/E/SE/S/SW/W/NW + HDG deg + GPS bearing arrow)
 ## - EOTThrottleSlider:  Engine Order Telegraph marine throttle (FLANK +100%..ASTERN -50%, touch drag + click detents)
 ## - RudderArcGauge:     Semicircular rudder angle gauge (-35..+35 deg) + vessel outward heel indicator (HEEL +/-X.X deg)
+## - RudderHelmControl:  Multi-touch naval helm slider + 3 quick-touch buttons (PORT / MID 0 deg / STBD) for CSB 8002 & Kilo 636
 ## - SurfaceRadarMini:   Compact 116x116 surface radar PPI for CSB 8002 (Island, DK1, HQ-561, Kilo 636, fishing boats, rescue)
 
 const GLASS_BG := Color(0.03, 0.09, 0.16, 0.84)
@@ -539,3 +540,314 @@ class SurfaceRadarMini extends Control:
 		draw_line(c, c + h_dir * 12.0, Color(1.0, 0.90, 0.46, 0.95), 1.8, true)
 		draw_circle(c, 3.2, Color(0.98, 0.99, 1.0))
 		draw_arc(c, r, 0.0, TAU, 44, Color(0.32, 0.86, 0.98, 0.84), 1.8, true)
+
+
+# ==============================================================================
+# 5. RUDDER HELM CONTROL (Multi-Touch Slider + PORT / GIỮA 0° / STBD Quick Helm)
+# ==============================================================================
+class RudderHelmControl extends Control:
+	signal rudder_changed(rudder_norm: float)
+
+	var rudder_target: float = 0.0    # Commanded helm in [-1.0 (Port -35 deg) .. +1.0 (Stbd +35 deg)]
+	var rudder_actual: float = 0.0    # Live smoothed vessel rudder for feedback bar
+	var heel_deg: float = 0.0
+	var max_rudder_deg: float = 35.0
+	var accent_color: Color = Color(0.34, 0.92, 1.0)
+
+	var _active_touch_idx: int = -1
+	var _mouse_active: bool = false
+	var _hold_zone: int = 0           # -1 = PORT btn, 0 = none/center, +1 = STBD btn, 2 = slider drag
+	var _last_emitted: float = 0.0
+	var _last_drawn_actual: float = -999.0
+	var _last_drawn_heel: float = -999.0
+
+	func _init() -> void:
+		custom_minimum_size = Vector2(218.0, 88.0)
+		mouse_filter = Control.MOUSE_FILTER_STOP
+
+	func _notification(what: int) -> void:
+		if what == NOTIFICATION_VISIBILITY_CHANGED and not is_visible_in_tree():
+			reset_rudder(true)
+
+	func reset_rudder(emit_zero: bool = true) -> void:
+		_active_touch_idx = -1
+		_mouse_active = false
+		_hold_zone = 0
+		rudder_target = 0.0
+		if emit_zero and absf(_last_emitted) > 0.001:
+			_last_emitted = 0.0
+			rudder_changed.emit(0.0)
+		else:
+			_last_emitted = 0.0
+		queue_redraw()
+
+	func set_actual_rudder(actual_norm: float, live_heel_deg: float = 0.0) -> void:
+		var cr := clampf(actual_norm, -1.0, 1.0)
+		var ch := clampf(live_heel_deg, -25.0, 25.0)
+		if absf(cr - _last_drawn_actual) >= 0.01 or absf(ch - _last_drawn_heel) >= 0.10:
+			rudder_actual = cr
+			heel_deg = ch
+			_last_drawn_actual = cr
+			_last_drawn_heel = ch
+			queue_redraw()
+
+	func _emit_if_changed(force: bool = false) -> void:
+		if force or absf(rudder_target - _last_emitted) >= 0.01 or (rudder_target == 0.0 and _last_emitted != 0.0):
+			_last_emitted = rudder_target
+			rudder_changed.emit(rudder_target)
+
+	func _x_to_slider_val(local_x: float) -> float:
+		var track_l := 12.0
+		var track_r := maxf(size.x - 12.0, track_l + 20.0)
+		var norm := clampf(((local_x - track_l) / (track_r - track_l)) * 2.0 - 1.0, -1.0, 1.0)
+		if absf(norm) < 0.07:
+			return 0.0
+		return norm
+
+	func _play_click() -> void:
+		if AudioManager != null and AudioManager.has_method("play_ui_click"):
+			AudioManager.call("play_ui_click")
+
+	func _begin_pointer(local_pos: Vector2) -> void:
+		var w := maxf(size.x, 120.0)
+		var b_split_l := w * 0.35
+		var b_split_r := w * 0.65
+		if local_pos.y <= 39.0:
+			_hold_zone = 2
+			rudder_target = _x_to_slider_val(local_pos.x)
+			_emit_if_changed(true)
+			_play_click()
+		elif local_pos.x < b_split_l:
+			_hold_zone = -1
+			rudder_target = clampf(rudder_target - 0.16, -1.0, 1.0)
+			_emit_if_changed(true)
+			_play_click()
+		elif local_pos.x <= b_split_r:
+			_hold_zone = 0
+			rudder_target = 0.0
+			_emit_if_changed(true)
+			_play_click()
+		else:
+			_hold_zone = 1
+			rudder_target = clampf(rudder_target + 0.16, -1.0, 1.0)
+			_emit_if_changed(true)
+			_play_click()
+		queue_redraw()
+
+	func _move_pointer(local_pos: Vector2) -> void:
+		if _hold_zone == 2:
+			rudder_target = _x_to_slider_val(local_pos.x)
+			_emit_if_changed(false)
+			queue_redraw()
+			return
+		var w := maxf(size.x, 120.0)
+		var b_split_l := w * 0.35
+		var b_split_r := w * 0.65
+		if local_pos.y <= 39.0 and local_pos.y >= -18.0:
+			_hold_zone = 2
+			rudder_target = _x_to_slider_val(local_pos.x)
+			_emit_if_changed(false)
+			queue_redraw()
+		elif local_pos.x < b_split_l:
+			_hold_zone = -1
+			queue_redraw()
+		elif local_pos.x <= b_split_r:
+			if _hold_zone != 0:
+				_hold_zone = 0
+				rudder_target = 0.0
+				_emit_if_changed(true)
+				queue_redraw()
+		else:
+			_hold_zone = 1
+			queue_redraw()
+
+	func _end_pointer() -> void:
+		_hold_zone = 0
+		queue_redraw()
+
+	func _process(delta: float) -> void:
+		if not is_visible_in_tree():
+			return
+		if GameState != null and GameState.is_gameplay_input_blocked():
+			if _active_touch_idx != -1 or _mouse_active or _hold_zone != 0:
+				_active_touch_idx = -1
+				_mouse_active = false
+				_hold_zone = 0
+				queue_redraw()
+			return
+		if _hold_zone == -1 or _hold_zone == 1:
+			var next_v := clampf(rudder_target + float(_hold_zone) * 1.35 * delta, -1.0, 1.0)
+			if absf(next_v - rudder_target) > 0.0001:
+				rudder_target = next_v
+				_emit_if_changed(false)
+				queue_redraw()
+
+	func _input(event: InputEvent) -> void:
+		if not is_visible_in_tree():
+			return
+		if GameState != null and GameState.is_gameplay_input_blocked():
+			return
+		if event is InputEventScreenTouch:
+			var st := event as InputEventScreenTouch
+			if st.device == InputEvent.DEVICE_ID_EMULATION:
+				return
+			var rect := get_global_rect()
+			if st.pressed:
+				if _active_touch_idx == -1 and rect.has_point(st.position):
+					_active_touch_idx = st.index
+					_begin_pointer(st.position - rect.position)
+					get_viewport().set_input_as_handled()
+			elif st.index == _active_touch_idx:
+				_active_touch_idx = -1
+				_end_pointer()
+				get_viewport().set_input_as_handled()
+		elif event is InputEventScreenDrag:
+			var sd := event as InputEventScreenDrag
+			if sd.device == InputEvent.DEVICE_ID_EMULATION:
+				return
+			if sd.index == _active_touch_idx:
+				_move_pointer(sd.position - get_global_rect().position)
+				get_viewport().set_input_as_handled()
+		elif _mouse_active and event is InputEventMouseButton:
+			var mb := event as InputEventMouseButton
+			if mb.device != InputEvent.DEVICE_ID_EMULATION and mb.button_index == MOUSE_BUTTON_LEFT and not mb.pressed:
+				_mouse_active = false
+				_end_pointer()
+				get_viewport().set_input_as_handled()
+		elif _mouse_active and event is InputEventMouseMotion:
+			var mm := event as InputEventMouseMotion
+			if mm.device != InputEvent.DEVICE_ID_EMULATION:
+				if (mm.button_mask & MOUSE_BUTTON_MASK_LEFT) == 0:
+					_mouse_active = false
+					_end_pointer()
+				else:
+					_move_pointer(mm.position - get_global_rect().position)
+					get_viewport().set_input_as_handled()
+
+	func _gui_input(event: InputEvent) -> void:
+		if not is_visible_in_tree():
+			return
+		if event is InputEventMouseButton:
+			var mb := event as InputEventMouseButton
+			if mb.device == InputEvent.DEVICE_ID_EMULATION:
+				return
+			if mb.button_index == MOUSE_BUTTON_LEFT and mb.pressed:
+				_mouse_active = true
+				_begin_pointer(mb.position)
+				accept_event()
+
+	func _draw() -> void:
+		var w := size.x
+		var h := size.y
+		if w < 100.0 or h < 60.0:
+			return
+		var font := ThemeDB.fallback_font
+
+		# Main translucent naval glass panel
+		draw_rect(Rect2(0.0, 0.0, w, h), TacticalHUDWidgets.GLASS_BG, true)
+		draw_rect(Rect2(0.0, 0.0, w, h), Color(accent_color.r, accent_color.g, accent_color.b, 0.72), false, 1.0)
+
+		# Top telemetry header: Rudder Angle (-35..+35 deg) & Vessel Heel
+		var disp_val := rudder_target if absf(rudder_target) > 0.01 else rudder_actual
+		var deg_val := disp_val * max_rudder_deg
+		var col_port := Color(1.0, 0.48, 0.38)
+		var col_stbd := Color(0.30, 0.96, 0.72)
+		var col_mid := Color(0.96, 0.99, 1.0)
+		var angle_col := col_mid if absf(deg_val) < 1.0 else (col_port if deg_val < 0.0 else col_stbd)
+
+		if font != null:
+			var ang_txt := "GIỮA 0°"
+			if deg_val <= -1.0:
+				ang_txt = "TRÁI -%02d°" % int(round(absf(deg_val)))
+			elif deg_val >= 1.0:
+				ang_txt = "PHẢI +%02d°" % int(round(absf(deg_val)))
+			draw_string(font, Vector2(8.0, 13.0), "BÁNH LÁI", HORIZONTAL_ALIGNMENT_LEFT, 62.0, 9, Color(0.68, 0.90, 0.98, 0.85))
+			draw_string(font, Vector2(64.0, 13.0), ang_txt, HORIZONTAL_ALIGNMENT_CENTER, w - 134.0, 10, angle_col)
+			var heel_col := Color(1.0, 0.86, 0.38) if absf(heel_deg) >= 1.2 else Color(0.68, 0.88, 0.96, 0.78)
+			draw_string(font, Vector2(w - 72.0, 13.0), "NGH %+.1f°" % heel_deg, HORIZONTAL_ALIGNMENT_RIGHT, 65.0, 9, heel_col)
+
+		# Interactive horizontal Rudder Slider Track (y: 22..32)
+		var track_l := 12.0
+		var track_r := w - 12.0
+		var track_w := track_r - track_l
+		var track_cx := track_l + track_w * 0.5
+		var track_y := 22.0
+		var track_h := 9.0
+
+		draw_rect(Rect2(track_l, track_y, track_w, track_h), Color(0.01, 0.04, 0.08, 0.94), true)
+		draw_rect(Rect2(track_l, track_y, track_w * 0.5, track_h), Color(1.0, 0.42, 0.36, 0.20), true)
+		draw_rect(Rect2(track_cx, track_y, track_w * 0.5, track_h), Color(0.28, 0.94, 0.68, 0.20), true)
+		draw_rect(Rect2(track_l, track_y, track_w, track_h), Color(0.34, 0.76, 0.90, 0.42), false, 1.0)
+
+		# Live actual rudder sweep bar from center
+		var actual_x := track_cx + rudder_actual * (track_w * 0.5)
+		if absf(actual_x - track_cx) > 1.0:
+			var fill_c := col_port if rudder_actual < 0.0 else col_stbd
+			draw_rect(Rect2(minf(track_cx, actual_x), track_y + 1.5, absf(actual_x - track_cx), track_h - 3.0), Color(fill_c.r, fill_c.g, fill_c.b, 0.85), true)
+
+		# Tick marks (-35, -17.5, 0, +17.5, +35)
+		for frac: float in [-1.0, -0.5, 0.0, 0.5, 1.0]:
+			var tx := track_cx + frac * (track_w * 0.5)
+			var is_zero := (frac == 0.0)
+			draw_line(Vector2(tx, track_y - 2.0), Vector2(tx, track_y + track_h + 2.0), Color(0.95, 0.99, 1.0, 0.85 if is_zero else 0.40), 1.6 if is_zero else 1.0)
+
+		# Draggable brass/cyan rudder command thumb
+		var target_x := track_cx + rudder_target * (track_w * 0.5)
+		var thumb_rect := Rect2(target_x - 6.0, track_y - 3.0, 12.0, track_h + 6.0)
+		var thumb_col := Color(0.98, 0.86, 0.38) if _hold_zone == 2 else angle_col
+		draw_rect(thumb_rect, Color(0.06, 0.18, 0.28, 0.98), true)
+		draw_rect(thumb_rect, thumb_col, false, 1.6)
+		draw_line(Vector2(target_x, track_y - 1.0), Vector2(target_x, track_y + track_h + 1.0), Color(0.98, 0.99, 1.0, 0.92), 1.4)
+
+		# Bottom row: 3 quick-touch buttons (TRÁI PORT | GIỮA 0° | PHẢI STBD) — 46pt height!
+		var pad := 4.0
+		var gap := 4.0
+		var btn_y := 40.0
+		var btn_h := maxf(h - btn_y - pad, 42.0)
+		var usable_w := w - pad * 2.0 - gap * 2.0
+		var w_side := usable_w * 0.35
+		var w_mid := usable_w - w_side * 2.0
+
+		var r_left := Rect2(pad, btn_y, w_side, btn_h)
+		var r_mid := Rect2(pad + w_side + gap, btn_y, w_mid, btn_h)
+		var r_right := Rect2(pad + w_side + gap + w_mid + gap, btn_y, w_side, btn_h)
+
+		# Left Button: PORT / TRÁI
+		var l_active := (_hold_zone == -1) or (rudder_target < -0.05)
+		draw_rect(r_left, Color(0.34, 0.11, 0.12, 0.92) if _hold_zone == -1 else Color(0.14, 0.08, 0.10, 0.88), true)
+		draw_rect(r_left, col_port if l_active else Color(col_port.r, col_port.g, col_port.b, 0.55), false, 1.6 if _hold_zone == -1 else 1.0)
+		# Crisp vector left-arrow triangle (zero Unicode emoji!)
+		var la_cy := r_left.position.y + r_left.size.y * 0.38
+		var la_x := r_left.position.x + 11.0
+		draw_colored_polygon(PackedVector2Array([
+			Vector2(la_x - 4.5, la_cy),
+			Vector2(la_x + 3.5, la_cy - 5.0),
+			Vector2(la_x + 3.5, la_cy + 5.0),
+		]), col_port)
+		if font != null:
+			draw_string(font, Vector2(r_left.position.x + 18.0, r_left.position.y + 21.0), "TRÁI", HORIZONTAL_ALIGNMENT_LEFT, w_side - 20.0, 12, Color(1.0, 0.94, 0.92))
+			draw_string(font, Vector2(r_left.position.x, r_left.position.y + 36.0), "PORT", HORIZONTAL_ALIGNMENT_CENTER, w_side, 9, Color(1.0, 0.68, 0.60, 0.88))
+
+		# Center Button: GIỮA 0° (instant midships!)
+		var m_centered := absf(rudder_target) < 0.02
+		draw_rect(r_mid, Color(0.18, 0.15, 0.05, 0.92) if m_centered else Color(0.05, 0.14, 0.22, 0.90), true)
+		draw_rect(r_mid, TacticalHUDWidgets.BORDER_BRASS if m_centered else Color(accent_color.r, accent_color.g, accent_color.b, 0.65), false, 1.5 if m_centered else 1.0)
+		if font != null:
+			draw_string(font, Vector2(r_mid.position.x, r_mid.position.y + 20.0), "GIỮA", HORIZONTAL_ALIGNMENT_CENTER, w_mid, 11, Color(1.0, 0.94, 0.64) if m_centered else Color(0.92, 0.98, 1.0))
+			draw_string(font, Vector2(r_mid.position.x, r_mid.position.y + 36.0), "0°", HORIZONTAL_ALIGNMENT_CENTER, w_mid, 11, Color(1.0, 0.88, 0.42) if m_centered else Color(0.68, 0.90, 0.98))
+
+		# Right Button: STBD / PHẢI
+		var r_active := (_hold_zone == 1) or (rudder_target > 0.05)
+		draw_rect(r_right, Color(0.06, 0.30, 0.24, 0.92) if _hold_zone == 1 else Color(0.05, 0.16, 0.16, 0.88), true)
+		draw_rect(r_right, col_stbd if r_active else Color(col_stbd.r, col_stbd.g, col_stbd.b, 0.55), false, 1.6 if _hold_zone == 1 else 1.0)
+		# Crisp vector right-arrow triangle (zero Unicode emoji!)
+		var ra_cy := r_right.position.y + r_right.size.y * 0.38
+		var ra_x := r_right.position.x + r_right.size.x - 11.0
+		draw_colored_polygon(PackedVector2Array([
+			Vector2(ra_x + 4.5, ra_cy),
+			Vector2(ra_x - 3.5, ra_cy - 5.0),
+			Vector2(ra_x - 3.5, ra_cy + 5.0),
+		]), col_stbd)
+		if font != null:
+			draw_string(font, Vector2(r_right.position.x + 2.0, r_right.position.y + 21.0), "PHẢI", HORIZONTAL_ALIGNMENT_RIGHT, w_side - 20.0, 12, Color(0.92, 1.0, 0.96))
+			draw_string(font, Vector2(r_right.position.x, r_right.position.y + 36.0), "STBD", HORIZONTAL_ALIGNMENT_CENTER, w_side, 9, Color(0.56, 0.98, 0.82, 0.88))

@@ -146,6 +146,7 @@ var _is_cabin_cam: bool = false
 
 # Touch & PC driving state (zero allocations in _process/_physics_process)
 var _touch_move: Vector2 = Vector2.ZERO
+var _touch_steer: float = 0.0
 var _touch_gas_pedal: float = 0.0
 var _touch_brake_pedal: float = 0.0
 var _steer_current: float = 0.0
@@ -821,6 +822,8 @@ func _unhandled_input(event: InputEvent) -> void:
 		var allow_btn := (mb.button_index == MOUSE_BUTTON_RIGHT) or (is_chauffeur_mode() and mb.button_index == MOUSE_BUTTON_LEFT)
 		if allow_btn:
 			_rmb_looking = mb.pressed
+			if _rmb_looking:
+				_cam_idle_timer = 0.0
 			if mb.button_index == MOUSE_BUTTON_RIGHT:
 				if _rmb_looking:
 					Input.set_mouse_mode(Input.MOUSE_MODE_CAPTURED)
@@ -831,6 +834,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		var mm := event as InputEventMouseMotion
 		if mm.device == InputEvent.DEVICE_ID_EMULATION:
 			return
+		_cam_idle_timer = 0.0
 		set_touch_input(_touch_move, mm.relative * GameState.touch_sensitivity)
 		get_viewport().set_input_as_handled()
 
@@ -909,10 +913,9 @@ func _physics_process(delta: float) -> void:
 		_gear_label = "P"
 		return
 
-	# Branch 3: Player Manual Driving (iPhone Virtual Joystick + Touch Pedals + PC WASD/Arrows)
-	var pedal_thr := _touch_gas_pedal - _touch_brake_pedal
-	var throttle_in := pedal_thr if absf(pedal_thr) > 0.01 else -_touch_move.y
-	var steer_in := -_touch_move.x
+	# Branch 3: Player Manual Driving (Dedicated Touch Pedals & Left/Right Steer + PC WASD/Arrows)
+	var throttle_in := clampf(_touch_gas_pedal - _touch_brake_pedal, -1.0, 1.0)
+	var steer_in := _touch_steer
 
 	var kb_fwd := float(Input.is_key_pressed(KEY_W) or Input.is_key_pressed(KEY_UP)) \
 		- float(Input.is_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN))
@@ -1682,24 +1685,32 @@ func _update_lights_state(force_update: bool) -> void:
 
 
 func _update_cameras(delta: float) -> void:
+	var is_user_looking := _rmb_looking or (_game_state != null and bool(_game_state.get("touch_look_active")))
 	if not GameState.is_gameplay_input_blocked():
 		var kb_cam := float(Input.is_key_pressed(KEY_R)) - float(Input.is_key_pressed(KEY_Q))
 		if absf(kb_cam) > 0.01:
 			_cam_idle_timer = 0.0
+			is_user_looking = true
 			if _is_cabin_cam:
 				_cabin_look_yaw = clampf(_cabin_look_yaw - kb_cam * 1.9 * delta, -1.25, 1.25)
 			else:
 				_cam_orbit_yaw = wrapf(_cam_orbit_yaw - kb_cam * 2.1 * delta, -PI, PI)
 	if _is_cabin_cam:
+		_cam_idle_timer = 0.0
 		var base_cam := PASSENGER_CABIN_CAM_POS if is_chauffeur_mode() else DRIVER_CABIN_CAM_POS
 		_cabin_camera.position = base_cam + Vector3(0.0, _cam_bump_y, 0.0)
 		_cabin_camera.rotation = Vector3(_cabin_look_pitch, PI + _cabin_look_yaw, 0.0)
 	else:
-		# In manual Player Drive, gently recenter orbit behind Jeep; in Chauffeur Mode keep full 360° scenic freedom!
-		_cam_idle_timer += delta
-		if not is_chauffeur_mode() and not _rmb_looking and _cam_idle_timer > 2.6 and _speed_kmh > 3.5:
-			_cam_orbit_yaw = lerpf(_cam_orbit_yaw, 0.0, clampf(delta * 2.4, 0.0, 1.0))
-			_cam_orbit_pitch = lerpf(_cam_orbit_pitch, -0.22, clampf(delta * 2.0, 0.0, 1.0))
+		# Smooth auto-follow behind Jeep after 1.35s idle when moving or steering (lerp_angle, never fights user touch!)
+		if is_user_looking:
+			_cam_idle_timer = 0.0
+		else:
+			_cam_idle_timer += delta
+		var speed_mps := Vector2(linear_velocity.x, linear_velocity.z).length()
+		var moving_or_steering := (absf(speed_mps) > 0.4) or (absf(_steer_current) > 0.04) or (absf(_touch_steer) > 0.04)
+		if not is_chauffeur_mode() and not is_user_looking and _cam_idle_timer > 1.35 and moving_or_steering:
+			_cam_orbit_yaw = lerp_angle(_cam_orbit_yaw, 0.0, clampf(delta * 3.4, 0.0, 1.0))
+			_cam_orbit_pitch = lerpf(_cam_orbit_pitch, -0.22, clampf(delta * 2.4, 0.0, 1.0))
 
 		var target_pos := global_position + Vector3(0.0, 1.55 + _cam_bump_y * 0.75, 0.0)
 		_camera_rig.global_position = _camera_rig.global_position.lerp(target_pos, clampf(delta * 11.0, 0.0, 1.0))
@@ -1922,6 +1933,9 @@ func enter_chauffeur_mode(player: Node3D) -> void:
 	_driver_player = player
 	_is_controlled = true
 	_touch_move = Vector2.ZERO
+	_touch_steer = 0.0
+	_touch_gas_pedal = 0.0
+	_touch_brake_pedal = 0.0
 	_cam_orbit_yaw = 0.45
 	_cam_orbit_pitch = -0.20
 	_cabin_look_yaw = 0.0
@@ -2044,6 +2058,9 @@ func enter_vehicle(player: Node3D) -> void:
 	_is_controlled = true
 	_is_cabin_cam = false
 	_touch_move = Vector2.ZERO
+	_touch_steer = 0.0
+	_touch_gas_pedal = 0.0
+	_touch_brake_pedal = 0.0
 	_cam_orbit_yaw = 0.0
 	_cam_orbit_pitch = -0.22
 	_cabin_look_yaw = 0.0
@@ -2072,6 +2089,9 @@ func exit_vehicle() -> Vector3:
 	GameState.release_mouse_capture()
 	_driver_player = null
 	_touch_move = Vector2.ZERO
+	_touch_steer = 0.0
+	_touch_gas_pedal = 0.0
+	_touch_brake_pedal = 0.0
 	_ai_path = PackedVector3Array()
 	_ai_path_idx = 0
 	_ai_dest_idx = -1
@@ -2107,6 +2127,10 @@ func set_touch_input(move_vec: Vector2, look_delta: Vector2) -> void:
 func set_touch_pedal(gas: float, brake_in: float) -> void:
 	_touch_gas_pedal = clampf(gas, 0.0, 1.0)
 	_touch_brake_pedal = clampf(brake_in, 0.0, 1.0)
+
+
+func set_touch_steer(steer_x: float) -> void:
+	_touch_steer = clampf(steer_x, -1.0, 1.0)
 
 
 func get_hud_telemetry() -> String:

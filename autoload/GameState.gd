@@ -165,6 +165,7 @@ var show_virtual_joystick: bool = false  # Auto-enabled on mobile/touchscreen & 
 var iphone_test_mode: bool = false  # Activated via --iphone-test (ChayThuGame.bat): iPhone touch UI + LMB acts as finger!
 var show_perf_analog_hud: bool = false  # Real-time Analog Performance Dashboard (--perf-panel / --iphone-test / F3 / Settings)
 var touch_sensitivity: float = 1.0
+var touch_look_active: bool = false  # True while player holds touch/mouse camera drag (blocks vehicle cam auto-recenter)
 var master_volume: float = 0.85
 
 ## Centralized UI Input Lock State (prevents movement, camera look & hotkeys behind Title/Tablet/Modals)

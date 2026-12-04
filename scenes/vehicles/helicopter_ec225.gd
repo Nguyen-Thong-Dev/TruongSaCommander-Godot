@@ -69,10 +69,12 @@ var _cur_speed_mps: float = 0.0
 var _prev_pos: Vector3 = PAD_TRUONG_SA
 var _anim_t: float = 0.0
 
-## Camera orbit & cabin pan state (driven by right-half touch look)
+## Camera orbit & cabin pan state (driven by screen touch look drag)
+var _game_state: Node = null
 var _orbit_yaw: float = 0.55
 var _orbit_pitch: float = -0.26
 var _orbit_dist: float = 18.5
+var _cam_idle_timer: float = 0.0
 var _cabin_yaw: float = 0.0
 var _cabin_pitch: float = -0.06
 var _touch_look_sens: float = 0.0052
@@ -80,6 +82,7 @@ var _rmb_looking: bool = false
 
 
 func _ready() -> void:
+	_game_state = get_node_or_null("/root/GameState")
 	add_to_group("interactable_vehicles")
 	global_position = PAD_TRUONG_SA
 	_prev_pos = PAD_TRUONG_SA
@@ -129,6 +132,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		if mb.button_index == MOUSE_BUTTON_RIGHT:
 			_rmb_looking = mb.pressed
 			if _rmb_looking:
+				_cam_idle_timer = 0.0
 				Input.set_mouse_mode(Input.MOUSE_MODE_CAPTURED)
 			else:
 				GameState.release_mouse_capture()
@@ -143,6 +147,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		var mm := event as InputEventMouseMotion
 		if mm.device == InputEvent.DEVICE_ID_EMULATION:
 			return
+		_cam_idle_timer = 0.0
 		set_touch_input(Vector2.ZERO, mm.relative * GameState.touch_sensitivity)
 		get_viewport().set_input_as_handled()
 
@@ -182,6 +187,7 @@ func get_interact_radius() -> float:
 func enter_vehicle(player: Node3D) -> void:
 	_player_ref = player
 	_player_controlling = true
+	_cam_idle_timer = 0.0
 	if _hull_collider_shape != null:
 		_hull_collider_shape.disabled = true
 	_activate_current_camera()
@@ -215,13 +221,14 @@ func is_player_controlling() -> bool:
 func set_touch_input(move_vec: Vector2, look_delta: Vector2) -> void:
 	if not _player_controlling:
 		return
+	if look_delta.length_squared() > 0.0001:
+		_cam_idle_timer = 0.0
 	if _is_cabin_cam:
 		_cabin_yaw = clampf(_cabin_yaw - look_delta.x * _touch_look_sens, -1.95, 1.95)
 		_cabin_pitch = clampf(_cabin_pitch - look_delta.y * _touch_look_sens, -0.62, 0.42)
 	else:
 		_orbit_yaw = wrapf(_orbit_yaw - look_delta.x * _touch_look_sens, -PI, PI)
 		_orbit_pitch = clampf(_orbit_pitch - look_delta.y * _touch_look_sens, -1.05, 0.25)
-		# Optional left stick vertical nudge gently zooms scenic orbit camera
 		if absf(move_vec.y) > 0.15:
 			_orbit_dist = clampf(_orbit_dist + move_vec.y * 0.25, 11.5, 32.0)
 
@@ -596,13 +603,24 @@ func _activate_current_camera() -> void:
 func _update_cameras(dt: float) -> void:
 	if not _player_controlling:
 		return
+	var is_user_looking := _rmb_looking or (_game_state != null and bool(_game_state.get("touch_look_active")))
 	if not GameState.is_gameplay_input_blocked():
 		var kb_cam := float(Input.is_key_pressed(KEY_R)) - float(Input.is_key_pressed(KEY_Q))
 		if absf(kb_cam) > 0.01:
+			_cam_idle_timer = 0.0
+			is_user_looking = true
 			if _is_cabin_cam:
 				_cabin_yaw = clampf(_cabin_yaw - kb_cam * 1.9 * dt, -1.95, 1.95)
 			else:
 				_orbit_yaw = wrapf(_orbit_yaw - kb_cam * 1.9 * dt, -PI, PI)
+	if is_user_looking or _is_cabin_cam:
+		_cam_idle_timer = 0.0
+	else:
+		_cam_idle_timer += dt
+	# Gentle scenic auto-follow behind tail after 2.0s idle while flying (lerp_angle, never fights user touch!)
+	if not _is_cabin_cam and not is_user_looking and _cam_idle_timer > 2.0 and absf(_cur_speed_mps) > 0.4:
+		_orbit_yaw = lerp_angle(_orbit_yaw, 0.0, clampf(dt * 1.4, 0.0, 1.0))
+		_orbit_pitch = lerpf(_orbit_pitch, -0.26, clampf(dt * 1.4, 0.0, 1.0))
 	if _orbit_pivot != null and _orbit_cam != null:
 		_orbit_pivot.position = Vector3(0.0, 2.4, 0.0)
 		var total_yaw := _cur_yaw + _orbit_yaw

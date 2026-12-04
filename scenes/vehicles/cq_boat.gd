@@ -38,10 +38,13 @@ var _prop_spin_rad: float = 0.0
 var _anim_t: float = 0.0
 
 var _touch_move: Vector2 = Vector2.ZERO
+var _touch_steer: float = 0.0
 var _touch_gas_pedal: float = 0.0
 var _touch_brake_pedal: float = 0.0
 var _orbit_yaw: float = 0.0
 var _orbit_pitch: float = -0.18
+var _cam_idle_timer: float = 0.0
+var _cam_follow_yaw: float = BERTH_YAW
 var _rmb_looking: bool = false
 
 var _hull_root: Node3D = null
@@ -426,6 +429,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		if mb.button_index == MOUSE_BUTTON_RIGHT:
 			_rmb_looking = mb.pressed
 			if _rmb_looking:
+				_cam_idle_timer = 0.0
 				Input.set_mouse_mode(Input.MOUSE_MODE_CAPTURED)
 			else:
 				GameState.release_mouse_capture()
@@ -434,6 +438,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		var mm := event as InputEventMouseMotion
 		if mm.device == InputEvent.DEVICE_ID_EMULATION:
 			return
+		_cam_idle_timer = 0.0
 		set_touch_input(_touch_move, mm.relative * GameState.touch_sensitivity)
 		get_viewport().set_input_as_handled()
 
@@ -458,15 +463,10 @@ func _physics_process(delta: float) -> void:
 			- float(Input.is_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN))
 		var kb_steer := float(Input.is_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT)) \
 			- float(Input.is_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT))
-		if absf(kb_fwd) > 0.01 or absf(kb_steer) > 0.01:
-			throttle = kb_fwd
-			steer_in = kb_steer
-			if _auto_docking:
-				_auto_docking = false
-		elif _touch_move.length_squared() > 0.0025 or _touch_gas_pedal > 0.01 or _touch_brake_pedal > 0.01:
-			var pedal_thr := _touch_gas_pedal - _touch_brake_pedal
-			throttle = clampf(pedal_thr if absf(pedal_thr) > 0.01 else -_touch_move.y, -1.0, 1.0)
-			steer_in = clampf(_touch_move.x, -1.0, 1.0)
+		var pedal_thr := clampf(_touch_gas_pedal - _touch_brake_pedal, -1.0, 1.0)
+		throttle = kb_fwd if absf(kb_fwd) > 0.01 else pedal_thr
+		steer_in = kb_steer if absf(kb_steer) > 0.01 else _touch_steer
+		if absf(throttle) > 0.01 or absf(steer_in) > 0.01:
 			if _auto_docking:
 				_auto_docking = false
 	elif _rmb_looking:
@@ -801,14 +801,26 @@ func _update_animated_parts(delta: float) -> void:
 func _update_cameras(delta: float) -> void:
 	if _chase_pivot == null:
 		return
+	var is_user_looking := _rmb_looking or (_game_state != null and bool(_game_state.get("touch_look_active")))
 	if _is_controlling and not GameState.is_gameplay_input_blocked():
 		var kb_cam := float(Input.is_key_pressed(KEY_R)) - float(Input.is_key_pressed(KEY_Q))
 		if absf(kb_cam) > 0.01:
+			_cam_idle_timer = 0.0
+			is_user_looking = true
 			_orbit_yaw = wrapf(_orbit_yaw - kb_cam * 2.0 * delta, -PI, PI)
-	# Gently relax orbit yaw back toward stern when driving without touch/RMB look
-	if _is_controlling and not _rmb_looking and absf(_speed_mps) > 1.0:
-		_orbit_yaw = lerpf(_orbit_yaw, 0.0, clampf(delta * 0.55, 0.0, 1.0))
-	_chase_pivot.rotation.y = _orbit_yaw
+	if is_user_looking or _camera_mode != 0:
+		_cam_idle_timer = 0.0
+	elif _is_controlling:
+		_cam_idle_timer += delta
+	# Smooth auto-follow behind stern after 1.35s idle when moving or steering (lerp_angle!)
+	var moving_or_steering := (absf(_speed_mps) > 0.4) or (absf(_steer_angle) > 0.04) or (absf(_touch_steer) > 0.04)
+	if _is_controlling and _camera_mode == 0 and not is_user_looking and _cam_idle_timer > 1.35 and moving_or_steering:
+		_orbit_yaw = lerp_angle(_orbit_yaw, 0.0, clampf(delta * 2.8, 0.0, 1.0))
+		_orbit_pitch = lerpf(_orbit_pitch, -0.18, clampf(delta * 2.2, 0.0, 1.0))
+	# Smooth hull-yaw chase pivot follow so sharp RIB turns glide silkily without stiff snapping!
+	_cam_follow_yaw = lerp_angle(_cam_follow_yaw, _yaw, clampf(delta * 5.2, 0.0, 1.0))
+	var yaw_lag := angle_difference(_yaw, _cam_follow_yaw)
+	_chase_pivot.rotation.y = wrapf(yaw_lag + _orbit_yaw, -PI, PI)
 	_chase_pivot.rotation.x = clampf(_orbit_pitch, -0.58, 0.28)
 
 
@@ -852,8 +864,13 @@ func enter_vehicle(player: Node3D) -> void:
 	_is_controlling = true
 	_auto_docking = false
 	_touch_move = Vector2.ZERO
+	_touch_steer = 0.0
+	_touch_gas_pedal = 0.0
+	_touch_brake_pedal = 0.0
 	_orbit_yaw = 0.0
-	_orbit_pitch = -0.16
+	_orbit_pitch = -0.18
+	_cam_idle_timer = 0.0
+	_cam_follow_yaw = _yaw
 	if _hull_collider != null:
 		_hull_collider.disabled = true
 	_apply_active_camera()
@@ -864,6 +881,9 @@ func exit_vehicle() -> Vector3:
 	_rmb_looking = false
 	GameState.release_mouse_capture()
 	_touch_move = Vector2.ZERO
+	_touch_steer = 0.0
+	_touch_gas_pedal = 0.0
+	_touch_brake_pedal = 0.0
 	if _hull_collider != null:
 		_hull_collider.disabled = false
 	if _chase_cam != null:
@@ -896,6 +916,7 @@ func is_player_controlling() -> bool:
 func set_touch_input(move_vec: Vector2, look_delta: Vector2) -> void:
 	_touch_move = move_vec.limit_length(1.0)
 	if look_delta.length_squared() > 0.0001:
+		_cam_idle_timer = 0.0
 		_orbit_yaw = wrapf(_orbit_yaw - look_delta.x * 0.0055, -PI, PI)
 		_orbit_pitch = clampf(_orbit_pitch - look_delta.y * 0.0045, -0.58, 0.28)
 
@@ -903,6 +924,10 @@ func set_touch_input(move_vec: Vector2, look_delta: Vector2) -> void:
 func set_touch_pedal(gas: float, brake: float) -> void:
 	_touch_gas_pedal = clampf(gas, 0.0, 1.0)
 	_touch_brake_pedal = clampf(brake, 0.0, 1.0)
+
+
+func set_touch_steer(steer_x: float) -> void:
+	_touch_steer = clampf(steer_x, -1.0, 1.0)
 
 
 func get_hud_telemetry() -> String:

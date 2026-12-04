@@ -95,8 +95,11 @@ var _ap_timer: float = 0.0
 var _horn_pulse_t: float = 0.0
 
 var _touch_move: Vector2 = Vector2.ZERO
+var _touch_rudder: float = 0.0
 var _orbit_yaw: float = 0.0
 var _orbit_pitch: float = -0.18
+var _cam_idle_timer: float = 0.0
+var _cam_follow_yaw: float = BERTH_YAW
 var _periscope_yaw: float = 0.0
 var _periscope_pitch: float = 0.0
 var _rmb_looking: bool = false
@@ -419,6 +422,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		if mb.button_index == MOUSE_BUTTON_RIGHT:
 			_rmb_looking = mb.pressed
 			if _rmb_looking:
+				_cam_idle_timer = 0.0
 				Input.set_mouse_mode(Input.MOUSE_MODE_CAPTURED)
 			else:
 				GameState.release_mouse_capture()
@@ -427,6 +431,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		var mm := event as InputEventMouseMotion
 		if mm.device == InputEvent.DEVICE_ID_EMULATION:
 			return
+		_cam_idle_timer = 0.0
 		set_touch_input(_touch_move, mm.relative * GameState.touch_sensitivity)
 		get_viewport().set_input_as_handled()
 
@@ -464,21 +469,17 @@ func _physics_process(delta: float) -> void:
 		var kb_depth := float(Input.is_key_pressed(KEY_C) or Input.is_key_pressed(KEY_PAGEDOWN)) \
 			- float(Input.is_key_pressed(KEY_Q) or Input.is_key_pressed(KEY_PAGEUP))
 
-		# [H1] Independent rudder steering & EOT throttle (turning left/right preserves EOT speed!)
+		# Independent rudder steering (PC A/D or RudderHelmControl) & EOT throttle (PC W/S or EOT Slider ONLY!)
+		# Turning the rudder NEVER resets _throttle_override!
 		if absf(kb_steer) > 0.01:
 			steer_in = kb_steer
 			manual_override = true
-		elif absf(_touch_move.x) > 0.05:
-			steer_in = clampf(_touch_move.x, -1.0, 1.0)
+		elif absf(_touch_rudder) > 0.01:
+			steer_in = _touch_rudder
 			manual_override = true
 
 		if absf(kb_fwd) > 0.01:
 			throttle = kb_fwd
-			_use_throttle_override = false
-			_throttle_override = 0.0
-			manual_override = true
-		elif absf(_touch_move.y) > 0.14:
-			throttle = clampf(-_touch_move.y, -1.0, 1.0)
 			_use_throttle_override = false
 			_throttle_override = 0.0
 			manual_override = true
@@ -932,9 +933,19 @@ func _update_weapons(delta: float) -> void:
 
 func _update_cameras(delta: float) -> void:
 	if _chase_pivot != null:
-		if _is_controlling and not _periscope_mode and not _rmb_looking and absf(_speed_mps) > 1.5:
-			_orbit_yaw = lerpf(_orbit_yaw, 0.0, clampf(delta * 0.35, 0.0, 1.0))
-		_chase_pivot.rotation.y = _orbit_yaw
+		var is_user_looking := _rmb_looking or (_game_state != null and bool(_game_state.get("touch_look_active")))
+		if is_user_looking or _periscope_mode:
+			_cam_idle_timer = 0.0
+		elif _is_controlling:
+			_cam_idle_timer += delta
+		var moving_or_steering := (absf(_speed_mps) > 0.4) or (absf(_rudder) > 0.04) or (absf(_touch_rudder) > 0.04)
+		if _is_controlling and not _periscope_mode and not is_user_looking and _cam_idle_timer > 1.35 and moving_or_steering:
+			_orbit_yaw = lerp_angle(_orbit_yaw, 0.0, clampf(delta * 2.3, 0.0, 1.0))
+			_orbit_pitch = lerpf(_orbit_pitch, -0.18, clampf(delta * 2.0, 0.0, 1.0))
+		# Smooth hull-yaw chase pivot lag so submarine rudder turns glide gracefully behind stern!
+		_cam_follow_yaw = lerp_angle(_cam_follow_yaw, _yaw, clampf(delta * 3.8, 0.0, 1.0))
+		var yaw_lag := angle_difference(_yaw, _cam_follow_yaw)
+		_chase_pivot.rotation.y = wrapf(yaw_lag + _orbit_yaw, -PI, PI)
 		_chase_pivot.rotation.x = clampf(_orbit_pitch, -0.58, 0.32)
 	if _periscope_cam != null:
 		_periscope_cam.rotation.x = clampf(_periscope_pitch, -0.35, 0.35)
@@ -1044,6 +1055,8 @@ func restore_autopilot_state(st: Dictionary) -> void:
 	_ap_timer = 0.0
 	_use_throttle_override = false
 	_throttle_override = 0.0
+	_touch_rudder = 0.0
+	_cam_follow_yaw = _yaw
 
 	# Re-evaluate moored state cleanly (also migrates legacy (68.0, 18.0) moored saves onto (68.0, 16.5)!)
 	var d_berth := Vector2(global_position.x - BERTH_POS.x, global_position.z - BERTH_POS.z).length()
@@ -1067,9 +1080,16 @@ func set_target_depth(depth_m: float) -> void:
 func set_throttle_override(throttle_norm: float) -> void:
 	_throttle_override = clampf(throttle_norm, -1.0, 1.0)
 	_use_throttle_override = absf(_throttle_override) > 0.02
+	if _use_throttle_override and autopilot_mission:
+		autopilot_mission = false
+		_ap_phase = 0
 	if _use_throttle_override and _is_moored_at_berth:
 		_set_moored_at_berth(false)
 		submarine_announcement.emit("Tháo dây neo & thu cầu lên tàu — Kilo 636 HQ-182 Hà Nội rời cầu cảng!")
+
+
+func set_touch_rudder(rudder_in: float) -> void:
+	_touch_rudder = clampf(rudder_in, -1.0, 1.0)
 
 
 func get_sub_telemetry_dict() -> Dictionary:
@@ -1196,8 +1216,11 @@ func enter_vehicle(player: Node3D) -> void:
 	_player_ref = player
 	_is_controlling = true
 	_touch_move = Vector2.ZERO
+	_touch_rudder = 0.0
 	_orbit_yaw = 0.0
 	_orbit_pitch = -0.18
+	_cam_idle_timer = 0.0
+	_cam_follow_yaw = _yaw
 	_apply_active_camera()
 
 
@@ -1206,6 +1229,7 @@ func exit_vehicle() -> Vector3:
 	_rmb_looking = false
 	GameState.release_mouse_capture()
 	_touch_move = Vector2.ZERO
+	_touch_rudder = 0.0
 	_use_throttle_override = false
 	_throttle_override = 0.0
 	_periscope_mode = false
@@ -1241,6 +1265,7 @@ func is_player_controlling() -> bool:
 func set_touch_input(move_vec: Vector2, look_delta: Vector2) -> void:
 	_touch_move = move_vec.limit_length(1.0)
 	if look_delta.length_squared() > 0.0001:
+		_cam_idle_timer = 0.0
 		if _periscope_mode:
 			_periscope_yaw = wrapf(_periscope_yaw - look_delta.x * 0.0045, -PI, PI)
 			_periscope_pitch = clampf(_periscope_pitch - look_delta.y * 0.0038, -0.35, 0.35)

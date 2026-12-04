@@ -854,6 +854,14 @@ func _draw_icon_geometry(img: Image, id: String) -> void:
 			_aa_line(img, Vector2(24, 10), Vector2(24, 37), 2.6, 1.0)
 			_aa_line(img, Vector2(13, 26), Vector2(24, 37), 2.6, 1.0)
 			_aa_line(img, Vector2(35, 26), Vector2(24, 37), 2.6, 1.0)
+		"arrow_left":
+			_aa_line(img, Vector2(37, 24), Vector2(11, 24), 2.6, 1.0)
+			_aa_line(img, Vector2(22, 13), Vector2(11, 24), 2.6, 1.0)
+			_aa_line(img, Vector2(22, 35), Vector2(11, 24), 2.6, 1.0)
+		"arrow_right":
+			_aa_line(img, Vector2(11, 24), Vector2(37, 24), 2.6, 1.0)
+			_aa_line(img, Vector2(26, 13), Vector2(37, 24), 2.6, 1.0)
+			_aa_line(img, Vector2(26, 35), Vector2(37, 24), 2.6, 1.0)
 		"pause":
 			_aa_rrect(img, 16.5, 24, 4.0, 13.0, 1.5, 1.0)
 			_aa_rrect(img, 31.5, 24, 4.0, 13.0, 1.5, 1.0)

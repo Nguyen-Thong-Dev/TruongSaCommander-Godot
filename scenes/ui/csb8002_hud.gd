@@ -1,14 +1,16 @@
 extends CanvasLayer
 class_name CSB8002HUD
 
-## V5.0 Wave 2 — Modern Naval Glass HUD for Tàu Cảnh Sát Biển CSB 8002 · DN-2000
+## V6.0 Wave 1 — Modern Naval Glass HUD for Tàu Cảnh Sát Biển CSB 8002 · DN-2000
 ## - Unified translucent navy glass (<14% screen footprint), 100% vector UIIcons (zero emojis!)
 ## - Top-Center HeadingTapeControl (compass + GPS bearing), Left EOTThrottleSlider (FLANK..ASTERN),
-##   Bottom RudderArcGauge (-35..+35 deg & outward HEEL deg), Right SurfaceRadarMini + SAR Heli cluster
+##   Bottom-Right RudderHelmControl (-35..+35 deg multi-touch slider + PORT / GIỮA 0 deg / STBD + HEEL),
+##   Right SurfaceRadarMini + compact SAR Heli cluster
 ## - Strictly MOUSE_FILTER_IGNORE on all backdrop/layout containers; >= 44pt Safe-Area touch controls
 
 signal action_pressed(action_id: String)
 signal throttle_selected(throttle_norm: float)
+signal rudder_changed(rudder_norm: float)
 signal tablet_requested(tab_idx: int)
 signal photo_mode_requested
 signal exit_vessel_pressed
@@ -19,8 +21,9 @@ var _lbl_speed: Label = null
 var _lbl_substatus: Label = null
 var _heading_tape: TacticalHUDWidgets.HeadingTapeControl = null
 var _eot_slider: TacticalHUDWidgets.EOTThrottleSlider = null
-var _rudder_gauge: TacticalHUDWidgets.RudderArcGauge = null
+var _rudder_helm: TacticalHUDWidgets.RudderHelmControl = null
 var _surface_radar: TacticalHUDWidgets.SurfaceRadarMini = null
+var _bot_bar: HBoxContainer = null
 var _btn_onboard_interact: Button = null
 
 var _btn_cam: Button = null
@@ -169,94 +172,125 @@ func _build_ui() -> void:
 	_btn_onboard_interact.pressed.connect(func() -> void: action_pressed.emit("onboard_interact"))
 	_safe_root.add_child(_btn_onboard_interact)
 
-	# 5. Left Interactive Engine Order Telegraph (EOT) Throttle Slider (above mobile touch joystick!)
+	# 5. Left Interactive Engine Order Telegraph (EOT) Throttle Slider (FLANK..ASTERN, hidden during walk mode!)
 	_eot_slider = TacticalHUDWidgets.EOTThrottleSlider.new()
 	_eot_slider.name = "EOTThrottleSlider"
 	_eot_slider.accent_color = Color(0.36, 0.90, 1.0)
 	_eot_slider.anchor_top = 0.5
 	_eot_slider.anchor_bottom = 0.5
 	_eot_slider.offset_left = 0.0
-	_eot_slider.offset_top = -154.0
+	_eot_slider.offset_top = -112.0
 	_eot_slider.offset_right = 82.0
-	_eot_slider.offset_bottom = 64.0
+	_eot_slider.offset_bottom = 112.0
 	_eot_slider.throttle_changed.connect(_on_eot_throttle_changed)
 	_safe_root.add_child(_eot_slider)
 
-	# 6. Right Column: Mini Surface Radar PPI (116x116) + SAR Helicopter Operations Cluster
+	# 6. Right Column: Compact Surface Radar PPI (96x96) + 2-Row SAR Helicopter Cluster (clears Bottom-Right Helm!)
 	var right_vb := VBoxContainer.new()
 	right_vb.name = "RightTacticalStack"
 	right_vb.anchor_left = 1.0
 	right_vb.anchor_top = 0.0
 	right_vb.anchor_right = 1.0
-	right_vb.offset_left = -124.0
-	right_vb.offset_top = 54.0
+	right_vb.offset_left = -204.0
+	right_vb.offset_top = 50.0
 	right_vb.offset_right = 0.0
-	right_vb.offset_bottom = 330.0
-	right_vb.add_theme_constant_override("separation", 6)
+	right_vb.offset_bottom = 248.0
+	right_vb.add_theme_constant_override("separation", 4)
 	right_vb.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_safe_root.add_child(right_vb)
 
+	var radar_row := HBoxContainer.new()
+	radar_row.alignment = BoxContainer.ALIGNMENT_END
+	radar_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	right_vb.add_child(radar_row)
+
 	_surface_radar = TacticalHUDWidgets.SurfaceRadarMini.new()
 	_surface_radar.name = "SurfaceRadarMini"
-	_surface_radar.custom_minimum_size = Vector2(118.0, 118.0)
-	right_vb.add_child(_surface_radar)
+	_surface_radar.custom_minimum_size = Vector2(98.0, 98.0)
+	radar_row.add_child(_surface_radar)
 
-	_btn_heli_patrol = _make_btn("Tuần Tra", Vector2(120, 44), _style_btn, Color(0.94, 0.99, 1.0), "helicopter", Color(0.48, 0.92, 1.0))
+	var heli_row1 := HBoxContainer.new()
+	heli_row1.alignment = BoxContainer.ALIGNMENT_END
+	heli_row1.add_theme_constant_override("separation", 4)
+	heli_row1.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	right_vb.add_child(heli_row1)
+
+	_btn_heli_patrol = _make_btn("Tuần Tra", Vector2(100, 44), _style_btn, Color(0.94, 0.99, 1.0), "helicopter", Color(0.48, 0.92, 1.0))
 	_btn_heli_patrol.pressed.connect(func() -> void: action_pressed.emit("heli_patrol"))
-	right_vb.add_child(_btn_heli_patrol)
+	heli_row1.add_child(_btn_heli_patrol)
 
-	_btn_heli_rescue = _make_btn("Cứu Hộ", Vector2(120, 44), _style_active_orange, Color(1.0, 0.95, 0.88), "sos", Color(1.0, 0.90, 0.65))
+	_btn_heli_rescue = _make_btn("Cứu Hộ", Vector2(96, 44), _style_active_orange, Color(1.0, 0.95, 0.88), "sos", Color(1.0, 0.90, 0.65))
 	_btn_heli_rescue.pressed.connect(func() -> void: action_pressed.emit("heli_rescue"))
-	right_vb.add_child(_btn_heli_rescue)
+	heli_row1.add_child(_btn_heli_rescue)
 
-	_btn_heli_recall = _make_btn("Về Tàu", Vector2(120, 44), _style_btn, Color(0.94, 0.99, 1.0), "land", Color(0.48, 0.92, 1.0))
+	var heli_row2 := HBoxContainer.new()
+	heli_row2.alignment = BoxContainer.ALIGNMENT_END
+	heli_row2.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	right_vb.add_child(heli_row2)
+
+	_btn_heli_recall = _make_btn("Về Tàu", Vector2(114, 44), _style_btn, Color(0.94, 0.99, 1.0), "land", Color(0.48, 0.92, 1.0))
 	_btn_heli_recall.pressed.connect(func() -> void: action_pressed.emit("heli_recall"))
-	right_vb.add_child(_btn_heli_recall)
+	heli_row2.add_child(_btn_heli_recall)
 
-	# 7. Bottom-Center Cluster: RudderArcGauge (Rudder + Outward Heel) + Tactical Action Bar
-	var bot_hb := HBoxContainer.new()
-	bot_hb.name = "BottomTacticalBar"
-	bot_hb.anchor_left = 0.5
-	bot_hb.anchor_top = 1.0
-	bot_hb.anchor_right = 0.5
-	bot_hb.anchor_bottom = 1.0
-	bot_hb.offset_left = -360.0
-	bot_hb.offset_top = -58.0
-	bot_hb.offset_right = 360.0
-	bot_hb.offset_bottom = -6.0
-	bot_hb.alignment = BoxContainer.ALIGNMENT_CENTER
-	bot_hb.add_theme_constant_override("separation", 7)
-	bot_hb.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_safe_root.add_child(bot_hb)
+	# 7. Bottom-Right Multi-Touch Rudder Helm Control (Slider + PORT / GIỮA 0° / STBD, hidden in Walk Mode!)
+	_rudder_helm = TacticalHUDWidgets.RudderHelmControl.new()
+	_rudder_helm.name = "RudderHelmControl"
+	_rudder_helm.max_rudder_deg = 35.0
+	_rudder_helm.accent_color = Color(0.36, 0.90, 1.0)
+	_rudder_helm.anchor_left = 1.0
+	_rudder_helm.anchor_top = 1.0
+	_rudder_helm.anchor_right = 1.0
+	_rudder_helm.anchor_bottom = 1.0
+	_rudder_helm.offset_left = -218.0
+	_rudder_helm.offset_top = -92.0
+	_rudder_helm.offset_right = 0.0
+	_rudder_helm.offset_bottom = -4.0
+	_rudder_helm.rudder_changed.connect(_on_rudder_helm_changed)
+	_safe_root.add_child(_rudder_helm)
 
-	_rudder_gauge = TacticalHUDWidgets.RudderArcGauge.new()
-	_rudder_gauge.name = "RudderArcGauge"
-	_rudder_gauge.max_rudder_deg = 35.0
-	_rudder_gauge.accent_color = Color(0.36, 0.90, 1.0)
-	_rudder_gauge.custom_minimum_size = Vector2(138.0, 50.0)
-	bot_hb.add_child(_rudder_gauge)
+	# 8. Bottom-Center Tactical Action Bar (fits cleanly between EOT Slider & Bottom-Right RudderHelmControl!)
+	_bot_bar = HBoxContainer.new()
+	_bot_bar.name = "BottomTacticalBar"
+	_bot_bar.anchor_left = 0.0
+	_bot_bar.anchor_top = 1.0
+	_bot_bar.anchor_right = 1.0
+	_bot_bar.anchor_bottom = 1.0
+	_bot_bar.offset_left = 90.0
+	_bot_bar.offset_top = -52.0
+	_bot_bar.offset_right = -226.0
+	_bot_bar.offset_bottom = -4.0
+	_bot_bar.alignment = BoxContainer.ALIGNMENT_CENTER
+	_bot_bar.add_theme_constant_override("separation", 5)
+	_bot_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_safe_root.add_child(_bot_bar)
 
-	_btn_cam = _make_btn("Buồng Lái", Vector2(112, 46), _style_btn, Color(0.94, 0.99, 1.0), "eye", Color.WHITE)
+	_btn_cam = _make_btn("Buồng Lái", Vector2(98, 46), _style_btn, Color(0.94, 0.99, 1.0), "eye", Color.WHITE)
 	_btn_cam.pressed.connect(func() -> void: action_pressed.emit("toggle_cam"))
-	bot_hb.add_child(_btn_cam)
+	_bot_bar.add_child(_btn_cam)
 
-	_btn_walk = _make_btn("Đi Dạo Khoang", Vector2(136, 46), _style_btn, Color(0.94, 0.99, 1.0), "walk", Color(0.56, 0.94, 1.0))
+	_btn_walk = _make_btn("Đi Dạo", Vector2(102, 46), _style_btn, Color(0.94, 0.99, 1.0), "walk", Color(0.56, 0.94, 1.0))
 	_btn_walk.pressed.connect(func() -> void: action_pressed.emit("toggle_walk"))
-	bot_hb.add_child(_btn_walk)
+	_bot_bar.add_child(_btn_walk)
 
-	_btn_water = _make_btn("Vòi Rồng", Vector2(110, 46), _style_btn, Color(0.94, 0.99, 1.0), "water_cannon", Color(0.46, 0.92, 1.0))
+	_btn_water = _make_btn("Vòi Rồng", Vector2(96, 46), _style_btn, Color(0.94, 0.99, 1.0), "water_cannon", Color(0.46, 0.92, 1.0))
 	_btn_water.pressed.connect(func() -> void: action_pressed.emit("water_cannon"))
-	bot_hb.add_child(_btn_water)
+	_bot_bar.add_child(_btn_water)
 
-	_btn_cannon = _make_btn("Pháo 23mm", Vector2(118, 46), _style_active_orange, Color(1.0, 0.95, 0.88), "cannon", Color(1.0, 0.88, 0.54))
+	_btn_cannon = _make_btn("Pháo 23mm", Vector2(106, 46), _style_active_orange, Color(1.0, 0.95, 0.88), "cannon", Color(1.0, 0.88, 0.54))
 	_btn_cannon.pressed.connect(func() -> void: action_pressed.emit("autocannon"))
-	bot_hb.add_child(_btn_cannon)
+	_bot_bar.add_child(_btn_cannon)
 
 
 func _on_eot_throttle_changed(val: float) -> void:
 	throttle_selected.emit(val)
 	if _vessel_ref != null and is_instance_valid(_vessel_ref) and _vessel_ref.has_method("set_throttle_override"):
 		_vessel_ref.call("set_throttle_override", val)
+
+
+func _on_rudder_helm_changed(val: float) -> void:
+	rudder_changed.emit(val)
+	if _vessel_ref != null and is_instance_valid(_vessel_ref) and _vessel_ref.has_method("set_touch_rudder"):
+		_vessel_ref.call("set_touch_rudder", val)
 
 
 func _make_btn(lbl: String, min_sz: Vector2, style: StyleBox, col: Color = Color(0.94, 0.99, 1.0), icon_id: String = "", icon_tint: Color = Color.WHITE) -> Button:
@@ -275,12 +309,18 @@ func _set_btn_style(btn: Button, style: StyleBox) -> void:
 # ==============================================================================
 func show_for_vessel(vessel: Node) -> void:
 	_vessel_ref = vessel
+	if _rudder_helm != null:
+		_rudder_helm.reset_rudder(true)
 	visible = (vessel != null)
 	if visible:
 		_refresh_from_vessel()
 
 
 func hide_hud() -> void:
+	if _rudder_helm != null:
+		_rudder_helm.reset_rudder(true)
+	if _vessel_ref != null and is_instance_valid(_vessel_ref) and _vessel_ref.has_method("set_touch_rudder"):
+		_vessel_ref.call("set_touch_rudder", 0.0)
 	_vessel_ref = null
 	visible = false
 	if _btn_onboard_interact != null:
@@ -323,9 +363,13 @@ func update_telemetry(tel: Dictionary) -> void:
 		_eot_slider.visible = not walking
 		_eot_slider.set_throttle_value(thr_val)
 
-	if _rudder_gauge != null:
-		_rudder_gauge.visible = not walking
-		_rudder_gauge.set_values(rudder_norm * 35.0, heel_deg)
+	if _rudder_helm != null:
+		_rudder_helm.visible = not walking
+		_rudder_helm.set_actual_rudder(rudder_norm, heel_deg)
+
+	if _bot_bar != null:
+		_bot_bar.offset_left = 152.0 if walking else 90.0
+		_bot_bar.offset_right = -12.0 if walking else -226.0
 
 	if _surface_radar != null:
 		_surface_radar.ship_pos = wpos2
@@ -343,7 +387,7 @@ func update_telemetry(tel: Dictionary) -> void:
 		_set_btn_style(_btn_cam, _style_active_cyan if (cam_mode == 1 and not walking) else _style_btn)
 
 	if _btn_walk != null:
-		_btn_walk.text = "Về Buồng Lái" if walking else "Đi Dạo Khoang"
+		_btn_walk.text = "Về Lái" if walking else "Đi Dạo"
 		UIIcons.apply_button_icon(_btn_walk, "helm" if walking else "walk", 17, Color(1.0, 0.92, 0.50) if walking else Color(0.56, 0.94, 1.0))
 		_set_btn_style(_btn_walk, _style_gold if walking else _style_btn)
 
