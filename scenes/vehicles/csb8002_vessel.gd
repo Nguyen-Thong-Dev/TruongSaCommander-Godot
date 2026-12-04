@@ -5,7 +5,7 @@ class_name CSB8002Vessel
 ## - Dynamically loads res://scenes/vehicles/csb8002_model_builder.gd (safe null check + clean fallback)
 ## - Strict Moored Stability Lock at Finger Pier 3 East (236.5, 0.0, 58.0, yaw = PI, bow South +Z)
 ## - Smooth 4-Point Multi-Point Ocean Buoyancy (half_len=34.0, half_beam=5.6, max 14.5 m/s ~ 28.2 kt)
-## - 3 Modes: Exterior Chase Cam, Panoramic 270° Bridge Helm Cam, & Zero-Drift Seamless Onboard Walk Mode
+## - 3 Modes: Exterior Chase Cam, Panoramic 360° Bridge Helm Cam, & Zero-Drift Seamless Onboard Walk Mode
 ##   (works smoothly inside Bridge, Bridge Wings, Stairs, CIC, Lounge/Medbay & Aft Helideck even at 18+ knots!)
 ## - XO Autopilot ("patrol", "dk1", "rescue", "return") operable onboard OR remotely from Tablet/CommandManager
 ## - Twin 23mm Naval Autocannons (aimed to camera ray, zero-alloc TracerPool + 0.06s muzzle flash + SplashPool)
@@ -153,7 +153,7 @@ var _cam_follow_yaw: float = BERTH_YAW
 var _bridge_yaw: float = 0.0
 var _bridge_pitch: float = -0.05
 
-var _onboard_local_pos: Vector3 = Vector3(0.0, 8.40, -5.0)
+var _onboard_local_pos: Vector3 = Vector3(0.0, 11.40, -5.0)
 var _onboard_local_yaw: float = 0.0
 var _onboard_local_pitch: float = -0.04
 var _onboard_step_accum: float = 0.0
@@ -294,7 +294,7 @@ func _build_vessel_visuals_and_mooring() -> void:
 	else:
 		_build_fallback_mooring_rig()
 
-	var spawn_v: Variant = _interact_points.get("walk_spawn", Vector3(0.0, 8.40, -5.0))
+	var spawn_v: Variant = _interact_points.get("walk_spawn", Vector3(0.0, 11.40, -5.0))
 	if spawn_v is Vector3:
 		_onboard_local_pos = spawn_v as Vector3
 
@@ -302,24 +302,29 @@ func _build_vessel_visuals_and_mooring() -> void:
 func _init_default_walk_layout() -> void:
 	_helideck_pad_local = Vector3(0.0, 4.65, 29.5)
 	_interact_points = {
-		"helm": Vector3(0.0, 8.40, -6.55),
-		"chart_table": Vector3(-2.35, 8.40, -3.85),
+		"helm": Vector3(0.0, 11.40, -6.55),
+		"chart_table": Vector3(-2.35, 11.40, -3.85),
+		"bridge_heli_ops": Vector3(0.85, 11.40, -3.05),
 		"heli_ops": Vector3(-1.55, 5.20, 3.60),
 		"gangway_deck": Vector3(5.20, 4.65, -0.50),
-		"bridge_cam": Vector3(1.05, 10.36, -5.35),
-		"walk_spawn": Vector3(0.0, 8.40, -5.00),
+		"bridge_cam": Vector3(1.05, 13.36, -5.35),
+		"walk_spawn": Vector3(0.0, 11.40, -5.00),
 	}
 	_walk_zones = [
-		{"id": "bridge", "min_x": -4.2, "max_x": 4.2, "min_z": -8.6, "max_z": -1.7, "floor_y": 8.40},
-		{"id": "bridge_wing_l", "min_x": -6.3, "max_x": -3.8, "min_z": -7.4, "max_z": -3.5, "floor_y": 8.40},
-		{"id": "bridge_wing_r", "min_x": 3.8, "max_x": 6.3, "min_z": -7.4, "max_z": -3.5, "floor_y": 8.40},
+		{"id": "bridge_main_port", "min_x": -4.05, "max_x": 1.70, "min_z": -6.85, "max_z": -2.05, "floor_y": 11.40},
+		{"id": "bridge_main_fwd", "min_x": 1.65, "max_x": 4.05, "min_z": -6.85, "max_z": -5.50, "floor_y": 11.40},
+		{"id": "bridge_main_stbd", "min_x": 3.30, "max_x": 4.05, "min_z": -5.55, "max_z": -2.05, "floor_y": 11.40},
+		{"id": "bridge_wing_l", "min_x": -6.15, "max_x": -3.95, "min_z": -7.15, "max_z": -3.75, "floor_y": 11.40},
+		{"id": "bridge_wing_r", "min_x": 3.95, "max_x": 6.15, "min_z": -7.15, "max_z": -3.75, "floor_y": 11.40},
+		{"id": "deck2_landing", "min_x": 1.75, "max_x": 4.15, "min_z": -3.40, "max_z": -2.15, "floor_y": 8.40},
 		{"id": "cic", "min_x": -4.0, "max_x": 4.0, "min_z": -4.8, "max_z": 6.2, "floor_y": 5.20},
 		{"id": "lounge_medbay", "min_x": -4.0, "max_x": 4.0, "min_z": 5.8, "max_z": 16.3, "floor_y": 5.20},
 		{"id": "helideck", "min_x": -5.6, "max_x": 5.6, "min_z": 19.2, "max_z": 37.5, "floor_y": 4.60},
 		{"id": "port_gangway_deck", "min_x": -5.9, "max_x": -3.6, "min_z": -2.2, "max_z": 8.2, "floor_y": 4.65},
 	]
 	_stairs = [
-		{"id": "bridge_to_cic", "min_x": 1.6, "max_x": 3.8, "z_a": -2.1, "y_a": 8.40, "z_b": 1.4, "y_b": 5.20},
+		{"id": "bridge_to_cic", "min_x": 1.85, "max_x": 3.65, "z_a": -2.25, "y_a": 8.40, "z_b": 1.50, "y_b": 5.20},
+		{"id": "deck2_to_bridge", "min_x": 1.82, "max_x": 3.18, "z_a": -3.20, "y_a": 8.40, "z_b": -5.55, "y_b": 11.40},
 		{"id": "lounge_to_helideck", "min_x": -1.8, "max_x": 1.8, "z_a": 15.8, "y_a": 5.20, "z_b": 19.7, "y_b": 4.60},
 		{"id": "cic_to_gangway", "min_x": -5.6, "max_x": -3.6, "z_a": 2.0, "y_a": 5.20, "z_b": 0.0, "y_b": 4.65},
 	]
@@ -431,7 +436,7 @@ func _build_fallback_vessel() -> void:
 	WorldBuilderUtils.add_box(_model_root, Vector3(0.0, 0.8, 0.0), Vector3(12.2, 6.2, 78.0), m_white, false, false)
 	WorldBuilderUtils.add_box(_model_root, Vector3(0.0, -2.0, 0.0), Vector3(11.6, 2.4, 76.0), m_red, false, false)
 	WorldBuilderUtils.add_box(_model_root, Vector3(0.0, 6.6, 3.0), Vector3(9.4, 3.6, 24.0), m_white, false, false)
-	WorldBuilderUtils.add_box(_model_root, Vector3(0.0, 9.8, -5.5), Vector3(9.2, 2.8, 7.2), m_white, false, false)
+	WorldBuilderUtils.add_box(_model_root, Vector3(0.0, 12.8, -5.5), Vector3(9.2, 2.8, 7.2), m_white, false, false)
 	WorldBuilderUtils.add_box(_model_root, Vector3(0.0, 4.5, 29.5), Vector3(11.8, 0.25, 18.0), m_dark, false, false)
 
 	# Twin 23mm Turret Pivots
@@ -461,7 +466,7 @@ func _build_fallback_vessel() -> void:
 		var sx: float = -2.8 if side_idx == 0 else 2.8
 		var yaw_n := Node3D.new()
 		yaw_n.name = "WaterCannonLeftYaw" if side_idx == 0 else "WaterCannonRightYaw"
-		yaw_n.position = Vector3(sx, 11.4, -7.6)
+		yaw_n.position = Vector3(sx, 14.4, -7.6)
 		_model_root.add_child(yaw_n)
 		WorldBuilderUtils.add_cylinder(yaw_n, Vector3(0.0, 0.3, 0.0), 0.18, 0.24, 0.6, m_orange, false, false, 8)
 		var pitch_n := Node3D.new()
@@ -481,7 +486,7 @@ func _build_fallback_vessel() -> void:
 	# Mast Radar
 	var radar := Node3D.new()
 	radar.name = "MainRadar"
-	radar.position = Vector3(0.0, 16.5, -5.2)
+	radar.position = Vector3(0.0, 19.5, -5.2)
 	_model_root.add_child(radar)
 	WorldBuilderUtils.add_box(radar, Vector3.ZERO, Vector3(2.8, 0.2, 0.3), m_white, false, false)
 	_radars.append(radar)
@@ -533,10 +538,10 @@ func _build_cameras() -> void:
 	_chase_cam.current = false
 	_chase_pivot.add_child(_chase_cam)
 
-	# 2. Panoramic 270° Bridge Helm Camera (child of self so it moves seamlessly with ship)
+	# 2. Panoramic 360° Bridge Helm Camera (child of self so it moves seamlessly with ship)
 	_bridge_pivot = Node3D.new()
 	_bridge_pivot.name = "CSBBridgeCamPivot"
-	var bpos: Vector3 = _interact_points.get("bridge_cam", Vector3(0.0, 10.05, -6.2))
+	var bpos: Vector3 = _interact_points.get("bridge_cam", Vector3(1.05, 13.36, -5.35))
 	_bridge_pivot.position = bpos
 	add_child(_bridge_pivot)
 
@@ -1754,21 +1759,29 @@ func _scan_onboard_interact_prompts() -> void:
 	_active_onboard_action = ""
 	var best_d: float = INF
 
-	var helm_v: Variant = _interact_points.get("helm", Vector3(0.0, 8.40, -6.55))
-	var helm_p: Vector3 = helm_v as Vector3 if helm_v is Vector3 else Vector3(0.0, 8.40, -6.55)
+	var helm_v: Variant = _interact_points.get("helm", Vector3(0.0, 11.40, -6.55))
+	var helm_p: Vector3 = helm_v as Vector3 if helm_v is Vector3 else Vector3(0.0, 11.40, -6.55)
 	var d_helm: float = _onboard_local_pos.distance_to(helm_p)
 	if d_helm < 2.45 and absf(_onboard_local_pos.y - helm_p.y) < 1.5 and d_helm < best_d:
 		best_d = d_helm
 		_active_onboard_prompt = "[E] Cầm Lái Tàu CSB 8002"
 		_active_onboard_action = "onboard_helm"
 
-	var chart_v: Variant = _interact_points.get("chart_table", Vector3(-2.35, 8.40, -3.85))
-	var chart_p: Vector3 = chart_v as Vector3 if chart_v is Vector3 else Vector3(-2.35, 8.40, -3.85)
+	var chart_v: Variant = _interact_points.get("chart_table", Vector3(-2.35, 11.40, -3.85))
+	var chart_p: Vector3 = chart_v as Vector3 if chart_v is Vector3 else Vector3(-2.35, 11.40, -3.85)
 	var d_chart: float = _onboard_local_pos.distance_to(chart_p)
 	if d_chart < 2.25 and absf(_onboard_local_pos.y - chart_p.y) < 1.5 and d_chart < best_d:
 		best_d = d_chart
 		_active_onboard_prompt = "[E] Xem Hải Đồ Chiến Thuật"
 		_active_onboard_action = "onboard_chart"
+
+	var br_heli_v: Variant = _interact_points.get("bridge_heli_ops", Vector3(0.85, 11.40, -3.05))
+	var br_heli_p: Vector3 = br_heli_v as Vector3 if br_heli_v is Vector3 else Vector3(0.85, 11.40, -3.05)
+	var d_br_heli: float = _onboard_local_pos.distance_to(br_heli_p)
+	if d_br_heli < 2.15 and absf(_onboard_local_pos.y - br_heli_p.y) < 1.5 and d_br_heli < best_d:
+		best_d = d_br_heli
+		_active_onboard_prompt = "[E] Điều Phối Trực Thăng SAR"
+		_active_onboard_action = "onboard_heli_ops"
 
 	var heli_v: Variant = _interact_points.get("heli_ops", Vector3(-1.55, 5.20, 3.60))
 	var heli_p: Vector3 = heli_v as Vector3 if heli_v is Vector3 else Vector3(-1.55, 5.20, 3.60)
@@ -1794,7 +1807,7 @@ func _sync_player_onboard_transform() -> void:
 	if _is_walking_onboard:
 		_player_ref.global_transform = self.global_transform * Transform3D(Basis(Vector3.UP, _onboard_local_yaw), _onboard_local_pos)
 	else:
-		var helm_p: Vector3 = _interact_points.get("helm", Vector3(0.0, 8.40, -6.5))
+		var helm_p: Vector3 = _interact_points.get("helm", Vector3(0.0, 11.40, -6.55))
 		_player_ref.global_transform = self.global_transform * Transform3D(Basis.IDENTITY, helm_p)
 
 
@@ -2313,7 +2326,7 @@ func is_player_in_boarding_zone(world_pos: Vector3) -> bool:
 	if dist_berth < 26.0 and world_pos.distance_squared_to(PIER_INTERACT_POS) <= 18.0 * 18.0:
 		return true
 	var local_p := to_local(world_pos)
-	if absf(local_p.x) <= 12.5 and absf(local_p.z) <= 44.0 and local_p.y >= -4.0 and local_p.y <= 14.0:
+	if absf(local_p.x) <= 12.5 and absf(local_p.z) <= 44.0 and local_p.y >= -4.0 and local_p.y <= 18.0:
 		return true
 	return world_pos.distance_squared_to(get_interact_world_pos()) <= 18.0 * 18.0
 
@@ -2323,7 +2336,7 @@ func get_boarding_distance_sq(world_pos: Vector3) -> float:
 	if dist_berth < 26.0 and world_pos.distance_squared_to(PIER_INTERACT_POS) <= 18.0 * 18.0:
 		return minf(world_pos.distance_squared_to(PIER_INTERACT_POS), 2.0)
 	var local_p := to_local(world_pos)
-	if absf(local_p.x) <= 12.5 and absf(local_p.z) <= 44.0 and local_p.y >= -4.0 and local_p.y <= 14.0:
+	if absf(local_p.x) <= 12.5 and absf(local_p.z) <= 44.0 and local_p.y >= -4.0 and local_p.y <= 18.0:
 		return 1.8
 	return world_pos.distance_squared_to(get_interact_world_pos())
 
@@ -2341,7 +2354,7 @@ func enter_vehicle(player: Node3D) -> void:
 	_cam_follow_yaw = _yaw
 	_bridge_yaw = 0.0
 	_bridge_pitch = -0.05
-	var spawn_v: Variant = _interact_points.get("walk_spawn", Vector3(0.0, 8.40, -5.0))
+	var spawn_v: Variant = _interact_points.get("walk_spawn", Vector3(0.0, 11.40, -5.0))
 	if spawn_v is Vector3:
 		_onboard_local_pos = spawn_v as Vector3
 	_onboard_local_yaw = 0.0
@@ -2407,8 +2420,8 @@ func set_touch_input(move_vec: Vector2, look_delta: Vector2) -> void:
 		_onboard_local_yaw = wrapf(_onboard_local_yaw - look_delta.x * _touch_look_sens, -PI, PI)
 		_onboard_local_pitch = clampf(_onboard_local_pitch - look_delta.y * _touch_look_sens, -1.12, 1.08)
 	elif _cam_mode == 1:
-		_bridge_yaw = clampf(_bridge_yaw - look_delta.x * _touch_look_sens, -1.95, 1.95)
-		_bridge_pitch = clampf(_bridge_pitch - look_delta.y * _touch_look_sens, -0.48, 0.42)
+		_bridge_yaw = wrapf(_bridge_yaw - look_delta.x * _touch_look_sens, -PI, PI)
+		_bridge_pitch = clampf(_bridge_pitch - look_delta.y * _touch_look_sens, -0.55, 0.45)
 	else:
 		_orbit_yaw = wrapf(_orbit_yaw - look_delta.x * _touch_look_sens, -PI, PI)
 		_orbit_pitch = clampf(_orbit_pitch - look_delta.y * _touch_look_sens, -0.82, 0.14)
@@ -2457,11 +2470,11 @@ func trigger_action(action_id: String) -> void:
 			else:
 				_cam_mode = 1 if _cam_mode == 0 else 0
 			_refresh_active_camera_and_lights()
-			vessel_announcement.emit("[HẠM ĐỘI] Đã chuyển sang %s!" % ("Buồng Lái Toàn Cảnh 270°" if _cam_mode == 1 else "Góc Nhìn Ngoài Tàu"))
+			vessel_announcement.emit("[HẠM ĐỘI] Đã chuyển sang %s!" % ("Buồng Lái Toàn Cảnh 360°" if _cam_mode == 1 else "Góc Nhìn Ngoài Tàu"))
 		"toggle_walk", "walk_mode":
 			_is_walking_onboard = not _is_walking_onboard
 			if _is_walking_onboard:
-				var spawn_v: Variant = _interact_points.get("walk_spawn", Vector3(0.0, 8.40, -5.0))
+				var spawn_v: Variant = _interact_points.get("walk_spawn", Vector3(0.0, 11.40, -5.0))
 				if spawn_v is Vector3:
 					var sp := spawn_v as Vector3
 					var valid_y := _sample_onboard_floor_y(_onboard_local_pos.x, _onboard_local_pos.z, _onboard_local_pos.y)

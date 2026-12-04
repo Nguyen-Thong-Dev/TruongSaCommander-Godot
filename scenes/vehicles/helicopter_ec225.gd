@@ -635,7 +635,7 @@ func _update_cameras(dt: float) -> void:
 
 
 # ==============================================================================
-# VISUAL ASSEMBLY (EC225_Heli.glb + Rotor Blur Disc + Nav Lights + Fallback)
+# VISUAL ASSEMBLY (EC225ModelBuilder "sar_island" + Rotor Blur Disc + Nav Lights)
 # ==============================================================================
 func _build_helicopter_visuals() -> void:
 	_hull_root = Node3D.new()
@@ -656,21 +656,9 @@ func _build_helicopter_visuals() -> void:
 	_hull_root.add_child(body)
 	_hull_collider_shape = col
 
-	var loaded := false
-	var res_path := "res://assets/models/EC225_Heli.glb"
-	if ResourceLoader.exists(res_path):
-		var packed := load(res_path) as PackedScene
-		if packed != null:
-			var inst := packed.instantiate() as Node3D
-			if inst != null:
-				_hull_root.add_child(inst)
-				_enable_shadows_recursive(inst)
-				_main_rotor = _find_node_by_name(inst, "MainRotorHub")
-				_tail_rotor = _find_node_by_name(inst, "TailRotorHub")
-				loaded = true
-
-	if not loaded:
-		_build_ec225_fallback(_hull_root)
+	var built: Dictionary = EC225ModelBuilder.spawn_ec225(_hull_root, "sar_island")
+	_main_rotor = built.get("main_rotor") as Node3D
+	_tail_rotor = built.get("tail_rotor") as Node3D
 
 	# Subtle translucent main rotor blur disc (scales in cleanly at high RPM, 0 Z-fighting!)
 	_rotor_blur_mat = StandardMaterial3D.new()
@@ -727,66 +715,3 @@ func _add_nav_lamp(parent: Node3D, pos: Vector3, rad: float, mat: Material) -> v
 	mi.visibility_range_end_margin = 24.0
 	mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
 	parent.add_child(mi)
-
-
-func _enable_shadows_recursive(root_node: Node) -> void:
-	var stack: Array[Node] = [root_node]
-	while not stack.is_empty():
-		var n: Node = stack.pop_back()
-		if n is MeshInstance3D:
-			var mi := n as MeshInstance3D
-			var aabb := mi.get_aabb()
-			var max_dim := maxf(aabb.size.x, maxf(aabb.size.y, aabb.size.z))
-			var is_major := max_dim >= 1.6
-			mi.cast_shadow = (
-				GeometryInstance3D.SHADOW_CASTING_SETTING_ON
-				if is_major
-				else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-			)
-			if not is_major:
-				mi.visibility_range_end = 220.0
-				mi.visibility_range_end_margin = 24.0
-				mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
-		for c in n.get_children():
-			stack.push_back(c)
-
-
-func _find_node_by_name(root_node: Node, target: String) -> Node3D:
-	var stack: Array[Node] = [root_node]
-	while not stack.is_empty():
-		var n: Node = stack.pop_back()
-		if n is Node3D and n.name == target:
-			return n as Node3D
-		for c in n.get_children():
-			stack.push_back(c)
-	return null
-
-
-func _build_ec225_fallback(parent: Node3D) -> void:
-	var m_white := WorldBuilderUtils.get_mat("white_paint")
-	var m_navy := WorldBuilderUtils.get_mat("navy_steel")
-	var m_orange := WorldBuilderUtils.get_mat("container_orange")
-	var m_dark := WorldBuilderUtils.get_mat("rubber_black")
-
-	WorldBuilderUtils.add_box(parent, Vector3(0.0, 1.85, -1.2), Vector3(2.45, 2.2, 8.6), m_white, false, false)
-	WorldBuilderUtils.add_box(parent, Vector3(0.0, 1.15, -1.2), Vector3(2.50, 0.7, 8.4), m_navy, false, false)
-	WorldBuilderUtils.add_box(parent, Vector3(0.0, 2.25, 5.8), Vector3(0.75, 0.85, 6.8), m_white, false, false)
-	WorldBuilderUtils.add_box(parent, Vector3(0.0, 3.35, 8.9), Vector3(0.28, 2.4, 1.5), m_orange, false, false)
-
-	var mr := Node3D.new()
-	mr.name = "MainRotorHub"
-	mr.position = Vector3(0.0, 4.25, -0.65)
-	parent.add_child(mr)
-	for bi in range(5):
-		var ang := (float(bi) / 5.0) * TAU
-		var bl := WorldBuilderUtils.add_box(mr, Vector3(cos(ang) * 3.8, 0.0, sin(ang) * 3.8), Vector3(7.2, 0.06, 0.40), m_dark, false, false)
-		bl.rotation.y = -ang
-	_main_rotor = mr
-
-	var tr := Node3D.new()
-	tr.name = "TailRotorHub"
-	tr.position = Vector3(-0.28, 3.65, 9.05)
-	parent.add_child(tr)
-	WorldBuilderUtils.add_box(tr, Vector3.ZERO, Vector3(0.05, 3.0, 0.20), m_dark, false, false)
-	WorldBuilderUtils.add_box(tr, Vector3.ZERO, Vector3(0.05, 0.20, 3.0), m_dark, false, false)
-	_tail_rotor = tr

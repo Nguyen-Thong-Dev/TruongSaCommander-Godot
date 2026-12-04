@@ -12,13 +12,16 @@ class_name NavalDockyard
 ##   5. Heavy Technical Apron [250..354, -14..14]
 ##   6. Large Maintenance Hangar [268..314, -13.5..4.5] (46m x 18m x 13.5m) with open South bay & interior machines/props!
 ##   7. Animated Rail Portal Gantry Crane (rails x in [264..344], z=6.5 & 12.8; moves, slews & hoists 06:30-18:00!)
-##   8. Floating Drydock [292..314, 20..96] cradling Molniya 375 (303, 1.8, 58) on keel blocks + 2-tier scaffolding,
-##      2 rotating mini wing-wall cranes, 2 ballast water discharge pumps, amber beacons & engineers (0 fake welding sparks!)
+##   8. Floating Drydock [292..314, 20..96] cradling Molniya 375 (303, 1.8, 58) on keel blocks & bilge shores,
+##      extended bow/stern 2-tier scaffolding, 2 rotating mini wing-wall cranes, 2 ballast water pumps,
+##      3 live arc-welding spark spots + 1 high-pressure hull wash mist, amber beacons, East Fabrication &
+##      Spare Parts staging yards, and 6 articulated 17-bone HumanoidRigHelper engineers & mechanics!
 ##   9. Expanded SE Breakwater [346..362, -14..118] + South Spur [322..362, 110..124] + Tetrapods + Green Beacon (324, 117).
 
 var occluder_boxes: Array[AABB] = []
 
 var _anim_t: float = 0.0
+var _crew_anim_accum: float = 0.0
 var _gantry_carriage: Node3D = null
 var _gantry_turret: Node3D = null
 var _gantry_cable: MeshInstance3D = null
@@ -28,8 +31,15 @@ var _molniya_radars: Array[Node3D] = []
 var _pier_lamp_bulb_mat: StandardMaterial3D = null
 var _amber_beacon_mat: StandardMaterial3D = null
 var _drydock_water_pumps: Array[GPUParticles3D] = []
+var _welding_spark_emitters: Array[GPUParticles3D] = []
+var _welding_flash_meshes: Array[MeshInstance3D] = []
+var _hull_wash_emitter: GPUParticles3D = null
+var _dockyard_crew: Array[Dictionary] = []
 var _sign_bg_mats: Dictionary = {}
 var _game_state: Node = null
+
+static var _cached_hardhat_yellow: ArrayMesh = null
+static var _cached_hardhat_white: ArrayMesh = null
 
 
 func _ready() -> void:
@@ -38,20 +48,45 @@ func _ready() -> void:
 	_build_zone_b_apron_and_hangar()
 	_build_rail_portal_gantry_crane()
 	_build_floating_drydock()
+	_build_shipyard_fabrication_and_spare_yards()
+	_setup_live_overhaul_effects()
+	_spawn_dockyard_crew()
 	_build_se_breakwater_and_tetrapods()
 	_spawn_molniya_squadron()
 	_spawn_static_kilo_hq183()
 
-	# Batch all static piers, gates, hangar, drydock hull, scaffolding, mooring ropes & gangways
+	# Batch all static piers, gates, hangar, drydock hull, scaffolding, staging yards, mooring ropes & gangways
 	# with detail_vis_end = 0.0 so main_world.gd merges ALL of NavalDockyard into IslandMergedMajorBatches (0 extra DC)!
-	# Animated crane pivots already use 1-DC single-surface vertex-colored ArrayMeshes!
+	# Animated crane pivots, particles, arc-flashes & HumanoidRigHelper crew carry no_batch = true!
 	WorldBuilderUtils.batch_static_meshes(self, 0.0)
 	_sync_night_and_working_hours(0.016)
 
 
+func _exit_tree() -> void:
+	for gp: GPUParticles3D in _drydock_water_pumps:
+		if gp != null and is_instance_valid(gp):
+			gp.emitting = false
+	for sp: GPUParticles3D in _welding_spark_emitters:
+		if sp != null and is_instance_valid(sp):
+			sp.emitting = false
+	if _hull_wash_emitter != null and is_instance_valid(_hull_wash_emitter):
+		_hull_wash_emitter.emitting = false
+	_drydock_water_pumps.clear()
+	_welding_spark_emitters.clear()
+	_welding_flash_meshes.clear()
+	_hull_wash_emitter = null
+	_dockyard_crew.clear()
+	_mini_cranes.clear()
+	_molniya_radars.clear()
+	_game_state = null
+
+
 func _process(delta: float) -> void:
-	_anim_t += delta
-	_sync_night_and_working_hours(delta)
+	var dt := minf(delta, 0.05)
+	_anim_t += dt
+	_sync_night_and_working_hours(dt)
+	_update_welding_flashes()
+	_update_dockyard_crew(dt)
 
 
 func _sync_night_and_working_hours(delta: float) -> void:
@@ -673,7 +708,7 @@ func _build_floating_drydock() -> void:
 		for bz in [14.3, 16.1, 17.9, 19.7]:
 			WorldBuilderUtils.add_box(dd, Vector3(bx, py + 0.55, bz), Vector3(0.09, 1.10, 0.09), m_yellow, false, false)
 
-	# 8c. Timber-Steel Keel Blocks (22 heavy blocks Y=0.96..1.32m supporting Molniya 375 keel at Y=1.32m!)
+	# 8c. Timber-Steel Keel Blocks & Angled Bilge Shores supporting HQ-375 hull bottom (Y=0.96..1.32m!)
 	for ki in range(22):
 		var kz := 32.0 + float(ki) * 2.45
 		WorldBuilderUtils.add_box(dd, Vector3(303.0, 1.07, kz), Vector3(2.8, 0.22, 0.72), m_steel, false, false)
@@ -682,23 +717,80 @@ func _build_floating_drydock() -> void:
 		if ki % 3 == 1:
 			for sx: float in [-3.1, 3.1]:
 				WorldBuilderUtils.add_box(dd, Vector3(303.0 + sx, 1.21, kz), Vector3(1.1, 0.50, 0.68), m_wood, false, false)
+	# Heavy reinforced end keel cribs (stern z=30.6 & bow z=82.2) + 7 pairs of angled timber/steel bilge shores!
+	for end_z: float in [30.6, 82.2]:
+		WorldBuilderUtils.add_box(dd, Vector3(303.0, 1.12, end_z), Vector3(2.4, 0.32, 0.92), m_steel, false, false)
+		WorldBuilderUtils.add_box(dd, Vector3(303.0, 1.31, end_z), Vector3(2.0, 0.14, 0.80), m_wood, false, false)
+	for shore_z: float in [35.0, 42.5, 50.0, 57.5, 65.0, 72.5, 79.0]:
+		var bilge_x := 3.25 if shore_z < 76.0 else 2.25
+		var foot_x := 4.85 if shore_z < 76.0 else 3.85
+		for sx: float in [-1.0, 1.0]:
+			# Steel sole plate on drydock floor + diagonal timber/steel shore strut bracing the lower hull bilge
+			WorldBuilderUtils.add_box(dd, Vector3(303.0 + sx * foot_x, 1.02, shore_z), Vector3(0.55, 0.12, 0.55), m_steel, false, false)
+			var shore := WorldBuilderUtils.add_box(dd, Vector3(303.0 + sx * ((foot_x + bilge_x) * 0.5), 1.54, shore_z), Vector3(0.24, 1.88, 0.24), m_wood, false, false)
+			shore.rotation.z = sx * 0.68
+			# Steel locking clamp collar on shore
+			var clamp_b := WorldBuilderUtils.add_box(dd, Vector3(303.0 + sx * (bilge_x + 0.32), 1.98, shore_z), Vector3(0.32, 0.22, 0.34), m_steel, false, false)
+			clamp_b.rotation.z = sx * 0.68
 
-	# 8d. 2-Tier Hull Inspection Scaffolding flanking BOTH sides of Molniya 375 (x=296.4 & x=309.6, z in [38..76])
+	# 8d. Extended 2-Tier Hull Maintenance Scaffolding wrapping Midship, Stern (z in [30..37]) & Bow (z in [77..85]) of HQ-375!
+	# Midship + Stern continuous flanking scaffold towers (z in [30.0..76.0], x = 296.4 & x = 309.6)
 	for sc_x: float in [296.4, 309.6]:
-		# Lower walkway (Y=2.35m) & Upper walkway (Y=4.35m)
-		WorldBuilderUtils.add_box(dd, Vector3(sc_x, 2.35, 57.0), Vector3(1.35, 0.12, 38.0), m_wood, true, false)
-		WorldBuilderUtils.add_box(dd, Vector3(sc_x, 4.35, 57.0), Vector3(1.35, 0.12, 38.0), m_wood, false, false)
+		# Lower walkway (Y=2.35m) & Upper walkway (Y=4.35m) spanning z = 30.0..76.0 (length 46.0m, center 53.0)
+		WorldBuilderUtils.add_box(dd, Vector3(sc_x, 2.35, 53.0), Vector3(1.35, 0.12, 46.0), m_wood, true, false)
+		WorldBuilderUtils.add_box(dd, Vector3(sc_x, 4.35, 53.0), Vector3(1.35, 0.12, 46.0), m_wood, false, false)
 		# Safety outer guardrails on both tiers
 		var outer_off := -0.64 if sc_x < 303.0 else 0.64
-		WorldBuilderUtils.add_box(dd, Vector3(sc_x + outer_off, 3.25, 57.0), Vector3(0.06, 0.06, 38.0), m_yellow, false, false)
-		WorldBuilderUtils.add_box(dd, Vector3(sc_x + outer_off, 5.25, 57.0), Vector3(0.06, 0.06, 38.0), m_yellow, false, false)
-		# Vertical tubular scaffolding posts & cross-bars every 3.8m
-		for si in range(11):
-			var sz := 38.0 + float(si) * 3.8
+		WorldBuilderUtils.add_box(dd, Vector3(sc_x + outer_off, 3.25, 53.0), Vector3(0.06, 0.06, 46.0), m_yellow, false, false)
+		WorldBuilderUtils.add_box(dd, Vector3(sc_x + outer_off, 5.25, 53.0), Vector3(0.06, 0.06, 46.0), m_yellow, false, false)
+		# Vertical tubular scaffolding posts & cross-bars every 3.83m from z=30.0..76.0
+		for si in range(13):
+			var sz := 30.0 + float(si) * (46.0 / 12.0)
 			WorldBuilderUtils.add_box(dd, Vector3(sc_x - 0.62, 3.15, sz), Vector3(0.08, 4.38, 0.08), m_steel, false, false)
 			WorldBuilderUtils.add_box(dd, Vector3(sc_x + 0.62, 3.15, sz), Vector3(0.08, 4.38, 0.08), m_steel, false, false)
 			WorldBuilderUtils.add_box(dd, Vector3(sc_x, 2.25, sz), Vector3(1.32, 0.08, 0.08), m_steel, false, false)
 			WorldBuilderUtils.add_box(dd, Vector3(sc_x, 4.25, sz), Vector3(1.32, 0.08, 0.08), m_steel, false, false)
+	# Stern Transom Upper Inspection Catwalk (z = 29.8, Y = 4.35 -> keeps floor & twin bronze propellers below 100% open!)
+	WorldBuilderUtils.add_box(dd, Vector3(303.0, 4.35, 29.8), Vector3(12.2, 0.12, 1.15), m_wood, false, false)
+	WorldBuilderUtils.add_box(dd, Vector3(303.0, 5.25, 29.25), Vector3(12.2, 0.06, 0.06), m_yellow, false, false)
+	for st_x: float in [299.2, 303.0, 306.8]:
+		WorldBuilderUtils.add_box(dd, Vector3(st_x, 4.80, 29.25), Vector3(0.07, 0.92, 0.07), m_steel, false, false)
+	# Steel access ladders linking drydock floor -> scaffolding tiers at stern (z = 30.2)
+	for lad_x: float in [295.72, 310.28]:
+		WorldBuilderUtils.add_box(dd, Vector3(lad_x, 2.65, 30.05), Vector3(0.06, 3.40, 0.06), m_yellow, false, false)
+		WorldBuilderUtils.add_box(dd, Vector3(lad_x, 2.65, 30.55), Vector3(0.06, 3.40, 0.06), m_yellow, false, false)
+		for ri in range(8):
+			WorldBuilderUtils.add_box(dd, Vector3(lad_x, 1.25 + float(ri) * 0.40, 30.30), Vector3(0.05, 0.05, 0.50), m_yellow, false, false)
+
+	# Stepped 2-Tier Bow Maintenance Scaffolding tightly hugging tapering clipper bow (z in [76.0..85.4]!)
+	var bow_bays: Array[Array] = [
+		[78.6, 5.2, 5.8],  # [center_z, len_z, half_offset_x from 303.0] -> z in [76.0..81.2], x = 297.2 & 308.8
+		[83.3, 4.4, 4.2],  # z in [81.1..85.5], x = 298.8 & 307.2 hugging flared clipper bow!
+	]
+	for bb: Array in bow_bays:
+		var bz_c: float = float(bb[0])
+		var bz_l: float = float(bb[1])
+		var bx_off: float = float(bb[2])
+		for sx: float in [-1.0, 1.0]:
+			var bx := 303.0 + sx * bx_off
+			var out_s := sx * 0.64
+			WorldBuilderUtils.add_box(dd, Vector3(bx, 2.35, bz_c), Vector3(1.32, 0.12, bz_l), m_wood, false, false)
+			WorldBuilderUtils.add_box(dd, Vector3(bx, 4.35, bz_c), Vector3(1.32, 0.12, bz_l), m_wood, false, false)
+			WorldBuilderUtils.add_box(dd, Vector3(bx + out_s, 3.25, bz_c), Vector3(0.06, 0.06, bz_l), m_yellow, false, false)
+			WorldBuilderUtils.add_box(dd, Vector3(bx + out_s, 5.25, bz_c), Vector3(0.06, 0.06, bz_l), m_yellow, false, false)
+			for dz: float in [-bz_l * 0.46, bz_l * 0.46]:
+				WorldBuilderUtils.add_box(dd, Vector3(bx - 0.60, 3.15, bz_c + dz), Vector3(0.08, 4.38, 0.08), m_steel, false, false)
+				WorldBuilderUtils.add_box(dd, Vector3(bx + 0.60, 3.15, bz_c + dz), Vector3(0.08, 4.38, 0.08), m_steel, false, false)
+				WorldBuilderUtils.add_box(dd, Vector3(bx, 2.25, bz_c + dz), Vector3(1.28, 0.08, 0.08), m_steel, false, false)
+				WorldBuilderUtils.add_box(dd, Vector3(bx, 4.25, bz_c + dz), Vector3(1.28, 0.08, 0.08), m_steel, false, false)
+	# Bow-stem 2-tier wrap-around work bridge (z = 86.6 -> clears raked clipper stem cleanly!)
+	WorldBuilderUtils.add_box(dd, Vector3(303.0, 2.35, 86.6), Vector3(9.4, 0.12, 1.25), m_wood, false, false)
+	WorldBuilderUtils.add_box(dd, Vector3(303.0, 4.35, 86.6), Vector3(9.4, 0.12, 1.25), m_wood, false, false)
+	WorldBuilderUtils.add_box(dd, Vector3(303.0, 3.25, 87.2), Vector3(9.4, 0.06, 0.06), m_yellow, false, false)
+	WorldBuilderUtils.add_box(dd, Vector3(303.0, 5.25, 87.2), Vector3(9.4, 0.06, 0.06), m_yellow, false, false)
+	for bp_x: float in [298.5, 301.5, 304.5, 307.5]:
+		WorldBuilderUtils.add_box(dd, Vector3(bp_x, 3.15, 87.15), Vector3(0.08, 4.38, 0.08), m_steel, false, false)
+		WorldBuilderUtils.add_box(dd, Vector3(bp_x, 3.15, 86.05), Vector3(0.08, 4.38, 0.08), m_steel, false, false)
 
 	# 8e. 2 Animated Mini Wing-Wall Jib Cranes (1-DC shared vertex-colored ArrayMesh!)
 	var st_mc := SurfaceTool.new()
@@ -712,8 +804,9 @@ func _build_floating_drydock() -> void:
 	var mini_mesh := st_mc.commit()
 	mini_mesh.surface_set_material(0, _get_crane_vcol_mat())
 
+	# West Mini Crane at z=40.6 (3.4m clear North of Dockyard Foreman standing at (293.3, 7.20, 44.0)!)
 	var mini_specs: Array[Array] = [
-		[Vector3(293.25, 7.20, 44.0), -PI * 0.5],
+		[Vector3(293.25, 7.20, 40.6), -PI * 0.5],
 		[Vector3(312.75, 7.20, 72.0),  PI * 0.5],
 	]
 	for ms_i in range(mini_specs.size()):
@@ -746,13 +839,13 @@ func _build_floating_drydock() -> void:
 			WorldBuilderUtils.add_cylinder(dd, Vector3(bx, 7.55, bz), 0.08, 0.08, 0.70, m_steel, false, false, 6)
 			WorldBuilderUtils.add_cylinder(dd, Vector3(bx, 8.02, bz), 0.18, 0.18, 0.28, _amber_beacon_mat, false, false, 8)
 
-	# 8g. 2 Ballast Water Discharge Pipes + Continuous Parabolic Water Streams + Splash Spray (0 Fake Sparks!)
+	# 8g. 2 Ballast Water Discharge Pipes + Continuous Parabolic Water Streams + Splash Spray
 	_setup_drydock_water_pumps(dd)
 
-	# 8h. 3 Static Naval Engineers in Coveralls & Yellow Hardhats inspecting Molniya 375 hull!
-	_add_static_engineer(dd, Vector3(296.45, 2.41, 49.0),  PI * 0.5)   # West lower scaffold facing ship hull
-	_add_static_engineer(dd, Vector3(309.55, 4.41, 61.5), -PI * 0.5)   # East upper scaffold inspecting Kh-35 mount
-	_add_static_engineer(dd, Vector3(307.60, 0.96, 79.5), -0.65)       # Pontoon floor inspecting bow/keel blocks
+	# High-pressure hull wash pump skid & lance stand mounted on bow port scaffold (299.1, 2.41, 81.2)
+	WorldBuilderUtils.add_box(dd, Vector3(299.1, 2.68, 81.2), Vector3(0.75, 0.54, 0.56), m_yellow, false, false)
+	var lance := WorldBuilderUtils.add_cylinder(dd, Vector3(299.9, 2.62, 81.2), 0.032, 0.038, 1.35, WorldBuilderUtils.get_mat("stainless"), false, false, 6)
+	lance.rotation.z = PI * 0.5 - 0.18
 
 
 func _setup_drydock_water_pumps(parent: Node3D) -> void:
@@ -835,33 +928,556 @@ func _setup_drydock_water_pumps(parent: Node3D) -> void:
 		_drydock_water_pumps.append(gp)
 
 
-func _add_static_engineer(parent: Node3D, pos: Vector3, yaw: float) -> void:
-	# Lightweight static dockyard technician (coveralls + safety vest + yellow hardhat + clipboard -> batches at 0 DC!)
-	var m_cov := WorldBuilderUtils.get_mat("roof_blue")
-	var m_vest := WorldBuilderUtils.get_mat("container_orange")
-	var m_hat := WorldBuilderUtils.get_mat("yellow_paint")
-	var m_boot := WorldBuilderUtils.get_mat("rubber_black")
-	var m_skin := WorldBuilderUtils.get_mat("stucco_peach")
-	var m_board := WorldBuilderUtils.get_mat("white_paint")
+# ==============================================================================
+# 8H. ACTIVE NAVAL FABRICATION YARD & SPARE PARTS YARD (0 CRANE CORRIDOR CLIP!)
+#     Strictly clear of Gantry Crane Rail Corridor x in [263.5..344.5], z in [5.6..13.6]!
+# ==============================================================================
+func _build_shipyard_fabrication_and_spare_yards() -> void:
+	var py := OceanPhysics.ISLAND_PIER_Y  # 2.85m
+	var m_steel := WorldBuilderUtils.get_mat("navy_steel")
+	var m_dark := WorldBuilderUtils.get_mat("concrete_dark")
+	var m_blue := WorldBuilderUtils.get_mat("roof_blue")
+	var m_yellow := WorldBuilderUtils.get_mat("yellow_paint")
+	var m_red := WorldBuilderUtils.get_mat("red_crimson")
+	var m_orange := WorldBuilderUtils.get_mat("container_orange")
+	var m_teal := WorldBuilderUtils.get_mat("container_teal")
+	var m_white := WorldBuilderUtils.get_mat("white_paint")
+	var m_rubber := WorldBuilderUtils.get_mat("rubber_black")
+	var m_gold := WorldBuilderUtils.get_mat("gold")
+	var m_wood := WorldBuilderUtils.get_mat("wood_deck")
+	var m_stainless := WorldBuilderUtils.get_mat("stainless")
+	var m_cb := WorldBuilderUtils.get_mat("crane_blue")
 
-	var eng := Node3D.new()
-	eng.position = pos
-	eng.rotation.y = yaw
-	parent.add_child(eng)
-	# Legs & work boots
-	WorldBuilderUtils.add_box(eng, Vector3(-0.11, 0.42, 0.0), Vector3(0.16, 0.84, 0.18), m_cov, false, false)
-	WorldBuilderUtils.add_box(eng, Vector3( 0.11, 0.42, 0.0), Vector3(0.16, 0.84, 0.18), m_cov, false, false)
-	WorldBuilderUtils.add_box(eng, Vector3(-0.11, 0.08, 0.04), Vector3(0.17, 0.16, 0.26), m_boot, false, false)
-	WorldBuilderUtils.add_box(eng, Vector3( 0.11, 0.08, 0.04), Vector3(0.17, 0.16, 0.26), m_boot, false, false)
-	# Torso with orange hi-vis vest + arms holding inspection clipboard
-	WorldBuilderUtils.add_box(eng, Vector3(0.0, 1.12, 0.0), Vector3(0.42, 0.56, 0.24), m_vest, false, false)
-	WorldBuilderUtils.add_box(eng, Vector3(-0.26, 1.08, 0.10), Vector3(0.12, 0.42, 0.14), m_cov, false, false)
-	WorldBuilderUtils.add_box(eng, Vector3( 0.26, 1.08, 0.12), Vector3(0.12, 0.42, 0.14), m_cov, false, false)
-	WorldBuilderUtils.add_box(eng, Vector3( 0.06, 1.12, 0.30), Vector3(0.28, 0.34, 0.04), m_board, false, false)
-	# Head + yellow safety hardhat
-	WorldBuilderUtils.add_box(eng, Vector3(0.0, 1.54, 0.0), Vector3(0.22, 0.24, 0.22), m_skin, false, false)
-	WorldBuilderUtils.add_cylinder(eng, Vector3(0.0, 1.67, 0.0), 0.15, 0.13, 0.14, m_hat, false, false, 8)
-	WorldBuilderUtils.add_cylinder(eng, Vector3(0.0, 1.61, 0.03), 0.18, 0.18, 0.04, m_hat, false, false, 8)
+	# --------------------------------------------------------------------------
+	# A. EAST WELDING & FABRICATION YARD: x in [315.5..344.5], z in [-1.8..+4.8]
+	# --------------------------------------------------------------------------
+	var fab := Node3D.new()
+	fab.name = "EastWeldingFabricationYard"
+	add_child(fab)
+
+	# 1. Open Steel Welding Shelter Canopy (x in [318.2..328.8], z in [-1.4..+3.8] -> 1.8m clear of crane z=5.6!)
+	for cx: float in [318.4, 323.5, 328.6]:
+		for cz: float in [-1.2, 3.6]:
+			WorldBuilderUtils.add_box(fab, Vector3(cx, py + 2.15, cz), Vector3(0.22, 4.30, 0.22), m_steel, true, false)
+			WorldBuilderUtils.add_box(fab, Vector3(cx, py + 0.14, cz), Vector3(0.42, 0.28, 0.42), m_yellow, false, false)
+		# Overhead steel roof rafters
+		WorldBuilderUtils.add_box(fab, Vector3(cx, py + 4.35, 1.2), Vector3(0.18, 0.24, 5.2), m_steel, false, false)
+	# Longitudinal purlin beams & sloped corrugated blue-steel canopy roof
+	for pz: float in [-1.2, 1.2, 3.6]:
+		WorldBuilderUtils.add_box(fab, Vector3(323.5, py + 4.46, pz), Vector3(11.0, 0.16, 0.16), m_steel, false, false)
+	var canopy_roof := WorldBuilderUtils.add_box(fab, Vector3(323.5, py + 4.68, 1.2), Vector3(11.6, 0.16, 5.6), m_blue, false, false)
+	canopy_roof.rotation.x = 0.08
+	_add_text_signboard(fab, Vector3(323.5, py + 4.22, 3.92), Vector2(6.4, 0.76), "XƯỞNG HÀN & GIA CÔNG VỎ TÀU", 0.0, Color(0.10, 0.24, 0.44), Color(0.98, 0.92, 0.36), 68, 0.0044, false, 0.10, 115.0)
+
+	# 2. Steel Hull-Plate Cutting & Welding Table (center (324.0, py, 0.35), right in front of Mechanic #1 at (324.0, py, 1.5))
+	WorldBuilderUtils.add_box(fab, Vector3(324.0, py + 0.86, 0.35), Vector3(3.40, 0.10, 1.50), m_steel, true, false)
+	for lx: float in [322.5, 325.5]:
+		for lz: float in [-0.25, 0.95]:
+			WorldBuilderUtils.add_box(fab, Vector3(lx, py + 0.42, lz), Vector3(0.12, 0.84, 0.12), m_steel, false, false)
+	# Heavy steel hull repair plate clamped on worktable + dark welding transformer box underneath
+	WorldBuilderUtils.add_box(fab, Vector3(324.0, py + 0.94, 0.42), Vector3(2.30, 0.05, 1.05), m_dark, false, false)
+	WorldBuilderUtils.add_box(fab, Vector3(322.8, py + 0.34, 0.35), Vector3(0.68, 0.56, 0.52), m_orange, false, false)
+
+	# 3. 2 Oxy-Acetylene Welding Cylinder Carts (Blue O2 + Red C2H2 cylinders, wheels, handles & coiled hoses!)
+	var cart_specs: Array[Array] = [
+		[Vector3(320.2, py, 0.45),  0.28],
+		[Vector3(327.3, py, 0.70), -0.35],
+	]
+	for cs: Array in cart_specs:
+		var cp: Vector3 = cs[0] as Vector3
+		var cyaw: float = float(cs[1])
+		var cart := Node3D.new()
+		cart.position = cp
+		cart.rotation.y = cyaw
+		fab.add_child(cart)
+		# Hand-truck steel frame, toe plate & rubber wheels
+		WorldBuilderUtils.add_box(cart, Vector3(0.0, 0.08, 0.0), Vector3(0.76, 0.06, 0.46), m_steel, false, false)
+		WorldBuilderUtils.add_box(cart, Vector3(0.0, 0.72, -0.20), Vector3(0.74, 1.28, 0.06), m_steel, false, false)
+		for wx: float in [-0.42, 0.42]:
+			var wh := WorldBuilderUtils.add_cylinder(cart, Vector3(wx, 0.22, -0.14), 0.22, 0.22, 0.08, m_rubber, false, false, 10)
+			wh.rotation.z = PI * 0.5
+		# Tall Oxygen cylinder (blue) + Acetylene cylinder (crimson red) + brass regulators
+		WorldBuilderUtils.add_cylinder(cart, Vector3(-0.18, 0.80, 0.02), 0.13, 0.13, 1.38, m_cb, false, false, 10)
+		WorldBuilderUtils.add_cylinder(cart, Vector3(-0.18, 1.54, 0.02), 0.05, 0.13, 0.14, m_cb, false, false, 8)
+		WorldBuilderUtils.add_cylinder(cart, Vector3(-0.18, 1.65, 0.02), 0.04, 0.04, 0.10, m_gold, false, false, 6)
+		WorldBuilderUtils.add_cylinder(cart, Vector3( 0.18, 0.70, 0.02), 0.15, 0.15, 1.18, m_red, false, false, 10)
+		WorldBuilderUtils.add_cylinder(cart, Vector3( 0.18, 1.34, 0.02), 0.06, 0.15, 0.14, m_red, false, false, 8)
+		WorldBuilderUtils.add_cylinder(cart, Vector3( 0.18, 1.45, 0.02), 0.04, 0.04, 0.10, m_gold, false, false, 6)
+		# Coiled rubber twin welding hose hung on side bracket
+		var hose := WorldBuilderUtils.add_cylinder(cart, Vector3(0.38, 0.92, -0.14), 0.18, 0.18, 0.09, m_rubber, false, false, 10)
+		hose.rotation.z = PI * 0.5
+
+	# 4. Yellow Industrial Generator / Air Compressor Unit (center (332.0, py, 0.0), in front of Mechanic #2 at (332.0, py, 1.2))
+	WorldBuilderUtils.add_box(fab, Vector3(332.0, py + 0.12, 0.0), Vector3(2.55, 0.24, 1.32), m_steel, true, false)  # Heavy steel skid
+	WorldBuilderUtils.add_box(fab, Vector3(332.0, py + 0.86, 0.0), Vector3(2.35, 1.26, 1.18), m_yellow, true, false)  # Acoustic enclosure
+	WorldBuilderUtils.add_box(fab, Vector3(332.0, py + 0.92, 0.61), Vector3(1.55, 0.74, 0.04), m_rubber, false, false)  # Louver intake grille
+	WorldBuilderUtils.add_box(fab, Vector3(332.0, py + 1.54, 0.0), Vector3(2.42, 0.10, 1.24), m_steel, false, false)  # Top weather cover
+	WorldBuilderUtils.add_cylinder(fab, Vector3(331.2, py + 1.88, -0.25), 0.07, 0.08, 0.62, m_dark, false, false, 8)  # Exhaust stack
+	# Pressure gauge manifold & coiled yellow/black pneumatic air hose
+	WorldBuilderUtils.add_box(fab, Vector3(333.22, py + 0.95, 0.22), Vector3(0.14, 0.42, 0.36), m_stainless, false, false)
+	WorldBuilderUtils.add_cylinder(fab, Vector3(333.25, py + 0.38, 0.35), 0.28, 0.28, 0.18, m_rubber, false, false, 10)
+
+	# 5. 4 Worksite Floodlight Poles (emissive night glow only via _pier_lamp_bulb_mat -> 0 Dynamic Lights!)
+	# Strictly z <= 4.35 -> 1.25m clear North of Gantry Crane Corridor z = 5.6!
+	var flood_poles: Array[Array] = [
+		[Vector3(316.2, py,  4.35), 0.0],
+		[Vector3(329.6, py,  4.35), 0.0],
+		[Vector3(343.6, py,  4.35), -0.45],
+		[Vector3(343.6, py, -1.45), -PI * 0.5],
+	]
+	for fp: Array in flood_poles:
+		var fpos: Vector3 = fp[0] as Vector3
+		var fyaw: float = float(fp[1])
+		var pole := Node3D.new()
+		pole.position = fpos
+		pole.rotation.y = fyaw
+		fab.add_child(pole)
+		WorldBuilderUtils.add_box(pole, Vector3(0.0, 0.18, 0.0), Vector3(0.56, 0.36, 0.56), m_dark, false, false)
+		WorldBuilderUtils.add_cylinder(pole, Vector3(0.0, 3.05, 0.0), 0.075, 0.115, 5.75, m_steel, false, false, 8)
+		WorldBuilderUtils.add_box(pole, Vector3(0.0, 5.92, 0.0), Vector3(1.18, 0.10, 0.12), m_steel, false, false)
+		for lx: float in [-0.36, 0.36]:
+			var head := WorldBuilderUtils.add_box(pole, Vector3(lx, 5.84, -0.10), Vector3(0.42, 0.24, 0.16), m_dark, false, false)
+			head.rotation.x = 0.36
+			if _pier_lamp_bulb_mat != null:
+				var lens := WorldBuilderUtils.add_box(pole, Vector3(lx, 5.80, -0.17), Vector3(0.36, 0.18, 0.04), _pier_lamp_bulb_mat, false, false)
+				lens.rotation.x = 0.36
+
+	# 6. Yellow-Black Safety Barriers & Orange Traffic Cones along South Yard Perimeter (z <= 4.55 -> clear of z=5.6!)
+	for bx: float in [319.5, 325.2, 333.8, 340.5]:
+		WorldBuilderUtils.add_box(fab, Vector3(bx - 1.15, py + 0.52, 4.55), Vector3(0.08, 1.04, 0.08), m_steel, false, false)
+		WorldBuilderUtils.add_box(fab, Vector3(bx + 1.15, py + 0.52, 4.55), Vector3(0.08, 1.04, 0.08), m_steel, false, false)
+		WorldBuilderUtils.add_box(fab, Vector3(bx - 1.15, py + 0.04, 4.55), Vector3(0.12, 0.08, 0.56), m_steel, false, false)
+		WorldBuilderUtils.add_box(fab, Vector3(bx + 1.15, py + 0.04, 4.55), Vector3(0.12, 0.08, 0.56), m_steel, false, false)
+		# Alternating yellow & black hazard rail boards
+		WorldBuilderUtils.add_box(fab, Vector3(bx, py + 0.84, 4.55), Vector3(2.40, 0.22, 0.06), m_yellow, false, false)
+		for sx_b: float in [-0.72, 0.0, 0.72]:
+			WorldBuilderUtils.add_box(fab, Vector3(bx + sx_b, py + 0.84, 4.55), Vector3(0.32, 0.23, 0.075), m_rubber, false, false)
+	for cone_x: float in [317.3, 322.4, 327.8, 331.4, 337.2, 342.4]:
+		WorldBuilderUtils.add_box(fab, Vector3(cone_x, py + 0.03, 4.28), Vector3(0.36, 0.06, 0.36), m_rubber, false, false)
+		WorldBuilderUtils.add_cylinder(fab, Vector3(cone_x, py + 0.34, 4.28), 0.04, 0.16, 0.58, m_orange, false, false, 8)
+		WorldBuilderUtils.add_cylinder(fab, Vector3(cone_x, py + 0.42, 4.28), 0.078, 0.105, 0.12, m_white, false, false, 8)
+
+	# 7. Spare Naval Equipment Rack (x in [336.0..343.0], z in [-1.0..+3.0]):
+	#    2 Spare Bronze Propellers + 1 Heavy Naval Anchor + 1 Spare Kh-35 Missile Canister!
+	WorldBuilderUtils.add_box(fab, Vector3(339.4, py + 0.08, 0.45), Vector3(6.8, 0.16, 1.85), m_wood, true, false)  # Heavy timber staging pallet
+	# 2 Spare Bronze 4-Blade Warship Propellers mounted upright on steel hub cradles
+	for prop_x: float in [337.3, 339.6]:
+		WorldBuilderUtils.add_box(fab, Vector3(prop_x, py + 0.52, 0.45), Vector3(0.55, 0.78, 0.85), m_steel, false, false)
+		var phub := WorldBuilderUtils.add_cylinder(fab, Vector3(prop_x, py + 1.08, 0.45), 0.24, 0.20, 0.52, m_gold, false, false, 10)
+		phub.rotation.x = PI * 0.5
+		for bi in range(4):
+			var ba := float(bi) * (PI * 0.5) + 0.38
+			var blade := WorldBuilderUtils.add_box(fab, Vector3(prop_x + cos(ba) * 0.56, py + 1.08 + sin(ba) * 0.56, 0.45), Vector3(0.68, 0.28, 0.09), m_gold, false, false)
+			blade.rotation.z = ba
+			blade.rotation.y = 0.24
+	# 1 Heavy Hall/Admiralty Naval Anchor resting on timber chocks at (341.9, py, 0.45)
+	WorldBuilderUtils.add_box(fab, Vector3(341.9, py + 0.26, 0.45), Vector3(0.24, 0.22, 1.65), m_dark, false, false)  # Shank
+	WorldBuilderUtils.add_box(fab, Vector3(341.9, py + 0.28, 1.18), Vector3(1.18, 0.30, 0.36), m_dark, false, false)  # Crown stock
+	for fx: float in [-0.46, 0.46]:
+		var fluke := WorldBuilderUtils.add_box(fab, Vector3(341.9 + fx, py + 0.40, 0.84), Vector3(0.24, 0.18, 0.82), m_dark, false, false)
+		fluke.rotation.x = 0.28
+		fluke.rotation.y = -fx * 0.55
+	WorldBuilderUtils.add_cylinder(fab, Vector3(341.9, py + 0.28, -0.45), 0.18, 0.18, 0.10, m_steel, false, false, 8)  # Anchor shackle ring
+	# 1 Spare Kh-35 / KT-184 Missile Launch Canister horizontally on twin steel A-frame cradles at (339.4, py, 2.35)
+	for cr_x: float in [337.9, 340.9]:
+		WorldBuilderUtils.add_box(fab, Vector3(cr_x, py + 0.45, 2.35), Vector3(0.24, 0.90, 0.96), m_steel, true, false)
+	var can_tube := WorldBuilderUtils.add_cylinder(fab, Vector3(339.4, py + 1.05, 2.35), 0.32, 0.32, 4.45, m_steel, false, false, 12)
+	can_tube.rotation.z = PI * 0.5
+	for ring_x: float in [337.6, 338.8, 340.0, 341.2]:
+		var band := WorldBuilderUtils.add_cylinder(fab, Vector3(ring_x, py + 1.05, 2.35), 0.355, 0.355, 0.14, m_dark, false, false, 12)
+		band.rotation.z = PI * 0.5
+	var nose_cap := WorldBuilderUtils.add_cylinder(fab, Vector3(341.72, py + 1.05, 2.35), 0.22, 0.32, 0.24, m_white, false, false, 10)
+	nose_cap.rotation.z = -PI * 0.5
+
+	# --------------------------------------------------------------------------
+	# B. SPARE PARTS YARD BETWEEN WORKSHOP & CONTAINERS: x in [315.5..322.5], z in [-12.5..-5.5]
+	# --------------------------------------------------------------------------
+	var sp := Node3D.new()
+	sp.name = "SparePartsStagingYard"
+	add_child(sp)
+
+	# 1. Heavy Steel Shelving Rack (x in [316.2..317.8], z in [-11.8..-6.6]) stocked with Red & Grey Anti-Fouling Paint Drums!
+	for sx: float in [316.25, 317.75]:
+		for sz: float in [-11.6, -9.2, -6.8]:
+			WorldBuilderUtils.add_box(sp, Vector3(sx, py + 1.65, sz), Vector3(0.12, 3.30, 0.12), m_steel, true, false)
+	for sy: float in [0.95, 2.05, 3.15]:
+		WorldBuilderUtils.add_box(sp, Vector3(317.0, py + sy, -9.2), Vector3(1.58, 0.10, 5.05), m_yellow, false, false)
+	# Red & Naval-Grey 200L anti-fouling hull paint drums on shelves + floor staging pallet
+	for di in range(5):
+		var dz := -11.1 + float(di) * 0.95
+		var mat_drum := m_red if (di % 2 == 0) else m_steel
+		WorldBuilderUtils.add_cylinder(sp, Vector3(317.0, py + 1.44, dz), 0.30, 0.30, 0.88, mat_drum, false, false, 10)
+		var mat_up := m_steel if (di % 2 == 0) else m_red
+		WorldBuilderUtils.add_cylinder(sp, Vector3(317.0, py + 2.54, dz), 0.30, 0.30, 0.88, mat_up, false, false, 10)
+	# Floor cluster of extra anti-fouling hull paint drums beside rack
+	for fd: Array in [[318.65, -11.4, true], [319.42, -11.4, false], [318.95, -10.65, true]]:
+		var fmat := m_red if bool(fd[2]) else m_steel
+		WorldBuilderUtils.add_cylinder(sp, Vector3(float(fd[0]), py + 0.45, float(fd[1])), 0.31, 0.31, 0.90, fmat, false, false, 10)
+	# Wooden naval spare valve crates on bottom rack bay
+	WorldBuilderUtils.add_box(sp, Vector3(317.0, py + 0.44, -10.4), Vector3(1.15, 0.84, 1.35), m_wood, false, false)
+	WorldBuilderUtils.add_box(sp, Vector3(317.0, py + 0.44,  -8.0), Vector3(1.15, 0.84, 1.35), m_teal, false, false)
+
+	# 2. 2 Coiled Steel Wire Rope Spools / Mooring Reels (x = 320.8, z = -11.1 & -9.3)
+	for rz: float in [-11.1, -9.3]:
+		WorldBuilderUtils.add_box(sp, Vector3(320.8, py + 0.14, rz), Vector3(0.95, 0.28, 1.15), m_wood, false, false)
+		for rx_f: float in [-0.36, 0.36]:
+			var flange := WorldBuilderUtils.add_cylinder(sp, Vector3(320.8 + rx_f, py + 0.78, rz), 0.62, 0.62, 0.08, m_wood, false, false, 12)
+			flange.rotation.z = PI * 0.5
+		var coil := WorldBuilderUtils.add_cylinder(sp, Vector3(320.8, py + 0.78, rz), 0.48, 0.48, 0.64, m_rubber, false, false, 12)
+		coil.rotation.z = PI * 0.5
+		var hub := WorldBuilderUtils.add_cylinder(sp, Vector3(320.8, py + 0.78, rz), 0.12, 0.12, 0.92, m_stainless, false, false, 8)
+		hub.rotation.z = PI * 0.5
+
+	# 3. Portable Drydock Dewatering Centrifugal Pump Unit (center (320.3, py, -7.0))
+	WorldBuilderUtils.add_box(sp, Vector3(320.3, py + 0.10, -7.0), Vector3(1.85, 0.20, 1.25), m_steel, true, false)
+	WorldBuilderUtils.add_box(sp, Vector3(319.9, py + 0.64, -7.0), Vector3(0.92, 0.88, 0.86), m_cb, false, false)  # Diesel drive block
+	var pvol := WorldBuilderUtils.add_cylinder(sp, Vector3(320.75, py + 0.58, -7.0), 0.34, 0.34, 0.42, m_blue, false, false, 10)
+	pvol.rotation.z = PI * 0.5  # Centrifugal pump volute
+	WorldBuilderUtils.add_cylinder(sp, Vector3(320.75, py + 1.06, -7.0), 0.12, 0.12, 0.58, m_stainless, false, false, 8)  # Discharge riser
+	var flange_top := WorldBuilderUtils.add_cylinder(sp, Vector3(320.92, py + 1.28, -7.0), 0.11, 0.11, 0.42, m_gold, false, false, 8)
+	flange_top.rotation.z = PI * 0.5
+	# Coiled suction/discharge dewatering hose beside pump
+	WorldBuilderUtils.add_cylinder(sp, Vector3(320.4, py + 0.20, -6.12), 0.36, 0.36, 0.24, m_rubber, false, false, 10)
+
+
+# ==============================================================================
+# 8I. LIVE OVERHAUL EFFECTS: 3 ELECTRIC ARC-WELDING SPOTS + 1 HULL WASH MIST
+#     (0 Dynamic Lights! Emissive / Unshaded GPUParticles3D + Flicker Quads!)
+# ==============================================================================
+func _setup_live_overhaul_effects() -> void:
+	_welding_spark_emitters.clear()
+	_welding_flash_meshes.clear()
+
+	var fx_root := Node3D.new()
+	fx_root.name = "DockyardLiveOverhaulFX"
+	fx_root.set_meta("no_batch", true)
+	add_child(fx_root)
+
+	# Shared additive golden spark quad material (1 shared material across all 3 spark showers!)
+	var spark_mat := StandardMaterial3D.new()
+	spark_mat.albedo_color = Color(1.0, 0.78, 0.28, 0.96)
+	spark_mat.albedo_texture = WorldBuilderUtils.get_soft_particle_tex()
+	spark_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	spark_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	spark_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	spark_mat.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+	spark_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+
+	var spark_quad := QuadMesh.new()
+	spark_quad.size = Vector2(0.085, 0.085)
+	spark_quad.material = spark_mat
+
+	# Shared unshaded blue-white electric arc flash sphere (0 OmniLight3D / SpotLight3D!)
+	var flash_mat := StandardMaterial3D.new()
+	flash_mat.albedo_color = Color(0.76, 0.92, 1.0, 0.92)
+	flash_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	flash_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	flash_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	flash_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+
+	var flash_sphere := SphereMesh.new()
+	flash_sphere.radius = 0.14
+	flash_sphere.height = 0.28
+	flash_sphere.radial_segments = 8
+	flash_sphere.rings = 4
+	flash_sphere.material = flash_mat
+
+	# 3 Live Electric Arc-Welding Spots:
+	# 1. Port hull of HQ-375 (West lower scaffold beside Welder 1 at (296.45, 2.41, 49.0))
+	# 2. Starboard hull of HQ-375 (East upper scaffold beside Welder 2 at (309.55, 4.41, 61.5))
+	# 3. East Outdoor Welding Yard (steel cutting table beside Mechanic 1 at (324.0, 2.85, 1.5))
+	var weld_specs: Array[Array] = [
+		["WeldSparks_HQ375_Port", Vector3(297.85, 3.38, 49.0), Vector3(-0.75, 0.65, 0.0)],
+		["WeldSparks_HQ375_Stbd", Vector3(308.15, 5.32, 61.5), Vector3( 0.75, 0.65, 0.0)],
+		["WeldSparks_EastYard",   Vector3(324.00, 3.82,  0.65), Vector3( 0.00, 0.85, 0.45)],
+	]
+	for ws: Array in weld_specs:
+		var wname: String = str(ws[0])
+		var wpos: Vector3 = ws[1] as Vector3
+		var wdir: Vector3 = (ws[2] as Vector3).normalized()
+
+		var gp := GPUParticles3D.new()
+		gp.name = wname
+		gp.position = wpos
+		gp.amount = 24  # Strictly <= 28 per Metal iOS budget
+		gp.lifetime = 0.56
+		gp.emitting = true
+		gp.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		gp.visibility_range_end = 115.0
+		gp.visibility_aabb = AABB(Vector3(-2.4, -2.6, -2.4), Vector3(4.8, 4.4, 4.8))
+
+		var pm := ParticleProcessMaterial.new()
+		pm.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_SPHERE
+		pm.emission_sphere_radius = 0.05
+		pm.direction = wdir
+		pm.spread = 48.0
+		pm.initial_velocity_min = 1.6
+		pm.initial_velocity_max = 3.8
+		pm.gravity = Vector3(0.0, -9.8, 0.0)
+		pm.scale_min = 0.55
+		pm.scale_max = 1.25
+		gp.process_material = pm
+		gp.draw_pass_1 = spark_quad
+		fx_root.add_child(gp)
+		_welding_spark_emitters.append(gp)
+
+		var fl := MeshInstance3D.new()
+		fl.name = wname + "_ArcFlash"
+		fl.mesh = flash_sphere
+		fl.position = wpos
+		fl.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		fl.visibility_range_end = 115.0
+		fx_root.add_child(fl)
+		_welding_flash_meshes.append(fl)
+
+	# 1 High-Pressure Hull Wash / Paint-Prep Mist GPUParticles3D near HQ-375 bow inside drydock!
+	var mist_mat := StandardMaterial3D.new()
+	mist_mat.albedo_color = Color(0.88, 0.95, 0.99, 0.46)
+	mist_mat.albedo_texture = WorldBuilderUtils.get_soft_particle_tex()
+	mist_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mist_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mist_mat.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+	mist_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+
+	var mist_quad := QuadMesh.new()
+	mist_quad.size = Vector2(0.42, 0.42)
+	mist_quad.material = mist_mat
+
+	var wash := GPUParticles3D.new()
+	wash.name = "HullWashMist_HQ375_Bow"
+	wash.position = Vector3(300.55, 2.55, 81.2)
+	wash.amount = 22  # Strictly <= 24 per Metal iOS budget
+	wash.lifetime = 0.82
+	wash.emitting = true
+	wash.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	wash.visibility_range_end = 120.0
+	wash.visibility_aabb = AABB(Vector3(-2.5, -2.0, -2.5), Vector3(5.5, 4.2, 5.0))
+
+	var wpm := ParticleProcessMaterial.new()
+	wpm.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_SPHERE
+	wpm.emission_sphere_radius = 0.14
+	wpm.direction = Vector3(0.92, 0.24, 0.10).normalized()
+	wpm.spread = 24.0
+	wpm.initial_velocity_min = 2.6
+	wpm.initial_velocity_max = 4.2
+	wpm.gravity = Vector3(0.0, -3.2, 0.0)
+	wpm.scale_min = 0.65
+	wpm.scale_max = 1.65
+	wash.process_material = wpm
+	wash.draw_pass_1 = mist_quad
+	fx_root.add_child(wash)
+	_hull_wash_emitter = wash
+
+
+func _update_welding_flashes() -> void:
+	for i in range(_welding_flash_meshes.size()):
+		var fl := _welding_flash_meshes[i]
+		if fl == null or not is_instance_valid(fl):
+			continue
+		# High-frequency electric arc flicker with natural micro-pauses (0 dynamic lights!)
+		var phase := _anim_t * (17.5 + float(i) * 4.3) + float(i) * 2.1
+		var burst := sin(_anim_t * (1.35 + float(i) * 0.28) + float(i) * 1.7)
+		var arc_on := burst > -0.45
+		if arc_on:
+			var flicker := 0.55 + 0.45 * sin(phase) * cos(phase * 1.73)
+			var sc := lerpf(0.45, 1.38, clampf(flicker, 0.0, 1.0))
+			fl.visible = true
+			fl.scale = Vector3(sc, sc, sc)
+		else:
+			fl.visible = false
+
+
+# ==============================================================================
+# 8J. 6 ARTICULATED 17-BONE NAVAL ENGINEERS & MECHANICS (HumanoidRigHelper)
+#     Zero NavMesh overhead, cast_shadow = OFF, animated lightly when cam < 95m!
+# ==============================================================================
+func _spawn_dockyard_crew() -> void:
+	_dockyard_crew.clear()
+	var crew_root := Node3D.new()
+	crew_root.name = "DockyardCrewRoot"
+	crew_root.set_meta("no_batch", true)
+	add_child(crew_root)
+
+	# Naval blue coveralls palette (shared cached cloth PBR inside HumanoidRigHelper!)
+	var c_cov_top := Color(0.13, 0.26, 0.46)
+	var c_cov_bot := Color(0.10, 0.21, 0.38)
+	var c_accent := Color(0.92, 0.46, 0.10)  # Hi-vis safety harness/belt
+
+	# HumanoidRigHelper faces local -Z:
+	# -PI*0.5 faces +X (East), +PI*0.5 faces -X (West), PI faces +Z (South), 0.0 faces -Z (North)
+	var specs: Array[Dictionary] = [
+		{
+			"name": "DockyardWelderPort",
+			"pos": Vector3(296.45, 2.41, 49.0),
+			"yaw": -PI * 0.5,
+			"activity": "repair_weld",
+			"prop": "wrench",
+			"hardhat": "yellow",
+			"skin_tone": "tanned",
+			"phase_offset": 0.0,
+		},
+		{
+			"name": "DockyardWelderStbd",
+			"pos": Vector3(309.55, 4.41, 61.5),
+			"yaw": PI * 0.5,
+			"activity": "repair_weld",
+			"prop": "wrench",
+			"hardhat": "yellow",
+			"skin_tone": "medium",
+			"phase_offset": 1.3,
+		},
+		{
+			"name": "DockyardPropEngineer",
+			"pos": Vector3(305.2, 0.96, 27.5),
+			"yaw": PI,
+			"activity": "examine_med",
+			"prop": "clipboard",
+			"hardhat": "white",
+			"skin_tone": "fair",
+			"phase_offset": 2.4,
+		},
+		{
+			"name": "DockyardYardWelder",
+			"pos": Vector3(324.0, 2.85, 1.5),
+			"yaw": 0.0,
+			"activity": "repair_weld",
+			"prop": "wrench",
+			"hardhat": "yellow",
+			"skin_tone": "tanned",
+			"phase_offset": 3.7,
+		},
+		{
+			"name": "DockyardYardMechanic",
+			"pos": Vector3(332.0, 2.85, 1.2),
+			"yaw": 0.0,
+			"activity": "repair_weld",
+			"prop": "wrench",
+			"hardhat": "yellow",
+			"skin_tone": "deep",
+			"phase_offset": 4.9,
+		},
+		{
+			"name": "DockyardForeman",
+			"pos": Vector3(293.3, 7.20, 44.0),
+			"yaw": -PI * 0.65,
+			"activity": "examine_med",
+			"prop": "clipboard",
+			"hardhat": "white",
+			"skin_tone": "medium",
+			"phase_offset": 5.8,
+		},
+	]
+
+	for sp: Dictionary in specs:
+		var wnode := Node3D.new()
+		wnode.name = str(sp["name"])
+		wnode.position = sp["pos"] as Vector3
+		wnode.rotation.y = float(sp["yaw"])
+		wnode.set_meta("no_batch", true)
+		crew_root.add_child(wnode)
+
+		var rig: Dictionary = HumanoidRigHelper.build_character_rig(wnode, false, "male_adult")
+		if not rig.is_empty():
+			HumanoidRigHelper.apply_appearance(rig, {
+				"skin_tone": str(sp["skin_tone"]),
+				"shirt": c_cov_top,
+				"trousers": c_cov_bot,
+				"shoes": Color(0.11, 0.11, 0.12),
+				"accent": c_accent,
+				"short_sleeves": false,
+				"uniform_style": "civilian",
+				"hat": "none",
+			})
+			_attach_safety_hardhat(rig, str(sp["hardhat"]) == "white")
+			HumanoidRigHelper.set_prop(rig, str(sp["prop"]))
+			HumanoidRigHelper.apply_pose(rig, str(sp["activity"]), float(sp["phase_offset"]), 0.0, 1.0)
+			_set_crew_vis_and_shadow(wnode, 95.0)
+		_dockyard_crew.append({
+			"node": wnode,
+			"rig": rig,
+			"activity": str(sp["activity"]),
+			"phase_offset": float(sp["phase_offset"]),
+			"world_pos": sp["pos"] as Vector3,
+		})
+
+
+func _attach_safety_hardhat(rig: Dictionary, is_white: bool) -> void:
+	var holder := rig.get("hat_holder") as Node3D
+	if holder == null:
+		return
+	var mi := MeshInstance3D.new()
+	mi.name = "SafetyHardhat"
+	mi.mesh = _get_or_build_hardhat_mesh(is_white)
+	mi.position = Vector3(0.0, 0.146, 0.0)
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mi.visibility_range_end = 95.0
+	holder.add_child(mi)
+
+
+static func _get_or_build_hardhat_mesh(is_white: bool) -> ArrayMesh:
+	if is_white and _cached_hardhat_white != null:
+		return _cached_hardhat_white
+	if not is_white and _cached_hardhat_yellow != null:
+		return _cached_hardhat_yellow
+
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var col_shell := Color(0.94, 0.95, 0.96) if is_white else Color(0.95, 0.76, 0.12)
+	var col_band := Color(0.12, 0.24, 0.44) if is_white else Color(0.16, 0.17, 0.19)
+	# Sculpted industrial safety helmet dome + stiffening crown rib + front sun brim
+	Molniya12418Builder._st_sphere(st, Vector3(0.0, 0.035, 0.004), Vector3(0.122, 0.102, 0.132), col_shell, 12, 6)
+	Molniya12418Builder._st_box(st, Vector3(0.0, 0.122, 0.002), Vector3(0.036, 0.024, 0.165), col_shell)
+	Molniya12418Builder._st_cyl(st, Vector3(0.0, 0.004, 0.004), 0.130, 0.126, 0.022, col_band, 12)
+	Molniya12418Builder._st_box(st, Vector3(0.0, 0.006, -0.132), Vector3(0.155, 0.014, 0.068), col_shell, Vector3(0.14, 0.0, 0.0))
+
+	var mat := StandardMaterial3D.new()
+	mat.vertex_color_use_as_albedo = true
+	mat.albedo_color = Color.WHITE
+	mat.roughness = 0.72
+	mat.metallic_specular = 0.22
+	var mesh := st.commit()
+	if mesh != null and mesh.get_surface_count() > 0:
+		mesh.surface_set_material(0, mat)
+	if is_white:
+		_cached_hardhat_white = mesh
+	else:
+		_cached_hardhat_yellow = mesh
+	return mesh
+
+
+func _set_crew_vis_and_shadow(node: Node, vis_end: float) -> void:
+	if node is GeometryInstance3D:
+		var gi := node as GeometryInstance3D
+		gi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		gi.visibility_range_end = vis_end
+	for c: Node in node.get_children():
+		_set_crew_vis_and_shadow(c, vis_end)
+
+
+func _update_dockyard_crew(dt: float) -> void:
+	if _dockyard_crew.is_empty():
+		return
+	_crew_anim_accum += dt
+	if _crew_anim_accum < 0.05:
+		return
+	_crew_anim_accum = 0.0
+
+	var cam := get_viewport().get_camera_3d()
+	if cam == null:
+		return
+	var cam_pos := cam.global_position
+	var max_dist_sq := 95.0 * 95.0
+	for w: Dictionary in _dockyard_crew:
+		var rig: Dictionary = w["rig"] as Dictionary
+		if rig.is_empty():
+			continue
+		var wpos: Vector3 = w["world_pos"] as Vector3
+		if cam_pos.distance_squared_to(wpos) > max_dist_sq:
+			continue
+		var act: String = str(w["activity"])
+		var t_val: float = _anim_t + float(w["phase_offset"])
+		var look_yaw := sin(t_val * 0.65) * 0.32 if act == "examine_med" else 0.0
+		HumanoidRigHelper.apply_pose(rig, act, t_val, 0.0, 0.25, 0.0, look_yaw, 0.0)
 
 
 # ==============================================================================

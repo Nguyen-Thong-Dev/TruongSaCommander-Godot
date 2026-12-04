@@ -3,8 +3,8 @@ class_name DK1ResupplyHeli
 
 ## V5.0 Wave 6 — Daily Autonomous DK1/15 Naval Resupply Helicopter (VN-8618)
 ## Metal iOS 60 FPS Guardrails:
-## - Reuses res://assets/models/EC225_Heli.glb (zero asset bloat!) with Naval Transport Livery
-##   (Navy Blue / White / Crimson stripe), cast_shadow = OFF, 0 outdoor dynamic lights!
+## - Built with photorealistic EC225ModelBuilder ("navy_vn8618", < 7 Draw Calls) with Naval Transport Livery
+##   (White / Naval Blue / Crimson VN-8618 stripe), cast_shadow = OFF, 0 outdoor dynamic lights!
 ## - Dedicated non-colliding Island Pad at (156.0, 2.66, -266.0) (28m East of Commander's EC-225!)
 ## - Automatic daily sorties at 09:30 & 15:30 (tracked per day+slot) + on-demand trigger_supply_sortie_now()
 ## - 8 realistic phases: parked_island -> spool_up (6s) -> takeoff_island -> cruise_to_dk1 (72m, 36m/s)
@@ -76,12 +76,6 @@ var _rotor_audio_3d: AudioStreamPlayer3D = null
 var _local_rotor_wav: AudioStreamWAV = null
 var _is_headless: bool = false
 
-var _mat_navy: StandardMaterial3D = null
-var _mat_white: StandardMaterial3D = null
-var _mat_crimson: StandardMaterial3D = null
-var _mat_dark: StandardMaterial3D = null
-var _mat_glass: StandardMaterial3D = null
-
 
 func _ready() -> void:
 	_is_headless = (DisplayServer.get_name() == "headless")
@@ -91,7 +85,6 @@ func _ready() -> void:
 
 	global_position = PAD_TRUONG_SA_SUPPLY
 	_cur_yaw = PARKED_YAW_ISLAND
-	_init_livery_materials()
 	_build_visuals()
 	_setup_rotor_audio()
 	_apply_pose()
@@ -121,11 +114,6 @@ func _exit_tree() -> void:
 	_sling_cable = null
 	_sling_hook = null
 	_sling_cargo_node = null
-	_mat_navy = null
-	_mat_white = null
-	_mat_crimson = null
-	_mat_dark = null
-	_mat_glass = null
 
 
 # ==============================================================================
@@ -584,37 +572,8 @@ func _update_rotors_lights_and_audio(dt: float) -> void:
 
 
 # ==============================================================================
-# VISUAL ASSEMBLY (EC225_Heli.glb + VN-8618 Naval Blue/White/Crimson Livery + Sling)
+# VISUAL ASSEMBLY (EC225ModelBuilder "navy_vn8618" + Cargo Winch Sling)
 # ==============================================================================
-func _init_livery_materials() -> void:
-	_mat_navy = StandardMaterial3D.new()
-	_mat_navy.albedo_color = Color(0.08, 0.17, 0.34)
-	_mat_navy.roughness = 0.74
-	_mat_navy.metallic_specular = 0.22
-
-	_mat_white = StandardMaterial3D.new()
-	_mat_white.albedo_color = Color(0.90, 0.92, 0.94)
-	_mat_white.roughness = 0.76
-	_mat_white.metallic_specular = 0.22
-
-	_mat_crimson = StandardMaterial3D.new()
-	_mat_crimson.albedo_color = Color(0.76, 0.12, 0.14)
-	_mat_crimson.roughness = 0.74
-	_mat_crimson.metallic_specular = 0.22
-
-	_mat_dark = StandardMaterial3D.new()
-	_mat_dark.albedo_color = Color(0.14, 0.15, 0.17)
-	_mat_dark.roughness = 0.80
-	_mat_dark.metallic_specular = 0.20
-
-	_mat_glass = StandardMaterial3D.new()
-	_mat_glass.albedo_color = Color(0.07, 0.15, 0.23, 0.78)
-	_mat_glass.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	_mat_glass.roughness = 0.16
-	_mat_glass.metallic = 0.12
-	_mat_glass.metallic_specular = 0.42
-
-
 func _build_visuals() -> void:
 	_hull_root = Node3D.new()
 	_hull_root.name = "VN8618HullRoot"
@@ -634,41 +593,18 @@ func _build_visuals() -> void:
 	_hull_root.add_child(body)
 	_parked_col = col
 
-	var loaded := false
-	var res_path := "res://assets/models/EC225_Heli.glb"
-	if ResourceLoader.exists(res_path):
-		var packed := load(res_path) as PackedScene
-		if packed != null:
-			var inst := packed.instantiate() as Node3D
-			if inst != null:
-				inst.name = "EC225_VN8618_Model"
-				_hull_root.add_child(inst)
-				_apply_naval_transport_livery(inst)
-				_main_rotor = _find_node_by_name(inst, "MainRotorHub")
-				_tail_rotor = _find_node_by_name(inst, "TailRotorHub")
-				if _main_rotor != null:
-					_main_rotor.set_meta("no_batch", true)
-				if _tail_rotor != null:
-					_tail_rotor.set_meta("no_batch", true)
-				WorldBuilderUtils.batch_static_meshes(inst)
-				loaded = true
-
-	if not loaded:
-		_build_fallback_transport_heli(_hull_root)
-
-	if _main_rotor == null:
-		_main_rotor = _build_procedural_main_rotor(_hull_root, Vector3(0.0, 4.25, -0.65))
-	if _tail_rotor == null:
-		_tail_rotor = _build_procedural_tail_rotor(_hull_root, Vector3(-0.28, 3.65, 9.05))
-
-	# Batched 1-DC Naval Transport Crimson/White Livery Stripes along fuselage sides
-	_build_batched_transport_stripes(_hull_root)
+	var built: Dictionary = EC225ModelBuilder.spawn_ec225(_hull_root, "navy_vn8618")
+	var inst := built.get("root") as Node3D
+	if inst != null:
+		inst.name = "EC225_VN8618_Model"
+	_main_rotor = built.get("main_rotor") as Node3D
+	_tail_rotor = built.get("tail_rotor") as Node3D
 
 	# Crisp "VN-8618" side tail/fuselage markings (culled cleanly > 70m!)
 	for sx: float in [-1.0, 1.0]:
 		var lbl := Label3D.new()
 		lbl.text = "VN-8618"
-		lbl.position = Vector3(sx * 1.28, 1.92, -1.65)
+		lbl.position = Vector3(sx * 1.22, 1.92, -1.65)
 		lbl.rotation.y = PI * 0.5 if sx > 0.0 else -PI * 0.5
 		lbl.font_size = 56
 		lbl.pixel_size = 0.0048
@@ -816,31 +752,6 @@ func _build_cargo_sling_rig(parent: Node3D) -> void:
 	_sling_cargo_node.add_child(cmi)
 
 
-func _build_batched_transport_stripes(parent: Node3D) -> void:
-	var st := SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var c_crimson := Color(0.76, 0.12, 0.14)
-	var c_white := Color(0.92, 0.94, 0.96)
-	for sx: float in [-1.0, 1.0]:
-		_append_colored_box(st, Transform3D(Basis.IDENTITY, Vector3(sx * 1.24, 1.48, -0.60)), Vector3(0.04, 0.24, 6.20), c_crimson)
-		_append_colored_box(st, Transform3D(Basis.IDENTITY, Vector3(sx * 1.24, 1.72, -0.60)), Vector3(0.04, 0.16, 5.80), c_white)
-	var mat := StandardMaterial3D.new()
-	mat.vertex_color_use_as_albedo = true
-	mat.roughness = 0.74
-	mat.metallic_specular = 0.22
-	var mesh := st.commit()
-	if mesh != null and mesh.get_surface_count() > 0:
-		mesh.surface_set_material(0, mat)
-	var mi := MeshInstance3D.new()
-	mi.name = "VN8618NavalStripes"
-	mi.mesh = mesh
-	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	mi.visibility_range_end = 140.0
-	mi.visibility_range_end_margin = 16.0
-	mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
-	parent.add_child(mi)
-
-
 func _append_colored_box(st: SurfaceTool, xform: Transform3D, sz: Vector3, col: Color) -> void:
 	var bm := BoxMesh.new()
 	bm.size = sz
@@ -854,85 +765,6 @@ func _append_colored_box(st: SurfaceTool, xform: Transform3D, sz: Vector3, col: 
 		st.set_color(col)
 		st.set_normal((n_basis * nrms[vi]).normalized())
 		st.add_vertex(xform * verts[vi])
-
-
-func _apply_naval_transport_livery(root_node: Node) -> void:
-	var stack: Array[Node] = [root_node]
-	while not stack.is_empty():
-		var n: Node = stack.pop_back()
-		if n is MeshInstance3D:
-			var mi := n as MeshInstance3D
-			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-			var aabb := mi.get_aabb()
-			var max_dim := maxf(aabb.size.x, maxf(aabb.size.y, aabb.size.z))
-			if max_dim < 1.6:
-				mi.visibility_range_end = 135.0 if max_dim >= 0.65 else 85.0
-				mi.visibility_range_end_margin = 14.0
-				mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
-			if mi.mesh != null:
-				var n_lower := mi.name.to_lower()
-				var surf_cnt := mi.mesh.get_surface_count()
-				for si in range(surf_cnt):
-					var orig_mat := mi.get_active_material(si)
-					var m_name := orig_mat.resource_name.to_lower() if orig_mat != null else ""
-					var override_mat: Material = _mat_navy
-					if n_lower.contains("glass") or n_lower.contains("window") or m_name.contains("glass") or m_name.contains("wind"):
-						override_mat = _mat_glass
-					elif n_lower.contains("rotor") or n_lower.contains("blade") or n_lower.contains("wheel") or n_lower.contains("tire") or m_name.contains("rubber") or m_name.contains("dark"):
-						override_mat = _mat_dark
-					elif n_lower.contains("tail") or n_lower.contains("fin") or n_lower.contains("stripe") or m_name.contains("orange") or m_name.contains("red") or m_name.contains("accent"):
-						override_mat = _mat_crimson
-					elif n_lower.contains("roof") or n_lower.contains("upper") or n_lower.contains("cabin") or m_name.contains("white"):
-						override_mat = _mat_white
-					elif orig_mat is BaseMaterial3D:
-						var bm := orig_mat as BaseMaterial3D
-						if bm.transparency != BaseMaterial3D.TRANSPARENCY_DISABLED or bm.albedo_color.a < 0.85:
-							override_mat = _mat_glass
-						else:
-							var c := bm.albedo_color
-							var lum := c.r * 0.3 + c.g * 0.59 + c.b * 0.11
-							if lum < 0.22:
-								override_mat = _mat_dark
-							elif c.r > 0.55 and c.g < 0.42 and c.b < 0.35:
-								override_mat = _mat_crimson
-							elif lum > 0.62:
-								override_mat = _mat_white
-							else:
-								override_mat = _mat_navy
-					mi.set_surface_override_material(si, override_mat)
-		for c in n.get_children():
-			stack.push_back(c)
-
-
-func _build_fallback_transport_heli(parent: Node3D) -> void:
-	WorldBuilderUtils.add_box(parent, Vector3(0.0, 1.85, -1.2), Vector3(2.45, 2.2, 8.6), _mat_white, false, false)
-	WorldBuilderUtils.add_box(parent, Vector3(0.0, 1.15, -1.2), Vector3(2.50, 0.72, 8.4), _mat_navy, false, false)
-	WorldBuilderUtils.add_box(parent, Vector3(0.0, 2.25,  5.8), Vector3(0.75, 0.85, 6.8), _mat_navy, false, false)
-	WorldBuilderUtils.add_box(parent, Vector3(0.0, 3.35,  8.9), Vector3(0.28, 2.4, 1.5), _mat_crimson, false, false)
-	WorldBuilderUtils.add_box(parent, Vector3(0.0, 1.92, -5.0), Vector3(2.05, 0.92, 1.3), _mat_glass, false, false)
-
-
-func _build_procedural_main_rotor(parent: Node3D, pos: Vector3) -> Node3D:
-	var mr := Node3D.new()
-	mr.name = "MainRotorHub"
-	mr.position = pos
-	parent.add_child(mr)
-	WorldBuilderUtils.add_cylinder(mr, Vector3.ZERO, 0.30, 0.34, 0.30, _mat_dark, false, false, 10)
-	for bi in range(5):
-		var ang := (float(bi) / 5.0) * TAU
-		var bl := WorldBuilderUtils.add_box(mr, Vector3(cos(ang) * 3.6, 0.0, sin(ang) * 3.6), Vector3(7.2, 0.06, 0.38), _mat_dark, false, false)
-		bl.rotation.y = -ang
-	return mr
-
-
-func _build_procedural_tail_rotor(parent: Node3D, pos: Vector3) -> Node3D:
-	var tr := Node3D.new()
-	tr.name = "TailRotorHub"
-	tr.position = pos
-	parent.add_child(tr)
-	WorldBuilderUtils.add_box(tr, Vector3.ZERO, Vector3(0.05, 2.8, 0.18), _mat_dark, false, false)
-	WorldBuilderUtils.add_box(tr, Vector3.ZERO, Vector3(0.05, 0.18, 2.8), _mat_dark, false, false)
-	return tr
 
 
 func _add_nav_lamp(parent: Node3D, pos: Vector3, rad: float, mat: Material) -> void:
@@ -950,17 +782,6 @@ func _add_nav_lamp(parent: Node3D, pos: Vector3, rad: float, mat: Material) -> v
 	mi.visibility_range_end_margin = 20.0
 	mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
 	parent.add_child(mi)
-
-
-func _find_node_by_name(root_node: Node, target: String) -> Node3D:
-	var stack: Array[Node] = [root_node]
-	while not stack.is_empty():
-		var n: Node = stack.pop_back()
-		if n is Node3D and n.name == target:
-			return n as Node3D
-		for c in n.get_children():
-			stack.push_back(c)
-	return null
 
 
 # ==============================================================================

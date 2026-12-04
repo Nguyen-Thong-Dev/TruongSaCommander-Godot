@@ -10,20 +10,22 @@ class_name CSB8002ModelBuilder
 ## - High-res conformal livery atlas (1 DC): bold diagonal Navy + Orange-Red Coast Guard stripes w/ shield emblem,
 ##   crisp "CSB 8002" bow & transom hull markings, "VIETNAM COAST GUARD", "CẢNH SÁT BIỂN VIỆT NAM",
 ##   prominent Red-Gold Vietnamese national flags on twin outboard-angled aerodynamic funnels, crisp Helideck "H".
-## - Aerodynamic 2-tier sloped forward superstructure, reverse-raked anti-glare 270-deg panoramic bridge windows
+## - Aerodynamic 2-tier sloped forward superstructure + intermediate Deck 2 tier (Y=8.34..11.36m),
+##   raised 360-deg reverse-raked anti-glare panoramic glass bridge (floor Y=11.40m, glass 12.48..13.92m, roof 14.08..14.40m)
 ##   w/ slim mullions & 4 wipers, cantilevered bridge wings w/ control pedestals & emissive red/green nav lights,
 ##   2-tier exterior deck railings, iconic 3-tier Damen slim lattice radar mast w/ 2 rotating X/S-band scanners,
-##   2 white SATCOM radomes, whip antennas, open boat bays w/ sculpted orange RHIBs & davit cranes,
-##   sharper twin 23mm turrets, twin red bridge-roof fire monitors, and angled helideck safety perimeter netting.
+##   2 white SATCOM radomes, whip antennas, lowered twin outboard-angled funnels (casing 12.15m / exhaust 12.85m),
+##   open boat bays w/ sculpted orange RHIBs & davit cranes, sharper twin 23mm turrets, twin red bridge-roof fire monitors,
+##   and angled helideck safety perimeter netting.
 ## - Compartment 1 Authentic Damen Integrated Bridge System (IBS) Interior:
 ##   U-shaped steel grey-blue wraparound bridge console w/ 6 distinct crisp procedural ImageTexture displays
 ##   (ECDIS Truong Sa, Surface Radar PPI, Twin MTU Engines & Props, Bow/Helideck CCTV, Fire & Water Cannon, Meteo/Wind),
 ##   Overhead Bridge Console (SPD/HDG/RUD/WND), animated helm wheel + twin animated EOT throttle levers (eot_lever_l/r),
 ##   emissive backlit LED indicator strips, VHF radio handset & intercom, Paper Chart Table w/ East Sea chart,
-##   parallel ruler, brass dividers & compact hooded chart lamp, 2 leather captain/watch-officer chairs,
-##   binoculars on window sill, and SOLAS lifebuoy + spare lifejacket locker on aft bulkhead.
-## - Seamless 3-Compartment Walkable Interior preserved:
-##   Bridge (Y=8.40) <-> Stairs <-> CIC (Y=5.20) <-> Officers' Lounge / Medbay (Y=5.20) <-> Helideck (Y=4.60)
+##   parallel ruler, brass dividers & compact hooded chart lamp, compact aft flight-deck/heli-ops console desk (Y<=12.44m),
+##   2 leather captain/watch-officer chairs, binoculars on window sill, and SOLAS lifebuoy + spare lifejacket locker.
+## - Seamless 3-Compartment Walkable Interior w/ 2-Flight Staircase preserved:
+##   Bridge (Y=11.40) <-> Flight 2 <-> Deck 2 Landing (Y=8.40) <-> Flight 1 <-> CIC (Y=5.20) <-> Lounge/Medbay (Y=5.20) <-> Helideck (Y=4.60)
 ##   + Side Boarding Galleries (Y=4.65) aligned to Finger Pier 3 East!
 ## - Metal iOS 60 FPS Guardrails: ~13-16 active Draw Calls, cast_shadow = OFF, matte PBR (roughness 0.72-0.84,
 ##   metallic_specular 0.18-0.24), max 2 short-range interior OmniLight3Ds (OFF when outside), zero emojis.
@@ -111,7 +113,7 @@ static func _get_glass_mat() -> StandardMaterial3D:
 	if _cached_glass_mat != null:
 		return _cached_glass_mat
 	var m := StandardMaterial3D.new()
-	m.albedo_color = Color(0.24, 0.42, 0.52, 0.22)
+	m.albedo_color = Color(0.24, 0.42, 0.52, 0.20)
 	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	m.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
 	m.cull_mode = BaseMaterial3D.CULL_DISABLED
@@ -243,8 +245,8 @@ static func build_vessel(parent: Node3D) -> Dictionary:
 	model_root.add_child(livery_mi)
 
 	# 3. Seamless Interior Split:
-	#    - Bridge IBS Interior + IBS Screens stay on model_root (visible through 270-deg panoramic glass, culled >75m)
-	#    - LowerInteriorGroup (CIC, Lounge/Medbay, internal stairs, lower screens/LEDs, CIC/Medic NPCs)
+	#    - Bridge IBS Interior + IBS Screens stay on model_root (visible through 360-deg panoramic glass, culled >75m)
+	#    - LowerInteriorGroup (CIC, Lounge/Medbay, Flight 1 stairs, lower screens/LEDs, CIC/Medic NPCs)
 	#      starts HIDDEN and turns visible ONLY when player boards / walks on CSB 8002
 	var interior_mi := MeshInstance3D.new()
 	interior_mi.name = "CSB_BridgeInterior"
@@ -264,7 +266,7 @@ static func build_vessel(parent: Node3D) -> Dictionary:
 	lower_int_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	lower_interior_group.add_child(lower_int_mi)
 
-	# 4. Panoramic 270-deg Reverse-Raked Anti-Glare Bridge Glass & Porthole Windows (1 DC)
+	# 4. Panoramic 360-deg Reverse-Raked Anti-Glare Bridge Glass & Porthole Windows (1 DC)
 	var glass_mi := MeshInstance3D.new()
 	glass_mi.name = "CSB_BridgeAndPortholeGlass"
 	glass_mi.mesh = _get_or_build_glass_mesh()
@@ -300,8 +302,8 @@ static func build_vessel(parent: Node3D) -> Dictionary:
 	lower_emissive_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	lower_interior_group.add_child(lower_emissive_mi)
 
-	# 7. Waving Vietnam National Flag atop 3-Tier Damen Lattice Radar Mast (1 DC)
-	var flag: MeshInstance3D = WorldBuilderUtils.add_vietnam_flag(model_root, Vector3(0.0, 21.85, -3.55), 2.30, 1.54, false)
+	# 7. Waving Vietnam National Flag atop 3-Tier Damen Lattice Radar Mast (+3.00m raised with Bridge/Mast, 1 DC)
+	var flag: MeshInstance3D = WorldBuilderUtils.add_vietnam_flag(model_root, Vector3(0.0, 24.85, -3.55), 2.30, 1.54, false)
 	flag.name = "CSB_MastVietnamFlag"
 	flag.rotation.y = -PI * 0.5
 	flag.visibility_range_end = 680.0
@@ -310,15 +312,15 @@ static func build_vessel(parent: Node3D) -> Dictionary:
 	var tl: Dictionary = _spawn_23mm_turret(model_root, "TurretLeft", Vector3(-3.20, 6.50, -15.50))
 	var tr: Dictionary = _spawn_23mm_turret(model_root, "TurretRight", Vector3( 3.20, 6.50, -15.50))
 
-	# 9. Twin Red Fire-Fighting Water Cannons (Monitors) atop Bridge Roof (x = +-2.80, y = 11.55, z = -7.60)
-	var wcl: Dictionary = _spawn_water_cannon(model_root, "WaterCannonL", Vector3(-2.80, 11.55, -7.60))
-	var wcr: Dictionary = _spawn_water_cannon(model_root, "WaterCannonR", Vector3( 2.80, 11.55, -7.60))
+	# 9. Twin Red Fire-Fighting Water Cannons (Monitors) atop Raised Bridge Roof (x = +-2.80, y = 14.55, z = -7.60)
+	var wcl: Dictionary = _spawn_water_cannon(model_root, "WaterCannonL", Vector3(-2.80, 14.55, -7.60))
+	var wcr: Dictionary = _spawn_water_cannon(model_root, "WaterCannonR", Vector3( 2.80, 14.55, -7.60))
 
-	# 10. Two Rotating Horizontal X/S-Band Radar Scanners atop 3-Tier Damen Lattice Mast
+	# 10. Two Rotating Horizontal X/S-Band Radar Scanners atop Raised 3-Tier Damen Lattice Mast (+3.00m)
 	var radars: Array[Node3D] = []
 	var radar_positions: Array[Array] = [
-		["RadarLower_XBand", Vector3(0.0, 15.65, -6.05), 0.90],
-		["RadarUpper_SBand", Vector3(0.0, 19.25, -5.20), 1.15],
+		["RadarLower_XBand", Vector3(0.0, 18.65, -6.05), 0.90],
+		["RadarUpper_SBand", Vector3(0.0, 22.25, -5.20), 1.15],
 	]
 	for rp: Array in radar_positions:
 		var r_piv := Node3D.new()
@@ -371,10 +373,10 @@ static func build_vessel(parent: Node3D) -> Dictionary:
 		rud_piv.add_child(rud_mi)
 		rudders.append(rud_piv)
 
-	# 12A. Animated Bridge Electronic Steering Wheel Pivot (inside Comp 1 IBS Bridge)
+	# 12A. Animated Bridge Electronic Steering Wheel Pivot (inside Raised Comp 1 IBS Bridge, +3.00m)
 	var helm_wheel := Node3D.new()
 	helm_wheel.name = "BridgeHelmWheel"
-	helm_wheel.position = Vector3(0.0, 9.38, -7.36)
+	helm_wheel.position = Vector3(0.0, 12.38, -7.36)
 	helm_wheel.rotation.x = 0.38
 	model_root.add_child(helm_wheel)
 	var wheel_mi := MeshInstance3D.new()
@@ -384,10 +386,10 @@ static func build_vessel(parent: Node3D) -> Dictionary:
 	wheel_mi.visibility_range_end = 45.0
 	helm_wheel.add_child(wheel_mi)
 
-	# 12B. Animated Twin EOT Throttle Levers (Port & Starboard MTU Engines, pitch live with throttle/speed!)
+	# 12B. Animated Twin EOT Throttle Levers (Port & Starboard MTU Engines, raised +3.00m!)
 	var eot_lever_l := Node3D.new()
 	eot_lever_l.name = "BridgeEOTLeverL"
-	eot_lever_l.position = Vector3(0.51, 9.52, -7.56)
+	eot_lever_l.position = Vector3(0.51, 12.52, -7.56)
 	model_root.add_child(eot_lever_l)
 	var eot_mi_l := MeshInstance3D.new()
 	eot_mi_l.name = "BridgeEOTLeverMeshL"
@@ -398,7 +400,7 @@ static func build_vessel(parent: Node3D) -> Dictionary:
 
 	var eot_lever_r := Node3D.new()
 	eot_lever_r.name = "BridgeEOTLeverR"
-	eot_lever_r.position = Vector3(0.65, 9.52, -7.56)
+	eot_lever_r.position = Vector3(0.65, 12.52, -7.56)
 	model_root.add_child(eot_lever_r)
 	var eot_mi_r := MeshInstance3D.new()
 	eot_mi_r.name = "BridgeEOTLeverMeshR"
@@ -410,7 +412,7 @@ static func build_vessel(parent: Node3D) -> Dictionary:
 	# 13. Max 2 Short-Range Interior OmniLight3Ds (shadow_enabled = false, visible = false when outside!)
 	var interior_lights: Array[OmniLight3D] = []
 	var light_specs: Array[Array] = [
-		["BridgeInteriorLight", Vector3(0.0, 10.65, -5.20), Color(0.95, 0.97, 1.0), 1.25, model_root],
+		["BridgeInteriorLight", Vector3(0.0, 13.65, -5.20), Color(0.95, 0.97, 1.0), 1.25, model_root],
 		["CICLoungeInteriorLight", Vector3(0.0, 7.65, 5.80), Color(0.94, 0.97, 1.0), 1.40, lower_interior_group],
 	]
 	for ls: Array in light_specs:
@@ -446,15 +448,19 @@ static func build_vessel(parent: Node3D) -> Dictionary:
 	hull_sb.add_child(hull_col)
 	model_root.add_child(hull_sb)
 
-	# 16. Seamless 3-Compartment Walk Zones, Stairs & Furniture Blockers (preserved 100% + IBS Chart Table)
+	# 16. Seamless 3-Compartment Walk Zones, 2-Flight Stairs & Furniture Blockers (Bridge Y=11.40 <-> Deck 2 Y=8.40 <-> CIC Y=5.20)
 	var walk_zones: Array[Dictionary] = [
-		# [M9] Comp 1 Panoramic Damen IBS Bridge (min_z clamped to -6.85 -> 0 console clipping!) + Bridge Wings
-		{"id": "bridge_main",          "min_x": -4.05, "max_x":  4.05, "min_z": -6.85, "max_z": -2.00, "floor_y": 8.40},
-		{"id": "bridge_wing_port",     "min_x": -6.15, "max_x": -4.45, "min_z": -7.15, "max_z": -3.75, "floor_y": 8.40},
-		{"id": "bridge_wing_stbd",     "min_x":  4.45, "max_x":  6.15, "min_z": -7.15, "max_z": -3.75, "floor_y": 8.40},
-		{"id": "bridge_door_port",     "min_x": -4.55, "max_x": -3.95, "min_z": -6.25, "max_z": -4.55, "floor_y": 8.40},
-		{"id": "bridge_door_stbd",     "min_x":  3.95, "max_x":  4.55, "min_z": -6.25, "max_z": -4.55, "floor_y": 8.40},
-		# Comp 2 CIC split cleanly around Bridge<->CIC stairwell footprint (x in [1.85..3.65], z in [-2.25..1.45])
+		# Comp 1 Raised 360-deg Panoramic Damen IBS Bridge (Y=11.40, split cleanly around SE Flight 2 stairwell x in [1.74..3.26], z in [-5.55..-2.15])
+		{"id": "bridge_main_port",     "min_x": -4.05, "max_x":  1.70, "min_z": -6.85, "max_z": -2.05, "floor_y": 11.40},
+		{"id": "bridge_main_fwd",      "min_x":  1.65, "max_x":  4.05, "min_z": -6.85, "max_z": -5.50, "floor_y": 11.40},
+		{"id": "bridge_main_stbd",     "min_x":  3.30, "max_x":  4.05, "min_z": -5.55, "max_z": -2.05, "floor_y": 11.40},
+		{"id": "bridge_wing_port",     "min_x": -6.15, "max_x": -4.45, "min_z": -7.15, "max_z": -3.75, "floor_y": 11.40},
+		{"id": "bridge_wing_stbd",     "min_x":  4.45, "max_x":  6.15, "min_z": -7.15, "max_z": -3.75, "floor_y": 11.40},
+		{"id": "bridge_door_port",     "min_x": -4.55, "max_x": -3.95, "min_z": -6.25, "max_z": -4.55, "floor_y": 11.40},
+		{"id": "bridge_door_stbd",     "min_x":  3.95, "max_x":  4.55, "min_z": -6.25, "max_z": -4.55, "floor_y": 11.40},
+		# Intermediate Deck 2 Stairwell Landing connecting Flight 1 (5.20->8.40) and Flight 2 (8.40->11.40)
+		{"id": "deck2_landing",        "min_x":  1.75, "max_x":  4.15, "min_z": -3.40, "max_z": -2.15, "floor_y": 8.40},
+		# Comp 2 CIC split cleanly around Flight 1 stairwell footprint (x in [1.85..3.65], z in [-2.25..1.45])
 		{"id": "cic_main_port",        "min_x": -3.95, "max_x":  1.82, "min_z": -3.80, "max_z":  5.82, "floor_y": 5.20},
 		{"id": "cic_main_aft",         "min_x":  1.78, "max_x":  3.95, "min_z":  1.40, "max_z":  5.82, "floor_y": 5.20},
 		# Central doorway connecting CIC (max_z=5.82) <-> Comp 3 Lounge/Medbay (min_z=6.18)
@@ -469,38 +475,45 @@ static func build_vessel(parent: Node3D) -> Dictionary:
 	]
 
 	var stairs: Array[Dictionary] = [
-		{"id": "stairs_bridge_cic",   "min_x":  1.85, "max_x":  3.65, "z_a": -2.25, "y_a": 8.40, "z_b":  1.50, "y_b": 5.20},
-		{"id": "stairs_aft_helideck", "min_x": -1.30, "max_x":  1.30, "z_a": 16.00, "y_a": 5.20, "z_b": 19.05, "y_b": 4.60},
-		{"id": "stairs_stbd_gangway", "min_x":  4.40, "max_x":  5.85, "z_a":  2.15, "y_a": 5.20, "z_b":  0.80, "y_b": 4.65},
-		{"id": "stairs_port_gangway", "min_x": -5.85, "max_x": -4.40, "z_a":  2.15, "y_a": 5.20, "z_b":  0.80, "y_b": 4.65},
+		{"id": "stairs_bridge_cic",   "min_x":  1.85, "max_x":  3.65, "z_a": -2.25, "y_a":  8.40, "z_b":  1.50, "y_b":  5.20},
+		{"id": "stairs_deck2_bridge", "min_x":  1.82, "max_x":  3.18, "z_a": -3.20, "y_a":  8.40, "z_b": -5.55, "y_b": 11.40},
+		{"id": "stairs_aft_helideck", "min_x": -1.30, "max_x":  1.30, "z_a": 16.00, "y_a":  5.20, "z_b": 19.05, "y_b":  4.60},
+		{"id": "stairs_stbd_gangway", "min_x":  4.40, "max_x":  5.85, "z_a":  2.15, "y_a":  5.20, "z_b":  0.80, "y_b":  4.65},
+		{"id": "stairs_port_gangway", "min_x": -5.85, "max_x": -4.40, "z_a":  2.15, "y_a":  5.20, "z_b":  0.80, "y_b":  4.65},
 	]
 
 	var walk_blockers: Array[Dictionary] = [
-		# [M9] 2 Bridge Captain & Watch-Officer Leather Chairs at (-1.62, 8.40, -6.72) & (+1.62, 8.40, -6.72)
-		{"id": "bridge_chair_port",        "min_x": -2.06, "max_x": -1.18, "min_z": -7.12, "max_z": -6.26, "min_y": 8.00, "max_y": 10.60},
-		{"id": "bridge_chair_stbd",        "min_x":  1.18, "max_x":  2.06, "min_z": -7.12, "max_z": -6.26, "min_y": 8.00, "max_y": 10.60},
-		# Bridge Aft-Port Paper Chart Table at (-2.45, 8.40, -2.85)
-		{"id": "bridge_chart_table",       "min_x": -3.62, "max_x": -1.28, "min_z": -3.48, "max_z": -2.18, "min_y": 8.00, "max_y": 10.60},
-		# Bridge Aft Bulkhead Spare Lifejacket Locker at (-0.62, 8.40, -2.30)
-		{"id": "bridge_lifejacket_locker", "min_x": -1.18, "max_x": -0.06, "min_z": -2.62, "max_z": -1.92, "min_y": 8.00, "max_y": 10.60},
+		# 2 Bridge Captain & Watch-Officer Leather Chairs at (-1.62, 11.40, -6.72) & (+1.62, 11.40, -6.72)
+		{"id": "bridge_chair_port",        "min_x": -2.06, "max_x": -1.18, "min_z": -7.12, "max_z": -6.26, "min_y": 11.00, "max_y": 13.60},
+		{"id": "bridge_chair_stbd",        "min_x":  1.18, "max_x":  2.06, "min_z": -7.12, "max_z": -6.26, "min_y": 11.00, "max_y": 13.60},
+		# Bridge Aft-Port Paper Chart Table at (-2.45, 11.40, -2.85)
+		{"id": "bridge_chart_table",       "min_x": -3.62, "max_x": -1.28, "min_z": -3.48, "max_z": -2.18, "min_y": 11.00, "max_y": 13.60},
+		# Bridge Aft Bulkhead Spare Lifejacket Locker at (-0.62, 11.40, -2.30)
+		{"id": "bridge_lifejacket_locker", "min_x": -1.18, "max_x": -0.06, "min_z": -2.62, "max_z": -1.92, "min_y": 11.00, "max_y": 13.60},
+		# Bridge Aft Flight-Deck / Helicopter-Ops Control Console Desk at (+0.85, 11.40, -2.36)
+		{"id": "bridge_aft_heli_console",  "min_x":  0.14, "max_x":  1.56, "min_z": -2.74, "max_z": -1.96, "min_y": 11.00, "max_y": 13.60},
+		# Low Glass Safety Railings bordering SE Flight 2 Stairwell Opening (strictly Bridge-level min_y=10.90!)
+		{"id": "bridge_stair_rail_in",     "min_x":  1.68, "max_x":  1.81, "min_z": -5.52, "max_z": -2.05, "min_y": 10.90, "max_y": 13.60},
+		{"id": "bridge_stair_rail_out",    "min_x":  3.19, "max_x":  3.31, "min_z": -5.52, "max_z": -2.05, "min_y": 10.90, "max_y": 13.60},
 		# Central CIC Tactical East Sea Sandtable at (-0.40, 5.20, -1.20) + SAR HeliOps Console at (-2.35, 5.20, +4.35)
-		{"id": "cic_sandtable",            "min_x": -1.48, "max_x":  0.68, "min_z": -2.04, "max_z": -0.36, "min_y": 4.80, "max_y": 6.60},
-		{"id": "cic_heli_console",         "min_x": -3.35, "max_x": -1.35, "min_z":  3.88, "max_z":  4.96, "min_y": 4.80, "max_y": 7.00},
-		# [M9] Comp 3 Officers' Lounge Table, Chairs & Sofa (starboard x in [1.22..4.05], z in [9.45..12.15])
-		{"id": "lounge_table_sofa",        "min_x":  1.22, "max_x":  4.05, "min_z":  9.45, "max_z": 12.15, "min_y": 4.80, "max_y": 6.60},
-		# [M9] Comp 3 Rescue Medbay 2 Medical Beds & Medical Supply Cabinet (port side)
-		{"id": "medbay_bed_fwd",           "min_x": -4.05, "max_x": -2.02, "min_z":  8.08, "max_z":  9.22, "min_y": 4.80, "max_y": 6.60},
-		{"id": "medbay_cabinet",           "min_x": -4.05, "max_x": -3.08, "min_z": 10.42, "max_z": 11.58, "min_y": 4.80, "max_y": 7.20},
-		{"id": "medbay_bed_aft",           "min_x": -4.05, "max_x": -2.02, "min_z": 12.88, "max_z": 14.02, "min_y": 4.80, "max_y": 6.60},
+		{"id": "cic_sandtable",            "min_x": -1.48, "max_x":  0.68, "min_z": -2.04, "max_z": -0.36, "min_y":  4.80, "max_y":  6.60},
+		{"id": "cic_heli_console",         "min_x": -3.35, "max_x": -1.35, "min_z":  3.88, "max_z":  4.96, "min_y":  4.80, "max_y":  7.00},
+		# Comp 3 Officers' Lounge Table, Chairs & Sofa (starboard x in [1.22..4.05], z in [9.45..12.15])
+		{"id": "lounge_table_sofa",        "min_x":  1.22, "max_x":  4.05, "min_z":  9.45, "max_z": 12.15, "min_y":  4.80, "max_y":  6.60},
+		# Comp 3 Rescue Medbay 2 Medical Beds & Medical Supply Cabinet (port side)
+		{"id": "medbay_bed_fwd",           "min_x": -4.05, "max_x": -2.02, "min_z":  8.08, "max_z":  9.22, "min_y":  4.80, "max_y":  6.60},
+		{"id": "medbay_cabinet",           "min_x": -4.05, "max_x": -3.08, "min_z": 10.42, "max_z": 11.58, "min_y":  4.80, "max_y":  7.20},
+		{"id": "medbay_bed_aft",           "min_x": -4.05, "max_x": -2.02, "min_z": 12.88, "max_z": 14.02, "min_y":  4.80, "max_y":  6.60},
 	]
 
 	var interact_points: Dictionary = {
-		"helm": Vector3(0.0, 8.40, -6.55),
-		"chart_table": Vector3(-2.35, 8.40, -3.85),
+		"helm": Vector3(0.0, 11.40, -6.55),
+		"chart_table": Vector3(-2.35, 11.40, -3.85),
+		"bridge_heli_ops": Vector3(0.85, 11.40, -3.05),
 		"heli_ops": Vector3(-1.55, 5.20, 3.60),
 		"gangway_deck": Vector3(5.20, 4.65, -0.50),
-		"bridge_cam": Vector3(1.05, 10.36, -5.35),
-		"walk_spawn": Vector3(0.0, 8.40, -5.00),
+		"bridge_cam": Vector3(1.05, 13.36, -5.35),
+		"walk_spawn": Vector3(0.0, 11.40, -5.00),
 	}
 
 	return {
@@ -714,7 +727,7 @@ static func _spawn_coast_guard_crew(deck_parent: Node3D, lower_parent: Node3D) -
 	var specs: Array[Dictionary] = [
 		{
 			"role": "helmsman",
-			"pos": Vector3(0.0, 8.40, -6.72),
+			"pos": Vector3(0.0, 11.40, -6.72),
 			"yaw": 0.0,
 			"seated": false,
 			"init_pose": "idle",
@@ -732,7 +745,7 @@ static func _spawn_coast_guard_crew(deck_parent: Node3D, lower_parent: Node3D) -
 		},
 		{
 			"role": "lookout",
-			"pos": Vector3(5.40, 8.40, -5.50),
+			"pos": Vector3(5.40, 11.40, -5.50),
 			"yaw": 0.0,
 			"seated": false,
 			"init_pose": "idle",
@@ -1350,115 +1363,146 @@ static func _get_or_build_hull_mesh() -> ArrayMesh:
 		# 2-Tier exterior deck railings along Upper Weather Deck flanking superstructure (Y = 8.42)
 		_add_2tier_railing(st, Vector3(side_sign * 5.82, 8.42, -2.00), Vector3(side_sign * 5.82, 8.42, 11.30), 0.96, 7, c_rail_metal)
 
-	# Upper Weather Deck Slab over Comp 2 & Comp 3 (leaves Bridge stairwell x in [1.75..3.75], z in [-2.4..+1.6] OPEN!)
+	# Upper Weather Deck Slab over Comp 2 & Comp 3 (leaves Flight 1 stairwell x in [1.75..3.75], z in [-2.4..+1.6] OPEN!)
 	_st_box(st, Vector3(0.0, 8.30, 9.15), Vector3(11.70, 0.24, 14.70), c_foredeck)
-	# Bridge aft stairwell house & port equipment bay
-	_st_box(st, Vector3( 4.10, 9.78, -0.08), Vector3(0.26, 2.88, 3.85), c_white)
-	_st_box(st, Vector3( 1.68, 9.78, -0.08), Vector3(0.22, 2.88, 3.85), c_white)
-	_st_box(st, Vector3( 2.89, 9.78,  1.80), Vector3(2.60, 2.88, 0.24), c_white)
-	_st_box(st, Vector3( 2.89, 11.22, -0.08), Vector3(2.65, 0.24, 3.90), c_white_hi)
+	# Intermediate Deck 2 Tier (Y = 8.34..11.36m):
+	# - Port Equipment Bay & Starboard Stairwell House stay strictly <= 11.36m behind z=-1.96 -> 100% unobstructed aft Bridge glass!
+	# - Forward Deck 2 Deckhouse supports Raised Bridge (Y=11.40m) & Cantilevered Bridge Wing struts, leaving hollow shaft for Deck 2 Landing + Flight 2!
+	_st_box(st, Vector3( 4.26, 9.78, -0.02), Vector3(0.26, 2.88, 3.88), c_white)
+	_st_box(st, Vector3( 1.68, 9.78, -0.02), Vector3(0.22, 2.88, 3.88), c_white)
+	_st_box(st, Vector3( 2.97, 9.78,  1.80), Vector3(2.82, 2.88, 0.24), c_white)
+	_st_box(st, Vector3( 2.97, 11.24, -0.02), Vector3(2.86, 0.24, 3.92), c_white_hi) # Roof top = 11.36m (< 11.40m!)
 	_st_box(st, Vector3(-2.75, 9.78,  0.10), Vector3(2.85, 2.88, 3.60), c_white)
+	_st_box(st, Vector3(-2.75, 11.29, 0.10), Vector3(2.90, 0.14, 3.66), c_white_hi) # Roof top = 11.36m (< 11.40m!)
 	_st_box(st, Vector3( 0.00, 8.30, -0.10), Vector3(3.10, 0.24, 3.80), c_foredeck)
+	# Forward Deck 2 supporting block under Bridge (faceted matching Bridge planform; hollow at x in [1.72..4.18], z in [-5.60..-1.96] for Landing + Flight 2!)
+	_st_box(st, Vector3( 0.00, 9.84, -8.80), Vector3(7.60, 3.00, 0.90), c_white)
+	_st_box(st, Vector3(-4.08, 9.84, -8.70), Vector3(1.38, 3.00, 0.28), c_white, Vector3(0.0,  0.66, 0.0))
+	_st_box(st, Vector3( 4.08, 9.84, -8.70), Vector3(1.38, 3.00, 0.28), c_white, Vector3(0.0, -0.66, 0.0))
+	_st_box(st, Vector3( 0.00, 9.84, -7.00), Vector3(8.90, 3.00, 2.70), c_white)
+	_st_box(st, Vector3(-1.385, 9.84, -3.805), Vector3(6.13, 3.00, 3.69), c_white)
+	_st_box(st, Vector3( 4.32, 9.84, -3.805), Vector3(0.26, 3.00, 3.69), c_white)
+	# Deck 2 crisp dark rectangular portholes & shadow cornice molding
+	for d2x: float in [-2.40, 0.0, 2.40]:
+		_st_box(st, Vector3(d2x, 9.95, -9.28), Vector3(0.88, 0.42, 0.10), c_dark_recess)
+	for side_sign: float in [-1.0, 1.0]:
+		for d2z: float in [-7.65, -6.15, -3.65]:
+			_st_box(st, Vector3(side_sign * 4.46, 9.95, d2z), Vector3(0.10, 0.42, 0.88), c_dark_recess)
+		_st_box(st, Vector3(side_sign * 4.48, 11.30, -5.15), Vector3(0.10, 0.10, 6.40), c_white_hi)
 
 	# --------------------------------------------------------------------------
-	# E. PANORAMIC 270-DEG REVERSE-RAKED BRIDGE, SLIM MULLIONS, WIPERS & BRIDGE WINGS
+	# E. RAISED 360-DEG REVERSE-RAKED PANORAMIC GLASS BRIDGE (Y=11.40..14.40m) & WINGS
 	# --------------------------------------------------------------------------
-	# Bridge floor slab (top = 8.37 cleanly below interior finish 8.40; leaves stairwell opening!)
-	_st_box(st, Vector3( 0.00, 8.25, -5.85), Vector3(8.90, 0.24, 6.95), c_white_sh)
-	_st_box(st, Vector3(-1.35, 8.25, -2.15), Vector3(6.20, 0.24, 0.60), c_white_sh)
+	# Bridge floor slab (top = 11.37 cleanly below interior finish 11.40; leaves SE Flight 2 stairwell opening x in [1.76..3.24], z in [-5.55..-2.15] OPEN!)
+	_st_box(st, Vector3( 0.00, 11.25, -7.435), Vector3(8.90, 0.24, 3.77), c_white_sh)
+	_st_box(st, Vector3(-1.345, 11.25, -3.755), Vector3(6.21, 0.24, 3.59), c_white_sh)
+	_st_box(st, Vector3( 3.845, 11.25, -3.755), Vector3(1.21, 0.24, 3.59), c_white_sh)
+	_st_box(st, Vector3( 2.50, 11.25, -2.055), Vector3(1.48, 0.24, 0.19), c_white_sh)
 
-	# Lower Bridge Front & Angled Corner Waist Walls (Y = 8.40 .. 9.52)
-	_st_box(st, Vector3(0.0, 8.96, -9.24), Vector3(7.60, 1.12, 0.28), c_white, Vector3(-0.08, 0.0, 0.0))
-	_st_box(st, Vector3(-4.08, 8.96, -8.70), Vector3(1.38, 1.12, 0.28), c_white, Vector3(0.0,  0.66, 0.0))
-	_st_box(st, Vector3( 4.08, 8.96, -8.70), Vector3(1.38, 1.12, 0.28), c_white, Vector3(0.0, -0.66, 0.0))
+	# Lower Bridge Front & Angled Corner Waist Walls (Y = 11.40 .. 12.48m)
+	_st_box(st, Vector3(0.0, 11.94, -9.24), Vector3(7.60, 1.08, 0.28), c_white, Vector3(-0.08, 0.0, 0.0))
+	_st_box(st, Vector3(-4.08, 11.94, -8.70), Vector3(1.38, 1.08, 0.28), c_white, Vector3(0.0,  0.66, 0.0))
+	_st_box(st, Vector3( 4.08, 11.94, -8.70), Vector3(1.38, 1.08, 0.28), c_white, Vector3(0.0, -0.66, 0.0))
 
-	# Side Bridge Waist Walls (leaving OPEN wing doors at z in [-6.4 .. -4.4])
+	# Side Bridge Waist Walls (Y = 11.40 .. 12.48m, leaving OPEN wing doors at z in [-6.4 .. -4.4])
 	for side_sign: float in [-1.0, 1.0]:
 		var sx: float = side_sign * 4.42
-		_st_box(st, Vector3(sx, 8.96, -7.45), Vector3(0.24, 1.12, 2.05), c_white)
-		_st_box(st, Vector3(sx, 8.96, -3.20), Vector3(0.24, 1.12, 2.40), c_white)
-		_st_box(st, Vector3(sx, 10.96, -5.40), Vector3(0.28, 0.44, 2.15), c_white)
-		_st_box(st, Vector3(sx, 9.65, -6.42), Vector3(0.28, 2.45, 0.10), c_mullion)
-		_st_box(st, Vector3(sx, 9.65, -4.38), Vector3(0.28, 2.45, 0.10), c_mullion)
+		_st_box(st, Vector3(sx, 11.94, -7.45), Vector3(0.24, 1.08, 2.05), c_white)
+		_st_box(st, Vector3(sx, 11.94, -3.20), Vector3(0.24, 1.08, 2.40), c_white)
+		_st_box(st, Vector3(sx, 14.06, -5.40), Vector3(0.28, 0.28, 2.15), c_white)
+		_st_box(st, Vector3(sx, 12.74, -6.42), Vector3(0.28, 2.68, 0.10), c_mullion)
+		_st_box(st, Vector3(sx, 12.74, -4.38), Vector3(0.28, 2.68, 0.10), c_mullion)
 
-	# Aft Bridge Wall (x in [-4.4..+1.7], waist below aft observation windows + top header)
-	_st_box(st, Vector3(-1.35, 8.96, -1.96), Vector3(6.15, 1.12, 0.24), c_white)
-	_st_box(st, Vector3(-1.35, 10.98, -1.96), Vector3(6.15, 0.44, 0.26), c_white)
-	_st_box(st, Vector3(-4.05, 10.18, -1.96), Vector3(0.80, 1.38, 0.24), c_white)
-	_st_box(st, Vector3( 1.45, 10.18, -1.96), Vector3(0.55, 1.38, 0.24), c_white)
+	# FULL-WIDTH Aft Bridge Waist Wall & Upper Header (x in [-4.45..+4.45], z = -1.96; 100% glass band Y=12.48..13.92!)
+	_st_box(st, Vector3(0.0, 11.94, -1.96), Vector3(8.90, 1.08, 0.24), c_white)
+	_st_box(st, Vector3(0.0, 14.06, -1.84), Vector3(9.06, 0.28, 0.24), c_white)
 
-	# Reverse-Raked Anti-Glare Slim Mullions (outward tilt ~11.5 deg matching Damen bridge glass!)
-	# Wide 4.10m central panoramic window kept unobstructed for crystal-clear helm view!
+	# 360-Degree Reverse-Raked Anti-Glare Slim Mullions (Y = 12.48 .. 13.92m, slender 0.11..0.14m profile!)
+	# Wide 4.10m central forward panoramic window kept unobstructed for crystal-clear helm view!
 	for mx: float in [-3.68, -2.05, 2.05, 3.68]:
-		_st_strut(st, Vector3(mx, 9.50, -9.28), Vector3(mx, 10.92, -9.56), 0.045, c_mullion)
-	# Horizontal dark upper/lower window frame gaskets
-	_st_box(st, Vector3(0.0, 9.52, -9.28), Vector3(7.45, 0.06, 0.09), c_mullion)
-	_st_box(st, Vector3(0.0, 10.90, -9.56), Vector3(7.45, 0.07, 0.10), c_mullion)
+		_st_strut(st, Vector3(mx, 12.48, -9.28), Vector3(mx, 13.92, -9.56), 0.055, c_mullion)
+	# Horizontal dark upper/lower forward window frame gaskets
+	_st_box(st, Vector3(0.0, 12.48, -9.28), Vector3(7.45, 0.06, 0.09), c_mullion)
+	_st_box(st, Vector3(0.0, 13.92, -9.56), Vector3(7.45, 0.07, 0.10), c_mullion)
 	# 4 Crisp Marine Windshield Wipers (pantograph arms resting along reverse-raked forward windshield)
 	for wx_p: float in [-2.85, -1.25, 1.25, 2.85]:
-		var wip_top := Vector3(wx_p, 10.86, -9.59)
-		var wip_mid := Vector3(wx_p + (0.14 if wx_p < 0.0 else -0.14), 10.22, -9.46)
-		var wip_bot := Vector3(wx_p + (0.14 if wx_p < 0.0 else -0.14), 9.68, -9.35)
+		var wip_top := Vector3(wx_p, 13.86, -9.59)
+		var wip_mid := Vector3(wx_p + (0.14 if wx_p < 0.0 else -0.14), 13.22, -9.46)
+		var wip_bot := Vector3(wx_p + (0.14 if wx_p < 0.0 else -0.14), 12.68, -9.35)
 		_st_box(st, wip_top, Vector3(0.11, 0.07, 0.07), c_mullion)
 		_st_strut(st, wip_top, wip_mid, 0.014, c_mullion)
 		_st_strut(st, wip_mid + Vector3(0.0, 0.22, -0.04), wip_bot, 0.018, c_dark_recess)
 
+	# Port & Starboard Reverse-Raked Side Mullions + Window Frame Gaskets
 	for side_sign: float in [-1.0, 1.0]:
-		for mz: float in [-8.28, -7.35, -3.20, -2.05]:
-			_st_strut(st, Vector3(side_sign * 4.44, 9.50, mz), Vector3(side_sign * 4.54, 10.92, mz), 0.048, c_mullion)
-	for amx: float in [-2.40, -0.80, 0.65]:
-		_st_box(st, Vector3(amx, 10.18, -1.96), Vector3(0.08, 1.36, 0.10), c_mullion)
+		for mz: float in [-8.28, -7.35, -3.20]:
+			_st_strut(st, Vector3(side_sign * 4.42, 12.48, mz), Vector3(side_sign * 4.52, 13.92, mz), 0.055, c_mullion)
+		# Rear corner reverse-raked slender mullion (0.14m) joining side & rear panoramic glass seamlessly
+		_st_strut(st, Vector3(side_sign * 4.42, 12.48, -1.96), Vector3(side_sign * 4.52, 13.92, -1.84), 0.068, c_mullion)
+		_st_box(st, Vector3(side_sign * 4.42, 12.48, -7.38), Vector3(0.09, 0.06, 1.88), c_mullion)
+		_st_box(st, Vector3(side_sign * 4.52, 13.92, -7.38), Vector3(0.10, 0.07, 1.98), c_mullion)
+		_st_box(st, Vector3(side_sign * 4.42, 12.48, -3.16), Vector3(0.09, 0.06, 2.40), c_mullion)
+		_st_box(st, Vector3(side_sign * 4.52, 13.92, -3.10), Vector3(0.10, 0.07, 2.52), c_mullion)
 
-	# Bridge Roof Deck & Signature Reverse-Raked Anti-Glare Spray Eyebrow Visor (Y = 11.15 .. 11.42)
-	_st_box(st, Vector3(0.0, 11.24, -5.72), Vector3(9.55, 0.30, 7.82), c_white_hi)
-	_st_box(st, Vector3(0.0, 11.08, -9.76), Vector3(8.75, 0.20, 0.80), c_white_hi, Vector3(0.16, 0.0, 0.0))
-	_st_box(st, Vector3(0.0, 10.98, -9.80), Vector3(8.50, 0.06, 0.62), c_mullion, Vector3(0.16, 0.0, 0.0)) # Dark anti-glare underside
-	# 2-Tier Bridge Roof Perimeter Safety Railings (around mast & red fire water cannons)
-	_add_2tier_railing(st, Vector3(-4.28, 11.40, -8.98), Vector3( 4.28, 11.40, -8.98), 0.92, 5, c_white_hi)
-	_add_2tier_railing(st, Vector3(-4.28, 11.40, -8.98), Vector3(-4.28, 11.40, -2.10), 0.92, 4, c_white_hi)
-	_add_2tier_railing(st, Vector3( 4.28, 11.40, -8.98), Vector3( 4.28, 11.40, -2.10), 0.92, 4, c_white_hi)
-	# Red Fire Water Cannon Supply Riser Pedestals at x = +-2.80, z = -7.60
+	# Full-Width Rear Panoramic Glass Slender Mullions (0.14m) & Gaskets (x in [-4.30..+4.30], z = -1.96 -> -1.84)
+	for amx: float in [-2.65, -0.90, 0.90, 2.65]:
+		_st_strut(st, Vector3(amx, 12.48, -1.96), Vector3(amx, 13.92, -1.84), 0.068, c_mullion)
+	_st_box(st, Vector3(0.0, 12.48, -1.96), Vector3(8.86, 0.06, 0.09), c_mullion)
+	_st_box(st, Vector3(0.0, 13.92, -1.84), Vector3(9.04, 0.07, 0.10), c_mullion)
+
+	# Bridge Roof Deck (Y = 14.08 .. 14.40m) & Signature Reverse-Raked Anti-Glare Eyebrow Visors
+	_st_box(st, Vector3(0.0, 14.24, -5.72), Vector3(9.55, 0.32, 7.90), c_white_hi)
+	_st_box(st, Vector3(0.0, 14.08, -9.76), Vector3(8.75, 0.20, 0.80), c_white_hi, Vector3(0.16, 0.0, 0.0))
+	_st_box(st, Vector3(0.0, 13.98, -9.80), Vector3(8.50, 0.06, 0.62), c_mullion, Vector3(0.16, 0.0, 0.0)) # Dark anti-glare underside
+	_st_box(st, Vector3(0.0, 14.08, -1.68), Vector3(9.15, 0.16, 0.42), c_white_hi, Vector3(-0.14, 0.0, 0.0)) # Aft anti-glare eaves
+	_st_box(st, Vector3(0.0, 14.00, -1.66), Vector3(8.95, 0.05, 0.34), c_mullion, Vector3(-0.14, 0.0, 0.0))
+	# 2-Tier Bridge Roof Perimeter Safety Railings (around mast & red fire water cannons, Y = 14.40m)
+	_add_2tier_railing(st, Vector3(-4.28, 14.40, -8.98), Vector3( 4.28, 14.40, -8.98), 0.92, 5, c_white_hi)
+	_add_2tier_railing(st, Vector3(-4.28, 14.40, -8.98), Vector3(-4.28, 14.40, -2.10), 0.92, 4, c_white_hi)
+	_add_2tier_railing(st, Vector3( 4.28, 14.40, -8.98), Vector3( 4.28, 14.40, -2.10), 0.92, 4, c_white_hi)
+	_add_2tier_railing(st, Vector3(-4.28, 14.40, -2.10), Vector3( 4.28, 14.40, -2.10), 0.92, 5, c_white_hi)
+	# Red Fire Water Cannon Supply Riser Pedestals at x = +-2.80, z = -7.60 (atop Bridge Roof Y = 14.40m)
 	for side_sign: float in [-1.0, 1.0]:
-		_st_cyl(st, Vector3(side_sign * 2.80, 11.46, -7.60), 0.25, 0.21, 0.36, c_red_pipe, 10)
-		_st_cyl(st, Vector3(side_sign * 2.80, 11.34, -7.60), 0.38, 0.38, 0.10, c_white_sh, 10)
-		_st_cyl(st, Vector3(side_sign * 2.80, 11.58, -7.60), 0.29, 0.29, 0.05, c_steel, 10) # Bolted flange collar
+		_st_cyl(st, Vector3(side_sign * 2.80, 14.50, -7.60), 0.25, 0.21, 0.36, c_red_pipe, 10)
+		_st_cyl(st, Vector3(side_sign * 2.80, 14.38, -7.60), 0.38, 0.38, 0.10, c_white_sh, 10)
+		_st_cyl(st, Vector3(side_sign * 2.80, 14.62, -7.60), 0.29, 0.29, 0.05, c_steel, 10) # Bolted flange collar
 
-	# Port & Starboard Cantilevered Bridge Wings w/ Wing Control Pedestals & Nav Light Housings
+	# Port & Starboard Cantilevered Bridge Wings (raised +3.00m to floor Y = 11.40m!) w/ Wing Control Pedestals & Nav Light Housings
 	for side_sign: float in [-1.0, 1.0]:
 		var wx_c: float = side_sign * 5.46
 		var wx_out: float = side_sign * 6.44
-		# Wing floor deck
-		_st_box(st, Vector3(wx_c, 8.28, -5.45), Vector3(2.18, 0.24, 3.98), c_foredeck)
-		# Sleek aerodynamic angled underside wing fairing bracket
-		_st_box(st, Vector3(side_sign * 5.36, 7.62, -5.45), Vector3(1.68, 0.34, 3.35), c_white_sh, Vector3(0.0, 0.0, side_sign * 0.44))
-		_st_strut(st, Vector3(side_sign * 4.45, 7.15, -7.15), Vector3(side_sign * 6.32, 8.22, -7.15), 0.10, c_white)
-		_st_strut(st, Vector3(side_sign * 4.45, 7.15, -3.75), Vector3(side_sign * 6.32, 8.22, -3.75), 0.10, c_white)
+		# Wing floor deck (top Y = 11.40m)
+		_st_box(st, Vector3(wx_c, 11.28, -5.45), Vector3(2.18, 0.24, 3.98), c_foredeck)
+		# Sleek aerodynamic angled underside wing fairing bracket anchored cleanly into Deck 2 side wall
+		_st_box(st, Vector3(side_sign * 5.36, 10.62, -5.45), Vector3(1.68, 0.34, 3.35), c_white_sh, Vector3(0.0, 0.0, side_sign * 0.44))
+		_st_strut(st, Vector3(side_sign * 4.45, 10.15, -7.15), Vector3(side_sign * 6.32, 11.22, -7.15), 0.10, c_white)
+		_st_strut(st, Vector3(side_sign * 4.45, 10.15, -3.75), Vector3(side_sign * 6.32, 11.22, -3.75), 0.10, c_white)
 		# Wraparound white aerodynamic wind-dodger bulwark (front, outer, aft)
-		_st_box(st, Vector3(wx_c, 8.95, -7.40), Vector3(2.12, 1.12, 0.16), c_white)
-		_st_box(st, Vector3(wx_out, 8.95, -5.45), Vector3(0.16, 1.12, 3.98), c_white)
-		_st_box(st, Vector3(wx_c, 8.95, -3.50), Vector3(2.12, 1.12, 0.16), c_white)
+		_st_box(st, Vector3(wx_c, 11.95, -7.40), Vector3(2.12, 1.10, 0.16), c_white)
+		_st_box(st, Vector3(wx_out, 11.95, -5.45), Vector3(0.16, 1.10, 3.98), c_white)
+		_st_box(st, Vector3(wx_c, 11.95, -3.50), Vector3(2.12, 1.10, 0.16), c_white)
 		# Crisp dark-navy cap rail
-		_st_box(st, Vector3(wx_out, 9.54, -5.45), Vector3(0.22, 0.07, 4.04), c_navy_trim)
-		_st_box(st, Vector3(wx_c, 9.54, -7.40), Vector3(2.16, 0.07, 0.22), c_navy_trim)
+		_st_box(st, Vector3(wx_out, 12.53, -5.45), Vector3(0.22, 0.07, 4.04), c_navy_trim)
+		_st_box(st, Vector3(wx_c, 12.53, -7.40), Vector3(2.16, 0.07, 0.22), c_navy_trim)
 		# Detailed Wing Control Pedestal (steel grey-blue docking console + twin mini levers + guard rail!)
 		var wp_x: float = side_sign * 5.82
-		_st_box(st, Vector3(wp_x, 8.88, -6.58), Vector3(0.56, 0.94, 0.46), c_console_wg)
-		_st_box(st, Vector3(wp_x, 9.40, -6.62), Vector3(0.60, 0.10, 0.50), c_steel, Vector3(0.26, 0.0, 0.0))
-		_st_cyl(st, Vector3(wp_x - 0.12, 9.52, -6.60), 0.014, 0.014, 0.16, c_rail_metal, 6)
-		_st_cyl(st, Vector3(wp_x + 0.12, 9.52, -6.60), 0.014, 0.014, 0.16, c_rail_metal, 6)
-		_st_box(st, Vector3(wp_x, 9.38, -6.32), Vector3(0.56, 0.04, 0.04), c_rail_metal)
+		_st_box(st, Vector3(wp_x, 11.88, -6.58), Vector3(0.56, 0.94, 0.46), c_console_wg)
+		_st_box(st, Vector3(wp_x, 12.40, -6.62), Vector3(0.60, 0.10, 0.50), c_steel, Vector3(0.26, 0.0, 0.0))
+		_st_cyl(st, Vector3(wp_x - 0.12, 12.52, -6.60), 0.014, 0.014, 0.16, c_rail_metal, 6)
+		_st_cyl(st, Vector3(wp_x + 0.12, 12.52, -6.60), 0.014, 0.014, 0.16, c_rail_metal, 6)
+		_st_box(st, Vector3(wp_x, 12.38, -6.32), Vector3(0.56, 0.04, 0.04), c_rail_metal)
 		# Navigation light wingbox housing (emissive red/green lenses sit inside CSB_EmissiveLights)
-		_st_box(st, Vector3(side_sign * 6.58, 9.54, -7.18), Vector3(0.24, 0.30, 0.46), c_mullion)
+		_st_box(st, Vector3(side_sign * 6.58, 12.54, -7.18), Vector3(0.24, 0.30, 0.46), c_mullion)
 
 	# --------------------------------------------------------------------------
-	# F. ICONIC DAMEN 3-TIER SLIM LATTICE RADAR MAST + 2 SATCOM RADOMES + WHIPS
+	# F. ICONIC DAMEN 3-TIER SLIM LATTICE RADAR MAST + 2 SATCOM RADOMES + WHIPS (+3.00m)
 	# --------------------------------------------------------------------------
 	var mast_tiers: Array[Array] = [
-		[11.35, 1.28, 1.08],  # Base on bridge roof
-		[15.20, 0.94, 0.78],  # Tier 1: Lower X-band radar platform
-		[18.85, 0.62, 0.52],  # Tier 2: Upper S-band radar platform
-		[22.10, 0.34, 0.30],  # Tier 3: Masthead sensor platform
-		[24.05, 0.12, 0.12],  # Topmast truck
+		[14.35, 1.28, 1.08],  # Base seated into raised bridge roof (14.40m)
+		[18.20, 0.94, 0.78],  # Tier 1: Lower X-band radar platform
+		[21.85, 0.62, 0.52],  # Tier 2: Upper S-band radar platform
+		[25.10, 0.34, 0.30],  # Tier 3: Masthead sensor platform
+		[27.05, 0.12, 0.12],  # Topmast truck
 	]
 	var mast_z: float = -5.20
 	for ti: int in range(mast_tiers.size() - 1):
@@ -1488,51 +1532,52 @@ static func _get_or_build_hull_mesh() -> ArrayMesh:
 
 	# Aft mast maintenance ladder rails
 	for lx: float in [-0.22, 0.22]:
-		_st_strut(st, Vector3(lx, 11.40, mast_z + 1.12), Vector3(lx * 0.7, 22.05, mast_z + 0.34), 0.024, c_rail_metal)
+		_st_strut(st, Vector3(lx, 14.40, mast_z + 1.12), Vector3(lx * 0.7, 25.05, mast_z + 0.34), 0.024, c_rail_metal)
 
-	# Forward Lower X-Band Radar Platform Bracket (supports radars[0] at (0, 15.65, -6.05))
-	_st_box(st, Vector3(0.0, 15.25, -5.88), Vector3(1.62, 0.16, 1.38), c_white_hi)
-	_st_strut(st, Vector3(-0.75, 14.35, -5.90), Vector3(-0.75, 15.22, -6.45), 0.045, c_white)
-	_st_strut(st, Vector3( 0.75, 14.35, -5.90), Vector3( 0.75, 15.22, -6.45), 0.045, c_white)
-	_st_cyl(st, Vector3(0.0, 15.46, -6.05), 0.24, 0.20, 0.28, c_white_sh, 10)
-	# Upper S-Band Radar Pedestal (supports radars[1] at (0, 19.25, -5.20))
-	_st_box(st, Vector3(0.0, 18.88, mast_z), Vector3(1.70, 0.18, 1.32), c_white_hi)
-	_st_cyl(st, Vector3(0.0, 19.08, mast_z), 0.26, 0.22, 0.28, c_white_sh, 10)
+	# Forward Lower X-Band Radar Platform Bracket (supports radars[0] at (0, 18.65, -6.05))
+	_st_box(st, Vector3(0.0, 18.25, -5.88), Vector3(1.62, 0.16, 1.38), c_white_hi)
+	_st_strut(st, Vector3(-0.75, 17.35, -5.90), Vector3(-0.75, 18.22, -6.45), 0.045, c_white)
+	_st_strut(st, Vector3( 0.75, 17.35, -5.90), Vector3( 0.75, 18.22, -6.45), 0.045, c_white)
+	_st_cyl(st, Vector3(0.0, 18.46, -6.05), 0.24, 0.20, 0.28, c_white_sh, 10)
+	# Upper S-Band Radar Pedestal (supports radars[1] at (0, 22.25, -5.20))
+	_st_box(st, Vector3(0.0, 21.88, mast_z), Vector3(1.70, 0.18, 1.32), c_white_hi)
+	_st_cyl(st, Vector3(0.0, 22.08, mast_z), 0.26, 0.22, 0.28, c_white_sh, 10)
 	# Streamlined Multi-Tier Damen Yardarms / Cross-Trees + Stays
-	_st_box(st, Vector3(0.0, 17.35, mast_z), Vector3(5.80, 0.10, 0.13), c_white_hi)
-	_st_strut(st, Vector3(-0.78, 16.50, mast_z), Vector3(-2.60, 17.32, mast_z), 0.032, c_white_sh)
-	_st_strut(st, Vector3( 0.78, 16.50, mast_z), Vector3( 2.60, 17.32, mast_z), 0.032, c_white_sh)
-	_st_box(st, Vector3(0.0, 20.65, mast_z), Vector3(4.30, 0.085, 0.11), c_white_hi)
-	_st_box(st, Vector3(0.0, 22.85, mast_z), Vector3(2.45, 0.07, 0.09), c_white_hi)
+	_st_box(st, Vector3(0.0, 20.35, mast_z), Vector3(5.80, 0.10, 0.13), c_white_hi)
+	_st_strut(st, Vector3(-0.78, 19.50, mast_z), Vector3(-2.60, 20.32, mast_z), 0.032, c_white_sh)
+	_st_strut(st, Vector3( 0.78, 19.50, mast_z), Vector3( 2.60, 20.32, mast_z), 0.032, c_white_sh)
+	_st_box(st, Vector3(0.0, 23.65, mast_z), Vector3(4.30, 0.085, 0.11), c_white_hi)
+	_st_box(st, Vector3(0.0, 25.85, mast_z), Vector3(2.45, 0.07, 0.09), c_white_hi)
 	# Yardarm GPS/ESM sensor pods & wind anemometer mast
 	for sx: float in [-2.65, 2.65]:
-		_st_cyl(st, Vector3(sx, 17.60, mast_z), 0.08, 0.11, 0.36, c_white_hi, 8)
+		_st_cyl(st, Vector3(sx, 20.60, mast_z), 0.08, 0.11, 0.36, c_white_hi, 8)
 	# Mast top lightning rod & aft angled flag gaff (anchored cleanly to Vietnam flag hoist at z = -4.70)
-	_st_cyl(st, Vector3(0.0, 24.48, mast_z), 0.055, 0.022, 1.25, c_white_hi, 6)
-	_st_strut(st, Vector3(0.0, 20.60, mast_z + 0.25), Vector3(0.0, 22.62, -4.70), 0.040, c_white_hi)
-	# Twin White SATCOM VSAT Radomes on Tapered Pedestals atop Bridge Roof
+	_st_cyl(st, Vector3(0.0, 27.48, mast_z), 0.055, 0.022, 1.25, c_white_hi, 6)
+	_st_strut(st, Vector3(0.0, 23.60, mast_z + 0.25), Vector3(0.0, 25.62, -4.70), 0.040, c_white_hi)
+	# Twin White SATCOM VSAT Radomes on Tapered Pedestals atop Raised Bridge Roof
 	for sx: float in [-1.62, 1.62]:
-		_st_cyl(st, Vector3(sx, 11.68, -3.48), 0.30, 0.22, 0.68, c_white_sh, 10)
-		_st_sphere(st, Vector3(sx, 12.40, -3.48), 0.68, c_white_hi, 14, 9)
-		_st_cyl(st, Vector3(sx, 11.98, -3.48), 0.56, 0.56, 0.06, c_steel_lt, 12)
-	# Four Slender HF/VHF Whip Communication Antennas flanking Bridge Roof
+		_st_cyl(st, Vector3(sx, 14.68, -3.48), 0.30, 0.22, 0.68, c_white_sh, 10)
+		_st_sphere(st, Vector3(sx, 15.40, -3.48), 0.68, c_white_hi, 14, 9)
+		_st_cyl(st, Vector3(sx, 14.98, -3.48), 0.56, 0.56, 0.06, c_steel_lt, 12)
+	# Four Slender HF/VHF Whip Communication Antennas flanking Raised Bridge Roof
 	for sx: float in [-3.88, 3.88]:
-		_st_cyl(st, Vector3(sx, 14.95, -3.95), 0.042, 0.015, 7.10, c_white_hi, 6)
-		_st_cyl(st, Vector3(sx * 0.92, 13.75, -2.18), 0.036, 0.014, 4.70, c_white_hi, 6)
+		_st_cyl(st, Vector3(sx, 17.95, -3.95), 0.042, 0.015, 7.10, c_white_hi, 6)
+		_st_cyl(st, Vector3(sx * 0.92, 16.75, -2.18), 0.036, 0.014, 4.70, c_white_hi, 6)
 
 	# --------------------------------------------------------------------------
-	# G. TWIN OUTBOARD-ANGLED AERODYNAMIC FUNNELS + INTAKE LOUVERS + EXHAUST STACKS
+	# G. LOWERED TWIN OUTBOARD-ANGLED AERODYNAMIC FUNNELS (casing 12.15m / rim 12.28m / exhaust <=12.85m!)
+	#    Bridge eye (Y=13.36m) looks CLEANLY OVER both funnels 360 deg to aft helideck & ocean!
 	# --------------------------------------------------------------------------
 	for side_sign: float in [-1.0, 1.0]:
-		# Sleek Damen outward-canted aerodynamic funnels (base x=3.55..5.45 -> crown x=4.02..5.62!)
+		# Sleek Damen outward-canted aerodynamic funnels (base Y=8.35m -> lowered top Y=12.15m!)
 		var fx0_b: float = side_sign * 3.55
 		var fx1_b: float = side_sign * 5.45
-		var fx0_t: float = side_sign * 4.02
+		var fx0_t: float = side_sign * 3.96
 		var fx1_t: float = side_sign * 5.62
 		var y_fb: float = 8.35
-		var y_ft: float = 13.95
+		var y_ft: float = 12.15
 		var zf0_b: float = 11.40; var zf1_b: float = 16.55
-		var zf0_t: float = 12.35; var zf1_t: float = 16.05
+		var zf0_t: float = 12.20; var zf1_t: float = 16.10
 
 		var b_in_f  := Vector3(fx0_b, y_fb, zf0_b)
 		var b_in_a  := Vector3(fx0_b, y_fb, zf1_b)
@@ -1556,31 +1601,30 @@ static func _get_or_build_hull_mesh() -> ArrayMesh:
 			_st_quad(st, b_out_a, t_out_a, t_in_a,  b_in_a,  c_white)
 			_st_quad(st, t_out_a, t_out_f, t_in_f,  t_in_a,  c_dark_recess)
 
-		# Dark aerodynamic funnel top rim coaming
-		var fc_x: float = side_sign * 4.82
-		_st_box(st, Vector3(fc_x, y_ft + 0.06, 14.20), Vector3(1.66, 0.16, 3.74), c_exhaust)
+		# Dark aerodynamic funnel top rim coaming (top = 12.28m!)
+		var fc_x: float = side_sign * 4.79
+		_st_box(st, Vector3(fc_x, 12.20, 14.15), Vector3(1.68, 0.16, 3.96), c_exhaust)
 
-		# Side Intake Louver Grilles (outboard lower engine room intake + crisp horizontal louver slats!)
-		var lv_y0: float = 9.05
-		var lv_x: float = side_sign * (5.45 + 0.17 * (9.75 - 8.35) / 5.60 + 0.03)
-		_st_box(st, Vector3(lv_x, 9.75, 14.05), Vector3(0.14, 1.38, 2.75), c_dark_recess, Vector3(0.0, 0.0, -side_sign * 0.03))
-		for li: int in range(6):
-			var ly: float = lv_y0 + 0.14 + float(li) * 0.22
-			var lxs: float = side_sign * (5.45 + 0.17 * (ly - 8.35) / 5.60 + 0.09)
-			_st_box(st, Vector3(lxs, ly, 14.05), Vector3(0.06, 0.07, 2.66), c_steel_lt)
+		# Lower Outboard Side Intake Louver Grille (Y = 8.62..9.52, cleanly below painted Vietnam flag Y=9.75..11.55!)
+		var lv_x: float = side_sign * (5.45 + 0.17 * (9.07 - 8.35) / 3.80 + 0.03)
+		_st_box(st, Vector3(lv_x, 9.07, 14.05), Vector3(0.14, 0.90, 2.75), c_dark_recess, Vector3(0.0, 0.0, -side_sign * 0.044))
+		for li: int in range(4):
+			var ly: float = 8.74 + float(li) * 0.22
+			var lxs: float = side_sign * (5.45 + 0.17 * (ly - 8.35) / 3.80 + 0.09)
+			_st_box(st, Vector3(lxs, ly, 14.05), Vector3(0.06, 0.06, 2.66), c_steel_lt)
 
-		# Aft Face Engine Intake Louver Grille w/ horizontal slats
-		_st_box(st, Vector3(side_sign * 4.65, 11.75, 16.24), Vector3(1.18, 2.30, 0.16), c_dark_recess, Vector3(-0.09, 0.0, 0.0))
-		for ai: int in range(7):
-			var aly: float = 10.75 + float(ai) * 0.32
-			var alz: float = lerpf(16.36, 16.16, float(ai) / 6.0)
-			_st_box(st, Vector3(side_sign * 4.65, aly, alz), Vector3(1.12, 0.07, 0.07), c_steel_lt)
+		# Aft Face Engine Intake Louver Grille w/ horizontal slats (fits cleanly within lowered Y=8.35..12.15m!)
+		_st_box(st, Vector3(side_sign * 4.65, 10.25, 16.30), Vector3(1.18, 1.85, 0.16), c_dark_recess, Vector3(-0.118, 0.0, 0.0))
+		for ai: int in range(5):
+			var aly: float = 9.55 + float(ai) * 0.35
+			var alz: float = lerpf(16.41, 16.24, float(ai) / 4.0)
+			_st_box(st, Vector3(side_sign * 4.65, aly, alz), Vector3(1.12, 0.065, 0.07), c_steel_lt)
 
-		# Twin Black Angled Exhaust Stack Pipes w/ stainless heat collars emerging cleanly from crown!
-		_st_cyl(st, Vector3(side_sign * 4.56, 14.50, 13.75), 0.30, 0.26, 1.12, c_exhaust, 10, Vector3(0.20, 0.0, -side_sign * 0.06))
-		_st_cyl(st, Vector3(side_sign * 4.54, 14.12, 13.68), 0.35, 0.34, 0.16, c_steel, 10, Vector3(0.20, 0.0, -side_sign * 0.06))
-		_st_cyl(st, Vector3(side_sign * 5.02, 14.42, 14.68), 0.25, 0.22, 0.98, c_exhaust, 10, Vector3(0.20, 0.0, -side_sign * 0.06))
-		_st_cyl(st, Vector3(side_sign * 5.00, 14.08, 14.62), 0.30, 0.29, 0.15, c_steel, 10, Vector3(0.20, 0.0, -side_sign * 0.06))
+		# Twin Black Angled Exhaust Stack Pipes w/ stainless heat collars (tips <= 12.84m <= 12.85m, below Bridge eye 13.36m!)
+		_st_cyl(st, Vector3(side_sign * 4.56, 12.40, 13.75), 0.28, 0.24, 0.80, c_exhaust, 10, Vector3(0.20, 0.0, -side_sign * 0.06))
+		_st_cyl(st, Vector3(side_sign * 4.54, 12.24, 13.71), 0.33, 0.32, 0.14, c_steel, 10, Vector3(0.20, 0.0, -side_sign * 0.06))
+		_st_cyl(st, Vector3(side_sign * 5.02, 12.42, 14.68), 0.24, 0.21, 0.72, c_exhaust, 10, Vector3(0.20, 0.0, -side_sign * 0.06))
+		_st_cyl(st, Vector3(side_sign * 5.00, 12.22, 14.64), 0.29, 0.28, 0.14, c_steel, 10, Vector3(0.20, 0.0, -side_sign * 0.06))
 
 	# Open Archway Catwalk Beam bridging Twin Funnels overlooking Aft Helideck
 	_st_box(st, Vector3(0.0, 10.25, 14.20), Vector3(7.60, 0.34, 2.40), c_white_hi)
@@ -1809,12 +1853,12 @@ static func _get_or_build_livery_mesh() -> ArrayMesh:
 				Vector2(u0_e, v1_e), Vector2(u0_e, v0_e), Vector2(u1_e, v0_e), Vector2(u1_e, v1_e)
 			)
 
-		# 6. Prominent Vietnamese National Flag painted cleanly on outboard face of BOTH Outboard-Angled Funnels!
-		#    Funnel outboard face slopes outward from x = 5.45 (y=8.35) to x = 5.62 (y=13.95):
-		#    At fy_b = 11.05 -> x = 5.532 (+0.055 proud = 5.587); at fy_t = 12.85 -> x = 5.587 (+0.055 proud = 5.642)
-		var fx_b: float = side_sign * 5.587
-		var fx_t: float = side_sign * 5.642
-		var fy_b: float = 11.05; var fy_t: float = 12.85
+		# 6. Prominent Vietnamese National Flag painted cleanly on outboard face of BOTH Lowered Outboard-Angled Funnels!
+		#    Funnel outboard face slopes outward from x = 5.45 (y=8.35) to x = 5.62 (y=12.15):
+		#    At fy_b = 9.75 -> x = 5.513 (+0.055 proud = 5.568); at fy_t = 11.55 -> x = 5.593 (+0.055 proud = 5.648)
+		var fx_b: float = side_sign * 5.568
+		var fx_t: float = side_sign * 5.648
+		var fy_b: float = 9.75; var fy_t: float = 11.55
 		var fz_f: float = 12.60; var fz_a: float = 15.30
 		var u0_f: float = 4.0 * inv; var u1_f: float = 284.0 * inv
 		var v0_f: float = 596.0 * inv; var v1_f: float = 780.0 * inv
@@ -1949,33 +1993,36 @@ static func _get_or_build_interior_mesh() -> ArrayMesh:
 	var c_lens_blue   := Color(0.18, 0.42, 0.56)  # Binocular objective lenses
 
 	# --------------------------------------------------------------------------
-	# FLOOR, CEILING SOFFIT & FORWARD WINDOW SILL LEDGE
+	# FLOOR, CEILING SOFFIT & FORWARD/REAR WINDOW SILL LEDGES (RAISED +3.00m -> Y=11.40m)
 	# --------------------------------------------------------------------------
-	# [M9] Extended aft floor lip to z=-2.20 -> closes 10cm stairwell top seam seamlessly (z=-2.375..-2.275)!
-	_st_box(st, Vector3( 0.00, 8.39, -5.725), Vector3(8.56, 0.04, 7.05), c_floor_br)
-	_st_box(st, Vector3(-1.35, 8.39, -2.25), Vector3(5.85, 0.04, 0.55), c_floor_br)
-	_st_box(st, Vector3( 0.00, 11.06, -5.65), Vector3(8.65, 0.08, 7.35), c_ceiling)
-	# Anti-glare matte charcoal forward window sill ledge (Y = 9.50, z = -8.92)
-	_st_box(st, Vector3(0.0, 9.49, -8.94), Vector3(7.45, 0.06, 0.68), c_ibs_dark)
+	# Bridge interior floor finish split cleanly around SE Flight 2 stairwell opening (x in [1.76..3.24], z in [-5.55..-2.15])
+	_st_box(st, Vector3( 0.00, 11.39, -7.375), Vector3(8.56, 0.04, 3.65), c_floor_br)
+	_st_box(st, Vector3(-1.26, 11.39, -3.815), Vector3(6.04, 0.04, 3.47), c_floor_br)
+	_st_box(st, Vector3( 3.76, 11.39, -3.815), Vector3(1.04, 0.04, 3.47), c_floor_br)
+	_st_box(st, Vector3( 2.50, 11.39, -2.115), Vector3(1.48, 0.04, 0.07), c_floor_br)
+	_st_box(st, Vector3( 0.00, 14.06, -5.65),  Vector3(8.65, 0.06, 7.45), c_ceiling)
+	# Anti-glare matte charcoal forward & aft panoramic window sill ledges (Y = 12.47)
+	_st_box(st, Vector3(0.0, 12.47, -8.94), Vector3(7.45, 0.06, 0.68), c_ibs_dark)
+	_st_box(st, Vector3(0.0, 12.47, -2.04), Vector3(8.56, 0.05, 0.18), c_ibs_dark)
 
 	# --------------------------------------------------------------------------
-	# U-SHAPED STEEL GREY-BLUE DAMEN IBS WRAPAROUND BRIDGE CONSOLE
-	#   Strictly stays z <= -7.12 so bridge_main walk zone (min_z = -7.05) never clips!
+	# U-SHAPED STEEL GREY-BLUE DAMEN IBS WRAPAROUND BRIDGE CONSOLE (+3.00m)
+	#   Strictly stays z <= -7.12 so bridge walk zones (min_z = -6.85) never clip!
 	# --------------------------------------------------------------------------
 	# 1. Center Straight Bridge Console Section (x in [-1.96 .. +1.96], z in [-8.52 .. -7.58])
-	_st_box(st, Vector3(0.0, 8.88, -8.06), Vector3(3.92, 0.96, 0.88), c_ibs_body)
+	_st_box(st, Vector3(0.0, 11.88, -8.06), Vector3(3.92, 0.96, 0.88), c_ibs_body)
 	# Recessed knee kickspace toe-trim & chamfered steel grey-blue desktop
-	_st_box(st, Vector3(0.0, 8.46, -7.62), Vector3(3.90, 0.12, 0.10), c_ibs_dark)
-	_st_box(st, Vector3(0.0, 9.41, -7.98), Vector3(3.98, 0.10, 0.88), c_ibs_top)
-	_st_box(st, Vector3(0.0, 9.45, -7.54), Vector3(3.96, 0.06, 0.09), c_ibs_dark) # Padded wrist bolster
+	_st_box(st, Vector3(0.0, 11.46, -7.62), Vector3(3.90, 0.12, 0.10), c_ibs_dark)
+	_st_box(st, Vector3(0.0, 12.41, -7.98), Vector3(3.98, 0.10, 0.88), c_ibs_top)
+	_st_box(st, Vector3(0.0, 12.45, -7.54), Vector3(3.96, 0.06, 0.09), c_ibs_dark) # Padded wrist bolster
 	# Angled upper MFD hood housing Screens 2, 3, 4, 5 (cleanly below window sill sightline!)
-	_st_box(st, Vector3(0.0, 9.60, -8.12), Vector3(3.84, 0.38, 0.34), c_ibs_body, Vector3(-0.42, 0.0, 0.0))
-	_st_box(st, Vector3(0.0, 9.76, -8.22), Vector3(3.88, 0.06, 0.28), c_ibs_dark) # Anti-glare hood lip
+	_st_box(st, Vector3(0.0, 12.60, -8.12), Vector3(3.84, 0.38, 0.34), c_ibs_body, Vector3(-0.42, 0.0, 0.0))
+	_st_box(st, Vector3(0.0, 12.76, -8.22), Vector3(3.88, 0.06, 0.28), c_ibs_dark) # Anti-glare hood lip
 
 	# 2. Port & Starboard Angled U-Shape Wraparound Wings (+-32 deg inward wrap around watchstanders!)
 	for side_sign: float in [-1.0, 1.0]:
 		var wing_yaw: float = -side_sign * 0.56  # Port (-1) -> +0.56 rad, Stbd (+1) -> -0.56 rad (angles inward!)
-		var wing_pos := Vector3(side_sign * 2.54, 8.88, -7.70)
+		var wing_pos := Vector3(side_sign * 2.54, 11.88, -7.70)
 		var wing_xf := Transform3D(Basis(Vector3.UP, wing_yaw), wing_pos)
 		_st_box_xf(st, wing_xf, Vector3(0.0,  0.00,  0.00), Vector3(1.42, 0.96, 0.84), c_ibs_body)
 		_st_box_xf(st, wing_xf, Vector3(0.0,  0.53,  0.04), Vector3(1.46, 0.10, 0.86), c_ibs_top)
@@ -1986,20 +2033,20 @@ static func _get_or_build_interior_mesh() -> ArrayMesh:
 		_st_box_xf(st, wing_xf, Vector3(0.0,  0.88, -0.18), Vector3(1.20, 0.05, 0.24), c_ibs_dark)
 
 	# 3. Helm Steering Binnacle Pedestal & Recessed Twin-Slot EOT Throttle Quadrant Base
-	_st_box(st, Vector3(0.0, 8.94, -7.46), Vector3(0.54, 0.96, 0.32), c_ibs_top)
-	_st_box(st, Vector3(0.0, 9.46, -7.46), Vector3(0.56, 0.08, 0.34), c_ibs_dark)
+	_st_box(st, Vector3(0.0, 11.94, -7.46), Vector3(0.54, 0.96, 0.32), c_ibs_top)
+	_st_box(st, Vector3(0.0, 12.46, -7.46), Vector3(0.56, 0.08, 0.34), c_ibs_dark)
 	# Twin EOT Throttle Quadrant Box (houses animated eot_lever_l at x=0.51 and eot_lever_r at x=0.65!)
-	_st_box(st, Vector3(0.58, 9.49, -7.56), Vector3(0.32, 0.10, 0.40), c_ibs_dark)
-	_st_box(st, Vector3(0.58, 9.54, -7.56), Vector3(0.28, 0.02, 0.36), c_ibs_top)
-	_st_box(st, Vector3(0.51, 9.55, -7.56), Vector3(0.03, 0.02, 0.30), Color(0.04, 0.05, 0.06)) # Port throttle slot
-	_st_box(st, Vector3(0.65, 9.55, -7.56), Vector3(0.03, 0.02, 0.30), Color(0.04, 0.05, 0.06)) # Stbd throttle slot
+	_st_box(st, Vector3(0.58, 12.49, -7.56), Vector3(0.32, 0.10, 0.40), c_ibs_dark)
+	_st_box(st, Vector3(0.58, 12.54, -7.56), Vector3(0.28, 0.02, 0.36), c_ibs_top)
+	_st_box(st, Vector3(0.51, 12.55, -7.56), Vector3(0.03, 0.02, 0.30), Color(0.04, 0.05, 0.06)) # Port throttle slot
+	_st_box(st, Vector3(0.65, 12.55, -7.56), Vector3(0.03, 0.02, 0.30), Color(0.04, 0.05, 0.06)) # Stbd throttle slot
 	# Compact Brass Gyro Compass Repeater on Left of Wheel + Joystick Thruster Knob on Right
-	_st_cyl(st, Vector3(-0.56, 9.53, -7.56), 0.11, 0.10, 0.12, c_brass, 10)
-	_st_cyl(st, Vector3(-0.56, 9.59, -7.56), 0.085, 0.085, 0.02, c_ibs_dark, 10)
-	_st_cyl(st, Vector3( 0.96, 9.52, -7.56), 0.06, 0.05, 0.10, c_ibs_dark, 8) # Bow thruster joystick
+	_st_cyl(st, Vector3(-0.56, 12.53, -7.56), 0.11, 0.10, 0.12, c_brass, 10)
+	_st_cyl(st, Vector3(-0.56, 12.59, -7.56), 0.085, 0.085, 0.02, c_ibs_dark, 10)
+	_st_cyl(st, Vector3( 0.96, 12.52, -7.56), 0.06, 0.05, 0.10, c_ibs_dark, 8) # Bow thruster joystick
 
 	# 4. VHF Marine Radio Handset & Shipboard Internal Intercom (on Port U-Wing Console!)
-	var port_xf := Transform3D(Basis(Vector3.UP, 0.56), Vector3(-2.54, 8.88, -7.70))
+	var port_xf := Transform3D(Basis(Vector3.UP, 0.56), Vector3(-2.54, 11.88, -7.70))
 	_st_box_xf(st, port_xf, Vector3(-0.36, 0.62, 0.24), Vector3(0.28, 0.11, 0.20), c_ibs_dark)     # VHF DSC unit
 	_st_box_xf(st, port_xf, Vector3(-0.18, 0.65, 0.26), Vector3(0.06, 0.06, 0.18), Color(0.09, 0.10, 0.12)) # VHF handset grip
 	_st_box_xf(st, port_xf, Vector3(-0.18, 0.67, 0.17), Vector3(0.07, 0.05, 0.05), c_ibs_dark)     # Handset mic head
@@ -2007,74 +2054,85 @@ static func _get_or_build_interior_mesh() -> ArrayMesh:
 	_st_box_xf(st, port_xf, Vector3( 0.32, 0.68, 0.24), Vector3(0.16, 0.02, 0.12), c_ibs_dark)     # Intercom speaker grill
 
 	# Starboard U-Wing Fire / SAR Alarm Guarded Switchbank
-	var stbd_xf := Transform3D(Basis(Vector3.UP, -0.56), Vector3(2.54, 8.88, -7.70))
+	var stbd_xf := Transform3D(Basis(Vector3.UP, -0.56), Vector3(2.54, 11.88, -7.70))
 	_st_box_xf(st, stbd_xf, Vector3(0.18, 0.61, 0.24), Vector3(0.42, 0.08, 0.22), c_ibs_dark)
 	_st_box_xf(st, stbd_xf, Vector3(0.32, 0.67, 0.24), Vector3(0.08, 0.06, 0.08), c_red)           # Guarded fire/monitor switch
 
 	# --------------------------------------------------------------------------
-	# OVERHEAD BRIDGE CONSOLE (mounted cleanly above forward panoramic windows!)
+	# OVERHEAD BRIDGE CONSOLE (mounted cleanly above forward panoramic windows, +3.00m!)
 	# --------------------------------------------------------------------------
-	var oh_xf := Transform3D(Basis.from_euler(Vector3(0.36, 0.0, 0.0)), Vector3(0.0, 10.84, -8.88))
+	var oh_xf := Transform3D(Basis.from_euler(Vector3(0.36, 0.0, 0.0)), Vector3(0.0, 13.84, -8.88))
 	_st_box_xf(st, oh_xf, Vector3(0.0, 0.0, 0.0), Vector3(4.16, 0.34, 0.34), c_ibs_body)
 	_st_box_xf(st, oh_xf, Vector3(0.0, 0.0, 0.16), Vector3(4.06, 0.28, 0.04), c_ibs_dark)
 	# Twin steel ceiling hanger struts anchoring overhead console to bridge roof
 	for ox: float in [-1.85, 1.85]:
-		_st_box(st, Vector3(ox, 10.98, -8.88), Vector3(0.08, 0.18, 0.20), c_ibs_dark)
+		_st_box(st, Vector3(ox, 13.98, -8.88), Vector3(0.08, 0.18, 0.20), c_ibs_dark)
 
 	# --------------------------------------------------------------------------
-	# 2 LEATHER CAPTAIN & WATCH-OFFICER SWIVEL CHAIRS FACING WRAPAROUND CONSOLE
+	# 2 LEATHER CAPTAIN & WATCH-OFFICER SWIVEL CHAIRS FACING WRAPAROUND CONSOLE (+3.00m)
 	# --------------------------------------------------------------------------
-	_add_captain_leather_chair(st, Vector3(-1.62, 8.40, -6.72), -0.18, 0.525, c_leather, c_leather_hi, c_ibs_dark, c_rail)
-	_add_captain_leather_chair(st, Vector3( 1.62, 8.40, -6.72),  0.18, 0.525, c_leather, c_leather_hi, c_ibs_dark, c_rail)
+	_add_captain_leather_chair(st, Vector3(-1.62, 11.40, -6.72), -0.18, 0.525, c_leather, c_leather_hi, c_ibs_dark, c_rail)
+	_add_captain_leather_chair(st, Vector3( 1.62, 11.40, -6.72),  0.18, 0.525, c_leather, c_leather_hi, c_ibs_dark, c_rail)
 
 	# --------------------------------------------------------------------------
-	# PAPER CHART TABLE BEHIND HELM SEATS (Chart + Parallel Ruler + Brass Dividers + Hooded Lamp)
+	# PAPER CHART TABLE BEHIND HELM SEATS (Chart + Parallel Ruler + Brass Dividers + Hooded Lamp, +3.00m)
 	# --------------------------------------------------------------------------
-	var ct_c := Vector3(-2.45, 8.90, -2.85)
+	var ct_c := Vector3(-2.45, 11.90, -2.85)
 	_st_box(st, ct_c, Vector3(2.04, 0.98, 0.92), c_wood)                                # Chart drawer cabinet base
-	_st_box(st, Vector3(-2.45, 9.42, -2.85), Vector3(2.12, 0.08, 0.98), c_wood_lt)      # Tabletop slab
+	_st_box(st, Vector3(-2.45, 12.42, -2.85), Vector3(2.12, 0.08, 0.98), c_wood_lt)     # Tabletop slab (below 12.48m sill!)
 	# Drawer pulls along front face of chart cabinet (-Z facing bridge center)
-	for dy: float in [8.64, 8.90, 9.16]:
+	for dy: float in [11.64, 11.90, 12.16]:
 		_st_box(st, Vector3(-2.95, dy, -3.32), Vector3(0.32, 0.03, 0.04), c_brass)
 		_st_box(st, Vector3(-1.95, dy, -3.32), Vector3(0.32, 0.03, 0.04), c_brass)
 	# Protective raised brass fiddle rails framing the chart top
-	_st_box(st, Vector3(-2.45, 9.48, -3.32), Vector3(2.12, 0.04, 0.04), c_brass)
-	_st_box(st, Vector3(-2.45, 9.48, -2.38), Vector3(2.12, 0.04, 0.04), c_brass)
-	_st_box(st, Vector3(-3.49, 9.48, -2.85), Vector3(0.04, 0.04, 0.94), c_brass)
-	_st_box(st, Vector3(-1.41, 9.48, -2.85), Vector3(0.04, 0.04, 0.94), c_brass)
+	_st_box(st, Vector3(-2.45, 12.47, -3.32), Vector3(2.12, 0.03, 0.04), c_brass)
+	_st_box(st, Vector3(-2.45, 12.47, -2.38), Vector3(2.12, 0.03, 0.04), c_brass)
+	_st_box(st, Vector3(-3.49, 12.47, -2.85), Vector3(0.04, 0.03, 0.94), c_brass)
+	_st_box(st, Vector3(-1.41, 12.47, -2.85), Vector3(0.04, 0.03, 0.94), c_brass)
 	# Parallel Ruler laid diagonally across the East Sea course plot
-	var pr_xf := Transform3D(Basis(Vector3.UP, 0.42), Vector3(-2.24, 9.475, -2.82))
+	var pr_xf := Transform3D(Basis(Vector3.UP, 0.42), Vector3(-2.24, 12.475, -2.82))
 	_st_box_xf(st, pr_xf, Vector3(0.0, 0.0, -0.055), Vector3(0.46, 0.012, 0.032), c_ibs_top)
 	_st_box_xf(st, pr_xf, Vector3(0.0, 0.0,  0.055), Vector3(0.46, 0.012, 0.032), c_ibs_top)
 	_st_strut(st, pr_xf * Vector3(-0.14, 0.008, -0.05), pr_xf * Vector3(-0.08, 0.008, 0.05), 0.007, c_brass)
 	_st_strut(st, pr_xf * Vector3( 0.10, 0.008, -0.05), pr_xf * Vector3( 0.16, 0.008, 0.05), 0.007, c_brass)
 	# Hinged Brass Navigation Dividers beside parallel ruler
-	var dv_head := Vector3(-1.82, 9.478, -2.66)
+	var dv_head := Vector3(-1.82, 12.478, -2.66)
 	_st_cyl(st, dv_head, 0.018, 0.018, 0.014, c_brass, 8)
 	_st_strut(st, dv_head, dv_head + Vector3(-0.09, -0.004, -0.20), 0.006, c_brass)
 	_st_strut(st, dv_head, dv_head + Vector3( 0.07, -0.004, -0.21), 0.006, c_brass)
 	# Compact Hooded Chart Lamp at back-left corner of chart table (warm emissive lens inside CSB_EmissiveLights!)
-	var lm_base := Vector3(-3.28, 9.49, -2.56)
+	var lm_base := Vector3(-3.28, 12.49, -2.56)
 	_st_cyl(st, lm_base, 0.075, 0.065, 0.06, c_ibs_dark, 10)
-	_st_strut(st, lm_base + Vector3(0.0, 0.02, 0.0), Vector3(-3.26, 9.84, -2.62), 0.015, c_ibs_dark)
-	_st_strut(st, Vector3(-3.26, 9.84, -2.62), Vector3(-3.04, 9.94, -2.76), 0.014, c_ibs_dark)
-	_st_cyl(st, Vector3(-2.98, 9.89, -2.80), 0.068, 0.036, 0.13, c_ibs_dark, 10, Vector3(-0.35, 0.0, 0.45))
+	_st_strut(st, lm_base + Vector3(0.0, 0.02, 0.0), Vector3(-3.26, 12.84, -2.62), 0.015, c_ibs_dark)
+	_st_strut(st, Vector3(-3.26, 12.84, -2.62), Vector3(-3.04, 12.94, -2.76), 0.014, c_ibs_dark)
+	_st_cyl(st, Vector3(-2.98, 12.89, -2.80), 0.068, 0.036, 0.13, c_ibs_dark, 10, Vector3(-0.35, 0.0, 0.45))
 
 	# --------------------------------------------------------------------------
-	# BINOCULARS ON WINDOW SILL + AFT BULKHEAD LIFEBUOY & SPARE LIFEJACKET LOCKER
+	# BINOCULARS, AFT FLIGHT-DECK HELI-OPS CONSOLE (Y<=12.44m), LIFEBUOY & LOCKER
 	# --------------------------------------------------------------------------
 	# 1. Twin-Barrel Naval Binoculars resting on forward starboard window sill ledge
-	var bn_p := Vector3(2.85, 9.56, -8.84)
+	var bn_p := Vector3(2.85, 12.56, -8.84)
 	_st_cyl(st, bn_p + Vector3(-0.048, 0.0, 0.0), 0.028, 0.020, 0.16, c_ibs_dark, 8, Vector3(PI * 0.5, 0.22, 0.0))
 	_st_cyl(st, bn_p + Vector3( 0.048, 0.0, 0.02), 0.028, 0.020, 0.16, c_ibs_dark, 8, Vector3(PI * 0.5, 0.22, 0.0))
 	_st_box(st, bn_p + Vector3(0.0, 0.01, 0.01), Vector3(0.09, 0.03, 0.06), c_ibs_dark, Vector3(0.0, 0.22, 0.0))
 	_st_cyl(st, bn_p + Vector3(-0.065, 0.0, -0.082), 0.022, 0.022, 0.012, c_lens_blue, 8, Vector3(PI * 0.5, 0.22, 0.0))
 	_st_cyl(st, bn_p + Vector3( 0.031, 0.0, -0.062), 0.022, 0.022, 0.012, c_lens_blue, 8, Vector3(PI * 0.5, 0.22, 0.0))
 
-	# 2. SOLAS Orange-and-White Lifebuoy Ring mounted cleanly on solid lower aft bridge steel bulkhead
-	#    (Y = 8.62..9.34 strictly below aft window sill Y = 9.52; flush against bulkhead z = -2.08!)
-	var lb_c := Vector3(0.62, 8.98, -2.15)
-	var lb_r: float = 0.30
+	# 2. Compact Aft Flight-Deck Control / Helicopter-Ops Console Desk against lower rear waist wall
+	#    Faces aft helideck (+Z) through full rear panoramic glass; strictly Y <= 12.44m (< 12.48m glass sill!)
+	_st_box(st, Vector3(0.85, 11.86, -2.36), Vector3(1.32, 0.92, 0.54), c_ibs_body)
+	_st_box(st, Vector3(0.85, 11.46, -2.62), Vector3(1.30, 0.10, 0.08), c_ibs_dark) # Toe kick
+	_st_box(st, Vector3(0.85, 12.34, -2.36), Vector3(1.36, 0.10, 0.58), c_ibs_top, Vector3(0.16, 0.0, 0.0))
+	_st_box(st, Vector3(0.85, 12.31, -2.63), Vector3(1.34, 0.05, 0.07), c_ibs_dark) # Operator wrist bolster
+	_st_box(st, Vector3(0.74, 12.39, -2.36), Vector3(0.70, 0.04, 0.36), c_ibs_dark, Vector3(0.16, 0.0, 0.0)) # Recessed SAR display bezel
+	_st_box(st, Vector3(1.28, 12.39, -2.36), Vector3(0.28, 0.05, 0.28), c_ibs_dark, Vector3(0.16, 0.0, 0.0)) # Flight-deck comms panel
+	_st_box(st, Vector3(1.38, 12.41, -2.26), Vector3(0.06, 0.05, 0.06), c_red)      # Guarded helideck fire-foam switch
+	_st_cyl(st, Vector3(1.18, 12.40, -2.46), 0.035, 0.030, 0.08, c_ibs_dark, 8)     # Flight-deck floodlight/comms control knob
+
+	# 3. SOLAS Orange-and-White Lifebuoy Ring mounted cleanly on starboard lower aft waist wall
+	#    (Y = 11.64..12.24 strictly below rear glass sill Y = 12.48; flush against waist wall z = -2.08!)
+	var lb_c := Vector3(3.76, 11.94, -2.14)
+	var lb_r: float = 0.28
 	const LB_SEGS: int = 12
 	for li: int in range(LB_SEGS):
 		var a0: float = (float(li) / float(LB_SEGS)) * TAU
@@ -2082,24 +2140,63 @@ static func _get_or_build_interior_mesh() -> ArrayMesh:
 		var p0: Vector3 = lb_c + Vector3(cos(a0) * lb_r, sin(a0) * lb_r, 0.0)
 		var p1: Vector3 = lb_c + Vector3(cos(a1) * lb_r, sin(a1) * lb_r, 0.0)
 		var lcol: Color = c_white_lock if (li % 3 == 0) else c_orange_solas
-		_st_strut(st, p0, p1, 0.058, lcol)
-	# Steel bulkhead mounting bracket clips anchored directly into solid wall z = -2.08
-	_st_box(st, Vector3(lb_c.x, lb_c.y + lb_r, -2.11), Vector3(0.09, 0.10, 0.09), c_rail)
-	_st_box(st, Vector3(lb_c.x, lb_c.y - lb_r, -2.11), Vector3(0.09, 0.10, 0.09), c_rail)
+		_st_strut(st, p0, p1, 0.054, lcol)
+	_st_box(st, Vector3(lb_c.x, lb_c.y + lb_r, -2.10), Vector3(0.08, 0.09, 0.08), c_rail)
+	_st_box(st, Vector3(lb_c.x, lb_c.y - lb_r, -2.10), Vector3(0.08, 0.09, 0.08), c_rail)
 
-	# 3. Spare Lifejacket Locker mounted flush against solid lower aft bulkhead (Y = 8.40..9.50 cleanly below window sill!)
-	_st_box(st, Vector3(-0.62, 8.95, -2.30), Vector3(0.96, 1.10, 0.42), c_white_lock)
-	_st_box(st, Vector3(-0.62, 9.34, -2.52), Vector3(0.88, 0.12, 0.03), c_orange_solas) # SOLAS safety stripe
-	_st_box(st, Vector3(-0.62, 8.95, -2.52), Vector3(0.03, 1.02, 0.03), c_ibs_dark)     # Double-door seam
-	_st_box(st, Vector3(-0.54, 8.98, -2.54), Vector3(0.04, 0.16, 0.04), c_red)          # Locker handle
-	_st_box(st, Vector3(-0.70, 8.98, -2.54), Vector3(0.04, 0.16, 0.04), c_red)
-	for vy: float in [8.58, 8.66, 8.74]:
+	# 4. Spare Lifejacket Locker mounted flush against solid lower aft bulkhead (Y = 11.40..12.44 cleanly below 12.48m sill!)
+	_st_box(st, Vector3(-0.62, 11.92, -2.30), Vector3(0.96, 1.04, 0.42), c_white_lock)
+	_st_box(st, Vector3(-0.62, 12.30, -2.52), Vector3(0.88, 0.11, 0.03), c_orange_solas) # SOLAS safety stripe
+	_st_box(st, Vector3(-0.62, 11.92, -2.52), Vector3(0.03, 0.96, 0.03), c_ibs_dark)     # Double-door seam
+	_st_box(st, Vector3(-0.54, 11.95, -2.54), Vector3(0.04, 0.15, 0.04), c_red)          # Locker handle
+	_st_box(st, Vector3(-0.70, 11.95, -2.54), Vector3(0.04, 0.15, 0.04), c_red)
+	for vy: float in [11.58, 11.66, 11.74]:
 		_st_box(st, Vector3(-0.84, vy, -2.52), Vector3(0.28, 0.025, 0.02), c_ibs_dark)
 		_st_box(st, Vector3(-0.40, vy, -2.52), Vector3(0.28, 0.025, 0.02), c_ibs_dark)
 
-	# Safety guard railing bordering the Bridge <-> CIC stairwell opening
-	_st_box(st, Vector3(1.78, 8.90, -1.00), Vector3(0.06, 0.96, 2.40), c_rail)
-	_st_box(st, Vector3(1.78, 9.36, -1.00), Vector3(0.07, 0.06, 2.40), c_brass)
+	# --------------------------------------------------------------------------
+	# SE BRIDGE STAIRWELL LOW GLASS SAFETY RAILINGS (Y=11.40..12.30m < 12.48m sill!)
+	# + FLIGHT 2 STAIRS (Deck 2 Landing Y=8.40 <-> Bridge Y=11.40) & SHAFT ENCLOSURE
+	# --------------------------------------------------------------------------
+	# Brushed steel handrails, bottom channels & slim posts framing tempered glass panes (glass in CSB_BridgeAndPortholeGlass!)
+	for rx_rail: float in [1.74, 3.26]:
+		_st_box(st, Vector3(rx_rail, 12.30, -3.85), Vector3(0.055, 0.045, 3.44), c_brass) # Sleek low top handrail (1.06m below eye!)
+		_st_box(st, Vector3(rx_rail, 11.43, -3.85), Vector3(0.05,  0.05,  3.42), c_ibs_dark)
+		for pz_post: float in [-5.55, -4.42, -3.28, -2.15]:
+			_st_box(st, Vector3(rx_rail, 11.86, pz_post), Vector3(0.04, 0.88, 0.04), c_rail)
+	# Aft stairwell opening cap rail at z = -2.15
+	_st_box(st, Vector3(2.50, 12.30, -2.15), Vector3(1.56, 0.045, 0.055), c_brass)
+	_st_box(st, Vector3(2.50, 11.43, -2.15), Vector3(1.54, 0.05,  0.05),  c_ibs_dark)
+
+	# Deck 2 Landing Floor Slab (x in [1.72..4.18], z in [-3.45..-2.22], top Y=8.40m flush with Flight 1!)
+	_st_box(st, Vector3(2.95, 8.33, -2.835), Vector3(2.46, 0.14, 1.23), c_floor_br)
+	# Sub-floor beneath Flight 2 (seals cleanly above CIC ceiling)
+	_st_box(st, Vector3(2.49, 8.33, -4.535), Vector3(1.54, 0.14, 2.17), c_floor_br)
+	# Painted maritime white Deck 2 stairwell shaft interior walls (Y = 8.40..11.36m, clear of landing & Flight 2!)
+	_st_box(st, Vector3(2.49, 9.88, -5.60), Vector3(1.58, 2.96, 0.10), c_ceiling) # Forward shaft wall
+	_st_box(st, Vector3(1.72, 9.88, -3.825), Vector3(0.08, 2.96, 3.55), c_ceiling) # Inboard shaft wall
+	_st_box(st, Vector3(3.26, 9.88, -4.51), Vector3(0.08, 2.96, 2.18), c_ceiling) # Outboard Flight 2 wall
+	_st_box(st, Vector3(3.72, 9.88, -3.44), Vector3(0.92, 2.96, 0.08), c_ceiling) # Step-out landing return wall
+	_st_box(st, Vector3(4.18, 9.88, -2.745), Vector3(0.08, 2.96, 1.39), c_ceiling) # Outboard landing wall
+
+	# Flight 2 Companionway Stairs: Deck 2 Landing (Y=8.40, z=-3.20) -> SE Bridge Floor (Y=11.40, z=-5.55)
+	const F2_STEPS: int = 11
+	var f2_rise: float = 3.00 / float(F2_STEPS)
+	var f2_run: float  = 2.35 / float(F2_STEPS)
+	for f2i: int in range(F2_STEPS):
+		var u2: float = (float(f2i) + 0.5) / float(F2_STEPS)
+		var f2_y_top: float = lerpf(8.46, 11.36, u2)
+		var f2_z: float = lerpf(-3.20, -5.55, u2)
+		_st_box(st, Vector3(2.50, f2_y_top - f2_rise * 0.56, f2_z), Vector3(1.36, f2_rise * 1.12, f2_run + 0.05), c_ibs_top)
+		# Crisp brass anti-slip stair nosing strip on each step!
+		_st_box(st, Vector3(2.50, f2_y_top, f2_z + f2_run * 0.44), Vector3(1.34, 0.016, 0.028), c_brass)
+	var f2_al := Vector3(1.82, 8.40, -3.20); var f2_bl := Vector3(1.82, 11.40, -5.55)
+	var f2_ar := Vector3(3.18, 8.40, -3.20); var f2_br := Vector3(3.18, 11.40, -5.55)
+	_st_box(st, Vector3(2.50, 9.72, -4.375), Vector3(1.38, 0.14, 3.81), c_ibs_dark, Vector3(0.906, 0.0, 0.0))
+	_st_strut(st, f2_al + Vector3(0.0, -0.14, 0.0), f2_bl + Vector3(0.0, -0.14, 0.0), 0.08, c_ibs_dark)
+	_st_strut(st, f2_ar + Vector3(0.0, -0.14, 0.0), f2_br + Vector3(0.0, -0.14, 0.0), 0.08, c_ibs_dark)
+	_st_strut(st, f2_al + Vector3(0.0,  0.90, 0.0), f2_bl + Vector3(0.0,  0.90, 0.0), 0.032, c_rail)
+	_st_strut(st, f2_ar + Vector3(0.0,  0.90, 0.0), f2_br + Vector3(0.0,  0.90, 0.0), 0.032, c_rail)
 
 	var m_br: ArrayMesh = st.commit()
 	m_br.surface_set_material(0, _get_interior_mat())
@@ -2165,7 +2262,7 @@ static func _get_or_build_lower_interior_mesh() -> ArrayMesh:
 	var c_red       := Color(0.82, 0.14, 0.14)
 	var c_gold      := Color(0.94, 0.78, 0.18)
 
-	# INTERNAL STAIRCASE: BRIDGE (Y = 8.40, z = -2.25) -> CIC (Y = 5.20, z = +1.45)
+	# FLIGHT 1 INTERNAL STAIRCASE: DECK 2 LANDING (Y = 8.40, z = -2.25) -> CIC (Y = 5.20, z = +1.45)
 	const STAIR_STEPS: int = 12
 	var step_rise: float = 3.20 / float(STAIR_STEPS)
 	var step_run: float  = 3.70 / float(STAIR_STEPS)
@@ -2286,7 +2383,7 @@ static func _add_naval_chair(st: SurfaceTool, floor_pos: Vector3, yaw: float, se
 
 
 # ==============================================================================
-# 4. REVERSE-RAKED ANTI-GLARE 270-DEGREE BRIDGE GLASS & PORTHOLES (1 DC)
+# 4. REVERSE-RAKED ANTI-GLARE 360-DEGREE BRIDGE GLASS, STAIRWELL GLASS & PORTHOLES (1 DC)
 # ==============================================================================
 
 static func _get_or_build_glass_mesh() -> ArrayMesh:
@@ -2297,22 +2394,27 @@ static func _get_or_build_glass_mesh() -> ArrayMesh:
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var c_g := Color.WHITE
 
-	# Reverse-raked front panoramic bridge windshield (tilts outward from z=-9.28 at sill to z=-9.56 at top!)
-	var y_b: float = 9.52; var y_t: float = 10.90
+	# 360-Degree Reverse-Raked Anti-Glare Bridge Glass Band: Y = 12.48 .. 13.92m (height 1.44m)
+	var y_b: float = 12.48; var y_t: float = 13.92
 	var z_fb: float = -9.28; var z_ft: float = -9.56
+	# 1. Front panoramic bridge windshield (tilts outward from z=-9.28 at sill to z=-9.56 at top!)
 	_st_quad(st, Vector3(-3.68, y_b, z_fb), Vector3(-3.68, y_t, z_ft), Vector3(3.68, y_t, z_ft), Vector3(3.68, y_b, z_fb), c_g)
-	# Angled forward bridge corner panes (reverse-raked outward!)
+	# 2. Angled forward bridge corner panes (reverse-raked outward!)
 	_st_quad(st, Vector3(-4.42, y_b, -8.30), Vector3(-4.52, y_t, -8.46), Vector3(-3.68, y_t, z_ft), Vector3(-3.68, y_b, z_fb), c_g)
 	_st_quad(st, Vector3( 3.68, y_b, z_fb),  Vector3( 3.68, y_t, z_ft),  Vector3( 4.52, y_t, -8.46), Vector3( 4.42, y_b, -8.30), c_g)
-	# Side Bridge Windows (leaving wing doors at z in [-6.4..-4.4] OPEN)
+	# 3. Port & Starboard Side Bridge Windows (leaving wing doors at z in [-6.45..-4.35] OPEN; aft corners join rear glass cleanly!)
 	for side_sign: float in [-1.0, 1.0]:
 		var sx_b: float = side_sign * 4.42
 		var sx_t: float = side_sign * 4.52
 		_st_quad(st, Vector3(sx_b, y_b, -6.45), Vector3(sx_t, y_t, -6.45), Vector3(sx_t, y_t, -8.30), Vector3(sx_b, y_b, -8.30), c_g)
-		_st_quad(st, Vector3(sx_b, y_b, -2.02), Vector3(sx_t, y_t, -2.02), Vector3(sx_t, y_t, -4.35), Vector3(sx_b, y_b, -4.35), c_g)
-	# Aft Bridge Observation Windows (overlooking Twin Angled Funnels & Aft Helideck)
-	_st_quad(st, Vector3(-3.60, y_b, -1.96), Vector3(-3.60, y_t, -1.96), Vector3(1.15, y_t, -1.96), Vector3(1.15, y_b, -1.96), c_g)
-	# Comp 3 Round Brass Porthole Glazing
+		_st_quad(st, Vector3(sx_b, y_b, -1.96), Vector3(sx_t, y_t, -1.84), Vector3(sx_t, y_t, -4.35), Vector3(sx_b, y_b, -4.35), c_g)
+	# 4. ENTIRE REAR WALL 360-DEG PANORAMIC GLASS (x in [-4.42..+4.42], covering [-4.30..+4.30] completely, z = -1.96 -> -1.84!)
+	_st_quad(st, Vector3(-4.42, y_b, -1.96), Vector3(-4.52, y_t, -1.84), Vector3(4.52, y_t, -1.84), Vector3(4.42, y_b, -1.96), c_g)
+	# 5. Low Tempered Safety Glass Panes bordering SE Bridge Stairwell Opening (Y = 11.46..12.26m, below 12.48m sill!)
+	_st_quad(st, Vector3(1.74, 11.46, -5.53), Vector3(1.74, 12.26, -5.53), Vector3(1.74, 12.26, -2.17), Vector3(1.74, 11.46, -2.17), c_g)
+	_st_quad(st, Vector3(3.26, 11.46, -2.17), Vector3(3.26, 12.26, -2.17), Vector3(3.26, 12.26, -5.53), Vector3(3.26, 11.46, -5.53), c_g)
+	_st_quad(st, Vector3(1.76, 11.46, -2.15), Vector3(1.76, 12.26, -2.15), Vector3(3.24, 12.26, -2.15), Vector3(3.24, 11.46, -2.15), c_g)
+	# 6. Comp 3 Round Brass Porthole Glazing
 	for side_sign: float in [-1.0, 1.0]:
 		for pz: float in [8.50, 11.00, 13.50]:
 			var px: float = side_sign * 4.18
@@ -2345,13 +2447,14 @@ static func _get_or_build_screens_mesh() -> ArrayMesh:
 	var uv_meteo  := Rect2(0.25 + pad, 0.25 + pad, 0.25 - pad * 2.0, 0.25 - pad * 2.0) # Screen 6: Meteo & Wind
 	var uv_overhd := Rect2(0.50 + pad, 0.25 + pad, 0.50 - pad * 2.0, 0.125 - pad * 2.0) # Overhead Bridge Console
 	var uv_chart  := Rect2(0.00 + pad, 0.50 + pad, 0.50 - pad * 2.0, 0.50 - pad * 2.0)  # Paper Nautical Chart
+	var uv_heli   := Rect2(0.75 + pad, 0.50 + pad, 0.25 - pad * 2.0, 0.25 - pad * 2.0)  # Aft Flight-Deck SAR Ops Display
 
-	# Screen 1 (Port U-Wing, angled +0.56 rad inward + -0.42 rad tilt upward): ECDIS Hai do Truong Sa
+	# Screen 1 (Port U-Wing, angled +0.56 rad inward + -0.42 rad tilt upward, +3.00m): ECDIS Hai do Truong Sa
 	var port_b := Basis.from_euler(Vector3(-0.42, 0.56, 0.0))
-	var port_c: Vector3 = Vector3(-2.54, 8.88, -7.70) + Basis(Vector3.UP, 0.56) * Vector3(0.0, 0.72, -0.10) + port_b.z * 0.165
+	var port_c: Vector3 = Vector3(-2.54, 11.88, -7.70) + Basis(Vector3.UP, 0.56) * Vector3(0.0, 0.72, -0.10) + port_b.z * 0.165
 	_st_uv_quad_xf(st, Transform3D(port_b, port_c), 0.94, 0.32, uv_ecdis)
 
-	# Screens 2, 3, 4, 5 across Center Wraparound IBS Console (proud of -0.42 rad angled cowl!)
+	# Screens 2, 3, 4, 5 across Center Wraparound IBS Console (proud of -0.42 rad angled cowl, +3.00m!)
 	var ctr_b := Basis.from_euler(Vector3(-0.42, 0.0, 0.0))
 	var ctr_specs: Array[Array] = [
 		[-1.36, uv_radar],
@@ -2362,28 +2465,39 @@ static func _get_or_build_screens_mesh() -> ArrayMesh:
 	for cs: Array in ctr_specs:
 		var cx: float = float(cs[0])
 		var uv_r: Rect2 = cs[1] as Rect2
-		var sc_pos: Vector3 = Vector3(cx, 9.60, -8.12) + ctr_b.z * 0.185
+		var sc_pos: Vector3 = Vector3(cx, 12.60, -8.12) + ctr_b.z * 0.185
 		_st_uv_quad_xf(st, Transform3D(ctr_b, sc_pos), 0.78, 0.32, uv_r)
 
-	# Screen 6 (Starboard U-Wing, angled -0.56 rad inward + -0.42 rad tilt upward): Khi tuong & Gio
+	# Screen 6 (Starboard U-Wing, angled -0.56 rad inward + -0.42 rad tilt upward, +3.00m): Khi tuong & Gio
 	var stbd_b := Basis.from_euler(Vector3(-0.42, -0.56, 0.0))
-	var stbd_c: Vector3 = Vector3(2.54, 8.88, -7.70) + Basis(Vector3.UP, -0.56) * Vector3(0.0, 0.72, -0.10) + stbd_b.z * 0.165
+	var stbd_c: Vector3 = Vector3(2.54, 11.88, -7.70) + Basis(Vector3.UP, -0.56) * Vector3(0.0, 0.72, -0.10) + stbd_b.z * 0.165
 	_st_uv_quad_xf(st, Transform3D(stbd_b, stbd_c), 0.94, 0.32, uv_meteo)
 
-	# 7. Overhead Bridge Console Display Strip (Speed | Heading | Rudder | Wind, angled down toward watchstanders!)
+	# 7. Overhead Bridge Console Display Strip (Speed | Heading | Rudder | Wind, +3.00m!)
 	var oh_b := Basis.from_euler(Vector3(0.36, 0.0, 0.0))
-	var oh_pos: Vector3 = Vector3(0.0, 10.84, -8.88) + oh_b.z * 0.192
+	var oh_pos: Vector3 = Vector3(0.0, 13.84, -8.88) + oh_b.z * 0.192
 	_st_uv_quad_xf(st, Transform3D(oh_b, oh_pos), 3.92, 0.25, uv_overhd)
 
-	# 8. Paper Chart Table Flat East Sea Nautical Chart (Y = 9.465 facing +Y, lamp-lit parchment!)
+	# 8. Paper Chart Table Flat East Sea Nautical Chart (Y = 12.465 facing +Y, lamp-lit parchment!)
 	_st_uv_quad(
 		st,
-		Vector3(-3.38, 9.465, -2.46), Vector3(-3.38, 9.465, -3.24),
-		Vector3(-1.52, 9.465, -3.24), Vector3(-1.52, 9.465, -2.46),
+		Vector3(-3.38, 12.465, -2.46), Vector3(-3.38, 12.465, -3.24),
+		Vector3(-1.52, 12.465, -3.24), Vector3(-1.52, 12.465, -2.46),
 		Vector2(uv_chart.position.x, uv_chart.end.y),
 		Vector2(uv_chart.position.x, uv_chart.position.y),
 		Vector2(uv_chart.end.x, uv_chart.position.y),
 		Vector2(uv_chart.end.x, uv_chart.end.y)
+	)
+
+	# 9. Compact Aft Flight-Deck / Helicopter-Ops Console Display (facing up-forward toward operator overlooking aft helideck, Y<=12.43m!)
+	_st_uv_quad(
+		st,
+		Vector3(1.06, 12.382, -2.52), Vector3(1.06, 12.432, -2.20),
+		Vector3(0.42, 12.432, -2.20), Vector3(0.42, 12.382, -2.52),
+		Vector2(uv_heli.position.x, uv_heli.end.y),
+		Vector2(uv_heli.position.x, uv_heli.position.y),
+		Vector2(uv_heli.end.x, uv_heli.position.y),
+		Vector2(uv_heli.end.x, uv_heli.end.y)
 	)
 
 	var m_br_sc: ArrayMesh = st.commit()
@@ -2464,43 +2578,51 @@ static func _get_or_build_emissive_mesh() -> ArrayMesh:
 	var c_heli_amb := Color(1.00, 0.78, 0.18)
 	var c_led_cyan := Color(0.24, 0.90, 1.00)
 
-	# Comp 1 Bridge ceiling LED strips (visible cleanly through panoramic glass)
+	# Comp 1 Bridge ceiling LED strips (+3.00m, visible cleanly through 360-deg panoramic glass)
 	for lx: float in [-2.2, 0.0, 2.2]:
-		_st_box(st, Vector3(lx, 11.00, -5.20), Vector3(0.18, 0.04, 2.40), c_led_warm)
+		_st_box(st, Vector3(lx, 14.00, -5.20), Vector3(0.18, 0.04, 2.40), c_led_warm)
 
-	# IBS Console Backlit LED Indicator Button Strips along Center Wraparound Worktop (0 dynamic lights!)
+	# Deck 2 Stairwell Landing emissive ceiling strip (0 dynamic lights!)
+	_st_box(st, Vector3(2.95, 11.02, -2.75), Vector3(1.20, 0.04, 0.14), c_led_warm)
+
+	# IBS Console Backlit LED Indicator Button Strips along Center Wraparound Worktop (+3.00m, 0 dynamic lights!)
 	var led_cols: Array[Color] = [c_nav_grn, c_led_cyan, c_nav_grn, c_heli_amb, c_led_cyan, c_nav_grn, c_nav_red]
 	for panel_x: float in [-1.52, -0.92, 1.12, 1.62]:
 		for bi: int in range(7):
 			var bx: float = panel_x - 0.18 + float(bi) * 0.06
 			var lc: Color = led_cols[bi]
-			_st_box(st, Vector3(bx, 9.468, -7.72), Vector3(0.032, 0.012, 0.022), lc)
+			_st_box(st, Vector3(bx, 12.468, -7.72), Vector3(0.032, 0.012, 0.022), lc)
 
-	# Twin EOT Throttle Quadrant Detent Backlit Strip (Green Ahead / White Stop / Red Astern)
-	_st_box(st, Vector3(0.58, 9.555, -7.66), Vector3(0.045, 0.008, 0.12), c_nav_grn)
-	_st_box(st, Vector3(0.58, 9.555, -7.56), Vector3(0.045, 0.008, 0.03), c_nav_wht)
-	_st_box(st, Vector3(0.58, 9.555, -7.46), Vector3(0.045, 0.008, 0.10), c_nav_red)
+	# Twin EOT Throttle Quadrant Detent Backlit Strip (Green Ahead / White Stop / Red Astern, +3.00m)
+	_st_box(st, Vector3(0.58, 12.555, -7.66), Vector3(0.045, 0.008, 0.12), c_nav_grn)
+	_st_box(st, Vector3(0.58, 12.555, -7.56), Vector3(0.045, 0.008, 0.03), c_nav_wht)
+	_st_box(st, Vector3(0.58, 12.555, -7.46), Vector3(0.045, 0.008, 0.10), c_nav_red)
 
-	# Port U-Wing VHF Channel 16 Cyan Display & Intercom Ready Green LED
-	var port_xf := Transform3D(Basis(Vector3.UP, 0.56), Vector3(-2.54, 8.88, -7.70))
+	# Port U-Wing VHF Channel 16 Cyan Display & Intercom Ready Green LED (+3.00m)
+	var port_xf := Transform3D(Basis(Vector3.UP, 0.56), Vector3(-2.54, 11.88, -7.70))
 	_st_box_xf(st, port_xf, Vector3(-0.36, 0.682, 0.24), Vector3(0.14, 0.012, 0.05), c_led_cyan)
 	_st_box_xf(st, port_xf, Vector3( 0.24, 0.682, 0.29), Vector3(0.03, 0.012, 0.03), c_nav_grn)
 
-	# Starboard U-Wing Fire & SAR Status LED Row
-	var stbd_xf := Transform3D(Basis(Vector3.UP, -0.56), Vector3(2.54, 8.88, -7.70))
+	# Starboard U-Wing Fire & SAR Status LED Row (+3.00m)
+	var stbd_xf := Transform3D(Basis(Vector3.UP, -0.56), Vector3(2.54, 11.88, -7.70))
 	for si: int in range(4):
 		var slc: Color = c_nav_grn if si < 3 else c_heli_amb
 		_st_box_xf(st, stbd_xf, Vector3(0.04 + float(si) * 0.065, 0.658, 0.24), Vector3(0.036, 0.012, 0.026), slc)
 
-	# Compact Hooded Chart Lamp Warm Emissive Bulb Lens (inside shade over Paper Chart Table!)
-	_st_sphere(st, Vector3(-2.96, 9.83, -2.82), 0.034, c_lamp_amb, 8, 6)
+	# Aft Flight-Deck Control Console Status LED Strip (Helideck Ready Green / Wind Cyan / Foam Amber)
+	for ahi: int in range(4):
+		var alc: Color = c_nav_grn if ahi < 2 else (c_led_cyan if ahi == 2 else c_heli_amb)
+		_st_box(st, Vector3(1.18 + float(ahi) * 0.055, 12.42, -2.35), Vector3(0.030, 0.010, 0.024), alc)
 
-	# Exterior Navigation Lights (Port Red, Starboard Green, Masthead White, Obstruction Red)
-	_st_box(st, Vector3(-6.64, 9.54, -7.30), Vector3(0.20, 0.20, 0.24), c_nav_red)
-	_st_box(st, Vector3( 6.64, 9.54, -7.30), Vector3(0.20, 0.20, 0.24), c_nav_grn)
-	_st_box(st, Vector3( 0.00, 17.55, -5.58), Vector3(0.22, 0.24, 0.22), c_nav_wht)
-	_st_box(st, Vector3( 0.00, 24.08, -5.20), Vector3(0.22, 0.24, 0.22), c_nav_wht)
-	_st_box(st, Vector3( 0.00, 25.12, -5.20), Vector3(0.18, 0.20, 0.18), c_nav_red)
+	# Compact Hooded Chart Lamp Warm Emissive Bulb Lens (inside shade over Paper Chart Table, +3.00m!)
+	_st_sphere(st, Vector3(-2.96, 12.83, -2.82), 0.034, c_lamp_amb, 8, 6)
+
+	# Exterior Navigation Lights (Port Red, Starboard Green, Masthead White, Obstruction Red, +3.00m!)
+	_st_box(st, Vector3(-6.64, 12.54, -7.30), Vector3(0.20, 0.20, 0.24), c_nav_red)
+	_st_box(st, Vector3( 6.64, 12.54, -7.30), Vector3(0.20, 0.20, 0.24), c_nav_grn)
+	_st_box(st, Vector3( 0.00, 20.55, -5.58), Vector3(0.22, 0.24, 0.22), c_nav_wht)
+	_st_box(st, Vector3( 0.00, 27.08, -5.20), Vector3(0.22, 0.24, 0.22), c_nav_wht)
+	_st_box(st, Vector3( 0.00, 28.12, -5.20), Vector3(0.18, 0.20, 0.18), c_nav_red)
 	# Aft Helideck Perimeter Flush Guide Lights (amber/green)
 	for hx: float in [-5.10, 5.10]:
 		for hz: float in [22.5, 29.5, 36.5]:

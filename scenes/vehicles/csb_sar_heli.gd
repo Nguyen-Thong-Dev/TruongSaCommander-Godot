@@ -2,12 +2,12 @@ extends Node3D
 class_name CSBSarHeli
 
 ## Vietnam Coast Guard Shipborne SAR Helicopter aboard CSB 8002 · DN-2000 (Metal iOS 60 FPS)
-## - Reuses res://assets/models/EC225_Heli.glb (0 new heavy assets) with crisp Coast Guard
-##   White-Orange-Navy matte Wave-1 PBR livery, cast_shadow = OFF, 0 outdoor dynamic lights!
+## - Built with photorealistic EC225ModelBuilder ("csb_sar", 0.86x scale, < 7 Draw Calls) with Coast Guard
+##   White-Orange-Blue matte PBR livery, cast_shadow = OFF, 0 outdoor dynamic lights!
 ## - Full state machine: "parked", "spool_up", "takeoff", "patrol", "rescue_outbound",
 ##   "rescue_hover", "returning", "landing"
-## - Rigidly locks onto moving CSB 8002 helideck transform when parked, orbits live ship during
-##   patrol (R=260m, Y=58m), performs offshore fishing boat hoist rescue (cable + basket down to Y=2m),
+## - Rigidly locks onto moving CSB 8002 helideck transform (Basis.IDENTITY, nose forward matching bow -Z) when parked,
+##   orbits live ship during patrol (R=260m, Y=58m), performs offshore fishing boat hoist rescue (cable + basket down to Y=2m),
 ##   and smoothly tracks & lands back onto the moving aft helideck H pad!
 
 signal status_changed(state: String, label: String)
@@ -75,9 +75,6 @@ var _is_headless: bool = false
 
 var _mat_cg_white: StandardMaterial3D = null
 var _mat_cg_orange: StandardMaterial3D = null
-var _mat_cg_navy: StandardMaterial3D = null
-var _mat_cg_dark: StandardMaterial3D = null
-var _mat_cg_glass: StandardMaterial3D = null
 
 
 func _ready() -> void:
@@ -252,9 +249,12 @@ func restore_save_state(data: Dictionary) -> void:
 		if pv is Array and (pv as Array).size() == 3:
 			global_position = Vector3(float(pv[0]), maxf(float(pv[1]), 14.0), float(pv[2]))
 		_cur_yaw = float(data.get("yaw", 0.0))
+		_cur_pitch = 0.0
+		_cur_roll = 0.0
 		_rotor_rpm = 1.0
 		_retract_hoist_immediate()
 		_set_state(saved_state if saved_state in ["patrol", "rescue_outbound", "rescue_hover", "returning"] else "patrol")
+		_apply_airborne_pose()
 
 
 # ==============================================================================
@@ -294,12 +294,12 @@ func _set_state(new_state: String) -> void:
 	if new_state == "takeoff":
 		var pad_xf := _get_ship_pad_world_xform()
 		_takeoff_height_offset = 0.0
-		_takeoff_base_yaw = pad_xf.basis.get_euler().y
+		_takeoff_base_yaw = _get_pad_world_yaw(pad_xf)
 		_cur_yaw = _takeoff_base_yaw
 		_cur_pitch = 0.0
 		_cur_roll = 0.0
 		global_position = pad_xf.origin
-		global_rotation = Vector3(0.0, _cur_yaw, 0.0)
+		_apply_airborne_pose()
 	elif new_state == "patrol":
 		_patrol_report_timer = 18.0
 	elif new_state == "rescue_hover":
@@ -315,8 +315,14 @@ func _set_state(new_state: String) -> void:
 
 func _get_ship_pad_world_xform() -> Transform3D:
 	if _ship_ref != null and is_instance_valid(_ship_ref):
-		return _ship_ref.global_transform * Transform3D(Basis(Vector3.UP, PI), _helideck_pad_local)
+		return _ship_ref.global_transform * Transform3D(Basis.IDENTITY, _helideck_pad_local)
+	# Default moored CSB 8002 berth faces South (BERTH_YAW = PI -> local -Z nose faces world +Z)
 	return Transform3D(Basis(Vector3.UP, PI), Vector3(236.5, 4.65, 28.5))
+
+
+func _get_pad_world_yaw(pad_xf: Transform3D) -> float:
+	var fwd := -pad_xf.basis.z
+	return atan2(-fwd.x, -fwd.z)
 
 
 func _get_ship_xz() -> Vector2:
@@ -328,7 +334,7 @@ func _get_ship_xz() -> Vector2:
 func _snap_to_ship_pad() -> void:
 	var pad_xf := _get_ship_pad_world_xform()
 	global_transform = pad_xf
-	_cur_yaw = pad_xf.basis.get_euler().y
+	_cur_yaw = _get_pad_world_yaw(pad_xf)
 	_cur_pitch = 0.0
 	_cur_roll = 0.0
 	if _hull_root != null:
@@ -360,7 +366,7 @@ func _tick_takeoff(dt: float) -> void:
 	var target_pos := pad_xf.origin + Vector3(0.0, _takeoff_height_offset, 0.0)
 	global_position = global_position.lerp(target_pos, clampf(dt * 8.0, 0.0, 1.0))
 
-	_cur_yaw = lerp_angle(_cur_yaw, pad_xf.basis.get_euler().y, clampf(dt * 2.5, 0.0, 1.0))
+	_cur_yaw = lerp_angle(_cur_yaw, _get_pad_world_yaw(pad_xf), clampf(dt * 2.5, 0.0, 1.0))
 	_cur_pitch = lerpf(_cur_pitch, -0.04, clampf(dt * 3.0, 0.0, 1.0))
 	_cur_roll = lerpf(_cur_roll, 0.0, clampf(dt * 3.5, 0.0, 1.0))
 	_apply_airborne_pose()
@@ -552,7 +558,7 @@ func _tick_returning(dt: float) -> void:
 	if hdist < 14.0:
 		global_position = global_position.lerp(hover_goal, clampf(dt * 3.5, 0.0, 1.0))
 
-	var pad_yaw := pad_xf.basis.get_euler().y
+	var pad_yaw := _get_pad_world_yaw(pad_xf)
 	if hdist > 18.0:
 		var target_yaw := atan2(-to_xz.x, -to_xz.y)
 		var yaw_err := angle_difference(_cur_yaw, target_yaw)
@@ -581,7 +587,7 @@ func _tick_landing(dt: float) -> void:
 
 	var target_pos := pad_xf.origin + Vector3(0.0, _landing_height_offset, 0.0)
 	global_position = global_position.lerp(target_pos, clampf(dt * 8.5, 0.0, 1.0))
-	var pad_yaw := pad_xf.basis.get_euler().y
+	var pad_yaw := _get_pad_world_yaw(pad_xf)
 	_cur_yaw = lerp_angle(_cur_yaw, pad_yaw, clampf(dt * 4.5, 0.0, 1.0))
 	_cur_pitch = lerpf(_cur_pitch, 0.0, clampf(dt * 4.5, 0.0, 1.0))
 	_cur_roll = lerpf(_cur_roll, 0.0, clampf(dt * 4.5, 0.0, 1.0))
@@ -679,7 +685,7 @@ func _update_rotors_lights_and_audio(dt: float) -> void:
 
 
 # ==============================================================================
-# VISUAL ASSEMBLY (EC225_Heli.glb + Coast Guard White-Orange-Navy Livery + Hoist)
+# VISUAL ASSEMBLY (EC225ModelBuilder "csb_sar" @ 0.86x + Coast Guard Hoist)
 # ==============================================================================
 func _init_livery_materials() -> void:
 	_mat_cg_white = StandardMaterial3D.new()
@@ -692,67 +698,27 @@ func _init_livery_materials() -> void:
 	_mat_cg_orange.roughness = 0.72
 	_mat_cg_orange.metallic_specular = 0.22
 
-	_mat_cg_navy = StandardMaterial3D.new()
-	_mat_cg_navy.albedo_color = Color(0.09, 0.17, 0.32)
-	_mat_cg_navy.roughness = 0.78
-	_mat_cg_navy.metallic_specular = 0.20
-
-	_mat_cg_dark = StandardMaterial3D.new()
-	_mat_cg_dark.albedo_color = Color(0.14, 0.15, 0.17)
-	_mat_cg_dark.roughness = 0.80
-	_mat_cg_dark.metallic_specular = 0.20
-
-	_mat_cg_glass = StandardMaterial3D.new()
-	_mat_cg_glass.albedo_color = Color(0.07, 0.15, 0.23, 0.78)
-	_mat_cg_glass.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	_mat_cg_glass.roughness = 0.14
-	_mat_cg_glass.metallic = 0.12
-	_mat_cg_glass.metallic_specular = 0.45
-
 
 func _build_visuals() -> void:
 	_hull_root = Node3D.new()
 	_hull_root.name = "CSBSarHeliHull"
 	add_child(_hull_root)
 
-	var loaded := false
-	var res_path := "res://assets/models/EC225_Heli.glb"
-	if ResourceLoader.exists(res_path):
-		var packed := load(res_path) as PackedScene
-		if packed != null:
-			var inst := packed.instantiate() as Node3D
-			if inst != null:
-				inst.name = "EC225_CSB_Model"
-				# Slightly compact 0.86x scale fits CSB 8002 18m x 12.5m aft helideck with realistic clearance
-				inst.scale = Vector3(0.86, 0.86, 0.86)
-				_hull_root.add_child(inst)
-				_apply_coast_guard_livery(inst)
-				_main_rotor = _find_node_by_name(inst, "MainRotorHub")
-				_tail_rotor = _find_node_by_name(inst, "TailRotorHub")
-				if _main_rotor != null:
-					_main_rotor.set_meta("no_batch", true)
-				if _tail_rotor != null:
-					_tail_rotor.set_meta("no_batch", true)
-				WorldBuilderUtils.batch_static_meshes(inst)
-				loaded = true
-
-	if not loaded:
-		_build_fallback_cg_heli(_hull_root)
-
-	# Ensure functional spinning rotors even if GLB hierarchy changes
-	if _main_rotor == null:
-		_main_rotor = _build_procedural_main_rotor(_hull_root, Vector3(0.0, 3.66, -0.56))
-	if _tail_rotor == null:
-		_tail_rotor = _build_procedural_tail_rotor(_hull_root, Vector3(-0.24, 3.14, 7.78))
-
-	# Batched 1-DC Coast Guard side livery stripes (4 slanted boxes merged into 1 ArrayMesh, culled at 110m!)
-	_build_batched_cg_stripes(_hull_root)
+	# Photorealistic EC-225 Super Puma in Vietnam Coast Guard SAR livery at 0.86x scale
+	# Fits CSB 8002 18m x 12.5m aft helideck with authentic deck clearance (< 7 Draw Calls)!
+	var built: Dictionary = EC225ModelBuilder.spawn_ec225(_hull_root, "csb_sar")
+	var inst := built.get("root") as Node3D
+	if inst != null:
+		inst.name = "EC225_CSB_Model"
+		inst.scale = Vector3(0.86, 0.86, 0.86)
+	_main_rotor = built.get("main_rotor") as Node3D
+	_tail_rotor = built.get("tail_rotor") as Node3D
 
 	# Crisp "CSB · SAR" side markings (culled tightly at 50m so 0 DC at Naval Port overview!)
 	for sx: float in [-1.0, 1.0]:
 		var lbl := Label3D.new()
 		lbl.text = "CSB · SAR"
-		lbl.position = Vector3(sx * 1.12, 1.64, -1.75)
+		lbl.position = Vector3(sx * 1.05, 1.64, -1.75)
 		lbl.rotation.y = PI * 0.5 if sx > 0.0 else -PI * 0.5
 		lbl.font_size = 56
 		lbl.pixel_size = 0.0046
@@ -877,125 +843,6 @@ void fragment() {
 	WorldBuilderUtils.add_cylinder(_hoist_basket, Vector3(0.0, 0.56, 0.0), 0.04, 0.42, 0.56, m_steel, false, false, 6)
 
 
-func _build_batched_cg_stripes(parent: Node3D) -> void:
-	var st := SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var col_orange := Color(0.92, 0.30, 0.08)
-	var col_navy := Color(0.09, 0.17, 0.32)
-	var rot_b := Basis(Vector3.RIGHT, 0.34)
-	for sx: float in [-1.0, 1.0]:
-		_append_colored_box(st, Transform3D(rot_b, Vector3(sx * 1.07, 1.48, -0.35)), Vector3(0.04, 0.56, 1.35), col_orange)
-		_append_colored_box(st, Transform3D(rot_b, Vector3(sx * 1.07, 1.48, 0.42)), Vector3(0.04, 0.54, 0.38), col_navy)
-	var mat := StandardMaterial3D.new()
-	mat.vertex_color_use_as_albedo = true
-	mat.roughness = 0.74
-	mat.metallic_specular = 0.22
-	var mesh := st.commit()
-	mesh.surface_set_material(0, mat)
-	var mi := MeshInstance3D.new()
-	mi.name = "CoastGuardSideStripes"
-	mi.mesh = mesh
-	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	mi.visibility_range_end = 110.0
-	mi.visibility_range_end_margin = 14.0
-	mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
-	parent.add_child(mi)
-
-
-func _append_colored_box(st: SurfaceTool, xform: Transform3D, sz: Vector3, col: Color) -> void:
-	var bm := BoxMesh.new()
-	bm.size = sz
-	var arrs := bm.get_mesh_arrays()
-	var verts := arrs[Mesh.ARRAY_VERTEX] as PackedVector3Array
-	var nrms := arrs[Mesh.ARRAY_NORMAL] as PackedVector3Array
-	var idxs := arrs[Mesh.ARRAY_INDEX] as PackedInt32Array
-	var n_basis := xform.basis.inverse().transposed()
-	for k in range(idxs.size()):
-		var vi := idxs[k]
-		st.set_color(col)
-		st.set_normal((n_basis * nrms[vi]).normalized())
-		st.add_vertex(xform * verts[vi])
-
-
-func _apply_coast_guard_livery(root_node: Node) -> void:
-	var stack: Array[Node] = [root_node]
-	while not stack.is_empty():
-		var n: Node = stack.pop_back()
-		if n is MeshInstance3D:
-			var mi := n as MeshInstance3D
-			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-			var aabb := mi.get_aabb()
-			var max_dim := maxf(aabb.size.x, maxf(aabb.size.y, aabb.size.z))
-			if max_dim < 1.6:
-				mi.visibility_range_end = 120.0 if max_dim >= 0.65 else 75.0
-				mi.visibility_range_end_margin = 14.0
-				mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
-			if mi.mesh != null:
-				var n_lower := mi.name.to_lower()
-				var surf_cnt := mi.mesh.get_surface_count()
-				for si in range(surf_cnt):
-					var orig_mat := mi.get_active_material(si)
-					var m_name := orig_mat.resource_name.to_lower() if orig_mat != null else ""
-					var override_mat: Material = _mat_cg_white
-					if n_lower.contains("glass") or n_lower.contains("window") or m_name.contains("glass") or m_name.contains("wind"):
-						override_mat = _mat_cg_glass
-					elif n_lower.contains("rotor") or n_lower.contains("blade") or n_lower.contains("wheel") or n_lower.contains("tire") or m_name.contains("rubber") or m_name.contains("dark"):
-						override_mat = _mat_cg_dark
-					elif n_lower.contains("tail") or n_lower.contains("fin") or n_lower.contains("stripe") or m_name.contains("orange") or m_name.contains("red") or m_name.contains("accent"):
-						override_mat = _mat_cg_orange
-					elif n_lower.contains("belly") or n_lower.contains("sponson") or m_name.contains("navy") or m_name.contains("blue"):
-						override_mat = _mat_cg_navy
-					elif orig_mat is BaseMaterial3D:
-						var bm := orig_mat as BaseMaterial3D
-						if bm.transparency != BaseMaterial3D.TRANSPARENCY_DISABLED or bm.albedo_color.a < 0.85:
-							override_mat = _mat_cg_glass
-						else:
-							var c := bm.albedo_color
-							var lum := c.r * 0.3 + c.g * 0.59 + c.b * 0.11
-							if lum < 0.22:
-								override_mat = _mat_cg_dark
-							elif c.r > 0.55 and c.g < 0.42 and c.b < 0.35:
-								override_mat = _mat_cg_orange
-							elif c.b > c.r + 0.12 and lum < 0.55:
-								override_mat = _mat_cg_navy
-							else:
-								override_mat = _mat_cg_white
-					mi.set_surface_override_material(si, override_mat)
-		for c in n.get_children():
-			stack.push_back(c)
-
-
-func _build_fallback_cg_heli(parent: Node3D) -> void:
-	WorldBuilderUtils.add_box(parent, Vector3(0.0, 1.58, -1.0), Vector3(2.15, 1.90, 7.4), _mat_cg_white, false, false)
-	WorldBuilderUtils.add_box(parent, Vector3(0.0, 0.96, -1.0), Vector3(2.20, 0.60, 7.2), _mat_cg_navy, false, false)
-	WorldBuilderUtils.add_box(parent, Vector3(0.0, 1.92,  4.9), Vector3(0.66, 0.72, 5.8), _mat_cg_white, false, false)
-	WorldBuilderUtils.add_box(parent, Vector3(0.0, 2.86,  7.6), Vector3(0.24, 2.05, 1.3), _mat_cg_orange, false, false)
-	WorldBuilderUtils.add_box(parent, Vector3(0.0, 1.65, -4.4), Vector3(1.82, 0.85, 1.2), _mat_cg_glass, false, false)
-
-
-func _build_procedural_main_rotor(parent: Node3D, pos: Vector3) -> Node3D:
-	var mr := Node3D.new()
-	mr.name = "MainRotorHub"
-	mr.position = pos
-	parent.add_child(mr)
-	WorldBuilderUtils.add_cylinder(mr, Vector3.ZERO, 0.28, 0.32, 0.28, _mat_cg_dark, false, false, 10)
-	for bi in range(5):
-		var ang := (float(bi) / 5.0) * TAU
-		var bl := WorldBuilderUtils.add_box(mr, Vector3(cos(ang) * 3.1, 0.0, sin(ang) * 3.1), Vector3(6.2, 0.05, 0.34), _mat_cg_dark, false, false)
-		bl.rotation.y = -ang
-	return mr
-
-
-func _build_procedural_tail_rotor(parent: Node3D, pos: Vector3) -> Node3D:
-	var tr := Node3D.new()
-	tr.name = "TailRotorHub"
-	tr.position = pos
-	parent.add_child(tr)
-	WorldBuilderUtils.add_box(tr, Vector3.ZERO, Vector3(0.05, 2.4, 0.16), _mat_cg_dark, false, false)
-	WorldBuilderUtils.add_box(tr, Vector3.ZERO, Vector3(0.05, 0.16, 2.4), _mat_cg_dark, false, false)
-	return tr
-
-
 func _add_nav_lamp(parent: Node3D, pos: Vector3, rad: float, mat: Material) -> void:
 	var mi := MeshInstance3D.new()
 	var sm := SphereMesh.new()
@@ -1011,17 +858,6 @@ func _add_nav_lamp(parent: Node3D, pos: Vector3, rad: float, mat: Material) -> v
 	mi.visibility_range_end_margin = 12.0
 	mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
 	parent.add_child(mi)
-
-
-func _find_node_by_name(root_node: Node, target: String) -> Node3D:
-	var stack: Array[Node] = [root_node]
-	while not stack.is_empty():
-		var n: Node = stack.pop_back()
-		if n is Node3D and n.name == target:
-			return n as Node3D
-		for c in n.get_children():
-			stack.push_back(c)
-	return null
 
 
 # ==============================================================================
