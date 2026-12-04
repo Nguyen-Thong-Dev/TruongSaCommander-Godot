@@ -361,7 +361,21 @@ func _resolve_garrison_override(npc: IslandNPC, idx: int, hr: float, _radar_shif
 				]
 				return _outdoor(combat_pts[m_idx % combat_pts.size()], 0.0, "salute", "idle", "rifle", 1.8, "run")
 			elif grp == "military":
-				return _indoor("hq_command", "briefing_%d" % (1 + idx % 4), "type_console", "sit_talk", "clipboard", "clipboard", Vector3(0.0, 2.52, -204.5))
+				match id:
+					"cmd_cos":
+						return _indoor("hq_command", "briefing_1", "examine_med", "patrol_talk", "clipboard", "clipboard", Vector3(0.0, 2.52, -204.5))
+					"cmd_pol":
+						return _indoor("hq_command", "briefing_2", "sit_talk", "read_book", "clipboard", "clipboard", Vector3(0.0, 2.52, -204.5))
+					"cmd_ops":
+						return _indoor("hq_command", "briefing_3", "type_console", "sit_talk", "none", "clipboard", Vector3(0.0, 2.52, -204.5))
+					"hq_comms":
+						return _indoor("hq_command", "hq_radio_slot", "type_console", "sit_talk", "none", "clipboard", Vector3(0.0, 2.52, -204.5))
+					"hq_aide":
+						return _indoor("hq_command", "hq_aide_slot", "patrol_talk", "idle", "clipboard", "tea_cup", Vector3(0.0, 2.52, -204.5))
+					_:
+						return _indoor("hq_command", "briefing_west", "sit_talk", "read_book", "clipboard", "clipboard", Vector3(0.0, 2.52, -204.5))
+			elif id == "av_1":
+				return _indoor("hq_command", "briefing_4", "type_console", "sit_talk", "none", "clipboard", Vector3(0.0, 2.52, -204.5))
 			elif grp == "airfield_guard":
 				var gpos := Vector3(16.8, 2.52, -252.6) if id == "gate_guard_1" else Vector3(31.2, 2.52, -252.6)
 				return _outdoor(gpos, PI, "salute", "idle", "rifle", 0.0, "march")
@@ -893,8 +907,9 @@ func _resolve_goal_for_npc(
 			_:
 				return _indoor("marine_barracks", "bunk_%d" % (1 + post_idx), "sleep_lie", "sleep_lie", "none", "none", Vector3(196.0, 2.52, -216.6))
 
-	# 3. COMMAND & STAFF (4 Officers — ALWAYS >= 2 active inside hq_command 06:00-21:30!)
+	# 3. COMMAND & STAFF (6 Continuous 24/7 HQ Officers/Staff + Logistics: 5-6 daytime 06:00-21:30, 4 night-watch 21:30-06:00!)
 	if grp == "military":
+		var hq_door := Vector3(0.0, 2.52, -204.5)
 		match id:
 			"cmd_cos":
 				match phase:
@@ -903,51 +918,44 @@ func _resolve_goal_for_npc(
 					"flag_ceremony":
 						# Lively from second 0 (06:45): Chief of Staff greets Thủ Trưởng outside Residence Gate!
 						return _outdoor(Vector3(111.5, 2.52, -123.5), -1.45, "salute", "patrol_talk", "clipboard", 2.4)
-					"morning_work", "hq561_morning", "fleet_return":
-						return _indoor("commander_office", "chief_of_staff_stand", "idle", "talk_pair", "clipboard", "clipboard", Vector3(14.0, 2.52, -206.6))
-					"noon_lunch":
-						return _indoor("hq_command", "briefing_1", "eat_meal", "sit_chair", "none", "none", Vector3(0.0, 2.52, -204.5))
-					"afternoon_drill":
-						return _outdoor(Vector3(-191.0, 2.48, -278.0), -0.8, "talk_pair", "salute", "clipboard", 2.8)
-					"sports_sunset":
-						return _outdoor(Vector3(-6.0, 2.52, -153.0), PI * 0.5, "wave", "idle", "clipboard", 2.0)
 					"cultural_night":
 						return _indoor("commander_office", "chief_of_staff_stand", "idle", "talk_pair", "clipboard", "clipboard", Vector3(14.0, 2.52, -206.6))
 					_:
-						return _indoor("hq_command", "briefing_1", "sit_talk", "type_console", "clipboard", "none", Vector3(0.0, 2.52, -204.5))
+						return _indoor("hq_command", "briefing_1", "examine_med", "patrol_talk", "clipboard", "clipboard", hq_door)
 			"cmd_pol":
 				match phase:
-					"dawn_jog": return _loop_jog(3.6)
-					"flag_ceremony": return _plaza_ceremony(-3.2, -138.5)
-					"morning_work", "hq561_morning", "afternoon_drill", "fleet_return":
-						return _indoor("hq_command", "briefing_2", "sit_talk", "read_book", "clipboard", "clipboard", Vector3(0.0, 2.52, -204.5))
+					"dawn_jog":
+						return _loop_jog(3.6)
 					"noon_lunch":
-						return _indoor("hq_command", "briefing_2", "eat_meal", "sit_chair", "none", "none", Vector3(0.0, 2.52, -204.5))
-					"cultural_night":
-						return _indoor("library_hall", "audience_1", "sit_chair", "sit_talk", "none", "none", Vector3(-206.4, 2.52, -218.0))
+						return _indoor("hq_command", "briefing_2", "eat_meal", "sit_talk", "none", "tea_cup", hq_door)
 					"night_watch":
 						return _indoor("marine_barracks", "bunk_6", "sleep_lie", "sleep_lie", "none", "none", Vector3(196.0, 2.52, -216.6))
 					_:
-						return _outdoor(Vector3(-10.0, 2.52, -172.0), 0.3, "talk_pair", "idle", "clipboard", 3.5)
+						return _indoor("hq_command", "briefing_2", "sit_talk", "read_book", "clipboard", "clipboard", hq_door)
 			"cmd_ops":
-				return _indoor("hq_command", "briefing_3", "type_console", "sit_talk", "clipboard", "clipboard", Vector3(0.0, 2.52, -204.5))
-			_: # cmd_log
+				return _indoor("hq_command", "briefing_3", "type_console", "sit_talk", "none", "clipboard", hq_door)
+			"hq_comms":
+				return _indoor("hq_command", "hq_radio_slot", "type_console", "sit_talk", "none", "clipboard", hq_door)
+			"hq_aide":
+				if phase == "night_watch":
+					return _indoor("marine_barracks", "seat_2", "sit_chair", "read_book", "book", "tea_cup", Vector3(196.0, 2.52, -216.6))
+				return _indoor("hq_command", "hq_aide_slot", "patrol_talk", "idle", "tea_cup", "clipboard", hq_door)
+			_: # cmd_log (preserves Wave 5 Market shopping; staffs Commander Office / Garden outside Market!)
 				match phase:
-					"fleet_return": return _outdoor(Vector3(-92.0, 2.48, -242.0), 0.5, "idle", "talk_pair", "clipboard", 3.0)
-					"night_watch": return _indoor("hq_command", "briefing_4", "sit_chair", "read_book", "clipboard", "none", Vector3(0.0, 2.52, -204.5))
-					_: return _indoor("hq_command", "briefing_4", "sit_talk", "read_book", "clipboard", "clipboard", Vector3(0.0, 2.52, -204.5))
+					"fleet_return":
+						return _outdoor(Vector3(-92.0, 2.48, -242.0), 0.5, "idle", "talk_pair", "clipboard", 3.0)
+					"night_watch":
+						return _indoor("marine_barracks", "seat_1", "sit_chair", "read_book", "clipboard", "none", Vector3(196.0, 2.52, -216.6))
+					_:
+						return _indoor("commander_office", "chief_of_staff_stand", "idle", "talk_pair", "clipboard", "clipboard", Vector3(14.0, 2.52, -206.6))
 
-	# 4. AVIATION, METEO & MAINLAND TERMINAL (6 Staff — ALWAYS >= 2 active inside meteo_station 06:00-21:30!)
+	# 4. AVIATION, METEO & MAINLAND TERMINAL (av_1 staffs HQ Airspace/UAV Console 24/7 except brief sunset Helipad check!)
 	if grp == "aviation":
 		match id:
 			"av_1":
-				match phase:
-					"dawn_jog": return _loop_jog(3.8)
-					"flag_ceremony": return _plaza_ceremony(0.0, -132.0)
-					"morning_work", "hq561_morning", "afternoon_drill", "fleet_return":
-						return _outdoor(Vector3(119.0, 2.52, -258.0), -0.8, "idle", "talk_pair", "clipboard", 3.2)
-					"sports_sunset": return _outdoor(Vector3(122.0, 2.52, -255.0), -1.0, "idle", "wave", "clipboard", 2.8)
-					_: return _indoor("hq_command", "briefing_1", "sit_chair", "read_book", "clipboard", "none", Vector3(0.0, 2.52, -204.5))
+				if phase == "sports_sunset":
+					return _outdoor(Vector3(122.0, 2.52, -255.0), -1.0, "idle", "wave", "clipboard", 2.8)
+				return _indoor("hq_command", "briefing_4", "type_console", "sit_talk", "none", "clipboard", Vector3(0.0, 2.52, -204.5))
 			"av_2":
 				match phase:
 					"dawn_jog": return _loop_jog(4.0)
@@ -1443,12 +1451,12 @@ func _loop_jog(speed: float) -> Dictionary:
 
 
 func _plaza_ceremony(px: float, pz: float) -> Dictionary:
-	# Keep clear of Sovereignty Monument stepped plinth (x in [-4.5, 4.5], z in [-142.5, -133.5])!
+	# Keep clear of expanded Sovereignty Monument stepped plinth & bollards (x in [-6.2, 6.2], z in [-144.2, -131.8])!
 	var safe_z := pz
-	if absf(px) < 5.0 and safe_z < -131.5:
-		safe_z = -129.5
-	elif safe_z < -132.5:
-		safe_z = -131.0
+	if absf(px) < 6.4 and safe_z < -130.8:
+		safe_z = -129.2
+	elif safe_z < -131.5:
+		safe_z = -130.8
 	# Face North toward National Flagpole at (0, -155)!
 	var dir := Vector3(0.0, 2.52, -155.0) - Vector3(px, 2.52, safe_z)
 	var yaw := atan2(-dir.x, -dir.z)
@@ -1540,11 +1548,13 @@ func _spawn_all_56_npcs() -> void:
 	pal_vendor_drinks["apron_color"] = Color(0.68, 0.18, 0.18)
 
 	var roster: Array[Dictionary] = [
-		# --- 1. Command & Staff (4) ---
-		{"id": "cmd_cos", "name": "Thiếu tá Nguyễn Quang Hùng", "role": "Tham mưu trưởng Đảo", "group": "military", "military": true, "home": "hq_command", "work": "commander_office", "slot": "chief_of_staff_stand", "appearance": pal_officer_white, "area_report": "Khu Sở Chỉ Huy & Quân Cảng vận hành 100%, biên đội SSN-189 và tàu mặt nước sẵn sàng nhận lệnh!", "dialogues": PackedStringArray(["Báo cáo Thủ Trưởng! Toàn đảo duy trì trực SSCĐ cấp 1, biên đội tàu neo đậu an toàn!", "Mời Thủ Trưởng kiểm tra bản đồ tác chiến và điện mật Vùng 4 trên bàn làm việc!"])},
-		{"id": "cmd_pol", "name": "Trung tá Trần Văn Bình", "role": "Chính trị viên Đảo", "group": "military", "military": true, "home": "marine_barracks", "work": "hq_command", "slot": "briefing_2", "appearance": pal_officer_white, "area_report": "Tinh thần cán bộ chiến sĩ & 6 hộ dân Thị trấn đạt mức rất cao, sẵn sàng Đêm Văn Nghệ tối nay!", "dialogues": PackedStringArray(["Tinh thần quân và dân trên đảo rất phấn khởi, Thủ Trưởng ạ!", "Tối nay 18h30 có Đêm Văn Nghệ giao lưu đất liền tại Nhà Văn Hóa!"])},
-		{"id": "cmd_ops", "name": "Đại úy Lê Minh Tuấn", "role": "Trực ban Tác chiến", "group": "military", "military": true, "home": "hq_command", "work": "hq_command", "slot": "briefing_3", "appearance": pal_officer_khaki, "area_report": "Kênh vô tuyến với Nhà Giàn DK1/15, Sinh Tồn và tàu ngầm SSN-189 thông suốt 24/24!", "dialogues": PackedStringArray(["Báo cáo Thủ Trưởng, sóng liên lạc với Nhà Giàn DK1/15 và tàu SSN-189 rất rõ nét!", "Mọi mục tiêu mặt nước và không phận đều trong tầm kiểm soát!"])},
-		{"id": "cmd_log", "name": "Đại úy Phạm Quốc Khánh", "role": "Chủ nhiệm Hậu cần", "group": "military", "military": true, "home": "hq_command", "work": "hq_command", "slot": "briefing_4", "appearance": pal_officer_khaki, "area_report": "Kho lương thực, rau xanh tăng gia & hệ thống lọc nước ngọt RO dự trữ đủ cho 90 ngày!", "dialogues": PackedStringArray(["Rau xanh vườn đảo và nguồn nước ngọt dự trữ đạt 100% chỉ tiêu tháng này!", "Chuyến tàu HQ-561 cập cảng sáng nay bổ sung đầy đủ quân nhu rồi ạ!"])},
+		# --- 1. Command & Staff (6 Continuous 24/7 HQ Staff + Logistics Officer) ---
+		{"id": "cmd_cos", "name": "Thiếu tá Nguyễn Quang Hùng", "role": "Tham mưu trưởng Đảo", "group": "military", "military": true, "home": "hq_command", "work": "hq_command", "slot": "briefing_1", "appearance": pal_officer_white, "area_report": "Sở Chỉ Huy Liên Hợp vận hành 100%, 3 màn hình tác chiến cập nhật trực tiếp CSB 8002, Kilo 636 HQ-182, HQ-571, UAV-01 và trực thăng tiếp tế VN-8618!", "dialogues": PackedStringArray(["Báo cáo Thủ Trưởng! Ban Tham mưu trực 24/24 bên Sa bàn 3D, toàn đảo duy trì SSCĐ cấp 1!", "Các trận địa S-400 Tây Bắc, Đông Bắc và Bastion-P Đông Nam đều đồng bộ tọa độ với Sở Chỉ Huy!", "Mời Thủ Trưởng kiểm tra 3 màn hình tác chiến lớn hoặc bấm [E] nghe báo cáo tổng hợp!"])},
+		{"id": "cmd_pol", "name": "Trung tá Trần Văn Bình", "role": "Chính ủy / Chính trị viên Đảo", "group": "military", "military": true, "home": "marine_barracks", "work": "hq_command", "slot": "briefing_2", "appearance": pal_officer_white, "area_report": "Tinh thần cán bộ chiến sĩ trên Đảo Trường Sa Lớn, Nhà Giàn DK1/15 và 6 hộ dân Thị trấn đạt mức rất cao!", "dialogues": PackedStringArray(["Báo cáo Thủ Trưởng, tinh thần quân dân toàn đảo và 5 chiến sĩ Nhà Giàn DK1/15 rất vững vàng!", "Chợ Thị Trấn Trường Sa sáng chiều nhộn nhịp, bà con phấn khởi đón tàu đất liền HQ-571 cập bến!", "Tối nay 18h30 mời Thủ Trưởng dự Đêm Văn Nghệ giao lưu quân dân tại Nhà Văn Hóa!"])},
+		{"id": "cmd_ops", "name": "Đại úy Lê Minh Tuấn", "role": "Sĩ quan Trực Hạm đội", "group": "military", "military": true, "home": "hq_command", "work": "hq_command", "slot": "briefing_3", "appearance": pal_officer_khaki, "area_report": "Hải đồ biên đội thực theo dõi chặt chẽ CSB 8002, Kilo 636 HQ-182, biên đội Molniya 377-378-375 và tàu vận tải HQ-571!", "dialogues": PackedStringArray(["Báo cáo Thủ Trưởng! Hải đồ biên đội cập nhật liên tục vị trí CSB 8002, Kilo 636 HQ-182 và HQ-571!", "Biên đội tên lửa Molniya 377-378-375 cùng tàu cá ngư dân ngoài khơi đều nằm trong vùng bảo vệ an toàn!", "Mọi lệnh điều động hạm đội từ Bảng Chỉ Huy Chiến Thuật đều truyền thẳng tới đài chỉ huy tàu tức thì!"])},
+		{"id": "hq_comms", "name": "Thượng sĩ Vũ Đức Mạnh", "role": "Chiến sĩ Thông tin Điện đài · Sở Chỉ Huy", "group": "military", "military": true, "home": "hq_command", "work": "hq_command", "slot": "hq_radio_slot", "appearance": pal_sailor, "area_report": "Đài vô tuyến HF/VHF kết nối thông suốt 24/24 với Nhà Giàn DK1/15, Song Tử Tây, Sinh Tồn và Bộ Tư lệnh Vùng 4 Hải quân!", "dialogues": PackedStringArray(["Báo cáo Thủ Trưởng! Kênh vô tuyến HF/VHF với Nhà Giàn DK1/15 và Vùng 4 Hải quân rõ nét 100%!", "Tín hiệu liên lạc trực thăng tiếp tế VN-8618 và đài canh cứu hộ biển luôn giữ thông suốt từng giây!", "Thủ Trưởng có thể bấm [E] ngay tại Đài Radio để trao đổi trực tiếp với Đại úy Lê Văn Hùng ngoài DK1/15!"])},
+		{"id": "hq_aide", "name": "Binh nhất Nguyễn Hữu Tài", "role": "Chiến sĩ Văn thư · Phục vụ Sở Chỉ Huy", "group": "military", "military": true, "home": "hq_command", "work": "hq_command", "slot": "hq_aide_slot", "appearance": pal_sailor, "area_report": "Sổ trực ban, điện mật từ Bộ Tư lệnh Vùng 4 và ấm trà nóng luôn sẵn sàng phục vụ Thủ Trưởng cùng kíp trực Sở Chỉ Huy!", "dialogues": PackedStringArray(["Em báo cáo Thủ Trưởng! Sổ trực ban tổng hợp và công điện mới từ Vùng 4 đã xếp gọn trên bàn Văn thư!", "Mời Thủ Trưởng dùng chén trà nóng Trường Sa, các đồng chí sĩ quan trực ban đang bám sát 3 màn hình tác chiến!", "Đường dây nóng màu đỏ Vùng 4 và máy in lệnh chiến thuật hoạt động ổn định 100% ạ!"])},
+		{"id": "cmd_log", "name": "Đại úy Phạm Quốc Khánh", "role": "Chủ nhiệm Hậu cần", "group": "military", "military": true, "home": "hq_command", "work": "commander_office", "slot": "chief_of_staff_stand", "appearance": pal_officer_khaki, "area_report": "Kho lương thực, rau xanh tăng gia, nước ngọt RO & hàng tiếp tế DK1/15 dự trữ đủ 90 ngày!", "dialogues": PackedStringArray(["Rau xanh vườn đảo và nguồn nước ngọt dự trữ đạt 100% chỉ tiêu tháng này!", "Chuyến tàu HQ-571 cập cảng và chuyến bay VN-8618 bảo đảm đầy đủ nhu yếu phẩm cho đảo và DK1/15!"])},
 
 		# --- 2. Radar Ops 3 Shifts × 2 (6) ---
 		{"id": "radar_s1a", "name": "Thượng úy Đỗ Hoàng Nam", "role": "Trực Radar Ca 1 (00–08h)", "group": "radar", "military": true, "home": "marine_barracks", "work": "radar_ops", "slot": "radar_console_1", "appearance": pal_officer_khaki, "dialogues": PackedStringArray(["Báo cáo Thủ Trưởng! Ca trực đêm Radar quét 360° sạch mục tiêu lạ!", "Vòng quét PPI hiển thị rõ đường bay CASA-212 và tàu cá ngư dân ta!"])},
@@ -1567,7 +1577,7 @@ func _spawn_all_56_npcs() -> void:
 		{"id": "mar_10", "name": "Binh nhất Tạ Công Danh", "role": "Thợ máy BTR-60PB", "group": "marine", "military": true, "home": "marine_barracks", "work": "marine_barracks", "appearance": pal_marine, "dialogues": PackedStringArray(["Thủ Trưởng cứ yên tâm, đội xe Kamaz và BTR-60PB lúc nào cũng nổ máy êm ru!"])},
 
 		# --- 4. Aviation, Meteo & Mainland Terminal (6) ---
-		{"id": "av_1", "name": "Thiếu tá Nguyễn Hồng Phong", "role": "Chỉ huy Không lưu", "group": "aviation", "military": true, "home": "hq_command", "work": "hq_command", "appearance": pal_aviation, "dialogues": PackedStringArray(["Báo cáo Thủ Trưởng, đường băng 09/27 thông thoáng, trực thăng EC-225 sẵn sàng cất cánh đi DK1/15!"])},
+		{"id": "av_1", "name": "Thiếu tá Nguyễn Hồng Phong", "role": "Sĩ quan Không phận & UAV", "group": "aviation", "military": true, "home": "hq_command", "work": "hq_command", "slot": "briefing_4", "appearance": pal_aviation, "area_report": "Không phận Trường Sa thông thoáng 100%! Đường băng 09/27, UAV-01, CASA-212 và trực thăng tiếp tế DK1 VN-8618 luôn trong tầm dẫn đường!", "dialogues": PackedStringArray(["Báo cáo Thủ Trưởng! Trạm Không phận Sở Chỉ Huy bám sát quỹ đạo UAV-01, CASA-212 và trực thăng VN-8618 đi DK1/15!", "Đường băng 09/27 và sân đỗ H sạch gọn, trực thăng EC-225 sẵn sàng cất cánh bất cứ lúc nào!", "Ba trận địa tên lửa S-400 và Bastion-P luôn khóa mục tiêu đồng bộ với màn hình không phận trung tâm!"])},
 		{"id": "av_2", "name": "Thượng úy Lý Văn Quân", "role": "Kỹ thuật Hàng không CASA-212", "group": "aviation", "military": true, "home": "marine_barracks", "work": "marine_barracks", "appearance": pal_aviation, "dialogues": PackedStringArray(["Báo cáo Thủ trưởng, xe bồn vừa tiếp đầy dầu cho máy bay tuần thám CASA-212!"])},
 		{"id": "met_1", "name": "Kỹ sư Trịnh Văn Hậu", "role": "Trưởng Trạm Khí Tượng", "group": "aviation", "military": false, "home": "meteo_station", "work": "meteo_station", "slot": "meteo_barograph", "appearance": pal_civ_a, "dialogues": PackedStringArray(["Chào Thủ Trưởng! Khí áp kế báo thời tiết Trường Sa 24h tới rất thuận lợi cho tàu thuyền!", "Dữ liệu gió và sóng biển được phát điện về đất liền mỗi 3 tiếng ạ!"])},
 		{"id": "met_2", "name": "Chị Đinh Thị Mai", "role": "Quan trắc viên Khí tượng", "group": "aviation", "military": false, "home": "guest_house", "work": "meteo_station", "slot": "meteo_radio", "appearance": pal_fem_sky, "dialogues": PackedStringArray(["Em chào Thủ Trưởng! Em vừa đo tốc độ gió ngoài cầu cảng xong ạ!"])},

@@ -226,6 +226,18 @@ class ArchipelagoMapCanvas extends Control:
 			var hp_v: Variant = snap.get("csb_heli_pos", Vector3(csb_pos.x, 4.65, csb_pos.y))
 			var hp2 := Vector2((hp_v as Vector3).x, (hp_v as Vector3).z) if hp_v is Vector3 else (hp_v as Vector2 if hp_v is Vector2 else csb_pos)
 			live_units.append(["SAR 8002", hp2, Color(1.0, 0.90, 0.34), "helicopter"])
+		var dk1_hp_v: Variant = snap.get("dk1_heli_pos", Vector3(156.0, 2.66, -266.0))
+		var dk1_hp2 := Vector2((dk1_hp_v as Vector3).x, (dk1_hp_v as Vector3).z) if dk1_hp_v is Vector3 else (dk1_hp_v as Vector2 if dk1_hp_v is Vector2 else Vector2(156.0, -266.0))
+		var dk1_airborne := bool(snap.get("dk1_heli_airborne", false))
+		var dk1_heli_col := Color(0.36, 0.96, 1.0) if dk1_airborne else Color(0.66, 0.86, 1.0)
+		if dk1_airborne:
+			var pad_a := _world_to_screen(156.0, -266.0)
+			var pad_b := _world_to_screen(1555.0, 1315.0)
+			draw_line(pad_a, pad_b, Color(0.36, 0.92, 1.0, 0.34), 1.4, true)
+			var dk1_sc := _world_to_screen(dk1_hp2.x, dk1_hp2.y)
+			if Rect2(Vector2(-24, -24), size + Vector2(48, 48)).has_point(dk1_sc):
+				draw_arc(dk1_sc, 11.0, 0.0, TAU, 20, Color(1.0, 0.88, 0.36, 0.85), 1.6, true)
+		live_units.append(["VN-8618 DK1", dk1_hp2, dk1_heli_col, "helicopter"])
 		for u in live_units:
 			var up: Vector2 = u[1]
 			var sp := _world_to_screen(up.x, up.y)
@@ -282,6 +294,7 @@ var _lbl_garrison_status: Label = null
 var _lbl_fleet_status: Label = null
 var _lbl_csb8002_status: Label = null
 var _btn_csb_heli_toggle: Button = null
+var _btn_dk1_heli_sortie: Button = null
 
 # Tab 3 Civic refs
 var _civic_list_vb: VBoxContainer = null
@@ -649,9 +662,10 @@ func _build_tab_command(parent: Control) -> Control:
 	_add_fleet_card(right_vb, "gift", "Tàu Tiếp Tế & Khách HQ-561", [
 		["Gọi chuyến hàng & quà khẩn cấp từ đất liền", "hq561", "urgent_supply", "ship"],
 	])
-	_add_fleet_card(right_vb, "plane", "Không Quân Hải Quân & Flycam (CASA-212 · EC-225 · Flycam)", [
+	_add_fleet_card(right_vb, "plane", "Không Quân Hải Quân & Flycam (CASA-212 · EC-225 · VN-8618 · Flycam)", [
 		["CASA-212 Trinh sát biển", "casa212", "recon_sortie", "plane"],
 		["Chuẩn bị EC-225 đón Thủ Trưởng", "ec225", "standby_commander", "helicopter"],
+		["Điều Động Chuyến Bay Tiếp Tế DK1", "dk1_heli", "supply_sortie", "helicopter"],
 		["Tung Flycam Cá Nhân (F6)", "flycam", "deploy", "drone"],
 	])
 
@@ -720,10 +734,11 @@ func _add_fleet_card(parent: VBoxContainer, icon_id: String, title: String, acti
 		var ico: String = str(a[3]) if a.size() > 3 else ""
 		var is_direct_kilo := (uid == "ssn189" and mid == "direct_pilot")
 		var is_flycam := (uid == "flycam" and mid == "deploy")
-		var b_style := _style_btn_gold if is_direct_kilo else (_style_btn_active if is_flycam else null)
-		var b_col := Color(1.0, 0.96, 0.72) if is_direct_kilo else Color(0.95, 0.99, 1.0)
-		var b_tint := Color(1.0, 0.90, 0.44) if is_direct_kilo else (Color(0.36, 0.98, 0.88) if is_flycam else Color(0.68, 0.94, 1.0))
-		var min_w := 210 if is_flycam else (186 if is_direct_kilo else 124)
+		var is_dk1_heli := (uid == "dk1_heli" and mid == "supply_sortie")
+		var b_style := _style_btn_gold if (is_direct_kilo or is_dk1_heli) else (_style_btn_active if is_flycam else null)
+		var b_col := Color(1.0, 0.96, 0.72) if (is_direct_kilo or is_dk1_heli) else Color(0.95, 0.99, 1.0)
+		var b_tint := Color(1.0, 0.90, 0.44) if is_direct_kilo else (Color(0.42, 0.96, 1.0) if is_dk1_heli else (Color(0.36, 0.98, 0.88) if is_flycam else Color(0.68, 0.94, 1.0)))
+		var min_w := 256 if is_dk1_heli else (210 if is_flycam else (186 if is_direct_kilo else 124))
 		var b := _make_btn(str(a[0]), Vector2(min_w, 44), b_style, b_col, ico, b_tint)
 		if is_direct_kilo:
 			b.pressed.connect(func() -> void:
@@ -735,6 +750,13 @@ func _add_fleet_card(parent: VBoxContainer, icon_id: String, title: String, acti
 			b.pressed.connect(func() -> void:
 				close_tablet()
 				flycam_requested.emit()
+			)
+		elif is_dk1_heli:
+			b.name = "BtnDK1ResupplySortie"
+			_btn_dk1_heli_sortie = b
+			b.pressed.connect(func() -> void:
+				IslandCommandManager.issue_fleet_order("dk1_heli", "supply_sortie")
+				_refresh_command_tab()
 			)
 		else:
 			b.pressed.connect(func() -> void: IslandCommandManager.issue_fleet_order(uid, mid))
@@ -748,12 +770,21 @@ func _refresh_command_tab() -> void:
 		_lbl_garrison_status.text = "Trạng thái bộ đội: %s%s" % [IslandCommandManager.get_garrison_order_label(), t_tag]
 	var s := IslandCommandManager.get_fleet_snapshot()
 	if _lbl_fleet_status != null:
-		_lbl_fleet_status.text = "Kilo 636 HQ-182: %s  |  CSB 8002: %s\nCASA-212: %s  |  EC-225: %s" % [
+		var dk1_status := str(s.get("dk1_heli_status", "Đậu Sân Đỗ Tiếp Tế"))
+		var dk1_delivered := int(s.get("dk1_heli_supplies_delivered", 0))
+		_lbl_fleet_status.text = "Kilo 636 HQ-182: %s  |  CSB 8002: %s\nCASA-212: %s  |  EC-225: %s\nVN-8618 (Tiếp tế DK1): %s · Đã giao: %d chuyến" % [
 			s.get("ssn189_status", ""),
 			s.get("csb8002_state", "Neo Cầu Cảng 3"),
 			s.get("casa212_phase", ""),
 			s.get("ec225_status", ""),
+			dk1_status,
+			dk1_delivered,
 		]
+	if _btn_dk1_heli_sortie != null:
+		var dk1_busy := bool(s.get("dk1_heli_airborne", false)) or str(s.get("dk1_heli_phase", "parked_island")) != "parked_island"
+		var dst := _style_btn_active if dk1_busy else _style_btn_gold
+		_btn_dk1_heli_sortie.add_theme_stylebox_override("normal", dst)
+		_btn_dk1_heli_sortie.add_theme_stylebox_override("hover", dst)
 	if _lbl_csb8002_status != null:
 		_lbl_csb8002_status.text = "Trạng thái: %s · HDG %03d° · %.1f kt | SAR: %s" % [
 			str(s.get("csb8002_state", "Neo Cầu Cảng 3")),

@@ -1187,10 +1187,9 @@ func _build_flower_pots() -> void:
 		Vector3(-147.5, PY, -233.0), Vector3(-136.5, PY, -233.0),
 		# Town Cafe (door -210.8, -172)
 		Vector3(-210.6, GY, -175.6), Vector3(-210.6, GY, -168.4),
-		# Central Parade Plaza 4 corners + flanking Monument plinth (NE pot cleanly South of Kamaz z=-230!)
+		# Central Parade Plaza 4 corners (Wave 6: Monument has 4 built-in corner planters; legacy +/-5.4 pots removed; NE pot cleanly South of Kamaz z=-230!)
 		Vector3(-53.5, PY, -228.5), Vector3( 53.5, PY, -222.5),
 		Vector3(-53.5, PY, -111.5), Vector3( 50.5, PY, -111.5),
-		Vector3( -5.4, PY, -138.0), Vector3(  5.4, PY, -138.0),
 	]
 
 	var xforms: Array[Transform3D] = []

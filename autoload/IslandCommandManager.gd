@@ -59,7 +59,7 @@ var civic_tasks: Array[Dictionary] = [
 		"icon": "dk1",
 		"title": "Thăm & Tặng Quà Chiến Sĩ Nhà Giàn DK1/15",
 		"giver": "Đại úy Lê Văn Hùng (Nhà Giàn DK1/15)",
-		"desc": "Bay trực thăng EC-225 hoặc chạy xuồng CQ-01 ra DK1/15 (1555, 1315) trò chuyện & trao quà đất liền cho 3 chiến sĩ.",
+		"desc": "Bay trực thăng EC-225 hoặc chạy xuồng CQ-01 ra DK1/15 (1555, 1315) trò chuyện & trao quà đất liền cho 5 chiến sĩ.",
 		"pos": Vector3(1555.0, 12.0, 1315.0),
 		"reward": "+8 Uy tín · +8 QĐ",
 		"status": "active",
@@ -125,7 +125,13 @@ var _surface_fleet: SurfaceFleet = null
 var _casa212: Casa212Aviation = null
 var _ec225: HelicopterEC225 = null
 var _csb8002: Node = null
+var _dk1_heli: Node = null
 var _last_urgent_supply_day: int = -1
+
+
+func register_dk1_resupply_heli(heli_node: Node) -> void:
+	_dk1_heli = heli_node
+	fleet_status_changed.emit()
 
 
 func register_world_units(
@@ -380,6 +386,16 @@ func issue_fleet_order(unit_id: String, mission_id: String) -> String:
 				_ec225.prepare_for_commander()
 				GameState.set_gps_pin("Sân Đỗ Trực Thăng EC-225", Vector3(128.0, 2.7, -266.0), "helicopter")
 				msg = "[KHÔNG QUÂN] Trực thăng EC-225: Khởi động cánh quạt sẵn sàng đón Thủ Trưởng tại Sân đỗ H (128, -266)!"
+		"dk1_heli":
+			if _dk1_heli != null and is_instance_valid(_dk1_heli) and _dk1_heli.has_method("trigger_supply_sortie_now"):
+				var started := bool(_dk1_heli.call("trigger_supply_sortie_now"))
+				if started:
+					msg = "[KHÔNG QUÂN HẢI QUÂN] Lệnh xuất kích tiếp tế: Trực thăng VN-8618 đang khởi động cất cánh ra Nhà Giàn DK1/15!"
+				else:
+					var cur_status := str(_dk1_heli.call("get_status_label")) if _dk1_heli.has_method("get_status_label") else "Đang bay nhiệm vụ"
+					msg = "[KHÔNG QUÂN HẢI QUÂN] Trực thăng VN-8618 hiện đang thực hiện chuyến bay tiếp tế DK1/15 (%s)!" % cur_status
+			else:
+				msg = "[KHÔNG QUÂN HẢI QUÂN] Trực thăng tiếp tế VN-8618 chưa sẵn sàng nhận lệnh."
 
 	fleet_status_changed.emit()
 	if not msg.is_empty():
@@ -459,6 +475,23 @@ func get_fleet_snapshot() -> Dictionary:
 				if heli.has_method("get_status_label"):
 					csb_heli_status = str(heli.call("get_status_label"))
 
+	var dk1_heli_pos: Vector3 = Vector3(156.0, 2.66, -266.0)
+	var dk1_heli_phase: String = "parked_island"
+	var dk1_heli_status: String = "Đậu Sân Đỗ Tiếp Tế"
+	var dk1_heli_airborne: bool = false
+	var dk1_heli_supplies_delivered: int = 0
+	if _dk1_heli != null and is_instance_valid(_dk1_heli):
+		if _dk1_heli is Node3D:
+			dk1_heli_pos = (_dk1_heli as Node3D).global_position
+		if _dk1_heli.has_method("get_phase"):
+			dk1_heli_phase = str(_dk1_heli.call("get_phase"))
+		if _dk1_heli.has_method("get_status_label"):
+			dk1_heli_status = str(_dk1_heli.call("get_status_label"))
+		if _dk1_heli.has_method("is_airborne"):
+			dk1_heli_airborne = bool(_dk1_heli.call("is_airborne"))
+		if _dk1_heli.has_method("get_deliveries_count"):
+			dk1_heli_supplies_delivered = int(_dk1_heli.call("get_deliveries_count"))
+
 	return {
 		"ssn189_status": str(sub_tel.get("mission_label", "Neo Cầu Cảng 1")),
 		"ssn189_autopilot": bool(sub_tel.get("autopilot_active", false)),
@@ -480,6 +513,11 @@ func get_fleet_snapshot() -> Dictionary:
 		"casa212_pos": _casa212.get_aircraft_world_pos() if _casa212 != null else Vector3(16.0, 2.57, -294.0),
 		"ec225_status": _ec225.get_status_label() if _ec225 != null else "Sẵn sàng tại Sân đỗ H",
 		"ec225_pos": _ec225.global_position if _ec225 != null else Vector3(128.0, 2.66, -266.0),
+		"dk1_heli_pos": dk1_heli_pos,
+		"dk1_heli_phase": dk1_heli_phase,
+		"dk1_heli_status": dk1_heli_status,
+		"dk1_heli_airborne": dk1_heli_airborne,
+		"dk1_heli_supplies_delivered": dk1_heli_supplies_delivered,
 		"alert_active": _marine_base != null and _marine_base.is_combat_alert_active(),
 	}
 

@@ -3,7 +3,7 @@ class_name OpenOceanWorld
 
 ## Wave 5 Open Ocean Archipelago & Deep Abyss World (`OpenOceanWorld.tscn`):
 ## Strictly Metal iOS 60 FPS (0 dynamic OmniLight3D/SpotLight3D, MultiMesh batching, distance culling):
-## 1. 3 Interactive DK1/15 Soldiers stationed on DK1Platform working deck (1555, 12.0, 1315)
+## 1. Legacy DK1/15 Garrison hook (Wave 6: DK1Platform now owns all 5 living DK1/15 soldiers in "dk1_soldiers")
 ## 2. 3 Satellite Islands: Song Tu Tay (-720, -1650), Sinh Ton (1320, 340), Nam Yet (-1350, -280)
 ## 3. Shallow Coral Reef (-1275, -1515): 240 corals + 84 swimming reef fish (MultiMeshInstance3D)
 ## 4. 250m Deep Ocean Trench & Ancient Shipwreck (2260, -182, -2500) for SSN-189 floodlight exploration
@@ -23,7 +23,7 @@ var _stream_zones: Array[Dictionary] = []
 var _stream_timer: float = 0.0
 var _anim_t: float = 0.0
 
-# DK1/15 Garrison (3 articulated soldiers on Y = 12.02m working deck)
+# Legacy DK1/15 Garrison array (empty in Wave 6 — DK1Platform now owns all 5 living DK1/15 soldiers)
 var _dk1_soldiers: Array[Node3D] = []
 
 # Satellite island dynamic props (flags, foliage wind materials & Song Tu Tay lighthouse beam)
@@ -244,50 +244,12 @@ func _update_distance_streaming(ref_pos: Vector3, force: bool) -> void:
 
 
 # ==============================================================================
-# 1. DK1/15 LIVING GARRISON (3 ARTICULATED SOLDIERS ON WORKING DECK Y = 12.02m)
+# 1. DK1/15 LIVING GARRISON (LEGACY NO-OP — OWNED BY DK1Platform IN WAVE 6)
 # ==============================================================================
 func _build_dk1_garrison() -> void:
-	var root := Node3D.new()
-	root.name = "DK1_Garrison"
-	add_child(root)
-	_register_stream_zone(root, POS_DK1, 650.0)
-
-	var pal_off := {
-		"cache_key": "dk1_off",
-		"skin": Color(0.84, 0.65, 0.50),
-		"shirt": Color(0.95, 0.96, 0.98),
-		"trousers": Color(0.09, 0.16, 0.28),
-		"shoes": Color(0.10, 0.11, 0.13),
-		"hair": Color(0.10, 0.09, 0.08),
-		"accent": Color(0.92, 0.76, 0.22),
-		"epaulettes": true,
-		"headgear": "peaked_cap",
-		"cap_color": Color(0.96, 0.97, 0.99),
-	}
-	var pal_sailor := {
-		"cache_key": "dk1_sailor",
-		"skin": Color(0.84, 0.65, 0.50),
-		"shirt": Color.WHITE,
-		"trousers": Color(0.10, 0.18, 0.32),
-		"shoes": Color(0.10, 0.11, 0.13),
-		"hair": Color(0.10, 0.09, 0.08),
-		"accent": Color(0.16, 0.38, 0.66),
-		"short_sleeve": true,
-		"pattern": "sailor_stripe",
-		"headgear": "field_cap",
-		"cap_color": Color(0.95, 0.96, 0.98),
-	}
-
-	var specs := [
-		["Đại úy Lê Văn Hùng", "Chỉ huy trưởng DK1/15", Vector3(1552.0, 12.02, 1321.5), 0.1, pal_off, "clipboard"],
-		["Thượng úy Nguyễn Minh Quân", "Sĩ quan Radar DK1/15", Vector3(1562.2, 12.02, 1314.5), -1.5, pal_sailor, "clipboard"],
-		["Trung sĩ Trần Văn Nam", "Chiến sĩ Cảnh giới DK1", Vector3(1557.2, 12.02, 1322.0), -0.35, pal_sailor, "rifle"],
-	]
-	for sp in specs:
-		var s := DK1Soldier.new()
-		root.add_child(s)
-		s.setup(sp[0], sp[1], sp[2], sp[3], sp[4], sp[5])
-		_dk1_soldiers.append(s)
+	# Wave 6: DK1Platform now owns all 5 living DK1/15 soldiers in group "dk1_soldiers".
+	# Keep this method signature as a clean no-op so strictly 5 soldiers exist with zero duplicates.
+	return
 
 
 # ==============================================================================

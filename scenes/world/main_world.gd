@@ -3,7 +3,7 @@ extends Node3D
 ## Wave 5 Main World Orchestrator:
 ## - Single DirectionalLight3D + Atmospheric Sky + Dynamic Deep-Abyss Underwater Fog (0..250m)
 ## - Hardware ArrayOccluder3D across Truong Sa Island, 3 Ports, Brigade 147, Commander Residence & DK1/15
-## - 20 Walkable LightmapGI Interiors via InteriorManager + 56 Living Island NPCs + 3 DK1/15 Soldiers
+## - 20 Walkable LightmapGI Interiors via InteriorManager + 80 Living Island NPCs + 5 DK1/15 Soldiers
 ## - Open Ocean Archipelago (Song Tu Tay, Sinh Ton, Nam Yet, Coral Reef, 250m Abyss Wreck, Blue Whale/Dolphins/Manta/Seagulls)
 ## - Cleanly Separated GTA HUDs: ExplorationHUD (>90% open), VehicleHUD (Jeep/CQ-01/EC-225), SubmarineHUD (SSN-189 ONLY!)
 ## - 5-Tab CommanderTablet + IslandCommandManager (5 Garrison Orders + 5 Fleet/Aviation Missions) + Photo Album (user://photos/)
@@ -70,6 +70,7 @@ var _door_markers_mm: Node3D = null
 var _door_marker_mat: StandardMaterial3D = null
 
 var _active_vehicle: Node = null
+var _dk1_resupply_heli: DK1ResupplyHeli = null
 var _commander_drone: CommanderDrone = null
 var _active_aerial_mode: String = "" # "" | "uav" | "drone"
 var _uav_seat_stand_local: Vector3 = Vector3(3.15, 0.08, -1.00)
@@ -108,6 +109,9 @@ func _ready() -> void:
 	)
 	_build_exterior_door_markers()
 	_setup_post_storm_rainbow()
+	_dk1_resupply_heli = DK1ResupplyHeli.new()
+	_dk1_resupply_heli.name = "DK1ResupplyHeli"
+	add_child(_dk1_resupply_heli)
 	_register_interior_context()
 	_register_command_manager()
 	_register_wave6_systems()
@@ -162,6 +166,7 @@ func _register_interior_context() -> void:
 		_csb8002,
 		_casa212,
 		_helicopter,
+		_dk1_resupply_heli,
 		_flora,
 		_occluder_inst,
 		_door_markers_mm,
@@ -192,6 +197,9 @@ func _register_command_manager() -> void:
 		_helicopter,
 		_csb8002
 	)
+	if _dk1_resupply_heli != null:
+		_dk1_resupply_heli.setup_world_refs(_helicopter, _dk1_platform)
+		IslandCommandManager.register_dk1_resupply_heli(_dk1_resupply_heli)
 	if not IslandCommandManager.command_announced.is_connected(_on_command_announced):
 		IslandCommandManager.command_announced.connect(_on_command_announced)
 
@@ -882,6 +890,11 @@ func _connect_world_announcements() -> void:
 	if _helicopter != null:
 		_helicopter.flight_announcement.connect(_hud.show_toast)
 		_helicopter.flight_completed.connect(_on_heli_flight_completed)
+	if _dk1_resupply_heli != null:
+		_dk1_resupply_heli.radio_announced.connect(func(msg: String) -> void:
+			if _hud != null:
+				_hud.show_toast(msg, 5.2)
+		)
 
 
 func _open_tablet_tab(tab_idx: int) -> void:
@@ -1150,7 +1163,7 @@ func _scan_nearby_interactables() -> void:
 			_hud.set_interact_prompt(room_prompt, show_room_btn)
 		return
 
-	# Case B: Outdoors -> scan vehicles, defense stations, 20 doors, island NPCs, 3 DK1 soldiers & 25 stone benches
+	# Case B: Outdoors -> scan vehicles, defense stations, 20 doors, island NPCs, 5 DK1 soldiers & stone benches
 	_update_proximity_door_marker(player_pos)
 	var best_node: Node = null
 	var best_dist_sq: float = INF
@@ -1201,7 +1214,7 @@ func _scan_nearby_interactables() -> void:
 				_nearby_door = {}
 				_nearby_npc = near_npc
 
-	# Check 3 DK1/15 Soldiers on DK1 Working Deck (1555, 12.0, 1315)
+	# Check 5 DK1/15 Soldiers on DK1 Platform (1555, 12.0, 1315)
 	for ds in get_tree().get_nodes_in_group("dk1_soldiers"):
 		if ds is Node3D and is_instance_valid(ds) and (ds as Node3D).is_visible_in_tree():
 			var dpos: Vector3 = ds.call("get_interact_world_pos")
@@ -1411,7 +1424,7 @@ func _handle_interact() -> void:
 
 	if _nearby_target.is_in_group("interactable_stations"):
 		var msg: String = str(_nearby_target.call("trigger_interact"))
-		if not _nearby_target.is_in_group("market_stations"):
+		if not _nearby_target.is_in_group("market_stations") and not _nearby_target.is_in_group("dk1_stations"):
 			IslandCommandManager.complete_civic_task("inspect_defense")
 		_hud.show_toast(msg)
 		_scan_nearby_interactables()
@@ -1738,8 +1751,8 @@ func _on_sub_handover_to_xo() -> void:
 
 
 func _sanitize_disembark_pos(pos: Vector3) -> Vector3:
-	if pos.x >= 1545.5 and pos.x <= 1559.5 and pos.y >= 11.8 and pos.y <= 16.8 and pos.z >= 1306.5 and pos.z <= 1318.5:
-		return Vector3(1563.5, 12.25, 1322.5)
+	# Wave 6: DK1/15 features a seamless hollow 2-room cabin (Y = 12.05m), working deck,
+	# West boat-landing stairs, and cable-stayed bridge to Block B — never push disembark positions out.
 	return pos
 
 
@@ -2107,6 +2120,10 @@ func _capture_aerial_photo() -> void:
 
 func get_commander_drone() -> CommanderDrone:
 	return _commander_drone
+
+
+func get_dk1_resupply_heli() -> DK1ResupplyHeli:
+	return _dk1_resupply_heli
 
 
 func deploy_commander_drone() -> bool:

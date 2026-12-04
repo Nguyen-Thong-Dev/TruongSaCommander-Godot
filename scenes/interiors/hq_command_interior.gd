@@ -1,26 +1,114 @@
 extends Node3D
 class_name HQCommandInterior
 
-## Grand HQ Command & Briefing Hall ("Sảnh Đài Chỉ Huy Trường Sa" — building_id: "hq_command")
-## V2.0 Phase 4 Overhaul (18m x 13m x 4.4m, Metal iOS 60 FPS):
-## - ZERO LightmapGI! Focused soft-shadow SpotLight3D over 3D Sandtable + Ceremonial OmniLight3D + warm fill
-## - Dignified sculpted multi-part bronze Ho Chi Minh bust on marble/velvet dais flanked by crisp vn_flag.png,
-##   art_party_flag.png & national_emblem.png
-## - Centerpiece carved mahogany & glass-rimmed 3D Truong Sa Archipelago Sandtable with glowing turquoise sea bed,
-##   miniature Truong Sa Lon (lighthouse, runway 09/27, pier, flag), 7 atolls, DK1/15 & sculpted miniature naval fleet!
-## - Framed East Sea Strategic Chart & Truong Sa Sunrise paintings + live sunlit Scenic Coastal Windows
-## - Preserves connecting portal "portal:commander_office", "inspect_sandtable", "exit_to_island" & 4 briefing slots!
+## Joint Command HQ Hall ("Sảnh Đài Chỉ Huy Trường Sa" — building_id: "hq_command")
+## V5.0 Wave 6 Overhaul (24.0m x 16.0m x 5.2m, Metal iOS 60 FPS, ZERO LightmapGI, ZERO Emojis):
+## - Coffered ceiling with recessed warm LED strips, polished marble floor & ceremonial crimson runner
+## - Max 3 lights (1 soft-shadow SpotLight3D over enlarged 3D Sandtable + 2 unshadowed warm fill OmniLight3D)
+## - Zone 1 (North Wall & NW Ceremonial Wing): Giant 3-Screen Live Tactical Video Wall (dynamic Image +
+##   ImageTexture updated every 0.5s with 0 per-frame GC churn pulling real GameState, IslandCommandManager,
+##   AirfieldSecurityAndUAV & SurfaceFleet data) + Dignified Ho Chi Minh Bust & Flags Ceremonial Niche
+## - Zone 2 (Center): Enlarged 6.2m x 3.7m 3D Truong Sa Archipelago Sandtable + Senior Briefing Armchairs
+## - Zone 3 (East & West Wings): 4 Dedicated Tactical & Comms Workstations (Fleet & DK1 HF/VHF Radio Station,
+##   Airspace/UAV Recon Station, Cipher & Blinking Server Rack Station, Logistics & Civil Affairs Desk)
+## - 6 Interactables (inspect_sandtable, portal:commander_office, exit_to_island, hq_staff_briefing,
+##   hq_dk1_radio, hq_tactical_board -> commander_ops modal) & 6 Primary Staff Activity Slots!
 
-const ROOM_W: float = 18.0
-const ROOM_D: float = 13.0
-const ROOM_H: float = 4.40
+const ROOM_W: float = 24.0
+const ROOM_D: float = 16.0
+const ROOM_H: float = 5.20
+
+const SCREEN_W: int = 512
+const SCREEN_H: int = 288
+const SCREEN_UPDATE_INTERVAL: float = 0.50
+
+const VN_LOWER_TO_UPPER: Dictionary = {
+	"a": "A", "b": "B", "c": "C", "d": "D", "e": "E", "f": "F", "g": "G", "h": "H",
+	"i": "I", "j": "J", "k": "K", "l": "L", "m": "M", "n": "N", "o": "O", "p": "P",
+	"q": "Q", "r": "R", "s": "S", "t": "T", "u": "U", "v": "V", "w": "W", "x": "X",
+	"y": "Y", "z": "Z",
+	"á": "Á", "à": "À", "ả": "Ả", "ã": "Ã", "ạ": "Ạ",
+	"ă": "Ă", "ắ": "Ắ", "ằ": "Ằ", "ẳ": "Ẳ", "ẵ": "Ẵ", "ặ": "Ặ",
+	"â": "Â", "ấ": "Ấ", "ầ": "Ầ", "ẩ": "Ẩ", "ẫ": "Ẫ", "ậ": "Ậ",
+	"đ": "Đ",
+	"é": "É", "è": "È", "ẻ": "Ẻ", "ẽ": "Ẽ", "ẹ": "Ẹ",
+	"ê": "Ê", "ế": "Ế", "ề": "Ề", "ể": "Ể", "ễ": "Ễ", "ệ": "Ệ",
+	"í": "Í", "ì": "Ì", "ỉ": "Ỉ", "ĩ": "Ĩ", "ị": "Ị",
+	"ó": "Ó", "ò": "Ò", "ỏ": "Ỏ", "õ": "Õ", "ọ": "Ọ",
+	"ô": "Ô", "ố": "Ố", "ồ": "Ồ", "ổ": "Ổ", "ỗ": "Ỗ", "ộ": "Ộ",
+	"ơ": "Ơ", "ớ": "Ớ", "ờ": "Ờ", "ở": "Ở", "ỡ": "Ỡ", "ợ": "Ợ",
+	"ú": "Ú", "ù": "Ù", "ủ": "Ủ", "ũ": "Ũ", "ụ": "Ụ",
+	"ư": "Ư", "ứ": "Ứ", "ừ": "Ừ", "ử": "Ử", "ữ": "Ữ", "ự": "Ự",
+	"ý": "Ý", "ỳ": "Ỳ", "ỷ": "Ỷ", "ỹ": "Ỹ", "ỵ": "Ỵ",
+}
+
+const FONT_5X7: Dictionary = {
+	"A": [0x0E, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11],
+	"B": [0x1E, 0x11, 0x11, 0x1E, 0x11, 0x11, 0x1E],
+	"C": [0x0E, 0x11, 0x10, 0x10, 0x10, 0x11, 0x0E],
+	"D": [0x1C, 0x12, 0x11, 0x11, 0x11, 0x12, 0x1C],
+	"E": [0x1F, 0x10, 0x10, 0x1E, 0x10, 0x10, 0x1F],
+	"F": [0x1F, 0x10, 0x10, 0x1E, 0x10, 0x10, 0x10],
+	"G": [0x0E, 0x11, 0x10, 0x17, 0x11, 0x11, 0x0F],
+	"H": [0x11, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11],
+	"I": [0x0E, 0x04, 0x04, 0x04, 0x04, 0x04, 0x0E],
+	"J": [0x07, 0x02, 0x02, 0x02, 0x12, 0x12, 0x0C],
+	"K": [0x11, 0x12, 0x14, 0x18, 0x14, 0x12, 0x11],
+	"L": [0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x1F],
+	"M": [0x11, 0x1B, 0x15, 0x15, 0x11, 0x11, 0x11],
+	"N": [0x11, 0x19, 0x15, 0x13, 0x11, 0x11, 0x11],
+	"O": [0x0E, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0E],
+	"P": [0x1E, 0x11, 0x11, 0x1E, 0x10, 0x10, 0x10],
+	"Q": [0x0E, 0x11, 0x11, 0x11, 0x15, 0x12, 0x0D],
+	"R": [0x1E, 0x11, 0x11, 0x1E, 0x14, 0x12, 0x11],
+	"S": [0x0F, 0x10, 0x10, 0x0E, 0x01, 0x01, 0x1E],
+	"T": [0x1F, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04],
+	"U": [0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0E],
+	"V": [0x11, 0x11, 0x11, 0x11, 0x11, 0x0A, 0x04],
+	"W": [0x11, 0x11, 0x11, 0x15, 0x15, 0x1B, 0x11],
+	"X": [0x11, 0x11, 0x0A, 0x04, 0x0A, 0x11, 0x11],
+	"Y": [0x11, 0x11, 0x0A, 0x04, 0x04, 0x04, 0x04],
+	"Z": [0x1F, 0x01, 0x02, 0x04, 0x08, 0x10, 0x1F],
+	"0": [0x0E, 0x11, 0x13, 0x15, 0x19, 0x11, 0x0E],
+	"1": [0x04, 0x0C, 0x04, 0x04, 0x04, 0x04, 0x0E],
+	"2": [0x0E, 0x11, 0x01, 0x06, 0x08, 0x10, 0x1F],
+	"3": [0x1E, 0x01, 0x01, 0x0E, 0x01, 0x01, 0x1E],
+	"4": [0x02, 0x06, 0x0A, 0x12, 0x1F, 0x02, 0x02],
+	"5": [0x1F, 0x10, 0x1E, 0x01, 0x01, 0x11, 0x0E],
+	"6": [0x06, 0x08, 0x10, 0x1E, 0x11, 0x11, 0x0E],
+	"7": [0x1F, 0x01, 0x02, 0x04, 0x08, 0x08, 0x08],
+	"8": [0x0E, 0x11, 0x11, 0x0E, 0x11, 0x11, 0x0E],
+	"9": [0x0E, 0x11, 0x11, 0x0F, 0x01, 0x02, 0x0C],
+	":": [0x00, 0x04, 0x04, 0x00, 0x04, 0x04, 0x00],
+	".": [0x00, 0x00, 0x00, 0x00, 0x00, 0x0C, 0x0C],
+	",": [0x00, 0x00, 0x00, 0x00, 0x04, 0x04, 0x08],
+	"-": [0x00, 0x00, 0x00, 0x1F, 0x00, 0x00, 0x00],
+	"+": [0x00, 0x04, 0x04, 0x1F, 0x04, 0x04, 0x00],
+	"/": [0x01, 0x02, 0x02, 0x04, 0x08, 0x08, 0x10],
+	"(": [0x02, 0x04, 0x08, 0x08, 0x08, 0x04, 0x02],
+	")": [0x08, 0x04, 0x02, 0x02, 0x02, 0x04, 0x08],
+	"[": [0x0E, 0x08, 0x08, 0x08, 0x08, 0x08, 0x0E],
+	"]": [0x0E, 0x02, 0x02, 0x02, 0x02, 0x02, 0x0E],
+	"|": [0x04, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04],
+	"%": [0x19, 0x1A, 0x02, 0x04, 0x08, 0x0B, 0x13],
+	"&": [0x0C, 0x12, 0x14, 0x08, 0x15, 0x12, 0x0D],
+	"!": [0x04, 0x04, 0x04, 0x04, 0x04, 0x00, 0x04],
+	"·": [0x00, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00],
+	"°": [0x06, 0x09, 0x06, 0x00, 0x00, 0x00, 0x00],
+	"'": [0x04, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00],
+	"\"": [0x0A, 0x0A, 0x00, 0x00, 0x00, 0x00, 0x00],
+}
 
 var _building_id: String = "hq_command"
 var _building_name: String = "Sảnh Đài Chỉ Huy Trường Sa"
 var _spawn_point: Marker3D = null
 var _activity_slots: Array[Dictionary] = []
 var _interactables: Array[Dictionary] = []
-var _ops_radar_sweep: Node3D = null
+
+var _game_state: Node = null
+var _cmd_mgr: Node = null
+var _uav_sys: Node = null
+var _surface_fleet: Node = null
 
 var _m_floor_marble: StandardMaterial3D = null
 var _m_floor_border: StandardMaterial3D = null
@@ -40,21 +128,104 @@ var _m_ocean_glow: StandardMaterial3D = null
 var _m_reef_glow: StandardMaterial3D = null
 var _m_island_green: StandardMaterial3D = null
 var _m_sand: StandardMaterial3D = null
+var _m_console_dark: StandardMaterial3D = null
+var _m_screen_cyan: StandardMaterial3D = null
+var _m_screen_emerald: StandardMaterial3D = null
+var _m_hotline_red: StandardMaterial3D = null
+var _m_server_led_a: StandardMaterial3D = null
+var _m_server_led_b: StandardMaterial3D = null
+
+# 3 Giant Live Tactical Video Wall pre-allocated Image / ImageTexture buffers (0 GC churn!)
+var _bg_left: Image = null
+var _bg_center: Image = null
+var _bg_right: Image = null
+var _img_left: Image = null
+var _img_center: Image = null
+var _img_right: Image = null
+var _tex_left: ImageTexture = null
+var _tex_center: ImageTexture = null
+var _tex_right: ImageTexture = null
+var _mat_left: StandardMaterial3D = null
+var _mat_center: StandardMaterial3D = null
+var _mat_right: StandardMaterial3D = null
+
+var _screen_accum: float = 0.0
+var _radar_sweep_rad: float = 0.0
+var _led_blink_t: float = 0.0
+var _pulse_tick: int = 0
 
 
 func _ready() -> void:
+	_game_state = get_node_or_null("/root/GameState")
+	_cmd_mgr = get_node_or_null("/root/IslandCommandManager")
+	_resolve_world_live_refs()
+
 	_init_materials()
 	_setup_lighting_and_environment()
 	_build_room_shell()
 	_build_spawn_and_portals()
-	_build_ceremonial_stage_and_bust()
+	_build_north_tactical_video_wall()
+	_build_ceremonial_niche_and_bust()
 	_build_3d_archipelago_sandtable()
-	_build_briefing_chairs_art_and_windows()
+	_build_wing_workstations_and_seating()
+	_register_hq_activity_slots_and_interactables()
+
+	_refresh_live_tactical_screens()
+	WorldBuilderUtils.batch_static_meshes(self, 0.0)
+
+
+func _exit_tree() -> void:
+	_game_state = null
+	_cmd_mgr = null
+	_uav_sys = null
+	_surface_fleet = null
+	_bg_left = null
+	_bg_center = null
+	_bg_right = null
+	_img_left = null
+	_img_center = null
+	_img_right = null
+	_tex_left = null
+	_tex_center = null
+	_tex_right = null
+	_mat_left = null
+	_mat_center = null
+	_mat_right = null
+	_m_server_led_a = null
+	_m_server_led_b = null
+	_activity_slots.clear()
+	_interactables.clear()
 
 
 func _process(delta: float) -> void:
-	if _ops_radar_sweep != null:
-		_ops_radar_sweep.rotation.y = fposmod(_ops_radar_sweep.rotation.y + delta * 1.9, TAU)
+	var dt := minf(delta, 0.08)
+	_radar_sweep_rad = fposmod(_radar_sweep_rad + dt * 1.15, TAU)
+	_led_blink_t += dt
+
+	# Subtle server rack LED blink (0 dynamic lights, 0 allocations!)
+	if _m_server_led_a != null and _m_server_led_b != null:
+		var phase_a := (int(_led_blink_t * 3.0) % 2) == 0
+		var phase_b := (int(_led_blink_t * 4.5 + 1.0) % 2) == 0
+		_m_server_led_a.emission_energy_multiplier = 2.6 if phase_a else 0.55
+		_m_server_led_b.emission_energy_multiplier = 2.4 if phase_b else 0.45
+
+	_screen_accum += dt
+	if _screen_accum >= SCREEN_UPDATE_INTERVAL:
+		_screen_accum = 0.0
+		_pulse_tick += 1
+		_refresh_live_tactical_screens()
+
+
+func _resolve_world_live_refs() -> void:
+	var tree := get_tree()
+	if tree == null:
+		return
+	if _uav_sys == null or not is_instance_valid(_uav_sys):
+		_uav_sys = tree.get_first_node_in_group("uav_airfield_system")
+	if _surface_fleet == null or not is_instance_valid(_surface_fleet):
+		var root_sc := tree.current_scene
+		if root_sc != null:
+			_surface_fleet = root_sc.get_node_or_null("SurfaceFleet")
 
 
 func get_building_id() -> String:
@@ -73,7 +244,7 @@ func configure_variant(building_id: String) -> void:
 func get_spawn_transform() -> Transform3D:
 	if _spawn_point != null:
 		return _spawn_point.transform
-	return Transform3D(Basis.IDENTITY, Vector3(0.0, 0.08, 4.35))
+	return Transform3D(Basis.IDENTITY, Vector3(0.0, 0.08, 6.20))
 
 
 func get_activity_slots() -> Array[Dictionary]:
@@ -82,6 +253,32 @@ func get_activity_slots() -> Array[Dictionary]:
 
 func get_interactables() -> Array[Dictionary]:
 	return _interactables
+
+
+func _get_live_snapshot() -> Dictionary:
+	_resolve_world_live_refs()
+	var snap: Dictionary = {}
+	if _cmd_mgr != null and _cmd_mgr.has_method("get_fleet_snapshot"):
+		var raw: Variant = _cmd_mgr.call("get_fleet_snapshot")
+		if raw is Dictionary:
+			snap = raw as Dictionary
+	return snap
+
+
+func _get_live_uav_telemetry() -> Dictionary:
+	_resolve_world_live_refs()
+	if _uav_sys != null and is_instance_valid(_uav_sys) and _uav_sys.has_method("get_uav01_telemetry"):
+		var raw: Variant = _uav_sys.call("get_uav01_telemetry")
+		if raw is Dictionary:
+			return raw as Dictionary
+	return {
+		"active": false,
+		"mode": "STANDBY",
+		"altitude_m": 0.0,
+		"speed_kmh": 0.0,
+		"pos": Vector3(-116.0, 2.52, -274.5),
+		"status_text": "UAV-01 STANDBY",
+	}
 
 
 func trigger_room_interact(action_id: String) -> Dictionary:
@@ -104,8 +301,53 @@ func trigger_room_interact(action_id: String) -> Dictionary:
 			}
 		"inspect_sandtable":
 			return {
-				"toast": "Sa bàn 3D Quần đảo Trường Sa: Đảo Trường Sa Lớn, Song Tử Tây, Sinh Tồn, Nam Yết, DK1/15 & biên đội SSN-189 / Molniya 375-377-378 / HQ-561!",
+				"toast": "Sa bàn 3D Quần đảo Trường Sa: Đảo Trường Sa Lớn, Song Tử Tây, Sinh Tồn, Nam Yết, Nhà Giàn DK1/15 & biên đội CSB 8002 / Kilo 636 HQ-182 / Molniya 375-377-378 / HQ-571.",
 				"modal": "",
+				"stamina_delta": 0.0,
+				"buff_name": "",
+				"portal_target": "",
+			}
+		"hq_staff_briefing":
+			var snap := _get_live_snapshot()
+			var uav := _get_live_uav_telemetry()
+			var csb_state := str(snap.get("csb8002_state", "Neo Cầu Cảng 3"))
+			var hq571_short := _shorten_hq571_status(str(snap.get("hq561_status", "Hải trình ngoài khơi")))
+			var uav_mode := "Tuần tra %dm" % roundi(float(uav.get("altitude_m", 71.0))) if bool(uav.get("active", false)) else "Trực sân đỗ Hangar"
+			var dk1_heli_st := str(snap.get("dk1_heli_status", "Đậu Sân Đỗ Tiếp Tế (09:30 / 15:30)"))
+			var weather_vi: String = str(_game_state.call("get_weather_label_vi")) if (_game_state != null and _game_state.has_method("get_weather_label_vi")) else "Biển lặng"
+			var toast := "[BAN THAM MƯU] CSB 8002: %s | HQ-571: %s | UAV-01: %s | VN-8618: %s | Thời tiết: %s." % [
+				csb_state, hq571_short, uav_mode, dk1_heli_st, weather_vi
+			]
+			return {
+				"toast": toast,
+				"modal": "",
+				"stamina_delta": 0.0,
+				"buff_name": "",
+				"portal_target": "",
+			}
+		"hq_dk1_radio":
+			var snap := _get_live_snapshot()
+			var wind_mps := float(_game_state.get("wind_strength")) * 12.0 if _game_state != null else 5.4
+			var wave_m := float(_game_state.get("wave_height")) if _game_state != null else 0.62
+			var weather_vi := str(_game_state.call("get_weather_label_vi")) if (_game_state != null and _game_state.has_method("get_weather_label_vi")) else "Biển lặng"
+			var dk1_heli_st := str(snap.get("dk1_heli_status", "Đậu Sân Đỗ Tiếp Tế (09:30 / 15:30)"))
+			var delivered := int(snap.get("dk1_heli_supplies_delivered", 0))
+			if _game_state != null and _game_state.has_method("add_morale"):
+				_game_state.call("add_morale", 2.0)
+			var radio_msg := "[RADIO DK1/15] Đại úy Lê Văn Hùng báo cáo: Nhà Giàn DK1/15 an toàn tuyệt đối (5 chiến sĩ)! Gió %.1f m/s, sóng %.2f m (%s). Trực thăng tiếp tế VN-8618: %s (đã giao %d chuyến). (+5 Thể lực · +2 Quân Dân)" % [
+				wind_mps, wave_m, weather_vi, dk1_heli_st, delivered
+			]
+			return {
+				"toast": radio_msg,
+				"modal": "",
+				"stamina_delta": 5.0,
+				"buff_name": "",
+				"portal_target": "",
+			}
+		"hq_tactical_board":
+			return {
+				"toast": "[SỞ CHỈ HUY] Mở Bảng Chỉ Huy Chiến Thuật Quần Đảo Trường Sa.",
+				"modal": "commander_ops",
 				"stamina_delta": 0.0,
 				"buff_name": "",
 				"portal_target": "",
@@ -121,26 +363,36 @@ func trigger_room_interact(action_id: String) -> Dictionary:
 
 
 func _init_materials() -> void:
-	_m_floor_marble = InteriorVisualUtils.make_pbr_mat("tile_floor_vn", Color(0.95, 0.94, 0.91), Vector3(0.46, 0.46, 0.46), 0.62, 0.36)
-	_m_floor_border = InteriorVisualUtils.make_pbr_mat("concrete_plaza", Color(0.28, 0.32, 0.38), Vector3(0.50, 0.50, 0.50), 0.32, 0.38)
+	_m_floor_marble = InteriorVisualUtils.make_pbr_mat("tile_floor_vn", Color(0.95, 0.94, 0.91), Vector3(0.42, 0.42, 0.42), 0.56, 0.34)
+	_m_floor_border = InteriorVisualUtils.make_pbr_mat("concrete_plaza", Color(0.24, 0.28, 0.34), Vector3(0.50, 0.50, 0.50), 0.30, 0.38)
 	_m_carpet = InteriorVisualUtils.make_fabric_mat(Color(0.64, 0.09, 0.10), 0.90)
 	_m_carpet_gold = InteriorVisualUtils.make_fabric_mat(Color(0.90, 0.74, 0.24), 0.78)
-	_m_wall_cream = InteriorVisualUtils.make_pbr_mat("stucco_cream", Color(0.97, 0.95, 0.90), Vector3(0.28, 0.28, 0.28), 0.22, 0.88)
-	_m_wainscot = InteriorVisualUtils.make_pbr_mat("wood_interior", Color(0.64, 0.48, 0.35), Vector3(0.52, 0.52, 0.52), 0.60, 0.54)
+	_m_wall_cream = InteriorVisualUtils.make_pbr_mat("stucco_cream", Color(0.96, 0.94, 0.89), Vector3(0.28, 0.28, 0.28), 0.20, 0.88)
+	_m_wainscot = InteriorVisualUtils.make_pbr_mat("wood_interior", Color(0.62, 0.46, 0.33), Vector3(0.52, 0.52, 0.52), 0.58, 0.52)
 	_m_ceiling = InteriorVisualUtils.make_pbr_mat("stucco_white", Color(0.97, 0.96, 0.93), Vector3(0.26, 0.26, 0.26), 0.12, 0.90)
-	_m_mahogany = InteriorVisualUtils.make_pbr_mat("wood_interior", Color(0.72, 0.52, 0.38), Vector3(0.56, 0.56, 0.56), 0.54, 0.44)
-	_m_velvet_red = InteriorVisualUtils.make_fabric_mat(Color(0.62, 0.07, 0.08), 0.90)
+	_m_mahogany = InteriorVisualUtils.make_pbr_mat("wood_interior", Color(0.68, 0.48, 0.34), Vector3(0.56, 0.56, 0.56), 0.52, 0.44)
+	_m_velvet_red = InteriorVisualUtils.make_fabric_mat(Color(0.60, 0.07, 0.08), 0.90)
 	_m_marble_white = InteriorVisualUtils.make_pbr_mat("stucco_white", Color(0.95, 0.94, 0.92), Vector3(0.40, 0.40, 0.40), 0.15, 0.24)
-	_m_leather = InteriorVisualUtils.make_pbr_mat("concrete_plaza", Color(0.15, 0.12, 0.11), Vector3(1.1, 1.1, 1.1), 0.14, 0.46)
+	_m_leather = InteriorVisualUtils.make_pbr_mat("concrete_plaza", Color(0.32, 0.19, 0.12), Vector3(1.1, 1.1, 1.1), 0.14, 0.48)
 	_m_island_green = InteriorVisualUtils.make_pbr_mat("tropical_grass", Color(0.22, 0.58, 0.28), Vector3(2.2, 2.2, 2.2), 0.25, 0.76)
 	_m_sand = InteriorVisualUtils.make_pbr_mat("coral_sand", Color(0.92, 0.84, 0.64), Vector3(2.0, 2.0, 2.0), 0.35, 0.82)
+	_m_console_dark = InteriorVisualUtils.make_pbr_mat("naval_steel", Color(0.18, 0.22, 0.28), Vector3(0.9, 0.9, 0.9), 0.35, 0.54, 0.26)
 
 	_m_bronze = StandardMaterial3D.new()
 	_m_bronze.albedo_color = Color(0.85, 0.66, 0.28)
 	_m_bronze.roughness = 0.28
 	_m_bronze.metallic = 0.68
 
-	_m_led_white = InteriorVisualUtils.make_emissive_mat(Color(1.0, 0.98, 0.92), Color(1.0, 0.95, 0.84), 2.3)
+	_m_hotline_red = StandardMaterial3D.new()
+	_m_hotline_red.albedo_color = Color(0.88, 0.10, 0.10)
+	_m_hotline_red.roughness = 0.30
+	_m_hotline_red.metallic = 0.12
+
+	_m_led_white = InteriorVisualUtils.make_emissive_mat(Color(1.0, 0.98, 0.92), Color(1.0, 0.95, 0.84), 2.2)
+	_m_screen_cyan = InteriorVisualUtils.make_emissive_mat(Color(0.10, 0.42, 0.56), Color(0.16, 0.78, 0.94), 1.55)
+	_m_screen_emerald = InteriorVisualUtils.make_emissive_mat(Color(0.10, 0.42, 0.26), Color(0.16, 0.92, 0.48), 1.55)
+	_m_server_led_a = InteriorVisualUtils.make_emissive_mat(Color(0.18, 0.96, 0.42), Color(0.14, 1.0, 0.40), 2.4)
+	_m_server_led_b = InteriorVisualUtils.make_emissive_mat(Color(0.18, 0.96, 0.42), Color(0.14, 1.0, 0.40), 1.4)
 
 	_m_glass_clear = StandardMaterial3D.new()
 	_m_glass_clear.albedo_color = Color(0.76, 0.94, 0.98, 0.20)
@@ -168,7 +420,7 @@ func _add_sphere(parent: Node3D, pos: Vector3, rad: float, h: float, mat: Materi
 	var sm := SphereMesh.new()
 	sm.radius = rad
 	sm.height = h
-	sm.radial_segments = 18
+	sm.radial_segments = 16
 	sm.rings = 10
 	sm.material = mat
 	var mi := MeshInstance3D.new()
@@ -213,53 +465,61 @@ func _register_interactable(action_id: String, prompt: String, pos: Vector3, rad
 
 
 func _setup_lighting_and_environment() -> void:
-	# Bright dignified ceremonial HQ hall lighting (ambient 0.60, Metal 60 FPS!)
+	# Bright dignified Joint Command HQ lighting (ZERO LightmapGI, max 3 lights, Metal 60 FPS!)
 	var hq_env := InteriorVisualUtils.setup_interior_environment(
 		self,
-		Color(0.68, 0.74, 0.78),
-		Color(0.96, 0.96, 0.94),
-		0.60,
-		0.30,
-		0.06
+		Color(0.14, 0.18, 0.22),
+		Color(0.95, 0.95, 0.93),
+		0.46,
+		0.28,
+		0.05
 	)
 	if hq_env != null and hq_env.environment != null:
-		hq_env.environment.ambient_light_energy = 0.60
-		hq_env.environment.ambient_light_color = Color(0.96, 0.96, 0.94)
+		hq_env.environment.ambient_light_energy = 0.56
+		hq_env.environment.ambient_light_color = Color(0.95, 0.95, 0.93)
 
-	# 1. Focused Overhead SpotLight3D illuminating the 3D Truong Sa Sandtable + Unshadowed Fill Lights!
+	# Light 1: Soft-shadow Overhead SpotLight3D illuminating the enlarged 3D Truong Sa Sandtable
 	InteriorVisualUtils.add_shadow_spot_light(
 		self,
-		Vector3(0.0, 4.18, -0.35),
-		Vector3(0.0, 0.92, -0.35),
+		Vector3(0.0, 4.92, -0.35),
+		Vector3(0.0, 0.94, -0.35),
 		Color(0.96, 0.99, 1.0),
-		2.45,
-		7.8,
-		58.0,
+		2.60,
+		10.5,
+		62.0,
 		2.0
 	)
+	# Light 2: Unshadowed fill illuminating North Video Wall & NW Ceremonial Niche
 	InteriorVisualUtils.add_fill_omni_light(
 		self,
-		Vector3(0.0, 3.80, -3.55),
+		Vector3(-1.2, 4.40, -4.40),
 		Color(0.99, 0.97, 0.92),
-		1.35,
-		18.5,
-		1.04
+		1.45,
+		22.5,
+		1.02
 	)
+	# Light 3: Unshadowed fill illuminating South Entry & East/West Tactical Workstations
 	InteriorVisualUtils.add_fill_omni_light(
 		self,
-		Vector3(0.0, 3.65, 3.65),
+		Vector3(1.2, 4.35, 3.80),
 		Color(0.98, 0.97, 0.94),
-		1.05,
-		18.5,
-		1.04
+		1.30,
+		22.5,
+		1.02
 	)
 
-	# 6 Architectural Recessed Ceiling Troffers + Central Sandtable Gallery Canopy Frame
-	for cx: float in [-5.4, 0.0, 5.4]:
-		for cz: float in [-3.3, 3.1]:
-			InteriorVisualUtils.add_box(self, Vector3(cx, ROOM_H - 0.05, cz), Vector3(2.30, 0.08, 0.94), _m_mahogany, false, false)
-			InteriorVisualUtils.add_box(self, Vector3(cx, ROOM_H - 0.07, cz), Vector3(2.12, 0.05, 0.76), _m_led_white, false, false)
-	InteriorVisualUtils.add_ceiling_fixture(self, Vector3(0.0, ROOM_H, -0.35), Color(0.96, 0.98, 1.0), 0.56, 2.8)
+	# Coffered Architectural Ceiling Beams & Recessed Warm LED Strips (0 extra lights!)
+	for bx: float in [-8.0, -4.0, 4.0, 8.0]:
+		InteriorVisualUtils.add_box(self, Vector3(bx, ROOM_H - 0.14, 0.0), Vector3(0.28, 0.28, ROOM_D), _m_mahogany, false, false)
+	for bz: float in [-4.0, 0.0, 4.0]:
+		InteriorVisualUtils.add_box(self, Vector3(0.0, ROOM_H - 0.14, bz), Vector3(ROOM_W, 0.28, 0.28), _m_mahogany, false, false)
+	for cx: float in [-9.8, -6.0, 0.0, 6.0, 9.8]:
+		for cz: float in [-5.8, -2.0, 2.0, 5.8]:
+			if is_equal_approx(cx, 0.0) and absf(cz) < 2.5:
+				continue
+			InteriorVisualUtils.add_box(self, Vector3(cx, ROOM_H - 0.05, cz), Vector3(2.20, 0.06, 0.88), _m_mahogany, false, false)
+			InteriorVisualUtils.add_box(self, Vector3(cx, ROOM_H - 0.07, cz), Vector3(2.00, 0.04, 0.70), _m_led_white, false, false)
+	InteriorVisualUtils.add_ceiling_fixture(self, Vector3(0.0, ROOM_H, -0.35), Color(0.96, 0.98, 1.0), 0.64, 2.8)
 
 
 func _build_room_shell() -> void:
@@ -267,50 +527,53 @@ func _build_room_shell() -> void:
 	shell.name = "RoomShell"
 	add_child(shell)
 
-	var hw := ROOM_W * 0.5 # 9.0
-	var hd := ROOM_D * 0.5 # 6.5
-	var wt := 0.38
+	var hw := ROOM_W * 0.5 # 12.0
+	var hd := ROOM_D * 0.5 # 8.0
+	var wt := 0.40
 	var m_gold := WorldBuilderUtils.get_mat("gold")
 
-	# Sealed Marble-Tile Floor (top strictly Y = 0.0, cast_shadow = false)
+	# Sealed Polished Marble Floor (top strictly Y = 0.0, cast_shadow = false)
 	InteriorVisualUtils.add_box(shell, Vector3(0.0, -0.20, 0.0), Vector3(ROOM_W + wt * 2.0, 0.40, ROOM_D + wt * 2.0), _m_floor_marble, true, false, "Floor")
-	# Perimeter dark-slate decorative floor border inlay
-	InteriorVisualUtils.add_box(shell, Vector3(0.0, 0.006, -hd + 0.55), Vector3(ROOM_W - 0.4, 0.012, 0.48), _m_floor_border, false, false)
-	InteriorVisualUtils.add_box(shell, Vector3(0.0, 0.006,  hd - 0.55), Vector3(ROOM_W - 0.4, 0.012, 0.48), _m_floor_border, false, false)
-	# Ceremonial crimson entrance carpet runner from South doors to Sandtable
-	InteriorVisualUtils.add_box(shell, Vector3(0.0, 0.008, 3.85), Vector3(2.90, 0.014, 4.90), _m_carpet, false, false)
-	InteriorVisualUtils.add_box(shell, Vector3(-1.32, 0.012, 3.85), Vector3(0.09, 0.010, 4.76), _m_carpet_gold, false, false)
-	InteriorVisualUtils.add_box(shell, Vector3( 1.32, 0.012, 3.85), Vector3(0.09, 0.010, 4.76), _m_carpet_gold, false, false)
+	# Perimeter dark-slate decorative border inlay
+	InteriorVisualUtils.add_box(shell, Vector3(0.0, 0.006, -hd + 0.62), Vector3(ROOM_W - 0.5, 0.012, 0.52), _m_floor_border, false, false)
+	InteriorVisualUtils.add_box(shell, Vector3(0.0, 0.006,  hd - 0.62), Vector3(ROOM_W - 0.5, 0.012, 0.52), _m_floor_border, false, false)
+	InteriorVisualUtils.add_box(shell, Vector3(-hw + 0.62, 0.006, 0.0), Vector3(0.52, 0.012, ROOM_D - 1.5), _m_floor_border, false, false)
+	InteriorVisualUtils.add_box(shell, Vector3( hw - 0.62, 0.006, 0.0), Vector3(0.52, 0.012, ROOM_D - 1.5), _m_floor_border, false, false)
 
-	# Sealed Ceiling at Y = 4.40 + Crown Molding
+	# Ceremonial crimson entrance carpet runner from South Doors (z=+7.8) straight to Sandtable (z=+1.6)
+	InteriorVisualUtils.add_box(shell, Vector3(0.0, 0.008, 4.70), Vector3(3.10, 0.014, 6.20), _m_carpet, false, false)
+	InteriorVisualUtils.add_box(shell, Vector3(-1.42, 0.012, 4.70), Vector3(0.10, 0.010, 6.06), _m_carpet_gold, false, false)
+	InteriorVisualUtils.add_box(shell, Vector3( 1.42, 0.012, 4.70), Vector3(0.10, 0.010, 6.06), _m_carpet_gold, false, false)
+
+	# Sealed Ceiling at Y = 5.20 + Mahogany Crown Molding
 	InteriorVisualUtils.add_box(shell, Vector3(0.0, ROOM_H + 0.18, 0.0), Vector3(ROOM_W + wt * 2.0, 0.36, ROOM_D + wt * 2.0), _m_ceiling, true, false, "Ceiling")
-	InteriorVisualUtils.add_box(shell, Vector3(0.0, ROOM_H - 0.09, -hd + 0.06), Vector3(ROOM_W, 0.18, 0.12), _m_mahogany, false, false)
-	InteriorVisualUtils.add_box(shell, Vector3(0.0, ROOM_H - 0.09,  hd - 0.06), Vector3(ROOM_W, 0.18, 0.12), _m_mahogany, false, false)
-	InteriorVisualUtils.add_box(shell, Vector3(-hw + 0.06, ROOM_H - 0.09, 0.0), Vector3(0.12, 0.18, ROOM_D), _m_mahogany, false, false)
-	InteriorVisualUtils.add_box(shell, Vector3( hw - 0.06, ROOM_H - 0.09, 0.0), Vector3(0.12, 0.18, ROOM_D), _m_mahogany, false, false)
+	InteriorVisualUtils.add_box(shell, Vector3(0.0, ROOM_H - 0.10, -hd + 0.07), Vector3(ROOM_W, 0.20, 0.14), _m_mahogany, false, false)
+	InteriorVisualUtils.add_box(shell, Vector3(0.0, ROOM_H - 0.10,  hd - 0.07), Vector3(ROOM_W, 0.20, 0.14), _m_mahogany, false, false)
+	InteriorVisualUtils.add_box(shell, Vector3(-hw + 0.07, ROOM_H - 0.10, 0.0), Vector3(0.14, 0.20, ROOM_D), _m_mahogany, false, false)
+	InteriorVisualUtils.add_box(shell, Vector3( hw - 0.07, ROOM_H - 0.10, 0.0), Vector3(0.14, 0.20, ROOM_D), _m_mahogany, false, false)
 
-	# 4 Sealed Shadow-Casting Perimeter Walls
+	# 4 Sealed Perimeter Walls
 	InteriorVisualUtils.add_box(shell, Vector3(0.0, ROOM_H * 0.5, -hd - wt * 0.5), Vector3(ROOM_W + wt * 2.0, ROOM_H, wt), _m_wall_cream, true, true, "WallNorth")
 	InteriorVisualUtils.add_box(shell, Vector3(0.0, ROOM_H * 0.5,  hd + wt * 0.5), Vector3(ROOM_W + wt * 2.0, ROOM_H, wt), _m_wall_cream, true, true, "WallSouth")
 	InteriorVisualUtils.add_box(shell, Vector3(-hw - wt * 0.5, ROOM_H * 0.5, 0.0), Vector3(wt, ROOM_H, ROOM_D + wt * 2.0), _m_wall_cream, true, true, "WallWest")
 	InteriorVisualUtils.add_box(shell, Vector3( hw + wt * 0.5, ROOM_H * 0.5, 0.0), Vector3(wt, ROOM_H, ROOM_D + wt * 2.0), _m_wall_cream, true, true, "WallEast")
 
-	# Warm Mahogany Wainscoting + Architectural Marble Pilaster Columns with Gold Capitals
+	# Warm Mahogany Wainscoting + Architectural Marble Pilasters with Gold Capitals
 	InteriorVisualUtils.add_box(shell, Vector3(0.0, 0.72, -hd + 0.035), Vector3(ROOM_W, 1.44, 0.07), _m_wainscot, false, false)
 	InteriorVisualUtils.add_box(shell, Vector3(0.0, 0.72,  hd - 0.035), Vector3(ROOM_W, 1.44, 0.07), _m_wainscot, false, false)
 	InteriorVisualUtils.add_box(shell, Vector3(-hw + 0.035, 0.72, 0.0), Vector3(0.07, 1.44, ROOM_D), _m_wainscot, false, false)
 	InteriorVisualUtils.add_box(shell, Vector3( hw - 0.035, 0.72, 0.0), Vector3(0.07, 1.44, ROOM_D), _m_wainscot, false, false)
-	for px: float in [-8.74, 8.74]:
-		for pz: float in [-4.2, -0.35, 3.9]:
-			InteriorVisualUtils.add_box(shell, Vector3(px, ROOM_H * 0.5, pz), Vector3(0.42, ROOM_H, 0.42), _m_marble_white, false, true)
-			InteriorVisualUtils.add_box(shell, Vector3(px, ROOM_H - 0.22, pz), Vector3(0.48, 0.14, 0.48), m_gold, false, false)
+	for px: float in [-hw + 0.24, hw - 0.24]:
+		for pz: float in [-7.60, -0.40, 7.60]:
+			InteriorVisualUtils.add_box(shell, Vector3(px, ROOM_H * 0.5, pz), Vector3(0.44, ROOM_H, 0.44), _m_marble_white, false, false)
+			InteriorVisualUtils.add_box(shell, Vector3(px, ROOM_H - 0.24, pz), Vector3(0.50, 0.14, 0.50), m_gold, false, false)
 
 
 func _build_spawn_and_portals() -> void:
-	# SpawnPoint looks straight -Z over the illuminated 3D Truong Sa Sandtable toward the Ho Chi Minh Bust!
+	# SpawnPoint looks straight -Z down ceremonial runner over 3D Sandtable to Giant 3-Screen Video Wall!
 	_spawn_point = Marker3D.new()
 	_spawn_point.name = "SpawnPoint"
-	_spawn_point.position = Vector3(0.0, 0.08, 4.35)
+	_spawn_point.position = Vector3(0.0, 0.08, 6.20)
 	_spawn_point.rotation = Vector3.ZERO
 	add_child(_spawn_point)
 
@@ -321,27 +584,105 @@ func _build_spawn_and_portals() -> void:
 	exit_d.name = "ExitDoor"
 	exit_d.position = Vector3(0.0, 0.0, ROOM_D * 0.5 - 0.08)
 	add_child(exit_d)
-	InteriorVisualUtils.add_box(exit_d, Vector3(0.0, 1.42, 0.0), Vector3(2.62, 2.84, 0.16), _m_mahogany, false, true)
-	InteriorVisualUtils.add_box(exit_d, Vector3(-0.56, 1.32, -0.05), Vector3(1.08, 2.60, 0.08), _m_wainscot, false, true)
-	InteriorVisualUtils.add_box(exit_d, Vector3( 0.56, 1.32, -0.05), Vector3(1.08, 2.60, 0.08), _m_wainscot, false, true)
-	InteriorVisualUtils.add_box(exit_d, Vector3(-0.12, 1.15, -0.11), Vector3(0.06, 0.28, 0.06), m_gold, false, false)
-	InteriorVisualUtils.add_box(exit_d, Vector3( 0.12, 1.15, -0.11), Vector3(0.06, 0.28, 0.06), m_gold, false, false)
-	_register_interactable("exit_to_island", "[E] Ra Ngoài Đảo", Vector3(0.0, 1.20, 5.85), 2.8)
+	InteriorVisualUtils.add_box(exit_d, Vector3(0.0, 1.48, 0.0), Vector3(2.84, 2.96, 0.16), _m_mahogany, false, false)
+	InteriorVisualUtils.add_box(exit_d, Vector3(-0.62, 1.36, -0.05), Vector3(1.18, 2.70, 0.08), _m_wainscot, false, false)
+	InteriorVisualUtils.add_box(exit_d, Vector3( 0.62, 1.36, -0.05), Vector3(1.18, 2.70, 0.08), _m_wainscot, false, false)
+	InteriorVisualUtils.add_box(exit_d, Vector3(-0.12, 1.18, -0.11), Vector3(0.06, 0.28, 0.06), m_gold, false, false)
+	InteriorVisualUtils.add_box(exit_d, Vector3( 0.12, 1.18, -0.11), Vector3(0.06, 0.28, 0.06), m_gold, false, false)
+	_register_interactable("exit_to_island", "[E] Ra Ngoài Đảo", Vector3(0.0, 1.20, 7.20), 3.0)
 
 	# Portal 2: East Ceremonial Doors -> Commander's Office ("portal:commander_office")
 	var off_d := Node3D.new()
 	off_d.name = "PortalToCommanderOffice"
-	off_d.position = Vector3(ROOM_W * 0.5 - 0.08, 0.0, 1.50)
+	off_d.position = Vector3(ROOM_W * 0.5 - 0.08, 0.0, 2.80)
 	add_child(off_d)
-	InteriorVisualUtils.add_box(off_d, Vector3(0.0, 1.36, 0.0), Vector3(0.16, 2.72, 2.28), _m_mahogany, false, true)
-	InteriorVisualUtils.add_box(off_d, Vector3(-0.05, 1.26, -0.50), Vector3(0.08, 2.48, 0.96), _m_wainscot, false, true)
-	InteriorVisualUtils.add_box(off_d, Vector3(-0.05, 1.26,  0.50), Vector3(0.08, 2.48, 0.96), _m_wainscot, false, true)
-	InteriorVisualUtils.add_box(off_d, Vector3(-0.11, 1.12, -0.10), Vector3(0.05, 0.26, 0.05), m_gold, false, false)
-	InteriorVisualUtils.add_box(off_d, Vector3(-0.11, 1.12,  0.10), Vector3(0.05, 0.26, 0.05), m_gold, false, false)
-	InteriorVisualUtils.add_box(off_d, Vector3(-0.08, 2.94, 0.0), Vector3(0.06, 0.30, 1.90), _m_velvet_red, false, false)
-	InteriorVisualUtils.add_box(off_d, Vector3(-0.11, 2.94, 0.0), Vector3(0.03, 0.20, 1.76), m_gold, false, false)
-	_register_interactable("portal:commander_office", "[E] Vào Phòng Làm Việc Thủ Trưởng", Vector3(8.30, 1.20, 1.50), 2.8)
+	InteriorVisualUtils.add_box(off_d, Vector3(0.0, 1.40, 0.0), Vector3(0.16, 2.80, 2.38), _m_mahogany, false, false)
+	InteriorVisualUtils.add_box(off_d, Vector3(-0.05, 1.30, -0.52), Vector3(0.08, 2.56, 1.00), _m_wainscot, false, false)
+	InteriorVisualUtils.add_box(off_d, Vector3(-0.05, 1.30,  0.52), Vector3(0.08, 2.56, 1.00), _m_wainscot, false, false)
+	InteriorVisualUtils.add_box(off_d, Vector3(-0.11, 1.15, -0.10), Vector3(0.05, 0.26, 0.05), m_gold, false, false)
+	InteriorVisualUtils.add_box(off_d, Vector3(-0.11, 1.15,  0.10), Vector3(0.05, 0.26, 0.05), m_gold, false, false)
+	InteriorVisualUtils.add_box(off_d, Vector3(-0.08, 3.02, 0.0), Vector3(0.06, 0.30, 1.98), _m_velvet_red, false, false)
+	InteriorVisualUtils.add_box(off_d, Vector3(-0.11, 3.02, 0.0), Vector3(0.03, 0.20, 1.84), m_gold, false, false)
+	_register_interactable("portal:commander_office", "[E] Vào Phòng Làm Việc Thủ Trưởng", Vector3(11.15, 1.20, 2.80), 3.0)
 
+
+# ==============================================================================
+# ZONE 1A: GIANT 3-SCREEN LIVE TACTICAL VIDEO WALL (NORTH WALL)
+# ==============================================================================
+
+func _build_north_tactical_video_wall() -> void:
+	var wall := Node3D.new()
+	wall.name = "NorthTacticalVideoWall"
+	wall.position = Vector3(0.0, 0.0, -ROOM_D * 0.5 + 0.16)
+	add_child(wall)
+
+	var m_gold := WorldBuilderUtils.get_mat("gold")
+
+	# Architectural dark-navy video wall chassis + brushed brass cornice + low tactical plinth
+	InteriorVisualUtils.add_box(wall, Vector3(0.0, 2.75, 0.02), Vector3(17.6, 3.38, 0.18), _m_console_dark, false, false)
+	InteriorVisualUtils.add_box(wall, Vector3(0.0, 4.48, 0.08), Vector3(17.8, 0.14, 0.24), m_gold, false, false)
+	InteriorVisualUtils.add_box(wall, Vector3(0.0, 1.02, 0.08), Vector3(17.8, 0.14, 0.24), m_gold, false, false)
+	InteriorVisualUtils.add_box(wall, Vector3(0.0, 0.52, 0.24), Vector3(17.4, 1.00, 0.52), _m_mahogany, true, false, "VideoWallCredenza")
+	InteriorVisualUtils.add_box(wall, Vector3(0.0, 4.35, 0.18), Vector3(17.2, 0.04, 0.06), _m_led_white, false, false)
+
+	# Centered high Vietnam National Emblem crowning the Tactical Video Wall
+	InteriorVisualUtils.add_box(wall, Vector3(0.0, 4.82, 0.08), Vector3(3.40, 0.52, 0.10), _m_velvet_red, false, false)
+	InteriorVisualUtils.add_framed_artwork(wall, Vector3(0.0, 4.78, 0.16), 0.0, Vector2(0.76, 0.76), "national_emblem.png", m_gold, 0.12)
+
+	# Pre-allocate 3 static background templates + 3 live dynamic Images & ImageTextures (0 GC churn!)
+	_bg_left = _build_left_screen_template()
+	_bg_center = _build_center_screen_template()
+	_bg_right = _build_right_screen_template()
+
+	_img_left = Image.create(SCREEN_W, SCREEN_H, false, Image.FORMAT_RGBA8)
+	_img_center = Image.create(SCREEN_W, SCREEN_H, false, Image.FORMAT_RGBA8)
+	_img_right = Image.create(SCREEN_W, SCREEN_H, false, Image.FORMAT_RGBA8)
+	_img_left.blit_rect(_bg_left, Rect2i(0, 0, SCREEN_W, SCREEN_H), Vector2i.ZERO)
+	_img_center.blit_rect(_bg_center, Rect2i(0, 0, SCREEN_W, SCREEN_H), Vector2i.ZERO)
+	_img_right.blit_rect(_bg_right, Rect2i(0, 0, SCREEN_W, SCREEN_H), Vector2i.ZERO)
+
+	_tex_left = ImageTexture.create_from_image(_img_left)
+	_tex_center = ImageTexture.create_from_image(_img_center)
+	_tex_right = ImageTexture.create_from_image(_img_right)
+
+	_mat_left = _make_live_screen_mat(_tex_left)
+	_mat_center = _make_live_screen_mat(_tex_center)
+	_mat_right = _make_live_screen_mat(_tex_right)
+
+	_mount_video_screen(wall, "LiveScreenFleet", Vector3(-5.85, 2.75, 0.14), Vector2(5.15, 2.74), _mat_left)
+	_mount_video_screen(wall, "LiveScreenAirOps", Vector3(0.00, 2.75, 0.14), Vector2(5.85, 2.94), _mat_center)
+	_mount_video_screen(wall, "LiveScreenIslandInfo", Vector3(5.85, 2.75, 0.14), Vector2(5.15, 2.74), _mat_right)
+
+
+func _make_live_screen_mat(tex: ImageTexture) -> StandardMaterial3D:
+	var m := StandardMaterial3D.new()
+	m.albedo_color = Color(0.95, 0.98, 1.0)
+	m.albedo_texture = tex
+	m.roughness = 0.24
+	m.metallic_specular = 0.22
+	m.emission_enabled = true
+	m.emission_texture = tex
+	m.emission_energy_multiplier = 0.92
+	m.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR
+	return m
+
+
+func _mount_video_screen(parent: Node3D, node_name: String, pos: Vector3, sz: Vector2, mat: StandardMaterial3D) -> void:
+	var qm := QuadMesh.new()
+	qm.size = sz
+	qm.material = mat
+	var mi := MeshInstance3D.new()
+	mi.name = node_name
+	mi.mesh = qm
+	mi.position = pos
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mi.set_meta("no_batch", true)
+	parent.add_child(mi)
+
+
+# ==============================================================================
+# ZONE 1B: DIGNIFIED CEREMONIAL NICHE (NORTH-WEST CEREMONIAL WING)
+# ==============================================================================
 
 func _build_sculpted_ho_chi_minh_bust(parent: Node3D, base_y: float, z_ofs: float) -> void:
 	var bust := Node3D.new()
@@ -349,15 +690,15 @@ func _build_sculpted_ho_chi_minh_bust(parent: Node3D, base_y: float, z_ofs: floa
 	bust.position = Vector3(0.0, base_y, z_ofs)
 	parent.add_child(bust)
 
-	InteriorVisualUtils.add_cyl(bust, Vector3(0.0, 0.055, 0.0), 0.18, 0.25, 0.11, _m_bronze, false, true, 16)
-	InteriorVisualUtils.add_cyl(bust, Vector3(0.0, 0.14, 0.0), 0.14, 0.17, 0.08, _m_bronze, false, true, 14)
-	InteriorVisualUtils.add_cyl(bust, Vector3(0.0, 0.32, 0.0), 0.24, 0.16, 0.32, _m_bronze, false, true, 16)
+	InteriorVisualUtils.add_cyl(bust, Vector3(0.0, 0.055, 0.0), 0.18, 0.25, 0.11, _m_bronze, false, false, 14)
+	InteriorVisualUtils.add_cyl(bust, Vector3(0.0, 0.14, 0.0), 0.14, 0.17, 0.08, _m_bronze, false, false, 12)
+	InteriorVisualUtils.add_cyl(bust, Vector3(0.0, 0.32, 0.0), 0.24, 0.16, 0.32, _m_bronze, false, false, 14)
 	for sx: float in [-1.0, 1.0]:
-		var sh := _add_sphere(bust, Vector3(sx * 0.23, 0.37, 0.0), 0.15, 0.26, _m_bronze, true)
+		var sh := _add_sphere(bust, Vector3(sx * 0.23, 0.37, 0.0), 0.15, 0.26, _m_bronze, false)
 		sh.scale = Vector3(1.14, 0.92, 0.78)
-	InteriorVisualUtils.add_cyl(bust, Vector3(0.0, 0.51, 0.0), 0.12, 0.14, 0.085, _m_bronze, false, true, 16)
-	InteriorVisualUtils.add_cyl(bust, Vector3(0.0, 0.60, 0.0), 0.095, 0.11, 0.13, _m_bronze, false, true, 14)
-	var head := _add_sphere(bust, Vector3(0.0, 0.79, 0.015), 0.165, 0.40, _m_bronze, true)
+	InteriorVisualUtils.add_cyl(bust, Vector3(0.0, 0.51, 0.0), 0.12, 0.14, 0.085, _m_bronze, false, false, 14)
+	InteriorVisualUtils.add_cyl(bust, Vector3(0.0, 0.60, 0.0), 0.095, 0.11, 0.13, _m_bronze, false, false, 12)
+	var head := _add_sphere(bust, Vector3(0.0, 0.79, 0.015), 0.165, 0.40, _m_bronze, false)
 	head.scale = Vector3(0.95, 1.04, 1.00)
 	for sx: float in [-1.0, 1.0]:
 		var hair := _add_sphere(bust, Vector3(sx * 0.135, 0.83, -0.025), 0.072, 0.17, _m_bronze, false)
@@ -365,59 +706,63 @@ func _build_sculpted_ho_chi_minh_bust(parent: Node3D, base_y: float, z_ofs: floa
 	_add_sphere(bust, Vector3(0.0, 0.85, -0.105), 0.13, 0.21, _m_bronze, false)
 	InteriorVisualUtils.add_box(bust, Vector3(0.0, 0.80, 0.155), Vector3(0.034, 0.08, 0.048), _m_bronze, false, false)
 	InteriorVisualUtils.add_box(bust, Vector3(0.0, 0.72, 0.158), Vector3(0.10, 0.03, 0.038), _m_bronze, false, false)
-	var beard := InteriorVisualUtils.add_cyl(bust, Vector3(0.0, 0.61, 0.132), 0.068, 0.018, 0.17, _m_bronze, false, false, 12)
+	var beard := InteriorVisualUtils.add_cyl(bust, Vector3(0.0, 0.61, 0.132), 0.068, 0.018, 0.17, _m_bronze, false, false, 10)
 	beard.rotation.x = 0.18
 
 
-func _build_ceremonial_stage_and_bust() -> void:
-	# North Ceremonial Dais with Sculpted Ho Chi Minh Bust, National Emblem, VN Flag & Party Flag
+func _build_ceremonial_niche_and_bust() -> void:
+	# Dignified Ceremonial Alcove along West Ceremonial Wing (x = -11.15, z = -4.15, facing East +X!)
 	var stg := Node3D.new()
-	stg.name = "HQCeremonialStage"
-	stg.position = Vector3(0.0, 0.0, -5.55)
+	stg.name = "HQCeremonialNiche"
+	stg.position = Vector3(-ROOM_W * 0.5 + 0.85, 0.0, -4.15)
+	stg.rotation.y = PI * 0.5
 	add_child(stg)
 
 	var m_gold := WorldBuilderUtils.get_mat("gold")
 
 	# Ceremonial crimson-carpeted dais with brass nosing trim
-	InteriorVisualUtils.add_box(stg, Vector3(0.0, 0.11, 0.15), Vector3(8.20, 0.22, 1.85), _m_carpet, true, true, "CeremonialDais")
-	InteriorVisualUtils.add_box(stg, Vector3(0.0, 0.22, 1.08), Vector3(8.24, 0.03, 0.06), m_gold, false, false)
+	InteriorVisualUtils.add_box(stg, Vector3(0.0, 0.11, 0.12), Vector3(5.60, 0.22, 1.56), _m_carpet, true, false, "CeremonialDais")
+	InteriorVisualUtils.add_box(stg, Vector3(0.0, 0.22, 0.90), Vector3(5.64, 0.03, 0.06), m_gold, false, false)
 	# Pleated crimson velvet wall backdrop + gold cornice + warm uplight bar
-	InteriorVisualUtils.add_box(stg, Vector3(0.0, 2.28, -0.84), Vector3(7.90, 3.92, 0.10), _m_velvet_red, false, true)
-	for pi in range(11):
-		var px := -3.50 + float(pi) * 0.70
-		InteriorVisualUtils.add_cyl(stg, Vector3(px, 2.28, -0.78), 0.10, 0.11, 3.84, _m_velvet_red, false, false, 8)
-	InteriorVisualUtils.add_box(stg, Vector3(0.0, 4.16, -0.76), Vector3(8.10, 0.22, 0.18), m_gold, false, true)
-	InteriorVisualUtils.add_box(stg, Vector3(0.0, 4.02, -0.68), Vector3(4.60, 0.05, 0.06), _m_led_white, false, false)
+	InteriorVisualUtils.add_box(stg, Vector3(0.0, 2.48, -0.74), Vector3(5.40, 4.44, 0.10), _m_velvet_red, false, false)
+	for pi: int in range(9):
+		var px := -2.40 + float(pi) * 0.60
+		InteriorVisualUtils.add_cyl(stg, Vector3(px, 2.48, -0.68), 0.09, 0.10, 4.36, _m_velvet_red, false, false, 8)
+	InteriorVisualUtils.add_box(stg, Vector3(0.0, 4.62, -0.66), Vector3(5.60, 0.20, 0.18), m_gold, false, false)
+	InteriorVisualUtils.add_box(stg, Vector3(0.0, 4.48, -0.58), Vector3(3.80, 0.05, 0.06), _m_led_white, false, false)
 
-	# Centered Quốc Huy Việt Nam emblem pushed cleanly in front of pleated velvet curtains (curtain front = -0.67 -> frame at -0.58)!
-	InteriorVisualUtils.add_box(stg, Vector3(0.0, 3.44, -0.68), Vector3(0.26, 0.26, 0.20), m_gold, false, false)
-	InteriorVisualUtils.add_framed_artwork(stg, Vector3(0.0, 3.44, -0.58), 0.0, Vector2(0.88, 0.88), "national_emblem.png", m_gold, 0.08)
+	# Centered National Emblem above the bronze Ho Chi Minh Bust
+	InteriorVisualUtils.add_box(stg, Vector3(0.0, 3.68, -0.58), Vector3(0.24, 0.24, 0.18), m_gold, false, false)
+	InteriorVisualUtils.add_framed_artwork(stg, Vector3(0.0, 3.68, -0.49), 0.0, Vector2(0.84, 0.84), "national_emblem.png", m_gold, 0.08)
 
 	# Stepped Marble Pedestal & Sculpted Bronze Ho Chi Minh Bust
-	InteriorVisualUtils.add_box(stg, Vector3(0.0, 0.34, -0.10), Vector3(1.38, 0.24, 1.06), _m_marble_white, true, true)
-	InteriorVisualUtils.add_box(stg, Vector3(0.0, 1.00, -0.10), Vector3(0.96, 1.12, 0.76), _m_marble_white, true, true)
-	InteriorVisualUtils.add_box(stg, Vector3(0.0, 1.59, -0.10), Vector3(1.08, 0.10, 0.88), _m_velvet_red, false, true)
-	InteriorVisualUtils.add_box(stg, Vector3(0.0, 1.16, 0.295), Vector3(0.66, 0.86, 0.04), _m_velvet_red, false, false)
-	InteriorVisualUtils.add_box(stg, Vector3(0.0, 0.74, 0.308), Vector3(0.68, 0.06, 0.045), m_gold, false, false)
-	_build_sculpted_ho_chi_minh_bust(stg, 1.64, -0.10)
+	InteriorVisualUtils.add_box(stg, Vector3(0.0, 0.34, -0.08), Vector3(1.32, 0.24, 0.96), _m_marble_white, true, false)
+	InteriorVisualUtils.add_box(stg, Vector3(0.0, 1.00, -0.08), Vector3(0.92, 1.12, 0.72), _m_marble_white, true, false)
+	InteriorVisualUtils.add_box(stg, Vector3(0.0, 1.59, -0.08), Vector3(1.04, 0.10, 0.84), _m_velvet_red, false, false)
+	InteriorVisualUtils.add_box(stg, Vector3(0.0, 1.16, 0.295), Vector3(0.62, 0.84, 0.04), _m_velvet_red, false, false)
+	InteriorVisualUtils.add_box(stg, Vector3(0.0, 0.74, 0.308), Vector3(0.64, 0.06, 0.045), m_gold, false, false)
+	_build_sculpted_ho_chi_minh_bust(stg, 1.64, -0.08)
 
 	# Flanking National Flag (Left: vn_flag.png) & Party Flag (Right: art_party_flag.png) on golden standards
 	for side: float in [-1.0, 1.0]:
-		var fx: float = side * 2.95
-		InteriorVisualUtils.add_cyl(stg, Vector3(fx, 0.31, -0.22), 0.24, 0.28, 0.18, _m_mahogany, false, true, 14)
-		InteriorVisualUtils.add_cyl(stg, Vector3(fx, 2.02, -0.22), 0.036, 0.046, 3.36, m_gold, false, true, 12)
-		InteriorVisualUtils.add_cyl(stg, Vector3(fx, 3.76, -0.22), 0.01, 0.085, 0.24, m_gold, false, false, 10)
+		var fx: float = side * 2.18
+		InteriorVisualUtils.add_cyl(stg, Vector3(fx, 0.31, -0.18), 0.22, 0.26, 0.18, _m_mahogany, false, false, 12)
+		InteriorVisualUtils.add_cyl(stg, Vector3(fx, 2.08, -0.18), 0.034, 0.044, 3.48, m_gold, false, false, 10)
+		InteriorVisualUtils.add_cyl(stg, Vector3(fx, 3.88, -0.18), 0.01, 0.08, 0.22, m_gold, false, false, 8)
 		var tex_path := "vn_flag.png" if side < 0.0 else "interiors/military/art_party_flag.png"
-		var flag_x := fx - side * 0.92
-		InteriorVisualUtils.add_framed_artwork(stg, Vector3(flag_x, 2.74, -0.44), 0.0, Vector2(1.48, 0.98), tex_path, m_gold, 0.06)
+		var flag_x := fx - side * 0.76
+		InteriorVisualUtils.add_framed_artwork(stg, Vector3(flag_x, 2.86, -0.40), 0.0, Vector2(1.26, 0.84), tex_path, m_gold, 0.06)
 
-	# Potted Tropical Plants flanking the ceremonial stage
-	InteriorVisualUtils.add_potted_plant(stg, Vector3(-4.55, 0.0, 0.25), 1.08)
-	InteriorVisualUtils.add_potted_plant(stg, Vector3( 4.55, 0.0, 0.25), 1.08)
+	# Potted tropical plants flanking the ceremonial niche
+	InteriorVisualUtils.add_potted_plant(stg, Vector3(-3.10, 0.0, 0.32), 1.05)
+	InteriorVisualUtils.add_potted_plant(stg, Vector3( 3.10, 0.0, 0.32), 1.05)
 
+
+# ==============================================================================
+# ZONE 2: ENLARGED 3D TRUONG SA ARCHIPELAGO SANDTABLE (6.2m x 3.7m)
+# ==============================================================================
 
 func _build_3d_archipelago_sandtable() -> void:
-	# Grand Centerpiece 3D Tabletop Relief Model ("Sa bàn 3D Quần đảo Trường Sa") at (0.0, 0.0, -0.35)
 	var st := Node3D.new()
 	st.name = "TruongSa3DSandtable"
 	st.position = Vector3(0.0, 0.0, -0.35)
@@ -432,135 +777,257 @@ func _build_3d_archipelago_sandtable() -> void:
 	var m_sub := InteriorVisualUtils.make_pbr_mat("naval_steel", Color(0.12, 0.15, 0.19), Vector3(2.0, 2.0, 2.0), 0.35, 0.38, 0.40)
 	var m_ship := InteriorVisualUtils.make_pbr_mat("naval_steel", Color(0.68, 0.74, 0.80), Vector3(2.0, 2.0, 2.0), 0.30, 0.40, 0.30)
 
-	# Carved Mahogany Pedestal & Framed Relief Basin (5.44m x 3.44m, deck top y = 0.92m)
-	InteriorVisualUtils.add_box(st, Vector3(0.0, 0.38, 0.0), Vector3(4.64, 0.76, 2.68), _m_mahogany, true, true, "SandtableBase")
-	InteriorVisualUtils.add_box(st, Vector3(0.0, 0.84, 0.0), Vector3(5.44, 0.18, 3.44), _m_mahogany, true, true, "SandtableRim")
-	# Brushed brass perimeter bezel & low museum glass protective surround
-	InteriorVisualUtils.add_box(st, Vector3(0.0, 0.94, -1.67), Vector3(5.48, 0.05, 0.10), m_gold, false, false)
-	InteriorVisualUtils.add_box(st, Vector3(0.0, 0.94,  1.67), Vector3(5.48, 0.05, 0.10), m_gold, false, false)
-	InteriorVisualUtils.add_box(st, Vector3(-2.67, 0.94, 0.0), Vector3(0.10, 0.05, 3.48), m_gold, false, false)
-	InteriorVisualUtils.add_box(st, Vector3( 2.67, 0.94, 0.0), Vector3(0.10, 0.05, 3.48), m_gold, false, false)
-	# Glass perimeter barrier rails (height 0.16m)
-	InteriorVisualUtils.add_box(st, Vector3(0.0, 1.04, -1.64), Vector3(5.26, 0.16, 0.02), _m_glass_clear, false, false)
-	InteriorVisualUtils.add_box(st, Vector3(0.0, 1.04,  1.64), Vector3(5.26, 0.16, 0.02), _m_glass_clear, false, false)
-	InteriorVisualUtils.add_box(st, Vector3(-2.64, 1.04, 0.0), Vector3(0.02, 0.16, 3.26), _m_glass_clear, false, false)
-	InteriorVisualUtils.add_box(st, Vector3( 2.64, 1.04, 0.0), Vector3(0.02, 0.16, 3.26), _m_glass_clear, false, false)
+	# Carved Mahogany Pedestal & Enlarged Relief Basin (6.20m x 3.70m, deck top y = 0.94m)
+	InteriorVisualUtils.add_box(st, Vector3(0.0, 0.39, 0.0), Vector3(5.32, 0.78, 2.92), _m_mahogany, true, true, "SandtableBase")
+	InteriorVisualUtils.add_box(st, Vector3(0.0, 0.86, 0.0), Vector3(6.20, 0.18, 3.70), _m_mahogany, true, true, "SandtableRim")
+	# Brushed brass perimeter bezel & low museum glass guard
+	InteriorVisualUtils.add_box(st, Vector3(0.0, 0.96, -1.80), Vector3(6.24, 0.05, 0.10), m_gold, false, false)
+	InteriorVisualUtils.add_box(st, Vector3(0.0, 0.96,  1.80), Vector3(6.24, 0.05, 0.10), m_gold, false, false)
+	InteriorVisualUtils.add_box(st, Vector3(-3.05, 0.96, 0.0), Vector3(0.10, 0.05, 3.74), m_gold, false, false)
+	InteriorVisualUtils.add_box(st, Vector3( 3.05, 0.96, 0.0), Vector3(0.10, 0.05, 3.74), m_gold, false, false)
+	InteriorVisualUtils.add_box(st, Vector3(0.0, 1.06, -1.77), Vector3(6.02, 0.16, 0.02), _m_glass_clear, false, false)
+	InteriorVisualUtils.add_box(st, Vector3(0.0, 1.06,  1.77), Vector3(6.02, 0.16, 0.02), _m_glass_clear, false, false)
+	InteriorVisualUtils.add_box(st, Vector3(-3.02, 1.06, 0.0), Vector3(0.02, 0.16, 3.52), _m_glass_clear, false, false)
+	InteriorVisualUtils.add_box(st, Vector3( 3.02, 1.06, 0.0), Vector3(0.02, 0.16, 3.52), _m_glass_clear, false, false)
 
-	# Illuminated Bathymetric Turquoise Ocean Relief Bed (y = 0.925m)
-	InteriorVisualUtils.add_box(st, Vector3(0.0, 0.925, 0.0), Vector3(5.08, 0.04, 3.08), _m_ocean_glow, false, false)
+	# Illuminated Bathymetric Turquoise Ocean Relief Bed (y = 0.945m)
+	InteriorVisualUtils.add_box(st, Vector3(0.0, 0.945, 0.0), Vector3(5.84, 0.04, 3.34), _m_ocean_glow, false, false)
 
-	# 1. Central Hero Mound: Đảo Trường Sa Lớn with Runway 09/27, Lighthouse, HQ Roof, Pier & Flag!
-	InteriorVisualUtils.add_cyl(st, Vector3(-0.25, 0.955, 0.12), 0.80, 0.98, 0.03, _m_reef_glow, false, false, 20)
-	InteriorVisualUtils.add_cyl(st, Vector3(-0.25, 0.985, 0.12), 0.60, 0.70, 0.06, _m_sand, false, false, 18)
-	InteriorVisualUtils.add_cyl(st, Vector3(-0.25, 1.025, 0.12), 0.48, 0.56, 0.04, _m_island_green, false, false, 18)
-	# Miniature Runway 09/27 + Naval Pier + HQ Building + Glowing 30m Lighthouse + Sovereignty Flag
-	InteriorVisualUtils.add_box(st, Vector3(-0.25, 1.052, -0.05), Vector3(0.72, 0.015, 0.11), m_rwy, false, false)
-	InteriorVisualUtils.add_box(st, Vector3( 0.10, 1.005,  0.56), Vector3(0.46, 0.03, 0.08), m_white, false, false)
-	InteriorVisualUtils.add_box(st, Vector3(-0.25, 1.075,  0.14), Vector3(0.14, 0.05, 0.09), m_white, false, false)
-	InteriorVisualUtils.add_box(st, Vector3(-0.25, 1.105,  0.14), Vector3(0.16, 0.025, 0.11), m_red, false, false)
-	InteriorVisualUtils.add_cyl(st, Vector3( 0.05, 1.12,   0.18), 0.024, 0.036, 0.18, m_white, false, false, 10)
-	InteriorVisualUtils.add_cyl(st, Vector3( 0.05, 1.22,   0.18), 0.026, 0.026, 0.035, m_beacon, false, false, 10)
-	InteriorVisualUtils.add_cyl(st, Vector3(-0.34, 1.14,   0.22), 0.011, 0.011, 0.22, m_gold, false, false, 8)
-	InteriorVisualUtils.add_box(st, Vector3(-0.28, 1.22,   0.22), Vector3(0.10, 0.065, 0.015), m_red, false, false)
+	# 1. Central Hero Mound: Đảo Trường Sa Lớn with Runway 09/27, 3-Story HQ, Lighthouse, Pier & Flag
+	InteriorVisualUtils.add_cyl(st, Vector3(-0.28, 0.975, 0.12), 0.90, 1.10, 0.03, _m_reef_glow, false, false, 20)
+	InteriorVisualUtils.add_cyl(st, Vector3(-0.28, 1.005, 0.12), 0.68, 0.78, 0.06, _m_sand, false, false, 18)
+	InteriorVisualUtils.add_cyl(st, Vector3(-0.28, 1.045, 0.12), 0.54, 0.64, 0.04, _m_island_green, false, false, 18)
+	InteriorVisualUtils.add_box(st, Vector3(-0.28, 1.072, -0.06), Vector3(0.82, 0.015, 0.12), m_rwy, false, false)
+	InteriorVisualUtils.add_box(st, Vector3( 0.12, 1.025,  0.60), Vector3(0.52, 0.03, 0.09), m_white, false, false)
+	InteriorVisualUtils.add_box(st, Vector3(-0.28, 1.095,  0.14), Vector3(0.18, 0.07, 0.10), m_white, false, false)
+	InteriorVisualUtils.add_box(st, Vector3(-0.28, 1.138,  0.14), Vector3(0.12, 0.035, 0.09), m_red, false, false)
+	InteriorVisualUtils.add_cyl(st, Vector3( 0.06, 1.14,   0.18), 0.024, 0.036, 0.19, m_white, false, false, 10)
+	InteriorVisualUtils.add_cyl(st, Vector3( 0.06, 1.24,   0.18), 0.026, 0.026, 0.035, m_beacon, false, false, 10)
+	InteriorVisualUtils.add_cyl(st, Vector3(-0.38, 1.16,   0.24), 0.012, 0.012, 0.24, m_gold, false, false, 8)
+	InteriorVisualUtils.add_box(st, Vector3(-0.31, 1.25,   0.24), Vector3(0.11, 0.07, 0.015), m_red, false, false)
 
 	# 2. Surrounding Trường Sa Archipelago Islands & Atolls
 	var atolls: Array[Array] = [
-		[Vector3(-1.82, 0.955, -0.96), 0.42, 0.25], # Song Tu Tay (NW)
-		[Vector3(-0.96, 0.955, -0.68), 0.35, 0.21], # Nam Yet
-		[Vector3(-0.18, 0.955, -0.92), 0.31, 0.19], # Son Ca
-		[Vector3( 0.86, 0.955, -0.66), 0.40, 0.23], # Sinh Ton
-		[Vector3( 1.48, 0.955, -0.10), 0.33, 0.19], # Truong Sa Dong
-		[Vector3(-1.58, 0.955,  0.82), 0.29, 0.16], # An Bang
-		[Vector3( 0.72, 0.955,  0.88), 0.31, 0.18], # Da Tay / Da Lat
+		[Vector3(-2.12, 0.975, -1.04), 0.45, 0.26], # Song Tu Tay (NW)
+		[Vector3(-1.12, 0.975, -0.74), 0.37, 0.22], # Nam Yet
+		[Vector3(-0.18, 0.975, -1.02), 0.33, 0.20], # Son Ca
+		[Vector3( 0.96, 0.975, -0.72), 0.42, 0.24], # Sinh Ton
+		[Vector3( 1.72, 0.975, -0.10), 0.35, 0.20], # Truong Sa Dong
+		[Vector3(-1.82, 0.975,  0.90), 0.31, 0.17], # An Bang
+		[Vector3( 0.84, 0.975,  0.96), 0.33, 0.19], # Da Tay / Da Lat
 	]
-	for at in atolls:
+	for at: Array in atolls:
 		var pos: Vector3 = at[0]
-		var r_reef: float = at[1]
-		var r_land: float = at[2]
-		InteriorVisualUtils.add_cyl(st, pos, r_reef, r_reef * 1.12, 0.025, _m_reef_glow, false, false, 16)
-		InteriorVisualUtils.add_cyl(st, pos + Vector3(0.0, 0.03, 0.0), r_land, r_land * 1.15, 0.045, _m_island_green, false, false, 14)
+		var r_reef: float = float(at[1])
+		var r_land: float = float(at[2])
+		InteriorVisualUtils.add_cyl(st, pos, r_reef, r_reef * 1.12, 0.025, _m_reef_glow, false, false, 14)
+		InteriorVisualUtils.add_cyl(st, pos + Vector3(0.0, 0.03, 0.0), r_land, r_land * 1.15, 0.045, _m_island_green, false, false, 12)
 		InteriorVisualUtils.add_cyl(st, pos + Vector3(0.0, 0.09, 0.0), 0.012, 0.012, 0.09, m_red, false, false, 6)
 
-	# 3. Offshore DK1/15 Steel Platform Model in SE Corner of Sandtable
-	var dk := Vector3(1.88, 0.96, 0.96)
-	for lx: float in [-0.07, 0.07]:
-		for lz: float in [-0.07, 0.07]:
+	# 3. Offshore DK1/15 Steel Platform Model in SE Corner
+	var dk := Vector3(2.18, 0.98, 1.04)
+	for lx: float in [-0.08, 0.08]:
+		for lz: float in [-0.08, 0.08]:
 			InteriorVisualUtils.add_cyl(st, dk + Vector3(lx, 0.06, lz), 0.014, 0.014, 0.12, m_steel, false, false, 6)
-	InteriorVisualUtils.add_box(st, dk + Vector3(0.0, 0.12, 0.0), Vector3(0.20, 0.04, 0.20), m_steel, false, false)
-	InteriorVisualUtils.add_box(st, dk + Vector3(0.0, 0.16, 0.0), Vector3(0.16, 0.03, 0.16), m_gold, false, false)
+	InteriorVisualUtils.add_box(st, dk + Vector3(0.0, 0.12, 0.0), Vector3(0.22, 0.04, 0.22), m_steel, false, false)
+	InteriorVisualUtils.add_box(st, dk + Vector3(0.0, 0.16, 0.0), Vector3(0.18, 0.03, 0.18), m_gold, false, false)
 
-	# 4. Sculpted Miniature Naval Fleet Silhouettes patrolling around Truong Sa Lon
-	# Mini SSN-189 Submarine (rounded hull + conning sail + dive planes)
-	var mini_sub := InteriorVisualUtils.add_cyl(st, Vector3(0.04, 0.975, 0.80), 0.032, 0.032, 0.30, m_sub, false, false, 10)
+	# 4. Sculpted Miniature Naval Fleet Silhouettes (HQ-182, CSB 8002, Molniya 377/378, HQ-571, CQ-01)
+	var mini_sub := InteriorVisualUtils.add_cyl(st, Vector3(0.06, 0.995, 0.88), 0.034, 0.034, 0.34, m_sub, false, false, 10)
 	mini_sub.rotation.z = PI * 0.5
-	InteriorVisualUtils.add_box(st, Vector3(0.08, 1.015, 0.80), Vector3(0.07, 0.05, 0.026), m_sub, false, false)
-	InteriorVisualUtils.add_box(st, Vector3(0.08, 1.022, 0.80), Vector3(0.025, 0.01, 0.08), m_sub, false, false)
-	# Mini Molniya 1241.8 Missile Corvette (hull + bridge + mast)
-	InteriorVisualUtils.add_box(st, Vector3(0.80, 0.975, 0.36), Vector3(0.32, 0.045, 0.065), m_ship, false, false)
-	InteriorVisualUtils.add_box(st, Vector3(0.78, 1.020, 0.36), Vector3(0.12, 0.048, 0.045), m_white, false, false)
-	InteriorVisualUtils.add_cyl(st, Vector3(0.81, 1.065, 0.36), 0.008, 0.012, 0.07, m_ship, false, false, 6)
-	# Mini HQ-377 Patrol Corvette near DK1/15
-	InteriorVisualUtils.add_box(st, Vector3(1.38, 0.972, 0.58), Vector3(0.22, 0.04, 0.055), m_ship, false, false)
-	InteriorVisualUtils.add_box(st, Vector3(1.36, 1.008, 0.58), Vector3(0.08, 0.038, 0.04), m_white, false, false)
-	# Mini HQ-561 Logistics Ship approaching West Pier
-	InteriorVisualUtils.add_box(st, Vector3(-1.14, 0.978, 0.42), Vector3(0.28, 0.052, 0.075), m_white, false, false)
-	InteriorVisualUtils.add_box(st, Vector3(-1.20, 1.020, 0.42), Vector3(0.09, 0.045, 0.06), m_red, false, false)
-	# Mini CQ-01 High-Speed Patrol Boat
-	InteriorVisualUtils.add_box(st, Vector3(0.32, 0.970, 0.50), Vector3(0.12, 0.03, 0.042), WorldBuilderUtils.get_mat("beacon_green"), false, false)
-
-	_register_interactable("inspect_sandtable", "[E] Quan sát Sa bàn 3D Quần đảo Trường Sa", Vector3(0.0, 1.05, -0.35), 4.0)
+	InteriorVisualUtils.add_box(st, Vector3(0.10, 1.035, 0.88), Vector3(0.075, 0.052, 0.028), m_sub, false, false)
+	InteriorVisualUtils.add_box(st, Vector3(0.95, 0.995, 0.42), Vector3(0.38, 0.05, 0.078), m_white, false, false)
+	InteriorVisualUtils.add_box(st, Vector3(0.92, 1.040, 0.42), Vector3(0.14, 0.05, 0.052), m_red, false, false)
+	InteriorVisualUtils.add_box(st, Vector3(1.56, 0.992, 0.64), Vector3(0.24, 0.042, 0.056), m_ship, false, false)
+	InteriorVisualUtils.add_box(st, Vector3(1.54, 1.028, 0.64), Vector3(0.09, 0.040, 0.042), m_white, false, false)
+	InteriorVisualUtils.add_box(st, Vector3(-1.32, 0.998, 0.46), Vector3(0.32, 0.054, 0.080), m_white, false, false)
+	InteriorVisualUtils.add_box(st, Vector3(-1.38, 1.040, 0.46), Vector3(0.10, 0.046, 0.062), m_red, false, false)
+	InteriorVisualUtils.add_box(st, Vector3(0.36, 0.990, 0.56), Vector3(0.13, 0.032, 0.044), WorldBuilderUtils.get_mat("beacon_green"), false, false)
 
 
-func _build_briefing_chairs_art_and_windows() -> void:
+# ==============================================================================
+# ZONE 3: SENIOR BRIEFING CHAIRS, 4 WING WORKSTATIONS, WINDOWS & ARTWORK
+# ==============================================================================
+
+func _add_leather_chair(pos: Vector3, rot_y: float) -> void:
+	# Exact seat top Y = 0.50m matching seat_height = 0.50!
+	var ch := Node3D.new()
+	ch.position = pos
+	ch.rotation.y = rot_y
+	add_child(ch)
+	InteriorVisualUtils.add_box(ch, Vector3(0.0, 0.25, 0.0), Vector3(0.62, 0.50, 0.58), _m_leather, true, false)
+	InteriorVisualUtils.add_box(ch, Vector3(0.0, 0.76, 0.24), Vector3(0.62, 0.58, 0.12), _m_leather, false, false)
+	for ax: float in [-0.29, 0.29]:
+		InteriorVisualUtils.add_box(ch, Vector3(ax, 0.58, 0.0), Vector3(0.07, 0.07, 0.50), _m_mahogany, false, false)
+
+
+func _build_wing_workstations_and_seating() -> void:
 	var m_gold := WorldBuilderUtils.get_mat("gold")
+	var m_white := WorldBuilderUtils.get_mat("white_paint")
+	var m_steel := WorldBuilderUtils.get_mat("navy_steel")
+	var m_inox := WorldBuilderUtils.get_mat("stainless")
+	var m_beacon_r := WorldBuilderUtils.get_mat("beacon_red")
+	var m_beacon_g := WorldBuilderUtils.get_mat("beacon_green")
+	var m_beacon_w := WorldBuilderUtils.get_mat("beacon_white")
 
-	# Executive Briefing Armchairs flanking West, East & South of the 3D Sandtable (wide walkways!)
-	var chair_spots: Array[Array] = [
-		[Vector3(-3.85, 0.0, -1.05), -PI * 0.5],
-		[Vector3(-3.85, 0.0,  0.35), -PI * 0.5],
-		[Vector3( 3.85, 0.0, -1.05),  PI * 0.5],
-		[Vector3( 3.85, 0.0,  0.35),  PI * 0.5],
-		[Vector3(-1.40, 0.0,  2.35),  0.0],
-		[Vector3( 1.40, 0.0,  2.35),  0.0],
+	# Senior Command Briefing Armchairs flanking the 3D Sandtable (keeps (0, 0, 3.35) 100% open!)
+	var briefing_chairs: Array[Array] = [
+		[Vector3(-4.25, 0.0, -0.35), -PI * 0.5],
+		[Vector3( 4.25, 0.0, -0.35),  PI * 0.5],
+		[Vector3(-1.70, 0.0,  2.40),  0.0],
+		[Vector3( 1.70, 0.0,  2.40),  0.0],
 	]
-	for cs in chair_spots:
-		var ch := Node3D.new()
-		ch.position = cs[0]
-		ch.rotation.y = cs[1]
-		add_child(ch)
-		InteriorVisualUtils.add_box(ch, Vector3(0.0, 0.24, 0.0), Vector3(0.62, 0.46, 0.60), _m_leather, true, true)
-		InteriorVisualUtils.add_box(ch, Vector3(0.0, 0.72, 0.25), Vector3(0.62, 0.60, 0.12), _m_leather, false, true)
-		for ax: float in [-0.29, 0.29]:
-			InteriorVisualUtils.add_box(ch, Vector3(ax, 0.54, 0.0), Vector3(0.07, 0.07, 0.52), _m_mahogany, false, true)
+	for cs: Array in briefing_chairs:
+		_add_leather_chair(cs[0] as Vector3, float(cs[1]))
 
-	# West Wall Framed Strategic East Sea Map & Painterly Truong Sa Sunrise Artwork!
+	# ------------------------------------------------------------------
+	# WEST WING WORKSTATION 1A: Fleet Operations Console (x = -10.55, z = +0.55)
+	# ------------------------------------------------------------------
+	var ws_fleet := Node3D.new()
+	ws_fleet.name = "FleetOpsWorkstation"
+	ws_fleet.position = Vector3(-10.55, 0.0, 0.55)
+	add_child(ws_fleet)
+	InteriorVisualUtils.add_box(ws_fleet, Vector3(0.0, 0.40, 0.0), Vector3(1.12, 0.80, 2.25), _m_console_dark, true, false)
+	InteriorVisualUtils.add_box(ws_fleet, Vector3(0.0, 0.82, 0.0), Vector3(1.18, 0.05, 2.32), _m_mahogany, false, false)
+	# Dual fleet tracking monitors + keyboard
+	for mz: float in [-0.46, 0.46]:
+		InteriorVisualUtils.add_box(ws_fleet, Vector3(-0.22, 1.12, mz), Vector3(0.07, 0.44, 0.72), _m_console_dark, false, false)
+		InteriorVisualUtils.add_box(ws_fleet, Vector3(-0.18, 1.12, mz), Vector3(0.02, 0.38, 0.66), _m_screen_cyan, false, false)
+		InteriorVisualUtils.add_box(ws_fleet, Vector3(-0.22, 0.88, mz), Vector3(0.14, 0.08, 0.16), m_steel, false, false)
+	InteriorVisualUtils.add_box(ws_fleet, Vector3(0.24, 0.86, 0.0), Vector3(0.24, 0.03, 0.58), m_steel, false, false)
+	_add_leather_chair(Vector3(-9.25, 0.0, 0.55), PI * 0.5)
+
+	# ------------------------------------------------------------------
+	# WEST WING WORKSTATION 1B: Fleet & DK1 HF/VHF Radio Station (x = -10.55, z = +3.10)
+	# ------------------------------------------------------------------
+	var ws_radio := Node3D.new()
+	ws_radio.name = "DK1RadioWorkstation"
+	ws_radio.position = Vector3(-10.55, 0.0, 3.10)
+	add_child(ws_radio)
+	InteriorVisualUtils.add_box(ws_radio, Vector3(0.0, 0.40, 0.0), Vector3(1.12, 0.80, 2.28), _m_console_dark, true, false)
+	InteriorVisualUtils.add_box(ws_radio, Vector3(0.0, 0.82, 0.0), Vector3(1.18, 0.05, 2.34), _m_mahogany, false, false)
+	# Stacked HF/VHF military transceivers with tuning dials
+	InteriorVisualUtils.add_box(ws_radio, Vector3(-0.20, 1.08, -0.58), Vector3(0.46, 0.48, 0.76), m_steel, false, false)
+	for dy: float in [0.96, 1.18]:
+		for dz: float in [-0.80, -0.60, -0.40]:
+			var dial := InteriorVisualUtils.add_cyl(ws_radio, Vector3(0.04, dy, dz), 0.032, 0.032, 0.03, m_inox, false, false, 8)
+			dial.rotation.z = PI * 0.5
+	# Dual illuminated waveform displays
+	for wz: float in [0.18, 0.76]:
+		InteriorVisualUtils.add_box(ws_radio, Vector3(-0.24, 1.14, wz), Vector3(0.08, 0.36, 0.48), _m_console_dark, false, false)
+		InteriorVisualUtils.add_box(ws_radio, Vector3(-0.19, 1.14, wz), Vector3(0.02, 0.30, 0.42), _m_screen_emerald, false, false)
+	# Gooseneck desk microphone + signal lamp indicator panel
+	InteriorVisualUtils.add_box(ws_radio, Vector3(0.24, 0.87, -0.18), Vector3(0.14, 0.05, 0.16), m_steel, false, false)
+	var mic_stem := InteriorVisualUtils.add_cyl(ws_radio, Vector3(0.24, 1.03, -0.18), 0.012, 0.014, 0.28, m_inox, false, false, 6)
+	mic_stem.rotation.z = -0.32
+	InteriorVisualUtils.add_cyl(ws_radio, Vector3(0.30, 1.15, -0.18), 0.024, 0.020, 0.05, _m_console_dark, false, false, 8)
+	# Signal lamp panel (Green / Amber / Red)
+	InteriorVisualUtils.add_box(ws_radio, Vector3(-0.12, 1.44, -0.58), Vector3(0.10, 0.16, 0.62), _m_console_dark, false, false)
+	InteriorVisualUtils.add_box(ws_radio, Vector3(-0.06, 1.44, -0.76), Vector3(0.03, 0.07, 0.10), m_beacon_g, false, false)
+	InteriorVisualUtils.add_box(ws_radio, Vector3(-0.06, 1.44, -0.58), Vector3(0.03, 0.07, 0.10), m_beacon_w, false, false)
+	InteriorVisualUtils.add_box(ws_radio, Vector3(-0.06, 1.44, -0.40), Vector3(0.03, 0.07, 0.10), m_beacon_r, false, false)
+	_add_leather_chair(Vector3(-9.25, 0.0, 3.10), PI * 0.5)
+
+	# ------------------------------------------------------------------
+	# WEST WING WORKSTATION 2: Airspace & UAV Recon Station (x = -10.55, z = +5.65)
+	# ------------------------------------------------------------------
+	var ws_air := Node3D.new()
+	ws_air.name = "AirspaceUAVWorkstation"
+	ws_air.position = Vector3(-10.55, 0.0, 5.65)
+	add_child(ws_air)
+	InteriorVisualUtils.add_box(ws_air, Vector3(0.0, 0.40, 0.0), Vector3(1.12, 0.80, 2.25), _m_console_dark, true, false)
+	InteriorVisualUtils.add_box(ws_air, Vector3(0.0, 0.82, 0.0), Vector3(1.18, 0.05, 2.32), _m_mahogany, false, false)
+	# Dual angled airspace & EO/IR monitors
+	for az: float in [-0.46, 0.46]:
+		InteriorVisualUtils.add_box(ws_air, Vector3(-0.22, 1.14, az), Vector3(0.07, 0.46, 0.74), _m_console_dark, false, false)
+		InteriorVisualUtils.add_box(ws_air, Vector3(-0.18, 1.14, az), Vector3(0.02, 0.40, 0.68), _m_screen_emerald if az < 0.0 else _m_screen_cyan, false, false)
+		InteriorVisualUtils.add_box(ws_air, Vector3(-0.22, 0.88, az), Vector3(0.14, 0.08, 0.16), m_steel, false, false)
+	# Flight control joystick & dual throttle quadrant
+	InteriorVisualUtils.add_box(ws_air, Vector3(0.24, 0.87, 0.34), Vector3(0.20, 0.06, 0.20), m_steel, false, false)
+	InteriorVisualUtils.add_cyl(ws_air, Vector3(0.24, 1.00, 0.34), 0.024, 0.032, 0.22, _m_console_dark, false, false, 8)
+	InteriorVisualUtils.add_box(ws_air, Vector3(0.24, 0.87, -0.34), Vector3(0.22, 0.06, 0.22), m_steel, false, false)
+	InteriorVisualUtils.add_box(ws_air, Vector3(0.22, 0.96, -0.34), Vector3(0.06, 0.14, 0.16), _m_console_dark, false, false)
+	InteriorVisualUtils.add_box(ws_air, Vector3(0.26, 0.86, 0.0), Vector3(0.22, 0.03, 0.42), m_steel, false, false)
+	_add_leather_chair(Vector3(-9.25, 0.0, 5.65), PI * 0.5)
+
+	# ------------------------------------------------------------------
+	# EAST WING WORKSTATION 3: Cipher & Server Rack Station (x = +10.75, z = -4.45)
+	# ------------------------------------------------------------------
+	var ws_cipher := Node3D.new()
+	ws_cipher.name = "CipherServerStation"
+	ws_cipher.position = Vector3(10.75, 0.0, -4.45)
+	add_child(ws_cipher)
+	# 2 Tall Matte-Navy Server Racks with blinking green LED strips!
+	for rz: float in [-0.72, 0.46]:
+		InteriorVisualUtils.add_box(ws_cipher, Vector3(0.15, 1.20, rz), Vector3(0.86, 2.40, 0.94), _m_console_dark, true, false)
+		InteriorVisualUtils.add_box(ws_cipher, Vector3(-0.30, 1.20, rz), Vector3(0.04, 2.24, 0.82), m_steel, false, false)
+		for row_i: int in range(6):
+			var ly := 0.42 + float(row_i) * 0.32
+			var led_mi := MeshInstance3D.new()
+			var lbm := BoxMesh.new()
+			lbm.size = Vector3(0.025, 0.032, 0.54)
+			lbm.material = _m_server_led_a if ((row_i + (0 if rz < 0.0 else 1)) % 2 == 0) else _m_server_led_b
+			led_mi.mesh = lbm
+			led_mi.position = Vector3(-0.33, ly, rz)
+			led_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			ws_cipher.add_child(led_mi)
+	# Tactical Order Printer Desk beside the server racks
+	InteriorVisualUtils.add_box(ws_cipher, Vector3(0.05, 0.40, 1.66), Vector3(0.96, 0.80, 1.12), _m_mahogany, true, false)
+	InteriorVisualUtils.add_box(ws_cipher, Vector3(0.02, 0.98, 1.66), Vector3(0.56, 0.34, 0.62), m_white, false, false)
+	InteriorVisualUtils.add_box(ws_cipher, Vector3(-0.28, 0.94, 1.66), Vector3(0.16, 0.03, 0.42), m_white, false, false)
+	InteriorVisualUtils.add_box(ws_cipher, Vector3(-0.18, 1.16, 1.66), Vector3(0.24, 0.02, 0.36), _m_screen_emerald, false, false)
+
+	# ------------------------------------------------------------------
+	# EAST WING WORKSTATION 4: Logistics & Civil Affairs Desk (x = +10.35, z = -0.85)
+	# ------------------------------------------------------------------
+	var ws_log := Node3D.new()
+	ws_log.name = "LogisticsCivilDesk"
+	ws_log.position = Vector3(10.35, 0.0, -0.85)
+	add_child(ws_log)
+	InteriorVisualUtils.add_box(ws_log, Vector3(0.0, 0.40, 0.0), Vector3(1.24, 0.80, 2.75), _m_mahogany, true, false)
+	InteriorVisualUtils.add_box(ws_log, Vector3(0.0, 0.82, 0.0), Vector3(1.32, 0.06, 2.84), _m_mahogany, false, false)
+	# Island map spread + rolled charts + open duty logbook
+	InteriorVisualUtils.add_box(ws_log, Vector3(-0.08, 0.86, -0.58), Vector3(0.84, 0.015, 1.05), m_white, false, false)
+	InteriorVisualUtils.add_box(ws_log, Vector3(-0.08, 0.872, -0.58), Vector3(0.76, 0.008, 0.94), _m_ocean_glow, false, false)
+	InteriorVisualUtils.add_box(ws_log, Vector3(-0.16, 0.87, 0.36), Vector3(0.38, 0.035, 0.52), _m_velvet_red, false, false)
+	InteriorVisualUtils.add_box(ws_log, Vector3(-0.16, 0.892, 0.36), Vector3(0.32, 0.012, 0.46), m_white, false, false)
+	# Secure Red Hotline Phone
+	InteriorVisualUtils.add_box(ws_log, Vector3(0.24, 0.90, 0.88), Vector3(0.24, 0.11, 0.24), _m_hotline_red, false, false)
+	InteriorVisualUtils.add_box(ws_log, Vector3(0.24, 0.97, 0.88), Vector3(0.08, 0.05, 0.26), _m_hotline_red, false, false)
+	# Vietnamese Tea Service Tray (brass tray, ceramic teapot & 3 teacups for HQ Aide!)
+	InteriorVisualUtils.add_box(ws_log, Vector3(-0.20, 0.865, 1.04), Vector3(0.42, 0.025, 0.42), m_gold, false, false)
+	InteriorVisualUtils.add_cyl(ws_log, Vector3(-0.22, 0.95, 1.04), 0.07, 0.09, 0.14, m_white, false, false, 10)
+	for tz: float in [0.90, 1.04, 1.18]:
+		InteriorVisualUtils.add_cyl(ws_log, Vector3(-0.08, 0.91, tz), 0.035, 0.030, 0.06, m_white, false, false, 8)
+
+	# Framed Strategic East Sea Map & Truong Sa Sunrise Artwork on East Wall above Logistics Desk & South Wall
 	InteriorVisualUtils.add_framed_artwork(
 		self,
-		Vector3(-ROOM_W * 0.5 + 0.06, 2.38, -2.30),
-		PI * 0.5,
-		Vector2(3.40, 1.70),
+		Vector3(ROOM_W * 0.5 - 0.06, 2.75, -0.85),
+		-PI * 0.5,
+		Vector2(3.60, 1.80),
 		"interiors/military/art_tactical_east_sea_map.png",
 		m_gold,
-		0.18
+		0.14
 	)
 	InteriorVisualUtils.add_framed_artwork(
 		self,
-		Vector3(-ROOM_W * 0.5 + 0.06, 2.38, 1.85),
+		Vector3(-ROOM_W * 0.5 + 0.06, 2.85, 3.10),
 		PI * 0.5,
-		Vector2(3.00, 1.50),
+		Vector2(3.20, 1.60),
 		"interiors/military/art_truong_sa_sunrise.png",
 		m_gold,
 		0.08
 	)
 
-	# Grand Live Scenic Coastal Windows on South Wall flanking Main Doors & East Wall North Bay!
-	for wx: float in [-5.40, 5.40]:
+	# Grand Live Scenic Coastal Windows on South Wall flanking Main Doors & East-South Bay!
+	for wx: float in [-6.40, 6.40]:
 		InteriorVisualUtils.add_scenic_window(
 			self,
-			Vector3(wx, 2.30, ROOM_D * 0.5),
+			Vector3(wx, 2.60, ROOM_D * 0.5),
 			PI,
-			2.80,
-			1.78,
+			3.20,
+			1.95,
 			Color(0.68, 0.14, 0.14),
 			0,
 			true,
@@ -570,10 +1037,10 @@ func _build_briefing_chairs_art_and_windows() -> void:
 		)
 	InteriorVisualUtils.add_scenic_window(
 		self,
-		Vector3(ROOM_W * 0.5, 2.30, -2.35),
+		Vector3(ROOM_W * 0.5, 2.60, 5.75),
 		-PI * 0.5,
 		2.60,
-		1.72,
+		1.80,
 		Color(0.68, 0.14, 0.14),
 		2,
 		true,
@@ -582,51 +1049,537 @@ func _build_briefing_chairs_art_and_windows() -> void:
 		_m_mahogany
 	)
 
-	# 4 Seated Briefing ActivitySlots aligned squarely onto the executive armchairs (seat_height = 0.47m!)
-	_register_slot("briefing_1", "sit_talk", Vector3(-3.82, 0.0, -1.05), -PI * 0.5, 0.47)
-	_register_slot("briefing_2", "sit_talk", Vector3( 3.82, 0.0, -1.05),  PI * 0.5, 0.47)
-	_register_slot("briefing_3", "sit_talk", Vector3(-1.40, 0.0,  2.32),  0.0, 0.47)
-	_register_slot("briefing_4", "sit_talk", Vector3( 1.40, 0.0,  2.32),  0.0, 0.47)
+	# Potted indoor tropical greenery flanking South entrance doors & East/West corners
+	InteriorVisualUtils.add_potted_plant(self, Vector3(-2.35, 0.0, ROOM_D * 0.5 - 0.90), 1.02)
+	InteriorVisualUtils.add_potted_plant(self, Vector3( 2.35, 0.0, ROOM_D * 0.5 - 0.90), 1.02)
+	InteriorVisualUtils.add_potted_plant(self, Vector3( 9.45, 0.0, -7.05), 1.05)
 
-	# V3.0 Wave 2 Lively HQ Occupational Props: Wall Duty-Roster Board, Sweeping Tactical Ops Console & Greenery!
-	var m_white := WorldBuilderUtils.get_mat("white_paint")
-	var m_navy := WorldBuilderUtils.get_mat("navy_steel")
-	var m_emerald := InteriorVisualUtils.make_emissive_mat(Color(0.20, 0.96, 0.56), Color(0.16, 1.0, 0.52), 1.9)
-	# Wall Duty-Roster & Combat Readiness Board on SW West Wall (clear of maps & columns!)
-	var rbrd := Node3D.new()
-	rbrd.name = "HQDutyRosterBoard"
-	rbrd.position = Vector3(-ROOM_W * 0.5 + 0.06, 2.28, 5.00)
-	rbrd.rotation.y = PI * 0.5
-	add_child(rbrd)
-	InteriorVisualUtils.add_box(rbrd, Vector3.ZERO, Vector3(1.92, 1.18, 0.05), _m_mahogany, false, false)
-	InteriorVisualUtils.add_box(rbrd, Vector3(0.0, 0.0, 0.03), Vector3(1.78, 1.04, 0.02), m_white, false, false)
-	InteriorVisualUtils.add_box(rbrd, Vector3(0.0, 0.40, 0.044), Vector3(1.72, 0.18, 0.012), _m_velvet_red, false, false)
-	InteriorVisualUtils.add_box(rbrd, Vector3(0.0, 0.40, 0.052), Vector3(1.10, 0.07, 0.008), m_gold, false, false)
-	for row_i in range(4):
-		InteriorVisualUtils.add_box(rbrd, Vector3(0.0, 0.16 - float(row_i) * 0.20, 0.044), Vector3(1.62, 0.025, 0.01), m_navy, false, false)
 
-	# Animated Tactical Mini-Radar Watch Console in NW corner (clear of stage & West wall art!)
-	var ops := Node3D.new()
-	ops.name = "HQTacticalWatchConsole"
-	ops.position = Vector3(-6.85, 0.0, -4.85)
-	ops.rotation.y = 0.65
-	add_child(ops)
-	InteriorVisualUtils.add_box(ops, Vector3(0.0, 0.48, 0.0), Vector3(1.38, 0.96, 0.72), m_navy, true, false)
-	InteriorVisualUtils.add_box(ops, Vector3(0.0, 0.99, 0.0), Vector3(1.44, 0.06, 0.78), _m_mahogany, false, false)
-	InteriorVisualUtils.add_cyl(ops, Vector3(0.0, 1.03, 0.0), 0.30, 0.30, 0.02, _m_ocean_glow, false, false, 18)
-	var sweep_piv := Node3D.new()
-	sweep_piv.name = "OpsRadarSweep"
-	sweep_piv.position = Vector3(0.0, 1.055, 0.0)
-	ops.add_child(sweep_piv)
-	InteriorVisualUtils.add_box(sweep_piv, Vector3(0.0, 0.0, -0.13), Vector3(0.024, 0.012, 0.26), m_emerald, false, false)
-	_ops_radar_sweep = sweep_piv
+func _register_hq_activity_slots_and_interactables() -> void:
+	# 6 Primary Named ActivitySlots matching living_island_ai.gd 1:1 (exact seat_height = 0.50 or 0.0!)
+	# 1. Tham Mưu Trưởng (cmd_cos) standing/briefing at the North rim of the 3D Sandtable
+	_register_slot("briefing_1", "examine_med", Vector3(0.0, 0.0, -2.78), PI, 0.0)
+	# 2. Chính Trị Viên (cmd_pol) seated at East Command Briefing chair facing Sandtable
+	_register_slot("briefing_2", "sit_talk", Vector3(4.22, 0.0, -0.35), PI * 0.5, 0.50)
+	# 3. Sĩ Quan Trực Hạm Đội (cmd_ops) seated typing at Fleet Ops Console
+	_register_slot("briefing_3", "type_console", Vector3(-9.25, 0.0, 0.55), PI * 0.5, 0.50)
+	# 4. Sĩ Quan Không Phận & UAV (av_1) seated typing at Airspace/UAV Recon Console
+	_register_slot("briefing_4", "type_console", Vector3(-9.25, 0.0, 5.65), PI * 0.5, 0.50)
+	# 5. Chiến Sĩ Thông Tin Điện Đài (hq_comms) seated operating HF/VHF DK1 Radio Station
+	_register_slot("hq_radio_slot", "type_console", Vector3(-9.25, 0.0, 3.10), PI * 0.5, 0.50)
+	# 6. Chiến Sĩ Văn Thư / Phục Vụ (hq_aide) standing at Logistics Desk & Tea Service
+	_register_slot("hq_aide_slot", "patrol_talk", Vector3(8.95, 0.0, -0.85), -PI * 0.5, 0.0)
 
-	# Potted indoor tropical greenery flanking South entrance doors
-	InteriorVisualUtils.add_potted_plant(self, Vector3(-2.15, 0.0, ROOM_D * 0.5 - 0.85), 0.96)
-	InteriorVisualUtils.add_potted_plant(self, Vector3( 2.15, 0.0, ROOM_D * 0.5 - 0.85), 0.96)
+	# Overflow briefing chairs for visiting officers / cmd_log (strictly after primary 6!)
+	_register_slot("briefing_west", "sit_talk", Vector3(-4.22, 0.0, -0.35), -PI * 0.5, 0.50)
+	_register_slot("briefing_south_l", "sit_talk", Vector3(-1.70, 0.0, 2.38), 0.0, 0.50)
+	_register_slot("briefing_south_r", "sit_talk", Vector3( 1.70, 0.0, 2.38), 0.0, 0.50)
 
-	# Standing officer patrol/briefing slots AFTER briefing_1..4 so HQ officers move naturally between map, console & roster!
-	_register_slot("sandtable_west", "examine_med", Vector3(-3.20, 0.0, 0.85), -PI * 0.5, 0.0)
-	_register_slot("sandtable_east", "examine_med", Vector3( 3.20, 0.0, 0.85),  PI * 0.5, 0.0)
-	_register_slot("ops_console", "examine_med", Vector3(-6.10, 0.0, -3.95), 0.65, 0.0)
-	_register_slot("roster_board", "patrol_talk", Vector3(-7.75, 0.0, 4.95), PI * 0.5, 0.0)
+	# 4 Room Activity Interactables (in addition to exit_to_island & portal:commander_office!)
+	_register_interactable("inspect_sandtable", "[E] Quan sát Sa bàn 3D Quần đảo Trường Sa", Vector3(0.0, 1.05, -0.35), 4.4)
+	_register_interactable("hq_staff_briefing", "[E] Nghe Báo Cáo Tổng Hợp Từ Ban Tham Mưu", Vector3(0.0, 1.15, -2.75), 3.0)
+	_register_interactable("hq_dk1_radio", "[E] Liên Lạc Radio Nhà Giàn DK1/15", Vector3(-8.65, 1.15, 3.10), 3.2)
+	_register_interactable("hq_tactical_board", "[E] Xem Bảng Chỉ Huy Chiến Thuật", Vector3(0.0, 1.35, -5.85), 3.6)
+
+
+# ==============================================================================
+# LIVE 3-SCREEN TACTICAL VIDEO WALL RASTERIZER (0.5s TICK, ZERO GC CHURN, 0 EMOJIS)
+# ==============================================================================
+
+func _build_left_screen_template() -> Image:
+	var img := Image.create(SCREEN_W, SCREEN_H, false, Image.FORMAT_RGBA8)
+	img.fill(Color(0.02, 0.07, 0.13, 1.0))
+	# Subtle maritime lat/lon chart grid
+	var c_grid := Color(0.06, 0.20, 0.30, 1.0)
+	for gx: int in range(32, SCREEN_W, 48):
+		img.fill_rect(Rect2i(gx, 36, 1, SCREEN_H - 64), c_grid)
+	for gy: int in range(60, SCREEN_H - 28, 40):
+		img.fill_rect(Rect2i(8, gy, SCREEN_W - 16, 1), c_grid)
+	# Dashed golden sovereignty maritime boundary frame
+	var c_bound := Color(0.86, 0.68, 0.20, 1.0)
+	for x: int in range(28, SCREEN_W - 28, 16):
+		img.fill_rect(Rect2i(x, 46, 9, 2), c_bound)
+		img.fill_rect(Rect2i(x, SCREEN_H - 36, 9, 2), c_bound)
+	for y: int in range(46, SCREEN_H - 36, 16):
+		img.fill_rect(Rect2i(28, y, 2, 9), c_bound)
+		img.fill_rect(Rect2i(SCREEN_W - 30, y, 2, 9), c_bound)
+	# Static Truong Sa Archipelago islands + DK1/15 marker
+	_draw_filled_circle(img, 240, 146, 14, Color(0.14, 0.56, 0.32, 1.0))
+	_draw_circle_outline(img, 240, 146, 20, Color(0.24, 0.86, 0.72, 1.0))
+	_draw_text(img, "TRƯỜNG SA LỚN", 196, 118, 1, Color(0.96, 0.94, 0.64, 1.0))
+	# Satellite islands (Song Tu Tay NW, Nam Yet W, Sinh Ton E)
+	_draw_filled_circle(img, 148, 72, 6, Color(0.18, 0.62, 0.36, 1.0))
+	_draw_text(img, "SONG TỬ TÂY", 86, 56, 1, Color(0.68, 0.90, 0.82, 1.0))
+	_draw_filled_circle(img, 96, 134, 6, Color(0.18, 0.62, 0.36, 1.0))
+	_draw_text(img, "NAM YẾT", 58, 118, 1, Color(0.68, 0.90, 0.82, 1.0))
+	_draw_filled_circle(img, 386, 170, 6, Color(0.18, 0.62, 0.36, 1.0))
+	_draw_text(img, "SINH TỒN", 362, 154, 1, Color(0.68, 0.90, 0.82, 1.0))
+	# DK1/15 offshore platform SE
+	img.fill_rect(Rect2i(412, 224, 12, 12), Color(0.96, 0.72, 0.16, 1.0))
+	_draw_circle_outline(img, 418, 230, 11, Color(1.0, 0.84, 0.34, 1.0))
+	_draw_text(img, "DK1/15", 398, 208, 1, Color(1.0, 0.86, 0.38, 1.0))
+	# Header & border
+	img.fill_rect(Rect2i(0, 0, SCREEN_W, 34), Color(0.05, 0.17, 0.29, 1.0))
+	img.fill_rect(Rect2i(0, 34, SCREEN_W, 2), Color(0.18, 0.78, 0.96, 1.0))
+	_draw_text(img, "HẢI ĐỒ BIÊN ĐỘI THỰC - TRƯỜNG SA", 16, 12, 2, Color(0.48, 0.96, 1.0, 1.0))
+	img.fill_rect(Rect2i(0, SCREEN_H - 26, SCREEN_W, 26), Color(0.04, 0.12, 0.21, 1.0))
+	_draw_rect_outline(img, 2, 2, SCREEN_W - 4, SCREEN_H - 4, Color(0.16, 0.68, 0.88, 1.0))
+	return img
+
+
+func _build_center_screen_template() -> Image:
+	var img := Image.create(SCREEN_W, SCREEN_H, false, Image.FORMAT_RGBA8)
+	img.fill(Color(0.02, 0.08, 0.09, 1.0))
+	var cx := 256
+	var cy := 154
+	# Polar radar range rings & crosshairs
+	var c_ring := Color(0.08, 0.34, 0.28, 1.0)
+	for r: int in [32, 64, 96, 118]:
+		_draw_circle_outline(img, cx, cy, r, c_ring)
+	img.fill_rect(Rect2i(cx - 122, cy, 244, 1), c_ring)
+	img.fill_rect(Rect2i(cx, cy - 118, 1, 236), c_ring)
+	# Truong Sa Lon center icon + Runway 09/27 bar
+	_draw_filled_circle(img, cx, cy, 10, Color(0.14, 0.48, 0.26, 1.0))
+	img.fill_rect(Rect2i(cx - 14, cy - 6, 28, 3), Color(0.92, 0.92, 0.78, 1.0))
+	# 3 Fixed Strategic Missile Defense Batteries (S-400 NW/NE, Bastion-P SE)
+	_draw_missile_site(img, cx - 26, cy - 14, "S-400 TB", Color(1.0, 0.42, 0.24, 1.0))
+	_draw_missile_site(img, cx + 26, cy - 14, "S-400 ĐB", Color(1.0, 0.42, 0.24, 1.0))
+	_draw_missile_site(img, cx + 22, cy + 12, "BASTION-P", Color(1.0, 0.66, 0.20, 1.0))
+	# DK1/15 air corridor target dot SE
+	img.fill_rect(Rect2i(392, 228, 8, 8), Color(1.0, 0.78, 0.22, 1.0))
+	_draw_text(img, "DK1/15", 404, 228, 1, Color(1.0, 0.84, 0.34, 1.0))
+	# Header bar & frame
+	img.fill_rect(Rect2i(0, 0, SCREEN_W, 34), Color(0.04, 0.16, 0.18, 1.0))
+	img.fill_rect(Rect2i(0, 34, SCREEN_W, 2), Color(0.22, 0.94, 0.64, 1.0))
+	_draw_text(img, "BẢN ĐỒ TÁC CHIẾN & KHÔNG PHẬN", 14, 12, 2, Color(0.42, 1.0, 0.74, 1.0))
+	img.fill_rect(Rect2i(0, SCREEN_H - 26, SCREEN_W, 26), Color(0.03, 0.12, 0.14, 1.0))
+	_draw_rect_outline(img, 2, 2, SCREEN_W - 4, SCREEN_H - 4, Color(0.18, 0.82, 0.60, 1.0))
+	return img
+
+
+func _build_right_screen_template() -> Image:
+	var img := Image.create(SCREEN_W, SCREEN_H, false, Image.FORMAT_RGBA8)
+	img.fill(Color(0.03, 0.08, 0.14, 1.0))
+	img.fill_rect(Rect2i(0, 0, SCREEN_W, 34), Color(0.56, 0.10, 0.10, 1.0))
+	img.fill_rect(Rect2i(0, 34, SCREEN_W, 2), Color(0.96, 0.80, 0.24, 1.0))
+	_draw_text(img, "THÔNG TIN ĐẢO & QUÂN DÂN", 18, 12, 2, Color(1.0, 0.92, 0.56, 1.0))
+	# Subtle section divider lines
+	for dy: int in [88, 146, 206, 248]:
+		img.fill_rect(Rect2i(14, dy, SCREEN_W - 28, 1), Color(0.14, 0.36, 0.52, 1.0))
+	_draw_rect_outline(img, 2, 2, SCREEN_W - 4, SCREEN_H - 4, Color(0.20, 0.62, 0.84, 1.0))
+	return img
+
+
+func _draw_missile_site(img: Image, px: int, py: int, label: String, col: Color) -> void:
+	img.fill_rect(Rect2i(px - 3, py - 3, 7, 7), col)
+	_draw_circle_outline(img, px, py, 16, Color(col.r, col.g, col.b, 0.45))
+	var lx := px - 56 if px < 256 else px + 10
+	_draw_text(img, label, lx, py - 4, 1, col)
+
+
+func _world_to_fleet_px(wx: float, wz: float) -> Vector2i:
+	# Maps Truong Sa (0, -180) -> (240, 146) and DK1/15 (1555, 1315) -> (418, 230)
+	var px := 240.0 + wx * 0.114
+	var py := 146.0 + (wz + 180.0) * 0.056
+	return Vector2i(clampi(roundi(px), 38, SCREEN_W - 42), clampi(roundi(py), 52, SCREEN_H - 36))
+
+
+func _world_to_radar_px(wx: float, wz: float) -> Vector2i:
+	# Maps Truong Sa (0, -240) -> (256, 154) and DK1/15 (1555, 1315) -> (396, 232)
+	var px := 256.0 + wx * 0.090
+	var py := 154.0 + (wz + 240.0) * 0.050
+	return Vector2i(clampi(roundi(px), 24, SCREEN_W - 28), clampi(roundi(py), 44, SCREEN_H - 34))
+
+
+func _refresh_live_tactical_screens() -> void:
+	if _img_left == null or _img_center == null or _img_right == null:
+		return
+	var snap := _get_live_snapshot()
+	var uav := _get_live_uav_telemetry()
+
+	var clock_str := str(_game_state.call("get_time_string")) if (_game_state != null and _game_state.has_method("get_time_string")) else "06:45"
+	var day_num := int(_game_state.get("day_count")) if _game_state != null else 1
+	var weather_vi := str(_game_state.call("get_weather_label_vi")) if (_game_state != null and _game_state.has_method("get_weather_label_vi")) else "Biển lặng"
+	var wind_mps := float(_game_state.get("wind_strength")) * 12.0 if _game_state != null else 5.4
+	var wave_m := float(_game_state.get("wave_height")) if _game_state != null else 0.62
+	var sub_pos: Vector2 = _game_state.get("sub_pos") if (_game_state != null and _game_state.get("sub_pos") is Vector2) else Vector2(68.0, 16.5)
+
+	var csb_pos: Vector2 = snap.get("csb8002_pos", Vector2(236.5, 58.0)) as Vector2
+	var csb_state: String = str(snap.get("csb8002_state", "Neo Cầu Cảng 3"))
+	var hq571_pos: Vector2 = snap.get("hq561_pos", Vector2(-66.0, 560.0)) as Vector2
+	var hq571_status: String = str(snap.get("hq561_status", "Hải trình ngoài khơi"))
+	if _surface_fleet != null and is_instance_valid(_surface_fleet):
+		if _surface_fleet.has_method("get_fleet_world_positions"):
+			var fpos_v: Variant = _surface_fleet.call("get_fleet_world_positions")
+			if fpos_v is Dictionary and (fpos_v as Dictionary).has("hq561"):
+				hq571_pos = (fpos_v as Dictionary)["hq561"] as Vector2
+		if _surface_fleet.has_method("get_hq561_status"):
+			hq571_status = str(_surface_fleet.call("get_hq561_status"))
+	var hq377_pos: Vector2 = snap.get("hq377_pos", Vector2(166.5, 52.0)) as Vector2
+	var hq378_pos: Vector2 = snap.get("hq378_pos", Vector2(201.5, 52.0)) as Vector2
+	var hq375_pos: Vector2 = snap.get("hq375_pos", Vector2(303.0, 58.0)) as Vector2
+
+	var casa_pos: Vector3 = snap.get("casa212_pos", Vector3(16.0, 2.57, -294.0)) as Vector3
+	var casa_phase: String = str(snap.get("casa212_phase", "Đậu sân đỗ"))
+	var alert_active: bool = bool(snap.get("alert_active", false))
+
+	# Defensive reads of Worker B's DK1 Resupply Helicopter keys
+	var dk1_heli_pos: Vector3 = snap.get("dk1_heli_pos", Vector3(156.0, 2.66, -266.0)) as Vector3
+	var dk1_heli_phase: String = str(snap.get("dk1_heli_phase", "parked_island"))
+	var dk1_heli_status: String = str(snap.get("dk1_heli_status", "Đậu Sân Đỗ Tiếp Tế (09:30 / 15:30)"))
+	var dk1_heli_airborne: bool = bool(snap.get("dk1_heli_airborne", false))
+	var dk1_heli_delivered: int = int(snap.get("dk1_heli_supplies_delivered", 0))
+
+	var uav_pos: Vector3 = uav.get("pos", Vector3(-116.0, 2.52, -274.5)) as Vector3
+	var uav_active: bool = bool(uav.get("active", false))
+	var uav_alt: int = roundi(float(uav.get("altitude_m", 0.0)))
+
+	# ------------------------------------------------------------------
+	# 1. LEFT SCREEN: HẢI ĐỒ BIÊN ĐỘI THỰC
+	# ------------------------------------------------------------------
+	_img_left.blit_rect(_bg_left, Rect2i(0, 0, SCREEN_W, SCREEN_H), Vector2i.ZERO)
+	# Fishing boats near Au Tau SW & offshore
+	for fb: Vector2 in [Vector2(-240.0, -40.0), Vector2(-420.0, 120.0), Vector2(-320.0, 260.0)]:
+		var fpx := _world_to_fleet_px(fb.x, fb.y)
+		_img_left.fill_rect(Rect2i(fpx.x - 2, fpx.y - 2, 5, 5), Color(0.96, 0.86, 0.44, 1.0))
+	_draw_text(_img_left, "TÀU CÁ", 140, 174, 1, Color(0.94, 0.84, 0.46, 1.0))
+
+	# Molniya 1241.8 Squadron (377/378/375)
+	for mp: Vector2 in [hq377_pos, hq378_pos, hq375_pos]:
+		var mpx := _world_to_fleet_px(mp.x, mp.y)
+		_img_left.fill_rect(Rect2i(mpx.x - 2, mpx.y - 2, 5, 5), Color(0.32, 0.96, 0.56, 1.0))
+	var mol_lbl := _world_to_fleet_px(hq378_pos.x, hq378_pos.y)
+	_draw_text(_img_left, "377/378/375", mol_lbl.x + 8, mol_lbl.y - 12, 1, Color(0.42, 0.98, 0.62, 1.0))
+
+	# Kilo 636 HQ-182 Submarine
+	var sub_px := _world_to_fleet_px(sub_pos.x, sub_pos.y)
+	_draw_filled_circle(_img_left, sub_px.x, sub_px.y, 4, Color(0.18, 0.94, 1.0, 1.0))
+	if (_pulse_tick % 2) == 0:
+		_draw_circle_outline(_img_left, sub_px.x, sub_px.y, 8, Color(0.24, 0.96, 1.0, 1.0))
+	_draw_text(_img_left, "HQ-182", sub_px.x - 42, sub_px.y + 8, 1, Color(0.36, 0.96, 1.0, 1.0))
+
+	# CSB 8002 Coast Guard Vessel
+	var csb_px := _world_to_fleet_px(csb_pos.x, csb_pos.y)
+	_img_left.fill_rect(Rect2i(csb_px.x - 4, csb_px.y - 4, 9, 9), Color(0.96, 0.98, 1.0, 1.0))
+	_img_left.fill_rect(Rect2i(csb_px.x - 2, csb_px.y - 2, 5, 5), Color(0.16, 0.52, 0.96, 1.0))
+	_draw_text(_img_left, "CSB 8002", csb_px.x + 8, csb_px.y + 2, 1, Color(0.84, 0.94, 1.0, 1.0))
+
+	# HQ-571 Logistics Transport Ship
+	var hq571_px := _world_to_fleet_px(hq571_pos.x, hq571_pos.y)
+	_img_left.fill_rect(Rect2i(hq571_px.x - 4, hq571_px.y - 3, 9, 7), Color(1.0, 0.62, 0.24, 1.0))
+	_draw_text(_img_left, "HQ-571", hq571_px.x + 8, hq571_px.y - 3, 1, Color(1.0, 0.78, 0.42, 1.0))
+
+	var fleet_bar := "CSB 8002: %s | HQ-571: %s" % [csb_state.left(18), _shorten_hq571_status(hq571_status).left(22)]
+	_draw_text(_img_left, fleet_bar, 12, SCREEN_H - 18, 1, Color(0.76, 0.94, 1.0, 1.0))
+	_tex_left.update(_img_left)
+
+	# ------------------------------------------------------------------
+	# 2. CENTER SCREEN: BẢN ĐỒ TÁC CHIẾN & KHÔNG PHẬN
+	# ------------------------------------------------------------------
+	_img_center.blit_rect(_bg_center, Rect2i(0, 0, SCREEN_W, SCREEN_H), Vector2i.ZERO)
+	# Sweeping green tactical radar beam (trail + bright leading edge)
+	var rcx := 256
+	var rcy := 154
+	for ti: int in range(4):
+		var a := _radar_sweep_rad - float(ti) * 0.08
+		var ex := rcx + roundi(cos(a) * 116.0)
+		var ey := rcy + roundi(sin(a) * 116.0)
+		var b_col := Color(0.32, 1.0, 0.68, 1.0) if ti == 0 else Color(0.10, 0.48 - float(ti) * 0.08, 0.34, 1.0)
+		_draw_line(_img_center, rcx, rcy, ex, ey, b_col)
+
+	# Live UAV-01 Track
+	var uav_px := _world_to_radar_px(uav_pos.x, uav_pos.z)
+	var uav_col := Color(0.32, 1.0, 0.56, 1.0) if uav_active else Color(0.58, 0.72, 0.66, 1.0)
+	_draw_filled_circle(_img_center, uav_px.x, uav_px.y, 4, uav_col)
+	if uav_active:
+		_draw_circle_outline(_img_center, uav_px.x, uav_px.y, 8, uav_col)
+	var uav_lbl := "UAV-01 %dM" % uav_alt if uav_active else "UAV-01 STBY"
+	_draw_text(_img_center, uav_lbl, clampi(uav_px.x - 32, 16, SCREEN_W - 92), clampi(uav_px.y - 16, 44, SCREEN_H - 42), 1, uav_col)
+
+	# Live CASA-212 Track
+	var casa_px := _world_to_radar_px(casa_pos.x, casa_pos.z)
+	_img_center.fill_rect(Rect2i(casa_px.x - 3, casa_px.y - 3, 7, 7), Color(0.40, 0.90, 1.0, 1.0))
+	_draw_text(_img_center, "CASA-212", clampi(casa_px.x + 8, 16, SCREEN_W - 76), clampi(casa_px.y - 10, 44, SCREEN_H - 42), 1, Color(0.56, 0.94, 1.0, 1.0))
+
+	# Live DK1 Resupply Helicopter VN-8618 (from Worker B keys!)
+	var heli_px := _world_to_radar_px(dk1_heli_pos.x, dk1_heli_pos.z)
+	var heli_col := Color(1.0, 0.86, 0.24, 1.0) if dk1_heli_airborne else Color(0.86, 0.72, 0.34, 1.0)
+	_draw_filled_circle(_img_center, heli_px.x, heli_px.y, 4, heli_col)
+	if dk1_heli_airborne and (_pulse_tick % 2) == 0:
+		_draw_circle_outline(_img_center, heli_px.x, heli_px.y, 9, Color(1.0, 0.92, 0.38, 1.0))
+	_draw_text(_img_center, "VN-8618", clampi(heli_px.x + 8, 16, SCREEN_W - 68), clampi(heli_px.y + 4, 44, SCREEN_H - 42), 1, heli_col)
+
+	# Alert Status Banner
+	if alert_active:
+		var flash := (_pulse_tick % 2) == 0
+		_img_center.fill_rect(Rect2i(14, 42, 188, 22), Color(0.78, 0.12, 0.12, 1.0) if flash else Color(0.48, 0.08, 0.08, 1.0))
+		_draw_text(_img_center, "BÁO ĐỘNG SSCĐ CẤP 1!", 22, 49, 1, Color(1.0, 0.96, 0.68, 1.0))
+	else:
+		_img_center.fill_rect(Rect2i(14, 42, 178, 22), Color(0.08, 0.34, 0.20, 1.0))
+		_draw_text(_img_center, "SSCĐ CẤP 1: AN TOÀN", 22, 49, 1, Color(0.46, 1.0, 0.68, 1.0))
+
+	var air_bar := "CASA: %s | VN-8618: %s" % [casa_phase.left(14), dk1_heli_phase.to_upper().left(16)]
+	_draw_text(_img_center, air_bar, 12, SCREEN_H - 18, 1, Color(0.74, 0.96, 0.84, 1.0))
+	_tex_center.update(_img_center)
+
+	# ------------------------------------------------------------------
+	# 3. RIGHT SCREEN: THÔNG TIN ĐẢO & QUÂN DÂN
+	# ------------------------------------------------------------------
+	_img_right.blit_rect(_bg_right, Rect2i(0, 0, SCREEN_W, SCREEN_H), Vector2i.ZERO)
+	_draw_text(_img_right, "GIỜ ĐẢO: %s  |  NGÀY %d" % [clock_str, day_num], 16, 46, 2, Color(0.46, 0.96, 1.0, 1.0))
+	_draw_text(_img_right, "THỜI TIẾT: %s  |  GIÓ %.1f M/S  |  SÓNG %.2f M" % [weather_vi, wind_mps, wave_m], 16, 70, 1, Color(0.88, 0.95, 1.0, 1.0))
+
+	var sscd_col := Color(1.0, 0.36, 0.30, 1.0) if alert_active else Color(0.36, 1.0, 0.58, 1.0)
+	_draw_text(_img_right, "TRỰC SSCĐ: 100% (5 CHỐT GÁC · 3 TRẬN ĐỊA · 6 SĨ QUAN HQ)", 16, 98, 1, sscd_col)
+	_draw_text(_img_right, "NHÀ GIÀN DK1/15: AN TOÀN · 5 CHIẾN SĨ TRỰC ĐÀI", 16, 118, 1, Color(1.0, 0.86, 0.40, 1.0))
+	_draw_text(_img_right, "CỨU HỘ & TUẦN TRA: CSB 8002 · KILO 636 HQ-182", 16, 132, 1, Color(0.62, 0.90, 1.0, 1.0))
+
+	_draw_text(_img_right, "TIẾP TẾ DK1 VN-8618 (%d CHUYẾN):" % dk1_heli_delivered, 16, 156, 1, Color(1.0, 0.88, 0.42, 1.0))
+	_draw_text(_img_right, dk1_heli_status.left(48), 22, 172, 1, Color(0.94, 0.97, 1.0, 1.0))
+	_draw_text(_img_right, "TÀU HQ-571: %s" % _shorten_hq571_status(hq571_status).left(38), 16, 190, 1, Color(0.76, 0.92, 1.0, 1.0))
+
+	_draw_text(_img_right, "CHỢ THỊ TRẤN TRƯỜNG SA: SÁNG 06H30 · CHIỀU 15H30", 16, 216, 1, Color(0.68, 0.98, 0.74, 1.0))
+	_draw_text(_img_right, "BỆNH XÁ QUÂN DÂN Y: TRỰC 24/7 · 6 HỘ DÂN AN KHANG", 16, 232, 1, Color(0.84, 0.96, 0.92, 1.0))
+
+	# Live telemetry activity equalizer bar along bottom strip
+	for bi: int in range(28):
+		var bar_h := 5 + int(absf(sin(float(_pulse_tick) * 0.65 + float(bi) * 0.45)) * 18.0)
+		_img_right.fill_rect(Rect2i(18 + bi * 17, SCREEN_H - 8 - bar_h, 11, bar_h), Color(0.16, 0.78, 0.94, 1.0))
+	_tex_right.update(_img_right)
+
+
+static func _shorten_hq571_status(full_st: String) -> String:
+	if full_st.contains("đang neo"):
+		return "Đang cập Cảng Đất Liền"
+	if full_st.contains("chân vịt"):
+		return "Đang cập mạn Cảng Đất Liền"
+	if full_st.contains("tiến vào luồng"):
+		return "Đang vào luồng Cảng Đất Liền"
+	if full_st.contains("đang rời"):
+		return "Đang rời Cảng Đất Liền"
+	return "Hải trình ngoài khơi (08:30 / 15:00)"
+
+
+# ==============================================================================
+# FAST ZERO-ALLOC 5x7 VIETNAMESE BITMAP RASTERIZER FOR LIVE VIDEO SCREENS
+# ==============================================================================
+
+static func _vn_to_upper(s: String) -> String:
+	var out := ""
+	for i: int in range(s.length()):
+		var ch := s.substr(i, 1)
+		out += str(VN_LOWER_TO_UPPER.get(ch, ch))
+	return out
+
+
+static func _decompose_vn_upper(ch: String) -> Array:
+	match ch:
+		"Á": return ["A", "", "acute"]
+		"À": return ["A", "", "grave"]
+		"Ả": return ["A", "", "hook"]
+		"Ã": return ["A", "", "tilde"]
+		"Ạ": return ["A", "", "dot"]
+		"Ă": return ["A", "breve", ""]
+		"Ắ": return ["A", "breve", "acute"]
+		"Ằ": return ["A", "breve", "grave"]
+		"Ẳ": return ["A", "breve", "hook"]
+		"Ẵ": return ["A", "breve", "tilde"]
+		"Ặ": return ["A", "breve", "dot"]
+		"Â": return ["A", "circ", ""]
+		"Ấ": return ["A", "circ", "acute"]
+		"Ầ": return ["A", "circ", "grave"]
+		"Ẩ": return ["A", "circ", "hook"]
+		"Ẫ": return ["A", "circ", "tilde"]
+		"Ậ": return ["A", "circ", "dot"]
+		"Đ": return ["D", "bar", ""]
+		"É": return ["E", "", "acute"]
+		"È": return ["E", "", "grave"]
+		"Ẻ": return ["E", "", "hook"]
+		"Ẽ": return ["E", "", "tilde"]
+		"Ẹ": return ["E", "", "dot"]
+		"Ê": return ["E", "circ", ""]
+		"Ế": return ["E", "circ", "acute"]
+		"Ề": return ["E", "circ", "grave"]
+		"Ể": return ["E", "circ", "hook"]
+		"Ễ": return ["E", "circ", "tilde"]
+		"Ệ": return ["E", "circ", "dot"]
+		"Í": return ["I", "", "acute"]
+		"Ì": return ["I", "", "grave"]
+		"Ỉ": return ["I", "", "hook"]
+		"Ĩ": return ["I", "", "tilde"]
+		"Ị": return ["I", "", "dot"]
+		"Ó": return ["O", "", "acute"]
+		"Ò": return ["O", "", "grave"]
+		"Ỏ": return ["O", "", "hook"]
+		"Õ": return ["O", "", "tilde"]
+		"Ọ": return ["O", "", "dot"]
+		"Ô": return ["O", "circ", ""]
+		"Ố": return ["O", "circ", "acute"]
+		"Ồ": return ["O", "circ", "grave"]
+		"Ổ": return ["O", "circ", "hook"]
+		"Ỗ": return ["O", "circ", "tilde"]
+		"Ộ": return ["O", "circ", "dot"]
+		"Ơ": return ["O", "horn", ""]
+		"Ớ": return ["O", "horn", "acute"]
+		"Ờ": return ["O", "horn", "grave"]
+		"Ở": return ["O", "horn", "hook"]
+		"Ỡ": return ["O", "horn", "tilde"]
+		"Ợ": return ["O", "horn", "dot"]
+		"Ú": return ["U", "", "acute"]
+		"Ù": return ["U", "", "grave"]
+		"Ủ": return ["U", "", "hook"]
+		"Ũ": return ["U", "", "tilde"]
+		"Ụ": return ["U", "", "dot"]
+		"Ư": return ["U", "horn", ""]
+		"Ứ": return ["U", "horn", "acute"]
+		"Ừ": return ["U", "horn", "grave"]
+		"Ử": return ["U", "horn", "hook"]
+		"Ữ": return ["U", "horn", "tilde"]
+		"Ự": return ["U", "horn", "dot"]
+		"Ý": return ["Y", "", "acute"]
+		"Ỳ": return ["Y", "", "grave"]
+		"Ỷ": return ["Y", "", "hook"]
+		"Ỹ": return ["Y", "", "tilde"]
+		"Ỵ": return ["Y", "", "dot"]
+		_: return [ch, "", ""]
+
+
+static func _put_px(img: Image, x: int, y: int, col: Color) -> void:
+	if x >= 0 and y >= 0 and x < img.get_width() and y < img.get_height():
+		img.set_pixel(x, y, col)
+
+
+static func _put_block(img: Image, x: int, y: int, sc: int, col: Color) -> void:
+	if sc <= 1:
+		_put_px(img, x, y, col)
+		return
+	var w := img.get_width()
+	var h := img.get_height()
+	for dy: int in range(sc):
+		var py := y + dy
+		if py < 0 or py >= h:
+			continue
+		for dx: int in range(sc):
+			var px := x + dx
+			if px >= 0 and px < w:
+				img.set_pixel(px, py, col)
+
+
+static func _draw_text(img: Image, raw_text: String, x0: int, y0: int, sc: int, col: Color) -> void:
+	var txt := _vn_to_upper(raw_text)
+	var cx := x0
+	var adv := 6 * sc
+	for i: int in range(txt.length()):
+		var ch := txt.substr(i, 1)
+		if ch == " ":
+			cx += 4 * sc
+			continue
+		var info := _decompose_vn_upper(ch)
+		var base_ch: String = str(info[0])
+		var mod: String = str(info[1])
+		var tone: String = str(info[2])
+
+		var rows_v: Variant = FONT_5X7.get(base_ch, null)
+		if rows_v is Array:
+			var rows: Array = rows_v as Array
+			for r: int in range(7):
+				var bits: int = int(rows[r])
+				if bits == 0:
+					continue
+				for c: int in range(5):
+					if (bits & (1 << (4 - c))) != 0:
+						_put_block(img, cx + c * sc, y0 + r * sc, sc, col)
+
+		var tone_y := y0 - 2 * sc
+		if mod == "bar":
+			for bi: int in range(4):
+				_put_block(img, cx + (bi - 1) * sc, y0 + 3 * sc, sc, col)
+		elif mod == "circ":
+			_put_block(img, cx + 1 * sc, y0 - 1 * sc, sc, col)
+			_put_block(img, cx + 2 * sc, y0 - 2 * sc, sc, col)
+			_put_block(img, cx + 3 * sc, y0 - 1 * sc, sc, col)
+			tone_y = y0 - 3 * sc
+		elif mod == "breve":
+			_put_block(img, cx + 1 * sc, y0 - 2 * sc, sc, col)
+			_put_block(img, cx + 2 * sc, y0 - 1 * sc, sc, col)
+			_put_block(img, cx + 3 * sc, y0 - 2 * sc, sc, col)
+			tone_y = y0 - 3 * sc
+		elif mod == "horn":
+			_put_block(img, cx + 5 * sc, y0, sc, col)
+			_put_block(img, cx + 5 * sc, y0 + sc, sc, col)
+
+		if tone == "acute":
+			_put_block(img, cx + 3 * sc, tone_y, sc, col)
+			_put_block(img, cx + 4 * sc, tone_y - sc, sc, col)
+		elif tone == "grave":
+			_put_block(img, cx + 1 * sc, tone_y - sc, sc, col)
+			_put_block(img, cx + 2 * sc, tone_y, sc, col)
+		elif tone == "hook":
+			_put_block(img, cx + 2 * sc, tone_y - sc, sc, col)
+			_put_block(img, cx + 3 * sc, tone_y - sc, sc, col)
+			_put_block(img, cx + 2 * sc, tone_y, sc, col)
+		elif tone == "tilde":
+			_put_block(img, cx + 1 * sc, tone_y, sc, col)
+			_put_block(img, cx + 2 * sc, tone_y - sc, sc, col)
+			_put_block(img, cx + 3 * sc, tone_y, sc, col)
+		elif tone == "dot":
+			_put_block(img, cx + 2 * sc, y0 + 8 * sc, sc, col)
+
+		cx += adv
+
+
+static func _draw_line(img: Image, x0: int, y0: int, x1: int, y1: int, col: Color) -> void:
+	var dx := absi(x1 - x0)
+	var sx := 1 if x0 < x1 else -1
+	var dy := -absi(y1 - y0)
+	var sy := 1 if y0 < y1 else -1
+	var err := dx + dy
+	var cx := x0
+	var cy := y0
+	while true:
+		_put_px(img, cx, cy, col)
+		if cx == x1 and cy == y1:
+			break
+		var e2 := 2 * err
+		if e2 >= dy:
+			err += dy
+			cx += sx
+		if e2 <= dx:
+			err += dx
+			cy += sy
+
+
+static func _draw_rect_outline(img: Image, x: int, y: int, w: int, h: int, col: Color) -> void:
+	img.fill_rect(Rect2i(x, y, w, 2), col)
+	img.fill_rect(Rect2i(x, y + h - 2, w, 2), col)
+	img.fill_rect(Rect2i(x, y, 2, h), col)
+	img.fill_rect(Rect2i(x + w - 2, y, 2, h), col)
+
+
+static func _draw_circle_outline(img: Image, cx: int, cy: int, r: int, col: Color) -> void:
+	var x := r
+	var y := 0
+	var err := 1 - x
+	while x >= y:
+		_put_px(img, cx + x, cy + y, col)
+		_put_px(img, cx + y, cy + x, col)
+		_put_px(img, cx - y, cy + x, col)
+		_put_px(img, cx - x, cy + y, col)
+		_put_px(img, cx - x, cy - y, col)
+		_put_px(img, cx - y, cy - x, col)
+		_put_px(img, cx + y, cy - x, col)
+		_put_px(img, cx + x, cy - y, col)
+		y += 1
+		if err < 0:
+			err += 2 * y + 1
+		else:
+			x -= 1
+			err += 2 * (y - x) + 1
+
+
+static func _draw_filled_circle(img: Image, cx: int, cy: int, r: int, col: Color) -> void:
+	var r2 := r * r
+	for dy: int in range(-r, r + 1):
+		for dx: int in range(-r, r + 1):
+			if dx * dx + dy * dy <= r2:
+				_put_px(img, cx + dx, cy + dy, col)
