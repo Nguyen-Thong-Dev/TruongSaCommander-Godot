@@ -36,13 +36,21 @@ const DAVIT_DURATION: float = 2.2
 const STOWED_LOCAL_POS := Vector3(-5.95, 7.35, 8.20)
 const OUTBOARD_LOCAL_POS := Vector3(-8.50, 7.25, 8.20)
 const CARRIER_PICKUP_LOCAL := Vector3(-11.0, 0.0, 8.20)
-const HOIST_MAX_DIST: float = 24.0
+const HOIST_DAVIT_LOCAL_XZ := Vector2(-8.5, 8.2)
+const HOIST_MAX_DIST: float = 16.0
+const HOIST_PORT_MAX_X: float = -3.5
 const HOIST_MAX_REL_SPEED: float = 4.5
 
 const MAX_FORWARD_MPS: float = 17.5  # ~34.0 knots agile Coast Guard RHIB interceptor
 const MAX_REVERSE_MPS: float = 5.2   # ~10.1 knots astern
-const COXSWAIN_CRUISE_MPS: float = 14.2
+const COXSWAIN_CRUISE_MPS: float = 16.5
+const COXSWAIN_PURSUIT_MAX_MPS: float = 18.0
 const MPS_TO_KNOTS: float = 1.94384
+const SAT_ISLAND_ELLIPSES: Array[Vector4] = [
+	Vector4(-720.0, -1650.0, 92.0 * 1.07, 62.0 * 1.07),
+	Vector4(1320.0,   340.0, 78.0 * 1.07, 50.0 * 1.07),
+	Vector4(-1350.0, -280.0, 86.0 * 1.07, 56.0 * 1.07),
+]
 
 const HELM_SEAT_LOCAL := Vector3(0.0, 0.34, 0.28)
 const COMMANDER_SEAT_LOCAL := Vector3(0.0, 0.36, 1.38)
@@ -73,7 +81,7 @@ const COXSWAIN_APPEARANCE: Dictionary = {
 
 const CHAUFFEUR_DESTINATIONS: Array[Dictionary] = [
 	{"id": "csb8002",       "short": "Tàu CSB",     "name": "Về Tàu CSB 8002",   "icon": "csb",        "pos_xz": Vector2(247.5, 49.8),     "dynamic_carrier": true},
-	{"id": "beach",         "short": "Bãi Cát",     "name": "Bãi Cát Trường Sa", "icon": "island",     "pos_xz": Vector2(120.0, -90.0),    "dynamic_carrier": false},
+	{"id": "beach",         "short": "Bãi Cát",     "name": "Bãi Cát Trường Sa", "icon": "island",     "pos_xz": Vector2(138.6, -66.8),    "dynamic_carrier": false},
 	{"id": "naval_port",    "short": "Quân Cảng",   "name": "Quân Cảng",         "icon": "anchor",     "pos_xz": Vector2(106.0, -15.5),    "dynamic_carrier": false},
 	{"id": "mainland_port", "short": "Cảng Khách",  "name": "Cảng Khách",        "icon": "port",       "pos_xz": Vector2(-56.0, -28.0),    "dynamic_carrier": false},
 	{"id": "fishing_lock",  "short": "Âu Tàu",      "name": "Âu Tàu",            "icon": "fish",       "pos_xz": Vector2(-215.0, -75.0),   "dynamic_carrier": false},
@@ -115,6 +123,12 @@ var _nav_dest_idx: int = -1
 var _nav_dest_name: String = ""
 var _nav_target_xz: Vector2 = Vector2.ZERO
 var _carrier_replan_timer: float = 0.0
+var _carrier_bypass_end_z: float = 0.0
+var _stuck_timer: float = 0.0
+var _stuck_ref_xz: Vector2 = Vector2.ZERO
+var _stuck_reverse_timer: float = 0.0
+var _stuck_reverse_steer: float = 0.0
+var _launch_port_drift_xz: Vector2 = Vector2.ZERO
 
 # Marine Dynamics & 4-Point Buoyancy
 var _yaw: float = PI
@@ -200,6 +214,20 @@ func _exit_tree() -> void:
 	_carrier = null
 	_player_ref = null
 	_prev_camera = null
+	_game_state = null
+	_ocean_physics = null
+	_hull_root = null
+	_hull_collider = null
+	_outboards_mm = null
+	_beacon_mi = null
+	_beacon_mat = null
+	_wake_mi = null
+	_wake_mat = null
+	_npc_coxswain = null
+	_seated_commander = null
+	_chase_pivot = null
+	_chase_cam = null
+	_helm_cam = null
 	_coxswain_rig.clear()
 	_seated_commander_rig.clear()
 	_nav_route.clear()
@@ -503,21 +531,21 @@ static func _get_or_build_marking_glass_mesh() -> ArrayMesh:
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 
 	# 1. Port & Starboard "CSB 8002-01" Hull Markings mapped to top half of atlas (UV v in [0.02, 0.48])
-	# Starboard (+X = 1.425, facing +X, reading bow-left to stern-right -> z from -1.25 to +0.85)
+	# Starboard (+X = 1.425, outward normal +X, viewer left = +Z stern -> right = -Z bow)
 	_st_uv_quad(
 		st,
-		Vector3(1.425, 0.72, -1.25), Vector2(0.0, 0.02),
-		Vector3(1.425, 0.72,  0.85), Vector2(1.0, 0.02),
-		Vector3(1.425, 0.40,  0.85), Vector2(1.0, 0.48),
-		Vector3(1.425, 0.40, -1.25), Vector2(0.0, 0.48)
+		Vector3(1.425, 0.72,  0.85), Vector2(0.0, 0.02),
+		Vector3(1.425, 0.72, -1.25), Vector2(1.0, 0.02),
+		Vector3(1.425, 0.40, -1.25), Vector2(1.0, 0.48),
+		Vector3(1.425, 0.40,  0.85), Vector2(0.0, 0.48)
 	)
-	# Port (-X = -1.425, facing -X, reading stern-left to bow-right -> z from +0.85 to -1.25)
+	# Port (-X = -1.425, outward normal -X, viewer left = -Z bow -> right = +Z stern; fixes mirrored "10-5008 B2C")
 	_st_uv_quad(
 		st,
-		Vector3(-1.425, 0.72,  0.85), Vector2(0.0, 0.02),
-		Vector3(-1.425, 0.72, -1.25), Vector2(1.0, 0.02),
-		Vector3(-1.425, 0.40, -1.25), Vector2(1.0, 0.48),
-		Vector3(-1.425, 0.40,  0.85), Vector2(0.0, 0.48)
+		Vector3(-1.425, 0.72, -1.25), Vector2(0.0, 0.02),
+		Vector3(-1.425, 0.72,  0.85), Vector2(1.0, 0.02),
+		Vector3(-1.425, 0.40,  0.85), Vector2(1.0, 0.48),
+		Vector3(-1.425, 0.40, -1.25), Vector2(0.0, 0.48)
 	)
 
 	# 2. Tinted Polycarbonate Center Console Windshield mapped to bottom half of atlas (UV v in [0.54, 0.96])
@@ -841,18 +869,25 @@ func is_deployed() -> bool:
 func can_hoist_now() -> bool:
 	if not is_deployed() or _carrier == null or not is_instance_valid(_carrier):
 		return false
-	var dist_to_csb := Vector2(
-		global_position.x - _carrier.global_position.x,
-		global_position.z - _carrier.global_position.z
-	).length()
+	var c_loc := _carrier.to_local(Vector3(global_position.x, _carrier.global_position.y, global_position.z))
+	# Strictly require port side (c_loc.x <= -3.5) and within 16.0m of port davit point (-8.5, 8.2)
+	if c_loc.x > HOIST_PORT_MAX_X:
+		return false
+	var dist_to_davit := Vector2(c_loc.x - HOIST_DAVIT_LOCAL_XZ.x, c_loc.z - HOIST_DAVIT_LOCAL_XZ.y).length()
+	if dist_to_davit > HOIST_MAX_DIST:
+		return false
 	var rhib_vel := Vector3(-sin(_yaw) * _speed_mps, 0.0, -cos(_yaw) * _speed_mps)
-	var carrier_vel := Vector3.ZERO
-	if _carrier.has_method("get_world_velocity"):
+	var carrier_vel := _get_carrier_world_velocity()
+	var rel_speed := Vector2(rhib_vel.x - carrier_vel.x, rhib_vel.z - carrier_vel.z).length()
+	return rel_speed < HOIST_MAX_REL_SPEED
+
+
+func _get_carrier_world_velocity() -> Vector3:
+	if _carrier != null and is_instance_valid(_carrier) and _carrier.has_method("get_world_velocity"):
 		var cv: Variant = _carrier.call("get_world_velocity")
 		if cv is Vector3:
-			carrier_vel = cv as Vector3
-	var rel_speed := Vector2(rhib_vel.x - carrier_vel.x, rhib_vel.z - carrier_vel.z).length()
-	return dist_to_csb <= HOIST_MAX_DIST and rel_speed < HOIST_MAX_REL_SPEED
+			return cv as Vector3
+	return Vector3.ZERO
 
 
 func request_lower_from_davit() -> bool:
@@ -864,11 +899,15 @@ func request_lower_from_davit() -> bool:
 	_davit_timer = 0.0
 	_speed_mps = 0.0
 	_steer_angle = 0.0
+	_launch_port_drift_xz = Vector2.ZERO
 	_gps_autopilot = false
 	_nav_route.clear()
+	_reset_stuck_tracker()
 	_set_drive_mode(DriveMode.PARKED_WATER)
 	if _carrier.has_method("set_port_davit_deployed"):
 		_carrier.call("set_port_davit_deployed", true)
+	if _carrier.has_method("set_port_davit_cables_visible"):
+		_carrier.call("set_port_davit_cables_visible", true)
 	_sync_collider_and_visual_modes()
 	davit_state_changed.emit(_rhib_state)
 	rhib_announcement.emit("[XUỒNG CSB 8002-01] Cần cẩu mạn trái CSB 8002 đang hạ xuồng RHIB xuống mặt biển...")
@@ -887,13 +926,18 @@ func request_hoist_to_davit() -> bool:
 	_hoist_start_yaw = _yaw
 	_speed_mps = 0.0
 	_steer_angle = 0.0
+	_launch_port_drift_xz = Vector2.ZERO
 	_gps_autopilot = false
 	_nav_route.clear()
 	_nav_dest_idx = -1
 	_nav_dest_name = ""
+	_reset_stuck_tracker()
 	_set_drive_mode(DriveMode.PARKED_WATER)
-	if _carrier != null and is_instance_valid(_carrier) and _carrier.has_method("set_port_davit_deployed"):
-		_carrier.call("set_port_davit_deployed", true)
+	if _carrier != null and is_instance_valid(_carrier):
+		if _carrier.has_method("set_port_davit_deployed"):
+			_carrier.call("set_port_davit_deployed", true)
+		if _carrier.has_method("set_port_davit_cables_visible"):
+			_carrier.call("set_port_davit_cables_visible", true)
 	_sync_collider_and_visual_modes()
 	davit_state_changed.emit(_rhib_state)
 	rhib_announcement.emit("[XUỒNG CSB 8002-01] Đang móc cáp cẩu xuồng RHIB lên mạn trái tàu CSB 8002...")
@@ -970,11 +1014,32 @@ func _step_davit_animation(delta: float) -> void:
 			_hull_root.rotation = Vector3.ZERO
 		if u >= 1.0:
 			_rhib_state = RhibState.DEPLOYED_WATER
-			global_position = splash_w
+			var cvel := _get_carrier_world_velocity()
+			var cvel_xz := Vector2(cvel.x, cvel.z)
+			var c_spd := cvel_xz.length()
+			# Inherit parent ship velocity & apply gentle outboard port clearance when launched underway!
+			var port_out_dir := -Vector3(xform.basis.x.x, 0.0, xform.basis.x.z)
+			if port_out_dir.length_squared() > 0.001:
+				port_out_dir = port_out_dir.normalized()
+			else:
+				port_out_dir = Vector3(-cos(carrier_yaw), 0.0, sin(carrier_yaw))
+			var launch_pos := splash_w + port_out_dir * (1.7 if c_spd > 0.8 else 0.7)
+			launch_pos.y = _ocean_physics.sample_wave_height(launch_pos.x, launch_pos.z) if _ocean_physics != null else water_y
+			global_position = launch_pos
 			rotation = Vector3(0.0, _yaw, 0.0)
+			if c_spd > 0.35:
+				var fwd2 := Vector2(-sin(_yaw), -cos(_yaw))
+				_speed_mps = clampf(cvel_xz.dot(fwd2), -MAX_REVERSE_MPS, minf(MAX_FORWARD_MPS, 6.0 if c_spd <= 6.0 else c_spd))
+				_launch_port_drift_xz = Vector2(port_out_dir.x, port_out_dir.z) * clampf(1.6 + c_spd * 0.14, 1.6, 3.2)
+			else:
+				_speed_mps = 0.0
+				_launch_port_drift_xz = Vector2.ZERO
 			_heave_vel = -0.8
 			_pitch_rad = 0.0
 			_roll_rad = 0.0
+			# Immediately retract/hide davit hoist cables once RHIB hits water (only visible in LOWERING/HOISTING!)
+			if _carrier.has_method("set_port_davit_cables_visible"):
+				_carrier.call("set_port_davit_cables_visible", false)
 			_sync_collider_and_visual_modes()
 			davit_state_changed.emit(_rhib_state)
 			rhib_announcement.emit("[XUỒNG CSB 8002-01] Xuồng RHIB đã hạ thủy an toàn bên mạn trái CSB 8002! Sẵn sàng cơ động!")
@@ -1003,6 +1068,8 @@ func _step_davit_animation(delta: float) -> void:
 			)
 		if u >= 1.0:
 			_rhib_state = RhibState.STOWED_ON_DAVIT
+			if _carrier.has_method("set_port_davit_cables_visible"):
+				_carrier.call("set_port_davit_cables_visible", false)
 			_snap_to_carrier_stowed()
 			_sync_collider_and_visual_modes()
 			davit_state_changed.emit(_rhib_state)
@@ -1104,6 +1171,8 @@ func _physics_process(delta: float) -> void:
 
 	if _drive_mode == DriveMode.COXSWAIN_DRIVING:
 		_step_coxswain_navigation(delta)
+	elif _drive_mode == DriveMode.COXSWAIN_IDLE and _nav_dest_idx == 0:
+		_step_coxswain_carrier_station_keep(delta)
 	elif _drive_mode == DriveMode.PLAYER_DRIVE and _gps_autopilot:
 		_step_gps_autopilot(delta)
 	else:
@@ -1136,7 +1205,12 @@ func _step_manual_dynamics(delta: float, throttle: float, steer_in: float) -> vo
 
 	var fwd := Vector3(-sin(_yaw), 0.0, -cos(_yaw))
 	var cur_xz := Vector2(global_position.x, global_position.z)
-	var next_xz := Vector2(cur_xz.x + fwd.x * _speed_mps * delta, cur_xz.y + fwd.z * _speed_mps * delta)
+	var drift_step := _launch_port_drift_xz * delta
+	if _launch_port_drift_xz.length_squared() > 0.001:
+		_launch_port_drift_xz = _launch_port_drift_xz.move_toward(Vector2.ZERO, 2.8 * delta)
+	else:
+		_launch_port_drift_xz = Vector2.ZERO
+	var next_xz := Vector2(cur_xz.x + fwd.x * _speed_mps * delta + drift_step.x, cur_xz.y + fwd.z * _speed_mps * delta + drift_step.y)
 	var safe_xz := _resolve_obstacle_avoidance(cur_xz, next_xz)
 	global_position.x = safe_xz.x
 	global_position.z = safe_xz.y
@@ -1146,26 +1220,139 @@ func _step_gps_autopilot(delta: float) -> void:
 	if _nav_route.is_empty():
 		_gps_autopilot = false
 		return
-	var arrived := _advance_marine_route(delta, 14.5, 11.5)
+	var arrived := _advance_marine_route(delta, 14.5, 11.5, Vector2.ZERO, 14.5)
 	if arrived:
 		_gps_autopilot = false
 		_nav_route.clear()
+		_reset_stuck_tracker()
 		_speed_mps = move_toward(_speed_mps, 0.0, 9.5 * delta)
 		_steer_angle = 0.0
 		rhib_announcement.emit("[XUỒNG CSB 8002-01] Đã tới điểm định vị GPS! Giữ vị trí an toàn trên mặt biển.")
 
 
+func _reset_stuck_tracker() -> void:
+	_stuck_timer = 0.0
+	_stuck_ref_xz = Vector2(global_position.x, global_position.z)
+	_stuck_reverse_timer = 0.0
+	_stuck_reverse_steer = 0.0
+
+
+func _pick_carrier_bypass_end_z(c_loc: Vector3, carrier_vel_xz: Vector2) -> float:
+	if _carrier == null or not is_instance_valid(_carrier):
+		return -52.0
+	var bow_w := _carrier.to_global(Vector3(0.0, 0.0, -52.0))
+	var stern_w := _carrier.to_global(Vector3(0.0, 0.0, 52.0))
+	var bow_xz := Vector2(bow_w.x, bow_w.z)
+	var stern_xz := Vector2(stern_w.x, stern_w.z)
+	var bow_clear := true
+	var stern_clear := true
+	if _ocean_physics != null and _ocean_physics.has_method("clamp_marine_destination"):
+		var bow_clamped: Vector2 = _ocean_physics.call("clamp_marine_destination", bow_xz, true, true)
+		var stern_clamped: Vector2 = _ocean_physics.call("clamp_marine_destination", stern_xz, true, true)
+		bow_clear = bow_clamped.distance_to(bow_xz) < 4.5
+		stern_clear = stern_clamped.distance_to(stern_xz) < 4.5
+	if bow_clear and not stern_clear:
+		return -52.0
+	if stern_clear and not bow_clear:
+		return 52.0
+	if absf(_carrier_bypass_end_z) > 10.0:
+		return _carrier_bypass_end_z
+	var c_yaw := _carrier.global_rotation.y
+	var c_fwd2 := Vector2(-sin(c_yaw), -cos(c_yaw))
+	var fwd_spd := carrier_vel_xz.dot(c_fwd2)
+	if fwd_spd > 2.5 and c_loc.z > -28.0:
+		return 52.0
+	return -52.0 if c_loc.z < 0.0 else 52.0
+
+
+func _step_coxswain_carrier_station_keep(delta: float) -> void:
+	if _carrier == null or not is_instance_valid(_carrier):
+		_step_manual_dynamics(delta, 0.0, 0.0)
+		return
+	var cvel := _get_carrier_world_velocity()
+	var cvel_xz := Vector2(cvel.x, cvel.z)
+	if cvel_xz.length() < 0.45:
+		_step_manual_dynamics(delta, 0.0, 0.0)
+		return
+	var cur := Vector2(global_position.x, global_position.z)
+	var c_loc := _carrier.to_local(Vector3(cur.x, _carrier.global_position.y, cur.y))
+	var dist_davit := Vector2(c_loc.x - HOIST_DAVIT_LOCAL_XZ.x, c_loc.z - HOIST_DAVIT_LOCAL_XZ.y).length()
+	if c_loc.x > HOIST_PORT_MAX_X or dist_davit > 26.0:
+		_step_manual_dynamics(delta, 0.0, 0.0)
+		return
+	var live_pickup := _get_carrier_pickup_xz()
+	var to_p := live_pickup - cur
+	var desired_v := cvel_xz + to_p * 0.65
+	var max_v := minf(COXSWAIN_PURSUIT_MAX_MPS, cvel_xz.length() + 4.5)
+	if desired_v.length() > max_v:
+		desired_v = desired_v.normalized() * max_v
+	var target_yaw := _carrier.global_rotation.y if desired_v.length() < 0.6 else atan2(-desired_v.x, -desired_v.y)
+	var yaw_err := angle_difference(_yaw, target_yaw)
+	_steer_angle = clampf(-yaw_err * 1.35, -1.0, 1.0)
+	_yaw = wrapf(_yaw + clampf(yaw_err, -1.9 * delta, 1.9 * delta), -PI, PI)
+	_speed_mps = move_toward(_speed_mps, desired_v.length(), 9.5 * delta)
+	var fwd := Vector3(-sin(_yaw), 0.0, -cos(_yaw))
+	var next_p := Vector2(cur.x + fwd.x * _speed_mps * delta, cur.y + fwd.z * _speed_mps * delta)
+	var safe_p := _resolve_obstacle_avoidance(cur, next_p)
+	global_position.x = safe_p.x
+	global_position.z = safe_p.y
+
+
 func _step_coxswain_navigation(delta: float) -> void:
+	var carrier_vel_xz := Vector2.ZERO
+	var max_chase_mps := COXSWAIN_CRUISE_MPS
 	# Dynamically track moving CSB 8002 carrier when destination 0 ("Về Tàu CSB 8002") is active!
 	if _nav_dest_idx == 0 and _carrier != null and is_instance_valid(_carrier):
+		var cvel := _get_carrier_world_velocity()
+		carrier_vel_xz = Vector2(cvel.x, cvel.z)
+		max_chase_mps = COXSWAIN_PURSUIT_MAX_MPS
 		_carrier_replan_timer += delta
 		var live_pickup := _get_carrier_pickup_xz()
 		var cur_xz := Vector2(global_position.x, global_position.z)
-		if cur_xz.distance_to(live_pickup) < 55.0:
-			# Close final approach: track carrier port side directly every frame!
+		var c_loc := _carrier.to_local(Vector3(cur_xz.x, _carrier.global_position.y, cur_xz.y))
+		var dist_pickup := cur_xz.distance_to(live_pickup)
+		if dist_pickup < 85.0:
 			_nav_target_xz = live_pickup
-			_nav_route = [live_pickup]
-			_nav_wp_idx = 0
+			if c_loc.x > -2.0:
+				# RHIB is on carrier's starboard/centerline side -> round bow or stern (0, 0, +-52) before port pickup!
+				var end_z := _pick_carrier_bypass_end_z(c_loc, carrier_vel_xz)
+				_carrier_bypass_end_z = end_z
+				var bypass_w := _carrier.to_global(Vector3(0.0, 0.0, end_z))
+				var port_turn_w := _carrier.to_global(Vector3(-13.0, 0.0, signf(end_z) * 44.0))
+				var bypass_xz := Vector2(bypass_w.x, bypass_w.z)
+				var port_turn_xz := Vector2(port_turn_w.x, port_turn_w.z)
+				if _nav_route.size() != 3:
+					_nav_route.clear()
+					_nav_route.append(bypass_xz)
+					_nav_route.append(port_turn_xz)
+					_nav_route.append(live_pickup)
+					_nav_wp_idx = 0
+				else:
+					_nav_route[0] = bypass_xz
+					_nav_route[1] = port_turn_xz
+					_nav_route[2] = live_pickup
+					_nav_wp_idx = mini(_nav_wp_idx, 2)
+			elif c_loc.x > -8.5 and absf(c_loc.z) > 38.0:
+				var end_sign := -1.0 if c_loc.z < 0.0 else 1.0
+				var port_turn_w := _carrier.to_global(Vector3(-13.0, 0.0, end_sign * 44.0))
+				var port_turn_xz := Vector2(port_turn_w.x, port_turn_w.z)
+				if _nav_route.size() != 2:
+					_nav_route.clear()
+					_nav_route.append(port_turn_xz)
+					_nav_route.append(live_pickup)
+					_nav_wp_idx = 0
+				else:
+					_nav_route[0] = port_turn_xz
+					_nav_route[1] = live_pickup
+					_nav_wp_idx = mini(_nav_wp_idx, 1)
+			else:
+				_carrier_bypass_end_z = 0.0
+				if _nav_route.size() != 1:
+					_nav_route.clear()
+					_nav_route.append(live_pickup)
+				else:
+					_nav_route[0] = live_pickup
+				_nav_wp_idx = 0
 		elif _carrier_replan_timer >= 1.0:
 			_carrier_replan_timer = 0.0
 			if live_pickup.distance_to(_nav_target_xz) > 12.0:
@@ -1177,18 +1364,63 @@ func _step_coxswain_navigation(delta: float) -> void:
 		return
 
 	var reach_final := 9.5 if _nav_dest_idx == 0 else 10.5
-	var arrived := _advance_marine_route(delta, COXSWAIN_CRUISE_MPS, reach_final)
+	var arrived := _advance_marine_route(delta, COXSWAIN_CRUISE_MPS, reach_final, carrier_vel_xz, max_chase_mps)
 	if arrived:
+		if _nav_dest_idx == 0 and _carrier != null and is_instance_valid(_carrier):
+			var c_loc_end := _carrier.to_local(Vector3(global_position.x, _carrier.global_position.y, global_position.z))
+			var d_dav := Vector2(c_loc_end.x - HOIST_DAVIT_LOCAL_XZ.x, c_loc_end.z - HOIST_DAVIT_LOCAL_XZ.y).length()
+			if c_loc_end.x > HOIST_PORT_MAX_X or d_dav > 14.5:
+				_nav_wp_idx = maxi(0, _nav_route.size() - 1)
+				return
 		_finish_coxswain_arrival()
 
 
-func _advance_marine_route(delta: float, cruise_mps: float, final_reach_r: float) -> bool:
+func _advance_marine_route(
+	delta: float,
+	cruise_mps: float,
+	final_reach_r: float,
+	carrier_vel_xz: Vector2 = Vector2.ZERO,
+	max_chase_mps: float = 0.0
+) -> bool:
 	var cur := Vector2(global_position.x, global_position.z)
+
+	# Unstick maneuver if boat progresses < 1.0m over 3.5s (reverses out & replans!)
+	if _stuck_reverse_timer > 0.0:
+		_stuck_reverse_timer -= delta
+		_steer_angle = lerpf(_steer_angle, _stuck_reverse_steer, clampf(delta * 6.0, 0.0, 1.0))
+		_speed_mps = move_toward(_speed_mps, -3.6, 8.5 * delta)
+		_yaw = wrapf(_yaw + _steer_angle * 1.15 * delta, -PI, PI)
+		var rev_fwd := Vector3(-sin(_yaw), 0.0, -cos(_yaw))
+		var rev_next := Vector2(cur.x + rev_fwd.x * _speed_mps * delta, cur.y + rev_fwd.z * _speed_mps * delta)
+		var rev_safe := _resolve_obstacle_avoidance(cur, rev_next)
+		global_position.x = rev_safe.x
+		global_position.z = rev_safe.y
+		if _stuck_reverse_timer <= 0.0:
+			_stuck_timer = 0.0
+			_stuck_ref_xz = rev_safe
+			_carrier_bypass_end_z = 0.0
+			var replan_goal := _get_carrier_pickup_xz() if (_nav_dest_idx == 0 and _carrier != null and is_instance_valid(_carrier)) else _nav_target_xz
+			_plan_shallow_route(replan_goal)
+		return false
+
+	if cur.distance_to(_stuck_ref_xz) >= 1.0:
+		_stuck_ref_xz = cur
+		_stuck_timer = 0.0
+	else:
+		_stuck_timer += delta
+		if _stuck_timer >= 3.5:
+			_stuck_timer = 0.0
+			_stuck_ref_xz = cur
+			_stuck_reverse_timer = 1.35
+			_stuck_reverse_steer = 0.75 if _steer_angle <= 0.0 else -0.75
+			_carrier_bypass_end_z = 0.0
+			return false
+
 	var wp := _nav_route[clampi(_nav_wp_idx, 0, _nav_route.size() - 1)]
 	var to_wp := wp - cur
 	var dist := to_wp.length()
 	var is_last := (_nav_wp_idx >= _nav_route.size() - 1)
-	var reach_r := final_reach_r if is_last else 18.0
+	var reach_r := final_reach_r if is_last else 9.0
 	if dist < reach_r:
 		_nav_wp_idx += 1
 		if _nav_wp_idx >= _nav_route.size():
@@ -1198,15 +1430,32 @@ func _advance_marine_route(delta: float, cruise_mps: float, final_reach_r: float
 		dist = to_wp.length()
 		is_last = (_nav_wp_idx >= _nav_route.size() - 1)
 
+	var spd_cap := maxf(cruise_mps, max_chase_mps)
+	var use_carrier_ff := (_nav_dest_idx == 0 and carrier_vel_xz.length_squared() > 0.04 and (is_last or dist < 120.0))
 	var desired_yaw := atan2(-to_wp.x, -to_wp.y)
+	var desired_spd := spd_cap
+
+	if use_carrier_ff:
+		var close_spd := clampf(dist * 0.58, 1.8, spd_cap) if (is_last and dist < 48.0) else spd_cap
+		var to_dir := to_wp / maxf(dist, 0.001)
+		var desired_vel := to_dir * close_spd + carrier_vel_xz
+		var dvel_len := desired_vel.length()
+		if dvel_len > spd_cap:
+			desired_vel = desired_vel * (spd_cap / dvel_len)
+			dvel_len = spd_cap
+		if dvel_len > 0.25:
+			desired_yaw = atan2(-desired_vel.x, -desired_vel.y)
+		desired_spd = dvel_len
+	else:
+		desired_spd = clampf(dist * 0.34, 2.8, spd_cap) if (is_last and dist < 44.0) else spd_cap
+
 	var yaw_err := angle_difference(_yaw, desired_yaw)
 	_steer_angle = clampf(-yaw_err * 1.45, -1.0, 1.0)
-	_yaw = wrapf(_yaw + clampf(yaw_err, -1.85 * delta, 1.85 * delta), -PI, PI)
+	_yaw = wrapf(_yaw + clampf(yaw_err, -1.95 * delta, 1.95 * delta), -PI, PI)
 
-	var desired_spd := clampf(dist * 0.34, 2.8, cruise_mps) if (is_last and dist < 44.0) else cruise_mps
 	if absf(yaw_err) > 0.78:
-		desired_spd *= 0.45
-	_speed_mps = move_toward(_speed_mps, desired_spd, 8.6 * delta)
+		desired_spd *= 0.52 if use_carrier_ff else 0.45
+	_speed_mps = move_toward(_speed_mps, desired_spd, (10.5 if use_carrier_ff else 8.6) * delta)
 
 	var fwd := Vector3(-sin(_yaw), 0.0, -cos(_yaw))
 	var next_p := Vector2(cur.x + fwd.x * _speed_mps * delta, cur.y + fwd.z * _speed_mps * delta)
@@ -1218,12 +1467,18 @@ func _advance_marine_route(delta: float, cruise_mps: float, final_reach_r: float
 
 func _finish_coxswain_arrival() -> void:
 	var arrived_name := _nav_dest_name if not _nav_dest_name.is_empty() else "điểm đến"
-	_speed_mps = 0.0
+	_reset_stuck_tracker()
+	_carrier_bypass_end_z = 0.0
 	_steer_angle = 0.0
 	_nav_route.clear()
 	_nav_wp_idx = 0
 	if _nav_dest_idx == 0 and _carrier != null and is_instance_valid(_carrier):
 		_yaw = _carrier.global_rotation.y
+		var cvel := _get_carrier_world_velocity()
+		var c_fwd2 := Vector2(-sin(_yaw), -cos(_yaw))
+		_speed_mps = clampf(Vector2(cvel.x, cvel.z).dot(c_fwd2), 0.0, MAX_FORWARD_MPS)
+	else:
+		_speed_mps = 0.0
 	if _game_state != null and bool(_game_state.gps_active):
 		var gpos: Vector3 = _game_state.gps_target
 		if Vector2(gpos.x, gpos.z).distance_to(Vector2(global_position.x, global_position.z)) < 24.0:
@@ -1275,15 +1530,11 @@ func _resolve_obstacle_avoidance(prev_xz: Vector2, next_xz: Vector2) -> Vector2:
 	p = _push_out_rect(p, -247.5, -145.5, -140.5, -115.5)
 	p = _push_out_rect(p, -214.8, -205.2, -118.0, -72.5)
 
-	# 3. 3 Satellite Islands (t_min = 1.07 right alongside South concrete piers!)
-	for isl in [
-		[Vector2(-720.0, -1650.0), 92.0 * 1.07, 62.0 * 1.07],
-		[Vector2(1320.0,   340.0), 78.0 * 1.07, 50.0 * 1.07],
-		[Vector2(-1350.0, -280.0), 86.0 * 1.07, 56.0 * 1.07],
-	]:
-		var ic: Vector2 = isl[0]
-		var irx: float = isl[1]
-		var irz: float = isl[2]
+	# 3. 3 Satellite Islands (t_min = 1.07 right alongside South concrete piers!, zero-alloc const table!)
+	for isl: Vector4 in SAT_ISLAND_ELLIPSES:
+		var ic := Vector2(isl.x, isl.y)
+		var irx: float = isl.z
+		var irz: float = isl.w
 		var d := p - ic
 		var norm_e := Vector2(d.x / irx, d.y / irz)
 		var el := norm_e.length()
@@ -1511,6 +1762,12 @@ func enter_chauffeur_mode(player: Node3D) -> void:
 	_player_ref = player
 	_is_controlling = true
 	_gps_autopilot = false
+	_nav_route.clear()
+	_nav_wp_idx = 0
+	_nav_dest_idx = -1
+	_nav_dest_name = ""
+	_carrier_bypass_end_z = 0.0
+	_reset_stuck_tracker()
 	_camera_mode = 0
 	_touch_move = Vector2.ZERO
 	_touch_steer = 0.0
@@ -1605,8 +1862,23 @@ func _plan_shallow_route(target_xz: Vector2) -> void:
 		route = _ocean_physics.call("build_safe_marine_route", cur, target_xz, true, true)
 	if route.is_empty():
 		route = [target_xz]
+	# If approaching moving CSB 8002 from its starboard side, insert bow/stern bypass before final port pickup
+	if _nav_dest_idx == 0 and _carrier != null and is_instance_valid(_carrier):
+		var approach_from := route[route.size() - 2] if route.size() >= 2 else cur
+		var c_loc := _carrier.to_local(Vector3(approach_from.x, _carrier.global_position.y, approach_from.y))
+		if c_loc.x > -2.0:
+			var cvel := _get_carrier_world_velocity()
+			var end_z := _pick_carrier_bypass_end_z(c_loc, Vector2(cvel.x, cvel.z))
+			_carrier_bypass_end_z = end_z
+			var bypass_w := _carrier.to_global(Vector3(0.0, 0.0, end_z))
+			var port_turn_w := _carrier.to_global(Vector3(-13.0, 0.0, signf(end_z) * 44.0))
+			var last_pt := route[route.size() - 1]
+			route[route.size() - 1] = Vector2(bypass_w.x, bypass_w.z)
+			route.append(Vector2(port_turn_w.x, port_turn_w.z))
+			route.append(last_pt)
 	_nav_route = route
 	_nav_wp_idx = 0
+	_reset_stuck_tracker()
 
 
 func _get_carrier_pickup_xz() -> Vector2:
@@ -1687,7 +1959,7 @@ func _find_smart_disembark_position() -> Vector3:
 		return Vector3(clampf(pos2.x, 130.0, 244.0), 3.05, -2.0)
 	if _dist_to_rect(pos2, 142.0, 158.0, 6.0, 100.0) < 16.0:
 		return Vector3(150.0, 3.05, clampf(pos2.y, 12.0, 94.0))
-	if _dist_to_rect(pos2, 210.0, 226.0, 6.0, 108.0) < 16.0:
+	if pos2.x <= 228.5 and _dist_to_rect(pos2, 210.0, 226.0, 6.0, 108.0) < 16.0:
 		return Vector3(218.0, 3.05, clampf(pos2.y, 12.0, 102.0))
 	if _dist_to_rect(pos2, -110.0, -17.0, -48.0, -32.0) < 16.0:
 		return Vector3(clampf(pos2.x, -104.0, -24.0), 3.05, -36.0)
@@ -1857,7 +2129,7 @@ func trigger_action(action_id: String) -> void:
 				drive_to_gps()
 		"hoist":
 			if not can_hoist_now():
-				rhib_announcement.emit("[XUỒNG CSB 8002-01] Cần áp sát mạn trái tàu CSB 8002 (< 24m) và giảm tốc (< 8.5 kt) trước khi cẩu lên tàu!")
+				rhib_announcement.emit("[XUỒNG CSB 8002-01] Cần áp sát mạn trái tàu CSB 8002 (< 16m) và giảm tốc (< 8.5 kt) trước khi cẩu lên tàu!")
 			else:
 				hoist_requested.emit()
 				if hoist_requested.get_connections().is_empty():
@@ -1884,11 +2156,22 @@ func get_save_state() -> Dictionary:
 func restore_save_state(data: Dictionary) -> void:
 	_gps_autopilot = false
 	_nav_route.clear()
+	_nav_wp_idx = 0
 	_nav_dest_idx = -1
 	_nav_dest_name = ""
+	_carrier_bypass_end_z = 0.0
+	_launch_port_drift_xz = Vector2.ZERO
 	_speed_mps = 0.0
 	_steer_angle = 0.0
+	_heave_vel = 0.0
+	_pitch_vel = 0.0
+	_roll_vel = 0.0
+	_pitch_rad = 0.0
+	_roll_rad = 0.0
+	_reset_stuck_tracker()
 	_set_drive_mode(DriveMode.PARKED_WATER)
+	if _carrier != null and is_instance_valid(_carrier) and _carrier.has_method("set_port_davit_cables_visible"):
+		_carrier.call("set_port_davit_cables_visible", false)
 	if data.is_empty():
 		_rhib_state = RhibState.STOWED_ON_DAVIT
 		_snap_to_carrier_stowed()

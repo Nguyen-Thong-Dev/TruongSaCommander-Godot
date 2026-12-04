@@ -50,6 +50,10 @@ const WC_MAX_YAW_RAD: float = 2.15
 const WC_MIN_PITCH_RAD: float = 0.08
 const WC_MAX_PITCH_RAD: float = 0.56
 const XO_OBSTACLE_LOOKAHEAD_M: float = 120.0
+const XO_AVOID_DEG_OFFSETS: PackedFloat32Array = [25.0, -25.0, 50.0, -50.0, 78.0, -78.0, 110.0, -110.0, 145.0, -145.0, 180.0]
+const XO_PROBE_DISTS: PackedFloat32Array = [45.0, 85.0, XO_OBSTACLE_LOOKAHEAD_M]
+const WALK_CAM_FAR_NORMAL: float = 4500.0
+const WALK_CAM_FAR_ENCLOSED: float = 45.0
 
 const AUTOPILOT_PATROL_WPS: Array[Vector2] = [
 	Vector2(236.5, 175.0),
@@ -81,6 +85,7 @@ const AUTOPILOT_RESCUE_WPS: Array[Vector2] = [
 
 # Dynamic Builder Node & Geometry References
 var _model_root: Node3D = null
+var _bridge_interior_mi: MeshInstance3D = null
 var _bridge_controls_group: Node3D = null
 var _lower_interior_group: Node3D = null
 var _deck_crew_group: Node3D = null
@@ -104,6 +109,7 @@ var _port_davit_cable_fwd: Node3D = null
 var _port_davit_cable_aft: Node3D = null
 var _port_davit_control_box: Node3D = null
 var _port_davit_deployed: bool = false
+var _port_davit_cables_active: bool = false
 var _port_davit_swing_t: float = 0.0
 var _port_rope_ladder_mesh: MeshInstance3D = null
 var _rope_ladder_deployed: bool = false
@@ -330,6 +336,18 @@ func _exit_tree() -> void:
 		_rmb_looking = false
 		if _game_state != null and _game_state.has_method("release_mouse_capture"):
 			_game_state.call("release_mouse_capture")
+	if _hud_ref != null and is_instance_valid(_hud_ref):
+		if _hud_ref.has_signal("action_pressed") and _hud_ref.is_connected("action_pressed", trigger_action):
+			_hud_ref.disconnect("action_pressed", trigger_action)
+		if _hud_ref.has_signal("throttle_selected") and _hud_ref.is_connected("throttle_selected", set_throttle_override):
+			_hud_ref.disconnect("throttle_selected", set_throttle_override)
+		if _hud_ref.has_signal("rudder_changed") and _hud_ref.is_connected("rudder_changed", set_touch_rudder):
+			_hud_ref.disconnect("rudder_changed", set_touch_rudder)
+	if _sar_heli != null and is_instance_valid(_sar_heli):
+		if _sar_heli.heli_announcement.is_connected(_on_sar_heli_announcement):
+			_sar_heli.heli_announcement.disconnect(_on_sar_heli_announcement)
+		if _sar_heli.rescue_completed.is_connected(_on_sar_heli_rescue_completed):
+			_sar_heli.rescue_completed.disconnect(_on_sar_heli_rescue_completed)
 	for gp: GPUParticles3D in [_bow_spray_l, _bow_spray_r, _wc_mist_l, _wc_mist_r]:
 		if gp != null and is_instance_valid(gp):
 			gp.emitting = false
@@ -344,10 +362,37 @@ func _exit_tree() -> void:
 	_wav_cannon_shot = null
 	_wav_water_jet = null
 	_wav_engine_room = null
+	_wc_mesh_l = null
+	_wc_mesh_r = null
+	_wc_mat = null
+	_wake_mat = null
+	_radars.clear()
+	_propellers.clear()
+	_rudders.clear()
+	_interior_lights.clear()
+	_crew_rigs.clear()
+	_walk_zones.clear()
+	_stairs.clear()
+	_walk_blockers.clear()
+	_interact_points.clear()
+	_ap_route.clear()
+	_wc_pts_buf.clear()
 	_shell76_pool.clear()
 	_splash76_pool.clear()
 	_tracer_pool.clear()
 	_splash_pool.clear()
+	_model_root = null
+	_bridge_interior_mi = null
+	_bridge_controls_group = null
+	_lower_interior_group = null
+	_deck_crew_group = null
+	_underwater_drive_group = null
+	_berth_mooring_root = null
+	_sar_heli = null
+	_game_state = null
+	_ocean_physics = null
+	_audio_mgr = null
+	_life_events = null
 	_hud_ref = null
 	_player_ref = null
 
@@ -413,14 +458,22 @@ func _init_default_walk_layout() -> void:
 		{"id": "bridge_main_port", "min_x": -4.05, "max_x": 1.70, "min_z": -6.85, "max_z": -2.05, "floor_y": 11.40},
 		{"id": "bridge_main_fwd", "min_x": 1.65, "max_x": 4.05, "min_z": -6.85, "max_z": -5.50, "floor_y": 11.40},
 		{"id": "bridge_main_stbd", "min_x": 3.30, "max_x": 4.05, "min_z": -5.55, "max_z": -2.05, "floor_y": 11.40},
-		{"id": "bridge_wing_l", "min_x": -6.15, "max_x": -3.95, "min_z": -7.15, "max_z": -3.75, "floor_y": 11.40},
-		{"id": "bridge_wing_r", "min_x": 3.95, "max_x": 6.15, "min_z": -7.15, "max_z": -3.75, "floor_y": 11.40},
+		{"id": "bridge_wing_l", "min_x": -6.15, "max_x": -4.45, "min_z": -7.15, "max_z": -3.75, "floor_y": 11.40},
+		{"id": "bridge_wing_r", "min_x": 4.45, "max_x": 6.15, "min_z": -7.15, "max_z": -3.75, "floor_y": 11.40},
+		{"id": "bridge_door_port", "min_x": -4.55, "max_x": -3.95, "min_z": -6.25, "max_z": -4.55, "floor_y": 11.40},
+		{"id": "bridge_door_stbd", "min_x": 3.95, "max_x": 4.55, "min_z": -6.25, "max_z": -4.55, "floor_y": 11.40},
 		{"id": "deck2_landing", "min_x": 1.75, "max_x": 4.15, "min_z": -3.40, "max_z": -2.15, "floor_y": 8.40},
 		{"id": "cic", "min_x": -4.12, "max_x": 4.12, "min_z": -4.90, "max_z": 5.92, "floor_y": 5.20},
-		{"id": "center_corridor", "min_x": -0.96, "max_x": 0.96, "min_z": 5.85, "max_z": 16.05, "floor_y": 5.20},
+		{"id": "port_cic_door", "min_x": -4.60, "max_x": -4.05, "min_z": 2.15, "max_z": 3.65, "floor_y": 4.92},
+		{"id": "stbd_cic_door", "min_x": 4.05, "max_x": 4.60, "min_z": 2.15, "max_z": 3.65, "floor_y": 4.92},
+		{"id": "door_cic_corridor", "min_x": -1.02, "max_x": 1.02, "min_z": 5.82, "max_z": 6.25, "floor_y": 5.20},
+		{"id": "center_corridor", "min_x": -0.96, "max_x": 0.96, "min_z": 6.15, "max_z": 16.05, "floor_y": 5.20},
+		{"id": "door_rest_room", "min_x": -1.20, "max_x": -0.88, "min_z": 9.55, "max_z": 11.15, "floor_y": 5.20},
 		{"id": "rest_room", "min_x": -4.10, "max_x": -1.12, "min_z": 6.22, "max_z": 15.95, "floor_y": 5.20},
+		{"id": "door_mess_room", "min_x": 0.88, "max_x": 1.20, "min_z": 9.55, "max_z": 11.15, "floor_y": 5.20},
 		{"id": "mess_room", "min_x": 1.12, "max_x": 4.10, "min_z": 6.22, "max_z": 15.95, "floor_y": 5.20},
 		{"id": "logistics_room", "min_x": -4.65, "max_x": 4.65, "min_z": -8.85, "max_z": 3.48, "floor_y": 1.90},
+		{"id": "door_logistics_engine", "min_x": -0.92, "max_x": 0.92, "min_z": 3.35, "max_z": 3.85, "floor_y": 1.90},
 		{"id": "engine_room", "min_x": -4.65, "max_x": 4.65, "min_z": 3.78, "max_z": 16.65, "floor_y": 1.90},
 		{"id": "bow_foredeck_mid", "min_z": -32.70, "max_z": -21.40, "x_half_z_min": 3.65, "x_half_z_max": 5.68, "y_z_min": 6.16, "y_z_max": 5.55},
 		{"id": "port_walkway_mid", "min_x": -5.98, "max_x": -4.50, "min_z": -21.80, "max_z": 19.30, "y_z_min": 5.57, "y_z_max": 4.65},
@@ -431,12 +484,13 @@ func _init_default_walk_layout() -> void:
 		{"id": "stairs_cic_lower", "min_x": -3.80, "max_x": -2.20, "z_a": -2.20, "y_a": 5.20, "z_b": 1.45, "y_b": 1.90},
 		{"id": "bridge_to_cic", "min_x": 1.85, "max_x": 3.65, "z_a": -2.25, "y_a": 8.40, "z_b": 1.50, "y_b": 5.20},
 		{"id": "deck2_to_bridge", "min_x": 1.82, "max_x": 3.18, "z_a": -3.20, "y_a": 8.40, "z_b": -5.55, "y_b": 11.40},
-		{"id": "lounge_to_helideck", "min_x": -1.30, "max_x": 1.30, "z_a": 16.00, "y_a": 5.20, "z_b": 19.05, "y_b": 4.60},
+		{"id": "lounge_to_helideck", "min_x": -0.96, "max_x": 0.96, "z_a": 16.00, "y_a": 5.20, "z_b": 19.05, "y_b": 4.60},
 	]
 
 
 func _bind_builder_refs(refs: Dictionary) -> void:
 	_model_root = refs.get("model_root") as Node3D
+	_bridge_interior_mi = refs.get("bridge_interior_mi") as MeshInstance3D
 	_bridge_controls_group = refs.get("bridge_controls_group") as Node3D
 	_lower_interior_group = refs.get("lower_interior_group") as Node3D
 	_deck_crew_group = refs.get("deck_crew_group") as Node3D
@@ -742,16 +796,22 @@ func _build_sar_helicopter() -> void:
 	_sar_heli.name = "CSBSarHeli"
 	add_child(_sar_heli)
 	_sar_heli.setup(self, _helideck_pad_local)
-	_sar_heli.heli_announcement.connect(func(msg: String) -> void:
-		vessel_announcement.emit(msg)
-	)
-	_sar_heli.rescue_completed.connect(func(_msg: String) -> void:
-		if _game_state != null:
-			if _game_state.has_method("add_prestige"):
-				_game_state.call("add_prestige", 3.0)
-			if _game_state.has_method("add_morale"):
-				_game_state.call("add_morale", 4.0)
-	)
+	if not _sar_heli.heli_announcement.is_connected(_on_sar_heli_announcement):
+		_sar_heli.heli_announcement.connect(_on_sar_heli_announcement)
+	if not _sar_heli.rescue_completed.is_connected(_on_sar_heli_rescue_completed):
+		_sar_heli.rescue_completed.connect(_on_sar_heli_rescue_completed)
+
+
+func _on_sar_heli_announcement(msg: String) -> void:
+	vessel_announcement.emit(msg)
+
+
+func _on_sar_heli_rescue_completed(_msg: String) -> void:
+	if _game_state != null:
+		if _game_state.has_method("add_prestige"):
+			_game_state.call("add_prestige", 3.0)
+		if _game_state.has_method("add_morale"):
+			_game_state.call("add_morale", 4.0)
 
 
 func _build_cameras() -> void:
@@ -794,19 +854,19 @@ func _build_cameras() -> void:
 	_walk_cam.name = "CSBOnboardWalkCamera"
 	_walk_cam.fov = 72.0
 	_walk_cam.near = 0.08
-	_walk_cam.far = 9500.0
+	_walk_cam.far = WALK_CAM_FAR_NORMAL
 	_walk_cam.current = false
 	_walk_cam_pivot.add_child(_walk_cam)
 
-	# 4. CIC Bow 76mm Naval Gun EO/FCS Camera (mounted cleanly above stealth cupola so barrel recoil & flash stay framed!)
+	# 4. CIC Bow 76mm Naval Gun EO/FCS Camera (starboard optronic offset clears bow jackstaff pole off reticle!)
 	_cic_76mm_cam_pivot = Node3D.new()
 	_cic_76mm_cam_pivot.name = "CSBCIC76mmCamPivot"
-	_cic_76mm_cam_pivot.position = Vector3(0.0, 8.75, -26.20)
+	_cic_76mm_cam_pivot.position = Vector3(0.0, 8.85, -26.20)
 	add_child(_cic_76mm_cam_pivot)
 
 	_cic_76mm_cam = Camera3D.new()
 	_cic_76mm_cam.name = "CSBCIC76mmCamera"
-	_cic_76mm_cam.position = Vector3(0.0, 0.55, 1.85)
+	_cic_76mm_cam.position = Vector3(1.42, 0.90, 1.65)
 	_cic_76mm_cam.fov = 52.0
 	_cic_76mm_cam.near = 0.20
 	_cic_76mm_cam.far = 9500.0
@@ -827,10 +887,10 @@ func _build_cameras() -> void:
 	_cic_23mm_cam.current = false
 	_cic_23mm_cam_pivot.add_child(_cic_23mm_cam)
 
-	# 6. CIC Elevated Bridge-Roof Water Cannon Observation Camera (clear of radar mast, glides port/stbd/center!)
+	# 6. CIC Elevated Bridge-Roof Water Cannon Observation Camera (high & inboard clear of rising water jet & mast!)
 	_cic_wc_cam_pivot = Node3D.new()
 	_cic_wc_cam_pivot.name = "CSBCICWaterCannonCamPivot"
-	_cic_wc_cam_pivot.position = Vector3(0.0, 16.65, -8.35)
+	_cic_wc_cam_pivot.position = Vector3(0.0, 17.85, -8.85)
 	add_child(_cic_wc_cam_pivot)
 
 	_cic_wc_cam = Camera3D.new()
@@ -888,12 +948,13 @@ func _build_weapon_and_water_systems() -> void:
 		_flash_right_mesh.visible = false
 		_flash_right_pivot.add_child(_flash_right_mesh)
 
-	# 2. Pre-allocated TracerPool (24 bold emissive golden 23mm tracer bolts, zero runtime alloc!)
+	# 2. Pre-allocated TracerPool (24 bold emissive golden 23mm tracer bolts, unshaded, zero runtime alloc!)
 	var tracer_mat := StandardMaterial3D.new()
 	tracer_mat.albedo_color = Color(1.0, 0.90, 0.38)
 	tracer_mat.emission_enabled = true
 	tracer_mat.emission = Color(1.0, 0.84, 0.24)
 	tracer_mat.emission_energy_multiplier = 2.8
+	tracer_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	tracer_mat.roughness = 0.20
 	tracer_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
 	var tracer_mesh := BoxMesh.new()
@@ -1417,6 +1478,13 @@ func _is_input_blocked() -> bool:
 	return _game_state != null and _game_state.has_method("is_gameplay_input_blocked") and bool(_game_state.call("is_gameplay_input_blocked"))
 
 
+func _is_photo_mode_open() -> bool:
+	if _game_state == null:
+		return false
+	var v: Variant = _game_state.get("photo_mode_open")
+	return (v is bool) and (v as bool)
+
+
 func _release_mouse_capture() -> void:
 	if _game_state != null and _game_state.has_method("release_mouse_capture"):
 		_game_state.call("release_mouse_capture")
@@ -1451,6 +1519,9 @@ func _unhandled_input(event: InputEvent) -> void:
 				_release_mouse_capture()
 			get_viewport().set_input_as_handled()
 		elif mb.button_index == MOUSE_BUTTON_LEFT and not _cic_station.is_empty():
+			if _is_photo_mode_open():
+				_cic_23mm_holding = false
+				return
 			if _cic_station == "gun_76mm":
 				if mb.pressed:
 					fire_76mm()
@@ -1487,6 +1558,8 @@ func _unhandled_key_input(event: InputEvent) -> void:
 					get_viewport().set_input_as_handled()
 					return
 				KEY_SPACE, KEY_F:
+					if _is_photo_mode_open():
+						return
 					if _cic_station == "gun_76mm":
 						fire_76mm()
 						get_viewport().set_input_as_handled()
@@ -1500,6 +1573,8 @@ func _unhandled_key_input(event: InputEvent) -> void:
 						get_viewport().set_input_as_handled()
 						return
 				KEY_R:
+					if _is_photo_mode_open():
+						return
 					if _cic_station == "water_cannon":
 						toggle_water_cannon_side(_wc_control_side)
 						get_viewport().set_input_as_handled()
@@ -1528,11 +1603,11 @@ func _unhandled_key_input(event: InputEvent) -> void:
 				trigger_action("toggle_walk")
 				get_viewport().set_input_as_handled()
 			KEY_F:
-				if not _is_walking_onboard:
+				if not _is_walking_onboard and not _is_photo_mode_open():
 					trigger_action("autocannon")
 					get_viewport().set_input_as_handled()
 			KEY_R:
-				if not _is_walking_onboard:
+				if not _is_walking_onboard and not _is_photo_mode_open():
 					trigger_action("water_cannon")
 					get_viewport().set_input_as_handled()
 			KEY_H:
@@ -1624,8 +1699,9 @@ func _physics_process(delta: float) -> void:
 	_prev_world_pos = global_position
 
 	# Step Seamless Onboard Walk AFTER ship buoyancy transform updates -> ZERO sliding / ZERO drift!
-	if _is_controlling and not _drone_remote_paused:
-		if _is_walking_onboard and _cic_station.is_empty():
+	# Always sync Commander avatar transform even during _drone_remote_paused so avatar rides moving ship!
+	if _is_controlling:
+		if not _drone_remote_paused and _is_walking_onboard and _cic_station.is_empty():
 			_step_onboard_walk(dt, input_blocked)
 		_sync_player_onboard_transform()
 
@@ -1826,13 +1902,18 @@ func _sync_transform_and_wake(dt: float) -> void:
 		_wake_root.visible = wake_alpha > 0.02
 	var spray_intensity := clampf(spd_ratio * (0.35 + wave_h * 0.65) + _bow_slam_factor * 0.85, 0.0, 1.45)
 	var spraying := (not _is_moored_at_berth) and (spd_abs > 2.2 or (_bow_slam_factor > 0.12 and spd_abs > 1.0))
-	for sp in [_bow_spray_l, _bow_spray_r]:
-		if sp != null:
-			sp.emitting = spraying
-			sp.visible = (not _is_moored_at_berth) and (spraying or spd_abs > 0.9)
-			if spraying:
-				sp.amount_ratio = clampf(spray_intensity, 0.20, 1.0)
-				sp.speed_scale = lerpf(0.85, 1.95, clampf(spray_intensity / 1.35, 0.0, 1.0))
+	_update_bow_spray_emitter(_bow_spray_l, spraying, spray_intensity, spd_abs)
+	_update_bow_spray_emitter(_bow_spray_r, spraying, spray_intensity, spd_abs)
+
+
+func _update_bow_spray_emitter(sp: GPUParticles3D, spraying: bool, spray_intensity: float, spd_abs: float) -> void:
+	if sp == null:
+		return
+	sp.emitting = spraying
+	sp.visible = (not _is_moored_at_berth) and (spraying or spd_abs > 0.9)
+	if spraying:
+		sp.amount_ratio = clampf(spray_intensity, 0.20, 1.0)
+		sp.speed_scale = lerpf(0.85, 1.95, clampf(spray_intensity / 1.35, 0.0, 1.0))
 
 
 # ==============================================================================
@@ -2078,7 +2159,8 @@ func _step_xo_temp_hold(dt: float) -> void:
 		# Search smallest deviation clear course left/right (preferring seaward side from OceanPhysics clamp)
 		var best_yaw := _xo_hold_yaw
 		var found_clear := false
-		for deg_off: float in [25.0, -25.0, 50.0, -50.0, 78.0, -78.0, 110.0, -110.0, 145.0, -145.0, 180.0]:
+		for i_off: int in range(XO_AVOID_DEG_OFFSETS.size()):
+			var deg_off: float = XO_AVOID_DEG_OFFSETS[i_off]
 			var cand_probe := wrapf(probe_yaw + deg_to_rad(deg_off), -PI, PI)
 			if not _is_xo_heading_obstructed(cur_xz, cand_probe):
 				best_yaw = cand_probe if dir_sign >= 0.0 else wrapf(cand_probe + PI, -PI, PI)
@@ -2107,7 +2189,8 @@ func _step_xo_temp_hold(dt: float) -> void:
 
 func _is_xo_heading_obstructed(origin_xz: Vector2, heading_yaw: float) -> bool:
 	var fwd2 := Vector2(-sin(heading_yaw), -cos(heading_yaw))
-	for dist_m: float in [45.0, 85.0, XO_OBSTACLE_LOOKAHEAD_M]:
+	for i_d: int in range(XO_PROBE_DISTS.size()):
+		var dist_m: float = XO_PROBE_DISTS[i_d]
 		var probe := origin_xz + fwd2 * dist_m
 		if _ocean_physics != null and _ocean_physics.has_method("clamp_marine_destination"):
 			var safe_pt: Vector2 = _ocean_physics.call("clamp_marine_destination", probe, false)
@@ -2319,6 +2402,7 @@ func _step_onboard_walk(dt: float, input_blocked: bool) -> void:
 		_walk_cam_pivot.rotation = Vector3(_onboard_local_pitch, _onboard_local_yaw, 0.0)
 
 	_update_interior_lights_for_state()
+	_update_walk_cam_far_plane()
 	if _bridge_controls_group != null and is_instance_valid(_bridge_controls_group):
 		var want_br_ctrl := _onboard_local_pos.y >= 9.5
 		if _bridge_controls_group.visible != want_br_ctrl:
@@ -2502,6 +2586,9 @@ func _scan_onboard_interact_prompts() -> void:
 		if not _rope_ladder_deployed:
 			_active_onboard_prompt = "[E] Thả Thang Dây Xuống Biển"
 			_active_onboard_action = "port_rope_ladder_deploy"
+		elif absf(_speed_mps) > 2.5:
+			_active_onboard_prompt = "[E] Giảm Tốc (< 5 kt) Để Leo Thang Dây"
+			_active_onboard_action = "port_rope_ladder_disembark"
 		else:
 			_active_onboard_prompt = "[E] Leo Thang Dây Rời Tàu Xuống Biển"
 			_active_onboard_action = "port_rope_ladder_disembark"
@@ -2583,12 +2670,30 @@ func _update_interior_lights_for_state() -> void:
 
 
 func _disable_all_ship_cameras() -> void:
-	for c: Camera3D in [_chase_cam, _bridge_cam, _walk_cam, _cic_76mm_cam, _cic_23mm_cam, _cic_wc_cam]:
-		if c != null and is_instance_valid(c):
-			c.current = false
+	if _chase_cam != null and is_instance_valid(_chase_cam):
+		_chase_cam.current = false
+	if _bridge_cam != null and is_instance_valid(_bridge_cam):
+		_bridge_cam.current = false
+	if _walk_cam != null and is_instance_valid(_walk_cam):
+		_walk_cam.current = false
+	if _cic_76mm_cam != null and is_instance_valid(_cic_76mm_cam):
+		_cic_76mm_cam.current = false
+	if _cic_23mm_cam != null and is_instance_valid(_cic_23mm_cam):
+		_cic_23mm_cam.current = false
+	if _cic_wc_cam != null and is_instance_valid(_cic_wc_cam):
+		_cic_wc_cam.current = false
+
+
+func _update_walk_cam_far_plane() -> void:
+	if _walk_cam == null or not is_instance_valid(_walk_cam):
+		return
+	var target_far := WALK_CAM_FAR_ENCLOSED if is_in_enclosed_lower_compartment() else WALK_CAM_FAR_NORMAL
+	if absf(_walk_cam.far - target_far) > 0.5:
+		_walk_cam.far = target_far
 
 
 func _refresh_active_camera_and_lights() -> void:
+	_update_walk_cam_far_plane()
 	if not _is_controlling or _drone_remote_paused:
 		_disable_all_ship_cameras()
 		_update_interior_lights_for_state()
@@ -2656,13 +2761,13 @@ func _update_cameras(dt: float) -> void:
 	if _cic_23mm_cam_pivot != null:
 		_cic_23mm_cam_pivot.rotation = Vector3(_cic_23mm_aim_pitch, _cic_23mm_aim_yaw, 0.0)
 
-	# CIC Elevated Bridge-Roof Water Cannon observation camera (smoothly slides to port/stbd/center clear of mast!)
+	# CIC Elevated Bridge-Roof Water Cannon observation camera (elevated & inboard clear of rising jet & mast!)
 	if _cic_wc_cam_pivot != null:
-		var target_wc_pos := Vector3(0.0, 16.65, -8.35)
+		var target_wc_pos := Vector3(0.0, 17.85, -8.85)
 		if _wc_control_side == "left":
-			target_wc_pos = Vector3(-2.80, 16.35, -7.60)
+			target_wc_pos = Vector3(-1.45, 17.85, -8.60)
 		elif _wc_control_side == "right":
-			target_wc_pos = Vector3(2.80, 16.35, -7.60)
+			target_wc_pos = Vector3(1.45, 17.85, -8.60)
 		_cic_wc_cam_pivot.position = _cic_wc_cam_pivot.position.lerp(target_wc_pos, clampf(dt * 6.5, 0.0, 1.0))
 		_cic_wc_cam_pivot.rotation = Vector3(_cic_wc_cam_pitch, _cic_wc_cam_yaw, 0.0)
 
@@ -2809,7 +2914,11 @@ func _update_weapons_and_aim(dt: float) -> void:
 			_slew_pivot_angles(_wc_right_yaw, _wc_right_pitch, 0.0, 0.0, dt, 4.0)
 
 	# 4. Continuous 23mm Firing (Exterior/Bridge helm [F] OR CIC 23mm Station [F]/Space/Hold Button)
-	var input_ok := _is_controlling and not _drone_remote_paused and not _is_input_blocked()
+	var photo_open := _is_photo_mode_open()
+	if photo_open:
+		_cic_23mm_holding = false
+		_firing_burst_remaining = 0
+	var input_ok := _is_controlling and not _drone_remote_paused and not _is_input_blocked() and not photo_open
 	var holding_fire_23 := false
 	if input_ok:
 		if in_23_cic:
@@ -2958,6 +3067,8 @@ func _update_weapons_and_aim(dt: float) -> void:
 
 
 func fire_76mm() -> bool:
+	if _is_photo_mode_open():
+		return false
 	if _gun76_cooldown > 0.01:
 		return false
 	if _turret_76mm_muzzle == null or not is_instance_valid(_turret_76mm_muzzle):
@@ -3071,6 +3182,21 @@ func _spawn_ocean_splash(hit_pos: Vector3) -> void:
 
 
 func _update_water_cannon_ribbons(_dt: float) -> void:
+	if not is_visible_in_tree():
+		if _wc_mi_l != null and _wc_mi_l.visible:
+			_wc_mesh_l.clear_surfaces()
+			_wc_mi_l.visible = false
+		if _wc_mi_r != null and _wc_mi_r.visible:
+			_wc_mesh_r.clear_surfaces()
+			_wc_mi_r.visible = false
+		if _wc_mist_l != null and _wc_mist_l.emitting:
+			_wc_mist_l.emitting = false
+			_wc_mist_l.visible = false
+		if _wc_mist_r != null and _wc_mist_r.emitting:
+			_wc_mist_r.emitting = false
+			_wc_mist_r.visible = false
+		return
+
 	if _wc_active_l:
 		_rebuild_single_water_arc(_wc_left_nozzle, _wc_mesh_l, _wc_mi_l, _wc_mist_l, 0.0)
 	else:
@@ -3236,17 +3362,20 @@ func _update_mechanical_subsystems(dt: float, throttle: float) -> void:
 func _apply_port_davit_pose() -> void:
 	var s: float = _port_davit_swing_t * _port_davit_swing_t * (3.0 - 2.0 * _port_davit_swing_t)
 	var arm_rot_z: float = s * 1.28
-	var show_cables: bool = _port_davit_swing_t > 0.05
+	var show_cables: bool = _port_davit_cables_active and (_port_davit_swing_t > 0.05)
 	var cable_len: float = lerpf(0.60, 6.20, s)
 	if _port_davit_arm_fwd != null and is_instance_valid(_port_davit_arm_fwd):
 		_port_davit_arm_fwd.rotation.z = arm_rot_z
 	if _port_davit_arm_aft != null and is_instance_valid(_port_davit_arm_aft):
 		_port_davit_arm_aft.rotation.z = arm_rot_z
-	for cab: Node3D in [_port_davit_cable_fwd, _port_davit_cable_aft]:
-		if cab != null and is_instance_valid(cab):
-			cab.visible = show_cables
-			cab.rotation.z = -arm_rot_z
-			cab.scale = Vector3(1.0, cable_len, 1.0)
+	if _port_davit_cable_fwd != null and is_instance_valid(_port_davit_cable_fwd):
+		_port_davit_cable_fwd.visible = show_cables
+		_port_davit_cable_fwd.rotation.z = -arm_rot_z
+		_port_davit_cable_fwd.scale = Vector3(1.0, cable_len, 1.0)
+	if _port_davit_cable_aft != null and is_instance_valid(_port_davit_cable_aft):
+		_port_davit_cable_aft.visible = show_cables
+		_port_davit_cable_aft.rotation.z = -arm_rot_z
+		_port_davit_cable_aft.scale = Vector3(1.0, cable_len, 1.0)
 
 
 func _sync_lod_visibility() -> void:
@@ -3255,12 +3384,16 @@ func _sync_lod_visibility() -> void:
 	if cam != null:
 		dist_sq = cam.global_position.distance_squared_to(global_position)
 	var viewing_interior_walk := _is_controlling and not _drone_remote_paused and _is_walking_onboard and _cic_station.is_empty()
+	var in_enclosed_lower := is_in_enclosed_lower_compartment()
+	var in_aft_cabin := viewing_interior_walk and _onboard_local_pos.y < 8.0 and _onboard_local_pos.z >= 6.1 and absf(_onboard_local_pos.x) >= 1.08
 	if _lower_interior_group != null and is_instance_valid(_lower_interior_group):
 		_lower_interior_group.visible = viewing_interior_walk
+	if _bridge_interior_mi != null and is_instance_valid(_bridge_interior_mi):
+		_bridge_interior_mi.visible = not (in_enclosed_lower or in_aft_cabin)
 	if _bridge_controls_group != null and is_instance_valid(_bridge_controls_group):
 		_bridge_controls_group.visible = _is_controlling and not _drone_remote_paused and _cic_station.is_empty() and ((not _is_walking_onboard and _cam_mode == 1) or (_is_walking_onboard and _onboard_local_pos.y >= 9.5))
 	if _deck_crew_group != null and is_instance_valid(_deck_crew_group):
-		_deck_crew_group.visible = (_is_controlling and not _drone_remote_paused) or (dist_sq <= 65.0 * 65.0)
+		_deck_crew_group.visible = (not in_enclosed_lower and not in_aft_cabin) and ((_is_controlling and not _drone_remote_paused) or (dist_sq <= 65.0 * 65.0))
 	if _underwater_drive_group != null and is_instance_valid(_underwater_drive_group):
 		_underwater_drive_group.visible = (not _is_moored_at_berth) and (not viewing_interior_walk) and (dist_sq <= 55.0 * 55.0)
 
@@ -3463,7 +3596,11 @@ func toggle_rope_ladder() -> void:
 
 
 func get_rope_ladder_water_world_pos() -> Vector3:
-	return to_global(Vector3(-7.45, -0.55, -0.50))
+	var wpos := to_global(Vector3(-7.45, -0.55, -0.50))
+	var wave_y := 0.0
+	if _ocean_physics != null and _ocean_physics.has_method("sample_wave_height"):
+		wave_y = float(_ocean_physics.call("sample_wave_height", wpos.x, wpos.z))
+	return Vector3(wpos.x, wave_y - 0.55, wpos.z)
 
 
 func board_from_rope_ladder(player: Node3D) -> void:
@@ -3565,6 +3702,13 @@ func set_port_davit_deployed(deployed: bool) -> void:
 	port_davit_toggled.emit(_port_davit_deployed)
 
 
+func set_port_davit_cables_visible(active: bool) -> void:
+	if _port_davit_cables_active == active:
+		return
+	_port_davit_cables_active = active
+	_apply_port_davit_pose()
+
+
 func toggle_port_davit() -> void:
 	_port_davit_deployed = not _port_davit_deployed
 	port_davit_toggled.emit(_port_davit_deployed)
@@ -3593,12 +3737,25 @@ func is_in_engine_room() -> bool:
 	)
 
 
+func is_in_enclosed_lower_compartment() -> bool:
+	return (
+		_is_controlling
+		and not _drone_remote_paused
+		and _is_walking_onboard
+		and _cic_station.is_empty()
+		and _onboard_local_pos.y < 3.5
+		and absf(_onboard_local_pos.x) <= 4.75
+		and _onboard_local_pos.z >= -9.0
+		and _onboard_local_pos.z <= 16.8
+	)
+
+
 func get_active_cic_station() -> String:
 	return _cic_station
 
 
 func set_cic_23mm_trigger_held(held: bool) -> void:
-	_cic_23mm_holding = held and (_cic_station == "gun_23mm") and _is_controlling and not _drone_remote_paused
+	_cic_23mm_holding = held and (_cic_station == "gun_23mm") and _is_controlling and not _drone_remote_paused and not _is_photo_mode_open()
 
 
 func enter_cic_station(station_id: String) -> void:
@@ -3659,7 +3816,7 @@ func enter_cic_station(station_id: String) -> void:
 				_cic_wc_cam_yaw = _wc_yaw_r
 			else:
 				_cic_wc_cam_yaw = 0.5 * (_wc_yaw_l + _wc_yaw_r)
-			_cic_wc_cam_pitch = -0.14
+			_cic_wc_cam_pitch = -0.18
 			vessel_announcement.emit("[CIC] Đã vào Đài Điều Khiển Vòi Rồng Độc Lập! Chọn Vòi Trái / Vòi Phải / Cả 2 để ngắm và phun riêng biệt.")
 
 	_sync_lod_visibility()
@@ -3775,10 +3932,19 @@ func aim_water_cannon_delta(dyaw: float, dpitch: float) -> void:
 
 
 func get_drone_launch_local_pad() -> Vector3:
-	# Open deck above Commander when walking outdoors; open aft deck forward of helipad otherwise!
+	# Open-sky pad: only launch from Commander's walk position if truly under unobstructed sky
+	# (bow foredeck, outer bridge wings, or aft helideck clear of SAR-01 rotor R=6.45m around z=28.94).
 	if _is_walking_onboard and _cic_station.is_empty() and not _is_local_pos_indoors(_onboard_local_pos):
-		return _onboard_local_pos + Vector3(0.0, 1.35, 0.0)
-	return Vector3(0.0, 5.20, 21.80)
+		var p := _onboard_local_pos
+		var clear_bow := p.z <= -22.2
+		var clear_wing := p.y >= 11.0 and absf(p.x) >= 5.05
+		var heli_dist := Vector2(p.x, p.z - 28.94).length()
+		var clear_helideck := p.z >= 20.5 and p.z <= 37.5 and heli_dist >= 7.20
+		if clear_bow or clear_wing or clear_helideck:
+			return p + Vector3(0.0, 1.55, 0.0)
+	# Default open-sky starboard helideck apron pad: clear of aft boat-deck overhang (z <= 19.85)
+	# and 1.95m clear of SAR-01 rotor disc (Y = 8.32m, z = 22.49..35.39)!
+	return Vector3(3.60, 6.20, 21.35)
 
 
 func set_drone_remote_handover(active: bool) -> void:
@@ -3873,6 +4039,13 @@ func set_touch_rudder(rudder_in: float) -> void:
 
 
 func set_hud(hud: Node) -> void:
+	if _hud_ref != null and is_instance_valid(_hud_ref) and _hud_ref != hud:
+		if _hud_ref.has_signal("action_pressed") and _hud_ref.is_connected("action_pressed", trigger_action):
+			_hud_ref.disconnect("action_pressed", trigger_action)
+		if _hud_ref.has_signal("throttle_selected") and _hud_ref.is_connected("throttle_selected", set_throttle_override):
+			_hud_ref.disconnect("throttle_selected", set_throttle_override)
+		if _hud_ref.has_signal("rudder_changed") and _hud_ref.is_connected("rudder_changed", set_touch_rudder):
+			_hud_ref.disconnect("rudder_changed", set_touch_rudder)
 	_hud_ref = hud
 	if _hud_ref != null and is_instance_valid(_hud_ref):
 		if _hud_ref.has_signal("action_pressed") and not _hud_ref.is_connected("action_pressed", trigger_action):
@@ -3973,14 +4146,16 @@ func trigger_action(action_id: String) -> void:
 		"wc_toggle_both":
 			toggle_water_cannon_side("both")
 		"fire_76mm":
-			fire_76mm()
+			if not _is_photo_mode_open():
+				fire_76mm()
 		"exit_cic_station":
 			exit_cic_station()
 			return
 		"autocannon", "fire_23mm":
-			_firing_burst_remaining = mini(_firing_burst_remaining + 6, 12)
-			if _is_walking_onboard and _cic_station.is_empty():
-				vessel_announcement.emit("[HẠM ĐỘI] Hai tháp Pháo Hải Quân 23mm khai hỏa loạt đạn cảnh cáo!")
+			if not _is_photo_mode_open():
+				_firing_burst_remaining = mini(_firing_burst_remaining + 6, 12)
+				if _is_walking_onboard and _cic_station.is_empty():
+					vessel_announcement.emit("[HẠM ĐỘI] Hai tháp Pháo Hải Quân 23mm khai hỏa loạt đạn cảnh cáo!")
 		"heli_patrol":
 			if _sar_heli != null:
 				_sar_heli.command_patrol()
@@ -4088,6 +4263,9 @@ func _execute_onboard_interact() -> void:
 			if not _rope_ladder_deployed:
 				toggle_rope_ladder()
 		"port_rope_ladder_disembark":
+			if absf(_speed_mps) > 2.5:
+				vessel_announcement.emit("[AN TOÀN] Tàu đang chạy %.1f kt — cần giảm tốc dưới 5 kt (< 2.5 m/s) trước khi leo thang dây xuống biển!" % (absf(_speed_mps) * MPS_TO_KNOTS))
+				return
 			_use_pending_exit_override = true
 			_pending_exit_override_pos = get_rope_ladder_water_world_pos()
 			vessel_announcement.emit("[HẠM ĐỘI] Thủ Trưởng leo thang dây mạn trái rời tàu CSB 8002 xuống biển!")
@@ -4222,18 +4400,138 @@ func get_save_state() -> Dictionary:
 	}
 
 
+func _reset_all_weapons_pools_and_fx() -> void:
+	_gun76_cooldown = 0.0
+	_gun76_recoil_z = 0.0
+	_gun76_flash_timer = 0.0
+	if _turret_76mm_barrel != null and is_instance_valid(_turret_76mm_barrel):
+		_turret_76mm_barrel.position.z = 0.0
+	if _gun76_flash_mesh != null and is_instance_valid(_gun76_flash_mesh):
+		_gun76_flash_mesh.visible = false
+
+	_firing_burst_remaining = 0
+	_fire_cooldown = 0.0
+	_cic_23mm_holding = false
+	_flash_left_timer = 0.0
+	_flash_right_timer = 0.0
+	if _flash_left_mesh != null and is_instance_valid(_flash_left_mesh):
+		_flash_left_mesh.visible = false
+	if _flash_right_mesh != null and is_instance_valid(_flash_right_mesh):
+		_flash_right_mesh.visible = false
+
+	_shell76_next_idx = 0
+	for sh in _shell76_pool:
+		sh["active"] = false
+		sh["age"] = 0.0
+		var smi: Node3D = sh.get("node") as Node3D
+		if smi != null and is_instance_valid(smi):
+			smi.visible = false
+
+	_splash76_next_idx = 0
+	for sp76 in _splash76_pool:
+		sp76["active"] = false
+		sp76["age"] = 0.0
+		var r76: Node3D = sp76.get("node") as Node3D
+		if r76 != null and is_instance_valid(r76):
+			r76.visible = false
+
+	_tracer_next_idx = 0
+	for tr in _tracer_pool:
+		tr["active"] = false
+		tr["age"] = 0.0
+		var tmi: Node3D = tr.get("node") as Node3D
+		if tmi != null and is_instance_valid(tmi):
+			tmi.visible = false
+
+	_splash_next_idx = 0
+	for sp in _splash_pool:
+		sp["active"] = false
+		sp["age"] = 0.0
+		var sr: Node3D = sp.get("node") as Node3D
+		if sr != null and is_instance_valid(sr):
+			sr.visible = false
+
+	_wc_active_l = false
+	_wc_active_r = false
+	_wc_independent_lock_l = false
+	_wc_independent_lock_r = false
+	_wc_control_side = "both"
+	_wc_yaw_l = 0.0
+	_wc_pitch_l = 0.30
+	_wc_yaw_r = 0.0
+	_wc_pitch_r = 0.30
+	if _wc_mesh_l != null:
+		_wc_mesh_l.clear_surfaces()
+	if _wc_mesh_r != null:
+		_wc_mesh_r.clear_surfaces()
+	if _wc_mi_l != null and is_instance_valid(_wc_mi_l):
+		_wc_mi_l.visible = false
+	if _wc_mi_r != null and is_instance_valid(_wc_mi_r):
+		_wc_mi_r.visible = false
+	if _wc_mist_l != null and is_instance_valid(_wc_mist_l):
+		_wc_mist_l.emitting = false
+		_wc_mist_l.visible = false
+	if _wc_mist_r != null and is_instance_valid(_wc_mist_r):
+		_wc_mist_r.emitting = false
+		_wc_mist_r.visible = false
+	if _bow_spray_l != null and is_instance_valid(_bow_spray_l):
+		_bow_spray_l.emitting = false
+		_bow_spray_l.visible = false
+	if _bow_spray_r != null and is_instance_valid(_bow_spray_r):
+		_bow_spray_r.emitting = false
+		_bow_spray_r.visible = false
+	if _wake_root != null and is_instance_valid(_wake_root):
+		_wake_root.visible = false
+
+	_is_walking_onboard = false
+	_cic_station = ""
+	_drone_remote_paused = false
+	_xo_temp_hold_active = false
+	_in_engine_room = false
+	_cam_mode = 0
+	_active_onboard_prompt = ""
+	_active_onboard_action = ""
+	_touch_move = Vector2.ZERO
+	_touch_rudder = 0.0
+	_use_throttle_override = false
+	_throttle_override = 0.0
+	_port_davit_cables_active = false
+	var spawn_v: Variant = _interact_points.get("walk_spawn", Vector3(0.0, 11.40, -5.0))
+	if spawn_v is Vector3:
+		_onboard_local_pos = spawn_v as Vector3
+	_onboard_local_yaw = 0.0
+	_onboard_local_pitch = -0.04
+	if _walk_cam != null and is_instance_valid(_walk_cam):
+		_walk_cam.far = WALK_CAM_FAR_NORMAL
+
+
 func restore_save_state(data: Dictionary) -> void:
 	_use_pending_exit_override = false
+	_reset_all_weapons_pools_and_fx()
 	if data.is_empty():
+		autopilot_mission = false
+		_ap_mode = ""
+		_ap_phase = 0
+		_ap_wp_idx = 0
+		_ap_timer = 0.0
+		_ap_route.clear()
+		_ap_mission_label = "Neo Cầu Cảng 3"
+		_rescue_arrival_announced = false
 		_set_moored_at_berth(true)
+		_prev_world_pos = BERTH_POS
+		_world_vel = Vector3.ZERO
 		_rope_ladder_deployed = false
 		if _port_rope_ladder_mesh != null and is_instance_valid(_port_rope_ladder_mesh):
 			_port_rope_ladder_mesh.visible = false
 		_port_davit_deployed = false
+		_port_davit_cables_active = false
 		_port_davit_swing_t = 0.0
 		_apply_port_davit_pose()
 		if _sar_heli != null:
 			_sar_heli.restore_save_state({})
+		_sync_lod_visibility()
+		_refresh_active_camera_and_lights()
+		_sync_transform_and_wake(0.016)
 		return
 
 	var pv: Variant = data.get("pos")
@@ -4244,19 +4542,8 @@ func restore_save_state(data: Dictionary) -> void:
 	_cam_follow_yaw = _yaw
 	_speed_mps = 0.0
 	_rudder = 0.0
-	_touch_rudder = 0.0
-	_use_throttle_override = false
-	_throttle_override = 0.0
-	_cic_station = ""
-	_cic_23mm_holding = false
-	_drone_remote_paused = false
-	_xo_temp_hold_active = false
-	_in_engine_room = false
-	_wc_active_l = false
-	_wc_active_r = false
-	_wc_independent_lock_l = false
-	_wc_independent_lock_r = false
-	_firing_burst_remaining = 0
+	_world_vel = Vector3.ZERO
+	_rescue_arrival_announced = false
 
 	autopilot_mission = bool(data.get("autopilot", false))
 	_ap_mode = str(data.get("ap_mode", ""))
@@ -4302,5 +4589,9 @@ func restore_save_state(data: Dictionary) -> void:
 	if _port_rope_ladder_mesh != null and is_instance_valid(_port_rope_ladder_mesh):
 		_port_rope_ladder_mesh.visible = _rope_ladder_deployed
 	_port_davit_deployed = bool(data.get("port_davit_deployed", false))
+	_port_davit_cables_active = false
 	_port_davit_swing_t = 1.0 if _port_davit_deployed else 0.0
 	_apply_port_davit_pose()
+	_sync_lod_visibility()
+	_refresh_active_camera_and_lights()
+	_sync_transform_and_wake(0.016)

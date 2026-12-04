@@ -59,6 +59,7 @@ static var _cached_prop_mesh: ArrayMesh = null
 static var _cached_rudder_mesh: ArrayMesh = null
 static var _cached_wheel_mesh: ArrayMesh = null
 static var _cached_eot_lever_mesh: ArrayMesh = null
+static var _cached_occluder: ArrayOccluder3D = null
 
 static var _cached_hull_mat: StandardMaterial3D = null
 static var _cached_interior_mat: StandardMaterial3D = null
@@ -275,8 +276,14 @@ static func build_vessel(parent: Node3D) -> Dictionary:
 	interior_mi.name = "CSB_BridgeInterior"
 	interior_mi.mesh = _get_or_build_interior_mesh()
 	interior_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	interior_mi.visibility_range_end = 75.0
+	interior_mi.visibility_range_end = 58.0
 	model_root.add_child(interior_mi)
+
+	# 3B. Hardware OccluderInstance3D (strict CW outward ArrayOccluder3D for hull, superstructure & enclosed bulkheads)
+	var occluder_inst := OccluderInstance3D.new()
+	occluder_inst.name = "CSB8002Occluder"
+	occluder_inst.occluder = _get_or_build_occluder()
+	model_root.add_child(occluder_inst)
 
 	var bridge_controls_group := Node3D.new()
 	bridge_controls_group.name = "BridgeControlsGroup"
@@ -294,12 +301,13 @@ static func build_vessel(parent: Node3D) -> Dictionary:
 	lower_int_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	lower_interior_group.add_child(lower_int_mi)
 
-	# 4. Panoramic 360-deg Reverse-Raked Anti-Glare Bridge Glass & Porthole Windows (1 DC)
+	# 4. Panoramic 360-deg Reverse-Raked Anti-Glare Bridge Glass & Porthole Windows (1 DC, no_batch protected)
 	var glass_mi := MeshInstance3D.new()
 	glass_mi.name = "CSB_BridgeAndPortholeGlass"
+	glass_mi.set_meta("no_batch", true)
 	glass_mi.mesh = _get_or_build_glass_mesh()
 	glass_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	glass_mi.visibility_range_end = 900.0
+	glass_mi.visibility_range_end = 550.0
 	model_root.add_child(glass_mi)
 
 	# 5. Glowing Damen IBS Bridge Displays (6 MFD + Dual Radar + Overhead Console + Paper Chart = 1 DC) & Lower CIC/ECR Screens
@@ -321,7 +329,7 @@ static func build_vessel(parent: Node3D) -> Dictionary:
 	emissive_mi.name = "CSB_EmissiveLights"
 	emissive_mi.mesh = _get_or_build_emissive_mesh()
 	emissive_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	emissive_mi.visibility_range_end = 950.0
+	emissive_mi.visibility_range_end = 680.0
 	model_root.add_child(emissive_mi)
 
 	var lower_emissive_mi := MeshInstance3D.new()
@@ -334,7 +342,7 @@ static func build_vessel(parent: Node3D) -> Dictionary:
 	var flag: MeshInstance3D = WorldBuilderUtils.add_vietnam_flag(model_root, Vector3(0.0, 24.85, -3.55), 2.30, 1.54, false)
 	flag.name = "CSB_MastVietnamFlag"
 	flag.rotation.y = -PI * 0.5
-	flag.visibility_range_end = 680.0
+	flag.visibility_range_end = 480.0
 
 	# 8A. Bow 76mm Stealth Naval Gun Turret at (0.0, 5.88, -26.20) (+2 DC total: Cupola + 4.1m Recoiling Barrel)
 	var t76: Dictionary = _spawn_76mm_turret(model_root, Vector3(0.0, 5.88, -26.20))
@@ -367,7 +375,7 @@ static func build_vessel(parent: Node3D) -> Dictionary:
 		r_mi.name = "%s_Mesh" % str(rp[0])
 		r_mi.mesh = _get_or_build_radar_mesh()
 		r_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		r_mi.visibility_range_end = 820.0
+		r_mi.visibility_range_end = 560.0
 		r_piv.add_child(r_mi)
 		radars.append(r_piv)
 
@@ -532,7 +540,7 @@ static func build_vessel(parent: Node3D) -> Dictionary:
 		{"id": "stairs_cic_lower",    "min_x": -3.80, "max_x": -2.20, "z_a": -2.20, "y_a":  5.20, "z_b":  1.45, "y_b":  1.90},
 		{"id": "stairs_bridge_cic",   "min_x":  1.85, "max_x":  3.65, "z_a": -2.25, "y_a":  8.40, "z_b":  1.50, "y_b":  5.20},
 		{"id": "stairs_deck2_bridge", "min_x":  1.82, "max_x":  3.18, "z_a": -3.20, "y_a":  8.40, "z_b": -5.55, "y_b": 11.40},
-		{"id": "stairs_aft_helideck", "min_x": -1.30, "max_x":  1.30, "z_a": 16.00, "y_a":  5.20, "z_b": 19.05, "y_b":  4.60},
+		{"id": "stairs_aft_helideck", "min_x": -0.96, "max_x":  0.96, "z_a": 16.00, "y_a":  5.20, "z_b": 19.05, "y_b":  4.60},
 	]
 
 	var walk_blockers: Array[Dictionary] = [
@@ -603,6 +611,7 @@ static func build_vessel(parent: Node3D) -> Dictionary:
 
 	return {
 		"model_root": model_root,
+		"bridge_interior_mi": interior_mi,
 		"bridge_controls_group": bridge_controls_group,
 		"lower_interior_group": lower_interior_group,
 		"deck_crew_group": deck_crew_group,
@@ -757,7 +766,7 @@ static func _spawn_76mm_turret(parent: Node3D, pos: Vector3) -> Dictionary:
 	cupola_mi.name = "Turret76mmCupola"
 	cupola_mi.mesh = _get_or_build_turret76_cupola_mesh()
 	cupola_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	cupola_mi.visibility_range_end = 920.0
+	cupola_mi.visibility_range_end = 650.0
 	yaw_piv.add_child(cupola_mi)
 
 	var pitch_piv := Node3D.new()
@@ -775,7 +784,7 @@ static func _spawn_76mm_turret(parent: Node3D, pos: Vector3) -> Dictionary:
 	barrel_mi.name = "Turret76mmBarrelMesh"
 	barrel_mi.mesh = _get_or_build_turret76_barrel_mesh()
 	barrel_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	barrel_mi.visibility_range_end = 920.0
+	barrel_mi.visibility_range_end = 650.0
 	barrel_piv.add_child(barrel_mi)
 
 	var muzzle := Node3D.new()
@@ -803,7 +812,7 @@ static func _spawn_port_davit_crane(parent: Node3D) -> Dictionary:
 	arm_fwd_mi.name = "PortDavitArmFwd_Mesh"
 	arm_fwd_mi.mesh = _get_or_build_port_davit_arm_mesh()
 	arm_fwd_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	arm_fwd_mi.visibility_range_end = 520.0
+	arm_fwd_mi.visibility_range_end = 320.0
 	arm_fwd.add_child(arm_fwd_mi)
 
 	var cable_fwd := Node3D.new()
@@ -815,7 +824,7 @@ static func _spawn_port_davit_crane(parent: Node3D) -> Dictionary:
 	cable_fwd_mi.name = "PortDavitCableFwd_Mesh"
 	cable_fwd_mi.mesh = _get_or_build_port_davit_cable_mesh()
 	cable_fwd_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	cable_fwd_mi.visibility_range_end = 420.0
+	cable_fwd_mi.visibility_range_end = 240.0
 	cable_fwd.add_child(cable_fwd_mi)
 
 	var arm_aft := Node3D.new()
@@ -826,7 +835,7 @@ static func _spawn_port_davit_crane(parent: Node3D) -> Dictionary:
 	arm_aft_mi.name = "PortDavitArmAft_Mesh"
 	arm_aft_mi.mesh = _get_or_build_port_davit_arm_mesh()
 	arm_aft_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	arm_aft_mi.visibility_range_end = 520.0
+	arm_aft_mi.visibility_range_end = 320.0
 	arm_aft.add_child(arm_aft_mi)
 
 	var cable_aft := Node3D.new()
@@ -838,7 +847,7 @@ static func _spawn_port_davit_crane(parent: Node3D) -> Dictionary:
 	cable_aft_mi.name = "PortDavitCableAft_Mesh"
 	cable_aft_mi.mesh = _get_or_build_port_davit_cable_mesh()
 	cable_aft_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	cable_aft_mi.visibility_range_end = 420.0
+	cable_aft_mi.visibility_range_end = 240.0
 	cable_aft.add_child(cable_aft_mi)
 
 	# Non-blocking control box anchor at (-4.60, 4.65, 5.10); box housing & LEDs batched in ExteriorHull + EmissiveLights (+0 DC)
@@ -866,7 +875,7 @@ static func _spawn_23mm_turret(parent: Node3D, turret_name: String, pos: Vector3
 	yaw_mi.name = "%s_Carriage" % turret_name
 	yaw_mi.mesh = _get_or_build_turret_yaw_mesh()
 	yaw_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	yaw_mi.visibility_range_end = 780.0
+	yaw_mi.visibility_range_end = 480.0
 	yaw_piv.add_child(yaw_mi)
 
 	var pitch_piv := Node3D.new()
@@ -878,7 +887,7 @@ static func _spawn_23mm_turret(parent: Node3D, turret_name: String, pos: Vector3
 	pitch_mi.name = "%s_Barrels" % turret_name
 	pitch_mi.mesh = _get_or_build_turret_pitch_mesh()
 	pitch_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	pitch_mi.visibility_range_end = 780.0
+	pitch_mi.visibility_range_end = 480.0
 	pitch_piv.add_child(pitch_mi)
 
 	var muzzle := Node3D.new()
@@ -904,7 +913,7 @@ static func _spawn_water_cannon(parent: Node3D, cannon_name: String, pos: Vector
 	mon_mi.name = "%s_MonitorMesh" % cannon_name
 	mon_mi.mesh = _get_or_build_water_cannon_mesh()
 	mon_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	mon_mi.visibility_range_end = 780.0
+	mon_mi.visibility_range_end = 420.0
 	pitch_piv.add_child(mon_mi)
 
 	var nozzle := Node3D.new()
@@ -1062,7 +1071,7 @@ static func _spawn_coast_guard_crew(deck_parent: Node3D, lower_parent: Node3D) -
 				0.0,
 				0.525 if is_seated else 0.46
 			)
-			var crew_vis_end: float = 50.0 if (role_id == "cic_officer" or role_id == "medic") else 95.0
+			var crew_vis_end: float = 42.0 if (role_id == "cic_officer" or role_id == "medic") else 78.0
 			_set_vis_range_recursive(npc_node, crew_vis_end)
 		crew_list.append({
 			"role": role_id,
@@ -1103,7 +1112,7 @@ static func _attach_binoculars(rig: Dictionary) -> void:
 	mi.name = "LookoutBinoculars"
 	mi.mesh = m
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	mi.visibility_range_end = 180.0
+	mi.visibility_range_end = 65.0
 	holder.add_child(mi)
 
 
@@ -1124,7 +1133,7 @@ static func _attach_marshalling_wands(rig: Dictionary) -> void:
 		cone.mesh = wm
 		cone.position = Vector3(0.0, 0.21, -0.02)
 		cone.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		cone.visibility_range_end = 220.0
+		cone.visibility_range_end = 65.0
 		holder.add_child(cone)
 
 
@@ -1909,11 +1918,11 @@ static func _get_or_build_hull_mesh() -> ArrayMesh:
 	_add_2tier_railing(st, Vector3(-3.55, 10.42, 15.32), Vector3(3.55, 10.42, 15.32), 0.94, 5, c_rail_metal)
 	_st_strut(st, Vector3(-3.55, 8.45, 15.80), Vector3(-2.10, 10.15, 15.20), 0.14, c_white)
 	_st_strut(st, Vector3( 3.55, 8.45, 15.80), Vector3( 2.10, 10.15, 15.20), 0.14, c_white)
-	# Aft superstructure bulkhead closing Room 2 & Room 3 (z = +16.15, leaving 2.60m central doorway OPEN!)
-	_st_box(st, Vector3(-2.88, 6.50, 16.15), Vector3(3.14, 3.70, 0.28), c_white)
-	_st_box(st, Vector3( 2.88, 6.50, 16.15), Vector3(3.14, 3.70, 0.28), c_white)
-	_st_box(st, Vector3( 0.00, 7.90, 16.15), Vector3(2.80, 0.95, 0.30), c_white)
-	_st_box(st, Vector3( 0.00, 7.50, 16.32), Vector3(2.85, 0.14, 0.24), c_gold_trim)
+	# Aft superstructure bulkhead closing Room 2 & Room 3 (z = +16.15, flush w/ corridor walls x = +-1.00, 0cm corner gap!)
+	_st_box(st, Vector3(-2.725, 6.50, 16.15), Vector3(3.45, 3.70, 0.28), c_white)
+	_st_box(st, Vector3( 2.725, 6.50, 16.15), Vector3(3.45, 3.70, 0.28), c_white)
+	_st_box(st, Vector3( 0.00, 7.90, 16.15), Vector3(2.24, 0.95, 0.30), c_white)
+	_st_box(st, Vector3( 0.00, 7.50, 16.32), Vector3(2.30, 0.14, 0.24), c_gold_trim)
 
 	# --------------------------------------------------------------------------
 	# H. ELEVATED BOAT BAYS: HIGH STARBOARD RHIB (keel Y>=7.20m), PORT DAVIT MOUNTS & UPPER AFT BOATS (Y=8.42m)!
@@ -2124,22 +2133,23 @@ static func _get_or_build_livery_mesh() -> ArrayMesh:
 			0.052
 		)
 
-		# 5. Bold Dark-Navy "CẢNH SÁT BIỂN VIỆT NAM" along narrowed 8.90m superstructure upper fascia (x = +-4.50)
+		# 5. Bold Dark-Navy "CẢNH SÁT BIỂN VIỆT NAM" placed cleanly forward of Port/Stbd Davit bay (z = -8.60..+4.00, Y = 7.45..8.22)
+		#    Zero obstruction from Port/Stbd RHIBs (z >= 4.40), Davit arms (z >= 5.65) or CIC doorway jambs (Y <= 7.44)!
 		var sx_sup: float = side_sign * 4.50
 		var u0_e: float = 4.0 * inv; var u1_e: float = 1020.0 * inv
 		var v0_e: float = 452.0 * inv; var v1_e: float = 572.0 * inv
 		if side_sign > 0.0:
 			_st_uv_quad(
 				st,
-				Vector3(sx_sup, 7.18, 10.50), Vector3(sx_sup, 8.18, 10.50),
-				Vector3(sx_sup, 8.18, -4.50), Vector3(sx_sup, 7.18, -4.50),
+				Vector3(sx_sup, 7.45,  4.00), Vector3(sx_sup, 8.22,  4.00),
+				Vector3(sx_sup, 8.22, -8.60), Vector3(sx_sup, 7.45, -8.60),
 				Vector2(u0_e, v1_e), Vector2(u0_e, v0_e), Vector2(u1_e, v0_e), Vector2(u1_e, v1_e)
 			)
 		else:
 			_st_uv_quad(
 				st,
-				Vector3(sx_sup, 7.18, -4.50), Vector3(sx_sup, 8.18, -4.50),
-				Vector3(sx_sup, 8.18, 10.50), Vector3(sx_sup, 7.18, 10.50),
+				Vector3(sx_sup, 7.45, -8.60), Vector3(sx_sup, 8.22, -8.60),
+				Vector3(sx_sup, 8.22,  4.00), Vector3(sx_sup, 7.45,  4.00),
 				Vector2(u0_e, v1_e), Vector2(u0_e, v0_e), Vector2(u1_e, v0_e), Vector2(u1_e, v1_e)
 			)
 
@@ -2641,7 +2651,7 @@ static func _get_or_build_lower_interior_mesh() -> ArrayMesh:
 	# Ceilings over Rooms 1, 2, 3 (leaving Flight 1 opening x in [1.75..3.75], z in [-2.4..+1.6] OPEN!)
 	_st_box(st, Vector3( 0.00, 8.16, -3.75), Vector3(8.52, 0.14, 2.60), c_ceiling)
 	_st_box(st, Vector3(-1.25, 8.16, -0.45), Vector3(6.02, 0.14, 4.05), c_ceiling)
-	_st_box(st, Vector3( 0.00, 8.16,  8.80), Vector3(8.52, 0.14, 14.55), c_ceiling)
+	_st_box(st, Vector3( 0.00, 8.16,  8.88), Vector3(8.52, 0.14, 14.70), c_ceiling)
 	# Forward CIC bulkhead (z = -5.05) & side interior bulkheads (x = +-4.24, leaving CIC side doors z in [2.10..3.70] OPEN!)
 	_st_box(st, Vector3(0.0, 6.68, -5.05), Vector3(8.56, 3.04, 0.20), c_wall)
 	for side_sign: float in [-1.0, 1.0]:
@@ -2671,6 +2681,13 @@ static func _get_or_build_lower_interior_mesh() -> ArrayMesh:
 		_st_box(st, Vector3(px_w, 7.86, 10.35), Vector3(0.18, 0.68, 1.76), c_wall)  # Doorway header z in [9.50..11.20]
 		_st_box(st, Vector3(px_w, 6.38,  9.50), Vector3(0.22, 2.38, 0.08), c_trim_dk)
 		_st_box(st, Vector3(px_w, 6.38, 11.20), Vector3(0.22, 2.38, 0.08), c_trim_dk)
+
+	# Interior Aft Bulkhead sealing Room 2 (Phong Nghi) & Room 3 (Phong An) at z = +16.04 (0cm corner gap behind galley!)
+	_st_box(st, Vector3(-2.64, 6.68, 16.04), Vector3(3.32, 3.04, 0.20), c_wall)
+	_st_box(st, Vector3( 2.64, 6.68, 16.04), Vector3(3.32, 3.04, 0.20), c_wall)
+	_st_box(st, Vector3( 0.00, 7.86, 16.04), Vector3(2.24, 0.68, 0.22), c_wall)
+	_st_box(st, Vector3(-1.02, 6.38, 16.06), Vector3(0.10, 2.38, 0.28), c_trim_dk)
+	_st_box(st, Vector3( 1.02, 6.38, 16.06), Vector3(0.10, 2.38, 0.28), c_trim_dk)
 
 	# --------------------------------------------------------------------------
 	# ROOM 1: PHONG CIC (Y=5.20) — Sandtable, 76mm / 23mm / Water-Cannon Combat Consoles & SAR-01!
@@ -2785,13 +2802,13 @@ static func _get_or_build_lower_interior_mesh() -> ArrayMesh:
 	_st_box(st, Vector3(3.64, 6.24, 6.72), Vector3(0.84, 2.08, 0.82), c_stainless)  # Galley fridge
 	_st_box(st, Vector3(3.26, 6.36, 7.14), Vector3(0.04, 0.48, 0.04), c_trim_dk)    # Fridge handle
 
-	# AFT WATERTIGHT DOORWAY STEPS (Center Corridor Y=5.20 -> Aft Helideck Y=4.60)
+	# AFT WATERTIGHT DOORWAY STEPS (Center Corridor Y=5.20 -> Aft Helideck Y=4.60, aligned w/ x = +-1.02 jambs)
 	for ai: int in range(5):
 		var au: float = (float(ai) + 0.5) / 5.0
 		var ay: float = lerpf(5.18, 4.62, au)
 		var az: float = lerpf(16.05, 19.05, au)
-		_st_box(st, Vector3(0.0, ay - 0.06, az), Vector3(2.60, 0.12, 0.66), c_step)
-	for rx: float in [-1.32, 1.32]:
+		_st_box(st, Vector3(0.0, ay - 0.06, az), Vector3(2.00, 0.12, 0.66), c_step)
+	for rx: float in [-1.02, 1.02]:
 		_st_strut(st, Vector3(rx, 6.12, 16.05), Vector3(rx, 5.56, 19.05), 0.036, c_rail)
 		_st_box(st, Vector3(rx, 5.10, 19.05), Vector3(0.05, 0.95, 0.05), c_rail)
 
@@ -4459,3 +4476,59 @@ static func _st_strut(st: SurfaceTool, a: Vector3, b: Vector3, half_w: float, co
 	_st_quad(st, a1, b1, b2, a2, col)
 	_st_quad(st, a2, b2, b3, a3, col)
 	_st_quad(st, a3, b3, b0, a0, col)
+
+
+# ==============================================================================
+# HARDWARE OCCLUDER (STRICT CW OUTWARD ArrayOccluder3D FOR HULL & BULKHEADS)
+# ==============================================================================
+
+static func _get_or_build_occluder() -> ArrayOccluder3D:
+	if _cached_occluder != null:
+		return _cached_occluder
+
+	var verts := PackedVector3Array()
+	var indices := PackedInt32Array()
+
+	# 1. Solid exterior hull cores (strictly inside hull lines, outside lower rooms z in [-9.05..+16.85])
+	WorldBuilderUtils.append_occluder_box(verts, indices, Vector3(0.0, 1.35, -21.25), Vector3(6.20, 7.50, 9.50))
+	WorldBuilderUtils.append_occluder_box(verts, indices, Vector3(0.0, 0.85, -12.85), Vector3(10.20, 7.30, 7.30))
+	WorldBuilderUtils.append_occluder_box(verts, indices, Vector3(0.0, -0.68, 3.90), Vector3(11.20, 4.65, 26.20))
+	WorldBuilderUtils.append_occluder_box(verts, indices, Vector3(-5.40, 0.92, 3.90), Vector3(0.85, 7.05, 25.80))
+	WorldBuilderUtils.append_occluder_box(verts, indices, Vector3( 5.40, 0.92, 3.90), Vector3(0.85, 7.05, 25.80))
+	WorldBuilderUtils.append_occluder_box(verts, indices, Vector3(0.0, 1.18, 25.75), Vector3(9.80, 6.55, 17.50))
+	WorldBuilderUtils.append_occluder_box(verts, indices, Vector3(0.0, 1.78, 36.95), Vector3(6.20, 5.35, 4.90))
+
+	# 2. Solid superstructure blocks (Tier-1 gun deck, Tier-2 fwd, Deck 2 support, Bridge roof, Twin funnels)
+	WorldBuilderUtils.append_occluder_box(verts, indices, Vector3(0.0, 5.68, -14.40), Vector3(8.30, 1.47, 9.80))
+	WorldBuilderUtils.append_occluder_box(verts, indices, Vector3(0.0, 6.46, -7.30), Vector3(8.70, 3.43, 4.30))
+	WorldBuilderUtils.append_occluder_box(verts, indices, Vector3(0.0, 9.84, -7.00), Vector3(8.60, 2.86, 2.55))
+	WorldBuilderUtils.append_occluder_box(verts, indices, Vector3(-1.40, 9.84, -3.85), Vector3(5.85, 2.86, 3.55))
+	WorldBuilderUtils.append_occluder_box(verts, indices, Vector3(-2.75, 9.80, 0.10), Vector3(2.65, 2.75, 3.45))
+	WorldBuilderUtils.append_occluder_box(verts, indices, Vector3(0.0, 14.24, -5.72), Vector3(9.20, 0.24, 7.60))
+	WorldBuilderUtils.append_occluder_box(verts, indices, Vector3(-4.23, 10.25, 14.15), Vector3(0.40, 3.30, 3.50))
+	WorldBuilderUtils.append_occluder_box(verts, indices, Vector3( 4.23, 10.25, 14.15), Vector3(0.40, 3.30, 3.50))
+
+	# 3. Thin double-sided opaque bulkhead slabs enclosing Rooms 1-3 (CIC, Rest, Mess; leaves all doorways & Bridge glass open!)
+	for side_sign: float in [-1.0, 1.0]:
+		WorldBuilderUtils.append_occluder_box(verts, indices, Vector3(side_sign * 4.32, 6.55, -1.48), Vector3(0.14, 3.00, 6.95))
+		WorldBuilderUtils.append_occluder_box(verts, indices, Vector3(side_sign * 4.32, 6.55,  9.93), Vector3(0.14, 3.00, 12.25))
+		WorldBuilderUtils.append_occluder_box(verts, indices, Vector3(side_sign * 2.66, 6.60, 16.12), Vector3(3.15, 2.95, 0.14))
+		WorldBuilderUtils.append_occluder_box(verts, indices, Vector3(side_sign * 2.68, 6.68,  6.00), Vector3(3.00, 2.90, 0.12))
+		WorldBuilderUtils.append_occluder_box(verts, indices, Vector3(side_sign * 1.05, 6.68,  7.75), Vector3(0.10, 2.90, 3.35))
+		WorldBuilderUtils.append_occluder_box(verts, indices, Vector3(side_sign * 1.05, 6.68, 13.65), Vector3(0.10, 2.90, 4.75))
+	WorldBuilderUtils.append_occluder_box(verts, indices, Vector3(0.0, 8.24, 8.90), Vector3(8.50, 0.14, 14.35))
+	WorldBuilderUtils.append_occluder_box(verts, indices, Vector3(0.0, 4.82, 8.82), Vector3(8.40, 0.36, 14.35))
+	WorldBuilderUtils.append_occluder_box(verts, indices, Vector3(0.0, 4.58, -5.68), Vector3(9.40, 0.12, 6.45))
+
+	# 4. Lower Deck watertight bulkheads enclosing Room 4 (Logistics) & Room 5 (Engine)
+	WorldBuilderUtils.append_occluder_box(verts, indices, Vector3(0.0, 3.22, -9.05), Vector3(9.50, 2.60, 0.14))
+	WorldBuilderUtils.append_occluder_box(verts, indices, Vector3(0.0, 3.22, 16.85), Vector3(9.50, 2.60, 0.14))
+	WorldBuilderUtils.append_occluder_box(verts, indices, Vector3(-4.82, 3.22, 3.90), Vector3(0.14, 2.60, 25.60))
+	WorldBuilderUtils.append_occluder_box(verts, indices, Vector3( 4.82, 3.22, 3.90), Vector3(0.14, 2.60, 25.60))
+	WorldBuilderUtils.append_occluder_box(verts, indices, Vector3(-2.90, 3.22, 3.60), Vector3(3.70, 2.60, 0.14))
+	WorldBuilderUtils.append_occluder_box(verts, indices, Vector3( 2.90, 3.22, 3.60), Vector3(3.70, 2.60, 0.14))
+
+	var occ := ArrayOccluder3D.new()
+	occ.set_arrays(verts, indices)
+	_cached_occluder = occ
+	return occ

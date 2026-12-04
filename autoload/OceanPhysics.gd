@@ -339,29 +339,42 @@ func _push_out_rect_xz(p: Vector2, x0: float, x1: float, z0: float, z1: float) -
 	return p
 
 
-func _get_offshore_obstacles(is_small_boat: bool, is_shallow_rhib: bool = false) -> Array[Array]:
-	# Each entry: [center: Vector2, rx: float, rz: float]
+const OFFSHORE_OBSTACLES_RHIB: Array[Vector4] = [
+	Vector4(-720.0, -1650.0, 92.0 * 1.07, 62.0 * 1.07), # Song Tu Tay t_min = 1.07
+	Vector4(1320.0,   340.0, 78.0 * 1.07, 50.0 * 1.07), # Sinh Ton t_min = 1.07
+	Vector4(-1350.0, -280.0, 86.0 * 1.07, 56.0 * 1.07), # Nam Yet t_min = 1.07
+	Vector4(1555.0,  1315.0, 19.5,        19.5),        # DK1/15 Block A R = 19.5m (West boat landing!)
+	Vector4(1555.0,  1285.0, 13.5,        13.5),        # DK1/15 Block B pilings
+]
+
+const OFFSHORE_OBSTACLES_SMALL: Array[Vector4] = [
+	Vector4(-720.0, -1650.0, 124.0, 94.0),  # Song Tu Tay + 32m
+	Vector4(1320.0,   340.0, 110.0, 82.0),  # Sinh Ton + 32m
+	Vector4(-1350.0, -280.0, 118.0, 88.0),  # Nam Yet + 32m
+	Vector4(1555.0,  1305.0,  42.0, 48.0),  # DK1/15 Block A+B + ~32m
+]
+
+const OFFSHORE_OBSTACLES_LARGE: Array[Vector4] = [
+	Vector4(-720.0, -1650.0, 152.0, 122.0), # Song Tu Tay + 60m
+	Vector4(1320.0,   340.0, 138.0, 110.0), # Sinh Ton + 60m
+	Vector4(-1350.0, -280.0, 146.0, 116.0), # Nam Yet + 60m
+	Vector4(1555.0,  1305.0,  72.0,  78.0), # DK1/15 Block A+B + ~62m
+]
+
+const LOCK_EXIT_WPS: Array[Vector2] = [
+	Vector2(-248.0, -78.0),
+	Vector2(-285.0, -78.0),
+	Vector2(-322.0, -78.0),
+]
+
+
+func _get_offshore_obstacles(is_small_boat: bool, is_shallow_rhib: bool = false) -> Array[Vector4]:
+	# Each entry: Vector4(center_x, center_z, rx, rz) — zero-allocation const tables!
 	if is_shallow_rhib:
-		return [
-			[Vector2(-720.0, -1650.0), 92.0 * 1.07, 62.0 * 1.07], # Song Tu Tay t_min = 1.07
-			[Vector2(1320.0,   340.0), 78.0 * 1.07, 50.0 * 1.07], # Sinh Ton t_min = 1.07
-			[Vector2(-1350.0, -280.0), 86.0 * 1.07, 56.0 * 1.07], # Nam Yet t_min = 1.07
-			[Vector2(1555.0,  1315.0), 19.5,        19.5],        # DK1/15 Block A R = 19.5m (West boat landing!)
-			[Vector2(1555.0,  1285.0), 13.5,        13.5],        # DK1/15 Block B pilings
-		]
+		return OFFSHORE_OBSTACLES_RHIB
 	if is_small_boat:
-		return [
-			[Vector2(-720.0, -1650.0), 124.0, 94.0],  # Song Tu Tay + 32m
-			[Vector2(1320.0,   340.0), 110.0, 82.0],  # Sinh Ton + 32m
-			[Vector2(-1350.0, -280.0), 118.0, 88.0],  # Nam Yet + 32m
-			[Vector2(1555.0,  1305.0),  42.0, 48.0],  # DK1/15 Block A+B + ~32m
-		]
-	return [
-		[Vector2(-720.0, -1650.0), 152.0, 122.0],     # Song Tu Tay + 60m
-		[Vector2(1320.0,   340.0), 138.0, 110.0],     # Sinh Ton + 60m
-		[Vector2(-1350.0, -280.0), 146.0, 116.0],     # Nam Yet + 60m
-		[Vector2(1555.0,  1305.0),  72.0,  78.0],     # DK1/15 Block A+B + ~62m
-	]
+		return OFFSHORE_OBSTACLES_SMALL
+	return OFFSHORE_OBSTACLES_LARGE
 
 
 ## Clamps any user GPS pin (even inside Truong Sa Island, piers, satellite islands or DK1/15)
@@ -409,10 +422,10 @@ func clamp_marine_destination(raw_target_xz: Vector2, is_small_boat: bool = fals
 			p = _push_out_rect_xz(p, -214.8, -205.2, -118.0, -72.5)   # Fishing Jetty Spur
 
 			# 3. 3 Satellite Islands (t_min = 1.07 right alongside South concrete piers!) & DK1/15 (R = 19.5m West boat landing!)
-			for obs in _get_offshore_obstacles(true, true):
-				var oc: Vector2 = obs[0]
-				var orx: float = obs[1]
-				var orz: float = obs[2]
+			for obs: Vector4 in OFFSHORE_OBSTACLES_RHIB:
+				var oc := Vector2(obs.x, obs.y)
+				var orx: float = obs.z
+				var orz: float = obs.w
 				var d := p - oc
 				var en := Vector2(d.x / orx, d.y / orz)
 				var el := en.length()
@@ -479,10 +492,10 @@ func clamp_marine_destination(raw_target_xz: Vector2, is_small_boat: bool = fals
 				p.x = fx0 - 8.0
 
 		# 4. Push out of 3 Satellite Islands & DK1/15
-		for obs in _get_offshore_obstacles(is_small_boat, false):
-			var oc: Vector2 = obs[0]
-			var orx: float = obs[1]
-			var orz: float = obs[2]
+		for obs: Vector4 in _get_offshore_obstacles(is_small_boat, false):
+			var oc := Vector2(obs.x, obs.y)
+			var orx: float = obs.z
+			var orz: float = obs.w
 			var d := p - oc
 			var en := Vector2(d.x / orx, d.y / orz)
 			var el := en.length()
@@ -518,7 +531,7 @@ func build_safe_marine_route(from_xz: Vector2, raw_target_xz: Vector2, is_small_
 
 	if start_in_lock:
 		if not goal_in_lock:
-			for wp_l: Vector2 in [Vector2(-248.0, -78.0), Vector2(-285.0, -78.0), Vector2(-322.0, -78.0)]:
+			for wp_l: Vector2 in LOCK_EXIT_WPS:
 				if cur.distance_to(wp_l) > 10.0:
 					route.append(wp_l)
 					cur = wp_l
@@ -667,7 +680,7 @@ func _polyline_length(start_p: Vector2, mid: Array[Vector2], end_p: Vector2) -> 
 	return total
 
 
-func _find_offshore_detour(a: Vector2, b: Vector2, obstacles: Array[Array], is_shallow_rhib: bool = false) -> Vector2:
+func _find_offshore_detour(a: Vector2, b: Vector2, obstacles: Array[Vector4], is_shallow_rhib: bool = false) -> Vector2:
 	var ab := b - a
 	var ab_len_sq := ab.length_squared()
 	if ab_len_sq < 4.0:
@@ -675,10 +688,10 @@ func _find_offshore_detour(a: Vector2, b: Vector2, obstacles: Array[Array], is_s
 	var max_t := 0.94 if is_shallow_rhib else 1.0
 	var hit_thresh := 0.92 if is_shallow_rhib else 0.96
 	var clear_pad := 14.0 if is_shallow_rhib else 32.0
-	for obs in obstacles:
-		var oc: Vector2 = obs[0]
-		var orx: float = obs[1]
-		var orz: float = obs[2]
+	for obs: Vector4 in obstacles:
+		var oc := Vector2(obs.x, obs.y)
+		var orx: float = obs.z
+		var orz: float = obs.w
 		var r_max := maxf(orx, orz)
 		var t := clampf((oc - a).dot(ab) / ab_len_sq, 0.0, max_t)
 		var closest := a + ab * t

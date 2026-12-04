@@ -95,6 +95,26 @@ func _exit_tree() -> void:
 		_rotor_audio_3d.stop()
 		_rotor_audio_3d.stream = null
 	_local_rotor_wav = null
+	_ship_ref = null
+	_game_state = null
+	_audio_mgr = null
+	_life_events = null
+	_interior_mgr = null
+	_hull_root = null
+	_main_rotor = null
+	_tail_rotor = null
+	_rotor_blur_disc = null
+	_rotor_blur_mat = null
+	_nav_lamps_root = null
+	_strobe_mat = null
+	_beacon_mat = null
+	_searchlight_cone = null
+	_searchlight_mat = null
+	_hoist_root = null
+	_hoist_cable = null
+	_hoist_basket = null
+	_mat_cg_white = null
+	_mat_cg_orange = null
 
 
 func setup(ship_node: Node3D, pad_local: Vector3 = DEFAULT_PAD_LOCAL) -> void:
@@ -228,7 +248,29 @@ func get_save_state() -> Dictionary:
 
 
 func restore_save_state(data: Dictionary) -> void:
+	_vel = Vector3.ZERO
+	_state_timer = 0.0
+	_patrol_report_timer = 0.0
+	_rescue_resolved_this_sortie = false
+	_has_prev_pad_pos = false
+	_landing_height_offset = 12.0
+	_takeoff_height_offset = 0.0
+	_retract_hoist_immediate()
+
 	if data.is_empty():
+		_pending_mission = "patrol"
+		_patrol_angle = 0.0
+		_rescue_target_xz = DEFAULT_RESCUE_XZ
+		_rescue_target_label = "Tàu cá QNg-918 (-480, 140)"
+		_rotor_rpm = 0.0
+		if _rotor_blur_disc != null:
+			_rotor_blur_disc.visible = false
+		if _nav_lamps_root != null:
+			_nav_lamps_root.visible = false
+		if _searchlight_cone != null:
+			_searchlight_cone.visible = false
+		if _rotor_audio_3d != null and is_instance_valid(_rotor_audio_3d):
+			_rotor_audio_3d.volume_db = -68.0
 		_set_state("parked")
 		_snap_to_ship_pad()
 		return
@@ -241,7 +283,14 @@ func restore_save_state(data: Dictionary) -> void:
 
 	if saved_state == "parked" or saved_state == "spool_up" or saved_state == "landing" or saved_state == "takeoff":
 		_rotor_rpm = 0.0
-		_retract_hoist_immediate()
+		if _rotor_blur_disc != null:
+			_rotor_blur_disc.visible = false
+		if _nav_lamps_root != null:
+			_nav_lamps_root.visible = false
+		if _searchlight_cone != null:
+			_searchlight_cone.visible = false
+		if _rotor_audio_3d != null and is_instance_valid(_rotor_audio_3d):
+			_rotor_audio_3d.volume_db = -68.0
 		_set_state("parked")
 		_snap_to_ship_pad()
 	else:
@@ -252,8 +301,8 @@ func restore_save_state(data: Dictionary) -> void:
 		_cur_pitch = 0.0
 		_cur_roll = 0.0
 		_rotor_rpm = 1.0
-		_retract_hoist_immediate()
-		_set_state(saved_state if saved_state in ["patrol", "rescue_outbound", "rescue_hover", "returning"] else "patrol")
+		var valid_air := (saved_state == "patrol" or saved_state == "rescue_outbound" or saved_state == "rescue_hover" or saved_state == "returning")
+		_set_state(saved_state if valid_air else "patrol")
 		_apply_airborne_pose()
 
 
@@ -663,7 +712,7 @@ func _update_rotors_lights_and_audio(dt: float) -> void:
 
 	# Emissive searchlight cone active during patrol, rescue, and approach (brighter at night/rescue!)
 	if _searchlight_cone != null:
-		var show_cone := _state in ["patrol", "rescue_outbound", "rescue_hover", "returning"]
+		var show_cone := (_state == "patrol" or _state == "rescue_outbound" or _state == "rescue_hover" or _state == "returning")
 		_searchlight_cone.visible = show_cone
 		if show_cone and _searchlight_mat != null:
 			var nf: float = float(_game_state.get("night_factor")) if _game_state != null else 0.0

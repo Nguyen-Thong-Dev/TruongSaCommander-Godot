@@ -42,7 +42,9 @@ const MAX_TILT_RAD: float = deg_to_rad(18.0)
 const MIN_GIMBAL_PITCH_RAD: float = deg_to_rad(-85.0)
 const MAX_GIMBAL_PITCH_RAD: float = deg_to_rad(15.0)
 const LAUNCH_DURATION_SEC: float = 0.85
-const LAUNCH_HOVER_ABOVE_PLAYER_M: float = 3.2
+const LAUNCH_HOVER_ABOVE_PLAYER_M: float = 5.2
+const CARRIER_LAUNCH_MIN_LOCAL_Y: float = 11.4
+const CARRIER_HOVER_INHERIT_RADIUS_M: float = 30.0
 const HAND_FWD_OFFSET_M: float = 1.2
 const HAND_UP_OFFSET_M: float = 1.5
 const ORBIT_RADIUS_M: float = 28.0
@@ -60,10 +62,13 @@ const SCENIC_ALT_MIN_M: float = 55.0
 const SCENIC_ALT_MAX_M: float = 85.0
 const SCENIC_SPLINE_SAMPLES: int = 120
 const RTH_TRANSIT_CLEARANCE_M: float = 22.0
-const CARRIER_RTH_MIN_TRANSIT_ALT_M: float = 28.0
+const CARRIER_RTH_MIN_TRANSIT_ALT_M: float = 34.0
 const CARRIER_RTH_PURSUIT_SPEED_MPS: float = 24.0
 const CARRIER_RTH_RECOVER_DIST_M: float = 1.05
-const RTH_SKIP_CLIMB_HORIZ_M: float = 4.5
+const RTH_SKIP_CLIMB_HORIZ_M: float = 2.2
+const RTH_FAILSAFE_SEC: float = 60.0
+const RTH_ROOF_STOW_MAX_DIST_M: float = 8.0
+const CARRIER_LANDING_EXCLUDE_DIST_M: float = 6.0
 const LOOK_SENS_RAD_PER_PX: float = 0.0046
 const KEY_LOOK_YAW_SPEED: float = 1.65
 const KEY_LOOK_PITCH_SPEED: float = 1.15
@@ -116,6 +121,10 @@ var _player_ref: Node3D = null
 var _carrier_node: Node3D = null
 var _carrier_local_pad: Vector3 = Vector3.ZERO
 var _carrier_exclude_rids: Array[RID] = []
+var _carrier_rids_excluded_active: bool = false
+var _prev_carrier_pad_world: Vector3 = Vector3.ZERO
+var _has_prev_carrier_pad: bool = false
+var _carrier_pad_vel: Vector3 = Vector3.ZERO
 var _ocean_physics: Node = null
 var _game_state: Node = null
 var _ray_query: PhysicsRayQueryParameters3D = null
@@ -277,8 +286,8 @@ func deploy_from_carrier(player: Node3D, carrier: Node3D, local_pad: Vector3) ->
 	_carrier_node = carrier
 	_carrier_local_pad = local_pad
 	_carrier_exclude_rids = _collect_carrier_rids(carrier)
-	if _ray_query != null:
-		_ray_query.exclude = _carrier_exclude_rids
+	_carrier_rids_excluded_active = false
+	_sync_carrier_ray_exclude(true)
 
 	if _state != DroneState.STOWED:
 		_sync_active_camera()
@@ -289,13 +298,18 @@ func deploy_from_carrier(player: Node3D, carrier: Node3D, local_pad: Vector3) ->
 	_launch_home_pos = pad_world
 	_launch_home_fwd = cfwd
 	_launch_start_pos = pad_world
+	var cvel := _get_carrier_velocity()
+	_prev_carrier_pad_world = pad_world
+	_has_prev_carrier_pad = true
+	_carrier_pad_vel = cvel
+	# Guarantee launch rises cleanly above Y >= 11.2m (clear of aft boat deck & SAR-01 rotor at Y = 8.32m!)
+	var min_carrier_hover_y := carrier.global_position.y + CARRIER_LAUNCH_MIN_LOCAL_Y
 	var target_hover_y := maxf(
-		pad_world.y + LAUNCH_HOVER_ABOVE_PLAYER_M,
+		maxf(pad_world.y + LAUNCH_HOVER_ABOVE_PLAYER_M, min_carrier_hover_y),
 		_compute_min_altitude(pad_world.x, pad_world.z)
 	)
 	_launch_end_pos = Vector3(pad_world.x, clampf(target_hover_y, MIN_ALTITUDE_FLOOR, MAX_ALTITUDE), pad_world.z)
 
-	var cvel := _get_carrier_velocity()
 	global_position = pad_world
 	_yaw = atan2(-cfwd.x, -cfwd.z)
 	_chassis_pitch = 0.0
@@ -348,7 +362,16 @@ func recall_rth() -> void:
 		_compute_min_altitude(global_position.x, global_position.z),
 		MAX_ALTITUDE
 	)
-	var skip_climb := (horiz_dist <= RTH_SKIP_CLIMB_HORIZ_M) and ((not _has_valid_carrier()) or (global_position.y >= hand_pos.y))
+	var skip_climb := false
+	if _has_valid_carrier():
+		var drone_loc := _carrier_node.to_local(global_position)
+		skip_climb = (
+			horiz_dist <= RTH_SKIP_CLIMB_HORIZ_M
+			and global_position.y >= hand_pos.y + 1.5
+			and drone_loc.z >= 20.5
+		)
+	else:
+		skip_climb = (horiz_dist <= RTH_SKIP_CLIMB_HORIZ_M) and (global_position.y >= hand_pos.y + 1.5)
 	_rth_phase = 2 if skip_climb else 0
 	_rth_timer = 0.0
 	_state = DroneState.RTH
@@ -544,6 +567,14 @@ func _physics_process(delta: float) -> void:
 		return
 	var dt := minf(delta, 0.05)
 	_prev_velocity = _velocity
+	_update_carrier_pad_velocity(dt)
+	var should_exclude_carrier := false
+	if _has_valid_carrier():
+		if _state == DroneState.LAUNCHING:
+			should_exclude_carrier = true
+		elif _state == DroneState.RTH and _rth_phase == 2:
+			should_exclude_carrier = (global_position.distance_to(_get_hand_hover_pos()) < CARRIER_LANDING_EXCLUDE_DIST_M)
+	_sync_carrier_ray_exclude(should_exclude_carrier)
 
 	match _state:
 		DroneState.LAUNCHING:
@@ -603,8 +634,9 @@ func _tick_launching(dt: float) -> void:
 		var pad_world := _carrier_node.to_global(_carrier_local_pad)
 		_launch_home_pos = pad_world
 		_launch_start_pos = pad_world
+		var min_carrier_hover_y := _carrier_node.global_position.y + CARRIER_LAUNCH_MIN_LOCAL_Y
 		var target_hover_y := clampf(
-			maxf(pad_world.y + LAUNCH_HOVER_ABOVE_PLAYER_M, _compute_min_altitude(pad_world.x, pad_world.z)),
+			maxf(maxf(pad_world.y + LAUNCH_HOVER_ABOVE_PLAYER_M, min_carrier_hover_y), _compute_min_altitude(pad_world.x, pad_world.z)),
 			MIN_ALTITUDE_FLOOR,
 			MAX_ALTITUDE
 		)
@@ -637,11 +669,12 @@ func _tick_launching(dt: float) -> void:
 		if not hit_ceiling:
 			global_position = _launch_end_pos
 		if on_carrier:
-			var cvel := _get_carrier_velocity()
-			_velocity = Vector3(cvel.x, 0.0, cvel.z)
+			var pvel := _get_carrier_pad_world_velocity()
+			_velocity = Vector3(pvel.x, 0.0, pvel.z)
 		else:
 			_velocity = Vector3.ZERO
 		_state = DroneState.MANUAL
+		_sync_carrier_ray_exclude(false)
 
 
 func _tick_manual(dt: float) -> void:
@@ -684,10 +717,19 @@ func _tick_manual(dt: float) -> void:
 
 	_gimbal_yaw_offset_rad = lerp_angle(_gimbal_yaw_offset_rad, 0.0, clampf(dt * 8.0, 0.0, 1.0))
 
-	# Camera/heading-relative horizontal flight velocity
+	# Camera/heading-relative horizontal flight velocity + carrier velocity inheritance when hovering within 30m!
 	var yaw_basis := Basis(Vector3.UP, _yaw)
 	var desired_h := yaw_basis * Vector3(move_x * MAX_HORIZ_SPEED, 0.0, move_z * MAX_HORIZ_SPEED)
 	desired_h.y = 0.0
+
+	var has_carrier_ff := false
+	if _has_valid_carrier():
+		var ship_dist_xz := Vector2(global_position.x - _carrier_node.global_position.x, global_position.z - _carrier_node.global_position.z).length()
+		if ship_dist_xz <= CARRIER_HOVER_INHERIT_RADIUS_M:
+			var pad_v := _get_carrier_pad_world_velocity()
+			var ff_w := clampf(1.0 - maxf(ship_dist_xz - 22.0, 0.0) / 8.0, 0.0, 1.0)
+			desired_h += Vector3(pad_v.x, 0.0, pad_v.z) * ff_w
+			has_carrier_ff = true
 
 	# Soft radial range brake as Flycam approaches 1200m max range from Commander
 	var home := _get_home_pos()
@@ -703,6 +745,8 @@ func _tick_manual(dt: float) -> void:
 
 	var cur_h := Vector3(_velocity.x, 0.0, _velocity.z)
 	var h_rate := HORIZ_ACCEL if desired_h.length_squared() > 0.01 else HORIZ_DECEL
+	if has_carrier_ff:
+		h_rate = maxf(h_rate, 32.0)
 	cur_h = cur_h.move_toward(desired_h, h_rate * dt)
 
 	var desired_vy := climb_in * MAX_VERT_SPEED
@@ -811,8 +855,13 @@ func _tick_rth(dt: float) -> void:
 	_rth_timer += dt
 	var on_carrier := _has_valid_carrier()
 	var hand_pos := _get_hand_hover_pos()
+	# Universal RTH failsafe across ALL 3 phases (0=climb, 1=cruise, 2=descend)
+	if _rth_timer > RTH_FAILSAFE_SEC:
+		global_position = hand_pos
+		_complete_stow_internal(true)
+		return
 	var home_y := _get_home_pos().y
-	var cvel := _get_carrier_velocity() if on_carrier else Vector3.ZERO
+	var cvel := _get_carrier_pad_world_velocity() if on_carrier else Vector3.ZERO
 	var cvel_h := Vector3(cvel.x, 0.0, cvel.z)
 	var min_transit_y := maxf(home_y + RTH_TRANSIT_CLEARANCE_M, CARRIER_RTH_MIN_TRANSIT_ALT_M) if on_carrier else (home_y + RTH_TRANSIT_CLEARANCE_M)
 	_rth_transit_y = clampf(
@@ -822,7 +871,7 @@ func _tick_rth(dt: float) -> void:
 	)
 
 	match _rth_phase:
-		0: # Phase 0: Climb safely to transit altitude (clears CSB 8002 24.8m radar mast!)
+		0: # Phase 0: Climb safely to transit altitude (34.0m clears CSB 8002 28.12m radar mast + storm swell!)
 			var climb_goal := Vector3(global_position.x, _rth_transit_y, global_position.z)
 			if on_carrier:
 				_steer_towards_target_ff(climb_goal, 8.0, MAX_VERT_SPEED, dt, 2.5, cvel_h, 34.0)
@@ -830,7 +879,7 @@ func _tick_rth(dt: float) -> void:
 				_steer_towards_target(climb_goal, 6.0, MAX_VERT_SPEED, dt, 2.5)
 			if global_position.y >= _rth_transit_y - 0.85 or _rth_timer > 6.0:
 				_rth_phase = 1
-		1: # Phase 1: Pursuit & align over moving carrier pad (24 m/s + carrier_vel feedforward!) or Commander
+		1: # Phase 1: Pursuit & align over moving carrier pad (24 m/s + true pad_vel feedforward including omega x r_pad!)
 			var over_home := Vector3(hand_pos.x, _rth_transit_y, hand_pos.z)
 			if on_carrier:
 				_steer_towards_target_ff(over_home, CARRIER_RTH_PURSUIT_SPEED_MPS, MAX_VERT_SPEED, dt, 3.2, cvel_h, 38.0)
@@ -849,7 +898,7 @@ func _tick_rth(dt: float) -> void:
 			var diff := hand_pos - global_position
 			var dist := diff.length()
 			var recover_r := CARRIER_RTH_RECOVER_DIST_M if on_carrier else 0.45
-			if dist <= recover_r or _rth_timer > 75.0:
+			if dist <= recover_r:
 				global_position = hand_pos
 				_complete_stow_internal(true)
 				return
@@ -885,8 +934,17 @@ func _tick_rth(dt: float) -> void:
 						_velocity = Vector3.ZERO
 						blocked_by_roof = true
 			if blocked_by_roof:
-				# Standing under a non-carrier roof/canopy (Market or DK1 overhang) -> stow safely without clipping!
-				_complete_stow_internal(true)
+				if dist < RTH_ROOF_STOW_MAX_DIST_M:
+					# Standing under a canopy/roof within 8.0m -> stow safely without clipping!
+					_complete_stow_internal(true)
+					return
+				# Blocked > 8.0m away from home -> climb clear and re-approach from above!
+				_rth_transit_y = clampf(
+					maxf(_rth_transit_y, global_position.y + 8.0),
+					_compute_min_altitude(global_position.x, global_position.z),
+					MAX_ALTITUDE
+				)
+				_rth_phase = 0
 				return
 			global_position += step_rth
 			var want_yaw := atan2(-_launch_home_fwd.x, -_launch_home_fwd.z)
@@ -1154,8 +1212,45 @@ func _clear_carrier_binding() -> void:
 	_carrier_node = null
 	_carrier_local_pad = Vector3.ZERO
 	_carrier_exclude_rids.clear()
+	_carrier_rids_excluded_active = false
+	_has_prev_carrier_pad = false
+	_carrier_pad_vel = Vector3.ZERO
 	if _ray_query != null:
 		_ray_query.exclude = []
+
+
+func _sync_carrier_ray_exclude(should_exclude: bool) -> void:
+	if _ray_query == null:
+		return
+	var want := should_exclude and not _carrier_exclude_rids.is_empty()
+	if want == _carrier_rids_excluded_active:
+		return
+	_carrier_rids_excluded_active = want
+	_ray_query.exclude = _carrier_exclude_rids if want else []
+
+
+func _update_carrier_pad_velocity(dt: float) -> void:
+	if not _has_valid_carrier():
+		_has_prev_carrier_pad = false
+		_carrier_pad_vel = Vector3.ZERO
+		return
+	var cur_pad_w := _carrier_node.to_global(_carrier_local_pad)
+	if _has_prev_carrier_pad and dt > 0.0001:
+		var raw_vel := (cur_pad_w - _prev_carrier_pad_world) / dt
+		if raw_vel.length() <= 40.0:
+			_carrier_pad_vel = _carrier_pad_vel.lerp(raw_vel, clampf(dt * 12.0, 0.0, 1.0))
+		else:
+			_carrier_pad_vel = _get_carrier_velocity()
+	else:
+		_carrier_pad_vel = _get_carrier_velocity()
+		_has_prev_carrier_pad = true
+	_prev_carrier_pad_world = cur_pad_w
+
+
+func _get_carrier_pad_world_velocity() -> Vector3:
+	if _has_valid_carrier() and _has_prev_carrier_pad:
+		return _carrier_pad_vel
+	return _get_carrier_velocity()
 
 
 func _collect_carrier_rids(carrier: Node3D) -> Array[RID]:
