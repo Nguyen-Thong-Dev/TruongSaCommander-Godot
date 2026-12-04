@@ -18,6 +18,9 @@ signal disembark_requested()
 signal nautical_chart_requested()
 signal walk_mode_changed(is_walking: bool)
 signal gps_pin_needed()
+signal cic_station_selected(station_id: String)
+signal port_davit_toggled(deployed: bool)
+signal rope_ladder_toggled(deployed: bool)
 
 const BUILDER_SCRIPT_PATH: String = "res://scenes/vehicles/csb8002_model_builder.gd"
 const BERTH_POS := Vector3(236.5, 0.0, 58.0)
@@ -62,17 +65,36 @@ const AUTOPILOT_RESCUE_WPS: Array[Vector2] = [
 
 # Dynamic Builder Node & Geometry References
 var _model_root: Node3D = null
+var _bridge_controls_group: Node3D = null
 var _lower_interior_group: Node3D = null
 var _deck_crew_group: Node3D = null
 var _underwater_drive_group: Node3D = null
 var _berth_mooring_root: Node3D = null
 var _lod_vis_accum: float = 0.0
+var _turret_76mm_root: Node3D = null
+var _turret_76mm_yaw: Node3D = null
+var _turret_76mm_pitch: Node3D = null
+var _turret_76mm_barrel: Node3D = null
+var _turret_76mm_muzzle: Node3D = null
 var _turret_left_yaw: Node3D = null
 var _turret_left_pitch: Node3D = null
 var _turret_left_muzzle: Node3D = null
 var _turret_right_yaw: Node3D = null
 var _turret_right_pitch: Node3D = null
 var _turret_right_muzzle: Node3D = null
+var _port_davit_arm_fwd: Node3D = null
+var _port_davit_arm_aft: Node3D = null
+var _port_davit_cable_fwd: Node3D = null
+var _port_davit_cable_aft: Node3D = null
+var _port_davit_control_box: Node3D = null
+var _port_davit_deployed: bool = false
+var _port_davit_swing_t: float = 0.0
+var _port_rope_ladder_mesh: MeshInstance3D = null
+var _rope_ladder_deployed: bool = false
+var _use_pending_exit_override: bool = false
+var _pending_exit_override_pos: Vector3 = Vector3.ZERO
+static var _cached_rope_ladder_mesh: ArrayMesh = null
+static var _cached_rope_ladder_mat: StandardMaterial3D = null
 var _wc_left_yaw: Node3D = null
 var _wc_left_pitch: Node3D = null
 var _wc_left_nozzle: Node3D = null
@@ -227,6 +249,7 @@ func _ready() -> void:
 	_wc_pts_buf.resize(23)
 
 	_build_vessel_visuals_and_mooring()
+	_build_port_rope_ladder()
 	_build_sar_helicopter()
 	_build_cameras()
 	_build_weapon_and_water_systems()
@@ -235,6 +258,7 @@ func _ready() -> void:
 
 	_set_interior_lights_visible(false)
 	_set_moored_at_berth(true)
+	_sync_lod_visibility()
 	_sync_transform_and_wake(0.016)
 
 
@@ -307,6 +331,11 @@ func _init_default_walk_layout() -> void:
 		"bridge_heli_ops": Vector3(0.85, 11.40, -3.05),
 		"heli_ops": Vector3(-1.55, 5.20, 3.60),
 		"gangway_deck": Vector3(5.20, 4.65, -0.50),
+		"port_rope_ladder": Vector3(-5.25, 4.65, -0.50),
+		"port_davit_panel": Vector3(-4.60, 4.65, 5.10),
+		"cic_gun_76mm": Vector3(-2.55, 5.20, -3.35),
+		"cic_gun_23mm": Vector3(-0.15, 5.20, -3.35),
+		"cic_water_cannon": Vector3(2.35, 5.20, 3.35),
 		"bridge_cam": Vector3(1.05, 13.36, -5.35),
 		"walk_spawn": Vector3(0.0, 11.40, -5.00),
 	}
@@ -317,30 +346,47 @@ func _init_default_walk_layout() -> void:
 		{"id": "bridge_wing_l", "min_x": -6.15, "max_x": -3.95, "min_z": -7.15, "max_z": -3.75, "floor_y": 11.40},
 		{"id": "bridge_wing_r", "min_x": 3.95, "max_x": 6.15, "min_z": -7.15, "max_z": -3.75, "floor_y": 11.40},
 		{"id": "deck2_landing", "min_x": 1.75, "max_x": 4.15, "min_z": -3.40, "max_z": -2.15, "floor_y": 8.40},
-		{"id": "cic", "min_x": -4.0, "max_x": 4.0, "min_z": -4.8, "max_z": 6.2, "floor_y": 5.20},
-		{"id": "lounge_medbay", "min_x": -4.0, "max_x": 4.0, "min_z": 5.8, "max_z": 16.3, "floor_y": 5.20},
-		{"id": "helideck", "min_x": -5.6, "max_x": 5.6, "min_z": 19.2, "max_z": 37.5, "floor_y": 4.60},
-		{"id": "port_gangway_deck", "min_x": -5.9, "max_x": -3.6, "min_z": -2.2, "max_z": 8.2, "floor_y": 4.65},
+		{"id": "cic", "min_x": -4.12, "max_x": 4.12, "min_z": -4.90, "max_z": 5.92, "floor_y": 5.20},
+		{"id": "center_corridor", "min_x": -0.96, "max_x": 0.96, "min_z": 5.85, "max_z": 16.05, "floor_y": 5.20},
+		{"id": "rest_room", "min_x": -4.10, "max_x": -1.12, "min_z": 6.22, "max_z": 15.95, "floor_y": 5.20},
+		{"id": "mess_room", "min_x": 1.12, "max_x": 4.10, "min_z": 6.22, "max_z": 15.95, "floor_y": 5.20},
+		{"id": "logistics_room", "min_x": -4.65, "max_x": 4.65, "min_z": -8.85, "max_z": 3.48, "floor_y": 1.90},
+		{"id": "engine_room", "min_x": -4.65, "max_x": 4.65, "min_z": 3.78, "max_z": 16.65, "floor_y": 1.90},
+		{"id": "bow_foredeck_mid", "min_z": -32.70, "max_z": -21.40, "x_half_z_min": 3.65, "x_half_z_max": 5.68, "y_z_min": 6.16, "y_z_max": 5.55},
+		{"id": "port_walkway_mid", "min_x": -5.98, "max_x": -4.50, "min_z": -21.80, "max_z": 19.30, "y_z_min": 5.57, "y_z_max": 4.65},
+		{"id": "stbd_walkway_mid", "min_x": 4.50, "max_x": 5.98, "min_z": -21.80, "max_z": 19.30, "y_z_min": 5.57, "y_z_max": 4.65},
+		{"id": "helideck", "min_x": -5.65, "max_x": 5.65, "min_z": 18.85, "max_z": 37.80, "floor_y": 4.60},
 	]
 	_stairs = [
+		{"id": "stairs_cic_lower", "min_x": -3.80, "max_x": -2.20, "z_a": -2.20, "y_a": 5.20, "z_b": 1.45, "y_b": 1.90},
 		{"id": "bridge_to_cic", "min_x": 1.85, "max_x": 3.65, "z_a": -2.25, "y_a": 8.40, "z_b": 1.50, "y_b": 5.20},
 		{"id": "deck2_to_bridge", "min_x": 1.82, "max_x": 3.18, "z_a": -3.20, "y_a": 8.40, "z_b": -5.55, "y_b": 11.40},
-		{"id": "lounge_to_helideck", "min_x": -1.8, "max_x": 1.8, "z_a": 15.8, "y_a": 5.20, "z_b": 19.7, "y_b": 4.60},
-		{"id": "cic_to_gangway", "min_x": -5.6, "max_x": -3.6, "z_a": 2.0, "y_a": 5.20, "z_b": 0.0, "y_b": 4.65},
+		{"id": "lounge_to_helideck", "min_x": -1.30, "max_x": 1.30, "z_a": 16.00, "y_a": 5.20, "z_b": 19.05, "y_b": 4.60},
 	]
 
 
 func _bind_builder_refs(refs: Dictionary) -> void:
 	_model_root = refs.get("model_root") as Node3D
+	_bridge_controls_group = refs.get("bridge_controls_group") as Node3D
 	_lower_interior_group = refs.get("lower_interior_group") as Node3D
 	_deck_crew_group = refs.get("deck_crew_group") as Node3D
 	_underwater_drive_group = refs.get("underwater_drive_group") as Node3D
+	_turret_76mm_root = refs.get("turret_76mm") as Node3D
+	_turret_76mm_yaw = refs.get("turret_76mm_yaw") as Node3D
+	_turret_76mm_pitch = refs.get("turret_76mm_pitch") as Node3D
+	_turret_76mm_barrel = refs.get("turret_76mm_barrel") as Node3D
+	_turret_76mm_muzzle = refs.get("turret_76mm_muzzle") as Node3D
 	_turret_left_yaw = refs.get("turret_left_yaw") as Node3D
 	_turret_left_pitch = refs.get("turret_left_pitch") as Node3D
 	_turret_left_muzzle = refs.get("turret_left_muzzle") as Node3D
 	_turret_right_yaw = refs.get("turret_right_yaw") as Node3D
 	_turret_right_pitch = refs.get("turret_right_pitch") as Node3D
 	_turret_right_muzzle = refs.get("turret_right_muzzle") as Node3D
+	_port_davit_arm_fwd = refs.get("port_davit_arm_fwd") as Node3D
+	_port_davit_arm_aft = refs.get("port_davit_arm_aft") as Node3D
+	_port_davit_cable_fwd = refs.get("port_davit_cable_fwd") as Node3D
+	_port_davit_cable_aft = refs.get("port_davit_cable_aft") as Node3D
+	_port_davit_control_box = refs.get("port_davit_control_box") as Node3D
 
 	_wc_left_yaw = refs.get("water_cannon_left_yaw") as Node3D
 	_wc_left_pitch = refs.get("water_cannon_left_pitch") as Node3D
@@ -504,6 +550,99 @@ func _build_fallback_mooring_rig() -> void:
 	WorldBuilderUtils.add_box(_berth_mooring_root, Vector3(228.2, 3.72, 58.0), Vector3(4.8, 0.18, 2.0), m_conc, true, false)
 	WorldBuilderUtils.add_box(_berth_mooring_root, Vector3(228.2, 4.25, 57.05), Vector3(4.8, 0.10, 0.10), m_white, false, false)
 	WorldBuilderUtils.add_box(_berth_mooring_root, Vector3(228.2, 4.25, 58.95), Vector3(4.8, 0.10, 0.10), m_white, false, false)
+
+
+func _build_port_rope_ladder() -> void:
+	# Port Side Pilot/Boarding Rope Ladder (+1 DC ONLY when deployed, 0 DC when stowed!)
+	# Located at open port gunwale x = -6.32, z = -0.50, hanging Y = 4.65m -> -0.45m (16 wooden rungs + 2 side ropes)
+	var parent_n: Node3D = _model_root if (_model_root != null and is_instance_valid(_model_root)) else self
+	var mi := MeshInstance3D.new()
+	mi.name = "PortRopeLadderMesh"
+	mi.mesh = _get_or_build_rope_ladder_mesh()
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mi.visibility_range_end = 240.0
+	mi.visible = _rope_ladder_deployed
+	parent_n.add_child(mi)
+	_port_rope_ladder_mesh = mi
+
+
+static func _get_or_build_rope_ladder_mesh() -> ArrayMesh:
+	if _cached_rope_ladder_mesh != null:
+		return _cached_rope_ladder_mesh
+
+	if _cached_rope_ladder_mat == null:
+		var mat := StandardMaterial3D.new()
+		mat.vertex_color_use_as_albedo = true
+		mat.albedo_color = Color.WHITE
+		mat.roughness = 0.84
+		mat.metallic = 0.02
+		mat.metallic_specular = 0.16
+		_cached_rope_ladder_mat = mat
+
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+
+	var c_rope := Color(0.68, 0.60, 0.44)
+	var c_rung := Color(0.48, 0.33, 0.19)
+	var c_knot := Color(0.56, 0.48, 0.34)
+	var lx: float = -6.32
+	var lz: float = -0.50
+	var half_w: float = 0.24
+
+	# 2 Vertical side ropes hanging Y = 4.68m -> -0.45m + inboard gunwale lashings to x = -6.04
+	for dz: float in [-half_w, half_w]:
+		var rz: float = lz + dz
+		_rl_add_box(st, Vector3(lx, 2.115, rz), Vector3(0.044, 5.13, 0.044), c_rope)
+		_rl_add_box(st, Vector3(-6.18, 4.69, rz), Vector3(0.32, 0.045, 0.045), c_rope)
+		_rl_add_box(st, Vector3(-6.04, 4.65, rz), Vector3(0.08, 0.08, 0.08), c_knot)
+
+	# 16 Hardwood rungs evenly spaced from Y = 4.44m down to Y = -0.36m (5.10m ladder span)
+	const RUNG_COUNT: int = 16
+	for i: int in range(RUNG_COUNT):
+		var u: float = float(i) / float(RUNG_COUNT - 1)
+		var ry: float = lerpf(4.44, -0.36, u)
+		_rl_add_box(st, Vector3(lx, ry, lz), Vector3(0.082, 0.036, 0.56), c_rung)
+		_rl_add_box(st, Vector3(lx, ry, lz - half_w), Vector3(0.064, 0.056, 0.062), c_knot)
+		_rl_add_box(st, Vector3(lx, ry, lz + half_w), Vector3(0.064, 0.056, 0.062), c_knot)
+
+	var m: ArrayMesh = st.commit()
+	m.surface_set_material(0, _cached_rope_ladder_mat)
+	_cached_rope_ladder_mesh = m
+	return m
+
+
+static func _rl_add_quad(st: SurfaceTool, p0: Vector3, p1: Vector3, p2: Vector3, p3: Vector3, col: Color) -> void:
+	var n: Vector3 = (p2 - p0).cross(p1 - p0).normalized()
+	if n.length_squared() < 0.0001:
+		n = Vector3.UP
+	st.set_color(col); st.set_normal(n); st.add_vertex(p0)
+	st.set_color(col); st.set_normal(n); st.add_vertex(p1)
+	st.set_color(col); st.set_normal(n); st.add_vertex(p2)
+	st.set_color(col); st.set_normal(n); st.add_vertex(p0)
+	st.set_color(col); st.set_normal(n); st.add_vertex(p2)
+	st.set_color(col); st.set_normal(n); st.add_vertex(p3)
+
+
+static func _rl_add_box(st: SurfaceTool, center: Vector3, size: Vector3, col: Color) -> void:
+	var hx: float = size.x * 0.5
+	var hy: float = size.y * 0.5
+	var hz: float = size.z * 0.5
+	var v: Array[Vector3] = [
+		center + Vector3(-hx, -hy,  hz),
+		center + Vector3(-hx,  hy,  hz),
+		center + Vector3( hx,  hy,  hz),
+		center + Vector3( hx, -hy,  hz),
+		center + Vector3(-hx, -hy, -hz),
+		center + Vector3(-hx,  hy, -hz),
+		center + Vector3( hx,  hy, -hz),
+		center + Vector3( hx, -hy, -hz),
+	]
+	_rl_add_quad(st, v[0], v[1], v[2], v[3], col)
+	_rl_add_quad(st, v[7], v[6], v[5], v[4], col)
+	_rl_add_quad(st, v[3], v[2], v[6], v[7], col)
+	_rl_add_quad(st, v[4], v[5], v[1], v[0], col)
+	_rl_add_quad(st, v[1], v[5], v[6], v[2], col)
+	_rl_add_quad(st, v[4], v[0], v[3], v[7], col)
 
 
 func _build_sar_helicopter() -> void:
@@ -1731,6 +1870,12 @@ func _step_onboard_walk(dt: float, input_blocked: bool) -> void:
 		_walk_cam_pivot.position = _onboard_local_pos + Vector3(0.0, 1.62, 0.0)
 		_walk_cam_pivot.rotation = Vector3(_onboard_local_pitch, _onboard_local_yaw, 0.0)
 
+	_update_interior_lights_for_state()
+	if _bridge_controls_group != null and is_instance_valid(_bridge_controls_group):
+		var want_br_ctrl := _onboard_local_pos.y >= 9.5
+		if _bridge_controls_group.visible != want_br_ctrl:
+			_bridge_controls_group.visible = want_br_ctrl
+
 	_scan_onboard_interact_prompts()
 
 
@@ -1792,16 +1937,35 @@ func _sample_onboard_floor_y(lx: float, lz: float, cur_y: float) -> float:
 	if not is_nan(best_stair_y):
 		return best_stair_y
 
-	# 3. Check walkable flat deck/compartment zones (max vertical tolerance 1.28m prevents deck teleporting!)
+	# 3. Check walkable deck/compartment zones (supports bow sheer slope y_z_min/y_z_max & hull taper x_half_z_min/x_half_z_max!)
 	var best_y := NAN
 	var best_dy := 1.28
 	for wz in _walk_zones:
-		var min_x: float = float(wz.get("min_x", 0.0))
-		var max_x: float = float(wz.get("max_x", 0.0))
 		var min_z: float = float(wz.get("min_z", 0.0))
 		var max_z: float = float(wz.get("max_z", 0.0))
-		if lx >= min_x and lx <= max_x and lz >= min_z and lz <= max_z:
-			var fy: float = float(wz.get("floor_y", 5.20))
+		if lz < min_z or lz > max_z:
+			continue
+		var z_span: float = maxf(max_z - min_z, 0.001)
+		var tz: float = clampf((lz - min_z) / z_span, 0.0, 1.0)
+		var min_x: float
+		var max_x: float
+		if wz.has("x_half_z_min") or wz.has("x_half_z_max"):
+			var xh_min: float = float(wz.get("x_half_z_min", 4.0))
+			var xh_max: float = float(wz.get("x_half_z_max", xh_min))
+			var xh: float = lerpf(xh_min, xh_max, tz)
+			min_x = -xh
+			max_x = xh
+		else:
+			min_x = float(wz.get("min_x", 0.0))
+			max_x = float(wz.get("max_x", 0.0))
+		if lx >= min_x and lx <= max_x:
+			var fy: float
+			if wz.has("y_z_min") or wz.has("y_z_max"):
+				var y_min: float = float(wz.get("y_z_min", float(wz.get("floor_y", 5.20))))
+				var y_max: float = float(wz.get("y_z_max", y_min))
+				fy = lerpf(y_min, y_max, tz)
+			else:
+				fy = float(wz.get("floor_y", 5.20))
 			var dy := absf(fy - cur_y)
 			if dy < best_dy:
 				best_dy = dy
@@ -1842,10 +2006,57 @@ func _scan_onboard_interact_prompts() -> void:
 	var heli_v: Variant = _interact_points.get("heli_ops", Vector3(-1.55, 5.20, 3.60))
 	var heli_p: Vector3 = heli_v as Vector3 if heli_v is Vector3 else Vector3(-1.55, 5.20, 3.60)
 	var d_heli: float = _onboard_local_pos.distance_to(heli_p)
-	if d_heli < 2.85 and absf(_onboard_local_pos.y - heli_p.y) < 1.5 and d_heli < best_d:
+	if d_heli < 2.45 and absf(_onboard_local_pos.y - heli_p.y) < 1.45 and d_heli < best_d:
 		best_d = d_heli
 		_active_onboard_prompt = "[E] Điều Phối Trực Thăng SAR"
 		_active_onboard_action = "onboard_heli_ops"
+
+	# CIC Combat Console Chairs (76mm Main Gun, Twin 23mm, Water Cannons)
+	var g76_v: Variant = _interact_points.get("cic_gun_76mm", Vector3(-2.55, 5.20, -3.35))
+	var g76_p: Vector3 = g76_v as Vector3 if g76_v is Vector3 else Vector3(-2.55, 5.20, -3.35)
+	var d_g76: float = _onboard_local_pos.distance_to(g76_p)
+	if d_g76 < 1.85 and absf(_onboard_local_pos.y - g76_p.y) < 1.40 and d_g76 < best_d:
+		best_d = d_g76
+		_active_onboard_prompt = "[E] Ngồi Ghế Điều Khiển Pháo Hạm 76mm"
+		_active_onboard_action = "cic_gun_76mm"
+
+	var g23_v: Variant = _interact_points.get("cic_gun_23mm", Vector3(-0.15, 5.20, -3.35))
+	var g23_p: Vector3 = g23_v as Vector3 if g23_v is Vector3 else Vector3(-0.15, 5.20, -3.35)
+	var d_g23: float = _onboard_local_pos.distance_to(g23_p)
+	if d_g23 < 1.85 and absf(_onboard_local_pos.y - g23_p.y) < 1.40 and d_g23 < best_d:
+		best_d = d_g23
+		_active_onboard_prompt = "[E] Ngồi Ghế Điều Khiển Pháo 23mm"
+		_active_onboard_action = "cic_gun_23mm"
+
+	var wc_v: Variant = _interact_points.get("cic_water_cannon", Vector3(2.35, 5.20, 3.35))
+	var wc_p: Vector3 = wc_v as Vector3 if wc_v is Vector3 else Vector3(2.35, 5.20, 3.35)
+	var d_wc: float = _onboard_local_pos.distance_to(wc_p)
+	if d_wc < 2.05 and absf(_onboard_local_pos.y - wc_p.y) < 1.40 and d_wc < best_d:
+		best_d = d_wc
+		_active_onboard_prompt = "[E] Ngồi Đài Điều Khiển Vòi Rồng Trái/Phải"
+		_active_onboard_action = "cic_water_cannon"
+
+	# Port Side Davit Crane Control Box at (-4.60, 4.65, 5.10) (R = 2.6m)
+	var dav_v: Variant = _interact_points.get("port_davit_panel", Vector3(-4.60, 4.65, 5.10))
+	var dav_p: Vector3 = dav_v as Vector3 if dav_v is Vector3 else Vector3(-4.60, 4.65, 5.10)
+	var d_dav: float = _onboard_local_pos.distance_to(dav_p)
+	if d_dav < 2.60 and absf(_onboard_local_pos.y - dav_p.y) < 1.55 and d_dav < best_d:
+		best_d = d_dav
+		_active_onboard_prompt = "[E] Bảng Điều Khiển Cần Cẩu Mạn Trái"
+		_active_onboard_action = "port_davit_panel"
+
+	# Port Gunwale Rope Ladder at (-5.25, 4.65, -0.50) (R = 2.6m)
+	var rl_v: Variant = _interact_points.get("port_rope_ladder", Vector3(-5.25, 4.65, -0.50))
+	var rl_p: Vector3 = rl_v as Vector3 if rl_v is Vector3 else Vector3(-5.25, 4.65, -0.50)
+	var d_rl: float = _onboard_local_pos.distance_to(rl_p)
+	if d_rl < 2.60 and absf(_onboard_local_pos.y - rl_p.y) < 1.60 and d_rl < best_d:
+		best_d = d_rl
+		if not _rope_ladder_deployed:
+			_active_onboard_prompt = "[E] Thả Thang Dây Xuống Biển"
+			_active_onboard_action = "port_rope_ladder_deploy"
+		else:
+			_active_onboard_prompt = "[E] Leo Thang Dây Rời Tàu Xuống Biển"
+			_active_onboard_action = "port_rope_ladder_disembark"
 
 	if _is_moored_at_berth:
 		var gang_v: Variant = _interact_points.get("gangway_deck", Vector3(5.20, 4.65, -0.50))
@@ -1867,10 +2078,60 @@ func _sync_player_onboard_transform() -> void:
 		_player_ref.global_transform = self.global_transform * Transform3D(Basis.IDENTITY, helm_p)
 
 
+func _is_local_pos_indoors(p: Vector3) -> bool:
+	# Strict enclosed interior check (prevents 100% of outdoor light leak on Bow, Side Walkways, Bridge Wings & Helideck!)
+	if p.y >= 10.5:
+		return absf(p.x) <= 4.25 and p.z >= -7.2 and p.z <= -1.9
+	if p.y > 8.5 and p.y < 10.5:
+		return p.x >= 1.65 and p.x <= 4.25 and p.z >= -5.65 and p.z <= -1.95
+	if p.y <= 8.5:
+		if p.y >= 4.5 and absf(p.x) > 4.25:
+			return false
+		return absf(p.x) <= 4.75 and p.z >= -9.0 and p.z <= 16.8
+	return false
+
+
 func _set_interior_lights_visible(show_lights: bool) -> void:
 	for ol in _interior_lights:
 		if ol != null and is_instance_valid(ol):
 			ol.visible = show_lights
+
+
+func _update_interior_lights_for_state() -> void:
+	# STRICT INDOOR LIGHT LOCK: Outdoors or in _cam_mode == 0 -> 100% of OmniLight3D OFF!
+	if not _is_controlling:
+		_set_interior_lights_visible(false)
+		return
+	if not _is_walking_onboard:
+		if _cam_mode == 1:
+			for ol in _interior_lights:
+				if ol != null and is_instance_valid(ol):
+					ol.visible = (ol.name == "BridgeInteriorLight")
+		else:
+			_set_interior_lights_visible(false)
+		return
+
+	if not _is_local_pos_indoors(_onboard_local_pos):
+		_set_interior_lights_visible(false)
+		return
+
+	var in_bridge_upper := _onboard_local_pos.y >= 10.0
+	var in_lower_basement := _onboard_local_pos.y < 3.6
+	for ol in _interior_lights:
+		if ol == null or not is_instance_valid(ol):
+			continue
+		if ol.name == "BridgeInteriorLight":
+			ol.visible = in_bridge_upper
+		else:
+			ol.visible = not in_bridge_upper
+			if ol.visible:
+				ol.position.x = 0.0
+				if in_lower_basement:
+					ol.position.y = 3.95
+					ol.position.z = clampf(_onboard_local_pos.z, -6.5, 13.5)
+				else:
+					ol.position.y = 7.65
+					ol.position.z = clampf(_onboard_local_pos.z, -3.0, 12.5)
 
 
 func _refresh_active_camera_and_lights() -> void:
@@ -1881,7 +2142,7 @@ func _refresh_active_camera_and_lights() -> void:
 			_bridge_cam.current = false
 		if _walk_cam != null:
 			_walk_cam.current = false
-		_set_interior_lights_visible(false)
+		_update_interior_lights_for_state()
 		return
 
 	if _is_walking_onboard:
@@ -1891,7 +2152,6 @@ func _refresh_active_camera_and_lights() -> void:
 			_bridge_cam.current = false
 		if _walk_cam != null:
 			_walk_cam.make_current()
-		_set_interior_lights_visible(true)
 	elif _cam_mode == 1:
 		if _chase_cam != null:
 			_chase_cam.current = false
@@ -1899,7 +2159,6 @@ func _refresh_active_camera_and_lights() -> void:
 			_walk_cam.current = false
 		if _bridge_cam != null:
 			_bridge_cam.make_current()
-		_set_interior_lights_visible(true)
 	else:
 		if _bridge_cam != null:
 			_bridge_cam.current = false
@@ -1907,7 +2166,7 @@ func _refresh_active_camera_and_lights() -> void:
 			_walk_cam.current = false
 		if _chase_cam != null:
 			_chase_cam.make_current()
-		_set_interior_lights_visible(false)
+	_update_interior_lights_for_state()
 
 
 func _update_cameras(dt: float) -> void:
@@ -1984,7 +2243,8 @@ func _update_weapons_and_aim(dt: float) -> void:
 	var stow_guns := not can_aim
 	var stow_wc := (not can_aim) and (not _water_cannons_active)
 
-	# Aim twin 23mm autocannons smoothly toward camera ray
+	# Aim bow 76mm naval turret & twin 23mm autocannons smoothly toward camera ray (stowed forward when walking/idle)
+	_aim_pivot_pair(_turret_76mm_yaw, _turret_76mm_pitch, aim_world, dt, 2.35, -0.10, 1.15, stow_guns)
 	_aim_pivot_pair(_turret_left_yaw, _turret_left_pitch, aim_world, dt, 2.35, -0.18, 0.68, stow_guns)
 	_aim_pivot_pair(_turret_right_yaw, _turret_right_pitch, aim_world, dt, 2.35, -0.18, 0.68, stow_guns)
 
@@ -2282,6 +2542,28 @@ func _update_mechanical_subsystems(dt: float, throttle: float) -> void:
 	if _eot_lever_r != null and is_instance_valid(_eot_lever_r):
 		_eot_lever_r.rotation.x = lerpf(_eot_lever_r.rotation.x, target_eot_r, eot_blend)
 
+	# 6. Port Side Davit Crane Smooth Swing-Out Animation (pivots arms from x=-4.52 stowed outboard to x=-8.50!)
+	var dav_target: float = 1.0 if _port_davit_deployed else 0.0
+	if absf(_port_davit_swing_t - dav_target) > 0.001:
+		_port_davit_swing_t = move_toward(_port_davit_swing_t, dav_target, dt * 0.65)
+		_apply_port_davit_pose()
+
+
+func _apply_port_davit_pose() -> void:
+	var s: float = _port_davit_swing_t * _port_davit_swing_t * (3.0 - 2.0 * _port_davit_swing_t)
+	var arm_rot_z: float = s * 1.28
+	var show_cables: bool = _port_davit_swing_t > 0.05
+	var cable_len: float = lerpf(0.60, 6.20, s)
+	if _port_davit_arm_fwd != null and is_instance_valid(_port_davit_arm_fwd):
+		_port_davit_arm_fwd.rotation.z = arm_rot_z
+	if _port_davit_arm_aft != null and is_instance_valid(_port_davit_arm_aft):
+		_port_davit_arm_aft.rotation.z = arm_rot_z
+	for cab: Node3D in [_port_davit_cable_fwd, _port_davit_cable_aft]:
+		if cab != null and is_instance_valid(cab):
+			cab.visible = show_cables
+			cab.rotation.z = -arm_rot_z
+			cab.scale = Vector3(1.0, cable_len, 1.0)
+
 
 func _sync_lod_visibility() -> void:
 	var cam := get_viewport().get_camera_3d()
@@ -2289,11 +2571,13 @@ func _sync_lod_visibility() -> void:
 	if cam != null:
 		dist_sq = cam.global_position.distance_squared_to(global_position)
 	if _lower_interior_group != null and is_instance_valid(_lower_interior_group):
-		_lower_interior_group.visible = _is_controlling
+		_lower_interior_group.visible = _is_controlling and _is_walking_onboard
+	if _bridge_controls_group != null and is_instance_valid(_bridge_controls_group):
+		_bridge_controls_group.visible = _is_controlling and ((not _is_walking_onboard and _cam_mode == 1) or (_is_walking_onboard and _onboard_local_pos.y >= 9.5))
 	if _deck_crew_group != null and is_instance_valid(_deck_crew_group):
 		_deck_crew_group.visible = _is_controlling or (dist_sq <= 45.0 * 45.0)
 	if _underwater_drive_group != null and is_instance_valid(_underwater_drive_group):
-		_underwater_drive_group.visible = (not _is_moored_at_berth) and (dist_sq <= 55.0 * 55.0)
+		_underwater_drive_group.visible = (not _is_moored_at_berth) and (not _is_walking_onboard) and (dist_sq <= 55.0 * 55.0)
 
 
 func _update_crew_animations(dt: float) -> void:
@@ -2448,6 +2732,11 @@ func exit_vehicle() -> Vector3:
 	if not autopilot_mission and pos2.distance_to(Vector2(BERTH_POS.x, BERTH_POS.z)) < 8.0 and absf(_speed_mps) < 1.2:
 		_set_moored_at_berth(true)
 
+	# Honor Port Rope Ladder ocean disembark override so Commander drops directly into the ocean to swim!
+	if _use_pending_exit_override:
+		_use_pending_exit_override = false
+		return _pending_exit_override_pos
+
 	if pos2.distance_to(Vector2(BERTH_POS.x, BERTH_POS.z)) < 58.0:
 		return PIER_EXIT_POS
 	if pos2.x >= 10.0 and pos2.x <= 250.0 and pos2.y >= -18.0 and pos2.y <= 35.0:
@@ -2455,6 +2744,96 @@ func exit_vehicle() -> Vector3:
 	if pos2.distance_to(DK1_CENTER) < 95.0:
 		return Vector3(DK1_CENTER.x + 8.0, 12.25, DK1_CENTER.y + 7.5)
 	return PIER_EXIT_POS
+
+
+# ==============================================================================
+# PORT ROPE LADDER, 76MM TURRET & PORT DAVIT PUBLIC APIS (Wave 2 / Wave 3 Ready)
+# ==============================================================================
+func is_rope_ladder_deployed() -> bool:
+	return _rope_ladder_deployed
+
+
+func toggle_rope_ladder() -> void:
+	_rope_ladder_deployed = not _rope_ladder_deployed
+	if _port_rope_ladder_mesh != null and is_instance_valid(_port_rope_ladder_mesh):
+		_port_rope_ladder_mesh.visible = _rope_ladder_deployed
+	rope_ladder_toggled.emit(_rope_ladder_deployed)
+	if _rope_ladder_deployed:
+		vessel_announcement.emit("[HẠM ĐỘI] Đã thả Thang Dây mạn trái xuống mặt biển! Nhấn [E] để leo xuống biển bơi.")
+	else:
+		vessel_announcement.emit("[HẠM ĐỘI] Đã thu gọn Thang Dây mạn trái lên boong tàu CSB 8002.")
+
+
+func get_rope_ladder_water_world_pos() -> Vector3:
+	return to_global(Vector3(-7.45, -0.55, -0.50))
+
+
+func board_from_rope_ladder(player: Node3D) -> void:
+	_player_ref = player
+	_is_controlling = true
+	_is_walking_onboard = true
+	_cam_mode = 1
+	_use_pending_exit_override = false
+	_touch_move = Vector2.ZERO
+	_touch_rudder = 0.0
+	_orbit_yaw = 0.0
+	_orbit_pitch = -0.20
+	_cam_idle_timer = 0.0
+	_cam_follow_yaw = _yaw
+	_bridge_yaw = 0.0
+	_bridge_pitch = -0.05
+	_onboard_local_pos = Vector3(-5.25, 4.65, -0.50)
+	_onboard_local_yaw = -PI * 0.5
+	_onboard_local_pitch = -0.04
+	if not _rope_ladder_deployed:
+		_rope_ladder_deployed = true
+		if _port_rope_ladder_mesh != null and is_instance_valid(_port_rope_ladder_mesh):
+			_port_rope_ladder_mesh.visible = true
+	_sync_player_onboard_transform()
+	_sync_lod_visibility()
+	_refresh_active_camera_and_lights()
+	walk_mode_changed.emit(true)
+	if _hud_ref != null and is_instance_valid(_hud_ref) and _hud_ref.has_method("show_for_vessel"):
+		_hud_ref.call("show_for_vessel", self)
+	vessel_announcement.emit("[HẠM ĐỘI] Thủ Trưởng đã leo thang dây mạn trái lên boong tàu CSB 8002!")
+
+
+func get_turret_76mm_refs() -> Dictionary:
+	return {
+		"root": _turret_76mm_root,
+		"yaw": _turret_76mm_yaw,
+		"pitch": _turret_76mm_pitch,
+		"barrel": _turret_76mm_barrel,
+		"muzzle": _turret_76mm_muzzle,
+	}
+
+
+func get_port_davit_refs() -> Dictionary:
+	return {
+		"arm_fwd": _port_davit_arm_fwd,
+		"arm_aft": _port_davit_arm_aft,
+		"cable_fwd": _port_davit_cable_fwd,
+		"cable_aft": _port_davit_cable_aft,
+		"control_box": _port_davit_control_box,
+	}
+
+
+func is_port_davit_deployed() -> bool:
+	return _port_davit_deployed
+
+
+func set_port_davit_deployed(deployed: bool) -> void:
+	_port_davit_deployed = deployed
+	port_davit_toggled.emit(_port_davit_deployed)
+
+
+func toggle_port_davit() -> void:
+	_port_davit_deployed = not _port_davit_deployed
+	port_davit_toggled.emit(_port_davit_deployed)
+	if _port_davit_deployed:
+		vessel_announcement.emit("[HẠM ĐỘI] Cần Cẩu Mạn Trái đang vươn ra ngoài mạn tàu (x = -8.50m) sẵn sàng hạ xuồng!")
+	else:
+		vessel_announcement.emit("[HẠM ĐỘI] Cần Cẩu Mạn Trái đang thu gọn về vị trí hành trình an toàn.")
 
 
 func is_player_controlling() -> bool:
@@ -2528,6 +2907,7 @@ func trigger_action(action_id: String) -> void:
 				walk_mode_changed.emit(false)
 			else:
 				_cam_mode = 1 if _cam_mode == 0 else 0
+			_sync_lod_visibility()
 			_refresh_active_camera_and_lights()
 			vessel_announcement.emit("[HẠM ĐỘI] Đã chuyển sang %s!" % ("Buồng Lái Toàn Cảnh 360°" if _cam_mode == 1 else "Góc Nhìn Ngoài Tàu"))
 		"toggle_walk", "walk_mode":
@@ -2547,13 +2927,15 @@ func trigger_action(action_id: String) -> void:
 						_onboard_local_pos = sp
 				_touch_move = Vector2.ZERO
 				_touch_rudder = 0.0
+				_sync_lod_visibility()
 				_refresh_active_camera_and_lights()
 				walk_mode_changed.emit(true)
-				vessel_announcement.emit("[HẠM ĐỘI] Chế độ Đi Trong Tàu CSB 8002! Tự do di chuyển Buồng Lái <-> Cầu Thang <-> CIC <-> Y Tế <-> Sàn Đáp Đuôi Tàu!")
+				vessel_announcement.emit("[HẠM ĐỘI] Chế độ Đi Trong Tàu CSB 8002! Tự do di chuyển 360° Boong Ngoài <-> Buồng Lái <-> CIC <-> Phòng Nghỉ/Ăn <-> Hậu Cần <-> Phòng Máy!")
 			else:
 				_active_onboard_prompt = ""
 				_active_onboard_action = ""
 				_cam_mode = 1
+				_sync_lod_visibility()
 				_refresh_active_camera_and_lights()
 				walk_mode_changed.emit(false)
 				vessel_announcement.emit("[HẠM ĐỘI] Đã quay lại vị trí Cầm Lái tại Buồng Lái 360° CSB 8002!")
@@ -2613,6 +2995,10 @@ func trigger_action(action_id: String) -> void:
 		"horn":
 			_play_ship_horn()
 			vessel_announcement.emit("[HẠM ĐỘI] Tàu CSB 8002 kéo còi chào biển đảo Trường Sa!")
+		"toggle_rope_ladder":
+			toggle_rope_ladder()
+		"toggle_port_davit":
+			toggle_port_davit()
 		"onboard_interact":
 			_execute_onboard_interact()
 		"disembark", "exit":
@@ -2628,6 +3014,7 @@ func _execute_onboard_interact() -> void:
 			_cam_mode = 1
 			_active_onboard_prompt = ""
 			_active_onboard_action = ""
+			_sync_lod_visibility()
 			_refresh_active_camera_and_lights()
 			walk_mode_changed.emit(false)
 			vessel_announcement.emit("[HẠM ĐỘI] Thủ Trưởng đã vào vị trí Cầm Lái Tàu CSB 8002!")
@@ -2651,7 +3038,27 @@ func _execute_onboard_interact() -> void:
 					_sar_heli.command_patrol()
 				else:
 					_sar_heli.command_recall()
+		"cic_gun_76mm":
+			cic_station_selected.emit("gun_76mm")
+			vessel_announcement.emit("[CIC] Đã vào Ghế Điều Khiển Pháo Hạm 76mm mũi tàu! Hệ thống điều khiển hỏa lực sẵn sàng trực chiến.")
+		"cic_gun_23mm":
+			cic_station_selected.emit("gun_23mm")
+			trigger_action("autocannon")
+		"cic_water_cannon":
+			cic_station_selected.emit("water_cannon")
+			trigger_action("water_cannon")
+		"port_davit_panel":
+			toggle_port_davit()
+		"port_rope_ladder_deploy":
+			if not _rope_ladder_deployed:
+				toggle_rope_ladder()
+		"port_rope_ladder_disembark":
+			_use_pending_exit_override = true
+			_pending_exit_override_pos = get_rope_ladder_water_world_pos()
+			vessel_announcement.emit("[HẠM ĐỘI] Thủ Trưởng leo thang dây mạn trái rời tàu CSB 8002 xuống biển!")
+			disembark_requested.emit()
 		"onboard_disembark":
+			_use_pending_exit_override = false
 			disembark_requested.emit()
 
 
@@ -2680,6 +3087,8 @@ func get_vessel_telemetry_dict() -> Dictionary:
 		"heli_airborne": _sar_heli.is_airborne() if _sar_heli != null else false,
 		"onboard_prompt": _active_onboard_prompt if _is_walking_onboard else "",
 		"onboard_action": _active_onboard_action if _is_walking_onboard else "",
+		"rope_ladder_deployed": _rope_ladder_deployed,
+		"port_davit_deployed": _port_davit_deployed,
 		"world_pos": Vector2(global_position.x, global_position.z),
 	}
 
@@ -2722,13 +3131,22 @@ func get_save_state() -> Dictionary:
 		"ap_phase": _ap_phase,
 		"ap_wp_idx": _ap_wp_idx,
 		"ap_label": _ap_mission_label,
+		"rope_ladder_deployed": _rope_ladder_deployed,
+		"port_davit_deployed": _port_davit_deployed,
 		"sar_heli": _sar_heli.get_save_state() if _sar_heli != null else {},
 	}
 
 
 func restore_save_state(data: Dictionary) -> void:
+	_use_pending_exit_override = false
 	if data.is_empty():
 		_set_moored_at_berth(true)
+		_rope_ladder_deployed = false
+		if _port_rope_ladder_mesh != null and is_instance_valid(_port_rope_ladder_mesh):
+			_port_rope_ladder_mesh.visible = false
+		_port_davit_deployed = false
+		_port_davit_swing_t = 0.0
+		_apply_port_davit_pose()
 		if _sar_heli != null:
 			_sar_heli.restore_save_state({})
 		return
@@ -2786,3 +3204,10 @@ func restore_save_state(data: Dictionary) -> void:
 	var hv: Variant = data.get("sar_heli")
 	if _sar_heli != null:
 		_sar_heli.restore_save_state(hv as Dictionary if hv is Dictionary else {})
+
+	_rope_ladder_deployed = bool(data.get("rope_ladder_deployed", false))
+	if _port_rope_ladder_mesh != null and is_instance_valid(_port_rope_ladder_mesh):
+		_port_rope_ladder_mesh.visible = _rope_ladder_deployed
+	_port_davit_deployed = bool(data.get("port_davit_deployed", false))
+	_port_davit_swing_t = 1.0 if _port_davit_deployed else 0.0
+	_apply_port_davit_pose()

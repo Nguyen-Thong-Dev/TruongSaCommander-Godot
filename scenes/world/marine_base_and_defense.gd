@@ -21,6 +21,28 @@ const STOW_SPEED_DEG: float = 18.0
 const S400_NW_POS: Vector3 = Vector3(-221.0, GROUND_Y, -280.0)
 const S400_NE_POS: Vector3 = Vector3(221.0, GROUND_Y, -278.0)
 const BASTION_SE_POS: Vector3 = Vector3(169.0, GROUND_Y, -134.0)
+const SITE_READY_ELEV_DEG: float = 88.5
+const SITE_IDS: PackedStringArray = ["s400_nw", "s400_ne", "bastion_se"]
+const SITE_CRADLE_INDICES: Dictionary = {
+	"s400_nw": [0, 1],
+	"s400_ne": [2, 3],
+	"bastion_se": [4, 5],
+}
+const BASTION_MUZZLES_LOCAL: Array[Vector3] = [
+	Vector3(-0.640, 0.940, -8.520),
+	Vector3( 0.640, 0.940, -8.520),
+]
+const S400_MUZZLES_LOCAL: Array[Vector3] = [
+	Vector3(-0.680, 0.751, -7.913),
+	Vector3( 0.680, 0.751, -7.913),
+	Vector3(-0.560, 1.680, -7.913),
+	Vector3( 0.560, 1.680, -7.913),
+]
+const BUNKER_DOOR_LED_POSITIONS: Array[Vector3] = [
+	Vector3( 162.45, 5.15, -140.50), # bastion_se
+	Vector3(-234.65, 5.35, -268.60), # s400_nw
+	Vector3( 234.65, 5.35, -264.60), # s400_ne
+]
 
 var occluder_boxes: Array[AABB] = []
 
@@ -31,8 +53,10 @@ var _osc_radars: Array[Node3D] = []
 var _osc_base_yaws: PackedFloat32Array = PackedFloat32Array()
 var _osc_phases: PackedFloat32Array = PackedFloat32Array()
 var _osc_speeds: PackedFloat32Array = PackedFloat32Array()
+var _osc_site_times: PackedFloat32Array = PackedFloat32Array([0.0, 0.0])
 var _alert_beacon_mat: StandardMaterial3D = null
 var _station_lamp_mat: StandardMaterial3D = null
+var _bunker_led_mat: StandardMaterial3D = null
 var _welding_arc_mesh: MeshInstance3D = null
 var _welding_particles: GPUParticles3D = null
 var _game_state: Node = null
@@ -41,6 +65,16 @@ var _manual_alert_remaining: float = 0.0
 var _alert_source: String = ""
 var _alert_active: bool = false
 var _current_elev_deg: float = 0.0
+var _site_overrides: Dictionary = {
+	"s400_nw": false,
+	"s400_ne": false,
+	"bastion_se": false,
+}
+var _site_elev_deg: Dictionary = {
+	"s400_nw": 0.0,
+	"s400_ne": 0.0,
+	"bastion_se": 0.0,
+}
 var _anim_t: float = 0.0
 var _osc_t: float = 0.0
 
@@ -165,21 +199,34 @@ func _process(delta: float) -> void:
 			src = "Trực ban thường xuyên"
 		combat_alert_changed.emit(_alert_active, src)
 
-	# 2. Smooth hydraulic launcher canister elevation (0 deg stowed <-> 90 deg vertical launch)
-	var target_deg := 90.0 if _alert_active else 0.0
-	var rate := ELEVATE_SPEED_DEG if target_deg > _current_elev_deg else STOW_SPEED_DEG
-	_current_elev_deg = move_toward(_current_elev_deg, target_deg, rate * delta)
-	var elev_rad := deg_to_rad(_current_elev_deg)
-	for i: int in range(_launcher_cradles.size()):
-		var cradle := _launcher_cradles[i]
-		if cradle != null:
-			cradle.rotation.x = elev_rad
+	# 2. Smooth hydraulic launcher canister elevation per site (0 deg stowed <-> 90 deg vertical launch)
+	var max_elev_deg: float = 0.0
+	for site_id: String in SITE_IDS:
+		var site_active: bool = _alert_active or bool(_site_overrides[site_id])
+		var target_deg: float = 90.0 if site_active else 0.0
+		var cur_deg: float = float(_site_elev_deg[site_id])
+		var rate: float = ELEVATE_SPEED_DEG if target_deg > cur_deg else STOW_SPEED_DEG
+		cur_deg = move_toward(cur_deg, target_deg, rate * delta)
+		_site_elev_deg[site_id] = cur_deg
+		if cur_deg > max_elev_deg:
+			max_elev_deg = cur_deg
+		var elev_rad: float = deg_to_rad(cur_deg)
+		var cradle_ids: Array = SITE_CRADLE_INDICES[site_id]
+		for ci_v: Variant in cradle_ids:
+			var ci: int = int(ci_v)
+			if ci >= 0 and ci < _launcher_cradles.size():
+				var cradle := _launcher_cradles[ci]
+				if cradle != null:
+					cradle.rotation.x = elev_rad
+	_current_elev_deg = max_elev_deg
 
-	# 3. Continuously spin 91N6E Big Bird & Monolit-B radars (faster during combat alert)
-	var radar_mult := 2.1 if _alert_active else 1.0
+	# 3. Continuously spin 91N6E Big Bird & Monolit-B radars (faster during combat alert or site override)
 	for i: int in range(_radars.size()):
 		var rad := _radars[i]
 		if rad != null:
+			var r_site: String = SITE_IDS[i] if i < SITE_IDS.size() else ""
+			var r_active: bool = _alert_active or (not r_site.is_empty() and bool(_site_overrides[r_site]))
+			var radar_mult := 2.1 if r_active else 1.0
 			rad.rotation.y += _radar_speeds[i] * radar_mult * delta
 
 	# 3b. Automatically oscillate/sweep 92N6E Grave Stone X-band fire-control radars
@@ -187,7 +234,13 @@ func _process(delta: float) -> void:
 	for i: int in range(_osc_radars.size()):
 		var osc := _osc_radars[i]
 		if osc != null:
-			osc.rotation.y = _osc_base_yaws[i] + sin(_osc_t * _osc_speeds[i] + _osc_phases[i]) * 0.84
+			var o_site: String = SITE_IDS[i] if i < 2 else ""
+			var o_active: bool = _alert_active or (not o_site.is_empty() and bool(_site_overrides[o_site]))
+			if i < _osc_site_times.size():
+				_osc_site_times[i] += delta * (2.25 if o_active else 1.0)
+				osc.rotation.y = _osc_base_yaws[i] + sin(_osc_site_times[i] * _osc_speeds[i] + _osc_phases[i]) * 0.84
+			else:
+				osc.rotation.y = _osc_base_yaws[i] + sin(_osc_t * _osc_speeds[i] + _osc_phases[i]) * 0.84
 
 	# 4. Flashing red combat-alert beacons (emissive only, 0 OmniLight!)
 	if _alert_beacon_mat != null:
@@ -236,6 +289,72 @@ func get_launcher_elevation_deg() -> float:
 	return _current_elev_deg
 
 
+func _normalize_site_id(site_id: String) -> String:
+	var s := site_id.strip_edges().to_lower()
+	if SITE_CRADLE_INDICES.has(s):
+		return s
+	return ""
+
+
+func set_site_combat_override(site_id: String, elevated: bool) -> void:
+	var key := _normalize_site_id(site_id)
+	if key.is_empty():
+		return
+	_site_overrides[key] = elevated
+
+
+func get_site_combat_override(site_id: String) -> bool:
+	var key := _normalize_site_id(site_id)
+	if key.is_empty():
+		return false
+	return bool(_site_overrides[key])
+
+
+func get_site_elevation_deg(site_id: String) -> float:
+	var key := _normalize_site_id(site_id)
+	if key.is_empty():
+		return 0.0
+	return float(_site_elev_deg[key])
+
+
+func is_site_ready_to_fire(site_id: String) -> bool:
+	return get_site_elevation_deg(site_id) >= SITE_READY_ELEV_DEG
+
+
+func get_site_center_world_pos(site_id: String) -> Vector3:
+	match _normalize_site_id(site_id):
+		"bastion_se":
+			return BASTION_SE_POS
+		"s400_nw":
+			return S400_NW_POS
+		"s400_ne":
+			return S400_NE_POS
+		_:
+			return BASTION_SE_POS
+
+
+func get_tube_muzzle_world_transform(site_id: String, tel_idx: int, tube_idx: int) -> Transform3D:
+	var key := _normalize_site_id(site_id)
+	if key.is_empty():
+		return Transform3D.IDENTITY
+	var cradle_ids: Array = SITE_CRADLE_INDICES[key]
+	var t_clamped: int = clampi(tel_idx, 0, cradle_ids.size() - 1)
+	var c_idx: int = int(cradle_ids[t_clamped])
+	if c_idx < 0 or c_idx >= _launcher_cradles.size():
+		return Transform3D.IDENTITY
+	var cradle := _launcher_cradles[c_idx]
+	if cradle == null or not is_instance_valid(cradle):
+		return Transform3D.IDENTITY
+	var local_muzzle: Vector3
+	if key == "bastion_se":
+		local_muzzle = BASTION_MUZZLES_LOCAL[posmod(tube_idx, BASTION_MUZZLES_LOCAL.size())]
+	else:
+		local_muzzle = S400_MUZZLES_LOCAL[posmod(tube_idx, S400_MUZZLES_LOCAL.size())]
+	var world_xf: Transform3D = cradle.global_transform if cradle.is_inside_tree() else cradle.transform
+	var muzzle_origin: Vector3 = world_xf * local_muzzle
+	return Transform3D(world_xf.basis.orthonormalized(), muzzle_origin)
+
+
 func _init_military_materials() -> void:
 	_m_olive = StandardMaterial3D.new()
 	_m_olive.albedo_color = Color(0.76, 0.84, 0.68)
@@ -274,6 +393,10 @@ func _init_military_materials() -> void:
 	_m_weld_arc.emission = Color(0.72, 0.88, 1.0)
 	_m_weld_arc.emission_energy_multiplier = 5.0
 	_m_weld_arc.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+
+	_bunker_led_mat = StandardMaterial3D.new()
+	_bunker_led_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_bunker_led_mat.albedo_color = Color(0.22, 1.15, 0.48)
 
 
 # ==============================================================================
@@ -1032,6 +1155,21 @@ func _finalize_defense_shared_layers() -> void:
 		lamp_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		lamp_mi.set_meta("no_batch", true)
 		shared.add_child(lamp_mi)
+
+	# 7. Single-DC unshaded green emissive LED strips above the steel doors of all 3 command bunkers (0 lights, 0 colliders!)
+	var st_led := SurfaceTool.new()
+	st_led.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for led_pos: Vector3 in BUNKER_DOOR_LED_POSITIONS:
+		_st_box(st_led, led_pos, Vector3(0.14, 0.14, 1.48), Color.WHITE)
+	var led_mesh: ArrayMesh = st_led.commit()
+	if led_mesh.get_surface_count() > 0:
+		led_mesh.surface_set_material(0, _bunker_led_mat)
+		var led_mi := MeshInstance3D.new()
+		led_mi.name = "BunkerDoorGreenLEDs"
+		led_mi.mesh = led_mesh
+		led_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		led_mi.set_meta("no_batch", true)
+		shared.add_child(led_mi)
 
 	_st_camo_all = null
 	_st_signs_all = null

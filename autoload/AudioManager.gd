@@ -43,6 +43,7 @@ var _indoor_tone_player: AudioStreamPlayer = null
 var _marine_engine_player: AudioStreamPlayer = null
 var _sfx_player: AudioStreamPlayer = null
 var _sfx_secondary: AudioStreamPlayer = null
+var _missile_sfx_player: AudioStreamPlayer = null
 var _footstep_player: AudioStreamPlayer = null
 var _ui_sfx_player: AudioStreamPlayer = null
 
@@ -82,6 +83,12 @@ var _wav_vls_launch: AudioStreamWAV = null
 var _wav_torp_launch: AudioStreamWAV = null
 var _wav_volleyball_hit: AudioStreamWAV = null
 var _wav_curb_bump: AudioStreamWAV = null
+var _wav_cannon_76mm: AudioStreamWAV = null
+var _wav_cold_launch: AudioStreamWAV = null
+var _wav_attitude_thruster: AudioStreamWAV = null
+var _wav_ramjet_ignition: AudioStreamWAV = null
+var _wav_radar_lock: AudioStreamWAV = null
+var _wav_missile_explosion: AudioStreamWAV = null
 
 # Live 3D spatial sources attached to world vehicles/aircraft
 var _jeep_ref: Node = null
@@ -141,7 +148,8 @@ func _exit_tree() -> void:
 		_surf_player, _wind_player, _rain_player, _guitar_loop_player,
 		_foliage_birds_player, _seagull_player, _crickets_player,
 		_pagoda_bell_player, _town_murmur_player, _indoor_tone_player,
-		_marine_engine_player, _sfx_player, _sfx_secondary, _footstep_player, _ui_sfx_player,
+		_marine_engine_player, _sfx_player, _sfx_secondary, _missile_sfx_player,
+		_footstep_player, _ui_sfx_player,
 	]:
 		if is_instance_valid(p):
 			p.stop()
@@ -195,6 +203,12 @@ func _exit_tree() -> void:
 	_wav_torp_launch = null
 	_wav_volleyball_hit = null
 	_wav_curb_bump = null
+	_wav_cannon_76mm = null
+	_wav_cold_launch = null
+	_wav_attitude_thruster = null
+	_wav_ramjet_ignition = null
+	_wav_radar_lock = null
+	_wav_missile_explosion = null
 
 
 func _build_audio_players() -> void:
@@ -261,6 +275,10 @@ func _build_audio_players() -> void:
 	_sfx_secondary.name = "SecondarySfxPlayer"
 	add_child(_sfx_secondary)
 
+	_missile_sfx_player = AudioStreamPlayer.new()
+	_missile_sfx_player.name = "MissileSfxPlayer"
+	add_child(_missile_sfx_player)
+
 	_footstep_player = AudioStreamPlayer.new()
 	_footstep_player.name = "FootstepSfxPlayer"
 	add_child(_footstep_player)
@@ -306,6 +324,12 @@ func _synthesize_all_streams() -> void:
 	_wav_vls_launch = _gen_vls_launch_wav(1.35)
 	_wav_torp_launch = _gen_torpedo_launch_wav(0.95)
 	_wav_volleyball_hit = _gen_volleyball_hit_wav()
+	_wav_cannon_76mm = _gen_cannon_76mm_wav(0.95)
+	_wav_cold_launch = _gen_cold_launch_thump_wav(0.55)
+	_wav_attitude_thruster = _gen_attitude_thruster_wav(0.65)
+	_wav_ramjet_ignition = _gen_ramjet_ignition_wav(2.40)
+	_wav_radar_lock = _gen_radar_lock_tone_wav(0.38)
+	_wav_missile_explosion = _gen_missile_explosion_wav(2.10)
 
 
 func _start_ambient_loops() -> void:
@@ -450,7 +474,7 @@ func _resolve_indoor_profile(bldg_id: String) -> String:
 	match bldg_id:
 		"submarine_interior":
 			return "sub"
-		"hq_command", "commander_office", "radar_ops", "meteo_station", "mainland_terminal", "marine_barracks", "uav_ops":
+		"hq_command", "commander_office", "radar_ops", "meteo_station", "mainland_terminal", "marine_barracks", "uav_ops", "bastion_ops", "s400_ops_nw", "s400_ops_ne":
 			return "ops"
 		"town_cafe", "seafood_house":
 			return "cafe"
@@ -842,6 +866,46 @@ func play_vls_launch() -> void:
 
 func play_torpedo_launch() -> void:
 	_play_cue(_wav_torp_launch, -5.5, true)
+
+
+func _play_missile_cue(wav: AudioStreamWAV, gain_db: float = -4.0, pitch: float = 1.0, prefer_secondary: bool = false) -> void:
+	if wav == null or _is_headless:
+		return
+	var p: AudioStreamPlayer = _missile_sfx_player
+	if prefer_secondary:
+		p = _sfx_secondary if _sfx_secondary != null else _missile_sfx_player
+	elif p != null and p.playing and _sfx_player != null and not _sfx_player.playing:
+		p = _sfx_player
+	if p == null:
+		return
+	p.stream = wav
+	p.pitch_scale = pitch
+	p.volume_db = clampf(gain_db, -40.0, 0.0)
+	p.play()
+
+
+func play_cannon_76mm() -> void:
+	_play_missile_cue(_wav_cannon_76mm, -3.0, _step_rng.randf_range(0.96, 1.04), false)
+
+
+func play_cold_launch_thump() -> void:
+	_play_missile_cue(_wav_cold_launch, -3.5, _step_rng.randf_range(0.97, 1.03), false)
+
+
+func play_attitude_thruster() -> void:
+	_play_missile_cue(_wav_attitude_thruster, -5.5, _step_rng.randf_range(0.97, 1.04), true)
+
+
+func play_ramjet_ignition() -> void:
+	_play_missile_cue(_wav_ramjet_ignition, -3.2, _step_rng.randf_range(0.98, 1.03), false)
+
+
+func play_radar_lock_tone() -> void:
+	_play_missile_cue(_wav_radar_lock, -8.0, 1.0, true)
+
+
+func play_missile_explosion() -> void:
+	_play_missile_cue(_wav_missile_explosion, -2.5, _step_rng.randf_range(0.95, 1.05), false)
 
 
 func play_curb_bump(intensity: float = 1.0) -> void:
@@ -1753,4 +1817,189 @@ func _gen_curb_bump_wav() -> AudioStreamWAV:
 		phase += TAU * lerpf(112.0, 56.0, clampf(t / 0.10, 0.0, 1.0)) * dt
 		var thump := sin(phase) * minf(t / 0.005, 1.0) * exp(-t * 22.0) * 0.78
 		out[i] = clampf((gravel + thump) * 0.85, -0.88, 0.88)
+	return _pack_pcm_wav(out, false)
+
+
+func _gen_cannon_76mm_wav(duration: float) -> AudioStreamWAV:
+	# Deep punchy 76mm naval gun blast: muzzle shock crack + low breech thump + sea-horizon boom decay
+	var n := int(duration * SAMPLE_RATE)
+	var out := PackedFloat32Array()
+	out.resize(n)
+	var dt := 1.0 / float(SAMPLE_RATE)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 76001
+	var lp_boom := 0.0
+	var lp_tail := 0.0
+	var lp_crack := 0.0
+	var phase := 0.0
+	for i in range(n):
+		var t := float(i) * dt
+		var tail_fade := clampf((duration - t) / 0.12, 0.0, 1.0)
+		var w := rng.randf_range(-1.0, 1.0)
+		lp_crack += (w - lp_crack) * 0.42
+		lp_boom += (w - lp_boom) * 0.095
+		lp_tail += (lp_boom - lp_tail) * 0.055
+		var crack := lp_crack * minf(t / 0.002, 1.0) * exp(-t * 62.0) * 0.82
+		var freq := lerpf(135.0, 36.0, clampf(t / 0.24, 0.0, 1.0))
+		phase += TAU * freq * dt
+		var punch := tanh(sin(phase) * 1.65) * minf(t / 0.004, 1.0) * exp(-t * 8.8) * 0.78
+		var blast := (lp_boom * 0.85 + lp_tail * 1.15) * minf(t / 0.012, 1.0) * exp(-t * 3.6)
+		out[i] = clampf((crack + punch + blast) * tail_fade * 0.86, -0.88, 0.88)
+	return _pack_pcm_wav(out, false)
+
+
+func _gen_cold_launch_thump_wav(duration: float) -> AudioStreamWAV:
+	# 0.55s authentic VLS/TEL pneumatic cold-launch thump (90 -> 34 Hz) + pressurized ejection gas burst
+	var n := int(duration * SAMPLE_RATE)
+	var out := PackedFloat32Array()
+	out.resize(n)
+	var dt := 1.0 / float(SAMPLE_RATE)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 80001
+	var lp_air := 0.0
+	var lp_low := 0.0
+	var phase := 0.0
+	for i in range(n):
+		var t := float(i) * dt
+		var u := clampf(t / duration, 0.0, 1.0)
+		var tail_fade := clampf((duration - t) / 0.08, 0.0, 1.0)
+		var w := rng.randf_range(-1.0, 1.0)
+		lp_air += (w - lp_air) * (0.28 - u * 0.14)
+		lp_low += (w - lp_low) * 0.075
+		var freq := lerpf(90.0, 34.0, pow(u, 0.72))
+		phase += TAU * freq * dt
+		var piston := (sin(phase) * 0.74 + sin(phase * 2.0) * 0.18) * minf(t / 0.008, 1.0) * exp(-t * 6.4)
+		var gas_env := minf(t / 0.018, 1.0) * exp(-t * 4.5)
+		var air_burst := (lp_air * 0.72 + lp_low * 0.95) * gas_env
+		var valve_pop := lp_air * exp(-t * 85.0) * 0.45
+		out[i] = clampf(tanh((piston + air_burst + valve_pop) * 1.18) * tail_fade * 0.86, -0.88, 0.88)
+	return _pack_pcm_wav(out, false)
+
+
+func _gen_attitude_thruster_wav(duration: float) -> AudioStreamWAV:
+	# 0.65s 3 sharp gas-dynamic nose attitude thruster hiss pulses (pitchover steering jets)
+	var n := int(duration * SAMPLE_RATE)
+	var out := PackedFloat32Array()
+	out.resize(n)
+	var dt := 1.0 / float(SAMPLE_RATE)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 80002
+	var lp_hi := 0.0
+	var lp_lo := 0.0
+	var lp_sub := 0.0
+	var pulses := [
+		[0.015, 0.155, 1.00],
+		[0.215, 0.165, 0.92],
+		[0.430, 0.195, 0.80],
+	]
+	for i in range(n):
+		var t := float(i) * dt
+		var env := 0.0
+		for p in pulses:
+			var t0 := float(p[0])
+			var pd := float(p[1])
+			var amp := float(p[2])
+			if t >= t0 and t <= t0 + pd:
+				var lt := t - t0
+				var pe := minf(lt / 0.010, 1.0) * minf((pd - lt) / 0.028, 1.0)
+				env = maxf(env, pe * amp)
+		var w := rng.randf_range(-1.0, 1.0)
+		lp_hi += (w - lp_hi) * 0.56
+		lp_lo += (w - lp_lo) * 0.14
+		lp_sub += (w - lp_sub) * 0.055
+		var hiss := (lp_hi - lp_lo) * 1.15 + lp_sub * 0.55
+		out[i] = clampf(hiss * env * 0.84, -0.88, 0.88)
+	return _pack_pcm_wav(out, false)
+
+
+func _gen_ramjet_ignition_wav(duration: float) -> AudioStreamWAV:
+	# 2.40s explosive main-stage ignition boom + sustained supersonic ramjet/booster roar
+	var n := int(duration * SAMPLE_RATE)
+	var out := PackedFloat32Array()
+	out.resize(n)
+	var dt := 1.0 / float(SAMPLE_RATE)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 80003
+	var lp_sub := 0.0
+	var lp_mid := 0.0
+	var lp_hi := 0.0
+	var ign_phase := 0.0
+	var core_phase := 0.0
+	for i in range(n):
+		var t := float(i) * dt
+		var u := clampf(t / duration, 0.0, 1.0)
+		var tail_fade := clampf((duration - t) / 0.42, 0.0, 1.0)
+		var w := rng.randf_range(-1.0, 1.0)
+		lp_sub += (w - lp_sub) * 0.065
+		lp_mid += (w - lp_mid) * (0.20 + 0.12 * minf(t / 0.55, 1.0))
+		lp_hi += (w - lp_hi) * 0.48
+		# Initial explosive stage ignition punch (0..0.28s)
+		ign_phase += TAU * lerpf(118.0, 38.0, clampf(t / 0.28, 0.0, 1.0)) * dt
+		var ign_boom := sin(ign_phase) * minf(t / 0.006, 1.0) * exp(-t * 7.8) * 0.72
+		# Sustained supersonic ramjet/rocket rumble + crackle
+		var roar_env := minf(t / 0.08, 1.0) * pow(clampf(1.0 - maxf(u - 0.55, 0.0) / 0.45, 0.0, 1.0), 0.85)
+		var crackle_mod := 0.82 + 0.18 * sin(TAU * 23.0 * t + sin(TAU * 7.0 * t))
+		core_phase += TAU * lerpf(125.0, 210.0, minf(t / 1.4, 1.0)) * dt
+		var jet_body := (lp_sub * 1.25 + lp_mid * 0.82 + (lp_hi - lp_mid) * 0.54) * crackle_mod
+		var core_hum := sin(core_phase) * 0.12 * roar_env
+		var mixed := ign_boom + (jet_body * roar_env + core_hum) * 0.78
+		out[i] = clampf(tanh(mixed * 1.15) * tail_fade * 0.86, -0.88, 0.88)
+	return _pack_pcm_wav(out, false)
+
+
+func _gen_radar_lock_tone_wav(duration: float) -> AudioStreamWAV:
+	# 0.38s warm dual tactical fire-control radar lock confirmation chime (non-piercing on iPhone!)
+	var n := int(duration * SAMPLE_RATE)
+	var out := PackedFloat32Array()
+	out.resize(n)
+	var dt := 1.0 / float(SAMPLE_RATE)
+	var p1 := 0.0
+	var p2 := 0.0
+	for i in range(n):
+		var t := float(i) * dt
+		var sig := 0.0
+		if t >= 0.005 and t < 0.145:
+			var lt := t - 0.005
+			var env := minf(lt / 0.012, 1.0) * minf((0.140 - lt) / 0.024, 1.0)
+			p1 += TAU * 880.0 * dt
+			sig = (sin(p1) * 0.68 + sin(p1 * 1.5) * 0.16) * env * 0.52
+		elif t >= 0.195 and t < 0.370:
+			var lt := t - 0.195
+			var env := minf(lt / 0.012, 1.0) * minf((0.175 - lt) / 0.032, 1.0)
+			p2 += TAU * 1174.66 * dt
+			sig = (sin(p2) * 0.68 + sin(p2 * 1.5) * 0.14) * env * 0.56
+		out[i] = clampf(sig, -0.82, 0.82)
+	return _pack_pcm_wav(out, false)
+
+
+func _gen_missile_explosion_wav(duration: float) -> AudioStreamWAV:
+	# 2.10s deep sub-bass warhead shockwave + towering water-plume / fireball blast
+	var n := int(duration * SAMPLE_RATE)
+	var out := PackedFloat32Array()
+	out.resize(n)
+	var dt := 1.0 / float(SAMPLE_RATE)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 80005
+	var lp_sub := 0.0
+	var lp_mid := 0.0
+	var lp_spray := 0.0
+	var shock_phase := 0.0
+	for i in range(n):
+		var t := float(i) * dt
+		var tail_fade := clampf((duration - t) / 0.35, 0.0, 1.0)
+		var w := rng.randf_range(-1.0, 1.0)
+		lp_sub += (w - lp_sub) * 0.048
+		lp_mid += (w - lp_mid) * 0.14
+		lp_spray += (w - lp_spray) * 0.34
+		# Initial detonation crack (0..0.06s)
+		var snap := lp_spray * minf(t / 0.002, 1.0) * exp(-t * 48.0) * 0.85
+		# Deep chest-rattling sub-bass shockwave (85 -> 24 Hz)
+		shock_phase += TAU * lerpf(86.0, 24.0, clampf(t / 0.55, 0.0, 1.0)) * dt
+		var sub_wave := tanh(sin(shock_phase) * 1.55) * minf(t / 0.006, 1.0) * exp(-t * 3.4) * 0.82
+		# Fireball rumble & 32m water plume splash wash
+		var rumble := lp_sub * 1.55 * minf(t / 0.025, 1.0) * exp(-t * 1.45)
+		var splash_t := maxf(t - 0.10, 0.0)
+		var splash_env := (minf(splash_t / 0.12, 1.0) * exp(-splash_t * 1.35)) if t >= 0.10 else 0.0
+		var splash := (lp_spray - lp_mid * 0.65) * splash_env * 0.78
+		out[i] = clampf(tanh((snap + sub_wave + rumble + splash) * 1.05) * tail_fade * 0.88, -0.88, 0.88)
 	return _pack_pcm_wav(out, false)
