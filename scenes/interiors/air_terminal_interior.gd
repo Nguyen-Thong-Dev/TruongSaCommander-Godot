@@ -376,14 +376,35 @@ func _handle_dispatch_supply_interact() -> Dictionary:
 			_game_state.call("add_morale", 2.0)
 		bonus_tag = " (+2 Uy tín · +2 Quân Dân)"
 
+	# Live dispatch of C-295M 8901 transport supply flight from Stand 1!
+	var c295_dispatched := false
+	var c295_found := false
+	var c295_phase := ""
+	var tree := get_tree()
+	if tree != null:
+		var c295_node := tree.get_first_node_in_group("c295_transport")
+		if c295_node != null and is_instance_valid(c295_node) and c295_node.has_method("dispatch_supply_flight"):
+			c295_found = true
+			c295_dispatched = bool(c295_node.call("dispatch_supply_flight", false))
+			if c295_node.has_method("get_flight_phase"):
+				c295_phase = str(c295_node.call("get_flight_phase"))
+
 	var toast := ""
 	if mode_short == "HOÃN BÃO":
-		toast = "[NHÀ GA HÀNG KHÔNG] Đã niêm phong kiện hàng tiếp tế & bưu phẩm đất liền (Lô #%d -> chờ vận tải C-295M / VN-8618). Không phận đang HOÃN BÃO (gió %03d/%02dkt, QNH %d hPa) -> giữ kho an toàn chờ mở ĐB 09/27!%s" % [
+		toast = "[NHÀ GA HÀNG KHÔNG] Đã niêm phong kiện hàng tiếp tế & bưu phẩm đất liền (Lô #%d -> chờ vận tải C-295M 8901). Không phận đang HOÃN BÃO (gió %03d/%02dkt, QNH %d hPa) -> giữ kho an toàn chờ mở ĐB 09/27!%s" % [
 			_supply_queued_count, w_dir, w_kt, qnh, bonus_tag
+		]
+	elif c295_dispatched:
+		toast = "[NHÀ GA HÀNG KHÔNG] Đã phát lệnh xuất kích Vận tải C-295M 8901 từ Stand 1 (Lô #%d)! Đang đóng cửa khoang hàng & lăn ra ĐB 09/27 (Gió %03d/%02dkt · QNH %d hPa).%s" % [
+			_supply_queued_count, w_dir, w_kt, qnh, bonus_tag
+		]
+	elif c295_found and not c295_phase.is_empty():
+		toast = "[NHÀ GA HÀNG KHÔNG] Đã xếp Lô #%d vào danh sách tiếp tế! C-295M 8901 hiện đang thực hiện nhiệm vụ (%s) · ĐB 09/27: %s.%s" % [
+			_supply_queued_count, c295_phase, rwy_status, bonus_tag
 		]
 	elif mode_short == "PHONG TỎA QS":
 		toast = "[NHÀ GA HÀNG KHÔNG] Đã đưa yêu cầu tiếp tế & bưu phẩm đất liền (Lô #%d) vào hàng đợi ưu tiên vận tải quân sự C-295M / VN-8618 (ĐB 09/27: %s | %d/%d tàu bay đang hoạt động).%s" % [
-			_supply_queued_count, rwy_status, active_count, maxi(fleet_total, 4), bonus_tag
+			_supply_queued_count, rwy_status, active_count, maxi(fleet_total, 6), bonus_tag
 		]
 	elif hold_red:
 		toast = "[NHÀ GA HÀNG KHÔNG] Đã đăng ký chuyến bay tiếp tế & bưu phẩm đất liền (Lô #%d -> sẵn sàng đón C-295M & trực thăng VN-8618). ĐB 09/27 hiện %s, gió %03d/%02dkt -> xếp lượt ngay sau khi đường băng trống!%s" % [
@@ -401,6 +422,7 @@ func _handle_dispatch_supply_interact() -> Dictionary:
 		"stamina_delta": 0.0,
 		"buff_name": "",
 		"portal_target": "",
+		"c295_dispatched": c295_found,
 	}
 
 
@@ -423,10 +445,31 @@ func _handle_medevac_desk_interact() -> Dictionary:
 			_game_state.call("add_morale", 2.0)
 		bonus_tag = " (+2 Quân Dân)"
 
+	# Live dispatch of C-295M 8901 priority MEDEVAC flight from Stand 1!
+	var c295_dispatched := false
+	var c295_found := false
+	var c295_phase := ""
+	var tree := get_tree()
+	if tree != null:
+		var c295_node := tree.get_first_node_in_group("c295_transport")
+		if c295_node != null and is_instance_valid(c295_node) and c295_node.has_method("dispatch_supply_flight"):
+			c295_found = true
+			c295_dispatched = bool(c295_node.call("dispatch_supply_flight", true))
+			if c295_node.has_method("get_flight_phase"):
+				c295_phase = str(c295_node.call("get_flight_phase"))
+
 	var toast := ""
 	if mode_short == "HOÃN BÃO" or storm_f > 0.60:
-		toast = "[MEDEVAC ƯU TIÊN] Đã kích hoạt đường dây nóng liên kết Trạm Y Tế Quân Dân Y! Thời tiết đang %s (gió %03d/%02dkt, ĐB 09/27: %s) -> kíp cấp cứu & trực thăng EC-225 trực chiến cất cánh ngay khi tâm bão giảm.%s" % [
+		toast = "[MEDEVAC ƯU TIÊN] Đã kích hoạt đường dây nóng liên kết Trạm Y Tế Quân Dân Y! Thời tiết đang %s (gió %03d/%02dkt, ĐB 09/27: %s) -> kíp cấp cứu & C-295M / EC-225 trực chiến cất cánh ngay khi tâm bão giảm.%s" % [
 			weather_vi, w_dir, w_kt, rwy_status, bonus_tag
+		]
+	elif c295_dispatched:
+		toast = "[MEDEVAC ƯU TIÊN] Đã phát lệnh CẤT CÁNH CẤP CỨU MEDEVAC cho C-295M 8901 tại Stand 1! Liên kết Trạm Y Tế Quân Dân Y · ĐB 09/27: %s (gió %03d/%02dkt).%s" % [
+			rwy_status, w_dir, w_kt, bonus_tag
+		]
+	elif c295_found and not c295_phase.is_empty():
+		toast = "[MEDEVAC ƯU TIÊN] Hành lang cấp cứu y tế đã kích hoạt! C-295M 8901 hiện đang cơ động (%s) · Trực thăng EC-225 sẵn sàng trực chiến 24/7.%s" % [
+			c295_phase, bonus_tag
 		]
 	elif hold_red:
 		toast = "[MEDEVAC ƯU TIÊN] Đã khóa khung giờ bay cấp cứu y tế liên kết Trạm Y Tế Quân Dân Y & trực thăng EC-225! ĐB 09/27 hiện %s -> ATC ưu tiên giải phóng đường băng số 1 ngay khi tàu bay thoát đà.%s" % [
@@ -437,7 +480,7 @@ func _handle_medevac_desk_interact() -> Dictionary:
 			weather_vi, w_dir, w_kt, rwy_status, bonus_tag
 		]
 	else:
-		toast = "[MEDEVAC ƯU TIÊN] Hành lang bay cấp cứu y tế đã SẴN SÀNG 24/7, kết nối trực tiếp Trạm Y Tế Quân Dân Y & kíp bay EC-225! Thời tiết %s (gió %03d/%02dkt), ĐB 09/27: %s.%s" % [
+		toast = "[MEDEVAC ƯU TIÊN] Hành lang bay cấp cứu y tế đã SẴN SÀNG 24/7, kết nối trực tiếp Trạm Y Tế Quân Dân Y & kíp bay EC-225 / C-295M! Thời tiết %s (gió %03d/%02dkt), ĐB 09/27: %s.%s" % [
 			weather_vi, w_dir, w_kt, rwy_status, bonus_tag
 		]
 
@@ -448,6 +491,7 @@ func _handle_medevac_desk_interact() -> Dictionary:
 		"stamina_delta": 0.0,
 		"buff_name": "",
 		"portal_target": "",
+		"c295_dispatched": c295_found,
 	}
 
 
@@ -954,28 +998,28 @@ func _build_fids_template() -> Image:
 	var c_col_hdr := Color(0.68, 0.85, 0.98, 1.0)
 
 	img.fill(c_bg)
-	# Header band
-	img.fill_rect(Rect2i(0, 0, FIDS_W, 30), c_hdr)
+	# Header band (28px tall)
+	img.fill_rect(Rect2i(0, 0, FIDS_W, 28), c_hdr)
 	img.fill_rect(Rect2i(0, 0, FIDS_W, 2), c_gold)
-	img.fill_rect(Rect2i(0, 29, FIDS_W, 2), c_gold)
-	_draw_text_5x7(img, "NHÀ GA HÀNG KHÔNG TRƯỜNG SA · LỊCH BAY LIVE", 10, 11, 1, c_gold)
+	img.fill_rect(Rect2i(0, 27, FIDS_W, 2), c_gold)
+	_draw_text_5x7(img, "NHÀ GA HÀNG KHÔNG TRƯỜNG SA · LỊCH BAY LIVE", 10, 10, 1, c_gold)
 
-	# Weather, Wind & Airspace Mode Band
-	img.fill_rect(Rect2i(0, 31, FIDS_W, 27), c_sub)
-	img.fill_rect(Rect2i(0, 58, FIDS_W, 1), c_line)
+	# Weather, Wind & Airspace Mode Band (24px tall)
+	img.fill_rect(Rect2i(0, 29, FIDS_W, 24), c_sub)
+	img.fill_rect(Rect2i(0, 53, FIDS_W, 1), c_line)
 
-	# Table Column Headers
-	img.fill_rect(Rect2i(6, 62, FIDS_W - 12, 18), Color(0.08, 0.17, 0.30, 1.0))
-	_draw_text_5x7(img, "TÀU BAY", 12, 68, 1, c_col_hdr)
-	_draw_text_5x7(img, "GIỜ BAY", 102, 68, 1, c_col_hdr)
-	_draw_text_5x7(img, "TUYẾN / NHIỆM VỤ", 184, 68, 1, c_col_hdr)
-	_draw_text_5x7(img, "TRẠNG THÁI LIVE", 340, 68, 1, c_col_hdr)
+	# Table Column Headers (17px tall)
+	img.fill_rect(Rect2i(6, 56, FIDS_W - 12, 17), Color(0.08, 0.17, 0.30, 1.0))
+	_draw_text_5x7(img, "TÀU BAY", 12, 61, 1, c_col_hdr)
+	_draw_text_5x7(img, "GIỜ BAY", 100, 61, 1, c_col_hdr)
+	_draw_text_5x7(img, "TUYẾN / NHIỆM VỤ", 180, 61, 1, c_col_hdr)
+	_draw_text_5x7(img, "TRẠNG THÁI LIVE", 334, 61, 1, c_col_hdr)
 
-	# 5 Alternating Zebra Flight Rows
-	for ri in range(5):
-		var ry := 84 + ri * 28
+	# 6 Alternating Zebra Flight Rows (CASA-212, VN-8618, EC-225, UAV-01, C-295M, AEW&C 8904 -> Y=76..223)
+	for ri in range(6):
+		var ry := 76 + ri * 25
 		var rc := Color(0.052, 0.108, 0.205, 1.0) if (ri % 2 == 0) else Color(0.036, 0.080, 0.155, 1.0)
-		img.fill_rect(Rect2i(6, ry, FIDS_W - 12, 24), rc)
+		img.fill_rect(Rect2i(6, ry, FIDS_W - 12, 22), rc)
 
 	# Footer Band (Runway 09/27 Live Status + ATC VHF)
 	img.fill_rect(Rect2i(0, 228, FIDS_W, 28), c_hdr)
@@ -1013,29 +1057,29 @@ func _render_fids_live() -> void:
 
 	# Blinking LIVE indicator dot + crisp 2x Digital Clock top-right
 	var dot_col := c_green if (_pulse_tick % 2) == 0 else Color(0.10, 0.44, 0.24, 1.0)
-	_draw_filled_circle(_fids_img, 428, 15, 4, dot_col)
-	_draw_text_5x7(_fids_img, time_str, 442, 8, 2, c_cream)
+	_draw_filled_circle(_fids_img, 428, 14, 4, dot_col)
+	_draw_text_5x7(_fids_img, time_str, 442, 7, 2, c_cream)
 
 	# Weather, Wind, QNH & Airspace Mode Badge
-	_draw_text_5x7(_fids_img, "%s · GIÓ %03d/%02dKT · QNH %d" % [weather_vi, w_dir, w_kt, qnh], 10, 42, 1, c_cyan)
-	_fids_img.fill_rect(Rect2i(356, 36, 148, 18), Color(0.065, 0.135, 0.245, 1.0))
-	_draw_rect_outline(_fids_img, 356, 36, 148, 18, mode_col)
-	_draw_text_5x7(_fids_img, "KP: %s" % mode_short, 364, 42, 1, mode_col)
+	_draw_text_5x7(_fids_img, "%s · GIÓ %03d/%02dKT · QNH %d" % [weather_vi, w_dir, w_kt, qnh], 10, 38, 1, c_cyan)
+	_fids_img.fill_rect(Rect2i(356, 33, 148, 16), Color(0.065, 0.135, 0.245, 1.0))
+	_draw_rect_outline(_fids_img, 356, 33, 148, 16, mode_col)
+	_draw_text_5x7(_fids_img, "KP: %s" % mode_short, 364, 38, 1, mode_col)
 
-	# Live Flight Rows (zero-alloc read via get_fleet_count / get_fleet_record_at)
+	# Live Flight Rows (zero-alloc read via get_fleet_count / get_fleet_record_at — all 6 fleet entries!)
 	var count := 0
 	if _atc_ref != null and is_instance_valid(_atc_ref) and _atc_ref.has_method("get_fleet_count"):
 		count = int(_atc_ref.call("get_fleet_count"))
 
 	var rows_drawn := 0
 	if count > 0 and _atc_ref.has_method("get_fleet_record_at"):
-		var show_n := mini(count, 5)
+		var show_n := mini(count, 6)
 		for i in range(show_n):
 			var rec_v: Variant = _atc_ref.call("get_fleet_record_at", i)
 			if not (rec_v is Dictionary):
 				continue
 			var rec := rec_v as Dictionary
-			var ry := 92 + rows_drawn * 28
+			var ry := 84 + rows_drawn * 25
 			var cs := str(rec.get("short_callsign", rec.get("callsign", "")))
 			var sch := str(rec.get("schedule", ""))
 			var mis := str(rec.get("mission_vi", ""))
@@ -1046,8 +1090,8 @@ func _render_fids_live() -> void:
 				sch = sch.substr(0, 12)
 			if mis.length() > 24:
 				mis = mis.substr(0, 23)
-			if st_lbl.length() > 26:
-				st_lbl = st_lbl.substr(0, 25)
+			if st_lbl.length() > 27:
+				st_lbl = st_lbl.substr(0, 26)
 			var ctag := str(rec.get("color_tag", "green"))
 			var scol := c_green
 			if ctag == "amber":
@@ -1057,45 +1101,55 @@ func _render_fids_live() -> void:
 			elif ctag == "red":
 				scol = c_red
 			_draw_text_5x7(_fids_img, cs, 12, ry, 1, c_cream)
-			_draw_text_5x7(_fids_img, sch, 102, ry, 1, c_gold)
-			_draw_text_5x7(_fids_img, mis, 184, ry, 1, c_cream)
-			_draw_text_5x7(_fids_img, st_lbl, 340, ry, 1, scol)
+			_draw_text_5x7(_fids_img, sch, 100, ry, 1, c_gold)
+			_draw_text_5x7(_fids_img, mis, 180, ry, 1, c_cream)
+			_draw_text_5x7(_fids_img, st_lbl, 334, ry, 1, scol)
 			rows_drawn += 1
 	else:
 		# Graceful fallback if AirfieldATCController not yet mounted
-		_draw_text_5x7(_fids_img, "CASA-212", 12, 92, 1, c_cream)
-		_draw_text_5x7(_fids_img, "07:30", 102, 92, 1, c_gold)
-		_draw_text_5x7(_fids_img, "TUẦN TRA BIỂN", 184, 92, 1, c_cream)
-		_draw_text_5x7(_fids_img, "ĐẬU SÂN ĐỖ", 340, 92, 1, c_green)
+		_draw_text_5x7(_fids_img, "CASA-212", 12, 84, 1, c_cream)
+		_draw_text_5x7(_fids_img, "07:30", 100, 84, 1, c_gold)
+		_draw_text_5x7(_fids_img, "TUẦN TRA BIỂN", 180, 84, 1, c_cream)
+		_draw_text_5x7(_fids_img, "ĐẬU SÂN ĐỖ", 334, 84, 1, c_green)
 
-		_draw_text_5x7(_fids_img, "VN-8618", 12, 120, 1, c_cream)
-		_draw_text_5x7(_fids_img, "09:30/15:30", 102, 120, 1, c_gold)
-		_draw_text_5x7(_fids_img, "TIẾP TẾ DK1/15", 184, 120, 1, c_cream)
-		_draw_text_5x7(_fids_img, "ĐẬU SÂN ĐỖ TIẾP TẾ", 340, 120, 1, c_green)
+		_draw_text_5x7(_fids_img, "VN-8618", 12, 109, 1, c_cream)
+		_draw_text_5x7(_fids_img, "09:30/15:30", 100, 109, 1, c_gold)
+		_draw_text_5x7(_fids_img, "TIẾP TẾ DK1/15", 180, 109, 1, c_cream)
+		_draw_text_5x7(_fids_img, "ĐẬU SÂN ĐỖ TIẾP TẾ", 334, 109, 1, c_green)
 
-		_draw_text_5x7(_fids_img, "EC-225", 12, 148, 1, c_cream)
-		_draw_text_5x7(_fids_img, "TRỰC 24/7", 102, 148, 1, c_gold)
-		_draw_text_5x7(_fids_img, "CỨU HỘ - MEDEVAC", 184, 148, 1, c_cream)
-		_draw_text_5x7(_fids_img, "SẴN SÀNG TẠI SÂN ĐỖ H", 340, 148, 1, c_green)
+		_draw_text_5x7(_fids_img, "EC-225", 12, 134, 1, c_cream)
+		_draw_text_5x7(_fids_img, "TRỰC 24/7", 100, 134, 1, c_gold)
+		_draw_text_5x7(_fids_img, "CỨU HỘ - MEDEVAC", 180, 134, 1, c_cream)
+		_draw_text_5x7(_fids_img, "SẴN SÀNG TẠI SÂN ĐỖ H", 334, 134, 1, c_green)
 
-		_draw_text_5x7(_fids_img, "UAV-01", 12, 176, 1, c_cream)
-		_draw_text_5x7(_fids_img, "TRỰC CHIẾN", 102, 176, 1, c_gold)
-		_draw_text_5x7(_fids_img, "TRINH SÁT KHÔNG LƯU", 184, 176, 1, c_cream)
-		_draw_text_5x7(_fids_img, "TRỰC SẴN SÀNG", 340, 176, 1, c_green)
-		rows_drawn = 4
+		_draw_text_5x7(_fids_img, "UAV-01", 12, 159, 1, c_cream)
+		_draw_text_5x7(_fids_img, "TRỰC CHIẾN", 100, 159, 1, c_gold)
+		_draw_text_5x7(_fids_img, "TRINH SÁT KHÔNG LƯU", 180, 159, 1, c_cream)
+		_draw_text_5x7(_fids_img, "TRỰC SẴN SÀNG", 334, 159, 1, c_green)
 
-	# Row 5: Live Mainland Supply / C-295M Slot Preview (auto-yields when C-295M registers in Wave 3!)
-	if rows_drawn < 5:
-		var ry5 := 92 + rows_drawn * 28
+		_draw_text_5x7(_fids_img, "C-295M", 12, 184, 1, c_cyan)
+		_draw_text_5x7(_fids_img, "07:30/14:30", 100, 184, 1, c_gold)
+		_draw_text_5x7(_fids_img, "VẬN TẢI ĐẤT LIỀN", 180, 184, 1, c_cream)
+		_draw_text_5x7(_fids_img, "ĐẬU SÂN ĐỖ S1", 334, 184, 1, c_green)
+
+		_draw_text_5x7(_fids_img, "AEW&C 8904", 12, 209, 1, c_green)
+		_draw_text_5x7(_fids_img, "08:00/15:00", 100, 209, 1, c_gold)
+		_draw_text_5x7(_fids_img, "CẢNH BÁO SỚM 360", 180, 209, 1, c_cream)
+		_draw_text_5x7(_fids_img, "TRỰC CHIẾN NHÀ VÒM S2", 334, 209, 1, c_green)
+		rows_drawn = 6
+
+	# Fallback C-295M row if ATC only registered 4 legacy aircraft
+	if rows_drawn < 6:
+		var ry5 := 84 + rows_drawn * 25
 		_draw_text_5x7(_fids_img, "C-295M", 12, ry5, 1, c_cyan)
 		if _supply_queued_count > 0:
-			_draw_text_5x7(_fids_img, "LÔ #%d" % _supply_queued_count, 102, ry5, 1, c_amber)
-			_draw_text_5x7(_fids_img, "TIẾP TẾ - BƯU PHẨM ĐL", 184, ry5, 1, c_cream)
-			_draw_text_5x7(_fids_img, "ĐÃ ĐẶT SLOT · CHỜ ATC", 340, ry5, 1, c_amber)
+			_draw_text_5x7(_fids_img, "LÔ #%d" % _supply_queued_count, 100, ry5, 1, c_amber)
+			_draw_text_5x7(_fids_img, "TIẾP TẾ - BƯU PHẨM ĐL", 180, ry5, 1, c_cream)
+			_draw_text_5x7(_fids_img, "ĐÃ ĐẶT SLOT · CHỜ ATC", 334, ry5, 1, c_amber)
 		else:
-			_draw_text_5x7(_fids_img, "THEO LỆNH", 102, ry5, 1, c_gold)
-			_draw_text_5x7(_fids_img, "TIẾP TẾ ĐẤT LIỀN - Y TẾ", 184, ry5, 1, c_cream)
-			_draw_text_5x7(_fids_img, "SẴN SÀNG TIẾP NHẬN", 340, ry5, 1, c_cyan)
+			_draw_text_5x7(_fids_img, "07:30/14:30", 100, ry5, 1, c_gold)
+			_draw_text_5x7(_fids_img, "VẬN TẢI ĐẤT LIỀN - Y TẾ", 180, ry5, 1, c_cream)
+			_draw_text_5x7(_fids_img, "SẴN SÀNG TIẾP NHẬN", 334, ry5, 1, c_cyan)
 
 	# Footer: Live Runway 09/27 status + MEDEVAC Priority Indicator + ATC VHF
 	var rwy_col := c_red if hold_red else c_green

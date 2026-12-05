@@ -16,6 +16,7 @@ signal load_requested
 signal outfit_modal_requested
 signal direct_command_kilo636_requested
 signal flycam_requested
+signal aircraft_observer_requested(aircraft_id: String)
 signal joystick_customizer_requested
 signal return_to_main_menu_requested
 
@@ -270,6 +271,18 @@ class ArchipelagoMapCanvas extends Control:
 			if Rect2(Vector2(-24, -24), size + Vector2(48, 48)).has_point(dk1_sc):
 				draw_arc(dk1_sc, 11.0, 0.0, TAU, 20, Color(1.0, 0.88, 0.36, 0.85), 1.6, true)
 		live_units.append(["VN-8618 DK1", dk1_hp2, dk1_heli_col, "helicopter"])
+		if bool(snap.get("c295m_airborne", false)):
+			var c295m_v: Variant = snap.get("c295m_pos", Vector3(90.0, 2.585, -296.0))
+			var c295m_p2 := Vector2((c295m_v as Vector3).x, (c295m_v as Vector3).z) if c295m_v is Vector3 else Vector2(90.0, -296.0)
+			live_units.append(["C295-8901", c295m_p2, Color(0.46, 0.94, 1.0), "plane"])
+		if bool(snap.get("c295_aewc_airborne", false)):
+			var aewc_v: Variant = snap.get("c295_aewc_pos", Vector3(142.0, 2.585, -296.0))
+			var aewc_p2 := Vector2((aewc_v as Vector3).x, (aewc_v as Vector3).z) if aewc_v is Vector3 else Vector2(142.0, -296.0)
+			if bool(snap.get("c295_aewc_on_station", false)):
+				var aewc_sc := _world_to_screen(aewc_p2.x, aewc_p2.y)
+				if Rect2(Vector2(-32, -32), size + Vector2(64, 64)).has_point(aewc_sc):
+					draw_arc(aewc_sc, 16.0, 0.0, TAU, 24, Color(0.32, 0.98, 0.74, 0.72), 1.5, true)
+			live_units.append(["AEWC-8904", aewc_p2, Color(0.36, 0.98, 0.76), "radar"])
 		for u in live_units:
 			var up: Vector2 = u[1]
 			var sp := _world_to_screen(up.x, up.y)
@@ -328,6 +341,10 @@ var _lbl_fleet_status: Label = null
 var _lbl_csb8002_status: Label = null
 var _btn_csb_heli_toggle: Button = null
 var _btn_dk1_heli_sortie: Button = null
+var _lbl_c295m_status: Label = null
+var _lbl_c295_aewc_status: Label = null
+var _btn_c295_aewc_scramble: Button = null
+var _btn_c295_aewc_recall: Button = null
 
 # Tab 3 Civic refs
 var _civic_list_vb: VBoxContainer = null
@@ -733,7 +750,7 @@ func _build_tab_command(parent: Control) -> Control:
 	right_vb.add_theme_constant_override("separation", 7)
 	right_sc.add_child(right_vb)
 
-	var h_flt := UIIcons.make_icon_label("anchor", "5 LỆNH ĐIỀU ĐỘNG HẠM ĐỘI & KHÔNG QUÂN", 14, Color(0.44, 0.92, 1.0), Color(0.44, 0.92, 1.0), 18)
+	var h_flt := UIIcons.make_icon_label("anchor", "ĐIỀU ĐỘNG HẠM ĐỘI & KHÔNG QUÂN TRƯỜNG SA", 14, Color(0.44, 0.92, 1.0), Color(0.44, 0.92, 1.0), 18)
 	right_vb.add_child(h_flt)
 
 	_lbl_fleet_status = Label.new()
@@ -761,6 +778,8 @@ func _build_tab_command(parent: Control) -> Control:
 		["Điều Động Chuyến Bay Tiếp Tế DK1", "dk1_heli", "supply_sortie", "helicopter"],
 		["Tung Flycam Cá Nhân (F6)", "flycam", "deploy", "drone"],
 	])
+	_build_c295m_fleet_card(right_vb)
+	_build_c295_aewc_fleet_card(right_vb)
 
 	_apply_scroll_pass_filters(left_vb)
 	_apply_scroll_pass_filters(right_vb)
@@ -805,6 +824,104 @@ func _build_csb8002_fleet_card(parent: VBoxContainer) -> void:
 	_btn_csb_heli_toggle = _make_btn("Trực Thăng SAR Tuần Tra/Về Tàu", Vector2(220, 44), _style_btn, Color(0.95, 0.99, 1.0), "helicopter", Color(1.0, 0.86, 0.42))
 	_btn_csb_heli_toggle.pressed.connect(func() -> void: IslandCommandManager.issue_fleet_order("csb8002", "csb_heli_toggle"))
 	flow.add_child(_btn_csb_heli_toggle)
+
+
+func _build_c295m_fleet_card(parent: VBoxContainer) -> void:
+	var card := PanelContainer.new()
+	card.name = "CardC295M"
+	card.add_theme_stylebox_override("panel", _style_card)
+	parent.add_child(card)
+	var vb := VBoxContainer.new()
+	vb.add_theme_constant_override("separation", 6)
+	card.add_child(vb)
+
+	var lbl := UIIcons.make_icon_label("plane", "Vận tải C-295M (8901)", 13, Color(0.48, 0.94, 1.0), Color(0.42, 0.92, 1.0), 17)
+	vb.add_child(lbl)
+
+	_lbl_c295m_status = Label.new()
+	_lbl_c295m_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_lbl_c295m_status.add_theme_font_size_override("font_size", 13)
+	_lbl_c295m_status.add_theme_color_override("font_color", Color(0.76, 0.94, 1.0))
+	_lbl_c295m_status.text = "Trạng thái: Đậu Sân Đỗ S1"
+	vb.add_child(_lbl_c295m_status)
+
+	var flow := HFlowContainer.new()
+	flow.add_theme_constant_override("h_separation", 6)
+	flow.add_theme_constant_override("v_separation", 6)
+	vb.add_child(flow)
+
+	var btn_supply := _make_btn("Bay Tiếp Tế", Vector2(134, 48), _style_btn, Color(0.95, 0.99, 1.0), "plane", Color(0.62, 0.95, 1.0))
+	btn_supply.name = "BtnC295MSupply"
+	btn_supply.pressed.connect(func() -> void:
+		IslandCommandManager.issue_fleet_order("c295m", "supply_flight")
+		_refresh_command_tab()
+	)
+	flow.add_child(btn_supply)
+
+	var btn_medevac := _make_btn("Cấp Cứu MEDEVAC", Vector2(170, 48), _style_btn_gold, Color(1.0, 0.96, 0.76), "sos", Color(1.0, 0.72, 0.48))
+	btn_medevac.name = "BtnC295MMedevac"
+	btn_medevac.pressed.connect(func() -> void:
+		IslandCommandManager.issue_fleet_order("c295m", "medevac_flight")
+		_refresh_command_tab()
+	)
+	flow.add_child(btn_medevac)
+
+	var btn_cam := _make_btn("Xem Camera", Vector2(138, 48), _style_btn_active, Color(0.95, 0.99, 1.0), "eye", Color(0.44, 0.98, 0.88))
+	btn_cam.name = "BtnC295MCamera"
+	btn_cam.pressed.connect(func() -> void:
+		close_tablet()
+		aircraft_observer_requested.emit("c295m")
+	)
+	flow.add_child(btn_cam)
+
+
+func _build_c295_aewc_fleet_card(parent: VBoxContainer) -> void:
+	var card := PanelContainer.new()
+	card.name = "CardC295Aewc"
+	card.add_theme_stylebox_override("panel", _style_card)
+	parent.add_child(card)
+	var vb := VBoxContainer.new()
+	vb.add_theme_constant_override("separation", 6)
+	card.add_child(vb)
+
+	var lbl := UIIcons.make_icon_label("radar", "Cảnh Báo Sớm C-295 AEW&C (8904)", 13, Color(0.44, 0.98, 0.78), Color(0.36, 0.98, 0.72), 17)
+	vb.add_child(lbl)
+
+	_lbl_c295_aewc_status = Label.new()
+	_lbl_c295_aewc_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_lbl_c295_aewc_status.add_theme_font_size_override("font_size", 13)
+	_lbl_c295_aewc_status.add_theme_color_override("font_color", Color(0.76, 0.96, 0.90))
+	_lbl_c295_aewc_status.text = "Trạng thái: Trực Chiến Sân Đỗ S2 | LINK-T: CHỜ CẤT CÁNH"
+	vb.add_child(_lbl_c295_aewc_status)
+
+	var flow := HFlowContainer.new()
+	flow.add_theme_constant_override("h_separation", 6)
+	flow.add_theme_constant_override("v_separation", 6)
+	vb.add_child(flow)
+
+	_btn_c295_aewc_scramble = _make_btn("Cất Cánh Cảnh Giới", Vector2(174, 48), _style_btn_gold, Color(1.0, 0.96, 0.76), "radar", Color(0.42, 0.98, 0.82))
+	_btn_c295_aewc_scramble.name = "BtnC295AewcScramble"
+	_btn_c295_aewc_scramble.pressed.connect(func() -> void:
+		IslandCommandManager.issue_fleet_order("c295_aewc", "scramble")
+		_refresh_command_tab()
+	)
+	flow.add_child(_btn_c295_aewc_scramble)
+
+	_btn_c295_aewc_recall = _make_btn("Thu Hồi Sân Đỗ", Vector2(150, 48), _style_btn, Color(0.95, 0.99, 1.0), "land", Color(0.76, 0.94, 1.0))
+	_btn_c295_aewc_recall.name = "BtnC295AewcRecall"
+	_btn_c295_aewc_recall.pressed.connect(func() -> void:
+		IslandCommandManager.issue_fleet_order("c295_aewc", "recall")
+		_refresh_command_tab()
+	)
+	flow.add_child(_btn_c295_aewc_recall)
+
+	var btn_cam := _make_btn("Xem Camera", Vector2(138, 48), _style_btn_active, Color(0.95, 0.99, 1.0), "eye", Color(0.44, 0.98, 0.88))
+	btn_cam.name = "BtnC295AewcCamera"
+	btn_cam.pressed.connect(func() -> void:
+		close_tablet()
+		aircraft_observer_requested.emit("c295_aewc")
+	)
+	flow.add_child(btn_cam)
 
 
 func _add_fleet_card(parent: VBoxContainer, icon_id: String, title: String, actions: Array) -> void:
@@ -894,6 +1011,36 @@ func _refresh_command_tab() -> void:
 		var hst := _style_btn_active if heli_busy else _style_btn
 		_btn_csb_heli_toggle.add_theme_stylebox_override("normal", hst)
 		_btn_csb_heli_toggle.add_theme_stylebox_override("hover", hst)
+	if _lbl_c295m_status != null:
+		var c295m_ph := str(s.get("c295m_phase", "Đậu Sân Đỗ S1"))
+		var c295m_kt := float(s.get("c295m_knots", 0.0))
+		var c295m_air := bool(s.get("c295m_airborne", false))
+		if c295m_air or c295m_kt > 1.0:
+			_lbl_c295m_status.text = "Trạng thái: %s · %.0f kt" % [c295m_ph, c295m_kt]
+		else:
+			_lbl_c295m_status.text = "Trạng thái: %s" % c295m_ph
+	if _lbl_c295_aewc_status != null:
+		var aewc_ph := str(s.get("c295_aewc_phase", "Trực Chiến Sân Đỗ S2"))
+		var aewc_on_st := bool(s.get("c295_aewc_on_station", false))
+		var aewc_air := bool(s.get("c295_aewc_airborne", false))
+		var aewc_kt := float(s.get("c295_aewc_knots", 0.0))
+		var link_t_str := "LINK-T: PHÁT SÓNG TRỰC TUYẾN" if aewc_on_st else ("LINK-T: ĐỒNG BỘ ĐƯỜNG BAY" if aewc_air else "LINK-T: CHỜ CẤT CÁNH")
+		if aewc_air or aewc_kt > 1.0:
+			_lbl_c295_aewc_status.text = "Trạng thái: %s · %.0f kt | %s" % [aewc_ph, aewc_kt, link_t_str]
+		else:
+			_lbl_c295_aewc_status.text = "Trạng thái: %s | %s" % [aewc_ph, link_t_str]
+		_lbl_c295_aewc_status.add_theme_color_override(
+			"font_color",
+			Color(0.36, 1.0, 0.74) if aewc_on_st else Color(0.76, 0.96, 0.90)
+		)
+	if _btn_c295_aewc_scramble != null and _btn_c295_aewc_recall != null:
+		var aewc_busy := bool(s.get("c295_aewc_airborne", false)) or bool(s.get("c295_aewc_on_station", false))
+		var sc_st := _style_btn_active if aewc_busy else _style_btn_gold
+		_btn_c295_aewc_scramble.add_theme_stylebox_override("normal", sc_st)
+		_btn_c295_aewc_scramble.add_theme_stylebox_override("hover", sc_st)
+		var rc_st := _style_btn_gold if aewc_busy else _style_btn
+		_btn_c295_aewc_recall.add_theme_stylebox_override("normal", rc_st)
+		_btn_c295_aewc_recall.add_theme_stylebox_override("hover", rc_st)
 
 
 # ==============================================================================

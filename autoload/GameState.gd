@@ -204,6 +204,7 @@ var title_screen_open: bool = false
 var tablet_open: bool = false
 var modal_open: bool = false
 var photo_mode_open: bool = false
+var aircraft_observer_open: bool = false
 var has_interact_prompt: bool = false
 
 var trophies_log: Array[Dictionary] = [
@@ -290,6 +291,7 @@ func _ready() -> void:
 
 func reset_session_for_new_game() -> void:
 	photo_mode_open = false
+	aircraft_observer_open = false
 	time_paused = false
 	time_speed_minutes_per_sec = 1.0
 	day_count = 1
@@ -359,7 +361,7 @@ func should_use_fast_ocean_shader() -> bool:
 
 
 func is_gameplay_input_blocked() -> bool:
-	return title_screen_open or tablet_open or modal_open
+	return title_screen_open or tablet_open or modal_open or aircraft_observer_open
 
 
 func release_mouse_capture() -> void:

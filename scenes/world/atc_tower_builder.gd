@@ -1740,32 +1740,32 @@ class ATCLiveDisplayController extends Node:
 		var c_col_hdr := Color(0.68, 0.84, 0.96, 1.0)
 
 		img.fill(c_bg)
-		# Header band
-		img.fill_rect(Rect2i(0, 0, TEX_W, 30), c_hdr)
+		# Header band (28px tall)
+		img.fill_rect(Rect2i(0, 0, TEX_W, 28), c_hdr)
 		img.fill_rect(Rect2i(0, 0, TEX_W, 2), c_gold)
-		img.fill_rect(Rect2i(0, 29, TEX_W, 2), c_gold)
-		_draw_text_5x7(img, "LỊCH BAY LIVE · SÂN BAY TRƯỜNG SA (RWY 09/27)", 10, 11, 1, c_gold)
+		img.fill_rect(Rect2i(0, 27, TEX_W, 2), c_gold)
+		_draw_text_5x7(img, "LỊCH BAY LIVE · SÂN BAY TRƯỜNG SA (RWY 09/27)", 10, 10, 1, c_gold)
 
-		# Weather & Mode status band
-		img.fill_rect(Rect2i(0, 32, TEX_W, 26), c_sub)
-		img.fill_rect(Rect2i(0, 58, TEX_W, 1), c_line)
+		# Weather & Mode status band (24px tall)
+		img.fill_rect(Rect2i(0, 29, TEX_W, 24), c_sub)
+		img.fill_rect(Rect2i(0, 53, TEX_W, 1), c_line)
 
-		# Column header bar
-		img.fill_rect(Rect2i(6, 63, TEX_W - 12, 18), Color(0.08, 0.16, 0.28, 1.0))
-		_draw_text_5x7(img, "TÀU BAY", 12, 69, 1, c_col_hdr)
-		_draw_text_5x7(img, "GIỜ BAY", 104, 69, 1, c_col_hdr)
-		_draw_text_5x7(img, "NHIỆM VỤ", 184, 69, 1, c_col_hdr)
-		_draw_text_5x7(img, "TRẠNG THÁI LIVE", 342, 69, 1, c_col_hdr)
+		# Column header bar (17px tall)
+		img.fill_rect(Rect2i(6, 56, TEX_W - 12, 17), Color(0.08, 0.16, 0.28, 1.0))
+		_draw_text_5x7(img, "TÀU BAY", 12, 61, 1, c_col_hdr)
+		_draw_text_5x7(img, "GIỜ BAY", 100, 61, 1, c_col_hdr)
+		_draw_text_5x7(img, "NHIỆM VỤ", 180, 61, 1, c_col_hdr)
+		_draw_text_5x7(img, "TRẠNG THÁI LIVE", 334, 61, 1, c_col_hdr)
 
-		# Alternating 5-row zebra stripes
-		for ri in range(5):
-			var ry := 85 + ri * 28
+		# Alternating 6-row zebra stripes (CASA-212, VN-8618, EC-225, UAV-01, C-295M, AEW&C 8904 -> Y=76..223)
+		for ri in range(6):
+			var ry := 76 + ri * 25
 			var rc := Color(0.055, 0.110, 0.205, 1.0) if (ri % 2 == 0) else Color(0.040, 0.085, 0.160, 1.0)
-			img.fill_rect(Rect2i(6, ry, TEX_W - 12, 24), rc)
+			img.fill_rect(Rect2i(6, ry, TEX_W - 12, 22), rc)
 
 		# Footer band
-		img.fill_rect(Rect2i(0, 229, TEX_W, 27), c_hdr)
-		img.fill_rect(Rect2i(0, 229, TEX_W, 1), c_gold)
+		img.fill_rect(Rect2i(0, 228, TEX_W, 28), c_hdr)
+		img.fill_rect(Rect2i(0, 228, TEX_W, 1), c_gold)
 		return img
 
 
@@ -1792,29 +1792,33 @@ class ATCLiveDisplayController extends Node:
 				mode_col = c_amber
 
 		# Live Clock top-right (2x crisp!)
-		_draw_text_5x7(_fids_img, time_str, 444, 8, 2, c_cream)
+		_draw_text_5x7(_fids_img, time_str, 444, 7, 2, c_cream)
 
 		# Live Weather + Wind + QNH + Airspace Mode Badge
-		_draw_text_5x7(_fids_img, "%s · GIÓ %03d/%02dKT · QNH %d" % [weather_vi, w_dir, w_kt, qnh], 10, 42, 1, c_cyan)
-		_fids_img.fill_rect(Rect2i(362, 36, 142, 18), Color(0.07, 0.14, 0.24, 1.0))
-		_draw_rect_outline(_fids_img, 362, 36, 142, 18, mode_col)
-		_draw_text_5x7(_fids_img, "KP: %s" % mode_short, 370, 42, 1, mode_col)
+		_draw_text_5x7(_fids_img, "%s · GIÓ %03d/%02dKT · QNH %d" % [weather_vi, w_dir, w_kt, qnh], 10, 38, 1, c_cyan)
+		_fids_img.fill_rect(Rect2i(362, 33, 142, 16), Color(0.07, 0.14, 0.24, 1.0))
+		_draw_rect_outline(_fids_img, 362, 33, 142, 16, mode_col)
+		_draw_text_5x7(_fids_img, "KP: %s" % mode_short, 370, 38, 1, mode_col)
 
-		# Live Flight Rows from AirfieldATCController
+		# Live Flight Rows from AirfieldATCController (all 6 fleet aircraft)
 		var count := _atc.get_fleet_count() if _atc != null else 0
 		if count > 0:
-			var show_n := mini(count, 5)
+			var show_n := mini(count, 6)
 			for i in range(show_n):
 				var rec := _atc.get_fleet_record_at(i)
-				var ry := 93 + i * 28
+				var ry := 84 + i * 25
 				var cs := str(rec.get("short_callsign", rec.get("callsign", "")))
 				var sch := str(rec.get("schedule", ""))
 				var mis := str(rec.get("mission_vi", ""))
 				var st_lbl := str(rec.get("phase_vi", rec.get("status_short", "SẴN SÀNG")))
-				if st_lbl.length() > 26:
-					st_lbl = st_lbl.substr(0, 25)
+				if cs.length() > 13:
+					cs = cs.substr(0, 13)
+				if sch.length() > 12:
+					sch = sch.substr(0, 12)
 				if mis.length() > 24:
 					mis = mis.substr(0, 23)
+				if st_lbl.length() > 27:
+					st_lbl = st_lbl.substr(0, 26)
 				var ctag := str(rec.get("color_tag", "green"))
 				var scol := c_green
 				if ctag == "amber":
@@ -1824,19 +1828,19 @@ class ATCLiveDisplayController extends Node:
 				elif ctag == "red":
 					scol = c_red
 				_draw_text_5x7(_fids_img, cs, 12, ry, 1, c_cream)
-				_draw_text_5x7(_fids_img, sch, 104, ry, 1, c_gold)
-				_draw_text_5x7(_fids_img, mis, 184, ry, 1, c_cream)
-				_draw_text_5x7(_fids_img, st_lbl, 342, ry, 1, scol)
+				_draw_text_5x7(_fids_img, sch, 100, ry, 1, c_gold)
+				_draw_text_5x7(_fids_img, mis, 180, ry, 1, c_cream)
+				_draw_text_5x7(_fids_img, st_lbl, 334, ry, 1, scol)
 		else:
 			# Fallback before ATC binding
-			_draw_text_5x7(_fids_img, "CASA-212", 12, 93, 1, c_cream)
-			_draw_text_5x7(_fids_img, "07:30", 104, 93, 1, c_gold)
-			_draw_text_5x7(_fids_img, "TUẦN TRA BIỂN", 184, 93, 1, c_cream)
-			_draw_text_5x7(_fids_img, "ĐẬU SÂN ĐỖ", 342, 93, 1, c_green)
-			_draw_text_5x7(_fids_img, "VN-8618", 12, 121, 1, c_cream)
-			_draw_text_5x7(_fids_img, "09:30/15:30", 104, 121, 1, c_gold)
-			_draw_text_5x7(_fids_img, "TIẾP TẾ DK1/15", 184, 121, 1, c_cream)
-			_draw_text_5x7(_fids_img, "ĐẬU SÂN ĐỖ TIẾP TẾ", 342, 121, 1, c_green)
+			_draw_text_5x7(_fids_img, "CASA-212", 12, 84, 1, c_cream)
+			_draw_text_5x7(_fids_img, "07:30", 100, 84, 1, c_gold)
+			_draw_text_5x7(_fids_img, "TUẦN TRA BIỂN", 180, 84, 1, c_cream)
+			_draw_text_5x7(_fids_img, "ĐẬU SÂN ĐỖ", 334, 84, 1, c_green)
+			_draw_text_5x7(_fids_img, "VN-8618", 12, 109, 1, c_cream)
+			_draw_text_5x7(_fids_img, "09:30/15:30", 100, 109, 1, c_gold)
+			_draw_text_5x7(_fids_img, "TIẾP TẾ DK1/15", 180, 109, 1, c_cream)
+			_draw_text_5x7(_fids_img, "ĐẬU SÂN ĐỖ TIẾP TẾ", 334, 109, 1, c_green)
 
 		# Footer: Live Runway 09/27 status & ATC frequency
 		var rwy_txt := _atc.get_runway_status_vi() if _atc != null else "TRỐNG · THÔNG THOÁNG"
@@ -1879,12 +1883,13 @@ class ATCLiveDisplayController extends Node:
 		_draw_text_5x7(img, "09", 280, 34, 1, c_amber)
 		_draw_text_5x7(img, "27", 476, 34, 1, c_amber)
 
-		# Q3 Bottom-Left [0..256, 128..256]: Flight Strips static frame
+		# Q3 Bottom-Left [0..256, 128..256]: Flight Strips static frame (6 compact strips for full fleet)
 		img.fill_rect(Rect2i(0, 128, 256, 128), c_bg_b)
-		img.fill_rect(Rect2i(6, 133, 244, 17), c_hdr)
-		_draw_text_5x7(img, "ATC FLIGHT STRIPS LIVE", 14, 138, 1, c_amber)
-		for si in range(4):
-			img.fill_rect(Rect2i(8, 154 + si * 24, 240, 20), Color(0.06, 0.12, 0.20, 1.0))
+		img.fill_rect(Rect2i(6, 132, 244, 15), c_hdr)
+		_draw_text_5x7(img, "ATC FLIGHT STRIPS LIVE (6)", 12, 136, 1, c_amber)
+		for si in range(6):
+			var sc := Color(0.065, 0.125, 0.215, 1.0) if (si % 2 == 0) else Color(0.048, 0.098, 0.175, 1.0)
+			img.fill_rect(Rect2i(8, 150 + si * 17, 240, 15), sc)
 
 		# Q4 Bottom-Right [256..512, 128..256]: Wide Sector Map static grid
 		img.fill_rect(Rect2i(256, 128, 256, 128), c_bg)
@@ -1938,7 +1943,11 @@ class ATCLiveDisplayController extends Node:
 			var rec := _atc.get_fleet_record_at(i)
 			var pos: Vector3 = rec.get("pos", Vector3.ZERO) as Vector3
 			var aid := str(rec.get("id", ""))
-			var bcol := c_green if aid == "casa212" else (c_cyan if aid == "uav01" else c_amber)
+			var bcol := c_amber
+			if aid == "casa212" or aid == "c295_aewc":
+				bcol = c_green
+			elif aid == "uav01" or aid == "c295m":
+				bcol = c_cyan
 			# Q1 local airfield radar (range 1250m centered at (0, -326))
 			var bx := clampi(rcx + int(round((pos.x / 1250.0) * 52.0)), 14, 240)
 			var by := clampi(rcy + int(round(((pos.z + 326.0) / 1250.0) * 52.0)), 18, 112)
@@ -1950,6 +1959,10 @@ class ATCLiveDisplayController extends Node:
 				tag = "EC25"
 			elif aid == "uav01":
 				tag = "UAV1"
+			elif aid == "c295m":
+				tag = "C295"
+			elif aid == "c295_aewc":
+				tag = "AEWC"
 			else:
 				var scs := str(rec.get("short_callsign", "AC"))
 				tag = scs.substr(0, mini(4, scs.length()))
@@ -1983,14 +1996,14 @@ class ATCLiveDisplayController extends Node:
 		_draw_text_5x7(_radar_img, "VIS %s" % vis, 268, 100, 1, c_amber)
 		_draw_text_5x7(_radar_img, "MODE: %s" % mode_s, 268, 114, 1, c_red if mode_s == "HOÃN BÃO" else c_white)
 
-		# --- Q3: Live ATC Flight Strips ---
-		var strip_n := mini(count, 4)
+		# --- Q3: Live ATC Flight Strips (all 6 fleet aircraft) ---
+		var strip_n := mini(count, 6)
 		for si in range(strip_n):
 			var srec := _atc.get_fleet_record_at(si)
-			var sy := 160 + si * 24
+			var sy := 154 + si * 17
 			var scs := str(srec.get("short_callsign", ""))
-			if scs.length() > 9:
-				scs = scs.substr(0, 9)
+			if scs.length() > 10:
+				scs = scs.substr(0, 10)
 			var alt_i := roundi(float(srec.get("alt_m", 0.0)))
 			var kts_i := roundi(float(srec.get("knots", 0.0)))
 			var st_s := str(srec.get("status_short", "SẴN SÀNG"))
@@ -1998,10 +2011,10 @@ class ATCLiveDisplayController extends Node:
 				st_s = st_s.substr(0, 10)
 			var stag := str(srec.get("color_tag", "green"))
 			var scol := c_green if stag == "green" else (c_cyan if stag == "cyan" else c_amber)
-			_draw_text_5x7(_radar_img, scs, 12, sy, 1, c_white)
+			_draw_text_5x7(_radar_img, scs, 11, sy, 1, c_white)
 			_draw_text_5x7(_radar_img, "%03dM" % alt_i, 76, sy, 1, c_cyan)
-			_draw_text_5x7(_radar_img, "%03dKT" % kts_i, 114, sy, 1, c_amber)
-			_draw_text_5x7(_radar_img, st_s, 158, sy, 1, scol)
+			_draw_text_5x7(_radar_img, "%03dKT" % kts_i, 112, sy, 1, c_amber)
+			_draw_text_5x7(_radar_img, st_s, 154, sy, 1, scol)
 
 		# --- Q4: Live Lights Status Footer ---
 		var lights_s := "ĐÈN ĐB: BẬT CƯỠNG BỨC" if (_atc != null and _atc.is_runway_lights_forced()) else "ĐÈN ĐB: TỰ ĐỘNG"

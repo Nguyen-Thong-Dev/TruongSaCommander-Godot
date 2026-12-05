@@ -122,6 +122,8 @@ var _casa212_ref: Node = null
 var _ec225_ref: Node = null
 var _dk1_heli_ref: Node = null
 var _csb8002_ref: Node = null
+var _c295_transport_ref: Node = null
+var _c295_aewc_ref: Node = null
 
 ## Shared materials (0 dynamic lights, cleaned up cleanly in _exit_tree)
 var _mat_solid_vc: StandardMaterial3D = null
@@ -311,6 +313,8 @@ func _exit_tree() -> void:
 	_ec225_ref = null
 	_dk1_heli_ref = null
 	_csb8002_ref = null
+	_c295_transport_ref = null
+	_c295_aewc_ref = null
 	_missiles.clear()
 	_caps.clear()
 	_cold_rings.clear()
@@ -336,6 +340,11 @@ func bind_world_aircraft_sources(
 	_ec225_ref = ec225
 	_dk1_heli_ref = dk1_heli
 	_csb8002_ref = csb8002
+
+
+func bind_c295_aircraft(c295_transport: Node = null, c295_aewc: Node = null) -> void:
+	_c295_transport_ref = c295_transport
+	_c295_aewc_ref = c295_aewc
 
 
 func spawn_target_barge(preset_id: String = "east") -> Vector2:
@@ -800,6 +809,50 @@ func get_friendly_aircraft_contacts() -> Array[Dictionary]:
 				"airborne": true,
 				"iff": "FRIENDLY",
 			})
+
+	# 6. C-295M Tactical Transport (8901) - Friendly IFF
+	if _c295_transport_ref != null and is_instance_valid(_c295_transport_ref):
+		var c295m_pos: Vector3 = Vector3(90.0, 2.585, -296.0)
+		if _c295_transport_ref.has_method("get_aircraft_world_pos"):
+			var mp_v: Variant = _c295_transport_ref.call("get_aircraft_world_pos")
+			if mp_v is Vector3:
+				c295m_pos = mp_v as Vector3
+		elif _c295_transport_ref is Node3D:
+			c295m_pos = (_c295_transport_ref as Node3D).global_position
+		var c295m_air: bool = bool(_c295_transport_ref.call("is_airborne")) if _c295_transport_ref.has_method("is_airborne") else (c295m_pos.y > 10.0)
+		list.append({
+			"id": "c295m",
+			"name": "C295-8901",
+			"callsign": "C295-8901",
+			"pos": c295m_pos,
+			"alt_m": maxf(c295m_pos.y - 2.6, 0.0),
+			"icon": "plane",
+			"airborne": c295m_air,
+			"active": c295m_air,
+			"iff": "FRIENDLY",
+		})
+
+	# 7. C-295 AEW&C Airborne Early Warning (8904) - Friendly IFF
+	if _c295_aewc_ref != null and is_instance_valid(_c295_aewc_ref):
+		var aewc_pos: Vector3 = Vector3(142.0, 2.585, -296.0)
+		if _c295_aewc_ref.has_method("get_aircraft_world_pos"):
+			var ap_v: Variant = _c295_aewc_ref.call("get_aircraft_world_pos")
+			if ap_v is Vector3:
+				aewc_pos = ap_v as Vector3
+		elif _c295_aewc_ref is Node3D:
+			aewc_pos = (_c295_aewc_ref as Node3D).global_position
+		var aewc_air: bool = bool(_c295_aewc_ref.call("is_airborne")) if _c295_aewc_ref.has_method("is_airborne") else (aewc_pos.y > 10.0)
+		list.append({
+			"id": "c295_aewc",
+			"name": "AEWC-8904",
+			"callsign": "AEWC-8904",
+			"pos": aewc_pos,
+			"alt_m": maxf(aewc_pos.y - 2.6, 0.0),
+			"icon": "radar",
+			"airborne": aewc_air,
+			"active": aewc_air,
+			"iff": "FRIENDLY",
+		})
 
 	return list
 

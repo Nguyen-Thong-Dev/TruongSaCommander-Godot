@@ -83,6 +83,30 @@ var _defense_live_cam_active: bool = false
 var _dk1_resupply_heli: DK1ResupplyHeli = null
 var _atc_controller: AirfieldATCController = null
 var _airfield_expansion: AirfieldExpansionBuilder = null
+var _c295_transport: C295TransportAviation = null
+var _c295_aewc: C295AewcAviation = null
+var _aircraft_observer_active: bool = false
+var _observer_aircraft_id: String = "" # "c295m" | "c295_aewc"
+var _observer_aircraft: Node = null
+var _observer_cam_mode: String = "tail" # "tail" | "cockpit"
+var _aircraft_obs_cam: Camera3D = null
+var _observer_entered_from_interior: bool = false
+var _observer_saved_vehicle: Node = null
+var _observer_saved_prev_cam: Camera3D = null
+var _observer_saved_csb_walk: bool = false
+var _observer_saved_chauffeur: bool = false
+var _observer_hud_layer: CanvasLayer = null
+var _observer_safe_root: Control = null
+var _observer_top_bar: HBoxContainer = null
+var _observer_info_pill: PanelContainer = null
+var _observer_ico: TextureRect = null
+var _observer_lbl_title: Label = null
+var _observer_lbl_telem: Label = null
+var _observer_lbl_linkt: Label = null
+var _observer_btn_cam: Button = null
+var _observer_btn_exit: Button = null
+var _observer_ui_accum: float = 0.0
+var _observer_cam_initialized: bool = false
 var _commander_drone: CommanderDrone = null
 var _drone_carrier_vehicle: Node = null
 var _drone_csb_was_walking: bool = false
@@ -157,6 +181,7 @@ func _ready() -> void:
 	_dk1_resupply_heli.name = "DK1ResupplyHeli"
 	add_child(_dk1_resupply_heli)
 	_setup_airfield_atc_controller()
+	_setup_c295_aviation()
 	_setup_csb_rhib_cano()
 	_setup_missile_defense_systems()
 	if _island != null and is_instance_valid(_island) and _island.has_method("get_atc_console_world_pos"):
@@ -195,9 +220,40 @@ func _ready() -> void:
 
 
 func _exit_tree() -> void:
+	_exit_aircraft_observer_mode(true)
+	if GameState != null:
+		GameState.aircraft_observer_open = false
+	var vp := get_viewport()
+	if vp != null and vp.size_changed.is_connected(_apply_observer_hud_safe_area):
+		vp.size_changed.disconnect(_apply_observer_hud_safe_area)
+	if _tablet != null and is_instance_valid(_tablet):
+		if _tablet.has_signal("aircraft_observer_requested") and _tablet.aircraft_observer_requested.is_connected(_enter_aircraft_observer_mode):
+			_tablet.aircraft_observer_requested.disconnect(_enter_aircraft_observer_mode)
+	if _c295_transport != null and is_instance_valid(_c295_transport):
+		if _c295_transport.radio_announced.is_connected(_on_c295_radio_announced):
+			_c295_transport.radio_announced.disconnect(_on_c295_radio_announced)
+	if _c295_aewc != null and is_instance_valid(_c295_aewc):
+		if _c295_aewc.radio_announced.is_connected(_on_c295_radio_announced):
+			_c295_aewc.radio_announced.disconnect(_on_c295_radio_announced)
 	if _atc_controller != null and is_instance_valid(_atc_controller):
 		if _atc_controller.atc_clearance_issued.is_connected(_on_atc_clearance_issued):
 			_atc_controller.atc_clearance_issued.disconnect(_on_atc_clearance_issued)
+	_c295_transport = null
+	_c295_aewc = null
+	_observer_aircraft = null
+	_observer_saved_vehicle = null
+	_observer_saved_prev_cam = null
+	_aircraft_obs_cam = null
+	_observer_hud_layer = null
+	_observer_safe_root = null
+	_observer_top_bar = null
+	_observer_info_pill = null
+	_observer_ico = null
+	_observer_lbl_title = null
+	_observer_lbl_telem = null
+	_observer_lbl_linkt = null
+	_observer_btn_cam = null
+	_observer_btn_exit = null
 	_atc_controller = null
 	_airfield_expansion = null
 	if GameState != null and GameState.settings_changed.is_connected(_apply_graphics_profile):
@@ -221,6 +277,8 @@ func _register_interior_context() -> void:
 		_casa212,
 		_helicopter,
 		_dk1_resupply_heli,
+		_c295_transport,
+		_c295_aewc,
 		_flora,
 		_airfield_expansion,
 		_occluder_inst,
@@ -255,6 +313,7 @@ func _register_command_manager() -> void:
 	if _dk1_resupply_heli != null:
 		_dk1_resupply_heli.setup_world_refs(_helicopter, _dk1_platform)
 		IslandCommandManager.register_dk1_resupply_heli(_dk1_resupply_heli)
+	IslandCommandManager.register_c295_aircraft(_c295_transport, _c295_aewc)
 	if not IslandCommandManager.command_announced.is_connected(_on_command_announced):
 		IslandCommandManager.command_announced.connect(_on_command_announced)
 
@@ -316,6 +375,22 @@ func _setup_airfield_atc_controller() -> void:
 		_hud.set_atc_controller(_atc_controller)
 
 
+func _setup_c295_aviation() -> void:
+	_c295_transport = C295TransportAviation.new()
+	_c295_transport.name = "C295TransportAviation"
+	add_child(_c295_transport)
+	_c295_transport.set_world_refs(_atc_controller, _airfield_expansion)
+
+	_c295_aewc = C295AewcAviation.new()
+	_c295_aewc.name = "C295AewcAviation"
+	add_child(_c295_aewc)
+	_c295_aewc.set_world_refs(_atc_controller, _airfield_expansion)
+
+	# Refresh ATC Tower Lobby FIDS & 4th-Floor Radar screens so all 6 fleet aircraft show immediately!
+	if _island != null and is_instance_valid(_island) and _island.has_method("set_atc_controller"):
+		_island.set_atc_controller(_atc_controller)
+
+
 func _setup_csb_rhib_cano() -> void:
 	_csb_rhib_cano = CSBRhibCano.new()
 	_csb_rhib_cano.name = "CSBRhibCano"
@@ -337,6 +412,7 @@ func _setup_missile_defense_systems() -> void:
 		_dk1_resupply_heli,
 		_csb8002
 	)
+	_missile_sim.bind_c295_aircraft(_c295_transport, _c295_aewc)
 	_defense_hud = DefenseFireControlHUD.new()
 	_defense_hud.name = "DefenseFireControlHUD"
 	add_child(_defense_hud)
@@ -395,6 +471,7 @@ func _stop_any_active_minigame() -> void:
 
 
 func _prepare_for_minigame() -> void:
+	_exit_aircraft_observer_mode(true)
 	exit_active_aerial_mode(true)
 	if _sit_chill != null and _sit_chill.is_sitting():
 		_sit_chill.stand_up(true)
@@ -991,6 +1068,15 @@ func _input(event: InputEvent) -> void:
 
 
 func _unhandled_key_input(event: InputEvent) -> void:
+	if _aircraft_observer_active and not GameState.title_screen_open and not GameState.tablet_open and not GameState.modal_open:
+		if event is InputEventKey and event.pressed and not event.echo:
+			if event.keycode == KEY_V:
+				_toggle_aircraft_observer_cam_mode()
+				get_viewport().set_input_as_handled()
+			elif event.keycode == KEY_ESCAPE:
+				_exit_aircraft_observer_mode()
+				get_viewport().set_input_as_handled()
+		return
 	if GameState.is_gameplay_input_blocked() or GameState.photo_mode_open or is_any_minigame_active():
 		return
 	if event is InputEventKey and event.pressed and not event.echo:
@@ -1058,7 +1144,10 @@ func _process(delta: float) -> void:
 		_far_cull_accum = 0.0
 		_sync_far_island_detail_culling()
 
-	if _active_vehicle == null and _active_aerial_mode.is_empty() and not _defense_live_cam_active and not is_any_minigame_active():
+	if _aircraft_observer_active:
+		_tick_aircraft_observer(delta)
+
+	if _active_vehicle == null and _active_aerial_mode.is_empty() and not _defense_live_cam_active and not _aircraft_observer_active and not is_any_minigame_active():
 		_scan_timer += delta
 		if _scan_timer >= PROXIMITY_SCAN_INTERVAL:
 			_scan_timer = 0.0
@@ -1239,6 +1328,9 @@ func _connect_ui_and_player() -> void:
 		add_child(_joystick_customizer)
 		_joystick_customizer.customizer_closed.connect(_on_joystick_customizer_closed)
 
+	# V6.2.2 Wave 3: Aircraft Observer Camera & Safe-Area Overlay Bar (C-295M 8901 & C-295 AEW&C 8904)
+	_setup_aircraft_observer_mode()
+
 	# Register all sibling HUD layers on ExplorationHUD for bulletproof iOS real multi-touch hit-testing!
 	if _hud != null and _hud.has_method("register_sibling_hud"):
 		_hud.register_sibling_hud(_vehicle_hud)
@@ -1248,6 +1340,8 @@ func _connect_ui_and_player() -> void:
 			_hud.register_sibling_hud(_uav_hud)
 		if _defense_hud != null:
 			_hud.register_sibling_hud(_defense_hud)
+		if _observer_hud_layer != null:
+			_hud.register_sibling_hud(_observer_hud_layer)
 		_hud.register_sibling_hud(_perf_analog_hud)
 		if _joystick_customizer != null:
 			_hud.register_sibling_hud(_joystick_customizer)
@@ -1263,6 +1357,8 @@ func _connect_ui_and_player() -> void:
 		_tablet.direct_command_kilo636_requested.connect(_command_direct_kilo636)
 	if _tablet.has_signal("flycam_requested"):
 		_tablet.flycam_requested.connect(_deploy_commander_drone)
+	if _tablet.has_signal("aircraft_observer_requested") and not _tablet.aircraft_observer_requested.is_connected(_enter_aircraft_observer_mode):
+		_tablet.aircraft_observer_requested.connect(_enter_aircraft_observer_mode)
 	if _tablet.has_signal("joystick_customizer_requested"):
 		_tablet.joystick_customizer_requested.connect(func() -> void: _open_joystick_customizer("tablet"))
 	if _tablet.has_signal("return_to_main_menu_requested"):
@@ -1328,6 +1424,15 @@ func _connect_world_announcements() -> void:
 		)
 	if _atc_controller != null:
 		_atc_controller.atc_clearance_issued.connect(_on_atc_clearance_issued)
+	if _c295_transport != null and not _c295_transport.radio_announced.is_connected(_on_c295_radio_announced):
+		_c295_transport.radio_announced.connect(_on_c295_radio_announced)
+	if _c295_aewc != null and not _c295_aewc.radio_announced.is_connected(_on_c295_radio_announced):
+		_c295_aewc.radio_announced.connect(_on_c295_radio_announced)
+
+
+func _on_c295_radio_announced(msg: String) -> void:
+	if _hud != null and not msg.is_empty():
+		_hud.show_toast(msg, 5.2, "plane")
 
 
 func _on_atc_clearance_issued(msg: String) -> void:
@@ -1351,6 +1456,8 @@ func _open_tablet_tab(tab_idx: int) -> void:
 		return
 	if _defense_hud != null and (_defense_hud.is_console_open() or _defense_hud.is_live_cam_open()):
 		return
+	if _aircraft_observer_active:
+		_exit_aircraft_observer_mode(true)
 	if _hud.is_photo_mode_open():
 		_hud.close_photo_mode()
 	_hud.close_npc_dialogue()
@@ -1373,6 +1480,11 @@ func _set_tablet_background_cull(active: bool) -> void:
 
 
 func _sync_far_island_detail_culling() -> void:
+	if _aircraft_observer_active:
+		if _far_island_culled:
+			_far_island_culled = false
+			_apply_detail_cull_state()
+		return
 	if InteriorManager.is_inside_interior and not InteriorManager.is_external_uav_pilot_view_active():
 		if _far_island_culled:
 			_far_island_culled = false
@@ -1561,7 +1673,7 @@ func _on_commander_saluted(_world_pos: Vector3) -> void:
 
 
 func _on_hud_salute_pressed() -> void:
-	if is_any_minigame_active() or not _active_aerial_mode.is_empty():
+	if is_any_minigame_active() or not _active_aerial_mode.is_empty() or _aircraft_observer_active:
 		return
 	if _active_vehicle == null and _player != null:
 		_player.trigger_salute()
@@ -1573,11 +1685,13 @@ func _on_combat_alert_changed(active: bool, source_name: String) -> void:
 	if _airfield_expansion != null and is_instance_valid(_airfield_expansion):
 		_airfield_expansion.set_alert_mode(active)
 	if active:
+		if _c295_aewc != null and is_instance_valid(_c295_aewc):
+			_c295_aewc.scramble_aewc()
 		if AudioManager != null:
 			AudioManager.play_alert_siren()
 		if IslandLifeEvents != null:
 			IslandLifeEvents.unlock_diary("d25")
-		_hud.show_toast("[CHỈ HUY] BÁO ĐỘNG SSCĐ (%s): Nâng bệ phóng S-400 & Bastion-P 90°!" % source_name)
+		_hud.show_toast("[CHỈ HUY] BÁO ĐỘNG SSCĐ (%s): Nâng bệ phóng S-400 & Bastion-P 90° · AEW&C 8904 xuất kích cảnh giới!" % source_name)
 	else:
 		_hud.show_toast("Kết thúc báo động SSCĐ · Các trận địa trở về trực ban.")
 
@@ -1877,7 +1991,7 @@ func _scan_nearby_interactables() -> void:
 
 
 func _handle_interact() -> void:
-	if GameState.is_gameplay_input_blocked() or is_any_minigame_active() or not _active_aerial_mode.is_empty() or _defense_live_cam_active or (_title_screen != null and _title_screen.is_open) or InteriorManager.is_transitioning or _hud.is_ui_blocking_input():
+	if GameState.is_gameplay_input_blocked() or is_any_minigame_active() or not _active_aerial_mode.is_empty() or _defense_live_cam_active or _aircraft_observer_active or (_title_screen != null and _title_screen.is_open) or InteriorManager.is_transitioning or _hud.is_ui_blocking_input():
 		return
 
 	if _sit_chill != null and _sit_chill.is_sitting():
@@ -2044,6 +2158,12 @@ func _process_room_interact_result(res: Dictionary, action_id: String = "") -> v
 		GameState.apply_buff(buff_name, 120.0)
 
 	var toast_msg: String = str(res.get("toast", ""))
+	if action_id == "terminal_dispatch_supply" and not bool(res.get("c295_dispatched", false)):
+		if _c295_transport != null and is_instance_valid(_c295_transport):
+			_c295_transport.dispatch_supply_flight(false)
+	elif action_id == "terminal_medevac_desk" and not bool(res.get("c295_dispatched", false)):
+		if _c295_transport != null and is_instance_valid(_c295_transport):
+			_c295_transport.dispatch_supply_flight(true)
 	# Wave 6 living-soul room hooks (Cafe wonder clues, Clinic fever, School story, Feast)
 	if IslandLifeEvents != null:
 		if action_id == "drink_cafe":
@@ -2173,6 +2293,7 @@ func _command_direct_kilo636() -> void:
 			_defense_hud.close_hud()
 	if _defense_live_cam_active:
 		_on_defense_live_cam_exited()
+	_exit_aircraft_observer_mode(true)
 	_stop_any_active_minigame()
 	exit_active_aerial_mode(true)
 	if _sit_chill != null and _sit_chill.is_sitting():
@@ -2949,6 +3070,493 @@ func get_airfield_expansion() -> AirfieldExpansionBuilder:
 	return _airfield_expansion
 
 
+func get_c295_transport() -> C295TransportAviation:
+	return _c295_transport
+
+
+func get_c295_aewc() -> C295AewcAviation:
+	return _c295_aewc
+
+
+func is_aircraft_observer_active() -> bool:
+	return _aircraft_observer_active
+
+
+func get_aircraft_observer_mode() -> String:
+	return _observer_cam_mode
+
+
+# ==============================================================================
+# V6.2.2 WAVE 3 — AIRCRAFT OBSERVER CAMERA MODE (C-295M 8901 & C-295 AEW&C 8904)
+# ==============================================================================
+func _setup_aircraft_observer_mode() -> void:
+	if _aircraft_obs_cam == null:
+		_aircraft_obs_cam = Camera3D.new()
+		_aircraft_obs_cam.name = "AircraftObserverCamera"
+		_aircraft_obs_cam.cull_mask = 1
+		_aircraft_obs_cam.near = 0.25
+		_aircraft_obs_cam.far = 6500.0
+		_aircraft_obs_cam.fov = 62.0
+		_aircraft_obs_cam.current = false
+		add_child(_aircraft_obs_cam)
+
+	if _observer_hud_layer != null:
+		return
+
+	_observer_hud_layer = CanvasLayer.new()
+	_observer_hud_layer.name = "AircraftObserverHUD"
+	_observer_hud_layer.layer = 38
+	_observer_hud_layer.visible = false
+	add_child(_observer_hud_layer)
+
+	_observer_safe_root = Control.new()
+	_observer_safe_root.name = "ObserverSafeRoot"
+	_observer_safe_root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_observer_safe_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_observer_hud_layer.add_child(_observer_safe_root)
+
+	_observer_top_bar = HBoxContainer.new()
+	_observer_top_bar.name = "ObserverTopBar"
+	_observer_top_bar.anchor_left = 0.0
+	_observer_top_bar.anchor_top = 0.0
+	_observer_top_bar.anchor_right = 1.0
+	_observer_top_bar.anchor_bottom = 0.0
+	_observer_top_bar.offset_left = 0.0
+	_observer_top_bar.offset_top = 0.0
+	_observer_top_bar.offset_right = 0.0
+	_observer_top_bar.offset_bottom = 58.0
+	_observer_top_bar.add_theme_constant_override("separation", 8)
+	_observer_top_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_observer_safe_root.add_child(_observer_top_bar)
+
+	var pill_st := StyleBoxFlat.new()
+	pill_st.bg_color = Color(0.03, 0.09, 0.16, 0.84)
+	pill_st.border_color = Color(0.28, 0.82, 0.96, 0.72)
+	pill_st.set_border_width_all(1)
+	pill_st.set_corner_radius_all(10)
+	pill_st.content_margin_left = 12
+	pill_st.content_margin_right = 12
+	pill_st.content_margin_top = 6
+	pill_st.content_margin_bottom = 6
+
+	_observer_info_pill = PanelContainer.new()
+	_observer_info_pill.name = "ObserverTelemetryPill"
+	_observer_info_pill.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_observer_info_pill.add_theme_stylebox_override("panel", pill_st)
+	_observer_info_pill.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_observer_top_bar.add_child(_observer_info_pill)
+
+	var pill_vb := VBoxContainer.new()
+	pill_vb.add_theme_constant_override("separation", 2)
+	pill_vb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_observer_info_pill.add_child(pill_vb)
+
+	var row1 := HBoxContainer.new()
+	row1.add_theme_constant_override("separation", 8)
+	row1.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	pill_vb.add_child(row1)
+
+	_observer_ico = UIIcons.make_icon_rect("plane", 18, Color(0.42, 0.94, 1.0))
+	_observer_ico.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row1.add_child(_observer_ico)
+
+	_observer_lbl_title = Label.new()
+	_observer_lbl_title.name = "LblObserverCallsign"
+	_observer_lbl_title.text = "C-295M 8901"
+	_observer_lbl_title.add_theme_font_size_override("font_size", 14)
+	_observer_lbl_title.add_theme_color_override("font_color", Color(1.0, 0.90, 0.42))
+	_observer_lbl_title.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row1.add_child(_observer_lbl_title)
+
+	_observer_lbl_linkt = Label.new()
+	_observer_lbl_linkt.name = "LblObserverBadge"
+	_observer_lbl_linkt.text = "VẬN TẢI ĐẤT LIỀN"
+	_observer_lbl_linkt.add_theme_font_size_override("font_size", 12)
+	_observer_lbl_linkt.add_theme_color_override("font_color", Color(0.40, 0.98, 0.78))
+	_observer_lbl_linkt.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row1.add_child(_observer_lbl_linkt)
+
+	_observer_lbl_telem = Label.new()
+	_observer_lbl_telem.name = "LblObserverTelemetry"
+	_observer_lbl_telem.text = "Đậu sân đỗ S1 · ALT 0m · 0 kt"
+	_observer_lbl_telem.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_observer_lbl_telem.clip_text = true
+	_observer_lbl_telem.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	_observer_lbl_telem.add_theme_font_size_override("font_size", 12)
+	_observer_lbl_telem.add_theme_color_override("font_color", Color(0.88, 0.96, 1.0))
+	_observer_lbl_telem.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	pill_vb.add_child(_observer_lbl_telem)
+
+	var btn_st := StyleBoxFlat.new()
+	btn_st.bg_color = Color(0.05, 0.16, 0.28, 0.90)
+	btn_st.border_color = Color(0.36, 0.88, 1.0, 0.85)
+	btn_st.set_border_width_all(1)
+	btn_st.set_corner_radius_all(10)
+	btn_st.content_margin_left = 10
+	btn_st.content_margin_right = 10
+
+	var btn_pressed := StyleBoxFlat.new()
+	btn_pressed.bg_color = Color(0.12, 0.34, 0.50, 0.96)
+	btn_pressed.border_color = Color(1.0, 0.88, 0.36, 0.95)
+	btn_pressed.set_border_width_all(2)
+	btn_pressed.set_corner_radius_all(10)
+	btn_pressed.content_margin_left = 10
+	btn_pressed.content_margin_right = 10
+
+	var exit_st := StyleBoxFlat.new()
+	exit_st.bg_color = Color(0.34, 0.08, 0.09, 0.92)
+	exit_st.border_color = Color(1.0, 0.44, 0.38, 0.88)
+	exit_st.set_border_width_all(1)
+	exit_st.set_corner_radius_all(10)
+	exit_st.content_margin_left = 10
+	exit_st.content_margin_right = 10
+
+	var btn_hb := HBoxContainer.new()
+	btn_hb.name = "ObserverButtons"
+	btn_hb.add_theme_constant_override("separation", 8)
+	btn_hb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_observer_top_bar.add_child(btn_hb)
+
+	_observer_btn_cam = Button.new()
+	_observer_btn_cam.name = "BtnObserverCamToggle"
+	_observer_btn_cam.focus_mode = Control.FOCUS_NONE
+	_observer_btn_cam.text = "Góc Nhìn: Đuôi <-> Buồng Lái"
+	_observer_btn_cam.custom_minimum_size = Vector2(214, 48)
+	_observer_btn_cam.clip_text = true
+	_observer_btn_cam.add_theme_font_size_override("font_size", 13)
+	_observer_btn_cam.add_theme_color_override("font_color", Color(0.95, 0.99, 1.0))
+	_observer_btn_cam.add_theme_stylebox_override("normal", btn_st)
+	_observer_btn_cam.add_theme_stylebox_override("hover", btn_st)
+	_observer_btn_cam.add_theme_stylebox_override("pressed", btn_pressed)
+	UIIcons.apply_button_icon(_observer_btn_cam, "eye", 18, Color(0.46, 0.96, 1.0))
+	_observer_btn_cam.pressed.connect(_toggle_aircraft_observer_cam_mode)
+	btn_hb.add_child(_observer_btn_cam)
+
+	_observer_btn_exit = Button.new()
+	_observer_btn_exit.name = "BtnObserverExit"
+	_observer_btn_exit.focus_mode = Control.FOCUS_NONE
+	_observer_btn_exit.text = "Thoát Về Thủ Trưởng"
+	_observer_btn_exit.custom_minimum_size = Vector2(182, 48)
+	_observer_btn_exit.clip_text = true
+	_observer_btn_exit.add_theme_font_size_override("font_size", 13)
+	_observer_btn_exit.add_theme_color_override("font_color", Color(1.0, 0.94, 0.92))
+	_observer_btn_exit.add_theme_stylebox_override("normal", exit_st)
+	_observer_btn_exit.add_theme_stylebox_override("hover", exit_st)
+	_observer_btn_exit.add_theme_stylebox_override("pressed", btn_pressed)
+	UIIcons.apply_button_icon(_observer_btn_exit, "exit", 18, Color(1.0, 0.78, 0.74))
+	_observer_btn_exit.pressed.connect(_exit_aircraft_observer_mode)
+	btn_hb.add_child(_observer_btn_exit)
+
+	var vp := get_viewport()
+	if vp != null and not vp.size_changed.is_connected(_apply_observer_hud_safe_area):
+		vp.size_changed.connect(_apply_observer_hud_safe_area)
+	_apply_observer_hud_safe_area()
+
+
+func _apply_observer_hud_safe_area() -> void:
+	var vp := get_viewport()
+	if vp == null or _observer_safe_root == null:
+		return
+	var vp_size := vp.get_visible_rect().size
+	if vp_size.x <= 0.0 or vp_size.y <= 0.0:
+		return
+	TacticalHUDWidgets.apply_ios_safe_area(_observer_safe_root, vp, 12.0)
+	var safe_w := maxf(320.0, vp_size.x - _observer_safe_root.offset_left + _observer_safe_root.offset_right)
+	var narrow := safe_w < 820.0
+	var ultra := safe_w < 680.0
+	var fs := 12 if narrow else 13
+	if _observer_btn_cam != null:
+		_observer_btn_cam.custom_minimum_size = Vector2(142.0 if ultra else (172.0 if narrow else 214.0), 48.0)
+		_observer_btn_cam.add_theme_font_size_override("font_size", fs)
+		_update_observer_cam_button_label(ultra)
+	if _observer_btn_exit != null:
+		_observer_btn_exit.custom_minimum_size = Vector2(124.0 if ultra else (152.0 if narrow else 182.0), 48.0)
+		_observer_btn_exit.add_theme_font_size_override("font_size", fs)
+		_observer_btn_exit.text = "Thoát" if ultra else ("Về Thủ Trưởng" if narrow else "Thoát Về Thủ Trưởng")
+	if _observer_lbl_title != null:
+		_observer_lbl_title.add_theme_font_size_override("font_size", 13 if narrow else 14)
+	if _observer_lbl_telem != null:
+		_observer_lbl_telem.add_theme_font_size_override("font_size", 12)
+
+
+func _update_observer_cam_button_label(compact: bool = false) -> void:
+	if _observer_btn_cam == null:
+		return
+	if compact:
+		_observer_btn_cam.text = "Đuôi -> Buồng Lái" if _observer_cam_mode == "tail" else "Buồng Lái -> Đuôi"
+	else:
+		_observer_btn_cam.text = "Góc Nhìn: Đuôi [V]" if _observer_cam_mode == "tail" else "Góc Nhìn: Buồng Lái [V]"
+
+
+func _enter_aircraft_observer_mode(aircraft_id: String) -> bool:
+	var aid := aircraft_id.strip_edges().to_lower()
+	var target: Node = null
+	if aid == "c295_aewc" or aid == "aewc" or aid == "8904":
+		aid = "c295_aewc"
+		target = _c295_aewc
+	else:
+		aid = "c295m"
+		target = _c295_transport
+
+	if target == null or not is_instance_valid(target) or not target.has_method("get_observer_camera_transform"):
+		if _hud != null:
+			_hud.show_toast("[KHÔNG QUÂN] Không tìm thấy máy bay C-295 để mở Camera quan sát.", 3.8, "warning")
+		return false
+	if GameState.title_screen_open or InteriorManager.is_transitioning or is_any_minigame_active():
+		return false
+
+	# Already observing -> cleanly switch target aircraft without tearing down interior/vehicle snapshot!
+	if _aircraft_observer_active:
+		_observer_aircraft_id = aid
+		_observer_aircraft = target
+		_observer_cam_mode = "tail"
+		_observer_cam_initialized = false
+		_observer_ui_accum = 0.0
+		_tick_aircraft_observer(0.0)
+		_refresh_aircraft_observer_hud()
+		return true
+
+	if _aircraft_obs_cam == null or _observer_hud_layer == null:
+		_setup_aircraft_observer_mode()
+	if not _active_aerial_mode.is_empty():
+		exit_active_aerial_mode(true)
+	if _defense_hud != null and is_instance_valid(_defense_hud):
+		if _defense_hud.is_console_open() or _defense_hud.is_live_cam_open() or _defense_live_cam_active:
+			_defense_hud.close_hud()
+	if _defense_live_cam_active:
+		_on_defense_live_cam_exited()
+	if _sit_chill != null and _sit_chill.is_sitting():
+		_sit_chill.stand_up(true)
+	if _hud != null:
+		if _hud.is_photo_mode_open():
+			_hud.close_photo_mode()
+		_hud.close_npc_dialogue()
+		_hud.close_modal()
+		_hud.set_interact_prompt("", false)
+		_hud.set_chauffeur_board_prompt("", false)
+		_hud.set_call_jeep_visible(false)
+
+	_touch_move_cache = Vector2.ZERO
+	_last_prompt_visible = false
+	_last_prompt_text = ""
+	_last_chauffeur_prompt_visible = false
+	GameState.has_interact_prompt = false
+	GameState.release_mouse_capture()
+
+	_observer_aircraft_id = aid
+	_observer_aircraft = target
+	_observer_cam_mode = "tail"
+	_observer_cam_initialized = false
+	_observer_ui_accum = 0.0
+	_observer_entered_from_interior = InteriorManager.is_inside_interior
+	_observer_saved_vehicle = _active_vehicle
+	_observer_saved_prev_cam = get_viewport().get_camera_3d()
+	_observer_saved_csb_walk = (_active_vehicle == _csb8002 and _csb8002 != null and is_instance_valid(_csb8002) and _csb8002.is_walking_onboard())
+	_observer_saved_chauffeur = _is_active_vehicle_in_chauffeur_mode()
+
+	if _observer_entered_from_interior:
+		if _player != null and is_instance_valid(_player):
+			_player.suppress_weather_hotkey_g = true
+			_player.set_player_active(false)
+		InteriorManager.set_external_uav_pilot_view(true)
+	elif _observer_saved_vehicle != null and is_instance_valid(_observer_saved_vehicle):
+		if _vehicle_hud != null:
+			_vehicle_hud.visible = false
+		if _sub_hud != null:
+			_sub_hud.visible = false
+		if _csb8002_hud != null:
+			_csb8002_hud.visible = false
+	else:
+		if _player != null and is_instance_valid(_player):
+			_player.suppress_weather_hotkey_g = true
+			_player.set_player_active(false)
+			# Keep Commander avatar visibly standing on island during aerial observation
+			_player.visible = true
+			if _player._avatar_root != null:
+				_player._avatar_root.visible = true
+				_player._avatar_root.rotation = Vector3.ZERO
+
+	_aircraft_observer_active = true
+	GameState.aircraft_observer_open = true
+	_far_island_culled = false
+	_tablet_3d_culled = false
+	_apply_detail_cull_state()
+
+	var init_xf: Transform3D = _observer_aircraft.call("get_observer_camera_transform", _observer_cam_mode)
+	_aircraft_obs_cam.global_transform = init_xf
+	_aircraft_obs_cam.current = true
+	_aircraft_obs_cam.make_current()
+	_observer_cam_initialized = true
+
+	if _hud != null:
+		_hud.set_hud_mode("uav")
+	if _observer_hud_layer != null:
+		_observer_hud_layer.visible = true
+	_apply_observer_hud_safe_area()
+	_refresh_aircraft_observer_hud()
+	_sync_atmosphere(true)
+	_update_rain_particles()
+
+	if _hud != null:
+		var cs := "C-295 AEW&C 8904" if aid == "c295_aewc" else "C-295M 8901"
+		_hud.show_toast("[CAMERA KHÔNG QUÂN] Đang theo dõi trực tiếp %s · Bấm [V] đổi Đuôi <-> Buồng Lái · [ESC] thoát." % cs, 4.4, "plane")
+	return true
+
+
+func _toggle_aircraft_observer_cam_mode() -> void:
+	if not _aircraft_observer_active:
+		return
+	_observer_cam_mode = "cockpit" if _observer_cam_mode == "tail" else "tail"
+	_observer_cam_initialized = false
+	if _observer_aircraft != null and is_instance_valid(_observer_aircraft) and _aircraft_obs_cam != null:
+		_aircraft_obs_cam.global_transform = _observer_aircraft.call("get_observer_camera_transform", _observer_cam_mode)
+		_observer_cam_initialized = true
+	_apply_observer_hud_safe_area()
+	if AudioManager != null and AudioManager.has_method("play_ui_click"):
+		AudioManager.call("play_ui_click")
+
+
+func _exit_aircraft_observer_mode(silent: bool = false) -> void:
+	if not _aircraft_observer_active:
+		return
+	_aircraft_observer_active = false
+	if GameState != null:
+		GameState.aircraft_observer_open = false
+	if _observer_hud_layer != null and is_instance_valid(_observer_hud_layer):
+		_observer_hud_layer.visible = false
+	if _aircraft_obs_cam != null and is_instance_valid(_aircraft_obs_cam):
+		_aircraft_obs_cam.current = false
+
+	var from_interior := _observer_entered_from_interior
+	var saved_veh := _observer_saved_vehicle
+	var saved_cam := _observer_saved_prev_cam
+	var saved_csb_walk := _observer_saved_csb_walk
+	var saved_chauf := _observer_saved_chauffeur
+	_observer_entered_from_interior = false
+	_observer_saved_vehicle = null
+	_observer_saved_prev_cam = null
+	_observer_saved_csb_walk = false
+	_observer_saved_chauffeur = false
+	_observer_aircraft = null
+	_observer_aircraft_id = ""
+	_observer_cam_initialized = false
+
+	if not is_inside_tree():
+		return
+
+	if from_interior:
+		_far_island_culled = false
+		_tablet_3d_culled = false
+		for detail_node: Node3D in [_flora, _street_life, _marine_base, _commander_residence, _fishing_town, _island_traffic, _living_ai]:
+			if detail_node != null and is_instance_valid(detail_node):
+				detail_node.visible = true
+		if _nav_region != null and is_instance_valid(_nav_region):
+			_nav_region.visible = true
+		InteriorManager.set_external_uav_pilot_view(false)
+		if _player != null and is_instance_valid(_player):
+			_player.suppress_weather_hotkey_g = false
+			_player.set_player_active(true)
+		if _hud != null and is_instance_valid(_hud):
+			_hud.set_hud_mode("foot")
+			_hud.set_interior_mode(InteriorManager.is_inside_interior)
+			if _player != null and is_instance_valid(_player):
+				_hud.set_camera_mode_label(_player.is_third_person)
+	elif saved_veh != null and is_instance_valid(saved_veh) and _active_vehicle == saved_veh:
+		if _active_vehicle == _ssn189:
+			if _hud != null:
+				_hud.set_hud_mode("submarine")
+			if _sub_hud != null:
+				_sub_hud.visible = true
+		elif _active_vehicle == _csb8002:
+			if _hud != null:
+				_hud.set_hud_mode("onboard_walk" if saved_csb_walk else "submarine")
+			if _csb8002_hud != null:
+				_csb8002_hud.visible = true
+		elif saved_chauf:
+			if _hud != null:
+				_hud.set_hud_mode("chauffeur")
+		else:
+			if _hud != null:
+				_hud.set_hud_mode("vehicle")
+			if _vehicle_hud != null:
+				_vehicle_hud.visible = true
+		if saved_cam != null and is_instance_valid(saved_cam) and saved_cam.is_inside_tree():
+			saved_cam.current = true
+			saved_cam.make_current()
+	else:
+		if _player != null and is_instance_valid(_player):
+			_player.suppress_weather_hotkey_g = false
+			_player.set_player_active(true)
+			if _player._camera != null and is_instance_valid(_player._camera):
+				_player._camera.current = true
+				_player._camera.make_current()
+		if _hud != null and is_instance_valid(_hud):
+			_hud.set_hud_mode("foot")
+			_hud.set_interior_mode(InteriorManager.is_inside_interior)
+			if _player != null and is_instance_valid(_player):
+				_hud.set_camera_mode_label(_player.is_third_person)
+
+	_last_prompt_visible = false
+	_last_prompt_text = ""
+	_last_chauffeur_prompt_visible = false
+	GameState.has_interact_prompt = false
+	_sync_atmosphere(true)
+	_update_rain_particles()
+	_sync_far_island_detail_culling()
+	if _active_vehicle == null:
+		_scan_timer = PROXIMITY_SCAN_INTERVAL
+		_scan_nearby_interactables()
+	if not silent and _hud != null and is_instance_valid(_hud):
+		_hud.show_toast("[CAMERA KHÔNG QUÂN] Đã trở về góc nhìn Thủ Trưởng.", 3.2, "eye")
+
+
+func _tick_aircraft_observer(delta: float) -> void:
+	if _observer_aircraft == null or not is_instance_valid(_observer_aircraft) or _aircraft_obs_cam == null or not is_instance_valid(_aircraft_obs_cam):
+		_exit_aircraft_observer_mode(true)
+		return
+
+	var target_xf: Transform3D = _observer_aircraft.call("get_observer_camera_transform", _observer_cam_mode)
+	if not _observer_cam_initialized or _observer_cam_mode == "cockpit" or delta <= 0.0:
+		_aircraft_obs_cam.global_transform = target_xf
+		_observer_cam_initialized = true
+	else:
+		var k := clampf(delta * 9.5, 0.0, 1.0)
+		_aircraft_obs_cam.global_position = _aircraft_obs_cam.global_position.lerp(target_xf.origin, k)
+		_aircraft_obs_cam.global_basis = _aircraft_obs_cam.global_basis.orthonormalized().slerp(target_xf.basis.orthonormalized(), k)
+
+	_observer_ui_accum += delta
+	if _observer_ui_accum >= 0.25:
+		_observer_ui_accum = 0.0
+		_refresh_aircraft_observer_hud()
+
+
+func _refresh_aircraft_observer_hud() -> void:
+	if _observer_aircraft == null or not is_instance_valid(_observer_aircraft):
+		return
+	var is_aewc := (_observer_aircraft_id == "c295_aewc")
+	var callsign := "C-295 AEW&C 8904" if is_aewc else "C-295M 8901"
+	var phase_s := str(_observer_aircraft.call("get_flight_phase"))
+	var pos: Vector3 = _observer_aircraft.call("get_aircraft_world_pos") as Vector3
+	var alt_i := roundi(maxf(pos.y - 2.6, 0.0))
+	var kts_i := roundi(float(_observer_aircraft.call("get_airspeed_knots")))
+
+	if _observer_ico != null and UIIcons != null:
+		_observer_ico.texture = UIIcons.get_icon("radar" if is_aewc else "plane", Color(0.36, 0.98, 0.78) if is_aewc else Color(0.42, 0.94, 1.0))
+	if _observer_lbl_title != null:
+		_observer_lbl_title.text = callsign
+	if _observer_lbl_linkt != null:
+		if is_aewc:
+			var on_st := bool(_observer_aircraft.call("is_on_station"))
+			_observer_lbl_linkt.text = "LINK-T ACTIVE" if on_st else "LINK-T STANDBY"
+			_observer_lbl_linkt.add_theme_color_override("font_color", Color(0.28, 1.0, 0.68) if on_st else Color(0.68, 0.88, 0.96))
+		else:
+			var is_med := bool(_observer_aircraft.call("is_medevac_mission"))
+			_observer_lbl_linkt.text = "MEDEVAC ƯU TIÊN" if is_med else "VẬN TẢI ĐẤT LIỀN"
+			_observer_lbl_linkt.add_theme_color_override("font_color", Color(1.0, 0.72, 0.42) if is_med else Color(0.46, 0.94, 1.0))
+	if _observer_lbl_telem != null:
+		_observer_lbl_telem.text = "%s · ALT %dm · %d kt" % [phase_s, alt_i, kts_i]
+
+
 func build_atc_flight_report() -> String:
 	var casa_str := "Đậu sân đỗ"
 	if _casa212 != null and is_instance_valid(_casa212):
@@ -2973,13 +3581,21 @@ func build_atc_flight_report() -> String:
 	if _dk1_resupply_heli != null and is_instance_valid(_dk1_resupply_heli):
 		vn_str = _dk1_resupply_heli.get_status_label()
 
+	var c295m_str := "Đậu Stand 1"
+	if _c295_transport != null and is_instance_valid(_c295_transport):
+		c295m_str = _c295_transport.get_flight_phase()
+
+	var aewc_str := "Trực chiến Nhà vòm S2"
+	if _c295_aewc != null and is_instance_valid(_c295_aewc):
+		aewc_str = _c295_aewc.get_flight_phase()
+
 	var weather_vi := GameState.get_weather_label_vi()
 	var wind_kt := _atc_controller.get_wind_knots() if _atc_controller != null else maxi(1, roundi(GameState.wind_strength * 20.0))
 	var wave_m := GameState.wave_height
 	var rwy_state := _atc_controller.get_runway_status_vi() if _atc_controller != null else ("Hạn chế gió giật" if GameState.storm_factor >= 0.55 else "Khai thác tốt")
 
-	return "[KHÔNG LƯU ATC 09/27] CASA-212: %s | UAV-01: %s | VN-8618: %s | ĐB 09/27: %s (%s, gió %d kt, sóng %.1fm)" % [
-		casa_str, uav_str, vn_str, rwy_state, weather_vi, wind_kt, wave_m
+	return "[KHÔNG LƯU ATC 09/27] CASA-212: %s | C-295M: %s | AEW&C 8904: %s | UAV-01: %s | VN-8618: %s | ĐB 09/27: %s (%s, gió %d kt, sóng %.1fm)" % [
+		casa_str, c295m_str, aewc_str, uav_str, vn_str, rwy_state, weather_vi, wind_kt, wave_m
 	]
 
 
@@ -3017,7 +3633,7 @@ func get_active_aerial_mode() -> String:
 
 
 func _on_hud_move_changed(move_vec: Vector2) -> void:
-	if is_any_minigame_active() or not _active_aerial_mode.is_empty() or _defense_live_cam_active:
+	if is_any_minigame_active() or not _active_aerial_mode.is_empty() or _defense_live_cam_active or _aircraft_observer_active:
 		_touch_move_cache = Vector2.ZERO
 		return
 	_touch_move_cache = move_vec
@@ -3030,7 +3646,7 @@ func _on_hud_move_changed(move_vec: Vector2) -> void:
 
 
 func _on_hud_look_dragged(delta_px: Vector2) -> void:
-	if is_any_minigame_active() or not _active_aerial_mode.is_empty() or _defense_live_cam_active:
+	if is_any_minigame_active() or not _active_aerial_mode.is_empty() or _defense_live_cam_active or _aircraft_observer_active:
 		return
 	if _sit_chill != null and _sit_chill.is_sitting():
 		_sit_chill.apply_orbit_drag(delta_px)
@@ -3042,7 +3658,7 @@ func _on_hud_look_dragged(delta_px: Vector2) -> void:
 
 
 func _on_hud_jump_pressed() -> void:
-	if is_any_minigame_active() or not _active_aerial_mode.is_empty() or _defense_live_cam_active:
+	if is_any_minigame_active() or not _active_aerial_mode.is_empty() or _defense_live_cam_active or _aircraft_observer_active:
 		return
 	if _sit_chill != null and _sit_chill.is_sitting():
 		_sit_chill.stand_up()
@@ -3052,7 +3668,7 @@ func _on_hud_jump_pressed() -> void:
 
 
 func _on_toggle_camera() -> void:
-	if is_any_minigame_active() or not _active_aerial_mode.is_empty() or _defense_live_cam_active:
+	if is_any_minigame_active() or not _active_aerial_mode.is_empty() or _defense_live_cam_active or _aircraft_observer_active:
 		return
 	if _sit_chill != null and _sit_chill.is_sitting():
 		return
@@ -3236,6 +3852,7 @@ func _on_defense_toast_requested(msg: String) -> void:
 
 
 func _cleanup_v604_active_systems(reset_world_objects: bool = false) -> void:
+	_exit_aircraft_observer_mode(true)
 	if _defense_hud != null and is_instance_valid(_defense_hud):
 		if _defense_hud.is_console_open() or _defense_hud.is_live_cam_open() or _defense_live_cam_active:
 			_defense_hud.close_hud()

@@ -314,6 +314,10 @@ var _stage_node: Node3D = null
 var _standard_isolation_active: bool = false
 var _live_layer_isolation_active: bool = false
 var _external_uav_pilot_view: bool = false
+var _ext_view_used_standard_restore: bool = false
+var _saved_room_world_env: WorldEnvironment = null
+var _saved_room_environment: Environment = null
+var _saved_ext_view_sun_shadow: bool = true
 var _live_layer_npcs: Array[Node] = []
 var _uav_live_muted_nodes: Array[Node3D] = []
 var _uav_live_muted_vis: Array[bool] = []
@@ -347,6 +351,9 @@ func _ready() -> void:
 
 func _exit_tree() -> void:
 	_external_uav_pilot_view = false
+	_ext_view_used_standard_restore = false
+	_saved_room_world_env = null
+	_saved_room_environment = null
 	_saved_door_markers_node = null
 	_live_layer_npcs.clear()
 	_uav_live_muted_nodes.clear()
@@ -380,26 +387,48 @@ func is_external_uav_pilot_view_active() -> bool:
 
 func set_external_uav_pilot_view(active: bool) -> void:
 	if active:
-		if not is_inside_interior or not _is_live_ops_room(current_building_id):
+		if not is_inside_interior:
 			return
 		if _external_uav_pilot_view:
 			return
 		_external_uav_pilot_view = true
-		_set_uav_live_subpixel_muted(false)
-		_set_door_markers_muted(true)
-		_sync_live_layer_npcs(true)
-		if _outdoor_sun != null and is_instance_valid(_outdoor_sun):
-			_saved_outdoor_sun_shadow_mode = _outdoor_sun.directional_shadow_mode
-			_outdoor_sun.visible = true
-			_outdoor_sun.light_cull_mask = 1
-			# Skip faded aerial shadow pass during external UAV / missile observation (~30-40 DC saved -> strictly < 300 DC on Metal!)
-			_outdoor_sun.shadow_enabled = false
-		if _outdoor_env != null and is_instance_valid(_outdoor_env) and _saved_outdoor_environment != null:
-			_outdoor_env.environment = _saved_outdoor_environment
-		if current_room != null and is_instance_valid(current_room):
-			if current_room.has_method("set_live_feed_paused"):
-				current_room.call("set_live_feed_paused", true)
-			current_room.visible = false
+		if _uses_live_layer_isolation(current_building_id):
+			_ext_view_used_standard_restore = false
+			_set_uav_live_subpixel_muted(false)
+			_set_door_markers_muted(true)
+			_sync_live_layer_npcs(true)
+			if _outdoor_sun != null and is_instance_valid(_outdoor_sun):
+				_saved_outdoor_sun_shadow_mode = _outdoor_sun.directional_shadow_mode
+				_outdoor_sun.visible = true
+				_outdoor_sun.light_cull_mask = 1
+				# Skip faded aerial shadow pass during external UAV / missile / aircraft observation (~30-40 DC saved -> strictly < 300 DC on Metal!)
+				_outdoor_sun.shadow_enabled = false
+			if _outdoor_env != null and is_instance_valid(_outdoor_env) and _saved_outdoor_environment != null:
+				_outdoor_env.environment = _saved_outdoor_environment
+			if current_room != null and is_instance_valid(current_room):
+				if current_room.has_method("set_live_feed_paused"):
+					current_room.call("set_live_feed_paused", true)
+				current_room.visible = false
+		else:
+			# Standard isolated interior (e.g. air_terminal, hq_command, commander_office, submarine_interior):
+			# Temporarily mute interior WorldEnvironment & room, restore exterior world/sky/sun for aerial camera!
+			_ext_view_used_standard_restore = true
+			_saved_room_world_env = null
+			_saved_room_environment = null
+			if current_room != null and is_instance_valid(current_room):
+				var rwe := _find_world_environment_recursive(current_room)
+				if rwe != null and rwe.environment != null:
+					_saved_room_world_env = rwe
+					_saved_room_environment = rwe.environment
+					rwe.environment = null
+				current_room.visible = false
+			_set_exterior_isolated(false)
+			_set_door_markers_muted(true)
+			if _outdoor_sun != null and is_instance_valid(_outdoor_sun):
+				_saved_ext_view_sun_shadow = _outdoor_sun.shadow_enabled
+				_saved_outdoor_sun_shadow_mode = _outdoor_sun.directional_shadow_mode
+				_outdoor_sun.visible = true
+				_outdoor_sun.shadow_enabled = false
 	else:
 		if not _external_uav_pilot_view:
 			return
@@ -407,26 +436,43 @@ func set_external_uav_pilot_view(active: bool) -> void:
 		_set_door_markers_muted(false)
 		if _outdoor_sun != null and is_instance_valid(_outdoor_sun):
 			_outdoor_sun.directional_shadow_mode = _saved_outdoor_sun_shadow_mode
-		if current_room != null and is_instance_valid(current_room):
-			current_room.visible = true
-		if is_inside_interior and _is_live_ops_room(current_building_id) and _live_layer_isolation_active:
-			_set_uav_live_subpixel_muted(true)
-			_sync_live_layer_npcs(true)
+		if _ext_view_used_standard_restore:
+			_ext_view_used_standard_restore = false
 			if _outdoor_sun != null and is_instance_valid(_outdoor_sun):
-				_outdoor_sun.visible = true
-				_outdoor_sun.light_cull_mask = 1
-				_outdoor_sun.shadow_enabled = false
-			if current_room != null and is_instance_valid(current_room) and current_room.has_method("set_live_feed_paused"):
-				current_room.call("set_live_feed_paused", false)
-			var cam := _find_player_camera()
-			if cam != null:
-				cam.cull_mask = 2
-				var cam_env: Environment = null
-				if current_room != null and is_instance_valid(current_room) and current_room.has_method("get_camera_environment"):
-					cam_env = current_room.call("get_camera_environment") as Environment
-				cam.environment = cam_env
-				cam.current = true
-				cam.make_current()
+				_outdoor_sun.shadow_enabled = _saved_ext_view_sun_shadow
+			if is_inside_interior:
+				_set_exterior_isolated(true)
+				if _saved_room_world_env != null and is_instance_valid(_saved_room_world_env):
+					_saved_room_world_env.environment = _saved_room_environment
+				if current_room != null and is_instance_valid(current_room):
+					current_room.visible = true
+				var cam_std := _find_player_camera()
+				if cam_std != null:
+					cam_std.current = true
+					cam_std.make_current()
+			_saved_room_world_env = null
+			_saved_room_environment = null
+		else:
+			if current_room != null and is_instance_valid(current_room):
+				current_room.visible = true
+			if is_inside_interior and _uses_live_layer_isolation(current_building_id) and _live_layer_isolation_active:
+				_set_uav_live_subpixel_muted(true)
+				_sync_live_layer_npcs(true)
+				if _outdoor_sun != null and is_instance_valid(_outdoor_sun):
+					_outdoor_sun.visible = true
+					_outdoor_sun.light_cull_mask = 1
+					_outdoor_sun.shadow_enabled = false
+				if current_room != null and is_instance_valid(current_room) and current_room.has_method("set_live_feed_paused"):
+					current_room.call("set_live_feed_paused", false)
+				var cam := _find_player_camera()
+				if cam != null:
+					cam.cull_mask = 2
+					var cam_env: Environment = null
+					if current_room != null and is_instance_valid(current_room) and current_room.has_method("get_camera_environment"):
+						cam_env = current_room.call("get_camera_environment") as Environment
+					cam.environment = cam_env
+					cam.current = true
+					cam.make_current()
 
 
 func register_world_context(
@@ -550,7 +596,12 @@ func transfer_to_interior(target_building_id: String, immediate: bool = false) -
 		await _fade_to(1.0, FADE_DURATION)
 
 	interior_exiting.emit(previous_id)
+	if _ext_view_used_standard_restore and _outdoor_sun != null and is_instance_valid(_outdoor_sun):
+		_outdoor_sun.shadow_enabled = _saved_ext_view_sun_shadow
 	_external_uav_pilot_view = false
+	_ext_view_used_standard_restore = false
+	_saved_room_world_env = null
+	_saved_room_environment = null
 	_set_door_markers_muted(false)
 	if current_room != null and is_instance_valid(current_room):
 		current_room.visible = true
@@ -603,7 +654,12 @@ func exit_to_island(immediate: bool = false) -> bool:
 		await _fade_to(1.0, FADE_DURATION)
 
 	interior_exiting.emit(exiting_id)
+	if _ext_view_used_standard_restore and _outdoor_sun != null and is_instance_valid(_outdoor_sun):
+		_outdoor_sun.shadow_enabled = _saved_ext_view_sun_shadow
 	_external_uav_pilot_view = false
+	_ext_view_used_standard_restore = false
+	_saved_room_world_env = null
+	_saved_room_environment = null
 	_set_door_markers_muted(false)
 	if current_room != null and is_instance_valid(current_room):
 		current_room.visible = true
@@ -690,7 +746,12 @@ func exit_to_vehicle_with_swap(on_black: Callable, immediate: bool = false) -> b
 		await _fade_to(1.0, FADE_DURATION)
 
 	interior_exiting.emit(exiting_id)
+	if _ext_view_used_standard_restore and _outdoor_sun != null and is_instance_valid(_outdoor_sun):
+		_outdoor_sun.shadow_enabled = _saved_ext_view_sun_shadow
 	_external_uav_pilot_view = false
+	_ext_view_used_standard_restore = false
+	_saved_room_world_env = null
+	_saved_room_environment = null
 	_set_door_markers_muted(false)
 	if current_room != null and is_instance_valid(current_room):
 		current_room.visible = true
@@ -1016,6 +1077,16 @@ func _find_first_camera_recursive(node: Node) -> Camera3D:
 		return node as Camera3D
 	for c in node.get_children():
 		var found := _find_first_camera_recursive(c)
+		if found != null:
+			return found
+	return null
+
+
+func _find_world_environment_recursive(node: Node) -> WorldEnvironment:
+	if node is WorldEnvironment:
+		return node as WorldEnvironment
+	for c in node.get_children():
+		var found := _find_world_environment_recursive(c)
 		if found != null:
 			return found
 	return null

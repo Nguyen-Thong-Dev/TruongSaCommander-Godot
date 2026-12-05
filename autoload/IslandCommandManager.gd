@@ -126,11 +126,33 @@ var _casa212: Casa212Aviation = null
 var _ec225: HelicopterEC225 = null
 var _csb8002: Node = null
 var _dk1_heli: Node = null
+var _c295_transport: Node = null
+var _c295_aewc: Node = null
 var _last_urgent_supply_day: int = -1
+
+
+func _exit_tree() -> void:
+	_marine_base = null
+	_living_ai = null
+	_island_traffic = null
+	_ssn189 = null
+	_surface_fleet = null
+	_casa212 = null
+	_ec225 = null
+	_csb8002 = null
+	_dk1_heli = null
+	_c295_transport = null
+	_c295_aewc = null
 
 
 func register_dk1_resupply_heli(heli_node: Node) -> void:
 	_dk1_heli = heli_node
+	fleet_status_changed.emit()
+
+
+func register_c295_aircraft(c295_transport: Node = null, c295_aewc: Node = null) -> void:
+	_c295_transport = c295_transport
+	_c295_aewc = c295_aewc
 	fleet_status_changed.emit()
 
 
@@ -396,6 +418,57 @@ func issue_fleet_order(unit_id: String, mission_id: String) -> String:
 					msg = "[KHÔNG QUÂN HẢI QUÂN] Trực thăng VN-8618 hiện đang thực hiện chuyến bay tiếp tế DK1/15 (%s)!" % cur_status
 			else:
 				msg = "[KHÔNG QUÂN HẢI QUÂN] Trực thăng tiếp tế VN-8618 chưa sẵn sàng nhận lệnh."
+		"c295m":
+			if _c295_transport != null and is_instance_valid(_c295_transport) and _c295_transport.has_method("dispatch_supply_flight"):
+				match mission_id:
+					"medevac_flight":
+						var started_med := bool(_c295_transport.call("dispatch_supply_flight", true))
+						if started_med:
+							play_sonar_ping()
+							if GameState != null:
+								GameState.add_morale(3.0)
+							msg = "[KHÔNG QUÂN] Vận tải C-295M (8901): Lệnh xuất kích chuyến bay cấp cứu MEDEVAC khẩn cấp!"
+						else:
+							var cur_ph_m := str(_c295_transport.call("get_flight_phase")) if _c295_transport.has_method("get_flight_phase") else "Đang thực hiện nhiệm vụ"
+							msg = "[KHÔNG QUÂN] C-295M (8901) hiện đang thực hiện nhiệm vụ bay (%s)!" % cur_ph_m
+					_:
+						var started_sup := bool(_c295_transport.call("dispatch_supply_flight", false))
+						if started_sup:
+							play_sonar_ping()
+							if GameState != null:
+								GameState.add_prestige(2.0)
+							msg = "[KHÔNG QUÂN] Vận tải C-295M (8901): Lệnh xuất kích vận tải tiếp tế trên Đường băng 09/27!"
+						else:
+							var cur_ph_s := str(_c295_transport.call("get_flight_phase")) if _c295_transport.has_method("get_flight_phase") else "Đang thực hiện nhiệm vụ"
+							msg = "[KHÔNG QUÂN] C-295M (8901) hiện đang thực hiện chuyến bay (%s)!" % cur_ph_s
+			else:
+				msg = "[KHÔNG QUÂN] Máy bay vận tải C-295M (8901) chưa sẵn sàng nhận lệnh."
+		"c295_aewc":
+			if _c295_aewc != null and is_instance_valid(_c295_aewc):
+				match mission_id:
+					"scramble":
+						if _c295_aewc.has_method("scramble_aewc"):
+							var launched := bool(_c295_aewc.call("scramble_aewc"))
+							if launched:
+								play_sonar_ping()
+								if GameState != null:
+									GameState.add_prestige(2.0)
+								msg = "[KHÔNG QUÂN · LINK-T] C-295 AEW&C (8904): Cất cánh cảnh giới radar tầm xa bảo vệ Trường Sa!"
+							else:
+								var cur_ph_a := str(_c295_aewc.call("get_flight_phase")) if _c295_aewc.has_method("get_flight_phase") else "Đang cơ động cảnh giới"
+								msg = "[KHÔNG QUÂN · LINK-T] C-295 AEW&C (8904) hiện đang thực hiện nhiệm vụ (%s)!" % cur_ph_a
+					"recall":
+						if _c295_aewc.has_method("recall_to_base"):
+							var recalled := bool(_c295_aewc.call("recall_to_base"))
+							if recalled:
+								msg = "[KHÔNG QUÂN · LINK-T] C-295 AEW&C (8904): Đang quay về hạ cánh Sân đỗ S2 Trường Sa!"
+							else:
+								var cur_ph_r := str(_c295_aewc.call("get_flight_phase")) if _c295_aewc.has_method("get_flight_phase") else "Trực Chiến Sân Đỗ S2"
+								msg = "[KHÔNG QUÂN · LINK-T] C-295 AEW&C (8904) hiện đã ở sân đỗ hoặc đang hạ cánh (%s)." % cur_ph_r
+					_:
+						msg = "[KHÔNG QUÂN · LINK-T] C-295 AEW&C (8904): Duy trì trạng thái trực chiến cảnh giới."
+			else:
+				msg = "[KHÔNG QUÂN · LINK-T] Máy bay cảnh báo sớm C-295 AEW&C (8904) chưa sẵn sàng nhận lệnh."
 
 	fleet_status_changed.emit()
 	if not msg.is_empty():
@@ -492,6 +565,45 @@ func get_fleet_snapshot() -> Dictionary:
 		if _dk1_heli.has_method("get_deliveries_count"):
 			dk1_heli_supplies_delivered = int(_dk1_heli.call("get_deliveries_count"))
 
+	var c295m_pos: Vector3 = Vector3(90.0, 2.585, -296.0)
+	var c295m_phase: String = "Đậu Sân Đỗ S1"
+	var c295m_airborne: bool = false
+	var c295m_knots: float = 0.0
+	if _c295_transport != null and is_instance_valid(_c295_transport):
+		if _c295_transport.has_method("get_aircraft_world_pos"):
+			var mp_v: Variant = _c295_transport.call("get_aircraft_world_pos")
+			if mp_v is Vector3:
+				c295m_pos = mp_v as Vector3
+		elif _c295_transport is Node3D:
+			c295m_pos = (_c295_transport as Node3D).global_position
+		if _c295_transport.has_method("get_flight_phase"):
+			c295m_phase = str(_c295_transport.call("get_flight_phase"))
+		if _c295_transport.has_method("is_airborne"):
+			c295m_airborne = bool(_c295_transport.call("is_airborne"))
+		if _c295_transport.has_method("get_airspeed_knots"):
+			c295m_knots = float(_c295_transport.call("get_airspeed_knots"))
+
+	var c295_aewc_pos: Vector3 = Vector3(142.0, 2.585, -296.0)
+	var c295_aewc_phase: String = "Trực Chiến Sân Đỗ S2"
+	var c295_aewc_airborne: bool = false
+	var c295_aewc_on_station: bool = false
+	var c295_aewc_knots: float = 0.0
+	if _c295_aewc != null and is_instance_valid(_c295_aewc):
+		if _c295_aewc.has_method("get_aircraft_world_pos"):
+			var ap_v: Variant = _c295_aewc.call("get_aircraft_world_pos")
+			if ap_v is Vector3:
+				c295_aewc_pos = ap_v as Vector3
+		elif _c295_aewc is Node3D:
+			c295_aewc_pos = (_c295_aewc as Node3D).global_position
+		if _c295_aewc.has_method("get_flight_phase"):
+			c295_aewc_phase = str(_c295_aewc.call("get_flight_phase"))
+		if _c295_aewc.has_method("is_airborne"):
+			c295_aewc_airborne = bool(_c295_aewc.call("is_airborne"))
+		if _c295_aewc.has_method("is_on_station"):
+			c295_aewc_on_station = bool(_c295_aewc.call("is_on_station"))
+		if _c295_aewc.has_method("get_airspeed_knots"):
+			c295_aewc_knots = float(_c295_aewc.call("get_airspeed_knots"))
+
 	return {
 		"ssn189_status": str(sub_tel.get("mission_label", "Neo Cầu Cảng 1")),
 		"ssn189_autopilot": bool(sub_tel.get("autopilot_active", false)),
@@ -518,6 +630,15 @@ func get_fleet_snapshot() -> Dictionary:
 		"dk1_heli_status": dk1_heli_status,
 		"dk1_heli_airborne": dk1_heli_airborne,
 		"dk1_heli_supplies_delivered": dk1_heli_supplies_delivered,
+		"c295m_phase": c295m_phase,
+		"c295m_pos": c295m_pos,
+		"c295m_airborne": c295m_airborne,
+		"c295m_knots": c295m_knots,
+		"c295_aewc_phase": c295_aewc_phase,
+		"c295_aewc_pos": c295_aewc_pos,
+		"c295_aewc_airborne": c295_aewc_airborne,
+		"c295_aewc_on_station": c295_aewc_on_station,
+		"c295_aewc_knots": c295_aewc_knots,
 		"alert_active": _marine_base != null and _marine_base.is_combat_alert_active(),
 	}
 

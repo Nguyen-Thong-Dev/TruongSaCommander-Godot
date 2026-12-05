@@ -1,0 +1,1023 @@
+extends Node3D
+class_name C295AewcAviation
+
+## V6.2.2 Wave 3 - Autonomous Airbus C-295 AEW&C Early Warning & Control Aircraft (Tail 8904).
+## Operates from Truong Sa Stand 2 Semi-Hardened Alert Shelter (+142.0, 2.585, -296.0, open North Z = -309.0)
+## with Quick Reaction Alert (QRA) straight-North taxi onto Runway 09/27 (ATC-locked), climbs to Y = 260.0m,
+## flies wide circular 360-degree radar patrol orbit (R = 1,450m centered on Truong Sa (0, 260, -200)) with
+## spinning EL/W-2090 Rotodome (1.8 rad/s) & LINK-T datalink telemetry, auto duty shifts (08:00-11:00 &
+## 15:00-18:00), manual scramble/recall, dynamic PAPI-4 Head 09 approach, and reverse-pitch power-back into S2.
+## Metal iOS 60 FPS Guardrails: 0 dynamic lights, 0 Unicode emoji/arrows, zero-alloc _process(),
+## and full resource / runway lock release in _exit_tree() -> 0 ObjectDB leaks.
+
+signal flight_phase_changed(phase_name: String)
+signal radio_announced(msg: String)
+
+enum Phase {
+	PARKED_STAND2,
+	SPOOL_UP_SCRAMBLE,
+	TAXI_OUT_RWY09,
+	HOLD_SHORT,
+	TAKEOFF_ROLL,
+	CLIMB_TO_STATION,
+	ON_STATION_ORBIT,
+	DESCEND_APPROACH,
+	LANDING_ROLLOUT,
+	TAXI_IN_STAND2,
+}
+
+const AIRCRAFT_ID: String = "c295_aewc"
+const CALLSIGN: String = "C-295 AEW&C 8904"
+const STAND2_POS := Vector3(142.0, 2.585, -296.0)
+const STAND2_YAW: float = 0.0  # Facing North (-Z) straight out of Stand 2 Alert Shelter portal (Z = -309.0)
+const STAND2_HOLD_SHORT := Vector3(142.0, 2.585, -301.5)  # Nose at Z=-312.25, clear of RWY (-314) & lights (-312.8)!
+const MODEL_SCALE: float = 0.88
+
+const RWY_Z: float = -326.0
+const RWY_Y: float = 2.60
+const APRON_Y: float = 2.585
+const RWY09_THRESH := Vector3(-158.0, 2.60, -326.0)
+const RWY_S2_TURNOFF := Vector3(142.0, 2.60, -326.0)
+
+const STATION_CENTER := Vector3(0.0, 260.0, -200.0)
+const STATION_ALT_Y: float = 260.0
+const STATION_RADIUS_M: float = 1450.0
+const STATION_SPEED_MPS: float = 82.0  # ~159 kt steady AEW&C endurance patrol speed
+const ROTODOME_SPIN_RAD_S: float = 1.8
+const SCAN_RADIUS_M: float = 4500.0
+
+const GEAR_RETRACT_AGL_M: float = 18.0
+const SPOOL_UP_DURATION_SEC: float = 4.5
+const LINEUP_SPOOL_SEC: float = 2.0
+
+## Verified 100% collision-free QRA back-taxi route from Stand 2 Portal (142, -301.5) straight North onto RWY 09/27:
+## (+3.85m clearance to Shelter walls while exiting, +14.95m clearance when turning West at Z = -326.0!)
+const QRA_BACK_TAXI_RWY09_PTS: Array[Vector3] = [
+	Vector3(142.0, 2.600, -326.0),
+	Vector3(-150.0, 2.600, -326.0),
+	Vector3(-163.0, 2.600, -330.5),
+	Vector3(-166.0, 2.600, -326.0),
+	Vector3(-158.0, 2.600, -326.0),
+]
+
+## Smooth climb corridor from Runway 09 departure -> East orbit tangent point (1450, 260, -200)
+const CLIMB_TO_ORBIT_PTS: Array[Vector3] = [
+	Vector3(820.0, 172.0, -326.0),
+	Vector3(1320.0, 238.0, -310.0),
+	Vector3(1450.0, 260.0, -200.0),
+]
+
+## West approach vectoring points safely clear of island & lower airspace before RWY 09 Final (-1280, 120, -326)
+const DESCEND_VECTOR_PTS: Array[Vector3] = [
+	Vector3(-1780.0, 152.0, -680.0),
+	Vector3(-1680.0, 134.0, -326.0),
+	Vector3(-1280.0, 120.0, -326.0),
+]
+
+const HOLD_ORBIT_CENTER := Vector3(-1600.0, 122.0, -646.0)
+const HOLD_ORBIT_RADIUS: float = 320.0
+
+var _aircraft_root: Node3D = null
+var _model_root: Node3D = null
+var _hull_collider: CollisionShape3D = null
+var _prop_left: Node3D = null
+var _prop_right: Node3D = null
+var _prop_disc_mat: StandardMaterial3D = null
+var _gear_root: Node3D = null
+var _strobe_mat: StandardMaterial3D = null
+var _beacon_mat: StandardMaterial3D = null
+var _landing_beam: MeshInstance3D = null
+var _rotodome_pivot: Node3D = null
+var _cockpit_cam_local: Vector3 = Vector3(0.0, 3.48, -10.35)
+var _tail_cam_local: Vector3 = Vector3(0.0, 10.60, 25.50)
+
+var _game_state: Node = null
+var _atc: AirfieldATCController = null
+var _expansion: AirfieldExpansionBuilder = null
+
+var _phase: Phase = Phase.PARKED_STAND2
+var _phase_t: float = 0.0
+var _sub_stage: int = 0
+var _wp_idx: int = 0
+var _speed: float = 0.0
+var _prop_rpm_norm: float = 0.10
+var _cur_yaw: float = STAND2_YAW
+var _cur_pitch: float = 0.0
+var _cur_roll: float = 0.0
+var _gear_deploy_t: float = 1.0
+var _rotodome_angle: float = 0.0
+var _rotodome_speed: float = 0.0
+var _orbit_angle: float = 0.0
+var _hold_orbit_angle: float = 0.0
+var _anim_t: float = 0.0
+
+var _manual_scramble: bool = false
+var _has_takeoff_clearance: bool = false
+var _has_landing_clearance: bool = false
+var _waiting_atc: bool = false
+var _holding_for_landing: bool = false
+var _clearance_retry_t: float = 0.0
+var _telem_accum: float = 0.0
+
+var _last_shift1_day: int = -1
+var _last_shift2_day: int = -1
+
+## Pre-allocated telemetry dictionary updated in-place (zero GC churn when polled by Radar/HUD!)
+var _telem_dict: Dictionary = {
+	"callsign": CALLSIGN,
+	"pos": STAND2_POS,
+	"alt_m": 0.0,
+	"knots": 0.0,
+	"on_station": false,
+	"datalink_status": "STANDBY",
+	"scan_radius_m": SCAN_RADIUS_M,
+	"sweep_deg": 0.0,
+	"phase_vi": "Trực chiến Nhà vòm S2",
+}
+
+
+func _ready() -> void:
+	add_to_group("c295_aewc")
+	add_to_group("c295_aircraft")
+	_game_state = get_node_or_null("/root/GameState")
+	_build_aircraft_visuals()
+	_aircraft_root.position = STAND2_POS
+	_cur_yaw = STAND2_YAW
+	_gear_deploy_t = 1.0
+	_apply_aircraft_pose()
+	_apply_gear_and_rotodome(0.0, true)
+
+
+func _exit_tree() -> void:
+	if _atc != null and is_instance_valid(_atc):
+		_atc.set_aircraft_landing_state(AIRCRAFT_ID, false, false)
+		_atc.release_runway(CALLSIGN)
+	_atc = null
+	_expansion = null
+	_game_state = null
+	_aircraft_root = null
+	_model_root = null
+	_hull_collider = null
+	_prop_left = null
+	_prop_right = null
+	_prop_disc_mat = null
+	_gear_root = null
+	_strobe_mat = null
+	_beacon_mat = null
+	_landing_beam = null
+	_rotodome_pivot = null
+	_telem_dict.clear()
+
+
+# ==============================================================================
+# WORLD BINDING & PUBLIC COMMAND API
+# ==============================================================================
+
+func set_world_refs(atc: AirfieldATCController, expansion: AirfieldExpansionBuilder) -> void:
+	_atc = atc
+	_expansion = expansion
+	if _atc != null:
+		_atc.register_aircraft(AIRCRAFT_ID, {
+			"callsign": CALLSIGN,
+			"short_callsign": "AEW&C 8904",
+			"role": "MILITARY",
+			"schedule": "08:00/15:00",
+			"mission_vi": "CẢNH BÁO SỚM 360",
+			"stand_id": "STAND-2",
+			"phase_vi": get_flight_phase(),
+			"pos": get_aircraft_world_pos(),
+			"alt_m": maxf(get_aircraft_world_pos().y - RWY_Y, 0.0),
+			"knots": get_airspeed_knots(),
+			"node_ref": self,
+		})
+		_push_atc_telemetry()
+	if _expansion != null:
+		_expansion.set_stand2_service_active(_phase == Phase.PARKED_STAND2)
+
+
+func set_atc_controller(atc: AirfieldATCController) -> void:
+	set_world_refs(atc, _expansion)
+
+
+func scramble_aewc() -> bool:
+	if _atc != null and _atc.airspace_mode == AirfieldATCController.MODE_STORM_HOLD:
+		radio_announced.emit("[AEW&C 8904] Tạm hoãn cất cánh cảnh giới: Không phận đang TẠM HOÃN DO BÃO (STOP BAR ĐỎ).")
+		return false
+	if _phase == Phase.PARKED_STAND2:
+		_manual_scramble = true
+		_start_scramble_sequence(true)
+		return true
+	if _phase == Phase.ON_STATION_ORBIT or _phase == Phase.CLIMB_TO_STATION:
+		_manual_scramble = true
+		radio_announced.emit("[AEW&C 8904] Đang trực cảnh giới trên không -> Duy trì quỹ đạo 260m (LINK-T ACTIVE).")
+		return false
+	radio_announced.emit("[AEW&C 8904] Hiện đang ở trạng thái: %s." % get_flight_phase())
+	return false
+
+
+func recall_to_base() -> bool:
+	_manual_scramble = false
+	if _phase == Phase.ON_STATION_ORBIT or _phase == Phase.CLIMB_TO_STATION:
+		_begin_return_to_base(true)
+		return true
+	if _phase == Phase.SPOOL_UP_SCRAMBLE:
+		_set_phase(Phase.PARKED_STAND2)
+		radio_announced.emit("[AEW&C 8904] Hủy lệnh xuất kích -> Tắt máy bảo dưỡng tại Nhà vòm S2.")
+		return true
+	return false
+
+
+func trigger_priority_sortie() -> bool:
+	return scramble_aewc()
+
+
+func get_aircraft_world_pos() -> Vector3:
+	return _aircraft_root.global_position if _aircraft_root != null else global_position
+
+
+func get_flight_phase() -> String:
+	match _phase:
+		Phase.PARKED_STAND2:
+			if _atc != null and _atc.airspace_mode == AirfieldATCController.MODE_STORM_HOLD:
+				return "Chờ hết bão (Nhà vòm S2)"
+			return "Trực chiến Nhà vòm S2"
+		Phase.SPOOL_UP_SCRAMBLE:
+			return "Khởi động xuất kích khẩn S2"
+		Phase.TAXI_OUT_RWY09:
+			return "Lăn khỏi Nhà vòm S2"
+		Phase.HOLD_SHORT:
+			if _waiting_atc or not _has_takeoff_clearance:
+				return "Chờ huấn lệnh ATC ĐB 09"
+			return "Lăn ngược ĐB 09 chuẩn bị cất cánh" if _sub_stage < 2 else "Tăng lực cất cánh ĐB 09"
+		Phase.TAKEOFF_ROLL:
+			return "Chạy đà cất cánh ĐB 09"
+		Phase.CLIMB_TO_STATION:
+			return "Lấy độ cao trực chiến (260m)"
+		Phase.ON_STATION_ORBIT:
+			return "Trực cảnh báo sớm 360 (260m - LINK-T)"
+		Phase.DESCEND_APPROACH:
+			if _holding_for_landing:
+				return "Bay chờ huấn lệnh hạ cánh 09"
+			if _sub_stage >= 2:
+				return "Tiếp cận hạ cánh ĐB 09 (PAPI)"
+			return "Giảm độ cao tiếp cận ĐB 09"
+		Phase.LANDING_ROLLOUT:
+			return "Tiếp đất giảm tốc ĐB 09"
+		Phase.TAXI_IN_STAND2:
+			return "Lăn lùi vào Nhà vòm S2"
+	return "AEW&C 8904"
+
+
+func get_airspeed_knots() -> float:
+	return _speed * 1.94384
+
+
+func is_airborne() -> bool:
+	return (
+		_phase == Phase.CLIMB_TO_STATION
+		or _phase == Phase.ON_STATION_ORBIT
+		or _phase == Phase.DESCEND_APPROACH
+		or (_phase == Phase.TAKEOFF_ROLL and _aircraft_root != null and _aircraft_root.position.y > RWY_Y + 1.5)
+	)
+
+
+func is_on_station() -> bool:
+	return _phase == Phase.ON_STATION_ORBIT
+
+
+func get_aewc_telemetry() -> Dictionary:
+	var pos := get_aircraft_world_pos()
+	var on_st := is_on_station()
+	_telem_dict["callsign"] = CALLSIGN
+	_telem_dict["pos"] = pos
+	_telem_dict["alt_m"] = maxf(pos.y - RWY_Y, 0.0)
+	_telem_dict["knots"] = get_airspeed_knots()
+	_telem_dict["on_station"] = on_st
+	_telem_dict["datalink_status"] = "LINK-T ACTIVE" if on_st else "STANDBY"
+	_telem_dict["scan_radius_m"] = SCAN_RADIUS_M
+	_telem_dict["sweep_deg"] = fposmod(rad_to_deg(_rotodome_angle), 360.0)
+	_telem_dict["phase_vi"] = get_flight_phase()
+	return _telem_dict
+
+
+func get_observer_camera_transform(mode: String = "tail") -> Transform3D:
+	if _aircraft_root == null:
+		return Transform3D.IDENTITY
+	var xf := _aircraft_root.global_transform
+	var basis_ortho := xf.basis.orthonormalized()
+	var origin := xf.origin
+	if mode == "cockpit":
+		var cam_pos := origin + basis_ortho * _cockpit_cam_local
+		var target := origin + basis_ortho * (_cockpit_cam_local + Vector3(0.0, -1.2, -65.0))
+		var up_v := Vector3.UP.lerp(basis_ortho.y, 0.35).normalized()
+		if up_v.length_squared() < 0.001:
+			up_v = Vector3.UP
+		var look_dir := (target - cam_pos).normalized()
+		return Transform3D(Basis.looking_at(look_dir, up_v), cam_pos)
+
+	# Default: cinematic tail chase camera showcasing spinning EL/W-2090 Rotodome & archipelago below
+	var tail_pos := origin + basis_ortho * _tail_cam_local
+	tail_pos.y = maxf(tail_pos.y, 5.2)
+	var focus_pt := origin + basis_ortho * Vector3(0.0, 4.0, -3.0)
+	var chase_dir := (focus_pt - tail_pos).normalized()
+	return Transform3D(Basis.looking_at(chase_dir, Vector3.UP), tail_pos)
+
+
+# ==============================================================================
+# MAIN FLIGHT LOOP (ZERO PER-FRAME ALLOCATIONS)
+# ==============================================================================
+
+func _process(delta: float) -> void:
+	var dt := minf(delta, 0.05)
+	_anim_t += dt
+	_phase_t += dt
+
+	if _phase == Phase.PARKED_STAND2:
+		_check_automatic_duty_shifts()
+	elif _phase == Phase.ON_STATION_ORBIT:
+		_check_duty_shift_end()
+
+	match _phase:
+		Phase.PARKED_STAND2:
+			_tick_parked_stand2(dt)
+		Phase.SPOOL_UP_SCRAMBLE:
+			_tick_spool_up_scramble(dt)
+		Phase.TAXI_OUT_RWY09:
+			_tick_taxi_out_rwy09(dt)
+		Phase.HOLD_SHORT:
+			_tick_hold_short(dt)
+		Phase.TAKEOFF_ROLL:
+			_tick_takeoff_roll(dt)
+		Phase.CLIMB_TO_STATION:
+			_tick_climb_to_station(dt)
+		Phase.ON_STATION_ORBIT:
+			_tick_on_station_orbit(dt)
+		Phase.DESCEND_APPROACH:
+			_tick_descend_approach(dt)
+		Phase.LANDING_ROLLOUT:
+			_tick_landing_rollout(dt)
+		Phase.TAXI_IN_STAND2:
+			_tick_taxi_in_stand2(dt)
+
+	_apply_aircraft_pose()
+	_apply_gear_and_rotodome(dt, false)
+	_update_props_and_lights(dt)
+
+	_telem_accum += dt
+	if _telem_accum >= 0.25:
+		_telem_accum = 0.0
+		_push_atc_telemetry()
+
+
+func _check_automatic_duty_shifts() -> void:
+	if _game_state == null:
+		return
+	if _atc != null and _atc.airspace_mode == AirfieldATCController.MODE_STORM_HOLD:
+		return
+	var tod: float = float(_game_state.get("time_of_day"))
+	var day: int = int(_game_state.get("day_count"))
+	# Morning AEW&C duty shift: 08:00 - 11:00
+	if tod >= 8.0 and tod < 10.75 and _last_shift1_day != day:
+		_last_shift1_day = day
+		_manual_scramble = false
+		_start_scramble_sequence(false)
+	# Afternoon AEW&C duty shift: 15:00 - 18:00
+	elif tod >= 15.0 and tod < 17.75 and _last_shift2_day != day:
+		_last_shift2_day = day
+		_manual_scramble = false
+		_start_scramble_sequence(false)
+
+
+func _check_duty_shift_end() -> void:
+	if _manual_scramble or _game_state == null:
+		return
+	var tod: float = float(_game_state.get("time_of_day"))
+	var in_shift1 := tod >= 8.0 and tod < 11.0
+	var in_shift2 := tod >= 15.0 and tod < 18.0
+	if not in_shift1 and not in_shift2:
+		_begin_return_to_base(false)
+
+
+func _start_scramble_sequence(is_manual: bool) -> void:
+	_has_takeoff_clearance = false
+	_has_landing_clearance = false
+	_waiting_atc = false
+	_holding_for_landing = false
+	_clearance_retry_t = 0.0
+	_set_phase(Phase.SPOOL_UP_SCRAMBLE)
+	if is_manual:
+		radio_announced.emit("[AEW&C 8904] BÁO ĐỘNG XUẤT KÍCH CẢNH GIỚI! Thu sàn kỹ thuật S2, khởi động động cơ & radar EL/W-2090!")
+	else:
+		radio_announced.emit("[AEW&C 8904] Đến ca trực cảnh báo sớm 360 -> Khởi động tại Nhà vòm S2, chuẩn bị ra ĐB 09!")
+
+
+func _begin_return_to_base(is_manual: bool) -> void:
+	_has_landing_clearance = false
+	_holding_for_landing = false
+	_clearance_retry_t = 0.0
+	_set_phase(Phase.DESCEND_APPROACH)
+	if is_manual:
+		radio_announced.emit("[AEW&C 8904] Nhận lệnh thu hồi sân đỗ -> Rời quỹ đạo 260m, giảm độ cao tiếp cận ĐB 09!")
+	else:
+		radio_announced.emit("[AEW&C 8904] Hoàn tất ca trực cảnh báo sớm -> Giảm độ cao quay về hạ cánh ĐB 09!")
+
+
+func _set_phase(next_phase: Phase) -> void:
+	_phase = next_phase
+	_phase_t = 0.0
+	_sub_stage = 0
+	_wp_idx = 0
+
+	if _hull_collider != null:
+		_hull_collider.disabled = (_phase != Phase.PARKED_STAND2)
+
+	if _expansion != null:
+		_expansion.set_stand2_service_active(_phase == Phase.PARKED_STAND2)
+
+	if _atc != null:
+		# PAPI-4 Head 09 is activated strictly when committed to Final Approach (sub_stage 2 of DESCEND_APPROACH)
+		if next_phase != Phase.DESCEND_APPROACH:
+			_atc.set_aircraft_landing_state(AIRCRAFT_ID, false, false)
+
+		if next_phase == Phase.CLIMB_TO_STATION and _has_takeoff_clearance:
+			_has_takeoff_clearance = false
+			_atc.release_runway(CALLSIGN)
+		elif next_phase == Phase.PARKED_STAND2:
+			_waiting_atc = false
+			_holding_for_landing = false
+			if _has_takeoff_clearance or _has_landing_clearance:
+				_has_takeoff_clearance = false
+				_has_landing_clearance = false
+				_atc.release_runway(CALLSIGN)
+
+	if next_phase == Phase.ON_STATION_ORBIT:
+		radio_announced.emit("[AEW&C 8904] Đã đạt độ cao 260m (R = 1,450m) -> LINK-T ACTIVE! Quét cảnh báo sớm 360 bán kính 4.5 km.")
+
+	_push_atc_telemetry()
+	flight_phase_changed.emit(get_flight_phase())
+
+
+func _push_atc_telemetry() -> void:
+	if _atc == null or _aircraft_root == null:
+		return
+	var pos := _aircraft_root.global_position
+	var alt_m := maxf(pos.y - RWY_Y, 0.0)
+	var stand := "AIR"
+	if _phase == Phase.PARKED_STAND2 or _phase == Phase.SPOOL_UP_SCRAMBLE:
+		stand = "STAND-2"
+	elif _phase == Phase.TAXI_OUT_RWY09:
+		stand = "STAND-2"
+	elif _phase == Phase.HOLD_SHORT:
+		stand = "STAND-2" if not _has_takeoff_clearance else "RWY-09"
+	elif _phase == Phase.TAKEOFF_ROLL or _phase == Phase.LANDING_ROLLOUT or _phase == Phase.TAXI_IN_STAND2:
+		stand = "RWY-09" if pos.z < -301.5 else "STAND-2"
+	_atc.update_aircraft_status(AIRCRAFT_ID, get_flight_phase(), stand, pos, alt_m, get_airspeed_knots())
+
+
+# ==============================================================================
+# 10 FLIGHT PHASE HANDLERS
+# ==============================================================================
+
+func _tick_parked_stand2(dt: float) -> void:
+	_speed = 0.0
+	_aircraft_root.position = STAND2_POS
+	_cur_yaw = lerp_angle(_cur_yaw, STAND2_YAW, clampf(dt * 3.5, 0.0, 1.0))
+	_cur_pitch = lerpf(_cur_pitch, 0.0, clampf(dt * 4.0, 0.0, 1.0))
+	_cur_roll = lerpf(_cur_roll, 0.0, clampf(dt * 4.0, 0.0, 1.0))
+	_prop_rpm_norm = move_toward(_prop_rpm_norm, 0.10, dt * 0.24)
+
+
+func _tick_spool_up_scramble(dt: float) -> void:
+	_speed = 0.0
+	_aircraft_root.position = STAND2_POS
+	_cur_yaw = lerp_angle(_cur_yaw, STAND2_YAW, clampf(dt * 3.5, 0.0, 1.0))
+	_cur_pitch = lerpf(_cur_pitch, 0.0, clampf(dt * 4.0, 0.0, 1.0))
+	_cur_roll = lerpf(_cur_roll, 0.0, clampf(dt * 4.0, 0.0, 1.0))
+	# Spool twin turboprops while Stand 2 maintenance deck glides back to standby (~1.54s)
+	var target_rpm := clampf(0.16 + (_phase_t / SPOOL_UP_DURATION_SEC) * 0.54, 0.16, 0.70)
+	_prop_rpm_norm = move_toward(_prop_rpm_norm, target_rpm, dt * 0.34)
+	if _phase_t >= SPOOL_UP_DURATION_SEC:
+		_set_phase(Phase.TAXI_OUT_RWY09)
+
+
+func _tick_taxi_out_rwy09(dt: float) -> void:
+	# Straight-North QRA rollout from Stand 2 Alert Shelter (142, -296) -> Portal Hold-Short (142, -301.5)
+	_prop_rpm_norm = move_toward(_prop_rpm_norm, 0.68, dt * 0.30)
+	var pos := _aircraft_root.position
+	var rem_z := pos.z - STAND2_HOLD_SHORT.z
+	var target_spd := clampf(rem_z * 1.15, 1.8, 5.2)
+	_speed = move_toward(_speed, target_spd, 4.8 * dt)
+	pos.x = lerpf(pos.x, STAND2_POS.x, clampf(dt * 5.0, 0.0, 1.0))
+	pos.z = move_toward(pos.z, STAND2_HOLD_SHORT.z, _speed * dt)
+	pos.y = APRON_Y
+	_cur_yaw = lerp_angle(_cur_yaw, STAND2_YAW, clampf(dt * 5.0, 0.0, 1.0))
+	_cur_pitch = lerpf(_cur_pitch, 0.0, clampf(dt * 5.0, 0.0, 1.0))
+	_cur_roll = lerpf(_cur_roll, 0.0, clampf(dt * 5.0, 0.0, 1.0))
+	_aircraft_root.position = pos
+	if absf(pos.z - STAND2_HOLD_SHORT.z) <= 0.12:
+		_aircraft_root.position = STAND2_HOLD_SHORT
+		_set_phase(Phase.HOLD_SHORT)
+
+
+func _tick_hold_short(dt: float) -> void:
+	# Sub-stage 0: Hold short at Stand 2 Shelter mouth (142, -301.5, nose at -312.25) awaiting ATC RWY 09 clearance
+	if _sub_stage == 0:
+		_speed = move_toward(_speed, 0.0, dt * 6.5)
+		_aircraft_root.position = _aircraft_root.position.lerp(STAND2_HOLD_SHORT, clampf(dt * 3.5, 0.0, 1.0))
+		_cur_yaw = lerp_angle(_cur_yaw, STAND2_YAW, clampf(dt * 4.0, 0.0, 1.0))
+		_cur_pitch = lerpf(_cur_pitch, 0.0, clampf(dt * 4.5, 0.0, 1.0))
+		_cur_roll = lerpf(_cur_roll, 0.0, clampf(dt * 4.5, 0.0, 1.0))
+		_prop_rpm_norm = move_toward(_prop_rpm_norm, 0.58, dt * 0.25)
+
+		if _atc == null:
+			_has_takeoff_clearance = true
+			_waiting_atc = false
+			_sub_stage = 1
+			_wp_idx = 0
+			return
+
+		if not _has_takeoff_clearance:
+			_clearance_retry_t -= dt
+			if _clearance_retry_t <= 0.0:
+				_clearance_retry_t = 1.0
+				if _atc.request_takeoff_clearance(CALLSIGN):
+					_has_takeoff_clearance = true
+					_waiting_atc = false
+					_sub_stage = 1
+					_wp_idx = 0
+					_push_atc_telemetry()
+					flight_phase_changed.emit(get_flight_phase())
+				else:
+					_waiting_atc = true
+		else:
+			_waiting_atc = false
+			_sub_stage = 1
+			_wp_idx = 0
+		return
+
+	# Sub-stage 1: Straight North out of Stand 2 Shelter onto RWY 09/27 (142, -326) -> back-taxi West to RWY 09 threshold!
+	if _sub_stage == 1:
+		_prop_rpm_norm = move_toward(_prop_rpm_norm, 0.74, dt * 0.30)
+		var finished := _follow_ground_waypoints(QRA_BACK_TAXI_RWY09_PTS, 11.8, 1.50, dt)
+		if finished:
+			_aircraft_root.position = RWY09_THRESH
+			_sub_stage = 2
+			_phase_t = 0.0
+			flight_phase_changed.emit(get_flight_phase())
+		return
+
+	# Sub-stage 2: Line up dead-straight East along Runway 09 & spool takeoff power
+	_speed = move_toward(_speed, 0.0, dt * 7.0)
+	_aircraft_root.position = RWY09_THRESH
+	_cur_yaw = lerp_angle(_cur_yaw, -PI * 0.5, clampf(dt * 3.8, 0.0, 1.0))
+	_cur_pitch = lerpf(_cur_pitch, 0.0, clampf(dt * 4.5, 0.0, 1.0))
+	_cur_roll = lerpf(_cur_roll, 0.0, clampf(dt * 4.5, 0.0, 1.0))
+	_prop_rpm_norm = move_toward(_prop_rpm_norm, 1.0, dt * 0.38)
+	if _phase_t >= LINEUP_SPOOL_SEC:
+		_set_phase(Phase.TAKEOFF_ROLL)
+
+
+func _tick_takeoff_roll(dt: float) -> void:
+	_prop_rpm_norm = 1.0
+	_speed = move_toward(_speed, 65.0, 9.8 * dt)
+	var pos := _aircraft_root.position
+	pos.x += _speed * dt
+	pos.z = lerpf(pos.z, RWY_Z, clampf(dt * 5.0, 0.0, 1.0))
+	_cur_yaw = lerp_angle(_cur_yaw, -PI * 0.5, clampf(dt * 5.0, 0.0, 1.0))
+	_cur_roll = lerpf(_cur_roll, 0.0, clampf(dt * 5.0, 0.0, 1.0))
+
+	if _speed > 41.0 and pos.x > -8.0:
+		var rot_t := clampf((_speed - 41.0) / 14.0, 0.0, 1.0)
+		_cur_pitch = lerpf(_cur_pitch, deg_to_rad(11.4) * rot_t, clampf(dt * 3.0, 0.0, 1.0))
+		if pos.x > 20.0:
+			var climb_vy := sin(maxf(_cur_pitch, 0.0)) * _speed * 0.96
+			pos.y += climb_vy * dt
+	else:
+		pos.y = RWY_Y
+		_cur_pitch = lerpf(_cur_pitch, 0.0, clampf(dt * 4.0, 0.0, 1.0))
+
+	_aircraft_root.position = pos
+	if pos.x >= 165.0 and pos.y >= 14.0:
+		_set_phase(Phase.CLIMB_TO_STATION)
+
+
+func _tick_climb_to_station(dt: float) -> void:
+	_prop_rpm_norm = 0.98
+	_speed = move_toward(_speed, STATION_SPEED_MPS, 9.5 * dt)
+	var pos := _aircraft_root.position
+	if _wp_idx >= CLIMB_TO_ORBIT_PTS.size():
+		_enter_station_orbit()
+		return
+
+	var target := CLIMB_TO_ORBIT_PTS[_wp_idx]
+	var to_t := target - pos
+	var dist := to_t.length()
+	if dist < 85.0:
+		_wp_idx += 1
+		if _wp_idx >= CLIMB_TO_ORBIT_PTS.size():
+			_enter_station_orbit()
+			return
+		target = CLIMB_TO_ORBIT_PTS[_wp_idx]
+		to_t = target - pos
+		dist = to_t.length()
+
+	var desired_yaw := atan2(-to_t.x, -to_t.z)
+	var yaw_err := angle_difference(_cur_yaw, desired_yaw)
+	_cur_yaw = wrapf(_cur_yaw + clampf(yaw_err, -0.45 * dt, 0.45 * dt), -PI, PI)
+
+	var target_bank := clampf(yaw_err * 0.65, -deg_to_rad(20.0), deg_to_rad(20.0))
+	_cur_roll = lerpf(_cur_roll, target_bank, clampf(dt * 2.4, 0.0, 1.0))
+
+	var alt_err := target.y - pos.y
+	var desired_pitch := clampf(alt_err * 0.011, -deg_to_rad(6.0), deg_to_rad(11.5))
+	_cur_pitch = lerpf(_cur_pitch, desired_pitch, clampf(dt * 2.4, 0.0, 1.0))
+
+	var fwd := Vector3(-sin(_cur_yaw), sin(_cur_pitch), -cos(_cur_yaw)).normalized()
+	pos += fwd * _speed * dt
+	pos.y = clampf(pos.y, 12.0, STATION_ALT_Y + 8.0)
+	_aircraft_root.position = pos
+
+
+func _enter_station_orbit() -> void:
+	var p := _aircraft_root.position
+	_orbit_angle = atan2(p.z - STATION_CENTER.z, p.x - STATION_CENTER.x)
+	_set_phase(Phase.ON_STATION_ORBIT)
+
+
+func _tick_on_station_orbit(dt: float) -> void:
+	_prop_rpm_norm = 0.92
+	_speed = move_toward(_speed, STATION_SPEED_MPS, 8.0 * dt)
+
+	# Smooth clockwise circular AEW&C patrol orbit at Y = 260.0m, R = 1,450.0m centered on Truong Sa (0, 260, -200)
+	var omega := _speed / STATION_RADIUS_M
+	_orbit_angle = wrapf(_orbit_angle + omega * dt, -PI, PI)
+	var ox := STATION_CENTER.x + cos(_orbit_angle) * STATION_RADIUS_M
+	var oz := STATION_CENTER.z + sin(_orbit_angle) * STATION_RADIUS_M
+	var ideal_pos := Vector3(ox, STATION_ALT_Y, oz)
+	_aircraft_root.position = _aircraft_root.position.lerp(ideal_pos, clampf(dt * 2.4, 0.0, 1.0))
+
+	# Exact clockwise tangent vector: dx/dtheta = -sin(theta), dz/dtheta = +cos(theta)
+	var tx := -sin(_orbit_angle)
+	var tz := cos(_orbit_angle)
+	var desired_yaw := atan2(-tx, -tz)
+	_cur_yaw = lerp_angle(_cur_yaw, desired_yaw, clampf(dt * 3.0, 0.0, 1.0))
+	_cur_pitch = lerpf(_cur_pitch, 0.0, clampf(dt * 2.6, 0.0, 1.0))
+	# Steady inward starboard bank (-10.5 deg) for clockwise patrol orbit
+	_cur_roll = lerpf(_cur_roll, -deg_to_rad(10.5), clampf(dt * 2.2, 0.0, 1.0))
+
+
+func _tick_descend_approach(dt: float) -> void:
+	var pos := _aircraft_root.position
+
+	# Sub-stage 0: Descend smoothly from Y = 260m via West vector points to Runway 09 Final (-1280, 120, -326)
+	if _sub_stage == 0:
+		_prop_rpm_norm = 0.86
+		var target_spd := 72.0 if _wp_idx >= DESCEND_VECTOR_PTS.size() - 1 else 86.0
+		_speed = move_toward(_speed, target_spd, 10.0 * dt)
+		var target := DESCEND_VECTOR_PTS[_wp_idx]
+		var to_t := target - pos
+		var horiz_dist := Vector2(to_t.x, to_t.z).length()
+		if horiz_dist < 80.0:
+			_wp_idx += 1
+			if _wp_idx >= DESCEND_VECTOR_PTS.size():
+				_request_aewc_landing_clearance()
+				return
+			target = DESCEND_VECTOR_PTS[_wp_idx]
+			to_t = target - pos
+
+		var desired_yaw := atan2(-to_t.x, -to_t.z)
+		var yaw_err := angle_difference(_cur_yaw, desired_yaw)
+		_cur_yaw = wrapf(_cur_yaw + clampf(yaw_err, -0.50 * dt, 0.50 * dt), -PI, PI)
+		_cur_roll = lerpf(_cur_roll, clampf(yaw_err * 0.68, -deg_to_rad(22.0), deg_to_rad(22.0)), clampf(dt * 2.4, 0.0, 1.0))
+
+		# Stay safely above 195m whenever crossing East of X = -1000 so island/CASA/C-295M airspace stays 100% clear!
+		var safe_alt := maxf(target.y, 198.0) if pos.x > -1050.0 else target.y
+		var desired_pitch := clampf((safe_alt - pos.y) * 0.013, -deg_to_rad(9.5), deg_to_rad(6.0))
+		_cur_pitch = lerpf(_cur_pitch, desired_pitch, clampf(dt * 2.4, 0.0, 1.0))
+
+		var fwd := Vector3(-sin(_cur_yaw), sin(_cur_pitch), -cos(_cur_yaw)).normalized()
+		pos += fwd * _speed * dt
+		pos.y = clampf(pos.y, 105.0, STATION_ALT_Y + 10.0)
+		_aircraft_root.position = pos
+		return
+
+	# Sub-stage 1: West Holding Orbit while Runway 09/27 is occupied by CASA-212 or C-295M
+	if _sub_stage == 1:
+		_prop_rpm_norm = 0.84
+		_speed = move_toward(_speed, 68.0, 8.0 * dt)
+		var omega := _speed / HOLD_ORBIT_RADIUS
+		_hold_orbit_angle = wrapf(_hold_orbit_angle + omega * dt, -PI, PI)
+		var hx := HOLD_ORBIT_CENTER.x + cos(_hold_orbit_angle) * HOLD_ORBIT_RADIUS
+		var hz := HOLD_ORBIT_CENTER.z + sin(_hold_orbit_angle) * HOLD_ORBIT_RADIUS
+		var to_h := Vector3(hx, 122.0, hz) - pos
+		var desired_yaw_h := atan2(-to_h.x, -to_h.z)
+		var yaw_err_h := angle_difference(_cur_yaw, desired_yaw_h)
+		_cur_yaw = wrapf(_cur_yaw + clampf(yaw_err_h, -0.56 * dt, 0.56 * dt), -PI, PI)
+		_cur_roll = lerpf(_cur_roll, clampf(yaw_err_h * 0.70, -deg_to_rad(23.0), deg_to_rad(23.0)), clampf(dt * 2.4, 0.0, 1.0))
+		_cur_pitch = lerpf(_cur_pitch, clampf((122.0 - pos.y) * 0.015, -deg_to_rad(7.0), deg_to_rad(7.0)), clampf(dt * 2.4, 0.0, 1.0))
+		var fwd_h := Vector3(-sin(_cur_yaw), sin(_cur_pitch), -cos(_cur_yaw)).normalized()
+		pos += fwd_h * _speed * dt
+		pos.y = clampf(pos.y, 105.0, 145.0)
+		_aircraft_root.position = pos
+
+		_clearance_retry_t -= dt
+		if _clearance_retry_t <= 0.0:
+			_clearance_retry_t = 1.0
+			if _atc == null or _atc.request_landing_clearance(CALLSIGN):
+				_has_landing_clearance = true
+				_holding_for_landing = false
+				_sub_stage = 0
+				_wp_idx = DESCEND_VECTOR_PTS.size() - 2
+				flight_phase_changed.emit(get_flight_phase())
+		return
+
+	# Sub-stage 2: Committed Final Approach along Runway 09 centerline (Z = -326.0, driving PAPI-4 Head 09!)
+	_prop_rpm_norm = 0.80
+	var touch_x := -122.0
+	var rem_x := touch_x - pos.x
+
+	var approach_t := clampf((pos.x - (-1280.0)) / (touch_x - (-1280.0)), 0.0, 1.0)
+	var target_spd := lerpf(62.0, 37.0, approach_t)
+	_speed = move_toward(_speed, target_spd, 9.0 * dt)
+
+	pos.x += _speed * dt
+	pos.z = lerpf(pos.z, RWY_Z, clampf(dt * 2.8, 0.0, 1.0))
+
+	# Smooth ICAO 5.4 deg glide slope matching Head 09 PAPI-4 + flare arrest
+	var glide_y := RWY_Y + maxf(rem_x, 0.0) * 0.095
+	if rem_x < 62.0:
+		var flare_u := clampf(1.0 - (rem_x / 62.0), 0.0, 1.0)
+		glide_y = lerpf(glide_y, RWY_Y, flare_u * flare_u)
+		_cur_pitch = lerpf(_cur_pitch, deg_to_rad(5.4) * sin(flare_u * PI * 0.75), clampf(dt * 3.5, 0.0, 1.0))
+	else:
+		_cur_pitch = lerpf(_cur_pitch, deg_to_rad(-3.4), clampf(dt * 2.5, 0.0, 1.0))
+
+	pos.y = lerpf(pos.y, maxf(glide_y, RWY_Y), clampf(dt * 4.5, 0.0, 1.0))
+	_cur_yaw = lerp_angle(_cur_yaw, -PI * 0.5, clampf(dt * 3.6, 0.0, 1.0))
+	_cur_roll = lerpf(_cur_roll, 0.0, clampf(dt * 4.0, 0.0, 1.0))
+	_aircraft_root.position = pos
+
+	if pos.x >= touch_x and pos.y <= RWY_Y + 0.35:
+		pos.y = RWY_Y
+		pos.z = RWY_Z
+		_aircraft_root.position = pos
+		_set_phase(Phase.LANDING_ROLLOUT)
+
+
+func _request_aewc_landing_clearance() -> void:
+	if _has_landing_clearance or _atc == null:
+		_has_landing_clearance = true
+		_holding_for_landing = false
+		_sub_stage = 2
+		if _atc != null:
+			_atc.set_aircraft_landing_state(AIRCRAFT_ID, true, false)
+		flight_phase_changed.emit(get_flight_phase())
+		return
+	if _atc.request_landing_clearance(CALLSIGN):
+		_has_landing_clearance = true
+		_holding_for_landing = false
+		_sub_stage = 2
+		_atc.set_aircraft_landing_state(AIRCRAFT_ID, true, false)
+		flight_phase_changed.emit(get_flight_phase())
+	else:
+		_holding_for_landing = true
+		_sub_stage = 1
+		_clearance_retry_t = 1.0
+		var p := _aircraft_root.position
+		_hold_orbit_angle = atan2(p.z - HOLD_ORBIT_CENTER.z, p.x - HOLD_ORBIT_CENTER.x)
+		flight_phase_changed.emit(get_flight_phase())
+
+
+func _tick_landing_rollout(dt: float) -> void:
+	_prop_rpm_norm = move_toward(_prop_rpm_norm, 0.56, dt * 0.28)
+	var pos := _aircraft_root.position
+	# Smooth deceleration along Runway 09/27 straight to Stand 2 Alert Shelter alignment X = +142.0
+	var exit_x := RWY_S2_TURNOFF.x
+	var rem := maxf(exit_x - pos.x, 0.0)
+	var desired_spd := clampf(sqrt(rem * 8.2), 3.0, 38.0)
+	_speed = move_toward(_speed, desired_spd, 11.2 * dt)
+	pos.x += _speed * dt
+	pos.y = RWY_Y
+	pos.z = lerpf(pos.z, RWY_Z, clampf(dt * 6.0, 0.0, 1.0))
+	_cur_yaw = lerp_angle(_cur_yaw, -PI * 0.5, clampf(dt * 5.0, 0.0, 1.0))
+	_cur_pitch = lerpf(_cur_pitch, 0.0, clampf(dt * 4.0, 0.0, 1.0))
+	_cur_roll = lerpf(_cur_roll, 0.0, clampf(dt * 5.0, 0.0, 1.0))
+	_aircraft_root.position = pos
+
+	if pos.x >= exit_x - 0.8:
+		_aircraft_root.position = RWY_S2_TURNOFF
+		_set_phase(Phase.TAXI_IN_STAND2)
+
+
+func _tick_taxi_in_stand2(dt: float) -> void:
+	_prop_rpm_norm = move_toward(_prop_rpm_norm, 0.54, dt * 0.24)
+
+	# Sub-stage 0: Smooth 90-deg left pivot on Runway at (142, -326) from East (-PI/2) -> North (0.0)
+	# (+10.87m min clearance from Stand 2 Shelter walls at every angle!)
+	if _sub_stage == 0:
+		_speed = move_toward(_speed, 0.0, dt * 6.0)
+		_aircraft_root.position = _aircraft_root.position.lerp(RWY_S2_TURNOFF, clampf(dt * 4.0, 0.0, 1.0))
+		var yaw_err := angle_difference(_cur_yaw, STAND2_YAW)
+		_cur_yaw = wrapf(_cur_yaw + clampf(yaw_err, -0.78 * dt, 0.78 * dt), -PI, PI)
+		_cur_pitch = lerpf(_cur_pitch, 0.0, clampf(dt * 5.0, 0.0, 1.0))
+		_cur_roll = lerpf(_cur_roll, 0.0, clampf(dt * 5.0, 0.0, 1.0))
+		if absf(yaw_err) <= 0.03:
+			_cur_yaw = STAND2_YAW
+			_sub_stage = 1
+		return
+
+	# Sub-stage 1: Turboprop reverse-pitch power-back straight South along X = 142.0 into Stand 2 Alert Shelter!
+	var pos := _aircraft_root.position
+	var rem := STAND2_POS.z - pos.z
+	var target_spd := clampf(rem * 0.65, 1.8, 4.4)
+	_speed = move_toward(_speed, target_spd, 4.5 * dt)
+	pos.x = lerpf(pos.x, STAND2_POS.x, clampf(dt * 6.0, 0.0, 1.0))
+	pos.z = move_toward(pos.z, STAND2_POS.z, _speed * dt)
+	pos.y = lerpf(pos.y, APRON_Y, clampf(dt * 3.5, 0.0, 1.0))
+	_cur_yaw = lerp_angle(_cur_yaw, STAND2_YAW, clampf(dt * 5.0, 0.0, 1.0))
+	_cur_pitch = lerpf(_cur_pitch, 0.0, clampf(dt * 5.0, 0.0, 1.0))
+	_cur_roll = lerpf(_cur_roll, 0.0, clampf(dt * 5.0, 0.0, 1.0))
+	_aircraft_root.position = pos
+
+	# Release Runway 09/27 lock as soon as nose clears Runway edge (Z >= -301.5 -> nose at -312.25 < -312.8!)
+	if _has_landing_clearance and _atc != null and pos.z >= STAND2_HOLD_SHORT.z:
+		_has_landing_clearance = false
+		_atc.set_aircraft_landing_state(AIRCRAFT_ID, false, false)
+		_atc.release_runway(CALLSIGN)
+
+	if absf(pos.z - STAND2_POS.z) <= 0.12:
+		_aircraft_root.position = STAND2_POS
+		_cur_yaw = STAND2_YAW
+		_speed = 0.0
+		_set_phase(Phase.PARKED_STAND2)
+		radio_announced.emit("[AEW&C 8904] Đã lùi vào Nhà vòm trực chiến S2 an toàn -> Chuyển chế độ trực sẵn sàng (STANDBY).")
+
+
+# ==============================================================================
+# GROUND WAYPOINT FOLLOWER, POSE, GEAR, ROTODOME & LIGHTS (ZERO ALLOC)
+# ==============================================================================
+
+func _follow_ground_waypoints(pts: Array[Vector3], max_spd: float, turn_rate: float, dt: float) -> bool:
+	if _wp_idx >= pts.size():
+		return true
+	var target := pts[_wp_idx]
+	var pos := _aircraft_root.position
+	var to_t := target - pos
+	var dist := Vector2(to_t.x, to_t.z).length()
+	if dist < 1.85:
+		_wp_idx += 1
+		if _wp_idx >= pts.size():
+			return true
+		target = pts[_wp_idx]
+		to_t = target - pos
+		dist = Vector2(to_t.x, to_t.z).length()
+
+	var desired_yaw := atan2(-to_t.x, -to_t.z)
+	var yaw_err := angle_difference(_cur_yaw, desired_yaw)
+	_cur_yaw = wrapf(_cur_yaw + clampf(yaw_err, -turn_rate * dt, turn_rate * dt), -PI, PI)
+
+	var corner_scale := clampf(1.0 - absf(yaw_err) * 0.56, 0.25, 1.0)
+	var target_spd := max_spd * corner_scale
+	if _wp_idx == pts.size() - 1 and dist < 11.0:
+		target_spd = minf(target_spd, maxf(dist * 0.72, 2.0))
+	_speed = move_toward(_speed, target_spd, 6.8 * dt)
+
+	var step_x := -sin(_cur_yaw)
+	var step_z := -cos(_cur_yaw)
+	pos.x += step_x * _speed * dt
+	pos.z += step_z * _speed * dt
+	pos.y = lerpf(pos.y, target.y, clampf(dt * 4.5, 0.0, 1.0))
+	_cur_pitch = lerpf(_cur_pitch, 0.0, clampf(dt * 5.0, 0.0, 1.0))
+	_cur_roll = lerpf(_cur_roll, 0.0, clampf(dt * 5.0, 0.0, 1.0))
+	_aircraft_root.position = pos
+	return false
+
+
+func _apply_aircraft_pose() -> void:
+	if _aircraft_root == null:
+		return
+	_aircraft_root.rotation = Vector3(_cur_pitch, _cur_yaw, _cur_roll)
+
+
+func _apply_gear_and_rotodome(dt: float, immediate: bool) -> void:
+	# 1. Landing gear smooth retract above 18m AGL (hides GearRoot in flight -> saves 1 DC!)
+	var agl := maxf(_aircraft_root.position.y - RWY_Y, 0.0) if _aircraft_root != null else 0.0
+	var want_gear := 1.0
+	if _phase == Phase.ON_STATION_ORBIT:
+		want_gear = 0.0
+	elif _phase == Phase.CLIMB_TO_STATION and agl > GEAR_RETRACT_AGL_M:
+		want_gear = 0.0
+	elif _phase == Phase.TAKEOFF_ROLL and agl > GEAR_RETRACT_AGL_M:
+		want_gear = 0.0
+	elif _phase == Phase.DESCEND_APPROACH and _sub_stage < 2:
+		want_gear = 0.0
+
+	if immediate:
+		_gear_deploy_t = want_gear
+	else:
+		_gear_deploy_t = move_toward(_gear_deploy_t, want_gear, dt * 0.45)
+
+	if _gear_root != null:
+		var show_gear := _gear_deploy_t > 0.02
+		if _gear_root.visible != show_gear:
+			_gear_root.visible = show_gear
+		if show_gear:
+			var s := _gear_deploy_t * _gear_deploy_t * (3.0 - 2.0 * _gear_deploy_t)
+			_gear_root.scale = Vector3(1.0, lerpf(0.18, 1.0, s), 1.0)
+			_gear_root.position.y = lerpf(1.15, 0.0, s)
+
+	# 2. Iconic EL/W-2090 360-degree Radar Rotodome spin (1.8 rad/s on station, smooth spin-up/down!)
+	var target_dome_spd := 0.0
+	match _phase:
+		Phase.ON_STATION_ORBIT:
+			target_dome_spd = ROTODOME_SPIN_RAD_S
+		Phase.CLIMB_TO_STATION:
+			target_dome_spd = ROTODOME_SPIN_RAD_S * 0.92
+		Phase.DESCEND_APPROACH:
+			target_dome_spd = 0.45 if _sub_stage >= 2 else ROTODOME_SPIN_RAD_S * 0.78
+		Phase.SPOOL_UP_SCRAMBLE, Phase.TAXI_OUT_RWY09, Phase.HOLD_SHORT, Phase.TAKEOFF_ROLL:
+			target_dome_spd = 0.35
+		_:
+			target_dome_spd = 0.0
+
+	if immediate:
+		_rotodome_speed = target_dome_spd
+	else:
+		_rotodome_speed = move_toward(_rotodome_speed, target_dome_spd, dt * 0.65)
+
+	if _rotodome_speed > 0.001:
+		_rotodome_angle = wrapf(_rotodome_angle + _rotodome_speed * dt, 0.0, TAU)
+		if _rotodome_pivot != null:
+			_rotodome_pivot.rotation.y = _rotodome_angle
+
+
+func _update_props_and_lights(dt: float) -> void:
+	var spin := lerpf(2.5, 44.0, _prop_rpm_norm) * dt
+	if _prop_left != null:
+		_prop_left.rotation.z += spin
+	if _prop_right != null:
+		_prop_right.rotation.z -= spin
+
+	if _prop_disc_mat != null:
+		var blur_a := clampf((_prop_rpm_norm - 0.38) * 0.46, 0.0, 0.26)
+		_prop_disc_mat.albedo_color = Color(0.18, 0.20, 0.22, blur_a)
+
+	# Aviation double-pulse strobe (offset phase slightly from C-295M so airfield looks natural!)
+	if _strobe_mat != null:
+		var cyc := fposmod(_anim_t + 0.48, 1.35)
+		var flash := 1.0 if (cyc < 0.08 or (cyc > 0.16 and cyc < 0.24)) else 0.0
+		_strobe_mat.emission_energy_multiplier = 1.65 + flash * 5.2
+
+	if _beacon_mat != null:
+		var b_pulse := 0.5 + 0.5 * sin(_anim_t * TAU * 1.15 + 1.1)
+		_beacon_mat.emission_energy_multiplier = lerpf(0.45, 4.6, b_pulse * b_pulse)
+
+	# Additive volumetric landing/taxi cone active at dusk/night or storm while moving/flying (0 dynamic lights!)
+	if _landing_beam != null:
+		var cur_night: float = float(_game_state.get("night_factor")) if _game_state != null else 0.0
+		var cur_storm: float = float(_game_state.get("storm_factor")) if _game_state != null else 0.0
+		var active := (cur_night > 0.28 or cur_storm > 0.42) and _phase != Phase.PARKED_STAND2
+		if _landing_beam.visible != active:
+			_landing_beam.visible = active
+
+
+# ==============================================================================
+# PROCEDURAL AIRCRAFT BUILD (VIA C295ModelBuilder CONTRACT)
+# ==============================================================================
+
+func _build_aircraft_visuals() -> void:
+	_aircraft_root = Node3D.new()
+	_aircraft_root.name = "C295Aewc8904"
+	add_child(_aircraft_root)
+
+	# Fuselage collider active ONLY while parked inside Stand 2 Alert Shelter
+	var body := StaticBody3D.new()
+	body.name = "C295Aewc_ParkedCollider"
+	body.collision_layer = 1
+	body.collision_mask = 0
+	body.position = Vector3(0.0, 2.05, 0.0)
+	var col := CollisionShape3D.new()
+	var sh := BoxShape3D.new()
+	sh.size = Vector3(3.4, 3.6, 19.6)
+	col.shape = sh
+	col.disabled = false
+	body.add_child(col)
+	_aircraft_root.add_child(body)
+	_hull_collider = col
+
+	var m_res: Dictionary = C295ModelBuilder.build_c295(_aircraft_root, "aewc_8904", MODEL_SCALE)
+	_model_root = m_res.get("root", null) as Node3D
+	_prop_left = m_res.get("prop_left", null) as Node3D
+	_prop_right = m_res.get("prop_right", null) as Node3D
+	_prop_disc_mat = m_res.get("prop_disc_mat", null) as StandardMaterial3D
+	_gear_root = m_res.get("gear_root", null) as Node3D
+	_strobe_mat = m_res.get("strobe_mat", null) as StandardMaterial3D
+	_beacon_mat = m_res.get("beacon_mat", null) as StandardMaterial3D
+	_landing_beam = m_res.get("landing_beam", null) as MeshInstance3D
+	_rotodome_pivot = m_res.get("rotodome_pivot", null) as Node3D
+	var cc: Variant = m_res.get("cockpit_cam_local", _cockpit_cam_local)
+	if cc is Vector3:
+		_cockpit_cam_local = cc as Vector3
+	var tc: Variant = m_res.get("tail_cam_local", _tail_cam_local)
+	if tc is Vector3:
+		_tail_cam_local = tc as Vector3
