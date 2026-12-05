@@ -12,6 +12,7 @@ class_name SettingsPanelView
 
 signal joystick_customizer_requested()
 signal return_to_main_menu_requested()
+signal play_cinematic_intro_requested()
 
 const UI_SCALE_PRESETS: Array[Dictionary] = [
 	{"val": 0.90, "lbl": "0.9x Nhỏ"},
@@ -71,6 +72,8 @@ var _ingame_time_box: VBoxContainer = null
 var _lbl_speed_val: Label = null
 var _speed_btns: Array[Dictionary] = []
 var _btn_pause_time: Button = null
+var _btn_play_cinematic: Button = null
+var _btn_auto_play_cinematic: Button = null
 var _btn_return_menu: Button = null
 
 var _style_card: StyleBoxFlat = null
@@ -562,6 +565,32 @@ func _build_ui() -> void:
 	)
 	r_tact.add_child(bt2)
 
+	# ==========================================================================
+	# 5. ĐOẠN GIỚI THIỆU ĐIỆN ẢNH (AAA TRAILER · 3 PHÚT)
+	# ==========================================================================
+	var v5 := _make_section_card("camera", "5. ĐOẠN GIỚI THIỆU ĐIỆN ẢNH (AAA TRAILER · 3 PHÚT)", Color(1.0, 0.86, 0.36))
+
+	var lbl_cin_desc := Label.new()
+	lbl_cin_desc.text = "Phim thời gian thực 12 Hồi · 26 Cú Máy toàn cảnh Đảo Trường Sa Lớn, hạm đội tàu ngầm & tàu mặt nước, sân bay 09/27, C4ISR, S-400 và Nhà Giàn DK1/15 kèm nhạc giao hưởng 5 chương."
+	lbl_cin_desc.add_theme_font_size_override("font_size", 13)
+	lbl_cin_desc.add_theme_color_override("font_color", Color(0.84, 0.94, 1.0))
+	lbl_cin_desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	v5.add_child(lbl_cin_desc)
+
+	_btn_play_cinematic = _make_btn("Phát Đoạn Giới Thiệu Toàn Đảo (180s)", Vector2(0, 52), _style_btn_gold, Color(1.0, 0.96, 0.72), "play", Color(1.0, 0.88, 0.38), 15)
+	_btn_play_cinematic.name = "BtnPlayCinematicIntro"
+	_btn_play_cinematic.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_btn_play_cinematic.pressed.connect(func() -> void: play_cinematic_intro_requested.emit())
+	v5.add_child(_btn_play_cinematic)
+
+	_btn_auto_play_cinematic = _make_btn("Tự động phát khi mở game: BẬT", Vector2(0, 48), null, Color(0.95, 0.99, 1.0), "star", Color(1.0, 0.88, 0.42))
+	_btn_auto_play_cinematic.name = "BtnToggleAutoPlayCinematic"
+	_btn_auto_play_cinematic.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_btn_auto_play_cinematic.pressed.connect(func() -> void:
+		GameState.apply_auto_play_intro_cinematic(not GameState.auto_play_intro_cinematic)
+	)
+	v5.add_child(_btn_auto_play_cinematic)
+
 	_btn_return_menu = _make_btn("Lưu & Về Menu Chính", Vector2(0, 52), _style_btn_danger, Color(1.0, 0.95, 0.92), "home", Color(1.0, 0.86, 0.80), 15)
 	_btn_return_menu.name = "BtnSaveAndMainMenu"
 	_btn_return_menu.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -668,5 +697,10 @@ func refresh_from_state() -> void:
 	if _btn_pause_time != null:
 		_btn_pause_time.text = "Tiếp Tục Thời Gian" if GameState.time_paused else "Tạm Dừng Thời Gian"
 		_set_btn_active(_btn_pause_time, GameState.time_paused)
+
+	if _btn_auto_play_cinematic != null:
+		var auto_cin := GameState.auto_play_intro_cinematic
+		_btn_auto_play_cinematic.text = "Tự động phát khi mở game: %s" % ("BẬT" if auto_cin else "TẮT")
+		_set_btn_active(_btn_auto_play_cinematic, auto_cin)
 
 	_syncing_ui = false

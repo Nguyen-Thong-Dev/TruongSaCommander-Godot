@@ -30,6 +30,11 @@ const TOWN_MURMUR_RADIUS: float = 68.0
 const CAFE_POS := Vector2(-208.2, -172.0)
 const CAFE_MURMUR_RADIUS: float = 42.0
 
+const CINEMATIC_SCORE_GAIN_DB: float = -7.5
+const CINEMATIC_XFADE_SEC: float = 0.80
+const CINEMATIC_FADE_IN_SEC: float = 0.35
+const CINE_SYNTH_RATE: int = 11025
+
 var _surf_player: AudioStreamPlayer = null
 var _wind_player: AudioStreamPlayer = null
 var _rain_player: AudioStreamPlayer = null
@@ -47,6 +52,9 @@ var _missile_sfx_player: AudioStreamPlayer = null
 var _missile_sfx_player_2: AudioStreamPlayer = null
 var _footstep_player: AudioStreamPlayer = null
 var _ui_sfx_player: AudioStreamPlayer = null
+var _cinematic_bgm_a: AudioStreamPlayer = null
+var _cinematic_bgm_b: AudioStreamPlayer = null
+var _cinematic_stinger_player: AudioStreamPlayer = null
 
 # Cached procedural AudioStreamWAV assets (built once at startup, nulled cleanly in _exit_tree!)
 var _wav_surf: AudioStreamWAV = null
@@ -90,6 +98,43 @@ var _wav_attitude_thruster: AudioStreamWAV = null
 var _wav_ramjet_ignition: AudioStreamWAV = null
 var _wav_radar_lock: AudioStreamWAV = null
 var _wav_missile_explosion: AudioStreamWAV = null
+
+# Lazy 5-Movement Heroic Symphonic Soundtrack & Cinematic Stingers (0 MB at startup, 0 MB after stop!)
+var _cinematic_wavs: Array[AudioStreamWAV] = [null, null, null, null, null]
+var _wav_cine_chime_mil: AudioStreamWAV = null
+var _wav_cine_chime_civ: AudioStreamWAV = null
+var _wav_cine_turboprop: AudioStreamWAV = null
+var _wav_cine_radar_alert: AudioStreamWAV = null
+var _wav_cine_missile_thunder: AudioStreamWAV = null
+var _wav_cine_volleyball_cheer: AudioStreamWAV = null
+var _wav_cine_finale_hit: AudioStreamWAV = null
+
+# Zero-allocation runtime state for CinematicHeroicScore dual-player crossfade & ambience ducking
+var _cinematic_active: bool = false
+var _cinematic_paused: bool = false
+var _cinematic_stopping: bool = false
+var _cinematic_active_slot: int = 0
+var _cinematic_current_movement: int = 0
+var _cinematic_outgoing_movement: int = 0
+var _cinematic_xfading: bool = false
+var _cinematic_xfade_t: float = 0.0
+var _cinematic_xfade_out_start: float = 1.0
+var _cinematic_fade_in_active: bool = false
+var _cinematic_fade_in_t: float = 0.0
+var _cinematic_fade_out_t: float = 0.0
+var _cinematic_fade_out_dur: float = 0.5
+var _cinematic_gain_a: float = 0.0
+var _cinematic_gain_b: float = 0.0
+var _cinematic_stop_start_a: float = 0.0
+var _cinematic_stop_start_b: float = 0.0
+var _cinematic_duck: float = 0.0
+var _cine_gen: int = 0
+var _cine_bg_task_id: int = -1
+var _cine_bg_movement: int = 0
+var _cine_bg_gen: int = 0
+var _cine_bg_result: AudioStreamWAV = null
+var _cine_pending_play_movement: int = 0
+var _cine_pending_is_switch: bool = false
 
 # Live 3D spatial sources attached to world vehicles/aircraft
 var _jeep_ref: Node = null
@@ -145,12 +190,15 @@ func _ready() -> void:
 
 
 func _exit_tree() -> void:
+	_release_all_cinematic_audio()
+	_cinematic_duck = 0.0
 	for p in [
 		_surf_player, _wind_player, _rain_player, _guitar_loop_player,
 		_foliage_birds_player, _seagull_player, _crickets_player,
 		_pagoda_bell_player, _town_murmur_player, _indoor_tone_player,
 		_marine_engine_player, _sfx_player, _sfx_secondary, _missile_sfx_player,
 		_missile_sfx_player_2, _footstep_player, _ui_sfx_player,
+		_cinematic_bgm_a, _cinematic_bgm_b, _cinematic_stinger_player,
 	]:
 		if is_instance_valid(p):
 			p.stop()
@@ -291,6 +339,21 @@ func _build_audio_players() -> void:
 	_ui_sfx_player = AudioStreamPlayer.new()
 	_ui_sfx_player.name = "UISfxPlayer"
 	add_child(_ui_sfx_player)
+
+	_cinematic_bgm_a = AudioStreamPlayer.new()
+	_cinematic_bgm_a.name = "CinematicScoreA"
+	_cinematic_bgm_a.volume_db = -72.0
+	add_child(_cinematic_bgm_a)
+
+	_cinematic_bgm_b = AudioStreamPlayer.new()
+	_cinematic_bgm_b.name = "CinematicScoreB"
+	_cinematic_bgm_b.volume_db = -72.0
+	add_child(_cinematic_bgm_b)
+
+	_cinematic_stinger_player = AudioStreamPlayer.new()
+	_cinematic_stinger_player.name = "CinematicStingerPlayer"
+	_cinematic_stinger_player.volume_db = -6.0
+	add_child(_cinematic_stinger_player)
 
 
 func _synthesize_all_streams() -> void:
@@ -628,6 +691,8 @@ func update_spatial_ambience(listener_pos: Vector3, in_interior: bool, cur_bldg:
 
 
 func _tick_periodic_island_cues(dt: float) -> void:
+	if _cinematic_active or _cinematic_duck > 0.05:
+		return
 	if last_seagull_gain > 0.04:
 		_seagull_timer -= dt
 		if _seagull_timer <= 0.0:
@@ -660,6 +725,12 @@ func _process(delta: float) -> void:
 	if _guitar_boost_timer > 0.0:
 		_guitar_boost_timer = maxf(0.0, _guitar_boost_timer - dt)
 
+	# 0. Tick Cinematic Heroic Score crossfade, fade-out release, and smooth ambience ducking (zero alloc)
+	_tick_cinematic_score(dt)
+	var cine_duck_surf := -12.0 * _cinematic_duck
+	var cine_duck_amb := -18.0 * _cinematic_duck
+	var cine_duck_veh := -16.0 * _cinematic_duck
+
 	# NOTE: Master volume is applied ONCE via AudioServer Master Bus (GameState.apply_master_volume)!
 	var in_interior := InteriorManager != null and InteriorManager.is_in_interior() and not InteriorManager.is_external_uav_pilot_view_active()
 	var cur_bldg := InteriorManager.current_building_id if in_interior else ""
@@ -676,11 +747,11 @@ func _process(delta: float) -> void:
 
 	# Smoothly blend spatial surf & island ambience channels
 	var fade_rate := dt * 4.5
-	_surf_player.volume_db = lerpf(_surf_player.volume_db, _target_surf_db, fade_rate)
-	_foliage_birds_player.volume_db = lerpf(_foliage_birds_player.volume_db, _target_foliage_db, dt * 3.2)
-	_crickets_player.volume_db = lerpf(_crickets_player.volume_db, _target_crickets_db, dt * 3.0)
-	_town_murmur_player.volume_db = lerpf(_town_murmur_player.volume_db, _target_town_db, dt * 3.5)
-	_indoor_tone_player.volume_db = lerpf(_indoor_tone_player.volume_db, _target_indoor_db, dt * 5.0)
+	_surf_player.volume_db = lerpf(_surf_player.volume_db, maxf(_target_surf_db + cine_duck_surf, -72.0), fade_rate)
+	_foliage_birds_player.volume_db = lerpf(_foliage_birds_player.volume_db, maxf(_target_foliage_db + cine_duck_amb, -72.0), dt * 3.2)
+	_crickets_player.volume_db = lerpf(_crickets_player.volume_db, maxf(_target_crickets_db + cine_duck_amb, -72.0), dt * 3.0)
+	_town_murmur_player.volume_db = lerpf(_town_murmur_player.volume_db, maxf(_target_town_db + cine_duck_amb, -72.0), dt * 3.5)
+	_indoor_tone_player.volume_db = lerpf(_indoor_tone_player.volume_db, maxf(_target_indoor_db + cine_duck_amb, -72.0), dt * 5.0)
 	_sync_pause_2d(_surf_player)
 	_sync_pause_2d(_foliage_birds_player)
 	_sync_pause_2d(_crickets_player)
@@ -695,7 +766,7 @@ func _process(delta: float) -> void:
 	elif cam_underwater:
 		wind_intensity = 0.0
 	var wind_db := linear_to_db(maxf(wind_intensity * 0.40, 0.0001)) if wind_intensity > 0.03 else -65.0
-	_wind_player.volume_db = lerpf(_wind_player.volume_db, clampf(wind_db, -65.0, -7.0), dt * 3.5)
+	_wind_player.volume_db = lerpf(_wind_player.volume_db, clampf(wind_db + cine_duck_amb, -65.0, -7.0), dt * 3.5)
 	_sync_pause_2d(_wind_player)
 
 	# 3. Tropical Rain Patter Loop (driven by GameState.rain_factor)
@@ -705,14 +776,14 @@ func _process(delta: float) -> void:
 	elif cam_underwater:
 		rain_intensity = 0.0
 	var rain_db := linear_to_db(maxf(rain_intensity * 0.36, 0.0001)) if rain_intensity > 0.04 else -65.0
-	_rain_player.volume_db = lerpf(_rain_player.volume_db, clampf(rain_db, -65.0, -8.0), dt * 4.0)
+	_rain_player.volume_db = lerpf(_rain_player.volume_db, clampf(rain_db + cine_duck_amb, -65.0, -8.0), dt * 4.0)
 	_sync_pause_2d(_rain_player)
 
 	# 4. Cultural Night Acoustic Guitar Loop inside Nhà Văn Hóa (library_hall)
 	var cultural_night := GameState.time_of_day >= 18.25 and GameState.time_of_day <= 21.5
 	var play_guitar_amb := (in_interior and cur_bldg == "library_hall" and (cultural_night or _guitar_boost_timer > 0.0)) or _guitar_boost_timer > 0.0
 	var guitar_db := -10.5 if play_guitar_amb else -68.0
-	_guitar_loop_player.volume_db = lerpf(_guitar_loop_player.volume_db, clampf(guitar_db, -68.0, -6.0), dt * 3.0)
+	_guitar_loop_player.volume_db = lerpf(_guitar_loop_player.volume_db, clampf(guitar_db + cine_duck_amb, -68.0, -6.0), dt * 3.0)
 	_sync_pause_2d(_guitar_loop_player)
 
 	# 5. Update 3D Spatial Audio Sources (Jeep, EC-225, CASA-212, CQ-01 — boosted +2.5..+3.5 dB over surf!)
@@ -722,21 +793,21 @@ func _process(delta: float) -> void:
 		var speed := 0.0
 		if _jeep_ref is RigidBody3D:
 			speed = (_jeep_ref as RigidBody3D).linear_velocity.length()
-		var target_db := -65.0 if exterior_mute or (not jeep_active and speed < 0.4) else clampf(-11.0 + minf(speed * 0.48, 5.5), -38.0, -3.5)
+		var target_db := -65.0 if exterior_mute or (not jeep_active and speed < 0.4) else clampf(-11.0 + minf(speed * 0.48, 5.5) + cine_duck_veh, -65.0, -3.5)
 		_jeep_audio_3d.volume_db = lerpf(_jeep_audio_3d.volume_db, target_db, dt * 6.0)
 		_jeep_audio_3d.pitch_scale = clampf(0.82 + speed * 0.048, 0.80, 1.95)
 		_sync_pause_3d(_jeep_audio_3d)
 
 	if is_instance_valid(_heli_audio_3d) and is_instance_valid(_heli_ref):
 		var rpm := float(_heli_ref.get("_rotor_rpm"))
-		var target_db := -65.0 if exterior_mute or rpm < 0.06 else clampf(-19.0 + rpm * 16.0, -42.0, -2.5)
+		var target_db := -65.0 if exterior_mute or rpm < 0.06 else clampf(-19.0 + rpm * 16.0 + cine_duck_veh, -65.0, -2.5)
 		_heli_audio_3d.volume_db = lerpf(_heli_audio_3d.volume_db, target_db, dt * 4.5)
 		_heli_audio_3d.pitch_scale = clampf(0.55 + rpm * 0.72, 0.50, 1.35)
 		_sync_pause_3d(_heli_audio_3d)
 
 	if is_instance_valid(_casa_audio_3d) and is_instance_valid(_casa_ref):
 		var prop_rpm := float(_casa_ref.get("_prop_rpm_norm"))
-		var target_db := -65.0 if exterior_mute or prop_rpm < 0.12 else clampf(-21.0 + prop_rpm * 15.5, -42.0, -3.0)
+		var target_db := -65.0 if exterior_mute or prop_rpm < 0.12 else clampf(-21.0 + prop_rpm * 15.5 + cine_duck_veh, -65.0, -3.0)
 		_casa_audio_3d.volume_db = lerpf(_casa_audio_3d.volume_db, target_db, dt * 4.5)
 		_casa_audio_3d.pitch_scale = clampf(0.68 + prop_rpm * 0.65, 0.65, 1.42)
 		_sync_pause_3d(_casa_audio_3d)
@@ -744,7 +815,7 @@ func _process(delta: float) -> void:
 	if is_instance_valid(_cq_audio_3d) and is_instance_valid(_cq_ref):
 		var cq_ctrl := bool(_cq_ref.get("_is_controlling"))
 		var cq_spd := absf(float(_cq_ref.get("_speed_mps")))
-		var cq_target_db := -65.0 if exterior_mute or (not cq_ctrl and cq_spd < 0.3) else clampf(-13.5 + minf(cq_spd * 0.58, 9.5), -38.0, -3.5)
+		var cq_target_db := -65.0 if exterior_mute or (not cq_ctrl and cq_spd < 0.3) else clampf(-13.5 + minf(cq_spd * 0.58, 9.5) + cine_duck_veh, -65.0, -3.5)
 		_cq_audio_3d.volume_db = lerpf(_cq_audio_3d.volume_db, cq_target_db, dt * 5.5)
 		_cq_audio_3d.pitch_scale = clampf(0.76 + cq_spd * 0.055, 0.72, 1.85)
 		_sync_pause_3d(_cq_audio_3d)
@@ -780,7 +851,7 @@ func _process(delta: float) -> void:
 			var sub_n := clampf(GameState.sub_speed / 16.5, 0.0, 1.0)
 			marine_db = lerpf(-24.0, -18.0, sqrt(sub_n))
 			marine_pitch = lerpf(0.64, 0.94, sub_n) if GameState.sub_depth > 12.0 else lerpf(0.70, 1.04, sub_n)
-		_marine_engine_player.volume_db = lerpf(_marine_engine_player.volume_db, marine_db, dt * 4.5)
+		_marine_engine_player.volume_db = lerpf(_marine_engine_player.volume_db, maxf(marine_db + cine_duck_veh, -72.0), dt * 4.5)
 		_marine_engine_player.pitch_scale = lerpf(_marine_engine_player.pitch_scale, marine_pitch, dt * 4.0)
 		_sync_pause_2d(_marine_engine_player)
 
@@ -944,6 +1015,469 @@ func play_volleyball_hit(world_pos: Vector3 = Vector3.ZERO) -> void:
 				return
 			gain_db = lerpf(-8.5, -28.0, clampf((dist - 5.0) / 43.0, 0.0, 1.0))
 	_play_cue(_wav_volleyball_hit, gain_db, true, _step_rng.randf_range(0.94, 1.07))
+
+
+# ==============================================================================
+# CINEMATIC HEROIC SYMPHONIC SCORE & STINGERS API (LAZY PCM, 0 MB AT STARTUP)
+# ==============================================================================
+func _cine_gain_to_db(gain: float) -> float:
+	if gain <= 0.0005:
+		return -72.0
+	return clampf(CINEMATIC_SCORE_GAIN_DB + linear_to_db(gain), -72.0, 0.0)
+
+
+func _get_or_gen_cinematic_movement(idx: int, check_gen: int = -1) -> AudioStreamWAV:
+	var slot := clampi(idx, 1, 5) - 1
+	if check_gen < 0 and _cinematic_wavs[slot] != null:
+		return _cinematic_wavs[slot]
+	var wav: AudioStreamWAV = null
+	match slot + 1:
+		1:
+			wav = _gen_cinematic_movement_1(check_gen)
+		2:
+			wav = _gen_cinematic_movement_2(check_gen)
+		3:
+			wav = _gen_cinematic_movement_3(check_gen)
+		4:
+			wav = _gen_cinematic_movement_4(check_gen)
+		5:
+			wav = _gen_cinematic_movement_5(check_gen)
+	if check_gen < 0:
+		_cinematic_wavs[slot] = wav
+	return wav
+
+
+func _start_bg_cinematic_synth(idx: int) -> void:
+	var target := clampi(idx, 1, 5)
+	if _cinematic_wavs[target - 1] != null:
+		return
+	if _cine_bg_task_id != -1:
+		if _cine_bg_movement == target and _cine_bg_gen == _cine_gen:
+			return
+		return
+	_cine_bg_movement = target
+	_cine_bg_gen = _cine_gen
+	_cine_bg_result = null
+	var gen_snap := _cine_bg_gen
+	_cine_bg_task_id = WorkerThreadPool.add_task(func() -> void:
+		var built := _get_or_gen_cinematic_movement(target, gen_snap)
+		if gen_snap == _cine_gen:
+			_cine_bg_result = built
+	)
+
+
+func _poll_bg_cinematic_synth() -> void:
+	if _cine_bg_task_id == -1:
+		return
+	if not WorkerThreadPool.is_task_completed(_cine_bg_task_id):
+		return
+	WorkerThreadPool.wait_for_task_completion(_cine_bg_task_id)
+	_cine_bg_task_id = -1
+	var built := _cine_bg_result
+	var built_idx := _cine_bg_movement
+	var built_gen := _cine_bg_gen
+	_cine_bg_result = null
+	_cine_bg_movement = 0
+	if built == null or built_gen != _cine_gen or not _cinematic_active or _cinematic_stopping:
+		# Stale or cancelled synthesis -> drop immediately (0 MB retained)
+		if _cine_pending_play_movement > 0 and _cinematic_active and not _cinematic_stopping:
+			_start_bg_cinematic_synth(_cine_pending_play_movement)
+		return
+	if built_idx >= 1 and built_idx <= 5:
+		_cinematic_wavs[built_idx - 1] = built
+	# If playback or crossfade was waiting on this exact movement, launch seamlessly now!
+	if _cine_pending_play_movement == built_idx:
+		var do_switch := _cine_pending_is_switch
+		_cine_pending_play_movement = 0
+		_cine_pending_is_switch = false
+		if do_switch and _cinematic_current_movement > 0:
+			_begin_cinematic_crossfade(built_idx, built)
+		else:
+			_begin_cinematic_playback(built_idx, built)
+	elif _cine_pending_play_movement > 0:
+		_start_bg_cinematic_synth(_cine_pending_play_movement)
+
+
+func _wait_and_clear_bg_cinematic_synth() -> void:
+	_cine_gen += 1
+	_cine_pending_play_movement = 0
+	_cine_pending_is_switch = false
+	if _cine_bg_task_id != -1:
+		WorkerThreadPool.wait_for_task_completion(_cine_bg_task_id)
+		_cine_bg_task_id = -1
+	_cine_bg_result = null
+	_cine_bg_movement = 0
+
+
+func _maybe_prewarm_next_movement(current_idx: int) -> void:
+	if _is_headless or not _cinematic_active or _cinematic_stopping or _cinematic_xfading:
+		return
+	var next_idx := current_idx + 1
+	if next_idx <= 5 and _cinematic_wavs[next_idx - 1] == null:
+		_start_bg_cinematic_synth(next_idx)
+
+
+func _begin_cinematic_playback(idx: int, wav: AudioStreamWAV) -> void:
+	_prune_unused_cinematic_movements(idx, 0)
+	_cinematic_active = true
+	_cinematic_active_slot = 0
+	_cinematic_current_movement = idx
+	_cinematic_outgoing_movement = 0
+	_cinematic_xfading = false
+	_cinematic_fade_in_active = true
+	_cinematic_fade_in_t = 0.0
+	_cinematic_gain_a = 0.0
+	_cinematic_gain_b = 0.0
+	if is_instance_valid(_cinematic_bgm_b):
+		_cinematic_bgm_b.stop()
+		_cinematic_bgm_b.stream_paused = false
+		_cinematic_bgm_b.stream = null
+		_cinematic_bgm_b.volume_db = -72.0
+	if is_instance_valid(_cinematic_bgm_a):
+		_cinematic_bgm_a.stop()
+		_cinematic_bgm_a.stream_paused = false
+		_cinematic_bgm_a.stream = wav
+		_cinematic_bgm_a.pitch_scale = 1.0
+		_cinematic_bgm_a.volume_db = -72.0
+		if not _is_headless and wav != null:
+			_cinematic_bgm_a.play()
+			if _cinematic_paused:
+				_cinematic_bgm_a.stream_paused = true
+	_maybe_prewarm_next_movement(idx)
+
+
+func _begin_cinematic_crossfade(idx: int, next_wav: AudioStreamWAV) -> void:
+	var old_slot := _cinematic_active_slot
+	var new_slot := 1 - old_slot
+	var old_gain := _cinematic_gain_a if old_slot == 0 else _cinematic_gain_b
+	var in_player := _cinematic_bgm_a if new_slot == 0 else _cinematic_bgm_b
+	if is_instance_valid(in_player):
+		in_player.stop()
+		in_player.stream_paused = false
+		in_player.stream = next_wav
+		in_player.pitch_scale = 1.0
+		in_player.volume_db = -72.0
+		if not _is_headless and next_wav != null:
+			in_player.play()
+			if _cinematic_paused:
+				in_player.stream_paused = true
+	_cinematic_outgoing_movement = _cinematic_current_movement
+	_cinematic_current_movement = idx
+	_cinematic_active_slot = new_slot
+	_cinematic_fade_in_active = false
+	_cinematic_xfading = true
+	_cinematic_xfade_t = 0.0
+	_cinematic_xfade_out_start = maxf(old_gain, 0.05)
+	if new_slot == 0:
+		_cinematic_gain_a = 0.0
+	else:
+		_cinematic_gain_b = 0.0
+	_prune_unused_cinematic_movements(_cinematic_current_movement, _cinematic_outgoing_movement)
+
+
+func _prune_unused_cinematic_movements(keep_primary: int, keep_secondary: int = 0) -> void:
+	for i in range(_cinematic_wavs.size()):
+		var m_idx := i + 1
+		if m_idx != keep_primary and m_idx != keep_secondary:
+			_cinematic_wavs[i] = null
+
+
+func _release_all_cinematic_audio() -> void:
+	_wait_and_clear_bg_cinematic_synth()
+	for p in [_cinematic_bgm_a, _cinematic_bgm_b, _cinematic_stinger_player]:
+		if is_instance_valid(p):
+			p.stop()
+			p.stream_paused = false
+			p.stream = null
+	if is_instance_valid(_cinematic_bgm_a):
+		_cinematic_bgm_a.volume_db = -72.0
+	if is_instance_valid(_cinematic_bgm_b):
+		_cinematic_bgm_b.volume_db = -72.0
+	if is_instance_valid(_cinematic_stinger_player):
+		_cinematic_stinger_player.volume_db = -6.0
+	if is_instance_valid(_ui_sfx_player) and (_ui_sfx_player.stream == _wav_cine_chime_mil or _ui_sfx_player.stream == _wav_cine_chime_civ):
+		_ui_sfx_player.stop()
+		_ui_sfx_player.stream = null
+	for i in range(_cinematic_wavs.size()):
+		_cinematic_wavs[i] = null
+	_wav_cine_chime_mil = null
+	_wav_cine_chime_civ = null
+	_wav_cine_turboprop = null
+	_wav_cine_radar_alert = null
+	_wav_cine_missile_thunder = null
+	_wav_cine_volleyball_cheer = null
+	_wav_cine_finale_hit = null
+	_cinematic_active = false
+	_cinematic_paused = false
+	_cinematic_stopping = false
+	_cinematic_xfading = false
+	_cinematic_xfade_t = 0.0
+	_cinematic_xfade_out_start = 1.0
+	_cinematic_fade_in_active = false
+	_cinematic_fade_in_t = 0.0
+	_cinematic_fade_out_t = 0.0
+	_cinematic_current_movement = 0
+	_cinematic_outgoing_movement = 0
+	_cinematic_gain_a = 0.0
+	_cinematic_gain_b = 0.0
+	_cinematic_stop_start_a = 0.0
+	_cinematic_stop_start_b = 0.0
+
+
+func _apply_cinematic_volumes() -> void:
+	if is_instance_valid(_cinematic_bgm_a):
+		_cinematic_bgm_a.volume_db = _cine_gain_to_db(_cinematic_gain_a)
+	if is_instance_valid(_cinematic_bgm_b):
+		_cinematic_bgm_b.volume_db = _cine_gain_to_db(_cinematic_gain_b)
+
+
+func _tick_cinematic_score(dt: float) -> void:
+	# 0. Reap any completed non-blocking background synthesis task (0 ms main-thread stall)
+	_poll_bg_cinematic_synth()
+
+	# 1. Smooth ambience ducking factor (0.0 = normal gameplay, 1.0 = full cinematic trailer duck)
+	var target_duck := 0.0
+	if _cinematic_stopping:
+		var rem := 1.0 - clampf(_cinematic_fade_out_t / maxf(_cinematic_fade_out_dur, 0.001), 0.0, 1.0)
+		target_duck = rem
+	elif _cinematic_active:
+		target_duck = 1.0
+	_cinematic_duck = move_toward(_cinematic_duck, target_duck, dt * 2.4)
+	if _cinematic_duck < 0.0005 and target_duck <= 0.0:
+		_cinematic_duck = 0.0
+
+	if not _cinematic_active and not _cinematic_stopping:
+		return
+
+	# 2. Fade-out and complete RAM release on stop_cinematic_score()
+	if _cinematic_stopping:
+		_cinematic_fade_out_t += dt
+		var rem := 1.0 - clampf(_cinematic_fade_out_t / maxf(_cinematic_fade_out_dur, 0.001), 0.0, 1.0)
+		var env := 0.5 - 0.5 * cos(rem * PI)
+		_cinematic_gain_a = _cinematic_stop_start_a * env
+		_cinematic_gain_b = _cinematic_stop_start_b * env
+		_apply_cinematic_volumes()
+		if _cinematic_fade_out_t >= _cinematic_fade_out_dur:
+			_release_all_cinematic_audio()
+		return
+
+	if _cinematic_paused:
+		return
+
+	# 3. Initial gentle fade-in (0.35s)
+	if _cinematic_fade_in_active:
+		_cinematic_fade_in_t += dt
+		var u := clampf(_cinematic_fade_in_t / CINEMATIC_FADE_IN_SEC, 0.0, 1.0)
+		var g := sin(u * PI * 0.5)
+		if _cinematic_active_slot == 0:
+			_cinematic_gain_a = g
+			_cinematic_gain_b = 0.0
+		else:
+			_cinematic_gain_b = g
+			_cinematic_gain_a = 0.0
+		_apply_cinematic_volumes()
+		if u >= 1.0:
+			_cinematic_fade_in_active = false
+		return
+
+	# 4. Dual-player equal-power 0.80s crossfade between movements
+	if _cinematic_xfading:
+		_cinematic_xfade_t += dt
+		var u := clampf(_cinematic_xfade_t / CINEMATIC_XFADE_SEC, 0.0, 1.0)
+		var g_in := sin(u * PI * 0.5)
+		var g_out := cos(u * PI * 0.5) * _cinematic_xfade_out_start
+		if _cinematic_active_slot == 0:
+			_cinematic_gain_a = g_in
+			_cinematic_gain_b = g_out
+		else:
+			_cinematic_gain_b = g_in
+			_cinematic_gain_a = g_out
+		_apply_cinematic_volumes()
+		if u >= 1.0:
+			_cinematic_xfading = false
+			var out_player := _cinematic_bgm_b if _cinematic_active_slot == 0 else _cinematic_bgm_a
+			if is_instance_valid(out_player):
+				out_player.stop()
+				out_player.stream_paused = false
+				out_player.stream = null
+				out_player.volume_db = -72.0
+			if _cinematic_active_slot == 0:
+				_cinematic_gain_b = 0.0
+			else:
+				_cinematic_gain_a = 0.0
+			_cinematic_outgoing_movement = 0
+			_prune_unused_cinematic_movements(_cinematic_current_movement, 0)
+			_maybe_prewarm_next_movement(_cinematic_current_movement)
+
+
+func start_cinematic_score(movement_idx: int = 1) -> void:
+	var idx := clampi(movement_idx, 1, 5)
+	if _cinematic_active and not _cinematic_stopping:
+		set_cinematic_score_paused(false)
+		if idx != _cinematic_current_movement:
+			switch_cinematic_movement(idx)
+		return
+	_cinematic_stopping = false
+	_cinematic_paused = false
+	_cinematic_active = true
+	if _cinematic_wavs[idx - 1] != null:
+		_begin_cinematic_playback(idx, _cinematic_wavs[idx - 1])
+		return
+	if _is_headless:
+		# Headless-safe lightweight path: avoid blocking background threads on headless smoke tests
+		_cinematic_current_movement = idx
+		_cinematic_active_slot = 0
+		_cinematic_fade_in_active = true
+		_cinematic_fade_in_t = 0.0
+		return
+	# Non-blocking background synthesis on WorkerThreadPool (0 ms main-thread freeze!)
+	_cine_pending_play_movement = idx
+	_cine_pending_is_switch = false
+	_start_bg_cinematic_synth(idx)
+
+
+func switch_cinematic_movement(movement_idx: int) -> void:
+	var idx := clampi(movement_idx, 1, 5)
+	if not _cinematic_active or _cinematic_stopping:
+		start_cinematic_score(idx)
+		return
+	if idx == _cinematic_current_movement and _cine_pending_play_movement == 0:
+		return
+	if _cinematic_wavs[idx - 1] != null:
+		_cine_pending_play_movement = 0
+		_cine_pending_is_switch = false
+		if _cinematic_current_movement == 0:
+			_begin_cinematic_playback(idx, _cinematic_wavs[idx - 1])
+		else:
+			_begin_cinematic_crossfade(idx, _cinematic_wavs[idx - 1])
+		return
+	if _is_headless:
+		_cinematic_outgoing_movement = _cinematic_current_movement
+		_cinematic_current_movement = idx
+		_cinematic_active_slot = 1 - _cinematic_active_slot
+		_cinematic_fade_in_active = false
+		_cinematic_xfading = true
+		_cinematic_xfade_t = 0.0
+		_cinematic_xfade_out_start = 1.0
+		return
+	# Non-blocking fallback if user rapidly skips ahead of lookahead pre-warm
+	_cine_pending_play_movement = idx
+	_cine_pending_is_switch = (_cinematic_current_movement > 0)
+	if _cine_bg_task_id != -1 and _cine_bg_movement != idx:
+		_cine_gen += 1 # Signal current bg task to abort cleanly within ~5-10 ms
+	else:
+		_start_bg_cinematic_synth(idx)
+
+
+func stop_cinematic_score(fade_sec: float = 0.5) -> void:
+	_cine_gen += 1
+	_cine_pending_play_movement = 0
+	_cine_pending_is_switch = false
+	if fade_sec <= 0.0 or not _cinematic_active or _cinematic_paused or _is_headless:
+		_release_all_cinematic_audio()
+		return
+	_cinematic_stopping = true
+	_cinematic_xfading = false
+	_cinematic_fade_in_active = false
+	_cinematic_fade_out_dur = fade_sec
+	_cinematic_fade_out_t = 0.0
+	_cinematic_stop_start_a = _cinematic_gain_a
+	_cinematic_stop_start_b = _cinematic_gain_b
+
+
+func set_cinematic_score_paused(paused: bool) -> void:
+	_cinematic_paused = paused
+	if not _cinematic_active or _cinematic_stopping or _is_headless:
+		return
+	if is_instance_valid(_cinematic_bgm_a) and _cinematic_bgm_a.stream != null:
+		_cinematic_bgm_a.stream_paused = paused
+	if is_instance_valid(_cinematic_bgm_b) and _cinematic_bgm_b.stream != null:
+		_cinematic_bgm_b.stream_paused = paused
+	if is_instance_valid(_cinematic_stinger_player) and _cinematic_stinger_player.stream != null:
+		if paused and _cinematic_stinger_player.playing:
+			_cinematic_stinger_player.stream_paused = true
+		elif not paused and _cinematic_stinger_player.stream_paused:
+			_cinematic_stinger_player.stream_paused = false
+
+
+func play_cinematic_dialogue_chime(is_military: bool = true) -> void:
+	var wav: AudioStreamWAV = null
+	if is_military:
+		if _wav_cine_chime_mil == null:
+			_wav_cine_chime_mil = _gen_cine_chime_mil()
+		wav = _wav_cine_chime_mil
+	else:
+		if _wav_cine_chime_civ == null:
+			_wav_cine_chime_civ = _gen_cine_chime_civ()
+		wav = _wav_cine_chime_civ
+	if wav == null or _is_headless:
+		return
+	# Use dedicated stinger player when idle; fallback to UI player if a dramatic stinger is currently sounding
+	var target_p := _cinematic_stinger_player
+	if is_instance_valid(_cinematic_stinger_player) and _cinematic_stinger_player.playing and is_instance_valid(_ui_sfx_player):
+		target_p = _ui_sfx_player
+	if not is_instance_valid(target_p):
+		return
+	target_p.stop()
+	target_p.stream_paused = false
+	target_p.stream = wav
+	target_p.pitch_scale = 1.0
+	target_p.volume_db = -13.5 if is_military else -14.0
+	target_p.play()
+
+
+func play_cinematic_stinger(stinger_id: String) -> void:
+	var wav: AudioStreamWAV = null
+	var gain_db := -5.5
+	var pitch := 1.0
+	match stinger_id:
+		"ship_horn":
+			wav = _wav_ship_horn
+			gain_db = -4.5
+			pitch = 0.94
+		"bugle":
+			wav = _wav_bugle
+			gain_db = -5.5
+			pitch = 1.0
+		"turboprop":
+			if _wav_cine_turboprop == null:
+				_wav_cine_turboprop = _gen_cine_turboprop()
+			wav = _wav_cine_turboprop
+			gain_db = -5.0
+		"radar_alert":
+			if _wav_cine_radar_alert == null:
+				_wav_cine_radar_alert = _gen_cine_radar_alert()
+			wav = _wav_cine_radar_alert
+			gain_db = -7.5
+		"missile_thunder":
+			if _wav_cine_missile_thunder == null:
+				_wav_cine_missile_thunder = _gen_cine_missile_thunder()
+			wav = _wav_cine_missile_thunder
+			gain_db = -3.8
+		"pagoda_bell":
+			wav = _wav_pagoda_bell
+			gain_db = -5.0
+			pitch = 0.98
+		"volleyball_cheer":
+			if _wav_cine_volleyball_cheer == null:
+				_wav_cine_volleyball_cheer = _gen_cine_volleyball_cheer()
+			wav = _wav_cine_volleyball_cheer
+			gain_db = -6.0
+		"finale_hit":
+			if _wav_cine_finale_hit == null:
+				_wav_cine_finale_hit = _gen_cine_finale_hit()
+			wav = _wav_cine_finale_hit
+			gain_db = -3.5
+		_:
+			return
+	if wav == null or _is_headless or not is_instance_valid(_cinematic_stinger_player):
+		return
+	_cinematic_stinger_player.stop()
+	_cinematic_stinger_player.stream_paused = false
+	_cinematic_stinger_player.stream = wav
+	_cinematic_stinger_player.pitch_scale = pitch
+	_cinematic_stinger_player.volume_db = clampf(gain_db, -40.0, 0.0)
+	_cinematic_stinger_player.play()
 
 
 # ==============================================================================
@@ -2020,3 +2554,1353 @@ func _gen_missile_explosion_wav(duration: float) -> AudioStreamWAV:
 		var splash := (lp_spray - lp_mid * 0.65) * splash_env * 0.78
 		out[i] = clampf(tanh((snap + sub_wave + rumble + splash) * 1.05) * tail_fade * 0.88, -0.88, 0.88)
 	return _pack_pcm_wav(out, false)
+
+
+# ==============================================================================
+# CINEMATIC HEROIC SYMPHONIC SCORE (5 MOVEMENTS) & STINGER SYNTHESIZERS
+# Pure GDScript: 11025 Hz internal orchestral render -> 2x upsampled 16-bit PCM @ 22050 Hz
+# Block-rate vibrato, unrolled 4-voice chord phasors, warm damped hall reverb, instant cancel
+# ==============================================================================
+func _cine_add_string_chord(
+	buf: PackedFloat32Array,
+	t_start: float,
+	dur: float,
+	freqs: PackedFloat32Array,
+	amp: float,
+	attack: float = 0.32,
+	release: float = 0.48,
+	detune: float = 0.0030
+) -> void:
+	var base_n := buf.size()
+	var n_voices := freqs.size()
+	if base_n <= 0 or n_voices <= 0:
+		return
+	var dt := 1.0 / float(CINE_SYNTH_RATE)
+	var total_dur := dur + release
+	var seg_n := int(total_dur * float(CINE_SYNTH_RATE))
+	if seg_n <= 0:
+		return
+	var start_i := posmod(int(round(t_start * float(CINE_SYNTH_RATE))), base_n)
+	var per_voice_amp := amp / sqrt(float(n_voices))
+	var inv_att := 1.0 / maxf(attack, 0.01)
+	var inv_rel := 1.0 / maxf(release, 0.02)
+	var inv_tot := 1.0 / maxf(total_dur, 0.05)
+
+	# Process up to 4 chord tones in ONE single tight phasor loop (zero sin/cos inside loop!)
+	var offset := 0
+	while offset < n_voices:
+		var count := mini(4, n_voices - offset)
+		var f0 := freqs[offset] * (1.0 - detune * 0.5)
+		var f1 := freqs[offset + 1] * (1.0 + detune * 0.5) if count > 1 else 0.0
+		var f2 := freqs[offset + 2] * (1.0 - detune * 0.35) if count > 2 else 0.0
+		var f3 := freqs[offset + 3] * (1.0 + detune * 0.40) if count > 3 else 0.0
+		var dc0 := cos(TAU * f0 * dt)
+		var ds0 := sin(TAU * f0 * dt)
+		var dc1 := cos(TAU * f1 * dt)
+		var ds1 := sin(TAU * f1 * dt)
+		var dc2 := cos(TAU * f2 * dt)
+		var ds2 := sin(TAU * f2 * dt)
+		var dc3 := cos(TAU * f3 * dt)
+		var ds3 := sin(TAU * f3 * dt)
+		var c0 := 1.0
+		var s0 := 0.0
+		var c1 := 0.87758
+		var s1 := 0.47943
+		var c2 := 0.54030
+		var s2 := 0.84147
+		var c3 := -0.41615
+		var s3 := 0.90930
+		var lp := 0.0
+		var idx := start_i
+		for k in range(seg_n):
+			var lt := float(k) * dt
+			var env := 1.0
+			if lt < attack:
+				var u := lt * inv_att
+				env = u * u * (3.0 - 2.0 * u)
+			elif lt > dur:
+				var u_r := clampf((total_dur - lt) * inv_rel, 0.0, 1.0)
+				env = u_r * u_r * (3.0 - 2.0 * u_r)
+			var ut := lt * inv_tot
+			var swell := 0.88 + 0.48 * ut * (1.0 - ut)
+			var nc0 := c0 * dc0 - s0 * ds0
+			s0 = s0 * dc0 + c0 * ds0
+			c0 = nc0
+			var acc := s0 * 0.58 + (2.0 * s0 * c0) * 0.24 + s0 * (3.0 - 4.0 * s0 * s0) * 0.09
+			if count > 1:
+				var nc1 := c1 * dc1 - s1 * ds1
+				s1 = s1 * dc1 + c1 * ds1
+				c1 = nc1
+				acc += s1 * 0.58 + (2.0 * s1 * c1) * 0.24 + s1 * (3.0 - 4.0 * s1 * s1) * 0.09
+			if count > 2:
+				var nc2 := c2 * dc2 - s2 * ds2
+				s2 = s2 * dc2 + c2 * ds2
+				c2 = nc2
+				acc += s2 * 0.58 + (2.0 * s2 * c2) * 0.24 + s2 * (3.0 - 4.0 * s2 * s2) * 0.09
+			if count > 3:
+				var nc3 := c3 * dc3 - s3 * ds3
+				s3 = s3 * dc3 + c3 * ds3
+				c3 = nc3
+				acc += s3 * 0.58 + (2.0 * s3 * c3) * 0.24 + s3 * (3.0 - 4.0 * s3 * s3) * 0.09
+			lp += (acc - lp) * 0.40
+			buf[idx] += lp * env * swell * per_voice_amp
+			idx += 1
+			if idx == base_n:
+				idx = 0
+		offset += 4
+
+
+func _cine_add_horn_note(
+	buf: PackedFloat32Array,
+	t_start: float,
+	dur: float,
+	freq: float,
+	amp: float,
+	vib_depth: float = 0.0042
+) -> void:
+	var base_n := buf.size()
+	if base_n <= 0 or dur <= 0.01:
+		return
+	var dt := 1.0 / float(CINE_SYNTH_RATE)
+	var release := 0.20
+	var total_dur := dur + release
+	var seg_n := int(total_dur * float(CINE_SYNTH_RATE))
+	var start_i := posmod(int(round(t_start * float(CINE_SYNTH_RATE))), base_n)
+	var c := 1.0
+	var s := 0.0
+	var dc := cos(TAU * freq * dt)
+	var ds := sin(TAU * freq * dt)
+	var lp := 0.0
+	var idx := start_i
+	for k in range(seg_n):
+		var lt := float(k) * dt
+		if (k & 63) == 0:
+			var vib_env := clampf((lt - 0.12) / 0.22, 0.0, 1.0)
+			var dph := TAU * freq * (1.0 + vib_depth * vib_env * sin(TAU * 5.0 * lt)) * dt
+			dc = cos(dph)
+			ds = sin(dph)
+		var env := 1.0
+		if lt < 0.068:
+			var u := lt / 0.068
+			env = u * u * (3.0 - 2.0 * u)
+		elif lt > dur:
+			var u_r := clampf((total_dur - lt) / release, 0.0, 1.0)
+			env = u_r * u_r
+		var nc := c * dc - s * ds
+		s = s * dc + c * ds
+		c = nc
+		var s2 := 2.0 * s * c
+		var s3 := s * (3.0 - 4.0 * s * s)
+		var s4 := 2.0 * s2 * (2.0 * c * c - 1.0)
+		var bloom := clampf(lt * 6.6, 0.24, 1.0)
+		var raw := s * 0.54 + s2 * (0.29 * bloom) + s3 * (0.14 * bloom) + s4 * (0.05 * bloom)
+		lp += (raw - lp) * 0.42
+		buf[idx] += lp * env * amp
+		idx += 1
+		if idx == base_n:
+			idx = 0
+
+
+func _cine_add_trumpet_note(
+	buf: PackedFloat32Array,
+	t_start: float,
+	dur: float,
+	freq: float,
+	amp: float
+) -> void:
+	var base_n := buf.size()
+	if base_n <= 0 or dur <= 0.01:
+		return
+	var dt := 1.0 / float(CINE_SYNTH_RATE)
+	var release := 0.17
+	var total_dur := dur + release
+	var seg_n := int(total_dur * float(CINE_SYNTH_RATE))
+	var start_i := posmod(int(round(t_start * float(CINE_SYNTH_RATE))), base_n)
+	var c := 1.0
+	var s := 0.0
+	var dc := cos(TAU * freq * dt)
+	var ds := sin(TAU * freq * dt)
+	var lp := 0.0
+	var tongue_env := 0.25
+	var tongue_mul := exp(-22.0 * dt)
+	var idx := start_i
+	for k in range(seg_n):
+		var lt := float(k) * dt
+		if (k & 63) == 0:
+			var vib_env := clampf((lt - 0.10) / 0.18, 0.0, 1.0)
+			var dph := TAU * freq * (1.0 + 0.0046 * vib_env * sin(TAU * 5.6 * lt)) * dt
+			dc = cos(dph)
+			ds = sin(dph)
+		var env := 1.0
+		if lt < 0.024:
+			env = lt / 0.024
+		elif lt > dur:
+			var u_r := clampf((total_dur - lt) / release, 0.0, 1.0)
+			env = u_r * u_r
+		var nc := c * dc - s * ds
+		s = s * dc + c * ds
+		c = nc
+		var s2 := 2.0 * s * c
+		var s3 := s * (3.0 - 4.0 * s * s)
+		var s4 := 2.0 * s2 * (2.0 * c * c - 1.0)
+		var tongue := 1.0 + tongue_env
+		tongue_env *= tongue_mul
+		var raw := s * 0.42 + s2 * 0.33 + s3 * (0.19 * tongue) + s4 * (0.09 * tongue)
+		lp += (raw - lp) * 0.62
+		buf[idx] += lp * env * amp
+		idx += 1
+		if idx == base_n:
+			idx = 0
+
+
+func _cine_add_low_brass(
+	buf: PackedFloat32Array,
+	t_start: float,
+	dur: float,
+	freq: float,
+	amp: float,
+	attack: float = 0.032,
+	release: float = 0.16
+) -> void:
+	var base_n := buf.size()
+	if base_n <= 0 or dur <= 0.01:
+		return
+	var dt := 1.0 / float(CINE_SYNTH_RATE)
+	var total_dur := dur + release
+	var seg_n := int(total_dur * float(CINE_SYNTH_RATE))
+	var start_i := posmod(int(round(t_start * float(CINE_SYNTH_RATE))), base_n)
+	var dph := TAU * freq * dt
+	var dc := cos(dph)
+	var ds := sin(dph)
+	var c := 1.0
+	var s := 0.0
+	var lp := 0.0
+	var inv_att := 1.0 / maxf(attack, 0.008)
+	var inv_rel := 1.0 / maxf(release, 0.02)
+	var idx := start_i
+	for k in range(seg_n):
+		var lt := float(k) * dt
+		var env := 1.0
+		if lt < attack:
+			env = lt * inv_att
+		elif lt > dur:
+			var u_r := clampf((total_dur - lt) * inv_rel, 0.0, 1.0)
+			env = u_r * u_r
+		var nc := c * dc - s * ds
+		s = s * dc + c * ds
+		c = nc
+		var s2 := 2.0 * s * c
+		var s3 := s * (3.0 - 4.0 * s * s)
+		var raw := s * 0.56 + s2 * 0.28 + s3 * 0.12
+		lp += (raw - lp) * 0.38
+		buf[idx] += lp * env * amp
+		idx += 1
+		if idx == base_n:
+			idx = 0
+
+
+func _cine_add_staccato_string(
+	buf: PackedFloat32Array,
+	t_start: float,
+	dur: float,
+	freq: float,
+	amp: float
+) -> void:
+	var base_n := buf.size()
+	if base_n <= 0:
+		return
+	var dt := 1.0 / float(CINE_SYNTH_RATE)
+	var seg_n := int(dur * float(CINE_SYNTH_RATE))
+	if seg_n <= 8:
+		return
+	var start_i := posmod(int(round(t_start * float(CINE_SYNTH_RATE))), base_n)
+	var dph := TAU * freq * dt
+	var dc := cos(dph)
+	var ds := sin(dph)
+	var c := 1.0
+	var s := 0.0
+	var dec_mul := exp(-7.2 * dt)
+	var dec_env := 1.0
+	var lp := 0.0
+	var idx := start_i
+	for k in range(seg_n):
+		var lt := float(k) * dt
+		var att := minf(lt / 0.012, 1.0)
+		var tail := minf((dur - lt) / 0.035, 1.0)
+		var nc := c * dc - s * ds
+		s = s * dc + c * ds
+		c = nc
+		var s2 := 2.0 * s * c
+		var s3 := s * (3.0 - 4.0 * s * s)
+		var raw := s * 0.54 + s2 * 0.28 + s3 * 0.14
+		lp += (raw - lp) * 0.52
+		buf[idx] += lp * att * tail * dec_env * amp
+		dec_env *= dec_mul
+		idx += 1
+		if idx == base_n:
+			idx = 0
+
+
+func _cine_add_timpani(
+	buf: PackedFloat32Array,
+	t_start: float,
+	freq: float,
+	amp: float,
+	decay: float = 3.2
+) -> void:
+	var base_n := buf.size()
+	if base_n <= 0:
+		return
+	var dt := 1.0 / float(CINE_SYNTH_RATE)
+	var dur := clampf(4.2 / maxf(decay, 1.0), 0.40, 1.85)
+	var seg_n := int(dur * float(CINE_SYNTH_RATE))
+	var start_i := posmod(int(round(t_start * float(CINE_SYNTH_RATE))), base_n)
+	var c1 := 1.0
+	var s1 := 0.0
+	var c5 := 1.0
+	var s5 := 0.0
+	var dc1 := cos(TAU * freq * 1.16 * dt)
+	var ds1 := sin(TAU * freq * 1.16 * dt)
+	var dc5 := cos(TAU * freq * 1.74 * dt)
+	var ds5 := sin(TAU * freq * 1.74 * dt)
+	var dec_mul := exp(-decay * dt)
+	var dec_hi_mul := exp(-(decay * 2.4) * dt)
+	var mal_mul := exp(-46.0 * dt)
+	var dec_env := 1.0
+	var dec_hi := 1.0
+	var mal_env := 0.32
+	var idx := start_i
+	for k in range(seg_n):
+		var lt := float(k) * dt
+		if (k & 31) == 0 and lt < 0.22:
+			var f_now := freq * (1.0 + 0.16 * exp(-lt * 34.0))
+			dc1 = cos(TAU * f_now * dt)
+			ds1 = sin(TAU * f_now * dt)
+			dc5 = cos(TAU * f_now * 1.50 * dt)
+			ds5 = sin(TAU * f_now * 1.50 * dt)
+		var att := minf(lt / 0.008, 1.0)
+		var tail := minf((dur - lt) / 0.08, 1.0)
+		var nc1 := c1 * dc1 - s1 * ds1
+		s1 = s1 * dc1 + c1 * ds1
+		c1 = nc1
+		var nc5 := c5 * dc5 - s5 * ds5
+		s5 = s5 * dc5 + c5 * ds5
+		c5 = nc5
+		var s2 := 2.0 * s1 * c1
+		var drum := s1 * (0.66 * dec_env + mal_env) + s5 * (0.22 * dec_hi) + s2 * (0.10 * dec_hi)
+		buf[idx] += drum * att * tail * amp
+		dec_env *= dec_mul
+		dec_hi *= dec_hi_mul
+		mal_env *= mal_mul
+		idx += 1
+		if idx == base_n:
+			idx = 0
+
+
+func _cine_add_snare(
+	buf: PackedFloat32Array,
+	t_start: float,
+	amp: float,
+	accent: float,
+	rng: RandomNumberGenerator
+) -> void:
+	var base_n := buf.size()
+	if base_n <= 0:
+		return
+	var dt := 1.0 / float(CINE_SYNTH_RATE)
+	var dur := 0.14
+	var seg_n := int(dur * float(CINE_SYNTH_RATE))
+	var start_i := posmod(int(round(t_start * float(CINE_SYNTH_RATE))), base_n)
+	var c := 1.0
+	var s := 0.0
+	var dc := cos(TAU * 192.0 * dt)
+	var ds := sin(TAU * 192.0 * dt)
+	var lp_hi := 0.0
+	var lp_lo := 0.0
+	var shell_env := 1.0
+	var wire_env := 1.0
+	var shell_mul := exp(-32.0 * dt)
+	var wire_mul := exp(-(20.0 + (1.0 - accent) * 8.0) * dt)
+	var shell_g := 0.42 + 0.18 * accent
+	var wire_g := 0.66 + 0.24 * accent
+	var idx := start_i
+	for k in range(seg_n):
+		var lt := float(k) * dt
+		if (k & 31) == 0 and lt < 0.06:
+			var f_shell := lerpf(196.0, 154.0, minf(lt / 0.045, 1.0))
+			dc = cos(TAU * f_shell * dt)
+			ds = sin(TAU * f_shell * dt)
+		var att := minf(lt / 0.002, 1.0)
+		var tail := minf((dur - lt) / 0.022, 1.0)
+		var w := rng.randf_range(-1.0, 1.0)
+		lp_hi += (w - lp_hi) * 0.72
+		lp_lo += (w - lp_lo) * 0.20
+		var nc := c * dc - s * ds
+		s = s * dc + c * ds
+		c = nc
+		buf[idx] += (s * shell_env * shell_g + (lp_hi - lp_lo) * wire_env * wire_g) * att * tail * amp
+		shell_env *= shell_mul
+		wire_env *= wire_mul
+		idx += 1
+		if idx == base_n:
+			idx = 0
+
+
+func _cine_add_guitar_pluck(
+	buf: PackedFloat32Array,
+	t_start: float,
+	freq: float,
+	amp: float,
+	ring_sec: float = 1.65
+) -> void:
+	var base_n := buf.size()
+	if base_n <= 0:
+		return
+	var dt := 1.0 / float(CINE_SYNTH_RATE)
+	var seg_n := int(ring_sec * float(CINE_SYNTH_RATE))
+	var start_i := posmod(int(round(t_start * float(CINE_SYNTH_RATE))), base_n)
+	var dph := TAU * freq * dt
+	var dc := cos(dph)
+	var ds := sin(dph)
+	var c := 1.0
+	var s := 0.0
+	var bc := 1.0
+	var bs := 0.0
+	var bdc := cos(TAU * 112.0 * dt)
+	var bds := sin(TAU * 112.0 * dt)
+	var e1 := 1.0
+	var e2 := 1.0
+	var e3 := 1.0
+	var eb := 0.12
+	var m1 := exp(-2.35 * dt)
+	var m2 := exp(-4.80 * dt)
+	var m3 := exp(-8.60 * dt)
+	var mb := exp(-65.0 * dt)
+	var idx := start_i
+	for k in range(seg_n):
+		var lt := float(k) * dt
+		var att := minf(lt / 0.006, 1.0)
+		var tail := minf((ring_sec - lt) / 0.08, 1.0)
+		var nc := c * dc - s * ds
+		s = s * dc + c * ds
+		c = nc
+		var s2 := 2.0 * s * c
+		var s3 := s * (3.0 - 4.0 * s * s)
+		var wood := 0.0
+		if eb > 0.002:
+			var nbc := bc * bdc - bs * bds
+			bs = bs * bdc + bc * bds
+			bc = nbc
+			wood = bs * eb
+			eb *= mb
+		var tone := s * 0.60 * e1 + s2 * 0.26 * e2 + s3 * 0.11 * e3 + wood
+		buf[idx] += tone * att * tail * amp
+		e1 *= m1
+		e2 *= m2
+		e3 *= m3
+		idx += 1
+		if idx == base_n:
+			idx = 0
+
+
+func _cine_add_flute_note(
+	buf: PackedFloat32Array,
+	t_start: float,
+	dur: float,
+	freq: float,
+	amp: float,
+	rng: RandomNumberGenerator
+) -> void:
+	var base_n := buf.size()
+	if base_n <= 0 or dur <= 0.01:
+		return
+	var dt := 1.0 / float(CINE_SYNTH_RATE)
+	var release := 0.20
+	var total_dur := dur + release
+	var seg_n := int(total_dur * float(CINE_SYNTH_RATE))
+	var start_i := posmod(int(round(t_start * float(CINE_SYNTH_RATE))), base_n)
+	var c := 1.0
+	var s := 0.0
+	var dc := cos(TAU * freq * dt)
+	var ds := sin(TAU * freq * dt)
+	var lp_air := 0.0
+	var air_env := 0.14
+	var air_mul := exp(-22.0 * dt)
+	var idx := start_i
+	for k in range(seg_n):
+		var lt := float(k) * dt
+		if (k & 63) == 0:
+			var vib_env := clampf((lt - 0.14) / 0.24, 0.0, 1.0)
+			var dph := TAU * freq * (1.0 + 0.0052 * vib_env * sin(TAU * 5.2 * lt)) * dt
+			dc = cos(dph)
+			ds = sin(dph)
+		var env := 1.0
+		if lt < 0.075:
+			var u := lt / 0.075
+			env = u * u * (3.0 - 2.0 * u)
+		elif lt > dur:
+			var u_r := clampf((total_dur - lt) / release, 0.0, 1.0)
+			env = u_r * u_r
+		var nc := c * dc - s * ds
+		s = s * dc + c * ds
+		c = nc
+		var s2 := 2.0 * s * c
+		var s3 := s * (3.0 - 4.0 * s * s)
+		var chiff := 0.0
+		if air_env > 0.003:
+			var w := rng.randf_range(-1.0, 1.0)
+			lp_air += (w - lp_air) * 0.36
+			chiff = lp_air * air_env
+			air_env *= air_mul
+		buf[idx] += (s * 0.78 + s2 * 0.16 + s3 * 0.04 + chiff) * env * amp
+		idx += 1
+		if idx == base_n:
+			idx = 0
+
+
+func _cine_add_cymbal_swell(
+	buf: PackedFloat32Array,
+	t_start: float,
+	dur: float,
+	amp: float,
+	rng: RandomNumberGenerator
+) -> void:
+	var base_n := buf.size()
+	if base_n <= 0 or dur <= 0.1:
+		return
+	var dt := 1.0 / float(CINE_SYNTH_RATE)
+	var seg_n := int(dur * float(CINE_SYNTH_RATE))
+	var start_i := posmod(int(round(t_start * float(CINE_SYNTH_RATE))), base_n)
+	var lp_hi := 0.0
+	var lp_lo := 0.0
+	var lp_soft := 0.0
+	var peak_t := dur * 0.62
+	var inv_pk := 1.0 / maxf(peak_t, 0.05)
+	var inv_dn := 1.0 / maxf(dur - peak_t, 0.05)
+	var idx := start_i
+	for k in range(seg_n):
+		var lt := float(k) * dt
+		var env := 0.0
+		if lt < peak_t:
+			var u := lt * inv_pk
+			env = u * u
+		else:
+			var u_d := clampf((dur - lt) * inv_dn, 0.0, 1.0)
+			env = u_d * u_d
+		var w := rng.randf_range(-1.0, 1.0)
+		lp_hi += (w - lp_hi) * 0.72
+		lp_lo += (w - lp_lo) * 0.24
+		lp_soft += ((lp_hi - lp_lo) - lp_soft) * 0.62
+		buf[idx] += lp_soft * env * amp
+		idx += 1
+		if idx == base_n:
+			idx = 0
+
+
+func _cine_master_and_pack(
+	buf: PackedFloat32Array,
+	reverb_wet: float = 0.28,
+	warmth_lp: float = 0.76,
+	drive: float = 1.38,
+	check_gen: int = -1
+) -> AudioStreamWAV:
+	# Damped 2-tap concert-hall reverb (11025 Hz, pre-primed across loop boundary)
+	# + cosine seamless loop crossfade + soft tanh limiter + crisp 2x linear upsample to 22050 Hz 16-bit PCM WAV!
+	var base_n := buf.size()
+	var fade_n := mini(int(LOOP_CROSSFADE_SEC * float(CINE_SYNTH_RATE)), base_n / 4)
+	var wet_n := base_n + fade_n
+	var wet_buf := PackedFloat32Array()
+	wet_buf.resize(wet_n)
+
+	const D1: int = 461
+	const D2: int = 743
+	var dly1 := PackedFloat32Array()
+	dly1.resize(D1)
+	var dly2 := PackedFloat32Array()
+	dly2.resize(D2)
+	var p1 := 0
+	var p2 := 0
+	var lp1 := 0.0
+	var lp2 := 0.0
+	var lp_out := 0.0
+	var dry_w := 1.0 - reverb_wet * 0.40
+	var wet_half := reverb_wet * 0.5
+
+	# Pre-prime hall reverb from final 1.0s of ring buffer
+	var prime_n := mini(CINE_SYNTH_RATE, base_n)
+	var prime_start := base_n - prime_n
+	for k in range(prime_n):
+		var x := buf[prime_start + k]
+		var t1 := dly1[p1]
+		var t2 := dly2[p2]
+		lp1 += (t1 - lp1) * 0.56
+		lp2 += (t2 - lp2) * 0.48
+		dly1[p1] = x + lp2 * 0.36
+		dly2[p2] = x + lp1 * 0.32
+		p1 += 1
+		if p1 == D1:
+			p1 = 0
+		p2 += 1
+		if p2 == D2:
+			p2 = 0
+		lp_out += ((x * dry_w + (lp1 + lp2) * wet_half) - lp_out) * warmth_lp
+
+	# Main hall pass + continuation tail
+	var peak_abs := 0.001
+	var src_i := 0
+	for i in range(wet_n):
+		if check_gen >= 0 and (i & 4095) == 0 and check_gen != _cine_gen:
+			return null
+		var x := buf[src_i]
+		src_i += 1
+		if src_i == base_n:
+			src_i = 0
+		var t1 := dly1[p1]
+		var t2 := dly2[p2]
+		lp1 += (t1 - lp1) * 0.56
+		lp2 += (t2 - lp2) * 0.48
+		dly1[p1] = x + lp2 * 0.36
+		dly2[p2] = x + lp1 * 0.32
+		p1 += 1
+		if p1 == D1:
+			p1 = 0
+		p2 += 1
+		if p2 == D2:
+			p2 = 0
+		lp_out += ((x * dry_w + (lp1 + lp2) * wet_half) - lp_out) * warmth_lp
+		wet_buf[i] = lp_out
+		var a := absf(lp_out)
+		if a > peak_abs:
+			peak_abs = a
+
+	# Seamless cosine loop crossfade across [0..fade_n-1]
+	var inv_fade := PI / float(maxi(fade_n, 1))
+	for k in range(fade_n):
+		var w_in := 0.5 - 0.5 * cos(float(k) * inv_fade)
+		wet_buf[k] = wet_buf[k] * w_in + wet_buf[base_n + k] * (1.0 - w_in)
+
+	# Single-pass soft tanh mastering + 2x linear upsample (11025 -> 22050 Hz) directly into 16-bit PCM bytes!
+	var norm_gain := clampf(drive / maxf(peak_abs, 0.72), 0.65, 1.55)
+	var out_samples := base_n * 2
+	var pcm := PackedByteArray()
+	pcm.resize(out_samples * 2)
+	var y_curr := clampf(tanh(wet_buf[0] * norm_gain) * 0.88, -0.90, 0.90)
+	var y_first := y_curr
+	var byte_pos := 0
+	for i in range(base_n):
+		if check_gen >= 0 and (i & 4095) == 0 and check_gen != _cine_gen:
+			return null
+		var y_next := y_first if (i + 1 == base_n) else clampf(tanh(wet_buf[i + 1] * norm_gain) * 0.88, -0.90, 0.90)
+		var v0 := clampi(int(roundf(y_curr * 32767.0)), -32767, 32767)
+		var v1 := clampi(int(roundf((y_curr + y_next) * 16383.5)), -32767, 32767)
+		pcm[byte_pos] = v0 & 0xFF
+		pcm[byte_pos + 1] = (v0 >> 8) & 0xFF
+		pcm[byte_pos + 2] = v1 & 0xFF
+		pcm[byte_pos + 3] = (v1 >> 8) & 0xFF
+		byte_pos += 4
+		y_curr = y_next
+
+	var wav := AudioStreamWAV.new()
+	wav.format = AudioStreamWAV.FORMAT_16_BITS
+	wav.mix_rate = SAMPLE_RATE
+	wav.stereo = false
+	wav.data = pcm
+	wav.loop_mode = AudioStreamWAV.LOOP_FORWARD
+	wav.loop_begin = 0
+	wav.loop_end = out_samples
+	return wav
+
+
+func _gen_cinematic_movement_1(check_gen: int = -1) -> AudioStreamWAV:
+	# Movement 1 (32.00s, 90 BPM, 12 bars): "Binh Minh Bien Khoi" (Acts 1-3)
+	# D Major / Vietnamese pentatonic (D-E-F#-A-B): lush String Pads + expressive Solo French Horn + soft Timpani swells
+	var beat := 60.0 / 90.0
+	var bar := beat * 4.0
+	var duration := bar * 12.0 # 32.00s exact
+	var base_n := int(round(duration * float(CINE_SYNTH_RATE)))
+	var buf := PackedFloat32Array()
+	buf.resize(base_n)
+
+	# 12-bar D Major uplifting progression: D - Bm7 - Gmaj7 - A (x2) -> Bm7 - Gmaj7 - D/A - A
+	var chords: Array[PackedFloat32Array] = [
+		PackedFloat32Array([146.83, 220.00, 293.66, 369.99]), # Bar 0: D
+		PackedFloat32Array([123.47, 185.00, 220.00, 293.66]), # Bar 1: Bm7
+		PackedFloat32Array([196.00, 246.94, 293.66, 369.99]), # Bar 2: Gmaj7
+		PackedFloat32Array([110.00, 164.81, 220.00, 277.18]), # Bar 3: A
+		PackedFloat32Array([146.83, 220.00, 293.66, 369.99, 440.00]), # Bar 4: D (richer swell)
+		PackedFloat32Array([123.47, 185.00, 246.94, 293.66, 369.99]), # Bar 5: Bm
+		PackedFloat32Array([196.00, 246.94, 293.66, 392.00, 493.88]), # Bar 6: G
+		PackedFloat32Array([110.00, 164.81, 220.00, 329.63, 440.00]), # Bar 7: A(add4)->A
+		PackedFloat32Array([123.47, 185.00, 246.94, 369.99, 440.00]), # Bar 8: Bm7
+		PackedFloat32Array([196.00, 246.94, 293.66, 369.99, 440.00]), # Bar 9: Gmaj7
+		PackedFloat32Array([146.83, 220.00, 293.66, 369.99, 587.33]), # Bar 10: D/A soaring
+		PackedFloat32Array([110.00, 164.81, 220.00, 277.18, 329.63]), # Bar 11: A resolve -> D
+	]
+	var roots := PackedFloat32Array([
+		73.42, 123.47, 98.00, 110.00,
+		73.42, 123.47, 98.00, 110.00,
+		123.47, 98.00, 73.42, 110.00,
+	])
+	for b in range(12):
+		if check_gen >= 0 and check_gen != _cine_gen:
+			return null
+		var t_bar := float(b) * bar
+		var pad_amp := 0.25 if b < 4 else (0.30 if b < 8 else 0.32)
+		_cine_add_string_chord(buf, t_bar, bar * 0.98, chords[b], pad_amp, 0.38, 0.56, 0.0034)
+		_cine_add_low_brass(buf, t_bar, bar * 0.92, roots[b], 0.24 if b < 4 else 0.28, 0.14, 0.28)
+		if b >= 4:
+			_cine_add_timpani(buf, t_bar, roots[b], 0.18 if b < 8 else 0.22, 2.8)
+
+	# Gentle timpani swells leading into major phrases (Bars 3->4, 7->8, 11->0)
+	for sb in [3, 7, 11]:
+		if check_gen >= 0 and check_gen != _cine_gen:
+			return null
+		var t_sw := float(sb) * bar + beat * 2.5
+		for r in range(6):
+			var u := float(r) / 5.0
+			_cine_add_timpani(buf, t_sw + float(r) * beat * 0.25, 110.0 if r < 5 else 73.42, lerpf(0.06, 0.20, u), 4.2)
+
+	# Expressive Solo French Horn maritime horizon motif (start_beat, dur_beats, freq, amp)
+	var horn_melody := [
+		# Phrase A (Bars 0-3): Sunrise unfolding over Truong Sa horizon
+		[0.5, 2.0, 293.66, 0.34], [2.5, 0.75, 329.63, 0.32], [3.25, 0.75, 369.99, 0.35],
+		[4.0, 2.2, 440.00, 0.38], [6.25, 0.75, 369.99, 0.33], [7.0, 1.0, 329.63, 0.31],
+		[8.0, 1.75, 293.66, 0.34], [9.75, 0.75, 246.94, 0.30], [10.5, 1.5, 293.66, 0.33],
+		[12.0, 2.5, 329.63, 0.35], [14.75, 1.0, 369.99, 0.34],
+		# Phrase B (Bars 4-7): Proud climb to D5 horizon crest
+		[16.0, 1.5, 369.99, 0.36], [17.5, 1.5, 440.00, 0.38], [19.0, 1.0, 493.88, 0.38],
+		[20.0, 1.5, 440.00, 0.36], [21.5, 1.0, 369.99, 0.34], [22.5, 1.5, 440.00, 0.37],
+		[24.0, 2.5, 587.33, 0.42], [26.5, 0.75, 493.88, 0.37], [27.25, 0.75, 440.00, 0.36],
+		[28.0, 1.5, 369.99, 0.35], [29.5, 2.2, 329.63, 0.35],
+		# Phrase C (Bars 8-11): Noble sovereign resolution back to Bar 0
+		[32.0, 1.5, 493.88, 0.39], [33.5, 1.5, 440.00, 0.37], [35.0, 1.0, 369.99, 0.35],
+		[36.0, 1.5, 329.63, 0.34], [37.5, 1.0, 293.66, 0.34], [38.5, 1.5, 329.63, 0.34],
+		[40.0, 2.0, 369.99, 0.38], [42.0, 1.75, 440.00, 0.39],
+		[44.0, 1.5, 369.99, 0.35], [45.5, 2.2, 329.63, 0.33],
+	]
+	for note in horn_melody:
+		if check_gen >= 0 and check_gen != _cine_gen:
+			return null
+		_cine_add_horn_note(buf, float(note[0]) * beat, float(note[1]) * beat, float(note[2]), float(note[3]))
+
+	return _cine_master_and_pack(buf, 0.32, 0.72, 1.38, check_gen)
+
+
+func _gen_cinematic_movement_2(check_gen: int = -1) -> AudioStreamWAV:
+	# Movement 2 (33.10s, 116 BPM, 16 bars): "Nhip Trong San Sang" (Acts 4-6)
+	# Military snare drum march cadence (116 BPM) + driving low brass ostinato + tactical string pulse
+	var beat := 60.0 / 116.0
+	var bar := beat * 4.0
+	var duration := bar * 16.0 # 33.103s exact
+	var base_n := int(round(duration * float(CINE_SYNTH_RATE)))
+	var buf := PackedFloat32Array()
+	buf.resize(base_n)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 64002
+
+	var bar_roots := PackedFloat32Array([
+		73.42, 65.41, 98.00, 110.00,
+		73.42, 123.47, 98.00, 110.00,
+		123.47, 98.00, 73.42, 110.00,
+		98.00, 110.00, 123.47, 110.00,
+	])
+	var pulse_hi := PackedFloat32Array([
+		440.00, 392.00, 392.00, 440.00,
+		440.00, 369.99, 392.00, 440.00,
+		493.88, 440.00, 440.00, 440.00,
+		493.88, 554.37, 493.88, 554.37,
+	])
+	var pulse_mid := PackedFloat32Array([
+		293.66, 261.63, 293.66, 329.63,
+		293.66, 246.94, 293.66, 329.63,
+		293.66, 293.66, 293.66, 329.63,
+		293.66, 329.63, 369.99, 329.63,
+	])
+
+	for b in range(16):
+		if check_gen >= 0 and check_gen != _cine_gen:
+			return null
+		var t_bar := float(b) * bar
+		var r_hz := bar_roots[b]
+		var energy := 0.85 if b < 8 else 1.05
+
+		# 1. Crisp Military Snare March Cadence at 116 BPM
+		_cine_add_snare(buf, t_bar + beat * 0.0, 0.25 * energy, 1.0, rng)
+		_cine_add_snare(buf, t_bar + beat * 1.0, 0.16 * energy, 0.45, rng)
+		_cine_add_snare(buf, t_bar + beat * 2.0, 0.24 * energy, 0.92, rng)
+		_cine_add_snare(buf, t_bar + beat * 2.75, 0.14 * energy, 0.35, rng)
+		_cine_add_snare(buf, t_bar + beat * 3.0, 0.22 * energy, 0.85, rng)
+		_cine_add_snare(buf, t_bar + beat * 3.5, 0.17 * energy, 0.55, rng)
+		# Crisp parade crescendo rolls on Bars 7 and 15
+		if b == 7 or b == 15:
+			for step in range(8):
+				var u := float(step) / 7.0
+				_cine_add_snare(buf, t_bar + beat * (2.0 + float(step) * 0.25), lerpf(0.12, 0.28, u), lerpf(0.4, 1.0, u), rng)
+
+		# 2. Driving Low Brass / Double-Bass Ostinato
+		_cine_add_low_brass(buf, t_bar + beat * 0.0, beat * 0.85, r_hz, 0.32 * energy, 0.022, 0.10)
+		_cine_add_low_brass(buf, t_bar + beat * 1.0, beat * 0.42, r_hz, 0.24 * energy, 0.018, 0.08)
+		_cine_add_low_brass(buf, t_bar + beat * 1.5, beat * 0.42, r_hz * 1.5, 0.22 * energy, 0.018, 0.08)
+		_cine_add_low_brass(buf, t_bar + beat * 2.0, beat * 0.85, r_hz, 0.30 * energy, 0.022, 0.10)
+		_cine_add_low_brass(buf, t_bar + beat * 3.0, beat * 0.45, r_hz * 1.5, 0.24 * energy, 0.018, 0.08)
+		_cine_add_low_brass(buf, t_bar + beat * 3.5, beat * 0.42, r_hz, 0.25 * energy, 0.018, 0.08)
+
+		# 3. Focused Radar-Tactical Staccato String Pulse (8th-note drive)
+		var f_lo := pulse_mid[b]
+		var f_hi := pulse_hi[b]
+		for eighth in range(8):
+			var accent_s := 1.0 if (eighth % 2 == 0) else 0.72
+			var f_s := f_lo if (eighth % 2 == 0) else f_hi
+			_cine_add_staccato_string(buf, t_bar + float(eighth) * beat * 0.5, beat * 0.42, f_s, 0.16 * accent_s * energy)
+
+		# 4. Tuned Timpani accents on strong downbeats
+		if b % 2 == 0 or b >= 12:
+			_cine_add_timpani(buf, t_bar, r_hz, 0.26 * energy, 3.6)
+		if b >= 8:
+			_cine_add_timpani(buf, t_bar + beat * 2.0, r_hz, 0.19, 3.8)
+			_cine_add_string_chord(buf, t_bar, bar * 0.96, PackedFloat32Array([f_lo, f_hi]), 0.17, 0.22, 0.30, 0.0028)
+
+	# 5. Determined French Horn tactical counter-theme entering in Section B (Bars 8-15)
+	var horn_march := [
+		[32.0, 1.5, 293.66, 0.34], [33.5, 0.5, 369.99, 0.32], [34.0, 2.0, 440.00, 0.38],
+		[36.0, 1.5, 493.88, 0.38], [37.5, 0.5, 440.00, 0.35], [38.0, 1.5, 369.99, 0.35], [39.5, 0.5, 329.63, 0.32],
+		[40.0, 1.5, 293.66, 0.35], [41.5, 0.5, 329.63, 0.33], [42.0, 1.0, 369.99, 0.36], [43.0, 1.0, 440.00, 0.38],
+		[44.0, 3.2, 329.63, 0.37],
+		[48.0, 1.5, 392.00, 0.38], [49.5, 0.5, 440.00, 0.36], [50.0, 2.0, 493.88, 0.40],
+		[52.0, 1.5, 440.00, 0.38], [53.5, 0.5, 369.99, 0.36], [54.0, 2.0, 440.00, 0.40],
+		[56.0, 1.5, 493.88, 0.41], [57.5, 0.5, 554.37, 0.38], [58.0, 2.0, 587.33, 0.43],
+		[60.0, 3.5, 440.00, 0.42],
+	]
+	for note in horn_march:
+		if check_gen >= 0 and check_gen != _cine_gen:
+			return null
+		_cine_add_horn_note(buf, float(note[0]) * beat, float(note[1]) * beat, float(note[2]), float(note[3]))
+
+	return _cine_master_and_pack(buf, 0.22, 0.80, 1.42, check_gen)
+
+
+func _gen_cinematic_movement_3(check_gen: int = -1) -> AudioStreamWAV:
+	# Movement 3 (34.29s, 112 BPM, 16 bars): "Cao Trao Hao Hung Khi Tai" (Acts 7-8)
+	# Bold triumphant Trumpet & Brass Fanfare (D5-A5-B5-A5-F#5-A5-D6!) + thunderous Timpani + full orchestral strings
+	var beat := 60.0 / 112.0
+	var bar := beat * 4.0
+	var duration := bar * 16.0 # 34.286s exact
+	var base_n := int(round(duration * float(CINE_SYNTH_RATE)))
+	var buf := PackedFloat32Array()
+	buf.resize(base_n)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 64003
+
+	var chords: Array[PackedFloat32Array] = [
+		PackedFloat32Array([146.83, 220.00, 293.66, 369.99]), # Bar 0: D
+		PackedFloat32Array([138.59, 220.00, 277.18, 329.63]), # Bar 1: A/C#
+		PackedFloat32Array([123.47, 185.00, 246.94, 369.99]), # Bar 2: Bm
+		PackedFloat32Array([196.00, 246.94, 329.63, 440.00]), # Bar 3: G -> A
+		PackedFloat32Array([146.83, 220.00, 293.66, 369.99]), # Bar 4: D
+		PackedFloat32Array([196.00, 246.94, 293.66, 392.00]), # Bar 5: G
+		PackedFloat32Array([164.81, 220.00, 277.18, 329.63]), # Bar 6: Em7 -> A
+		PackedFloat32Array([146.83, 220.00, 293.66, 369.99]), # Bar 7: D
+		PackedFloat32Array([123.47, 185.00, 246.94, 369.99]), # Bar 8: Bm
+		PackedFloat32Array([196.00, 246.94, 293.66, 392.00]), # Bar 9: G
+		PackedFloat32Array([185.00, 220.00, 293.66, 369.99]), # Bar 10: D/F#
+		PackedFloat32Array([110.00, 164.81, 220.00, 277.18]), # Bar 11: A
+		PackedFloat32Array([196.00, 246.94, 293.66, 392.00]), # Bar 12: G
+		PackedFloat32Array([110.00, 164.81, 220.00, 329.63]), # Bar 13: A
+		PackedFloat32Array([123.47, 185.00, 246.94, 392.00]), # Bar 14: Bm -> G
+		PackedFloat32Array([110.00, 164.81, 220.00, 277.18]), # Bar 15: A climax -> D
+	]
+	var roots := PackedFloat32Array([
+		73.42, 110.00, 123.47, 98.00,
+		73.42, 98.00, 110.00, 73.42,
+		123.47, 98.00, 92.50, 110.00,
+		98.00, 110.00, 123.47, 110.00,
+	])
+
+	for b in range(16):
+		if check_gen >= 0 and check_gen != _cine_gen:
+			return null
+		var t_bar := float(b) * bar
+		var r_hz := roots[b]
+		# Lush symphonic string canopy
+		_cine_add_string_chord(buf, t_bar, bar * 0.98, chords[b], 0.28, 0.24, 0.36, 0.0036)
+		# Full symphonic brass bass (Tuba + Trombones)
+		_cine_add_low_brass(buf, t_bar, beat * 1.85, r_hz, 0.34, 0.028, 0.14)
+		_cine_add_low_brass(buf, t_bar + beat * 2.0, beat * 0.90, r_hz * 1.5, 0.26, 0.025, 0.12)
+		_cine_add_low_brass(buf, t_bar + beat * 3.0, beat * 0.90, r_hz * 2.0, 0.25, 0.025, 0.12)
+		# Thunderous Timpani hits + ceremonial snare punctuation
+		_cine_add_timpani(buf, t_bar, r_hz, 0.34, 2.8)
+		_cine_add_timpani(buf, t_bar + beat * 2.0, r_hz, 0.24, 3.2)
+		_cine_add_snare(buf, t_bar + beat * 1.0, 0.18, 0.70, rng)
+		_cine_add_snare(buf, t_bar + beat * 3.0, 0.21, 0.88, rng)
+		_cine_add_snare(buf, t_bar + beat * 3.5, 0.15, 0.50, rng)
+		if b == 3 or b == 7 or b == 11 or b == 15:
+			for step in range(8):
+				var u := float(step) / 7.0
+				_cine_add_timpani(buf, t_bar + beat * (2.0 + float(step) * 0.25), 110.0 if step < 7 else 73.42, lerpf(0.11, 0.34, u), 4.2)
+
+	# Golden orchestral cymbal swells on Bars 0, 4, 12
+	_cine_add_cymbal_swell(buf, bar * 15.2, bar * 1.4, 0.19, rng)
+	_cine_add_cymbal_swell(buf, bar * 3.3, bar * 1.2, 0.17, rng)
+	_cine_add_cymbal_swell(buf, bar * 11.3, bar * 1.2, 0.18, rng)
+
+	# Heroic French Horn bass/mid harmonies & answers
+	var horn_support := [
+		[0.0, 2.0, 293.66, 0.26], [2.0, 2.0, 440.00, 0.26],
+		[4.0, 2.0, 329.63, 0.26], [6.0, 2.0, 440.00, 0.26],
+		[8.0, 2.0, 369.99, 0.26], [10.0, 2.0, 440.00, 0.26],
+		[12.0, 2.0, 392.00, 0.28], [14.0, 2.0, 440.00, 0.30],
+		[32.0, 1.5, 293.66, 0.34], [33.5, 0.5, 369.99, 0.32], [34.0, 2.0, 440.00, 0.36],
+		[36.0, 1.5, 493.88, 0.36], [37.5, 0.5, 440.00, 0.34], [38.0, 2.0, 392.00, 0.34],
+		[40.0, 2.0, 369.99, 0.35], [42.0, 2.0, 440.00, 0.36],
+		[44.0, 3.6, 329.63, 0.36],
+		[48.0, 2.0, 392.00, 0.32], [50.0, 2.0, 493.88, 0.34],
+		[52.0, 2.0, 440.00, 0.34], [54.0, 2.0, 554.37, 0.34],
+		[56.0, 2.0, 493.88, 0.35], [58.0, 2.0, 392.00, 0.33],
+		[60.0, 3.6, 440.00, 0.36],
+	]
+	for hn in horn_support:
+		if check_gen >= 0 and check_gen != _cine_gen:
+			return null
+		_cine_add_horn_note(buf, float(hn[0]) * beat, float(hn[1]) * beat, float(hn[2]), float(hn[3]))
+
+	# Signature Triumphant Trumpet Fanfare: D5-A5-B5-A5-F#5-A5-D6!
+	var trumpet_fanfare := [
+		[0.0, 1.5, 587.33, 0.34], [1.5, 0.5, 587.33, 0.29], [2.0, 1.5, 880.00, 0.37], [3.5, 0.5, 987.77, 0.36],
+		[4.0, 1.5, 880.00, 0.36], [5.5, 0.5, 739.99, 0.34], [6.0, 2.0, 880.00, 0.38],
+		[8.0, 3.2, 1174.66, 0.40], [11.25, 0.75, 987.77, 0.35],
+		[12.0, 1.5, 880.00, 0.36], [13.5, 0.5, 739.99, 0.34], [14.0, 1.8, 880.00, 0.37],
+		[16.0, 1.5, 987.77, 0.38], [17.5, 0.5, 880.00, 0.35], [18.0, 1.5, 739.99, 0.35], [19.5, 0.5, 659.25, 0.33],
+		[20.0, 1.0, 739.99, 0.35], [21.0, 1.0, 880.00, 0.37], [22.0, 2.0, 987.77, 0.39],
+		[24.0, 1.5, 880.00, 0.37], [25.5, 0.5, 987.77, 0.37], [26.0, 2.0, 1174.66, 0.41],
+		[28.0, 3.4, 880.00, 0.38],
+		[34.0, 1.0, 987.77, 0.35], [35.0, 1.0, 880.00, 0.34],
+		[38.0, 1.5, 739.99, 0.35], [39.5, 0.5, 587.33, 0.32],
+		[40.0, 1.5, 659.25, 0.34], [41.5, 0.5, 739.99, 0.35], [42.0, 2.0, 880.00, 0.38],
+		[44.5, 0.5, 739.99, 0.33], [45.0, 1.0, 880.00, 0.36], [46.0, 1.8, 987.77, 0.38],
+		[48.0, 1.0, 783.99, 0.36], [49.0, 1.0, 880.00, 0.38], [50.0, 1.5, 987.77, 0.39], [51.5, 0.5, 880.00, 0.36],
+		[52.0, 2.0, 1174.66, 0.42], [54.0, 1.0, 987.77, 0.38], [55.0, 1.0, 880.00, 0.37],
+		[56.0, 1.5, 739.99, 0.36], [57.5, 0.5, 880.00, 0.37], [58.0, 2.0, 987.77, 0.39],
+		[60.0, 2.5, 1174.66, 0.42], [62.5, 1.3, 880.00, 0.36],
+	]
+	for tn in trumpet_fanfare:
+		if check_gen >= 0 and check_gen != _cine_gen:
+			return null
+		_cine_add_trumpet_note(buf, float(tn[0]) * beat, float(tn[1]) * beat, float(tn[2]), float(tn[3]))
+
+	return _cine_master_and_pack(buf, 0.28, 0.78, 1.42, check_gen)
+
+
+func _gen_cinematic_movement_4(check_gen: int = -1) -> AudioStreamWAV:
+	# Movement 4 (30.00s, 80 BPM, 10 bars): "Am Ap Quan Dan" (Acts 9-10)
+	# Warm acoustic guitar fingerpicked arpeggios + tender lyrical strings + Vietnamese pentatonic flute
+	var beat := 60.0 / 80.0 # 0.75s
+	var bar := beat * 4.0 # 3.00s
+	var duration := bar * 10.0 # 30.00s exact
+	var base_n := int(round(duration * float(CINE_SYNTH_RATE)))
+	var buf := PackedFloat32Array()
+	buf.resize(base_n)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 64004
+
+	var arps: Array[PackedFloat32Array] = [
+		PackedFloat32Array([146.83, 220.00, 293.66, 369.99, 440.00, 369.99, 293.66, 220.00]), # Bar 0: D
+		PackedFloat32Array([123.47, 185.00, 246.94, 293.66, 369.99, 293.66, 246.94, 185.00]), # Bar 1: Bm7
+		PackedFloat32Array([98.00, 146.83, 246.94, 293.66, 369.99, 293.66, 246.94, 146.83]),  # Bar 2: Gmaj7
+		PackedFloat32Array([110.00, 164.81, 220.00, 277.18, 329.63, 277.18, 220.00, 164.81]), # Bar 3: A6
+		PackedFloat32Array([146.83, 220.00, 293.66, 369.99, 440.00, 369.99, 293.66, 220.00]), # Bar 4: D
+		PackedFloat32Array([92.50, 185.00, 220.00, 277.18, 369.99, 277.18, 220.00, 185.00]),  # Bar 5: F#m7
+		PackedFloat32Array([98.00, 146.83, 246.94, 293.66, 369.99, 293.66, 246.94, 146.83]),  # Bar 6: Gmaj7
+		PackedFloat32Array([164.81, 246.94, 293.66, 369.99, 110.00, 220.00, 277.18, 329.63]), # Bar 7: Em7 -> A
+		PackedFloat32Array([98.00, 196.00, 246.94, 369.99, 146.83, 220.00, 293.66, 369.99]),  # Bar 8: Gmaj7 -> D/F#
+		PackedFloat32Array([164.81, 246.94, 293.66, 329.63, 110.00, 220.00, 329.63, 277.18]), # Bar 9: Em7 -> A9
+	]
+	var pad_chords: Array[PackedFloat32Array] = [
+		PackedFloat32Array([146.83, 293.66, 369.99]),
+		PackedFloat32Array([123.47, 246.94, 369.99]),
+		PackedFloat32Array([196.00, 293.66, 369.99]),
+		PackedFloat32Array([110.00, 220.00, 329.63]),
+		PackedFloat32Array([146.83, 293.66, 440.00]),
+		PackedFloat32Array([185.00, 277.18, 369.99]),
+		PackedFloat32Array([196.00, 293.66, 493.88]),
+		PackedFloat32Array([164.81, 246.94, 329.63]),
+		PackedFloat32Array([196.00, 293.66, 369.99]),
+		PackedFloat32Array([110.00, 220.00, 329.63]),
+	]
+
+	for b in range(10):
+		if check_gen >= 0 and check_gen != _cine_gen:
+			return null
+		var t_bar := float(b) * bar
+		var arp := arps[b]
+		for s in range(8):
+			var accent := 0.30 if s == 0 else (0.24 if s == 4 else 0.19)
+			var ring := 2.15 if (s == 0 or s == 4) else 1.45
+			_cine_add_guitar_pluck(buf, t_bar + float(s) * beat * 0.5, arp[s], accent, ring)
+		_cine_add_string_chord(buf, t_bar, bar * 0.96, pad_chords[b], 0.21, 0.55, 0.65, 0.0030)
+
+	# Soft Vietnamese Pentatonic Flute melody (warm golden sunset coastal phrasing)
+	var flute_melody := [
+		[1.0, 1.5, 587.33, 0.24], [2.5, 0.5, 659.25, 0.22], [3.0, 1.0, 739.99, 0.25],
+		[4.0, 2.0, 880.00, 0.27], [6.0, 1.0, 739.99, 0.24], [7.0, 1.0, 659.25, 0.22],
+		[8.0, 2.2, 587.33, 0.25], [10.5, 0.75, 493.88, 0.21], [11.25, 0.75, 587.33, 0.23],
+		[12.0, 2.5, 659.25, 0.25],
+		[16.5, 1.0, 739.99, 0.25], [17.5, 0.5, 880.00, 0.25], [18.0, 2.0, 987.77, 0.28],
+		[20.0, 1.5, 880.00, 0.26], [21.5, 0.5, 739.99, 0.24], [22.0, 2.0, 659.25, 0.24],
+		[24.0, 1.5, 739.99, 0.26], [25.5, 0.5, 880.00, 0.26], [26.0, 2.0, 1174.66, 0.29],
+		[28.0, 1.5, 987.77, 0.27], [29.5, 2.2, 880.00, 0.26],
+		[32.0, 1.5, 739.99, 0.25], [33.5, 0.5, 659.25, 0.23], [34.0, 2.0, 587.33, 0.25],
+		[36.0, 1.5, 659.25, 0.24], [37.5, 2.0, 739.99, 0.23],
+	]
+	for fn in flute_melody:
+		if check_gen >= 0 and check_gen != _cine_gen:
+			return null
+		_cine_add_flute_note(buf, float(fn[0]) * beat, float(fn[1]) * beat, float(fn[2]), float(fn[3]), rng)
+
+	return _cine_master_and_pack(buf, 0.30, 0.70, 1.32, check_gen)
+
+
+func _gen_cinematic_movement_5(check_gen: int = -1) -> AudioStreamWAV:
+	# Movement 5 (28.00s, bar = 3.50s, 8 bars): "Dem Truong Sa & Finale Trang Le" (Acts 11-12)
+	# Nocturnal shimmer -> gathering timpani & horn swell -> grand D Major add9 Finale -> serene ocean stillness
+	var beat := 0.875
+	var bar := 3.50
+	var duration := bar * 8.0 # 28.00s exact
+	var base_n := int(round(duration * float(CINE_SYNTH_RATE)))
+	var buf := PackedFloat32Array()
+	buf.resize(base_n)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 64005
+
+	# Bars 0-2: Nocturnal Shimmer over starlit Truong Sa night sea
+	_cine_add_string_chord(buf, bar * 0.0, bar * 1.05, PackedFloat32Array([146.83, 293.66, 440.00, 659.25, 739.99]), 0.22, 0.70, 0.85, 0.0038)
+	_cine_add_string_chord(buf, bar * 1.0, bar * 1.05, PackedFloat32Array([123.47, 246.94, 369.99, 587.33, 659.25]), 0.22, 0.65, 0.85, 0.0038)
+	_cine_add_string_chord(buf, bar * 2.0, bar * 1.05, PackedFloat32Array([98.00, 196.00, 293.66, 440.00, 587.33]), 0.24, 0.60, 0.80, 0.0036)
+	if check_gen >= 0 and check_gen != _cine_gen:
+		return null
+	_cine_add_flute_note(buf, beat * 1.0, beat * 2.2, 587.33, 0.20, rng)
+	_cine_add_flute_note(buf, beat * 3.2, beat * 1.6, 880.00, 0.21, rng)
+	_cine_add_flute_note(buf, beat * 5.0, beat * 2.4, 739.99, 0.20, rng)
+	_cine_add_horn_note(buf, beat * 8.0, beat * 2.0, 293.66, 0.24, 0.0038)
+	_cine_add_horn_note(buf, beat * 10.0, beat * 1.8, 329.63, 0.25, 0.0038)
+
+	# Bars 3-4: Majestic Gathering Swell (G -> A -> Bm -> A/C#)
+	if check_gen >= 0 and check_gen != _cine_gen:
+		return null
+	_cine_add_string_chord(buf, bar * 3.0, bar * 1.02, PackedFloat32Array([196.00, 246.94, 293.66, 392.00, 493.88]), 0.28, 0.45, 0.60, 0.0035)
+	_cine_add_string_chord(buf, bar * 4.0, bar * 1.02, PackedFloat32Array([110.00, 220.00, 277.18, 329.63, 440.00]), 0.34, 0.35, 0.55, 0.0035)
+	_cine_add_low_brass(buf, bar * 3.0, bar * 0.96, 98.00, 0.26, 0.20, 0.25)
+	_cine_add_low_brass(buf, bar * 4.0, bar * 0.96, 110.00, 0.32, 0.14, 0.22)
+	_cine_add_horn_note(buf, beat * 12.0, beat * 1.8, 392.00, 0.30)
+	_cine_add_horn_note(buf, beat * 13.8, beat * 2.0, 440.00, 0.34)
+	_cine_add_horn_note(buf, beat * 16.0, beat * 1.8, 493.88, 0.38)
+	_cine_add_horn_note(buf, beat * 17.8, beat * 2.2, 554.37, 0.40)
+	for r in range(14):
+		var u := float(r) / 13.0
+		_cine_add_timpani(buf, bar * 4.0 + float(r) * (bar / 14.0), 110.0, lerpf(0.08, 0.34, u * u), 4.0)
+	_cine_add_cymbal_swell(buf, bar * 4.1, bar * 1.5, 0.22, rng)
+
+	# Bars 5-6: GRAND MAJESTIC FINALE -- Full Brass + Strings D Major add9 Chord!
+	if check_gen >= 0 and check_gen != _cine_gen:
+		return null
+	var d_maj_add9 := PackedFloat32Array([146.83, 220.00, 293.66, 329.63, 369.99, 440.00, 587.33, 659.25])
+	_cine_add_string_chord(buf, bar * 5.0, bar * 2.05, d_maj_add9, 0.42, 0.32, 1.35, 0.0038)
+	_cine_add_low_brass(buf, bar * 5.0, bar * 1.85, 73.42, 0.42, 0.06, 0.65)
+	_cine_add_low_brass(buf, bar * 5.0, bar * 1.80, 146.83, 0.30, 0.08, 0.60)
+	_cine_add_timpani(buf, bar * 5.0, 73.42, 0.44, 2.1)
+	_cine_add_timpani(buf, bar * 6.0, 73.42, 0.32, 2.3)
+	_cine_add_horn_note(buf, bar * 5.0, bar * 1.75, 440.00, 0.34)
+	_cine_add_horn_note(buf, bar * 5.0, bar * 1.75, 369.99, 0.30)
+	_cine_add_trumpet_note(buf, beat * 20.0, beat * 1.5, 587.33, 0.34)
+	_cine_add_trumpet_note(buf, beat * 21.5, beat * 1.0, 659.25, 0.35)
+	_cine_add_trumpet_note(buf, beat * 22.5, beat * 1.5, 739.99, 0.37)
+	_cine_add_trumpet_note(buf, beat * 24.0, beat * 1.5, 880.00, 0.40)
+	_cine_add_trumpet_note(buf, beat * 25.5, beat * 2.6, 1174.66, 0.38)
+
+	# Bar 7: Gentle resolution into warm D add9 string shimmer & soft ocean stillness
+	if check_gen >= 0 and check_gen != _cine_gen:
+		return null
+	_cine_add_string_chord(buf, bar * 7.0, bar * 0.95, PackedFloat32Array([146.83, 293.66, 329.63, 440.00]), 0.18, 0.45, 0.95, 0.0036)
+	var ocean_start := int(round(bar * 6.7 * float(CINE_SYNTH_RATE)))
+	var ocean_n := int(round(bar * 1.3 * float(CINE_SYNTH_RATE)))
+	var lp_sea := 0.0
+	var dt := 1.0 / float(CINE_SYNTH_RATE)
+	var o_idx := posmod(ocean_start, base_n)
+	for k in range(ocean_n):
+		var u := float(k) / float(max(ocean_n, 1))
+		var env := sin(u * PI)
+		var w := rng.randf_range(-1.0, 1.0)
+		lp_sea += (w - lp_sea) * 0.068
+		buf[o_idx] += lp_sea * env * 0.16 * (0.8 + 0.2 * sin(TAU * 0.35 * float(k) * dt))
+		o_idx += 1
+		if o_idx == base_n:
+			o_idx = 0
+
+	return _cine_master_and_pack(buf, 0.35, 0.72, 1.38, check_gen)
+
+
+func _gen_cine_chime_mil() -> AudioStreamWAV:
+	# Crisp dignified naval command dialogue chime (D5 -> A5 warm marimba-brass pulse, 0.34s)
+	var dur := 0.34
+	var n := int(dur * float(SAMPLE_RATE))
+	var out := PackedFloat32Array()
+	out.resize(n)
+	var dt := 1.0 / float(SAMPLE_RATE)
+	var p1 := 0.0
+	var p2 := 0.0
+	for i in range(n):
+		var t := float(i) * dt
+		var s := 0.0
+		if t >= 0.004 and t < 0.16:
+			var lt := t - 0.004
+			var env := minf(lt / 0.008, 1.0) * exp(-lt * 19.0)
+			p1 += TAU * 587.33 * dt
+			s += (sin(p1) * 0.68 + sin(p1 * 2.0) * 0.22) * env * 0.48
+		if t >= 0.115:
+			var lt := t - 0.115
+			var env := minf(lt / 0.008, 1.0) * exp(-lt * 13.5) * minf((dur - t) / 0.04, 1.0)
+			p2 += TAU * 880.00 * dt
+			s += (sin(p2) * 0.66 + sin(p2 * 2.0) * 0.20 + sin(p2 * 3.0) * 0.08) * env * 0.54
+		out[i] = clampf(s, -0.82, 0.82)
+	return _pack_pcm_wav(out, false)
+
+
+func _gen_cine_chime_civ() -> AudioStreamWAV:
+	# Warm gentle coastal narrative dialogue chime (F#5 -> A5 soft harmonic harp, 0.40s)
+	var dur := 0.40
+	var n := int(dur * float(SAMPLE_RATE))
+	var out := PackedFloat32Array()
+	out.resize(n)
+	var dt := 1.0 / float(SAMPLE_RATE)
+	var p1 := 0.0
+	var p2 := 0.0
+	for i in range(n):
+		var t := float(i) * dt
+		var s := 0.0
+		if t >= 0.005 and t < 0.24:
+			var lt := t - 0.005
+			var env := minf(lt / 0.014, 1.0) * exp(-lt * 11.5)
+			p1 += TAU * 739.99 * dt
+			s += (sin(p1) * 0.76 + sin(p1 * 2.0) * 0.14) * env * 0.42
+		if t >= 0.125:
+			var lt := t - 0.125
+			var env := minf(lt / 0.014, 1.0) * exp(-lt * 9.5) * minf((dur - t) / 0.05, 1.0)
+			p2 += TAU * 880.00 * dt
+			s += (sin(p2) * 0.76 + sin(p2 * 2.0) * 0.14) * env * 0.46
+		out[i] = clampf(s, -0.82, 0.82)
+	return _pack_pcm_wav(out, false)
+
+
+func _gen_cine_turboprop() -> AudioStreamWAV:
+	# 2.60s smooth twin-turboprop flyby whoosh (C-295M / CASA-212 Doppler pass)
+	var dur := 2.60
+	var n := int(dur * float(SAMPLE_RATE))
+	var out := PackedFloat32Array()
+	out.resize(n)
+	var dt := 1.0 / float(SAMPLE_RATE)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 64103
+	var ph := 0.0
+	var lp_hi := 0.0
+	var lp_lo := 0.0
+	var lp_sub := 0.0
+	for i in range(n):
+		var t := float(i) * dt
+		var u := t / dur
+		var swell := sin(u * PI)
+		var env := swell * swell
+		var doppler := lerpf(112.0, 72.0, smoothstep(0.18, 0.85, u))
+		ph += TAU * doppler * dt
+		var twin_beat := 0.84 + 0.16 * sin(TAU * 5.4 * t)
+		var prop := (sin(ph) * 0.42 + sin(ph * 2.0) * 0.28 + sin(ph * 3.0) * 0.14) * twin_beat
+		var w := rng.randf_range(-1.0, 1.0)
+		lp_hi += (w - lp_hi) * lerpf(0.14, 0.42, swell)
+		lp_lo += (w - lp_lo) * 0.08
+		lp_sub += (w - lp_sub) * 0.045
+		var air_wash := (lp_hi - lp_lo) * 0.95 + lp_sub * 0.75
+		out[i] = clampf(tanh((prop * 0.72 + air_wash * 0.68) * env * 1.12) * 0.84, -0.86, 0.86)
+	return _pack_pcm_wav(out, false)
+
+
+func _gen_cine_radar_alert() -> AudioStreamWAV:
+	# 0.72s crisp warm C4ISR tactical triple-pulse chime (D5 -> F#5 -> A5, non-piercing on iPhone)
+	var dur := 0.72
+	var n := int(dur * float(SAMPLE_RATE))
+	var out := PackedFloat32Array()
+	out.resize(n)
+	var dt := 1.0 / float(SAMPLE_RATE)
+	var pulses := [
+		[0.010, 0.165, 587.33, 0.48],
+		[0.210, 0.165, 739.99, 0.52],
+		[0.415, 0.280, 880.00, 0.58],
+	]
+	for p in pulses:
+		var t0 := float(p[0])
+		var pd := float(p[1])
+		var freq := float(p[2])
+		var amp := float(p[3])
+		var start_i := int(t0 * float(SAMPLE_RATE))
+		var seg_n := mini(int(pd * float(SAMPLE_RATE)), n - start_i)
+		var ph := 0.0
+		for k in range(seg_n):
+			var lt := float(k) * dt
+			var env := minf(lt / 0.010, 1.0) * minf((pd - lt) / 0.036, 1.0) * exp(-lt * 4.2)
+			ph += TAU * freq * dt
+			var tone := sin(ph) * 0.72 + sin(ph * 1.5) * 0.16 + sin(ph * 2.0) * 0.10
+			out[start_i + k] = clampf(out[start_i + k] + tone * env * amp, -0.84, 0.84)
+	return _pack_pcm_wav(out, false)
+
+
+func _gen_cine_missile_thunder() -> AudioStreamWAV:
+	# 2.60s dramatic VLS/Bastion cold-launch thump + attitude hiss + supersonic ramjet roar swell
+	var dur := 2.60
+	var n := int(dur * float(SAMPLE_RATE))
+	var out := PackedFloat32Array()
+	out.resize(n)
+	var dt := 1.0 / float(SAMPLE_RATE)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 64105
+	var lp_sub := 0.0
+	var lp_mid := 0.0
+	var lp_hi := 0.0
+	var cold_ph := 0.0
+	var ign_ph := 0.0
+	for i in range(n):
+		var t := float(i) * dt
+		var tail_fade := clampf((dur - t) / 0.48, 0.0, 1.0)
+		var w := rng.randf_range(-1.0, 1.0)
+		lp_sub += (w - lp_sub) * 0.060
+		lp_mid += (w - lp_mid) * 0.24
+		lp_hi += (w - lp_hi) * 0.52
+		# Stage 1: Pneumatic cold-launch thump (0.00..0.38s)
+		cold_ph += TAU * lerpf(92.0, 32.0, clampf(t / 0.34, 0.0, 1.0)) * dt
+		var cold := (sin(cold_ph) * 0.75 + lp_sub * 0.80) * minf(t / 0.008, 1.0) * exp(-t * 6.2) * 0.72
+		# Stage 2: Attitude thruster hiss (0.28..0.56s)
+		var hiss := 0.0
+		if t >= 0.28 and t <= 0.56:
+			var ht := t - 0.28
+			var h_env := minf(ht / 0.015, 1.0) * minf((0.28 - ht) / 0.04, 1.0)
+			hiss = (lp_hi - lp_mid) * h_env * 0.65
+		# Stage 3: Main ramjet ignition boom + roaring ascent (0.48..2.60s)
+		var roar := 0.0
+		if t >= 0.48:
+			var rt := t - 0.48
+			var ru := rt / (dur - 0.48)
+			ign_ph += TAU * lerpf(124.0, 36.0, clampf(rt / 0.32, 0.0, 1.0)) * dt
+			var boom := sin(ign_ph) * minf(rt / 0.006, 1.0) * exp(-rt * 7.2) * 0.78
+			var jet_env := minf(rt / 0.09, 1.0) * pow(clampf(1.0 - maxf(ru - 0.45, 0.0) / 0.55, 0.0, 1.0), 0.85)
+			var crackle := 0.84 + 0.16 * sin(TAU * 21.0 * rt)
+			roar = boom + (lp_sub * 1.30 + lp_mid * 0.85 + (lp_hi - lp_mid) * 0.48) * crackle * jet_env * 0.78
+		out[i] = clampf(tanh((cold + hiss + roar) * 1.15) * tail_fade * 0.86, -0.88, 0.88)
+	return _pack_pcm_wav(out, false)
+
+
+func _gen_cine_volleyball_cheer() -> AudioStreamWAV:
+	# 1.85s bright coastal referee whistle trill + volleyball spike thwack + sunlit crowd cheer wash
+	var dur := 1.85
+	var n := int(dur * float(SAMPLE_RATE))
+	var out := PackedFloat32Array()
+	out.resize(n)
+	var dt := 1.0 / float(SAMPLE_RATE)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 64107
+	var w_ph := 0.0
+	var sp_ph := 0.0
+	var lp_hi := 0.0
+	var lp_mid := 0.0
+	var lp_lo := 0.0
+	var c1 := 0.0
+	var c2 := 0.0
+	for i in range(n):
+		var t := float(i) * dt
+		var tail_fade := clampf((dur - t) / 0.34, 0.0, 1.0)
+		var w := rng.randf_range(-1.0, 1.0)
+		lp_hi += (w - lp_hi) * 0.44
+		lp_mid += (w - lp_mid) * 0.16
+		lp_lo += (w - lp_lo) * 0.055
+		var sig := 0.0
+		# 1. Crisp sports referee whistle trill (0.02..0.30s)
+		if t >= 0.02 and t < 0.30:
+			var wt := t - 0.02
+			var w_env := minf(wt / 0.015, 1.0) * minf((0.28 - wt) / 0.035, 1.0)
+			var trill := 0.72 + 0.28 * sin(TAU * 34.0 * wt)
+			w_ph += TAU * (2480.0 + 95.0 * sin(TAU * 34.0 * wt)) * dt
+			sig += sin(w_ph) * trill * w_env * 0.24
+		# 2. Hollow leather volleyball spike hit (0.33..0.52s)
+		if t >= 0.33 and t < 0.54:
+			var st := t - 0.33
+			sp_ph += TAU * lerpf(215.0, 114.0, clampf(st / 0.09, 0.0, 1.0)) * dt
+			var slap := lp_hi * exp(-st * 64.0) * 0.45
+			var drum := (sin(sp_ph) * 0.68 + sin(sp_ph * 1.92) * 0.20) * minf(st / 0.004, 1.0) * exp(-st * 22.0) * 0.65
+			sig += slap + drum
+		# 3. Warm coastal crowd cheer & celebratory clapping wash (0.42..1.85s)
+		if t >= 0.42:
+			var ct := t - 0.42
+			var c_env := minf(ct / 0.18, 1.0) * exp(-ct * 0.95)
+			c1 += TAU * (310.0 + 55.0 * sin(TAU * 2.4 * ct)) * dt
+			c2 += TAU * (490.0 + 70.0 * sin(TAU * 3.1 * ct + 0.9)) * dt
+			var clap_mod := 0.74 + 0.26 * pow(0.5 + 0.5 * sin(TAU * 9.5 * ct), 2.0)
+			var voices := (sin(c1) * 0.16 + sin(c2) * 0.12) * c_env
+			var applause := (lp_hi - lp_mid) * clap_mod * 0.68 + (lp_mid - lp_lo) * 0.55
+			sig += (voices + applause * c_env) * 0.78
+		out[i] = clampf(tanh(sig * 1.08) * tail_fade * 0.84, -0.86, 0.86)
+	return _pack_pcm_wav(out, false)
+
+
+func _gen_cine_finale_hit() -> AudioStreamWAV:
+	# 3.40s Grand Finale logo impact: deep D2/D1 timpani boom + majestic D Major add9 brass/string swell + shimmer
+	var dur := 3.40
+	var n := int(dur * float(SAMPLE_RATE))
+	var buf := PackedFloat32Array()
+	buf.resize(n)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 64108
+	var dt := 1.0 / float(SAMPLE_RATE)
+
+	# 1. Deep orchestral timpani & sub-bass impact at t = 0.0s
+	var sub_ph := 0.0
+	var timp_ph := 0.0
+	for i in range(mini(int(2.2 * float(SAMPLE_RATE)), n)):
+		var t := float(i) * dt
+		var att := minf(t / 0.008, 1.0)
+		var f_sub := lerpf(58.0, 36.71, clampf(t / 0.18, 0.0, 1.0))
+		sub_ph += TAU * f_sub * dt
+		timp_ph += TAU * (73.42 * (1.0 + 0.15 * exp(-t * 30.0))) * dt
+		var boom := sin(sub_ph) * exp(-t * 2.2) * 0.42 + (sin(timp_ph) * 0.55 + sin(timp_ph * 1.5) * 0.20) * exp(-t * 2.5) * 0.48
+		buf[i] += boom * att
+
+	# 2. Majestic D Major add9 orchestral brass + string chord bloom
+	var freqs := PackedFloat32Array([73.42, 146.83, 220.00, 293.66, 329.63, 369.99, 440.00, 587.33, 659.25])
+	for fi in range(freqs.size()):
+		var f := freqs[fi]
+		var dph := TAU * f * dt
+		var dc := cos(dph)
+		var ds := sin(dph)
+		var c := 1.0
+		var s := 0.0
+		var lp := 0.0
+		var v_amp := 0.14 if fi < 3 else 0.11
+		for i in range(n):
+			var t := float(i) * dt
+			var env := minf(t / 0.085, 1.0) * exp(-maxf(t - 0.35, 0.0) * 0.92) * minf((dur - t) / 0.55, 1.0)
+			var nc := c * dc - s * ds
+			s = s * dc + c * ds
+			c = nc
+			var s2 := 2.0 * s * c
+			var s3 := s * (3.0 - 4.0 * s * s)
+			var raw := s * 0.50 + s2 * 0.28 + s3 * 0.14
+			lp += (raw - lp) * 0.34
+			buf[i] += lp * env * v_amp
+
+	# 3. Soft golden cymbal shimmer wash across the finale bloom
+	var lp_hi := 0.0
+	var lp_lo := 0.0
+	for i in range(n):
+		var t := float(i) * dt
+		var cym_env := minf(t / 0.04, 1.0) * exp(-t * 1.15) * minf((dur - t) / 0.50, 1.0)
+		var w := rng.randf_range(-1.0, 1.0)
+		lp_hi += (w - lp_hi) * 0.54
+		lp_lo += (w - lp_lo) * 0.16
+		buf[i] += (lp_hi - lp_lo) * cym_env * 0.22
+		buf[i] = clampf(tanh(buf[i] * 1.18) * 0.84, -0.88, 0.88)
+
+	return _pack_pcm_wav(buf, false)

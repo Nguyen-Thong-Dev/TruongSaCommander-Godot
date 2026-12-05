@@ -1531,7 +1531,7 @@ func set_tablet_open(is_open: bool) -> void:
 
 
 func open_photo_mode() -> void:
-	if GameState.title_screen_open or _tablet_open or _defense_console_open or is_modal_open() or _minigame_hidden or GameState.modal_open or InteriorManager.is_transitioning:
+	if GameState.title_screen_open or GameState.cinematic_playing or _tablet_open or _defense_console_open or is_modal_open() or _minigame_hidden or GameState.modal_open or InteriorManager.is_transitioning:
 		return
 	_camera_mode_open = true
 	if GameState != null:
@@ -1749,7 +1749,7 @@ func _sync_subtitle_bar_layout() -> void:
 
 
 func show_toast(msg: String, duration: float = 4.4, icon_id: String = "") -> void:
-	if _minigame_hidden or _defense_console_open or _subtitle_panel == null or _lbl_subtitle == null or msg.is_empty():
+	if _minigame_hidden or _defense_console_open or (GameState != null and GameState.cinematic_playing) or _subtitle_panel == null or _lbl_subtitle == null or msg.is_empty():
 		return
 	_lbl_subtitle.text = msg
 	if _ico_subtitle != null and UIIcons != null:
@@ -1791,7 +1791,7 @@ func is_modal_open() -> bool:
 
 
 func is_ui_blocking_input() -> bool:
-	return _tablet_open or is_modal_open() or _camera_mode_open or _defense_console_open or GameState.title_screen_open
+	return _tablet_open or is_modal_open() or _camera_mode_open or _defense_console_open or GameState.title_screen_open or GameState.cinematic_playing
 
 
 func _apply_scroll_pass_filters(node: Node) -> void:
@@ -2823,7 +2823,7 @@ func _has_interactive_control_at(node: Node, pos: Vector2) -> bool:
 
 
 func _unhandled_key_input(event: InputEvent) -> void:
-	if GameState.title_screen_open:
+	if GameState.title_screen_open or GameState.cinematic_playing:
 		return
 	if event is InputEventKey and event.pressed and not event.echo:
 		if event.keycode == KEY_ESCAPE:

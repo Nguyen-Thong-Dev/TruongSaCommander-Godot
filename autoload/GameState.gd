@@ -191,6 +191,8 @@ var joystick_offset: Vector2 = Vector2(0.12, 0.12)  # Normalized [0..1, 0..1] in
 var touch_sensitivity: float = 1.0
 var touch_look_active: bool = false  # True while player holds touch/mouse camera drag (blocks vehicle cam auto-recenter)
 var master_volume: float = 0.85
+var auto_play_intro_cinematic: bool = true  # Auto-plays 180s AAA intro once on first launch (no save)
+var has_watched_intro_cinematic: bool = false
 var _loading_settings: bool = false
 var _cli_force_joystick: bool = false
 var _cli_force_perf_hud: bool = false
@@ -205,6 +207,7 @@ var tablet_open: bool = false
 var modal_open: bool = false
 var photo_mode_open: bool = false
 var aircraft_observer_open: bool = false
+var cinematic_playing: bool = false
 var has_interact_prompt: bool = false
 
 var trophies_log: Array[Dictionary] = [
@@ -292,6 +295,7 @@ func _ready() -> void:
 func reset_session_for_new_game() -> void:
 	photo_mode_open = false
 	aircraft_observer_open = false
+	cinematic_playing = false
 	time_paused = false
 	time_speed_minutes_per_sec = 1.0
 	day_count = 1
@@ -361,7 +365,7 @@ func should_use_fast_ocean_shader() -> bool:
 
 
 func is_gameplay_input_blocked() -> bool:
-	return title_screen_open or tablet_open or modal_open or aircraft_observer_open
+	return title_screen_open or tablet_open or modal_open or aircraft_observer_open or cinematic_playing
 
 
 func release_mouse_capture() -> void:
@@ -372,7 +376,7 @@ func release_mouse_capture() -> void:
 func _process(delta: float) -> void:
 	_elapsed_time += delta
 
-	if not time_paused and not title_screen_open:
+	if not time_paused and not title_screen_open and not cinematic_playing:
 		time_of_day += (delta * time_speed_minutes_per_sec) / 60.0
 		if time_of_day >= 24.0:
 			time_of_day -= 24.0
@@ -801,6 +805,22 @@ func apply_master_volume(val: float, emit_changed: bool = true, persist: bool = 
 		settings_changed.emit()
 
 
+func apply_auto_play_intro_cinematic(enabled: bool, persist: bool = true) -> void:
+	auto_play_intro_cinematic = enabled
+	if persist:
+		save_settings()
+	settings_changed.emit()
+
+
+func mark_intro_cinematic_watched(persist: bool = true) -> void:
+	if has_watched_intro_cinematic:
+		return
+	has_watched_intro_cinematic = true
+	if persist:
+		save_settings()
+	settings_changed.emit()
+
+
 func export_settings_dict() -> Dictionary:
 	return {
 		"graphics_quality": graphics_quality,
@@ -817,6 +837,8 @@ func export_settings_dict() -> Dictionary:
 		"joystick_scale": joystick_scale,
 		"joystick_offset": [joystick_offset.x, joystick_offset.y],
 		"show_perf_analog_hud": _persisted_perf_analog_hud if _cli_force_perf_hud else show_perf_analog_hud,
+		"auto_play_intro_cinematic": auto_play_intro_cinematic,
+		"has_watched_intro_cinematic": has_watched_intro_cinematic,
 	}
 
 
@@ -866,6 +888,10 @@ func import_settings_dict(d: Dictionary, persist: bool = false) -> void:
 		show_perf_analog_hud = bool(d.get("show_perf_analog_hud", show_perf_analog_hud))
 	_persisted_perf_analog_hud = show_perf_analog_hud
 	_cli_force_perf_hud = false
+	if d.has("auto_play_intro_cinematic"):
+		auto_play_intro_cinematic = bool(d.get("auto_play_intro_cinematic", true))
+	if d.has("has_watched_intro_cinematic"):
+		has_watched_intro_cinematic = bool(d.get("has_watched_intro_cinematic", false))
 	_loading_settings = prev_loading
 	if persist:
 		save_settings()
@@ -922,6 +948,8 @@ func save_game_state(player_pos: Vector3, player_yaw: float) -> bool:
 		"show_perf_analog_hud": show_perf_analog_hud,
 		"touch_sensitivity": touch_sensitivity,
 		"master_volume": master_volume,
+		"auto_play_intro_cinematic": auto_play_intro_cinematic,
+		"has_watched_intro_cinematic": has_watched_intro_cinematic,
 		"time_speed": time_speed_minutes_per_sec,
 		"settings": export_settings_dict(),
 		"player_pos": [player_pos.x, player_pos.y, player_pos.z],
@@ -986,6 +1014,10 @@ func load_game_state() -> Dictionary:
 		apply_show_perf_analog_hud(bool(d.get("show_perf_analog_hud", false)))
 	apply_touch_sensitivity(float(d.get("touch_sensitivity", 1.0)))
 	apply_master_volume(float(d.get("master_volume", 0.85)))
+	if d.has("auto_play_intro_cinematic"):
+		auto_play_intro_cinematic = bool(d.get("auto_play_intro_cinematic", true))
+	if d.has("has_watched_intro_cinematic"):
+		has_watched_intro_cinematic = bool(d.get("has_watched_intro_cinematic", false))
 	set_time_speed_multiplier(float(d.get("time_speed", 1.0)))
 	commander_stats_changed.emit()
 	return d

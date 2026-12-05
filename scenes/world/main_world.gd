@@ -161,6 +161,16 @@ var _applied_gfx_quality: int = -1
 var _applied_res_3d_scale: float = -1.0
 var _applied_fps_cap: int = -1
 var _applied_ocean_fast: int = -1
+var _cinematic_director: TruongSaCinematicDirector = null
+var _cinematic_overlay: CinematicIntroOverlay = null
+var _cinematic_saved_hud_mode: String = "foot"
+var _cinematic_saved_vehicle_hud: bool = false
+var _cinematic_saved_sub_hud: bool = false
+var _cinematic_saved_csb_hud: bool = false
+var _cinematic_saved_uav_hud: bool = false
+var _cinematic_saved_defense_hud: bool = false
+var _cinematic_saved_perf_hud: bool = false
+var _cinematic_saved_tablet_open: bool = false
 
 
 func _ready() -> void:
@@ -214,6 +224,7 @@ func _ready() -> void:
 		GameState.settings_changed.connect(_apply_graphics_profile)
 	_sync_atmosphere(true)
 	_setup_title_screen()
+	_setup_cinematic_intro_system()
 
 	var user_args := OS.get_cmdline_user_args()
 	var has_qa_flag := false
@@ -232,9 +243,25 @@ func _ready() -> void:
 
 
 func _exit_tree() -> void:
+	if _cinematic_director != null and is_instance_valid(_cinematic_director):
+		if _cinematic_director.is_playing():
+			_cinematic_director.stop_cinematic()
+		if _cinematic_director.cinematic_finished.is_connected(_on_cinematic_intro_finished):
+			_cinematic_director.cinematic_finished.disconnect(_on_cinematic_intro_finished)
+	if _cinematic_overlay != null and is_instance_valid(_cinematic_overlay):
+		_cinematic_overlay.hide_overlay()
+	if _title_screen != null and is_instance_valid(_title_screen):
+		if _title_screen.has_signal("play_cinematic_intro_requested") and _title_screen.play_cinematic_intro_requested.is_connected(start_cinematic_intro):
+			_title_screen.play_cinematic_intro_requested.disconnect(start_cinematic_intro)
+	if _tablet != null and is_instance_valid(_tablet):
+		if _tablet.has_signal("play_cinematic_intro_requested") and _tablet.play_cinematic_intro_requested.is_connected(_on_tablet_play_cinematic_intro):
+			_tablet.play_cinematic_intro_requested.disconnect(_on_tablet_play_cinematic_intro)
+	_cinematic_director = null
+	_cinematic_overlay = null
 	_exit_aircraft_observer_mode(true)
 	if GameState != null:
 		GameState.aircraft_observer_open = false
+		GameState.cinematic_playing = false
 	var vp := get_viewport()
 	if vp != null and vp.size_changed.is_connected(_apply_observer_hud_safe_area):
 		vp.size_changed.disconnect(_apply_observer_hud_safe_area)
@@ -648,7 +675,7 @@ func _get_life_spot_prompt(spot: Dictionary) -> String:
 
 
 func _on_life_event_announced(msg: String) -> void:
-	if _suppress_life_event_toast_in_interact:
+	if _suppress_life_event_toast_in_interact or GameState.cinematic_playing:
 		return
 	if _hud != null:
 		_hud.show_toast(msg, 5.4)
@@ -675,6 +702,8 @@ func _setup_title_screen() -> void:
 		_title_screen.continue_game_requested.connect(_on_title_continue_game)
 	if _title_screen.has_signal("joystick_customizer_requested") and not _title_screen.joystick_customizer_requested.is_connected(_on_title_joystick_customizer_requested):
 		_title_screen.joystick_customizer_requested.connect(_on_title_joystick_customizer_requested)
+	if _title_screen.has_signal("play_cinematic_intro_requested") and not _title_screen.play_cinematic_intro_requested.is_connected(start_cinematic_intro):
+		_title_screen.play_cinematic_intro_requested.connect(start_cinematic_intro)
 	if OS.get_cmdline_user_args().has("--skip-title"):
 		dismiss_title_screen()
 	else:
@@ -682,6 +711,208 @@ func _setup_title_screen() -> void:
 		GameState.release_mouse_capture()
 		_hud.set_hud_mode("title")
 		_activate_title_scenic_camera(true)
+
+
+func _setup_cinematic_intro_system() -> void:
+	if _cinematic_director == null:
+		_cinematic_director = TruongSaCinematicDirector.new()
+		_cinematic_director.name = "TruongSaCinematicDirector"
+		add_child(_cinematic_director)
+	if _cinematic_overlay == null:
+		_cinematic_overlay = CinematicIntroOverlay.new()
+		_cinematic_overlay.name = "CinematicIntroOverlay"
+		add_child(_cinematic_overlay)
+
+	_cinematic_director.bind_world_context({
+		"main_world": self,
+		"player": _player,
+		"surface_fleet": _surface_fleet,
+		"c295_transport": _c295_transport,
+		"c295_aewc": _c295_aewc,
+		"airfield_uav": _airfield_uav,
+		"c4isr_network": _c4isr_network,
+		"missile_sim": _missile_sim,
+		"marine_base": _marine_base,
+		"csb8002": _csb8002,
+		"ssn189": _ssn189,
+		"dk1_platform": _dk1_platform,
+		"dk1_heli": _dk1_resupply_heli,
+		"commander_jeep": _commander_jeep,
+		"helicopter": _helicopter,
+		"living_ai": _living_ai,
+		"sun_light": _sun_light,
+		"world_env": _world_env,
+		"ocean_mesh": _ocean_mesh,
+	})
+
+	if _hud != null and _hud.has_method("register_sibling_hud"):
+		_hud.register_sibling_hud(_cinematic_overlay)
+
+	if not _cinematic_director.act_changed.is_connected(_cinematic_overlay.set_act_info):
+		_cinematic_director.act_changed.connect(_cinematic_overlay.set_act_info)
+	if not _cinematic_director.subtitle_changed.is_connected(_cinematic_overlay.set_dialogue):
+		_cinematic_director.subtitle_changed.connect(_cinematic_overlay.set_dialogue)
+	if not _cinematic_director.fade_requested.is_connected(_cinematic_overlay.request_fade):
+		_cinematic_director.fade_requested.connect(_cinematic_overlay.request_fade)
+	if not _cinematic_director.finale_shown.is_connected(_cinematic_overlay.set_finale_visible):
+		_cinematic_director.finale_shown.connect(_cinematic_overlay.set_finale_visible)
+	if not _cinematic_director.progress_updated.is_connected(_cinematic_overlay.set_progress):
+		_cinematic_director.progress_updated.connect(_cinematic_overlay.set_progress)
+	if not _cinematic_director.pause_state_changed.is_connected(_cinematic_overlay.set_paused_state):
+		_cinematic_director.pause_state_changed.connect(_cinematic_overlay.set_paused_state)
+	if not _cinematic_director.cinematic_finished.is_connected(_on_cinematic_intro_finished):
+		_cinematic_director.cinematic_finished.connect(_on_cinematic_intro_finished)
+
+	if not _cinematic_overlay.prev_act_requested.is_connected(_cinematic_director.jump_to_prev_act):
+		_cinematic_overlay.prev_act_requested.connect(_cinematic_director.jump_to_prev_act)
+	if not _cinematic_overlay.next_act_requested.is_connected(_cinematic_director.skip_to_next_act):
+		_cinematic_overlay.next_act_requested.connect(_cinematic_director.skip_to_next_act)
+	if not _cinematic_overlay.pause_toggled_requested.is_connected(_cinematic_director.toggle_pause):
+		_cinematic_overlay.pause_toggled_requested.connect(_cinematic_director.toggle_pause)
+	if not _cinematic_overlay.skip_requested.is_connected(_cinematic_director.stop_cinematic):
+		_cinematic_overlay.skip_requested.connect(_cinematic_director.stop_cinematic)
+
+	call_deferred("_maybe_autoplay_intro_cinematic")
+
+
+func _has_cinematic_autoplay_suppress_flag() -> bool:
+	if DisplayServer.get_name() == "headless":
+		return true
+	for arg in OS.get_cmdline_user_args():
+		if arg == "--skip-title" or arg == "--verify-script" or arg == "--bake-navmesh" or arg.begins_with("--verify-") or arg.begins_with("--capture-") or arg.begins_with("--benchmark-"):
+			return true
+	for arg in OS.get_cmdline_args():
+		if arg == "--skip-title" or arg == "--verify-script" or arg == "--bake-navmesh" or arg.begins_with("--verify-") or arg.begins_with("--capture-") or arg.begins_with("--benchmark-"):
+			return true
+	return false
+
+
+func _maybe_autoplay_intro_cinematic() -> void:
+	if _has_cinematic_autoplay_suppress_flag():
+		return
+	if GameState == null or not GameState.title_screen_open:
+		return
+	if not GameState.auto_play_intro_cinematic or GameState.has_watched_intro_cinematic:
+		return
+	if SaveManager != null and SaveManager.has_save_file():
+		return
+	start_cinematic_intro("auto_first_launch")
+
+
+func _on_tablet_play_cinematic_intro() -> void:
+	start_cinematic_intro("ingame_settings")
+
+
+func start_cinematic_intro(source: String = "title") -> bool:
+	if _cinematic_director == null or _cinematic_overlay == null:
+		return false
+	if _cinematic_director.is_playing() or InteriorManager.is_transitioning:
+		return false
+
+	GameState.cinematic_playing = true
+	GameState.release_mouse_capture()
+	if DisplayServer.get_name() != "headless":
+		GameState.mark_intro_cinematic_watched(true)
+
+	_cinematic_saved_perf_hud = (_perf_analog_hud != null and is_instance_valid(_perf_analog_hud) and _perf_analog_hud.visible)
+	if _perf_analog_hud != null and is_instance_valid(_perf_analog_hud):
+		_perf_analog_hud.visible = false
+	if _door_markers_mm != null and is_instance_valid(_door_markers_mm):
+		_door_markers_mm.visible = false
+
+	if source == "ingame_settings":
+		_cinematic_saved_tablet_open = (_tablet != null and _tablet.is_tablet_open())
+		if _tablet != null:
+			_tablet.visible = false
+		GameState.tablet_open = false
+		_set_tablet_background_cull(false)
+		if _hud != null:
+			_hud.set_tablet_open(false)
+			if _hud.is_photo_mode_open():
+				_hud.close_photo_mode()
+			_hud.close_npc_dialogue()
+			_hud.close_modal()
+			_cinematic_saved_hud_mode = str(_hud.get("_hud_mode"))
+			_hud.set_hud_mode("title")
+		_cinematic_saved_vehicle_hud = (_vehicle_hud != null and _vehicle_hud.visible)
+		_cinematic_saved_sub_hud = (_sub_hud != null and _sub_hud.visible)
+		_cinematic_saved_csb_hud = (_csb8002_hud != null and _csb8002_hud.visible)
+		_cinematic_saved_uav_hud = (_uav_hud != null and _uav_hud.visible)
+		_cinematic_saved_defense_hud = (_defense_hud != null and is_instance_valid(_defense_hud) and _defense_hud.visible)
+		if _vehicle_hud != null:
+			_vehicle_hud.visible = false
+		if _sub_hud != null:
+			_sub_hud.visible = false
+		if _csb8002_hud != null:
+			_csb8002_hud.visible = false
+		if _uav_hud != null:
+			_uav_hud.visible = false
+		if _defense_hud != null and is_instance_valid(_defense_hud):
+			_defense_hud.visible = false
+	else:
+		_cinematic_saved_tablet_open = false
+		if _title_screen != null and _title_screen.has_method("set_temporarily_hidden_for_cinematic"):
+			_title_screen.set_temporarily_hidden_for_cinematic(true)
+		if _hud != null:
+			_hud.set_hud_mode("title")
+
+	_cinematic_overlay.show_overlay(_cinematic_director.get_total_duration(), 12)
+	_cinematic_director.start_cinematic(source)
+	_sync_atmosphere(true)
+	_sync_far_island_detail_culling()
+	return true
+
+
+func _on_cinematic_intro_finished(source: String) -> void:
+	if _cinematic_overlay != null and is_instance_valid(_cinematic_overlay):
+		_cinematic_overlay.hide_overlay()
+	GameState.cinematic_playing = false
+	if _perf_analog_hud != null and is_instance_valid(_perf_analog_hud):
+		_perf_analog_hud.visible = _cinematic_saved_perf_hud or GameState.show_perf_analog_hud
+
+	if source == "ingame_settings":
+		if _hud != null:
+			var restore_mode := _cinematic_saved_hud_mode if not _cinematic_saved_hud_mode.is_empty() else "foot"
+			_hud.set_hud_mode(restore_mode)
+		if _vehicle_hud != null:
+			_vehicle_hud.visible = _cinematic_saved_vehicle_hud
+		if _sub_hud != null:
+			_sub_hud.visible = _cinematic_saved_sub_hud
+		if _csb8002_hud != null:
+			_csb8002_hud.visible = _cinematic_saved_csb_hud
+		if _uav_hud != null:
+			_uav_hud.visible = _cinematic_saved_uav_hud
+		if _defense_hud != null and is_instance_valid(_defense_hud):
+			_defense_hud.visible = _cinematic_saved_defense_hud
+		if _cinematic_saved_tablet_open and _tablet != null:
+			_tablet.visible = true
+			GameState.tablet_open = true
+			if _hud != null:
+				_hud.set_tablet_open(true)
+			_tablet.select_tab(4)
+			_set_tablet_background_cull(true)
+		_cinematic_saved_tablet_open = false
+	else:
+		GameState.title_screen_open = true
+		if _hud != null:
+			_hud.set_hud_mode("title")
+		_activate_title_scenic_camera(true)
+		if _title_scenic_cam != null and is_instance_valid(_title_scenic_cam):
+			_title_scenic_cam.make_current()
+		if _title_screen != null and _title_screen.has_method("set_temporarily_hidden_for_cinematic"):
+			_title_screen.set_temporarily_hidden_for_cinematic(false, source == "title_settings")
+
+	_sync_atmosphere(true)
+	_update_rain_particles()
+	_sync_far_island_detail_culling()
+
+
+func get_cinematic_director() -> TruongSaCinematicDirector:
+	return _cinematic_director
+
+
+func get_cinematic_overlay() -> CinematicIntroOverlay:
+	return _cinematic_overlay
 
 
 func _activate_title_scenic_camera(active: bool) -> void:
@@ -1090,7 +1321,7 @@ func _on_interior_exited(_building_id: String) -> void:
 	if _rainbow_mesh != null and IslandLifeEvents != null:
 		_rainbow_mesh.visible = (IslandLifeEvents.storm_stage == 4)
 	if _door_markers_mm != null and is_instance_valid(_door_markers_mm):
-		if _active_vehicle == null and _player != null and is_instance_valid(_player):
+		if not GameState.cinematic_playing and _active_vehicle == null and _player != null and is_instance_valid(_player):
 			_update_proximity_door_marker(_player.global_position)
 		else:
 			_door_markers_mm.visible = false
@@ -1196,7 +1427,7 @@ func _unhandled_key_input(event: InputEvent) -> void:
 
 
 func _process(delta: float) -> void:
-	if GameState.title_screen_open and _title_scenic_cam != null and is_instance_valid(_title_scenic_cam) and _title_scenic_cam.current:
+	if GameState.title_screen_open and not GameState.cinematic_playing and _title_scenic_cam != null and is_instance_valid(_title_scenic_cam) and _title_scenic_cam.current:
 		_title_cam_time += delta
 		var sway_rad := sin(_title_cam_time * 0.24) * deg_to_rad(3.5)
 		_title_scenic_cam.rotation = Vector3(_title_cam_base_pitch, _title_cam_base_yaw + sway_rad, 0.0)
@@ -1210,7 +1441,7 @@ func _process(delta: float) -> void:
 	if _aircraft_observer_active:
 		_tick_aircraft_observer(delta)
 
-	if _active_vehicle == null and _active_aerial_mode.is_empty() and not _defense_live_cam_active and not _aircraft_observer_active and not is_any_minigame_active():
+	if not GameState.cinematic_playing and _active_vehicle == null and _active_aerial_mode.is_empty() and not _defense_live_cam_active and not _aircraft_observer_active and not is_any_minigame_active():
 		_scan_timer += delta
 		if _scan_timer >= PROXIMITY_SCAN_INTERVAL:
 			_scan_timer = 0.0
@@ -1428,6 +1659,8 @@ func _connect_ui_and_player() -> void:
 		_tablet.joystick_customizer_requested.connect(func() -> void: _open_joystick_customizer("tablet"))
 	if _tablet.has_signal("return_to_main_menu_requested"):
 		_tablet.return_to_main_menu_requested.connect(_return_to_main_menu)
+	if _tablet.has_signal("play_cinematic_intro_requested") and not _tablet.play_cinematic_intro_requested.is_connected(_on_tablet_play_cinematic_intro):
+		_tablet.play_cinematic_intro_requested.connect(_on_tablet_play_cinematic_intro)
 
 
 func _connect_world_announcements() -> void:
@@ -1504,7 +1737,7 @@ func _connect_world_announcements() -> void:
 
 
 func _on_c4isr_hq_intel_received(packet: Dictionary) -> void:
-	if _hud == null or GameState.title_screen_open:
+	if _hud == null or GameState.title_screen_open or GameState.cinematic_playing:
 		return
 	if bool(packet.get("silent_toast", false)):
 		return
@@ -1521,7 +1754,7 @@ func _on_c4isr_hq_intel_received(packet: Dictionary) -> void:
 
 
 func _on_c4isr_announced(msg: String) -> void:
-	if _hud == null or GameState.title_screen_open or msg.is_empty():
+	if _hud == null or GameState.title_screen_open or GameState.cinematic_playing or msg.is_empty():
 		return
 	_hud.show_toast(msg, 5.4, "radar")
 
@@ -1543,14 +1776,14 @@ func _on_medevac_dispatch_requested(_source_room: String) -> void:
 
 
 func _on_c295_radio_announced(msg: String) -> void:
-	if _suppress_c295_radio_frame == Engine.get_process_frames():
+	if _suppress_c295_radio_frame == Engine.get_process_frames() or GameState.cinematic_playing:
 		return
 	if _hud != null and not msg.is_empty():
 		_hud.show_toast(msg, 5.2, "plane")
 
 
 func _on_atc_clearance_issued(msg: String) -> void:
-	if _hud == null or GameState.title_screen_open:
+	if _hud == null or GameState.title_screen_open or GameState.cinematic_playing:
 		return
 	# Always show toast if Commander is using the ATC modal; otherwise show concise ATC radio callouts
 	# only when outdoors near the airfield/island (avoids radio spam when submerged or inside distant rooms).

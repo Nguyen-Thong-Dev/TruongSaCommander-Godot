@@ -92,7 +92,7 @@ func get_save_summary() -> String:
 
 
 func _notification(what: int) -> void:
-	if not _gameplay_started or GameState.title_screen_open or not is_instance_valid(_player):
+	if not _gameplay_started or GameState.title_screen_open or GameState.cinematic_playing or not is_instance_valid(_player):
 		return
 	# Never overwrite save on desktop Alt-Tab (NOTIFICATION_APPLICATION_FOCUS_OUT)!
 	# Only auto-save when backgrounded on iOS/Android or on clean app close.
@@ -101,7 +101,7 @@ func _notification(what: int) -> void:
 
 
 func auto_save(reason: String = "auto") -> bool:
-	if not _gameplay_started or GameState.title_screen_open or not is_instance_valid(_player):
+	if not _gameplay_started or GameState.title_screen_open or GameState.cinematic_playing or not is_instance_valid(_player):
 		return false
 	return save_game(reason)
 
@@ -231,6 +231,8 @@ func save_game(reason: String = "manual") -> bool:
 		"show_perf_analog_hud": GameState.show_perf_analog_hud,
 		"touch_sensitivity": GameState.touch_sensitivity,
 		"master_volume": GameState.master_volume,
+		"auto_play_intro_cinematic": GameState.auto_play_intro_cinematic,
+		"has_watched_intro_cinematic": GameState.has_watched_intro_cinematic,
 		"time_speed": GameState.time_speed_minutes_per_sec,
 		"settings": GameState.export_settings_dict(),
 		"player_pos": [p_pos.x, p_pos.y, p_pos.z],
@@ -342,6 +344,8 @@ func load_game() -> bool:
 				"touch_sensitivity": float(d.get("touch_sensitivity", 1.0)),
 				"master_volume": float(d.get("master_volume", 0.85)),
 				"wave_scale_level": int(d.get("wave_scale_level", 2)),
+				"auto_play_intro_cinematic": bool(d.get("auto_play_intro_cinematic", GameState.auto_play_intro_cinematic)),
+				"has_watched_intro_cinematic": bool(d.get("has_watched_intro_cinematic", GameState.has_watched_intro_cinematic)),
 			}
 			GameState.import_settings_dict(legacy_cfg, false)
 		GameState.save_settings()

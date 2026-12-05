@@ -14,6 +14,7 @@ class_name WelcomeTitleScreen
 signal new_game_requested()
 signal continue_game_requested()
 signal joystick_customizer_requested()
+signal play_cinematic_intro_requested(source: String)
 
 var is_open: bool = true
 
@@ -26,6 +27,7 @@ var _lbl_save_info: Label = null
 var _ico_vista: TextureRect = null
 var _lbl_vista_info: Label = null
 var _btn_new_game: Button = null
+var _btn_cinematic: Button = null
 var _btn_settings: Button = null
 var _btn_guide: Button = null
 
@@ -38,6 +40,7 @@ var _confirm_modal: PanelContainer = null
 
 var _fade_tween: Tween = null
 var _paused_for_customizer: bool = false
+var _paused_for_cinematic: bool = false
 
 
 func _ready() -> void:
@@ -161,9 +164,9 @@ func _build_ui() -> void:
 	title.add_theme_color_override("font_color", Color(0.98, 0.99, 1.0))
 	vbox.add_child(title)
 
-	# Subtitle + Release Version Badge (v6.4.0)
+	# Subtitle + Release Version Badge (v6.5.0)
 	var sub := Label.new()
-	sub.text = "v6.4.0 — Đảo Sống 24/7 · Cầu Hàng Không & MEDEVAC C-295M · Mạng C4ISR Toàn Đảo"
+	sub.text = "v6.5.0 — Phim Giới Thiệu Điện Ảnh 3 Phút · Đảo Sống 24/7 · Cầu Hàng Không C-295M · C4ISR"
 	sub.add_theme_font_size_override("font_size", 13)
 	sub.add_theme_color_override("font_color", Color(0.74, 0.90, 1.0))
 	sub.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -200,6 +203,17 @@ func _build_ui() -> void:
 	_btn_new_game.pressed.connect(_on_new_game_pressed)
 	vbox.add_child(_btn_new_game)
 
+	# 2b. AAA Cinematic Intro Trailer Button (180s Real-Time 12 Acts)
+	_btn_cinematic = _make_action_button("Xem Giới Thiệu Đảo (Điện Ảnh 3 Phút)", Vector2(300.0, 50.0), Color(0.08, 0.24, 0.36, 0.96), Color(0.96, 0.78, 0.30, 0.92), "camera", Color(1.0, 0.88, 0.42))
+	_btn_cinematic.name = "BtnWatchCinematicIntro"
+	_btn_cinematic.pressed.connect(func() -> void:
+		if not is_open or _paused_for_cinematic:
+			return
+		_close_all_modals()
+		play_cinematic_intro_requested.emit("title")
+	)
+	vbox.add_child(_btn_cinematic)
+
 	# 3. Settings & 4. Guide (clean ergonomic buttons >= 50pt)
 	_btn_settings = _make_action_button("Cài Đặt", Vector2(300.0, 50.0), Color(0.06, 0.20, 0.34, 0.94), Color(0.36, 0.84, 0.98), "settings", Color(0.68, 0.94, 1.0))
 	_btn_settings.name = "BtnMainSettings"
@@ -211,9 +225,9 @@ func _build_ui() -> void:
 	_btn_guide.pressed.connect(open_guide_modal)
 	vbox.add_child(_btn_guide)
 
-	# Footer badge (v6.4.0)
+	# Footer badge (v6.5.0)
 	var footer := Label.new()
-	footer.text = "v6.4.0 · Metal Native 60 FPS · C4ISR 24/7 · Cầu Hàng Không C-295M & 8904 · 27 Nội Thất"
+	footer.text = "v6.5.0 · Metal Native 60 FPS · Phim 180s & Giao Hưởng 5 Chương · C4ISR 24/7 · 27 Nội Thất"
 	footer.add_theme_font_size_override("font_size", 12)
 	footer.add_theme_color_override("font_color", Color(0.66, 0.78, 0.90, 0.90))
 	footer.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -278,7 +292,7 @@ func _build_modals() -> void:
 	s_hdr.add_theme_constant_override("separation", 10)
 	s_vb.add_child(s_hdr)
 
-	var s_title := UIIcons.make_icon_label("settings", "CÀI ĐẶT HỆ THỐNG · TRƯỜNG SA CHỈ HUY TRƯỞNG v6.4.0", 16, Color(1.0, 0.88, 0.42), Color(0.42, 0.92, 1.0), 20)
+	var s_title := UIIcons.make_icon_label("settings", "CÀI ĐẶT HỆ THỐNG · TRƯỜNG SA CHỈ HUY TRƯỞNG v6.5.0", 16, Color(1.0, 0.88, 0.42), Color(0.42, 0.92, 1.0), 20)
 	s_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	s_hdr.add_child(s_title)
 
@@ -292,6 +306,12 @@ func _build_modals() -> void:
 	_settings_view.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_settings_view.setup("main_menu")
 	_settings_view.joystick_customizer_requested.connect(func() -> void: joystick_customizer_requested.emit())
+	if _settings_view.has_signal("play_cinematic_intro_requested"):
+		_settings_view.play_cinematic_intro_requested.connect(func() -> void:
+			if not is_open or _paused_for_cinematic:
+				return
+			play_cinematic_intro_requested.emit("title_settings")
+		)
 	s_vb.add_child(_settings_view)
 
 	# 2. Controls & Guide Modal
@@ -518,7 +538,7 @@ func _apply_safe_area() -> void:
 		_confirm_modal.offset_bottom = ch * 0.5
 
 	if _vista_pill != null:
-		_vista_pill.visible = (safe_w >= 860.0) and not _is_any_submodal_open() and not _paused_for_customizer
+		_vista_pill.visible = (safe_w >= 860.0) and not _is_any_submodal_open() and not _paused_for_customizer and not _paused_for_cinematic
 
 
 func _is_any_submodal_open() -> bool:
@@ -593,8 +613,31 @@ func set_temporarily_hidden_for_customizer(hidden: bool) -> void:
 		_apply_safe_area()
 
 
+func set_temporarily_hidden_for_cinematic(hidden: bool, reopen_settings: bool = false) -> void:
+	_paused_for_cinematic = hidden
+	if hidden:
+		visible = false
+		if _root != null:
+			_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	else:
+		visible = true
+		if _root != null:
+			_root.mouse_filter = Control.MOUSE_FILTER_STOP
+			_root.modulate.a = 1.0
+		_refresh_save_button()
+		_refresh_vista_subtitle()
+		if reopen_settings:
+			open_settings_modal()
+		else:
+			_close_all_modals()
+			if _card != null:
+				_card.visible = true
+			_apply_safe_area()
+
+
 func reopen_main_menu() -> void:
 	_paused_for_customizer = false
+	_paused_for_cinematic = false
 	_close_all_modals()
 	_refresh_save_button()
 	_refresh_vista_subtitle()
@@ -613,7 +656,7 @@ func reopen_main_menu() -> void:
 
 
 func _unhandled_key_input(event: InputEvent) -> void:
-	if not is_open or _paused_for_customizer:
+	if not is_open or _paused_for_customizer or _paused_for_cinematic:
 		return
 	if event is InputEventKey and event.pressed and not event.echo:
 		if (event as InputEventKey).keycode == KEY_ESCAPE and _is_any_submodal_open():

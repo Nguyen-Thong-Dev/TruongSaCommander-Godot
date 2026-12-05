@@ -19,6 +19,7 @@ signal flycam_requested
 signal aircraft_observer_requested(aircraft_id: String)
 signal joystick_customizer_requested
 signal return_to_main_menu_requested
+signal play_cinematic_intro_requested
 
 const MAP_POIS: Array[Dictionary] = [
 	{"id": "home", "icon": "home", "name": "Nhà Riêng Thủ Trưởng", "pos": Vector3(113.2, 2.65, -125.2), "yaw": -PI * 0.5, "col": Color(1.0, 0.86, 0.34), "tp": true},
@@ -1470,6 +1471,8 @@ func _build_tab_settings(parent: Control) -> Control:
 	_settings_view.setup("ingame")
 	_settings_view.joystick_customizer_requested.connect(func() -> void: joystick_customizer_requested.emit())
 	_settings_view.return_to_main_menu_requested.connect(func() -> void: return_to_main_menu_requested.emit())
+	if _settings_view.has_signal("play_cinematic_intro_requested"):
+		_settings_view.play_cinematic_intro_requested.connect(func() -> void: play_cinematic_intro_requested.emit())
 	parent.add_child(_settings_view)
 	return _settings_view
 
@@ -1484,7 +1487,7 @@ func bind_player(player: Node3D) -> void:
 
 
 func open_tablet(tab_idx: int = 0) -> void:
-	if GameState.title_screen_open:
+	if GameState.title_screen_open or GameState.cinematic_playing:
 		return
 	visible = true
 	GameState.tablet_open = true
@@ -1557,7 +1560,7 @@ func _process(delta: float) -> void:
 
 
 func _unhandled_key_input(event: InputEvent) -> void:
-	if GameState.title_screen_open or InteriorManager.is_transitioning:
+	if GameState.title_screen_open or GameState.cinematic_playing or InteriorManager.is_transitioning:
 		return
 	if event is InputEventKey and event.pressed and not event.echo:
 		if event.keycode == KEY_ESCAPE and visible:
