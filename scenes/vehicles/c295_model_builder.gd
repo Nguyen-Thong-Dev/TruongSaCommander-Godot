@@ -162,8 +162,6 @@ static func build_c295(
 
 	# 6. Consolidated Aviation Nav Lights, Strobes & Anti-Collision Beacons (1 DC)
 	var strobe_mat := _create_nav_strobe_mat()
-	var beacon_mat := _create_beacon_mat()
-	var prop_disc_mat := _create_prop_disc_mat()
 
 	var lights_mi := MeshInstance3D.new()
 	lights_mi.name = "AviationLightsMesh"
@@ -191,10 +189,8 @@ static func build_c295(
 		"root": root,
 		"prop_left": prop_left,
 		"prop_right": prop_right,
-		"prop_disc_mat": prop_disc_mat,
 		"gear_root": gear_root,
 		"strobe_mat": strobe_mat,
-		"beacon_mat": beacon_mat,
 		"landing_beam": landing_beam,
 		"rear_ramp_pivot": rear_ramp_pivot,
 		"rotodome_pivot": rotodome_pivot,
@@ -294,24 +290,6 @@ static func _create_nav_strobe_mat() -> StandardMaterial3D:
 	m.emission_texture = _get_nav_palette_tex()
 	m.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
 	m.emission_energy_multiplier = 2.8
-	return m
-
-
-static func _create_beacon_mat() -> StandardMaterial3D:
-	var m := StandardMaterial3D.new()
-	m.albedo_color = Color(1.0, 0.14, 0.10)
-	m.emission_enabled = true
-	m.emission = Color(1.0, 0.14, 0.08)
-	m.emission_energy_multiplier = 2.0
-	return m
-
-
-static func _create_prop_disc_mat() -> StandardMaterial3D:
-	var m := StandardMaterial3D.new()
-	m.albedo_color = Color(0.18, 0.20, 0.22, 0.0)
-	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	m.cull_mode = BaseMaterial3D.CULL_DISABLED
-	m.roughness = 0.45
 	return m
 
 
@@ -1395,7 +1373,7 @@ static func _build_vpaf_roundels_and_numbers(st: SurfaceTool, pal: Dictionary, t
 	for side: float in [-1.0, 1.0]:
 		var fy := 2.96
 		var fx := side * (_fuselage_half_x_at_y(fy, 1.42, 4.38, 1.38, 2.5) + 0.022)
-		var axis_u := Vector3(0.0, 0.0, side)
+		var axis_u := Vector3(0.0, 0.0, -side)  # Left->Right when viewed from outside on both Port (-X) & Starboard (+X)
 		_st_draw_numeral_string(
 			st,
 			tail_num,
@@ -1412,7 +1390,7 @@ static func _build_vpaf_roundels_and_numbers(st: SurfaceTool, pal: Dictionary, t
 	# 4. Bold Crisp Procedural Vertical Tail Fin Numbers ("8901" or "8904") + Red-Gold Fin Flash!
 	for side: float in [-1.0, 1.0]:
 		var nrm := Vector3(side, 0.0, 0.0)
-		var axis_u := Vector3(0.0, 0.0, side)
+		var axis_u := Vector3(0.0, 0.0, -side)
 		# Crisp red/gold Vietnam Air Force tactical fin flash high on vertical stabilizer
 		var fl_y := 7.58
 		var fl_x := side * (_fin_half_x_at_y(fl_y - 0.24) + 0.014)
@@ -1434,19 +1412,19 @@ static func _build_vpaf_roundels_and_numbers(st: SurfaceTool, pal: Dictionary, t
 			c_gold,
 			nrm
 		)
-		# Large high-contrast tail fin number ("8901" / "8904")
+		# Large high-contrast tail fin number ("8901" / "8904") centered strictly inside vertical stabilizer chord
 		var ty := 6.28
-		var tx := side * (_fin_half_x_at_y(ty - 0.40) + 0.016)
+		var tx := side * (_fin_half_x_at_y(ty - 0.37) + 0.016)
 		_st_draw_numeral_string(
 			st,
 			tail_num,
-			Vector3(tx, ty, 10.12),
+			Vector3(tx, ty, 10.48),
 			axis_u,
 			Vector3.UP,
 			nrm,
-			0.80,
-			0.42,
-			0.10,
+			0.74,
+			0.36,
+			0.08,
 			c_num
 		)
 

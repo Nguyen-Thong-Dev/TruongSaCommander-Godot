@@ -386,6 +386,8 @@ func _handle_dispatch_supply_interact() -> Dictionary:
 		bonus_tag = " (+2 Uy tín · +2 Quân Dân)"
 
 	# Live dispatch of C-295M 8901 transport supply flight from Stand 1!
+	var storm_f_sup := float(_game_state.get("storm_factor")) if _game_state != null else 0.0
+	var storm_hold_sup := (mode_short == "HOÃN BÃO" or storm_f_sup > 0.60)
 	var c295_dispatched := false
 	var c295_found := false
 	var c295_phase := ""
@@ -394,12 +396,13 @@ func _handle_dispatch_supply_interact() -> Dictionary:
 		var c295_node := tree.get_first_node_in_group("c295_transport")
 		if c295_node != null and is_instance_valid(c295_node) and c295_node.has_method("dispatch_supply_flight"):
 			c295_found = true
-			c295_dispatched = bool(c295_node.call("dispatch_supply_flight", false))
+			if not storm_hold_sup:
+				c295_dispatched = bool(c295_node.call("dispatch_supply_flight", false, false))
 			if c295_node.has_method("get_flight_phase"):
 				c295_phase = str(c295_node.call("get_flight_phase"))
 
 	var toast := ""
-	if mode_short == "HOÃN BÃO":
+	if storm_hold_sup:
 		toast = "[NHÀ GA HÀNG KHÔNG] Đã niêm phong kiện hàng tiếp tế & bưu phẩm đất liền (Lô #%d -> chờ vận tải C-295M 8901). Không phận đang HOÃN BÃO (gió %03d/%02dkt, QNH %d hPa) -> giữ kho an toàn chờ mở ĐB 09/27!%s" % [
 			_supply_queued_count, w_dir, w_kt, qnh, bonus_tag
 		]
@@ -474,7 +477,7 @@ func _handle_medevac_desk_interact() -> Dictionary:
 			if _c295_ref.has_method("dispatch_medevac_flight"):
 				c295_dispatched = bool(_c295_ref.call("dispatch_medevac_flight", false)) or c295_dispatched
 			elif _c295_ref.has_method("dispatch_supply_flight"):
-				c295_dispatched = bool(_c295_ref.call("dispatch_supply_flight", true)) or c295_dispatched
+				c295_dispatched = bool(_c295_ref.call("dispatch_supply_flight", true, false)) or c295_dispatched
 		if _c295_ref.has_method("get_flight_phase"):
 			c295_phase = str(_c295_ref.call("get_flight_phase"))
 

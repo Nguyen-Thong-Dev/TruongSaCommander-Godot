@@ -429,6 +429,13 @@ func _build_earth_berm_and_concrete_shell(st_vc: SurfaceTool) -> void:
 	var br_w := Vector3(px0 + 0.2, brow_y, brow_z)
 	var br_e := Vector3(px1 - 0.2, brow_y, brow_z)
 	_st_add_world_uv_quad(st_grass, t_pw, t_pe, br_e, br_w, Vector3(0.0, 0.86, 0.51))
+	# Seal West & East triangular side cheeks between upper grass brow, sloped berm & portal lintel roof (+0 DC)
+	var w_cheek_fb := Vector3(px0 - 0.22, brow_y - 0.10, brow_z)
+	var w_cheek_bb := Vector3(px0 - 0.22, brow_y - 0.10, sz1 + 0.15)
+	_st_add_world_uv_quad(st_grass, t_pw, w_cheek_bb, w_cheek_fb, br_w, Vector3(-0.92, 0.38, 0.0))
+	var e_cheek_fb := Vector3(px1 + 0.22, brow_y - 0.10, brow_z)
+	var e_cheek_bb := Vector3(px1 + 0.22, brow_y - 0.10, sz1 + 0.15)
+	_st_add_world_uv_quad(st_grass, t_pe, br_e, e_cheek_fb, e_cheek_bb, Vector3(0.92, 0.38, 0.0))
 
 	# Subtle turf apron border around concrete summit deck edge (Y = SUMMIT_Y - 0.02)
 	_st_add_world_uv_quad(st_grass, t_nw, t_ne, t_se, t_sw, Vector3.UP)
@@ -559,7 +566,7 @@ func _build_south_portal_blast_door_and_walkway(
 		var x_out_bot := CX + side_x * 5.20
 		var x_out_top := CX + side_x * 4.40
 		var z_front := -365.25
-		var z_back := -369.60
+		var z_back := -371.80
 		var y_bot := GROUND_Y
 		var y_top := 7.38
 		# Trapezoidal outer battered cheek buttress
@@ -570,6 +577,15 @@ func _build_south_portal_blast_door_and_walkway(
 			Vector3(x_out_bot, y_bot, z_back),
 			Vector3(x_out_bot, y_bot, z_front),
 			Vector3(side_x, 0.18, 0.0)
+		)
+		# Top cap sealing battered flank edge cleanly against portal lintel & grass slope
+		_st_add_world_uv_quad(
+			st_portal,
+			Vector3(x_in, y_top, z_front),
+			Vector3(x_in, y_top, z_back),
+			Vector3(x_out_top, y_top, z_back),
+			Vector3(x_out_top, y_top, z_front),
+			Vector3.UP
 		)
 		# South front battered edge face
 		_st_add_world_uv_quad(

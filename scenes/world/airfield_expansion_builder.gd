@@ -40,8 +40,8 @@ const STAND2_DECK_ACTIVE_POS := Vector3(150.4, APRON_Y, -296.0)
 # Lightweight non-NavMesh Airfield Ground Crew (3 total: Stand 1 & 2 Marshallers + ARFF Firefighter)
 # Active-camera < 65m distance-culled, cast_shadow = OFF, 0 dynamic lights, zero-alloc _process()
 const CREW_CULL_DIST_SQ: float = 65.0 * 65.0
-const MARSHALLER_S1_POS := Vector3(90.0, APRON_Y, -285.0)
-const MARSHALLER_S2_POS := Vector3(142.0, APRON_Y, -285.0)
+const MARSHALLER_S1_POS := Vector3(83.5, APRON_Y, -308.0)
+const MARSHALLER_S2_POS := Vector3(129.5, APRON_Y, -311.5)
 const ARFF_PATROL_A := Vector3(52.70, GROUND_Y, -262.10)
 const ARFF_PATROL_B := Vector3(52.70, GROUND_Y, -258.40)
 
@@ -385,8 +385,8 @@ func _sync_dynamic_beacons(_dt: float, force: bool) -> void:
 
 # ==============================================================================
 # LIGHTWEIGHT NON-NAVMESH AIRFIELD GROUND CREW (3 TOTAL, < 65M CULLED, 0 LIGHTS)
-# - Stand 1 Aircraft Marshaller (+90.0, 2.585, -285.0) w/ 2 glowing orange HDR wands
-# - Stand 2 Aircraft Marshaller (+142.0, 2.585, -285.0) w/ 2 glowing orange HDR wands
+# - Stand 1 Aircraft Marshaller (+83.5, 2.585, -308.0) facing SE toward C-295M cockpit
+# - Stand 2 Aircraft Marshaller (+129.5, 2.585, -311.5) facing SE toward C-295 AEW&C cockpit
 # - ARFF Firefighter patrolling beside ARFF 6x6 Crash Tender (+52.70, 2.52, -262.10..-258.40)
 # ==============================================================================
 
@@ -398,11 +398,11 @@ func _build_airfield_ground_crew() -> void:
 
 	_wand_mesh = _build_marshalling_wand_mesh()
 
-	# 1. Stand 1 Aircraft Marshaller (facing North -Z toward C-295M & RWY 09/27)
+	# 1. Stand 1 Aircraft Marshaller (ahead of Stand 1 nose, facing SE toward C-295M cockpit, clear of pushback/wings)
 	_m1_node = Node3D.new()
 	_m1_node.name = "Stand1Marshaller"
 	_m1_node.position = MARSHALLER_S1_POS
-	_m1_node.rotation.y = 0.0
+	_m1_node.rotation.y = -2.3562
 	_m1_node.set_meta("no_batch", true)
 	_crew_root.add_child(_m1_node)
 	_m1_rig = HumanoidRigHelper.build_character_rig(_m1_node, false, "male_adult")
@@ -421,11 +421,11 @@ func _build_airfield_ground_crew() -> void:
 		_attach_marshalling_wands(_m1_rig, _m_wand_s1)
 		_apply_crew_visibility_range(_m1_node, 65.0)
 
-	# 2. Stand 2 Aircraft Marshaller (facing North -Z toward C-295 AEW&C & RWY 09/27)
+	# 2. Stand 2 Aircraft Marshaller (ahead of North Shelter S2 portal, facing SE into C-295 AEW&C cockpit)
 	_m2_node = Node3D.new()
 	_m2_node.name = "Stand2Marshaller"
 	_m2_node.position = MARSHALLER_S2_POS
-	_m2_node.rotation.y = 0.0
+	_m2_node.rotation.y = -2.3562
 	_m2_node.set_meta("no_batch", true)
 	_crew_root.add_child(_m2_node)
 	_m2_rig = HumanoidRigHelper.build_character_rig(_m2_node, false, "male_adult")

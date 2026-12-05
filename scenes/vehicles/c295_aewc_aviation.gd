@@ -76,20 +76,21 @@ const DESCEND_VECTOR_PTS: Array[Vector3] = [
 
 const HOLD_ORBIT_CENTER := Vector3(-1600.0, 122.0, -646.0)
 const HOLD_ORBIT_RADIUS: float = 320.0
+const PARKED_OBS_CAM_LOCAL := Vector3(13.0, 6.2, -21.0)
+const PARKED_OBS_FOCUS_LOCAL := Vector3(0.0, 3.6, 0.0)
 
 var _aircraft_root: Node3D = null
 var _model_root: Node3D = null
 var _hull_collider: CollisionShape3D = null
 var _prop_left: Node3D = null
 var _prop_right: Node3D = null
-var _prop_disc_mat: StandardMaterial3D = null
 var _gear_root: Node3D = null
 var _strobe_mat: StandardMaterial3D = null
-var _beacon_mat: StandardMaterial3D = null
 var _landing_beam: MeshInstance3D = null
 var _rotodome_pivot: Node3D = null
 var _cockpit_cam_local: Vector3 = Vector3(0.0, 3.48, -10.35)
 var _tail_cam_local: Vector3 = Vector3(0.0, 10.60, 25.50)
+var _obs_parked_blend: float = 1.0
 
 var _game_state: Node = null
 var _atc: AirfieldATCController = null
@@ -162,10 +163,8 @@ func _exit_tree() -> void:
 	_hull_collider = null
 	_prop_left = null
 	_prop_right = null
-	_prop_disc_mat = null
 	_gear_root = null
 	_strobe_mat = null
-	_beacon_mat = null
 	_landing_beam = null
 	_rotodome_pivot = null
 	_telem_dict.clear()
@@ -203,7 +202,8 @@ func set_atc_controller(atc: AirfieldATCController) -> void:
 
 
 func scramble_aewc(emit_radio: bool = true) -> bool:
-	if _atc != null and _atc.airspace_mode == AirfieldATCController.MODE_STORM_HOLD:
+	var storm_hold := (_atc != null and _atc.airspace_mode == AirfieldATCController.MODE_STORM_HOLD) or (_game_state != null and float(_game_state.get("storm_factor")) > 0.60)
+	if storm_hold:
 		if emit_radio:
 			radio_announced.emit("[AEW&C 8904] Tạm hoãn cất cánh cảnh giới: Không phận đang TẠM HOÃN DO BÃO (STOP BAR ĐỎ).")
 		return false
@@ -221,20 +221,92 @@ func scramble_aewc(emit_radio: bool = true) -> bool:
 	return false
 
 
-func recall_to_base() -> bool:
+func recall_to_base(emit_radio: bool = true) -> bool:
 	_manual_scramble = false
 	if _phase == Phase.ON_STATION_ORBIT or _phase == Phase.CLIMB_TO_STATION:
-		_begin_return_to_base(true)
+		_begin_return_to_base(true, emit_radio)
 		return true
 	if _phase == Phase.SPOOL_UP_SCRAMBLE:
 		_set_phase(Phase.PARKED_STAND2)
-		radio_announced.emit("[AEW&C 8904] Hủy lệnh xuất kích -> Tắt máy bảo dưỡng tại Nhà vòm S2.")
+		if emit_radio:
+			radio_announced.emit("[AEW&C 8904] Hủy lệnh xuất kích -> Tắt máy bảo dưỡng tại Nhà vòm S2.")
+		return true
+	if _phase == Phase.TAXI_OUT_RWY09 or (_phase == Phase.HOLD_SHORT and _sub_stage == 0):
+		if _atc != null and is_instance_valid(_atc):
+			_atc.release_runway(CALLSIGN)
+		_has_takeoff_clearance = false
+		_has_landing_clearance = false
+		_waiting_atc = false
+		_speed = 0.0
+		_set_phase(Phase.TAXI_IN_STAND2)
+		_sub_stage = 1
+		if emit_radio:
+			radio_announced.emit("[AEW&C 8904] Hủy lệnh xuất kích trên sân đỗ -> Lăn lùi về Nhà vòm trực chiến S2!")
+		return true
+	if _phase == Phase.HOLD_SHORT:
+		var had_lock := _has_takeoff_clearance
+		_has_takeoff_clearance = false
+		_waiting_atc = false
+		_has_landing_clearance = had_lock
+		_speed = 0.0
+		if _aircraft_root != null and _aircraft_root.position.x >= 136.0:
+			_set_phase(Phase.TAXI_IN_STAND2)
+			_sub_stage = 0 if absf(angle_difference(_cur_yaw, STAND2_YAW)) > 0.12 else 1
+		else:
+			_set_phase(Phase.LANDING_ROLLOUT)
+		if emit_radio:
+			radio_announced.emit("[AEW&C 8904] Hủy lệnh cất cánh ĐB 09 -> Rời đường băng lăn về Nhà vòm S2!")
 		return true
 	return false
 
 
 func trigger_priority_sortie() -> bool:
-	return scramble_aewc()
+	return scramble_aewc(false)
+
+
+func reset_for_new_game() -> void:
+	if _atc != null and is_instance_valid(_atc):
+		_atc.set_aircraft_landing_state(AIRCRAFT_ID, false, false)
+		_atc.release_runway(CALLSIGN)
+	_manual_scramble = false
+	_has_takeoff_clearance = false
+	_has_landing_clearance = false
+	_waiting_atc = false
+	_holding_for_landing = false
+	_clearance_retry_t = 0.0
+	_telem_accum = 0.0
+	_last_shift1_day = -1
+	_last_shift2_day = -1
+	_speed = 0.0
+	_prop_rpm_norm = 0.10
+	_cur_yaw = STAND2_YAW
+	_cur_pitch = 0.0
+	_cur_roll = 0.0
+	_rotodome_angle = 0.0
+	_rotodome_speed = 0.0
+	_orbit_angle = 0.0
+	_hold_orbit_angle = 0.0
+	_obs_parked_blend = 1.0
+	_phase = Phase.PARKED_STAND2
+	_phase_t = 0.0
+	_sub_stage = 0
+	_wp_idx = 0
+	if _aircraft_root != null:
+		_aircraft_root.position = STAND2_POS
+	if _hull_collider != null:
+		_hull_collider.disabled = false
+	if _landing_beam != null:
+		_landing_beam.visible = false
+	if _rotodome_pivot != null:
+		_rotodome_pivot.rotation.y = 0.0
+	_apply_aircraft_pose()
+	_apply_gear_and_rotodome(0.0, true)
+	if _expansion != null and is_instance_valid(_expansion):
+		_expansion.set_stand2_service_active(true)
+		_sync_stand2_marshaller_waving()
+	_push_atc_telemetry()
+	get_aewc_telemetry()
+	flight_phase_changed.emit(get_flight_phase())
 
 
 func get_aircraft_world_pos() -> Vector3:
@@ -321,10 +393,14 @@ func get_observer_camera_transform(mode: String = "tail") -> Transform3D:
 		var look_dir := (target - cam_pos).normalized()
 		return Transform3D(Basis.looking_at(look_dir, up_v), cam_pos)
 
-	# Default: cinematic tail chase camera showcasing spinning EL/W-2090 Rotodome & archipelago below
-	var tail_pos := origin + basis_ortho * _tail_cam_local
+	# Default: unobstructed North front 3/4 view when parked/stationary inside Stand 2 Shelter, smoothly arcing to tail chase when rolling/airborne
+	var s := _obs_parked_blend * _obs_parked_blend * (3.0 - 2.0 * _obs_parked_blend)
+	var arc_x := sin(s * PI) * 14.0
+	var local_cam := _tail_cam_local.lerp(PARKED_OBS_CAM_LOCAL, s) + Vector3(arc_x, 0.0, 0.0)
+	var local_focus := Vector3(0.0, 4.0, -3.0).lerp(PARKED_OBS_FOCUS_LOCAL, s)
+	var tail_pos := origin + basis_ortho * local_cam
 	tail_pos.y = maxf(tail_pos.y, 5.2)
-	var focus_pt := origin + basis_ortho * Vector3(0.0, 4.0, -3.0)
+	var focus_pt := origin + basis_ortho * local_focus
 	var chase_dir := (focus_pt - tail_pos).normalized()
 	return Transform3D(Basis.looking_at(chase_dir, Vector3.UP), tail_pos)
 
@@ -368,6 +444,12 @@ func _process(delta: float) -> void:
 	_apply_aircraft_pose()
 	_apply_gear_and_rotodome(dt, false)
 	_update_props_and_lights(dt)
+
+	var want_parked := 1.0 if (
+		(_phase == Phase.PARKED_STAND2 or _phase == Phase.SPOOL_UP_SCRAMBLE)
+		and _speed < 0.25
+	) else 0.0
+	_obs_parked_blend = move_toward(_obs_parked_blend, want_parked, dt * 0.85)
 
 	_telem_accum += dt
 	if _telem_accum >= 0.25:
@@ -419,11 +501,13 @@ func _start_scramble_sequence(is_manual: bool, emit_radio: bool = true) -> void:
 		radio_announced.emit("[AEW&C 8904] Đến ca trực cảnh báo sớm 360 -> Khởi động tại Nhà vòm S2, chuẩn bị ra ĐB 09!")
 
 
-func _begin_return_to_base(is_manual: bool) -> void:
+func _begin_return_to_base(is_manual: bool, emit_radio: bool = true) -> void:
 	_has_landing_clearance = false
 	_holding_for_landing = false
 	_clearance_retry_t = 0.0
 	_set_phase(Phase.DESCEND_APPROACH)
+	if not emit_radio:
+		return
 	if is_manual:
 		radio_announced.emit("[AEW&C 8904] Nhận lệnh thu hồi sân đỗ -> Rời quỹ đạo 260m, giảm độ cao tiếp cận ĐB 09!")
 	else:
@@ -979,19 +1063,11 @@ func _update_props_and_lights(dt: float) -> void:
 	if _prop_right != null:
 		_prop_right.rotation.z -= spin
 
-	if _prop_disc_mat != null:
-		var blur_a := clampf((_prop_rpm_norm - 0.38) * 0.46, 0.0, 0.26)
-		_prop_disc_mat.albedo_color = Color(0.18, 0.20, 0.22, blur_a)
-
 	# Aviation double-pulse strobe (offset phase slightly from C-295M so airfield looks natural!)
 	if _strobe_mat != null:
 		var cyc := fposmod(_anim_t + 0.48, 1.35)
 		var flash := 1.0 if (cyc < 0.08 or (cyc > 0.16 and cyc < 0.24)) else 0.0
 		_strobe_mat.emission_energy_multiplier = 1.65 + flash * 5.2
-
-	if _beacon_mat != null:
-		var b_pulse := 0.5 + 0.5 * sin(_anim_t * TAU * 1.15 + 1.1)
-		_beacon_mat.emission_energy_multiplier = lerpf(0.45, 4.6, b_pulse * b_pulse)
 
 	# Additive volumetric landing/taxi cone active at dusk/night or storm while moving/flying (0 dynamic lights!)
 	if _landing_beam != null:
@@ -1030,10 +1106,8 @@ func _build_aircraft_visuals() -> void:
 	_model_root = m_res.get("root", null) as Node3D
 	_prop_left = m_res.get("prop_left", null) as Node3D
 	_prop_right = m_res.get("prop_right", null) as Node3D
-	_prop_disc_mat = m_res.get("prop_disc_mat", null) as StandardMaterial3D
 	_gear_root = m_res.get("gear_root", null) as Node3D
 	_strobe_mat = m_res.get("strobe_mat", null) as StandardMaterial3D
-	_beacon_mat = m_res.get("beacon_mat", null) as StandardMaterial3D
 	_landing_beam = m_res.get("landing_beam", null) as MeshInstance3D
 	_rotodome_pivot = m_res.get("rotodome_pivot", null) as Node3D
 	var cc: Variant = m_res.get("cockpit_cam_local", _cockpit_cam_local)

@@ -91,20 +91,21 @@ const MAINLAND_ARC_PTS: Array[Vector3] = [
 
 const HOLD_ORBIT_CENTER := Vector3(-1560.0, 118.0, -646.0)
 const HOLD_ORBIT_RADIUS: float = 320.0
+const PARKED_OBS_CAM_LOCAL := Vector3(13.0, 6.2, -21.0)
+const PARKED_OBS_FOCUS_LOCAL := Vector3(0.0, 3.6, 0.0)
 
 var _aircraft_root: Node3D = null
 var _model_root: Node3D = null
 var _hull_collider: CollisionShape3D = null
 var _prop_left: Node3D = null
 var _prop_right: Node3D = null
-var _prop_disc_mat: StandardMaterial3D = null
 var _gear_root: Node3D = null
 var _strobe_mat: StandardMaterial3D = null
-var _beacon_mat: StandardMaterial3D = null
 var _landing_beam: MeshInstance3D = null
 var _rear_ramp_pivot: Node3D = null
 var _cockpit_cam_local: Vector3 = Vector3(0.0, 3.48, -10.35)
 var _tail_cam_local: Vector3 = Vector3(0.0, 10.60, 25.50)
+var _obs_parked_blend: float = 1.0
 
 var _game_state: Node = null
 var _atc: AirfieldATCController = null
@@ -164,10 +165,8 @@ func _exit_tree() -> void:
 	_hull_collider = null
 	_prop_left = null
 	_prop_right = null
-	_prop_disc_mat = null
 	_gear_root = null
 	_strobe_mat = null
-	_beacon_mat = null
 	_landing_beam = null
 	_rear_ramp_pivot = null
 
@@ -204,7 +203,8 @@ func set_atc_controller(atc: AirfieldATCController) -> void:
 
 
 func dispatch_supply_flight(is_medevac: bool = false, emit_radio: bool = true) -> bool:
-	if _atc != null and _atc.airspace_mode == AirfieldATCController.MODE_STORM_HOLD:
+	var storm_hold := (_atc != null and _atc.airspace_mode == AirfieldATCController.MODE_STORM_HOLD) or (_game_state != null and float(_game_state.get("storm_factor")) > 0.60)
+	if storm_hold:
 		if emit_radio:
 			radio_announced.emit("[C-295M 8901] Tạm hoãn cất cánh: Không phận đang TẠM HOÃN DO BÃO (STOP BAR ĐỎ).")
 		return false
@@ -234,7 +234,8 @@ func dispatch_medevac_flight(emit_radio: bool = true) -> bool:
 	if _phase == Phase.PARKED_STAND1:
 		return dispatch_supply_flight(true, emit_radio)
 	if _phase == Phase.CARGO_DELIVERED:
-		if _atc != null and _atc.airspace_mode == AirfieldATCController.MODE_STORM_HOLD:
+		var storm_hold_m := (_atc != null and _atc.airspace_mode == AirfieldATCController.MODE_STORM_HOLD) or (_game_state != null and float(_game_state.get("storm_factor")) > 0.60)
+		if storm_hold_m:
 			if emit_radio:
 				radio_announced.emit("[C-295M 8901] Tạm hoãn cất cánh MEDEVAC: Không phận đang TẠM HOÃN DO BÃO (STOP BAR ĐỎ).")
 			return false
@@ -261,8 +262,49 @@ func dispatch_medevac_flight(emit_radio: bool = true) -> bool:
 	return true
 
 
-func force_recon_sortie() -> void:
-	dispatch_supply_flight(false)
+func force_recon_sortie() -> bool:
+	return dispatch_supply_flight(false, false)
+
+
+func reset_for_new_game() -> void:
+	if _atc != null and is_instance_valid(_atc):
+		_atc.set_aircraft_landing_state(AIRCRAFT_ID, false, false)
+		_atc.release_runway(CALLSIGN)
+	_is_medevac = false
+	_has_takeoff_clearance = false
+	_has_landing_clearance = false
+	_waiting_atc = false
+	_holding_for_landing = false
+	_hold_orbit_angle = 0.0
+	_inbound_announced = false
+	_clearance_retry_t = 0.0
+	_telem_accum = 0.0
+	_last_morning_sortie_day = -1
+	_last_afternoon_sortie_day = -1
+	_speed = 0.0
+	_prop_rpm_norm = 0.12
+	_cur_yaw = STAND1_YAW
+	_cur_pitch = 0.0
+	_cur_roll = 0.0
+	_obs_parked_blend = 1.0
+	_phase = Phase.PARKED_STAND1
+	_phase_t = 0.0
+	_sub_stage = 0
+	_wp_idx = 0
+	if _aircraft_root != null:
+		_aircraft_root.position = STAND1_POS
+	if _hull_collider != null:
+		_hull_collider.disabled = false
+	if _landing_beam != null:
+		_landing_beam.visible = false
+	_apply_aircraft_pose()
+	_apply_ramp_and_gear(0.0, true)
+	if _expansion != null and is_instance_valid(_expansion):
+		_expansion.set_stand1_service_active(true)
+		_sync_stand1_marshaller_waving()
+	_sync_atc_mission_label()
+	_push_atc_telemetry()
+	flight_phase_changed.emit(get_flight_phase())
 
 
 func get_aircraft_world_pos() -> Vector3:
@@ -333,10 +375,14 @@ func get_observer_camera_transform(mode: String = "tail") -> Transform3D:
 		var look_dir := (target - cam_pos).normalized()
 		return Transform3D(Basis.looking_at(look_dir, up_v), cam_pos)
 
-	# Default: cinematic tail chase camera with horizon stabilization & tarmac safety clamp
-	var tail_pos := origin + basis_ortho * _tail_cam_local
+	# Default: unobstructed North front 3/4 view when parked/stationary at Stand 1, smoothly arcing to tail chase when rolling/airborne
+	var s := _obs_parked_blend * _obs_parked_blend * (3.0 - 2.0 * _obs_parked_blend)
+	var arc_x := sin(s * PI) * 14.0
+	var local_cam := _tail_cam_local.lerp(PARKED_OBS_CAM_LOCAL, s) + Vector3(arc_x, 0.0, 0.0)
+	var local_focus := Vector3(0.0, 3.2, -4.0).lerp(PARKED_OBS_FOCUS_LOCAL, s)
+	var tail_pos := origin + basis_ortho * local_cam
 	tail_pos.y = maxf(tail_pos.y, 5.0)
-	var focus_pt := origin + basis_ortho * Vector3(0.0, 3.2, -4.0)
+	var focus_pt := origin + basis_ortho * local_focus
 	var chase_dir := (focus_pt - tail_pos).normalized()
 	return Transform3D(Basis.looking_at(chase_dir, Vector3.UP), tail_pos)
 
@@ -378,6 +424,12 @@ func _process(delta: float) -> void:
 	_apply_aircraft_pose()
 	_apply_ramp_and_gear(dt, false)
 	_update_props_and_lights(dt)
+
+	var want_parked := 1.0 if (
+		(_phase == Phase.PARKED_STAND1 or _phase == Phase.CLOSE_RAMP_START or _phase == Phase.CARGO_DELIVERED)
+		and _speed < 0.25
+	) else 0.0
+	_obs_parked_blend = move_toward(_obs_parked_blend, want_parked, dt * 0.85)
 
 	_telem_accum += dt
 	if _telem_accum >= 0.25:
@@ -946,19 +998,11 @@ func _update_props_and_lights(dt: float) -> void:
 	if _prop_right != null:
 		_prop_right.rotation.z -= spin
 
-	if _prop_disc_mat != null:
-		var blur_a := clampf((_prop_rpm_norm - 0.38) * 0.46, 0.0, 0.26)
-		_prop_disc_mat.albedo_color = Color(0.18, 0.20, 0.22, blur_a)
-
 	# Aviation double-pulse strobe (baseline >= 1.65 keeps port red & starboard green nav bulbs crisp!)
 	if _strobe_mat != null:
 		var cyc := fposmod(_anim_t, 1.35)
 		var flash := 1.0 if (cyc < 0.08 or (cyc > 0.16 and cyc < 0.24)) else 0.0
 		_strobe_mat.emission_energy_multiplier = 1.65 + flash * 5.2
-
-	if _beacon_mat != null:
-		var b_pulse := 0.5 + 0.5 * sin(_anim_t * TAU * 1.15)
-		_beacon_mat.emission_energy_multiplier = lerpf(0.45, 4.6, b_pulse * b_pulse)
 
 	# Additive volumetric landing/taxi cone active at dusk/night or storm while moving/flying (0 dynamic lights!)
 	if _landing_beam != null:
@@ -997,10 +1041,8 @@ func _build_aircraft_visuals() -> void:
 	_model_root = m_res.get("root", null) as Node3D
 	_prop_left = m_res.get("prop_left", null) as Node3D
 	_prop_right = m_res.get("prop_right", null) as Node3D
-	_prop_disc_mat = m_res.get("prop_disc_mat", null) as StandardMaterial3D
 	_gear_root = m_res.get("gear_root", null) as Node3D
 	_strobe_mat = m_res.get("strobe_mat", null) as StandardMaterial3D
-	_beacon_mat = m_res.get("beacon_mat", null) as StandardMaterial3D
 	_landing_beam = m_res.get("landing_beam", null) as MeshInstance3D
 	_rear_ramp_pivot = m_res.get("rear_ramp_pivot", null) as Node3D
 	var cc: Variant = m_res.get("cockpit_cam_local", _cockpit_cam_local)

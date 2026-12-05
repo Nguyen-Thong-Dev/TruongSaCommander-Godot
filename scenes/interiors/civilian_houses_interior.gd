@@ -145,7 +145,7 @@ class VTV1ScreenCanvas extends Control:
 	var clock_str: String = "06:45"
 	var weather_label: String = "Biển lặng"
 	var weather_temp: String = "29°C · Gió ĐB cấp 4"
-	var ticker_text: String = "THỜI SỰ VTV1  •  QUẦN ĐẢO TRƯỜNG SA VỮNG CHẮC NƠI ĐẦU SÓNG  •  TÀU HQ-561 CẬP CẢNG ĐẤT LIỀN AN TOÀN  •  QUÂN DÂN TRÊN ĐẢO ĐOÀN KẾT, PHẤN KHỞI VƯƠN KHƠI BÁM BIỂN  •  "
+	var ticker_text: String = "THỜI SỰ VTV1  •  QUẦN ĐẢO TRƯỜNG SA VỮNG CHẮC NƠI ĐẦU SÓNG  •  TÀU HQ-571 CẬP CẢNG ĐẤT LIỀN AN TOÀN  •  QUÂN DÂN TRÊN ĐẢO ĐOÀN KẾT, PHẤN KHỞI VƯƠN KHƠI BÁM BIỂN  •  "
 
 	func _draw() -> void:
 		var w := size.x

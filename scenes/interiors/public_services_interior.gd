@@ -496,18 +496,25 @@ func _handle_medevac_air_transfer() -> Dictionary:
 			result["medevac_stage"] = int(ev_res.get("stage", 2))
 
 	# Fallback direct dispatch to C-295M 8901 if still parked at Stand 1 (e.g. if main_world has not connected medevac_dispatch_requested yet)
+	var storm_f := float(_game_state.get("storm_factor")) if _game_state != null else (GameState.storm_factor if GameState != null else 0.0)
 	var storm_hold := (
-		_atc_ref != null
-		and is_instance_valid(_atc_ref)
-		and _atc_ref.has_method("get_airspace_mode_short_vi")
-		and str(_atc_ref.call("get_airspace_mode_short_vi")) == "HOÃN BÃO"
+		storm_f > 0.60
+		or (
+			_atc_ref != null
+			and is_instance_valid(_atc_ref)
+			and _atc_ref.has_method("get_airspace_mode_short_vi")
+			and str(_atc_ref.call("get_airspace_mode_short_vi")) == "HOÃN BÃO"
+		)
 	)
 	var c295_phase := ""
 	if _c295_ref != null and is_instance_valid(_c295_ref):
 		var c295_phase_id_v: Variant = _c295_ref.get("_phase")
 		var c295_parked := (c295_phase_id_v is int and int(c295_phase_id_v) == 0)
-		if (not dispatched_via_signal or c295_parked) and not storm_hold and _c295_ref.has_method("dispatch_supply_flight"):
-			_c295_ref.call("dispatch_supply_flight", true)
+		if (not dispatched_via_signal or c295_parked) and not storm_hold:
+			if _c295_ref.has_method("dispatch_medevac_flight"):
+				_c295_ref.call("dispatch_medevac_flight", false)
+			elif _c295_ref.has_method("dispatch_supply_flight"):
+				_c295_ref.call("dispatch_supply_flight", true, false)
 		if _c295_ref.has_method("get_flight_phase"):
 			c295_phase = str(_c295_ref.call("get_flight_phase"))
 

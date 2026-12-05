@@ -53,6 +53,15 @@ var _airfield_uav: Node = null
 var _landing_rwy09_id: String = ""
 var _landing_rwy27_id: String = ""
 
+## Pre-allocated zero-alloc scratch dictionary for UAV-01 polling via fill_uav01_c4isr_unit()
+var _uav01_poll_scratch: Dictionary = {
+	"pos": Vector3(-116.0, 2.52, -274.5),
+	"alt_m": 0.0,
+	"knots": 0.0,
+	"active": false,
+	"status": "STANDBY",
+}
+
 
 func _ready() -> void:
 	add_to_group("airfield_atc_controller")
@@ -75,6 +84,26 @@ func _exit_tree() -> void:
 	runway_lock_purpose = ""
 	_landing_rwy09_id = ""
 	_landing_rwy27_id = ""
+	_uav01_poll_scratch.clear()
+
+
+func reset_for_new_game() -> void:
+	runway_locked_by = ""
+	runway_lock_purpose = ""
+	_runway_lock_timer = 0.0
+	_runway_queue.clear()
+	_landing_rwy09_id = ""
+	_landing_rwy27_id = ""
+	_user_airspace_mode = MODE_CIVIL_MILITARY
+	_storm_hold_active = false
+	airspace_mode = MODE_CIVIL_MILITARY
+	runway_lights_override = false
+	_poll_accum = 0.0
+	runway_lock_changed.emit("")
+	airspace_mode_changed.emit(airspace_mode)
+	runway_lights_override_changed.emit(false)
+	_sync_storm_hold_state(false)
+	_poll_bound_aircraft()
 
 
 func _process(delta: float) -> void:
@@ -438,13 +467,19 @@ func dispatch_priority_sortie(aircraft_id: String) -> bool:
 		cs = str((_fleet_records[aid] as Dictionary).get("callsign", cs))
 
 	if target_node.has_method("force_recon_sortie"):
-		target_node.call("force_recon_sortie")
-		atc_clearance_issued.emit("[ATC 09/27] Đã cấp lệnh CẤT CÁNH KHẨN cho %s -> Kiểm tra ĐB 09!" % cs)
-		return true
+		var res_v: Variant = target_node.call("force_recon_sortie")
+		var ok_r := true if res_v == null else bool(res_v)
+		if ok_r:
+			atc_clearance_issued.emit("[ATC 09/27] Đã cấp lệnh CẤT CÁNH KHẨN cho %s -> Kiểm tra ĐB 09!" % cs)
+		else:
+			atc_clearance_issued.emit("[ATC 09/27] %s hiện đang thực hiện nhiệm vụ hoặc chưa sẵn sàng cất cánh." % cs)
+		return ok_r
 	if target_node.has_method("trigger_priority_sortie"):
 		var ok := bool(target_node.call("trigger_priority_sortie"))
 		if ok:
 			atc_clearance_issued.emit("[ATC 09/27] Đã cấp lệnh CẤT CÁNH KHẨN cho %s!" % cs)
+		else:
+			atc_clearance_issued.emit("[ATC 09/27] %s hiện đang thực hiện nhiệm vụ trên không hoặc chưa sẵn sàng." % cs)
 		return ok
 	if target_node.has_method("trigger_supply_sortie_now"):
 		var ok2 := bool(target_node.call("trigger_supply_sortie_now"))
@@ -643,16 +678,15 @@ func _poll_bound_aircraft() -> void:
 		var ec_stand := "AIR" if ec_alt > 3.5 else ("DK1/15" if ec_pos.z > 600.0 else "PAD-E1")
 		update_aircraft_status("ec225", ec_lbl, ec_stand, ec_pos, ec_alt, ec_kts)
 
-	# UAV-01 Reconnaissance Drone
-	if _airfield_uav != null and is_instance_valid(_airfield_uav) and _airfield_uav.has_method("get_uav01_telemetry"):
-		var uav_tel_v: Variant = _airfield_uav.call("get_uav01_telemetry")
-		if uav_tel_v is Dictionary:
-			var uav_tel := uav_tel_v as Dictionary
-			var uav_active := bool(uav_tel.get("active", false))
-			var uav_pos: Vector3 = uav_tel.get("pos", Vector3(-116.0, 2.52, -274.5)) as Vector3
-			var uav_alt := float(uav_tel.get("altitude_m", 0.0))
-			var uav_kmh := float(uav_tel.get("speed_kmh", 0.0))
-			var uav_mode := str(uav_tel.get("mode", "STANDBY"))
+	# UAV-01 Reconnaissance Drone (zero-alloc in-place fill!)
+	if _airfield_uav != null and is_instance_valid(_airfield_uav):
+		if _airfield_uav.has_method("fill_uav01_c4isr_unit"):
+			_airfield_uav.call("fill_uav01_c4isr_unit", _uav01_poll_scratch)
+			var uav_active := bool(_uav01_poll_scratch.get("active", false))
+			var uav_pos: Vector3 = _uav01_poll_scratch.get("pos", Vector3(-116.0, 2.52, -274.5)) as Vector3
+			var uav_alt := float(_uav01_poll_scratch.get("alt_m", 0.0))
+			var uav_kts := float(_uav01_poll_scratch.get("knots", 0.0))
+			var uav_mode := str(_uav01_poll_scratch.get("status", "STANDBY"))
 			var uav_phase := "Trực sẵn sàng"
 			if uav_active:
 				if uav_mode == "MANUAL":
@@ -661,7 +695,25 @@ func _poll_bound_aircraft() -> void:
 					uav_phase = "Quay về quỹ đạo"
 				else:
 					uav_phase = "Tuần tra biển đảo"
-			update_aircraft_status("uav01", uav_phase, "AIR" if uav_active else "UAV-H1", uav_pos, uav_alt, uav_kmh * 0.539957)
+			update_aircraft_status("uav01", uav_phase, "AIR" if uav_active else "UAV-H1", uav_pos, uav_alt, uav_kts)
+		elif _airfield_uav.has_method("get_uav01_telemetry"):
+			var uav_tel_v: Variant = _airfield_uav.call("get_uav01_telemetry")
+			if uav_tel_v is Dictionary:
+				var uav_tel := uav_tel_v as Dictionary
+				var uav_active := bool(uav_tel.get("active", false))
+				var uav_pos: Vector3 = uav_tel.get("pos", Vector3(-116.0, 2.52, -274.5)) as Vector3
+				var uav_alt := float(uav_tel.get("altitude_m", 0.0))
+				var uav_kmh := float(uav_tel.get("speed_kmh", 0.0))
+				var uav_mode := str(uav_tel.get("mode", "STANDBY"))
+				var uav_phase := "Trực sẵn sàng"
+				if uav_active:
+					if uav_mode == "MANUAL":
+						uav_phase = "Điều khiển tay"
+					elif uav_mode == "RTH":
+						uav_phase = "Quay về quỹ đạo"
+					else:
+						uav_phase = "Tuần tra biển đảo"
+				update_aircraft_status("uav01", uav_phase, "AIR" if uav_active else "UAV-H1", uav_pos, uav_alt, uav_kmh * 0.539957)
 
 
 func _refresh_derived_status(rec: Dictionary) -> void:
@@ -699,13 +751,28 @@ func _refresh_derived_status(rec: Dictionary) -> void:
 
 func _is_military_callsign(cs: String) -> bool:
 	var up := cs.to_upper()
-	if up.contains("CASA") or up.contains("C-295") or up.contains("C295") or up.contains("AEW") or up.contains("EC-225") or up.contains("VN-8618") or up.contains("UAV"):
+	# Priority military combat/recon/SAR/MEDEVAC flights cleared during MODE_MILITARY_LOCKDOWN
+	if up.contains("AEW") or up.contains("CASA") or up.contains("UAV") or up.contains("EC-225") or up.contains("EC225") or up.contains("MEDEVAC"):
 		return true
+	# Routine resupply helicopter VN-8618 held during MODE_MILITARY_LOCKDOWN
+	if up.contains("VN-8618") or up.contains("VN8618"):
+		return false
+	# Routine C-295M transport held during MODE_MILITARY_LOCKDOWN unless operating urgent MEDEVAC mission
+	if up.contains("C-295") or up.contains("C295") or up.contains("8901"):
+		var c295_node: Node = _aircraft_nodes.get("c295m", null) as Node
+		if c295_node != null and is_instance_valid(c295_node) and c295_node.has_method("is_medevac_mission"):
+			return bool(c295_node.call("is_medevac_mission"))
+		if _fleet_records.has("c295m"):
+			return str((_fleet_records["c295m"] as Dictionary).get("mission_vi", "")).to_upper().contains("MEDEVAC")
+		return false
 	for aid in _fleet_order:
 		var rec: Dictionary = _fleet_records.get(aid, {}) as Dictionary
 		if str(rec.get("callsign", "")).to_upper() == up:
-			return str(rec.get("role", "MILITARY")).to_upper() != "CIVIL"
-	return true
+			var role := str(rec.get("role", "MILITARY")).to_upper()
+			if role == "CIVIL" or role == "TRANSPORT":
+				return str(rec.get("mission_vi", "")).to_upper().contains("MEDEVAC")
+			return true
+	return false
 
 
 func _enqueue_unique(callsign: String, purpose: String, priority: int) -> void:

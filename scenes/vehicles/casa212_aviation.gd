@@ -214,9 +214,9 @@ func get_airspeed_knots() -> float:
 	return _speed * 1.94384
 
 
-func force_recon_sortie() -> void:
+func force_recon_sortie() -> bool:
 	if _atc != null and _atc.airspace_mode == AirfieldATCController.MODE_STORM_HOLD:
-		return
+		return false
 	if _game_state != null and _game_state.has_method("trigger_radar_long_scan"):
 		_game_state.call("trigger_radar_long_scan", 60.0)
 	if _phase == Phase.PARKED_APRON or _phase == Phase.TAXI_TO_APRON:
@@ -228,6 +228,8 @@ func force_recon_sortie() -> void:
 		_clearance_retry_t = 0.0
 		_set_phase(Phase.TAXI_TO_RWY09)
 		_wp_idx = 1
+		return true
+	return false
 
 
 func _set_phase(next_phase: Phase) -> void:

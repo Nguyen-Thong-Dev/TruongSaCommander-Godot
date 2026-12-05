@@ -314,6 +314,7 @@ func _init_preallocated_pools() -> void:
 		"ground_radar_range_m": GROUND_RADAR_RANGE_M,
 		"aewc_range_advantage": 1.0,
 		"atc_mode": AirfieldATCController.MODE_CIVIL_MILITARY,
+		"user_airspace_mode": AirfieldATCController.MODE_CIVIL_MILITARY,
 		"atc_mode_short": "DÂN SỰ - QS",
 		"runway_status": "TRỐNG · THÔNG THOÁNG",
 		"friendly_units": _friendly_units,
@@ -639,10 +640,12 @@ func _refresh_c4isr_snapshot(step_dt: float) -> void:
 
 	# 4. Sync ATC state
 	var atc_mode := AirfieldATCController.MODE_CIVIL_MILITARY
+	var user_atc_mode := AirfieldATCController.MODE_CIVIL_MILITARY
 	var atc_short := "DÂN SỰ - QS"
 	var rwy_status := "TRỐNG · THÔNG THOÁNG"
 	if _atc_ref != null and is_instance_valid(_atc_ref):
 		atc_mode = _atc_ref.airspace_mode
+		user_atc_mode = _atc_ref.get_user_airspace_mode()
 		atc_short = _atc_ref.get_airspace_mode_short_vi()
 		rwy_status = _atc_ref.get_runway_status_vi()
 
@@ -683,6 +686,7 @@ func _refresh_c4isr_snapshot(step_dt: float) -> void:
 	_snapshot["ground_radar_range_m"] = ground_rng
 	_snapshot["aewc_range_advantage"] = eff_rng / maxf(GROUND_RADAR_RANGE_M, 1.0)
 	_snapshot["atc_mode"] = atc_mode
+	_snapshot["user_airspace_mode"] = user_atc_mode
 	_snapshot["atc_mode_short"] = atc_short
 	_snapshot["runway_status"] = rwy_status
 	_snapshot["friendly_air_count"] = air_cnt
@@ -1569,6 +1573,9 @@ func _write_hq_packet_in_place(pkt_id: String, clock_s: String, tr: Dictionary, 
 func _on_missile_impacted(system_type: String, hit_target: bool, impact_pos: Vector3, _summary: String) -> void:
 	if not hit_target:
 		return
+	if _missile_sim_ref != null and is_instance_valid(_missile_sim_ref) and _missile_sim_ref.has_method("is_last_impact_c4isr_target"):
+		if not bool(_missile_sim_ref.call("is_last_impact_c4isr_target", system_type)):
+			return
 	var target_action := "handoff_s400" if system_type == "s400" else "handoff_bastion"
 	for i: int in range(_track_pool.size()):
 		var tr: Dictionary = _track_pool[i]
@@ -1590,6 +1597,12 @@ func _on_missile_impacted(system_type: String, hit_target: bool, impact_pos: Vec
 func _retire_track_cleanly(tr: Dictionary, neutralized: bool) -> void:
 	var tid := str(tr["id"])
 	var cs := str(tr["callsign"])
+	var assigned_act := str(tr["assigned_action"])
+	if not neutralized and _missile_sim_ref != null and is_instance_valid(_missile_sim_ref):
+		if assigned_act == "handoff_s400" and _missile_sim_ref.has_method("despawn_c4isr_air_target"):
+			_missile_sim_ref.call("despawn_c4isr_air_target")
+		elif assigned_act == "handoff_bastion" and _missile_sim_ref.has_method("despawn_c4isr_sea_target"):
+			_missile_sim_ref.call("despawn_c4isr_sea_target")
 	if bool(_latest_hq_packet["has_packet"]) and str(_latest_hq_packet["track_id"]) == tid:
 		if not bool(_latest_hq_packet["resolved"]):
 			_latest_hq_packet["resolved"] = true
@@ -1628,7 +1641,7 @@ func _acquire_free_track_slot() -> Dictionary:
 		if a > max_age:
 			max_age = a
 			oldest_idx = i
-	_clear_track_slot(_track_pool[oldest_idx])
+	_retire_track_cleanly(_track_pool[oldest_idx], false)
 	return _track_pool[oldest_idx]
 
 
@@ -1894,7 +1907,11 @@ func _update_pooled_sea_bogey_visual(active: bool, pos: Vector3, heading_deg: fl
 	if _sea_bogey_mi == null or not is_instance_valid(_sea_bogey_mi):
 		return
 	var hide_indoors := false
-	if _interior_mgr != null and bool(_interior_mgr.get("is_inside_interior")):
+	if (
+		_interior_mgr != null
+		and bool(_interior_mgr.get("is_inside_interior"))
+		and not (_interior_mgr.has_method("is_external_uav_pilot_view_active") and bool(_interior_mgr.call("is_external_uav_pilot_view_active")))
+	):
 		var bid := str(_interior_mgr.get("current_building_id"))
 		if bid != "uav_ops" and bid != "bastion_ops" and bid != "s400_ops_nw" and bid != "s400_ops_ne" and bid != "commander_home":
 			hide_indoors = true

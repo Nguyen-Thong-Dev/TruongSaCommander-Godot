@@ -3,7 +3,7 @@ extends Node3D
 ## Wave 5 Main World Orchestrator:
 ## - Single DirectionalLight3D + Atmospheric Sky + Dynamic Deep-Abyss Underwater Fog (0..250m)
 ## - Hardware ArrayOccluder3D across Truong Sa Island, 3 Ports, Brigade 147, Commander Residence & DK1/15
-## - 26 Walkable Isolated Interiors via InteriorManager (0 LightmapGI) + 84 Living Island NPCs + 5 DK1/15 Soldiers
+## - 27 Walkable Isolated Interiors via InteriorManager (0 LightmapGI) + 84 Living Island NPCs + 5 DK1/15 Soldiers
 ## - Open Ocean Archipelago (Song Tu Tay, Sinh Ton, Nam Yet, Coral Reef, 250m Abyss Wreck, Blue Whale/Dolphins/Manta/Seagulls)
 ## - Cleanly Separated GTA HUDs: ExplorationHUD (>90% open), VehicleHUD (Jeep/CQ-01/EC-225), SubmarineHUD (SSN-189 ONLY!)
 ## - 5-Tab CommanderTablet + IslandCommandManager (5 Garrison Orders + 5 Fleet/Aviation Missions) + Photo Album (user://photos/)
@@ -1801,13 +1801,20 @@ func _on_combat_alert_changed(active: bool, source_name: String) -> void:
 	if _aewc_bunker_exterior != null and is_instance_valid(_aewc_bunker_exterior):
 		_aewc_bunker_exterior.set_alert_mode(active)
 	if active:
+		var aewc_launched := false
 		if _c295_aewc != null and is_instance_valid(_c295_aewc):
-			_c295_aewc.scramble_aewc()
+			aewc_launched = _c295_aewc.scramble_aewc(false)
 		if AudioManager != null:
 			AudioManager.play_alert_siren()
 		if IslandLifeEvents != null:
 			IslandLifeEvents.unlock_diary("d25")
-		_hud.show_toast("[CHỈ HUY] BÁO ĐỘNG SSCĐ (%s): Nâng bệ phóng S-400 & Bastion-P 90° · AEW&C 8904 xuất kích cảnh giới!" % source_name)
+		var aewc_storm_hold := (
+			_atc_controller != null
+			and is_instance_valid(_atc_controller)
+			and _atc_controller.airspace_mode == AirfieldATCController.MODE_STORM_HOLD
+		) or GameState.storm_factor > 0.60
+		var aewc_note := "AEW&C 8904 xuất kích cảnh giới!" if aewc_launched else ("AEW&C 8904 trực chiến Nhà vòm S2 (Hoãn Bão)!" if aewc_storm_hold else "AEW&C 8904 duy trì trực cảnh giới!")
+		_hud.show_toast("[CHỈ HUY] BÁO ĐỘNG SSCĐ (%s): Nâng bệ phóng S-400 & Bastion-P 90° · %s" % [source_name, aewc_note])
 	else:
 		_hud.show_toast("Kết thúc báo động SSCĐ · Các trận địa trở về trực ban.")
 
@@ -2309,7 +2316,7 @@ func _process_room_interact_result(res: Dictionary, action_id: String = "") -> v
 				AudioManager.play_ui_click()
 	if action_id == "terminal_dispatch_supply" and not bool(res.get("c295_dispatched", false)):
 		if _c295_transport != null and is_instance_valid(_c295_transport):
-			_c295_transport.dispatch_supply_flight(false)
+			_c295_transport.dispatch_supply_flight(false, false)
 	elif action_id == "terminal_medevac_desk" and not bool(res.get("c295_dispatched", false)):
 		if _c295_transport != null and is_instance_valid(_c295_transport):
 			if _c295_transport.has_method("dispatch_medevac_flight"):
@@ -4033,8 +4040,19 @@ func _cleanup_v604_active_systems(reset_world_objects: bool = false) -> void:
 	GameState.modal_open = false
 	if _missile_sim != null and is_instance_valid(_missile_sim):
 		_missile_sim.reset_active_engagements(reset_world_objects)
-	if reset_world_objects and _c4isr_network != null and is_instance_valid(_c4isr_network):
-		_c4isr_network.reset_network()
+	if reset_world_objects:
+		if _atc_controller != null and is_instance_valid(_atc_controller):
+			_atc_controller.reset_for_new_game()
+		if _c295_transport != null and is_instance_valid(_c295_transport):
+			_c295_transport.reset_for_new_game()
+		if _c295_aewc != null and is_instance_valid(_c295_aewc):
+			_c295_aewc.reset_for_new_game()
+		if _airfield_expansion != null and is_instance_valid(_airfield_expansion):
+			_airfield_expansion.set_alert_mode(false)
+		if _aewc_bunker_exterior != null and is_instance_valid(_aewc_bunker_exterior):
+			_aewc_bunker_exterior.set_alert_mode(false)
+		if _c4isr_network != null and is_instance_valid(_c4isr_network):
+			_c4isr_network.reset_network()
 	if not _active_aerial_mode.is_empty():
 		exit_active_aerial_mode(true)
 	_drone_carrier_vehicle = null

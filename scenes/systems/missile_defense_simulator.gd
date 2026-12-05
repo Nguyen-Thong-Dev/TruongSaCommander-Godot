@@ -544,6 +544,27 @@ func mark_c4isr_impact_announced() -> void:
 	_c4isr_impact_announced = true
 
 
+func is_last_impact_c4isr_target(system_type: String) -> bool:
+	if system_type == "s400":
+		return _drone_route == "c4isr" and _drone_state != DroneState.INACTIVE
+	if system_type == "bastion":
+		return _barge_is_c4isr and _barge_state != BargeState.INACTIVE
+	return false
+
+
+func despawn_c4isr_air_target() -> void:
+	if _drone_state != DroneState.INACTIVE and _drone_route == "c4isr":
+		despawn_target_drone()
+
+
+func despawn_c4isr_sea_target() -> void:
+	if _barge_state != BargeState.INACTIVE and _barge_is_c4isr:
+		var was_locked_barge := _bastion_lock_is_barge
+		despawn_target_barge()
+		if was_locked_barge:
+			_bastion_locked = false
+
+
 func fill_c4isr_defense_status(out_status: Dictionary, out_missiles_pos: Array[Vector3]) -> void:
 	out_missiles_pos.clear()
 	out_status["elev_s400_nw"] = get_site_elevation_deg("s400_nw")

@@ -2153,7 +2153,9 @@ func open_modal(modal_id: String, context: Dictionary = {}) -> void:
 				var net := _get_c4isr_network()
 				if net != null:
 					var snap_c4 := net.get_c4isr_snapshot()
-					var cur_m := str(snap_c4.get("atc_mode", AirfieldATCController.MODE_CIVIL_MILITARY))
+					var cur_m := str(snap_c4.get("user_airspace_mode", snap_c4.get("atc_mode", AirfieldATCController.MODE_CIVIL_MILITARY)))
+					if _atc_ref != null and is_instance_valid(_atc_ref):
+						cur_m = _atc_ref.get_user_airspace_mode()
 					var cmd := "unlock_atc" if cur_m == AirfieldATCController.MODE_MILITARY_LOCKDOWN else "lockdown_atc"
 					net.approve_hq_response("", cmd)
 					_refresh_hq_c4isr_modal()
@@ -2454,12 +2456,23 @@ func _refresh_hq_c4isr_modal() -> void:
 		]
 
 	if _hq_c4_btn_atc != null:
-		var cur_m := str(snap.get("atc_mode", AirfieldATCController.MODE_CIVIL_MILITARY))
+		var cur_m := str(snap.get("user_airspace_mode", snap.get("atc_mode", AirfieldATCController.MODE_CIVIL_MILITARY)))
+		if _atc_ref != null and is_instance_valid(_atc_ref):
+			cur_m = _atc_ref.get_user_airspace_mode()
+		var in_storm := str(snap.get("atc_mode", "")) == AirfieldATCController.MODE_STORM_HOLD
 		if cur_m == AirfieldATCController.MODE_MILITARY_LOCKDOWN:
-			_hq_c4_btn_atc.text = "Mở Khóa Không Phận ATC (Phong Tỏa QS -> Dân Sự - Quân Sự)"
+			_hq_c4_btn_atc.text = (
+				"Mở Khóa Không Phận ATC (Chờ sau bão: Phong Tỏa QS -> Dân Sự - QS)"
+				if in_storm
+				else "Mở Khóa Không Phận ATC (Phong Tỏa QS -> Dân Sự - Quân Sự)"
+			)
 			UIIcons.apply_button_icon(_hq_c4_btn_atc, "shield", 18, Color(0.45, 0.98, 0.72))
 		else:
-			_hq_c4_btn_atc.text = "Phong Tỏa Không Phận ATC (Dân Sự - QS -> Phong Tỏa Quân Sự)"
+			_hq_c4_btn_atc.text = (
+				"Phong Tỏa Không Phận ATC (Chờ sau bão: Dân Sự - QS -> Phong Tỏa QS)"
+				if in_storm
+				else "Phong Tỏa Không Phận ATC (Dân Sự - QS -> Phong Tỏa Quân Sự)"
+			)
 			UIIcons.apply_button_icon(_hq_c4_btn_atc, "warning", 18, Color(1.0, 0.80, 0.30))
 
 	if _hq_c4_btn_civil != null:

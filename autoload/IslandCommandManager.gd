@@ -420,24 +420,39 @@ func issue_fleet_order(unit_id: String, mission_id: String) -> String:
 				msg = "[KHÔNG QUÂN HẢI QUÂN] Trực thăng tiếp tế VN-8618 chưa sẵn sàng nhận lệnh."
 		"c295m":
 			if _c295_transport != null and is_instance_valid(_c295_transport) and _c295_transport.has_method("dispatch_supply_flight"):
+				var c295_storm_hold := (GameState != null and GameState.storm_factor > 0.60)
+				if not c295_storm_hold:
+					var tree_m := get_tree()
+					if tree_m != null:
+						var atc_m := tree_m.get_first_node_in_group("airfield_atc_controller")
+						if atc_m != null and str(atc_m.get("airspace_mode")) == AirfieldATCController.MODE_STORM_HOLD:
+							c295_storm_hold = true
 				match mission_id:
 					"medevac_flight":
-						var started_med := bool(_c295_transport.call("dispatch_supply_flight", true))
+						var started_med := false
+						if _c295_transport.has_method("dispatch_medevac_flight"):
+							started_med = bool(_c295_transport.call("dispatch_medevac_flight", false))
+						else:
+							started_med = bool(_c295_transport.call("dispatch_supply_flight", true, false))
 						if started_med:
 							play_sonar_ping()
 							if GameState != null:
 								GameState.add_morale(3.0)
 							msg = "[KHÔNG QUÂN] Vận tải C-295M (8901): Lệnh xuất kích chuyến bay cấp cứu MEDEVAC khẩn cấp!"
+						elif c295_storm_hold:
+							msg = "[KHÔNG QUÂN] Tạm hoãn cất cánh MEDEVAC C-295M (8901): Không phận đang TẠM HOÃN DO BÃO (STOP BAR ĐỎ)!"
 						else:
 							var cur_ph_m := str(_c295_transport.call("get_flight_phase")) if _c295_transport.has_method("get_flight_phase") else "Đang thực hiện nhiệm vụ"
 							msg = "[KHÔNG QUÂN] C-295M (8901) hiện đang thực hiện nhiệm vụ bay (%s)!" % cur_ph_m
 					_:
-						var started_sup := bool(_c295_transport.call("dispatch_supply_flight", false))
+						var started_sup := bool(_c295_transport.call("dispatch_supply_flight", false, false))
 						if started_sup:
 							play_sonar_ping()
 							if GameState != null:
 								GameState.add_prestige(2.0)
 							msg = "[KHÔNG QUÂN] Vận tải C-295M (8901): Lệnh xuất kích vận tải tiếp tế trên Đường băng 09/27!"
+						elif c295_storm_hold:
+							msg = "[KHÔNG QUÂN] Tạm hoãn cất cánh C-295M (8901): Không phận đang TẠM HOÃN DO BÃO (STOP BAR ĐỎ)!"
 						else:
 							var cur_ph_s := str(_c295_transport.call("get_flight_phase")) if _c295_transport.has_method("get_flight_phase") else "Đang thực hiện nhiệm vụ"
 							msg = "[KHÔNG QUÂN] C-295M (8901) hiện đang thực hiện chuyến bay (%s)!" % cur_ph_s
@@ -445,23 +460,32 @@ func issue_fleet_order(unit_id: String, mission_id: String) -> String:
 				msg = "[KHÔNG QUÂN] Máy bay vận tải C-295M (8901) chưa sẵn sàng nhận lệnh."
 		"c295_aewc":
 			if _c295_aewc != null and is_instance_valid(_c295_aewc):
+				var aewc_storm_hold := (GameState != null and GameState.storm_factor > 0.60)
+				if not aewc_storm_hold:
+					var tree_a := get_tree()
+					if tree_a != null:
+						var atc_a := tree_a.get_first_node_in_group("airfield_atc_controller")
+						if atc_a != null and str(atc_a.get("airspace_mode")) == AirfieldATCController.MODE_STORM_HOLD:
+							aewc_storm_hold = true
 				match mission_id:
 					"scramble":
 						if _c295_aewc.has_method("scramble_aewc"):
-							var launched := bool(_c295_aewc.call("scramble_aewc"))
+							var launched := bool(_c295_aewc.call("scramble_aewc", false))
 							if launched:
 								play_sonar_ping()
 								if GameState != null:
 									GameState.add_prestige(2.0)
 								msg = "[KHÔNG QUÂN · LINK-T] C-295 AEW&C (8904): Cất cánh cảnh giới radar tầm xa bảo vệ Trường Sa!"
+							elif aewc_storm_hold:
+								msg = "[KHÔNG QUÂN · LINK-T] Tạm hoãn xuất kích C-295 AEW&C (8904): Không phận đang TẠM HOÃN DO BÃO (STOP BAR ĐỎ)!"
 							else:
 								var cur_ph_a := str(_c295_aewc.call("get_flight_phase")) if _c295_aewc.has_method("get_flight_phase") else "Đang cơ động cảnh giới"
 								msg = "[KHÔNG QUÂN · LINK-T] C-295 AEW&C (8904) hiện đang thực hiện nhiệm vụ (%s)!" % cur_ph_a
 					"recall":
 						if _c295_aewc.has_method("recall_to_base"):
-							var recalled := bool(_c295_aewc.call("recall_to_base"))
+							var recalled := bool(_c295_aewc.call("recall_to_base", false))
 							if recalled:
-								msg = "[KHÔNG QUÂN · LINK-T] C-295 AEW&C (8904): Đang quay về hạ cánh Sân đỗ S2 Trường Sa!"
+								msg = "[KHÔNG QUÂN · LINK-T] C-295 AEW&C (8904): Đang quay về hạ cánh / thu hồi vào Nhà vòm S2 Trường Sa!"
 							else:
 								var cur_ph_r := str(_c295_aewc.call("get_flight_phase")) if _c295_aewc.has_method("get_flight_phase") else "Trực Chiến Sân Đỗ S2"
 								msg = "[KHÔNG QUÂN · LINK-T] C-295 AEW&C (8904) hiện đã ở sân đỗ hoặc đang hạ cánh (%s)." % cur_ph_r
