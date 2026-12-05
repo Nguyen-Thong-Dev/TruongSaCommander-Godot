@@ -23,12 +23,25 @@ var occluder_boxes: Array[AABB] = []
 var _flag_cloth: Node3D = null
 var _radar_dish: Node3D = null
 var _atc_radar: Node3D = null
+var _atc_live_displays: Node = null
 var _atc_controllers: Array = []
+var _atc_controller: AirfieldATCController = null
 var _atc_console_world_pos: Vector3 = Vector3(46.0, OceanPhysics.ISLAND_PLAZA_Y + 12.80, -277.20)
 var _player_ref: Node3D = null
 var _lighthouse_beam_pivot: Node3D = null
 var _lighthouse_lantern_mat: StandardMaterial3D = null
 var _night_uplight_mat: StandardMaterial3D = null
+var _rwy_edge_light_mat: StandardMaterial3D = null
+var _rwy_end_light_mat: StandardMaterial3D = null
+var _stop_bar_mat: StandardMaterial3D = null
+var _papi_mm: MultiMeshInstance3D = null
+var _papi_mat: StandardMaterial3D = null
+var _windsock_mm: MultiMeshInstance3D = null
+var _windsock_anchors: PackedVector3Array = PackedVector3Array()
+var _last_stop_bar_red: int = -1
+var _last_rwy_lights_bright: int = -1
+var _last_papi09_whites: int = -1
+var _last_papi27_whites: int = -1
 var _stele_tex: ImageTexture = null
 var _hq_sign_tex: ImageTexture = null
 var _anim_t: float = 0.0
@@ -50,17 +63,27 @@ func _ready() -> void:
 	if _lighthouse_beam_pivot != null:
 		_lighthouse_beam_pivot.set_meta("no_batch", true)
 	WorldBuilderUtils.batch_static_meshes(self, 95.0)
+	_sync_airfield_dynamic_systems(0.0, true)
 
 
 func _exit_tree() -> void:
 	_flag_cloth = null
 	_radar_dish = null
 	_atc_radar = null
+	_atc_live_displays = null
 	_atc_controllers.clear()
+	_atc_controller = null
 	_player_ref = null
 	_lighthouse_beam_pivot = null
 	_lighthouse_lantern_mat = null
 	_night_uplight_mat = null
+	_rwy_edge_light_mat = null
+	_rwy_end_light_mat = null
+	_stop_bar_mat = null
+	_papi_mm = null
+	_papi_mat = null
+	_windsock_mm = null
+	_windsock_anchors.clear()
 	_stele_tex = null
 	_hq_sign_tex = null
 	occluder_boxes.clear()
@@ -76,15 +99,22 @@ func _process(delta: float) -> void:
 		_radar_dish.rotation.y += delta * 0.95
 	if _atc_radar != null:
 		_atc_radar.rotation.y += delta * 1.45
-	if not _atc_controllers.is_empty():
+	var p_pos := Vector3(0.0, OceanPhysics.ISLAND_PLAZA_Y, -9999.0)
+	if not _atc_controllers.is_empty() or _atc_live_displays != null:
 		if _player_ref == null or not is_instance_valid(_player_ref):
 			var tree := get_tree()
 			if tree != null:
 				var p := tree.get_first_node_in_group("player")
 				if p is Node3D:
 					_player_ref = p as Node3D
-		var p_pos := _player_ref.global_position if (_player_ref != null and is_instance_valid(_player_ref)) else Vector3(0.0, OceanPhysics.ISLAND_PLAZA_Y, -9999.0)
+		if _player_ref != null and is_instance_valid(_player_ref):
+			p_pos = _player_ref.global_position
+	if not _atc_controllers.is_empty():
 		ATCTowerBuilder.update_controllers(_atc_controllers, _anim_t, p_pos)
+	if _atc_live_displays != null and is_instance_valid(_atc_live_displays):
+		var rad_yaw := _atc_radar.rotation.y if _atc_radar != null else (_anim_t * 1.45)
+		_atc_live_displays.call("tick_live_displays", delta, _anim_t, rad_yaw, p_pos)
+	_sync_airfield_dynamic_systems(delta, false)
 	if _lighthouse_beam_pivot != null:
 		_lighthouse_beam_pivot.visible = GameState.lighthouse_active
 		if GameState.lighthouse_active:
@@ -94,6 +124,13 @@ func _process(delta: float) -> void:
 	if _night_uplight_mat != null:
 		var glow := clampf(GameState.night_factor * 1.15 + GameState.storm_factor * 0.28, 0.0, 1.0)
 		_night_uplight_mat.emission_energy_multiplier = lerpf(0.10, 2.85, glow)
+
+
+func set_atc_controller(atc: AirfieldATCController) -> void:
+	_atc_controller = atc
+	if _atc_live_displays != null and is_instance_valid(_atc_live_displays) and _atc_live_displays.has_method("set_atc_controller"):
+		_atc_live_displays.call("set_atc_controller", atc)
+	_sync_airfield_dynamic_systems(0.0, true)
 
 
 func get_atc_console_world_pos() -> Vector3:
@@ -1460,15 +1497,21 @@ func _build_airfield_and_jog_track() -> void:
 	# Taxiways linking Runway to Hangar/Apron (clipped at z=-296 & tiered 0.015m -> 0 Z-fighting!)
 	WorldBuilderUtils.add_slab(self, -54.0, -38.0, -314.0, -296.0, 2.570, 0.06, m_rwy, false)
 	WorldBuilderUtils.add_slab(self, 44.0, 60.0, -314.0, -296.0, 2.570, 0.06, m_rwy, false)
-	WorldBuilderUtils.add_slab(self, -58.0, 66.0, -296.0, -284.0, 2.585, 0.06, m_rwy, false)
+	WorldBuilderUtils.add_slab(self, -58.0, 60.0, -296.0, -284.0, 2.585, 0.06, m_rwy, false)
 
-	# MultiMeshInstance3D: Runway centerline dashes + threshold piano bars
+	# V6.2.0 Wave 1: East Heavy Apron Expansion X[+60.0..+172.0], Z[-311.0..-280.0] flush at Y = 2.585
+	# (0 Z-fighting against Apron Taxiway X[-58..60]; 2.2m North of HelipadH Z=-277.8; 1.8m South of RWY lights Z=-312.8!)
+	WorldBuilderUtils.add_slab(self, 60.0, 172.0, -311.0, -280.0, 2.585, 0.065, m_rwy, false)
+
+	# MultiMeshInstance3D: ICAO White Runway 09/27 Markings (centerline, piano bars, 09/27 designators, aiming & TDZ bars, edge stripes — 1 DC!)
 	var stripe_mesh := BoxMesh.new()
 	stripe_mesh.size = Vector3(1.0, 0.03, 1.0)
 	stripe_mesh.material = m_white
 	var stripe_xforms: Array[Transform3D] = []
-	for ix in range(-148, 152, 18):
+	# Runway centerline dashes (symmetric inside [-126..+126] so 09/27 numbers at +/-150 stay crisp & unobstructed!)
+	for ix in range(-126, 130, 18):
 		stripe_xforms.append(Transform3D(Basis.IDENTITY.scaled(Vector3(9.0, 1.0, 0.65)), Vector3(float(ix), rwy_y + 0.025, -326.0)))
+	# Runway threshold piano bars at both ends (-163 & +163)
 	for end_x in [-163.0, 163.0]:
 		for iz in range(-4, 5):
 			if iz == 0:
@@ -1477,20 +1520,49 @@ func _build_airfield_and_jog_track() -> void:
 				Basis.IDENTITY.scaled(Vector3(9.0, 1.0, 1.1)),
 				Vector3(end_x, rwy_y + 0.025, -326.0 + float(iz) * 2.2)
 			))
-	WorldBuilderUtils.create_multimesh(self, "RunwayMarkingsMultiMesh", stripe_mesh, stripe_xforms, false, 700.0)
+	# Continuous white runway side-edge stripes (Z = -337.2 & -314.8)
+	stripe_xforms.append(Transform3D(Basis.IDENTITY.scaled(Vector3(338.0, 1.0, 0.46)), Vector3(0.0, rwy_y + 0.025, -337.2)))
+	stripe_xforms.append(Transform3D(Basis.IDENTITY.scaled(Vector3(338.0, 1.0, 0.46)), Vector3(0.0, rwy_y + 0.025, -314.8)))
+	# ICAO Runway Designator Numbers: "09" at West (-150, -326) & "27" at East (+150, -326)
+	_append_rwy_digit_xforms(stripe_xforms, "0", -150.0, -328.7, 1.0, rwy_y + 0.026)
+	_append_rwy_digit_xforms(stripe_xforms, "9", -150.0, -323.3, 1.0, rwy_y + 0.026)
+	_append_rwy_digit_xforms(stripe_xforms, "2",  150.0, -323.3, -1.0, rwy_y + 0.026)
+	_append_rwy_digit_xforms(stripe_xforms, "7",  150.0, -328.7, -1.0, rwy_y + 0.026)
+	# ICAO Touchdown Zone Aiming Point Bars (aligned with PAPI-4 at X = -124 & +124) + TDZ Pair Bars at X = +/-98
+	for aim_x: float in [-124.0, 124.0]:
+		stripe_xforms.append(Transform3D(Basis.IDENTITY.scaled(Vector3(16.0, 1.0, 2.5)), Vector3(aim_x, rwy_y + 0.025, -331.8)))
+		stripe_xforms.append(Transform3D(Basis.IDENTITY.scaled(Vector3(16.0, 1.0, 2.5)), Vector3(aim_x, rwy_y + 0.025, -320.2)))
+	for tdz_x: float in [-98.0, 98.0]:
+		for z_off: float in [-7.0, -5.1, 5.1, 7.0]:
+			stripe_xforms.append(Transform3D(Basis.IDENTITY.scaled(Vector3(9.0, 1.0, 1.0)), Vector3(tdz_x, rwy_y + 0.025, -326.0 + z_off)))
+	WorldBuilderUtils.create_multimesh(self, "RunwayMarkingsMultiMesh", stripe_mesh, stripe_xforms, false, 750.0)
 
-	# MultiMeshInstance3D: Runway Edge Lights (1 draw call)
+	# MultiMeshInstance3D: ICAO Yellow Hold-Short Lines, Taxiway Centerlines & Heavy Apron Stands 1 & 2 (1 DC!)
+	_build_icao_taxiway_and_apron_markings(m_yellow)
+
+	# MultiMeshInstance3D: Runway Edge Lights (1 DC, dynamic HDR emissive brightness controlled by ATC!)
+	_rwy_edge_light_mat = StandardMaterial3D.new()
+	_rwy_edge_light_mat.albedo_color = Color(1.0, 0.98, 0.88)
+	_rwy_edge_light_mat.emission_enabled = true
+	_rwy_edge_light_mat.emission = Color(1.0, 0.96, 0.80)
+	_rwy_edge_light_mat.emission_energy_multiplier = 1.15
+	_rwy_edge_light_mat.roughness = 0.35
 	var light_mesh := CylinderMesh.new()
 	light_mesh.top_radius = 0.16
 	light_mesh.bottom_radius = 0.22
 	light_mesh.height = 0.42
 	light_mesh.radial_segments = 8
-	light_mesh.material = WorldBuilderUtils.get_mat("beacon_white")
+	light_mesh.material = _rwy_edge_light_mat
 	var light_xforms: Array[Transform3D] = []
 	for lx in range(-168, 172, 24):
 		light_xforms.append(Transform3D(Basis.IDENTITY, Vector3(float(lx), rwy_y + 0.21, -339.2)))
 		light_xforms.append(Transform3D(Basis.IDENTITY, Vector3(float(lx), rwy_y + 0.21, -312.8)))
 	WorldBuilderUtils.create_multimesh(self, "RunwayLightsMultiMesh", light_mesh, light_xforms, false, 750.0)
+
+	# V6.2.0 Wave 1: Threshold Green (-170) & Runway End Red (+170), Hold-Short Stop Bars, PAPI-4 & 2 Animated Windsocks!
+	_build_icao_runway_end_and_stop_bar_lights(rwy_y)
+	_build_papi4_arrays(rwy_y)
+	_build_airfield_windsocks()
 
 	# Hangar (-14, -278) — Open-North aviation hangar with pitched metal gable roof, structural steel ribs,
 	# clerestory windows, personnel door & crisp sign_hangar.png on North & South gables!
@@ -1525,11 +1597,14 @@ func _build_airfield_and_jog_track() -> void:
 	WorldBuilderUtils.add_framed_sign(hng, Vector3(0.0, 10.65,  11.08), Vector2(10.0, 2.50), "signs/sign_hangar.png", 0.0, m_yellow)
 	occluder_boxes.append(AABB(Vector3(-28.0, OceanPhysics.ISLAND_PLAZA_Y, -288.5), Vector3(28.0, 9.4, 21.0)))
 
-	# V6.0 Wave 4: Walkable 4-Story 360-Degree Transparent Glass ATC Tower (46, 2.52, -274)
+	# V6.0 Wave 4 + V6.2.0 Wave 1: Walkable 4-Story 360-Degree Transparent Glass ATC Tower (46, 2.52, -274)
 	var atc_res := ATCTowerBuilder.build_atc_tower(self, Vector3(46.0, OceanPhysics.ISLAND_PLAZA_Y, -274.0))
 	_atc_radar = atc_res.get("radar") as Node3D
+	_atc_live_displays = atc_res.get("live_displays") as Node
 	_atc_controllers = atc_res.get("controllers", [])
 	_atc_console_world_pos = atc_res.get("console_interact_world_pos", Vector3(46.0, OceanPhysics.ISLAND_PLAZA_Y + 12.80, -277.20))
+	if _atc_controller != null and _atc_live_displays != null and _atc_live_displays.has_method("set_atc_controller"):
+		_atc_live_displays.call("set_atc_controller", _atc_controller)
 
 	# Helipad H (128, -266)
 	var heli := Node3D.new()
@@ -1600,6 +1675,421 @@ func _build_airfield_and_jog_track() -> void:
 	post_mesh.size = Vector3(0.24, 1.1, 0.24)
 	post_mesh.material = m_white
 	WorldBuilderUtils.create_multimesh(self, "JogTrackMarkersMultiMesh", post_mesh, post_xforms, false, 320.0)
+
+
+# ==============================================================================
+# V6.2.0 WAVE 1 — ICAO RUNWAY 09/27 MARKINGS, STOP BARS, PAPI-4 & WINDSOCKS
+# ==============================================================================
+func _append_rwy_digit_xforms(
+	xforms: Array[Transform3D],
+	digit: String,
+	center_x: float,
+	center_z: float,
+	dir_x: float,
+	y_pos: float
+) -> void:
+	# Digit dimensions: H = 7.6m along runway X, W = 3.8m across runway Z, stroke = 0.78m.
+	# Each rect segment is [u0, v0, u1, v1] in normalized [-0.5..+0.5] where +v = approach_dir_x, +u = right of pilot.
+	var h := 7.6
+	var w := 3.8
+	var t_u := 0.205 # ~0.78m stroke width along Z
+	var t_v := 0.105 # ~0.80m stroke thickness along X
+	var segs: Array[Array] = []
+	match digit:
+		"0":
+			segs = [
+				[-0.5,  0.5 - t_v,  0.5,  0.5],
+				[-0.5, -0.5,        0.5, -0.5 + t_v],
+				[-0.5, -0.5 + t_v, -0.5 + t_u, 0.5 - t_v],
+				[ 0.5 - t_u, -0.5 + t_v, 0.5, 0.5 - t_v],
+			]
+		"9":
+			segs = [
+				[-0.5,  0.5 - t_v,  0.5,  0.5],
+				[-0.5, -0.04,       0.5,  0.04 + t_v * 0.6],
+				[-0.5, -0.5,        0.5, -0.5 + t_v],
+				[-0.5,  0.04,      -0.5 + t_u, 0.5 - t_v],
+				[ 0.5 - t_u, -0.5 + t_v, 0.5, 0.5 - t_v],
+			]
+		"2":
+			segs = [
+				[-0.5,  0.5 - t_v,  0.5,  0.5],
+				[-0.5, -t_v * 0.5,  0.5,  t_v * 0.5],
+				[-0.5, -0.5,        0.5, -0.5 + t_v],
+				[ 0.5 - t_u,  t_v * 0.5,  0.5, 0.5 - t_v],
+				[-0.5, -0.5 + t_v, -0.5 + t_u, -t_v * 0.5],
+			]
+		"7":
+			segs = [
+				[-0.5,  0.5 - t_v,  0.5,  0.5],
+				[ 0.5 - t_u, -0.5,  0.5,  0.5 - t_v],
+			]
+	for sg: Array in segs:
+		var u0: float = float(sg[0])
+		var v0: float = float(sg[1])
+		var u1: float = float(sg[2])
+		var v1: float = float(sg[3])
+		var cu := (u0 + u1) * 0.5
+		var cv := (v0 + v1) * 0.5
+		var su := absf(u1 - u0) * w
+		var sv := absf(v1 - v0) * h
+		var wx := center_x + cv * h * dir_x
+		var wz := center_z + cu * w * dir_x
+		xforms.append(Transform3D(Basis.IDENTITY.scaled(Vector3(sv, 1.0, su)), Vector3(wx, y_pos, wz)))
+
+
+func _build_icao_taxiway_and_apron_markings(m_yellow: Material) -> void:
+	var ym := BoxMesh.new()
+	ym.size = Vector3(1.0, 0.025, 1.0)
+	ym.material = m_yellow
+	var y_xforms: Array[Transform3D] = []
+
+	var twy_y := 2.592 # 2.2cm above taxiway slab 2.570
+	var apr_y := 2.606 # 2.1cm above apron slab 2.585
+
+	# 1. ICAO Pattern-A Hold-Short Lines at West Taxiway X[-54..-38] & East Taxiway X[+44..+60], Z = -312.0
+	for hs_pair: Array in [[-54.0, -38.0], [44.0, 60.0]]:
+		var hx0: float = float(hs_pair[0]) + 0.4
+		var hx1: float = float(hs_pair[1]) - 0.4
+		var hcx := (hx0 + hx1) * 0.5
+		var hw := hx1 - hx0
+		# Two solid yellow lines on taxiway/apron side (South)
+		y_xforms.append(Transform3D(Basis.IDENTITY.scaled(Vector3(hw, 1.0, 0.24)), Vector3(hcx, twy_y, -311.55)))
+		y_xforms.append(Transform3D(Basis.IDENTITY.scaled(Vector3(hw, 1.0, 0.24)), Vector3(hcx, twy_y, -311.95)))
+		# Two dashed yellow lines on runway side (North)
+		var dx := hx0 + 0.9
+		while dx <= hx1 - 0.8:
+			y_xforms.append(Transform3D(Basis.IDENTITY.scaled(Vector3(1.6, 1.0, 0.24)), Vector3(dx, twy_y, -312.35)))
+			y_xforms.append(Transform3D(Basis.IDENTITY.scaled(Vector3(1.6, 1.0, 0.24)), Vector3(dx, twy_y, -312.75)))
+			dx += 3.0
+
+	# 2. Yellow Taxiway Centerlines (West Taxiway, East Taxiway, Main Apron Spine -> East Heavy Apron Stand 1 & Stand 2)
+	# West Taxiway centerline (X = -46)
+	y_xforms.append(Transform3D(Basis.IDENTITY.scaled(Vector3(0.28, 1.0, 17.6)), Vector3(-46.0, twy_y, -304.8)))
+	y_xforms.append(Transform3D(Basis.IDENTITY.scaled(Vector3(0.28, 1.0, 2.2)),  Vector3(-46.0, apr_y, -294.9)))
+	# East Taxiway centerline (X = +52)
+	y_xforms.append(Transform3D(Basis.IDENTITY.scaled(Vector3(0.28, 1.0, 17.6)), Vector3( 52.0, twy_y, -304.8)))
+	y_xforms.append(Transform3D(Basis.IDENTITY.scaled(Vector3(0.28, 1.0, 10.6)), Vector3( 52.0, apr_y, -290.7)))
+	# Apron connecting taxi centerline (West <-> CASA-212 Stand <-> East Taxiway along Z = -294.0)
+	y_xforms.append(Transform3D(Basis.IDENTITY.scaled(Vector3(98.2, 1.0, 0.28)), Vector3(3.0, apr_y, -294.0)))
+	# East Heavy Apron Lead-In Spine: straight East from East Taxiway (X = 52) along Z = -285.5 to Stand 1 (X=90) & Stand 2 (X=142)
+	y_xforms.append(Transform3D(Basis.IDENTITY.scaled(Vector3(90.4, 1.0, 0.28)), Vector3(97.0, apr_y, -285.5)))
+	# Direct mid-apron taxiway centerline linking East Taxiway (X=52, Z=-296) smoothly into Stand 1 (+90,-296) & Stand 2 (+142,-296)
+	y_xforms.append(Transform3D(Basis.IDENTITY.scaled(Vector3(90.4, 1.0, 0.28)), Vector3(97.0, apr_y, -296.0)))
+
+	# 3. Heavy Parking Stands: Stand 1 (+90, -296) & Stand 2 (+142, -296) for C-295M / AEW&C / Heavy Transport
+	var stand_xs: Array[float] = [90.0, 142.0]
+	for si in range(stand_xs.size()):
+		var sx: float = stand_xs[si]
+		# Lead-in centerline from South taxilane (-285.5) North to nose stop bar (-305.5)
+		y_xforms.append(Transform3D(Basis.IDENTITY.scaled(Vector3(0.28, 1.0, 20.2)), Vector3(sx, apr_y, -295.5)))
+		# Nose-wheel stop bar & main-gear T-bar at stand center (-296.0)
+		y_xforms.append(Transform3D(Basis.IDENTITY.scaled(Vector3(4.8, 1.0, 0.34)), Vector3(sx, apr_y, -305.5)))
+		y_xforms.append(Transform3D(Basis.IDENTITY.scaled(Vector3(6.4, 1.0, 0.32)), Vector3(sx, apr_y, -296.0)))
+		# Stand safety clearance box outline (34m wide x 24m deep, neatly inside Z[-309..-283])
+		y_xforms.append(Transform3D(Basis.IDENTITY.scaled(Vector3(34.0, 1.0, 0.22)), Vector3(sx, apr_y, -308.8)))
+		y_xforms.append(Transform3D(Basis.IDENTITY.scaled(Vector3(34.0, 1.0, 0.22)), Vector3(sx, apr_y, -283.2)))
+		y_xforms.append(Transform3D(Basis.IDENTITY.scaled(Vector3(0.22, 1.0, 25.8)), Vector3(sx - 17.0, apr_y, -296.0)))
+		y_xforms.append(Transform3D(Basis.IDENTITY.scaled(Vector3(0.22, 1.0, 25.8)), Vector3(sx + 17.0, apr_y, -296.0)))
+		# Simple bold stand index glyph ("1" or "2") painted at South entrance of stand (Z = -287.8)
+		if si == 0:
+			y_xforms.append(Transform3D(Basis.IDENTITY.scaled(Vector3(0.45, 1.0, 2.4)), Vector3(sx + 3.0, apr_y, -287.8)))
+			y_xforms.append(Transform3D(Basis.IDENTITY.scaled(Vector3(1.5, 1.0, 0.42)), Vector3(sx + 3.0, apr_y, -286.8)))
+		else:
+			y_xforms.append(Transform3D(Basis.IDENTITY.scaled(Vector3(1.6, 1.0, 0.38)), Vector3(sx + 3.0, apr_y, -288.9)))
+			y_xforms.append(Transform3D(Basis.IDENTITY.scaled(Vector3(1.6, 1.0, 0.38)), Vector3(sx + 3.0, apr_y, -287.8)))
+			y_xforms.append(Transform3D(Basis.IDENTITY.scaled(Vector3(1.6, 1.0, 0.38)), Vector3(sx + 3.0, apr_y, -286.7)))
+			y_xforms.append(Transform3D(Basis.IDENTITY.scaled(Vector3(0.38, 1.0, 1.1)), Vector3(sx + 3.6, apr_y, -288.35)))
+			y_xforms.append(Transform3D(Basis.IDENTITY.scaled(Vector3(0.38, 1.0, 1.1)), Vector3(sx + 2.4, apr_y, -287.25)))
+
+	WorldBuilderUtils.create_multimesh(self, "TaxiwayMarkingsMultiMesh", ym, y_xforms, false, 650.0)
+
+
+func _build_icao_runway_end_and_stop_bar_lights(rwy_y: float) -> void:
+	# 1. Threshold Green (X = -170) & Runway End Red (X = +170) Lights + Windsock top beacon lamps (1 DC total!)
+	_rwy_end_light_mat = StandardMaterial3D.new()
+	_rwy_end_light_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_rwy_end_light_mat.vertex_color_use_as_albedo = true
+	_rwy_end_light_mat.albedo_color = Color(1.25, 1.25, 1.25)
+
+	var end_cyl := CylinderMesh.new()
+	end_cyl.top_radius = 0.22
+	end_cyl.bottom_radius = 0.26
+	end_cyl.height = 0.28
+	end_cyl.radial_segments = 8
+	end_cyl.material = _rwy_end_light_mat
+
+	var end_xforms: Array[Transform3D] = []
+	var end_cols := PackedColorArray()
+	var c_green := Color(0.14, 1.0, 0.42)
+	var c_red := Color(1.0, 0.14, 0.10)
+	var c_warm := Color(1.0, 0.96, 0.80)
+
+	for zi in range(8):
+		var lz := -336.5 + float(zi) * 3.0
+		# Runway 09 Threshold Green at X = -170.0
+		end_xforms.append(Transform3D(Basis.IDENTITY, Vector3(-170.0, rwy_y + 0.14, lz)))
+		end_cols.append(c_green)
+		# Runway 27 End Red at X = +170.0
+		end_xforms.append(Transform3D(Basis.IDENTITY, Vector3(170.0, rwy_y + 0.14, lz)))
+		end_cols.append(c_red)
+
+	# Emissive top obstruction/flood lamps crowning both Windsock masts (0 extra DC!)
+	end_xforms.append(Transform3D(Basis.IDENTITY.scaled(Vector3(0.85, 0.85, 0.85)), Vector3(66.0, 2.52 + 6.08, -310.5)))
+	end_cols.append(c_warm)
+	end_xforms.append(Transform3D(Basis.IDENTITY.scaled(Vector3(0.85, 0.85, 0.85)), Vector3(-162.0, 2.52 + 6.08, -342.5)))
+	end_cols.append(c_warm)
+
+	WorldBuilderUtils.create_multimesh(self, "RunwayEndLightsMultiMesh", end_cyl, end_xforms, false, 780.0, end_cols)
+
+	# 2. Dynamic Hold-Short Stop Bar Lights across West & East Taxiway Hold-Short Lines (1 DC, swaps Red <-> Green live!)
+	_stop_bar_mat = StandardMaterial3D.new()
+	_stop_bar_mat.albedo_color = Color(0.14, 0.98, 0.42)
+	_stop_bar_mat.emission_enabled = true
+	_stop_bar_mat.emission = Color(0.14, 0.98, 0.42)
+	_stop_bar_mat.emission_energy_multiplier = 2.6
+	_stop_bar_mat.roughness = 0.28
+
+	var sb_mesh := CylinderMesh.new()
+	sb_mesh.top_radius = 0.22
+	sb_mesh.bottom_radius = 0.28
+	sb_mesh.height = 0.12
+	sb_mesh.radial_segments = 8
+	sb_mesh.material = _stop_bar_mat
+
+	var sb_xforms: Array[Transform3D] = []
+	for si in range(7):
+		var wx := -52.5 + float(si) * 2.16
+		var ex := 45.5 + float(si) * 2.16
+		sb_xforms.append(Transform3D(Basis.IDENTITY, Vector3(wx, 2.615, -311.25)))
+		sb_xforms.append(Transform3D(Basis.IDENTITY, Vector3(ex, 2.615, -311.25)))
+
+	var sb_mm := WorldBuilderUtils.create_multimesh(self, "HoldShortStopBarMultiMesh", sb_mesh, sb_xforms, false, 520.0)
+	sb_mm.set_meta("no_batch", true)
+
+
+func _build_papi4_arrays(rwy_y: float) -> void:
+	# 2 PAPI-4 Precision Approach Path Indicator arrays at X = -124.0 (Head 09) and X = +124.0 (Head 27),
+	# cleanly seated between Runway North edge lights (Z = -339.2) and North fence (Z = -348.0).
+	# Matte steel housings & legs are auto-batched into self (+0 DC); all 8 glowing HDR lenses share 1 MultiMesh (+1 DC)!
+	var m_steel := WorldBuilderUtils.get_mat("navy_steel")
+	var m_white := WorldBuilderUtils.get_mat("white_paint")
+	var base_y := OceanPhysics.ISLAND_PLAZA_Y # 2.52
+	var lens_y := maxf(rwy_y + 0.46, base_y + 0.54)
+
+	_papi_mat = StandardMaterial3D.new()
+	_papi_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_papi_mat.vertex_color_use_as_albedo = true
+	_papi_mat.albedo_color = Color(2.35, 2.35, 2.35)
+	_papi_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+
+	var lens_mesh := BoxMesh.new()
+	lens_mesh.size = Vector3(0.08, 0.30, 0.66)
+	lens_mesh.material = _papi_mat
+
+	var papi_xforms: Array[Transform3D] = []
+	var papi_cols := PackedColorArray()
+	var c_red := Color(1.0, 0.12, 0.08)
+	var c_white := Color(1.0, 0.98, 0.90)
+
+	# 4 horizontal units spaced perpendicular to runway (inner->outer Z = -340.5, -341.7, -342.9, -344.1; center ~ -341..344)
+	var z_slots: PackedFloat32Array = PackedFloat32Array([-340.5, -341.7, -342.9, -344.1])
+
+	for end_idx in range(2):
+		var px := -124.0 if end_idx == 0 else 124.0
+		var face_sign := -1.0 if end_idx == 0 else 1.0 # Head 09 faces West (-X); Head 27 faces East (+X)
+		# Concrete mounting strip flush on airfield pad
+		WorldBuilderUtils.add_box(self, Vector3(px, base_y + 0.04, -342.3), Vector3(0.95, 0.08, 4.90), m_white, false, false)
+		for ui in range(4):
+			var pz := z_slots[ui]
+			# Twin steel mounting legs + hooded weatherproof PAPI housing (auto-batched -> 0 DC)
+			WorldBuilderUtils.add_box(self, Vector3(px, base_y + 0.24, pz - 0.26), Vector3(0.08, 0.42, 0.08), m_steel, false, false)
+			WorldBuilderUtils.add_box(self, Vector3(px, base_y + 0.24, pz + 0.26), Vector3(0.08, 0.42, 0.08), m_steel, false, false)
+			WorldBuilderUtils.add_box(self, Vector3(px, lens_y, pz), Vector3(0.54, 0.42, 0.82), m_steel, false, false)
+			# Emissive optical lens pane on approach-facing front of box
+			papi_xforms.append(Transform3D(Basis.IDENTITY, Vector3(px + face_sign * 0.28, lens_y, pz)))
+			# Default ICAO 2 Red (inner) / 2 White (outer)
+			papi_cols.append(c_red if ui < 2 else c_white)
+
+	_papi_mm = WorldBuilderUtils.create_multimesh(self, "PAPI4LightsMultiMesh", lens_mesh, papi_xforms, false, 950.0, papi_cols)
+	_papi_mm.set_meta("no_batch", true)
+
+
+func _build_airfield_windsocks() -> void:
+	# 2 Illuminated ICAO Windsocks at (+66.0, 2.52, -310.5) [East Taxiway/ATC view] & (-162.0, 2.52, -342.5) [West RWY 09]
+	# Striped masts are auto-batched into self (+0 DC); both animated fabric cones share 1 MultiMesh (+1 DC)!
+	var m_white := WorldBuilderUtils.get_mat("white_paint")
+	var m_red := WorldBuilderUtils.get_mat("red_crimson")
+	var m_steel := WorldBuilderUtils.get_mat("navy_steel")
+
+	_windsock_anchors.clear()
+	var bases: Array[Vector3] = [
+		Vector3(66.0, OceanPhysics.ISLAND_PLAZA_Y, -310.5),
+		Vector3(-162.0, OceanPhysics.ISLAND_PLAZA_Y, -342.5),
+	]
+
+	for bpos: Vector3 in bases:
+		# Concrete pedestal plinth grounded cleanly across both 2.52 pad & 2.585 East Apron
+		WorldBuilderUtils.add_cylinder(self, bpos + Vector3(0.0, 0.14, 0.0), 0.42, 0.50, 0.28, m_white, true, false, 10)
+		# Alternating Red / White ICAO striped steel mast (5.65m tall -> swivel at +5.55m, top lamp at +6.08m)
+		for seg in range(6):
+			var seg_y := 0.28 + float(seg) * 0.90 + 0.45
+			var smat := m_red if (seg % 2 == 0) else m_white
+			WorldBuilderUtils.add_cylinder(self, bpos + Vector3(0.0, seg_y, 0.0), 0.068, 0.082, 0.90, smat, false, false, 8)
+		# Top swivel collar + lamp bracket mast
+		WorldBuilderUtils.add_cylinder(self, bpos + Vector3(0.0, 5.84, 0.0), 0.032, 0.045, 0.40, m_steel, false, false, 6)
+		_windsock_anchors.append(bpos + Vector3(0.0, 5.45, 0.0))
+
+	# Procedural 5-band International Orange-Red / White tapered fabric cone extending along local +Z
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var bands := 5
+	var segs := 12
+	var total_len := 2.75
+	var r_mouth := 0.38
+	var r_tail := 0.15
+	var c_orange := Color(0.95, 0.24, 0.08)
+	var c_white := Color(0.96, 0.96, 0.94)
+
+	for bi in range(bands):
+		var t0 := float(bi) / float(bands)
+		var t1 := float(bi + 1) / float(bands)
+		var z0 := 0.26 + t0 * total_len
+		var z1 := 0.26 + t1 * total_len
+		var r0 := lerpf(r_mouth, r_tail, t0)
+		var r1 := lerpf(r_mouth, r_tail, t1)
+		var col := c_orange if (bi % 2 == 0) else c_white
+		for si in range(segs):
+			var a0 := (float(si) / float(segs)) * TAU
+			var a1 := (float(si + 1) / float(segs)) * TAU
+			var c0 := cos(a0); var s0 := sin(a0)
+			var c1 := cos(a1); var s1 := sin(a1)
+			var p00 := Vector3(c0 * r0, s0 * r0, z0)
+			var p10 := Vector3(c1 * r0, s1 * r0, z0)
+			var p01 := Vector3(c0 * r1, s0 * r1, z1)
+			var p11 := Vector3(c1 * r1, s1 * r1, z1)
+			var n0 := Vector3(c0, s0, 0.12).normalized()
+			var n1 := Vector3(c1, s1, 0.12).normalized()
+			st.set_color(col); st.set_normal(n0); st.add_vertex(p00)
+			st.set_color(col); st.set_normal(n1); st.add_vertex(p10)
+			st.set_color(col); st.set_normal(n1); st.add_vertex(p11)
+			st.set_color(col); st.set_normal(n0); st.add_vertex(p00)
+			st.set_color(col); st.set_normal(n1); st.add_vertex(p11)
+			st.set_color(col); st.set_normal(n0); st.add_vertex(p01)
+
+	var sock_mesh := st.commit()
+	var sock_mat := StandardMaterial3D.new()
+	sock_mat.vertex_color_use_as_albedo = true
+	sock_mat.albedo_color = Color.WHITE
+	sock_mat.roughness = 0.86
+	sock_mat.metallic = 0.0
+	sock_mat.metallic_specular = 0.16
+	sock_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	sock_mesh.surface_set_material(0, sock_mat)
+
+	var init_xforms: Array[Transform3D] = [
+		Transform3D(Basis.IDENTITY, _windsock_anchors[0]),
+		Transform3D(Basis.IDENTITY, _windsock_anchors[1]),
+	]
+	_windsock_mm = WorldBuilderUtils.create_multimesh(self, "WindsocksMultiMesh", sock_mesh, init_xforms, false, 680.0)
+	_windsock_mm.set_meta("no_batch", true)
+
+
+func _sync_airfield_dynamic_systems(_delta: float, force: bool) -> void:
+	# 1. Hold-Short Stop Bar Lights (Red = Hold / Runway Busy / Storm Hold; Green = Runway Clear)
+	if _stop_bar_mat != null:
+		var red_flag := 1 if (_atc_controller != null and _atc_controller.get_hold_short_red()) else 0
+		if force or red_flag != _last_stop_bar_red:
+			_last_stop_bar_red = red_flag
+			if red_flag == 1:
+				_stop_bar_mat.albedo_color = Color(1.0, 0.16, 0.10)
+				_stop_bar_mat.emission = Color(1.0, 0.14, 0.08)
+				_stop_bar_mat.emission_energy_multiplier = 3.5
+			else:
+				_stop_bar_mat.albedo_color = Color(0.14, 0.98, 0.42)
+				_stop_bar_mat.emission = Color(0.14, 0.98, 0.42)
+				_stop_bar_mat.emission_energy_multiplier = 2.6
+
+	# 2. Runway Edge & End Lights Brightness (auto bright at dusk/night/rain/storm OR Commander override!)
+	var bright_bool := false
+	if _atc_controller != null:
+		bright_bool = _atc_controller.are_runway_lights_bright()
+	else:
+		bright_bool = GameState.night_factor > 0.25 or GameState.storm_factor > 0.35 or GameState.rain_factor > 0.35
+	var bright_flag := 1 if bright_bool else 0
+	if force or bright_flag != _last_rwy_lights_bright:
+		_last_rwy_lights_bright = bright_flag
+		if _rwy_edge_light_mat != null:
+			_rwy_edge_light_mat.emission_energy_multiplier = 3.8 if bright_bool else 0.95
+		if _rwy_end_light_mat != null:
+			var m_val := 2.75 if bright_bool else 1.25
+			_rwy_end_light_mat.albedo_color = Color(m_val, m_val, m_val)
+
+	# 3. Dynamic PAPI-4 Approach Slope Lamps (default 2 White / 2 Red; tracks landing aircraft live!)
+	if _papi_mm != null and _papi_mm.multimesh != null:
+		var w09 := 2
+		var w27 := 2
+		if _atc_controller != null:
+			if _atc_controller.has_landing_aircraft(9):
+				var ap09 := _atc_controller.get_landing_aircraft_pos(9)
+				if ap09.is_finite() and ap09.x < -124.0:
+					var deg09 := rad_to_deg(atan2(maxf(ap09.y - 2.60, 0.0), maxf(-124.0 - ap09.x, 1.0)))
+					w09 = _papi_whites_from_slope_deg(deg09)
+			if _atc_controller.has_landing_aircraft(27):
+				var ap27 := _atc_controller.get_landing_aircraft_pos(27)
+				if ap27.is_finite() and ap27.x > 124.0:
+					var deg27 := rad_to_deg(atan2(maxf(ap27.y - 2.60, 0.0), maxf(ap27.x - 124.0, 1.0)))
+					w27 = _papi_whites_from_slope_deg(deg27)
+		if force or w09 != _last_papi09_whites:
+			_last_papi09_whites = w09
+			_apply_papi_quad_colors(0, w09)
+		if force or w27 != _last_papi27_whites:
+			_last_papi27_whites = w27
+			_apply_papi_quad_colors(4, w27)
+
+	# 4. Animated Windsocks (zero-alloc smooth wind heading + inflation/droop from GameState.wind_strength)
+	if _windsock_mm != null and _windsock_mm.multimesh != null and _windsock_anchors.size() >= 2:
+		var ws := GameState.wind_strength
+		var wind_from_rad := _atc_controller.get_wind_dir_rad() if _atc_controller != null else (1.134464 + sin(_anim_t * 0.07) * 0.14)
+		# Aviation wind heading H is FROM direction (0=N/-Z, 90=E/+X); local +Z maps to (sin(yaw), 0, cos(yaw)),
+		# so yaw = -H points the windsock tail accurately DOWNWIND (e.g., 065 deg ENE wind -> WSW tail)!
+		var downwind_yaw := -wind_from_rad
+		var inf := clampf((ws - 0.10) / 1.35, 0.18, 1.0)
+		var base_droop := lerpf(0.76, 0.04, inf) # positive X rotation pitches local +Z downward!
+		var rad_scale := lerpf(0.74, 1.08, inf)
+		var len_scale := lerpf(0.86, 1.06, inf)
+		var mm := _windsock_mm.multimesh
+		for i in range(2):
+			var phase := _anim_t * (2.6 + ws * 3.2) + float(i) * 1.85
+			var gust_yaw := sin(phase) * (0.05 + ws * 0.055)
+			var gust_pitch := cos(phase * 1.35) * (0.03 + ws * 0.035)
+			var b := Basis.from_euler(Vector3(base_droop + gust_pitch, downwind_yaw + gust_yaw, 0.0))
+			b = b.scaled(Vector3(rad_scale, rad_scale, len_scale))
+			mm.set_instance_transform(i, Transform3D(b, _windsock_anchors[i]))
+
+
+func _papi_whites_from_slope_deg(slope_deg: float) -> int:
+	if slope_deg >= 6.6:
+		return 4
+	if slope_deg >= 5.8:
+		return 3
+	if slope_deg >= 5.0:
+		return 2
+	if slope_deg >= 4.2:
+		return 1
+	return 0
+
+
+func _apply_papi_quad_colors(base_idx: int, white_count: int) -> void:
+	if _papi_mm == null or _papi_mm.multimesh == null:
+		return
+	var mm := _papi_mm.multimesh
+	var c_red := Color(1.0, 0.12, 0.08)
+	var c_white := Color(1.0, 0.98, 0.90)
+	var red_count := 4 - clampi(white_count, 0, 4)
+	for ui in range(4):
+		# ICAO convention: inner lamps (ui < red_count) are Red; outer lamps are White!
+		mm.set_instance_color(base_idx + ui, c_red if ui < red_count else c_white)
 
 
 # ==============================================================================

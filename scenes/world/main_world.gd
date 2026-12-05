@@ -81,6 +81,7 @@ var _missile_sim: MissileDefenseSimulator = null
 var _defense_hud: DefenseFireControlHUD = null
 var _defense_live_cam_active: bool = false
 var _dk1_resupply_heli: DK1ResupplyHeli = null
+var _atc_controller: AirfieldATCController = null
 var _commander_drone: CommanderDrone = null
 var _drone_carrier_vehicle: Node = null
 var _drone_csb_was_walking: bool = false
@@ -100,7 +101,7 @@ var _atc_console_spot: Dictionary = {
 	"id": "atc_flight_report",
 	"pos": Vector3(46.0, 15.32, -277.20),
 	"rad": 3.4,
-	"prompt": "[E] Nghe Báo Cáo Không Lưu Sân Bay",
+	"prompt": "[E] Mở Bảng Điều Phối Không Lưu ATC",
 }
 var _nearby_room_interactable: Dictionary = {}
 var _nearby_seat: Dictionary = {}
@@ -147,6 +148,7 @@ func _ready() -> void:
 	_dk1_resupply_heli = DK1ResupplyHeli.new()
 	_dk1_resupply_heli.name = "DK1ResupplyHeli"
 	add_child(_dk1_resupply_heli)
+	_setup_airfield_atc_controller()
 	_setup_csb_rhib_cano()
 	_setup_missile_defense_systems()
 	if _island != null and is_instance_valid(_island) and _island.has_method("get_atc_console_world_pos"):
@@ -182,6 +184,15 @@ func _ready() -> void:
 				qa_inst.name = "QAHarness"
 				add_child(qa_inst)
 				qa_inst.call("run_from_args", self, user_args)
+
+
+func _exit_tree() -> void:
+	if _atc_controller != null and is_instance_valid(_atc_controller):
+		if _atc_controller.atc_clearance_issued.is_connected(_on_atc_clearance_issued):
+			_atc_controller.atc_clearance_issued.disconnect(_on_atc_clearance_issued)
+	_atc_controller = null
+	if GameState != null and GameState.settings_changed.is_connected(_apply_graphics_profile):
+		GameState.settings_changed.disconnect(_apply_graphics_profile)
 
 
 func _register_interior_context() -> void:
@@ -280,6 +291,19 @@ func _setup_commander_drone() -> void:
 		_commander_drone.drone_recalled.connect(_on_commander_drone_recalled)
 	if not _commander_drone.drone_mode_changed.is_connected(_on_commander_drone_mode_changed):
 		_commander_drone.drone_mode_changed.connect(_on_commander_drone_mode_changed)
+
+
+func _setup_airfield_atc_controller() -> void:
+	_atc_controller = AirfieldATCController.new()
+	_atc_controller.name = "AirfieldATCController"
+	add_child(_atc_controller)
+	_atc_controller.bind_world_aircraft(_casa212, _dk1_resupply_heli, _helicopter, _airfield_uav)
+	if _island != null and is_instance_valid(_island) and _island.has_method("set_atc_controller"):
+		_island.set_atc_controller(_atc_controller)
+	if _casa212 != null and is_instance_valid(_casa212) and _casa212.has_method("set_atc_controller"):
+		_casa212.set_atc_controller(_atc_controller)
+	if _hud != null and is_instance_valid(_hud) and _hud.has_method("set_atc_controller"):
+		_hud.set_atc_controller(_atc_controller)
 
 
 func _setup_csb_rhib_cano() -> void:
@@ -1292,6 +1316,24 @@ func _connect_world_announcements() -> void:
 			if _hud != null:
 				_hud.show_toast(msg, 5.2)
 		)
+	if _atc_controller != null:
+		_atc_controller.atc_clearance_issued.connect(_on_atc_clearance_issued)
+
+
+func _on_atc_clearance_issued(msg: String) -> void:
+	if _hud == null or GameState.title_screen_open:
+		return
+	# Always show toast if Commander is using the ATC modal; otherwise show concise ATC radio callouts
+	# only when outdoors near the airfield/island (avoids radio spam when submerged or inside distant rooms).
+	if _hud.is_modal_open():
+		_hud.show_toast(msg, 4.6, "radar")
+		return
+	if InteriorManager != null and InteriorManager.is_inside_interior and not InteriorManager.is_external_uav_pilot_view_active():
+		return
+	var cam := get_viewport().get_camera_3d()
+	var listen_pos := cam.global_position if cam != null else (_player.global_position if _player != null else Vector3.ZERO)
+	if listen_pos.distance_squared_to(Vector3(0.0, 2.6, -300.0)) <= 480.0 * 480.0:
+		_hud.show_toast(msg, 4.4, "radar")
 
 
 func _open_tablet_tab(tab_idx: int) -> void:
@@ -1892,7 +1934,7 @@ func _handle_interact() -> void:
 	if not _nearby_life_spot.is_empty():
 		var sid := str(_nearby_life_spot.get("id", ""))
 		if sid == "atc_flight_report":
-			_hud.show_toast(build_atc_flight_report(), 7.2, "radar")
+			_hud.open_modal("atc_control")
 			return
 		if IslandLifeEvents != null:
 			match sid:
@@ -2881,6 +2923,10 @@ func get_dk1_resupply_heli() -> DK1ResupplyHeli:
 	return _dk1_resupply_heli
 
 
+func get_atc_controller() -> AirfieldATCController:
+	return _atc_controller
+
+
 func build_atc_flight_report() -> String:
 	var casa_str := "Đậu sân đỗ"
 	if _casa212 != null and is_instance_valid(_casa212):
@@ -2906,9 +2952,9 @@ func build_atc_flight_report() -> String:
 		vn_str = _dk1_resupply_heli.get_status_label()
 
 	var weather_vi := GameState.get_weather_label_vi()
-	var wind_kt := maxi(1, roundi(GameState.wind_strength * 18.0))
+	var wind_kt := _atc_controller.get_wind_knots() if _atc_controller != null else maxi(1, roundi(GameState.wind_strength * 20.0))
 	var wave_m := GameState.wave_height
-	var rwy_state := "Hạn chế gió giật" if GameState.storm_factor >= 0.55 else "Khai thác tốt"
+	var rwy_state := _atc_controller.get_runway_status_vi() if _atc_controller != null else ("Hạn chế gió giật" if GameState.storm_factor >= 0.55 else "Khai thác tốt")
 
 	return "[KHÔNG LƯU ATC 09/27] CASA-212: %s | UAV-01: %s | VN-8618: %s | ĐB 09/27: %s (%s, gió %d kt, sóng %.1fm)" % [
 		casa_str, uav_str, vn_str, rwy_state, weather_vi, wind_kt, wave_m

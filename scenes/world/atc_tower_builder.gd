@@ -146,14 +146,19 @@ static func build_atc_tower(parent: Node3D, base_world_pos: Vector3) -> Dictiona
 	mi_glass.set_meta("no_batch", true)
 	glass_group.add_child(mi_glass)
 
-	# 9. Build Procedural Painted Exterior Signboard & Ground Lobby Flight Schedule Board Atlas (1 DC!)
-	_build_signage_atlas_mesh(tower_root)
+	# 9. Build Static Procedural Exterior Signboard (512x128) & Live 2 Hz Lobby FIDS + 4-Screen Radar Console (512x256 each)!
+	_build_exterior_signboard_mesh(tower_root)
+	var live_ctrl := ATCLiveDisplayController.new()
+	live_ctrl.name = "ATCLiveDisplayController"
+	live_ctrl.set_meta("no_batch", true)
+	tower_root.add_child(live_ctrl)
+	live_ctrl.setup_live_displays(tower_root)
 
-	# 10. Build 4 Glowing Unshaded ATC Radar / Telemetry Screens Atlas on Floor 4 Console (1 DC!)
-	_build_radar_screens_mesh(tower_root)
-
-	# 11. Build Rotating Primary + Secondary Airport Surveillance Radar Pivot at local Y = 18.60m (1 DC!)
+	# 10. Build Rotating Primary + Secondary Airport Surveillance Radar Pivot at local Y = 18.60m (1 DC!)
 	var radar_pivot := _build_rotating_radar(tower_root)
+
+	# 11. Build Dual Civil-Military Rotating Aerodrome Beacon (White-Green) at NE Roof Corner (4.20, 18.22, -4.20)
+	_build_dual_aerodrome_beacon(tower_root, live_ctrl)
 
 	# 12. Spawn 2 Live Articulated Air Traffic Controllers on Floor 4 (3 MeshInstance3D total, cast_shadow = OFF!)
 	var controllers := _build_atc_controllers(tower_root)
@@ -161,6 +166,7 @@ static func build_atc_tower(parent: Node3D, base_world_pos: Vector3) -> Dictiona
 	return {
 		"root": tower_root,
 		"radar": radar_pivot,
+		"live_displays": live_ctrl,
 		"controllers": controllers,
 		"console_interact_world_pos": base_world_pos + Vector3(0.0, FLOOR4_Y, -3.20),
 	}
@@ -1153,6 +1159,10 @@ static func _build_floor4_control_cab_and_roof(
 		WorldBuilderUtils.add_cylinder(static_arch, bp + Vector3(0.0, 0.45, 0.0), 0.04, 0.055, 0.90, m_steel, false, false, 6)
 		_st_add_sphere(st_emit, bp + Vector3(0.0, 0.98, 0.0), 0.16, c_beacon_red, 10, 6)
 
+	# Steel Pedestal Mast for Dual Civil-Military Aerodrome Beacon (White-Green) at NE Roof Corner (4.20, 16.82, -4.20)
+	WorldBuilderUtils.add_cylinder(static_arch, Vector3(4.20, 17.44, -4.20), 0.065, 0.10, 1.24, m_steel, false, false, 8)
+	WorldBuilderUtils.add_cylinder(static_arch, Vector3(4.20, 18.08, -4.20), 0.18, 0.16, 0.08, m_steel, false, false, 8)
+
 	# Central Tapered Steel Airport Radar Pedestal Mast (Y = 17.28..18.48m -> Radar Pivot at local Y = 18.60m!)
 	WorldBuilderUtils.add_cylinder(static_arch, Vector3(0.0, 17.88, 0.0), 0.22, 0.34, 1.24, m_steel, false, false, 10)
 
@@ -1303,58 +1313,29 @@ static func _apply_npc_vis_guard(root_node: Node, max_dist: float) -> void:
 
 
 # ==============================================================================
-# 7. PROCEDURAL PAINTED SIGNBOARD & LOBBY FLIGHT SCHEDULE BOARD ATLAS (1 DC!)
+# 7. STATIC EXTERIOR SOUTH FACADE SIGNBOARD (512x128 RGBA8, 1 DC, 0.25 MB VRAM)
 # ==============================================================================
-static func _build_signage_atlas_mesh(tower_root: Node3D) -> void:
-	const W := 1024
-	const H := 512
+static func _build_exterior_signboard_mesh(tower_root: Node3D) -> void:
+	const W := 512
+	const H := 128
 	var img := Image.create(W, H, false, Image.FORMAT_RGBA8)
-	img.fill(Color(0.08, 0.16, 0.30, 1.0))
-
 	var c_navy := Color(0.07, 0.15, 0.29, 1.0)
-	var c_navy_dk := Color(0.05, 0.10, 0.20, 1.0)
 	var c_crimson := Color(0.64, 0.10, 0.10, 1.0)
 	var c_gold := Color(0.98, 0.84, 0.24, 1.0)
 	var c_cream := Color(0.96, 0.95, 0.88, 1.0)
-	var c_green := Color(0.24, 0.90, 0.46, 1.0)
-	var c_cyan := Color(0.32, 0.84, 0.96, 1.0)
 
-	# --- TOP HALF (y in [0..220]): Exterior Signboard "ĐÀI KIỂM SOÁT KHÔNG LƯU · ATC TRƯỜNG SA" ---
-	img.fill_rect(Rect2i(0, 0, W, 224), c_navy)
-	img.fill_rect(Rect2i(0, 0, W, 14), c_crimson)
-	img.fill_rect(Rect2i(0, 210, W, 14), c_crimson)
-	img.fill_rect(Rect2i(14, 18, W - 28, 4), c_gold)
-	img.fill_rect(Rect2i(14, 202, W - 28, 4), c_gold)
-	img.fill_rect(Rect2i(14, 18, 4, 188), c_gold)
-	img.fill_rect(Rect2i(W - 18, 18, 4, 188), c_gold)
-	_px_fill_star5(img, 54.0, 112.0, 22.0, 9.5, c_gold)
-	_px_fill_star5(img, 970.0, 112.0, 22.0, 9.5, c_gold)
+	img.fill(c_navy)
+	img.fill_rect(Rect2i(0, 0, W, 8), c_crimson)
+	img.fill_rect(Rect2i(0, H - 8, W, 8), c_crimson)
+	img.fill_rect(Rect2i(8, 10, W - 16, 2), c_gold)
+	img.fill_rect(Rect2i(8, H - 12, W - 16, 2), c_gold)
+	img.fill_rect(Rect2i(8, 10, 2, H - 20), c_gold)
+	img.fill_rect(Rect2i(W - 10, 10, 2, H - 20), c_gold)
+	_px_fill_star5(img, 28.0, 64.0, 12.0, 5.2, c_gold)
+	_px_fill_star5(img, 484.0, 64.0, 12.0, 5.2, c_gold)
 
-	_px_draw_text_centered(img, "ĐÀI KIỂM SOÁT KHÔNG LƯU · ATC TRƯỜNG SA", 512.0, 56.0, 16.5, 42.0, 4.2, 4.2, c_gold)
-	_px_draw_text_centered(img, "SÂN BAY TRƯỜNG SA LỚN - ĐƯỜNG BĂNG 09/27", 512.0, 140.0, 13.0, 26.0, 3.6, 2.8, c_cream)
-
-	# --- BOTTOM HALF (y in [232..512]): Ground Lobby Flight Schedule Board ---
-	img.fill_rect(Rect2i(0, 232, W, 280), c_navy_dk)
-	img.fill_rect(Rect2i(12, 240, W - 24, 44), c_navy)
-	img.fill_rect(Rect2i(12, 240, W - 24, 3), c_gold)
-	img.fill_rect(Rect2i(12, 284, W - 24, 3), c_gold)
-	_px_draw_text_centered(img, "LỊCH BAY ĐIỀU HÀNH - SÂN BAY TRƯỜNG SA (RWY 09/27)", 512.0, 252.0, 12.0, 22.0, 3.0, 2.4, c_gold)
-
-	var rows: Array[Array] = [
-		["CASA-212", "07:30", "TUẦN TRA BIỂN", "SẴN SÀNG", c_green],
-		["EC-225",   "09:30", "CỨU HỘ - CƠ ĐỘNG", "TRỰC BAY", c_cyan],
-		["VN-8618",  "14:00", "TIẾP TẾ DK1/15", "SẴN SÀNG", c_green],
-		["UAV-01",   "16:30", "TRINH SÁT KHÔNG LƯU", "HOẠT ĐỘNG", c_gold],
-	]
-	for ri in range(rows.size()):
-		var ry := 304 + ri * 50
-		if ri % 2 == 0:
-			img.fill_rect(Rect2i(16, ry - 4, W - 32, 42), Color(0.08, 0.14, 0.26, 1.0))
-		var row: Array = rows[ri]
-		_px_draw_text_left(img, str(row[0]), 36.0, float(ry + 6), 13.0, 22.0, 3.2, 2.6, c_cream)
-		_px_draw_text_left(img, str(row[1]), 260.0, float(ry + 6), 13.0, 22.0, 3.2, 2.5, c_gold)
-		_px_draw_text_left(img, str(row[2]), 410.0, float(ry + 6), 12.0, 22.0, 2.8, 2.4, c_cream)
-		_px_draw_text_left(img, str(row[3]), 790.0, float(ry + 6), 12.0, 22.0, 2.8, 2.6, row[4] as Color)
+	_px_draw_text_centered(img, "ĐÀI KIỂM SOÁT KHÔNG LƯU · ATC TRƯỜNG SA", 256.0, 32.0, 8.2, 22.0, 2.1, 2.2, c_gold)
+	_px_draw_text_centered(img, "CẢNG HÀNG KHÔNG LƯỠNG DỤNG · ĐB 09/27", 256.0, 78.0, 6.6, 15.0, 1.9, 1.6, c_cream)
 
 	img.generate_mipmaps()
 	var tex := ImageTexture.create_from_image(img)
@@ -1368,8 +1349,6 @@ static func _build_signage_atlas_mesh(tower_root: Node3D) -> void:
 
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-
-	# Panel 1: Exterior South Facade Signboard raised cleanly above Y=3.20 belt course (y in [3.38..4.08], 3.80m x 0.70m, zero slicing!)
 	_st_add_uv_quad(
 		st,
 		Vector3(-1.90, 3.38, 3.84),
@@ -1377,160 +1356,805 @@ static func _build_signage_atlas_mesh(tower_root: Node3D) -> void:
 		Vector3( 1.90, 4.08, 3.84),
 		Vector3(-1.90, 4.08, 3.84),
 		Vector3(0.0, 0.0, 1.0),
-		Vector2(0.0, 224.0 / 512.0), Vector2(1.0, 224.0 / 512.0),
+		Vector2(0.0, 1.0), Vector2(1.0, 1.0),
 		Vector2(1.0, 0.0), Vector2(0.0, 0.0)
 	)
-
-	# Panel 2: Ground Lobby Flight Schedule Board on solid East interior wall South of window (z in [1.35..3.25], x = +3.46, facing West -X!)
-	# Facing +X toward East wall: left is -Z (z=1.35, u=0.0) and right is +Z (z=3.25, u=1.0) -> crisp left-to-right text!
-	_st_add_uv_quad(
-		st,
-		Vector3(3.46, 1.24,  3.25),
-		Vector3(3.46, 1.24,  1.35),
-		Vector3(3.46, 2.24,  1.35),
-		Vector3(3.46, 2.24,  3.25),
-		Vector3(-1.0, 0.0, 0.0),
-		Vector2(1.0, 1.0), Vector2(0.0, 1.0),
-		Vector2(0.0, 232.0 / 512.0), Vector2(1.0, 232.0 / 512.0)
-	)
-
 	var mi := _commit_st_mesh(st, mat, "ATCSignageAtlasMesh", false)
 	mi.set_meta("no_batch", true)
 	tower_root.add_child(mi)
 
 
 # ==============================================================================
-# 8. 4 GLOWING UNSHADED RADAR / AIR-TRAFFIC SCREENS ATLAS ON FLOOR 4 (1 DC!)
+# 8. DUAL CIVIL-MILITARY ROTATING AERODROME BEACON (WHITE-GREEN, 0 DYNAMIC LIGHTS)
 # ==============================================================================
-static func _build_radar_screens_mesh(tower_root: Node3D) -> void:
-	const W := 1024
-	const H := 512
-	var img := Image.create(W, H, false, Image.FORMAT_RGBA8)
-	var c_bg := Color(0.03, 0.08, 0.11, 1.0)
-	var c_bg_b := Color(0.04, 0.09, 0.15, 1.0)
-	var c_grid := Color(0.10, 0.34, 0.24, 1.0)
-	var c_green := Color(0.20, 0.98, 0.48, 1.0)
-	var c_cyan := Color(0.24, 0.88, 0.98, 1.0)
-	var c_amber := Color(0.98, 0.78, 0.18, 1.0)
-	var c_white := Color(0.92, 0.96, 0.98, 1.0)
+static func _build_dual_aerodrome_beacon(tower_root: Node3D, live_ctrl: ATCLiveDisplayController) -> void:
+	var pivot := Node3D.new()
+	pivot.name = "ATCAerodromeBeaconPivot"
+	pivot.position = Vector3(4.20, 18.24, -4.20)
+	pivot.set_meta("no_batch", true)
+	tower_root.add_child(pivot)
 
-	img.fill(c_bg)
+	# 1. Rotating twin-lens beacon drum (White +Z civil lens & Emerald Green -Z military/aerodrome lens, 1 DC!)
+	var st_head := SurfaceTool.new()
+	st_head.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var c_housing := Color(0.20, 0.26, 0.34)
+	var c_lens_white := Color(1.0, 0.98, 0.92)
+	var c_lens_green := Color(0.14, 1.0, 0.44)
+	_st_add_cyl(st_head, Vector3(0.0, 0.0, 0.0), 0.22, 0.22, 0.56, c_housing, 10, Vector3(PI * 0.5, 0.0, 0.0))
+	_st_add_sphere(st_head, Vector3(0.0, 0.0,  0.30), 0.21, c_lens_white, 10, 6)
+	_st_add_sphere(st_head, Vector3(0.0, 0.0, -0.30), 0.21, c_lens_green, 10, 6)
 
-	# --- QUADRANT 1 (Top-Left [0..512, 0..256]): Primary PPI Airfield Radar ---
-	img.fill_rect(Rect2i(0, 0, 512, 256), c_bg)
-	var rcx := 256.0
-	var rcy := 134.0
-	for rad: float in [36.0, 72.0, 108.0]:
-		_px_draw_circle_ring(img, rcx, rcy, rad, 1.6, c_grid)
-	_px_thick_line(img, rcx - 116.0, rcy, rcx + 116.0, rcy, 1.0, c_grid)
-	_px_thick_line(img, rcx, rcy - 112.0, rcx, rcy + 112.0, 1.0, c_grid)
-	# Runway 09/27 bold center bar + bright radar sweep vector
-	_px_thick_line(img, rcx - 42.0, rcy, rcx + 42.0, rcy, 3.0, c_amber)
-	_px_thick_line(img, rcx, rcy, rcx + 76.0, rcy - 72.0, 2.0, c_green)
-	# 4 Live Aircraft Blips
-	_px_fill_circle(img, rcx - 58.0, rcy - 28.0, 5.0, c_green)
-	_px_fill_circle(img, rcx + 48.0, rcy + 34.0, 5.0, c_cyan)
-	_px_fill_circle(img, rcx + 78.0, rcy - 44.0, 5.0, c_amber)
-	_px_fill_circle(img, rcx - 24.0, rcy + 62.0, 5.0, c_green)
-	_px_draw_text_left(img, "PPI RADAR 360", 16.0, 14.0, 11.0, 18.0, 2.4, 2.0, c_green)
-	_px_draw_text_left(img, "RWY 09/27", 362.0, 14.0, 11.0, 18.0, 2.4, 2.0, c_amber)
-	_px_draw_text_left(img, "CASA-212", 18.0, 224.0, 9.5, 15.0, 2.0, 1.8, c_green)
-	_px_draw_text_left(img, "UAV-01", 398.0, 224.0, 9.5, 15.0, 2.0, 1.8, c_cyan)
+	var mat_head := StandardMaterial3D.new()
+	mat_head.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat_head.vertex_color_use_as_albedo = true
+	mat_head.albedo_color = Color(1.35, 1.35, 1.35)
+	var mi_head := _commit_st_mesh(st_head, mat_head, "ATCAerodromeBeaconHead", false)
+	mi_head.set_meta("no_batch", true)
+	pivot.add_child(mi_head)
 
-	# --- QUADRANT 2 (Top-Right [512..1024, 0..256]): Approach & Wind/Met Telemetry ---
-	img.fill_rect(Rect2i(512, 0, 512, 256), c_bg_b)
-	img.fill_rect(Rect2i(528, 12, 480, 34), Color(0.08, 0.20, 0.34, 1.0))
-	_px_draw_text_centered(img, "RWY 09/27 MET TELEMETRY", 768.0, 20.0, 11.5, 18.0, 2.6, 2.2, c_cyan)
-	# Runway diagram strip
-	img.fill_rect(Rect2i(556, 78, 424, 44), Color(0.14, 0.18, 0.24, 1.0))
-	for di in range(7):
-		img.fill_rect(Rect2i(584 + di * 56, 98, 32, 4), c_white)
-	_px_draw_text_left(img, "09", 564.0, 90.0, 11.0, 18.0, 2.2, 2.0, c_amber)
-	_px_draw_text_left(img, "27", 936.0, 90.0, 11.0, 18.0, 2.2, 2.0, c_amber)
-	_px_draw_text_left(img, "WIND 065/12KT", 548.0, 146.0, 12.0, 20.0, 2.6, 2.2, c_green)
-	_px_draw_text_left(img, "QNH 1012 HPA", 548.0, 182.0, 12.0, 20.0, 2.6, 2.2, c_cyan)
-	_px_draw_text_left(img, "VIS 10KM CLR", 548.0, 218.0, 12.0, 20.0, 2.6, 2.2, c_amber)
+	# 2. Additive dual white-green light cones visible at dusk/night/storm/override (0 dynamic lights, 1 DC when visible!)
+	var st_beam := SurfaceTool.new()
+	st_beam.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var b_segs := 10
+	var b_len := 11.5
+	var r_near := 0.20
+	var r_far := 1.65
+	for dir_sign: float in [1.0, -1.0]:
+		var base_c := Color(0.98, 0.96, 0.85, 0.34) if dir_sign > 0.0 else Color(0.16, 0.98, 0.48, 0.34)
+		var tip_c := Color(base_c.r, base_c.g, base_c.b, 0.0)
+		var z0 := dir_sign * 0.34
+		var z1 := dir_sign * (0.34 + b_len)
+		for si in range(b_segs):
+			var a0 := (float(si) / float(b_segs)) * TAU
+			var a1 := (float(si + 1) / float(b_segs)) * TAU
+			var c0 := cos(a0); var s0 := sin(a0)
+			var c1 := cos(a1); var s1 := sin(a1)
+			var p00 := Vector3(c0 * r_near, s0 * r_near, z0)
+			var p10 := Vector3(c1 * r_near, s1 * r_near, z0)
+			var p01 := Vector3(c0 * r_far,  s0 * r_far,  z1)
+			var p11 := Vector3(c1 * r_far,  s1 * r_far,  z1)
+			st_beam.set_color(base_c); st_beam.set_normal(Vector3(c0, s0, 0.0)); st_beam.add_vertex(p00)
+			st_beam.set_color(base_c); st_beam.set_normal(Vector3(c1, s1, 0.0)); st_beam.add_vertex(p10)
+			st_beam.set_color(tip_c);  st_beam.set_normal(Vector3(c1, s1, 0.0)); st_beam.add_vertex(p11)
+			st_beam.set_color(base_c); st_beam.set_normal(Vector3(c0, s0, 0.0)); st_beam.add_vertex(p00)
+			st_beam.set_color(tip_c);  st_beam.set_normal(Vector3(c1, s1, 0.0)); st_beam.add_vertex(p11)
+			st_beam.set_color(tip_c);  st_beam.set_normal(Vector3(c0, s0, 0.0)); st_beam.add_vertex(p01)
 
-	# --- QUADRANT 3 (Bottom-Left [0..512, 256..512]): Active Flight Strips ---
-	img.fill_rect(Rect2i(0, 256, 512, 256), c_bg_b)
-	img.fill_rect(Rect2i(14, 268, 484, 34), Color(0.08, 0.22, 0.32, 1.0))
-	_px_draw_text_centered(img, "ATC FLIGHT STRIPS", 256.0, 276.0, 11.5, 18.0, 2.6, 2.2, c_amber)
-	var strips: Array[Array] = [
-		["CASA-212", "FL045", "READY", c_green],
-		["EC-225",   "FL015", "STBY",  c_cyan],
-		["VN-8618",  "DK1/15", "LOAD", c_amber],
-		["UAV-01",   "FL030", "LIVE",  c_green],
-	]
-	for si in range(strips.size()):
-		var sy := 314 + si * 46
-		img.fill_rect(Rect2i(18, sy, 476, 36), Color(0.07, 0.14, 0.22, 1.0))
-		var st_r: Array = strips[si]
-		_px_draw_text_left(img, str(st_r[0]), 30.0, float(sy + 9), 11.0, 18.0, 2.4, 2.2, c_white)
-		_px_draw_text_left(img, str(st_r[1]), 220.0, float(sy + 9), 11.0, 18.0, 2.4, 2.0, c_cyan)
-		_px_draw_text_left(img, str(st_r[2]), 376.0, float(sy + 9), 11.0, 18.0, 2.4, 2.2, st_r[3] as Color)
+	var mat_beam := StandardMaterial3D.new()
+	mat_beam.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat_beam.vertex_color_use_as_albedo = true
+	mat_beam.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat_beam.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	mat_beam.cull_mode = BaseMaterial3D.CULL_DISABLED
+	mat_beam.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	mat_beam.albedo_color = Color(1.0, 1.0, 1.0, 0.85)
 
-	# --- QUADRANT 4 (Bottom-Right [512..1024, 256..512]): Coastal Airspace Sector Map ---
-	img.fill_rect(Rect2i(512, 256, 512, 256), c_bg)
-	var scx := 768.0
-	var scy := 390.0
-	for srad: float in [44.0, 88.0, 124.0]:
-		_px_draw_circle_ring(img, scx, scy, srad, 1.4, c_grid)
-	_px_thick_line(img, 536.0, scy, 1000.0, scy, 1.0, c_grid)
-	_px_thick_line(img, scx, 276.0, scx, 502.0, 1.0, c_grid)
-	_px_fill_circle(img, scx, scy, 9.0, c_amber)
-	_px_fill_circle(img, scx + 76.0, scy + 42.0, 6.0, c_cyan)
-	_px_fill_circle(img, scx - 88.0, scy - 26.0, 6.0, c_green)
-	_px_draw_text_left(img, "TRUONG SA SECTOR", 530.0, 270.0, 11.0, 18.0, 2.4, 2.0, c_cyan)
-	_px_draw_text_left(img, "DK1/15", 856.0, 424.0, 9.5, 15.0, 2.0, 1.8, c_cyan)
+	var mi_beam := _commit_st_mesh(st_beam, mat_beam, "ATCAerodromeBeaconBeams", false)
+	mi_beam.set_meta("no_batch", true)
+	mi_beam.visibility_range_end = 900.0
+	mi_beam.visible = false
+	pivot.add_child(mi_beam)
 
-	# Crisp thin border frames around all 4 quadrants
-	img.fill_rect(Rect2i(510, 0, 4, H), c_grid)
-	img.fill_rect(Rect2i(0, 254, W, 4), c_grid)
+	live_ctrl.bind_aerodrome_beacon(pivot, mat_head, mi_beam, mat_beam)
 
-	img.generate_mipmaps()
-	var tex := ImageTexture.create_from_image(img)
 
-	# Unshaded glowing screens -> 0 dynamic lights!
-	var mat := StandardMaterial3D.new()
-	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	mat.albedo_color = Color.WHITE
-	mat.albedo_texture = tex
-	mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+# ==============================================================================
+# 9. LIVE 2 HZ CPU-RASTERIZED FIDS LOBBY BOARD & 4-SCREEN RADAR CONSOLE CONTROLLER
+#    (512x256 RGBA8 x 2 = 1.0 MB VRAM, 0 SubViewport, full cleanup in _exit_tree!)
+# ==============================================================================
+class ATCLiveDisplayController extends Node:
+	const TEX_W: int = 512
+	const TEX_H: int = 256
+	const REFRESH_INTERVAL: float = 0.50 # 2 Hz live update
+	const ACTIVE_DIST_SQ: float = 52.0 * 52.0 # Pause CPU rasterization when player is > 52m away!
 
-	var st := SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	const VN_LOWER_TO_UPPER: Dictionary = {
+		"a": "A", "b": "B", "c": "C", "d": "D", "e": "E", "f": "F", "g": "G", "h": "H", "i": "I",
+		"j": "J", "k": "K", "l": "L", "m": "M", "n": "N", "o": "O", "p": "P", "q": "Q", "r": "R",
+		"s": "S", "t": "T", "u": "U", "v": "V", "w": "W", "x": "X", "y": "Y", "z": "Z",
+		"á": "Á", "à": "À", "ả": "Ả", "ã": "Ã", "ạ": "Ạ",
+		"ă": "Ă", "ắ": "Ắ", "ằ": "Ằ", "ẳ": "Ẳ", "ẵ": "Ẵ", "ặ": "Ặ",
+		"â": "Â", "ấ": "Ấ", "ầ": "Ầ", "ẩ": "Ẩ", "ẫ": "Ẫ", "ậ": "Ậ",
+		"đ": "Đ",
+		"é": "É", "è": "È", "ẻ": "Ẻ", "ẽ": "Ẽ", "ẹ": "Ẹ",
+		"ê": "Ê", "ế": "Ế", "ề": "Ề", "ể": "Ể", "ễ": "Ễ", "ệ": "Ệ",
+		"í": "Í", "ì": "Ì", "ỉ": "Ỉ", "ĩ": "Ĩ", "ị": "Ị",
+		"ó": "Ó", "ò": "Ò", "ỏ": "Ỏ", "õ": "Õ", "ọ": "Ọ",
+		"ô": "Ô", "ố": "Ố", "ồ": "Ồ", "ổ": "Ổ", "ỗ": "Ỗ", "ộ": "Ộ",
+		"ơ": "Ơ", "ớ": "Ớ", "ờ": "Ờ", "ở": "Ở", "ỡ": "Ỡ", "ợ": "Ợ",
+		"ú": "Ú", "ù": "Ù", "ủ": "Ủ", "ũ": "Ũ", "ụ": "Ụ",
+		"ư": "Ư", "ứ": "Ứ", "ừ": "Ừ", "ử": "Ử", "ữ": "Ữ", "ự": "Ự",
+		"ý": "Ý", "ỳ": "Ỳ", "ỷ": "Ỷ", "ỹ": "Ỹ", "ỵ": "Ỵ",
+	}
 
-	# 4 Angled Screen Quads seated cleanly inside the 4 North Console Monitor Housings (Y <= 13.70m!)
-	var screen_xs: Array[float] = [-1.65, -0.55, 0.55, 1.65]
-	var uv_rects: Array[Rect2] = [
-		Rect2(0.0, 0.0, 0.5, 0.5),
-		Rect2(0.5, 0.0, 0.5, 0.5),
-		Rect2(0.0, 0.5, 0.5, 0.5),
-		Rect2(0.5, 0.5, 0.5, 0.5),
-	]
-	var tilt := -0.32
-	var b_tilt := Basis(Vector3.RIGHT, tilt)
-	var n_scr := b_tilt * Vector3(0.0, 0.0, 1.0)
-	var hw := 0.38
-	var hh := 0.165
-	for i in range(4):
-		var ctr := Vector3(screen_xs[i], FLOOR4_Y + 0.985, -3.952)
-		var p0 := ctr + b_tilt * Vector3(-hw, -hh, 0.0)
-		var p1 := ctr + b_tilt * Vector3( hw, -hh, 0.0)
-		var p2 := ctr + b_tilt * Vector3( hw,  hh, 0.0)
-		var p3 := ctr + b_tilt * Vector3(-hw,  hh, 0.0)
-		var ur := uv_rects[i]
-		_st_add_uv_quad(
-			st, p0, p1, p2, p3, n_scr,
-			Vector2(ur.position.x, ur.end.y),
-			Vector2(ur.end.x, ur.end.y),
-			Vector2(ur.end.x, ur.position.y),
-			Vector2(ur.position.x, ur.position.y)
+	# Zero-alloc constant Vietnamese diacritic decomposition: [base_char, mod_code, tone_code]
+	# mod_code: 0=none, 1=bar(D), 2=circ(^), 3=breve(u), 4=horn(o/u)
+	# tone_code: 0=none, 1=acute, 2=grave, 3=hook, 4=tilde, 5=dot
+	const VN_DECOMP: Dictionary = {
+		"Á": ["A", 0, 1], "À": ["A", 0, 2], "Ả": ["A", 0, 3], "Ã": ["A", 0, 4], "Ạ": ["A", 0, 5],
+		"Ă": ["A", 3, 0], "Ắ": ["A", 3, 1], "Ằ": ["A", 3, 2], "Ẳ": ["A", 3, 3], "Ẵ": ["A", 3, 4], "Ặ": ["A", 3, 5],
+		"Â": ["A", 2, 0], "Ấ": ["A", 2, 1], "Ầ": ["A", 2, 2], "Ẩ": ["A", 2, 3], "Ẫ": ["A", 2, 4], "Ậ": ["A", 2, 5],
+		"Đ": ["D", 1, 0],
+		"É": ["E", 0, 1], "È": ["E", 0, 2], "Ẻ": ["E", 0, 3], "Ẽ": ["E", 0, 4], "Ẹ": ["E", 0, 5],
+		"Ê": ["E", 2, 0], "Ế": ["E", 2, 1], "Ề": ["E", 2, 2], "Ể": ["E", 2, 3], "Ễ": ["E", 2, 4], "Ệ": ["E", 2, 5],
+		"Í": ["I", 0, 1], "Ì": ["I", 0, 2], "Ỉ": ["I", 0, 3], "Ĩ": ["I", 0, 4], "Ị": ["I", 0, 5],
+		"Ó": ["O", 0, 1], "Ò": ["O", 0, 2], "Ỏ": ["O", 0, 3], "Õ": ["O", 0, 4], "Ọ": ["O", 0, 5],
+		"Ô": ["O", 2, 0], "Ố": ["O", 2, 1], "Ồ": ["O", 2, 2], "Ổ": ["O", 2, 3], "Ỗ": ["O", 2, 4], "Ộ": ["O", 2, 5],
+		"Ơ": ["O", 4, 0], "Ớ": ["O", 4, 1], "Ờ": ["O", 4, 2], "Ở": ["O", 4, 3], "Ỡ": ["O", 4, 4], "Ợ": ["O", 4, 5],
+		"Ú": ["U", 0, 1], "Ù": ["U", 0, 2], "Ủ": ["U", 0, 3], "Ũ": ["U", 0, 4], "Ụ": ["U", 0, 5],
+		"Ư": ["U", 4, 0], "Ứ": ["U", 4, 1], "Ừ": ["U", 4, 2], "Ử": ["U", 4, 3], "Ữ": ["U", 4, 4], "Ự": ["U", 4, 5],
+		"Ý": ["Y", 0, 1], "Ỳ": ["Y", 0, 2], "Ỷ": ["Y", 0, 3], "Ỹ": ["Y", 0, 4], "Ỵ": ["Y", 0, 5],
+	}
+
+	const FONT_5X7: Dictionary = {
+		"A": [0x0E, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11],
+		"B": [0x1E, 0x11, 0x11, 0x1E, 0x11, 0x11, 0x1E],
+		"C": [0x0E, 0x11, 0x10, 0x10, 0x10, 0x11, 0x0E],
+		"D": [0x1C, 0x12, 0x11, 0x11, 0x11, 0x12, 0x1C],
+		"E": [0x1F, 0x10, 0x10, 0x1E, 0x10, 0x10, 0x1F],
+		"F": [0x1F, 0x10, 0x10, 0x1E, 0x10, 0x10, 0x10],
+		"G": [0x0E, 0x11, 0x10, 0x17, 0x11, 0x11, 0x0F],
+		"H": [0x11, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11],
+		"I": [0x0E, 0x04, 0x04, 0x04, 0x04, 0x04, 0x0E],
+		"J": [0x07, 0x02, 0x02, 0x02, 0x12, 0x12, 0x0C],
+		"K": [0x11, 0x12, 0x14, 0x18, 0x14, 0x12, 0x11],
+		"L": [0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x1F],
+		"M": [0x11, 0x1B, 0x15, 0x15, 0x11, 0x11, 0x11],
+		"N": [0x11, 0x19, 0x15, 0x13, 0x11, 0x11, 0x11],
+		"O": [0x0E, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0E],
+		"P": [0x1E, 0x11, 0x11, 0x1E, 0x10, 0x10, 0x10],
+		"Q": [0x0E, 0x11, 0x11, 0x11, 0x15, 0x12, 0x0D],
+		"R": [0x1E, 0x11, 0x11, 0x1E, 0x14, 0x12, 0x11],
+		"S": [0x0F, 0x10, 0x10, 0x0E, 0x01, 0x01, 0x1E],
+		"T": [0x1F, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04],
+		"U": [0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0E],
+		"V": [0x11, 0x11, 0x11, 0x11, 0x11, 0x0A, 0x04],
+		"W": [0x11, 0x11, 0x11, 0x15, 0x15, 0x1B, 0x11],
+		"X": [0x11, 0x11, 0x0A, 0x04, 0x0A, 0x11, 0x11],
+		"Y": [0x11, 0x11, 0x0A, 0x04, 0x04, 0x04, 0x04],
+		"Z": [0x1F, 0x01, 0x02, 0x04, 0x08, 0x10, 0x1F],
+		"0": [0x0E, 0x11, 0x13, 0x15, 0x19, 0x11, 0x0E],
+		"1": [0x04, 0x0C, 0x04, 0x04, 0x04, 0x04, 0x0E],
+		"2": [0x0E, 0x11, 0x01, 0x06, 0x08, 0x10, 0x1F],
+		"3": [0x1E, 0x01, 0x01, 0x0E, 0x01, 0x01, 0x1E],
+		"4": [0x02, 0x06, 0x0A, 0x12, 0x1F, 0x02, 0x02],
+		"5": [0x1F, 0x10, 0x1E, 0x01, 0x01, 0x11, 0x0E],
+		"6": [0x06, 0x08, 0x10, 0x1E, 0x11, 0x11, 0x0E],
+		"7": [0x1F, 0x01, 0x02, 0x04, 0x08, 0x08, 0x08],
+		"8": [0x0E, 0x11, 0x11, 0x0E, 0x11, 0x11, 0x0E],
+		"9": [0x0E, 0x11, 0x11, 0x0F, 0x01, 0x02, 0x0C],
+		":": [0x00, 0x04, 0x04, 0x00, 0x04, 0x04, 0x00],
+		".": [0x00, 0x00, 0x00, 0x00, 0x00, 0x0C, 0x0C],
+		",": [0x00, 0x00, 0x00, 0x00, 0x04, 0x04, 0x08],
+		"-": [0x00, 0x00, 0x00, 0x1F, 0x00, 0x00, 0x00],
+		"+": [0x00, 0x04, 0x04, 0x1F, 0x04, 0x04, 0x00],
+		"/": [0x01, 0x02, 0x02, 0x04, 0x08, 0x08, 0x10],
+		"(": [0x02, 0x04, 0x08, 0x08, 0x08, 0x04, 0x02],
+		")": [0x08, 0x04, 0x02, 0x02, 0x02, 0x04, 0x08],
+		"[": [0x0E, 0x08, 0x08, 0x08, 0x08, 0x08, 0x0E],
+		"]": [0x0E, 0x02, 0x02, 0x02, 0x02, 0x02, 0x0E],
+		"|": [0x04, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04],
+		"%": [0x19, 0x1A, 0x02, 0x04, 0x08, 0x0B, 0x13],
+		"&": [0x0C, 0x12, 0x14, 0x08, 0x15, 0x12, 0x0D],
+		"!": [0x04, 0x04, 0x04, 0x04, 0x04, 0x00, 0x04],
+		"·": [0x00, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00],
+		"°": [0x06, 0x09, 0x06, 0x00, 0x00, 0x00, 0x00],
+	}
+
+	var _tower_root: Node3D = null
+	var _atc: AirfieldATCController = null
+	var _game_state: Node = null
+
+	var _fids_bg: Image = null
+	var _fids_img: Image = null
+	var _fids_tex: ImageTexture = null
+	var _fids_mat: StandardMaterial3D = null
+
+	var _radar_bg: Image = null
+	var _radar_img: Image = null
+	var _radar_tex: ImageTexture = null
+	var _radar_mat: StandardMaterial3D = null
+
+	var _beacon_pivot: Node3D = null
+	var _beacon_head_mat: StandardMaterial3D = null
+	var _beacon_beam_mi: MeshInstance3D = null
+	var _beacon_beam_mat: StandardMaterial3D = null
+
+	var _refresh_accum: float = 0.0
+	var _sweep_angle: float = 0.0
+	var _beacon_bright_last: int = -1
+	var _initialized_once: bool = false
+
+
+	func _exit_tree() -> void:
+		if _fids_mat != null:
+			_fids_mat.albedo_texture = null
+		if _radar_mat != null:
+			_radar_mat.albedo_texture = null
+		_fids_bg = null
+		_fids_img = null
+		_fids_tex = null
+		_fids_mat = null
+		_radar_bg = null
+		_radar_img = null
+		_radar_tex = null
+		_radar_mat = null
+		_beacon_pivot = null
+		_beacon_head_mat = null
+		_beacon_beam_mi = null
+		_beacon_beam_mat = null
+		_tower_root = null
+		_atc = null
+		_game_state = null
+
+
+	func bind_aerodrome_beacon(pivot: Node3D, head_mat: StandardMaterial3D, beam_mi: MeshInstance3D, beam_mat: StandardMaterial3D) -> void:
+		_beacon_pivot = pivot
+		_beacon_head_mat = head_mat
+		_beacon_beam_mi = beam_mi
+		_beacon_beam_mat = beam_mat
+
+
+	func set_atc_controller(atc: AirfieldATCController) -> void:
+		_atc = atc
+		_refresh_live_textures()
+
+
+	func setup_live_displays(tower_root: Node3D) -> void:
+		_tower_root = tower_root
+		_game_state = tower_root.get_node_or_null("/root/GameState") if tower_root != null else null
+
+		# Pre-allocate 2 static templates + 2 dynamic 512x256 RGBA8 buffers (0 mipmaps -> exactly 1.0 MB GPU VRAM!)
+		_fids_bg = _build_fids_template()
+		_fids_img = Image.create(TEX_W, TEX_H, false, Image.FORMAT_RGBA8)
+		_fids_img.copy_from(_fids_bg)
+		_fids_tex = ImageTexture.create_from_image(_fids_img)
+
+		_radar_bg = _build_radar_template()
+		_radar_img = Image.create(TEX_W, TEX_H, false, Image.FORMAT_RGBA8)
+		_radar_img.copy_from(_radar_bg)
+		_radar_tex = ImageTexture.create_from_image(_radar_img)
+
+		# 1. Ground Lobby Live FIDS Display Mesh (East wall South of window: x = +3.46, y in [1.24..2.24], z in [1.35..3.25])
+		_fids_mat = StandardMaterial3D.new()
+		_fids_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		_fids_mat.albedo_color = Color.WHITE
+		_fids_mat.albedo_texture = _fids_tex
+		_fids_mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR
+
+		var st_fids := SurfaceTool.new()
+		st_fids.begin(Mesh.PRIMITIVE_TRIANGLES)
+		ATCTowerBuilder._st_add_uv_quad(
+			st_fids,
+			Vector3(3.46, 1.24, 3.25),
+			Vector3(3.46, 1.24, 1.35),
+			Vector3(3.46, 2.24, 1.35),
+			Vector3(3.46, 2.24, 3.25),
+			Vector3(-1.0, 0.0, 0.0),
+			Vector2(1.0, 1.0), Vector2(0.0, 1.0),
+			Vector2(0.0, 0.0), Vector2(1.0, 0.0)
 		)
+		var mi_fids := ATCTowerBuilder._commit_st_mesh(st_fids, _fids_mat, "ATCLobbyFIDSMesh", false)
+		mi_fids.set_meta("no_batch", true)
+		tower_root.add_child(mi_fids)
 
-	var mi := _commit_st_mesh(st, mat, "ATCRadarScreensMesh", false)
-	mi.set_meta("no_batch", true)
-	tower_root.add_child(mi)
+		# 2. Floor 4 Console 4-Screen Live Radar / METAR / Flight Strips / Sector Map Mesh (1 DC!)
+		_radar_mat = StandardMaterial3D.new()
+		_radar_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		_radar_mat.albedo_color = Color.WHITE
+		_radar_mat.albedo_texture = _radar_tex
+		_radar_mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR
+
+		var st_rad := SurfaceTool.new()
+		st_rad.begin(Mesh.PRIMITIVE_TRIANGLES)
+		var screen_xs: Array[float] = [-1.65, -0.55, 0.55, 1.65]
+		var uv_rects: Array[Rect2] = [
+			Rect2(0.0, 0.0, 0.5, 0.5),
+			Rect2(0.5, 0.0, 0.5, 0.5),
+			Rect2(0.0, 0.5, 0.5, 0.5),
+			Rect2(0.5, 0.5, 0.5, 0.5),
+		]
+		var tilt := -0.32
+		var b_tilt := Basis(Vector3.RIGHT, tilt)
+		var n_scr := b_tilt * Vector3(0.0, 0.0, 1.0)
+		var hw := 0.38
+		var hh := 0.165
+		for i in range(4):
+			var ctr := Vector3(screen_xs[i], ATCTowerBuilder.FLOOR4_Y + 0.985, -3.952)
+			var p0 := ctr + b_tilt * Vector3(-hw, -hh, 0.0)
+			var p1 := ctr + b_tilt * Vector3( hw, -hh, 0.0)
+			var p2 := ctr + b_tilt * Vector3( hw,  hh, 0.0)
+			var p3 := ctr + b_tilt * Vector3(-hw,  hh, 0.0)
+			var ur := uv_rects[i]
+			ATCTowerBuilder._st_add_uv_quad(
+				st_rad, p0, p1, p2, p3, n_scr,
+				Vector2(ur.position.x, ur.end.y),
+				Vector2(ur.end.x, ur.end.y),
+				Vector2(ur.end.x, ur.position.y),
+				Vector2(ur.position.x, ur.position.y)
+			)
+		var mi_rad := ATCTowerBuilder._commit_st_mesh(st_rad, _radar_mat, "ATCRadarScreensMesh", false)
+		mi_rad.set_meta("no_batch", true)
+		tower_root.add_child(mi_rad)
+
+		_refresh_live_textures()
+		_initialized_once = true
+
+
+	func tick_live_displays(delta: float, _anim_t: float, radar_yaw: float, player_pos: Vector3) -> void:
+		if _game_state == null:
+			_game_state = get_node_or_null("/root/GameState")
+
+		# 1. Rotate Dual Civil-Military Aerodrome Beacon (White-Green) smoothly every frame (zero alloc!)
+		if _beacon_pivot != null:
+			_beacon_pivot.rotation.y += delta * 2.35
+			var is_bright := false
+			if _atc != null:
+				is_bright = _atc.are_runway_lights_bright()
+			elif _game_state != null:
+				is_bright = float(_game_state.get("night_factor")) > 0.22 or float(_game_state.get("storm_factor")) > 0.35
+			var bright_flag := 1 if is_bright else 0
+			if bright_flag != _beacon_bright_last:
+				_beacon_bright_last = bright_flag
+				if _beacon_head_mat != null:
+					var m_c := 3.6 if is_bright else 1.35
+					_beacon_head_mat.albedo_color = Color(m_c, m_c, m_c)
+				if _beacon_beam_mi != null:
+					_beacon_beam_mi.visible = is_bright
+
+		# 2. Refresh 512x256 CPU-rasterized FIDS & 4 Radar Monitors at 2 Hz when player/camera is within 52m!
+		_sweep_angle = fposmod(radar_yaw, TAU)
+		_refresh_accum += delta
+		if _refresh_accum < REFRESH_INTERVAL:
+			return
+		_refresh_accum = 0.0
+
+		if _initialized_once and _tower_root != null:
+			var d_sq := player_pos.distance_squared_to(_tower_root.global_position)
+			if d_sq > ACTIVE_DIST_SQ:
+				# Also check active camera distance (supports Flycam/Drone inspection of ATC Tower!)
+				var vp := get_viewport()
+				var cam := vp.get_camera_3d() if vp != null else null
+				if cam == null or cam.global_position.distance_squared_to(_tower_root.global_position) > ACTIVE_DIST_SQ:
+					return
+
+		_refresh_live_textures()
+
+
+	func _refresh_live_textures() -> void:
+		if _fids_img == null or _radar_img == null or _fids_tex == null or _radar_tex == null:
+			return
+		_render_fids_live()
+		_fids_tex.update(_fids_img)
+		_render_radar_live()
+		_radar_tex.update(_radar_img)
+
+
+	func _build_fids_template() -> Image:
+		var img := Image.create(TEX_W, TEX_H, false, Image.FORMAT_RGBA8)
+		var c_bg := Color(0.035, 0.075, 0.145, 1.0)
+		var c_hdr := Color(0.065, 0.135, 0.260, 1.0)
+		var c_sub := Color(0.045, 0.100, 0.195, 1.0)
+		var c_gold := Color(0.98, 0.84, 0.24, 1.0)
+		var c_line := Color(0.14, 0.30, 0.48, 1.0)
+		var c_col_hdr := Color(0.68, 0.84, 0.96, 1.0)
+
+		img.fill(c_bg)
+		# Header band
+		img.fill_rect(Rect2i(0, 0, TEX_W, 30), c_hdr)
+		img.fill_rect(Rect2i(0, 0, TEX_W, 2), c_gold)
+		img.fill_rect(Rect2i(0, 29, TEX_W, 2), c_gold)
+		_draw_text_5x7(img, "LỊCH BAY LIVE · SÂN BAY TRƯỜNG SA (RWY 09/27)", 10, 11, 1, c_gold)
+
+		# Weather & Mode status band
+		img.fill_rect(Rect2i(0, 32, TEX_W, 26), c_sub)
+		img.fill_rect(Rect2i(0, 58, TEX_W, 1), c_line)
+
+		# Column header bar
+		img.fill_rect(Rect2i(6, 63, TEX_W - 12, 18), Color(0.08, 0.16, 0.28, 1.0))
+		_draw_text_5x7(img, "TÀU BAY", 12, 69, 1, c_col_hdr)
+		_draw_text_5x7(img, "GIỜ BAY", 104, 69, 1, c_col_hdr)
+		_draw_text_5x7(img, "NHIỆM VỤ", 184, 69, 1, c_col_hdr)
+		_draw_text_5x7(img, "TRẠNG THÁI LIVE", 342, 69, 1, c_col_hdr)
+
+		# Alternating 5-row zebra stripes
+		for ri in range(5):
+			var ry := 85 + ri * 28
+			var rc := Color(0.055, 0.110, 0.205, 1.0) if (ri % 2 == 0) else Color(0.040, 0.085, 0.160, 1.0)
+			img.fill_rect(Rect2i(6, ry, TEX_W - 12, 24), rc)
+
+		# Footer band
+		img.fill_rect(Rect2i(0, 229, TEX_W, 27), c_hdr)
+		img.fill_rect(Rect2i(0, 229, TEX_W, 1), c_gold)
+		return img
+
+
+	func _render_fids_live() -> void:
+		_fids_img.copy_from(_fids_bg)
+		var c_gold := Color(0.98, 0.84, 0.24, 1.0)
+		var c_cream := Color(0.94, 0.96, 0.98, 1.0)
+		var c_green := Color(0.24, 0.96, 0.48, 1.0)
+		var c_cyan := Color(0.30, 0.88, 0.98, 1.0)
+		var c_amber := Color(0.98, 0.76, 0.18, 1.0)
+		var c_red := Color(1.0, 0.28, 0.22, 1.0)
+
+		var time_str := str(_game_state.call("get_time_string")) if (_game_state != null and _game_state.has_method("get_time_string")) else "06:45"
+		var weather_vi := str(_game_state.call("get_weather_label_vi")) if (_game_state != null and _game_state.has_method("get_weather_label_vi")) else "Biển lặng"
+		var w_dir := _atc.get_wind_dir_deg() if _atc != null else 65
+		var w_kt := _atc.get_wind_knots() if _atc != null else 9
+		var qnh := _atc.get_qnh_hpa() if _atc != null else 1013
+		var mode_short := _atc.get_airspace_mode_short_vi() if _atc != null else "DÂN SỰ - QS"
+		var mode_col := c_green
+		if _atc != null:
+			if _atc.airspace_mode == AirfieldATCController.MODE_STORM_HOLD:
+				mode_col = c_red
+			elif _atc.airspace_mode == AirfieldATCController.MODE_MILITARY_LOCKDOWN:
+				mode_col = c_amber
+
+		# Live Clock top-right (2x crisp!)
+		_draw_text_5x7(_fids_img, time_str, 444, 8, 2, c_cream)
+
+		# Live Weather + Wind + QNH + Airspace Mode Badge
+		_draw_text_5x7(_fids_img, "%s · GIÓ %03d/%02dKT · QNH %d" % [weather_vi, w_dir, w_kt, qnh], 10, 42, 1, c_cyan)
+		_fids_img.fill_rect(Rect2i(362, 36, 142, 18), Color(0.07, 0.14, 0.24, 1.0))
+		_draw_rect_outline(_fids_img, 362, 36, 142, 18, mode_col)
+		_draw_text_5x7(_fids_img, "KP: %s" % mode_short, 370, 42, 1, mode_col)
+
+		# Live Flight Rows from AirfieldATCController
+		var count := _atc.get_fleet_count() if _atc != null else 0
+		if count > 0:
+			var show_n := mini(count, 5)
+			for i in range(show_n):
+				var rec := _atc.get_fleet_record_at(i)
+				var ry := 93 + i * 28
+				var cs := str(rec.get("short_callsign", rec.get("callsign", "")))
+				var sch := str(rec.get("schedule", ""))
+				var mis := str(rec.get("mission_vi", ""))
+				var st_lbl := str(rec.get("phase_vi", rec.get("status_short", "SẴN SÀNG")))
+				if st_lbl.length() > 26:
+					st_lbl = st_lbl.substr(0, 25)
+				if mis.length() > 24:
+					mis = mis.substr(0, 23)
+				var ctag := str(rec.get("color_tag", "green"))
+				var scol := c_green
+				if ctag == "amber":
+					scol = c_amber
+				elif ctag == "cyan":
+					scol = c_cyan
+				elif ctag == "red":
+					scol = c_red
+				_draw_text_5x7(_fids_img, cs, 12, ry, 1, c_cream)
+				_draw_text_5x7(_fids_img, sch, 104, ry, 1, c_gold)
+				_draw_text_5x7(_fids_img, mis, 184, ry, 1, c_cream)
+				_draw_text_5x7(_fids_img, st_lbl, 342, ry, 1, scol)
+		else:
+			# Fallback before ATC binding
+			_draw_text_5x7(_fids_img, "CASA-212", 12, 93, 1, c_cream)
+			_draw_text_5x7(_fids_img, "07:30", 104, 93, 1, c_gold)
+			_draw_text_5x7(_fids_img, "TUẦN TRA BIỂN", 184, 93, 1, c_cream)
+			_draw_text_5x7(_fids_img, "ĐẬU SÂN ĐỖ", 342, 93, 1, c_green)
+			_draw_text_5x7(_fids_img, "VN-8618", 12, 121, 1, c_cream)
+			_draw_text_5x7(_fids_img, "09:30/15:30", 104, 121, 1, c_gold)
+			_draw_text_5x7(_fids_img, "TIẾP TẾ DK1/15", 184, 121, 1, c_cream)
+			_draw_text_5x7(_fids_img, "ĐẬU SÂN ĐỖ TIẾP TẾ", 342, 121, 1, c_green)
+
+		# Footer: Live Runway 09/27 status & ATC frequency
+		var rwy_txt := _atc.get_runway_status_vi() if _atc != null else "TRỐNG · THÔNG THOÁNG"
+		var rwy_col := c_red if (_atc != null and _atc.get_hold_short_red()) else c_green
+		_draw_text_5x7(_fids_img, "ATC 118.5 MHZ | RWY 09/27:", 10, 239, 1, c_gold)
+		_draw_text_5x7(_fids_img, rwy_txt, 174, 239, 1, rwy_col)
+
+
+	func _build_radar_template() -> Image:
+		var img := Image.create(TEX_W, TEX_H, false, Image.FORMAT_RGBA8)
+		var c_bg := Color(0.025, 0.068, 0.095, 1.0)
+		var c_bg_b := Color(0.032, 0.075, 0.125, 1.0)
+		var c_grid := Color(0.09, 0.30, 0.22, 1.0)
+		var c_hdr := Color(0.06, 0.16, 0.26, 1.0)
+		var c_green := Color(0.22, 0.96, 0.48, 1.0)
+		var c_cyan := Color(0.28, 0.86, 0.98, 1.0)
+		var c_amber := Color(0.98, 0.78, 0.18, 1.0)
+		var c_white := Color(0.92, 0.96, 0.98, 1.0)
+
+		img.fill(c_bg)
+		# Q1 Top-Left [0..256, 0..128]: PPI Radar static grid
+		var rcx := 128
+		var rcy := 68
+		_draw_circle_outline(img, rcx, rcy, 18, c_grid)
+		_draw_circle_outline(img, rcx, rcy, 36, c_grid)
+		_draw_circle_outline(img, rcx, rcy, 54, c_grid)
+		_draw_line(img, rcx - 58, rcy, rcx + 58, rcy, c_grid)
+		_draw_line(img, rcx, rcy - 54, rcx, rcy + 54, c_grid)
+		_draw_text_5x7(img, "PPI RADAR 360", 8, 6, 1, c_green)
+		_draw_text_5x7(img, "1.2KM", 214, 6, 1, c_amber)
+
+		# Q2 Top-Right [256..512, 0..128]: RWY 09/27 & METAR static frame
+		img.fill_rect(Rect2i(256, 0, 256, 128), c_bg_b)
+		img.fill_rect(Rect2i(262, 5, 244, 17), c_hdr)
+		_draw_text_5x7(img, "RWY 09/27 METAR LIVE", 270, 10, 1, c_cyan)
+		# Mini runway asphalt strip
+		img.fill_rect(Rect2i(274, 27, 220, 22), Color(0.14, 0.18, 0.24, 1.0))
+		for di in range(6):
+			img.fill_rect(Rect2i(302 + di * 28, 37, 16, 2), c_white)
+		_draw_text_5x7(img, "09", 280, 34, 1, c_amber)
+		_draw_text_5x7(img, "27", 476, 34, 1, c_amber)
+
+		# Q3 Bottom-Left [0..256, 128..256]: Flight Strips static frame
+		img.fill_rect(Rect2i(0, 128, 256, 128), c_bg_b)
+		img.fill_rect(Rect2i(6, 133, 244, 17), c_hdr)
+		_draw_text_5x7(img, "ATC FLIGHT STRIPS LIVE", 14, 138, 1, c_amber)
+		for si in range(4):
+			img.fill_rect(Rect2i(8, 154 + si * 24, 240, 20), Color(0.06, 0.12, 0.20, 1.0))
+
+		# Q4 Bottom-Right [256..512, 128..256]: Wide Sector Map static grid
+		img.fill_rect(Rect2i(256, 128, 256, 128), c_bg)
+		var scx := 384
+		var scy := 196
+		_draw_circle_outline(img, scx, scy, 18, c_grid)
+		_draw_circle_outline(img, scx, scy, 36, c_grid)
+		_draw_circle_outline(img, scx, scy, 52, c_grid)
+		_draw_line(img, 266, scy, 502, scy, c_grid)
+		_draw_line(img, scx, 140, scx, 250, c_grid)
+		_draw_filled_circle(img, scx, scy, 3, c_amber)
+		_draw_filled_circle(img, scx + 42, scy + 28, 3, c_cyan)
+		_draw_text_5x7(img, "TRUONG SA SECTOR", 264, 134, 1, c_cyan)
+		_draw_text_5x7(img, "DK1", 432, 224, 1, c_cyan)
+
+		# Crisp quadrant dividers
+		img.fill_rect(Rect2i(255, 0, 2, TEX_H), c_grid)
+		img.fill_rect(Rect2i(0, 127, TEX_W, 2), c_grid)
+		return img
+
+
+	func _render_radar_live() -> void:
+		_radar_img.copy_from(_radar_bg)
+		var c_green := Color(0.22, 0.98, 0.48, 1.0)
+		var c_green_dim := Color(0.12, 0.56, 0.30, 1.0)
+		var c_cyan := Color(0.28, 0.88, 0.98, 1.0)
+		var c_amber := Color(0.98, 0.78, 0.18, 1.0)
+		var c_red := Color(1.0, 0.24, 0.18, 1.0)
+		var c_white := Color(0.94, 0.97, 0.99, 1.0)
+
+		var busy := _atc != null and _atc.is_runway_busy()
+		var hold_red := _atc != null and _atc.get_hold_short_red()
+		var time_str := str(_game_state.call("get_time_string")) if (_game_state != null and _game_state.has_method("get_time_string")) else "06:45"
+
+		# --- Q1: Live PPI Radar Sweep & Real Aircraft Blips ---
+		var rcx := 128
+		var rcy := 68
+		var rwy_col := c_red if hold_red else c_green
+		_radar_img.fill_rect(Rect2i(rcx - 18, rcy - 1, 36, 3), rwy_col)
+		# Rotating radar sweep arm + phosphor echo line
+		var sx1 := rcx + int(round(sin(_sweep_angle) * 53.0))
+		var sy1 := rcy - int(round(cos(_sweep_angle) * 53.0))
+		var sx0 := rcx + int(round(sin(_sweep_angle - 0.24) * 51.0))
+		var sy0 := rcy - int(round(cos(_sweep_angle - 0.24) * 51.0))
+		_draw_line(_radar_img, rcx, rcy, sx0, sy0, c_green_dim)
+		_draw_line(_radar_img, rcx, rcy, sx1, sy1, c_green)
+		_draw_text_5x7(_radar_img, time_str, 8, 114, 1, c_cyan)
+
+		var count := _atc.get_fleet_count() if _atc != null else 0
+		for i in range(count):
+			var rec := _atc.get_fleet_record_at(i)
+			var pos: Vector3 = rec.get("pos", Vector3.ZERO) as Vector3
+			var aid := str(rec.get("id", ""))
+			var bcol := c_green if aid == "casa212" else (c_cyan if aid == "uav01" else c_amber)
+			# Q1 local airfield radar (range 1250m centered at (0, -326))
+			var bx := clampi(rcx + int(round((pos.x / 1250.0) * 52.0)), 14, 240)
+			var by := clampi(rcy + int(round(((pos.z + 326.0) / 1250.0) * 52.0)), 18, 112)
+			_draw_filled_circle(_radar_img, bx, by, 2, bcol)
+			var tag := "C212"
+			if aid == "vn8618":
+				tag = "VN18"
+			elif aid == "ec225":
+				tag = "EC25"
+			elif aid == "uav01":
+				tag = "UAV1"
+			else:
+				var scs := str(rec.get("short_callsign", "AC"))
+				tag = scs.substr(0, mini(4, scs.length()))
+			_draw_text_5x7(_radar_img, tag, clampi(bx + 4, 8, 224), clampi(by - 3, 18, 112), 1, bcol)
+
+			# Q4 wide sector map (range 2200m centered at Truong Sa (0, -200))
+			var wx := clampi(384 + int(round((pos.x / 2200.0) * 50.0)), 268, 498)
+			var wy := clampi(196 + int(round(((pos.z + 200.0) / 2200.0) * 50.0)), 148, 242)
+			_draw_filled_circle(_radar_img, wx, wy, 2, bcol)
+
+		# --- Q2: Live RWY 09/27 Lock & METAR Telemetry ---
+		# Stop-bar indicator pill under mini runway
+		_radar_img.fill_rect(Rect2i(274, 49, 220, 3), c_red if hold_red else c_green)
+		if _atc != null and _atc.airspace_mode == AirfieldATCController.MODE_STORM_HOLD:
+			_draw_text_5x7(_radar_img, "RWY 09/27: HOÃN BÃO", 268, 56, 1, c_red)
+		elif busy:
+			var lby := _atc.runway_locked_by
+			if lby.length() > 14:
+				lby = lby.substr(0, 14)
+			_draw_text_5x7(_radar_img, "RWY: BẬN (%s)" % lby, 268, 56, 1, c_amber)
+		else:
+			_draw_text_5x7(_radar_img, "RWY 09/27: TRỐNG", 268, 56, 1, c_green)
+
+		var w_dir := _atc.get_wind_dir_deg() if _atc != null else 65
+		var w_kt := _atc.get_wind_knots() if _atc != null else 9
+		var qnh := _atc.get_qnh_hpa() if _atc != null else 1013
+		var vis := _atc.get_visibility_str() if _atc != null else "10KM CLR"
+		var mode_s := _atc.get_airspace_mode_short_vi() if _atc != null else "DÂN SỰ - QS"
+		_draw_text_5x7(_radar_img, "WIND %03d/%02dKT" % [w_dir, w_kt], 268, 72, 1, c_green)
+		_draw_text_5x7(_radar_img, "QNH %d HPA" % qnh, 268, 86, 1, c_cyan)
+		_draw_text_5x7(_radar_img, "VIS %s" % vis, 268, 100, 1, c_amber)
+		_draw_text_5x7(_radar_img, "MODE: %s" % mode_s, 268, 114, 1, c_red if mode_s == "HOÃN BÃO" else c_white)
+
+		# --- Q3: Live ATC Flight Strips ---
+		var strip_n := mini(count, 4)
+		for si in range(strip_n):
+			var srec := _atc.get_fleet_record_at(si)
+			var sy := 160 + si * 24
+			var scs := str(srec.get("short_callsign", ""))
+			if scs.length() > 9:
+				scs = scs.substr(0, 9)
+			var alt_i := roundi(float(srec.get("alt_m", 0.0)))
+			var kts_i := roundi(float(srec.get("knots", 0.0)))
+			var st_s := str(srec.get("status_short", "SẴN SÀNG"))
+			if st_s.length() > 10:
+				st_s = st_s.substr(0, 10)
+			var stag := str(srec.get("color_tag", "green"))
+			var scol := c_green if stag == "green" else (c_cyan if stag == "cyan" else c_amber)
+			_draw_text_5x7(_radar_img, scs, 12, sy, 1, c_white)
+			_draw_text_5x7(_radar_img, "%03dM" % alt_i, 76, sy, 1, c_cyan)
+			_draw_text_5x7(_radar_img, "%03dKT" % kts_i, 114, sy, 1, c_amber)
+			_draw_text_5x7(_radar_img, st_s, 158, sy, 1, scol)
+
+		# --- Q4: Live Lights Status Footer ---
+		var lights_s := "ĐÈN ĐB: BẬT CƯỠNG BỨC" if (_atc != null and _atc.is_runway_lights_forced()) else "ĐÈN ĐB: TỰ ĐỘNG"
+		_draw_text_5x7(_radar_img, lights_s, 264, 242, 1, c_amber if (_atc != null and _atc.is_runway_lights_forced()) else c_green)
+
+
+	# Fast 5x7 Vietnamese bitmap rasterizer (zero heap Array allocations per glyph!)
+	static func _put_px(img: Image, x: int, y: int, col: Color) -> void:
+		if x >= 0 and y >= 0 and x < img.get_width() and y < img.get_height():
+			img.set_pixel(x, y, col)
+
+
+	static func _put_block(img: Image, x: int, y: int, sc: int, col: Color) -> void:
+		if sc <= 1:
+			_put_px(img, x, y, col)
+			return
+		var w := img.get_width()
+		var h := img.get_height()
+		for dy in range(sc):
+			var py := y + dy
+			if py < 0 or py >= h:
+				continue
+			for dx in range(sc):
+				var px := x + dx
+				if px >= 0 and px < w:
+					img.set_pixel(px, py, col)
+
+
+	static func _draw_text_5x7(img: Image, raw_text: String, x0: int, y0: int, sc: int, col: Color) -> void:
+		var cx := x0
+		var adv := 6 * sc
+		var n := raw_text.length()
+		for i in range(n):
+			var ch := raw_text.substr(i, 1)
+			if ch == " ":
+				cx += 4 * sc
+				continue
+			var up_v: Variant = VN_LOWER_TO_UPPER.get(ch, ch)
+			var up_ch: String = str(up_v)
+			var base_ch := up_ch
+			var mod := 0
+			var tone := 0
+			var dec_v: Variant = VN_DECOMP.get(up_ch, null)
+			if dec_v is Array:
+				var dec := dec_v as Array
+				base_ch = str(dec[0])
+				mod = int(dec[1])
+				tone = int(dec[2])
+
+			var rows_v: Variant = FONT_5X7.get(base_ch, null)
+			if rows_v is Array:
+				var rows := rows_v as Array
+				for r in range(7):
+					var bits: int = int(rows[r])
+					if bits == 0:
+						continue
+					for c in range(5):
+						if (bits & (1 << (4 - c))) != 0:
+							_put_block(img, cx + c * sc, y0 + r * sc, sc, col)
+
+			var tone_y := y0 - 2 * sc
+			if mod == 1: # Đ bar
+				for bi in range(4):
+					_put_block(img, cx + (bi - 1) * sc, y0 + 3 * sc, sc, col)
+			elif mod == 2: # circumflex ^
+				_put_block(img, cx + 1 * sc, y0 - 1 * sc, sc, col)
+				_put_block(img, cx + 2 * sc, y0 - 2 * sc, sc, col)
+				_put_block(img, cx + 3 * sc, y0 - 1 * sc, sc, col)
+				tone_y = y0 - 3 * sc
+			elif mod == 3: # breve
+				_put_block(img, cx + 1 * sc, y0 - 2 * sc, sc, col)
+				_put_block(img, cx + 2 * sc, y0 - 1 * sc, sc, col)
+				_put_block(img, cx + 3 * sc, y0 - 2 * sc, sc, col)
+				tone_y = y0 - 3 * sc
+			elif mod == 4: # horn
+				_put_block(img, cx + 5 * sc, y0, sc, col)
+				_put_block(img, cx + 5 * sc, y0 + sc, sc, col)
+
+			if tone == 1: # acute
+				_put_block(img, cx + 3 * sc, tone_y, sc, col)
+				_put_block(img, cx + 4 * sc, tone_y - sc, sc, col)
+			elif tone == 2: # grave
+				_put_block(img, cx + 1 * sc, tone_y - sc, sc, col)
+				_put_block(img, cx + 2 * sc, tone_y, sc, col)
+			elif tone == 3: # hook
+				_put_block(img, cx + 2 * sc, tone_y - sc, sc, col)
+				_put_block(img, cx + 3 * sc, tone_y - sc, sc, col)
+				_put_block(img, cx + 2 * sc, tone_y, sc, col)
+			elif tone == 4: # tilde
+				_put_block(img, cx + 1 * sc, tone_y, sc, col)
+				_put_block(img, cx + 2 * sc, tone_y - sc, sc, col)
+				_put_block(img, cx + 3 * sc, tone_y, sc, col)
+			elif tone == 5: # dot below
+				_put_block(img, cx + 2 * sc, y0 + 8 * sc, sc, col)
+
+			cx += adv
+
+
+	static func _draw_line(img: Image, x0: int, y0: int, x1: int, y1: int, col: Color) -> void:
+		var dx := absi(x1 - x0)
+		var sx := 1 if x0 < x1 else -1
+		var dy := -absi(y1 - y0)
+		var sy := 1 if y0 < y1 else -1
+		var err := dx + dy
+		var cx := x0
+		var cy := y0
+		while true:
+			_put_px(img, cx, cy, col)
+			if cx == x1 and cy == y1:
+				break
+			var e2 := 2 * err
+			if e2 >= dy:
+				err += dy
+				cx += sx
+			if e2 <= dx:
+				err += dx
+				cy += sy
+
+
+	static func _draw_rect_outline(img: Image, x: int, y: int, w: int, h: int, col: Color) -> void:
+		img.fill_rect(Rect2i(x, y, w, 1), col)
+		img.fill_rect(Rect2i(x, y + h - 1, w, 1), col)
+		img.fill_rect(Rect2i(x, y, 1, h), col)
+		img.fill_rect(Rect2i(x + w - 1, y, 1, h), col)
+
+
+	static func _draw_circle_outline(img: Image, cx: int, cy: int, r: int, col: Color) -> void:
+		var x := r
+		var y := 0
+		var err := 1 - x
+		while x >= y:
+			_put_px(img, cx + x, cy + y, col)
+			_put_px(img, cx + y, cy + x, col)
+			_put_px(img, cx - y, cy + x, col)
+			_put_px(img, cx - x, cy + y, col)
+			_put_px(img, cx - x, cy - y, col)
+			_put_px(img, cx - y, cy - x, col)
+			_put_px(img, cx + y, cy - x, col)
+			_put_px(img, cx + x, cy - y, col)
+			y += 1
+			if err < 0:
+				err += 2 * y + 1
+			else:
+				x -= 1
+				err += 2 * (y - x) + 1
+
+
+	static func _draw_filled_circle(img: Image, cx: int, cy: int, r: int, col: Color) -> void:
+		var r2 := r * r
+		for dy in range(-r, r + 1):
+			for dx in range(-r, r + 1):
+				if dx * dx + dy * dy <= r2:
+					_put_px(img, cx + dx, cy + dy, col)
 
 
 # ==============================================================================

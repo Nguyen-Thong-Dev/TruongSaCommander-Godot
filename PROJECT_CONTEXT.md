@@ -1,9 +1,9 @@
-# PROJECT_CONTEXT.md — Kiến Trúc & Bản Đồ Hệ Thống (Trường Sa: Chỉ Huy Trưởng `v6.1.1`)
+# PROJECT_CONTEXT.md — Kiến Trúc & Bản Đồ Hệ Thống (Trường Sa: Chỉ Huy Trưởng `v6.2.0`)
 
 > **Dự án:** Trường Sa: Chỉ Huy Trưởng (`C:\TruongSaCommander_Godot4`)  
-> **Phiên bản:** **`v6.1.1`**  
+> **Phiên bản:** **`v6.2.0`**  
 > **Engine:** Godot `4.7.2-stable` (`Forward Mobile` -> `Metal` iOS / `Vulkan` Windows) | **Physics:** `Jolt Physics`  
-> **Trạng thái kiểm toán `v6.1.1`:** `78` script `.gd` (+`qa_harness.gd`, +`fishing_boat_builder.gd`), `41` scene `.tscn`, `9` shader `.gdshader` | Thư mục `assets/` **`20.63 MiB` (`276` tệp)** (`.ipa` `< 58 MB`) | Shadow Atlas 16-bit (`2048`/`1024`) kéo VRAM `< 220 MB` | `CSB 8002 = 18 DC` ngoại thất, `CSBRhibCano = 3 DC`, `FishingBoatBuilder = 3 DC / 2,638 tris`, Khuôn viên Trường Tiểu Học `+4 DC`, Công Viên Bóng Chuyền Ven Biển Nam `+0 DC` batched, Doanh Trại Lữ Đoàn 147 chuẩn chính quy QĐNDVN (7 bảng khẩu hiệu/thi đua gộp 1 atlas `+1 DC` có LOD `220m`, hành lang BTR thoáng `>= 2.06m`) | `0` đèn động ngoài trời | `0/78` file `.gd` & `0/41` file `.tscn` chứa Unicode emoji/mũi tên (`UIIcons`) | `0` ObjectDB leak | **25 nội thất cô lập** (5 phòng Layer 1/2 kết nối sống) + **5 khoang `CSB 8002`** + **84 NPC** `LivingIslandAI` (lính gác cổng HQ & Lữ Đoàn 147 khóa khít trên bục solid, `0` kẹt Kamaz 6x6, tự thoát kẹt tường 2 nhánh `island_npc.gd`) + 6 thợ xưởng + 2 KSV ATC + 5 chiến sĩ DK1 | NavMesh offline **`268.1 KB` (`3,577` đỉnh / `5,046` đa giác)**.
+> **Trạng thái kiểm toán `v6.2.0`:** `79` script `.gd` (+`airfield_atc_controller.gd`, +`qa_harness.gd`, +`fishing_boat_builder.gd`), `41` scene `.tscn`, `9` shader `.gdshader` | Thư mục `assets/` **`20.63 MiB` (`276` tệp)** (`.ipa` `< 58 MB`) | Shadow Atlas 16-bit (`2048`/`1024`) kéo VRAM `< 220 MB` | **Đợt 1 Cảng Hàng Không Lưỡng Dụng Trường Sa (`09/27`):** `AirfieldATCController` khóa đường băng không xung đột + FIDS/METAR sống, mở rộng Sân Đỗ Hạng Nặng Đông `X[60..172], Z[-311..-280]` `Y=2.585` (+Stand 1/2), sơn chuẩn ICAO (`09`/`27`, Aiming/TDZ, Hold-Short), đèn Stop Bar Đỏ/Xanh, Threshold Xanh/Cuối Đỏ, 2 cụm `PAPI-4` động, 2 ống gió `Windsock` theo gió, Đài ATC 2 màn hình CPU `512×256 @ 2 Hz` (`1.0 MB` VRAM, `0` SubViewport) + Đèn Xoay Lưỡng Dụng Trắng-Xanh Lá + Modal Điều Phối Không Lưu `[E]` | `CSB 8002 = 18 DC` ngoại thất, `CSBRhibCano = 3 DC`, `FishingBoatBuilder = 3 DC / 2,638 tris` | `0` đèn động ngoài trời | `0/79` file `.gd` & `0/41` file `.tscn` chứa Unicode emoji/mũi tên (`UIIcons`) | `0` ObjectDB leak | **25 nội thất cô lập** (5 phòng Layer 1/2 kết nối sống) + **5 khoang `CSB 8002`** + **84 NPC** `LivingIslandAI` + 6 thợ xưởng + 2 KSV ATC + 5 chiến sĩ DK1 | NavMesh offline **`268.1 KB` (`3,577` đỉnh / `5,046` đa giác)**.
 
 ---
 
@@ -23,15 +23,15 @@
 
 ---
 
-## 2. Cây Thư Mục Thực Tế (`v6.1.1`)
+## 2. Cây Thư Mục Thực Tế (`v6.2.0`)
 
 ```text
 C:\TruongSaCommander_Godot4\
-├── project.godot                  # Config Godot 4.7.2, v6.1.1, Jolt, Metal iOS, Shadow Atlas 16-bit, 8 Autoloads
-├── export_presets.cfg             # Preset iOS (UNSIGNED01 + export_project_only + shader_baker + gaming_tier, v6.1.1) & Windows x64
+├── project.godot                  # Config Godot 4.7.2, v6.2.0, Jolt, Metal iOS, Shadow Atlas 16-bit, 8 Autoloads
+├── export_presets.cfg             # Preset iOS (UNSIGNED01 + export_project_only + shader_baker + gaming_tier, v6.2.0) & Windows x64
 ├── apps.json                      # SideStore/AltStore Source metadata (auto-update bởi CI)
-├── GEMINI.md                      # Quy tắc bất biến Metal iOS 60 FPS & quy trình xác minh v6.1.1
-├── PROJECT_CONTEXT.md             # Tài liệu kiến trúc & bản đồ tọa độ hệ thống v6.1.1 (file này)
+├── GEMINI.md                      # Quy tắc bất biến Metal iOS 60 FPS & quy trình xác minh v6.2.0
+├── PROJECT_CONTEXT.md             # Tài liệu kiến trúc & bản đồ tọa độ hệ thống v6.2.0 (file này)
 ├── .github/workflows/
 │   └── build-ios-ipa.yml          # CI macos-latest: export Xcode + xcodebuild unsigned .ipa + Release
 ├── autoload/ (8)                  # UIIcons.gd, GameState.gd, OceanPhysics.gd, InteriorManager.gd,
@@ -44,11 +44,11 @@ C:\TruongSaCommander_Godot4\
 │   ├── debug/
 │   │   └── qa_harness.gd          # [V6.0.5] QAHarness tách khỏi main_world.gd, chỉ nạp khi có cờ QA CLI (--bake-navmesh/--verify-*/--capture-*/--benchmark-*)
 │   ├── world/
-│   │   ├── main_world.gd          # Điều phối thế giới, ánh sáng AgX, khóa Photo Mode, [E] Báo Cáo ATC, gọi QAHarness theo cờ CLI
+│   │   ├── main_world.gd          # [V6.2.0] Điều phối thế giới, ánh sáng AgX, khởi tạo AirfieldATCController, mở Modal ATC [E], gọi QAHarness theo cờ CLI
 │   │   ├── world_builder_utils.gd # CPU static mesh batcher (tôn trọng no_batch), Matte PBR cache, collider ramp/box
 │   │   ├── radial_ocean.gd        # Lưới đại dương đồng tâm tối ưu LOD theo camera
-│   │   ├── TruongSaIsland.tscn + truong_sa_island.gd               # [V6.1.0] Địa hình đảo, Cột Mốc 13.8m, Cột Cờ 22.5m, Cổng/Bục gác Sở Chỉ Huy & Công Viên Bóng Chuyền Ven Biển Nam (-116,-125)
-│   │   ├── atc_tower_builder.gd                                    # [V6.0] Tháp ATC 4 tầng đi bộ liền mạch, kính 360° thật, 2 KSV Không Lưu (11 DC)
+│   │   ├── TruongSaIsland.tscn + truong_sa_island.gd               # [V6.2.0] Địa hình đảo, Đường băng 09/27 chuẩn ICAO, Sân Đỗ Hạng Nặng Đông X[60..172], Stop Bars, 2x PAPI-4, 2x Windsock, Cột Mốc, Cột Cờ, Sở Chỉ Huy & Công Viên Bóng Chuyền (-116,-125)
+│   │   ├── atc_tower_builder.gd                                    # [V6.2.0] Tháp ATC 4 tầng kính 360°, bảng FIDS Tầng 1 & 4 màn hình Radar/METAR Tầng 4 sống 512x256 @ 2Hz (0 SubViewport), Đèn Xoay Lưỡng Dụng Trắng-Xanh Lá & 2 KSV Không Lưu (<=13 DC)
 │   │   ├── CommanderResidence.tscn + commander_residence.gd        # Nhà Riêng Thủ Trưởng, sân vườn, gara Jeep
 │   │   ├── NavalDockyard.tscn + naval_dockyard.gd                  # [V6.0] Quân Cảng 3 cầu + Xưởng & Ụ nổi Molniya 375 (6 thợ 17 xương, 3 điểm hàn, bãi Đông)
 │   │   ├── MainlandPort.tscn + mainland_port.gd                    # Cảng Hành Khách, Cổng Chào, Nhà Ga & Bưu Cục
@@ -87,7 +87,7 @@ C:\TruongSaCommander_Godot4\
 │   │   ├── csb_rhib_cano.gd                                        # [V6.0.5] Canô RHIB CSB 8002-01 (3 DC, 0 đèn động, UV nhãn chuẩn 2 mạn, cáp davit động, Thủy Thủ Lái bám đuổi 16.5-18m/s + vòng mạn trái + anti-stuck)
 │   │   ├── ec225_model_builder.gd                                  # [V6.0] Airbus H225/EC-225 siêu thực 16 mặt cắt, 3 livery cached (5 DC)
 │   │   ├── SurfaceFleet.tscn + surface_fleet.gd + hq571_model_builder.gd # Tàu vận tải HQ-571 Trường Sa (K122, 5 pha)
-│   │   ├── Casa212Aviation.tscn + casa212_aviation.gd              # Máy bay tuần thám biển CASA-212 hoạt động tại sân bay
+│   │   ├── Casa212Aviation.tscn + casa212_aviation.gd              # [V6.2.0] CASA-212 8981 kết nối AirfieldATCController (xin huấn lệnh, Hold-Short/LINEUP_HOLD, giải phóng ĐB, telemetry sống)
 │   │   ├── HelicopterEC225.tscn + helicopter_ec225.gd              # Trực thăng EC-225 Thủ Trưởng (dùng EC225ModelBuilder, HUD thoáng)
 │   │   ├── dk1_resupply_heli.gd                                    # Trực thăng tiếp tế tự hành VN-8618 (dùng EC225ModelBuilder)
 │   │   └── commander_drone.gd                                      # [V6.0.5] Flycam cá nhân & Hạm Đội (pad cất cánh thoáng khỏi SAR-01 lên Y>=11.2m, RTH 34.0m + omega x r + failsafe 60s cả 3 pha)
@@ -97,11 +97,11 @@ C:\TruongSaCommander_Godot4\
 │   │   ├── IslandNPC.tscn + island_npc.gd                          # [V6.1.1] Hành vi NPC, khóa khít bục gác tiêu binh, tự thoát kẹt tường 2 nhánh zero-alloc & path_desired động (0.48/0.85m)
 │   │   └── LivingIslandAI.tscn + living_island_ai.gd               # [V6.1.1] 84 NPC (2 lính gác cổng HQ (±5.40,2.582,-199.30), lính bục Cổng Tây LĐ 147 (151.05,2.78,-198.35), học sinh & bóng chuyền)
 │   ├── ui/
-│   │   ├── WelcomeTitleScreen.tscn + welcome_title_screen.gd       # [V6.1.1] Menu Chính chuẩn AAA (badge v6.1.1) + TitleScenicCamera
+│   │   ├── WelcomeTitleScreen.tscn + welcome_title_screen.gd       # [V6.2.0] Menu Chính chuẩn AAA (badge v6.2.0) + TitleScenicCamera
 │   │   ├── settings_panel_view.gd                                  # [V6.0.2] Giao diện Cài Đặt 4 nhóm dùng chung (Menu Chính & Tablet Tab 5), lưu user://truongsa_settings.json
 │   │   ├── joystick_customizer_overlay.gd                          # [V6.0.2] Lớp kéo thả vị trí & cỡ Joystick 75%-150% trực tiếp (layer=48)
 │   │   ├── tactical_hud_widgets.gd                                 # [V6.0.5] Widget Modern Naval Glass chuẩn iPhone 13: HeadingTape 296x44, EOT 96x244, RudderHelm 240x102 + khóa input modal
-│   │   ├── ExplorationHUD.tscn + exploration_hud.gd                # [V6.1.1] HUD đi bộ/bơi, Minimap _input(), Photo Mode lock, nút Cẩu Lên Tàu RHIB & nhãn "Công Viên Thể Thao"
+│   │   ├── ExplorationHUD.tscn + exploration_hud.gd                # [V6.2.0] HUD đi bộ/bơi, Modal Điều Phối Không Lưu ATC (atc_control), Minimap _input(), Photo Mode lock & Chauffeur RHIB
 │   │   ├── VehicleHUD.tscn + vehicle_hud.gd                        # [V6.0.5] Căn giữa HeadingTape, _action_bar tự tách 2 hàng cho 4 nút RHIB (0px chồng lấn)
 │   │   ├── SubmarineHUD.tscn + submarine_hud.gd                    # [V6.0.2] EOT + RudderHelm + nút Vào Khoang [C] + preset độ sâu 64x48 + Sonar 108x108
 │   │   ├── csb8002_hud.gd                                          # [V6.0.5] Đa chạm _input() cho 23mm, RudderHelm>=102px, SurfaceRadarMini 15Hz zero-alloc, chống tràn 1.30x
@@ -110,29 +110,29 @@ C:\TruongSaCommander_Godot4\
 │   │   ├── CommanderTablet.tscn + commander_tablet.gd              # [V6.1.1] Bản đồ GPS (+POI Công Viên Thể Thao & Bóng Chuyền 3v3, Bastion-P, S-400 NW/NE), Chỉ Huy, Dân Vận, Hồ Sơ, Tab 5
 │   │   └── perf_analog_hud.gd                                      # [V6.0.2] Bảng đo FPS/Draw Calls/VRAM thực thời (font 12-14px, nút 38x36)
 │   ├── minigames/ (3)             # fishing_minigame.gd, guitar_minigame.gd, volleyball_minigame.gd
-│   └── systems/ (2)               # sit_chill_controller.gd (ngồi nghỉ), missile_defense_simulator.gd ([V6.0.5] group sống, mũi Bastion 5.90/5.45 + ref_up, hàng đợi _pending_by_site, dọn trail & nạp im lặng)
+│   └── systems/ (3)               # airfield_atc_controller.gd ([V6.2.0] Điều phối ĐB 09/27, khóa không xung đột, FIDS/METAR sống, 3 chế độ không phận), sit_chill_controller.gd, missile_defense_simulator.gd
 ├── scripts/ (8 Python)            # Sinh texture PBR/biển hiệu/lá cây/nội thất/nhân vật & update_apps_json.py
 └── assets/                        # models, textures, icons (20.63 MiB / 276 tệp)
 ```
 
 ---
 
-## 3. Bản Đồ Tọa Độ Thế Giới & Công Trình Trọng Điểm (`v6.1.1`)
+## 3. Bản Đồ Tọa Độ Thế Giới & Công Trình Trọng Điểm (`v6.2.0`)
 
 ### 3.1. Đảo Trường Sa Lớn — Quảng Trường, Sở Chỉ Huy, Sân Bay & Đời Sống
-| Khu vực / Công trình | Tọa độ thế giới `(X, Y, Z)` | Chi tiết kiến trúc & tương tác `v6.1.1` |
+| Khu vực / Công trình | Tọa độ thế giới `(X, Y, Z)` | Chi tiết kiến trúc & tương tác `v6.2.0` |
 |---|---|---|
 | **Cột Mốc Chủ Quyền** | `(0.0, 2.52, -138.0)` | Đài granite 4 bậc `10.4m x 10.4m`, 8 trụ inox dây xích catenary, thân bia cao `13.8m` |
 | **Cột Cờ Tổ Quốc** | `(0.0, 2.52, -155.0)` | Đài lan can trắng-đỏ, phù điêu mỏ neo Hải Quân, cột inox cao `22.5m` + lá cờ shader gió |
 | **Sở Chỉ Huy, Cổng & Khuôn Viên** | Tòa `(0.0, 2.52, -218.0)` · Cổng `(0.0, 2.52, -200.4)` | Hàng rào quân đội `x ∈ [-20.8..+20.8], z ∈ [-228.8..-200.4]`, Cổng Chính rộng `9.0m` có biển **`SỞ CHỈ HUY QUẦN ĐẢO TRƯỜNG SA`**, 2 vọng gác `(±7.0, 2.52, -201.8)`, **2 bục danh dự solid & 2 vệ binh gác cổng đặt ngoài cổng `(±5.40, 2.582, -199.30)`** (cách tim Kamaz `3.30m`) + 2 vệ binh tuần tra 4 điểm tiền sảnh `Z[-206.4..-204.5]`; Sảnh `hq_command` thoáng 100% Hải Đồ Biển Đông |
-| **Tháp Kiểm Soát Không Lưu (ATC) 4 Tầng** | `(46.0, 2.52, -274.0)` | Tháp rỗng đi bộ liền mạch `4` tầng (`Y = 2.52 -> 18.24m`), 8 nhịp thang dốc `24.26°` mượt, Tầng 4 kính 360° nghiêng ngược trong suốt thật + hành lang quan sát `11.4m x 11.4m`, 2 KSV Không Lưu `HumanoidRigHelper`, radar quay `Y = 21.12m` & điểm tương tác `[E] Nghe Báo Cáo Không Lưu Sân Bay` tại `(46.0, 15.32, -277.2)` |
+| **Tháp Kiểm Soát Không Lưu (ATC) 4 Tầng** | `(46.0, 2.52, -274.0)` | Tháp rỗng đi bộ liền mạch `4` tầng (`Y = 2.52 -> 18.24m`), 8 nhịp thang dốc `24.26°` mượt, **Bảng FIDS sảnh Tầng 1 & 4 Màn Hình Radar/METAR/Flight Strips Tầng 4 sống `512×256` RGBA8 @ `2 Hz` (`0` SubViewport, `1.0 MB` VRAM)**, **Đèn Xoay Lưỡng Dụng Trắng-Xanh Lá** trên góc mái Đông Bắc, 2 KSV Không Lưu `HumanoidRigHelper`, radar quay `Y = 21.12m` & điểm tương tác `[E] Mở Bảng Điều Phối Không Lưu ATC` tại `(46.0, 15.32, -277.2)` |
 | **Trường Tiểu Học Trường Sa** | Sân `X[-159.0..-124.5], Z[-244.6..-229.0]` · Cổng `(-142.0, 2.52, -229.15)` | Khuôn viên chuẩn trường học Việt Nam `34.5m x 15.6m` (`top_y=2.52`): hàng rào 4 mặt `1.85m`, cổng chính rộng `7.6m` biển `"TRƯỜNG TIỂU HỌC TRƯỜNG SA"` / `"TIÊN HỌC LỄ - HẬU HỌC VĂN"` + bảng tin `"NGHÌN VIỆC TỐT"` gộp 1 atlas `1024×512`, **3 cây Phượng Vĩ hoa đỏ** (`MultiMesh`), cột cờ `8.5m`, trống trường, nhà xe đạp mái tôn xanh phía Tây, khu vui chơi học sinh phía Đông (xích đu, cầu trượt, bập bênh) & ghế đá #14/#15 |
 | **Công Viên Thể Thao Ven Biển Nam (Sân Bóng Chuyền 3v3)** | `(-116.0, 2.52, -125.0)` · Lối đi `X[-118..-114], Z[-143.5..-133.0]` | Di dời hoàn toàn khỏi Quảng trường: mặt sân bê tông `24×16m` chuẩn FIVB, lưới đan mờ xuyên sáng, đường dốc gạch nối đại lộ ven biển, 2 khán đài gỗ-thép mini phía Bắc (`Z = -131.6`), 4 cột đèn pha emissive (`0` đèn động) & trận 3v3/minigame `[E]` sống động cùng khán giả |
 | **Chợ Thị Trấn Trường Sa** | `(-83.0, 2.48, -179.0)` | Pocket B (`18m x 14m`), lối nối mở rộng `9m` ra đường trục, tiểu thương cố định & lịch đi chợ theo khung giờ |
 | **Nhà Riêng Thủ Trưởng** | `(115.85, 2.85, -125.2)` | Gara Jeep, giường ngủ (lưu game & qua ngày), **2 cửa sổ mặt Nam nhìn trực tiếp ra Quân Cảng thật** (`SubViewport 512×288 @ 15 Hz` + parallax) |
 | **Doanh Trại Lữ Đoàn HQĐB 147** | `x ∈ [148.5..246.0], z ∈ [-245.5..-150.5]` | Nâng cấp chính quy QĐNDVN: **4 chòi gác góc `8.5m`**, cổng Tây `(149.4, -192.0)` đối xứng 2 nhà gác + 2 bục danh dự, **Nhà Chỉ Huy & Phòng Truyền Thống 2 tầng** (NW `13.6×22m`), **Kho Vũ Khí / Nhà Ăn & Nhà Xe Quân Sự có mái che** (NE, đậu `Kamaz6x6` & `UAZ469`), **Cột Cờ `16.5m` & Lễ Đài Duyệt Đội Ngũ** `(181.0, 2.48, -209.5)`, **7 bảng khẩu hiệu/thi đua QĐNDVN** gộp 1 atlas `1024×1024`, **2 ụ bao cát phòng thủ**, 13 cột đèn emissive & 8 bồn hoa; bảo toàn cửa doanh trại `(196, 2.80, -219.2)`, bãi vượt vật cản/xà đơn/xà kép và hành lang tuần tra `BTR-60PB` thông thoáng `>= 2.86m` |
 | **3 Trận Địa Tên Lửa (`S-400` & `Bastion-P`)** | NW `(-221, -280)` · NE `(221, -278)` · SE `(169, -134)` | Khuôn viên kiên cố có **3 cửa hầm chỉ huy Layer 1/2 (`bastion_ops`, `s400_ops_nw`, `s400_ops_ne`)** kết nối sống group + 6 chiến sĩ ca trực, bệ phóng K-340P & 5P85SM nâng hạ 90° thật, 3 điểm đi nhanh Tab 1 trên NavMesh: `(146, 2.65, -138)`, `(-198, 2.65, -280)` & `(198, 2.65, -278)` |
-| **Sân Bay & Tiểu Đoàn UAV** | Cổng `(24.0, 2.52, -254.0)` | Đường băng `09/27` CASA-212, bãi `EC-225` `(128, 2.66, -266)`, bãi tiếp tế `VN-8618` `(156, 2.66, -266)` (cả 2 dùng `EC225ModelBuilder`), hangar UAV `(-116, 2.52, -274.5)` |
+| **Cảng Hàng Không Lưỡng Dụng & Tiểu Đoàn UAV** | Cổng `(24.0, 2.52, -254.0)` · Sân đỗ Đông `X[60..172], Z[-311..-280]` | Đường băng `09/27` chuẩn ICAO (số `09`/`27`, vạch Aiming/TDZ, Hold-Short Tây/Đông kèm **đèn Stop Bar Đỏ/Xanh** theo ATC, đèn ngưỡng Xanh `-170` / cuối Đỏ `+170`, **2 cụm PAPI-4 động** tại `(-124, -341)` & `(+124, -341)`, **2 ống gió Windsock** theo gió tại `(+66, 2.52, -310.5)` & `(-162, 2.52, -342.5)`), **Sân Đỗ Hạng Nặng Đông** `Y=2.585` (+Stand 1 `(+90,-296)` & Stand 2 `(+142,-296)`), CASA-212 8981 kết nối `AirfieldATCController`, bãi `EC-225` `(128, 2.66, -266)`, bãi tiếp tế `VN-8618` `(156, 2.66, -266)`, hangar UAV `(-116, 2.52, -274.5)` |
 
 ### 3.2. Hạm Đội, Quân Cảng Mở Rộng & Khu Xưởng Sửa Chữa Molniya
 | Khu vực / Tàu | Tọa độ `(X, Y, Z)` | Vai trò & khả năng vận hành `v6.0.0` |
@@ -209,6 +209,11 @@ C:\TruongSaCommander_Godot4\
   - *Lữ Đoàn HQĐB 147 (`marine_base_and_defense.gd`):* Tách 2 Chòi Gác Cổng Tây (`x=1.40, z=±9.35`, lõi `2.6×3.1×2.8m`) & 2 bồn hoa (`x=1.40, z=±12.15`) khỏi trụ cổng và cách bao quét BTR-60PB `>= 2.06m`, bật collider bục gác tiêu binh solid (`top Y=2.78m`); xoay đúng hướng mái tam giác mặt tiền Đông Nhà Chỉ Huy (`pos=(6.75, 9.02, 0.0)`, `along_x=true`) nâng trọn huy hiệu Quốc huy; nâng 3 tấm thảm đỏ Lễ Đài lên `0.662 / 0.442 / 0.242` nổi rõ 12mm trên viền vàng; thu gọn khung vạch Sân Duyệt Đội Ngũ `X[175.8..210.0], Z[-214.0..-206.75]` + vạch Tây `176.5`; gắn `visibility_range_end=220m` cho `Brigade147SignboardsAll`/`Brigade147Fortifications` và tắt đổ bóng phụ (`cast_shadow=false`) cho chân chòi canh, cột nhà xe, 3 bậc lễ đài & bảng thi đua.
   - *Trường Tiểu Học, Đồ Phố & Thảm Thực Vật (`fishing_lock_and_town.gd`, `island_street_life.gd`, `flora_multimesh.gd`):* Bổ sung `_exit_tree()` giải phóng tài nguyên/atlas; nâng nền trường học & occluder lên `py=2.52m` hết chìm bậc thềm 3cm; dời `SchoolBulletinBoard` + quad atlas sang `(-148.35, -230.15)`, `FlowerPotW` sang `x=-148.1`, 2 xe đạp sân trường sang `x=-155.4` gọn dưới mái nhà xe, đệm UV `2px` chống lem mipmap biên `v=0.5`; đồng bộ 5 tọa độ đèn đường Quảng trường và nới biên loại trừ cỏ Trường Tiểu Học `X[-160.0..-123.5], Z[-245.5..-228.0]` & Công Viên Thể Thao `X[-129.0..-103.0], Z[-143.5..-115.9]`.
   - *Lính Gác Cổng, Triệt Tiêu Kẹt Kamaz 6x6, AI Gỡ Kẹt Tường 2 Nhánh, HUD & NavMesh (`truong_sa_island.gd`, `living_island_ai.gd`, `island_npc.gd`, `IslandNPC.tscn`, `exploration_hud.gd`, `commander_tablet.gd`):* Dời `GUARD_POSTS[1]` vào bục gác tiêu binh phía Bắc Cổng Tây LĐ 147 `(151.05, 2.78, -198.35)` (`patrol_radius=0.0`, cách Kamaz `8.05m` & BTR `4.95m`) và lùi 2 bục danh dự Cổng Sở Chỉ Huy solid lên `Z=-199.30` (`HQ_GATE_SENTRY_W/E = (±5.40, 2.582, -199.30)`, cách tim Kamaz `3.30m > 3.15m`) -> `0` frame nhường đường Kamaz; thêm `_is_exact_podium_post()` khóa khít tọa độ đứng bục (0 lún/bay/trôi); bổ sung nhánh `else` gỡ kẹt tường zero-alloc (né vuông góc `±0.35m` luân phiên + chốt đích ở lần tắc 3); đặt động `path_desired_distance = 0.85` (chạy) / `0.48` (đi bộ) đồng bộ `IslandNPC.tscn`; dời `stu_1/3/5` ra chơi thoáng cổng sắt; bổ sung nhãn HUD `"Công Viên Thể Thao"` + POI `"volleyball"` trên `CommanderTablet`, nâng CI/version `6.1.1` và nướng lại NavMesh offline **`268.1 KB` (`3,577` đỉnh / `5,046` đa giác)**.
+- **V6.2.0 (Đợt 1 / 6 — Hạ Tầng Cảng Hàng Không Lưỡng Dụng 09/27 Chuẩn ICAO, Mở Rộng Sân Đỗ Hạng Nặng Đông, `AirfieldATCController` & Đài Không Lưu ATC Sống):**
+  - *Bộ Não Điều Phối Không Lưu Trung Tâm (`scenes/systems/airfield_atc_controller.gd`):* Tạo mới `AirfieldATCController` quản lý hàng đợi & khóa đường băng `09/27` không xung đột (`request_takeoff_clearance`, `request_landing_clearance`, `release_runway`, `is_runway_busy`, `get_hold_short_red`), 3 chế độ không phận (`CIVIL_MILITARY`, `MILITARY_LOCKDOWN`, tự động `STORM_HOLD` khi `GameState.storm_factor > 0.60`), danh bạ đội bay sống FIDS/Snapshot sẵn sàng cho `C-295M`/`AEW&C` ở Đợt 3, thông số METAR/hướng gió đồng bộ và lệnh Thủ Trưởng (`set_airspace_mode`, `toggle_runway_lights_override`, `dispatch_priority_sortie`).
+  - *Đường Băng 09/27 Chuẩn ICAO & Sân Đỗ Hạng Nặng Đông (`scenes/world/truong_sa_island.gd`):* Mở rộng Sân Đỗ Hạng Nặng Đông `X[+60.0..+172.0], Z[-311.0..-280.0]` ở `Y = 2.585` khớp mép `X=60` không Z-fighting (cách `HelipadH` `2.2m` và đèn lề `1.8m`), sơn chuẩn ICAO (`09`/`27`, vạch Aiming Point/Touchdown Zone, Hold-Short Pattern A Tây/Đông, đường tim đường lăn vàng dẫn vào Stand 1 `(+90,-296)` & Stand 2 `(+142,-296)`), lắp đèn ngưỡng Xanh (`-170`) & cuối Đỏ (`+170`), đèn **Stop Bar Đỏ/Xanh lá** theo ATC, **2 cụm Đèn Góc Hạ Cánh PAPI-4** động tại `(-124, -341)` & `(+124, -341)` (mặc định 2 Trắng / 2 Đỏ) và **2 Ống Gió Sân Bay (`Windsock`)** xoay & phồng mượt zero-alloc theo gió thực tại `(+66.0, 2.52, -310.5)` & `(-162.0, 2.52, -342.5)`.
+  - *Đài Không Lưu ATC Hoạt Động Sống (`scenes/world/atc_tower_builder.gd`):* Thay bảng FIDS sảnh Tầng 1 & 4 màn hình Radar/METAR/Flight Strips/Sector Map Tầng 4 bằng CPU-rasterized `Image` (`512×256` RGBA8) + `ImageTexture.update()` @ `2 Hz` (`0` SubViewport, `1.0 MB` VRAM, font 5x7 tiếng Việt có dấu, tạm dừng khi cách `> 52m`, dọn sạch trong `_exit_tree()`), hiển thị lịch bay sống `CASA-212`, `VN-8618` (`09:30/15:30`), `EC-225`, `UAV-01` & vị trí radar thực; lắp thêm **Đèn Xoay Sân Bay Lưỡng Dụng Trắng-Xanh Lá** emissive trên góc mái Đông Bắc.
+  - *Kết Nối `CASA-212 8981`, `MainWorld` & Modal Điều Phối ATC (`casa212_aviation.gd`, `main_world.gd`, `exploration_hud.gd`):* Kết nối `CASA-212 8981` xin huấn lệnh trước khi vào đường băng (dừng chờ tại Hold-Short/`LINEUP_HOLD` khi đường băng bận hoặc bão), giải phóng đường băng khi cất cánh thoát vùng & khi rẽ Đường lăn Đông, cập nhật telemetry sống 4 Hz; nâng cấp tương tác `[E]` bàn Tầng 4 Đài ATC thành **Modal Điều Phối Không Lưu ATC** (`atc_control`, `0` emoji, `UIIcons`) xem METAR/ĐB 09/27/FIDS sống, chuyển `Dân Sự - Quân Sự <-> Phong Tỏa Quân Sự`, bật/tắt đèn đường băng cưỡng bức & cấp lệnh cất cánh khẩn `CASA-212 8981`.
 
 ---
 
@@ -221,6 +226,6 @@ C:\TruongSaCommander_Godot4\
 # 2. Nướng lại NavMesh offline khi sửa địa hình/công trình đảo (định tuyến qua QAHarness)
 & "C:\Tools\Godot\Godot_v4.7.2-stable_win64_console.exe" --headless --path "C:\TruongSaCommander_Godot4" -- --bake-navmesh
 
-# 3. Gắn tag & kích hoạt GitHub Actions dựng TruongSaCommander-6.1.1.ipa + cập nhật SideStore apps.json
-git tag v6.1.1; if ($?) { git push origin main --tags }
+# 3. Gắn tag & kích hoạt GitHub Actions dựng TruongSaCommander-6.2.0.ipa + cập nhật SideStore apps.json
+git tag v6.2.0; if ($?) { git push origin main --tags }
 ```

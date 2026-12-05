@@ -21,6 +21,8 @@ enum Phase {
 	TAXI_TO_APRON,
 }
 
+const AIRCRAFT_ID: String = "casa212"
+const CALLSIGN: String = "CASA-212 8981"
 const APRON_STAND := Vector3(16.0, 2.57, -294.0)
 const RWY_Z: float = -326.0
 const RWY_Y: float = 2.60
@@ -71,6 +73,7 @@ var _strobe_mat: StandardMaterial3D = null
 var _beacon_mat: StandardMaterial3D = null
 var _landing_beam: MeshInstance3D = null
 var _game_state: Node = null
+var _atc: AirfieldATCController = null
 
 var _phase: Phase = Phase.PARKED_APRON
 var _phase_t: float = 8.0  # Starts near end of parked turnaround so player sees sortie quickly!
@@ -81,6 +84,11 @@ var _cur_yaw: float = PI * 0.5  # Facing West (-X) on apron stand
 var _cur_pitch: float = 0.0
 var _cur_roll: float = 0.0
 var _anim_t: float = 0.0
+var _has_takeoff_clearance: bool = false
+var _has_landing_clearance: bool = false
+var _waiting_atc: bool = false
+var _clearance_retry_t: float = 0.0
+var _telem_accum: float = 0.0
 
 
 func _ready() -> void:
@@ -89,6 +97,41 @@ func _ready() -> void:
 	_aircraft_root.position = APRON_STAND
 	_cur_yaw = PI * 0.5
 	_apply_aircraft_pose()
+
+
+func _exit_tree() -> void:
+	if _atc != null and is_instance_valid(_atc):
+		_atc.set_aircraft_landing_state(AIRCRAFT_ID, false, false)
+		_atc.release_runway(CALLSIGN)
+	_atc = null
+	_game_state = null
+	_aircraft_root = null
+	_hull_collider = null
+	_prop_left = null
+	_prop_right = null
+	_prop_disc_mat = null
+	_strobe_mat = null
+	_beacon_mat = null
+	_landing_beam = null
+
+
+func set_atc_controller(atc: AirfieldATCController) -> void:
+	_atc = atc
+	if _atc != null:
+		_atc.register_aircraft(AIRCRAFT_ID, {
+			"callsign": CALLSIGN,
+			"short_callsign": "CASA-212",
+			"role": "MILITARY",
+			"schedule": "07:30",
+			"mission_vi": "TUẦN TRA BIỂN",
+			"stand_id": "APRON-W",
+			"phase_vi": get_flight_phase(),
+			"pos": get_aircraft_world_pos(),
+			"alt_m": 0.0,
+			"knots": get_airspeed_knots(),
+			"node_ref": self,
+		})
+		_push_atc_telemetry()
 
 
 func _process(delta: float) -> void:
@@ -119,15 +162,35 @@ func _process(delta: float) -> void:
 	_apply_aircraft_pose()
 	_update_props_and_lights(dt)
 
+	_telem_accum += dt
+	if _telem_accum >= 0.25:
+		_telem_accum = 0.0
+		_push_atc_telemetry()
+
+
+func _push_atc_telemetry() -> void:
+	if _atc == null or _aircraft_root == null:
+		return
+	var pos := _aircraft_root.global_position
+	var alt_m := maxf(pos.y - RWY_Y, 0.0)
+	var stand := "AIR"
+	if _phase == Phase.PARKED_APRON:
+		stand = "APRON-W"
+	elif _phase == Phase.TAXI_TO_RWY09 or _phase == Phase.TAXI_TO_APRON:
+		stand = "TWY"
+	elif _phase == Phase.LINEUP_HOLD or _phase == Phase.TAKEOFF_ROLL or _phase == Phase.LANDING_ROLLOUT:
+		stand = "RWY-09"
+	_atc.update_aircraft_status(AIRCRAFT_ID, get_flight_phase(), stand, pos, alt_m, get_airspeed_knots())
+
 
 func get_flight_phase() -> String:
 	match _phase:
 		Phase.PARKED_APRON:
-			return "Đậu sân đỗ"
+			return "Chờ hết bão (Sân đỗ)" if (_atc != null and _atc.airspace_mode == AirfieldATCController.MODE_STORM_HOLD) else "Đậu sân đỗ"
 		Phase.TAXI_TO_RWY09:
-			return "Lăn ra đường băng 09"
+			return "Chờ huấn lệnh ATC 09" if _waiting_atc else "Lăn ra đường băng 09"
 		Phase.LINEUP_HOLD:
-			return "Tăng lực cất cánh"
+			return "Chờ huấn lệnh ATC 09" if _waiting_atc else "Tăng lực cất cánh"
 		Phase.TAKEOFF_ROLL:
 			return "Chạy đà cất cánh"
 		Phase.CLIMB_OUT:
@@ -152,12 +215,17 @@ func get_airspeed_knots() -> float:
 
 
 func force_recon_sortie() -> void:
+	if _atc != null and _atc.airspace_mode == AirfieldATCController.MODE_STORM_HOLD:
+		return
 	if _game_state != null and _game_state.has_method("trigger_radar_long_scan"):
 		_game_state.call("trigger_radar_long_scan", 60.0)
-	if _phase == Phase.PARKED_APRON:
-		_set_phase(Phase.TAXI_TO_RWY09)
-		_wp_idx = 1
-	elif _phase == Phase.TAXI_TO_APRON:
+	if _phase == Phase.PARKED_APRON or _phase == Phase.TAXI_TO_APRON:
+		if _has_landing_clearance and _atc != null:
+			_has_landing_clearance = false
+			_atc.release_runway(CALLSIGN)
+		_has_takeoff_clearance = false
+		_waiting_atc = false
+		_clearance_retry_t = 0.0
 		_set_phase(Phase.TAXI_TO_RWY09)
 		_wp_idx = 1
 
@@ -168,6 +236,21 @@ func _set_phase(next_phase: Phase) -> void:
 	_wp_idx = 0
 	if _hull_collider != null:
 		_hull_collider.disabled = (_phase != Phase.PARKED_APRON)
+	if _atc != null:
+		if next_phase == Phase.FINAL_APPROACH:
+			_atc.set_aircraft_landing_state(AIRCRAFT_ID, true, false)
+		else:
+			_atc.set_aircraft_landing_state(AIRCRAFT_ID, false, false)
+		if next_phase == Phase.CLIMB_OUT and _has_takeoff_clearance:
+			_has_takeoff_clearance = false
+			_atc.release_runway(CALLSIGN)
+		elif next_phase == Phase.PARKED_APRON:
+			_waiting_atc = false
+			if _has_takeoff_clearance or _has_landing_clearance:
+				_has_takeoff_clearance = false
+				_has_landing_clearance = false
+				_atc.release_runway(CALLSIGN)
+	_push_atc_telemetry()
 	flight_phase_changed.emit(get_flight_phase())
 
 
@@ -177,16 +260,36 @@ func _tick_parked(dt: float) -> void:
 	_cur_yaw = lerp_angle(_cur_yaw, PI * 0.5, clampf(dt * 3.0, 0.0, 1.0))
 	_cur_pitch = lerpf(_cur_pitch, 0.0, clampf(dt * 4.0, 0.0, 1.0))
 	_cur_roll = lerpf(_cur_roll, 0.0, clampf(dt * 4.0, 0.0, 1.0))
+	if _atc != null and _atc.airspace_mode == AirfieldATCController.MODE_STORM_HOLD:
+		_prop_rpm_norm = move_toward(_prop_rpm_norm, 0.14, dt * 0.22)
+		return
 	# Spool propellers up smoothly during final 4 seconds before taxi
 	var target_rpm := 0.62 if _phase_t > 10.0 else 0.14
 	_prop_rpm_norm = move_toward(_prop_rpm_norm, target_rpm, dt * 0.22)
 	if _phase_t >= 14.0:
+		_has_takeoff_clearance = false
+		_waiting_atc = false
+		_clearance_retry_t = 0.0
 		_set_phase(Phase.TAXI_TO_RWY09)
 		_wp_idx = 1
 
 
 func _tick_taxi_out(dt: float) -> void:
 	_prop_rpm_norm = move_toward(_prop_rpm_norm, 0.65, dt * 0.35)
+	# Hold cleanly at West Hold-Short (Z ~ -309, just South of Stop Bar Z=-311.25) until ATC grants Runway 09 clearance!
+	if _atc != null and not _has_takeoff_clearance and _wp_idx == 3 and _aircraft_root.position.z <= -308.0:
+		_clearance_retry_t -= dt
+		if _clearance_retry_t <= 0.0:
+			_clearance_retry_t = 1.0
+			if _atc.request_takeoff_clearance(CALLSIGN):
+				_has_takeoff_clearance = true
+				_waiting_atc = false
+			else:
+				_waiting_atc = true
+		if not _has_takeoff_clearance:
+			_speed = move_toward(_speed, 0.0, dt * 6.5)
+			return
+
 	var finished := _follow_ground_waypoints(TAXI_OUT_PTS, 9.2, 1.45, dt)
 	if finished:
 		_aircraft_root.position = RWY09_THRESH
@@ -200,6 +303,18 @@ func _tick_lineup_hold(dt: float) -> void:
 	_cur_yaw = lerp_angle(_cur_yaw, -PI * 0.5, clampf(dt * 3.2, 0.0, 1.0))
 	_cur_pitch = lerpf(_cur_pitch, 0.0, clampf(dt * 4.0, 0.0, 1.0))
 	_cur_roll = lerpf(_cur_roll, 0.0, clampf(dt * 4.0, 0.0, 1.0))
+	if _atc != null and not _has_takeoff_clearance:
+		_prop_rpm_norm = move_toward(_prop_rpm_norm, 0.68, dt * 0.25)
+		_clearance_retry_t -= dt
+		if _clearance_retry_t <= 0.0:
+			_clearance_retry_t = 1.0
+			if _atc.request_takeoff_clearance(CALLSIGN):
+				_has_takeoff_clearance = true
+				_waiting_atc = false
+			else:
+				_waiting_atc = true
+		return
+	_waiting_atc = false
 	_prop_rpm_norm = move_toward(_prop_rpm_norm, 1.0, dt * 0.25)
 	if _phase_t >= 3.5:
 		_set_phase(Phase.TAKEOFF_ROLL)
@@ -268,6 +383,14 @@ func _tick_patrol_orbit(dt: float) -> void:
 	if horiz_dist < 52.0:
 		_wp_idx += 1
 		if _wp_idx >= PATROL_PTS.size():
+			if _atc != null:
+				if _atc.request_landing_clearance(CALLSIGN):
+					_has_landing_clearance = true
+					_set_phase(Phase.FINAL_APPROACH)
+				else:
+					# Hold pattern smoothly until Runway 09 clears!
+					_wp_idx = maxi(0, PATROL_PTS.size() - 3)
+				return
 			_set_phase(Phase.FINAL_APPROACH)
 			return
 		target = PATROL_PTS[_wp_idx]
@@ -352,6 +475,10 @@ func _tick_landing_rollout(dt: float) -> void:
 
 func _tick_taxi_in(dt: float) -> void:
 	_prop_rpm_norm = move_toward(_prop_rpm_norm, 0.52, dt * 0.20)
+	# Release Runway 09/27 lock as soon as CASA-212 vacates onto East Taxiway South of Runway edge (Z >= -314.0)!
+	if _has_landing_clearance and _atc != null and _aircraft_root.position.z >= -314.0:
+		_has_landing_clearance = false
+		_atc.release_runway(CALLSIGN)
 	var finished := _follow_ground_waypoints(TAXI_IN_PTS, 8.2, 1.5, dt)
 	if finished:
 		_aircraft_root.position = APRON_STAND

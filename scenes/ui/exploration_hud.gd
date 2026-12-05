@@ -240,6 +240,13 @@ var _player_ref: Node3D = null
 var _jeep_ref: Node3D = null
 var _heli_ref: Node3D = null
 var _sub_ref: Node = null
+var _atc_ref: AirfieldATCController = null
+var _atc_lbl_rwy: Label = null
+var _atc_lbl_metar: Label = null
+var _atc_lbl_fleet: Label = null
+var _atc_btn_mode: Button = null
+var _atc_btn_lights: Button = null
+var _atc_btn_casa: Button = null
 var _sibling_huds: Array[CanvasLayer] = []
 var _player_is_tpp: bool = false
 var _exploration_visible: bool = true
@@ -395,7 +402,22 @@ func _exit_tree() -> void:
 	_jeep_ref = null
 	_heli_ref = null
 	_sub_ref = null
+	_atc_ref = null
+	_clear_atc_modal_refs()
 	_active_dialogue_npc = null
+
+
+func set_atc_controller(atc: AirfieldATCController) -> void:
+	_atc_ref = atc
+
+
+func _clear_atc_modal_refs() -> void:
+	_atc_lbl_rwy = null
+	_atc_lbl_metar = null
+	_atc_lbl_fleet = null
+	_atc_btn_mode = null
+	_atc_btn_lights = null
+	_atc_btn_casa = null
 
 
 func _on_settings_changed() -> void:
@@ -1613,6 +1635,7 @@ func close_modal() -> void:
 		return
 	var prev_id := _active_modal_id
 	_active_modal_id = ""
+	_clear_atc_modal_refs()
 	_modal_panel.visible = false
 	GameState.modal_open = is_npc_dialogue_open()
 	if _modal_dimmer != null:
@@ -1723,6 +1746,95 @@ func open_modal(modal_id: String, context: Dictionary = {}) -> void:
 				commander_order_pressed.emit("cmd_radar_scan")
 			)
 			_modal_body_vbox.add_child(b)
+		"atc_control":
+			_clear_atc_modal_refs()
+			_lbl_modal_title.text = "ĐÀI KIỂM SOÁT KHÔNG LƯU · ATC TRƯỜNG SA (09/27)"
+			_lbl_modal_subtitle.text = "Điều phối đường băng 09/27 · METAR sống · Không phận lưỡng dụng"
+
+			# Card 1: Runway 09/27 Status + Live METAR Weather
+			var rwy_card := PanelContainer.new()
+			rwy_card.add_theme_stylebox_override("panel", _style_modal_btn)
+			var rwy_vb := VBoxContainer.new()
+			rwy_vb.add_theme_constant_override("separation", 4)
+			rwy_card.add_child(rwy_vb)
+			rwy_vb.add_child(UIIcons.make_icon_label("radar", "TRẠNG THÁI ĐƯỜNG BĂNG 09/27 & KHÍ TƯỢNG METAR", 13, Color(0.45, 0.94, 1.0), Color(0.45, 0.94, 1.0), 16))
+			_atc_lbl_rwy = Label.new()
+			_atc_lbl_rwy.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			_atc_lbl_rwy.add_theme_font_size_override("font_size", 13)
+			rwy_vb.add_child(_atc_lbl_rwy)
+			_atc_lbl_metar = Label.new()
+			_atc_lbl_metar.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			_atc_lbl_metar.add_theme_font_size_override("font_size", 12)
+			_atc_lbl_metar.add_theme_color_override("font_color", Color(0.84, 0.93, 0.99))
+			rwy_vb.add_child(_atc_lbl_metar)
+			_modal_body_vbox.add_child(rwy_card)
+
+			# Card 2: Live FIDS Active Fleet Summary
+			var flt_card := PanelContainer.new()
+			flt_card.add_theme_stylebox_override("panel", _style_modal_btn)
+			var flt_vb := VBoxContainer.new()
+			flt_vb.add_theme_constant_override("separation", 4)
+			flt_card.add_child(flt_vb)
+			flt_vb.add_child(UIIcons.make_icon_label("plane", "ĐỘI BAY SÂN BAY TRƯỜNG SA (FIDS LIVE)", 13, Color(0.98, 0.86, 0.36), Color(0.98, 0.86, 0.36), 16))
+			_atc_lbl_fleet = Label.new()
+			_atc_lbl_fleet.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			_atc_lbl_fleet.add_theme_font_size_override("font_size", 12)
+			_atc_lbl_fleet.add_theme_color_override("font_color", Color(0.90, 0.96, 1.0))
+			flt_vb.add_child(_atc_lbl_fleet)
+			_modal_body_vbox.add_child(flt_card)
+
+			# Action 1: Toggle Airspace Mode (Civil-Military <-> Military Lockdown)
+			_atc_btn_mode = _make_btn(
+				"Chuyển chế độ Không phận: Dân Sự - Quân Sự <-> Phong Tỏa Quân Sự",
+				Vector2(0, 48),
+				_style_modal_btn_hi,
+				Color(0.94, 0.98, 1.0),
+				"shield",
+				Color(0.45, 0.98, 0.72)
+			)
+			_atc_btn_mode.alignment = HORIZONTAL_ALIGNMENT_LEFT
+			_atc_btn_mode.pressed.connect(func() -> void:
+				if _atc_ref != null and is_instance_valid(_atc_ref):
+					_atc_ref.toggle_civil_military_mode()
+					_refresh_atc_modal()
+			)
+			_modal_body_vbox.add_child(_atc_btn_mode)
+
+			# Action 2: Toggle Forced Runway Lights Override
+			_atc_btn_lights = _make_btn(
+				"Bật / Tắt Đèn Đường Băng 09/27 Cưỡng Bức",
+				Vector2(0, 48),
+				_style_modal_btn,
+				Color(0.94, 0.98, 1.0),
+				"sun",
+				Color(1.0, 0.88, 0.38)
+			)
+			_atc_btn_lights.alignment = HORIZONTAL_ALIGNMENT_LEFT
+			_atc_btn_lights.pressed.connect(func() -> void:
+				if _atc_ref != null and is_instance_valid(_atc_ref):
+					_atc_ref.toggle_runway_lights_override()
+					_refresh_atc_modal()
+			)
+			_modal_body_vbox.add_child(_atc_btn_lights)
+
+			# Action 3: Emergency Priority Takeoff Clearance for CASA-212 8981
+			_atc_btn_casa = _make_btn(
+				"Cấp Lệnh Cất Cánh Khẩn CASA-212 8981",
+				Vector2(0, 48),
+				_style_modal_btn_hi,
+				Color(0.98, 0.98, 0.92),
+				"bolt",
+				Color(1.0, 0.82, 0.28)
+			)
+			_atc_btn_casa.alignment = HORIZONTAL_ALIGNMENT_LEFT
+			_atc_btn_casa.pressed.connect(func() -> void:
+				if _atc_ref != null and is_instance_valid(_atc_ref):
+					_atc_ref.dispatch_priority_sortie("casa212")
+					_refresh_atc_modal()
+			)
+			_modal_body_vbox.add_child(_atc_btn_casa)
+
+			_refresh_atc_modal()
 		_:
 			return
 
@@ -1744,6 +1856,8 @@ func _process(delta: float) -> void:
 			_refresh_sit_chill_label()
 		if _camera_mode_open:
 			_update_photo_wonder_label()
+		if _active_modal_id == "atc_control" and _modal_panel != null and _modal_panel.visible:
+			_refresh_atc_modal()
 
 	if _photo_flash_alpha > 0.0 and _photo_flash_rect != null:
 		_photo_flash_alpha = maxf(0.0, _photo_flash_alpha - delta * 2.6)
@@ -1779,6 +1893,83 @@ func _process(delta: float) -> void:
 			_subtitle_panel.modulate.a = 1.0
 		elif _subtitle_time_left < 0.8:
 			_subtitle_panel.modulate.a = clampf(_subtitle_time_left / 0.8, 0.0, 1.0)
+
+
+func _refresh_atc_modal() -> void:
+	if _active_modal_id != "atc_control":
+		return
+	var time_s := GameState.get_time_string()
+	var weather_s := GameState.get_weather_label_vi()
+	if _atc_ref == null or not is_instance_valid(_atc_ref):
+		if _lbl_modal_subtitle != null:
+			_lbl_modal_subtitle.text = "Giờ đảo: %s | %s | Đang kết nối bộ điều phối ATC..." % [time_s, weather_s]
+		return
+
+	var mode_vi := _atc_ref.get_airspace_mode_label_vi()
+	var rwy_vi := _atc_ref.get_runway_status_vi()
+	var stop_bar_vi := "STOP BAR ĐỎ (CHỜ)" if _atc_ref.get_hold_short_red() else "STOP BAR XANH (THÔNG)"
+	if _lbl_modal_subtitle != null:
+		_lbl_modal_subtitle.text = "Giờ đảo: %s | Chế độ: %s | %s" % [time_s, mode_vi, stop_bar_vi]
+
+	if _atc_lbl_rwy != null:
+		_atc_lbl_rwy.text = "Đường băng 09/27: %s | %s" % [rwy_vi, stop_bar_vi]
+		var r_col := Color(0.42, 0.98, 0.64)
+		if _atc_ref.airspace_mode == AirfieldATCController.MODE_STORM_HOLD:
+			r_col = Color(1.0, 0.42, 0.36)
+		elif _atc_ref.is_runway_busy():
+			r_col = Color(1.0, 0.84, 0.34)
+		_atc_lbl_rwy.add_theme_color_override("font_color", r_col)
+
+	if _atc_lbl_metar != null:
+		var l_state := "BẬT CƯỠNG BỨC" if _atc_ref.is_runway_lights_forced() else "TỰ ĐỘNG"
+		_atc_lbl_metar.text = "METAR: %s | %s · Sóng %.1fm | Đèn ĐB: %s" % [
+			_atc_ref.get_metar_summary(),
+			weather_s,
+			GameState.wave_height,
+			l_state,
+		]
+
+	if _atc_lbl_fleet != null:
+		var lines: PackedStringArray = PackedStringArray()
+		var cnt := _atc_ref.get_fleet_count()
+		for i in range(cnt):
+			var rec := _atc_ref.get_fleet_record_at(i)
+			var cs := str(rec.get("callsign", ""))
+			var sch := str(rec.get("schedule", ""))
+			var ph := str(rec.get("phase_vi", ""))
+			var alt_i := roundi(float(rec.get("alt_m", 0.0)))
+			var kts_i := roundi(float(rec.get("knots", 0.0)))
+			if alt_i > 2 or kts_i > 3:
+				lines.append("- %s [%s]: %s (%dm · %d kt)" % [cs, sch, ph, alt_i, kts_i])
+			else:
+				lines.append("- %s [%s]: %s" % [cs, sch, ph])
+		_atc_lbl_fleet.text = "\n".join(lines)
+
+	if _atc_btn_mode != null:
+		var cur_u := _atc_ref.get_user_airspace_mode()
+		if cur_u == AirfieldATCController.MODE_CIVIL_MILITARY:
+			_atc_btn_mode.text = "Chế độ Không phận: Dân Sự - Quân Sự -> Chuyển Phong Tỏa Quân Sự"
+			UIIcons.apply_button_icon(_atc_btn_mode, "shield", 18, Color(0.45, 0.98, 0.72))
+		else:
+			_atc_btn_mode.text = "Chế độ Không phận: Phong Tỏa Quân Sự -> Mở Dân Sự - Quân Sự"
+			UIIcons.apply_button_icon(_atc_btn_mode, "warning", 18, Color(1.0, 0.78, 0.30))
+
+	if _atc_btn_lights != null:
+		var forced := _atc_ref.is_runway_lights_forced()
+		_atc_btn_lights.text = (
+			"Đèn Đường Băng 09/27: ĐANG BẬT CƯỠNG BỨC -> Về Tự Động"
+			if forced
+			else "Đèn Đường Băng 09/27: TỰ ĐỘNG -> Bật Cưỡng Bức"
+		)
+		var l_st := _style_modal_btn_hi if forced else _style_modal_btn
+		_atc_btn_lights.add_theme_stylebox_override("normal", l_st)
+		_atc_btn_lights.add_theme_stylebox_override("hover", l_st)
+
+	if _atc_btn_casa != null:
+		if _atc_ref.airspace_mode == AirfieldATCController.MODE_STORM_HOLD:
+			_atc_btn_casa.text = "Cấp Lệnh Cất Cánh Khẩn CASA-212 (Đang Tạm Hoãn Do Bão)"
+		else:
+			_atc_btn_casa.text = "Cấp Lệnh Cất Cánh Khẩn CASA-212 8981"
 
 
 func _update_photo_wonder_label() -> void:
