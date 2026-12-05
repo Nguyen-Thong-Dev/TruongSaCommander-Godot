@@ -35,8 +35,17 @@ const HALF_BEAM_M: float = 6.25
 const OVERBOARD_SIDE_OFFSET: float = HALF_BEAM_M + 2.8
 const DK1_WEST_LANDING := Vector3(1540.4, 3.35, 1317.5)
 const SONG_TU_TAY_PIER_EXIT := Vector3(-720.0, 3.05, -1586.0)
+const SONG_TU_TAY_APPROACH_XZ := Vector2(-712.2, -1584.0)
 const SINH_TON_PIER_EXIT := Vector3(1320.0, 3.05, 395.0)
+const SINH_TON_APPROACH_XZ := Vector2(1327.8, 397.0)
 const NAM_YET_PIER_EXIT := Vector3(-1350.0, 3.05, -220.5)
+const NAM_YET_APPROACH_XZ := Vector2(-1342.2, -218.5)
+const DA_LON_LANDING_EXIT := Vector3(2734.0, 2.35, -2374.0)
+const DA_LON_APPROACH_XZ := Vector2(2712.0, -2354.0)
+const DA_TAY_LANDING_EXIT := Vector3(-2950.0, 2.15, 1512.0)
+const DA_TAY_APPROACH_XZ := Vector2(-2950.0, 1534.0)
+const AN_BANG_LANDING_EXIT := Vector3(3250.0, 2.10, 2096.0)
+const AN_BANG_APPROACH_XZ := Vector2(3250.0, 2068.0)
 const TRUONG_SA_BEACH_XZ := Vector2(116.0, -98.0)
 
 const MAX_FORWARD_MPS: float = 14.5  # ~28.2 knots flank speed
@@ -60,7 +69,7 @@ const WC_MAX_PITCH_RAD: float = 0.56
 const XO_OBSTACLE_LOOKAHEAD_M: float = 120.0
 const XO_AVOID_DEG_OFFSETS: PackedFloat32Array = [25.0, -25.0, 50.0, -50.0, 78.0, -78.0, 110.0, -110.0, 145.0, -145.0, 180.0]
 const XO_PROBE_DISTS: PackedFloat32Array = [45.0, 85.0, XO_OBSTACLE_LOOKAHEAD_M]
-const WALK_CAM_FAR_NORMAL: float = 4500.0
+const WALK_CAM_FAR_NORMAL: float = 11000.0
 const WALK_CAM_FAR_ENCLOSED: float = 45.0
 
 const AUTOPILOT_PATROL_WPS: Array[Vector2] = [
@@ -877,7 +886,7 @@ func _build_cameras() -> void:
 	_chase_cam.name = "CSBChaseCamera"
 	_chase_cam.fov = 64.0
 	_chase_cam.near = 0.25
-	_chase_cam.far = 9500.0
+	_chase_cam.far = 11000.0
 	_chase_cam.current = false
 	_chase_pivot.add_child(_chase_cam)
 
@@ -892,7 +901,7 @@ func _build_cameras() -> void:
 	_bridge_cam.name = "CSBBridgeCamera"
 	_bridge_cam.fov = 72.0
 	_bridge_cam.near = 0.10
-	_bridge_cam.far = 9500.0
+	_bridge_cam.far = 11000.0
 	_bridge_cam.current = false
 	_bridge_pivot.add_child(_bridge_cam)
 
@@ -921,7 +930,7 @@ func _build_cameras() -> void:
 	_cic_76mm_cam.position = Vector3(1.42, 0.90, 1.65)
 	_cic_76mm_cam.fov = 52.0
 	_cic_76mm_cam.near = 0.20
-	_cic_76mm_cam.far = 9500.0
+	_cic_76mm_cam.far = 11000.0
 	_cic_76mm_cam.current = false
 	_cic_76mm_cam_pivot.add_child(_cic_76mm_cam)
 
@@ -935,7 +944,7 @@ func _build_cameras() -> void:
 	_cic_23mm_cam.name = "CSBCIC23mmCamera"
 	_cic_23mm_cam.fov = 58.0
 	_cic_23mm_cam.near = 0.20
-	_cic_23mm_cam.far = 9500.0
+	_cic_23mm_cam.far = 11000.0
 	_cic_23mm_cam.current = false
 	_cic_23mm_cam_pivot.add_child(_cic_23mm_cam)
 
@@ -949,7 +958,7 @@ func _build_cameras() -> void:
 	_cic_wc_cam.name = "CSBCICWaterCannonCamera"
 	_cic_wc_cam.fov = 66.0
 	_cic_wc_cam.near = 0.20
-	_cic_wc_cam.far = 9500.0
+	_cic_wc_cam.far = 11000.0
 	_cic_wc_cam.current = false
 	_cic_wc_cam_pivot.add_child(_cic_wc_cam)
 
@@ -2164,10 +2173,13 @@ func _push_point_out_obstacles(pt: Vector2) -> Vector2:
 	# SW Fishing Lock [-298..-138, -144..-30]
 	p = _push_out_rect(p, -300.0, -136.0, -146.0, -28.0)
 
-	# 3 Satellite Islands (oval shorelines + cutter draft margin, zero-alloc inline checks!)
+	# 6 Offshore Satellite Islands (oval shorelines + cutter draft margin, zero-alloc inline checks!)
 	p = _push_out_ellipse(p, Vector2(-720.0, -1650.0), 124.0, 94.0)  # Song Tu Tay
 	p = _push_out_ellipse(p, Vector2(1320.0, 340.0), 110.0, 82.0)    # Sinh Ton
 	p = _push_out_ellipse(p, Vector2(-1350.0, -280.0), 118.0, 88.0)  # Nam Yet
+	p = _push_out_ellipse(p, Vector2(2850.0, -2450.0), 213.0, 163.0) # Dao Da Lon
+	p = _push_out_ellipse(p, Vector2(-2950.0, 1450.0), 143.0, 110.0) # Dao Da Tay
+	p = _push_out_ellipse(p, Vector2(3250.0, 2150.0), 126.0, 100.0)  # Dao An Bang
 
 	# DK1/15 offshore steel pilings
 	var dk_rel := p - DK1_CENTER
@@ -2175,10 +2187,10 @@ func _push_point_out_obstacles(pt: Vector2) -> Vector2:
 	if dk_dist < 52.0 and dk_dist > 0.001:
 		p = DK1_CENTER + (dk_rel / dk_dist) * 52.0
 
-	# World outer patrol radius
+	# World outer patrol radius (Wave 2 13.6 km ocean envelope)
 	var r := p.length()
-	if r > 3400.0:
-		p = p * (3400.0 / r)
+	if r > 6800.0:
+		p = p * (6800.0 / r)
 	return p
 
 
@@ -3957,13 +3969,20 @@ func _find_smart_disembark_position() -> Vector3:
 	_last_exit_was_overboard = false
 	var pos2 := Vector2(global_position.x, global_position.z)
 
-	# 1. 3 Satellite Island Concrete Piers (< 22m)
-	if _dist_to_rect(pos2, -725.3, -714.7, -1604.1, -1578.1) < 22.0:
+	# 1. All 6 Offshore Island Landing Piers / Beaches (< 28m for large ships, supporting both broadside & bow-in approaches!)
+	var bow_xz := pos2 + Vector2(-sin(_yaw), -cos(_yaw)) * 32.0
+	if _dist_to_rect(pos2, -725.3, -714.7, -1604.1, -1578.1) < 28.0 or pos2.distance_to(SONG_TU_TAY_APPROACH_XZ) < 28.0 or bow_xz.distance_to(SONG_TU_TAY_APPROACH_XZ) < 22.0:
 		return SONG_TU_TAY_PIER_EXIT
-	if _dist_to_rect(pos2, 1314.7, 1325.3, 377.0, 403.0) < 22.0:
+	if _dist_to_rect(pos2, 1314.7, 1325.3, 377.0, 403.0) < 28.0 or pos2.distance_to(SINH_TON_APPROACH_XZ) < 28.0 or bow_xz.distance_to(SINH_TON_APPROACH_XZ) < 22.0:
 		return SINH_TON_PIER_EXIT
-	if _dist_to_rect(pos2, -1355.3, -1344.7, -238.6, -212.6) < 22.0:
+	if _dist_to_rect(pos2, -1355.3, -1344.7, -238.6, -212.6) < 28.0 or pos2.distance_to(NAM_YET_APPROACH_XZ) < 28.0 or bow_xz.distance_to(NAM_YET_APPROACH_XZ) < 22.0:
 		return NAM_YET_PIER_EXIT
+	if pos2.distance_to(Vector2(DA_LON_LANDING_EXIT.x, DA_LON_LANDING_EXIT.z)) < 28.0 or pos2.distance_to(DA_LON_APPROACH_XZ) < 28.0 or bow_xz.distance_to(DA_LON_APPROACH_XZ) < 22.0:
+		return DA_LON_LANDING_EXIT
+	if pos2.distance_to(Vector2(DA_TAY_LANDING_EXIT.x, DA_TAY_LANDING_EXIT.z)) < 28.0 or pos2.distance_to(DA_TAY_APPROACH_XZ) < 28.0 or bow_xz.distance_to(DA_TAY_APPROACH_XZ) < 22.0:
+		return DA_TAY_LANDING_EXIT
+	if pos2.distance_to(Vector2(AN_BANG_LANDING_EXIT.x, AN_BANG_LANDING_EXIT.z)) < 28.0 or pos2.distance_to(AN_BANG_APPROACH_XZ) < 28.0 or bow_xz.distance_to(AN_BANG_APPROACH_XZ) < 22.0:
+		return AN_BANG_LANDING_EXIT
 
 	# 2. DK1/15 West Boat Landing (< 22m)
 	if pos2.distance_to(Vector2(DK1_WEST_LANDING.x, DK1_WEST_LANDING.z)) < 22.0:

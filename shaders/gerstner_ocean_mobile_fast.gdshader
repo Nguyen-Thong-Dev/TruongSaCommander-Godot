@@ -446,9 +446,9 @@ void fragment() {
 
 		vec3 final_col = mix(water_col, foam_lit, total_foam);
 
-		// 6. Smooth Horizon Atmospheric Fog Blend
-		float horizon_fog = smoothstep(1450.0, 7200.0, v_cam_dist);
-		float storm_haze = smoothstep(550.0, 3200.0, v_cam_dist) * u_storm_factor * 0.52;
+		// 6. Smooth Horizon Atmospheric Fog Blend (11 km visibility)
+		float horizon_fog = smoothstep(2600.0, 10800.0, v_cam_dist);
+		float storm_haze = smoothstep(700.0, 4200.0, v_cam_dist) * u_storm_factor * 0.52;
 		float total_haze = clamp(max(horizon_fog, storm_haze), 0.0, 0.96);
 		final_col = mix(final_col, u_horizon_color, total_haze);
 

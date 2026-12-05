@@ -1,13 +1,13 @@
 extends MeshInstance3D
 class_name RadialOceanMesh
 
-## V3.0 Wave 4 Camera-following concentric radial ocean grid (1.5m near camera, 128 sectors, expanding to 8km horizon).
+## V7.1.0 Wave 2 Camera-following concentric radial ocean grid (1.5m near camera, 128/96 sectors, expanding to 13.5km horizon).
 ## SNAP_GRID_M = 3.0m matches exact multiple of inner vertex spacing -> zero wave-snap jitter when moving!
 ## Single draw call, zero runtime allocations, full ARRAY_TANGENT for 3-octave normal sparkles, cast_shadow = OFF.
 
 const RADIAL_SECTORS_DESKTOP: int = 128
 const RADIAL_SECTORS_MOBILE: int = 96
-const MAX_RADIUS: float = 8000.0
+const MAX_RADIUS: float = 13500.0
 const SNAP_GRID_M: float = 3.0
 
 var _ocean_mat: ShaderMaterial = null
@@ -122,8 +122,10 @@ func _build_radial_grid_mesh() -> ArrayMesh:
 			step = 48.0
 		elif r < 3888.0:
 			step = 192.0
-		else:
+		elif r < 7984.0:
 			step = 512.0
+		else:
+			step = 2758.0
 		r = minf(r + step, MAX_RADIUS)
 		radii.append(r)
 

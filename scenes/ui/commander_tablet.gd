@@ -45,6 +45,9 @@ const MAP_POIS: Array[Dictionary] = [
 	{"id": "stt", "icon": "island", "name": "Đảo Song Tử Tây (Hải đăng 36m)", "pos": Vector3(-720.0, 4.0, -1598.0), "yaw": 0.0, "col": Color(0.44, 0.94, 0.62), "tp": true},
 	{"id": "sinhton", "icon": "island", "name": "Đảo Sinh Tồn", "pos": Vector3(1320.0, 4.0, 382.0), "yaw": 0.0, "col": Color(0.44, 0.94, 0.62), "tp": true},
 	{"id": "namyet", "icon": "island", "name": "Đảo Nam Yết", "pos": Vector3(-1350.0, 4.0, -234.0), "yaw": 0.0, "col": Color(0.44, 0.94, 0.62), "tp": true},
+	{"id": "da_lon", "icon": "missile", "name": "Đảo Đá Lớn (Tập Trận)", "pos": Vector3(2734.0, 2.35, -2374.0), "yaw": 0.78, "col": Color(1.0, 0.52, 0.28), "tp": true},
+	{"id": "da_tay", "icon": "island", "name": "Đảo Đá Tây (San Hô)", "pos": Vector3(-2950.0, 2.15, 1512.0), "yaw": 0.0, "col": Color(0.28, 0.94, 0.84), "tp": true},
+	{"id": "an_bang", "icon": "lighthouse", "name": "Đảo An Bang (Hải Đăng Cổ)", "pos": Vector3(3250.0, 2.10, 2096.0), "yaw": PI, "col": Color(1.0, 0.88, 0.36), "tp": true},
 	{"id": "reef", "icon": "swim", "name": "Bãi San Hô Cạn & Cá Rạn", "pos": Vector3(-1275.0, 0.0, -1515.0), "yaw": 0.0, "col": Color(0.24, 0.94, 0.86), "tp": false},
 	{"id": "abyss", "icon": "anchor", "name": "Rãnh 250m & Xác Tàu Cổ (-182m)", "pos": Vector3(2260.0, -182.0, -2500.0), "yaw": 0.0, "col": Color(0.86, 0.54, 0.98), "tp": false},
 ]
@@ -53,8 +56,19 @@ const MAP_POIS: Array[Dictionary] = [
 class ArchipelagoMapCanvas extends Control:
 	signal poi_selected(poi: Dictionary)
 
+	const ARCHIPELAGO_LABEL_IDS: Dictionary = {
+		"dk1": true,
+		"stt": true,
+		"sinhton": true,
+		"namyet": true,
+		"da_lon": true,
+		"da_tay": true,
+		"an_bang": true,
+		"plaza": true,
+	}
+
 	var pan_world: Vector2 = Vector2(0.0, -180.0)
-	var zoom_px_per_m: float = 0.62 # Island view default (~0.62 px/m); Archipelago view (~0.085 px/m)
+	var zoom_px_per_m: float = 0.62 # Island view default (~0.62 px/m); Archipelago view (0.040 px/m, min 0.020)
 	var player_pos: Vector3 = Vector3(116.8, 2.95, -119.6)
 	var selected_poi: Dictionary = {}
 
@@ -62,6 +76,18 @@ class ArchipelagoMapCanvas extends Control:
 	var _prev_pinch_dist: float = 0.0
 	var _mouse_dragging: bool = false
 	var _drag_moved_px: float = 0.0
+	var _fishing_town_ref: Node = null
+	var _ellipse_fill: PackedVector2Array = PackedVector2Array()
+	var _ellipse_ring: PackedVector2Array = PackedVector2Array()
+
+	func _init() -> void:
+		_ellipse_fill.resize(20)
+		_ellipse_ring.resize(21)
+
+	func _exit_tree() -> void:
+		_fishing_town_ref = null
+		_ellipse_fill.clear()
+		_ellipse_ring.clear()
 
 	func set_island_view() -> void:
 		pan_world = Vector2(0.0, -185.0)
@@ -69,13 +95,30 @@ class ArchipelagoMapCanvas extends Control:
 		queue_redraw()
 
 	func set_archipelago_view() -> void:
-		pan_world = Vector2(220.0, -520.0)
-		zoom_px_per_m = 0.082
+		pan_world = Vector2(150.0, -150.0)
+		zoom_px_per_m = 0.040
 		queue_redraw()
 
 	func zoom_by(factor: float) -> void:
-		zoom_px_per_m = clampf(zoom_px_per_m * factor, 0.055, 1.8)
+		zoom_px_per_m = clampf(zoom_px_per_m * factor, 0.020, 1.8)
 		queue_redraw()
+
+	func _draw_island_ellipse(center_w: Vector2, rx_m: float, rz_m: float, fill_col: Color, outline_col: Color, min_rx_px: float = 7.0) -> void:
+		var sc := _world_to_screen(center_w.x, center_w.y)
+		var rx_px := maxf(min_rx_px, rx_m * zoom_px_per_m)
+		var aspect := rz_m / maxf(rx_m, 1.0)
+		var rz_px := maxf(min_rx_px * aspect, rz_m * zoom_px_per_m)
+		if sc.x + rx_px < -24.0 or sc.x - rx_px > size.x + 24.0 or sc.y + rz_px < -24.0 or sc.y - rz_px > size.y + 24.0:
+			return
+		for k in range(20):
+			var a := (float(k) / 20.0) * TAU
+			var pt := Vector2(sc.x + cos(a) * rx_px, sc.y + sin(a) * rz_px)
+			_ellipse_fill[k] = pt
+			_ellipse_ring[k] = pt
+		_ellipse_ring[20] = _ellipse_fill[0]
+		draw_colored_polygon(_ellipse_fill, fill_col)
+		if outline_col.a > 0.01:
+			draw_polyline(_ellipse_ring, outline_col, 1.5, true)
 
 	func _world_to_screen(wx: float, wz: float) -> Vector2:
 		return size * 0.5 + (Vector2(wx, wz) - pan_world) * zoom_px_per_m
@@ -193,8 +236,8 @@ class ArchipelagoMapCanvas extends Control:
 		var font := ThemeDB.fallback_font
 		draw_rect(Rect2(Vector2.ZERO, size), Color(0.02, 0.09, 0.17))
 
-		# Subtle nautical latitude/longitude grid
-		var step_m := 500.0 if zoom_px_per_m < 0.2 else 100.0
+		# Subtle nautical latitude/longitude grid (scales cleanly down to 0.020 px/m!)
+		var step_m := 1000.0 if zoom_px_per_m < 0.06 else (500.0 if zoom_px_per_m < 0.2 else 100.0)
 		var tl := _screen_to_world(Vector2.ZERO)
 		var br := _screen_to_world(size)
 		var gx: float = floorf(tl.x / step_m) * step_m
@@ -224,18 +267,23 @@ class ArchipelagoMapCanvas extends Control:
 		var r_b := _world_to_screen( 170.0, -326.0)
 		draw_line(r_a, r_b, Color(0.84, 0.88, 0.92, 0.8), maxf(2.0, 14.0 * zoom_px_per_m))
 
-		# 2. Draw Satellite Islands, Coral Reef & Abyssal Trench Zones
-		var zones := [
-			[Vector2(-720.0, -1650.0), 92.0, Color(0.20, 0.56, 0.32, 0.85)],
-			[Vector2(1320.0, 340.0), 78.0, Color(0.20, 0.56, 0.32, 0.85)],
-			[Vector2(-1350.0, -280.0), 86.0, Color(0.20, 0.56, 0.32, 0.85)],
-			[Vector2(-1275.0, -1515.0), 82.0, Color(0.16, 0.76, 0.74, 0.55)],
-			[Vector2(2260.0, -2500.0), 110.0, Color(0.32, 0.16, 0.48, 0.65)],
-		]
-		for z in zones:
-			var zc: Vector2 = z[0]
-			var zr: float = maxf(6.5, float(z[1]) * zoom_px_per_m)
-			draw_circle(_world_to_screen(zc.x, zc.y), zr, z[2])
+		# 2. Draw All 6 Offshore Island Landmasses/Outlines + Coral Reef & Abyssal Trench Zones
+		_draw_island_ellipse(Vector2(-720.0, -1650.0), 92.0, 62.0, Color(0.20, 0.56, 0.32, 0.88), Color(0.82, 0.78, 0.56, 0.85), 7.0)
+		_draw_island_ellipse(Vector2(1320.0, 340.0), 78.0, 50.0, Color(0.20, 0.56, 0.32, 0.88), Color(0.82, 0.78, 0.56, 0.85), 6.5)
+		_draw_island_ellipse(Vector2(-1350.0, -280.0), 86.0, 56.0, Color(0.20, 0.56, 0.32, 0.88), Color(0.82, 0.78, 0.56, 0.85), 6.8)
+		# Dao Da Lon (Rugged Training Island): basalt-olive landmass + tactical amber outline + 30m ridge contour
+		_draw_island_ellipse(Vector2(2850.0, -2450.0), 185.0, 135.0, Color(0.38, 0.42, 0.28, 0.90), Color(1.0, 0.58, 0.28, 0.92), 9.5)
+		_draw_island_ellipse(Vector2(2868.0, -2465.0), 92.0, 62.0, Color(0.48, 0.44, 0.30, 0.65), Color(0.95, 0.72, 0.42, 0.55), 4.5)
+		# Dao Da Tay (Coral Reef Shoal & Sea Outpost): turquoise lagoon halo + emerged white coral sandbar
+		_draw_island_ellipse(Vector2(-2950.0, 1450.0), 156.0, 114.0, Color(0.16, 0.76, 0.74, 0.34), Color(0.24, 0.86, 0.84, 0.45), 9.5)
+		_draw_island_ellipse(Vector2(-2950.0, 1450.0), 115.0, 82.0, Color(0.72, 0.78, 0.64, 0.88), Color(0.32, 0.96, 0.86, 0.90), 7.2)
+		# Dao An Bang (Rocky Crag & Antique Lighthouse): dark coastal crag + warm golden outline
+		_draw_island_ellipse(Vector2(3250.0, 2150.0), 98.0, 72.0, Color(0.34, 0.44, 0.32, 0.90), Color(1.0, 0.88, 0.38, 0.92), 7.2)
+
+		var reef_r := maxf(6.5, 82.0 * zoom_px_per_m)
+		draw_circle(_world_to_screen(-1275.0, -1515.0), reef_r, Color(0.16, 0.76, 0.74, 0.55))
+		var abyss_r := maxf(7.0, 110.0 * zoom_px_per_m)
+		draw_circle(_world_to_screen(2260.0, -2500.0), abyss_r, Color(0.32, 0.16, 0.48, 0.65))
 
 		# 3. Active GPS Line
 		var p_sc := _world_to_screen(player_pos.x, player_pos.z)
@@ -297,6 +345,47 @@ class ArchipelagoMapCanvas extends Control:
 				if font != null:
 					draw_string(font, sp + Vector2(10.0, 4.0), str(u[0]), HORIZONTAL_ALIGNMENT_LEFT, -1, 12, ucol)
 
+		# 4B. Live 6 Offshore Fishing Boats (4 Day Deep-Sea + 2 Night Squid Boats via group "fishing_lock_and_town")
+		if _fishing_town_ref == null or not is_instance_valid(_fishing_town_ref):
+			var tree := get_tree()
+			if tree != null:
+				_fishing_town_ref = tree.get_first_node_in_group("fishing_lock_and_town")
+		if _fishing_town_ref != null and _fishing_town_ref.has_method("get_fishing_boats_telemetry"):
+			var boats_v: Variant = _fishing_town_ref.call("get_fishing_boats_telemetry")
+			if boats_v is Array:
+				var vis_rect := Rect2(Vector2(-24.0, -24.0), size + Vector2(48.0, 48.0))
+				for b_item in (boats_v as Array):
+					if not (b_item is Dictionary):
+						continue
+					var bd := b_item as Dictionary
+					var bpos_v: Variant = bd.get("pos", Vector3.ZERO)
+					var bp3: Vector3 = bpos_v as Vector3 if bpos_v is Vector3 else Vector3.ZERO
+					var bsp := _world_to_screen(bp3.x, bp3.z)
+					if not vis_rect.has_point(bsp):
+						continue
+					var bname := str(bd.get("name", ""))
+					var is_squid := bool(bd.get("is_night_squid", false))
+					var at_sea := bool(bd.get("at_sea", false))
+					var lights_on := bool(bd.get("lights_on", false))
+					var lbl_col := Color(0.42, 0.92, 0.98)
+					if is_squid and lights_on:
+						# Warm glowing yellow-green marker for active night squid-jigging boats!
+						draw_circle(bsp, 10.5, Color(0.82, 1.0, 0.28, 0.24))
+						draw_circle(bsp, 6.8, Color(0.86, 1.0, 0.36, 0.52))
+						draw_circle(bsp, 3.8, Color(0.95, 1.0, 0.58, 1.0))
+						draw_arc(bsp, 6.8, 0.0, TAU, 16, Color(0.86, 1.0, 0.38, 0.96), 1.3, true)
+						lbl_col = Color(0.88, 1.0, 0.42)
+					else:
+						var bcol := Color(0.76, 0.90, 0.44) if is_squid else (Color(0.38, 0.92, 0.98) if at_sea else Color(0.96, 0.78, 0.36))
+						lbl_col = bcol
+						draw_circle(bsp, 5.8, Color(0.02, 0.08, 0.16, 0.88))
+						draw_arc(bsp, 5.8, 0.0, TAU, 14, bcol, 1.2, true)
+						if UIIcons != null:
+							draw_texture_rect(UIIcons.get_icon("boat", bcol), Rect2(bsp - Vector2(5.0, 5.0), Vector2(10.0, 10.0)), false)
+					var show_boat_lbl := (at_sea and zoom_px_per_m >= 0.032) or (not at_sea and zoom_px_per_m >= 0.32)
+					if font != null and show_boat_lbl and not bname.is_empty():
+						draw_string(font, bsp + Vector2(9.0, 4.0), bname, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, lbl_col)
+
 		# 5. Landmark POIs (Vector UIIcons + clean labels)
 		for poi in MAP_POIS:
 			var wp: Vector3 = poi["pos"]
@@ -313,8 +402,9 @@ class ArchipelagoMapCanvas extends Control:
 				draw_texture_rect(UIIcons.get_icon(str(poi["icon"]), pcol), Rect2(sp - Vector2(isz * 0.5, isz * 0.5), Vector2(isz, isz)), false)
 			if is_sel:
 				draw_arc(sp, 13.0, 0.0, TAU, 24, Color(1.0, 0.95, 0.45), 2.2, true)
-			var skip_dup_csb_lbl := (str(poi["id"]) == "csb8002" and csb_pos.distance_to(Vector2(wp.x, wp.z)) < 45.0)
-			if font != null and not skip_dup_csb_lbl and (zoom_px_per_m > 0.22 or not bool(poi["tp"]) or str(poi["id"]) in ["dk1", "stt", "sinhton", "namyet", "plaza"]):
+			var pid := str(poi["id"])
+			var skip_dup_csb_lbl := (pid == "csb8002" and csb_pos.distance_to(Vector2(wp.x, wp.z)) < 45.0)
+			if font != null and not skip_dup_csb_lbl and (zoom_px_per_m > 0.22 or not bool(poi["tp"]) or ARCHIPELAGO_LABEL_IDS.has(pid)):
 				draw_string(font, sp + Vector2(11.0, 4.0), str(poi["name"]), HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(0.95, 0.98, 1.0, 0.94))
 
 		# 6. Player Position Marker
@@ -1101,7 +1191,7 @@ func _refresh_civic_tab() -> void:
 			s_row.add_child(b_storm)
 		else:
 			var b_boats := _make_btn(
-				("Đã gọi 4 tàu cá vào Âu Tàu" if IslandLifeEvents.storm_prep_boats else "1. Gọi 4 tàu cá vào Âu Tàu"),
+				("Đã gọi 6 tàu cá vào Âu Tàu" if IslandLifeEvents.storm_prep_boats else "1. Gọi 6 tàu cá vào Âu Tàu"),
 				Vector2(220, 44),
 				_style_btn_active if IslandLifeEvents.storm_prep_boats else _style_btn_gold,
 				Color(0.95, 0.99, 1.0),

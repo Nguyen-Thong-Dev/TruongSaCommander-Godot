@@ -27,17 +27,17 @@ const W_AMP_CAP: PackedFloat32Array = [1000.0, 1000.0, 1000.0, 0.65, 0.28, 0.14]
 const W_SPEED: PackedFloat32Array = [1.05, 1.24, 1.48, 1.82, 2.25, 2.75]
 
 ## Single source of truth for satellite island ocean anti-flood & bathymetry masks (8 slots: Vector4(cx, cz, rx, rz)).
-## Slots 0..2: Song Tu Tay, Sinh Ton, Nam Yet; Slots 3..7: reserved (Vector4.ZERO) for Wave 2 Dao Da Lon & new islands.
+## Slots 0..5: Song Tu Tay, Sinh Ton, Nam Yet, Dao Da Lon, Dao Da Tay, Dao An Bang; Slots 6..7: reserved (Vector4.ZERO).
 const SAT_ISLAND_COUNT: int = 8
 const SAT_ISLAND_MASKS: Array[Vector4] = [
-	Vector4(-720.0, -1650.0, 92.0, 62.0),  # 0: Song Tu Tay
-	Vector4(1320.0,   340.0, 78.0, 50.0),  # 1: Sinh Ton
-	Vector4(-1350.0, -280.0, 86.0, 56.0),  # 2: Nam Yet
-	Vector4(0.0, 0.0, 0.0, 0.0),           # 3: Reserved (Wave 2)
-	Vector4(0.0, 0.0, 0.0, 0.0),           # 4: Reserved (Wave 2)
-	Vector4(0.0, 0.0, 0.0, 0.0),           # 5: Reserved (Wave 2)
-	Vector4(0.0, 0.0, 0.0, 0.0),           # 6: Reserved (Wave 2)
-	Vector4(0.0, 0.0, 0.0, 0.0),           # 7: Reserved (Wave 2)
+	Vector4(-720.0,  -1650.0,  92.0,  62.0), # 0: Song Tu Tay
+	Vector4(1320.0,    340.0,  78.0,  50.0), # 1: Sinh Ton
+	Vector4(-1350.0,  -280.0,  86.0,  56.0), # 2: Nam Yet
+	Vector4(2850.0,  -2450.0, 185.0, 135.0), # 3: Dao Da Lon (Training Island)
+	Vector4(-2950.0,  1450.0, 115.0,  82.0), # 4: Dao Da Tay (Coral Reef Shoal)
+	Vector4(3250.0,   2150.0,  98.0,  72.0), # 5: Dao An Bang (Antique Lighthouse)
+	Vector4(0.0, 0.0, 0.0, 0.0),             # 6: Reserved
+	Vector4(0.0, 0.0, 0.0, 0.0),             # 7: Reserved
 ]
 
 ## Precomputed wave numbers & phase speeds (zero allocations in hot loops)
@@ -210,7 +210,7 @@ func get_ocean_calm_factor(wx: float, wz: float) -> float:
 
 	var harbor_calm := minf(nav_calm, civ_calm)
 
-	# Satellite islands anti-flood shelter (slots 0..2 active, 3..7 reserved)
+	# Satellite islands anti-flood shelter (slots 0..5 active, 6..7 reserved)
 	var sat_calm := 1.0
 	for i in range(SAT_ISLAND_COUNT):
 		var sm := SAT_ISLAND_MASKS[i]
@@ -442,7 +442,8 @@ func sample_seabed_depth(wx: float, wz: float) -> float:
 		var lock_depth := 5.0 + smoothstep(-115.0, -45.0, wz) * 1.2 + micro_u * 0.20
 		depth = lerpf(depth, lock_depth, lk_mask)
 
-	# 4. Satellite Island Atoll Shelves (8 slots: Song Tu Tay, Sinh Ton, Nam Yet + 5 reserved Wave 2 slots)
+	# 4. Satellite Island Atoll Shelves (6 active islands: Song Tu Tay, Sinh Ton, Nam Yet, Dao Da Lon, Dao Da Tay, Dao An Bang + 2 reserved)
+	var sat_island_protect := 0.0
 	for i in range(SAT_ISLAND_COUNT):
 		var sm := SAT_ISLAND_MASKS[i]
 		if sm.z <= 0.001 or sm.w <= 0.001:
@@ -451,12 +452,24 @@ func sample_seabed_depth(wx: float, wz: float) -> float:
 		var ez := (wz - sm.y) / sm.w
 		var el := sqrt(ex * ex + ez * ez)
 		if el < 6.2:
-			var sat_d := (
-				lerpf(0.0, 1.6, smoothstep(0.90, 1.04, el))
-				+ 6.4 * smoothstep(1.04, 1.35, el)
-				+ 88.0 * smoothstep(1.35, 3.20, el)
-				+ micro_u * 0.35 * smoothstep(1.02, 1.30, el)
-			)
+			# Protect island cores & nearshore reefs from neighboring deep trenches (e.g. Abyssal Wreck west of Dao Da Lon)
+			sat_island_protect = maxf(sat_island_protect, 1.0 - smoothstep(1.35, 2.50, el))
+			var sat_d: float
+			if i == 4:
+				# Dao Da Tay (-2950, 1450): extra gentle turquoise coral lagoon shelf (2.0..5.0m out to el ~ 1.38)
+				sat_d = (
+					lerpf(0.0, 2.0, smoothstep(0.90, 1.04, el))
+					+ 3.0 * smoothstep(1.04, 1.38, el)
+					+ 88.0 * smoothstep(1.38, 3.40, el)
+					+ micro_u * 0.25 * smoothstep(1.00, 1.35, el)
+				)
+			else:
+				sat_d = (
+					lerpf(0.0, 1.6, smoothstep(0.90, 1.04, el))
+					+ 6.4 * smoothstep(1.04, 1.35, el)
+					+ 88.0 * smoothstep(1.35, 3.20, el)
+					+ micro_u * 0.35 * smoothstep(1.02, 1.30, el)
+				)
 			var sat_w := 1.0 - smoothstep(2.4, 6.0, el)
 			depth = lerpf(depth, minf(depth, sat_d), sat_w)
 
@@ -483,9 +496,10 @@ func sample_seabed_depth(wx: float, wz: float) -> float:
 	var tr_dz := wz + 2500.0
 	var tr_dist := sqrt(tr_dx * tr_dx + tr_dz * tr_dz)
 	if tr_dist < 720.0:
-		var tr_w := 1.0 - smoothstep(140.0, 680.0, tr_dist)
-		var trench_d := 248.0 - smoothstep(60.0, 240.0, tr_dist) * 46.0 + undul * 2.0
-		depth = lerpf(depth, trench_d, tr_w)
+		var tr_w := (1.0 - smoothstep(140.0, 680.0, tr_dist)) * (1.0 - sat_island_protect)
+		if tr_w > 0.001:
+			var trench_d := 248.0 - smoothstep(60.0, 240.0, tr_dist) * 46.0 + undul * 2.0
+			depth = lerpf(depth, trench_d, tr_w)
 
 	return clampf(depth, 0.0, 1250.0)
 
@@ -496,8 +510,8 @@ func sample_under_keel_clearance(wx: float, wz: float, draft_m: float, time_sec:
 
 
 # ==============================================================================
-# V6.0 WAVE 2 — SHARED SAFE MARINE GPS ROUTER (CSB 8002, KILO 636, CQ-01)
-# Avoids Truong Sa Island, Naval Piers/SE Breakwater, 3 Satellite Islands & DK1/15
+# V7.1.0 WAVE 2 — SHARED SAFE MARINE GPS ROUTER (CSB 8002, KILO 636, CQ-01, RHIB)
+# Avoids Truong Sa Island, Naval Piers/SE Breakwater, 6 Offshore Islands & DK1/15
 # ==============================================================================
 const MARINE_RING_LARGE: Array[Vector2] = [
 	Vector2(-455.0, -220.0), # 0: W
@@ -571,25 +585,34 @@ func _push_out_rect_xz(p: Vector2, x0: float, x1: float, z0: float, z1: float) -
 
 
 const OFFSHORE_OBSTACLES_RHIB: Array[Vector4] = [
-	Vector4(-720.0, -1650.0, 92.0 * 1.07, 62.0 * 1.07), # Song Tu Tay t_min = 1.07
-	Vector4(1320.0,   340.0, 78.0 * 1.07, 50.0 * 1.07), # Sinh Ton t_min = 1.07
-	Vector4(-1350.0, -280.0, 86.0 * 1.07, 56.0 * 1.07), # Nam Yet t_min = 1.07
-	Vector4(1555.0,  1315.0, 19.5,        19.5),        # DK1/15 Block A R = 19.5m (West boat landing!)
-	Vector4(1555.0,  1285.0, 13.5,        13.5),        # DK1/15 Block B pilings
+	Vector4(-720.0,  -1650.0,  92.0 * 1.07,  62.0 * 1.07), # Song Tu Tay t_min = 1.07
+	Vector4(1320.0,    340.0,  78.0 * 1.07,  50.0 * 1.07), # Sinh Ton t_min = 1.07
+	Vector4(-1350.0,  -280.0,  86.0 * 1.07,  56.0 * 1.07), # Nam Yet t_min = 1.07
+	Vector4(2850.0,  -2450.0, 185.0 * 0.98, 135.0 * 0.98), # Dao Da Lon dry core (SW cove approach_xz clear)
+	Vector4(-2950.0,  1450.0, 115.0 * 0.98,  82.0 * 0.98), # Dao Da Tay dry core (South jetty approach_xz clear)
+	Vector4(3250.0,   2150.0,  98.0 * 0.98,  72.0 * 0.98), # Dao An Bang dry core (North beach approach_xz clear)
+	Vector4(1555.0,   1315.0,  19.5,         19.5),        # DK1/15 Block A R = 19.5m (West boat landing!)
+	Vector4(1555.0,   1285.0,  13.5,         13.5),        # DK1/15 Block B pilings
 ]
 
 const OFFSHORE_OBSTACLES_SMALL: Array[Vector4] = [
-	Vector4(-720.0, -1650.0, 124.0, 94.0),  # Song Tu Tay + 32m
-	Vector4(1320.0,   340.0, 110.0, 82.0),  # Sinh Ton + 32m
-	Vector4(-1350.0, -280.0, 118.0, 88.0),  # Nam Yet + 32m
-	Vector4(1555.0,  1305.0,  42.0, 48.0),  # DK1/15 Block A+B + ~32m
+	Vector4(-720.0,  -1650.0, 124.0,  94.0), # Song Tu Tay + 32m
+	Vector4(1320.0,    340.0, 110.0,  82.0), # Sinh Ton + 32m
+	Vector4(-1350.0,  -280.0, 118.0,  88.0), # Nam Yet + 32m
+	Vector4(2850.0,  -2450.0, 217.0, 167.0), # Dao Da Lon + 32m
+	Vector4(-2950.0,  1450.0, 147.0, 114.0), # Dao Da Tay + 32m
+	Vector4(3250.0,   2150.0, 130.0, 104.0), # Dao An Bang + 32m
+	Vector4(1555.0,   1305.0,  42.0,  48.0), # DK1/15 Block A+B + ~32m
 ]
 
 const OFFSHORE_OBSTACLES_LARGE: Array[Vector4] = [
-	Vector4(-720.0, -1650.0, 152.0, 122.0), # Song Tu Tay + 60m
-	Vector4(1320.0,   340.0, 138.0, 110.0), # Sinh Ton + 60m
-	Vector4(-1350.0, -280.0, 146.0, 116.0), # Nam Yet + 60m
-	Vector4(1555.0,  1305.0,  72.0,  78.0), # DK1/15 Block A+B + ~62m
+	Vector4(-720.0,  -1650.0, 152.0, 122.0), # Song Tu Tay + 60m
+	Vector4(1320.0,    340.0, 138.0, 110.0), # Sinh Ton + 60m
+	Vector4(-1350.0,  -280.0, 146.0, 116.0), # Nam Yet + 60m
+	Vector4(2850.0,  -2450.0, 245.0, 195.0), # Dao Da Lon + 60m
+	Vector4(-2950.0,  1450.0, 175.0, 142.0), # Dao Da Tay + 60m
+	Vector4(3250.0,   2150.0, 158.0, 132.0), # Dao An Bang + 60m
+	Vector4(1555.0,   1305.0,  72.0,  78.0), # DK1/15 Block A+B + ~62m
 ]
 
 const LOCK_EXIT_WPS: Array[Vector2] = [
@@ -613,7 +636,7 @@ func _get_offshore_obstacles(is_small_boat: bool, is_shallow_rhib: bool = false)
 ## or shallow-draft RHIB beach/pier/DK1-landing limits when is_shallow_rhib == true).
 func clamp_marine_destination(raw_target_xz: Vector2, is_small_boat: bool = false, is_shallow_rhib: bool = false) -> Vector2:
 	var p := raw_target_xz
-	var max_r := 2680.0 if (is_small_boat or is_shallow_rhib) else 3320.0
+	var max_r := 5200.0 if (is_small_boat or is_shallow_rhib) else 6800.0
 	var r_len := p.length()
 	if r_len > max_r and r_len > 0.001:
 		p = p * (max_r / r_len)
@@ -652,7 +675,7 @@ func clamp_marine_destination(raw_target_xz: Vector2, is_small_boat: bool = fals
 			p = _push_out_rect_xz(p, -247.5, -145.5, -140.5, -115.5)  # Main Fishing Quay
 			p = _push_out_rect_xz(p, -214.8, -205.2, -118.0, -72.5)   # Fishing Jetty Spur
 
-			# 3. 3 Satellite Islands (t_min = 1.07 right alongside South concrete piers!) & DK1/15 (R = 19.5m West boat landing!)
+			# 3. 6 Offshore Islands (shallow beach/pier/cove clearance) & DK1/15 (R = 19.5m West boat landing!)
 			for obs: Vector4 in OFFSHORE_OBSTACLES_RHIB:
 				var oc := Vector2(obs.x, obs.y)
 				var orx: float = obs.z
@@ -661,7 +684,18 @@ func clamp_marine_destination(raw_target_xz: Vector2, is_small_boat: bool = fals
 				var en := Vector2(d.x / orx, d.y / orz)
 				var el := en.length()
 				if el < 1.0:
-					var dir_n := Vector2(-1.0, 0.0) if (el < 0.001 and oc.x > 1400.0 and oc.y > 1000.0) else (Vector2(0.0, 1.0) if el < 0.001 else (en / el))
+					var dir_n: Vector2
+					if el < 0.001:
+						if orx < 25.0 and oc.x > 1400.0 and oc.y > 1000.0:
+							dir_n = Vector2(-1.0, 0.0) # DK1/15 West landing
+						elif oc.x > 3000.0 and oc.y > 1800.0:
+							dir_n = Vector2(0.0, -1.0) # Dao An Bang North beach
+						elif oc.x > 2500.0 and oc.y < -2000.0:
+							dir_n = Vector2(-0.745, 0.667) # Dao Da Lon SW cove
+						else:
+							dir_n = Vector2(0.0, 1.0) # South pier/jetty
+					else:
+						dir_n = en / el
 					p = oc + Vector2(dir_n.x * (orx + 0.10), dir_n.y * (orz + 0.10))
 
 			# 4. Keep clear of solid Satellite Island South Concrete Piers while allowing alongside berthing (x_local = +-7.8)
@@ -722,7 +756,7 @@ func clamp_marine_destination(raw_target_xz: Vector2, is_small_boat: bool = fals
 			else:
 				p.x = fx0 - 8.0
 
-		# 4. Push out of 3 Satellite Islands & DK1/15
+		# 4. Push out of 6 Offshore Islands & DK1/15
 		for obs: Vector4 in _get_offshore_obstacles(is_small_boat, false):
 			var oc := Vector2(obs.x, obs.y)
 			var orx: float = obs.z
@@ -739,7 +773,7 @@ func clamp_marine_destination(raw_target_xz: Vector2, is_small_boat: bool = fals
 
 ## Builds a safe obstacle-avoidance marine waypoint route from `from_xz` to `raw_target_xz`.
 ## Handles harbor departure clearance, Truong Sa / Breakwater perimeter detour, and tangent bypass
-## around Song Tu Tay, Sinh Ton, Nam Yet & DK1/15 (with shallow-draft RHIB gates when is_shallow_rhib == true).
+## around all 6 offshore islands & DK1/15 (with shallow-draft RHIB gates when is_shallow_rhib == true).
 func build_safe_marine_route(from_xz: Vector2, raw_target_xz: Vector2, is_small_boat: bool = false, is_shallow_rhib: bool = false) -> Array[Vector2]:
 	var small_mode := is_small_boat or is_shallow_rhib
 	var goal_xz := clamp_marine_destination(raw_target_xz, small_mode, is_shallow_rhib)
@@ -851,7 +885,7 @@ func build_safe_marine_route(from_xz: Vector2, raw_target_xz: Vector2, is_small_
 	else:
 		route.append(goal_xz)
 
-	# 3. Offshore Tangent Bypass around 3 Satellite Islands & DK1/15 (2 passes for clean clearance)
+	# 3. Offshore Tangent Bypass around all 6 Offshore Islands & DK1/15 (2 passes for clean clearance)
 	var obstacles := _get_offshore_obstacles(small_mode, is_shallow_rhib)
 	for _pass in range(2):
 		var refined: Array[Vector2] = []

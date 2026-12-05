@@ -23,8 +23,17 @@ const HALF_BEAM_M: float = 1.4
 const OVERBOARD_SIDE_OFFSET: float = HALF_BEAM_M + 2.8
 const DK1_WEST_LANDING := Vector3(1540.4, 3.35, 1317.5)
 const SONG_TU_TAY_PIER_EXIT := Vector3(-720.0, 3.05, -1586.0)
+const SONG_TU_TAY_APPROACH_XZ := Vector2(-712.2, -1584.0)
 const SINH_TON_PIER_EXIT := Vector3(1320.0, 3.05, 395.0)
+const SINH_TON_APPROACH_XZ := Vector2(1327.8, 397.0)
 const NAM_YET_PIER_EXIT := Vector3(-1350.0, 3.05, -220.5)
+const NAM_YET_APPROACH_XZ := Vector2(-1342.2, -218.5)
+const DA_LON_LANDING_EXIT := Vector3(2734.0, 2.35, -2374.0)
+const DA_LON_APPROACH_XZ := Vector2(2712.0, -2354.0)
+const DA_TAY_LANDING_EXIT := Vector3(-2950.0, 2.15, 1512.0)
+const DA_TAY_APPROACH_XZ := Vector2(-2950.0, 1534.0)
+const AN_BANG_LANDING_EXIT := Vector3(3250.0, 2.10, 2096.0)
+const AN_BANG_APPROACH_XZ := Vector2(3250.0, 2068.0)
 const TRUONG_SA_BEACH_XZ := Vector2(116.0, -98.0)
 const MAX_FORWARD_MPS: float = 18.5  # ~36 knots planing speed
 const MAX_REVERSE_MPS: float = 5.5
@@ -35,6 +44,9 @@ const SAT_ISLAND_ELLIPSES: Array[Vector4] = [
 	Vector4(-720.0, -1650.0, 106.0, 76.0),  # Song Tu Tay
 	Vector4(1320.0,   340.0,  92.0, 64.0),  # Sinh Ton
 	Vector4(-1350.0, -280.0, 100.0, 70.0),  # Nam Yet
+	Vector4(2850.0, -2450.0, 199.0, 149.0), # Dao Da Lon
+	Vector4(-2950.0, 1450.0, 129.0,  96.0), # Dao Da Tay
+	Vector4(3250.0,  2150.0, 112.0,  86.0), # Dao An Bang
 ]
 
 var _is_controlling: bool = false
@@ -642,7 +654,7 @@ func _build_cameras() -> void:
 	_chase_cam = Camera3D.new()
 	_chase_cam.name = "ChaseCamera"
 	_chase_cam.fov = 68.0
-	_chase_cam.far = 9000.0
+	_chase_cam.far = 11000.0
 	_chase_cam.position = Vector3(0.0, 3.6, 12.8)
 	_chase_cam.rotation.x = -0.18
 	_chase_pivot.add_child(_chase_cam)
@@ -650,7 +662,7 @@ func _build_cameras() -> void:
 	_cabin_cam = Camera3D.new()
 	_cabin_cam.name = "CabinHelmCamera"
 	_cabin_cam.fov = 74.0
-	_cabin_cam.far = 9000.0
+	_cabin_cam.far = 11000.0
 	_cabin_cam.position = Vector3(0.32, 1.66, 0.12)
 	_hull_root.add_child(_cabin_cam)
 
@@ -1040,7 +1052,7 @@ func _resolve_obstacle_avoidance(prev_xz: Vector2, next_xz: Vector2) -> Vector2:
 	# SW Fishing Lock Breakwaters [-285..-148, -138..-42]
 	p = _push_out_rect(p, -295.0, -141.0, -142.0, -34.0)
 
-	# 2b. Keep clear of 3 Satellite Islands (oval shorelines + 14m shallow reef margin, zero-alloc const table!)
+	# 2b. Keep clear of all 6 Offshore Islands (oval shorelines + 14m shallow reef margin, zero-alloc const table!)
 	for isl: Vector4 in SAT_ISLAND_ELLIPSES:
 		var ic := Vector2(isl.x, isl.y)
 		var irx: float = isl.z
@@ -1066,10 +1078,10 @@ func _resolve_obstacle_avoidance(prev_xz: Vector2, next_xz: Vector2) -> Vector2:
 		p = dk_b_center + (dk_b_rel / dk_b_dist) * 14.5
 		collided = true
 
-	# 4. Soft outer world boundary (2800m radius)
+	# 4. Soft outer world boundary (Wave 2 small-craft 5200m archipelago radius)
 	var world_r := p.length()
-	if world_r > 2800.0:
-		p = p * (2800.0 / world_r)
+	if world_r > 5200.0:
+		p = p * (5200.0 / world_r)
 		collided = true
 
 	if collided or p.distance_squared_to(next_xz) > 0.002:
@@ -1409,13 +1421,19 @@ func _find_smart_disembark_position() -> Vector3:
 	_last_exit_was_overboard = false
 	var pos2 := Vector2(global_position.x, global_position.z)
 
-	# 1. 3 Satellite Island Concrete Piers (< 22m)
-	if _dist_to_rect(pos2, -725.3, -714.7, -1604.1, -1578.1) < 22.0:
+	# 1. All 6 Offshore Island Landing Piers / Beaches (< 24m for small craft -> dry pier/beach!)
+	if _dist_to_rect(pos2, -725.3, -714.7, -1604.1, -1578.1) < 24.0 or pos2.distance_to(SONG_TU_TAY_APPROACH_XZ) < 24.0:
 		return SONG_TU_TAY_PIER_EXIT
-	if _dist_to_rect(pos2, 1314.7, 1325.3, 377.0, 403.0) < 22.0:
+	if _dist_to_rect(pos2, 1314.7, 1325.3, 377.0, 403.0) < 24.0 or pos2.distance_to(SINH_TON_APPROACH_XZ) < 24.0:
 		return SINH_TON_PIER_EXIT
-	if _dist_to_rect(pos2, -1355.3, -1344.7, -238.6, -212.6) < 22.0:
+	if _dist_to_rect(pos2, -1355.3, -1344.7, -238.6, -212.6) < 24.0 or pos2.distance_to(NAM_YET_APPROACH_XZ) < 24.0:
 		return NAM_YET_PIER_EXIT
+	if pos2.distance_to(Vector2(DA_LON_LANDING_EXIT.x, DA_LON_LANDING_EXIT.z)) < 24.0 or pos2.distance_to(DA_LON_APPROACH_XZ) < 24.0:
+		return DA_LON_LANDING_EXIT
+	if pos2.distance_to(Vector2(DA_TAY_LANDING_EXIT.x, DA_TAY_LANDING_EXIT.z)) < 24.0 or pos2.distance_to(DA_TAY_APPROACH_XZ) < 24.0:
+		return DA_TAY_LANDING_EXIT
+	if pos2.distance_to(Vector2(AN_BANG_LANDING_EXIT.x, AN_BANG_LANDING_EXIT.z)) < 24.0 or pos2.distance_to(AN_BANG_APPROACH_XZ) < 24.0:
+		return AN_BANG_LANDING_EXIT
 
 	# 2. DK1/15 West Boat Landing (< 22m from landing or < 30m from Block A)
 	if pos2.distance_to(Vector2(DK1_WEST_LANDING.x, DK1_WEST_LANDING.z)) < 22.0 or pos2.distance_to(DK1_CENTER) < 30.0:

@@ -85,6 +85,7 @@ var _atc_controller: AirfieldATCController = null
 var _c4isr_network: AirspaceC4ISRNetwork = null
 var _airfield_expansion: AirfieldExpansionBuilder = null
 var _aewc_bunker_exterior: AEWCBunkerExterior = null
+var _offshore_fishing_fleet: Node3D = null
 var _c295_transport: C295TransportAviation = null
 var _c295_aewc: C295AewcAviation = null
 var _aircraft_observer_active: bool = false
@@ -196,6 +197,10 @@ func _ready() -> void:
 		[_island, _naval_dockyard, _mainland_port, _fishing_town, _marine_base, _commander_residence, _airfield_uav, _airfield_expansion, _aewc_bunker_exterior],
 		_nav_region
 	)
+	var fleet_root: Node3D = _fishing_town.get_offshore_fleet_root() if (_fishing_town != null and is_instance_valid(_fishing_town) and _fishing_town.has_method("get_offshore_fleet_root")) else null
+	if fleet_root != null and is_instance_valid(fleet_root):
+		fleet_root.reparent(self, true)
+		_offshore_fishing_fleet = fleet_root
 	_build_exterior_door_markers()
 	_setup_post_storm_rainbow()
 	_dk1_resupply_heli = DK1ResupplyHeli.new()
@@ -314,6 +319,7 @@ func _exit_tree() -> void:
 	_atc_controller = null
 	_airfield_expansion = null
 	_aewc_bunker_exterior = null
+	_offshore_fishing_fleet = null
 	_missile_sim = null
 	_defense_hud = null
 	_dk1_resupply_heli = null
@@ -336,6 +342,7 @@ func _register_interior_context() -> void:
 		_nav_region,
 		_dk1_platform,
 		_open_ocean,
+		_offshore_fishing_fleet,
 		_commander_jeep,
 		_island_traffic,
 		_cq_boat,
@@ -714,7 +721,7 @@ func _setup_title_screen() -> void:
 		_title_scenic_cam.name = "TitleScenicCamera"
 		_title_scenic_cam.fov = 52.0
 		_title_scenic_cam.near = 0.25
-		_title_scenic_cam.far = 6500.0
+		_title_scenic_cam.far = 11000.0
 		add_child(_title_scenic_cam)
 		# Overlooks Commander's Residence harbor promenade framing Kilo 636 HQ-182, Molniya piers & CSB 8002 at 06:45 sunrise!
 		_title_scenic_cam.look_at_from_position(Vector3(117.6, 6.2, -112.0), Vector3(106.0, 2.6, 28.0), Vector3.UP)
@@ -1993,6 +2000,8 @@ func _on_fast_travel_requested(world_pos: Vector3, yaw_rad: float, label: String
 	if _active_vehicle != null:
 		_exit_active_vehicle(true)
 	_player.teleport_to(world_pos, yaw_rad)
+	if _open_ocean != null and is_instance_valid(_open_ocean) and _open_ocean.has_method("_update_distance_streaming"):
+		_open_ocean._update_distance_streaming(world_pos, true)
 	_sync_far_island_detail_culling()
 	_hud.show_toast("[GPS] Đã di chuyển nhanh tới: %s!" % label)
 	_scan_nearby_interactables()
@@ -3627,7 +3636,7 @@ func _setup_aircraft_observer_mode() -> void:
 		_aircraft_obs_cam.name = "AircraftObserverCamera"
 		_aircraft_obs_cam.cull_mask = 1
 		_aircraft_obs_cam.near = 0.25
-		_aircraft_obs_cam.far = 6500.0
+		_aircraft_obs_cam.far = 11000.0
 		_aircraft_obs_cam.fov = 62.0
 		_aircraft_obs_cam.current = false
 		add_child(_aircraft_obs_cam)

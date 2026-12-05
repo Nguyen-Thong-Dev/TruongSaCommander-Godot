@@ -2,13 +2,17 @@ extends Node3D
 class_name FishingLockAndTown
 
 ## SW Fishermen's Logistics Lock (basin x in [-285,-148], z in [-118,-42], 26m mouth at (-285,-78))
-## + 4 Procedural Fishing Boats (FishingBoatBuilder) on live 24h schedule (depart 05:30, return ~15:00, visibility_range_end LOD)
+## + 6 Procedural Offshore Fishing Boats (4 Day Deep-Sea + 2 Night Squid-Jigging Boats with unshaded yellow-green light bars)
+##   under decoupled OffshoreFishingFleet root (2000m per-boat LOD, 450m CurvedWakeTrail LOD, automatic storm shelter)
 ## + Complete Truong Sa Residential Town (6 red-roof homes, School, Medical Clinic at (-124,-168),
 ##   Vegetable Garden, Cultural Hall (-218,-218), Cafe (-218,-172), Meteo Station (-174,-257), Solar/RO (-242,-246)).
 
 var occluder_boxes: Array[AABB] = []
 
-const FISHING_WAKE_MAX_DIST_SQ: float = 420.0 * 420.0
+const FISHING_BOAT_LOD_DIST: float = 2000.0
+const FISHING_BOAT_LOD_DIST_SQ: float = FISHING_BOAT_LOD_DIST * FISHING_BOAT_LOD_DIST
+const FISHING_WAKE_MAX_DIST: float = 450.0
+const FISHING_WAKE_MAX_DIST_SQ: float = FISHING_WAKE_MAX_DIST * FISHING_WAKE_MAX_DIST
 const FISHING_BOAT_STERN_Z: float = 11.6
 const FISHING_BOAT_HALF_LEN: float = 7.0
 const FISHING_BOAT_HALF_BEAM: float = 2.4
@@ -16,16 +20,21 @@ const FISHING_TURN_HEEL_GAIN: float = 0.065
 const FISHING_MAX_TURN_HEEL_RAD: float = 0.12
 
 var _anemometer_rotor: Node3D = null
+var _offshore_fleet_root: Node3D = null
 var _fishing_boats: Array[Dictionary] = []
 var _mooring_rig_mat: StandardMaterial3D = null
+var _squid_light_mat: StandardMaterial3D = null
+var _squid_light_mesh: ArrayMesh = null
 var _school_sign_atlas_tex: ImageTexture = null
 var _storm_shelter_active: bool = false
 
-# Pre-allocated per-boat navigation, 2nd-order spring-damper hydrodynamics & curved wake state (0 alloc in _process!)
+# Pre-allocated per-boat navigation, 2nd-order spring-damper hydrodynamics, night squid lights & curved wake state (0 alloc in _process!)
 var _boat_nodes: Array[Node3D] = []
 var _boat_rigs: Array[Node3D] = []
 var _boat_gw_cols: Array[CollisionShape3D] = []
 var _boat_wakes: Array[CurvedWakeTrail] = []
+var _boat_light_rigs: Array[MeshInstance3D] = []
+var _boat_is_night: PackedByteArray = PackedByteArray()
 var _boat_berths: PackedVector2Array = PackedVector2Array()
 var _boat_berth_yaws: PackedFloat32Array = PackedFloat32Array()
 var _boat_centers: PackedVector2Array = PackedVector2Array()
@@ -34,6 +43,7 @@ var _boat_orbit_rz: PackedFloat32Array = PackedFloat32Array()
 var _boat_phases: PackedFloat32Array = PackedFloat32Array()
 var _boat_dep_h: PackedFloat32Array = PackedFloat32Array()
 var _boat_ret_h: PackedFloat32Array = PackedFloat32Array()
+var _boat_transit_h: PackedFloat32Array = PackedFloat32Array()
 var _boat_route_pts: Array[PackedVector2Array] = []
 var _boat_route_cum: Array[PackedFloat32Array] = []
 var _boat_route_len: PackedFloat32Array = PackedFloat32Array()
@@ -50,7 +60,16 @@ var _boat_turn_heel: PackedFloat32Array = PackedFloat32Array()
 var _boat_prev_pos_x: PackedFloat32Array = PackedFloat32Array()
 var _boat_prev_pos_z: PackedFloat32Array = PackedFloat32Array()
 var _boat_speed_smooth: PackedFloat32Array = PackedFloat32Array()
+var _boat_telemetry: Array[Dictionary] = []
 var _boat_last_clock_h: float = -1.0
+
+
+func get_offshore_fleet_root() -> Node3D:
+	return _offshore_fleet_root
+
+
+func get_fishing_boats_telemetry() -> Array[Dictionary]:
+	return _boat_telemetry
 
 
 func set_storm_shelter_active(active: bool) -> void:
@@ -68,9 +87,10 @@ func reset_fleet_for_session() -> void:
 
 
 func _ready() -> void:
+	add_to_group("fishing_lock_and_town")
 	_build_fishing_lock_breakwaters()
 	_build_fishing_lock_quays_and_stations()
-	_build_fishing_fleet_4_boats()
+	_build_fishing_fleet_6_boats()
 	_build_residential_town_roads_and_buildings()
 	var market := IslandMarket.new()
 	market.name = "IslandMarket"
@@ -80,6 +100,8 @@ func _ready() -> void:
 		occluder_boxes.append(box)
 	if _anemometer_rotor != null:
 		_anemometer_rotor.set_meta("no_batch", true)
+	if _offshore_fleet_root != null:
+		_offshore_fleet_root.set_meta("no_batch", true)
 	for b in _fishing_boats:
 		var bn: Node = b.get("node", null)
 		if bn != null:
@@ -101,6 +123,8 @@ func _exit_tree() -> void:
 	_boat_nodes.clear()
 	_boat_rigs.clear()
 	_boat_gw_cols.clear()
+	_boat_light_rigs.clear()
+	_boat_is_night.clear()
 	_boat_berths.clear()
 	_boat_berth_yaws.clear()
 	_boat_centers.clear()
@@ -109,6 +133,7 @@ func _exit_tree() -> void:
 	_boat_phases.clear()
 	_boat_dep_h.clear()
 	_boat_ret_h.clear()
+	_boat_transit_h.clear()
 	_boat_route_pts.clear()
 	_boat_route_cum.clear()
 	_boat_route_len.clear()
@@ -125,16 +150,23 @@ func _exit_tree() -> void:
 	_boat_prev_pos_x.clear()
 	_boat_prev_pos_z.clear()
 	_boat_speed_smooth.clear()
+	_boat_telemetry.clear()
 	_school_sign_atlas_tex = null
 	_mooring_rig_mat = null
+	_squid_light_mat = null
+	if _squid_light_mesh != null:
+		_squid_light_mesh.clear_surfaces()
+		_squid_light_mesh = null
+	_offshore_fleet_root = null
 	_anemometer_rotor = null
 	_fishing_boats.clear()
 	occluder_boxes.clear()
 
 
 func _process(delta: float) -> void:
-	if _anemometer_rotor != null:
+	if _anemometer_rotor != null and visible:
 		_anemometer_rotor.rotation.y += delta * (2.6 + GameState.wind_strength * 5.2)
+	# NEVER gate offshore fishing fleet updates on self.visible (FishingLockAndTown is far-culled at 1550m!)
 	_update_fishing_fleet(delta)
 
 
@@ -477,24 +509,82 @@ func _build_boat_mooring_and_gangway_rig(boat_name: String, lines: Array, gw_qua
 	return {"rig": rig, "col": col}
 
 
-func _build_fishing_fleet_4_boats() -> void:
+func _get_or_build_squid_light_bar_mesh() -> ArrayMesh:
+	if _squid_light_mesh != null:
+		return _squid_light_mesh
+	if _squid_light_mat == null:
+		var m := StandardMaterial3D.new()
+		m.vertex_color_use_as_albedo = true
+		m.albedo_color = Color(1.38, 1.46, 1.05, 1.0)
+		m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		m.disable_receive_shadows = true
+		_squid_light_mat = m
+
+	# Single batched ArrayMesh (1 DC when lit at night, 0 DC during day/shelter, 0 OmniLight3D!)
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+
+	var c_frame := Color(0.28, 0.36, 0.24)
+	var c_lamp_glow := Color(0.84, 1.0, 0.32)
+	var c_lamp_core := Color(0.96, 1.0, 0.64)
+
+	# Port & Starboard overhead squid-lamp outrigger rails (x = +-3.35, y = 5.08, z in [-6.8..+7.2])
+	for sx: float in [-3.35, 3.35]:
+		_st_box_xf(st, Transform3D(Basis.IDENTITY, Vector3(sx, 5.08, 0.20)), Vector3(0.11, 0.11, 14.0), c_frame)
+		for bi in range(8):
+			var bz := lerpf(-6.20, 6.60, float(bi) / 7.0)
+			# Emissive yellow-green metal-halide squid lamp globe + bright inner core (zero dynamic lights!)
+			_st_box_xf(st, Transform3D(Basis.IDENTITY, Vector3(sx, 4.86, bz)), Vector3(0.36, 0.38, 0.36), c_lamp_glow)
+			_st_box_xf(st, Transform3D(Basis.IDENTITY, Vector3(sx, 4.78, bz)), Vector3(0.22, 0.24, 0.22), c_lamp_core)
+			# Hanging reflector stem
+			_st_box_xf(st, Transform3D(Basis.IDENTITY, Vector3(sx, 5.00, bz)), Vector3(0.08, 0.14, 0.08), c_frame)
+
+	# 3 transverse spreader crossbars spanning cabin roof to Port/Starboard outriggers
+	for cz: float in [-5.40, 0.50, 6.10]:
+		_st_box_xf(st, Transform3D(Basis.IDENTITY, Vector3(0.0, 5.10, cz)), Vector3(6.82, 0.10, 0.10), c_frame)
+
+	# 2 elevated forward masthead squid flood bulbs visible on the dark horizon up to 2 km away
+	for mx: float in [-1.35, 1.35]:
+		_st_box_xf(st, Transform3D(Basis.IDENTITY, Vector3(mx, 7.18, -2.15)), Vector3(0.42, 0.42, 0.42), c_lamp_glow)
+		_st_box_xf(st, Transform3D(Basis.IDENTITY, Vector3(mx, 7.14, -2.15)), Vector3(0.26, 0.26, 0.26), c_lamp_core)
+
+	var mesh := st.commit()
+	mesh.surface_set_material(0, _squid_light_mat)
+	_squid_light_mesh = mesh
+	return _squid_light_mesh
+
+
+func _build_fishing_fleet_6_boats() -> void:
 	var qy := OceanPhysics.FISHING_QUAY_Y # 2.65m
 	var bol_y := qy + 0.38                # 3.03m yellow bollard mooring collar height
 
-	# 4 boats snug alongside Main Fishing Lock Quay & both flanks of Fishing Jetty Spur (~1.2m off pier edge!).
-	# Staggered departure (05:30 -> 06:30) and return (~14:30 -> 16:00).
-	# All departure/return polylines route cleanly south of FishingJettySpur (z >= -62) & through mouth (-294, -78)!
+	_offshore_fleet_root = Node3D.new()
+	_offshore_fleet_root.name = "OffshoreFishingFleet"
+	_offshore_fleet_root.set_meta("no_batch", true)
+	add_child(_offshore_fleet_root)
+
+	# 6 Offshore Vietnamese Fishing Boats:
+	# - 4 Daytime Deep-Sea Boats (KH-902, QNg-918, BD-954, PY-936): depart 05:33..06:00, fish 1.4-2.5 km offshore, return by 15:24..16:03.
+	# - 2 Night Squid-Jigging Boats (BTh-972, KGi-945): moored inside SW Lock South basin during daytime (05:30->17:30),
+	#   depart 17:30..17:41, fish offshore overnight across 00:00 with glowing unshaded yellow-green light bars, return by 05:30!
+	# All basin polylines clear FishingJettySpur (x in [-214..-206], z in [-118..-74]) & route cleanly through mouth (-294, -78).
 	var configs: Array[Dictionary] = [
 		{
+			"id": "kh902",
 			"name": "FishingBoat_KH902",
 			"reg_code": "KH-902",
 			"variant": 2,
+			"is_night_squid": false,
 			"berth": Vector2(-178.0, -113.5),
 			"berth_yaw": PI * 0.5,
-			"route": [Vector2(-178.0, -113.5), Vector2(-176.0, -104.0), Vector2(-176.0, -64.0), Vector2(-214.0, -62.0), Vector2(-248.0, -74.0), Vector2(-294.0, -78.0)],
-			"offshore_center": Vector2(-415.0, -105.0),
-			"orbit_rx": 58.0, "orbit_rz": 34.0, "phase": 0.0,
-			"depart_h": 5.50, "return_h": 14.65,
+			"route": [
+				Vector2(-178.0, -113.5), Vector2(-176.0, -104.0), Vector2(-176.0, -69.0),
+				Vector2(-214.0, -67.0), Vector2(-252.0, -74.0), Vector2(-294.0, -78.0),
+				Vector2(-375.0, -86.0), Vector2(-560.0, -240.0), Vector2(-980.0, -760.0),
+			],
+			"offshore_center": Vector2(-1550.0, -1320.0),
+			"orbit_rx": 125.0, "orbit_rz": 85.0, "phase": 0.4,
+			"depart_h": 5.55, "return_end_h": 15.40, "transit_h": 1.10,
 			"lines": [
 				[Vector3(-191.5, bol_y, -118.8), Vector3(-187.5, 2.95, -116.20)],
 				[Vector3(-182.5, bol_y, -118.8), Vector3(-183.5, 2.68, -116.50)],
@@ -505,15 +595,21 @@ func _build_fishing_fleet_4_boats() -> void:
 			"gw_boat": Vector3(-176.0, qy + 0.02, -116.10),
 		},
 		{
+			"id": "qng918",
 			"name": "FishingBoat_QNg918",
 			"reg_code": "QNg-918",
 			"variant": 0,
+			"is_night_squid": false,
 			"berth": Vector2(-229.0, -113.5),
 			"berth_yaw": PI * 0.5,
-			"route": [Vector2(-229.0, -113.5), Vector2(-240.0, -104.0), Vector2(-258.0, -82.0), Vector2(-294.0, -78.0)],
-			"offshore_center": Vector2(-385.0, 35.0),
-			"orbit_rx": 52.0, "orbit_rz": 38.0, "phase": 3.1,
-			"depart_h": 5.80, "return_h": 15.05,
+			"route": [
+				Vector2(-229.0, -113.5), Vector2(-240.0, -104.0), Vector2(-258.0, -82.0),
+				Vector2(-294.0, -78.0), Vector2(-390.0, -60.0), Vector2(-880.0, -40.0),
+				Vector2(-1350.0, -45.0),
+			],
+			"offshore_center": Vector2(-1720.0, -60.0),
+			"orbit_rx": 115.0, "orbit_rz": 85.0, "phase": 3.1,
+			"depart_h": 5.85, "return_end_h": 15.85, "transit_h": 1.10,
 			"lines": [
 				[Vector3(-240.0, bol_y, -118.8), Vector3(-238.5, 2.95, -116.20)],
 				[Vector3(-233.0, bol_y, -118.8), Vector3(-234.5, 2.68, -116.50)],
@@ -524,15 +620,21 @@ func _build_fishing_fleet_4_boats() -> void:
 			"gw_boat": Vector3(-227.0, qy + 0.02, -116.10),
 		},
 		{
+			"id": "bd954",
 			"name": "FishingBoat_BD954",
 			"reg_code": "BĐ-954",
 			"variant": 1,
+			"is_night_squid": false,
 			"berth": Vector2(-201.5, -90.0),
 			"berth_yaw": PI,
-			"route": [Vector2(-201.5, -90.0), Vector2(-196.0, -76.0), Vector2(-202.0, -62.0), Vector2(-224.0, -61.0), Vector2(-252.0, -74.0), Vector2(-294.0, -78.0)],
-			"offshore_center": Vector2(-455.0, -25.0),
-			"orbit_rx": 65.0, "orbit_rz": 42.0, "phase": 1.6,
-			"depart_h": 5.65, "return_h": 14.85,
+			"route": [
+				Vector2(-201.5, -90.0), Vector2(-196.0, -76.0), Vector2(-202.0, -68.0),
+				Vector2(-224.0, -67.0), Vector2(-254.0, -74.0), Vector2(-294.0, -78.0),
+				Vector2(-390.0, -20.0), Vector2(-960.0, 320.0), Vector2(-1620.0, 680.0),
+			],
+			"offshore_center": Vector2(-2150.0, 980.0),
+			"orbit_rx": 140.0, "orbit_rz": 95.0, "phase": 1.6,
+			"depart_h": 5.70, "return_end_h": 15.65, "transit_h": 1.15,
 			"lines": [
 				[Vector3(-206.7, bol_y, -105.0), Vector3(-204.10, 3.10, -99.5)],
 				[Vector3(-206.7, bol_y,  -99.5), Vector3(-204.50, 2.72, -95.5)],
@@ -543,15 +645,21 @@ func _build_fishing_fleet_4_boats() -> void:
 			"gw_boat": Vector3(-204.10, qy + 0.02, -92.0),
 		},
 		{
+			"id": "py936",
 			"name": "FishingBoat_PY936",
 			"reg_code": "PY-936",
 			"variant": 3,
+			"is_night_squid": false,
 			"berth": Vector2(-218.5, -90.0),
 			"berth_yaw": PI,
-			"route": [Vector2(-218.5, -90.0), Vector2(-226.0, -76.0), Vector2(-254.0, -75.0), Vector2(-294.0, -78.0)],
-			"offshore_center": Vector2(-485.0, -155.0),
-			"orbit_rx": 62.0, "orbit_rz": 40.0, "phase": 4.7,
-			"depart_h": 5.95, "return_h": 15.25,
+			"route": [
+				Vector2(-218.5, -90.0), Vector2(-226.0, -76.0), Vector2(-254.0, -75.0),
+				Vector2(-294.0, -78.0), Vector2(-380.0, 45.0), Vector2(-220.0, 280.0),
+				Vector2(280.0, 760.0),
+			],
+			"offshore_center": Vector2(920.0, 1480.0),
+			"orbit_rx": 130.0, "orbit_rz": 90.0, "phase": 4.7,
+			"depart_h": 6.00, "return_end_h": 16.05, "transit_h": 1.15,
 			"lines": [
 				[Vector3(-213.3, bol_y, -101.5), Vector3(-215.90, 3.10, -99.5)],
 				[Vector3(-213.3, bol_y,  -95.0), Vector3(-215.50, 2.72, -95.5)],
@@ -561,6 +669,40 @@ func _build_fishing_fleet_4_boats() -> void:
 			"gw_quay": Vector3(-213.80, qy + 0.04, -88.5),
 			"gw_boat": Vector3(-215.90, qy + 0.02, -88.5),
 		},
+		{
+			"id": "bth972",
+			"name": "FishingBoat_BTh972",
+			"reg_code": "BTh-972",
+			"variant": 2,
+			"is_night_squid": true,
+			"berth": Vector2(-176.0, -56.5),
+			"berth_yaw": PI * 0.5,
+			"route": [
+				Vector2(-176.0, -56.5), Vector2(-196.0, -63.0), Vector2(-224.0, -66.0),
+				Vector2(-256.0, -74.0), Vector2(-294.0, -78.0), Vector2(-420.0, 60.0),
+				Vector2(-780.0, 560.0),
+			],
+			"offshore_center": Vector2(-1180.0, 1080.0),
+			"orbit_rx": 95.0, "orbit_rz": 75.0, "phase": 0.8,
+			"depart_h": 17.50, "return_end_h": 5.38, "transit_h": 1.10,
+		},
+		{
+			"id": "kgi945",
+			"name": "FishingBoat_KGi945",
+			"reg_code": "KGi-945",
+			"variant": 1,
+			"is_night_squid": true,
+			"berth": Vector2(-242.0, -56.5),
+			"berth_yaw": PI * 0.5,
+			"route": [
+				Vector2(-242.0, -56.5), Vector2(-258.0, -64.0), Vector2(-272.0, -74.0),
+				Vector2(-294.0, -78.0), Vector2(-420.0, -140.0), Vector2(-460.0, -380.0),
+				Vector2(-320.0, -560.0), Vector2(180.0, -640.0), Vector2(820.0, -860.0),
+			],
+			"offshore_center": Vector2(1480.0, -1120.0),
+			"orbit_rx": 105.0, "orbit_rz": 80.0, "phase": 2.2,
+			"depart_h": 17.68, "return_end_h": 5.50, "transit_h": 1.15,
+		},
 	]
 
 	var n_boats := configs.size()
@@ -568,6 +710,8 @@ func _build_fishing_fleet_4_boats() -> void:
 	_boat_rigs.resize(n_boats)
 	_boat_gw_cols.resize(n_boats)
 	_boat_wakes.resize(n_boats)
+	_boat_light_rigs.resize(n_boats)
+	_boat_is_night.resize(n_boats)
 	_boat_berths.resize(n_boats)
 	_boat_berth_yaws.resize(n_boats)
 	_boat_centers.resize(n_boats)
@@ -576,6 +720,7 @@ func _build_fishing_fleet_4_boats() -> void:
 	_boat_phases.resize(n_boats)
 	_boat_dep_h.resize(n_boats)
 	_boat_ret_h.resize(n_boats)
+	_boat_transit_h.resize(n_boats)
 	_boat_route_pts.resize(n_boats)
 	_boat_route_cum.resize(n_boats)
 	_boat_route_len.resize(n_boats)
@@ -592,42 +737,70 @@ func _build_fishing_fleet_4_boats() -> void:
 	_boat_prev_pos_x.resize(n_boats)
 	_boat_prev_pos_z.resize(n_boats)
 	_boat_speed_smooth.resize(n_boats)
+	_boat_telemetry.clear()
 
 	for i in range(n_boats):
 		var cfg := configs[i]
+		var is_night := bool(cfg.get("is_night_squid", false))
 		var anchor := Node3D.new()
-		anchor.name = cfg["name"]
+		anchor.name = str(cfg["name"])
 		anchor.set_meta("no_batch", true)
 		anchor.rotation_order = EULER_ORDER_YXZ
 		var berth: Vector2 = cfg["berth"]
 		var berth_yaw: float = float(cfg["berth_yaw"])
 		anchor.position = Vector3(berth.x, 0.0, berth.y)
 		anchor.rotation = Vector3(0.0, berth_yaw, 0.0)
-		add_child(anchor)
+		_offshore_fleet_root.add_child(anchor)
 
 		var inst := FishingBoatBuilder.create_fishing_boat(
 			str(cfg["reg_code"]),
 			int(cfg["variant"])
 		)
+		# Expand hull visibility range to 2000m for offshore archipelago visibility while keeping markings/flag tight!
+		for child_n in inst.get_children():
+			if child_n is MeshInstance3D:
+				var mi := child_n as MeshInstance3D
+				if mi.name == "HullAndDeckMesh":
+					mi.visibility_range_end = FISHING_BOAT_LOD_DIST
+					mi.visibility_range_end_margin = 140.0
+				elif mi.name == "VietnamFlag":
+					mi.visibility_range_end = 650.0
+					mi.visibility_range_end_margin = 60.0
 		anchor.add_child(inst)
 
-		# Compact trawler CurvedWakeTrail (1 DC ONLY when moving AND camera < 420m, 0 DC moored/far, cast_shadow OFF)
+		# Batched unshaded yellow-green overhead squid-jigging light rig (1 DC at night at sea, 0 DC day/moored, 0 OmniLight3D!)
+		var light_rig: MeshInstance3D = null
+		if is_night:
+			light_rig = MeshInstance3D.new()
+			light_rig.name = "SquidLightBar_" + str(cfg["reg_code"]).replace("-", "")
+			light_rig.mesh = _get_or_build_squid_light_bar_mesh()
+			light_rig.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			light_rig.visibility_range_end = FISHING_BOAT_LOD_DIST
+			light_rig.visibility_range_end_margin = 150.0
+			light_rig.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+			light_rig.visible = false
+			anchor.add_child(light_rig)
+
+		# Compact trawler CurvedWakeTrail (1 DC ONLY when moving AND camera < 450m, 0 DC moored/far, cast_shadow OFF)
 		var wake := CurvedWakeTrail.new()
 		wake.name = "CurvedWake_" + str(cfg["name"])
 		wake.set_meta("no_batch", true)
 		wake.configure(1.6, 5.2, 1.8, 8.0)
-		wake.visibility_range_end = 420.0
+		wake.visibility_range_end = FISHING_WAKE_MAX_DIST
 		wake.extra_cull_margin = 95.0
 		anchor.add_child(wake)
 
-		var rig_info := _build_boat_mooring_and_gangway_rig(
-			str(cfg["name"]),
-			cfg["lines"] as Array,
-			cfg["gw_quay"] as Vector3,
-			cfg["gw_boat"] as Vector3
-		)
-		var rig_node := rig_info["rig"] as Node3D
-		var gw_col := rig_info["col"] as CollisionShape3D
+		var rig_node: Node3D = null
+		var gw_col: CollisionShape3D = null
+		if cfg.has("lines") and cfg.has("gw_quay") and cfg.has("gw_boat"):
+			var rig_info := _build_boat_mooring_and_gangway_rig(
+				str(cfg["name"]),
+				cfg["lines"] as Array,
+				cfg["gw_quay"] as Vector3,
+				cfg["gw_boat"] as Vector3
+			)
+			rig_node = rig_info["rig"] as Node3D
+			gw_col = rig_info["col"] as CollisionShape3D
 
 		# Pre-bake full polyline (berth -> lock mouth -> offshore orbit entry) & cumulative lengths (0 alloc in _process!)
 		var center: Vector2 = cfg["offshore_center"]
@@ -654,6 +827,8 @@ func _build_fishing_fleet_4_boats() -> void:
 		_boat_rigs[i] = rig_node
 		_boat_gw_cols[i] = gw_col
 		_boat_wakes[i] = wake
+		_boat_light_rigs[i] = light_rig
+		_boat_is_night[i] = 1 if is_night else 0
 		_boat_berths[i] = berth
 		_boat_berth_yaws[i] = berth_yaw
 		_boat_centers[i] = center
@@ -661,7 +836,8 @@ func _build_fishing_fleet_4_boats() -> void:
 		_boat_orbit_rz[i] = rz
 		_boat_phases[i] = phase
 		_boat_dep_h[i] = float(cfg["depart_h"])
-		_boat_ret_h[i] = float(cfg["return_h"])
+		_boat_ret_h[i] = float(cfg["return_end_h"])
+		_boat_transit_h[i] = float(cfg["transit_h"])
 		_boat_route_pts[i] = pts
 		_boat_route_cum[i] = cum
 		_boat_route_len[i] = maxf(accum_len, 0.001)
@@ -678,6 +854,15 @@ func _build_fishing_fleet_4_boats() -> void:
 		_boat_prev_pos_x[i] = berth.x
 		_boat_prev_pos_z[i] = berth.y
 		_boat_speed_smooth[i] = 0.0
+
+		_boat_telemetry.append({
+			"id": str(cfg["id"]),
+			"name": str(cfg["reg_code"]),
+			"pos": Vector3(berth.x, 0.0, berth.y),
+			"is_night_squid": is_night,
+			"at_sea": false,
+			"lights_on": false,
+		})
 
 		cfg["node"] = anchor
 		cfg["mooring_rig"] = rig_node
@@ -742,30 +927,35 @@ func _update_fishing_fleet(delta: float = -1.0) -> void:
 	var yaw_smooth_a := 1.0 if global_snap else (1.0 - exp(-9.0 * dt))
 	var rate_smooth_a := 1.0 if global_snap else (1.0 - exp(-4.5 * dt))
 	var spd_smooth_a := 1.0 if global_snap else (1.0 - exp(-6.0 * dt))
-	var shelter_now := _storm_shelter_active or GameState.storm_factor > 0.55
+	var shelter_now := _storm_shelter_active or GameState.weather == "storm" or GameState.storm_factor >= 0.45
+	var is_night_window := (h >= 17.5 or h < 5.5)
 
-	# Active camera lookup once per frame for strict < 420m wake distance gating (0 alloc)
+	# Active camera lookup once per frame for strict per-boat 2000m LOD & < 450m wake gating (0 alloc)
 	var has_cam := false
 	var cam_pos := Vector3.ZERO
-	if not global_snap:
-		var vp := get_viewport()
-		if vp != null:
-			var cam := vp.get_camera_3d()
-			if cam != null:
-				has_cam = true
-				cam_pos = cam.global_position
+	var vp := get_viewport()
+	if vp != null:
+		var cam := vp.get_camera_3d()
+		if cam != null:
+			has_cam = true
+			cam_pos = cam.global_position
 
 	for i in range(n_boats):
 		var node := _boat_nodes[i]
-		if node == null:
+		if node == null or not is_instance_valid(node):
 			continue
 		var rig := _boat_rigs[i]
 		var gw_col := _boat_gw_cols[i]
 		var wake := _boat_wakes[i]
+		var light_rig := _boat_light_rigs[i]
+		var is_night_squid := (_boat_is_night[i] != 0)
 		var berth := _boat_berths[i]
 		var berth_yaw := _boat_berth_yaws[i]
 		var dep_h := _boat_dep_h[i]
-		var ret_h := _boat_ret_h[i]
+		var ret_end_h := _boat_ret_h[i]
+		var transit_h := _boat_transit_h[i]
+		var total_sea_h := fposmod(ret_end_h - dep_h, 24.0)
+		var elapsed_h := fposmod(h - dep_h, 24.0)
 
 		var pos2 := berth
 		var heading_x := 0.0
@@ -775,29 +965,30 @@ func _update_fishing_fleet(delta: float = -1.0) -> void:
 		var ret_u := 0.0
 
 		if shelter_now:
-			# All 4 fishing boats immediately shelter safely moored inside the Fishing Lock basin!
+			# All 6 fishing boats immediately shelter safely moored inside SW Fishing Lock basin!
 			state_code = 0
 			pos2 = berth
-		elif h >= dep_h and h < dep_h + 0.75:
+		elif elapsed_h < transit_h:
 			state_code = 1
-			dep_u = (h - dep_h) / 0.75
+			dep_u = elapsed_h / maxf(transit_h, 0.01)
 			var sample := _sample_baked_route(_boat_route_pts[i], _boat_route_cum[i], _boat_route_len[i], dep_u, false)
 			pos2 = Vector2(sample.x, sample.y)
 			heading_x = sample.z
 			heading_z = sample.w
-		elif h >= dep_h + 0.75 and h < ret_h:
+		elif elapsed_h < total_sea_h - transit_h:
 			state_code = 2
 			var center := _boat_centers[i]
 			var rx := _boat_orbit_rx[i]
 			var rz := _boat_orbit_rz[i]
-			var dur := maxf(ret_h - (dep_h + 0.75), 0.1)
-			var ang := _boat_phases[i] + ((h - (dep_h + 0.75)) / dur) * TAU * 2.0
+			var fish_dur := maxf(total_sea_h - 2.0 * transit_h, 0.1)
+			var fish_u := (elapsed_h - transit_h) / fish_dur
+			var ang := _boat_phases[i] + fish_u * TAU * 2.0
 			pos2 = Vector2(center.x + cos(ang) * rx, center.y + sin(ang) * rz)
 			heading_x = -sin(ang) * rx
 			heading_z = cos(ang) * rz
-		elif h >= ret_h and h < ret_h + 0.75:
+		elif elapsed_h < total_sea_h:
 			state_code = 3
-			ret_u = (h - ret_h) / 0.75
+			ret_u = (elapsed_h - (total_sea_h - transit_h)) / maxf(transit_h, 0.01)
 			var sample := _sample_baked_route(_boat_route_pts[i], _boat_route_cum[i], _boat_route_len[i], ret_u, true)
 			pos2 = Vector2(sample.x, sample.y)
 			heading_x = sample.z
@@ -807,10 +998,21 @@ func _update_fishing_fleet(delta: float = -1.0) -> void:
 			pos2 = berth
 
 		var is_moored := (state_code == 0)
-		if rig != null:
+		var lights_on := is_night_squid and (not is_moored) and is_night_window
+		if light_rig != null and is_instance_valid(light_rig):
+			light_rig.visible = lights_on
+		if rig != null and is_instance_valid(rig):
 			rig.visible = is_moored
-		if gw_col != null:
+		if gw_col != null and is_instance_valid(gw_col):
 			gw_col.disabled = not is_moored
+
+		# Independent per-boat 2000m camera LOD (never culled by _fishing_town 1550m far-cull!)
+		var cam_dx := cam_pos.x - pos2.x
+		var cam_dz := cam_pos.z - pos2.y
+		var cam_dist_sq := cam_dx * cam_dx + cam_pos.y * cam_pos.y + cam_dz * cam_dz
+		var in_boat_lod := (not has_cam) or (cam_dist_sq < FISHING_BOAT_LOD_DIST_SQ)
+		if node.visible != in_boat_lod:
+			node.visible = in_boat_lod
 
 		if is_moored:
 			# STRICT MOORED WAVE-LOCK (Y=0.0, pitch=0.0, roll=0.0, 0 wake DC inside SW Fishing Lock!)
@@ -827,10 +1029,44 @@ func _update_fishing_fleet(delta: float = -1.0) -> void:
 			_boat_prev_pos_x[i] = berth.x
 			_boat_prev_pos_z[i] = berth.y
 			_boat_speed_smooth[i] = 0.0
-			if wake != null and wake.visible:
+			if wake != null and is_instance_valid(wake) and wake.visible:
 				wake.clear_trail()
 			node.position = Vector3(berth.x, 0.0, berth.y)
 			node.rotation = Vector3(0.0, berth_yaw, 0.0)
+			if i < _boat_telemetry.size():
+				var td_m := _boat_telemetry[i]
+				td_m["pos"] = node.position
+				td_m["at_sea"] = false
+				td_m["lights_on"] = false
+			continue
+
+		if not in_boat_lod:
+			# Far beyond 2000m LOD: keep exact world track & telemetry updated with zero buoyancy/wake CPU cost!
+			if wake != null and is_instance_valid(wake) and wake.visible:
+				wake.clear_trail()
+			var far_yaw := node.rotation.y
+			if heading_x * heading_x + heading_z * heading_z > 0.0001:
+				far_yaw = atan2(-heading_x, -heading_z)
+			_boat_prev_pos_x[i] = pos2.x
+			_boat_prev_pos_z[i] = pos2.y
+			_boat_prev_yaw[i] = far_yaw
+			_boat_buoy_blend[i] = 1.0
+			_boat_heave_y[i] = 0.0
+			_boat_heave_vel[i] = 0.0
+			_boat_pitch_rad[i] = 0.0
+			_boat_pitch_vel[i] = 0.0
+			_boat_roll_rad[i] = 0.0
+			_boat_roll_vel[i] = 0.0
+			_boat_yaw_rate[i] = 0.0
+			_boat_turn_heel[i] = 0.0
+			_boat_speed_smooth[i] = 0.0
+			node.position = Vector3(pos2.x, 0.0, pos2.y)
+			node.rotation = Vector3(0.0, far_yaw, 0.0)
+			if i < _boat_telemetry.size():
+				var td_f := _boat_telemetry[i]
+				td_f["pos"] = node.position
+				td_f["at_sea"] = true
+				td_f["lights_on"] = lights_on
 			continue
 
 		# Teleport / storm-release jump guard
@@ -923,10 +1159,15 @@ func _update_fishing_fleet(delta: float = -1.0) -> void:
 		node.rotation.x = pr
 		node.rotation.z = rr
 
-		# Strict Distance (< 420m) + Motion (> 0.45 m/s) Gate for CurvedWakeTrail (0 CPU & 0 DC when far or idle!)
-		if wake != null:
-			var boat_world_pos := node.global_position if node.is_inside_tree() else node.position
-			var in_range := has_cam and (cam_pos.distance_squared_to(boat_world_pos) < FISHING_WAKE_MAX_DIST_SQ)
+		if i < _boat_telemetry.size():
+			var td_s := _boat_telemetry[i]
+			td_s["pos"] = node.position
+			td_s["at_sea"] = true
+			td_s["lights_on"] = lights_on
+
+		# Strict Distance (< 450m) + Motion (> 0.45 m/s) Gate for CurvedWakeTrail (0 CPU & 0 DC when far or idle!)
+		if wake != null and is_instance_valid(wake):
+			var in_range := has_cam and (cam_dist_sq < FISHING_WAKE_MAX_DIST_SQ)
 			if boat_snap or not in_range:
 				if wake.visible:
 					wake.clear_trail()

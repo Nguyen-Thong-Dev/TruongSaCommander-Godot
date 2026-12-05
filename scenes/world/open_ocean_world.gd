@@ -1,10 +1,12 @@
 extends Node3D
 class_name OpenOceanWorld
 
-## Wave 5 Open Ocean Archipelago & Deep Abyss World (`OpenOceanWorld.tscn`):
-## Strictly Metal iOS 60 FPS (0 dynamic OmniLight3D/SpotLight3D, MultiMesh batching, distance culling):
+## V7.1.0 Wave 2 Open Ocean Archipelago & Deep Abyss World (`OpenOceanWorld.tscn`):
+## Strictly Metal iOS 30/60 FPS (0 dynamic OmniLight3D/SpotLight3D, MultiMesh batching, distance culling):
 ## 1. Legacy DK1/15 Garrison hook (Wave 6: DK1Platform now owns all 5 living DK1/15 soldiers in "dk1_soldiers")
-## 2. 3 Satellite Islands: Song Tu Tay (-720, -1650), Sinh Ton (1320, 340), Nam Yet (-1350, -280)
+## 2. 6 Offshore Islands:
+##    - 3 Satellite Islands: Song Tu Tay (-720, -1650), Sinh Ton (1320, 340), Nam Yet (-1350, -280)
+##    - 3 Outer/Training Islands: Dao Da Lon (2850, -2450), Dao Da Tay (-2950, 1450), Dao An Bang (3250, 2150)
 ## 3. Shallow Coral Reef (-1275, -1515): 240 corals + 84 swimming reef fish (MultiMeshInstance3D)
 ## 4. 250m Deep Ocean Trench & Ancient Shipwreck (2260, -182, -2500) for SSN-189 floodlight exploration
 ## 5. Living Marine Wildlife: 28m Blue Whale (w/ procedural Sonar Whale Song), 3 Manta Rays,
@@ -14,6 +16,9 @@ const POS_DK1 := Vector3(1555.0, 0.0, 1315.0)
 const POS_SONG_TU_TAY := Vector3(-720.0, 0.0, -1650.0)
 const POS_SINH_TON := Vector3(1320.0, 0.0, 340.0)
 const POS_NAM_YET := Vector3(-1350.0, 0.0, -280.0)
+const POS_DA_LON := Vector3(2850.0, 0.0, -2450.0)
+const POS_DA_TAY := Vector3(-2950.0, 0.0, 1450.0)
+const POS_AN_BANG := Vector3(3250.0, 0.0, 2150.0)
 const POS_CORAL_REEF := Vector3(-1275.0, 0.0, -1515.0)
 const POS_ABYSS_WRECK := Vector3(2260.0, -182.0, -2500.0)
 const POS_WHALE_CENTER := Vector3(580.0, -4.5, 680.0)
@@ -26,11 +31,14 @@ var _anim_t: float = 0.0
 # Legacy DK1/15 Garrison array (empty in Wave 6 — DK1Platform now owns all 5 living DK1/15 soldiers)
 var _dk1_soldiers: Array[Node3D] = []
 
-# Satellite island dynamic props (flags, foliage wind materials & Song Tu Tay lighthouse beam)
+# Offshore island dynamic props (flags, foliage wind materials & Song Tu Tay / An Bang lighthouse beams)
 var _flags: Array[Node3D] = []
 var _stt_beam_pivot: Node3D = null
+var _an_bang_beam_pivot: Node3D = null
 var _sat_bang_vuong_mat: ShaderMaterial = null
 var _sat_palm_mat: ShaderMaterial = null
+var _landing_islands: Array[Dictionary] = []
+var _training_shore_anchors: Array[Dictionary] = []
 
 # Reef Fish MultiMesh & GPU swimming shader
 var _reef_fish_mm: MultiMeshInstance3D = null
@@ -165,10 +173,13 @@ class DK1Soldier extends Node3D:
 
 
 func _ready() -> void:
+	add_to_group("open_ocean_world")
 	_build_dk1_garrison()
 	_build_satellite_island("SongTuTay", POS_SONG_TU_TAY, 92.0, 62.0, true)
 	_build_satellite_island("SinhTon", POS_SINH_TON, 78.0, 50.0, false)
 	_build_satellite_island("NamYet", POS_NAM_YET, 86.0, 56.0, false)
+	_register_existing_satellite_landing_islands()
+	_build_rugged_and_outer_islands()
 	_build_coral_reef()
 	_build_abyss_trench_and_wreck()
 	_build_blue_whale()
@@ -176,6 +187,14 @@ func _ready() -> void:
 	_build_leaping_dolphins()
 	_build_seagulls()
 	_update_distance_streaming(Vector3.ZERO, true)
+
+
+func get_all_landing_islands() -> Array[Dictionary]:
+	return _landing_islands
+
+
+func get_training_shore_anchors() -> Array[Dictionary]:
+	return _training_shore_anchors
 
 
 func _process(delta: float) -> void:
@@ -192,7 +211,7 @@ func _process(delta: float) -> void:
 		_stream_timer = 0.0
 		_update_distance_streaming(ref_pos, false)
 
-	# Animate flags & Song Tu Tay Lighthouse beam
+	# Animate flags & Song Tu Tay / An Bang Lighthouse beams
 	var wind := 0.8 + GameState.wind_strength * 1.4
 	for fl in _flags:
 		if fl != null and fl.is_visible_in_tree():
@@ -201,6 +220,10 @@ func _process(delta: float) -> void:
 		_stt_beam_pivot.visible = GameState.lighthouse_active
 		if GameState.lighthouse_active and _stt_beam_pivot.is_visible_in_tree():
 			_stt_beam_pivot.rotation.y += dt * 0.58
+	if _an_bang_beam_pivot != null:
+		_an_bang_beam_pivot.visible = GameState.lighthouse_active
+		if GameState.lighthouse_active and _an_bang_beam_pivot.is_visible_in_tree():
+			_an_bang_beam_pivot.rotation.y += dt * 0.48
 
 	# Sync satellite foliage wind + wildlife GPU shaders
 	var o_time := OceanPhysics.ocean_time
@@ -331,6 +354,141 @@ func _build_satellite_island(island_name: String, center: Vector3, rx: float, rz
 
 	# V2.1 Metal 60 FPS: Batch all static satellite island architecture (~370 meshes -> ~8 draw calls!)
 	WorldBuilderUtils.batch_static_meshes(root, 260.0)
+
+
+func _register_existing_satellite_landing_islands() -> void:
+	_landing_islands.append({
+		"id": "song_tu_tay",
+		"name": "Đảo Song Tử Tây",
+		"center": POS_SONG_TU_TAY,
+		"rx": 92.0,
+		"rz": 62.0,
+		"landing_pos": Vector3(-720.0, 3.05, -1586.0),
+		"approach_xz": Vector2(-712.2, -1584.0),
+		"is_training": false,
+	})
+	_landing_islands.append({
+		"id": "sinh_ton",
+		"name": "Đảo Sinh Tồn",
+		"center": POS_SINH_TON,
+		"rx": 78.0,
+		"rz": 50.0,
+		"landing_pos": Vector3(1320.0, 3.05, 395.0),
+		"approach_xz": Vector2(1327.8, 397.0),
+		"is_training": false,
+	})
+	_landing_islands.append({
+		"id": "nam_yet",
+		"name": "Đảo Nam Yết",
+		"center": POS_NAM_YET,
+		"rx": 86.0,
+		"rz": 56.0,
+		"landing_pos": Vector3(-1350.0, 3.05, -220.5),
+		"approach_xz": Vector2(-1342.2, -218.5),
+		"is_training": false,
+	})
+
+
+func _register_built_landing_island(
+	built: Dictionary,
+	fallback_id: String,
+	fallback_name: String,
+	fallback_center: Vector3,
+	fallback_rx: float,
+	fallback_rz: float,
+	fallback_landing: Vector3,
+	fallback_approach: Vector2,
+	is_training: bool
+) -> void:
+	var c_raw: Variant = built.get("center", null)
+	var center_v: Vector3 = c_raw if c_raw is Vector3 else fallback_center
+	var l_raw: Variant = built.get("landing_pos", null)
+	var landing_v: Vector3 = l_raw if l_raw is Vector3 else fallback_landing
+	var a_raw: Variant = built.get("approach_xz", null)
+	var approach_v: Vector2 = a_raw if a_raw is Vector2 else fallback_approach
+	_landing_islands.append({
+		"id": str(built.get("id", fallback_id)),
+		"name": str(built.get("name", fallback_name)),
+		"center": center_v,
+		"rx": float(built.get("rx", fallback_rx)),
+		"rz": float(built.get("rz", fallback_rz)),
+		"landing_pos": landing_v,
+		"approach_xz": approach_v,
+		"is_training": is_training,
+	})
+
+
+# ==============================================================================
+# 2B. 3 WAVE-2 OUTER & TRAINING ISLANDS: DAO DA LON, DAO DA TAY, DAO AN BANG
+# ==============================================================================
+func _build_rugged_and_outer_islands() -> void:
+	# 1. Dao Da Lon — Rugged Live-Fire Training Island (2850, 0, -2450)
+	var da_lon_root := Node3D.new()
+	da_lon_root.name = "Island_DaoDaLon"
+	da_lon_root.position = POS_DA_LON
+	add_child(da_lon_root)
+	_register_stream_zone(da_lon_root, POS_DA_LON, 4200.0)
+	var da_lon_info: Dictionary = RuggedTrainingIslandBuilder.build_da_lon_island(da_lon_root)
+	_register_built_landing_island(
+		da_lon_info,
+		"da_lon",
+		"Đảo Đá Lớn",
+		POS_DA_LON,
+		185.0,
+		135.0,
+		Vector3(2734.0, 2.35, -2374.0),
+		Vector2(2712.0, -2354.0),
+		true
+	)
+	var raw_targets: Variant = da_lon_info.get("shore_targets", null)
+	if raw_targets is Array and not (raw_targets as Array).is_empty():
+		for t in (raw_targets as Array):
+			if t is Dictionary:
+				_training_shore_anchors.append(t)
+	else:
+		_training_shore_anchors = RuggedTrainingIslandBuilder.get_shore_target_anchors()
+
+	# 2. Dao Da Tay — Coral Reef Shoal & Sea Outpost (-2950, 0, 1450)
+	var da_tay_root := Node3D.new()
+	da_tay_root.name = "Island_DaoDaTay"
+	da_tay_root.position = POS_DA_TAY
+	add_child(da_tay_root)
+	_register_stream_zone(da_tay_root, POS_DA_TAY, 4200.0)
+	var da_tay_info: Dictionary = RuggedTrainingIslandBuilder.build_da_tay_island(da_tay_root)
+	_register_built_landing_island(
+		da_tay_info,
+		"da_tay",
+		"Đảo Đá Tây",
+		POS_DA_TAY,
+		115.0,
+		82.0,
+		Vector3(-2950.0, 2.15, 1512.0),
+		Vector2(-2950.0, 1534.0),
+		false
+	)
+
+	# 3. Dao An Bang — Rocky Crag & Antique Stone Lighthouse (3250, 0, 2150)
+	var an_bang_root := Node3D.new()
+	an_bang_root.name = "Island_DaoAnBang"
+	an_bang_root.position = POS_AN_BANG
+	add_child(an_bang_root)
+	_register_stream_zone(an_bang_root, POS_AN_BANG, 4200.0)
+	var an_bang_info: Dictionary = RuggedTrainingIslandBuilder.build_an_bang_island(an_bang_root)
+	_register_built_landing_island(
+		an_bang_info,
+		"an_bang",
+		"Đảo An Bang",
+		POS_AN_BANG,
+		98.0,
+		72.0,
+		Vector3(3250.0, 2.10, 2096.0),
+		Vector2(3250.0, 2068.0),
+		false
+	)
+	var ab_beam := an_bang_info.get("beam_pivot", null) as Node3D
+	if ab_beam != null:
+		ab_beam.set_meta("no_batch", true)
+		_an_bang_beam_pivot = ab_beam
 
 
 func _make_sat_foliage_mat(

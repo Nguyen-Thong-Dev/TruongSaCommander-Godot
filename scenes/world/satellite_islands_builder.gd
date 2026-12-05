@@ -69,10 +69,15 @@ static func _build_organic_island_terrain(root: Node3D, rx: float, rz: float, gr
 			var wx := cos(ang) * rx * t * smod
 			var wz := sin(ang) * rz * t * smod
 
-			# Smooth pier gate dip on South seawall coping lip (t = 0.84)
+			# Smooth pier gate dip on South seawall coping lip (t = 0.84) + West sandy boat-landing beach slip (x in [-19.5..-6.8])
 			var y_v := wy
-			if ri == 4 and wz > 0.0 and absf(wx) < 8.5:
+			var in_west_slip := (wz > 0.0 and wx >= -19.5 and wx <= -6.8)
+			if ri == 4 and wz > 0.0 and (absf(wx) < 8.5 or in_west_slip):
 				y_v = ground_y
+			elif ri == 5 and in_west_slip:
+				y_v = ground_y - 0.12
+			elif ri == 6 and in_west_slip:
+				y_v = -0.35
 
 			verts.append(Vector3(wx, y_v, wz))
 			uvs.append(Vector2(wx * uv_scale, wz * uv_scale))
@@ -80,7 +85,9 @@ static func _build_organic_island_terrain(root: Node3D, rx: float, rz: float, gr
 			var w_grass := 0.0
 			var w_stone := 0.0
 			var w_sand := 0.0
-			if t <= 0.78:
+			if in_west_slip and t >= 0.78:
+				w_sand = 1.0
+			elif t <= 0.78:
 				w_grass = 1.0
 			elif t <= 0.84:
 				w_grass = 0.18
@@ -186,8 +193,8 @@ static func _build_coastal_revetment_and_tetrapods(root: Node3D, rx: float, rz: 
 		var smod := _shore_mod(ang, seed_f)
 		var bx := cos(ang) * rx * 0.855 * smod
 		var bz := sin(ang) * rz * 0.855 * smod
-		# Leave clean harbor opening around South pier approach
-		if bz > 0.0 and absf(bx) < 9.5:
+		# Leave clean harbor opening around South pier approach AND West sandy boat-landing slip (x in [-18..-6])
+		if bz > 0.0 and bx >= -20.5 and bx <= 9.5:
 			continue
 		var tangent_yaw := atan2(-sin(ang) * rz, cos(ang) * rx)
 		block_xforms.append(Transform3D(Basis.from_euler(Vector3(0.0, tangent_yaw, 0.0)), Vector3(bx, ground_y - 0.52, bz)))
@@ -221,12 +228,106 @@ static func _build_pier_and_plaza(root: Node3D, rz: float, ground_y: float) -> v
 	var deck_h := pier_y + 4.5
 	WorldBuilderUtils.add_box(root, Vector3(0.0, pier_y - deck_h * 0.5, pier_cz), Vector3(10.6, deck_h, pier_len), m_pier, true, false, "SatelliteStonePier")
 	WorldBuilderUtils.add_ramp(root, Vector3(0.0, ground_y + 0.04, pier_start_z - 1.5), Vector3(0.0, pier_y, pier_start_z + 2.0), 9.0, m_pier, 0.35)
-	# Safety yellow pier edge curbs
-	WorldBuilderUtils.add_box(root, Vector3(-5.12, pier_y + 0.07, pier_cz), Vector3(0.34, 0.14, pier_len - 0.4), m_yellow, false, false)
-	WorldBuilderUtils.add_box(root, Vector3( 5.12, pier_y + 0.07, pier_cz), Vector3(0.34, 0.14, pier_len - 0.4), m_yellow, false, false)
-	WorldBuilderUtils.add_box(root, Vector3( 0.0,  pier_y + 0.07, pier_start_z + pier_len - 0.18), Vector3(10.5, 0.14, 0.34), m_yellow, false, false)
+	# Safety yellow pier edge curbs (clean 2.6m side stair entry gaps at z in [pier_start_z + 6.2 .. pier_start_z + 8.8])
+	var gap_z0 := pier_start_z + 6.2
+	var gap_z1 := pier_start_z + 8.8
+	var pier_end_z := pier_start_z + pier_len
+	var pre_len := gap_z0 - (pier_start_z + 0.2)
+	var post_len := (pier_end_z - 0.2) - gap_z1
+	for sx: float in [-1.0, 1.0]:
+		WorldBuilderUtils.add_box(root, Vector3(sx * 5.12, pier_y + 0.07, pier_start_z + 0.2 + pre_len * 0.5), Vector3(0.34, 0.14, pre_len), m_yellow, false, false)
+		WorldBuilderUtils.add_box(root, Vector3(sx * 5.12, pier_y + 0.07, gap_z1 + post_len * 0.5), Vector3(0.34, 0.14, post_len), m_yellow, false, false)
+	WorldBuilderUtils.add_box(root, Vector3(0.0, pier_y + 0.07, pier_end_z - 0.18), Vector3(10.5, 0.14, 0.34), m_yellow, false, false)
 
-	# MultiMesh mooring bollards & black rubber fenders along both pier edges
+	# Walkable concrete water-access steps (Y = -0.30m -> pier_y = +2.85m, submerged collider toe to -1.45m)
+	# Flanking both East & West sides of the South pier (strictly clear of seaward mooring berth & approach_xz!)
+	var stair_top_z := pier_start_z + 8.6
+	var stair_bot_z := pier_start_z + 15.8
+	var stair_toe_z := pier_start_z + 18.4
+	const N_STAIRS := 11
+	for sx: float in [-1.0, 1.0]:
+		var stair_w := 1.45
+		var stair_cx := sx * (5.30 + stair_w * 0.5)
+		# Flush top entry landing beside pier curb gap (z in [pier_start_z + 6.4 .. 8.6], top strictly pier_y)
+		WorldBuilderUtils.add_box(
+			root,
+			Vector3(stair_cx, pier_y - 0.26, pier_start_z + 7.5),
+			Vector3(stair_w, 0.52, 2.2),
+			m_pier,
+			true,
+			false
+		)
+		# 11 crisp visual concrete steps + yellow non-slip nosings dipping smoothly from +2.85m -> -0.30m
+		var tread_d := (stair_bot_z - stair_top_z) / float(N_STAIRS) + 0.06
+		for si in range(N_STAIRS):
+			var u0 := float(si) / float(N_STAIRS)
+			var u1 := float(si + 1) / float(N_STAIRS)
+			var sy := lerpf(pier_y, -0.30, u1)
+			var sz_c := lerpf(stair_top_z, stair_bot_z, (u0 + u1) * 0.5)
+			WorldBuilderUtils.add_box(root, Vector3(stair_cx, sy - 0.34, sz_c), Vector3(stair_w, 0.68, tread_d), m_pier, false, false)
+			if si < N_STAIRS - 2:
+				WorldBuilderUtils.add_box(root, Vector3(stair_cx, sy + 0.015, sz_c + tread_d * 0.36), Vector3(stair_w - 0.14, 0.03, 0.09), m_yellow, false, false)
+		# Submerged visual ramp apron below lowest step + single flush Layer-1 collider ramp from -1.45m -> pier_y!
+		_add_flush_ramp_visual_and_col(
+			root,
+			Vector3(stair_cx, -1.45, stair_toe_z),
+			Vector3(stair_cx, -0.30, stair_bot_z),
+			stair_w,
+			m_pier,
+			0.24,
+			false
+		)
+		WorldBuilderUtils.add_collider_ramp(
+			root,
+			Vector3(stair_cx, -1.45, stair_toe_z),
+			Vector3(stair_cx, pier_y, stair_top_z),
+			stair_w + 0.10,
+			0.26
+		)
+
+	# Gentle sandy boat-landing ramp / beach slip on West side of South pier base (x in [-18.0..-7.2], Y = -0.45m -> ground_y = 2.60m!)
+	# Leaves clean clearance beside West pier water-access steps (x in [-6.75..-5.30]) with ZERO overlap!
+	var m_sand := WorldBuilderUtils.get_mat("sand_beach")
+	var m_stone := WorldBuilderUtils.get_mat("rock_breakwater")
+	var slip_cx := -12.6
+	var slip_w := 10.8
+	var slip_top_z := rz * 0.90
+	var slip_bot_z := slip_top_z + 13.5
+	var slip_toe_z := slip_bot_z + 4.4
+	var slip_top_y := ground_y + 0.03
+	# Flush sand apron tying top of beach slip cleanly into the dry island lawn
+	WorldBuilderUtils.add_slab(root, -18.0, -7.2, rz * 0.78, slip_top_z + 0.25, slip_top_y, 0.24, m_sand, true)
+	# Smooth walkable coral-sand boat slipway (12.8 deg slope, visual + exact Layer-1 collider!)
+	_add_flush_ramp_visual_and_col(
+		root,
+		Vector3(slip_cx, -0.45, slip_bot_z),
+		Vector3(slip_cx, slip_top_y, slip_top_z),
+		slip_w,
+		m_sand,
+		0.45,
+		true
+	)
+	# Submerged beach toe collider reaching Y = -1.45m so swimmers glide straight onto dry sand!
+	WorldBuilderUtils.add_collider_ramp(
+		root,
+		Vector3(slip_cx, -1.45, slip_toe_z),
+		Vector3(slip_cx, -0.45, slip_bot_z),
+		slip_w,
+		0.32
+	)
+	# Low weathered stone flank borders framing the sandy slipway (non-colliding, batched automatically!)
+	for edge_x: float in [-18.15, -7.05]:
+		_add_flush_ramp_visual_and_col(
+			root,
+			Vector3(edge_x, -0.25, slip_bot_z - 0.8),
+			Vector3(edge_x, slip_top_y + 0.18, slip_top_z),
+			0.42,
+			m_stone,
+			0.48,
+			false
+		)
+
+	# MultiMesh mooring bollards & black rubber fenders along both pier edges (kept cleanly clear of side water stairs!)
 	var bol_mesh := CylinderMesh.new()
 	bol_mesh.top_radius = 0.22
 	bol_mesh.bottom_radius = 0.26
@@ -238,9 +339,10 @@ static func _build_pier_and_plaza(root: Node3D, rz: float, ground_y: float) -> v
 	fend_mesh.material = m_rubber
 	var bol_xforms: Array[Transform3D] = []
 	var fend_xforms: Array[Transform3D] = []
-	for bi in range(4):
-		var bz := pier_start_z + 3.5 + float(bi) * 6.5
-		for sx in [-1.0, 1.0]:
+	var bollard_offsets: PackedFloat32Array = [3.2, 19.2, 22.4, 25.0]
+	for bo in bollard_offsets:
+		var bz := pier_start_z + bo
+		for sx: float in [-1.0, 1.0]:
 			bol_xforms.append(Transform3D(Basis.IDENTITY, Vector3(sx * 4.55, pier_y + 0.32, bz)))
 			fend_xforms.append(Transform3D(Basis.IDENTITY, Vector3(sx * 5.42, 1.45, bz)))
 	WorldBuilderUtils.create_multimesh(root, "SatellitePierBollards", bol_mesh, bol_xforms, false, 900.0)
@@ -250,6 +352,55 @@ static func _build_pier_and_plaza(root: Node3D, rz: float, ground_y: float) -> v
 	var tip_z := pier_start_z + pier_len - 1.2
 	WorldBuilderUtils.add_cylinder(root, Vector3(4.1, pier_y + 1.8, tip_z), 0.22, 0.30, 3.6, m_white, false, false, 8)
 	WorldBuilderUtils.add_cylinder(root, Vector3(4.1, pier_y + 3.85, tip_z), 0.26, 0.26, 0.45, WorldBuilderUtils.get_mat("beacon_green"), false, false, 8)
+
+
+static func _add_flush_ramp_visual_and_col(
+	parent: Node3D,
+	start_pos: Vector3,
+	end_pos: Vector3,
+	width: float,
+	mat: Material,
+	thickness: float,
+	with_collider: bool
+) -> Node3D:
+	var diff := end_pos - start_pos
+	var horiz_len := Vector2(diff.x, diff.z).length()
+	var slope_len := diff.length()
+	if horiz_len < 0.02:
+		return null
+	var mid := (start_pos + end_pos) * 0.5
+	var yaw := atan2(diff.x, diff.z)
+	var pitch := -atan2(diff.y, horiz_len)
+	var rot_basis := Basis.from_euler(Vector3(pitch, yaw, 0.0))
+	var local_up := rot_basis.y
+	var box_pos := mid - local_up * (thickness * 0.5)
+
+	var bm := BoxMesh.new()
+	bm.size = Vector3(width, thickness, slope_len + 0.08)
+	bm.material = mat
+	var mi := MeshInstance3D.new()
+	mi.mesh = bm
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+
+	if with_collider:
+		var body := StaticBody3D.new()
+		body.collision_layer = 1
+		body.collision_mask = 0
+		body.position = box_pos
+		body.basis = rot_basis
+		body.add_child(mi)
+		var col := CollisionShape3D.new()
+		var shp := BoxShape3D.new()
+		shp.size = bm.size
+		col.shape = shp
+		body.add_child(col)
+		parent.add_child(body)
+		return body
+	else:
+		mi.position = box_pos
+		mi.basis = rot_basis
+		parent.add_child(mi)
+		return mi
 
 
 static func _build_island_command_hq(root: Node3D, ground_y: float) -> void:
