@@ -227,6 +227,7 @@ var _led_blink_t: float = 0.0
 var _pulse_tick: int = 0
 
 var _hq_packets_sent: int = 0
+var _last_packet_id: String = ""
 var _last_hq_sync_time: String = "--:--"
 var _hq_sync_rewarded: bool = false
 var _sam_handoff_count: int = 0
@@ -454,24 +455,32 @@ func _handle_aewc_scramble_console() -> Dictionary:
 			if _game_state != null and _game_state.has_method("trigger_radar_long_scan"):
 				_game_state.call("trigger_radar_long_scan", 60.0)
 			_play_radar_chime()
-			toast = "[HẦM C4ISR] C-295 AEW&C 8904 đang hoạt động trên không (%s · Độ cao %dm · LINK-T)! Đã kích hoạt QUÉT RADAR TẦM XA CƯỜNG ĐỘ CAO 60s (bán kính 4.500m)." % [phase_vi, alt_m]
+			toast = "[HẦM C4ISR] C-295 AEW&C 8904 đang trên không (%s · %dm · LINK-T)! Quét tầm xa 4.500m (2x Radar đảo)." % [phase_vi, alt_m]
 		else:
 			var launched := bool(_aewc_ref.call("scramble_aewc")) if _aewc_ref.has_method("scramble_aewc") else false
 			if launched:
 				_play_radar_chime()
-				toast = "[HẦM C4ISR] Đã phát lệnh XUẤT KÍCH KHẨN C-295 AEW&C 8904 từ Nhà vòm S2! Máy bay đang tăng lực ra ĐB 09/27 thiết lập quỹ đạo trực cảnh báo sớm 260m (LINK-T)."
+				toast = "[HẦM C4ISR] XUẤT KÍCH KHẨN C-295 AEW&C 8904 từ Nhà vòm S2! Bay lên 260m mở rộng tầm phát hiện gấp đôi (4.500m LINK-T)."
 			elif storm_hold:
-				toast = "[HẦM C4ISR] Không phận đang TẠM HOÃN DO BÃO (STOP BAR ĐỎ) -> Giữ C-295 AEW&C 8904 an toàn trong Nhà vòm S2, duy trì cảnh giới bằng Radar mặt đất!"
+				toast = "[HẦM C4ISR] Không phận đang TẠM HOÃN DO BÃO (STOP BAR ĐỎ) -> Giữ C-295 AEW&C 8904 trong Nhà vòm S2, cảnh giới bằng Radar mặt đất!"
 			else:
 				if _game_state != null and _game_state.has_method("trigger_radar_long_scan"):
 					_game_state.call("trigger_radar_long_scan", 60.0)
 				_play_radar_chime()
-				toast = "[HẦM C4ISR] C-295 AEW&C 8904 đang ở trạng thái: %s -> Kích hoạt chế độ quét radar tăng cường 60s." % phase_vi
+				toast = "[HẦM C4ISR] C-295 AEW&C 8904: %s -> Kích hoạt quét radar tăng cường 60s." % phase_vi
 	else:
 		if _game_state != null and _game_state.has_method("trigger_radar_long_scan"):
 			_game_state.call("trigger_radar_long_scan", 60.0)
 		_play_radar_chime()
 		toast = "[HẦM C4ISR] Đã truyền lệnh sẵn sàng xuất kích C-295 AEW&C 8904 & kích hoạt quét radar cảnh báo sớm 60s!"
+
+	# Live Wave 5 C4ISR Network: if no tracks currently active, trigger an organic ADIZ/Sea target drill!
+	if _c4isr_net_ref != null and is_instance_valid(_c4isr_net_ref) and _c4isr_net_ref.has_method("get_active_tracks"):
+		var cur_tr: Variant = _c4isr_net_ref.call("get_active_tracks")
+		if cur_tr is Array and (cur_tr as Array).is_empty() and _c4isr_net_ref.has_method("trigger_adiz_drill"):
+			var dr: Dictionary = _c4isr_net_ref.call("trigger_adiz_drill", "") as Dictionary
+			if bool(dr.get("ok", false)):
+				toast += " | " + str(dr.get("toast", ""))
 
 	_refresh_live_c4isr_screens()
 	return {
@@ -487,7 +496,6 @@ func _handle_aewc_scramble_console() -> Dictionary:
 
 func _handle_push_hq_console() -> Dictionary:
 	_resolve_live_world_refs()
-	_hq_packets_sent += 1
 	_last_hq_sync_time = _get_clock_str()
 
 	var p_delta := 0.0
@@ -497,17 +505,34 @@ func _handle_push_hq_console() -> Dictionary:
 		p_delta = 2.0
 		bonus_tag = " (+2 Uy tín)"
 
-	# Wave 5 AirspaceC4ISRNetwork hook (if present)
+	# Wave 5 AirspaceC4ISRNetwork full pipeline: classify IFF -> push PKT-XXXX -> HQ!
 	var net_tracks := 0
+	var pkt_id := ""
+	var pkt_toast := ""
 	if _c4isr_net_ref != null and is_instance_valid(_c4isr_net_ref):
-		if _c4isr_net_ref.has_method("push_c4isr_picture_to_hq"):
-			_c4isr_net_ref.call("push_c4isr_picture_to_hq")
-		elif _c4isr_net_ref.has_method("push_to_hq"):
-			_c4isr_net_ref.call("push_to_hq")
+		if _c4isr_net_ref.has_method("classify_track_at_bunker"):
+			_c4isr_net_ref.call("classify_track_at_bunker", "", "")
+		var push_v: Variant = null
+		if _c4isr_net_ref.has_method("push_intel_packet_to_hq"):
+			push_v = _c4isr_net_ref.call("push_intel_packet_to_hq", "")
+		elif _c4isr_net_ref.has_method("push_c4isr_picture_to_hq"):
+			push_v = _c4isr_net_ref.call("push_c4isr_picture_to_hq")
+		if push_v is Dictionary:
+			var push_d := push_v as Dictionary
+			pkt_id = str(push_d.get("packet_id", ""))
+			pkt_toast = str(push_d.get("toast", ""))
+		if _c4isr_net_ref.has_method("get_hq_packets_sent"):
+			_hq_packets_sent = int(_c4isr_net_ref.call("get_hq_packets_sent"))
 		if _c4isr_net_ref.has_method("get_active_tracks"):
 			var tv: Variant = _c4isr_net_ref.call("get_active_tracks")
 			if tv is Array:
 				net_tracks = (tv as Array).size()
+	else:
+		_hq_packets_sent += 1
+		pkt_id = "PKT-%04d" % (1000 + _hq_packets_sent)
+
+	if not pkt_id.is_empty():
+		_last_packet_id = pkt_id
 
 	var aewc_tel := _get_aewc_telemetry()
 	var link_lbl := str(aewc_tel.get("datalink_status", "STANDBY"))
@@ -517,9 +542,15 @@ func _handle_push_hq_console() -> Dictionary:
 	_play_radar_chime()
 	_refresh_live_c4isr_screens()
 
-	var toast := "[KÊNH MÃ HÓA HQ] Đã tổng hợp & đẩy Gói tin C4ISR #%03d (%s) về Sở Chỉ Huy Trường Sa! Nguồn: %s | %d tàu bay IFF | %d mục tiêu ngoài khơi | Không phận: %s.%s" % [
-		_hq_packets_sent, _last_hq_sync_time, link_lbl, maxi(air_total, 4), net_tracks, mode_short, bonus_tag
-	]
+	var toast := ""
+	if not pkt_toast.is_empty():
+		toast = "%s | %d tàu bay ta · %d mục tiêu C4ISR · KP: %s.%s" % [
+			pkt_toast, maxi(air_total, 4), net_tracks, mode_short, bonus_tag
+		]
+	else:
+		toast = "[KÊNH MÃ HÓA HQ] %s ĐÃ GỬI VỀ HQ (%s)! Nguồn: %s | %d tàu bay IFF | %d mục tiêu | KP: %s.%s" % [
+			_last_packet_id, _last_hq_sync_time, link_lbl, maxi(air_total, 4), net_tracks, mode_short, bonus_tag
+		]
 	return {
 		"action": "aewc_push_hq",
 		"toast": toast,
@@ -536,6 +567,14 @@ func _handle_sam_handoff_console() -> Dictionary:
 	_sam_handoff_count += 1
 	_last_sam_handoff_time = _get_clock_str()
 
+	var c4_summary := ""
+	var handled_by_c4 := false
+	if _c4isr_net_ref != null and is_instance_valid(_c4isr_net_ref) and _c4isr_net_ref.has_method("handoff_to_sam_batteries"):
+		var ho_v: Variant = _c4isr_net_ref.call("handoff_to_sam_batteries")
+		if ho_v is Dictionary:
+			handled_by_c4 = bool((ho_v as Dictionary).get("ok", false))
+			c4_summary = str((ho_v as Dictionary).get("summary", ""))
+
 	var elevated_newly := 0
 	var s400_nw_ammo := 8
 	var s400_ne_ammo := 8
@@ -543,13 +582,14 @@ func _handle_sam_handoff_console() -> Dictionary:
 	var locked_note := ""
 
 	if _defense_sim_ref != null and is_instance_valid(_defense_sim_ref):
-		for sid: String in ["s400_nw", "s400_ne", "bastion_se"]:
-			var req_elev := false
-			if _defense_sim_ref.has_method("is_site_elevated_requested"):
-				req_elev = bool(_defense_sim_ref.call("is_site_elevated_requested", sid))
-			if not req_elev and _defense_sim_ref.has_method("elevate_site"):
-				_defense_sim_ref.call("elevate_site", sid, true)
-				elevated_newly += 1
+		if not handled_by_c4:
+			for sid: String in ["s400_nw", "s400_ne", "bastion_se"]:
+				var req_elev := false
+				if _defense_sim_ref.has_method("is_site_elevated_requested"):
+					req_elev = bool(_defense_sim_ref.call("is_site_elevated_requested", sid))
+				if not req_elev and _defense_sim_ref.has_method("elevate_site"):
+					_defense_sim_ref.call("elevate_site", sid, true)
+					elevated_newly += 1
 
 		if _defense_sim_ref.has_method("get_telemetry_snapshot"):
 			var snap_v: Variant = _defense_sim_ref.call("get_telemetry_snapshot")
@@ -558,24 +598,20 @@ func _handle_sam_handoff_console() -> Dictionary:
 				s400_nw_ammo = int(snap.get("ammo_s400_nw", 8))
 				s400_ne_ammo = int(snap.get("ammo_s400_ne", 8))
 				bastion_ammo = int(snap.get("ammo_bastion", 4))
-				if int(snap.get("drone_state", 0)) == 1 and _defense_sim_ref.has_method("lock_s400_target_drone"):
-					if bool(_defense_sim_ref.call("lock_s400_target_drone")):
-						locked_note = " Đã khóa chặt mục tiêu bay cho S-400!"
-				if int(snap.get("barge_state", 0)) != 0 and _defense_sim_ref.has_method("lock_bastion_to_barge"):
-					if bool(_defense_sim_ref.call("lock_bastion_to_barge")):
-						locked_note += " Đã khóa mục tiêu mặt biển cho Bastion-P!"
-
-	# Wave 5 AirspaceC4ISRNetwork hook (if present)
-	if _c4isr_net_ref != null and is_instance_valid(_c4isr_net_ref):
-		if _c4isr_net_ref.has_method("handoff_to_sam_batteries"):
-			_c4isr_net_ref.call("handoff_to_sam_batteries")
+				if not handled_by_c4:
+					if int(snap.get("drone_state", 0)) == 1 and _defense_sim_ref.has_method("lock_s400_target_drone"):
+						if bool(_defense_sim_ref.call("lock_s400_target_drone")):
+							locked_note = " Đã khóa chặt mục tiêu bay cho S-400!"
+					if int(snap.get("barge_state", 0)) != 0 and _defense_sim_ref.has_method("lock_bastion_to_barge"):
+						if bool(_defense_sim_ref.call("lock_bastion_to_barge")):
+							locked_note += " Đã khóa mục tiêu mặt biển cho Bastion-P!"
 
 	_play_radar_chime()
 	_refresh_live_c4isr_screens()
 
-	var elev_msg := "Đã phát lệnh nâng thẳng bệ phóng 90° cho %d trận địa!" % elevated_newly if elevated_newly > 0 else "Cả 3 trận địa đang ở trạng thái trực phóng 90°!"
-	var toast := "[CHUYỂN GIAO HỎA LỰC #%d] %s Tham số C4ISR -> S-400 TB (%d/8), S-400 ĐB (%d/8), Bastion-P ĐN (%d/4).%s" % [
-		_sam_handoff_count, elev_msg, s400_nw_ammo, s400_ne_ammo, bastion_ammo, locked_note
+	var core_msg := c4_summary if not c4_summary.is_empty() else ("Đã nâng thẳng bệ phóng 90° cho %d trận địa!" % elevated_newly if elevated_newly > 0 else "Cả 3 trận địa đang ở trạng thái trực phóng 90°!")
+	var toast := "[CHUYỂN GIAO HỎA LỰC #%d] %s | S-400 TB (%d/8), S-400 ĐB (%d/8), Bastion-P ĐN (%d/4).%s" % [
+		_sam_handoff_count, core_msg, s400_nw_ammo, s400_ne_ammo, bastion_ammo, locked_note
 	]
 	return {
 		"action": "aewc_sam_handoff",
@@ -590,6 +626,23 @@ func _handle_sam_handoff_console() -> Dictionary:
 
 func _handle_atc_airspace_console() -> Dictionary:
 	_resolve_live_world_refs()
+
+	# Priority safety action: if an unverified CIVIL-UNID transit flight is active, verify IFF -> GREEN SAFE first!
+	if _c4isr_net_ref != null and is_instance_valid(_c4isr_net_ref) and _c4isr_net_ref.has_method("verify_civil_track_atc"):
+		var ver_v: Variant = _c4isr_net_ref.call("verify_civil_track_atc", "")
+		if ver_v is Dictionary and bool((ver_v as Dictionary).get("ok", false)):
+			_play_radar_chime()
+			_refresh_live_c4isr_screens()
+			return {
+				"action": "aewc_atc_airspace_toggle",
+				"toast": str((ver_v as Dictionary).get("toast", "")),
+				"modal": "",
+				"stamina_delta": 0.0,
+				"prestige_delta": 0.0,
+				"buff_name": "",
+				"portal_target": "",
+			}
+
 	var mode_short := "DÂN SỰ - QS"
 	var mode_label := "Dân Sự - Quân Sự"
 	var rwy_status := "TRỐNG · THÔNG THOÁNG"
@@ -1606,13 +1659,13 @@ func _register_slots_and_interactables() -> void:
 	# abs(0.0 - 2.65) = 2.65 > 2.5 in Sunken Pit -> ZERO cross-tier prompt bleed!)
 	_register_interactable(
 		"aewc_scramble_console",
-		"[E] Điều Lệnh C-295 AEW&C (8904)",
+		"[E] Điều Lệnh C-295 AEW&C (8904) / Quét ADIZ",
 		Vector3(-4.40, 0.95, -2.30),
 		2.55
 	)
 	_register_interactable(
 		"aewc_push_hq_console",
-		"[E] Tổng Hợp & Đẩy Dữ Liệu Về Sở Chỉ Huy (HQ)",
+		"[E] Phân Loại IFF & Đẩy Gói Tin Về Sở Chỉ Huy (HQ)",
 		Vector3(0.0, 2.65, 4.10),
 		2.45
 	)
@@ -1624,7 +1677,7 @@ func _register_slots_and_interactables() -> void:
 	)
 	_register_interactable(
 		"aewc_atc_airspace_console",
-		"[E] Hiệp Đồng Không Lưu ATC (Đóng/Mở Không Phận)",
+		"[E] Hiệp Đồng ATC (Xác Minh Dân Sự / Đóng-Mở Không Phận)",
 		Vector3(0.0, 0.95, 0.65),
 		2.55
 	)
@@ -1765,6 +1818,23 @@ func _refresh_live_c4isr_screens() -> void:
 	var uav := _get_uav_telemetry()
 	var fleet := _get_fleet_snapshot()
 	var def_snap := _get_defense_snapshot()
+	var c4_snap: Dictionary = {}
+	if _c4isr_net_ref != null and is_instance_valid(_c4isr_net_ref) and _c4isr_net_ref.has_method("get_c4isr_snapshot"):
+		var raw_c4: Variant = _c4isr_net_ref.call("get_c4isr_snapshot")
+		if raw_c4 is Dictionary:
+			c4_snap = raw_c4 as Dictionary
+	var c4_pkt: Dictionary = c4_snap.get("latest_hq_packet", {}) as Dictionary if c4_snap.get("latest_hq_packet") is Dictionary else {}
+	var c4_def: Dictionary = c4_snap.get("defense_status", {}) as Dictionary if c4_snap.get("defense_status") is Dictionary else {}
+	if not c4_snap.is_empty():
+		_hq_packets_sent = int(c4_snap.get("hq_packets_sent", _hq_packets_sent))
+		var net_pid := str(c4_pkt.get("packet_id", ""))
+		if not net_pid.is_empty():
+			_last_packet_id = net_pid
+			_last_hq_sync_time = str(c4_pkt.get("time_str", _last_hq_sync_time))
+		var net_ho := int(c4_def.get("sam_handoff_count", 0))
+		if net_ho > _sam_handoff_count:
+			_sam_handoff_count = net_ho
+			_last_sam_handoff_time = str(c4_def.get("last_sam_handoff_time", _last_sam_handoff_time))
 
 	var mode_short := _get_atc_mode_short()
 	var rwy_status := _get_atc_rwy_status()
@@ -1835,10 +1905,12 @@ func _refresh_live_c4isr_screens() -> void:
 	_draw_text_5x7_centered(_img_left, "UAV LIVE" if uav_act else "STANDBY", 455, 189, 1, u_fg)
 
 	_draw_text_5x7(_img_left, "CHẾ ĐỘ: %s | ĐỘ CAO: %dM | TỐC ĐỘ: %d KM/H" % [uav_mode, uav_alt, uav_spd], 14, 210, 1, Color(0.88, 0.96, 1.0, 1.0))
-	_draw_text_5x7(_img_left, "TỌA ĐỘ: X=%d  Z=%d | KÊNH VIDEO: %s" % [roundi(uav_pos.x), roundi(uav_pos.z), "HOẠT ĐỘNG" if uav_act else "CHỜ PHÓNG"], 14, 230, 1, Color(0.68, 0.94, 0.86, 1.0))
+	var uav_tags := int(c4_snap.get("uav_tags_count", 0))
+	_draw_text_5x7(_img_left, "TỌA ĐỘ: X=%d Z=%d | EO/IR TAG: %d | %s" % [roundi(uav_pos.x), roundi(uav_pos.z), uav_tags, "LIVE" if uav_act else "CHỜ"], 14, 230, 1, Color(0.68, 0.94, 0.86, 1.0))
 
 	# Footer bar
-	_draw_text_5x7(_img_left, "GIỜ %s | NGÀY %d | KÊNH ĐỒNG BỘ LINK-T / UAV" % [clock_str, day_num], 14, SCREEN_H - 17, 1, Color(0.68, 0.92, 1.0, 1.0))
+	var adv_rng := float(c4_snap.get("sensor_range_m", 2250.0)) / 1000.0
+	_draw_text_5x7(_img_left, "GIỜ %s | NGÀY %d | TẦM QUÉT: %.1fKM (%s)" % [clock_str, day_num, adv_rng, "2X AEW&C" if aewc_on_st else "RADAR ĐẢO"], 14, SCREEN_H - 17, 1, Color(0.68, 0.92, 1.0, 1.0))
 	_tex_left.update(_img_left)
 
 	# ------------------------------------------------------------------
@@ -1941,33 +2013,47 @@ func _refresh_live_c4isr_screens() -> void:
 				_draw_text_5x7(_img_center, "BIA TÀU", clampi(bpx.x + 7, 14, SCREEN_W - 64), clampi(bpx.y + 4, 42, SCREEN_H - 38), 1, Color(1.0, 0.66, 0.30, 1.0))
 				unknown_count += 1
 
-	# Wave 5 AirspaceC4ISRNetwork Live Track Hook!
-	if _c4isr_net_ref != null and is_instance_valid(_c4isr_net_ref) and _c4isr_net_ref.has_method("get_active_tracks"):
-		var tracks_v: Variant = _c4isr_net_ref.call("get_active_tracks")
-		if tracks_v is Array:
-			var tracks := tracks_v as Array
-			for tr_v: Variant in tracks:
-				if not (tr_v is Dictionary):
-					continue
-				var tr := tr_v as Dictionary
-				var tpos_v: Variant = tr.get("pos", Vector3.ZERO)
-				var tpos := Vector3.ZERO
-				if tpos_v is Vector3:
-					tpos = tpos_v as Vector3
-				elif tpos_v is Vector2:
-					var tp2 := tpos_v as Vector2
-					tpos = Vector3(tp2.x, 0.0, tp2.y)
-				var tpx := _world_to_cop_px(tpos.x, tpos.z)
-				var iff_str := str(tr.get("iff", "UNKNOWN")).to_upper()
-				var is_friendly := (iff_str == "FRIENDLY" or iff_str == "TA")
-				var tcol := Color(0.36, 1.0, 0.64, 1.0) if is_friendly else Color(1.0, 0.28, 0.24, 1.0)
-				if not is_friendly:
-					unknown_count += 1
-				_draw_diamond(_img_center, tpx.x, tpx.y, 5, tcol)
-				if not is_friendly and (_pulse_tick % 2) == 0:
-					_draw_circle_outline(_img_center, tpx.x, tpx.y, 9, tcol)
-				var tlbl := str(tr.get("callsign", tr.get("id", "TRK"))).left(9)
-				_draw_text_5x7(_img_center, tlbl, clampi(tpx.x + 7, 14, SCREEN_W - 66), clampi(tpx.y - 6, 42, SCREEN_H - 38), 1, tcol)
+	# Wave 5 AirspaceC4ISRNetwork Live Track Feed (IFF colors + Heading Vector + Stage!)
+	var c4_tracks_v: Variant = c4_snap.get("active_tracks", [])
+	if c4_tracks_v is Array:
+		var tracks := c4_tracks_v as Array
+		for tr_v: Variant in tracks:
+			if not (tr_v is Dictionary):
+				continue
+			var tr := tr_v as Dictionary
+			var tpos_v: Variant = tr.get("pos", Vector3.ZERO)
+			var tpos := Vector3.ZERO
+			if tpos_v is Vector3:
+				tpos = tpos_v as Vector3
+			elif tpos_v is Vector2:
+				var tp2 := tpos_v as Vector2
+				tpos = Vector3(tp2.x, 0.0, tp2.y)
+			var tpx := _world_to_cop_px(tpos.x, tpos.z)
+			var iff_str := str(tr.get("iff", "UNKNOWN")).to_upper()
+			var is_safe := (iff_str == "FRIENDLY" or iff_str == "TA" or iff_str == "CIVIL_SAFE")
+			var is_hostile := (iff_str == "HOSTILE")
+			var tcol := Color(0.32, 1.0, 0.58, 1.0) if is_safe else (Color(1.0, 0.24, 0.20, 1.0) if is_hostile else Color(1.0, 0.80, 0.22, 1.0))
+			if not is_safe:
+				unknown_count += 1
+			_draw_diamond(_img_center, tpx.x, tpx.y, 5, tcol)
+			var h_rad := deg_to_rad(float(tr.get("heading_deg", 180.0)))
+			_draw_line(_img_center, tpx.x, tpx.y, tpx.x + roundi(sin(h_rad) * 14.0), tpx.y - roundi(cos(h_rad) * 14.0), tcol)
+			if not is_safe and (_pulse_tick % 2) == 0:
+				_draw_circle_outline(_img_center, tpx.x, tpx.y, 9, tcol)
+			var stg := str(tr.get("stage", ""))
+			var p_tag := "P4" if stg == "ASSIGNED_TO_ACTION" else ("P3" if stg == "TRANSMITTED_TO_HQ" else ("P2" if stg == "CLASSIFIED_AT_BUNKER" else "P1"))
+			var tlbl := "%s %s" % [str(tr.get("callsign", tr.get("id", "TRK"))).left(7), p_tag]
+			_draw_text_5x7(_img_center, tlbl, clampi(tpx.x + 7, 14, SCREEN_W - 76), clampi(tpx.y - 6, 42, SCREEN_H - 38), 1, tcol)
+
+	# Live Flying Missiles from C4ISR Snapshot
+	var ms_pos_v: Variant = c4_def.get("active_missiles_pos", [])
+	if ms_pos_v is Array:
+		for mp_v: Variant in (ms_pos_v as Array):
+			if mp_v is Vector3:
+				var mp3 := mp_v as Vector3
+				var mpx := _world_to_cop_px(mp3.x, mp3.z)
+				_draw_filled_circle(_img_center, mpx.x, mpx.y, 3, Color(1.0, 0.94, 0.36, 1.0))
+				_draw_circle_outline(_img_center, mpx.x, mpx.y, 6, Color(1.0, 0.42, 0.16, 1.0))
 
 	# Top-left COP Track Summary Badge
 	_img_center.fill_rect(Rect2i(10, 42, 134, 38), Color(0.03, 0.14, 0.16, 1.0))
@@ -2014,11 +2100,14 @@ func _refresh_live_c4isr_screens() -> void:
 	_draw_text_5x7(_img_right, "ĐB 09/27: " + rwy_status.left(34), 14, 174, 1, Color(0.90, 0.96, 1.0, 1.0))
 	_draw_text_5x7(_img_right, "GIÓ %03d/%02dKT | QNH %d HPA | %s" % [w_dir, w_kt, qnh, clock_str], 14, 192, 1, Color(0.68, 0.90, 1.0, 1.0))
 
-	# HQ Command Relay Telemetry & Live Equalizer
-	var hq_state := "ĐÃ ĐỒNG BỘ HQ" if _hq_packets_sent > 0 else "CHỜ TỔNG HỢP [E]"
-	var hq_col := Color(0.42, 1.0, 0.66, 1.0) if _hq_packets_sent > 0 else Color(0.48, 0.92, 1.0, 1.0)
-	_draw_text_5x7(_img_right, "GÓI TIN ĐÃ ĐẨY: %03d | ĐỒNG BỘ: %s" % [_hq_packets_sent, _last_hq_sync_time], 14, 232, 1, Color(0.92, 0.96, 1.0, 1.0))
-	_draw_text_5x7(_img_right, "TRẠNG THÁI: " + hq_state + " | C4ISR -> HQ", 14, 248, 1, hq_col)
+	# HQ Command Relay Telemetry & Live Equalizer (real PKT-XXXX from AirspaceC4ISRNetwork!)
+	var has_pkt := not _last_packet_id.is_empty()
+	var hq_state := "%s ĐÃ GỬI VỀ HQ" % _last_packet_id if has_pkt else "CHỜ PHÂN LOẠI & ĐẨY TIN [E]"
+	var hq_col := Color(0.42, 1.0, 0.66, 1.0) if has_pkt else Color(0.48, 0.92, 1.0, 1.0)
+	var pkt_cs := str(c4_pkt.get("callsign", "")).left(10)
+	var pkt_note := (" | MỤC TIÊU: " + pkt_cs) if not pkt_cs.is_empty() else (" | ĐỒNG BỘ: " + _last_hq_sync_time)
+	_draw_text_5x7(_img_right, "GÓI TIN HQ: %03d%s" % [_hq_packets_sent, pkt_note], 14, 232, 1, Color(0.92, 0.96, 1.0, 1.0))
+	_draw_text_5x7(_img_right, hq_state + " | P5 -> HQ", 14, 248, 1, hq_col)
 
 	# Animated encrypted uplink pulse bars along bottom
 	for bi: int in range(28):

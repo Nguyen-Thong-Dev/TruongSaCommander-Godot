@@ -1,0 +1,1632 @@
+extends Node
+class_name AirspaceC4ISRNetwork
+
+## V6.3.1 Wave 5 - Island-Wide Integrated Air-Sea C4ISR Tactical Network ("Bo Nao Lien Ket Tac Chien Toan Dao")
+## Connects all live Truong Sa sensors (C-295 AEW&C 8904, Island Radar, UAV-01 EO/IR) ->
+## Early Warning Bunker (aewc_bunker, Plot P5) -> Island HQ Command Hall (hq_command + 3D Sandtable) ->
+## Firepower & Response Assets (S-400 NW/NE, Bastion-P SE, CSB 8002, ATC Tower 09/27) into ONE live data stream.
+##
+## Metal iOS 60 FPS Guardrails:
+## - 100% pre-allocated zero-alloc pools in _process(); C4ISR snapshot refreshed at 4 Hz (0.25s).
+## - 0 new 3D SubViewports, 0 dynamic outdoor lights, 0 Unicode emoji or non-ASCII arrows.
+## - Full signal disconnect & reference cleanup in _exit_tree() -> 0 ObjectDB leaks.
+
+signal track_detected(track: Dictionary)
+signal track_updated(track: Dictionary)
+signal track_classified(track_id: String, iff: String)
+signal hq_intel_received(packet: Dictionary)
+signal hq_response_approved(track_id: String, action_type: String, summary: String)
+signal c4isr_announced(msg: String)
+
+const STAGE_DETECTED: String = "DETECTED_BY_AEWC"
+const STAGE_CLASSIFIED: String = "CLASSIFIED_AT_BUNKER"
+const STAGE_TRANSMITTED: String = "TRANSMITTED_TO_HQ"
+const STAGE_ASSIGNED: String = "ASSIGNED_TO_ACTION"
+
+const TRACK_BOGEY_AIR: String = "BOGEY-AIR"
+const TRACK_CIVIL_UNID: String = "CIVIL-UNID"
+const TRACK_BOGEY_SEA: String = "BOGEY-SEA"
+
+const IFF_UNKNOWN: String = "UNKNOWN"
+const IFF_HOSTILE: String = "HOSTILE"
+const IFF_CIVIL_SAFE: String = "CIVIL_SAFE"
+const IFF_FRIENDLY: String = "FRIENDLY"
+
+const SNAPSHOT_INTERVAL_SEC: float = 0.25 # 4 Hz C4ISR fusion tick
+const AUTO_RELAY_HQ_DELAY_SEC: float = 10.0 # Auto-relay from Bunker P5 if Commander is inside hq_command
+const MAX_TRACKS: int = 6
+const ISLAND_REF_XZ := Vector2(0.0, -240.0)
+
+## Authentic sensor horizon advantage: C-295 AEW&C 8904 at 260m detects 2x earlier than Island Radar!
+const GROUND_RADAR_RANGE_M: float = 2250.0
+const GROUND_RADAR_BOOST_RANGE_M: float = 3100.0
+const AEWC_RADAR_RANGE_M: float = 4500.0
+
+const ORGANIC_INITIAL_DELAY_SEC: float = 28.0
+const ORGANIC_INTERVAL_MIN_SEC: float = 78.0
+const ORGANIC_INTERVAL_MAX_SEC: float = 112.0
+const CSB_INTERCEPT_CLEAR_DIST_M: float = 190.0
+
+## Bound world references
+var _game_state: Node = null
+var _cmd_mgr: Node = null
+var _interior_mgr: Node = null
+var _ocean_phys: Node = null
+var _audio_mgr: Node = null
+
+var _atc_ref: AirfieldATCController = null
+var _c295_transport_ref: Node = null
+var _c295_aewc_ref: Node = null
+var _casa212_ref: Node = null
+var _airfield_uav_ref: Node = null
+var _ec225_ref: Node = null
+var _dk1_heli_ref: Node = null
+var _csb8002_ref: Node = null
+var _ssn189_ref: Node = null
+var _surface_fleet_ref: Node = null
+var _missile_sim_ref: MissileDefenseSimulator = null
+var _marine_base_ref: Node = null
+
+## Pre-allocated zero-alloc pools
+var _friendly_units: Array[Dictionary] = []
+var _track_pool: Array[Dictionary] = []
+var _active_tracks_view: Array[Dictionary] = []
+var _active_missiles_pos: Array[Vector3] = []
+var _latest_hq_packet: Dictionary = {}
+var _defense_status: Dictionary = {}
+var _snapshot: Dictionary = {}
+
+## Runtime counters & timers
+var _rng := RandomNumberGenerator.new()
+var _snapshot_accum: float = 0.0
+var _organic_timer: float = ORGANIC_INITIAL_DELAY_SEC
+var _organic_cycle_idx: int = 0
+var _drill_cycle_idx: int = 0
+var _track_seq: int = 0
+var _packet_seq: int = 1000
+var _hq_packets_sent: int = 0
+var _uav_tags_count: int = 0
+var _hq_banner_timer: float = 0.0
+var _update_seq: int = 0
+var _last_sam_handoff_time: String = "--:--"
+var _sam_handoff_count: int = 0
+
+
+func _ready() -> void:
+	add_to_group("airspace_c4isr_network")
+	_rng.seed = 20260631
+	_game_state = get_node_or_null("/root/GameState")
+	_cmd_mgr = get_node_or_null("/root/IslandCommandManager")
+	_interior_mgr = get_node_or_null("/root/InteriorManager")
+	_ocean_phys = get_node_or_null("/root/OceanPhysics")
+	_audio_mgr = get_node_or_null("/root/AudioManager")
+	_init_preallocated_pools()
+	_refresh_c4isr_snapshot(0.0)
+
+
+func _exit_tree() -> void:
+	if _missile_sim_ref != null and is_instance_valid(_missile_sim_ref):
+		if _missile_sim_ref.missile_impacted.is_connected(_on_missile_impacted):
+			_missile_sim_ref.missile_impacted.disconnect(_on_missile_impacted)
+	_game_state = null
+	_cmd_mgr = null
+	_interior_mgr = null
+	_ocean_phys = null
+	_audio_mgr = null
+	_atc_ref = null
+	_c295_transport_ref = null
+	_c295_aewc_ref = null
+	_casa212_ref = null
+	_airfield_uav_ref = null
+	_ec225_ref = null
+	_dk1_heli_ref = null
+	_csb8002_ref = null
+	_ssn189_ref = null
+	_surface_fleet_ref = null
+	_missile_sim_ref = null
+	_marine_base_ref = null
+	_friendly_units.clear()
+	_track_pool.clear()
+	_active_tracks_view.clear()
+	_active_missiles_pos.clear()
+	_latest_hq_packet.clear()
+	_defense_status.clear()
+	_snapshot.clear()
+
+
+# ==============================================================================
+# WORLD BINDING & PRE-ALLOCATED POOL SETUP
+# ==============================================================================
+
+func bind_world_systems(
+	atc: AirfieldATCController,
+	c295_transport: Node,
+	c295_aewc: Node,
+	casa212: Node,
+	airfield_uav: Node,
+	ec225: Node,
+	dk1_heli: Node,
+	csb8002: Node,
+	ssn189: Node,
+	surface_fleet: Node,
+	missile_sim: MissileDefenseSimulator,
+	marine_base: Node
+) -> void:
+	if _missile_sim_ref != null and is_instance_valid(_missile_sim_ref):
+		if _missile_sim_ref.missile_impacted.is_connected(_on_missile_impacted):
+			_missile_sim_ref.missile_impacted.disconnect(_on_missile_impacted)
+
+	_atc_ref = atc
+	_c295_transport_ref = c295_transport
+	_c295_aewc_ref = c295_aewc
+	_casa212_ref = casa212
+	_airfield_uav_ref = airfield_uav
+	_ec225_ref = ec225
+	_dk1_heli_ref = dk1_heli
+	_csb8002_ref = csb8002
+	_ssn189_ref = ssn189
+	_surface_fleet_ref = surface_fleet
+	_missile_sim_ref = missile_sim
+	_marine_base_ref = marine_base
+
+	if _missile_sim_ref != null and is_instance_valid(_missile_sim_ref):
+		if not _missile_sim_ref.missile_impacted.is_connected(_on_missile_impacted):
+			_missile_sim_ref.missile_impacted.connect(_on_missile_impacted)
+
+	_refresh_c4isr_snapshot(0.0)
+
+
+func reset_network() -> void:
+	for i: int in range(_track_pool.size()):
+		_clear_track_slot(_track_pool[i])
+	_active_tracks_view.clear()
+	_active_missiles_pos.clear()
+	_track_seq = 0
+	_packet_seq = 1000
+	_hq_packets_sent = 0
+	_uav_tags_count = 0
+	_sam_handoff_count = 0
+	_last_sam_handoff_time = "--:--"
+	_hq_banner_timer = 0.0
+	_organic_timer = ORGANIC_INITIAL_DELAY_SEC
+	_organic_cycle_idx = 0
+	_drill_cycle_idx = 0
+	_reset_latest_hq_packet()
+	_refresh_c4isr_snapshot(0.0)
+
+
+func _init_preallocated_pools() -> void:
+	_friendly_units.clear()
+	var unit_specs: Array[Array] = [
+		["c295m", "C-295M 8901", "C-295M", "AIR", Vector3(90.0, 2.585, -296.0)],
+		["c295_aewc", "C-295 AEW&C 8904", "AEW&C", "AIR", Vector3(142.0, 2.585, -296.0)],
+		["casa212", "CASA-212", "CASA-212", "AIR", Vector3(16.0, 2.57, -294.0)],
+		["uav01", "UAV-01", "UAV-01", "AIR", Vector3(-116.0, 2.52, -274.5)],
+		["ec225", "EC-225", "EC-225", "AIR", Vector3(128.0, 2.66, -266.0)],
+		["vn8618", "VN-8618", "VN-8618", "AIR", Vector3(156.0, 2.66, -266.0)],
+		["csb8002", "CSB 8002", "CSB 8002", "SEA", Vector3(236.5, 0.0, 58.0)],
+		["kilo636", "Kilo 636 HQ-182", "HQ-182", "SUB", Vector3(68.0, 0.0, 16.5)],
+		["hq571", "HQ-571", "HQ-571", "SEA", Vector3(-66.0, 0.0, 560.0)],
+		["hq377", "Molniya 377", "HQ-377", "SEA", Vector3(166.5, 0.0, 52.0)],
+		["hq378", "Molniya 378", "HQ-378", "SEA", Vector3(201.5, 0.0, 52.0)],
+		["hq375", "Molniya 375", "HQ-375", "SEA", Vector3(303.0, 0.0, 58.0)],
+	]
+	for spec: Array in unit_specs:
+		_friendly_units.append({
+			"id": str(spec[0]),
+			"callsign": str(spec[1]),
+			"short_name": str(spec[2]),
+			"domain": str(spec[3]),
+			"pos": spec[4] as Vector3,
+			"alt_m": 0.0,
+			"knots": 0.0,
+			"active": false,
+			"status": "Sẵn sàng",
+			"iff": IFF_FRIENDLY,
+		})
+
+	_track_pool.clear()
+	for i: int in range(MAX_TRACKS):
+		var slot := {
+			"slot_idx": i,
+			"active": false,
+			"detected": false,
+			"id": "",
+			"callsign": "",
+			"type": TRACK_BOGEY_AIR,
+			"domain": "AIR",
+			"iff": IFF_UNKNOWN,
+			"stage": STAGE_DETECTED,
+			"detected_by": "RADAR ĐẢO",
+			"classified_by": "",
+			"pos": Vector3.ZERO,
+			"vel": Vector3.ZERO,
+			"heading_deg": 180.0,
+			"speed_mps": 0.0,
+			"alt_m": 0.0,
+			"range_m": 0.0,
+			"bearing_deg": 0.0,
+			"age_s": 0.0,
+			"ttl_s": 180.0,
+			"auto_relay_t": 0.0,
+			"packet_id": "",
+			"assigned_action": "",
+			"uav_tagged": false,
+			"threat_level": 1,
+			"retreating": false,
+		}
+		_track_pool.append(slot)
+
+	_reset_latest_hq_packet()
+
+	_defense_status = {
+		"elev_s400_nw": 0.0,
+		"elev_s400_ne": 0.0,
+		"elev_bastion": 0.0,
+		"ammo_s400_nw": 8,
+		"ammo_s400_ne": 8,
+		"ammo_bastion": 4,
+		"drone_active": false,
+		"barge_active": false,
+		"s400_locked": false,
+		"bastion_locked": false,
+		"active_missile_count": 0,
+		"active_missiles_pos": _active_missiles_pos,
+		"sam_handoff_count": 0,
+		"last_sam_handoff_time": "--:--",
+	}
+
+	_snapshot = {
+		"timestamp_str": "06:45",
+		"update_seq": 0,
+		"alert_level": 0,
+		"aewc_on_station": false,
+		"aewc_airborne": false,
+		"aewc_pos": Vector3(142.0, 2.585, -296.0),
+		"aewc_alt_m": 0.0,
+		"aewc_link_status": "STANDBY",
+		"sensor_range_m": GROUND_RADAR_RANGE_M,
+		"ground_radar_range_m": GROUND_RADAR_RANGE_M,
+		"aewc_range_advantage": 1.0,
+		"atc_mode": AirfieldATCController.MODE_CIVIL_MILITARY,
+		"atc_mode_short": "DÂN SỰ - QS",
+		"runway_status": "TRỐNG · THÔNG THOÁNG",
+		"friendly_units": _friendly_units,
+		"friendly_air_count": 6,
+		"friendly_sea_count": 6,
+		"active_tracks": _active_tracks_view,
+		"active_track_count": 0,
+		"hostile_count": 0,
+		"unknown_count": 0,
+		"civil_safe_count": 0,
+		"latest_hq_packet": _latest_hq_packet,
+		"hq_packets_sent": 0,
+		"hq_banner_active": false,
+		"uav_tags_count": 0,
+		"defense_status": _defense_status,
+	}
+
+
+func _clear_track_slot(tr: Dictionary) -> void:
+	tr["active"] = false
+	tr["detected"] = false
+	tr["id"] = ""
+	tr["callsign"] = ""
+	tr["type"] = TRACK_BOGEY_AIR
+	tr["domain"] = "AIR"
+	tr["iff"] = IFF_UNKNOWN
+	tr["stage"] = STAGE_DETECTED
+	tr["detected_by"] = "RADAR ĐẢO"
+	tr["classified_by"] = ""
+	tr["pos"] = Vector3.ZERO
+	tr["vel"] = Vector3.ZERO
+	tr["heading_deg"] = 180.0
+	tr["speed_mps"] = 0.0
+	tr["alt_m"] = 0.0
+	tr["range_m"] = 0.0
+	tr["bearing_deg"] = 0.0
+	tr["age_s"] = 0.0
+	tr["ttl_s"] = 180.0
+	tr["auto_relay_t"] = 0.0
+	tr["packet_id"] = ""
+	tr["assigned_action"] = ""
+	tr["uav_tagged"] = false
+	tr["threat_level"] = 1
+	tr["retreating"] = false
+
+
+func _reset_latest_hq_packet() -> void:
+	_latest_hq_packet["has_packet"] = false
+	_latest_hq_packet["packet_id"] = ""
+	_latest_hq_packet["time_str"] = "--:--"
+	_latest_hq_packet["track_id"] = ""
+	_latest_hq_packet["callsign"] = ""
+	_latest_hq_packet["type"] = ""
+	_latest_hq_packet["domain"] = ""
+	_latest_hq_packet["iff"] = IFF_UNKNOWN
+	_latest_hq_packet["stage"] = ""
+	_latest_hq_packet["detected_by"] = ""
+	_latest_hq_packet["pos"] = Vector3.ZERO
+	_latest_hq_packet["alt_m"] = 0.0
+	_latest_hq_packet["heading_deg"] = 0.0
+	_latest_hq_packet["range_m"] = 0.0
+	_latest_hq_packet["bearing_deg"] = 0.0
+	_latest_hq_packet["summary_vi"] = "Chưa có gói tin cảnh báo sớm nào được truyền về HQ."
+	_latest_hq_packet["assigned_action"] = ""
+	_latest_hq_packet["auto_relayed"] = false
+	_latest_hq_packet["uav_tagged"] = false
+
+
+# ==============================================================================
+# MAIN ZERO-ALLOC SIMULATION LOOP (TRACK MOTION @ 60Hz, FUSION SNAPSHOT @ 4Hz)
+# ==============================================================================
+
+func _process(delta: float) -> void:
+	var dt := minf(delta, 0.05)
+	if _hq_banner_timer > 0.0:
+		_hq_banner_timer = maxf(0.0, _hq_banner_timer - dt)
+
+	var in_title := (_game_state != null and bool(_game_state.get("title_screen_open")))
+	if not in_title:
+		_tick_dynamic_tracks(dt)
+		_tick_organic_spawner(dt)
+
+	_snapshot_accum += dt
+	if _snapshot_accum >= SNAPSHOT_INTERVAL_SEC:
+		var step_dt := _snapshot_accum
+		_snapshot_accum = 0.0
+		_refresh_c4isr_snapshot(step_dt)
+
+
+func _tick_dynamic_tracks(dt: float) -> void:
+	var aewc_airborne := _is_aewc_radar_active()
+	var ground_rng := _get_ground_radar_range_m()
+	var aewc_rng := _get_aewc_radar_range_m()
+	var csb_pos := _get_csb8002_xz()
+
+	for i: int in range(_track_pool.size()):
+		var tr: Dictionary = _track_pool[i]
+		if not bool(tr["active"]):
+			continue
+
+		var age_s := float(tr["age_s"]) + dt
+		tr["age_s"] = age_s
+		if age_s >= float(tr["ttl_s"]):
+			_retire_track_cleanly(tr, false)
+			continue
+
+		var pos: Vector3 = tr["pos"] as Vector3
+		var vel: Vector3 = tr["vel"] as Vector3
+		var domain: String = str(tr["domain"])
+		var t_type: String = str(tr["type"])
+		var retreating: bool = bool(tr["retreating"])
+
+		# Keep BOGEY-AIR in northern ADIZ arc & curve gracefully so it doesn't cross straight over island
+		if t_type == TRACK_BOGEY_AIR and not retreating:
+			if pos.z > -760.0 and vel.z > 0.0:
+				vel.z = -absf(vel.z) * 0.55
+				var spd := maxf(float(tr["speed_mps"]), 68.0)
+				vel = Vector3(vel.x, 0.0, vel.z).normalized() * spd
+				tr["vel"] = vel
+		elif domain == "SEA" and not retreating:
+			# Prevent sea bogey from ever entering shallow island reef (< 520m from island center)
+			var dx_i := pos.x - ISLAND_REF_XZ.x
+			var dz_i := pos.z - ISLAND_REF_XZ.y
+			var dist_i := sqrt(dx_i * dx_i + dz_i * dz_i)
+			if dist_i < 540.0 and dist_i > 1.0:
+				var tang := Vector2(-dz_i / dist_i, dx_i / dist_i)
+				var spd_s := maxf(float(tr["speed_mps"]), 10.5)
+				vel = Vector3(tang.x * spd_s, 0.0, tang.y * spd_s)
+				tr["vel"] = vel
+
+		pos += vel * dt
+		if domain == "SEA":
+			pos.y = 0.0
+		tr["pos"] = pos
+
+		var spd_now := vel.length()
+		tr["speed_mps"] = spd_now
+		if spd_now > 0.1:
+			tr["heading_deg"] = fposmod(rad_to_deg(atan2(vel.x, -vel.z)), 360.0)
+		tr["alt_m"] = maxf(pos.y, 0.0)
+
+		var rel_x := pos.x - ISLAND_REF_XZ.x
+		var rel_z := pos.z - ISLAND_REF_XZ.y
+		var rng_m := sqrt(rel_x * rel_x + rel_z * rel_z)
+		tr["range_m"] = rng_m
+		tr["bearing_deg"] = fposmod(rad_to_deg(atan2(rel_x, -rel_z)), 360.0)
+
+		# Retire naturally if flown/sailed far out of Truong Sa C4ISR sector
+		if rng_m > 4900.0:
+			_retire_track_cleanly(tr, false)
+			continue
+
+		# Check CSB 8002 physical close intercept on sea bogey
+		if domain == "SEA" and not retreating and str(tr["assigned_action"]) == "intercept_csb8002":
+			var d_csb := Vector2(pos.x - csb_pos.x, pos.z - csb_pos.y).length()
+			if d_csb <= CSB_INTERCEPT_CLEAR_DIST_M:
+				tr["retreating"] = true
+				var away := Vector2(rel_x, rel_z).normalized()
+				if away.length_squared() < 0.01:
+					away = Vector2(1.0, 0.0)
+				tr["vel"] = Vector3(away.x * 16.0, 0.0, away.y * 16.0)
+				tr["ttl_s"] = age_s + 22.0
+				var cs_name := str(tr["callsign"])
+				c4isr_announced.emit("[C4ISR · CSB 8002] CSB 8002 đã tiếp cận áp sát & xua đuổi thành công %s rời khỏi vùng biển Trường Sa!" % cs_name)
+
+		# Sensor detection check: C-295 AEW&C 8904 detects 2x further (4500m) than Ground Radar (2250m)!
+		if not bool(tr["detected"]):
+			var hit_aewc := aewc_airborne and rng_m <= aewc_rng
+			var hit_ground := rng_m <= ground_rng
+			if hit_aewc or hit_ground:
+				tr["detected"] = true
+				tr["stage"] = STAGE_DETECTED
+				tr["detected_by"] = "C-295 AEW&C 8904 (260m)" if hit_aewc else "RADAR ĐẢO TRƯỜNG SA"
+				_on_track_newly_detected(tr)
+
+
+func _tick_organic_spawner(dt: float) -> void:
+	_organic_timer -= dt
+	if _organic_timer > 0.0:
+		return
+	_organic_timer = _rng.randf_range(ORGANIC_INTERVAL_MIN_SEC, ORGANIC_INTERVAL_MAX_SEC)
+	if _count_active_tracks() >= 3:
+		return
+
+	var scen_idx := _organic_cycle_idx % 3
+	_organic_cycle_idx += 1
+	var scen_type := TRACK_BOGEY_AIR
+	if scen_idx == 1:
+		scen_type = TRACK_CIVIL_UNID
+	elif scen_idx == 2:
+		scen_type = TRACK_BOGEY_SEA
+	_spawn_scenario_track(scen_type, false)
+
+
+func _refresh_c4isr_snapshot(step_dt: float) -> void:
+	_update_seq += 1
+	_resolve_missing_world_refs()
+
+	var clock_str := _get_clock_str()
+	var aewc_on_st := false
+	var aewc_airborne := false
+	var aewc_pos := Vector3(142.0, 2.585, -296.0)
+	var aewc_alt := 0.0
+	var aewc_link := "STANDBY"
+
+	if _c295_aewc_ref != null and is_instance_valid(_c295_aewc_ref):
+		if _c295_aewc_ref.has_method("get_aewc_telemetry"):
+			var tel_v: Variant = _c295_aewc_ref.call("get_aewc_telemetry")
+			if tel_v is Dictionary:
+				var tel := tel_v as Dictionary
+				aewc_on_st = bool(tel.get("on_station", false))
+				aewc_alt = float(tel.get("alt_m", 0.0))
+				aewc_pos = tel.get("pos", aewc_pos) as Vector3
+				aewc_link = str(tel.get("datalink_status", "STANDBY"))
+		if _c295_aewc_ref.has_method("is_airborne"):
+			aewc_airborne = bool(_c295_aewc_ref.call("is_airborne"))
+		else:
+			aewc_airborne = aewc_alt > 12.0
+
+	var ground_rng := _get_ground_radar_range_m()
+	var aewc_rng := _get_aewc_radar_range_m()
+	var eff_rng := aewc_rng if _is_aewc_radar_active() else ground_rng
+
+	# 1. Refresh all 12 friendly forces in-place (zero-alloc)
+	_poll_friendly_units_in_place()
+
+	# 2. Rebuild active detected track view & tick HQ 10s auto-relay when Commander is inside hq_command
+	var commander_in_hq := (
+		_interior_mgr != null
+		and bool(_interior_mgr.get("is_inside_interior"))
+		and str(_interior_mgr.get("current_building_id")) == "hq_command"
+	)
+
+	_active_tracks_view.clear()
+	var hostile_cnt := 0
+	var unknown_cnt := 0
+	var civil_cnt := 0
+	var auto_relay_candidate_id := ""
+
+	for i: int in range(_track_pool.size()):
+		var tr: Dictionary = _track_pool[i]
+		if not bool(tr["active"]) or not bool(tr["detected"]):
+			continue
+		_active_tracks_view.append(tr)
+		var iff_s := str(tr["iff"])
+		if iff_s == IFF_HOSTILE:
+			hostile_cnt += 1
+		elif iff_s == IFF_CIVIL_SAFE:
+			civil_cnt += 1
+		else:
+			unknown_cnt += 1
+
+		var stg := str(tr["stage"])
+		if commander_in_hq and (stg == STAGE_DETECTED or stg == STAGE_CLASSIFIED):
+			var rt := float(tr["auto_relay_t"]) + step_dt
+			tr["auto_relay_t"] = rt
+			if rt >= AUTO_RELAY_HQ_DELAY_SEC and auto_relay_candidate_id.is_empty():
+				auto_relay_candidate_id = str(tr["id"])
+
+	# Auto-relay to HQ after 10s if Commander is standing in hq_command!
+	if not auto_relay_candidate_id.is_empty():
+		_auto_relay_track_to_hq(auto_relay_candidate_id)
+
+	# 3. Poll Defense Simulator & MarineBase readiness in-place
+	_poll_defense_status_in_place()
+
+	# 4. Sync ATC state
+	var atc_mode := AirfieldATCController.MODE_CIVIL_MILITARY
+	var atc_short := "DÂN SỰ - QS"
+	var rwy_status := "TRỐNG · THÔNG THOÁNG"
+	if _atc_ref != null and is_instance_valid(_atc_ref):
+		atc_mode = _atc_ref.airspace_mode
+		atc_short = _atc_ref.get_airspace_mode_short_vi()
+		rwy_status = _atc_ref.get_runway_status_vi()
+
+	# 5. Keep latest HQ packet live position/range synced with its live track if still active
+	if bool(_latest_hq_packet["has_packet"]):
+		var p_tid := str(_latest_hq_packet["track_id"])
+		var ptr := _find_track_by_id(p_tid)
+		if not ptr.is_empty():
+			_latest_hq_packet["pos"] = ptr["pos"]
+			_latest_hq_packet["alt_m"] = ptr["alt_m"]
+			_latest_hq_packet["heading_deg"] = ptr["heading_deg"]
+			_latest_hq_packet["range_m"] = ptr["range_m"]
+			_latest_hq_packet["bearing_deg"] = ptr["bearing_deg"]
+			_latest_hq_packet["iff"] = ptr["iff"]
+			_latest_hq_packet["stage"] = ptr["stage"]
+			_latest_hq_packet["assigned_action"] = ptr["assigned_action"]
+			_latest_hq_packet["uav_tagged"] = ptr["uav_tagged"]
+
+	var alert_lvl := 2 if hostile_cnt > 0 else (1 if unknown_cnt > 0 else 0)
+	var air_cnt := 0
+	var sea_cnt := 0
+	for u: Dictionary in _friendly_units:
+		if str(u["domain"]) == "AIR":
+			air_cnt += 1
+		else:
+			sea_cnt += 1
+
+	_snapshot["timestamp_str"] = clock_str
+	_snapshot["update_seq"] = _update_seq
+	_snapshot["alert_level"] = alert_lvl
+	_snapshot["aewc_on_station"] = aewc_on_st
+	_snapshot["aewc_airborne"] = aewc_airborne
+	_snapshot["aewc_pos"] = aewc_pos
+	_snapshot["aewc_alt_m"] = aewc_alt
+	_snapshot["aewc_link_status"] = aewc_link
+	_snapshot["sensor_range_m"] = eff_rng
+	_snapshot["ground_radar_range_m"] = ground_rng
+	_snapshot["aewc_range_advantage"] = eff_rng / maxf(GROUND_RADAR_RANGE_M, 1.0)
+	_snapshot["atc_mode"] = atc_mode
+	_snapshot["atc_mode_short"] = atc_short
+	_snapshot["runway_status"] = rwy_status
+	_snapshot["friendly_air_count"] = air_cnt
+	_snapshot["friendly_sea_count"] = sea_cnt
+	_snapshot["active_track_count"] = _active_tracks_view.size()
+	_snapshot["hostile_count"] = hostile_cnt
+	_snapshot["unknown_count"] = unknown_cnt
+	_snapshot["civil_safe_count"] = civil_cnt
+	_snapshot["hq_packets_sent"] = _hq_packets_sent
+	_snapshot["hq_banner_active"] = bool(_latest_hq_packet["has_packet"]) and (_hq_banner_timer > 0.0 or _active_tracks_view.size() > 0)
+	_snapshot["uav_tags_count"] = _uav_tags_count
+
+
+# ==============================================================================
+# PUBLIC SINGLE READ SNAPSHOT & TRACK QUERIES
+# ==============================================================================
+
+func get_c4isr_snapshot() -> Dictionary:
+	return _snapshot
+
+
+func get_active_tracks() -> Array[Dictionary]:
+	return _active_tracks_view
+
+
+func get_latest_hq_packet() -> Dictionary:
+	return _latest_hq_packet
+
+
+func get_hq_packets_sent() -> int:
+	return _hq_packets_sent
+
+
+# ==============================================================================
+# 4-STAGE C4ISR PIPELINE: DETECT -> CLASSIFY -> PUSH TO HQ -> APPROVE RESPONSE
+# ==============================================================================
+
+func trigger_adiz_drill(scenario_type: String = "") -> Dictionary:
+	var st := scenario_type.strip_edges().to_upper()
+	if st != TRACK_BOGEY_AIR and st != TRACK_CIVIL_UNID and st != TRACK_BOGEY_SEA:
+		var idx := _drill_cycle_idx % 3
+		_drill_cycle_idx += 1
+		if idx == 0:
+			st = TRACK_BOGEY_AIR
+		elif idx == 1:
+			st = TRACK_BOGEY_SEA
+		else:
+			st = TRACK_CIVIL_UNID
+	var tr := _spawn_scenario_track(st, true)
+	if tr.is_empty():
+		return {"ok": false, "toast": "[C4ISR] Mạng theo dõi đang quá tải mục tiêu."}
+	_refresh_c4isr_snapshot(0.0)
+	var tid := str(tr["id"])
+	var cs := str(tr["callsign"])
+	var rng_i := roundi(float(tr["range_m"]))
+	var brg_i := roundi(float(tr["bearing_deg"]))
+	var det_by := str(tr["detected_by"])
+	var msg := ""
+	if st == TRACK_BOGEY_AIR:
+		msg = "[DIỄN TẬP ADIZ] Phát hiện mục tiêu bay lạ %s (%s) hướng Bắc · Cự ly %dm · Phương vị %03d° · Nguồn: %s!" % [cs, tid, rng_i, brg_i, det_by]
+	elif st == TRACK_CIVIL_UNID:
+		msg = "[DIỄN TẬP IFF] Phát hiện chuyến bay dân sự chưa khai báo IFF %s (%s) · Cự ly %dm · Cần Hầm P5 / ATC xác minh an toàn!" % [cs, tid, rng_i]
+	else:
+		msg = "[DIỄN TẬP BIỂN] Phát hiện tàu vỏ sắt lạ %s (%s) tiếp cận ngoài khơi · Cự ly %dm · Phương vị %03d° · Dùng UAV-01 [T] hoặc CSB 8002 / Bastion-P!" % [cs, tid, rng_i, brg_i]
+	c4isr_announced.emit(msg)
+	return {"ok": true, "track_id": tid, "track": tr, "toast": msg}
+
+
+func classify_track_at_bunker(track_id: String = "", desired_iff: String = "") -> Dictionary:
+	var tr := _resolve_target_track(track_id, true)
+	if tr.is_empty():
+		return {"ok": false, "toast": "[HẦM P5] Hiện chưa có mục tiêu lạ nào cần phân loại IFF."}
+
+	var tid := str(tr["id"])
+	var t_type := str(tr["type"])
+	var next_iff := desired_iff.strip_edges().to_upper()
+	if next_iff.is_empty():
+		next_iff = IFF_CIVIL_SAFE if t_type == TRACK_CIVIL_UNID else IFF_HOSTILE
+
+	tr["iff"] = next_iff
+	tr["classified_by"] = "HẦM P5 C4ISR"
+	if str(tr["stage"]) == STAGE_DETECTED:
+		tr["stage"] = STAGE_CLASSIFIED
+	if next_iff == IFF_CIVIL_SAFE:
+		tr["threat_level"] = 0
+	elif next_iff == IFF_HOSTILE:
+		tr["threat_level"] = 2
+	else:
+		tr["threat_level"] = 1
+
+	track_classified.emit(tid, next_iff)
+	track_updated.emit(tr)
+	_refresh_c4isr_snapshot(0.0)
+
+	var iff_vi := "XANH (DÂN SỰ AN TOÀN)" if next_iff == IFF_CIVIL_SAFE else "ĐỎ (XÂM NHẬP / CẢNH BÁO)"
+	var msg := "[HẦM P5 · PHÂN LOẠI IFF] %s (%s) -> %s. Sẵn sàng truyền gói tin về Sở Chỉ Huy (HQ)!" % [str(tr["callsign"]), tid, iff_vi]
+	return {"ok": true, "track_id": tid, "iff": next_iff, "toast": msg}
+
+
+func verify_civil_track_atc(track_id: String = "") -> Dictionary:
+	var tr: Dictionary = {}
+	if not track_id.is_empty():
+		tr = _find_track_by_id(track_id)
+	if tr.is_empty():
+		for i: int in range(_track_pool.size()):
+			var cand: Dictionary = _track_pool[i]
+			if bool(cand["active"]) and bool(cand["detected"]) and str(cand["type"]) == TRACK_CIVIL_UNID and str(cand["iff"]) != IFF_CIVIL_SAFE:
+				tr = cand
+				break
+	if tr.is_empty():
+		return {"ok": false, "toast": "[ATC 09/27] Không có chuyến bay dân sự chưa khai báo IFF nào đang chờ xác minh."}
+
+	var tid := str(tr["id"])
+	tr["iff"] = IFF_CIVIL_SAFE
+	tr["threat_level"] = 0
+	tr["classified_by"] = "ĐÀI ATC 09/27 & HẦM P5"
+	tr["stage"] = STAGE_ASSIGNED
+	tr["assigned_action"] = "verify_civil_atc"
+	if _game_state != null and _game_state.has_method("add_prestige"):
+		_game_state.call("add_prestige", 2.0)
+
+	track_classified.emit(tid, IFF_CIVIL_SAFE)
+	track_updated.emit(tr)
+	_refresh_c4isr_snapshot(0.0)
+
+	var msg := "[ATC 09/27 · XÁC MINH IFF] %s (%s) đã xác thực mã đáp -> XANH (DÂN SỰ AN TOÀN)! Khóa an toàn S-400 chống bắn nhầm (+2 Uy tín)." % [str(tr["callsign"]), tid]
+	c4isr_announced.emit(msg)
+	return {"ok": true, "track_id": tid, "iff": IFF_CIVIL_SAFE, "toast": msg}
+
+
+func push_intel_packet_to_hq(track_id: String = "") -> Dictionary:
+	var tr := _resolve_target_track(track_id, false)
+	var auto_spawned := false
+	if tr.is_empty():
+		# Always deliver a concrete live situation packet if triggered from Bunker P5 console
+		tr = _spawn_scenario_track(TRACK_BOGEY_AIR, true)
+		auto_spawned = true
+
+	if tr.is_empty():
+		return {"ok": false, "packet_id": "", "toast": "[HẦM P5 -> HQ] Không thể tạo gói tin C4ISR."}
+
+	var tid := str(tr["id"])
+	var t_type := str(tr["type"])
+	if str(tr["iff"]) == IFF_UNKNOWN:
+		tr["iff"] = IFF_CIVIL_SAFE if t_type == TRACK_CIVIL_UNID else IFF_HOSTILE
+		tr["threat_level"] = 0 if str(tr["iff"]) == IFF_CIVIL_SAFE else 2
+		if str(tr["classified_by"]).is_empty():
+			tr["classified_by"] = "HẦM P5 C4ISR"
+		track_classified.emit(tid, str(tr["iff"]))
+
+	_packet_seq += 1
+	_hq_packets_sent += 1
+	var pkt_id := "PKT-%04d" % _packet_seq
+	var clock_s := _get_clock_str()
+
+	tr["packet_id"] = pkt_id
+	if str(tr["stage"]) != STAGE_ASSIGNED:
+		tr["stage"] = STAGE_TRANSMITTED
+
+	_write_hq_packet_in_place(pkt_id, clock_s, tr, false)
+	_hq_banner_timer = 180.0
+	_refresh_c4isr_snapshot(0.0)
+
+	var emit_pkt := _latest_hq_packet.duplicate(false)
+	hq_intel_received.emit(emit_pkt)
+	track_updated.emit(tr)
+
+	var extra := " (Tình huống ADIZ mới)" if auto_spawned else ""
+	var toast := "[LINK-T HẦM P5 -> HQ] %s ĐÃ GỬI VỀ HQ! Mục tiêu %s (%s · %dm · %03d°) [%s].%s" % [
+		pkt_id,
+		str(tr["callsign"]),
+		_iff_label_vi(str(tr["iff"])),
+		roundi(float(tr["range_m"])),
+		roundi(float(tr["bearing_deg"])),
+		str(tr["detected_by"]),
+		extra,
+	]
+	return {
+		"ok": true,
+		"packet_id": pkt_id,
+		"track_id": tid,
+		"packet": emit_pkt,
+		"toast": toast,
+	}
+
+
+## Backwards-compatible aliases expected by Wave 4 AEWCBunkerInterior hooks
+func push_c4isr_picture_to_hq() -> Dictionary:
+	return push_intel_packet_to_hq("")
+
+
+func push_to_hq() -> Dictionary:
+	return push_intel_packet_to_hq("")
+
+
+func approve_hq_response(track_id: String, action_type: String) -> Dictionary:
+	_resolve_missing_world_refs()
+	var act := action_type.strip_edges().to_lower()
+	var tr := _find_track_by_id(track_id) if not track_id.is_empty() else {}
+	var msg := ""
+	var ok := false
+
+	match act:
+		"handoff_s400":
+			if tr.is_empty() or str(tr["domain"]) != "AIR":
+				tr = _find_best_track_for_domain("AIR", false)
+			# Protect verified civilian transit aircraft from S-400 fire!
+			if not tr.is_empty() and str(tr["type"]) == TRACK_CIVIL_UNID:
+				if str(tr["iff"]) == IFF_CIVIL_SAFE:
+					msg = "[AN TOÀN IFF] %s đã được xác minh DÂN SỰ AN TOÀN -> Từ chối bàn giao hỏa lực S-400!" % str(tr["callsign"])
+					c4isr_announced.emit(msg)
+					return {"ok": false, "action": act, "toast": msg}
+				else:
+					# Check if another hostile air bogey exists first
+					var air_bogey := _find_best_track_for_type(TRACK_BOGEY_AIR)
+					if not air_bogey.is_empty():
+						tr = air_bogey
+					else:
+						msg = "[CẢNH BÁO IFF] %s có tín hiệu dân sự chưa xác minh -> Hãy xác minh IFF với Đài ATC trước để tránh bắn nhầm!" % str(tr["callsign"])
+						c4isr_announced.emit(msg)
+						return {"ok": false, "action": act, "toast": msg}
+
+			var t_pos := Vector3(180.0, 215.0, -1180.0)
+			var t_hdg := 90.0
+			var t_lbl := "Mục tiêu ADIZ Bắc (C4ISR)"
+			if not tr.is_empty():
+				t_pos = tr["pos"] as Vector3
+				t_hdg = float(tr["heading_deg"])
+				t_lbl = "%s (%s)" % [str(tr["callsign"]), str(tr["id"])]
+				tr["stage"] = STAGE_ASSIGNED
+				tr["assigned_action"] = "handoff_s400"
+				tr["iff"] = IFF_HOSTILE
+				tr["threat_level"] = 2
+
+			if _missile_sim_ref != null and is_instance_valid(_missile_sim_ref):
+				_missile_sim_ref.assign_c4isr_air_target(t_pos, t_hdg, t_lbl)
+				_sam_handoff_count += 1
+				_last_sam_handoff_time = _get_clock_str()
+				ok = true
+				msg = "[HQ -> S-400] Đã bàn giao tọa độ %s cho S-400 TB/ĐB! Nâng bệ phóng 90° & khóa chặt radar 92N6E!" % t_lbl
+			else:
+				msg = "[HQ -> S-400] Hệ thống S-400 chưa sẵn sàng tiếp nhận tham số."
+
+		"handoff_bastion":
+			if tr.is_empty() or str(tr["domain"]) != "SEA":
+				tr = _find_best_track_for_domain("SEA", false)
+			var s_pos := Vector3(880.0, 0.0, -180.0)
+			var s_lbl := "Tàu lạ ngoài khơi (C4ISR)"
+			if not tr.is_empty():
+				s_pos = tr["pos"] as Vector3
+				s_lbl = "%s (%s)" % [str(tr["callsign"]), str(tr["id"])]
+				tr["stage"] = STAGE_ASSIGNED
+				tr["assigned_action"] = "handoff_bastion"
+				tr["iff"] = IFF_HOSTILE
+				tr["threat_level"] = 2
+
+			if _missile_sim_ref != null and is_instance_valid(_missile_sim_ref):
+				_missile_sim_ref.assign_c4isr_sea_target(s_pos, s_lbl)
+				_sam_handoff_count += 1
+				_last_sam_handoff_time = _get_clock_str()
+				ok = true
+				msg = "[HQ -> BASTION-P] Đã bàn giao mục tiêu biển %s cho Bastion-P SE! Nâng bệ K-340P 90° & khóa Monolit-B!" % s_lbl
+			else:
+				msg = "[HQ -> BASTION-P] Hệ thống Bastion-P SE chưa sẵn sàng tiếp nhận tham số."
+
+		"intercept_csb8002":
+			if tr.is_empty() or str(tr["domain"]) != "SEA":
+				tr = _find_best_track_for_domain("SEA", false)
+			var dst_xz := Vector2(760.0, -140.0)
+			var dst_lbl := "Tuần tra ngăn chặn C4ISR"
+			if not tr.is_empty():
+				var p3: Vector3 = tr["pos"] as Vector3
+				dst_xz = Vector2(p3.x, p3.z)
+				dst_lbl = "Ngăn chặn %s" % str(tr["callsign"])
+				tr["stage"] = STAGE_ASSIGNED
+				tr["assigned_action"] = "intercept_csb8002"
+				tr["iff"] = IFF_HOSTILE
+				tr["threat_level"] = 2
+
+			if _ocean_phys != null and _ocean_phys.has_method("clamp_marine_destination"):
+				dst_xz = _ocean_phys.call("clamp_marine_destination", dst_xz, false) as Vector2
+
+			if _game_state != null and _game_state.has_method("set_gps_pin"):
+				_game_state.call("set_gps_pin", dst_lbl, Vector3(dst_xz.x, 2.0, dst_xz.y), "csb")
+
+			if _csb8002_ref != null and is_instance_valid(_csb8002_ref) and _csb8002_ref.has_method("start_gps_autopilot"):
+				_csb8002_ref.call("start_gps_autopilot", dst_xz, dst_lbl)
+				ok = true
+				msg = "[HQ -> CSB 8002] Đã cài GPS & lệnh CSB 8002 xuất kích ngăn chặn tại (%.0f, %.0f)!" % [dst_xz.x, dst_xz.y]
+			elif _cmd_mgr != null and _cmd_mgr.has_method("issue_fleet_order"):
+				_cmd_mgr.call("issue_fleet_order", "csb8002", "intercept")
+				ok = true
+				msg = "[HQ -> CSB 8002] Đã phát lệnh CSB 8002 xuất kích tuần tra ngăn chặn!"
+			else:
+				msg = "[HQ -> CSB 8002] Không tìm thấy Tàu CSB 8002."
+
+		"scramble_aewc":
+			if _c295_aewc_ref != null and is_instance_valid(_c295_aewc_ref):
+				var launched := false
+				if _c295_aewc_ref.has_method("scramble_aewc"):
+					launched = bool(_c295_aewc_ref.call("scramble_aewc"))
+				if _game_state != null and _game_state.has_method("trigger_radar_long_scan"):
+					_game_state.call("trigger_radar_long_scan", 60.0)
+				ok = true
+				if launched:
+					msg = "[HQ -> AEW&C 8904] Lệnh XUẤT KÍCH KHẨN C-295 AEW&C 8904 từ Nhà vòm S2! Mở rộng vùng quét lên 4.500m (2x Radar đảo)!"
+				else:
+					msg = "[HQ -> AEW&C 8904] C-295 AEW&C 8904 đang hoạt động -> Bật quét LINK-T tầm xa cường độ cao 60s!"
+				if not tr.is_empty() and str(tr["stage"]) != STAGE_ASSIGNED:
+					tr["stage"] = STAGE_ASSIGNED
+					tr["assigned_action"] = "scramble_aewc"
+			else:
+				msg = "[HQ -> AEW&C 8904] Chưa kết nối được phi cơ C-295 AEW&C 8904."
+
+		"lockdown_atc":
+			if _atc_ref != null and is_instance_valid(_atc_ref):
+				_atc_ref.set_airspace_mode(AirfieldATCController.MODE_MILITARY_LOCKDOWN)
+				ok = true
+				msg = "[HQ -> ATC 09/27] Đã PHONG TỎA KHÔNG PHẬN QUÂN SỰ! Đình chỉ bay dân sự, ưu tiên tuyệt đối AEW&C & S-400!"
+				if not tr.is_empty() and str(tr["stage"]) != STAGE_ASSIGNED:
+					tr["stage"] = STAGE_ASSIGNED
+					tr["assigned_action"] = "lockdown_atc"
+			else:
+				msg = "[HQ -> ATC 09/27] Không kết nối được Đài ATC."
+
+		"unlock_atc":
+			if _atc_ref != null and is_instance_valid(_atc_ref):
+				_atc_ref.set_airspace_mode(AirfieldATCController.MODE_CIVIL_MILITARY)
+				ok = true
+				msg = "[HQ -> ATC 09/27] Đã MỞ KHÓA KHÔNG PHẬN DÂN SỰ - QUÂN SỰ! Khôi phục đường bay tiếp tế C-295M & VN-8618."
+			else:
+				msg = "[HQ -> ATC 09/27] Không kết nối được Đài ATC."
+
+		"toggle_atc":
+			if _atc_ref != null and is_instance_valid(_atc_ref):
+				var new_mode := _atc_ref.toggle_civil_military_mode()
+				ok = true
+				msg = "[HQ -> ATC 09/27] Đã chuyển chế độ không phận -> %s." % _atc_ref.get_airspace_mode_label_vi(new_mode)
+			else:
+				msg = "[HQ -> ATC 09/27] Không kết nối được Đài ATC."
+
+		"verify_civil_atc":
+			return verify_civil_track_atc(track_id)
+
+		_:
+			return {"ok": false, "action": act, "toast": "[HQ C4ISR] Lệnh không hợp lệ: %s" % action_type}
+
+	if ok:
+		_play_radar_chime()
+		if _game_state != null and _game_state.has_method("add_prestige"):
+			_game_state.call("add_prestige", 1.0)
+	_refresh_c4isr_snapshot(0.0)
+	var out_tid := str(tr.get("id", track_id))
+	hq_response_approved.emit(out_tid, act, msg)
+	c4isr_announced.emit(msg)
+	return {"ok": ok, "track_id": out_tid, "action": act, "toast": msg}
+
+
+func handoff_to_sam_batteries() -> Dictionary:
+	var air_tr := _find_best_track_for_type(TRACK_BOGEY_AIR)
+	var sea_tr := _find_best_track_for_type(TRACK_BOGEY_SEA)
+	var did_any := false
+	var parts: PackedStringArray = PackedStringArray()
+
+	if not air_tr.is_empty():
+		var r_air := approve_hq_response(str(air_tr["id"]), "handoff_s400")
+		if bool(r_air.get("ok", false)):
+			did_any = true
+			parts.append("S-400 khóa %s" % str(air_tr["callsign"]))
+	if not sea_tr.is_empty():
+		var r_sea := approve_hq_response(str(sea_tr["id"]), "handoff_bastion")
+		if bool(r_sea.get("ok", false)):
+			did_any = true
+			parts.append("Bastion-P khóa %s" % str(sea_tr["callsign"]))
+
+	if not did_any and _missile_sim_ref != null and is_instance_valid(_missile_sim_ref):
+		for sid: String in ["s400_nw", "s400_ne", "bastion_se"]:
+			_missile_sim_ref.elevate_site(sid, true)
+		_sam_handoff_count += 1
+		_last_sam_handoff_time = _get_clock_str()
+		did_any = true
+		parts.append("Nâng thẳng bệ phóng S-400 TB/ĐB & Bastion-P 90°")
+
+	_refresh_c4isr_snapshot(0.0)
+	return {
+		"ok": did_any,
+		"summary": " | ".join(parts),
+		"handoff_count": _sam_handoff_count,
+	}
+
+
+# ==============================================================================
+# UAV-01 EO/IR [T] TARGET DESIGNATION & C4ISR UPLINK
+# ==============================================================================
+
+func tag_target_from_uav_eoir(cam_pos: Vector3, cam_forward: Vector3) -> Dictionary:
+	var fwd := cam_forward.normalized()
+	if fwd.length_squared() < 0.01:
+		fwd = Vector3(0.0, -0.35, -0.94).normalized()
+
+	# 1. Search all active dynamic tracks (even slightly beyond ground radar range, since UAV EO/IR sees visually!)
+	var best_tr: Dictionary = {}
+	var best_dot: float = -1.0
+	var closest_any_tr: Dictionary = {}
+	var closest_any_dist: float = INF
+
+	for i: int in range(_track_pool.size()):
+		var tr: Dictionary = _track_pool[i]
+		if not bool(tr["active"]):
+			continue
+		var tpos: Vector3 = tr["pos"] as Vector3
+		var to_t := tpos - cam_pos
+		var d := to_t.length()
+		if d < 10.0 or d > 4200.0:
+			continue
+		if d < closest_any_dist:
+			closest_any_dist = d
+			closest_any_tr = tr
+		var dot_v := fwd.dot(to_t / d)
+		# Prefer target closest to EO/IR crosshair within 38 deg cone (cos 38 deg ~ 0.788)
+		if dot_v >= 0.788 and dot_v > best_dot:
+			best_dot = dot_v
+			best_tr = tr
+
+	# 2. If no track directly inside tight cone, check if any active track is within broad 58-deg forward view
+	if best_tr.is_empty() and not closest_any_tr.is_empty():
+		var to_c := (closest_any_tr["pos"] as Vector3) - cam_pos
+		var d_c := maxf(to_c.length(), 1.0)
+		if fwd.dot(to_c / d_c) >= 0.52:
+			best_tr = closest_any_tr
+
+	# 3. If no dynamic track exists at all, spawn an immediate offshore EO/IR recon target along camera sightline!
+	if best_tr.is_empty() and _count_active_tracks() == 0:
+		var is_sea_aim := fwd.y < -0.04
+		var spawn_pos := Vector3.ZERO
+		if is_sea_aim:
+			var t_hit := clampf((0.0 - cam_pos.y) / minf(fwd.y, -0.08), 320.0, 1450.0)
+			var raw_pt := cam_pos + fwd * t_hit
+			var safe_xz := Vector2(raw_pt.x, raw_pt.z)
+			if _ocean_phys != null and _ocean_phys.has_method("clamp_marine_destination"):
+				safe_xz = _ocean_phys.call("clamp_marine_destination", safe_xz, false) as Vector2
+			if safe_xz.distance_to(ISLAND_REF_XZ) < 560.0:
+				var out_dir := (safe_xz - ISLAND_REF_XZ).normalized()
+				if out_dir.length_squared() < 0.01:
+					out_dir = Vector2(1.0, 0.0)
+				safe_xz = ISLAND_REF_XZ + out_dir * 860.0
+			spawn_pos = Vector3(safe_xz.x, 0.0, safe_xz.y)
+			best_tr = _spawn_scenario_track(TRACK_BOGEY_SEA, true, spawn_pos)
+		else:
+			var horiz := Vector3(fwd.x, 0.0, fwd.z).normalized()
+			if horiz.length_squared() < 0.01:
+				horiz = Vector3(0.0, 0.0, -1.0)
+			spawn_pos = cam_pos + horiz * 1650.0
+			spawn_pos.y = clampf(cam_pos.y + fwd.y * 800.0, 185.0, 250.0)
+			best_tr = _spawn_scenario_track(TRACK_BOGEY_AIR, true, spawn_pos)
+
+	if best_tr.is_empty():
+		var hint := ""
+		if not closest_any_tr.is_empty():
+			var cpos := closest_any_tr["pos"] as Vector3
+			var dir_c := cpos - cam_pos
+			var brg := roundi(fposmod(rad_to_deg(atan2(dir_c.x, -dir_c.z)), 360.0))
+			hint = " Mục tiêu gần nhất %s ở hướng %03d° (cự ly %dm) -> Xoay ống kính EO/IR về hướng đó rồi bấm [T]!" % [
+				str(closest_any_tr["callsign"]), brg, roundi(dir_c.length())
+			]
+		return {
+			"ok": false,
+			"toast": "[UAV-01 EO/IR] Chưa thấy mục tiêu lạ trong tâm ngắm quang học.%s" % hint,
+		}
+
+	# Tag & classify immediately via UAV-01 EO/IR, then uplink PKT-XXXX to Bunker P5 & HQ!
+	var tid := str(best_tr["id"])
+	var t_type := str(best_tr["type"])
+	var iff_res := IFF_CIVIL_SAFE if t_type == TRACK_CIVIL_UNID else IFF_HOSTILE
+	best_tr["detected"] = true
+	best_tr["uav_tagged"] = true
+	best_tr["detected_by"] = "UAV-01 EO/IR"
+	best_tr["classified_by"] = "UAV-01 EO/IR"
+	best_tr["iff"] = iff_res
+	best_tr["threat_level"] = 0 if iff_res == IFF_CIVIL_SAFE else 2
+	if str(best_tr["stage"]) == STAGE_DETECTED:
+		best_tr["stage"] = STAGE_CLASSIFIED
+	_uav_tags_count += 1
+
+	track_classified.emit(tid, iff_res)
+	var push_res := push_intel_packet_to_hq(tid)
+	var pkt_id := str(push_res.get("packet_id", "PKT-1001"))
+
+	if _game_state != null and _game_state.has_method("add_prestige"):
+		_game_state.call("add_prestige", 2.0)
+	_play_radar_chime()
+
+	var p3: Vector3 = best_tr["pos"] as Vector3
+	var msg := "[UAV-01 EO/IR -> HẦM P5 & HQ] Đã đánh dấu IFF %s (%s) tại (%.0f, %.0f) -> Phát gói tin %s về Hầm Cảnh Báo Sớm & Sở Chỉ Huy! (+2 Uy tín)" % [
+		str(best_tr["callsign"]),
+		_iff_label_vi(iff_res),
+		p3.x,
+		p3.z,
+		pkt_id,
+	]
+	return {
+		"ok": true,
+		"track_id": tid,
+		"packet_id": pkt_id,
+		"callsign": str(best_tr["callsign"]),
+		"iff": iff_res,
+		"toast": msg,
+	}
+
+
+# ==============================================================================
+# INTERNAL SCENARIO SPAWNER, AUTO-RELAY & SENSOR POLLING HELPERS
+# ==============================================================================
+
+func _spawn_scenario_track(scenario_type: String, force_detect_now: bool, custom_pos: Vector3 = Vector3.INF) -> Dictionary:
+	var slot := _acquire_free_track_slot()
+	if slot.is_empty():
+		return {}
+
+	_track_seq += 1
+	var tid := "TRK-%02d" % _track_seq
+	var aewc_active := _is_aewc_radar_active()
+	var pos := Vector3.ZERO
+	var vel := Vector3.ZERO
+	var domain := "AIR"
+	var callsign := ""
+	var ttl := 210.0
+
+	match scenario_type:
+		TRACK_BOGEY_AIR:
+			domain = "AIR"
+			callsign = "BOGEY-A%d" % _track_seq
+			ttl = 210.0
+			if custom_pos != Vector3.INF:
+				pos = custom_pos
+				vel = Vector3(-42.0, 0.0, 54.0)
+			else:
+				# Spawn at northern ADIZ perimeter 2200..3500m (AEW&C at 260m detects immediately at 2x ground radar range!)
+				var dist_m := _rng.randf_range(2650.0, 3420.0) if aewc_active else (_rng.randf_range(2200.0, 2240.0) if force_detect_now else _rng.randf_range(2450.0, 3350.0))
+				var az_deg := _rng.randf_range(-44.0, 44.0) # North sector
+				var az_rad := deg_to_rad(az_deg)
+				pos = Vector3(
+					ISLAND_REF_XZ.x + sin(az_rad) * dist_m,
+					_rng.randf_range(195.0, 250.0),
+					ISLAND_REF_XZ.y - cos(az_rad) * dist_m
+				)
+				# Fly inward/oblique crossing northern ADIZ at 72..82 m/s
+				var aim_pt := Vector3(ISLAND_REF_XZ.x - sin(az_rad) * 420.0, pos.y, ISLAND_REF_XZ.y - 820.0)
+				var spd := _rng.randf_range(70.0, 82.0)
+				vel = (aim_pt - pos).normalized() * spd
+		TRACK_CIVIL_UNID:
+			domain = "AIR"
+			callsign = "CIVIL-%02d" % _track_seq
+			ttl = 195.0
+			var side := -1.0 if (_track_seq % 2 == 0) else 1.0
+			var z_corr := ISLAND_REF_XZ.y - _rng.randf_range(1150.0, 1750.0)
+			var x_start := side * _rng.randf_range(1650.0, 2150.0)
+			pos = Vector3(x_start, _rng.randf_range(315.0, 375.0), z_corr) if custom_pos == Vector3.INF else custom_pos
+			var spd_c := _rng.randf_range(72.0, 80.0)
+			vel = Vector3(-side * spd_c, 0.0, _rng.randf_range(-6.0, 6.0))
+		_:
+			scenario_type = TRACK_BOGEY_SEA
+			domain = "SEA"
+			callsign = "BOGEY-S%d" % _track_seq
+			ttl = 240.0
+			if custom_pos != Vector3.INF:
+				pos = Vector3(custom_pos.x, 0.0, custom_pos.z)
+			else:
+				var sea_presets: Array[Vector2] = [
+					Vector2(1180.0, -320.0),
+					Vector2(1020.0, 460.0),
+					Vector2(1140.0, -960.0),
+					Vector2(-1080.0, 380.0),
+				]
+				var base_xz := sea_presets[_track_seq % sea_presets.size()]
+				base_xz += Vector2(_rng.randf_range(-140.0, 140.0), _rng.randf_range(-140.0, 140.0))
+				if _ocean_phys != null and _ocean_phys.has_method("clamp_marine_destination"):
+					base_xz = _ocean_phys.call("clamp_marine_destination", base_xz, false) as Vector2
+				pos = Vector3(base_xz.x, 0.0, base_xz.y)
+			var to_island := Vector2(ISLAND_REF_XZ.x - pos.x, ISLAND_REF_XZ.y - pos.z).normalized()
+			var tang := Vector2(-to_island.y, to_island.x) * (0.45 if (_track_seq % 2 == 0) else -0.45)
+			var sea_dir := (to_island * 0.85 + tang).normalized()
+			var spd_s := _rng.randf_range(10.0, 13.5)
+			vel = Vector3(sea_dir.x * spd_s, 0.0, sea_dir.y * spd_s)
+
+	var rel_x := pos.x - ISLAND_REF_XZ.x
+	var rel_z := pos.z - ISLAND_REF_XZ.y
+	var rng_m := sqrt(rel_x * rel_x + rel_z * rel_z)
+	var brg_deg := fposmod(rad_to_deg(atan2(rel_x, -rel_z)), 360.0)
+	var hdg_deg := fposmod(rad_to_deg(atan2(vel.x, -vel.z)), 360.0)
+
+	var hit_aewc := aewc_active and rng_m <= _get_aewc_radar_range_m()
+	var hit_ground := rng_m <= _get_ground_radar_range_m()
+	var detected_now := force_detect_now or hit_aewc or hit_ground
+
+	slot["active"] = true
+	slot["detected"] = detected_now
+	slot["id"] = tid
+	slot["callsign"] = callsign
+	slot["type"] = scenario_type
+	slot["domain"] = domain
+	slot["iff"] = IFF_UNKNOWN
+	slot["stage"] = STAGE_DETECTED
+	slot["detected_by"] = "C-295 AEW&C 8904 (260m)" if hit_aewc else ("RADAR ĐẢO TRƯỜNG SA" if hit_ground else "CẢNH GIỚI ADIZ")
+	slot["classified_by"] = ""
+	slot["pos"] = pos
+	slot["vel"] = vel
+	slot["heading_deg"] = hdg_deg
+	slot["speed_mps"] = vel.length()
+	slot["alt_m"] = maxf(pos.y, 0.0)
+	slot["range_m"] = rng_m
+	slot["bearing_deg"] = brg_deg
+	slot["age_s"] = 0.0
+	slot["ttl_s"] = ttl
+	slot["auto_relay_t"] = 0.0
+	slot["packet_id"] = ""
+	slot["assigned_action"] = ""
+	slot["uav_tagged"] = false
+	slot["threat_level"] = 2 if scenario_type == TRACK_BOGEY_AIR else 1
+	slot["retreating"] = false
+
+	if detected_now:
+		_on_track_newly_detected(slot)
+	return slot
+
+
+func _on_track_newly_detected(tr: Dictionary) -> void:
+	track_detected.emit(tr)
+	var t_type := str(tr["type"])
+	var det_by := str(tr["detected_by"])
+	var rng_i := roundi(float(tr["range_m"]))
+	var brg_i := roundi(float(tr["bearing_deg"]))
+	var cs := str(tr["callsign"])
+	var in_c4isr_room := (
+		_interior_mgr != null
+		and bool(_interior_mgr.get("is_inside_interior"))
+		and str(_interior_mgr.get("current_building_id")) in ["aewc_bunker", "hq_command", "radar_ops", "commander_office"]
+	)
+	if in_c4isr_room:
+		if t_type == TRACK_BOGEY_AIR:
+			c4isr_announced.emit("[C4ISR · %s] Phát hiện sớm mục tiêu bay ADIZ %s (%dm · %03d°)! Đang chờ Hầm P5 phân loại & truyền về HQ." % [det_by, cs, rng_i, brg_i])
+		elif t_type == TRACK_CIVIL_UNID:
+			c4isr_announced.emit("[C4ISR · %s] Chuyến bay quá cảnh chưa khai báo IFF %s (%dm) -> Cần ATC / Hầm P5 xác minh dân sự!" % [det_by, cs, rng_i])
+		else:
+			c4isr_announced.emit("[C4ISR · %s] Phát hiện tàu vỏ sắt lạ %s ngoài khơi (%dm · %03d°)! Có thể trinh sát UAV-01 [T] hoặc bàn giao CSB 8002 / Bastion-P." % [det_by, cs, rng_i, brg_i])
+
+
+func _auto_relay_track_to_hq(track_id: String) -> void:
+	var tr := _find_track_by_id(track_id)
+	if tr.is_empty():
+		return
+	var t_type := str(tr["type"])
+	if str(tr["iff"]) == IFF_UNKNOWN:
+		tr["iff"] = IFF_CIVIL_SAFE if t_type == TRACK_CIVIL_UNID else IFF_HOSTILE
+		tr["threat_level"] = 0 if str(tr["iff"]) == IFF_CIVIL_SAFE else 2
+		tr["classified_by"] = "TRỰC BAN HẦM P5 (TỰ ĐỘNG)"
+		track_classified.emit(track_id, str(tr["iff"]))
+
+	_packet_seq += 1
+	_hq_packets_sent += 1
+	var pkt_id := "PKT-%04d" % _packet_seq
+	var clock_s := _get_clock_str()
+	tr["packet_id"] = pkt_id
+	tr["stage"] = STAGE_TRANSMITTED
+	tr["auto_relay_t"] = 0.0
+
+	_write_hq_packet_in_place(pkt_id, clock_s, tr, true)
+	_hq_banner_timer = 180.0
+	_play_radar_chime()
+	var emit_pkt := _latest_hq_packet.duplicate(false)
+	hq_intel_received.emit(emit_pkt)
+	track_updated.emit(tr)
+
+
+func _write_hq_packet_in_place(pkt_id: String, clock_s: String, tr: Dictionary, auto_relayed: bool) -> void:
+	var cs := str(tr["callsign"])
+	var iff_s := str(tr["iff"])
+	var rng_i := roundi(float(tr["range_m"]))
+	var brg_i := roundi(float(tr["bearing_deg"]))
+	var alt_i := roundi(float(tr["alt_m"]))
+	var det_by := str(tr["detected_by"])
+	var summary := "%s | %s (%s) | Cự ly %dm · Hướng %03d° · Cao %dm | Nguồn: %s" % [
+		pkt_id, cs, _iff_label_vi(iff_s), rng_i, brg_i, alt_i, det_by
+	]
+	_latest_hq_packet["has_packet"] = true
+	_latest_hq_packet["packet_id"] = pkt_id
+	_latest_hq_packet["time_str"] = clock_s
+	_latest_hq_packet["track_id"] = str(tr["id"])
+	_latest_hq_packet["callsign"] = cs
+	_latest_hq_packet["type"] = str(tr["type"])
+	_latest_hq_packet["domain"] = str(tr["domain"])
+	_latest_hq_packet["iff"] = iff_s
+	_latest_hq_packet["stage"] = str(tr["stage"])
+	_latest_hq_packet["detected_by"] = det_by
+	_latest_hq_packet["pos"] = tr["pos"]
+	_latest_hq_packet["alt_m"] = float(tr["alt_m"])
+	_latest_hq_packet["heading_deg"] = float(tr["heading_deg"])
+	_latest_hq_packet["range_m"] = float(tr["range_m"])
+	_latest_hq_packet["bearing_deg"] = float(tr["bearing_deg"])
+	_latest_hq_packet["summary_vi"] = summary
+	_latest_hq_packet["assigned_action"] = str(tr["assigned_action"])
+	_latest_hq_packet["auto_relayed"] = auto_relayed
+	_latest_hq_packet["uav_tagged"] = bool(tr["uav_tagged"])
+
+
+func _on_missile_impacted(system_type: String, hit_target: bool, _impact_pos: Vector3, _summary: String) -> void:
+	if not hit_target:
+		return
+	var target_action := "handoff_s400" if system_type == "s400" else "handoff_bastion"
+	for i: int in range(_track_pool.size()):
+		var tr: Dictionary = _track_pool[i]
+		if not bool(tr["active"]):
+			continue
+		if str(tr["assigned_action"]) == target_action:
+			var cs := str(tr["callsign"])
+			_retire_track_cleanly(tr, true)
+			c4isr_announced.emit("[C4ISR · XÁC NHẬN TIÊU DIỆT] Mục tiêu %s đã bị đánh chặn gọn -> Khôi phục trạng thái vùng trời/biển an toàn!" % cs)
+			break
+
+
+func _retire_track_cleanly(tr: Dictionary, neutralized: bool) -> void:
+	var tid := str(tr["id"])
+	if neutralized and bool(_latest_hq_packet["has_packet"]) and str(_latest_hq_packet["track_id"]) == tid:
+		_latest_hq_packet["stage"] = STAGE_ASSIGNED
+		_latest_hq_packet["summary_vi"] = "%s | %s ĐÃ XỬ LÝ AN TOÀN!" % [str(_latest_hq_packet["packet_id"]), str(tr["callsign"])]
+	_clear_track_slot(tr)
+
+
+func _acquire_free_track_slot() -> Dictionary:
+	for i: int in range(_track_pool.size()):
+		if not bool(_track_pool[i]["active"]):
+			return _track_pool[i]
+	# Recycle oldest track if all 6 slots full
+	var oldest_idx := 0
+	var max_age := -1.0
+	for i: int in range(_track_pool.size()):
+		var a := float(_track_pool[i]["age_s"])
+		if a > max_age:
+			max_age = a
+			oldest_idx = i
+	_clear_track_slot(_track_pool[oldest_idx])
+	return _track_pool[oldest_idx]
+
+
+func _count_active_tracks() -> int:
+	var cnt := 0
+	for i: int in range(_track_pool.size()):
+		if bool(_track_pool[i]["active"]):
+			cnt += 1
+	return cnt
+
+
+func _find_track_by_id(track_id: String) -> Dictionary:
+	if track_id.is_empty():
+		return {}
+	for i: int in range(_track_pool.size()):
+		var tr: Dictionary = _track_pool[i]
+		if bool(tr["active"]) and str(tr["id"]) == track_id:
+			return tr
+	return {}
+
+
+func _find_best_track_for_type(track_type: String) -> Dictionary:
+	var best: Dictionary = {}
+	var best_rng := INF
+	for i: int in range(_track_pool.size()):
+		var tr: Dictionary = _track_pool[i]
+		if bool(tr["active"]) and bool(tr["detected"]) and str(tr["type"]) == track_type:
+			var r := float(tr["range_m"])
+			if r < best_rng:
+				best_rng = r
+				best = tr
+	return best
+
+
+func _find_best_track_for_domain(domain: String, include_civil_safe: bool) -> Dictionary:
+	var best: Dictionary = {}
+	var best_prio := -1
+	for i: int in range(_track_pool.size()):
+		var tr: Dictionary = _track_pool[i]
+		if not bool(tr["active"]) or not bool(tr["detected"]):
+			continue
+		if str(tr["domain"]) != domain:
+			continue
+		if not include_civil_safe and str(tr["iff"]) == IFF_CIVIL_SAFE:
+			continue
+		var prio := int(tr["threat_level"]) * 10 + (5 if str(tr["stage"]) != STAGE_ASSIGNED else 0)
+		if prio > best_prio:
+			best_prio = prio
+			best = tr
+	return best
+
+
+func _resolve_target_track(track_id: String, prefer_unclassified: bool) -> Dictionary:
+	if not track_id.is_empty():
+		var exact := _find_track_by_id(track_id)
+		if not exact.is_empty():
+			return exact
+	var best: Dictionary = {}
+	var best_score := -1
+	for i: int in range(_track_pool.size()):
+		var tr: Dictionary = _track_pool[i]
+		if not bool(tr["active"]) or not bool(tr["detected"]):
+			continue
+		var score := int(tr["threat_level"]) * 10
+		var stg := str(tr["stage"])
+		if prefer_unclassified and stg == STAGE_DETECTED:
+			score += 50
+		elif stg == STAGE_CLASSIFIED:
+			score += 30
+		elif stg == STAGE_DETECTED:
+			score += 20
+		elif stg == STAGE_TRANSMITTED:
+			score += 10
+		if score > best_score:
+			best_score = score
+			best = tr
+	return best
+
+
+func _poll_friendly_units_in_place() -> void:
+	# 0: C-295M 8901
+	_update_air_unit_from_node(_friendly_units[0], _c295_transport_ref, Vector3(90.0, 2.585, -296.0))
+	# 1: C-295 AEW&C 8904
+	_update_air_unit_from_node(_friendly_units[1], _c295_aewc_ref, Vector3(142.0, 2.585, -296.0))
+	# 2: CASA-212
+	if _casa212_ref != null and is_instance_valid(_casa212_ref):
+		var c_root: Variant = _casa212_ref.get("_aircraft_root")
+		var cpos := (c_root as Node3D).global_position if (c_root is Node3D and is_instance_valid(c_root)) else (_casa212_ref as Node3D).global_position
+		_friendly_units[2]["pos"] = cpos
+		_friendly_units[2]["alt_m"] = maxf(cpos.y - 2.6, 0.0)
+		_friendly_units[2]["active"] = cpos.y > 8.0
+	# 3: UAV-01
+	if _airfield_uav_ref != null and is_instance_valid(_airfield_uav_ref) and _airfield_uav_ref.has_method("get_uav01_telemetry"):
+		var ut_v: Variant = _airfield_uav_ref.call("get_uav01_telemetry")
+		if ut_v is Dictionary:
+			var ut := ut_v as Dictionary
+			_friendly_units[3]["pos"] = ut.get("pos", Vector3(-116.0, 2.52, -274.5)) as Vector3
+			_friendly_units[3]["alt_m"] = float(ut.get("altitude_m", 0.0))
+			_friendly_units[3]["knots"] = float(ut.get("speed_kmh", 0.0)) * 0.539957
+			_friendly_units[3]["active"] = bool(ut.get("active", false))
+			_friendly_units[3]["status"] = str(ut.get("mode", "STANDBY"))
+	# 4: EC-225
+	if _ec225_ref != null and is_instance_valid(_ec225_ref) and _ec225_ref is Node3D:
+		var ep := (_ec225_ref as Node3D).global_position
+		_friendly_units[4]["pos"] = ep
+		_friendly_units[4]["alt_m"] = maxf(ep.y - 2.66, 0.0)
+		_friendly_units[4]["active"] = ep.y > 8.0
+	# 5: VN-8618
+	if _dk1_heli_ref != null and is_instance_valid(_dk1_heli_ref) and _dk1_heli_ref is Node3D:
+		var vp := (_dk1_heli_ref as Node3D).global_position
+		_friendly_units[5]["pos"] = vp
+		_friendly_units[5]["alt_m"] = maxf(vp.y - 2.66, 0.0)
+		_friendly_units[5]["active"] = bool(_dk1_heli_ref.call("is_airborne")) if _dk1_heli_ref.has_method("is_airborne") else (vp.y > 8.0)
+	# 6: CSB 8002
+	if _csb8002_ref != null and is_instance_valid(_csb8002_ref) and _csb8002_ref is Node3D:
+		var gp := (_csb8002_ref as Node3D).global_position
+		_friendly_units[6]["pos"] = Vector3(gp.x, 0.0, gp.z)
+		_friendly_units[6]["active"] = true
+	# 7: Kilo 636 HQ-182
+	if _ssn189_ref != null and is_instance_valid(_ssn189_ref) and _ssn189_ref is Node3D:
+		var sp := (_ssn189_ref as Node3D).global_position
+		_friendly_units[7]["pos"] = Vector3(sp.x, sp.y, sp.z)
+		_friendly_units[7]["active"] = true
+	elif _game_state != null and _game_state.get("sub_pos") is Vector2:
+		var s2 := _game_state.get("sub_pos") as Vector2
+		_friendly_units[7]["pos"] = Vector3(s2.x, 0.0, s2.y)
+		_friendly_units[7]["active"] = true
+	# 8..11: HQ-571, Molniya 377/378/375
+	if _surface_fleet_ref != null and is_instance_valid(_surface_fleet_ref) and _surface_fleet_ref.has_method("get_fleet_world_positions"):
+		var fp_v: Variant = _surface_fleet_ref.call("get_fleet_world_positions")
+		if fp_v is Dictionary:
+			var fp := fp_v as Dictionary
+			if fp.has("hq561") and fp["hq561"] is Vector2:
+				var p571 := fp["hq561"] as Vector2
+				_friendly_units[8]["pos"] = Vector3(p571.x, 0.0, p571.y)
+				_friendly_units[8]["active"] = true
+			if fp.has("hq377") and fp["hq377"] is Vector2:
+				var p377 := fp["hq377"] as Vector2
+				_friendly_units[9]["pos"] = Vector3(p377.x, 0.0, p377.y)
+				_friendly_units[9]["active"] = true
+			if fp.has("hq378") and fp["hq378"] is Vector2:
+				var p378 := fp["hq378"] as Vector2
+				_friendly_units[10]["pos"] = Vector3(p378.x, 0.0, p378.y)
+				_friendly_units[10]["active"] = true
+			if fp.has("hq375") and fp["hq375"] is Vector2:
+				var p375 := fp["hq375"] as Vector2
+				_friendly_units[11]["pos"] = Vector3(p375.x, 0.0, p375.y)
+				_friendly_units[11]["active"] = true
+
+
+func _update_air_unit_from_node(unit_slot: Dictionary, node: Node, fallback_pos: Vector3) -> void:
+	if node == null or not is_instance_valid(node):
+		unit_slot["pos"] = fallback_pos
+		unit_slot["alt_m"] = 0.0
+		unit_slot["knots"] = 0.0
+		unit_slot["active"] = false
+		return
+	var pos := fallback_pos
+	if node.has_method("get_aircraft_world_pos"):
+		var pv: Variant = node.call("get_aircraft_world_pos")
+		if pv is Vector3:
+			pos = pv as Vector3
+	elif node is Node3D:
+		pos = (node as Node3D).global_position
+	unit_slot["pos"] = pos
+	unit_slot["alt_m"] = maxf(pos.y - 2.6, 0.0)
+	unit_slot["knots"] = float(node.call("get_airspeed_knots")) if node.has_method("get_airspeed_knots") else 0.0
+	unit_slot["active"] = bool(node.call("is_airborne")) if node.has_method("is_airborne") else (pos.y > 10.0)
+	if node.has_method("get_flight_phase"):
+		unit_slot["status"] = str(node.call("get_flight_phase"))
+
+
+func _poll_defense_status_in_place() -> void:
+	_active_missiles_pos.clear()
+	if _missile_sim_ref != null and is_instance_valid(_missile_sim_ref):
+		_defense_status["elev_s400_nw"] = _missile_sim_ref.get_site_elevation_deg("s400_nw")
+		_defense_status["elev_s400_ne"] = _missile_sim_ref.get_site_elevation_deg("s400_ne")
+		_defense_status["elev_bastion"] = _missile_sim_ref.get_site_elevation_deg("bastion_se")
+		_defense_status["ammo_s400_nw"] = _missile_sim_ref.get_site_ammo("s400_nw")
+		_defense_status["ammo_s400_ne"] = _missile_sim_ref.get_site_ammo("s400_ne")
+		_defense_status["ammo_bastion"] = _missile_sim_ref.get_site_ammo("bastion_se")
+		var rsnap := _missile_sim_ref.get_radar_snapshot()
+		_defense_status["drone_active"] = bool(rsnap.get("drone_active", false))
+		_defense_status["barge_active"] = bool(rsnap.get("barge_active", false))
+		_defense_status["s400_locked"] = bool(rsnap.get("s400_locked", false))
+		_defense_status["bastion_locked"] = bool(rsnap.get("bastion_locked", false))
+		var ms_v: Variant = rsnap.get("active_missiles")
+		if ms_v is Array:
+			for mv: Variant in (ms_v as Array):
+				if mv is Dictionary and (mv as Dictionary).has("pos"):
+					_active_missiles_pos.append((mv as Dictionary)["pos"] as Vector3)
+		_defense_status["active_missile_count"] = _active_missiles_pos.size()
+	else:
+		_defense_status["active_missile_count"] = 0
+	_defense_status["sam_handoff_count"] = _sam_handoff_count
+	_defense_status["last_sam_handoff_time"] = _last_sam_handoff_time
+
+
+func _resolve_missing_world_refs() -> void:
+	var tree := get_tree()
+	if tree == null:
+		return
+	if _atc_ref == null or not is_instance_valid(_atc_ref):
+		_atc_ref = tree.get_first_node_in_group("airfield_atc_controller") as AirfieldATCController
+	if _c295_aewc_ref == null or not is_instance_valid(_c295_aewc_ref):
+		_c295_aewc_ref = tree.get_first_node_in_group("c295_aewc")
+	if _airfield_uav_ref == null or not is_instance_valid(_airfield_uav_ref):
+		_airfield_uav_ref = tree.get_first_node_in_group("uav_airfield_system")
+	if _missile_sim_ref == null or not is_instance_valid(_missile_sim_ref):
+		var m := tree.get_first_node_in_group("missile_defense_simulator") as MissileDefenseSimulator
+		if m != null:
+			_missile_sim_ref = m
+			if not _missile_sim_ref.missile_impacted.is_connected(_on_missile_impacted):
+				_missile_sim_ref.missile_impacted.connect(_on_missile_impacted)
+	if _marine_base_ref == null or not is_instance_valid(_marine_base_ref):
+		_marine_base_ref = tree.get_first_node_in_group("marine_base_defense")
+
+
+func _is_aewc_radar_active() -> bool:
+	if _c295_aewc_ref == null or not is_instance_valid(_c295_aewc_ref):
+		return false
+	if _c295_aewc_ref.has_method("is_on_station") and bool(_c295_aewc_ref.call("is_on_station")):
+		return true
+	if _c295_aewc_ref.has_method("is_airborne") and bool(_c295_aewc_ref.call("is_airborne")):
+		return true
+	return false
+
+
+func _get_aewc_radar_range_m() -> float:
+	if not _is_aewc_radar_active():
+		return 0.0
+	if _c295_aewc_ref != null and is_instance_valid(_c295_aewc_ref):
+		if _c295_aewc_ref.has_method("is_on_station") and bool(_c295_aewc_ref.call("is_on_station")):
+			return AEWC_RADAR_RANGE_M
+		if _c295_aewc_ref.has_method("get_aircraft_world_pos"):
+			var p: Vector3 = _c295_aewc_ref.call("get_aircraft_world_pos") as Vector3
+			var alt_f := clampf((p.y - 20.0) / 220.0, 0.25, 1.0)
+			return lerpf(GROUND_RADAR_RANGE_M, AEWC_RADAR_RANGE_M, alt_f)
+	return AEWC_RADAR_RANGE_M
+
+
+func _get_ground_radar_range_m() -> float:
+	if _game_state != null and float(_game_state.get("radar_long_scan_timer")) > 0.0:
+		return GROUND_RADAR_BOOST_RANGE_M
+	return GROUND_RADAR_RANGE_M
+
+
+func _get_csb8002_xz() -> Vector2:
+	if _csb8002_ref != null and is_instance_valid(_csb8002_ref) and _csb8002_ref is Node3D:
+		var gp := (_csb8002_ref as Node3D).global_position
+		return Vector2(gp.x, gp.z)
+	return Vector2(236.5, 58.0)
+
+
+func _get_clock_str() -> String:
+	if _game_state != null and _game_state.has_method("get_time_string"):
+		return str(_game_state.call("get_time_string"))
+	return "06:45"
+
+
+func _play_radar_chime() -> void:
+	if _audio_mgr != null and is_instance_valid(_audio_mgr) and _audio_mgr.has_method("play_radar_lock_tone"):
+		_audio_mgr.call("play_radar_lock_tone")
+
+
+static func _iff_label_vi(iff: String) -> String:
+	match iff:
+		IFF_HOSTILE:
+			return "ĐỎ · MỤC TIÊU LẠ"
+		IFF_CIVIL_SAFE:
+			return "XANH · DÂN SỰ AN TOÀN"
+		IFF_FRIENDLY:
+			return "XANH · LỰC LƯỢNG TA"
+		_:
+			return "VÀNG · CHƯA XÁC MINH IFF"
+
+
+static func stage_label_vi(stage: String) -> String:
+	match stage:
+		STAGE_DETECTED:
+			return "1. PHÁT HIỆN CẢM BIẾN"
+		STAGE_CLASSIFIED:
+			return "2. HẦM P5 ĐÃ PHÂN LOẠI"
+		STAGE_TRANSMITTED:
+			return "3. ĐÃ TRUYỀN VỀ HQ"
+		STAGE_ASSIGNED:
+			return "4. ĐÃ BÀN GIAO TÁC CHIẾN"
+		_:
+			return "TRỰC CẢNH GIỚI"

@@ -97,7 +97,15 @@ const FONT_5X7: Dictionary = {
 	"°": [0x06, 0x09, 0x06, 0x00, 0x00, 0x00, 0x00],
 	"'": [0x04, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00],
 	"\"": [0x0A, 0x0A, 0x00, 0x00, 0x00, 0x00, 0x00],
+	">": [0x10, 0x08, 0x04, 0x02, 0x04, 0x08, 0x10],
+	"<": [0x02, 0x04, 0x08, 0x10, 0x08, 0x04, 0x02],
+	"=": [0x00, 0x00, 0x1F, 0x00, 0x1F, 0x00, 0x00],
+	"#": [0x0A, 0x0A, 0x1F, 0x0A, 0x1F, 0x0A, 0x0A],
+	"_": [0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x1F],
+	"?": [0x0E, 0x11, 0x02, 0x04, 0x04, 0x00, 0x04],
 }
+
+const SANDTABLE_LED_POOL_SIZE: int = 6
 
 var _building_id: String = "hq_command"
 var _building_name: String = "Sảnh Đài Chỉ Huy Trường Sa"
@@ -109,6 +117,8 @@ var _game_state: Node = null
 var _cmd_mgr: Node = null
 var _uav_sys: Node = null
 var _surface_fleet: Node = null
+var _c4isr_net: Node = null
+var _missile_sim: Node = null
 
 var _m_floor_marble: StandardMaterial3D = null
 var _m_floor_border: StandardMaterial3D = null
@@ -154,6 +164,15 @@ var _radar_sweep_rad: float = 0.0
 var _led_blink_t: float = 0.0
 var _pulse_tick: int = 0
 
+## V6.3.1 Live 3D Sandtable LED Marker Pool (6 reusable emissive dots, 1 MultiMesh DC, 0 dynamic lights, 0 alloc!)
+var _sandtable_led_inst: MultiMeshInstance3D = null
+var _sandtable_led_mm: MultiMesh = null
+var _sandtable_led_mat: StandardMaterial3D = null
+var _led_pos_pool: PackedVector3Array = PackedVector3Array()
+var _led_col_pool: PackedColorArray = PackedColorArray()
+var _led_active_pool: PackedByteArray = PackedByteArray()
+var _led_freq_pool: PackedFloat32Array = PackedFloat32Array()
+
 
 func _ready() -> void:
 	_game_state = get_node_or_null("/root/GameState")
@@ -175,10 +194,30 @@ func _ready() -> void:
 
 
 func _exit_tree() -> void:
+	if _mat_left != null:
+		_mat_left.albedo_texture = null
+		_mat_left.emission_texture = null
+	if _mat_center != null:
+		_mat_center.albedo_texture = null
+		_mat_center.emission_texture = null
+	if _mat_right != null:
+		_mat_right.albedo_texture = null
+		_mat_right.emission_texture = null
+	if _sandtable_led_inst != null and is_instance_valid(_sandtable_led_inst):
+		_sandtable_led_inst.multimesh = null
+	_sandtable_led_inst = null
+	_sandtable_led_mm = null
+	_sandtable_led_mat = null
+	_led_pos_pool.clear()
+	_led_col_pool.clear()
+	_led_active_pool.clear()
+	_led_freq_pool.clear()
 	_game_state = null
 	_cmd_mgr = null
 	_uav_sys = null
 	_surface_fleet = null
+	_c4isr_net = null
+	_missile_sim = null
 	_bg_left = null
 	_bg_center = null
 	_bg_right = null
@@ -209,6 +248,9 @@ func _process(delta: float) -> void:
 		_m_server_led_a.emission_energy_multiplier = 2.6 if phase_a else 0.55
 		_m_server_led_b.emission_energy_multiplier = 2.4 if phase_b else 0.45
 
+	# Zero-alloc live pulse for 6 reusable 3D Sandtable LED target dots (1 DC, 0 dynamic lights!)
+	_tick_sandtable_leds()
+
 	_screen_accum += dt
 	if _screen_accum >= SCREEN_UPDATE_INTERVAL:
 		_screen_accum = 0.0
@@ -222,6 +264,10 @@ func _resolve_world_live_refs() -> void:
 		return
 	if _uav_sys == null or not is_instance_valid(_uav_sys):
 		_uav_sys = tree.get_first_node_in_group("uav_airfield_system")
+	if _c4isr_net == null or not is_instance_valid(_c4isr_net):
+		_c4isr_net = tree.get_first_node_in_group("airspace_c4isr_network")
+	if _missile_sim == null or not is_instance_valid(_missile_sim):
+		_missile_sim = tree.get_first_node_in_group("missile_defense_simulator")
 	if _surface_fleet == null or not is_instance_valid(_surface_fleet):
 		var root_sc := tree.current_scene
 		if root_sc != null:
@@ -300,8 +346,14 @@ func trigger_room_interact(action_id: String) -> Dictionary:
 				"portal_target": "commander_office",
 			}
 		"inspect_sandtable":
+			var c4 := _get_c4isr_snapshot()
+			var tr_cnt := int(c4.get("active_track_count", 0))
+			var pkt_v: Variant = c4.get("latest_hq_packet", {})
+			var pkt_s := ""
+			if pkt_v is Dictionary and bool((pkt_v as Dictionary).get("has_packet", false)):
+				pkt_s = " | Gói tin Hầm P5: %s (%s)" % [str((pkt_v as Dictionary).get("packet_id", "")), str((pkt_v as Dictionary).get("callsign", ""))]
 			return {
-				"toast": "Sa bàn 3D Quần đảo Trường Sa: Đảo Trường Sa Lớn, Song Tử Tây, Sinh Tồn, Nam Yết, Nhà Giàn DK1/15 & biên đội CSB 8002 / Kilo 636 HQ-182 / Molniya 375-377-378 / HQ-571.",
+				"toast": "Sa bàn 3D Quần đảo Trường Sa LIVE: LED hiển thị thời gian thực C-295 AEW&C 8904, CSB 8002 & %d mục tiêu ADIZ/biển.%s" % [tr_cnt, pkt_s],
 				"modal": "",
 				"stamina_delta": 0.0,
 				"buff_name": "",
@@ -346,8 +398,8 @@ func trigger_room_interact(action_id: String) -> Dictionary:
 			}
 		"hq_tactical_board":
 			return {
-				"toast": "[SỞ CHỈ HUY] Mở Bảng Chỉ Huy Chiến Thuật Quần Đảo Trường Sa.",
-				"modal": "commander_ops",
+				"toast": "[SỞ CHỈ HUY · LINK-T] Mở Bàn Tác Chiến C4ISR — Gói Tin Cảnh Báo Sớm từ Hầm P5.",
+				"modal": "hq_c4isr_board",
 				"stamina_delta": 0.0,
 				"buff_name": "",
 				"portal_target": "",
@@ -846,6 +898,122 @@ func _build_3d_archipelago_sandtable() -> void:
 	InteriorVisualUtils.add_box(st, Vector3(-1.38, 1.040, 0.46), Vector3(0.10, 0.046, 0.062), m_red, false, false)
 	InteriorVisualUtils.add_box(st, Vector3(0.36, 0.990, 0.56), Vector3(0.13, 0.032, 0.044), WorldBuilderUtils.get_mat("beacon_green"), false, false)
 
+	# 5. Live 3D Sandtable LED Marker Pool (6 reusable emissive dots, 1 MultiMesh DC, 0 dynamic lights, 0 alloc!)
+	_build_sandtable_led_pool(st)
+
+
+func _build_sandtable_led_pool(sandtable_root: Node3D) -> void:
+	_led_pos_pool.resize(SANDTABLE_LED_POOL_SIZE)
+	_led_col_pool.resize(SANDTABLE_LED_POOL_SIZE)
+	_led_active_pool.resize(SANDTABLE_LED_POOL_SIZE)
+	_led_freq_pool.resize(SANDTABLE_LED_POOL_SIZE)
+	for i: int in range(SANDTABLE_LED_POOL_SIZE):
+		_led_pos_pool[i] = Vector3(0.0, 1.08, 0.0)
+		_led_col_pool[i] = Color(0.25, 1.0, 1.0, 1.0)
+		_led_active_pool[i] = 0
+		_led_freq_pool[i] = 3.2
+
+	var led_sphere := SphereMesh.new()
+	led_sphere.radius = 0.046
+	led_sphere.height = 0.092
+	led_sphere.radial_segments = 8
+	led_sphere.rings = 5
+
+	_sandtable_led_mat = StandardMaterial3D.new()
+	_sandtable_led_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_sandtable_led_mat.vertex_color_use_as_albedo = true
+	_sandtable_led_mat.albedo_color = Color.WHITE
+	led_sphere.material = _sandtable_led_mat
+
+	_sandtable_led_mm = MultiMesh.new()
+	_sandtable_led_mm.transform_format = MultiMesh.TRANSFORM_3D
+	_sandtable_led_mm.use_colors = true
+	_sandtable_led_mm.instance_count = SANDTABLE_LED_POOL_SIZE
+	_sandtable_led_mm.mesh = led_sphere
+	for i: int in range(SANDTABLE_LED_POOL_SIZE):
+		_sandtable_led_mm.set_instance_transform(i, Transform3D(Basis.from_scale(Vector3.ZERO), Vector3(0.0, 1.05, 0.0)))
+		_sandtable_led_mm.set_instance_color(i, Color(0.2, 0.9, 1.0, 1.0))
+
+	_sandtable_led_inst = MultiMeshInstance3D.new()
+	_sandtable_led_inst.name = "SandtableLiveLEDMarkers"
+	_sandtable_led_inst.multimesh = _sandtable_led_mm
+	_sandtable_led_inst.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_sandtable_led_inst.set_meta("no_batch", true)
+	sandtable_root.add_child(_sandtable_led_inst)
+
+
+func _world_to_sandtable_local(wx: float, wz: float, alt_m: float, is_air: bool) -> Vector3:
+	# Maps Truong Sa (0, -240) -> (-0.28, ..., +0.12), spanning +-3000m neatly inside 5.84m x 3.34m basin!
+	var sx := clampf(-0.28 + wx * 0.00090, -2.78, 2.78)
+	var sz := clampf(0.12 + (wz + 240.0) * 0.00050, -1.54, 1.54)
+	var sy := (1.13 + clampf(alt_m / 360.0, 0.0, 1.0) * 0.16) if is_air else 1.045
+	return Vector3(sx, sy, sz)
+
+
+func _sync_sandtable_led_targets(c4: Dictionary, csb_pos: Vector2) -> void:
+	if _led_active_pool.size() < SANDTABLE_LED_POOL_SIZE:
+		return
+	for i: int in range(SANDTABLE_LED_POOL_SIZE):
+		_led_active_pool[i] = 0
+
+	# Slot 0: Live C-295 AEW&C 8904 (bright cyan LED hovering at proportional altitude!)
+	var aewc_pos: Vector3 = c4.get("aewc_pos", Vector3(142.0, 2.585, -296.0)) as Vector3
+	var aewc_alt: float = float(c4.get("aewc_alt_m", 0.0))
+	var aewc_air: bool = bool(c4.get("aewc_airborne", false)) or aewc_alt > 6.0
+	_led_pos_pool[0] = _world_to_sandtable_local(aewc_pos.x, aewc_pos.z, aewc_alt, aewc_air)
+	_led_col_pool[0] = Color(0.28, 1.0, 1.0, 1.0) if bool(c4.get("aewc_on_station", false)) else Color(0.26, 0.78, 0.96, 1.0)
+	_led_freq_pool[0] = 3.6 if aewc_air else 1.8
+	_led_active_pool[0] = 1
+
+	# Slot 1: Live CSB 8002 Coast Guard flagship (bright azure-white LED on sea relief!)
+	_led_pos_pool[1] = _world_to_sandtable_local(csb_pos.x, csb_pos.y, 0.0, false)
+	_led_col_pool[1] = Color(0.70, 0.92, 1.0, 1.0)
+	_led_freq_pool[1] = 2.4
+	_led_active_pool[1] = 1
+
+	# Slots 2..5: Up to 4 live C4ISR dynamic tracks (HOSTILE red, UNKNOWN amber, CIVIL_SAFE emerald!)
+	var tracks_v: Variant = c4.get("active_tracks", [])
+	if tracks_v is Array:
+		var tracks := tracks_v as Array
+		var slot_i := 2
+		for ti: int in range(tracks.size()):
+			if slot_i >= SANDTABLE_LED_POOL_SIZE:
+				break
+			var tv: Variant = tracks[ti]
+			if not (tv is Dictionary):
+				continue
+			var tr := tv as Dictionary
+			var tp: Vector3 = tr.get("pos", Vector3.ZERO) as Vector3
+			var dom: String = str(tr.get("domain", "AIR"))
+			var iff_s: String = str(tr.get("iff", "UNKNOWN"))
+			_led_pos_pool[slot_i] = _world_to_sandtable_local(tp.x, tp.z, float(tr.get("alt_m", tp.y)), dom == "AIR")
+			if iff_s == "HOSTILE":
+				_led_col_pool[slot_i] = Color(1.0, 0.20, 0.16, 1.0)
+				_led_freq_pool[slot_i] = 7.5
+			elif iff_s == "CIVIL_SAFE":
+				_led_col_pool[slot_i] = Color(0.22, 1.0, 0.48, 1.0)
+				_led_freq_pool[slot_i] = 2.6
+			else:
+				_led_col_pool[slot_i] = Color(1.0, 0.76, 0.18, 1.0)
+				_led_freq_pool[slot_i] = 5.4
+			_led_active_pool[slot_i] = 1
+			slot_i += 1
+
+
+func _tick_sandtable_leds() -> void:
+	if _sandtable_led_mm == null or _led_active_pool.size() < SANDTABLE_LED_POOL_SIZE:
+		return
+	for i: int in range(SANDTABLE_LED_POOL_SIZE):
+		if _led_active_pool[i] == 0:
+			_sandtable_led_mm.set_instance_transform(i, Transform3D(Basis.from_scale(Vector3.ZERO), Vector3(0.0, 1.05, 0.0)))
+			continue
+		var wave := 0.5 + 0.5 * sin(_led_blink_t * _led_freq_pool[i] + float(i) * 1.1)
+		var sc := 0.80 + wave * 0.58
+		var gain := 0.85 + wave * 1.45
+		var bc := _led_col_pool[i]
+		_sandtable_led_mm.set_instance_transform(i, Transform3D(Basis.from_scale(Vector3(sc, sc, sc)), _led_pos_pool[i]))
+		_sandtable_led_mm.set_instance_color(i, Color(bc.r * gain, bc.g * gain, bc.b * gain, 1.0))
+
 
 # ==============================================================================
 # ZONE 3: SENIOR BRIEFING CHAIRS, 4 WING WORKSTATIONS, WINDOWS & ARTWORK
@@ -1081,7 +1249,7 @@ func _register_hq_activity_slots_and_interactables() -> void:
 	_register_interactable("inspect_sandtable", "[E] Quan sát Sa bàn 3D Quần đảo Trường Sa", Vector3(0.0, 1.05, -0.35), 4.4)
 	_register_interactable("hq_staff_briefing", "[E] Nghe Báo Cáo Tổng Hợp Từ Ban Tham Mưu", Vector3(0.0, 1.15, -2.75), 3.0)
 	_register_interactable("hq_dk1_radio", "[E] Liên Lạc Radio Nhà Giàn DK1/15", Vector3(-8.65, 1.15, 3.10), 3.2)
-	_register_interactable("hq_tactical_board", "[E] Xem Bảng Chỉ Huy Chiến Thuật", Vector3(0.0, 1.35, -5.85), 3.6)
+	_register_interactable("hq_tactical_board", "[E] Bàn Tác Chiến C4ISR (Gói Tin Hầm P5 & Phát Lệnh)", Vector3(0.0, 1.35, -5.85), 3.6)
 
 
 # ==============================================================================
@@ -1193,11 +1361,29 @@ func _world_to_radar_px(wx: float, wz: float) -> Vector2i:
 	return Vector2i(clampi(roundi(px), 24, SCREEN_W - 28), clampi(roundi(py), 44, SCREEN_H - 34))
 
 
+func _get_c4isr_snapshot() -> Dictionary:
+	_resolve_world_live_refs()
+	if _c4isr_net != null and is_instance_valid(_c4isr_net) and _c4isr_net.has_method("get_c4isr_snapshot"):
+		var raw: Variant = _c4isr_net.call("get_c4isr_snapshot")
+		if raw is Dictionary:
+			return raw as Dictionary
+	return {}
+
+
 func _refresh_live_tactical_screens() -> void:
 	if _img_left == null or _img_center == null or _img_right == null:
 		return
 	var snap := _get_live_snapshot()
 	var uav := _get_live_uav_telemetry()
+	var c4 := _get_c4isr_snapshot()
+	var def_st: Dictionary = c4.get("defense_status", {}) as Dictionary if c4.get("defense_status") is Dictionary else {}
+	var latest_pkt: Dictionary = c4.get("latest_hq_packet", {}) as Dictionary if c4.get("latest_hq_packet") is Dictionary else {}
+	var c4_tracks: Array = c4.get("active_tracks", []) as Array if c4.get("active_tracks") is Array else []
+	var c4_banner: bool = bool(c4.get("hq_banner_active", false))
+	var pkt_id: String = str(latest_pkt.get("packet_id", ""))
+	var pkt_callsign: String = str(latest_pkt.get("callsign", ""))
+	var hq_pkts_sent: int = int(c4.get("hq_packets_sent", 0))
+	var atc_short: String = str(c4.get("atc_mode_short", "DÂN SỰ - QS"))
 
 	var clock_str := str(_game_state.call("get_time_string")) if (_game_state != null and _game_state.has_method("get_time_string")) else "06:45"
 	var day_num := int(_game_state.get("day_count")) if _game_state != null else 1
@@ -1222,66 +1408,85 @@ func _refresh_live_tactical_screens() -> void:
 	var hq375_pos: Vector2 = snap.get("hq375_pos", Vector2(303.0, 58.0)) as Vector2
 
 	var casa_pos: Vector3 = snap.get("casa212_pos", Vector3(16.0, 2.57, -294.0)) as Vector3
-	var casa_phase: String = str(snap.get("casa212_phase", "Đậu sân đỗ"))
-	var alert_active: bool = bool(snap.get("alert_active", false))
+	var alert_active: bool = bool(snap.get("alert_active", false)) or int(c4.get("hostile_count", 0)) > 0
 
-	# Defensive reads of Worker B's DK1 Resupply Helicopter keys
 	var dk1_heli_pos: Vector3 = snap.get("dk1_heli_pos", Vector3(156.0, 2.66, -266.0)) as Vector3
-	var dk1_heli_phase: String = str(snap.get("dk1_heli_phase", "parked_island"))
-	var dk1_heli_status: String = str(snap.get("dk1_heli_status", "Đậu Sân Đỗ Tiếp Tế (09:30 / 15:30)"))
 	var dk1_heli_airborne: bool = bool(snap.get("dk1_heli_airborne", false))
 	var dk1_heli_delivered: int = int(snap.get("dk1_heli_supplies_delivered", 0))
+
+	var c295m_pos: Vector3 = snap.get("c295m_pos", Vector3(90.0, 2.585, -296.0)) as Vector3
+	var c295m_air: bool = bool(snap.get("c295m_airborne", false))
+	var aewc_pos: Vector3 = c4.get("aewc_pos", snap.get("c295_aewc_pos", Vector3(142.0, 2.585, -296.0))) as Vector3
+	var aewc_on_st: bool = bool(c4.get("aewc_on_station", snap.get("c295_aewc_on_station", false)))
+	var aewc_air: bool = bool(c4.get("aewc_airborne", snap.get("c295_aewc_airborne", false)))
 
 	var uav_pos: Vector3 = uav.get("pos", Vector3(-116.0, 2.52, -274.5)) as Vector3
 	var uav_active: bool = bool(uav.get("active", false))
 	var uav_alt: int = roundi(float(uav.get("altitude_m", 0.0)))
 
+	# Sync live 3D Sandtable LED markers from C4ISR snapshot (0 alloc!)
+	_sync_sandtable_led_targets(c4, csb_pos)
+
 	# ------------------------------------------------------------------
-	# 1. LEFT SCREEN: HẢI ĐỒ BIÊN ĐỘI THỰC
+	# 1. LEFT SCREEN: HẢI ĐỒ BIÊN ĐỘI THỰC + MỤC TIÊU BIỂN C4ISR
 	# ------------------------------------------------------------------
 	_img_left.blit_rect(_bg_left, Rect2i(0, 0, SCREEN_W, SCREEN_H), Vector2i.ZERO)
-	# Fishing boats near Au Tau SW & offshore
 	for fb: Vector2 in [Vector2(-240.0, -40.0), Vector2(-420.0, 120.0), Vector2(-320.0, 260.0)]:
 		var fpx := _world_to_fleet_px(fb.x, fb.y)
 		_img_left.fill_rect(Rect2i(fpx.x - 2, fpx.y - 2, 5, 5), Color(0.96, 0.86, 0.44, 1.0))
 	_draw_text(_img_left, "TÀU CÁ", 140, 174, 1, Color(0.94, 0.84, 0.46, 1.0))
 
-	# Molniya 1241.8 Squadron (377/378/375)
 	for mp: Vector2 in [hq377_pos, hq378_pos, hq375_pos]:
 		var mpx := _world_to_fleet_px(mp.x, mp.y)
 		_img_left.fill_rect(Rect2i(mpx.x - 2, mpx.y - 2, 5, 5), Color(0.32, 0.96, 0.56, 1.0))
 	var mol_lbl := _world_to_fleet_px(hq378_pos.x, hq378_pos.y)
 	_draw_text(_img_left, "377/378/375", mol_lbl.x + 8, mol_lbl.y - 12, 1, Color(0.42, 0.98, 0.62, 1.0))
 
-	# Kilo 636 HQ-182 Submarine
 	var sub_px := _world_to_fleet_px(sub_pos.x, sub_pos.y)
 	_draw_filled_circle(_img_left, sub_px.x, sub_px.y, 4, Color(0.18, 0.94, 1.0, 1.0))
 	if (_pulse_tick % 2) == 0:
 		_draw_circle_outline(_img_left, sub_px.x, sub_px.y, 8, Color(0.24, 0.96, 1.0, 1.0))
 	_draw_text(_img_left, "HQ-182", sub_px.x - 42, sub_px.y + 8, 1, Color(0.36, 0.96, 1.0, 1.0))
 
-	# CSB 8002 Coast Guard Vessel
 	var csb_px := _world_to_fleet_px(csb_pos.x, csb_pos.y)
 	_img_left.fill_rect(Rect2i(csb_px.x - 4, csb_px.y - 4, 9, 9), Color(0.96, 0.98, 1.0, 1.0))
 	_img_left.fill_rect(Rect2i(csb_px.x - 2, csb_px.y - 2, 5, 5), Color(0.16, 0.52, 0.96, 1.0))
 	_draw_text(_img_left, "CSB 8002", csb_px.x + 8, csb_px.y + 2, 1, Color(0.84, 0.94, 1.0, 1.0))
 
-	# HQ-571 Logistics Transport Ship
 	var hq571_px := _world_to_fleet_px(hq571_pos.x, hq571_pos.y)
 	_img_left.fill_rect(Rect2i(hq571_px.x - 4, hq571_px.y - 3, 9, 7), Color(1.0, 0.62, 0.24, 1.0))
 	_draw_text(_img_left, "HQ-571", hq571_px.x + 8, hq571_px.y - 3, 1, Color(1.0, 0.78, 0.42, 1.0))
+
+	# Plot live C4ISR Sea Targets (BOGEY-SEA) with heading vector
+	for tr_v: Variant in c4_tracks:
+		if not (tr_v is Dictionary):
+			continue
+		var tr := tr_v as Dictionary
+		if str(tr.get("domain", "")) != "SEA":
+			continue
+		var tp: Vector3 = tr.get("pos", Vector3.ZERO) as Vector3
+		var tpx := _world_to_fleet_px(tp.x, tp.z)
+		var iff_s := str(tr.get("iff", "UNKNOWN"))
+		var scol := Color(1.0, 0.28, 0.22, 1.0) if iff_s == "HOSTILE" else Color(1.0, 0.78, 0.22, 1.0)
+		_draw_diamond(_img_left, tpx.x, tpx.y, 5, scol)
+		if (_pulse_tick % 2) == 0:
+			_draw_circle_outline(_img_left, tpx.x, tpx.y, 9, scol)
+		var h_rad := deg_to_rad(float(tr.get("heading_deg", 0.0)))
+		_draw_line(_img_left, tpx.x, tpx.y, tpx.x + roundi(sin(h_rad) * 14.0), tpx.y - roundi(cos(h_rad) * 14.0), scol)
+		_draw_text(_img_left, str(tr.get("callsign", "SEA")).left(9), clampi(tpx.x + 8, 34, SCREEN_W - 84), clampi(tpx.y - 10, 48, SCREEN_H - 40), 1, scol)
 
 	var fleet_bar := "CSB 8002: %s | HQ-571: %s" % [csb_state.left(18), _shorten_hq571_status(hq571_status).left(22)]
 	_draw_text(_img_left, fleet_bar, 12, SCREEN_H - 18, 1, Color(0.76, 0.94, 1.0, 1.0))
 	_tex_left.update(_img_left)
 
 	# ------------------------------------------------------------------
-	# 2. CENTER SCREEN: BẢN ĐỒ TÁC CHIẾN & KHÔNG PHẬN
+	# 2. CENTER SCREEN: BẢN ĐỒ TÁC CHIẾN, KHÔNG PHẬN & LINK-T HẦM P5 -> HQ
 	# ------------------------------------------------------------------
 	_img_center.blit_rect(_bg_center, Rect2i(0, 0, SCREEN_W, SCREEN_H), Vector2i.ZERO)
-	# Sweeping green tactical radar beam (trail + bright leading edge)
 	var rcx := 256
 	var rcy := 154
+	if aewc_on_st:
+		_draw_circle_outline(_img_center, rcx, rcy, 102, Color(0.18, 0.76, 0.94, 1.0))
 	for ti: int in range(4):
 		var a := _radar_sweep_rad - float(ti) * 0.08
 		var ex := rcx + roundi(cos(a) * 116.0)
@@ -1289,61 +1494,118 @@ func _refresh_live_tactical_screens() -> void:
 		var b_col := Color(0.32, 1.0, 0.68, 1.0) if ti == 0 else Color(0.10, 0.48 - float(ti) * 0.08, 0.34, 1.0)
 		_draw_line(_img_center, rcx, rcy, ex, ey, b_col)
 
+	# Live C-295 AEW&C 8904 Track (Cyan Diamond + Pulse Ring)
+	var aewc_px := _world_to_radar_px(aewc_pos.x, aewc_pos.z)
+	var aewc_col := Color(0.30, 0.98, 1.0, 1.0) if (aewc_on_st or aewc_air) else Color(0.42, 0.76, 0.86, 1.0)
+	_draw_diamond(_img_center, aewc_px.x, aewc_px.y, 5, aewc_col)
+	if aewc_on_st and (_pulse_tick % 2) == 0:
+		_draw_circle_outline(_img_center, aewc_px.x, aewc_px.y, 10, Color(0.36, 1.0, 1.0, 1.0))
+	_draw_text(_img_center, "AEW&C", clampi(aewc_px.x + 8, 16, SCREEN_W - 60), clampi(aewc_px.y - 8, 62, SCREEN_H - 42), 1, aewc_col)
+
+	# Live C-295M 8901 Transport Track
+	var c295_px := _world_to_radar_px(c295m_pos.x, c295m_pos.z)
+	var c295_col := Color(0.46, 0.96, 1.0, 1.0) if c295m_air else Color(0.56, 0.78, 0.86, 1.0)
+	_img_center.fill_rect(Rect2i(c295_px.x - 3, c295_px.y - 3, 7, 7), c295_col)
+	_draw_text(_img_center, "C-295M", clampi(c295_px.x + 7, 16, SCREEN_W - 64), clampi(c295_px.y + 5, 62, SCREEN_H - 42), 1, c295_col)
+
 	# Live UAV-01 Track
 	var uav_px := _world_to_radar_px(uav_pos.x, uav_pos.z)
 	var uav_col := Color(0.32, 1.0, 0.56, 1.0) if uav_active else Color(0.58, 0.72, 0.66, 1.0)
-	_draw_filled_circle(_img_center, uav_px.x, uav_px.y, 4, uav_col)
+	_draw_filled_circle(_img_center, uav_px.x, uav_px.y, 3, uav_col)
 	if uav_active:
-		_draw_circle_outline(_img_center, uav_px.x, uav_px.y, 8, uav_col)
-	var uav_lbl := "UAV-01 %dM" % uav_alt if uav_active else "UAV-01 STBY"
-	_draw_text(_img_center, uav_lbl, clampi(uav_px.x - 32, 16, SCREEN_W - 92), clampi(uav_px.y - 16, 44, SCREEN_H - 42), 1, uav_col)
+		_draw_circle_outline(_img_center, uav_px.x, uav_px.y, 7, uav_col)
+	var uav_lbl := "UAV %dM" % uav_alt if uav_active else "UAV STBY"
+	_draw_text(_img_center, uav_lbl, clampi(uav_px.x - 36, 16, SCREEN_W - 88), clampi(uav_px.y - 14, 62, SCREEN_H - 42), 1, uav_col)
 
-	# Live CASA-212 Track
+	# Live CASA-212 & VN-8618 Tracks
 	var casa_px := _world_to_radar_px(casa_pos.x, casa_pos.z)
-	_img_center.fill_rect(Rect2i(casa_px.x - 3, casa_px.y - 3, 7, 7), Color(0.40, 0.90, 1.0, 1.0))
-	_draw_text(_img_center, "CASA-212", clampi(casa_px.x + 8, 16, SCREEN_W - 76), clampi(casa_px.y - 10, 44, SCREEN_H - 42), 1, Color(0.56, 0.94, 1.0, 1.0))
+	_img_center.fill_rect(Rect2i(casa_px.x - 2, casa_px.y - 2, 5, 5), Color(0.40, 0.90, 1.0, 1.0))
+	_draw_text(_img_center, "CASA", clampi(casa_px.x - 32, 16, SCREEN_W - 56), clampi(casa_px.y + 6, 62, SCREEN_H - 42), 1, Color(0.56, 0.94, 1.0, 1.0))
 
-	# Live DK1 Resupply Helicopter VN-8618 (from Worker B keys!)
 	var heli_px := _world_to_radar_px(dk1_heli_pos.x, dk1_heli_pos.z)
 	var heli_col := Color(1.0, 0.86, 0.24, 1.0) if dk1_heli_airborne else Color(0.86, 0.72, 0.34, 1.0)
-	_draw_filled_circle(_img_center, heli_px.x, heli_px.y, 4, heli_col)
-	if dk1_heli_airborne and (_pulse_tick % 2) == 0:
-		_draw_circle_outline(_img_center, heli_px.x, heli_px.y, 9, Color(1.0, 0.92, 0.38, 1.0))
-	_draw_text(_img_center, "VN-8618", clampi(heli_px.x + 8, 16, SCREEN_W - 68), clampi(heli_px.y + 4, 44, SCREEN_H - 42), 1, heli_col)
+	_draw_filled_circle(_img_center, heli_px.x, heli_px.y, 3, heli_col)
+	_draw_text(_img_center, "VN-8618", clampi(heli_px.x + 7, 16, SCREEN_W - 68), clampi(heli_px.y + 4, 62, SCREEN_H - 42), 1, heli_col)
 
-	# Alert Status Banner
-	if alert_active:
+	# Live C4ISR ADIZ & Sea Intruder Tracks (Yellow UNKNOWN / Red HOSTILE / Green CIVIL_SAFE + Heading Vector!)
+	for tr_v: Variant in c4_tracks:
+		if not (tr_v is Dictionary):
+			continue
+		var tr := tr_v as Dictionary
+		var tp: Vector3 = tr.get("pos", Vector3.ZERO) as Vector3
+		var tpx := _world_to_radar_px(tp.x, tp.z)
+		var iff_s := str(tr.get("iff", "UNKNOWN"))
+		var tcol := Color(1.0, 0.24, 0.20, 1.0) if iff_s == "HOSTILE" else (Color(0.28, 1.0, 0.56, 1.0) if iff_s == "CIVIL_SAFE" else Color(1.0, 0.80, 0.20, 1.0))
+		_draw_diamond(_img_center, tpx.x, tpx.y, 5, tcol)
+		if iff_s != "CIVIL_SAFE" and (_pulse_tick % 2) == 0:
+			_draw_circle_outline(_img_center, tpx.x, tpx.y, 9, tcol)
+		var h_rad := deg_to_rad(float(tr.get("heading_deg", 180.0)))
+		_draw_line(_img_center, tpx.x, tpx.y, tpx.x + roundi(sin(h_rad) * 16.0), tpx.y - roundi(cos(h_rad) * 16.0), tcol)
+		var tag_txt := str(tr.get("callsign", "TRK")).left(9)
+		_draw_text(_img_center, tag_txt, clampi(tpx.x + 8, 16, SCREEN_W - 72), clampi(tpx.y - 6, 64, SCREEN_H - 42), 1, tcol)
+
+	# Live Flying Missiles (S-400 48N6E3 / Bastion-P P-800 Oniks!)
+	var ms_list_v: Variant = def_st.get("active_missiles_pos", [])
+	var ms_cnt := 0
+	if ms_list_v is Array:
+		var ms_list := ms_list_v as Array
+		ms_cnt = ms_list.size()
+		for mp_v: Variant in ms_list:
+			if mp_v is Vector3:
+				var mp3 := mp_v as Vector3
+				var mpx := _world_to_radar_px(mp3.x, mp3.z)
+				_draw_filled_circle(_img_center, mpx.x, mpx.y, 3, Color(1.0, 0.94, 0.36, 1.0))
+				_draw_circle_outline(_img_center, mpx.x, mpx.y, 6, Color(1.0, 0.44, 0.16, 1.0))
+				_draw_text(_img_center, "MSL", clampi(mpx.x + 7, 16, SCREEN_W - 44), clampi(mpx.y - 4, 64, SCREEN_H - 42), 1, Color(1.0, 0.82, 0.32, 1.0))
+
+	# Prominent LINK-T Early Warning Bunker -> HQ Banner!
+	if c4_banner and not pkt_id.is_empty():
 		var flash := (_pulse_tick % 2) == 0
-		_img_center.fill_rect(Rect2i(14, 42, 188, 22), Color(0.78, 0.12, 0.12, 1.0) if flash else Color(0.48, 0.08, 0.08, 1.0))
-		_draw_text(_img_center, "BÁO ĐỘNG SSCĐ CẤP 1!", 22, 49, 1, Color(1.0, 0.96, 0.68, 1.0))
+		var b_bg := Color(0.68, 0.14, 0.10, 1.0) if (alert_active and flash) else Color(0.08, 0.34, 0.44, 1.0)
+		var b_fg := Color(1.0, 0.96, 0.62, 1.0) if alert_active else Color(0.56, 1.0, 0.92, 1.0)
+		_img_center.fill_rect(Rect2i(8, 38, SCREEN_W - 16, 20), b_bg)
+		_draw_rect_outline(_img_center, 8, 38, SCREEN_W - 16, 20, b_fg)
+		_draw_text(_img_center, "[LINK-T HẦM CẢNH BÁO SỚM -> HQ: ĐÃ NHẬN GÓI TIN]", 16, 44, 1, b_fg)
+		_draw_text(_img_center, pkt_id, 446, 44, 1, Color(1.0, 0.92, 0.34, 1.0))
+	elif alert_active:
+		var flash2 := (_pulse_tick % 2) == 0
+		_img_center.fill_rect(Rect2i(14, 40, 210, 20), Color(0.78, 0.12, 0.12, 1.0) if flash2 else Color(0.48, 0.08, 0.08, 1.0))
+		_draw_text(_img_center, "BÁO ĐỘNG SSCĐ CẤP 1!", 22, 46, 1, Color(1.0, 0.96, 0.68, 1.0))
 	else:
-		_img_center.fill_rect(Rect2i(14, 42, 178, 22), Color(0.08, 0.34, 0.20, 1.0))
-		_draw_text(_img_center, "SSCĐ CẤP 1: AN TOÀN", 22, 49, 1, Color(0.46, 1.0, 0.68, 1.0))
+		_img_center.fill_rect(Rect2i(14, 40, 252, 20), Color(0.06, 0.28, 0.22, 1.0))
+		_draw_text(_img_center, "LINK-T HẦM P5 -> HQ: TRỰC CẢNH GIỚI", 22, 46, 1, Color(0.48, 1.0, 0.78, 1.0))
 
-	var air_bar := "CASA: %s | VN-8618: %s" % [casa_phase.left(14), dk1_heli_phase.to_upper().left(16)]
-	_draw_text(_img_center, air_bar, 12, SCREEN_H - 18, 1, Color(0.74, 0.96, 0.84, 1.0))
+	# Live Launcher Readiness & Active Missiles Footer
+	var s400_nw_el := roundi(float(def_st.get("elev_s400_nw", 0.0)))
+	var s400_ne_el := roundi(float(def_st.get("elev_s400_ne", 0.0)))
+	var bast_el := roundi(float(def_st.get("elev_bastion", 0.0)))
+	var s400_max_el := maxi(s400_nw_el, s400_ne_el)
+	var msl_tag := " | BAY: %d QUẢ!" % ms_cnt if ms_cnt > 0 else ""
+	var air_bar := "S-400:%d° BASTION:%d° | MỤC TIÊU:%d | ATC:%s%s" % [s400_max_el, bast_el, c4_tracks.size(), atc_short.left(11), msl_tag]
+	_draw_text(_img_center, air_bar, 10, SCREEN_H - 18, 1, Color(1.0, 0.88, 0.38, 1.0) if ms_cnt > 0 else Color(0.74, 0.96, 0.84, 1.0))
 	_tex_center.update(_img_center)
 
 	# ------------------------------------------------------------------
-	# 3. RIGHT SCREEN: THÔNG TIN ĐẢO & QUÂN DÂN ([M11] Enlarged crisp 2x text!)
+	# 3. RIGHT SCREEN: THÔNG TIN ĐẢO, QUÂN DÂN & TRẠNG THÁI C4ISR HQ
 	# ------------------------------------------------------------------
 	_img_right.blit_rect(_bg_right, Rect2i(0, 0, SCREEN_W, SCREEN_H), Vector2i.ZERO)
 	_draw_text(_img_right, "GIỜ %s | NGÀY %d" % [clock_str, day_num], 16, 46, 2, Color(0.46, 0.96, 1.0, 1.0))
 	_draw_text(_img_right, "%s · GIÓ %.0fM/S · SÓNG %.1fM" % [weather_vi.left(14), wind_mps, wave_m], 16, 74, 2, Color(0.90, 0.96, 1.0, 1.0))
 
 	var sscd_col := Color(1.0, 0.36, 0.30, 1.0) if alert_active else Color(0.36, 1.0, 0.58, 1.0)
-	_draw_text(_img_right, "SSCĐ: 100% · 3 TRẬN ĐỊA · 6 HQ", 16, 104, 2, sscd_col)
-	_draw_text(_img_right, "DK1/15: AN TOÀN · 5 CHIẾN SĨ", 16, 132, 2, Color(1.0, 0.86, 0.40, 1.0))
+	var c4_line := "LINK-T: %s (%s)" % [pkt_id, pkt_callsign.left(10)] if not pkt_id.is_empty() else "SSCĐ: 100% · LINK-T TRỰC 24/7"
+	_draw_text(_img_right, c4_line, 16, 104, 2, Color(1.0, 0.88, 0.34, 1.0) if not pkt_id.is_empty() else sscd_col)
+	_draw_text(_img_right, "MỤC TIÊU: %d · GÓI TIN HQ: %d" % [c4_tracks.size(), hq_pkts_sent], 16, 132, 2, Color(0.48, 0.98, 0.84, 1.0))
 
-	_draw_text(_img_right, "VN-8618: %d CHUYẾN TIẾP TẾ DK1" % dk1_heli_delivered, 16, 160, 2, Color(1.0, 0.88, 0.42, 1.0))
-	_draw_text(_img_right, "CSB 8002 · KILO 182 · HQ-571", 16, 188, 2, Color(0.72, 0.94, 1.0, 1.0))
+	_draw_text(_img_right, "S-400:%d° · BASTION:%d° · DK1 OK" % [s400_max_el, bast_el], 16, 160, 2, Color(1.0, 0.84, 0.38, 1.0))
+	_draw_text(_img_right, "AEW&C · C295M · CSB8002 · HQ182", 16, 188, 2, Color(0.72, 0.94, 1.0, 1.0))
 
-	_draw_text(_img_right, "CHỢ ĐẢO 06H30 · BỆNH XÁ 24/7", 16, 218, 2, Color(0.72, 0.98, 0.78, 1.0))
+	_draw_text(_img_right, "VN-8618: %d CHUYẾN · ATC: %s" % [dk1_heli_delivered, atc_short.left(10)], 16, 218, 2, Color(0.72, 0.98, 0.78, 1.0))
 
-	# Live telemetry activity equalizer bar along bottom strip
 	for bi: int in range(28):
 		var bar_h := 5 + int(absf(sin(float(_pulse_tick) * 0.65 + float(bi) * 0.45)) * 18.0)
-		_img_right.fill_rect(Rect2i(18 + bi * 17, SCREEN_H - 8 - bar_h, 11, bar_h), Color(0.16, 0.78, 0.94, 1.0))
+		var bar_c := Color(1.0, 0.42, 0.24, 1.0) if alert_active else Color(0.16, 0.78, 0.94, 1.0)
+		_img_right.fill_rect(Rect2i(18 + bi * 17, SCREEN_H - 8 - bar_h, 11, bar_h), bar_c)
 	_tex_right.update(_img_right)
 
 
@@ -1582,3 +1844,10 @@ static func _draw_filled_circle(img: Image, cx: int, cy: int, r: int, col: Color
 		for dx: int in range(-r, r + 1):
 			if dx * dx + dy * dy <= r2:
 				_put_px(img, cx + dx, cy + dy, col)
+
+
+static func _draw_diamond(img: Image, cx: int, cy: int, r: int, col: Color) -> void:
+	for dy: int in range(-r, r + 1):
+		var span := r - absi(dy)
+		for dx: int in range(-span, span + 1):
+			_put_px(img, cx + dx, cy + dy, col)

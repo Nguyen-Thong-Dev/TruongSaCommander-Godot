@@ -15,16 +15,19 @@ signal camera_mode_selected(mode_id: String)
 signal zoom_selected(zoom_mult: float)
 signal flight_mode_selected(mode_id: String)
 signal photo_requested
+signal tag_target_requested
 signal exit_uav_pressed
 signal touch_flight_input(move_xy: Vector2, vertical_input: float, look_delta_px: Vector2)
 
 
 class UAVReticleControl extends Control:
 	var cam_mode: String = "tpp" # "tpp" | "eo" | "ir"
+	var hud_mode: String = "uav" # "uav" | "drone"
 	var zoom_mult: float = 1.0
 	var alt_m: float = 65.0
 	var spd_kt: float = 0.0
 	var pitch_deg: float = 0.0
+	var tag_banner: String = ""
 
 	func _init() -> void:
 		mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -73,6 +76,10 @@ class UAVReticleControl extends Control:
 			if font != null:
 				var sensor_tag := "IR-FLIR · %.0fx" % zoom_mult if is_ir else "EO-OPT · %.0fx" % zoom_mult
 				draw_string(font, c + Vector2(-bw + 6.0, -bh + 16.0), sensor_tag, HORIZONTAL_ALIGNMENT_LEFT, 140.0, 12, ret_col)
+				if hud_mode == "uav":
+					var b_txt := tag_banner if not tag_banner.is_empty() else "[T] ĐÁNH DẤU & TRUYỀN MỤC TIÊU -> HẦM/HQ"
+					var b_col := Color(0.42, 1.0, 0.68, 0.94) if not tag_banner.is_empty() else Color(1.0, 0.90, 0.44, 0.86)
+					draw_string(font, c + Vector2(-bw + 6.0, bh - 6.0), b_txt, HORIZONTAL_ALIGNMENT_LEFT, bw * 2.0 - 12.0, 11, b_col)
 
 
 const STICK_DEADZONE: float = 0.08
@@ -108,6 +115,7 @@ var _right_rails_hb: HBoxContainer = null
 var _alt_vb: VBoxContainer = null
 var _btn_alt_up: Button = null
 var _btn_alt_down: Button = null
+var _btn_tag_target: Button = null
 var _zoom_vb: VBoxContainer = null
 
 var _bot_hb: HBoxContainer = null
@@ -388,21 +396,27 @@ func _build_ui() -> void:
 	_alt_vb = VBoxContainer.new()
 	_alt_vb.name = "AltitudeRail"
 	_alt_vb.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	_alt_vb.add_theme_constant_override("separation", 10)
+	_alt_vb.add_theme_constant_override("separation", 6)
 	_alt_vb.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_right_rails_hb.add_child(_alt_vb)
 
-	_btn_alt_up = _make_btn("+ALT", Vector2(72, 52), _style_btn, Color(0.68, 1.0, 0.90), "arrow_up", Color(0.42, 0.98, 0.82))
+	_btn_alt_up = _make_btn("+ALT", Vector2(74, 48), _style_btn, Color(0.68, 1.0, 0.90), "arrow_up", Color(0.42, 0.98, 0.82))
 	_btn_alt_up.name = "BtnAltUp"
 	_btn_alt_up.button_down.connect(_on_alt_up_down)
 	_btn_alt_up.button_up.connect(_on_alt_up_up)
 	_alt_vb.add_child(_btn_alt_up)
 
-	_btn_alt_down = _make_btn("-ALT", Vector2(72, 52), _style_btn, Color(1.0, 0.92, 0.66), "arrow_down", Color(1.0, 0.84, 0.42))
+	_btn_alt_down = _make_btn("-ALT", Vector2(74, 48), _style_btn, Color(1.0, 0.92, 0.66), "arrow_down", Color(1.0, 0.84, 0.42))
 	_btn_alt_down.name = "BtnAltDown"
 	_btn_alt_down.button_down.connect(_on_alt_down_down)
 	_btn_alt_down.button_up.connect(_on_alt_down_up)
 	_alt_vb.add_child(_btn_alt_down)
+
+	_btn_tag_target = _make_btn("[T] Gửi HQ", Vector2(74, 48), _style_gold, Color(1.0, 0.96, 0.72), "radar", Color(1.0, 0.84, 0.30))
+	_btn_tag_target.name = "BtnUAVTagTarget"
+	_btn_tag_target.tooltip_text = "[T] Đánh Dấu & Truyền Mục Tiêu Về Hầm P5 / HQ"
+	_btn_tag_target.pressed.connect(func() -> void: tag_target_requested.emit())
+	_alt_vb.add_child(_btn_tag_target)
 
 	_zoom_vb = VBoxContainer.new()
 	_zoom_vb.name = "ZoomRail"
@@ -503,6 +517,11 @@ func _rebuild_flight_mode_buttons(hud_mode: String) -> void:
 
 	if _ico_callsign != null:
 		_ico_callsign.texture = UIIcons.get_icon("drone" if _hud_mode == "drone" else "uav", Color(0.34, 0.98, 0.76))
+
+	if _btn_tag_target != null:
+		_btn_tag_target.visible = (_hud_mode == "uav")
+	if _reticle != null:
+		_reticle.hud_mode = _hud_mode
 
 	_apply_responsive_bottom_labels()
 
@@ -710,10 +729,12 @@ func update_telemetry(data: Dictionary) -> void:
 		_status_pill.visible = not status_txt.is_empty()
 	if _reticle != null:
 		_reticle.cam_mode = _cur_cam_mode
+		_reticle.hud_mode = _hud_mode
 		_reticle.zoom_mult = _cur_zoom
 		_reticle.alt_m = alt
 		_reticle.spd_kt = spd_kt
 		_reticle.pitch_deg = float(data.get("pitch_deg", 0.0))
+		_reticle.tag_banner = str(data.get("tag_status", ""))
 		_reticle.queue_redraw()
 	_refresh_button_highlights()
 
@@ -804,7 +825,7 @@ func _update_stick_from_pos(pos: Vector2) -> void:
 
 
 func _is_point_over_interactive_ui(pos: Vector2) -> bool:
-	for ctrl: Control in [_btn_photo, _btn_exit, _btn_alt_up, _btn_alt_down]:
+	for ctrl: Control in [_btn_photo, _btn_exit, _btn_alt_up, _btn_alt_down, _btn_tag_target]:
 		if ctrl != null and ctrl.is_visible_in_tree() and ctrl.get_global_rect().has_point(pos):
 			return true
 	for b_v in _zoom_btns.values():

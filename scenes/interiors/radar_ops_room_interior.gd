@@ -22,6 +22,7 @@ var _activity_slots: Array[Dictionary] = []
 var _interactables: Array[Dictionary] = []
 
 var _game_state: Node = null
+var _c4isr_net_ref: Node = null
 var _ppi_viewports: Array[SubViewport] = []
 var _ppi_canvases: Array[Control] = []
 var _pulse_ring_mat: StandardMaterial3D = null
@@ -51,6 +52,8 @@ class PPIRadarCanvas extends Control:
 	var sub_pos: Vector2 = Vector2(68.0, 18.0)
 	var aux_pos: Vector2 = Vector2(106.0, -16.5)
 	var clock_str: String = "06:45"
+	var c4isr_tracks: Array = []
+	var c4isr_pkt_id: String = ""
 
 	func _draw() -> void:
 		var font := ThemeDB.fallback_font
@@ -108,7 +111,6 @@ class PPIRadarCanvas extends Control:
 			[cq_ofs, "CQ-01", Color(0.38, 1.0, 0.56)],
 			[Vector2(max_r * 0.68, max_r * 0.56), "DK1/15", Color(1.0, 0.84, 0.24)],
 			[Vector2(cos(sweep_rad * 0.25 + 1.2) * max_r * 0.52, sin(sweep_rad * 0.25 + 1.2) * max_r * 0.52), "HQ-377", primary],
-			[Vector2(-max_r * 0.48, -max_r * 0.36), "TRK-04", Color(1.0, 0.44, 0.32) if mode_index == 1 else primary],
 		]
 		for b in blips:
 			var ofs: Vector2 = b[0]
@@ -120,11 +122,27 @@ class PPIRadarCanvas extends Control:
 			draw_arc(bp, 8.0, 0.0, TAU, 12, Color(bcol.r, bcol.g, bcol.b, 0.72), 1.2)
 			draw_string(font, bp + Vector2(8, 4), str(b[1]), HORIZONTAL_ALIGNMENT_LEFT, -1, 10, bcol)
 
+		# Live C4ISR dynamic air/sea contacts from AirspaceC4ISRNetwork
+		for tr_v: Variant in c4isr_tracks:
+			if not (tr_v is Dictionary):
+				continue
+			var tr := tr_v as Dictionary
+			var tp: Vector3 = tr.get("pos", Vector3.ZERO) as Vector3
+			var tofs := Vector2(tp.x, tp.z + 240.0) * (max_r / 3400.0)
+			if tofs.length() > max_r * 0.90:
+				tofs = tofs.normalized() * (max_r * 0.90)
+			var tbp := center + tofs
+			var iff_s := str(tr.get("iff", "UNKNOWN"))
+			var tcol := Color(1.0, 0.28, 0.22) if iff_s == "HOSTILE" else (Color(0.30, 1.0, 0.56) if iff_s == "CIVIL_SAFE" else Color(1.0, 0.80, 0.22))
+			draw_rect(Rect2(tbp - Vector2(4.0, 4.0), Vector2(8.0, 8.0)), tcol, true)
+			draw_arc(tbp, 8.5, 0.0, TAU, 12, tcol, 1.2)
+			draw_string(font, tbp + Vector2(8, 4), str(tr.get("callsign", "TRK")).left(8), HORIZONTAL_ALIGNMENT_LEFT, -1, 10, tcol)
+
 		draw_rect(Rect2(0, 0, sz.x, 30), Color(0.02, 0.10, 0.12, 0.94))
 		draw_string(font, Vector2(10, 20), title, HORIZONTAL_ALIGNMENT_LEFT, -1, 13, primary)
 		draw_string(font, Vector2(sz.x - 62, 20), clock_str, HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(0.86, 0.98, 1.0))
 		draw_rect(Rect2(0, sz.y - 24, sz.x, 24), Color(0.02, 0.09, 0.10, 0.94))
-		var footer := "QUET TAM XA: KICH HOAT!" if scan_boost > 0.05 else "TRUC BAN 24/7 · PHAM VI 350 KM · 5 MUC TIEU"
+		var footer := "QUET TAM XA: KICH HOAT!" if scan_boost > 0.05 else ("C4ISR LIVE · %d MUC TIEU · %s" % [c4isr_tracks.size(), c4isr_pkt_id if not c4isr_pkt_id.is_empty() else "LINK-T OK"])
 		draw_string(font, Vector2(10, sz.y - 7), footer, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(0.76, 1.0, 0.88))
 		draw_rect(Rect2(2, 2, sz.x - 4, sz.y - 4), primary, false, 2.6)
 
@@ -592,6 +610,13 @@ func _build_cic_status_boards_and_racks() -> void:
 	_register_slot("status_board", "patrol_talk", Vector3( 3.15, 0.0, -3.55), -PI * 0.25, 0.0)
 
 
+func _exit_tree() -> void:
+	_c4isr_net_ref = null
+	_game_state = null
+	_ppi_viewports.clear()
+	_ppi_canvases.clear()
+
+
 func _update_ppi_screens() -> void:
 	var clock_s := "06:45"
 	var s_pos := Vector2(68.0, 18.0)
@@ -601,6 +626,21 @@ func _update_ppi_screens() -> void:
 			clock_s = str(_game_state.call("get_time_string"))
 		s_pos = _game_state.get("sub_pos") as Vector2
 		a_pos = _game_state.get("aux_pos") as Vector2
+
+	var c4_tracks: Array = []
+	var c4_pkt := ""
+	if (_c4isr_net_ref == null or not is_instance_valid(_c4isr_net_ref)) and get_tree() != null:
+		_c4isr_net_ref = get_tree().get_first_node_in_group("airspace_c4isr_network")
+	if _c4isr_net_ref != null and is_instance_valid(_c4isr_net_ref) and _c4isr_net_ref.has_method("get_c4isr_snapshot"):
+		var snap_v: Variant = _c4isr_net_ref.call("get_c4isr_snapshot")
+		if snap_v is Dictionary:
+			var snap := snap_v as Dictionary
+			var tv: Variant = snap.get("active_tracks", [])
+			if tv is Array:
+				c4_tracks = tv as Array
+			var pv: Variant = snap.get("latest_hq_packet", {})
+			if pv is Dictionary:
+				c4_pkt = str((pv as Dictionary).get("packet_id", ""))
 
 	var boost := clampf(_scan_pulse_timer / 3.5, 0.0, 1.0)
 	for i in range(_ppi_canvases.size()):
@@ -613,6 +653,8 @@ func _update_ppi_screens() -> void:
 		c.sub_pos = s_pos
 		c.aux_pos = a_pos
 		c.clock_str = clock_s
+		c.c4isr_tracks = c4_tracks
+		c.c4isr_pkt_id = c4_pkt
 		c.queue_redraw()
 		if i < _ppi_viewports.size() and _ppi_viewports[i] != null:
 			_ppi_viewports[i].render_target_update_mode = SubViewport.UPDATE_ONCE

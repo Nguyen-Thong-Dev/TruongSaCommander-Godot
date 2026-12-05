@@ -247,6 +247,13 @@ var _atc_lbl_fleet: Label = null
 var _atc_btn_mode: Button = null
 var _atc_btn_lights: Button = null
 var _atc_btn_casa: Button = null
+var _atc_btn_verify_civil: Button = null
+var _c4isr_ref: AirspaceC4ISRNetwork = null
+var _hq_c4_lbl_packet: Label = null
+var _hq_c4_lbl_tracks: Label = null
+var _hq_c4_lbl_assets: Label = null
+var _hq_c4_btn_atc: Button = null
+var _hq_c4_btn_civil: Button = null
 var _sibling_huds: Array[CanvasLayer] = []
 var _player_is_tpp: bool = false
 var _exploration_visible: bool = true
@@ -403,12 +410,27 @@ func _exit_tree() -> void:
 	_heli_ref = null
 	_sub_ref = null
 	_atc_ref = null
+	_c4isr_ref = null
 	_clear_atc_modal_refs()
+	_clear_hq_c4isr_modal_refs()
 	_active_dialogue_npc = null
 
 
 func set_atc_controller(atc: AirfieldATCController) -> void:
 	_atc_ref = atc
+
+
+func set_c4isr_network(net: AirspaceC4ISRNetwork) -> void:
+	_c4isr_ref = net
+
+
+func _get_c4isr_network() -> AirspaceC4ISRNetwork:
+	if _c4isr_ref != null and is_instance_valid(_c4isr_ref):
+		return _c4isr_ref
+	var tree := get_tree()
+	if tree != null:
+		_c4isr_ref = tree.get_first_node_in_group("airspace_c4isr_network") as AirspaceC4ISRNetwork
+	return _c4isr_ref
 
 
 func _clear_atc_modal_refs() -> void:
@@ -418,6 +440,15 @@ func _clear_atc_modal_refs() -> void:
 	_atc_btn_mode = null
 	_atc_btn_lights = null
 	_atc_btn_casa = null
+	_atc_btn_verify_civil = null
+
+
+func _clear_hq_c4isr_modal_refs() -> void:
+	_hq_c4_lbl_packet = null
+	_hq_c4_lbl_tracks = null
+	_hq_c4_lbl_assets = null
+	_hq_c4_btn_atc = null
+	_hq_c4_btn_civil = null
 
 
 func _on_settings_changed() -> void:
@@ -1636,6 +1667,7 @@ func close_modal() -> void:
 	var prev_id := _active_modal_id
 	_active_modal_id = ""
 	_clear_atc_modal_refs()
+	_clear_hq_c4isr_modal_refs()
 	_modal_panel.visible = false
 	GameState.modal_open = is_npc_dialogue_open()
 	if _modal_dimmer != null:
@@ -1834,7 +1866,168 @@ func open_modal(modal_id: String, context: Dictionary = {}) -> void:
 			)
 			_modal_body_vbox.add_child(_atc_btn_casa)
 
+			# Action 4: Verify Unidentified Civil Transit Flight IFF (C4ISR Integration -> prevent friendly fire!)
+			_atc_btn_verify_civil = _make_btn(
+				"Xác Minh IFF Chuyến Bay Dân Sự -> XANH (AN TOÀN)",
+				Vector2(0, 48),
+				_style_modal_btn_hi,
+				Color(0.56, 1.0, 0.78),
+				"check",
+				Color(0.38, 1.0, 0.64)
+			)
+			_atc_btn_verify_civil.alignment = HORIZONTAL_ALIGNMENT_LEFT
+			_atc_btn_verify_civil.pressed.connect(func() -> void:
+				var net := _get_c4isr_network()
+				if net != null:
+					var res := net.verify_civil_track_atc("")
+					show_toast(str(res.get("toast", "")), 5.2, "check" if bool(res.get("ok", false)) else "radar")
+					_refresh_atc_modal()
+			)
+			_modal_body_vbox.add_child(_atc_btn_verify_civil)
+
 			_refresh_atc_modal()
+		"hq_c4isr_board":
+			_clear_hq_c4isr_modal_refs()
+			_lbl_modal_title.text = "BÀN TÁC CHIẾN C4ISR · SỞ CHỈ HUY TRƯỜNG SA"
+			_lbl_modal_subtitle.text = "Gói tin cảnh báo sớm LINK-T từ Hầm P5 -> Phê duyệt hỏa lực & ngăn chặn"
+
+			# Card 1: Latest Early Warning Packet from Bunker P5
+			var pkt_card := PanelContainer.new()
+			pkt_card.add_theme_stylebox_override("panel", _style_modal_btn_hi)
+			var pkt_vb := VBoxContainer.new()
+			pkt_vb.add_theme_constant_override("separation", 4)
+			pkt_card.add_child(pkt_vb)
+			pkt_vb.add_child(UIIcons.make_icon_label("radar", "GÓI TIN CẢNH BÁO SỚM MỚI NHẤT (HẦM P5 -> HQ)", 13, Color(1.0, 0.88, 0.36), Color(1.0, 0.88, 0.36), 16))
+			_hq_c4_lbl_packet = Label.new()
+			_hq_c4_lbl_packet.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			_hq_c4_lbl_packet.add_theme_font_size_override("font_size", 13)
+			pkt_vb.add_child(_hq_c4_lbl_packet)
+			_hq_c4_lbl_tracks = Label.new()
+			_hq_c4_lbl_tracks.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			_hq_c4_lbl_tracks.add_theme_font_size_override("font_size", 12)
+			_hq_c4_lbl_tracks.add_theme_color_override("font_color", Color(0.86, 0.96, 1.0))
+			pkt_vb.add_child(_hq_c4_lbl_tracks)
+			_modal_body_vbox.add_child(pkt_card)
+
+			# Card 2: Live Firepower & Airspace Readiness
+			var ast_card := PanelContainer.new()
+			ast_card.add_theme_stylebox_override("panel", _style_modal_btn)
+			var ast_vb := VBoxContainer.new()
+			ast_vb.add_theme_constant_override("separation", 4)
+			ast_card.add_child(ast_vb)
+			ast_vb.add_child(UIIcons.make_icon_label("shield", "HỎA LỰC S-400 / BASTION-P · CSB 8002 · AEW&C · ATC", 13, Color(0.45, 0.94, 1.0), Color(0.45, 0.94, 1.0), 16))
+			_hq_c4_lbl_assets = Label.new()
+			_hq_c4_lbl_assets.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			_hq_c4_lbl_assets.add_theme_font_size_override("font_size", 12)
+			_hq_c4_lbl_assets.add_theme_color_override("font_color", Color(0.90, 0.96, 1.0))
+			ast_vb.add_child(_hq_c4_lbl_assets)
+			_modal_body_vbox.add_child(ast_card)
+
+			# 1-Tap Command 1: Bàn Giao S-400
+			var btn_s400 := _make_btn("Bàn Giao S-400 (Nâng Bệ 90° & Khóa Mục Tiêu Bay)", Vector2(0, 48), _style_modal_btn_hi, Color(1.0, 0.92, 0.88), "missile", Color(1.0, 0.44, 0.32))
+			btn_s400.alignment = HORIZONTAL_ALIGNMENT_LEFT
+			btn_s400.pressed.connect(func() -> void:
+				var net := _get_c4isr_network()
+				if net != null:
+					var tid := str(net.get_latest_hq_packet().get("track_id", ""))
+					var res := net.approve_hq_response(tid, "handoff_s400")
+					show_toast(str(res.get("toast", "")), 5.6, "missile")
+					_refresh_hq_c4isr_modal()
+			)
+			_modal_body_vbox.add_child(btn_s400)
+
+			# 1-Tap Command 2: Bàn Giao Bastion-P
+			var btn_bast := _make_btn("Bàn Giao Bastion-P (Nâng Bệ 90° & Khóa Mục Tiêu Biển)", Vector2(0, 48), _style_modal_btn_hi, Color(1.0, 0.94, 0.86), "missile", Color(1.0, 0.72, 0.26))
+			btn_bast.alignment = HORIZONTAL_ALIGNMENT_LEFT
+			btn_bast.pressed.connect(func() -> void:
+				var net := _get_c4isr_network()
+				if net != null:
+					var tid := str(net.get_latest_hq_packet().get("track_id", ""))
+					var res := net.approve_hq_response(tid, "handoff_bastion")
+					show_toast(str(res.get("toast", "")), 5.6, "missile")
+					_refresh_hq_c4isr_modal()
+			)
+			_modal_body_vbox.add_child(btn_bast)
+
+			# 1-Tap Command 3: Điều CSB 8002
+			var btn_csb := _make_btn("Điều CSB 8002 (Cài GPS & Xuất Kích Ngăn Chặn)", Vector2(0, 48), _style_modal_btn_hi, Color(0.92, 0.98, 1.0), "csb", Color(0.38, 0.92, 1.0))
+			btn_csb.alignment = HORIZONTAL_ALIGNMENT_LEFT
+			btn_csb.pressed.connect(func() -> void:
+				var net := _get_c4isr_network()
+				if net != null:
+					var tid := str(net.get_latest_hq_packet().get("track_id", ""))
+					var res := net.approve_hq_response(tid, "intercept_csb8002")
+					show_toast(str(res.get("toast", "")), 5.6, "csb")
+					_refresh_hq_c4isr_modal()
+			)
+			_modal_body_vbox.add_child(btn_csb)
+
+			# 1-Tap Command 4: Mở Khóa / Phong Tỏa Không Phận ATC
+			_hq_c4_btn_atc = _make_btn("Mở Khóa Không Phận ATC", Vector2(0, 48), _style_modal_btn, Color(0.94, 0.98, 1.0), "shield", Color(0.45, 0.98, 0.72))
+			_hq_c4_btn_atc.alignment = HORIZONTAL_ALIGNMENT_LEFT
+			_hq_c4_btn_atc.pressed.connect(func() -> void:
+				var net := _get_c4isr_network()
+				if net != null:
+					var snap_c4 := net.get_c4isr_snapshot()
+					var cur_m := str(snap_c4.get("atc_mode", AirfieldATCController.MODE_CIVIL_MILITARY))
+					var cmd := "unlock_atc" if cur_m == AirfieldATCController.MODE_MILITARY_LOCKDOWN else "lockdown_atc"
+					var res := net.approve_hq_response("", cmd)
+					show_toast(str(res.get("toast", "")), 5.4, "shield")
+					_refresh_hq_c4isr_modal()
+			)
+			_modal_body_vbox.add_child(_hq_c4_btn_atc)
+
+			# 1-Tap Command 4B: Xác Minh IFF Dân Sự (only visible when CIVIL-UNID pending!)
+			_hq_c4_btn_civil = _make_btn("Xác Minh IFF Chuyến Bay Dân Sự -> XANH (AN TOÀN)", Vector2(0, 48), _style_modal_btn_hi, Color(0.56, 1.0, 0.78), "check", Color(0.36, 1.0, 0.64))
+			_hq_c4_btn_civil.alignment = HORIZONTAL_ALIGNMENT_LEFT
+			_hq_c4_btn_civil.pressed.connect(func() -> void:
+				var net := _get_c4isr_network()
+				if net != null:
+					var res := net.verify_civil_track_atc("")
+					show_toast(str(res.get("toast", "")), 5.4, "check")
+					_refresh_hq_c4isr_modal()
+			)
+			_modal_body_vbox.add_child(_hq_c4_btn_civil)
+
+			# 1-Tap Command 5: Xuất Kích C-295 AEW&C 8904
+			var btn_aewc := _make_btn("Xuất Kích C-295 AEW&C 8904 (Quét 4.5km · 2x Radar Đảo)", Vector2(0, 48), _style_modal_btn, Color(0.86, 0.98, 1.0), "plane", Color(0.36, 0.96, 1.0))
+			btn_aewc.alignment = HORIZONTAL_ALIGNMENT_LEFT
+			btn_aewc.pressed.connect(func() -> void:
+				var net := _get_c4isr_network()
+				if net != null:
+					var res := net.approve_hq_response("", "scramble_aewc")
+					show_toast(str(res.get("toast", "")), 5.4, "plane")
+					_refresh_hq_c4isr_modal()
+			)
+			_modal_body_vbox.add_child(btn_aewc)
+
+			# 1-Tap Command 6: Kích Hoạt Diễn Tập ADIZ
+			var btn_drill := _make_btn("Kích Hoạt Diễn Tập ADIZ (Phát Sinh Mục Tiêu & Đẩy Gói Tin HQ)", Vector2(0, 48), _style_modal_btn_hi, Color(1.0, 0.96, 0.74), "bolt", Color(1.0, 0.84, 0.28))
+			btn_drill.alignment = HORIZONTAL_ALIGNMENT_LEFT
+			btn_drill.pressed.connect(func() -> void:
+				var net := _get_c4isr_network()
+				if net != null:
+					var dr := net.trigger_adiz_drill("")
+					if bool(dr.get("ok", false)):
+						var new_tid := str(dr.get("track_id", ""))
+						var pr := net.push_intel_packet_to_hq(new_tid)
+						show_toast(str(pr.get("toast", dr.get("toast", ""))), 5.8, "radar")
+					else:
+						show_toast(str(dr.get("toast", "")), 4.8, "warning")
+					_refresh_hq_c4isr_modal()
+			)
+			_modal_body_vbox.add_child(btn_drill)
+
+			# Secondary Shortcut: Open Island Command Tablet Tab 2
+			var btn_tab := _make_btn("Mở Bảng Chỉ Huy Đảo & Hạm Đội (Tablet Tab 2)", Vector2(0, 46), _style_modal_btn, Color(0.84, 0.94, 1.0), "tablet", Color(0.56, 0.88, 1.0))
+			btn_tab.alignment = HORIZONTAL_ALIGNMENT_LEFT
+			btn_tab.pressed.connect(func() -> void:
+				close_modal()
+				tablet_requested.emit(1)
+			)
+			_modal_body_vbox.add_child(btn_tab)
+
+			_refresh_hq_c4isr_modal()
 		_:
 			return
 
@@ -1858,6 +2051,8 @@ func _process(delta: float) -> void:
 			_update_photo_wonder_label()
 		if _active_modal_id == "atc_control" and _modal_panel != null and _modal_panel.visible:
 			_refresh_atc_modal()
+		elif _active_modal_id == "hq_c4isr_board" and _modal_panel != null and _modal_panel.visible:
+			_refresh_hq_c4isr_modal()
 
 	if _photo_flash_alpha > 0.0 and _photo_flash_rect != null:
 		_photo_flash_alpha = maxf(0.0, _photo_flash_alpha - delta * 2.6)
@@ -1970,6 +2165,121 @@ func _refresh_atc_modal() -> void:
 			_atc_btn_casa.text = "Cấp Lệnh Cất Cánh Khẩn CASA-212 (Đang Tạm Hoãn Do Bão)"
 		else:
 			_atc_btn_casa.text = "Cấp Lệnh Cất Cánh Khẩn CASA-212 8981"
+
+	if _atc_btn_verify_civil != null:
+		var net := _get_c4isr_network()
+		var has_unid_civil := false
+		var civil_cs := ""
+		if net != null:
+			for tr_v: Variant in net.get_active_tracks():
+				if tr_v is Dictionary:
+					var tr := tr_v as Dictionary
+					if str(tr.get("type", "")) == AirspaceC4ISRNetwork.TRACK_CIVIL_UNID and str(tr.get("iff", "")) != AirspaceC4ISRNetwork.IFF_CIVIL_SAFE:
+						has_unid_civil = true
+						civil_cs = str(tr.get("callsign", "CIVIL"))
+						break
+		_atc_btn_verify_civil.visible = has_unid_civil
+		if has_unid_civil:
+			_atc_btn_verify_civil.text = "Xác Minh IFF %s -> XANH (DÂN SỰ AN TOÀN)" % civil_cs
+
+
+func _refresh_hq_c4isr_modal() -> void:
+	if _active_modal_id != "hq_c4isr_board":
+		return
+	var net := _get_c4isr_network()
+	var time_s := GameState.get_time_string()
+	if net == null:
+		if _hq_c4_lbl_packet != null:
+			_hq_c4_lbl_packet.text = "Đang kết nối Mạng Tác Chiến C4ISR Toàn Đảo..."
+		return
+
+	var snap := net.get_c4isr_snapshot()
+	var pkt: Dictionary = snap.get("latest_hq_packet", {}) as Dictionary
+	var tracks: Array = snap.get("active_tracks", []) as Array
+	var def_st: Dictionary = snap.get("defense_status", {}) as Dictionary
+	var has_pkt := bool(pkt.get("has_packet", false))
+	var atc_short := str(snap.get("atc_mode_short", "DÂN SỰ - QS"))
+	var aewc_link := str(snap.get("aewc_link_status", "STANDBY"))
+	var rng_km := float(snap.get("sensor_range_m", 2250.0)) / 1000.0
+
+	if _lbl_modal_subtitle != null:
+		_lbl_modal_subtitle.text = "Giờ đảo: %s | Quét: %.1f km (%s) | Không phận: %s" % [time_s, rng_km, aewc_link, atc_short]
+
+	if _hq_c4_lbl_packet != null:
+		if has_pkt:
+			var stg_vi := AirspaceC4ISRNetwork.stage_label_vi(str(pkt.get("stage", "")))
+			var relay_tag := " (Tự động chuyển tiếp 10s)" if bool(pkt.get("auto_relayed", false)) else ""
+			var uav_tag := " [UAV-01 EO/IR]" if bool(pkt.get("uav_tagged", false)) else ""
+			_hq_c4_lbl_packet.text = "[%s · %s]%s%s\n%s\nGiai đoạn: %s" % [
+				str(pkt.get("packet_id", "PKT")),
+				str(pkt.get("time_str", time_s)),
+				relay_tag,
+				uav_tag,
+				str(pkt.get("summary_vi", "")),
+				stg_vi,
+			]
+			var iff_s := str(pkt.get("iff", "UNKNOWN"))
+			var pcol := Color(1.0, 0.44, 0.36) if iff_s == AirspaceC4ISRNetwork.IFF_HOSTILE else (Color(0.46, 1.0, 0.68) if iff_s == AirspaceC4ISRNetwork.IFF_CIVIL_SAFE else Color(1.0, 0.86, 0.36))
+			_hq_c4_lbl_packet.add_theme_color_override("font_color", pcol)
+		else:
+			_hq_c4_lbl_packet.text = "Chưa nhận gói tin cảnh báo mới từ Hầm P5 (tự động chuyển tiếp sau 10s khi có mục tiêu, hoặc bấm Kích Hoạt Diễn Tập ADIZ)."
+			_hq_c4_lbl_packet.add_theme_color_override("font_color", Color(0.76, 0.94, 0.98))
+
+	var has_unid_civil := false
+	var civil_cs := ""
+	if _hq_c4_lbl_tracks != null:
+		if tracks.is_empty():
+			_hq_c4_lbl_tracks.text = "Mục tiêu sống trên mạng C4ISR: 0 (Vùng trời & vùng biển Trường Sa ổn định)."
+		else:
+			var tlines: PackedStringArray = PackedStringArray()
+			for tr_v: Variant in tracks:
+				if not (tr_v is Dictionary):
+					continue
+				var tr := tr_v as Dictionary
+				var ttype := str(tr.get("type", ""))
+				var iff_s := str(tr.get("iff", "UNKNOWN"))
+				if ttype == AirspaceC4ISRNetwork.TRACK_CIVIL_UNID and iff_s != AirspaceC4ISRNetwork.IFF_CIVIL_SAFE:
+					has_unid_civil = true
+					civil_cs = str(tr.get("callsign", "CIVIL"))
+				tlines.append("- %s [%s | %s]: %dm · %03d° · %dm (%s)" % [
+					str(tr.get("callsign", "TRK")),
+					ttype,
+					AirspaceC4ISRNetwork._iff_label_vi(iff_s),
+					roundi(float(tr.get("range_m", 0.0))),
+					roundi(float(tr.get("bearing_deg", 0.0))),
+					roundi(float(tr.get("alt_m", 0.0))),
+					str(tr.get("detected_by", "")),
+				])
+			_hq_c4_lbl_tracks.text = "Mục tiêu C4ISR đang theo dõi (%d):\n%s" % [tracks.size(), "\n".join(tlines)]
+
+	if _hq_c4_lbl_assets != null:
+		var s_nw := roundi(float(def_st.get("elev_s400_nw", 0.0)))
+		var s_ne := roundi(float(def_st.get("elev_s400_ne", 0.0)))
+		var b_el := roundi(float(def_st.get("elev_bastion", 0.0)))
+		var ms_cnt := int(def_st.get("active_missile_count", 0))
+		_hq_c4_lbl_assets.text = "S-400 TB: %d° (%d/8) | S-400 ĐB: %d° (%d/8) | Bastion-P SE: %d° (%d/4) | Tên lửa đang bay: %d\nC-295 AEW&C 8904: %s | Gói tin HQ: %d | Đánh dấu UAV-01: %d" % [
+			s_nw, int(def_st.get("ammo_s400_nw", 8)),
+			s_ne, int(def_st.get("ammo_s400_ne", 8)),
+			b_el, int(def_st.get("ammo_bastion", 4)),
+			ms_cnt,
+			aewc_link,
+			int(snap.get("hq_packets_sent", 0)),
+			int(snap.get("uav_tags_count", 0)),
+		]
+
+	if _hq_c4_btn_atc != null:
+		var cur_m := str(snap.get("atc_mode", AirfieldATCController.MODE_CIVIL_MILITARY))
+		if cur_m == AirfieldATCController.MODE_MILITARY_LOCKDOWN:
+			_hq_c4_btn_atc.text = "Mở Khóa Không Phận ATC (Phong Tỏa QS -> Dân Sự - Quân Sự)"
+			UIIcons.apply_button_icon(_hq_c4_btn_atc, "shield", 18, Color(0.45, 0.98, 0.72))
+		else:
+			_hq_c4_btn_atc.text = "Phong Tỏa Không Phận ATC (Dân Sự - QS -> Phong Tỏa Quân Sự)"
+			UIIcons.apply_button_icon(_hq_c4_btn_atc, "warning", 18, Color(1.0, 0.80, 0.30))
+
+	if _hq_c4_btn_civil != null:
+		_hq_c4_btn_civil.visible = has_unid_civil
+		if has_unid_civil:
+			_hq_c4_btn_civil.text = "Xác Minh IFF %s -> XANH (DÂN SỰ AN TOÀN · TRÁNH BẮN NHẦM)" % civil_cs
 
 
 func _update_photo_wonder_label() -> void:

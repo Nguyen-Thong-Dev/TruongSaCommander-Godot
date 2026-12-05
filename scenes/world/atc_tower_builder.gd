@@ -1543,6 +1543,7 @@ class ATCLiveDisplayController extends Node:
 
 	var _tower_root: Node3D = null
 	var _atc: AirfieldATCController = null
+	var _c4isr_net: Node = null
 	var _game_state: Node = null
 
 	var _fids_bg: Image = null
@@ -1585,6 +1586,7 @@ class ATCLiveDisplayController extends Node:
 		_beacon_beam_mat = null
 		_tower_root = null
 		_atc = null
+		_c4isr_net = null
 		_game_state = null
 
 
@@ -1973,6 +1975,32 @@ class ATCLiveDisplayController extends Node:
 			var wy := clampi(196 + int(round(((pos.z + 200.0) / 2200.0) * 50.0)), 148, 242)
 			_draw_filled_circle(_radar_img, wx, wy, 2, bcol)
 
+		# Live C4ISR Dynamic Tracks (BOGEY-AIR / CIVIL-UNID / BOGEY-SEA) from AirspaceC4ISRNetwork
+		var c4_cnt := 0
+		if (_c4isr_net == null or not is_instance_valid(_c4isr_net)) and get_tree() != null:
+			_c4isr_net = get_tree().get_first_node_in_group("airspace_c4isr_network")
+		if _c4isr_net != null and is_instance_valid(_c4isr_net) and _c4isr_net.has_method("get_c4isr_snapshot"):
+			var c4_v: Variant = _c4isr_net.call("get_c4isr_snapshot")
+			if c4_v is Dictionary:
+				var tr_v: Variant = (c4_v as Dictionary).get("active_tracks", [])
+				if tr_v is Array:
+					for item_v: Variant in (tr_v as Array):
+						if not (item_v is Dictionary):
+							continue
+						var tr := item_v as Dictionary
+						c4_cnt += 1
+						var tp: Vector3 = tr.get("pos", Vector3.ZERO) as Vector3
+						var iff_s := str(tr.get("iff", "UNKNOWN"))
+						var tcol := c_red if iff_s == "HOSTILE" else (c_green if iff_s == "CIVIL_SAFE" else c_amber)
+						var tx := clampi(384 + int(round((tp.x / 3200.0) * 52.0)), 268, 498)
+						var ty := clampi(196 + int(round(((tp.z + 240.0) / 3200.0) * 52.0)), 148, 236)
+						_radar_img.fill_rect(Rect2i(tx - 2, ty - 2, 5, 5), tcol)
+						if str(tr.get("domain", "")) == "AIR":
+							var q1x := clampi(rcx + int(round((tp.x / 3000.0) * 52.0)), 14, 240)
+							var q1y := clampi(rcy + int(round(((tp.z + 326.0) / 3000.0) * 52.0)), 18, 112)
+							_radar_img.fill_rect(Rect2i(q1x - 2, q1y - 2, 5, 5), tcol)
+							_draw_text_5x7(_radar_img, str(tr.get("callsign", "TRK")).left(6), clampi(q1x + 4, 8, 212), clampi(q1y - 3, 18, 112), 1, tcol)
+
 		# --- Q2: Live RWY 09/27 Lock & METAR Telemetry ---
 		# Stop-bar indicator pill under mini runway
 		_radar_img.fill_rect(Rect2i(274, 49, 220, 3), c_red if hold_red else c_green)
@@ -2016,9 +2044,9 @@ class ATCLiveDisplayController extends Node:
 			_draw_text_5x7(_radar_img, "%03dKT" % kts_i, 112, sy, 1, c_amber)
 			_draw_text_5x7(_radar_img, st_s, 154, sy, 1, scol)
 
-		# --- Q4: Live Lights Status Footer ---
-		var lights_s := "ĐÈN ĐB: BẬT CƯỠNG BỨC" if (_atc != null and _atc.is_runway_lights_forced()) else "ĐÈN ĐB: TỰ ĐỘNG"
-		_draw_text_5x7(_radar_img, lights_s, 264, 242, 1, c_amber if (_atc != null and _atc.is_runway_lights_forced()) else c_green)
+		# --- Q4: Live Lights & C4ISR Track Status Footer ---
+		var lights_s := ("C4ISR: %d MỤC TIÊU!" % c4_cnt) if c4_cnt > 0 else ("ĐÈN ĐB: BẬT CƯỠNG BỨC" if (_atc != null and _atc.is_runway_lights_forced()) else "ĐÈN ĐB: TỰ ĐỘNG")
+		_draw_text_5x7(_radar_img, lights_s, 264, 242, 1, c_red if c4_cnt > 0 else (c_amber if (_atc != null and _atc.is_runway_lights_forced()) else c_green))
 
 
 	# Fast 5x7 Vietnamese bitmap rasterizer (zero heap Array allocations per glyph!)

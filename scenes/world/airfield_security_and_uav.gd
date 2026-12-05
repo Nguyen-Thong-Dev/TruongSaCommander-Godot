@@ -171,6 +171,9 @@ var _touch_move_xy: Vector2 = Vector2.ZERO
 var _touch_vert_in: float = 0.0
 var _pending_look_delta_px: Vector2 = Vector2.ZERO
 var _rmb_dragging: bool = false
+var _c4isr_net_ref: Node = null
+var _last_tag_status: String = ""
+var _last_tag_timer: float = 0.0
 
 ## Draw-call diagnostic breakdown
 var _fence_dc_count: int = 0
@@ -253,6 +256,9 @@ func _exit_tree() -> void:
 	_trail_left_pts.clear()
 	_trail_right_pts.clear()
 	_traffic_followers.clear()
+	_c4isr_net_ref = null
+	_last_tag_status = ""
+	_last_tag_timer = 0.0
 	_m_gate_led = null
 	_m_term_gate_led = null
 
@@ -485,6 +491,37 @@ func get_active_pilot_camera() -> Camera3D:
 	return _uav_eoir_cam
 
 
+func tag_eoir_target() -> Dictionary:
+	if _c4isr_net_ref == null or not is_instance_valid(_c4isr_net_ref):
+		var tree := get_tree()
+		if tree != null:
+			_c4isr_net_ref = tree.get_first_node_in_group("airspace_c4isr_network")
+	if _c4isr_net_ref == null or not is_instance_valid(_c4isr_net_ref) or not _c4isr_net_ref.has_method("tag_target_from_uav_eoir"):
+		return {
+			"ok": false,
+			"toast": "[UAV-01 EO/IR] Chưa kết nối được Mạng C4ISR Toàn Đảo.",
+		}
+
+	var cam_xf := _uav01_live_cam_xform
+	if _cam_mode != "tpp" and _uav_eoir_cam != null and is_instance_valid(_uav_eoir_cam):
+		cam_xf = _uav_eoir_cam.global_transform if _uav_eoir_cam.is_inside_tree() else _uav_eoir_cam.transform
+	elif _uav_tpp_cam != null and is_instance_valid(_uav_tpp_cam):
+		cam_xf = _uav_tpp_cam.global_transform if _uav_tpp_cam.is_inside_tree() else _uav_tpp_cam.transform
+
+	var cam_pos := cam_xf.origin
+	var cam_fwd := (-cam_xf.basis.z).normalized()
+	var res_v: Variant = _c4isr_net_ref.call("tag_target_from_uav_eoir", cam_pos, cam_fwd)
+	if res_v is Dictionary:
+		var res := res_v as Dictionary
+		if bool(res.get("ok", false)):
+			var cs := str(res.get("callsign", "TRK"))
+			var pkt := str(res.get("packet_id", "PKT"))
+			_last_tag_status = "EO/IR TAG: %s -> %s (HẦM P5 & HQ)" % [cs, pkt]
+			_last_tag_timer = 6.0
+		return res
+	return {"ok": false, "toast": "[UAV-01 EO/IR] Không thể đánh dấu mục tiêu."}
+
+
 func get_uav_telemetry_dict() -> Dictionary:
 	var pos: Vector3 = _uav01_root.global_position if (_uav01_root != null and _uav01_root.is_inside_tree()) else _pilot_pos
 	var airborne: bool = _uav01_state != UAVState.STANDBY
@@ -496,13 +533,16 @@ func get_uav_telemetry_dict() -> Dictionary:
 	var dist_m := sqrt(dx * dx + dz * dz)
 	var pitch_deg := rad_to_deg(_pilot_pitch_rad) if airborne else 0.0
 	var status_txt := "UAV-01 · STANDBY HANGAR"
-	match _uav01_state:
-		UAVState.MANUAL_PILOT:
-			status_txt = "UAV-01 · ĐIỀU KHIỂN TRỰC TIẾP · ALT %dM · %d M/S" % [roundi(alt_m), roundi(spd_mps)]
-		UAVState.RETURN_TO_ORBIT:
-			status_txt = "UAV-01 · QUAY VỀ QUỸ ĐẠO TUẦN TRA · ALT %dM" % roundi(alt_m)
-		UAVState.AUTO_PATROL:
-			status_txt = "UAV-01 · TUẦN TRA TỰ ĐỘNG · ALT %dM · %d M/S" % [roundi(alt_m), roundi(spd_mps)]
+	if _last_tag_timer > 0.0 and not _last_tag_status.is_empty():
+		status_txt = _last_tag_status
+	else:
+		match _uav01_state:
+			UAVState.MANUAL_PILOT:
+				status_txt = "UAV-01 · ĐIỀU KHIỂN TRỰC TIẾP · ALT %dM · %d M/S" % [roundi(alt_m), roundi(spd_mps)]
+			UAVState.RETURN_TO_ORBIT:
+				status_txt = "UAV-01 · QUAY VỀ QUỸ ĐẠO TUẦN TRA · ALT %dM" % roundi(alt_m)
+			UAVState.AUTO_PATROL:
+				status_txt = "UAV-01 · TUẦN TRA TỰ ĐỘNG · ALT %dM · %d M/S" % [roundi(alt_m), roundi(spd_mps)]
 	return {
 		"heading_deg": hdg_deg,
 		"alt_m": alt_m,
@@ -515,6 +555,7 @@ func get_uav_telemetry_dict() -> Dictionary:
 		"zoom": _zoom_mult,
 		"flight_mode": _flight_mode,
 		"status_text": status_txt,
+		"tag_status": _last_tag_status if _last_tag_timer > 0.0 else "",
 	}
 
 
@@ -549,6 +590,8 @@ func _input(event: InputEvent) -> void:
 func _process(delta: float) -> void:
 	var dt := minf(delta, 0.05)
 	_anim_t += dt
+	if _last_tag_timer > 0.0:
+		_last_tag_timer = maxf(0.0, _last_tag_timer - dt)
 
 	# Refresh gate target nodes lazily if external refs were not injected
 	_target_scan_accum += dt

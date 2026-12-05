@@ -82,6 +82,7 @@ var _defense_hud: DefenseFireControlHUD = null
 var _defense_live_cam_active: bool = false
 var _dk1_resupply_heli: DK1ResupplyHeli = null
 var _atc_controller: AirfieldATCController = null
+var _c4isr_network: AirspaceC4ISRNetwork = null
 var _airfield_expansion: AirfieldExpansionBuilder = null
 var _aewc_bunker_exterior: AEWCBunkerExterior = null
 var _c295_transport: C295TransportAviation = null
@@ -192,6 +193,7 @@ func _ready() -> void:
 	_setup_c295_aviation()
 	_setup_csb_rhib_cano()
 	_setup_missile_defense_systems()
+	_setup_airspace_c4isr_network()
 	if _island != null and is_instance_valid(_island) and _island.has_method("get_atc_console_world_pos"):
 		_atc_console_spot["pos"] = _island.get_atc_console_world_pos()
 	_register_interior_context()
@@ -246,8 +248,17 @@ func _exit_tree() -> void:
 	if _atc_controller != null and is_instance_valid(_atc_controller):
 		if _atc_controller.atc_clearance_issued.is_connected(_on_atc_clearance_issued):
 			_atc_controller.atc_clearance_issued.disconnect(_on_atc_clearance_issued)
+	if _c4isr_network != null and is_instance_valid(_c4isr_network):
+		if _c4isr_network.hq_intel_received.is_connected(_on_c4isr_hq_intel_received):
+			_c4isr_network.hq_intel_received.disconnect(_on_c4isr_hq_intel_received)
+		if _c4isr_network.c4isr_announced.is_connected(_on_c4isr_announced):
+			_c4isr_network.c4isr_announced.disconnect(_on_c4isr_announced)
+	if _uav_hud != null and is_instance_valid(_uav_hud):
+		if _uav_hud.has_signal("tag_target_requested") and _uav_hud.tag_target_requested.is_connected(_on_uav_tag_target_requested):
+			_uav_hud.tag_target_requested.disconnect(_on_uav_tag_target_requested)
 	_c295_transport = null
 	_c295_aewc = null
+	_c4isr_network = null
 	_observer_aircraft = null
 	_observer_saved_vehicle = null
 	_observer_saved_prev_cam = null
@@ -441,6 +452,28 @@ func _setup_missile_defense_systems() -> void:
 		_defense_hud.console_closed.connect(_on_defense_console_closed)
 	if not _defense_hud.toast_requested.is_connected(_on_defense_toast_requested):
 		_defense_hud.toast_requested.connect(_on_defense_toast_requested)
+
+
+func _setup_airspace_c4isr_network() -> void:
+	_c4isr_network = AirspaceC4ISRNetwork.new()
+	_c4isr_network.name = "AirspaceC4ISRNetwork"
+	add_child(_c4isr_network)
+	_c4isr_network.bind_world_systems(
+		_atc_controller,
+		_c295_transport,
+		_c295_aewc,
+		_casa212,
+		_airfield_uav,
+		_helicopter,
+		_dk1_resupply_heli,
+		_csb8002,
+		_ssn189,
+		_surface_fleet,
+		_missile_sim,
+		_marine_base
+	)
+	if _hud != null and is_instance_valid(_hud) and _hud.has_method("set_c4isr_network"):
+		_hud.set_c4isr_network(_c4isr_network)
 
 
 func _setup_minigames() -> void:
@@ -1102,6 +1135,9 @@ func _unhandled_key_input(event: InputEvent) -> void:
 			elif event.keycode == KEY_F6 and _active_aerial_mode == "drone":
 				_request_exit_commander_drone()
 				get_viewport().set_input_as_handled()
+			elif event.keycode == KEY_T and _active_aerial_mode == "uav":
+				_on_uav_tag_target_requested()
+				get_viewport().set_input_as_handled()
 			return
 		if event.keycode == KEY_F6:
 			if (_active_vehicle == null or _active_vehicle == _csb8002) and not InteriorManager.is_inside_interior and not _defense_live_cam_active and not (_sit_chill != null and _sit_chill.is_sitting()):
@@ -1330,6 +1366,8 @@ func _connect_ui_and_player() -> void:
 			_uav_hud.flight_mode_selected.connect(_on_uav_flight_mode_selected)
 		if not _uav_hud.photo_requested.is_connected(_capture_aerial_photo):
 			_uav_hud.photo_requested.connect(_capture_aerial_photo)
+		if _uav_hud.has_signal("tag_target_requested") and not _uav_hud.tag_target_requested.is_connected(_on_uav_tag_target_requested):
+			_uav_hud.tag_target_requested.connect(_on_uav_tag_target_requested)
 		if not _uav_hud.exit_uav_pressed.is_connected(_on_uav_exit_pressed):
 			_uav_hud.exit_uav_pressed.connect(_on_uav_exit_pressed)
 
@@ -1440,6 +1478,32 @@ func _connect_world_announcements() -> void:
 		_c295_transport.radio_announced.connect(_on_c295_radio_announced)
 	if _c295_aewc != null and not _c295_aewc.radio_announced.is_connected(_on_c295_radio_announced):
 		_c295_aewc.radio_announced.connect(_on_c295_radio_announced)
+	if _c4isr_network != null and is_instance_valid(_c4isr_network):
+		if not _c4isr_network.hq_intel_received.is_connected(_on_c4isr_hq_intel_received):
+			_c4isr_network.hq_intel_received.connect(_on_c4isr_hq_intel_received)
+		if not _c4isr_network.c4isr_announced.is_connected(_on_c4isr_announced):
+			_c4isr_network.c4isr_announced.connect(_on_c4isr_announced)
+
+
+func _on_c4isr_hq_intel_received(packet: Dictionary) -> void:
+	if _hud == null or GameState.title_screen_open:
+		return
+	var in_hq := InteriorManager != null and InteriorManager.is_inside_interior and InteriorManager.current_building_id == "hq_command"
+	var in_bunker := InteriorManager != null and InteriorManager.is_inside_interior and InteriorManager.current_building_id == "aewc_bunker"
+	if in_hq:
+		var pkt_id := str(packet.get("packet_id", "PKT"))
+		var sum := str(packet.get("summary_vi", ""))
+		var auto_tag := " (Hầm P5 tự động chuyển tiếp)" if bool(packet.get("auto_relayed", false)) else ""
+		_hud.show_toast("[LINK-T HẦM P5 -> HQ: ĐÃ NHẬN %s]%s %s — Tới Bàn Tác Chiến [E] để phê duyệt!" % [pkt_id, auto_tag, sum], 6.0, "radar")
+	elif not in_bunker and not (InteriorManager != null and InteriorManager.is_inside_interior):
+		var pkt_id2 := str(packet.get("packet_id", "PKT"))
+		_hud.show_toast("[LINK-T C4ISR] Hầm P5 đã chuyển gói tin %s về Sở Chỉ Huy (%s)!" % [pkt_id2, str(packet.get("callsign", ""))], 4.8, "radar")
+
+
+func _on_c4isr_announced(msg: String) -> void:
+	if _hud == null or GameState.title_screen_open or msg.is_empty():
+		return
+	_hud.show_toast(msg, 5.4, "radar")
 
 
 func _on_c295_radio_announced(msg: String) -> void:
@@ -3016,6 +3080,22 @@ func _on_uav_exit_pressed() -> void:
 		_request_exit_commander_drone()
 
 
+func _on_uav_tag_target_requested() -> void:
+	if _active_aerial_mode != "uav" or _airfield_uav == null or not is_instance_valid(_airfield_uav):
+		return
+	if not _airfield_uav.has_method("tag_eoir_target"):
+		return
+	var res_v: Variant = _airfield_uav.call("tag_eoir_target")
+	if res_v is Dictionary:
+		var res := res_v as Dictionary
+		var ok := bool(res.get("ok", false))
+		var toast := str(res.get("toast", ""))
+		if _hud != null and not toast.is_empty():
+			_hud.show_toast(toast, 5.8, "radar" if ok else "warning")
+		if _uav_hud != null and _airfield_uav.has_method("get_uav_telemetry_dict"):
+			_uav_hud.update_telemetry(_airfield_uav.call("get_uav_telemetry_dict") as Dictionary)
+
+
 func _capture_aerial_photo() -> void:
 	if _capturing_photo or _active_aerial_mode.is_empty():
 		return
@@ -3902,6 +3982,8 @@ func _cleanup_v604_active_systems(reset_world_objects: bool = false) -> void:
 	GameState.modal_open = false
 	if _missile_sim != null and is_instance_valid(_missile_sim):
 		_missile_sim.reset_active_engagements(reset_world_objects)
+	if reset_world_objects and _c4isr_network != null and is_instance_valid(_c4isr_network):
+		_c4isr_network.reset_network()
 	if not _active_aerial_mode.is_empty():
 		exit_active_aerial_mode(true)
 	_drone_carrier_vehicle = null
@@ -3919,6 +4001,10 @@ func get_csb_rhib_cano() -> CSBRhibCano:
 
 func get_missile_defense_simulator() -> MissileDefenseSimulator:
 	return _missile_sim
+
+
+func get_airspace_c4isr_network() -> AirspaceC4ISRNetwork:
+	return _c4isr_network
 
 
 func get_defense_fire_control_hud() -> DefenseFireControlHUD:

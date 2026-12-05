@@ -23,6 +23,7 @@ var _activity_slots: Array[Dictionary] = []
 var _interactables: Array[Dictionary] = []
 
 var _game_state: Node = null
+var _c4isr_net_ref: Node = null
 var _status_vp: SubViewport = null
 var _tacmap_vp: SubViewport = null
 var _status_canvas: Control = null
@@ -57,6 +58,9 @@ class StatusMonitorCanvas extends Control:
 	var sub_pos: Vector2 = Vector2(68.0, 18.0)
 	var aux_pos: Vector2 = Vector2(106.0, -16.5)
 	var pulse_t: float = 0.0
+	var c4_pkt_id: String = ""
+	var c4_track_cnt: int = 0
+	var c4_alert_lvl: int = 0
 
 	func _draw() -> void:
 		var font := ThemeDB.fallback_font
@@ -72,9 +76,10 @@ class StatusMonitorCanvas extends Control:
 
 		draw_line(Vector2(18, 118), Vector2(sz.x - 18, 118), Color(0.18, 0.50, 0.68), 1.5)
 
-		var status_col := Color(0.25, 1.0, 0.48) if (int(pulse_t * 2.0) % 2 == 0) else Color(0.15, 0.85, 0.38)
+		var status_col := Color(1.0, 0.30, 0.24) if c4_alert_lvl >= 2 else (Color(0.25, 1.0, 0.48) if (int(pulse_t * 2.0) % 2 == 0) else Color(0.15, 0.85, 0.38))
 		draw_circle(Vector2(28, 142), 6.0, status_col)
-		draw_string(font, Vector2(44, 148), "TRANG THAI SSCD: CAP 1 - AN TOAN CHU QUYEN", HORIZONTAL_ALIGNMENT_LEFT, -1, 15, Color(0.32, 1.0, 0.56))
+		var hdr_st := "C4ISR LINK-T: %s (%d MUC TIEU)" % [c4_pkt_id if not c4_pkt_id.is_empty() else "TRUC CANH GIOI", c4_track_cnt] if c4_track_cnt > 0 else "TRANG THAI SSCD: CAP 1 - AN TOAN CHU QUYEN"
+		draw_string(font, Vector2(44, 148), hdr_st, HORIZONTAL_ALIGNMENT_LEFT, -1, 15, Color(1.0, 0.56, 0.36) if c4_alert_lvl >= 2 else Color(0.32, 1.0, 0.56))
 		draw_string(font, Vector2(20, 178), "SSN-189 BACH DANG : X=%6.1f  Z=%6.1f  [SAN SANG]" % [sub_pos.x, sub_pos.y], HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(0.42, 0.90, 1.0))
 		draw_string(font, Vector2(20, 200), "XUONG CQ-01       : X=%6.1f  Z=%6.1f  [TRUC CAU]" % [aux_pos.x, aux_pos.y], HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(0.48, 0.96, 0.62))
 		draw_string(font, Vector2(20, 222), "NHA GIAN DK1/15   : (1555, 1315)  |  VUNG 4 HOTLINE: OK", HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(1.0, 0.84, 0.40))
@@ -91,6 +96,7 @@ class TacticalMapWallCanvas extends Control:
 	var aux_pos: Vector2 = Vector2(106.0, -16.5)
 	var clock_str: String = "06:45"
 	var weather_vi: String = "Biển lặng"
+	var c4_tracks: Array = []
 
 	func _world_to_map(wx: float, wz: float, center: Vector2, scale_px: float) -> Vector2:
 		return center + Vector2(wx * scale_px, (wz + 180.0) * scale_px)
@@ -163,6 +169,20 @@ class TacticalMapWallCanvas extends Control:
 		draw_rect(Rect2(dk1_pt - Vector2(7, 7), Vector2(14, 14)), Color(1.0, 0.72, 0.16))
 		draw_arc(dk1_pt, 12.0, 0.0, TAU, 14, Color(1.0, 0.78, 0.24, 0.70), 1.4)
 		draw_string(font, dk1_pt + Vector2(-28, -14), "DK1/15 (SE)", HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(1.0, 0.84, 0.36))
+
+		# Live C4ISR dynamic tracks plotted on Commander's East Tactical Map Wall
+		for tr_v: Variant in c4_tracks:
+			if not (tr_v is Dictionary):
+				continue
+			var tr := tr_v as Dictionary
+			var tp: Vector3 = tr.get("pos", Vector3.ZERO) as Vector3
+			var tpt := center + Vector2(tp.x * 0.085, (tp.z + 240.0) * 0.070)
+			tpt.x = clampf(tpt.x, 34.0, sz.x - 54.0)
+			tpt.y = clampf(tpt.y, 54.0, sz.y - 42.0)
+			var iff_s := str(tr.get("iff", "UNKNOWN"))
+			var tcol := Color(1.0, 0.28, 0.22) if iff_s == "HOSTILE" else (Color(0.30, 1.0, 0.56) if iff_s == "CIVIL_SAFE" else Color(1.0, 0.80, 0.22))
+			draw_rect(Rect2(tpt - Vector2(5, 5), Vector2(10, 10)), tcol)
+			draw_string(font, tpt + Vector2(8, 4), str(tr.get("callsign", "TRK")).left(8), HORIZONTAL_ALIGNMENT_LEFT, -1, 11, tcol)
 
 		draw_rect(Rect2(0, 0, sz.x, 38), Color(0.04, 0.14, 0.24, 0.95))
 		draw_string(font, Vector2(14, 25), "BAN DO CHIEN THUAT QUAN DAO TRUONG SA  [LIVE]", HORIZONTAL_ALIGNMENT_LEFT, -1, 15, Color(0.45, 0.96, 1.0))
@@ -795,6 +815,15 @@ func _build_bookshelves_and_windows() -> void:
 		)
 
 
+func _exit_tree() -> void:
+	_c4isr_net_ref = null
+	_game_state = null
+	_status_vp = null
+	_tacmap_vp = null
+	_status_canvas = null
+	_tacmap_canvas = null
+
+
 func _update_live_screens() -> void:
 	var clock_s := "06:45"
 	var day_n := 1
@@ -815,6 +844,23 @@ func _update_live_screens() -> void:
 		s_pos = _game_state.get("sub_pos") as Vector2
 		a_pos = _game_state.get("aux_pos") as Vector2
 
+	var c4_tracks: Array = []
+	var c4_pkt_id := ""
+	var c4_alert := 0
+	if (_c4isr_net_ref == null or not is_instance_valid(_c4isr_net_ref)) and get_tree() != null:
+		_c4isr_net_ref = get_tree().get_first_node_in_group("airspace_c4isr_network")
+	if _c4isr_net_ref != null and is_instance_valid(_c4isr_net_ref) and _c4isr_net_ref.has_method("get_c4isr_snapshot"):
+		var c4_v: Variant = _c4isr_net_ref.call("get_c4isr_snapshot")
+		if c4_v is Dictionary:
+			var c4 := c4_v as Dictionary
+			var tv: Variant = c4.get("active_tracks", [])
+			if tv is Array:
+				c4_tracks = tv as Array
+			c4_alert = int(c4.get("alert_level", 0))
+			var pv: Variant = c4.get("latest_hq_packet", {})
+			if pv is Dictionary:
+				c4_pkt_id = str((pv as Dictionary).get("packet_id", ""))
+
 	if _status_canvas is StatusMonitorCanvas:
 		var sc := _status_canvas as StatusMonitorCanvas
 		sc.clock_str = clock_s
@@ -825,6 +871,9 @@ func _update_live_screens() -> void:
 		sc.sub_pos = s_pos
 		sc.aux_pos = a_pos
 		sc.pulse_t = _sweep_angle
+		sc.c4_pkt_id = c4_pkt_id
+		sc.c4_track_cnt = c4_tracks.size()
+		sc.c4_alert_lvl = c4_alert
 		sc.queue_redraw()
 		if _status_vp != null:
 			_status_vp.render_target_update_mode = SubViewport.UPDATE_ONCE
@@ -836,6 +885,7 @@ func _update_live_screens() -> void:
 		tc.aux_pos = a_pos
 		tc.clock_str = clock_s
 		tc.weather_vi = weather_s
+		tc.c4_tracks = c4_tracks
 		tc.queue_redraw()
 		if _tacmap_vp != null:
 			_tacmap_vp.render_target_update_mode = SubViewport.UPDATE_ONCE

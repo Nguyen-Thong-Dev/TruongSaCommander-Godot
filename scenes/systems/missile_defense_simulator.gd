@@ -101,6 +101,7 @@ const DRONE_ROUTE_LABELS: Dictionary = {
 	"crossing": "Bay Ngang Biển Bắc",
 	"inbound": "Lao Vào Trận Địa",
 	"orbit": "Bay Vòng Ngoài Khơi",
+	"c4isr": "Mục Tiêu ADIZ (C4ISR)",
 }
 
 ## Unobstructed Ground Observation Camera vantage points (~24m from active TEL launchers, looking up!)
@@ -239,6 +240,9 @@ var _drone_pitch: float = 0.0
 var _drone_roll: float = 0.0
 var _drone_shot_t: float = 0.0
 var _s400_locked: bool = false
+var _c4isr_air_origin: Vector3 = Vector3(0.0, 215.0, -1120.0)
+var _c4isr_air_heading_rad: float = 1.5707963
+var _c4isr_air_label: String = ""
 
 ## Pre-allocated Drone smoke trail ring buffer
 var _drone_trail_pts: PackedVector3Array = PackedVector3Array()
@@ -460,6 +464,73 @@ func lock_s400_target_drone() -> bool:
 		AudioManager.play_radar_lock_tone()
 	announcement_requested.emit("[S-400] Radar 92N6E đã khóa chặt Máy Bay Bia (%s · Độ cao %.0fm)!" % [str(DRONE_ROUTE_LABELS.get(_drone_route, "")), _drone_pos.y])
 	return true
+
+
+func assign_c4isr_air_target(world_pos: Vector3, heading: float = 0.0, label: String = "") -> Dictionary:
+	# Map C4ISR ADIZ world coordinates smoothly into the safe northern S-400 engagement corridor
+	var origin_xz := Vector2(world_pos.x, world_pos.z)
+	if origin_xz.y > DRONE_MAX_Z:
+		origin_xz.y = -1120.0
+	if origin_xz.y < DRONE_MIN_Z:
+		var rel := origin_xz - Vector2(0.0, -240.0)
+		var r_len := rel.length()
+		if r_len > 1.0:
+			var sc := minf(1.0, 1280.0 / r_len)
+			origin_xz = Vector2(0.0, -240.0) + rel * sc
+	var safe_pos := Vector3(
+		clampf(origin_xz.x, -1150.0, 1150.0),
+		clampf(world_pos.y if world_pos.y > 40.0 else 215.0, DRONE_MIN_Y, DRONE_MAX_Y),
+		clampf(origin_xz.y, DRONE_MIN_Z + 80.0, DRONE_MAX_Z - 60.0)
+	)
+	_c4isr_air_origin = safe_pos
+	_c4isr_air_heading_rad = deg_to_rad(fposmod(heading, 360.0))
+	_c4isr_air_label = label if not label.is_empty() else "Mục Tiêu ADIZ (C4ISR)"
+
+	_drone_route = "c4isr"
+	_drone_state = DroneState.FLYING
+	_drone_t = 0.0
+	_drone_shot_t = 0.0
+	_drone_trail_head = 0
+	_drone_trail_count = 0
+	_drone_trail_accum = 0.0
+	_s400_locked = true
+	_evaluate_drone_route_position(0.0, true)
+	if _drone_mi != null:
+		_drone_mi.visible = true
+		_drone_mi.global_position = _drone_pos
+
+	var best_site := "s400_nw" if safe_pos.x <= 0.0 else "s400_ne"
+	select_s400_site(best_site)
+	elevate_site("s400_nw", true)
+	elevate_site("s400_ne", true)
+	if AudioManager != null and AudioManager.has_method("play_radar_lock_tone"):
+		AudioManager.play_radar_lock_tone()
+	announcement_requested.emit("[S-400 · C4ISR] Tiếp nhận %s tại (%.0f, %.0f · cao %.0fm) -> Nâng bệ phóng 90° & khóa chặt 92N6E!" % [
+		_c4isr_air_label, safe_pos.x, safe_pos.z, safe_pos.y
+	])
+	return {
+		"ok": true,
+		"site_id": best_site,
+		"target_pos": _drone_pos,
+		"locked": true,
+	}
+
+
+func assign_c4isr_sea_target(world_pos: Vector3, label: String = "") -> Dictionary:
+	var raw_xz := Vector2(world_pos.x, world_pos.z)
+	var site_xz := Vector2(174.0, -134.0)
+	var delta_xz := raw_xz - site_xz
+	if delta_xz.length() > 1680.0:
+		raw_xz = site_xz + delta_xz.normalized() * 1550.0
+	var use_lbl := label if not label.is_empty() else "Tàu Lạ C4ISR (%.0f, %.0f)" % [raw_xz.x, raw_xz.y]
+	var safe_xz := spawn_target_barge_at(raw_xz, use_lbl)
+	elevate_site("bastion_se", true)
+	return {
+		"ok": true,
+		"site_id": "bastion_se",
+		"target_xz": safe_xz,
+		"locked": true,
+	}
 
 
 func select_s400_site(site_id: String) -> void:
@@ -1256,6 +1327,18 @@ func _evaluate_drone_route_position(t: float, reset_prev: bool = false) -> void:
 			var x := sin(ang) * 460.0
 			var y := 215.0 - cos(ang) * 36.0
 			target_p = Vector3(x, clampf(y, DRONE_MIN_Y, DRONE_MAX_Y), clampf(z, DRONE_MIN_Z, DRONE_MAX_Z))
+		"c4isr":
+			# Starts right at C4ISR handoff origin & heading, smoothly orbiting inside safe north corridor
+			var w := t * 0.145
+			var fwd := Vector2(sin(_c4isr_air_heading_rad), -cos(_c4isr_air_heading_rad))
+			var right := Vector2(-fwd.y, fwd.x)
+			var rx := 340.0
+			var rz := 210.0
+			var off_2d := fwd * (sin(w) * rx) + right * ((1.0 - cos(w)) * rz * 0.5)
+			var x := clampf(_c4isr_air_origin.x + off_2d.x, -1250.0, 1250.0)
+			var z := clampf(_c4isr_air_origin.z + off_2d.y, DRONE_MIN_Z, DRONE_MAX_Z)
+			var y := clampf(_c4isr_air_origin.y + sin(w * 1.6) * 18.0, DRONE_MIN_Y, DRONE_MAX_Y)
+			target_p = Vector3(x, y, z)
 		_:
 			# "orbit": smooth circular offshore north orbit centered at (0, 215, -1120)
 			var w := t * 0.145

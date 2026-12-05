@@ -58,6 +58,7 @@ var _spawn_point: Marker3D = null
 var _game_state: Node = null
 var _marine_base_cache: Node = null
 var _defense_sim_cache: Node = null
+var _c4isr_net_cache: Node = null
 
 var _activity_slots: Array[Dictionary] = []
 var _interactables: Array[Dictionary] = []
@@ -100,6 +101,7 @@ class S400AirspaceRadarCanvas extends Control:
 	var drone_xz: Vector2 = Vector2(0.0, -1100.0)
 	var s400_locked: bool = false
 	var friendlies_xz: Array[Vector2] = []
+	var c4isr_air_tracks: Array = []
 	var clock_str: String = "06:45"
 
 	func _draw() -> void:
@@ -185,6 +187,22 @@ class S400AirspaceRadarCanvas extends Control:
 			if font != null:
 				draw_string(font, dp + Vector2(7.0, 3.0), "BIA BAY", HORIZONTAL_ALIGNMENT_LEFT, 48.0, 9, red_col)
 
+		# Live C4ISR air tracks (ADIZ Bogey / Civil UnID / Verified Safe)
+		for tr_v: Variant in c4isr_air_tracks:
+			if not (tr_v is Dictionary):
+				continue
+			var tr := tr_v as Dictionary
+			var tp: Vector3 = tr.get("pos", Vector3.ZERO) as Vector3
+			var tofs := (Vector2(tp.x, tp.z) - site_center_xz) * (max_r / 3400.0)
+			if tofs.length() > max_r * 0.90:
+				tofs = tofs.normalized() * (max_r * 0.90)
+			var tpos := center + tofs
+			var iff_s := str(tr.get("iff", "UNKNOWN"))
+			var tcol := red_col if iff_s == "HOSTILE" else (primary if iff_s == "CIVIL_SAFE" else amber)
+			draw_rect(Rect2(tpos - Vector2(3.5, 3.5), Vector2(7.0, 7.0)), tcol, true)
+			if font != null:
+				draw_string(font, tpos + Vector2(6.0, 3.0), str(tr.get("callsign", "ADIZ")).left(7), HORIZONTAL_ALIGNMENT_LEFT, 48.0, 8, tcol)
+
 		# Top Header Bar
 		draw_rect(Rect2(0.0, 0.0, sz.x, 24.0), Color(0.02, 0.12, 0.08, 0.96), true)
 		if font != null:
@@ -244,6 +262,7 @@ func _exit_tree() -> void:
 	_wall_status_dot_mat = null
 	_marine_base_cache = null
 	_defense_sim_cache = null
+	_c4isr_net_cache = null
 	_game_state = null
 
 
@@ -1089,6 +1108,18 @@ func _sync_radar_display() -> void:
 					if fd.has("pos") and fd["pos"] is Vector3:
 						var fp: Vector3 = fd["pos"] as Vector3
 						rc.friendlies_xz.append(Vector2(fp.x, fp.z))
+
+	rc.c4isr_air_tracks.clear()
+	if (_c4isr_net_cache == null or not is_instance_valid(_c4isr_net_cache)) and get_tree() != null:
+		_c4isr_net_cache = get_tree().get_first_node_in_group("airspace_c4isr_network")
+	if _c4isr_net_cache != null and is_instance_valid(_c4isr_net_cache) and _c4isr_net_cache.has_method("get_c4isr_snapshot"):
+		var c4_v: Variant = _c4isr_net_cache.call("get_c4isr_snapshot")
+		if c4_v is Dictionary:
+			var tr_v: Variant = (c4_v as Dictionary).get("active_tracks", [])
+			if tr_v is Array:
+				for tv: Variant in (tr_v as Array):
+					if tv is Dictionary and str((tv as Dictionary).get("domain", "")) == "AIR":
+						rc.c4isr_air_tracks.append(tv)
 
 	rc.queue_redraw()
 	_radar_vp.render_target_update_mode = SubViewport.UPDATE_ONCE
