@@ -155,6 +155,8 @@ var _title_cam_base_yaw: float = 0.0
 var _title_cam_base_pitch: float = -0.05
 var _title_cam_time: float = 0.0
 var _has_started_session: bool = false
+var _suppress_life_event_toast_in_interact: bool = false
+var _suppress_c295_radio_frame: int = -1
 var _applied_gfx_quality: int = -1
 var _applied_res_3d_scale: float = -1.0
 var _applied_fps_cap: int = -1
@@ -242,6 +244,15 @@ func _exit_tree() -> void:
 	if _c295_transport != null and is_instance_valid(_c295_transport):
 		if _c295_transport.radio_announced.is_connected(_on_c295_radio_announced):
 			_c295_transport.radio_announced.disconnect(_on_c295_radio_announced)
+		if _c295_transport.has_signal("cargo_delivered") and _c295_transport.cargo_delivered.is_connected(_on_c295_cargo_delivered):
+			_c295_transport.cargo_delivered.disconnect(_on_c295_cargo_delivered)
+	if IslandLifeEvents != null:
+		if IslandLifeEvents.life_event_announced.is_connected(_on_life_event_announced):
+			IslandLifeEvents.life_event_announced.disconnect(_on_life_event_announced)
+		if IslandLifeEvents.rainbow_visibility_changed.is_connected(_set_rainbow_visible):
+			IslandLifeEvents.rainbow_visibility_changed.disconnect(_set_rainbow_visible)
+		if IslandLifeEvents.has_signal("medevac_dispatch_requested") and IslandLifeEvents.medevac_dispatch_requested.is_connected(_on_medevac_dispatch_requested):
+			IslandLifeEvents.medevac_dispatch_requested.disconnect(_on_medevac_dispatch_requested)
 	if _c295_aewc != null and is_instance_valid(_c295_aewc):
 		if _c295_aewc.radio_announced.is_connected(_on_c295_radio_announced):
 			_c295_aewc.radio_announced.disconnect(_on_c295_radio_announced)
@@ -351,6 +362,8 @@ func _register_wave6_systems() -> void:
 			IslandLifeEvents.life_event_announced.connect(_on_life_event_announced)
 		if not IslandLifeEvents.rainbow_visibility_changed.is_connected(_set_rainbow_visible):
 			IslandLifeEvents.rainbow_visibility_changed.connect(_set_rainbow_visible)
+		if IslandLifeEvents.has_signal("medevac_dispatch_requested") and not IslandLifeEvents.medevac_dispatch_requested.is_connected(_on_medevac_dispatch_requested):
+			IslandLifeEvents.medevac_dispatch_requested.connect(_on_medevac_dispatch_requested)
 	if AudioManager != null:
 		AudioManager.attach_spatial_sources(_commander_jeep, _helicopter, _casa212, _cq_boat, _csb8002, _ssn189)
 	if SaveManager != null:
@@ -635,6 +648,8 @@ func _get_life_spot_prompt(spot: Dictionary) -> String:
 
 
 func _on_life_event_announced(msg: String) -> void:
+	if _suppress_life_event_toast_in_interact:
+		return
 	if _hud != null:
 		_hud.show_toast(msg, 5.4)
 
@@ -1474,8 +1489,11 @@ func _connect_world_announcements() -> void:
 		)
 	if _atc_controller != null:
 		_atc_controller.atc_clearance_issued.connect(_on_atc_clearance_issued)
-	if _c295_transport != null and not _c295_transport.radio_announced.is_connected(_on_c295_radio_announced):
-		_c295_transport.radio_announced.connect(_on_c295_radio_announced)
+	if _c295_transport != null:
+		if not _c295_transport.radio_announced.is_connected(_on_c295_radio_announced):
+			_c295_transport.radio_announced.connect(_on_c295_radio_announced)
+		if _c295_transport.has_signal("cargo_delivered") and not _c295_transport.cargo_delivered.is_connected(_on_c295_cargo_delivered):
+			_c295_transport.cargo_delivered.connect(_on_c295_cargo_delivered)
 	if _c295_aewc != null and not _c295_aewc.radio_announced.is_connected(_on_c295_radio_announced):
 		_c295_aewc.radio_announced.connect(_on_c295_radio_announced)
 	if _c4isr_network != null and is_instance_valid(_c4isr_network):
@@ -1487,6 +1505,8 @@ func _connect_world_announcements() -> void:
 
 func _on_c4isr_hq_intel_received(packet: Dictionary) -> void:
 	if _hud == null or GameState.title_screen_open:
+		return
+	if bool(packet.get("silent_toast", false)):
 		return
 	var in_hq := InteriorManager != null and InteriorManager.is_inside_interior and InteriorManager.current_building_id == "hq_command"
 	var in_bunker := InteriorManager != null and InteriorManager.is_inside_interior and InteriorManager.current_building_id == "aewc_bunker"
@@ -1506,7 +1526,25 @@ func _on_c4isr_announced(msg: String) -> void:
 	_hud.show_toast(msg, 5.4, "radar")
 
 
+func _on_c295_cargo_delivered(is_medevac: bool) -> void:
+	if IslandLifeEvents != null and IslandLifeEvents.has_method("notify_c295_cargo_delivered"):
+		var completed_civic := bool(IslandLifeEvents.call("notify_c295_cargo_delivered", is_medevac))
+		if completed_civic:
+			# Zero double-toast: primary civic completion toast already emitted by IslandLifeEvents
+			_suppress_c295_radio_frame = Engine.get_process_frames()
+
+
+func _on_medevac_dispatch_requested(_source_room: String) -> void:
+	if _c295_transport != null and is_instance_valid(_c295_transport):
+		if _c295_transport.has_method("dispatch_medevac_flight"):
+			_c295_transport.call("dispatch_medevac_flight", false)
+		elif _c295_transport.has_method("dispatch_supply_flight"):
+			_c295_transport.call("dispatch_supply_flight", true, false)
+
+
 func _on_c295_radio_announced(msg: String) -> void:
+	if _suppress_c295_radio_frame == Engine.get_process_frames():
+		return
 	if _hud != null and not msg.is_empty():
 		_hud.show_toast(msg, 5.2, "plane")
 
@@ -1781,12 +1819,18 @@ func _on_heli_flight_completed(_pad_name: String) -> void:
 
 func _on_legacy_order_pressed(order_id: String) -> void:
 	if order_id == "cmd_radar_scan":
-		GameState.trigger_radar_long_scan(45.0)
 		if AudioManager != null:
 			AudioManager.play_sonar_ping()
 		else:
 			IslandCommandManager.play_sonar_ping()
-		_hud.show_toast("[RADAR] Quét Radar Tầm Xa 360° (45s): Đã khóa toàn bộ mục tiêu biển & không phận!")
+		if _c4isr_network != null and is_instance_valid(_c4isr_network) and _c4isr_network.has_method("boost_ground_radar_scan"):
+			var b_res: Dictionary = _c4isr_network.boost_ground_radar_scan(45.0)
+			var b_toast := str(b_res.get("toast", ""))
+			if not b_toast.is_empty():
+				_hud.show_toast(b_toast, 5.0, "radar")
+		else:
+			GameState.trigger_radar_long_scan(45.0)
+			_hud.show_toast("[RADAR] Quét Radar Tầm Xa 360° (45s): Đã khóa toàn bộ mục tiêu biển & không phận!")
 
 
 func _scan_nearby_interactables() -> void:
@@ -2180,7 +2224,11 @@ func _handle_interact() -> void:
 		var action_id: String = str(_nearby_room_interactable.get("id", ""))
 		if action_id.is_empty():
 			return
+		var suppress_med_toast := action_id in ["medevac_air_transfer", "confirm_medevac_transfer", "terminal_medevac_desk"]
+		if suppress_med_toast:
+			_suppress_life_event_toast_in_interact = true
 		var res: Dictionary = room.call("trigger_room_interact", action_id)
+		_suppress_life_event_toast_in_interact = false
 		_process_room_interact_result(res, action_id)
 		return
 
@@ -2264,7 +2312,10 @@ func _process_room_interact_result(res: Dictionary, action_id: String = "") -> v
 			_c295_transport.dispatch_supply_flight(false)
 	elif action_id == "terminal_medevac_desk" and not bool(res.get("c295_dispatched", false)):
 		if _c295_transport != null and is_instance_valid(_c295_transport):
-			_c295_transport.dispatch_supply_flight(true)
+			if _c295_transport.has_method("dispatch_medevac_flight"):
+				_c295_transport.dispatch_medevac_flight(false)
+			else:
+				_c295_transport.dispatch_supply_flight(true, false)
 	# Wave 6 living-soul room hooks (Cafe wonder clues, Clinic fever, School story, Feast)
 	if IslandLifeEvents != null:
 		if action_id == "drink_cafe":
@@ -2303,7 +2354,7 @@ func _process_room_interact_result(res: Dictionary, action_id: String = "") -> v
 		if modal_id == "bastion_fire_control" or modal_id == "s400_fire_control":
 			_open_defense_fire_control(modal_id)
 			return
-		if modal_id == "radar_scan":
+		if modal_id == "radar_scan" and action_id != "radar_long_scan":
 			GameState.trigger_radar_long_scan(45.0)
 		_hud.open_modal(modal_id)
 

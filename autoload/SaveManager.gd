@@ -7,7 +7,7 @@ extends Node
 ## - CommanderJeep UAZ-469 position & yaw
 ## - Fleet & Vessels: SSN-189 (pos/yaw/depth/autopilot), CQ-01, HQ-561, EC-225 Pad (safely ignores legacy V3 hq015_* keys!)
 ## - IslandCommandManager garrison orders & civic tasks
-## - IslandLifeEvents (4-stage storm count, 4 HQ-561 gifts, 8 civic situations, 30-entry Nhật Ký Thủ Trưởng)
+## - IslandLifeEvents (4-stage storm count, 4 HQ-571 gifts, 10 civic situations, 32-entry Nhật Ký Thủ Trưởng)
 ## Auto-saves automatically on: Sleep, Exiting any building, iOS Backgrounding, and Manual Tablet Save.
 
 signal save_completed(ok: bool, reason: String)
@@ -87,7 +87,8 @@ func get_save_summary() -> String:
 		var dids: Variant = (life_v as Dictionary).get("unlocked_diary_ids")
 		if dids is Array:
 			diary_cnt = (dids as Array).size()
-	return "Ngày %d · %02d:%02d · Uy tín %d · Quân dân %d · %d/30 Nhật ký" % [day, hh, mm, p, m, diary_cnt]
+	var diary_total := IslandLifeEvents.get_total_diary_count() if (IslandLifeEvents != null and IslandLifeEvents.has_method("get_total_diary_count")) else 32
+	return "Ngày %d · %02d:%02d · Uy tín %d · Quân dân %d · %d/%d Nhật ký" % [day, hh, mm, p, m, diary_cnt, diary_total]
 
 
 func _notification(what: int) -> void:

@@ -821,7 +821,7 @@ func verify_civil_track_atc(track_id: String = "", announce: bool = true) -> Dic
 	return {"ok": true, "track_id": tid, "iff": IFF_CIVIL_SAFE, "toast": msg}
 
 
-func push_intel_packet_to_hq(track_id: String = "", auto_classify_civil: bool = false) -> Dictionary:
+func push_intel_packet_to_hq(track_id: String = "", auto_classify_civil: bool = false, silent_hq_toast: bool = false) -> Dictionary:
 	var tr := _resolve_target_track(track_id, false)
 	var auto_spawned := false
 	if tr.is_empty():
@@ -863,6 +863,8 @@ func push_intel_packet_to_hq(track_id: String = "", auto_classify_civil: bool = 
 	_refresh_c4isr_snapshot(0.0)
 
 	var emit_pkt := _latest_hq_packet.duplicate(false)
+	if silent_hq_toast:
+		emit_pkt["silent_toast"] = true
 	hq_intel_received.emit(emit_pkt)
 	track_updated.emit(tr)
 
@@ -892,6 +894,119 @@ func push_c4isr_picture_to_hq() -> Dictionary:
 
 func push_to_hq() -> Dictionary:
 	return push_intel_packet_to_hq("")
+
+
+## Wave 6: Boosted Ground Radar Long-Range Sweep (3.1 km) with immediate IFF classification & silent HQ packet push.
+## NEVER emits `c4isr_announced` so callers (radar_ops_room_interior.gd / exploration_hud.gd) show returned `toast` cleanly ONCE.
+func boost_ground_radar_scan(duration_sec: float = 45.0) -> Dictionary:
+	_resolve_missing_world_refs()
+	var dur := maxf(duration_sec, 10.0)
+	if _game_state != null and _game_state.has_method("trigger_radar_long_scan"):
+		_game_state.call("trigger_radar_long_scan", dur)
+
+	var aewc_active := _is_aewc_radar_active()
+	var eff_rng := maxf(GROUND_RADAR_BOOST_RANGE_M, _get_aewc_radar_range_m())
+	var detected_count := 0
+	var newly_detected_count := 0
+	var classified_count := 0
+	var civil_flagged_count := 0
+	var best_tr: Dictionary = {}
+	var best_score := -999999
+
+	for i: int in range(_track_pool.size()):
+		var tr: Dictionary = _track_pool[i]
+		if not bool(tr["active"]) or bool(tr["retreating"]):
+			continue
+		var pos: Vector3 = tr["pos"] as Vector3
+		var rx := pos.x - ISLAND_REF_XZ.x
+		var rz := pos.z - ISLAND_REF_XZ.y
+		var rng_m := sqrt(rx * rx + rz * rz)
+		tr["range_m"] = rng_m
+		tr["bearing_deg"] = fposmod(rad_to_deg(atan2(rx, -rz)), 360.0)
+
+		if not bool(tr["detected"]) and rng_m <= eff_rng:
+			tr["detected"] = true
+			tr["stage"] = STAGE_DETECTED
+			tr["detected_by"] = "C-295 AEW&C 8904 (260m)" if (aewc_active and rng_m > GROUND_RADAR_BOOST_RANGE_M) else "RADAR ĐẢO 3.1KM"
+			newly_detected_count += 1
+			track_detected.emit(tr)
+
+		if not bool(tr["detected"]):
+			continue
+		detected_count += 1
+
+		var tid := str(tr["id"])
+		var t_type := str(tr["type"])
+		var cur_iff := str(tr["iff"])
+		if cur_iff == IFF_UNKNOWN:
+			if t_type == TRACK_CIVIL_UNID:
+				civil_flagged_count += 1
+				if str(tr["classified_by"]).is_empty():
+					tr["classified_by"] = "RADAR ĐẢO -> CHỜ ATC/P5"
+				track_updated.emit(tr)
+			else:
+				tr["iff"] = IFF_HOSTILE
+				tr["threat_level"] = 2
+				tr["classified_by"] = "RADAR ĐẢO 3.1KM"
+				if str(tr["stage"]) == STAGE_DETECTED:
+					tr["stage"] = STAGE_CLASSIFIED
+				classified_count += 1
+				track_classified.emit(tid, IFF_HOSTILE)
+				track_updated.emit(tr)
+		elif t_type == TRACK_CIVIL_UNID and cur_iff != IFF_CIVIL_SAFE:
+			civil_flagged_count += 1
+
+		var score := int(tr["threat_level"]) * 100
+		if str(tr["iff"]) == IFF_HOSTILE:
+			score += 80
+		if str(tr["packet_id"]).is_empty():
+			score += 30
+		if str(tr["stage"]) != STAGE_ASSIGNED:
+			score += 20
+		score -= mini(int(rng_m * 0.01), 40)
+		if score > best_score:
+			best_score = score
+			best_tr = tr
+
+	var packet_id := ""
+	var pkt_callsign := ""
+	if not best_tr.is_empty():
+		var push_res := push_intel_packet_to_hq(str(best_tr["id"]), false, true)
+		packet_id = str(push_res.get("packet_id", ""))
+		pkt_callsign = str(best_tr["callsign"])
+	else:
+		_refresh_c4isr_snapshot(0.0)
+
+	_play_radar_chime()
+	var dur_i := int(round(dur))
+	var toast := ""
+	if not packet_id.is_empty():
+		var civil_note := (" · %d chuyến dân sự chờ ATC/P5 xác minh IFF" % civil_flagged_count) if civil_flagged_count > 0 else ""
+		toast = "[RADAR ĐẢO -> P5 & HQ] Quét tầm xa 3.1km (%ds): theo dõi %d mục tiêu, phân loại IFF %d mục tiêu lạ -> truyền %s (%s) về Hầm P5 & HQ!%s" % [
+			dur_i,
+			detected_count,
+			classified_count,
+			packet_id,
+			pkt_callsign,
+			civil_note,
+		]
+	elif civil_flagged_count > 0:
+		toast = "[RADAR ĐẢO -> ATC/P5] Quét tầm xa 3.1km (%ds): phát hiện %d chuyến bay dân sự chưa khai báo IFF -> cảnh báo Đài ATC / Hầm P5 xác minh an toàn!" % [
+			dur_i,
+			civil_flagged_count,
+		]
+	else:
+		toast = "[RADAR ĐẢO 360°] Kích hoạt xung Quét Radar Tầm Xa 3.1km (%ds): Đã mở rộng tầm quét Radar đảo & đồng bộ toàn bộ cảm biến C4ISR (vùng trời/biển an toàn)." % dur_i
+
+	return {
+		"ok": true,
+		"classified_count": classified_count,
+		"detected_count": detected_count,
+		"newly_detected_count": newly_detected_count,
+		"packet_id": packet_id,
+		"ground_radar_range_m": GROUND_RADAR_BOOST_RANGE_M,
+		"toast": toast,
+	}
 
 
 func approve_hq_response(track_id: String, action_type: String, announce: bool = true) -> Dictionary:

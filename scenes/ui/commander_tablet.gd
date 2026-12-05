@@ -1183,9 +1183,10 @@ func _refresh_civic_tab() -> void:
 				g_row.add_child(b_gpin)
 
 		# ======================================================================
-		# SECTION 3: SỔ DÂN VẬN (8 ORGANIC CIVIC SITUATIONS)
+		# SECTION 3: SỔ DÂN VẬN (ORGANIC CIVIC & CIVIL-MILITARY AVIATION SITUATIONS)
 		# ======================================================================
-		var c8_hdr := UIIcons.make_icon_label("book", "SỔ DÂN VẬN TRƯỜNG SA (%d / 8 tình huống đời thường hữu cơ)" % IslandLifeEvents.get_completed_civic_count(), 14, Color(1.0, 0.90, 0.42), Color(1.0, 0.90, 0.42), 17)
+		var total_civic := IslandLifeEvents.get_total_civic_count() if IslandLifeEvents.has_method("get_total_civic_count") else IslandLifeEvents.civic_situations.size()
+		var c8_hdr := UIIcons.make_icon_label("book", "SỔ DÂN VẬN TRƯỜNG SA (%d / %d tình huống đời thường & hàng không)" % [IslandLifeEvents.get_completed_civic_count(), total_civic], 14, Color(1.0, 0.90, 0.42), Color(1.0, 0.90, 0.42), 17)
 		_civic_list_vb.add_child(c8_hdr)
 
 		for sit in IslandLifeEvents.civic_situations:
@@ -1207,9 +1208,15 @@ func _refresh_civic_tab() -> void:
 			srow.add_child(sinfo)
 
 			var scol := Color(0.54, 0.98, 0.68) if s_done else Color(1.0, 0.94, 0.56)
+			var reward_txt := "+4 Uy tín · +5 QĐ"
+			if sid == "airlift_mainland_cargo":
+				reward_txt = "+5 Uy tín · +6 QĐ"
+			elif sid == "air_medevac_emergency":
+				reward_txt = "+8 Uy tín · +10 QĐ"
+			var urgent_tag := "KHẨN · " if (sid == "air_medevac_emergency" and IslandLifeEvents.has_method("has_active_medevac") and IslandLifeEvents.has_active_medevac()) else ""
 			var sl1 := UIIcons.make_icon_label(
 				"check" if s_done else str(sit["icon"]),
-				"%s %s" % [sit["title"], "· ĐÃ XONG" if s_done else ("· Cách %dm (+4 Uy tín · +5 QĐ)" % sdist)],
+				"%s %s" % [sit["title"], "· ĐÃ XONG" if s_done else ("· %sCách %dm (%s)" % [urgent_tag, sdist, reward_txt])],
 				13, scol, scol, 16
 			)
 			sinfo.add_child(sl1)
@@ -1425,9 +1432,10 @@ func _refresh_profile_tab() -> void:
 			pl.add_theme_font_size_override("font_size", 12)
 			pvb.add_child(pl)
 
-	# 4. 30-Entry Commander Diary ("Nhật Ký Thủ Trưởng")
+	# 4. Commander Diary ("Nhật Ký Thủ Trưởng")
 	var diary_cnt := IslandLifeEvents.unlocked_diary_ids.size() if IslandLifeEvents != null else 0
-	var d_hdr := UIIcons.make_icon_label("book", "NHẬT KÝ THỦ TRƯỞNG (%d / 30 dòng hải trình · Tự động ghi nhận khi khám phá)" % diary_cnt, 14, Color(1.0, 0.88, 0.36), Color(1.0, 0.88, 0.36), 17)
+	var diary_total := IslandLifeEvents.get_total_diary_count() if (IslandLifeEvents != null and IslandLifeEvents.has_method("get_total_diary_count")) else 32
+	var d_hdr := UIIcons.make_icon_label("book", "NHẬT KÝ THỦ TRƯỞNG (%d / %d dòng hải trình · Tự động ghi nhận khi khám phá)" % [diary_cnt, diary_total], 14, Color(1.0, 0.88, 0.36), Color(1.0, 0.88, 0.36), 17)
 	_profile_vb.add_child(d_hdr)
 
 	if IslandLifeEvents != null:

@@ -160,7 +160,7 @@ static func build_atc_tower(parent: Node3D, base_world_pos: Vector3) -> Dictiona
 	# 11. Build Dual Civil-Military Rotating Aerodrome Beacon (White-Green) at NE Roof Corner (4.20, 18.22, -4.20)
 	_build_dual_aerodrome_beacon(tower_root, live_ctrl)
 
-	# 12. Spawn 2 Live Articulated Air Traffic Controllers on Floor 4 (3 MeshInstance3D total, cast_shadow = OFF!)
+	# 12. Spawn 4 Lightweight Articulated ATC Personnel: 2 on Floor 4 + 1 on Floor 1 Lobby + 1 on Floor 2 VHF/UHF Racks (cast_shadow = OFF, < 65m culled!)
 	var controllers := _build_atc_controllers(tower_root)
 
 	return {
@@ -172,11 +172,13 @@ static func build_atc_tower(parent: Node3D, base_world_pos: Vector3) -> Dictiona
 	}
 
 
-## Lightweight <60m zero-allocation animation updater for both 4th-floor ATC officers.
-## Seated radar controller types/monitors; standing Flight Director salutes when Commander steps onto Floor 4!
+## Lightweight <65m active-camera culled zero-allocation animation updater for all ATC Tower personnel.
+## Floor 4 radar controller + director, Floor 1 lobby receptionist, and Floor 2 VHF/UHF rack technician!
 static func update_controllers(controllers: Array, anim_t: float, player_world_pos: Vector3) -> void:
 	if controllers.is_empty():
 		return
+	var active_cam_pos := player_world_pos
+	var cam_resolved := false
 	for i in range(controllers.size()):
 		var entry_v: Variant = controllers[i]
 		if not (entry_v is Dictionary):
@@ -185,14 +187,30 @@ static func update_controllers(controllers: Array, anim_t: float, player_world_p
 		var ctrl_node := c.get("node") as Node3D
 		if ctrl_node == null or not is_instance_valid(ctrl_node) or not ctrl_node.is_inside_tree():
 			continue
+		if not cam_resolved:
+			cam_resolved = true
+			var vp := ctrl_node.get_viewport()
+			if vp != null:
+				var cam := vp.get_camera_3d()
+				if cam != null and is_instance_valid(cam):
+					active_cam_pos = cam.global_position
 		var rig: Dictionary = c.get("rig", {}) as Dictionary
 		if rig.is_empty():
 			continue
 
 		var ctrl_pos := ctrl_node.global_position
+		var cam_dist_sq := active_cam_pos.distance_squared_to(ctrl_pos)
+		var cull_dist_sq: float = float(c.get("cull_dist_sq", 0.0))
+		if cull_dist_sq > 0.0:
+			var show_now := cam_dist_sq <= cull_dist_sq
+			if ctrl_node.visible != show_now:
+				ctrl_node.visible = show_now
+			if not show_now:
+				continue
+
 		var to_p := player_world_pos - ctrl_pos
 		var dist_sq := to_p.length_squared()
-		if dist_sq > 3600.0:
+		if dist_sq > 4225.0 and cam_dist_sq > 4225.0:
 			continue
 
 		var prev_t: float = float(c.get("last_t", anim_t - 0.016))
@@ -206,18 +224,18 @@ static func update_controllers(controllers: Array, anim_t: float, player_world_p
 		var phase_off: float = float(c.get("phase_offset", 0.0))
 		var target_act: String = str(c.get("activity", "idle"))
 
-		var on_floor4 := (player_world_pos.y >= ctrl_pos.y - 0.85) and (player_world_pos.y <= ctrl_pos.y + 3.20)
+		var on_same_floor := (player_world_pos.y >= ctrl_pos.y - 0.85) and (player_world_pos.y <= ctrl_pos.y + 2.85)
 		var look_yaw := 0.0
 		var look_pitch := 0.0
 		var target_yaw := base_yaw
 
-		if can_salute and not is_seated and on_floor4 and dist_sq <= 49.0:
+		if can_salute and not is_seated and on_same_floor and dist_sq <= 49.0:
 			target_act = "salute"
 			var horiz := Vector2(to_p.x, to_p.z).length()
 			if horiz > 0.25:
 				target_yaw = atan2(-to_p.x, -to_p.z)
 				look_pitch = clampf(atan2(to_p.y, horiz), -0.22, 0.22)
-		elif on_floor4 and dist_sq <= 30.25:
+		elif on_same_floor and dist_sq <= 30.25:
 			var horiz2 := Vector2(to_p.x, to_p.z).length()
 			if horiz2 > 0.30:
 				var rel_y := wrapf(atan2(-to_p.x, -to_p.z) - ctrl_node.rotation.y, -PI, PI)
@@ -228,7 +246,7 @@ static func update_controllers(controllers: Array, anim_t: float, player_world_p
 		if not is_seated:
 			ctrl_node.rotation.y = lerp_angle(ctrl_node.rotation.y, target_yaw, clampf(dt * 6.0, 0.0, 1.0))
 
-		var anim_speed := 1.45 if target_act == "type_radar" else 1.20
+		var anim_speed := 1.45 if (target_act == "type_radar" or target_act == "type_console") else 1.20
 		HumanoidRigHelper.apply_pose(
 			rig,
 			target_act,
@@ -1293,6 +1311,77 @@ static func _build_atc_controllers(tower_root: Node3D) -> Array[Dictionary]:
 		"last_t": 0.0,
 	})
 
+	# Officer 3 (Wave 6): Ground Lobby / Floor 1 Seated ATC Reception Desk Officer at (2.48, 0.015, -0.45) facing West (-X)
+	var n3 := Node3D.new()
+	n3.name = "ATCController_LobbyReception"
+	n3.position = Vector3(2.48, 0.015, -0.45)
+	n3.rotation.y = PI * 0.5
+	n3.set_meta("no_batch", true)
+	grp.add_child(n3)
+
+	var rig3 := HumanoidRigHelper.build_character_rig(n3, false, "female_adult")
+	if not rig3.is_empty():
+		HumanoidRigHelper.apply_appearance(rig3, {
+			"uniform_style": "ceremonial_white",
+			"shirt": Color(0.95, 0.96, 0.98),
+			"trousers": Color(0.10, 0.16, 0.28),
+			"shoes": Color(0.10, 0.10, 0.12),
+			"skin_tone": "fair",
+			"hat": "hair_bun",
+		})
+		_apply_npc_vis_guard(rig3.get("root") as Node, 65.0)
+		HumanoidRigHelper.apply_pose(rig3, "type_console", 0.0, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.495)
+
+	list.append({
+		"node": n3,
+		"rig": rig3,
+		"role": "lobby_receptionist",
+		"base_yaw": PI * 0.5,
+		"activity": "type_console",
+		"seat_height": 0.495,
+		"is_seated": true,
+		"salute_on_approach": false,
+		"cull_dist_sq": 65.0 * 65.0,
+		"phase_offset": 0.85,
+		"last_t": 0.0,
+	})
+
+	# Officer 4 (Wave 6): Floor 2 (Y = FLOOR_H = 3.20m) VHF/UHF Transmitter Rack Technician at (-0.32, 3.20, 0.35) facing South (+Z)
+	var n4 := Node3D.new()
+	n4.name = "ATCController_VHFRackTech"
+	n4.position = Vector3(-0.32, FLOOR_H, 0.35)
+	n4.rotation.y = PI
+	n4.set_meta("no_batch", true)
+	grp.add_child(n4)
+
+	var rig4 := HumanoidRigHelper.build_character_rig(n4, false, "male_adult")
+	if not rig4.is_empty():
+		HumanoidRigHelper.apply_appearance(rig4, {
+			"uniform_style": "khaki",
+			"shirt": Color(0.24, 0.38, 0.54),
+			"trousers": Color(0.14, 0.22, 0.34),
+			"shoes": Color(0.10, 0.10, 0.12),
+			"skin_tone": "medium",
+			"hat": "none",
+		})
+		HumanoidRigHelper.set_prop(rig4, "clipboard")
+		_apply_npc_vis_guard(rig4.get("root") as Node, 65.0)
+		HumanoidRigHelper.apply_pose(rig4, "examine_med", 0.0, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.46)
+
+	list.append({
+		"node": n4,
+		"rig": rig4,
+		"role": "vhf_rack_technician",
+		"base_yaw": PI,
+		"activity": "examine_med",
+		"seat_height": 0.46,
+		"is_seated": false,
+		"salute_on_approach": true,
+		"cull_dist_sq": 65.0 * 65.0,
+		"phase_offset": 2.4,
+		"last_t": 0.0,
+	})
+
 	return list
 
 
@@ -1306,8 +1395,9 @@ static func _apply_npc_vis_guard(root_node: Node, max_dist: float) -> void:
 			var gi := cur as GeometryInstance3D
 			gi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			gi.visibility_range_end = max_dist
-			gi.visibility_range_end_margin = 16.0
+			gi.visibility_range_end_margin = minf(16.0, max_dist * 0.15)
 			gi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+			gi.set_meta("no_batch", true)
 		for ch in cur.get_children():
 			stack.push_back(ch)
 

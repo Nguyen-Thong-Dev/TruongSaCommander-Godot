@@ -152,6 +152,8 @@ func _exit_tree() -> void:
 	if _atc != null and is_instance_valid(_atc):
 		_atc.set_aircraft_landing_state(AIRCRAFT_ID, false, false)
 		_atc.release_runway(CALLSIGN)
+	if _expansion != null and is_instance_valid(_expansion) and _expansion.has_method("set_stand2_marshaller_waving"):
+		_expansion.set_stand2_marshaller_waving(false)
 	_atc = null
 	_expansion = null
 	_game_state = null
@@ -193,6 +195,7 @@ func set_world_refs(atc: AirfieldATCController, expansion: AirfieldExpansionBuil
 		_push_atc_telemetry()
 	if _expansion != null:
 		_expansion.set_stand2_service_active(_phase == Phase.PARKED_STAND2)
+		_sync_stand2_marshaller_waving()
 
 
 func set_atc_controller(atc: AirfieldATCController) -> void:
@@ -438,6 +441,7 @@ func _set_phase(next_phase: Phase) -> void:
 
 	if _expansion != null:
 		_expansion.set_stand2_service_active(_phase == Phase.PARKED_STAND2)
+		_sync_stand2_marshaller_waving()
 
 	if _atc != null:
 		# PAPI-4 Head 09 is activated strictly when committed to Final Approach (sub_stage 2 of DESCEND_APPROACH)
@@ -460,6 +464,18 @@ func _set_phase(next_phase: Phase) -> void:
 
 	_push_atc_telemetry()
 	flight_phase_changed.emit(get_flight_phase())
+
+
+func _sync_stand2_marshaller_waving() -> void:
+	if _expansion == null or not is_instance_valid(_expansion) or not _expansion.has_method("set_stand2_marshaller_waving"):
+		return
+	var waving := (
+		_phase == Phase.SPOOL_UP_SCRAMBLE
+		or _phase == Phase.TAXI_OUT_RWY09
+		or _phase == Phase.LANDING_ROLLOUT
+		or _phase == Phase.TAXI_IN_STAND2
+	)
+	_expansion.set_stand2_marshaller_waving(waving)
 
 
 func _push_atc_telemetry() -> void:

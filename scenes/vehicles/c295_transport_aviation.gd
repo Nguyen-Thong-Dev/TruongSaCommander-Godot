@@ -11,6 +11,7 @@ class_name C295TransportAviation
 
 signal flight_phase_changed(phase_name: String)
 signal radio_announced(msg: String)
+signal cargo_delivered(is_medevac: bool)
 
 enum Phase {
 	PARKED_STAND1,
@@ -153,6 +154,8 @@ func _exit_tree() -> void:
 	if _atc != null and is_instance_valid(_atc):
 		_atc.set_aircraft_landing_state(AIRCRAFT_ID, false, false)
 		_atc.release_runway(CALLSIGN)
+	if _expansion != null and is_instance_valid(_expansion) and _expansion.has_method("set_stand1_marshaller_waving"):
+		_expansion.set_stand1_marshaller_waving(false)
 	_atc = null
 	_expansion = null
 	_game_state = null
@@ -193,18 +196,21 @@ func set_world_refs(atc: AirfieldATCController, expansion: AirfieldExpansionBuil
 		_push_atc_telemetry()
 	if _expansion != null:
 		_expansion.set_stand1_service_active(_phase == Phase.PARKED_STAND1 or _phase == Phase.CARGO_DELIVERED)
+		_sync_stand1_marshaller_waving()
 
 
 func set_atc_controller(atc: AirfieldATCController) -> void:
 	set_world_refs(atc, _expansion)
 
 
-func dispatch_supply_flight(is_medevac: bool = false) -> bool:
+func dispatch_supply_flight(is_medevac: bool = false, emit_radio: bool = true) -> bool:
 	if _atc != null and _atc.airspace_mode == AirfieldATCController.MODE_STORM_HOLD:
-		radio_announced.emit("[C-295M 8901] Tạm hoãn cất cánh: Không phận đang TẠM HOÃN DO BÃO (STOP BAR ĐỎ).")
+		if emit_radio:
+			radio_announced.emit("[C-295M 8901] Tạm hoãn cất cánh: Không phận đang TẠM HOÃN DO BÃO (STOP BAR ĐỎ).")
 		return false
 	if _phase != Phase.PARKED_STAND1:
-		radio_announced.emit("[C-295M 8901] Đang thực hiện nhiệm vụ (%s)." % get_flight_phase())
+		if emit_radio:
+			radio_announced.emit("[C-295M 8901] Đang thực hiện nhiệm vụ (%s)." % get_flight_phase())
 		return false
 
 	_is_medevac = is_medevac
@@ -214,11 +220,44 @@ func dispatch_supply_flight(is_medevac: bool = false) -> bool:
 	_holding_for_landing = false
 	_inbound_announced = false
 	_clearance_retry_t = 0.0
+	_sync_atc_mission_label()
 	_set_phase(Phase.CLOSE_RAMP_START)
-	if _is_medevac:
-		radio_announced.emit("[C-295M 8901] Nhận lệnh CẤP CỨU MEDEVAC KHẨN -> Đóng cửa sau, khởi động 2 động cơ PW127G!")
-	else:
-		radio_announced.emit("[C-295M 8901] Nhận lệnh bay VẬN TẢI ĐẤT LIỀN -> Đóng cửa khoang hàng, chuẩn bị lăn ra ĐB 09!")
+	if emit_radio:
+		if _is_medevac:
+			radio_announced.emit("[C-295M 8901] Nhận lệnh CẤP CỨU MEDEVAC KHẨN -> Đóng cửa sau, khởi động 2 động cơ PW127G!")
+		else:
+			radio_announced.emit("[C-295M 8901] Nhận lệnh bay VẬN TẢI ĐẤT LIỀN -> Đóng cửa khoang hàng, chuẩn bị lăn ra ĐB 09!")
+	return true
+
+
+func dispatch_medevac_flight(emit_radio: bool = true) -> bool:
+	if _phase == Phase.PARKED_STAND1:
+		return dispatch_supply_flight(true, emit_radio)
+	if _phase == Phase.CARGO_DELIVERED:
+		if _atc != null and _atc.airspace_mode == AirfieldATCController.MODE_STORM_HOLD:
+			if emit_radio:
+				radio_announced.emit("[C-295M 8901] Tạm hoãn cất cánh MEDEVAC: Không phận đang TẠM HOÃN DO BÃO (STOP BAR ĐỎ).")
+			return false
+		_is_medevac = true
+		_has_takeoff_clearance = false
+		_has_landing_clearance = false
+		_waiting_atc = false
+		_holding_for_landing = false
+		_inbound_announced = false
+		_clearance_retry_t = 0.0
+		_sync_atc_mission_label()
+		_set_phase(Phase.CLOSE_RAMP_START)
+		if emit_radio:
+			radio_announced.emit("[C-295M 8901] Nhận lệnh CẤP CỨU MEDEVAC KHẨN -> Đóng cửa sau, khởi động 2 động cơ PW127G!")
+		return true
+
+	# Already in an active sortie -> immediately flag priority MEDEVAC mission & sync ATC FIDS/phase label
+	_is_medevac = true
+	_sync_atc_mission_label()
+	_push_atc_telemetry()
+	flight_phase_changed.emit(get_flight_phase())
+	if emit_radio:
+		radio_announced.emit("[C-295M 8901] Đã chuyển chế độ ưu tiên CẤP CỨU MEDEVAC khẩn trên hành trình (%s)!" % get_flight_phase())
 	return true
 
 
@@ -375,6 +414,7 @@ func _set_phase(next_phase: Phase) -> void:
 	if _expansion != null:
 		var service_on := (_phase == Phase.PARKED_STAND1 or _phase == Phase.CARGO_DELIVERED)
 		_expansion.set_stand1_service_active(service_on)
+		_sync_stand1_marshaller_waving()
 
 	if _atc != null:
 		if next_phase == Phase.MAINLAND_INBOUND_APPROACH:
@@ -398,6 +438,36 @@ func _set_phase(next_phase: Phase) -> void:
 
 	_push_atc_telemetry()
 	flight_phase_changed.emit(get_flight_phase())
+
+
+func _sync_stand1_marshaller_waving() -> void:
+	if _expansion == null or not is_instance_valid(_expansion) or not _expansion.has_method("set_stand1_marshaller_waving"):
+		return
+	var waving := (
+		_phase == Phase.CLOSE_RAMP_START
+		or _phase == Phase.TAXI_OUT_RWY09
+		or _phase == Phase.LANDING_ROLLOUT
+		or _phase == Phase.TAXI_IN_STAND1
+	)
+	_expansion.set_stand1_marshaller_waving(waving)
+
+
+func _sync_atc_mission_label() -> void:
+	if _atc == null or not is_instance_valid(_atc):
+		return
+	_atc.register_aircraft(AIRCRAFT_ID, {
+		"callsign": CALLSIGN,
+		"short_callsign": "C-295M",
+		"role": "MILITARY",
+		"schedule": "KHẨN MEDEVAC" if _is_medevac else "07:30/14:30",
+		"mission_vi": "CẤP CỨU MEDEVAC" if _is_medevac else "VẬN TẢI ĐẤT LIỀN",
+		"stand_id": "STAND-1" if (_phase == Phase.PARKED_STAND1 or _phase == Phase.CLOSE_RAMP_START or _phase == Phase.CARGO_DELIVERED) else "AIR",
+		"phase_vi": get_flight_phase(),
+		"pos": get_aircraft_world_pos(),
+		"alt_m": maxf(get_aircraft_world_pos().y - RWY_Y, 0.0),
+		"knots": get_airspeed_knots(),
+		"node_ref": self,
+	})
 
 
 func _push_atc_telemetry() -> void:
@@ -762,11 +832,13 @@ func _tick_cargo_delivered(dt: float) -> void:
 	_prop_rpm_norm = move_toward(_prop_rpm_norm, 0.14, dt * 0.25)
 	if _phase_t >= CARGO_DELIVERY_HOLD_SEC:
 		_is_medevac = false
+		_sync_atc_mission_label()
 		_set_phase(Phase.PARKED_STAND1)
 
 
 func _award_mainland_cargo_delivery() -> void:
-	var med_delta := 2 if _is_medevac else 1
+	var was_medevac := _is_medevac
+	var med_delta := 2 if was_medevac else 1
 	if _game_state != null:
 		if _game_state.has_method("add_inventory"):
 			_game_state.call("add_inventory", "mainland_gifts", 3)
@@ -777,7 +849,9 @@ func _award_mainland_cargo_delivery() -> void:
 		if _game_state.has_method("add_prestige"):
 			_game_state.call("add_prestige", 3.0)
 
-	if _is_medevac:
+	cargo_delivered.emit(was_medevac)
+
+	if was_medevac:
 		radio_announced.emit(
 			"[C-295M 8901] Hạ cánh Stand 1 thành công (MEDEVAC): +3 Quà Đất Liền, +3 Rau Xanh, +2 Y Tế, +4 Tinh Thần, +3 Uy Tín!"
 		)

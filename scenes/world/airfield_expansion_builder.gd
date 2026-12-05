@@ -37,6 +37,14 @@ const LOADER_ACTIVE_YAW: float = -1.8850 # -108 deg (docks cleanly at Stand 1 st
 const STAND2_DECK_STANDBY_POS := Vector3(155.2, APRON_Y, -296.0)
 const STAND2_DECK_ACTIVE_POS := Vector3(150.4, APRON_Y, -296.0)
 
+# Lightweight non-NavMesh Airfield Ground Crew (3 total: Stand 1 & 2 Marshallers + ARFF Firefighter)
+# Active-camera < 65m distance-culled, cast_shadow = OFF, 0 dynamic lights, zero-alloc _process()
+const CREW_CULL_DIST_SQ: float = 65.0 * 65.0
+const MARSHALLER_S1_POS := Vector3(90.0, APRON_Y, -285.0)
+const MARSHALLER_S2_POS := Vector3(142.0, APRON_Y, -285.0)
+const ARFF_PATROL_A := Vector3(52.70, GROUND_Y, -262.10)
+const ARFF_PATROL_B := Vector3(52.70, GROUND_Y, -258.40)
+
 const ATLAS_W: int = 1024
 const ATLAS_H: int = 512
 
@@ -74,6 +82,28 @@ var _m_arff_red_beacon: StandardMaterial3D = null
 var _m_arff_blue_beacon: StandardMaterial3D = null
 var _m_gpu1_beacon: StandardMaterial3D = null
 var _m_gpu2_beacon: StandardMaterial3D = null
+var _wand_mesh: ArrayMesh = null
+var _m_wand_s1: StandardMaterial3D = null
+var _m_wand_s2: StandardMaterial3D = null
+
+## Lightweight non-NavMesh Airfield Ground Crew (Stand 1/2 Marshallers + ARFF Firefighter, < 65m culled)
+var _crew_root: Node3D = null
+var _m1_node: Node3D = null
+var _m2_node: Node3D = null
+var _arff_ff_node: Node3D = null
+var _m1_rig: Dictionary = {}
+var _m2_rig: Dictionary = {}
+var _arff_ff_rig: Dictionary = {}
+var _stand1_marshaller_waving: bool = false
+var _stand2_marshaller_waving: bool = false
+var _stand1_auto_wave: bool = false
+var _stand2_auto_wave: bool = false
+var _m1_wave_blend: float = 0.0
+var _m2_wave_blend: float = 0.0
+var _aircraft_poll_accum: float = 0.0
+var _c295_transport_ref: Node = null
+var _c295_aewc_ref: Node = null
+var _arff_patrol_t: float = 0.0
 
 ## Draw-call diagnostic breakdown
 var _static_batched_dc: int = 0
@@ -153,10 +183,14 @@ func _ready() -> void:
 	mi_signs.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
 	add_child(mi_signs)
 
-	# Apply initial dynamic transforms & emissive standby levels
+	# 6. Lightweight non-NavMesh Airfield Ground Crew (Stand 1 & 2 Marshallers + ARFF Firefighter, < 65m culled)
+	_build_airfield_ground_crew()
+
+	# Apply initial dynamic transforms, emissive standby levels & initial ground crew poses
 	_apply_stand1_vehicle_poses(0.0)
 	_apply_stand2_deck_pose(0.0)
 	_sync_dynamic_beacons(0.0, true)
+	_update_airfield_ground_crew(0.0, true)
 
 
 func _exit_tree() -> void:
@@ -169,6 +203,18 @@ func _exit_tree() -> void:
 	_cargo_loader_root = null
 	_baggage_train_root = null
 	_stand2_deck_root = null
+	_crew_root = null
+	_m1_node = null
+	_m2_node = null
+	_arff_ff_node = null
+	_m1_rig.clear()
+	_m2_rig.clear()
+	_arff_ff_rig.clear()
+	_c295_transport_ref = null
+	_c295_aewc_ref = null
+	_wand_mesh = null
+	_m_wand_s1 = null
+	_m_wand_s2 = null
 	if _m_sign_atlas != null:
 		_m_sign_atlas.albedo_texture = null
 	_sign_atlas_tex = null
@@ -202,6 +248,9 @@ func _process(delta: float) -> void:
 
 	# 3. Zero-alloc ARFF alert lightbar & GPU amber beacons
 	_sync_dynamic_beacons(dt, false)
+
+	# 4. Zero-alloc Airfield Ground Crew (< 65m active-camera culled Marshallers & ARFF Firefighter)
+	_update_airfield_ground_crew(dt, false)
 
 
 # ==============================================================================
@@ -239,6 +288,22 @@ func set_stand2_service_active(active: bool) -> void:
 
 func is_stand2_service_active() -> bool:
 	return _stand2_service_active
+
+
+func set_stand1_marshaller_waving(active: bool) -> void:
+	_stand1_marshaller_waving = active
+
+
+func is_stand1_marshaller_waving() -> bool:
+	return _stand1_marshaller_waving or _stand1_auto_wave
+
+
+func set_stand2_marshaller_waving(active: bool) -> void:
+	_stand2_marshaller_waving = active
+
+
+func is_stand2_marshaller_waving() -> bool:
+	return _stand2_marshaller_waving or _stand2_auto_wave
 
 
 func get_occluder_boxes() -> Array[AABB]:
@@ -319,6 +384,307 @@ func _sync_dynamic_beacons(_dt: float, force: bool) -> void:
 
 
 # ==============================================================================
+# LIGHTWEIGHT NON-NAVMESH AIRFIELD GROUND CREW (3 TOTAL, < 65M CULLED, 0 LIGHTS)
+# - Stand 1 Aircraft Marshaller (+90.0, 2.585, -285.0) w/ 2 glowing orange HDR wands
+# - Stand 2 Aircraft Marshaller (+142.0, 2.585, -285.0) w/ 2 glowing orange HDR wands
+# - ARFF Firefighter patrolling beside ARFF 6x6 Crash Tender (+52.70, 2.52, -262.10..-258.40)
+# ==============================================================================
+
+func _build_airfield_ground_crew() -> void:
+	_crew_root = Node3D.new()
+	_crew_root.name = "AirfieldGroundCrew"
+	_crew_root.set_meta("no_batch", true)
+	add_child(_crew_root)
+
+	_wand_mesh = _build_marshalling_wand_mesh()
+
+	# 1. Stand 1 Aircraft Marshaller (facing North -Z toward C-295M & RWY 09/27)
+	_m1_node = Node3D.new()
+	_m1_node.name = "Stand1Marshaller"
+	_m1_node.position = MARSHALLER_S1_POS
+	_m1_node.rotation.y = 0.0
+	_m1_node.set_meta("no_batch", true)
+	_crew_root.add_child(_m1_node)
+	_m1_rig = HumanoidRigHelper.build_character_rig(_m1_node, false, "male_adult")
+	if not _m1_rig.is_empty():
+		HumanoidRigHelper.apply_appearance(_m1_rig, {
+			"uniform_style": "civilian",
+			"skin_tone": "tanned",
+			"shirt": Color(0.95, 0.80, 0.12),
+			"trousers": Color(0.14, 0.20, 0.30),
+			"shoes": Color(0.10, 0.10, 0.11),
+			"accent": Color(0.94, 0.42, 0.08),
+			"hat": "field_cap",
+			"hat_color": Color(0.14, 0.26, 0.44),
+			"short_sleeves": true,
+		})
+		_attach_marshalling_wands(_m1_rig, _m_wand_s1)
+		_apply_crew_visibility_range(_m1_node, 65.0)
+
+	# 2. Stand 2 Aircraft Marshaller (facing North -Z toward C-295 AEW&C & RWY 09/27)
+	_m2_node = Node3D.new()
+	_m2_node.name = "Stand2Marshaller"
+	_m2_node.position = MARSHALLER_S2_POS
+	_m2_node.rotation.y = 0.0
+	_m2_node.set_meta("no_batch", true)
+	_crew_root.add_child(_m2_node)
+	_m2_rig = HumanoidRigHelper.build_character_rig(_m2_node, false, "male_adult")
+	if not _m2_rig.is_empty():
+		HumanoidRigHelper.apply_appearance(_m2_rig, {
+			"uniform_style": "civilian",
+			"skin_tone": "medium",
+			"shirt": Color(0.95, 0.80, 0.12),
+			"trousers": Color(0.14, 0.20, 0.30),
+			"shoes": Color(0.10, 0.10, 0.11),
+			"accent": Color(0.94, 0.42, 0.08),
+			"hat": "field_cap",
+			"hat_color": Color(0.16, 0.28, 0.42),
+			"short_sleeves": true,
+		})
+		_attach_marshalling_wands(_m2_rig, _m_wand_s2)
+		_apply_crew_visibility_range(_m2_node, 65.0)
+
+	# 3. ARFF Firefighter standing alert / patrolling right beside ARFF 6x6 Crash Tender
+	_arff_ff_node = Node3D.new()
+	_arff_ff_node.name = "ARFFFirefighter"
+	_arff_ff_node.position = ARFF_PATROL_A
+	_arff_ff_node.rotation.y = 1.25
+	_arff_ff_node.set_meta("no_batch", true)
+	_crew_root.add_child(_arff_ff_node)
+	_arff_ff_rig = HumanoidRigHelper.build_character_rig(_arff_ff_node, false, "male_adult")
+	if not _arff_ff_rig.is_empty():
+		HumanoidRigHelper.apply_appearance(_arff_ff_rig, {
+			"uniform_style": "civilian",
+			"skin_tone": "tanned",
+			"shirt": Color(0.78, 0.16, 0.12),
+			"trousers": Color(0.16, 0.18, 0.22),
+			"shoes": Color(0.09, 0.09, 0.10),
+			"accent": Color(0.95, 0.84, 0.14),
+			"hat": "field_cap",
+			"hat_color": Color(0.92, 0.78, 0.14),
+			"short_sleeves": false,
+		})
+		HumanoidRigHelper.set_prop(_arff_ff_rig, "clipboard")
+		_apply_crew_visibility_range(_arff_ff_node, 65.0)
+
+
+func _build_marshalling_wand_mesh() -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var c_grip := Color(0.05, 0.055, 0.065)
+	var c_collar := Color(0.24, 0.26, 0.30)
+	var c_baton := Color(1.0, 0.38, 0.04)
+	var c_tip := Color(1.0, 0.56, 0.14)
+	# Matte dark handle centered at fist origin (Y in [-0.04..0.09]) + glowing orange HDR baton (Y in [0.11..0.39])
+	_st_cyl(st, Vector3(0.0, 0.025, 0.0), 0.017, 0.017, 0.13, c_grip, 8)
+	_st_cyl(st, Vector3(0.0, 0.100, 0.0), 0.022, 0.020, 0.02, c_collar, 8)
+	_st_cyl(st, Vector3(0.0, 0.240, 0.0), 0.018, 0.021, 0.26, c_baton, 8)
+	_st_cyl(st, Vector3(0.0, 0.380, 0.0), 0.010, 0.018, 0.02, c_tip, 8)
+	return st.commit()
+
+
+func _attach_marshalling_wands(rig: Dictionary, wand_mat: StandardMaterial3D) -> void:
+	if _wand_mesh == null or rig.is_empty():
+		return
+	var r_holder: Node3D = rig.get("prop_holder") as Node3D
+	var l_holder: Node3D = rig.get("prop_l_holder") as Node3D
+	if r_holder != null:
+		var mi_r := MeshInstance3D.new()
+		mi_r.name = "MarshallingWandR"
+		mi_r.mesh = _wand_mesh
+		mi_r.material_override = wand_mat
+		mi_r.position = Vector3(0.0, 0.06, -0.02)
+		mi_r.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		mi_r.visibility_range_end = 65.0
+		mi_r.set_meta("no_batch", true)
+		r_holder.add_child(mi_r)
+	if l_holder != null:
+		var mi_l := MeshInstance3D.new()
+		mi_l.name = "MarshallingWandL"
+		mi_l.mesh = _wand_mesh
+		mi_l.material_override = wand_mat
+		mi_l.position = Vector3(0.0, 0.06, -0.02)
+		mi_l.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		mi_l.visibility_range_end = 65.0
+		mi_l.set_meta("no_batch", true)
+		l_holder.add_child(mi_l)
+
+
+static func _apply_crew_visibility_range(node: Node, max_dist: float) -> void:
+	if node is GeometryInstance3D:
+		var gi := node as GeometryInstance3D
+		gi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		gi.visibility_range_end = max_dist
+		gi.visibility_range_end_margin = 5.0
+		gi.set_meta("no_batch", true)
+	for child in node.get_children():
+		_apply_crew_visibility_range(child, max_dist)
+
+
+func _poll_c295_marshaller_auto_wave(dt: float, force: bool) -> void:
+	_aircraft_poll_accum += dt
+	if not force and _aircraft_poll_accum < 0.40:
+		return
+	_aircraft_poll_accum = 0.0
+
+	var tree := get_tree()
+	if tree == null:
+		return
+
+	if _c295_transport_ref == null or not is_instance_valid(_c295_transport_ref):
+		_c295_transport_ref = tree.get_first_node_in_group("c295_transport")
+	if _c295_transport_ref != null:
+		var ph1 := int(_c295_transport_ref.get("_phase"))
+		# C295TransportAviation.Phase: 1=CLOSE_RAMP_START, 2=TAXI_OUT_RWY09, 7=LANDING_ROLLOUT, 8=TAXI_IN_STAND1
+		_stand1_auto_wave = (ph1 == 1 or ph1 == 2 or ph1 == 7 or ph1 == 8)
+	else:
+		_stand1_auto_wave = false
+
+	if _c295_aewc_ref == null or not is_instance_valid(_c295_aewc_ref):
+		_c295_aewc_ref = tree.get_first_node_in_group("c295_aewc")
+	if _c295_aewc_ref != null:
+		var ph2 := int(_c295_aewc_ref.get("_phase"))
+		# C295AewcAviation.Phase: 1=SPOOL_UP_SCRAMBLE, 2=TAXI_OUT_RWY09, 8=LANDING_ROLLOUT, 9=TAXI_IN_STAND2
+		_stand2_auto_wave = (ph2 == 1 or ph2 == 2 or ph2 == 8 or ph2 == 9)
+	else:
+		_stand2_auto_wave = false
+
+
+func _update_airfield_ground_crew(dt: float, force: bool) -> void:
+	_poll_c295_marshaller_auto_wave(dt, force)
+
+	var eff_wave1 := _stand1_marshaller_waving or _stand1_auto_wave
+	var eff_wave2 := _stand2_marshaller_waving or _stand2_auto_wave
+
+	var night_f: float = 0.0
+	if _game_state != null:
+		night_f = clampf(float(_game_state.get("night_factor")), 0.0, 1.0)
+
+	# Pulse glowing orange HDR marshalling wand intensity (0 dynamic lights!)
+	if _m_wand_s1 != null:
+		var e1: float = (2.6 + 1.2 * (0.5 + 0.5 * sin(_anim_t * 6.4))) if eff_wave1 else (1.35 + night_f * 0.85)
+		_m_wand_s1.albedo_color = Color(e1, e1, e1)
+	if _m_wand_s2 != null:
+		var e2: float = (2.6 + 1.2 * (0.5 + 0.5 * sin(_anim_t * 6.4 + 1.2))) if eff_wave2 else (1.35 + night_f * 0.85)
+		_m_wand_s2.albedo_color = Color(e2, e2, e2)
+
+	var vp := get_viewport()
+	var cam: Camera3D = vp.get_camera_3d() if vp != null else null
+	var has_cam := (cam != null and is_instance_valid(cam))
+	var cam_pos: Vector3 = cam.global_position if has_cam else Vector3.ZERO
+	var base_blend: float = 1.0 if force else minf(dt * 10.0, 0.35)
+
+	# 1. Stand 1 Aircraft Marshaller (< 65m active-camera culled)
+	_m1_wave_blend = move_toward(_m1_wave_blend, 1.0 if eff_wave1 else 0.0, 1.0 if force else dt * 3.2)
+	if _m1_node != null:
+		var vis1 := (not has_cam) or (cam_pos.distance_squared_to(_m1_node.global_position) <= CREW_CULL_DIST_SQ)
+		_m1_node.visible = vis1
+		if (vis1 or force) and not _m1_rig.is_empty():
+			_pose_marshaller(_m1_rig, _m1_wave_blend, _anim_t, base_blend)
+
+	# 2. Stand 2 Aircraft Marshaller (< 65m active-camera culled)
+	_m2_wave_blend = move_toward(_m2_wave_blend, 1.0 if eff_wave2 else 0.0, 1.0 if force else dt * 3.2)
+	if _m2_node != null:
+		var vis2 := (not has_cam) or (cam_pos.distance_squared_to(_m2_node.global_position) <= CREW_CULL_DIST_SQ)
+		_m2_node.visible = vis2
+		if (vis2 or force) and not _m2_rig.is_empty():
+			_pose_marshaller(_m2_rig, _m2_wave_blend, _anim_t + 0.85, base_blend)
+
+	# 3. ARFF Firefighter (patrols beside ARFF 6x6 Crash Tender or stands alert facing RWY 09/27)
+	if _arff_ff_node != null:
+		var ff_act: String = "examine_med"
+		var ff_move_ratio: float = 0.0
+		var ff_pose_t: float = _anim_t
+		if _alert_mode:
+			var to_a := ARFF_PATROL_A - _arff_ff_node.position
+			to_a.y = 0.0
+			var dist_a := to_a.length()
+			if dist_a > 0.08:
+				var step := minf(dist_a, dt * 2.6)
+				_arff_ff_node.position += (to_a / dist_a) * step
+				_arff_ff_node.rotation.y = lerp_angle(_arff_ff_node.rotation.y, 0.0, minf(dt * 8.0, 1.0))
+				ff_act = "run"
+				ff_move_ratio = 1.0
+				ff_pose_t = _anim_t * 7.8
+			else:
+				_arff_ff_node.position = ARFF_PATROL_A
+				_arff_ff_node.rotation.y = lerp_angle(_arff_ff_node.rotation.y, -0.35, minf(dt * 6.0, 1.0))
+				ff_act = "guard_stand"
+		else:
+			_arff_patrol_t = fmod(_arff_patrol_t + dt, 18.0)
+			if _arff_patrol_t < 5.0:
+				_arff_ff_node.position = ARFF_PATROL_A
+				_arff_ff_node.rotation.y = lerp_angle(_arff_ff_node.rotation.y, 1.25, 1.0 if force else minf(dt * 5.0, 1.0))
+				ff_act = "examine_med"
+			elif _arff_patrol_t < 9.0:
+				var seg_s := (_arff_patrol_t - 5.0) * 0.25
+				_arff_ff_node.position = ARFF_PATROL_A.lerp(ARFF_PATROL_B, seg_s)
+				_arff_ff_node.rotation.y = lerp_angle(_arff_ff_node.rotation.y, PI, minf(dt * 7.0, 1.0))
+				ff_act = "walk"
+				ff_move_ratio = 0.72
+				ff_pose_t = _anim_t * 5.2
+			elif _arff_patrol_t < 14.0:
+				_arff_ff_node.position = ARFF_PATROL_B
+				_arff_ff_node.rotation.y = lerp_angle(_arff_ff_node.rotation.y, 1.62, minf(dt * 5.0, 1.0))
+				ff_act = "examine_med"
+			else:
+				var seg_n := (_arff_patrol_t - 14.0) * 0.25
+				_arff_ff_node.position = ARFF_PATROL_B.lerp(ARFF_PATROL_A, seg_n)
+				_arff_ff_node.rotation.y = lerp_angle(_arff_ff_node.rotation.y, 0.0, minf(dt * 7.0, 1.0))
+				ff_act = "walk"
+				ff_move_ratio = 0.72
+				ff_pose_t = _anim_t * 5.2
+
+		var vis_ff := (not has_cam) or (cam_pos.distance_squared_to(_arff_ff_node.global_position) <= CREW_CULL_DIST_SQ)
+		_arff_ff_node.visible = vis_ff
+		if (vis_ff or force) and not _arff_ff_rig.is_empty():
+			HumanoidRigHelper.apply_pose(_arff_ff_rig, ff_act, ff_pose_t, ff_move_ratio, base_blend)
+
+
+static func _pose_marshaller(rig: Dictionary, wave_blend: float, t: float, base_blend: float) -> void:
+	HumanoidRigHelper.apply_pose(rig, "idle", t, 0.0, base_blend)
+	var skel: Skeleton3D = rig["skeleton"]
+	var bone_ids: PackedInt32Array = rig["bone_ids"]
+	var rest_rots: Array[Quaternion] = rig["rest_rots"]
+
+	var idle_b := sin(t * 2.15) * 0.025
+	var wave_cyc := 0.5 + 0.5 * sin(t * 5.4)
+	var w_sin := sin(t * 5.4)
+
+	# Standby ready posture (holding glowing wands at waist/chest height) -> Overhead dual-arm ICAO marshalling wave
+	var arm_r := Vector3(0.30 + idle_b, 0.0, -0.16).lerp(Vector3(2.28 + wave_cyc * 0.24, 0.10, -0.64 + wave_cyc * 0.26), wave_blend)
+	var fore_r := Vector3(0.74 - idle_b, 0.0, 0.06).lerp(Vector3(0.38 + wave_cyc * 0.76, 0.0, 0.24 + wave_cyc * 0.36), wave_blend)
+	var hand_r := Vector3(0.06, 0.0, 0.0).lerp(Vector3(0.08, 0.0, 0.16 * w_sin), wave_blend)
+
+	var arm_l := Vector3(0.30 - idle_b, 0.0, 0.16).lerp(Vector3(2.28 + wave_cyc * 0.24, -0.10, 0.64 - wave_cyc * 0.26), wave_blend)
+	var fore_l := Vector3(0.74 + idle_b, 0.0, -0.06).lerp(Vector3(0.38 + wave_cyc * 0.76, 0.0, -0.24 - wave_cyc * 0.36), wave_blend)
+	var hand_l := Vector3(0.06, 0.0, 0.0).lerp(Vector3(0.08, 0.0, -0.16 * w_sin), wave_blend)
+
+	_pose_bone_direct(skel, bone_ids, rest_rots, HumanoidRigHelper.BoneSlot.UPPER_ARM_R, arm_r)
+	_pose_bone_direct(skel, bone_ids, rest_rots, HumanoidRigHelper.BoneSlot.FOREARM_R, fore_r)
+	_pose_bone_direct(skel, bone_ids, rest_rots, HumanoidRigHelper.BoneSlot.HAND_R, hand_r)
+	_pose_bone_direct(skel, bone_ids, rest_rots, HumanoidRigHelper.BoneSlot.UPPER_ARM_L, arm_l)
+	_pose_bone_direct(skel, bone_ids, rest_rots, HumanoidRigHelper.BoneSlot.FOREARM_L, fore_l)
+	_pose_bone_direct(skel, bone_ids, rest_rots, HumanoidRigHelper.BoneSlot.HAND_L, hand_l)
+	if wave_blend > 0.05:
+		var head_look := Vector3(0.12 * wave_blend, sin(t * 1.1) * 0.08, 0.0)
+		_pose_bone_direct(skel, bone_ids, rest_rots, HumanoidRigHelper.BoneSlot.HEAD, head_look)
+
+
+static func _pose_bone_direct(
+	skel: Skeleton3D,
+	bone_ids: PackedInt32Array,
+	rest_rots: Array[Quaternion],
+	slot: int,
+	euler: Vector3
+) -> void:
+	var idx: int = bone_ids[slot]
+	if idx < 0:
+		return
+	skel.set_bone_pose_rotation(idx, rest_rots[slot] * Quaternion.from_euler(euler))
+
+
+# ==============================================================================
 # MATERIALS & SHARED 1024x512 VIETNAMESE SIGNAGE ATLAS
 # ==============================================================================
 
@@ -384,6 +750,17 @@ func _init_materials() -> void:
 	_m_gpu2_beacon.emission = Color(1.0, 0.66, 0.08)
 	_m_gpu2_beacon.emission_energy_multiplier = 0.30
 	_m_gpu2_beacon.roughness = 0.28
+
+	# Unshaded HDR vertex-colored marshalling wand materials (Stand 1 & Stand 2, 0 dynamic lights!)
+	_m_wand_s1 = StandardMaterial3D.new()
+	_m_wand_s1.vertex_color_use_as_albedo = true
+	_m_wand_s1.albedo_color = Color(1.45, 1.45, 1.45)
+	_m_wand_s1.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+
+	_m_wand_s2 = StandardMaterial3D.new()
+	_m_wand_s2.vertex_color_use_as_albedo = true
+	_m_wand_s2.albedo_color = Color(1.45, 1.45, 1.45)
+	_m_wand_s2.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 
 	# ONE shared 1024x512 RGBA8 Vietnamese signage atlas
 	_sign_atlas_tex = _generate_signage_atlas_texture()

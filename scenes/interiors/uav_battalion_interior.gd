@@ -11,7 +11,7 @@ signal pilot_uav_01_requested(seat_world_pos: Vector3, seat_yaw: float, stand_wo
 ##     * Giant 3.6m x 2.1m Central Live Feed Wall Screen backed by 512x320 SubViewport (own_world_3d = false,
 ##       Camera3D cull_mask = 1, 10 FPS UPDATE_ONCE throttle) streaming real aerial video from UAV-01!
 ##     * Fullscreen tactical EO/IR camera overlay interactable ("uav_live_fullscreen") with Safe-Area Close button!
-##     * 3 GCS Pilot Consoles (seat_height = 0.535), Central Tactical Airspace Map Table, Server Racks & Roster Board!
+##     * 4 GCS/EO-IR Pilot & Photo-Analysis Consoles (seat_height = 0.535; uav_gcs_2 strictly reserved for Commander!), Central Tactical Airspace Map Table, Server Racks & Roster Board!
 ##   - "uav_barracks" (#22): Nhà Ở Bộ Đội Tiểu Đoàn UAV (16m x 10m x 3.70m)
 ##     * Bright disciplined military quarters (ambient_light_energy = 0.62, unshadowed LED fills, 0 shadow bloat!)
 ##     * 4 regulation double-tier bunk beds with folded square army blankets, personal metal lockers,
@@ -550,7 +550,7 @@ func _build_uav_ops_room() -> void:
 	# 6. GIANT CENTRAL LIVE FEED WALL SCREEN (3.6m x 2.1m) + 512x320 SubViewport (Camera3D cull_mask = 1)
 	_build_uav_live_wall_screen(hd, m_steel, m_console, m_green_hud, m_dark)
 
-	# 7. THREE GCS PILOT CONSOLES (Dual Glowing Monitors, Joysticks, Keyboards, Chairs seat_height = 0.535)
+	# 7. FOUR GCS / EO-IR CONSOLES (uav_gcs_1, uav_gcs_2 reserved for Commander, uav_gcs_3, uav_gcs_4 EO/IR Analysis!)
 	_build_three_gcs_consoles(m_console, m_steel, m_chair, m_dark, m_cyan_hud, m_green_hud, m_amber)
 
 	# 8. CENTRAL TACTICAL AIRSPACE MAP TABLE (x=0, z=2.05; leaves center clearance (0, 0, 0.55) 100% open!)
@@ -697,12 +697,14 @@ func _build_three_gcs_consoles(
 	m_green: Material,
 	m_amber: Material
 ) -> void:
-	# 3 Ground Control Station (GCS) Pilot Consoles with dual glowing monitors, flight joysticks, keyboards & swivel chairs!
-	# Positioned cleanly around the perimeter so center viewing aisle & clearance waypoint (0, 0, 0.55) stay wide open!
+	# 4 Ground Control Station (GCS) & EO/IR Photo-Analysis Consoles with dual glowing monitors, flight joysticks, keyboards & swivel chairs!
+	# Positioned cleanly around the perimeter so center viewing aisle, clearance waypoint (0, 0, 0.55), East server rack passage (>= 1.2m),
+	# Map Table (0, 0, 2.05) & Commander GCS-02 stand point (3.15, 0.08, -1.00) all stay 100% open!
 	var defs: Array[Array] = [
 		["uav_gcs_1", Vector3(-4.55, 0.0, -2.55),  0.48],
 		["uav_gcs_2", Vector3( 4.55, 0.0, -2.55), -0.48],
 		["uav_gcs_3", Vector3(-5.10, 0.0,  0.85),  1.28],
+		["uav_gcs_4", Vector3( 4.55, 0.0,  0.85), -1.28],
 	]
 
 	var m_btn_r := WorldBuilderUtils.get_mat("beacon_red")
@@ -766,6 +768,9 @@ func _build_three_gcs_consoles(
 			InteriorVisualUtils.add_box(con, Vector3(0.0, 0.895, 0.56), Vector3(1.18, 0.025, 0.045), m_gold_trim, false, false)
 			_register_interactable("pilot_uav_01", "[E] Ngồi Ghế Điều Khiển Trực Tiếp UAV-01", Vector3(4.07, 1.05, -1.63), 2.5)
 		else:
+			if slot_name == "uav_gcs_4":
+				# Subtle cyan EO/IR photo-analysis edge strip (batches into m_cyan, +0 DC, 0 dynamic lights!)
+				InteriorVisualUtils.add_box(con, Vector3(0.0, 0.895, 0.56), Vector3(1.18, 0.025, 0.045), m_cyan, false, false)
 			_register_slot(slot_name, "type_console", slot_pos, cyaw, 0.535)
 
 

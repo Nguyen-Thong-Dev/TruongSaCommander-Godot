@@ -14,6 +14,8 @@ class_name RadarOpsRoomInterior
 const APOTHEM: float = 6.50 # Octagon flat-to-flat diameter = 13.0m
 const ROOM_H: float = 3.90
 const SCREEN_REDRAW_INTERVAL: float = 0.10 # ~10 Hz Metal mobile throttle
+const _EMPTY_ARR: Array = []
+const _EMPTY_DICT: Dictionary = {}
 
 var _building_id: String = "radar_ops"
 var _building_name: String = "Phòng Điều Hành Trạm Radar"
@@ -46,14 +48,57 @@ var _m_chair: StandardMaterial3D = null
 
 
 class PPIRadarCanvas extends Control:
+	const ISLAND_REF_X: float = 0.0
+	const ISLAND_REF_Z: float = -240.0
+	const DK1_WORLD_X: float = 1555.0
+	const DK1_WORLD_Z: float = 1315.0
+
 	var mode_index: int = 0 # 0 = Surface 360, 1 = Air Long-Range, 2 = Coastal/Subsurface
 	var sweep_rad: float = 0.0
 	var scan_boost: float = 0.0
-	var sub_pos: Vector2 = Vector2(68.0, 18.0)
+	var radar_boost_left: float = 0.0
 	var aux_pos: Vector2 = Vector2(106.0, -16.5)
+	var sub_depth_m: float = 0.0
 	var clock_str: String = "06:45"
+	var friendly_units: Array = []
 	var c4isr_tracks: Array = []
+	var active_missiles: Array = []
+	var sensor_range_m: float = 2250.0
+	var ground_range_m: float = 2250.0
+	var aewc_on_station: bool = false
+	var aewc_airborne: bool = false
+	var aewc_link_status: String = "STANDBY"
+	var alert_level: int = 0
 	var c4isr_pkt_id: String = ""
+
+	var _diamond_pts: PackedVector2Array = PackedVector2Array()
+	var _tri_pts: PackedVector2Array = PackedVector2Array()
+
+	func _init() -> void:
+		_diamond_pts.resize(4)
+		_tri_pts.resize(3)
+
+	func _exit_tree() -> void:
+		friendly_units = []
+		c4isr_tracks = []
+		active_missiles = []
+
+	func _draw_diamond(pt: Vector2, rad: float, fill_col: Color, outline_col: Color) -> void:
+		_diamond_pts[0] = Vector2(pt.x, pt.y - rad)
+		_diamond_pts[1] = Vector2(pt.x + rad, pt.y)
+		_diamond_pts[2] = Vector2(pt.x, pt.y + rad)
+		_diamond_pts[3] = Vector2(pt.x - rad, pt.y)
+		draw_colored_polygon(_diamond_pts, fill_col)
+		draw_line(_diamond_pts[0], _diamond_pts[1], outline_col, 1.1)
+		draw_line(_diamond_pts[1], _diamond_pts[2], outline_col, 1.1)
+		draw_line(_diamond_pts[2], _diamond_pts[3], outline_col, 1.1)
+		draw_line(_diamond_pts[3], _diamond_pts[0], outline_col, 1.1)
+
+	func _draw_air_tri(pt: Vector2, rad: float, col: Color) -> void:
+		_tri_pts[0] = Vector2(pt.x, pt.y - rad)
+		_tri_pts[1] = Vector2(pt.x + rad * 0.88, pt.y + rad * 0.78)
+		_tri_pts[2] = Vector2(pt.x - rad * 0.88, pt.y + rad * 0.78)
+		draw_colored_polygon(_tri_pts, col)
 
 	func _draw() -> void:
 		var font := ThemeDB.fallback_font
@@ -63,88 +108,228 @@ class PPIRadarCanvas extends Control:
 		var center := Vector2(cx, cy)
 		var max_r := minf(sz.x, sz.y) * 0.40
 
-		# High-contrast glowing phosphor palette per console mode
+		# High-contrast glowing phosphor palette & tactical range per console mode
 		var bg_col := Color(0.01, 0.05, 0.03)
 		var primary := Color(0.16, 1.0, 0.48)
 		var ring_col := Color(0.08, 0.50, 0.26, 0.72)
 		var title := "PPI-1: MAT BIEN 360 DEG"
+		var scope_range_m := 2400.0
 		if mode_index == 1:
 			bg_col = Color(0.01, 0.05, 0.07)
 			primary = Color(0.18, 0.96, 0.86)
 			ring_col = Color(0.08, 0.48, 0.52, 0.72)
 			title = "PPI-2: PHONG KHONG TAM XA"
+			scope_range_m = 4600.0
 		elif mode_index == 2:
 			bg_col = Color(0.01, 0.06, 0.05)
 			primary = Color(0.24, 1.0, 0.64)
 			ring_col = Color(0.10, 0.48, 0.36, 0.72)
-			title = "PPI-3: THUY AM & HAI LUU"
+			title = "PPI-3: THUY AM & TAC CHIEN"
+			scope_range_m = 1600.0
+		var px_per_m := max_r / scope_range_m
+		var clamp_r := max_r * 0.93
 
 		draw_rect(Rect2(Vector2.ZERO, sz), bg_col)
 
+		# Range rings & 30-deg azimuth spokes
 		for ri in range(1, 5):
 			var rr := max_r * (float(ri) / 4.0)
-			draw_arc(center, rr, 0.0, TAU, 48, ring_col, 1.5)
+			draw_arc(center, rr, 0.0, TAU, 48, ring_col, 1.4)
 		for deg_i in range(0, 12):
 			var a := (float(deg_i) / 12.0) * TAU
-			draw_line(center, center + Vector2(cos(a), sin(a)) * max_r, Color(ring_col.r, ring_col.g, ring_col.b, 0.42), 1.0)
+			draw_line(center, center + Vector2(cos(a), sin(a)) * max_r, Color(ring_col.r, ring_col.g, ring_col.b, 0.38), 1.0)
 
+		# Live Ground Radar & AEW&C 8904 detection horizon rings on PPI-2 Long-Range Air
+		if mode_index == 1:
+			var gr_r := clampf(ground_range_m * px_per_m, 16.0, max_r)
+			var gr_col := Color(0.42, 1.0, 0.72, 0.82) if radar_boost_left > 0.0 else Color(0.20, 0.78, 0.62, 0.55)
+			draw_arc(center, gr_r, 0.0, TAU, 48, gr_col, 1.8 if radar_boost_left > 0.0 else 1.2)
+			if aewc_on_station or aewc_airborne:
+				var ae_r := clampf(sensor_range_m * px_per_m, gr_r, max_r)
+				draw_arc(center, ae_r, 0.0, TAU, 56, Color(0.22, 0.96, 1.0, 0.82), 1.8)
+
+		# Rotating phosphor sweep beam
+		var boost_fx := maxf(scan_boost, 0.35 if radar_boost_left > 0.0 else 0.0)
 		var trail_steps := 12
 		for ti in range(trail_steps):
 			var frac := 1.0 - float(ti) / float(trail_steps)
 			var a := sweep_rad - float(ti) * 0.06
-			var col := Color(primary.r, primary.g, primary.b, frac * (0.34 + scan_boost * 0.32))
-			draw_line(center, center + Vector2(cos(a), sin(a)) * max_r, col, 3.4)
-		draw_line(center, center + Vector2(cos(sweep_rad), sin(sweep_rad)) * max_r, primary.lightened(0.42), 2.4)
+			var col := Color(primary.r, primary.g, primary.b, frac * (0.34 + boost_fx * 0.30))
+			draw_line(center, center + Vector2(cos(a), sin(a)) * max_r, col, 3.2)
+		draw_line(center, center + Vector2(cos(sweep_rad), sin(sweep_rad)) * max_r, primary.lightened(0.42), 2.3)
 
-		if scan_boost > 0.02:
-			var pr := fmod(1.0 - scan_boost, 0.35) / 0.35
-			var pulse_r := max_r * clampf(pr, 0.05, 1.0)
-			draw_arc(center, pulse_r, 0.0, TAU, 48, Color(0.70, 1.0, 0.94, scan_boost * 0.96), 3.6)
+		# Expanding long-range scan pulse ring
+		if scan_boost > 0.02 or radar_boost_left > 0.0:
+			var pr := fmod(1.0 - scan_boost, 0.35) / 0.35 if scan_boost > 0.02 else fposmod(sweep_rad / TAU, 1.0)
+			var pulse_r := max_r * clampf(pr, 0.06, 1.0)
+			var pa := scan_boost * 0.94 if scan_boost > 0.02 else 0.44
+			draw_arc(center, pulse_r, 0.0, TAU, 48, Color(0.68, 1.0, 0.94, pa), 3.0)
 
-		draw_circle(center, 6.0, Color(0.42, 1.0, 0.66, 0.92))
-		draw_arc(center, 11.5, 0.0, TAU, 16, primary, 1.4)
+		# Center Truong Sa Lon reference marker
+		draw_circle(center, 4.5, Color(0.42, 1.0, 0.66, 0.92))
+		draw_arc(center, 9.5, 0.0, TAU, 16, primary, 1.2)
 
-		var ssn_ofs := Vector2(sub_pos.x, sub_pos.y + 240.0) * 0.14
-		var cq_ofs := Vector2(aux_pos.x, aux_pos.y + 240.0) * 0.14
-		var blips: Array[Array] = [
-			[ssn_ofs, "SSN189", Color(0.28, 0.98, 1.0)],
-			[cq_ofs, "CQ-01", Color(0.38, 1.0, 0.56)],
-			[Vector2(max_r * 0.68, max_r * 0.56), "DK1/15", Color(1.0, 0.84, 0.24)],
-			[Vector2(cos(sweep_rad * 0.25 + 1.2) * max_r * 0.52, sin(sweep_rad * 0.25 + 1.2) * max_r * 0.52), "HQ-377", primary],
-		]
-		for b in blips:
-			var ofs: Vector2 = b[0]
-			if ofs.length() > max_r * 0.90:
-				ofs = ofs.normalized() * (max_r * 0.90)
-			var bp := center + ofs
-			var bcol: Color = b[2]
-			draw_circle(bp, 4.4, bcol)
-			draw_arc(bp, 8.0, 0.0, TAU, 12, Color(bcol.r, bcol.g, bcol.b, 0.72), 1.2)
-			draw_string(font, bp + Vector2(8, 4), str(b[1]), HORIZONTAL_ALIGNMENT_LEFT, -1, 10, bcol)
+		# Real fixed DK1/15 offshore platform beacon ONLY at true world coordinates (1555, 1315) on Surface PPI-1
+		if mode_index == 0:
+			var dk_ofs := Vector2(DK1_WORLD_X - ISLAND_REF_X, DK1_WORLD_Z - ISLAND_REF_Z) * px_per_m
+			if dk_ofs.length() > clamp_r:
+				dk_ofs = dk_ofs.normalized() * clamp_r
+			var dk_pt := center + dk_ofs
+			draw_rect(Rect2(dk_pt - Vector2(3.5, 3.5), Vector2(7.0, 7.0)), Color(1.0, 0.82, 0.24, 0.85))
+			draw_string(font, dk_pt + Vector2(-46.0, -7.0), "DK1/15", HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color(1.0, 0.84, 0.32))
 
-		# Live C4ISR dynamic air/sea contacts from AirspaceC4ISRNetwork
-		for tr_v: Variant in c4isr_tracks:
+		# Live CQ-01 auxiliary craft from GameState.aux_pos on Surface (0) & Coastal/Subsurface (2)
+		if mode_index != 1:
+			var cq_ofs := Vector2(aux_pos.x - ISLAND_REF_X, aux_pos.y - ISLAND_REF_Z) * px_per_m
+			if cq_ofs.length() <= clamp_r:
+				var cq_pt := center + cq_ofs
+				draw_circle(cq_pt, 3.2, Color(0.38, 1.0, 0.58))
+				if mode_index == 2:
+					draw_string(font, cq_pt + Vector2(6.0, 3.0), "CQ-01", HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color(0.48, 1.0, 0.68))
+
+		# 1. Live Friendly Units directly from AirspaceC4ISRNetwork.get_c4isr_snapshot()["friendly_units"]
+		var u_cnt := friendly_units.size()
+		for ui: int in range(u_cnt):
+			var uv: Variant = friendly_units[ui]
+			if not (uv is Dictionary):
+				continue
+			var u := uv as Dictionary
+			var uid := str(u.get("id", ""))
+			var dom := str(u.get("domain", "SEA"))
+			var short_nm := str(u.get("short_name", uid.to_upper()))
+			var upos: Vector3 = u.get("pos", Vector3.ZERO) as Vector3
+			var u_active := bool(u.get("active", false))
+
+			var uofs := Vector2(upos.x - ISLAND_REF_X, upos.z - ISLAND_REF_Z) * px_per_m
+			var out_of_rng := uofs.length() > clamp_r
+			if out_of_rng:
+				# On Air scope keep airborne aircraft visible on rim; skip far docked ships on close scopes
+				if dom == "AIR" and u_active:
+					uofs = uofs.normalized() * clamp_r
+				elif uid == "csb8002" or uid == "kilo636" or uid == "hq571":
+					uofs = uofs.normalized() * clamp_r
+				else:
+					continue
+			var bp := center + uofs
+
+			if dom == "AIR":
+				# Emphasize all real aircraft on PPI-2 Air; show airborne aircraft on PPI-1/3
+				var is_aewc := (uid == "c295_aewc")
+				var is_c295 := (uid == "c295m")
+				var acol := Color(0.20, 0.98, 1.0) if is_aewc else (Color(0.56, 0.96, 1.0) if is_c295 else (Color(0.34, 1.0, 0.58) if uid == "uav01" else Color(0.46, 0.92, 0.86)))
+				if not u_active:
+					acol = Color(acol.r * 0.65, acol.g * 0.72, acol.b * 0.78, 0.72)
+				if mode_index == 1:
+					_draw_air_tri(bp, 4.8 if u_active else 3.4, acol)
+					if is_aewc and (aewc_on_station or u_active):
+						draw_arc(bp, 9.5, 0.0, TAU, 16, Color(0.24, 1.0, 1.0, 0.88), 1.4)
+					if u_active or is_aewc or is_c295:
+						var lbl_a := short_nm if not u_active else "%s %dm" % [short_nm, roundi(float(u.get("alt_m", 0.0)))]
+						var lo_y := -8.0 if is_aewc else (11.0 if is_c295 else 4.0)
+						draw_string(font, bp + Vector2(7.0, lo_y), lbl_a, HORIZONTAL_ALIGNMENT_LEFT, -1, 9, acol)
+				elif u_active:
+					_draw_air_tri(bp, 4.0, acol)
+					draw_string(font, bp + Vector2(6.0, -4.0), short_nm, HORIZONTAL_ALIGNMENT_LEFT, -1, 9, acol)
+				elif mode_index == 2 and (is_aewc or is_c295 or uid == "uav01"):
+					_draw_air_tri(bp, 3.0, acol)
+			elif dom == "SUB":
+				var scol := Color(0.24, 0.96, 1.0)
+				_draw_diamond(bp, 4.6 if mode_index != 1 else 3.2, scol, Color(0.86, 1.0, 1.0, 0.85))
+				if mode_index == 2:
+					draw_arc(bp, 8.5, 0.0, TAU, 14, Color(0.28, 0.98, 1.0, 0.76), 1.2)
+					var sub_lbl := "HQ-182 -%dm" % roundi(sub_depth_m) if sub_depth_m > 1.0 else "HQ-182"
+					draw_string(font, bp + Vector2(-46.0, 13.0), sub_lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 9, scol)
+				elif mode_index == 0:
+					draw_string(font, bp + Vector2(-44.0, 11.0), "HQ-182", HORIZONTAL_ALIGNMENT_LEFT, -1, 9, scol)
+			else:
+				# Surface warships: CSB 8002, HQ-571, Molniya 377/378/375
+				var is_csb := (uid == "csb8002")
+				var is_571 := (uid == "hq571")
+				var n_col := Color(0.32, 0.88, 1.0) if is_csb else (Color(0.96, 0.84, 0.34) if is_571 else primary)
+				if mode_index == 1:
+					if is_csb or is_571:
+						draw_circle(bp, 2.8, Color(n_col.r, n_col.g, n_col.b, 0.70))
+				else:
+					if is_csb:
+						draw_rect(Rect2(bp - Vector2(4.0, 4.0), Vector2(8.0, 8.0)), n_col, true)
+						draw_arc(bp, 8.0, 0.0, TAU, 12, Color(n_col.r, n_col.g, n_col.b, 0.72), 1.2)
+						draw_string(font, bp + Vector2(8.0, 3.0), "CSB 8002", HORIZONTAL_ALIGNMENT_LEFT, -1, 10, n_col)
+					elif is_571:
+						draw_circle(bp, 3.8, n_col)
+						draw_string(font, bp + Vector2(7.0, 3.0), "HQ-571", HORIZONTAL_ALIGNMENT_LEFT, -1, 9, n_col)
+					else:
+						draw_circle(bp, 3.0, n_col)
+						if uid == "hq377" or (mode_index == 2 and uid == "hq375"):
+							var m_y := -6.0 if uid == "hq377" else 11.0
+							draw_string(font, bp + Vector2(6.0, m_y), short_nm, HORIZONTAL_ALIGNMENT_LEFT, -1, 8, Color(n_col.r, n_col.g, n_col.b, 0.86))
+
+		# 2. Live C4ISR Dynamic ADIZ / Sea Intruders (heading vector + IFF color + callsign)
+		var t_cnt := c4isr_tracks.size()
+		for ti: int in range(t_cnt):
+			var tr_v: Variant = c4isr_tracks[ti]
 			if not (tr_v is Dictionary):
 				continue
 			var tr := tr_v as Dictionary
 			var tp: Vector3 = tr.get("pos", Vector3.ZERO) as Vector3
-			var tofs := Vector2(tp.x, tp.z + 240.0) * (max_r / 3400.0)
-			if tofs.length() > max_r * 0.90:
-				tofs = tofs.normalized() * (max_r * 0.90)
+			var tofs := Vector2(tp.x - ISLAND_REF_X, tp.z - ISLAND_REF_Z) * px_per_m
+			if tofs.length() > clamp_r:
+				tofs = tofs.normalized() * clamp_r
 			var tbp := center + tofs
 			var iff_s := str(tr.get("iff", "UNKNOWN"))
-			var tcol := Color(1.0, 0.28, 0.22) if iff_s == "HOSTILE" else (Color(0.30, 1.0, 0.56) if iff_s == "CIVIL_SAFE" else Color(1.0, 0.80, 0.22))
-			draw_rect(Rect2(tbp - Vector2(4.0, 4.0), Vector2(8.0, 8.0)), tcol, true)
-			draw_arc(tbp, 8.5, 0.0, TAU, 12, tcol, 1.2)
-			draw_string(font, tbp + Vector2(8, 4), str(tr.get("callsign", "TRK")).left(8), HORIZONTAL_ALIGNMENT_LEFT, -1, 10, tcol)
+			var tdom := str(tr.get("domain", "AIR"))
+			var tcol := Color(1.0, 0.26, 0.20) if iff_s == "HOSTILE" else (Color(0.30, 1.0, 0.56) if iff_s == "CIVIL_SAFE" else Color(1.0, 0.82, 0.20))
 
-		draw_rect(Rect2(0, 0, sz.x, 30), Color(0.02, 0.10, 0.12, 0.94))
+			# Heading velocity vector from real track heading_deg
+			var hdg_rad := deg_to_rad(float(tr.get("heading_deg", 180.0)))
+			var hdg_vec := Vector2(sin(hdg_rad), -cos(hdg_rad)) * 13.0
+			draw_line(tbp, tbp + hdg_vec, tcol, 1.6)
+
+			_draw_diamond(tbp, 5.0, tcol, Color(1.0, 0.98, 0.94, 0.90))
+			draw_arc(tbp, 8.8, 0.0, TAU, 14, tcol, 1.3)
+			var t_cs := str(tr.get("callsign", "TRK")).left(8)
+			var t_lbl := "%s %dm" % [t_cs, roundi(float(tr.get("alt_m", 0.0)))] if tdom == "AIR" else t_cs
+			var lx := tbp.x + 8.0 if tbp.x < sz.x - 86.0 else tbp.x - 78.0
+			draw_string(font, Vector2(lx, clampf(tbp.y + 4.0, 42.0, sz.y - 30.0)), t_lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 10, tcol)
+
+		# 3. Live Active Missiles in flight (from defense_status["active_missiles_pos"])
+		var m_cnt := active_missiles.size()
+		for mi: int in range(m_cnt):
+			var mv: Variant = active_missiles[mi]
+			if not (mv is Vector3):
+				continue
+			var mp := mv as Vector3
+			var mofs := Vector2(mp.x - ISLAND_REF_X, mp.z - ISLAND_REF_Z) * px_per_m
+			if mofs.length() > clamp_r:
+				mofs = mofs.normalized() * clamp_r
+			var mbp := center + mofs
+			var mcol := Color(1.0, 0.42, 0.14)
+			draw_circle(mbp, 4.2, Color(1.0, 0.90, 0.36))
+			draw_arc(mbp, 7.2, 0.0, TAU, 12, mcol, 1.8)
+			draw_string(font, mbp + Vector2(7.0, 3.0), "MSL", HORIZONTAL_ALIGNMENT_LEFT, -1, 9, mcol)
+
+		# Crisp Header & Live Telemetry Footer
+		var hdr_bg := Color(0.24, 0.05, 0.05, 0.95) if alert_level >= 2 else (Color(0.18, 0.14, 0.03, 0.95) if alert_level == 1 else Color(0.02, 0.10, 0.12, 0.94))
+		draw_rect(Rect2(0, 0, sz.x, 30), hdr_bg)
 		draw_string(font, Vector2(10, 20), title, HORIZONTAL_ALIGNMENT_LEFT, -1, 13, primary)
-		draw_string(font, Vector2(sz.x - 62, 20), clock_str, HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(0.86, 0.98, 1.0))
+		draw_string(font, Vector2(sz.x - 58, 20), clock_str, HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(0.86, 0.98, 1.0))
+
 		draw_rect(Rect2(0, sz.y - 24, sz.x, 24), Color(0.02, 0.09, 0.10, 0.94))
-		var footer := "QUET TAM XA: KICH HOAT!" if scan_boost > 0.05 else ("C4ISR LIVE · %d MUC TIEU · %s" % [c4isr_tracks.size(), c4isr_pkt_id if not c4isr_pkt_id.is_empty() else "LINK-T OK"])
+		var footer := ""
+		if radar_boost_left > 0.5 or scan_boost > 0.05:
+			footer = "QUET TAM XA 3.1KM (%ds) | %d MUC TIEU | %s" % [
+				maxi(1, roundi(radar_boost_left)),
+				t_cnt,
+				c4isr_pkt_id if not c4isr_pkt_id.is_empty() else aewc_link_status,
+			]
+		else:
+			footer = "C4ISR %.1fKM | %d MUC TIEU | %s" % [
+				sensor_range_m / 1000.0,
+				t_cnt,
+				c4isr_pkt_id if not c4isr_pkt_id.is_empty() else aewc_link_status,
+			]
 		draw_string(font, Vector2(10, sz.y - 7), footer, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(0.76, 1.0, 0.88))
-		draw_rect(Rect2(2, 2, sz.x - 4, sz.y - 4), primary, false, 2.6)
+		var border_col := Color(1.0, 0.34, 0.24) if alert_level >= 2 else primary
+		draw_rect(Rect2(2, 2, sz.x - 4, sz.y - 4), border_col, false, 2.6)
 
 
 func _ready() -> void:
@@ -217,8 +402,28 @@ func trigger_room_interact(action_id: String) -> Dictionary:
 			}
 		"radar_long_scan":
 			_scan_pulse_timer = 3.5
+			var scan_toast := ""
+			if (_c4isr_net_ref == null or not is_instance_valid(_c4isr_net_ref)) and get_tree() != null:
+				_c4isr_net_ref = get_tree().get_first_node_in_group("airspace_c4isr_network")
+			if _c4isr_net_ref != null and is_instance_valid(_c4isr_net_ref) and _c4isr_net_ref.has_method("boost_ground_radar_scan"):
+				var res_v: Variant = _c4isr_net_ref.call("boost_ground_radar_scan", 45.0)
+				if res_v is Dictionary:
+					var res_d := res_v as Dictionary
+					scan_toast = str(res_d.get("toast", ""))
+					if scan_toast.is_empty():
+						var cls_n := int(res_d.get("classified_count", 0))
+						var pkt_s := str(res_d.get("packet_id", ""))
+						if not pkt_s.is_empty():
+							scan_toast = "[RADAR ĐẢO -> HQ] Quét tầm xa 3.1km (45s): phân loại %d mục tiêu · Gói tin %s!" % [cls_n, pkt_s]
+						else:
+							scan_toast = "[RADAR ĐẢO] Quét Radar Tầm Xa 360° (3.1km · 45s): Đã cập nhật toàn bộ mục tiêu C4ISR!"
+			else:
+				if _game_state != null and _game_state.has_method("trigger_radar_long_scan"):
+					_game_state.call("trigger_radar_long_scan", 45.0)
+				scan_toast = "[RADAR ĐẢO] Kích hoạt xung Quét Radar Tầm Xa 360° (3.1km · 45s) toàn quần đảo Trường Sa!"
+			_update_ppi_screens()
 			return {
-				"toast": "Kích hoạt xung Quét Radar Tầm Xa 360° toàn quần đảo Trường Sa · Mọi mục tiêu đã khóa!",
+				"toast": scan_toast,
 				"modal": "radar_scan",
 				"stamina_delta": 0.0,
 				"buff_name": "",
@@ -611,36 +816,86 @@ func _build_cic_status_boards_and_racks() -> void:
 
 
 func _exit_tree() -> void:
+	for c_node in _ppi_canvases:
+		if c_node is PPIRadarCanvas:
+			var ppi := c_node as PPIRadarCanvas
+			ppi.friendly_units = _EMPTY_ARR
+			ppi.c4isr_tracks = _EMPTY_ARR
+			ppi.active_missiles = _EMPTY_ARR
 	_c4isr_net_ref = null
 	_game_state = null
+	_spawn_point = null
+	_plotting_sweep_arm = null
+	_pulse_ring_mat = null
+	_m_floor_cic = null
+	_m_wall_slate = null
+	_m_acoustic_panel = null
+	_m_rib_steel = null
+	_m_hvac_duct = null
+	_m_ceiling_dark = null
+	_m_console_body = null
+	_m_cyan_glow = null
+	_m_emerald_glow = null
+	_m_amber_glow = null
+	_m_table_chart = null
+	_m_chair = null
+	_activity_slots.clear()
+	_interactables.clear()
 	_ppi_viewports.clear()
 	_ppi_canvases.clear()
 
 
 func _update_ppi_screens() -> void:
 	var clock_s := "06:45"
-	var s_pos := Vector2(68.0, 18.0)
 	var a_pos := Vector2(106.0, -16.5)
+	var sub_depth := 0.0
+	var boost_left := 0.0
 	if _game_state != null:
 		if _game_state.has_method("get_time_string"):
 			clock_s = str(_game_state.call("get_time_string"))
-		s_pos = _game_state.get("sub_pos") as Vector2
-		a_pos = _game_state.get("aux_pos") as Vector2
+		var ap_v: Variant = _game_state.get("aux_pos")
+		if ap_v is Vector2:
+			a_pos = ap_v as Vector2
+		sub_depth = maxf(0.0, float(_game_state.get("sub_depth")))
+		boost_left = maxf(0.0, float(_game_state.get("radar_long_scan_timer")))
 
-	var c4_tracks: Array = []
+	var f_units: Array = _EMPTY_ARR
+	var c4_tracks: Array = _EMPTY_ARR
+	var msl_pos: Array = _EMPTY_ARR
 	var c4_pkt := ""
+	var sens_rng := 2250.0
+	var grnd_rng := 2250.0
+	var aewc_on_st := false
+	var aewc_air := false
+	var aewc_link := "STANDBY"
+	var alert_lvl := 0
+
 	if (_c4isr_net_ref == null or not is_instance_valid(_c4isr_net_ref)) and get_tree() != null:
 		_c4isr_net_ref = get_tree().get_first_node_in_group("airspace_c4isr_network")
 	if _c4isr_net_ref != null and is_instance_valid(_c4isr_net_ref) and _c4isr_net_ref.has_method("get_c4isr_snapshot"):
 		var snap_v: Variant = _c4isr_net_ref.call("get_c4isr_snapshot")
 		if snap_v is Dictionary:
 			var snap := snap_v as Dictionary
-			var tv: Variant = snap.get("active_tracks", [])
+			var fv: Variant = snap.get("friendly_units", _EMPTY_ARR)
+			if fv is Array:
+				f_units = fv as Array
+			var tv: Variant = snap.get("active_tracks", _EMPTY_ARR)
 			if tv is Array:
 				c4_tracks = tv as Array
-			var pv: Variant = snap.get("latest_hq_packet", {})
-			if pv is Dictionary:
+			var dv: Variant = snap.get("defense_status", _EMPTY_DICT)
+			if dv is Dictionary:
+				var mv: Variant = (dv as Dictionary).get("active_missiles_pos", _EMPTY_ARR)
+				if mv is Array:
+					msl_pos = mv as Array
+			var pv: Variant = snap.get("latest_hq_packet", _EMPTY_DICT)
+			if pv is Dictionary and bool((pv as Dictionary).get("has_packet", false)):
 				c4_pkt = str((pv as Dictionary).get("packet_id", ""))
+			sens_rng = float(snap.get("sensor_range_m", 2250.0))
+			grnd_rng = float(snap.get("ground_radar_range_m", 2250.0))
+			aewc_on_st = bool(snap.get("aewc_on_station", false))
+			aewc_air = bool(snap.get("aewc_airborne", false))
+			aewc_link = str(snap.get("aewc_link_status", "STANDBY"))
+			alert_lvl = int(snap.get("alert_level", 0))
 
 	var boost := clampf(_scan_pulse_timer / 3.5, 0.0, 1.0)
 	for i in range(_ppi_canvases.size()):
@@ -650,10 +905,19 @@ func _update_ppi_screens() -> void:
 		var speed := 1.25 + float(i) * 0.35 + boost * 1.4
 		c.sweep_rad = fposmod(_sweep_t * speed + float(i) * 2.1, TAU)
 		c.scan_boost = boost
-		c.sub_pos = s_pos
+		c.radar_boost_left = boost_left
 		c.aux_pos = a_pos
+		c.sub_depth_m = sub_depth
 		c.clock_str = clock_s
+		c.friendly_units = f_units
 		c.c4isr_tracks = c4_tracks
+		c.active_missiles = msl_pos
+		c.sensor_range_m = sens_rng
+		c.ground_range_m = grnd_rng
+		c.aewc_on_station = aewc_on_st
+		c.aewc_airborne = aewc_air
+		c.aewc_link_status = aewc_link
+		c.alert_level = alert_lvl
 		c.c4isr_pkt_id = c4_pkt
 		c.queue_redraw()
 		if i < _ppi_viewports.size() and _ppi_viewports[i] != null:

@@ -1,9 +1,9 @@
-# PROJECT_CONTEXT.md — Kiến Trúc & Bản Đồ Hệ Thống (Trường Sa: Chỉ Huy Trưởng `v6.3.1`)
+# PROJECT_CONTEXT.md — Kiến Trúc & Bản Đồ Hệ Thống (Trường Sa: Chỉ Huy Trưởng `v6.4.0`)
 
 > **Dự án:** Trường Sa: Chỉ Huy Trưởng (`C:\TruongSaCommander_Godot4`)  
-> **Phiên bản:** **`v6.3.1`**  
+> **Phiên bản:** **`v6.4.0`**  
 > **Engine:** Godot `4.7.2-stable` (`Forward Mobile` -> `Metal` iOS / `Vulkan` Windows) | **Physics:** `Jolt Physics`  
-> **Trạng thái kiểm toán `v6.3.1`:** `87` script `.gd` (+`scenes/systems/airspace_c4isr_network.gd`), `43` scene `.tscn`, `9` shader `.gdshader` | Thư mục `assets/` **`20.63 MiB` (`276` tệp)** (`+0 B` dung lượng asset, `.ipa` `< 58 MB`) | Shadow Atlas 16-bit (`2048`/`1024`) giữ Texture VRAM **`167.25 MB`** (`< 220 MB`) | Live GPU Vulkan `v6.3.1` (`50/50 PASS`): `HeroPlaza` **`122` 3D DC** (`143` tổng gồm shadow, `< 300 DC`); `NorthPlateauBunker` **`73` 3D DC** / `88` tổng; `EastApronStand1_2` **`67` 3D DC** / `83` tổng; `HeroPier` **`88` 3D DC** / `99` tổng; `#3 hq_command` (3 Video Wall + 6-LED Sa bàn 3D) **`45` 3D DC** / `0` outdoor DC; `#27 aewc_bunker` **`36` 3D DC** / `0` outdoor DC | **Đợt 5/6 Bộ Não Liên Kết Tác Chiến Toàn Đảo (`AirspaceC4ISRNetwork`):** Hợp nhất toàn bộ chuỗi cảm biến (`C-295 AEW&C 8904` 260m tầm quét 2x `4.500m`, Radar đảo `2.250m`, `UAV-01 EO/IR` đánh dấu `[T]` / nút `[T] HQ`) -> Hầm P5 (`aewc_bunker`) -> Sở Chỉ Huy Đảo (`hq_command` Video Wall + Sa bàn 3D LED 6 chấm `MultiMesh` `1 DC` + Modal `hq_c4isr_board`) -> Hỏa lực & ngăn chặn (`S-400 NW/NE`, `Bastion-P SE`, `CSB 8002` bám đuổi xua đuổi tàu vỏ sắt lạ, `Đài ATC 09/27` xác minh IFF chuyến bay dân sự `CIVIL-UNID -> XANH`) thành 1 luồng dữ liệu zero-alloc `4 Hz` (`0` SubViewport mới, `0` đèn động ngoài trời, `0` trùng toast, `0` trùng blip radar S-400/Bastion-P) | `0/87` file `.gd` & `0/43` file `.tscn` chứa Unicode emoji/mũi tên (`UIIcons`) | `0` ObjectDB leak | **27 nội thất cô lập** (5 phòng Layer 1/2 kết nối sống) + **5 khoang `CSB 8002`** + **84 NPC** `LivingIslandAI` + 6 thợ xưởng + 2 KSV ATC + 5 chiến sĩ DK1 | NavMesh offline **`278.3 KB` (`3,721` đỉnh / `5,230` đa giác)**.
+> **Trạng thái kiểm toán `v6.4.0`:** `87` script `.gd`, `43` scene `.tscn`, `9` shader `.gdshader` | Thư mục `assets/` **`20.63 MiB` (`276` tệp)** (`+0 B` dung lượng asset, `.ipa` `< 58 MB`) | Shadow Atlas 16-bit (`2048`/`1024`) giữ Texture VRAM **`< 220 MB`** (`167.25 MB` baseline Vulkan) | **Đợt 6/6 Hoàn Thiện Đảo Sống 24/7, Đồng Bộ C4ISR Toàn Diện & Cầu Hàng Không MEDEVAC (`v6.4.0`):** (1) **Đảo Sống 24/7 & Nhân Lực Sân Bay:** thêm trạm EO/IR thứ 4 `uav_gcs_4` nhường trọn `uav_gcs_2` cho Thủ Trưởng, ca trực **24/7 không trống ca** tại cả 4 hầm (`s400_ops_nw`, `s400_ops_ne`, `bastion_ops`, `aewc_bunker` 4 sĩ quan), quầy & khách `air_terminal` đồng bộ `C-295M`, bảo dưỡng `av_2` Stand 1/2/CASA-212 (giữ nguyên **`84` NPC NavMesh**), cộng thêm **5 nhân sự nhẹ không NavMesh** (`cast_shadow = OFF`, `< 65m` active-camera culled, `0` đèn động: +2 Tháp ATC Tầng 1/2 & +3 Sân bay gồm 2 Marshaller vẫy gậy phát quang nối sống `C-295M`/`AEW&C 8904` + 1 Lính cứu hỏa ARFF 6x6); (2) **Đồng Bộ C4ISR Sống & Minimap:** nối thật 100% 3 màn hình PPI `radar_ops` (+`boost_ground_radar_scan(45.0)` quét 3.1km, phân loại IFF & truyền `PKT-XXXX` về P5/HQ không trùng toast), 2 màn hình `commander_office` (xóa sạch blip/chuỗi giả cũ `SSN189`/`HQ-561`) & `RotatingMinimapControl` (phi đội 6 máy bay + mục tiêu C4ISR thoi vàng/đỏ/xanh zero-alloc + nhãn `"Nhà Ga Hàng Không"` / `"Hầm Cảnh Báo Sớm"`); (3) **Sự Kiện Cầu Hàng Không & Cấp Cứu Đường Không `MEDEVAC` `C-295M 8901`:** nâng Sổ Dân Vận lên **10 tình huống** (`#9 airlift_mainland_cargo` -> `d31`, `#10 air_medevac_emergency` -> `d32`) & Nhật Ký Thủ Trưởng lên **32 dòng** (đồng bộ động trên Tablet Tab 3/4, `ExplorationHUD`, `SaveManager`), xác nhận chuyển tuyến `[E]` tại cả `#15 medical_clinic` & `#26 air_terminal` (FIDS CPU nhấp nháy `MEDEVAC KHẨN`/`MEDEVAC BAY`, bảng LED Cảng Đất Liền `HQ-571 & C-295M`, liên kết 2 chiều `cargo_delivered` <-> `medevac_dispatch_requested`, `0` SubViewport mới, `0` trùng toast) | `0/87` file `.gd` & `0/43` file `.tscn` chứa Unicode emoji/mũi tên (`UIIcons`) | `0` ObjectDB leak | **27 nội thất cô lập** (5 phòng Layer 1/2 kết nối sống) + **5 khoang `CSB 8002`** + **84 NPC** `LivingIslandAI` + 6 thợ xưởng + 4 nhân sự Tháp ATC + 3 nhân sự mặt đất Sân bay + 5 chiến sĩ DK1 | NavMesh offline **`278.3 KB` (`3,721` đỉnh / `5,230` đa giác)**.
 
 ---
 
@@ -18,20 +18,20 @@
   4. `InteriorManager` (`autoload/InteriorManager.gd`) — Quản lý **27 nội thất cô lập** tại `InteriorStage` (`Y = -180m`, gồm `#26 air_terminal` Nhà Ga Hàng Không Trường Sa & `#27 aewc_bunker` Hầm Chỉ Huy Cảnh Báo Sớm & Phòng Không), chuyển cảnh mượt 0.25s, **chuyển đổi liền mạch Ngoài <-> 5 Khoang FPP `Kilo 636` đang hành trình/lặn (`enter_building_with_swap` / `exit_to_vehicle_with_swap`)**, **cách ly Visual Layer 1/2 cho 5 phòng (`commander_home` #1, `uav_ops` #21, `bastion_ops` #23, `s400_ops_nw` #24, `s400_ops_ne` #25)**, ẩn chính xác `DoorThresholdMarkers` & tổng quát hóa `set_external_uav_pilot_view()` cho **cả 27 nội thất** (UAV, quan sát phóng tên lửa thực địa & Aircraft Observer Camera).
   5. `IslandCommandManager` (`autoload/IslandCommandManager.gd`) — Lệnh trực chiến toàn đảo, điều động tàu `HQ-571`, trực thăng tiếp tế `VN-8618`, phi đội **`C-295M 8901`** (`supply_flight`/`medevac_flight`) & **`C-295 AEW&C 8904`** (`scramble`/`recall`), báo động S-400/Bastion-P & nhiệm vụ chỉ huy.
   6. `AudioManager` (`autoload/AudioManager.gd`) — Tổng hợp âm thanh PCM thuần GDScript (biển vỗ êm dịu, động cơ ấm trầm, pháo hạm 76mm `tanh()` soft-clip, phóng lạnh ramp `1.5ms`, động cơ xoay hướng, kích nổ ramjet kênh kép `_missile_sfx_player_2`, khóa radar, vụ nổ tên lửa/cột nước, mở lại âm thanh ngoài trời khi bật Live Cam) với `0` file âm thanh nặng và `0` ObjectDB leak.
-  7. `IslandLifeEvents` (`autoload/IslandLifeEvents.gd`) — Lịch sinh hoạt quân dân, sự kiện cầu cảng, phiên chợ sáng/chiều & thông báo phát thanh đảo.
-  8. `SaveManager` (`autoload/SaveManager.gd`) — Lưu/nạp JSON tại `user://truongsa_save.json` (lưu bền vững `wave_scale_level` & trạng thái `csb_rhib`, chặn ghi đè autosave bằng `suppress_next_exit_autosave` trong `load_game()`, hỗ trợ lưu an toàn trên tầng 4 Tháp ATC, khuôn viên Sở Chỉ Huy và khu xưởng Zone B Molniya).
+  7. `IslandLifeEvents` (`autoload/IslandLifeEvents.gd`) — Lịch sinh hoạt quân dân, bão 4 giai đoạn, 4 kiện quà `HQ-571`, **10 tình huống Sổ Dân Vận (gồm Cầu Hàng Không `C-295M` & Cấp Cứu `MEDEVAC` hữu cơ `10:15`)** và **32 dòng Nhật Ký Thủ Trưởng** (`d01..d32`, lưu bền vững trong `SaveManager`).
+  8. `SaveManager` (`autoload/SaveManager.gd`) — Lưu/nạp JSON tại `user://truongsa_save.json` (lưu bền vững `wave_scale_level`, trạng thái `csb_rhib`, 10 tình huống Dân Vận, 32 dòng Nhật Ký động `get_total_diary_count()` & tiến trình Cầu Hàng Không/`MEDEVAC`, chặn ghi đè autosave bằng `suppress_next_exit_autosave` trong `load_game()`, hỗ trợ lưu an toàn trên tầng 4 Tháp ATC, khuôn viên Sở Chỉ Huy và khu xưởng Zone B Molniya).
 
 ---
 
-## 2. Cây Thư Mục Thực Tế (`v6.3.1`)
+## 2. Cây Thư Mục Thực Tế (`v6.4.0`)
 
 ```text
 C:\TruongSaCommander_Godot4\
-├── project.godot                  # Config Godot 4.7.2, v6.3.1, Jolt, Metal iOS, Shadow Atlas 16-bit, 8 Autoloads
-├── export_presets.cfg             # Preset iOS (UNSIGNED01 + export_project_only + shader_baker + gaming_tier, v6.3.1) & Windows x64
+├── project.godot                  # Config Godot 4.7.2, v6.4.0, Jolt, Metal iOS, Shadow Atlas 16-bit, 8 Autoloads
+├── export_presets.cfg             # Preset iOS (UNSIGNED01 + export_project_only + shader_baker + gaming_tier, v6.4.0) & Windows x64
 ├── apps.json                      # SideStore/AltStore Source metadata (auto-update bởi CI)
-├── GEMINI.md                      # Quy tắc bất biến Metal iOS 60 FPS & quy trình xác minh v6.3.1
-├── PROJECT_CONTEXT.md             # Tài liệu kiến trúc & bản đồ tọa độ hệ thống v6.3.1 (file này)
+├── GEMINI.md                      # Quy tắc bất biến Metal iOS 60 FPS & quy trình xác minh v6.4.0
+├── PROJECT_CONTEXT.md             # Tài liệu kiến trúc & bản đồ tọa độ hệ thống v6.4.0 (file này)
 ├── .github/workflows/
 │   └── build-ios-ipa.yml          # CI macos-latest: export Xcode + xcodebuild unsigned .ipa + Release
 ├── autoload/ (8)                  # UIIcons.gd, GameState.gd, OceanPhysics.gd, InteriorManager.gd,
@@ -44,12 +44,12 @@ C:\TruongSaCommander_Godot4\
 │   ├── debug/
 │   │   └── qa_harness.gd          # [V6.0.5] QAHarness tách khỏi main_world.gd, chỉ nạp khi có cờ QA CLI (--bake-navmesh/--verify-*/--capture-*/--benchmark-*)
 │   ├── world/
-│   │   ├── main_world.gd          # [V6.3.1] Điều phối thế giới, ánh sáng AgX, AirspaceC4ISRNetwork, UAV-01 [T] EO/IR uplink, AEWCBunkerExterior, C-295M & AEW&C 8904, Aircraft Observer Camera (layer 38), AirfieldExpansionBuilder, AirfieldATCController, QAHarness CLI
+│   │   ├── main_world.gd          # [V6.4.0] Điều phối thế giới, ánh sáng AgX, AirspaceC4ISRNetwork, liên kết C295M cargo_delivered <-> IslandLifeEvents MEDEVAC (0 trùng toast), UAV-01 [T], AEWCBunkerExterior, C-295M & AEW&C 8904, Aircraft Observer Camera (layer 38), AirfieldExpansionBuilder, AirfieldATCController, QAHarness CLI
 │   │   ├── world_builder_utils.gd # CPU static mesh batcher (tôn trọng no_batch), Matte PBR cache, collider ramp/box
 │   │   ├── radial_ocean.gd        # Lưới đại dương đồng tâm tối ưu LOD theo camera
 │   │   ├── TruongSaIsland.tscn + truong_sa_island.gd               # [V6.2.0] Địa hình đảo, Đường băng 09/27 chuẩn ICAO, Sân Đỗ Hạng Nặng Đông X[60..172], Stop Bars, 2x PAPI-4, 2x Windsock, Cột Mốc, Cột Cờ, Sở Chỉ Huy & Công Viên Bóng Chuyền (-116,-125)
-│   │   ├── atc_tower_builder.gd                                    # [V6.2.2] Tháp ATC 4 tầng kính 360°, bảng FIDS 6 dòng & 4 Màn Hình Radar/METAR/6 Flight Strips Tầng 4 sống 512x256 @ 2Hz (0 SubViewport, tag C295/AEWC), Đèn Xoay Lưỡng Dụng & 2 KSV (<=13 DC)
-│   │   ├── airfield_expansion_builder.gd                           # [V6.2.1] Nhà Ga Hàng Không + Forecourt, Stand 1/Stand 2 Alert Shelter 11.9m, Kho Xăng Jet-A1, Trạm ARFF + Xe Cứu Hỏa 6x6 (set_alert_mode), Bãi GSE P4a & cụm thang/băng tải/GPU động (15 DC sau gộp, 7 occluder_boxes)
+│   │   ├── atc_tower_builder.gd                                    # [V6.4.0] Tháp ATC 4 tầng kính 360°, bảng FIDS 6 dòng & 4 Màn Hình Radar/METAR/6 Flight Strips Tầng 4 sống 512x256 @ 2Hz (0 SubViewport, tag C295/AEWC), Đèn Xoay Lưỡng Dụng & 4 nhân sự ATC (2 KSV Tầng 4 + Lễ tân Tầng 1 + Kỹ thuật viên VHF Tầng 2, <65m culled)
+│   │   ├── airfield_expansion_builder.gd                           # [V6.4.0] Nhà Ga Hàng Không + Forecourt, Stand 1/Stand 2 Alert Shelter 11.9m, Kho Xăng Jet-A1, Trạm ARFF + Xe Cứu Hỏa 6x6 (set_alert_mode), Bãi GSE P4a & 3 nhân sự mặt đất Sân bay (Stand1/2 Marshaller vẫy gậy phát quang cam + Lính cứu hỏa ARFF, <65m culled, 0 đèn động)
 │   │   ├── aewc_bunker_exterior.gd                                 # [V6.3.0] Hầm Chỉ Huy Cảnh Báo Sớm & Phòng Không bán âm Plot P5 (-20,2.40,-380): đồi cỏ 48x24m, cổng hầm chữ A + cửa thép 1.2m, vòm radar R=3.2m, 2 chảo SATCOM bám sống C-295 AEW&C 8904, 3 occluder_boxes (~7 net DC, 0 đèn động)
 │   │   ├── CommanderResidence.tscn + commander_residence.gd        # Nhà Riêng Thủ Trưởng, sân vườn, gara Jeep
 │   │   ├── NavalDockyard.tscn + naval_dockyard.gd                  # [V6.0] Quân Cảng 3 cầu + Xưởng & Ụ nổi Molniya 375 (6 thợ 17 xương, 3 điểm hàn, bãi Đông)
@@ -69,18 +69,18 @@ C:\TruongSaCommander_Godot4\
 │   ├── interiors/ (15 .tscn + 15 .gd)
 │   │   ├── interior_visual_utils.gd                                # Chuẩn chiếu sáng mềm nội thất (0 LightmapGI)
 │   │   ├── CommanderHomeInterior.tscn + commander_home_interior.gd # [V6.0] 2 cửa sổ Nam SubViewport 512x288 15Hz nhìn Quân Cảng thật + parallax
-│   │   ├── CommanderOfficeInterior.tscn + commander_office_interior.gd
+│   │   ├── CommanderOfficeInterior.tscn + commander_office_interior.gd # [V6.4.0] StatusMonitorCanvas & TacticalMapWallCanvas nối sống 100% AirspaceC4ISRNetwork, ATC, C-295M/AEW&C, CSB 8002/Kilo 636, S-400/Bastion-P & Airlift count (0 chuỗi giả cũ)
 │   │   ├── HQCommandInterior.tscn + hq_command_interior.gd         # [V6.3.1] 3 Live Video Wall nối AirspaceC4ISRNetwork (banner LINK-T Hầm P5 -> HQ), Sa bàn 3D sống hóa 6 chấm LED MultiMesh (1 DC, 0 alloc), tương tác [E] mở modal hq_c4isr_board
-│   │   ├── RadarOpsRoomInterior.tscn + radar_ops_room_interior.gd  # [V6.3.1] Đồng bộ snapshot AirspaceC4ISRNetwork
+│   │   ├── RadarOpsRoomInterior.tscn + radar_ops_room_interior.gd  # [V6.4.0] 3 màn hình PPI nối sống 100% AirspaceC4ISRNetwork (0 blip giả), [E] Quét Radar Tầm Xa gọi boost_ground_radar_scan(45.0)
 │   │   ├── MarineBarracksInterior.tscn + marine_barracks_interior.gd
 │   │   ├── MeteoStationInterior.tscn + meteo_station_interior.gd
 │   │   ├── SubmarineInterior.tscn + submarine_interior.gd          # 5 khoang Kilo 636 HQ-182 (lái tàu ngay từ khoang CIC)
 │   │   ├── CivilianHousesInterior.tscn + civilian_houses_interior.gd # 7 biến thể (Nhà Khách Thủ Đô + 6 Nhà Dân)
-│   │   ├── PublicServicesInterior.tscn + public_services_interior.gd # 6 biến thể (Y tế, Trường, Thư viện, Nhà Ga, Quán, Âu Tàu)
-│   │   ├── UAVOpsInterior.tscn + UAVBarracksInterior.tscn + uav_battalion_interior.gd
+│   │   ├── PublicServicesInterior.tscn + public_services_interior.gd # [V6.4.0] 6 biến thể: mainland_terminal LED "HQ-571 & C-295M" sống (0 HQ-561), medical_clinic [E] chuyển tuyến MEDEVAC -> C-295M + huy hiệu ECG, Trường, Thư viện, Quán, Âu Tàu
+│   │   ├── UAVOpsInterior.tscn + UAVBarracksInterior.tscn + uav_battalion_interior.gd # [V6.4.0] Thêm trạm EO/IR uav_gcs_4, nhường trọn uav_gcs_2 cho Thủ Trưởng
 │   │   ├── BastionOpsInterior.tscn + bastion_ops_interior.gd       # [V6.3.1] Hầm Bastion-P Layer 1/2 nối AirspaceC4ISRNetwork + Monolit-B không trùng blip & xanh hóa tàu đã bị CSB 8002 xua đuổi
 │   │   ├── S400OpsInterior.tscn + s400_ops_interior.gd             # [V6.3.1] Hầm S-400 NW/NE Layer 1/2 nối AirspaceC4ISRNetwork + radar 360° không trùng blip với mục tiêu đã khóa 92N6E
-│   │   ├── AirTerminalInterior.tscn + air_terminal_interior.gd     # [V6.2.2] Nội thất #26 Nhà Ga Hàng Không (22x14x4.6m, FIDS CPU 6 dòng 512x256 @ 2Hz, 0 SubViewport, quầy Dân Sự/Quân Sự, X-ray, MEDEVAC, 4 NPC slots, 3 tương tác [E] điều phái trực tiếp C-295M 8901)
+│   │   ├── AirTerminalInterior.tscn + air_terminal_interior.gd     # [V6.4.0] Nội thất #26 Nhà Ga Hàng Không (22x14x4.6m, FIDS CPU 6 dòng + trạng thái MEDEVAC KHẨN/MEDEVAC BAY sống 512x256 @ 2Hz, 0 SubViewport, [E] xác nhận MEDEVAC confirm_medevac_transfer("air_terminal") & điều phái C-295M 8901, 4 NPC slots)
 │   │   └── AEWCBunkerInterior.tscn + aewc_bunker_interior.gd       # [V6.3.1] Nội thất #27 Hầm Chỉ Huy AEW&C (24x16x5.6m 2 tầng, 3 màn hình C4ISR cong 512x288 @ 2Hz nối sống AirspaceC4ISRNetwork, 6 NPC slots, 5 tương tác [E] phân loại IFF/đẩy PKT-XXXX HQ/chuyển giao SAM/ATC, 0 trùng toast)
 │   ├── vehicles/
 │   │   ├── CommanderJeep.tscn + commander_jeep.gd                  # [V6.2.1] Jeep UAZ-469 (mặt đường Sân Đỗ Đông/Forecourt/Cổng Nhà Ga, 35/35 nút đồ thị Tài xế Hùng, bám đuôi mượt)
@@ -93,8 +93,8 @@ C:\TruongSaCommander_Godot4\
 │   │   ├── SurfaceFleet.tscn + surface_fleet.gd + hq571_model_builder.gd # Tàu vận tải HQ-571 Trường Sa (K122, 5 pha)
 │   │   ├── Casa212Aviation.tscn + casa212_aviation.gd              # [V6.2.0] CASA-212 8981 kết nối AirfieldATCController (xin huấn lệnh, Hold-Short/LINEUP_HOLD, giải phóng ĐB, telemetry sống)
 │   │   ├── c295_model_builder.gd                                   # [V6.2.2] Bộ dựng procedural Airbus C-295M 8901 & C-295 AEW&C 8904 (<=6 DC/chiếc, cast_shadow=OFF, 0 đèn động, rear_ramp_pivot & rotodome_pivot)
-│   │   ├── c295_transport_aviation.gd                              # [V6.2.2] AI bay tiếp tế/MEDEVAC C-295M 8901 tại Stand 1 (+90,-296), khóa ĐB 09/27 ATC, đóng/mở cửa đuôi & GSE Stand 1 động
-│   │   ├── c295_aewc_aviation.gd                                   # [V6.2.2] AI bay cảnh báo sớm C-295 AEW&C 8904 tại Stand 2 Alert Shelter (+142,-296), đĩa radar quay, LINK-T, auto-scramble theo Báo Động SSCĐ & GSE Stand 2 động
+│   │   ├── c295_transport_aviation.gd                              # [V6.4.0] AI bay tiếp tế/MEDEVAC C-295M 8901 tại Stand 1 (+90,-296), group "c295_transport", signal cargo_delivered(is_medevac), dispatch_medevac_flight(), khóa ĐB 09/27 ATC, GSE & Stand1Marshaller waving
+│   │   ├── c295_aewc_aviation.gd                                   # [V6.4.0] AI bay cảnh báo sớm C-295 AEW&C 8904 tại Stand 2 Alert Shelter (+142,-296), đĩa radar quay, LINK-T, auto-scramble SSCĐ, GSE & Stand2Marshaller waving
 │   │   ├── HelicopterEC225.tscn + helicopter_ec225.gd              # Trực thăng EC-225 Thủ Trưởng (dùng EC225ModelBuilder, HUD thoáng)
 │   │   ├── dk1_resupply_heli.gd                                    # Trực thăng tiếp tế tự hành VN-8618 (dùng EC225ModelBuilder)
 │   │   └── commander_drone.gd                                      # [V6.0.5] Flycam cá nhân & Hạm Đội (pad cất cánh thoáng khỏi SAR-01 lên Y>=11.2m, RTH 34.0m + omega x r + failsafe 60s cả 3 pha)
@@ -102,32 +102,32 @@ C:\TruongSaCommander_Godot4\
 │   │   ├── humanoid_rig_helper.gd                                  # Khung xương 17 xương chuẩn FK (đi bộ, bơi, chào, hàn điện, gõ radar)
 │   │   ├── PlayerCommander.tscn + player_commander.gd              # Thủ Trưởng (đi bộ, chạy, bơi biển, leo cầu thang ATC/DK1/CSB, tương tác)
 │   │   ├── IslandNPC.tscn + island_npc.gd                          # [V6.1.1] Hành vi NPC, khóa khít bục gác tiêu binh, tự thoát kẹt tường 2 nhánh zero-alloc & path_desired động (0.48/0.85m)
-│   │   └── LivingIslandAI.tscn + living_island_ai.gd               # [V6.1.1] 84 NPC (2 lính gác cổng HQ (±5.40,2.582,-199.30), lính bục Cổng Tây LĐ 147 (151.05,2.78,-198.35), học sinh & bóng chuyền)
+│   │   └── LivingIslandAI.tscn + living_island_ai.gd               # [V6.4.0] 84 NPC: ca trực 24/7 cả 4 hầm (s400_ops_nw/ne, bastion_ops, aewc_bunker 4 sĩ quan), uav_op_2 -> uav_gcs_4, nhân viên & khách air_terminal đồng bộ C-295M, av_2 Stand 1/2/CASA-212, vệ binh HQ/LĐ 147, học sinh & bóng chuyền
 │   ├── ui/
-│   │   ├── WelcomeTitleScreen.tscn + welcome_title_screen.gd       # [V6.3.1] Menu Chính chuẩn AAA (badge v6.3.1, Mạng C4ISR Toàn Đảo, 27 Nội Thất) + TitleScenicCamera
+│   │   ├── WelcomeTitleScreen.tscn + welcome_title_screen.gd       # [V6.4.0] Menu Chính chuẩn AAA (badge v6.4.0, Đảo Sống 24/7, Cầu Hàng Không & MEDEVAC C-295M, 27 Nội Thất) + TitleScenicCamera
 │   │   ├── settings_panel_view.gd                                  # [V6.0.2] Giao diện Cài Đặt 4 nhóm dùng chung (Menu Chính & Tablet Tab 5), lưu user://truongsa_settings.json
 │   │   ├── joystick_customizer_overlay.gd                          # [V6.0.2] Lớp kéo thả vị trí & cỡ Joystick 75%-150% trực tiếp (layer=48)
 │   │   ├── tactical_hud_widgets.gd                                 # [V6.0.5] Widget Modern Naval Glass chuẩn iPhone 13: HeadingTape 296x44, EOT 96x244, RudderHelm 240x102 + khóa input modal
-│   │   ├── ExplorationHUD.tscn + exploration_hud.gd                # [V6.3.1] HUD đi bộ/bơi, Modal Điều Phối Không Lưu ATC (+Xác Minh IFF Dân Sự), Modal Bàn Tác Chiến C4ISR HQ (hq_c4isr_board 1 chạm), Minimap _input(), Photo Mode lock & Chauffeur RHIB
+│   │   ├── ExplorationHUD.tscn + exploration_hud.gd                # [V6.4.0] HUD đi bộ/bơi, Minimap C4ISR sống (phi đội 6 máy bay + mục tiêu thoi vàng/đỏ/xanh zero-alloc), nhãn "Nhà Ga Hàng Không" & "Hầm Cảnh Báo Sớm", Modal radar_scan nối boost_ground_radar_scan(45.0), Nhật Ký 32 dòng động, Modal ATC & HQ C4ISR
 │   │   ├── VehicleHUD.tscn + vehicle_hud.gd                        # [V6.0.5] Căn giữa HeadingTape, _action_bar tự tách 2 hàng cho 4 nút RHIB (0px chồng lấn)
 │   │   ├── SubmarineHUD.tscn + submarine_hud.gd                    # [V6.0.2] EOT + RudderHelm + nút Vào Khoang [C] + preset độ sâu 64x48 + Sonar 108x108
 │   │   ├── csb8002_hud.gd                                          # [V6.0.5] Đa chạm _input() cho 23mm, RudderHelm>=102px, SurfaceRadarMini 15Hz zero-alloc, chống tràn 1.30x
 │   │   ├── defense_fire_control_hud.gd                             # [V6.0.5] Bảng hỏa lực Bastion-P/S-400 thu gọn <640px, ẩn chrome/Toast ExplorationHUD, hỗ trợ hủy nâng bệ giữa chừng
 │   │   ├── uav_pilot_hud.gd                                        # [V6.3.1] HUD điều khiển UAV-01 & CommanderDrone: khung ngắm EO/IR bám mục tiêu C4ISR (zero-alloc _caret_pts + nhãn khoảng cách tự co giãn không cắt chữ) & nút đa chạm [T] HQ chống double-fire iOS
-│   │   ├── CommanderTablet.tscn + commander_tablet.gd              # [V6.3.0] Bản đồ GPS (+POI Nhà Ga Hàng Không & Hầm Chỉ Huy Cảnh Báo Sớm AEW&C), Tab 2 Chỉ Huy (+CardC295M & CardC295Aewc + Xem Camera Observer), Dân Vận, Hồ Sơ, Tab 5
+│   │   ├── CommanderTablet.tscn + commander_tablet.gd              # [V6.4.0] Bản đồ GPS, Tab 2 Chỉ Huy (+CardC295M & CardC295Aewc), Tab 3 Sổ Dân Vận động 10 tình huống (+Airlift/MEDEVAC), Tab 4 Nhật Ký động 32 dòng, Tab 5
 │   │   └── perf_analog_hud.gd                                      # [V6.0.2] Bảng đo FPS/Draw Calls/VRAM thực thời (font 12-14px, nút 38x36)
 │   ├── minigames/ (3)             # fishing_minigame.gd, guitar_minigame.gd, volleyball_minigame.gd
-│   └── systems/ (4)               # airfield_atc_controller.gd ([V6.3.1] ĐB 09/27, 6 máy bay FIDS/METAR), airspace_c4isr_network.gd ([V6.3.1] Mạng C4ISR Toàn Đảo zero-alloc 4Hz, 3 kịch bản không-biển, 4 giai đoạn truyền tin), missile_defense_simulator.gd ([V6.3.1] +assign_c4isr_air_target / assign_c4isr_sea_target / fill_c4isr_defense_status), sit_chill_controller.gd
+│   └── systems/ (4)               # airfield_atc_controller.gd ([V6.3.1] ĐB 09/27, 6 máy bay FIDS/METAR), airspace_c4isr_network.gd ([V6.4.0] Mạng C4ISR Toàn Đảo zero-alloc 4Hz + boost_ground_radar_scan 3.1km), missile_defense_simulator.gd, sit_chill_controller.gd
 ├── scripts/ (8 Python)            # Sinh texture PBR/biển hiệu/lá cây/nội thất/nhân vật & update_apps_json.py
 └── assets/                        # models, textures, icons (20.63 MiB / 276 tệp)
 ```
 
 ---
 
-## 3. Bản Đồ Tọa Độ Thế Giới & Công Trình Trọng Điểm (`v6.3.1`)
+## 3. Bản Đồ Tọa Độ Thế Giới & Công Trình Trọng Điểm (`v6.4.0`)
 
 ### 3.1. Đảo Trường Sa Lớn — Quảng Trường, Sở Chỉ Huy, Sân Bay & Đời Sống
-| Khu vực / Công trình | Tọa độ thế giới `(X, Y, Z)` | Chi tiết kiến trúc & tương tác `v6.3.1` |
+| Khu vực / Công trình | Tọa độ thế giới `(X, Y, Z)` | Chi tiết kiến trúc & tương tác `v6.4.0` |
 |---|---|---|
 | **Cột Mốc Chủ Quyền** | `(0.0, 2.52, -138.0)` | Đài granite 4 bậc `10.4m x 10.4m`, 8 trụ inox dây xích catenary, thân bia cao `13.8m` |
 | **Cột Cờ Tổ Quốc** | `(0.0, 2.52, -155.0)` | Đài lan can trắng-đỏ, phù điêu mỏ neo Hải Quân, cột inox cao `22.5m` + lá cờ shader gió |
@@ -239,6 +239,10 @@ C:\TruongSaCommander_Godot4\
   - *Bộ Não C4ISR Hợp Nhất Không–Biển Toàn Đảo (`scenes/systems/airspace_c4isr_network.gd`):* Tạo mới `AirspaceC4ISRNetwork` 100% pre-allocated zero-alloc trong `_process()`, hợp nhất dữ liệu ở `4 Hz` (`get_c4isr_snapshot()`) từ toàn bộ **12 đơn vị ta** (`C-295M 8901`, `C-295 AEW&C 8904`, `CASA-212`, `UAV-01`, `EC-225`, `VN-8618`, `CSB 8002`, `Kilo 636 HQ-182`, `HQ-571`, `Molniya 377/378/375`) cùng `MissileDefenseSimulator` & `AirfieldATCController`; bộ sinh tình huống tự nhiên & diễn tập với **3 loại mục tiêu sống** (`BOGEY-AIR` ADIZ Bắc `2.200–3.500m` — `C-295 AEW&C 8904` ở `260m` phát hiện `4.500m` sớm gấp đôi radar đảo `2.250m`; `CIVIL-UNID` chuyến bay quá cảnh chưa khai báo IFF giữ `IFF_UNKNOWN` trên luồng HQ Drill & auto-relay 10s để Thủ Trưởng chủ động xác minh `XANH` tránh bắn nhầm S-400; `BOGEY-SEA` tàu vỏ sắt lạ có mesh pool `C4ISRSeaBogeyPooled` `0` DC nhàn rỗi / `1` DC hoạt động, bị `CSB 8002` bám đuổi & xua đuổi sạch chuyển `IFF_CIVIL_SAFE` / `resolved=true` / `alert_level=0`); khép kín chuỗi truyền tin 4 giai đoạn (`DETECTED_BY_AEWC -> CLASSIFIED_AT_BUNKER -> TRANSMITTED_TO_HQ -> ASSIGNED_TO_ACTION`), tự động chuyển tiếp sau `10s` khi Thủ Trưởng ở `hq_command` và phát gói tin `PKT-XXXX` (`hq_intel_received`).
   - *Sở Chỉ Huy Đảo Sống Động (`scenes/interiors/hq_command_interior.gd`, `scenes/ui/exploration_hud.gd`):* Nối 3 Video Wall phía Bắc với `AirspaceC4ISRNetwork` (banner sáng `[LINK-T HẦM CẢNH BÁO SỚM -> HQ: ĐÃ NHẬN GÓI TIN]`, đầy đủ phi đội mới, mục tiêu ADIZ/biển vàng-đỏ & tên lửa đang bay thật); sống hóa Sa bàn 3D `6.2×3.7m` bằng **pool 6 chấm LED tái sử dụng (`MultiMeshInstance3D` `1 DC`, `0` đèn động, `0` alloc)** nhấp nháy đúng tọa độ tỷ lệ của `AEW&C`, `CSB 8002` & mục tiêu lạ; nâng cấp tương tác `[E]` `hq_tactical_board` -> modal **`hq_c4isr_board`** hiển thị gói tin Hầm P5 mới nhất cùng các nút 1 chạm (`Bàn Giao S-400`, `Bàn Giao Bastion-P`, `Điều CSB 8002`, `Mở Khóa / Phong Tỏa ATC`, `Xác Minh IFF Dân Sự -> XANH`, `Xuất Kích AEW&C 8904`, `Kích Hoạt Diễn Tập ADIZ`).
   - *Hầm P5, `UAV-01` EO/IR `[T]`, Hỏa Lực S-400/Bastion-P & 7 Phòng Tiêu Thụ Snapshot (`aewc_bunker_interior.gd`, `airfield_security_and_uav.gd`, `uav_pilot_hud.gd`, `missile_defense_simulator.gd`, `s400_ops_interior.gd`, `bastion_ops_interior.gd`, `csb8002_vessel.gd`, `c295_aewc_aviation.gd`, `airfield_atc_controller.gd`, `main_world.gd`):* Nối trọn 3 màn hình cong & 4 trạm `[E]` của `#27 aewc_bunker` với `AirspaceC4ISRNetwork` (`0` trùng toast ở mọi trạm & nút HQ); bổ sung phím `[T]` & nút cảm ứng đa chạm **`[T] HQ`** trên `UAVPilotHUD` (có khóa chống double-fire touch/emulate-mouse `450ms`, `_tag_touch_id` trong `_has_any_active_touch()`, `_caret_pts` pre-allocated 3 điểm `0` alloc @ `60 Hz` & nhãn khoảng cách tự co giãn không cắt chữ); thêm `assign_c4isr_air_target()`, `assign_c4isr_sea_target()` & `fill_c4isr_defense_status()` vào `MissileDefenseSimulator` đồng bộ 100% mục tiêu S-400/Bastion-P và khử trùng blip trên radar 360° S-400 & Monolit-B; nối `CSB 8002` cập nhật bám đuổi động `update_gps_intercept_target()` — nghiệm thu **50/50 Live GPU Vulkan PASS**, `HeroPlaza` `122` 3D DC (`143` tổng), `#3 hq_command` `45` 3D DC, `#27 aewc_bunker` `36` 3D DC, Texture VRAM **`167.25 MB`** (`< 220 MB`), `0/87` `.gd` & `0/43` `.tscn` emoji/non-ASCII arrow, `0` lỗi & `0` ObjectDB leak.
+- **V6.4.0 (Đợt 6 / 6 — Đảo Sống 24/7, Đồng Bộ C4ISR Toàn Diện & Sự Kiện Cầu Hàng Không / Cấp Cứu `MEDEVAC` `C-295M 8901`):**
+  - *Đảo Sống 24/7, Sửa Trạm UAV & 5 Nhân Sự Nhẹ Sân Bay / Tháp ATC (`uav_battalion_interior.gd`, `living_island_ai.gd`, `atc_tower_builder.gd`, `airfield_expansion_builder.gd`, `c295_transport_aviation.gd`, `c295_aewc_aviation.gd`):* Thêm bàn phân tích ảnh EO/IR thứ 4 `uav_gcs_4` trong `#21 uav_ops` (chuyển `uav_op_2 -> uav_gcs_4`, nhường trọn `uav_gcs_2` cho Thủ Trưởng); mở **ca trực 24/7 không trống ca** tại cả 4 hầm chỉ huy (`s400_ops_nw`, `s400_ops_ne`, `bastion_ops`, `aewc_bunker` 4 sĩ quan), bố trí nhân viên & hành khách `air_terminal` theo lịch `C-295M 8901`, sửa lịch bảo dưỡng `av_2` xoay vòng Stand 1 / Stand 2 / CASA-212 (giữ nguyên **`84` NPC NavMesh**); bổ sung **5 nhân sự nhẹ `HumanoidRigHelper`** (`cast_shadow = OFF`, `< 65m` active-camera culled, `0` đèn động ngoài trời, zero-alloc): +2 Tháp ATC (Lễ tân Tầng 1 & Kỹ thuật viên tủ VHF Tầng 2) và +3 Sân bay (**2 nhân viên dẫn tàu `Stand1Marshaller`/`Stand2Marshaller`** vẫy 2 gậy phát quang cam nối trực tiếp `C295TransportAviation`/`C295AewcAviation` + **1 lính cứu hỏa `ARFFFirefighter`** bên xe ARFF 6x6 chuyển tư thế báo động theo SSCĐ).
+  - *Đồng Bộ C4ISR Sống Cho Phòng Radar, Phòng Thủ Trưởng & Minimap (`airspace_c4isr_network.gd`, `radar_ops_room_interior.gd`, `commander_office_interior.gd`, `exploration_hud.gd`):* Loại bỏ 100% blip & chuỗi tĩnh giả cũ (`SSN189`, `HQ-561`); nối 3 màn hình `PPIRadarCanvas` (`radar_ops`) và 2 màn hình `StatusMonitorCanvas` / `TacticalMapWallCanvas` (`commander_office`) vào `AirspaceC4ISRNetwork.get_c4isr_snapshot()`; bổ sung **`AirspaceC4ISRNetwork.boost_ground_radar_scan(45.0)`** quét tầm xa 3.1 km, phát hiện & phân loại IFF tức thì (`BOGEY -> HOSTILE`, giữ `CIVIL-UNID` an toàn chờ ATC/P5) và truyền gói tin `PKT-XXXX` về Hầm P5 & HQ không trùng toast; nâng cấp `RotatingMinimapControl` vẽ sống phi đội 6 máy bay + mục tiêu C4ISR (thoi vàng/đỏ/xanh zero-alloc) và bổ sung nhãn vị trí `"Nhà Ga Hàng Không"` / `"Hầm Cảnh Báo Sớm"`.
+  - *Cầu Hàng Không, Cấp Cứu Đường Không `MEDEVAC` `C-295M 8901`, Bảng LED Cảng Đất Liền & Nhật Ký 32 Dòng (`IslandLifeEvents.gd`, `public_services_interior.gd`, `air_terminal_interior.gd`, `c295_transport_aviation.gd`, `commander_tablet.gd`, `SaveManager.gd`, `main_world.gd`):* Thêm 2 tình huống Dân Vận (`#9 airlift_mainland_cargo` -> nhật ký `d31`, `#10 air_medevac_emergency` -> nhật ký `d32`, nâng Sổ Dân Vận lên **10 tình huống** & Nhật Ký Thủ Trưởng lên **32 dòng** động trên Tablet Tab 3/4, `ExplorationHUD`, `SaveManager`); liên kết 2 chiều `C295TransportAviation.cargo_delivered` <-> `IslandLifeEvents.notify_c295_cargo_delivered` và `IslandLifeEvents.medevac_dispatch_requested` <-> `C295TransportAviation.dispatch_medevac_flight()` (`0` trùng toast); hỗ trợ xác nhận `[E]` chuyển tuyến `MEDEVAC` tại cả **`#15 medical_clinic`** (huy hiệu ECG) và **`#26 air_terminal`** (bảng FIDS CPU nhấp nháy `MEDEVAC KHẨN`/`MEDEVAC BAY`, `0` SubViewport mới); nâng cấp bảng LED `mainland_terminal` thành `"CẢNG ĐẤT LIỀN · HQ-571 & C-295M"` đồng bộ `C-295M 8901` + ĐB 09/27 + METAR sống, nâng phiên bản `v6.4.0` và nướng lại NavMesh offline **`278.3 KB` (`3,721` đỉnh / `5,230` đa giác)**.
 
 ---
 
@@ -251,6 +255,6 @@ C:\TruongSaCommander_Godot4\
 # 2. Nướng lại NavMesh offline khi sửa địa hình/công trình đảo (định tuyến qua QAHarness)
 & "C:\Tools\Godot\Godot_v4.7.2-stable_win64_console.exe" --headless --path "C:\TruongSaCommander_Godot4" -- --bake-navmesh
 
-# 3. Gắn tag & kích hoạt GitHub Actions dựng TruongSaCommander-6.3.1.ipa + cập nhật SideStore apps.json
-git tag v6.3.1; if ($?) { git push origin main --tags }
+# 3. Gắn tag & kích hoạt GitHub Actions dựng TruongSaCommander-6.4.0.ipa + cập nhật SideStore apps.json
+git tag v6.4.0; if ($?) { git push origin main --tags }
 ```

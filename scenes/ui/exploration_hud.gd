@@ -76,12 +76,21 @@ class RotatingMinimapControl extends Control:
 	var jeep_pos: Vector2 = Vector2(108.0, -135.0)
 	var heli_pos: Vector2 = Vector2(128.0, -266.0)
 	var pulse_t: float = 0.0
+	var c4isr_snapshot: Dictionary = {}
 
 	var _shore_world_pts: PackedVector2Array = PackedVector2Array()
 	var _poly_scratch: PackedVector2Array = PackedVector2Array()
 	var _arrow_scratch: PackedVector2Array = PackedVector2Array()
+	var _diamond_scratch: PackedVector2Array = PackedVector2Array()
+	var _tri_scratch: PackedVector2Array = PackedVector2Array()
 	var _lm_positions: PackedVector2Array = PackedVector2Array()
 	var _lm_textures: Array[Texture2D] = []
+	var _tex_c295m: Texture2D = null
+	var _tex_aewc: Texture2D = null
+	var _tex_casa212: Texture2D = null
+	var _tex_uav01: Texture2D = null
+	var _tex_vn8618: Texture2D = null
+	var _tex_csb8002: Texture2D = null
 
 	func _ready() -> void:
 		_shore_world_pts.resize(SHORE_POINTS)
@@ -94,6 +103,8 @@ class RotatingMinimapControl extends Control:
 				OceanPhysics.ISLAND_CENTER.y + sin(ang) * sr
 			)
 		_arrow_scratch.resize(4)
+		_diamond_scratch.resize(4)
+		_tri_scratch.resize(3)
 		_lm_positions.resize(LANDMARK_ICONS.size())
 		_lm_positions[0] = Vector2(120.0, -124.0)
 		_lm_positions[1] = Vector2(0.0, -218.0)
@@ -101,6 +112,22 @@ class RotatingMinimapControl extends Control:
 		if UIIcons != null:
 			for i in range(LANDMARK_ICONS.size()):
 				_lm_textures[i] = UIIcons.get_icon(LANDMARK_ICONS[i], LANDMARK_COLORS[i])
+			_tex_c295m = UIIcons.get_icon("plane", Color(0.56, 0.96, 1.0))
+			_tex_aewc = UIIcons.get_icon("plane", Color(0.16, 0.98, 1.0))
+			_tex_casa212 = UIIcons.get_icon("plane", Color(0.46, 0.94, 0.68))
+			_tex_uav01 = UIIcons.get_icon("uav", Color(0.32, 1.0, 0.56))
+			_tex_vn8618 = UIIcons.get_icon("helicopter", Color(1.0, 0.86, 0.34))
+			_tex_csb8002 = UIIcons.get_icon("csb", Color(0.28, 0.86, 1.0))
+
+	func _exit_tree() -> void:
+		c4isr_snapshot = {}
+		_lm_textures.clear()
+		_tex_c295m = null
+		_tex_aewc = null
+		_tex_casa212 = null
+		_tex_uav01 = null
+		_tex_vn8618 = null
+		_tex_csb8002 = null
 
 	func _input(event: InputEvent) -> void:
 		if not is_visible_in_tree():
@@ -184,7 +211,7 @@ class RotatingMinimapControl extends Control:
 			draw_circle(g_pt, pr, Color(1.0, 0.86, 0.24, 0.95))
 			draw_arc(g_pt, pr + 2.5, 0.0, TAU, 16, Color(1.0, 0.94, 0.56, 0.75), 1.4, true)
 
-		# Key GPS Landmark Vector Icons (Home, HQ, SSN-189, CQ-01, Jeep, EC-225 — zero Dictionary allocations!)
+		# Key GPS Landmark Vector Icons (Home, HQ, Kilo 636, CQ-01, Jeep, EC-225 — zero Dictionary allocations!)
 		_lm_positions[2] = GameState.sub_pos
 		_lm_positions[3] = GameState.aux_pos
 		_lm_positions[4] = jeep_pos
@@ -206,6 +233,115 @@ class RotatingMinimapControl extends Control:
 				if tex != null:
 					draw_texture_rect(tex, Rect2(pt - Vector2(6.0, 6.0), Vector2(12.0, 12.0)), false)
 
+		# Live C4ISR Friendly Aviation (C-295M, C-295 AEW&C, CASA-212, UAV-01, VN-8618) & CSB 8002 Flagship (0 heap allocs!)
+		var c4_alert_lvl := 0
+		if not c4isr_snapshot.is_empty():
+			c4_alert_lvl = int(c4isr_snapshot.get("alert_level", 0))
+			var aewc_on_st := bool(c4isr_snapshot.get("aewc_on_station", false))
+			var rim_r := r - 6.5
+			var units_v: Variant = c4isr_snapshot.get("friendly_units", null)
+			if units_v is Array:
+				var units := units_v as Array
+				var u_cnt := units.size()
+				for ui: int in range(u_cnt):
+					var uv: Variant = units[ui]
+					if not (uv is Dictionary):
+						continue
+					var u := uv as Dictionary
+					var uid := str(u.get("id", ""))
+					var u_col := Color.WHITE
+					var u_tex: Texture2D = null
+					var is_air := true
+					if uid == "c295m":
+						u_col = Color(0.56, 0.96, 1.0)
+						u_tex = _tex_c295m
+					elif uid == "c295_aewc":
+						u_col = Color(0.16, 0.98, 1.0)
+						u_tex = _tex_aewc
+					elif uid == "casa212":
+						u_col = Color(0.46, 0.94, 0.68)
+						u_tex = _tex_casa212
+					elif uid == "uav01":
+						u_col = Color(0.32, 1.0, 0.56)
+						u_tex = _tex_uav01
+					elif uid == "vn8618":
+						u_col = Color(1.0, 0.86, 0.34)
+						u_tex = _tex_vn8618
+					elif uid == "csb8002":
+						u_col = Color(0.28, 0.86, 1.0)
+						u_tex = _tex_csb8002
+						is_air = false
+					else:
+						continue
+					var upos: Vector3 = u.get("pos", Vector3.ZERO) as Vector3
+					var u_active := bool(u.get("active", false))
+					var pt := _world_to_radar(upos.x, upos.z, center, scale_px, cos_h, sin_h)
+					var off := pt - center
+					var off_sq := off.length_squared()
+					if off_sq <= lm_max_r_sq:
+						draw_circle(pt, 6.5, Color(0.02, 0.08, 0.16, 0.88))
+						draw_arc(pt, 6.5, 0.0, TAU, 14, u_col, 1.1, true)
+						if uid == "c295_aewc" and (aewc_on_st or u_active):
+							var pr_ae := 8.5 + sin(pulse_t * 4.5) * 1.8
+							draw_arc(pt, pr_ae, 0.0, TAU, 14, Color(0.20, 1.0, 1.0, 0.72), 1.1, true)
+						if u_tex != null:
+							draw_texture_rect(u_tex, Rect2(pt - Vector2(5.5, 5.5), Vector2(11.0, 11.0)), false)
+					elif (is_air and u_active) or (not is_air and off_sq <= (r * 4.5) * (r * 4.5)):
+						var edge_pt := center + off * (rim_r / sqrt(maxf(off_sq, 0.001)))
+						if is_air:
+							_tri_scratch[0] = edge_pt + Vector2(0.0, -4.0)
+							_tri_scratch[1] = edge_pt + Vector2(3.6, 3.2)
+							_tri_scratch[2] = edge_pt + Vector2(-3.6, 3.2)
+							draw_colored_polygon(_tri_scratch, u_col)
+						else:
+							draw_circle(edge_pt, 3.8, Color(0.02, 0.08, 0.16, 0.90))
+							draw_circle(edge_pt, 2.8, u_col)
+
+			# Live C4ISR Detected ADIZ / Sea Intruders (blinking yellow UNKNOWN / red HOSTILE / green CIVIL_SAFE diamonds!)
+			var tracks_v: Variant = c4isr_snapshot.get("active_tracks", null)
+			if tracks_v is Array:
+				var tracks := tracks_v as Array
+				var t_cnt := tracks.size()
+				var edge_r := r - 7.5
+				var edge_r_sq := edge_r * edge_r
+				for ti: int in range(t_cnt):
+					var tr_v: Variant = tracks[ti]
+					if not (tr_v is Dictionary):
+						continue
+					var tr := tr_v as Dictionary
+					if not bool(tr.get("active", true)) or not bool(tr.get("detected", true)):
+						continue
+					var tp: Vector3 = tr.get("pos", Vector3.ZERO) as Vector3
+					var tpt := _world_to_radar(tp.x, tp.z, center, scale_px, cos_h, sin_h)
+					var toff := tpt - center
+					var toff_sq := toff.length_squared()
+					var draw_pt := center + toff * (edge_r / sqrt(maxf(toff_sq, 0.001))) if toff_sq > edge_r_sq else tpt
+					var iff_s := str(tr.get("iff", "UNKNOWN"))
+					var tcol := Color(1.0, 0.84, 0.20)
+					var blink_a := 0.56 + 0.44 * sin(pulse_t * 5.5)
+					var ds := 4.6
+					if iff_s == "HOSTILE":
+						tcol = Color(1.0, 0.24, 0.20)
+						blink_a = 0.52 + 0.48 * sin(pulse_t * 9.0)
+						ds = 5.2
+					elif iff_s == "CIVIL_SAFE":
+						tcol = Color(0.28, 1.0, 0.56)
+						blink_a = 0.88 + 0.12 * sin(pulse_t * 3.0)
+						ds = 4.4
+					_diamond_scratch[0] = Vector2(draw_pt.x, draw_pt.y - ds)
+					_diamond_scratch[1] = Vector2(draw_pt.x + ds, draw_pt.y)
+					_diamond_scratch[2] = Vector2(draw_pt.x, draw_pt.y + ds)
+					_diamond_scratch[3] = Vector2(draw_pt.x - ds, draw_pt.y)
+					draw_colored_polygon(_diamond_scratch, Color(tcol.r, tcol.g, tcol.b, blink_a))
+					var out_c := Color(1.0, 0.98, 0.92, 0.78 * blink_a)
+					draw_line(_diamond_scratch[0], _diamond_scratch[1], out_c, 1.0, true)
+					draw_line(_diamond_scratch[1], _diamond_scratch[2], out_c, 1.0, true)
+					draw_line(_diamond_scratch[2], _diamond_scratch[3], out_c, 1.0, true)
+					draw_line(_diamond_scratch[3], _diamond_scratch[0], out_c, 1.0, true)
+					if iff_s == "HOSTILE" or iff_s == "UNKNOWN":
+						var halo_r := ds + 2.4 + (1.0 - blink_a) * 2.2
+						draw_arc(draw_pt, halo_r, 0.0, TAU, 14, Color(tcol.r, tcol.g, tcol.b, 0.72 * blink_a), 1.2, true)
+
 		# North 'N' indicator on outer compass rim (matches _world_to_radar: dx=0, dz=-1 -> (+sin, -cos))
 		var n_pt := center + Vector2(sin_h, -cos_h) * (r - 9.0)
 		if font != null:
@@ -218,8 +354,14 @@ class RotatingMinimapControl extends Control:
 		_arrow_scratch[3] = center + Vector2(-5.5, 5.5)
 		draw_colored_polygon(_arrow_scratch, Color(0.98, 0.99, 1.0))
 
-		# Crisp outer bezel ring
-		draw_arc(center, r, 0.0, TAU, 48, Color(0.36, 0.86, 0.98, 0.86), 2.2, true)
+		# Crisp outer bezel ring (subtle alert feedback when C4ISR detects ADIZ/Sea intruders)
+		var bezel_col := Color(0.36, 0.86, 0.98, 0.86)
+		if c4_alert_lvl >= 2:
+			var bp := 0.5 + 0.5 * sin(pulse_t * 7.0)
+			bezel_col = Color(1.0, 0.30, 0.24, 0.70 + bp * 0.28)
+		elif c4_alert_lvl == 1:
+			bezel_col = Color(1.0, 0.82, 0.24, 0.88)
+		draw_arc(center, r, 0.0, TAU, 48, bezel_col, 2.2, true)
 
 
 @export var joystick_radius: float = 68.0
@@ -411,6 +553,8 @@ func _exit_tree() -> void:
 	_sub_ref = null
 	_atc_ref = null
 	_c4isr_ref = null
+	if _minimap != null and is_instance_valid(_minimap):
+		_minimap.c4isr_snapshot = {}
 	_clear_atc_modal_refs()
 	_clear_hq_c4isr_modal_refs()
 	_active_dialogue_npc = null
@@ -1729,7 +1873,8 @@ func open_modal(modal_id: String, context: Dictionary = {}) -> void:
 				_modal_body_vbox.add_child(b)
 		"trophy_diary":
 			var diary_cnt := IslandLifeEvents.unlocked_diary_ids.size() if IslandLifeEvents != null else 0
-			_lbl_modal_title.text = "TỦ KỶ VẬT & 30 DÒNG NHẬT KÝ THỦ TRƯỞNG (%d/30)" % diary_cnt
+			var diary_total := IslandLifeEvents.get_total_diary_count() if (IslandLifeEvents != null and IslandLifeEvents.has_method("get_total_diary_count")) else 30
+			_lbl_modal_title.text = "TỦ KỶ VẬT & %d DÒNG NHẬT KÝ THỦ TRƯỞNG (%d/%d)" % [diary_total, diary_cnt, diary_total]
 			_lbl_modal_subtitle.text = "Bộ sưu tập kỷ vật, thư đất liền, 7 Kỳ Quan (%d/7) & Nhật Ký Hải Trình." % GameState.discovered_wonders.size()
 			if IslandLifeEvents != null:
 				for d_item in IslandLifeEvents.DIARY_CATALOG:
@@ -1770,12 +1915,53 @@ func open_modal(modal_id: String, context: Dictionary = {}) -> void:
 				_modal_body_vbox.add_child(card)
 		"radar_scan":
 			var snap := IslandCommandManager.get_fleet_snapshot()
+			var net := _get_c4isr_network()
+			var c4_snap: Dictionary = net.get_c4isr_snapshot() if net != null else {}
+			var sens_km := float(c4_snap.get("sensor_range_m", 2250.0)) / 1000.0
+			var trk_arr: Array = c4_snap.get("active_tracks", []) as Array if c4_snap.get("active_tracks") is Array else []
+			var pkt_d: Dictionary = c4_snap.get("latest_hq_packet", {}) as Dictionary if c4_snap.get("latest_hq_packet") is Dictionary else {}
+			var pkt_s := str(pkt_d.get("packet_id", "")) if bool(pkt_d.get("has_packet", false)) else "CHƯA CÓ"
+			var boost_s := int(round(GameState.radar_long_scan_timer))
 			_lbl_modal_title.text = "RADAR TẦM XA 360° · QUẦN ĐẢO TRƯỜNG SA"
-			_lbl_modal_subtitle.text = "Giờ đảo: %s · %s · Kilo 636 HQ-182: %s" % [GameState.get_time_string(), GameState.get_weather_label_vi(), snap.get("ssn189_status", "")]
-			var b := _make_btn("Phát xung Quét Radar Tầm Xa (+45s)", Vector2(0, 48), _style_modal_btn_hi, Color(0.94, 1.0, 0.96), "radar", Color(0.45, 0.98, 0.78))
+			_lbl_modal_subtitle.text = "Giờ đảo: %s · Quét: %.1f km%s · Gói tin HQ: %s" % [
+				GameState.get_time_string(),
+				sens_km,
+				(" (+%ds)" % boost_s) if boost_s > 0 else "",
+				pkt_s,
+			]
+			var info_card := PanelContainer.new()
+			info_card.add_theme_stylebox_override("panel", _style_modal_btn)
+			var info_vb := VBoxContainer.new()
+			info_vb.add_theme_constant_override("separation", 4)
+			info_card.add_child(info_vb)
+			var info_lbl := Label.new()
+			info_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			info_lbl.add_theme_font_size_override("font_size", 12)
+			info_lbl.add_theme_color_override("font_color", Color(0.86, 0.96, 1.0))
+			var trk_summary := "Mục tiêu C4ISR phát hiện: %d (Đỏ: %d · Vàng: %d · Xanh: %d)\nCSB 8002: %s | Kilo 636 HQ-182: %s" % [
+				trk_arr.size(),
+				int(c4_snap.get("hostile_count", 0)),
+				int(c4_snap.get("unknown_count", 0)),
+				int(c4_snap.get("civil_safe_count", 0)),
+				str(snap.get("csb8002_state", "Neo Cầu Cảng 3")),
+				str(snap.get("ssn189_status", "Neo Cầu Cảng 1")),
+			]
+			info_lbl.text = trk_summary
+			info_vb.add_child(info_lbl)
+			_modal_body_vbox.add_child(info_card)
+
+			var b := _make_btn("Phát xung Quét Radar Tầm Xa 3.1km (+45s)", Vector2(0, 48), _style_modal_btn_hi, Color(0.94, 1.0, 0.96), "radar", Color(0.45, 0.98, 0.78))
 			b.pressed.connect(func() -> void:
+				var c4_n := _get_c4isr_network()
 				close_modal()
-				commander_order_pressed.emit("cmd_radar_scan")
+				if c4_n != null and c4_n.has_method("boost_ground_radar_scan"):
+					var r_v: Variant = c4_n.call("boost_ground_radar_scan", 45.0)
+					var t_s := str((r_v as Dictionary).get("toast", "")) if r_v is Dictionary else ""
+					if t_s.is_empty():
+						t_s = "[RADAR ĐẢO] Quét Radar Tầm Xa 360° (3.1km · 45s): Đã cập nhật toàn bộ mục tiêu C4ISR!"
+					show_toast(t_s, 4.6, "radar")
+				else:
+					commander_order_pressed.emit("cmd_radar_scan")
 			)
 			_modal_body_vbox.add_child(b)
 		"atc_control":
@@ -2068,6 +2254,9 @@ func _process(delta: float) -> void:
 			_minimap.jeep_pos = Vector2(_jeep_ref.global_position.x, _jeep_ref.global_position.z)
 		if _heli_ref != null and is_instance_valid(_heli_ref):
 			_minimap.heli_pos = Vector2(_heli_ref.global_position.x, _heli_ref.global_position.z)
+		var c4_net := _get_c4isr_network()
+		if c4_net != null:
+			_minimap.c4isr_snapshot = c4_net.get_c4isr_snapshot()
 		_minimap_redraw_accum += delta
 		var pos_moved := _minimap.player_pos.distance_squared_to(_minimap_last_pos) > 0.25
 		var yaw_turned := absf(wrapf(_minimap.heading_rad - _minimap_last_heading, -PI, PI)) > 0.034906585
@@ -2390,7 +2579,7 @@ func _get_short_location_vi() -> String:
 	if p.x >= 178.0 and p.z >= -320.0 and p.z <= -244.0:
 		return "Trận Địa S-400 Đông Bắc"
 	if p.x >= -50.0 and p.x <= 10.0 and p.z >= -398.0 and p.z <= -360.0:
-		return "Hầm Chỉ Huy AEW&C"
+		return "Hầm Cảnh Báo Sớm"
 	if p.x >= 146.0 and p.x <= 250.0 and p.z >= -248.0 and p.z <= -148.0:
 		return "Lữ Đoàn 147"
 	if p.z >= -40.0 and p.z <= 125.0 and p.x >= 248.0 and p.x <= 375.0:
@@ -2407,7 +2596,7 @@ func _get_short_location_vi() -> String:
 		return "Âu Tàu Ngư Dân"
 	if p.x < -65.0 and p.z <= -142.0:
 		return "Thị Trấn Trường Sa"
-	if p.x >= 54.0 and p.x <= 98.0 and p.z >= -278.0 and p.z <= -232.0:
+	if p.x >= 55.0 and p.x <= 100.0 and p.z >= -278.0 and p.z <= -235.0:
 		return "Nhà Ga Hàng Không"
 	if p.z < -248.0 and absf(p.x) < 190.0:
 		return "Sân Bay 09/27"

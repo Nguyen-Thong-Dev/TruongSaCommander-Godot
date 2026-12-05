@@ -100,6 +100,10 @@ var _gate_guard_scan_accum: float = 0.0
 var _hq_patrol_loop_guard3: PackedVector3Array = PackedVector3Array()
 var _hq_patrol_loop_guard4: PackedVector3Array = PackedVector3Array()
 
+# V6.4.0 Wave 6: Cached live aviation refs for Air Terminal visitor routing (zero-alloc, cleared in _exit_tree)
+var _c295_transport_ref: Node = null
+var _atc_ref: Node = null
+
 
 func _ready() -> void:
 	_build_jog_track_3d()
@@ -115,6 +119,9 @@ func _exit_tree() -> void:
 	_gate_guards.clear()
 	_gate_guard_cd.clear()
 	_vball_players.clear()
+	_player_ref = null
+	_c295_transport_ref = null
+	_atc_ref = null
 
 
 func _on_weather_changed(weather_name: String) -> void:
@@ -296,6 +303,45 @@ func _get_market_shop_session(hr: float) -> int:
 	return 0
 
 
+func _is_c295m_terminal_rush() -> bool:
+	var tree := get_tree()
+	if tree == null:
+		return false
+	if _c295_transport_ref == null or not is_instance_valid(_c295_transport_ref):
+		_c295_transport_ref = tree.get_first_node_in_group("c295_transport")
+		if _c295_transport_ref == null:
+			var air_nodes := tree.get_nodes_in_group("c295_aircraft")
+			for an in air_nodes:
+				if an != null and is_instance_valid(an) and str(an.get("AIRCRAFT_ID")) == "c295m":
+					_c295_transport_ref = an
+					break
+	if _c295_transport_ref != null and is_instance_valid(_c295_transport_ref):
+		var ph_v: Variant = _c295_transport_ref.get("_phase")
+		if ph_v is int:
+			var ph_i := int(ph_v)
+			# CLOSE_RAMP_START(1), MAINLAND_INBOUND_APPROACH(6), LANDING_ROLLOUT(7), TAXI_IN_STAND1(8), CARGO_DELIVERED(9)
+			return ph_i == 1 or ph_i == 6 or ph_i == 7 or ph_i == 8 or ph_i == 9
+		if _c295_transport_ref.has_method("get_flight_phase"):
+			var p_str := str(_c295_transport_ref.call("get_flight_phase"))
+			return (
+				p_str.contains("Tiếp cận")
+				or p_str.contains("Tiếp đất")
+				or p_str.contains("Lăn đường lăn Đông")
+				or p_str.contains("Bốc dỡ")
+				or p_str.contains("Khởi động")
+			)
+	if _atc_ref == null or not is_instance_valid(_atc_ref):
+		_atc_ref = tree.get_first_node_in_group("airfield_atc_controller")
+	if _atc_ref != null and is_instance_valid(_atc_ref) and _atc_ref.has_method("get_fleet_count") and _atc_ref.has_method("get_fleet_record_at"):
+		var fcnt := int(_atc_ref.call("get_fleet_count"))
+		for fi in range(fcnt):
+			var rec_v: Variant = _atc_ref.call("get_fleet_record_at", fi)
+			if rec_v is Dictionary and str((rec_v as Dictionary).get("id", "")) == "c295m":
+				var rph := str((rec_v as Dictionary).get("phase_vi", ""))
+				return rph.contains("Tiếp cận") or rph.contains("Lăn đường lăn Đông") or rph.contains("Bốc dỡ") or rph.contains("Khởi động")
+	return false
+
+
 func _compute_schedule_key(hr: float) -> String:
 	var phase := _get_time_phase(hr)
 	var radar_shift := int(floor(hr / 8.0)) % 3
@@ -303,7 +349,8 @@ func _compute_schedule_key(hr: float) -> String:
 	var mkt_v := _get_market_vendor_window(hr)
 	var mkt_s := _get_market_shop_session(hr)
 	var alert_tag := "A1" if _combat_alert_active else "A0"
-	return "%s_R%d_G%d_MV%d_MS%d_%s_O:%s" % [phase, radar_shift, guard_shift, mkt_v, mkt_s, alert_tag, _garrison_order]
+	var c295_tag := "C1" if _is_c295m_terminal_rush() else "C0"
+	return "%s_R%d_G%d_MV%d_MS%d_%s_%s_O:%s" % [phase, radar_shift, guard_shift, mkt_v, mkt_s, alert_tag, c295_tag, _garrison_order]
 
 
 func _get_time_phase(hr: float) -> String:
@@ -366,12 +413,14 @@ func _resolve_garrison_override(npc: IslandNPC, idx: int, hr: float, radar_shift
 
 	match _garrison_order:
 		"combat_alert":
-			# S-400 & Bastion-P combat positions: dedicated missile bunker operators man consoles while Brigade 147 Marines sprint into trenches!
+			# S-400, Bastion-P & AEW&C C4ISR Bunker combat positions: dedicated operators man consoles while Brigade 147 Marines sprint into trenches!
 			if grp == "marine":
 				if id == "mar_8":
 					return _indoor("bastion_ops", "bastion_console_2", "type_console", "sit_talk", "none", "clipboard", _get_door_return_pos("bastion_ops"))
 				elif id == "mar_4":
 					return _indoor("s400_ops_ne", "s400_console_92n6e", "type_console", "sit_talk", "none", "clipboard", _get_door_return_pos("s400_ops_ne"))
+				elif id == "mar_9":
+					return _indoor("aewc_bunker", "aewc_sam_4", "type_console", "sit_talk", "none", "clipboard", _get_door_return_pos("aewc_bunker"))
 				var m_idx := int(id.trim_prefix("mar_")) - 1
 				var combat_pts := [
 					Vector3(-200.0, 2.48, -282.0), Vector3(-194.0, 2.48, -286.0),
@@ -400,7 +449,7 @@ func _resolve_garrison_override(npc: IslandNPC, idx: int, hr: float, radar_shift
 					_:
 						return _indoor("hq_command", "briefing_west", "sit_talk", "read_book", "clipboard", "clipboard", Vector3(0.0, 2.52, -204.5))
 			elif id == "av_1":
-				return _indoor("hq_command", "briefing_4", "type_console", "sit_talk", "none", "clipboard", Vector3(0.0, 2.52, -204.5))
+				return _indoor("aewc_bunker", "aewc_atc_5", "type_console", "sit_talk", "none", "clipboard", _get_door_return_pos("aewc_bunker"))
 			elif grp == "airfield_guard":
 				var gpos := Vector3(16.8, 2.52, -252.6) if id == "gate_guard_1" else Vector3(31.2, 2.52, -252.6)
 				return _outdoor(gpos, PI, "salute", "idle", "rifle", 0.0, "march")
@@ -412,9 +461,11 @@ func _resolve_garrison_override(npc: IslandNPC, idx: int, hr: float, radar_shift
 				elif id == "uav_op_1":
 					return _indoor("uav_ops", "uav_gcs_1", "type_console", "sit_talk", "none", "clipboard", Vector3(-84.0, 2.65, -261.8))
 				elif id == "uav_op_2":
-					return _indoor("uav_ops", "uav_gcs_2", "type_console", "sit_talk", "none", "clipboard", Vector3(-84.0, 2.65, -261.8))
+					return _indoor("uav_ops", "uav_gcs_4", "type_console", "sit_talk", "none", "clipboard", Vector3(-84.0, 2.65, -261.8))
 				elif id == "uav_tech_2":
 					return _indoor("uav_ops", "uav_gcs_3", "type_console", "sit_talk", "none", "clipboard", Vector3(-84.0, 2.65, -261.8))
+				elif id == "uav_tech_1":
+					return _indoor("aewc_bunker", "aewc_link_1", "type_console", "sit_talk", "none", "clipboard", _get_door_return_pos("aewc_bunker"))
 		"flag_parade":
 			# Airfield & Command HQ Gate Guards maintain 24/7 security posts even during parade!
 			if grp == "airfield_guard":
@@ -711,17 +762,18 @@ func _resolve_goal_for_npc(
 	if grp == "hq_guard":
 		return _resolve_hq_guard_goal(id, false, false)
 
-	# 0c. UAV BATTALION (6 Officers & Technicians — ALWAYS 2-3 active in uav_ops & 2-3+ in uav_barracks!)
+	# 0c. UAV BATTALION (6 Officers & Technicians — ALWAYS 2-3 active in uav_ops, >= 1 in uav_barracks & LINK-T liaison in aewc_bunker!)
 	if grp == "uav_battalion":
 		var ops_door := Vector3(-84.0, 2.65, -261.8)
 		var bar_door := Vector3(-146.0, 2.65, -261.8)
+		var aewc_door := _get_door_return_pos("aewc_bunker")
 		match id:
 			"uav_cmd_1":
 				match phase:
 					"noon_lunch":
 						return _indoor("uav_barracks", "uav_tea_1", "drink_tea", "sit_talk", "tea_cup", "tea_cup", bar_door)
 					"afternoon_drill", "fleet_return":
-						return _outdoor(Vector3(-106.0, 2.52, -288.0), PI, "patrol_talk", "idle", "clipboard", 2.8)
+						return _indoor("aewc_bunker", "aewc_link_1", "type_console", "sit_talk", "none", "clipboard", aewc_door)
 					"night_watch":
 						return _indoor("uav_barracks", "uav_bunk_1", "sleep_lie", "sleep_lie", "none", "none", bar_door)
 					_:
@@ -736,14 +788,11 @@ func _resolve_goal_for_npc(
 				match phase:
 					"dawn_jog", "sports_sunset":
 						return _indoor("uav_barracks", "uav_tea_1", "drink_tea", "sit_talk", "tea_cup", "tea_cup", bar_door)
-					"hq561_morning":
-						return _indoor("uav_barracks", "uav_tea_2", "drink_tea", "sit_talk", "tea_cup", "tea_cup", bar_door)
-					"noon_lunch":
-						return _indoor("uav_barracks", "uav_tea_2", "eat_meal", "sit_talk", "none", "tea_cup", bar_door)
 					"night_watch":
 						return _indoor("uav_barracks", "uav_bunk_2", "sleep_lie", "sleep_lie", "none", "none", bar_door)
 					_:
-						return _indoor("uav_ops", "uav_gcs_2", "type_console", "sit_talk", "none", "clipboard", ops_door)
+						# Dedicated EO/IR Photo-Analysis Console uav_gcs_4 (keeps uav_gcs_2 strictly reserved for Commander!)
+						return _indoor("uav_ops", "uav_gcs_4", "type_console", "sit_talk", "none", "clipboard", ops_door)
 			"uav_tech_1":
 				match phase:
 					"dawn_jog", "noon_lunch":
@@ -762,14 +811,12 @@ func _resolve_goal_for_npc(
 						return _indoor("uav_barracks", "uav_bunk_3", "sleep_lie", "sleep_lie", "none", "none", bar_door)
 			"uav_tech_2":
 				match phase:
-					"dawn_jog":
-						return _outdoor(Vector3(-96.0, 2.52, -291.5), PI, "examine_med", "idle", "clipboard", 2.2)
-					"flag_ceremony", "morning_work", "cultural_night":
-						return _indoor("uav_barracks", "uav_desk_study", "read_book", "sit_talk", "book", "book", bar_door)
-					"sports_sunset":
-						return _outdoor(Vector3(-116.0, 2.52, -275.0), PI, "repair_weld", "idle", "wrench", 2.2)
-					_:
+					"afternoon_drill", "fleet_return", "night_watch":
 						return _indoor("uav_ops", "uav_gcs_3", "type_console", "sit_talk", "none", "clipboard", ops_door)
+					"cultural_night":
+						return _indoor("aewc_bunker", "aewc_iff_3", "type_console", "sit_talk", "none", "clipboard", aewc_door)
+					_:
+						return _indoor("aewc_bunker", "aewc_link_1", "type_console", "sit_talk", "none", "clipboard", aewc_door)
 			_: # uav_crew_1 — keeps uav_barracks lively across all daytime/evening phases!
 				match phase:
 					"dawn_jog", "sports_sunset":
@@ -783,7 +830,7 @@ func _resolve_goal_for_npc(
 					_:
 						return _indoor("uav_barracks", "uav_tea_1", "drink_tea", "sit_talk", "tea_cup", "tea_cup", bar_door)
 
-	# 1. RADAR OPS — STRICT 3-SHIFT 24/7 COVERAGE (Always 2 operators active inside radar_ops!)
+	# 1. RADAR OPS — STRICT 3-SHIFT 24/7 COVERAGE (Always 2 in radar_ops + 4 rotating 24/7 across S-400 NW/NE, Bastion-P & AEW&C Bunker!)
 	if grp == "radar":
 		var my_shift := 0
 		var console_slot := "radar_console_1"
@@ -800,45 +847,17 @@ func _resolve_goal_for_npc(
 		if my_shift == radar_shift:
 			return _indoor("radar_ops", console_slot, "type_console", "sit_talk", "none", "clipboard", Vector3(-64.0, 2.52, -217.0))
 
-		var next_shift := (radar_shift + 1) % 3
-		var prev_shift := (radar_shift + 2) % 3
-		var is_b := id.ends_with("b")
+		# Preserve 3v3 Volleyball (16:15-18:15) while Marine post_idx 4 seamlessly covers bastion_ops!
+		if phase == "sports_sunset" and id == "radar_s2a":
+			return _vball(1, 3)
 
-		# Off-duty Radar Ops: 4 soldiers cover daytime Bastion-P / S-400 NW / S-400 NE command consoles (preserving 24/7 radar_ops & 3v3 volleyball!)
-		match phase:
-			"dawn_jog":
-				if my_shift == next_shift and is_b:
-					return _indoor("town_cafe", "table_1", "drink_tea", "sit_talk", "tea_cup", "tea_cup", Vector3(-208.2, 2.52, -172.0))
-				elif my_shift == prev_shift and not is_b:
-					return _indoor("marine_barracks", "seat_4", "sit_chair", "sit_talk", "none", "none", Vector3(196.0, 2.52, -216.6))
-				return _loop_jog(3.8)
-			"flag_ceremony", "morning_work", "hq561_morning", "noon_lunch", "afternoon_drill", "fleet_return":
-				var bunker_goal := _resolve_radar_bunker_shift(id, radar_shift)
-				if not bunker_goal.is_empty():
-					return bunker_goal
-				return _outdoor(Vector3(-56.0 + float(idx % 4) * 3.0, 2.52, -212.0), 0.2, "idle", "talk_pair", "clipboard", 3.0)
-			"sports_sunset":
-				if id == "radar_s2a":
-					return _vball(1, 3)
-				var sunset_bunker := _resolve_radar_bunker_shift(id, radar_shift)
-				if not sunset_bunker.is_empty():
-					return sunset_bunker
-				# North central cheering terrace (Z = -132.5, clear of West/East bleachers), facing South onto court!
-				return _outdoor(VBALL_CENTER + Vector3(-2.4 + float(idx % 3) * 2.2, 0.0, -7.5), PI, "wave", "idle", "none", 1.2)
-			"cultural_night":
-				if id == "radar_s2b":
-					return _indoor("library_hall", "audience_1", "sit_chair", "sit_talk", "none", "none", Vector3(-206.4, 2.52, -218.0))
-				elif my_shift == next_shift and not is_b:
-					return _indoor("marine_barracks", "seat_4", "sit_chair", "sit_talk", "none", "none", Vector3(196.0, 2.52, -216.6))
-				elif my_shift == next_shift and is_b:
-					return _indoor("town_cafe", "table_2", "drink_tea", "sit_talk", "tea_cup", "tea_cup", Vector3(-208.2, 2.52, -172.0))
-				return _outdoor(Vector3(-42.0 + float(idx % 4) * 3.5, 2.52, -134.0), 0.0, "idle", "talk_pair", "none", 3.5)
-			"night_watch":
-				return _indoor("marine_barracks", "bunk_%d" % (7 + (idx % 4)), "sleep_lie", "sleep_lie", "none", "none", Vector3(196.0, 2.52, -216.6))
-			_:
-				return _outdoor(Vector3(-56.0 + float(idx % 4) * 3.0, 2.52, -212.0), 0.2, "idle", "talk_pair", "clipboard", 3.0)
+		# 24/7 Continuous Air-Defense & Early-Warning Bunker Duty Rotation (NEVER empty in dawn_jog, cultural_night, or night_watch!)
+		var bunker_goal := _resolve_radar_bunker_shift(id, radar_shift)
+		if not bunker_goal.is_empty():
+			return bunker_goal
+		return _outdoor(Vector3(-56.0 + float(idx % 4) * 3.0, 2.52, -212.0), 0.2, "idle", "talk_pair", "clipboard", 3.0)
 
-	# 2. BRIGADE 147 MARINES — 4-HOUR ROTATING GUARD SHIFTS (5 POSTS NEVER EMPTY 24/7 + 2 DAYTIME MISSILE BUNKER OPERATORS + BARRACKS!)
+	# 2. BRIGADE 147 MARINES — 4-HOUR ROTATING GUARD SHIFTS (5 POSTS + 24/7 BASTION-P & AEW&C SAM BUNKERS + BARRACKS!)
 	if grp == "marine":
 		var m_idx := int(id.trim_prefix("mar_")) - 1 # 0..9
 		var my_pool := 0 if m_idx < 5 else 1
@@ -850,21 +869,23 @@ func _resolve_goal_for_npc(
 			var post_rad := 0.0 if post_idx == 1 else 2.4
 			return _outdoor(post["pos"], float(post["yaw"]), "idle", "salute", "rifle", post_rad, "march")
 
-		# Off-guard Marines: post_idx 2 (mar_3/mar_8) staffs bastion_ops console_2 & post_idx 3 (mar_4/mar_9) staffs s400_ops_ne console_92n6e during daytime,
-		# while post_idx 1 staffs marine_barracks duty_desk & post_idx 0/4 keep Brigade 147 exercises & volleyball active!
+		# Off-guard Marines:
+		# - post_idx 3 (mar_4/mar_9): 24/7 SAM Coordination console (aewc_sam_4) inside aewc_bunker!
+		# - post_idx 2 (mar_3/mar_8): 24/7 Bastion-P console (bastion_console_2) except sports_sunset volleyball (covered by post_idx 4)!
+		# - post_idx 1 (mar_2/mar_7): marine_barracks duty_desk + volleyball!
+		# - post_idx 0 & 4: Brigade 147 exercises, ceremony, market, volleyball & barracks!
+		if post_idx == 3:
+			return _indoor("aewc_bunker", "aewc_sam_4", "type_console", "sit_talk", "none", "clipboard", _get_door_return_pos("aewc_bunker"))
+		if post_idx == 2 and phase != "sports_sunset":
+			return _indoor("bastion_ops", "bastion_console_2", "type_console", "sit_talk", "none", "clipboard", _get_door_return_pos("bastion_ops"))
+
 		match phase:
 			"dawn_jog":
-				if post_idx == 3:
+				if post_idx == 1:
 					return _indoor("marine_barracks", "duty_desk", "type_console", "sit_talk", "clipboard", "clipboard", Vector3(196.0, 2.52, -216.6))
-				elif post_idx == 2:
-					return _indoor("marine_barracks", "rifle_rack_check", "examine_med", "patrol_talk", "clipboard", "clipboard", Vector3(196.0, 2.52, -216.6))
 				return _loop_jog(4.2)
 			"flag_ceremony":
-				if post_idx == 2:
-					return _indoor("bastion_ops", "bastion_console_2", "type_console", "sit_talk", "none", "clipboard", _get_door_return_pos("bastion_ops"))
-				elif post_idx == 3:
-					return _indoor("s400_ops_ne", "s400_console_92n6e", "type_console", "sit_talk", "none", "clipboard", _get_door_return_pos("s400_ops_ne"))
-				elif post_idx == 1:
+				if post_idx == 1:
 					return _indoor("marine_barracks", "duty_desk", "type_console", "sit_talk", "clipboard", "clipboard", Vector3(196.0, 2.52, -216.6))
 				return _plaza_ceremony(8.5 + float(post_idx) * 2.4, -129.0)
 			"morning_work":
@@ -872,35 +893,17 @@ func _resolve_goal_for_npc(
 					return _outdoor(Vector3(178.1, 2.54, -178.5), 0.0, "pull_up", "pull_up", "none", 0.0, "run")
 				elif post_idx == 1:
 					return _indoor("marine_barracks", "duty_desk", "type_console", "sit_talk", "clipboard", "clipboard", Vector3(196.0, 2.52, -216.6))
-				elif post_idx == 4:
-					return _outdoor(Vector3(191.5, 2.54, -185.5), PI * 0.5, "parallel_dips", "parallel_dips", "none", 0.0, "run")
-				elif post_idx == 2:
-					return _indoor("bastion_ops", "bastion_console_2", "type_console", "sit_talk", "none", "clipboard", _get_door_return_pos("bastion_ops"))
-				else:
-					return _indoor("s400_ops_ne", "s400_console_92n6e", "type_console", "sit_talk", "none", "clipboard", _get_door_return_pos("s400_ops_ne"))
+				return _outdoor(Vector3(191.5, 2.54, -185.5), PI * 0.5, "parallel_dips", "parallel_dips", "none", 0.0, "run")
 			"hq561_morning":
 				if post_idx == 0:
 					return _outdoor(Vector3(180.3, 2.54, -178.5), 0.0, "pull_up_high", "pull_up_high", "none", 0.0, "run")
 				elif post_idx == 1:
 					return _indoor("marine_barracks", "duty_desk", "type_console", "sit_talk", "clipboard", "clipboard", Vector3(196.0, 2.52, -216.6))
-				elif post_idx == 4:
-					return _outdoor(Vector3(191.5, 2.54, -185.5), PI * 0.5, "parallel_dips", "parallel_dips", "none", 0.0, "run")
-				elif post_idx == 2:
-					return _indoor("bastion_ops", "bastion_console_2", "type_console", "sit_talk", "none", "clipboard", _get_door_return_pos("bastion_ops"))
-				else:
-					return _indoor("s400_ops_ne", "s400_console_92n6e", "type_console", "sit_talk", "none", "clipboard", _get_door_return_pos("s400_ops_ne"))
+				return _outdoor(Vector3(191.5, 2.54, -185.5), PI * 0.5, "parallel_dips", "parallel_dips", "none", 0.0, "run")
 			"noon_lunch":
-				if post_idx == 2:
-					return _indoor("bastion_ops", "bastion_console_2", "type_console", "sit_talk", "none", "clipboard", _get_door_return_pos("bastion_ops"))
-				elif post_idx == 3:
-					return _indoor("s400_ops_ne", "s400_console_92n6e", "type_console", "sit_talk", "none", "clipboard", _get_door_return_pos("s400_ops_ne"))
 				return _indoor("marine_barracks", "seat_%d" % (1 + post_idx), "eat_meal", "sit_chair", "none", "none", Vector3(196.0, 2.52, -216.6))
 			"afternoon_drill":
-				if post_idx == 2:
-					return _indoor("bastion_ops", "bastion_console_2", "type_console", "sit_talk", "none", "clipboard", _get_door_return_pos("bastion_ops"))
-				elif post_idx == 3:
-					return _indoor("s400_ops_ne", "s400_console_92n6e", "type_console", "sit_talk", "none", "clipboard", _get_door_return_pos("s400_ops_ne"))
-				elif post_idx == 1:
+				if post_idx == 1:
 					return _indoor("marine_barracks", "duty_desk", "type_console", "sit_talk", "clipboard", "clipboard", Vector3(196.0, 2.52, -216.6))
 				# 14:00 S-400 & Bastion-P Combat Drill!
 				var drill_pts := [
@@ -914,11 +917,7 @@ func _resolve_goal_for_npc(
 				var prop := "wrench" if post_idx == 4 else "rifle"
 				return _outdoor(drill_pts[post_idx], 0.0, act, "idle", prop, 2.4, "run")
 			"fleet_return":
-				if post_idx == 2:
-					return _indoor("bastion_ops", "bastion_console_2", "type_console", "sit_talk", "none", "clipboard", _get_door_return_pos("bastion_ops"))
-				elif post_idx == 3:
-					return _indoor("s400_ops_ne", "s400_console_92n6e", "type_console", "sit_talk", "none", "clipboard", _get_door_return_pos("s400_ops_ne"))
-				elif post_idx == 1:
+				if post_idx == 1:
 					return _indoor("marine_barracks", "duty_desk", "type_console", "sit_talk", "clipboard", "clipboard", Vector3(196.0, 2.52, -216.6))
 				elif post_idx == 4:
 					return _outdoor(Vector3(191.5, 2.54, -185.5), PI * 0.5, "parallel_dips", "parallel_dips", "none", 0.0, "run")
@@ -926,21 +925,17 @@ func _resolve_goal_for_npc(
 			"sports_sunset":
 				if post_idx < 3:
 					return _vball(0, post_idx)
-				elif post_idx == 3:
-					return _indoor("s400_ops_ne", "s400_console_92n6e", "type_console", "sit_talk", "none", "clipboard", _get_door_return_pos("s400_ops_ne"))
 				return _indoor("bastion_ops", "bastion_console_2", "type_console", "sit_talk", "none", "clipboard", _get_door_return_pos("bastion_ops"))
 			"cultural_night":
 				if post_idx == 0:
 					return _indoor("library_hall", "audience_2", "sit_chair", "sit_talk", "none", "none", Vector3(-206.4, 2.52, -218.0))
-				elif post_idx == 3:
+				elif post_idx == 1:
 					return _indoor("marine_barracks", "duty_desk", "type_console", "sit_talk", "clipboard", "clipboard", Vector3(196.0, 2.52, -216.6))
-				elif post_idx == 2:
-					return _indoor("marine_barracks", "tea_table_stand", "idle", "patrol_talk", "tea_cup", "tea_cup", Vector3(196.0, 2.52, -216.6))
 				return _outdoor(Vector3(14.0 + float(post_idx) * 4.5, 2.52, -130.0), 0.0, "idle", "talk_pair", "none", 3.5)
 			_:
 				return _indoor("marine_barracks", "bunk_%d" % (1 + post_idx), "sleep_lie", "sleep_lie", "none", "none", Vector3(196.0, 2.52, -216.6))
 
-	# 3. COMMAND & STAFF (6 Continuous 24/7 HQ Officers/Staff + Logistics: 5-6 daytime 06:00-21:30, 4 night-watch 21:30-06:00!)
+	# 3. COMMAND & STAFF (6 Continuous 24/7 HQ Officers/Staff + Logistics + Night AEW&C HQ Relay!)
 	if grp == "military":
 		var hq_door := Vector3(0.0, 2.52, -204.5)
 		match id:
@@ -971,7 +966,7 @@ func _resolve_goal_for_npc(
 				return _indoor("hq_command", "hq_radio_slot", "type_console", "sit_talk", "none", "clipboard", hq_door)
 			"hq_aide":
 				if phase == "night_watch":
-					return _indoor("marine_barracks", "seat_2", "sit_chair", "read_book", "book", "tea_cup", Vector3(196.0, 2.52, -216.6))
+					return _indoor("aewc_bunker", "aewc_hq_relay_6", "type_console", "sit_talk", "none", "clipboard", _get_door_return_pos("aewc_bunker"))
 				return _indoor("hq_command", "hq_aide_slot", "patrol_talk", "idle", "tea_cup", "clipboard", hq_door)
 			_: # cmd_log (preserves Wave 5 Market shopping; staffs Commander Office / Garden outside Market!)
 				match phase:
@@ -982,29 +977,41 @@ func _resolve_goal_for_npc(
 					_:
 						return _indoor("commander_office", "chief_of_staff_stand", "idle", "talk_pair", "clipboard", "clipboard", Vector3(14.0, 2.52, -206.6))
 
-	# 4. AVIATION, METEO & MAINLAND TERMINAL (av_1 staffs HQ Airspace/UAV Console 24/7 except brief sunset Helipad check!)
+	# 4. AVIATION, METEO, AIR TERMINAL & MAINLAND TERMINAL
 	if grp == "aviation":
+		var air_term_door := _get_door_return_pos("air_terminal")
+		var is_terminal_day := (phase != "dawn_jog" and phase != "cultural_night" and phase != "night_watch")
 		match id:
 			"av_1":
-				if phase == "sports_sunset":
-					return _outdoor(Vector3(122.0, 2.52, -255.0), -1.0, "idle", "wave", "clipboard", 2.8)
-				return _indoor("hq_command", "briefing_4", "type_console", "sit_talk", "none", "clipboard", Vector3(0.0, 2.52, -204.5))
+				# 24/7 Airspace & Dual-Use ATC 09/27 Liaison Officer inside aewc_bunker (aewc_atc_5)!
+				return _indoor("aewc_bunker", "aewc_atc_5", "type_console", "sit_talk", "none", "clipboard", _get_door_return_pos("aewc_bunker"))
 			"av_2":
+				# Real multi-aircraft line maintenance schedule across Stand 1 (C-295M), CASA-212 Hangar & Stand 2 (C-295 AEW&C)!
 				match phase:
 					"dawn_jog": return _loop_jog(4.0)
 					"flag_ceremony": return _plaza_ceremony(2.5, -132.0)
-					"sports_sunset": return _vball(1, 4)
+					"morning_work":
+						return _outdoor(Vector3(82.0, 2.585, -298.5), -PI * 0.5, "repair_weld", "examine_med", "wrench", 1.6)
+					"hq561_morning":
+						return _outdoor(Vector3(8.0, 2.57, -288.0), -0.90, "repair_weld", "examine_med", "wrench", 1.8)
 					"noon_lunch":
 						return _indoor("marine_barracks", "seat_6", "eat_meal", "sit_chair", "none", "none", Vector3(196.0, 2.52, -216.6))
-					"night_watch":
-						return _indoor("marine_barracks", "bunk_11", "sleep_lie", "sleep_lie", "none", "none", Vector3(196.0, 2.52, -216.6))
+					"afternoon_drill":
+						return _outdoor(Vector3(134.0, 2.585, -292.0), -PI * 0.5, "repair_weld", "examine_med", "wrench", 1.6)
+					"fleet_return":
+						return _outdoor(Vector3(82.0, 2.585, -298.5), -PI * 0.5, "examine_med", "repair_weld", "wrench", 1.6)
+					"sports_sunset": return _vball(1, 4)
+					"cultural_night":
+						return _outdoor(Vector3(8.0, 2.57, -288.0), -0.90, "examine_med", "patrol_talk", "clipboard", 1.8)
 					_:
-						return _outdoor(Vector3(106.0, 2.52, -264.0), -0.4, "repair_weld", "idle", "wrench", 2.8)
+						return _indoor("marine_barracks", "bunk_11", "sleep_lie", "sleep_lie", "none", "none", Vector3(196.0, 2.52, -216.6))
 			"met_1":
 				if phase == "night_watch":
 					return _indoor("meteo_station", "meteo_barograph", "sit_chair", "read_book", "clipboard", "none", Vector3(-174.0, 2.52, -250.4))
 				return _indoor("meteo_station", "meteo_barograph", "type_console", "read_book", "clipboard", "clipboard", Vector3(-174.0, 2.52, -250.4))
 			"met_2":
+				if is_terminal_day:
+					return _indoor("air_terminal", "terminal_checkin_mil", "type_console", "sit_talk", "clipboard", "clipboard", air_term_door)
 				if phase == "night_watch":
 					return _indoor("guest_house", "sleep_1", "sleep_lie", "sleep_lie", "none", "none", Vector3(-31.8, 2.52, -172.0))
 				return _indoor("meteo_station", "meteo_radio", "type_console", "sit_talk", "clipboard", "none", Vector3(-174.0, 2.52, -250.4))
@@ -1013,16 +1020,27 @@ func _resolve_goal_for_npc(
 					"hq561_morning": return _outdoor(Vector3(-58.0, 2.85, -35.0), PI, "wave", "talk_pair", "clipboard", 2.5)
 					"night_watch": return _indoor("guest_house", "reception", "sit_chair", "read_book", "clipboard", "none", Vector3(-31.8, 2.52, -172.0))
 					_: return _indoor("mainland_terminal", "ticket_desk", "type_console", "sit_talk", "clipboard", "clipboard", Vector3(-56.0, 2.85, -36.0))
-			_: # term_2 postal courier
-				match phase:
-					"hq561_morning": return _outdoor(Vector3(-54.0, 2.85, -42.0), 0.2, "talk_pair", "idle", "clipboard", 3.0)
-					"fleet_return": return _outdoor(Vector3(108.0, 2.48, -126.0), -1.5, "idle", "wave", "clipboard", 3.0)
-					"night_watch": return _indoor("guest_house", "sleep_2", "sleep_lie", "sleep_lie", "none", "none", Vector3(-31.8, 2.52, -172.0))
-					_: return _indoor("mainland_terminal", "postal_sort", "sort_mail", "patrol_talk", "mail_stamp", "clipboard", Vector3(-56.0, 2.85, -36.0))
+			_: # term_2 postal & air-cargo check-in clerk (staffs air_terminal Civil Check-In daytime 06:15-18:15!)
+				if is_terminal_day:
+					return _indoor("air_terminal", "terminal_checkin_civ", "type_console", "sit_talk", "clipboard", "mail_stamp", air_term_door)
+				if phase == "night_watch":
+					return _indoor("guest_house", "sleep_2", "sleep_lie", "sleep_lie", "none", "none", Vector3(-31.8, 2.52, -172.0))
+				return _indoor("mainland_terminal", "postal_sort", "sort_mail", "patrol_talk", "mail_stamp", "clipboard", Vector3(-56.0, 2.85, -36.0))
 
-	# 5. HQ-561 MAINLAND VISITORS (4 Guests — ALWAYS >= 2 staggered inside guest_house 06:00-21:30!)
+	# 5. MAINLAND VISITORS (4 Guests — visit Air Terminal waiting hall for C-295M 8901 flights + keep guest_house lively!)
 	if grp == "visitor":
 		var v_idx := int(id.trim_prefix("vis_")) - 1 # 0..3
+		var air_term_door_v := _get_door_return_pos("air_terminal")
+		var c295_rush := _is_c295m_terminal_rush() and eff_hr >= 6.0 and eff_hr < 21.5
+		if c295_rush:
+			if v_idx == 0:
+				return _indoor("air_terminal", "terminal_wait_1", "sit_chair", "sit_talk", "clipboard", "book", air_term_door_v)
+			elif v_idx == 1 and phase != "cultural_night":
+				return _indoor("air_terminal", "terminal_wait_2", "sit_chair", "sit_talk", "book", "none", air_term_door_v)
+			elif v_idx == 2:
+				return _indoor("guest_house", "reception", "sit_chair", "sit_talk", "clipboard", "none", Vector3(-31.8, 2.52, -172.0))
+			elif v_idx == 3:
+				return _indoor("guest_house", "sit_tea", "drink_tea", "sit_talk", "tea_cup", "tea_cup", Vector3(-31.8, 2.52, -172.0))
 		match phase:
 			"dawn_jog", "flag_ceremony":
 				if v_idx < 2:
@@ -1032,35 +1050,36 @@ func _resolve_goal_for_npc(
 				return _indoor("guest_house", "sit_tea", "drink_tea", "sit_talk", "tea_cup", "tea_cup", Vector3(-31.8, 2.52, -172.0))
 			"morning_work":
 				if v_idx < 2:
-					return _indoor("mainland_terminal", "wait_%d" % (1 + v_idx), "sit_chair", "sit_talk", "book", "none", Vector3(-56.0, 2.85, -36.0))
+					return _indoor("air_terminal", "terminal_wait_%d" % (1 + v_idx), "sit_chair", "sit_talk", "book", "none", air_term_door_v)
 				elif v_idx == 2:
 					return _indoor("guest_house", "reception", "sit_chair", "read_book", "book", "book", Vector3(-31.8, 2.52, -172.0))
 				return _indoor("guest_house", "sit_tea", "drink_tea", "read_book", "tea_cup", "book", Vector3(-31.8, 2.52, -172.0))
 			"hq561_morning":
-				if v_idx == 2:
+				if v_idx == 1:
+					return _indoor("air_terminal", "terminal_wait_1", "sit_chair", "sit_talk", "book", "none", air_term_door_v)
+				elif v_idx == 2:
 					return _indoor("guest_house", "reception", "sit_chair", "sit_talk", "clipboard", "none", Vector3(-31.8, 2.52, -172.0))
 				elif v_idx == 3:
 					return _indoor("guest_house", "sit_tea", "drink_tea", "sit_talk", "tea_cup", "tea_cup", Vector3(-31.8, 2.52, -172.0))
-				# 08:30 HQ-561 arrives -> visitors tour Sovereignty Monument & Pier!
-				var tour_pts := [
-					Vector3(-56.0, 2.85, -40.0),
-					Vector3(-5.0, 2.52, -134.0),
-				]
-				return _outdoor(tour_pts[v_idx % 2], 0.0, "talk_pair", "wave", "clipboard" if v_idx == 0 else "none", 3.5)
+				return _outdoor(Vector3(-56.0, 2.85, -40.0), 0.0, "talk_pair", "wave", "clipboard", 3.5)
 			"noon_lunch":
 				return _indoor("guest_house", "sit_tea" if v_idx < 2 else "reception", "eat_meal", "sit_talk", "none", "tea_cup", Vector3(-31.8, 2.52, -172.0))
-			"afternoon_drill", "fleet_return":
+			"afternoon_drill":
 				if v_idx == 0:
 					return _indoor("guest_house", "reception", "sit_chair", "sit_talk", "clipboard", "none", Vector3(-31.8, 2.52, -172.0))
+				elif v_idx == 1:
+					return _indoor("air_terminal", "terminal_wait_1", "sit_chair", "sit_talk", "book", "none", air_term_door_v)
+				elif v_idx == 2:
+					return _indoor("air_terminal", "terminal_wait_2", "sit_chair", "sit_talk", "clipboard", "book", air_term_door_v)
+				return _indoor("guest_house", "sit_tea", "drink_tea", "sit_talk", "tea_cup", "tea_cup", Vector3(-31.8, 2.52, -172.0))
+			"fleet_return":
+				if v_idx == 0:
+					return _indoor("guest_house", "reception", "sit_chair", "sit_talk", "clipboard", "none", Vector3(-31.8, 2.52, -172.0))
+				elif v_idx == 2:
+					return _indoor("air_terminal", "terminal_wait_1", "sit_chair", "sit_talk", "book", "none", air_term_door_v)
 				elif v_idx == 3:
 					return _indoor("guest_house", "sit_tea", "drink_tea", "sit_talk", "tea_cup", "tea_cup", Vector3(-31.8, 2.52, -172.0))
-				var pm_pts := [
-					Vector3(4.0, 2.52, -132.0),
-					Vector3(-124.0, 2.48, -168.0),
-					Vector3(114.0, 2.48, -186.0),
-					Vector3(-164.0, 2.65, -124.0),
-				]
-				return _outdoor(pm_pts[v_idx], 0.4, "idle", "talk_pair", "book" if v_idx == 2 else "none", 3.5)
+				return _outdoor(Vector3(-124.0, 2.48, -168.0), 0.4, "idle", "talk_pair", "none", 3.5)
 			"sports_sunset":
 				if v_idx == 2:
 					return _indoor("guest_house", "reception", "sit_chair", "sit_talk", "none", "none", Vector3(-31.8, 2.52, -172.0))
@@ -1388,12 +1407,9 @@ func _resolve_market_shopper_goal(id: String, mkt_s: int, radar_shift: int, guar
 				return _outdoor_seat(Vector3(-80.6, 2.48, -170.68), PI, "drink_tea", "sit_talk", "tea_cup", 0.38)
 			"cmd_log":
 				return _outdoor(Vector3(-85.2, 2.48, -183.6), PI * 0.5, "examine_med", "talk_pair", "clipboard", 1.05)
-			"radar_s1a":
-				if radar_shift != 0: # Strictly when off radar watch & never taking volleyball player radar_s2a!
-					return _outdoor(Vector3(-80.6, 2.48, -174.4), -PI * 0.5, "talk_pair", "wave", "tea_cup", 0.95)
-			"radar_s2b":
-				if radar_shift == 0:
-					return _outdoor(Vector3(-80.6, 2.48, -174.4), -PI * 0.5, "talk_pair", "wave", "tea_cup", 0.95)
+			"fish_5":
+				# Returning fisherman shops at afternoon market (never pulling 24/7 Radar/Missile/AEW&C bunker operators off duty!)
+				return _outdoor(Vector3(-80.6, 2.48, -174.4), -PI * 0.5, "talk_pair", "wave", "tea_cup", 0.95)
 	return {}
 
 
@@ -1570,7 +1586,7 @@ func _resolve_radar_bunker_shift(id: String, radar_shift: int) -> Dictionary:
 	if my_shift == next_shift and not is_b:
 		return _indoor("s400_ops_nw", "s400_console_91n6e", "type_console", "sit_talk", "none", "clipboard", _get_door_return_pos("s400_ops_nw"))
 	if my_shift == prev_shift and is_b:
-		return _indoor("s400_ops_nw", "s400_console_92n6e", "type_console", "sit_talk", "none", "clipboard", _get_door_return_pos("s400_ops_nw"))
+		return _indoor("aewc_bunker", "aewc_radar_2", "type_console", "sit_talk", "none", "clipboard", _get_door_return_pos("aewc_bunker"))
 	if my_shift == next_shift and is_b:
 		return _indoor("s400_ops_ne", "s400_console_91n6e", "type_console", "sit_talk", "none", "clipboard", _get_door_return_pos("s400_ops_ne"))
 	return {}
@@ -1672,8 +1688,8 @@ func _spawn_all_56_npcs() -> void:
 		{"id": "mar_10", "name": "Binh nhất Tạ Công Danh", "role": "Thợ máy BTR-60PB", "group": "marine", "military": true, "home": "marine_barracks", "work": "marine_barracks", "appearance": pal_marine, "dialogues": PackedStringArray(["Thủ Trưởng cứ yên tâm, đội xe Kamaz và BTR-60PB lúc nào cũng nổ máy êm ru!"])},
 
 		# --- 4. Aviation, Meteo & Mainland Terminal (6) ---
-		{"id": "av_1", "name": "Thiếu tá Nguyễn Hồng Phong", "role": "Sĩ quan Không phận & UAV", "group": "aviation", "military": true, "home": "hq_command", "work": "hq_command", "slot": "briefing_4", "appearance": pal_aviation, "area_report": "Không phận Trường Sa thông thoáng 100%! Đường băng 09/27, UAV-01, CASA-212 và trực thăng tiếp tế DK1 VN-8618 luôn trong tầm dẫn đường!", "dialogues": PackedStringArray(["Báo cáo Thủ Trưởng! Trạm Không phận Sở Chỉ Huy bám sát quỹ đạo UAV-01, CASA-212 và trực thăng VN-8618 đi DK1/15!", "Đường băng 09/27 và sân đỗ H sạch gọn, trực thăng EC-225 sẵn sàng cất cánh bất cứ lúc nào!", "Ba trận địa tên lửa S-400 và Bastion-P luôn khóa mục tiêu đồng bộ với màn hình không phận trung tâm!"])},
-		{"id": "av_2", "name": "Thượng úy Lý Văn Quân", "role": "Kỹ thuật Hàng không CASA-212", "group": "aviation", "military": true, "home": "marine_barracks", "work": "marine_barracks", "appearance": pal_aviation, "dialogues": PackedStringArray(["Báo cáo Thủ trưởng, xe bồn vừa tiếp đầy dầu cho máy bay tuần thám CASA-212!"])},
+		{"id": "av_1", "name": "Thiếu tá Nguyễn Hồng Phong", "role": "Sĩ quan Không phận & Cảnh báo sớm", "group": "aviation", "military": true, "home": "aewc_bunker", "work": "aewc_bunker", "slot": "aewc_atc_5", "appearance": pal_aviation, "area_report": "Hầm Chỉ Huy Cảnh Báo Sớm & Phòng Không hợp nhất 100% tín hiệu C-295 AEW&C 8904, Radar đảo, UAV-01 và điều hành bay ĐB 09/27!", "dialogues": PackedStringArray(["Báo cáo Thủ Trưởng! Đài Hiệp đồng ATC trong Hầm Cảnh Báo Sớm bám sát C-295M 8901, C-295 AEW&C 8904, CASA-212 và UAV-01!", "Đường băng 09/27 và sân đỗ H sạch gọn, sẵn sàng đón tàu bay vận tải và xuất kích cảnh giới 24/7!", "Ba trận địa tên lửa S-400 và Bastion-P luôn đồng bộ tham số mục tiêu trực tiếp từ Hầm C4ISR!"])},
+		{"id": "av_2", "name": "Thượng úy Lý Văn Quân", "role": "Kỹ thuật Hàng không C-295 & CASA-212", "group": "aviation", "military": true, "home": "marine_barracks", "work": "marine_barracks", "appearance": pal_aviation, "dialogues": PackedStringArray(["Báo cáo Thủ Trưởng, tổ kỹ thuật vừa kiểm tra động cơ PW127G cho C-295M 8901 tại Stand 1 và CASA-212 trước Hangar!", "Đĩa radar EL/W-2090 của C-295 AEW&C 8904 trong Nhà vòm Stand 2 đã hiệu chuẩn đạt chuẩn sẵn sàng xuất kích!"])},
 		{"id": "met_1", "name": "Kỹ sư Trịnh Văn Hậu", "role": "Trưởng Trạm Khí Tượng", "group": "aviation", "military": false, "home": "meteo_station", "work": "meteo_station", "slot": "meteo_barograph", "appearance": pal_civ_a, "dialogues": PackedStringArray(["Chào Thủ Trưởng! Khí áp kế báo thời tiết Trường Sa 24h tới rất thuận lợi cho tàu thuyền!", "Dữ liệu gió và sóng biển được phát điện về đất liền mỗi 3 tiếng ạ!"])},
 		{"id": "met_2", "name": "Chị Đinh Thị Mai", "role": "Quan trắc viên Khí tượng", "group": "aviation", "military": false, "home": "guest_house", "work": "meteo_station", "slot": "meteo_radio", "appearance": pal_fem_sky, "dialogues": PackedStringArray(["Em chào Thủ Trưởng! Em vừa đo tốc độ gió ngoài cầu cảng xong ạ!"])},
 		{"id": "term_1", "name": "Chị Nguyễn Thị Thu Hà", "role": "Nhân viên Cảng Khách", "group": "aviation", "military": false, "home": "guest_house", "work": "mainland_terminal", "slot": "ticket_desk", "appearance": pal_fem_teal, "dialogues": PackedStringArray(["Chào Thủ Trưởng! Bảng LED Nhà Ga đã cập nhật lịch tàu HQ-571 cập bến 08:30 và 15:00 rồi ạ!"])},
@@ -1736,7 +1752,7 @@ func _spawn_all_56_npcs() -> void:
 		{"id": "gate_guard_2", "name": "Hạ sĩ Lê Minh Hiếu", "role": "Vệ Binh Cổng Đông Sân Bay", "group": "airfield_guard", "military": true, "home": "uav_barracks", "work": "uav_ops", "appearance": pal_marine_deep, "area_report": "Cổng Đông & Chòi Gác Sân Bay trực chiến 100%, luồng xe công vụ và kíp trực bay EC-225, UAV thông suốt an toàn!", "dialogues": PackedStringArray(["Nghiêm! Chào Thủ Trưởng vào kiểm tra Sân Bay & Tiểu đoàn UAV!", "Báo cáo Thủ Trưởng, khu vực Sân Bay & Tiểu đoàn UAV bảo đảm tuyệt đối an ninh!"])},
 		{"id": "uav_cmd_1", "name": "Thiếu tá Vũ Hoàng Sơn", "role": "Tiểu đoàn trưởng Tiểu đoàn UAV", "group": "uav_battalion", "military": true, "home": "uav_barracks", "work": "uav_ops", "slot": "uav_map_table", "appearance": pal_aviation, "area_report": "Tiểu đoàn UAV duy trì UAV-01 tuần tra độ cao 128m khung 06h00–10h30 & 18h30–22h00, 3 UAV dự bị sẵn sàng cất cánh!", "dialogues": PackedStringArray(["Báo cáo Thủ Trưởng! Tiểu đoàn UAV sẵn sàng truyền hình ảnh trinh sát biển đảo trực tiếp về màn hình trung tâm!", "Mời Thủ Trưởng vào Nhà Điều Hành xem trực tiếp camera quang điện EO/IR từ UAV-01!"])},
 		{"id": "uav_op_1", "name": "Thượng úy Nguyễn Đình Khôi", "role": "Trắc thủ điều khiển bay UAV #1", "group": "uav_battalion", "military": true, "home": "uav_barracks", "work": "uav_ops", "slot": "uav_gcs_1", "appearance": pal_aviation, "area_report": "Đường truyền điều khiển GCS-1 và quỹ đạo tuần tra UAV-01 ổn định 100%, độ cao 128m, vận tốc 135 km/h!", "dialogues": PackedStringArray(["Báo cáo Thủ Trưởng! Đường truyền dữ liệu UAV-01 sắc nét, gió ngang nhẹ rất thuận lợi cho tuần tra!", "Hệ thống dẫn đường vệ tinh GCS-1 bám sát hành trình UAV-01 quanh quần đảo Trường Sa!"])},
-		{"id": "uav_op_2", "name": "Trung úy Phạm Gia Hưng", "role": "Trắc thủ quang điện EO/IR #2", "group": "uav_battalion", "military": true, "home": "uav_barracks", "work": "uav_ops", "slot": "uav_gcs_2", "appearance": pal_officer_khaki, "area_report": "Cụm cảm biến quang điện EO/IR dưới mũi UAV-01 quét rõ toàn cảnh đường băng, quân cảng & tàu cá ngư dân!", "dialogues": PackedStringArray(["Báo cáo Thủ Trưởng! Camera quang điện EO/IR hoạt động mượt mà cả ban ngày lẫn tuần tra đêm!", "Thủ Trưởng có thể bấm [E] trước màn hình lớn để xem toàn màn hình camera trực tiếp từ UAV-01!"])},
+		{"id": "uav_op_2", "name": "Trung úy Phạm Gia Hưng", "role": "Trắc thủ quang điện EO/IR #2", "group": "uav_battalion", "military": true, "home": "uav_barracks", "work": "uav_ops", "slot": "uav_gcs_4", "appearance": pal_officer_khaki, "area_report": "Cụm cảm biến quang điện EO/IR dưới mũi UAV-01 quét rõ toàn cảnh đường băng, quân cảng & tàu cá ngư dân!", "dialogues": PackedStringArray(["Báo cáo Thủ Trưởng! Camera quang điện EO/IR hoạt động mượt mà cả ban ngày lẫn tuần tra đêm!", "Thủ Trưởng có thể bấm [E] trước màn hình lớn để xem toàn màn hình camera trực tiếp từ UAV-01!"])},
 		{"id": "uav_tech_1", "name": "Đại úy QNCN Bùi Trọng Tấn", "role": "Kỹ thuật viên khung cánh UAV", "group": "uav_battalion", "military": true, "home": "uav_barracks", "work": "uav_ops", "appearance": pal_officer_khaki, "area_report": "Khung cánh sải 8.8m và càng đáp 3 chiếc UAV-02, UAV-03, UAV-04 trên sân đỗ đã hiệu chỉnh đạt chuẩn bay!", "dialogues": PackedStringArray(["Báo cáo Thủ Trưởng! Cả 3 chiếc UAV trên sân đỗ và Hangar đều được kiểm tra khung cánh chống ăn mòn muối biển!", "Chỉ cần có lệnh, tổ kỹ thuật nạp pin & kiểm tra tiền bay trong vòng 8 phút là xuất kích ngay!"])},
 		{"id": "uav_tech_2", "name": "Trung úy QNCN Hoàng Đức Anh", "role": "Kỹ thuật viên động cơ & dữ liệu UAV", "group": "uav_battalion", "military": true, "home": "uav_barracks", "work": "uav_ops", "slot": "uav_gcs_3", "appearance": pal_aviation, "area_report": "Động cơ cánh quạt đẩy và trạm máy chủ dữ liệu GCS-3 đồng bộ tín hiệu độ trễ cực thấp!", "dialogues": PackedStringArray(["Báo cáo Thủ Trưởng! Động cơ đẩy UAV-01 vận hành cực êm, hệ thống máy chủ lưu trữ dữ liệu bay ổn định 100%!", "Tín hiệu anten vệ tinh trên mái Nhà Điều Hành khóa vững mục tiêu suốt hành trình!"])},
 		{"id": "uav_crew_1", "name": "Chiến sĩ Đặng Quốc Huy", "role": "Hậu cần & Nội vụ Tiểu đoàn UAV", "group": "uav_battalion", "military": true, "home": "uav_barracks", "work": "uav_barracks", "slot": "uav_tea_1", "appearance": pal_sailor, "area_report": "Nhà ở Tiểu đoàn UAV sạch thoáng chính quy, chăn màn gấp vuông 100%, nước trà nóng luôn sẵn sàng đón kíp trực!", "dialogues": PackedStringArray(["Báo cáo Thủ Trưởng! Nhà ở Tiểu đoàn UAV gọn gàng sáng sủa, mời Thủ Trưởng ghé uống chén trà nóng!", "Bảng Thi Đua Tiểu đoàn UAV tháng này dẫn đầu toàn đảo về 420 giờ bay an toàn tuyệt đối ạ!"])},

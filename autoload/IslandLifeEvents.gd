@@ -2,15 +2,42 @@ extends Node
 
 ## Wave 6 Living Soul & Civic Events Orchestrator (Autoload: IslandLifeEvents):
 ## 1. 4-Stage Tropical Storm Response (Warning -> Prep Orders -> Landfall -> Post-Storm Rainbow + Big Reward!)
-## 2. HQ-561 Mainland Gifts & Letters Chain (4 heartfelt hand-deliveries: School, 6 Town Families, Fishermen, DK1/15)
-## 3. 8 Organic Civic Outreach Situations ("Sổ Dân Vận", incl. dual-choice Offshore Boat Rescue!)
+## 2. HQ-571 Mainland Gifts & Letters Chain (4 heartfelt hand-deliveries: School, 6 Town Families, Fishermen, DK1/15)
+## 3. 10 Organic Civic Outreach & Civil-Military Aviation Situations ("Sổ Dân Vận", incl. C-295M Airlift & MEDEVAC!)
 ## 4. Relaxing Island Life (Cafe Wonder Clues, Cultural Night Guitar, Pier/Lock Fishing)
-## 5. 30-Entry Auto-Unlocking "Nhật Ký Thủ Trưởng" (displayed in Commander Home & Tablet Tab 4!)
+## 5. 32-Entry Auto-Unlocking "Nhật Ký Thủ Trưởng" (displayed in Commander Home & Tablet Tab 4!)
 
 signal life_event_announced(msg: String)
 signal storm_stage_changed(stage: int, label: String)
 signal rainbow_visibility_changed(active: bool)
 signal life_data_changed()
+signal airlift_cargo_delivered(delivery_count: int, is_medevac: bool)
+signal medevac_stage_changed(stage: int, stage_name: String)
+signal medevac_dispatch_requested(source_room: String)
+
+enum MedevacStage {
+	IDLE = 0,
+	WAITING_TRANSFER = 1,
+	AIRBORNE_COMPLETE = 2,
+}
+
+const MEDEVAC_STAGE_NAMES: PackedStringArray = [
+	"idle",
+	"waiting_transfer",
+	"airborne_complete",
+]
+
+const MEDEVAC_STAGE_LABELS_VI: PackedStringArray = [
+	"Bình thường (Trực sẵn sàng MEDEVAC 24/7)",
+	"Chờ xác nhận chuyển tuyến MEDEVAC (Trạm Y Tế -> Nhà Ga C-295M)",
+	"C-295M 8901 đã xuất kích chuyển bệnh nhân về đất liền",
+]
+
+const MEDEVAC_CASES: Array[Dictionary] = [
+	{"patient": "Ngư dân Nguyễn Văn Hải (Tàu cá QNg-91824)", "condition": "chấn thương nặng ngoài khơi"},
+	{"patient": "Ngư dân Trần Quốc Tuấn (Tàu cá BĐ-94218)", "condition": "viêm ruột thừa cấp trên biển"},
+	{"patient": "Ngư dân Lê Văn Phước (Tàu cá KH-90156)", "condition": "tai biến giảm áp lặn sâu"},
+]
 
 const STORM_STAGE_NAMES: PackedStringArray = [
 	"Bình yên",
@@ -28,7 +55,7 @@ const WONDER_CLUES: PackedStringArray = [
 	"[QUÁN NƯỚC] \"Bay EC-225 ra Nhà Giàn DK1/15 (1555, 1315) hoặc ghé Đảo Song Tử Tây (-720, -1650) ngắm Hải đăng 36m đẹp lắm!\"",
 ]
 
-## 30-Entry Nhật Ký Thủ Trưởng catalog (unlocked dynamically by gameplay + milestones!)
+## 32-Entry Nhật Ký Thủ Trưởng catalog (unlocked dynamically by gameplay + milestones!)
 const DIARY_CATALOG: Array[Dictionary] = [
 	{"id": "d01", "title": "01. Bình Minh Đầu Tiên Trên Hiên Nhà Thủ Trưởng", "text": "06:45 sáng, đứng từ hiên gỗ hướng biển nhìn ra tàu ngầm Kilo 636 HQ-182 Hà Nội neo uy nghi giữa nắng vàng Trường Sa."},
 	{"id": "d02", "title": "02. Lễ Chào Cờ Dưới Cột Mốc Chủ Quyền", "text": "Toàn quân dân trang nghiêm chào Quốc kỳ giữa gió biển. Lời thề giữ biển khắc sâu trong tim mỗi người lính đảo."},
@@ -60,6 +87,8 @@ const DIARY_CATALOG: Array[Dictionary] = [
 	{"id": "d28", "title": "28. Tiếng Hát Cá Voi Xanh Vang Vọng Trên Màn Sonar", "text": "Gã khổng lồ hiền hòa của đại dương trồi lên phun nước trắng xóa bên mạn tàu giữa nắng mai."},
 	{"id": "d29", "title": "29. Chuyến Bay Trực Thăng EC-225 Qua Các Đảo Vệ Tinh", "text": "Nhìn từ trên cao, Song Tử Tây, Sinh Tồn, Nam Yết và Trường Sa Lớn như chuỗi ngọc xanh của Tổ quốc."},
 	{"id": "d30", "title": "30. Kỷ Niệm Chương Chỉ Huy Trưởng Trường Sa", "text": "Ghi dấu hành trình gắn bó trọn vẹn với biển đảo quê hương — Trường Sa mãi trong trái tim mỗi người Việt Nam!"},
+	{"id": "d31", "title": "31. Cầu Hàng Không C-295M Chở Quà & Báo Xuân Đất Liền", "text": "Cánh quạt đôi C-295M 8901 hạ cánh êm ái xuống Đường băng 09/27 Trường Sa, mang theo nhu yếu phẩm, thuốc men và những số báo xuân ấm áp từ đất liền."},
+	{"id": "d32", "title": "32. Chuyến Bay Cấp Cứu Đường Không MEDEVAC Giữa Trùng Khơi", "text": "Hiệp đồng thần tốc giữa Trạm Y Tế Quân Dân Y, Nhà Ga Hàng Không và kíp bay C-295M 8901 đưa ngư dân gặp nạn về đất liền điều trị kịp thời — mệnh lệnh từ trái tim người lính đảo!"},
 ]
 
 # --- 4-Stage Tropical Storm State ---
@@ -79,7 +108,7 @@ var gift_parcels: Dictionary = {
 	"dk1_platform": {"title": "Quà & Thư Chiến Sĩ Nhà Giàn DK1/15", "pos": Vector3(1555.0, 12.02, 1321.5), "delivered": false, "thanks": "Đại úy Lê Văn Hùng (DK1/15) nghiêm chào: 'Nhận quà Thủ Trưởng vượt sóng mang ra, anh em Nhà Giàn ấm lòng vô cùng!'"},
 }
 
-# --- 8 Organic Civic Outreach Situations ("Sổ Dân Vận") ---
+# --- 10 Organic Civic Outreach & Civil-Military Aviation Situations ("Sổ Dân Vận") ---
 var civic_situations: Array[Dictionary] = [
 	{"id": "fever_fisherman", "icon": "clinic", "title": "1. Khám cho ngư dân bị sốt cùng Bác sĩ", "pos": Vector3(-134.8, 2.62, -168.0), "done": false, "diary": "d05", "desc": "Ghé Trạm Y Tế (-132, -168) thăm hỏi ngư dân bị sốt và hỗ trợ Bác sĩ Phước cấp thuốc."},
 	{"id": "solar_ro_check", "icon": "sun", "title": "2. Kiểm tra sự cố Trạm Điện Mặt Trời / Lọc RO", "pos": Vector3(-242.0, 2.52, -246.0), "done": false, "diary": "d06", "desc": "Tới khu Điện Mặt Trời & Lọc RO Tây Bắc (-242, -246) kiểm tra áp suất lọc nước ngọt cho Thị trấn."},
@@ -89,7 +118,19 @@ var civic_situations: Array[Dictionary] = [
 	{"id": "pagoda_incense", "icon": "pagoda", "title": "6. Dâng hương cầu bình an tại Chùa Trường Sa", "pos": Vector3(114.0, 2.55, -184.0), "done": false, "diary": "d10", "desc": "Ghé Chùa Trường Sa Lớn (118, -192) dâng hương cùng Thầy Thích Minh Tâm cầu bình an cho đảo."},
 	{"id": "seafood_feast", "icon": "cook", "title": "7. Mua hải sản Âu Tàu + hái rau nấu liên hoan", "pos": Vector3(-94.0, 2.50, -244.0), "done": false, "diary": "d11", "desc": "Thu hoạch rau xanh (-94, -246) hoặc nấu cá tươi trong Bếp Nhà Riêng tổ chức liên hoan quân dân."},
 	{"id": "boat_rescue_choice", "icon": "sos", "title": "8. Tàu cá hỏng máy ngoài khơi (-480, 140)", "pos": Vector3(-480.0, 0.0, 140.0), "done": false, "diary": "d12", "desc": "Tàu cá QNg-918 báo hỏng máy! Chọn đích thân lái CSB 8002 / CQ-01 ra cứu HOẶC ra lệnh cử Tàu CSB 8002 & Trực Thăng SAR đi cứu!"},
+	{"id": "airlift_mainland_cargo", "icon": "plane", "title": "9. Đón chuyến bay C-295M tiếp tế đất liền", "pos": Vector3(76.0, 2.65, -242.0), "done": false, "diary": "d31", "desc": "Đón chuyến bay C-295M chở nhu yếu phẩm, thuốc men & báo xuân từ đất liền hạ cánh giao hàng tại Stand 1 (Nhà Ga Hàng Không)."},
+	{"id": "air_medevac_emergency", "icon": "sos", "title": "10. Cấp cứu đường không MEDEVAC C-295M", "pos": Vector3(-134.8, 2.62, -168.0), "done": false, "diary": "d32", "desc": "Cấp cứu đường không MEDEVAC: Chuyển ngư dân gặp nạn từ Trạm Y Tế (-135, -168) ra Nhà Ga Hàng Không lên C-295M về đất liền."},
 ]
+
+# --- Civil-Military Aviation Events State (C-295M Airlift & MEDEVAC) ---
+var airlift_delivery_count: int = 0
+var medevac_stage: int = MedevacStage.IDLE
+var medevac_completed_count: int = 0
+var medevac_case_index: int = 0
+var medevac_patient_label: String = ""
+var medevac_confirmed_source: String = ""
+var _last_medevac_auto_day: int = -1
+var _last_medevac_drill_day: int = -1
 
 var unlocked_diary_ids: Array[String] = ["d01"]
 var fish_caught_count: int = 0
@@ -103,7 +144,14 @@ var _last_gift_pickup_day: int = -1
 
 
 func _ready() -> void:
-	GameState.wonder_discovered.connect(_on_wonder_unlocked)
+	if GameState != null and not GameState.wonder_discovered.is_connected(_on_wonder_unlocked):
+		GameState.wonder_discovered.connect(_on_wonder_unlocked)
+
+
+func _exit_tree() -> void:
+	if GameState != null and GameState.wonder_discovered.is_connected(_on_wonder_unlocked):
+		GameState.wonder_discovered.disconnect(_on_wonder_unlocked)
+	_fishing_town = null
 
 
 func register_fishing_town(node: Node) -> void:
@@ -111,13 +159,27 @@ func register_fishing_town(node: Node) -> void:
 
 
 func _process(delta: float) -> void:
-	# Play Morning Flag Ceremony Bugle automatically at 06:15 once per in-game day!
-	if GameState.time_of_day >= 6.25 and GameState.time_of_day < 6.32 and _last_flag_bugle_day != GameState.day_count:
-		_last_flag_bugle_day = GameState.day_count
-		unlock_diary("d02")
-		if AudioManager != null:
-			AudioManager.play_flag_bugle()
-		life_event_announced.emit("[CHỈ HUY] 06:15 — Tiếng kèn Chào Cờ sáng vang lên trên Quảng trường Cột Mốc Chủ Quyền!")
+	# Zero-allocation steady-state clock checks
+	if GameState != null:
+		# Play Morning Flag Ceremony Bugle automatically at 06:15 once per in-game day!
+		if GameState.time_of_day >= 6.25 and GameState.time_of_day < 6.32 and _last_flag_bugle_day != GameState.day_count:
+			_last_flag_bugle_day = GameState.day_count
+			unlock_diary("d02")
+			if AudioManager != null:
+				AudioManager.play_flag_bugle()
+			life_event_announced.emit("[CHỈ HUY] 06:15 — Tiếng kèn Chào Cờ sáng vang lên trên Quảng trường Cột Mốc Chủ Quyền!")
+
+		# Organic daily Civil-Military MEDEVAC alert window around 10:15 (only if calm/non-storm & not yet completed)
+		if (
+			storm_stage == 0
+			and medevac_stage == MedevacStage.IDLE
+			and GameState.time_of_day >= 10.25
+			and GameState.time_of_day < 10.40
+			and _last_medevac_auto_day != GameState.day_count
+		):
+			_last_medevac_auto_day = GameState.day_count
+			if not is_air_medevac_completed():
+				start_or_trigger_medevac_event(true)
 
 	if storm_stage == 0:
 		return
@@ -347,6 +409,206 @@ func get_completed_civic_count() -> int:
 	return c
 
 
+func get_total_civic_count() -> int:
+	return civic_situations.size()
+
+
+func get_total_diary_count() -> int:
+	return DIARY_CATALOG.size()
+
+
+func _find_civic_situation(sit_id: String) -> Dictionary:
+	for s in civic_situations:
+		if str(s["id"]) == sit_id:
+			return s
+	return {}
+
+
+# ==============================================================================
+# 3B. CIVIL-MILITARY AVIATION EVENTS (C-295M AIRLIFT CARGO & AIR MEDEVAC)
+# ==============================================================================
+func is_airlift_cargo_completed() -> bool:
+	var s := _find_civic_situation("airlift_mainland_cargo")
+	return not s.is_empty() and bool(s.get("done", false))
+
+
+func get_airlift_delivery_count() -> int:
+	return airlift_delivery_count
+
+
+func notify_c295_cargo_delivered(is_medevac: bool = false) -> bool:
+	airlift_delivery_count += 1
+	var s := _find_civic_situation("airlift_mainland_cargo")
+	if s.is_empty() or bool(s.get("done", false)):
+		airlift_cargo_delivered.emit(airlift_delivery_count, is_medevac)
+		life_data_changed.emit()
+		return false
+
+	s["done"] = true
+	if GameState != null:
+		GameState.add_inventory("mainland_gifts", 2)
+		GameState.add_inventory("fresh_veg", 2)
+		GameState.add_inventory("med_kits", 2)
+		GameState.add_prestige(5.0)
+		GameState.add_morale(6.0)
+		if GameState.gps_active and GameState.gps_label == str(s["title"]):
+			GameState.clear_gps_pin()
+	unlock_diary("d31")
+	var msg := "[CẦU HÀNG KHÔNG] Đón chuyến bay C-295M 8901 hạ cánh Đường băng 09/27 giao nhu yếu phẩm, thuốc men & báo xuân từ đất liền tại Stand 1! (+2 Quà/Báo xuân, +2 Rau xanh, +2 Túi y tế, +5 Uy tín, +6 Quân Dân)"
+	airlift_cargo_delivered.emit(airlift_delivery_count, is_medevac)
+	life_event_announced.emit(msg)
+	life_data_changed.emit()
+	return true
+
+
+func complete_airlift_cargo() -> bool:
+	return notify_c295_cargo_delivered(false)
+
+
+func has_active_medevac() -> bool:
+	return medevac_stage == MedevacStage.WAITING_TRANSFER
+
+
+func get_medevac_stage() -> int:
+	return medevac_stage
+
+
+func get_medevac_stage_name() -> String:
+	return MEDEVAC_STAGE_NAMES[clampi(medevac_stage, 0, MEDEVAC_STAGE_NAMES.size() - 1)]
+
+
+func get_medevac_stage_label_vi() -> String:
+	return MEDEVAC_STAGE_LABELS_VI[clampi(medevac_stage, 0, MEDEVAC_STAGE_LABELS_VI.size() - 1)]
+
+
+func is_air_medevac_completed() -> bool:
+	var s := _find_civic_situation("air_medevac_emergency")
+	return not s.is_empty() and bool(s.get("done", false))
+
+
+func get_medevac_patient_label() -> String:
+	if not medevac_patient_label.is_empty():
+		return medevac_patient_label
+	var c: Dictionary = MEDEVAC_CASES[medevac_case_index % MEDEVAC_CASES.size()]
+	return "%s (%s)" % [str(c["patient"]), str(c["condition"])]
+
+
+func start_or_trigger_medevac_event(is_organic: bool = false) -> Dictionary:
+	if medevac_stage == MedevacStage.WAITING_TRANSFER:
+		var active_msg := "[MEDEVAC KHẨN] Đang chờ xác nhận chuyển tuyến %s từ Trạm Y Tế Quân Dân Y ra Nhà Ga Hàng Không lên C-295M 8901!" % get_medevac_patient_label()
+		return {
+			"ok": true,
+			"already_active": true,
+			"stage": medevac_stage,
+			"stage_name": get_medevac_stage_name(),
+			"patient": get_medevac_patient_label(),
+			"toast": active_msg,
+		}
+
+	var c: Dictionary = MEDEVAC_CASES[medevac_case_index % MEDEVAC_CASES.size()]
+	medevac_patient_label = "%s (%s)" % [str(c["patient"]), str(c["condition"])]
+	medevac_stage = MedevacStage.WAITING_TRANSFER
+	medevac_confirmed_source = ""
+	if is_organic and GameState != null:
+		_last_medevac_auto_day = GameState.day_count
+
+	var msg := "[MEDEVAC KHẨN] Trạm Y Tế Quân Dân Y tiếp nhận %s! Thủ Trưởng hãy vào Trạm Y Tế hoặc Nhà Ga Hàng Không xác nhận chuyển cấp cứu đường không lên C-295M 8901!" % medevac_patient_label
+	medevac_stage_changed.emit(medevac_stage, get_medevac_stage_name())
+	life_event_announced.emit(msg)
+	life_data_changed.emit()
+	return {
+		"ok": true,
+		"already_active": false,
+		"stage": medevac_stage,
+		"stage_name": get_medevac_stage_name(),
+		"patient": medevac_patient_label,
+		"toast": msg,
+	}
+
+
+func confirm_medevac_transfer(source_room: String = "medical_clinic") -> Dictionary:
+	var clean_source := source_room.strip_edges().to_lower()
+	if clean_source.is_empty():
+		clean_source = "medical_clinic"
+	var room_vi := "Nhà Ga Hàng Không Trường Sa" if clean_source == "air_terminal" else "Trạm Y Tế Quân Dân Y"
+
+	if medevac_patient_label.is_empty():
+		var c: Dictionary = MEDEVAC_CASES[medevac_case_index % MEDEVAC_CASES.size()]
+		medevac_patient_label = "%s (%s)" % [str(c["patient"]), str(c["condition"])]
+	var patient_str := medevac_patient_label
+
+	var s := _find_civic_situation("air_medevac_emergency")
+	var first_completion := (not s.is_empty() and not bool(s.get("done", false)))
+	var was_waiting := (medevac_stage == MedevacStage.WAITING_TRANSFER)
+
+	medevac_stage = MedevacStage.AIRBORNE_COMPLETE
+	medevac_confirmed_source = clean_source
+	medevac_completed_count += 1
+	medevac_case_index += 1
+
+	var p_delta := 0.0
+	var m_delta := 0.0
+	var msg := ""
+	var is_drill := false
+
+	if first_completion:
+		s["done"] = true
+		p_delta = 8.0
+		m_delta = 10.0
+		if GameState != null:
+			GameState.add_prestige(p_delta)
+			GameState.add_morale(m_delta)
+			if GameState.gps_active and GameState.gps_label == str(s["title"]):
+				GameState.clear_gps_pin()
+		unlock_diary("d32")
+		msg = "[MEDEVAC] Đã xác nhận tại %s: Chuyển khẩn %s ra Nhà Ga Hàng Không lên C-295M 8901 cất cánh về đất liền! (+8 Uy tín · +10 Quân Dân)" % [
+			room_vi,
+			patient_str,
+		]
+	else:
+		is_drill = not was_waiting
+		var cur_day := GameState.day_count if GameState != null else 1
+		if _last_medevac_drill_day != cur_day:
+			_last_medevac_drill_day = cur_day
+			p_delta = 2.0 if was_waiting else 1.0
+			m_delta = 3.0 if was_waiting else 2.0
+			if GameState != null:
+				GameState.add_prestige(p_delta)
+				GameState.add_morale(m_delta)
+		var bonus_tag := (" (+%.0f Uy tín · +%.0f Quân Dân)" % [p_delta, m_delta]) if (p_delta > 0.0 or m_delta > 0.0) else ""
+		if was_waiting:
+			msg = "[MEDEVAC] Đã xác nhận tại %s: Chuyển tuyến %s ra Nhà Ga Hàng Không -> C-295M 8901 cất cánh cấp cứu về đất liền!%s" % [
+				room_vi,
+				patient_str,
+				bonus_tag,
+			]
+		else:
+			msg = "[MEDEVAC] Đã kích hoạt hành lang cấp cứu đường không tại %s: Diễn tập chuyển tuyến %s <-> Nhà Ga Hàng Không & điều động C-295M 8901!%s" % [
+				room_vi,
+				patient_str,
+				bonus_tag,
+			]
+
+	medevac_stage_changed.emit(medevac_stage, get_medevac_stage_name())
+	medevac_dispatch_requested.emit(clean_source)
+	life_event_announced.emit(msg)
+	life_data_changed.emit()
+
+	return {
+		"ok": true,
+		"completed": first_completion,
+		"dispatched": true,
+		"is_drill": is_drill,
+		"stage": medevac_stage,
+		"stage_name": get_medevac_stage_name(),
+		"source_room": clean_source,
+		"patient": patient_str,
+		"prestige_delta": p_delta,
+		"morale_delta": m_delta,
+		"toast": msg,
+	}
+
+
 # ==============================================================================
 # 4. RELAXING ISLAND LIFE: CAFE CLUES, GUITAR NIGHT, PIER FISHING
 # ==============================================================================
@@ -414,7 +676,7 @@ func perform_pier_fishing() -> String:
 
 
 # ==============================================================================
-# 5. 30-ENTRY NHẬT KÝ THỦ TRƯỞNG
+# 5. 32-ENTRY NHẬT KÝ THỦ TRƯỞNG
 # ==============================================================================
 func unlock_diary(diary_id: String) -> void:
 	if diary_id.is_empty() or unlocked_diary_ids.has(diary_id):
@@ -454,54 +716,101 @@ func export_save_dict() -> Dictionary:
 		"last_gift_pickup_day": _last_gift_pickup_day,
 		"gifts_done": gifts_done,
 		"civic_done": civ_done,
-		"unlocked_diary_ids": unlocked_diary_ids,
+		"unlocked_diary_ids": unlocked_diary_ids.duplicate(),
 		"fish_caught_count": fish_caught_count,
 		"caught_fish_bag": caught_fish_bag.duplicate(true),
+		"airlift_delivery_count": airlift_delivery_count,
+		"medevac_stage": medevac_stage,
+		"medevac_completed_count": medevac_completed_count,
+		"medevac_case_index": medevac_case_index,
+		"medevac_patient_label": medevac_patient_label,
+		"medevac_confirmed_source": medevac_confirmed_source,
+		"last_medevac_auto_day": _last_medevac_auto_day,
+		"last_medevac_drill_day": _last_medevac_drill_day,
 	}
 
 
 func import_save_dict(d: Dictionary) -> void:
-	# Always cleanly clear transient storm / rainbow state before restoring save!
+	# Snapshot incoming arrays before any in-place clear (100% safe even if caller passed aliased references)
+	var raw_dids_v: Variant = d.get("unlocked_diary_ids", ["d01"])
+	var dids_copy: Array = (raw_dids_v as Array).duplicate() if raw_dids_v is Array else ["d01"]
+	var raw_bag_v: Variant = d.get("caught_fish_bag", [])
+	var bag_copy: Array = (raw_bag_v as Array).duplicate(true) if raw_bag_v is Array else []
+
+	# Always cleanly clear transient storm / rainbow / persisted state before restoring save!
 	storm_stage = 0
 	storm_timer = 0.0
 	_rainbow_timer = 0.0
 	storm_prep_boats = false
 	storm_prep_roofs = false
 	storm_prep_rescue = false
+	storm_completed_count = 0
+	gift_chain_active = false
+	_last_gift_pickup_day = -1
+	fish_caught_count = 0
 	rainbow_visibility_changed.emit(false)
 	storm_stage_changed.emit(0, STORM_STAGE_NAMES[0])
 	if _fishing_town != null and _fishing_town.has_method("set_storm_shelter_active"):
 		_fishing_town.call("set_storm_shelter_active", false)
 
+	airlift_delivery_count = 0
+	medevac_stage = MedevacStage.IDLE
+	medevac_completed_count = 0
+	medevac_case_index = 0
+	medevac_patient_label = ""
+	medevac_confirmed_source = ""
+	_last_medevac_auto_day = -1
+	_last_medevac_drill_day = -1
+
 	caught_fish_bag.clear()
+	for k in gift_parcels.keys():
+		gift_parcels[k]["delivered"] = false
+	for s in civic_situations:
+		s["done"] = false
+	unlocked_diary_ids.clear()
+
 	if d.is_empty():
+		unlocked_diary_ids.append("d01")
+		medevac_stage_changed.emit(medevac_stage, get_medevac_stage_name())
 		life_data_changed.emit()
 		return
+
 	storm_completed_count = int(d.get("storm_completed_count", 0))
 	gift_chain_active = bool(d.get("gift_chain_active", false))
 	_last_gift_pickup_day = int(d.get("last_gift_pickup_day", -1))
 	fish_caught_count = int(d.get("fish_caught_count", 0))
-	var bag_v: Variant = d.get("caught_fish_bag", [])
-	if bag_v is Array:
-		for item in bag_v:
-			if item is Dictionary:
-				var fd := item as Dictionary
-				caught_fish_bag.append({
-					"species": str(fd.get("species", "Cá Hồng Trường Sa")),
-					"weight": maxf(snappedf(float(fd.get("weight", 1.2)), 0.01), 0.1),
-					"spot_id": str(fd.get("spot_id", "")),
-					"day": int(fd.get("day", 1)),
-				})
-	var gdone: Array = d.get("gifts_done", [])
-	for k in gift_parcels.keys():
-		gift_parcels[k]["delivered"] = gdone.has(k)
-	var cdone: Array = d.get("civic_done", [])
-	for s in civic_situations:
-		s["done"] = cdone.has(str(s["id"]))
-	unlocked_diary_ids.clear()
-	var dids: Array = d.get("unlocked_diary_ids", ["d01"])
-	for di in dids:
-		unlocked_diary_ids.append(str(di))
+	airlift_delivery_count = maxi(0, int(d.get("airlift_delivery_count", 0)))
+	medevac_stage = clampi(int(d.get("medevac_stage", MedevacStage.IDLE)), MedevacStage.IDLE, MedevacStage.AIRBORNE_COMPLETE)
+	medevac_completed_count = maxi(0, int(d.get("medevac_completed_count", 0)))
+	medevac_case_index = maxi(0, int(d.get("medevac_case_index", 0)))
+	medevac_patient_label = str(d.get("medevac_patient_label", ""))
+	medevac_confirmed_source = str(d.get("medevac_confirmed_source", ""))
+	_last_medevac_auto_day = int(d.get("last_medevac_auto_day", -1))
+	_last_medevac_drill_day = int(d.get("last_medevac_drill_day", -1))
+	for item in bag_copy:
+		if item is Dictionary:
+			var fd := item as Dictionary
+			caught_fish_bag.append({
+				"species": str(fd.get("species", "Cá Hồng Trường Sa")),
+				"weight": maxf(snappedf(float(fd.get("weight", 1.2)), 0.01), 0.1),
+				"spot_id": str(fd.get("spot_id", "")),
+				"day": int(fd.get("day", 1)),
+			})
+	var gdone_v: Variant = d.get("gifts_done", [])
+	if gdone_v is Array:
+		var gdone := gdone_v as Array
+		for k in gift_parcels.keys():
+			gift_parcels[k]["delivered"] = gdone.has(k)
+	var cdone_v: Variant = d.get("civic_done", [])
+	if cdone_v is Array:
+		var cdone := cdone_v as Array
+		for s in civic_situations:
+			s["done"] = cdone.has(str(s["id"]))
+	for di in dids_copy:
+		var did_s := str(di)
+		if not did_s.is_empty() and not unlocked_diary_ids.has(did_s):
+			unlocked_diary_ids.append(did_s)
 	if unlocked_diary_ids.is_empty():
 		unlocked_diary_ids.append("d01")
+	medevac_stage_changed.emit(medevac_stage, get_medevac_stage_name())
 	life_data_changed.emit()

@@ -133,6 +133,9 @@ var _interactables: Array[Dictionary] = []
 
 var _game_state: Node = null
 var _atc_ref: Node = null
+var _life_events: Node = null
+var _c295_ref: Node = null
+var _last_medevac_prompt_key: int = -1
 
 # Owned materials & textures (explicitly released in _exit_tree -> 0 ObjectDB leaks!)
 var _owned_materials: Array[Material] = []
@@ -188,6 +191,7 @@ var _medevac_rewarded_this_visit: bool = false
 
 func _ready() -> void:
 	_game_state = get_node_or_null("/root/GameState")
+	_life_events = get_node_or_null("/root/IslandLifeEvents")
 	_resolve_atc_ref()
 
 	_init_materials()
@@ -201,6 +205,7 @@ func _ready() -> void:
 	_build_east_medevac_and_relief_wing()
 	_build_waiting_lounge_and_decor()
 	_register_terminal_slots_and_interactables()
+	_update_medevac_prompt(true)
 
 	_render_fids_live()
 	_sync_apron_backdrop_tint()
@@ -261,6 +266,8 @@ func _exit_tree() -> void:
 
 	_game_state = null
 	_atc_ref = null
+	_life_events = null
+	_c295_ref = null
 	_spawn_point = null
 	_activity_slots.clear()
 	_interactables.clear()
@@ -274,9 +281,10 @@ func _process(delta: float) -> void:
 	_fids_accum = 0.0
 	_pulse_tick += 1
 
-	if _atc_ref == null or not is_instance_valid(_atc_ref):
+	if _atc_ref == null or not is_instance_valid(_atc_ref) or _c295_ref == null or not is_instance_valid(_c295_ref):
 		_resolve_atc_ref()
 
+	_update_medevac_prompt(false)
 	_render_fids_live()
 	_sync_apron_backdrop_tint()
 
@@ -284,7 +292,8 @@ func _process(delta: float) -> void:
 	if _m_xray_led != null:
 		_m_xray_led.emission_energy_multiplier = 2.3 if (_pulse_tick % 2) == 0 else 1.25
 	if _m_medevac_led != null:
-		_m_medevac_led.emission_energy_multiplier = (2.8 if (_pulse_tick % 2) == 0 else 1.1) if _medevac_armed else 1.45
+		var med_live := _medevac_armed or _is_medevac_live_state()
+		_m_medevac_led.emission_energy_multiplier = (3.0 if (_pulse_tick % 2) == 0 else 1.1) if med_live else 1.45
 
 
 # ==============================================================================
@@ -333,7 +342,7 @@ func trigger_room_interact(action_id: String) -> Dictionary:
 			}
 		"terminal_dispatch_supply":
 			return _handle_dispatch_supply_interact()
-		"terminal_medevac_desk":
+		"terminal_medevac_desk", "confirm_medevac_transfer", "medevac_air_transfer":
 			return _handle_medevac_desk_interact()
 		_:
 			return {
@@ -433,57 +442,58 @@ func _handle_medevac_desk_interact() -> Dictionary:
 	var rwy_status := _get_atc_rwy_status()
 	var w_dir := _get_atc_wind_dir()
 	var w_kt := _get_atc_wind_kt()
-	var hold_red := _get_atc_hold_short_red()
 	var weather_vi := str(_game_state.call("get_weather_label_vi")) if (_game_state != null and _game_state.has_method("get_weather_label_vi")) else "Biển lặng"
 	var storm_f := float(_game_state.get("storm_factor")) if _game_state != null else 0.0
-	var rain_f := float(_game_state.get("rain_factor")) if _game_state != null else 0.0
-
-	var bonus_tag := ""
-	if not _medevac_rewarded_this_visit and _game_state != null:
-		_medevac_rewarded_this_visit = true
-		if _game_state.has_method("add_morale"):
-			_game_state.call("add_morale", 2.0)
-		bonus_tag = " (+2 Quân Dân)"
-
-	# Live dispatch of C-295M 8901 priority MEDEVAC flight from Stand 1!
-	var c295_dispatched := false
-	var c295_found := false
-	var c295_phase := ""
-	var tree := get_tree()
-	if tree != null:
-		var c295_node := tree.get_first_node_in_group("c295_transport")
-		if c295_node != null and is_instance_valid(c295_node) and c295_node.has_method("dispatch_supply_flight"):
-			c295_found = true
-			c295_dispatched = bool(c295_node.call("dispatch_supply_flight", true))
-			if c295_node.has_method("get_flight_phase"):
-				c295_phase = str(c295_node.call("get_flight_phase"))
+	var storm_hold := (mode_short == "HOÃN BÃO" or storm_f > 0.60)
 
 	var toast := ""
-	if mode_short == "HOÃN BÃO" or storm_f > 0.60:
-		toast = "[MEDEVAC ƯU TIÊN] Đã kích hoạt đường dây nóng liên kết Trạm Y Tế Quân Dân Y! Thời tiết đang %s (gió %03d/%02dkt, ĐB 09/27: %s) -> kíp cấp cứu & C-295M / EC-225 trực chiến cất cánh ngay khi tâm bão giảm.%s" % [
-			weather_vi, w_dir, w_kt, rwy_status, bonus_tag
-		]
-	elif c295_dispatched:
-		toast = "[MEDEVAC ƯU TIÊN] Đã phát lệnh CẤT CÁNH CẤP CỨU MEDEVAC cho C-295M 8901 tại Stand 1! Liên kết Trạm Y Tế Quân Dân Y · ĐB 09/27: %s (gió %03d/%02dkt).%s" % [
-			rwy_status, w_dir, w_kt, bonus_tag
-		]
-	elif c295_found and not c295_phase.is_empty():
-		toast = "[MEDEVAC ƯU TIÊN] Hành lang cấp cứu y tế đã kích hoạt! C-295M 8901 hiện đang cơ động (%s) · Trực thăng EC-225 sẵn sàng trực chiến 24/7.%s" % [
-			c295_phase, bonus_tag
-		]
-	elif hold_red:
-		toast = "[MEDEVAC ƯU TIÊN] Đã khóa khung giờ bay cấp cứu y tế liên kết Trạm Y Tế Quân Dân Y & trực thăng EC-225! ĐB 09/27 hiện %s -> ATC ưu tiên giải phóng đường băng số 1 ngay khi tàu bay thoát đà.%s" % [
-			rwy_status, bonus_tag
-		]
-	elif rain_f > 0.35:
-		toast = "[MEDEVAC ƯU TIÊN] Đã xác nhận slot bay cấp cứu y tế ưu tiên số 1 liên kết Trạm Y Tế Quân Dân Y (EC-225 / C-295M)! Thời tiết %s (gió %03d/%02dkt), ĐB 09/27 %s & đèn tiếp cận sẵn sàng.%s" % [
-			weather_vi, w_dir, w_kt, rwy_status, bonus_tag
-		]
-	else:
-		toast = "[MEDEVAC ƯU TIÊN] Hành lang bay cấp cứu y tế đã SẴN SÀNG 24/7, kết nối trực tiếp Trạm Y Tế Quân Dân Y & kíp bay EC-225 / C-295M! Thời tiết %s (gió %03d/%02dkt), ĐB 09/27: %s.%s" % [
-			weather_vi, w_dir, w_kt, rwy_status, bonus_tag
-		]
+	var dispatched_via_signal := false
+	var medevac_confirmed := false
+	var medevac_completed := false
+	var medevac_stage := 2
 
+	if _life_events != null and is_instance_valid(_life_events) and _life_events.has_method("confirm_medevac_transfer"):
+		dispatched_via_signal = not _life_events.get_signal_connection_list("medevac_dispatch_requested").is_empty()
+		var ev_res_v: Variant = _life_events.call("confirm_medevac_transfer", "air_terminal")
+		if ev_res_v is Dictionary:
+			var ev_res := ev_res_v as Dictionary
+			toast = str(ev_res.get("toast", ""))
+			medevac_confirmed = bool(ev_res.get("ok", true))
+			medevac_completed = bool(ev_res.get("completed", false))
+			medevac_stage = int(ev_res.get("stage", 2))
+
+	# Fallback direct dispatch to C-295M 8901 if no signal listener connected yet or still parked at Stand 1
+	var c295_found := false
+	var c295_dispatched := dispatched_via_signal
+	var c295_phase := ""
+	if _c295_ref != null and is_instance_valid(_c295_ref):
+		c295_found = true
+		var c295_phase_id_v: Variant = _c295_ref.get("_phase")
+		var c295_parked := (c295_phase_id_v is int and int(c295_phase_id_v) == 0)
+		if (not dispatched_via_signal or c295_parked) and not storm_hold:
+			if _c295_ref.has_method("dispatch_medevac_flight"):
+				c295_dispatched = bool(_c295_ref.call("dispatch_medevac_flight", false)) or c295_dispatched
+			elif _c295_ref.has_method("dispatch_supply_flight"):
+				c295_dispatched = bool(_c295_ref.call("dispatch_supply_flight", true)) or c295_dispatched
+		if _c295_ref.has_method("get_flight_phase"):
+			c295_phase = str(_c295_ref.call("get_flight_phase"))
+
+	if toast.is_empty():
+		var bonus_tag := ""
+		if not _medevac_rewarded_this_visit and _game_state != null:
+			_medevac_rewarded_this_visit = true
+			if _game_state.has_method("add_morale"):
+				_game_state.call("add_morale", 2.0)
+			bonus_tag = " (+2 Quân Dân)"
+		toast = "[MEDEVAC ƯU TIÊN] Nhà Ga Hàng Không đã xác nhận chuyển tuyến cấp cứu đường không lên C-295M 8901! Thời tiết %s (gió %03d/%02dkt), ĐB 09/27: %s.%s" % [
+			weather_vi, w_dir, w_kt, rwy_status, bonus_tag
+		]
+	elif storm_hold:
+		toast += " (ĐB 09/27 đang HOÃN BÃO %03d/%02dkt -> kíp bay C-295M trực cất cánh ngay khi tâm bão giảm)" % [w_dir, w_kt]
+	elif not c295_phase.is_empty():
+		toast += " | C-295M 8901: %s." % c295_phase
+
+	_update_medevac_prompt(true)
 	_render_fids_live()
 	return {
 		"toast": toast,
@@ -491,19 +501,62 @@ func _handle_medevac_desk_interact() -> Dictionary:
 		"stamina_delta": 0.0,
 		"buff_name": "",
 		"portal_target": "",
-		"c295_dispatched": c295_found,
+		"c295_dispatched": c295_dispatched or c295_found,
+		"medevac_confirmed": medevac_confirmed,
+		"medevac_completed": medevac_completed,
+		"medevac_stage": medevac_stage,
 	}
+
+
+func _is_medevac_waiting() -> bool:
+	return _life_events != null and is_instance_valid(_life_events) and _life_events.has_method("has_active_medevac") and bool(_life_events.call("has_active_medevac"))
+
+
+func _is_c295_medevac_active() -> bool:
+	return _c295_ref != null and is_instance_valid(_c295_ref) and _c295_ref.has_method("is_medevac_mission") and bool(_c295_ref.call("is_medevac_mission"))
+
+
+func _is_medevac_live_state() -> bool:
+	return _is_medevac_waiting() or _is_c295_medevac_active()
+
+
+func _update_medevac_prompt(force: bool = false) -> void:
+	var stage_code := 0
+	var done_once := false
+	if _life_events != null and is_instance_valid(_life_events):
+		if _life_events.has_method("get_medevac_stage"):
+			stage_code = int(_life_events.call("get_medevac_stage"))
+		if _life_events.has_method("is_air_medevac_completed"):
+			done_once = bool(_life_events.call("is_air_medevac_completed"))
+	var key := stage_code * 2 + (1 if done_once else 0)
+	if not force and key == _last_medevac_prompt_key:
+		return
+	_last_medevac_prompt_key = key
+
+	var next_prompt := "[E] Xác Nhận Chuyển Tuyến Cấp Cứu Đường Không MEDEVAC -> C-295M"
+	if stage_code == 1:
+		next_prompt = "[E] KHẨN: Xác Nhận Chuyển Tuyến MEDEVAC Lên C-295M 8901"
+	elif done_once:
+		next_prompt = "[E] Quầy MEDEVAC · Kích Hoạt Diễn Tập Cấp Cứu Đường Không C-295M"
+	for item in _interactables:
+		if str(item.get("id", "")) == "terminal_medevac_desk":
+			item["prompt"] = next_prompt
+			break
 
 
 # ==============================================================================
 # ATC & LIVE TELEMETRY HELPERS
 # ==============================================================================
 func _resolve_atc_ref() -> void:
+	if _life_events == null or not is_instance_valid(_life_events):
+		_life_events = get_node_or_null("/root/IslandLifeEvents")
 	var tree := get_tree()
 	if tree == null:
 		return
 	if _atc_ref == null or not is_instance_valid(_atc_ref):
 		_atc_ref = tree.get_first_node_in_group("airfield_atc_controller")
+	if _c295_ref == null or not is_instance_valid(_c295_ref):
+		_c295_ref = tree.get_first_node_in_group("c295_transport")
 
 
 func _get_atc_mode_short() -> String:
@@ -1067,6 +1120,9 @@ func _render_fids_live() -> void:
 	_draw_text_5x7(_fids_img, "KP: %s" % mode_short, 364, 38, 1, mode_col)
 
 	# Live Flight Rows (zero-alloc read via get_fleet_count / get_fleet_record_at — all 6 fleet entries!)
+	var med_waiting := _is_medevac_waiting()
+	var c295_med_air := _is_c295_medevac_active()
+	var med_live := med_waiting or c295_med_air or _medevac_armed
 	var count := 0
 	if _atc_ref != null and is_instance_valid(_atc_ref) and _atc_ref.has_method("get_fleet_count"):
 		count = int(_atc_ref.call("get_fleet_count"))
@@ -1079,19 +1135,13 @@ func _render_fids_live() -> void:
 			if not (rec_v is Dictionary):
 				continue
 			var rec := rec_v as Dictionary
+			var row_top := 76 + rows_drawn * 25
 			var ry := 84 + rows_drawn * 25
+			var rid := str(rec.get("id", ""))
 			var cs := str(rec.get("short_callsign", rec.get("callsign", "")))
 			var sch := str(rec.get("schedule", ""))
 			var mis := str(rec.get("mission_vi", ""))
 			var st_lbl := str(rec.get("phase_vi", rec.get("status_short", "SẴN SÀNG")))
-			if cs.length() > 13:
-				cs = cs.substr(0, 13)
-			if sch.length() > 12:
-				sch = sch.substr(0, 12)
-			if mis.length() > 24:
-				mis = mis.substr(0, 23)
-			if st_lbl.length() > 27:
-				st_lbl = st_lbl.substr(0, 26)
 			var ctag := str(rec.get("color_tag", "green"))
 			var scol := c_green
 			if ctag == "amber":
@@ -1100,7 +1150,29 @@ func _render_fids_live() -> void:
 				scol = c_cyan
 			elif ctag == "red":
 				scol = c_red
-			_draw_text_5x7(_fids_img, cs, 12, ry, 1, c_cream)
+			var cs_col := c_cream
+			if rid == "c295m" and (med_waiting or c295_med_air):
+				var med_row_bg := Color(0.28, 0.055, 0.070, 1.0) if (_pulse_tick % 2) == 0 else Color(0.18, 0.045, 0.060, 1.0)
+				_fids_img.fill_rect(Rect2i(6, row_top, FIDS_W - 12, 22), med_row_bg)
+				_draw_rect_outline(_fids_img, 6, row_top, FIDS_W - 12, 22, c_red if (_pulse_tick % 2) == 0 else c_amber)
+				cs_col = c_amber
+				if med_waiting:
+					sch = "MEDEVAC KHẨN"
+					mis = "CHỜ CHUYỂN TUYẾN Y TẾ"
+					st_lbl = "XÁC NHẬN [E] TẠI NHÀ GA" if (_pulse_tick % 2) == 0 else "CẤP CỨU ƯU TIÊN #1"
+				else:
+					sch = "MEDEVAC #1"
+					mis = "CẤP CỨU ĐƯỜNG KHÔNG"
+				scol = c_red if (_pulse_tick % 2) == 0 else c_amber
+			if cs.length() > 13:
+				cs = cs.substr(0, 13)
+			if sch.length() > 12:
+				sch = sch.substr(0, 12)
+			if mis.length() > 24:
+				mis = mis.substr(0, 23)
+			if st_lbl.length() > 27:
+				st_lbl = st_lbl.substr(0, 26)
+			_draw_text_5x7(_fids_img, cs, 12, ry, 1, cs_col)
 			_draw_text_5x7(_fids_img, sch, 100, ry, 1, c_gold)
 			_draw_text_5x7(_fids_img, mis, 180, ry, 1, c_cream)
 			_draw_text_5x7(_fids_img, st_lbl, 334, ry, 1, scol)
@@ -1153,15 +1225,17 @@ func _render_fids_live() -> void:
 
 	# Footer: Live Runway 09/27 status + MEDEVAC Priority Indicator + ATC VHF
 	var rwy_col := c_red if hold_red else c_green
-	if rwy_txt.length() > 32:
-		rwy_txt = rwy_txt.substr(0, 31)
+	var rwy_max_chars := 28 if med_live else 34
+	if rwy_txt.length() > rwy_max_chars:
+		rwy_txt = rwy_txt.substr(0, rwy_max_chars - 1)
 	_draw_text_5x7(_fids_img, "RWY 09/27:", 10, 239, 1, c_gold)
 	_draw_text_5x7(_fids_img, rwy_txt, 74, 239, 1, rwy_col)
-	if _medevac_armed:
+	if med_live:
 		var med_col := c_red if (_pulse_tick % 2) == 0 else c_amber
-		_fids_img.fill_rect(Rect2i(340, 233, 74, 18), Color(0.26, 0.05, 0.06, 1.0))
-		_draw_rect_outline(_fids_img, 340, 233, 74, 18, med_col)
-		_draw_text_5x7(_fids_img, "MEDEVAC", 356, 239, 1, med_col)
+		var med_badge := "MEDEVAC KHẨN" if med_waiting else ("MEDEVAC BAY" if c295_med_air else "MEDEVAC")
+		_fids_img.fill_rect(Rect2i(326, 233, 92, 18), Color(0.28, 0.05, 0.06, 1.0))
+		_draw_rect_outline(_fids_img, 326, 233, 92, 18, med_col)
+		_draw_text_5x7_centered(_fids_img, med_badge, 372, 239, 1, med_col)
 	_draw_text_5x7(_fids_img, "ATC 118.5 MHZ", 424, 239, 1, c_cream)
 
 	_fids_tex.update(_fids_img)
