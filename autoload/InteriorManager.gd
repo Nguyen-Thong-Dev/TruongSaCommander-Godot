@@ -1,9 +1,9 @@
 extends Node
 
 ## Wave 3 Interior Streaming & Isolation Manager (Autoload: InteriorManager)
-## Manages all 25 walkable building interiors on Dao Truong Sa Lon & SSN-189 Bach Dang:
+## Manages all 26 walkable building interiors on Dao Truong Sa Lon & SSN-189 Bach Dang:
 ## - Smooth 0.25s fade-out -> interior swap -> 0.25s fade-in via CanvasLayer (layer = 95)
-## - Standard isolation for rooms #2..20 & #22 (`uav_barracks`): hides exterior world, DirectionalLight3D & outdoor WorldEnvironment
+## - Standard isolation for rooms #2..20, #22 (`uav_barracks`) & #26 (`air_terminal`): hides exterior world, DirectionalLight3D & outdoor WorldEnvironment
 ## - Visual Layer 1/2 Live-Feed Isolation for #21 (`uav_ops`), #1 (`commander_home`), `bastion_ops`, `s400_ops_nw` & `s400_ops_ne`:
 ##   keeps real island, ocean, sky, launchers & missiles alive on Layer 1 for live SubViewport feeds & observation cameras
 ##   while rendering the interior room, Player Avatar & staged NPCs strictly on Layer 2!
@@ -18,7 +18,7 @@ const FADE_DURATION: float = 0.25
 const INTERIOR_STAGE_POS := Vector3(0.0, -180.0, 0.0)
 const DOOR_INTERACT_RADIUS: float = 3.4
 
-## Scene registry mapping all 25 building_ids to their packed interior scenes
+## Scene registry mapping all 26 building_ids to their packed interior scenes
 const BUILDING_SCENES: Dictionary = {
 	"commander_home": "res://scenes/interiors/CommanderHomeInterior.tscn",
 	"commander_office": "res://scenes/interiors/CommanderOfficeInterior.tscn",
@@ -45,9 +45,10 @@ const BUILDING_SCENES: Dictionary = {
 	"bastion_ops": "res://scenes/interiors/BastionOpsInterior.tscn",
 	"s400_ops_nw": "res://scenes/interiors/S400OpsInterior.tscn",
 	"s400_ops_ne": "res://scenes/interiors/S400OpsInterior.tscn",
+	"air_terminal": "res://scenes/interiors/AirTerminalInterior.tscn",
 }
 
-## Verified 25 Exterior Door Catalog - every door & return coordinate clears wall colliders >= 1.0m
+## Verified 26 Exterior Door Catalog - every door & return coordinate clears wall colliders >= 1.0m
 const EXTERIOR_DOORS: Array[Dictionary] = [
 	{
 		"id": "commander_home",
@@ -272,6 +273,15 @@ const EXTERIOR_DOORS: Array[Dictionary] = [
 		"door_pos": Vector3(233.30, 2.54, -264.60),
 		"return_pos": Vector3(231.80, 2.62, -264.60),
 		"return_yaw": PI * 0.5,
+		"radius": 3.4,
+	},
+	{
+		"id": "air_terminal",
+		"name": "Nhà Ga Hàng Không Trường Sa",
+		"prompt": "[E] Vào Nhà Ga Hàng Không Trường Sa",
+		"door_pos": Vector3(76.0, 2.52, -260.6),
+		"return_pos": Vector3(76.0, 2.65, -258.5),
+		"return_yaw": PI,
 		"radius": 3.4,
 	},
 ]

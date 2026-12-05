@@ -2098,6 +2098,8 @@ func _get_short_location_vi() -> String:
 		return "Âu Tàu Ngư Dân"
 	if p.x < -65.0 and p.z <= -142.0:
 		return "Thị Trấn Trường Sa"
+	if p.x >= 54.0 and p.x <= 98.0 and p.z >= -278.0 and p.z <= -232.0:
+		return "Nhà Ga Hàng Không"
 	if p.z < -248.0 and absf(p.x) < 190.0:
 		return "Sân Bay 09/27"
 	return "Quảng Trường Đảo"

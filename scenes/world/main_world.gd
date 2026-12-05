@@ -3,7 +3,7 @@ extends Node3D
 ## Wave 5 Main World Orchestrator:
 ## - Single DirectionalLight3D + Atmospheric Sky + Dynamic Deep-Abyss Underwater Fog (0..250m)
 ## - Hardware ArrayOccluder3D across Truong Sa Island, 3 Ports, Brigade 147, Commander Residence & DK1/15
-## - 22 Walkable Isolated Interiors via InteriorManager (0 LightmapGI) + 84 Living Island NPCs + 5 DK1/15 Soldiers
+## - 26 Walkable Isolated Interiors via InteriorManager (0 LightmapGI) + 84 Living Island NPCs + 5 DK1/15 Soldiers
 ## - Open Ocean Archipelago (Song Tu Tay, Sinh Ton, Nam Yet, Coral Reef, 250m Abyss Wreck, Blue Whale/Dolphins/Manta/Seagulls)
 ## - Cleanly Separated GTA HUDs: ExplorationHUD (>90% open), VehicleHUD (Jeep/CQ-01/EC-225), SubmarineHUD (SSN-189 ONLY!)
 ## - 5-Tab CommanderTablet + IslandCommandManager (5 Garrison Orders + 5 Fleet/Aviation Missions) + Photo Album (user://photos/)
@@ -82,6 +82,7 @@ var _defense_hud: DefenseFireControlHUD = null
 var _defense_live_cam_active: bool = false
 var _dk1_resupply_heli: DK1ResupplyHeli = null
 var _atc_controller: AirfieldATCController = null
+var _airfield_expansion: AirfieldExpansionBuilder = null
 var _commander_drone: CommanderDrone = null
 var _drone_carrier_vehicle: Node = null
 var _drone_csb_was_walking: bool = false
@@ -138,9 +139,16 @@ func _ready() -> void:
 	if _world_env != null and _world_env.environment != null and _world_env.environment.sky != null:
 		_sky_mat = _world_env.environment.sky.sky_material as ShaderMaterial
 
+	_airfield_expansion = AirfieldExpansionBuilder.new()
+	_airfield_expansion.name = "AirfieldExpansionBuilder"
+	if _nav_region != null and is_instance_valid(_nav_region):
+		_nav_region.add_child(_airfield_expansion)
+	else:
+		add_child(_airfield_expansion)
+
 	_build_hardware_occluder()
 	WorldBuilderUtils.merge_island_static_batches(
-		[_island, _naval_dockyard, _mainland_port, _fishing_town, _marine_base, _commander_residence, _airfield_uav],
+		[_island, _naval_dockyard, _mainland_port, _fishing_town, _marine_base, _commander_residence, _airfield_uav, _airfield_expansion],
 		_nav_region
 	)
 	_build_exterior_door_markers()
@@ -191,6 +199,7 @@ func _exit_tree() -> void:
 		if _atc_controller.atc_clearance_issued.is_connected(_on_atc_clearance_issued):
 			_atc_controller.atc_clearance_issued.disconnect(_on_atc_clearance_issued)
 	_atc_controller = null
+	_airfield_expansion = null
 	if GameState != null and GameState.settings_changed.is_connected(_apply_graphics_profile):
 		GameState.settings_changed.disconnect(_apply_graphics_profile)
 
@@ -213,6 +222,7 @@ func _register_interior_context() -> void:
 		_helicopter,
 		_dk1_resupply_heli,
 		_flora,
+		_airfield_expansion,
 		_occluder_inst,
 		_door_markers_mm,
 		_rainbow_mesh,
@@ -1560,6 +1570,8 @@ func _on_hud_salute_pressed() -> void:
 func _on_combat_alert_changed(active: bool, source_name: String) -> void:
 	if _living_ai != null:
 		_living_ai.set_combat_alert_active(active)
+	if _airfield_expansion != null and is_instance_valid(_airfield_expansion):
+		_airfield_expansion.set_alert_mode(active)
 	if active:
 		if AudioManager != null:
 			AudioManager.play_alert_siren()
@@ -2017,6 +2029,12 @@ func _process_room_interact_result(res: Dictionary, action_id: String = "") -> v
 	var cooked_caught: bool = bool(res.get("cooked_caught_fish", false))
 	if absf(stamina_delta) > 0.001:
 		GameState.add_stamina(stamina_delta)
+	var prestige_delta: float = float(res.get("prestige_delta", 0.0))
+	if absf(prestige_delta) > 0.001:
+		GameState.add_prestige(prestige_delta)
+	var morale_delta: float = float(res.get("morale_delta", 0.0))
+	if absf(morale_delta) > 0.001:
+		GameState.add_morale(morale_delta)
 	if (absf(stamina_delta) > 0.001 or cooked_caught) and _player != null:
 		if action_id.contains("tea") or action_id.contains("cafe") or action_id.contains("meal") or action_id.contains("cook"):
 			_player.start_sit_tea(3.6)
@@ -2927,6 +2945,10 @@ func get_atc_controller() -> AirfieldATCController:
 	return _atc_controller
 
 
+func get_airfield_expansion() -> AirfieldExpansionBuilder:
+	return _airfield_expansion
+
+
 func build_atc_flight_report() -> String:
 	var casa_str := "Đậu sân đỗ"
 	if _casa212 != null and is_instance_valid(_casa212):
@@ -3447,7 +3469,7 @@ func _build_hardware_occluder() -> void:
 		return
 	var verts := PackedVector3Array()
 	var indices := PackedInt32Array()
-	for src in [_island, _naval_dockyard, _mainland_port, _fishing_town, _marine_base, _commander_residence, _airfield_uav, _dk1_platform]:
+	for src in [_island, _naval_dockyard, _mainland_port, _fishing_town, _marine_base, _commander_residence, _airfield_uav, _airfield_expansion, _dk1_platform]:
 		if src == null:
 			continue
 		for box: AABB in src.occluder_boxes:

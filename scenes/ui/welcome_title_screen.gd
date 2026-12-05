@@ -161,9 +161,9 @@ func _build_ui() -> void:
 	title.add_theme_color_override("font_color", Color(0.98, 0.99, 1.0))
 	vbox.add_child(title)
 
-	# Subtitle + Release Version Badge (v6.2.0)
+	# Subtitle + Release Version Badge (v6.2.1)
 	var sub := Label.new()
-	sub.text = "v6.2.0 — Cảng Hàng Không Lưỡng Dụng 09/27 · Đài ATC Sống & PAPI-4 · Lữ Đoàn 147 · CSB 8002"
+	sub.text = "v6.2.1 — Nhà Ga Hàng Không 09/27 · Stand 2 Alert Shelter · Jet-A1 & ARFF · CSB 8002"
 	sub.add_theme_font_size_override("font_size", 13)
 	sub.add_theme_color_override("font_color", Color(0.74, 0.90, 1.0))
 	sub.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -211,9 +211,9 @@ func _build_ui() -> void:
 	_btn_guide.pressed.connect(open_guide_modal)
 	vbox.add_child(_btn_guide)
 
-	# Footer badge (v6.2.0)
+	# Footer badge (v6.2.1)
 	var footer := Label.new()
-	footer.text = "v6.2.0 · Metal Native 60 FPS · Cảng HK Trường Sa 09/27 · 5 Cấp Sóng · 25 Nội Thất"
+	footer.text = "v6.2.1 · Metal Native 60 FPS · Cảng HK Trường Sa 09/27 · 5 Cấp Sóng · 26 Nội Thất"
 	footer.add_theme_font_size_override("font_size", 12)
 	footer.add_theme_color_override("font_color", Color(0.66, 0.78, 0.90, 0.90))
 	footer.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER

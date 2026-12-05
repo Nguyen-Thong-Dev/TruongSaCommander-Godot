@@ -9,7 +9,7 @@ class_name AirfieldSecurityAndUAV
 ## - Strictly 0 dynamic OmniLight3D / SpotLight3D outdoors (emissive LEDs & HDR nav lights only).
 ## - Perimeter Fence batched via WorldBuilderUtils.batch_static_meshes -> 4 DC (< 5 DC).
 ## - Total module draw calls -> 17 DC (< 18 DC), keeping live island GPU well under 315 DC.
-## - ONE combined StaticBody3D (Layer 1) with clean openings at Main Gate x in [+18, +30] & Heli Crew (122, -254).
+## - ONE combined StaticBody3D (Layer 1) with clean openings at Main Gate x in [+18, +30], Passenger Gate x in [+72, +80], & Heli Crew (122, -254).
 ## - Clean _exit_tree() stopping & nulling AudioStreamPlayer3D stream -> 0 ObjectDB leaks.
 
 const GROUND_Y: float = 2.52
@@ -24,6 +24,12 @@ const BARRIER_PIVOT_Z: float = -255.20
 const BARRIER_OPEN_SPEED_DEG: float = 115.0
 const BARRIER_CLOSE_SPEED_DEG: float = 85.0
 const GATE_HOLD_OPEN_SEC: float = 1.25
+
+const TERM_GATE_CENTER := Vector3(76.0, GROUND_Y, -254.0)
+const TERM_GATE_TRIGGER_RADIUS: float = 9.5
+const TERM_BARRIER_HALF_SPAN: float = 4.10
+const TERM_BARRIER_SCALE_X: float = 0.81
+const TERM_BARRIER_PIVOT_Z: float = -255.15
 
 enum UAVState {
 	STANDBY = 0,
@@ -82,6 +88,7 @@ var _m_runway_warn: StandardMaterial3D = null
 var _m_vc_details: StandardMaterial3D = null
 var _m_vc_uav: StandardMaterial3D = null
 var _m_gate_led: StandardMaterial3D = null
+var _m_term_gate_led: StandardMaterial3D = null
 var _m_uav_nav_shader: ShaderMaterial = null
 
 ## Gate animation & proximity tracking (zero runtime allocations in _process)
@@ -92,6 +99,12 @@ var _barrier_angle_deg: float = 0.0
 var _gate_hold_timer: float = 0.0
 var _gate_is_open: bool = false
 var _gate_led_was_open: bool = false
+
+var _term_barrier_angle_deg: float = 0.0
+var _term_gate_hold_timer: float = 0.0
+var _term_gate_is_open: bool = false
+var _term_gate_led_was_open: bool = false
+var _term_barrier_scale_basis: Basis = Basis.from_scale(Vector3(TERM_BARRIER_SCALE_X, 1.0, 1.0))
 
 var _player_ref: Node3D = null
 var _jeep_ref: Node3D = null
@@ -190,6 +203,7 @@ func _ready() -> void:
 	add_child(_buildings_root)
 
 	_build_main_gate_and_guardhouse(st_details)
+	_build_terminal_passenger_gate(st_details)
 	_build_uav_ops_exterior(st_details)
 	_build_uav_maintenance_hangar(st_details)
 	_build_uav_barracks_exterior(st_details)
@@ -239,6 +253,8 @@ func _exit_tree() -> void:
 	_trail_left_pts.clear()
 	_trail_right_pts.clear()
 	_traffic_followers.clear()
+	_m_gate_led = null
+	_m_term_gate_led = null
 
 
 func setup_gate_targets(player_node: Node3D, jeep_node: Node3D, traffic_node: Node) -> void:
@@ -296,6 +312,14 @@ func get_barrier_angle_deg() -> float:
 
 func is_gate_open() -> bool:
 	return _gate_is_open
+
+
+func get_terminal_barrier_angle_deg() -> float:
+	return _term_barrier_angle_deg
+
+
+func is_terminal_gate_open() -> bool:
+	return _term_gate_is_open
 
 
 func get_fence_draw_call_count() -> int:
@@ -575,22 +599,40 @@ func _collect_traffic_followers() -> void:
 				_traffic_followers.append(child as Node3D)
 
 
-func _is_entity_near_gate(node: Node3D) -> bool:
+func _is_entity_near_point(node: Node3D, center: Vector3, radius: float) -> bool:
 	if node == null or not is_instance_valid(node) or not node.visible:
 		return false
 	var p := node.global_position
 	if absf(p.y - GROUND_Y) > 5.5:
 		return false
-	var dx := p.x - GATE_CENTER.x
-	var dz := p.z - GATE_CENTER.z
-	return (dx * dx + dz * dz) <= (GATE_TRIGGER_RADIUS * GATE_TRIGGER_RADIUS)
+	var dx := p.x - center.x
+	var dz := p.z - center.z
+	return (dx * dx + dz * dz) <= (radius * radius)
+
+
+func _is_entity_near_gate(node: Node3D) -> bool:
+	return _is_entity_near_point(node, GATE_CENTER, GATE_TRIGGER_RADIUS)
+
+
+func _apply_gate_led_state(mat: StandardMaterial3D, is_open: bool) -> void:
+	if mat == null:
+		return
+	if is_open:
+		mat.albedo_color = Color(0.14, 0.96, 0.38)
+		mat.emission = Color(0.12, 1.0, 0.36)
+		mat.emission_energy_multiplier = 3.2
+	else:
+		mat.albedo_color = Color(0.96, 0.16, 0.12)
+		mat.emission = Color(1.0, 0.14, 0.10)
+		mat.emission_energy_multiplier = 2.8
 
 
 func _sync_gate_barriers(dt: float, force_update: bool) -> void:
-	var detected := _is_entity_near_gate(_player_ref) or _is_entity_near_gate(_jeep_ref)
+	# 1. Military Main Gate (24.0, 2.52, -254.0), radius 10.5m -> _barriers_mm instances 0 & 1
+	var detected := _is_entity_near_point(_player_ref, GATE_CENTER, GATE_TRIGGER_RADIUS) or _is_entity_near_point(_jeep_ref, GATE_CENTER, GATE_TRIGGER_RADIUS)
 	if not detected:
 		for i in range(_traffic_followers.size()):
-			if _is_entity_near_gate(_traffic_followers[i]):
+			if _is_entity_near_point(_traffic_followers[i], GATE_CENTER, GATE_TRIGGER_RADIUS):
 				detected = true
 				break
 
@@ -630,14 +672,44 @@ func _sync_gate_barriers(dt: float, force_update: bool) -> void:
 	var led_open := want_open or (_barrier_angle_deg > 30.0)
 	if _m_gate_led != null and (force_update or led_open != _gate_led_was_open):
 		_gate_led_was_open = led_open
-		if led_open:
-			_m_gate_led.albedo_color = Color(0.14, 0.96, 0.38)
-			_m_gate_led.emission = Color(0.12, 1.0, 0.36)
-			_m_gate_led.emission_energy_multiplier = 3.2
-		else:
-			_m_gate_led.albedo_color = Color(0.96, 0.16, 0.12)
-			_m_gate_led.emission = Color(1.0, 0.14, 0.10)
-			_m_gate_led.emission_energy_multiplier = 2.8
+		_apply_gate_led_state(_m_gate_led, led_open)
+
+	# 2. Civil-Military Passenger Terminal Gate (76.0, 2.52, -254.0), radius 9.5m -> _barriers_mm instances 2 & 3
+	var term_detected := _is_entity_near_point(_player_ref, TERM_GATE_CENTER, TERM_GATE_TRIGGER_RADIUS) or _is_entity_near_point(_jeep_ref, TERM_GATE_CENTER, TERM_GATE_TRIGGER_RADIUS)
+	if not term_detected:
+		for i in range(_traffic_followers.size()):
+			if _is_entity_near_point(_traffic_followers[i], TERM_GATE_CENTER, TERM_GATE_TRIGGER_RADIUS):
+				term_detected = true
+				break
+
+	if term_detected:
+		_term_gate_hold_timer = GATE_HOLD_OPEN_SEC
+	elif _term_gate_hold_timer > 0.0:
+		_term_gate_hold_timer = maxf(0.0, _term_gate_hold_timer - dt)
+
+	var term_want_open := term_detected or (_term_gate_hold_timer > 0.0)
+	_term_gate_is_open = term_want_open
+
+	var term_target_deg := BARRIER_OPEN_DEG if term_want_open else 0.0
+	var term_rate := BARRIER_OPEN_SPEED_DEG if term_target_deg > _term_barrier_angle_deg else BARRIER_CLOSE_SPEED_DEG
+	var term_prev_deg := _term_barrier_angle_deg
+	if dt > 0.0:
+		_term_barrier_angle_deg = move_toward(_term_barrier_angle_deg, term_target_deg, term_rate * dt)
+
+	if force_update or not is_equal_approx(term_prev_deg, _term_barrier_angle_deg):
+		if _barriers_mm != null and _barriers_mm.multimesh != null and _barriers_mm.multimesh.instance_count >= 4:
+			var rad_t := deg_to_rad(_term_barrier_angle_deg)
+			var b_tl := Basis(Vector3.BACK, rad_t) * _term_barrier_scale_basis
+			var xf_tl := Transform3D(b_tl, Vector3(TERM_GATE_CENTER.x - TERM_BARRIER_HALF_SPAN, BARRIER_PIVOT_Y, TERM_BARRIER_PIVOT_Z))
+			var b_tr := Basis(Vector3.UP, PI) * Basis(Vector3.BACK, rad_t) * _term_barrier_scale_basis
+			var xf_tr := Transform3D(b_tr, Vector3(TERM_GATE_CENTER.x + TERM_BARRIER_HALF_SPAN, BARRIER_PIVOT_Y, TERM_BARRIER_PIVOT_Z))
+			_barriers_mm.multimesh.set_instance_transform(2, xf_tl)
+			_barriers_mm.multimesh.set_instance_transform(3, xf_tr)
+
+	var term_led_open := term_want_open or (_term_barrier_angle_deg > 30.0)
+	if _m_term_gate_led != null and (force_update or term_led_open != _term_gate_led_was_open):
+		_term_gate_led_was_open = term_led_open
+		_apply_gate_led_state(_m_term_gate_led, term_led_open)
 
 
 func _is_uav01_patrol_hour(hour: float) -> bool:
@@ -1228,13 +1300,20 @@ func _init_custom_materials() -> void:
 	_m_vc_uav.roughness = 0.34
 	_m_vc_uav.metallic = 0.22
 
-	# 6. Emissive Gate Status Signal Lamp (Green = Open, Red = Closed; 0 dynamic lights!)
+	# 6. Emissive Gate Status Signal Lamps (Green = Open, Red = Closed; 0 dynamic lights!)
 	_m_gate_led = StandardMaterial3D.new()
 	_m_gate_led.albedo_color = Color(0.96, 0.16, 0.12)
 	_m_gate_led.emission_enabled = true
 	_m_gate_led.emission = Color(1.0, 0.14, 0.10)
 	_m_gate_led.emission_energy_multiplier = 2.8
 	_m_gate_led.roughness = 0.22
+
+	_m_term_gate_led = StandardMaterial3D.new()
+	_m_term_gate_led.albedo_color = Color(0.96, 0.16, 0.12)
+	_m_term_gate_led.emission_enabled = true
+	_m_term_gate_led.emission = Color(1.0, 0.14, 0.10)
+	_m_term_gate_led.emission_energy_multiplier = 2.8
+	_m_term_gate_led.roughness = 0.22
 
 	# 7. Single-DC unshaded HDR shader for UAV-01 wingtip nav lights (red port, green starboard) & pulsing white tail strobe
 	var nav_sh := Shader.new()
@@ -1286,8 +1365,10 @@ func _build_security_perimeter_fence() -> void:
 		{"a": Vector2(-164.0, -263.5), "b": Vector2(-164.0, -254.0), "low": false, "out": Vector2(-1.0, 0.0)},
 		# South-West segment: z = -254.0, x in [-164.0, +16.95] (seals old [-6,+6] opening behind AircraftHangar & joins West Gate pillar!)
 		{"a": Vector2(-164.0, -254.0), "b": Vector2(16.95, -254.0), "low": false, "out": Vector2(0.0, 1.0)},
-		# South-East segment A: z = -254.0, x in [+31.05, +120.4] (stops at West jamb of 3.2m Heli Crew opening)
-		{"a": Vector2(31.05, -254.0), "b": Vector2(120.4, -254.0), "low": false, "out": Vector2(0.0, 1.0)},
+		# South-East segment A1: z = -254.0, x in [+31.05, +71.05] (joins West pillar of 8.0m Passenger Terminal Gate X[+72..+80]!)
+		{"a": Vector2(31.05, -254.0), "b": Vector2(71.05, -254.0), "low": false, "out": Vector2(0.0, 1.0)},
+		# South-East segment A2: z = -254.0, x in [+80.95, +120.4] (resumes at East pillar of Passenger Gate -> West jamb of Heli Crew opening)
+		{"a": Vector2(80.95, -254.0), "b": Vector2(120.4, -254.0), "low": false, "out": Vector2(0.0, 1.0)},
 		# South-East segment B: z = -253.60, x in [+123.6, +180.5] (shifted 0.40m South for >=0.45m clearance from HelipadH!)
 		{"a": Vector2(123.6, -253.60), "b": Vector2(180.5, -253.60), "low": false, "out": Vector2(0.0, 1.0)},
 	]
@@ -1504,7 +1585,7 @@ func _build_main_gate_and_guardhouse(st_details: SurfaceTool) -> void:
 	gate_label.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(gate_label)
 
-	# ---- B. 2 Automated Red-White Barrier Arms (4.80m each, 1 MultiMeshInstance3D = 1 DC!) ----
+	# ---- B. 4 Automated Red-White Barrier Arms (Main Gate 0..1 + Passenger Gate 2..3 in 1 MultiMesh = 1 DC!) ----
 	_left_barrier_pivot = Node3D.new()
 	_left_barrier_pivot.name = "LeftBarrierPivot"
 	_left_barrier_pivot.position = Vector3(gx - BARRIER_HALF_SPAN, BARRIER_PIVOT_Y, BARRIER_PIVOT_Z)
@@ -1519,8 +1600,11 @@ func _build_main_gate_and_guardhouse(st_details: SurfaceTool) -> void:
 	var barrier_xforms: Array[Transform3D] = [
 		Transform3D(Basis.IDENTITY, Vector3(gx - BARRIER_HALF_SPAN, BARRIER_PIVOT_Y, BARRIER_PIVOT_Z)),
 		Transform3D(Basis(Vector3.UP, PI), Vector3(gx + BARRIER_HALF_SPAN, BARRIER_PIVOT_Y, BARRIER_PIVOT_Z)),
+		Transform3D(_term_barrier_scale_basis, Vector3(TERM_GATE_CENTER.x - TERM_BARRIER_HALF_SPAN, BARRIER_PIVOT_Y, TERM_BARRIER_PIVOT_Z)),
+		Transform3D(Basis(Vector3.UP, PI) * _term_barrier_scale_basis, Vector3(TERM_GATE_CENTER.x + TERM_BARRIER_HALF_SPAN, BARRIER_PIVOT_Y, TERM_BARRIER_PIVOT_Z)),
 	]
 	_barriers_mm = WorldBuilderUtils.create_multimesh(self, "GateBarriersMultiMesh", barrier_mesh, barrier_xforms, false, 0.0)
+	_barriers_mm.custom_aabb = AABB(Vector3(16.0, 2.0, -257.0), Vector3(68.0, 8.0, 4.0))
 
 	# Emissive Gate Status Signal Dome on East control box (1 DC, 0 dynamic lights!)
 	var led_sm := SphereMesh.new()
@@ -1564,6 +1648,87 @@ func _build_main_gate_and_guardhouse(st_details: SurfaceTool) -> void:
 		var ly := 0.06 - float(li) * 0.11
 		var lw := 1.12 if li % 2 == 0 else 0.96
 		_st_box(st_details, brd + Vector3(-0.04, ly, 0.038), Vector3(lw, 0.035, 0.015), c_steel_dark)
+
+
+# ==============================================================================
+# 2B. CIVIL-MILITARY PASSENGER TERMINAL GATE (x in [+72.0, +80.0], z = -254.0)
+#     Pillars at X=71.5 & X=80.5 batched into _buildings_root (+0 DC), gantry
+#     signboard "CỔNG NHÀ GA HÀNG KHÔNG", and dual auto barrier arms in _barriers_mm!
+# ==============================================================================
+
+func _build_terminal_passenger_gate(st_details: SurfaceTool) -> void:
+	var tx := TERM_GATE_CENTER.x
+	var m_cream := WorldBuilderUtils.get_mat("stucco_cream")
+	var c_stone := Color(0.68, 0.70, 0.72)
+	var c_stone_dark := Color(0.46, 0.49, 0.52)
+	var c_navy := Color(0.11, 0.24, 0.42)
+	var c_crimson := Color(0.74, 0.11, 0.10)
+	var c_gold := Color(0.92, 0.76, 0.20)
+	var c_steel_dark := Color(0.24, 0.28, 0.32)
+
+	# 2 Sleek Gate Pillars flanking X=71.5 & X=80.5 (strictly outside X[+72.0 .. +80.0]!)
+	for sx: float in [-1.0, 1.0]:
+		var px := tx + sx * 4.50 # 71.50 & 80.50
+		# Concrete stucco shaft batched into _buildings_root (+0 DC)
+		WorldBuilderUtils.add_box(_buildings_root, Vector3(px, GROUND_Y + 2.75, -254.0), Vector3(0.86, 5.50, 0.96), m_cream, false, true)
+		# Collider width 0.92m -> X[71.04..71.96] & X[80.04..80.96] -> 8.08m clear passable opening!
+		_add_combined_box_collider(Vector3(px, GROUND_Y + 2.75, -254.0), Vector3(0.92, 5.50, 1.00), 0.0)
+		# Architectural stone plinth, aviation navy vertical accent band & stepped capital (folded into st_details -> +0 DC)
+		_st_box(st_details, Vector3(px, GROUND_Y + 0.48, -254.0), Vector3(0.98, 0.96, 1.14), c_stone)
+		_st_box(st_details, Vector3(px, GROUND_Y + 1.00, -254.0), Vector3(1.02, 0.10, 1.18), c_stone_dark)
+		_st_box(st_details, Vector3(px, GROUND_Y + 2.90, -253.50), Vector3(0.22, 3.30, 0.04), c_navy)
+		_st_box(st_details, Vector3(px, GROUND_Y + 4.82, -254.0), Vector3(1.00, 0.20, 1.16), c_stone)
+		_st_box(st_details, Vector3(px, GROUND_Y + 5.62, -254.0), Vector3(1.08, 0.20, 1.24), c_gold)
+
+		# Barrier stanchion box tucked 1.15m North of gantry at X=71.72 & X=80.28 (outside X[72..80]!)
+		var bx := tx + sx * 4.28
+		_st_box(st_details, Vector3(bx, GROUND_Y + 0.60, TERM_BARRIER_PIVOT_Z), Vector3(0.30, 1.20, 0.40), c_steel_dark)
+		_st_box(st_details, Vector3(bx, GROUND_Y + 1.22, TERM_BARRIER_PIVOT_Z), Vector3(0.34, 0.08, 0.44), c_gold)
+		_st_box(st_details, Vector3(bx, GROUND_Y + 0.34, TERM_BARRIER_PIVOT_Z + 0.21), Vector3(0.26, 0.24, 0.03), Color(0.92, 0.74, 0.14))
+
+	# Overhead Aviation Navy & Gold Gantry Lintel (bottom clearance = 4.88m, top = 5.74m)
+	_st_box(st_details, Vector3(tx, GROUND_Y + 5.31, -254.0), Vector3(10.40, 0.86, 0.78), c_navy)
+	_st_box(st_details, Vector3(tx, GROUND_Y + 5.76, -254.0), Vector3(10.64, 0.12, 0.92), c_gold)
+	_st_box(st_details, Vector3(tx, GROUND_Y + 4.86, -254.0), Vector3(10.64, 0.12, 0.90), c_gold)
+	_st_box(st_details, Vector3(tx, GROUND_Y + 4.96, -253.60), Vector3(9.80, 0.08, 0.04), c_crimson)
+	# Central crest emblem atop gantry
+	_st_box(st_details, Vector3(tx, GROUND_Y + 6.00, -254.0), Vector3(1.80, 0.38, 0.46), c_crimson)
+	_st_box(st_details, Vector3(tx, GROUND_Y + 6.21, -254.0), Vector3(1.94, 0.07, 0.54), c_gold)
+	_st_star5(st_details, Vector3(tx, GROUND_Y + 6.00, -253.75), 0.15, 0.06, Vector3.BACK, c_gold)
+
+	# Crisp Overhead Signboard Text facing South toward Terminal Forecourt (1 DC, cast_shadow OFF, vis 220m, 0 dynamic lights!)
+	var term_label := Label3D.new()
+	term_label.name = "TerminalGateSignLabel"
+	term_label.text = "CỔNG NHÀ GA HÀNG KHÔNG"
+	term_label.position = Vector3(tx, GROUND_Y + 5.33, -253.58)
+	term_label.font_size = 56
+	term_label.pixel_size = 0.0076
+	term_label.outline_size = 0
+	term_label.modulate = Color(1.0, 0.92, 0.38)
+	term_label.shaded = false
+	term_label.double_sided = false
+	term_label.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	term_label.visibility_range_end = 220.0
+	term_label.visibility_range_end_margin = 20.0
+	term_label.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+	add_child(term_label)
+
+	# Emissive Gate Status Signal Dome on East control box (0 dynamic lights!)
+	var led_sm := SphereMesh.new()
+	led_sm.radius = 0.11
+	led_sm.height = 0.22
+	led_sm.radial_segments = 10
+	led_sm.rings = 5
+	led_sm.material = _m_term_gate_led
+	var led_mi := MeshInstance3D.new()
+	led_mi.name = "TerminalGateSignalLED"
+	led_mi.mesh = led_sm
+	led_mi.position = Vector3(tx + 4.28, GROUND_Y + 1.38, TERM_BARRIER_PIVOT_Z + 0.10)
+	led_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	led_mi.visibility_range_end = 180.0
+	led_mi.visibility_range_end_margin = 18.0
+	led_mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+	add_child(led_mi)
 
 
 # ==============================================================================

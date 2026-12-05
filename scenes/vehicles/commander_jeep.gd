@@ -119,6 +119,11 @@ const ROAD_GRAPH_NODES: Array[Vector3] = [
 	Vector3(139.5, 2.48, -175.5),  # 27: East Spine Bypass SE (South of Pagoda)
 	Vector3(139.5, 2.48, -196.0),  # 28: East Spine Bypass NE (East of Pagoda)
 	Vector3(145.0, 2.48, -196.0),  # 29: Brigade 147 West Gate Approach
+	Vector3( 24.0, 2.52, -226.0),  # 30: Plaza North / Air Terminal Turnoff
+	Vector3( 44.0, 2.52, -227.5),  # 31: Plaza NE North Corridor (clears lamps & pots)
+	Vector3( 76.0, 2.48, -229.0),  # 32: Air Terminal Forecourt South Entry (Kamaz North corridor)
+	Vector3( 76.0, 2.52, -240.0),  # 33: Air Terminal Forecourt Drop-Off (Plot P6)
+	Vector3( 76.0, 2.52, -258.0),  # 34: Air Terminal Passenger Gate Approach (through X[72..80], Z=-254)
 ]
 
 const ROAD_GRAPH_EDGES: Array[Array] = [
@@ -131,7 +136,9 @@ const ROAD_GRAPH_EDGES: Array[Array] = [
 	# Main E-W Asphalt Spine (Plaza -> Market -> Town -> Clinic -> Fishing Lock)
 	[8, 9], [9, 10], [10, 11], [11, 12], [12, 13], [13, 14], [14, 15],
 	# Airfield & UAV Battalion Branch (via Airfield Gate 24,-254)
-	[9, 21], [21, 22], [22, 23], [23, 24],
+	[9, 30], [30, 21], [21, 22], [22, 23], [23, 24],
+	# Air Terminal Landside Forecourt & Passenger Gate Branch (clears Plaza North lamps/curbs & ARFF!)
+	[30, 31], [8, 31], [31, 32], [32, 33], [33, 34],
 	# East Brigade 147 South Bypass (clears Lighthouse & Pagoda cleanly!)
 	[8, 25], [25, 26], [26, 27], [27, 28], [28, 29],
 ]
@@ -392,8 +399,17 @@ func _is_on_paved_surface(px: float, pz: float) -> bool:
 	# 1. Central Parade Plaza
 	if px >= -58.0 and px <= 58.0 and pz >= -233.0 and pz <= -107.0:
 		return true
-	# 2. Airfield Runway, Apron, UAV Battalion Complex & Jogging Track perimeter + N-S connector
+	# 2. Airfield Runway, Apron, East Heavy Apron, UAV Battalion Complex & Jogging Track perimeter + N-S connectors
 	if px >= -190.0 and px <= 190.0 and pz >= -358.0 and pz <= -246.0:
+		return true
+	if px >= 60.0 and px <= 172.0 and pz >= -311.0 and pz <= -280.0:
+		return true
+	if px >= 17.0 and px <= 31.0 and pz >= -255.5 and pz <= -231.5:
+		return true
+	# 2B. Air Terminal Landside Forecourt (Plot P6) & Passenger Gate Drop-Off Connector
+	if px >= 64.0 and px <= 88.0 and pz >= -246.0 and pz <= -234.0:
+		return true
+	if px >= 72.0 and px <= 80.0 and pz >= -260.0 and pz <= -246.0:
 		return true
 	if px >= -11.0 and px <= 11.0 and pz >= -256.0 and pz <= -231.0:
 		return true

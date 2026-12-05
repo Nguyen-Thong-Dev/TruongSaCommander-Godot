@@ -5,7 +5,8 @@ class_name IslandTraffic
 ## Runs 3 sleek military vehicles along closed Path3D + PathFollow3D road loops:
 ##   1. Kamaz 6x6 Cargo Truck: Naval Pier causeway <-> Plaza South <-> Logistics Warehouse
 ##      <-> Marine Base West Gate <-> Town Boulevard (E-W Spine + N-S Ave + Coastal Promenade).
-##   2. Airfield Fuel Tanker Truck: CASA-212 Apron Stand <-> Hangar Perimeter <-> Refueling Taxiway.
+##   2. Airfield Fuel Tanker Truck: Jet-A1 Fuel Farm (-146,-286) <-> North Apron Corridor
+##      <-> Stand 1 (+90,-281) & Stand 2 Shelter West (+120,-284..-292) <-> CASA-212 <-> South Service Road.
 ##   3. BTR-60PB 8x8 Armored Vehicle: Marine Base 147 Eastern perimeter loop (4 steerable front wheels, 8 spinning).
 ## Zero dynamic lights (additive volumetric night cones + emissive brake/beacon lenses).
 ## Smart yield braking for players, NPCs, and CommanderJeep within <10m ahead along forward vector.
@@ -39,6 +40,13 @@ func _ready() -> void:
 	_refresh_yield_targets()
 	call_deferred("_refresh_yield_targets")
 	_update_night_lights(true)
+
+
+func _exit_tree() -> void:
+	_vehicles.clear()
+	_yield_targets.clear()
+	_shared_beam_mat = null
+	_game_state = null
 
 
 func _build_shared_volumetric_beam_material() -> void:
@@ -118,19 +126,45 @@ func _spawn_kamaz_6x6() -> void:
 
 
 func _spawn_airfield_fuel_truck() -> void:
-	# Clean apron loop servicing CASA-212 stand (16,-294; footprint x[5,27] z[-304,-284]),
-	# Hangar (-14,-278), ATC (46,-274), and South Airfield Service Road (z=-261) — 0 overlaps!
+	# V6.2.1 Expanded Airfield Refueling Loop (OBB-verified >=2.5m clearance from ALL buildings & GSE!):
+	# Jet-A1 Fuel Farm East Loading Bay (-146,-286, 3.0s stop) -> North Apron Corridor (Z=-307.2)
+	# -> Stand 1 (+90,2.585,-281) -> Stand 2 Shelter West Apron (+120.2,-284..-292) turnaround
+	# -> Return West along Z=-281.0 (clearing Air Terminal -275, BaggageTrain -277, Stairs/Loader -285)
+	# -> North of ATC (-284) -> CASA-212 Apron Stand (+20,-278.5) -> South Service Road (Z=-261.5)
+	# -> Mid-Apron Corridor (Z=-285.5) -> Jet-A1 Loading Bay!
 	var pts: Array[Vector3] = [
-		Vector3( 20.0, 2.52, -280.0), # CASA-212 Refueling Apron Stand (pauses briefly)
-		Vector3( 35.0, 2.55, -281.0),
-		Vector3( 36.0, 2.57, -296.0),
-		Vector3( 33.0, 2.57, -308.0), # North Refueling Service Lane (6m S of Runway edge)
-		Vector3(-14.0, 2.57, -308.0), # Facing Hangar North Opening
-		Vector3(-36.0, 2.57, -306.0), # West Refueling Pad
-		Vector3(-36.0, 2.52, -278.0),
-		Vector3(-32.0, 2.52, -261.0), # South Airfield Service Road
-		Vector3( 14.0, 2.52, -261.0),
-		Vector3( 20.0, 2.52, -271.0),
+		Vector3(-146.0, 2.52,  -286.0), # 0: Jet-A1 Fuel Farm East loading bay (3.0s refuel stop!)
+		Vector3(-146.0, 2.52,  -302.5), # 1: Straight North along Jet-A1 lane (East of gantry X=-150.1)
+		Vector3(-141.5, 2.52,  -307.2), # 2: Smooth NW turn onto North Apron Service Corridor
+		Vector3(-100.0, 2.52,  -307.2), # 3: North corridor clearing UAV-02..04 pads (-300) & Runway lights (-312.8)
+		Vector3( -36.0, 2.52,  -307.2), # 4: North corridor West of Hangar & South of West Stop Bar (-311.25)
+		Vector3(  20.0, 2.52,  -307.2), # 5: North of CASA-212 Stand (-304)
+		Vector3(  51.0, 2.57,  -306.6), # 6: East Taxiway apron entry (South of East Stop Bar -311.25)
+		Vector3(  59.5, 2.57,  -296.0), # 7: Sweep South between ATC (51.7) & Stand 1 (73.0), clearing Windsock (66,-310.5)
+		Vector3(  63.0, 2.585, -281.0), # 8: Enter East Heavy Apron Service Corridor (Z=-281.0)
+		Vector3(  90.0, 2.585, -281.0), # 9: Stand 1 Refueling Pass
+		Vector3( 114.5, 2.585, -281.0), # 10: Clear Stand 1 SE & BaggageTrain (X[96.7..105], Z[-277..-275.4])
+		Vector3( 120.2, 2.585, -284.2), # 11: Stand 2 Refueling Pass (5.8m West of Stand 2 Shelter wall X=126)
+		Vector3( 120.2, 2.585, -292.0), # 12: Stand 2 Shelter West Apron
+		Vector3( 116.5, 2.585, -295.8), # 13: Wide turnaround apex midway between Stand 1 (107) & Stand 2 (126)
+		Vector3( 113.0, 2.585, -292.0), # 14: Turnaround West leg (clears Stand 1 Cargo Loader X<=107.2)
+		Vector3( 112.8, 2.585, -283.5), # 15: Smooth exit out of Stand 2 turnaround
+		Vector3( 108.5, 2.585, -281.0), # 16: Rejoin Z=-281.0 corridor before BaggageTrain
+		Vector3(  90.0, 2.585, -281.0), # 17: Return West along Z=-281.0 (4m clear of BaggageTrain & Stairs/Loader)
+		Vector3(  61.5, 2.585, -281.2), # 18: Clear Air Terminal North facade (Z=-275.0)
+		Vector3(  53.0, 2.585, -284.0), # 19: Clear ATC Tower North wall (Z=-279.7) by 4.3m
+		Vector3(  36.0, 2.585, -283.5), # 20: Open corridor between CASA-212 (27) & ATC (40.3)
+		Vector3(  31.5, 2.52,  -278.5), # 21: Smooth turn West South of CASA-212 (-284)
+		Vector3(  20.0, 2.52,  -278.5), # 22: CASA-212 Refueling Apron Stand
+		Vector3(  16.5, 2.52,  -273.0), # 23: Turn South clearing CASA-212 & Guardhouse (31)
+		Vector3(  16.5, 2.52,  -261.5), # 24: South Service Road West of Main Gate barriers (-255.2)
+		Vector3( -35.8, 2.52,  -261.5), # 25: South of Hangar (-266) & East of GSE Park P4a (-42)
+		Vector3( -37.2, 2.52,  -266.0), # 26: Turn North centered between GSE Park P4a (-42) & Hangar (-29.8)
+		Vector3( -37.2, 2.585, -285.5), # 27: Mid-apron corridor entry
+		Vector3(-100.0, 2.52,  -285.5), # 28: Mid-apron corridor between UAV Hangar (-279.4) & Parked UAVs (-292)
+		Vector3(-138.0, 2.52,  -284.5), # 29: Approach Jet-A1 East loading lane
+		Vector3(-144.8, 2.52,  -282.5), # 30: Wide arc clearing Jet-A1 gantry (-150.1) & UAV Barracks (-276.5)
+		Vector3(-146.0, 2.52,  -284.5), # 31: Aligned straight North into Jet-A1 loading bay (-146, -286)
 	]
 	_create_autonomous_vehicle({
 		"name": "AirfieldFuelTanker",
@@ -150,9 +184,9 @@ func _spawn_airfield_fuel_truck() -> void:
 		"fallback_color": Color(0.88, 0.68, 0.12),
 		"fallback_wheel_z": [-2.30, 0.90, 2.20],
 		"fallback_wheel_x": 1.04,
-		"start_ratio": 0.32,
+		"start_ratio": 0.24,
 		"pause_point_idx": 0,
-		"pause_duration": 3.5,
+		"pause_duration": 3.0,
 		"has_amber_beacon": true,
 	})
 
@@ -617,7 +651,8 @@ func _process(delta: float) -> void:
 		if pause_timer > 0.0:
 			pause_timer = maxf(pause_timer - delta, 0.0)
 		elif pause_prog >= 0.0 and pause_cooldown <= 0.0:
-			var dist_to_stop := absf(pf.progress - pause_prog)
+			var raw_stop_d := absf(pf.progress - pause_prog)
+			var dist_to_stop := minf(raw_stop_d, path_len - raw_stop_d)
 			if dist_to_stop < 1.2:
 				pause_timer = float(v["pause_duration"])
 				pause_cooldown = 28.0

@@ -100,7 +100,8 @@ const AVENUE_DOORWAYS_2D: Array[Vector2] = [
 	Vector2(-146.0, -264.0),  Vector2(-146.0, -261.8),
 	# Non-interior landmark entrances & military gates
 	Vector2(  86.0, -187.0),  Vector2( 105.0, -192.0),
-	Vector2( 149.4, -192.0),  Vector2(  24.0, -254.0), Vector2(122.0, -254.0),
+	Vector2( 149.4, -192.0),  Vector2(  24.0, -254.0),
+	Vector2(  76.0, -254.0),  Vector2(  76.0, -258.5), Vector2(122.0, -254.0),
 ]
 
 const CONTACT_SHADOW_BENCHES: Array[Array] = [
@@ -928,6 +929,11 @@ func _is_clear_for_tree(wx: float, wz: float) -> bool:
 	# Keep relocated Airfield Main Gate approach avenue (center x=+24, z in [-256, -229]) clear of trees!
 	if wx >= 14.5 and wx <= 33.5 and wz >= -256.0 and wz <= -229.0:
 		return false
+	# Keep Air Terminal Landside Forecourt (Plot P6: X[+62..+90], Z[-247..-233]) & Passenger Gate walkway clear of trees!
+	if wx >= 62.0 and wx <= 90.0 and wz >= -247.0 and wz <= -233.0:
+		return false
+	if wx >= 71.0 and wx <= 81.0 and wz >= -255.0 and wz <= -246.0:
+		return false
 	# Keep main E-W avenue z in [-202, -190], East Bypass Road, Chief's House walkway & Town lanes clear
 	if absf(wz - (-196.0)) < 6.5 and wx > -230.0 and wx < 155.0:
 		return false
@@ -1033,8 +1039,12 @@ func _is_clear_for_grass(wx: float, wz: float) -> bool:
 	# Walkway to Commander Residence (x in [57, 107], z in [-128, -121])
 	if wx >= 56.5 and wx <= 108.5 and wz >= -129.0 and wz <= -120.0:
 		return false
-	# Plaza-to-Airfield N-S connector (relocated to center x=+24.0!) & Harbor Causeway entries
+	# Plaza-to-Airfield N-S connector (relocated to center x=+24.0!) & Air Terminal Landside Forecourt + Passenger Gate walkway
 	if wx >= 16.5 and wx <= 31.5 and wz >= -255.5 and wz <= -231.5:
+		return false
+	if wx >= 62.0 and wx <= 90.0 and wz >= -247.0 and wz <= -233.0:
+		return false
+	if wx >= 71.0 and wx <= 81.0 and wz >= -255.0 and wz <= -246.0:
 		return false
 	if wx >= 5.0 and wx <= 23.0 and wz >= -110.0:
 		return false
@@ -1421,7 +1431,7 @@ func _build_coconut_palms() -> void:
 		Vector2(86.0, -148.0), Vector2(112.0, -152.0), Vector2(126.0, -152.0),
 		Vector2(-132.0, -188.0), Vector2(-161.2, -228.0), Vector2(-188.0, -234.0),
 		Vector2(-238.0, -222.0), Vector2(-218.0, -236.0), Vector2(-78.0, -234.0),
-		Vector2(66.0, -234.0), Vector2(96.0, -234.0),
+		Vector2(96.0, -234.0),
 	]
 
 	var gy := OceanPhysics.ISLAND_GROUND_Y
@@ -1624,7 +1634,6 @@ func _append_roadside_avenue_trees() -> void:
 		[ -40.0, -245.5, "bang_vuong", 0.90, 1.08],
 		[  -5.5, -245.5, "coconut",    0.94, 1.14],
 		[  45.0, -245.5, "bang_vuong", 0.90, 1.08],
-		[  68.0, -245.5, "coconut",    0.94, 1.14],
 		[  96.0, -245.5, "bang_vuong", 0.90, 1.08],
 		[ 124.0, -245.5, "coconut",    0.94, 1.14],
 	]
