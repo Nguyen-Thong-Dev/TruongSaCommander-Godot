@@ -22,6 +22,7 @@ uniform float u_day_factor : hint_range(0.0, 1.0) = 0.85;
 uniform float u_storm_factor : hint_range(0.0, 1.0) = 0.0;
 uniform float u_rain_factor : hint_range(0.0, 1.0) = 0.0;
 uniform float u_wind_strength : hint_range(0.0, 2.5) = 0.35;
+uniform vec2 u_wind_dir = vec2(0.891, 0.454);
 
 // Kelvin V-wake vessel telemetry (SSN-189 & auxiliary craft)
 uniform vec2 u_sub_pos = vec2(68.0, 18.0);
@@ -234,8 +235,11 @@ void fragment() {
 	mat2 nrot1 = mat2(vec2(0.80, -0.60), vec2(0.60, 0.80));
 	mat2 nrot2 = mat2(vec2(0.588, 0.809), vec2(-0.809, 0.588));
 	float wind_spd_mul = 0.85 + u_wind_strength * 0.55;
+	vec2 w_dir = (dot(u_wind_dir, u_wind_dir) > 1e-4) ? normalize(u_wind_dir) : vec2(0.891, 0.454);
+	vec2 w_perp = vec2(-w_dir.y, w_dir.x);
+	vec2 nuv1_dir = normalize(mix(vec2(0.891, 0.454), w_dir, 0.60));
 
-	vec2 nuv1 = v_world_pos.xz * 0.019 + vec2(u_time * 0.015, u_time * 0.009) * wind_spd_mul;
+	vec2 nuv1 = v_world_pos.xz * 0.019 - nuv1_dir * (u_time * 0.0175 * wind_spd_mul);
 	vec2 nuv2 = (nrot1 * v_world_pos.xz) * 0.052 + vec2(-u_time * 0.021, u_time * 0.026) * wind_spd_mul;
 	vec2 nuv3 = (nrot2 * v_world_pos.xz) * 0.138 + vec2(u_time * 0.031, -u_time * 0.025) * wind_spd_mul;
 
@@ -362,8 +366,6 @@ void fragment() {
 		float langmuir_enable = max(smoothstep(0.30, 0.90, u_storm_factor), smoothstep(1.35, 2.85, u_wave_height));
 		float langmuir_foam = 0.0;
 		if (langmuir_enable > 0.01) {
-			vec2 w_dir = vec2(0.891, 0.454);
-			vec2 w_perp = vec2(-0.454, 0.891);
 			float along = dot(v_world_pos.xz, w_dir);
 			float across = dot(v_world_pos.xz, w_perp);
 			float meander = sin(along * 0.018 + u_time * 0.25) * 1.8;

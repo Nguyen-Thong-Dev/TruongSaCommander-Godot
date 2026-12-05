@@ -307,6 +307,9 @@ func reset_session_for_new_game() -> void:
 	active_buff = ""
 	buff_timer = 0.0
 	radar_long_scan_timer = 0.0
+	aux_pos = Vector2(106.0, -17.6)
+	aux_dir = Vector2(0.7, -0.7).normalized()
+	aux_speed = 0.0
 	clear_gps_pin()
 	inventory = {
 		"seafood": 6,

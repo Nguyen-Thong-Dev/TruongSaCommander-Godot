@@ -683,6 +683,7 @@ func update_telemetry(tel: Dictionary) -> void:
 	var onboard_prompt := str(tel.get("onboard_prompt", ""))
 	var rudder_norm := float(tel.get("rudder", 0.0))
 	var heel_deg := float(tel.get("heel_deg", 0.0))
+	var drift_deg := float(tel.get("drift_deg", 0.0))
 	var thr_val := float(tel.get("throttle", 0.0))
 	var wpos_v: Variant = tel.get("world_pos", Vector2(236.5, 58.0))
 	var wpos2: Vector2 = wpos_v as Vector2 if wpos_v is Vector2 else Vector2(236.5, 58.0)
@@ -719,7 +720,7 @@ func update_telemetry(tel: Dictionary) -> void:
 
 	if _rudder_helm != null:
 		_rudder_helm.visible = show_helm_ctrls
-		_rudder_helm.set_actual_rudder(rudder_norm, heel_deg)
+		_rudder_helm.set_actual_rudder(rudder_norm, heel_deg, drift_deg)
 
 	if _right_stack != null:
 		_right_stack.visible = not in_cic

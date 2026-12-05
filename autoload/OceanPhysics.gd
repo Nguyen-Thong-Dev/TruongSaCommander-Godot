@@ -32,9 +32,14 @@ var _w_nz: PackedFloat32Array = PackedFloat32Array()
 
 ## Monotonic ocean simulation clock shared between CPU physics & GPU shader uniform u_time
 var ocean_time: float = 0.0
+## Live prevailing ocean wind direction on XZ plane (always unit length; defaults along primary swell)
+var wind_dir: Vector2 = Vector2(0.891, 0.454)
+var _base_wind_angle: float = 0.471299
 
 
 func _ready() -> void:
+	_base_wind_angle = atan2(0.454, 0.891)
+	wind_dir = Vector2(cos(_base_wind_angle), sin(_base_wind_angle))
 	_w_k.resize(6)
 	_w_c.resize(6)
 	_w_nx.resize(6)
@@ -50,6 +55,17 @@ func _ready() -> void:
 
 func _process(delta: float) -> void:
 	ocean_time += delta
+	# Slow realistic tropical ocean wind veer around primary swell axis (zero allocations)
+	var gust_amp := 0.075 + clampf(GameState.wind_strength, 0.0, 2.5) * 0.025
+	var storm_veer := clampf(GameState.storm_factor, 0.0, 1.0) * 0.18
+	var veer := (
+		sin(ocean_time * 0.0020) * gust_amp
+		+ sin(ocean_time * 0.00083) * (gust_amp * 0.45)
+		+ storm_veer * sin(ocean_time * 0.0031)
+	)
+	var ang := _base_wind_angle + veer
+	wind_dir.x = cos(ang)
+	wind_dir.y = sin(ang)
 
 
 ## Exact superellipse coastline radius for Dao Truong Sa Lon (rx=304m, rz=162..184m, p=2.45)
@@ -241,6 +257,53 @@ func sample_wave_normal(x: float, z: float, time_sec: float = -1.0) -> Vector3:
 		bz -= nz * nz * (q * wa * sin_f)
 
 	return Vector3(bx, by, bz).cross(Vector3(tx, ty, tz)).normalized()
+
+
+## Evaluates 6-wave Gerstner sea-surface horizontal orbital velocity + Stokes/wind drift
+## and surface slopes (dy/dx, dy/dz) at world (x, z, time) with zero heap allocations.
+## Returns Vector4(orb_vx, orb_vz, slope_x, slope_z).
+func sample_wave_orbital_and_slope(x: float, z: float, time_sec: float = -1.0) -> Vector4:
+	var t := ocean_time if time_sec < 0.0 else time_sec
+	var calm := get_ocean_calm_factor(x, z)
+	var wind_drift := GameState.wind_strength * 0.65 * calm
+	var orb_vx := wind_dir.x * wind_drift
+	var orb_vz := wind_dir.y * wind_drift
+
+	var h_scale := GameState.wave_height * calm
+	if h_scale <= 0.0001:
+		return Vector4(orb_vx, orb_vz, 0.0, 0.0)
+
+	var storm_gain := clampf(h_scale / 1.9, 0.20, 1.35)
+	var q_compress := _compute_trochoidal_q_compress(h_scale)
+	var slope_x := 0.0
+	var slope_z := 0.0
+
+	for i in range(6):
+		var k := _w_k[i]
+		var c := _w_c[i]
+		var nx := _w_nx[i]
+		var nz := _w_nz[i]
+		var a := h_scale * W_RATIO[i]
+		var wa := k * a
+		var q := minf((W_STEEP[i] * storm_gain) / maxf(wa, 1e-4), 2.8) * q_compress
+		var f := k * (nx * x + nz * z - c * t)
+		var sin_f := sin(f)
+		var cos_f := cos(f)
+
+		var orb_mag := (q * wa * sin_f + wa * wa * 0.5) * c
+		orb_vx += nx * orb_mag
+		orb_vz += nz * orb_mag
+
+		var slope_mag := wa * cos_f
+		slope_x += nx * slope_mag
+		slope_z += nz * slope_mag
+
+	return Vector4(
+		orb_vx,
+		orb_vz,
+		clampf(slope_x, -0.65, 0.65),
+		clampf(slope_z, -0.65, 0.65)
+	)
 
 
 ## 4-point vessel buoyancy sampler: evaluates Bow, Stern, Port, Starboard wave heights with zero heap allocations.

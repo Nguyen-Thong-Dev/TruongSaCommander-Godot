@@ -603,6 +603,7 @@ class RudderHelmControl extends Control:
 	var rudder_target: float = 0.0    # Commanded helm in [-1.0 (Port -35 deg) .. +1.0 (Stbd +35 deg)]
 	var rudder_actual: float = 0.0    # Live smoothed vessel rudder for feedback bar
 	var heel_deg: float = 0.0
+	var drift_deg: float = 0.0
 	var max_rudder_deg: float = 35.0
 	var accent_color: Color = Color(0.34, 0.92, 1.0)
 
@@ -612,6 +613,7 @@ class RudderHelmControl extends Control:
 	var _last_emitted: float = 0.0
 	var _last_drawn_actual: float = -999.0
 	var _last_drawn_heel: float = -999.0
+	var _last_drawn_drift: float = -999.0
 
 	func _init() -> void:
 		custom_minimum_size = Vector2(240.0, 102.0)
@@ -633,14 +635,18 @@ class RudderHelmControl extends Control:
 			_last_emitted = 0.0
 		queue_redraw()
 
-	func set_actual_rudder(actual_norm: float, live_heel_deg: float = 0.0) -> void:
+	func set_actual_rudder(actual_norm: float, live_heel_deg: float = 0.0, live_drift_deg: float = 0.0) -> void:
 		var cr := clampf(actual_norm, -1.0, 1.0)
 		var ch := clampf(live_heel_deg, -25.0, 25.0)
-		if absf(cr - _last_drawn_actual) >= 0.01 or absf(ch - _last_drawn_heel) >= 0.10:
+		var cd := clampf(live_drift_deg, -45.0, 45.0)
+		var drift_vis_changed := (absf(cd) >= 1.5) != (absf(_last_drawn_drift) >= 1.5)
+		if absf(cr - _last_drawn_actual) >= 0.01 or absf(ch - _last_drawn_heel) >= 0.10 or absf(cd - _last_drawn_drift) >= 0.25 or drift_vis_changed:
 			rudder_actual = cr
 			heel_deg = ch
+			drift_deg = cd
 			_last_drawn_actual = cr
 			_last_drawn_heel = ch
+			_last_drawn_drift = cd
 			queue_redraw()
 
 	func _emit_if_changed(force: bool = false) -> void:
@@ -810,17 +816,33 @@ class RudderHelmControl extends Control:
 		var angle_col := col_mid if absf(deg_val) < 1.0 else (col_port if deg_val < 0.0 else col_stbd)
 
 		if font != null:
+			var show_drift := absf(drift_deg) >= 1.5
+			var left_s := ("TRƯỢT %d°" % int(round(absf(drift_deg)))) if show_drift else ("LÁI" if w < 228.0 else "BÁNH LÁI")
+			var left_col := (Color(1.0, 0.84, 0.36) if absf(drift_deg) >= 8.0 else Color(0.46, 0.96, 1.0)) if show_drift else Color(0.72, 0.92, 1.0, 0.90)
+			var heel_s := "%+.1f°" % heel_deg if w < 228.0 else "NGH %+.1f°" % heel_deg
+			var heel_col := Color(1.0, 0.86, 0.38) if absf(heel_deg) >= 1.2 else Color(0.72, 0.90, 0.98, 0.85)
+
 			var ang_txt := "GIỮA 0°"
 			if deg_val <= -1.0:
 				ang_txt = "TRÁI -%02d°" % int(round(absf(deg_val)))
 			elif deg_val >= 1.0:
 				ang_txt = "PHẢI +%02d°" % int(round(absf(deg_val)))
-			var title_s := "LÁI" if w < 228.0 else "BÁNH LÁI"
-			var heel_s := "%+.1f°" % heel_deg if w < 228.0 else "NGH %+.1f°" % heel_deg
-			draw_string(font, Vector2(7.0, 15.0), title_s, HORIZONTAL_ALIGNMENT_LEFT, 68.0, 12, Color(0.72, 0.92, 1.0, 0.90))
-			draw_string(font, Vector2(62.0, 15.0), ang_txt, HORIZONTAL_ALIGNMENT_CENTER, w - 128.0, 12, angle_col)
-			var heel_col := Color(1.0, 0.86, 0.38) if absf(heel_deg) >= 1.2 else Color(0.72, 0.90, 0.98, 0.85)
-			draw_string(font, Vector2(w - 78.0, 15.0), heel_s, HORIZONTAL_ALIGNMENT_RIGHT, 72.0, 12, heel_col)
+
+			var left_w := font.get_string_size(left_s, HORIZONTAL_ALIGNMENT_LEFT, -1, 12).x
+			var right_w := font.get_string_size(heel_s, HORIZONTAL_ALIGNMENT_LEFT, -1, 12).x
+			var mid_x := 6.0 + left_w + 4.0
+			var mid_w := maxf((w - 6.0 - right_w - 4.0) - mid_x, 24.0)
+			if font.get_string_size(ang_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 12).x > mid_w:
+				if deg_val <= -1.0:
+					ang_txt = "T-%02d°" % int(round(absf(deg_val)))
+				elif deg_val >= 1.0:
+					ang_txt = "P+%02d°" % int(round(absf(deg_val)))
+				else:
+					ang_txt = "0°"
+
+			draw_string(font, Vector2(6.0, 15.0), left_s, HORIZONTAL_ALIGNMENT_LEFT, left_w + 4.0, 12, left_col)
+			draw_string(font, Vector2(mid_x, 15.0), ang_txt, HORIZONTAL_ALIGNMENT_CENTER, mid_w, 12, angle_col)
+			draw_string(font, Vector2(w - 6.0 - right_w - 2.0, 15.0), heel_s, HORIZONTAL_ALIGNMENT_RIGHT, right_w + 2.0, 12, heel_col)
 
 		# Interactive horizontal Rudder Slider Track (y: 25..35)
 		var track_l := 12.0

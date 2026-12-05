@@ -399,7 +399,7 @@ static func build_vessel(parent: Node3D) -> Dictionary:
 		p_mi.name = "PropellerMesh_%s" % tag
 		p_mi.mesh = _get_or_build_prop_mesh()
 		p_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		p_mi.visibility_range_end = 55.0
+		p_mi.visibility_range_end = 95.0
 		p_piv.add_child(p_mi)
 		propellers.append(p_piv)
 
@@ -411,7 +411,7 @@ static func build_vessel(parent: Node3D) -> Dictionary:
 		rud_mi.name = "RudderMesh_%s" % tag
 		rud_mi.mesh = _get_or_build_rudder_mesh()
 		rud_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		rud_mi.visibility_range_end = 55.0
+		rud_mi.visibility_range_end = 95.0
 		rud_piv.add_child(rud_mi)
 		rudders.append(rud_piv)
 
