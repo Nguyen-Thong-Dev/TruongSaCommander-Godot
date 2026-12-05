@@ -164,9 +164,9 @@ func _build_ui() -> void:
 	title.add_theme_color_override("font_color", Color(0.98, 0.99, 1.0))
 	vbox.add_child(title)
 
-	# Subtitle + Release Version Badge (v6.8.0)
+	# Subtitle + Release Version Badge (v7.0.0)
 	var sub := Label.new()
-	sub.text = "v6.8.0 — Đảo Sống Tự Chủ: Utility AI, Giao Tiếp & Ký Ức Sự Kiện · 102 NPC Sống · Phim 3 Phút"
+	sub.text = "v7.0.0 — Bão Cấp 12 (Sóng 14m), Thủy Đồ Đáy Biển UKC & Bơi Tự Do Ngoài Khơi · 102 NPC Sống"
 	sub.add_theme_font_size_override("font_size", 13)
 	sub.add_theme_color_override("font_color", Color(0.74, 0.90, 1.0))
 	sub.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -225,9 +225,9 @@ func _build_ui() -> void:
 	_btn_guide.pressed.connect(open_guide_modal)
 	vbox.add_child(_btn_guide)
 
-	# Footer badge (v6.8.0)
+	# Footer badge (v7.0.0)
 	var footer := Label.new()
-	footer.text = "v6.8.0 · Metal Native 60 FPS · Utility AI & 102 NPC Sống · Thủy Động Hạm Đội · 27 Nội Thất"
+	footer.text = "v7.0.0 · Metal Native 30/60 FPS · Bão Cấp 12 (14m) & UKC · 102 NPC Sống · 27 Nội Thất"
 	footer.add_theme_font_size_override("font_size", 12)
 	footer.add_theme_color_override("font_color", Color(0.66, 0.78, 0.90, 0.90))
 	footer.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -292,7 +292,7 @@ func _build_modals() -> void:
 	s_hdr.add_theme_constant_override("separation", 10)
 	s_vb.add_child(s_hdr)
 
-	var s_title := UIIcons.make_icon_label("settings", "CÀI ĐẶT HỆ THỐNG · TRƯỜNG SA CHỈ HUY TRƯỞNG v6.8.0", 16, Color(1.0, 0.88, 0.42), Color(0.42, 0.92, 1.0), 20)
+	var s_title := UIIcons.make_icon_label("settings", "CÀI ĐẶT HỆ THỐNG · TRƯỜNG SA CHỈ HUY TRƯỞNG v7.0.0", 16, Color(1.0, 0.88, 0.42), Color(0.42, 0.92, 1.0), 20)
 	s_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	s_hdr.add_child(s_title)
 
@@ -372,7 +372,7 @@ func _build_modals() -> void:
 		[
 			"submarine",
 			"4. Tàu Ngầm Kilo 636 HQ-182, Phương Tiện & Phím Tắt PC",
-			"- Tàu Ngầm Kilo 636: nhấn [C] hoặc chạm 'Vào Khoang' ngay cả khi đang chạy/lặn sâu -45m/-120m để dạo 5 khoang FPP; chạm 'Lái Ngoài Tàu' hoặc [C] để trở lại góc lái ngoài.\n- Di chuyển PC: WASD · Chạy nhanh: Shift · Nhảy: Space · Tương tác: [E] · Ngồi Ghế Phụ UAZ-469 / Thủy Thủ Lái RHIB / Cầm lái Kilo: [G].\n- Tablet Thủ Trưởng: [M] Bản Đồ GPS · [Tab] Chỉ Huy Hạm Đội · Flycam Cá Nhân: [F6] · Đồng hồ FPS Analog: [F3] · Chụp Ảnh: [P] (khóa phím thao tác tránh bấm nhầm khi căn góc máy).",
+			"- Tàu Ngầm Kilo 636: nhấn [C] hoặc chạm 'Vào Khoang' ngay cả khi đang chạy/lặn sâu -45m/-120m để dạo 5 khoang FPP; chạm 'Lái Ngoài Tàu' hoặc [C] để trở lại góc lái ngoài.\n- Rời tàu ngoài khơi tự do xuống biển bơi (Kilo 636 khóa nắp an toàn khi lặn >= 2.5m, CSB 8002 tự thả Thang Dây), hiển thị Độ Sâu & UKC thời gian thực trên cả 4 tàu.\n- Di chuyển PC: WASD · Chạy nhanh: Shift · Nhảy: Space · Tương tác: [E] · Ngồi Ghế Phụ UAZ-469 / Thủy Thủ Lái RHIB / Cầm lái Kilo: [G].\n- Tablet Thủ Trưởng: [M] Bản Đồ GPS · [Tab] Chỉ Huy Hạm Đội · Flycam Cá Nhân: [F6] · Đồng hồ FPS Analog: [F3] · Chụp Ảnh: [P] (khóa phím thao tác tránh bấm nhầm khi căn góc máy).",
 		],
 	]
 	for sec: Array in guide_sections:

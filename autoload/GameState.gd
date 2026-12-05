@@ -21,20 +21,24 @@ const PHOTOS_DIR: String = "user://photos"
 
 const WEATHER_STATES: PackedStringArray = ["calm", "rain", "storm"]
 const WAVE_LEVEL_LABELS: PackedStringArray = [
-	"Êm Ả",
-	"Sóng Nhẹ",
-	"Tiêu Chuẩn",
-	"Sóng Lớn",
-	"Biển Động",
+	"Cấp 1 Êm Ả",
+	"Cấp 3 Sóng Nhẹ",
+	"Cấp 5 Tiêu Chuẩn",
+	"Cấp 7 Biển Động",
+	"Cấp 9 Bão Mạnh",
+	"Cấp 11 Cuồng Phong",
+	"Cấp 12 Siêu Bão 14m",
 ]
 const WAVE_LEVEL_SHORT_LABELS: PackedStringArray = [
-	"Êm Ả",
-	"Nhẹ",
-	"Chuẩn",
-	"Lớn",
-	"Biển Động",
+	"C1 Êm Ả",
+	"C3 Nhẹ",
+	"C5 Chuẩn",
+	"C7 Động",
+	"C9 Bão",
+	"C11 Cuồng",
+	"C12 14m",
 ]
-const WAVE_LEVEL_SCALES: PackedFloat32Array = [0.35, 0.65, 1.00, 1.55, 2.15]
+const WAVE_LEVEL_SCALES: PackedFloat32Array = [0.35, 0.65, 1.00, 1.55, 2.35, 3.25, 4.35]
 const OUTFIT_IDS: PackedStringArray = [
 	"ceremonial_white",
 	"tactical_khaki",
@@ -108,7 +112,7 @@ var time_speed_minutes_per_sec: float = 1.0
 var time_paused: bool = false
 var day_count: int = 1
 
-## Weather state: "calm", "rain", "storm" & 5-level wave scale (0..4, default 2 = Tiêu Chuẩn)
+## Weather state: "calm", "rain", "storm" & 7-level Beaufort wave scale (0..6, default 2 = Cấp 5 Tiêu Chuẩn)
 var weather: String = "calm"
 var wave_scale_level: int = 2
 var _target_rain: float = 0.0
@@ -178,7 +182,7 @@ var photo_album: Array[Dictionary] = []
 ## Settings (Tab 5 — synced live to viewport, audio & touch controller!)
 var graphics_quality: int = 1  # 0 = Mượt, 1 = Cao, 2 = Tối Đa
 var resolution_3d_scale: float = 0.85  # Mobile default 0.85 (Full HD+ MetalFX), Desktop 1.00
-var fps_cap: int = 60  # Thermal FPS cap: 30 or 60
+var fps_cap: int = 60  # Thermal FPS cap: 30 (mobile default) or 60 (desktop default)
 var ocean_battery_saver: bool = false  # True = fast mobile ocean shader without screen/depth copy
 var _ocean_battery_saver_user_disabled: bool = false
 var show_virtual_joystick: bool = false  # Auto-enabled on mobile/touchscreen & --iphone-test; toggleable in Settings on PC too!
@@ -259,6 +263,7 @@ func _ready() -> void:
 	joystick_scale = 1.0
 	joystick_offset = Vector2(0.12, 0.12)
 	resolution_3d_scale = 0.85 if is_mob else 1.0
+	fps_cap = 30 if is_mob else 60
 	ocean_battery_saver = is_mob
 	_ocean_battery_saver_user_disabled = false
 	_apply_weather_targets(true)
@@ -380,7 +385,9 @@ func _process(delta: float) -> void:
 	_elapsed_time += delta
 
 	if not time_paused and not title_screen_open and not cinematic_playing:
-		time_of_day += (delta * time_speed_minutes_per_sec) / 60.0
+		# 3x slower daytime (06:00..18:00 -> 36 real min at 1x), normal nighttime (18:00..06:00 -> 12 real min at 1x)
+		var clock_rate := (1.0 / 3.0) if (time_of_day >= 6.0 and time_of_day < 18.0) else 1.0
+		time_of_day += (delta * time_speed_minutes_per_sec * clock_rate) / 60.0
 		if time_of_day >= 24.0:
 			time_of_day -= 24.0
 			day_count += 1
@@ -856,7 +863,9 @@ func import_settings_dict(d: Dictionary, persist: bool = false) -> void:
 	apply_graphics_quality(int(d.get("graphics_quality", graphics_quality)), false)
 	if d.has("resolution_3d_scale"):
 		apply_resolution_3d_scale(float(d.get("resolution_3d_scale", resolution_3d_scale)), false)
-	apply_fps_cap(int(d.get("fps_cap", fps_cap)), false)
+	var default_fps := 30 if is_mob else 60
+	var next_fps := int(d["fps_cap"]) if (d.has("fps_cap") and (d["fps_cap"] is int or d["fps_cap"] is float)) else default_fps
+	apply_fps_cap(next_fps, false)
 	if d.has("ocean_battery_saver"):
 		ocean_battery_saver = bool(d.get("ocean_battery_saver", is_mob))
 	var default_scale := 1.15 if is_mob else 1.0
@@ -997,7 +1006,9 @@ func load_game_state() -> Dictionary:
 		for p in d["photo_album"]:
 			if p is Dictionary:
 				photo_album.append(p)
-	var default_bs := is_mobile_platform()
+	var is_mob := is_mobile_platform()
+	var default_bs := is_mob
+	var default_fps := 30 if is_mob else 60
 	if d.has("ocean_battery_saver_user_disabled"):
 		_ocean_battery_saver_user_disabled = bool(d.get("ocean_battery_saver_user_disabled", false))
 	else:
@@ -1005,8 +1016,8 @@ func load_game_state() -> Dictionary:
 	apply_graphics_quality(int(d.get("graphics_quality", 1)), false)
 	if d.has("resolution_3d_scale"):
 		apply_resolution_3d_scale(float(d.get("resolution_3d_scale", resolution_3d_scale)), false)
-	apply_fps_cap(int(d.get("fps_cap", 60)), false)
-	if d.has("ocean_battery_saver_user_disabled") or not is_mobile_platform():
+	apply_fps_cap(int(d.get("fps_cap", default_fps)), false)
+	if d.has("ocean_battery_saver_user_disabled") or not is_mob:
 		ocean_battery_saver = bool(d.get("ocean_battery_saver", default_bs))
 	else:
 		ocean_battery_saver = true if graphics_quality <= 1 else bool(d.get("ocean_battery_saver", false))
@@ -1046,7 +1057,7 @@ func _apply_weather_targets(immediate: bool) -> void:
 			_target_wind = 0.45
 
 	var wave_scale := WAVE_LEVEL_SCALES[clampi(wave_scale_level, 0, WAVE_LEVEL_SCALES.size() - 1)]
-	_target_wave_height = clampf(base_wave * wave_scale, 0.18, 4.20)
+	_target_wave_height = clampf(base_wave * wave_scale, 0.18, 6.65)
 
 	if immediate:
 		rain_factor = _target_rain

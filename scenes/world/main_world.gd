@@ -588,7 +588,7 @@ func _prepare_for_minigame() -> void:
 	if _sit_chill != null and _sit_chill.is_sitting():
 		_sit_chill.stand_up(true)
 	if _active_vehicle != null and is_instance_valid(_active_vehicle):
-		_exit_active_vehicle()
+		_exit_active_vehicle(true)
 	if _hud != null:
 		if _hud.is_photo_mode_open():
 			_hud.close_photo_mode()
@@ -1027,7 +1027,7 @@ func _return_to_main_menu() -> void:
 	if _ssn189 != null and is_instance_valid(_ssn189):
 		_ssn189.clear_interior_walk_and_throttle()
 	if _active_vehicle != null:
-		_exit_active_vehicle()
+		_exit_active_vehicle(true)
 	_hud.close_npc_dialogue()
 	_hud.close_modal()
 	if _hud.is_photo_mode_open():
@@ -1991,7 +1991,7 @@ func _on_fast_travel_requested(world_pos: Vector3, yaw_rad: float, label: String
 	if _ssn189 != null and is_instance_valid(_ssn189):
 		_ssn189.clear_interior_walk_and_throttle()
 	if _active_vehicle != null:
-		_exit_active_vehicle()
+		_exit_active_vehicle(true)
 	_player.teleport_to(world_pos, yaw_rad)
 	_sync_far_island_detail_culling()
 	_hud.show_toast("[GPS] Đã di chuyển nhanh tới: %s!" % label)
@@ -2018,7 +2018,7 @@ func _on_load_requested() -> void:
 	if _ssn189 != null and is_instance_valid(_ssn189):
 		_ssn189.clear_interior_walk_and_throttle()
 	if _active_vehicle != null:
-		_exit_active_vehicle()
+		_exit_active_vehicle(true)
 	var ok := SaveManager.load_game() if SaveManager != null else not GameState.load_game_state().is_empty()
 	if not ok:
 		_hud.show_toast("Chưa có bản Save nào để tải.")
@@ -2246,25 +2246,59 @@ func _scan_nearby_interactables() -> void:
 
 	# Case B: Outdoors -> scan vehicles, defense stations, 20 doors, island NPCs, 5 DK1 soldiers & stone benches
 	_update_proximity_door_marker(player_pos)
+	var is_player_swimming := (_player.has_method("is_swimming") and bool(_player.call("is_swimming")))
 	var best_node: Node = null
 	var best_dist_sq: float = INF
 
 	for v in _interactable_vehicles:
 		if v == null or not is_instance_valid(v):
 			continue
+		var in_zone := false
+		var bd2: float = INF
 		if v.has_method("is_player_in_boarding_zone") and v.has_method("get_boarding_distance_sq"):
 			if bool(v.call("is_player_in_boarding_zone", player_pos)):
-				var bd2: float = float(v.call("get_boarding_distance_sq", player_pos))
-				if bd2 < best_dist_sq:
-					best_dist_sq = bd2
-					best_node = v
+				in_zone = true
+				bd2 = float(v.call("get_boarding_distance_sq", player_pos))
 		else:
 			var vpos: Vector3 = v.call("get_interact_world_pos")
 			var rad: float = float(v.call("get_interact_radius"))
 			var d2 := player_pos.distance_squared_to(vpos)
-			if d2 <= rad * rad and d2 < best_dist_sq:
-				best_dist_sq = d2
-				best_node = v
+			if d2 <= rad * rad:
+				in_zone = true
+				bd2 = d2
+
+		# V7.0.0: Open-sea 14m Force-12 wave fallback so swimming reboarding NEVER flickers on steep swells!
+		if not in_zone and is_player_swimming and v is Node3D:
+			var vn := v as Node3D
+			var dy_abs := absf(player_pos.y - vn.global_position.y)
+			if v == _cq_boat:
+				var dx := player_pos.x - vn.global_position.x
+				var dz := player_pos.z - vn.global_position.z
+				var h_d2 := dx * dx + dz * dz
+				if h_d2 <= 13.5 * 13.5 and dy_abs <= 14.0:
+					in_zone = true
+					bd2 = h_d2
+			elif v == _csb_rhib_cano and _csb_rhib_cano != null and _csb_rhib_cano.is_deployed():
+				var dx := player_pos.x - vn.global_position.x
+				var dz := player_pos.z - vn.global_position.z
+				var h_d2 := dx * dx + dz * dz
+				if h_d2 <= 13.5 * 13.5 and dy_abs <= 14.0:
+					in_zone = true
+					bd2 = h_d2
+			elif v == _ssn189 and float(_ssn189.get("_current_depth")) <= 8.0:
+				var lp := vn.to_local(player_pos)
+				if absf(lp.x) <= 15.0 and absf(lp.z) <= 42.0 and dy_abs <= 14.0:
+					in_zone = true
+					bd2 = 1.5
+			elif v == _csb8002:
+				var lp := vn.to_local(player_pos)
+				if absf(lp.x) <= 16.0 and absf(lp.z) <= 46.0 and dy_abs <= 16.0:
+					in_zone = true
+					bd2 = 1.8
+
+		if in_zone and bd2 < best_dist_sq:
+			best_dist_sq = bd2
+			best_node = v
 
 	for s in _interactable_stations:
 		if s == null or not is_instance_valid(s):
@@ -2351,21 +2385,21 @@ func _scan_nearby_interactables() -> void:
 
 	_nearby_target = best_node
 
-	# V6.0.4: Port Rope Ladder climb-up while swimming near CSB 8002 (R <= 5.5m, |speed| < 2.5 m/s)
+	# V6.0.4 / V7.0.0: Port Rope Ladder climb-up while swimming near CSB 8002 (R <= 6.5m horizontal, |speed| < 2.5 m/s)
 	if _csb8002 != null and is_instance_valid(_csb8002) and _csb8002.is_rope_ladder_deployed():
-		var is_swim := (_player.has_method("is_swimming") and bool(_player.call("is_swimming"))) or (player_pos.y < 1.85)
+		var is_swim := is_player_swimming or (player_pos.y < 1.85)
 		var csb_spd := absf(float(_csb8002.get("_speed_mps")))
 		if is_swim and csb_spd < 2.5:
 			var rl_w := _csb8002.get_rope_ladder_water_world_pos()
-			var rl_d2 := Vector2(player_pos.x - rl_w.x, player_pos.z - rl_w.z).length_squared()
-			if rl_d2 <= 5.5 * 5.5:
-				var rhib_closer := (
-					_nearby_target == _csb_rhib_cano
-					and _csb_rhib_cano != null
-					and is_instance_valid(_csb_rhib_cano)
-					and _csb_rhib_cano.is_deployed()
-					and player_pos.distance_squared_to(_csb_rhib_cano.global_position) < rl_d2
-				)
+			var rl_dx := player_pos.x - rl_w.x
+			var rl_dz := player_pos.z - rl_w.z
+			var rl_d2 := rl_dx * rl_dx + rl_dz * rl_dz
+			if rl_d2 <= 6.5 * 6.5:
+				var rhib_closer := false
+				if _nearby_target == _csb_rhib_cano and _csb_rhib_cano != null and is_instance_valid(_csb_rhib_cano) and _csb_rhib_cano.is_deployed():
+					var r_dx := player_pos.x - _csb_rhib_cano.global_position.x
+					var r_dz := player_pos.z - _csb_rhib_cano.global_position.z
+					rhib_closer = (r_dx * r_dx + r_dz * r_dz) < rl_d2
 				if not rhib_closer:
 					_nearby_rope_ladder_csb = true
 					_nearby_target = _csb8002
@@ -2387,7 +2421,16 @@ func _scan_nearby_interactables() -> void:
 	elif not _nearby_door.is_empty():
 		prompt = str(_nearby_door.get("prompt", ""))
 	elif _nearby_target != null:
-		prompt = str(_nearby_target.call("get_interact_prompt"))
+		if is_player_swimming and _nearby_target == _csb8002:
+			prompt = "[E] Leo Lên Tàu CSB 8002 · DN-2000"
+		elif is_player_swimming and _nearby_target == _ssn189:
+			prompt = "[E] Leo Lên Tàu Ngầm Kilo 636 · HQ-182"
+		elif is_player_swimming and _nearby_target == _cq_boat:
+			prompt = "[E] Leo Lên Xuồng CQ-01 Tuần Tra"
+		elif is_player_swimming and _nearby_target == _csb_rhib_cano:
+			prompt = "[E] Leo Lên Xuồng CSB 8002-01"
+		else:
+			prompt = str(_nearby_target.call("get_interact_prompt"))
 	if show_btn != _last_prompt_visible or prompt != _last_prompt_text:
 		_last_prompt_visible = show_btn
 		_last_prompt_text = prompt
@@ -2769,7 +2812,7 @@ func _command_direct_kilo636() -> void:
 			return
 		await InteriorManager.exit_to_island(true)
 	if _active_vehicle != null and is_instance_valid(_active_vehicle) and _active_vehicle != _ssn189:
-		_exit_active_vehicle()
+		_exit_active_vehicle(true)
 	if _active_vehicle != _ssn189:
 		_enter_vehicle(_ssn189)
 	_hud.show_toast("[HẠM ĐỘI] Thủ Trưởng nhận lệnh trực tiếp cầm lái Tàu Ngầm Kilo 636 · HQ-182 Hà Nội!", 4.5)
@@ -3038,12 +3081,14 @@ func _on_sit_chill_photo_requested() -> void:
 	_capturing_photo = false
 
 
-func _exit_active_vehicle() -> void:
+func _exit_active_vehicle(force: bool = false) -> bool:
 	if _active_vehicle == null or not is_instance_valid(_active_vehicle):
 		_active_vehicle = null
-		return
+		return false
 	_touch_move_cache = Vector2.ZERO
-	var exit_pos: Vector3 = _active_vehicle.call("exit_vehicle")
+	var exit_pos: Vector3 = _ssn189.exit_vehicle(force) if _active_vehicle == _ssn189 else _active_vehicle.call("exit_vehicle")
+	if not exit_pos.is_finite():
+		return false
 	exit_pos = _sanitize_disembark_pos(exit_pos)
 	_active_vehicle = null
 	_player.suppress_weather_hotkey_g = false
@@ -3068,12 +3113,13 @@ func _exit_active_vehicle() -> void:
 	_hud.set_chauffeur_board_prompt("", false)
 	_scan_timer = PROXIMITY_SCAN_INTERVAL
 	_scan_nearby_interactables()
+	return true
 
 
 func _on_sub_handover_to_xo() -> void:
 	if _active_vehicle == _ssn189 and _ssn189 != null:
-		_ssn189.set_throttle_override(0.0)
-		_exit_active_vehicle()
+		if not _exit_active_vehicle():
+			return
 		_ssn189.start_autopilot_patrol()
 		_hud.show_toast("[HẠM ĐỘI] Đã giao quyền lái cho Thuyền Phó AI! Kilo 636 HQ-182 tiếp tục hải trình tuần tra & tự về cầu cảng.", 5.0)
 
@@ -4366,7 +4412,7 @@ func _cleanup_v604_active_systems(reset_world_objects: bool = false) -> void:
 	_drone_csb_was_walking = false
 	if reset_world_objects and _csb_rhib_cano != null and is_instance_valid(_csb_rhib_cano):
 		if _active_vehicle == _csb_rhib_cano:
-			_exit_active_vehicle()
+			_exit_active_vehicle(true)
 		_csb_rhib_cano.restore_save_state({})
 		_sync_csb8002_rhib_hud_state()
 

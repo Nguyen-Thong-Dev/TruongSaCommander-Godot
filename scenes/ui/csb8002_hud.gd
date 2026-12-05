@@ -21,12 +21,20 @@ signal exit_vessel_pressed
 signal deploy_drone_requested
 signal davit_toggle_requested
 
+const COL_UKC_NORMAL := Color(0.38, 0.96, 0.90)
+const COL_UKC_CAUTION := Color(1.0, 0.86, 0.28)
+const COL_UKC_DANGER := Color(1.0, 0.34, 0.30)
+
 var _vessel_ref: Node = null
 var _exploration_hud_ref: Node = null
 var _safe_root: Control = null
 var _top_pill: PanelContainer = null
 var _lbl_speed: Label = null
 var _lbl_substatus: Label = null
+var _depth_ukc_row: HBoxContainer = null
+var _lbl_depth: Label = null
+var _lbl_ukc: Label = null
+var _last_ukc_tier: int = -1
 var _heading_tape: TacticalHUDWidgets.HeadingTapeControl = null
 var _eot_slider: TacticalHUDWidgets.EOTThrottleSlider = null
 var _rudder_helm: TacticalHUDWidgets.RudderHelmControl = null
@@ -202,6 +210,33 @@ func _build_ui() -> void:
 	_lbl_substatus.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_lbl_substatus.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	sp_vb.add_child(_lbl_substatus)
+
+	_depth_ukc_row = HBoxContainer.new()
+	_depth_ukc_row.name = "DepthUKCRow"
+	_depth_ukc_row.add_theme_constant_override("separation", 6)
+	_depth_ukc_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	sp_vb.add_child(_depth_ukc_row)
+
+	_lbl_depth = Label.new()
+	_lbl_depth.name = "DepthLabel"
+	_lbl_depth.add_theme_font_size_override("font_size", 11)
+	_lbl_depth.add_theme_color_override("font_color", Color(0.72, 0.92, 0.98))
+	_lbl_depth.text = "ĐỘ SÂU 18m"
+	_lbl_depth.clip_text = true
+	_lbl_depth.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	_lbl_depth.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_depth_ukc_row.add_child(_lbl_depth)
+
+	_lbl_ukc = Label.new()
+	_lbl_ukc.name = "UKCLabel"
+	_lbl_ukc.add_theme_font_size_override("font_size", 11)
+	_lbl_ukc.add_theme_color_override("font_color", COL_UKC_NORMAL)
+	_lbl_ukc.text = "UKC 14.6m"
+	_lbl_ukc.clip_text = true
+	_lbl_ukc.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	_lbl_ukc.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_lbl_ukc.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_depth_ukc_row.add_child(_lbl_ukc)
 
 	# 1B. Top-Left Aux Utility Row (below TelemetryPill): Flycam & Contextual Hạ Canô / Thu Canô
 	_aux_ops_bar = HBoxContainer.new()
@@ -635,6 +670,7 @@ func _refresh_davit_button() -> void:
 func show_for_vessel(vessel: Node) -> void:
 	_vessel_ref = vessel
 	_last_btn_visual_key = ""
+	_last_ukc_tier = -1
 	if _rudder_helm != null:
 		_rudder_helm.reset_rudder(true)
 	visible = (vessel != null)
@@ -647,6 +683,7 @@ func hide_hud() -> void:
 	_is_walking_state = false
 	_cic_station_state = ""
 	_last_btn_visual_key = ""
+	_last_ukc_tier = -1
 	if _rudder_helm != null:
 		_rudder_helm.reset_rudder(true)
 	if _vessel_ref != null and is_instance_valid(_vessel_ref):
@@ -685,6 +722,8 @@ func update_telemetry(tel: Dictionary) -> void:
 	var heel_deg := float(tel.get("heel_deg", 0.0))
 	var drift_deg := float(tel.get("drift_deg", 0.0))
 	var thr_val := float(tel.get("throttle", 0.0))
+	var water_depth_m := float(tel.get("water_depth_m", 18.0))
+	var ukc_m := float(tel.get("ukc_m", maxf(0.0, water_depth_m - 3.4)))
 	var wpos_v: Variant = tel.get("world_pos", Vector2(236.5, 58.0))
 	var wpos2: Vector2 = wpos_v as Vector2 if wpos_v is Vector2 else Vector2(236.5, 58.0)
 
@@ -704,6 +743,7 @@ func update_telemetry(tel: Dictionary) -> void:
 			_lbl_substatus.text = "%s | SAR: %s" % [str(tel.get("mission_label", "Tuần tra")), heli_lbl]
 		else:
 			_lbl_substatus.text = "DN-2000 | SAR: %s" % heli_lbl
+	_update_depth_ukc_labels(water_depth_m, ukc_m)
 
 	if _heading_tape != null:
 		_heading_tape.set_heading_and_gps(hdg, Vector3(wpos2.x, 0.0, wpos2.y))
@@ -906,6 +946,19 @@ func _process(delta: float) -> void:
 		_refresh_from_vessel()
 
 
+func _update_depth_ukc_labels(water_depth_m: float, ukc_m: float) -> void:
+	if _lbl_depth != null:
+		var d_prefix := "SÂU " if _is_ultra_narrow else "ĐỘ SÂU "
+		_lbl_depth.text = ("%s%.1fm" % [d_prefix, water_depth_m]) if water_depth_m < 10.0 else ("%s%.0fm" % [d_prefix, water_depth_m])
+	if _lbl_ukc != null:
+		_lbl_ukc.text = ("UKC %.1fm" % ukc_m) if ukc_m < 100.0 else ("UKC %.0fm" % ukc_m)
+		var tier := 2 if ukc_m < 2.0 else (1 if ukc_m < 6.0 else 0)
+		if tier != _last_ukc_tier:
+			_last_ukc_tier = tier
+			var col := COL_UKC_DANGER if tier == 2 else (COL_UKC_CAUTION if tier == 1 else COL_UKC_NORMAL)
+			_lbl_ukc.add_theme_color_override("font_color", col)
+
+
 func _refresh_from_vessel() -> void:
 	if _vessel_ref == null or not is_instance_valid(_vessel_ref):
 		return
@@ -943,13 +996,28 @@ func _apply_responsive_layout() -> void:
 			sb.content_margin_left = pad_h
 			sb.content_margin_right = pad_h
 
+	if _style_glass != null:
+		var g_pad_h := 7.0 if is_super_compact else (9.0 if _is_ultra_narrow else 12.0)
+		var g_pad_v := 4.0 if _is_compact_h else 6.0
+		_style_glass.content_margin_left = g_pad_h
+		_style_glass.content_margin_right = g_pad_h
+		_style_glass.content_margin_top = g_pad_v
+		_style_glass.content_margin_bottom = g_pad_v
+
 	if _lbl_speed != null:
 		_lbl_speed.add_theme_font_size_override("font_size", 12 if _is_ultra_narrow else (13 if _is_compact_w else 14))
 	if _lbl_substatus != null:
-		_lbl_substatus.add_theme_font_size_override("font_size", 12)
+		_lbl_substatus.add_theme_font_size_override("font_size", 11 if _is_compact_h else 12)
+	var du_fs := 11 if (_is_compact_w or _is_compact_h) else 12
+	if _depth_ukc_row != null:
+		_depth_ukc_row.add_theme_constant_override("separation", 4 if _is_compact_w else 6)
+	if _lbl_depth != null:
+		_lbl_depth.add_theme_font_size_override("font_size", du_fs)
+	if _lbl_ukc != null:
+		_lbl_ukc.add_theme_font_size_override("font_size", du_fs)
 
-	var pill_max_w := 144.0 if is_super_compact else (156.0 if _is_ultra_narrow else (188.0 if _is_compact_w else 228.0))
-	var pill_h := 44.0 if _is_compact_h else 48.0
+	var pill_max_w := 152.0 if is_super_compact else (166.0 if _is_ultra_narrow else (196.0 if _is_compact_w else 234.0))
+	var pill_h := 56.0 if _is_compact_h else 64.0
 	if _top_pill != null:
 		_top_pill.offset_left = 0.0
 		_top_pill.offset_top = 0.0
@@ -1007,7 +1075,7 @@ func _apply_responsive_layout() -> void:
 		_heading_tape.offset_bottom = tape_h
 
 	# Top-Left Aux Utility Row (Flycam & Hạ Canô / Thu Canô) sitting cleanly below TelemetryPill
-	var aux_h := 48.0 if _is_compact_h else 50.0
+	var aux_h := 46.0 if _is_ultra_short else (48.0 if _is_compact_h else 50.0)
 	var aux_top := pill_h + (3.0 if _is_ultra_short else 6.0)
 	if _aux_ops_bar != null:
 		_aux_ops_bar.add_theme_constant_override("separation", 4 if _is_compact_w else 6)

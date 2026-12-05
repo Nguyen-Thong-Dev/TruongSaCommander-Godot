@@ -19,6 +19,10 @@ signal open_nautical_chart_pressed
 signal exit_submarine_pressed
 signal enter_interior_walk_pressed
 
+const COL_UKC_NORMAL := Color(0.38, 0.96, 0.90)
+const COL_UKC_CAUTION := Color(1.0, 0.86, 0.28)
+const COL_UKC_DANGER := Color(1.0, 0.34, 0.30)
+
 
 class SubSonarPPI extends Control:
 	var sub_pos: Vector2 = Vector2(68.0, 16.5)
@@ -126,13 +130,19 @@ class DepthRulerBar extends Control:
 
 var _sub_ref: SSN189Submarine = null
 var _safe_root: Control = null
+var _top_pill: PanelContainer = null
 var _lbl_speed: Label = null
 var _lbl_power: Label = null
+var _depth_ukc_row: HBoxContainer = null
+var _lbl_depth: Label = null
+var _lbl_ukc: Label = null
 var _heading_tape: TacticalHUDWidgets.HeadingTapeControl = null
 var _eot_slider: TacticalHUDWidgets.EOTThrottleSlider = null
 var _rudder_helm: TacticalHUDWidgets.RudderHelmControl = null
 var _sonar_ppi: SubSonarPPI = null
 var _depth_ruler: DepthRulerBar = null
+var _shallow_row: HBoxContainer = null
+var _deep_row: HBoxContainer = null
 var _depth_preset_btns: Array[Dictionary] = []
 var _btn_walk_interior: Button = null
 var _btn_periscope: Button = null
@@ -147,6 +157,10 @@ var _right_stack: VBoxContainer = null
 var _bot_bar: HBoxContainer = null
 var _tac_btns: Array[Dictionary] = []
 var _was_autopilot_active: bool = false
+var _is_compact_w: bool = false
+var _is_ultra_narrow: bool = false
+var _is_super_compact: bool = false
+var _last_ukc_tier: int = -1
 var _update_timer: float = 0.0
 
 var _style_glass: StyleBoxFlat = null
@@ -169,8 +183,12 @@ func _ready() -> void:
 
 
 func _exit_tree() -> void:
+	var vp := get_viewport()
+	if vp != null and vp.size_changed.is_connected(_apply_safe_area):
+		vp.size_changed.disconnect(_apply_safe_area)
 	if GameState != null and GameState.settings_changed.is_connected(_apply_safe_area):
 		GameState.settings_changed.disconnect(_apply_safe_area)
+	_sub_ref = null
 
 
 func _init_styles() -> void:
@@ -202,21 +220,22 @@ func _build_ui() -> void:
 	add_child(_safe_root)
 
 	# 1. Top-Left Compact Bridge Status Pill
-	var top_p := PanelContainer.new()
-	top_p.name = "BridgeTelemetryPill"
-	top_p.add_theme_stylebox_override("panel", _style_glass)
-	top_p.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_safe_root.add_child(top_p)
+	_top_pill = PanelContainer.new()
+	_top_pill.name = "BridgeTelemetryPill"
+	_top_pill.add_theme_stylebox_override("panel", _style_glass)
+	_top_pill.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_safe_root.add_child(_top_pill)
 
 	var top_hb := HBoxContainer.new()
 	top_hb.add_theme_constant_override("separation", 8)
 	top_hb.alignment = BoxContainer.ALIGNMENT_CENTER
 	top_hb.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	top_p.add_child(top_hb)
+	_top_pill.add_child(top_hb)
 	top_hb.add_child(UIIcons.make_icon_rect("submarine", 20, Color(0.42, 0.98, 0.86)))
 
 	var sp_vb := VBoxContainer.new()
 	sp_vb.add_theme_constant_override("separation", 1)
+	sp_vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	sp_vb.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	top_hb.add_child(sp_vb)
 
@@ -224,6 +243,9 @@ func _build_ui() -> void:
 	_lbl_speed.add_theme_font_size_override("font_size", 14)
 	_lbl_speed.add_theme_color_override("font_color", Color(0.56, 0.99, 0.90))
 	_lbl_speed.text = "Kilo 636 HQ-182 · 0.0 KT"
+	_lbl_speed.clip_text = true
+	_lbl_speed.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	_lbl_speed.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_lbl_speed.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	sp_vb.add_child(_lbl_speed)
 
@@ -231,8 +253,38 @@ func _build_ui() -> void:
 	_lbl_power.add_theme_font_size_override("font_size", 12)
 	_lbl_power.add_theme_color_override("font_color", Color(0.74, 0.92, 0.96))
 	_lbl_power.text = "Nổi 0m · Diesel-Điện 18%"
+	_lbl_power.clip_text = true
+	_lbl_power.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	_lbl_power.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_lbl_power.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	sp_vb.add_child(_lbl_power)
+
+	_depth_ukc_row = HBoxContainer.new()
+	_depth_ukc_row.name = "DepthUKCRow"
+	_depth_ukc_row.add_theme_constant_override("separation", 6)
+	_depth_ukc_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	sp_vb.add_child(_depth_ukc_row)
+
+	_lbl_depth = Label.new()
+	_lbl_depth.name = "DepthLabel"
+	_lbl_depth.add_theme_font_size_override("font_size", 11)
+	_lbl_depth.add_theme_color_override("font_color", Color(0.72, 0.92, 0.98))
+	_lbl_depth.text = "ĐỘ SÂU 15m"
+	_lbl_depth.clip_text = true
+	_lbl_depth.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	_lbl_depth.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_depth_ukc_row.add_child(_lbl_depth)
+
+	_lbl_ukc = Label.new()
+	_lbl_ukc.name = "UKCLabel"
+	_lbl_ukc.add_theme_font_size_override("font_size", 11)
+	_lbl_ukc.add_theme_color_override("font_color", COL_UKC_NORMAL)
+	_lbl_ukc.text = "UKC 9.0m"
+	_lbl_ukc.clip_text = true
+	_lbl_ukc.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	_lbl_ukc.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_lbl_ukc.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_depth_ukc_row.add_child(_lbl_ukc)
 
 	# 2. Top-Center Scrolling Compass HeadingTapeControl (296x44)
 	_heading_tape = TacticalHUDWidgets.HeadingTapeControl.new()
@@ -314,32 +366,32 @@ func _build_ui() -> void:
 	_depth_ruler.name = "DepthRulerBar"
 	shallow_vb.add_child(_depth_ruler)
 
-	var shallow_row := HBoxContainer.new()
-	shallow_row.add_theme_constant_override("separation", 4)
-	shallow_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	shallow_vb.add_child(shallow_row)
+	_shallow_row = HBoxContainer.new()
+	_shallow_row.add_theme_constant_override("separation", 4)
+	_shallow_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	shallow_vb.add_child(_shallow_row)
 
 	_depth_preset_btns.clear()
 	for dp in [
-		["0m", 0.0, "arrow_up"],
-		["-14m", 14.0, "periscope"],
+		["0m", 0.0, "arrow_up", Color(0.42, 0.94, 0.86)],
+		["-14m", 14.0, "periscope", Color(0.42, 0.94, 0.86)],
 	]:
 		var dm: float = float(dp[1])
-		var bd := _make_btn(str(dp[0]), Vector2(64, 48), _style_btn, Color(0.92, 0.99, 0.98), str(dp[2]), Color(0.42, 0.94, 0.86), 12)
+		var bd := _make_btn(str(dp[0]), Vector2(64, 48), _style_btn, Color(0.92, 0.99, 0.98), str(dp[2]), dp[3], 12)
 		bd.pressed.connect(func() -> void: depth_preset_selected.emit(dm))
-		shallow_row.add_child(bd)
-		_depth_preset_btns.append({"btn": bd, "depth": dm, "row": 0})
+		_shallow_row.add_child(bd)
+		_depth_preset_btns.append({"btn": bd, "depth": dm, "row": 0, "lbl": str(dp[0]), "icon": str(dp[2]), "tint": dp[3]})
 
 	_sonar_ppi = SubSonarPPI.new()
 	_sonar_ppi.name = "ActiveSonarPPI"
 	_sonar_ppi.custom_minimum_size = Vector2(108.0, 108.0)
 	top_sonar_hb.add_child(_sonar_ppi)
 
-	var deep_row := HBoxContainer.new()
-	deep_row.add_theme_constant_override("separation", 5)
-	deep_row.alignment = BoxContainer.ALIGNMENT_END
-	deep_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_right_stack.add_child(deep_row)
+	_deep_row = HBoxContainer.new()
+	_deep_row.add_theme_constant_override("separation", 5)
+	_deep_row.alignment = BoxContainer.ALIGNMENT_END
+	_deep_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_right_stack.add_child(_deep_row)
 
 	for dp in [
 		["-45m", 45.0, "depth", Color(0.92, 0.99, 0.98), Color(0.42, 0.94, 0.86)],
@@ -349,8 +401,8 @@ func _build_ui() -> void:
 		var dm: float = float(dp[1])
 		var bd := _make_btn(str(dp[0]), Vector2(78, 48), _style_btn, dp[3], str(dp[2]), dp[4], 12)
 		bd.pressed.connect(func() -> void: depth_preset_selected.emit(dm))
-		deep_row.add_child(bd)
-		_depth_preset_btns.append({"btn": bd, "depth": dm, "row": 1})
+		_deep_row.add_child(bd)
+		_depth_preset_btns.append({"btn": bd, "depth": dm, "row": 1, "lbl": str(dp[0]), "icon": str(dp[2]), "tint": dp[4]})
 
 	# Separate GPS Autopilot & One-Tap Auto-Dock buttons
 	var nav_row := HBoxContainer.new()
@@ -469,6 +521,7 @@ func _set_btn_style(btn: Button, style: StyleBox) -> void:
 
 func show_for_submarine(sub: SSN189Submarine) -> void:
 	_sub_ref = sub
+	_last_ukc_tier = -1
 	if _rudder_helm != null:
 		_rudder_helm.reset_rudder(true)
 	visible = (sub != null)
@@ -477,6 +530,7 @@ func show_for_submarine(sub: SSN189Submarine) -> void:
 
 
 func hide_hud() -> void:
+	_last_ukc_tier = -1
 	if _rudder_helm != null:
 		_rudder_helm.reset_rudder(true)
 	if _sub_ref != null and is_instance_valid(_sub_ref) and _sub_ref.has_method("set_touch_rudder"):
@@ -515,14 +569,22 @@ func _refresh_bridge() -> void:
 	var cam_mode := int(tel.get("cam_mode", 0))
 	var ap_active := bool(tel.get("autopilot_active", false))
 	var ap_mode := str(tel.get("autopilot_mode", ""))
+	var water_depth_m := float(tel.get("water_depth_m", 18.0))
+	var ukc_m := float(tel.get("ukc_m", maxf(0.0, water_depth_m - (6.0 + depth_val))))
 
 	if _lbl_speed != null:
 		var ap_tag := " · TỰ LÁI" if ap_active else ""
-		_lbl_speed.text = "Kilo 636 HQ-182 · %.1f KT%s" % [kts, ap_tag]
+		if _is_super_compact:
+			_lbl_speed.text = "HQ-182 · %.1f KT" % kts
+		elif _is_ultra_narrow:
+			_lbl_speed.text = "Kilo 636 · %.1f KT" % kts
+		else:
+			_lbl_speed.text = "Kilo 636 HQ-182 · %.1f KT%s" % [kts, ap_tag]
 	if _lbl_power != null:
-		var pwr_label := "Ắc Quy" if depth_val > 12.0 else "Diesel-Điện"
-		var state_lbl := "Nổi" if depth_val < 2.0 else ("Tiềm vọng" if depth_val <= 18.0 else "Lặn sâu")
+		var pwr_label := "Ắc Quy" if depth_val > 12.0 else ("Diesel" if _is_ultra_narrow else "Diesel-Điện")
+		var state_lbl := "Nổi" if depth_val < 2.0 else ("T.Vọng" if (_is_ultra_narrow and depth_val <= 18.0) else ("Tiềm vọng" if depth_val <= 18.0 else "Lặn sâu"))
 		_lbl_power.text = "%s -%.0fm · %s %d%%" % [state_lbl, depth_val, pwr_label, pwr_pct]
+	_update_depth_ukc_labels(water_depth_m, ukc_m)
 
 	if _heading_tape != null:
 		_heading_tape.set_heading_and_gps(hdg, _sub_ref.global_position)
@@ -559,8 +621,23 @@ func _refresh_bridge() -> void:
 		_set_btn_style(_btn_dock_port, _style_gold if dock_running else _style_btn)
 
 
+func _update_depth_ukc_labels(water_depth_m: float, ukc_m: float) -> void:
+	if _lbl_depth != null:
+		var d_prefix := "SÂU " if _is_ultra_narrow else "ĐỘ SÂU "
+		_lbl_depth.text = ("%s%.1fm" % [d_prefix, water_depth_m]) if water_depth_m < 10.0 else ("%s%.0fm" % [d_prefix, water_depth_m])
+	if _lbl_ukc != null:
+		_lbl_ukc.text = ("UKC %.1fm" % ukc_m) if ukc_m < 100.0 else ("UKC %.0fm" % ukc_m)
+		var tier := 2 if ukc_m < 2.0 else (1 if ukc_m < 6.0 else 0)
+		if tier != _last_ukc_tier:
+			_last_ukc_tier = tier
+			var col := COL_UKC_DANGER if tier == 2 else (COL_UKC_CAUTION if tier == 1 else COL_UKC_NORMAL)
+			_lbl_ukc.add_theme_color_override("font_color", col)
+
+
 func _apply_safe_area() -> void:
-	TacticalHUDWidgets.apply_ios_safe_area(_safe_root, get_viewport(), 12.0)
+	var vp := get_viewport()
+	var base_pad := 6.0 if (vp != null and vp.get_visible_rect().size.y < 360.0) else 12.0
+	TacticalHUDWidgets.apply_ios_safe_area(_safe_root, vp, base_pad)
 	_apply_responsive_layout()
 
 
@@ -569,101 +646,196 @@ func _apply_responsive_layout() -> void:
 		return
 	var vp_sz := get_viewport().get_visible_rect().size
 	var safe_w := maxf(vp_sz.x - _safe_root.offset_left + _safe_root.offset_right, 320.0)
-	var safe_h := maxf(vp_sz.y - _safe_root.offset_top + _safe_root.offset_bottom, 260.0)
+	var safe_h := maxf(vp_sz.y - _safe_root.offset_top + _safe_root.offset_bottom, 240.0)
 	var compact_w := safe_w < 1080.0
 	var compact_h := safe_h < 460.0
 	var ultra_narrow := safe_w < 860.0
+	var is_super_compact := safe_w < 680.0
+	var is_ultra_short := safe_h < 320.0
+	_is_compact_w = compact_w
+	_is_ultra_narrow = ultra_narrow
+	_is_super_compact = is_super_compact
 
-	var pad_h := 5.5 if compact_w else 8.0
+	var pad_h := 3.5 if is_super_compact else (5.5 if compact_w else 8.0)
 	for sb in [_style_btn, _style_active_teal, _style_gold, _style_danger, _style_pressed]:
 		if sb != null:
 			sb.content_margin_left = pad_h
 			sb.content_margin_right = pad_h
+	if _style_glass != null:
+		var g_pad_h := 7.0 if is_super_compact else (9.0 if ultra_narrow else 12.0)
+		var g_pad_v := 4.0 if compact_h else 6.0
+		_style_glass.content_margin_left = g_pad_h
+		_style_glass.content_margin_right = g_pad_h
+		_style_glass.content_margin_top = g_pad_v
+		_style_glass.content_margin_bottom = g_pad_v
 
 	if _lbl_speed != null:
-		_lbl_speed.add_theme_font_size_override("font_size", 13 if compact_w else 14)
+		_lbl_speed.add_theme_font_size_override("font_size", 12 if is_super_compact else (13 if compact_w else 14))
 	if _lbl_power != null:
-		_lbl_power.add_theme_font_size_override("font_size", 12)
+		_lbl_power.add_theme_font_size_override("font_size", 11 if compact_h else 12)
+	var du_fs := 11 if (compact_w or compact_h) else 12
+	if _depth_ukc_row != null:
+		_depth_ukc_row.add_theme_constant_override("separation", 4 if compact_w else 6)
+	if _lbl_depth != null:
+		_lbl_depth.add_theme_font_size_override("font_size", du_fs)
+	if _lbl_ukc != null:
+		_lbl_ukc.add_theme_font_size_override("font_size", du_fs)
 
-	if _heading_tape != null:
-		var tape_w := 204.0 if ultra_narrow else (236.0 if compact_w else 296.0)
-		var tape_h := 40.0 if ultra_narrow else (42.0 if compact_w else 44.0)
-		_heading_tape.custom_minimum_size = Vector2(tape_w, tape_h)
-		_heading_tape.offset_left = -tape_w * 0.5
-		_heading_tape.offset_right = tape_w * 0.5
-		_heading_tape.offset_bottom = tape_h
+	var pill_max_w := 154.0 if is_super_compact else (178.0 if ultra_narrow else (214.0 if compact_w else 258.0))
+	var pill_h := 54.0 if is_ultra_short else (58.0 if compact_h else 64.0)
+	if _top_pill != null:
+		_top_pill.offset_left = 0.0
+		_top_pill.offset_top = 0.0
+		_top_pill.offset_right = pill_max_w
+		_top_pill.offset_bottom = pill_h
 
 	var btn_fs := 12 if compact_w else 13
-	var ico_sz := 16 if compact_w else 18
+	var ico_sz := 14 if is_super_compact else (16 if compact_w else 18)
+	var top_btn_h := 46.0 if is_ultra_short else (48.0 if compact_h else 50.0)
+	var tr_sep := 3 if is_super_compact else (4 if compact_w else 6)
+	var w_xo := 66.0 if is_super_compact else (86.0 if ultra_narrow else (100.0 if compact_w else 156.0))
+	var w_ch := 58.0 if is_super_compact else (78.0 if ultra_narrow else (82.0 if compact_w else 98.0))
+	var w_ex := 58.0 if is_super_compact else (68.0 if ultra_narrow else (86.0 if compact_w else 96.0))
+	var tr_total_w := w_xo + w_ch + w_ex + float(tr_sep * 2) + 4.0
+
 	if _top_right_bar != null:
-		_top_right_bar.add_theme_constant_override("separation", 4 if compact_w else 6)
-		_top_right_bar.offset_left = -260.0 if ultra_narrow else (-308.0 if compact_w else -384.0)
-		_top_right_bar.offset_bottom = 52.0
+		_top_right_bar.add_theme_constant_override("separation", tr_sep)
+		_top_right_bar.offset_left = -tr_total_w
+		_top_right_bar.offset_bottom = top_btn_h + 2.0
 	if _btn_xo != null:
-		_btn_xo.text = "Giao XO" if ultra_narrow else ("Giao Phó" if compact_w else "Giao Thuyền Phó")
-		_btn_xo.custom_minimum_size = Vector2(88.0 if ultra_narrow else (100.0 if compact_w else 156.0), 50.0)
+		_btn_xo.text = "XO" if is_super_compact else ("Giao XO" if ultra_narrow else ("Giao Phó" if compact_w else "Giao Thuyền Phó"))
+		_btn_xo.custom_minimum_size = Vector2(w_xo, top_btn_h)
 		_btn_xo.add_theme_font_size_override("font_size", btn_fs)
 		UIIcons.apply_button_icon(_btn_xo, "island", ico_sz, Color(1.0, 0.88, 0.42))
 	if _btn_chart != null:
-		_btn_chart.custom_minimum_size = Vector2(82.0 if compact_w else 98.0, 50.0)
+		_btn_chart.text = "Đồ" if is_super_compact else "Hải Đồ"
+		_btn_chart.custom_minimum_size = Vector2(w_ch, top_btn_h)
 		_btn_chart.add_theme_font_size_override("font_size", btn_fs)
 		UIIcons.apply_button_icon(_btn_chart, "map", ico_sz, Color(0.42, 0.94, 1.0))
 	if _btn_exit != null:
 		_btn_exit.text = "Rời" if ultra_narrow else "Rời Cầu"
-		_btn_exit.custom_minimum_size = Vector2(68.0 if ultra_narrow else (86.0 if compact_w else 96.0), 50.0)
+		_btn_exit.custom_minimum_size = Vector2(w_ex, top_btn_h)
 		_btn_exit.add_theme_font_size_override("font_size", btn_fs)
 		UIIcons.apply_button_icon(_btn_exit, "exit", ico_sz, Color(1.0, 0.80, 0.76))
 
-	if _eot_slider != null:
-		var eot_w := 88.0 if compact_w else 96.0
-		var eot_hh := 102.0 if compact_h else 122.0
-		_eot_slider.offset_right = eot_w
-		_eot_slider.offset_top = -eot_hh
-		_eot_slider.offset_bottom = eot_hh
+	# Dynamically clamp HeadingTape inside [pill_max_w + 6, tr_left - 6] -> strictly 0px overlap at 1.30x!
+	if _heading_tape != null:
+		var want_tape_w := 178.0 if is_super_compact else (204.0 if ultra_narrow else (236.0 if compact_w else 296.0))
+		var tape_h := 38.0 if is_ultra_short else (40.0 if ultra_narrow else (42.0 if compact_w else 44.0))
+		var tr_left := safe_w - tr_total_w
+		var avail_mid := maxf(tr_left - pill_max_w - 12.0, 96.0)
+		var tape_w := minf(want_tape_w, avail_mid)
+		var ideal_l := (safe_w - tape_w) * 0.5
+		var clamped_l := clampf(ideal_l, pill_max_w + 6.0, maxf(pill_max_w + 6.0, tr_left - tape_w - 6.0))
+		_heading_tape.anchor_left = 0.0
+		_heading_tape.anchor_right = 0.0
+		_heading_tape.custom_minimum_size = Vector2(tape_w, tape_h)
+		_heading_tape.offset_left = clamped_l
+		_heading_tape.offset_right = clamped_l + tape_w
+		_heading_tape.offset_top = 0.0
+		_heading_tape.offset_bottom = tape_h
 
+	# Left EOT Throttle Slider guaranteed strictly below _top_pill -> 0px vertical overlap!
+	var eot_w := 74.0 if is_super_compact else (82.0 if ultra_narrow else (88.0 if compact_w else 96.0))
+	if _eot_slider != null:
+		var min_eot_top := pill_h + (4.0 if is_ultra_short else 6.0)
+		var avail_eot_h := maxf(safe_h - min_eot_top - 4.0, 128.0)
+		var eot_h := minf(204.0 if compact_h else 244.0, avail_eot_h)
+		var ideal_top := (safe_h - eot_h) * 0.5
+		var final_top := maxf(ideal_top, min_eot_top)
+		_eot_slider.anchor_top = 0.0
+		_eot_slider.anchor_bottom = 0.0
+		_eot_slider.offset_left = 0.0
+		_eot_slider.offset_right = eot_w
+		_eot_slider.offset_top = final_top
+		_eot_slider.offset_bottom = minf(final_top + eot_h, safe_h - 2.0)
+
+	var helm_w := 184.0 if is_super_compact else (200.0 if ultra_narrow else (220.0 if compact_w else 240.0))
+	var helm_h := 96.0 if compact_h else 102.0
+	var bot_m := 2.0 if is_ultra_short else 4.0
 	if _rudder_helm != null:
-		var helm_w := 220.0 if compact_w else 240.0
-		var helm_h := 96.0 if compact_h else 102.0
 		_rudder_helm.custom_minimum_size = Vector2(helm_w, helm_h)
 		_rudder_helm.offset_left = -helm_w
-		_rudder_helm.offset_top = -(helm_h + 4.0)
-		_rudder_helm.offset_bottom = -4.0
+		_rudder_helm.offset_top = -(helm_h + bot_m)
+		_rudder_helm.offset_bottom = -bot_m
 
-	if _right_stack != null:
-		_right_stack.offset_top = 56.0
-		_right_stack.offset_left = -236.0 if compact_w else -248.0
-		_right_stack.offset_bottom = 250.0 if compact_h else 276.0
-		_right_stack.add_theme_constant_override("separation", 4 if compact_h else 5)
+	# Right Column: pack depth buttons into 1 row when vertical budget is tight (iPhone 1.30x) so 0px overlap with RudderHelm!
+	var rs_top := top_btn_h + (3.0 if is_ultra_short else 6.0)
+	var helm_top_y := safe_h - (helm_h + bot_m)
+	var avail_rs_h := maxf(helm_top_y - rs_top - 4.0, 96.0)
+	var pack_depth_1row := avail_rs_h < 158.0
+	var show_sonar := not pack_depth_1row
+
 	if _sonar_ppi != null:
-		var ssz := 92.0 if compact_h else 108.0
-		_sonar_ppi.custom_minimum_size = Vector2(ssz, ssz)
-	if _depth_ruler != null:
-		_depth_ruler.custom_minimum_size = Vector2(124.0 if compact_w else 132.0, 26.0 if compact_h else 28.0)
+		_sonar_ppi.visible = show_sonar
+		if show_sonar:
+			var ssz := clampf(floorf(avail_rs_h - 102.0), 76.0, 108.0) if compact_h else 108.0
+			_sonar_ppi.custom_minimum_size = Vector2(ssz, ssz)
+	if _shallow_row != null:
+		_shallow_row.visible = not pack_depth_1row
+	if _deep_row != null:
+		_deep_row.add_theme_constant_override("separation", 3 if pack_depth_1row else (4 if compact_w else 5))
+
+	var tight_rs := pack_depth_1row and avail_rs_h < 126.0
+	var depth_btn_h := 38.0 if tight_rs else (44.0 if pack_depth_1row else (46.0 if compact_h else 48.0))
+	var insert_idx := 0
 	for dp_entry in _depth_preset_btns:
 		var bd: Button = dp_entry["btn"]
 		var row_i: int = int(dp_entry.get("row", 1))
 		if bd != null:
-			var bw := (60.0 if compact_w else 64.0) if row_i == 0 else (72.0 if compact_w else 78.0)
-			bd.custom_minimum_size = Vector2(bw, 46.0 if compact_h else 48.0)
-			bd.add_theme_font_size_override("font_size", 12)
-	if _btn_gps_auto != null:
-		_btn_gps_auto.custom_minimum_size = Vector2(110.0 if compact_w else 118.0, 46.0 if compact_h else 48.0)
-		_btn_gps_auto.add_theme_font_size_override("font_size", 12)
-	if _btn_dock_port != null:
-		_btn_dock_port.custom_minimum_size = Vector2(110.0 if compact_w else 118.0, 46.0 if compact_h else 48.0)
-		_btn_dock_port.add_theme_font_size_override("font_size", 12)
+			var target_row := _deep_row if (pack_depth_1row or row_i == 1) else _shallow_row
+			if target_row != null and bd.get_parent() != target_row:
+				bd.reparent(target_row, false)
+			if pack_depth_1row and target_row == _deep_row:
+				_deep_row.move_child(bd, insert_idx)
+				insert_idx += 1
+			var bw := 42.0 if pack_depth_1row else ((60.0 if compact_w else 64.0) if row_i == 0 else (72.0 if compact_w else 78.0))
+			bd.custom_minimum_size = Vector2(bw, depth_btn_h)
+			bd.add_theme_font_size_override("font_size", 11 if pack_depth_1row else 12)
+			if pack_depth_1row:
+				bd.icon = null
+			else:
+				UIIcons.apply_button_icon(bd, str(dp_entry["icon"]), 14 if compact_w else 16, dp_entry["tint"])
 
+	if _depth_ruler != null:
+		_depth_ruler.custom_minimum_size = Vector2(180.0 if pack_depth_1row else (124.0 if compact_w else 132.0), 20.0 if tight_rs else (22.0 if pack_depth_1row else (26.0 if compact_h else 28.0)))
+	var nav_btn_h := 38.0 if tight_rs else (44.0 if pack_depth_1row else (46.0 if compact_h else 48.0))
+	var nav_btn_w := 98.0 if pack_depth_1row else (110.0 if compact_w else 118.0)
+	if _btn_gps_auto != null:
+		_btn_gps_auto.custom_minimum_size = Vector2(nav_btn_w, nav_btn_h)
+		_btn_gps_auto.add_theme_font_size_override("font_size", 11 if pack_depth_1row else 12)
+	if _btn_dock_port != null:
+		_btn_dock_port.custom_minimum_size = Vector2(nav_btn_w, nav_btn_h)
+		_btn_dock_port.add_theme_font_size_override("font_size", 11 if pack_depth_1row else 12)
+
+	if _right_stack != null:
+		var rs_sep := 2 if tight_rs else (3 if pack_depth_1row else (4 if compact_h else 5))
+		_right_stack.offset_top = rs_top
+		_right_stack.offset_left = -228.0 if pack_depth_1row else (-236.0 if compact_w else -248.0)
+		_right_stack.offset_bottom = minf(rs_top + (102.0 if tight_rs else (118.0 if pack_depth_1row else (250.0 if compact_h else 276.0))), helm_top_y - 2.0)
+		_right_stack.add_theme_constant_override("separation", rs_sep)
+
+	# Bottom-Center Tactical Bar strictly clamped between EOT Slider & RudderHelmControl -> 0px overlap!
+	var bot_l := eot_w + 4.0
+	var bot_r := helm_w + 4.0
+	var bot_sep := 2 if is_super_compact else (3 if compact_w else 5)
+	var avail_bot_w := maxf(safe_w - bot_l - bot_r, 180.0)
+	var max_each := floorf((avail_bot_w - float(bot_sep * maxi(_tac_btns.size() - 1, 0))) / float(maxi(_tac_btns.size(), 1)))
+	var bot_btn_h := 46.0 if is_ultra_short else (48.0 if compact_h else 50.0)
 	if _bot_bar != null:
-		_bot_bar.add_theme_constant_override("separation", 3 if compact_w else 5)
-		_bot_bar.offset_left = 94.0 if compact_w else 104.0
-		_bot_bar.offset_right = -226.0 if compact_w else -248.0
-		_bot_bar.offset_top = -54.0 if compact_h else -56.0
-		_bot_bar.offset_bottom = -4.0
+		_bot_bar.add_theme_constant_override("separation", bot_sep)
+		_bot_bar.offset_left = bot_l
+		_bot_bar.offset_right = -bot_r
+		_bot_bar.offset_top = -(bot_btn_h + bot_m)
+		_bot_bar.offset_bottom = -bot_m
 	for tb in _tac_btns:
 		var b: Button = tb["btn"]
 		if b != null:
-			b.text = str(tb["lbl_un"]) if compact_w else str(tb["lbl_std"])
-			var bw := float(tb["w_un"]) if ultra_narrow else (float(tb["w_cmp"]) if compact_w else float(tb["w_std"]))
-			b.custom_minimum_size = Vector2(bw, 48.0 if compact_h else 50.0)
-			b.add_theme_font_size_override("font_size", 12)
-			UIIcons.apply_button_icon(b, str(tb["icon"]), 14 if ultra_narrow else (15 if compact_w else 17), tb["tint"])
+			var icon_only := max_each < 56.0
+			b.text = "" if icon_only else (str(tb["lbl_un"]) if compact_w else str(tb["lbl_std"]))
+			var want_w := float(tb["w_un"]) if ultra_narrow else (float(tb["w_cmp"]) if compact_w else float(tb["w_std"]))
+			var bw := clampf(minf(want_w, max_each), 44.0, maxf(max_each, 44.0))
+			b.custom_minimum_size = Vector2(bw, bot_btn_h)
+			b.clip_text = true
+			b.add_theme_font_size_override("font_size", 11 if is_super_compact else 12)
+			UIIcons.apply_button_icon(b, str(tb["icon"]), 18 if icon_only else (14 if ultra_narrow else (15 if compact_w else 17)), tb["tint"])

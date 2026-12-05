@@ -11,8 +11,9 @@ uniform sampler2D u_ocean_normal : hint_normal, filter_linear_mipmap_anisotropic
 uniform sampler2D u_foam_tex : filter_linear_mipmap_anisotropic, repeat_enable;
 
 uniform float u_time = 0.0;
-uniform float u_wave_height : hint_range(0.0, 4.5) = 0.62;
+uniform float u_wave_height : hint_range(0.0, 9.5) = 0.62;
 uniform float u_battery_saver : hint_range(0.0, 1.0) = 1.0;
+uniform vec4 u_sat_islands[8];
 
 uniform vec3 u_sun_dir = vec3(0.85, 0.28, -0.44);
 uniform vec3 u_sun_color : source_color = vec3(1.0, 0.92, 0.78);
@@ -63,17 +64,6 @@ float truong_sa_shore_r(float angle) {
 	float d_ang = mod(angle - 1.38 + 3.14159265, 6.2831853) - 3.14159265;
 	float harbor = abs(d_ang) < 0.48 ? -cos((d_ang / 0.48) * 1.5707963) * 9.5 : 0.0;
 	return base_e + organic + harbor;
-}
-
-float eval_oval_surf(vec2 xz, vec2 center, float rx, float rz, float foam_tex, float t) {
-	vec2 rel = (xz - center) / vec2(rx, rz);
-	float er = length(rel);
-	float band = 1.0 - smoothstep(0.0, 0.14, abs(er - 1.06));
-	if (band <= 0.001) {
-		return 0.0;
-	}
-	float pulse = smoothstep(-0.15, 0.62, sin((er - 1.0) * 54.0 - t * 2.3 + foam_tex * 3.2));
-	return band * (0.35 + 0.65 * pulse) * (0.55 + 0.45 * foam_tex);
 }
 
 void add_gerstner_limited(
@@ -166,34 +156,71 @@ void vertex() {
 	float ts_dist = length(ts_rel);
 	float ts_ang = (ts_dist > 0.001) ? atan(ts_rel.y, ts_rel.x) : 0.0;
 	float ts_shore = truong_sa_shore_r(ts_ang);
-	float island_calm = smoothstep(ts_shore * 0.92, ts_shore * 1.18, ts_dist);
+	float island_calm = smoothstep(ts_shore * 1.04, ts_shore * 1.62, ts_dist);
 
 	// Sheltered SW Fishing Lock basin x in [-285,-148], z in [-118,-42]
 	float lock_dx = max(max(-285.0 - xz.x, xz.x - (-148.0)), 0.0);
 	float lock_dz = max(max(-118.0 - xz.y, xz.y - (-42.0)), 0.0);
-	float lock_calm = mix(0.22, 1.0, smoothstep(0.0, 26.0, length(vec2(lock_dx, lock_dz))));
+	float lock_calm = mix(0.10, 1.0, smoothstep(0.0, 26.0, length(vec2(lock_dx, lock_dz))));
 
-	// 1:1 Harbor Shelter (Naval Harbor inside SE Breakwater + Mainland Civilian Port -> 0.24 inside, 1.0 outside!)
+	// V7.0.0 1:1 Harbor Shelter (Naval Harbor inside SE Breakwater + Mainland Civilian Port -> 0.10 inside, 1.0 outside)
 	float nav_dx = max(max(4.0 - xz.x, xz.x - 354.0), 0.0);
 	float nav_dz = max(max(-86.0 - xz.y, xz.y - 108.0), 0.0);
-	float nav_calm = mix(0.24, 1.0, smoothstep(0.0, 48.0, length(vec2(nav_dx, nav_dz))));
+	float nav_calm = mix(0.10, 1.0, smoothstep(0.0, 48.0, length(vec2(nav_dx, nav_dz))));
 
 	float civ_dx = max(max(-126.0 - xz.x, xz.x - 4.0), 0.0);
 	float civ_dz = max(max(-92.0 - xz.y, xz.y - 12.0), 0.0);
-	float civ_calm = mix(0.24, 1.0, smoothstep(0.0, 42.0, length(vec2(civ_dx, civ_dz))));
+	float civ_calm = mix(0.10, 1.0, smoothstep(0.0, 42.0, length(vec2(civ_dx, civ_dz))));
 
 	float harbor_calm = min(nav_calm, civ_calm);
-	float H = u_wave_height * dist_atten * island_calm * lock_calm * harbor_calm;
+
+	// 8-slot Satellite Island anti-flood shelter & dry-core depression (slots 0..2 active, 3..7 reserved)
+	float sat_calm = 1.0;
+	float sat_depress = 0.0;
+	for (int i = 0; i < 8; i++) {
+		vec4 sm = u_sat_islands[i];
+		if (sm.z <= 0.001 || sm.w <= 0.001) {
+			continue;
+		}
+		vec2 srel = (xz - sm.xy) / sm.zw;
+		float el = length(srel);
+		sat_calm = min(sat_calm, smoothstep(1.04, 1.68, el));
+		sat_depress = max(sat_depress, 1.0 - smoothstep(0.84, 1.03, el));
+	}
+
+	float H = u_wave_height * dist_atten * island_calm * lock_calm * harbor_calm * sat_calm;
+
+	// V7.0.0 Force-12 14m Swell Stretch: uses GLOBAL u_wave_height so k & c stay spatially uniform (zero phase ripping!)
+	float swell_stretch = smoothstep(2.2, 6.6, u_wave_height);
+	float len0 = mix(146.0, 245.0, swell_stretch);
+	float len1 = mix( 94.0, 160.0, swell_stretch);
+	float len2 = mix( 58.0,  98.0, swell_stretch);
+	float len3 = 35.0;
+	float len4 = 19.5;
+	float len5 = 11.2;
+
+	float a0 = H * 0.56;
+	float a1 = H * 0.38;
+	float a2 = H * 0.25;
+	float a3 = min(H * 0.16, 0.65);
+	float a4 = min(H * 0.09, 0.28);
+	float a5 = min(H * 0.05, 0.14);
 
 	// Trochoidal Steepness Limiter: sum(Q_i * k_i * A_i) <= 0.72 (exact 1:1 with OceanPhysics.gd!)
 	float storm_gain = clamp(H / 1.9, 0.20, 1.35);
+	float wa0 = (6.2831853 / len0) * a0;
+	float wa1 = (6.2831853 / len1) * a1;
+	float wa2 = (6.2831853 / len2) * a2;
+	float wa3 = (6.2831853 / len3) * a3;
+	float wa4 = (6.2831853 / len4) * a4;
+	float wa5 = (6.2831853 / len5) * a5;
 	float sum_qka = 0.0;
-	sum_qka += min((0.24 * storm_gain) / max((6.2831853 / 146.0) * (H * 0.56), 1e-4), 2.8) * ((6.2831853 / 146.0) * (H * 0.56));
-	sum_qka += min((0.21 * storm_gain) / max((6.2831853 /  94.0) * (H * 0.38), 1e-4), 2.8) * ((6.2831853 /  94.0) * (H * 0.38));
-	sum_qka += min((0.17 * storm_gain) / max((6.2831853 /  58.0) * (H * 0.25), 1e-4), 2.8) * ((6.2831853 /  58.0) * (H * 0.25));
-	sum_qka += min((0.14 * storm_gain) / max((6.2831853 /  35.0) * (H * 0.16), 1e-4), 2.8) * ((6.2831853 /  35.0) * (H * 0.16));
-	sum_qka += min((0.10 * storm_gain) / max((6.2831853 /  19.5) * (H * 0.09), 1e-4), 2.8) * ((6.2831853 /  19.5) * (H * 0.09));
-	sum_qka += min((0.08 * storm_gain) / max((6.2831853 /  11.2) * (H * 0.05), 1e-4), 2.8) * ((6.2831853 /  11.2) * (H * 0.05));
+	sum_qka += min((0.24 * storm_gain) / max(wa0, 1e-4), 2.8) * wa0;
+	sum_qka += min((0.21 * storm_gain) / max(wa1, 1e-4), 2.8) * wa1;
+	sum_qka += min((0.17 * storm_gain) / max(wa2, 1e-4), 2.8) * wa2;
+	sum_qka += min((0.14 * storm_gain) / max(wa3, 1e-4), 2.8) * wa3;
+	sum_qka += min((0.10 * storm_gain) / max(wa4, 1e-4), 2.8) * wa4;
+	sum_qka += min((0.08 * storm_gain) / max(wa5, 1e-4), 2.8) * wa5;
 	float q_compress = (sum_qka > 0.72) ? (0.72 / sum_qka) : 1.0;
 
 	vec3 disp = vec3(0.0);
@@ -202,19 +229,22 @@ void vertex() {
 	float foam_acc = 0.0;
 
 	// 6 Incommensurate Gerstner Waves (1:1 synchronized with OceanPhysics.gd!)
-	add_gerstner_limited(xz, vec2( 0.891,  0.454), 146.0, 0.24, H * 0.56, 1.05, storm_gain, q_compress, disp, tangent, binormal, foam_acc);
-	add_gerstner_limited(xz, vec2(-0.418,  0.908),  94.0, 0.21, H * 0.38, 1.24, storm_gain, q_compress, disp, tangent, binormal, foam_acc);
-	add_gerstner_limited(xz, vec2( 0.276, -0.961),  58.0, 0.17, H * 0.25, 1.48, storm_gain, q_compress, disp, tangent, binormal, foam_acc);
-	add_gerstner_limited(xz, vec2(-0.858, -0.514),  35.0, 0.14, H * 0.16, 1.82, storm_gain, q_compress, disp, tangent, binormal, foam_acc);
-	add_gerstner_limited(xz, vec2( 0.642, -0.767),  19.5, 0.10, H * 0.09, 2.25, storm_gain, q_compress, disp, tangent, binormal, foam_acc);
-	add_gerstner_limited(xz, vec2(-0.194,  0.981),  11.2, 0.08, H * 0.05, 2.75, storm_gain, q_compress, disp, tangent, binormal, foam_acc);
+	add_gerstner_limited(xz, vec2( 0.891,  0.454), len0, 0.24, a0, 1.05, storm_gain, q_compress, disp, tangent, binormal, foam_acc);
+	add_gerstner_limited(xz, vec2(-0.418,  0.908), len1, 0.21, a1, 1.24, storm_gain, q_compress, disp, tangent, binormal, foam_acc);
+	add_gerstner_limited(xz, vec2( 0.276, -0.961), len2, 0.17, a2, 1.48, storm_gain, q_compress, disp, tangent, binormal, foam_acc);
+	add_gerstner_limited(xz, vec2(-0.858, -0.514), len3, 0.14, a3, 1.82, storm_gain, q_compress, disp, tangent, binormal, foam_acc);
+	add_gerstner_limited(xz, vec2( 0.642, -0.767), len4, 0.10, a4, 2.25, storm_gain, q_compress, disp, tangent, binormal, foam_acc);
+	add_gerstner_limited(xz, vec2(-0.194,  0.981), len5, 0.08, a5, 2.75, storm_gain, q_compress, disp, tangent, binormal, foam_acc);
 
-	// Depress ocean surface -4.5m inside solid island core, EXCLUDING SW Fishing Lock basin x in [-288,-144], z in [-122,-40]
+	float wave_y_pure = disp.y;
+
+	// Depress ocean surface inside Truong Sa dry core (excluding SW Fishing Lock) & satellite island cores
 	float lock_pit_dx = max(max(-288.0 - xz.x, xz.x - (-144.0)), 0.0);
 	float lock_pit_dz = max(max(-122.0 - xz.y, xz.y - (-40.0)), 0.0);
 	float lock_basin_mask = 1.0 - smoothstep(0.0, 4.0, length(vec2(lock_pit_dx, lock_pit_dz)));
-	float island_depress = (1.0 - smoothstep(ts_shore * 0.88, ts_shore * 0.955, ts_dist)) * (1.0 - lock_basin_mask);
-	disp.y -= 4.5 * island_depress;
+	float island_depress = (1.0 - smoothstep(ts_shore * 0.90, ts_shore * 0.98, ts_dist)) * (1.0 - lock_basin_mask);
+	float beach_depress = (1.0 - smoothstep(ts_shore * 0.96, ts_shore * 1.03, ts_dist)) * (1.0 - lock_basin_mask);
+	disp.y -= 4.5 * island_depress + 0.35 * beach_depress + 0.85 * sat_depress;
 
 	VERTEX += disp;
 	NORMAL = normalize(cross(binormal, tangent));
@@ -223,7 +253,7 @@ void vertex() {
 
 	v_world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	v_crest_foam = foam_acc;
-	v_wave_y = disp.y;
+	v_wave_y = wave_y_pure;
 	v_shore_ratio = ts_dist / max(ts_shore, 1.0);
 	v_cam_dist = cam_dist;
 }
@@ -289,26 +319,46 @@ void fragment() {
 		float ts_shallow = 1.0 - smoothstep(0.98, 1.56, v_shore_ratio);
 		float coral_dist = length(v_world_pos.xz - vec2(-1275.0, -1515.0));
 		float coral_shallow = 1.0 - smoothstep(95.0, 290.0, coral_dist);
-		float shallow_mask = clamp(max(ts_shallow * 0.88, coral_shallow * 0.94), 0.0, 1.0);
+		float sat_shallow = 0.0;
+		float sat_foam = 0.0;
+		for (int i = 0; i < 8; i++) {
+			vec4 sm = u_sat_islands[i];
+			if (sm.z <= 0.001 || sm.w <= 0.001) {
+				continue;
+			}
+			float er = length((v_world_pos.xz - sm.xy) / sm.zw);
+			if (er < 1.66) {
+				sat_shallow = max(sat_shallow, 1.0 - smoothstep(0.96, 1.62, er));
+				float band = 1.0 - smoothstep(0.0, 0.14, abs(er - 1.06));
+				if (band > 0.001) {
+					float pulse = smoothstep(-0.15, 0.62, sin((er - 1.0) * 54.0 - u_time * 2.3 + foam_lace * 3.2));
+					sat_foam = max(sat_foam, band * (0.35 + 0.65 * pulse) * (0.55 + 0.45 * foam_lace));
+				}
+			}
+		}
+		float shallow_mask = clamp(max(sat_shallow * 0.86, max(ts_shallow * 0.88, coral_shallow * 0.94)), 0.0, 1.0);
 
 		vec3 day_scale = vec3(max(0.22, u_day_factor));
-		vec3 storm_deep = vec3(0.022, 0.095, 0.165) * max(0.28, u_day_factor);
+		vec3 storm_deep = vec3(0.024, 0.105, 0.175) * max(0.30, u_day_factor);
 		vec3 base_deep = mix(u_deep_color * day_scale, storm_deep, u_storm_factor * 0.65);
 		vec3 base_shallow = mix(u_shallow_color, vec3(0.024, 0.495, 0.575), 0.55) * mix(0.24, 1.0, u_day_factor) * (1.0 - u_storm_factor * 0.34);
-		vec3 water_col = mix(base_deep, base_shallow, shallow_mask * 0.92);
+		vec3 water_col = max(mix(base_deep, base_shallow, shallow_mask * 0.92), base_deep * 0.62);
 
-		// Subtle analytical sunlit turquoise caustic shimmer over Truong Sa shallows & Coral Reef (-1275, -1515)
-		float reef_caustic = max(ts_shallow * 0.62, coral_shallow) * u_day_factor * (1.0 - u_storm_factor * 0.72) * mid_fade;
+		// Subtle analytical sunlit turquoise caustic shimmer over Truong Sa shallows, Satellite Lagoons & Coral Reef
+		float reef_caustic = max(max(ts_shallow * 0.62, sat_shallow * 0.58), coral_shallow) * u_day_factor * (1.0 - u_storm_factor * 0.72) * mid_fade;
 		water_col += vec3(0.18, 0.46, 0.44) * smoothstep(0.32, 0.82, foam_lace) * reef_caustic * 0.24;
 
-		// Backlit Emerald Subsurface Scattering through thin sunlit & storm wave ridges
+		// Backlit Emerald Subsurface Scattering across 0.2..6.65m swells (translucent 14m storm ridges!)
 		vec3 w_norm = normalize((INV_VIEW_MATRIX * vec4(NORMAL, 0.0)).xyz);
 		float back_lit = pow(clamp(dot(world_view, -sun_d), 0.0, 1.0), 2.6);
 		float wrap_sun = clamp(dot(w_norm, sun_d) * 0.5 + 0.5, 0.0, 1.0);
-		float crest_norm = clamp(v_wave_y / max(u_wave_height, 0.45), -0.5, 1.2);
-		float crest_thin = smoothstep(0.08, 0.82, crest_norm + 0.12) * (0.48 + 0.52 * max(shallow_mask, u_storm_factor * 0.72));
-		float sss_energy = (0.28 + back_lit * 0.95 + wrap_sun * 0.22) * mix(0.22, 1.0, u_day_factor) * (1.0 - u_storm_factor * 0.30);
-		water_col += u_sss_color * crest_thin * sss_energy * 0.55;
+		float swell_storm_t = smoothstep(1.80, 6.40, u_wave_height);
+		float crest_norm = clamp(v_wave_y / max(u_wave_height, 0.45), -0.5, 1.35);
+		float sss_presence = max(shallow_mask, max(u_storm_factor * 0.72, swell_storm_t * 0.92));
+		float crest_thin = smoothstep(0.06, 0.78, crest_norm + 0.14 + swell_storm_t * 0.08) * (0.48 + 0.52 * sss_presence);
+		float sss_energy = (0.28 + back_lit * (0.95 + swell_storm_t * 0.35) + wrap_sun * 0.26) * mix(0.24, 1.0, u_day_factor) * (1.0 - u_storm_factor * 0.22);
+		vec3 sss_tint = mix(u_sss_color, vec3(0.06, 0.54, 0.50), swell_storm_t * 0.55);
+		water_col += sss_tint * crest_thin * sss_energy * (0.55 + swell_storm_t * 0.22);
 
 		// 4. Schlick Fresnel Reflection (clamped <= 0.48 to prevent daytime double-sky white glare!)
 		vec3 perturbed_n = normalize(NORMAL + (TANGENT * n_detail.x + BINORMAL * n_detail.y) * (0.30 * far_aa));
@@ -332,11 +382,6 @@ void fragment() {
 			* (0.35 + 0.65 * smoothstep(-0.1, 0.65, sin(coral_dist * 0.35 - u_time * 2.0 + foam_lace * 3.0)))
 			* (0.45 + 0.55 * foam_lace) * 0.48;
 
-		float sat_foam = 0.0;
-		sat_foam = max(sat_foam, eval_oval_surf(v_world_pos.xz, vec2(-720.0, -1650.0), 92.0, 62.0, foam_lace, u_time));
-		sat_foam = max(sat_foam, eval_oval_surf(v_world_pos.xz, vec2(1320.0, 340.0), 78.0, 50.0, foam_lace, u_time));
-		sat_foam = max(sat_foam, eval_oval_surf(v_world_pos.xz, vec2(-1350.0, -280.0), 86.0, 56.0, foam_lace, u_time));
-
 		float dk1_foam = 0.0;
 		vec2 dk1_rel = abs(v_world_pos.xz - vec2(1555.0, 1315.0));
 		if (dk1_rel.x < 34.0 && dk1_rel.y < 34.0) {
@@ -346,24 +391,26 @@ void fragment() {
 			dk1_foam = leg_ring * leg_pulse * (0.5 + 0.5 * foam_lace);
 		}
 
-		// Natural Breaking Wave Crest Whitecaps (normalized h_norm -> 15-25% crests at L4, deep blue troughs!)
-		float calm_wave_damp = smoothstep(0.24, 0.56, u_wave_height);
-		float high_wave_boost = smoothstep(1.38, 3.30, u_wave_height);
+		// Natural Breaking Wave Crest Whitecaps expanded smoothly across 0.2..6.65m (Force-12 14m swells, deep blue troughs)
+		float calm_wave_damp = smoothstep(0.20, 0.58, u_wave_height);
+		float high_wave_boost = smoothstep(1.25, 6.20, u_wave_height);
+		float super_storm_boost = smoothstep(3.20, 6.50, u_wave_height);
 		float h_norm = v_wave_y / max(u_wave_height, 0.65);
-		float crest_band = smoothstep(0.58, 1.28, h_norm);
-		float steep_crest = clamp(v_crest_foam * 0.70, 0.0, 0.62) * smoothstep(0.28, 0.88, h_norm);
-		float crest_signal = crest_band * (0.72 + high_wave_boost * 0.16) + steep_crest + u_storm_factor * 0.10 * crest_band;
+		float crest_band = smoothstep(mix(0.58, 0.42, super_storm_boost), mix(1.26, 1.05, super_storm_boost), h_norm);
+		float steep_crest = clamp(v_crest_foam * 0.68, 0.0, 0.68) * smoothstep(0.22, 0.84, h_norm);
+		float crest_signal = crest_band * (0.72 + high_wave_boost * 0.24) + steep_crest + max(u_storm_factor * 0.12, super_storm_boost * 0.16) * crest_band;
+		float whitecap_intensity = 0.42 + 0.44 * max(u_storm_factor, smoothstep(0.85, 5.40, u_wave_height));
 		float whitecap = clamp(
-			smoothstep(0.46, 0.92, crest_signal + (foam_lace - 0.52) * 0.36)
+			smoothstep(0.44, 0.90, crest_signal + (foam_lace - 0.50) * 0.38)
 			* calm_wave_damp
-			* (0.42 + 0.36 * max(u_storm_factor, smoothstep(0.85, 2.40, u_wave_height)))
-			* (0.45 + 0.55 * foam_lace),
+			* whitecap_intensity
+			* (0.44 + 0.56 * foam_lace),
 			0.0,
-			0.78
+			0.84
 		);
 
-		// Wind-Driven Langmuir Foam Streaks
-		float langmuir_enable = max(smoothstep(0.30, 0.90, u_storm_factor), smoothstep(1.35, 2.85, u_wave_height));
+		// Wind-Driven Langmuir Foam Streaks (elongated wind ribbons across Force-12 swells without spiderweb noise)
+		float langmuir_enable = max(smoothstep(0.30, 0.90, u_storm_factor), smoothstep(1.35, 5.20, u_wave_height));
 		float langmuir_foam = 0.0;
 		if (langmuir_enable > 0.01) {
 			float along = dot(v_world_pos.xz, w_dir);
@@ -377,9 +424,9 @@ void fragment() {
 			float slope_mask = smoothstep(-0.25, 0.65, h_norm);
 			langmuir_foam = clamp(
 				smoothstep(0.54, 0.86, l1 * 0.62 + l2 * 0.38)
-				* lane_wave * slope_mask * langmuir_enable * (0.42 + 0.58 * mid_fade) * 0.38,
+				* lane_wave * slope_mask * langmuir_enable * (0.42 + 0.58 * mid_fade) * (0.38 + super_storm_boost * 0.10),
 				0.0,
-				0.36
+				0.44
 			);
 		}
 

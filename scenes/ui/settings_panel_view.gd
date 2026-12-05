@@ -7,7 +7,7 @@ class_name SettingsPanelView
 ## 2. Giao Diện & Điều Khiển (HUD UI Scale 0.9x..1.30x, Camera Sensitivity, Joystick Toggle, Fixed/Floating,
 ##    Joystick Size 75%..150%, Offset X/Y, Direct Drag Customizer, Reset)
 ## 3. Âm Thanh (Master Volume 0..100%)
-## 4. Biển & Thời Gian (5-Level Ocean Waves live behind Main Menu, Weather; + Time Speed & Save/Menu in "ingame")
+## 4. Biển & Thời Gian (7-Level Beaufort 12 Ocean Waves live behind Main Menu, Weather; + Time Speed & Save/Menu in "ingame")
 ## Strictly zero Unicode emojis / non-ASCII arrows; >= 48px touch buttons & 44px sliders for iPhone 13!
 
 signal joystick_customizer_requested()
@@ -286,18 +286,25 @@ func _build_ui() -> void:
 	_lbl_fps_val = Label.new()
 	_lbl_fps_val.add_theme_font_size_override("font_size", 14)
 	_lbl_fps_val.add_theme_color_override("font_color", Color(0.84, 0.94, 1.0))
+	_lbl_fps_val.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	v1.add_child(_lbl_fps_val)
 
 	var r_fps := HBoxContainer.new()
+	r_fps.mouse_filter = Control.MOUSE_FILTER_PASS
+	r_fps.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	r_fps.add_theme_constant_override("separation", 8)
 	v1.add_child(r_fps)
-	_btn_fps_30 = _make_btn("30 FPS · Mát máy", Vector2(0, 48), null, Color(0.95, 0.99, 1.0), "battery", Color(0.48, 0.98, 0.72))
+	_btn_fps_30 = _make_btn("30 FPS (Đồ Họa Cao · Khuyên Dùng)", Vector2(0, 48), null, Color(0.95, 0.99, 1.0), "battery", Color(0.48, 0.98, 0.72), 13)
 	_btn_fps_30.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_btn_fps_30.size_flags_stretch_ratio = 1.45
+	_btn_fps_30.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_btn_fps_30.pressed.connect(func() -> void: GameState.apply_fps_cap(30))
 	r_fps.add_child(_btn_fps_30)
 
-	_btn_fps_60 = _make_btn("60 FPS · Siêu mượt", Vector2(0, 48), null, Color(0.95, 0.99, 1.0), "bolt", Color(0.46, 0.94, 1.0))
+	_btn_fps_60 = _make_btn("60 FPS (Siêu Mượt)", Vector2(0, 48), null, Color(0.95, 0.99, 1.0), "bolt", Color(0.46, 0.94, 1.0), 13)
 	_btn_fps_60.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_btn_fps_60.size_flags_stretch_ratio = 1.0
+	_btn_fps_60.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_btn_fps_60.pressed.connect(func() -> void: GameState.apply_fps_cap(60))
 	r_fps.add_child(_btn_fps_60)
 
@@ -474,28 +481,51 @@ func _build_ui() -> void:
 	_lbl_wave_val = Label.new()
 	_lbl_wave_val.add_theme_font_size_override("font_size", 14)
 	_lbl_wave_val.add_theme_color_override("font_color", Color(0.68, 0.94, 1.0))
+	_lbl_wave_val.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	v4.add_child(_lbl_wave_val)
 
-	var r_wave := HBoxContainer.new()
-	r_wave.add_theme_constant_override("separation", 6)
-	v4.add_child(r_wave)
+	var wave_rows_vb := VBoxContainer.new()
+	wave_rows_vb.mouse_filter = Control.MOUSE_FILTER_PASS
+	wave_rows_vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	wave_rows_vb.add_theme_constant_override("separation", 6)
+	v4.add_child(wave_rows_vb)
+
+	var r_wave_top := HBoxContainer.new()
+	r_wave_top.mouse_filter = Control.MOUSE_FILTER_PASS
+	r_wave_top.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	r_wave_top.add_theme_constant_override("separation", 6)
+	wave_rows_vb.add_child(r_wave_top)
+
+	var r_wave_bot := HBoxContainer.new()
+	r_wave_bot.mouse_filter = Control.MOUSE_FILTER_PASS
+	r_wave_bot.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	r_wave_bot.add_theme_constant_override("separation", 6)
+	wave_rows_vb.add_child(r_wave_bot)
+
 	_wave_level_btns.clear()
 	var wave_cols: Array[Color] = [
-		Color(0.52, 0.96, 0.88),
-		Color(0.48, 0.90, 1.0),
-		Color(0.68, 0.94, 0.62),
-		Color(1.0, 0.86, 0.40),
-		Color(1.0, 0.56, 0.44),
+		Color(0.42, 0.96, 0.94), # Cap 1 Em A (calm cyan)
+		Color(0.42, 0.94, 0.66), # Cap 3 Song Nhe (emerald)
+		Color(0.46, 0.84, 1.00), # Cap 5 Tieu Chuan (sky)
+		Color(1.00, 0.86, 0.36), # Cap 7 Bien Dong (amber)
+		Color(1.00, 0.58, 0.26), # Cap 9 Bao Manh (orange)
+		Color(0.98, 0.30, 0.34), # Cap 11 Cuong Phong (crimson)
+		Color(0.86, 0.22, 0.56), # Cap 12 Sieu Bao 14m (deep violet/red)
 	]
 	for wi in range(GameState.WAVE_LEVEL_SHORT_LABELS.size()):
 		var w_idx := wi
-		var w_ico := "storm" if wi == 4 else "swim"
-		var b_wave := _make_btn(GameState.WAVE_LEVEL_SHORT_LABELS[wi], Vector2(0, 48), null, Color(0.95, 0.99, 1.0), w_ico, wave_cols[wi], 13)
+		var w_ico := "storm" if wi >= 4 else "swim"
+		var w_col := wave_cols[mini(wi, wave_cols.size() - 1)]
+		var b_wave := _make_btn(GameState.WAVE_LEVEL_SHORT_LABELS[wi], Vector2(0, 48), null, Color(0.95, 0.99, 1.0), w_ico, w_col, 13)
 		b_wave.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		b_wave.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		b_wave.pressed.connect(func() -> void:
 			GameState.set_wave_scale_level(w_idx, false)
 		)
-		r_wave.add_child(b_wave)
+		if wi < 4:
+			r_wave_top.add_child(b_wave)
+		else:
+			r_wave_bot.add_child(b_wave)
 		_wave_level_btns.append(b_wave)
 
 	_lbl_weather_val = Label.new()
@@ -674,10 +704,11 @@ func refresh_from_state() -> void:
 		_sl_vol.value = GameState.master_volume
 
 	if _lbl_wave_val != null:
-		_lbl_wave_val.text = "Cấp Độ Sóng Biển: %s (%.2fx · Biên độ %.2fm)" % [
+		var est_wave_h := GameState._target_wave_height * 2.1
+		_lbl_wave_val.text = "Thang Sóng Beaufort: %s (%.2fx · Cao sóng ~%.1fm)" % [
 			GameState.get_wave_level_label(),
 			GameState.get_wave_level_scale(),
-			GameState._target_wave_height,
+			est_wave_h,
 		]
 	for wi in range(_wave_level_btns.size()):
 		_set_btn_active(_wave_level_btns[wi], wi == GameState.wave_scale_level)

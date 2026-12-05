@@ -345,7 +345,7 @@ func load_game() -> bool:
 			var legacy_cfg := {
 				"graphics_quality": int(d.get("graphics_quality", 1)),
 				"resolution_3d_scale": float(d.get("resolution_3d_scale", GameState.resolution_3d_scale)),
-				"fps_cap": int(d.get("fps_cap", 60)),
+				"fps_cap": int(d.get("fps_cap", 30 if GameState.is_mobile_platform() else 60)),
 				"ocean_battery_saver": bool(d.get("ocean_battery_saver", default_bs)),
 				"ocean_battery_saver_user_disabled": bool(d.get("ocean_battery_saver_user_disabled", false)),
 				"virtual_joystick_enabled": bool(d.get("show_virtual_joystick", OS.has_feature("mobile") or DisplayServer.is_touchscreen_available())),

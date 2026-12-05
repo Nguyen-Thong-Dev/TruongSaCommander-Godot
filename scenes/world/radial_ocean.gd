@@ -31,6 +31,7 @@ func _ready() -> void:
 	_ocean_mat.shader = _shader_fast if _using_fast_shader else _shader_full
 	_ocean_mat.set_shader_parameter("u_ocean_normal", _ocean_normal_tex)
 	_ocean_mat.set_shader_parameter("u_foam_tex", _foam_tex)
+	sync_satellite_island_masks()
 	material_override = _ocean_mat
 	if not GameState.settings_changed.is_connected(sync_shader_variant):
 		GameState.settings_changed.connect(sync_shader_variant)
@@ -40,6 +41,12 @@ func _ready() -> void:
 func _exit_tree() -> void:
 	if GameState != null and GameState.settings_changed.is_connected(sync_shader_variant):
 		GameState.settings_changed.disconnect(sync_shader_variant)
+
+
+func sync_satellite_island_masks() -> void:
+	if _ocean_mat == null:
+		return
+	_ocean_mat.set_shader_parameter("u_sat_islands", OceanPhysics.SAT_ISLAND_MASKS)
 
 
 func sync_shader_variant() -> void:
@@ -52,6 +59,7 @@ func sync_shader_variant() -> void:
 	_ocean_mat.shader = _shader_fast if _using_fast_shader else _shader_full
 	_ocean_mat.set_shader_parameter("u_ocean_normal", _ocean_normal_tex)
 	_ocean_mat.set_shader_parameter("u_foam_tex", _foam_tex)
+	sync_satellite_island_masks()
 	_sync_uniforms()
 
 

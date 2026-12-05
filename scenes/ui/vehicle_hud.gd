@@ -15,6 +15,10 @@ signal tablet_requested(tab_idx: int)
 signal photo_mode_requested
 signal chauffeur_switch_requested
 
+const COL_UKC_NORMAL := Color(0.38, 0.96, 0.90)
+const COL_UKC_CAUTION := Color(1.0, 0.86, 0.28)
+const COL_UKC_DANGER := Color(1.0, 0.34, 0.30)
+
 
 class SteerAngleIndicator extends Control:
 	var steer_norm: float = 0.0    # -1.0 = full left, 0.0 = center, +1.0 = full right
@@ -74,6 +78,10 @@ var _active_vehicle: Node = null
 var _vehicle_kind: String = "jeep" # "jeep" | "cq" | "rhib" | "heli"
 var _safe_root: Control = null
 var _speed_card: PanelContainer = null
+var _marine_depth_pill: PanelContainer = null
+var _lbl_depth: Label = null
+var _lbl_ukc: Label = null
+var _last_ukc_tier: int = -1
 
 var _ico_vehicle: TextureRect = null
 var _lbl_speed_num: Label = null
@@ -131,6 +139,9 @@ var _style_steer_active: StyleBoxFlat = null
 var _style_pedal_gas: StyleBoxFlat = null
 var _style_pedal_brake: StyleBoxFlat = null
 var _style_pressed: StyleBoxFlat = null
+var _style_depth_normal: StyleBoxFlat = null
+var _style_depth_caution: StyleBoxFlat = null
+var _style_depth_danger: StyleBoxFlat = null
 
 
 func _ready() -> void:
@@ -188,6 +199,15 @@ func _init_styles() -> void:
 	)
 	_style_pressed = TacticalHUDWidgets.make_glass_style(
 		Color(0.14, 0.42, 0.58, 0.96), Color(0.86, 0.98, 1.0, 0.98), 11, 10.0, 6.0, 1
+	)
+	_style_depth_normal = TacticalHUDWidgets.make_glass_style(
+		TacticalHUDWidgets.GLASS_BG, TacticalHUDWidgets.BORDER_CYAN, 10, 9.0, 3.0, 1
+	)
+	_style_depth_caution = TacticalHUDWidgets.make_glass_style(
+		Color(0.14, 0.12, 0.04, 0.88), TacticalHUDWidgets.BORDER_BRASS, 10, 9.0, 3.0, 1
+	)
+	_style_depth_danger = TacticalHUDWidgets.make_glass_style(
+		Color(0.22, 0.06, 0.07, 0.90), TacticalHUDWidgets.BORDER_DANGER, 10, 9.0, 3.0, 1
 	)
 
 
@@ -254,6 +274,41 @@ func _build_ui() -> void:
 	_lbl_subinfo.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	_lbl_subinfo.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	sc_hb.add_child(_lbl_subinfo)
+
+	# 1B. Top-Left Marine Depth & UKC Pill (strictly visible ONLY for marine vessels "cq" / "rhib", hidden for Jeep & EC-225!)
+	_marine_depth_pill = PanelContainer.new()
+	_marine_depth_pill.name = "MarineDepthUKCPill"
+	_marine_depth_pill.add_theme_stylebox_override("panel", _style_depth_normal)
+	_marine_depth_pill.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_marine_depth_pill.visible = false
+	_safe_root.add_child(_marine_depth_pill)
+
+	var du_hb := HBoxContainer.new()
+	du_hb.add_theme_constant_override("separation", 8)
+	du_hb.alignment = BoxContainer.ALIGNMENT_CENTER
+	du_hb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_marine_depth_pill.add_child(du_hb)
+
+	_lbl_depth = Label.new()
+	_lbl_depth.name = "MarineDepthLabel"
+	_lbl_depth.add_theme_font_size_override("font_size", 12)
+	_lbl_depth.add_theme_color_override("font_color", Color(0.76, 0.94, 1.0))
+	_lbl_depth.text = "ĐỘ SÂU 12m"
+	_lbl_depth.clip_text = true
+	_lbl_depth.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	_lbl_depth.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	du_hb.add_child(_lbl_depth)
+
+	_lbl_ukc = Label.new()
+	_lbl_ukc.name = "MarineUKCLabel"
+	_lbl_ukc.add_theme_font_size_override("font_size", 12)
+	_lbl_ukc.add_theme_color_override("font_color", COL_UKC_NORMAL)
+	_lbl_ukc.text = "UKC 11.2m"
+	_lbl_ukc.clip_text = true
+	_lbl_ukc.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	_lbl_ukc.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_lbl_ukc.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	du_hb.add_child(_lbl_ukc)
 
 	# 2. Top-Center Scrolling Heading Tape (HDG + GPS bearing, 296x44)
 	_heading_tape = TacticalHUDWidgets.HeadingTapeControl.new()
@@ -638,6 +693,9 @@ func show_for_vehicle(vehicle: Node, actions: Array[Dictionary]) -> void:
 func hide_hud() -> void:
 	_clear_all_touch_holds()
 	_active_vehicle = null
+	_last_ukc_tier = -1
+	if _marine_depth_pill != null:
+		_marine_depth_pill.visible = false
 	visible = false
 	set_actions([])
 
@@ -661,10 +719,14 @@ func _detect_vehicle_kind() -> void:
 			_:
 				_ico_vehicle.texture = UIIcons.get_icon("jeep", Color(0.76, 0.96, 0.42))
 	var show_drive_ctrls := (_vehicle_kind == "jeep" or _vehicle_kind == "cq" or _vehicle_kind == "rhib")
+	var is_marine := (_vehicle_kind == "cq" or _vehicle_kind == "rhib")
 	if _steer_cluster != null:
 		_steer_cluster.visible = show_drive_ctrls
 	if _pedal_bar != null:
 		_pedal_bar.visible = show_drive_ctrls
+	if _marine_depth_pill != null:
+		_marine_depth_pill.visible = is_marine
+	_last_ukc_tier = -1
 	_apply_responsive_layout()
 
 
@@ -870,6 +932,7 @@ func _refresh_telemetry() -> void:
 			var dst := _style_gold if is_dock else _style_btn
 			_btn_dock_port.add_theme_stylebox_override("normal", dst)
 			_btn_dock_port.add_theme_stylebox_override("hover", dst)
+		_refresh_marine_depth_ukc(0.8, vpos)
 	elif _vehicle_kind == "rhib":
 		var spd_mps: float = absf(float(_active_vehicle.get("_speed_mps")))
 		var kts := spd_mps * 1.94384
@@ -896,6 +959,7 @@ func _refresh_telemetry() -> void:
 			_btn_gps_auto.add_theme_stylebox_override("normal", gst)
 			_btn_gps_auto.add_theme_stylebox_override("hover", gst)
 		_sync_rhib_hoist_button(true)
+		_refresh_marine_depth_ukc(0.7, vpos)
 	elif _vehicle_kind == "heli":
 		var spd_mps: float = float(_active_vehicle.get("_cur_speed_mps"))
 		var kts := int(round(spd_mps * 1.94384))
@@ -914,6 +978,42 @@ func _refresh_telemetry() -> void:
 
 	if _heading_tape != null:
 		_heading_tape.set_heading_and_gps(hdg_deg, vpos)
+
+
+func _refresh_marine_depth_ukc(fallback_draft: float, vpos: Vector3) -> void:
+	if _marine_depth_pill == null or not _marine_depth_pill.visible:
+		return
+	var water_depth_m: float = 12.0
+	var ukc_m: float = maxf(0.0, water_depth_m - fallback_draft)
+	var got_tel := false
+	if _active_vehicle != null and is_instance_valid(_active_vehicle) and _active_vehicle.has_method("get_vessel_telemetry_dict"):
+		var tel_v: Variant = _active_vehicle.call("get_vessel_telemetry_dict")
+		if tel_v is Dictionary:
+			var td := tel_v as Dictionary
+			if td.has("water_depth_m") and td.has("ukc_m"):
+				water_depth_m = float(td["water_depth_m"])
+				ukc_m = float(td["ukc_m"])
+				got_tel = true
+	if not got_tel and OceanPhysics != null:
+		if OceanPhysics.has_method("sample_seabed_depth"):
+			water_depth_m = float(OceanPhysics.sample_seabed_depth(vpos.x, vpos.z))
+		if OceanPhysics.has_method("sample_under_keel_clearance"):
+			ukc_m = float(OceanPhysics.sample_under_keel_clearance(vpos.x, vpos.z, fallback_draft))
+		else:
+			ukc_m = maxf(0.0, water_depth_m - fallback_draft)
+	if _lbl_depth != null:
+		var d_prefix := "SÂU " if _is_super_compact else "ĐỘ SÂU "
+		_lbl_depth.text = ("%s%.1fm" % [d_prefix, water_depth_m]) if water_depth_m < 10.0 else ("%s%.0fm" % [d_prefix, water_depth_m])
+	if _lbl_ukc != null:
+		_lbl_ukc.text = ("UKC %.1fm" % ukc_m) if ukc_m < 100.0 else ("UKC %.0fm" % ukc_m)
+		var tier := 2 if ukc_m < 2.0 else (1 if ukc_m < 6.0 else 0)
+		if tier != _last_ukc_tier:
+			_last_ukc_tier = tier
+			var col := COL_UKC_DANGER if tier == 2 else (COL_UKC_CAUTION if tier == 1 else COL_UKC_NORMAL)
+			_lbl_ukc.add_theme_color_override("font_color", col)
+			var st := _style_depth_danger if tier == 2 else (_style_depth_caution if tier == 1 else _style_depth_normal)
+			if st != null:
+				_marine_depth_pill.add_theme_stylebox_override("panel", st)
 
 
 func _apply_safe_area() -> void:
@@ -987,6 +1087,23 @@ func _apply_responsive_layout() -> void:
 		speed_right = clampf(maxf(sc_min_w, 136.0 if _is_super_compact else 196.0), 128.0, max_speed_w)
 		_speed_card.offset_left = 0.0
 		_speed_card.offset_right = speed_right
+
+	if _marine_depth_pill != null:
+		var is_marine := (_vehicle_kind == "cq" or _vehicle_kind == "rhib")
+		_marine_depth_pill.visible = is_marine
+		var du_fs := 11 if _is_super_compact else 12
+		if _lbl_depth != null:
+			_lbl_depth.add_theme_font_size_override("font_size", du_fs)
+		if _lbl_ukc != null:
+			_lbl_ukc.add_theme_font_size_override("font_size", du_fs)
+		var sc_h := maxf(_speed_card.get_combined_minimum_size().y, 42.0 if is_short_h else 46.0) if _speed_card != null else 46.0
+		var du_top := sc_h + (4.0 if is_short_h else 6.0)
+		var du_h := 24.0 if is_short_h else 28.0
+		var du_w := 148.0 if _is_super_compact else (178.0 if ultra_narrow else 198.0)
+		_marine_depth_pill.offset_left = 0.0
+		_marine_depth_pill.offset_top = du_top
+		_marine_depth_pill.offset_right = du_w
+		_marine_depth_pill.offset_bottom = du_top + du_h
 
 	if _heading_tape != null:
 		var want_tape_w := 178.0 if _is_super_compact else (206.0 if ultra_narrow else (238.0 if _is_compact_w else 296.0))

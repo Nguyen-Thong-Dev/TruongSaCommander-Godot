@@ -30,6 +30,16 @@ const HYDROPLANE_SLEW_RPS: float = deg_to_rad(28.0)
 const MAX_SURF_TURN_HEEL_RAD: float = deg_to_rad(7.0)
 const MAX_SUB_TURN_HEEL_RAD: float = deg_to_rad(6.0)
 const WAKE_MAX_DEPTH_M: float = 3.5
+const DRAFT_M: float = 6.0
+const SEABED_CLEARANCE_M: float = 6.5
+const MAX_EXIT_DEPTH_M: float = 2.5
+const HALF_BEAM_M: float = 4.95
+const OVERBOARD_SIDE_OFFSET: float = HALF_BEAM_M + 2.8
+const DK1_WEST_LANDING := Vector3(1540.4, 3.35, 1317.5)
+const SONG_TU_TAY_PIER_EXIT := Vector3(-720.0, 3.05, -1586.0)
+const SINH_TON_PIER_EXIT := Vector3(1320.0, 3.05, 395.0)
+const NAM_YET_PIER_EXIT := Vector3(-1350.0, 3.05, -220.5)
+const TRUONG_SA_BEACH_XZ := Vector2(116.0, -98.0)
 
 # Pre-allocated satellite island ellipse bounds [cx, cz, rx, rz] (0 per-frame alloc!)
 const SATELLITE_ISLANDS: Array[Vector4] = [
@@ -119,6 +129,9 @@ var _hydro: ShipHydrodynamics3DOF = null
 var _curved_wake: CurvedWakeTrail = null
 var _has_ocean_orb_slope: bool = false
 var _has_ocean_calm: bool = false
+var _has_seabed_depth: bool = false
+var _has_ukc: bool = false
+var _last_exit_was_overboard: bool = false
 
 # AI XO autopilot patrol state machine
 var _ap_phase: int = 0  # 0=idle, 1=horn_depart, 2=patrolling, 3=docking
@@ -182,6 +195,8 @@ func _ready() -> void:
 	_ocean_physics = get_node_or_null("/root/OceanPhysics")
 	_has_ocean_orb_slope = (_ocean_physics != null and _ocean_physics.has_method("sample_wave_orbital_and_slope"))
 	_has_ocean_calm = (_ocean_physics != null and _ocean_physics.has_method("get_ocean_calm_factor"))
+	_has_seabed_depth = (_ocean_physics != null and _ocean_physics.has_method("sample_seabed_depth"))
+	_has_ukc = (_ocean_physics != null and _ocean_physics.has_method("sample_under_keel_clearance"))
 	rotation_order = EULER_ORDER_YXZ
 	add_to_group("interactable_vehicles")
 
@@ -715,30 +730,37 @@ func _step_manual_dynamics(delta: float, throttle: float, steer_in: float) -> vo
 		return
 
 	var dt := minf(delta, 0.05)
-	_active_throttle = throttle
+	_active_throttle = throttle if (_is_controlling or _is_walking_interior) else 0.0
 	var cur_xz := Vector2(global_position.x, global_position.z)
 	var fwd2 := Vector2(-sin(_yaw), -cos(_yaw))
 	var right2 := Vector2(cos(_yaw), -sin(_yaw))
 
-	# Smoothly attenuate ocean wave orbital & slope forces by submergence (full on surface, 0 below -8m)
-	var surf_hydro_factor := 1.0 - smoothstep(1.5, 8.0, _current_depth)
-	var wave_orb_slope := Vector4.ZERO
-	var calm_factor := 0.0
-	if surf_hydro_factor > 0.001:
-		if _has_ocean_orb_slope:
-			wave_orb_slope = _ocean_physics.sample_wave_orbital_and_slope(cur_xz.x, cur_xz.y) * surf_hydro_factor
-		if _has_ocean_calm:
-			calm_factor = float(_ocean_physics.get_ocean_calm_factor(cur_xz.x, cur_xz.y)) * surf_hydro_factor
-		else:
-			calm_factor = surf_hydro_factor
-
 	if _hydro != null:
-		_hydro.step(dt, throttle, steer_in, fwd2, right2, wave_orb_slope, _bow_slam_factor, calm_factor)
-		# Clean underwater/idle station-keeping damping when player releases throttle completely
-		if not _is_controlling and absf(throttle) < 0.01 and not _is_walking_interior:
-			_hydro.surge_mps = move_toward(_hydro.surge_mps, 0.0, 1.8 * dt)
-			_hydro.damp_lateral_and_yaw(dt, 2.5)
+		if not _is_controlling and not _is_walking_interior:
+			# Unoccupied offshore: smoothly decelerate to 0 kt and hold station (no wave drift away while swimming!)
+			var has_motion := absf(_hydro.surge_mps) > 0.04 or absf(_hydro.sway_mps) > 0.04 or absf(_hydro.yaw_rate) > 0.015
+			if not has_motion:
+				_hydro.reset_motion(false)
+				_speed_mps = 0.0
+				_rudder = lerpf(_rudder, 0.0, clampf(dt * 4.0, 0.0, 1.0))
+				return
+			_hydro.step(dt, 0.0, 0.0, fwd2, right2, Vector4.ZERO, _bow_slam_factor, 1.0)
+			_hydro.damp_lateral_and_yaw(dt, 4.0)
+			_hydro.surge_mps = move_toward(_hydro.surge_mps, 0.0, 3.5 * dt)
 			_hydro.world_vel_xz = fwd2 * _hydro.surge_mps + right2 * _hydro.sway_mps
+		else:
+			# Smoothly attenuate ocean wave orbital & slope forces by submergence (full on surface, 0 below -8m)
+			var surf_hydro_factor := 1.0 - smoothstep(1.5, 8.0, _current_depth)
+			var wave_orb_slope := Vector4.ZERO
+			var calm_factor := 0.0
+			if surf_hydro_factor > 0.001:
+				if _has_ocean_orb_slope:
+					wave_orb_slope = _ocean_physics.sample_wave_orbital_and_slope(cur_xz.x, cur_xz.y) * surf_hydro_factor
+				if _has_ocean_calm:
+					calm_factor = float(_ocean_physics.get_ocean_calm_factor(cur_xz.x, cur_xz.y)) * surf_hydro_factor
+				else:
+					calm_factor = surf_hydro_factor
+			_hydro.step(dt, throttle, steer_in, fwd2, right2, wave_orb_slope, _bow_slam_factor, calm_factor)
 		_yaw = wrapf(_yaw + _hydro.yaw_rate * dt, -PI, PI)
 		_speed_mps = _hydro.surge_mps
 		_rudder = _hydro.get_rudder_norm()
@@ -966,17 +988,22 @@ func _step_ai_autopilot(delta: float) -> void:
 
 func _step_ballast_and_propulsion(delta: float, throttle: float) -> void:
 	var dt := maxf(minf(delta, 0.05), 0.001)
-	# Prevent deep diving directly over shallow coastal shelf near Truong Sa piers
+	# Prevent deep diving over shallow coastal shelf & enforce seabed collision protection (never clip through seabed!)
 	var island_t: float = _ocean_physics.get_normalized_island_t(global_position.x, global_position.z) if _ocean_physics != null else 2.0
 	var max_safe_depth := MAX_DEPTH_M
 	if island_t < 1.38:
 		max_safe_depth = clampf((island_t - 1.12) * 140.0, 0.0, 28.0)
+	if _has_seabed_depth:
+		var water_depth_m: float = float(_ocean_physics.sample_seabed_depth(global_position.x, global_position.z))
+		max_safe_depth = minf(max_safe_depth, maxf(0.0, water_depth_m - SEABED_CLEARANCE_M))
 	var clamped_target := 0.0 if _is_moored_at_berth else clampf(_target_depth, 0.0, max_safe_depth)
 	_clamped_target_depth = clamped_target
 
 	var prev_depth := _current_depth
 	var dive_rate := 4.4 + clampf(absf(_speed_mps) / MAX_FORWARD_MPS, 0.0, 1.0) * 5.6
 	_current_depth = move_toward(_current_depth, clamped_target, dive_rate * dt)
+	if _has_seabed_depth and _current_depth > max_safe_depth:
+		_current_depth = max_safe_depth
 	_depth_rate_mps = (_current_depth - prev_depth) / dt
 	_dive_cmd_norm = 0.0 if _is_moored_at_berth else clampf((clamped_target - _current_depth) / 10.0, -1.0, 1.0)
 
@@ -1652,11 +1679,16 @@ func get_sub_telemetry_dict() -> Dictionary:
 	var hdg := int(round(fposmod(rad_to_deg(atan2(fwd.x, -fwd.y)), 360.0))) % 360
 	var nf: float = _game_state.night_factor if _game_state != null else 0.0
 	var flood_on := (_floodlight_manual == 1) or (_floodlight_manual == 0 and (_current_depth > 6.0 or nf > 0.55))
+	var cur_draft_m: float = DRAFT_M + _current_depth
+	var water_depth_m: float = float(_ocean_physics.sample_seabed_depth(global_position.x, global_position.z)) if _has_seabed_depth else 18.0
+	var ukc_m: float = float(_ocean_physics.sample_under_keel_clearance(global_position.x, global_position.z, cur_draft_m)) if _has_ukc else maxf(0.0, water_depth_m - cur_draft_m)
 	return {
 		"knots": absf(_speed_mps) * MPS_TO_KNOTS,
 		"speed_mps": _speed_mps,
 		"depth": _current_depth,
 		"target_depth": _target_depth,
+		"water_depth_m": water_depth_m,
+		"ukc_m": ukc_m,
 		"heading": hdg,
 		"pwr_pct": _reactor_power_pct,
 		"rudder": _rudder,
@@ -1817,7 +1849,7 @@ func is_player_in_boarding_zone(ppos: Vector3) -> bool:
 			return true
 	# Dorsal deck or swimming close alongside the 73.8m x 9.9m Kilo 636 hull in local hull space
 	var local_p := to_local(ppos)
-	if absf(local_p.x) <= 13.5 and absf(local_p.z) <= 40.0 and local_p.y >= -3.5 and local_p.y <= 9.5:
+	if absf(local_p.x) <= 13.5 and absf(local_p.z) <= 40.0 and local_p.y >= -7.5 and local_p.y <= 9.5:
 		return true
 	return ppos.distance_squared_to(get_interact_world_pos()) <= 20.0 * 20.0
 
@@ -1828,7 +1860,7 @@ func get_boarding_distance_sq(ppos: Vector3) -> float:
 	if dist_berth < 28.0 and ppos.x >= 61.5 and ppos.x <= 84.0 and ppos.z >= -3.0 and ppos.z <= 9.0 and ppos.y >= 1.5:
 		return 1.2
 	var local_p := to_local(ppos)
-	if absf(local_p.x) <= 13.5 and absf(local_p.z) <= 40.0 and local_p.y >= -3.5 and local_p.y <= 9.5:
+	if absf(local_p.x) <= 13.5 and absf(local_p.z) <= 40.0 and local_p.y >= -7.5 and local_p.y <= 9.5:
 		return 1.5
 	return ppos.distance_squared_to(get_interact_world_pos())
 
@@ -1853,7 +1885,16 @@ func enter_vehicle(player: Node3D) -> void:
 	_apply_active_camera()
 
 
-func exit_vehicle() -> Vector3:
+func can_exit_vehicle() -> bool:
+	return _current_depth < MAX_EXIT_DEPTH_M
+
+
+func exit_vehicle(force: bool = false) -> Vector3:
+	if not force and _current_depth >= MAX_EXIT_DEPTH_M:
+		submarine_announcement.emit("[AN TOÀN LẶN] Đang ở độ sâu -%.1fm! Hãy nổi lên dưới 2.5m trước khi mở nắp hầm rời tàu!" % _current_depth)
+		return Vector3.INF
+
+	var exiting_player := _player_ref
 	_is_controlling = false
 	_is_walking_interior = false
 	_rmb_looking = false
@@ -1862,12 +1903,19 @@ func exit_vehicle() -> Vector3:
 	_touch_rudder = 0.0
 	_use_throttle_override = false
 	_throttle_override = 0.0
+	_active_throttle = 0.0
 	_periscope_mode = false
 	if _chase_cam != null:
 		_chase_cam.current = false
 	if _periscope_cam != null:
 		_periscope_cam.current = false
 	_player_ref = null
+
+	if force and _current_depth >= MAX_EXIT_DEPTH_M:
+		autopilot_mission = false
+		_ap_phase = 0
+		_ap_route_id = "patrol"
+		return PIER_EXIT_POS
 
 	var pos2 := Vector2(global_position.x, global_position.z)
 	# If exiting close to Main Pier 1 berth while surfaced and idle, secure mooring lines & gangway cleanly!
@@ -1877,15 +1925,84 @@ func exit_vehicle() -> Vector3:
 		_target_depth = 0.0
 		_set_moored_at_berth(true)
 
-	if pos2.distance_to(Vector2(BERTH_POS.x, BERTH_POS.z)) < 55.0:
+	var disembark_pos := _find_smart_disembark_position()
+	if _last_exit_was_overboard:
+		autopilot_mission = false
+		_ap_phase = 0
+		_ap_route_id = "patrol"
+		_ap_mission_label = "Giữ Vị Trí Nổi"
+		_target_depth = 0.0
+		if exiting_player != null and is_instance_valid(exiting_player) and exiting_player.has_method("prepare_overboard_swim"):
+			exiting_player.call("prepare_overboard_swim")
+		submarine_announcement.emit("[HẠM ĐỘI] Thủ Trưởng mở nắp hầm Kilo 636 HQ-182 xuống biển bơi tự do! Bơi lại gần thân tàu và nhấn [E] để leo lên tàu.")
+	return disembark_pos
+
+
+func _find_smart_disembark_position() -> Vector3:
+	_last_exit_was_overboard = false
+	var pos2 := Vector2(global_position.x, global_position.z)
+
+	# 1. 3 Satellite Island Concrete Piers (< 22m)
+	if _dist_to_rect(pos2, -725.3, -714.7, -1604.1, -1578.1) < 22.0:
+		return SONG_TU_TAY_PIER_EXIT
+	if _dist_to_rect(pos2, 1314.7, 1325.3, 377.0, 403.0) < 22.0:
+		return SINH_TON_PIER_EXIT
+	if _dist_to_rect(pos2, -1355.3, -1344.7, -238.6, -212.6) < 22.0:
+		return NAM_YET_PIER_EXIT
+
+	# 2. DK1/15 West Boat Landing (< 22m)
+	if pos2.distance_to(Vector2(DK1_WEST_LANDING.x, DK1_WEST_LANDING.z)) < 22.0:
+		return DK1_WEST_LANDING
+
+	# 3. Truong Sa Harbor Piers (< 22m)
+	if pos2.distance_to(Vector2(BERTH_POS.x, BERTH_POS.z)) < 22.0:
 		return PIER_EXIT_POS
-	if pos2.x >= 8.0 and pos2.x <= 128.0 and pos2.y >= -20.0 and pos2.y <= 35.0:
+	if _dist_to_rect(pos2, 10.0, 126.0, -12.7, 6.0) < 22.0:
+		if pos2.distance_to(Vector2(BERTH_POS.x, BERTH_POS.z)) < 30.0:
+			return PIER_EXIT_POS
 		return Vector3(clampf(pos2.x, 18.0, 120.0), 3.05, 2.0)
-	if pos2.x >= -114.0 and pos2.x <= -14.0 and pos2.y >= -58.0 and pos2.y <= 15.0:
+	if _dist_to_rect(pos2, 126.0, 250.0, -10.0, 6.0) < 22.0:
+		return Vector3(clampf(pos2.x, 130.0, 244.0), 3.05, 2.0)
+	if _dist_to_rect(pos2, 142.0, 158.0, 6.0, 100.0) < 22.0:
+		return Vector3(150.0, 3.05, clampf(pos2.y, 12.0, 94.0))
+	if _dist_to_rect(pos2, 210.0, 226.0, 6.0, 108.0) < 22.0:
+		return Vector3(218.0, 3.05, clampf(pos2.y, 12.0, 102.0))
+	if _dist_to_rect(pos2, -110.0, -17.0, -48.0, -32.0) < 22.0:
 		return Vector3(clampf(pos2.x, -102.0, -24.0), 3.05, -36.0)
-	if pos2.distance_to(DK1_CENTER) < 75.0:
-		return Vector3(1541.2, 3.35, 1320.0)
-	return PIER_EXIT_POS
+	if _dist_to_rect(pos2, -214.0, -206.0, -118.0, -74.0) < 22.0:
+		return Vector3(-210.0, 2.85, clampf(pos2.y, -114.0, -76.5))
+	if _dist_to_rect(pos2, -245.0, -148.0, -138.0, -118.0) < 22.0:
+		return Vector3(clampf(pos2.x, -240.0, -154.0), 2.85, -122.0)
+
+	# 4. Truong Sa Sandy Beach (< 22m from waterline t = 1.08)
+	if _ocean_physics != null:
+		var island_c: Vector2 = _ocean_physics.ISLAND_CENTER
+		var rel: Vector2 = pos2 - island_c
+		var r_cur: float = rel.length()
+		var ang: float = atan2(rel.y, rel.x)
+		var shore_r: float = float(_ocean_physics.truong_sa_shore_radius(ang))
+		var water_edge_r := shore_r * 1.08
+		if (r_cur - water_edge_r) < 22.0:
+			if pos2.x >= 55.0 and pos2.x <= 185.0 and pos2.y >= -135.0 and pos2.y <= -45.0:
+				var by: float = float(_ocean_physics.sample_truong_sa_terrain_y(TRUONG_SA_BEACH_XZ.x, TRUONG_SA_BEACH_XZ.y))
+				return Vector3(TRUONG_SA_BEACH_XZ.x, maxf(0.95, by + 0.14), TRUONG_SA_BEACH_XZ.y)
+			var land_r := shore_r * 0.96
+			var land_xz: Vector2 = island_c + rel.normalized() * land_r
+			var ly: float = float(_ocean_physics.sample_truong_sa_terrain_y(land_xz.x, land_xz.y))
+			return Vector3(land_xz.x, maxf(0.95, ly + 0.14), land_xz.y)
+
+	# 5. Open Ocean: drop directly into the sea right beside Kilo 636 hull (never teleport back to harbor!)
+	_last_exit_was_overboard = true
+	var right_xz := Vector2(cos(_yaw), -sin(_yaw))
+	var swim_xz := pos2 + right_xz * OVERBOARD_SIDE_OFFSET
+	var wave_y := float(_ocean_physics.sample_wave_height(swim_xz.x, swim_xz.y)) if _ocean_physics != null else 0.0
+	return Vector3(swim_xz.x, wave_y - 0.55, swim_xz.y)
+
+
+static func _dist_to_rect(p: Vector2, x0: float, x1: float, z0: float, z1: float) -> float:
+	var dx := maxf(maxf(x0 - p.x, p.x - x1), 0.0)
+	var dz := maxf(maxf(z0 - p.y, p.y - z1), 0.0)
+	return sqrt(dx * dx + dz * dz)
 
 
 func is_player_controlling() -> bool:

@@ -103,9 +103,12 @@ var is_chauffeur_passenger: bool = false
 var suppress_weather_hotkey_g: bool = false
 var _is_active: bool = true
 var _is_swimming: bool = false
+var _pending_overboard_swim: bool = false
 var _swim_ripple_mesh: MeshInstance3D = null
 var _swim_ripple_mat: StandardMaterial3D = null
 var _swim_ripple_t: float = 0.0
+var _splash_sfx_player: AudioStreamPlayer = null
+var _wav_water_splash: AudioStreamWAV = null
 var _base_cam_pivot_y: float = 1.62
 var _virtual_move: Vector2 = Vector2.ZERO
 var _jump_requested: bool = false
@@ -146,6 +149,7 @@ func _ready() -> void:
 	if _spring_arm != null:
 		_spring_arm.collision_mask = 1
 	_build_swim_ripple_ring()
+	_build_water_splash_audio()
 	if _nav_obstacle == null:
 		_nav_obstacle = NavigationObstacle3D.new()
 		_nav_obstacle.name = "PlayerNavObstacle"
@@ -179,6 +183,11 @@ func _exit_tree() -> void:
 		_swim_ripple_mesh.queue_free()
 	_swim_ripple_mesh = null
 	_swim_ripple_mat = null
+	if _splash_sfx_player != null and is_instance_valid(_splash_sfx_player):
+		_splash_sfx_player.stop()
+		_splash_sfx_player.stream = null
+	_splash_sfx_player = null
+	_wav_water_splash = null
 
 
 func _build_swim_ripple_ring() -> void:
@@ -218,6 +227,64 @@ func _build_swim_ripple_ring() -> void:
 	add_child(_swim_ripple_mesh)
 
 
+func _build_water_splash_audio() -> void:
+	if DisplayServer.get_name() == "headless":
+		return
+	var sample_rate: int = 22050
+	var dur: float = 0.44
+	var n: int = int(dur * float(sample_rate))
+	var buf := PackedByteArray()
+	buf.resize(n * 2)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 1890707
+	var lp_low := 0.0
+	var lp_mid := 0.0
+	for i in range(n):
+		var t: float = float(i) / float(sample_rate)
+		var w: float = rng.randf_range(-1.0, 1.0)
+		lp_low += (w - lp_low) * 0.06
+		lp_mid += (w - lp_mid) * 0.28
+		var plunge_env: float = exp(-t * 14.0) * minf(t / 0.014, 1.0)
+		var spray_env: float = exp(-t * 6.2) * minf(t / 0.032, 1.0)
+		var thump: float = sin(TAU * (98.0 * exp(-t * 7.5) + 38.0) * t) * plunge_env * 0.52
+		var wash: float = ((lp_mid - lp_low) * 0.72 + lp_low * 0.46) * spray_env * 0.85
+		var sig: float = clampf(thump + wash, -0.92, 0.92)
+		var v: int = clampi(int(roundf(sig * 32767.0)), -32767, 32767)
+		buf[i * 2] = v & 0xFF
+		buf[i * 2 + 1] = (v >> 8) & 0xFF
+	_wav_water_splash = AudioStreamWAV.new()
+	_wav_water_splash.format = AudioStreamWAV.FORMAT_16_BITS
+	_wav_water_splash.mix_rate = sample_rate
+	_wav_water_splash.stereo = false
+	_wav_water_splash.data = buf
+	_splash_sfx_player = AudioStreamPlayer.new()
+	_splash_sfx_player.name = "WaterSplashSfxPlayer"
+	_splash_sfx_player.stream = _wav_water_splash
+	_splash_sfx_player.volume_db = -7.5
+	add_child(_splash_sfx_player)
+
+
+func _play_water_splash_if_swimming() -> void:
+	if not _is_active or not _is_swimming:
+		return
+	if InteriorManager != null and InteriorManager.is_inside_interior:
+		return
+	if AudioManager != null:
+		if AudioManager.has_method("play_water_splash"):
+			AudioManager.call("play_water_splash")
+			return
+		if AudioManager.has_method("play_splash"):
+			AudioManager.call("play_splash")
+			return
+	if _splash_sfx_player != null and is_instance_valid(_splash_sfx_player) and _wav_water_splash != null:
+		_splash_sfx_player.pitch_scale = randf_range(0.94, 1.06)
+		_splash_sfx_player.play()
+
+
+func prepare_overboard_swim() -> void:
+	_pending_overboard_swim = true
+
+
 func is_swimming() -> bool:
 	return _is_swimming
 
@@ -233,6 +300,7 @@ func _set_swimming(active: bool) -> void:
 		_emote_timer = 0.0
 		if not _rig.is_empty():
 			HumanoidRigHelper.set_hand_prop(_rig, "none")
+		call_deferred("_play_water_splash_if_swimming")
 	else:
 		if _camera_pivot != null:
 			_camera_pivot.position.y = _base_cam_pivot_y
@@ -480,6 +548,7 @@ func set_player_active(active: bool) -> void:
 	visible = active
 	set_physics_process(active)
 	if not active:
+		_pending_overboard_swim = false
 		_set_swimming(false)
 		GameState.release_mouse_capture()
 	if _collision_shape != null:
@@ -493,6 +562,17 @@ func set_player_active(active: bool) -> void:
 			_camera.make_current()
 	if active:
 		_apply_camera_mode(true)
+		if _pending_overboard_swim:
+			_pending_overboard_swim = false
+			var in_int := InteriorManager != null and InteriorManager.is_inside_interior
+			if not in_int:
+				_set_swimming(true)
+				velocity = Vector3(0.0, -1.2, 0.0)
+				if OceanPhysics != null:
+					var wy := OceanPhysics.sample_wave_height(global_position.x, global_position.z)
+					if _camera_pivot != null:
+						_camera_pivot.position.y = maxf(_base_cam_pivot_y, (wy + 0.34) - global_position.y)
+					_clamp_swim_tpp_camera(wy)
 
 
 func is_player_active() -> bool:
@@ -540,6 +620,7 @@ func set_camera_mode(third_person: bool) -> bool:
 
 
 func teleport_to(world_pos: Vector3, yaw_rad: float = NAN) -> void:
+	_pending_overboard_swim = false
 	_set_swimming(false)
 	global_position = world_pos
 	velocity = Vector3.ZERO
@@ -690,11 +771,11 @@ func _physics_process(delta: float) -> void:
 	var speed_mult := 1.15 if GameState.buff_timer > 0.0 else 1.0
 	var target_speed := 0.0
 	if _is_swimming:
-		# Buoyant spring-damper floating along live Gerstner waves (eyes stay ~0.30m above wave crests!)
+		# Buoyant spring-damper floating along live Gerstner waves (eyes stay ~0.30m above 14m Force-12 crests!)
 		var target_y := wave_y - SWIM_FLOAT_OFFSET
 		var dy := target_y - global_position.y
 		velocity.y += (dy * 18.0 - velocity.y * 6.8) * delta
-		velocity.y = clampf(velocity.y, -4.2, 4.2)
+		velocity.y = clampf(velocity.y, -9.5, 9.5)
 		# [C2] Smooth ramp-climb assist so swimming onto submerged DK1/shore ramps glides straight onto dry stairs!
 		if is_on_floor() and submerge_depth < 1.38 and velocity.y < -0.6:
 			velocity.y = -0.6
