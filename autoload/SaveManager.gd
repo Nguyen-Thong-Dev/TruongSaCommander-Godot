@@ -152,9 +152,21 @@ func save_game(reason: String = "manual") -> bool:
 	var p_yaw := 2.801
 	var active_vehicle_id := ""
 	if InteriorManager != null and InteriorManager.is_inside_interior:
-		p_pos = InteriorManager.saved_exterior_pos
-		p_yaw = InteriorManager.saved_exterior_yaw
-	elif is_instance_valid(_hq179) and _hq179.has_method("is_controlled") and bool(_hq179.call("is_controlled")):
+		if InteriorManager.current_building_id == "hq179_interior":
+			# Never save InteriorStage (Y=-180m) or floating/mid-ocean HQ-179 deck coords!
+			# Save safe Outer Frigate Pier fallback + active_vehicle="hq179" so load restores aboard HQ-179 (docked or sailing!)
+			active_vehicle_id = "hq179"
+			p_pos = Vector3(376.5, 3.05, 62.0)
+			p_yaw = -PI * 0.5
+		else:
+			p_pos = InteriorManager.saved_exterior_pos
+			p_yaw = InteriorManager.saved_exterior_yaw
+			if not is_finite(p_pos.x) or not is_finite(p_pos.y) or not is_finite(p_pos.z) or p_pos.y < -50.0:
+				p_pos = _resolve_safe_exterior_pos(p_pos)
+	elif is_instance_valid(_hq179) and (
+		(_hq179.has_method("is_controlled") and bool(_hq179.call("is_controlled")))
+		or bool(_hq179.get("_suspended_for_interior"))
+	):
 		# Save safe exterior fallback on Outer Frigate Pier + record active_vehicle = "hq179"
 		active_vehicle_id = "hq179"
 		p_pos = Vector3(376.5, 3.05, 62.0)
@@ -343,6 +355,10 @@ func load_game() -> bool:
 
 	# Exit interior cleanly before restoring exterior positions without overwriting the save file!
 	if InteriorManager != null and InteriorManager.is_inside_interior:
+		if InteriorManager.current_building_id == "hq179_interior":
+			var cur_room := InteriorManager.current_room
+			if cur_room != null and is_instance_valid(cur_room) and cur_room.has_method("exit_cic_live_cam"):
+				cur_room.call("exit_cic_live_cam")
 		InteriorManager.suppress_next_exit_autosave = true
 		InteriorManager.exit_to_island(true)
 		InteriorManager.suppress_next_exit_autosave = false
@@ -538,26 +554,29 @@ func load_game() -> bool:
 			rhib_data = (vv as Dictionary)["csb_rhib"] as Dictionary
 		_csb_rhib_cano.call("restore_save_state", rhib_data)
 
-	if is_instance_valid(_hq179) and _hq179.has_method("import_save_dict"):
-		var hq179_data: Dictionary = {}
-		if vv is Dictionary and (vv as Dictionary).get("hq179") is Dictionary:
-			hq179_data = (vv as Dictionary)["hq179"] as Dictionary
-		elif d.get("hq179") is Dictionary:
-			hq179_data = d["hq179"] as Dictionary
-		if hq179_data.is_empty():
-			# 100% backwards-compatible with v4/v5/v6/v7.1 saves lacking "hq179": reset cleanly to Outer Frigate Pier berth!
-			hq179_data = {
-				"x": HQ179Vessel.HOME_BERTH_POS.x,
-				"z": HQ179Vessel.HOME_BERTH_POS.z,
-				"yaw": HQ179Vessel.HOME_BERTH_YAW,
-				"eot": 0.0,
-				"ka27": {},
-			}
-			_hq179.call("import_save_dict", hq179_data)
-			if _hq179.has_method("reload_all_weapons"):
-				_hq179.call("reload_all_weapons", true)
-		else:
-			_hq179.call("import_save_dict", hq179_data)
+	if is_instance_valid(_hq179):
+		if _hq179.has_method("clear_interior_suspend"):
+			_hq179.call("clear_interior_suspend")
+		if _hq179.has_method("import_save_dict"):
+			var hq179_data: Dictionary = {}
+			if vv is Dictionary and (vv as Dictionary).get("hq179") is Dictionary:
+				hq179_data = (vv as Dictionary)["hq179"] as Dictionary
+			elif d.get("hq179") is Dictionary:
+				hq179_data = d["hq179"] as Dictionary
+			if hq179_data.is_empty():
+				# 100% backwards-compatible with v4/v5/v6/v7.1 saves lacking "hq179": reset cleanly to Outer Frigate Pier berth!
+				hq179_data = {
+					"x": HQ179Vessel.HOME_BERTH_POS.x,
+					"z": HQ179Vessel.HOME_BERTH_POS.z,
+					"yaw": HQ179Vessel.HOME_BERTH_YAW,
+					"eot": 0.0,
+					"ka27": {},
+				}
+				_hq179.call("import_save_dict", hq179_data)
+				if _hq179.has_method("reload_all_weapons"):
+					_hq179.call("reload_all_weapons", true)
+			else:
+				_hq179.call("import_save_dict", hq179_data)
 
 	if is_instance_valid(_hq179_boat) and _hq179_boat.has_method("import_save_dict"):
 		var hq179_boat_data: Dictionary = {}

@@ -34,6 +34,7 @@ signal enter_interior_requested
 signal disembark_requested
 signal announcement_requested(text: String)
 signal weapon_fired(weapon_id: String, ammo_left: int)
+signal walk_mode_changed(is_walking: bool)
 
 const HQ179ModelBuilderScript := preload("res://scenes/vehicles/hq179_model_builder.gd")
 const ShipHydro3DOFScript := preload("res://scenes/vehicles/ship_hydrodynamics_3dof.gd")
@@ -50,6 +51,11 @@ const HALF_LEN_BUOY: float = 58.0
 const HALF_BEAM_BUOY: float = 7.6
 const WORLD_BOUNDS_LIMIT: float = 6800.0
 const CAMERA_FAR_OUTDOOR: float = 11000.0
+const BRIDGE_HATCH_INTERACT_LOCAL := Vector3(0.0, 12.60, -7.15)
+const BRIDGE_RETURN_LOCAL := Vector3(0.0, 12.60, -7.85)
+const DECK_HATCH_INTERACT_LOCAL := Vector3(6.35, 5.40, -6.00)
+const DECK_RETURN_LOCAL := Vector3(6.50, 5.40, -6.00)
+const DECK_HATCH_PROMPT: String = "[E] Xuống Khoang Nội Thất (CIC · Hầm VLS · Phòng Máy · Phòng Nghỉ)"
 
 const BOARDING_HALF_X: float = 16.0
 const BOARDING_HALF_Z: float = 69.0
@@ -149,8 +155,25 @@ var _gun130_barrel_base_z: float = -1.70
 
 var _walk_zones: Array[Dictionary] = []
 var _stairs: Array[Dictionary] = []
+var _walk_blockers: Array[Dictionary] = []
 var _interact_points: Dictionary = {}
+var _interact_list: Array[Dictionary] = []
 var _occluder: OccluderInstance3D = null
+
+# Bridge Watch Officers, Emissive Radar/ECDIS Panel & Companionway Hatches (0 outdoor dynamic lights!)
+var _bridge_watch_group: Node3D = null
+var _bridge_helmsman_node: Node3D = null
+var _bridge_watch_rigs: Array[Dictionary] = []
+var _bridge_watch_anim_t: float = 0.0
+var _bridge_watch_accum: float = 0.0
+var _bridge_ecdis_mi: MeshInstance3D = null
+var _bridge_ecdis_mat: ShaderMaterial = null
+var _bridge_hatches_mi: MeshInstance3D = null
+static var _cached_bridge_ecdis_tex: ImageTexture = null
+static var _cached_bridge_ecdis_mesh: ArrayMesh = null
+static var _cached_bridge_ecdis_shader: Shader = null
+static var _cached_bridge_hatches_mesh: ArrayMesh = null
+static var _cached_bridge_hatches_mat: StandardMaterial3D = null
 
 # Sub-vehicles (Ka-27PL owned by ship; HQ179Boat bound by main_world or lazily resolved)
 var _ka27_heli: Node3D = null
@@ -180,6 +203,7 @@ var _bow_spray_timer: float = 0.0
 
 # Control state & cameras
 var _is_controlled: bool = false
+var _suspended_for_interior: bool = false
 var _cam_mode: int = CamMode.EXTERIOR_ORBIT
 var _orbit_cam: Camera3D = null
 var _bridge_cam: Camera3D = null
@@ -193,8 +217,19 @@ var _walk_local_pos: Vector3 = Vector3(0.0, 12.60, -8.50)
 var _walk_look_yaw: float = 0.0
 var _walk_look_pitch: float = -0.03
 var _walk_step_timer: float = 0.0
+var _active_deck_prompt: String = ""
+var _active_deck_action: String = ""
+var _last_deck_interact_frame: int = -1
 
-# Touch orbit / look tracking (strictly filtering device != DEVICE_ID_EMULATION)
+# Safe-Area Deck-Walk Contextual Interact Prompt (layer = 14, 0 emojis, cleaned in _exit_tree)
+var _deck_prompt_layer: CanvasLayer = null
+var _deck_prompt_root: Control = null
+var _deck_prompt_btn: Button = null
+var _deck_prompt_last_text: String = ""
+var _deck_prompt_last_vis: bool = false
+
+# Touch orbit / look / virtual-joystick tracking (strictly filtering device != DEVICE_ID_EMULATION)
+var _touch_move: Vector2 = Vector2.ZERO
 var _mouse_dragging: bool = false
 var _touch_drag_id: int = -1
 var _touch_drag_last: Vector2 = Vector2.ZERO
@@ -319,8 +354,10 @@ func _ready() -> void:
 
 	_init_hydrodynamics()
 	_build_visual_hierarchy()
+	_build_bridge_crew_and_details()
 	_build_wake_and_spray()
 	_build_cameras()
+	_build_deck_walk_prompt_ui()
 	_init_weapon_pools()
 	_init_audio()
 	_spawn_ka27_helicopter()
@@ -334,7 +371,35 @@ func _ready() -> void:
 
 func _exit_tree() -> void:
 	_is_controlled = false
+	_suspended_for_interior = false
+	if _mouse_dragging:
+		_mouse_dragging = false
+		if GameState != null and GameState.has_method("release_mouse_capture"):
+			GameState.release_mouse_capture()
 	_cancel_missile_chase_cam_if_needed()
+	var vp: Viewport = get_viewport()
+	if vp != null and vp.size_changed.is_connected(_refresh_deck_prompt_layout):
+		vp.size_changed.disconnect(_refresh_deck_prompt_layout)
+	if GameState != null and GameState.settings_changed.is_connected(_refresh_deck_prompt_layout):
+		GameState.settings_changed.disconnect(_refresh_deck_prompt_layout)
+	if _deck_prompt_btn != null and is_instance_valid(_deck_prompt_btn) and _deck_prompt_btn.pressed.is_connected(_on_deck_prompt_btn_pressed):
+		_deck_prompt_btn.pressed.disconnect(_on_deck_prompt_btn_pressed)
+	_deck_prompt_btn = null
+	_deck_prompt_root = null
+	_deck_prompt_layer = null
+	if _bridge_ecdis_mi != null and is_instance_valid(_bridge_ecdis_mi):
+		_bridge_ecdis_mi.mesh = null
+		_bridge_ecdis_mi.material_override = null
+	_bridge_ecdis_mi = null
+	if _bridge_ecdis_mat != null:
+		_bridge_ecdis_mat.shader = null
+		_bridge_ecdis_mat = null
+	if _bridge_hatches_mi != null and is_instance_valid(_bridge_hatches_mi):
+		_bridge_hatches_mi.mesh = null
+	_bridge_hatches_mi = null
+	_bridge_watch_rigs.clear()
+	_bridge_helmsman_node = null
+	_bridge_watch_group = null
 	if _engine_player != null and is_instance_valid(_engine_player):
 		_engine_player.stop()
 		_engine_player.stream = null
@@ -365,7 +430,9 @@ func _exit_tree() -> void:
 	_redut_cell_origins.clear()
 	_walk_zones.clear()
 	_stairs.clear()
+	_walk_blockers.clear()
 	_interact_points.clear()
+	_interact_list.clear()
 	_cached_missile_sim = null
 	_cached_c4isr = null
 	_cached_ocean_world = null
@@ -500,6 +567,695 @@ func _build_visual_hierarchy() -> void:
 	_redut_lid_timers.fill(0.0)
 	_redut_lid_angles.fill(0.0)
 
+	_refine_walkable_layout()
+
+
+func _refine_walkable_layout() -> void:
+	# Complete, gap-free exterior walk graph across the entire 135m frigate:
+	# Bow Gun & 48-cell VLS Foredeck <-> Port/Starboard Stealth Corridors <-> Aft Helideck & Open Hangar
+	# AND Exterior Twin Stairways <-> Mid-Landings <-> Bridge Wings <-> 360-deg Panoramic Glass Bridge!
+	_walk_zones.clear()
+	_walk_zones.append({
+		"id": "bow_gun_deck",
+		"min_z": -59.50,
+		"max_z": -39.60,
+		"x_half_z_min": 1.85,
+		"x_half_z_max": 5.80,
+		"y_z_min": 6.18,
+		"y_z_max": 5.40,
+	})
+	_walk_zones.append({
+		"id": "vls_foredeck",
+		"min_z": -40.20,
+		"max_z": -17.40,
+		"x_half_z_min": 5.72,
+		"x_half_z_max": 7.28,
+		"y_z_min": 5.40,
+		"y_z_max": 5.40,
+	})
+	_walk_zones.append({
+		"id": "vls_aft_apron",
+		"min_x": -7.36,
+		"max_x": 7.36,
+		"min_z": -18.20,
+		"max_z": -15.20,
+		"floor_y": 5.40,
+	})
+	_walk_zones.append({
+		"id": "port_corridor",
+		"min_x": -7.36,
+		"max_x": -5.84,
+		"min_z": -16.40,
+		"max_z": 48.20,
+		"floor_y": 5.40,
+	})
+	_walk_zones.append({
+		"id": "stbd_corridor",
+		"min_x": 5.84,
+		"max_x": 7.36,
+		"min_z": -16.40,
+		"max_z": 48.20,
+		"floor_y": 5.40,
+	})
+	_walk_zones.append({
+		"id": "aft_helideck",
+		"min_z": 47.20,
+		"max_z": 66.20,
+		"x_half_z_min": 7.05,
+		"x_half_z_max": 5.25,
+		"y_z_min": 5.40,
+		"y_z_max": 5.40,
+	})
+	_walk_zones.append({
+		"id": "mid_landing_port",
+		"min_x": -7.05,
+		"max_x": -5.55,
+		"min_z": -13.25,
+		"max_z": -10.75,
+		"floor_y": 9.00,
+	})
+	_walk_zones.append({
+		"id": "mid_landing_stbd",
+		"min_x": 5.55,
+		"max_x": 7.05,
+		"min_z": -13.25,
+		"max_z": -10.75,
+		"floor_y": 9.00,
+	})
+	_walk_zones.append({
+		"id": "bridge_wing_port",
+		"min_x": -6.78,
+		"max_x": -4.50,
+		"min_z": -10.72,
+		"max_z": -7.35,
+		"floor_y": 12.60,
+	})
+	_walk_zones.append({
+		"id": "bridge_wing_stbd",
+		"min_x": 4.50,
+		"max_x": 6.78,
+		"min_z": -10.72,
+		"max_z": -7.35,
+		"floor_y": 12.60,
+	})
+	_walk_zones.append({
+		"id": "bridge_interior",
+		"min_x": -4.65,
+		"max_x": 4.65,
+		"min_z": -10.78,
+		"max_z": -6.72,
+		"floor_y": 12.60,
+	})
+
+	# Twin exterior stairs use inner band |x| in [5.78..6.56] on lower flight so the outer corridor
+	# strip |x| in [6.58..7.36] stays flat at Y = 5.40 for seamless Foredeck <-> Helideck transit!
+	_stairs.clear()
+	_stairs.append({"min_x": -6.56, "max_x": -5.78, "z_a": -16.10, "z_b": -12.60, "y_a": 5.40, "y_b": 9.00})
+	_stairs.append({"min_x":  5.78, "max_x":  6.56, "z_a": -16.10, "z_b": -12.60, "y_a": 5.40, "y_b": 9.00})
+	_stairs.append({"min_x": -6.70, "max_x": -5.58, "z_a": -11.40, "z_b":  -8.00, "y_a": 9.00, "y_b": 12.60})
+	_stairs.append({"min_x":  5.58, "max_x":  6.70, "z_a": -11.40, "z_b":  -8.00, "y_a": 9.00, "y_b": 12.60})
+
+	# Physical deck/furniture blockers (prevent clipping through 130mm gun turret & bridge aft desks/chairs)
+	_walk_blockers.clear()
+	_walk_blockers.append({"type": "circle", "x": 0.0, "z": -48.50, "r": 2.65, "min_y": 4.2, "max_y": 8.0})
+	_walk_blockers.append({"type": "rect", "min_x": -3.48, "max_x": -0.96, "min_z": -7.30, "max_z": -6.30, "min_y": 11.5, "max_y": 15.0})
+	_walk_blockers.append({"type": "rect", "min_x":  0.96, "max_x":  3.48, "min_z": -7.30, "max_z": -6.30, "min_y": 11.5, "max_y": 15.0})
+	_walk_blockers.append({"type": "circle", "x": -1.95, "z": -9.55, "r": 0.42, "min_y": 11.5, "max_y": 15.0})
+	_walk_blockers.append({"type": "circle", "x":  1.95, "z": -9.55, "r": 0.42, "min_y": 11.5, "max_y": 15.0})
+	_walk_blockers.append({"type": "rect", "min_x": -4.65, "max_x": -3.35, "min_z": -11.40, "max_z": -9.35, "min_y": 11.5, "max_y": 15.0})
+	_walk_blockers.append({"type": "rect", "min_x":  3.35, "max_x":  4.65, "min_z": -11.40, "max_z": -9.35, "min_y": 11.5, "max_y": 15.0})
+
+	# Standardized interact points (including both Bridge & Superstructure Interior Hatches!)
+	_interact_points["walk_spawn"] = BRIDGE_RETURN_LOCAL
+	_interact_points["helm"] = Vector3(0.0, 12.60, -10.10)
+	_interact_points["interior_hatch_bridge"] = BRIDGE_HATCH_INTERACT_LOCAL
+	_interact_points["interior_hatch_deck"] = DECK_HATCH_INTERACT_LOCAL
+	_interact_points["interior_hatch"] = DECK_HATCH_INTERACT_LOCAL
+	_interact_points["bow_gun"] = Vector3(0.0, 5.40, -43.20)
+	_interact_points["vls_deck"] = Vector3(0.0, 5.40, -27.20)
+	_interact_points["boat_bay"] = Vector3(-6.45, 5.40, 16.00)
+	_interact_points["helideck_ops"] = Vector3(0.0, 5.40, 51.00)
+	_interact_points["gangway_deck"] = Vector3(6.65, 5.40, 2.50)
+
+	# Pre-built zero-alloc interact table scanned during DECK_WALK
+	_interact_list.clear()
+	_interact_list.append({
+		"id": "interior_hatch_bridge",
+		"pos": BRIDGE_HATCH_INTERACT_LOCAL,
+		"rad": 2.65,
+		"y_tol": 1.60,
+		"prompt": DECK_HATCH_PROMPT,
+	})
+	_interact_list.append({
+		"id": "interior_hatch_deck",
+		"pos": DECK_HATCH_INTERACT_LOCAL,
+		"rad": 2.95,
+		"y_tol": 1.60,
+		"prompt": DECK_HATCH_PROMPT,
+	})
+	_interact_list.append({
+		"id": "helm",
+		"pos": Vector3(0.0, 12.60, -10.10),
+		"rad": 2.45,
+		"y_tol": 1.60,
+		"prompt": "[E] Cầm Lái Kỳ Hạm HQ-179",
+	})
+	_interact_list.append({
+		"id": "bow_gun",
+		"pos": Vector3(0.0, 5.40, -43.20),
+		"rad": 3.80,
+		"y_tol": 1.80,
+		"prompt": "[E] Bắn Thử Pháo Hạm A-192M 130mm",
+	})
+	_interact_list.append({
+		"id": "vls_deck",
+		"pos": Vector3(0.0, 5.40, -27.20),
+		"rad": 4.20,
+		"y_tol": 1.80,
+		"prompt": "[E] Khai Hỏa Tên Lửa UKSK VLS",
+	})
+	_interact_list.append({
+		"id": "boat_bay",
+		"pos": Vector3(-6.45, 5.40, 16.00),
+		"rad": 3.60,
+		"y_tol": 1.80,
+		"prompt": "[E] Hạ / Thu Hồi Xuồng Cao Tốc HQ-179-01",
+	})
+	_interact_list.append({
+		"id": "helideck_ops",
+		"pos": Vector3(0.0, 5.40, 51.00),
+		"rad": 4.20,
+		"y_tol": 1.80,
+		"prompt": "[E] Điều Động Trực Thăng Săn Ngầm Ka-27PL",
+	})
+	_interact_list.append({
+		"id": "gangway_deck",
+		"pos": Vector3(6.65, 5.40, 2.50),
+		"rad": 3.20,
+		"y_tol": 1.80,
+		"prompt": "[E] Rời Kỳ Hạm HQ-179",
+	})
+	_walk_local_pos = BRIDGE_RETURN_LOCAL
+
+
+func _build_bridge_crew_and_details() -> void:
+	if _hull_root == null:
+		return
+
+	# 1. Emissive Bridge Radar / Poliment AESA / ECDIS Display Panel (1 DC, 0 dynamic lights, cast_shadow = OFF!)
+	var ecdis_mi := MeshInstance3D.new()
+	ecdis_mi.name = "BridgeECDISPanels"
+	ecdis_mi.mesh = _get_or_build_bridge_ecdis_mesh()
+	ecdis_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	ecdis_mi.visibility_range_end = 56.0
+	var ecdis_mat := ShaderMaterial.new()
+	ecdis_mat.shader = _get_or_build_bridge_ecdis_shader()
+	ecdis_mat.set_shader_parameter("u_tex", _get_or_build_bridge_ecdis_texture())
+	ecdis_mi.material_override = ecdis_mat
+	_hull_root.add_child(ecdis_mi)
+	_bridge_ecdis_mi = ecdis_mi
+	_bridge_ecdis_mat = ecdis_mat
+
+	# 2. Bridge Companionway Hatch + Starboard Superstructure Watertight Side Hatch (1 DC, matte PBR, 0 lights)
+	var hatches_mi := MeshInstance3D.new()
+	hatches_mi.name = "InteriorAccessHatches"
+	hatches_mi.mesh = _get_or_build_bridge_hatches_mesh()
+	hatches_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	hatches_mi.visibility_range_end = 52.0
+	_hull_root.add_child(hatches_mi)
+	_bridge_hatches_mi = hatches_mi
+
+	# 3. 2 Living Bridge Watch Officers (HumanoidRigHelper, cast_shadow = OFF, 0 dynamic lights!)
+	# - Helm Petty Officer standing behind HelmWheel (hidden ONLY in BRIDGE_FPP so camera isn't blocked)
+	# - Officer of the Watch (OOD) standing beside Starboard Radar/ECDIS console
+	_bridge_watch_group = Node3D.new()
+	_bridge_watch_group.name = "BridgeWatchOfficers"
+	_hull_root.add_child(_bridge_watch_group)
+	_bridge_watch_rigs.clear()
+
+	var officer_specs: Array[Dictionary] = [
+		{
+			"role": "helmsman",
+			"pos": Vector3(0.0, 12.66, -10.36),
+			"yaw": 0.0,
+			"phase": 0.0,
+			"appearance": {
+				"skin_tone": "tanned",
+				"shirt": Color(0.92, 0.95, 0.98),
+				"trousers": Color(0.11, 0.16, 0.28),
+				"accent": Color(0.90, 0.74, 0.22),
+				"short_sleeves": true,
+				"uniform_style": "sailor_stripe",
+				"hat": "field_cap",
+				"hat_color": Color(0.12, 0.22, 0.42),
+			},
+		},
+		{
+			"role": "ood",
+			"pos": Vector3(2.68, 12.66, -10.42),
+			"yaw": 0.14,
+			"phase": 1.9,
+			"appearance": {
+				"skin_tone": "medium",
+				"shirt": Color(0.95, 0.96, 0.98),
+				"trousers": Color(0.93, 0.94, 0.96),
+				"accent": Color(0.94, 0.78, 0.22),
+				"short_sleeves": true,
+				"uniform_style": "ceremonial_white",
+				"hat": "peaked_cap",
+				"hat_color": Color(0.96, 0.97, 0.98),
+			},
+		},
+	]
+
+	for sp: Dictionary in officer_specs:
+		var role_id: String = String(sp["role"])
+		var holder := Node3D.new()
+		holder.name = "BridgeOfficer_%s" % role_id
+		holder.position = sp["pos"] as Vector3
+		holder.rotation.y = float(sp["yaw"])
+		_bridge_watch_group.add_child(holder)
+
+		var rig: Dictionary = HumanoidRigHelper.build_character_rig(holder, false, "male_adult")
+		if not rig.is_empty():
+			HumanoidRigHelper.apply_appearance(rig, sp["appearance"] as Dictionary)
+			HumanoidRigHelper.apply_pose(rig, "idle", float(sp["phase"]), 0.0, 1.0)
+			_set_subtree_visibility_range(holder, 54.0)
+			_bridge_watch_rigs.append({
+				"role": role_id,
+				"node": holder,
+				"rig": rig,
+				"phase": float(sp["phase"]),
+			})
+			if role_id == "helmsman":
+				_bridge_helmsman_node = holder
+
+	_update_bridge_watch_visibility()
+
+
+func _set_subtree_visibility_range(node: Node, max_dist: float) -> void:
+	if node is GeometryInstance3D:
+		var gi := node as GeometryInstance3D
+		gi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		gi.visibility_range_end = max_dist
+		gi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
+	for child: Node in node.get_children():
+		_set_subtree_visibility_range(child, max_dist)
+
+
+func _update_bridge_watch_visibility() -> void:
+	if _bridge_helmsman_node != null and is_instance_valid(_bridge_helmsman_node):
+		# Hide Helmsman ONLY while Commander sits in BRIDGE_FPP behind the exact wheel!
+		_bridge_helmsman_node.visible = not (_is_controlled and _cam_mode == CamMode.BRIDGE_FPP)
+
+
+func _update_bridge_watch_officers(dt: float) -> void:
+	if _bridge_watch_rigs.is_empty() or _bridge_watch_group == null or not _bridge_watch_group.visible:
+		return
+	var should_anim: bool = false
+	if _is_controlled and _cam_mode != CamMode.EXTERIOR_ORBIT:
+		should_anim = true
+	else:
+		var vp: Viewport = get_viewport()
+		var cur_cam: Camera3D = vp.get_camera_3d() if vp != null else null
+		if cur_cam != null and is_instance_valid(cur_cam):
+			var bridge_w: Vector3 = _hull_root.to_global(Vector3(0.0, 13.6, -9.5))
+			if cur_cam.global_position.distance_squared_to(bridge_w) <= 58.0 * 58.0:
+				should_anim = true
+	if not should_anim:
+		return
+
+	_bridge_watch_anim_t += dt
+	_bridge_watch_accum += dt
+	if _bridge_watch_accum < 0.055:
+		return
+	_bridge_watch_accum = 0.0
+
+	var rud: float = _hydro.get_rudder_norm() if _hydro != null else _rudder_cmd
+	var blend: float = 0.24
+	for i: int in range(_bridge_watch_rigs.size()):
+		var entry: Dictionary = _bridge_watch_rigs[i]
+		var holder: Node3D = entry["node"] as Node3D
+		if holder == null or not is_instance_valid(holder) or not holder.visible:
+			continue
+		var rig: Dictionary = entry["rig"] as Dictionary
+		var role_id: String = String(entry["role"])
+		var t_off: float = _bridge_watch_anim_t + float(entry["phase"])
+		if role_id == "helmsman":
+			HumanoidRigHelper.apply_pose(rig, "idle", t_off, 1.0, blend, 0.0, rud * 0.42, -0.04, rud * 0.65)
+			# Standing helm-wheel grip overlay (zero heap allocs!)
+			var skel: Skeleton3D = rig["skeleton"] as Skeleton3D
+			var bone_ids: PackedInt32Array = rig["bone_ids"] as PackedInt32Array
+			var rest_rots: Array[Quaternion] = rig["rest_rots"] as Array[Quaternion]
+			var st_c: float = clampf(rud * 0.50, -0.45, 0.45)
+			_blend_watch_bone(skel, bone_ids, rest_rots, HumanoidRigHelper.BoneSlot.UPPER_ARM_L, Vector3(0.76 - st_c * 0.22, 0.0, 0.12), 0.42)
+			_blend_watch_bone(skel, bone_ids, rest_rots, HumanoidRigHelper.BoneSlot.FOREARM_L, Vector3(0.68, 0.0, -0.18), 0.42)
+			_blend_watch_bone(skel, bone_ids, rest_rots, HumanoidRigHelper.BoneSlot.UPPER_ARM_R, Vector3(0.76 + st_c * 0.22, 0.0, -0.12), 0.42)
+			_blend_watch_bone(skel, bone_ids, rest_rots, HumanoidRigHelper.BoneSlot.FOREARM_R, Vector3(0.68, 0.0, 0.18), 0.42)
+		else:
+			# Officer of the Watch: alternating radar console inspection & horizon sea lookout
+			var cyc: float = fmod(t_off, 18.0)
+			if cyc > 13.5:
+				var look_y: float = sin(t_off * 0.55) * 0.48
+				HumanoidRigHelper.apply_pose(rig, "watch_sky", t_off, 1.0, blend, 0.0, look_y, 0.04)
+			else:
+				var scan_y: float = sin(t_off * 0.46) * 0.52
+				var scan_p: float = -0.12 + sin(t_off * 0.72) * 0.09
+				HumanoidRigHelper.apply_pose(rig, "idle", t_off, 1.0, blend, 0.0, scan_y, scan_p)
+
+
+static func _blend_watch_bone(
+	skel: Skeleton3D,
+	bone_ids: PackedInt32Array,
+	rest_rots: Array[Quaternion],
+	slot: int,
+	euler: Vector3,
+	alpha: float
+) -> void:
+	if skel == null or slot < 0 or slot >= bone_ids.size():
+		return
+	var b_idx: int = bone_ids[slot]
+	if b_idx < 0:
+		return
+	var target_q: Quaternion = rest_rots[slot] * Quaternion.from_euler(euler)
+	var cur_q: Quaternion = skel.get_bone_pose_rotation(b_idx)
+	skel.set_bone_pose_rotation(b_idx, cur_q.slerp(target_q, alpha))
+
+
+static func _get_or_build_bridge_ecdis_texture() -> ImageTexture:
+	if _cached_bridge_ecdis_tex != null:
+		return _cached_bridge_ecdis_tex
+
+	# 512x256 RGBA8 static texture (~0.66 MB VRAM): Left = 5P-20K Poliment AESA PPI, Right = ECDIS Sea Chart
+	const W: int = 512
+	const H: int = 256
+	var img := Image.create(W, H, false, Image.FORMAT_RGBA8)
+	img.fill(Color(0.02, 0.06, 0.09, 1.0))
+
+	var c_bg_l := Color(0.02, 0.08, 0.09, 1.0)
+	var c_bg_r := Color(0.03, 0.08, 0.14, 1.0)
+	var c_ring := Color(0.10, 0.46, 0.38, 1.0)
+	var c_grid := Color(0.08, 0.24, 0.34, 1.0)
+	var c_cyan := Color(0.28, 0.92, 0.96, 1.0)
+	var c_green := Color(0.26, 0.95, 0.56, 1.0)
+	var c_amber := Color(0.98, 0.78, 0.22, 1.0)
+	var c_land := Color(0.24, 0.52, 0.32, 1.0)
+	var c_frame := Color(0.14, 0.38, 0.48, 1.0)
+
+	_px_fill_rect(img, 0, 0, 255, 255, c_bg_l)
+	_px_fill_rect(img, 256, 0, 511, 255, c_bg_r)
+
+	# Outer borders & header bars
+	_px_fill_rect(img, 4, 4, 251, 22, Color(0.04, 0.20, 0.22, 1.0))
+	_px_fill_rect(img, 260, 4, 507, 22, Color(0.06, 0.18, 0.32, 1.0))
+	_px_line(img, 4, 24, 251, 24, c_frame)
+	_px_line(img, 260, 24, 507, 24, c_frame)
+
+	# LEFT HALF (x 0..255): Poliment AESA Radar PPI Scope centered at (128, 138)
+	var cx: int = 128
+	var cy: int = 138
+	_px_circle_ring(img, cx, cy, 98, c_cyan)
+	_px_circle_ring(img, cx, cy, 74, c_ring)
+	_px_circle_ring(img, cx, cy, 50, c_ring)
+	_px_circle_ring(img, cx, cy, 26, c_ring)
+	_px_line(img, cx - 100, cy, cx + 100, cy, c_ring)
+	_px_line(img, cx, cy - 100, cx, cy + 100, c_ring)
+	_px_line(img, cx - 70, cy - 70, cx + 70, cy + 70, Color(0.06, 0.28, 0.24, 1.0))
+	_px_line(img, cx - 70, cy + 70, cx + 70, cy - 70, Color(0.06, 0.28, 0.24, 1.0))
+	# Ownship & radar track blips
+	_px_disc(img, cx, cy, 4, c_cyan)
+	_px_disc(img, cx - 34, cy - 28, 4, c_green)
+	_px_disc(img, cx + 48, cy - 42, 4, c_amber)
+	_px_disc(img, cx + 22, cy + 54, 3, c_green)
+	_px_disc(img, cx - 58, cy + 18, 3, c_amber)
+	# Status bars at top-left
+	_px_fill_rect(img, 12, 9, 86, 17, c_green)
+	_px_fill_rect(img, 174, 9, 244, 17, c_cyan)
+
+	# RIGHT HALF (x 256..511): Truong Sa ECDIS Electronic Chart + CODAG Propulsion Telemetry
+	for gx: int in range(272, 504, 28):
+		_px_line(img, gx, 28, gx, 212, c_grid)
+	for gy: int in range(36, 212, 28):
+		_px_line(img, 262, gy, 506, gy, c_grid)
+	# Truong Sa main island + offshore islands contour patches
+	_px_disc(img, 368, 124, 18, c_land)
+	_px_circle_ring(img, 368, 124, 26, c_cyan)
+	_px_disc(img, 326, 62, 8, c_land)
+	_px_disc(img, 434, 148, 8, c_land)
+	_px_disc(img, 302, 134, 7, c_land)
+	_px_disc(img, 456, 72, 10, c_land)
+	_px_disc(img, 472, 182, 7, c_land)
+	# Route vector & flagship HQ-179 marker
+	_px_line(img, 396, 132, 444, 168, c_amber)
+	_px_line(img, 444, 168, 466, 98, c_amber)
+	_px_disc(img, 396, 132, 5, c_cyan)
+	# Bottom CODAG & VLS readiness bar strip
+	_px_fill_rect(img, 264, 218, 504, 248, Color(0.04, 0.11, 0.18, 1.0))
+	_px_fill_rect(img, 272, 224, 344, 242, c_green)
+	_px_fill_rect(img, 354, 224, 424, 242, c_cyan)
+	_px_fill_rect(img, 434, 224, 496, 242, c_amber)
+	_px_fill_rect(img, 268, 9, 366, 17, c_cyan)
+	_px_fill_rect(img, 428, 9, 500, 17, c_amber)
+
+	img.generate_mipmaps()
+	_cached_bridge_ecdis_tex = ImageTexture.create_from_image(img)
+	return _cached_bridge_ecdis_tex
+
+
+static func _get_or_build_bridge_ecdis_shader() -> Shader:
+	if _cached_bridge_ecdis_shader != null:
+		return _cached_bridge_ecdis_shader
+	var sh := Shader.new()
+	sh.code = """
+shader_type spatial;
+render_mode unshaded, cull_back;
+uniform sampler2D u_tex : source_color, filter_linear_mipmap;
+void fragment() {
+	vec3 col = texture(u_tex, UV).rgb;
+	// Subtle live rotating Poliment AESA radar sweep on left texture half (UV.x < 0.5)
+	if (UV.x < 0.5) {
+		vec2 p = vec2((UV.x - 0.25) * 2.0, (UV.y - 0.539));
+		float r = length(p);
+		if (r < 0.39) {
+			float ang = atan(p.y, p.x);
+			float sweep = mod(TIME * 1.45, 6.2831853) - 3.1415926;
+			float diff = mod(sweep - ang + 6.2831853, 6.2831853);
+			float trail = exp(-diff * 3.8) * smoothstep(0.39, 0.04, r);
+			col += vec3(0.08, 0.52, 0.42) * trail * 0.95;
+		}
+	} else {
+		float scan = 0.95 + 0.05 * sin(UV.y * 120.0 + TIME * 3.0);
+		col *= scan;
+	}
+	ALBEDO = col * 1.15;
+}
+"""
+	_cached_bridge_ecdis_shader = sh
+	return sh
+
+
+static func _get_or_build_bridge_ecdis_mesh() -> ArrayMesh:
+	if _cached_bridge_ecdis_mesh != null:
+		return _cached_bridge_ecdis_mesh
+
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+
+	# 1. Starboard Forward Console MFD (Poliment AESA Radar PPI right in front of OOD!)
+	_add_uv_quad(
+		st,
+		Vector3(1.18, 13.60, -11.24),
+		Vector3(1.18, 13.98, -11.50),
+		Vector3(3.32, 13.98, -11.50),
+		Vector3(3.32, 13.60, -11.24),
+		Vector2(0.01, 0.99), Vector2(0.01, 0.01), Vector2(0.49, 0.01), Vector2(0.49, 0.99)
+	)
+	# 2. Port Forward Console MFD (Truong Sa ECDIS & CODAG Propulsion Status)
+	_add_uv_quad(
+		st,
+		Vector3(-3.32, 13.60, -11.24),
+		Vector3(-3.32, 13.98, -11.50),
+		Vector3(-1.18, 13.98, -11.50),
+		Vector3(-1.18, 13.60, -11.24),
+		Vector2(0.51, 0.99), Vector2(0.51, 0.01), Vector2(0.99, 0.01), Vector2(0.99, 0.99)
+	)
+	# 3. Aft Bulkhead Starboard Wide ECDIS Tactical Monitor (facing forward -Z)
+	_add_uv_quad(
+		st,
+		Vector3(3.26, 13.76, -6.31),
+		Vector3(3.26, 14.74, -6.31),
+		Vector3(1.14, 14.74, -6.31),
+		Vector3(1.14, 13.76, -6.31),
+		Vector2(0.51, 0.99), Vector2(0.51, 0.01), Vector2(0.99, 0.01), Vector2(0.99, 0.99)
+	)
+	# 4. Aft Bulkhead Port Poliment AESA Radar Wall Display (facing forward -Z)
+	_add_uv_quad(
+		st,
+		Vector3(-1.14, 13.76, -6.31),
+		Vector3(-1.14, 14.74, -6.31),
+		Vector3(-3.26, 14.74, -6.31),
+		Vector3(-3.26, 13.76, -6.31),
+		Vector2(0.01, 0.99), Vector2(0.01, 0.01), Vector2(0.49, 0.01), Vector2(0.49, 0.99)
+	)
+
+	var m: ArrayMesh = st.commit()
+	_cached_bridge_ecdis_mesh = m
+	return m
+
+
+static func _get_or_build_bridge_hatches_mesh() -> ArrayMesh:
+	if _cached_bridge_hatches_mesh != null:
+		return _cached_bridge_hatches_mesh
+
+	if _cached_bridge_hatches_mat == null:
+		var mat := StandardMaterial3D.new()
+		mat.vertex_color_use_as_albedo = true
+		mat.albedo_color = Color.WHITE
+		mat.roughness = 0.78
+		mat.metallic = 0.18
+		mat.metallic_specular = 0.22
+		_cached_bridge_hatches_mat = mat
+
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+
+	var c_frame := Color(0.18, 0.22, 0.26)
+	var c_door := Color(0.32, 0.37, 0.42)
+	var c_wheel := Color(0.76, 0.78, 0.80)
+	var c_hazard := Color(0.92, 0.74, 0.14)
+	var c_sign := Color(0.12, 0.62, 0.48)
+
+	# 1. Bridge Companionway Hatch centered in aft bulkhead alcove (x = 0.0, z = -6.34, Y = 12.66..14.84)
+	_add_vc_box(st, Vector3(0.0, 13.68, -6.33), Vector3(1.24, 2.04, 0.12), c_frame)
+	_add_vc_box(st, Vector3(0.0, 13.68, -6.38), Vector3(1.02, 1.84, 0.08), c_door)
+	_add_vc_box(st, Vector3(0.0, 12.74, -6.42), Vector3(1.18, 0.12, 0.16), c_hazard)
+	_add_vc_box(st, Vector3(0.0, 14.80, -6.36), Vector3(0.96, 0.16, 0.08), c_sign)
+	_add_vc_box(st, Vector3(0.28, 13.64, -6.44), Vector3(0.28, 0.05, 0.05), c_wheel)
+	_add_vc_box(st, Vector3(0.28, 13.64, -6.44), Vector3(0.05, 0.28, 0.05), c_wheel)
+
+	# 2. Starboard Superstructure Watertight Side Hatch (z = -6.00, Y = 5.40..7.52, facing +X corridor)
+	# Mounted flush against tumblehome lower superstructure wall (x ~ 5.62 at Y = 6.45)
+	_add_vc_box(st, Vector3(5.61, 6.42, -6.00), Vector3(0.18, 2.02, 1.18), c_frame)
+	_add_vc_box(st, Vector3(5.68, 6.42, -6.00), Vector3(0.10, 1.80, 0.96), c_door)
+	_add_vc_box(st, Vector3(5.72, 5.48, -6.00), Vector3(0.18, 0.14, 1.16), c_hazard)
+	_add_vc_box(st, Vector3(5.62, 7.52, -6.00), Vector3(0.10, 0.16, 0.92), c_sign)
+	_add_vc_box(st, Vector3(5.76, 6.38, -5.72), Vector3(0.05, 0.28, 0.05), c_wheel)
+	_add_vc_box(st, Vector3(5.76, 6.38, -5.72), Vector3(0.05, 0.05, 0.28), c_wheel)
+
+	var m: ArrayMesh = st.commit()
+	m.surface_set_material(0, _cached_bridge_hatches_mat)
+	_cached_bridge_hatches_mesh = m
+	return m
+
+
+static func _add_uv_quad(
+	st: SurfaceTool,
+	p0: Vector3,
+	p1: Vector3,
+	p2: Vector3,
+	p3: Vector3,
+	uv0: Vector2,
+	uv1: Vector2,
+	uv2: Vector2,
+	uv3: Vector2
+) -> void:
+	var n: Vector3 = (p2 - p0).cross(p1 - p0).normalized()
+	if n.length_squared() < 0.0001:
+		n = Vector3.UP
+	st.set_normal(n); st.set_uv(uv0); st.add_vertex(p0)
+	st.set_normal(n); st.set_uv(uv1); st.add_vertex(p1)
+	st.set_normal(n); st.set_uv(uv2); st.add_vertex(p2)
+	st.set_normal(n); st.set_uv(uv0); st.add_vertex(p0)
+	st.set_normal(n); st.set_uv(uv2); st.add_vertex(p2)
+	st.set_normal(n); st.set_uv(uv3); st.add_vertex(p3)
+
+
+static func _add_vc_quad(st: SurfaceTool, p0: Vector3, p1: Vector3, p2: Vector3, p3: Vector3, col: Color) -> void:
+	var n: Vector3 = (p2 - p0).cross(p1 - p0).normalized()
+	if n.length_squared() < 0.0001:
+		n = Vector3.UP
+	st.set_color(col); st.set_normal(n); st.add_vertex(p0)
+	st.set_color(col); st.set_normal(n); st.add_vertex(p1)
+	st.set_color(col); st.set_normal(n); st.add_vertex(p2)
+	st.set_color(col); st.set_normal(n); st.add_vertex(p0)
+	st.set_color(col); st.set_normal(n); st.add_vertex(p2)
+	st.set_color(col); st.set_normal(n); st.add_vertex(p3)
+
+
+static func _add_vc_box(st: SurfaceTool, center: Vector3, size: Vector3, col: Color) -> void:
+	var hx: float = size.x * 0.5
+	var hy: float = size.y * 0.5
+	var hz: float = size.z * 0.5
+	var v: Array[Vector3] = [
+		center + Vector3(-hx, -hy,  hz),
+		center + Vector3(-hx,  hy,  hz),
+		center + Vector3( hx,  hy,  hz),
+		center + Vector3( hx, -hy,  hz),
+		center + Vector3(-hx, -hy, -hz),
+		center + Vector3(-hx,  hy, -hz),
+		center + Vector3( hx,  hy, -hz),
+		center + Vector3( hx, -hy, -hz),
+	]
+	_add_vc_quad(st, v[0], v[1], v[2], v[3], col)
+	_add_vc_quad(st, v[7], v[6], v[5], v[4], col)
+	_add_vc_quad(st, v[3], v[2], v[6], v[7], col)
+	_add_vc_quad(st, v[4], v[5], v[1], v[0], col)
+	_add_vc_quad(st, v[1], v[5], v[6], v[2], col)
+	_add_vc_quad(st, v[4], v[0], v[3], v[7], col)
+
+
+static func _px_fill_rect(img: Image, x0: int, y0: int, x1: int, y1: int, col: Color) -> void:
+	var w: int = img.get_width()
+	var h: int = img.get_height()
+	var ix0: int = clampi(mini(x0, x1), 0, w - 1)
+	var ix1: int = clampi(maxi(x0, x1), 0, w - 1)
+	var iy0: int = clampi(mini(y0, y1), 0, h - 1)
+	var iy1: int = clampi(maxi(y0, y1), 0, h - 1)
+	for y: int in range(iy0, iy1 + 1):
+		for x: int in range(ix0, ix1 + 1):
+			img.set_pixel(x, y, col)
+
+
+static func _px_line(img: Image, x0: int, y0: int, x1: int, y1: int, col: Color) -> void:
+	var w: int = img.get_width()
+	var h: int = img.get_height()
+	var steps: int = maxi(absi(x1 - x0), absi(y1 - y0))
+	if steps <= 0:
+		if x0 >= 0 and x0 < w and y0 >= 0 and y0 < h:
+			img.set_pixel(x0, y0, col)
+		return
+	for i: int in range(steps + 1):
+		var u: float = float(i) / float(steps)
+		var px: int = int(roundf(lerpf(float(x0), float(x1), u)))
+		var py: int = int(roundf(lerpf(float(y0), float(y1), u)))
+		if px >= 0 and px < w and py >= 0 and py < h:
+			img.set_pixel(px, py, col)
+
+
+static func _px_circle_ring(img: Image, cx: int, cy: int, r: int, col: Color) -> void:
+	var w: int = img.get_width()
+	var h: int = img.get_height()
+	var segs: int = maxi(32, r * 6)
+	for i: int in range(segs):
+		var a: float = float(i) * TAU / float(segs)
+		var px: int = cx + int(roundf(cos(a) * float(r)))
+		var py: int = cy + int(roundf(sin(a) * float(r)))
+		if px >= 0 and px < w and py >= 0 and py < h:
+			img.set_pixel(px, py, col)
+
+
+static func _px_disc(img: Image, cx: int, cy: int, r: int, col: Color) -> void:
+	var w: int = img.get_width()
+	var h: int = img.get_height()
+	var r2: int = r * r
+	for dy: int in range(-r, r + 1):
+		for dx: int in range(-r, r + 1):
+			if dx * dx + dy * dy <= r2:
+				var px: int = cx + dx
+				var py: int = cy + dy
+				if px >= 0 and px < w and py >= 0 and py < h:
+					img.set_pixel(px, py, col)
+
 
 func _build_wake_and_spray() -> void:
 	# 1. CurvedWakeTrail (1 DC, cast_shadow = OFF)
@@ -622,11 +1378,141 @@ func _build_cameras() -> void:
 	_walk_cam = Camera3D.new()
 	_walk_cam.name = "HQ179DeckWalkCam"
 	_walk_cam.fov = 66.0
-	_walk_cam.near = 0.18
+	_walk_cam.near = 0.12
 	_walk_cam.far = CAMERA_FAR_OUTDOOR
 	_walk_cam.position = _walk_local_pos + Vector3(0.0, 1.66, 0.0)
 	_walk_cam.current = false
 	_hull_root.add_child(_walk_cam)
+
+
+func _build_deck_walk_prompt_ui() -> void:
+	_deck_prompt_layer = CanvasLayer.new()
+	_deck_prompt_layer.name = "HQ179DeckPromptLayer"
+	_deck_prompt_layer.layer = 14
+	_deck_prompt_layer.visible = false
+	add_child(_deck_prompt_layer)
+
+	_deck_prompt_root = Control.new()
+	_deck_prompt_root.name = "HQ179DeckPromptRoot"
+	_deck_prompt_root.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_deck_prompt_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_deck_prompt_layer.add_child(_deck_prompt_root)
+
+	var sb_norm := StyleBoxFlat.new()
+	sb_norm.bg_color = Color(0.04, 0.13, 0.22, 0.90)
+	sb_norm.border_color = Color(0.36, 0.90, 0.98, 0.96)
+	sb_norm.set_border_width_all(2)
+	sb_norm.set_corner_radius_all(12)
+	sb_norm.content_margin_left = 14.0
+	sb_norm.content_margin_right = 14.0
+	sb_norm.content_margin_top = 6.0
+	sb_norm.content_margin_bottom = 6.0
+
+	var sb_press := StyleBoxFlat.new()
+	sb_press.bg_color = Color(0.10, 0.32, 0.46, 0.96)
+	sb_press.border_color = Color(0.86, 0.98, 1.0, 1.0)
+	sb_press.set_border_width_all(2)
+	sb_press.set_corner_radius_all(12)
+	sb_press.content_margin_left = 14.0
+	sb_press.content_margin_right = 14.0
+	sb_press.content_margin_top = 6.0
+	sb_press.content_margin_bottom = 6.0
+
+	_deck_prompt_btn = Button.new()
+	_deck_prompt_btn.name = "HQ179DeckInteractBtn"
+	_deck_prompt_btn.focus_mode = Control.FOCUS_NONE
+	_deck_prompt_btn.clip_text = true
+	_deck_prompt_btn.add_theme_stylebox_override("normal", sb_norm)
+	_deck_prompt_btn.add_theme_stylebox_override("hover", sb_norm)
+	_deck_prompt_btn.add_theme_stylebox_override("pressed", sb_press)
+	_deck_prompt_btn.add_theme_color_override("font_color", Color(0.96, 0.99, 1.0))
+	_deck_prompt_btn.add_theme_font_size_override("font_size", 13)
+	_deck_prompt_btn.pressed.connect(_on_deck_prompt_btn_pressed)
+	_deck_prompt_root.add_child(_deck_prompt_btn)
+
+	var vp: Viewport = get_viewport()
+	if vp != null and not vp.size_changed.is_connected(_refresh_deck_prompt_layout):
+		vp.size_changed.connect(_refresh_deck_prompt_layout)
+	if GameState != null and not GameState.settings_changed.is_connected(_refresh_deck_prompt_layout):
+		GameState.settings_changed.connect(_refresh_deck_prompt_layout)
+	_refresh_deck_prompt_layout()
+
+
+func _refresh_deck_prompt_layout() -> void:
+	if _deck_prompt_root == null or _deck_prompt_btn == null:
+		return
+	var vp: Viewport = get_viewport()
+	if vp == null:
+		return
+	var sz: Vector2 = vp.get_visible_rect().size
+	if sz.x <= 1.0 or sz.y <= 1.0:
+		return
+	var inset_x: float = 44.0 if (sz.x < 960.0 and sz.y < 520.0) else 16.0
+	var inset_y: float = 8.0
+	var safe_w: float = maxf(320.0, sz.x - inset_x * 2.0)
+	var is_compact: bool = (safe_w < 820.0)
+	var is_ultra_short: bool = (sz.y < 460.0)
+
+	_deck_prompt_root.offset_left = inset_x
+	_deck_prompt_root.offset_right = -inset_x
+	_deck_prompt_root.offset_top = inset_y
+	_deck_prompt_root.offset_bottom = -inset_y
+
+	# Strictly bounded in open center-right viewport band below top bar & clear of HQ179HUD left ops stack!
+	var min_x: float = 224.0 if is_compact else 210.0
+	var max_w: float = maxf(240.0, safe_w - min_x - 10.0)
+	var btn_w: float = clampf(max_w, 240.0, 490.0 if not is_compact else 430.0)
+	var btn_h: float = 36.0 if is_ultra_short else 42.0
+	var x0: float = maxf(min_x, (safe_w - btn_w) * 0.5)
+	var y0: float = 54.0 if is_ultra_short else 60.0
+	_deck_prompt_btn.anchor_left = 0.0
+	_deck_prompt_btn.anchor_top = 0.0
+	_deck_prompt_btn.anchor_right = 0.0
+	_deck_prompt_btn.anchor_bottom = 0.0
+	_deck_prompt_btn.offset_left = x0
+	_deck_prompt_btn.offset_top = y0
+	_deck_prompt_btn.offset_right = x0 + btn_w
+	_deck_prompt_btn.offset_bottom = y0 + btn_h
+	_deck_prompt_btn.add_theme_font_size_override("font_size", 11 if is_compact else 13)
+
+
+func _update_deck_walk_prompt_ui() -> void:
+	if _deck_prompt_layer == null or _deck_prompt_btn == null:
+		return
+	var vp: Viewport = get_viewport()
+	var walk_cam_live: bool = (vp != null and _walk_cam != null and vp.get_camera_3d() == _walk_cam)
+	var show_now: bool = (
+		_is_controlled
+		and not _suspended_for_interior
+		and _cam_mode == CamMode.DECK_WALK
+		and walk_cam_live
+		and not _active_deck_prompt.is_empty()
+		and not _is_input_blocked()
+	)
+	if show_now != _deck_prompt_last_vis:
+		_deck_prompt_last_vis = show_now
+		_deck_prompt_layer.visible = show_now
+		if show_now:
+			_refresh_deck_prompt_layout()
+	if show_now and _active_deck_prompt != _deck_prompt_last_text:
+		_deck_prompt_last_text = _active_deck_prompt
+		_deck_prompt_btn.text = _active_deck_prompt
+
+
+func _on_deck_prompt_btn_pressed() -> void:
+	trigger_deck_walk_interact()
+
+
+func get_deck_walk_prompt_layer() -> CanvasLayer:
+	return _deck_prompt_layer
+
+
+func get_deck_walk_prompt() -> String:
+	return _active_deck_prompt
+
+
+func get_deck_walk_action_id() -> String:
+	return _active_deck_action
 
 
 func _init_weapon_pools() -> void:
@@ -821,6 +1707,8 @@ func _init_telemetry_dict() -> void:
 		"camera_mode": _cam_mode,
 		"camera_label": "Toàn Cảnh",
 		"deck_walking": false,
+		"onboard_prompt": "",
+		"onboard_action": "",
 		"at_home_berth": true,
 		"world_pos": global_position,
 		"yaw": _yaw,
@@ -892,12 +1780,22 @@ func get_interact_radius() -> float:
 func enter_vehicle(player_node: Node3D = null) -> void:
 	if player_node != null:
 		_player_ref = player_node
+	_suspended_for_interior = false
 	_is_controlled = true
+	_touch_move = Vector2.ZERO
+	_mouse_dragging = false
+	_pinch_touches.clear()
 	if _cam_mode == CamMode.DECK_WALK:
 		_cam_mode = CamMode.EXTERIOR_ORBIT
+	_active_deck_prompt = ""
+	_active_deck_action = ""
 	_activate_current_camera()
+	_sync_player_onboard_transform()
+	_update_bridge_watch_visibility()
+	_update_deck_walk_prompt_ui()
 	if _engine_player != null and not _engine_player.playing:
 		_engine_player.play()
+	walk_mode_changed.emit(false)
 	vessel_entered.emit()
 
 
@@ -907,10 +1805,22 @@ func can_exit_vehicle() -> bool:
 
 func exit_vehicle(force: bool = false) -> Dictionary:
 	_cancel_missile_chase_cam_if_needed()
+	var was_walking: bool = (_cam_mode == CamMode.DECK_WALK)
 	_is_controlled = false
-	_mouse_dragging = false
+	_suspended_for_interior = false
+	if _mouse_dragging:
+		_mouse_dragging = false
+		if GameState != null and GameState.has_method("release_mouse_capture"):
+			GameState.release_mouse_capture()
+	_touch_move = Vector2.ZERO
 	_touch_drag_id = -1
 	_pinch_touches.clear()
+	_active_deck_prompt = ""
+	_active_deck_action = ""
+	_update_deck_walk_prompt_ui()
+	_update_bridge_watch_visibility()
+	if was_walking:
+		walk_mode_changed.emit(false)
 
 	for c: Camera3D in [_orbit_cam, _bridge_cam, _walk_cam]:
 		if c != null and is_instance_valid(c):
@@ -990,6 +1900,101 @@ func request_enter_interior() -> void:
 	enter_interior_requested.emit()
 
 
+func suspend_control_for_interior() -> void:
+	# Suspends helm/deck input & ship cameras cleanly while Commander walks inside #29 hq179_interior
+	# WITHOUT stopping Autopilot (GPS/Patrol/RTH) or snapping EOT throttle to zero!
+	_cancel_missile_chase_cam_if_needed()
+	_is_controlled = false
+	_suspended_for_interior = true
+	if _mouse_dragging:
+		_mouse_dragging = false
+		if GameState != null and GameState.has_method("release_mouse_capture"):
+			GameState.release_mouse_capture()
+	_touch_move = Vector2.ZERO
+	_touch_drag_id = -1
+	_pinch_touches.clear()
+	if _autopilot_mode == "manual":
+		_rudder_cmd = 0.0
+	_active_deck_prompt = ""
+	_active_deck_action = ""
+	for c: Camera3D in [_orbit_cam, _bridge_cam, _walk_cam]:
+		if c != null and is_instance_valid(c):
+			c.current = false
+	_update_bridge_watch_visibility()
+	_update_deck_walk_prompt_ui()
+
+
+func get_interior_return_world_pos(return_spot: String = "bridge") -> Vector3:
+	var local_p: Vector3 = _resolve_deck_walk_spawn_local(return_spot)
+	if _hull_root != null and is_instance_valid(_hull_root):
+		return _hull_root.to_global(local_p)
+	return to_global(local_p)
+
+
+func resume_control_from_interior(player: Node3D, return_spot: String = "bridge") -> void:
+	_suspended_for_interior = false
+	enter_deck_walk_mode(player, return_spot)
+
+
+func clear_interior_suspend() -> void:
+	_suspended_for_interior = false
+	_update_bridge_watch_visibility()
+	_update_deck_walk_prompt_ui()
+
+
+func enter_deck_walk_mode(player: Node3D = null, spot: String = "bridge") -> void:
+	_cancel_missile_chase_cam_if_needed()
+	if player != null and is_instance_valid(player):
+		_player_ref = player
+	_suspended_for_interior = false
+	_is_controlled = true
+	_touch_move = Vector2.ZERO
+	_mouse_dragging = false
+	_pinch_touches.clear()
+	_cam_mode = CamMode.DECK_WALK
+	_walk_local_pos = _resolve_deck_walk_spawn_local(spot)
+	var sp_low: String = spot.to_lower()
+	if sp_low == "deck" or sp_low == "aft" or sp_low == "corridor":
+		_walk_look_yaw = -0.35
+	elif sp_low == "helideck":
+		_walk_look_yaw = PI
+	else:
+		_walk_look_yaw = 0.0
+	_walk_look_pitch = -0.04
+	if _walk_cam != null and is_instance_valid(_walk_cam):
+		_walk_cam.position = _walk_local_pos + Vector3(0.0, 1.66, 0.0)
+		_walk_cam.rotation = Vector3(_walk_look_pitch, _walk_look_yaw, 0.0)
+	_activate_current_camera()
+	_sync_player_onboard_transform()
+	_scan_deck_walk_interact_prompts()
+	_update_bridge_watch_visibility()
+	_update_deck_walk_prompt_ui()
+	if _engine_player != null and not _engine_player.playing:
+		_engine_player.play()
+	walk_mode_changed.emit(true)
+
+
+func _resolve_deck_walk_spawn_local(spot: String) -> Vector3:
+	match spot.to_lower():
+		"deck", "aft", "corridor":
+			return DECK_RETURN_LOCAL
+		"foredeck", "vls":
+			return Vector3(0.0, 5.40, -27.20)
+		"helideck":
+			return Vector3(0.0, 5.40, 52.00)
+		_:
+			return BRIDGE_RETURN_LOCAL
+
+
+func set_touch_input(move_vec: Vector2, look_delta: Vector2) -> void:
+	if not _is_controlled or _suspended_for_interior or _is_input_blocked():
+		_touch_move = Vector2.ZERO
+		return
+	_touch_move = move_vec.limit_length(1.0)
+	if look_delta.length_squared() > 0.0001:
+		_apply_camera_look_delta(look_delta)
+
+
 func get_active_camera() -> Camera3D:
 	match _cam_mode:
 		CamMode.BRIDGE_FPP:
@@ -1002,16 +2007,32 @@ func get_active_camera() -> Camera3D:
 
 func set_camera_mode(mode: int) -> void:
 	_cancel_missile_chase_cam_if_needed()
+	var prev_walk: bool = (_cam_mode == CamMode.DECK_WALK)
 	_cam_mode = clampi(mode, CamMode.EXTERIOR_ORBIT, CamMode.DECK_WALK)
+	var now_walk: bool = (_cam_mode == CamMode.DECK_WALK)
+	if now_walk and not prev_walk:
+		var check_y: float = _sample_walkable_deck_y(_walk_local_pos.x, _walk_local_pos.z, _walk_local_pos.y)
+		if not is_finite(check_y):
+			_walk_local_pos = BRIDGE_RETURN_LOCAL
+			_walk_look_yaw = 0.0
+			_walk_look_pitch = -0.04
+		_scan_deck_walk_interact_prompts()
+	elif not now_walk:
+		_touch_move = Vector2.ZERO
+		_active_deck_prompt = ""
+		_active_deck_action = ""
 	if _is_controlled:
 		_activate_current_camera()
+	_update_bridge_watch_visibility()
+	_update_deck_walk_prompt_ui()
+	if prev_walk != now_walk:
+		walk_mode_changed.emit(now_walk)
 
 
 func cycle_camera_mode() -> void:
-	_cancel_missile_chase_cam_if_needed()
-	_cam_mode = (_cam_mode + 1) % 3
+	var next_m: int = (_cam_mode + 1) % 3
+	set_camera_mode(next_m)
 	if _is_controlled:
-		_activate_current_camera()
 		announcement_requested.emit("[HQ-179] Góc nhìn: %s" % get_camera_mode_label())
 
 
@@ -1041,6 +2062,7 @@ func _activate_current_camera() -> void:
 	if cam != null and is_instance_valid(cam):
 		cam.far = CAMERA_FAR_OUTDOOR
 		cam.make_current()
+	_update_bridge_watch_visibility()
 
 
 func get_ka27_heli() -> Node3D:
@@ -1633,6 +2655,8 @@ func get_vessel_telemetry_dict() -> Dictionary:
 	_telemetry_dict["camera_mode"] = _cam_mode
 	_telemetry_dict["camera_label"] = get_camera_mode_label()
 	_telemetry_dict["deck_walking"] = (_cam_mode == CamMode.DECK_WALK)
+	_telemetry_dict["onboard_prompt"] = _active_deck_prompt
+	_telemetry_dict["onboard_action"] = _active_deck_action
 	_telemetry_dict["at_home_berth"] = (global_position.distance_to(HOME_BERTH_POS) < 26.0)
 	_telemetry_dict["world_pos"] = global_position
 	_telemetry_dict["yaw"] = _yaw
@@ -1707,27 +2731,39 @@ func restore_save_state(d: Dictionary) -> void:
 # INPUT (ORBIT TOUCH / PINCH / BRIDGE LOOK / DECK WALK / KEYBOARD HOTKEYS)
 # ==============================================================================
 
+func _is_input_blocked() -> bool:
+	if GameState != null:
+		if GameState.is_gameplay_input_blocked():
+			return true
+		if GameState.title_screen_open or GameState.cinematic_playing or GameState.photo_mode_open or GameState.tablet_open or GameState.modal_open:
+			return true
+	if InteriorManager != null and (InteriorManager.is_inside_interior or InteriorManager.is_transitioning):
+		return true
+	return false
+
+
 func _input(event: InputEvent) -> void:
-	if not _is_controlled:
+	if not _is_controlled or _suspended_for_interior:
 		return
+	if _is_input_blocked():
+		_pinch_touches.clear()
+		_pinch_prev_dist = 0.0
+		return
+	# Single-finger look & virtual joystick are handled cleanly by ExplorationHUD -> set_touch_input().
+	# Keep 2-finger pinch zoom here for EXTERIOR_ORBIT so touch-look never double-rotates!
 	if event is InputEventScreenTouch:
 		var st := event as InputEventScreenTouch
 		if st.device == InputEvent.DEVICE_ID_EMULATION:
 			return
 		if st.pressed:
-			if _is_point_in_hud_safe_exclusion(st.position):
+			if _cam_mode != CamMode.EXTERIOR_ORBIT or _is_point_in_hud_safe_exclusion(st.position):
 				return
 			_pinch_touches[st.index] = st.position
-			if _pinch_touches.size() == 1:
-				_touch_drag_id = st.index
-				_touch_drag_last = st.position
-			elif _pinch_touches.size() == 2:
+			if _pinch_touches.size() == 2:
 				var vals := _pinch_touches.values()
 				_pinch_prev_dist = (vals[0] as Vector2).distance_to(vals[1] as Vector2)
 		else:
 			_pinch_touches.erase(st.index)
-			if st.index == _touch_drag_id:
-				_touch_drag_id = -1
 			if _pinch_touches.size() < 2:
 				_pinch_prev_dist = 0.0
 	elif event is InputEventScreenDrag:
@@ -1742,25 +2778,36 @@ func _input(event: InputEvent) -> void:
 			if _pinch_prev_dist > 1.0:
 				_orbit_dist = clampf(_orbit_dist - (cur_d - _pinch_prev_dist) * 0.28, 46.0, 230.0)
 			_pinch_prev_dist = cur_d
-		elif sd.index == _touch_drag_id:
-			var delta: Vector2 = sd.position - _touch_drag_last
-			_touch_drag_last = sd.position
-			_apply_camera_look_delta(delta)
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if not _is_controlled:
+	if not _is_controlled or _suspended_for_interior:
+		return
+	if _is_input_blocked():
+		if _mouse_dragging:
+			_mouse_dragging = false
+			if GameState != null and GameState.has_method("release_mouse_capture"):
+				GameState.release_mouse_capture()
 		return
 	if event is InputEventMouseButton:
 		var mb := event as InputEventMouseButton
+		if mb.device == InputEvent.DEVICE_ID_EMULATION:
+			return
 		if mb.button_index == MOUSE_BUTTON_RIGHT or mb.button_index == MOUSE_BUTTON_MIDDLE:
 			_mouse_dragging = mb.pressed
+			if _mouse_dragging:
+				Input.set_mouse_mode(Input.MOUSE_MODE_CAPTURED)
+			elif GameState != null and GameState.has_method("release_mouse_capture"):
+				GameState.release_mouse_capture()
+			var vp_m: Viewport = get_viewport()
+			if vp_m != null:
+				vp_m.set_input_as_handled()
 		elif mb.pressed and _cam_mode == CamMode.EXTERIOR_ORBIT:
 			if mb.button_index == MOUSE_BUTTON_WHEEL_UP:
 				_orbit_dist = clampf(_orbit_dist - 8.0, 46.0, 230.0)
 			elif mb.button_index == MOUSE_BUTTON_WHEEL_DOWN:
 				_orbit_dist = clampf(_orbit_dist + 8.0, 46.0, 230.0)
-	elif event is InputEventMouseMotion and _mouse_dragging:
+	elif event is InputEventMouseMotion and (_mouse_dragging or Input.mouse_mode == Input.MOUSE_MODE_CAPTURED):
 		var mm := event as InputEventMouseMotion
 		_apply_camera_look_delta(mm.relative)
 	elif event is InputEventKey and event.pressed and not event.echo:
@@ -1794,10 +2841,10 @@ func _unhandled_input(event: InputEvent) -> void:
 				command_toggle_ship_boat()
 			KEY_E:
 				if _cam_mode == CamMode.DECK_WALK:
-					_handle_deck_walk_interact()
-					var vp: Viewport = get_viewport()
-					if vp != null:
-						vp.set_input_as_handled()
+					if trigger_deck_walk_interact():
+						var vp: Viewport = get_viewport()
+						if vp != null:
+							vp.set_input_as_handled()
 
 
 func _is_point_in_hud_safe_exclusion(pos: Vector2) -> bool:
@@ -1820,14 +2867,14 @@ func _is_point_in_hud_safe_exclusion(pos: Vector2) -> bool:
 func _apply_camera_look_delta(delta: Vector2) -> void:
 	match _cam_mode:
 		CamMode.EXTERIOR_ORBIT:
-			_orbit_yaw_off -= delta.x * 0.0055
+			_orbit_yaw_off = wrapf(_orbit_yaw_off - delta.x * 0.0055, -PI, PI)
 			_orbit_pitch = clampf(_orbit_pitch + delta.y * 0.0045, -0.05, 1.08)
 		CamMode.BRIDGE_FPP:
-			_bridge_look_yaw = clampf(_bridge_look_yaw - delta.x * 0.0048, -1.95, 1.95)
-			_bridge_look_pitch = clampf(_bridge_look_pitch - delta.y * 0.0045, -0.48, 0.42)
+			_bridge_look_yaw = wrapf(_bridge_look_yaw - delta.x * 0.0048, -PI, PI)
+			_bridge_look_pitch = clampf(_bridge_look_pitch - delta.y * 0.0045, -0.52, 0.45)
 		CamMode.DECK_WALK:
-			_walk_look_yaw -= delta.x * 0.0052
-			_walk_look_pitch = clampf(_walk_look_pitch - delta.y * 0.0046, -0.78, 0.72)
+			_walk_look_yaw = wrapf(_walk_look_yaw - delta.x * 0.0052, -PI, PI)
+			_walk_look_pitch = clampf(_walk_look_pitch - delta.y * 0.0046, -1.08, 1.02)
 
 
 # ==============================================================================
@@ -1840,7 +2887,7 @@ func _physics_process(delta: float) -> void:
 	var dt: float = minf(delta, 0.05)
 
 	# Keyboard helm/throttle input when player is at the conn (and not walking decks)
-	if _is_controlled and _cam_mode != CamMode.DECK_WALK:
+	if _is_controlled and not _suspended_for_interior and _cam_mode != CamMode.DECK_WALK and not _is_input_blocked():
 		var fwd_in: float = 0.0
 		if Input.is_key_pressed(KEY_W) or Input.is_key_pressed(KEY_UP):
 			fwd_in += 1.0
@@ -1887,9 +2934,11 @@ func _physics_process(delta: float) -> void:
 	# 4-Point Gerstner wave buoyancy & 2-phase hydrodynamic heel
 	_update_buoyancy_and_bow_slam(dt)
 
-	# Deck walk movement (if active)
-	if _is_controlled and _cam_mode == CamMode.DECK_WALK:
-		_step_deck_walk(dt)
+	# Deck walk movement & onboard Commander transform sync (never touch player while inside #29 interior!)
+	if _is_controlled and not _suspended_for_interior:
+		if _cam_mode == CamMode.DECK_WALK:
+			_step_deck_walk(dt)
+		_sync_player_onboard_transform()
 
 	# Periodic bathymetry refresh (5 Hz, zero-alloc)
 	_bathy_timer -= dt
@@ -1916,10 +2965,12 @@ func _process(delta: float) -> void:
 		_cd_torp = maxf(0.0, _cd_torp - dt)
 
 	_update_mechanical_animations(dt)
+	_update_bridge_watch_officers(dt)
 	_update_vls_lids(dt)
 	_update_weapons_and_vfx(dt)
 	_update_wake_and_audio(dt)
 	_update_cameras(dt)
+	_update_deck_walk_prompt_ui()
 
 	# Periodic cached singleton refresh
 	_cached_ref_timer -= dt
@@ -2360,8 +3411,14 @@ func _update_wake_and_audio(dt: float) -> void:
 			_boil_mat.set_shader_parameter("u_power", pwr)
 			_boil_mat.set_shader_parameter("u_rudder", rud)
 	if _engine_player != null and is_instance_valid(_engine_player):
+		var ext_live_cam: bool = (
+			InteriorManager != null
+			and InteriorManager.has_method("is_external_uav_pilot_view_active")
+			and bool(InteriorManager.call("is_external_uav_pilot_view_active"))
+		)
+		var mute_for_interior: bool = _suspended_for_interior and not ext_live_cam
 		var eng_load: float = clampf(maxf(absf(_eot_norm), spd / 15.2), 0.0, 1.0)
-		if _is_controlled or eng_load > 0.05:
+		if not mute_for_interior and (_is_controlled or eng_load > 0.05):
 			if not _engine_player.playing:
 				_engine_player.play()
 			_engine_player.pitch_scale = lerpf(0.76, 1.48, eng_load)
@@ -2392,12 +3449,25 @@ func _update_cameras(_dt: float) -> void:
 
 
 # ==============================================================================
-# WALKABLE EXTERIOR DECKS (USING HQ179MODELBUILDER WALK_ZONES & STAIRS)
+# WALKABLE EXTERIOR DECKS & 360-DEG GLASS BRIDGE (ZERO-ALLOC WALL-SLIDING)
 # ==============================================================================
 
+func _sync_player_onboard_transform() -> void:
+	if _player_ref == null or not is_instance_valid(_player_ref):
+		return
+	var local_ref: Vector3 = _walk_local_pos if _cam_mode == CamMode.DECK_WALK else BRIDGE_RETURN_LOCAL
+	var world_ref: Vector3 = _hull_root.to_global(local_ref) if _hull_root != null else to_global(local_ref)
+	_player_ref.global_position = world_ref
+	if _player_ref is CharacterBody3D:
+		(_player_ref as CharacterBody3D).velocity = Vector3.ZERO
+
+
 func _step_deck_walk(dt: float) -> void:
-	var in_x: float = 0.0
-	var in_z: float = 0.0
+	if _is_input_blocked():
+		_touch_move = Vector2.ZERO
+		return
+	var in_x: float = _touch_move.x
+	var in_z: float = _touch_move.y
 	if Input.is_key_pressed(KEY_W) or Input.is_key_pressed(KEY_UP):
 		in_z -= 1.0
 	if Input.is_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN):
@@ -2406,42 +3476,96 @@ func _step_deck_walk(dt: float) -> void:
 		in_x -= 1.0
 	if Input.is_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT):
 		in_x += 1.0
-	if absf(in_x) < 0.01 and absf(in_z) < 0.01:
-		return
 
-	var move_dir := Vector3(in_x, 0.0, in_z).normalized()
-	var rotated: Vector3 = Basis(Vector3.UP, _walk_look_yaw) * move_dir
-	var spd: float = 5.4 if Input.is_key_pressed(KEY_SHIFT) else 3.4
-	var cand := _walk_local_pos + rotated * spd * dt
-	var floor_y: float = _sample_walkable_deck_y(cand.x, cand.z, _walk_local_pos.y)
-	if is_finite(floor_y):
-		_walk_local_pos = Vector3(cand.x, floor_y, cand.z)
-		_walk_step_timer -= dt
-		if _walk_step_timer <= 0.0:
-			_walk_step_timer = 0.42
-			if AudioManager != null and AudioManager.has_method("play_footstep"):
-				AudioManager.play_footstep("concrete")
+	var input_len_sq: float = in_x * in_x + in_z * in_z
+	if input_len_sq > 0.0004:
+		var mag: float = minf(1.0, sqrt(input_len_sq))
+		var move_dir := Vector3(in_x, 0.0, in_z).normalized()
+		var rotated: Vector3 = Basis(Vector3.UP, _walk_look_yaw) * move_dir
+		var sprinting: bool = Input.is_key_pressed(KEY_SHIFT) or (_touch_move.length_squared() > 0.81)
+		var spd: float = (5.4 if sprinting else 3.5) * mag
+		var step_v: Vector3 = rotated * spd * dt
+
+		# 3-step smooth wall-sliding (full diagonal -> X-only -> Z-only) matching CSB 8002 polish!
+		var moved: bool = false
+		var cand_x: float = _walk_local_pos.x + step_v.x
+		var cand_z: float = _walk_local_pos.z + step_v.z
+		var floor_y: float = _sample_walkable_deck_y(cand_x, cand_z, _walk_local_pos.y)
+		if is_finite(floor_y):
+			_walk_local_pos.x = cand_x
+			_walk_local_pos.z = cand_z
+			_walk_local_pos.y = lerpf(_walk_local_pos.y, floor_y, minf(1.0, 16.0 * dt))
+			moved = true
+		else:
+			var fy_x: float = _sample_walkable_deck_y(cand_x, _walk_local_pos.z, _walk_local_pos.y)
+			if is_finite(fy_x):
+				_walk_local_pos.x = cand_x
+				_walk_local_pos.y = lerpf(_walk_local_pos.y, fy_x, minf(1.0, 16.0 * dt))
+				moved = true
+			else:
+				var fy_z: float = _sample_walkable_deck_y(_walk_local_pos.x, cand_z, _walk_local_pos.y)
+				if is_finite(fy_z):
+					_walk_local_pos.z = cand_z
+					_walk_local_pos.y = lerpf(_walk_local_pos.y, fy_z, minf(1.0, 16.0 * dt))
+					moved = true
+
+		if moved:
+			_walk_step_timer -= dt * (1.28 if sprinting else 1.0)
+			if _walk_step_timer <= 0.0:
+				_walk_step_timer = 0.42
+				if AudioManager != null and AudioManager.has_method("play_footstep"):
+					AudioManager.play_footstep("concrete")
+
+	_scan_deck_walk_interact_prompts()
+
+
+func _is_blocked_on_deck(lx: float, lz: float, cur_y: float) -> bool:
+	for i: int in range(_walk_blockers.size()):
+		var b: Dictionary = _walk_blockers[i]
+		if cur_y < float(b["min_y"]) or cur_y > float(b["max_y"]):
+			continue
+		if String(b["type"]) == "circle":
+			var dx: float = lx - float(b["x"])
+			var dz: float = lz - float(b["z"])
+			var rr: float = float(b["r"])
+			if dx * dx + dz * dz < rr * rr:
+				return true
+		else:
+			if lx >= float(b["min_x"]) and lx <= float(b["max_x"]) and lz >= float(b["min_z"]) and lz <= float(b["max_z"]):
+				return true
+	return false
 
 
 func _sample_walkable_deck_y(lx: float, lz: float, cur_y: float) -> float:
-	var best_y: float = INF
-	var best_dy: float = 2.6
-	for st: Dictionary in _stairs:
+	if _is_blocked_on_deck(lx, lz, cur_y):
+		return INF
+
+	# 1. Prioritize exterior staircases when near stair elevation (dy < 1.05m -> smooth climb & descent!)
+	var best_stair_y: float = INF
+	var best_stair_dy: float = 1.05
+	for i: int in range(_stairs.size()):
+		var st: Dictionary = _stairs[i]
 		var x0: float = float(st["min_x"])
 		var x1: float = float(st["max_x"])
 		var za: float = float(st["z_a"])
 		var zb: float = float(st["z_b"])
-		var z_lo: float = minf(za, zb) - 0.35
-		var z_hi: float = maxf(za, zb) + 0.35
+		var z_lo: float = minf(za, zb) - 0.38
+		var z_hi: float = maxf(za, zb) + 0.38
 		if lx >= x0 and lx <= x1 and lz >= z_lo and lz <= z_hi:
 			var t: float = clampf((lz - za) / (zb - za), 0.0, 1.0) if absf(zb - za) > 0.01 else 0.0
 			var sy: float = lerpf(float(st["y_a"]), float(st["y_b"]), t)
 			var dy: float = absf(sy - cur_y)
-			if dy < best_dy:
-				best_dy = dy
-				best_y = sy
+			if dy < best_stair_dy:
+				best_stair_dy = dy
+				best_stair_y = sy
+	if is_finite(best_stair_y):
+		return best_stair_y
 
-	for wz: Dictionary in _walk_zones:
+	# 2. Flat & tapered exterior deck / bridge zones
+	var best_y: float = INF
+	var best_dy: float = 1.35
+	for i: int in range(_walk_zones.size()):
+		var wz: Dictionary = _walk_zones[i]
 		if wz.has("x_half_z_min"):
 			var z0: float = float(wz["min_z"])
 			var z1: float = float(wz["max_z"])
@@ -2461,24 +3585,61 @@ func _sample_walkable_deck_y(lx: float, lz: float, cur_y: float) -> float:
 				if dy < best_dy:
 					best_dy = dy
 					best_y = fy
+
+	# 3. Open Aft Hangar Apron (walkable whenever Ka-27PL hangar rolling door is open!)
+	if _hangar_open_curr > 0.65 and absf(lx) <= 3.45 and lz >= 35.00 and lz <= 47.60:
+		var hdy: float = absf(5.40 - cur_y)
+		if hdy < best_dy:
+			best_dy = hdy
+			best_y = 5.40
+
 	return best_y
 
 
+func _scan_deck_walk_interact_prompts() -> void:
+	var best_id: String = ""
+	var best_prompt: String = ""
+	var best_d2: float = 1e9
+	for i: int in range(_interact_list.size()):
+		var it: Dictionary = _interact_list[i]
+		var ip: Vector3 = it["pos"] as Vector3
+		if absf(_walk_local_pos.y - ip.y) > float(it["y_tol"]):
+			continue
+		var dx: float = _walk_local_pos.x - ip.x
+		var dz: float = _walk_local_pos.z - ip.z
+		var d2: float = dx * dx + dz * dz
+		var rad: float = float(it["rad"])
+		if d2 <= rad * rad and d2 < best_d2:
+			best_d2 = d2
+			best_id = String(it["id"])
+			best_prompt = String(it["prompt"])
+	_active_deck_action = best_id
+	_active_deck_prompt = best_prompt
+
+
+func trigger_deck_walk_interact() -> bool:
+	if not _is_controlled or _suspended_for_interior or _cam_mode != CamMode.DECK_WALK:
+		return false
+	var cur_frame: int = Engine.get_process_frames()
+	if cur_frame == _last_deck_interact_frame:
+		return false
+	_scan_deck_walk_interact_prompts()
+	if _active_deck_action.is_empty():
+		return false
+	_last_deck_interact_frame = cur_frame
+	_handle_deck_walk_interact()
+	return true
+
+
 func _handle_deck_walk_interact() -> void:
-	var best_key: String = ""
-	var best_d: float = 4.2
-	for k: String in _interact_points.keys():
-		var v: Variant = _interact_points[k]
-		if v is Vector3:
-			var d: float = _walk_local_pos.distance_to(v as Vector3)
-			if d < best_d:
-				best_d = d
-				best_key = k
-	match best_key:
-		"interior_hatch":
+	if _active_deck_action.is_empty():
+		_scan_deck_walk_interact_prompts()
+	match _active_deck_action:
+		"interior_hatch_bridge", "interior_hatch_deck", "interior_hatch":
 			request_enter_interior()
 		"helm":
 			set_camera_mode(CamMode.BRIDGE_FPP)
+			announcement_requested.emit("[HQ-179] Đã nhận quyền cầm lái tại Buồng Lái Kỳ Hạm HQ-179.")
 		"bow_gun":
 			fire_130mm_gun()
 		"vls_deck":

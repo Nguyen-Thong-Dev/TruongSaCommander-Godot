@@ -1,11 +1,11 @@
 extends Node
 
 ## Wave 3 Interior Streaming & Isolation Manager (Autoload: InteriorManager)
-## Manages all 28 walkable building interiors on Dao Truong Sa Lon & SSN-189 Bach Dang:
+## Manages all 29 walkable building & vessel interiors on Dao Truong Sa Lon, SSN-189 & HQ-179:
 ## - Smooth 0.25s fade-out -> interior swap -> 0.25s fade-in via CanvasLayer (layer = 95)
 ## - Standard isolation for rooms #2..20, #22 (`uav_barracks`), #26 (`air_terminal`), #27 (`aewc_bunker`) & #28 (`lighthouse_tower`): hides exterior world, DirectionalLight3D & outdoor WorldEnvironment
-## - Visual Layer 1/2 Live-Feed Isolation for #21 (`uav_ops`), #1 (`commander_home`), `bastion_ops`, `s400_ops_nw` & `s400_ops_ne`:
-##   keeps real island, ocean, sky, launchers & missiles alive on Layer 1 for live SubViewport feeds & observation cameras
+## - Visual Layer 1/2 Live-Feed Isolation for #21 (`uav_ops`), #1 (`commander_home`), `bastion_ops`, `s400_ops_nw`, `s400_ops_ne` & #29 (`hq179_interior`):
+##   keeps real island, ocean, sky, moving HQ-179, launchers & missiles alive on Layer 1 for live SubViewport feeds & observation cameras
 ##   while rendering the interior room, Player Avatar & staged NPCs strictly on Layer 2!
 ## - Instant non-tweened mode (`immediate = true`) for automated headless verification
 ## - Clean Wave 4 NPC activity-slot hook (`sync_npcs_for_building`)
@@ -18,7 +18,7 @@ const FADE_DURATION: float = 0.25
 const INTERIOR_STAGE_POS := Vector3(0.0, -180.0, 0.0)
 const DOOR_INTERACT_RADIUS: float = 3.4
 
-## Scene registry mapping all 28 building_ids to their packed interior scenes
+## Scene registry mapping all 29 building_ids to their packed interior scenes
 const BUILDING_SCENES: Dictionary = {
 	"commander_home": "res://scenes/interiors/CommanderHomeInterior.tscn",
 	"commander_office": "res://scenes/interiors/CommanderOfficeInterior.tscn",
@@ -48,6 +48,7 @@ const BUILDING_SCENES: Dictionary = {
 	"air_terminal": "res://scenes/interiors/AirTerminalInterior.tscn",
 	"aewc_bunker": "res://scenes/interiors/AEWCBunkerInterior.tscn",
 	"lighthouse_tower": "res://scenes/interiors/LighthouseInterior.tscn",
+	"hq179_interior": "res://scenes/interiors/HQ179Interior.tscn",
 }
 
 ## Verified 28 Exterior Door Catalog - every door & return coordinate clears wall colliders >= 1.0m
@@ -860,6 +861,8 @@ func _mount_room(building_id: String) -> bool:
 	InteriorVisualUtils.sync_atmosphere()
 	if room.has_method("get_building_name"):
 		current_building_name = str(room.call("get_building_name"))
+	elif building_id == "hq179_interior":
+		current_building_name = "Kỳ Hạm HQ-179 Đinh Tiên Hoàng (Nội Thất 4 Khoang)"
 	else:
 		var door := get_door_by_id(building_id)
 		current_building_name = str(door.get("name", building_id))
@@ -889,6 +892,7 @@ func _is_live_ops_room(building_id: String) -> bool:
 		or building_id == "bastion_ops"
 		or building_id == "s400_ops_nw"
 		or building_id == "s400_ops_ne"
+		or building_id == "hq179_interior"
 	)
 
 

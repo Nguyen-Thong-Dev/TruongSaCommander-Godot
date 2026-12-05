@@ -105,7 +105,8 @@ var _csb_rhib_cano: CSBRhibCano = null
 var _hq179: HQ179Vessel = null
 var _hq179_boat: HQ179Boat = null
 var _hq179_hud: HQ179HUD = null
-var _last_hq179_interior_toast_frame: int = -1
+var _last_hq179_interior_req_frame: int = -1
+var _hq179_interior_return_to_vehicle: bool = false
 var _missile_sim: MissileDefenseSimulator = null
 var _defense_hud: DefenseFireControlHUD = null
 var _defense_live_cam_active: bool = false
@@ -126,6 +127,7 @@ var _observer_entered_from_interior: bool = false
 var _observer_saved_vehicle: Node = null
 var _observer_saved_prev_cam: Camera3D = null
 var _observer_saved_csb_walk: bool = false
+var _observer_saved_hq179_walk: bool = false
 var _observer_saved_chauffeur: bool = false
 var _observer_hud_layer: CanvasLayer = null
 var _observer_safe_root: Control = null
@@ -294,6 +296,8 @@ func _exit_tree() -> void:
 			_tablet.play_cinematic_intro_requested.disconnect(_on_tablet_play_cinematic_intro)
 	_cinematic_director = null
 	_cinematic_overlay = null
+	_close_hq179_cic_live_cam_if_active()
+	_hq179_interior_return_to_vehicle = false
 	_exit_aircraft_observer_mode(true)
 	if GameState != null:
 		GameState.aircraft_observer_open = false
@@ -360,6 +364,8 @@ func _exit_tree() -> void:
 			_hq179.announcement_requested.disconnect(_hud.show_toast)
 		if _hq179.enter_interior_requested.is_connected(_on_hq179_enter_interior_requested):
 			_hq179.enter_interior_requested.disconnect(_on_hq179_enter_interior_requested)
+		if _hq179.has_signal("walk_mode_changed") and _hq179.walk_mode_changed.is_connected(_on_hq179_walk_mode_changed):
+			_hq179.walk_mode_changed.disconnect(_on_hq179_walk_mode_changed)
 		if _hq179.has_signal("disembark_requested") and _hq179.is_connected("disembark_requested", _exit_active_vehicle):
 			_hq179.disconnect("disembark_requested", _exit_active_vehicle)
 		if _hq179.has_signal("gps_pin_needed") and _hq179.is_connected("gps_pin_needed", _on_marine_gps_pin_needed):
@@ -687,6 +693,8 @@ func _stop_any_active_minigame() -> void:
 
 
 func _prepare_for_minigame() -> void:
+	_close_hq179_cic_live_cam_if_active()
+	_hq179_interior_return_to_vehicle = false
 	_exit_aircraft_observer_mode(true)
 	exit_active_aerial_mode(true)
 	if _sit_chill != null and _sit_chill.is_sitting():
@@ -970,6 +978,7 @@ func start_cinematic_intro(source: String = "title") -> bool:
 				_defense_hud.close_hud()
 		if _defense_live_cam_active:
 			_on_defense_live_cam_exited()
+		_close_hq179_cic_live_cam_if_active()
 		if _commander_jeep != null and is_instance_valid(_commander_jeep) and _is_active_vehicle_in_chauffeur_mode():
 			_commander_jeep.cancel_orderly()
 		_cinematic_saved_tablet_open = (_tablet != null and _tablet.is_tablet_open())
@@ -1130,14 +1139,20 @@ func _return_to_main_menu() -> void:
 		_commander_jeep.cancel_orderly()
 	if _sit_chill != null and _sit_chill.is_sitting():
 		_sit_chill.stand_up(true)
+	_close_hq179_cic_live_cam_if_active()
+	_hq179_interior_return_to_vehicle = false
 	if InteriorManager.is_inside_interior:
 		InteriorManager.suppress_next_exit_autosave = true
 		await InteriorManager.exit_to_island(true)
 		InteriorManager.suppress_next_exit_autosave = false
 	if _ssn189 != null and is_instance_valid(_ssn189):
 		_ssn189.clear_interior_walk_and_throttle()
+	if _hq179 != null and is_instance_valid(_hq179) and _hq179.has_method("clear_interior_suspend"):
+		_hq179.clear_interior_suspend()
 	if _active_vehicle != null:
 		_exit_active_vehicle(true)
+	if _hq179_hud != null and is_instance_valid(_hq179_hud):
+		_hq179_hud.hide_hud()
 	_hud.close_npc_dialogue()
 	_hud.close_modal()
 	if _hud.is_photo_mode_open():
@@ -1471,6 +1486,11 @@ func _is_kilo636_at_pier_for_boarding() -> bool:
 
 
 func _on_interior_exited(_building_id: String) -> void:
+	_close_hq179_cic_live_cam_if_active()
+	if _building_id == "hq179_interior":
+		_hq179_interior_return_to_vehicle = false
+		if _active_vehicle != _hq179 and _hq179 != null and is_instance_valid(_hq179) and _hq179.has_method("clear_interior_suspend"):
+			_hq179.clear_interior_suspend()
 	if GameState.cinematic_playing:
 		_sync_atmosphere(true)
 		_update_rain_particles()
@@ -1516,8 +1536,9 @@ func _on_interior_exited(_building_id: String) -> void:
 		else:
 			_door_markers_mm.visible = false
 	if not skip_exit_side_effects:
-		_scan_timer = PROXIMITY_SCAN_INTERVAL
-		_scan_nearby_interactables()
+		if _active_vehicle == null:
+			_scan_timer = PROXIMITY_SCAN_INTERVAL
+			_scan_nearby_interactables()
 		if SaveManager != null:
 			SaveManager.auto_save("interior_exit")
 
@@ -1553,6 +1574,12 @@ func _input(event: InputEvent) -> void:
 
 
 func _unhandled_key_input(event: InputEvent) -> void:
+	if _is_hq179_cic_live_cam_active() and not GameState.title_screen_open and not GameState.tablet_open:
+		if event is InputEventKey and event.pressed and not event.echo:
+			if event.keycode == KEY_ESCAPE:
+				_close_hq179_cic_live_cam_if_active()
+				get_viewport().set_input_as_handled()
+		return
 	if _aircraft_observer_active and not GameState.title_screen_open and not GameState.tablet_open and not GameState.modal_open:
 		if event is InputEventKey and event.pressed and not event.echo:
 			if event.keycode == KEY_V:
@@ -1819,6 +1846,8 @@ func _connect_ui_and_player() -> void:
 	if _hq179 != null and is_instance_valid(_hq179):
 		if not _hq179.enter_interior_requested.is_connected(_on_hq179_enter_interior_requested):
 			_hq179.enter_interior_requested.connect(_on_hq179_enter_interior_requested)
+		if _hq179.has_signal("walk_mode_changed") and not _hq179.walk_mode_changed.is_connected(_on_hq179_walk_mode_changed):
+			_hq179.walk_mode_changed.connect(_on_hq179_walk_mode_changed)
 		if _hq179.has_signal("disembark_requested") and not _hq179.is_connected("disembark_requested", _exit_active_vehicle):
 			_hq179.connect("disembark_requested", _exit_active_vehicle)
 		if _hq179.has_signal("gps_pin_needed") and not _hq179.is_connected("gps_pin_needed", _on_marine_gps_pin_needed):
@@ -1866,6 +1895,10 @@ func _connect_ui_and_player() -> void:
 		_hud.register_sibling_hud(_csb8002_hud)
 		if _hq179_hud != null:
 			_hud.register_sibling_hud(_hq179_hud)
+		if _hq179 != null and is_instance_valid(_hq179) and _hq179.has_method("get_deck_walk_prompt_layer"):
+			var hq_prompt_layer: CanvasLayer = _hq179.call("get_deck_walk_prompt_layer") as CanvasLayer
+			if hq_prompt_layer != null:
+				_hud.register_sibling_hud(hq_prompt_layer)
 		if _uav_hud != null:
 			_hud.register_sibling_hud(_uav_hud)
 		if _defense_hud != null:
@@ -2050,6 +2083,7 @@ func _open_tablet_tab(tab_idx: int) -> void:
 		return
 	if _aircraft_observer_active:
 		_exit_aircraft_observer_mode(true)
+	_close_hq179_cic_live_cam_if_active()
 	if _hud.is_photo_mode_open():
 		_hud.close_photo_mode()
 	_hud.close_npc_dialogue()
@@ -2166,10 +2200,14 @@ func _on_fast_travel_requested(world_pos: Vector3, yaw_rad: float, label: String
 		_commander_jeep.cancel_orderly()
 	if _sit_chill != null and _sit_chill.is_sitting():
 		_sit_chill.stand_up(true)
+	_close_hq179_cic_live_cam_if_active()
+	_hq179_interior_return_to_vehicle = false
 	if InteriorManager.is_inside_interior:
 		await InteriorManager.exit_to_island(true)
 	if _ssn189 != null and is_instance_valid(_ssn189):
 		_ssn189.clear_interior_walk_and_throttle()
+	if _hq179 != null and is_instance_valid(_hq179) and _hq179.has_method("clear_interior_suspend"):
+		_hq179.clear_interior_suspend()
 	if _active_vehicle != null:
 		_exit_active_vehicle(true)
 	_player.teleport_to(world_pos, yaw_rad)
@@ -2197,8 +2235,16 @@ func _on_load_requested() -> void:
 	exit_active_aerial_mode(true)
 	if _sit_chill != null and _sit_chill.is_sitting():
 		_sit_chill.stand_up(true)
+	_close_hq179_cic_live_cam_if_active()
+	_hq179_interior_return_to_vehicle = false
+	if InteriorManager.is_inside_interior:
+		InteriorManager.suppress_next_exit_autosave = true
+		await InteriorManager.exit_to_island(true)
+		InteriorManager.suppress_next_exit_autosave = false
 	if _ssn189 != null and is_instance_valid(_ssn189):
 		_ssn189.clear_interior_walk_and_throttle()
+	if _hq179 != null and is_instance_valid(_hq179) and _hq179.has_method("clear_interior_suspend"):
+		_hq179.clear_interior_suspend()
 	if _active_vehicle != null:
 		_exit_active_vehicle(true)
 	var ok := SaveManager.load_game() if SaveManager != null else not GameState.load_game_state().is_empty()
@@ -2374,6 +2420,14 @@ func _scan_nearby_interactables() -> void:
 			_last_chauffeur_prompt_visible = false
 			_hud.set_chauffeur_board_prompt("", false)
 		_player.suppress_weather_hotkey_g = false
+
+		if _is_hq179_cic_live_cam_active():
+			if _last_prompt_visible:
+				_last_prompt_visible = false
+				_last_prompt_text = ""
+				GameState.has_interact_prompt = false
+				_hud.set_interact_prompt("", false)
+			return
 
 		var best_item: Dictionary = {}
 		var best_d2: float = INF
@@ -2719,7 +2773,7 @@ func _scan_nearby_interactables() -> void:
 
 
 func _handle_interact() -> void:
-	if GameState.is_gameplay_input_blocked() or is_any_minigame_active() or not _active_aerial_mode.is_empty() or _defense_live_cam_active or _aircraft_observer_active or (_title_screen != null and _title_screen.is_open) or InteriorManager.is_transitioning or _hud.is_ui_blocking_input():
+	if GameState.is_gameplay_input_blocked() or is_any_minigame_active() or not _active_aerial_mode.is_empty() or _defense_live_cam_active or _aircraft_observer_active or _is_hq179_cic_live_cam_active() or (_title_screen != null and _title_screen.is_open) or InteriorManager.is_transitioning or _hud.is_ui_blocking_input():
 		return
 
 	if _sit_chill != null and _sit_chill.is_sitting():
@@ -2735,6 +2789,8 @@ func _handle_interact() -> void:
 				_hud.show_toast("[HẠM ĐỘI] Lại gần Buồng Lái, Bàn Trực Thăng hoặc Cầu Lên Tàu để nhấn [E], hoặc bấm [C] / Rời Tàu.", 3.2)
 			return
 		if _active_vehicle == _hq179 and _hq179 != null and is_instance_valid(_hq179) and _hq179.is_deck_walking():
+			if not _hq179.trigger_deck_walk_interact():
+				_hud.show_toast("[HQ-179] Lại gần Đài Chỉ Huy, Cửa Hầm Nội Thất, Pháo 130mm, Hầm VLS hoặc Sân Đáp để nhấn [E], hoặc bấm [C] / Rời Tàu.", 3.4)
 			return
 		_exit_active_vehicle()
 		return
@@ -2886,6 +2942,12 @@ func _process_room_interact_result(res: Dictionary, action_id: String = "") -> v
 	if room_action == "pilot_uav_01":
 		_enter_uav01_pilot_mode(res)
 		return
+	if room_action == "exit_hq179_interior":
+		var exit_toast: String = str(res.get("toast", ""))
+		if not exit_toast.is_empty() and _hud != null:
+			_hud.show_toast(exit_toast, 3.8)
+		_exit_hq179_interior(str(res.get("return_spot", "bridge")))
+		return
 
 	var stamina_delta: float = float(res.get("stamina_delta", 0.0))
 	var cooked_caught: bool = bool(res.get("cooked_caught_fish", false))
@@ -2962,6 +3024,9 @@ func _process_room_interact_result(res: Dictionary, action_id: String = "") -> v
 
 	var portal_target: String = str(res.get("portal_target", ""))
 	if portal_target == "exit_to_island":
+		if InteriorManager.current_building_id == "hq179_interior":
+			_exit_hq179_interior(str(res.get("return_spot", "bridge")))
+			return
 		InteriorManager.exit_to_island()
 		return
 	elif portal_target == "pilot_kilo_636":
@@ -3029,7 +3094,7 @@ func _enter_vehicle(vehicle: Node, csb_board_mode: String = "") -> void:
 			_csb8002_hud.show_for_vessel(_csb8002)
 		_sync_csb8002_rhib_hud_state()
 	elif _active_vehicle == _hq179:
-		_hud.set_hud_mode("submarine")
+		_hud.set_hud_mode("onboard_walk" if _hq179.is_deck_walking() else "submarine")
 		_vehicle_hud.hide_hud()
 		_sub_hud.hide_hud()
 		if _csb8002_hud != null:
@@ -3088,6 +3153,8 @@ func _command_direct_kilo636() -> void:
 	exit_active_aerial_mode(true)
 	if _sit_chill != null and _sit_chill.is_sitting():
 		_sit_chill.stand_up(true)
+	_close_hq179_cic_live_cam_if_active()
+	_hq179_interior_return_to_vehicle = false
 	if InteriorManager.is_inside_interior:
 		if InteriorManager.current_building_id == "submarine_interior":
 			await _return_to_kilo636_exterior(true)
@@ -4178,6 +4245,7 @@ func _enter_aircraft_observer_mode(aircraft_id: String) -> bool:
 			_defense_hud.close_hud()
 	if _defense_live_cam_active:
 		_on_defense_live_cam_exited()
+	_close_hq179_cic_live_cam_if_active()
 	if _sit_chill != null and _sit_chill.is_sitting():
 		_sit_chill.stand_up(true)
 	if _hud != null:
@@ -4205,6 +4273,7 @@ func _enter_aircraft_observer_mode(aircraft_id: String) -> bool:
 	_observer_saved_vehicle = _active_vehicle
 	_observer_saved_prev_cam = get_viewport().get_camera_3d()
 	_observer_saved_csb_walk = (_active_vehicle == _csb8002 and _csb8002 != null and is_instance_valid(_csb8002) and _csb8002.is_walking_onboard())
+	_observer_saved_hq179_walk = (_active_vehicle == _hq179 and _hq179 != null and is_instance_valid(_hq179) and _hq179.is_deck_walking())
 	_observer_saved_chauffeur = _is_active_vehicle_in_chauffeur_mode()
 
 	if _observer_entered_from_interior:
@@ -4286,11 +4355,13 @@ func _exit_aircraft_observer_mode(silent: bool = false) -> void:
 	var saved_veh := _observer_saved_vehicle
 	var saved_cam := _observer_saved_prev_cam
 	var saved_csb_walk := _observer_saved_csb_walk
+	var saved_hq179_walk := _observer_saved_hq179_walk
 	var saved_chauf := _observer_saved_chauffeur
 	_observer_entered_from_interior = false
 	_observer_saved_vehicle = null
 	_observer_saved_prev_cam = null
 	_observer_saved_csb_walk = false
+	_observer_saved_hq179_walk = false
 	_observer_saved_chauffeur = false
 	_observer_aircraft = null
 	_observer_aircraft_id = ""
@@ -4329,7 +4400,7 @@ func _exit_aircraft_observer_mode(silent: bool = false) -> void:
 				_csb8002_hud.visible = true
 		elif _active_vehicle == _hq179:
 			if _hud != null:
-				_hud.set_hud_mode("submarine")
+				_hud.set_hud_mode("onboard_walk" if saved_hq179_walk else "submarine")
 			if _hq179_hud != null:
 				_hq179_hud.visible = true
 		elif saved_chauf:
@@ -4493,7 +4564,7 @@ func get_active_aerial_mode() -> String:
 
 
 func _on_hud_move_changed(move_vec: Vector2) -> void:
-	if is_any_minigame_active() or not _active_aerial_mode.is_empty() or _defense_live_cam_active or _aircraft_observer_active:
+	if is_any_minigame_active() or not _active_aerial_mode.is_empty() or _defense_live_cam_active or _aircraft_observer_active or _is_hq179_cic_live_cam_active():
 		_touch_move_cache = Vector2.ZERO
 		return
 	_touch_move_cache = move_vec
@@ -4507,7 +4578,7 @@ func _on_hud_move_changed(move_vec: Vector2) -> void:
 
 
 func _on_hud_look_dragged(delta_px: Vector2) -> void:
-	if is_any_minigame_active() or not _active_aerial_mode.is_empty() or _defense_live_cam_active or _aircraft_observer_active:
+	if is_any_minigame_active() or not _active_aerial_mode.is_empty() or _defense_live_cam_active or _aircraft_observer_active or _is_hq179_cic_live_cam_active():
 		return
 	if _sit_chill != null and _sit_chill.is_sitting():
 		_sit_chill.apply_orbit_drag(delta_px)
@@ -4520,7 +4591,7 @@ func _on_hud_look_dragged(delta_px: Vector2) -> void:
 
 
 func _on_hud_jump_pressed() -> void:
-	if is_any_minigame_active() or not _active_aerial_mode.is_empty() or _defense_live_cam_active or _aircraft_observer_active:
+	if is_any_minigame_active() or not _active_aerial_mode.is_empty() or _defense_live_cam_active or _aircraft_observer_active or _is_hq179_cic_live_cam_active():
 		return
 	if _sit_chill != null and _sit_chill.is_sitting():
 		_sit_chill.stand_up()
@@ -4530,7 +4601,7 @@ func _on_hud_jump_pressed() -> void:
 
 
 func _on_toggle_camera() -> void:
-	if is_any_minigame_active() or not _active_aerial_mode.is_empty() or _defense_live_cam_active or _aircraft_observer_active:
+	if is_any_minigame_active() or not _active_aerial_mode.is_empty() or _defense_live_cam_active or _aircraft_observer_active or _is_hq179_cic_live_cam_active():
 		return
 	if _sit_chill != null and _sit_chill.is_sitting():
 		return
@@ -4549,6 +4620,13 @@ func _on_toggle_camera() -> void:
 
 func _on_csb8002_walk_mode_changed(walking: bool) -> void:
 	if _active_vehicle != _csb8002 or _hud == null or not _active_aerial_mode.is_empty():
+		return
+	_touch_move_cache = Vector2.ZERO
+	_hud.set_hud_mode("onboard_walk" if walking else "submarine")
+
+
+func _on_hq179_walk_mode_changed(walking: bool) -> void:
+	if _active_vehicle != _hq179 or _hud == null or not _active_aerial_mode.is_empty() or _aircraft_observer_active:
 		return
 	_touch_move_cache = Vector2.ZERO
 	_hud.set_hud_mode("onboard_walk" if walking else "submarine")
@@ -4600,13 +4678,139 @@ func _on_chauffeur_hoist_pressed() -> void:
 		_handle_hq179_boat_hoist(true)
 
 
+func _is_hq179_cic_live_cam_active() -> bool:
+	if InteriorManager == null or not InteriorManager.is_inside_interior:
+		return false
+	var room := InteriorManager.current_room
+	if room != null and is_instance_valid(room) and room.has_method("is_cic_live_cam_active"):
+		return bool(room.call("is_cic_live_cam_active"))
+	return false
+
+
+func _close_hq179_cic_live_cam_if_active() -> void:
+	if InteriorManager == null or not InteriorManager.is_inside_interior:
+		return
+	var room := InteriorManager.current_room
+	if room != null and is_instance_valid(room) and room.has_method("is_cic_live_cam_active") and bool(room.call("is_cic_live_cam_active")):
+		if room.has_method("exit_cic_live_cam"):
+			room.call("exit_cic_live_cam")
+		_far_island_culled = false
+		_last_prompt_visible = false
+		_last_prompt_text = ""
+		if is_inside_tree():
+			_sync_atmosphere(true)
+			_update_rain_particles()
+
+
 func _on_hq179_enter_interior_requested() -> void:
 	var cur_frame := Engine.get_process_frames()
-	if cur_frame == _last_hq179_interior_toast_frame:
+	if cur_frame == _last_hq179_interior_req_frame:
 		return
-	_last_hq179_interior_toast_frame = cur_frame
+	_last_hq179_interior_req_frame = cur_frame
+	_enter_hq179_interior()
+
+
+func _enter_hq179_interior(immediate: bool = false) -> void:
+	if _hq179 == null or not is_instance_valid(_hq179):
+		return
+	if InteriorManager.is_transitioning or InteriorManager.is_inside_interior:
+		return
+	if GameState.title_screen_open or GameState.cinematic_playing or GameState.photo_mode_open or is_any_minigame_active():
+		return
+	if not _active_aerial_mode.is_empty() or _aircraft_observer_active or _defense_live_cam_active:
+		return
 	if _hud != null:
-		_hud.show_toast("[HQ-179] Nội thất 3 khoang Kỳ Hạm sẽ mở ở Đợt 5 (v7.3.0) — hiện đã hỗ trợ đi dạo toàn boong & Đài Chỉ Huy!", 5.2)
+		if _hud.is_photo_mode_open():
+			_hud.close_photo_mode()
+		_hud.close_npc_dialogue()
+		_hud.close_modal()
+	var fallback_pos: Vector3 = _hq179.get_interior_return_world_pos("bridge")
+	var on_black := func() -> void:
+		_touch_move_cache = Vector2.ZERO
+		_hq179_interior_return_to_vehicle = true
+		_hq179.suspend_control_for_interior()
+		_active_vehicle = null
+		if _hq179_hud != null:
+			_hq179_hud.hide_hud()
+		if _vehicle_hud != null:
+			_vehicle_hud.hide_hud()
+		if _sub_hud != null:
+			_sub_hud.hide_hud()
+		if _csb8002_hud != null:
+			_csb8002_hud.hide_hud()
+		if _player != null and is_instance_valid(_player):
+			_player.suppress_weather_hotkey_g = false
+			_player.set_player_active(true)
+		if _hud != null:
+			_hud.set_hud_mode("foot")
+	var ok := await InteriorManager.enter_building_with_swap(
+		"hq179_interior",
+		on_black,
+		fallback_pos,
+		immediate
+	)
+	if not ok:
+		_hq179_interior_return_to_vehicle = false
+		return
+	if _hud != null:
+		_hud.show_toast("[HQ-179] Đã xuống 4 khoang nội thất Kỳ Hạm HQ-179 (CIC · Hầm VLS · Phòng Máy · Phòng Nghỉ)!", 4.6)
+
+
+func _exit_hq179_interior(return_spot: String = "bridge", immediate: bool = false) -> void:
+	if InteriorManager.is_transitioning or not InteriorManager.is_inside_interior or InteriorManager.current_building_id != "hq179_interior":
+		return
+	_close_hq179_cic_live_cam_if_active()
+	if _hud != null and _hud.is_photo_mode_open():
+		_hud.close_photo_mode()
+	if _hq179 == null or not is_instance_valid(_hq179):
+		_hq179_interior_return_to_vehicle = false
+		await InteriorManager.exit_to_island(immediate)
+		return
+	var spot_clean: String = "deck" if return_spot.to_lower() == "deck" else "bridge"
+	InteriorManager.saved_exterior_pos = _hq179.get_interior_return_world_pos(spot_clean)
+	var on_black := func() -> void:
+		_touch_move_cache = Vector2.ZERO
+		_hq179_interior_return_to_vehicle = false
+		InteriorManager.saved_exterior_pos = _hq179.get_interior_return_world_pos(spot_clean)
+		_active_vehicle = _hq179
+		_nearby_target = null
+		_nearby_npc = null
+		_nearby_door = {}
+		_nearby_life_spot = {}
+		_nearby_room_interactable = {}
+		_nearby_seat = {}
+		_last_prompt_visible = false
+		_last_prompt_text = ""
+		_last_chauffeur_prompt_visible = false
+		GameState.has_interact_prompt = false
+		if _hud != null:
+			_hud.set_interact_prompt("", false)
+			_hud.set_chauffeur_board_prompt("", false)
+			_hud.set_call_jeep_visible(false)
+		if _player != null and is_instance_valid(_player):
+			_player.suppress_weather_hotkey_g = false
+			_player.set_player_active(false)
+		_hq179.resume_control_from_interior(_player, spot_clean)
+		if _vehicle_hud != null:
+			_vehicle_hud.hide_hud()
+		if _sub_hud != null:
+			_sub_hud.hide_hud()
+		if _csb8002_hud != null:
+			_csb8002_hud.hide_hud()
+		if _hq179_hud != null:
+			_hq179_hud.show_for_vessel(_hq179)
+		if _hud != null:
+			_hud.set_hud_mode("onboard_walk")
+		_sync_atmosphere(true)
+		_update_rain_particles()
+		_apply_detail_cull_state()
+		_sync_far_island_detail_culling()
+	await InteriorManager.exit_to_vehicle_with_swap(on_black, immediate)
+	if _hud != null and not immediate:
+		if spot_clean == "deck":
+			_hud.show_toast("[HQ-179] Đã lên hành lang boong thượng tầng Kỳ Hạm HQ-179.", 3.6)
+		else:
+			_hud.show_toast("[HQ-179] Đã lên Đài Chỉ Huy Kính 360° Kỳ Hạm HQ-179.", 3.6)
 
 
 func _on_hq179_boat_chauffeur_arrived(_dest_name: String) -> void:
@@ -4776,6 +4980,8 @@ func _on_defense_toast_requested(msg: String) -> void:
 
 
 func _cleanup_v604_active_systems(reset_world_objects: bool = false) -> void:
+	_close_hq179_cic_live_cam_if_active()
+	_hq179_interior_return_to_vehicle = false
 	_exit_aircraft_observer_mode(true)
 	if _defense_hud != null and is_instance_valid(_defense_hud):
 		if _defense_hud.is_console_open() or _defense_hud.is_live_cam_open() or _defense_live_cam_active:
@@ -4816,6 +5022,8 @@ func _cleanup_v604_active_systems(reset_world_objects: bool = false) -> void:
 	if reset_world_objects and _hq179 != null and is_instance_valid(_hq179):
 		if _active_vehicle == _hq179:
 			_exit_active_vehicle(true)
+		if _hq179.has_method("clear_interior_suspend"):
+			_hq179.clear_interior_suspend()
 
 
 func get_csb_rhib_cano() -> CSBRhibCano:
