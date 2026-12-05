@@ -159,6 +159,9 @@ func register_fishing_town(node: Node) -> void:
 
 
 func _process(delta: float) -> void:
+	# Freeze daily auto-events & storm progression while the real-time AAA cinematic intro is playing
+	if GameState != null and GameState.cinematic_playing:
+		return
 	# Zero-allocation steady-state clock checks
 	if GameState != null:
 		# Play Morning Flag Ceremony Bugle automatically at 06:15 once per in-game day!

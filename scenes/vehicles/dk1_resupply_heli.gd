@@ -216,7 +216,7 @@ func _process(delta: float) -> void:
 
 
 func _check_automatic_daily_schedule() -> void:
-	if _game_state == null:
+	if _game_state == null or bool(_game_state.get("cinematic_playing")):
 		return
 	var tod: float = float(_game_state.get("time_of_day"))
 	var day: int = int(_game_state.get("day_count"))

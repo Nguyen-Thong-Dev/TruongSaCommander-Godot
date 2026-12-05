@@ -730,6 +730,8 @@ func _setup_cinematic_intro_system() -> void:
 		"c295_transport": _c295_transport,
 		"c295_aewc": _c295_aewc,
 		"airfield_uav": _airfield_uav,
+		"airfield_expansion": _airfield_expansion,
+		"aewc_bunker_exterior": _aewc_bunker_exterior,
 		"c4isr_network": _c4isr_network,
 		"missile_sim": _missile_sim,
 		"marine_base": _marine_base,
@@ -821,6 +823,19 @@ func start_cinematic_intro(source: String = "title") -> bool:
 		_door_markers_mm.visible = false
 
 	if source == "ingame_settings":
+		# Cleanly stand up from Sit & Chill and exit transient drone/console/chauffeur modes BEFORE snapshotting HUD state
+		# so mid-trailer interior swaps cannot bleed HUD through or softlock Sit & Chill on exit!
+		if _sit_chill != null and _sit_chill.is_sitting():
+			_sit_chill.stand_up(true)
+		if not _active_aerial_mode.is_empty():
+			exit_active_aerial_mode(true)
+		if _defense_hud != null and is_instance_valid(_defense_hud):
+			if _defense_hud.is_console_open() or _defense_hud.is_live_cam_open() or _defense_live_cam_active:
+				_defense_hud.close_hud()
+		if _defense_live_cam_active:
+			_on_defense_live_cam_exited()
+		if _commander_jeep != null and is_instance_valid(_commander_jeep) and _is_active_vehicle_in_chauffeur_mode():
+			_commander_jeep.cancel_orderly()
 		_cinematic_saved_tablet_open = (_tablet != null and _tablet.is_tablet_open())
 		if _tablet != null:
 			_tablet.visible = false
@@ -1244,6 +1259,9 @@ func _on_interior_entered(building_id: String, _room_node: Node3D, _slots: Array
 	_tablet_3d_culled = false
 	if _door_markers_mm != null and is_instance_valid(_door_markers_mm):
 		_door_markers_mm.visible = false
+	if GameState.cinematic_playing:
+		_update_rain_particles()
+		return
 	if _active_aerial_mode == "drone":
 		exit_active_aerial_mode(true)
 	if _commander_jeep != null and is_instance_valid(_commander_jeep):
@@ -1289,6 +1307,14 @@ func _is_kilo636_at_pier_for_boarding() -> bool:
 
 
 func _on_interior_exited(_building_id: String) -> void:
+	if GameState.cinematic_playing:
+		_sync_atmosphere(true)
+		_update_rain_particles()
+		_apply_detail_cull_state()
+		_sync_far_island_detail_culling()
+		if _door_markers_mm != null and is_instance_valid(_door_markers_mm):
+			_door_markers_mm.visible = false
+		return
 	var skip_exit_side_effects := InteriorManager.suppress_next_exit_autosave
 	if _defense_hud != null and is_instance_valid(_defense_hud):
 		if _defense_hud.is_console_open() or _defense_hud.is_live_cam_open() or _defense_live_cam_active:
@@ -1446,7 +1472,7 @@ func _process(delta: float) -> void:
 		if _scan_timer >= PROXIMITY_SCAN_INTERVAL:
 			_scan_timer = 0.0
 			_scan_nearby_interactables()
-	elif _active_vehicle != null:
+	elif not GameState.cinematic_playing and _active_vehicle != null:
 		# Keep player position & Chauffeur HUD telemetry live while Orderly / Coxswain drives Thủ Trưởng!
 		if _is_active_vehicle_in_chauffeur_mode():
 			if _player != null and is_instance_valid(_player) and _active_vehicle is Node3D:
@@ -2027,6 +2053,8 @@ func _on_hud_salute_pressed() -> void:
 
 
 func _on_combat_alert_changed(active: bool, source_name: String) -> void:
+	if GameState.cinematic_playing:
+		return
 	if _living_ai != null:
 		_living_ai.set_combat_alert_active(active)
 	if _airfield_expansion != null and is_instance_valid(_airfield_expansion):
@@ -2896,6 +2924,8 @@ func _on_sit_chill_started(seat_info: Dictionary) -> void:
 func _on_sit_chill_ended(_stand_pos: Vector3) -> void:
 	if _player != null:
 		_player.suppress_weather_hotkey_g = false
+	if GameState.cinematic_playing:
+		return
 	_hud.set_hud_mode("foot")
 	if _player != null:
 		_hud.set_camera_mode_label(_player.is_third_person)

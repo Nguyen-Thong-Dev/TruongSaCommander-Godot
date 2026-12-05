@@ -168,7 +168,7 @@ class CinematicProgressBar extends Control:
 			return
 		var font := ThemeDB.fallback_font
 		var is_compact := w < 480.0
-		var time_w := 82.0 if is_compact else (142.0 if is_paused else 96.0)
+		var time_w := 82.0 if is_compact else (158.0 if is_paused else 96.0)
 		var gap := 10.0
 		var track_w := maxf(40.0, w - time_w - gap)
 		var cy := h * 0.5
@@ -226,6 +226,7 @@ class CinematicProgressBar extends Control:
 var _root: Control = null
 var _finale_host: Control = null
 var _finale_card: PanelContainer = null
+var _finale_vb: VBoxContainer = null
 var _finale_crest_box: Control = null
 var _finale_crest_bg: FinaleCrestBackdrop = null
 var _finale_star_ico: TextureRect = null
@@ -307,6 +308,7 @@ var _finale_alpha: float = 0.0
 var _finale_target_alpha: float = 0.0
 
 var _last_action_ms: PackedInt64Array = PackedInt64Array([-1000, -1000, -1000, -1000])
+var _last_real_touch_ms: int = -10000
 
 
 func _init() -> void:
@@ -436,8 +438,8 @@ func _init_styles_and_icons() -> void:
 		12, 18.0, 10.0, 1
 	)
 	_style_finale_card = TacticalHUDWidgets.make_glass_style(
-		Color(0.014, 0.042, 0.092, 0.68),
-		Color(0.96, 0.78, 0.30, 0.56),
+		Color(0.014, 0.042, 0.092, 0.84),
+		Color(0.96, 0.78, 0.30, 0.62),
 		18, 34.0, 22.0, 1
 	)
 
@@ -801,11 +803,12 @@ func _build_finale_screen() -> void:
 	_finale_card.add_theme_stylebox_override("panel", _style_finale_card)
 	center.add_child(_finale_card)
 
-	var vb := VBoxContainer.new()
-	vb.alignment = BoxContainer.ALIGNMENT_CENTER
-	vb.add_theme_constant_override("separation", 10)
-	vb.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_finale_card.add_child(vb)
+	_finale_vb = VBoxContainer.new()
+	_finale_vb.alignment = BoxContainer.ALIGNMENT_CENTER
+	_finale_vb.add_theme_constant_override("separation", 10)
+	_finale_vb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_finale_card.add_child(_finale_vb)
+	var vb := _finale_vb
 
 	# Ceremonial gold-ringed naval emblem with 56px Golden Star vector icon
 	var crest_center := CenterContainer.new()
@@ -946,8 +949,16 @@ func show_overlay(total_duration: float = 180.0, total_acts: int = 12) -> void:
 
 	_root_alpha = 0.0
 	_root_target_alpha = 1.0
+	# Keep _root opaque so _fade_curtain renders solid black on Frame 0 (zero bright flash!);
+	# smoothly fade only the HUD chrome (letterboxes + safe-area controls/badges).
 	if _root != null:
-		_root.modulate.a = 0.0
+		_root.modulate.a = 1.0
+	if _letterbox_top != null:
+		_letterbox_top.modulate.a = 0.0
+	if _letterbox_bottom != null:
+		_letterbox_bottom.modulate.a = 0.0
+	if _safe_root != null:
+		_safe_root.modulate.a = 0.0
 	visible = true
 	set_process(true)
 
@@ -1016,8 +1027,8 @@ func set_act_info(act_idx: int, total_acts: int, time_label: String, title: Stri
 	_act_anim_active = true
 	if _act_badge_panel != null:
 		_act_badge_panel.modulate.a = 0.0
-		_act_badge_panel.offset_left = _badge_base_x - 14.0
-		_act_badge_panel.offset_right = _badge_base_x - 14.0 + _badge_target_w
+		_act_badge_panel.offset_left = _badge_base_x - 10.0
+		_act_badge_panel.offset_right = _badge_base_x - 10.0 + _badge_target_w
 
 
 func set_dialogue(speaker: String, role_tag: String, line: String, is_military: bool = true) -> void:
@@ -1151,7 +1162,7 @@ func refresh_safe_area_and_scale() -> void:
 	var top_gap := 6.0 if vp_size.y < 460.0 else 8.0
 	var top_y_safe := maxf(0.0, top_bar_h + top_gap - safe_t)
 	var btn_h := 46.0 if next_tier == 0 else 44.0
-	var ctrl_reserve_w := 462.0 if next_tier == 0 else (334.0 if next_tier == 1 else 256.0)
+	var ctrl_reserve_w := 462.0 if next_tier == 0 else (374.0 if next_tier == 1 else 256.0)
 	var gap_between := 16.0 if next_tier == 0 else (14.0 if next_tier == 1 else 12.0)
 
 	if _layout_tier != next_tier:
@@ -1191,21 +1202,31 @@ func refresh_safe_area_and_scale() -> void:
 			_lbl_speaker.add_theme_font_size_override("font_size", spk_fs)
 
 	# 5. Grand Finale responsive scaling so crest + monumental title fit cleanly between letterboxes
+	var open_h := maxf(200.0, minf(safe_h, vp_size.y - top_bar_h - bot_bar_h))
 	if _finale_host != null:
-		_finale_host.offset_top = top_bar_h + 6.0
+		var fin_top_pad := 52.0 if open_h < 420.0 else 6.0
+		_finale_host.offset_top = top_bar_h + fin_top_pad
 		_finale_host.offset_bottom = -(bot_bar_h + 6.0)
 		_finale_host.offset_left = safe_l
 		_finale_host.offset_right = -safe_r
 	if _finale_card != null:
 		var fin_w := clampf(safe_w * 0.76, minf(300.0, safe_w - 16.0), 780.0)
 		_finale_card.custom_minimum_size = Vector2(fin_w, 0.0)
-		var open_h := maxf(200.0, minf(safe_h, vp_size.y - top_bar_h - bot_bar_h))
-		var star_sz := 56 if open_h >= 460.0 else (48 if open_h >= 360.0 else 38)
-		var crest_sz := float(star_sz) + 26.0
-		var title_fs := 34 if (open_h >= 480.0 and safe_w >= 960.0) else (27 if open_h >= 360.0 else 21)
-		var motto_fs := 15 if open_h >= 440.0 else (13 if open_h >= 340.0 else 12)
-		var coord_fs := 13 if open_h >= 440.0 else 12
+		var star_sz := 56 if open_h >= 460.0 else (46 if open_h >= 360.0 else 34)
+		var crest_sz := float(star_sz) + (26.0 if open_h >= 380.0 else 18.0)
+		var title_fs := 34 if (open_h >= 480.0 and safe_w >= 960.0) else (27 if open_h >= 360.0 else 20)
+		var motto_fs := 15 if open_h >= 440.0 else (13 if open_h >= 340.0 else 11)
+		var coord_fs := 13 if open_h >= 440.0 else 11
 		var rule_w := 128.0 if safe_w >= 960.0 else (96.0 if safe_w >= 720.0 else 64.0)
+		if _style_finale_card != null:
+			var v_pad := 22.0 if open_h >= 380.0 else 12.0
+			var h_pad := 34.0 if safe_w >= 720.0 else 20.0
+			_style_finale_card.content_margin_top = v_pad
+			_style_finale_card.content_margin_bottom = v_pad
+			_style_finale_card.content_margin_left = h_pad
+			_style_finale_card.content_margin_right = h_pad
+		if _finale_vb != null:
+			_finale_vb.add_theme_constant_override("separation", 10 if open_h >= 380.0 else 5)
 		if _finale_crest_box != null:
 			_finale_crest_box.custom_minimum_size = Vector2(crest_sz, crest_sz)
 		if _finale_crest_bg != null:
@@ -1233,15 +1254,15 @@ func _apply_control_tier(tier: int, btn_h: float) -> void:
 		_controls_hb.add_theme_constant_override("separation", sep)
 
 	if _btn_prev != null:
-		_btn_prev.text = "<< TRƯỚC" if tier == 0 else ("<<" if tier == 1 else "")
-		_btn_prev.custom_minimum_size = Vector2(104.0 if tier == 0 else (58.0 if tier == 1 else 46.0), btn_h)
+		_btn_prev.text = "<< TRƯỚC" if tier == 0 else ("TRƯỚC" if tier == 1 else "")
+		_btn_prev.custom_minimum_size = Vector2(104.0 if tier == 0 else (84.0 if tier == 1 else 46.0), btn_h)
 		_btn_prev.add_theme_font_size_override("font_size", fs)
 		if UIIcons != null:
 			UIIcons.apply_button_icon(_btn_prev, "arrow_left", isz, Color(0.56, 0.92, 1.0))
 
 	if _btn_next != null:
-		_btn_next.text = "TIẾP >>" if tier == 0 else (">>" if tier == 1 else "")
-		_btn_next.custom_minimum_size = Vector2(96.0 if tier == 0 else (58.0 if tier == 1 else 46.0), btn_h)
+		_btn_next.text = "TIẾP >>" if tier == 0 else ("TIẾP" if tier == 1 else "")
+		_btn_next.custom_minimum_size = Vector2(96.0 if tier == 0 else (76.0 if tier == 1 else 46.0), btn_h)
 		_btn_next.add_theme_font_size_override("font_size", fs)
 		if UIIcons != null:
 			UIIcons.apply_button_icon(_btn_next, "arrow_right", isz, Color(0.56, 0.92, 1.0))
@@ -1311,11 +1332,15 @@ func _process(delta: float) -> void:
 	if not visible:
 		return
 
-	# 1. Whole-overlay smooth fade-in on show_overlay()
+	# 1. Chrome-only smooth fade-in on show_overlay() (never modulates _fade_curtain!)
 	if absf(_root_alpha - _root_target_alpha) > 0.001:
 		_root_alpha = move_toward(_root_alpha, _root_target_alpha, delta * 3.6)
-		if _root != null:
-			_root.modulate.a = _root_alpha
+		if _letterbox_top != null:
+			_letterbox_top.modulate.a = _root_alpha
+		if _letterbox_bottom != null:
+			_letterbox_bottom.modulate.a = _root_alpha
+		if _safe_root != null:
+			_safe_root.modulate.a = _root_alpha
 
 	# 2. Smooth Dip-to-Black Curtain (smoothstep easing)
 	if _fade_active:
@@ -1330,14 +1355,14 @@ func _process(delta: float) -> void:
 			_fade_curtain.color.a = _fade_alpha
 			_fade_curtain.visible = (_fade_alpha > 0.002)
 
-	# 3. Act Badge smooth slide-in + alpha ease-out
+	# 3. Act Badge smooth slide-in + alpha ease-out (and gentle hide during Grand Finale)
 	if _act_anim_active:
 		_act_anim_t = minf(1.0, _act_anim_t + delta / 0.42)
 		var inv := 1.0 - _act_anim_t
 		var ease_out := 1.0 - inv * inv * inv
 		if _act_badge_panel != null:
-			_act_badge_panel.modulate.a = ease_out
-			var cur_x := _badge_base_x - (1.0 - ease_out) * 14.0
+			_act_badge_panel.modulate.a = ease_out * (1.0 - _finale_alpha)
+			var cur_x := _badge_base_x - (1.0 - ease_out) * 10.0
 			_act_badge_panel.offset_left = cur_x
 			_act_badge_panel.offset_right = cur_x + _badge_target_w
 		if _act_anim_t >= 1.0:
@@ -1354,13 +1379,15 @@ func _process(delta: float) -> void:
 				_sub_panel.modulate.a = 0.0
 				_sub_panel.visible = false
 
-	# 5. Grand Finale ceremonial fade + gentle scale settle
+	# 5. Grand Finale ceremonial fade + gentle scale settle (fades Act Badge out so compact viewports have 0px overlap!)
 	if absf(_finale_alpha - _finale_target_alpha) > 0.001:
 		var f_spd := 1.25 if _finale_target_alpha > _finale_alpha else 2.4
 		_finale_alpha = move_toward(_finale_alpha, _finale_target_alpha, delta * f_spd)
 		if _finale_host != null:
 			var fs := _finale_alpha * _finale_alpha * (3.0 - 2.0 * _finale_alpha)
 			_finale_host.modulate.a = fs
+			if _act_badge_panel != null and not _act_anim_active:
+				_act_badge_panel.modulate.a = 1.0 - fs
 			if _finale_card != null:
 				_finale_card.pivot_offset = _finale_card.size * 0.5
 				var sc := lerpf(0.96, 1.0, fs)
@@ -1369,6 +1396,8 @@ func _process(delta: float) -> void:
 				_finale_alpha = 0.0
 				_finale_host.modulate.a = 0.0
 				_finale_host.visible = false
+				if _act_badge_panel != null and not _act_anim_active:
+					_act_badge_panel.modulate.a = 1.0
 
 
 # ==============================================================================
@@ -1401,7 +1430,10 @@ func _input(event: InputEvent) -> void:
 	# 1. Direct real-iPhone multi-touch hit-test for the 4 control buttons (filtering out mouse emulation!)
 	if event is InputEventScreenTouch:
 		var st := event as InputEventScreenTouch
-		if st.device == InputEvent.DEVICE_ID_EMULATION or not st.pressed:
+		if st.device == InputEvent.DEVICE_ID_EMULATION:
+			return
+		_last_real_touch_ms = Time.get_ticks_msec()
+		if not st.pressed:
 			return
 		var pos := st.position
 		if _btn_skip != null and _btn_skip.is_visible_in_tree() and _btn_skip.get_global_rect().has_point(pos):
@@ -1421,6 +1453,20 @@ func _input(event: InputEvent) -> void:
 			get_viewport().set_input_as_handled()
 			return
 		return
+
+	# 1b. Block touch-emulated mouse button press/release on real iOS devices so taps >= 220ms never double-fire!
+	if event is InputEventMouseButton:
+		var mb := event as InputEventMouseButton
+		if mb.device == InputEvent.DEVICE_ID_EMULATION or (Time.get_ticks_msec() - _last_real_touch_ms < 1200):
+			var pos := mb.position
+			if (
+				(_btn_skip != null and _btn_skip.is_visible_in_tree() and _btn_skip.get_global_rect().has_point(pos))
+				or (_btn_pause != null and _btn_pause.is_visible_in_tree() and _btn_pause.get_global_rect().has_point(pos))
+				or (_btn_next != null and _btn_next.is_visible_in_tree() and _btn_next.get_global_rect().has_point(pos))
+				or (_btn_prev != null and _btn_prev.is_visible_in_tree() and _btn_prev.get_global_rect().has_point(pos))
+			):
+				get_viewport().set_input_as_handled()
+				return
 
 	# 2. Keyboard shortcuts (consumed strictly while overlay is visible so title/gameplay never receives them!)
 	if event is InputEventKey:

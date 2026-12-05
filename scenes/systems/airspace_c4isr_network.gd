@@ -395,8 +395,10 @@ func _process(delta: float) -> void:
 		_hq_banner_timer = maxf(0.0, _hq_banner_timer - dt)
 
 	var in_title := (_game_state != null and bool(_game_state.get("title_screen_open")))
-	if not in_title:
+	var in_cinematic := (_game_state != null and bool(_game_state.get("cinematic_playing")))
+	if not in_title or in_cinematic:
 		_tick_dynamic_tracks(dt)
+	if not in_title and not in_cinematic:
 		_tick_organic_spawner(dt)
 
 	_snapshot_accum += dt

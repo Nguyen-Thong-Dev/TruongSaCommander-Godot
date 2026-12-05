@@ -614,7 +614,7 @@ func elevate_site(site_id: String, elevated: bool = true) -> void:
 		_cancel_pending_for_site(key)
 	if _marine_base != null and is_instance_valid(_marine_base):
 		_marine_base.set_site_combat_override(key, elevated)
-	if elevated and AudioManager != null and AudioManager.has_method("play_alert_siren"):
+	if elevated and not GameState.cinematic_playing and AudioManager != null and AudioManager.has_method("play_alert_siren"):
 		AudioManager.play_alert_siren()
 	site_state_changed.emit(key)
 
@@ -1315,7 +1315,7 @@ func _spawn_missile_from_pool(
 
 	_focus_missile_slot = chosen
 	_spawn_cold_launch_ring(muzzle_xf.origin)
-	if AudioManager != null and AudioManager.has_method("play_cold_launch_thump"):
+	if not GameState.cinematic_playing and AudioManager != null and AudioManager.has_method("play_cold_launch_thump"):
 		AudioManager.play_cold_launch_thump()
 
 	missile_launched.emit(sys_type, site_id, chosen)
@@ -1565,7 +1565,7 @@ func _tick_bastion_missile(m: Dictionary, dt: float) -> void:
 		if ph != MissilePhase.PITCH_OVER_THRUSTERS:
 			m["phase"] = MissilePhase.PITCH_OVER_THRUSTERS
 			missile_phase_changed.emit("bastion", "PITCH_OVER_THRUSTERS")
-			if AudioManager != null and AudioManager.has_method("play_attitude_thruster"):
+			if not GameState.cinematic_playing and AudioManager != null and AudioManager.has_method("play_attitude_thruster"):
 				AudioManager.play_attitude_thruster()
 		var u := clampf((ft - BASTION_COLD_DUR) / (BASTION_PITCH_END - BASTION_COLD_DUR), 0.0, 1.0)
 		var smooth_u := u * u * (3.0 - 2.0 * u)
@@ -1674,7 +1674,7 @@ func _detonate_bastion_missile(m: Dictionary, impact_pos: Vector3) -> void:
 	_last_impact_system = "bastion"
 
 	_spawn_vfx_event(impact_pos, "water_impact")
-	if AudioManager != null and AudioManager.has_method("play_missile_explosion"):
+	if not GameState.cinematic_playing and AudioManager != null and AudioManager.has_method("play_missile_explosion"):
 		AudioManager.play_missile_explosion()
 
 	var hit_barge := false
@@ -1740,7 +1740,7 @@ func _tick_s400_missile(m: Dictionary, dt: float) -> void:
 		if ph != MissilePhase.PITCH_OVER_THRUSTERS:
 			m["phase"] = MissilePhase.PITCH_OVER_THRUSTERS
 			missile_phase_changed.emit("s400", "GAS_DYNAMIC_PITCHOVER")
-			if AudioManager != null and AudioManager.has_method("play_attitude_thruster"):
+			if not GameState.cinematic_playing and AudioManager != null and AudioManager.has_method("play_attitude_thruster"):
 				AudioManager.play_attitude_thruster()
 		var u := clampf((ft - S400_COLD_DUR) / (S400_PITCH_END - S400_COLD_DUR), 0.0, 1.0)
 		var smooth_u := u * u * (3.0 - 2.0 * u)
@@ -1771,7 +1771,7 @@ func _tick_s400_missile(m: Dictionary, dt: float) -> void:
 		m["phase"] = MissilePhase.BOOSTER_IGNITION_INTERCEPT
 		m["thruster_active"] = false
 		missile_phase_changed.emit("s400", "BOOSTER_IGNITION_INTERCEPT")
-		if AudioManager != null and AudioManager.has_method("play_ramjet_ignition"):
+		if not GameState.cinematic_playing and AudioManager != null and AudioManager.has_method("play_ramjet_ignition"):
 			AudioManager.play_ramjet_ignition()
 
 	var spd: float = move_toward(float(m["speed"]), S400_INTERCEPT_SPEED, 340.0 * dt)
@@ -1829,7 +1829,7 @@ func _detonate_s400_missile(m: Dictionary, det_pos: Vector3, hit_drone: bool) ->
 	_last_impact_system = "s400"
 
 	_spawn_vfx_event(det_pos, "airburst")
-	if AudioManager != null and AudioManager.has_method("play_missile_explosion"):
+	if not GameState.cinematic_playing and AudioManager != null and AudioManager.has_method("play_missile_explosion"):
 		AudioManager.play_missile_explosion()
 
 	if hit_drone and _drone_state == DroneState.FLYING:

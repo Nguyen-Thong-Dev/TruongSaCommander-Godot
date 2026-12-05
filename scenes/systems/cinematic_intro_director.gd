@@ -53,6 +53,8 @@ var _surface_fleet: Node3D = null
 var _c295_transport: Node3D = null
 var _c295_aewc: Node3D = null
 var _airfield_uav: Node3D = null
+var _airfield_expansion: Node3D = null
+var _aewc_bunker_exterior: Node3D = null
 var _c4isr_network: Node = null
 var _missile_sim: Node3D = null
 var _marine_base: Node3D = null
@@ -127,6 +129,9 @@ var _snap_prev_camera: Camera3D = null
 
 var _snap_was_inside_interior: bool = false
 var _snap_interior_building_id: String = ""
+var _snap_interior_ext_pos: Vector3 = Vector3.ZERO
+var _snap_interior_ext_yaw: float = 0.0
+var _snap_radar_long_scan: float = 0.0
 
 var _snap_fleet_valid: bool = false
 var _snap_fleet_processing: bool = true
@@ -154,6 +159,8 @@ var _snap_c295m_morn_day: int = -1
 var _snap_c295m_aft_day: int = -1
 var _snap_aewc_shift1_day: int = -1
 var _snap_aewc_shift2_day: int = -1
+var _snap_dk1_morn_day: int = -1
+var _snap_dk1_aft_day: int = -1
 var _snap_uav_post_timer: float = 0.0
 
 var _snap_marine_valid: bool = false
@@ -195,6 +202,8 @@ func _exit_tree() -> void:
 	_c295_transport = null
 	_c295_aewc = null
 	_airfield_uav = null
+	_airfield_expansion = null
+	_aewc_bunker_exterior = null
 	_c4isr_network = null
 	_missile_sim = null
 	_marine_base = null
@@ -229,6 +238,8 @@ func bind_world_context(ctx: Dictionary) -> void:
 	_c295_transport = ctx.get("c295_transport", _c295_transport) as Node3D
 	_c295_aewc = ctx.get("c295_aewc", _c295_aewc) as Node3D
 	_airfield_uav = ctx.get("airfield_uav", _airfield_uav) as Node3D
+	_airfield_expansion = ctx.get("airfield_expansion", _airfield_expansion) as Node3D
+	_aewc_bunker_exterior = ctx.get("aewc_bunker_exterior", _aewc_bunker_exterior) as Node3D
 	_c4isr_network = ctx.get("c4isr_network", _c4isr_network) as Node
 	_missile_sim = ctx.get("missile_sim", _missile_sim) as Node3D
 	_marine_base = ctx.get("marine_base", _marine_base) as Node3D
@@ -1227,13 +1238,17 @@ func _capture_world_snapshot() -> void:
 		_snap_player_pos = _player.global_position
 		_snap_player_yaw = _player.rotation.y
 
-	# 3. InteriorManager
+	# 3. InteriorManager (preserve saved_exterior_pos/yaw so submarine_interior at sea restores losslessly!)
 	if InteriorManager != null:
 		_snap_was_inside_interior = InteriorManager.is_inside_interior
 		_snap_interior_building_id = InteriorManager.current_building_id
+		_snap_interior_ext_pos = InteriorManager.saved_exterior_pos
+		_snap_interior_ext_yaw = InteriorManager.saved_exterior_yaw
 	else:
 		_snap_was_inside_interior = false
 		_snap_interior_building_id = ""
+	if GameState != null:
+		_snap_radar_long_scan = float(GameState.get("radar_long_scan_timer"))
 
 	# 4. SurfaceFleet HQ-571
 	_snap_fleet_valid = (_surface_fleet != null and is_instance_valid(_surface_fleet))
@@ -1275,6 +1290,11 @@ func _capture_world_snapshot() -> void:
 		_snap_aewc_shift2_day = int(_c295_aewc.get("_last_shift2_day"))
 		_c295_aewc.set("_last_shift1_day", cur_day)
 		_c295_aewc.set("_last_shift2_day", cur_day)
+	if _dk1_heli != null and is_instance_valid(_dk1_heli):
+		_snap_dk1_morn_day = int(_dk1_heli.get("_last_morning_sortie_day"))
+		_snap_dk1_aft_day = int(_dk1_heli.get("_last_afternoon_sortie_day"))
+		_dk1_heli.set("_last_morning_sortie_day", cur_day)
+		_dk1_heli.set("_last_afternoon_sortie_day", cur_day)
 	if _airfield_uav != null and is_instance_valid(_airfield_uav):
 		_snap_uav_post_timer = float(_airfield_uav.get("_post_manual_patrol_timer"))
 
@@ -1374,10 +1394,16 @@ func _restore_world_snapshot() -> void:
 	if _c295_aewc != null and is_instance_valid(_c295_aewc):
 		_c295_aewc.set("_last_shift1_day", _snap_aewc_shift1_day)
 		_c295_aewc.set("_last_shift2_day", _snap_aewc_shift2_day)
+	if _dk1_heli != null and is_instance_valid(_dk1_heli):
+		_dk1_heli.set("_last_morning_sortie_day", _snap_dk1_morn_day)
+		_dk1_heli.set("_last_afternoon_sortie_day", _snap_dk1_aft_day)
 	if _airfield_uav != null and is_instance_valid(_airfield_uav):
-		_airfield_uav.set("_post_manual_patrol_timer", _snap_uav_post_timer)
 		if _airfield_uav.has_method("sync_uav01_state_immediate"):
 			_airfield_uav.call("sync_uav01_state_immediate")
+		# Restore post-manual patrol timer AFTER sync_uav01_state_immediate (which zeroes it on force_snap)
+		_airfield_uav.set("_post_manual_patrol_timer", _snap_uav_post_timer)
+	if GameState != null:
+		GameState.set("radar_long_scan_timer", _snap_radar_long_scan)
 
 	# 6. Restore MarineBaseAndDefense & IslandCommandManager
 	if _snap_marine_valid and _marine_base != null and is_instance_valid(_marine_base):
@@ -1394,6 +1420,12 @@ func _restore_world_snapshot() -> void:
 			el["s400_nw"] = _snap_el_s400_nw
 			el["s400_ne"] = _snap_el_s400_ne
 			el["bastion_se"] = _snap_el_bastion
+		if _living_ai != null and is_instance_valid(_living_ai) and _living_ai.has_method("set_combat_alert_active"):
+			_living_ai.call("set_combat_alert_active", _snap_marine_alert_active)
+		if _airfield_expansion != null and is_instance_valid(_airfield_expansion) and _airfield_expansion.has_method("set_alert_mode"):
+			_airfield_expansion.call("set_alert_mode", _snap_marine_alert_active)
+		if _aewc_bunker_exterior != null and is_instance_valid(_aewc_bunker_exterior) and _aewc_bunker_exterior.has_method("set_alert_mode"):
+			_aewc_bunker_exterior.call("set_alert_mode", _snap_marine_alert_active)
 
 	if IslandCommandManager != null and IslandCommandManager.has_method("restore_garrison_order"):
 		if _snap_garrison_order != IslandCommandManager.active_garrison_order:
@@ -1409,6 +1441,9 @@ func _restore_world_snapshot() -> void:
 	# 8. Restore original Interior (if player was indoors) & Player transform/visibility/camera
 	if _snap_was_inside_interior and not _snap_interior_building_id.is_empty():
 		_ensure_interior_state(_snap_interior_building_id)
+		if InteriorManager != null:
+			InteriorManager.saved_exterior_pos = _snap_interior_ext_pos
+			InteriorManager.saved_exterior_yaw = _snap_interior_ext_yaw
 
 	if _player != null and is_instance_valid(_player):
 		if _player.has_method("teleport_to"):
@@ -1542,9 +1577,9 @@ func _init_timeline_data() -> void:
 
 	_acts = [
 		{
-			"idx": 1, "start": 0.0, "end": 16.0, "time_label": "05:45",
+			"idx": 1, "start": 0.0, "end": 16.0, "time_label": "06:08",
 			"title": "Bình Minh Trên Con Tàu HQ-571", "location": "Vùng Biển Nam Trường Sa -> Cảng Đất Liền",
-			"hour": 5.75, "weather": "calm", "wave_level": 2, "music_movement": 1, "snap_ai_schedule": false,
+			"hour": 6.14, "weather": "calm", "wave_level": 2, "music_movement": 1, "snap_ai_schedule": false,
 		},
 		{
 			"idx": 2, "start": 16.0, "end": 30.0, "time_label": "06:30",
@@ -1574,7 +1609,7 @@ func _init_timeline_data() -> void:
 		{
 			"idx": 7, "start": 96.0, "end": 114.0, "time_label": "14:00",
 			"title": "Lá Chắn Thép & Lữ Đoàn HQĐB 147", "location": "Trận Địa S-400 · Bastion-P · Lữ Đoàn 147",
-			"hour": 14.05, "weather": "calm", "wave_level": 2, "music_movement": 3, "snap_ai_schedule": false,
+			"hour": 13.80, "weather": "calm", "wave_level": 2, "music_movement": 3, "snap_ai_schedule": false,
 		},
 		{
 			"idx": 8, "start": 114.0, "end": 134.0, "time_label": "15:00",
@@ -1607,8 +1642,8 @@ func _init_timeline_data() -> void:
 		# --- ACT 1 (0..16s) ---
 		{
 			"tag": "1A", "start": 0.0, "end": 9.5, "mode": DynamicMode.HQ571_BOW, "interior_id": "",
-			"pos_start": Vector3(-2.05, 7.18, -26.15), "pos_end": Vector3(1.35, 7.42, -27.20),
-			"look_start": Vector3(0.0, 6.20, -68.0), "look_end": Vector3(0.0, 6.90, -78.0),
+			"pos_start": Vector3(-2.55, 7.22, -25.85), "pos_end": Vector3(-1.05, 7.45, -26.75),
+			"look_start": Vector3(-0.35, 6.25, -68.0), "look_end": Vector3(0.45, 7.00, -78.0),
 			"fov_start": 48.0, "fov_end": 45.0, "ease": 1, "sway": 0.22, "fade_in_dur": 0.0, "fade_out_lead": 0.0,
 		},
 		{
@@ -1633,9 +1668,9 @@ func _init_timeline_data() -> void:
 		# --- ACT 3 (30..44s) ---
 		{
 			"tag": "3A", "start": 30.0, "end": 36.2, "mode": DynamicMode.STATIC_WORLD, "interior_id": "",
-			"pos_start": Vector3(-17.5, 4.8, -124.0), "pos_end": Vector3(18.5, 11.5, -132.0),
-			"look_start": Vector3(0.0, 6.2, -138.0), "look_end": Vector3(0.0, 13.5, -155.0),
-			"fov_start": 48.0, "fov_end": 44.0, "ease": 3, "sway": 0.05, "fade_in_dur": 0.0, "fade_out_lead": 0.0,
+			"pos_start": Vector3(-19.5, 4.8, -121.0), "pos_end": Vector3(21.5, 11.2, -126.0),
+			"look_start": Vector3(0.0, 8.2, -138.0), "look_end": Vector3(0.0, 15.6, -155.0),
+			"fov_start": 48.0, "fov_end": 46.0, "ease": 3, "sway": 0.05, "fade_in_dur": 0.0, "fade_out_lead": 0.0,
 		},
 		{
 			"tag": "3B-1", "start": 36.2, "end": 40.0, "mode": DynamicMode.STATIC_WORLD, "interior_id": "",
@@ -1671,9 +1706,9 @@ func _init_timeline_data() -> void:
 		# --- ACT 5 (62..78s) ---
 		{
 			"tag": "5A", "start": 62.0, "end": 70.5, "mode": DynamicMode.C295_AEWC_SHELTER, "interior_id": "",
-			"pos_start": Vector3(132.5, 4.4, -315.5), "pos_end": Vector3(151.0, 9.6, -320.0),
-			"look_start": Vector3(142.0, 5.0, -298.5), "look_end": Vector3(112.0, 8.2, -318.0),
-			"fov_start": 46.0, "fov_end": 52.0, "ease": 3, "sway": 0.12, "fade_in_dur": 0.0, "fade_out_lead": 0.0,
+			"pos_start": Vector3(131.5, 5.2, -317.5), "pos_end": Vector3(154.5, 8.8, -317.5),
+			"look_start": Vector3(142.0, 5.4, -296.5), "look_end": Vector3(142.0, 6.4, -296.0),
+			"fov_start": 48.0, "fov_end": 46.0, "ease": 3, "sway": 0.10, "fade_in_dur": 0.0, "fade_out_lead": 0.0,
 		},
 		{
 			"tag": "5B", "start": 70.5, "end": 78.0, "mode": DynamicMode.UAV_CHASE, "interior_id": "",
@@ -1709,9 +1744,9 @@ func _init_timeline_data() -> void:
 		# --- ACT 7 (96..114s) ---
 		{
 			"tag": "7A", "start": 96.0, "end": 104.5, "mode": DynamicMode.S400_LAUNCH, "interior_id": "",
-			"pos_start": Vector3(-202.0, 5.2, -264.0), "pos_end": Vector3(-196.0, 11.5, -270.0),
-			"look_start": Vector3(-225.0, 9.5, -282.0), "look_end": Vector3(-222.0, 32.0, -295.0),
-			"fov_start": 50.0, "fov_end": 54.0, "ease": 2, "sway": 0.30, "fade_in_dur": 0.35, "fade_out_lead": 0.0,
+			"pos_start": Vector3(-196.0, 6.4, -258.0), "pos_end": Vector3(-190.0, 12.2, -264.0),
+			"look_start": Vector3(-223.0, 9.0, -281.0), "look_end": Vector3(-222.0, 18.5, -286.0),
+			"fov_start": 50.0, "fov_end": 54.0, "ease": 2, "sway": 0.28, "fade_in_dur": 0.35, "fade_out_lead": 0.0,
 		},
 		{
 			"tag": "7B", "start": 104.5, "end": 114.0, "mode": DynamicMode.STATIC_WORLD, "interior_id": "",
@@ -1786,9 +1821,9 @@ func _init_timeline_data() -> void:
 		# --- ACT 12 (173..180s) ---
 		{
 			"tag": "12A", "start": 173.0, "end": 180.0, "mode": DynamicMode.STATIC_WORLD, "interior_id": "",
-			"pos_start": Vector3(0.0, 18.0, -96.0), "pos_end": Vector3(18.0, 145.0, 168.0),
-			"look_start": Vector3(0.0, 6.0, -155.0), "look_end": Vector3(0.0, 4.0, -210.0),
-			"fov_start": 50.0, "fov_end": 58.0, "ease": 2, "sway": 0.04, "fade_in_dur": 0.0, "fade_out_lead": 0.0,
+			"pos_start": Vector3(0.0, 18.0, -96.0), "pos_end": Vector3(12.0, 122.0, 108.0),
+			"look_start": Vector3(0.0, 6.0, -155.0), "look_end": Vector3(0.0, 4.0, -214.0),
+			"fov_start": 50.0, "fov_end": 56.0, "ease": 2, "sway": 0.04, "fade_in_dur": 0.0, "fade_out_lead": 0.0,
 		},
 	]
 

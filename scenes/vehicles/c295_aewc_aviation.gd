@@ -458,7 +458,7 @@ func _process(delta: float) -> void:
 
 
 func _check_automatic_duty_shifts() -> void:
-	if _game_state == null:
+	if _game_state == null or bool(_game_state.get("cinematic_playing")):
 		return
 	if _atc != null and _atc.airspace_mode == AirfieldATCController.MODE_STORM_HOLD:
 		return
@@ -477,7 +477,7 @@ func _check_automatic_duty_shifts() -> void:
 
 
 func _check_duty_shift_end() -> void:
-	if _manual_scramble or _game_state == null:
+	if _manual_scramble or _game_state == null or bool(_game_state.get("cinematic_playing")):
 		return
 	var tod: float = float(_game_state.get("time_of_day"))
 	var in_shift1 := tod >= 8.0 and tod < 11.0

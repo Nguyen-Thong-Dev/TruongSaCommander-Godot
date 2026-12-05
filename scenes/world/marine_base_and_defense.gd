@@ -215,8 +215,10 @@ func _process(delta: float) -> void:
 	# 1. Update combat readiness alert state (manual trigger OR 14:00-14:30 daily drill)
 	if _manual_alert_remaining > 0.0:
 		_manual_alert_remaining = maxf(0.0, _manual_alert_remaining - delta)
+	var in_cinematic := (_game_state != null and bool(_game_state.get("cinematic_playing")))
 	var is_daily_drill := (
-		cur_time >= DRILL_START_HOUR
+		not in_cinematic
+		and cur_time >= DRILL_START_HOUR
 		and cur_time < DRILL_END_HOUR
 	)
 	var now_active := (_manual_alert_remaining > 0.0) or is_daily_drill
