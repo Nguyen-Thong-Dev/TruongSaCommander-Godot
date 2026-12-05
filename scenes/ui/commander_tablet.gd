@@ -322,7 +322,13 @@ class ArchipelagoMapCanvas extends Control:
 		var snap := IslandCommandManager.get_fleet_snapshot()
 		var csb_pos_v: Variant = snap.get("csb8002_pos", Vector2(236.5, 58.0))
 		var csb_pos: Vector2 = csb_pos_v as Vector2 if csb_pos_v is Vector2 else Vector2(236.5, 58.0)
+		var hq179_pos_v: Variant = snap.get("hq179_pos", Vector2(392.0, 62.0))
+		var hq179_pos: Vector2 = hq179_pos_v as Vector2 if hq179_pos_v is Vector2 else Vector2(392.0, 62.0)
+		var hq179_sc := _world_to_screen(hq179_pos.x, hq179_pos.y)
+		if Rect2(Vector2(-32, -32), size + Vector2(64, 64)).has_point(hq179_sc):
+			draw_arc(hq179_sc, 13.0, 0.0, TAU, 24, Color(1.0, 0.88, 0.36, 0.52), 1.4, true)
 		var live_units := [
+			["Kỳ Hạm HQ-179", hq179_pos, Color(1.0, 0.88, 0.36), "ship"],
 			["Kilo 636", GameState.sub_pos, Color(0.32, 0.94, 1.0), "submarine"],
 			["Tàu CSB 8002", csb_pos, Color(1.0, 0.58, 0.24), "csb"],
 			["HQ-377", snap.get("hq377_pos", Vector2(166.5, 52.0)), Color(0.45, 1.0, 0.65), "ship"],
@@ -331,6 +337,10 @@ class ArchipelagoMapCanvas extends Control:
 			["HQ-571", snap.get("hq561_pos", Vector2(-66, 760)), Color(1.0, 0.68, 0.34), "ship"],
 			["Cá Voi", Vector2(GameState.whale_world_pos.x, GameState.whale_world_pos.z), Color(0.54, 0.84, 1.0), "fish"],
 		]
+		if bool(snap.get("ka27pl_airborne", false)):
+			var kp_v: Variant = snap.get("ka27pl_pos", Vector3(hq179_pos.x, 5.44, hq179_pos.y))
+			var kp2 := Vector2((kp_v as Vector3).x, (kp_v as Vector3).z) if kp_v is Vector3 else (kp_v as Vector2 if kp_v is Vector2 else hq179_pos)
+			live_units.append(["Ka-27PL ASW", kp2, Color(0.42, 0.98, 0.88), "helicopter"])
 		if bool(snap.get("csb_heli_airborne", false)):
 			var hp_v: Variant = snap.get("csb_heli_pos", Vector3(csb_pos.x, 4.65, csb_pos.y))
 			var hp2 := Vector2((hp_v as Vector3).x, (hp_v as Vector3).z) if hp_v is Vector3 else (hp_v as Vector2 if hp_v is Vector2 else csb_pos)
@@ -429,8 +439,11 @@ class ArchipelagoMapCanvas extends Control:
 			if is_sel:
 				draw_arc(sp, 13.0, 0.0, TAU, 24, Color(1.0, 0.95, 0.45), 2.2, true)
 			var pid := str(poi["id"])
-			var skip_dup_csb_lbl := (pid == "csb8002" and csb_pos.distance_to(Vector2(wp.x, wp.z)) < 45.0)
-			if font != null and not skip_dup_csb_lbl and (zoom_px_per_m > 0.22 or not bool(poi["tp"]) or ARCHIPELAGO_LABEL_IDS.has(pid)):
+			var skip_dup_ship_lbl := (
+				(pid == "csb8002" and csb_pos.distance_to(Vector2(wp.x, wp.z)) < 45.0)
+				or (pid == "hq179_pier" and hq179_pos.distance_to(Vector2(wp.x, wp.z)) < 45.0)
+			)
+			if font != null and not skip_dup_ship_lbl and (zoom_px_per_m > 0.22 or not bool(poi["tp"]) or ARCHIPELAGO_LABEL_IDS.has(pid)):
 				draw_string(font, sp + Vector2(11.0, 4.0), str(poi["name"]), HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(0.95, 0.98, 1.0, 0.94))
 
 		# 6. Player Position Marker
@@ -456,6 +469,9 @@ var _selected_poi: Dictionary = {}
 # Tab 2 Command refs
 var _lbl_garrison_status: Label = null
 var _lbl_fleet_status: Label = null
+var _lbl_hq179_status: Label = null
+var _btn_hq179_ka27_toggle: Button = null
+var _btn_hq179_boat_toggle: Button = null
 var _lbl_csb8002_status: Label = null
 var _btn_csb_heli_toggle: Button = null
 var _btn_dk1_heli_sortie: Button = null
@@ -883,6 +899,7 @@ func _build_tab_command(parent: Control) -> Control:
 		["Cứu hộ ngoài khơi", "ssn189", "rescue", "sos"],
 		["Về neo Cầu Cảng 1", "ssn189", "recall", "anchor"],
 	])
+	_build_hq179_fleet_card(right_vb)
 	_build_csb8002_fleet_card(right_vb)
 	_add_fleet_card(right_vb, "missile", "Biên Đội Tàu Tên Lửa Molniya 1241.8 (375 · 377 · 378)", [
 		["Báo cáo trực chiến", "hq377", "status", "radio"],
@@ -902,6 +919,60 @@ func _build_tab_command(parent: Control) -> Control:
 	_apply_scroll_pass_filters(left_vb)
 	_apply_scroll_pass_filters(right_vb)
 	return hb
+
+
+func _build_hq179_fleet_card(parent: VBoxContainer) -> void:
+	var card := PanelContainer.new()
+	card.name = "CardHQ179"
+	card.add_theme_stylebox_override("panel", _style_card)
+	parent.add_child(card)
+	var vb := VBoxContainer.new()
+	vb.add_theme_constant_override("separation", 6)
+	card.add_child(vb)
+
+	var lbl := UIIcons.make_icon_label("ship", "Kỳ Hạm HQ-179 Đinh Tiên Hoàng (Project 22350)", 13, Color(1.0, 0.90, 0.44), Color(1.0, 0.84, 0.34), 17)
+	vb.add_child(lbl)
+
+	_lbl_hq179_status = Label.new()
+	_lbl_hq179_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_lbl_hq179_status.add_theme_font_size_override("font_size", 13)
+	_lbl_hq179_status.add_theme_color_override("font_color", Color(0.84, 0.96, 1.0))
+	_lbl_hq179_status.text = "Trạng thái: Neo Cầu Cảng HQ-179 · HDG 180° · 0.0 kt | Ka-27PL: Trong Hầm"
+	vb.add_child(_lbl_hq179_status)
+
+	var flow := HFlowContainer.new()
+	flow.add_theme_constant_override("h_separation", 6)
+	flow.add_theme_constant_override("v_separation", 6)
+	vb.add_child(flow)
+
+	for a in [
+		["Tuần Tra Biển Đông", "hq179", "patrol", _style_btn_gold, "compass"],
+		["Về Cầu Cảng HQ-179", "hq179", "return", _style_btn, "anchor"],
+	]:
+		var uid: String = str(a[1])
+		var mid: String = str(a[2])
+		var b := _make_btn(str(a[0]), Vector2(146, 44), a[3], Color(0.96, 0.99, 1.0), str(a[4]), Color(1.0, 0.88, 0.46))
+		b.pressed.connect(func() -> void:
+			IslandCommandManager.issue_fleet_order(uid, mid)
+			_refresh_command_tab()
+		)
+		flow.add_child(b)
+
+	_btn_hq179_ka27_toggle = _make_btn("Ka-27PL Săn Ngầm", Vector2(168, 44), _style_btn, Color(0.95, 0.99, 1.0), "helicopter", Color(0.46, 0.98, 0.90))
+	_btn_hq179_ka27_toggle.name = "BtnHQ179Ka27Toggle"
+	_btn_hq179_ka27_toggle.pressed.connect(func() -> void:
+		IslandCommandManager.issue_fleet_order("hq179", "ka27_toggle")
+		_refresh_command_tab()
+	)
+	flow.add_child(_btn_hq179_ka27_toggle)
+
+	_btn_hq179_boat_toggle = _make_btn("Hạ/Thu Xuồng HQ-179-01", Vector2(182, 44), _style_btn, Color(0.95, 0.99, 1.0), "boat", Color(0.56, 0.94, 1.0))
+	_btn_hq179_boat_toggle.name = "BtnHQ179BoatToggle"
+	_btn_hq179_boat_toggle.pressed.connect(func() -> void:
+		IslandCommandManager.issue_fleet_order("hq179", "boat_toggle")
+		_refresh_command_tab()
+	)
+	flow.add_child(_btn_hq179_boat_toggle)
 
 
 func _build_csb8002_fleet_card(parent: VBoxContainer) -> void:
@@ -1115,6 +1186,27 @@ func _refresh_command_tab() -> void:
 		var dst := _style_btn_active if dk1_busy else _style_btn_gold
 		_btn_dk1_heli_sortie.add_theme_stylebox_override("normal", dst)
 		_btn_dk1_heli_sortie.add_theme_stylebox_override("hover", dst)
+	if _lbl_hq179_status != null:
+		_lbl_hq179_status.text = "Trạng thái: %s · HDG %03d° · %.1f kt | Ka-27PL: %s | Xuồng: %s" % [
+			str(s.get("hq179_state", "Neo Cầu Cảng HQ-179")),
+			int(s.get("hq179_heading", 180)),
+			float(s.get("hq179_knots", 0.0)),
+			str(s.get("ka27pl_status", "Trong Hầm")),
+			str(s.get("hq179_boat_label", "Trong Khoang")),
+		]
+	if _btn_hq179_ka27_toggle != null:
+		var ka_busy := bool(s.get("ka27pl_airborne", false)) or str(s.get("ka27pl_state", "hangar_stowed")) != "hangar_stowed"
+		_btn_hq179_ka27_toggle.text = "Thu Hồi Ka-27PL Về Hầm" if ka_busy else "Ka-27PL Xuất Kích ASW"
+		UIIcons.apply_button_icon(_btn_hq179_ka27_toggle, "land" if ka_busy else "helicopter", 17, Color(0.46, 0.98, 0.90))
+		var kst := _style_btn_active if ka_busy else _style_btn
+		_btn_hq179_ka27_toggle.add_theme_stylebox_override("normal", kst)
+		_btn_hq179_ka27_toggle.add_theme_stylebox_override("hover", kst)
+	if _btn_hq179_boat_toggle != null:
+		var boat_out := str(s.get("hq179_boat_state", "stowed_in_bay")) != "stowed_in_bay"
+		_btn_hq179_boat_toggle.text = "Thu Xuồng HQ-179-01" if boat_out else "Hạ Xuồng HQ-179-01"
+		var bst := _style_btn_active if boat_out else _style_btn
+		_btn_hq179_boat_toggle.add_theme_stylebox_override("normal", bst)
+		_btn_hq179_boat_toggle.add_theme_stylebox_override("hover", bst)
 	if _lbl_csb8002_status != null:
 		_lbl_csb8002_status.text = "Trạng thái: %s · HDG %03d° · %.1f kt | SAR: %s" % [
 			str(s.get("csb8002_state", "Neo Cầu Cảng 3")),

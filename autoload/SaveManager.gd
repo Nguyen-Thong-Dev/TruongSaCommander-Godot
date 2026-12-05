@@ -25,9 +25,28 @@ var _surface_fleet: Node3D = null
 var _helicopter: Node3D = null
 var _csb8002: Node = null
 var _csb_rhib_cano: Node = null
+var _hq179: Node = null
+var _hq179_boat: Node = null
 var _fishing_town: Node = null
 var _living_ai: Node = null
 var _marine_base: Node = null
+var last_loaded_active_vehicle: String = ""
+
+
+func _exit_tree() -> void:
+	_player = null
+	_jeep = null
+	_cq_boat = null
+	_ssn189 = null
+	_surface_fleet = null
+	_helicopter = null
+	_csb8002 = null
+	_csb_rhib_cano = null
+	_hq179 = null
+	_hq179_boat = null
+	_fishing_town = null
+	_living_ai = null
+	_marine_base = null
 
 
 func register_world_refs(
@@ -41,7 +60,9 @@ func register_world_refs(
 	csb_rhib_cano: Node = null,
 	fishing_town: Node = null,
 	living_ai: Node = null,
-	marine_base: Node = null
+	marine_base: Node = null,
+	hq179: Node = null,
+	hq179_boat: Node = null
 ) -> void:
 	_player = player
 	_jeep = jeep
@@ -54,6 +75,17 @@ func register_world_refs(
 	_fishing_town = fishing_town
 	_living_ai = living_ai
 	_marine_base = marine_base
+	_hq179 = hq179
+	_hq179_boat = hq179_boat
+
+
+func register_hq179_refs(hq179: Node, hq179_boat: Node = null) -> void:
+	_hq179 = hq179
+	_hq179_boat = hq179_boat
+
+
+func get_last_loaded_active_vehicle() -> String:
+	return last_loaded_active_vehicle
 
 
 func mark_gameplay_started() -> void:
@@ -118,9 +150,23 @@ func auto_save(reason: String = "auto") -> bool:
 func save_game(reason: String = "manual") -> bool:
 	var p_pos := Vector3(116.8, 2.95, -119.6)
 	var p_yaw := 2.801
+	var active_vehicle_id := ""
 	if InteriorManager != null and InteriorManager.is_inside_interior:
 		p_pos = InteriorManager.saved_exterior_pos
 		p_yaw = InteriorManager.saved_exterior_yaw
+	elif is_instance_valid(_hq179) and _hq179.has_method("is_controlled") and bool(_hq179.call("is_controlled")):
+		# Save safe exterior fallback on Outer Frigate Pier + record active_vehicle = "hq179"
+		active_vehicle_id = "hq179"
+		p_pos = Vector3(376.5, 3.05, 62.0)
+		p_yaw = -PI * 0.5
+	elif is_instance_valid(_hq179_boat) and (
+		(_hq179_boat.has_method("is_player_controlling") and bool(_hq179_boat.call("is_player_controlling")))
+		or (_hq179_boat.has_method("is_chauffeur_mode") and bool(_hq179_boat.call("is_chauffeur_mode")))
+	):
+		active_vehicle_id = "hq179_boat"
+		var hq_boat_pos: Vector3 = (_hq179_boat as Node3D).global_position if _hq179_boat is Node3D else Vector3(376.5, 3.05, 62.0)
+		p_pos = _resolve_safe_exterior_pos(hq_boat_pos)
+		p_yaw = -PI * 0.5
 	elif is_instance_valid(_csb8002) and _csb8002.has_method("is_player_controlling") and bool(_csb8002.call("is_player_controlling")):
 		# Never save player mid-ocean or inside CSB 8002 hull — land cleanly on Finger Pier 3!
 		p_pos = Vector3(224.8, 2.95, 56.2)
@@ -198,6 +244,14 @@ func save_game(reason: String = "manual") -> bool:
 		var rhib_st: Variant = _csb_rhib_cano.call("get_save_state")
 		if rhib_st is Dictionary:
 			vessels_dict["csb_rhib"] = rhib_st
+	if is_instance_valid(_hq179) and _hq179.has_method("export_save_dict"):
+		var hq179_st: Variant = _hq179.call("export_save_dict")
+		if hq179_st is Dictionary:
+			vessels_dict["hq179"] = hq179_st
+	if is_instance_valid(_hq179_boat) and _hq179_boat.has_method("export_save_dict"):
+		var hq179_boat_st: Variant = _hq179_boat.call("export_save_dict")
+		if hq179_boat_st is Dictionary:
+			vessels_dict["hq179_boat"] = hq179_boat_st
 
 	var cmd_done: Array[String] = []
 	var cmd_dismissed: Array[String] = []
@@ -246,6 +300,7 @@ func save_game(reason: String = "manual") -> bool:
 		"settings": GameState.export_settings_dict(),
 		"player_pos": [p_pos.x, p_pos.y, p_pos.z],
 		"player_yaw": p_yaw,
+		"active_vehicle": active_vehicle_id,
 		"jeep": jeep_dict,
 		"vessels": vessels_dict,
 		"command_mgr": {
@@ -284,6 +339,7 @@ func load_game() -> bool:
 		return false
 	var d := parsed as Dictionary
 	var had_settings_file := FileAccess.file_exists(GameState.SETTINGS_PATH)
+	last_loaded_active_vehicle = str(d.get("active_vehicle", ""))
 
 	# Exit interior cleanly before restoring exterior positions without overwriting the save file!
 	if InteriorManager != null and InteriorManager.is_inside_interior:
@@ -482,6 +538,35 @@ func load_game() -> bool:
 			rhib_data = (vv as Dictionary)["csb_rhib"] as Dictionary
 		_csb_rhib_cano.call("restore_save_state", rhib_data)
 
+	if is_instance_valid(_hq179) and _hq179.has_method("import_save_dict"):
+		var hq179_data: Dictionary = {}
+		if vv is Dictionary and (vv as Dictionary).get("hq179") is Dictionary:
+			hq179_data = (vv as Dictionary)["hq179"] as Dictionary
+		elif d.get("hq179") is Dictionary:
+			hq179_data = d["hq179"] as Dictionary
+		if hq179_data.is_empty():
+			# 100% backwards-compatible with v4/v5/v6/v7.1 saves lacking "hq179": reset cleanly to Outer Frigate Pier berth!
+			hq179_data = {
+				"x": HQ179Vessel.HOME_BERTH_POS.x,
+				"z": HQ179Vessel.HOME_BERTH_POS.z,
+				"yaw": HQ179Vessel.HOME_BERTH_YAW,
+				"eot": 0.0,
+				"ka27": {},
+			}
+			_hq179.call("import_save_dict", hq179_data)
+			if _hq179.has_method("reload_all_weapons"):
+				_hq179.call("reload_all_weapons", true)
+		else:
+			_hq179.call("import_save_dict", hq179_data)
+
+	if is_instance_valid(_hq179_boat) and _hq179_boat.has_method("import_save_dict"):
+		var hq179_boat_data: Dictionary = {}
+		if vv is Dictionary and (vv as Dictionary).get("hq179_boat") is Dictionary:
+			hq179_boat_data = (vv as Dictionary)["hq179_boat"] as Dictionary
+		elif d.get("hq179_boat") is Dictionary:
+			hq179_boat_data = d["hq179_boat"] as Dictionary
+		_hq179_boat.call("import_save_dict", hq179_boat_data)
+
 	if is_instance_valid(_marine_base):
 		_marine_base.set("_manual_alert_remaining", 0.0)
 	if is_instance_valid(_living_ai) and _living_ai.has_method("reset_for_session"):
@@ -557,25 +642,31 @@ func _resolve_safe_exterior_pos(raw_pos: Vector3) -> Vector3:
 	if island_t <= 1.00 and raw_pos.y >= 2.15 and raw_pos.y <= 32.0:
 		return Vector3(raw_pos.x, maxf(raw_pos.y, 2.48), raw_pos.z)
 
-	# 3. Valid harbor piers, Mainland Port, Finger Piers 1-3, Drydock, Zone B Shipyard, or Fishing Lock Quays
+	# 3. Valid harbor piers, Mainland Port, Finger Piers 1-3, Drydock, Zone B Shipyard, Outer Frigate Pier HQ-179, or Fishing Lock Quays
 	var on_naval_piers := (raw_pos.x >= -95.0 and raw_pos.x <= 355.0 and raw_pos.z >= -120.0 and raw_pos.z <= 115.0)
+	var on_hq179_pier := (raw_pos.x >= 354.0 and raw_pos.x <= 382.0 and raw_pos.z >= -14.0 and raw_pos.z <= 148.0)
 	var on_fishing_quay := (raw_pos.x >= -295.0 and raw_pos.x <= -140.0 and raw_pos.z >= -145.0 and raw_pos.z <= -36.0)
-	if (on_naval_piers or on_fishing_quay) and raw_pos.y >= 2.20 and raw_pos.y <= 18.0:
+	if (on_naval_piers or on_hq179_pier or on_fishing_quay) and raw_pos.y >= 2.20 and raw_pos.y <= 18.0:
 		return raw_pos
 
-	# 4. Valid 3 satellite islands (Song Tu Tay, Sinh Ton, Nam Yet)
-	var sat_centers: Array[Vector2] = [
-		Vector2(-720.0, -1650.0),
-		Vector2(1320.0, 340.0),
-		Vector2(-1350.0, -280.0),
+	# 4. Valid 6 offshore islands (Song Tu Tay, Sinh Ton, Nam Yet, Dao Da Lon, Dao Da Tay, Dao An Bang)
+	var sat_zones: Array[Vector3] = [
+		Vector3(-720.0, -1650.0, 102.0),
+		Vector3(1320.0, 340.0, 102.0),
+		Vector3(-1350.0, -280.0, 102.0),
+		Vector3(2850.0, -2450.0, 205.0),
+		Vector3(-2950.0, 1450.0, 130.0),
+		Vector3(3250.0, 2150.0, 115.0),
 	]
-	for sc in sat_centers:
-		if p2.distance_to(sc) <= 102.0 and raw_pos.y >= 2.20 and raw_pos.y <= 24.0:
+	for sz in sat_zones:
+		if p2.distance_to(Vector2(sz.x, sz.y)) <= sz.z and raw_pos.y >= 1.85 and raw_pos.y <= 36.0:
 			return raw_pos
 
 	# 5. Swimming / mid-ocean / invalid altitude -> snap cleanly to nearest safe deck or pier!
 	if p2.distance_to(Vector2(1555.0, 1315.0)) <= 180.0:
 		return Vector3(1555.0, 12.15, 1322.5)
+	if p2.distance_to(Vector2(392.0, 62.0)) <= 110.0:
+		return Vector3(376.5, 3.05, 62.0)
 	if p2.distance_to(Vector2(236.5, 58.0)) <= 95.0:
 		return Vector3(224.8, 2.95, 56.2)
 	if raw_pos.z > -45.0 and raw_pos.x > -95.0 and raw_pos.x < 140.0:

@@ -1,15 +1,16 @@
 extends Node3D
 class_name MissileDefenseSimulator
 
-## V6.0.4 Wave 1 — Cold-Launch Vector Missile Defense Simulation Engine (Bastion-P P-800 Oniks & S-400 48N6E3)
-## Strict Metal iOS 60 FPS Guardrails:
-## - Strictly < 8 3D Draw Calls when active (<= 5 DC Bastion-P, <= 4 DC S-400, <= 7 DC simultaneous worst-case)
+## V7.2.0 Wave 4 - Cold-Launch & Ship VLS Vector Missile Simulation Engine
+## (Bastion-P P-800 Oniks, S-400 48N6E3, HQ-179 UKSK Oniks/Kalibr-NK & Redut 9M96E2/9M96D)
+## Strict Metal iOS 30/60 FPS Guardrails:
+## - Strictly 2 missile MultiMesh Draw Calls total (_bastion_mm: 10 slots, _s400_mm: 14 slots = 24 slots, +0 extra DC!)
 ## - Strictly 0 dynamic OmniLight3D / SpotLight3D outdoors (unshaded/emissive/additive ImmediateMesh + Matte PBR)
 ## - 100% pre-allocated reusable object pools (0 runtime allocations in _process, full cleanup in _exit_tree -> 0 leaks)
-## - Authentic 6-phase Bastion-P (Elevating -> Cold Launch -> Gas-Dynamic Pitchover -> Nose Cap Jettison + Fins + Ramjet
-##   -> Sea-Skimming Cruise 240 m/s -> 32m Water Plume Impact) & 5-phase S-400 (Elevating -> Cold Launch -> Pitchover
-##   -> Booster Intercept 320 m/s w/ 3D Proportional Navigation N=3.8 -> Airburst Detonation < 9.5m).
-## - 3 Layer-1 Live Observation Cameras (GROUND_CAM, MISSILE_CHASE_CAM, MISSILE_NOSE_CAM, cull_mask=1, far=6500).
+## - Authentic Bastion-P / Oniks (Cold Launch -> Pitchover -> Nose Cap Jettison + Ramjet -> Sea-Skimming -> 32m Water Plume),
+##   Kalibr-NK (Vertical Booster -> Low-Alt Cruise 16-24m -> Terminal Dive -> Shore Explosion / Water Plume),
+##   S-400 / 9M96E2 / 9M96D (Cold Launch -> Pitchover -> High-G 3D PN Intercept -> Proximity Airburst).
+## - 3 Layer-1 Live Observation Cameras (GROUND_CAM, MISSILE_CHASE_CAM, MISSILE_NOSE_CAM, cull_mask=1, far=11000).
 
 signal live_observation_changed(active: bool, cam_mode: int)
 signal site_state_changed(site_id: String)
@@ -48,12 +49,12 @@ enum MissilePhase {
 	DETONATED_LINGER = 6,
 }
 
-const BASTION_POOL_SIZE: int = 2
-const S400_POOL_SIZE: int = 4
-const TOTAL_MISSILE_SLOTS: int = 6
-const CAP_POOL_SIZE: int = 2
-const VFX_EVENT_POOL_SIZE: int = 8
-const COLD_RING_POOL_SIZE: int = 6
+const BASTION_POOL_SIZE: int = 10
+const S400_POOL_SIZE: int = 14
+const TOTAL_MISSILE_SLOTS: int = 24
+const CAP_POOL_SIZE: int = 10
+const VFX_EVENT_POOL_SIZE: int = 16
+const COLD_RING_POOL_SIZE: int = 16
 const TRAIL_MAX_PTS: int = 72
 const DRONE_TRAIL_MAX_PTS: int = 40
 const TRAIL_SAMPLE_INTERVAL: float = 0.042
@@ -78,6 +79,19 @@ const S400_PITCH_END: float = 1.45
 const S400_INTERCEPT_SPEED: float = 320.0
 const S400_PN_GAIN: float = 3.8
 const S400_PROXIMITY_FUSE_M: float = 9.5
+
+## Ship VLS profile flight constants (HQ-179 UKSK Oniks/Kalibr-NK & Redut 9M96E2/9M96D)
+const ONIKS_SHIP_CRUISE_SPEED: float = 260.0
+const KALIBR_CRUISE_SPEED: float = 185.0
+const KALIBR_DIVE_SPEED: float = 215.0
+const KALIBR_CRUISE_ALT_MIN: float = 16.0
+const KALIBR_CRUISE_ALT_MAX: float = 24.0
+const SAM_9M96E2_SPEED: float = 300.0
+const SAM_9M96E2_PN_GAIN: float = 4.0
+const SAM_9M96E2_FUSE_M: float = 10.0
+const SAM_9M96D_SPEED: float = 360.0
+const SAM_9M96D_PN_GAIN: float = 4.2
+const SAM_9M96D_FUSE_M: float = 11.0
 
 ## Safe offshore target barge presets (always passed through OceanPhysics.clamp_marine_destination)
 const BARGE_PRESETS: Dictionary = {
@@ -125,6 +139,7 @@ var _dk1_heli_ref: Node = null
 var _csb8002_ref: Node = null
 var _c295_transport_ref: Node = null
 var _c295_aewc_ref: Node = null
+var _c4isr_ref: Node = null
 
 ## Shared materials (0 dynamic lights, cleaned up cleanly in _exit_tree)
 var _mat_solid_vc: StandardMaterial3D = null
@@ -145,7 +160,7 @@ var _smoke_mi: MeshInstance3D = null            # 1 DC (all ribbons + cold rings
 var _vfx_mesh: ImmediateMesh = null
 var _vfx_mi: MeshInstance3D = null              # 1 DC (thrusters + ramjet/booster flames + explosions)
 
-## 3 Pre-allocated Layer-1 Live Observation Cameras (cull_mask = 1, far = 6500)
+## 3 Pre-allocated Layer-1 Live Observation Cameras (cull_mask = 1, far = 11000)
 var _cam_ground: Camera3D = null
 var _cam_chase: Camera3D = null
 var _cam_nose: Camera3D = null
@@ -156,11 +171,20 @@ var _focus_missile_slot: int = -1
 var _last_impact_pos: Vector3 = Vector3.ZERO
 var _last_impact_timer: float = 0.0
 var _last_impact_system: String = "bastion"
+var _last_impact_target_id: String = ""
+var _last_impact_was_ship_vls: bool = false
 var _cam_chase_smooth_pos: Vector3 = Vector3.ZERO
 var _cam_chase_smooth_look: Vector3 = Vector3.ZERO
 var _cam_chase_initialized: bool = false
 var _cam_ground_smooth_look: Vector3 = Vector3.ZERO
 var _cam_ground_initialized: bool = false
+
+## Standalone Ship VLS Chase Camera state (works outdoors without entering bastion_ops / s400_ops!)
+var _ship_cam_active: bool = false
+var _ship_cam_slot: int = -1
+var _ship_cam_prev_camera: Camera3D = null
+var _ship_cam_linger_timer: float = 0.0
+var _ship_cam_impact_pos: Vector3 = Vector3.ZERO
 
 ## Site & Ammo state
 var _selected_s400_site: String = "s400_nw"
@@ -253,10 +277,10 @@ var _drone_trail_head: int = 0
 var _drone_trail_count: int = 0
 var _drone_trail_accum: float = 0.0
 
-## Pre-allocated Missile Slots (0..1 = Bastion-P, 2..5 = S-400)
+## Pre-allocated Missile Slots (0..9 = Bastion-P / Oniks / Kalibr, 10..23 = S-400 / 9M96E2 / 9M96D)
 var _missiles: Array[Dictionary] = []
 
-## Pre-allocated Jettisonable Bastion Red Nose Caps (pool of 2)
+## Pre-allocated Jettisonable Bastion / Oniks Red Nose Caps (pool of 10)
 var _caps: Array[Dictionary] = []
 
 ## Pre-allocated Cold-Launch White Smoke Ring Pool
@@ -281,6 +305,10 @@ func _ready() -> void:
 
 func _exit_tree() -> void:
 	_live_obs_active = false
+	_ship_cam_active = false
+	_ship_cam_slot = -1
+	_ship_cam_linger_timer = 0.0
+	_ship_cam_prev_camera = null
 	_clear_all_pending_launches()
 	for cam: Camera3D in [_cam_ground, _cam_chase, _cam_nose]:
 		if cam != null and is_instance_valid(cam):
@@ -321,6 +349,7 @@ func _exit_tree() -> void:
 	_csb8002_ref = null
 	_c295_transport_ref = null
 	_c295_aewc_ref = null
+	_c4isr_ref = null
 	_missiles.clear()
 	_caps.clear()
 	_cold_rings.clear()
@@ -545,11 +574,20 @@ func mark_c4isr_impact_announced() -> void:
 
 
 func is_last_impact_c4isr_target(system_type: String) -> bool:
-	if system_type == "s400":
+	var sys := system_type.strip_edges().to_lower()
+	if sys == "s400":
 		return _drone_route == "c4isr" and _drone_state != DroneState.INACTIVE
-	if system_type == "bastion":
+	if sys == "bastion":
 		return _barge_is_c4isr and _barge_state != BargeState.INACTIVE
+	if sys == "9m96e2" or sys == "9m96d":
+		return _last_impact_was_ship_vls or not _last_impact_target_id.is_empty() or (_drone_route == "c4isr" and _drone_state != DroneState.INACTIVE)
+	if sys == "oniks" or sys == "kalibr":
+		return _last_impact_was_ship_vls or not _last_impact_target_id.is_empty() or (_barge_is_c4isr and _barge_state != BargeState.INACTIVE)
 	return false
+
+
+func get_last_impact_target_id() -> String:
+	return _last_impact_target_id
 
 
 func despawn_c4isr_air_target() -> void:
@@ -668,7 +706,7 @@ func reload_s400(site_id: String = "") -> void:
 
 
 func fire_bastion(salvo_count: int = 1) -> bool:
-	var req_count := clampi(salvo_count, 1, BASTION_POOL_SIZE)
+	var req_count := clampi(salvo_count, 1, BASTION_MAX_AMMO)
 	var avail_ammo: int = int(_site_ammo["bastion_se"])
 	if avail_ammo <= 0:
 		announcement_requested.emit("[BASTION-P] Đã hết đạn trong 4 ống phóng! Hãy bấm Nạp Đạn trước khi phóng.")
@@ -727,7 +765,7 @@ func fire_s400(site_id: String = "") -> bool:
 		announcement_requested.emit("[S-400] Trận địa đã hết đạn 48N6E3! Hãy bấm Nạp Đạn.")
 		return false
 	if _count_free_missile_slots("s400") <= 0:
-		announcement_requested.emit("[S-400] Đã đạt tối đa 4 tên lửa 48N6E3 đang đánh chặn đồng thời!")
+		announcement_requested.emit("[S-400] Đã đạt tối đa %d tên lửa đánh chặn đang hoạt động đồng thời!" % S400_POOL_SIZE)
 		return false
 
 	_live_obs_system = "s400"
@@ -751,7 +789,237 @@ func fire_s400(site_id: String = "") -> bool:
 	return true
 
 
+# ==============================================================================
+# PUBLIC SHIP VLS LAUNCH API & SHARED 0-DC IMPACT VFX (HQ-179 / FUTURE VESSELS)
+# ==============================================================================
+func launch_ship_vls_missile(
+	launch_xf: Transform3D,
+	profile: String,
+	target_pos: Vector3,
+	target_id: String = "",
+	source_name: String = "HQ-179 Đinh Tiên Hoàng",
+	enable_chase_cam: bool = false
+) -> int:
+	var raw_prof := profile.strip_edges().to_lower()
+	var prof := ""
+	match raw_prof:
+		"oniks", "p800", "p800_oniks":
+			prof = "oniks"
+		"kalibr", "kalibr_nk", "3m14":
+			prof = "kalibr"
+		"9m96e2":
+			prof = "9m96e2"
+		"9m96d":
+			prof = "9m96d"
+		_:
+			return -1
+
+	var is_sam := (prof == "9m96e2" or prof == "9m96d")
+	var pool_sys := "s400" if is_sam else "bastion"
+	var chosen := _acquire_missile_slot(pool_sys)
+	if chosen < 0:
+		return -1
+
+	var launch_pos := launch_xf.origin
+	var launch_dir := launch_xf.basis.y
+	if launch_dir.length_squared() < 0.01:
+		launch_dir = Vector3.UP
+	else:
+		launch_dir = launch_dir.normalized()
+	if launch_dir.y < 0.35:
+		launch_dir = Vector3.UP
+
+	var safe_target := target_pos
+	if not safe_target.is_finite():
+		var ship_fwd := -launch_xf.basis.z
+		ship_fwd.y = 0.0
+		if ship_fwd.length_squared() < 0.01:
+			ship_fwd = Vector3(0.0, 0.0, 1.0)
+		else:
+			ship_fwd = ship_fwd.normalized()
+		if is_sam:
+			safe_target = launch_pos + ship_fwd * 1400.0 + Vector3(0.0, 220.0, 0.0)
+		else:
+			safe_target = launch_pos + ship_fwd * 1200.0
+			safe_target.y = 0.0
+
+	var tid := target_id.strip_edges()
+	var is_shore_launch := (prof == "kalibr" and safe_target.y >= 1.5)
+	if tid.is_empty() and not is_shore_launch:
+		if is_sam and _drone_state == DroneState.FLYING and safe_target.distance_to(_drone_pos) <= 180.0:
+			tid = "drone"
+		else:
+			var c4_auto := _resolve_c4isr_ref()
+			if c4_auto != null and c4_auto.has_method("find_nearest_hostile_track_id"):
+				tid = str(c4_auto.call("find_nearest_hostile_track_id", "AIR" if is_sam else "SEA", safe_target, 180.0))
+	var src_lbl := source_name if not source_name.is_empty() else "HQ-179 Đinh Tiên Hoàng"
+	var m: Dictionary = _missiles[chosen]
+	m["active"] = true
+	m["system"] = pool_sys
+	m["profile"] = prof
+	m["site_id"] = "hq179_vls"
+	m["is_ship_vls"] = true
+	m["source_name"] = src_lbl
+	m["target_id"] = tid
+	m["target_pos"] = safe_target
+	m["launch_dir"] = launch_dir
+	m["phase"] = MissilePhase.COLD_LAUNCH
+	m["phase_t"] = 0.0
+	m["flight_t"] = 0.0
+	m["linger_t"] = 0.0
+	m["pos"] = launch_pos
+	m["prev_pos"] = launch_pos
+	m["launch_pos"] = launch_pos
+	m["dir"] = launch_dir
+	m["fin_deploy"] = 0.0
+	m["thruster_active"] = false
+	m["thruster_sign"] = 1.0
+	m["trail_head"] = 0
+	m["trail_count"] = 0
+	m["trail_accum"] = 0.0
+	m["target_xz"] = Vector2(safe_target.x, safe_target.z)
+	m["target_label"] = tid if not tid.is_empty() else ("(%.0f, %.0f)" % [safe_target.x, safe_target.z])
+
+	var tgt_is_barge := false
+	if not is_sam and _barge_state == BargeState.FLOATING:
+		var db := Vector2(safe_target.x - _barge_xz.x, safe_target.z - _barge_xz.y).length()
+		if db <= 60.0 and safe_target.y < 1.5:
+			tgt_is_barge = true
+	m["target_is_barge"] = tgt_is_barge
+
+	var ej_speed := 28.0
+	if prof == "oniks":
+		ej_speed = 28.0
+		m["has_nose_cap"] = true
+		m["has_cap_jettison"] = true
+		m["exhaust_active"] = false
+		m["exhaust_power"] = 0.0
+		m["is_shore_target"] = false
+		m["cruise_speed"] = ONIKS_SHIP_CRUISE_SPEED
+		m["cold_dur"] = 0.95
+		m["pitch_end"] = 1.80
+		m["jettison_end"] = 2.10
+		m["max_flight_t"] = 38.0
+		m["pn_gain"] = 0.0
+		m["fuse_radius"] = BASTION_IMPACT_RADIUS
+		m["boost_burn_end"] = 0.0
+	elif prof == "kalibr":
+		ej_speed = 30.0
+		m["has_nose_cap"] = false
+		m["has_cap_jettison"] = false
+		m["exhaust_active"] = true
+		m["exhaust_power"] = 1.28
+		m["is_shore_target"] = (safe_target.y >= 1.5)
+		m["cruise_speed"] = KALIBR_CRUISE_SPEED
+		m["cold_dur"] = 0.85
+		m["pitch_end"] = 1.85
+		m["jettison_end"] = 1.85
+		m["max_flight_t"] = 52.0
+		m["pn_gain"] = 0.0
+		m["fuse_radius"] = 14.0
+		m["boost_burn_end"] = 1.85
+	elif prof == "9m96e2":
+		ej_speed = 32.0
+		m["has_nose_cap"] = false
+		m["has_cap_jettison"] = false
+		m["exhaust_active"] = false
+		m["exhaust_power"] = 0.0
+		m["is_shore_target"] = false
+		m["cruise_speed"] = SAM_9M96E2_SPEED
+		m["cold_dur"] = 0.65
+		m["pitch_end"] = 1.15
+		m["jettison_end"] = 1.15
+		m["max_flight_t"] = 28.0
+		m["pn_gain"] = SAM_9M96E2_PN_GAIN
+		m["fuse_radius"] = SAM_9M96E2_FUSE_M
+		m["boost_burn_end"] = 6.5
+	else:
+		# "9m96d" extended-range high-speed SAM
+		ej_speed = 34.0
+		m["has_nose_cap"] = false
+		m["has_cap_jettison"] = false
+		m["exhaust_active"] = false
+		m["exhaust_power"] = 0.0
+		m["is_shore_target"] = false
+		m["cruise_speed"] = SAM_9M96D_SPEED
+		m["cold_dur"] = 0.70
+		m["pitch_end"] = 1.20
+		m["jettison_end"] = 1.20
+		m["max_flight_t"] = 36.0
+		m["pn_gain"] = SAM_9M96D_PN_GAIN
+		m["fuse_radius"] = SAM_9M96D_FUSE_M
+		m["boost_burn_end"] = 13.0
+
+	m["vel"] = launch_dir * ej_speed
+	m["speed"] = ej_speed
+
+	var live_tgt := _get_missile_target_pos(m)
+	var d_xz := Vector2(live_tgt.x - launch_pos.x, live_tgt.z - launch_pos.z)
+	if d_xz.length_squared() < 1.0:
+		var fallback_fwd := -launch_xf.basis.z
+		d_xz = Vector2(fallback_fwd.x, fallback_fwd.z)
+		if d_xz.length_squared() < 0.01:
+			d_xz = Vector2(1.0, 0.0)
+	d_xz = d_xz.normalized()
+	m["az_dir"] = Vector3(d_xz.x, 0.0, d_xz.y)
+	m["pitch_rad"] = PI * 0.5
+	m["up"] = -(m["az_dir"] as Vector3)
+
+	_focus_missile_slot = chosen
+	_spawn_cold_launch_ring(launch_pos)
+	if not GameState.cinematic_playing and AudioManager != null:
+		if prof == "kalibr" and AudioManager.has_method("play_vls_launch"):
+			AudioManager.play_vls_launch()
+		elif AudioManager.has_method("play_cold_launch_thump"):
+			AudioManager.play_cold_launch_thump()
+
+	missile_launched.emit(prof, "hq179_vls", chosen)
+	missile_phase_changed.emit(prof, "VERTICAL_BOOST" if prof == "kalibr" else "COLD_LAUNCH")
+	match prof:
+		"oniks":
+			announcement_requested.emit("[%s] PHÓNG LẠNH P-800 Oniks từ cụm UKSK! Đang xoay hướng bám mặt biển siêu thanh!" % src_lbl)
+		"kalibr":
+			var tgt_kind := "mục tiêu bờ đảo" if bool(m["is_shore_target"]) else "mục tiêu mặt biển"
+			announcement_requested.emit("[%s] KHAI HỎA Kalibr-NK từ cụm UKSK! Hành trình bay thấp công phá %s!" % [src_lbl, tgt_kind])
+		"9m96e2":
+			announcement_requested.emit("[%s] PHÓNG LẠNH phòng không 9M96E2 (Redut)! Dẫn đường tỉ lệ 3D đánh chặn mục tiêu bay!" % src_lbl)
+		_:
+			announcement_requested.emit("[%s] PHÓNG LẠNH phòng không tầm xa 9M96D (Redut)! Tăng tốc đánh chặn siêu thanh!" % src_lbl)
+
+	if enable_chase_cam and not _live_obs_active:
+		_activate_ship_chase_cam(chosen)
+
+	return chosen
+
+
+func cancel_ship_missile_cam() -> void:
+	if not _ship_cam_active:
+		return
+	_ship_cam_active = false
+	_ship_cam_slot = -1
+	_ship_cam_linger_timer = 0.0
+	if _cam_chase != null and is_instance_valid(_cam_chase):
+		_cam_chase.current = false
+	if _ship_cam_prev_camera != null and is_instance_valid(_ship_cam_prev_camera) and _ship_cam_prev_camera.is_inside_tree():
+		_ship_cam_prev_camera.make_current()
+	_ship_cam_prev_camera = null
+
+
+func is_ship_missile_cam_active() -> bool:
+	return _ship_cam_active
+
+
+func spawn_shore_or_water_impact(world_pos: Vector3, is_shore: bool = false, scale: float = 1.0) -> void:
+	var sc := clampf(scale, 0.35, 2.5)
+	if is_shore:
+		_spawn_vfx_event(world_pos, "shore_explosion", sc)
+	else:
+		var wy := OceanPhysics.sample_wave_height(world_pos.x, world_pos.z) if OceanPhysics != null else world_pos.y
+		_spawn_vfx_event(Vector3(world_pos.x, wy, world_pos.z), "water_plume", sc)
+
+
 func enter_live_observation(system_type: String = "", cam_mode: int = CameraView.GROUND_CAM) -> void:
+	cancel_ship_missile_cam()
 	if not system_type.is_empty():
 		_live_obs_system = "s400" if system_type.to_lower().begins_with("s400") else "bastion"
 	_live_obs_active = true
@@ -791,16 +1059,23 @@ func exit_live_observation() -> void:
 
 
 func reset_active_engagements(reset_ammo_and_targets: bool = false) -> void:
+	cancel_ship_missile_cam()
 	exit_live_observation()
 	_clear_all_pending_launches()
 	_focus_missile_slot = -1
 	_last_impact_timer = 0.0
+	_last_impact_target_id = ""
+	_last_impact_was_ship_vls = false
 	_drone_trail_count = 0
 	_drone_trail_head = 0
 	_drone_trail_accum = 0.0
 	_drone_trail_ages.fill(99.0)
 	for m: Dictionary in _missiles:
 		m["active"] = false
+		m["is_ship_vls"] = false
+		m["target_id"] = ""
+		m["source_name"] = ""
+		m["is_shore_target"] = false
 		m["phase"] = MissilePhase.IDLE
 		m["phase_t"] = 0.0
 		m["flight_t"] = 0.0
@@ -1148,6 +1423,8 @@ func _process(delta: float) -> void:
 
 	if _live_obs_active:
 		_update_observation_cameras(dt, false)
+	elif _ship_cam_active:
+		_update_ship_chase_camera(dt, false)
 
 	_sync_missile_multimeshes()
 	_rebuild_dynamic_immediate_meshes()
@@ -1230,6 +1507,25 @@ func _tick_pending_site(site_id: String, dt: float) -> void:
 		q["active"] = false
 
 
+func _acquire_missile_slot(pool_sys: String) -> int:
+	var start_idx := 0 if pool_sys == "bastion" else BASTION_POOL_SIZE
+	var end_idx := BASTION_POOL_SIZE if pool_sys == "bastion" else TOTAL_MISSILE_SLOTS
+	# Pass 1: Prefer completely IDLE slot so lingering smoke trails are preserved
+	for i: int in range(start_idx, end_idx):
+		if int(_missiles[i]["phase"]) == MissilePhase.IDLE:
+			return i
+	# Pass 2: Reuse oldest DETONATED_LINGER slot if pool is busy
+	var oldest_idx := -1
+	var oldest_linger := -1.0
+	for i: int in range(start_idx, end_idx):
+		if int(_missiles[i]["phase"]) == MissilePhase.DETONATED_LINGER:
+			var lt: float = float(_missiles[i]["linger_t"])
+			if lt > oldest_linger:
+				oldest_linger = lt
+				oldest_idx = i
+	return oldest_idx
+
+
 func _spawn_missile_from_pool(
 	sys_type: String,
 	site_id: String,
@@ -1237,14 +1533,7 @@ func _spawn_missile_from_pool(
 	target_xz: Vector2,
 	target_label: String
 ) -> bool:
-	var start_idx := 0 if sys_type == "bastion" else BASTION_POOL_SIZE
-	var end_idx := BASTION_POOL_SIZE if sys_type == "bastion" else TOTAL_MISSILE_SLOTS
-	var chosen := -1
-	for i: int in range(start_idx, end_idx):
-		var ph: int = int(_missiles[i]["phase"])
-		if ph == MissilePhase.IDLE or ph == MissilePhase.DETONATED_LINGER:
-			chosen = i
-			break
+	var chosen := _acquire_missile_slot(sys_type)
 	if chosen < 0:
 		return false
 	var ammo: int = int(_site_ammo.get(site_id, 0))
@@ -1276,7 +1565,23 @@ func _spawn_missile_from_pool(
 	var m: Dictionary = _missiles[chosen]
 	m["active"] = true
 	m["system"] = sys_type
+	m["profile"] = sys_type
 	m["site_id"] = site_id
+	m["is_ship_vls"] = false
+	m["source_name"] = "BASTION-P" if sys_type == "bastion" else "S-400"
+	m["target_id"] = ""
+	m["target_pos"] = Vector3(target_xz.x, 0.0, target_xz.y)
+	m["launch_dir"] = Vector3.UP
+	m["is_shore_target"] = false
+	m["has_cap_jettison"] = (sys_type == "bastion")
+	m["cruise_speed"] = BASTION_CRUISE_SPEED if sys_type == "bastion" else S400_INTERCEPT_SPEED
+	m["cold_dur"] = BASTION_COLD_DUR if sys_type == "bastion" else S400_COLD_DUR
+	m["pitch_end"] = BASTION_PITCH_END if sys_type == "bastion" else S400_PITCH_END
+	m["jettison_end"] = BASTION_JETTISON_END if sys_type == "bastion" else S400_PITCH_END
+	m["pn_gain"] = S400_PN_GAIN
+	m["fuse_radius"] = BASTION_IMPACT_RADIUS if sys_type == "bastion" else S400_PROXIMITY_FUSE_M
+	m["max_flight_t"] = 28.0 if sys_type == "bastion" else 20.0
+	m["boost_burn_end"] = 0.0
 	m["phase"] = MissilePhase.COLD_LAUNCH
 	m["phase_t"] = 0.0
 	m["flight_t"] = 0.0
@@ -1522,20 +1827,29 @@ func _tick_missiles(dt: float) -> void:
 
 		var sys: String = str(m["system"])
 		if sys == "bastion":
-			_tick_bastion_missile(m, dt)
+			_tick_bastion_missile(i, m, dt)
 		else:
-			_tick_s400_missile(m, dt)
+			_tick_s400_missile(i, m, dt)
 
 
-func _tick_bastion_missile(m: Dictionary, dt: float) -> void:
+func _tick_bastion_missile(slot_idx: int, m: Dictionary, dt: float) -> void:
 	var ft: float = float(m["flight_t"]) + dt
 	m["flight_t"] = ft
 	var pos: Vector3 = m["pos"] as Vector3
 	m["prev_pos"] = pos
 	var az: Vector3 = m["az_dir"] as Vector3
 	var ph: int = int(m["phase"])
+	var prof: String = str(m["profile"])
+	var is_kalibr: bool = (prof == "kalibr")
+	var is_shore: bool = bool(m["is_shore_target"])
+	var cold_dur: float = float(m["cold_dur"])
+	var pitch_end: float = float(m["pitch_end"])
+	var jettison_end: float = float(m["jettison_end"])
+	var cruise_spd: float = float(m["cruise_speed"])
+	var max_ft: float = float(m["max_flight_t"])
+	var launch_dir: Vector3 = (m["launch_dir"] as Vector3).normalized()
 
-	# Dynamically update azimuth if tracking floating target barge
+	# Dynamically update azimuth toward target (barge / C4ISR sea bogey / shore GPS)
 	var tgt_pos := _get_missile_target_pos(m)
 	var to_tgt_xz := Vector3(tgt_pos.x - pos.x, 0.0, tgt_pos.z - pos.z)
 	var dist_xz := to_tgt_xz.length()
@@ -1543,56 +1857,93 @@ func _tick_bastion_missile(m: Dictionary, dt: float) -> void:
 		az = to_tgt_xz / dist_xz
 		m["az_dir"] = az
 
-	# PHASE 2: COLD_LAUNCH (0.00 .. 1.05s) — vertical pneumatic ejection, main engine OFF!
-	if ft < BASTION_COLD_DUR:
+	# PHASE 2: COLD_LAUNCH / KALIBR VERTICAL_BOOST
+	if ft < cold_dur:
 		var vel: Vector3 = m["vel"] as Vector3
-		vel.y -= 9.81 * dt
-		pos += vel * dt
-		m["pos"] = pos
-		m["vel"] = vel
-		m["speed"] = vel.length()
-		m["dir"] = Vector3.UP
-		m["up"] = -az
-		m["pitch_rad"] = PI * 0.5
-		m["thruster_active"] = false
-		m["exhaust_active"] = false
-		m["exhaust_power"] = 0.0
-		_sample_missile_trail(m, pos - Vector3(0.0, 4.2, 0.0), 0.72, 0, dt)
+		if is_kalibr:
+			# Hot vertical UKSK booster launch accelerating cleanly above flagship mast
+			vel += launch_dir * 34.0 * dt
+			vel.y -= 9.81 * dt
+			pos += vel * dt
+			var cur_d := vel.normalized() if vel.length_squared() > 0.25 else launch_dir
+			m["pos"] = pos
+			m["vel"] = vel
+			m["speed"] = vel.length()
+			m["dir"] = cur_d
+			m["up"] = -az
+			m["pitch_rad"] = PI * 0.5
+			m["thruster_active"] = false
+			m["exhaust_active"] = true
+			m["exhaust_power"] = 1.28 + 0.12 * sin(_sim_time * 40.0)
+			_sample_missile_trail(m, pos - cur_d * 4.3, 0.95, 1, dt)
+		else:
+			# Vertical pneumatic cold ejection, main ramjet OFF!
+			vel.y -= 9.81 * dt
+			pos += vel * dt
+			m["pos"] = pos
+			m["vel"] = vel
+			m["speed"] = vel.length()
+			m["dir"] = launch_dir
+			m["up"] = -az
+			m["pitch_rad"] = PI * 0.5
+			m["thruster_active"] = false
+			m["exhaust_active"] = false
+			m["exhaust_power"] = 0.0
+			_sample_missile_trail(m, pos - launch_dir * 4.2, 0.72, 0, dt)
 		return
 
-	# PHASE 3: PITCH_OVER_THRUSTERS (1.05 .. 1.95s) — additive gas-dynamic nose thrusters pitch onto GPS azimuth!
-	if ft < BASTION_PITCH_END:
+	# PHASE 3: PITCH_OVER_THRUSTERS (or Kalibr smooth booster pitchover)
+	if ft < pitch_end:
 		if ph != MissilePhase.PITCH_OVER_THRUSTERS:
 			m["phase"] = MissilePhase.PITCH_OVER_THRUSTERS
-			missile_phase_changed.emit("bastion", "PITCH_OVER_THRUSTERS")
-			if not GameState.cinematic_playing and AudioManager != null and AudioManager.has_method("play_attitude_thruster"):
-				AudioManager.play_attitude_thruster()
-		var u := clampf((ft - BASTION_COLD_DUR) / (BASTION_PITCH_END - BASTION_COLD_DUR), 0.0, 1.0)
+			missile_phase_changed.emit(prof, "PITCH_OVER_THRUSTERS")
+			if not GameState.cinematic_playing and AudioManager != null:
+				if not is_kalibr and AudioManager.has_method("play_attitude_thruster"):
+					AudioManager.play_attitude_thruster()
+				elif is_kalibr and AudioManager.has_method("play_ramjet_ignition"):
+					AudioManager.play_ramjet_ignition()
+		var u := clampf((ft - cold_dur) / maxf(pitch_end - cold_dur, 0.05), 0.0, 1.0)
 		var smooth_u := u * u * (3.0 - 2.0 * u)
-		var pitch_rad := lerpf(PI * 0.5, -0.14, smooth_u)
+		var end_pitch := -0.04 if is_kalibr else -0.14
+		var pitch_rad := lerpf(PI * 0.5, end_pitch, smooth_u)
 		m["pitch_rad"] = pitch_rad
 		var cur_fwd := (az * cos(pitch_rad) + Vector3.UP * sin(pitch_rad)).normalized()
 		var cur_up := (Vector3.UP * cos(pitch_rad) - az * sin(pitch_rad)).normalized()
-		var vel: Vector3 = m["vel"] as Vector3
-		vel.y = lerpf(vel.y, -2.5, clampf(dt * 3.0, 0.0, 1.0))
-		vel.x = lerpf(vel.x, az.x * 18.0, clampf(dt * 2.2, 0.0, 1.0))
-		vel.z = lerpf(vel.z, az.z * 18.0, clampf(dt * 2.2, 0.0, 1.0))
-		pos += vel * dt
-		m["pos"] = pos
-		m["vel"] = vel
-		m["speed"] = vel.length()
-		m["dir"] = cur_fwd
-		m["up"] = cur_up
-		m["thruster_active"] = true
-		# First 68%: main steering jet firing +cur_up (pushes nose down onto azimuth); last 32%: counter-arrest pulse!
-		m["thruster_sign"] = 1.0 if u < 0.68 else -1.0
-		m["exhaust_active"] = false
-		m["exhaust_power"] = 0.0
-		_sample_missile_trail(m, pos - cur_fwd * 4.2, 0.85, 0, dt)
+		if is_kalibr:
+			var spd_k := lerpf(float(m["speed"]), 122.0, clampf(dt * 3.4, 0.0, 1.0))
+			var vel_k := cur_fwd * spd_k
+			pos += vel_k * dt
+			m["pos"] = pos
+			m["vel"] = vel_k
+			m["speed"] = spd_k
+			m["dir"] = cur_fwd
+			m["up"] = cur_up
+			m["fin_deploy"] = smooth_u
+			m["thruster_active"] = false
+			m["exhaust_active"] = true
+			m["exhaust_power"] = lerpf(1.22, 0.85, u)
+			_sample_missile_trail(m, pos - cur_fwd * 4.3, 0.92, 1, dt)
+		else:
+			var vel: Vector3 = m["vel"] as Vector3
+			vel.y = lerpf(vel.y, -2.5, clampf(dt * 3.0, 0.0, 1.0))
+			vel.x = lerpf(vel.x, az.x * 18.0, clampf(dt * 2.2, 0.0, 1.0))
+			vel.z = lerpf(vel.z, az.z * 18.0, clampf(dt * 2.2, 0.0, 1.0))
+			pos += vel * dt
+			m["pos"] = pos
+			m["vel"] = vel
+			m["speed"] = vel.length()
+			m["dir"] = cur_fwd
+			m["up"] = cur_up
+			m["thruster_active"] = true
+			# First 68%: main steering jet firing +cur_up (pushes nose down onto azimuth); last 32%: counter-arrest pulse!
+			m["thruster_sign"] = 1.0 if u < 0.68 else -1.0
+			m["exhaust_active"] = false
+			m["exhaust_power"] = 0.0
+			_sample_missile_trail(m, pos - cur_fwd * 4.2, 0.85, 0, dt)
 		return
 
-	# PHASE 4: NOSE_CAP_JETTISON (1.95 .. 2.25s) — jettison red nose cap sideways, deploy 4 fins, ignite ramjet!
-	if ft < BASTION_JETTISON_END:
+	# PHASE 4: NOSE_CAP_JETTISON (Bastion-P & P-800 Oniks only; Kalibr transitions straight to cruise!)
+	if bool(m["has_cap_jettison"]) and ft < jettison_end:
 		if ph != MissilePhase.NOSE_CAP_JETTISON:
 			m["phase"] = MissilePhase.NOSE_CAP_JETTISON
 			m["has_nose_cap"] = false
@@ -1600,10 +1951,10 @@ func _tick_bastion_missile(m: Dictionary, dt: float) -> void:
 			var cf: Vector3 = m["dir"] as Vector3
 			var cu: Vector3 = m["up"] as Vector3
 			_spawn_jettisoned_nose_cap(pos + cf * 4.45, m["vel"] as Vector3, cf, cu)
-			missile_phase_changed.emit("bastion", "NOSE_CAP_JETTISON")
-			if AudioManager != null and AudioManager.has_method("play_ramjet_ignition"):
+			missile_phase_changed.emit(prof, "NOSE_CAP_JETTISON")
+			if not GameState.cinematic_playing and AudioManager != null and AudioManager.has_method("play_ramjet_ignition"):
 				AudioManager.play_ramjet_ignition()
-		var u := clampf((ft - BASTION_PITCH_END) / (BASTION_JETTISON_END - BASTION_PITCH_END), 0.0, 1.0)
+		var u := clampf((ft - pitch_end) / maxf(jettison_end - pitch_end, 0.05), 0.0, 1.0)
 		m["fin_deploy"] = clampf(u * 1.15, 0.0, 1.0)
 		var spd := lerpf(float(m["speed"]), 125.0, clampf(dt * 5.8, 0.0, 1.0))
 		var cur_fwd := (az * cos(-0.16) + Vector3.UP * sin(-0.16)).normalized()
@@ -1620,25 +1971,80 @@ func _tick_bastion_missile(m: Dictionary, dt: float) -> void:
 		_sample_missile_trail(m, pos - cur_fwd * 4.4, 1.15, 1, dt)
 		return
 
-	# PHASE 5: SEA_SKIMMING_CRUISE (2.25s -> impact) — 240 m/s racing at Y = max(wave + 7.5, 8.5)!
+	# PHASE 5: SEA_SKIMMING_CRUISE (Bastion 240 m/s, Oniks 260 m/s, Kalibr 185 m/s w/ terminal steep dive!)
 	if ph != MissilePhase.SEA_SKIMMING_CRUISE:
 		m["phase"] = MissilePhase.SEA_SKIMMING_CRUISE
 		m["fin_deploy"] = 1.0
 		m["thruster_active"] = false
-		missile_phase_changed.emit("bastion", "SEA_SKIMMING_CRUISE")
+		missile_phase_changed.emit(prof, "SEA_SKIMMING_CRUISE")
 
-	var spd: float = move_toward(float(m["speed"]), BASTION_CRUISE_SPEED, 165.0 * dt)
 	var wave_y: float = OceanPhysics.sample_wave_height(pos.x, pos.z) if OceanPhysics != null else 0.0
+	var prev_pos := pos
+	var move_dir := az
+	var spd := float(m["speed"])
+
+	if is_kalibr:
+		# Kalibr-NK: low-altitude terrain/sea-skimming cruise (~16-24m clearing waves/ridges) + terminal steep dive!
+		var in_terminal_dive := dist_xz < 240.0
+		var target_spd := KALIBR_DIVE_SPEED if in_terminal_dive else cruise_spd
+		spd = move_toward(spd, target_spd, 140.0 * dt)
+		if in_terminal_dive:
+			var aim_pt := tgt_pos if is_shore else Vector3(tgt_pos.x, maxf(wave_y + 1.0, 1.0), tgt_pos.z)
+			var to_aim := aim_pt - pos
+			if to_aim.length_squared() > 1.0:
+				var desired_dir := to_aim.normalized()
+				var blended := (m["dir"] as Vector3).lerp(desired_dir, clampf(dt * 7.5, 0.0, 1.0))
+				move_dir = blended.normalized() if blended.length_squared() > 0.001 else desired_dir
+			else:
+				move_dir = az
+		else:
+			var base_skim_y := clampf(maxf(wave_y + 18.0, 20.0), KALIBR_CRUISE_ALT_MIN, maxf(KALIBR_CRUISE_ALT_MAX, wave_y + 18.0))
+			var desired_y := base_skim_y
+			if is_shore and dist_xz < 750.0:
+				# Pop-up clearance above rugged island terrain (e.g. Dao Da Lon ~30m peaks) before terminal dive!
+				var popup_t := clampf((750.0 - dist_xz) / 400.0, 0.0, 1.0)
+				var ridge_clear_y := maxf(base_skim_y, tgt_pos.y + 24.0)
+				desired_y = lerpf(base_skim_y, ridge_clear_y, popup_t)
+			var vy_cmd := clampf((desired_y - pos.y) * 2.6, -34.0, 34.0)
+			move_dir = Vector3(az.x * spd, vy_cmd, az.z * spd).normalized()
+		var vel := move_dir * spd
+		pos += vel * dt
+		if not is_shore and not in_terminal_dive:
+			var min_y_k := maxf(wave_y + 3.0, 3.2)
+			if pos.y < min_y_k:
+				pos.y = min_y_k
+		m["pos"] = pos
+		m["vel"] = vel
+		m["speed"] = spd
+		m["dir"] = move_dir
+		m["up"] = Vector3.UP
+		m["exhaust_active"] = true
+		m["exhaust_power"] = 0.86 + 0.10 * sin(_sim_time * 36.0)
+		_sample_missile_trail(m, pos - move_dir * 4.4, 0.82, 1, dt)
+
+		if is_shore:
+			var seg_d3 := _closest_point_dist_3d(prev_pos, pos, tgt_pos)
+			var hit_xz := _closest_point_dist_xz(prev_pos, pos, tgt_pos)
+			if seg_d3 <= 14.0 or (hit_xz <= 18.0 and pos.y <= tgt_pos.y + 4.5) or ft > max_ft:
+				_detonate_bastion_missile(slot_idx, m, tgt_pos)
+		else:
+			var seg_dist_k := _closest_point_dist_xz(prev_pos, pos, tgt_pos)
+			var hit_rad_k := BASTION_BARGE_HIT_RADIUS * 0.65 if bool(m["target_is_barge"]) else 16.0
+			if seg_dist_k <= hit_rad_k or ft > max_ft:
+				_detonate_bastion_missile(slot_idx, m, Vector3(tgt_pos.x, maxf(wave_y, 0.0), tgt_pos.z))
+		return
+
+	# Bastion-P / Ship P-800 Oniks supersonic sea-skimming cruise
+	spd = move_toward(spd, cruise_spd, 175.0 * dt)
 	var sea_skim_y: float = maxf(wave_y + 7.5, 8.5)
-	# Terminal waterline dive onto barge hull inside last 150m
+	# Terminal waterline dive onto barge or sea target inside last 155m
 	var desired_y := sea_skim_y
-	if bool(m["target_is_barge"]) and dist_xz < 150.0:
-		desired_y = lerpf(maxf(wave_y + 2.8, 3.0), sea_skim_y, clampf((dist_xz - 24.0) / 126.0, 0.0, 1.0))
+	if (bool(m["target_is_barge"]) or bool(m["is_ship_vls"])) and dist_xz < 155.0:
+		desired_y = lerpf(maxf(wave_y + 2.8, 3.0), sea_skim_y, clampf((dist_xz - 24.0) / 131.0, 0.0, 1.0))
 
 	var vy_cmd := clampf((desired_y - pos.y) * 2.8, -42.0, 28.0)
-	var move_dir := Vector3(az.x * spd, vy_cmd, az.z * spd).normalized()
+	move_dir = Vector3(az.x * spd, vy_cmd, az.z * spd).normalized()
 	var vel := move_dir * spd
-	var prev_pos := pos
 	pos += vel * dt
 
 	# Never clip under wave surface before detonation
@@ -1655,14 +2061,20 @@ func _tick_bastion_missile(m: Dictionary, dt: float) -> void:
 	m["exhaust_power"] = 1.0 + 0.14 * sin(_sim_time * 42.0)
 	_sample_missile_trail(m, pos - move_dir * 4.4, 0.95, 1, dt)
 
-	# PHASE 6: IMPACT_DETONATION check (swept horizontal segment distance -> 0 tunneling at 240 m/s!)
+	# PHASE 6: IMPACT_DETONATION check (swept horizontal segment distance -> 0 tunneling at 240-260 m/s!)
 	var seg_dist := _closest_point_dist_xz(prev_pos, pos, tgt_pos)
-	var hit_rad := BASTION_BARGE_HIT_RADIUS * 0.65 if bool(m["target_is_barge"]) else BASTION_IMPACT_RADIUS
-	if seg_dist <= hit_rad or ft > 28.0:
-		_detonate_bastion_missile(m, Vector3(tgt_pos.x, maxf(wave_y, 0.0), tgt_pos.z))
+	var hit_rad := BASTION_BARGE_HIT_RADIUS * 0.65 if bool(m["target_is_barge"]) else (18.0 if bool(m["is_ship_vls"]) else BASTION_IMPACT_RADIUS)
+	if seg_dist <= hit_rad or ft > max_ft:
+		_detonate_bastion_missile(slot_idx, m, Vector3(tgt_pos.x, maxf(wave_y, 0.0), tgt_pos.z))
 
 
-func _detonate_bastion_missile(m: Dictionary, impact_pos: Vector3) -> void:
+func _detonate_bastion_missile(slot_idx: int, m: Dictionary, impact_pos: Vector3) -> void:
+	var prof: String = str(m["profile"])
+	var is_ship: bool = bool(m["is_ship_vls"])
+	var is_shore: bool = bool(m["is_shore_target"])
+	var src_lbl: String = str(m["source_name"])
+	var tid: String = str(m["target_id"])
+
 	m["phase"] = MissilePhase.DETONATED_LINGER
 	m["linger_t"] = 0.0
 	m["exhaust_active"] = false
@@ -1672,13 +2084,22 @@ func _detonate_bastion_missile(m: Dictionary, impact_pos: Vector3) -> void:
 	_last_impact_pos = impact_pos
 	_last_impact_timer = 5.5
 	_last_impact_system = "bastion"
+	_last_impact_target_id = tid
+	_last_impact_was_ship_vls = is_ship
 
-	_spawn_vfx_event(impact_pos, "water_impact")
+	if _ship_cam_active and _ship_cam_slot == slot_idx:
+		_ship_cam_impact_pos = impact_pos
+		_ship_cam_linger_timer = 2.6
+
+	if is_shore:
+		_spawn_vfx_event(impact_pos, "shore_explosion", 1.25)
+	else:
+		_spawn_vfx_event(impact_pos, "water_impact", 1.0)
 	if not GameState.cinematic_playing and AudioManager != null and AudioManager.has_method("play_missile_explosion"):
 		AudioManager.play_missile_explosion()
 
 	var hit_barge := false
-	if _barge_state == BargeState.FLOATING or (_barge_state == BargeState.SINKING and _barge_state_t < 4.5):
+	if not is_shore and (_barge_state == BargeState.FLOATING or (_barge_state == BargeState.SINKING and _barge_state_t < 4.5)):
 		var d_barge := Vector2(impact_pos.x - _barge_xz.x, impact_pos.z - _barge_xz.y).length()
 		if d_barge <= BASTION_BARGE_HIT_RADIUS:
 			hit_barge = true
@@ -1686,31 +2107,63 @@ func _detonate_bastion_missile(m: Dictionary, impact_pos: Vector3) -> void:
 				_barge_state = BargeState.SINKING
 				_barge_state_t = 0.0
 
-	missile_phase_changed.emit("bastion", "IMPACT_DETONATION")
+	var hit_target := hit_barge
+	if is_ship:
+		if is_shore:
+			hit_target = true
+		elif not tid.is_empty():
+			hit_target = true
+		else:
+			var c4 := _resolve_c4isr_ref()
+			if c4 != null and c4.has_method("has_active_track_near") and bool(c4.call("has_active_track_near", "SEA", impact_pos, 165.0)):
+				hit_target = true
+
+	missile_phase_changed.emit(prof, "IMPACT_DETONATION")
 	var summary := ""
-	if hit_barge:
-		summary = "[BASTION-P] TRÚNG ĐÍCH! P-800 Oniks đánh chìm %s tại (%.0f, %.0f) - Cột nước cao 32m!" % [_barge_label, impact_pos.x, impact_pos.z]
+	if is_ship:
+		var msl_nm := "Kalibr-NK" if prof == "kalibr" else "P-800 Oniks"
+		if is_shore:
+			summary = "[%s] TRÚNG ĐÍCH BỜ ĐẢO! %s công phá mục tiêu tại (%.0f, %.0f · cao %.0fm)!" % [src_lbl, msl_nm, impact_pos.x, impact_pos.z, impact_pos.y]
+		elif hit_barge:
+			summary = "[%s] TRÚNG ĐÍCH! %s đánh chìm %s tại (%.0f, %.0f) - Cột nước cao 32m!" % [src_lbl, msl_nm, _barge_label, impact_pos.x, impact_pos.z]
+		elif hit_target:
+			summary = "[%s] TRÚNG ĐÍCH! %s đánh trúng mục tiêu biển tại (%.0f, %.0f) - Cột nước nổ cao 32m!" % [src_lbl, msl_nm, impact_pos.x, impact_pos.z]
+		else:
+			summary = "[%s] %s đánh trúng tọa độ biển (%.0f, %.0f) - Cột nước nổ cao 32m!" % [src_lbl, msl_nm, impact_pos.x, impact_pos.z]
 	else:
-		summary = "[BASTION-P] P-800 Oniks đánh trúng tọa độ GPS (%.0f, %.0f) - Cột nước nổ cao 32m!" % [impact_pos.x, impact_pos.z]
+		if hit_barge:
+			summary = "[BASTION-P] TRÚNG ĐÍCH! P-800 Oniks đánh chìm %s tại (%.0f, %.0f) - Cột nước cao 32m!" % [_barge_label, impact_pos.x, impact_pos.z]
+		else:
+			summary = "[BASTION-P] P-800 Oniks đánh trúng tọa độ GPS (%.0f, %.0f) - Cột nước nổ cao 32m!" % [impact_pos.x, impact_pos.z]
 	_c4isr_impact_announced = false
-	missile_impacted.emit("bastion", hit_barge, impact_pos, summary)
+	missile_impacted.emit(prof, hit_target, impact_pos, summary)
 	if not _c4isr_impact_announced:
 		announcement_requested.emit(summary)
 
 
-func _tick_s400_missile(m: Dictionary, dt: float) -> void:
+func _tick_s400_missile(slot_idx: int, m: Dictionary, dt: float) -> void:
 	var ft: float = float(m["flight_t"]) + dt
 	m["flight_t"] = ft
 	var pos: Vector3 = m["pos"] as Vector3
 	m["prev_pos"] = pos
 	var ph: int = int(m["phase"])
+	var prof: String = str(m["profile"])
+	var is_ship: bool = bool(m["is_ship_vls"])
+	var cold_dur: float = float(m["cold_dur"])
+	var pitch_end: float = float(m["pitch_end"])
+	var intercept_spd: float = float(m["cruise_speed"])
+	var pn_gain: float = float(m["pn_gain"])
+	var fuse_rad: float = float(m["fuse_radius"])
+	var max_ft: float = float(m["max_flight_t"])
+	var boost_burn_end: float = float(m["boost_burn_end"])
+	var launch_dir: Vector3 = (m["launch_dir"] as Vector3).normalized()
 
-	# Target position & velocity (always S400TargetDrone or last known lead point — NEVER friendly!)
-	var tgt_pos := _drone_pos if _drone_state != DroneState.INACTIVE else Vector3(0.0, 210.0, -1100.0)
-	var tgt_vel := _drone_vel if _drone_state == DroneState.FLYING else Vector3.ZERO
+	# Live target position & velocity (S-400 drone, active C4ISR air track, or aimed 3D point — NEVER friendly!)
+	var tgt_pos := _get_missile_target_pos(m)
+	var tgt_vel := _get_missile_target_vel(m)
 	var to_tgt := tgt_pos - pos
 	var dist_to_tgt := to_tgt.length()
-	var t_go := clampf(dist_to_tgt / S400_INTERCEPT_SPEED, 0.15, 8.0)
+	var t_go := clampf(dist_to_tgt / maxf(intercept_spd, 120.0), 0.12, 8.0)
 	var lead_pos := tgt_pos + tgt_vel * t_go * 0.72
 	var lead_vec := lead_pos - pos
 	var lead_dir := lead_vec.normalized() if lead_vec.length_squared() > 1.0 else Vector3(0.0, 0.25, -0.96).normalized()
@@ -1719,30 +2172,30 @@ func _tick_s400_missile(m: Dictionary, dt: float) -> void:
 		m["az_dir"] = lead_xz.normalized()
 	var az: Vector3 = m["az_dir"] as Vector3
 
-	# PHASE 2: COLD_LAUNCH (0.00 .. 0.85s) — vertical pneumatic ejection 12.33 -> ~36m, booster OFF!
-	if ft < S400_COLD_DUR:
+	# PHASE 2: COLD_LAUNCH — vertical pneumatic ejection, booster OFF!
+	if ft < cold_dur:
 		var vel: Vector3 = m["vel"] as Vector3
 		vel.y -= 9.81 * dt
 		pos += vel * dt
 		m["pos"] = pos
 		m["vel"] = vel
 		m["speed"] = vel.length()
-		m["dir"] = Vector3.UP
+		m["dir"] = launch_dir
 		m["up"] = -az
 		m["thruster_active"] = false
 		m["exhaust_active"] = false
 		m["exhaust_power"] = 0.0
-		_sample_missile_trail(m, pos - Vector3(0.0, 3.6, 0.0), 0.65, 0, dt)
+		_sample_missile_trail(m, pos - launch_dir * 3.6, 0.65, 0, dt)
 		return
 
-	# PHASE 3: GAS_DYNAMIC_PITCHOVER (0.85 .. 1.45s) — nose thrusters pitch decisively toward lead intercept!
-	if ft < S400_PITCH_END:
+	# PHASE 3: GAS_DYNAMIC_PITCHOVER — agile nose thrusters pitch decisively toward lead intercept!
+	if ft < pitch_end:
 		if ph != MissilePhase.PITCH_OVER_THRUSTERS:
 			m["phase"] = MissilePhase.PITCH_OVER_THRUSTERS
-			missile_phase_changed.emit("s400", "GAS_DYNAMIC_PITCHOVER")
+			missile_phase_changed.emit(prof, "GAS_DYNAMIC_PITCHOVER")
 			if not GameState.cinematic_playing and AudioManager != null and AudioManager.has_method("play_attitude_thruster"):
 				AudioManager.play_attitude_thruster()
-		var u := clampf((ft - S400_COLD_DUR) / (S400_PITCH_END - S400_COLD_DUR), 0.0, 1.0)
+		var u := clampf((ft - cold_dur) / maxf(pitch_end - cold_dur, 0.05), 0.0, 1.0)
 		var smooth_u := u * u * (3.0 - 2.0 * u)
 		var target_pitch := asin(clampf(lead_dir.y, -0.25, 0.88))
 		var pitch_rad := lerpf(PI * 0.5, target_pitch, smooth_u)
@@ -1750,9 +2203,9 @@ func _tick_s400_missile(m: Dictionary, dt: float) -> void:
 		var cur_fwd := (az * cos(pitch_rad) + Vector3.UP * sin(pitch_rad)).normalized()
 		var cur_up := (Vector3.UP * cos(pitch_rad) - az * sin(pitch_rad)).normalized()
 		var vel: Vector3 = m["vel"] as Vector3
-		vel.y = lerpf(vel.y, cur_fwd.y * 26.0, clampf(dt * 3.5, 0.0, 1.0))
-		vel.x = lerpf(vel.x, cur_fwd.x * 26.0, clampf(dt * 3.5, 0.0, 1.0))
-		vel.z = lerpf(vel.z, cur_fwd.z * 26.0, clampf(dt * 3.5, 0.0, 1.0))
+		vel.y = lerpf(vel.y, cur_fwd.y * 26.0, clampf(dt * 3.8, 0.0, 1.0))
+		vel.x = lerpf(vel.x, cur_fwd.x * 26.0, clampf(dt * 3.8, 0.0, 1.0))
+		vel.z = lerpf(vel.z, cur_fwd.z * 26.0, clampf(dt * 3.8, 0.0, 1.0))
 		pos += vel * dt
 		m["pos"] = pos
 		m["vel"] = vel
@@ -1766,19 +2219,20 @@ func _tick_s400_missile(m: Dictionary, dt: float) -> void:
 		_sample_missile_trail(m, pos - cur_fwd * 3.6, 0.75, 0, dt)
 		return
 
-	# PHASE 4: BOOSTER_IGNITION_INTERCEPT (1.45s -> airburst) — 320 m/s, 3D Proportional Navigation (N = 3.8)!
+	# PHASE 4: BOOSTER_IGNITION_INTERCEPT — high-G 3D Proportional Navigation (S-400 N=3.8, 9M96E2 N=4.0, 9M96D N=4.2)
 	if ph != MissilePhase.BOOSTER_IGNITION_INTERCEPT:
 		m["phase"] = MissilePhase.BOOSTER_IGNITION_INTERCEPT
 		m["thruster_active"] = false
-		missile_phase_changed.emit("s400", "BOOSTER_IGNITION_INTERCEPT")
+		missile_phase_changed.emit(prof, "BOOSTER_IGNITION_INTERCEPT")
 		if not GameState.cinematic_playing and AudioManager != null and AudioManager.has_method("play_ramjet_ignition"):
 			AudioManager.play_ramjet_ignition()
 
-	var spd: float = move_toward(float(m["speed"]), S400_INTERCEPT_SPEED, 340.0 * dt)
+	var accel_rate := 400.0 if prof == "9m96d" else (370.0 if prof == "9m96e2" else 340.0)
+	var spd: float = move_toward(float(m["speed"]), intercept_spd, accel_rate * dt)
 	var cur_dir: Vector3 = (m["dir"] as Vector3).normalized()
 	var m_vel: Vector3 = cur_dir * spd
 
-	# True 3D Proportional Navigation (N = 3.8): a_cmd = N * V_c * (omega x vel_hat)
+	# True 3D Proportional Navigation: a_cmd = N * V_c * (omega x vel_hat)
 	var r_vec: Vector3 = tgt_pos - pos
 	var r_len: float = maxf(r_vec.length(), 0.01)
 	var r_sq: float = maxf(r_vec.length_squared(), 1.0)
@@ -1786,13 +2240,14 @@ func _tick_s400_missile(m: Dictionary, dt: float) -> void:
 	var omega: Vector3 = r_vec.cross(v_rel) / r_sq
 	var r_hat: Vector3 = r_vec / r_len
 	var v_c: float = maxf(-r_hat.dot(v_rel), spd * 0.70)
-	var a_pn: Vector3 = S400_PN_GAIN * v_c * omega.cross(cur_dir)
+	var a_pn: Vector3 = pn_gain * v_c * omega.cross(cur_dir)
 
 	# Mild lead-pursuit stabilizer so high off-boresight launches curve cleanly into the PN envelope
 	var pursue_perp: Vector3 = lead_dir - cur_dir * cur_dir.dot(lead_dir)
-	var a_cmd: Vector3 = a_pn + pursue_perp * 65.0
-	if a_cmd.length() > 310.0:
-		a_cmd = a_cmd.normalized() * 310.0
+	var max_lat_g := 460.0 if prof == "9m96d" else (420.0 if prof == "9m96e2" else 310.0)
+	var a_cmd: Vector3 = a_pn + pursue_perp * (82.0 if is_ship else 65.0)
+	if a_cmd.length() > max_lat_g:
+		a_cmd = a_cmd.normalized() * max_lat_g
 
 	var next_dir: Vector3 = (m_vel + a_cmd * dt).normalized()
 	var next_vel: Vector3 = next_dir * spd
@@ -1806,18 +2261,34 @@ func _tick_s400_missile(m: Dictionary, dt: float) -> void:
 	m["up"] = Vector3.UP
 	m["thruster_active"] = false
 	m["exhaust_active"] = true
-	m["exhaust_power"] = 1.15 + 0.15 * sin(_sim_time * 48.0)
+	var boost_mult := 1.42 if (prof == "9m96d" and ft < boost_burn_end) else (1.22 if (prof == "9m96e2" and ft < boost_burn_end) else 1.15)
+	m["exhaust_power"] = boost_mult + 0.15 * sin(_sim_time * 48.0)
 	_sample_missile_trail(m, pos - next_dir * 3.7, 0.90, 1, dt)
 
-	# PHASE 5: AIRBURST_DETONATION (swept 3D segment distance < 9.5m -> 0 tunneling at 320 m/s!)
+	# PHASE 5: AIRBURST_DETONATION (swept 3D segment distance < fuse_rad -> 0 tunneling at 300-360 m/s!)
 	var seg_dist := _closest_point_dist_3d(prev_pos, pos, tgt_pos)
-	if seg_dist < S400_PROXIMITY_FUSE_M or ft > 20.0 or pos.y < 5.0:
-		var hit_air := (_drone_state == DroneState.FLYING and seg_dist < S400_PROXIMITY_FUSE_M)
-		var det_pos := pos.lerp(tgt_pos, 0.5) if hit_air else pos
-		_detonate_s400_missile(m, det_pos, hit_air)
+	var drone_seg_dist := _closest_point_dist_3d(prev_pos, pos, _drone_pos) if _drone_state == DroneState.FLYING else 99999.0
+	if seg_dist < fuse_rad or drone_seg_dist < fuse_rad or ft > max_ft or pos.y < 5.0:
+		var hit_drone := (_drone_state == DroneState.FLYING and drone_seg_dist < fuse_rad + 4.0)
+		var hit_air := hit_drone
+		if not hit_air and is_ship and seg_dist < fuse_rad:
+			var tid := str(m["target_id"])
+			if not tid.is_empty():
+				hit_air = true
+			else:
+				var c4 := _resolve_c4isr_ref()
+				if c4 != null and c4.has_method("has_active_track_near") and bool(c4.call("has_active_track_near", "AIR", pos, 145.0)):
+					hit_air = true
+		var det_pos := pos.lerp(tgt_pos, 0.5) if (seg_dist < fuse_rad) else pos
+		_detonate_s400_missile(slot_idx, m, det_pos, hit_air, hit_drone)
 
 
-func _detonate_s400_missile(m: Dictionary, det_pos: Vector3, hit_drone: bool) -> void:
+func _detonate_s400_missile(slot_idx: int, m: Dictionary, det_pos: Vector3, hit_target: bool, hit_drone: bool) -> void:
+	var prof: String = str(m["profile"])
+	var is_ship: bool = bool(m["is_ship_vls"])
+	var src_lbl: String = str(m["source_name"])
+	var tid: String = str(m["target_id"])
+
 	m["phase"] = MissilePhase.DETONATED_LINGER
 	m["linger_t"] = 0.0
 	m["exhaust_active"] = false
@@ -1827,8 +2298,14 @@ func _detonate_s400_missile(m: Dictionary, det_pos: Vector3, hit_drone: bool) ->
 	_last_impact_pos = det_pos
 	_last_impact_timer = 5.5
 	_last_impact_system = "s400"
+	_last_impact_target_id = tid
+	_last_impact_was_ship_vls = is_ship
 
-	_spawn_vfx_event(det_pos, "airburst")
+	if _ship_cam_active and _ship_cam_slot == slot_idx:
+		_ship_cam_impact_pos = det_pos
+		_ship_cam_linger_timer = 2.4
+
+	_spawn_vfx_event(det_pos, "airburst", 1.12 if prof == "9m96d" else 1.0)
 	if not GameState.cinematic_playing and AudioManager != null and AudioManager.has_method("play_missile_explosion"):
 		AudioManager.play_missile_explosion()
 
@@ -1837,14 +2314,23 @@ func _detonate_s400_missile(m: Dictionary, det_pos: Vector3, hit_drone: bool) ->
 		_drone_shot_t = 0.0
 		_s400_locked = false
 
-	missile_phase_changed.emit("s400", "AIRBURST_DETONATION")
+	missile_phase_changed.emit(prof, "AIRBURST_DETONATION")
 	var summary := ""
-	if hit_drone:
-		summary = "[S-400] ĐÁNH CHẶN THÀNH CÔNG! 48N6E3 kích nổ cận đích ở độ cao %.0fm - Máy bay bia bốc khói lao xuống biển!" % det_pos.y
+	if is_ship:
+		var msl_nm := "9M96D" if prof == "9m96d" else "9M96E2"
+		if hit_drone:
+			summary = "[%s] ĐÁNH CHẶN THÀNH CÔNG! %s kích nổ cận đích ở độ cao %.0fm - Máy bay bia bốc khói lao xuống biển!" % [src_lbl, msl_nm, det_pos.y]
+		elif hit_target:
+			summary = "[%s] ĐÁNH CHẶN THÀNH CÔNG! Tên lửa phòng không %s kích nổ cận đích ở độ cao %.0fm!" % [src_lbl, msl_nm, det_pos.y]
+		else:
+			summary = "[%s] Tên lửa %s kích nổ thử nghiệm trên không ở độ cao %.0fm!" % [src_lbl, msl_nm, det_pos.y]
 	else:
-		summary = "[S-400] Tên lửa 48N6E3 tự hủy an toàn trên không ở độ cao %.0fm!" % det_pos.y
+		if hit_drone:
+			summary = "[S-400] ĐÁNH CHẶN THÀNH CÔNG! 48N6E3 kích nổ cận đích ở độ cao %.0fm - Máy bay bia bốc khói lao xuống biển!" % det_pos.y
+		else:
+			summary = "[S-400] Tên lửa 48N6E3 tự hủy an toàn trên không ở độ cao %.0fm!" % det_pos.y
 	_c4isr_impact_announced = false
-	missile_impacted.emit("s400", hit_drone, det_pos, summary)
+	missile_impacted.emit(prof, hit_target, det_pos, summary)
 	if not _c4isr_impact_announced:
 		announcement_requested.emit(summary)
 
@@ -1923,7 +2409,7 @@ func _tick_cold_rings(dt: float) -> void:
 			ring["active"] = false
 
 
-func _spawn_vfx_event(pos: Vector3, kind: String) -> void:
+func _spawn_vfx_event(pos: Vector3, kind: String, scale: float = 1.0) -> void:
 	var slot: Dictionary = _vfx_events[0]
 	var oldest_t := -1.0
 	for ev: Dictionary in _vfx_events:
@@ -1934,10 +2420,20 @@ func _spawn_vfx_event(pos: Vector3, kind: String) -> void:
 			oldest_t = float(ev["t"])
 			slot = ev
 	slot["active"] = true
-	slot["kind"] = kind # "water_impact" | "airburst" | "splash"
+	slot["kind"] = kind # "water_impact" | "water_plume" | "shore_explosion" | "airburst" | "splash"
 	slot["pos"] = pos
 	slot["t"] = 0.0
-	slot["dur"] = 4.4 if kind == "water_impact" else (2.6 if kind == "airburst" else 2.2)
+	slot["scale"] = clampf(scale, 0.35, 2.5)
+	if kind == "water_impact":
+		slot["dur"] = 4.4
+	elif kind == "water_plume":
+		slot["dur"] = 3.2
+	elif kind == "shore_explosion":
+		slot["dur"] = 2.8
+	elif kind == "airburst":
+		slot["dur"] = 2.6
+	else:
+		slot["dur"] = 2.2
 
 
 func _tick_vfx_events(dt: float) -> void:
@@ -1951,8 +2447,91 @@ func _tick_vfx_events(dt: float) -> void:
 
 
 # ==============================================================================
-# 3 LIVE OBSERVATION CAMERAS (LAYER 1, CULL_MASK = 1, FAR = 6500)
+# 3 LIVE OBSERVATION CAMERAS (LAYER 1, CULL_MASK = 1, FAR = 11000)
 # ==============================================================================
+func _activate_ship_chase_cam(slot_idx: int) -> void:
+	if _cam_chase == null or not is_instance_valid(_cam_chase):
+		return
+	if slot_idx < 0 or slot_idx >= _missiles.size():
+		return
+	if not _ship_cam_active:
+		var vp := get_viewport()
+		var cur_cam := vp.get_camera_3d() if vp != null else null
+		if cur_cam != null and is_instance_valid(cur_cam) and cur_cam != _cam_ground and cur_cam != _cam_chase and cur_cam != _cam_nose:
+			_ship_cam_prev_camera = cur_cam
+	_ship_cam_active = true
+	_ship_cam_slot = slot_idx
+	_ship_cam_linger_timer = 0.0
+	_cam_chase_initialized = false
+	_update_ship_chase_camera(0.016, true)
+	_cam_chase.make_current()
+
+
+func _update_ship_chase_camera(dt: float, snap: bool) -> void:
+	if not _ship_cam_active or _cam_chase == null or not is_instance_valid(_cam_chase):
+		return
+	if (GameState != null and GameState.title_screen_open) or (InteriorManager != null and InteriorManager.is_in_interior() and not InteriorManager.is_external_uav_pilot_view_active()):
+		cancel_ship_missile_cam()
+		return
+
+	var c_pos := _cam_chase_smooth_pos
+	var c_look := _cam_chase_smooth_look
+	var c_fov := 58.0
+
+	var valid_flight := false
+	if _ship_cam_slot >= 0 and _ship_cam_slot < _missiles.size():
+		var m: Dictionary = _missiles[_ship_cam_slot]
+		var ph: int = int(m["phase"])
+		if ph != MissilePhase.IDLE and ph != MissilePhase.DETONATED_LINGER:
+			valid_flight = true
+			var m_pos: Vector3 = m["pos"] as Vector3
+			var m_dir: Vector3 = (m["dir"] as Vector3).normalized()
+			var az: Vector3 = (m["az_dir"] as Vector3).normalized()
+			if ph == MissilePhase.COLD_LAUNCH or ph == MissilePhase.PITCH_OVER_THRUSTERS:
+				var side := az.cross(Vector3.UP)
+				if side.length_squared() < 0.01:
+					side = Vector3.RIGHT
+				else:
+					side = side.normalized()
+				c_pos = m_pos - az * 13.0 + side * 9.5 + Vector3(0.0, 3.0, 0.0)
+				c_look = m_pos + m_dir * 2.5
+			else:
+				var side := m_dir.cross(Vector3.UP)
+				if side.length_squared() < 0.01:
+					side = Vector3.RIGHT
+				else:
+					side = side.normalized()
+				c_pos = m_pos - m_dir * 12.0 + Vector3(0.0, 2.8, 0.0) + side * 1.6
+				c_look = m_pos + m_dir * 26.0
+			var wave_c := OceanPhysics.sample_wave_height(c_pos.x, c_pos.z) if OceanPhysics != null else 0.0
+			c_pos.y = maxf(c_pos.y, wave_c + 3.2)
+
+	if not valid_flight:
+		if _ship_cam_linger_timer > 0.0:
+			_ship_cam_linger_timer = maxf(0.0, _ship_cam_linger_timer - dt)
+			var orbit_ang := _sim_time * 0.42
+			c_pos = _ship_cam_impact_pos + Vector3(cos(orbit_ang) * 56.0, 22.0, sin(orbit_ang) * 56.0)
+			var wave_i := OceanPhysics.sample_wave_height(c_pos.x, c_pos.z) if OceanPhysics != null else 0.0
+			c_pos.y = maxf(c_pos.y, wave_i + 4.0)
+			c_look = _ship_cam_impact_pos + Vector3(0.0, 9.0, 0.0)
+			if _ship_cam_linger_timer <= 0.0:
+				cancel_ship_missile_cam()
+				return
+		else:
+			cancel_ship_missile_cam()
+			return
+
+	if snap or not _cam_chase_initialized:
+		_cam_chase_smooth_pos = c_pos
+		_cam_chase_smooth_look = c_look
+		_cam_chase_initialized = true
+	else:
+		_cam_chase_smooth_pos = _cam_chase_smooth_pos.lerp(c_pos, clampf(dt * 10.5, 0.0, 1.0))
+		_cam_chase_smooth_look = _cam_chase_smooth_look.lerp(c_look, clampf(dt * 12.0, 0.0, 1.0))
+	_cam_chase.fov = c_fov
+	_safe_look_at_from(_cam_chase, _cam_chase_smooth_pos, _cam_chase_smooth_look)
+
+
 func _apply_active_camera() -> void:
 	if _cam_ground == null or _cam_chase == null or _cam_nose == null:
 		return
@@ -2211,7 +2790,7 @@ func _rebuild_dynamic_immediate_meshes() -> void:
 				var alpha := (1.0 - u) * (1.0 - u) * 0.72
 				var rpos: Vector3 = (ring["pos"] as Vector3) + Vector3(0.0, rt * 1.4, 0.0)
 				_im_flat_ring(_smoke_mesh, rpos, rad, rad + thick, Color(0.92, 0.95, 0.98, alpha), 14)
-		# 32m Water Column Plumes & Airburst Smoke Clouds
+		# 32m/22m Water Plumes, Shore Explosions & Airburst Smoke Clouds (+0 DC!)
 		for ev: Dictionary in _vfx_events:
 			if not bool(ev["active"]):
 				continue
@@ -2219,29 +2798,66 @@ func _rebuild_dynamic_immediate_meshes() -> void:
 			var et: float = float(ev["t"])
 			var dur: float = float(ev["dur"])
 			var ep: Vector3 = ev["pos"] as Vector3
+			var sc: float = float(ev.get("scale", 1.0))
 			if kind == "water_impact":
 				# 32m towering white-cyan ocean water column erupting vertically!
 				var u := clampf(et / dur, 0.0, 1.0)
 				var rise := clampf((et + 0.04) / 0.65, 0.0, 1.0)
 				var fall := clampf((et - 1.5) / maxf(dur - 1.5, 0.1), 0.0, 1.0)
-				var col_h := maxf(32.0 * sin(rise * PI * 0.5) * (1.0 - fall * 0.62), 0.6)
-				var base_r := lerpf(3.2, 13.5, pow(u, 0.55))
-				var top_r := lerpf(1.8, 9.5, pow(u, 0.7))
+				var col_h := maxf(32.0 * sc * sin(rise * PI * 0.5) * (1.0 - fall * 0.62), 0.6)
+				var base_r := lerpf(3.2, 13.5, pow(u, 0.55)) * sc
+				var top_r := lerpf(1.8, 9.5, pow(u, 0.7)) * sc
 				var alpha := clampf((1.0 - u) * 1.25, 0.0, 0.84)
 				_im_plume_column(_smoke_mesh, ep, col_h, base_r, top_r, Color(0.88, 0.96, 1.0, alpha), Color(0.96, 0.99, 1.0, alpha * 0.65), 10)
 				# White sea-foam splash skirt around base
 				_im_flat_ring(_smoke_mesh, ep + Vector3(0.0, 0.55, 0.0), base_r * 0.6, base_r * 1.9, Color(0.92, 0.98, 1.0, alpha * 0.78), 14)
+			elif kind == "water_plume":
+				# 22m crisp naval shell / torpedo ocean water column + sea-foam splash skirt
+				var u := clampf(et / dur, 0.0, 1.0)
+				var rise := clampf((et + 0.03) / 0.50, 0.0, 1.0)
+				var fall := clampf((et - 1.2) / maxf(dur - 1.2, 0.1), 0.0, 1.0)
+				var col_h := maxf(22.0 * sc * sin(rise * PI * 0.5) * (1.0 - fall * 0.65), 0.5)
+				var base_r := lerpf(2.4, 9.2, pow(u, 0.55)) * sc
+				var top_r := lerpf(1.3, 6.2, pow(u, 0.70)) * sc
+				var alpha := clampf((1.0 - u) * 1.22, 0.0, 0.82)
+				_im_plume_column(_smoke_mesh, ep, col_h, base_r, top_r, Color(0.88, 0.96, 1.0, alpha), Color(0.96, 0.99, 1.0, alpha * 0.65), 10)
+				_im_flat_ring(_smoke_mesh, ep + Vector3(0.0, 0.45, 0.0), base_r * 0.55, base_r * 1.85, Color(0.92, 0.98, 1.0, alpha * 0.75), 12)
+			elif kind == "shore_explosion":
+				# Billowing dark grey-brown dust/rock debris plume + rising mushroom smoke cap (2.8s)
+				var u := clampf(et / dur, 0.0, 1.0)
+				var rise := clampf((et + 0.03) / 0.55, 0.0, 1.0)
+				var stem_h := maxf(22.0 * sc * sin(rise * PI * 0.5) * (1.0 - u * 0.25), 0.8)
+				var r_bot := lerpf(3.0, 10.5, pow(u, 0.55)) * sc
+				var r_top := lerpf(2.2, 8.8, pow(u, 0.65)) * sc
+				var smoke_a := clampf((1.0 - u) * 1.22, 0.0, 0.88)
+				_im_plume_column(_smoke_mesh, ep, stem_h, r_bot, r_top, Color(0.30, 0.25, 0.20, smoke_a), Color(0.18, 0.17, 0.16, smoke_a * 0.78), 10)
+				var cap_pos := ep + Vector3(0.0, stem_h * 0.88, 0.0)
+				var cap_r := lerpf(3.4, 14.5, pow(u, 0.52)) * sc
+				_im_billboard_disc(_smoke_mesh, cap_pos, cam_pos, cap_r, Color(0.22, 0.20, 0.19, smoke_a * 0.88), 10)
+				var skirt_r := lerpf(2.4, 15.5, pow(u, 0.50)) * sc
+				_im_flat_ring(_smoke_mesh, ep + Vector3(0.0, 0.45, 0.0), skirt_r * 0.45, skirt_r * 1.35, Color(0.42, 0.34, 0.25, smoke_a * 0.76), 14)
+				# 6 deterministic arcing dark rock debris chunks (0 alloc!)
+				var chunk_r := 0.62 * sc * (1.0 - u * 0.7)
+				if chunk_r > 0.12:
+					for di: int in range(6):
+						var ang := float(di) * (TAU / 6.0) + 0.35
+						var v_rad := (11.5 + float(di % 3) * 3.4) * sc
+						var v_up := (15.5 + float((di + 1) % 3) * 3.2) * sc
+						var dy := v_up * et - 9.2 * et * et
+						if dy > -0.6:
+							var dp := ep + Vector3(cos(ang) * v_rad * et, maxf(dy, 0.1), sin(ang) * v_rad * et)
+							_im_billboard_disc(_smoke_mesh, dp, cam_pos, chunk_r, Color(0.24, 0.20, 0.17, smoke_a), 4)
 			elif kind == "airburst":
 				# Expanding high-altitude dark-gray/white flak smoke cloud
 				var u := clampf(et / dur, 0.0, 1.0)
-				var r_cloud := lerpf(3.5, 21.0, pow(u, 0.55))
+				var r_cloud := lerpf(3.5, 21.0, pow(u, 0.55)) * sc
 				var alpha := (1.0 - u) * 0.72
 				_im_billboard_disc(_smoke_mesh, ep, cam_pos, r_cloud, Color(0.76, 0.78, 0.82, alpha), 10)
 			elif kind == "splash":
 				var u := clampf(et / dur, 0.0, 1.0)
-				var col_h := maxf(16.0 * sin(clampf((u + 0.03) * 2.2, 0.0, 1.0) * PI * 0.5) * (1.0 - u * 0.5), 0.5)
+				var col_h := maxf(16.0 * sc * sin(clampf((u + 0.03) * 2.2, 0.0, 1.0) * PI * 0.5) * (1.0 - u * 0.5), 0.5)
 				var alpha := (1.0 - u) * 0.75
-				_im_plume_column(_smoke_mesh, ep, col_h, lerpf(1.8, 7.5, u), lerpf(1.0, 4.5, u), Color(0.88, 0.96, 1.0, alpha), Color(0.95, 0.99, 1.0, alpha * 0.5), 8)
+				_im_plume_column(_smoke_mesh, ep, col_h, lerpf(1.8, 7.5, u) * sc, lerpf(1.0, 4.5, u) * sc, Color(0.88, 0.96, 1.0, alpha), Color(0.95, 0.99, 1.0, alpha * 0.5), 8)
 		_smoke_mesh.surface_end()
 		_smoke_mi.visible = true
 	else:
@@ -2293,41 +2909,78 @@ func _rebuild_dynamic_immediate_meshes() -> void:
 			# Burning orange fire core on stricken drone
 			_im_billboard_disc(_vfx_mesh, _drone_pos, cam_pos, 3.2 + 0.8 * sin(_sim_time * 28.0), Color(1.0, 0.52, 0.14, 0.85), 8)
 
-		# Detonation Fireballs, Airburst Flashes & Expanding Shockwave Rings!
+		# Detonation Fireballs, Shore Explosions, Airburst Flashes & Expanding Shockwave Rings!
 		for ev: Dictionary in _vfx_events:
 			if not bool(ev["active"]):
 				continue
 			var kind: String = str(ev["kind"])
 			var et: float = float(ev["t"])
 			var ep: Vector3 = ev["pos"] as Vector3
+			var sc: float = float(ev.get("scale", 1.0))
 			if kind == "water_impact":
 				# Intense fireball (0..2.4s)
 				if et < 2.4:
 					var fu := clampf(et / 2.4, 0.0, 1.0)
-					var fr := lerpf(3.0, 18.5, pow(fu, 0.42))
+					var fr := lerpf(3.0, 18.5, pow(fu, 0.42)) * sc
 					var fa := (1.0 - fu) * (1.0 - fu)
-					_im_billboard_disc(_vfx_mesh, ep + Vector3(0.0, 5.5 + fu * 7.5, 0.0), cam_pos, fr, Color(1.0, 0.56, 0.12, fa * 0.95), 12)
-					_im_billboard_disc(_vfx_mesh, ep + Vector3(0.0, 5.0 + fu * 5.0, 0.0), cam_pos, fr * 0.58, Color(1.0, 0.94, 0.72, fa), 10)
+					_im_billboard_disc(_vfx_mesh, ep + Vector3(0.0, (5.5 + fu * 7.5) * sc, 0.0), cam_pos, fr, Color(1.0, 0.56, 0.12, fa * 0.95), 12)
+					_im_billboard_disc(_vfx_mesh, ep + Vector3(0.0, (5.0 + fu * 5.0) * sc, 0.0), cam_pos, fr * 0.58, Color(1.0, 0.94, 0.72, fa), 10)
 				# Expanding ocean surface shockwave ring (0..1.8s -> 68m radius!)
 				if et < 1.8:
 					var su := clampf(et / 1.8, 0.0, 1.0)
-					var sr := lerpf(4.0, 68.0, pow(su, 0.58))
-					var sw := lerpf(3.2, 1.1, su)
+					var sr := lerpf(4.0, 68.0, pow(su, 0.58)) * sc
+					var sw := lerpf(3.2, 1.1, su) * sc
 					var sa := (1.0 - su) * 0.88
 					_im_flat_ring(_vfx_mesh, ep + Vector3(0.0, 0.75, 0.0), sr, sr + sw, Color(0.86, 0.96, 1.0, sa), 20)
+			elif kind == "water_plume":
+				# Compact shell / torpedo surface flash & white-cyan water shock ring
+				if et < 0.85:
+					var fu := clampf(et / 0.85, 0.0, 1.0)
+					var fr := lerpf(2.0, 9.5, pow(fu, 0.40)) * sc
+					var fa := (1.0 - fu) * (1.0 - fu)
+					_im_billboard_disc(_vfx_mesh, ep + Vector3(0.0, 3.0 * sc, 0.0), cam_pos, fr, Color(1.0, 0.76, 0.34, fa * 0.85), 10)
+				if et < 1.2:
+					var su := clampf(et / 1.2, 0.0, 1.0)
+					var sr := lerpf(2.5, 34.0, pow(su, 0.56)) * sc
+					var sw := lerpf(2.0, 0.7, su) * sc
+					var sa := (1.0 - su) * 0.80
+					_im_flat_ring(_vfx_mesh, ep + Vector3(0.0, 0.6, 0.0), sr, sr + sw, Color(0.88, 0.96, 1.0, sa), 16)
+			elif kind == "shore_explosion":
+				# 1. Blazing orange-white initial detonation flash (0..0.75s)
+				if et < 0.75:
+					var fl_u := clampf(et / 0.75, 0.0, 1.0)
+					var fl_r := lerpf(3.5, 16.5, pow(fl_u, 0.32)) * sc
+					var fl_a := (1.0 - fl_u) * (1.0 - fl_u)
+					_im_billboard_disc(_vfx_mesh, ep + Vector3(0.0, 2.5 * sc, 0.0), cam_pos, fl_r, Color(1.0, 0.62, 0.14, fl_a * 0.96), 12)
+					_im_billboard_disc(_vfx_mesh, ep + Vector3(0.0, 2.2 * sc, 0.0), cam_pos, fl_r * 0.55, Color(1.0, 0.97, 0.84, fl_a), 10)
+				# 2. Rising fiery mushroom core (0..1.85s)
+				if et < 1.85:
+					var mc_u := clampf(et / 1.85, 0.0, 1.0)
+					var mc_h := lerpf(2.0, 17.5, pow(mc_u, 0.58)) * sc
+					var mc_r := lerpf(2.8, 10.5, pow(mc_u, 0.45)) * sc
+					var mc_a := (1.0 - mc_u) * (1.0 - mc_u) * 0.92
+					_im_billboard_disc(_vfx_mesh, ep + Vector3(0.0, mc_h, 0.0), cam_pos, mc_r, Color(1.0, 0.42, 0.08, mc_a), 10)
+					_im_billboard_disc(_vfx_mesh, ep + Vector3(0.0, mc_h * 0.85, 0.0), cam_pos, mc_r * 0.56, Color(1.0, 0.82, 0.32, mc_a * 0.95), 8)
+				# 3. Ground blast shockwave ring (0..1.15s)
+				if et < 1.15:
+					var sr_u := clampf(et / 1.15, 0.0, 1.0)
+					var sr := lerpf(2.2, 34.0, pow(sr_u, 0.52)) * sc
+					var sw := lerpf(2.2, 0.8, sr_u) * sc
+					var sa := (1.0 - sr_u) * 0.82
+					_im_flat_ring(_vfx_mesh, ep + Vector3(0.0, 0.65, 0.0), sr, sr + sw, Color(1.0, 0.78, 0.42, sa), 18)
 			elif kind == "airburst":
 				# Blinding white-orange proximity-fuse airburst flash + 3D expanding shockwave ring
 				if et < 1.25:
 					var fu := clampf(et / 1.25, 0.0, 1.0)
-					var fr := lerpf(2.8, 17.0, pow(fu, 0.35))
+					var fr := lerpf(2.8, 17.0, pow(fu, 0.35)) * sc
 					var fa := (1.0 - fu) * (1.0 - fu)
 					_im_billboard_disc(_vfx_mesh, ep, cam_pos, fr, Color(1.0, 0.74, 0.26, fa * 0.95), 12)
 					_im_billboard_disc(_vfx_mesh, ep, cam_pos, fr * 0.55, Color(1.0, 0.98, 0.90, fa), 10)
 				if et < 1.35:
 					var su := clampf(et / 1.35, 0.0, 1.0)
-					var sr := lerpf(2.5, 42.0, pow(su, 0.52))
+					var sr := lerpf(2.5, 42.0, pow(su, 0.52)) * sc
 					var sa := (1.0 - su) * 0.82
-					_im_billboard_ring(_vfx_mesh, ep, cam_pos, sr, sr + 1.8, Color(1.0, 0.88, 0.62, sa), 18)
+					_im_billboard_ring(_vfx_mesh, ep, cam_pos, sr, sr + 1.8 * sc, Color(1.0, 0.88, 0.62, sa), 18)
 		_vfx_mesh.surface_end()
 		_vfx_mi.visible = true
 	else:
@@ -2468,7 +3121,23 @@ func _init_pools() -> void:
 		_missiles.append({
 			"active": false,
 			"system": "bastion" if i < BASTION_POOL_SIZE else "s400",
+			"profile": "bastion" if i < BASTION_POOL_SIZE else "s400",
 			"site_id": "bastion_se" if i < BASTION_POOL_SIZE else "s400_nw",
+			"is_ship_vls": false,
+			"source_name": "",
+			"target_id": "",
+			"target_pos": Vector3.ZERO,
+			"launch_dir": Vector3.UP,
+			"is_shore_target": false,
+			"has_cap_jettison": (i < BASTION_POOL_SIZE),
+			"cruise_speed": BASTION_CRUISE_SPEED if i < BASTION_POOL_SIZE else S400_INTERCEPT_SPEED,
+			"cold_dur": BASTION_COLD_DUR if i < BASTION_POOL_SIZE else S400_COLD_DUR,
+			"pitch_end": BASTION_PITCH_END if i < BASTION_POOL_SIZE else S400_PITCH_END,
+			"jettison_end": BASTION_JETTISON_END if i < BASTION_POOL_SIZE else S400_PITCH_END,
+			"pn_gain": S400_PN_GAIN,
+			"fuse_radius": BASTION_IMPACT_RADIUS if i < BASTION_POOL_SIZE else S400_PROXIMITY_FUSE_M,
+			"max_flight_t": 28.0 if i < BASTION_POOL_SIZE else 20.0,
+			"boost_burn_end": 0.0,
 			"phase": MissilePhase.IDLE,
 			"phase_t": 0.0,
 			"flight_t": 0.0,
@@ -2517,11 +3186,11 @@ func _init_pools() -> void:
 
 	_vfx_events.clear()
 	for _i: int in range(VFX_EVENT_POOL_SIZE):
-		_vfx_events.append({"active": false, "kind": "water_impact", "pos": Vector3.ZERO, "t": 0.0, "dur": 3.0})
+		_vfx_events.append({"active": false, "kind": "water_impact", "pos": Vector3.ZERO, "t": 0.0, "dur": 3.0, "scale": 1.0})
 
 
 func _build_pooled_visuals() -> void:
-	var wide_aabb := AABB(Vector3(-4200.0, -300.0, -4200.0), Vector3(8400.0, 2200.0, 8400.0))
+	var wide_aabb := AABB(Vector3(-8500.0, -400.0, -8500.0), Vector3(17000.0, 3200.0, 17000.0))
 
 	# 1. Floating 48m Target Barge (BastionTargetBarge — 1 DC!)
 	_barge_mi = MeshInstance3D.new()
@@ -2541,7 +3210,7 @@ func _build_pooled_visuals() -> void:
 	_drone_mi.visible = false
 	add_child(_drone_mi)
 
-	# 3. Bastion-P P-800 Oniks MultiMesh Pool (2 instances — 1 DC!)
+	# 3. Bastion-P / Ship UKSK (Oniks & Kalibr-NK) MultiMesh Pool (10 instances - strictly 1 DC!)
 	_bastion_mm = MultiMesh.new()
 	_bastion_mm.transform_format = MultiMesh.TRANSFORM_3D
 	_bastion_mm.mesh = _build_bastion_missile_mesh()
@@ -2555,7 +3224,7 @@ func _build_pooled_visuals() -> void:
 	_bastion_mm_inst.visible = false
 	add_child(_bastion_mm_inst)
 
-	# 4. S-400 48N6E3 MultiMesh Pool (4 instances — 1 DC!)
+	# 4. S-400 / Ship Redut (9M96E2 & 9M96D) MultiMesh Pool (14 instances - strictly 1 DC!)
 	_s400_mm = MultiMesh.new()
 	_s400_mm.transform_format = MultiMesh.TRANSFORM_3D
 	_s400_mm.mesh = _build_s400_missile_mesh()
@@ -2609,7 +3278,7 @@ func _build_cameras() -> void:
 	_cam_ground.cull_mask = 1
 	_cam_ground.fov = 52.0
 	_cam_ground.near = 0.25
-	_cam_ground.far = 6500.0
+	_cam_ground.far = 11000.0
 	_cam_ground.current = false
 	add_child(_cam_ground)
 
@@ -2618,7 +3287,7 @@ func _build_cameras() -> void:
 	_cam_chase.cull_mask = 1
 	_cam_chase.fov = 58.0
 	_cam_chase.near = 0.25
-	_cam_chase.far = 6500.0
+	_cam_chase.far = 11000.0
 	_cam_chase.current = false
 	add_child(_cam_chase)
 
@@ -2627,7 +3296,7 @@ func _build_cameras() -> void:
 	_cam_nose.cull_mask = 1
 	_cam_nose.fov = 48.0
 	_cam_nose.near = 0.25
-	_cam_nose.far = 6500.0
+	_cam_nose.far = 11000.0
 	_cam_nose.current = false
 	add_child(_cam_nose)
 
@@ -2796,7 +3465,47 @@ func _closest_point_dist_xz(a: Vector3, b: Vector3, p: Vector3) -> float:
 	return (a2 + ab * t).distance_to(p2)
 
 
+func _resolve_c4isr_ref() -> Node:
+	if _c4isr_ref != null and is_instance_valid(_c4isr_ref):
+		return _c4isr_ref
+	var tree := get_tree()
+	if tree != null:
+		_c4isr_ref = tree.get_first_node_in_group("airspace_c4isr_network")
+	return _c4isr_ref
+
+
 func _get_missile_target_pos(m: Dictionary) -> Vector3:
+	if bool(m["is_ship_vls"]):
+		var tid: String = str(m["target_id"])
+		if str(m["system"]) == "s400":
+			if tid == "drone" and _drone_state == DroneState.FLYING:
+				m["target_pos"] = _drone_pos
+				return _drone_pos
+			if not tid.is_empty():
+				var c4 := _resolve_c4isr_ref()
+				if c4 != null and c4.has_method("is_track_active") and bool(c4.call("is_track_active", tid)):
+					var live_p: Vector3 = c4.call("get_track_live_pos", tid, m["target_pos"] as Vector3) as Vector3
+					m["target_pos"] = live_p
+					return live_p
+			elif _drone_state == DroneState.FLYING and (m["target_pos"] as Vector3).distance_to(_drone_pos) < 160.0:
+				m["target_pos"] = _drone_pos
+				return _drone_pos
+			return m["target_pos"] as Vector3
+		# Ship UKSK (Oniks / Kalibr)
+		if bool(m["is_shore_target"]):
+			return m["target_pos"] as Vector3
+		if bool(m["target_is_barge"]) and _barge_state != BargeState.INACTIVE:
+			return _barge_pos + Vector3(0.0, 3.0, 0.0)
+		if not tid.is_empty():
+			var c4s := _resolve_c4isr_ref()
+			if c4s != null and c4s.has_method("is_track_active") and bool(c4s.call("is_track_active", tid)):
+				var live_ps: Vector3 = c4s.call("get_track_live_pos", tid, m["target_pos"] as Vector3) as Vector3
+				m["target_pos"] = live_ps
+				return live_ps
+		var tp: Vector3 = m["target_pos"] as Vector3
+		var wy_s := OceanPhysics.sample_wave_height(tp.x, tp.z) if OceanPhysics != null else 0.0
+		return Vector3(tp.x, maxf(wy_s + 1.5, tp.y), tp.z)
+
 	if str(m["system"]) == "s400":
 		return _drone_pos if _drone_state != DroneState.INACTIVE else Vector3(0.0, 210.0, -1100.0)
 	if bool(m["target_is_barge"]) and _barge_state != BargeState.INACTIVE:
@@ -2804,6 +3513,24 @@ func _get_missile_target_pos(m: Dictionary) -> Vector3:
 	var txz: Vector2 = m["target_xz"] as Vector2
 	var wy := OceanPhysics.sample_wave_height(txz.x, txz.y) if OceanPhysics != null else 0.0
 	return Vector3(txz.x, wy + 1.5, txz.y)
+
+
+func _get_missile_target_vel(m: Dictionary) -> Vector3:
+	if bool(m["is_ship_vls"]):
+		var tid: String = str(m["target_id"])
+		if str(m["system"]) == "s400":
+			if tid == "drone" and _drone_state == DroneState.FLYING:
+				return _drone_vel
+			if not tid.is_empty():
+				var c4 := _resolve_c4isr_ref()
+				if c4 != null and c4.has_method("is_track_active") and bool(c4.call("is_track_active", tid)):
+					return c4.call("get_track_live_vel", tid) as Vector3
+			elif _drone_state == DroneState.FLYING and (m["target_pos"] as Vector3).distance_to(_drone_pos) < 160.0:
+				return _drone_vel
+		return Vector3.ZERO
+	if str(m["system"]) == "s400":
+		return _drone_vel if _drone_state == DroneState.FLYING else Vector3.ZERO
+	return Vector3.ZERO
 
 
 func _get_site_center_xz(site_id: String) -> Vector2:
@@ -2911,6 +3638,10 @@ func _has_any_additive_vfx() -> bool:
 		var kind: String = str(ev["kind"])
 		var et: float = float(ev["t"])
 		if kind == "water_impact" and et < 2.4:
+			return true
+		if kind == "water_plume" and et < 1.2:
+			return true
+		if kind == "shore_explosion" and et < 1.85:
 			return true
 		if kind == "airburst" and et < 1.35:
 			return true

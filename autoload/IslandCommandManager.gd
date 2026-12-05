@@ -125,6 +125,8 @@ var _surface_fleet: SurfaceFleet = null
 var _casa212: Casa212Aviation = null
 var _ec225: HelicopterEC225 = null
 var _csb8002: Node = null
+var _hq179: Node = null
+var _hq179_boat: Node = null
 var _dk1_heli: Node = null
 var _c295_transport: Node = null
 var _c295_aewc: Node = null
@@ -140,6 +142,8 @@ func _exit_tree() -> void:
 	_casa212 = null
 	_ec225 = null
 	_csb8002 = null
+	_hq179 = null
+	_hq179_boat = null
 	_dk1_heli = null
 	_c295_transport = null
 	_c295_aewc = null
@@ -153,6 +157,12 @@ func register_dk1_resupply_heli(heli_node: Node) -> void:
 func register_c295_aircraft(c295_transport: Node = null, c295_aewc: Node = null) -> void:
 	_c295_transport = c295_transport
 	_c295_aewc = c295_aewc
+	fleet_status_changed.emit()
+
+
+func register_hq179_vessel(hq179_node: Node, hq179_boat: Node = null) -> void:
+	_hq179 = hq179_node
+	_hq179_boat = hq179_boat
 	fleet_status_changed.emit()
 
 
@@ -381,6 +391,57 @@ func issue_fleet_order(unit_id: String, mission_id: String) -> String:
 						msg = "[HẠM ĐỘI] Kilo 636 HQ-182 Hà Nội: Quay về neo đậu tại Cầu Cảng 1 Quân Cảng Trường Sa."
 		"csb_heli_patrol", "csb_heli_rescue", "csb_heli_recall", "csb_heli_toggle":
 			msg = _dispatch_csb_heli_order(unit_id)
+		"hq179", "ka27pl":
+			if _hq179 != null and is_instance_valid(_hq179):
+				var eff_mission := mission_id if unit_id == "hq179" else ("ka27_launch" if mission_id == "launch" else ("ka27_recall" if mission_id == "recall" else "ka27_toggle"))
+				match eff_mission:
+					"patrol":
+						if _hq179.has_method("start_autopilot_patrol"):
+							_hq179.call("start_autopilot_patrol")
+						GameState.add_prestige(2.0)
+						msg = "[KỲ HẠM HQ-179] HQ-179 Đinh Tiên Hoàng rời Cầu Cảng Kỳ Hạm xuất kích tuần tra Biển Đông (Poliment AESA 3.6 km)!"
+					"return", "rth", "dock":
+						if _hq179.has_method("command_return_to_harbor"):
+							_hq179.call("command_return_to_harbor")
+						msg = "[KỲ HẠM HQ-179] HQ-179 Đinh Tiên Hoàng đang cơ động quay về cập Cầu Cảng Kỳ Hạm (392, 62)!"
+					"stop", "off", "manual":
+						if _hq179.has_method("stop_autopilot"):
+							_hq179.call("stop_autopilot")
+						msg = "[KỲ HẠM HQ-179] Đã chuyển Kỳ Hạm HQ-179 về chế độ Lái Tay CODAG."
+					"ka27_launch", "asw_sortie":
+						var ka_l: Node = _hq179.call("get_ka27_heli") as Node if _hq179.has_method("get_ka27_heli") else null
+						if ka_l != null and is_instance_valid(ka_l) and ka_l.has_method("command_launch_asw"):
+							ka_l.call("command_launch_asw", Vector2.INF)
+							play_sonar_ping()
+							GameState.add_prestige(2.0)
+							msg = "[KỲ HẠM HQ-179 · ASW] Lệnh xuất kích trực thăng đồng trục Ka-27PL săn ngầm!"
+					"ka27_recall":
+						var ka_r: Node = _hq179.call("get_ka27_heli") as Node if _hq179.has_method("get_ka27_heli") else null
+						if ka_r != null and is_instance_valid(ka_r) and ka_r.has_method("command_return_and_stow"):
+							ka_r.call("command_return_and_stow")
+							msg = "[KỲ HẠM HQ-179 · ASW] Lệnh thu hồi trực thăng Ka-27PL hạ cánh về hầm đuôi tàu!"
+					"ka27_toggle":
+						if _hq179.has_method("command_toggle_ka27"):
+							_hq179.call("command_toggle_ka27")
+							play_sonar_ping()
+							var ka_t: Node = _hq179.call("get_ka27_heli") as Node if _hq179.has_method("get_ka27_heli") else null
+							var ka_lbl := str(ka_t.call("get_status_label")) if (ka_t != null and is_instance_valid(ka_t) and ka_t.has_method("get_status_label")) else "Đang vận hành"
+							msg = "[KỲ HẠM HQ-179 · Ka-27PL] Trạng thái trực thăng săn ngầm: %s." % ka_lbl
+					"boat_toggle":
+						if _hq179.has_method("command_toggle_ship_boat"):
+							_hq179.call("command_toggle_ship_boat")
+					"reload":
+						if _hq179.has_method("reload_all_weapons"):
+							_hq179.call("reload_all_weapons", false)
+					_:
+						var h_tel: Dictionary = _hq179.call("get_vessel_telemetry_dict") as Dictionary if _hq179.has_method("get_vessel_telemetry_dict") else {}
+						msg = "[KỲ HẠM HQ-179] Đinh Tiên Hoàng (Project 22350): %s · %.1f kt · Ka-27PL: %s · 48 ống VLS sẵn sàng!" % [
+							str(h_tel.get("autopilot_label", "Lái Tay")),
+							float(h_tel.get("speed_kts", 0.0)),
+							str(h_tel.get("ka27_label", "Trong Hầm")),
+						]
+			else:
+				msg = "[KỲ HẠM HQ-179] Kỳ Hạm HQ-179 Đinh Tiên Hoàng chưa sẵn sàng nhận lệnh."
 		"hq377":
 			# V4.0 Wave 2: Molniya 1241.8 Squadron (HQ-377, HQ-378) moored at Finger Piers 2 & 3; HQ-375 in Floating Drydock
 			if mission_id == "dk1_patrol" and _ssn189 != null:
@@ -628,9 +689,60 @@ func get_fleet_snapshot() -> Dictionary:
 		if _c295_aewc.has_method("get_airspeed_knots"):
 			c295_aewc_knots = float(_c295_aewc.call("get_airspeed_knots"))
 
+	var hq179_pos: Vector2 = Vector2(392.0, 62.0)
+	var hq179_heading: int = 180
+	var hq179_knots: float = 0.0
+	var hq179_mode: String = "manual"
+	var hq179_state: String = "Neo Cầu Cảng HQ-179"
+	var hq179_boat_state: String = "stowed_in_bay"
+	var hq179_boat_label: String = "Trong Khoang"
+	var ka27pl_pos: Vector3 = Vector3(392.0, 5.44, 102.5)
+	var ka27pl_state: String = "hangar_stowed"
+	var ka27pl_status: String = "Trong Hầm"
+	var ka27pl_airborne: bool = false
+	if _hq179 != null and is_instance_valid(_hq179):
+		if _hq179 is Node3D:
+			var hgp := (_hq179 as Node3D).global_position
+			hq179_pos = Vector2(hgp.x, hgp.z)
+		if _hq179.has_method("get_vessel_telemetry_dict"):
+			var htel_v: Variant = _hq179.call("get_vessel_telemetry_dict")
+			if htel_v is Dictionary:
+				var htel := htel_v as Dictionary
+				hq179_heading = int(roundf(float(htel.get("heading_deg", 180.0)))) % 360
+				hq179_knots = float(htel.get("speed_kts", 0.0))
+				hq179_mode = str(htel.get("autopilot_mode", "manual"))
+				var at_berth := bool(htel.get("at_home_berth", true))
+				hq179_state = "Neo Cầu Cảng HQ-179" if (at_berth and absf(hq179_knots) < 0.5 and hq179_mode == "manual") else str(htel.get("autopilot_label", "Cơ Động Biển Đông"))
+				hq179_boat_state = str(htel.get("boat_state", "stowed_in_bay"))
+				hq179_boat_label = str(htel.get("boat_label", "Trong Khoang"))
+				ka27pl_state = str(htel.get("ka27_state", "hangar_stowed"))
+				ka27pl_status = str(htel.get("ka27_label", "Trong Hầm"))
+		if _hq179.has_method("get_ka27_heli"):
+			var ka_n: Node = _hq179.call("get_ka27_heli") as Node
+			if ka_n != null and is_instance_valid(ka_n):
+				if ka_n is Node3D:
+					ka27pl_pos = (ka_n as Node3D).global_position
+				if ka_n.has_method("is_airborne"):
+					ka27pl_airborne = bool(ka_n.call("is_airborne"))
+				if ka_n.has_method("get_state"):
+					ka27pl_state = str(ka_n.call("get_state"))
+				if ka_n.has_method("get_status_label"):
+					ka27pl_status = str(ka_n.call("get_status_label"))
+
 	return {
 		"ssn189_status": str(sub_tel.get("mission_label", "Neo Cầu Cảng 1")),
 		"ssn189_autopilot": bool(sub_tel.get("autopilot_active", false)),
+		"hq179_pos": hq179_pos,
+		"hq179_heading": hq179_heading,
+		"hq179_knots": hq179_knots,
+		"hq179_mode": hq179_mode,
+		"hq179_state": hq179_state,
+		"hq179_boat_state": hq179_boat_state,
+		"hq179_boat_label": hq179_boat_label,
+		"ka27pl_pos": ka27pl_pos,
+		"ka27pl_state": ka27pl_state,
+		"ka27pl_status": ka27pl_status,
+		"ka27pl_airborne": ka27pl_airborne,
 		"csb8002_mode": csb_mode,
 		"csb8002_pos": csb_pos,
 		"csb8002_heading": csb_heading,

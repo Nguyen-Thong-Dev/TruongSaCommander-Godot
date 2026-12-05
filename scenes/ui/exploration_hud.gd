@@ -95,6 +95,8 @@ class RotatingMinimapControl extends Control:
 	var _tex_uav01: Texture2D = null
 	var _tex_vn8618: Texture2D = null
 	var _tex_csb8002: Texture2D = null
+	var _tex_hq179: Texture2D = null
+	var _tex_ka27pl: Texture2D = null
 
 	func _ready() -> void:
 		_shore_world_pts.resize(SHORE_POINTS)
@@ -125,6 +127,8 @@ class RotatingMinimapControl extends Control:
 			_tex_uav01 = UIIcons.get_icon("uav", Color(0.32, 1.0, 0.56))
 			_tex_vn8618 = UIIcons.get_icon("helicopter", Color(1.0, 0.86, 0.34))
 			_tex_csb8002 = UIIcons.get_icon("csb", Color(0.28, 0.86, 1.0))
+			_tex_hq179 = UIIcons.get_icon("ship", Color(1.0, 0.88, 0.36))
+			_tex_ka27pl = UIIcons.get_icon("helicopter", Color(0.42, 0.98, 0.88))
 
 	func _exit_tree() -> void:
 		c4isr_snapshot = {}
@@ -135,6 +139,8 @@ class RotatingMinimapControl extends Control:
 		_tex_uav01 = null
 		_tex_vn8618 = null
 		_tex_csb8002 = null
+		_tex_hq179 = null
+		_tex_ka27pl = null
 
 	func _input(event: InputEvent) -> void:
 		if not is_visible_in_tree():
@@ -308,6 +314,16 @@ class RotatingMinimapControl extends Control:
 						u_col = Color(0.28, 0.86, 1.0)
 						u_tex = _tex_csb8002
 						is_air = false
+					elif uid == "hq179":
+						u_col = Color(1.0, 0.88, 0.36)
+						u_tex = _tex_hq179
+						is_air = false
+					elif uid == "ka27pl":
+						if not bool(u.get("active", false)):
+							continue
+						u_col = Color(0.42, 0.98, 0.88)
+						u_tex = _tex_ka27pl
+						is_air = true
 					else:
 						continue
 					var upos: Vector3 = u.get("pos", Vector3.ZERO) as Vector3
@@ -321,6 +337,9 @@ class RotatingMinimapControl extends Control:
 						if uid == "c295_aewc" and (aewc_on_st or u_active):
 							var pr_ae := 8.5 + sin(pulse_t * 4.5) * 1.8
 							draw_arc(pt, pr_ae, 0.0, TAU, 14, Color(0.20, 1.0, 1.0, 0.72), 1.1, true)
+						elif uid == "hq179":
+							var pr_hq := 8.2 + sin(pulse_t * 3.8) * 1.4
+							draw_arc(pt, pr_hq, 0.0, TAU, 14, Color(1.0, 0.88, 0.36, 0.62), 1.1, true)
 						if u_tex != null:
 							draw_texture_rect(u_tex, Rect2(pt - Vector2(5.5, 5.5), Vector2(11.0, 11.0)), false)
 					elif (is_air and u_active) or (not is_air and off_sq <= (r * 4.5) * (r * 4.5)):

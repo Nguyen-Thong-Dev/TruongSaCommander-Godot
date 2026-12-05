@@ -1,0 +1,2859 @@
+extends Node3D
+class_name HQ179Vessel
+
+## Flagship Guided-Missile Frigate HQ-179 Dinh Tien Hoang (Project 22350 Admiral Gorshkov-class)
+## Wave 4 Flagship Controller:
+## - 5,400t CODAG 3-DOF hydrodynamics (2-phase heel 8..11.5 deg, realistic stern drift 10..15 deg,
+##   4-point Gerstner wave buoyancy up to 14m storm seas, CurvedWakeTrail, deflecting SternPropWashBoil,
+##   pooled 32-particle Bow Slam Spray).
+## - Home berth at Outer Frigate Pier (392.0, 0.0, 62.0), yaw = PI (bow South toward East Sea;
+##   starboard alongside pier gangway at (379.5, 2.95, 62.0); port boat bay facing unobstructed sea).
+## - GPS Autopilot (OceanPhysics.build_safe_marine_route), Patrol Autopilot, PD-damped Return-to-Harbor,
+##   Bathymetry (water_depth_m / ukc_m @ 4.5m draft), Smart 6-Island + Pier Disembark & Overboard Swim.
+## - 3 Camera Modes (far = 11000m): 3rd-person Orbit Chase, 1st-person Glass Bridge, Walkable Exterior Decks.
+## - 6 Live Shipborne Weapon Systems (0 dynamic lights, 0 per-frame allocs, 1 shared ImmediateMesh VFX pool):
+##   1. UKSK P-800 Oniks (8 cells 0..7)
+##   2. UKSK Kalibr-NK (8 cells 8..15)
+##   3. Poliment-Redut SAM (16x 9M96E2 cells 0..15 + 16x 9M96D cells 16..31 = 32 cells)
+##   4. A-192M 130mm Stealth Naval Gun (60 rounds, turret slew + pitch + recoil + ballistic shell)
+##   5. Twin Palash / Broadsword CIWS (12 bursts, dual-mount slew + high-ROF glowing tracers)
+##   6. Twin 4-tube Paket-NK 324mm Torpedoes (8 rounds = 4 port + 4 stbd, surface bubble wake)
+## - Integrates Ka-27PL coaxial ASW ship helicopter & HQ-179-01 stealth composite interceptor boat.
+##
+## Metal iOS 30 FPS Guardrails:
+## - 0 dynamic OmniLight3D/SpotLight3D outdoors; cast_shadow = OFF on wake/boil/spray/VFX.
+## - Zero per-frame heap allocations in _process() / _physics_process().
+## - Complete cleanup in _exit_tree() -> 0 ObjectDB/RID leaks.
+## - Strictly 0 Unicode emojis or non-ASCII arrows.
+
+signal vessel_entered
+signal vessel_exited(exit_pos: Vector3, exit_yaw: float)
+signal vehicle_exited(exit_pos: Vector3)
+signal autopilot_status_changed(mode: String)
+signal enter_interior_requested
+signal disembark_requested
+signal announcement_requested(text: String)
+signal weapon_fired(weapon_id: String, ammo_left: int)
+
+const HQ179ModelBuilderScript := preload("res://scenes/vehicles/hq179_model_builder.gd")
+const ShipHydro3DOFScript := preload("res://scenes/vehicles/ship_hydrodynamics_3dof.gd")
+const CurvedWakeScript := preload("res://scenes/vehicles/curved_wake_trail.gd")
+const Ka27PLHeliScript := preload("res://scenes/vehicles/ka27pl_ship_heli.gd")
+
+const HOME_BERTH_POS := Vector3(392.0, 0.0, 62.0)
+const HOME_BERTH_YAW: float = PI
+const PIER_GANGWAY_POS := Vector3(379.5, 2.95, 62.0)
+const PIER_EXIT_POS := Vector3(376.5, 3.05, 62.0)
+
+const DRAFT_M: float = 4.5
+const HALF_LEN_BUOY: float = 58.0
+const HALF_BEAM_BUOY: float = 7.6
+const WORLD_BOUNDS_LIMIT: float = 6800.0
+const CAMERA_FAR_OUTDOOR: float = 11000.0
+
+const BOARDING_HALF_X: float = 16.0
+const BOARDING_HALF_Z: float = 69.0
+const BOARDING_MIN_Y: float = -8.0
+
+# Weapon capacities (authentic Project 22350 loadout)
+const MAX_AMMO_ONIKS: int = 8
+const MAX_AMMO_KALIBR: int = 8
+const MAX_AMMO_9M96E2: int = 16
+const MAX_AMMO_9M96D: int = 16
+const MAX_AMMO_130MM: int = 60
+const MAX_AMMO_CIWS: int = 12
+const MAX_AMMO_TORP: int = 8
+
+const UKSK_CELL_COUNT: int = 16
+const REDUT_CELL_COUNT: int = 32
+const VLS_LID_OPEN_RAD: float = 1.52
+const VLS_LID_HOLD_SEC: float = 2.80
+
+const SHELL_POOL_SIZE: int = 6
+const CIWS_TRACER_POOL_SIZE: int = 32
+const TORP_POOL_SIZE: int = 4
+const TORP_WAKE_PTS: int = 18
+
+enum CamMode {
+	EXTERIOR_ORBIT = 0,
+	BRIDGE_FPP = 1,
+	DECK_WALK = 2,
+}
+
+# Offshore islands & landing points (matching OceanPhysics & Wave 2/3 world atlas 1:1)
+const OFFSHORE_LANDINGS: Array[Dictionary] = [
+	{"name": "Cầu Cảng Kỳ Hạm HQ-179", "anchor": Vector3(379.5, 2.95, 62.0),     "exit": Vector3(376.5, 3.05, 62.0),     "yaw": -PI * 0.5, "radius": 28.0},
+	{"name": "Cầu Cảng CSB 8002",       "anchor": Vector3(248.0, 2.95, 130.0),    "exit": Vector3(248.0, 3.05, 118.0),    "yaw": PI,        "radius": 28.0},
+	{"name": "Cầu Cảng Đất Liền",       "anchor": Vector3(132.0, 2.95, 142.0),    "exit": Vector3(132.0, 3.05, 128.0),    "yaw": PI,        "radius": 28.0},
+	{"name": "Cầu Cảng Quân Sự",        "anchor": Vector3(172.0, 2.95, 24.0),     "exit": Vector3(166.0, 3.05, 24.0),     "yaw": -PI * 0.5, "radius": 26.0},
+	{"name": "Nhà Giàn DK1/15",         "anchor": Vector3(1540.4, 3.35, 1317.5),  "exit": Vector3(1540.4, 3.45, 1317.5),  "yaw": PI * 0.5,  "radius": 38.0},
+	{"name": "Đảo Song Tử Tây",         "anchor": Vector3(-720.0, 3.05, -1586.0), "exit": Vector3(-720.0, 3.05, -1586.0), "yaw": 0.0,       "radius": 44.0},
+	{"name": "Đảo Sinh Tồn",            "anchor": Vector3(1320.0, 3.05, 395.0),   "exit": Vector3(1320.0, 3.05, 395.0),   "yaw": PI,        "radius": 44.0},
+	{"name": "Đảo Nam Yết",             "anchor": Vector3(-1350.0, 3.05, -220.5), "exit": Vector3(-1350.0, 3.05, -220.5), "yaw": 0.0,       "radius": 44.0},
+	{"name": "Đảo Đá Lớn",              "anchor": Vector3(2734.0, 2.35, -2374.0), "exit": Vector3(2742.0, 2.55, -2380.0), "yaw": PI * 0.25, "radius": 46.0},
+	{"name": "Đảo Đá Tây",              "anchor": Vector3(-2950.0, 2.15, 1512.0), "exit": Vector3(-2950.0, 2.35, 1498.0), "yaw": 0.0,       "radius": 46.0},
+	{"name": "Đảo An Bang",             "anchor": Vector3(3250.0, 2.10, 2096.0),  "exit": Vector3(3250.0, 2.35, 2110.0),  "yaw": PI,        "radius": 46.0},
+]
+
+# Obstacle discs for hull anti-grounding (x, z, radius_m matching OceanPhysics 1:1)
+const ISLAND_COLLIDERS: Array[Vector3] = [
+	Vector3(1555.0, 1300.0, 44.0),     # DK1/15
+	Vector3(-720.0, -1650.0, 96.0),    # Song Tu Tay
+	Vector3(1320.0, 340.0, 82.0),      # Sinh Ton
+	Vector3(-1350.0, -280.0, 90.0),    # Nam Yet
+	Vector3(2850.0, -2450.0, 188.0),   # Dao Da Lon
+	Vector3(-2950.0, 1450.0, 118.0),   # Dao Da Tay
+	Vector3(3250.0, 2150.0, 102.0),    # Dao An Bang
+]
+
+# Core structural nodes
+var _hull_root: Node3D = null
+var _visual_root: Node3D = null
+var _underwater_drive: Node3D = null
+var _prop_port: Node3D = null
+var _prop_stbd: Node3D = null
+var _rudder_port: Node3D = null
+var _rudder_stbd: Node3D = null
+var _furke_radar_pivot: Node3D = null
+var _gun130_turret_pivot: Node3D = null
+var _gun130_barrel_pivot: Node3D = null
+var _gun130_muzzle: Node3D = null
+var _uksk_lids_mm: MultiMeshInstance3D = null
+var _uksk_lid_base_xforms: Array[Transform3D] = []
+var _uksk_cell_origins: Array[Vector3] = []
+var _redut_lids_mm: MultiMeshInstance3D = null
+var _redut_lid_base_xforms: Array[Transform3D] = []
+var _redut_cell_origins: Array[Vector3] = []
+var _ciws_port_pivot: Node3D = null
+var _ciws_port_muzzle: Node3D = null
+var _ciws_stbd_pivot: Node3D = null
+var _ciws_stbd_muzzle: Node3D = null
+var _torp_door_port: Node3D = null
+var _torp_door_stbd: Node3D = null
+var _torp_tube_port_local: Vector3 = Vector3(-7.48, 4.02, 25.50)
+var _torp_tube_stbd_local: Vector3 = Vector3(7.48, 4.02, 25.50)
+var _hangar_door_pivot: Node3D = null
+var _boat_bay_door_port: Node3D = null
+var _boat_davit_pivot: Node3D = null
+var _flag_pivot: Node3D = null
+var _helm_wheel: Node3D = null
+var _eot_lever_l: Node3D = null
+var _eot_lever_r: Node3D = null
+var _helideck_pad_local: Vector3 = Vector3(0.0, 5.44, 57.0)
+var _hangar_stow_local: Vector3 = Vector3(0.0, 5.44, 40.5)
+var _boat_bay_stow_local: Vector3 = Vector3(-6.40, 5.65, 16.0)
+var _boat_outboard_local: Vector3 = Vector3(-11.40, 5.55, 16.0)
+var _bridge_cam_local: Vector3 = Vector3(0.0, 14.40, -9.80)
+var _boat_davit_base_x: float = -5.60
+var _gun130_barrel_base_z: float = -1.70
+
+var _walk_zones: Array[Dictionary] = []
+var _stairs: Array[Dictionary] = []
+var _interact_points: Dictionary = {}
+var _occluder: OccluderInstance3D = null
+
+# Sub-vehicles (Ka-27PL owned by ship; HQ179Boat bound by main_world or lazily resolved)
+var _ka27_heli: Node3D = null
+var _ship_boat: Node3D = null
+var _player_ref: Node3D = null
+
+# Hydrodynamics & kinematics
+var _hydro: ShipHydrodynamics3DOF = null
+var _yaw: float = HOME_BERTH_YAW
+var _world_vel: Vector3 = Vector3.ZERO
+var _eot_norm: float = 0.0
+var _rudder_cmd: float = 0.0
+var _sm_heave: float = 0.0
+var _sm_pitch: float = 0.0
+var _sm_roll: float = 0.0
+var _prev_bow_wave_y: float = 0.0
+var _bow_slam_factor: float = 0.0
+var _slam_cooldown: float = 0.0
+var _prop_spin_angle: float = 0.0
+
+# Wake, prop-wash boil & bow slam spray
+var _wake_trail: Node3D = null
+var _boil_mi: MeshInstance3D = null
+var _boil_mat: ShaderMaterial = null
+var _bow_spray: GPUParticles3D = null
+var _bow_spray_timer: float = 0.0
+
+# Control state & cameras
+var _is_controlled: bool = false
+var _cam_mode: int = CamMode.EXTERIOR_ORBIT
+var _orbit_cam: Camera3D = null
+var _bridge_cam: Camera3D = null
+var _walk_cam: Camera3D = null
+var _orbit_yaw_off: float = 0.42
+var _orbit_pitch: float = 0.24
+var _orbit_dist: float = 104.0
+var _bridge_look_yaw: float = 0.0
+var _bridge_look_pitch: float = -0.04
+var _walk_local_pos: Vector3 = Vector3(0.0, 12.60, -8.50)
+var _walk_look_yaw: float = 0.0
+var _walk_look_pitch: float = -0.03
+var _walk_step_timer: float = 0.0
+
+# Touch orbit / look tracking (strictly filtering device != DEVICE_ID_EMULATION)
+var _mouse_dragging: bool = false
+var _touch_drag_id: int = -1
+var _touch_drag_last: Vector2 = Vector2.ZERO
+var _pinch_touches: Dictionary = {}
+var _pinch_prev_dist: float = 0.0
+
+# Autopilot state ("manual", "gps", "patrol", "rth")
+var _autopilot_mode: String = "manual"
+var _ap_waypoints: PackedVector2Array = PackedVector2Array()
+var _ap_wp_idx: int = 0
+var _ap_dest_label: String = ""
+var _rth_stage: int = 0
+var _patrol_loop: PackedVector2Array = PackedVector2Array([
+	Vector2(560.0, 380.0),
+	Vector2(1060.0, -340.0),
+	Vector2(1260.0, -1080.0),
+	Vector2(540.0, -1120.0),
+	Vector2(-520.0, -780.0),
+	Vector2(-580.0, 560.0),
+	Vector2(280.0, 740.0),
+])
+var _patrol_idx: int = 0
+
+# Door / bay smooth animation states (0.0 closed .. 1.0 open/deployed)
+var _hangar_open_target: float = 0.0
+var _hangar_open_curr: float = 0.0
+var _boat_bay_open_target: float = 0.0
+var _boat_bay_open_curr: float = 0.0
+var _boat_davit_target: float = 0.0
+var _boat_davit_curr: float = 0.0
+var _torp_door_port_timer: float = 0.0
+var _torp_door_stbd_timer: float = 0.0
+var _torp_door_port_open: float = 0.0
+var _torp_door_stbd_open: float = 0.0
+
+# VLS lid animation states (zero-alloc PackedFloat32Array)
+var _uksk_lid_timers: PackedFloat32Array = PackedFloat32Array()
+var _uksk_lid_angles: PackedFloat32Array = PackedFloat32Array()
+var _redut_lid_timers: PackedFloat32Array = PackedFloat32Array()
+var _redut_lid_angles: PackedFloat32Array = PackedFloat32Array()
+
+# Weapon ammo, cursors & cooldowns
+var _ammo_oniks: int = MAX_AMMO_ONIKS
+var _ammo_kalibr: int = MAX_AMMO_KALIBR
+var _ammo_9m96e2: int = MAX_AMMO_9M96E2
+var _ammo_9m96d: int = MAX_AMMO_9M96D
+var _ammo_130mm: int = MAX_AMMO_130MM
+var _ammo_ciws: int = MAX_AMMO_CIWS
+var _ammo_torp_port: int = 4
+var _ammo_torp_stbd: int = 4
+
+var _cursor_oniks: int = 0
+var _cursor_kalibr: int = 0
+var _cursor_9m96e2: int = 0
+var _cursor_9m96d: int = 0
+
+var _active_weapon: String = "130mm"
+var _chase_cam_enabled: bool = false
+var _cd_vls: float = 0.0
+var _cd_130mm: float = 0.0
+var _cd_ciws: float = 0.0
+var _cd_torp: float = 0.0
+
+# 130mm turret aiming & recoil
+var _gun130_yaw_curr: float = 0.0
+var _gun130_yaw_tgt: float = 0.0
+var _gun130_pitch_curr: float = 0.06
+var _gun130_pitch_tgt: float = 0.06
+var _gun130_recoil: float = 0.0
+var _gun130_flash_t: float = 0.0
+
+# Palash CIWS aiming & active burst state
+var _ciws_port_yaw_curr: float = 0.0
+var _ciws_port_yaw_tgt: float = 0.0
+var _ciws_stbd_yaw_curr: float = 0.0
+var _ciws_stbd_yaw_tgt: float = 0.0
+var _ciws_burst_timer: float = 0.0
+var _ciws_emit_accum: float = 0.0
+var _ciws_burst_target: Vector3 = Vector3.ZERO
+var _ciws_use_port: bool = true
+var _ciws_use_stbd: bool = true
+
+# Shared pooled ImmediateMesh for 130mm flash/shells + CIWS tracers + Paket-NK torpedoes & bubble wakes (1 DC active, 0 DC idle!)
+var _vfx_mesh: ImmediateMesh = null
+var _vfx_mi: MeshInstance3D = null
+var _vfx_mat: StandardMaterial3D = null
+var _shells_pool: Array[Dictionary] = []
+var _ciws_pool: Array[Dictionary] = []
+var _torp_pool: Array[Dictionary] = []
+var _vfx_has_active: bool = false
+
+# Cached node references (avoid per-frame get_first_node_in_group scans)
+var _cached_missile_sim: Node = null
+var _cached_c4isr: Node = null
+var _cached_ocean_world: Node = null
+var _cached_ref_timer: float = 0.0
+
+# Bathymetry cache (updated at 5 Hz -> zero cost)
+var _water_depth_m: float = 17.8
+var _ukc_m: float = 13.3
+var _bathy_timer: float = 0.0
+
+# Audio (cached procedural CODAG engine hum + CIWS rotary burst, cleaned in _exit_tree)
+var _engine_player: AudioStreamPlayer3D = null
+var _ciws_audio: AudioStreamPlayer3D = null
+static var _cached_codag_wav: AudioStreamWAV = null
+static var _cached_ciws_wav: AudioStreamWAV = null
+
+# Zero-alloc telemetry Dictionary
+var _telemetry_dict: Dictionary = {}
+
+
+func _ready() -> void:
+	name = "HQ179Vessel"
+	add_to_group("hq179_vessel")
+	add_to_group("naval_vessels")
+	add_to_group("interactable_vehicles")
+
+	global_position = HOME_BERTH_POS
+	_yaw = HOME_BERTH_YAW
+	rotation = Vector3(0.0, _yaw, 0.0)
+
+	_init_hydrodynamics()
+	_build_visual_hierarchy()
+	_build_wake_and_spray()
+	_build_cameras()
+	_init_weapon_pools()
+	_init_audio()
+	_spawn_ka27_helicopter()
+	_init_telemetry_dict()
+
+	set_process(true)
+	set_physics_process(true)
+	set_process_unhandled_input(true)
+	set_process_input(true)
+
+
+func _exit_tree() -> void:
+	_is_controlled = false
+	_cancel_missile_chase_cam_if_needed()
+	if _engine_player != null and is_instance_valid(_engine_player):
+		_engine_player.stop()
+		_engine_player.stream = null
+	_engine_player = null
+	if _ciws_audio != null and is_instance_valid(_ciws_audio):
+		_ciws_audio.stop()
+		_ciws_audio.stream = null
+	_ciws_audio = null
+	if _vfx_mesh != null:
+		_vfx_mesh.clear_surfaces()
+		_vfx_mesh = null
+	_vfx_mat = null
+	_vfx_mi = null
+	if _boil_mi != null and is_instance_valid(_boil_mi):
+		_boil_mi.mesh = null
+	_boil_mi = null
+	_boil_mat = null
+	if _bow_spray != null and is_instance_valid(_bow_spray):
+		_bow_spray.emitting = false
+	_bow_spray = null
+	_shells_pool.clear()
+	_ciws_pool.clear()
+	_torp_pool.clear()
+	_pinch_touches.clear()
+	_uksk_lid_base_xforms.clear()
+	_uksk_cell_origins.clear()
+	_redut_lid_base_xforms.clear()
+	_redut_cell_origins.clear()
+	_walk_zones.clear()
+	_stairs.clear()
+	_interact_points.clear()
+	_cached_missile_sim = null
+	_cached_c4isr = null
+	_cached_ocean_world = null
+	_player_ref = null
+	_ship_boat = null
+	_ka27_heli = null
+
+
+# ==============================================================================
+# INITIALIZATION: HYDRODYNAMICS, MODEL, WAKE/BOIL/SPRAY, CAMERAS & WEAPON POOLS
+# ==============================================================================
+
+func _init_hydrodynamics() -> void:
+	_hydro = ShipHydro3DOFScript.new()
+	_hydro.configure({
+		"displacement_tons": 5400.0,
+		"length_m": 135.0,
+		"beam_m": 16.4,
+		"rudder_arm_m": 61.0,
+		"max_fwd_mps": 15.2,
+		"max_rev_mps": 5.4,
+		"max_rudder_rad": deg_to_rad(35.0),
+		"rudder_slew_rps": deg_to_rad(14.5),
+		"thrust_accel": 1.55,
+		"drag_quad": 0.00615,
+		"sway_drag_lin": 0.25,
+		"sway_drag_quad": 0.19,
+		"yaw_inertia_k": 4.45,
+		"yaw_damp_lin": 0.42,
+		"yaw_damp_quad": 11.4,
+		"rudder_lift_k": 0.0195,
+		"prop_wash_k": 24.0,
+		"heel_rudder_k": 0.044,
+		"heel_centripetal_k": 0.145,
+		"is_planing_hull": false,
+	})
+	_hydro.reset_motion(false)
+
+
+func _build_visual_hierarchy() -> void:
+	_hull_root = Node3D.new()
+	_hull_root.name = "HullMotionRoot"
+	add_child(_hull_root)
+
+	var parts: Dictionary = HQ179ModelBuilderScript.build_hq179_vessel(_hull_root)
+	_visual_root = parts.get("visual_root", null) as Node3D
+	_underwater_drive = parts.get("underwater_drive", null) as Node3D
+	_prop_port = parts.get("prop_port", null) as Node3D
+	_prop_stbd = parts.get("prop_stbd", null) as Node3D
+	_rudder_port = parts.get("rudder_port", null) as Node3D
+	_rudder_stbd = parts.get("rudder_stbd", null) as Node3D
+	_furke_radar_pivot = parts.get("furke_radar_pivot", null) as Node3D
+	_gun130_turret_pivot = parts.get("gun130_turret_pivot", null) as Node3D
+	_gun130_barrel_pivot = parts.get("gun130_barrel_pivot", null) as Node3D
+	_gun130_muzzle = parts.get("gun130_muzzle", null) as Node3D
+	_uksk_lids_mm = parts.get("uksk_lids_mm", null) as MultiMeshInstance3D
+	var u_xf_v: Variant = parts.get("uksk_lid_base_xforms", [])
+	if u_xf_v is Array:
+		for x: Variant in u_xf_v:
+			if x is Transform3D:
+				_uksk_lid_base_xforms.append(x as Transform3D)
+	var u_org_v: Variant = parts.get("uksk_cell_origins", [])
+	if u_org_v is Array:
+		for p: Variant in u_org_v:
+			if p is Vector3:
+				_uksk_cell_origins.append(p as Vector3)
+	_redut_lids_mm = parts.get("redut_lids_mm", null) as MultiMeshInstance3D
+	var r_xf_v: Variant = parts.get("redut_lid_base_xforms", [])
+	if r_xf_v is Array:
+		for x: Variant in r_xf_v:
+			if x is Transform3D:
+				_redut_lid_base_xforms.append(x as Transform3D)
+	var r_org_v: Variant = parts.get("redut_cell_origins", [])
+	if r_org_v is Array:
+		for p: Variant in r_org_v:
+			if p is Vector3:
+				_redut_cell_origins.append(p as Vector3)
+	_ciws_port_pivot = parts.get("ciws_port_pivot", null) as Node3D
+	_ciws_port_muzzle = parts.get("ciws_port_muzzle", null) as Node3D
+	_ciws_stbd_pivot = parts.get("ciws_stbd_pivot", null) as Node3D
+	_ciws_stbd_muzzle = parts.get("ciws_stbd_muzzle", null) as Node3D
+	_torp_door_port = parts.get("torp_door_port", null) as Node3D
+	_torp_door_stbd = parts.get("torp_door_stbd", null) as Node3D
+	if parts.has("torp_tube_port_local") and parts["torp_tube_port_local"] is Vector3:
+		_torp_tube_port_local = parts["torp_tube_port_local"] as Vector3
+	if parts.has("torp_tube_stbd_local") and parts["torp_tube_stbd_local"] is Vector3:
+		_torp_tube_stbd_local = parts["torp_tube_stbd_local"] as Vector3
+	_hangar_door_pivot = parts.get("hangar_door_pivot", null) as Node3D
+	_boat_bay_door_port = parts.get("boat_bay_door_port", null) as Node3D
+	_boat_davit_pivot = parts.get("boat_davit_pivot", null) as Node3D
+	if _boat_davit_pivot != null:
+		_boat_davit_base_x = _boat_davit_pivot.position.x
+	if _gun130_barrel_pivot != null:
+		_gun130_barrel_base_z = _gun130_barrel_pivot.position.z
+	_flag_pivot = parts.get("flag_pivot", null) as Node3D
+	_helm_wheel = parts.get("helm_wheel", null) as Node3D
+	_eot_lever_l = parts.get("eot_lever_l", null) as Node3D
+	_eot_lever_r = parts.get("eot_lever_r", null) as Node3D
+	if parts.has("helideck_pad_local") and parts["helideck_pad_local"] is Vector3:
+		_helideck_pad_local = parts["helideck_pad_local"] as Vector3
+	if parts.has("hangar_stow_local") and parts["hangar_stow_local"] is Vector3:
+		_hangar_stow_local = parts["hangar_stow_local"] as Vector3
+	if parts.has("boat_bay_stow_local") and parts["boat_bay_stow_local"] is Vector3:
+		_boat_bay_stow_local = parts["boat_bay_stow_local"] as Vector3
+	if parts.has("boat_outboard_local") and parts["boat_outboard_local"] is Vector3:
+		_boat_outboard_local = parts["boat_outboard_local"] as Vector3
+	if parts.has("bridge_cam_local") and parts["bridge_cam_local"] is Vector3:
+		_bridge_cam_local = parts["bridge_cam_local"] as Vector3
+	var wz_v: Variant = parts.get("walk_zones", [])
+	if wz_v is Array:
+		for d: Variant in wz_v:
+			if d is Dictionary:
+				_walk_zones.append(d as Dictionary)
+	var st_v: Variant = parts.get("stairs", [])
+	if st_v is Array:
+		for d: Variant in st_v:
+			if d is Dictionary:
+				_stairs.append(d as Dictionary)
+	var ip_v: Variant = parts.get("interact_points", {})
+	if ip_v is Dictionary:
+		_interact_points = (ip_v as Dictionary).duplicate()
+		if _interact_points.has("walk_spawn") and _interact_points["walk_spawn"] is Vector3:
+			_walk_local_pos = _interact_points["walk_spawn"] as Vector3
+	_occluder = parts.get("occluder", null) as OccluderInstance3D
+
+	_uksk_lid_timers.resize(UKSK_CELL_COUNT)
+	_uksk_lid_angles.resize(UKSK_CELL_COUNT)
+	_uksk_lid_timers.fill(0.0)
+	_uksk_lid_angles.fill(0.0)
+	_redut_lid_timers.resize(REDUT_CELL_COUNT)
+	_redut_lid_angles.resize(REDUT_CELL_COUNT)
+	_redut_lid_timers.fill(0.0)
+	_redut_lid_angles.fill(0.0)
+
+
+func _build_wake_and_spray() -> void:
+	# 1. CurvedWakeTrail (1 DC, cast_shadow = OFF)
+	var wake: Node3D = CurvedWakeScript.new()
+	wake.name = "HQ179CurvedWake"
+	if wake.has_method("configure"):
+		wake.call("configure", 7.8, 19.5, 3.6, 16.0)
+	add_child(wake)
+	_wake_trail = wake
+
+	# 2. Inline SternPropWashBoil (1 DC, deflects cleanly with rudder!)
+	var boil_st := SurfaceTool.new()
+	boil_st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	const SEGS: int = 12
+	var z_start: float = 67.2
+	var z_len: float = 38.0
+	var hw0: float = 4.6
+	var hw1: float = 11.4
+	for i: int in range(SEGS):
+		var u0: float = float(i) / float(SEGS)
+		var u1: float = float(i + 1) / float(SEGS)
+		var z0: float = z_start + u0 * z_len
+		var z1: float = z_start + u1 * z_len
+		var w0: float = lerpf(hw0, hw1, u0)
+		var w1: float = lerpf(hw0, hw1, u1)
+		var p00 := Vector3(-w0, 0.14, z0)
+		var p10 := Vector3(w0, 0.14, z0)
+		var p01 := Vector3(-w1, 0.14, z1)
+		var p11 := Vector3(w1, 0.14, z1)
+		boil_st.set_uv(Vector2(0.0, u0)); boil_st.set_normal(Vector3.UP); boil_st.add_vertex(p00)
+		boil_st.set_uv(Vector2(1.0, u0)); boil_st.set_normal(Vector3.UP); boil_st.add_vertex(p10)
+		boil_st.set_uv(Vector2(1.0, u1)); boil_st.set_normal(Vector3.UP); boil_st.add_vertex(p11)
+		boil_st.set_uv(Vector2(0.0, u0)); boil_st.set_normal(Vector3.UP); boil_st.add_vertex(p00)
+		boil_st.set_uv(Vector2(1.0, u1)); boil_st.set_normal(Vector3.UP); boil_st.add_vertex(p11)
+		boil_st.set_uv(Vector2(0.0, u1)); boil_st.set_normal(Vector3.UP); boil_st.add_vertex(p01)
+	var boil_sh := Shader.new()
+	boil_sh.code = """
+shader_type spatial;
+render_mode unshaded, blend_mix, depth_draw_never, cull_disabled;
+uniform float u_power : hint_range(0.0, 1.0) = 0.0;
+uniform float u_rudder : hint_range(-1.0, 1.0) = 0.0;
+void vertex() {
+	float v = UV.y;
+	VERTEX.x += u_rudder * (v * v) * 8.5;
+}
+void fragment() {
+	float v = UV.y;
+	float edge = abs(UV.x * 2.0 - 1.0);
+	float side_fade = smoothstep(1.0, 0.28, edge);
+	float len_fade = smoothstep(0.0, 0.12, v) * smoothstep(1.0, 0.18, v);
+	float wave_a = sin(UV.x * 16.0 + TIME * 4.5 - v * 22.0) * 0.5 + 0.5;
+	float wave_b = sin(UV.x * 9.0 - TIME * 3.1 - v * 14.0) * 0.5 + 0.5;
+	float foam = mix(0.45, 1.0, wave_a * 0.6 + wave_b * 0.4);
+	ALBEDO = mix(vec3(0.68, 0.88, 0.94), vec3(0.95, 0.98, 1.0), foam);
+	ALPHA = clamp(side_fade * len_fade * foam * u_power * 0.78, 0.0, 0.85);
+}
+"""
+	_boil_mat = ShaderMaterial.new()
+	_boil_mat.shader = boil_sh
+	_boil_mi = MeshInstance3D.new()
+	_boil_mi.name = "SternPropWashBoil"
+	_boil_mi.mesh = boil_st.commit()
+	_boil_mi.material_override = _boil_mat
+	_boil_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_boil_mi.visibility_range_end = 680.0
+	_boil_mi.visible = false
+	add_child(_boil_mi)
+
+	# 3. Pooled Bow Slam Spray (GPUParticles3D, 32 particles <= 32, cast_shadow = OFF!)
+	_bow_spray = GPUParticles3D.new()
+	_bow_spray.name = "BowSlamSpray"
+	_bow_spray.position = Vector3(0.0, 4.2, -57.5)
+	_bow_spray.amount = 32
+	_bow_spray.lifetime = 1.25
+	_bow_spray.explosiveness = 0.65
+	_bow_spray.emitting = false
+	_bow_spray.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_bow_spray.visibility_range_end = 520.0
+	var pmat := ParticleProcessMaterial.new()
+	pmat.direction = Vector3(0.0, 0.85, 0.32)
+	pmat.spread = 52.0
+	pmat.initial_velocity_min = 9.0
+	pmat.initial_velocity_max = 18.5
+	pmat.gravity = Vector3(0.0, -14.0, 0.0)
+	pmat.scale_min = 0.75
+	pmat.scale_max = 2.15
+	pmat.color = Color(0.92, 0.97, 1.0, 0.68)
+	_bow_spray.process_material = pmat
+	var qm := QuadMesh.new()
+	qm.size = Vector2(1.45, 1.45)
+	var qmat := StandardMaterial3D.new()
+	qmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	qmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	qmat.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+	qmat.albedo_color = Color(0.92, 0.97, 1.0, 0.56)
+	qmat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	qm.material = qmat
+	_bow_spray.draw_pass_1 = qm
+	_hull_root.add_child(_bow_spray)
+
+
+func _build_cameras() -> void:
+	_orbit_cam = Camera3D.new()
+	_orbit_cam.name = "HQ179OrbitCam"
+	_orbit_cam.fov = 56.0
+	_orbit_cam.near = 0.60
+	_orbit_cam.far = CAMERA_FAR_OUTDOOR
+	_orbit_cam.current = false
+	add_child(_orbit_cam)
+
+	_bridge_cam = Camera3D.new()
+	_bridge_cam.name = "HQ179BridgeCam"
+	_bridge_cam.fov = 64.0
+	_bridge_cam.near = 0.22
+	_bridge_cam.far = CAMERA_FAR_OUTDOOR
+	_bridge_cam.position = _bridge_cam_local
+	_bridge_cam.current = false
+	_hull_root.add_child(_bridge_cam)
+
+	_walk_cam = Camera3D.new()
+	_walk_cam.name = "HQ179DeckWalkCam"
+	_walk_cam.fov = 66.0
+	_walk_cam.near = 0.18
+	_walk_cam.far = CAMERA_FAR_OUTDOOR
+	_walk_cam.position = _walk_local_pos + Vector3(0.0, 1.66, 0.0)
+	_walk_cam.current = false
+	_hull_root.add_child(_walk_cam)
+
+
+func _init_weapon_pools() -> void:
+	_vfx_mesh = ImmediateMesh.new()
+	_vfx_mat = StandardMaterial3D.new()
+	_vfx_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_vfx_mat.vertex_color_use_as_albedo = true
+	_vfx_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_vfx_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	_vfx_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+
+	_vfx_mi = MeshInstance3D.new()
+	_vfx_mi.name = "HQ179WeaponVfxPool"
+	_vfx_mi.top_level = true
+	_vfx_mi.mesh = _vfx_mesh
+	_vfx_mi.material_override = _vfx_mat
+	_vfx_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_vfx_mi.extra_cull_margin = 4000.0
+	_vfx_mi.visible = false
+	add_child(_vfx_mi)
+
+	for _i: int in range(SHELL_POOL_SIZE):
+		_shells_pool.append({
+			"active": false,
+			"pos": Vector3.ZERO,
+			"prev_pos": Vector3.ZERO,
+			"vel": Vector3.ZERO,
+			"age": 0.0,
+			"max_age": 12.0,
+			"target_shore": false,
+		})
+
+	for _i: int in range(CIWS_TRACER_POOL_SIZE):
+		_ciws_pool.append({
+			"active": false,
+			"pos": Vector3.ZERO,
+			"vel": Vector3.ZERO,
+			"age": 0.0,
+			"max_age": 1.35,
+		})
+
+	for _i: int in range(TORP_POOL_SIZE):
+		var wake_pts := PackedVector3Array()
+		wake_pts.resize(TORP_WAKE_PTS)
+		wake_pts.fill(Vector3.ZERO)
+		_torp_pool.append({
+			"active": false,
+			"pos": Vector3.ZERO,
+			"dir": Vector3.FORWARD,
+			"speed": 24.0,
+			"age": 0.0,
+			"max_age": 48.0,
+			"dist_traveled": 0.0,
+			"max_range": 1550.0,
+			"target_xz": Vector2.ZERO,
+			"has_target": false,
+			"wake_pts": wake_pts,
+			"wake_count": 0,
+			"wake_accum": 0.0,
+		})
+
+
+func _init_audio() -> void:
+	if _cached_codag_wav == null:
+		_cached_codag_wav = _build_codag_engine_wav()
+	if _cached_ciws_wav == null:
+		_cached_ciws_wav = _build_ciws_burst_wav()
+
+	_engine_player = AudioStreamPlayer3D.new()
+	_engine_player.name = "HQ179CodagAudio"
+	_engine_player.stream = _cached_codag_wav
+	_engine_player.unit_size = 45.0
+	_engine_player.max_distance = 360.0
+	_engine_player.volume_db = -26.0
+	_engine_player.position = Vector3(0.0, 3.0, 14.0)
+	add_child(_engine_player)
+
+	_ciws_audio = AudioStreamPlayer3D.new()
+	_ciws_audio.name = "HQ179CiwsAudio"
+	_ciws_audio.stream = _cached_ciws_wav
+	_ciws_audio.unit_size = 65.0
+	_ciws_audio.max_distance = 520.0
+	_ciws_audio.volume_db = -8.0
+	_ciws_audio.position = Vector3(0.0, 12.0, 35.8)
+	add_child(_ciws_audio)
+
+
+static func _build_codag_engine_wav() -> AudioStreamWAV:
+	const SR: int = 11025
+	const DUR: float = 1.6
+	var n: int = int(SR * DUR)
+	var data := PackedByteArray()
+	data.resize(n * 2)
+	for i: int in range(n):
+		var t: float = float(i) / float(SR)
+		var ph: float = TAU * t
+		var s: float = (
+			sin(ph * 48.0) * 0.36 +
+			sin(ph * 96.0) * 0.22 +
+			sin(ph * 144.0) * 0.11 +
+			sin(ph * 265.0) * 0.06
+		)
+		var v: int = clampi(int(s * 16500.0), -32767, 32767)
+		data[i * 2] = v & 0xFF
+		data[i * 2 + 1] = (v >> 8) & 0xFF
+	var wav := AudioStreamWAV.new()
+	wav.format = AudioStreamWAV.FORMAT_16_BITS
+	wav.mix_rate = SR
+	wav.stereo = false
+	wav.loop_mode = AudioStreamWAV.LOOP_FORWARD
+	wav.loop_begin = 0
+	wav.loop_end = n
+	wav.data = data
+	return wav
+
+
+static func _build_ciws_burst_wav() -> AudioStreamWAV:
+	const SR: int = 16000
+	const DUR: float = 1.15
+	var n: int = int(SR * DUR)
+	var data := PackedByteArray()
+	data.resize(n * 2)
+	var lfsr: int = 0x5A3F19
+	for i: int in range(n):
+		var t: float = float(i) / float(SR)
+		var env: float = clampf(t / 0.03, 0.0, 1.0) * clampf((DUR - t) / 0.08, 0.0, 1.0)
+		lfsr = (lfsr * 1103515245 + 12345) & 0x7FFFFFFF
+		var noise: float = (float((lfsr >> 16) & 0xFFFF) / 32768.0) - 1.0
+		var pulse: float = 0.55 + 0.45 * sin(TAU * 72.0 * t)
+		var brrrt: float = (sin(TAU * 144.0 * t) * 0.48 + sin(TAU * 288.0 * t) * 0.24 + noise * 0.45) * pulse * env
+		var v: int = clampi(int(brrrt * 25000.0), -32767, 32767)
+		data[i * 2] = v & 0xFF
+		data[i * 2 + 1] = (v >> 8) & 0xFF
+	var wav := AudioStreamWAV.new()
+	wav.format = AudioStreamWAV.FORMAT_16_BITS
+	wav.mix_rate = SR
+	wav.stereo = false
+	wav.data = data
+	return wav
+
+
+func _spawn_ka27_helicopter() -> void:
+	_ka27_heli = Ka27PLHeliScript.new()
+	_ka27_heli.name = "Ka27PLShipHeli"
+	add_child(_ka27_heli)
+	if _ka27_heli.has_method("setup"):
+		_ka27_heli.call("setup", self, _helideck_pad_local, _hangar_stow_local)
+	elif _ka27_heli.has_method("bind_to_ship"):
+		_ka27_heli.call("bind_to_ship", self)
+
+
+func _init_telemetry_dict() -> void:
+	_telemetry_dict = {
+		"vessel_id": "hq179",
+		"name": "HQ-179 Đinh Tiên Hoàng",
+		"speed_kts": 0.0,
+		"speed_knots": 0.0,
+		"knots": 0.0,
+		"speed_mps": 0.0,
+		"heading_deg": 180.0,
+		"eot_norm": 0.0,
+		"eot_label": "STOP",
+		"rudder_norm": 0.0,
+		"rudder_deg": 0.0,
+		"heel_deg": 0.0,
+		"drift_deg": 0.0,
+		"water_depth_m": 17.8,
+		"ukc_m": 13.3,
+		"draft_m": DRAFT_M,
+		"ammo_oniks": _ammo_oniks,
+		"ammo_kalibr": _ammo_kalibr,
+		"ammo_9m96e2": _ammo_9m96e2,
+		"ammo_9m96d": _ammo_9m96d,
+		"ammo_130mm": _ammo_130mm,
+		"ammo_ciws": _ammo_ciws,
+		"ammo_torp": _ammo_torp_port + _ammo_torp_stbd,
+		"max_oniks": MAX_AMMO_ONIKS,
+		"max_kalibr": MAX_AMMO_KALIBR,
+		"max_9m96e2": MAX_AMMO_9M96E2,
+		"max_9m96d": MAX_AMMO_9M96D,
+		"max_130mm": MAX_AMMO_130MM,
+		"max_ciws": MAX_AMMO_CIWS,
+		"max_torp": MAX_AMMO_TORP,
+		"active_weapon": _active_weapon,
+		"chase_cam_enabled": _chase_cam_enabled,
+		"ka27_state": "hangar_stowed",
+		"ka27_label": "Trong Hangar",
+		"boat_state": "stowed_in_bay",
+		"boat_label": "Trong Khoang",
+		"autopilot_mode": "manual",
+		"autopilot_label": "Lái Tay",
+		"camera_mode": _cam_mode,
+		"camera_label": "Toàn Cảnh",
+		"deck_walking": false,
+		"at_home_berth": true,
+		"world_pos": global_position,
+		"yaw": _yaw,
+	}
+
+
+# ==============================================================================
+# PUBLIC VEHICLE / BOARDING / SUB-VEHICLE / DOOR CONTRACT API
+# ==============================================================================
+
+func get_vehicle_id() -> String:
+	return "hq179"
+
+
+func get_display_name() -> String:
+	return "HQ-179 Đinh Tiên Hoàng"
+
+
+func is_controlled() -> bool:
+	return _is_controlled
+
+
+func is_player_in_boarding_zone(world_pos: Vector3) -> bool:
+	# Check outer frigate pier gangway when berthed nearby
+	if global_position.distance_to(HOME_BERTH_POS) < 28.0:
+		if world_pos.distance_to(PIER_GANGWAY_POS) <= 13.5:
+			return true
+	var local_p: Vector3 = to_local(world_pos)
+	return (
+		absf(local_p.x) <= BOARDING_HALF_X and
+		absf(local_p.z) <= BOARDING_HALF_Z and
+		local_p.y >= BOARDING_MIN_Y and
+		local_p.y <= 18.0
+	)
+
+
+func get_boarding_distance_sq(world_pos: Vector3) -> float:
+	if is_player_in_boarding_zone(world_pos):
+		return 0.0
+	var local_p: Vector3 = to_local(world_pos)
+	var dx: float = maxf(0.0, absf(local_p.x) - BOARDING_HALF_X)
+	var dz: float = maxf(0.0, absf(local_p.z) - BOARDING_HALF_Z)
+	var dy: float = 0.0
+	if local_p.y < BOARDING_MIN_Y:
+		dy = BOARDING_MIN_Y - local_p.y
+	elif local_p.y > 18.0:
+		dy = local_p.y - 18.0
+	var hull_d2: float = dx * dx + dy * dy + dz * dz
+	if global_position.distance_to(HOME_BERTH_POS) < 28.0:
+		var gw_d: float = maxf(0.0, world_pos.distance_to(PIER_GANGWAY_POS) - 13.5)
+		return minf(hull_d2, gw_d * gw_d)
+	return hull_d2
+
+
+func get_interact_prompt() -> String:
+	return "[E] Lên Kỳ Hạm HQ-179 Đinh Tiên Hoàng"
+
+
+func get_interact_world_pos() -> Vector3:
+	if global_position.distance_to(HOME_BERTH_POS) < 28.0:
+		return PIER_GANGWAY_POS
+	return global_position + Vector3(0.0, 4.0, 0.0)
+
+
+func get_interact_radius() -> float:
+	return 26.0
+
+
+func enter_vehicle(player_node: Node3D = null) -> void:
+	if player_node != null:
+		_player_ref = player_node
+	_is_controlled = true
+	if _cam_mode == CamMode.DECK_WALK:
+		_cam_mode = CamMode.EXTERIOR_ORBIT
+	_activate_current_camera()
+	if _engine_player != null and not _engine_player.playing:
+		_engine_player.play()
+	vessel_entered.emit()
+
+
+func can_exit_vehicle() -> bool:
+	return true
+
+
+func exit_vehicle(force: bool = false) -> Dictionary:
+	_cancel_missile_chase_cam_if_needed()
+	_is_controlled = false
+	_mouse_dragging = false
+	_touch_drag_id = -1
+	_pinch_touches.clear()
+
+	for c: Camera3D in [_orbit_cam, _bridge_cam, _walk_cam]:
+		if c != null and is_instance_valid(c):
+			c.current = false
+
+	# Smart disembark: < 28..44m from piers / DK1 / 6 offshore islands -> dry shore;
+	# otherwise drop Commander safely beside port hull into ocean swim & smoothly stop ship at sea!
+	var exit_pos := Vector3.ZERO
+	var exit_yaw: float = _yaw
+	var is_overboard: bool = true
+	var landing_label: String = ""
+
+	var ship_xz := Vector2(global_position.x, global_position.z)
+	for ld: Dictionary in OFFSHORE_LANDINGS:
+		var anc: Vector3 = ld["anchor"] as Vector3
+		var dist: float = ship_xz.distance_to(Vector2(anc.x, anc.z))
+		if dist <= float(ld["radius"]):
+			exit_pos = ld["exit"] as Vector3
+			exit_yaw = float(ld["yaw"])
+			is_overboard = false
+			landing_label = String(ld["name"])
+			break
+
+	# Also check Truong Sa main beach south/west fallback
+	if is_overboard:
+		var dist_ts: float = ship_xz.distance_to(Vector2(0.0, 0.0))
+		if dist_ts < 255.0 and global_position.x > -240.0 and global_position.x < 350.0:
+			exit_pos = Vector3(clampf(global_position.x, -160.0, 160.0), 2.85, clampf(global_position.z, -160.0, 125.0))
+			is_overboard = false
+			landing_label = "Đảo Trường Sa Lớn"
+
+	if is_overboard:
+		# Drop into open ocean beside port hull (never teleport ship home!)
+		var drop_world: Vector3 = to_global(Vector3(-11.8, 0.0, 8.0))
+		var wy: float = OceanPhysics.sample_wave_height(drop_world.x, drop_world.z) if OceanPhysics != null else 0.0
+		exit_pos = Vector3(drop_world.x, wy - 0.55, drop_world.z)
+		exit_yaw = _yaw + PI * 0.5
+		stop_autopilot()
+		_eot_norm = 0.0
+		_rudder_cmd = 0.0
+		if _player_ref != null and is_instance_valid(_player_ref) and _player_ref.has_method("prepare_overboard_swim"):
+			_player_ref.call("prepare_overboard_swim")
+		if not force:
+			announcement_requested.emit("[HQ-179] Thủ Trưởng nhảy xuống biển ngoài khơi! Tàu đang giảm tốc dừng tại chỗ; bơi lại gần mạn tàu nhấn [E] để leo lên.")
+	else:
+		if not force and not landing_label.is_empty():
+			announcement_requested.emit("[HQ-179] Rời kỳ hạm HQ-179 lên %s." % landing_label)
+
+	vessel_exited.emit(exit_pos, exit_yaw)
+	vehicle_exited.emit(exit_pos)
+	return {
+		"exit_pos": exit_pos,
+		"exit_yaw": exit_yaw,
+		"overboard": is_overboard,
+		"landing_name": landing_label,
+	}
+
+
+func set_eot_normalized(val: float) -> void:
+	if _autopilot_mode != "manual" and absf(val - _eot_norm) > 0.04:
+		stop_autopilot()
+	_eot_norm = clampf(val, -1.0, 1.0)
+
+
+func set_rudder_normalized(val: float) -> void:
+	if _autopilot_mode != "manual" and absf(val) > 0.08:
+		stop_autopilot()
+	_rudder_cmd = clampf(val, -1.0, 1.0)
+
+
+func sound_ship_horn() -> void:
+	if AudioManager != null and AudioManager.has_method("play_ship_horn"):
+		AudioManager.play_ship_horn()
+
+
+func request_enter_interior() -> void:
+	enter_interior_requested.emit()
+
+
+func get_active_camera() -> Camera3D:
+	match _cam_mode:
+		CamMode.BRIDGE_FPP:
+			return _bridge_cam
+		CamMode.DECK_WALK:
+			return _walk_cam
+		_:
+			return _orbit_cam
+
+
+func set_camera_mode(mode: int) -> void:
+	_cancel_missile_chase_cam_if_needed()
+	_cam_mode = clampi(mode, CamMode.EXTERIOR_ORBIT, CamMode.DECK_WALK)
+	if _is_controlled:
+		_activate_current_camera()
+
+
+func cycle_camera_mode() -> void:
+	_cancel_missile_chase_cam_if_needed()
+	_cam_mode = (_cam_mode + 1) % 3
+	if _is_controlled:
+		_activate_current_camera()
+		announcement_requested.emit("[HQ-179] Góc nhìn: %s" % get_camera_mode_label())
+
+
+func toggle_deck_walk() -> void:
+	if _cam_mode == CamMode.DECK_WALK:
+		set_camera_mode(CamMode.EXTERIOR_ORBIT)
+	else:
+		set_camera_mode(CamMode.DECK_WALK)
+
+
+func is_deck_walking() -> bool:
+	return _cam_mode == CamMode.DECK_WALK
+
+
+func get_camera_mode_label() -> String:
+	match _cam_mode:
+		CamMode.BRIDGE_FPP:
+			return "Buồng Lái"
+		CamMode.DECK_WALK:
+			return "Đi Boong"
+		_:
+			return "Toàn Cảnh"
+
+
+func _activate_current_camera() -> void:
+	var cam: Camera3D = get_active_camera()
+	if cam != null and is_instance_valid(cam):
+		cam.far = CAMERA_FAR_OUTDOOR
+		cam.make_current()
+
+
+func get_ka27_heli() -> Node3D:
+	return _ka27_heli
+
+
+func command_toggle_ka27() -> void:
+	if _ka27_heli != null and is_instance_valid(_ka27_heli) and _ka27_heli.has_method("command_toggle_sortie"):
+		_ka27_heli.call("command_toggle_sortie")
+
+
+func bind_ship_boat(boat: Node3D) -> void:
+	_ship_boat = boat
+	if _ship_boat != null and is_instance_valid(_ship_boat) and _ship_boat.has_method("bind_carrier"):
+		_ship_boat.call("bind_carrier", self)
+
+
+func get_ship_boat() -> Node3D:
+	return _ship_boat
+
+
+func _resolve_boat_state_name() -> String:
+	if _ship_boat == null or not is_instance_valid(_ship_boat):
+		return "stowed_in_bay"
+	if _ship_boat.has_method("get_boat_state_name"):
+		return String(_ship_boat.call("get_boat_state_name"))
+	if _ship_boat.has_method("get_boat_state"):
+		var raw_v: Variant = _ship_boat.call("get_boat_state")
+		if raw_v is int:
+			match int(raw_v):
+				0: return "stowed_in_bay"
+				1: return "launching"
+				2: return "deployed_water"
+				3: return "recovering"
+		elif raw_v is String:
+			return raw_v as String
+	return "stowed_in_bay"
+
+
+func command_toggle_ship_boat() -> void:
+	if _ship_boat == null or not is_instance_valid(_ship_boat):
+		_ship_boat = get_tree().get_first_node_in_group("hq179_boat") as Node3D
+	if _ship_boat == null or not is_instance_valid(_ship_boat):
+		announcement_requested.emit("[HQ-179] Xuồng cao tốc HQ-179-01 chưa sẵn sàng.")
+		return
+	var st: String = _resolve_boat_state_name()
+	if st == "stowed_in_bay":
+		if _ship_boat.has_method("request_launch_from_bay"):
+			_ship_boat.call("request_launch_from_bay")
+			announcement_requested.emit("[HQ-179] Mở cửa khoang tàng hình mạn trái · Hạ xuồng cao tốc HQ-179-01!")
+	elif st == "deployed_water":
+		if _ship_boat.has_method("can_hoist_now") and bool(_ship_boat.call("can_hoist_now")):
+			if _ship_boat.has_method("request_recover_to_bay"):
+				_ship_boat.call("request_recover_to_bay")
+				announcement_requested.emit("[HQ-179] Đang cẩu thu hồi xuồng cao tốc HQ-179-01 về khoang mạn trái!")
+		else:
+			announcement_requested.emit("[HQ-179] Đưa xuồng HQ-179-01 lại gần mạn trái (< 20m) để cẩu thu hồi.")
+	else:
+		announcement_requested.emit("[HQ-179] Cần cẩu xuồng HQ-179-01 đang vận hành.")
+
+
+# Hooks called by Ka27PLShipHeli & HQ179Boat
+func set_hangar_door_open(open_door: bool) -> void:
+	_hangar_open_target = 1.0 if open_door else 0.0
+
+
+func set_boat_bay_open(open_door: bool) -> void:
+	_boat_bay_open_target = 1.0 if open_door else 0.0
+
+
+func set_boat_davit_deployed(deployed: bool) -> void:
+	_boat_davit_target = 1.0 if deployed else 0.0
+
+
+func get_helideck_pad_local() -> Vector3:
+	return _helideck_pad_local
+
+
+func get_hangar_stow_local() -> Vector3:
+	return _hangar_stow_local
+
+
+func get_boat_bay_stow_local() -> Vector3:
+	return _boat_bay_stow_local
+
+
+func get_boat_outboard_local() -> Vector3:
+	return _boat_outboard_local
+
+
+func get_world_velocity() -> Vector3:
+	return _world_vel
+
+
+# ==============================================================================
+# NAVIGATION & AUTOPILOT (GPS, PATROL, PD-DAMPED RETURN TO OUTER FRIGATE PIER)
+# ==============================================================================
+
+func start_gps_autopilot(dest_xz: Vector2, label: String = "") -> void:
+	var from_xz := Vector2(global_position.x, global_position.z)
+	var clamped_dst: Vector2 = dest_xz
+	if OceanPhysics != null and OceanPhysics.has_method("clamp_marine_destination"):
+		clamped_dst = OceanPhysics.clamp_marine_destination(dest_xz, true)
+	if OceanPhysics != null and OceanPhysics.has_method("build_safe_marine_route"):
+		_ap_waypoints = OceanPhysics.build_safe_marine_route(from_xz, clamped_dst, true)
+	else:
+		_ap_waypoints = PackedVector2Array([clamped_dst])
+	_ap_wp_idx = 0
+	_ap_dest_label = label if not label.is_empty() else "(%.0f, %.0f)" % [clamped_dst.x, clamped_dst.y]
+	_autopilot_mode = "gps"
+	autopilot_status_changed.emit(_autopilot_mode)
+	announcement_requested.emit("[HQ-179] Tự lái GPS -> %s (%d điểm chuyển hướng an toàn)." % [_ap_dest_label, _ap_waypoints.size()])
+
+
+func start_autopilot_patrol() -> void:
+	_autopilot_mode = "patrol"
+	# Pick nearest upcoming patrol point
+	var cur := Vector2(global_position.x, global_position.z)
+	var best_i: int = 0
+	var best_d: float = 1e12
+	for i: int in range(_patrol_loop.size()):
+		var d: float = cur.distance_to(_patrol_loop[i])
+		if d < best_d:
+			best_d = d
+			best_i = i
+	_patrol_idx = (best_i + 1) % _patrol_loop.size()
+	autopilot_status_changed.emit(_autopilot_mode)
+	announcement_requested.emit("[HQ-179] Kích hoạt Tự Lái Tuần Tra Biển Đông quanh quần đảo Trường Sa!")
+
+
+func command_return_to_harbor() -> void:
+	var from_xz := Vector2(global_position.x, global_position.z)
+	var approach_pt := Vector2(432.0, 210.0)
+	if OceanPhysics != null and OceanPhysics.has_method("build_safe_marine_route"):
+		_ap_waypoints = OceanPhysics.build_safe_marine_route(from_xz, approach_pt, true)
+	else:
+		_ap_waypoints = PackedVector2Array([approach_pt])
+	_ap_wp_idx = 0
+	_rth_stage = 0
+	_autopilot_mode = "rth"
+	_ap_dest_label = "Cầu Cảng Kỳ Hạm HQ-179"
+	autopilot_status_changed.emit(_autopilot_mode)
+	announcement_requested.emit("[HQ-179] Hành trình cập Cầu Cảng Kỳ Hạm HQ-179 (mạn phải cập bến, mũi hướng Nam).")
+
+
+func stop_autopilot() -> void:
+	if _autopilot_mode == "manual":
+		return
+	_autopilot_mode = "manual"
+	_ap_waypoints = PackedVector2Array()
+	_ap_wp_idx = 0
+	autopilot_status_changed.emit(_autopilot_mode)
+
+
+func toggle_autopilot_patrol() -> void:
+	if _autopilot_mode == "manual":
+		start_autopilot_patrol()
+	else:
+		stop_autopilot()
+		announcement_requested.emit("[HQ-179] Đã chuyển về chế độ Lái Tay (CODAG).")
+
+
+func is_autopilot_active() -> bool:
+	return _autopilot_mode != "manual"
+
+
+func get_autopilot_mode() -> String:
+	return _autopilot_mode
+
+
+func _get_autopilot_label() -> String:
+	match _autopilot_mode:
+		"gps":
+			return "GPS"
+		"patrol":
+			return "Tuần Tra"
+		"rth":
+			return "Về Cảng"
+		_:
+			return "Lái Tay"
+
+
+# ==============================================================================
+# 6 LIVE SHIPBORNE WEAPON SYSTEMS (0 DYNAMIC LIGHTS, 0 PER-FRAME ALLOCS)
+# ==============================================================================
+
+func set_active_weapon(weapon_id: String) -> void:
+	_active_weapon = weapon_id
+
+
+func get_active_weapon() -> String:
+	return _active_weapon
+
+
+func set_missile_chase_cam_enabled(enabled: bool) -> void:
+	_chase_cam_enabled = enabled
+
+
+func is_missile_chase_cam_enabled() -> bool:
+	return _chase_cam_enabled
+
+
+func toggle_missile_chase_cam() -> bool:
+	_chase_cam_enabled = not _chase_cam_enabled
+	return _chase_cam_enabled
+
+
+func fire_active_weapon() -> bool:
+	match _active_weapon:
+		"oniks":
+			return fire_uksk_oniks(Vector3.INF, _chase_cam_enabled)
+		"kalibr":
+			return fire_uksk_kalibr(Vector3.INF, _chase_cam_enabled)
+		"9m96e2":
+			return fire_redut_sam("9m96e2", "", Vector3.INF, _chase_cam_enabled)
+		"9m96d":
+			return fire_redut_sam("9m96d", "", Vector3.INF, _chase_cam_enabled)
+		"ciws":
+			return fire_palash_ciws(Vector3.INF)
+		"torp":
+			return fire_paket_torpedo("auto")
+		_:
+			return fire_130mm_gun(Vector3.INF)
+
+
+func fire_uksk_oniks(target_pos: Vector3 = Vector3.INF, chase_cam: bool = false) -> bool:
+	_active_weapon = "oniks"
+	if _ammo_oniks <= 0:
+		announcement_requested.emit("[HQ-179] Hết đạn tên lửa chống hạm P-800 Oniks (0/%d). Cập Cầu Cảng HQ-179 để tiếp đạn." % MAX_AMMO_ONIKS)
+		return false
+	if _cd_vls > 0.0:
+		return false
+	var sim: Node = _resolve_missile_sim()
+	if sim == null or not sim.has_method("launch_ship_vls_missile"):
+		announcement_requested.emit("[HQ-179] Hệ thống điều khiển hỏa lực VLS chưa sẵn sàng.")
+		return false
+
+	var cell_idx: int = _cursor_oniks % MAX_AMMO_ONIKS
+	var launch_xf: Transform3D = _get_vls_cell_world_xf(_uksk_cell_origins, cell_idx, Vector3(0.0, 5.55, -24.5))
+	var resolved: Dictionary = _resolve_sea_target(target_pos, 1250.0)
+	var tgt: Vector3 = resolved["pos"] as Vector3
+	var tid: String = String(resolved["id"])
+
+	var slot: int = int(sim.call("launch_ship_vls_missile", launch_xf, "oniks", tgt, tid, "HQ-179 Đinh Tiên Hoàng", chase_cam))
+	if slot < 0:
+		announcement_requested.emit("[HQ-179] Đường bay tên lửa đang đầy, chờ 1 giây để phóng tiếp!")
+		return false
+
+	_open_uksk_lid(cell_idx)
+	_ammo_oniks -= 1
+	_cursor_oniks = (_cursor_oniks + 1) % MAX_AMMO_ONIKS
+	_cd_vls = 0.75
+	weapon_fired.emit("oniks", _ammo_oniks)
+	return true
+
+
+func fire_uksk_kalibr(target_pos: Vector3 = Vector3.INF, chase_cam: bool = false) -> bool:
+	_active_weapon = "kalibr"
+	if _ammo_kalibr <= 0:
+		announcement_requested.emit("[HQ-179] Hết đạn tên lửa hành trình Kalibr-NK (0/%d). Cập Cầu Cảng HQ-179 để tiếp đạn." % MAX_AMMO_KALIBR)
+		return false
+	if _cd_vls > 0.0:
+		return false
+	var sim: Node = _resolve_missile_sim()
+	if sim == null or not sim.has_method("launch_ship_vls_missile"):
+		announcement_requested.emit("[HQ-179] Hệ thống điều khiển hỏa lực VLS chưa sẵn sàng.")
+		return false
+
+	var cell_idx: int = 8 + (_cursor_kalibr % MAX_AMMO_KALIBR)
+	var launch_xf: Transform3D = _get_vls_cell_world_xf(_uksk_cell_origins, cell_idx, Vector3(0.0, 5.55, -28.0))
+	var resolved: Dictionary = _resolve_kalibr_target(target_pos)
+	var tgt: Vector3 = resolved["pos"] as Vector3
+	var tid: String = String(resolved["id"])
+
+	var slot: int = int(sim.call("launch_ship_vls_missile", launch_xf, "kalibr", tgt, tid, "HQ-179 Đinh Tiên Hoàng", chase_cam))
+	if slot < 0:
+		announcement_requested.emit("[HQ-179] Đường bay tên lửa đang đầy, chờ 1 giây để phóng tiếp!")
+		return false
+
+	_open_uksk_lid(cell_idx)
+	_ammo_kalibr -= 1
+	_cursor_kalibr = (_cursor_kalibr + 1) % MAX_AMMO_KALIBR
+	_cd_vls = 0.80
+	weapon_fired.emit("kalibr", _ammo_kalibr)
+	return true
+
+
+func fire_redut_sam(variant: String = "9m96e2", target_id: String = "", target_pos: Vector3 = Vector3.INF, chase_cam: bool = false) -> bool:
+	var prof: String = "9m96d" if variant.to_lower() == "9m96d" else "9m96e2"
+	_active_weapon = prof
+	if prof == "9m96e2" and _ammo_9m96e2 <= 0:
+		announcement_requested.emit("[HQ-179] Hết đạn phòng không tầm trung 9M96E2 (0/%d)." % MAX_AMMO_9M96E2)
+		return false
+	if prof == "9m96d" and _ammo_9m96d <= 0:
+		announcement_requested.emit("[HQ-179] Hết đạn phòng không tầm xa 9M96D (0/%d)." % MAX_AMMO_9M96D)
+		return false
+	if _cd_vls > 0.0:
+		return false
+	var sim: Node = _resolve_missile_sim()
+	if sim == null or not sim.has_method("launch_ship_vls_missile"):
+		announcement_requested.emit("[HQ-179] Hệ thống điều khiển hỏa lực Redut chưa sẵn sàng.")
+		return false
+
+	var cell_idx: int = (_cursor_9m96e2 % MAX_AMMO_9M96E2) if prof == "9m96e2" else (16 + (_cursor_9m96d % MAX_AMMO_9M96D))
+	var launch_xf: Transform3D = _get_vls_cell_world_xf(_redut_cell_origins, cell_idx, Vector3(0.0, 5.55, -34.0))
+	var resolved: Dictionary = _resolve_air_target(target_id, target_pos)
+	var tgt: Vector3 = resolved["pos"] as Vector3
+	var tid: String = String(resolved["id"])
+
+	var slot: int = int(sim.call("launch_ship_vls_missile", launch_xf, prof, tgt, tid, "HQ-179 Đinh Tiên Hoàng", chase_cam))
+	if slot < 0:
+		announcement_requested.emit("[HQ-179] Quỹ đạo đánh chặn đang đầy, chờ 1 giây để phóng tiếp!")
+		return false
+
+	_open_redut_lid(cell_idx)
+	var left_ammo: int = 0
+	if prof == "9m96e2":
+		_ammo_9m96e2 -= 1
+		_cursor_9m96e2 = (_cursor_9m96e2 + 1) % MAX_AMMO_9M96E2
+		left_ammo = _ammo_9m96e2
+	else:
+		_ammo_9m96d -= 1
+		_cursor_9m96d = (_cursor_9m96d + 1) % MAX_AMMO_9M96D
+		left_ammo = _ammo_9m96d
+	_cd_vls = 0.65
+	weapon_fired.emit(prof, left_ammo)
+	return true
+
+
+func fire_130mm_gun(target_pos: Vector3 = Vector3.INF) -> bool:
+	_active_weapon = "130mm"
+	if _ammo_130mm <= 0:
+		announcement_requested.emit("[HQ-179] Hết đạn pháo hạm A-192M 130mm (0/%d)." % MAX_AMMO_130MM)
+		return false
+	if _cd_130mm > 0.0:
+		return false
+
+	var resolved: Dictionary = _resolve_gun_target(target_pos)
+	var tgt: Vector3 = resolved["pos"] as Vector3
+	var is_shore_tgt: bool = bool(resolved["is_shore"])
+
+	# Slew turret & elevate barrel cleanly in hull local frame
+	var muzzle_w: Vector3 = _gun130_muzzle.global_position if (_gun130_muzzle != null and is_instance_valid(_gun130_muzzle)) else _hull_root.to_global(Vector3(0.0, 6.9, -56.5))
+	var base_w: Vector3 = _gun130_turret_pivot.global_position if (_gun130_turret_pivot != null and is_instance_valid(_gun130_turret_pivot)) else _hull_root.to_global(Vector3(0.0, 5.5, -48.5))
+	var rel_local: Vector3 = _hull_root.global_basis.inverse() * (tgt - base_w)
+	var horiz_d: float = maxf(25.0, Vector2(rel_local.x, rel_local.z).length())
+	_gun130_yaw_tgt = clampf(atan2(-rel_local.x, -rel_local.z), -2.35, 2.35)
+
+	# Compute ballistic arc solution (v0 = 310 m/s, g = 28 m/s^2 scaled for crisp gameplay arc)
+	var v0: float = 310.0
+	var g_eff: float = 28.0
+	var dy: float = tgt.y - muzzle_w.y
+	var flight_t: float = clampf(horiz_d / v0, 0.25, 9.5)
+	var vy: float = (dy + 0.5 * g_eff * flight_t * flight_t) / flight_t
+	var elev_rad: float = clampf(atan2(vy, v0), -0.06, 0.88)
+	_gun130_pitch_tgt = elev_rad
+
+	# Snap partially toward aim immediately so shell leaves muzzle convincingly
+	_gun130_yaw_curr = lerp_angle(_gun130_yaw_curr, _gun130_yaw_tgt, 0.65)
+	_gun130_pitch_curr = lerpf(_gun130_pitch_curr, _gun130_pitch_tgt, 0.65)
+	_apply_gun130_transforms()
+	muzzle_w = _gun130_muzzle.global_position if (_gun130_muzzle != null and is_instance_valid(_gun130_muzzle)) else muzzle_w
+
+	var d_xz := Vector3(tgt.x - muzzle_w.x, 0.0, tgt.z - muzzle_w.z)
+	var dir_xz: Vector3 = d_xz.normalized() if d_xz.length_squared() > 1.0 else (-_hull_root.global_basis.z)
+	var shell_vel: Vector3 = dir_xz * v0 + Vector3(0.0, vy, 0.0)
+
+	# Allocate pooled shell slot (zero heap alloc!)
+	for sh: Dictionary in _shells_pool:
+		if not bool(sh["active"]):
+			sh["active"] = true
+			sh["pos"] = muzzle_w
+			sh["prev_pos"] = muzzle_w
+			sh["vel"] = shell_vel
+			sh["age"] = 0.0
+			sh["max_age"] = flight_t + 1.8
+			sh["target_shore"] = is_shore_tgt
+			break
+
+	_gun130_recoil = 1.0
+	_gun130_flash_t = 0.16
+	_ammo_130mm -= 1
+	_cd_130mm = 1.35
+	if AudioManager != null and AudioManager.has_method("play_cannon_76mm"):
+		AudioManager.play_cannon_76mm()
+	weapon_fired.emit("130mm", _ammo_130mm)
+	return true
+
+
+func fire_palash_ciws(target_pos: Vector3 = Vector3.INF) -> bool:
+	_active_weapon = "ciws"
+	if _ammo_ciws <= 0:
+		announcement_requested.emit("[HQ-179] Hết cơ số đạn pháo phòng thủ tầm gần Palash CIWS (0/%d)." % MAX_AMMO_CIWS)
+		return false
+	if _cd_ciws > 0.0:
+		return false
+
+	var tgt: Vector3 = target_pos
+	if not tgt.is_finite():
+		var air_res: Dictionary = _resolve_air_target("", Vector3.INF)
+		var air_id: String = String(air_res["id"])
+		if not air_id.is_empty():
+			tgt = air_res["pos"] as Vector3
+		else:
+			var sea_res: Dictionary = _resolve_sea_target(Vector3.INF, 420.0)
+			tgt = sea_res["pos"] as Vector3
+			tgt.y = maxf(tgt.y, 18.0)
+
+	var rel_local: Vector3 = _hull_root.to_local(tgt)
+	_ciws_use_port = (rel_local.x <= 80.0)
+	_ciws_use_stbd = (rel_local.x >= -80.0)
+	if not _ciws_use_port and not _ciws_use_stbd:
+		_ciws_use_port = true
+		_ciws_use_stbd = true
+
+	var yaw_port: float = atan2(-(rel_local.x + 4.45), -(rel_local.z - 35.80))
+	var yaw_stbd: float = atan2(-(rel_local.x - 4.45), -(rel_local.z - 35.80))
+	_ciws_port_yaw_tgt = yaw_port
+	_ciws_stbd_yaw_tgt = yaw_stbd
+	_ciws_burst_target = tgt
+	_ciws_burst_timer = 1.15
+	_ciws_emit_accum = 0.0
+
+	_ammo_ciws -= 1
+	_cd_ciws = 1.65
+	if _ciws_audio != null and is_instance_valid(_ciws_audio):
+		_ciws_audio.play()
+	weapon_fired.emit("ciws", _ammo_ciws)
+	announcement_requested.emit("[HQ-179] Khai hỏa tổ hợp phòng thủ tầm gần Palash CIWS 30mm! (Còn %d loạt)" % _ammo_ciws)
+	return true
+
+
+func fire_paket_torpedo(side: String = "auto") -> bool:
+	_active_weapon = "torp"
+	var total_left: int = _ammo_torp_port + _ammo_torp_stbd
+	if total_left <= 0:
+		announcement_requested.emit("[HQ-179] Hết ngư lôi Paket-NK 324mm (0/%d)." % MAX_AMMO_TORP)
+		return false
+	if _cd_torp > 0.0:
+		return false
+
+	var resolved: Dictionary = _resolve_sea_target(Vector3.INF, 950.0)
+	var tgt: Vector3 = resolved["pos"] as Vector3
+	var has_live_tgt: bool = not String(resolved["id"]).is_empty()
+	var rel_local: Vector3 = _hull_root.to_local(tgt)
+
+	var use_port: bool = true
+	var s_low: String = side.to_lower()
+	if s_low == "port":
+		use_port = (_ammo_torp_port > 0)
+	elif s_low == "stbd" or s_low == "starboard":
+		use_port = (_ammo_torp_stbd <= 0)
+	else:
+		# Auto pick side facing target if available
+		if rel_local.x > 0.0 and _ammo_torp_stbd > 0:
+			use_port = false
+		elif _ammo_torp_port > 0:
+			use_port = true
+		else:
+			use_port = false
+
+	if use_port and _ammo_torp_port <= 0:
+		use_port = false
+	elif not use_port and _ammo_torp_stbd <= 0:
+		use_port = true
+
+	var chosen_slot: Dictionary = {}
+	for tp: Dictionary in _torp_pool:
+		if not bool(tp["active"]):
+			chosen_slot = tp
+			break
+	if chosen_slot.is_empty():
+		announcement_requested.emit("[HQ-179] Đang có tối đa %d ngư lôi hành trình trên mặt nước." % TORP_POOL_SIZE)
+		return false
+
+	var tube_local: Vector3 = _torp_tube_port_local if use_port else _torp_tube_stbd_local
+	var out_local: Vector3 = Vector3(-1.0, 0.0, -0.35).normalized() if use_port else Vector3(1.0, 0.0, -0.35).normalized()
+	var start_w: Vector3 = _hull_root.to_global(tube_local + out_local * 2.4)
+	var wy: float = OceanPhysics.sample_wave_height(start_w.x, start_w.z) if OceanPhysics != null else 0.0
+	start_w.y = wy - 0.15
+
+	var dir_w: Vector3 = (_hull_root.global_basis * out_local)
+	dir_w.y = 0.0
+	dir_w = dir_w.normalized() if dir_w.length_squared() > 0.01 else (-_hull_root.global_basis.z)
+
+	chosen_slot["active"] = true
+	chosen_slot["pos"] = start_w
+	chosen_slot["dir"] = dir_w
+	chosen_slot["speed"] = 24.5
+	chosen_slot["age"] = 0.0
+	chosen_slot["max_age"] = 48.0
+	chosen_slot["dist_traveled"] = 0.0
+	chosen_slot["max_range"] = 1480.0
+	chosen_slot["target_xz"] = Vector2(tgt.x, tgt.z)
+	chosen_slot["has_target"] = has_live_tgt
+	chosen_slot["wake_count"] = 1
+	chosen_slot["wake_accum"] = 0.0
+	var wp: PackedVector3Array = chosen_slot["wake_pts"] as PackedVector3Array
+	wp[0] = start_w
+
+	if use_port:
+		_ammo_torp_port -= 1
+		_torp_door_port_timer = 3.2
+	else:
+		_ammo_torp_stbd -= 1
+		_torp_door_stbd_timer = 3.2
+
+	_cd_torp = 1.40
+	if AudioManager != null and AudioManager.has_method("play_torpedo_launch"):
+		AudioManager.play_torpedo_launch()
+	var new_total: int = _ammo_torp_port + _ammo_torp_stbd
+	weapon_fired.emit("torp", new_total)
+	announcement_requested.emit("[HQ-179] Phóng ngư lôi Paket-NK 324mm mạn %s! (Còn %d/%d quả)" % [
+		"Trái" if use_port else "Phải", new_total, MAX_AMMO_TORP
+	])
+	return true
+
+
+func reload_all_weapons(silent: bool = false) -> void:
+	_ammo_oniks = MAX_AMMO_ONIKS
+	_ammo_kalibr = MAX_AMMO_KALIBR
+	_ammo_9m96e2 = MAX_AMMO_9M96E2
+	_ammo_9m96d = MAX_AMMO_9M96D
+	_ammo_130mm = MAX_AMMO_130MM
+	_ammo_ciws = MAX_AMMO_CIWS
+	_ammo_torp_port = 4
+	_ammo_torp_stbd = 4
+	_cursor_oniks = 0
+	_cursor_kalibr = 0
+	_cursor_9m96e2 = 0
+	_cursor_9m96d = 0
+	if not silent:
+		announcement_requested.emit("[HQ-179] Đã tiếp đầy cơ số vũ khí Kỳ Hạm (8 Oniks · 8 Kalibr · 32 Redut · 60 đạn 130mm · 12 CIWS · 8 Paket-NK)!")
+
+
+# ==============================================================================
+# TELEMETRY & SAVE / LOAD (ZERO-ALLOC TELEMETRY + SAVEMANAGER.GD COMPATIBLE)
+# ==============================================================================
+
+func get_vessel_telemetry_dict() -> Dictionary:
+	var spd_mps: float = _hydro.surge_mps if _hydro != null else 0.0
+	var spd_kts: float = spd_mps * 1.943844
+	var hdg_deg: float = fposmod(rad_to_deg(-_yaw), 360.0)
+	var heel_deg: float = rad_to_deg(_hydro.target_turn_heel_rad) if _hydro != null else 0.0
+	var drift_deg: float = _hydro.get_drift_deg() if _hydro != null else 0.0
+	var rudder_n: float = _hydro.get_rudder_norm() if _hydro != null else _rudder_cmd
+
+	var k_st: String = "hangar_stowed"
+	var k_lbl: String = "Trong Hangar"
+	if _ka27_heli != null and is_instance_valid(_ka27_heli):
+		if _ka27_heli.has_method("get_state"):
+			k_st = String(_ka27_heli.call("get_state"))
+		if _ka27_heli.has_method("get_status_label"):
+			k_lbl = String(_ka27_heli.call("get_status_label"))
+
+	var b_st: String = _resolve_boat_state_name()
+	var b_lbl: String = "Trong Khoang"
+	if _ship_boat != null and is_instance_valid(_ship_boat):
+		if _ship_boat.has_method("get_state_label"):
+			b_lbl = String(_ship_boat.call("get_state_label"))
+
+	_telemetry_dict["speed_kts"] = spd_kts
+	_telemetry_dict["speed_knots"] = spd_kts
+	_telemetry_dict["knots"] = spd_kts
+	_telemetry_dict["speed_mps"] = spd_mps
+	_telemetry_dict["heading_deg"] = hdg_deg
+	_telemetry_dict["eot_norm"] = _eot_norm
+	_telemetry_dict["eot_label"] = _format_eot_label(_eot_norm)
+	_telemetry_dict["rudder_norm"] = rudder_n
+	_telemetry_dict["rudder_deg"] = rudder_n * 35.0
+	_telemetry_dict["heel_deg"] = heel_deg
+	_telemetry_dict["drift_deg"] = drift_deg
+	_telemetry_dict["water_depth_m"] = _water_depth_m
+	_telemetry_dict["ukc_m"] = _ukc_m
+	_telemetry_dict["ammo_oniks"] = _ammo_oniks
+	_telemetry_dict["ammo_kalibr"] = _ammo_kalibr
+	_telemetry_dict["ammo_9m96e2"] = _ammo_9m96e2
+	_telemetry_dict["ammo_9m96d"] = _ammo_9m96d
+	_telemetry_dict["ammo_130mm"] = _ammo_130mm
+	_telemetry_dict["ammo_ciws"] = _ammo_ciws
+	_telemetry_dict["ammo_torp"] = _ammo_torp_port + _ammo_torp_stbd
+	_telemetry_dict["active_weapon"] = _active_weapon
+	_telemetry_dict["chase_cam_enabled"] = _chase_cam_enabled
+	_telemetry_dict["ka27_state"] = k_st
+	_telemetry_dict["ka27_label"] = k_lbl
+	_telemetry_dict["boat_state"] = b_st
+	_telemetry_dict["boat_label"] = b_lbl
+	_telemetry_dict["autopilot_mode"] = _autopilot_mode
+	_telemetry_dict["autopilot_label"] = _get_autopilot_label()
+	_telemetry_dict["camera_mode"] = _cam_mode
+	_telemetry_dict["camera_label"] = get_camera_mode_label()
+	_telemetry_dict["deck_walking"] = (_cam_mode == CamMode.DECK_WALK)
+	_telemetry_dict["at_home_berth"] = (global_position.distance_to(HOME_BERTH_POS) < 26.0)
+	_telemetry_dict["world_pos"] = global_position
+	_telemetry_dict["yaw"] = _yaw
+	return _telemetry_dict
+
+
+func export_save_dict() -> Dictionary:
+	var k_save: Dictionary = {}
+	if _ka27_heli != null and is_instance_valid(_ka27_heli) and _ka27_heli.has_method("get_save_state"):
+		k_save = _ka27_heli.call("get_save_state")
+	return {
+		"x": global_position.x,
+		"z": global_position.z,
+		"yaw": _yaw,
+		"eot": _eot_norm,
+		"ammo_oniks": _ammo_oniks,
+		"ammo_kalibr": _ammo_kalibr,
+		"ammo_9m96e2": _ammo_9m96e2,
+		"ammo_9m96d": _ammo_9m96d,
+		"ammo_130mm": _ammo_130mm,
+		"ammo_ciws": _ammo_ciws,
+		"ammo_torp_port": _ammo_torp_port,
+		"ammo_torp_stbd": _ammo_torp_stbd,
+		"active_weapon": _active_weapon,
+		"chase_cam_enabled": _chase_cam_enabled,
+		"ka27": k_save,
+	}
+
+
+func import_save_dict(d: Dictionary) -> void:
+	if d.is_empty():
+		return
+	var sx: float = float(d.get("x", HOME_BERTH_POS.x))
+	var sz: float = float(d.get("z", HOME_BERTH_POS.z))
+	if not is_finite(sx) or not is_finite(sz) or Vector2(sx, sz).length() > WORLD_BOUNDS_LIMIT:
+		sx = HOME_BERTH_POS.x
+		sz = HOME_BERTH_POS.z
+	global_position = Vector3(sx, 0.0, sz)
+	_yaw = float(d.get("yaw", HOME_BERTH_YAW))
+	rotation = Vector3(0.0, _yaw, 0.0)
+	_eot_norm = clampf(float(d.get("eot", 0.0)), -1.0, 1.0)
+	_rudder_cmd = 0.0
+	stop_autopilot()
+	if _hydro != null:
+		_hydro.reset_motion(false)
+	_ammo_oniks = clampi(int(d.get("ammo_oniks", MAX_AMMO_ONIKS)), 0, MAX_AMMO_ONIKS)
+	_ammo_kalibr = clampi(int(d.get("ammo_kalibr", MAX_AMMO_KALIBR)), 0, MAX_AMMO_KALIBR)
+	_ammo_9m96e2 = clampi(int(d.get("ammo_9m96e2", MAX_AMMO_9M96E2)), 0, MAX_AMMO_9M96E2)
+	_ammo_9m96d = clampi(int(d.get("ammo_9m96d", MAX_AMMO_9M96D)), 0, MAX_AMMO_9M96D)
+	_ammo_130mm = clampi(int(d.get("ammo_130mm", MAX_AMMO_130MM)), 0, MAX_AMMO_130MM)
+	_ammo_ciws = clampi(int(d.get("ammo_ciws", MAX_AMMO_CIWS)), 0, MAX_AMMO_CIWS)
+	_ammo_torp_port = clampi(int(d.get("ammo_torp_port", 4)), 0, 4)
+	_ammo_torp_stbd = clampi(int(d.get("ammo_torp_stbd", 4)), 0, 4)
+	_active_weapon = String(d.get("active_weapon", "130mm"))
+	_chase_cam_enabled = bool(d.get("chase_cam_enabled", false))
+	var k_v: Variant = d.get("ka27", {})
+	if k_v is Dictionary and _ka27_heli != null and is_instance_valid(_ka27_heli) and _ka27_heli.has_method("restore_save_state"):
+		_ka27_heli.call("restore_save_state", k_v as Dictionary)
+	if _wake_trail != null and _wake_trail.has_method("clear_trail"):
+		_wake_trail.call("clear_trail")
+
+
+func get_save_state() -> Dictionary:
+	return export_save_dict()
+
+
+func restore_save_state(d: Dictionary) -> void:
+	import_save_dict(d)
+
+
+# ==============================================================================
+# INPUT (ORBIT TOUCH / PINCH / BRIDGE LOOK / DECK WALK / KEYBOARD HOTKEYS)
+# ==============================================================================
+
+func _input(event: InputEvent) -> void:
+	if not _is_controlled:
+		return
+	if event is InputEventScreenTouch:
+		var st := event as InputEventScreenTouch
+		if st.device == InputEvent.DEVICE_ID_EMULATION:
+			return
+		if st.pressed:
+			if _is_point_in_hud_safe_exclusion(st.position):
+				return
+			_pinch_touches[st.index] = st.position
+			if _pinch_touches.size() == 1:
+				_touch_drag_id = st.index
+				_touch_drag_last = st.position
+			elif _pinch_touches.size() == 2:
+				var vals := _pinch_touches.values()
+				_pinch_prev_dist = (vals[0] as Vector2).distance_to(vals[1] as Vector2)
+		else:
+			_pinch_touches.erase(st.index)
+			if st.index == _touch_drag_id:
+				_touch_drag_id = -1
+			if _pinch_touches.size() < 2:
+				_pinch_prev_dist = 0.0
+	elif event is InputEventScreenDrag:
+		var sd := event as InputEventScreenDrag
+		if sd.device == InputEvent.DEVICE_ID_EMULATION:
+			return
+		if _pinch_touches.has(sd.index):
+			_pinch_touches[sd.index] = sd.position
+		if _pinch_touches.size() >= 2 and _cam_mode == CamMode.EXTERIOR_ORBIT:
+			var vals := _pinch_touches.values()
+			var cur_d: float = (vals[0] as Vector2).distance_to(vals[1] as Vector2)
+			if _pinch_prev_dist > 1.0:
+				_orbit_dist = clampf(_orbit_dist - (cur_d - _pinch_prev_dist) * 0.28, 46.0, 230.0)
+			_pinch_prev_dist = cur_d
+		elif sd.index == _touch_drag_id:
+			var delta: Vector2 = sd.position - _touch_drag_last
+			_touch_drag_last = sd.position
+			_apply_camera_look_delta(delta)
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if not _is_controlled:
+		return
+	if event is InputEventMouseButton:
+		var mb := event as InputEventMouseButton
+		if mb.button_index == MOUSE_BUTTON_RIGHT or mb.button_index == MOUSE_BUTTON_MIDDLE:
+			_mouse_dragging = mb.pressed
+		elif mb.pressed and _cam_mode == CamMode.EXTERIOR_ORBIT:
+			if mb.button_index == MOUSE_BUTTON_WHEEL_UP:
+				_orbit_dist = clampf(_orbit_dist - 8.0, 46.0, 230.0)
+			elif mb.button_index == MOUSE_BUTTON_WHEEL_DOWN:
+				_orbit_dist = clampf(_orbit_dist + 8.0, 46.0, 230.0)
+	elif event is InputEventMouseMotion and _mouse_dragging:
+		var mm := event as InputEventMouseMotion
+		_apply_camera_look_delta(mm.relative)
+	elif event is InputEventKey and event.pressed and not event.echo:
+		var kc: Key = (event as InputEventKey).keycode
+		match kc:
+			KEY_C:
+				cycle_camera_mode()
+			KEY_H:
+				sound_ship_horn()
+			KEY_P:
+				toggle_autopilot_patrol()
+			KEY_F:
+				fire_active_weapon()
+			KEY_1:
+				fire_130mm_gun()
+			KEY_2:
+				fire_uksk_oniks(Vector3.INF, _chase_cam_enabled)
+			KEY_3:
+				fire_uksk_kalibr(Vector3.INF, _chase_cam_enabled)
+			KEY_4:
+				fire_redut_sam("9m96e2", "", Vector3.INF, _chase_cam_enabled)
+			KEY_5:
+				fire_redut_sam("9m96d", "", Vector3.INF, _chase_cam_enabled)
+			KEY_6:
+				fire_palash_ciws()
+			KEY_7:
+				fire_paket_torpedo("auto")
+			KEY_K:
+				command_toggle_ka27()
+			KEY_B:
+				command_toggle_ship_boat()
+			KEY_E:
+				if _cam_mode == CamMode.DECK_WALK:
+					_handle_deck_walk_interact()
+					var vp: Viewport = get_viewport()
+					if vp != null:
+						vp.set_input_as_handled()
+
+
+func _is_point_in_hud_safe_exclusion(pos: Vector2) -> bool:
+	var vp: Viewport = get_viewport()
+	if vp == null:
+		return false
+	var vs: Vector2 = vp.get_visible_rect().size
+	# Exclude left EOT strip, bottom-right helm quadrant, and top pill/button bars
+	if pos.y < 82.0:
+		return true
+	if pos.x < 140.0 and pos.y > 72.0:
+		return true
+	if pos.x > vs.x - 260.0 and pos.y > vs.y - 160.0:
+		return true
+	if pos.y > vs.y - 125.0:
+		return true
+	return false
+
+
+func _apply_camera_look_delta(delta: Vector2) -> void:
+	match _cam_mode:
+		CamMode.EXTERIOR_ORBIT:
+			_orbit_yaw_off -= delta.x * 0.0055
+			_orbit_pitch = clampf(_orbit_pitch + delta.y * 0.0045, -0.05, 1.08)
+		CamMode.BRIDGE_FPP:
+			_bridge_look_yaw = clampf(_bridge_look_yaw - delta.x * 0.0048, -1.95, 1.95)
+			_bridge_look_pitch = clampf(_bridge_look_pitch - delta.y * 0.0045, -0.48, 0.42)
+		CamMode.DECK_WALK:
+			_walk_look_yaw -= delta.x * 0.0052
+			_walk_look_pitch = clampf(_walk_look_pitch - delta.y * 0.0046, -0.78, 0.72)
+
+
+# ==============================================================================
+# PHYSICS & VISUAL SIMULATION LOOP (0 PER-FRAME ALLOCATIONS)
+# ==============================================================================
+
+func _physics_process(delta: float) -> void:
+	if delta <= 0.0:
+		return
+	var dt: float = minf(delta, 0.05)
+
+	# Keyboard helm/throttle input when player is at the conn (and not walking decks)
+	if _is_controlled and _cam_mode != CamMode.DECK_WALK:
+		var fwd_in: float = 0.0
+		if Input.is_key_pressed(KEY_W) or Input.is_key_pressed(KEY_UP):
+			fwd_in += 1.0
+		if Input.is_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN):
+			fwd_in -= 1.0
+		if absf(fwd_in) > 0.01:
+			stop_autopilot()
+			_eot_norm = clampf(_eot_norm + fwd_in * 0.55 * dt, -1.0, 1.0)
+		var turn_in: float = 0.0
+		if Input.is_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT):
+			turn_in -= 1.0
+		if Input.is_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT):
+			turn_in += 1.0
+		if absf(turn_in) > 0.01:
+			stop_autopilot()
+			_rudder_cmd = clampf(move_toward(_rudder_cmd, turn_in, 2.2 * dt), -1.0, 1.0)
+		elif _autopilot_mode == "manual" and not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
+			# Gentle keyboard rudder recenter when keyboard released
+			pass
+
+	if _autopilot_mode != "manual":
+		_step_autopilot(dt)
+
+	# 3-DOF CODAG Ship Hydrodynamics (0 heap allocs!)
+	var prev_pos: Vector3 = global_position
+	var fwd_xz := Vector2(-sin(_yaw), -cos(_yaw))
+	var right_xz := Vector2(cos(_yaw), -sin(_yaw))
+	var wave_orb_slope := Vector4.ZERO
+	var calm_factor: float = 1.0
+	if OceanPhysics != null:
+		wave_orb_slope = OceanPhysics.sample_wave_orbital_and_slope(global_position.x, global_position.z)
+		calm_factor = OceanPhysics.get_ocean_calm_factor(global_position.x, global_position.z)
+	_hydro.step(dt, _eot_norm, _rudder_cmd, fwd_xz, right_xz, wave_orb_slope, _bow_slam_factor, calm_factor)
+	_yaw = wrapf(_yaw + _hydro.yaw_rate * dt, -PI, PI)
+	var next_x: float = global_position.x + _hydro.world_vel_xz.x * dt
+	var next_z: float = global_position.z + _hydro.world_vel_xz.y * dt
+
+	# Collision avoidance & 6800m world bounds
+	var pushed: Vector2 = _clamp_and_resolve_obstacles(Vector2(next_x, next_z))
+	global_position = Vector3(pushed.x, 0.0, pushed.y)
+	rotation = Vector3(0.0, _yaw, 0.0)
+	_world_vel = (global_position - prev_pos) / dt
+
+	# 4-Point Gerstner wave buoyancy & 2-phase hydrodynamic heel
+	_update_buoyancy_and_bow_slam(dt)
+
+	# Deck walk movement (if active)
+	if _is_controlled and _cam_mode == CamMode.DECK_WALK:
+		_step_deck_walk(dt)
+
+	# Periodic bathymetry refresh (5 Hz, zero-alloc)
+	_bathy_timer -= dt
+	if _bathy_timer <= 0.0:
+		_bathy_timer = 0.20
+		if OceanPhysics != null:
+			_water_depth_m = OceanPhysics.sample_seabed_depth(global_position.x, global_position.z)
+			_ukc_m = OceanPhysics.sample_under_keel_clearance(global_position.x, global_position.z, DRAFT_M)
+
+
+func _process(delta: float) -> void:
+	if delta <= 0.0:
+		return
+	var dt: float = minf(delta, 0.05)
+
+	# Weapon cooldowns
+	if _cd_vls > 0.0:
+		_cd_vls = maxf(0.0, _cd_vls - dt)
+	if _cd_130mm > 0.0:
+		_cd_130mm = maxf(0.0, _cd_130mm - dt)
+	if _cd_ciws > 0.0:
+		_cd_ciws = maxf(0.0, _cd_ciws - dt)
+	if _cd_torp > 0.0:
+		_cd_torp = maxf(0.0, _cd_torp - dt)
+
+	_update_mechanical_animations(dt)
+	_update_vls_lids(dt)
+	_update_weapons_and_vfx(dt)
+	_update_wake_and_audio(dt)
+	_update_cameras(dt)
+
+	# Periodic cached singleton refresh
+	_cached_ref_timer -= dt
+	if _cached_ref_timer <= 0.0:
+		_cached_ref_timer = 2.0
+		_refresh_cached_refs()
+
+
+func _update_buoyancy_and_bow_slam(dt: float) -> void:
+	var t: float = OceanPhysics.ocean_time if OceanPhysics != null else (float(Time.get_ticks_msec()) * 0.001)
+	var fwd_xz := Vector2(-sin(_yaw), -cos(_yaw))
+	var right_xz := Vector2(cos(_yaw), -sin(_yaw))
+	var heave: float = 0.0
+	var wave_pitch: float = 0.0
+	var wave_roll: float = 0.0
+	var bow_wave_y: float = 0.0
+	if OceanPhysics != null and OceanPhysics.has_method("sample_vessel_buoyancy_4pt"):
+		var b: Vector4 = OceanPhysics.sample_vessel_buoyancy_4pt(
+			Vector2(global_position.x, global_position.z),
+			fwd_xz, right_xz, HALF_LEN_BUOY, HALF_BEAM_BUOY, t
+		)
+		heave = b.x
+		wave_pitch = b.y * 0.72
+		wave_roll = b.z * 0.78
+		bow_wave_y = b.w
+
+	var spd_mps: float = _hydro.surge_mps if _hydro != null else 0.0
+	var speed_ratio: float = clampf(spd_mps / 15.2, -0.4, 1.0)
+	var trim_pitch: float = deg_to_rad(speed_ratio * 0.55)
+	var hydro_heel: float = _hydro.target_turn_heel_rad if _hydro != null else 0.0
+
+	var k: float = 1.0 - exp(-4.8 * dt)
+	_sm_heave = lerpf(_sm_heave, heave, k)
+	_sm_pitch = lerpf(_sm_pitch, clampf(wave_pitch + trim_pitch, -0.20, 0.22), k)
+	_sm_roll = lerpf(_sm_roll, clampf(wave_roll + hydro_heel, -0.34, 0.34), k)
+
+	if _hull_root != null:
+		_hull_root.position = Vector3(0.0, _sm_heave, 0.0)
+		_hull_root.rotation = Vector3(_sm_pitch, 0.0, _sm_roll)
+
+	# Bow Slam Spray trigger in rough / 14m storm waves
+	if _slam_cooldown > 0.0:
+		_slam_cooldown = maxf(0.0, _slam_cooldown - dt)
+	if _bow_spray_timer > 0.0:
+		_bow_spray_timer = maxf(0.0, _bow_spray_timer - dt)
+		if _bow_spray_timer <= 0.0 and _bow_spray != null:
+			_bow_spray.emitting = false
+
+	var wave_rise_rate: float = (bow_wave_y - _prev_bow_wave_y) / dt
+	_prev_bow_wave_y = bow_wave_y
+	_bow_slam_factor = lerpf(_bow_slam_factor, clampf((bow_wave_y - 1.1) * 0.45 + maxf(0.0, wave_rise_rate - 1.0) * 0.25, 0.0, 2.0), minf(1.0, 4.0 * dt))
+	if _bow_spray != null and _slam_cooldown <= 0.0:
+		var abs_spd: float = absf(spd_mps)
+		if bow_wave_y > 1.35 and (wave_rise_rate > 1.45 or abs_spd > 6.5):
+			_bow_spray.emitting = true
+			_bow_spray_timer = 0.65
+			_slam_cooldown = 1.45
+
+
+func _update_mechanical_animations(dt: float) -> void:
+	# 1. Rotating 5P-27 Furke-4 radar dome
+	if _furke_radar_pivot != null:
+		_furke_radar_pivot.rotation.y = fmod(_furke_radar_pivot.rotation.y + 1.85 * dt, TAU)
+
+	# 2. Twin 5-blade bronze propellers & twin rudders
+	var spd: float = _hydro.surge_mps if _hydro != null else 0.0
+	var rud: float = _hydro.get_rudder_norm() if _hydro != null else _rudder_cmd
+	_prop_spin_angle = fmod(_prop_spin_angle + (spd * 1.15 + _eot_norm * 2.2) * dt, TAU)
+	if _prop_port != null:
+		_prop_port.rotation.z = _prop_spin_angle
+	if _prop_stbd != null:
+		_prop_stbd.rotation.z = -_prop_spin_angle
+	if _rudder_port != null:
+		_rudder_port.rotation.y = -rud * 0.58
+	if _rudder_stbd != null:
+		_rudder_stbd.rotation.y = -rud * 0.58
+
+	# 3. Animated 1st-person bridge helm wheel & twin CODAG EOT levers
+	if _helm_wheel != null:
+		_helm_wheel.rotation.z = -rud * 1.85
+	var eot_ang: float = -_eot_norm * 0.56
+	if _eot_lever_l != null:
+		_eot_lever_l.rotation.x = eot_ang
+	if _eot_lever_r != null:
+		_eot_lever_r.rotation.x = eot_ang
+
+	# 4. Aft Hangar Rolling Shutter Door (rolls cleanly upward into lintel Y = 10.62)
+	if absf(_hangar_open_curr - _hangar_open_target) > 0.002:
+		_hangar_open_curr = move_toward(_hangar_open_curr, _hangar_open_target, 0.72 * dt)
+		if _hangar_door_pivot != null:
+			_hangar_door_pivot.scale.y = lerpf(1.0, 0.06, _hangar_open_curr)
+
+	# 5. Port Stealth Boat Bay Gull-Wing Shutter & Overhead Telescopic Davit Rail
+	if absf(_boat_bay_open_curr - _boat_bay_open_target) > 0.002:
+		_boat_bay_open_curr = move_toward(_boat_bay_open_curr, _boat_bay_open_target, 0.85 * dt)
+		if _boat_bay_door_port != null:
+			_boat_bay_door_port.rotation.z = -1.52 * _boat_bay_open_curr
+
+	if absf(_boat_davit_curr - _boat_davit_target) > 0.002:
+		_boat_davit_curr = move_toward(_boat_davit_curr, _boat_davit_target, 0.65 * dt)
+		if _boat_davit_pivot != null:
+			_boat_davit_pivot.position.x = _boat_davit_base_x - 3.00 * _boat_davit_curr
+
+	# 6. Midship Paket-NK Torpedo Hull Shutters
+	if _torp_door_port_timer > 0.0:
+		_torp_door_port_timer = maxf(0.0, _torp_door_port_timer - dt)
+	var tp_tgt: float = 1.0 if _torp_door_port_timer > 0.0 else 0.0
+	if absf(_torp_door_port_open - tp_tgt) > 0.002:
+		_torp_door_port_open = move_toward(_torp_door_port_open, tp_tgt, 1.8 * dt)
+		if _torp_door_port != null:
+			_torp_door_port.rotation.z = -1.48 * _torp_door_port_open
+
+	if _torp_door_stbd_timer > 0.0:
+		_torp_door_stbd_timer = maxf(0.0, _torp_door_stbd_timer - dt)
+	var ts_tgt: float = 1.0 if _torp_door_stbd_timer > 0.0 else 0.0
+	if absf(_torp_door_stbd_open - ts_tgt) > 0.002:
+		_torp_door_stbd_open = move_toward(_torp_door_stbd_open, ts_tgt, 1.8 * dt)
+		if _torp_door_stbd != null:
+			_torp_door_stbd.rotation.z = 1.48 * _torp_door_stbd_open
+
+	# 7. A-192M 130mm Gun Turret Slew, Pitch & Recoil + Palash CIWS Mounts
+	_gun130_yaw_curr = lerp_angle(_gun130_yaw_curr, _gun130_yaw_tgt, minf(1.0, 5.5 * dt))
+	_gun130_pitch_curr = lerpf(_gun130_pitch_curr, _gun130_pitch_tgt, minf(1.0, 6.0 * dt))
+	if _gun130_recoil > 0.0:
+		_gun130_recoil = maxf(0.0, _gun130_recoil - 2.6 * dt)
+	_apply_gun130_transforms()
+
+	_ciws_port_yaw_curr = lerp_angle(_ciws_port_yaw_curr, _ciws_port_yaw_tgt, minf(1.0, 10.0 * dt))
+	_ciws_stbd_yaw_curr = lerp_angle(_ciws_stbd_yaw_curr, _ciws_stbd_yaw_tgt, minf(1.0, 10.0 * dt))
+	if _ciws_port_pivot != null:
+		_ciws_port_pivot.rotation.y = _ciws_port_yaw_curr
+	if _ciws_stbd_pivot != null:
+		_ciws_stbd_pivot.rotation.y = _ciws_stbd_yaw_curr
+
+
+func _apply_gun130_transforms() -> void:
+	if _gun130_turret_pivot != null:
+		_gun130_turret_pivot.rotation.y = _gun130_yaw_curr
+	if _gun130_barrel_pivot != null:
+		_gun130_barrel_pivot.rotation.x = _gun130_pitch_curr
+		_gun130_barrel_pivot.position.z = _gun130_barrel_base_z + 0.56 * _gun130_recoil
+
+
+func _open_uksk_lid(cell_idx: int) -> void:
+	if cell_idx >= 0 and cell_idx < UKSK_CELL_COUNT:
+		_uksk_lid_timers[cell_idx] = VLS_LID_HOLD_SEC
+		_uksk_lid_angles[cell_idx] = VLS_LID_OPEN_RAD
+		if _uksk_lids_mm != null:
+			HQ179ModelBuilderScript.set_vls_lid_angle(_uksk_lids_mm, _uksk_lid_base_xforms, cell_idx, VLS_LID_OPEN_RAD)
+
+
+func _open_redut_lid(cell_idx: int) -> void:
+	if cell_idx >= 0 and cell_idx < REDUT_CELL_COUNT:
+		_redut_lid_timers[cell_idx] = VLS_LID_HOLD_SEC
+		_redut_lid_angles[cell_idx] = VLS_LID_OPEN_RAD
+		if _redut_lids_mm != null:
+			HQ179ModelBuilderScript.set_vls_lid_angle(_redut_lids_mm, _redut_lid_base_xforms, cell_idx, VLS_LID_OPEN_RAD)
+
+
+func _update_vls_lids(dt: float) -> void:
+	if _uksk_lids_mm != null:
+		for i: int in range(UKSK_CELL_COUNT):
+			var tm: float = _uksk_lid_timers[i]
+			var ang: float = _uksk_lid_angles[i]
+			if tm > 0.0:
+				_uksk_lid_timers[i] = maxf(0.0, tm - dt)
+			elif ang > 0.001:
+				var next_ang: float = maxf(0.0, ang - 2.4 * dt)
+				_uksk_lid_angles[i] = next_ang
+				HQ179ModelBuilderScript.set_vls_lid_angle(_uksk_lids_mm, _uksk_lid_base_xforms, i, next_ang)
+
+	if _redut_lids_mm != null:
+		for i: int in range(REDUT_CELL_COUNT):
+			var tm: float = _redut_lid_timers[i]
+			var ang: float = _redut_lid_angles[i]
+			if tm > 0.0:
+				_redut_lid_timers[i] = maxf(0.0, tm - dt)
+			elif ang > 0.001:
+				var next_ang: float = maxf(0.0, ang - 2.6 * dt)
+				_redut_lid_angles[i] = next_ang
+				HQ179ModelBuilderScript.set_vls_lid_angle(_redut_lids_mm, _redut_lid_base_xforms, i, next_ang)
+
+
+func _update_weapons_and_vfx(dt: float) -> void:
+	var any_active: bool = false
+
+	# 1. 130mm muzzle flash decay
+	if _gun130_flash_t > 0.0:
+		_gun130_flash_t = maxf(0.0, _gun130_flash_t - dt)
+		if _gun130_flash_t > 0.0:
+			any_active = true
+
+	# 2. Step pooled 130mm ballistic shells
+	var sim: Node = _resolve_missile_sim()
+	for sh: Dictionary in _shells_pool:
+		if not bool(sh["active"]):
+			continue
+		any_active = true
+		var pos: Vector3 = sh["pos"] as Vector3
+		var vel: Vector3 = sh["vel"] as Vector3
+		sh["prev_pos"] = pos
+		vel.y -= 28.0 * dt
+		pos += vel * dt
+		sh["pos"] = pos
+		sh["vel"] = vel
+		var age: float = float(sh["age"]) + dt
+		sh["age"] = age
+
+		var hit_shore: bool = false
+		var hit: bool = false
+		var hit_pos: Vector3 = pos
+		# Check Dao Da Lon shore height if near training island
+		var d_dl_x: float = pos.x - 2850.0
+		var d_dl_z: float = pos.z + 2450.0
+		if d_dl_x * d_dl_x + d_dl_z * d_dl_z < 260.0 * 260.0:
+			var terrain_y: float = 0.0
+			if bool(sh["target_shore"]):
+				terrain_y = 6.0
+			if pos.y <= terrain_y:
+				hit = true
+				hit_shore = true
+				hit_pos = Vector3(pos.x, maxf(2.0, pos.y), pos.z)
+		if not hit:
+			var wy: float = OceanPhysics.sample_wave_height(pos.x, pos.z) if OceanPhysics != null else 0.0
+			if pos.y <= wy or age >= float(sh["max_age"]):
+				hit = true
+				hit_pos = Vector3(pos.x, wy, pos.z)
+
+		if hit:
+			sh["active"] = false
+			if sim != null and sim.has_method("spawn_shore_or_water_impact"):
+				sim.call("spawn_shore_or_water_impact", hit_pos, hit_shore, 1.15)
+			if AudioManager != null and AudioManager.has_method("play_missile_explosion"):
+				AudioManager.play_missile_explosion()
+
+	# 3. Emit & step pooled Palash CIWS glowing tracers
+	if _ciws_burst_timer > 0.0:
+		_ciws_burst_timer = maxf(0.0, _ciws_burst_timer - dt)
+		_ciws_emit_accum += dt
+		while _ciws_emit_accum >= 0.045:
+			_ciws_emit_accum -= 0.045
+			if _ciws_use_port and _ciws_port_muzzle != null:
+				_spawn_ciws_tracer(_ciws_port_muzzle.global_position, _ciws_burst_target)
+			if _ciws_use_stbd and _ciws_stbd_muzzle != null:
+				_spawn_ciws_tracer(_ciws_stbd_muzzle.global_position, _ciws_burst_target)
+
+	for tr: Dictionary in _ciws_pool:
+		if not bool(tr["active"]):
+			continue
+		any_active = true
+		var p: Vector3 = tr["pos"] as Vector3
+		var v: Vector3 = tr["vel"] as Vector3
+		p += v * dt
+		tr["pos"] = p
+		var age: float = float(tr["age"]) + dt
+		tr["age"] = age
+		if age >= float(tr["max_age"]) or p.y < -2.0:
+			tr["active"] = false
+
+	# 4. Step pooled Paket-NK 324mm surface-running torpedoes + bubble wakes
+	for tp: Dictionary in _torp_pool:
+		if not bool(tp["active"]):
+			continue
+		any_active = true
+		var p: Vector3 = tp["pos"] as Vector3
+		var d: Vector3 = tp["dir"] as Vector3
+		var spd: float = float(tp["speed"])
+		var age: float = float(tp["age"]) + dt
+		tp["age"] = age
+
+		# Homing turn toward target XZ after 1.8s water-entry run
+		if bool(tp["has_target"]) and age > 1.8:
+			var txz: Vector2 = tp["target_xz"] as Vector2
+			var to_t := Vector3(txz.x - p.x, 0.0, txz.y - p.z)
+			var dist_t: float = to_t.length()
+			if dist_t < 24.0:
+				tp["active"] = false
+				if sim != null and sim.has_method("spawn_shore_or_water_impact"):
+					sim.call("spawn_shore_or_water_impact", p, false, 1.45)
+				if AudioManager != null and AudioManager.has_method("play_missile_explosion"):
+					AudioManager.play_missile_explosion()
+				announcement_requested.emit("[HQ-179] Ngư lôi Paket-NK 324mm đánh trúng mục tiêu mặt nước!")
+				continue
+			if dist_t > 1.0:
+				var desired: Vector3 = to_t / dist_t
+				d = d.lerp(desired, minf(1.0, 0.95 * dt)).normalized()
+				tp["dir"] = d
+
+		var step_d: float = spd * dt
+		p += d * step_d
+		var wy: float = OceanPhysics.sample_wave_height(p.x, p.z) if OceanPhysics != null else 0.0
+		p.y = wy + 0.08
+		tp["pos"] = p
+		var dist_tr: float = float(tp["dist_traveled"]) + step_d
+		tp["dist_traveled"] = dist_tr
+
+		# Shift wake history ring (zero alloc!)
+		var wa: float = float(tp["wake_accum"]) + dt
+		if wa >= 0.16:
+			wa = 0.0
+			var wp: PackedVector3Array = tp["wake_pts"] as PackedVector3Array
+			var wc: int = mini(int(tp["wake_count"]) + 1, TORP_WAKE_PTS)
+			for k: int in range(wc - 1, 0, -1):
+				wp[k] = wp[k - 1]
+			wp[0] = p
+			tp["wake_count"] = wc
+		tp["wake_accum"] = wa
+
+		if dist_tr >= float(tp["max_range"]) or age >= float(tp["max_age"]):
+			tp["active"] = false
+			if sim != null and sim.has_method("spawn_shore_or_water_impact"):
+				sim.call("spawn_shore_or_water_impact", p, false, 1.30)
+			if AudioManager != null and AudioManager.has_method("play_missile_explosion"):
+				AudioManager.play_missile_explosion()
+
+	# 5. Rebuild shared ImmediateMesh ONLY when active (0 DC when idle!)
+	if not any_active:
+		if _vfx_has_active:
+			_vfx_mesh.clear_surfaces()
+			_vfx_mi.visible = false
+			_vfx_has_active = false
+		return
+
+	_vfx_has_active = true
+	_vfx_mi.visible = true
+	_vfx_mesh.clear_surfaces()
+	_vfx_mesh.surface_begin(Mesh.PRIMITIVE_TRIANGLES)
+
+	# 130mm Muzzle Flash Cross-Quad
+	if _gun130_flash_t > 0.0 and _gun130_muzzle != null:
+		var mf: Vector3 = _gun130_muzzle.global_position
+		var fwd: Vector3 = -_gun130_muzzle.global_basis.z
+		var right: Vector3 = _gun130_muzzle.global_basis.x
+		var up: Vector3 = _gun130_muzzle.global_basis.y
+		var sc: float = (_gun130_flash_t / 0.16) * 4.8
+		var fcol := Color(1.0, 0.82, 0.34, clampf(_gun130_flash_t / 0.12, 0.0, 0.92))
+		_imm_quad(mf - right * (sc * 0.45), mf + right * (sc * 0.45), mf + fwd * sc + right * (sc * 0.12), mf + fwd * sc - right * (sc * 0.12), fcol)
+		_imm_quad(mf - up * (sc * 0.45), mf + up * (sc * 0.45), mf + fwd * sc + up * (sc * 0.12), mf + fwd * sc - up * (sc * 0.12), fcol)
+
+	# 130mm Ballistic Shell Glowing Streaks
+	var shell_col := Color(1.0, 0.88, 0.42, 0.95)
+	for sh: Dictionary in _shells_pool:
+		if not bool(sh["active"]):
+			continue
+		var p: Vector3 = sh["pos"] as Vector3
+		var v: Vector3 = sh["vel"] as Vector3
+		var tail: Vector3 = p - v.normalized() * 14.0
+		_imm_ribbon_seg(tail, p, 0.42, shell_col)
+
+	# Palash CIWS Rapid Red-Orange Glowing Tracers
+	var ciws_col := Color(1.0, 0.48, 0.18, 0.95)
+	for tr: Dictionary in _ciws_pool:
+		if not bool(tr["active"]):
+			continue
+		var p: Vector3 = tr["pos"] as Vector3
+		var v: Vector3 = tr["vel"] as Vector3
+		var tail: Vector3 = p - v.normalized() * 16.0
+		_imm_ribbon_seg(tail, p, 0.24, ciws_col)
+
+	# Paket-NK 324mm Torpedo Body & White Surface Bubble Wake Ribbon
+	var torp_col := Color(0.16, 0.24, 0.28, 1.0)
+	for tp: Dictionary in _torp_pool:
+		if not bool(tp["active"]):
+			continue
+		var p: Vector3 = tp["pos"] as Vector3
+		var d: Vector3 = tp["dir"] as Vector3
+		_imm_ribbon_seg(p - d * 3.2, p + d * 0.8, 0.36, torp_col)
+		var wp: PackedVector3Array = tp["wake_pts"] as PackedVector3Array
+		var wc: int = int(tp["wake_count"])
+		for k: int in range(wc - 1):
+			var frac: float = 1.0 - float(k) / float(maxi(1, wc - 1))
+			var wcol := Color(0.92, 0.98, 1.0, frac * 0.78)
+			_imm_flat_ribbon(wp[k], wp[k + 1], 0.55 + (1.0 - frac) * 1.45, wcol)
+
+	_vfx_mesh.surface_end()
+
+
+func _spawn_ciws_tracer(origin: Vector3, tgt: Vector3) -> void:
+	for tr: Dictionary in _ciws_pool:
+		if not bool(tr["active"]):
+			var dir: Vector3 = (tgt - origin)
+			dir = dir.normalized() if dir.length_squared() > 1.0 else (-_hull_root.global_basis.z)
+			# Subtle authentic rotary cannon dispersion cone
+			dir = (dir + Vector3(randf_range(-0.022, 0.022), randf_range(-0.018, 0.018), randf_range(-0.022, 0.022))).normalized()
+			tr["active"] = true
+			tr["pos"] = origin
+			tr["vel"] = dir * 480.0
+			tr["age"] = 0.0
+			tr["max_age"] = 1.25
+			return
+
+
+func _imm_quad(a: Vector3, b: Vector3, c: Vector3, d: Vector3, col: Color) -> void:
+	_vfx_mesh.surface_set_color(col); _vfx_mesh.surface_add_vertex(a)
+	_vfx_mesh.surface_set_color(col); _vfx_mesh.surface_add_vertex(b)
+	_vfx_mesh.surface_set_color(col); _vfx_mesh.surface_add_vertex(c)
+	_vfx_mesh.surface_set_color(col); _vfx_mesh.surface_add_vertex(a)
+	_vfx_mesh.surface_set_color(col); _vfx_mesh.surface_add_vertex(c)
+	_vfx_mesh.surface_set_color(col); _vfx_mesh.surface_add_vertex(d)
+
+
+func _imm_ribbon_seg(a: Vector3, b: Vector3, half_w: float, col: Color) -> void:
+	var seg: Vector3 = b - a
+	if seg.length_squared() < 0.001:
+		return
+	var side: Vector3 = seg.cross(Vector3.UP)
+	if side.length_squared() < 0.001:
+		side = Vector3.RIGHT
+	side = side.normalized() * half_w
+	var up: Vector3 = seg.cross(side).normalized() * half_w
+	_imm_quad(a - side, a + side, b + side, b - side, col)
+	_imm_quad(a - up, a + up, b + up, b - up, col)
+
+
+func _imm_flat_ribbon(a: Vector3, b: Vector3, half_w: float, col: Color) -> void:
+	var seg: Vector3 = b - a
+	seg.y = 0.0
+	if seg.length_squared() < 0.001:
+		return
+	var side: Vector3 = Vector3(-seg.z, 0.0, seg.x).normalized() * half_w
+	_imm_quad(a - side, a + side, b + side, b - side, col)
+
+
+func _update_wake_and_audio(dt: float) -> void:
+	var spd_signed: float = _hydro.surge_mps if _hydro != null else 0.0
+	var spd: float = absf(spd_signed)
+	var rud: float = _hydro.get_rudder_norm() if _hydro != null else _rudder_cmd
+	var drift_rad: float = _hydro.drift_angle_rad if _hydro != null else 0.0
+	if _wake_trail != null and _wake_trail.has_method("update_trail"):
+		var stern_w: Vector3 = to_global(Vector3(0.0, 0.08, 66.5))
+		var fwd_xz := Vector2(-sin(_yaw), -cos(_yaw))
+		var right_xz := Vector2(cos(_yaw), -sin(_yaw))
+		_wake_trail.call("update_trail", dt, Vector2(stern_w.x, stern_w.z), fwd_xz, right_xz, spd_signed, drift_rad, absf(_eot_norm), true)
+	if _boil_mi != null and _boil_mat != null:
+		var pwr: float = clampf(maxf(spd / 12.0, absf(_eot_norm) * 0.85), 0.0, 1.0)
+		_boil_mi.visible = (pwr > 0.04)
+		if _boil_mi.visible:
+			_boil_mat.set_shader_parameter("u_power", pwr)
+			_boil_mat.set_shader_parameter("u_rudder", rud)
+	if _engine_player != null and is_instance_valid(_engine_player):
+		var eng_load: float = clampf(maxf(absf(_eot_norm), spd / 15.2), 0.0, 1.0)
+		if _is_controlled or eng_load > 0.05:
+			if not _engine_player.playing:
+				_engine_player.play()
+			_engine_player.pitch_scale = lerpf(0.76, 1.48, eng_load)
+			_engine_player.volume_db = lerpf(-26.0, -11.0, eng_load)
+		elif _engine_player.playing:
+			_engine_player.stop()
+
+
+func _update_cameras(_dt: float) -> void:
+	if not _is_controlled:
+		return
+	if _cam_mode == CamMode.EXTERIOR_ORBIT and _orbit_cam != null:
+		var pivot := Vector3(0.0, 11.5, 0.0)
+		var cp: float = cos(_orbit_pitch)
+		var sp: float = sin(_orbit_pitch)
+		var off := Vector3(sin(_orbit_yaw_off) * cp, sp, cos(_orbit_yaw_off) * cp) * _orbit_dist
+		_orbit_cam.position = pivot + off
+		var wy: float = OceanPhysics.sample_wave_height(_orbit_cam.global_position.x, _orbit_cam.global_position.z) if OceanPhysics != null else 0.0
+		if _orbit_cam.global_position.y < wy + 2.5:
+			_orbit_cam.global_position.y = wy + 2.5
+		_orbit_cam.look_at(to_global(pivot), Vector3.UP)
+	elif _cam_mode == CamMode.BRIDGE_FPP and _bridge_cam != null:
+		_bridge_cam.position = _bridge_cam_local
+		_bridge_cam.rotation = Vector3(_bridge_look_pitch, _bridge_look_yaw, 0.0)
+	elif _cam_mode == CamMode.DECK_WALK and _walk_cam != null:
+		_walk_cam.position = _walk_local_pos + Vector3(0.0, 1.66, 0.0)
+		_walk_cam.rotation = Vector3(_walk_look_pitch, _walk_look_yaw, 0.0)
+
+
+# ==============================================================================
+# WALKABLE EXTERIOR DECKS (USING HQ179MODELBUILDER WALK_ZONES & STAIRS)
+# ==============================================================================
+
+func _step_deck_walk(dt: float) -> void:
+	var in_x: float = 0.0
+	var in_z: float = 0.0
+	if Input.is_key_pressed(KEY_W) or Input.is_key_pressed(KEY_UP):
+		in_z -= 1.0
+	if Input.is_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN):
+		in_z += 1.0
+	if Input.is_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT):
+		in_x -= 1.0
+	if Input.is_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT):
+		in_x += 1.0
+	if absf(in_x) < 0.01 and absf(in_z) < 0.01:
+		return
+
+	var move_dir := Vector3(in_x, 0.0, in_z).normalized()
+	var rotated: Vector3 = Basis(Vector3.UP, _walk_look_yaw) * move_dir
+	var spd: float = 5.4 if Input.is_key_pressed(KEY_SHIFT) else 3.4
+	var cand := _walk_local_pos + rotated * spd * dt
+	var floor_y: float = _sample_walkable_deck_y(cand.x, cand.z, _walk_local_pos.y)
+	if is_finite(floor_y):
+		_walk_local_pos = Vector3(cand.x, floor_y, cand.z)
+		_walk_step_timer -= dt
+		if _walk_step_timer <= 0.0:
+			_walk_step_timer = 0.42
+			if AudioManager != null and AudioManager.has_method("play_footstep"):
+				AudioManager.play_footstep("concrete")
+
+
+func _sample_walkable_deck_y(lx: float, lz: float, cur_y: float) -> float:
+	var best_y: float = INF
+	var best_dy: float = 2.6
+	for st: Dictionary in _stairs:
+		var x0: float = float(st["min_x"])
+		var x1: float = float(st["max_x"])
+		var za: float = float(st["z_a"])
+		var zb: float = float(st["z_b"])
+		var z_lo: float = minf(za, zb) - 0.35
+		var z_hi: float = maxf(za, zb) + 0.35
+		if lx >= x0 and lx <= x1 and lz >= z_lo and lz <= z_hi:
+			var t: float = clampf((lz - za) / (zb - za), 0.0, 1.0) if absf(zb - za) > 0.01 else 0.0
+			var sy: float = lerpf(float(st["y_a"]), float(st["y_b"]), t)
+			var dy: float = absf(sy - cur_y)
+			if dy < best_dy:
+				best_dy = dy
+				best_y = sy
+
+	for wz: Dictionary in _walk_zones:
+		if wz.has("x_half_z_min"):
+			var z0: float = float(wz["min_z"])
+			var z1: float = float(wz["max_z"])
+			if lz >= z0 and lz <= z1:
+				var u: float = clampf((lz - z0) / maxf(0.01, z1 - z0), 0.0, 1.0)
+				var xh: float = lerpf(float(wz["x_half_z_min"]), float(wz["x_half_z_max"]), u)
+				if absf(lx) <= xh:
+					var fy: float = lerpf(float(wz["y_z_min"]), float(wz["y_z_max"]), u)
+					var dy: float = absf(fy - cur_y)
+					if dy < best_dy:
+						best_dy = dy
+						best_y = fy
+		else:
+			if lx >= float(wz["min_x"]) and lx <= float(wz["max_x"]) and lz >= float(wz["min_z"]) and lz <= float(wz["max_z"]):
+				var fy: float = float(wz["floor_y"])
+				var dy: float = absf(fy - cur_y)
+				if dy < best_dy:
+					best_dy = dy
+					best_y = fy
+	return best_y
+
+
+func _handle_deck_walk_interact() -> void:
+	var best_key: String = ""
+	var best_d: float = 4.2
+	for k: String in _interact_points.keys():
+		var v: Variant = _interact_points[k]
+		if v is Vector3:
+			var d: float = _walk_local_pos.distance_to(v as Vector3)
+			if d < best_d:
+				best_d = d
+				best_key = k
+	match best_key:
+		"interior_hatch":
+			request_enter_interior()
+		"helm":
+			set_camera_mode(CamMode.BRIDGE_FPP)
+		"bow_gun":
+			fire_130mm_gun()
+		"vls_deck":
+			fire_uksk_oniks(Vector3.INF, _chase_cam_enabled)
+		"boat_bay":
+			command_toggle_ship_boat()
+		"helideck_ops":
+			command_toggle_ka27()
+		"gangway_deck":
+			disembark_requested.emit()
+
+
+# ==============================================================================
+# AUTOPILOT & OBSTACLE AVOIDANCE INTERNALS
+# ==============================================================================
+
+func _step_autopilot(dt: float) -> void:
+	var cur := Vector2(global_position.x, global_position.z)
+
+	if _autopilot_mode == "rth":
+		if _rth_stage == 0:
+			# Follow safe waypoints to outer approach point (432, 210)
+			if _ap_wp_idx < _ap_waypoints.size():
+				var wp: Vector2 = _ap_waypoints[_ap_wp_idx]
+				if cur.distance_to(wp) < 42.0:
+					_ap_wp_idx += 1
+				else:
+					_steer_toward_point(wp, 0.72, 0.35)
+					return
+			_rth_stage = 1
+		elif _rth_stage == 1:
+			# Line up South of berth facing North/South glide slot
+			var lineup := Vector2(400.0, 152.0)
+			if cur.distance_to(lineup) < 22.0:
+				_rth_stage = 2
+			else:
+				_steer_toward_point(lineup, 0.42, 0.22)
+			return
+		else:
+			# Stage 2: Precision PD-damped slide onto HOME_BERTH_POS (392.0, 0.0, 62.0), yaw = PI
+			var berth := Vector2(HOME_BERTH_POS.x, HOME_BERTH_POS.z)
+			var err: Vector2 = berth - cur
+			var dist: float = err.length()
+			var yaw_err: float = wrapf(HOME_BERTH_YAW - _yaw, -PI, PI)
+			if dist < 2.4 and absf(yaw_err) < 0.08:
+				global_position = HOME_BERTH_POS
+				_yaw = HOME_BERTH_YAW
+				rotation = Vector3(0.0, _yaw, 0.0)
+				_eot_norm = 0.0
+				_rudder_cmd = 0.0
+				if _hydro != null:
+					_hydro.reset_motion(false)
+				stop_autopilot()
+				reload_all_weapons(true)
+				announcement_requested.emit("[HQ-179] Đã cập Cầu Cảng Kỳ Hạm HQ-179 an toàn! Toàn bộ cơ số vũ khí đã được bổ sung đầy.")
+				return
+			# Gentle damped approach blend for zero-overshoot berth contact
+			_eot_norm = 0.0
+			_rudder_cmd = 0.0
+			if _hydro != null:
+				_hydro.surge_mps = move_toward(_hydro.surge_mps, 0.0, 4.0 * dt)
+				_hydro.damp_lateral_and_yaw(dt, 6.0)
+			var step_pos: Vector2 = cur.lerp(berth, minf(1.0, 1.35 * dt))
+			global_position = Vector3(step_pos.x, 0.0, step_pos.y)
+			_yaw = lerp_angle(_yaw, HOME_BERTH_YAW, minf(1.0, 1.45 * dt))
+			return
+
+	elif _autopilot_mode == "gps":
+		if _ap_wp_idx >= _ap_waypoints.size():
+			_eot_norm = 0.0
+			_rudder_cmd = 0.0
+			stop_autopilot()
+			announcement_requested.emit("[HQ-179] Đã tới điểm đích GPS: %s!" % _ap_dest_label)
+			return
+		var wp: Vector2 = _ap_waypoints[_ap_wp_idx]
+		var is_last: bool = (_ap_wp_idx == _ap_waypoints.size() - 1)
+		var dist: float = cur.distance_to(wp)
+		if dist < (38.0 if is_last else 52.0):
+			_ap_wp_idx += 1
+			return
+		var cruise: float = clampf(dist / 220.0, 0.25, 0.86) if is_last else 0.86
+		_steer_toward_point(wp, cruise, 0.30)
+
+	elif _autopilot_mode == "patrol":
+		var wp: Vector2 = _patrol_loop[_patrol_idx]
+		if cur.distance_to(wp) < 68.0:
+			_patrol_idx = (_patrol_idx + 1) % _patrol_loop.size()
+			wp = _patrol_loop[_patrol_idx]
+		_steer_toward_point(wp, 0.62, 0.35)
+
+
+func _steer_toward_point(target_xz: Vector2, cruise_eot: float, min_eot: float) -> void:
+	var cur := Vector2(global_position.x, global_position.z)
+	var to_t: Vector2 = target_xz - cur
+	if to_t.length_squared() < 1.0:
+		_eot_norm = 0.0
+		_rudder_cmd = 0.0
+		return
+	var desired_yaw: float = atan2(-to_t.x, -to_t.y)
+	var yaw_err: float = angle_difference(_yaw, desired_yaw)
+	if _hydro != null:
+		_rudder_cmd = _hydro.compute_pd_rudder(yaw_err, 1.55, 2.15)
+	else:
+		_rudder_cmd = clampf(-yaw_err / 0.65, -1.0, 1.0)
+	var turn_slow: float = clampf(1.0 - absf(yaw_err) / PI, 0.35, 1.0)
+	_eot_norm = clampf(cruise_eot * turn_slow, min_eot, 0.92)
+
+
+func _clamp_and_resolve_obstacles(pos_xz: Vector2) -> Vector2:
+	var p: Vector2 = pos_xz
+	# 1. Outer world bounds (6800m)
+	var r: float = p.length()
+	if r > WORLD_BOUNDS_LIMIT:
+		p = p * (WORLD_BOUNDS_LIMIT / r)
+
+	# 2. Truong Sa main island + naval pier complex rect exclusion (keeps HQ-179 berth x=392 completely clear!)
+	# Outer Frigate Pier solid deck: x = [354.0..383.0], z = [-18.0..150.0] (east wall at 383.0 -> hull center safe at 392.0)
+	p = _push_out_rect(p, 354.0, 383.2, -18.0, 150.0)
+	# Main island core + south harbour seawalls: x = [-258.0..355.0], z = [-260.0..126.0]
+	p = _push_out_rect(p, -258.0, 355.0, -260.0, 126.0)
+	# Airfield / north reclamation peninsula: x = [-235.0..260.0], z = [-425.0..-255.0]
+	p = _push_out_rect(p, -235.0, 260.0, -425.0, -255.0)
+
+	# 3. DK1/15 & all 6 offshore islands radial exclusions
+	for c: Vector3 in ISLAND_COLLIDERS:
+		var center := Vector2(c.x, c.y)
+		var min_r: float = c.z + 18.0
+		var diff: Vector2 = p - center
+		var d: float = diff.length()
+		if d < min_r:
+			var n: Vector2 = (diff / d) if d > 0.01 else Vector2(1.0, 0.0)
+			p = center + n * min_r
+			if _hydro != null:
+				_hydro.surge_mps *= 0.72
+	return p
+
+
+func _push_out_rect(p: Vector2, x0: float, x1: float, z0: float, z1: float) -> Vector2:
+	var pad: float = 8.4
+	if p.x > x0 - pad and p.x < x1 + pad and p.y > z0 - pad and p.y < z1 + pad:
+		var dl: float = absf(p.x - (x0 - pad))
+		var dr: float = absf((x1 + pad) - p.x)
+		var dt_: float = absf(p.y - (z0 - pad))
+		var db: float = absf((z1 + pad) - p.y)
+		var m: float = minf(minf(dl, dr), minf(dt_, db))
+		if m == dr:
+			p.x = x1 + pad
+		elif m == dl:
+			p.x = x0 - pad
+		elif m == db:
+			p.y = z1 + pad
+		else:
+			p.y = z0 - pad
+		if _hydro != null:
+			_hydro.surge_mps *= 0.85
+	return p
+
+
+# ==============================================================================
+# TARGET AUTO-SELECTION HELPERS (C4ISR IFF-SAFE + DAO DA LON SHORE + BARGE/DRONE)
+# ==============================================================================
+
+func _refresh_cached_refs() -> void:
+	if _cached_missile_sim == null or not is_instance_valid(_cached_missile_sim):
+		_cached_missile_sim = get_tree().get_first_node_in_group("missile_defense_simulator")
+	if _cached_c4isr == null or not is_instance_valid(_cached_c4isr):
+		_cached_c4isr = get_tree().get_first_node_in_group("airspace_c4isr_network")
+	if _cached_ocean_world == null or not is_instance_valid(_cached_ocean_world):
+		_cached_ocean_world = get_tree().get_first_node_in_group("open_ocean_world")
+	if _ship_boat == null or not is_instance_valid(_ship_boat):
+		_ship_boat = get_tree().get_first_node_in_group("hq179_boat") as Node3D
+
+
+func _resolve_missile_sim() -> Node:
+	if _cached_missile_sim == null or not is_instance_valid(_cached_missile_sim):
+		_cached_missile_sim = get_tree().get_first_node_in_group("missile_defense_simulator")
+	return _cached_missile_sim
+
+
+func _cancel_missile_chase_cam_if_needed() -> void:
+	var sim: Node = _resolve_missile_sim()
+	if sim != null and sim.has_method("is_ship_missile_cam_active") and bool(sim.call("is_ship_missile_cam_active")):
+		if sim.has_method("cancel_ship_missile_cam"):
+			sim.call("cancel_ship_missile_cam")
+
+
+func _get_vls_cell_world_xf(origins: Array[Vector3], idx: int, fallback_local: Vector3) -> Transform3D:
+	var local_o: Vector3 = origins[idx] if (idx >= 0 and idx < origins.size()) else fallback_local
+	var world_o: Vector3 = _hull_root.to_global(local_o)
+	return Transform3D(_hull_root.global_basis, world_o)
+
+
+func _resolve_sea_target(explicit_pos: Vector3, fallback_dist: float) -> Dictionary:
+	if explicit_pos.is_finite():
+		return {"pos": explicit_pos, "id": ""}
+
+	# 1. Check active C4ISR hostile surface track (strictly skip CIVIL_SAFE / FRIENDLY / CIVIL-UNID!)
+	if _cached_c4isr == null or not is_instance_valid(_cached_c4isr):
+		_cached_c4isr = get_tree().get_first_node_in_group("airspace_c4isr_network")
+	if _cached_c4isr != null:
+		if _cached_c4isr.has_method("find_nearest_hostile_track_id") and _cached_c4isr.has_method("get_track_live_pos"):
+			var near_id: String = String(_cached_c4isr.call("find_nearest_hostile_track_id", "sea", global_position, 5800.0))
+			if not near_id.is_empty():
+				var near_pos: Vector3 = _cached_c4isr.call("get_track_live_pos", near_id, Vector3.INF) as Vector3
+				if near_pos.is_finite():
+					return {"pos": near_pos, "id": near_id}
+		if _cached_c4isr.has_method("get_active_tracks"):
+			var tracks_v: Variant = _cached_c4isr.call("get_active_tracks")
+			if tracks_v is Array:
+				var best_pos := Vector3.ZERO
+				var best_id: String = ""
+				var best_d: float = 5500.0
+				for tr_v: Variant in tracks_v:
+					if not (tr_v is Dictionary):
+						continue
+					var tr: Dictionary = tr_v as Dictionary
+					if not bool(tr.get("active", false)):
+						continue
+					var dom: String = String(tr.get("domain", "")).to_lower()
+					var tp_s: String = String(tr.get("type", ""))
+					if dom != "sea" and tp_s != "BOGEY-SEA":
+						continue
+					var iff_s: String = String(tr.get("iff", ""))
+					if iff_s == "CIVIL_SAFE" or iff_s == "FRIENDLY" or tp_s == "CIVIL-UNID":
+						continue
+					var p: Vector3 = tr.get("pos", Vector3.ZERO) as Vector3
+					var d: float = global_position.distance_to(p)
+					if d < best_d:
+						best_d = d
+						best_pos = p
+						best_id = String(tr.get("id", ""))
+				if not best_id.is_empty():
+					return {"pos": best_pos, "id": best_id}
+
+	# 2. Check MissileDefenseSimulator floating target barge
+	var sim: Node = _resolve_missile_sim()
+	if sim != null:
+		var bs_v: Variant = sim.get("_barge_state")
+		if bs_v is int and int(bs_v) == 1:
+			var bp_v: Variant = sim.get("_barge_pos")
+			if bp_v is Vector3:
+				return {"pos": bp_v as Vector3, "id": "barge_target"}
+
+	# 3. Check active GPS waypoint
+	if _autopilot_mode == "gps" and not _ap_waypoints.is_empty():
+		var dst: Vector2 = _ap_waypoints[_ap_waypoints.size() - 1]
+		return {"pos": Vector3(dst.x, 0.0, dst.y), "id": "gps_target"}
+
+	# 4. Fallback: forward along bow
+	var fwd: Vector3 = -global_basis.z
+	fwd.y = 0.0
+	fwd = fwd.normalized() if fwd.length_squared() > 0.01 else Vector3(0.0, 0.0, 1.0)
+	var fp: Vector3 = global_position + fwd * fallback_dist
+	fp.y = 0.0
+	return {"pos": fp, "id": ""}
+
+
+func _resolve_kalibr_target(explicit_pos: Vector3) -> Dictionary:
+	if explicit_pos.is_finite():
+		return {"pos": explicit_pos, "id": ""}
+
+	# 1. Prefer Dao Da Lon shore training anchors (land attack profile y >= 1.5!)
+	if _cached_ocean_world == null or not is_instance_valid(_cached_ocean_world):
+		_cached_ocean_world = get_tree().get_first_node_in_group("open_ocean_world")
+	if _cached_ocean_world != null and _cached_ocean_world.has_method("get_training_shore_anchors"):
+		var anc_v: Variant = _cached_ocean_world.call("get_training_shore_anchors")
+		if anc_v is Array and not (anc_v as Array).is_empty():
+			var arr: Array = anc_v as Array
+			var pick_i: int = _cursor_kalibr % arr.size()
+			var entry_v: Variant = arr[pick_i]
+			if entry_v is Dictionary:
+				var entry: Dictionary = entry_v as Dictionary
+				var ap_v: Variant = entry.get("pos", entry.get("world_pos", Vector3.ZERO))
+				if ap_v is Vector3:
+					var ap: Vector3 = ap_v as Vector3
+					if ap.length_squared() > 10.0 and global_position.distance_to(ap) <= 6800.0:
+						ap.y = maxf(ap.y, 4.5)
+						return {"pos": ap, "id": String(entry.get("id", "da_lon_shore"))}
+
+	# 2. Fallback to GPS / sea target
+	return _resolve_sea_target(Vector3.INF, 1450.0)
+
+
+func _resolve_air_target(explicit_id: String, explicit_pos: Vector3) -> Dictionary:
+	if explicit_pos.is_finite():
+		return {"pos": explicit_pos, "id": explicit_id}
+
+	# 1. Active C4ISR hostile air track (strictly skipping CIVIL_SAFE / FRIENDLY / CIVIL-UNID!)
+	if _cached_c4isr == null or not is_instance_valid(_cached_c4isr):
+		_cached_c4isr = get_tree().get_first_node_in_group("airspace_c4isr_network")
+	if _cached_c4isr != null:
+		if _cached_c4isr.has_method("find_nearest_hostile_track_id") and _cached_c4isr.has_method("get_track_live_pos"):
+			var near_id: String = String(_cached_c4isr.call("find_nearest_hostile_track_id", "air", global_position, 6800.0))
+			if not near_id.is_empty():
+				var near_pos: Vector3 = _cached_c4isr.call("get_track_live_pos", near_id, Vector3.INF) as Vector3
+				if near_pos.is_finite():
+					return {"pos": near_pos, "id": near_id}
+		if _cached_c4isr.has_method("get_active_tracks"):
+			var tracks_v: Variant = _cached_c4isr.call("get_active_tracks")
+			if tracks_v is Array:
+				var best_pos := Vector3.ZERO
+				var best_id: String = ""
+				var best_d: float = 6500.0
+				for tr_v: Variant in tracks_v:
+					if not (tr_v is Dictionary):
+						continue
+					var tr: Dictionary = tr_v as Dictionary
+					if not bool(tr.get("active", false)):
+						continue
+					var dom: String = String(tr.get("domain", "")).to_lower()
+					var tp_s: String = String(tr.get("type", ""))
+					if dom != "air" and tp_s != "BOGEY-AIR":
+						continue
+					var iff_s: String = String(tr.get("iff", ""))
+					if iff_s == "CIVIL_SAFE" or iff_s == "FRIENDLY" or tp_s == "CIVIL-UNID":
+						continue
+					var p: Vector3 = tr.get("pos", Vector3.ZERO) as Vector3
+					var d: float = global_position.distance_to(p)
+					if d < best_d:
+						best_d = d
+						best_pos = p
+						best_id = String(tr.get("id", ""))
+				if not best_id.is_empty():
+					return {"pos": best_pos, "id": best_id}
+
+	# 2. Active S-400 flying target drone in MissileDefenseSimulator
+	var sim: Node = _resolve_missile_sim()
+	if sim != null:
+		var ds_v: Variant = sim.get("_drone_state")
+		if ds_v is int and int(ds_v) == 1:
+			var dp_v: Variant = sim.get("_drone_pos")
+			if dp_v is Vector3:
+				return {"pos": dp_v as Vector3, "id": "drone"}
+
+	# 3. High-altitude point ahead
+	var fwd: Vector3 = -global_basis.z
+	fwd.y = 0.0
+	fwd = fwd.normalized() if fwd.length_squared() > 0.01 else Vector3(0.0, 0.0, 1.0)
+	return {"pos": global_position + fwd * 1350.0 + Vector3(0.0, 235.0, 0.0), "id": explicit_id}
+
+
+func _resolve_gun_target(explicit_pos: Vector3) -> Dictionary:
+	if explicit_pos.is_finite():
+		return {"pos": explicit_pos, "is_shore": explicit_pos.y >= 1.5}
+
+	# If near Dao Da Lon (< 1600m), aim at training shore anchor!
+	if Vector2(global_position.x - 2850.0, global_position.z + 2450.0).length() < 1650.0:
+		var k_res: Dictionary = _resolve_kalibr_target(Vector3.INF)
+		var kp: Vector3 = k_res["pos"] as Vector3
+		if kp.y >= 1.5:
+			return {"pos": kp, "is_shore": true}
+
+	# Otherwise engage floating barge / hostile sea track within 1800m or fire 720m ahead
+	var s_res: Dictionary = _resolve_sea_target(Vector3.INF, 720.0)
+	var sp: Vector3 = s_res["pos"] as Vector3
+	if global_position.distance_to(sp) > 1950.0:
+		var fwd: Vector3 = -global_basis.z
+		fwd.y = 0.0
+		fwd = fwd.normalized() if fwd.length_squared() > 0.01 else Vector3(0.0, 0.0, 1.0)
+		sp = global_position + fwd * 720.0
+		sp.y = 0.0
+	return {"pos": sp, "is_shore": false}
+
+
+static func _format_eot_label(eot: float) -> String:
+	if eot >= 0.85:
+		return "FLANK"
+	if eot >= 0.60:
+		return "FULL"
+	if eot >= 0.35:
+		return "HALF"
+	if eot >= 0.12:
+		return "SLOW"
+	if eot <= -0.60:
+		return "F.AST"
+	if eot <= -0.12:
+		return "S.AST"
+	return "STOP"

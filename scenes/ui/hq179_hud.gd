@@ -1,0 +1,821 @@
+extends CanvasLayer
+class_name HQ179HUD
+
+## Flagship Guided-Missile Frigate HQ-179 Dinh Tien Hoang (Project 22350) Naval Glass HUD
+## Strict iOS Metal 30 FPS & Safe-Area 1.30x Guardrails:
+## - Guaranteed 0px overlap on iPhone 844x390 & 812x375 at 1.0x, 1.15x, and 1.30x HUD scale.
+## - Top compact telemetry pill (HQ-179, Speed KT, HDG, EOT CODAG, DO SAU + color-coded UKC, active weapon).
+## - Left EOTThrottleSlider + compact ops stack (Chay GPS, Neo Cang, Goc nhin, Cam Ten Lua toggle).
+## - Bottom-Right RudderHelmControl (live rudder, heel & TRUOT drift angle).
+## - Bottom-Center 7-Weapon Action Dock (130mm, Oniks, Kalibr, 9M96E2, 9M96D, CIWS, Ngu loi) with live ammo badges.
+## - Top-Right Ship-Ops Bar (Ka-27PL, Xuong Cano, Vao Noi That, Roi Tau + Tablet/Photo on wide screens).
+## - Strictly MOUSE_FILTER_IGNORE on all layout/backdrop containers; 100% vector UIIcons; 0 Unicode emojis or non-ASCII arrows.
+## - Complete signal disconnect & ref cleanup in _exit_tree() -> 0 ObjectDB leaks.
+
+signal exit_vessel_pressed
+signal enter_interior_pressed
+signal tablet_requested(tab_idx: int)
+signal photo_mode_requested
+signal gps_pin_requested
+signal action_pressed(action_id: String)
+
+const COL_UKC_NORMAL := Color(0.38, 0.96, 0.90)
+const COL_UKC_CAUTION := Color(1.0, 0.86, 0.28)
+const COL_UKC_DANGER := Color(1.0, 0.34, 0.30)
+
+var _vessel_ref: Node = null
+var _exploration_hud_ref: Node = null
+
+var _safe_root: Control = null
+var _top_pill: PanelContainer = null
+var _lbl_title: Label = null
+var _lbl_nav: Label = null
+var _lbl_depth_ukc: Label = null
+var _heading_tape: TacticalHUDWidgets.HeadingTapeControl = null
+
+var _top_right_bar: HBoxContainer = null
+var _btn_tablet: Button = null
+var _btn_photo: Button = null
+var _btn_ka27: Button = null
+var _btn_boat: Button = null
+var _btn_interior: Button = null
+var _btn_exit: Button = null
+
+var _eot_slider: TacticalHUDWidgets.EOTThrottleSlider = null
+var _ops_grid: GridContainer = null
+var _btn_gps: Button = null
+var _btn_dock: Button = null
+var _btn_cam: Button = null
+var _btn_chase_cam: Button = null
+
+var _rudder_helm: TacticalHUDWidgets.RudderHelmControl = null
+
+var _weapon_dock: VBoxContainer = null
+var _weapon_row1: HBoxContainer = null
+var _weapon_row2: HBoxContainer = null
+var _btn_w_130mm: Button = null
+var _btn_w_oniks: Button = null
+var _btn_w_kalibr: Button = null
+var _btn_w_9m96e2: Button = null
+var _btn_w_9m96d: Button = null
+var _btn_w_ciws: Button = null
+var _btn_w_torp: Button = null
+
+# Shared glass StyleBoxes
+var _style_glass: StyleBoxFlat = null
+var _style_btn: StyleBoxFlat = null
+var _style_active_cyan: StyleBoxFlat = null
+var _style_active_orange: StyleBoxFlat = null
+var _style_gold: StyleBoxFlat = null
+var _style_danger: StyleBoxFlat = null
+var _style_disabled: StyleBoxFlat = null
+var _style_pressed: StyleBoxFlat = null
+
+# Cached responsive & telemetry state (avoid redundant style/layout churn)
+var _is_ultra_short: bool = false
+var _is_compact_w: bool = false
+var _weapon_two_row: bool = true
+var _last_ukc_tier: int = -1
+var _was_autopilot: bool = false
+var _update_accum: float = 0.0
+var _last_ammo_key: String = ""
+var _last_ops_key: String = ""
+
+
+func _ready() -> void:
+	name = "HQ179HUD"
+	layer = 13
+	visible = false
+	_init_styles()
+	_build_ui()
+	var vp: Viewport = get_viewport()
+	if vp != null and not vp.size_changed.is_connected(refresh_layout):
+		vp.size_changed.connect(refresh_layout)
+	if GameState != null and not GameState.settings_changed.is_connected(refresh_layout):
+		GameState.settings_changed.connect(refresh_layout)
+	refresh_layout()
+
+
+func _exit_tree() -> void:
+	var vp: Viewport = get_viewport()
+	if vp != null and vp.size_changed.is_connected(refresh_layout):
+		vp.size_changed.disconnect(refresh_layout)
+	if GameState != null and GameState.settings_changed.is_connected(refresh_layout):
+		GameState.settings_changed.disconnect(refresh_layout)
+	_vessel_ref = null
+	_exploration_hud_ref = null
+
+
+# ==============================================================================
+# PUBLIC API
+# ==============================================================================
+
+func bind_vessel(vessel: Node) -> void:
+	_vessel_ref = vessel
+	_last_ammo_key = ""
+	_last_ops_key = ""
+	_last_ukc_tier = -1
+	if _vessel_ref != null and is_instance_valid(_vessel_ref) and _vessel_ref.has_method("get_vessel_telemetry_dict"):
+		update_telemetry(_vessel_ref.call("get_vessel_telemetry_dict") as Dictionary)
+
+
+func show_for_vessel(vessel: Node) -> void:
+	bind_vessel(vessel)
+	set_hud_visible(true)
+
+
+func set_hud_visible(vis: bool) -> void:
+	visible = vis
+	if vis:
+		_last_ammo_key = ""
+		_last_ops_key = ""
+		refresh_layout()
+		if _vessel_ref != null and is_instance_valid(_vessel_ref) and _vessel_ref.has_method("get_vessel_telemetry_dict"):
+			update_telemetry(_vessel_ref.call("get_vessel_telemetry_dict") as Dictionary)
+	else:
+		if _rudder_helm != null:
+			_rudder_helm.reset_rudder(false)
+
+
+func show_hud() -> void:
+	set_hud_visible(true)
+
+
+func hide_hud() -> void:
+	set_hud_visible(false)
+
+
+func set_exploration_hud(hud: Node) -> void:
+	_exploration_hud_ref = hud
+
+
+func _process(delta: float) -> void:
+	if not visible:
+		return
+	if _vessel_ref == null or not is_instance_valid(_vessel_ref):
+		return
+	_update_accum += delta
+	if _update_accum < 0.08:
+		return
+	_update_accum = 0.0
+	if _vessel_ref.has_method("get_vessel_telemetry_dict"):
+		var tel_v: Variant = _vessel_ref.call("get_vessel_telemetry_dict")
+		if tel_v is Dictionary:
+			update_telemetry(tel_v as Dictionary)
+
+
+# ==============================================================================
+# STYLES & UI CONSTRUCTION (STRICT MOUSE_FILTER_IGNORE ON ALL CONTAINERS)
+# ==============================================================================
+
+func _init_styles() -> void:
+	_style_glass = TacticalHUDWidgets.make_glass_style(
+		TacticalHUDWidgets.GLASS_BG_DARK, TacticalHUDWidgets.BORDER_CYAN, 12, 10.0, 5.0, 1
+	)
+	_style_btn = TacticalHUDWidgets.make_glass_style(
+		TacticalHUDWidgets.GLASS_BG, TacticalHUDWidgets.BORDER_CYAN, 10, 7.0, 4.0, 1
+	)
+	_style_active_cyan = TacticalHUDWidgets.make_glass_style(
+		Color(0.06, 0.34, 0.48, 0.92), Color(0.46, 0.95, 1.0, 0.96), 10, 7.0, 4.0, 1
+	)
+	_style_active_orange = TacticalHUDWidgets.make_glass_style(
+		Color(0.42, 0.16, 0.05, 0.92), TacticalHUDWidgets.BORDER_ORANGE, 10, 7.0, 4.0, 1
+	)
+	_style_gold = TacticalHUDWidgets.make_glass_style(
+		Color(0.22, 0.15, 0.04, 0.92), TacticalHUDWidgets.BORDER_BRASS, 10, 7.0, 4.0, 1
+	)
+	_style_danger = TacticalHUDWidgets.make_glass_style(
+		Color(0.32, 0.09, 0.11, 0.92), TacticalHUDWidgets.BORDER_DANGER, 10, 7.0, 4.0, 1
+	)
+	_style_disabled = TacticalHUDWidgets.make_glass_style(
+		Color(0.05, 0.08, 0.12, 0.62), Color(0.30, 0.42, 0.50, 0.42), 10, 7.0, 4.0, 1
+	)
+	_style_pressed = TacticalHUDWidgets.make_glass_style(
+		Color(0.16, 0.48, 0.62, 0.96), Color(0.86, 0.99, 1.0, 0.98), 10, 7.0, 4.0, 1
+	)
+
+
+func _make_btn(
+	text: String,
+	min_sz: Vector2,
+	style: StyleBox,
+	text_col: Color,
+	icon_id: String,
+	icon_tint: Color,
+	font_size: int = 12
+) -> Button:
+	return TacticalHUDWidgets.make_naval_btn(
+		text, min_sz, style, _style_pressed, text_col, icon_id, icon_tint, font_size
+	)
+
+
+func _build_ui() -> void:
+	_safe_root = Control.new()
+	_safe_root.name = "HQ179SafeRoot"
+	_safe_root.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_safe_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_safe_root)
+
+	# 1. Top-Left Flagship Telemetry Pill
+	_top_pill = PanelContainer.new()
+	_top_pill.name = "TopTelemetryPill"
+	_top_pill.add_theme_stylebox_override("panel", _style_glass)
+	_top_pill.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_safe_root.add_child(_top_pill)
+
+	var pill_vb := VBoxContainer.new()
+	pill_vb.add_theme_constant_override("separation", 1)
+	pill_vb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_top_pill.add_child(pill_vb)
+
+	_lbl_title = Label.new()
+	_lbl_title.text = "HQ-179 ĐINH TIÊN HOÀNG · PROJECT 22350"
+	_lbl_title.add_theme_font_size_override("font_size", 12)
+	_lbl_title.add_theme_color_override("font_color", Color(0.98, 0.88, 0.46))
+	_lbl_title.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	pill_vb.add_child(_lbl_title)
+
+	_lbl_nav = Label.new()
+	_lbl_nav.text = "0.0 KT · HDG 180° · STOP · Lái Tay"
+	_lbl_nav.add_theme_font_size_override("font_size", 11)
+	_lbl_nav.add_theme_color_override("font_color", Color(0.92, 0.98, 1.0))
+	_lbl_nav.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	pill_vb.add_child(_lbl_nav)
+
+	_lbl_depth_ukc = Label.new()
+	_lbl_depth_ukc.text = "ĐỘ SÂU 17.8m · UKC 13.3m · 130mm"
+	_lbl_depth_ukc.add_theme_font_size_override("font_size", 11)
+	_lbl_depth_ukc.add_theme_color_override("font_color", COL_UKC_NORMAL)
+	_lbl_depth_ukc.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	pill_vb.add_child(_lbl_depth_ukc)
+
+	# 2. Top-Center HeadingTapeControl (auto-hidden when ultra-narrow)
+	_heading_tape = TacticalHUDWidgets.HeadingTapeControl.new()
+	_heading_tape.name = "HQ179HeadingTape"
+	_heading_tape.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_safe_root.add_child(_heading_tape)
+
+	# 3. Top-Right Ship-Ops Bar (Ka-27PL, Xuong Cano, Vao Noi That, Roi Tau + wide Tablet/Photo)
+	_top_right_bar = HBoxContainer.new()
+	_top_right_bar.name = "TopRightShipOps"
+	_top_right_bar.alignment = BoxContainer.ALIGNMENT_END
+	_top_right_bar.add_theme_constant_override("separation", 5)
+	_top_right_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_safe_root.add_child(_top_right_bar)
+
+	_btn_tablet = _make_btn("Tablet", Vector2(78, 44), _style_btn, Color(0.94, 0.99, 1.0), "tablet", Color(0.48, 0.92, 1.0), 11)
+	_btn_tablet.pressed.connect(func() -> void: tablet_requested.emit(0))
+	_top_right_bar.add_child(_btn_tablet)
+
+	_btn_photo = _make_btn("", Vector2(44, 44), _style_btn, Color(0.94, 0.99, 1.0), "camera", Color.WHITE, 11)
+	_btn_photo.pressed.connect(func() -> void: photo_mode_requested.emit())
+	_top_right_bar.add_child(_btn_photo)
+
+	_btn_ka27 = _make_btn("Ka-27PL", Vector2(88, 44), _style_btn, Color(0.94, 0.99, 1.0), "helicopter", Color(0.48, 0.94, 1.0), 11)
+	_btn_ka27.name = "BtnKa27PL"
+	_btn_ka27.pressed.connect(_on_ka27_pressed)
+	_top_right_bar.add_child(_btn_ka27)
+
+	_btn_boat = _make_btn("Xuồng Cano", Vector2(96, 44), _style_btn, Color(0.94, 0.99, 1.0), "boat", Color(0.56, 0.94, 1.0), 11)
+	_btn_boat.name = "BtnShipBoat"
+	_btn_boat.pressed.connect(_on_boat_pressed)
+	_top_right_bar.add_child(_btn_boat)
+
+	_btn_interior = _make_btn("Vào Nội Thất", Vector2(106, 44), _style_gold, Color(1.0, 0.96, 0.78), "door", Color(1.0, 0.88, 0.45), 11)
+	_btn_interior.name = "BtnEnterInterior"
+	_btn_interior.pressed.connect(_on_enter_interior_pressed)
+	_top_right_bar.add_child(_btn_interior)
+
+	_btn_exit = _make_btn("Rời Tàu", Vector2(84, 44), _style_danger, Color(1.0, 0.93, 0.90), "exit", Color(1.0, 0.80, 0.76), 11)
+	_btn_exit.name = "BtnExitHQ179"
+	_btn_exit.pressed.connect(_on_exit_pressed)
+	_top_right_bar.add_child(_btn_exit)
+
+	# 4. Left Engine Order Telegraph (EOT CODAG Slider)
+	_eot_slider = TacticalHUDWidgets.EOTThrottleSlider.new()
+	_eot_slider.name = "HQ179EOTSlider"
+	_eot_slider.accent_color = Color(0.96, 0.78, 0.30)
+	_eot_slider.throttle_changed.connect(_on_eot_changed)
+	_safe_root.add_child(_eot_slider)
+
+	# 5. Left-Mid Compact Ops Stack (Chay GPS, Neo Cang, Goc nhin, Cam Ten Lua)
+	_ops_grid = GridContainer.new()
+	_ops_grid.name = "CompactOpsGrid"
+	_ops_grid.columns = 1
+	_ops_grid.add_theme_constant_override("h_separation", 4)
+	_ops_grid.add_theme_constant_override("v_separation", 4)
+	_ops_grid.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_safe_root.add_child(_ops_grid)
+
+	_btn_gps = _make_btn("Chạy GPS", Vector2(102, 42), _style_btn, Color(0.94, 0.99, 1.0), "gps", Color(1.0, 0.90, 0.42), 11)
+	_btn_gps.name = "BtnHQ179GPS"
+	_btn_gps.pressed.connect(_on_gps_pressed)
+	_ops_grid.add_child(_btn_gps)
+
+	_btn_dock = _make_btn("Neo Cảng", Vector2(102, 42), _style_btn, Color(0.94, 0.99, 1.0), "anchor", Color(0.56, 0.94, 1.0), 11)
+	_btn_dock.name = "BtnHQ179Dock"
+	_btn_dock.pressed.connect(_on_dock_pressed)
+	_ops_grid.add_child(_btn_dock)
+
+	_btn_cam = _make_btn("Góc nhìn", Vector2(102, 42), _style_btn, Color(0.94, 0.99, 1.0), "eye", Color(0.80, 0.96, 1.0), 11)
+	_btn_cam.name = "BtnHQ179Camera"
+	_btn_cam.pressed.connect(_on_cam_pressed)
+	_ops_grid.add_child(_btn_cam)
+
+	_btn_chase_cam = _make_btn("Cam Tên Lửa", Vector2(102, 42), _style_btn, Color(0.94, 0.99, 1.0), "camera", Color(1.0, 0.72, 0.36), 11)
+	_btn_chase_cam.name = "BtnMissileChaseCam"
+	_btn_chase_cam.pressed.connect(_on_chase_cam_pressed)
+	_ops_grid.add_child(_btn_chase_cam)
+
+	# 6. Bottom-Right RudderHelmControl (shows rudder angle + heel + TRUOT drift)
+	_rudder_helm = TacticalHUDWidgets.RudderHelmControl.new()
+	_rudder_helm.name = "HQ179RudderHelm"
+	_rudder_helm.rudder_changed.connect(_on_rudder_changed)
+	_safe_root.add_child(_rudder_helm)
+
+	# 7. Bottom-Center 7-Weapon Action Dock (130mm, Oniks, Kalibr, 9M96E2, 9M96D, CIWS, Ngu loi)
+	_weapon_dock = VBoxContainer.new()
+	_weapon_dock.name = "WeaponActionDock"
+	_weapon_dock.alignment = BoxContainer.ALIGNMENT_END
+	_weapon_dock.add_theme_constant_override("separation", 4)
+	_weapon_dock.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_safe_root.add_child(_weapon_dock)
+
+	_weapon_row1 = HBoxContainer.new()
+	_weapon_row1.name = "WeaponRow1"
+	_weapon_row1.alignment = BoxContainer.ALIGNMENT_CENTER
+	_weapon_row1.add_theme_constant_override("separation", 4)
+	_weapon_row1.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_weapon_dock.add_child(_weapon_row1)
+
+	_weapon_row2 = HBoxContainer.new()
+	_weapon_row2.name = "WeaponRow2"
+	_weapon_row2.alignment = BoxContainer.ALIGNMENT_CENTER
+	_weapon_row2.add_theme_constant_override("separation", 4)
+	_weapon_row2.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_weapon_dock.add_child(_weapon_row2)
+
+	_btn_w_130mm = _make_btn("130mm 60", Vector2(82, 44), _style_active_orange, Color(1.0, 0.96, 0.88), "cannon", Color(1.0, 0.86, 0.44), 11)
+	_btn_w_130mm.name = "BtnWeapon130mm"
+	_btn_w_130mm.pressed.connect(func() -> void: _fire_weapon("130mm"))
+
+	_btn_w_oniks = _make_btn("Oniks 8", Vector2(82, 44), _style_btn, Color(0.96, 0.99, 1.0), "missile", Color(1.0, 0.56, 0.30), 11)
+	_btn_w_oniks.name = "BtnWeaponOniks"
+	_btn_w_oniks.pressed.connect(func() -> void: _fire_weapon("oniks"))
+
+	_btn_w_kalibr = _make_btn("Kalibr 8", Vector2(82, 44), _style_btn, Color(0.96, 0.99, 1.0), "missile", Color(1.0, 0.78, 0.32), 11)
+	_btn_w_kalibr.name = "BtnWeaponKalibr"
+	_btn_w_kalibr.pressed.connect(func() -> void: _fire_weapon("kalibr"))
+
+	_btn_w_9m96e2 = _make_btn("9M96E2 16", Vector2(88, 44), _style_btn, Color(0.96, 0.99, 1.0), "radar", Color(0.46, 0.92, 1.0), 11)
+	_btn_w_9m96e2.name = "BtnWeapon9M96E2"
+	_btn_w_9m96e2.pressed.connect(func() -> void: _fire_weapon("9m96e2"))
+
+	_btn_w_9m96d = _make_btn("9M96D 16", Vector2(88, 44), _style_btn, Color(0.96, 0.99, 1.0), "shield", Color(0.42, 0.86, 1.0), 11)
+	_btn_w_9m96d.name = "BtnWeapon9M96D"
+	_btn_w_9m96d.pressed.connect(func() -> void: _fire_weapon("9m96d"))
+
+	_btn_w_ciws = _make_btn("CIWS 12", Vector2(82, 44), _style_btn, Color(0.96, 0.99, 1.0), "fire", Color(1.0, 0.66, 0.28), 11)
+	_btn_w_ciws.name = "BtnWeaponCIWS"
+	_btn_w_ciws.pressed.connect(func() -> void: _fire_weapon("ciws"))
+
+	_btn_w_torp = _make_btn("Ngư lôi 8", Vector2(86, 44), _style_btn, Color(0.96, 0.99, 1.0), "torpedo", Color(0.42, 0.94, 0.88), 11)
+	_btn_w_torp.name = "BtnWeaponTorp"
+	_btn_w_torp.pressed.connect(func() -> void: _fire_weapon("torp"))
+
+	for b: Button in [_btn_w_130mm, _btn_w_oniks, _btn_w_kalibr, _btn_w_9m96e2]:
+		_weapon_row1.add_child(b)
+	for b: Button in [_btn_w_9m96d, _btn_w_ciws, _btn_w_torp]:
+		_weapon_row2.add_child(b)
+
+
+# ==============================================================================
+# SAFE-AREA RESPONSIVE LAYOUT (MATHEMATICALLY 0PX OVERLAP @ 1.30x 812x375 / 844x390)
+# ==============================================================================
+
+func refresh_layout() -> void:
+	if _safe_root == null:
+		return
+	var vp: Viewport = get_viewport()
+	if vp == null:
+		return
+	var vp_sz: Vector2 = vp.get_visible_rect().size
+	if vp_sz.x <= 1.0 or vp_sz.y <= 1.0:
+		return
+
+	var base_pad: float = 6.0 if vp_sz.y < 330.0 else 10.0
+	TacticalHUDWidgets.apply_ios_safe_area(_safe_root, vp, base_pad)
+	var safe_w: float = maxf(320.0, vp_sz.x - _safe_root.offset_left + _safe_root.offset_right)
+	var safe_h: float = maxf(220.0, vp_sz.y - _safe_root.offset_top + _safe_root.offset_bottom)
+
+	_is_compact_w = (safe_w < 760.0)
+	_is_ultra_short = (safe_h < 335.0)
+	var show_extra_top: bool = (safe_w >= 880.0)
+
+	# 1. Top-Left Telemetry Pill
+	var pill_w: float = 202.0 if _is_compact_w else 296.0
+	var pill_h: float = 46.0 if _is_ultra_short else 62.0
+	_top_pill.anchor_left = 0.0; _top_pill.anchor_top = 0.0
+	_top_pill.anchor_right = 0.0; _top_pill.anchor_bottom = 0.0
+	_top_pill.offset_left = 0.0; _top_pill.offset_top = 0.0
+	_top_pill.offset_right = pill_w; _top_pill.offset_bottom = pill_h
+
+	_lbl_title.visible = not _is_ultra_short
+	var f_main: int = 10 if _is_compact_w else 12
+	var f_sub: int = 10 if _is_compact_w else 11
+	_lbl_title.add_theme_font_size_override("font_size", f_main)
+	_lbl_nav.add_theme_font_size_override("font_size", f_sub)
+	_lbl_depth_ukc.add_theme_font_size_override("font_size", f_sub)
+
+	# 2. Top-Right Ship-Ops Bar
+	_btn_tablet.visible = show_extra_top
+	_btn_photo.visible = show_extra_top
+	var top_btn_h: float = 38.0 if _is_ultra_short else 44.0
+	var top_fs: int = 10 if _is_compact_w else 11
+	var top_sep: int = 4 if _is_compact_w else 6
+	_top_right_bar.add_theme_constant_override("separation", top_sep)
+
+	var w_ka27: float = 70.0 if _is_compact_w else 88.0
+	var w_boat: float = 60.0 if _is_compact_w else 96.0
+	var w_int: float = 74.0 if _is_compact_w else 108.0
+	var w_exit: float = 56.0 if _is_compact_w else 84.0
+	_btn_ka27.custom_minimum_size = Vector2(w_ka27, top_btn_h)
+	_btn_boat.custom_minimum_size = Vector2(w_boat, top_btn_h)
+	_btn_interior.custom_minimum_size = Vector2(w_int, top_btn_h)
+	_btn_exit.custom_minimum_size = Vector2(w_exit, top_btn_h)
+	_btn_boat.text = "Cano" if _is_compact_w else "Xuồng Cano"
+	_btn_interior.text = "Nội Thất" if _is_compact_w else "Vào Nội Thất"
+	_btn_exit.text = "Rời" if _is_compact_w else "Rời Tàu"
+	for b: Button in [_btn_ka27, _btn_boat, _btn_interior, _btn_exit, _btn_tablet]:
+		b.add_theme_font_size_override("font_size", top_fs)
+
+	var tr_total_w: float = w_ka27 + w_boat + w_int + w_exit + float(top_sep * 3)
+	if show_extra_top:
+		tr_total_w += 78.0 + 44.0 + float(top_sep * 2)
+	_top_right_bar.anchor_left = 1.0; _top_right_bar.anchor_top = 0.0
+	_top_right_bar.anchor_right = 1.0; _top_right_bar.anchor_bottom = 0.0
+	_top_right_bar.offset_left = -tr_total_w
+	_top_right_bar.offset_top = 0.0
+	_top_right_bar.offset_right = 0.0
+	_top_right_bar.offset_bottom = top_btn_h + 2.0
+
+	# 3. Top-Center HeadingTapeControl (strictly bounded between Pill and Top-Right Bar!)
+	var mid_left: float = pill_w + 8.0
+	var mid_right: float = safe_w - tr_total_w - 8.0
+	var avail_mid: float = mid_right - mid_left
+	if avail_mid >= 136.0:
+		var tape_w: float = minf(268.0, avail_mid)
+		var tape_h: float = 38.0 if _is_ultra_short else 44.0
+		var cx: float = (mid_left + mid_right) * 0.5
+		_heading_tape.visible = true
+		_heading_tape.anchor_left = 0.0; _heading_tape.anchor_top = 0.0
+		_heading_tape.anchor_right = 0.0; _heading_tape.anchor_bottom = 0.0
+		_heading_tape.offset_left = cx - tape_w * 0.5
+		_heading_tape.offset_top = 0.0
+		_heading_tape.offset_right = cx + tape_w * 0.5
+		_heading_tape.offset_bottom = tape_h
+	else:
+		_heading_tape.visible = false
+
+	# 4. Left EOTThrottleSlider (strictly below Top-Left Pill)
+	var eot_w: float = 68.0 if _is_compact_w else 90.0
+	var eot_top: float = pill_h + 4.0
+	var eot_bot: float = safe_h - 2.0
+	var eot_h: float = minf(242.0, maxf(136.0, eot_bot - eot_top))
+	var eot_y0: float = eot_top + maxf(0.0, (eot_bot - eot_top - eot_h) * 0.5)
+	_eot_slider.anchor_left = 0.0; _eot_slider.anchor_top = 0.0
+	_eot_slider.anchor_right = 0.0; _eot_slider.anchor_bottom = 0.0
+	_eot_slider.offset_left = 0.0
+	_eot_slider.offset_top = eot_y0
+	_eot_slider.offset_right = eot_w
+	_eot_slider.offset_bottom = eot_y0 + eot_h
+
+	# 5. Bottom-Right RudderHelmControl
+	var helm_w: float = 176.0 if _is_compact_w else 232.0
+	var helm_h: float = 88.0 if _is_ultra_short else 104.0
+	_rudder_helm.anchor_left = 1.0; _rudder_helm.anchor_top = 1.0
+	_rudder_helm.anchor_right = 1.0; _rudder_helm.anchor_bottom = 1.0
+	_rudder_helm.offset_left = -helm_w
+	_rudder_helm.offset_top = -helm_h
+	_rudder_helm.offset_right = 0.0
+	_rudder_helm.offset_bottom = 0.0
+
+	# 6. Bottom-Center 7-Weapon Action Dock (strictly inside [eot_w + 6, safe_w - helm_w - 6])
+	var dock_left: float = eot_w + 6.0
+	var dock_right: float = safe_w - helm_w - 6.0
+	var avail_dock_w: float = maxf(240.0, dock_right - dock_left)
+	var use_two_rows: bool = (avail_dock_w < 580.0)
+	_reparent_weapon_rows(use_two_rows)
+
+	var w_btn_h: float = 38.0 if _is_ultra_short else 46.0
+	var w_sep: int = 3 if _is_compact_w else 5
+	var w_fs: int = 10 if _is_compact_w else 11
+	_weapon_row1.add_theme_constant_override("separation", w_sep)
+	_weapon_row2.add_theme_constant_override("separation", w_sep)
+
+	var w_btn_w: float = 0.0
+	if use_two_rows:
+		w_btn_w = floorf(clampf((avail_dock_w - float(w_sep * 3)) / 4.0, 56.0, 108.0))
+	else:
+		w_btn_w = floorf(clampf((avail_dock_w - float(w_sep * 6)) / 7.0, 74.0, 112.0))
+
+	for wb: Button in [_btn_w_130mm, _btn_w_oniks, _btn_w_kalibr, _btn_w_9m96e2, _btn_w_9m96d, _btn_w_ciws, _btn_w_torp]:
+		wb.custom_minimum_size = Vector2(w_btn_w, w_btn_h)
+		wb.add_theme_font_size_override("font_size", w_fs)
+
+	var dock_h: float = (w_btn_h * 2.0 + 4.0) if use_two_rows else w_btn_h
+	_weapon_dock.anchor_left = 0.0; _weapon_dock.anchor_top = 1.0
+	_weapon_dock.anchor_right = 0.0; _weapon_dock.anchor_bottom = 1.0
+	_weapon_dock.offset_left = dock_left
+	_weapon_dock.offset_top = -dock_h
+	_weapon_dock.offset_right = dock_right
+	_weapon_dock.offset_bottom = 0.0
+
+	# 7. Left-Mid Compact Ops Stack (2x2 on ultra-short -> guarantees >= 44px clearance above Weapon Dock!)
+	var ops_x: float = eot_w + 6.0
+	var ops_y: float = pill_h + 4.0
+	if _is_ultra_short:
+		_ops_grid.columns = 2
+		var ob_w: float = 68.0 if _is_compact_w else 86.0
+		var ob_h: float = 34.0
+		for ob: Button in [_btn_gps, _btn_dock, _btn_cam, _btn_chase_cam]:
+			ob.custom_minimum_size = Vector2(ob_w, ob_h)
+			ob.add_theme_font_size_override("font_size", 10)
+		_ops_grid.anchor_left = 0.0; _ops_grid.anchor_top = 0.0
+		_ops_grid.anchor_right = 0.0; _ops_grid.anchor_bottom = 0.0
+		_ops_grid.offset_left = ops_x
+		_ops_grid.offset_top = ops_y
+		_ops_grid.offset_right = ops_x + ob_w * 2.0 + 4.0
+		_ops_grid.offset_bottom = ops_y + ob_h * 2.0 + 4.0
+	else:
+		_ops_grid.columns = 1
+		var ob_w: float = 104.0
+		var ob_h: float = 40.0
+		for ob: Button in [_btn_gps, _btn_dock, _btn_cam, _btn_chase_cam]:
+			ob.custom_minimum_size = Vector2(ob_w, ob_h)
+			ob.add_theme_font_size_override("font_size", 11)
+		_ops_grid.anchor_left = 0.0; _ops_grid.anchor_top = 0.0
+		_ops_grid.anchor_right = 0.0; _ops_grid.anchor_bottom = 0.0
+		_ops_grid.offset_left = ops_x
+		_ops_grid.offset_top = ops_y + 4.0
+		_ops_grid.offset_right = ops_x + ob_w
+		_ops_grid.offset_bottom = ops_y + 4.0 + ob_h * 4.0 + 12.0
+
+
+func _reparent_weapon_rows(two_rows: bool) -> void:
+	if _weapon_two_row == two_rows and _weapon_row1.get_child_count() > 0:
+		return
+	_weapon_two_row = two_rows
+	var all_btns: Array[Button] = [_btn_w_130mm, _btn_w_oniks, _btn_w_kalibr, _btn_w_9m96e2, _btn_w_9m96d, _btn_w_ciws, _btn_w_torp]
+	for b: Button in all_btns:
+		var p: Node = b.get_parent()
+		if p != null:
+			p.remove_child(b)
+	if two_rows:
+		for i: int in range(4):
+			_weapon_row1.add_child(all_btns[i])
+		for i: int in range(4, 7):
+			_weapon_row2.add_child(all_btns[i])
+		_weapon_row2.visible = true
+	else:
+		for b: Button in all_btns:
+			_weapon_row1.add_child(b)
+		_weapon_row2.visible = false
+
+
+# ==============================================================================
+# LIVE TELEMETRY BINDING (ZERO-ALLOC READS)
+# ==============================================================================
+
+func update_telemetry(tel: Dictionary) -> void:
+	if tel.is_empty():
+		return
+
+	var kts: float = float(tel.get("speed_kts", 0.0))
+	var hdg: float = float(tel.get("heading_deg", 180.0))
+	var eot_n: float = float(tel.get("eot_norm", 0.0))
+	var eot_lbl: String = String(tel.get("eot_label", "STOP"))
+	var rud_n: float = float(tel.get("rudder_norm", 0.0))
+	var heel_deg: float = float(tel.get("heel_deg", 0.0))
+	var drift_deg: float = float(tel.get("drift_deg", 0.0))
+	var depth_m: float = float(tel.get("water_depth_m", 17.8))
+	var ukc_m: float = float(tel.get("ukc_m", 13.3))
+	var ap_mode: String = String(tel.get("autopilot_mode", "manual"))
+	var ap_lbl: String = String(tel.get("autopilot_label", "Lái Tay"))
+	var cam_lbl: String = String(tel.get("camera_label", "Toàn Cảnh"))
+	var active_w: String = String(tel.get("active_weapon", "130mm"))
+	var chase_on: bool = bool(tel.get("chase_cam_enabled", false))
+	var ka27_st: String = String(tel.get("ka27_state", "hangar_stowed"))
+	var boat_st: String = String(tel.get("boat_state", "stowed_in_bay"))
+	var wpos: Vector3 = tel.get("world_pos", Vector3(392.0, 0.0, 62.0)) as Vector3
+
+	var a_130: int = int(tel.get("ammo_130mm", 0))
+	var a_onk: int = int(tel.get("ammo_oniks", 0))
+	var a_kal: int = int(tel.get("ammo_kalibr", 0))
+	var a_e2: int = int(tel.get("ammo_9m96e2", 0))
+	var a_d: int = int(tel.get("ammo_9m96d", 0))
+	var a_ciws: int = int(tel.get("ammo_ciws", 0))
+	var a_torp: int = int(tel.get("ammo_torp", 0))
+
+	# 1. Top Telemetry Pill
+	if _is_compact_w:
+		_lbl_nav.text = "HQ-179 · %.1fKT · %03d° · %s" % [kts, int(roundf(hdg)) % 360, eot_lbl]
+		_lbl_depth_ukc.text = "SÂU %.0fm · UKC %.1fm · %s" % [depth_m, ukc_m, _weapon_short_name(active_w)]
+	else:
+		_lbl_nav.text = "%.1f KT · HDG %03d° · %s · %s" % [kts, int(roundf(hdg)) % 360, eot_lbl, ap_lbl]
+		_lbl_depth_ukc.text = "ĐỘ SÂU %.1fm · UKC %.1fm · Vũ khí: %s" % [depth_m, ukc_m, _weapon_short_name(active_w)]
+
+	var ukc_tier: int = 0 if ukc_m >= 4.0 else (1 if ukc_m >= 1.5 else 2)
+	if ukc_tier != _last_ukc_tier:
+		_last_ukc_tier = ukc_tier
+		var col: Color = COL_UKC_NORMAL if ukc_tier == 0 else (COL_UKC_CAUTION if ukc_tier == 1 else COL_UKC_DANGER)
+		_lbl_depth_ukc.add_theme_color_override("font_color", col)
+
+	# 2. Compass Tape, EOT Slider & Rudder Helm
+	if _heading_tape != null and _heading_tape.visible:
+		_heading_tape.set_heading_and_gps(hdg, wpos)
+	if _eot_slider != null:
+		_eot_slider.set_throttle_value(eot_n)
+	var ap_active: bool = (ap_mode != "manual")
+	if ap_active and not _was_autopilot and _rudder_helm != null:
+		_rudder_helm.reset_rudder(false)
+	_was_autopilot = ap_active
+	if _rudder_helm != null:
+		_rudder_helm.set_actual_rudder(rud_n, heel_deg, drift_deg)
+
+	# 3. Weapon Dock Ammo Badges & Highlights (only touch Buttons when state changes!)
+	var ammo_key: String = "%s_%d_%d_%d_%d_%d_%d_%d_%d" % [
+		active_w, a_130, a_onk, a_kal, a_e2, a_d, a_ciws, a_torp, 1 if _is_compact_w else 0
+	]
+	if ammo_key != _last_ammo_key:
+		_last_ammo_key = ammo_key
+		_update_weapon_btn(_btn_w_130mm, "130mm %d" % a_130, a_130, active_w == "130mm", true)
+		_update_weapon_btn(_btn_w_oniks, "Oniks %d" % a_onk, a_onk, active_w == "oniks", true)
+		_update_weapon_btn(_btn_w_kalibr, "Kalibr %d" % a_kal, a_kal, active_w == "kalibr", true)
+		_update_weapon_btn(_btn_w_9m96e2, ("E2 %d" if _is_compact_w else "9M96E2 %d") % a_e2, a_e2, active_w == "9m96e2", false)
+		_update_weapon_btn(_btn_w_9m96d, ("96D %d" if _is_compact_w else "9M96D %d") % a_d, a_d, active_w == "9m96d", false)
+		_update_weapon_btn(_btn_w_ciws, "CIWS %d" % a_ciws, a_ciws, active_w == "ciws", true)
+		_update_weapon_btn(_btn_w_torp, ("Lôi %d" if _is_compact_w else "Ngư lôi %d") % a_torp, a_torp, active_w == "torp", false)
+
+	# 4. Ops & Ship-Ops Dynamic Button States
+	var gps_pinned: bool = (GameState != null and bool(GameState.gps_active))
+	var ops_key: String = "%s_%s_%s_%s_%d_%d_%d" % [
+		ap_mode, cam_lbl, ka27_st, boat_st, 1 if chase_on else 0, 1 if gps_pinned else 0, 1 if _is_ultra_short else 0
+	]
+	if ops_key != _last_ops_key:
+		_last_ops_key = ops_key
+		var gps_on: bool = (ap_mode == "gps")
+		_btn_gps.text = "Dừng" if (gps_on and _is_ultra_short) else ("Dừng GPS" if gps_on else ("GPS" if _is_ultra_short else "Chạy GPS"))
+		_set_btn_style(_btn_gps, _style_gold if gps_on else (_style_active_cyan if gps_pinned else _style_btn))
+
+		var rth_on: bool = (ap_mode == "rth")
+		_btn_dock.text = "Neo" if _is_ultra_short else ("Đang Neo" if rth_on else "Neo Cảng")
+		_set_btn_style(_btn_dock, _style_gold if rth_on else _style_btn)
+
+		_btn_cam.text = cam_lbl if not _is_ultra_short else ("Lái" if cam_lbl == "Buồng Lái" else ("Boong" if cam_lbl == "Đi Boong" else "Góc"))
+		_set_btn_style(_btn_cam, _style_active_cyan if cam_lbl != "Toàn Cảnh" else _style_btn)
+
+		_btn_chase_cam.text = ("Cam TL" if _is_ultra_short else "Cam Tên Lửa")
+		_set_btn_style(_btn_chase_cam, _style_gold if chase_on else _style_btn)
+
+		var ka_air: bool = (ka27_st != "hangar_stowed")
+		_btn_ka27.text = "Thu Ka27" if (ka_air and not _is_compact_w) else "Ka-27PL"
+		_set_btn_style(_btn_ka27, _style_active_cyan if ka_air else _style_btn)
+
+		var boat_out: bool = (boat_st != "stowed_in_bay")
+		_set_btn_style(_btn_boat, _style_active_cyan if boat_out else _style_btn)
+
+
+func _update_weapon_btn(btn: Button, lbl: String, ammo: int, is_active: bool, warm_accent: bool) -> void:
+	if btn == null:
+		return
+	btn.text = lbl
+	if ammo <= 0:
+		_set_btn_style(btn, _style_disabled)
+		btn.add_theme_color_override("font_color", Color(0.62, 0.70, 0.76))
+	elif is_active:
+		_set_btn_style(btn, _style_active_orange if warm_accent else _style_active_cyan)
+		btn.add_theme_color_override("font_color", Color(1.0, 0.98, 0.90))
+	else:
+		_set_btn_style(btn, _style_btn)
+		btn.add_theme_color_override("font_color", Color(0.94, 0.99, 1.0))
+
+
+func _set_btn_style(btn: Button, sb: StyleBox) -> void:
+	btn.add_theme_stylebox_override("normal", sb)
+	btn.add_theme_stylebox_override("hover", sb)
+
+
+static func _weapon_short_name(w_id: String) -> String:
+	match w_id:
+		"oniks": return "Oniks"
+		"kalibr": return "Kalibr"
+		"9m96e2": return "9M96E2"
+		"9m96d": return "9M96D"
+		"ciws": return "CIWS"
+		"torp": return "Ngư lôi"
+		_: return "130mm"
+
+
+# ==============================================================================
+# BUTTON & CONTROL HANDLERS
+# ==============================================================================
+
+func _on_eot_changed(val: float) -> void:
+	if _vessel_ref != null and is_instance_valid(_vessel_ref) and _vessel_ref.has_method("set_eot_normalized"):
+		_vessel_ref.call("set_eot_normalized", val)
+
+
+func _on_rudder_changed(val: float) -> void:
+	if _vessel_ref != null and is_instance_valid(_vessel_ref) and _vessel_ref.has_method("set_rudder_normalized"):
+		_vessel_ref.call("set_rudder_normalized", val)
+
+
+func _fire_weapon(w_id: String) -> void:
+	action_pressed.emit("fire_" + w_id)
+	if _vessel_ref == null or not is_instance_valid(_vessel_ref):
+		return
+	var use_chase: bool = bool(_vessel_ref.call("is_missile_chase_cam_enabled")) if _vessel_ref.has_method("is_missile_chase_cam_enabled") else false
+	match w_id:
+		"130mm":
+			if _vessel_ref.has_method("fire_130mm_gun"):
+				_vessel_ref.call("fire_130mm_gun", Vector3.INF)
+		"oniks":
+			if _vessel_ref.has_method("fire_uksk_oniks"):
+				_vessel_ref.call("fire_uksk_oniks", Vector3.INF, use_chase)
+		"kalibr":
+			if _vessel_ref.has_method("fire_uksk_kalibr"):
+				_vessel_ref.call("fire_uksk_kalibr", Vector3.INF, use_chase)
+		"9m96e2":
+			if _vessel_ref.has_method("fire_redut_sam"):
+				_vessel_ref.call("fire_redut_sam", "9m96e2", "", Vector3.INF, use_chase)
+		"9m96d":
+			if _vessel_ref.has_method("fire_redut_sam"):
+				_vessel_ref.call("fire_redut_sam", "9m96d", "", Vector3.INF, use_chase)
+		"ciws":
+			if _vessel_ref.has_method("fire_palash_ciws"):
+				_vessel_ref.call("fire_palash_ciws", Vector3.INF)
+		"torp":
+			if _vessel_ref.has_method("fire_paket_torpedo"):
+				_vessel_ref.call("fire_paket_torpedo", "auto")
+	_last_ammo_key = ""
+
+
+func _on_gps_pressed() -> void:
+	action_pressed.emit("gps_auto")
+	if _vessel_ref == null or not is_instance_valid(_vessel_ref):
+		return
+	var cur_mode: String = String(_vessel_ref.call("get_autopilot_mode")) if _vessel_ref.has_method("get_autopilot_mode") else "manual"
+	if cur_mode == "gps":
+		if _vessel_ref.has_method("stop_autopilot"):
+			_vessel_ref.call("stop_autopilot")
+		return
+	if GameState != null and bool(GameState.gps_active):
+		var dst := Vector2(GameState.gps_target.x, GameState.gps_target.z)
+		var lbl: String = String(GameState.gps_label)
+		if _vessel_ref.has_method("start_gps_autopilot"):
+			_vessel_ref.call("start_gps_autopilot", dst, lbl)
+	else:
+		gps_pin_requested.emit()
+		tablet_requested.emit(0)
+
+
+func _on_dock_pressed() -> void:
+	action_pressed.emit("return_harbor")
+	if _vessel_ref != null and is_instance_valid(_vessel_ref) and _vessel_ref.has_method("command_return_to_harbor"):
+		_vessel_ref.call("command_return_to_harbor")
+
+
+func _on_cam_pressed() -> void:
+	action_pressed.emit("cycle_camera")
+	if _vessel_ref != null and is_instance_valid(_vessel_ref) and _vessel_ref.has_method("cycle_camera_mode"):
+		_vessel_ref.call("cycle_camera_mode")
+
+
+func _on_chase_cam_pressed() -> void:
+	action_pressed.emit("toggle_chase_cam")
+	if _vessel_ref != null and is_instance_valid(_vessel_ref) and _vessel_ref.has_method("toggle_missile_chase_cam"):
+		_vessel_ref.call("toggle_missile_chase_cam")
+		_last_ops_key = ""
+
+
+func _on_ka27_pressed() -> void:
+	action_pressed.emit("toggle_ka27")
+	if _vessel_ref != null and is_instance_valid(_vessel_ref) and _vessel_ref.has_method("command_toggle_ka27"):
+		_vessel_ref.call("command_toggle_ka27")
+
+
+func _on_boat_pressed() -> void:
+	action_pressed.emit("toggle_ship_boat")
+	if _vessel_ref != null and is_instance_valid(_vessel_ref) and _vessel_ref.has_method("command_toggle_ship_boat"):
+		_vessel_ref.call("command_toggle_ship_boat")
+
+
+func _on_enter_interior_pressed() -> void:
+	enter_interior_pressed.emit()
+	if _vessel_ref != null and is_instance_valid(_vessel_ref) and _vessel_ref.has_method("request_enter_interior"):
+		_vessel_ref.call("request_enter_interior")
+
+
+func _on_exit_pressed() -> void:
+	exit_vessel_pressed.emit()
