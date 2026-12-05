@@ -41,11 +41,13 @@ const HOIST_MAX_DIST: float = 16.0
 const HOIST_PORT_MAX_X: float = -3.5
 const HOIST_MAX_REL_SPEED: float = 4.5
 
-const MAX_FORWARD_MPS: float = 17.5  # ~34.0 knots agile Coast Guard RHIB interceptor
+const MAX_FORWARD_MPS: float = 18.0  # ~35.0 knots agile Coast Guard RHIB interceptor (catches CSB 8002)
 const MAX_REVERSE_MPS: float = 5.2   # ~10.1 knots astern
 const COXSWAIN_CRUISE_MPS: float = 16.5
 const COXSWAIN_PURSUIT_MAX_MPS: float = 18.0
 const MPS_TO_KNOTS: float = 1.94384
+const PARAM_RT_INTENSITY: StringName = &"u_intensity"
+const PARAM_RT_SCROLL: StringName = &"u_scroll"
 const SAT_ISLAND_ELLIPSES: Array[Vector4] = [
 	Vector4(-720.0, -1650.0, 92.0 * 1.07, 62.0 * 1.07),
 	Vector4(1320.0,   340.0, 78.0 * 1.07, 50.0 * 1.07),
@@ -98,7 +100,6 @@ static var _cached_outboard_mat: StandardMaterial3D = null
 static var _cached_marking_glass_mesh: ArrayMesh = null
 static var _cached_marking_glass_mat: StandardMaterial3D = null
 static var _cached_beacon_mesh: ArrayMesh = null
-static var _cached_wake_mesh: ArrayMesh = null
 
 # Carrier & Lifecycle State
 var _carrier: Node3D = null
@@ -130,7 +131,11 @@ var _stuck_reverse_timer: float = 0.0
 var _stuck_reverse_steer: float = 0.0
 var _launch_port_drift_xz: Vector2 = Vector2.ZERO
 
-# Marine Dynamics & 4-Point Buoyancy
+# Marine 3-DOF Planing Hydrodynamics, Wave Crest Hop & 4-Point Buoyancy
+var _hydro: ShipHydrodynamics3DOF = null
+var _has_ocean_orb_slope: bool = false
+var _has_ocean_calm: bool = false
+var _active_throttle: float = 0.0
 var _yaw: float = PI
 var _speed_mps: float = 0.0
 var _steer_angle: float = 0.0
@@ -140,6 +145,13 @@ var _heave_vel: float = 0.0
 var _pitch_vel: float = 0.0
 var _roll_vel: float = 0.0
 var _head_sea_chop: float = 0.0
+var _bow_slam_factor: float = 0.0
+var _airborne_height: float = 0.0
+var _was_airborne: bool = false
+var _slam_burst_timer: float = 0.0
+var _bow_spray_vis_timer: float = 0.0
+var _roostertail_intensity: float = 0.0
+var _roostertail_scroll: float = 0.0
 var _anim_t: float = 0.0
 
 # Input & Camera Orbit State
@@ -163,8 +175,12 @@ var _hull_collider: CollisionShape3D = null
 var _outboards_mm: MultiMeshInstance3D = null
 var _beacon_mi: MeshInstance3D = null
 var _beacon_mat: StandardMaterial3D = null
-var _wake_mi: MeshInstance3D = null
-var _wake_mat: StandardMaterial3D = null
+var _curved_wake: CurvedWakeTrail = null
+var _roostertail_mi: MeshInstance3D = null
+var _roostertail_mesh: ArrayMesh = null
+var _roostertail_shader: Shader = null
+var _roostertail_mat: ShaderMaterial = null
+var _bow_spray_particles: GPUParticles3D = null
 
 var _npc_coxswain: Node3D = null
 var _coxswain_rig: Dictionary = {}
@@ -186,8 +202,34 @@ var _action_buttons: Array[Dictionary] = [
 func _ready() -> void:
 	_game_state = get_node_or_null("/root/GameState")
 	_ocean_physics = get_node_or_null("/root/OceanPhysics")
+	_has_ocean_orb_slope = (_ocean_physics != null and _ocean_physics.has_method("sample_wave_orbital_and_slope"))
+	_has_ocean_calm = (_ocean_physics != null and _ocean_physics.has_method("get_ocean_calm_factor"))
 	rotation_order = EULER_ORDER_YXZ
 	add_to_group("interactable_vehicles")
+
+	_hydro = ShipHydrodynamics3DOF.new()
+	_hydro.configure({
+		"displacement_tons": 2.2,
+		"length_m": 7.6,
+		"beam_m": 2.75,
+		"rudder_arm_m": 3.5,
+		"max_fwd_mps": 18.2,
+		"max_rev_mps": MAX_REVERSE_MPS,
+		"max_rudder_rad": deg_to_rad(38.0),
+		"rudder_slew_rps": deg_to_rad(125.0),
+		"thrust_accel": 9.0,
+		"drag_quad": 0.0249,
+		"sway_drag_lin": 0.98,
+		"sway_drag_quad": 0.68,
+		"yaw_inertia_k": 0.78,
+		"yaw_damp_lin": 1.05,
+		"yaw_damp_quad": 2.40,
+		"rudder_lift_k": 0.072,
+		"prop_wash_k": 72.0,
+		"heel_rudder_k": 0.015,
+		"heel_centripetal_k": 0.023,
+		"is_planing_hull": true,
+	})
 
 	_build_rhib_visuals()
 	_build_occupant_avatars()
@@ -211,6 +253,18 @@ func _exit_tree() -> void:
 	if _game_state != null and _game_state.has_signal("outfit_changed"):
 		if _game_state.is_connected("outfit_changed", _on_commander_outfit_changed):
 			_game_state.disconnect("outfit_changed", _on_commander_outfit_changed)
+	if _bow_spray_particles != null and is_instance_valid(_bow_spray_particles):
+		_bow_spray_particles.emitting = false
+		_bow_spray_particles.visible = false
+	if _curved_wake != null and is_instance_valid(_curved_wake):
+		_curved_wake.clear_trail()
+	if _roostertail_mi != null and is_instance_valid(_roostertail_mi):
+		_roostertail_mi.visible = false
+		_roostertail_mi.mesh = null
+		_roostertail_mi.material_override = null
+	if _roostertail_mesh != null:
+		_roostertail_mesh.clear_surfaces()
+	_hydro = null
 	_carrier = null
 	_player_ref = null
 	_prev_camera = null
@@ -221,8 +275,12 @@ func _exit_tree() -> void:
 	_outboards_mm = null
 	_beacon_mi = null
 	_beacon_mat = null
-	_wake_mi = null
-	_wake_mat = null
+	_curved_wake = null
+	_roostertail_mi = null
+	_roostertail_mesh = null
+	_roostertail_shader = null
+	_roostertail_mat = null
+	_bow_spray_particles = null
 	_npc_coxswain = null
 	_seated_commander = null
 	_chase_pivot = null
@@ -301,24 +359,177 @@ func _build_rhib_visuals() -> void:
 	_beacon_mi.visible = false
 	_hull_root.add_child(_beacon_mi)
 
-	# Combined Stern V-Wake + Flaring Bow Spray Mesh (0 DC at rest/stowed, 1 DC when moving!)
-	_wake_mat = StandardMaterial3D.new()
-	_wake_mat.albedo_color = Color(0.95, 0.99, 1.0, 0.0)
-	_wake_mat.albedo_texture = WorldBuilderUtils.load_tex("wake_v_foam.png")
-	_wake_mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
-	_wake_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	_wake_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	_wake_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
-	_wake_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	# Persistent World-Space Curved Wake Trail (0 DC when STOWED/LOWERING/HOISTING/idle, 1 DC moving in water!)
+	_curved_wake = CurvedWakeTrail.new()
+	_curved_wake.name = "RHIBCurvedWake"
+	_curved_wake.configure(1.15, 4.0, 1.25, 6.5)
+	add_child(_curved_wake)
 
-	_wake_mi = MeshInstance3D.new()
-	_wake_mi.name = "RHIBWakeMesh"
-	_wake_mi.mesh = _get_or_build_wake_mesh()
-	_wake_mi.material_override = _wake_mat
-	_wake_mi.position = Vector3(0.0, 0.06, 0.0)
-	_wake_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	_wake_mi.visible = false
-	add_child(_wake_mi)
+	# Compact High-Speed Roostertail Plume behind twin outboards (0 DC unless DEPLOYED_WATER & moving!)
+	_build_roostertail_plume()
+
+	# Bow Slam & High-Speed Chine Spray GPUParticles3D (30 <= 32 particles, 0 DC unless DEPLOYED_WATER & slamming/fast!)
+	_build_bow_slam_spray()
+
+
+func _build_roostertail_plume() -> void:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+
+	# 5 longitudinal arch stations aft of twin outboards (z = 0..4.0m, scaled cleanly for 7.6m RHIB)
+	var stations: Array[Vector4] = [
+		# Vector4(z, y_bot, y_top, half_w)
+		Vector4(0.00, -0.06, 0.24, 0.36),
+		Vector4(0.95, -0.02, 0.64, 0.52),
+		Vector4(1.95,  0.00, 0.72, 0.68),
+		Vector4(2.95, -0.05, 0.44, 0.84),
+		Vector4(4.00, -0.10, 0.06, 0.98),
+	]
+	var inv_last := 1.0 / float(stations.size() - 1)
+	for i in range(stations.size() - 1):
+		var a := stations[i]
+		var b := stations[i + 1]
+		var va := float(i) * inv_last
+		var vb := float(i + 1) * inv_last
+
+		# Ribbon 1: Arched horizontal spray canopy
+		var ya_c := a.z * 0.62
+		var yb_c := b.z * 0.62
+		_st_uv_quad(
+			st,
+			Vector3(-a.w, ya_c, a.x), Vector2(0.0, va),
+			Vector3( a.w, ya_c, a.x), Vector2(1.0, va),
+			Vector3( b.w, yb_c, b.x), Vector2(1.0, vb),
+			Vector3(-b.w, yb_c, b.x), Vector2(0.0, vb)
+		)
+		# Ribbon 2: Crossed starboard-rising spray crest sheet
+		_st_uv_quad(
+			st,
+			Vector3(-a.w * 0.24, a.y, a.x), Vector2(0.08, va),
+			Vector3( a.w * 0.42, a.z, a.x), Vector2(0.92, va),
+			Vector3( b.w * 0.42, b.z, b.x), Vector2(0.92, vb),
+			Vector3(-b.w * 0.24, b.y, b.x), Vector2(0.08, vb)
+		)
+		# Ribbon 3: Crossed port-rising spray crest sheet
+		_st_uv_quad(
+			st,
+			Vector3( a.w * 0.24, a.y, a.x), Vector2(0.08, va),
+			Vector3(-a.w * 0.42, a.z, a.x), Vector2(0.92, va),
+			Vector3(-b.w * 0.42, b.z, b.x), Vector2(0.92, vb),
+			Vector3( b.w * 0.24, b.y, b.x), Vector2(0.08, vb)
+		)
+
+	_roostertail_mesh = st.commit()
+	_roostertail_shader = Shader.new()
+	_roostertail_shader.code = """
+shader_type spatial;
+render_mode unshaded, cull_disabled, depth_draw_never, blend_mix;
+
+uniform float u_intensity = 0.0;
+uniform float u_scroll = 0.0;
+
+float hash21(vec2 p) {
+	p = fract(p * vec2(123.34, 456.21));
+	p += dot(p, p + 45.32);
+	return fract(p.x * p.y);
+}
+
+float vnoise(vec2 p) {
+	vec2 i = floor(p);
+	vec2 f = fract(p);
+	f = f * f * (3.0 - 2.0 * f);
+	float a = hash21(i);
+	float b = hash21(i + vec2(1.0, 0.0));
+	float c = hash21(i + vec2(0.0, 1.0));
+	float d = hash21(i + vec2(1.0, 1.0));
+	return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+}
+
+void fragment() {
+	float u = UV.x;
+	float v = UV.y;
+	float edge = abs(u - 0.5) * 2.0;
+
+	vec2 p1 = vec2(u * 6.5, v * 4.5 - u_scroll * 4.4);
+	vec2 p2 = vec2(u * 13.0 + 2.3, v * 8.5 - u_scroll * 6.6);
+	float spray = vnoise(p1) * 0.58 + vnoise(p2) * 0.42;
+
+	float head_fade = smoothstep(0.0, 0.10, v);
+	float tail_fade = 1.0 - smoothstep(0.32, 1.0, v);
+	float side_fade = 1.0 - smoothstep(0.38, 0.98, edge);
+	float droplets = smoothstep(0.22 + v * 0.24, 0.78, spray + 0.18 * (1.0 - v));
+
+	vec3 aqua = vec3(0.74, 0.93, 0.98);
+	vec3 white = vec3(0.98, 0.99, 1.0);
+	ALBEDO = mix(aqua, white, clamp(droplets * 0.85 + (1.0 - v) * 0.30, 0.0, 1.0));
+	ALPHA = clamp(droplets * head_fade * tail_fade * side_fade * u_intensity * 0.86, 0.0, 0.86);
+}
+"""
+	_roostertail_mat = ShaderMaterial.new()
+	_roostertail_mat.shader = _roostertail_shader
+	_roostertail_mat.render_priority = 2
+	_roostertail_mat.set_shader_parameter(PARAM_RT_INTENSITY, 0.0)
+	_roostertail_mat.set_shader_parameter(PARAM_RT_SCROLL, 0.0)
+
+	_roostertail_mi = MeshInstance3D.new()
+	_roostertail_mi.name = "RHIBRoostertailPlume"
+	_roostertail_mi.mesh = _roostertail_mesh
+	_roostertail_mi.material_override = _roostertail_mat
+	_roostertail_mi.position = Vector3(0.0, 0.06, 3.98)
+	_roostertail_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_roostertail_mi.visibility_range_end = 240.0
+	_roostertail_mi.visible = false
+	_hull_root.add_child(_roostertail_mi)
+
+
+func _build_bow_slam_spray() -> void:
+	var gp := GPUParticles3D.new()
+	gp.name = "RHIBBowSlamSpray"
+	gp.position = Vector3(0.0, 0.36, -2.55)
+	gp.amount = 30  # Strictly <= 32 particles total (Metal iOS 60 FPS safe!)
+	gp.lifetime = 0.62
+	gp.emitting = false
+	gp.visible = false
+	gp.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	gp.visibility_aabb = AABB(Vector3(-4.5, -2.0, -4.5), Vector3(9.0, 6.0, 9.0))
+
+	var pmat := ParticleProcessMaterial.new()
+	pmat.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
+	pmat.emission_box_extents = Vector3(0.95, 0.10, 0.45)
+	pmat.direction = Vector3(0.0, 0.72, 0.48).normalized()
+	pmat.spread = 48.0
+	pmat.initial_velocity_min = 2.8
+	pmat.initial_velocity_max = 6.2
+	pmat.gravity = Vector3(0.0, -9.6, 0.0)
+	pmat.scale_min = 0.24
+	pmat.scale_max = 0.68
+	var ramp := Gradient.new()
+	ramp.offsets = PackedFloat32Array([0.0, 0.16, 0.70, 1.0])
+	ramp.colors = PackedColorArray([
+		Color(1.0, 1.0, 1.0, 0.0),
+		Color(1.0, 1.0, 1.0, 0.88),
+		Color(0.95, 0.99, 1.0, 0.44),
+		Color(0.92, 0.98, 1.0, 0.0),
+	])
+	var ramp_tex := GradientTexture1D.new()
+	ramp_tex.gradient = ramp
+	pmat.color_ramp = ramp_tex
+	gp.process_material = pmat
+
+	var q := QuadMesh.new()
+	q.size = Vector2(0.52, 0.52)
+	var smat := StandardMaterial3D.new()
+	smat.albedo_color = Color(0.95, 0.99, 1.0, 0.78)
+	smat.albedo_texture = WorldBuilderUtils.get_soft_particle_tex()
+	smat.vertex_color_use_as_albedo = true
+	smat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	smat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	smat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	smat.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+	q.material = smat
+	gp.draw_pass_1 = q
+	_hull_root.add_child(gp)
+	_bow_spray_particles = gp
 
 
 static func _get_or_build_hull_mesh() -> ArrayMesh:
@@ -634,39 +845,6 @@ static func _get_or_build_beacon_mesh() -> ArrayMesh:
 	return _cached_beacon_mesh
 
 
-static func _get_or_build_wake_mesh() -> ArrayMesh:
-	if _cached_wake_mesh != null:
-		return _cached_wake_mesh
-	var st := SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-
-	# Stern Kelvin V-Wake & Prop Wash (plane trailing aft from z = +3.2 to +19.2)
-	_st_uv_quad(
-		st,
-		Vector3(-4.2, 0.06,  3.2), Vector2(0.0, 0.0),
-		Vector3( 4.2, 0.06,  3.2), Vector2(1.0, 0.0),
-		Vector3( 4.2, 0.06, 19.2), Vector2(1.0, 1.0),
-		Vector3(-4.2, 0.06, 19.2), Vector2(0.0, 1.0)
-	)
-	# Flaring Port & Starboard Bow Spray Sheets (merged into the SAME 1 DC wake mesh!)
-	_st_uv_quad(
-		st,
-		Vector3(-1.32, 0.18, -2.95), Vector2(0.15, 0.10),
-		Vector3(-2.35, 0.82, -1.10), Vector2(0.85, 0.10),
-		Vector3(-2.10, 0.14, -0.60), Vector2(0.85, 0.85),
-		Vector3(-1.26, 0.12, -2.55), Vector2(0.15, 0.85)
-	)
-	_st_uv_quad(
-		st,
-		Vector3( 2.35, 0.82, -1.10), Vector2(0.15, 0.10),
-		Vector3( 1.32, 0.18, -2.95), Vector2(0.85, 0.10),
-		Vector3( 1.26, 0.12, -2.55), Vector2(0.85, 0.85),
-		Vector3( 2.10, 0.14, -0.60), Vector2(0.15, 0.85)
-	)
-	_cached_wake_mesh = st.commit()
-	return _cached_wake_mesh
-
-
 static func _st_quad(st: SurfaceTool, p0: Vector3, p1: Vector3, p2: Vector3, p3: Vector3, col: Color) -> void:
 	var n := (p2 - p0).cross(p1 - p0).normalized()
 	if n.length_squared() < 0.0001:
@@ -757,7 +935,8 @@ static func _st_tube_seg(st: SurfaceTool, p0: Vector3, p1: Vector3, radius: floa
 func _update_outboard_transforms(steer_norm: float, speed_norm: float) -> void:
 	if _outboards_mm == null or _outboards_mm.multimesh == null:
 		return
-	var eng_yaw := -steer_norm * 0.50
+	# Newton's 3rd law: +steer (Starboard) -> +rotation.y swings aft lower unit & prop to Starboard (+X), pushing stern Port -> bow turns Starboard!
+	var eng_yaw := steer_norm * 0.50
 	var eng_trim := clampf(speed_norm, 0.0, 1.0) * 0.08
 	var b := Basis.from_euler(Vector3(-eng_trim, eng_yaw, 0.0))
 	_outboards_mm.multimesh.set_instance_transform(0, Transform3D(b, Vector3(-0.42, 0.48, 3.60)))
@@ -876,9 +1055,9 @@ func can_hoist_now() -> bool:
 	var dist_to_davit := Vector2(c_loc.x - HOIST_DAVIT_LOCAL_XZ.x, c_loc.z - HOIST_DAVIT_LOCAL_XZ.y).length()
 	if dist_to_davit > HOIST_MAX_DIST:
 		return false
-	var rhib_vel := Vector3(-sin(_yaw) * _speed_mps, 0.0, -cos(_yaw) * _speed_mps)
+	var rhib_vel_xz := _hydro.world_vel_xz if _hydro != null else Vector2(-sin(_yaw) * _speed_mps, -cos(_yaw) * _speed_mps)
 	var carrier_vel := _get_carrier_world_velocity()
-	var rel_speed := Vector2(rhib_vel.x - carrier_vel.x, rhib_vel.z - carrier_vel.z).length()
+	var rel_speed := Vector2(rhib_vel_xz.x - carrier_vel.x, rhib_vel_xz.y - carrier_vel.z).length()
 	return rel_speed < HOIST_MAX_REL_SPEED
 
 
@@ -899,10 +1078,14 @@ func request_lower_from_davit() -> bool:
 	_davit_timer = 0.0
 	_speed_mps = 0.0
 	_steer_angle = 0.0
+	_active_throttle = 0.0
 	_launch_port_drift_xz = Vector2.ZERO
 	_gps_autopilot = false
 	_nav_route.clear()
 	_reset_stuck_tracker()
+	if _hydro != null:
+		_hydro.reset_motion(false)
+	_hide_deployed_fx()
 	_set_drive_mode(DriveMode.PARKED_WATER)
 	if _carrier.has_method("set_port_davit_deployed"):
 		_carrier.call("set_port_davit_deployed", true)
@@ -926,12 +1109,16 @@ func request_hoist_to_davit() -> bool:
 	_hoist_start_yaw = _yaw
 	_speed_mps = 0.0
 	_steer_angle = 0.0
+	_active_throttle = 0.0
 	_launch_port_drift_xz = Vector2.ZERO
 	_gps_autopilot = false
 	_nav_route.clear()
 	_nav_dest_idx = -1
 	_nav_dest_name = ""
 	_reset_stuck_tracker()
+	if _hydro != null:
+		_hydro.reset_motion(false)
+	_hide_deployed_fx()
 	_set_drive_mode(DriveMode.PARKED_WATER)
 	if _carrier != null and is_instance_valid(_carrier):
 		if _carrier.has_method("set_port_davit_deployed"):
@@ -973,8 +1160,16 @@ func _snap_to_carrier_stowed() -> void:
 	_yaw = _carrier.global_rotation.y
 	_pitch_rad = 0.0
 	_roll_rad = 0.0
+	_speed_mps = 0.0
+	_steer_angle = 0.0
+	_active_throttle = 0.0
 	if _hull_root != null:
 		_hull_root.rotation = Vector3.ZERO
+	if _hydro != null and (absf(_hydro.surge_mps) > 0.001 or absf(_hydro.sway_mps) > 0.001 or absf(_hydro.yaw_rate) > 0.001 or absf(_hydro.rudder_rad) > 0.001):
+		_hydro.reset_motion(false)
+		_update_outboard_transforms(0.0, 0.0)
+	if (_curved_wake != null and _curved_wake.visible) or (_roostertail_mi != null and _roostertail_mi.visible) or (_bow_spray_particles != null and (_bow_spray_particles.visible or _bow_spray_particles.emitting)):
+		_hide_deployed_fx()
 
 
 func _step_davit_animation(delta: float) -> void:
@@ -1034,9 +1229,17 @@ func _step_davit_animation(delta: float) -> void:
 			else:
 				_speed_mps = 0.0
 				_launch_port_drift_xz = Vector2.ZERO
+			if _hydro != null:
+				_hydro.reset_motion(false)
+				_hydro.surge_mps = _speed_mps
+				_hydro.world_vel_xz = Vector2(-sin(_yaw), -cos(_yaw)) * _speed_mps
 			_heave_vel = -0.8
 			_pitch_rad = 0.0
 			_roll_rad = 0.0
+			_airborne_height = 0.0
+			_was_airborne = false
+			_bow_slam_factor = 0.0
+			_slam_burst_timer = 0.0
 			# Immediately retract/hide davit hoist cables once RHIB hits water (only visible in LOWERING/HOISTING!)
 			if _carrier.has_method("set_port_davit_cables_visible"):
 				_carrier.call("set_port_davit_cables_visible", false)
@@ -1081,13 +1284,29 @@ static func _smoothstep01(t: float) -> float:
 	return c * c * (3.0 - 2.0 * c)
 
 
+func _hide_deployed_fx() -> void:
+	if _curved_wake != null and is_instance_valid(_curved_wake):
+		_curved_wake.clear_trail()
+	if _roostertail_mi != null:
+		_roostertail_mi.visible = false
+	_roostertail_intensity = 0.0
+	if _bow_spray_particles != null:
+		_bow_spray_particles.emitting = false
+		_bow_spray_particles.visible = false
+	_bow_spray_vis_timer = 0.0
+	_slam_burst_timer = 0.0
+	_airborne_height = 0.0
+	_was_airborne = false
+	_bow_slam_factor = 0.0
+
+
 func _sync_collider_and_visual_modes() -> void:
 	if _hull_collider != null:
 		_hull_collider.disabled = (not is_deployed()) or _is_controlling
-	if _wake_mi != null and not is_deployed():
-		_wake_mi.visible = false
-	if _beacon_mi != null and not is_deployed():
-		_beacon_mi.visible = false
+	if not is_deployed():
+		_hide_deployed_fx()
+		if _beacon_mi != null:
+			_beacon_mi.visible = false
 
 
 # ==============================================================================
@@ -1184,49 +1403,76 @@ func _physics_process(delta: float) -> void:
 
 
 func _step_manual_dynamics(delta: float, throttle: float, steer_in: float) -> void:
-	var target_spd := 0.0
-	if throttle > 0.02:
-		target_spd = throttle * MAX_FORWARD_MPS
-	elif throttle < -0.02:
-		target_spd = throttle * MAX_REVERSE_MPS
-	target_spd *= (1.0 - clampf(_head_sea_chop * 0.14, 0.0, 0.12))
-
-	var accel := 10.2 if absf(target_spd) > absf(_speed_mps) else 7.2
-	if not _is_controlling and absf(throttle) < 0.01:
-		accel = 4.6
-	_speed_mps = move_toward(_speed_mps, target_spd, accel * delta)
-	_steer_angle = lerpf(_steer_angle, clampf(steer_in, -1.0, 1.0), clampf(delta * 8.2, 0.0, 1.0))
-
-	var speed_norm := clampf(absf(_speed_mps) / MAX_FORWARD_MPS, 0.0, 1.0)
-	var turn_authority := 0.62 + speed_norm * 1.15
-	if absf(_speed_mps) > 0.12 or absf(throttle) > 0.08:
-		var dir_sign := -1.0 if _speed_mps < -0.25 else 1.0
-		_yaw = wrapf(_yaw - _steer_angle * turn_authority * dir_sign * delta, -PI, PI)
-
-	var fwd := Vector3(-sin(_yaw), 0.0, -cos(_yaw))
+	var dt := minf(delta, 0.05)
 	var cur_xz := Vector2(global_position.x, global_position.z)
-	var drift_step := _launch_port_drift_xz * delta
+	var fwd2 := Vector2(-sin(_yaw), -cos(_yaw))
+	var right2 := Vector2(cos(_yaw), -sin(_yaw))
+
+	var drift_step := _launch_port_drift_xz * dt
 	if _launch_port_drift_xz.length_squared() > 0.001:
-		_launch_port_drift_xz = _launch_port_drift_xz.move_toward(Vector2.ZERO, 2.8 * delta)
+		_launch_port_drift_xz = _launch_port_drift_xz.move_toward(Vector2.ZERO, 2.8 * dt)
 	else:
 		_launch_port_drift_xz = Vector2.ZERO
-	var next_xz := Vector2(cur_xz.x + fwd.x * _speed_mps * delta + drift_step.x, cur_xz.y + fwd.z * _speed_mps * delta + drift_step.y)
-	var safe_xz := _resolve_obstacle_avoidance(cur_xz, next_xz)
-	global_position.x = safe_xz.x
-	global_position.z = safe_xz.y
+
+	_active_throttle = throttle if _is_controlling else 0.0
+	if _hydro != null:
+		if not _is_controlling:
+			# PARKED_WATER: coast smoothly to rest after launch/disembark and stay anchored without wave drift!
+			var has_motion := absf(_hydro.surge_mps) > 0.04 or absf(_hydro.sway_mps) > 0.04 or absf(_hydro.yaw_rate) > 0.015 or drift_step.length_squared() > 0.00001
+			if not has_motion:
+				_hydro.reset_motion(false)
+				_speed_mps = 0.0
+				_steer_angle = 0.0
+				return
+			_hydro.step(dt, 0.0, 0.0, fwd2, right2, Vector4.ZERO, _bow_slam_factor, 1.0)
+			_hydro.damp_lateral_and_yaw(dt, 4.5)
+			_hydro.surge_mps = move_toward(_hydro.surge_mps, 0.0, 4.2 * dt)
+			_hydro.world_vel_xz = fwd2 * _hydro.surge_mps + right2 * _hydro.sway_mps
+		else:
+			var raw_orb_slope: Vector4 = _ocean_physics.sample_wave_orbital_and_slope(cur_xz.x, cur_xz.y) if _has_ocean_orb_slope else Vector4.ZERO
+			var calm_factor: float = float(_ocean_physics.get_ocean_calm_factor(cur_xz.x, cur_xz.y)) if _has_ocean_calm else 1.0
+			# Keep hover/hoist alignment rock-steady at rest while giving full wave orbital/slope feel underway
+			var wave_interact := smoothstep(0.30, 2.2, absf(_hydro.surge_mps) + absf(throttle) * 2.0)
+			_hydro.step(dt, throttle, steer_in, fwd2, right2, raw_orb_slope * wave_interact, _bow_slam_factor, calm_factor)
+			if absf(throttle) < 0.02 and absf(_hydro.surge_mps) < 0.65 and absf(steer_in) < 0.02:
+				_hydro.damp_lateral_and_yaw(dt, 4.2)
+				_hydro.surge_mps = move_toward(_hydro.surge_mps, 0.0, 2.0 * dt)
+				_hydro.world_vel_xz = fwd2 * _hydro.surge_mps + right2 * _hydro.sway_mps
+
+		_yaw = wrapf(_yaw + _hydro.yaw_rate * dt, -PI, PI)
+		_speed_mps = _hydro.surge_mps
+		_steer_angle = _hydro.get_rudder_norm()
+		var next_xz := Vector2(cur_xz.x + _hydro.world_vel_xz.x * dt + drift_step.x, cur_xz.y + _hydro.world_vel_xz.y * dt + drift_step.y)
+		var safe_xz := _resolve_obstacle_avoidance(cur_xz, next_xz)
+		global_position.x = safe_xz.x
+		global_position.z = safe_xz.y
+	else:
+		var next_xz := Vector2(cur_xz.x + fwd2.x * _speed_mps * dt + drift_step.x, cur_xz.y + fwd2.y * _speed_mps * dt + drift_step.y)
+		var safe_xz := _resolve_obstacle_avoidance(cur_xz, next_xz)
+		global_position.x = safe_xz.x
+		global_position.z = safe_xz.y
 
 
 func _step_gps_autopilot(delta: float) -> void:
 	if _nav_route.is_empty():
 		_gps_autopilot = false
 		return
-	var arrived := _advance_marine_route(delta, 14.5, 11.5, Vector2.ZERO, 14.5)
+	var arrived := _advance_marine_route(delta, 15.0, 11.5, Vector2.ZERO, 15.0)
 	if arrived:
 		_gps_autopilot = false
 		_nav_route.clear()
 		_reset_stuck_tracker()
-		_speed_mps = move_toward(_speed_mps, 0.0, 9.5 * delta)
+		_active_throttle = 0.0
+		_speed_mps = move_toward(_speed_mps, 0.0, 9.5 * minf(delta, 0.05))
 		_steer_angle = 0.0
+		if _hydro != null:
+			_hydro.damp_lateral_and_yaw(minf(delta, 0.05), 6.0)
+			_hydro.surge_mps = _speed_mps
+			_hydro.rudder_rad = 0.0
+			_hydro.prop_wash_strength = 0.0
+			var f_g := Vector2(-sin(_yaw), -cos(_yaw))
+			var r_g := Vector2(cos(_yaw), -sin(_yaw))
+			_hydro.world_vel_xz = f_g * _hydro.surge_mps + r_g * _hydro.sway_mps
 		rhib_announcement.emit("[XUỒNG CSB 8002-01] Đã tới điểm định vị GPS! Giữ vị trí an toàn trên mặt biển.")
 
 
@@ -1274,6 +1520,7 @@ func _step_coxswain_carrier_station_keep(delta: float) -> void:
 	if cvel_xz.length() < 0.45:
 		_step_manual_dynamics(delta, 0.0, 0.0)
 		return
+	var dt := minf(delta, 0.05)
 	var cur := Vector2(global_position.x, global_position.z)
 	var c_loc := _carrier.to_local(Vector3(cur.x, _carrier.global_position.y, cur.y))
 	var dist_davit := Vector2(c_loc.x - HOIST_DAVIT_LOCAL_XZ.x, c_loc.z - HOIST_DAVIT_LOCAL_XZ.y).length()
@@ -1282,20 +1529,48 @@ func _step_coxswain_carrier_station_keep(delta: float) -> void:
 		return
 	var live_pickup := _get_carrier_pickup_xz()
 	var to_p := live_pickup - cur
+	var dist_p := to_p.length()
 	var desired_v := cvel_xz + to_p * 0.65
 	var max_v := minf(COXSWAIN_PURSUIT_MAX_MPS, cvel_xz.length() + 4.5)
 	if desired_v.length() > max_v:
 		desired_v = desired_v.normalized() * max_v
 	var target_yaw := _carrier.global_rotation.y if desired_v.length() < 0.6 else atan2(-desired_v.x, -desired_v.y)
 	var yaw_err := angle_difference(_yaw, target_yaw)
-	_steer_angle = clampf(-yaw_err * 1.35, -1.0, 1.0)
-	_yaw = wrapf(_yaw + clampf(yaw_err, -1.9 * delta, 1.9 * delta), -PI, PI)
-	_speed_mps = move_toward(_speed_mps, desired_v.length(), 9.5 * delta)
-	var fwd := Vector3(-sin(_yaw), 0.0, -cos(_yaw))
-	var next_p := Vector2(cur.x + fwd.x * _speed_mps * delta, cur.y + fwd.z * _speed_mps * delta)
-	var safe_p := _resolve_obstacle_avoidance(cur, next_p)
-	global_position.x = safe_p.x
-	global_position.z = safe_p.y
+	var desired_spd := desired_v.length()
+
+	var fwd2 := Vector2(-sin(_yaw), -cos(_yaw))
+	var right2 := Vector2(cos(_yaw), -sin(_yaw))
+	if _hydro != null:
+		var sk_steer := _hydro.compute_pd_rudder(yaw_err, 1.65, 0.82)
+		var spd_ratio := desired_spd / maxf(_hydro.max_fwd_mps, 1.0)
+		var spd_err := desired_spd - _hydro.surge_mps
+		var sk_throttle := clampf(spd_ratio * spd_ratio + spd_err * 0.22, -0.50, 1.0)
+		_active_throttle = sk_throttle
+		var wave_orb_slope: Vector4 = _ocean_physics.sample_wave_orbital_and_slope(cur.x, cur.y) if _has_ocean_orb_slope else Vector4.ZERO
+		var calm_factor: float = float(_ocean_physics.get_ocean_calm_factor(cur.x, cur.y)) if _has_ocean_calm else 1.0
+		_hydro.step(dt, sk_throttle, sk_steer, fwd2, right2, wave_orb_slope * 0.5, _bow_slam_factor, calm_factor)
+		# Smooth lateral & yaw damping alongside port davit so can_hoist_now() stays rock-solid!
+		if dist_p < 14.0:
+			var damp_rate := lerpf(4.8, 1.5, clampf(dist_p / 14.0, 0.0, 1.0))
+			var hdg_aligned := 1.0 - smoothstep(0.15, 0.55, absf(yaw_err))
+			_hydro.sway_mps *= exp(-damp_rate * dt)
+			_hydro.damp_lateral_and_yaw(dt, damp_rate * hdg_aligned)
+			_hydro.world_vel_xz = fwd2 * _hydro.surge_mps + right2 * _hydro.sway_mps
+		_yaw = wrapf(_yaw + _hydro.yaw_rate * dt, -PI, PI)
+		_speed_mps = _hydro.surge_mps
+		_steer_angle = _hydro.get_rudder_norm()
+		var next_p := cur + _hydro.world_vel_xz * dt
+		var safe_p := _resolve_obstacle_avoidance(cur, next_p)
+		global_position.x = safe_p.x
+		global_position.z = safe_p.y
+	else:
+		_steer_angle = clampf(-yaw_err * 1.35, -1.0, 1.0)
+		_yaw = wrapf(_yaw + clampf(yaw_err, -1.9 * dt, 1.9 * dt), -PI, PI)
+		_speed_mps = move_toward(_speed_mps, desired_spd, 9.5 * dt)
+		var next_p := cur + fwd2 * _speed_mps * dt
+		var safe_p := _resolve_obstacle_avoidance(cur, next_p)
+		global_position.x = safe_p.x
+		global_position.z = safe_p.y
 
 
 func _step_coxswain_navigation(delta: float) -> void:
@@ -1382,32 +1657,52 @@ func _advance_marine_route(
 	carrier_vel_xz: Vector2 = Vector2.ZERO,
 	max_chase_mps: float = 0.0
 ) -> bool:
+	var dt := minf(delta, 0.05)
 	var cur := Vector2(global_position.x, global_position.z)
+	var fwd2 := Vector2(-sin(_yaw), -cos(_yaw))
+	var right2 := Vector2(cos(_yaw), -sin(_yaw))
 
 	# Unstick maneuver if boat progresses < 1.0m over 3.5s (reverses out & replans!)
 	if _stuck_reverse_timer > 0.0:
-		_stuck_reverse_timer -= delta
-		_steer_angle = lerpf(_steer_angle, _stuck_reverse_steer, clampf(delta * 6.0, 0.0, 1.0))
-		_speed_mps = move_toward(_speed_mps, -3.6, 8.5 * delta)
-		_yaw = wrapf(_yaw + _steer_angle * 1.15 * delta, -PI, PI)
-		var rev_fwd := Vector3(-sin(_yaw), 0.0, -cos(_yaw))
-		var rev_next := Vector2(cur.x + rev_fwd.x * _speed_mps * delta, cur.y + rev_fwd.z * _speed_mps * delta)
-		var rev_safe := _resolve_obstacle_avoidance(cur, rev_next)
-		global_position.x = rev_safe.x
-		global_position.z = rev_safe.y
-		if _stuck_reverse_timer <= 0.0:
-			_stuck_timer = 0.0
-			_stuck_ref_xz = rev_safe
-			_carrier_bypass_end_z = 0.0
-			var replan_goal := _get_carrier_pickup_xz() if (_nav_dest_idx == 0 and _carrier != null and is_instance_valid(_carrier)) else _nav_target_xz
-			_plan_shallow_route(replan_goal)
+		_stuck_reverse_timer -= dt
+		_active_throttle = -0.72
+		if _hydro != null:
+			_hydro.step(dt, -0.72, _stuck_reverse_steer, fwd2, right2, Vector4.ZERO, 0.0, 1.0)
+			_yaw = wrapf(_yaw + _hydro.yaw_rate * dt, -PI, PI)
+			_speed_mps = _hydro.surge_mps
+			_steer_angle = _hydro.get_rudder_norm()
+			var rev_next := cur + _hydro.world_vel_xz * dt
+			var rev_safe := _resolve_obstacle_avoidance(cur, rev_next)
+			global_position.x = rev_safe.x
+			global_position.z = rev_safe.y
+			if _stuck_reverse_timer <= 0.0:
+				_hydro.damp_lateral_and_yaw(dt, 6.0)
+				_stuck_timer = 0.0
+				_stuck_ref_xz = rev_safe
+				_carrier_bypass_end_z = 0.0
+				var replan_goal := _get_carrier_pickup_xz() if (_nav_dest_idx == 0 and _carrier != null and is_instance_valid(_carrier)) else _nav_target_xz
+				_plan_shallow_route(replan_goal)
+		else:
+			_steer_angle = lerpf(_steer_angle, _stuck_reverse_steer, clampf(dt * 6.0, 0.0, 1.0))
+			_speed_mps = move_toward(_speed_mps, -3.6, 8.5 * dt)
+			_yaw = wrapf(_yaw + _steer_angle * 1.15 * dt, -PI, PI)
+			var rev_next := cur + fwd2 * _speed_mps * dt
+			var rev_safe := _resolve_obstacle_avoidance(cur, rev_next)
+			global_position.x = rev_safe.x
+			global_position.z = rev_safe.y
+			if _stuck_reverse_timer <= 0.0:
+				_stuck_timer = 0.0
+				_stuck_ref_xz = rev_safe
+				_carrier_bypass_end_z = 0.0
+				var replan_goal := _get_carrier_pickup_xz() if (_nav_dest_idx == 0 and _carrier != null and is_instance_valid(_carrier)) else _nav_target_xz
+				_plan_shallow_route(replan_goal)
 		return false
 
 	if cur.distance_to(_stuck_ref_xz) >= 1.0:
 		_stuck_ref_xz = cur
 		_stuck_timer = 0.0
 	else:
-		_stuck_timer += delta
+		_stuck_timer += dt
 		if _stuck_timer >= 3.5:
 			_stuck_timer = 0.0
 			_stuck_ref_xz = cur
@@ -1450,18 +1745,42 @@ func _advance_marine_route(
 		desired_spd = clampf(dist * 0.34, 2.8, spd_cap) if (is_last and dist < 44.0) else spd_cap
 
 	var yaw_err := angle_difference(_yaw, desired_yaw)
-	_steer_angle = clampf(-yaw_err * 1.45, -1.0, 1.0)
-	_yaw = wrapf(_yaw + clampf(yaw_err, -1.95 * delta, 1.95 * delta), -PI, PI)
-
 	if absf(yaw_err) > 0.78:
-		desired_spd *= 0.52 if use_carrier_ff else 0.45
-	_speed_mps = move_toward(_speed_mps, desired_spd, (10.5 if use_carrier_ff else 8.6) * delta)
+		desired_spd *= 0.55 if use_carrier_ff else 0.48
 
-	var fwd := Vector3(-sin(_yaw), 0.0, -cos(_yaw))
-	var next_p := Vector2(cur.x + fwd.x * _speed_mps * delta, cur.y + fwd.z * _speed_mps * delta)
-	var safe_p := _resolve_obstacle_avoidance(cur, next_p)
-	global_position.x = safe_p.x
-	global_position.z = safe_p.y
+	if _hydro != null:
+		var ap_steer := _hydro.compute_pd_rudder(yaw_err, 1.65, 0.78)
+		var spd_ratio := desired_spd / maxf(_hydro.max_fwd_mps, 1.0)
+		var spd_err := desired_spd - _hydro.surge_mps
+		var ap_throttle := clampf(spd_ratio * spd_ratio + spd_err * 0.22, -0.55, 1.0)
+		if absf(yaw_err) > 0.65 and desired_spd > 1.5:
+			ap_throttle = maxf(ap_throttle, 0.28)
+		_active_throttle = ap_throttle
+		var wave_orb_slope: Vector4 = _ocean_physics.sample_wave_orbital_and_slope(cur.x, cur.y) if _has_ocean_orb_slope else Vector4.ZERO
+		var calm_factor: float = float(_ocean_physics.get_ocean_calm_factor(cur.x, cur.y)) if _has_ocean_calm else 1.0
+		_hydro.step(dt, ap_throttle, ap_steer, fwd2, right2, wave_orb_slope, _bow_slam_factor, calm_factor)
+		# Smoothly damp sway_mps (always) & yaw_rate (once aligned) during final port-side hoist approach so can_hoist_now() stays 100% reliable!
+		if _nav_dest_idx == 0 and is_last and dist < 24.0:
+			var align_t := 1.0 - smoothstep(6.0, 24.0, dist)
+			var hdg_aligned := 1.0 - smoothstep(0.15, 0.55, absf(yaw_err))
+			_hydro.sway_mps *= exp(-4.8 * align_t * dt)
+			_hydro.damp_lateral_and_yaw(dt, 4.8 * align_t * hdg_aligned)
+			_hydro.world_vel_xz = fwd2 * _hydro.surge_mps + right2 * _hydro.sway_mps
+		_yaw = wrapf(_yaw + _hydro.yaw_rate * dt, -PI, PI)
+		_speed_mps = _hydro.surge_mps
+		_steer_angle = _hydro.get_rudder_norm()
+		var next_p := cur + _hydro.world_vel_xz * dt
+		var safe_p := _resolve_obstacle_avoidance(cur, next_p)
+		global_position.x = safe_p.x
+		global_position.z = safe_p.y
+	else:
+		_steer_angle = clampf(-yaw_err * 1.45, -1.0, 1.0)
+		_yaw = wrapf(_yaw + clampf(yaw_err, -1.95 * dt, 1.95 * dt), -PI, PI)
+		_speed_mps = move_toward(_speed_mps, desired_spd, (10.5 if use_carrier_ff else 8.6) * dt)
+		var next_p := cur + fwd2 * _speed_mps * dt
+		var safe_p := _resolve_obstacle_avoidance(cur, next_p)
+		global_position.x = safe_p.x
+		global_position.z = safe_p.y
 	return false
 
 
@@ -1470,6 +1789,7 @@ func _finish_coxswain_arrival() -> void:
 	_reset_stuck_tracker()
 	_carrier_bypass_end_z = 0.0
 	_steer_angle = 0.0
+	_active_throttle = 0.0
 	_nav_route.clear()
 	_nav_wp_idx = 0
 	if _nav_dest_idx == 0 and _carrier != null and is_instance_valid(_carrier):
@@ -1477,8 +1797,14 @@ func _finish_coxswain_arrival() -> void:
 		var cvel := _get_carrier_world_velocity()
 		var c_fwd2 := Vector2(-sin(_yaw), -cos(_yaw))
 		_speed_mps = clampf(Vector2(cvel.x, cvel.z).dot(c_fwd2), 0.0, MAX_FORWARD_MPS)
+		if _hydro != null:
+			_hydro.reset_motion(false)
+			_hydro.surge_mps = _speed_mps
+			_hydro.world_vel_xz = c_fwd2 * _speed_mps
 	else:
 		_speed_mps = 0.0
+		if _hydro != null:
+			_hydro.reset_motion(false)
 	if _game_state != null and bool(_game_state.gps_active):
 		var gpos: Vector3 = _game_state.gps_target
 		if Vector2(gpos.x, gpos.z).distance_to(Vector2(global_position.x, global_position.z)) < 24.0:
@@ -1576,6 +1902,13 @@ func _resolve_obstacle_avoidance(prev_xz: Vector2, next_xz: Vector2) -> Vector2:
 	if collided or p.distance_squared_to(next_xz) > 0.002:
 		var move_len := p.distance_to(prev_xz)
 		_speed_mps *= 0.65 if move_len < 0.01 else 0.92
+		if _hydro != null:
+			_hydro.sway_mps *= 0.45
+			_hydro.yaw_rate *= 0.55
+			_hydro.surge_mps = _speed_mps
+			var f_c := Vector2(-sin(_yaw), -cos(_yaw))
+			var r_c := Vector2(cos(_yaw), -sin(_yaw))
+			_hydro.world_vel_xz = f_c * _hydro.surge_mps + r_c * _hydro.sway_mps
 	return p
 
 
@@ -1609,54 +1942,118 @@ func _sync_buoyancy_and_wake(delta: float) -> void:
 	var b4 := Vector4.ZERO
 	if _ocean_physics != null:
 		b4 = _ocean_physics.sample_vessel_buoyancy_4pt(Vector2(wx, wz), fwd2, right2, 3.4, 1.25)
+	var calm_factor: float = float(_ocean_physics.get_ocean_calm_factor(wx, wz)) if _has_ocean_calm else 1.0
 	var target_wy: float = b4.x
 	var wave_pitch: float = clampf(b4.y * 0.90, -0.32, 0.34)
 	var wave_roll: float = clampf(b4.z * 0.86, -0.32, 0.32)
 	var bow_wave_y: float = b4.w
 
+	var wave_h: float = float(_game_state.wave_height) if _game_state != null else 0.62
 	var speed_norm := clampf(absf(_speed_mps) / MAX_FORWARD_MPS, 0.0, 1.0)
 	var fwd_norm := clampf(_speed_mps / MAX_FORWARD_MPS, -0.3, 1.0)
 	var crest_diff := maxf(0.0, bow_wave_y - target_wy)
 	_head_sea_chop = lerpf(_head_sea_chop, crest_diff * maxf(fwd_norm, 0.0), clampf(dt * 4.5, 0.0, 1.0))
 
-	var plane_lift := speed_norm * speed_norm * 0.24 + crest_diff * speed_norm * 0.18
+	# Authentic 7.6m RHIB wave crest hop (airborne skip off steep open-sea crests at > 7 m/s!)
+	var crest_hop := 0.0
+	if _speed_mps > 7.0 and calm_factor > 0.45 and wave_h > 0.50 and crest_diff > 0.14:
+		var spd_excess := clampf((_speed_mps - 6.5) / (MAX_FORWARD_MPS - 6.5), 0.0, 1.15)
+		var swell_scale := clampf((wave_h - 0.42) * 0.92, 0.15, 1.75)
+		crest_hop = clampf(crest_diff * spd_excess * calm_factor * swell_scale * 1.45, 0.0, 1.05)
+		if crest_hop > 0.12 and global_position.y < target_wy + 0.55:
+			_heave_vel += crest_hop * 7.8 * dt
+
+	var plane_lift := speed_norm * speed_norm * 0.24 + crest_diff * speed_norm * 0.18 + crest_hop * 0.38
 	var target_y := target_wy + plane_lift
+	var water_clearance := global_position.y - target_y
 
-	var heave_k := 26.0 + speed_norm * 14.0
-	var heave_c := 7.8 + speed_norm * 2.2
-	_heave_vel += ((target_y - global_position.y) * heave_k - _heave_vel * heave_c) * dt
-	global_position.y += _heave_vel * dt
+	if water_clearance > 0.18:
+		# Airborne crest-hop ballistic gravity phase
+		_heave_vel -= 9.8 * dt
+		_heave_vel *= (1.0 - minf(0.65 * dt, 0.1))
+		_airborne_height = maxf(_airborne_height, water_clearance)
+		_was_airborne = true
+	else:
+		# Water contact: 2nd-order cushioned spring-damper heave + bow slam splashdown detection
+		var heave_k := 26.0 + speed_norm * 14.0
+		var heave_c := 7.8 + speed_norm * 2.2
+		_heave_vel += ((target_y - global_position.y) * heave_k - _heave_vel * heave_c) * dt
+		if _was_airborne or (_heave_vel < -1.25 and _speed_mps > 5.5 and crest_diff > 0.12):
+			var splash_impact := clampf(_airborne_height * 1.65 + maxf(0.0, -_heave_vel) * 0.32, 0.0, 1.65)
+			if splash_impact > 0.28:
+				_slam_burst_timer = maxf(_slam_burst_timer, clampf(0.28 + splash_impact * 0.38, 0.28, 0.75))
+				_bow_slam_factor = maxf(_bow_slam_factor, clampf(splash_impact * 0.95, 0.0, 1.5))
+			_was_airborne = false
+			_airborne_height = 0.0
 
-	var planing_pitch := fwd_norm * (0.105 + speed_norm * 0.050)
-	var turn_bank := -_steer_angle * fwd_norm * 0.24
-	var target_pitch := clampf(wave_pitch + planing_pitch, -0.32, 0.38)
-	var target_roll := clampf(wave_roll + turn_bank, -0.36, 0.36)
+	global_position.y = clampf(global_position.y + _heave_vel * dt, target_wy - 0.85, target_wy + 2.40)
+
+	# Decay bow slam burst & continuous head-sea slam factor
+	if _slam_burst_timer > 0.0:
+		_slam_burst_timer = maxf(0.0, _slam_burst_timer - dt)
+	var raw_slam := clampf(crest_diff * maxf(fwd_norm, 0.0) * 1.15, 0.0, 1.4)
+	_bow_slam_factor = lerpf(_bow_slam_factor, raw_slam, clampf(dt * 3.8, 0.0, 1.0))
+
+	# Planing trim + deep inward bank (14-22 deg from ShipHydrodynamics3DOF, roll clamped +-0.42 rad!)
+	var planing_pitch := fwd_norm * (0.110 + speed_norm * 0.055) + crest_hop * 0.16 + clampf(_airborne_height * 0.12, 0.0, 0.16)
+	var turn_bank: float = _hydro.target_turn_heel_rad if _hydro != null else (-_steer_angle * fwd_norm * 0.24)
+	var target_pitch := clampf(wave_pitch + planing_pitch, -0.34, 0.44)
+	var target_roll := clampf(wave_roll + turn_bank, -0.42, 0.42)
 
 	var ang_k := 24.0 + speed_norm * 10.0
 	var ang_c := 7.0 + speed_norm * 1.8
 	_pitch_vel += ((target_pitch - _pitch_rad) * ang_k - _pitch_vel * ang_c) * dt
 	_roll_vel += ((target_roll - _roll_rad) * ang_k - _roll_vel * ang_c) * dt
-	_pitch_rad = clampf(_pitch_rad + _pitch_vel * dt, -0.38, 0.42)
-	_roll_rad = clampf(_roll_rad + _roll_vel * dt, -0.40, 0.40)
+	_pitch_rad = clampf(_pitch_rad + _pitch_vel * dt, -0.40, 0.46)
+	_roll_rad = clampf(_roll_rad + _roll_vel * dt, -0.42, 0.42)
 
 	rotation.y = _yaw
 	if _hull_root != null:
 		_hull_root.rotation.x = _pitch_rad
 		_hull_root.rotation.z = _roll_rad
 
-	# Feed live Kelvin V-wake ocean shader telemetry when RHIB is actively operated!
-	if _game_state != null and (_is_controlling or _drive_mode == DriveMode.COXSWAIN_DRIVING):
-		_game_state.aux_pos = Vector2(wx, wz)
-		_game_state.aux_dir = fwd2.normalized()
-		_game_state.aux_speed = absf(_speed_mps)
+	# Persistent World-Space Curved Wake Trail (1 DC moving in water, 0 DC stowed/idle, zero GameState.aux_* overwrite!)
+	var prop_wash_pwr := maxf(_hydro.prop_wash_strength if _hydro != null else 0.0, absf(_active_throttle))
+	if _curved_wake != null and is_instance_valid(_curved_wake):
+		if not is_deployed():
+			if _curved_wake.visible:
+				_curved_wake.clear_trail()
+		else:
+			var stern_world_xz := Vector2(wx - fwd2.x * 3.7, wz - fwd2.y * 3.7)
+			var drift_rad: float = _hydro.drift_angle_rad if _hydro != null else 0.0
+			_curved_wake.update_trail(dt, stern_world_xz, fwd2, right2, _speed_mps, drift_rad, prop_wash_pwr, true)
+
+	# Bow Slam & High-Speed Chine Spray GPUParticles3D (<= 32 particles, 0 DC unless DEPLOYED_WATER & slamming/fast!)
+	if _bow_spray_particles != null:
+		if not is_deployed():
+			_bow_spray_particles.emitting = false
+			_bow_spray_particles.visible = false
+			_bow_spray_vis_timer = 0.0
+		else:
+			var landing_slap := maxf(0.0, -_heave_vel) * 0.28 * speed_norm
+			var spray_intensity := clampf(speed_norm * (0.32 + wave_h * 0.65) + landing_slap + _bow_slam_factor * 0.85, 0.0, 1.50)
+			var spray_on := (_slam_burst_timer > 0.0) or (speed_norm > 0.36 and spray_intensity > 0.26)
+			if spray_on:
+				_bow_spray_vis_timer = 0.70
+			elif _bow_spray_vis_timer > 0.0:
+				_bow_spray_vis_timer = maxf(0.0, _bow_spray_vis_timer - dt)
+			var spray_vis := spray_on or _bow_spray_vis_timer > 0.0
+			_bow_spray_particles.visible = spray_vis
+			_bow_spray_particles.emitting = spray_on
+			if spray_on:
+				var burst_boost := 0.38 if _slam_burst_timer > 0.0 else 0.0
+				_bow_spray_particles.amount_ratio = clampf(spray_intensity * 0.75 + burst_boost, 0.25, 1.0)
+				_bow_spray_particles.speed_scale = lerpf(0.90, 2.05, clampf((spray_intensity + burst_boost) / 1.55, 0.0, 1.0))
 
 
 func _update_animated_parts(delta: float) -> void:
 	var spd_ratio := clampf(absf(_speed_mps) / MAX_FORWARD_MPS, 0.0, 1.0)
-	var fwd_sign_ratio := clampf(_speed_mps / MAX_FORWARD_MPS, -0.45, 1.0)
+	var fwd_ratio := clampf(_speed_mps / MAX_FORWARD_MPS, 0.0, 1.0)
+	var rud_norm: float = _hydro.get_rudder_norm() if _hydro != null else _steer_angle
+	var prop_wash_pwr := maxf(_hydro.prop_wash_strength if _hydro != null else 0.0, absf(_active_throttle))
 
-	# 1. Twin articulated outboard motors pivot cleanly with steering
-	_update_outboard_transforms(_steer_angle, spd_ratio)
+	# 1. Twin articulated outboard motors pivot physically with steering (+rud_norm * 0.50 -> Newton's 3rd law!)
+	_update_outboard_transforms(rud_norm, spd_ratio)
 
 	# 2. Unshaded flashing patrol strobe beacon on A-frame mast (0 dynamic lights!)
 	if _beacon_mi != null:
@@ -1666,26 +2063,33 @@ func _update_animated_parts(delta: float) -> void:
 			pulse = (cyc < 0.16 or (cyc > 0.26 and cyc < 0.44))
 		_beacon_mi.visible = pulse
 
-	# 3. Lightweight stern V-wake & bow chine spray sheets (0 DC when stopped!)
-	if _wake_mi != null and _wake_mat != null:
-		var show_wake := is_deployed() and absf(_speed_mps) > 0.45
-		_wake_mi.visible = show_wake
-		if show_wake:
-			_wake_mat.albedo_color.a = clampf(spd_ratio * 0.68, 0.08, 0.68)
-			var wid_s := 0.72 + spd_ratio * 0.50
-			var len_s := 0.48 + spd_ratio * 1.05
-			_wake_mi.scale = Vector3(wid_s, 1.0, len_s)
-			_wake_mi.rotation.y = lerpf(_wake_mi.rotation.y, -_steer_angle * fwd_sign_ratio * 0.22, clampf(delta * 5.0, 0.0, 1.0))
+	# 3. Compact High-Speed Roostertail Plume behind twin outboards (0 DC unless DEPLOYED_WATER & moving!)
+	if _roostertail_mi != null and _roostertail_mat != null:
+		var target_rt := 0.0
+		if is_deployed() and _speed_mps > -0.25:
+			target_rt = clampf(fwd_ratio * 0.85 + maxf(_active_throttle, 0.0) * 0.35 + prop_wash_pwr * 0.15 - 0.12, 0.0, 1.0)
+		_roostertail_intensity = lerpf(_roostertail_intensity, target_rt, clampf(delta * 6.8, 0.0, 1.0))
+		var show_rt := is_deployed() and _roostertail_intensity > 0.04
+		_roostertail_mi.visible = show_rt
+		if show_rt:
+			_roostertail_scroll = fposmod(_roostertail_scroll + delta * (1.25 + absf(_speed_mps) * 0.28 + prop_wash_pwr * 1.4), 100.0)
+			_roostertail_mi.rotation.y = rud_norm * 0.50 * 1.05
+			var rt_w := lerpf(0.60, 1.12, _roostertail_intensity)
+			var rt_h := lerpf(0.30, 1.25, _roostertail_intensity)
+			var rt_l := lerpf(0.42, 1.35, _roostertail_intensity)
+			_roostertail_mi.scale = Vector3(rt_w, rt_h, rt_l)
+			_roostertail_mat.set_shader_parameter(PARAM_RT_INTENSITY, _roostertail_intensity)
+			_roostertail_mat.set_shader_parameter(PARAM_RT_SCROLL, _roostertail_scroll)
 
 	# 4. Animate Coxswain & Seated Commander rigs (zero alloc!)
 	var blend := clampf(delta * 10.0, 0.0, 1.0)
 	if _npc_coxswain != null and _npc_coxswain.visible and not _coxswain_rig.is_empty():
-		HumanoidRigHelper.apply_pose(_coxswain_rig, "steer_wheel", _anim_t, 1.0, blend, 0.0, _steer_angle * 0.22, -0.02, -_steer_angle * 0.58)
+		HumanoidRigHelper.apply_pose(_coxswain_rig, "steer_wheel", _anim_t, 1.0, blend, 0.0, rud_norm * 0.22, -0.02, -rud_norm * 0.58)
 	if _seated_commander != null and _seated_commander.visible and not _seated_commander_rig.is_empty():
 		if is_chauffeur_mode():
 			HumanoidRigHelper.apply_pose(_seated_commander_rig, "sit_chair", _anim_t, 1.0, blend, 0.0, sin(_anim_t * 0.42) * 0.32, 0.0, 0.0, 0.48)
 		else:
-			HumanoidRigHelper.apply_pose(_seated_commander_rig, "steer_wheel", _anim_t, 1.0, blend, 0.0, _steer_angle * 0.22, -0.02, -_steer_angle * 0.58)
+			HumanoidRigHelper.apply_pose(_seated_commander_rig, "steer_wheel", _anim_t, 1.0, blend, 0.0, rud_norm * 0.22, -0.02, -rud_norm * 0.58)
 
 
 func _update_cameras(delta: float) -> void:
@@ -2163,11 +2567,16 @@ func restore_save_state(data: Dictionary) -> void:
 	_launch_port_drift_xz = Vector2.ZERO
 	_speed_mps = 0.0
 	_steer_angle = 0.0
+	_active_throttle = 0.0
 	_heave_vel = 0.0
 	_pitch_vel = 0.0
 	_roll_vel = 0.0
 	_pitch_rad = 0.0
 	_roll_rad = 0.0
+	if _hydro != null:
+		_hydro.reset_motion(false)
+	_hide_deployed_fx()
+	_update_outboard_transforms(0.0, 0.0)
 	_reset_stuck_tracker()
 	_set_drive_mode(DriveMode.PARKED_WATER)
 	if _carrier != null and is_instance_valid(_carrier) and _carrier.has_method("set_port_davit_cables_visible"):

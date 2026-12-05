@@ -20,6 +20,9 @@ const SAIL_CENTER_Z: float = -11.50
 const SAIL_TOP_Y: float = 7.65
 const PROP_AXIS_Y: float = -1.60
 const PROP_CENTER_Z: float = 35.85
+const STERN_RUDDER_PIVOT_POS := Vector3(0.0, 0.0, 32.60)
+const STERN_PLANES_PIVOT_POS := Vector3(0.0, PROP_AXIS_Y, 32.60)
+const BOW_PLANES_PIVOT_POS := Vector3(0.0, 0.55, -26.20)
 
 # Exact dorsal mooring cleat stations (matched by both HQ-182 Main Pier 1 and HQ-183 Finger Pier 2 West!)
 const CLEAT_STATIONS: Array[Array] = [
@@ -30,6 +33,10 @@ const CLEAT_STATIONS: Array[Array] = [
 ]
 
 static var _cached_hull_mesh: ArrayMesh = null
+static var _cached_static_hull_mesh: ArrayMesh = null
+static var _cached_stern_rudder_mesh: ArrayMesh = null
+static var _cached_stern_planes_mesh: ArrayMesh = null
+static var _cached_bow_planes_mesh: ArrayMesh = null
 static var _cached_prop_mesh: ArrayMesh = null
 static var _cached_periscope_mesh: ArrayMesh = null
 static var _cached_radar_mast_mesh: ArrayMesh = null
@@ -152,7 +159,8 @@ static func _get_rope_mat() -> StandardMaterial3D:
 ## Bow points toward local -Z, waterline at local Y = 0.0, dorsal walking deck at Y = 2.72m.
 ## `static_display = true` adds solid hull+sail Layer-1 colliders and sets harbor mast height.
 ## Returns dictionary with node refs:
-##   {"root", "hull_mesh", "propeller", "periscope_mast", "radar_mast", "snorkel_mast", "deck_railings", "flag"}
+##   {"root", "hull_mesh", "propeller", "stern_rudder_pivot", "stern_planes_pivot", "bow_planes_pivot",
+##    "periscope_mast", "radar_mast", "snorkel_mast", "deck_railings", "flag"}
 static func spawn_kilo636(
 	parent: Node3D,
 	hull_number: String = "182",
@@ -167,15 +175,55 @@ static func spawn_kilo636(
 	root.set_meta("no_batch", true)
 	parent.add_child(root)
 
-	# 1. Shared cached Main Hull + Sail + 6 Bow Torpedo Doors + Bow/Stern Hydroplanes + Rudder + Hatches (1 DC!)
+	# 1. Shared cached Main Hull + Sail + 6 Bow Torpedo Doors + Fixed Stabilizers + Hatches (1 DC!)
+	# Static display vessels (HQ-183) keep neutral rudders & hydroplanes merged in 1 DC (0 extra DC!).
 	var hull_mi := MeshInstance3D.new()
 	hull_mi.name = "KiloHullMesh"
-	hull_mi.mesh = _get_or_build_hull_mesh()
+	hull_mi.mesh = _get_or_build_static_hull_mesh() if static_display else _get_or_build_hull_mesh()
 	hull_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	hull_mi.visibility_range_end = 2200.0
 	hull_mi.visibility_range_end_margin = 160.0
 	hull_mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
 	root.add_child(hull_mi)
+
+	# 1B. Articulated Cruciform Stern Rudders, Stern Hydroplanes & Bow Hydroplanes for drivable vessels
+	# (Each uses 1 cached ArrayMesh, cast_shadow = OFF, tight visibility_range_end -> 0 DC at far plaza!)
+	var stern_rudder_pivot: Node3D = null
+	var stern_planes_pivot: Node3D = null
+	var bow_planes_pivot: Node3D = null
+	if not static_display:
+		stern_rudder_pivot = Node3D.new()
+		stern_rudder_pivot.name = "SternRudderPivot"
+		stern_rudder_pivot.position = STERN_RUDDER_PIVOT_POS
+		root.add_child(stern_rudder_pivot)
+		var rud_mi := MeshInstance3D.new()
+		rud_mi.name = "SternCruciformRudderMesh"
+		rud_mi.mesh = _get_or_build_stern_rudder_mesh()
+		rud_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		rud_mi.visibility_range_end = 180.0
+		stern_rudder_pivot.add_child(rud_mi)
+
+		stern_planes_pivot = Node3D.new()
+		stern_planes_pivot.name = "SternPlanesPivot"
+		stern_planes_pivot.position = STERN_PLANES_PIVOT_POS
+		root.add_child(stern_planes_pivot)
+		var sp_mi := MeshInstance3D.new()
+		sp_mi.name = "SternHydroplanesMesh"
+		sp_mi.mesh = _get_or_build_stern_planes_mesh()
+		sp_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		sp_mi.visibility_range_end = 160.0
+		stern_planes_pivot.add_child(sp_mi)
+
+		bow_planes_pivot = Node3D.new()
+		bow_planes_pivot.name = "BowPlanesPivot"
+		bow_planes_pivot.position = BOW_PLANES_PIVOT_POS
+		root.add_child(bow_planes_pivot)
+		var bp_mi := MeshInstance3D.new()
+		bp_mi.name = "BowHydroplanesMesh"
+		bp_mi.mesh = _get_or_build_bow_planes_mesh()
+		bp_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		bp_mi.visibility_range_end = 160.0
+		bow_planes_pivot.add_child(bp_mi)
 
 	# 2. 7-Bladed Skewed Bronze Propeller Pivot at Stern Axis (1 DC!)
 	var prop_pivot := Node3D.new()
@@ -301,6 +349,9 @@ static func spawn_kilo636(
 		"root": root,
 		"hull_mesh": hull_mi,
 		"propeller": prop_pivot,
+		"stern_rudder_pivot": stern_rudder_pivot,
+		"stern_planes_pivot": stern_planes_pivot,
+		"bow_planes_pivot": bow_planes_pivot,
 		"periscope_mast": periscope_mast,
 		"radar_mast": radar_mast,
 		"snorkel_mast": snorkel_mast,
@@ -310,7 +361,7 @@ static func spawn_kilo636(
 
 
 ## Spawns a clean scaled-down Kilo 636 miniature (~1.15m) for Commander's Trophy Cabinet.
-## Zero flag, zero colliders, zero Label3D; reuses the cached Kilo hull & bronze propeller meshes!
+## Zero flag, zero colliders, zero Label3D; reuses the cached static Kilo hull & bronze propeller meshes!
 static func spawn_trophy_miniature(
 	parent: Node3D,
 	pos: Vector3,
@@ -333,7 +384,7 @@ static func spawn_trophy_miniature(
 
 	var hull_mi := MeshInstance3D.new()
 	hull_mi.name = "MiniKiloHull"
-	hull_mi.mesh = _get_or_build_hull_mesh()
+	hull_mi.mesh = _get_or_build_static_hull_mesh()
 	hull_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	model.add_child(hull_mi)
 
@@ -867,9 +918,100 @@ static func _st_curved_bar(
 static func _get_or_build_hull_mesh() -> ArrayMesh:
 	if _cached_hull_mesh != null:
 		return _cached_hull_mesh
-
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	_append_hull_base_geometry(st)
+	var m := st.commit()
+	m.surface_set_material(0, _get_hull_mat())
+	_cached_hull_mesh = m
+	return m
+
+
+static func _get_or_build_static_hull_mesh() -> ArrayMesh:
+	if _cached_static_hull_mesh != null:
+		return _cached_static_hull_mesh
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	_append_hull_base_geometry(st)
+	_append_stern_rudder_geometry(st, STERN_RUDDER_PIVOT_POS)
+	_append_stern_planes_geometry(st, STERN_PLANES_PIVOT_POS)
+	_append_bow_planes_geometry(st, BOW_PLANES_PIVOT_POS)
+	var m := st.commit()
+	m.surface_set_material(0, _get_hull_mat())
+	_cached_static_hull_mesh = m
+	return m
+
+
+static func _get_or_build_stern_rudder_mesh() -> ArrayMesh:
+	if _cached_stern_rudder_mesh != null:
+		return _cached_stern_rudder_mesh
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	_append_stern_rudder_geometry(st, Vector3.ZERO)
+	var m := st.commit()
+	m.surface_set_material(0, _get_hull_mat())
+	_cached_stern_rudder_mesh = m
+	return m
+
+
+static func _get_or_build_stern_planes_mesh() -> ArrayMesh:
+	if _cached_stern_planes_mesh != null:
+		return _cached_stern_planes_mesh
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	_append_stern_planes_geometry(st, Vector3.ZERO)
+	var m := st.commit()
+	m.surface_set_material(0, _get_hull_mat())
+	_cached_stern_planes_mesh = m
+	return m
+
+
+static func _get_or_build_bow_planes_mesh() -> ArrayMesh:
+	if _cached_bow_planes_mesh != null:
+		return _cached_bow_planes_mesh
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	_append_bow_planes_geometry(st, Vector3.ZERO)
+	var m := st.commit()
+	m.surface_set_material(0, _get_hull_mat())
+	_cached_bow_planes_mesh = m
+	return m
+
+
+static func _append_stern_rudder_geometry(st: SurfaceTool, offset: Vector3) -> void:
+	# Articulated upper & lower vertical cruciform rudder blades hinged around vertical Y stock at local (0, y, 0).
+	# Trailing edge extends aft (+Z local): positive rotation.y swings trailing edge Starboard (+X) -> Right turn!
+	var c_anechoic_hi := Color(0.132, 0.142, 0.158)
+	var c_antifoul    := Color(0.36, 0.11, 0.10)
+	# Upper rudder stock barrel & dorsal blade (clears hull spine y=0.30 and towed-array pod bottom y=3.94)
+	_st_cyl(st, offset + Vector3(0.0, 1.90, 0.0), 0.13, 0.10, 4.02, c_anechoic_hi, 8)
+	_st_fin_vert(st, offset.y + 0.34, offset.y + 3.90, offset.z - 0.06, offset.z + 2.00, offset.z - 0.06, offset.z + 1.82, 0.34, 0.20, c_anechoic_hi)
+	# Lower ventral keel rudder stock barrel & oxide-red blade (clears hull keel y=-2.72 and propeller z=35.85)
+	_st_cyl(st, offset + Vector3(0.0, -3.60, 0.0), 0.10, 0.13, 2.95, c_antifoul, 8)
+	_st_fin_vert(st, offset.y - 2.74, offset.y - 5.08, offset.z - 0.06, offset.z + 1.85, offset.z - 0.06, offset.z + 1.65, 0.32, 0.18, c_antifoul)
+
+
+static func _append_stern_planes_geometry(st: SurfaceTool, offset: Vector3) -> void:
+	# Articulated port & starboard stern horizontal diving planes hinged around horizontal X stock at local (x, 0, 0).
+	# Trailing edge extends aft (+Z local): positive rotation.x dips trailing edge down -> lifts stern -> bow pitches DOWN!
+	var c_antifoul := Color(0.36, 0.11, 0.10)
+	_st_cyl(st, offset, 0.11, 0.11, 8.84, c_antifoul, 8, Vector3(0.0, 0.0, PI * 0.5))
+	for side_sign: float in [-1.0, 1.0]:
+		_st_fin_horiz(st, side_sign, 1.38, 4.46, offset.y, offset.z - 0.06, offset.z + 1.65, offset.z - 0.06, offset.z + 1.45, 0.28, 0.15, c_antifoul)
+
+
+static func _append_bow_planes_geometry(st: SurfaceTool, offset: Vector3) -> void:
+	# Articulated port & starboard all-moving bow hydroplanes hinged around horizontal X stock at local (x, 0, 0).
+	# Negative rotation.x dips leading edge (-Z) down -> forces bow DOWN (diving), opposing stern planes!
+	var c_anechoic_hi := Color(0.132, 0.142, 0.158)
+	for side_sign: float in [-1.0, 1.0]:
+		# Cylindrical stock pin seated cleanly inside static hull hinge boss fairing (|x| = 4.30..4.86)
+		_st_cyl(st, offset + Vector3(side_sign * 4.58, 0.0, 0.0), 0.13, 0.13, 0.56, c_anechoic_hi, 8, Vector3(0.0, 0.0, PI * 0.5))
+		# Tapered airfoil diving plane clearing boss outer wall (|x| = 4.725) cleanly to |x| = 6.45m
+		_st_fin_horiz(st, side_sign, 4.74, 6.45, offset.y, offset.z - 1.02, offset.z + 1.04, offset.z - 0.40, offset.z + 0.94, 0.28, 0.13, c_anechoic_hi)
+
+
+static func _append_hull_base_geometry(st: SurfaceTool) -> void:
 
 	# Authentic Vietnam People's Navy Project 636.1 Kilo Color Palette (Matte Wave-1 PBR!)
 	var c_anechoic    := Color(0.11, 0.12, 0.135)   # Matte black-charcoal acoustic rubber tiles
@@ -1065,12 +1207,10 @@ static func _get_or_build_hull_mesh() -> ArrayMesh:
 		var nb2: Vector3 = s_bot["normal"]
 		_st_curved_bar(st, (s_top["pos"] as Vector3) + nt * 0.09, (s_bot["pos"] as Vector3) + nb2 * 0.09, (nt + nb2).normalized(), 0.14, 0.10, c_sonar_dome)
 
-	# Articulated Bow Hydroplanes (Vay lai ngang mui) at z = -26.2, y = +0.55
+	# Bow Hydroplane Fixed Hinge Boss Fairings on Hull Sides at z = -26.2, y = +0.55
+	# (Articulated airfoil blades live on BowPlanesPivot for drivable vessels, merged on static display!)
 	for side_sign: float in [-1.0, 1.0]:
-		# Hinge boss fairing on hull side
 		_st_box(st, Vector3(side_sign * 4.45, 0.55, -26.2), Vector3(0.55, 0.46, 2.35), c_anechoic_hi)
-		# Tapered airfoil diving plane extending cleanly out to |x| = 6.35m
-		_st_fin_horiz(st, side_sign, 4.42, 6.35, 0.55, -27.25, -25.15, -26.60, -25.25, 0.30, 0.13, c_anechoic_hi)
 
 	# ==========================================================================
 	# 3. SLEEK ELONGATED CONNING TOWER / SAIL (z in [-17.4, -5.6], top y = 7.65m!)
@@ -1173,23 +1313,19 @@ static func _get_or_build_hull_mesh() -> ArrayMesh:
 			_st_cyl(st, Vector3(side_sign * cx, cy + 0.12, cz + 0.18), 0.08, 0.08, 0.24, c_hatch_steel, 6)
 
 	# ==========================================================================
-	# 5. CRUCIFORM STERN: UPPER/LOWER VERTICAL RUDDERS + HORIZONTAL STABILIZERS
+	# 5. CRUCIFORM STERN: FIXED FORWARD STABILIZERS, TOWED-ARRAY POD & ENDPLATES
+	#    (Articulated rudder & stern diving flaps live on SternRudderPivot / SternPlanesPivot!)
 	# ==========================================================================
-	# Upper vertical stern fin + rudder (rising from hull spine y=0.2 up to y=+4.15!) + towed-array pod bulb
-	_st_fin_vert(st, -1.20, 4.15, 28.4, 34.4, 31.2, 34.2, 0.52, 0.24, c_anechoic_hi)
-	_st_cyl(st, Vector3(0.0, 4.18, 32.75), 0.26, 0.22, 3.30, c_anechoic, 10, Vector3(PI * 0.5, 0.0, 0.0))
-	# Lower vertical keel fin + ventral rudder (extending down to y=-5.15, oxide-red lower section)
-	_st_fin_vert(st, -2.10, -5.15, 28.8, 34.2, 31.0, 34.0, 0.48, 0.22, c_antifoul)
-	# Port & Starboard horizontal stern hydroplanes (at y = PROP_AXIS_Y = -1.60, span +-4.55m) + endplates
+	# Upper vertical fixed stabilizer fin (rising from hull spine up to y=+4.15) + towed-array pod bulb
+	_st_fin_vert(st, -1.20, 4.15, 28.4, 32.48, 31.1, 32.48, 0.52, 0.24, c_anechoic_hi)
+	_st_cyl(st, Vector3(0.0, 4.18, 32.20), 0.26, 0.22, 3.10, c_anechoic, 10, Vector3(PI * 0.5, 0.0, 0.0))
+	# Lower vertical fixed keel stabilizer fin (extending down to y=-5.15, oxide-red lower section)
+	_st_fin_vert(st, -2.10, -5.15, 28.8, 32.48, 31.0, 32.48, 0.48, 0.22, c_antifoul)
+	# Port & Starboard fixed forward horizontal stern stabilizers (at y = PROP_AXIS_Y = -1.60, span +-4.55m) + endplates
 	for side_sign: float in [-1.0, 1.0]:
-		_st_fin_horiz(st, side_sign, 1.05, 4.55, PROP_AXIS_Y, 29.0, 33.9, 30.8, 33.7, 0.42, 0.18, c_antifoul)
-		# Small vertical wingtip stabilizer endplates
-		_st_box(st, Vector3(side_sign * 4.58, PROP_AXIS_Y, 32.25), Vector3(0.12, 1.25, 2.55), c_antifoul)
-
-	var m := st.commit()
-	m.surface_set_material(0, _get_hull_mat())
-	_cached_hull_mesh = m
-	return m
+		_st_fin_horiz(st, side_sign, 1.05, 4.55, PROP_AXIS_Y, 29.0, 32.48, 30.8, 32.48, 0.42, 0.18, c_antifoul)
+		# Vertical wingtip stabilizer endplates framing fixed stabilizer & stern diving flap tip
+		_st_box(st, Vector3(side_sign * 4.58, PROP_AXIS_Y, 32.15), Vector3(0.12, 1.25, 2.75), c_antifoul)
 
 
 # ==============================================================================

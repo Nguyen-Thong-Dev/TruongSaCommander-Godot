@@ -40,6 +40,9 @@ const OFFSHORE_PATROL_RX: float = 220.0
 const OFFSHORE_PATROL_RZ: float = 130.0      # Spans z in [420.0 .. 680.0]
 
 const LUT_SAMPLES: int = 32
+const HQ561_STERN_WAKE_Z: float = 33.2        # 68.0m hull (bow -34.0, stern +34.0) -> transom wake anchor
+const HQ561_TURN_HEEL_GAIN: float = 0.135     # Displacement-hull outward centripetal heel gain
+const HQ561_MAX_TURN_HEEL_RAD: float = 0.14   # Safe outward heel clamp (+-8.0 deg)
 
 var _anim_t: float = 0.0
 var _game_state: Node = null
@@ -58,8 +61,7 @@ var _hq561_thruster_port: MeshInstance3D = null
 var _hq561_thruster_port_mat: StandardMaterial3D = null
 var _hq561_thruster_stbd: MeshInstance3D = null
 var _hq561_thruster_stbd_mat: StandardMaterial3D = null
-var _hq561_wake: MeshInstance3D = null
-var _hq561_wake_mat: StandardMaterial3D = null
+var _hq561_wake: CurvedWakeTrail = null
 
 var _hq561_phase: String = "offshore_cruise"  # "offshore_cruise", "channel_approach", "berthing_lateral", "berthed", "departing"
 var _hq561_gangway_deploy: float = 0.0
@@ -69,6 +71,17 @@ var _hq561_pos: Vector2 = Vector2(-60.0, 680.0)
 var _hq561_last_pos: Vector2 = Vector2(-60.0, 680.0)
 var _hq561_speed: float = CRUISE_PATROL_MPS
 var _hq561_urgent_timer: float = 0.0          # Preserved exact variable name for SaveManager.gd!
+
+# 2nd-order damped spring-mass-damper buoyancy & turning curvature state (zero alloc in _process!)
+var _heave_vel: float = 0.0
+var _pitch_vel: float = 0.0
+var _roll_vel: float = 0.0
+var _hq561_pitch_rad: float = 0.0
+var _hq561_roll_rad: float = 0.0
+var _hq561_prev_yaw: float = -PI * 0.5
+var _hq561_yaw_rate_smooth: float = 0.0
+var _hq561_turn_heel: float = 0.0
+var _hq561_prev_wake_pos: Vector2 = Vector2(-60.0, 680.0)
 
 # Continuous 5-phase maritime navigation state (zero runtime allocations in _process!)
 var _last_clock_h: float = -1.0
@@ -107,6 +120,28 @@ func _ready() -> void:
 	_build_hq561_supply_ship()
 	# Initial placement synchronized cleanly with live GameState.time_of_day
 	_update_hq561(0.016, true)
+
+
+func _exit_tree() -> void:
+	if _hq561_wake != null and is_instance_valid(_hq561_wake):
+		_hq561_wake.clear_trail()
+	_hq561_wake = null
+	_hq561_root = null
+	_hq561_hull = null
+	_hq561_radar = null
+	_hq561_cranes.clear()
+	_hq561_gangway = null
+	_hq561_gangway_collider = null
+	_hq561_mooring_lines = null
+	_hq561_thruster_port = null
+	_hq561_thruster_port_mat = null
+	_hq561_thruster_stbd = null
+	_hq561_thruster_stbd_mat = null
+	_sp0_lut.clear()
+	_sp1_lut.clear()
+	_game_state = null
+	_ocean_physics = null
+	_audio_mgr = null
 
 
 func _process(delta: float) -> void:
@@ -275,6 +310,7 @@ func _build_hq561_supply_ship() -> void:
 
 	_hq561_hull = Node3D.new()
 	_hq561_hull.name = "HullPivot"
+	_hq561_hull.rotation_order = EULER_ORDER_YXZ
 	_hq561_root.add_child(_hq561_hull)
 	# Solid Layer-1 hull collider fitted to 68.0m x 12.6m K122 hull
 	_add_basic_ship_collider(_hq561_hull, "HQ561HullCollider", Vector3(12.2, 8.2, 66.0), Vector3(0.0, 2.8, 0.0))
@@ -306,9 +342,12 @@ func _build_hq561_supply_ship() -> void:
 		_hq561_thruster_stbd = foam.get("stbd_mesh", null) as MeshInstance3D
 		_hq561_thruster_stbd_mat = foam.get("stbd_mat", null) as StandardMaterial3D
 
-	var wake_pair := _create_ship_wake_ribbon(_hq561_root, 10.6, 58.0, 62.0)
-	_hq561_wake = wake_pair[0] as MeshInstance3D
-	_hq561_wake_mat = wake_pair[1] as StandardMaterial3D
+	# Persistent World-Space Curved Wake Trail (1 DC active underway, 0 DC moored/culled, cast_shadow OFF)
+	_hq561_wake = CurvedWakeTrail.new()
+	_hq561_wake.name = "HQ571CurvedWake"
+	_hq561_wake.set_meta("no_batch", true)
+	_hq561_wake.configure(5.4, 14.0, 2.8, 14.0)
+	_hq561_root.add_child(_hq561_wake)
 
 
 # ==============================================================================
@@ -513,8 +552,10 @@ func _update_hq561(delta: float, immediate: bool) -> void:
 	var clock_jumped := (not immediate) and (_last_clock_h >= 0.0) and (dh > 0.25)
 	_last_clock_h = h
 
-	if immediate or clock_jumped:
+	var snap_reset := immediate or clock_jumped
+	if snap_reset:
 		_sync_to_clock_immediate(h)
+		_reset_hq561_hydro_state(true)
 
 	# Scheduled port-call windows (08:30-11:30 & 15:00-18:00; approach begins 40 in-game mins early)
 	var want_approach := (
@@ -537,9 +578,9 @@ func _update_hq561(delta: float, immediate: bool) -> void:
 
 	var lateral_port_thrust := 0.0
 	var lateral_stbd_thrust := 0.0
-	var target_buoy := 1.0
+	var target_buoy := _hq561_buoyancy_blend if snap_reset else 1.0
 
-	if not immediate:
+	if not snap_reset:
 		match _hq561_phase:
 			"offshore_cruise":
 				if want_approach:
@@ -689,6 +730,13 @@ func _update_hq561(delta: float, immediate: bool) -> void:
 
 	_hq561_last_pos = _hq561_pos
 	var is_berthed := (_hq561_phase == "berthed")
+	var is_stowing_at_berth := (_hq561_phase == "departing" and _depart_stage == 0)
+	var is_moored_locked := is_berthed or is_stowing_at_berth
+
+	# Teleport / external state-restore jump guard (zero wake stretch or spring spike)
+	if not snap_reset and _hq561_pos.distance_squared_to(_hq561_prev_wake_pos) > 2500.0:
+		snap_reset = true
+		_reset_hq561_hydro_state(true)
 
 	# Deploy/stow 4 Taut Mooring Lines & Walkable Passenger Gangway strictly when berthed!
 	if _hq561_mooring_lines != null:
@@ -697,12 +745,12 @@ func _update_hq561(delta: float, immediate: bool) -> void:
 		_hq561_gangway_collider.disabled = not (is_berthed and _hq561_gangway_deploy > 0.92)
 
 	if is_berthed:
-		_hq561_gangway_deploy = 1.0 if immediate else move_toward(_hq561_gangway_deploy, 1.0, delta * 0.72)
+		_hq561_gangway_deploy = 1.0 if snap_reset else move_toward(_hq561_gangway_deploy, 1.0, delta * 0.72)
 		if _hq561_gangway != null:
 			_hq561_gangway.visible = true
 			# Lowers smoothly from stowed (+83 deg upright) down to -14 deg walkway meeting Mainland Quay z=-32.0!
 			_hq561_gangway.rotation.z = lerpf(PI * 0.46, -0.245, _hq561_gangway_deploy)
-	elif _hq561_phase == "departing" and _depart_stage == 0:
+	elif is_stowing_at_berth:
 		_hq561_gangway_deploy = move_toward(_hq561_gangway_deploy, 0.0, delta * 0.95)
 		if _hq561_gangway != null:
 			_hq561_gangway.rotation.z = lerpf(PI * 0.46, -0.245, _hq561_gangway_deploy)
@@ -735,35 +783,87 @@ func _update_hq561(delta: float, immediate: bool) -> void:
 	_update_thruster_foam(_hq561_thruster_port, _hq561_thruster_port_mat, lateral_port_thrust)
 	_update_thruster_foam(_hq561_thruster_stbd, _hq561_thruster_stbd_mat, lateral_stbd_thrust)
 
+	# Forward sailing check (wake & centrifugal turning heel disabled during lateral thruster slide / berthed)
+	var is_forward_sailing := (
+		_hq561_phase == "offshore_cruise"
+		or _hq561_phase == "channel_approach"
+		or (_hq561_phase == "departing" and _depart_stage == 2)
+	)
+	var wake_spd := _hq561_speed if is_forward_sailing else 0.0
+	var fwd2 := Vector2(-sin(_hq561_yaw), -cos(_hq561_yaw))
+	var right2 := Vector2(cos(_hq561_yaw), -sin(_hq561_yaw))
+
 	# STRICT MOORED WAVE-LOCK (buoyancy_blend -> 0.0, zero clipping into pier!)
-	if is_berthed or (_hq561_phase == "departing" and _depart_stage == 0):
+	if is_moored_locked:
 		_hq561_buoyancy_blend = 0.0
+		_reset_hq561_hydro_state(false)
 		if _hq561_root != null:
 			_hq561_root.position = Vector3(HQ561_BERTH.x, 0.0, HQ561_BERTH.y)
 			_hq561_root.rotation = Vector3(0.0, HQ561_BERTH_YAW, 0.0)
 		if _hq561_hull != null:
 			_hq561_hull.rotation = Vector3.ZERO
 	else:
-		if immediate:
+		if snap_reset:
 			_hq561_buoyancy_blend = target_buoy
+			_hq561_prev_yaw = _hq561_yaw
+			_hq561_yaw_rate_smooth = 0.0
+			_hq561_turn_heel = 0.0
 		else:
 			_hq561_buoyancy_blend = move_toward(_hq561_buoyancy_blend, target_buoy, delta * 0.85)
-		_apply_ship_buoyancy_4pt(
-			_hq561_root,
-			_hq561_hull,
-			_hq561_pos,
-			_hq561_yaw,
+			# Live Bezier/patrol turning yaw rate -> authentic displacement-hull outward turning heel!
+			# Godot right-handed (-Z bow, +X stbd): turning right decreases yaw (yaw_rate < 0),
+			# so -fwd_speed * yaw_rate > 0 -> rotation.z > 0 (stbd up, port down = outward heel to Port).
+			var yaw_diff := angle_difference(_hq561_prev_yaw, _hq561_yaw)
+			var raw_yaw_rate := 0.0
+			if delta > 0.0001 and absf(yaw_diff) < 0.50:
+				raw_yaw_rate = clampf(yaw_diff / delta, -0.55, 0.55)
+			var yaw_alpha := 1.0 - exp(-4.0 * delta)
+			_hq561_yaw_rate_smooth = lerpf(_hq561_yaw_rate_smooth, raw_yaw_rate, yaw_alpha)
+			_hq561_prev_yaw = _hq561_yaw
+			var raw_turn_heel := clampf(
+				-wake_spd * _hq561_yaw_rate_smooth * HQ561_TURN_HEEL_GAIN,
+				-HQ561_MAX_TURN_HEEL_RAD,
+				HQ561_MAX_TURN_HEEL_RAD
+			) * _hq561_buoyancy_blend
+			_hq561_turn_heel = lerpf(_hq561_turn_heel, raw_turn_heel, 1.0 - exp(-4.5 * delta))
+
+		_apply_hq561_buoyancy_damped(
+			fwd2,
+			right2,
 			26.5,
 			5.8,
 			_hq561_buoyancy_blend,
-			1.0 if immediate else clampf(delta * 4.5, 0.0, 1.0)
+			_hq561_turn_heel,
+			delta,
+			snap_reset
 		)
 
-	# Stern prop wash wake scales naturally with forward speed (disabled during lateral thruster slide / berthed)
-	var wake_spd := 0.0
-	if _hq561_phase == "offshore_cruise" or _hq561_phase == "channel_approach" or (_hq561_phase == "departing" and _depart_stage == 2):
-		wake_spd = _hq561_speed
-	_update_wake_ribbon(_hq561_wake, _hq561_wake_mat, wake_spd, URGENT_OFFSHORE_MPS)
+	# Persistent World-Space Curved Wake Trail (1 DC underway, 0 DC moored/idle/teleported)
+	if _hq561_wake != null and is_instance_valid(_hq561_wake):
+		if snap_reset or is_moored_locked:
+			if _hq561_wake.visible:
+				_hq561_wake.clear_trail()
+		else:
+			var wake_active := is_forward_sailing and (wake_spd > 0.45)
+			if wake_active or _hq561_wake.visible:
+				var stern_world_xz := Vector2(
+					_hq561_pos.x - fwd2.x * HQ561_STERN_WAKE_Z,
+					_hq561_pos.y - fwd2.y * HQ561_STERN_WAKE_Z
+				)
+				var est_drift := clampf(-_hq561_yaw_rate_smooth * 1.15, -0.22, 0.22) if wake_active else 0.0
+				var thr_abs := clampf(wake_spd / MAX_OFFSHORE_MPS, 0.0, 1.0) if wake_active else 0.0
+				_hq561_wake.update_trail(
+					delta,
+					stern_world_xz,
+					fwd2,
+					right2,
+					wake_spd if wake_active else 0.0,
+					est_drift,
+					thr_abs,
+					wake_active
+				)
+
+	_hq561_prev_wake_pos = _hq561_pos
 
 
 static func _step_angle(from_ang: float, to_ang: float, max_step: float) -> float:
@@ -785,34 +885,62 @@ func _update_thruster_foam(mi: MeshInstance3D, mat: StandardMaterial3D, thrust: 
 
 
 # ==============================================================================
-# SHARED BUOYANCY, METAL MESH CONFIG & WAKE HELPERS (Zero Alloc in _process!)
+# 2ND-ORDER DAMPED SPRING-MASS-DAMPER BUOYANCY & METAL MESH HELPERS (Zero Alloc!)
 # ==============================================================================
-func _apply_ship_buoyancy_4pt(
-	root_node: Node3D,
-	hull_node: Node3D,
-	pos2: Vector2,
-	yaw: float,
+func _reset_hq561_hydro_state(clear_wake: bool) -> void:
+	_heave_vel = 0.0
+	_pitch_vel = 0.0
+	_roll_vel = 0.0
+	_hq561_pitch_rad = 0.0
+	_hq561_roll_rad = 0.0
+	_hq561_prev_yaw = _hq561_yaw
+	_hq561_yaw_rate_smooth = 0.0
+	_hq561_turn_heel = 0.0
+	_hq561_prev_wake_pos = _hq561_pos
+	if clear_wake and _hq561_wake != null and is_instance_valid(_hq561_wake):
+		_hq561_wake.clear_trail()
+
+
+func _apply_hq561_buoyancy_damped(
+	fwd2: Vector2,
+	right2: Vector2,
 	half_len: float,
 	half_beam: float,
 	buoy_blend: float,
-	smooth_a: float
+	turn_heel: float,
+	dt: float,
+	snap: bool
 ) -> void:
-	if root_node == null or hull_node == null:
+	if _hq561_root == null or _hq561_hull == null:
 		return
-	var fwd2 := Vector2(-sin(yaw), -cos(yaw))
-	var right2 := Vector2(cos(yaw), -sin(yaw))
 	var b4 := Vector4.ZERO
 	if _ocean_physics != null and buoy_blend > 0.0001:
-		b4 = _ocean_physics.sample_vessel_buoyancy_4pt(pos2, fwd2, right2, half_len, half_beam)
+		b4 = _ocean_physics.sample_vessel_buoyancy_4pt(_hq561_pos, fwd2, right2, half_len, half_beam)
 	var target_y := b4.x * buoy_blend
-	var target_pitch := clampf(b4.y * 0.52 * buoy_blend, -0.08, 0.08)
-	var target_roll := clampf(b4.z * 0.48 * buoy_blend, -0.09, 0.09)
+	var target_pitch := clampf(b4.y * 0.62 * buoy_blend, -0.10, 0.10)
+	var target_roll := clampf(b4.z * 0.58 * buoy_blend + turn_heel, -0.19, 0.19)
 
-	var cur_y := lerpf(root_node.position.y, target_y, smooth_a)
-	root_node.position = Vector3(pos2.x, cur_y, pos2.y)
-	root_node.rotation = Vector3(0.0, yaw, 0.0)
-	hull_node.rotation.x = lerpf(hull_node.rotation.x, target_pitch, smooth_a)
-	hull_node.rotation.z = lerpf(hull_node.rotation.z, target_roll, smooth_a)
+	if snap or dt <= 0.0:
+		_heave_vel = 0.0
+		_pitch_vel = 0.0
+		_roll_vel = 0.0
+		_hq561_pitch_rad = target_pitch
+		_hq561_roll_rad = target_roll
+		_hq561_root.position = Vector3(_hq561_pos.x, target_y, _hq561_pos.y)
+	else:
+		# 2nd-order damped spring-mass-damper tuned for ~2,000t 68m K122 transport hull
+		var sub_dt := minf(dt, 0.05)
+		var cur_y := _hq561_root.position.y
+		_heave_vel += ((target_y - cur_y) * 7.2 - _heave_vel * 4.5) * sub_dt
+		cur_y += _heave_vel * sub_dt
+		_pitch_vel += ((target_pitch - _hq561_pitch_rad) * 7.0 - _pitch_vel * 4.6) * sub_dt
+		_roll_vel += ((target_roll - _hq561_roll_rad) * 6.2 - _roll_vel * 4.1) * sub_dt
+		_hq561_pitch_rad = clampf(_hq561_pitch_rad + _pitch_vel * sub_dt, -0.14, 0.14)
+		_hq561_roll_rad = clampf(_hq561_roll_rad + _roll_vel * sub_dt, -0.21, 0.21)
+		_hq561_root.position = Vector3(_hq561_pos.x, cur_y, _hq561_pos.y)
+
+	_hq561_root.rotation = Vector3(0.0, _hq561_yaw, 0.0)
+	_hq561_hull.rotation = Vector3(_hq561_pitch_rad, 0.0, _hq561_roll_rad)
 
 
 func _apply_ship_buoyancy(
@@ -838,41 +966,6 @@ func _apply_ship_buoyancy(
 	var target_roll := clampf(wn.dot(right) * wave_tilt_gain * 1.35, -max_tilt * 1.35, max_tilt * 1.35)
 	hull_node.rotation.x = lerpf(hull_node.rotation.x, target_pitch, blend)
 	hull_node.rotation.z = lerpf(hull_node.rotation.z, target_roll, blend)
-
-
-func _create_ship_wake_ribbon(parent: Node3D, width: float, length: float, z_offset: float) -> Array:
-	var wmat := StandardMaterial3D.new()
-	wmat.albedo_color = Color(0.95, 0.98, 1.0, 0.0)
-	wmat.albedo_texture = WorldBuilderUtils.load_tex("wake_v_foam.png")
-	wmat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
-	wmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	wmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	wmat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
-	wmat.cull_mode = BaseMaterial3D.CULL_DISABLED
-
-	var pm := PlaneMesh.new()
-	pm.size = Vector2(width * 2.4, length * 1.15)
-	pm.material = wmat
-
-	var mi := MeshInstance3D.new()
-	mi.name = "SurfaceWakeRibbon"
-	mi.mesh = pm
-	mi.position = Vector3(0.0, 0.11, z_offset)
-	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	mi.visibility_range_end = 1600.0
-	mi.visible = false
-	parent.add_child(mi)
-	return [mi, wmat]
-
-
-func _update_wake_ribbon(wake_node: MeshInstance3D, wake_mat: StandardMaterial3D, speed: float, ref_speed: float) -> void:
-	if wake_node == null or wake_mat == null:
-		return
-	var ratio := clampf(speed / maxf(ref_speed, 1.0), 0.0, 1.0)
-	wake_node.visible = ratio > 0.06
-	if wake_node.visible:
-		wake_mat.albedo_color.a = ratio * 0.72
-		wake_node.scale = Vector3(0.78 + ratio * 0.42, 1.0, 0.48 + ratio * 0.85)
 
 
 func _configure_metal_meshes(root: Node, vis_end: float) -> void:

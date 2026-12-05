@@ -8,11 +8,49 @@ class_name FishingLockAndTown
 
 var occluder_boxes: Array[AABB] = []
 
+const FISHING_WAKE_MAX_DIST_SQ: float = 420.0 * 420.0
+const FISHING_BOAT_STERN_Z: float = 11.6
+const FISHING_BOAT_HALF_LEN: float = 7.0
+const FISHING_BOAT_HALF_BEAM: float = 2.4
+const FISHING_TURN_HEEL_GAIN: float = 0.065
+const FISHING_MAX_TURN_HEEL_RAD: float = 0.12
+
 var _anemometer_rotor: Node3D = null
 var _fishing_boats: Array[Dictionary] = []
 var _mooring_rig_mat: StandardMaterial3D = null
 var _school_sign_atlas_tex: ImageTexture = null
 var _storm_shelter_active: bool = false
+
+# Pre-allocated per-boat navigation, 2nd-order spring-damper hydrodynamics & curved wake state (0 alloc in _process!)
+var _boat_nodes: Array[Node3D] = []
+var _boat_rigs: Array[Node3D] = []
+var _boat_gw_cols: Array[CollisionShape3D] = []
+var _boat_wakes: Array[CurvedWakeTrail] = []
+var _boat_berths: PackedVector2Array = PackedVector2Array()
+var _boat_berth_yaws: PackedFloat32Array = PackedFloat32Array()
+var _boat_centers: PackedVector2Array = PackedVector2Array()
+var _boat_orbit_rx: PackedFloat32Array = PackedFloat32Array()
+var _boat_orbit_rz: PackedFloat32Array = PackedFloat32Array()
+var _boat_phases: PackedFloat32Array = PackedFloat32Array()
+var _boat_dep_h: PackedFloat32Array = PackedFloat32Array()
+var _boat_ret_h: PackedFloat32Array = PackedFloat32Array()
+var _boat_route_pts: Array[PackedVector2Array] = []
+var _boat_route_cum: Array[PackedFloat32Array] = []
+var _boat_route_len: PackedFloat32Array = PackedFloat32Array()
+var _boat_buoy_blend: PackedFloat32Array = PackedFloat32Array()
+var _boat_heave_y: PackedFloat32Array = PackedFloat32Array()
+var _boat_heave_vel: PackedFloat32Array = PackedFloat32Array()
+var _boat_pitch_rad: PackedFloat32Array = PackedFloat32Array()
+var _boat_pitch_vel: PackedFloat32Array = PackedFloat32Array()
+var _boat_roll_rad: PackedFloat32Array = PackedFloat32Array()
+var _boat_roll_vel: PackedFloat32Array = PackedFloat32Array()
+var _boat_prev_yaw: PackedFloat32Array = PackedFloat32Array()
+var _boat_yaw_rate: PackedFloat32Array = PackedFloat32Array()
+var _boat_turn_heel: PackedFloat32Array = PackedFloat32Array()
+var _boat_prev_pos_x: PackedFloat32Array = PackedFloat32Array()
+var _boat_prev_pos_z: PackedFloat32Array = PackedFloat32Array()
+var _boat_speed_smooth: PackedFloat32Array = PackedFloat32Array()
+var _boat_last_clock_h: float = -1.0
 
 
 func set_storm_shelter_active(active: bool) -> void:
@@ -39,10 +77,44 @@ func _ready() -> void:
 		var rig: Node = b.get("mooring_rig", null)
 		if rig != null:
 			rig.set_meta("no_batch", true)
+	for wake in _boat_wakes:
+		if wake != null:
+			wake.set_meta("no_batch", true)
 	WorldBuilderUtils.batch_static_meshes(self, 95.0)
 
 
 func _exit_tree() -> void:
+	for wake in _boat_wakes:
+		if wake != null and is_instance_valid(wake):
+			wake.clear_trail()
+	_boat_wakes.clear()
+	_boat_nodes.clear()
+	_boat_rigs.clear()
+	_boat_gw_cols.clear()
+	_boat_berths.clear()
+	_boat_berth_yaws.clear()
+	_boat_centers.clear()
+	_boat_orbit_rx.clear()
+	_boat_orbit_rz.clear()
+	_boat_phases.clear()
+	_boat_dep_h.clear()
+	_boat_ret_h.clear()
+	_boat_route_pts.clear()
+	_boat_route_cum.clear()
+	_boat_route_len.clear()
+	_boat_buoy_blend.clear()
+	_boat_heave_y.clear()
+	_boat_heave_vel.clear()
+	_boat_pitch_rad.clear()
+	_boat_pitch_vel.clear()
+	_boat_roll_rad.clear()
+	_boat_roll_vel.clear()
+	_boat_prev_yaw.clear()
+	_boat_yaw_rate.clear()
+	_boat_turn_heel.clear()
+	_boat_prev_pos_x.clear()
+	_boat_prev_pos_z.clear()
+	_boat_speed_smooth.clear()
 	_school_sign_atlas_tex = null
 	_mooring_rig_mat = null
 	_anemometer_rotor = null
@@ -481,12 +553,46 @@ func _build_fishing_fleet_4_boats() -> void:
 		},
 	]
 
-	for cfg in configs:
+	var n_boats := configs.size()
+	_boat_nodes.resize(n_boats)
+	_boat_rigs.resize(n_boats)
+	_boat_gw_cols.resize(n_boats)
+	_boat_wakes.resize(n_boats)
+	_boat_berths.resize(n_boats)
+	_boat_berth_yaws.resize(n_boats)
+	_boat_centers.resize(n_boats)
+	_boat_orbit_rx.resize(n_boats)
+	_boat_orbit_rz.resize(n_boats)
+	_boat_phases.resize(n_boats)
+	_boat_dep_h.resize(n_boats)
+	_boat_ret_h.resize(n_boats)
+	_boat_route_pts.resize(n_boats)
+	_boat_route_cum.resize(n_boats)
+	_boat_route_len.resize(n_boats)
+	_boat_buoy_blend.resize(n_boats)
+	_boat_heave_y.resize(n_boats)
+	_boat_heave_vel.resize(n_boats)
+	_boat_pitch_rad.resize(n_boats)
+	_boat_pitch_vel.resize(n_boats)
+	_boat_roll_rad.resize(n_boats)
+	_boat_roll_vel.resize(n_boats)
+	_boat_prev_yaw.resize(n_boats)
+	_boat_yaw_rate.resize(n_boats)
+	_boat_turn_heel.resize(n_boats)
+	_boat_prev_pos_x.resize(n_boats)
+	_boat_prev_pos_z.resize(n_boats)
+	_boat_speed_smooth.resize(n_boats)
+
+	for i in range(n_boats):
+		var cfg := configs[i]
 		var anchor := Node3D.new()
 		anchor.name = cfg["name"]
+		anchor.set_meta("no_batch", true)
+		anchor.rotation_order = EULER_ORDER_YXZ
 		var berth: Vector2 = cfg["berth"]
+		var berth_yaw: float = float(cfg["berth_yaw"])
 		anchor.position = Vector3(berth.x, 0.0, berth.y)
-		anchor.rotation = Vector3(0.0, float(cfg["berth_yaw"]), 0.0)
+		anchor.rotation = Vector3(0.0, berth_yaw, 0.0)
 		add_child(anchor)
 
 		var inst := FishingBoatBuilder.create_fishing_boat(
@@ -495,15 +601,77 @@ func _build_fishing_fleet_4_boats() -> void:
 		)
 		anchor.add_child(inst)
 
+		# Compact trawler CurvedWakeTrail (1 DC ONLY when moving AND camera < 420m, 0 DC moored/far, cast_shadow OFF)
+		var wake := CurvedWakeTrail.new()
+		wake.name = "CurvedWake_" + str(cfg["name"])
+		wake.set_meta("no_batch", true)
+		wake.configure(1.6, 5.2, 1.8, 8.0)
+		wake.visibility_range_end = 420.0
+		wake.extra_cull_margin = 95.0
+		anchor.add_child(wake)
+
 		var rig_info := _build_boat_mooring_and_gangway_rig(
 			str(cfg["name"]),
 			cfg["lines"] as Array,
 			cfg["gw_quay"] as Vector3,
 			cfg["gw_boat"] as Vector3
 		)
+		var rig_node := rig_info["rig"] as Node3D
+		var gw_col := rig_info["col"] as CollisionShape3D
+
+		# Pre-bake full polyline (berth -> lock mouth -> offshore orbit entry) & cumulative lengths (0 alloc in _process!)
+		var center: Vector2 = cfg["offshore_center"]
+		var rx: float = float(cfg["orbit_rx"])
+		var rz: float = float(cfg["orbit_rz"])
+		var phase: float = float(cfg["phase"])
+		var orbit_entry := Vector2(center.x + cos(phase) * rx, center.y + sin(phase) * rz)
+		var raw_route: Array = cfg["route"] as Array
+		var r_count := raw_route.size() + 1
+		var pts := PackedVector2Array()
+		pts.resize(r_count)
+		for k in range(raw_route.size()):
+			pts[k] = raw_route[k] as Vector2
+		pts[r_count - 1] = orbit_entry
+		var cum := PackedFloat32Array()
+		cum.resize(r_count)
+		cum[0] = 0.0
+		var accum_len := 0.0
+		for k in range(1, r_count):
+			accum_len += pts[k - 1].distance_to(pts[k])
+			cum[k] = accum_len
+
+		_boat_nodes[i] = anchor
+		_boat_rigs[i] = rig_node
+		_boat_gw_cols[i] = gw_col
+		_boat_wakes[i] = wake
+		_boat_berths[i] = berth
+		_boat_berth_yaws[i] = berth_yaw
+		_boat_centers[i] = center
+		_boat_orbit_rx[i] = rx
+		_boat_orbit_rz[i] = rz
+		_boat_phases[i] = phase
+		_boat_dep_h[i] = float(cfg["depart_h"])
+		_boat_ret_h[i] = float(cfg["return_h"])
+		_boat_route_pts[i] = pts
+		_boat_route_cum[i] = cum
+		_boat_route_len[i] = maxf(accum_len, 0.001)
+		_boat_buoy_blend[i] = 0.0
+		_boat_heave_y[i] = 0.0
+		_boat_heave_vel[i] = 0.0
+		_boat_pitch_rad[i] = 0.0
+		_boat_pitch_vel[i] = 0.0
+		_boat_roll_rad[i] = 0.0
+		_boat_roll_vel[i] = 0.0
+		_boat_prev_yaw[i] = berth_yaw
+		_boat_yaw_rate[i] = 0.0
+		_boat_turn_heel[i] = 0.0
+		_boat_prev_pos_x[i] = berth.x
+		_boat_prev_pos_z[i] = berth.y
+		_boat_speed_smooth[i] = 0.0
+
 		cfg["node"] = anchor
-		cfg["mooring_rig"] = rig_info["rig"]
-		cfg["gangway_col"] = rig_info["col"]
+		cfg["mooring_rig"] = rig_node
+		cfg["gangway_col"] = gw_col
 		cfg["state"] = "moored"
 		cfg["buoyancy_blend"] = 0.0
 		_fishing_boats.append(cfg)
@@ -511,130 +679,266 @@ func _build_fishing_fleet_4_boats() -> void:
 	_update_fishing_fleet(-1.0)
 
 
-static func _sample_route_polyline(pts: Array, u: float, reversed: bool = false) -> Dictionary:
+static func _sample_baked_route(
+	pts: PackedVector2Array,
+	cum: PackedFloat32Array,
+	total_len: float,
+	u: float,
+	reversed: bool
+) -> Vector4:
+	# Zero-alloc polyline sampler returning Vector4(pos_x, pos_z, dir_x, dir_z).
 	var n := pts.size()
 	if n < 2:
-		return {"pos": pts[0] if n == 1 else Vector2.ZERO, "dir": Vector2(-1.0, 0.0)}
-	var ordered: Array[Vector2] = []
+		var p0 := pts[0] if n == 1 else Vector2.ZERO
+		return Vector4(p0.x, p0.y, -1.0, 0.0)
+	var uc := clampf(u, 0.0, 1.0)
+	var target := (1.0 - uc) * total_len if reversed else (uc * total_len)
+	for k in range(n - 1):
+		var c1 := cum[k + 1]
+		if target <= c1 or k == n - 2:
+			var c0 := cum[k]
+			var seg_len := maxf(c1 - c0, 0.0001)
+			var frac := clampf((target - c0) / seg_len, 0.0, 1.0)
+			var pa := pts[k]
+			var pb := pts[k + 1]
+			var px := lerpf(pa.x, pb.x, frac)
+			var pz := lerpf(pa.y, pb.y, frac)
+			var dx := (pa.x - pb.x) if reversed else (pb.x - pa.x)
+			var dz := (pa.y - pb.y) if reversed else (pb.y - pa.y)
+			return Vector4(px, pz, dx, dz)
+	var plast := pts[n - 1]
+	var pprev := pts[n - 2]
 	if reversed:
-		for i in range(n - 1, -1, -1):
-			ordered.append(pts[i] as Vector2)
-	else:
-		for i in range(n):
-			ordered.append(pts[i] as Vector2)
-	var total := 0.0
-	var seg_lens: Array[float] = []
-	for i in range(n - 1):
-		var l := ordered[i].distance_to(ordered[i + 1])
-		seg_lens.append(l)
-		total += l
-	var target := clampf(u, 0.0, 1.0) * maxf(total, 0.001)
-	var acc := 0.0
-	for i in range(n - 1):
-		var l := seg_lens[i]
-		if target <= acc + l or i == n - 2:
-			var frac := clampf((target - acc) / maxf(l, 0.001), 0.0, 1.0)
-			return {
-				"pos": ordered[i].lerp(ordered[i + 1], frac),
-				"dir": ordered[i + 1] - ordered[i],
-			}
-		acc += l
-	return {"pos": ordered[n - 1], "dir": ordered[n - 1] - ordered[n - 2]}
+		return Vector4(pts[0].x, pts[0].y, pts[0].x - pts[1].x, pts[0].y - pts[1].y)
+	return Vector4(plast.x, plast.y, plast.x - pprev.x, plast.y - pprev.y)
 
 
 func _update_fishing_fleet(delta: float = -1.0) -> void:
+	var n_boats := _boat_nodes.size()
+	if n_boats == 0:
+		return
 	var h := GameState.time_of_day
 	var immediate := (delta <= 0.0)
-	var dt := minf(delta, 0.1) if not immediate else 0.0
-	var smooth_a := 1.0 if immediate else (1.0 - exp(-9.0 * dt))
-	for b in _fishing_boats:
-		var node: Node3D = b["node"]
-		var rig: Node3D = b.get("mooring_rig", null) as Node3D
-		var gw_col: CollisionShape3D = b.get("gangway_col", null) as CollisionShape3D
-		var berth: Vector2 = b["berth"]
-		var berth_yaw: float = float(b["berth_yaw"])
-		var route: Array = b["route"]
-		var center: Vector2 = b["offshore_center"]
-		var rx: float = b["orbit_rx"]
-		var rz: float = b["orbit_rz"]
-		var phase: float = b["phase"]
-		var dep_h: float = b["depart_h"]
-		var ret_h: float = b["return_h"]
+	var dt := minf(delta, 0.10) if not immediate else 0.0
+	var sub_dt := minf(dt, 0.05)
+
+	var dh := absf(h - _boat_last_clock_h) if _boat_last_clock_h >= 0.0 else 0.0
+	if dh > 12.0:
+		dh = 24.0 - dh
+	var clock_jumped := (not immediate) and (_boat_last_clock_h >= 0.0) and (dh > 0.25)
+	_boat_last_clock_h = h
+	var global_snap := immediate or clock_jumped
+
+	var yaw_smooth_a := 1.0 if global_snap else (1.0 - exp(-9.0 * dt))
+	var rate_smooth_a := 1.0 if global_snap else (1.0 - exp(-4.5 * dt))
+	var spd_smooth_a := 1.0 if global_snap else (1.0 - exp(-6.0 * dt))
+	var shelter_now := _storm_shelter_active or GameState.storm_factor > 0.55
+
+	# Active camera lookup once per frame for strict < 420m wake distance gating (0 alloc)
+	var has_cam := false
+	var cam_pos := Vector3.ZERO
+	if not global_snap:
+		var vp := get_viewport()
+		if vp != null:
+			var cam := vp.get_camera_3d()
+			if cam != null:
+				has_cam = true
+				cam_pos = cam.global_position
+
+	for i in range(n_boats):
+		var node := _boat_nodes[i]
+		if node == null:
+			continue
+		var rig := _boat_rigs[i]
+		var gw_col := _boat_gw_cols[i]
+		var wake := _boat_wakes[i]
+		var berth := _boat_berths[i]
+		var berth_yaw := _boat_berth_yaws[i]
+		var dep_h := _boat_dep_h[i]
+		var ret_h := _boat_ret_h[i]
 
 		var pos2 := berth
-		var heading_vec := Vector2.ZERO
-		var orbit_entry := Vector2(center.x + cos(phase) * rx, center.y + sin(phase) * rz)
-		var state := "moored"
+		var heading_x := 0.0
+		var heading_z := 0.0
+		var state_code := 0 # 0=moored, 1=departing, 2=fishing, 3=returning
+		var dep_u := 0.0
 		var ret_u := 0.0
 
-		if _storm_shelter_active or GameState.storm_factor > 0.55:
+		if shelter_now:
 			# All 4 fishing boats immediately shelter safely moored inside the Fishing Lock basin!
-			state = "moored"
+			state_code = 0
 			pos2 = berth
 		elif h >= dep_h and h < dep_h + 0.75:
-			state = "departing"
-			var full_pts := route.duplicate()
-			full_pts.append(orbit_entry)
-			var u := (h - dep_h) / 0.75
-			var sample := _sample_route_polyline(full_pts, u, false)
-			pos2 = sample["pos"]
-			heading_vec = sample["dir"]
+			state_code = 1
+			dep_u = (h - dep_h) / 0.75
+			var sample := _sample_baked_route(_boat_route_pts[i], _boat_route_cum[i], _boat_route_len[i], dep_u, false)
+			pos2 = Vector2(sample.x, sample.y)
+			heading_x = sample.z
+			heading_z = sample.w
 		elif h >= dep_h + 0.75 and h < ret_h:
-			state = "fishing"
+			state_code = 2
+			var center := _boat_centers[i]
+			var rx := _boat_orbit_rx[i]
+			var rz := _boat_orbit_rz[i]
 			var dur := maxf(ret_h - (dep_h + 0.75), 0.1)
-			var ang := phase + ((h - (dep_h + 0.75)) / dur) * TAU * 2.0
+			var ang := _boat_phases[i] + ((h - (dep_h + 0.75)) / dur) * TAU * 2.0
 			pos2 = Vector2(center.x + cos(ang) * rx, center.y + sin(ang) * rz)
-			heading_vec = Vector2(-sin(ang) * rx, cos(ang) * rz)
+			heading_x = -sin(ang) * rx
+			heading_z = cos(ang) * rz
 		elif h >= ret_h and h < ret_h + 0.75:
-			state = "returning"
-			var full_pts := route.duplicate()
-			full_pts.append(orbit_entry)
+			state_code = 3
 			ret_u = (h - ret_h) / 0.75
-			var sample := _sample_route_polyline(full_pts, ret_u, true)
-			pos2 = sample["pos"]
-			heading_vec = sample["dir"]
+			var sample := _sample_baked_route(_boat_route_pts[i], _boat_route_cum[i], _boat_route_len[i], ret_u, true)
+			pos2 = Vector2(sample.x, sample.y)
+			heading_x = sample.z
+			heading_z = sample.w
 		else:
-			state = "moored"
+			state_code = 0
 			pos2 = berth
 
-		b["state"] = state
-		var is_moored := (state == "moored")
+		var is_moored := (state_code == 0)
 		if rig != null:
 			rig.visible = is_moored
 		if gw_col != null:
 			gw_col.disabled = not is_moored
 
 		if is_moored:
-			# V4.0 Wave 5: STRICT MOORED WAVE-LOCK (Y=0.0, pitch=0.0, roll=0.0 -> ZERO wave bobbing while moored!)
-			b["buoyancy_blend"] = 0.0
+			# STRICT MOORED WAVE-LOCK (Y=0.0, pitch=0.0, roll=0.0, 0 wake DC inside SW Fishing Lock!)
+			_boat_buoy_blend[i] = 0.0
+			_boat_heave_y[i] = 0.0
+			_boat_heave_vel[i] = 0.0
+			_boat_pitch_rad[i] = 0.0
+			_boat_pitch_vel[i] = 0.0
+			_boat_roll_rad[i] = 0.0
+			_boat_roll_vel[i] = 0.0
+			_boat_prev_yaw[i] = berth_yaw
+			_boat_yaw_rate[i] = 0.0
+			_boat_turn_heel[i] = 0.0
+			_boat_prev_pos_x[i] = berth.x
+			_boat_prev_pos_z[i] = berth.y
+			_boat_speed_smooth[i] = 0.0
+			if wake != null and wake.visible:
+				wake.clear_trail()
 			node.position = Vector3(berth.x, 0.0, berth.y)
 			node.rotation = Vector3(0.0, berth_yaw, 0.0)
 			continue
 
+		# Teleport / storm-release jump guard
+		var dx_pos := pos2.x - _boat_prev_pos_x[i]
+		var dz_pos := pos2.y - _boat_prev_pos_z[i]
+		var dist_sq := dx_pos * dx_pos + dz_pos * dz_pos
+		var boat_snap := global_snap or (dist_sq > 2500.0)
+
 		var target_yaw := node.rotation.y
-		if heading_vec.length_squared() > 0.0001:
-			target_yaw = atan2(-heading_vec.x, -heading_vec.y)
-			if state == "returning" and ret_u > 0.88:
+		if heading_x * heading_x + heading_z * heading_z > 0.0001:
+			target_yaw = atan2(-heading_x, -heading_z)
+			if state_code == 3 and ret_u > 0.88:
 				target_yaw = lerp_angle(target_yaw, berth_yaw, smoothstep(0.88, 1.0, ret_u))
-			node.rotation.y = target_yaw if immediate else lerp_angle(node.rotation.y, target_yaw, smooth_a)
+			node.rotation.y = target_yaw if boat_snap else lerp_angle(node.rotation.y, target_yaw, yaw_smooth_a)
+		var cur_yaw := node.rotation.y
 
 		var target_blend := 1.0
-		if state == "returning" and ret_u > 0.88:
+		if state_code == 1 and dep_u < 0.08:
+			target_blend = smoothstep(0.0, 0.08, dep_u)
+		elif state_code == 3 and ret_u > 0.88:
 			target_blend = 1.0 - smoothstep(0.88, 1.0, ret_u)
-		var buoy_blend: float = float(b.get("buoyancy_blend", 0.0))
-		buoy_blend = target_blend if immediate else move_toward(buoy_blend, target_blend, dt * 0.85)
-		b["buoyancy_blend"] = buoy_blend
+		var buoy_blend := target_blend if boat_snap else move_toward(_boat_buoy_blend[i], target_blend, dt * 0.85)
+		_boat_buoy_blend[i] = buoy_blend
 
-		var fwd2 := Vector2(-sin(node.rotation.y), -cos(node.rotation.y))
-		var right2 := Vector2(cos(node.rotation.y), -sin(node.rotation.y))
-		# Smooth 4-Point Buoyancy ONLY while departing / offshore fishing / returning!
-		var b4 := OceanPhysics.sample_vessel_buoyancy_4pt(pos2, fwd2, right2, 6.2, 2.3)
-		var cur_y: float = lerpf(node.position.y, b4.x * buoy_blend, smooth_a)
-		var cur_p: float = lerpf(node.rotation.x, clampf(b4.y * 0.78, -0.22, 0.22) * buoy_blend, smooth_a)
-		var cur_r: float = lerpf(node.rotation.z, clampf(b4.z * 0.85, -0.24, 0.24) * buoy_blend, smooth_a)
-		node.position = Vector3(pos2.x, cur_y, pos2.y)
-		node.rotation.x = cur_p
-		node.rotation.z = cur_r
+		# Live ground speed & turning yaw rate -> subtle displacement-hull outward turning roll
+		var spd := 0.0
+		if boat_snap:
+			_boat_speed_smooth[i] = 0.0
+			_boat_yaw_rate[i] = 0.0
+			_boat_turn_heel[i] = 0.0
+			_boat_prev_yaw[i] = cur_yaw
+		else:
+			var raw_spd := minf(sqrt(dist_sq) / maxf(dt, 0.0001), 18.0)
+			spd = lerpf(_boat_speed_smooth[i], raw_spd, spd_smooth_a)
+			_boat_speed_smooth[i] = spd
+
+			var yaw_diff := angle_difference(_boat_prev_yaw[i], cur_yaw)
+			var raw_yaw_rate := 0.0
+			if dt > 0.0001 and absf(yaw_diff) < 0.60:
+				raw_yaw_rate = clampf(yaw_diff / dt, -0.90, 0.90)
+			var yaw_rate := lerpf(_boat_yaw_rate[i], raw_yaw_rate, rate_smooth_a)
+			_boat_yaw_rate[i] = yaw_rate
+			_boat_prev_yaw[i] = cur_yaw
+			# Turning right decreases yaw (yaw_rate < 0) -> -spd * yaw_rate > 0 -> +rotation.z (outward roll to Port)
+			var raw_heel := clampf(-spd * yaw_rate * FISHING_TURN_HEEL_GAIN, -FISHING_MAX_TURN_HEEL_RAD, FISHING_MAX_TURN_HEEL_RAD) * buoy_blend
+			_boat_turn_heel[i] = lerpf(_boat_turn_heel[i], raw_heel, rate_smooth_a)
+
+		_boat_prev_pos_x[i] = pos2.x
+		_boat_prev_pos_z[i] = pos2.y
+
+		var fwd2 := Vector2(-sin(cur_yaw), -cos(cur_yaw))
+		var right2 := Vector2(cos(cur_yaw), -sin(cur_yaw))
+
+		# 2nd-Order Damped Spring-Damper 4-Point Buoyancy (24m wooden offshore trawler response)
+		var b4 := OceanPhysics.sample_vessel_buoyancy_4pt(pos2, fwd2, right2, FISHING_BOAT_HALF_LEN, FISHING_BOAT_HALF_BEAM)
+		var target_y := b4.x * buoy_blend
+		var target_pitch := clampf(b4.y * 0.82 * buoy_blend, -0.22, 0.22)
+		var target_roll := clampf(b4.z * 0.88 * buoy_blend + _boat_turn_heel[i], -0.26, 0.26)
+
+		var hy := target_y
+		var pr := target_pitch
+		var rr := target_roll
+		if boat_snap or sub_dt <= 0.0:
+			_boat_heave_vel[i] = 0.0
+			_boat_pitch_vel[i] = 0.0
+			_boat_roll_vel[i] = 0.0
+		else:
+			hy = _boat_heave_y[i]
+			var hv := _boat_heave_vel[i]
+			hv += ((target_y - hy) * 14.0 - hv * 5.6) * sub_dt
+			hy += hv * sub_dt
+			_boat_heave_vel[i] = hv
+
+			pr = _boat_pitch_rad[i]
+			var pv := _boat_pitch_vel[i]
+			pv += ((target_pitch - pr) * 13.5 - pv * 5.5) * sub_dt
+			pr = clampf(pr + pv * sub_dt, -0.26, 0.26)
+			_boat_pitch_vel[i] = pv
+
+			rr = _boat_roll_rad[i]
+			var rv := _boat_roll_vel[i]
+			rv += ((target_roll - rr) * 11.5 - rv * 4.9) * sub_dt
+			rr = clampf(rr + rv * sub_dt, -0.30, 0.30)
+			_boat_roll_vel[i] = rv
+
+		_boat_heave_y[i] = hy
+		_boat_pitch_rad[i] = pr
+		_boat_roll_rad[i] = rr
+		node.position = Vector3(pos2.x, hy, pos2.y)
+		node.rotation.x = pr
+		node.rotation.z = rr
+
+		# Strict Distance (< 420m) + Motion (> 0.45 m/s) Gate for CurvedWakeTrail (0 CPU & 0 DC when far or idle!)
+		if wake != null:
+			var boat_world_pos := node.global_position if node.is_inside_tree() else node.position
+			var in_range := has_cam and (cam_pos.distance_squared_to(boat_world_pos) < FISHING_WAKE_MAX_DIST_SQ)
+			if boat_snap or not in_range:
+				if wake.visible:
+					wake.clear_trail()
+			else:
+				var is_moving := spd > 0.45
+				if is_moving or wake.visible:
+					var stern_world_xz := Vector2(
+						pos2.x - fwd2.x * FISHING_BOAT_STERN_Z,
+						pos2.y - fwd2.y * FISHING_BOAT_STERN_Z
+					)
+					var est_drift := clampf(-_boat_yaw_rate[i] * 0.65, -0.22, 0.22) if is_moving else 0.0
+					var thr_abs := clampf(spd / 5.5, 0.0, 1.0) if is_moving else 0.0
+					wake.update_trail(
+						dt,
+						stern_world_xz,
+						fwd2,
+						right2,
+						spd if is_moving else 0.0,
+						est_drift,
+						thr_abs,
+						is_moving
+					)
 
 
 func _build_residential_town_roads_and_buildings() -> void:
