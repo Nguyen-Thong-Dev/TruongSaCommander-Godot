@@ -50,11 +50,11 @@ const AVENUE_STREET_FURNITURE_2D: Array[Vector2] = [
 	# Coastal Promenade streetlamps
 	Vector2(-222.0, -142.8), Vector2(-196.0, -142.8), Vector2(-168.0, -142.8),
 	Vector2(-136.0, -142.8), Vector2(-110.0, -142.8), Vector2( -96.0, -142.8),
-	# Central Parade Plaza perimeter streetlamps
+	# Central Parade Plaza perimeter streetlamps (synced 100% with island_street_life.gd)
 	Vector2(-46.0, -230.5), Vector2(-24.0, -230.5), Vector2(14.5, -230.5), Vector2(33.5, -230.5), Vector2(46.0, -233.6),
-	Vector2(-46.0, -109.5), Vector2(-22.0, -109.5), Vector2(34.0, -109.5), Vector2(52.0, -109.5),
+	Vector2(-46.0, -109.5), Vector2(-33.5, -109.5), Vector2(-14.5, -109.5), Vector2(34.0, -109.5), Vector2(52.0, -109.5),
 	Vector2(-55.5, -210.0), Vector2(-55.5, -184.0), Vector2(-55.5, -154.0), Vector2(-55.5, -132.0),
-	Vector2( 55.5, -212.0), Vector2( 55.5, -184.0), Vector2( 55.5, -158.0), Vector2( 60.2, -136.0),
+	Vector2( 53.5, -212.0), Vector2( 53.5, -184.0), Vector2( 53.5, -158.0), Vector2( 60.2, -137.4),
 	# Perimeter Jogging Track streetlamps
 	Vector2(-150.0, -358.8), Vector2(-90.0, -358.8), Vector2(-30.0, -358.8),
 	Vector2(  30.0, -358.8), Vector2( 90.0, -358.8), Vector2(150.0, -358.8),
@@ -1048,11 +1048,11 @@ func _is_clear_for_grass(wx: float, wz: float) -> bool:
 		return false
 	if wx >= -193.0 and wx <= -175.0 and wz >= -205.0 and wz <= -187.0:
 		return false
-	# Expanded Primary School Courtyard (v6.1.0: X[-159.5..-124.0], Z[-245.1..-228.5])
-	if wx >= -159.5 and wx <= -124.0 and wz >= -245.1 and wz <= -228.5:
+	# Expanded Primary School Courtyard (v6.1.1: X[-160.0..-123.5], Z[-245.5..-228.0])
+	if wx >= -160.0 and wx <= -123.5 and wz >= -245.5 and wz <= -228.0:
 		return false
-	# South Coastal Volleyball Sports Park & Walkway (v6.1.0: X[-129.0..-103.0], Z[-143.5..-116.5])
-	if wx >= -129.0 and wx <= -103.0 and wz >= -143.5 and wz <= -116.5:
+	# South Coastal Volleyball Sports Park & Walkway (v6.1.1: X[-129.0..-103.0], Z[-143.5..-115.9])
+	if wx >= -129.0 and wx <= -103.0 and wz >= -143.5 and wz <= -115.9:
 		return false
 	# West service lanes
 	if wx >= -233.5 and wx <= -226.5 and wz >= -237.0 and wz <= -147.5:

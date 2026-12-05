@@ -21,8 +21,8 @@ shape = SubResource("CapsuleShape3D_npc")
 [node name="VisualRoot" type="Node3D" parent="."]
 
 [node name="NavigationAgent3D" type="NavigationAgent3D" parent="."]
-path_desired_distance = 0.95
-target_desired_distance = 0.78
+path_desired_distance = 0.48
+target_desired_distance = 0.50
 avoidance_enabled = true
 height = 1.75
 radius = 0.44

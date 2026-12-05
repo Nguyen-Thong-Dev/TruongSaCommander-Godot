@@ -1,7 +1,7 @@
-# GEMINI.md — Quy Tắc Hệ Thống & Hiệu Năng iOS Metal (Trường Sa: Chỉ Huy Trưởng `v6.1.0`)
+# GEMINI.md — Quy Tắc Hệ Thống & Hiệu Năng iOS Metal (Trường Sa: Chỉ Huy Trưởng `v6.1.1`)
 
 > **Dự án:** Trường Sa: Chỉ Huy Trưởng (`C:\TruongSaCommander_Godot4`)  
-> **Phiên bản hiện tại:** **`v6.1.0`**  
+> **Phiên bản hiện tại:** **`v6.1.1`**  
 > **Engine:** Godot `4.7.2-stable` (`4.7.2.stable.official.ed1daf0bf`) — Renderer `mobile` (`Metal` trên iOS, `Vulkan` trên Windows)  
 > **Physics:** `Jolt Physics`  
 > **Shell cục bộ:** Windows PowerShell 5.1 — **bắt buộc dùng `; if ($?) { ... }`, tuyệt đối không dùng `&&`**  
@@ -24,7 +24,7 @@
   ```powershell
   & "C:\Tools\Godot\Godot_v4.7.2-stable_win64_console.exe" --headless --path "C:\TruongSaCommander_Godot4" -- --bake-navmesh
   ```
-  Xuất ra [truong_sa_navmesh.tres](file:///C:/TruongSaCommander_Godot4/scenes/world/truong_sa_navmesh.tres) (`268.1 KB`; `3,578` đỉnh / `5,046` đa giác). Toàn bộ công cụ QA (`--bake-navmesh`, `--capture-*`, `--benchmark-*`, `--verify-*`) đã tách khỏi `main_world.gd` sang `scenes/debug/qa_harness.gd` (`QAHarness`) và chỉ được nạp khi có cờ CLI tương ứng (`0` chi phí runtime ở bản phát hành).
+  Xuất ra [truong_sa_navmesh.tres](file:///C:/TruongSaCommander_Godot4/scenes/world/truong_sa_navmesh.tres) (`268.1 KB`; `3,577` đỉnh / `5,046` đa giác). Toàn bộ công cụ QA (`--bake-navmesh`, `--capture-*`, `--benchmark-*`, `--verify-*`) đã tách khỏi `main_world.gd` sang `scenes/debug/qa_harness.gd` (`QAHarness`) và chỉ được nạp khi có cờ CLI tương ứng (`0` chi phí runtime ở bản phát hành).
 
 ---
 
@@ -65,7 +65,7 @@
 - **Batch tĩnh bằng CPU (`0` GPU readback), Occluder chuẩn CW & Bảo vệ Kính Trong Suốt:**
   - Gộp hình khối tĩnh bằng `WorldBuilderUtils.batch_static_meshes` / `SurfaceTool` cached `ArrayMesh` (kính trong suốt 360° Tháp ATC, kính Buồng Lái `CSB 8002`, vọng gác Sở Chỉ Huy và cửa sổ sống bắt buộc gắn `set_meta("no_batch", true)` để không bị gộp mất độ trong suốt); `ArrayOccluder3D` xuất tam giác chuẩn chiều kim đồng hồ (CW hướng ra ngoài).
 - **Gộp đối tượng lặp bằng `MultiMeshInstance3D`:** Cây xanh, cỏ, 25 ghế đá (đồng bộ 25/25 bóng tiếp xúc mặt đất), cọc bích, khối Tetrapod, đèn đường băng, tiểu cảnh bờ biển, hàng rào song sắt Sở Chỉ Huy, hàng rào & 3 cây Phượng Vĩ Trường Tiểu Học bắt buộc dùng `MultiMeshInstance3D`.
-- **Điều hướng NPC & LOD theo Camera hoạt động:** **84 NPC** `LivingIslandAI` (gồm 4 chiến sĩ vệ binh `hq_guard_1..4` tại Sở Chỉ Huy với 2 lính gác cổng đứng ngoài cổng trên 2 bục danh dự `(±5.40, 2.52, -198.95)` + 2 lính tuần tra 4 điểm tiền sảnh thoáng và 6 chiến sĩ phân ca trực ban ngày/báo động tại 3 hầm `bastion_ops`, `s400_ops_nw`, `s400_ops_ne` — giữ nguyên tổng `84` NPC) tính khoảng cách LOD theo **camera đang hoạt động** (đảm bảo NPC luôn hiển thị rõ khi bay Flycam/UAV lại gần), tách nhịp NavMesh/RVO/tách đàn/pose 30 Hz (LOD0) & 12 Hz (LOD1) khỏi `move_and_slide()` 60 Hz cho NPC đang di chuyển (bỏ qua hoàn toàn khi đứng yên/ngồi/tập cố định -> đúng 100% tốc độ, 0 trượt chân) kèm cơ chế tự thoát kẹt tường zero-alloc trong `island_npc.gd` (`path_desired_distance = 0.45`, tự kéo về NavMesh & chuyển waypoint khi tắc `> 1.8s`); 6 kỹ sư xưởng `NavalDockyard` (`< 95m`) và 2 KSV Không Lưu Tháp ATC (`< 60m`) dùng `HumanoidRigHelper` không cần NavMesh, zero-allocation trong `_process`/`_physics_process`.
+- **Điều hướng NPC & LOD theo Camera hoạt động:** **84 NPC** `LivingIslandAI` (gồm 4 chiến sĩ vệ binh `hq_guard_1..4` tại Sở Chỉ Huy với 2 lính gác cổng đứng khít trên 2 bục danh dự solid `(±5.40, 2.582, -199.30)` cách tim Kamaz `3.30m`, 1 lính gác bục tiêu binh Cổng Tây Lữ Đoàn 147 `(151.05, 2.78, -198.35)` + 2 lính tuần tra 4 điểm tiền sảnh thoáng và 6 chiến sĩ phân ca trực ban ngày/báo động tại 3 hầm `bastion_ops`, `s400_ops_nw`, `s400_ops_ne` — giữ nguyên tổng `84` NPC) tính khoảng cách LOD theo **camera đang hoạt động** (đảm bảo NPC luôn hiển thị rõ khi bay Flycam/UAV lại gần), tách nhịp NavMesh/RVO/tách đàn/pose 30 Hz (LOD0) & 12 Hz (LOD1) khỏi `move_and_slide()` 60 Hz cho NPC đang di chuyển (bỏ qua hoàn toàn khi đứng yên/ngồi/tập cố định -> đúng 100% tốc độ, 0 trượt chân) kèm cơ chế tự thoát kẹt tường 2 nhánh zero-alloc trong `island_npc.gd` (`path_desired_distance = 0.85` chạy / `0.48` đi bộ, kéo về NavMesh hoặc né vuông góc `±0.35m` & chốt đích an toàn khi tắc `>= 3` lần); 6 kỹ sư xưởng `NavalDockyard` (`< 95m`) và 2 KSV Không Lưu Tháp ATC (`< 60m`) dùng `HumanoidRigHelper` không cần NavMesh, zero-allocation trong `_process`/`_physics_process`.
 - **Ngân sách dung lượng:** Nén VRAM `ETC2/ASTC` (`import_etc2_astc=true`), thay thế toàn bộ `TauCa.glb` bằng `FishingBoatBuilder` và dọn sạch 7 asset mồ côi/thay thế (thư mục `assets/` giảm từ `25.47 MiB` xuống **`20.63 MiB` / `276` tệp** — tiết kiệm `-4.84 MiB`), âm thanh tổng hợp PCM thuần GDScript (`0 MB` file nặng), giữ tổng `.ipa` **`< 58 MB`**.
 
 ### 2.4. Zero Unicode Emoji Trên iOS

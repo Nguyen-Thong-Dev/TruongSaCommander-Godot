@@ -26,15 +26,15 @@ const VBALL_SLOTS: Array[Vector3] = [
 ## 5 Strategic 24/7 Guard Posts (rotated every 4 hours among Brigade 147 Marines — never empty!)
 const GUARD_POSTS: Array[Dictionary] = [
 	{"name": "Cột Mốc Chủ Quyền", "pos": Vector3(6.8, 2.52, -138.0), "yaw": 0.0},
-	{"name": "Cổng Tây Lữ Đoàn 147", "pos": Vector3(145.2, 2.48, -192.0), "yaw": PI * 0.5},
+	{"name": "Cổng Tây Lữ Đoàn 147", "pos": Vector3(151.05, 2.78, -198.35), "yaw": PI * 0.5},
 	{"name": "Trận Địa S-400 Tây Bắc", "pos": Vector3(-194.0, 2.48, -280.0), "yaw": -PI * 0.5},
 	{"name": "Trận Địa S-400 Đông Bắc", "pos": Vector3(194.0, 2.48, -278.0), "yaw": PI * 0.5},
 	{"name": "Trận Địa Bastion-P Đông Nam", "pos": Vector3(143.0, 2.48, -138.0), "yaw": -0.45},
 ]
 
-## V6.1.0: Command HQ Gate Sentries OUTSIDE gate on ceremonial podiums (clear of Kamaz 3.15m corridor) + Front Courtyard Patrol Loop (Y = 2.52)
-const HQ_GATE_SENTRY_W := Vector3(-5.40, 2.52, -198.95)
-const HQ_GATE_SENTRY_E := Vector3( 5.40, 2.52, -198.95)
+## V6.1.1: Command HQ Gate Sentries OUTSIDE gate on solid ceremonial podiums (top Y=2.58m, 3.30m clear of Kamaz centerline!) + Front Courtyard Patrol Loop (Y = 2.52)
+const HQ_GATE_SENTRY_W := Vector3(-5.40, 2.582, -199.30)
+const HQ_GATE_SENTRY_E := Vector3( 5.40, 2.582, -199.30)
 const HQ_COURTYARD_PATROL_POINTS: Array[Vector3] = [
 	Vector3(-17.80, 2.52, -206.40),
 	Vector3( 17.80, 2.52, -206.40),
@@ -847,7 +847,8 @@ func _resolve_goal_for_npc(
 		# Active guard pool staffs all 5 strategic guard posts 24/7
 		if my_pool == guard_shift:
 			var post := GUARD_POSTS[post_idx]
-			return _outdoor(post["pos"], float(post["yaw"]), "idle", "salute", "rifle", 2.4, "march")
+			var post_rad := 0.0 if post_idx == 1 else 2.4
+			return _outdoor(post["pos"], float(post["yaw"]), "idle", "salute", "rifle", post_rad, "march")
 
 		# Off-guard Marines: post_idx 2 (mar_3/mar_8) staffs bastion_ops console_2 & post_idx 3 (mar_4/mar_9) staffs s400_ops_ne console_92n6e during daytime,
 		# while post_idx 1 staffs marine_barracks duty_desk & post_idx 0/4 keep Brigade 147 exercises & volleyball active!
@@ -1169,10 +1170,10 @@ func _resolve_goal_for_npc(
 				"afternoon_drill":
 					if s_num == 2 or s_num == 4 or s_num == 6:
 						return _indoor(house_id, "study", "study_class", "read_book", "book", "book", house_door)
-					# Play safely inside the new Primary School yard (X[-152..-130], Z[-232.0..-230.5], clear of flagpole/drum/benches!)
-					var yard_x := -144.8 if s_num == 1 else (-138.8 if s_num == 3 else -133.4)
-					var yard_z := -231.2 if s_num == 1 else (-231.4 if s_num == 3 else -231.0)
-					return _outdoor(Vector3(yard_x, 2.52, yard_z), 0.0, "wave", "talk_pair", "volleyball" if s_num == 1 else "book", 1.6, "run")
+					# Play safely inside the new Primary School yard (>= 2.0m clear of open gate leaves, flagpole, drum & benches!)
+					var yard_x := -143.8 if s_num == 1 else (-140.2 if s_num == 3 else -133.8)
+					var yard_z := -231.4 if s_num == 1 else (-231.4 if s_num == 3 else -231.2)
+					return _outdoor(Vector3(yard_x, 2.52, yard_z), 0.0, "wave", "talk_pair", "volleyball" if s_num == 1 else "book", 1.15, "run")
 				"fleet_return":
 					if s_num == 3 or s_num == 6:
 						return _indoor(house_id, "study", "study_class", "read_book", "book", "book", house_door)

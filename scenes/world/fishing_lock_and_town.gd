@@ -42,6 +42,14 @@ func _ready() -> void:
 	WorldBuilderUtils.batch_static_meshes(self, 95.0)
 
 
+func _exit_tree() -> void:
+	_school_sign_atlas_tex = null
+	_mooring_rig_mat = null
+	_anemometer_rotor = null
+	_fishing_boats.clear()
+	occluder_boxes.clear()
+
+
 func _process(delta: float) -> void:
 	if _anemometer_rotor != null:
 		_anemometer_rotor.rotation.y += delta * (2.6 + GameState.wind_strength * 5.2)
@@ -719,7 +727,7 @@ func _build_residential_town_roads_and_buildings() -> void:
 	# (door (-142, -232.6) = local (0, +5.4) 100% clear!), 4-sided shuttered windows & sign_school.png
 	var sch := Node3D.new()
 	sch.name = "TruongSaPrimarySchool"
-	sch.position = Vector3(-142.0, g, -238.0)
+	sch.position = Vector3(-142.0, py, -238.0)
 	add_child(sch)
 	WorldBuilderUtils.add_box(sch, Vector3(0, 2.5, 0), Vector3(19.0, 5.0, 8.6), WorldBuilderUtils.get_mat("stucco_peach"), true, true)
 	WorldBuilderUtils.add_building_trim(sch, 19.0, 5.0, 8.6, m_white, 0.50, -1.0)
@@ -736,7 +744,7 @@ func _build_residential_town_roads_and_buildings() -> void:
 	WorldBuilderUtils.add_rooftop_water_tank(sch, Vector3(-6.2, 6.22, -2.2), 0.0, 0.85)
 	WorldBuilderUtils.add_ac_unit(sch, Vector3( 9.5, 2.8, -2.5),  PI * 0.5)
 	WorldBuilderUtils.add_ac_unit(sch, Vector3(-9.5, 2.8, -2.5), -PI * 0.5)
-	occluder_boxes.append(AABB(Vector3(-151.0, g, -242.0), Vector3(18.0, 4.8, 8.2)))
+	occluder_boxes.append(AABB(Vector3(-151.0, py, -242.0), Vector3(18.0, 4.8, 8.2)))
 	_build_vietnamese_primary_school_campus(py)
 
 	# Tram Y Te Quan Dan Y (-124, -168) — 4-slope hipped blue roof, West glazed clinic door
@@ -1121,12 +1129,12 @@ func _build_vietnamese_primary_school_campus(py: float) -> void:
 	WorldBuilderUtils.create_multimesh(campus, "SchoolFencePicketsMM", picket_mesh, picket_xforms, false, 180.0)
 
 	# ------------------------------------------------------------------
-	# 4. BULLETIN / EMULATION BOARD "NGHIN VIEC TOT" AT (-148.0, py, -229.9)
+	# 4. BULLETIN / EMULATION BOARD "NGHIN VIEC TOT" AT (-148.35, py, -230.15)
 	#    Frame + mini red-tile canopy roof (+0 DC batched); sign face shares gate atlas!
 	# ------------------------------------------------------------------
 	var bul := Node3D.new()
 	bul.name = "SchoolBulletinBoard"
-	bul.position = Vector3(-148.0, 0.0, -229.9)
+	bul.position = Vector3(-148.35, 0.0, -230.15)
 	campus.add_child(bul)
 	var bul_col_body := StaticBody3D.new()
 	bul_col_body.name = "BulletinBoardCollider"
@@ -1412,15 +1420,18 @@ func _build_school_signboards_atlas_mesh(campus: Node3D, gate_cx: float, fz_sout
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 
+	# 2px UV inset margin on 1024x512 atlas to prevent mipmap bleed across the v = 0.5 seam!
+	const INV_W := 1.0 / 1024.0
+	const INV_H := 1.0 / 512.0
 	# Top half UV (0..1, 0..0.5): Main Gate Signboard ("TRUONG TIEU HOC TRUONG SA" / "TIEN HOC LE - HAU HOC VAN")
-	var uv_gate := Rect2(0.0, 0.0, 1.0, 0.5)
+	var uv_gate := Rect2(2.0 * INV_W, 2.0 * INV_H, 1020.0 * INV_W, 252.0 * INV_H)
 	_st_uv_quad_xf(st, Transform3D(Basis.IDENTITY, Vector3(gate_cx, 3.74, fz_south + 0.135)), 7.36, 1.02, uv_gate)
 	_st_uv_quad_xf(st, Transform3D(Basis(Vector3.UP, PI), Vector3(gate_cx, 3.74, fz_south - 0.135)), 7.36, 1.02, uv_gate)
 
-	# Bottom half UV (0..1, 0.5..1.0): Emulation Bulletin Board ("NGHIN VIEC TOT") at (-148.0, 1.48, -229.9)
-	var uv_bul := Rect2(0.0, 0.5, 1.0, 0.5)
-	_st_uv_quad_xf(st, Transform3D(Basis(Vector3.UP, PI), Vector3(-148.0, 1.48, -229.9 - 0.062)), 2.12, 1.06, uv_bul)
-	_st_uv_quad_xf(st, Transform3D(Basis.IDENTITY, Vector3(-148.0, 1.48, -229.9 + 0.062)), 2.12, 1.06, uv_bul)
+	# Bottom half UV (0..1, 0.5..1.0): Emulation Bulletin Board ("NGHIN VIEC TOT") at (-148.35, 1.48, -230.15)
+	var uv_bul := Rect2(2.0 * INV_W, 258.0 * INV_H, 1020.0 * INV_W, 252.0 * INV_H)
+	_st_uv_quad_xf(st, Transform3D(Basis(Vector3.UP, PI), Vector3(-148.35, 1.48, -230.15 - 0.062)), 2.12, 1.06, uv_bul)
+	_st_uv_quad_xf(st, Transform3D(Basis.IDENTITY, Vector3(-148.35, 1.48, -230.15 + 0.062)), 2.12, 1.06, uv_bul)
 
 	var smat := StandardMaterial3D.new()
 	smat.albedo_color = Color(0.95, 0.94, 0.92)

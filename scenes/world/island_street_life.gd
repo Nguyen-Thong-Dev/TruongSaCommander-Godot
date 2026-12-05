@@ -1185,7 +1185,7 @@ func _build_flower_pots() -> void:
 		# Cultural Hall (door -209, -218)
 		Vector3(-209.5, GY, -222.2), Vector3(-209.5, GY, -213.8),
 		# Primary School (door -142, -232.6)
-		Vector3(-147.5, PY, -233.0), Vector3(-136.5, PY, -233.0),
+		Vector3(-148.1, PY, -233.0), Vector3(-136.5, PY, -233.0),
 		# Town Cafe (door -210.8, -172)
 		Vector3(-210.6, GY, -175.6), Vector3(-210.6, GY, -168.4),
 		# Central Parade Plaza 4 corners (Wave 6: Monument has 4 built-in corner planters; legacy +/-5.4 pots removed; NE pot cleanly South of Kamaz z=-230!)
@@ -1324,8 +1324,8 @@ func _build_motorbikes_and_bicycles() -> void:
 		[Vector3(-173.2, GY,     -178.8),  2.95, Color(0.28, 0.68, 0.46)], # House 5
 		[Vector3(-211.4, GY,     -177.8),  1.70, Color(0.92, 0.90, 0.84)], # Town Cafe
 		[Vector3(-213.4, GY,     -211.2),  1.30, Color(0.24, 0.56, 0.84)], # Cultural Hall
-		[Vector3(-153.2, PY,     -237.5),  1.52, Color(0.88, 0.28, 0.34)], # Primary School #1
-		[Vector3(-153.2, PY,     -239.2),  1.62, Color(0.24, 0.64, 0.52)], # Primary School #2
+		[Vector3(-155.4, PY,     -237.5),  1.52, Color(0.88, 0.28, 0.34)], # Primary School #1
+		[Vector3(-155.4, PY,     -239.2),  1.62, Color(0.24, 0.64, 0.52)], # Primary School #2
 		[Vector3( -70.2, PIER_Y,  -47.4),  0.15, Color(0.82, 0.85, 0.88)], # Mainland Terminal
 	]
 

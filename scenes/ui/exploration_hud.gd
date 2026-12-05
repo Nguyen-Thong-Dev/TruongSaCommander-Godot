@@ -1901,6 +1901,8 @@ func _get_short_location_vi() -> String:
 		return "Quân Cảng"
 	if p.z > -60.0 and p.x < -14.0 and p.x > -120.0:
 		return "Cảng Đất Liền"
+	if p.x >= -130.0 and p.x <= -102.0 and p.z >= -144.0 and p.z <= -115.0:
+		return "Công Viên Thể Thao"
 	if p.z > -142.0 and p.x <= -140.0:
 		return "Âu Tàu Ngư Dân"
 	if p.x < -65.0 and p.z <= -142.0:

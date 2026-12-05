@@ -23,6 +23,7 @@ const NPC_MIN_SEP_DIST: float = 0.72
 const NPC_SOFT_SEP_DIST: float = 1.08
 const INDOOR_WALK_SPEED: float = 1.05
 const INDOOR_CHAT_DIST_SQ: float = 2.2 * 2.2
+const BRIGADE_WEST_GATE_PODIUM := Vector3(151.05, 2.78, -198.35)
 
 const INDOOR_FAMILY_CHAT_LINES: PackedStringArray = [
 	"Nước trà vừa pha thơm lắm, ngồi xuống nghỉ tay chút đi!",
@@ -255,7 +256,7 @@ func _ready() -> void:
 	_nav_agent.avoidance_enabled = true
 	_nav_agent.radius = 0.42 if not is_child else 0.34
 	_nav_agent.height = 1.75 if not is_child else 1.25
-	_nav_agent.path_desired_distance = 0.45
+	_nav_agent.path_desired_distance = 0.48
 	_nav_agent.target_desired_distance = 0.50
 	_nav_agent.neighbor_distance = 4.6
 	_nav_agent.max_neighbors = 6
@@ -397,9 +398,15 @@ func is_physically_outdoors() -> bool:
 
 
 func is_fixed_guard_post() -> bool:
-	if npc_id == "gate_guard_1" or npc_id == "gate_guard_2":
+	if npc_id == "gate_guard_1" or npc_id == "gate_guard_2" or npc_id == "hq_guard_1" or npc_id == "hq_guard_2":
 		return true
 	return is_military and goal_prop == "rifle" and goal_mode == "outdoor_spot"
+
+
+func _is_exact_podium_post(pos: Vector3) -> bool:
+	if npc_id == "hq_guard_1" or npc_id == "hq_guard_2":
+		return true
+	return pos.distance_squared_to(BRIGADE_WEST_GATE_PODIUM) < 0.25
 
 
 func on_weather_changed(weather_name: String, immediate: bool = false) -> void:
@@ -557,6 +564,8 @@ func set_schedule_goal(goal: Dictionary, immediate_snap: bool = false) -> void:
 	goal_yaw = float(goal.get("yaw", 0.0))
 	goal_move_anim = str(goal.get("move_anim", "walk"))
 	goal_move_speed = float(goal.get("speed", 2.4))
+	if _nav_agent != null:
+		_nav_agent.path_desired_distance = 0.85 if goal_move_anim == "run" else 0.48
 	goal_patrol_radius = float(goal.get("patrol_radius", 2.0))
 	goal_loop_points = goal.get("loop_points", PackedVector3Array())
 	volleyball_team = int(goal.get("volleyball_team", -1))
@@ -572,9 +581,10 @@ func set_schedule_goal(goal: Dictionary, immediate_snap: bool = false) -> void:
 		goal_loop_index = _rng_seed % goal_loop_points.size()
 		goal_pos = goal_loop_points[goal_loop_index]
 
-	# Snap goal position onto baked NavMesh cleanly when on island (skip submarine crew, offshore, exact exercise & outdoor tea stools!)
+	# Snap goal position onto baked NavMesh cleanly when on island (skip submarine crew, offshore, exact exercise, outdoor tea stools & exact sentry podiums!)
 	var is_outdoor_seat := (goal_mode == "outdoor_spot") and HumanoidRigHelper.is_seated_activity(goal_activity)
-	if goal_mode != "offshore" and goal_building_id != "submarine_interior" and not (goal_mode == "outdoor_spot" and _is_exact_exercise_station(goal_activity)) and not is_outdoor_seat:
+	var is_podium_post := (goal_mode == "outdoor_spot") and _is_exact_podium_post(goal_pos)
+	if goal_mode != "offshore" and goal_building_id != "submarine_interior" and not (goal_mode == "outdoor_spot" and _is_exact_exercise_station(goal_activity)) and not is_outdoor_seat and not is_podium_post:
 		goal_pos = _snap_to_navmesh(goal_pos)
 
 	if not _staged_indoors:
@@ -1708,7 +1718,8 @@ func _tick_outdoor_movement(delta: float, use_rvo: bool, phys_delta: float = -1.
 
 	var is_exact_exercise := (not shelter_override) and (goal_mode == "outdoor_spot") and _is_exact_exercise_station(goal_activity)
 	var is_exact_seat := (not shelter_override) and (goal_mode == "outdoor_spot") and HumanoidRigHelper.is_seated_activity(goal_activity)
-	var arrive_r := 1.05 if (is_exact_exercise or is_exact_seat) else (0.55 if (not shelter_override and goal_mode == "outdoor_loop") else 0.85)
+	var is_exact_podium := (not shelter_override) and (goal_mode == "outdoor_spot") and _is_exact_podium_post(goal_pos)
+	var arrive_r := 1.05 if (is_exact_exercise or is_exact_seat or is_exact_podium) else (0.55 if (not shelter_override and goal_mode == "outdoor_loop") else 0.85)
 	if dist_t <= arrive_r:
 		_moving_speed = 0.0
 		_cached_horiz_vel = Vector2.ZERO
@@ -1719,8 +1730,8 @@ func _tick_outdoor_movement(delta: float, use_rvo: bool, phys_delta: float = -1.
 			_using_micro_subtarget = false
 		if use_rvo and _nav_agent.avoidance_enabled:
 			_nav_agent.set_velocity(Vector3.ZERO)
-		if is_exact_exercise or is_exact_seat:
-			# Millimeter-exact station / outdoor stool lock (no NavMesh drift or soft separation push!)
+		if is_exact_exercise or is_exact_seat or is_exact_podium:
+			# Millimeter-exact station / outdoor stool / sentry podium lock (no NavMesh drift, sink, float or soft separation push!)
 			global_position = goal_pos
 			rotation.y = goal_yaw
 			velocity = Vector3.ZERO
@@ -1824,7 +1835,8 @@ func _tick_outdoor_movement(delta: float, use_rvo: bool, phys_delta: float = -1.
 			rotation.y = lerp_angle(rotation.y, yaw_to_player, clampf(delta * 5.0, 0.0, 1.0))
 
 	# Zero-allocation wall-stuck recovery: if stalled (> 1.8s at < 0.18 m/s while dist_t > arrive_r and not yielding),
-	# gently nudge back onto NavMesh & force path recalculation; skip jammed outdoor_loop waypoint on 2nd consecutive stall!
+	# pull back onto NavMesh (or sidestep +/-0.35m L/R if already on NavMesh) & force path recalculation;
+	# skip jammed outdoor_loop/micro waypoint on 2nd stall, or cleanly complete nearby arrival on 3rd stall!
 	if not near_player_yield and _moving_speed < 0.18:
 		_wall_stuck_timer += delta
 		if _wall_stuck_timer > 1.8:
@@ -1840,6 +1852,29 @@ func _tick_outdoor_movement(delta: float, use_rvo: bool, phys_delta: float = -1.
 				global_position.z += (pull_dz / pull_len) * pull_step
 				if safe_nav.y >= 2.22:
 					global_position.y = maxf(global_position.y, safe_nav.y)
+			else:
+				# Already on NavMesh but pinched by a corner/doorframe/prop -> alternating perpendicular +/-0.35m sidestep (zero-alloc)
+				var side_sign := 1.0 if ((_wall_stuck_count % 2) == 1) else -1.0
+				var dir_x := desired_dir.x
+				var dir_z := desired_dir.z
+				if dir_x * dir_x + dir_z * dir_z < 0.01:
+					dir_x = -sin(rotation.y)
+					dir_z = -cos(rotation.y)
+				var probe_pos := Vector3(
+					global_position.x + (-dir_z * side_sign) * 0.35,
+					global_position.y,
+					global_position.z + (dir_x * side_sign) * 0.35
+				)
+				var side_nav := _snap_to_navmesh(probe_pos)
+				var side_dx := side_nav.x - global_position.x
+				var side_dz := side_nav.z - global_position.z
+				var side_len := sqrt(side_dx * side_dx + side_dz * side_dz)
+				if side_len > 0.02:
+					var side_step := minf(side_len, 0.35)
+					global_position.x += (side_dx / side_len) * side_step
+					global_position.z += (side_dz / side_len) * side_step
+					if side_nav.y >= 2.22:
+						global_position.y = maxf(global_position.y, side_nav.y)
 			if _wall_stuck_count >= 2 and not shelter_override and goal_mode == "outdoor_loop" and not goal_loop_points.is_empty():
 				goal_loop_index = (goal_loop_index + 1) % goal_loop_points.size()
 				goal_pos = _snap_to_navmesh(goal_loop_points[goal_loop_index])
@@ -1849,6 +1884,30 @@ func _tick_outdoor_movement(delta: float, use_rvo: bool, phys_delta: float = -1.
 				_using_micro_subtarget = false
 				target_now = goal_pos
 				_wall_stuck_count = 0
+			elif _wall_stuck_count >= 3 and _indoor_state == 1 and dist_t <= 3.0:
+				_indoor_state = 2
+				global_position = goal_pos
+				_moving_speed = 0.0
+				velocity = Vector3.ZERO
+				_cached_horiz_vel = Vector2.ZERO
+				_is_phys_stationary = true
+				_wall_stuck_count = 0
+				_set_active_weather_gear("none")
+				_apply_context_visibility(false)
+				if is_child:
+					sync_student_outfit_and_backpack(GameState.time_of_day)
+				return
+			elif _wall_stuck_count >= 3 and not shelter_override and goal_mode == "outdoor_spot" and dist_t <= 2.4:
+				global_position = goal_pos
+				rotation.y = goal_yaw
+				_moving_speed = 0.0
+				velocity = Vector3.ZERO
+				_cached_horiz_vel = Vector2.ZERO
+				_is_phys_stationary = true
+				_wall_stuck_count = 0
+				if use_rvo and _nav_agent.avoidance_enabled:
+					_nav_agent.set_velocity(Vector3.ZERO)
+				return
 			_has_safe_vel = false
 			_nav_agent.target_position = target_now + Vector3(0.0, 0.02, 0.0)
 			_nav_agent.target_position = target_now
@@ -1863,7 +1922,7 @@ func _tick_micro_actions(delta: float) -> void:
 		return
 	if goal_mode == "outdoor_loop" or goal_mode == "volleyball":
 		return
-	if goal_activity == "salute" or _is_exact_exercise_station(goal_activity) or goal_activity == "meditate_pray" or goal_activity == "climb_obstacle":
+	if goal_activity == "salute" or _is_exact_exercise_station(goal_activity) or _is_exact_podium_post(goal_pos) or goal_activity == "meditate_pray" or goal_activity == "climb_obstacle":
 		return
 
 	_micro_timer -= delta

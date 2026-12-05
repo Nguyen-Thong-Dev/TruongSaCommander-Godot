@@ -2059,12 +2059,12 @@ func _build_command_hq_courtyard_and_gate(
 		WorldBuilderUtils.add_box(leaf, Vector3(0.0, 1.15, -leaf_len * 0.5), Vector3(0.08, 0.34, 0.34), m_red, false, false)
 		WorldBuilderUtils.add_box(leaf, Vector3(0.0, 1.15, -leaf_len * 0.5), Vector3(0.09, 0.20, 0.20), m_gold, false, false)
 
-	# 2 Ceremonial Red-Yellow Guard Podiums IN FRONT OF (outside) HQ Gate at world (+/-5.40, 2.52, -198.95)
-	# Relative to gate_root (world 0, 2.52, -200.4): local (+/-5.40, 0.0, +1.45), no collider, CPU batched (+0 DC!)
+	# 2 Ceremonial Red-Yellow Guard Podiums IN FRONT OF (outside) HQ Gate at world (+/-5.40, 2.52, -199.30)
+	# Relative to gate_root (world 0, 2.52, -200.4): local (+/-5.40, 0.0, +1.10), solid top Y = 2.58m, CPU batched (+0 DC!)
 	for side_p: float in [-1.0, 1.0]:
 		var pod_x := side_p * 5.40
-		var pod_z := 1.45
-		WorldBuilderUtils.add_box(gate_root, Vector3(pod_x, 0.030, pod_z), Vector3(0.88, 0.06, 0.88), m_red, false, false)
+		var pod_z := 1.10
+		WorldBuilderUtils.add_box(gate_root, Vector3(pod_x, 0.030, pod_z), Vector3(0.88, 0.06, 0.88), m_red, true, false)
 		WorldBuilderUtils.add_box(gate_root, Vector3(pod_x, 0.062, pod_z - 0.39), Vector3(0.84, 0.008, 0.06), m_gold, false, false)
 		WorldBuilderUtils.add_box(gate_root, Vector3(pod_x, 0.062, pod_z + 0.39), Vector3(0.84, 0.008, 0.06), m_gold, false, false)
 		WorldBuilderUtils.add_box(gate_root, Vector3(pod_x - 0.39, 0.062, pod_z), Vector3(0.06, 0.008, 0.72), m_gold, false, false)

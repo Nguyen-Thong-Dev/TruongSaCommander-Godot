@@ -588,39 +588,39 @@ func _build_marine_brigade_147_base() -> void:
 	WorldBuilderUtils.add_sign_panel(gate, Vector3(-0.57, 6.45, 0.0), Vector2(6.8, 1.7), "sign_brigade_147.png", -PI * 0.5)
 	WorldBuilderUtils.add_sign_panel(gate, Vector3( 0.57, 6.45, 0.0), Vector2(6.8, 1.7), "sign_brigade_147.png",  PI * 0.5)
 
-	# Symmetric Twin Guardhouses: North (151.4, -200.6) & South (151.4, -183.4), both >= 2.86m clear of BTR lane!
+	# Symmetric Twin Guardhouses: North (150.8, -201.35) & South (150.8, -182.65), clear of pillars & >= 2.06m clear of BTR lane!
 	for side_z: float in [-1.0, 1.0]:
-		var gh_z: float = side_z * 8.6
-		WorldBuilderUtils.add_box(gate, Vector3(2.0, 1.55, gh_z), Vector3(3.0, 3.1, 3.0), m_cream, true, true)
-		WorldBuilderUtils.add_box(gate, Vector3(2.0, 0.22, gh_z), Vector3(3.14, 0.44, 3.14), m_granite, false, false)
-		WorldBuilderUtils.add_box(gate, Vector3(2.0, 3.04, gh_z), Vector3(3.16, 0.16, 3.16), m_white, false, false)
-		WorldBuilderUtils.add_box(gate, Vector3(2.0, 2.90, gh_z), Vector3(3.18, 0.08, 3.18), m_red, false, false)
-		WorldBuilderUtils.add_hip_roof(gate, Vector3(2.0, 3.1, gh_z), 3.0, 3.0, 0.95, m_roof, 0.45, true)
-		WorldBuilderUtils.add_recessed_window(gate, Vector3(0.50, 1.85, gh_z), -PI * 0.5, 1.75, 1.15, false, false)
+		var gh_z: float = side_z * 9.35
+		WorldBuilderUtils.add_box(gate, Vector3(1.40, 1.55, gh_z), Vector3(2.6, 3.1, 2.8), m_cream, true, true)
+		WorldBuilderUtils.add_box(gate, Vector3(1.40, 0.22, gh_z), Vector3(2.74, 0.44, 2.94), m_granite, false, false)
+		WorldBuilderUtils.add_box(gate, Vector3(1.40, 3.04, gh_z), Vector3(2.76, 0.16, 2.96), m_white, false, false)
+		WorldBuilderUtils.add_box(gate, Vector3(1.40, 2.90, gh_z), Vector3(2.78, 0.08, 2.98), m_red, false, false)
+		WorldBuilderUtils.add_hip_roof(gate, Vector3(1.40, 3.1, gh_z), 2.6, 2.8, 0.92, m_roof, 0.40, true)
+		WorldBuilderUtils.add_recessed_window(gate, Vector3(0.10, 1.85, gh_z), -PI * 0.5, 1.75, 1.15, false, false)
 		# Inner gate-facing observation window (North booth faces +Z, South booth faces -Z)
 		WorldBuilderUtils.add_recessed_window(
 			gate,
-			Vector3(2.0, 1.85, gh_z - side_z * 1.50),
+			Vector3(1.40, 1.85, gh_z - side_z * 1.40),
 			0.0 if side_z < 0.0 else PI,
 			1.75, 1.15, false, false
 		)
-		WorldBuilderUtils.add_framed_doorway(gate, Vector3(3.50, 0.0, gh_z), PI * 0.5, 1.05, 2.25, false, "wood", false, false)
+		WorldBuilderUtils.add_framed_doorway(gate, Vector3(2.70, 0.0, gh_z), PI * 0.5, 1.05, 2.25, false, "wood", false, false)
 		# Subtle emissive porch strip above doorway (0 dynamic lights!)
-		WorldBuilderUtils.add_box(gate, Vector3(3.56, 2.52, gh_z), Vector3(0.08, 0.08, 0.72), _base_lamp_mat, false, false)
+		WorldBuilderUtils.add_box(gate, Vector3(2.76, 2.52, gh_z), Vector3(0.08, 0.08, 0.72), _base_lamp_mat, false, false)
 
-		# Ceremonial Red-Yellow Sentry Podium ("Buc Gac Tieu Binh") tucked neatly behind pillar (world x=151.05, z=-198.35/-185.65)
+		# Ceremonial Red-Yellow Sentry Podium ("Buc Gac Tieu Binh") tucked neatly behind pillar (world x=151.05, z=-198.35/-185.65, solid top Y=2.78m)
 		var pod_pos := Vector3(1.65, 0.0, side_z * 6.35)
-		WorldBuilderUtils.add_box(gate, pod_pos + Vector3(0.0, 0.11, 0.0), Vector3(0.96, 0.22, 0.96), m_red, false, false)
-		WorldBuilderUtils.add_box(gate, pod_pos + Vector3(0.0, 0.24, 0.0), Vector3(0.88, 0.05, 0.88), m_gold, false, false)
-		WorldBuilderUtils.add_box(gate, pod_pos + Vector3(0.0, 0.28, 0.0), Vector3(0.76, 0.04, 0.76), m_white, false, false)
+		WorldBuilderUtils.add_box(gate, pod_pos + Vector3(0.0, 0.11, 0.0), Vector3(0.96, 0.22, 0.96), m_red, true, false)
+		WorldBuilderUtils.add_box(gate, pod_pos + Vector3(0.0, 0.24, 0.0), Vector3(0.88, 0.05, 0.88), m_gold, true, false)
+		WorldBuilderUtils.add_box(gate, pod_pos + Vector3(0.0, 0.28, 0.0), Vector3(0.76, 0.04, 0.76), m_white, true, false)
 		# Sleek rear ceremonial sun-canopy stanchion + red-gold pyramidal sentry shade (headroom 2.38m)
 		WorldBuilderUtils.add_cylinder(gate, pod_pos + Vector3(0.38, 1.24, 0.0), 0.04, 0.05, 2.28, m_gold, false, false, 8)
 		WorldBuilderUtils.add_box(gate, pod_pos + Vector3(0.0, 2.40, 0.0), Vector3(1.12, 0.08, 1.12), m_gold, false, false)
 		WorldBuilderUtils.add_hip_roof(gate, pod_pos + Vector3(0.0, 2.44, 0.0), 1.04, 1.04, 0.34, m_red, 0.08, false)
 		WorldBuilderUtils.add_cylinder(gate, pod_pos + Vector3(0.0, 2.84, 0.0), 0.02, 0.06, 0.16, m_gold, false, false, 6)
 
-		# Symmetric Military Flowerbed flanking outer side of each guardhouse (world x=151.4, z=-203.6/-180.4, >=3.0m clear of BTR!)
-		_add_brigade_flowerbed(gate, Vector3(2.0, 0.0, side_z * 11.6), 2.80, 1.60, 0.0, m_granite, m_white, m_red, m_gold, m_soil, m_bush, true)
+		# Symmetric Military Flowerbed flanking outer side of each guardhouse (world x=150.8, z=-204.15/-179.85, >=2.5m clear of BTR!)
+		_add_brigade_flowerbed(gate, Vector3(1.40, 0.0, side_z * 12.15), 2.50, 1.50, 0.0, m_granite, m_white, m_red, m_gold, m_soil, m_bush, true)
 
 	# Grounded barrier housing pedestal + raised red-white striped barrier arm (open upward 74 deg -> 11m road 100% clear!)
 	WorldBuilderUtils.add_box(gate, Vector3(1.2, 0.50, -5.55), Vector3(0.36, 1.00, 0.36), m_red, false, false)
@@ -821,6 +821,9 @@ func _build_marine_brigade_147_base() -> void:
 		b_sign_mi.name = "Brigade147SignboardsAll"
 		b_sign_mi.mesh = b_sign_mesh
 		b_sign_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		b_sign_mi.visibility_range_end = 220.0
+		b_sign_mi.visibility_range_end_margin = 24.0
+		b_sign_mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
 		b_sign_mi.set_meta("no_batch", true)
 		root.add_child(b_sign_mi)
 
@@ -939,7 +942,7 @@ func _build_brigade_watchtowers(root: Node3D) -> void:
 				var lx: float = sx * leg_off
 				var lz: float = sz * leg_off
 				WorldBuilderUtils.add_box(wt, Vector3(lx, 0.56, lz), Vector3(0.42, 0.88, 0.42), m_conc, false, false)
-				WorldBuilderUtils.add_box(wt, Vector3(lx, 3.02, lz), Vector3(0.24, 5.56, 0.24), m_steel, false, true)
+				WorldBuilderUtils.add_box(wt, Vector3(lx, 3.02, lz), Vector3(0.24, 5.56, 0.24), m_steel, false, false)
 
 		# Horizontal tie beams at mid-height (Y = 3.00m) & under platform (Y = 5.66m) + 2-tier X-bracing on all 4 faces
 		for y_beam: float in [3.00, 5.66]:
@@ -1045,7 +1048,7 @@ func _build_brigade_command_traditions_building(root: Node3D, st_signs: SurfaceT
 	# Grand 4-slope Vietnamese Hipped Red-Tile Roof covering BOTH core & East corridor seamlessly!
 	WorldBuilderUtils.add_hip_roof(cmd, Vector3(1.10, 9.00, 0.0), 13.6, 22.0, 2.85, m_roof, 0.72, true)
 	# Central East Entrance Pediment Gable + National Emblem Medallion overlooking the Parade Ground
-	WorldBuilderUtils.add_pitched_gable_roof(cmd, Vector3(6.95, 9.02, 0.0), 2.8, 7.6, 1.48, m_roof, m_white, 0.30, false, false)
+	WorldBuilderUtils.add_pitched_gable_roof(cmd, Vector3(6.75, 9.02, 0.0), 2.8, 7.6, 1.48, m_roof, m_white, 0.30, true, false)
 	var cmd_med_g := WorldBuilderUtils.add_cylinder(cmd, Vector3(8.18, 9.65, 0.0), 0.56, 0.58, 0.08, m_gold, false, false, 14)
 	cmd_med_g.rotation.z = PI * 0.5
 	var cmd_med_r := WorldBuilderUtils.add_cylinder(cmd, Vector3(8.22, 9.65, 0.0), 0.47, 0.47, 0.04, m_red, false, false, 14)
@@ -1176,7 +1179,7 @@ func _build_brigade_logistics_and_motor_pool(root: Node3D, st_signs: SurfaceTool
 	for sx: float in [-7.8, -2.6, 2.6, 7.8]:
 		for sz: float in [-6.0, 6.0]:
 			WorldBuilderUtils.add_box(mp, Vector3(sx, 0.25, sz), Vector3(0.54, 0.30, 0.54), m_white, false, false)
-			WorldBuilderUtils.add_box(mp, Vector3(sx, 2.65, sz), Vector3(0.32, 5.10, 0.32), m_steel, true, true)
+			WorldBuilderUtils.add_box(mp, Vector3(sx, 2.65, sz), Vector3(0.32, 5.10, 0.32), m_steel, true, false)
 	# Rear East masonry windbreak wall (height 2.8m) + upper steel bracing posts to roof eaves
 	WorldBuilderUtils.add_box(mp, Vector3(7.95, 1.45, 0.0), Vector3(0.45, 2.70, 12.2), m_cream, true, true)
 	WorldBuilderUtils.add_box(mp, Vector3(7.95, 2.84, 0.0), Vector3(0.52, 0.10, 12.3), m_white, false, false)
@@ -1263,19 +1266,19 @@ func _build_brigade_flagpole_and_parade_ground(root: Node3D, st_signs: SurfaceTo
 	root.add_child(dais)
 
 	# 3-Step Grey-Red Ceremonial Stone Dais (7.50m x 4.60m -> 6.70m x 3.90m -> 5.90m x 3.20m, top Y = +0.62m)
-	WorldBuilderUtils.add_box(dais, Vector3(0.0, 0.10, 0.0), Vector3(7.50, 0.20, 4.60), m_granite, true, true)
+	WorldBuilderUtils.add_box(dais, Vector3(0.0, 0.10, 0.0), Vector3(7.50, 0.20, 4.60), m_granite, true, false)
 	WorldBuilderUtils.add_box(dais, Vector3(0.0, 0.21, 0.0), Vector3(7.56, 0.04, 4.66), m_red, false, false)
 
-	WorldBuilderUtils.add_box(dais, Vector3(0.0, 0.30, 0.0), Vector3(6.70, 0.20, 3.90), m_granite, true, true)
+	WorldBuilderUtils.add_box(dais, Vector3(0.0, 0.30, 0.0), Vector3(6.70, 0.20, 3.90), m_granite, true, false)
 	WorldBuilderUtils.add_box(dais, Vector3(0.0, 0.41, 0.0), Vector3(6.76, 0.04, 3.96), m_red, false, false)
 
-	WorldBuilderUtils.add_box(dais, Vector3(0.0, 0.51, 0.0), Vector3(5.90, 0.22, 3.20), m_white, true, true)
+	WorldBuilderUtils.add_box(dais, Vector3(0.0, 0.51, 0.0), Vector3(5.90, 0.22, 3.20), m_white, true, false)
 	WorldBuilderUtils.add_box(dais, Vector3(0.0, 0.63, 0.0), Vector3(5.98, 0.04, 3.28), m_gold, false, false)
 
-	# Smooth walkable South ceremonial stair entry + red carpet runner (width 2.40m, centered at x=0)
-	WorldBuilderUtils.add_box(dais, Vector3(0.0, 0.632, 0.30), Vector3(2.40, 0.02, 2.60), m_red, false, false)
-	WorldBuilderUtils.add_box(dais, Vector3(0.0, 0.422, 1.78), Vector3(2.40, 0.02, 0.40), m_red, false, false)
-	WorldBuilderUtils.add_box(dais, Vector3(0.0, 0.222, 2.12), Vector3(2.40, 0.02, 0.40), m_red, false, false)
+	# Smooth walkable South ceremonial stair entry + red carpet runner (width 2.40m, centered at x=0, 12mm proud of gold trim)
+	WorldBuilderUtils.add_box(dais, Vector3(0.0, 0.662, 0.30), Vector3(2.40, 0.02, 2.60), m_red, false, false)
+	WorldBuilderUtils.add_box(dais, Vector3(0.0, 0.442, 1.78), Vector3(2.40, 0.02, 0.40), m_red, false, false)
+	WorldBuilderUtils.add_box(dais, Vector3(0.0, 0.242, 2.12), Vector3(2.40, 0.02, 0.40), m_red, false, false)
 	WorldBuilderUtils.add_collider_ramp(dais, Vector3(0.0, 0.0, 2.38), Vector3(0.0, 0.62, 1.54), 2.36, 0.10)
 
 	# White-Red Ceremonial Balustrade Railing wrapping West, East & South wings (leaving 2.4m stair opening!)
@@ -1354,26 +1357,26 @@ func _build_brigade_flagpole_and_parade_ground(root: Node3D, st_signs: SurfaceTo
 	WorldBuilderUtils.add_vietnam_flag(flag_pivot, Vector3(2.04, 0.0, 0.0), 3.9, 2.6, false)
 	_brigade_flag_cloth = flag_pivot
 
-	# ---- Crisp White Parade Formation Grid Markings on Central Square x[172..210], z[-214..-206.5] ----
+	# ---- Crisp White Parade Formation Grid Markings on Central Square x[175.8..210], z[-214..-206.75] ----
 	# Concrete parade apron top is PAD_Y + 0.015 = 2.495m -> lines sit at Y = 2.508m (0 Z-fighting, 0 colliders!)
 	var line_y := PAD_Y + 0.028
 	var line_t := 0.014
 	var line_w := 0.11
-	# Outer perimeter border lines (North z=-214.0, South z=-206.5, West x=172.0, East x=210.0)
-	WorldBuilderUtils.add_box(root, Vector3(191.0, line_y, -214.0), Vector3(38.0, line_t, line_w), m_white, false, false)
-	WorldBuilderUtils.add_box(root, Vector3(191.0, line_y, -206.5), Vector3(38.0, line_t, line_w), m_white, false, false)
-	WorldBuilderUtils.add_box(root, Vector3(172.0, line_y, -210.25), Vector3(line_w, line_t, 7.6), m_white, false, false)
-	WorldBuilderUtils.add_box(root, Vector3(210.0, line_y, -210.25), Vector3(line_w, line_t, 7.6), m_white, false, false)
+	# Outer perimeter border lines (North z=-214.0, South z=-206.75, West x=175.8, East x=210.0)
+	WorldBuilderUtils.add_box(root, Vector3(192.9, line_y, -214.0), Vector3(34.2, line_t, line_w), m_white, false, false)
+	WorldBuilderUtils.add_box(root, Vector3(192.9, line_y, -206.75), Vector3(34.2, line_t, line_w), m_white, false, false)
+	WorldBuilderUtils.add_box(root, Vector3(175.8, line_y, -210.375), Vector3(line_w, line_t, 7.35), m_white, false, false)
+	WorldBuilderUtils.add_box(root, Vector3(210.0, line_y, -210.375), Vector3(line_w, line_t, 7.35), m_white, false, false)
 	# Crisp platoon formation grid across the open East parade sector x[186.5..209.5], z[-213.6..-206.9] (clear of Dais!)
 	for gz: float in [-212.2, -210.3, -208.4]:
 		WorldBuilderUtils.add_box(root, Vector3(198.0, line_y, gz), Vector3(23.0, line_t, 0.08), m_white, false, false)
 	for gx: float in [186.5, 192.25, 198.0, 203.75]:
-		WorldBuilderUtils.add_box(root, Vector3(gx, line_y, -210.25), Vector3(0.08, line_t, 7.4), m_white, false, false)
+		WorldBuilderUtils.add_box(root, Vector3(gx, line_y, -210.375), Vector3(0.08, line_t, 7.20), m_white, false, false)
 	# Platoon commander front-rank alignment cross ticks (x in [188..208])
 	for px: float in [189.4, 195.1, 200.9, 206.6]:
 		WorldBuilderUtils.add_box(root, Vector3(px, line_y, -207.4), Vector3(0.55, line_t, 0.12), m_gold, false, false)
-	# West flank ceremonial alignment stripe (x[172.6..176.0], skipping Flagpole Dais footprint cleanly!)
-	WorldBuilderUtils.add_box(root, Vector3(174.3, line_y, -210.25), Vector3(0.08, line_t, 7.2), m_white, false, false)
+	# West flank ceremonial alignment stripe (x=176.5, skipping Command Building, flowerbeds & Flagpole Dais cleanly!)
+	WorldBuilderUtils.add_box(root, Vector3(176.5, line_y, -210.375), Vector3(0.08, line_t, 7.20), m_white, false, false)
 
 
 func _build_brigade_slogans_and_south_strip(root: Node3D, st_signs: SurfaceTool) -> void:
@@ -1422,12 +1425,12 @@ func _build_brigade_slogans_and_south_strip(root: Node3D, st_signs: SurfaceTool)
 	WorldBuilderUtils.add_box(emu, Vector3(0.0, 0.12, 0.0), Vector3(6.60, 0.24, 1.56), m_granite, true, false)
 	WorldBuilderUtils.add_box(emu, Vector3(0.0, 0.26, 0.0), Vector3(6.68, 0.05, 1.64), m_white, false, false)
 	for sx: float in [-2.96, 2.96]:
-		WorldBuilderUtils.add_box(emu, Vector3(sx, 1.72, 0.0), Vector3(0.42, 2.96, 0.42), m_white, true, true)
+		WorldBuilderUtils.add_box(emu, Vector3(sx, 1.72, 0.0), Vector3(0.42, 2.96, 0.42), m_white, true, false)
 		WorldBuilderUtils.add_box(emu, Vector3(sx, 0.55, 0.0), Vector3(0.48, 0.54, 0.48), m_granite, false, false)
 		WorldBuilderUtils.add_box(emu, Vector3(sx, 3.12, 0.0), Vector3(0.48, 0.14, 0.48), m_red, false, false)
 		WorldBuilderUtils.add_box(emu, Vector3(sx, 3.22, 0.0), Vector3(0.52, 0.08, 0.52), m_gold, false, false)
 	# Framed crimson-gold bulletin cabinet body (width 5.64m, height 1.90m, y = 1.05..2.95m)
-	WorldBuilderUtils.add_box(emu, Vector3(0.0, 2.00, 0.0), Vector3(5.64, 1.90, 0.26), m_red, true, true)
+	WorldBuilderUtils.add_box(emu, Vector3(0.0, 2.00, 0.0), Vector3(5.64, 1.90, 0.26), m_red, true, false)
 	WorldBuilderUtils.add_box(emu, Vector3(0.0, 2.00, -0.14), Vector3(5.54, 1.80, 0.04), m_gold, false, false)
 	WorldBuilderUtils.add_box(emu, Vector3(0.0, 2.00,  0.14), Vector3(5.54, 1.80, 0.04), m_gold, false, false)
 	# Emulation Board graphic face on BOTH North (facing Obstacle Course) & South (facing BTR lane) -> 1-DC shared atlas!
@@ -1446,7 +1449,7 @@ func _build_brigade_slogans_and_south_strip(root: Node3D, st_signs: SurfaceTool)
 		_brigade_atlas_uv(6)
 	)
 	# Red-Yellow Pitched Ceremonial Canopy Roof + Golden Apex Star Finial + Emissive Cabinet Hood Strip (0 lights!)
-	WorldBuilderUtils.add_pitched_gable_roof(emu, Vector3(0.0, 3.26, 0.0), 6.60, 1.72, 0.72, m_roof, m_gold, 0.34, true, true)
+	WorldBuilderUtils.add_pitched_gable_roof(emu, Vector3(0.0, 3.26, 0.0), 6.60, 1.72, 0.72, m_roof, m_gold, 0.34, true, false)
 	WorldBuilderUtils.add_box(emu, Vector3(0.0, 3.16, -0.52), Vector3(4.80, 0.05, 0.10), _base_lamp_mat, false, false)
 	WorldBuilderUtils.add_cylinder(emu, Vector3(0.0, 4.18, 0.0), 0.12, 0.20, 0.24, m_gold, false, false, 8)
 
@@ -1463,6 +1466,9 @@ func _build_brigade_slogans_and_south_strip(root: Node3D, st_signs: SurfaceTool)
 		fort_mi.name = "Brigade147Fortifications"
 		fort_mi.mesh = fort_mesh
 		fort_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		fort_mi.visibility_range_end = 220.0
+		fort_mi.visibility_range_end_margin = 24.0
+		fort_mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
 		fort_mi.set_meta("no_batch", true)
 		root.add_child(fort_mi)
 
