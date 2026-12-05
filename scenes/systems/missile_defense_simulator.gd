@@ -221,6 +221,8 @@ var _barge_state_t: float = 0.0
 var _barge_sink_depth: float = 0.0
 var _barge_heel_rad: float = 0.0
 var _barge_pitch_extra: float = 0.0
+var _barge_is_c4isr: bool = false
+var _c4isr_impact_announced: bool = false
 
 ## Bastion-P GPS Target Lock
 var _bastion_locked: bool = false
@@ -369,6 +371,7 @@ func spawn_target_barge_at(raw_xz: Vector2, label: String = "", silent: bool = f
 	_barge_sink_depth = 0.0
 	_barge_heel_rad = 0.0
 	_barge_pitch_extra = 0.0
+	_barge_is_c4isr = false
 	_barge_yaw = atan2(169.0 - safe_xz.x, -134.0 - safe_xz.y) + PI * 0.42
 	if not label.is_empty():
 		_barge_label = label
@@ -393,6 +396,7 @@ func spawn_target_barge_at(raw_xz: Vector2, label: String = "", silent: bool = f
 
 func despawn_target_barge() -> void:
 	_barge_state = BargeState.INACTIVE
+	_barge_is_c4isr = false
 	if _barge_mi != null:
 		_barge_mi.visible = false
 	if _bastion_lock_is_barge:
@@ -526,6 +530,7 @@ func assign_c4isr_sea_target(world_pos: Vector3, label: String = "", silent: boo
 		raw_xz = site_xz + delta_xz.normalized() * 1550.0
 	var use_lbl := label if not label.is_empty() else "Tàu Lạ C4ISR (%.0f, %.0f)" % [raw_xz.x, raw_xz.y]
 	var safe_xz := spawn_target_barge_at(raw_xz, use_lbl, silent)
+	_barge_is_c4isr = true
 	elevate_site("bastion_se", true)
 	return {
 		"ok": true,
@@ -533,6 +538,10 @@ func assign_c4isr_sea_target(world_pos: Vector3, label: String = "", silent: boo
 		"target_xz": safe_xz,
 		"locked": true,
 	}
+
+
+func mark_c4isr_impact_announced() -> void:
+	_c4isr_impact_announced = true
 
 
 func fill_c4isr_defense_status(out_status: Dictionary, out_missiles_pos: Array[Vector3]) -> void:
@@ -1312,6 +1321,9 @@ func _tick_target_barge(dt: float) -> void:
 		_barge_pitch_extra = lerpf(0.0, deg_to_rad(-16.0), ease_u)
 		_barge_sink_depth = lerpf(0.0, 10.8, ease_u)
 		if _barge_state_t >= 9.2:
+			if _barge_is_c4isr:
+				despawn_target_barge()
+				return
 			_barge_state = BargeState.RECOVERING
 			_barge_state_t = 0.0
 	elif _barge_state == BargeState.RECOVERING:
@@ -1659,8 +1671,10 @@ func _detonate_bastion_missile(m: Dictionary, impact_pos: Vector3) -> void:
 		summary = "[BASTION-P] TRÚNG ĐÍCH! P-800 Oniks đánh chìm %s tại (%.0f, %.0f) - Cột nước cao 32m!" % [_barge_label, impact_pos.x, impact_pos.z]
 	else:
 		summary = "[BASTION-P] P-800 Oniks đánh trúng tọa độ GPS (%.0f, %.0f) - Cột nước nổ cao 32m!" % [impact_pos.x, impact_pos.z]
+	_c4isr_impact_announced = false
 	missile_impacted.emit("bastion", hit_barge, impact_pos, summary)
-	announcement_requested.emit(summary)
+	if not _c4isr_impact_announced:
+		announcement_requested.emit(summary)
 
 
 func _tick_s400_missile(m: Dictionary, dt: float) -> void:
@@ -1808,8 +1822,10 @@ func _detonate_s400_missile(m: Dictionary, det_pos: Vector3, hit_drone: bool) ->
 		summary = "[S-400] ĐÁNH CHẶN THÀNH CÔNG! 48N6E3 kích nổ cận đích ở độ cao %.0fm - Máy bay bia bốc khói lao xuống biển!" % det_pos.y
 	else:
 		summary = "[S-400] Tên lửa 48N6E3 tự hủy an toàn trên không ở độ cao %.0fm!" % det_pos.y
+	_c4isr_impact_announced = false
 	missile_impacted.emit("s400", hit_drone, det_pos, summary)
-	announcement_requested.emit(summary)
+	if not _c4isr_impact_announced:
+		announcement_requested.emit(summary)
 
 
 # ==============================================================================

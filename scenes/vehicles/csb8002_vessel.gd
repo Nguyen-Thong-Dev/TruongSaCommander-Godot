@@ -2089,7 +2089,7 @@ func start_autopilot_patrol(mode: String = "patrol") -> void:
 		_play_ship_horn()
 
 
-func start_gps_autopilot(target_xz: Vector2, label: String = "") -> void:
+func start_gps_autopilot(target_xz: Vector2, label: String = "", emit_notice: bool = true) -> void:
 	var cur := Vector2(global_position.x, global_position.z)
 	var route: Array[Vector2] = []
 	if _ocean_physics != null and _ocean_physics.has_method("build_safe_marine_route"):
@@ -2110,8 +2110,9 @@ func start_gps_autopilot(target_xz: Vector2, label: String = "") -> void:
 	_ap_mission_label = "Tự Lái GPS" if label.is_empty() else ("GPS: " + label)
 	if _ap_phase == 1:
 		_play_ship_horn()
-	var tag := ("[%s] " % label) if not label.is_empty() else ""
-	vessel_announcement.emit("[CSB 8002] Thuyền Phó AI: Bắt đầu tự lái tới điểm định vị GPS %s(%.0f, %.0f)!" % [tag, final_wp.x, final_wp.y])
+	if emit_notice:
+		var tag := ("[%s] " % label) if not label.is_empty() else ""
+		vessel_announcement.emit("[CSB 8002] Thuyền Phó AI: Bắt đầu tự lái tới điểm định vị GPS %s(%.0f, %.0f)!" % [tag, final_wp.x, final_wp.y])
 
 
 func update_gps_intercept_target(target_xz: Vector2, label: String = "") -> bool:

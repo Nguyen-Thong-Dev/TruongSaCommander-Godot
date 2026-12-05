@@ -599,7 +599,7 @@ func _refresh_c4isr_snapshot(step_dt: float) -> void:
 		if not bool(tr0["active"]) or not bool(tr0["detected"]):
 			continue
 		var stg0 := str(tr0["stage"])
-		if commander_in_hq and (stg0 == STAGE_DETECTED or stg0 == STAGE_CLASSIFIED):
+		if commander_in_hq and not bool(tr0["retreating"]) and (stg0 == STAGE_DETECTED or stg0 == STAGE_CLASSIFIED):
 			var rt := float(tr0["auto_relay_t"]) + step_dt
 			tr0["auto_relay_t"] = rt
 			if rt >= AUTO_RELAY_HQ_DELAY_SEC and auto_relay_candidate_id.is_empty():
@@ -905,28 +905,27 @@ func approve_hq_response(track_id: String, action_type: String, announce: bool =
 		"handoff_s400":
 			if tr.is_empty() or str(tr["domain"]) != "AIR":
 				tr = _find_best_track_for_domain("AIR", false)
-			# Protect verified civilian transit aircraft from S-400 fire!
+			# Protect civilian transit aircraft from S-400 fire! If a hostile air bogey also exists, target that instead!
 			if not tr.is_empty() and str(tr["type"]) == TRACK_CIVIL_UNID:
-				if str(tr["iff"]) == IFF_CIVIL_SAFE:
+				var air_bogey := _find_best_track_for_type(TRACK_BOGEY_AIR)
+				if not air_bogey.is_empty():
+					tr = air_bogey
+				elif str(tr["iff"]) == IFF_CIVIL_SAFE:
 					msg = "[AN TOÀN IFF] %s đã được xác minh DÂN SỰ AN TOÀN -> Từ chối bàn giao hỏa lực S-400!" % str(tr["callsign"])
 					if announce:
 						c4isr_announced.emit(msg)
 					return {"ok": false, "action": act, "toast": msg}
 				else:
-					# Check if another hostile air bogey exists first
-					var air_bogey := _find_best_track_for_type(TRACK_BOGEY_AIR)
-					if not air_bogey.is_empty():
-						tr = air_bogey
-					else:
-						msg = "[CẢNH BÁO IFF] %s có tín hiệu dân sự chưa xác minh -> Hãy xác minh IFF với Đài ATC trước để tránh bắn nhầm!" % str(tr["callsign"])
-						if announce:
-							c4isr_announced.emit(msg)
-						return {"ok": false, "action": act, "toast": msg}
+					msg = "[CẢNH BÁO IFF] %s có tín hiệu dân sự chưa xác minh -> Hãy xác minh IFF với Đài ATC trước để tránh bắn nhầm!" % str(tr["callsign"])
+					if announce:
+						c4isr_announced.emit(msg)
+					return {"ok": false, "action": act, "toast": msg}
 
 			var t_pos := Vector3(180.0, 215.0, -1180.0)
 			var t_hdg := 90.0
 			var t_lbl := "Mục tiêu ADIZ Bắc (C4ISR)"
 			if not tr.is_empty():
+				_clear_prior_assigned_action("handoff_s400", str(tr["id"]))
 				t_pos = tr["pos"] as Vector3
 				t_hdg = float(tr["heading_deg"])
 				t_lbl = "%s (%s)" % [str(tr["callsign"]), str(tr["id"])]
@@ -953,11 +952,21 @@ func approve_hq_response(track_id: String, action_type: String, announce: bool =
 				msg = "[HQ -> S-400] Hệ thống S-400 chưa sẵn sàng tiếp nhận tham số."
 
 		"handoff_bastion":
+			var repelled_sea_cs := ""
+			if not tr.is_empty() and str(tr["domain"]) == "SEA" and (bool(tr["retreating"]) or str(tr["iff"]) == IFF_CIVIL_SAFE):
+				repelled_sea_cs = str(tr["callsign"])
+				tr = {}
 			if tr.is_empty() or str(tr["domain"]) != "SEA":
 				tr = _find_best_track_for_domain("SEA", false)
+			if tr.is_empty() and not repelled_sea_cs.is_empty():
+				msg = "[HQ -> BASTION-P] %s đã bị CSB 8002 xua đuổi an toàn rời khỏi vùng biển Trường Sa!" % repelled_sea_cs
+				if announce:
+					c4isr_announced.emit(msg)
+				return {"ok": false, "action": act, "toast": msg}
 			var s_pos := Vector3(880.0, 0.0, -180.0)
 			var s_lbl := "Tàu lạ ngoài khơi (C4ISR)"
 			if not tr.is_empty():
+				_clear_prior_assigned_action("handoff_bastion", str(tr["id"]))
 				s_pos = tr["pos"] as Vector3
 				s_lbl = "%s (%s)" % [str(tr["callsign"]), str(tr["id"])]
 				tr["stage"] = STAGE_ASSIGNED
@@ -983,8 +992,17 @@ func approve_hq_response(track_id: String, action_type: String, announce: bool =
 				msg = "[HQ -> BASTION-P] Hệ thống Bastion-P SE chưa sẵn sàng tiếp nhận tham số."
 
 		"intercept_csb8002":
+			var repelled_csb_cs := ""
+			if not tr.is_empty() and str(tr["domain"]) == "SEA" and (bool(tr["retreating"]) or str(tr["iff"]) == IFF_CIVIL_SAFE):
+				repelled_csb_cs = str(tr["callsign"])
+				tr = {}
 			if tr.is_empty() or str(tr["domain"]) != "SEA":
 				tr = _find_best_track_for_domain("SEA", false)
+			if tr.is_empty() and not repelled_csb_cs.is_empty():
+				msg = "[HQ -> CSB 8002] %s đã bị xua đuổi an toàn rời khỏi vùng biển Trường Sa!" % repelled_csb_cs
+				if announce:
+					c4isr_announced.emit(msg)
+				return {"ok": false, "action": act, "toast": msg}
 			var dst_xz := Vector2(760.0, -140.0)
 			var dst_lbl := "Tuần tra ngăn chặn C4ISR"
 			if not tr.is_empty():
@@ -1003,7 +1021,7 @@ func approve_hq_response(track_id: String, action_type: String, announce: bool =
 				_game_state.call("set_gps_pin", dst_lbl, Vector3(dst_xz.x, 2.0, dst_xz.y), "csb")
 
 			if _csb8002_ref != null and is_instance_valid(_csb8002_ref) and _csb8002_ref.has_method("start_gps_autopilot"):
-				_csb8002_ref.call("start_gps_autopilot", dst_xz, dst_lbl)
+				_csb8002_ref.call("start_gps_autopilot", dst_xz, dst_lbl, false)
 				ok = true
 				msg = "[HQ -> CSB 8002] Đã cài GPS & lệnh CSB 8002 xuất kích ngăn chặn tại (%.0f, %.0f)!" % [dst_xz.x, dst_xz.y]
 			elif _cmd_mgr != null and _cmd_mgr.has_method("issue_fleet_order"):
@@ -1015,6 +1033,7 @@ func approve_hq_response(track_id: String, action_type: String, announce: bool =
 
 		"scramble_aewc":
 			if _c295_aewc_ref != null and is_instance_valid(_c295_aewc_ref):
+				var storm_hold_a := (_atc_ref != null and is_instance_valid(_atc_ref) and _atc_ref.airspace_mode == AirfieldATCController.MODE_STORM_HOLD)
 				var launched := false
 				if _c295_aewc_ref.has_method("scramble_aewc"):
 					launched = bool(_c295_aewc_ref.call("scramble_aewc", false))
@@ -1023,6 +1042,8 @@ func approve_hq_response(track_id: String, action_type: String, announce: bool =
 				ok = true
 				if launched:
 					msg = "[HQ -> AEW&C 8904] Lệnh XUẤT KÍCH KHẨN C-295 AEW&C 8904 từ Nhà vòm S2! Mở rộng vùng quét lên 4.500m (2x Radar đảo)!"
+				elif storm_hold_a:
+					msg = "[HQ -> AEW&C 8904] Không phận đang TẠM HOÃN DO BÃO (STOP BAR ĐỎ) -> Giữ AEW&C 8904 tại Nhà vòm S2, tăng cường Radar đảo 60s!"
 				else:
 					msg = "[HQ -> AEW&C 8904] C-295 AEW&C 8904 đang hoạt động -> Bật quét LINK-T tầm xa cường độ cao 60s!"
 				if not tr.is_empty() and str(tr["stage"]) != STAGE_ASSIGNED:
@@ -1035,7 +1056,10 @@ func approve_hq_response(track_id: String, action_type: String, announce: bool =
 			if _atc_ref != null and is_instance_valid(_atc_ref):
 				_atc_ref.set_airspace_mode(AirfieldATCController.MODE_MILITARY_LOCKDOWN, false)
 				ok = true
-				msg = "[HQ -> ATC 09/27] Đã PHONG TỎA KHÔNG PHẬN QUÂN SỰ! Đình chỉ bay dân sự, ưu tiên tuyệt đối AEW&C & S-400!"
+				if _atc_ref.airspace_mode == AirfieldATCController.MODE_STORM_HOLD:
+					msg = "[HQ -> ATC 09/27] Không phận đang TẠM HOÃN DO BÃO (STOP BAR ĐỎ)! Đã lưu lệnh PHONG TỎA QUÂN SỰ chờ sau bão."
+				else:
+					msg = "[HQ -> ATC 09/27] Đã PHONG TỎA KHÔNG PHẬN QUÂN SỰ! Đình chỉ bay dân sự, ưu tiên tuyệt đối AEW&C & S-400!"
 				if not tr.is_empty() and str(tr["stage"]) != STAGE_ASSIGNED:
 					tr["stage"] = STAGE_ASSIGNED
 					tr["assigned_action"] = "lockdown_atc"
@@ -1046,7 +1070,10 @@ func approve_hq_response(track_id: String, action_type: String, announce: bool =
 			if _atc_ref != null and is_instance_valid(_atc_ref):
 				_atc_ref.set_airspace_mode(AirfieldATCController.MODE_CIVIL_MILITARY, false)
 				ok = true
-				msg = "[HQ -> ATC 09/27] Đã MỞ KHÓA KHÔNG PHẬN DÂN SỰ - QUÂN SỰ! Khôi phục đường bay tiếp tế C-295M & VN-8618."
+				if _atc_ref.airspace_mode == AirfieldATCController.MODE_STORM_HOLD:
+					msg = "[HQ -> ATC 09/27] Không phận đang TẠM HOÃN DO BÃO (STOP BAR ĐỎ)! Đã lưu lệnh mở lại Dân Sự - Quân Sự sau bão."
+				else:
+					msg = "[HQ -> ATC 09/27] Đã MỞ KHÓA KHÔNG PHẬN DÂN SỰ - QUÂN SỰ! Khôi phục đường bay tiếp tế C-295M & VN-8618."
 			else:
 				msg = "[HQ -> ATC 09/27] Không kết nối được Đài ATC."
 
@@ -1126,7 +1153,7 @@ func tag_target_from_uav_eoir(cam_pos: Vector3, cam_forward: Vector3) -> Diction
 
 	for i: int in range(_track_pool.size()):
 		var tr: Dictionary = _track_pool[i]
-		if not bool(tr["active"]):
+		if not bool(tr["active"]) or bool(tr["retreating"]):
 			continue
 		var tpos: Vector3 = tr["pos"] as Vector3
 		var to_t := tpos - cam_pos
@@ -1149,8 +1176,8 @@ func tag_target_from_uav_eoir(cam_pos: Vector3, cam_forward: Vector3) -> Diction
 		if fwd.dot(to_c / d_c) >= 0.52:
 			best_tr = closest_any_tr
 
-	# 3. If no dynamic track exists at all, spawn an immediate offshore EO/IR recon target along camera sightline!
-	if best_tr.is_empty() and _count_active_tracks() == 0:
+	# 3. If no active non-retreating track exists at all, spawn an immediate offshore EO/IR recon target along camera sightline!
+	if best_tr.is_empty() and _count_active_non_retreating_tracks() == 0:
 		var is_sea_aim := fwd.y < -0.04
 		var spawn_pos := Vector3.ZERO
 		if is_sea_aim:
@@ -1424,7 +1451,7 @@ func _write_hq_packet_in_place(pkt_id: String, clock_s: String, tr: Dictionary, 
 	_latest_hq_packet["resolved"] = false
 
 
-func _on_missile_impacted(system_type: String, hit_target: bool, _impact_pos: Vector3, _summary: String) -> void:
+func _on_missile_impacted(system_type: String, hit_target: bool, impact_pos: Vector3, _summary: String) -> void:
 	if not hit_target:
 		return
 	var target_action := "handoff_s400" if system_type == "s400" else "handoff_bastion"
@@ -1436,7 +1463,12 @@ func _on_missile_impacted(system_type: String, hit_target: bool, _impact_pos: Ve
 			var cs := str(tr["callsign"])
 			_retire_track_cleanly(tr, true)
 			_refresh_c4isr_snapshot(0.0)
-			c4isr_announced.emit("[C4ISR · XÁC NHẬN TIÊU DIỆT] Mục tiêu %s đã bị đánh chặn gọn -> Khôi phục trạng thái vùng trời/biển an toàn!" % cs)
+			if _missile_sim_ref != null and is_instance_valid(_missile_sim_ref) and _missile_sim_ref.has_method("mark_c4isr_impact_announced"):
+				_missile_sim_ref.call("mark_c4isr_impact_announced")
+			if system_type == "s400":
+				c4isr_announced.emit("[S-400 · C4ISR] ĐÁNH CHẶN THÀNH CÔNG! 48N6E3 hạ gục %s ở độ cao %.0fm -> Khôi phục vùng trời Trường Sa an toàn!" % [cs, maxf(impact_pos.y, 0.0)])
+			else:
+				c4isr_announced.emit("[BASTION-P · C4ISR] TRÚNG ĐÍCH! P-800 Oniks tiêu diệt %s (cột nước 32m) -> Khôi phục vùng biển Trường Sa an toàn!" % cs)
 			break
 
 
@@ -1444,17 +1476,29 @@ func _retire_track_cleanly(tr: Dictionary, neutralized: bool) -> void:
 	var tid := str(tr["id"])
 	var cs := str(tr["callsign"])
 	if bool(_latest_hq_packet["has_packet"]) and str(_latest_hq_packet["track_id"]) == tid:
-		_latest_hq_packet["resolved"] = true
-		if neutralized:
-			_latest_hq_packet["stage"] = STAGE_ASSIGNED
-			_latest_hq_packet["iff"] = IFF_FRIENDLY
-			_latest_hq_packet["summary_vi"] = "%s | %s ĐÃ XỬ LÝ AN TOÀN!" % [str(_latest_hq_packet["packet_id"]), cs]
-		else:
-			_latest_hq_packet["iff"] = IFF_CIVIL_SAFE
-			_latest_hq_packet["summary_vi"] = "%s | %s đã rời khỏi vùng cảnh giới." % [str(_latest_hq_packet["packet_id"]), cs]
+		if not bool(_latest_hq_packet["resolved"]):
+			_latest_hq_packet["resolved"] = true
+			if neutralized or bool(tr["retreating"]):
+				_latest_hq_packet["stage"] = STAGE_ASSIGNED
+				_latest_hq_packet["iff"] = IFF_FRIENDLY
+				_latest_hq_packet["summary_vi"] = "%s | %s ĐÃ XỬ LÝ AN TOÀN!" % [str(_latest_hq_packet["packet_id"]), cs]
+			else:
+				_latest_hq_packet["iff"] = IFF_CIVIL_SAFE
+				_latest_hq_packet["summary_vi"] = "%s | %s đã rời khỏi vùng cảnh giới." % [str(_latest_hq_packet["packet_id"]), cs]
 	_clear_track_slot(tr)
 	if _count_active_tracks() == 0:
 		_hq_banner_timer = minf(_hq_banner_timer, 12.0)
+
+
+func _clear_prior_assigned_action(action_name: String, keep_track_id: String) -> void:
+	for i: int in range(_track_pool.size()):
+		var other: Dictionary = _track_pool[i]
+		if not bool(other["active"]) or str(other["id"]) == keep_track_id:
+			continue
+		if str(other["assigned_action"]) == action_name:
+			other["assigned_action"] = ""
+			if str(other["stage"]) == STAGE_ASSIGNED:
+				other["stage"] = STAGE_TRANSMITTED if not str(other["packet_id"]).is_empty() else STAGE_CLASSIFIED
 
 
 func _acquire_free_track_slot() -> Dictionary:
@@ -1477,6 +1521,15 @@ func _count_active_tracks() -> int:
 	var cnt := 0
 	for i: int in range(_track_pool.size()):
 		if bool(_track_pool[i]["active"]):
+			cnt += 1
+	return cnt
+
+
+func _count_active_non_retreating_tracks() -> int:
+	var cnt := 0
+	for i: int in range(_track_pool.size()):
+		var tr: Dictionary = _track_pool[i]
+		if bool(tr["active"]) and not bool(tr["retreating"]):
 			cnt += 1
 	return cnt
 
@@ -1509,7 +1562,7 @@ func _find_best_track_for_domain(domain: String, include_civil_safe: bool) -> Di
 	var best_prio := -1
 	for i: int in range(_track_pool.size()):
 		var tr: Dictionary = _track_pool[i]
-		if not bool(tr["active"]) or not bool(tr["detected"]):
+		if not bool(tr["active"]) or not bool(tr["detected"]) or bool(tr["retreating"]):
 			continue
 		if str(tr["domain"]) != domain:
 			continue
@@ -1525,13 +1578,13 @@ func _find_best_track_for_domain(domain: String, include_civil_safe: bool) -> Di
 func _resolve_target_track(track_id: String, prefer_unclassified: bool) -> Dictionary:
 	if not track_id.is_empty():
 		var exact := _find_track_by_id(track_id)
-		if not exact.is_empty():
+		if not exact.is_empty() and not bool(exact["retreating"]):
 			return exact
 	var best: Dictionary = {}
 	var best_score := -1
 	for i: int in range(_track_pool.size()):
 		var tr: Dictionary = _track_pool[i]
-		if not bool(tr["active"]) or not bool(tr["detected"]):
+		if not bool(tr["active"]) or not bool(tr["detected"]) or bool(tr["retreating"]):
 			continue
 		var score := int(tr["threat_level"]) * 10
 		var stg := str(tr["stage"])

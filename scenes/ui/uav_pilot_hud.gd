@@ -21,6 +21,7 @@ signal touch_flight_input(move_xy: Vector2, vertical_input: float, look_delta_px
 
 
 class UAVReticleControl extends Control:
+	var _corner_signs: PackedFloat32Array = PackedFloat32Array([-1.0, 1.0])
 	var cam_mode: String = "tpp" # "tpp" | "eo" | "ir"
 	var hud_mode: String = "uav" # "uav" | "drone"
 	var zoom_mult: float = 1.0
@@ -29,6 +30,10 @@ class UAVReticleControl extends Control:
 	var pitch_deg: float = 0.0
 	var tag_banner: String = ""
 	var c4isr_net: Node = null
+	var safe_left_x: float = 82.0
+	var safe_right_x: float = 1100.0
+	var safe_top_y: float = 64.0
+	var safe_bot_y: float = 648.0
 	var _caret_pts: PackedVector2Array = PackedVector2Array([Vector2.ZERO, Vector2.ZERO, Vector2.ZERO])
 
 	func _init() -> void:
@@ -97,10 +102,14 @@ class UAVReticleControl extends Control:
 								if dir2.length_squared() < 0.001:
 									dir2 = Vector2(0.0, -1.0)
 								dir2 = dir2.normalized()
-								var edge_r := minf(w * 0.34, h * 0.34)
+								var lim_l := clampf(safe_left_x, 12.0, w * 0.45)
+								var lim_r := clampf(safe_right_x, w * 0.55, w - 12.0)
+								var lim_t := clampf(safe_top_y, 44.0, h * 0.45)
+								var lim_b := clampf(safe_bot_y, h * 0.55, h - 44.0)
+								var edge_r := minf((lim_r - lim_l) * 0.42, (lim_b - lim_t) * 0.42)
 								var ep := c + dir2 * edge_r
-								ep.x = clampf(ep.x, 82.0, w - 168.0)
-								ep.y = clampf(ep.y, 64.0, h - 72.0)
+								ep.x = clampf(ep.x, lim_l + 14.0, maxf(lim_l + 14.0, lim_r - 14.0))
+								ep.y = clampf(ep.y, lim_t + 12.0, maxf(lim_t + 12.0, lim_b - 28.0))
 								var perp := Vector2(-dir2.y, dir2.x)
 								_caret_pts[0] = ep + dir2 * 10.0
 								_caret_pts[1] = ep - dir2 * 4.0 + perp * 6.0
@@ -110,7 +119,8 @@ class UAVReticleControl extends Control:
 									var elbl := "%s %dm" % [cs, dist_m]
 									var elw := font.get_string_size(elbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 10).x
 									var ebox_w := maxf(100.0, ceilf(elw) + 10.0)
-									var ebx := clampf(ep.x - ebox_w * 0.5, 4.0, w - ebox_w - 4.0)
+									var max_ebx := maxf(lim_l, lim_r - ebox_w)
+									var ebx := clampf(ep.x - ebox_w * 0.5, lim_l, max_ebx)
 									draw_rect(Rect2(ebx, ep.y + 8.0, ebox_w, 15.0), Color(0.02, 0.08, 0.14, 0.76), true)
 									draw_string(font, Vector2(ebx + 5.0, ep.y + 19.0), elbl, HORIZONTAL_ALIGNMENT_LEFT, ebox_w - 6.0, 10, tcol)
 
@@ -128,8 +138,8 @@ class UAVReticleControl extends Control:
 			var bw := minf(w * 0.26, 170.0)
 			var bh := minf(h * 0.24, 96.0)
 			var cl := 18.0
-			for sx: float in [-1.0, 1.0]:
-				for sy: float in [-1.0, 1.0]:
+			for sx: float in _corner_signs:
+				for sy: float in _corner_signs:
 					var corner := c + Vector2(sx * bw, sy * bh)
 					draw_line(corner, corner - Vector2(sx * cl, 0.0), ret_col, 1.8, true)
 					draw_line(corner, corner - Vector2(0.0, sy * cl), ret_col, 1.8, true)
@@ -151,6 +161,9 @@ class UAVReticleControl extends Control:
 
 
 const STICK_DEADZONE: float = 0.08
+var _stick_cardinals: PackedVector2Array = PackedVector2Array([
+	Vector2(0.0, -1.0), Vector2(0.0, 1.0), Vector2(-1.0, 0.0), Vector2(1.0, 0.0)
+])
 
 var _uav_ref: Node = null
 var _hud_mode: String = "uav" # "uav" | "drone"
@@ -677,6 +690,8 @@ func _on_alt_down_up() -> void:
 
 
 func _on_tag_target_pressed() -> void:
+	if GameState != null and (GameState.is_gameplay_input_blocked() or GameState.photo_mode_open):
+		return
 	if _tag_touch_id != -1 or (Time.get_ticks_msec() - _tag_last_touch_ms) < 450:
 		return
 	tag_target_requested.emit()
@@ -876,6 +891,8 @@ func _has_any_active_touch() -> bool:
 
 
 func _cancel_active_touches(forward_zero: bool = true) -> void:
+	if _tag_touch_id != -1:
+		_tag_last_touch_ms = Time.get_ticks_msec()
 	_stick_touch_id = -1
 	_look_touch_id = -1
 	_alt_up_touch_id = -1
@@ -1021,7 +1038,7 @@ func _input(event: InputEvent) -> void:
 				get_viewport().set_input_as_handled()
 				return
 			# Direct multi-touch tap for [T] HQ target designation so right thumb tags while left thumb flies!
-			if _btn_tag_target != null and _btn_tag_target.is_visible_in_tree() and _btn_tag_target.get_global_rect().has_point(touch.position) and _tag_touch_id == -1:
+			if not (GameState != null and GameState.photo_mode_open) and _btn_tag_target != null and _btn_tag_target.is_visible_in_tree() and _btn_tag_target.get_global_rect().has_point(touch.position) and _tag_touch_id == -1:
 				_tag_touch_id = touch.index
 				_tag_last_touch_ms = Time.get_ticks_msec()
 				if AudioManager != null and AudioManager.has_method("play_ui_click"):
@@ -1180,7 +1197,7 @@ func _draw_virtual_flight_stick() -> void:
 
 		# Crisp cardinal ticks inside flight stick rim
 		var tick_col := Color(0.74, 0.96, 1.0, 0.56 if active else 0.34)
-		for dir: Vector2 in [Vector2(0.0, -1.0), Vector2(0.0, 1.0), Vector2(-1.0, 0.0), Vector2(1.0, 0.0)]:
+		for dir: Vector2 in _stick_cardinals:
 			var p0: Vector2 = _stick_origin + dir * (_stick_radius - 10.0)
 			var p1: Vector2 = _stick_origin + dir * (_stick_radius - 3.5)
 			_touch_overlay.draw_line(p0, p1, tick_col, 2.0, true)
@@ -1290,4 +1307,11 @@ func _apply_safe_area() -> void:
 		_stick_knob = _stick_default_center
 	elif GameState != null and GameState.joystick_fixed:
 		_stick_origin = _stick_default_center
+	if _reticle != null:
+		var inset_r := -_safe_root.offset_right
+		var inset_t := _safe_root.offset_top
+		_reticle.safe_left_x = inset_l + 14.0
+		_reticle.safe_right_x = vp_size.x - inset_r - 164.0
+		_reticle.safe_top_y = inset_t + 56.0
+		_reticle.safe_bot_y = vp_size.y - inset_b - 60.0
 	_sync_touch_controls_visibility()

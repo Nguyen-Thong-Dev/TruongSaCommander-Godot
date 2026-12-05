@@ -160,7 +160,7 @@ class S400AirspaceRadarCanvas extends Control:
 				if font != null:
 					draw_string(font, fp + Vector2(6.0, 3.0), str(fb[1]), HORIZONTAL_ALIGNMENT_LEFT, 46.0, 8, primary)
 		else:
-			for fi: int in range(mini(friendlies_xz.size(), 5)):
+			for fi: int in range(mini(friendlies_xz.size(), 8)):
 				var fofs := (friendlies_xz[fi] - site_center_xz) * scale_m
 				if fofs.length() > max_r * 0.90:
 					fofs = fofs.normalized() * (max_r * 0.90)

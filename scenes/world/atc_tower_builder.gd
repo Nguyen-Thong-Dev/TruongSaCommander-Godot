@@ -1977,6 +1977,7 @@ class ATCLiveDisplayController extends Node:
 
 		# Live C4ISR Dynamic Tracks (BOGEY-AIR / CIVIL-UNID / BOGEY-SEA) from AirspaceC4ISRNetwork
 		var c4_cnt := 0
+		var c4_threat_cnt := 0
 		if (_c4isr_net == null or not is_instance_valid(_c4isr_net)) and get_tree() != null:
 			_c4isr_net = get_tree().get_first_node_in_group("airspace_c4isr_network")
 		if _c4isr_net != null and is_instance_valid(_c4isr_net) and _c4isr_net.has_method("get_c4isr_snapshot"):
@@ -1991,6 +1992,8 @@ class ATCLiveDisplayController extends Node:
 						c4_cnt += 1
 						var tp: Vector3 = tr.get("pos", Vector3.ZERO) as Vector3
 						var iff_s := str(tr.get("iff", "UNKNOWN"))
+						if iff_s != "CIVIL_SAFE":
+							c4_threat_cnt += 1
 						var tcol := c_red if iff_s == "HOSTILE" else (c_green if iff_s == "CIVIL_SAFE" else c_amber)
 						var tx := clampi(384 + int(round((tp.x / 3200.0) * 52.0)), 268, 498)
 						var ty := clampi(196 + int(round(((tp.z + 240.0) / 3200.0) * 52.0)), 148, 236)
@@ -2045,8 +2048,8 @@ class ATCLiveDisplayController extends Node:
 			_draw_text_5x7(_radar_img, st_s, 154, sy, 1, scol)
 
 		# --- Q4: Live Lights & C4ISR Track Status Footer ---
-		var lights_s := ("C4ISR: %d MỤC TIÊU!" % c4_cnt) if c4_cnt > 0 else ("ĐÈN ĐB: BẬT CƯỠNG BỨC" if (_atc != null and _atc.is_runway_lights_forced()) else "ĐÈN ĐB: TỰ ĐỘNG")
-		_draw_text_5x7(_radar_img, lights_s, 264, 242, 1, c_red if c4_cnt > 0 else (c_amber if (_atc != null and _atc.is_runway_lights_forced()) else c_green))
+		var lights_s := ("C4ISR: %d MỤC TIÊU!" % c4_threat_cnt) if c4_threat_cnt > 0 else (("C4ISR: %d AN TOÀN" % c4_cnt) if c4_cnt > 0 else ("ĐÈN ĐB: BẬT CƯỠNG BỨC" if (_atc != null and _atc.is_runway_lights_forced()) else "ĐÈN ĐB: TỰ ĐỘNG"))
+		_draw_text_5x7(_radar_img, lights_s, 264, 242, 1, c_red if c4_threat_cnt > 0 else (c_green if c4_cnt > 0 else (c_amber if (_atc != null and _atc.is_runway_lights_forced()) else c_green)))
 
 
 	# Fast 5x7 Vietnamese bitmap rasterizer (zero heap Array allocations per glyph!)

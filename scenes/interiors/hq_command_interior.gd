@@ -1494,9 +1494,9 @@ func _refresh_live_tactical_screens() -> void:
 		var tp: Vector3 = tr.get("pos", Vector3.ZERO) as Vector3
 		var tpx := _world_to_fleet_px(tp.x, tp.z)
 		var iff_s := str(tr.get("iff", "UNKNOWN"))
-		var scol := Color(1.0, 0.28, 0.22, 1.0) if iff_s == "HOSTILE" else Color(1.0, 0.78, 0.22, 1.0)
+		var scol := Color(1.0, 0.28, 0.22, 1.0) if iff_s == "HOSTILE" else (Color(0.32, 1.0, 0.58, 1.0) if iff_s == "CIVIL_SAFE" else Color(1.0, 0.78, 0.22, 1.0))
 		_draw_diamond(_img_left, tpx.x, tpx.y, 5, scol)
-		if (_pulse_tick % 2) == 0:
+		if iff_s != "CIVIL_SAFE" and (_pulse_tick % 2) == 0:
 			_draw_circle_outline(_img_left, tpx.x, tpx.y, 9, scol)
 		var h_rad := deg_to_rad(float(tr.get("heading_deg", 0.0)))
 		_draw_line(_img_left, tpx.x, tpx.y, tpx.x + roundi(sin(h_rad) * 14.0), tpx.y - roundi(cos(h_rad) * 14.0), scol)

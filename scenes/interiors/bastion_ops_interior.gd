@@ -179,7 +179,8 @@ class MonolitBRadarCanvas extends Control:
 			if tofs.length() > max_r * 0.90:
 				tofs = tofs.normalized() * (max_r * 0.90)
 			var tpos := center + tofs
-			var tcol := green if str(tr.get("iff", "")) == "CIVIL_SAFE" else red_col
+			var iff_s := str(tr.get("iff", "UNKNOWN"))
+			var tcol := red_col if iff_s == "HOSTILE" else (green if iff_s == "CIVIL_SAFE" else amber)
 			draw_rect(Rect2(tpos - Vector2(3.5, 3.5), Vector2(7.0, 7.0)), tcol, true)
 			if font != null:
 				draw_string(font, tpos + Vector2(6.0, 3.0), str(tr.get("callsign", "SEA")).left(9), HORIZONTAL_ALIGNMENT_LEFT, 58.0, 8, tcol)
