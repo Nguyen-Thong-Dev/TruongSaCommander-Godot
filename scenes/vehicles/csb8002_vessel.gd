@@ -167,6 +167,8 @@ var _life_events: Node = null
 var _hud_ref: Node = null
 var _player_ref: Node3D = null
 var _sar_heli: CSBSarHeli = null
+var _cached_missile_sim: Node = null
+var _cached_exercise_dir: Node = null
 
 # 3-DOF Hydrodynamics & Moored State
 var _hydro: ShipHydrodynamics3DOF = null
@@ -200,6 +202,7 @@ var _ap_wp_idx: int = 0
 var _ap_timer: float = 0.0
 var _ap_route: Array[Vector2] = []
 var _ap_mission_label: String = "Neo Cầu Cảng 3"
+var _ap_silent: bool = false
 var _rescue_arrival_announced: bool = false
 var _drone_remote_paused: bool = false
 var _xo_temp_hold_active: bool = false
@@ -270,6 +273,10 @@ var _shell76_pool: Array[Dictionary] = []
 var _shell76_next_idx: int = 0
 var _splash76_pool: Array[Dictionary] = []
 var _splash76_next_idx: int = 0
+var _ai_gun76_aim_timer: float = 0.0
+var _ai_gun76_aim_yaw: float = 0.0
+var _ai_gun76_aim_pitch: float = 0.14
+var _gun23_shot_report_accum: int = 0
 
 # Twin 23mm Naval Autocannons (Zero-Allocation TracerPool, Muzzle Flashes & SplashPool)
 var _firing_burst_remaining: int = 0
@@ -456,6 +463,8 @@ func _exit_tree() -> void:
 	_life_events = null
 	_hud_ref = null
 	_player_ref = null
+	_cached_missile_sim = null
+	_cached_exercise_dir = null
 
 
 # ==============================================================================
@@ -1184,6 +1193,8 @@ func _build_weapon_and_water_systems() -> void:
 			"age": 0.0,
 			"pos": Vector3.ZERO,
 			"vel": Vector3.ZERO,
+			"is_shore": false,
+			"target_pos": Vector3.ZERO,
 		})
 
 	# Reusable pool of 4x 14m explosive water splash plumes (unshaded translucent, 0 dynamic lights!)
@@ -2303,6 +2314,7 @@ func start_gps_autopilot(target_xz: Vector2, label: String = "", emit_notice: bo
 		route = [target_xz]
 	var final_wp := route[route.size() - 1]
 	_ap_mode = "gps"
+	_ap_silent = not emit_notice
 	_ap_timer = 0.0
 	_rescue_arrival_announced = false
 	_use_throttle_override = false
@@ -2318,6 +2330,36 @@ func start_gps_autopilot(target_xz: Vector2, label: String = "", emit_notice: bo
 	if emit_notice:
 		var tag := ("[%s] " % label) if not label.is_empty() else ""
 		vessel_announcement.emit("[CSB 8002] Thuyền Phó AI: Bắt đầu tự lái tới điểm định vị GPS %s(%.0f, %.0f)!" % [tag, final_wp.x, final_wp.y])
+
+
+func command_goto_world_xz(target_xz: Vector2) -> void:
+	var clamped_xz := target_xz
+	if _ocean_physics != null and _ocean_physics.has_method("clamp_marine_destination"):
+		clamped_xz = _ocean_physics.call("clamp_marine_destination", target_xz, false) as Vector2
+	if autopilot_mission and _ap_mode == "gps" and _ap_phase == 2 and not _ap_route.is_empty():
+		var cur_end := _ap_route[_ap_route.size() - 1]
+		if cur_end.distance_to(clamped_xz) < 28.0:
+			return
+	var cur := Vector2(global_position.x, global_position.z)
+	var route: Array[Vector2] = []
+	if _ocean_physics != null and _ocean_physics.has_method("build_safe_marine_route"):
+		route = _ocean_physics.call("build_safe_marine_route", cur, clamped_xz, false)
+	if route.is_empty():
+		route = [clamped_xz]
+	if _is_moored_at_berth:
+		_unmoor_vessel("")
+	_ap_mode = "gps"
+	_ap_silent = true
+	_ap_timer = 0.0
+	_rescue_arrival_announced = false
+	_use_throttle_override = false
+	_throttle_override = 0.0
+	_touch_rudder = 0.0
+	autopilot_mission = true
+	_ap_route = route
+	_ap_wp_idx = 0
+	_ap_phase = 2
+	_ap_mission_label = "Đội Hình Hạm Đội"
 
 
 func update_gps_intercept_target(target_xz: Vector2, label: String = "") -> bool:
@@ -2509,7 +2551,8 @@ func _step_ai_autopilot(dt: float) -> void:
 				elif _ap_mode == "gps":
 					_ap_phase = 3
 					_ap_mission_label = "Giữ Vị Trí GPS"
-					vessel_announcement.emit("[CSB 8002] Đã tới điểm định vị GPS! Tàu giảm tốc về 0 kt và giữ vị trí an toàn.")
+					if not _ap_silent:
+						vessel_announcement.emit("[CSB 8002] Đã tới điểm định vị GPS! Tàu giảm tốc về 0 kt và giữ vị trí an toàn.")
 					return
 				elif _ap_mode == "rescue":
 					_ap_phase = 3
@@ -3214,10 +3257,14 @@ func _update_weapons_and_aim(dt: float) -> void:
 	var in_wc_cic := _is_controlling and not _drone_remote_paused and _cic_station == "water_cannon"
 
 	# 1. Bow 76mm Naval Gun Turret Aiming (+-155 deg yaw, -8..+68 deg pitch) & Recoil Recovery
+	if _ai_gun76_aim_timer > 0.0:
+		_ai_gun76_aim_timer = maxf(0.0, _ai_gun76_aim_timer - dt)
 	if in_76_cic:
 		_slew_pivot_angles(_turret_76mm_yaw, _turret_76mm_pitch, _cic_76mm_aim_yaw, _cic_76mm_aim_pitch, dt, 6.2)
 	elif can_helm_aim:
 		_aim_pivot_pair(_turret_76mm_yaw, _turret_76mm_pitch, aim_world, dt, GUN76_MAX_YAW_RAD, GUN76_MIN_PITCH_RAD, GUN76_MAX_PITCH_RAD, false)
+	elif _ai_gun76_aim_timer > 0.0:
+		_slew_pivot_angles(_turret_76mm_yaw, _turret_76mm_pitch, _ai_gun76_aim_yaw, _ai_gun76_aim_pitch, dt, 6.8)
 	else:
 		_slew_pivot_angles(_turret_76mm_yaw, _turret_76mm_pitch, 0.0, 0.0, dt, 3.8)
 
@@ -3325,13 +3372,38 @@ func _update_weapons_and_aim(dt: float) -> void:
 		if vel.length_squared() > 0.1:
 			smi.look_at(pos + vel, Vector3.UP)
 
-		var wave_y := 0.0
-		if _ocean_physics != null and _ocean_physics.has_method("sample_wave_height"):
-			wave_y = float(_ocean_physics.call("sample_wave_height", pos.x, pos.z))
-		if pos.y <= wave_y:
+		var hit_76 := false
+		var hit_shore_76 := false
+		var hit_pos_76 := pos
+		var dl_dx := pos.x - 2850.0
+		var dl_dz := pos.z + 2450.0
+		if dl_dx * dl_dx + dl_dz * dl_dz < 420.0 * 420.0:
+			var ty_dl := RuggedTrainingIslandBuilder.sample_da_lon_height(pos.x, pos.z)
+			if ty_dl > 0.4 and pos.y <= ty_dl + 1.4:
+				hit_76 = true
+				hit_shore_76 = true
+				hit_pos_76 = Vector3(pos.x, maxf(ty_dl, pos.y), pos.z)
+		if not hit_76:
+			var wave_y := 0.0
+			if _ocean_physics != null and _ocean_physics.has_method("sample_wave_height"):
+				wave_y = float(_ocean_physics.call("sample_wave_height", pos.x, pos.z))
+			if pos.y <= wave_y:
+				hit_76 = true
+				hit_pos_76 = Vector3(pos.x, wave_y, pos.z)
+		if hit_76:
 			sh["active"] = false
 			smi.visible = false
-			_spawn_76mm_splash(Vector3(pos.x, wave_y, pos.z))
+			var msim_76 := _resolve_missile_sim()
+			if hit_shore_76:
+				if msim_76 != null and msim_76.has_method("spawn_shore_or_water_impact"):
+					msim_76.call("spawn_shore_or_water_impact", hit_pos_76, true, 0.95)
+			else:
+				_spawn_76mm_splash(hit_pos_76)
+				if msim_76 != null and msim_76.has_method("spawn_shore_or_water_impact"):
+					msim_76.call("spawn_shore_or_water_impact", hit_pos_76, false, 0.72)
+			var ex_76 := _resolve_exercise_dir()
+			if ex_76 != null and ex_76.has_method("is_exercise_active") and bool(ex_76.call("is_exercise_active")) and ex_76.has_method("register_weapon_hit"):
+				ex_76.call("register_weapon_hit", hit_pos_76, 32.0, 42.0, "Pháo Hạm 76mm", "CSB 8002")
 
 	for sp76 in _splash76_pool:
 		if not bool(sp76["active"]):
@@ -3386,13 +3458,29 @@ func _update_weapons_and_aim(dt: float) -> void:
 		if vel.length_squared() > 0.1:
 			mi.look_at(pos + vel, Vector3.UP)
 
-		var wave_y := 0.0
-		if _ocean_physics != null:
-			wave_y = _ocean_physics.sample_wave_height(pos.x, pos.z)
-		if pos.y <= wave_y:
+		var hit_23 := false
+		var hit_pos_23 := pos
+		var dl23_x := pos.x - 2850.0
+		var dl23_z := pos.z + 2450.0
+		if dl23_x * dl23_x + dl23_z * dl23_z < 420.0 * 420.0:
+			var ty_23 := RuggedTrainingIslandBuilder.sample_da_lon_height(pos.x, pos.z)
+			if ty_23 > 0.4 and pos.y <= ty_23 + 1.0:
+				hit_23 = true
+				hit_pos_23 = Vector3(pos.x, maxf(ty_23, pos.y), pos.z)
+		if not hit_23:
+			var wave_y := 0.0
+			if _ocean_physics != null:
+				wave_y = _ocean_physics.sample_wave_height(pos.x, pos.z)
+			if pos.y <= wave_y:
+				hit_23 = true
+				hit_pos_23 = Vector3(pos.x, wave_y, pos.z)
+				_spawn_ocean_splash(hit_pos_23)
+		if hit_23:
 			entry["active"] = false
 			mi.visible = false
-			_spawn_ocean_splash(Vector3(pos.x, wave_y, pos.z))
+			var ex_23 := _resolve_exercise_dir()
+			if ex_23 != null and ex_23.has_method("is_exercise_active") and bool(ex_23.call("is_exercise_active")) and ex_23.has_method("register_weapon_hit"):
+				ex_23.call("register_weapon_hit", hit_pos_23, 24.0, 14.0, "Pháo 23mm Đôi", "CSB 8002")
 
 	for sp in _splash_pool:
 		if not bool(sp["active"]):
@@ -3453,6 +3541,8 @@ func fire_76mm() -> bool:
 	sh["age"] = 0.0
 	sh["pos"] = launch_pos
 	sh["vel"] = barrel_dir * GUN76_MUZZLE_VEL + _world_vel
+	sh["is_shore"] = false
+	sh["target_pos"] = Vector3.ZERO
 	smi.global_position = launch_pos
 	smi.look_at(launch_pos + barrel_dir * 12.0, Vector3.UP)
 	smi.visible = true
@@ -3466,7 +3556,93 @@ func fire_76mm() -> bool:
 
 	if _audio_mgr != null and _audio_mgr.has_method("play_cannon_76mm"):
 		_audio_mgr.call("play_cannon_76mm")
+	var ex_f := _resolve_exercise_dir()
+	if ex_f != null and ex_f.has_method("is_exercise_active") and bool(ex_f.call("is_exercise_active")) and ex_f.has_method("register_shot_fired"):
+		ex_f.call("register_shot_fired", "Pháo Hạm 76mm", "CSB 8002")
 	return true
+
+
+func ai_fire_76mm_at(target_pos: Vector3) -> bool:
+	if not target_pos.is_finite():
+		return false
+	if _gun76_cooldown > 0.01:
+		return false
+	if _turret_76mm_muzzle == null or not is_instance_valid(_turret_76mm_muzzle):
+		return false
+	if _shell76_pool.is_empty():
+		return false
+
+	# Slew bow 76mm turret toward target and hold aim for 4.5s
+	if _turret_76mm_yaw != null and is_instance_valid(_turret_76mm_yaw):
+		var yaw_parent := _turret_76mm_yaw.get_parent() as Node3D
+		if yaw_parent != null:
+			var local_t := yaw_parent.to_local(target_pos) - _turret_76mm_yaw.position
+			_ai_gun76_aim_yaw = clampf(atan2(-local_t.x, -local_t.z), -GUN76_MAX_YAW_RAD, GUN76_MAX_YAW_RAD)
+			_turret_76mm_yaw.rotation.y = lerp_angle(_turret_76mm_yaw.rotation.y, _ai_gun76_aim_yaw, 0.72)
+
+	var launch_pos := _turret_76mm_muzzle.global_position
+	var delta_xz := Vector3(target_pos.x - launch_pos.x, 0.0, target_pos.z - launch_pos.z)
+	var horiz_d := maxf(25.0, delta_xz.length())
+	var dir_xz := delta_xz / horiz_d
+	var v_horiz := clampf(sqrt(horiz_d * GUN76_GRAVITY * 1.18), GUN76_MUZZLE_VEL, 265.0)
+	var flight_t := clampf(horiz_d / v_horiz, 0.25, 12.0)
+	var vy := ((target_pos.y - launch_pos.y) + 0.5 * GUN76_GRAVITY * flight_t * flight_t) / flight_t
+	_ai_gun76_aim_pitch = clampf(atan2(vy, v_horiz), GUN76_MIN_PITCH_RAD, GUN76_MAX_PITCH_RAD)
+	_ai_gun76_aim_timer = 4.5
+	if _turret_76mm_pitch != null and is_instance_valid(_turret_76mm_pitch):
+		_turret_76mm_pitch.rotation.x = lerpf(_turret_76mm_pitch.rotation.x, _ai_gun76_aim_pitch, 0.72)
+
+	launch_pos = _turret_76mm_muzzle.global_position
+	var shell_vel := dir_xz * v_horiz + Vector3(0.0, vy, 0.0)
+
+	_gun76_cooldown = GUN76_COOLDOWN_SEC
+	_gun76_recoil_z = GUN76_RECOIL_Z
+	if _turret_76mm_barrel != null and is_instance_valid(_turret_76mm_barrel):
+		_turret_76mm_barrel.position.z = _gun76_recoil_z
+
+	var sh := _shell76_pool[_shell76_next_idx]
+	_shell76_next_idx = (_shell76_next_idx + 1) % _shell76_pool.size()
+	var smi: MeshInstance3D = sh["node"] as MeshInstance3D
+	sh["active"] = true
+	sh["age"] = 0.0
+	sh["pos"] = launch_pos
+	sh["vel"] = shell_vel
+	sh["is_shore"] = target_pos.y >= 1.5
+	sh["target_pos"] = target_pos
+	smi.global_position = launch_pos
+	if shell_vel.length_squared() > 0.1:
+		smi.look_at(launch_pos + shell_vel, Vector3.UP)
+	smi.visible = true
+
+	_gun76_flash_timer = 0.13
+	if _gun76_flash_mesh != null:
+		_gun76_flash_mesh.visible = true
+		_gun76_flash_mesh.scale = Vector3(1.25, 1.25, 1.25)
+	if _gun76_flash_pivot != null:
+		_gun76_flash_pivot.rotation.z = _rng.randf_range(0.0, TAU)
+
+	if _audio_mgr != null and _audio_mgr.has_method("play_cannon_76mm"):
+		_audio_mgr.call("play_cannon_76mm")
+	var ex_ai := _resolve_exercise_dir()
+	if ex_ai != null and ex_ai.has_method("is_exercise_active") and bool(ex_ai.call("is_exercise_active")) and ex_ai.has_method("register_shot_fired"):
+		ex_ai.call("register_shot_fired", "Pháo Hạm 76mm", "CSB 8002")
+	return true
+
+
+func _resolve_missile_sim() -> Node:
+	if _cached_missile_sim == null or not is_instance_valid(_cached_missile_sim):
+		var tree := get_tree()
+		if tree != null:
+			_cached_missile_sim = tree.get_first_node_in_group("missile_defense_simulator")
+	return _cached_missile_sim
+
+
+func _resolve_exercise_dir() -> Node:
+	if _cached_exercise_dir == null or not is_instance_valid(_cached_exercise_dir):
+		var tree := get_tree()
+		if tree != null:
+			_cached_exercise_dir = tree.get_first_node_in_group("live_fire_exercise_director")
+	return _cached_exercise_dir
 
 
 func _spawn_76mm_splash(hit_pos: Vector3) -> void:
@@ -3512,6 +3688,13 @@ func _fire_single_23mm_round() -> void:
 	mi.global_position = launch_pos
 	mi.look_at(launch_pos + barrel_dir * 10.0, Vector3.UP)
 	mi.visible = true
+
+	_gun23_shot_report_accum += 1
+	if _gun23_shot_report_accum >= 4:
+		_gun23_shot_report_accum = 0
+		var ex_23s := _resolve_exercise_dir()
+		if ex_23s != null and ex_23s.has_method("is_exercise_active") and bool(ex_23s.call("is_exercise_active")) and ex_23s.has_method("register_shot_fired"):
+			ex_23s.call("register_shot_fired", "Pháo 23mm Đôi", "CSB 8002")
 
 	if use_left:
 		_flash_left_timer = 0.09
@@ -4180,6 +4363,10 @@ func toggle_port_davit() -> void:
 
 
 func is_player_controlling() -> bool:
+	return _is_controlling
+
+
+func is_controlling() -> bool:
 	return _is_controlling
 
 

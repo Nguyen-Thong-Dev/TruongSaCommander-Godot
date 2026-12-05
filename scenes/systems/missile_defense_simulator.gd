@@ -84,6 +84,8 @@ const S400_PROXIMITY_FUSE_M: float = 9.5
 const ONIKS_SHIP_CRUISE_SPEED: float = 260.0
 const KALIBR_CRUISE_SPEED: float = 185.0
 const KALIBR_DIVE_SPEED: float = 215.0
+const KLUB_S_CRUISE_SPEED: float = 210.0
+const KLUB_S_SPRINT_SPEED: float = 255.0
 const KALIBR_CRUISE_ALT_MIN: float = 16.0
 const KALIBR_CRUISE_ALT_MAX: float = 24.0
 const SAM_9M96E2_SPEED: float = 300.0
@@ -140,6 +142,7 @@ var _csb8002_ref: Node = null
 var _c295_transport_ref: Node = null
 var _c295_aewc_ref: Node = null
 var _c4isr_ref: Node = null
+var _exercise_dir_ref: Node = null
 
 ## Shared materials (0 dynamic lights, cleaned up cleanly in _exit_tree)
 var _mat_solid_vc: StandardMaterial3D = null
@@ -210,6 +213,8 @@ var _pending_by_site: Dictionary = {
 		"stagger": 0.0,
 		"target_is_barge": false,
 		"target_xz": Vector2.ZERO,
+		"target_pos": Vector3.ZERO,
+		"target_id": "",
 		"target_label": "",
 	},
 	"s400_nw": {
@@ -220,6 +225,8 @@ var _pending_by_site: Dictionary = {
 		"stagger": 0.0,
 		"target_is_barge": false,
 		"target_xz": Vector2.ZERO,
+		"target_pos": Vector3.ZERO,
+		"target_id": "",
 		"target_label": "",
 	},
 	"s400_ne": {
@@ -230,6 +237,8 @@ var _pending_by_site: Dictionary = {
 		"stagger": 0.0,
 		"target_is_barge": false,
 		"target_xz": Vector2.ZERO,
+		"target_pos": Vector3.ZERO,
+		"target_id": "",
 		"target_label": "",
 	},
 }
@@ -350,6 +359,7 @@ func _exit_tree() -> void:
 	_c295_transport_ref = null
 	_c295_aewc_ref = null
 	_c4isr_ref = null
+	_exercise_dir_ref = null
 	_missiles.clear()
 	_caps.clear()
 	_cold_rings.clear()
@@ -581,7 +591,7 @@ func is_last_impact_c4isr_target(system_type: String) -> bool:
 		return _barge_is_c4isr and _barge_state != BargeState.INACTIVE
 	if sys == "9m96e2" or sys == "9m96d":
 		return _last_impact_was_ship_vls or not _last_impact_target_id.is_empty() or (_drone_route == "c4isr" and _drone_state != DroneState.INACTIVE)
-	if sys == "oniks" or sys == "kalibr":
+	if sys == "oniks" or sys == "kalibr" or sys == "klub_s":
 		return _last_impact_was_ship_vls or not _last_impact_target_id.is_empty() or (_barge_is_c4isr and _barge_state != BargeState.INACTIVE)
 	return false
 
@@ -736,6 +746,9 @@ func fire_bastion(salvo_count: int = 1) -> bool:
 	q["stagger"] = 0.0
 	q["target_is_barge"] = tgt_is_barge
 	q["target_xz"] = _barge_xz if tgt_is_barge else _bastion_lock_xz
+	var txz_b := q["target_xz"] as Vector2
+	q["target_pos"] = Vector3(txz_b.x, 0.0, txz_b.y)
+	q["target_id"] = ""
 	q["target_label"] = _barge_label if tgt_is_barge else _bastion_lock_label
 
 	if not is_site_ready("bastion_se"):
@@ -777,6 +790,8 @@ func fire_s400(site_id: String = "") -> bool:
 	q["stagger"] = 0.0
 	q["target_is_barge"] = false
 	q["target_xz"] = Vector2(_drone_pos.x, _drone_pos.z)
+	q["target_pos"] = _drone_pos
+	q["target_id"] = ""
 	q["target_label"] = "Máy Bay Bia (%s)" % str(DRONE_ROUTE_LABELS.get(_drone_route, ""))
 
 	if not is_site_ready(key):
@@ -787,6 +802,77 @@ func fire_s400(site_id: String = "") -> bool:
 	else:
 		_tick_pending_site(key, 0.0)
 	return true
+
+
+## V7.4.0 Wave 6: Live-Fire Exercise shore battery orchestration (Bastion-P & S-400)
+func fire_bastion_at_exercise_target(target_id: String, target_pos: Vector3, target_label: String = "") -> bool:
+	var avail_ammo: int = int(_site_ammo["bastion_se"])
+	if avail_ammo <= 0:
+		return false
+	# Keep at least 2 slots open for ship/sub VLS salvos
+	if _count_free_missile_slots("bastion") < 2:
+		return false
+	var q: Dictionary = _pending_by_site["bastion_se"]
+	if bool(q["active"]) and int(q["count"]) > 0:
+		return false
+	q["active"] = true
+	q["system"] = "bastion"
+	q["site_id"] = "bastion_se"
+	q["count"] = 1
+	q["stagger"] = 0.0
+	q["target_is_barge"] = false
+	q["target_xz"] = Vector2(target_pos.x, target_pos.z)
+	q["target_pos"] = target_pos
+	q["target_id"] = target_id
+	q["target_label"] = target_label if not target_label.is_empty() else target_id
+	if not is_site_ready("bastion_se"):
+		elevate_site("bastion_se", true)
+	else:
+		_tick_pending_site("bastion_se", 0.0)
+	return true
+
+
+func fire_s400_at_exercise_target(target_id: String, target_pos: Vector3, target_label: String = "", site_id: String = "") -> bool:
+	var key := site_id.strip_edges().to_lower()
+	if key != "s400_nw" and key != "s400_ne":
+		key = "s400_nw" if target_pos.x <= 0.0 else "s400_ne"
+	if int(_site_ammo.get(key, 0)) <= 0:
+		var alt := "s400_ne" if key == "s400_nw" else "s400_nw"
+		if int(_site_ammo.get(alt, 0)) <= 0:
+			return false
+		key = alt
+	if _count_free_missile_slots("s400") < 2:
+		return false
+	var q: Dictionary = _pending_by_site[key]
+	if bool(q["active"]) and int(q["count"]) > 0:
+		return false
+	q["active"] = true
+	q["system"] = "s400"
+	q["site_id"] = key
+	q["count"] = 1
+	q["stagger"] = 0.0
+	q["target_is_barge"] = false
+	q["target_xz"] = Vector2(target_pos.x, target_pos.z)
+	q["target_pos"] = target_pos
+	q["target_id"] = target_id
+	q["target_label"] = target_label if not target_label.is_empty() else target_id
+	if not is_site_ready(key):
+		elevate_site(key, true)
+	else:
+		_tick_pending_site(key, 0.0)
+	return true
+
+
+func reload_all_sites_silent() -> void:
+	_site_ammo["bastion_se"] = BASTION_MAX_AMMO
+	_site_tube_cursor["bastion_se"] = 0
+	_site_ammo["s400_nw"] = S400_MAX_AMMO_PER_SITE
+	_site_tube_cursor["s400_nw"] = 0
+	_site_ammo["s400_ne"] = S400_MAX_AMMO_PER_SITE
+	_site_tube_cursor["s400_ne"] = 0
+	site_state_changed.emit("bastion_se")
+	site_state_changed.emit("s400_nw")
+	site_state_changed.emit("s400_ne")
 
 
 # ==============================================================================
@@ -807,6 +893,8 @@ func launch_ship_vls_missile(
 			prof = "oniks"
 		"kalibr", "kalibr_nk", "3m14":
 			prof = "kalibr"
+		"klub_s", "klubs", "3m54", "3m54e":
+			prof = "klub_s"
 		"9m96e2":
 			prof = "9m96e2"
 		"9m96d":
@@ -844,7 +932,22 @@ func launch_ship_vls_missile(
 			safe_target.y = 0.0
 
 	var tid := target_id.strip_edges()
-	var is_shore_launch := (prof == "kalibr" and safe_target.y >= 1.5)
+	var is_shore_launch := ((prof == "kalibr" or prof == "klub_s") and safe_target.y >= 1.5)
+	if tid.is_empty():
+		var ex_auto := _resolve_exercise_dir()
+		if ex_auto != null and ex_auto.has_method("is_exercise_active") and bool(ex_auto.call("is_exercise_active")) and ex_auto.has_method("get_nearest_alive_target"):
+			var want_ex_kind := "AIR" if is_sam else ("SHORE" if is_shore_launch else "SEA")
+			var ex_t: Dictionary = ex_auto.call("get_nearest_alive_target", safe_target, want_ex_kind) as Dictionary
+			if ex_t.is_empty() and not is_sam and (prof == "kalibr" or prof == "klub_s"):
+				ex_t = ex_auto.call("get_nearest_alive_target", safe_target, "SHORE") as Dictionary
+			if not ex_t.is_empty():
+				var ex_p := ex_t.get("pos", safe_target) as Vector3
+				var d_ex := ex_p.distance_to(safe_target) if is_sam else Vector2(ex_p.x - safe_target.x, ex_p.z - safe_target.z).length()
+				if d_ex <= 240.0:
+					tid = str(ex_t.get("id", ""))
+					safe_target = ex_p
+					if str(ex_t.get("kind", "")).to_upper() == "SHORE":
+						is_shore_launch = true
 	if tid.is_empty() and not is_shore_launch:
 		if is_sam and _drone_state == DroneState.FLYING and safe_target.distance_to(_drone_pos) <= 180.0:
 			tid = "drone"
@@ -852,12 +955,12 @@ func launch_ship_vls_missile(
 			var c4_auto := _resolve_c4isr_ref()
 			if c4_auto != null and c4_auto.has_method("find_nearest_hostile_track_id"):
 				tid = str(c4_auto.call("find_nearest_hostile_track_id", "AIR" if is_sam else "SEA", safe_target, 180.0))
-	var src_lbl := source_name if not source_name.is_empty() else "HQ-179 Đinh Tiên Hoàng"
+	var src_lbl := source_name if not source_name.is_empty() else ("Kilo 636 HQ-182" if prof == "klub_s" else "HQ-179 Đinh Tiên Hoàng")
 	var m: Dictionary = _missiles[chosen]
 	m["active"] = true
 	m["system"] = pool_sys
 	m["profile"] = prof
-	m["site_id"] = "hq179_vls"
+	m["site_id"] = "kilo636_vls" if prof == "klub_s" else "hq179_vls"
 	m["is_ship_vls"] = true
 	m["source_name"] = src_lbl
 	m["target_id"] = tid
@@ -909,7 +1012,7 @@ func launch_ship_vls_missile(
 		m["has_cap_jettison"] = false
 		m["exhaust_active"] = true
 		m["exhaust_power"] = 1.28
-		m["is_shore_target"] = (safe_target.y >= 1.5)
+		m["is_shore_target"] = is_shore_launch
 		m["cruise_speed"] = KALIBR_CRUISE_SPEED
 		m["cold_dur"] = 0.85
 		m["pitch_end"] = 1.85
@@ -918,6 +1021,21 @@ func launch_ship_vls_missile(
 		m["pn_gain"] = 0.0
 		m["fuse_radius"] = 14.0
 		m["boost_burn_end"] = 1.85
+	elif prof == "klub_s":
+		ej_speed = 29.0
+		m["has_nose_cap"] = false
+		m["has_cap_jettison"] = false
+		m["exhaust_active"] = true
+		m["exhaust_power"] = 1.24
+		m["is_shore_target"] = is_shore_launch
+		m["cruise_speed"] = KLUB_S_CRUISE_SPEED
+		m["cold_dur"] = 0.80
+		m["pitch_end"] = 1.70
+		m["jettison_end"] = 1.70
+		m["max_flight_t"] = 48.0
+		m["pn_gain"] = 0.0
+		m["fuse_radius"] = 15.0
+		m["boost_burn_end"] = 1.70
 	elif prof == "9m96e2":
 		ej_speed = 32.0
 		m["has_nose_cap"] = false
@@ -968,19 +1086,35 @@ func launch_ship_vls_missile(
 	_focus_missile_slot = chosen
 	_spawn_cold_launch_ring(launch_pos)
 	if not GameState.cinematic_playing and AudioManager != null:
-		if prof == "kalibr" and AudioManager.has_method("play_vls_launch"):
+		if (prof == "kalibr" or prof == "klub_s") and AudioManager.has_method("play_vls_launch"):
 			AudioManager.play_vls_launch()
 		elif AudioManager.has_method("play_cold_launch_thump"):
 			AudioManager.play_cold_launch_thump()
 
-	missile_launched.emit(prof, "hq179_vls", chosen)
-	missile_phase_changed.emit(prof, "VERTICAL_BOOST" if prof == "kalibr" else "COLD_LAUNCH")
+	var ex_shot := _resolve_exercise_dir()
+	if ex_shot != null and ex_shot.has_method("is_exercise_active") and bool(ex_shot.call("is_exercise_active")) and ex_shot.has_method("register_shot_fired"):
+		var wpn_nm := "P-800 Oniks"
+		if prof == "kalibr":
+			wpn_nm = "Kalibr-NK"
+		elif prof == "klub_s":
+			wpn_nm = "3M-54 Klub-S"
+		elif prof == "9m96e2":
+			wpn_nm = "9M96E2 Redut"
+		elif prof == "9m96d":
+			wpn_nm = "9M96D Redut"
+		ex_shot.call("register_shot_fired", wpn_nm, src_lbl)
+
+	missile_launched.emit(prof, str(m["site_id"]), chosen)
+	missile_phase_changed.emit(prof, "VERTICAL_BOOST" if (prof == "kalibr" or prof == "klub_s") else "COLD_LAUNCH")
 	match prof:
 		"oniks":
 			announcement_requested.emit("[%s] PHÓNG LẠNH P-800 Oniks từ cụm UKSK! Đang xoay hướng bám mặt biển siêu thanh!" % src_lbl)
 		"kalibr":
 			var tgt_kind := "mục tiêu bờ đảo" if bool(m["is_shore_target"]) else "mục tiêu mặt biển"
 			announcement_requested.emit("[%s] KHAI HỎA Kalibr-NK từ cụm UKSK! Hành trình bay thấp công phá %s!" % [src_lbl, tgt_kind])
+		"klub_s":
+			var tgt_kind_k := "mục tiêu bờ đảo" if bool(m["is_shore_target"]) else "mục tiêu mặt biển"
+			announcement_requested.emit("[%s] PHÓNG TÊN LỬA HÀNH TRÌNH 3M-54 Klub-S! Bám mặt biển tăng tốc công phá %s!" % [src_lbl, tgt_kind_k])
 		"9m96e2":
 			announcement_requested.emit("[%s] PHÓNG LẠNH phòng không 9M96E2 (Redut)! Dẫn đường tỉ lệ 3D đánh chặn mục tiêu bay!" % src_lbl)
 		_:
@@ -1016,6 +1150,10 @@ func spawn_shore_or_water_impact(world_pos: Vector3, is_shore: bool = false, sca
 	else:
 		var wy := OceanPhysics.sample_wave_height(world_pos.x, world_pos.z) if OceanPhysics != null else world_pos.y
 		_spawn_vfx_event(Vector3(world_pos.x, wy, world_pos.z), "water_plume", sc)
+
+
+func spawn_airburst_impact(world_pos: Vector3, scale: float = 1.0) -> void:
+	_spawn_vfx_event(world_pos, "airburst", clampf(scale, 0.35, 2.5))
 
 
 func enter_live_observation(system_type: String = "", cam_mode: int = CameraView.GROUND_CAM) -> void:
@@ -1464,6 +1602,8 @@ func _cancel_pending_for_site(site_id: String) -> void:
 	q["active"] = false
 	q["count"] = 0
 	q["stagger"] = 0.0
+	q["target_id"] = ""
+	q["target_pos"] = Vector3.ZERO
 
 
 func _clear_all_pending_launches() -> void:
@@ -1489,12 +1629,17 @@ func _tick_pending_site(site_id: String, dt: float) -> void:
 	if stag > 0.0:
 		q["stagger"] = maxf(0.0, stag - dt)
 		return
+	var q_txz := q["target_xz"] as Vector2
+	var q_tpos := q.get("target_pos", Vector3(q_txz.x, 0.0, q_txz.y)) as Vector3
+	var q_tid := str(q.get("target_id", ""))
 	var launched := _spawn_missile_from_pool(
 		str(q["system"]),
 		site_id,
 		bool(q["target_is_barge"]),
-		q["target_xz"] as Vector2,
-		str(q["target_label"])
+		q_txz,
+		str(q["target_label"]),
+		q_tid,
+		q_tpos
 	)
 	if launched:
 		var rem: int = int(q["count"]) - 1
@@ -1531,7 +1676,9 @@ func _spawn_missile_from_pool(
 	site_id: String,
 	target_is_barge: bool,
 	target_xz: Vector2,
-	target_label: String
+	target_label: String,
+	target_id: String = "",
+	target_pos: Vector3 = Vector3.ZERO
 ) -> bool:
 	var chosen := _acquire_missile_slot(sys_type)
 	if chosen < 0:
@@ -1563,14 +1710,15 @@ func _spawn_missile_from_pool(
 		muzzle_xf = Transform3D(Basis.IDENTITY, Vector3(sx, 12.33, -281.0))
 
 	var m: Dictionary = _missiles[chosen]
+	var is_ex_tgt := target_id.begins_with("EX-")
 	m["active"] = true
 	m["system"] = sys_type
 	m["profile"] = sys_type
 	m["site_id"] = site_id
 	m["is_ship_vls"] = false
 	m["source_name"] = "BASTION-P" if sys_type == "bastion" else "S-400"
-	m["target_id"] = ""
-	m["target_pos"] = Vector3(target_xz.x, 0.0, target_xz.y)
+	m["target_id"] = target_id
+	m["target_pos"] = target_pos if (is_ex_tgt or target_pos.length_squared() > 0.01) else Vector3(target_xz.x, 0.0, target_xz.y)
 	m["launch_dir"] = Vector3.UP
 	m["is_shore_target"] = false
 	m["has_cap_jettison"] = (sys_type == "bastion")
@@ -1580,7 +1728,7 @@ func _spawn_missile_from_pool(
 	m["jettison_end"] = BASTION_JETTISON_END if sys_type == "bastion" else S400_PITCH_END
 	m["pn_gain"] = S400_PN_GAIN
 	m["fuse_radius"] = BASTION_IMPACT_RADIUS if sys_type == "bastion" else S400_PROXIMITY_FUSE_M
-	m["max_flight_t"] = 28.0 if sys_type == "bastion" else 20.0
+	m["max_flight_t"] = (34.0 if is_ex_tgt else 28.0) if sys_type == "bastion" else (28.0 if is_ex_tgt else 20.0)
 	m["boost_burn_end"] = 0.0
 	m["phase"] = MissilePhase.COLD_LAUNCH
 	m["phase_t"] = 0.0
@@ -1622,6 +1770,13 @@ func _spawn_missile_from_pool(
 	_spawn_cold_launch_ring(muzzle_xf.origin)
 	if not GameState.cinematic_playing and AudioManager != null and AudioManager.has_method("play_cold_launch_thump"):
 		AudioManager.play_cold_launch_thump()
+
+	var ex_dir_s := _resolve_exercise_dir()
+	if ex_dir_s != null and ex_dir_s.has_method("is_exercise_active") and bool(ex_dir_s.call("is_exercise_active")) and ex_dir_s.has_method("register_shot_fired"):
+		if sys_type == "bastion":
+			ex_dir_s.call("register_shot_fired", "Bastion-P Oniks", "BASTION-P SE")
+		else:
+			ex_dir_s.call("register_shot_fired", "S-400 48N6E3", "S-400 TB" if site_id == "s400_nw" else "S-400 ĐB")
 
 	missile_launched.emit(sys_type, site_id, chosen)
 	missile_phase_changed.emit(sys_type, "COLD_LAUNCH")
@@ -1840,7 +1995,7 @@ func _tick_bastion_missile(slot_idx: int, m: Dictionary, dt: float) -> void:
 	var az: Vector3 = m["az_dir"] as Vector3
 	var ph: int = int(m["phase"])
 	var prof: String = str(m["profile"])
-	var is_kalibr: bool = (prof == "kalibr")
+	var is_kalibr: bool = (prof == "kalibr" or prof == "klub_s")
 	var is_shore: bool = bool(m["is_shore_target"])
 	var cold_dur: float = float(m["cold_dur"])
 	var pitch_end: float = float(m["pitch_end"])
@@ -1984,9 +2139,10 @@ func _tick_bastion_missile(slot_idx: int, m: Dictionary, dt: float) -> void:
 	var spd := float(m["speed"])
 
 	if is_kalibr:
-		# Kalibr-NK: low-altitude terrain/sea-skimming cruise (~16-24m clearing waves/ridges) + terminal steep dive!
+		# Kalibr-NK / 3M-54 Klub-S: low-altitude terrain/sea-skimming cruise (~16-24m) + terminal dive/sprint!
 		var in_terminal_dive := dist_xz < 240.0
-		var target_spd := KALIBR_DIVE_SPEED if in_terminal_dive else cruise_spd
+		var term_spd := KLUB_S_SPRINT_SPEED if prof == "klub_s" else KALIBR_DIVE_SPEED
+		var target_spd := term_spd if in_terminal_dive else cruise_spd
 		spd = move_toward(spd, target_spd, 140.0 * dt)
 		if in_terminal_dive:
 			var aim_pt := tgt_pos if is_shore else Vector3(tgt_pos.x, maxf(wave_y + 1.0, 1.0), tgt_pos.z)
@@ -2037,9 +2193,9 @@ func _tick_bastion_missile(slot_idx: int, m: Dictionary, dt: float) -> void:
 	# Bastion-P / Ship P-800 Oniks supersonic sea-skimming cruise
 	spd = move_toward(spd, cruise_spd, 175.0 * dt)
 	var sea_skim_y: float = maxf(wave_y + 7.5, 8.5)
-	# Terminal waterline dive onto barge or sea target inside last 155m
+	# Terminal waterline dive onto barge, ship VLS target, or live-fire exercise sea target inside last 155m
 	var desired_y := sea_skim_y
-	if (bool(m["target_is_barge"]) or bool(m["is_ship_vls"])) and dist_xz < 155.0:
+	if (bool(m["target_is_barge"]) or bool(m["is_ship_vls"]) or str(m["target_id"]).begins_with("EX-")) and dist_xz < 155.0:
 		desired_y = lerpf(maxf(wave_y + 2.8, 3.0), sea_skim_y, clampf((dist_xz - 24.0) / 131.0, 0.0, 1.0))
 
 	var vy_cmd := clampf((desired_y - pos.y) * 2.8, -42.0, 28.0)
@@ -2118,10 +2274,32 @@ func _detonate_bastion_missile(slot_idx: int, m: Dictionary, impact_pos: Vector3
 			if c4 != null and c4.has_method("has_active_track_near") and bool(c4.call("has_active_track_near", "SEA", impact_pos, 165.0)):
 				hit_target = true
 
+	var ex_hit := false
+	var ex_dir := _resolve_exercise_dir()
+	if ex_dir != null and ex_dir.has_method("is_exercise_active") and bool(ex_dir.call("is_exercise_active")) and ex_dir.has_method("register_weapon_hit"):
+		var ex_wpn := "Bastion-P Oniks"
+		var ex_dmg := 110.0
+		var ex_rad := 52.0
+		if prof == "kalibr":
+			ex_wpn = "Kalibr-NK"
+			ex_dmg = 105.0
+			ex_rad = 52.0
+		elif prof == "klub_s":
+			ex_wpn = "3M-54 Klub-S"
+			ex_dmg = 100.0
+			ex_rad = 50.0
+		elif prof == "oniks":
+			ex_wpn = "P-800 Oniks"
+			ex_dmg = 110.0
+			ex_rad = 50.0
+		ex_hit = bool(ex_dir.call("register_weapon_hit", impact_pos, ex_rad, ex_dmg, ex_wpn, src_lbl))
+		if ex_hit:
+			hit_target = true
+
 	missile_phase_changed.emit(prof, "IMPACT_DETONATION")
 	var summary := ""
 	if is_ship:
-		var msl_nm := "Kalibr-NK" if prof == "kalibr" else "P-800 Oniks"
+		var msl_nm := "3M-54 Klub-S" if prof == "klub_s" else ("Kalibr-NK" if prof == "kalibr" else "P-800 Oniks")
 		if is_shore:
 			summary = "[%s] TRÚNG ĐÍCH BỜ ĐẢO! %s công phá mục tiêu tại (%.0f, %.0f · cao %.0fm)!" % [src_lbl, msl_nm, impact_pos.x, impact_pos.z, impact_pos.y]
 		elif hit_barge:
@@ -2137,7 +2315,7 @@ func _detonate_bastion_missile(slot_idx: int, m: Dictionary, impact_pos: Vector3
 			summary = "[BASTION-P] P-800 Oniks đánh trúng tọa độ GPS (%.0f, %.0f) - Cột nước nổ cao 32m!" % [impact_pos.x, impact_pos.z]
 	_c4isr_impact_announced = false
 	missile_impacted.emit(prof, hit_target, impact_pos, summary)
-	if not _c4isr_impact_announced:
+	if not _c4isr_impact_announced and not ex_hit:
 		announcement_requested.emit(summary)
 
 
@@ -2266,20 +2444,24 @@ func _tick_s400_missile(slot_idx: int, m: Dictionary, dt: float) -> void:
 	_sample_missile_trail(m, pos - next_dir * 3.7, 0.90, 1, dt)
 
 	# PHASE 5: AIRBURST_DETONATION (swept 3D segment distance < fuse_rad -> 0 tunneling at 300-360 m/s!)
+	var tid_s: String = str(m["target_id"])
+	var is_ex_air := tid_s.begins_with("EX-")
+	var eff_fuse := (fuse_rad + 6.0) if is_ex_air else fuse_rad
 	var seg_dist := _closest_point_dist_3d(prev_pos, pos, tgt_pos)
 	var drone_seg_dist := _closest_point_dist_3d(prev_pos, pos, _drone_pos) if _drone_state == DroneState.FLYING else 99999.0
-	if seg_dist < fuse_rad or drone_seg_dist < fuse_rad or ft > max_ft or pos.y < 5.0:
+	if seg_dist < eff_fuse or drone_seg_dist < fuse_rad or ft > max_ft or pos.y < 5.0:
 		var hit_drone := (_drone_state == DroneState.FLYING and drone_seg_dist < fuse_rad + 4.0)
 		var hit_air := hit_drone
-		if not hit_air and is_ship and seg_dist < fuse_rad:
-			var tid := str(m["target_id"])
-			if not tid.is_empty():
+		if not hit_air and is_ex_air and seg_dist < eff_fuse:
+			hit_air = true
+		elif not hit_air and is_ship and seg_dist < fuse_rad:
+			if not tid_s.is_empty():
 				hit_air = true
 			else:
 				var c4 := _resolve_c4isr_ref()
 				if c4 != null and c4.has_method("has_active_track_near") and bool(c4.call("has_active_track_near", "AIR", pos, 145.0)):
 					hit_air = true
-		var det_pos := pos.lerp(tgt_pos, 0.5) if (seg_dist < fuse_rad) else pos
+		var det_pos := pos.lerp(tgt_pos, 0.5) if (seg_dist < eff_fuse) else pos
 		_detonate_s400_missile(slot_idx, m, det_pos, hit_air, hit_drone)
 
 
@@ -2314,6 +2496,24 @@ func _detonate_s400_missile(slot_idx: int, m: Dictionary, det_pos: Vector3, hit_
 		_drone_shot_t = 0.0
 		_s400_locked = false
 
+	var ex_hit := false
+	var ex_dir := _resolve_exercise_dir()
+	if ex_dir != null and ex_dir.has_method("is_exercise_active") and bool(ex_dir.call("is_exercise_active")) and ex_dir.has_method("register_weapon_hit"):
+		var ex_wpn := "S-400 48N6E3"
+		var ex_rad := 48.0
+		var ex_dmg := 105.0
+		if prof == "9m96d":
+			ex_wpn = "9M96D Redut"
+			ex_rad = 46.0
+			ex_dmg = 100.0
+		elif prof == "9m96e2":
+			ex_wpn = "9M96E2 Redut"
+			ex_rad = 44.0
+			ex_dmg = 100.0
+		ex_hit = bool(ex_dir.call("register_weapon_hit", det_pos, ex_rad, ex_dmg, ex_wpn, src_lbl))
+		if ex_hit:
+			hit_target = true
+
 	missile_phase_changed.emit(prof, "AIRBURST_DETONATION")
 	var summary := ""
 	if is_ship:
@@ -2331,7 +2531,7 @@ func _detonate_s400_missile(slot_idx: int, m: Dictionary, det_pos: Vector3, hit_
 			summary = "[S-400] Tên lửa 48N6E3 tự hủy an toàn trên không ở độ cao %.0fm!" % det_pos.y
 	_c4isr_impact_announced = false
 	missile_impacted.emit(prof, hit_target, det_pos, summary)
-	if not _c4isr_impact_announced:
+	if not _c4isr_impact_announced and not ex_hit:
 		announcement_requested.emit(summary)
 
 
@@ -3474,7 +3674,26 @@ func _resolve_c4isr_ref() -> Node:
 	return _c4isr_ref
 
 
+func _resolve_exercise_dir() -> Node:
+	if _exercise_dir_ref != null and is_instance_valid(_exercise_dir_ref):
+		return _exercise_dir_ref
+	var tree := get_tree()
+	if tree != null:
+		_exercise_dir_ref = tree.get_first_node_in_group("live_fire_exercise_director")
+	return _exercise_dir_ref
+
+
 func _get_missile_target_pos(m: Dictionary) -> Vector3:
+	var tid_ex: String = str(m["target_id"])
+	if tid_ex.begins_with("EX-"):
+		var ex_dir := _resolve_exercise_dir()
+		if ex_dir != null and ex_dir.has_method("is_target_alive") and bool(ex_dir.call("is_target_alive", tid_ex)):
+			var ex_p: Vector3 = ex_dir.call("get_target_live_pos", tid_ex, m["target_pos"] as Vector3) as Vector3
+			m["target_pos"] = ex_p
+			m["target_xz"] = Vector2(ex_p.x, ex_p.z)
+			return ex_p
+		return m["target_pos"] as Vector3
+
 	if bool(m["is_ship_vls"]):
 		var tid: String = str(m["target_id"])
 		if str(m["system"]) == "s400":
@@ -3516,6 +3735,13 @@ func _get_missile_target_pos(m: Dictionary) -> Vector3:
 
 
 func _get_missile_target_vel(m: Dictionary) -> Vector3:
+	var tid_ex: String = str(m["target_id"])
+	if tid_ex.begins_with("EX-"):
+		var ex_dir := _resolve_exercise_dir()
+		if ex_dir != null and ex_dir.has_method("is_target_alive") and bool(ex_dir.call("is_target_alive", tid_ex)):
+			return ex_dir.call("get_target_live_vel", tid_ex) as Vector3
+		return Vector3.ZERO
+
 	if bool(m["is_ship_vls"]):
 		var tid: String = str(m["target_id"])
 		if str(m["system"]) == "s400":

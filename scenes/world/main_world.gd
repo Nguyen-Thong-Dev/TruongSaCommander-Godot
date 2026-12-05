@@ -1,12 +1,12 @@
 extends Node3D
 
-## Wave 5 Main World Orchestrator:
+## Wave 6 Main World Orchestrator:
 ## - Single DirectionalLight3D + Atmospheric Sky + Dynamic Deep-Abyss Underwater Fog (0..250m)
 ## - Hardware ArrayOccluder3D across Truong Sa Island, 3 Ports, Brigade 147, Commander Residence & DK1/15
-## - 28 Walkable Isolated Interiors via InteriorManager (0 LightmapGI) + 84 Living Island NPCs + 5 DK1/15 Soldiers
-## - Open Ocean Archipelago (Song Tu Tay, Sinh Ton, Nam Yet, Coral Reef, 250m Abyss Wreck, Blue Whale/Dolphins/Manta/Seagulls)
-## - Cleanly Separated GTA HUDs: ExplorationHUD (>90% open), VehicleHUD (Jeep/CQ-01/EC-225), SubmarineHUD (SSN-189 ONLY!)
-## - 5-Tab CommanderTablet + IslandCommandManager (5 Garrison Orders + 5 Fleet/Aviation Missions) + Photo Album (user://photos/)
+## - 29 Walkable Isolated Interiors via InteriorManager (0 LightmapGI) + 84 Living Island NPCs + 5 DK1/15 Soldiers
+## - Open Ocean Archipelago (6 Offshore Islands, Coral Reef, 250m Abyss Wreck, Blue Whale/Dolphins/Manta/Seagulls)
+## - Cleanly Separated GTA HUDs: ExplorationHUD (>90% open), VehicleHUD, SubmarineHUD, CSB8002HUD, HQ179HUD
+## - 6-Tab CommanderTablet + FleetCommandManager (4 Formations · ROE · Multi-WP GPS) + LiveFireExerciseDirector (14-Target Joint BDA)
 
 const PROXIMITY_SCAN_INTERVAL: float = 0.12
 const FISHING_MINIGAME_SCRIPT := preload("res://scenes/minigames/fishing_minigame.gd")
@@ -113,6 +113,23 @@ var _defense_live_cam_active: bool = false
 var _dk1_resupply_heli: DK1ResupplyHeli = null
 var _atc_controller: AirfieldATCController = null
 var _c4isr_network: AirspaceC4ISRNetwork = null
+var _fleet_cmd_mgr: FleetCommandManager = null
+var _exercise_director: LiveFireExerciseDirector = null
+var _exercise_cam_active: bool = false
+var _exercise_cam_entered_from_interior: bool = false
+var _exercise_cam_saved_vehicle: Node = null
+var _exercise_cam_saved_csb_walk: bool = false
+var _exercise_cam_saved_hq179_walk: bool = false
+var _exercise_cam_saved_chauffeur: bool = false
+var _exercise_cam_hud_layer: CanvasLayer = null
+var _exercise_cam_safe_root: Control = null
+var _exercise_cam_top_bar: HBoxContainer = null
+var _exercise_cam_lbl_title: Label = null
+var _exercise_cam_lbl_status: Label = null
+var _exercise_cam_lbl_bda: Label = null
+var _exercise_cam_btn_cycle: Button = null
+var _exercise_cam_btn_exit: Button = null
+var _suppress_exercise_toasts: bool = false
 var _airfield_expansion: AirfieldExpansionBuilder = null
 var _aewc_bunker_exterior: AEWCBunkerExterior = null
 var _offshore_fishing_fleet: Node3D = null
@@ -244,6 +261,7 @@ func _ready() -> void:
 	_setup_hq179_flagship()
 	_setup_missile_defense_systems()
 	_setup_airspace_c4isr_network()
+	_setup_fleet_command_and_exercise()
 	if _island != null and is_instance_valid(_island) and _island.has_method("get_atc_console_world_pos"):
 		_atc_console_spot["pos"] = _island.get_atc_console_world_pos()
 	_register_interior_context()
@@ -298,16 +316,37 @@ func _exit_tree() -> void:
 	_cinematic_overlay = null
 	_close_hq179_cic_live_cam_if_active()
 	_hq179_interior_return_to_vehicle = false
+	if _exercise_director != null and is_instance_valid(_exercise_director):
+		if _exercise_director.is_exercise_camera_active():
+			_exercise_director.set_exercise_camera_active(false)
+	_exercise_cam_active = false
 	_exit_aircraft_observer_mode(true)
 	if GameState != null:
 		GameState.aircraft_observer_open = false
 		GameState.cinematic_playing = false
 	var vp := get_viewport()
-	if vp != null and vp.size_changed.is_connected(_apply_observer_hud_safe_area):
-		vp.size_changed.disconnect(_apply_observer_hud_safe_area)
+	if vp != null:
+		if vp.size_changed.is_connected(_apply_observer_hud_safe_area):
+			vp.size_changed.disconnect(_apply_observer_hud_safe_area)
+		if vp.size_changed.is_connected(_apply_exercise_cam_hud_safe_area):
+			vp.size_changed.disconnect(_apply_exercise_cam_hud_safe_area)
 	if _tablet != null and is_instance_valid(_tablet):
 		if _tablet.has_signal("aircraft_observer_requested") and _tablet.aircraft_observer_requested.is_connected(_enter_aircraft_observer_mode):
 			_tablet.aircraft_observer_requested.disconnect(_enter_aircraft_observer_mode)
+		if _tablet.has_signal("board_ship_bridge_requested") and _tablet.board_ship_bridge_requested.is_connected(_command_direct_board_ship):
+			_tablet.board_ship_bridge_requested.disconnect(_command_direct_board_ship)
+		if _tablet.has_signal("exercise_camera_toggle_requested") and _tablet.exercise_camera_toggle_requested.is_connected(_on_tablet_exercise_camera_toggle_requested):
+			_tablet.exercise_camera_toggle_requested.disconnect(_on_tablet_exercise_camera_toggle_requested)
+	if _fleet_cmd_mgr != null and is_instance_valid(_fleet_cmd_mgr):
+		if _fleet_cmd_mgr.fleet_announcement.is_connected(_on_fleet_command_announced):
+			_fleet_cmd_mgr.fleet_announcement.disconnect(_on_fleet_command_announced)
+	if _exercise_director != null and is_instance_valid(_exercise_director):
+		if _exercise_director.exercise_announced.is_connected(_on_exercise_announced):
+			_exercise_director.exercise_announced.disconnect(_on_exercise_announced)
+		if _exercise_director.exercise_camera_changed.is_connected(_on_exercise_camera_changed):
+			_exercise_director.exercise_camera_changed.disconnect(_on_exercise_camera_changed)
+		if _exercise_director.bda_updated.is_connected(_on_exercise_bda_updated):
+			_exercise_director.bda_updated.disconnect(_on_exercise_bda_updated)
 	if _c295_transport != null and is_instance_valid(_c295_transport):
 		if _c295_transport.radio_announced.is_connected(_on_c295_radio_announced):
 			_c295_transport.radio_announced.disconnect(_on_c295_radio_announced)
@@ -337,6 +376,17 @@ func _exit_tree() -> void:
 	_c295_transport = null
 	_c295_aewc = null
 	_c4isr_network = null
+	_fleet_cmd_mgr = null
+	_exercise_director = null
+	_exercise_cam_saved_vehicle = null
+	_exercise_cam_hud_layer = null
+	_exercise_cam_safe_root = null
+	_exercise_cam_top_bar = null
+	_exercise_cam_lbl_title = null
+	_exercise_cam_lbl_status = null
+	_exercise_cam_lbl_bda = null
+	_exercise_cam_btn_cycle = null
+	_exercise_cam_btn_exit = null
 	_observer_aircraft = null
 	_observer_saved_vehicle = null
 	_observer_saved_prev_cam = null
@@ -426,6 +476,7 @@ func _register_interior_context() -> void:
 		_hq179,
 		_hq179_boat,
 		_missile_sim,
+		_exercise_director,
 		_casa212,
 		_helicopter,
 		_dk1_resupply_heli,
@@ -473,6 +524,8 @@ func _register_command_manager() -> void:
 	IslandCommandManager.register_c295_aircraft(_c295_transport, _c295_aewc)
 	if IslandCommandManager.has_method("register_hq179_vessel"):
 		IslandCommandManager.register_hq179_vessel(_hq179, _hq179_boat)
+	if _fleet_cmd_mgr != null and IslandCommandManager.has_method("register_fleet_command_manager"):
+		IslandCommandManager.register_fleet_command_manager(_fleet_cmd_mgr)
 	if not IslandCommandManager.command_announced.is_connected(_on_command_announced):
 		IslandCommandManager.command_announced.connect(_on_command_announced)
 
@@ -495,6 +548,8 @@ func _register_wave6_systems() -> void:
 		AudioManager.attach_spatial_sources(_commander_jeep, _helicopter, _casa212, _cq_boat, _csb8002, _ssn189)
 	if SaveManager != null:
 		SaveManager.register_world_refs(_player, _commander_jeep, _cq_boat, _ssn189, _surface_fleet, _helicopter, _csb8002, _csb_rhib_cano, _fishing_town, _living_ai, _marine_base, _hq179, _hq179_boat)
+		if SaveManager.has_method("register_wave6_fleet_refs"):
+			SaveManager.call("register_wave6_fleet_refs", _fleet_cmd_mgr, _exercise_director)
 	if _airfield_uav != null:
 		_airfield_uav.setup_gate_targets(_player, _commander_jeep, _island_traffic)
 	if _living_ai != null and is_instance_valid(_living_ai) and _living_ai.has_method("bind_brain_world_refs"):
@@ -653,6 +708,40 @@ func _setup_airspace_c4isr_network() -> void:
 		_hud.set_c4isr_network(_c4isr_network)
 
 
+func _setup_fleet_command_and_exercise() -> void:
+	_fleet_cmd_mgr = FleetCommandManager.new()
+	_fleet_cmd_mgr.name = "FleetCommandManager"
+	add_child(_fleet_cmd_mgr)
+
+	_exercise_director = LiveFireExerciseDirector.new()
+	_exercise_director.name = "LiveFireExerciseDirector"
+	add_child(_exercise_director)
+
+	_fleet_cmd_mgr.bind_fleet_systems(_hq179, _csb8002, _ssn189, _c4isr_network, _exercise_director)
+	_exercise_director.bind_world_systems(
+		_open_ocean,
+		_missile_sim,
+		_c4isr_network,
+		_fleet_cmd_mgr,
+		_hq179,
+		_csb8002,
+		_ssn189,
+		_marine_base,
+		_c295_aewc,
+		_airfield_uav
+	)
+
+
+func _stop_exercise_silently(reset_fleet: bool = false) -> void:
+	var prev_suppress := _suppress_exercise_toasts
+	_suppress_exercise_toasts = true
+	if _exercise_director != null and is_instance_valid(_exercise_director):
+		_exercise_director.stop_and_cleanup_exercise()
+	if reset_fleet and _fleet_cmd_mgr != null and is_instance_valid(_fleet_cmd_mgr):
+		_fleet_cmd_mgr.reset_fleet_commands()
+	_suppress_exercise_toasts = prev_suppress
+
+
 func _setup_minigames() -> void:
 	_fishing_minigame = FISHING_MINIGAME_SCRIPT.new() as Node3D
 	_fishing_minigame.name = "FishingMinigame"
@@ -693,6 +782,7 @@ func _stop_any_active_minigame() -> void:
 
 
 func _prepare_for_minigame() -> void:
+	_stop_exercise_silently(false)
 	_close_hq179_cic_live_cam_if_active()
 	_hq179_interior_return_to_vehicle = false
 	_exit_aircraft_observer_mode(true)
@@ -953,6 +1043,7 @@ func start_cinematic_intro(source: String = "title") -> bool:
 
 	GameState.cinematic_playing = true
 	GameState.release_mouse_capture()
+	_stop_exercise_silently(false)
 	if _living_ai != null and is_instance_valid(_living_ai) and _living_ai.has_method("get_brain_director"):
 		var brain_dir: Variant = _living_ai.call("get_brain_director")
 		if brain_dir != null and is_instance_valid(brain_dir) and brain_dir.has_method("on_cinematic_started"):
@@ -1132,6 +1223,7 @@ func _return_to_main_menu() -> void:
 		SaveManager.set_gameplay_started(false)
 	if _tablet != null and _tablet.is_tablet_open():
 		_tablet.close_tablet()
+	_stop_exercise_silently(true)
 	_cleanup_v604_active_systems(false)
 	_stop_any_active_minigame()
 	exit_active_aerial_mode(true)
@@ -1179,6 +1271,7 @@ func dismiss_title_screen() -> void:
 
 
 func _reset_world_for_new_game() -> void:
+	_stop_exercise_silently(true)
 	GameState.reset_session_for_new_game()
 	if _marine_base != null and is_instance_valid(_marine_base):
 		_marine_base.set("_manual_alert_remaining", 0.0)
@@ -1282,6 +1375,7 @@ func _on_title_new_game() -> void:
 	if returning:
 		_reset_world_for_new_game()
 	else:
+		_stop_exercise_silently(true)
 		_cleanup_v604_active_systems(false)
 	_hud.set_hud_mode("foot")
 	if SaveManager != null:
@@ -1298,6 +1392,7 @@ func _on_title_continue_game() -> void:
 	_has_started_session = true
 	GameState.title_screen_open = false
 	_activate_title_scenic_camera(false)
+	_stop_exercise_silently(true)
 	_cleanup_v604_active_systems(true)
 	_hud.set_hud_mode("foot")
 	if SaveManager != null and SaveManager.load_game():
@@ -1566,6 +1661,21 @@ func _cache_interactables() -> void:
 
 
 func _input(event: InputEvent) -> void:
+	if _exercise_cam_active and not GameState.title_screen_open and not GameState.tablet_open and not GameState.modal_open:
+		if event is InputEventKey:
+			var ke_ex := event as InputEventKey
+			if ke_ex.pressed and not ke_ex.echo:
+				if ke_ex.keycode == KEY_ESCAPE:
+					if _exercise_director != null and is_instance_valid(_exercise_director):
+						_exercise_director.set_exercise_camera_active(false)
+					get_viewport().set_input_as_handled()
+					return
+				elif ke_ex.keycode == KEY_TAB or ke_ex.keycode == KEY_V:
+					if _exercise_director != null and is_instance_valid(_exercise_director):
+						_exercise_director.cycle_exercise_camera_target()
+					_refresh_exercise_cam_hud()
+					get_viewport().set_input_as_handled()
+					return
 	if GameState.photo_mode_open and event is InputEventKey:
 		var ke := event as InputEventKey
 		if ke.keycode in [KEY_E, KEY_C, KEY_F, KEY_R, KEY_SPACE, KEY_G, KEY_T]:
@@ -1574,6 +1684,13 @@ func _input(event: InputEvent) -> void:
 
 
 func _unhandled_key_input(event: InputEvent) -> void:
+	if _exercise_cam_active and not GameState.title_screen_open and not GameState.tablet_open and not GameState.modal_open:
+		if event is InputEventKey and event.pressed and not event.echo:
+			if event.keycode == KEY_ESCAPE:
+				if _exercise_director != null and is_instance_valid(_exercise_director):
+					_exercise_director.set_exercise_camera_active(false)
+				get_viewport().set_input_as_handled()
+		return
 	if _is_hq179_cic_live_cam_active() and not GameState.title_screen_open and not GameState.tablet_open:
 		if event is InputEventKey and event.pressed and not event.echo:
 			if event.keycode == KEY_ESCAPE:
@@ -1665,7 +1782,7 @@ func _process(delta: float) -> void:
 	if _aircraft_observer_active:
 		_tick_aircraft_observer(delta)
 
-	if not GameState.cinematic_playing and _active_vehicle == null and _active_aerial_mode.is_empty() and not _defense_live_cam_active and not _aircraft_observer_active and not is_any_minigame_active():
+	if not GameState.cinematic_playing and _active_vehicle == null and _active_aerial_mode.is_empty() and not _defense_live_cam_active and not _aircraft_observer_active and not _exercise_cam_active and not is_any_minigame_active():
 		_scan_timer += delta
 		if _scan_timer >= PROXIMITY_SCAN_INTERVAL:
 			_scan_timer = 0.0
@@ -1887,6 +2004,8 @@ func _connect_ui_and_player() -> void:
 
 	# V6.2.2 Wave 3: Aircraft Observer Camera & Safe-Area Overlay Bar (C-295M 8901 & C-295 AEW&C 8904)
 	_setup_aircraft_observer_mode()
+	# V7.4.0 Wave 6: Live-Fire Exercise Observer Camera Safe-Area Overlay Bar (layer = 38, zero emojis)
+	_setup_exercise_cam_hud()
 
 	# Register all sibling HUD layers on ExplorationHUD for bulletproof iOS real multi-touch hit-testing!
 	if _hud != null and _hud.has_method("register_sibling_hud"):
@@ -1905,6 +2024,8 @@ func _connect_ui_and_player() -> void:
 			_hud.register_sibling_hud(_defense_hud)
 		if _observer_hud_layer != null:
 			_hud.register_sibling_hud(_observer_hud_layer)
+		if _exercise_cam_hud_layer != null:
+			_hud.register_sibling_hud(_exercise_cam_hud_layer)
 		_hud.register_sibling_hud(_perf_analog_hud)
 		if _joystick_customizer != null:
 			_hud.register_sibling_hud(_joystick_customizer)
@@ -1918,6 +2039,10 @@ func _connect_ui_and_player() -> void:
 	_tablet.outfit_modal_requested.connect(func() -> void: _hud.open_modal("outfit_picker"))
 	if _tablet.has_signal("direct_command_kilo636_requested"):
 		_tablet.direct_command_kilo636_requested.connect(_command_direct_kilo636)
+	if _tablet.has_signal("board_ship_bridge_requested") and not _tablet.board_ship_bridge_requested.is_connected(_command_direct_board_ship):
+		_tablet.board_ship_bridge_requested.connect(_command_direct_board_ship)
+	if _tablet.has_signal("exercise_camera_toggle_requested") and not _tablet.exercise_camera_toggle_requested.is_connected(_on_tablet_exercise_camera_toggle_requested):
+		_tablet.exercise_camera_toggle_requested.connect(_on_tablet_exercise_camera_toggle_requested)
 	if _tablet.has_signal("flycam_requested"):
 		_tablet.flycam_requested.connect(_deploy_commander_drone)
 	if _tablet.has_signal("aircraft_observer_requested") and not _tablet.aircraft_observer_requested.is_connected(_enter_aircraft_observer_mode):
@@ -2012,6 +2137,28 @@ func _connect_world_announcements() -> void:
 			_c4isr_network.hq_intel_received.connect(_on_c4isr_hq_intel_received)
 		if not _c4isr_network.c4isr_announced.is_connected(_on_c4isr_announced):
 			_c4isr_network.c4isr_announced.connect(_on_c4isr_announced)
+	if _fleet_cmd_mgr != null and is_instance_valid(_fleet_cmd_mgr):
+		if not _fleet_cmd_mgr.fleet_announcement.is_connected(_on_fleet_command_announced):
+			_fleet_cmd_mgr.fleet_announcement.connect(_on_fleet_command_announced)
+	if _exercise_director != null and is_instance_valid(_exercise_director):
+		if not _exercise_director.exercise_announced.is_connected(_on_exercise_announced):
+			_exercise_director.exercise_announced.connect(_on_exercise_announced)
+		if not _exercise_director.exercise_camera_changed.is_connected(_on_exercise_camera_changed):
+			_exercise_director.exercise_camera_changed.connect(_on_exercise_camera_changed)
+		if not _exercise_director.bda_updated.is_connected(_on_exercise_bda_updated):
+			_exercise_director.bda_updated.connect(_on_exercise_bda_updated)
+
+
+func _on_fleet_command_announced(msg: String) -> void:
+	if _suppress_exercise_toasts or _hud == null or GameState.title_screen_open or GameState.cinematic_playing or msg.is_empty():
+		return
+	_hud.show_toast(msg, 4.8, "anchor")
+
+
+func _on_exercise_announced(msg: String) -> void:
+	if _suppress_exercise_toasts or _hud == null or GameState.title_screen_open or GameState.cinematic_playing or msg.is_empty():
+		return
+	_hud.show_toast(msg, 5.2, "missile")
 
 
 func _on_c4isr_hq_intel_received(packet: Dictionary) -> void:
@@ -2083,6 +2230,8 @@ func _open_tablet_tab(tab_idx: int) -> void:
 		return
 	if _aircraft_observer_active:
 		_exit_aircraft_observer_mode(true)
+	if _exercise_cam_active and _exercise_director != null and is_instance_valid(_exercise_director):
+		_exercise_director.set_exercise_camera_active(false)
 	_close_hq179_cic_live_cam_if_active()
 	if _hud.is_photo_mode_open():
 		_hud.close_photo_mode()
@@ -2106,7 +2255,7 @@ func _set_tablet_background_cull(active: bool) -> void:
 
 
 func _sync_far_island_detail_culling() -> void:
-	if _aircraft_observer_active:
+	if _aircraft_observer_active or _exercise_cam_active:
 		if _far_island_culled:
 			_far_island_culled = false
 			_apply_detail_cull_state()
@@ -2230,6 +2379,7 @@ func _on_load_requested() -> void:
 	if not has_save:
 		_hud.show_toast("Chưa có bản Save nào để tải.")
 		return
+	_stop_exercise_silently(true)
 	_cleanup_v604_active_systems(true)
 	_stop_any_active_minigame()
 	exit_active_aerial_mode(true)
@@ -2271,6 +2421,7 @@ func _on_photo_capture_requested() -> void:
 	var prev_c := _csb8002_hud != null and _csb8002_hud.visible
 	var prev_h := _hq179_hud != null and _hq179_hud.visible
 	var prev_d := _defense_hud != null and is_instance_valid(_defense_hud) and _defense_hud.visible
+	var prev_e := _exercise_cam_hud_layer != null and is_instance_valid(_exercise_cam_hud_layer) and _exercise_cam_hud_layer.visible
 	var prev_p := _perf_analog_hud != null and _perf_analog_hud.visible
 	_hud.set_hud_hidden_for_capture(true)
 	_vehicle_hud.visible = false
@@ -2281,6 +2432,8 @@ func _on_photo_capture_requested() -> void:
 		_hq179_hud.visible = false
 	if _defense_hud != null and is_instance_valid(_defense_hud):
 		_defense_hud.visible = false
+	if _exercise_cam_hud_layer != null and is_instance_valid(_exercise_cam_hud_layer):
+		_exercise_cam_hud_layer.visible = false
 	if _perf_analog_hud != null:
 		_perf_analog_hud.visible = false
 	await get_tree().process_frame
@@ -2296,6 +2449,8 @@ func _on_photo_capture_requested() -> void:
 		_hq179_hud.visible = prev_h
 	if _defense_hud != null and is_instance_valid(_defense_hud):
 		_defense_hud.visible = prev_d
+	if _exercise_cam_hud_layer != null and is_instance_valid(_exercise_cam_hud_layer):
+		_exercise_cam_hud_layer.visible = prev_e and _exercise_cam_active
 	if _perf_analog_hud != null:
 		_perf_analog_hud.visible = prev_p
 
@@ -2324,7 +2479,7 @@ func _on_commander_saluted(_world_pos: Vector3) -> void:
 
 
 func _on_hud_salute_pressed() -> void:
-	if is_any_minigame_active() or not _active_aerial_mode.is_empty() or _aircraft_observer_active:
+	if is_any_minigame_active() or not _active_aerial_mode.is_empty() or _aircraft_observer_active or _exercise_cam_active:
 		return
 	if _active_vehicle == null and _player != null:
 		_player.trigger_salute()
@@ -2773,7 +2928,7 @@ func _scan_nearby_interactables() -> void:
 
 
 func _handle_interact() -> void:
-	if GameState.is_gameplay_input_blocked() or is_any_minigame_active() or not _active_aerial_mode.is_empty() or _defense_live_cam_active or _aircraft_observer_active or _is_hq179_cic_live_cam_active() or (_title_screen != null and _title_screen.is_open) or InteriorManager.is_transitioning or _hud.is_ui_blocking_input():
+	if GameState.is_gameplay_input_blocked() or is_any_minigame_active() or not _active_aerial_mode.is_empty() or _defense_live_cam_active or _aircraft_observer_active or _exercise_cam_active or _is_hq179_cic_live_cam_active() or (_title_screen != null and _title_screen.is_open) or InteriorManager.is_transitioning or _hud.is_ui_blocking_input():
 		return
 
 	if _sit_chill != null and _sit_chill.is_sitting():
@@ -3141,31 +3296,77 @@ func _switch_jeep_driver_to_chauffeur() -> void:
 
 
 func _command_direct_kilo636() -> void:
-	if _ssn189 == null or not is_instance_valid(_ssn189) or InteriorManager.is_transitioning:
+	await _command_direct_board_ship("kilo636")
+
+
+func _command_direct_board_ship(ship_id: String) -> void:
+	if InteriorManager.is_transitioning or GameState.title_screen_open or GameState.cinematic_playing:
 		return
+	var sid := ship_id.strip_edges().to_lower()
+	var target_ship: Node = null
+	var ship_title := ""
+	var toast_icon := "ship"
+	if sid == "hq179":
+		target_ship = _hq179
+		ship_title = "Kỳ Hạm HQ-179 Đinh Tiên Hoàng"
+		toast_icon = "ship"
+	elif sid == "csb8002":
+		target_ship = _csb8002
+		ship_title = "Tàu CSB 8002 · DN-2000"
+		toast_icon = "csb"
+	elif sid == "kilo636" or sid == "ssn189":
+		target_ship = _ssn189
+		ship_title = "Tàu Ngầm Kilo 636 · HQ-182 Hà Nội"
+		toast_icon = "submarine"
+	else:
+		return
+	if target_ship == null or not is_instance_valid(target_ship):
+		return
+
 	if _defense_hud != null and is_instance_valid(_defense_hud):
 		if _defense_hud.is_console_open() or _defense_hud.is_live_cam_open() or _defense_live_cam_active:
 			_defense_hud.close_hud()
 	if _defense_live_cam_active:
 		_on_defense_live_cam_exited()
+	if _exercise_director != null and is_instance_valid(_exercise_director) and _exercise_director.is_exercise_camera_active():
+		_exercise_director.set_exercise_camera_active(false)
 	_exit_aircraft_observer_mode(true)
 	_stop_any_active_minigame()
 	exit_active_aerial_mode(true)
 	if _sit_chill != null and _sit_chill.is_sitting():
 		_sit_chill.stand_up(true)
 	_close_hq179_cic_live_cam_if_active()
-	_hq179_interior_return_to_vehicle = false
+
 	if InteriorManager.is_inside_interior:
-		if InteriorManager.current_building_id == "submarine_interior":
+		var prev_bid := InteriorManager.current_building_id
+		if prev_bid == "submarine_interior" and target_ship == _ssn189:
 			await _return_to_kilo636_exterior(true)
-			_hud.show_toast("[HẠM ĐỘI] Thủ Trưởng nhận lệnh trực tiếp cầm lái Tàu Ngầm Kilo 636 · HQ-182 Hà Nội!", 4.5)
+			if _hud != null:
+				_hud.show_toast("[HẠM ĐỘI] Thủ Trưởng nhận lệnh trực tiếp cầm lái %s!" % ship_title, 4.5, toast_icon)
 			return
+		if prev_bid == "hq179_interior" and target_ship == _hq179:
+			await _exit_hq179_interior("bridge", true)
+			if _hud != null:
+				_hud.show_toast("[HẠM ĐỘI] Thủ Trưởng đã lên cầu lái %s!" % ship_title, 4.5, toast_icon)
+			return
+		_hq179_interior_return_to_vehicle = false
+		InteriorManager.suppress_next_exit_autosave = true
 		await InteriorManager.exit_to_island(true)
-	if _active_vehicle != null and is_instance_valid(_active_vehicle) and _active_vehicle != _ssn189:
+		InteriorManager.suppress_next_exit_autosave = false
+		if prev_bid == "submarine_interior" and _ssn189 != null and is_instance_valid(_ssn189):
+			_ssn189.clear_interior_walk_and_throttle()
+		if prev_bid == "hq179_interior" and _hq179 != null and is_instance_valid(_hq179) and _hq179.has_method("clear_interior_suspend"):
+			_hq179.clear_interior_suspend()
+
+	if _active_vehicle != null and is_instance_valid(_active_vehicle) and _active_vehicle != target_ship:
 		_exit_active_vehicle(true)
-	if _active_vehicle != _ssn189:
-		_enter_vehicle(_ssn189)
-	_hud.show_toast("[HẠM ĐỘI] Thủ Trưởng nhận lệnh trực tiếp cầm lái Tàu Ngầm Kilo 636 · HQ-182 Hà Nội!", 4.5)
+	if _active_vehicle != target_ship:
+		_enter_vehicle(target_ship)
+	if target_ship is Node3D and _open_ocean != null and is_instance_valid(_open_ocean) and _open_ocean.has_method("_update_distance_streaming"):
+		_open_ocean._update_distance_streaming((target_ship as Node3D).global_position, true)
+	_sync_far_island_detail_culling()
+	if _hud != null:
+		_hud.show_toast("[HẠM ĐỘI] Thủ Trưởng nhận lệnh trực tiếp lên cầu lái %s!" % ship_title, 4.5, toast_icon)
 
 
 func _enter_kilo636_interior_walk(immediate: bool = false) -> void:
@@ -3256,7 +3457,7 @@ func _enter_vehicle_as_chauffeur(vehicle: Node) -> void:
 		return
 	if vehicle == _hq179_boat and not _hq179_boat.is_deployed():
 		return
-	if _active_vehicle != null or not _active_aerial_mode.is_empty() or _defense_live_cam_active or InteriorManager.is_inside_interior or is_any_minigame_active():
+	if _active_vehicle != null or not _active_aerial_mode.is_empty() or _defense_live_cam_active or _exercise_cam_active or InteriorManager.is_inside_interior or is_any_minigame_active():
 		return
 	if _sit_chill != null and _sit_chill.is_sitting():
 		_sit_chill.stand_up(true)
@@ -3319,7 +3520,7 @@ func _enter_jeep_chauffeur() -> void:
 func _on_call_jeep_pressed() -> void:
 	if _commander_jeep == null or not is_instance_valid(_commander_jeep):
 		return
-	if _active_vehicle != null or not _active_aerial_mode.is_empty() or _defense_live_cam_active or InteriorManager.is_inside_interior or is_any_minigame_active():
+	if _active_vehicle != null or not _active_aerial_mode.is_empty() or _defense_live_cam_active or _exercise_cam_active or InteriorManager.is_inside_interior or is_any_minigame_active():
 		return
 	if _sit_chill != null and _sit_chill.is_sitting():
 		return
@@ -3648,7 +3849,7 @@ func _exit_uav01_pilot_mode(silent: bool = false) -> void:
 func _deploy_commander_drone() -> bool:
 	if _commander_drone == null or not is_instance_valid(_commander_drone):
 		return false
-	if GameState.title_screen_open or InteriorManager.is_transitioning or _defense_live_cam_active:
+	if GameState.title_screen_open or InteriorManager.is_transitioning or _defense_live_cam_active or _exercise_cam_active:
 		return false
 	if _defense_hud != null and (_defense_hud.is_console_open() or _defense_hud.is_live_cam_open()):
 		return false
@@ -4238,6 +4439,8 @@ func _enter_aircraft_observer_mode(aircraft_id: String) -> bool:
 
 	if _aircraft_obs_cam == null or _observer_hud_layer == null:
 		_setup_aircraft_observer_mode()
+	if _exercise_director != null and is_instance_valid(_exercise_director) and _exercise_director.is_exercise_camera_active():
+		_exercise_director.set_exercise_camera_active(false)
 	if not _active_aerial_mode.is_empty():
 		exit_active_aerial_mode(true)
 	if _defense_hud != null and is_instance_valid(_defense_hud):
@@ -4301,7 +4504,7 @@ func _enter_aircraft_observer_mode(aircraft_id: String) -> bool:
 				_player._avatar_root.rotation = Vector3.ZERO
 
 	_aircraft_observer_active = true
-	GameState.aircraft_observer_open = true
+	_sync_observer_input_block_flag()
 	_far_island_culled = false
 	_tablet_3d_culled = false
 	_apply_detail_cull_state()
@@ -4344,8 +4547,7 @@ func _exit_aircraft_observer_mode(silent: bool = false) -> void:
 	if not _aircraft_observer_active:
 		return
 	_aircraft_observer_active = false
-	if GameState != null:
-		GameState.aircraft_observer_open = false
+	_sync_observer_input_block_flag()
 	if _observer_hud_layer != null and is_instance_valid(_observer_hud_layer):
 		_observer_hud_layer.visible = false
 	if _aircraft_obs_cam != null and is_instance_valid(_aircraft_obs_cam):
@@ -4488,6 +4690,411 @@ func _refresh_aircraft_observer_hud() -> void:
 		_observer_lbl_telem.text = "%s · ALT %dm · %d kt" % [phase_s, alt_i, kts_i]
 
 
+# ==============================================================================
+# V7.4.0 WAVE 6 — LIVE-FIRE EXERCISE OBSERVER CAMERA OVERLAY (layer = 38, 0 emoji)
+# ==============================================================================
+func _sync_observer_input_block_flag() -> void:
+	if GameState != null:
+		GameState.aircraft_observer_open = _aircraft_observer_active or _exercise_cam_active
+
+
+func _setup_exercise_cam_hud() -> void:
+	if _exercise_cam_hud_layer != null:
+		return
+	_exercise_cam_hud_layer = CanvasLayer.new()
+	_exercise_cam_hud_layer.name = "ExerciseObserverHUD"
+	_exercise_cam_hud_layer.layer = 38
+	_exercise_cam_hud_layer.visible = false
+	add_child(_exercise_cam_hud_layer)
+
+	_exercise_cam_safe_root = Control.new()
+	_exercise_cam_safe_root.name = "ExerciseCamSafeRoot"
+	_exercise_cam_safe_root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_exercise_cam_safe_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_exercise_cam_hud_layer.add_child(_exercise_cam_safe_root)
+
+	_exercise_cam_top_bar = HBoxContainer.new()
+	_exercise_cam_top_bar.name = "ExerciseCamTopBar"
+	_exercise_cam_top_bar.anchor_left = 0.0
+	_exercise_cam_top_bar.anchor_top = 0.0
+	_exercise_cam_top_bar.anchor_right = 1.0
+	_exercise_cam_top_bar.anchor_bottom = 0.0
+	_exercise_cam_top_bar.offset_left = 0.0
+	_exercise_cam_top_bar.offset_top = 0.0
+	_exercise_cam_top_bar.offset_right = 0.0
+	_exercise_cam_top_bar.offset_bottom = 58.0
+	_exercise_cam_top_bar.add_theme_constant_override("separation", 8)
+	_exercise_cam_top_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_exercise_cam_safe_root.add_child(_exercise_cam_top_bar)
+
+	var pill_st := StyleBoxFlat.new()
+	pill_st.bg_color = Color(0.05, 0.08, 0.14, 0.86)
+	pill_st.border_color = Color(1.0, 0.56, 0.28, 0.78)
+	pill_st.set_border_width_all(1)
+	pill_st.set_corner_radius_all(10)
+	pill_st.content_margin_left = 12
+	pill_st.content_margin_right = 12
+	pill_st.content_margin_top = 6
+	pill_st.content_margin_bottom = 6
+
+	var info_pill := PanelContainer.new()
+	info_pill.name = "ExerciseCamInfoPill"
+	info_pill.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	info_pill.add_theme_stylebox_override("panel", pill_st)
+	info_pill.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_exercise_cam_top_bar.add_child(info_pill)
+
+	var pill_vb := VBoxContainer.new()
+	pill_vb.add_theme_constant_override("separation", 2)
+	pill_vb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	info_pill.add_child(pill_vb)
+
+	var row1 := HBoxContainer.new()
+	row1.add_theme_constant_override("separation", 8)
+	row1.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	pill_vb.add_child(row1)
+
+	var ico := UIIcons.make_icon_rect("missile", 18, Color(1.0, 0.56, 0.36))
+	ico.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row1.add_child(ico)
+
+	_exercise_cam_lbl_title = Label.new()
+	_exercise_cam_lbl_title.name = "LblExerciseCamTitle"
+	_exercise_cam_lbl_title.text = "CAMERA DIỄN TẬP BẮN ĐẠN THẬT"
+	_exercise_cam_lbl_title.add_theme_font_size_override("font_size", 14)
+	_exercise_cam_lbl_title.add_theme_color_override("font_color", Color(1.0, 0.90, 0.42))
+	_exercise_cam_lbl_title.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row1.add_child(_exercise_cam_lbl_title)
+
+	_exercise_cam_lbl_status = Label.new()
+	_exercise_cam_lbl_status.name = "LblExerciseCamStatus"
+	_exercise_cam_lbl_status.text = "TRỰC TIẾP BDA"
+	_exercise_cam_lbl_status.add_theme_font_size_override("font_size", 12)
+	_exercise_cam_lbl_status.add_theme_color_override("font_color", Color(1.0, 0.62, 0.36))
+	_exercise_cam_lbl_status.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row1.add_child(_exercise_cam_lbl_status)
+
+	_exercise_cam_lbl_bda = Label.new()
+	_exercise_cam_lbl_bda.name = "LblExerciseCamBDA"
+	_exercise_cam_lbl_bda.text = "Toàn cảnh diễn tập · Hạ 0/0 mục tiêu · Điểm BDA: 0"
+	_exercise_cam_lbl_bda.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_exercise_cam_lbl_bda.clip_text = true
+	_exercise_cam_lbl_bda.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	_exercise_cam_lbl_bda.add_theme_font_size_override("font_size", 12)
+	_exercise_cam_lbl_bda.add_theme_color_override("font_color", Color(0.90, 0.96, 1.0))
+	_exercise_cam_lbl_bda.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	pill_vb.add_child(_exercise_cam_lbl_bda)
+
+	var btn_st := StyleBoxFlat.new()
+	btn_st.bg_color = Color(0.05, 0.16, 0.28, 0.92)
+	btn_st.border_color = Color(0.36, 0.88, 1.0, 0.85)
+	btn_st.set_border_width_all(1)
+	btn_st.set_corner_radius_all(10)
+	btn_st.content_margin_left = 10
+	btn_st.content_margin_right = 10
+
+	var btn_pressed := StyleBoxFlat.new()
+	btn_pressed.bg_color = Color(0.12, 0.34, 0.50, 0.96)
+	btn_pressed.border_color = Color(1.0, 0.88, 0.36, 0.95)
+	btn_pressed.set_border_width_all(2)
+	btn_pressed.set_corner_radius_all(10)
+	btn_pressed.content_margin_left = 10
+	btn_pressed.content_margin_right = 10
+
+	var exit_st := StyleBoxFlat.new()
+	exit_st.bg_color = Color(0.34, 0.08, 0.09, 0.94)
+	exit_st.border_color = Color(1.0, 0.44, 0.38, 0.88)
+	exit_st.set_border_width_all(1)
+	exit_st.set_corner_radius_all(10)
+	exit_st.content_margin_left = 10
+	exit_st.content_margin_right = 10
+
+	var btn_hb := HBoxContainer.new()
+	btn_hb.name = "ExerciseCamButtons"
+	btn_hb.add_theme_constant_override("separation", 8)
+	btn_hb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_exercise_cam_top_bar.add_child(btn_hb)
+
+	_exercise_cam_btn_cycle = Button.new()
+	_exercise_cam_btn_cycle.name = "BtnExerciseCamCycle"
+	_exercise_cam_btn_cycle.focus_mode = Control.FOCUS_NONE
+	_exercise_cam_btn_cycle.text = "Đổi Mục Tiêu [TAB]"
+	_exercise_cam_btn_cycle.custom_minimum_size = Vector2(180, 48)
+	_exercise_cam_btn_cycle.clip_text = true
+	_exercise_cam_btn_cycle.add_theme_font_size_override("font_size", 13)
+	_exercise_cam_btn_cycle.add_theme_color_override("font_color", Color(0.95, 0.99, 1.0))
+	_exercise_cam_btn_cycle.add_theme_stylebox_override("normal", btn_st)
+	_exercise_cam_btn_cycle.add_theme_stylebox_override("hover", btn_st)
+	_exercise_cam_btn_cycle.add_theme_stylebox_override("pressed", btn_pressed)
+	UIIcons.apply_button_icon(_exercise_cam_btn_cycle, "radar", 18, Color(0.46, 0.96, 1.0))
+	_exercise_cam_btn_cycle.pressed.connect(_on_exercise_cam_cycle_pressed)
+	btn_hb.add_child(_exercise_cam_btn_cycle)
+
+	_exercise_cam_btn_exit = Button.new()
+	_exercise_cam_btn_exit.name = "BtnExerciseCamExit"
+	_exercise_cam_btn_exit.focus_mode = Control.FOCUS_NONE
+	_exercise_cam_btn_exit.text = "Thoát Camera [ESC]"
+	_exercise_cam_btn_exit.custom_minimum_size = Vector2(168, 48)
+	_exercise_cam_btn_exit.clip_text = true
+	_exercise_cam_btn_exit.add_theme_font_size_override("font_size", 13)
+	_exercise_cam_btn_exit.add_theme_color_override("font_color", Color(1.0, 0.94, 0.92))
+	_exercise_cam_btn_exit.add_theme_stylebox_override("normal", exit_st)
+	_exercise_cam_btn_exit.add_theme_stylebox_override("hover", exit_st)
+	_exercise_cam_btn_exit.add_theme_stylebox_override("pressed", btn_pressed)
+	UIIcons.apply_button_icon(_exercise_cam_btn_exit, "exit", 18, Color(1.0, 0.78, 0.74))
+	_exercise_cam_btn_exit.pressed.connect(_on_exercise_cam_exit_pressed)
+	btn_hb.add_child(_exercise_cam_btn_exit)
+
+	var vp := get_viewport()
+	if vp != null and not vp.size_changed.is_connected(_apply_exercise_cam_hud_safe_area):
+		vp.size_changed.connect(_apply_exercise_cam_hud_safe_area)
+	_apply_exercise_cam_hud_safe_area()
+
+
+func _apply_exercise_cam_hud_safe_area() -> void:
+	var vp := get_viewport()
+	if vp == null or _exercise_cam_safe_root == null:
+		return
+	var vp_size := vp.get_visible_rect().size
+	if vp_size.x <= 0.0 or vp_size.y <= 0.0:
+		return
+	TacticalHUDWidgets.apply_ios_safe_area(_exercise_cam_safe_root, vp, 12.0)
+	var safe_w := maxf(320.0, vp_size.x - _exercise_cam_safe_root.offset_left + _exercise_cam_safe_root.offset_right)
+	var narrow := safe_w < 820.0
+	var ultra := safe_w < 680.0
+	var fs := 12 if narrow else 13
+	if _exercise_cam_btn_cycle != null:
+		_exercise_cam_btn_cycle.custom_minimum_size = Vector2(126.0 if ultra else (148.0 if narrow else 180.0), 48.0)
+		_exercise_cam_btn_cycle.add_theme_font_size_override("font_size", fs)
+		_exercise_cam_btn_cycle.text = "Đổi Mục Tiêu" if narrow else "Đổi Mục Tiêu [TAB]"
+	if _exercise_cam_btn_exit != null:
+		_exercise_cam_btn_exit.custom_minimum_size = Vector2(104.0 if ultra else (132.0 if narrow else 168.0), 48.0)
+		_exercise_cam_btn_exit.add_theme_font_size_override("font_size", fs)
+		_exercise_cam_btn_exit.text = "Thoát" if ultra else ("Thoát Cam" if narrow else "Thoát Camera [ESC]")
+	if _exercise_cam_lbl_title != null:
+		_exercise_cam_lbl_title.add_theme_font_size_override("font_size", 13 if narrow else 14)
+		_exercise_cam_lbl_title.text = "CAMERA TẬP TRẬN" if ultra else "CAMERA DIỄN TẬP BẮN ĐẠN THẬT"
+	if _exercise_cam_lbl_status != null:
+		_exercise_cam_lbl_status.visible = not ultra
+
+
+func _on_tablet_exercise_camera_toggle_requested() -> void:
+	if _exercise_director == null or not is_instance_valid(_exercise_director):
+		return
+	if _exercise_director.is_exercise_camera_active():
+		_exercise_director.set_exercise_camera_active(false)
+		return
+	if not _exercise_director.is_exercise_active():
+		if _hud != null:
+			_hud.show_toast("[DIỄN TẬP] Chưa có cuộc diễn tập bắn đạn thật nào đang chạy! Hãy mở Tablet -> Tập Trận và bấm Bắt Đầu Tập Trận trước.", 4.8, "missile")
+		return
+	if GameState.title_screen_open or GameState.cinematic_playing or InteriorManager.is_transitioning or is_any_minigame_active():
+		return
+	if _exercise_cam_hud_layer == null:
+		_setup_exercise_cam_hud()
+	if _aircraft_observer_active:
+		_exit_aircraft_observer_mode(true)
+	if not _active_aerial_mode.is_empty():
+		exit_active_aerial_mode(true)
+	if _defense_hud != null and is_instance_valid(_defense_hud):
+		if _defense_hud.is_console_open() or _defense_hud.is_live_cam_open() or _defense_live_cam_active:
+			_defense_hud.close_hud()
+	if _defense_live_cam_active:
+		_on_defense_live_cam_exited()
+	_close_hq179_cic_live_cam_if_active()
+	if _sit_chill != null and _sit_chill.is_sitting():
+		_sit_chill.stand_up(true)
+	_exercise_director.toggle_exercise_camera()
+
+
+func _on_exercise_cam_cycle_pressed() -> void:
+	if AudioManager != null and AudioManager.has_method("play_ui_click"):
+		AudioManager.call("play_ui_click")
+	if _exercise_director != null and is_instance_valid(_exercise_director):
+		_exercise_director.cycle_exercise_camera_target()
+	_refresh_exercise_cam_hud()
+
+
+func _on_exercise_cam_exit_pressed() -> void:
+	if AudioManager != null and AudioManager.has_method("play_ui_click"):
+		AudioManager.call("play_ui_click")
+	if _exercise_director != null and is_instance_valid(_exercise_director):
+		_exercise_director.set_exercise_camera_active(false)
+
+
+func _on_exercise_bda_updated(bda: Dictionary) -> void:
+	if _exercise_cam_active:
+		_refresh_exercise_cam_hud(bda)
+
+
+func _refresh_exercise_cam_hud(bda_override: Dictionary = {}) -> void:
+	if _exercise_cam_lbl_bda == null or _exercise_director == null or not is_instance_valid(_exercise_director):
+		return
+	var bda: Dictionary = bda_override if not bda_override.is_empty() else _exercise_director.get_bda_snapshot()
+	var sc_lbl := str(bda.get("scenario_label", "Diễn Tập Liên Quân"))
+	var dest := int(bda.get("destroyed", 0))
+	var tot := int(bda.get("total_targets", bda.get("total", 0)))
+	var rem := int(bda.get("remaining", maxi(tot - dest, 0)))
+	var acc := int(roundf(float(bda.get("accuracy_pct", 0.0))))
+	var sc := int(bda.get("score", 0))
+	_exercise_cam_lbl_bda.text = "%s · Đã hạ %d/%d (còn %d) · Chính xác %d%% · Điểm %d" % [
+		sc_lbl, dest, tot, rem, acc, sc
+	]
+	if _exercise_cam_lbl_status != null:
+		var done := bool(bda.get("completed", false))
+		_exercise_cam_lbl_status.text = "HOÀN THÀNH" if done else "TRỰC TIẾP BDA"
+		_exercise_cam_lbl_status.add_theme_color_override("font_color", Color(0.32, 0.98, 0.64) if done else Color(1.0, 0.62, 0.36))
+
+
+func _on_exercise_camera_changed(active: bool) -> void:
+	if active:
+		if _exercise_cam_hud_layer == null:
+			_setup_exercise_cam_hud()
+		if _hud != null:
+			if _hud.is_photo_mode_open():
+				_hud.close_photo_mode()
+			_hud.close_npc_dialogue()
+			_hud.close_modal()
+			_hud.set_interact_prompt("", false)
+			_hud.set_chauffeur_board_prompt("", false)
+			_hud.set_call_jeep_visible(false)
+
+		_touch_move_cache = Vector2.ZERO
+		_last_prompt_visible = false
+		_last_prompt_text = ""
+		_last_chauffeur_prompt_visible = false
+		GameState.has_interact_prompt = false
+		GameState.release_mouse_capture()
+
+		_exercise_cam_entered_from_interior = InteriorManager.is_inside_interior
+		_exercise_cam_saved_vehicle = _active_vehicle
+		_exercise_cam_saved_csb_walk = (_active_vehicle == _csb8002 and _csb8002 != null and is_instance_valid(_csb8002) and _csb8002.is_walking_onboard())
+		_exercise_cam_saved_hq179_walk = (_active_vehicle == _hq179 and _hq179 != null and is_instance_valid(_hq179) and _hq179.is_deck_walking())
+		_exercise_cam_saved_chauffeur = _is_active_vehicle_in_chauffeur_mode()
+
+		if _exercise_cam_saved_vehicle != null and is_instance_valid(_exercise_cam_saved_vehicle):
+			if _vehicle_hud != null:
+				_vehicle_hud.visible = false
+			if _sub_hud != null:
+				_sub_hud.visible = false
+			if _csb8002_hud != null:
+				_csb8002_hud.visible = false
+			if _hq179_hud != null:
+				_hq179_hud.visible = false
+		elif _player != null and is_instance_valid(_player):
+			_player.suppress_weather_hotkey_g = true
+			_player.set_player_active(false)
+			if not _exercise_cam_entered_from_interior:
+				_player.visible = true
+				if _player._avatar_root != null:
+					_player._avatar_root.visible = true
+					_player._avatar_root.rotation = Vector3.ZERO
+
+		_exercise_cam_active = true
+		_sync_observer_input_block_flag()
+		_far_island_culled = false
+		_tablet_3d_culled = false
+		_apply_detail_cull_state()
+
+		if _hud != null:
+			_hud.set_hud_mode("uav")
+		if _exercise_cam_hud_layer != null:
+			_exercise_cam_hud_layer.visible = true
+		_apply_exercise_cam_hud_safe_area()
+		_refresh_exercise_cam_hud()
+		_sync_atmosphere(true)
+		_update_rain_particles()
+		return
+
+	# Deactivating Exercise Observer Camera
+	var was_active := _exercise_cam_active
+	_exercise_cam_active = false
+	_sync_observer_input_block_flag()
+	if _exercise_cam_hud_layer != null and is_instance_valid(_exercise_cam_hud_layer):
+		_exercise_cam_hud_layer.visible = false
+
+	var from_interior := _exercise_cam_entered_from_interior
+	var saved_veh := _exercise_cam_saved_vehicle
+	var saved_csb_walk := _exercise_cam_saved_csb_walk
+	var saved_hq179_walk := _exercise_cam_saved_hq179_walk
+	var saved_chauf := _exercise_cam_saved_chauffeur
+	_exercise_cam_entered_from_interior = false
+	_exercise_cam_saved_vehicle = null
+	_exercise_cam_saved_csb_walk = false
+	_exercise_cam_saved_hq179_walk = false
+	_exercise_cam_saved_chauffeur = false
+
+	if not was_active or not is_inside_tree():
+		return
+	if GameState.title_screen_open or GameState.cinematic_playing:
+		return
+
+	if from_interior and InteriorManager.is_inside_interior:
+		_far_island_culled = false
+		_tablet_3d_culled = false
+		if InteriorManager._uses_live_layer_isolation(InteriorManager.current_building_id):
+			for detail_node: Node3D in [_flora, _street_life, _marine_base, _commander_residence, _fishing_town, _island_traffic, _living_ai]:
+				if detail_node != null and is_instance_valid(detail_node):
+					detail_node.visible = true
+			if _nav_region != null and is_instance_valid(_nav_region):
+				_nav_region.visible = true
+		if _player != null and is_instance_valid(_player):
+			_player.suppress_weather_hotkey_g = false
+			_player.set_player_active(true)
+		if _hud != null and is_instance_valid(_hud):
+			_hud.set_hud_mode("foot")
+			_hud.set_interior_mode(true)
+			if _player != null and is_instance_valid(_player):
+				_hud.set_camera_mode_label(_player.is_third_person)
+	elif saved_veh != null and is_instance_valid(saved_veh) and _active_vehicle == saved_veh:
+		if _active_vehicle == _ssn189:
+			if _hud != null:
+				_hud.set_hud_mode("submarine")
+			if _sub_hud != null:
+				_sub_hud.visible = true
+		elif _active_vehicle == _csb8002:
+			if _hud != null:
+				_hud.set_hud_mode("onboard_walk" if saved_csb_walk else "submarine")
+			if _csb8002_hud != null:
+				_csb8002_hud.visible = true
+		elif _active_vehicle == _hq179:
+			if _hud != null:
+				_hud.set_hud_mode("onboard_walk" if saved_hq179_walk else "submarine")
+			if _hq179_hud != null:
+				_hq179_hud.visible = true
+		elif saved_chauf:
+			if _hud != null:
+				_hud.set_hud_mode("chauffeur")
+		else:
+			if _hud != null:
+				_hud.set_hud_mode("vehicle")
+			if _vehicle_hud != null:
+				_vehicle_hud.visible = true
+	elif _active_vehicle == null:
+		if _player != null and is_instance_valid(_player):
+			_player.suppress_weather_hotkey_g = false
+			_player.set_player_active(true)
+			if _player._camera != null and is_instance_valid(_player._camera):
+				_player._camera.current = true
+				_player._camera.make_current()
+		if _hud != null and is_instance_valid(_hud):
+			_hud.set_hud_mode("foot")
+			_hud.set_interior_mode(InteriorManager.is_inside_interior)
+			if _player != null and is_instance_valid(_player):
+				_hud.set_camera_mode_label(_player.is_third_person)
+
+	_last_prompt_visible = false
+	_last_prompt_text = ""
+	_last_chauffeur_prompt_visible = false
+	GameState.has_interact_prompt = false
+	_sync_atmosphere(true)
+	_update_rain_particles()
+	_sync_far_island_detail_culling()
+	if _active_vehicle == null:
+		_scan_timer = PROXIMITY_SCAN_INTERVAL
+		_scan_nearby_interactables()
+
+
 func build_atc_flight_report() -> String:
 	var casa_str := "Đậu sân đỗ"
 	if _casa212 != null and is_instance_valid(_casa212):
@@ -4564,7 +5171,7 @@ func get_active_aerial_mode() -> String:
 
 
 func _on_hud_move_changed(move_vec: Vector2) -> void:
-	if is_any_minigame_active() or not _active_aerial_mode.is_empty() or _defense_live_cam_active or _aircraft_observer_active or _is_hq179_cic_live_cam_active():
+	if is_any_minigame_active() or not _active_aerial_mode.is_empty() or _defense_live_cam_active or _aircraft_observer_active or _exercise_cam_active or _is_hq179_cic_live_cam_active():
 		_touch_move_cache = Vector2.ZERO
 		return
 	_touch_move_cache = move_vec
@@ -4578,7 +5185,7 @@ func _on_hud_move_changed(move_vec: Vector2) -> void:
 
 
 func _on_hud_look_dragged(delta_px: Vector2) -> void:
-	if is_any_minigame_active() or not _active_aerial_mode.is_empty() or _defense_live_cam_active or _aircraft_observer_active or _is_hq179_cic_live_cam_active():
+	if is_any_minigame_active() or not _active_aerial_mode.is_empty() or _defense_live_cam_active or _aircraft_observer_active or _exercise_cam_active or _is_hq179_cic_live_cam_active():
 		return
 	if _sit_chill != null and _sit_chill.is_sitting():
 		_sit_chill.apply_orbit_drag(delta_px)
@@ -4591,7 +5198,7 @@ func _on_hud_look_dragged(delta_px: Vector2) -> void:
 
 
 func _on_hud_jump_pressed() -> void:
-	if is_any_minigame_active() or not _active_aerial_mode.is_empty() or _defense_live_cam_active or _aircraft_observer_active or _is_hq179_cic_live_cam_active():
+	if is_any_minigame_active() or not _active_aerial_mode.is_empty() or _defense_live_cam_active or _aircraft_observer_active or _exercise_cam_active or _is_hq179_cic_live_cam_active():
 		return
 	if _sit_chill != null and _sit_chill.is_sitting():
 		_sit_chill.stand_up()
@@ -4601,7 +5208,7 @@ func _on_hud_jump_pressed() -> void:
 
 
 func _on_toggle_camera() -> void:
-	if is_any_minigame_active() or not _active_aerial_mode.is_empty() or _defense_live_cam_active or _aircraft_observer_active or _is_hq179_cic_live_cam_active():
+	if is_any_minigame_active() or not _active_aerial_mode.is_empty() or _defense_live_cam_active or _aircraft_observer_active or _exercise_cam_active or _is_hq179_cic_live_cam_active():
 		return
 	if _sit_chill != null and _sit_chill.is_sitting():
 		return
@@ -4626,7 +5233,7 @@ func _on_csb8002_walk_mode_changed(walking: bool) -> void:
 
 
 func _on_hq179_walk_mode_changed(walking: bool) -> void:
-	if _active_vehicle != _hq179 or _hud == null or not _active_aerial_mode.is_empty() or _aircraft_observer_active:
+	if _active_vehicle != _hq179 or _hud == null or not _active_aerial_mode.is_empty() or _aircraft_observer_active or _exercise_cam_active:
 		return
 	_touch_move_cache = Vector2.ZERO
 	_hud.set_hud_mode("onboard_walk" if walking else "submarine")
@@ -4717,7 +5324,7 @@ func _enter_hq179_interior(immediate: bool = false) -> void:
 		return
 	if GameState.title_screen_open or GameState.cinematic_playing or GameState.photo_mode_open or is_any_minigame_active():
 		return
-	if not _active_aerial_mode.is_empty() or _aircraft_observer_active or _defense_live_cam_active:
+	if not _active_aerial_mode.is_empty() or _aircraft_observer_active or _exercise_cam_active or _defense_live_cam_active:
 		return
 	if _hud != null:
 		if _hud.is_photo_mode_open():
@@ -4982,6 +5589,10 @@ func _on_defense_toast_requested(msg: String) -> void:
 func _cleanup_v604_active_systems(reset_world_objects: bool = false) -> void:
 	_close_hq179_cic_live_cam_if_active()
 	_hq179_interior_return_to_vehicle = false
+	if _exercise_director != null and is_instance_valid(_exercise_director) and _exercise_director.is_exercise_camera_active():
+		_exercise_director.set_exercise_camera_active(false)
+	if reset_world_objects:
+		_stop_exercise_silently(true)
 	_exit_aircraft_observer_mode(true)
 	if _defense_hud != null and is_instance_valid(_defense_hud):
 		if _defense_hud.is_console_open() or _defense_hud.is_live_cam_open() or _defense_live_cam_active:
@@ -5048,6 +5659,18 @@ func get_missile_defense_simulator() -> MissileDefenseSimulator:
 
 func get_airspace_c4isr_network() -> AirspaceC4ISRNetwork:
 	return _c4isr_network
+
+
+func get_fleet_command_manager() -> FleetCommandManager:
+	return _fleet_cmd_mgr
+
+
+func get_live_fire_exercise_director() -> LiveFireExerciseDirector:
+	return _exercise_director
+
+
+func is_exercise_camera_active() -> bool:
+	return _exercise_cam_active or (_exercise_director != null and is_instance_valid(_exercise_director) and _exercise_director.is_exercise_camera_active())
 
 
 func get_defense_fire_control_hud() -> DefenseFireControlHUD:

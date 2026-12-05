@@ -30,6 +30,8 @@ var _hq179_boat: Node = null
 var _fishing_town: Node = null
 var _living_ai: Node = null
 var _marine_base: Node = null
+var _fleet_cmd_mgr: Node = null
+var _exercise_director: Node = null
 var last_loaded_active_vehicle: String = ""
 
 
@@ -47,6 +49,8 @@ func _exit_tree() -> void:
 	_fishing_town = null
 	_living_ai = null
 	_marine_base = null
+	_fleet_cmd_mgr = null
+	_exercise_director = null
 
 
 func register_world_refs(
@@ -82,6 +86,28 @@ func register_world_refs(
 func register_hq179_refs(hq179: Node, hq179_boat: Node = null) -> void:
 	_hq179 = hq179
 	_hq179_boat = hq179_boat
+
+
+func register_wave6_fleet_refs(fleet_cmd_mgr: Node, exercise_director: Node) -> void:
+	_fleet_cmd_mgr = fleet_cmd_mgr
+	_exercise_director = exercise_director
+
+
+func _cleanup_active_exercise_and_fleet() -> void:
+	var tree := get_tree()
+	var ex_dir: Node = _exercise_director
+	if (ex_dir == null or not is_instance_valid(ex_dir)) and tree != null:
+		ex_dir = tree.get_first_node_in_group("live_fire_exercise_director")
+	if ex_dir != null and is_instance_valid(ex_dir) and ex_dir.has_method("stop_and_cleanup_exercise"):
+		ex_dir.call("stop_and_cleanup_exercise")
+
+	var fcm: Node = _fleet_cmd_mgr
+	if (fcm == null or not is_instance_valid(fcm)) and tree != null:
+		fcm = tree.get_first_node_in_group("fleet_command_manager")
+	if (fcm == null or not is_instance_valid(fcm)) and IslandCommandManager != null and IslandCommandManager.has_method("get_fleet_command_manager"):
+		fcm = IslandCommandManager.call("get_fleet_command_manager") as Node
+	if fcm != null and is_instance_valid(fcm) and fcm.has_method("reset_fleet_commands"):
+		fcm.call("reset_fleet_commands")
 
 
 func get_last_loaded_active_vehicle() -> String:
@@ -215,6 +241,10 @@ func save_game(reason: String = "manual") -> bool:
 		else:
 			p_pos = _resolve_safe_exterior_pos(raw_p)
 		p_yaw = _player.rotation.y
+
+	# Final safety net: never persist non-finite coords or InteriorStage (Y=-180m) even if Exercise Camera was open!
+	if not p_pos.is_finite() or p_pos.y < -50.0:
+		p_pos = _resolve_safe_exterior_pos(p_pos)
 
 	var jeep_dict := {}
 	if is_instance_valid(_jeep):
@@ -352,6 +382,10 @@ func load_game() -> bool:
 	var d := parsed as Dictionary
 	var had_settings_file := FileAccess.file_exists(GameState.SETTINGS_PATH)
 	last_loaded_active_vehicle = str(d.get("active_vehicle", ""))
+
+	# Wave 6 Hygiene: Clean up any active Live-Fire Exercise (targets, smoke, C4ISR tracks, Exercise Camera)
+	# and reset FleetCommandManager BEFORE exiting interiors or restoring saved vessel positions/ammo!
+	_cleanup_active_exercise_and_fleet()
 
 	# Exit interior cleanly before restoring exterior positions without overwriting the save file!
 	if InteriorManager != null and InteriorManager.is_inside_interior:

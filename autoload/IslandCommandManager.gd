@@ -130,10 +130,31 @@ var _hq179_boat: Node = null
 var _dk1_heli: Node = null
 var _c295_transport: Node = null
 var _c295_aewc: Node = null
+var _fleet_cmd_mgr: Node = null
+var _empty_wp_hq179: Array[Vector2] = []
+var _empty_wp_csb8002: Array[Vector2] = []
+var _empty_wp_kilo636: Array[Vector2] = []
+var _empty_fleet_waypoints: Dictionary = {}
 var _last_urgent_supply_day: int = -1
 
 
+func _ready() -> void:
+	_empty_fleet_waypoints = {
+		"hq179": _empty_wp_hq179,
+		"csb8002": _empty_wp_csb8002,
+		"kilo636": _empty_wp_kilo636,
+	}
+
+
 func _exit_tree() -> void:
+	if _fleet_cmd_mgr != null and is_instance_valid(_fleet_cmd_mgr):
+		if _fleet_cmd_mgr.has_signal("fleet_command_changed") and _fleet_cmd_mgr.is_connected("fleet_command_changed", _on_fleet_command_changed):
+			_fleet_cmd_mgr.disconnect("fleet_command_changed", _on_fleet_command_changed)
+	_fleet_cmd_mgr = null
+	_empty_wp_hq179.clear()
+	_empty_wp_csb8002.clear()
+	_empty_wp_kilo636.clear()
+	_empty_fleet_waypoints.clear()
 	_marine_base = null
 	_living_ai = null
 	_island_traffic = null
@@ -147,6 +168,109 @@ func _exit_tree() -> void:
 	_dk1_heli = null
 	_c295_transport = null
 	_c295_aewc = null
+
+
+func register_fleet_command_manager(mgr: Node) -> void:
+	if _fleet_cmd_mgr != null and is_instance_valid(_fleet_cmd_mgr) and _fleet_cmd_mgr != mgr:
+		if _fleet_cmd_mgr.has_signal("fleet_command_changed") and _fleet_cmd_mgr.is_connected("fleet_command_changed", _on_fleet_command_changed):
+			_fleet_cmd_mgr.disconnect("fleet_command_changed", _on_fleet_command_changed)
+	_fleet_cmd_mgr = mgr
+	if _fleet_cmd_mgr != null and is_instance_valid(_fleet_cmd_mgr):
+		if _fleet_cmd_mgr.has_signal("fleet_command_changed") and not _fleet_cmd_mgr.is_connected("fleet_command_changed", _on_fleet_command_changed):
+			_fleet_cmd_mgr.connect("fleet_command_changed", _on_fleet_command_changed)
+	fleet_status_changed.emit()
+
+
+func _on_fleet_command_changed() -> void:
+	fleet_status_changed.emit()
+
+
+func get_fleet_command_manager() -> Node:
+	if _fleet_cmd_mgr != null and is_instance_valid(_fleet_cmd_mgr):
+		return _fleet_cmd_mgr
+	var tree := get_tree()
+	if tree != null:
+		var found := tree.get_first_node_in_group("fleet_command_manager")
+		if found != null and is_instance_valid(found):
+			register_fleet_command_manager(found)
+			return _fleet_cmd_mgr
+	return null
+
+
+func command_fleet_formation(formation_id: String, anchor_xz: Vector2 = Vector2.INF) -> String:
+	var mgr := get_fleet_command_manager()
+	if mgr != null and mgr.has_method("command_formation"):
+		return str(mgr.call("command_formation", formation_id, anchor_xz))
+	return ""
+
+
+func set_fleet_roe(roe_id: String) -> String:
+	var mgr := get_fleet_command_manager()
+	if mgr != null and mgr.has_method("set_roe"):
+		return str(mgr.call("set_roe", roe_id))
+	return ""
+
+
+func add_fleet_ship_waypoint(ship_id: String, world_xz: Vector2, clear_existing: bool = false) -> bool:
+	var mgr := get_fleet_command_manager()
+	if mgr != null and mgr.has_method("add_ship_waypoint"):
+		return bool(mgr.call("add_ship_waypoint", ship_id, world_xz, clear_existing))
+	return false
+
+
+func clear_fleet_ship_waypoints(ship_id: String) -> void:
+	var mgr := get_fleet_command_manager()
+	if mgr != null and mgr.has_method("clear_ship_waypoints"):
+		mgr.call("clear_ship_waypoints", ship_id)
+
+
+func clear_all_fleet_waypoints() -> void:
+	var mgr := get_fleet_command_manager()
+	if mgr != null and mgr.has_method("clear_all_waypoints"):
+		mgr.call("clear_all_waypoints")
+
+
+func command_fleet_waypoint(world_xz: Vector2, clear_existing: bool = false) -> void:
+	var mgr := get_fleet_command_manager()
+	if mgr != null and mgr.has_method("command_fleet_waypoint"):
+		mgr.call("command_fleet_waypoint", world_xz, clear_existing)
+
+
+func set_fleet_kilo_target_depth(depth_m: float) -> void:
+	var mgr := get_fleet_command_manager()
+	if mgr != null and mgr.has_method("set_kilo_target_depth"):
+		mgr.call("set_kilo_target_depth", depth_m)
+
+
+func command_fleet_heli(which: String) -> String:
+	var mgr := get_fleet_command_manager()
+	if mgr != null and mgr.has_method("command_launch_or_recall_heli"):
+		return str(mgr.call("command_launch_or_recall_heli", which))
+	return ""
+
+
+func command_fleet_return_to_harbor() -> String:
+	var mgr := get_fleet_command_manager()
+	if mgr != null and mgr.has_method("command_fleet_return_to_harbor"):
+		return str(mgr.call("command_fleet_return_to_harbor"))
+	return ""
+
+
+func get_fleet_command_state() -> Dictionary:
+	var mgr := get_fleet_command_manager()
+	if mgr != null and mgr.has_method("get_fleet_command_state"):
+		var st_v: Variant = mgr.call("get_fleet_command_state")
+		if st_v is Dictionary:
+			return st_v as Dictionary
+	return {
+		"formation": "NONE",
+		"formation_label": "Độc Lập",
+		"roe": "PEACEFUL",
+		"roe_label": "Hòa Bình",
+		"kilo_target_depth": 0.0,
+		"waypoints": _empty_fleet_waypoints,
+		"progress_summary": "Biên đội sẵn sàng nhận lệnh",
+	}
 
 
 func register_dk1_resupply_heli(heli_node: Node) -> void:
@@ -729,6 +853,28 @@ func get_fleet_snapshot() -> Dictionary:
 				if ka_n.has_method("get_status_label"):
 					ka27pl_status = str(ka_n.call("get_status_label"))
 
+	var fleet_formation: String = "NONE"
+	var fleet_formation_label: String = "Độc Lập"
+	var fleet_roe: String = "PEACEFUL"
+	var fleet_roe_label: String = "Hòa Bình"
+	var fleet_waypoints: Dictionary = _empty_fleet_waypoints
+	var fleet_kilo_target_depth: float = 0.0
+	var fleet_progress_summary: String = "Biên đội sẵn sàng nhận lệnh"
+	var fcm: Node = get_fleet_command_manager()
+	if fcm != null and fcm.has_method("get_fleet_command_state"):
+		var fcs_v: Variant = fcm.call("get_fleet_command_state")
+		if fcs_v is Dictionary:
+			var fcs := fcs_v as Dictionary
+			fleet_formation = str(fcs.get("formation", "NONE"))
+			fleet_formation_label = str(fcs.get("formation_label", "Độc Lập"))
+			fleet_roe = str(fcs.get("roe", "PEACEFUL"))
+			fleet_roe_label = str(fcs.get("roe_label", "Hòa Bình"))
+			var fwp_v: Variant = fcs.get("waypoints")
+			if fwp_v is Dictionary:
+				fleet_waypoints = fwp_v as Dictionary
+			fleet_kilo_target_depth = float(fcs.get("kilo_target_depth", 0.0))
+			fleet_progress_summary = str(fcs.get("progress_summary", "Biên đội sẵn sàng nhận lệnh"))
+
 	return {
 		"ssn189_status": str(sub_tel.get("mission_label", "Neo Cầu Cảng 1")),
 		"ssn189_autopilot": bool(sub_tel.get("autopilot_active", false)),
@@ -776,6 +922,13 @@ func get_fleet_snapshot() -> Dictionary:
 		"c295_aewc_on_station": c295_aewc_on_station,
 		"c295_aewc_knots": c295_aewc_knots,
 		"alert_active": _marine_base != null and _marine_base.is_combat_alert_active(),
+		"fleet_formation": fleet_formation,
+		"fleet_formation_label": fleet_formation_label,
+		"fleet_roe": fleet_roe,
+		"fleet_roe_label": fleet_roe_label,
+		"fleet_waypoints": fleet_waypoints,
+		"fleet_kilo_target_depth": fleet_kilo_target_depth,
+		"fleet_progress_summary": fleet_progress_summary,
 	}
 
 

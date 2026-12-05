@@ -164,9 +164,9 @@ func _build_ui() -> void:
 	title.add_theme_color_override("font_color", Color(0.98, 0.99, 1.0))
 	vbox.add_child(title)
 
-	# Subtitle + Release Version Badge (v7.3.0)
+	# Subtitle + Release Version Badge (v7.4.0)
 	var sub := Label.new()
-	sub.text = "v7.3.0 — Kỳ Hạm HQ-179 (Đi Boong · Đài Chỉ Huy 360° · Nội Thất 4 Khoang CIC/VLS/CODAG) · Hải Đăng 30m · 6 Đảo"
+	sub.text = "v7.4.0 — Chỉ Huy Biên Đội Hải Quân (4 Đội Hình · ROE · GPS Đa Điểm) & Diễn Tập Bắn Đạn Thật Liên Quân · Kỳ Hạm HQ-179"
 	sub.add_theme_font_size_override("font_size", 13)
 	sub.add_theme_color_override("font_color", Color(0.74, 0.90, 1.0))
 	sub.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -225,9 +225,9 @@ func _build_ui() -> void:
 	_btn_guide.pressed.connect(open_guide_modal)
 	vbox.add_child(_btn_guide)
 
-	# Footer badge (v7.3.0)
+	# Footer badge (v7.4.0)
 	var footer := Label.new()
-	footer.text = "v7.3.0 · Metal Native 30/60 FPS · Kỳ Hạm HQ-179 · Đại Dương 13,6 km · 6 Đảo · 102 NPC · 29 Nội Thất"
+	footer.text = "v7.4.0 · Metal Native 30/60 FPS · Biên Đội HQ-179/CSB 8002/Kilo 636 · Diễn Tập Liên Quân · 6 Đảo · 102 NPC · 29 Nội Thất"
 	footer.add_theme_font_size_override("font_size", 12)
 	footer.add_theme_color_override("font_color", Color(0.66, 0.78, 0.90, 0.90))
 	footer.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -292,7 +292,7 @@ func _build_modals() -> void:
 	s_hdr.add_theme_constant_override("separation", 10)
 	s_vb.add_child(s_hdr)
 
-	var s_title := UIIcons.make_icon_label("settings", "CÀI ĐẶT HỆ THỐNG · TRƯỜNG SA CHỈ HUY TRƯỞNG v7.3.0", 16, Color(1.0, 0.88, 0.42), Color(0.42, 0.92, 1.0), 20)
+	var s_title := UIIcons.make_icon_label("settings", "CÀI ĐẶT HỆ THỐNG · TRƯỜNG SA CHỈ HUY TRƯỞNG v7.4.0", 16, Color(1.0, 0.88, 0.42), Color(0.42, 0.92, 1.0), 20)
 	s_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	s_hdr.add_child(s_title)
 
@@ -372,7 +372,7 @@ func _build_modals() -> void:
 		[
 			"submarine",
 			"4. Tàu Ngầm Kilo 636 HQ-182, Phương Tiện & Phím Tắt PC",
-			"- Kỳ Hạm HQ-179 Đinh Tiên Hoàng: chuyển góc nhìn Đi Boong để dạo 360° quanh pháo 130mm, 48 ống VLS & Đài Chỉ Huy Kính 360°; nhấn [E] tại cửa hầm hoặc chạm 'Nội Thất' để xuống 4 khoang (CIC hỏa lực Live Cam, Hầm 48 VLS, Phòng Máy CODAG, Phòng Hạm Trưởng) ngay cả khi đang chạy ngoài khơi.\n- Tàu Ngầm Kilo 636: nhấn [C] hoặc chạm 'Vào Khoang' ngay cả khi đang chạy/lặn sâu -45m/-120m để dạo 5 khoang FPP; chạm 'Lái Ngoài Tàu' hoặc [C] để trở lại góc lái ngoài.\n- Rời tàu ngoài khơi tự do xuống biển bơi (Kilo 636 khóa nắp an toàn khi lặn >= 2.5m, CSB 8002 tự thả Thang Dây), hiển thị Độ Sâu & UKC thời gian thực trên cả 5 tàu.\n- Di chuyển PC: WASD · Chạy nhanh: Shift · Nhảy: Space · Tương tác: [E] · Ngồi Ghế Phụ UAZ-469 / Thủy Thủ Lái RHIB / Cầm lái Kilo: [G].\n- Tablet Thủ Trưởng: [M] Bản Đồ GPS · [Tab] Chỉ Huy Hạm Đội · Flycam Cá Nhân: [F6] · Đồng hồ FPS Analog: [F3] · Chụp Ảnh: [P] (khóa phím thao tác tránh bấm nhầm khi căn góc máy).",
+			"- Kỳ Hạm HQ-179 Đinh Tiên Hoàng: chuyển góc nhìn Đi Boong để dạo 360° quanh pháo 130mm, 48 ống VLS & Đài Chỉ Huy Kính 360°; nhấn [E] tại cửa hầm hoặc chạm 'Nội Thất' để xuống 4 khoang (CIC hỏa lực Live Cam, Hầm 48 VLS, Phòng Máy CODAG, Phòng Hạm Trưởng) ngay cả khi đang chạy ngoài khơi.\n- Tàu Ngầm Kilo 636: nhấn [C] hoặc chạm 'Vào Khoang' ngay cả khi đang chạy/lặn sâu -45m/-120m để dạo 5 khoang FPP; chạm 'Lái Ngoài Tàu' hoặc [C] để trở lại góc lái ngoài.\n- Rời tàu ngoài khơi tự do xuống biển bơi (Kilo 636 khóa nắp an toàn khi lặn >= 2.5m, CSB 8002 tự thả Thang Dây), hiển thị Độ Sâu & UKC thời gian thực trên cả 5 tàu.\n- Di chuyển PC: WASD · Chạy nhanh: Shift · Nhảy: Space · Tương tác: [E] · Ngồi Ghế Phụ UAZ-469 / Thủy Thủ Lái RHIB / Cầm lái Kilo: [G].\n- Tablet Thủ Trưởng (6 Tab): [M] Bản Đồ & GPS Hạm Đội (chọn Cá Nhân / HQ-179 / CSB 8002 / Kilo 636 / Biên Đội để chấm tối đa 4 điểm GPS) · [Tab] Chỉ Huy Đảo & Biên Đội (4 đội hình tự động, 3 mức ROE, độ sâu Kilo 0/18/80m & Lên Cầu Lái Ngay) · Tab Tập Trận (4 kịch bản Diễn Tập Bắn Đạn Thật Liên Quân, bảng điểm BDA sống & Camera Tập Trận [TAB] đổi mục tiêu / [ESC] thoát).\n- Flycam Cá Nhân: [F6] · Đồng hồ FPS Analog: [F3] · Chụp Ảnh: [P] (khóa phím thao tác tránh bấm nhầm khi căn góc máy).",
 		],
 	]
 	for sec: Array in guide_sections:

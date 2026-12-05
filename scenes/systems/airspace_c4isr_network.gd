@@ -34,7 +34,7 @@ const IFF_FRIENDLY: String = "FRIENDLY"
 
 const SNAPSHOT_INTERVAL_SEC: float = 0.25 # 4 Hz C4ISR fusion tick
 const AUTO_RELAY_HQ_DELAY_SEC: float = 10.0 # Auto-relay from Bunker P5 if Commander is inside hq_command
-const MAX_TRACKS: int = 6
+const MAX_TRACKS: int = 16
 const ISLAND_REF_XZ := Vector2(0.0, -240.0)
 
 ## Authentic sensor horizon advantage: C-295 AEW&C 8904 at 260m detects 2x earlier than Island Radar!
@@ -289,6 +289,8 @@ func _init_preallocated_pools() -> void:
 			"uav_tagged": false,
 			"threat_level": 1,
 			"retreating": false,
+			"is_exercise": false,
+			"hp_ratio": 1.0,
 		}
 		_track_pool.append(slot)
 
@@ -387,6 +389,8 @@ func _clear_track_slot(tr: Dictionary) -> void:
 	tr["uav_tagged"] = false
 	tr["threat_level"] = 1
 	tr["retreating"] = false
+	tr["is_exercise"] = false
+	tr["hp_ratio"] = 1.0
 
 
 func _reset_latest_hq_packet() -> void:
@@ -453,6 +457,8 @@ func _tick_dynamic_tracks(dt: float) -> void:
 	for i: int in range(_track_pool.size()):
 		var tr: Dictionary = _track_pool[i]
 		if not bool(tr["active"]):
+			continue
+		if bool(tr["is_exercise"]):
 			continue
 
 		var age_s := float(tr["age_s"]) + dt
@@ -646,7 +652,7 @@ func _refresh_c4isr_snapshot(step_dt: float) -> void:
 		if not bool(tr0["active"]) or not bool(tr0["detected"]):
 			continue
 		var stg0 := str(tr0["stage"])
-		if commander_in_hq and not bool(tr0["retreating"]) and (stg0 == STAGE_DETECTED or stg0 == STAGE_CLASSIFIED):
+		if commander_in_hq and not bool(tr0["retreating"]) and not bool(tr0["is_exercise"]) and (stg0 == STAGE_DETECTED or stg0 == STAGE_CLASSIFIED):
 			var rt := float(tr0["auto_relay_t"]) + step_dt
 			tr0["auto_relay_t"] = rt
 			if rt >= AUTO_RELAY_HQ_DELAY_SEC and auto_relay_candidate_id.is_empty():
@@ -837,6 +843,93 @@ func find_nearest_hostile_track_id(domain: String, world_pos: Vector3, max_dist_
 			best_d2 = d2
 			best_id = str(tr["id"])
 	return best_id
+
+
+## V7.4.0 Wave 6: Zero-alloc Live-Fire Exercise target track injection (max 14 exercise slots inside 16-track pool)
+func upsert_exercise_track(track_id: String, kind: String, world_pos: Vector3, vel: Vector3, label: String, hp_ratio: float = 1.0) -> void:
+	if track_id.is_empty():
+		return
+	var slot: Dictionary = {}
+	for i: int in range(_track_pool.size()):
+		var cand: Dictionary = _track_pool[i]
+		if bool(cand["active"]) and str(cand["id"]) == track_id:
+			slot = cand
+			break
+	if slot.is_empty():
+		slot = _acquire_free_track_slot(true)
+	if slot.is_empty():
+		return
+
+	var k_up := kind.strip_edges().to_upper()
+	var dom := "SEA"
+	var t_type := TRACK_BOGEY_SEA
+	if k_up == "AIR":
+		dom = "AIR"
+		t_type = TRACK_BOGEY_AIR
+	elif k_up == "SHORE":
+		dom = "SHORE"
+		t_type = "EX-SHORE"
+
+	var rel_x := world_pos.x - ISLAND_REF_XZ.x
+	var rel_z := world_pos.z - ISLAND_REF_XZ.y
+	var rng_m := sqrt(rel_x * rel_x + rel_z * rel_z)
+	var brg_deg := fposmod(rad_to_deg(atan2(rel_x, -rel_z)), 360.0)
+	var spd_now := vel.length()
+	var hdg_deg := float(slot["heading_deg"])
+	if spd_now > 0.15:
+		hdg_deg = fposmod(rad_to_deg(atan2(vel.x, -vel.z)), 360.0)
+
+	slot["active"] = true
+	slot["detected"] = true
+	slot["is_exercise"] = true
+	slot["id"] = track_id
+	slot["callsign"] = label if not label.is_empty() else track_id
+	slot["type"] = t_type
+	slot["domain"] = dom
+	slot["iff"] = IFF_HOSTILE
+	slot["stage"] = STAGE_ASSIGNED
+	slot["detected_by"] = "DIỄN TẬP BẮN ĐẠN THẬT"
+	slot["classified_by"] = "CHỈ HUY DIỄN TẬP"
+	slot["pos"] = world_pos
+	slot["vel"] = vel
+	slot["heading_deg"] = hdg_deg
+	slot["speed_mps"] = spd_now
+	slot["alt_m"] = maxf(world_pos.y, 0.0)
+	slot["range_m"] = rng_m
+	slot["bearing_deg"] = brg_deg
+	slot["age_s"] = 0.0
+	slot["ttl_s"] = 99999.0
+	slot["auto_relay_t"] = 0.0
+	slot["retarget_t"] = 0.0
+	slot["assigned_action"] = "live_fire_exercise"
+	slot["threat_level"] = 2
+	slot["retreating"] = false
+	slot["hp_ratio"] = clampf(hp_ratio, 0.0, 1.0)
+
+
+func remove_exercise_track(track_id: String) -> void:
+	if track_id.is_empty():
+		return
+	var removed := false
+	for i: int in range(_track_pool.size()):
+		var tr: Dictionary = _track_pool[i]
+		if bool(tr["active"]) and bool(tr["is_exercise"]) and str(tr["id"]) == track_id:
+			_clear_track_slot(tr)
+			removed = true
+			break
+	if removed:
+		_refresh_c4isr_snapshot(0.0)
+
+
+func clear_exercise_tracks() -> void:
+	var cleared := false
+	for i: int in range(_track_pool.size()):
+		var tr: Dictionary = _track_pool[i]
+		if bool(tr["active"]) and bool(tr["is_exercise"]):
+			_clear_track_slot(tr)
+			cleared = true
+	if cleared:
+		_refresh_c4isr_snapshot(0.0)
 
 
 # ==============================================================================
@@ -1817,8 +1910,15 @@ func _write_hq_packet_in_place(pkt_id: String, clock_s: String, tr: Dictionary, 
 func _on_missile_impacted(system_type: String, hit_target: bool, impact_pos: Vector3, _summary: String) -> void:
 	if not hit_target:
 		return
+	var impact_tid := ""
+	if _missile_sim_ref != null and is_instance_valid(_missile_sim_ref) and _missile_sim_ref.has_method("get_last_impact_target_id"):
+		impact_tid = str(_missile_sim_ref.call("get_last_impact_target_id"))
+	# LiveFireExerciseDirector owns HP, BDA scoring, and track retirement for all "EX-*" exercise targets.
+	if impact_tid.begins_with("EX-"):
+		return
+
 	var sys := system_type.strip_edges().to_lower()
-	var is_ship_vls := (sys == "oniks" or sys == "kalibr" or sys == "9m96e2" or sys == "9m96d")
+	var is_ship_vls := (sys == "oniks" or sys == "kalibr" or sys == "klub_s" or sys == "9m96e2" or sys == "9m96d")
 
 	if not is_ship_vls:
 		if _missile_sim_ref != null and is_instance_valid(_missile_sim_ref) and _missile_sim_ref.has_method("is_last_impact_c4isr_target"):
@@ -1827,7 +1927,7 @@ func _on_missile_impacted(system_type: String, hit_target: bool, impact_pos: Vec
 		var target_action := "handoff_s400" if sys == "s400" else "handoff_bastion"
 		for i: int in range(_track_pool.size()):
 			var tr: Dictionary = _track_pool[i]
-			if not bool(tr["active"]):
+			if not bool(tr["active"]) or bool(tr["is_exercise"]):
 				continue
 			if str(tr["assigned_action"]) == target_action:
 				var cs := str(tr["callsign"])
@@ -1842,20 +1942,17 @@ func _on_missile_impacted(system_type: String, hit_target: bool, impact_pos: Vec
 				break
 		return
 
-	# Ship VLS kill credit (HQ-179 Oniks / Kalibr-NK / 9M96E2 / 9M96D)
+	# Ship VLS kill credit (HQ-179 Oniks / Kalibr-NK / Klub-S / 9M96E2 / 9M96D)
 	var is_air_msl := (sys == "9m96e2" or sys == "9m96d")
 	var want_domain := "AIR" if is_air_msl else "SEA"
 	var pref_action := "handoff_hq179_sam" if is_air_msl else "handoff_hq179_ssm"
 	var alt_action := "handoff_s400" if is_air_msl else "handoff_bastion"
-	var impact_tid := ""
-	if _missile_sim_ref != null and is_instance_valid(_missile_sim_ref) and _missile_sim_ref.has_method("get_last_impact_target_id"):
-		impact_tid = str(_missile_sim_ref.call("get_last_impact_target_id"))
 
 	var matched_idx := -1
 	var best_score := -1
 	for i: int in range(_track_pool.size()):
 		var tr: Dictionary = _track_pool[i]
-		if not bool(tr["active"]) or bool(tr["retreating"]):
+		if not bool(tr["active"]) or bool(tr["retreating"]) or bool(tr["is_exercise"]):
 			continue
 		if str(tr["domain"]) != want_domain:
 			continue
@@ -1927,18 +2024,29 @@ func _clear_prior_assigned_action(action_name: String, keep_track_id: String) ->
 				other["stage"] = STAGE_TRANSMITTED if not str(other["packet_id"]).is_empty() else STAGE_CLASSIFIED
 
 
-func _acquire_free_track_slot() -> Dictionary:
+func _acquire_free_track_slot(prefer_non_exercise: bool = true) -> Dictionary:
 	for i: int in range(_track_pool.size()):
 		if not bool(_track_pool[i]["active"]):
 			return _track_pool[i]
-	# Recycle oldest track if all 6 slots full
-	var oldest_idx := 0
+	# Recycle oldest non-exercise track first so up to 14 exercise tracks are never evicted
+	var oldest_idx := -1
 	var max_age := -1.0
-	for i: int in range(_track_pool.size()):
-		var a := float(_track_pool[i]["age_s"])
-		if a > max_age:
-			max_age = a
-			oldest_idx = i
+	if prefer_non_exercise:
+		for i: int in range(_track_pool.size()):
+			if bool(_track_pool[i]["is_exercise"]):
+				continue
+			var a := float(_track_pool[i]["age_s"])
+			if a > max_age:
+				max_age = a
+				oldest_idx = i
+	if oldest_idx < 0:
+		oldest_idx = 0
+		max_age = -1.0
+		for i: int in range(_track_pool.size()):
+			var a2 := float(_track_pool[i]["age_s"])
+			if a2 > max_age:
+				max_age = a2
+				oldest_idx = i
 	_retire_track_cleanly(_track_pool[oldest_idx], false)
 	return _track_pool[oldest_idx]
 
