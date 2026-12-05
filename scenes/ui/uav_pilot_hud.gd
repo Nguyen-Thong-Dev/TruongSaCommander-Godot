@@ -28,6 +28,7 @@ class UAVReticleControl extends Control:
 	var spd_kt: float = 0.0
 	var pitch_deg: float = 0.0
 	var tag_banner: String = ""
+	var c4isr_net: Node = null
 
 	func _init() -> void:
 		mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -47,6 +48,64 @@ class UAVReticleControl extends Control:
 		# Subtle IR thermal edge tint when in IR mode
 		if is_ir:
 			draw_rect(Rect2(0.0, 0.0, w, h), Color(0.18, 0.08, 0.01, 0.10), true)
+
+		# Live EO/IR C4ISR Target Tracking Boxes & Off-Screen Bearing Carets (0 3D DC, zero-alloc!)
+		if hud_mode == "uav" and c4isr_net != null and is_instance_valid(c4isr_net) and c4isr_net.has_method("get_c4isr_snapshot"):
+			var vp := get_viewport()
+			var cam := vp.get_camera_3d() if vp != null else null
+			if cam != null:
+				var snap_v: Variant = c4isr_net.call("get_c4isr_snapshot")
+				if snap_v is Dictionary:
+					var tracks_v: Variant = (snap_v as Dictionary).get("active_tracks", [])
+					if tracks_v is Array:
+						var cam_xf := cam.global_transform
+						var cam_pos := cam_xf.origin
+						var cam_fwd := -cam_xf.basis.z
+						var cam_right := cam_xf.basis.x
+						for tr_v: Variant in (tracks_v as Array):
+							if not (tr_v is Dictionary):
+								continue
+							var tr := tr_v as Dictionary
+							var tp: Vector3 = tr.get("pos", Vector3.ZERO) as Vector3
+							var iff_s := str(tr.get("iff", "UNKNOWN"))
+							var tcol := Color(1.0, 0.28, 0.22, 0.94) if iff_s == "HOSTILE" else (Color(0.30, 1.0, 0.56, 0.92) if iff_s == "CIVIL_SAFE" else Color(1.0, 0.82, 0.22, 0.94))
+							var dist_m := roundi(cam_pos.distance_to(tp))
+							var cs := str(tr.get("callsign", "TRK")).left(9)
+							var behind := cam.is_position_behind(tp)
+							var sp := cam.unproject_position(tp) if not behind else Vector2(-9999.0, -9999.0)
+							var on_screen := (not behind) and sp.x >= 56.0 and sp.x <= w - 56.0 and sp.y >= 56.0 and sp.y <= h - 56.0
+							if on_screen:
+								var bsz := 14.0
+								draw_rect(Rect2(sp - Vector2(bsz, bsz), Vector2(bsz * 2.0, bsz * 2.0)), tcol, false, 1.8)
+								draw_line(sp - Vector2(bsz + 5.0, 0.0), sp - Vector2(bsz - 2.0, 0.0), tcol, 1.4)
+								draw_line(sp + Vector2(bsz - 2.0, 0.0), sp + Vector2(bsz + 5.0, 0.0), tcol, 1.4)
+								if font != null:
+									var lbl := "%s · %dm" % [cs, dist_m]
+									draw_rect(Rect2(sp.x - 42.0, sp.y - bsz - 18.0, 96.0, 15.0), Color(0.02, 0.08, 0.14, 0.72), true)
+									draw_string(font, Vector2(sp.x - 38.0, sp.y - bsz - 6.0), lbl, HORIZONTAL_ALIGNMENT_LEFT, 92.0, 11, tcol)
+							else:
+								var to_t := (tp - cam_pos).normalized()
+								var dx_r := cam_right.dot(to_t)
+								var dy_u := -cam_xf.basis.y.dot(to_t)
+								if cam_fwd.dot(to_t) < 0.0:
+									dx_r = 1.0 if dx_r >= 0.0 else -1.0
+								var dir2 := Vector2(dx_r, dy_u)
+								if dir2.length_squared() < 0.001:
+									dir2 = Vector2(0.0, -1.0)
+								dir2 = dir2.normalized()
+								var edge_r := minf(w * 0.34, h * 0.34)
+								var ep := c + dir2 * edge_r
+								ep.x = clampf(ep.x, 82.0, w - 168.0)
+								ep.y = clampf(ep.y, 64.0, h - 72.0)
+								var perp := Vector2(-dir2.y, dir2.x)
+								var tip := ep + dir2 * 10.0
+								var b1 := ep - dir2 * 4.0 + perp * 6.0
+								var b2 := ep - dir2 * 4.0 - perp * 6.0
+								draw_colored_polygon(PackedVector2Array([tip, b1, b2]), tcol)
+								if font != null:
+									var elbl := "%s %dm" % [cs, dist_m]
+									draw_rect(Rect2(ep.x - 44.0, ep.y + 8.0, 100.0, 15.0), Color(0.02, 0.08, 0.14, 0.76), true)
+									draw_string(font, Vector2(ep.x - 40.0, ep.y + 19.0), elbl, HORIZONTAL_ALIGNMENT_LEFT, 94.0, 10, tcol)
 
 		# Center EO/IR Optical Crosshair (clean open center!)
 		var gap := 12.0
@@ -75,11 +134,13 @@ class UAVReticleControl extends Control:
 
 			if font != null:
 				var sensor_tag := "IR-FLIR · %.0fx" % zoom_mult if is_ir else "EO-OPT · %.0fx" % zoom_mult
-				draw_string(font, c + Vector2(-bw + 6.0, -bh + 16.0), sensor_tag, HORIZONTAL_ALIGNMENT_LEFT, 140.0, 12, ret_col)
+				draw_rect(Rect2(c.x - bw + 3.0, c.y - bh + 3.0, 96.0, 17.0), Color(0.02, 0.08, 0.14, 0.62), true)
+				draw_string(font, c + Vector2(-bw + 7.0, -bh + 15.0), sensor_tag, HORIZONTAL_ALIGNMENT_LEFT, 92.0, 12, ret_col)
 				if hud_mode == "uav":
 					var b_txt := tag_banner if not tag_banner.is_empty() else "[T] ĐÁNH DẤU & TRUYỀN MỤC TIÊU -> HẦM/HQ"
-					var b_col := Color(0.42, 1.0, 0.68, 0.94) if not tag_banner.is_empty() else Color(1.0, 0.90, 0.44, 0.86)
-					draw_string(font, c + Vector2(-bw + 6.0, bh - 6.0), b_txt, HORIZONTAL_ALIGNMENT_LEFT, bw * 2.0 - 12.0, 11, b_col)
+					var b_col := Color(0.42, 1.0, 0.68, 0.98) if not tag_banner.is_empty() else Color(1.0, 0.92, 0.46, 0.96)
+					draw_rect(Rect2(c.x - bw + 3.0, c.y + bh - 19.0, bw * 2.0 - 6.0, 17.0), Color(0.02, 0.08, 0.14, 0.70), true)
+					draw_string(font, c + Vector2(-bw + 8.0, bh - 6.0), b_txt, HORIZONTAL_ALIGNMENT_LEFT, bw * 2.0 - 16.0, 11, b_col)
 
 
 const STICK_DEADZONE: float = 0.08
@@ -141,6 +202,8 @@ var _stick_touch_id: int = -1
 var _look_touch_id: int = -1
 var _alt_up_touch_id: int = -1
 var _alt_down_touch_id: int = -1
+var _tag_touch_id: int = -1
+var _c4isr_ref: Node = null
 var _mouse_stick_active: bool = false
 var _mouse_look_active: bool = false
 var _mouse_look_pos: Vector2 = Vector2.ZERO
@@ -179,6 +242,9 @@ func _exit_tree() -> void:
 	if GameState != null and GameState.settings_changed.is_connected(_on_settings_changed):
 		GameState.settings_changed.disconnect(_on_settings_changed)
 	_uav_ref = null
+	_c4isr_ref = null
+	if _reticle != null:
+		_reticle.c4isr_net = null
 	_cam_btns.clear()
 	_zoom_btns.clear()
 	_mode_btns.clear()
@@ -384,7 +450,7 @@ func _build_ui() -> void:
 	_right_rails_hb.anchor_top = 0.5
 	_right_rails_hb.anchor_right = 1.0
 	_right_rails_hb.anchor_bottom = 0.5
-	_right_rails_hb.offset_left = -146.0
+	_right_rails_hb.offset_left = -156.0
 	_right_rails_hb.offset_top = -84.0
 	_right_rails_hb.offset_right = 0.0
 	_right_rails_hb.offset_bottom = 84.0
@@ -400,20 +466,21 @@ func _build_ui() -> void:
 	_alt_vb.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_right_rails_hb.add_child(_alt_vb)
 
-	_btn_alt_up = _make_btn("+ALT", Vector2(74, 48), _style_btn, Color(0.68, 1.0, 0.90), "arrow_up", Color(0.42, 0.98, 0.82))
+	_btn_alt_up = _make_btn("+ALT", Vector2(86, 48), _style_btn, Color(0.68, 1.0, 0.90), "arrow_up", Color(0.42, 0.98, 0.82))
 	_btn_alt_up.name = "BtnAltUp"
 	_btn_alt_up.button_down.connect(_on_alt_up_down)
 	_btn_alt_up.button_up.connect(_on_alt_up_up)
 	_alt_vb.add_child(_btn_alt_up)
 
-	_btn_alt_down = _make_btn("-ALT", Vector2(74, 48), _style_btn, Color(1.0, 0.92, 0.66), "arrow_down", Color(1.0, 0.84, 0.42))
+	_btn_alt_down = _make_btn("-ALT", Vector2(86, 48), _style_btn, Color(1.0, 0.92, 0.66), "arrow_down", Color(1.0, 0.84, 0.42))
 	_btn_alt_down.name = "BtnAltDown"
 	_btn_alt_down.button_down.connect(_on_alt_down_down)
 	_btn_alt_down.button_up.connect(_on_alt_down_up)
 	_alt_vb.add_child(_btn_alt_down)
 
-	_btn_tag_target = _make_btn("[T] Gửi HQ", Vector2(74, 48), _style_gold, Color(1.0, 0.96, 0.72), "radar", Color(1.0, 0.84, 0.30))
+	_btn_tag_target = _make_btn("[T] HQ", Vector2(86, 48), _style_gold, Color(1.0, 0.96, 0.72), "radar", Color(1.0, 0.84, 0.30))
 	_btn_tag_target.name = "BtnUAVTagTarget"
+	_btn_tag_target.add_theme_font_size_override("font_size", 12)
 	_btn_tag_target.tooltip_text = "[T] Đánh Dấu & Truyền Mục Tiêu Về Hầm P5 / HQ"
 	_btn_tag_target.pressed.connect(func() -> void: tag_target_requested.emit())
 	_alt_vb.add_child(_btn_tag_target)
@@ -668,6 +735,9 @@ func show_for_uav(uav_node: Node = null, callsign: String = "UAV-01 · Trinh Sá
 	_refresh_button_highlights()
 	_sync_touch_controls_visibility()
 	if _reticle != null:
+		if (_c4isr_ref == null or not is_instance_valid(_c4isr_ref)) and get_tree() != null:
+			_c4isr_ref = get_tree().get_first_node_in_group("airspace_c4isr_network")
+		_reticle.c4isr_net = _c4isr_ref
 		_reticle.cam_mode = _cur_cam_mode
 		_reticle.zoom_mult = _cur_zoom
 		_reticle.queue_redraw()
@@ -745,6 +815,11 @@ func _process(delta: float) -> void:
 	if GameState != null and GameState.is_gameplay_input_blocked():
 		if _has_any_active_touch():
 			_cancel_active_touches(true)
+	if _hud_mode == "uav" and _reticle != null:
+		if (_c4isr_ref == null or not is_instance_valid(_c4isr_ref)) and get_tree() != null:
+			_c4isr_ref = get_tree().get_first_node_in_group("airspace_c4isr_network")
+		_reticle.c4isr_net = _c4isr_ref
+		_reticle.queue_redraw()
 	_update_timer += delta
 	if _update_timer >= 0.10:
 		_update_timer = 0.0
@@ -790,6 +865,7 @@ func _cancel_active_touches(forward_zero: bool = true) -> void:
 	_look_touch_id = -1
 	_alt_up_touch_id = -1
 	_alt_down_touch_id = -1
+	_tag_touch_id = -1
 	_mouse_stick_active = false
 	_mouse_look_active = false
 	_alt_up_held = false
@@ -929,7 +1005,18 @@ func _input(event: InputEvent) -> void:
 				_forward_flight_input(Vector2.ZERO)
 				get_viewport().set_input_as_handled()
 				return
+			# Direct multi-touch tap for [T] HQ target designation so right thumb tags while left thumb flies!
+			if _btn_tag_target != null and _btn_tag_target.is_visible_in_tree() and _btn_tag_target.get_global_rect().has_point(touch.position) and _tag_touch_id == -1:
+				_tag_touch_id = touch.index
+				if AudioManager != null and AudioManager.has_method("play_ui_click"):
+					AudioManager.call("play_ui_click")
+				tag_target_requested.emit()
+				get_viewport().set_input_as_handled()
+				return
 		else:
+			if touch.index == _tag_touch_id:
+				_tag_touch_id = -1
+				return
 			if touch.index == _alt_up_touch_id:
 				_alt_up_touch_id = -1
 				_alt_up_held = false

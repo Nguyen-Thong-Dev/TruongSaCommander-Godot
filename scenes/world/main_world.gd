@@ -1107,7 +1107,7 @@ func _cache_interactables() -> void:
 func _input(event: InputEvent) -> void:
 	if GameState.photo_mode_open and event is InputEventKey:
 		var ke := event as InputEventKey
-		if ke.keycode in [KEY_E, KEY_C, KEY_F, KEY_R, KEY_SPACE, KEY_G]:
+		if ke.keycode in [KEY_E, KEY_C, KEY_F, KEY_R, KEY_SPACE, KEY_G, KEY_T]:
 			get_viewport().set_input_as_handled()
 			return
 

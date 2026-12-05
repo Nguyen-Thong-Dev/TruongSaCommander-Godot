@@ -169,6 +169,12 @@ class S400AirspaceRadarCanvas extends Control:
 				draw_arc(fp, 5.8, 0.0, TAU, 12, Color(primary.r, primary.g, primary.b, 0.65), 1.0)
 
 		# Hostile target practice drone diamond
+		var assigned_air_label := ""
+		for tr_check: Variant in c4isr_air_tracks:
+			if tr_check is Dictionary and str((tr_check as Dictionary).get("assigned_action", "")) == "handoff_s400":
+				assigned_air_label = str((tr_check as Dictionary).get("callsign", "ADIZ")).left(9)
+				break
+
 		if drone_active:
 			var dofs := (drone_xz - site_center_xz) * scale_m
 			if dofs.length() > max_r * 0.90:
@@ -185,13 +191,15 @@ class S400AirspaceRadarCanvas extends Control:
 				draw_arc(dp, 9.5, 0.0, TAU, 16, amber, 1.5)
 				draw_line(center, dp, Color(red_col.r, red_col.g, red_col.b, 0.50), 1.2)
 			if font != null:
-				draw_string(font, dp + Vector2(7.0, 3.0), "BIA BAY", HORIZONTAL_ALIGNMENT_LEFT, 48.0, 9, red_col)
+				draw_string(font, dp + Vector2(7.0, 3.0), assigned_air_label if not assigned_air_label.is_empty() else "BIA BAY", HORIZONTAL_ALIGNMENT_LEFT, 60.0, 9, red_col)
 
-		# Live C4ISR air tracks (ADIZ Bogey / Civil UnID / Verified Safe)
+		# Live C4ISR air tracks (ADIZ Bogey / Civil UnID / Verified Safe, skipping duplicate if already shown as locked S-400 target!)
 		for tr_v: Variant in c4isr_air_tracks:
 			if not (tr_v is Dictionary):
 				continue
 			var tr := tr_v as Dictionary
+			if drone_active and str(tr.get("assigned_action", "")) == "handoff_s400":
+				continue
 			var tp: Vector3 = tr.get("pos", Vector3.ZERO) as Vector3
 			var tofs := (Vector2(tp.x, tp.z) - site_center_xz) * (max_r / 3400.0)
 			if tofs.length() > max_r * 0.90:
@@ -201,7 +209,7 @@ class S400AirspaceRadarCanvas extends Control:
 			var tcol := red_col if iff_s == "HOSTILE" else (primary if iff_s == "CIVIL_SAFE" else amber)
 			draw_rect(Rect2(tpos - Vector2(3.5, 3.5), Vector2(7.0, 7.0)), tcol, true)
 			if font != null:
-				draw_string(font, tpos + Vector2(6.0, 3.0), str(tr.get("callsign", "ADIZ")).left(7), HORIZONTAL_ALIGNMENT_LEFT, 48.0, 8, tcol)
+				draw_string(font, tpos + Vector2(6.0, 3.0), str(tr.get("callsign", "ADIZ")).left(9), HORIZONTAL_ALIGNMENT_LEFT, 58.0, 8, tcol)
 
 		# Top Header Bar
 		draw_rect(Rect2(0.0, 0.0, sz.x, 24.0), Color(0.02, 0.12, 0.08, 0.96), true)

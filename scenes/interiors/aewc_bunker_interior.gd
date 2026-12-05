@@ -1797,10 +1797,10 @@ func _draw_cop_site_marker(img: Image, px: int, py: int, col: Color, ring_r: int
 
 
 func _world_to_cop_px(wx: float, wz: float) -> Vector2i:
-	# Maps Truong Sa (0, -240) -> (256, 150), AEW&C orbit R=1450m -> ~88px, DK1/15 (1555, 1315) -> (396, 228)
-	var px := 256.0 + wx * 0.062
-	var py := 150.0 + (wz + 240.0) * 0.050
-	return Vector2i(clampi(roundi(px), 24, SCREEN_W - 28), clampi(roundi(py), 42, SCREEN_H - 34))
+	# Maps Truong Sa (0, -240) -> (256, 152); 3500m Northern ADIZ -> y=50 (cleanly below "000" & top badges!)
+	var px := 256.0 + wx * 0.044
+	var py := 152.0 + (wz + 240.0) * 0.029
+	return Vector2i(clampi(roundi(px), 24, SCREEN_W - 28), clampi(roundi(py), 50, SCREEN_H - 36))
 
 
 func _refresh_live_c4isr_screens() -> void:
@@ -1994,23 +1994,38 @@ func _refresh_live_c4isr_screens() -> void:
 		_draw_diamond(_img_center, aw_px.x, aw_px.y, 5, Color(0.28, 0.96, 1.0, 1.0))
 		_draw_text_5x7(_img_center, "AEW&C", clampi(aw_px.x + 8, 14, SCREEN_W - 56), clampi(aw_px.y - 8, 42, SCREEN_H - 38), 1, Color(0.38, 0.98, 1.0, 1.0))
 
-	# Live MissileDefenseSimulator Exercise Targets (Target Drone / Target Barge)
+	# Live MissileDefenseSimulator Standalone Exercise Targets (skipped when already unified with a C4ISR track!)
 	var unknown_count := 0
-	if _defense_sim_ref != null and is_instance_valid(_defense_sim_ref) and _defense_sim_ref.has_method("get_radar_snapshot"):
+	var s400_c4_owned := bool(c4_def.get("c4isr_s400_assigned", false))
+	var bast_c4_owned := bool(c4_def.get("c4isr_bastion_assigned", false))
+	if not c4_def.is_empty():
+		if bool(c4_def.get("drone_active", false)) and not s400_c4_owned:
+			var dpos: Vector3 = c4_def.get("drone_pos", Vector3(0.0, 160.0, -900.0)) as Vector3
+			var dpx := _world_to_cop_px(dpos.x, dpos.z)
+			_draw_diamond(_img_center, dpx.x, dpx.y, 5, Color(1.0, 0.34, 0.24, 1.0))
+			_draw_text_5x7(_img_center, "BIA BAY", clampi(dpx.x + 7, 14, SCREEN_W - 64), clampi(dpx.y - 4, 50, SCREEN_H - 38), 1, Color(1.0, 0.44, 0.34, 1.0))
+			unknown_count += 1
+		if bool(c4_def.get("barge_active", false)) and not bast_c4_owned:
+			var bpos: Vector3 = c4_def.get("barge_pos", Vector3(680.0, 0.0, -160.0)) as Vector3
+			var bpx := _world_to_cop_px(bpos.x, bpos.z)
+			_draw_diamond(_img_center, bpx.x, bpx.y, 4, Color(1.0, 0.56, 0.20, 1.0))
+			_draw_text_5x7(_img_center, "BIA TÀU", clampi(bpx.x + 7, 14, SCREEN_W - 64), clampi(bpx.y + 4, 50, SCREEN_H - 38), 1, Color(1.0, 0.66, 0.30, 1.0))
+			unknown_count += 1
+	elif _defense_sim_ref != null and is_instance_valid(_defense_sim_ref) and _defense_sim_ref.has_method("get_radar_snapshot"):
 		var rsnap_v: Variant = _defense_sim_ref.call("get_radar_snapshot")
 		if rsnap_v is Dictionary:
 			var rsnap := rsnap_v as Dictionary
 			if bool(rsnap.get("drone_active", false)):
-				var dpos: Vector3 = rsnap.get("drone_pos", Vector3(0.0, 160.0, -900.0)) as Vector3
-				var dpx := _world_to_cop_px(dpos.x, dpos.z)
-				_draw_diamond(_img_center, dpx.x, dpx.y, 5, Color(1.0, 0.34, 0.24, 1.0))
-				_draw_text_5x7(_img_center, "BIA BAY", clampi(dpx.x + 7, 14, SCREEN_W - 64), clampi(dpx.y - 4, 42, SCREEN_H - 38), 1, Color(1.0, 0.44, 0.34, 1.0))
+				var dpos2: Vector3 = rsnap.get("drone_pos", Vector3(0.0, 160.0, -900.0)) as Vector3
+				var dpx2 := _world_to_cop_px(dpos2.x, dpos2.z)
+				_draw_diamond(_img_center, dpx2.x, dpx2.y, 5, Color(1.0, 0.34, 0.24, 1.0))
+				_draw_text_5x7(_img_center, "BIA BAY", clampi(dpx2.x + 7, 14, SCREEN_W - 64), clampi(dpx2.y - 4, 50, SCREEN_H - 38), 1, Color(1.0, 0.44, 0.34, 1.0))
 				unknown_count += 1
 			if bool(rsnap.get("barge_active", false)):
-				var bpos: Vector3 = rsnap.get("barge_pos", Vector3(680.0, 0.0, -160.0)) as Vector3
-				var bpx := _world_to_cop_px(bpos.x, bpos.z)
-				_draw_diamond(_img_center, bpx.x, bpx.y, 4, Color(1.0, 0.56, 0.20, 1.0))
-				_draw_text_5x7(_img_center, "BIA TÀU", clampi(bpx.x + 7, 14, SCREEN_W - 64), clampi(bpx.y + 4, 42, SCREEN_H - 38), 1, Color(1.0, 0.66, 0.30, 1.0))
+				var bpos2: Vector3 = rsnap.get("barge_pos", Vector3(680.0, 0.0, -160.0)) as Vector3
+				var bpx2 := _world_to_cop_px(bpos2.x, bpos2.z)
+				_draw_diamond(_img_center, bpx2.x, bpx2.y, 4, Color(1.0, 0.56, 0.20, 1.0))
+				_draw_text_5x7(_img_center, "BIA TÀU", clampi(bpx2.x + 7, 14, SCREEN_W - 64), clampi(bpx2.y + 4, 50, SCREEN_H - 38), 1, Color(1.0, 0.66, 0.30, 1.0))
 				unknown_count += 1
 
 	# Wave 5 AirspaceC4ISRNetwork Live Track Feed (IFF colors + Heading Vector + Stage!)
@@ -2021,7 +2036,7 @@ func _refresh_live_c4isr_screens() -> void:
 			if not (tr_v is Dictionary):
 				continue
 			var tr := tr_v as Dictionary
-			var tpos_v: Variant = tr.get("pos", Vector3.ZERO)
+			var tpos_v: Variant = tr.get("pos", Vector3.ZERO) as Variant
 			var tpos := Vector3.ZERO
 			if tpos_v is Vector3:
 				tpos = tpos_v as Vector3
@@ -2029,6 +2044,9 @@ func _refresh_live_c4isr_screens() -> void:
 				var tp2 := tpos_v as Vector2
 				tpos = Vector3(tp2.x, 0.0, tp2.y)
 			var tpx := _world_to_cop_px(tpos.x, tpos.z)
+			# Keep tracks outside the top-left summary badge (x < 150, y < 86) cleanly legible
+			if tpx.x < 152 and tpx.y < 86:
+				tpx.y = 88
 			var iff_str := str(tr.get("iff", "UNKNOWN")).to_upper()
 			var is_safe := (iff_str == "FRIENDLY" or iff_str == "TA" or iff_str == "CIVIL_SAFE")
 			var is_hostile := (iff_str == "HOSTILE")
@@ -2042,8 +2060,8 @@ func _refresh_live_c4isr_screens() -> void:
 				_draw_circle_outline(_img_center, tpx.x, tpx.y, 9, tcol)
 			var stg := str(tr.get("stage", ""))
 			var p_tag := "P4" if stg == "ASSIGNED_TO_ACTION" else ("P3" if stg == "TRANSMITTED_TO_HQ" else ("P2" if stg == "CLASSIFIED_AT_BUNKER" else "P1"))
-			var tlbl := "%s %s" % [str(tr.get("callsign", tr.get("id", "TRK"))).left(7), p_tag]
-			_draw_text_5x7(_img_center, tlbl, clampi(tpx.x + 7, 14, SCREEN_W - 76), clampi(tpx.y - 6, 42, SCREEN_H - 38), 1, tcol)
+			var tlbl := "%s %s" % [str(tr.get("callsign", tr.get("id", "TRK"))).left(9), p_tag]
+			_draw_text_5x7(_img_center, tlbl, clampi(tpx.x + 8, 14, SCREEN_W - 86), clampi(tpx.y - 4, 50, SCREEN_H - 38), 1, tcol)
 
 	# Live Flying Missiles from C4ISR Snapshot
 	var ms_pos_v: Variant = c4_def.get("active_missiles_pos", [])
@@ -2065,7 +2083,7 @@ func _refresh_live_c4isr_screens() -> void:
 	# Top-right Sensor Envelope Badge
 	var env_bg := Color(0.06, 0.34, 0.24, 1.0) if aewc_on_st else Color(0.06, 0.20, 0.30, 1.0)
 	_img_center.fill_rect(Rect2i(364, 42, 138, 22), env_bg)
-	_draw_text_5x7_centered(_img_center, "AEW&C 4.5KM LIVE" if aewc_on_st else "RADAR ĐẢO 2.5KM", 433, 49, 1, Color(0.46, 1.0, 0.84, 1.0) if aewc_on_st else Color(0.62, 0.92, 1.0, 1.0))
+	_draw_text_5x7_centered(_img_center, "AEW&C 4.5KM LIVE" if aewc_on_st else "RADAR ĐẢO 2.25KM", 433, 49, 1, Color(0.46, 1.0, 0.84, 1.0) if aewc_on_st else Color(0.62, 0.92, 1.0, 1.0))
 
 	# Footer bar
 	var cop_bar := "TRƯỜNG SA | GIÓ %03d/%02dKT | SÓNG %.1fM | %s" % [w_dir, w_kt, wave_m, weather_vi.left(12)]
@@ -2078,9 +2096,12 @@ func _refresh_live_c4isr_screens() -> void:
 	_img_right.blit_rect(_bg_right, Rect2i(0, 0, SCREEN_W, SCREEN_H), Vector2i.ZERO)
 
 	# 3 Missile Batteries Live Readiness Rows
-	_draw_sam_battery_row(_img_right, 44, "S-400 TÂY BẮC", float(def_snap.get("elev_s400_nw", 0.0)), int(def_snap.get("ammo_s400_nw", 8)), 8)
-	_draw_sam_battery_row(_img_right, 72, "S-400 ĐÔNG BẮC", float(def_snap.get("elev_s400_ne", 0.0)), int(def_snap.get("ammo_s400_ne", 8)), 8)
-	_draw_sam_battery_row(_img_right, 100, "BASTION-P ĐN", float(def_snap.get("elev_bastion", 0.0)), int(def_snap.get("ammo_bastion", 4)), 4)
+	var req_nw := bool(c4_def.get("elev_req_s400_nw", false))
+	var req_ne := bool(c4_def.get("elev_req_s400_ne", false))
+	var req_ba := bool(c4_def.get("elev_req_bastion", false))
+	_draw_sam_battery_row(_img_right, 44, "S-400 TÂY BẮC", float(def_snap.get("elev_s400_nw", 0.0)), int(def_snap.get("ammo_s400_nw", 8)), 8, req_nw)
+	_draw_sam_battery_row(_img_right, 72, "S-400 ĐÔNG BẮC", float(def_snap.get("elev_s400_ne", 0.0)), int(def_snap.get("ammo_s400_ne", 8)), 8, req_ne)
+	_draw_sam_battery_row(_img_right, 100, "BASTION-P ĐN", float(def_snap.get("elev_bastion", 0.0)), int(def_snap.get("ammo_bastion", 4)), 4, req_ba)
 
 	var ho_txt := "THAM SỐ BẮN: ĐÃ CẤP (#%d · %s)" % [_sam_handoff_count, _last_sam_handoff_time] if _sam_handoff_count > 0 else "THAM SỐ BẮN: SẴN SÀNG CHUYỂN GIAO [E]"
 	_draw_text_5x7(_img_right, ho_txt, 14, 129, 1, Color(0.46, 1.0, 0.72, 1.0) if _sam_handoff_count > 0 else Color(0.78, 0.90, 0.98, 1.0))
@@ -2117,13 +2138,13 @@ func _refresh_live_c4isr_screens() -> void:
 	_tex_right.update(_img_right)
 
 
-func _draw_sam_battery_row(img: Image, y0: int, site_label: String, elev_deg: float, ammo: int, max_ammo: int) -> void:
+func _draw_sam_battery_row(img: Image, y0: int, site_label: String, elev_deg: float, ammo: int, max_ammo: int, elev_req: bool = false) -> void:
 	_draw_text_5x7(img, site_label, 14, y0 + 4, 1, Color(0.94, 0.96, 1.0, 1.0))
 	var ready := elev_deg >= 84.0
-	var elevating := (elev_deg > 5.0 and not ready)
+	var elevating := (not ready) and (elev_deg > 5.0 or elev_req)
 	var st_bg := Color(0.08, 0.44, 0.22, 1.0) if ready else (Color(0.52, 0.34, 0.06, 1.0) if elevating else Color(0.12, 0.24, 0.36, 1.0))
 	var st_fg := Color(0.46, 1.0, 0.66, 1.0) if ready else (Color(1.0, 0.86, 0.36, 1.0) if elevating else Color(0.68, 0.90, 1.0, 1.0))
-	var st_txt := "SSCĐ 90°" if ready else ("NÂNG %02d°" % roundi(elev_deg) if elevating else "TRỰC CHỜ")
+	var st_txt := "SSCĐ 90°" if ready else (("NÂNG %02d°" % maxi(roundi(elev_deg), 1)) if elevating else "TRỰC CHỜ")
 
 	img.fill_rect(Rect2i(184, y0, 92, 18), st_bg)
 	_draw_text_5x7_centered(img, st_txt, 230, y0 + 5, 1, st_fg)

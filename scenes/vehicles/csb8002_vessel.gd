@@ -2114,6 +2114,29 @@ func start_gps_autopilot(target_xz: Vector2, label: String = "") -> void:
 	vessel_announcement.emit("[CSB 8002] Thuyền Phó AI: Bắt đầu tự lái tới điểm định vị GPS %s(%.0f, %.0f)!" % [tag, final_wp.x, final_wp.y])
 
 
+func update_gps_intercept_target(target_xz: Vector2, label: String = "") -> bool:
+	if not autopilot_mission or _ap_mode != "gps":
+		return false
+	if _ap_phase != 2 and _ap_phase != 3:
+		return false
+	var cur := Vector2(global_position.x, global_position.z)
+	if not _ap_route.is_empty():
+		var last_wp := _ap_route[_ap_route.size() - 1]
+		if last_wp.distance_to(target_xz) < 95.0 and _ap_phase == 2:
+			return false
+	var route: Array[Vector2] = []
+	if _ocean_physics != null and _ocean_physics.has_method("build_safe_marine_route"):
+		route = _ocean_physics.call("build_safe_marine_route", cur, target_xz, false)
+	if route.is_empty():
+		route = [target_xz]
+	_ap_route = route
+	_ap_wp_idx = 0
+	_ap_phase = 2
+	if not label.is_empty():
+		_ap_mission_label = "GPS: " + label
+	return true
+
+
 func _build_safe_return_route(cur: Vector2) -> Array[Vector2]:
 	var wps: Array[Vector2] = []
 	# V6.0.1: Stage in open water South of Finger Pier 3 (254, 155), rotate bow South (PI) clear of all piers,

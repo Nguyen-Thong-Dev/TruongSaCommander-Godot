@@ -308,6 +308,24 @@ func get_uav01_telemetry() -> Dictionary:
 	}
 
 
+func fill_uav01_c4isr_unit(out_unit: Dictionary) -> void:
+	var pos: Vector3 = _uav01_root.global_position if _uav01_root != null else UAV01_HANGAR_POS
+	var airborne: bool = _uav01_state != UAVState.STANDBY
+	out_unit["pos"] = pos
+	out_unit["alt_m"] = pos.y if airborne else 0.0
+	out_unit["knots"] = (_uav01_speed_kmh * 0.539957) if airborne else 0.0
+	out_unit["active"] = airborne
+	match _uav01_state:
+		UAVState.AUTO_PATROL:
+			out_unit["status"] = "PATROL"
+		UAVState.MANUAL_PILOT:
+			out_unit["status"] = "MANUAL"
+		UAVState.RETURN_TO_ORBIT:
+			out_unit["status"] = "RTH"
+		_:
+			out_unit["status"] = "STANDBY"
+
+
 func get_uav01_camera() -> Camera3D:
 	return _uav01_camera
 

@@ -143,6 +143,12 @@ class MonolitBRadarCanvas extends Control:
 				else:
 					draw_string(font, cp + Vector2(5.0, 3.0), lbl, HORIZONTAL_ALIGNMENT_LEFT, 54.0, 9, ccol)
 
+		var assigned_sea_label := ""
+		for tr_check: Variant in c4isr_sea_tracks:
+			if tr_check is Dictionary and str((tr_check as Dictionary).get("assigned_action", "")) == "handoff_bastion":
+				assigned_sea_label = str((tr_check as Dictionary).get("callsign", "SEA")).left(9)
+				break
+
 		if barge_active:
 			var bofs := (barge_xz - site_xz) * scale_m
 			if bofs.length() > max_r * 0.90:
@@ -151,7 +157,7 @@ class MonolitBRadarCanvas extends Control:
 			draw_rect(Rect2(bp - Vector2(4.0, 4.0), Vector2(8.0, 8.0)), red_col, false, 1.8)
 			draw_circle(bp, 2.6, amber)
 			if font != null:
-				draw_string(font, bp + Vector2(6.0, 3.0), "BIA TAU", HORIZONTAL_ALIGNMENT_LEFT, 54.0, 9, red_col)
+				draw_string(font, bp + Vector2(6.0, 3.0), assigned_sea_label if not assigned_sea_label.is_empty() else "BIA TAU", HORIZONTAL_ALIGNMENT_LEFT, 60.0, 9, red_col)
 
 		if lock_active:
 			var lofs := (lock_xz - site_xz) * scale_m
@@ -161,19 +167,21 @@ class MonolitBRadarCanvas extends Control:
 			draw_arc(lp, 8.5, 0.0, TAU, 16, red_col, 1.5)
 			draw_line(center, lp, Color(red_col.r, red_col.g, red_col.b, 0.45), 1.2)
 
-		# Live C4ISR Sea Targets (BOGEY-SEA) from AirspaceC4ISRNetwork
+		# Live C4ISR Sea Targets (BOGEY-SEA, skipping duplicate if already shown as locked Bastion barge!)
 		for tr_v: Variant in c4isr_sea_tracks:
 			if not (tr_v is Dictionary):
 				continue
 			var tr := tr_v as Dictionary
+			if barge_active and str(tr.get("assigned_action", "")) == "handoff_bastion":
+				continue
 			var tp: Vector3 = tr.get("pos", Vector3.ZERO) as Vector3
-			var tofs := (Vector2(tp.x, tp.z) - site_xz) * (max_r / 2000.0)
+			var tofs := (Vector2(tp.x, tp.z) - site_xz) * scale_m
 			if tofs.length() > max_r * 0.90:
 				tofs = tofs.normalized() * (max_r * 0.90)
 			var tpos := center + tofs
 			draw_rect(Rect2(tpos - Vector2(3.5, 3.5), Vector2(7.0, 7.0)), red_col, true)
 			if font != null:
-				draw_string(font, tpos + Vector2(6.0, 3.0), str(tr.get("callsign", "SEA")).left(7), HORIZONTAL_ALIGNMENT_LEFT, 48.0, 8, red_col)
+				draw_string(font, tpos + Vector2(6.0, 3.0), str(tr.get("callsign", "SEA")).left(9), HORIZONTAL_ALIGNMENT_LEFT, 58.0, 8, red_col)
 
 		# Top Header Bar
 		draw_rect(Rect2(0.0, 0.0, sz.x, 24.0), Color(0.02, 0.11, 0.17, 0.96), true)

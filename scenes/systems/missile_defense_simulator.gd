@@ -359,7 +359,7 @@ func spawn_target_barge(preset_id: String = "east") -> Vector2:
 	return spawn_target_barge_at(raw_xz, _barge_label)
 
 
-func spawn_target_barge_at(raw_xz: Vector2, label: String = "") -> Vector2:
+func spawn_target_barge_at(raw_xz: Vector2, label: String = "", silent: bool = false) -> Vector2:
 	var safe_xz := raw_xz
 	if OceanPhysics != null:
 		safe_xz = OceanPhysics.clamp_marine_destination(raw_xz, false)
@@ -384,9 +384,10 @@ func spawn_target_barge_at(raw_xz: Vector2, label: String = "") -> Vector2:
 	_bastion_lock_is_barge = true
 	_bastion_lock_xz = safe_xz
 	_bastion_lock_label = _barge_label
-	if AudioManager != null and AudioManager.has_method("play_radar_lock_tone"):
-		AudioManager.play_radar_lock_tone()
-	announcement_requested.emit("[BASTION-P] Đã thả %s và khóa mục tiêu Monolit-B!" % _barge_label)
+	if not silent:
+		if AudioManager != null and AudioManager.has_method("play_radar_lock_tone"):
+			AudioManager.play_radar_lock_tone()
+		announcement_requested.emit("[BASTION-P] Đã thả %s và khóa mục tiêu Monolit-B!" % _barge_label)
 	return safe_xz
 
 
@@ -466,7 +467,7 @@ func lock_s400_target_drone() -> bool:
 	return true
 
 
-func assign_c4isr_air_target(world_pos: Vector3, heading: float = 0.0, label: String = "") -> Dictionary:
+func assign_c4isr_air_target(world_pos: Vector3, heading: float = 0.0, label: String = "", silent: bool = false) -> Dictionary:
 	# Map C4ISR ADIZ world coordinates smoothly into the safe northern S-400 engagement corridor
 	var origin_xz := Vector2(world_pos.x, world_pos.z)
 	if origin_xz.y > DRONE_MAX_Z:
@@ -503,11 +504,12 @@ func assign_c4isr_air_target(world_pos: Vector3, heading: float = 0.0, label: St
 	select_s400_site(best_site)
 	elevate_site("s400_nw", true)
 	elevate_site("s400_ne", true)
-	if AudioManager != null and AudioManager.has_method("play_radar_lock_tone"):
-		AudioManager.play_radar_lock_tone()
-	announcement_requested.emit("[S-400 · C4ISR] Tiếp nhận %s tại (%.0f, %.0f · cao %.0fm) -> Nâng bệ phóng 90° & khóa chặt 92N6E!" % [
-		_c4isr_air_label, safe_pos.x, safe_pos.z, safe_pos.y
-	])
+	if not silent:
+		if AudioManager != null and AudioManager.has_method("play_radar_lock_tone"):
+			AudioManager.play_radar_lock_tone()
+		announcement_requested.emit("[S-400 · C4ISR] Tiếp nhận %s tại (%.0f, %.0f · cao %.0fm) -> Nâng bệ phóng 90° & khóa chặt 92N6E!" % [
+			_c4isr_air_label, safe_pos.x, safe_pos.z, safe_pos.y
+		])
 	return {
 		"ok": true,
 		"site_id": best_site,
@@ -516,14 +518,14 @@ func assign_c4isr_air_target(world_pos: Vector3, heading: float = 0.0, label: St
 	}
 
 
-func assign_c4isr_sea_target(world_pos: Vector3, label: String = "") -> Dictionary:
+func assign_c4isr_sea_target(world_pos: Vector3, label: String = "", silent: bool = false) -> Dictionary:
 	var raw_xz := Vector2(world_pos.x, world_pos.z)
 	var site_xz := Vector2(174.0, -134.0)
 	var delta_xz := raw_xz - site_xz
 	if delta_xz.length() > 1680.0:
 		raw_xz = site_xz + delta_xz.normalized() * 1550.0
 	var use_lbl := label if not label.is_empty() else "Tàu Lạ C4ISR (%.0f, %.0f)" % [raw_xz.x, raw_xz.y]
-	var safe_xz := spawn_target_barge_at(raw_xz, use_lbl)
+	var safe_xz := spawn_target_barge_at(raw_xz, use_lbl, silent)
 	elevate_site("bastion_se", true)
 	return {
 		"ok": true,
@@ -531,6 +533,35 @@ func assign_c4isr_sea_target(world_pos: Vector3, label: String = "") -> Dictiona
 		"target_xz": safe_xz,
 		"locked": true,
 	}
+
+
+func fill_c4isr_defense_status(out_status: Dictionary, out_missiles_pos: Array[Vector3]) -> void:
+	out_missiles_pos.clear()
+	out_status["elev_s400_nw"] = get_site_elevation_deg("s400_nw")
+	out_status["elev_s400_ne"] = get_site_elevation_deg("s400_ne")
+	out_status["elev_bastion"] = get_site_elevation_deg("bastion_se")
+	out_status["elev_req_s400_nw"] = is_site_elevated_requested("s400_nw")
+	out_status["elev_req_s400_ne"] = is_site_elevated_requested("s400_ne")
+	out_status["elev_req_bastion"] = is_site_elevated_requested("bastion_se")
+	out_status["ammo_s400_nw"] = int(_site_ammo["s400_nw"])
+	out_status["ammo_s400_ne"] = int(_site_ammo["s400_ne"])
+	out_status["ammo_bastion"] = int(_site_ammo["bastion_se"])
+	out_status["drone_active"] = (_drone_state != DroneState.INACTIVE)
+	out_status["drone_flying"] = (_drone_state == DroneState.FLYING)
+	out_status["drone_route"] = _drone_route
+	out_status["drone_pos"] = _drone_pos
+	out_status["drone_vel"] = _drone_vel
+	out_status["barge_active"] = (_barge_state != BargeState.INACTIVE)
+	out_status["barge_floating"] = (_barge_state == BargeState.FLOATING)
+	out_status["barge_pos"] = _barge_pos
+	out_status["s400_locked"] = _s400_locked and (_drone_state == DroneState.FLYING)
+	out_status["bastion_locked"] = _bastion_locked
+	for i: int in range(_missiles.size()):
+		var m: Dictionary = _missiles[i]
+		var ph: int = int(m["phase"])
+		if ph != MissilePhase.IDLE and ph != MissilePhase.DETONATED_LINGER:
+			out_missiles_pos.append(m["pos"] as Vector3)
+	out_status["active_missile_count"] = out_missiles_pos.size()
 
 
 func select_s400_site(site_id: String) -> void:
@@ -986,7 +1017,10 @@ func get_telemetry_snapshot() -> Dictionary:
 	if sys == "bastion":
 		t_label = _barge_label if (_bastion_lock_is_barge and _barge_state != BargeState.INACTIVE) else _bastion_lock_label
 	else:
-		t_label = "Máy Bay Bia (%s)" % str(DRONE_ROUTE_LABELS.get(_drone_route, "")) if _drone_state == DroneState.FLYING else "Chưa thả bia bay"
+		if _drone_state == DroneState.FLYING:
+			t_label = _c4isr_air_label if (_drone_route == "c4isr" and not _c4isr_air_label.is_empty()) else ("Máy Bay Bia (%s)" % str(DRONE_ROUTE_LABELS.get(_drone_route, "")))
+		else:
+			t_label = "Chưa thả bia bay"
 
 	return {
 		"active": active_flight or any_pending,

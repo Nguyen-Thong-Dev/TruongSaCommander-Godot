@@ -115,6 +115,10 @@ func _process(delta: float) -> void:
 	_update_hq561(dt, false)
 
 
+func get_hq561_pos_xz() -> Vector2:
+	return _hq561_last_pos
+
+
 func get_fleet_world_positions() -> Dictionary:
 	return {
 		"hq561": _hq561_last_pos,

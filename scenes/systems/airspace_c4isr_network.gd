@@ -90,6 +90,12 @@ var _hq_banner_timer: float = 0.0
 var _update_seq: int = 0
 var _last_sam_handoff_time: String = "--:--"
 var _sam_handoff_count: int = 0
+var _cached_clock_min: int = -1
+var _cached_clock_str: String = "06:45"
+
+## Pooled lightweight 3D steel-hull intruder vessel (0 idle DC, 1 active DC, 0 lights, cast_shadow OFF!)
+var _sea_bogey_mi: MeshInstance3D = null
+var _sea_bogey_mat: StandardMaterial3D = null
 
 
 func _ready() -> void:
@@ -101,6 +107,7 @@ func _ready() -> void:
 	_ocean_phys = get_node_or_null("/root/OceanPhysics")
 	_audio_mgr = get_node_or_null("/root/AudioManager")
 	_init_preallocated_pools()
+	_build_pooled_sea_bogey_visual()
 	_refresh_c4isr_snapshot(0.0)
 
 
@@ -108,6 +115,10 @@ func _exit_tree() -> void:
 	if _missile_sim_ref != null and is_instance_valid(_missile_sim_ref):
 		if _missile_sim_ref.missile_impacted.is_connected(_on_missile_impacted):
 			_missile_sim_ref.missile_impacted.disconnect(_on_missile_impacted)
+	if _sea_bogey_mi != null and is_instance_valid(_sea_bogey_mi):
+		_sea_bogey_mi.mesh = null
+	_sea_bogey_mi = null
+	_sea_bogey_mat = null
 	_game_state = null
 	_cmd_mgr = null
 	_interior_mgr = null
@@ -192,6 +203,8 @@ func reset_network() -> void:
 	_organic_cycle_idx = 0
 	_drill_cycle_idx = 0
 	_reset_latest_hq_packet()
+	if _sea_bogey_mi != null and is_instance_valid(_sea_bogey_mi):
+		_sea_bogey_mi.visible = false
 	_refresh_c4isr_snapshot(0.0)
 
 
@@ -249,6 +262,7 @@ func _init_preallocated_pools() -> void:
 			"age_s": 0.0,
 			"ttl_s": 180.0,
 			"auto_relay_t": 0.0,
+			"retarget_t": 0.0,
 			"packet_id": "",
 			"assigned_action": "",
 			"uav_tagged": false,
@@ -263,13 +277,24 @@ func _init_preallocated_pools() -> void:
 		"elev_s400_nw": 0.0,
 		"elev_s400_ne": 0.0,
 		"elev_bastion": 0.0,
+		"elev_req_s400_nw": false,
+		"elev_req_s400_ne": false,
+		"elev_req_bastion": false,
 		"ammo_s400_nw": 8,
 		"ammo_s400_ne": 8,
 		"ammo_bastion": 4,
 		"drone_active": false,
+		"drone_flying": false,
+		"drone_route": "",
+		"drone_pos": Vector3.ZERO,
+		"drone_vel": Vector3.ZERO,
 		"barge_active": false,
+		"barge_floating": false,
+		"barge_pos": Vector3.ZERO,
 		"s400_locked": false,
 		"bastion_locked": false,
+		"c4isr_s400_assigned": false,
+		"c4isr_bastion_assigned": false,
 		"active_missile_count": 0,
 		"active_missiles_pos": _active_missiles_pos,
 		"sam_handoff_count": 0,
@@ -328,6 +353,7 @@ func _clear_track_slot(tr: Dictionary) -> void:
 	tr["age_s"] = 0.0
 	tr["ttl_s"] = 180.0
 	tr["auto_relay_t"] = 0.0
+	tr["retarget_t"] = 0.0
 	tr["packet_id"] = ""
 	tr["assigned_action"] = ""
 	tr["uav_tagged"] = false
@@ -355,6 +381,7 @@ func _reset_latest_hq_packet() -> void:
 	_latest_hq_packet["assigned_action"] = ""
 	_latest_hq_packet["auto_relayed"] = false
 	_latest_hq_packet["uav_tagged"] = false
+	_latest_hq_packet["resolved"] = false
 
 
 # ==============================================================================
@@ -383,6 +410,11 @@ func _tick_dynamic_tracks(dt: float) -> void:
 	var ground_rng := _get_ground_radar_range_m()
 	var aewc_rng := _get_aewc_radar_range_m()
 	var csb_pos := _get_csb8002_xz()
+	var drone_c4_live := bool(_defense_status.get("drone_flying", false)) and str(_defense_status.get("drone_route", "")) == "c4isr"
+	var barge_live := bool(_defense_status.get("barge_floating", false))
+	var show_sea_visual := false
+	var sea_vis_pos := Vector3.ZERO
+	var sea_vis_hdg := 0.0
 
 	for i: int in range(_track_pool.size()):
 		var tr: Dictionary = _track_pool[i]
@@ -400,29 +432,43 @@ func _tick_dynamic_tracks(dt: float) -> void:
 		var domain: String = str(tr["domain"])
 		var t_type: String = str(tr["type"])
 		var retreating: bool = bool(tr["retreating"])
+		var assigned_act: String = str(tr["assigned_action"])
 
-		# Keep BOGEY-AIR in northern ADIZ arc & curve gracefully so it doesn't cross straight over island
-		if t_type == TRACK_BOGEY_AIR and not retreating:
-			if pos.z > -760.0 and vel.z > 0.0:
-				vel.z = -absf(vel.z) * 0.55
-				var spd := maxf(float(tr["speed_mps"]), 68.0)
-				vel = Vector3(vel.x, 0.0, vel.z).normalized() * spd
-				tr["vel"] = vel
-		elif domain == "SEA" and not retreating:
-			# Prevent sea bogey from ever entering shallow island reef (< 520m from island center)
-			var dx_i := pos.x - ISLAND_REF_XZ.x
-			var dz_i := pos.z - ISLAND_REF_XZ.y
-			var dist_i := sqrt(dx_i * dx_i + dz_i * dz_i)
-			if dist_i < 540.0 and dist_i > 1.0:
-				var tang := Vector2(-dz_i / dist_i, dx_i / dist_i)
-				var spd_s := maxf(float(tr["speed_mps"]), 10.5)
-				vel = Vector3(tang.x * spd_s, 0.0, tang.y * spd_s)
-				tr["vel"] = vel
-
-		pos += vel * dt
-		if domain == "SEA":
+		# Keep tracks handed off to S-400 / Bastion-P 100% locked to the live 3D visual target!
+		if assigned_act == "handoff_s400" and drone_c4_live:
+			pos = _defense_status["drone_pos"] as Vector3
+			vel = _defense_status["drone_vel"] as Vector3
+			tr["pos"] = pos
+			tr["vel"] = vel
+		elif assigned_act == "handoff_bastion" and barge_live:
+			pos = _defense_status["barge_pos"] as Vector3
 			pos.y = 0.0
-		tr["pos"] = pos
+			vel = Vector3.ZERO
+			tr["pos"] = pos
+			tr["vel"] = vel
+		else:
+			# Keep BOGEY-AIR in northern ADIZ arc & curve gracefully so it doesn't cross straight over island
+			if t_type == TRACK_BOGEY_AIR and not retreating:
+				if pos.z > -760.0 and vel.z > 0.0:
+					vel.z = -absf(vel.z) * 0.55
+					var spd := maxf(float(tr["speed_mps"]), 68.0)
+					vel = Vector3(vel.x, 0.0, vel.z).normalized() * spd
+					tr["vel"] = vel
+			elif domain == "SEA" and not retreating:
+				# Prevent sea bogey from ever entering shallow island reef (< 540m from island center)
+				var dx_i := pos.x - ISLAND_REF_XZ.x
+				var dz_i := pos.z - ISLAND_REF_XZ.y
+				var dist_i := sqrt(dx_i * dx_i + dz_i * dz_i)
+				if dist_i < 540.0 and dist_i > 1.0:
+					var tang := Vector2(-dz_i / dist_i, dx_i / dist_i)
+					var spd_s := clampf(float(tr["speed_mps"]), 5.2, 7.0)
+					vel = Vector3(tang.x * spd_s, 0.0, tang.y * spd_s)
+					tr["vel"] = vel
+
+			pos += vel * dt
+			if domain == "SEA":
+				pos.y = 0.0
+			tr["pos"] = pos
 
 		var spd_now := vel.length()
 		tr["speed_mps"] = spd_now
@@ -441,18 +487,34 @@ func _tick_dynamic_tracks(dt: float) -> void:
 			_retire_track_cleanly(tr, false)
 			continue
 
-		# Check CSB 8002 physical close intercept on sea bogey
-		if domain == "SEA" and not retreating and str(tr["assigned_action"]) == "intercept_csb8002":
+		# Track primary active BOGEY-SEA for pooled 3D steel-hull intruder mesh (hidden when Bastion barge replaces it)
+		if domain == "SEA" and not show_sea_visual and not (assigned_act == "handoff_bastion" and barge_live):
+			show_sea_visual = true
+			sea_vis_pos = pos
+			sea_vis_hdg = float(tr["heading_deg"])
+
+		# Check CSB 8002 physical close intercept & live intercept course update on moving sea bogey
+		if domain == "SEA" and not retreating and assigned_act == "intercept_csb8002":
 			var d_csb := Vector2(pos.x - csb_pos.x, pos.z - csb_pos.y).length()
 			if d_csb <= CSB_INTERCEPT_CLEAR_DIST_M:
 				tr["retreating"] = true
 				var away := Vector2(rel_x, rel_z).normalized()
 				if away.length_squared() < 0.01:
 					away = Vector2(1.0, 0.0)
-				tr["vel"] = Vector3(away.x * 16.0, 0.0, away.y * 16.0)
+				tr["vel"] = Vector3(away.x * 14.0, 0.0, away.y * 14.0)
 				tr["ttl_s"] = age_s + 22.0
 				var cs_name := str(tr["callsign"])
+				if bool(_latest_hq_packet["has_packet"]) and str(_latest_hq_packet["track_id"]) == str(tr["id"]):
+					_latest_hq_packet["iff"] = IFF_FRIENDLY
+					_latest_hq_packet["resolved"] = true
+					_latest_hq_packet["summary_vi"] = "%s | CSB 8002 ĐÃ XUA ĐUỔI THÀNH CÔNG %s!" % [str(_latest_hq_packet["packet_id"]), cs_name]
 				c4isr_announced.emit("[C4ISR · CSB 8002] CSB 8002 đã tiếp cận áp sát & xua đuổi thành công %s rời khỏi vùng biển Trường Sa!" % cs_name)
+			else:
+				var rt_csb := float(tr["retarget_t"]) + dt
+				if rt_csb >= 4.5:
+					rt_csb = 0.0
+					_refresh_csb8002_intercept_course(pos, str(tr["callsign"]))
+				tr["retarget_t"] = rt_csb
 
 		# Sensor detection check: C-295 AEW&C 8904 detects 2x further (4500m) than Ground Radar (2250m)!
 		if not bool(tr["detected"]):
@@ -463,6 +525,8 @@ func _tick_dynamic_tracks(dt: float) -> void:
 				tr["stage"] = STAGE_DETECTED
 				tr["detected_by"] = "C-295 AEW&C 8904 (260m)" if hit_aewc else "RADAR ĐẢO TRƯỜNG SA"
 				_on_track_newly_detected(tr)
+
+	_update_pooled_sea_bogey_visual(show_sea_visual, sea_vis_pos, sea_vis_hdg)
 
 
 func _tick_organic_spawner(dt: float) -> void:
@@ -523,11 +587,27 @@ func _refresh_c4isr_snapshot(step_dt: float) -> void:
 	)
 
 	_active_tracks_view.clear()
+	var auto_relay_candidate_id := ""
+	for i: int in range(_track_pool.size()):
+		var tr0: Dictionary = _track_pool[i]
+		if not bool(tr0["active"]) or not bool(tr0["detected"]):
+			continue
+		var stg0 := str(tr0["stage"])
+		if commander_in_hq and (stg0 == STAGE_DETECTED or stg0 == STAGE_CLASSIFIED):
+			var rt := float(tr0["auto_relay_t"]) + step_dt
+			tr0["auto_relay_t"] = rt
+			if rt >= AUTO_RELAY_HQ_DELAY_SEC and auto_relay_candidate_id.is_empty():
+				auto_relay_candidate_id = str(tr0["id"])
+
+	# Auto-relay to HQ after 10s if Commander is standing in hq_command (BEFORE counting IFF so snapshot is 100% consistent!)
+	if not auto_relay_candidate_id.is_empty():
+		_auto_relay_track_to_hq(auto_relay_candidate_id)
+
 	var hostile_cnt := 0
 	var unknown_cnt := 0
 	var civil_cnt := 0
-	var auto_relay_candidate_id := ""
-
+	var s400_assigned := false
+	var bastion_assigned := false
 	for i: int in range(_track_pool.size()):
 		var tr: Dictionary = _track_pool[i]
 		if not bool(tr["active"]) or not bool(tr["detected"]):
@@ -540,20 +620,16 @@ func _refresh_c4isr_snapshot(step_dt: float) -> void:
 			civil_cnt += 1
 		else:
 			unknown_cnt += 1
+		var act_s := str(tr["assigned_action"])
+		if act_s == "handoff_s400":
+			s400_assigned = true
+		elif act_s == "handoff_bastion":
+			bastion_assigned = true
 
-		var stg := str(tr["stage"])
-		if commander_in_hq and (stg == STAGE_DETECTED or stg == STAGE_CLASSIFIED):
-			var rt := float(tr["auto_relay_t"]) + step_dt
-			tr["auto_relay_t"] = rt
-			if rt >= AUTO_RELAY_HQ_DELAY_SEC and auto_relay_candidate_id.is_empty():
-				auto_relay_candidate_id = str(tr["id"])
-
-	# Auto-relay to HQ after 10s if Commander is standing in hq_command!
-	if not auto_relay_candidate_id.is_empty():
-		_auto_relay_track_to_hq(auto_relay_candidate_id)
-
-	# 3. Poll Defense Simulator & MarineBase readiness in-place
+	# 3. Poll Defense Simulator & MarineBase readiness in-place (zero-alloc!)
 	_poll_defense_status_in_place()
+	_defense_status["c4isr_s400_assigned"] = s400_assigned
+	_defense_status["c4isr_bastion_assigned"] = bastion_assigned
 
 	# 4. Sync ATC state
 	var atc_mode := AirfieldATCController.MODE_CIVIL_MILITARY
@@ -835,7 +911,15 @@ func approve_hq_response(track_id: String, action_type: String) -> Dictionary:
 				tr["threat_level"] = 2
 
 			if _missile_sim_ref != null and is_instance_valid(_missile_sim_ref):
-				_missile_sim_ref.assign_c4isr_air_target(t_pos, t_hdg, t_lbl)
+				var air_res := _missile_sim_ref.assign_c4isr_air_target(t_pos, t_hdg, t_lbl, true)
+				if not tr.is_empty() and air_res.has("target_pos") and air_res["target_pos"] is Vector3:
+					var mapped_p := air_res["target_pos"] as Vector3
+					tr["pos"] = mapped_p
+					tr["alt_m"] = maxf(mapped_p.y, 0.0)
+					var rx_m := mapped_p.x - ISLAND_REF_XZ.x
+					var rz_m := mapped_p.z - ISLAND_REF_XZ.y
+					tr["range_m"] = sqrt(rx_m * rx_m + rz_m * rz_m)
+					tr["bearing_deg"] = fposmod(rad_to_deg(atan2(rx_m, -rz_m)), 360.0)
 				_sam_handoff_count += 1
 				_last_sam_handoff_time = _get_clock_str()
 				ok = true
@@ -857,7 +941,15 @@ func approve_hq_response(track_id: String, action_type: String) -> Dictionary:
 				tr["threat_level"] = 2
 
 			if _missile_sim_ref != null and is_instance_valid(_missile_sim_ref):
-				_missile_sim_ref.assign_c4isr_sea_target(s_pos, s_lbl)
+				var sea_res := _missile_sim_ref.assign_c4isr_sea_target(s_pos, s_lbl, true)
+				if not tr.is_empty() and sea_res.has("target_xz") and sea_res["target_xz"] is Vector2:
+					var sxz := sea_res["target_xz"] as Vector2
+					tr["pos"] = Vector3(sxz.x, 0.0, sxz.y)
+					tr["vel"] = Vector3.ZERO
+					var rx_s := sxz.x - ISLAND_REF_XZ.x
+					var rz_s := sxz.y - ISLAND_REF_XZ.y
+					tr["range_m"] = sqrt(rx_s * rx_s + rz_s * rz_s)
+					tr["bearing_deg"] = fposmod(rad_to_deg(atan2(rx_s, -rz_s)), 360.0)
 				_sam_handoff_count += 1
 				_last_sam_handoff_time = _get_clock_str()
 				ok = true
@@ -1182,7 +1274,7 @@ func _spawn_scenario_track(scenario_type: String, force_detect_now: bool, custom
 			var to_island := Vector2(ISLAND_REF_XZ.x - pos.x, ISLAND_REF_XZ.y - pos.z).normalized()
 			var tang := Vector2(-to_island.y, to_island.x) * (0.45 if (_track_seq % 2 == 0) else -0.45)
 			var sea_dir := (to_island * 0.85 + tang).normalized()
-			var spd_s := _rng.randf_range(10.0, 13.5)
+			var spd_s := _rng.randf_range(5.2, 7.0)
 			vel = Vector3(sea_dir.x * spd_s, 0.0, sea_dir.y * spd_s)
 
 	var rel_x := pos.x - ISLAND_REF_XZ.x
@@ -1303,6 +1395,7 @@ func _write_hq_packet_in_place(pkt_id: String, clock_s: String, tr: Dictionary, 
 	_latest_hq_packet["assigned_action"] = str(tr["assigned_action"])
 	_latest_hq_packet["auto_relayed"] = auto_relayed
 	_latest_hq_packet["uav_tagged"] = bool(tr["uav_tagged"])
+	_latest_hq_packet["resolved"] = false
 
 
 func _on_missile_impacted(system_type: String, hit_target: bool, _impact_pos: Vector3, _summary: String) -> void:
@@ -1316,16 +1409,26 @@ func _on_missile_impacted(system_type: String, hit_target: bool, _impact_pos: Ve
 		if str(tr["assigned_action"]) == target_action:
 			var cs := str(tr["callsign"])
 			_retire_track_cleanly(tr, true)
+			_refresh_c4isr_snapshot(0.0)
 			c4isr_announced.emit("[C4ISR · XÁC NHẬN TIÊU DIỆT] Mục tiêu %s đã bị đánh chặn gọn -> Khôi phục trạng thái vùng trời/biển an toàn!" % cs)
 			break
 
 
 func _retire_track_cleanly(tr: Dictionary, neutralized: bool) -> void:
 	var tid := str(tr["id"])
-	if neutralized and bool(_latest_hq_packet["has_packet"]) and str(_latest_hq_packet["track_id"]) == tid:
-		_latest_hq_packet["stage"] = STAGE_ASSIGNED
-		_latest_hq_packet["summary_vi"] = "%s | %s ĐÃ XỬ LÝ AN TOÀN!" % [str(_latest_hq_packet["packet_id"]), str(tr["callsign"])]
+	var cs := str(tr["callsign"])
+	if bool(_latest_hq_packet["has_packet"]) and str(_latest_hq_packet["track_id"]) == tid:
+		_latest_hq_packet["resolved"] = true
+		if neutralized:
+			_latest_hq_packet["stage"] = STAGE_ASSIGNED
+			_latest_hq_packet["iff"] = IFF_FRIENDLY
+			_latest_hq_packet["summary_vi"] = "%s | %s ĐÃ XỬ LÝ AN TOÀN!" % [str(_latest_hq_packet["packet_id"]), cs]
+		else:
+			_latest_hq_packet["iff"] = IFF_CIVIL_SAFE
+			_latest_hq_packet["summary_vi"] = "%s | %s đã rời khỏi vùng cảnh giới." % [str(_latest_hq_packet["packet_id"]), cs]
 	_clear_track_slot(tr)
+	if _count_active_tracks() == 0:
+		_hq_banner_timer = minf(_hq_banner_timer, 12.0)
 
 
 func _acquire_free_track_slot() -> Dictionary:
@@ -1432,16 +1535,19 @@ func _poll_friendly_units_in_place() -> void:
 		_friendly_units[2]["pos"] = cpos
 		_friendly_units[2]["alt_m"] = maxf(cpos.y - 2.6, 0.0)
 		_friendly_units[2]["active"] = cpos.y > 8.0
-	# 3: UAV-01
-	if _airfield_uav_ref != null and is_instance_valid(_airfield_uav_ref) and _airfield_uav_ref.has_method("get_uav01_telemetry"):
-		var ut_v: Variant = _airfield_uav_ref.call("get_uav01_telemetry")
-		if ut_v is Dictionary:
-			var ut := ut_v as Dictionary
-			_friendly_units[3]["pos"] = ut.get("pos", Vector3(-116.0, 2.52, -274.5)) as Vector3
-			_friendly_units[3]["alt_m"] = float(ut.get("altitude_m", 0.0))
-			_friendly_units[3]["knots"] = float(ut.get("speed_kmh", 0.0)) * 0.539957
-			_friendly_units[3]["active"] = bool(ut.get("active", false))
-			_friendly_units[3]["status"] = str(ut.get("mode", "STANDBY"))
+	# 3: UAV-01 (zero-alloc in-place fill!)
+	if _airfield_uav_ref != null and is_instance_valid(_airfield_uav_ref):
+		if _airfield_uav_ref.has_method("fill_uav01_c4isr_unit"):
+			_airfield_uav_ref.call("fill_uav01_c4isr_unit", _friendly_units[3])
+		elif _airfield_uav_ref.has_method("get_uav01_telemetry"):
+			var ut_v: Variant = _airfield_uav_ref.call("get_uav01_telemetry")
+			if ut_v is Dictionary:
+				var ut := ut_v as Dictionary
+				_friendly_units[3]["pos"] = ut.get("pos", Vector3(-116.0, 2.52, -274.5)) as Vector3
+				_friendly_units[3]["alt_m"] = float(ut.get("altitude_m", 0.0))
+				_friendly_units[3]["knots"] = float(ut.get("speed_kmh", 0.0)) * 0.539957
+				_friendly_units[3]["active"] = bool(ut.get("active", false))
+				_friendly_units[3]["status"] = str(ut.get("mode", "STANDBY"))
 	# 4: EC-225
 	if _ec225_ref != null and is_instance_valid(_ec225_ref) and _ec225_ref is Node3D:
 		var ep := (_ec225_ref as Node3D).global_position
@@ -1468,27 +1574,35 @@ func _poll_friendly_units_in_place() -> void:
 		var s2 := _game_state.get("sub_pos") as Vector2
 		_friendly_units[7]["pos"] = Vector3(s2.x, 0.0, s2.y)
 		_friendly_units[7]["active"] = true
-	# 8..11: HQ-571, Molniya 377/378/375
-	if _surface_fleet_ref != null and is_instance_valid(_surface_fleet_ref) and _surface_fleet_ref.has_method("get_fleet_world_positions"):
-		var fp_v: Variant = _surface_fleet_ref.call("get_fleet_world_positions")
-		if fp_v is Dictionary:
-			var fp := fp_v as Dictionary
-			if fp.has("hq561") and fp["hq561"] is Vector2:
-				var p571 := fp["hq561"] as Vector2
-				_friendly_units[8]["pos"] = Vector3(p571.x, 0.0, p571.y)
-				_friendly_units[8]["active"] = true
-			if fp.has("hq377") and fp["hq377"] is Vector2:
-				var p377 := fp["hq377"] as Vector2
-				_friendly_units[9]["pos"] = Vector3(p377.x, 0.0, p377.y)
-				_friendly_units[9]["active"] = true
-			if fp.has("hq378") and fp["hq378"] is Vector2:
-				var p378 := fp["hq378"] as Vector2
-				_friendly_units[10]["pos"] = Vector3(p378.x, 0.0, p378.y)
-				_friendly_units[10]["active"] = true
-			if fp.has("hq375") and fp["hq375"] is Vector2:
-				var p375 := fp["hq375"] as Vector2
-				_friendly_units[11]["pos"] = Vector3(p375.x, 0.0, p375.y)
-				_friendly_units[11]["active"] = true
+	# 8..11: HQ-571, Molniya 377/378/375 (zero-alloc direct getter!)
+	if _surface_fleet_ref != null and is_instance_valid(_surface_fleet_ref):
+		if _surface_fleet_ref.has_method("get_hq561_pos_xz"):
+			var p571 := _surface_fleet_ref.call("get_hq561_pos_xz") as Vector2
+			_friendly_units[8]["pos"] = Vector3(p571.x, 0.0, p571.y)
+			_friendly_units[8]["active"] = true
+			_friendly_units[9]["active"] = true
+			_friendly_units[10]["active"] = true
+			_friendly_units[11]["active"] = true
+		elif _surface_fleet_ref.has_method("get_fleet_world_positions"):
+			var fp_v: Variant = _surface_fleet_ref.call("get_fleet_world_positions")
+			if fp_v is Dictionary:
+				var fp := fp_v as Dictionary
+				if fp.has("hq561") and fp["hq561"] is Vector2:
+					var p571_fb := fp["hq561"] as Vector2
+					_friendly_units[8]["pos"] = Vector3(p571_fb.x, 0.0, p571_fb.y)
+					_friendly_units[8]["active"] = true
+				if fp.has("hq377") and fp["hq377"] is Vector2:
+					var p377 := fp["hq377"] as Vector2
+					_friendly_units[9]["pos"] = Vector3(p377.x, 0.0, p377.y)
+					_friendly_units[9]["active"] = true
+				if fp.has("hq378") and fp["hq378"] is Vector2:
+					var p378 := fp["hq378"] as Vector2
+					_friendly_units[10]["pos"] = Vector3(p378.x, 0.0, p378.y)
+					_friendly_units[10]["active"] = true
+				if fp.has("hq375") and fp["hq375"] is Vector2:
+					var p375 := fp["hq375"] as Vector2
+					_friendly_units[11]["pos"] = Vector3(p375.x, 0.0, p375.y)
+					_friendly_units[11]["active"] = true
 
 
 func _update_air_unit_from_node(unit_slot: Dictionary, node: Node, fallback_pos: Vector3) -> void:
@@ -1514,29 +1628,123 @@ func _update_air_unit_from_node(unit_slot: Dictionary, node: Node, fallback_pos:
 
 
 func _poll_defense_status_in_place() -> void:
-	_active_missiles_pos.clear()
 	if _missile_sim_ref != null and is_instance_valid(_missile_sim_ref):
-		_defense_status["elev_s400_nw"] = _missile_sim_ref.get_site_elevation_deg("s400_nw")
-		_defense_status["elev_s400_ne"] = _missile_sim_ref.get_site_elevation_deg("s400_ne")
-		_defense_status["elev_bastion"] = _missile_sim_ref.get_site_elevation_deg("bastion_se")
-		_defense_status["ammo_s400_nw"] = _missile_sim_ref.get_site_ammo("s400_nw")
-		_defense_status["ammo_s400_ne"] = _missile_sim_ref.get_site_ammo("s400_ne")
-		_defense_status["ammo_bastion"] = _missile_sim_ref.get_site_ammo("bastion_se")
-		var rsnap := _missile_sim_ref.get_radar_snapshot()
-		_defense_status["drone_active"] = bool(rsnap.get("drone_active", false))
-		_defense_status["barge_active"] = bool(rsnap.get("barge_active", false))
-		_defense_status["s400_locked"] = bool(rsnap.get("s400_locked", false))
-		_defense_status["bastion_locked"] = bool(rsnap.get("bastion_locked", false))
-		var ms_v: Variant = rsnap.get("active_missiles")
-		if ms_v is Array:
-			for mv: Variant in (ms_v as Array):
-				if mv is Dictionary and (mv as Dictionary).has("pos"):
-					_active_missiles_pos.append((mv as Dictionary)["pos"] as Vector3)
-		_defense_status["active_missile_count"] = _active_missiles_pos.size()
+		if _missile_sim_ref.has_method("fill_c4isr_defense_status"):
+			_missile_sim_ref.fill_c4isr_defense_status(_defense_status, _active_missiles_pos)
+		else:
+			_active_missiles_pos.clear()
+			_defense_status["elev_s400_nw"] = _missile_sim_ref.get_site_elevation_deg("s400_nw")
+			_defense_status["elev_s400_ne"] = _missile_sim_ref.get_site_elevation_deg("s400_ne")
+			_defense_status["elev_bastion"] = _missile_sim_ref.get_site_elevation_deg("bastion_se")
+			_defense_status["ammo_s400_nw"] = _missile_sim_ref.get_site_ammo("s400_nw")
+			_defense_status["ammo_s400_ne"] = _missile_sim_ref.get_site_ammo("s400_ne")
+			_defense_status["ammo_bastion"] = _missile_sim_ref.get_site_ammo("bastion_se")
+			_defense_status["active_missile_count"] = 0
 	else:
+		_active_missiles_pos.clear()
 		_defense_status["active_missile_count"] = 0
 	_defense_status["sam_handoff_count"] = _sam_handoff_count
 	_defense_status["last_sam_handoff_time"] = _last_sam_handoff_time
+
+
+func _refresh_csb8002_intercept_course(target_pos: Vector3, callsign: String) -> void:
+	if _csb8002_ref == null or not is_instance_valid(_csb8002_ref):
+		return
+	var dst_xz := Vector2(target_pos.x, target_pos.z)
+	if _ocean_phys != null and _ocean_phys.has_method("clamp_marine_destination"):
+		dst_xz = _ocean_phys.call("clamp_marine_destination", dst_xz, false) as Vector2
+	if _csb8002_ref.has_method("update_gps_intercept_target"):
+		var updated := bool(_csb8002_ref.call("update_gps_intercept_target", dst_xz, "Ngăn chặn " + callsign))
+		if updated and _game_state != null and bool(_game_state.get("gps_active")):
+			_game_state.set("gps_target", Vector3(dst_xz.x, 2.0, dst_xz.y))
+
+
+func _build_pooled_sea_bogey_visual() -> void:
+	# Lightweight 24m steel-hull offshore intruder silhouette (1 DC when active, 0 DC idle, 0 dynamic lights!)
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var c_hull := Color(0.24, 0.27, 0.30)
+	var c_rust := Color(0.42, 0.22, 0.16)
+	var c_deck := Color(0.32, 0.34, 0.36)
+	var c_bridge := Color(0.56, 0.58, 0.56)
+	var c_warn := Color(0.86, 0.22, 0.14)
+	_append_vc_box(st, Vector3(0.0, 0.9, 0.0), Vector3(6.4, 2.8, 22.0), c_hull)
+	_append_vc_box(st, Vector3(0.0, 2.35, 0.0), Vector3(6.6, 0.3, 22.4), c_deck)
+	_append_vc_box(st, Vector3(0.0, 0.25, 0.0), Vector3(6.5, 0.9, 22.2), c_rust)
+	_append_vc_box(st, Vector3(0.0, 2.6, -11.4), Vector3(4.2, 1.8, 3.2), c_hull)
+	_append_vc_box(st, Vector3(0.0, 4.1, 3.2), Vector3(5.0, 3.4, 6.8), c_bridge)
+	_append_vc_box(st, Vector3(0.0, 5.9, 3.6), Vector3(4.6, 0.4, 6.2), c_deck)
+	_append_vc_box(st, Vector3(0.0, 8.2, 2.4), Vector3(0.45, 4.4, 0.45), c_hull)
+	_append_vc_box(st, Vector3(0.0, 9.6, 2.4), Vector3(3.4, 0.3, 0.3), c_hull)
+	_append_vc_box(st, Vector3(0.0, 10.6, 2.4), Vector3(0.75, 0.75, 0.75), c_warn)
+	st.generate_normals()
+
+	_sea_bogey_mat = StandardMaterial3D.new()
+	_sea_bogey_mat.vertex_color_use_as_albedo = true
+	_sea_bogey_mat.roughness = 0.80
+	_sea_bogey_mat.metallic = 0.24
+	_sea_bogey_mat.metallic_specular = 0.20
+
+	var mesh := st.commit()
+	mesh.surface_set_material(0, _sea_bogey_mat)
+	_sea_bogey_mi = MeshInstance3D.new()
+	_sea_bogey_mi.name = "C4ISRSeaBogeyPooled"
+	_sea_bogey_mi.mesh = mesh
+	_sea_bogey_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_sea_bogey_mi.layers = 1
+	_sea_bogey_mi.visible = false
+	add_child(_sea_bogey_mi)
+
+
+func _update_pooled_sea_bogey_visual(active: bool, pos: Vector3, heading_deg: float) -> void:
+	if _sea_bogey_mi == null or not is_instance_valid(_sea_bogey_mi):
+		return
+	var hide_indoors := false
+	if _interior_mgr != null and bool(_interior_mgr.get("is_inside_interior")):
+		var bid := str(_interior_mgr.get("current_building_id"))
+		if bid != "uav_ops" and bid != "bastion_ops" and bid != "s400_ops_nw" and bid != "s400_ops_ne" and bid != "commander_home":
+			hide_indoors = true
+	if not active or hide_indoors:
+		if _sea_bogey_mi.visible:
+			_sea_bogey_mi.visible = false
+		return
+	var wy := 0.0
+	if _ocean_phys != null and _ocean_phys.has_method("sample_wave_height"):
+		wy = float(_ocean_phys.call("sample_wave_height", pos.x, pos.z))
+	_sea_bogey_mi.global_position = Vector3(pos.x, wy, pos.z)
+	_sea_bogey_mi.rotation = Vector3(0.0, -deg_to_rad(heading_deg), 0.0)
+	if not _sea_bogey_mi.visible:
+		_sea_bogey_mi.visible = true
+
+
+static func _append_vc_box(st: SurfaceTool, center: Vector3, sz: Vector3, col: Color) -> void:
+	var h := sz * 0.5
+	var corners: Array[Vector3] = [
+		center + Vector3(-h.x, -h.y, -h.z),
+		center + Vector3( h.x, -h.y, -h.z),
+		center + Vector3( h.x,  h.y, -h.z),
+		center + Vector3(-h.x,  h.y, -h.z),
+		center + Vector3(-h.x, -h.y,  h.z),
+		center + Vector3( h.x, -h.y,  h.z),
+		center + Vector3( h.x,  h.y,  h.z),
+		center + Vector3(-h.x,  h.y,  h.z),
+	]
+	var faces: Array[Array] = [
+		[0, 1, 2, 3], [5, 4, 7, 6], [4, 0, 3, 7],
+		[1, 5, 6, 2], [3, 2, 6, 7], [4, 5, 1, 0],
+	]
+	st.set_color(col)
+	for f: Array in faces:
+		var a: Vector3 = corners[int(f[0])]
+		var b: Vector3 = corners[int(f[1])]
+		var c: Vector3 = corners[int(f[2])]
+		var d: Vector3 = corners[int(f[3])]
+		st.add_vertex(a)
+		st.add_vertex(b)
+		st.add_vertex(c)
+		st.add_vertex(a)
+		st.add_vertex(c)
+		st.add_vertex(d)
 
 
 func _resolve_missing_world_refs() -> void:
@@ -1596,8 +1804,16 @@ func _get_csb8002_xz() -> Vector2:
 
 
 func _get_clock_str() -> String:
-	if _game_state != null and _game_state.has_method("get_time_string"):
-		return str(_game_state.call("get_time_string"))
+	if _game_state != null:
+		var tod: float = float(_game_state.get("time_of_day"))
+		var total_m: int = int(floor(fposmod(tod, 24.0) * 60.0))
+		if total_m != _cached_clock_min:
+			_cached_clock_min = total_m
+			if _game_state.has_method("get_time_string"):
+				_cached_clock_str = str(_game_state.call("get_time_string"))
+			else:
+				_cached_clock_str = "%02d:%02d" % [int(total_m / 60) % 24, total_m % 60]
+		return _cached_clock_str
 	return "06:45"
 
 

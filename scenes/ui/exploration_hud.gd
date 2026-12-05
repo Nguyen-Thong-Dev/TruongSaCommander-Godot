@@ -1880,7 +1880,8 @@ func open_modal(modal_id: String, context: Dictionary = {}) -> void:
 				var net := _get_c4isr_network()
 				if net != null:
 					var res := net.verify_civil_track_atc("")
-					show_toast(str(res.get("toast", "")), 5.2, "check" if bool(res.get("ok", false)) else "radar")
+					if not bool(res.get("ok", false)):
+						show_toast(str(res.get("toast", "")), 4.6, "radar")
 					_refresh_atc_modal()
 			)
 			_modal_body_vbox.add_child(_atc_btn_verify_civil)
@@ -1930,8 +1931,7 @@ func open_modal(modal_id: String, context: Dictionary = {}) -> void:
 				var net := _get_c4isr_network()
 				if net != null:
 					var tid := str(net.get_latest_hq_packet().get("track_id", ""))
-					var res := net.approve_hq_response(tid, "handoff_s400")
-					show_toast(str(res.get("toast", "")), 5.6, "missile")
+					net.approve_hq_response(tid, "handoff_s400")
 					_refresh_hq_c4isr_modal()
 			)
 			_modal_body_vbox.add_child(btn_s400)
@@ -1943,8 +1943,7 @@ func open_modal(modal_id: String, context: Dictionary = {}) -> void:
 				var net := _get_c4isr_network()
 				if net != null:
 					var tid := str(net.get_latest_hq_packet().get("track_id", ""))
-					var res := net.approve_hq_response(tid, "handoff_bastion")
-					show_toast(str(res.get("toast", "")), 5.6, "missile")
+					net.approve_hq_response(tid, "handoff_bastion")
 					_refresh_hq_c4isr_modal()
 			)
 			_modal_body_vbox.add_child(btn_bast)
@@ -1956,8 +1955,7 @@ func open_modal(modal_id: String, context: Dictionary = {}) -> void:
 				var net := _get_c4isr_network()
 				if net != null:
 					var tid := str(net.get_latest_hq_packet().get("track_id", ""))
-					var res := net.approve_hq_response(tid, "intercept_csb8002")
-					show_toast(str(res.get("toast", "")), 5.6, "csb")
+					net.approve_hq_response(tid, "intercept_csb8002")
 					_refresh_hq_c4isr_modal()
 			)
 			_modal_body_vbox.add_child(btn_csb)
@@ -1971,8 +1969,7 @@ func open_modal(modal_id: String, context: Dictionary = {}) -> void:
 					var snap_c4 := net.get_c4isr_snapshot()
 					var cur_m := str(snap_c4.get("atc_mode", AirfieldATCController.MODE_CIVIL_MILITARY))
 					var cmd := "unlock_atc" if cur_m == AirfieldATCController.MODE_MILITARY_LOCKDOWN else "lockdown_atc"
-					var res := net.approve_hq_response("", cmd)
-					show_toast(str(res.get("toast", "")), 5.4, "shield")
+					net.approve_hq_response("", cmd)
 					_refresh_hq_c4isr_modal()
 			)
 			_modal_body_vbox.add_child(_hq_c4_btn_atc)
@@ -1984,7 +1981,8 @@ func open_modal(modal_id: String, context: Dictionary = {}) -> void:
 				var net := _get_c4isr_network()
 				if net != null:
 					var res := net.verify_civil_track_atc("")
-					show_toast(str(res.get("toast", "")), 5.4, "check")
+					if not bool(res.get("ok", false)):
+						show_toast(str(res.get("toast", "")), 4.6, "radar")
 					_refresh_hq_c4isr_modal()
 			)
 			_modal_body_vbox.add_child(_hq_c4_btn_civil)
@@ -1995,8 +1993,7 @@ func open_modal(modal_id: String, context: Dictionary = {}) -> void:
 			btn_aewc.pressed.connect(func() -> void:
 				var net := _get_c4isr_network()
 				if net != null:
-					var res := net.approve_hq_response("", "scramble_aewc")
-					show_toast(str(res.get("toast", "")), 5.4, "plane")
+					net.approve_hq_response("", "scramble_aewc")
 					_refresh_hq_c4isr_modal()
 			)
 			_modal_body_vbox.add_child(btn_aewc)
@@ -2010,8 +2007,7 @@ func open_modal(modal_id: String, context: Dictionary = {}) -> void:
 					var dr := net.trigger_adiz_drill("")
 					if bool(dr.get("ok", false)):
 						var new_tid := str(dr.get("track_id", ""))
-						var pr := net.push_intel_packet_to_hq(new_tid)
-						show_toast(str(pr.get("toast", dr.get("toast", ""))), 5.8, "radar")
+						net.push_intel_packet_to_hq(new_tid)
 					else:
 						show_toast(str(dr.get("toast", "")), 4.8, "warning")
 					_refresh_hq_c4isr_modal()
@@ -2219,7 +2215,8 @@ func _refresh_hq_c4isr_modal() -> void:
 				stg_vi,
 			]
 			var iff_s := str(pkt.get("iff", "UNKNOWN"))
-			var pcol := Color(1.0, 0.44, 0.36) if iff_s == AirspaceC4ISRNetwork.IFF_HOSTILE else (Color(0.46, 1.0, 0.68) if iff_s == AirspaceC4ISRNetwork.IFF_CIVIL_SAFE else Color(1.0, 0.86, 0.36))
+			var is_resolved := bool(pkt.get("resolved", false))
+			var pcol := Color(0.46, 1.0, 0.68) if (is_resolved or iff_s == AirspaceC4ISRNetwork.IFF_CIVIL_SAFE or iff_s == AirspaceC4ISRNetwork.IFF_FRIENDLY) else (Color(1.0, 0.44, 0.36) if iff_s == AirspaceC4ISRNetwork.IFF_HOSTILE else Color(1.0, 0.86, 0.36))
 			_hq_c4_lbl_packet.add_theme_color_override("font_color", pcol)
 		else:
 			_hq_c4_lbl_packet.text = "Chưa nhận gói tin cảnh báo mới từ Hầm P5 (tự động chuyển tiếp sau 10s khi có mục tiêu, hoặc bấm Kích Hoạt Diễn Tập ADIZ)."
