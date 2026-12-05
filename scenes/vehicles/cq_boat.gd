@@ -1492,3 +1492,77 @@ func _apply_active_camera() -> void:
 		_chase_cam.current = (_camera_mode == 0)
 	if _cabin_cam != null:
 		_cabin_cam.current = (_camera_mode == 1)
+
+
+func restore_save_state(data: Dictionary = {}) -> void:
+	var target_pos := BERTH_POS
+	var target_yaw := BERTH_YAW
+	if not data.is_empty():
+		var pv: Variant = data.get("pos")
+		if pv is Array and (pv as Array).size() == 3:
+			target_pos = Vector3(float(pv[0]), float(pv[1]), float(pv[2]))
+		elif pv is Vector3:
+			target_pos = pv as Vector3
+		target_yaw = float(data.get("yaw", BERTH_YAW))
+
+	global_position = target_pos
+	_prev_pos_xz = Vector2(target_pos.x, target_pos.z)
+	_yaw = target_yaw
+	_cam_follow_yaw = target_yaw
+	rotation = Vector3(0.0, _yaw, 0.0)
+
+	_auto_docking = false
+	_gps_autopilot = false
+	_gps_route.clear()
+	_gps_wp_idx = 0
+	_gps_target_label = ""
+	_dock_route.clear()
+	_dock_wp_idx = 0
+
+	_touch_move = Vector2.ZERO
+	_touch_steer = 0.0
+	_touch_gas_pedal = 0.0
+	_touch_brake_pedal = 0.0
+	_speed_mps = 0.0
+	_steer_angle = 0.0
+	_active_throttle = 0.0
+	_pitch_rad = 0.0
+	_roll_rad = 0.0
+	_heave_vel = 0.0
+	_pitch_vel = 0.0
+	_roll_vel = 0.0
+	_head_sea_chop = 0.0
+	_bow_spray_vis_timer = 0.0
+	_roostertail_intensity = 0.0
+	_roostertail_scroll = 0.0
+
+	if _hull_root != null and is_instance_valid(_hull_root):
+		_hull_root.rotation = Vector3.ZERO
+	if _hydro != null:
+		_hydro.reset_motion(false)
+	if _curved_wake != null and is_instance_valid(_curved_wake):
+		_curved_wake.clear_trail()
+	if _roostertail_mi != null and is_instance_valid(_roostertail_mi):
+		_roostertail_mi.visible = false
+	if _roostertail_mat != null:
+		_roostertail_mat.set_shader_parameter(PARAM_RT_INTENSITY, 0.0)
+	if _bow_spray_l != null and is_instance_valid(_bow_spray_l):
+		_bow_spray_l.visible = false
+	if _bow_spray_r != null and is_instance_valid(_bow_spray_r):
+		_bow_spray_r.visible = false
+	if _bow_spray_particles_l != null and is_instance_valid(_bow_spray_particles_l):
+		_bow_spray_particles_l.emitting = false
+		_bow_spray_particles_l.visible = false
+	if _bow_spray_particles_r != null and is_instance_valid(_bow_spray_particles_r):
+		_bow_spray_particles_r.emitting = false
+		_bow_spray_particles_r.visible = false
+
+	var dist_berth := Vector2(global_position.x - BERTH_POS.x, global_position.z - BERTH_POS.z).length()
+	_moored_idle = (not _is_controlling) and dist_berth < 12.0
+
+	if _game_state == null:
+		_game_state = get_node_or_null("/root/GameState")
+	if _game_state != null:
+		_game_state.aux_pos = Vector2(global_position.x, global_position.z)
+		_game_state.aux_dir = Vector2(-sin(_yaw), -cos(_yaw)).normalized()
+		_game_state.aux_speed = 0.0

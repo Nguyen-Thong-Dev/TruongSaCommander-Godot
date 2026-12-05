@@ -186,6 +186,47 @@ func get_brain_director() -> NPCBrainDirector:
 	return _brain_director
 
 
+func reset_for_session() -> void:
+	_combat_alert_active = false
+	_garrison_order = ""
+	_garrison_order_timer = 0.0
+	_last_phase_key = ""
+	_schedule_check_accum = 0.0
+	_pair_chat_timer = 4.0
+	_gate_guard_scan_accum = 0.0
+	for i in range(_gate_guard_cd.size()):
+		_gate_guard_cd[i] = 0.0
+	_vball_t = 0.0
+	_vball_jump_triggered = false
+	_vball_shout_cd = 5.0
+
+	var hr := GameState.time_of_day if GameState != null else 6.75
+	_last_time_hours = hr
+	if not npcs.is_empty():
+		apply_schedule_for_hour(hr, true)
+		var cur_w := GameState.weather if GameState != null else "calm"
+		for i in range(npcs.size()):
+			var npc := npcs[i]
+			if npc != null and is_instance_valid(npc):
+				npc.on_weather_changed(cur_w, true)
+
+	if _brain_director != null and is_instance_valid(_brain_director):
+		_brain_director.reset_for_session()
+	else:
+		for i in range(npcs.size()):
+			var npc := npcs[i]
+			if npc != null and is_instance_valid(npc):
+				npc.clear_brain_reflex()
+				npc.clear_speech_bubble()
+				npc.clear_episodic_memory()
+				npc._gaze_override_timer = 0.0
+				npc._gaze_override_priority = 0
+				npc._reaction_timer = 0.0
+				npc._reaction_anim = ""
+				npc._pair_timer = 0.0
+				npc._encouraged_day = -1
+
+
 func _refresh_all_npc_context_visibility() -> void:
 	for i in range(npcs.size()):
 		var npc := npcs[i]
@@ -334,6 +375,8 @@ func _update_airfield_gate_guards(delta: float) -> void:
 		if _gate_guard_cd[i] > 0.0:
 			_gate_guard_cd[i] = maxf(0.0, _gate_guard_cd[i] - delta)
 	if InteriorManager.is_inside_interior:
+		return
+	if GameState != null and (GameState.cinematic_playing or GameState.title_screen_open):
 		return
 	_gate_guard_scan_accum += delta
 	if _gate_guard_scan_accum < 0.25:
@@ -669,15 +712,18 @@ func _update_volleyball(delta: float) -> void:
 	_vball_mesh.rotate_x(delta * 5.2)
 	_vball_mesh.rotate_z(delta * 3.4)
 
-	_vball_shout_cd -= delta
-	if _vball_shout_cd <= 0.0:
-		_vball_shout_cd = 8.5
-		var speaker := _vball_players[int(Time.get_ticks_msec() / 1000) % _vball_players.size()]
-		var shout := VBALL_SHOUTS[int(Time.get_ticks_msec() / 733) % VBALL_SHOUTS.size()]
-		speaker.show_speech_bubble(shout, 3.8)
+	if GameState == null or (not GameState.cinematic_playing and not GameState.title_screen_open):
+		_vball_shout_cd -= delta
+		if _vball_shout_cd <= 0.0:
+			_vball_shout_cd = 8.5
+			var speaker := _vball_players[int(Time.get_ticks_msec() / 1000) % _vball_players.size()]
+			var shout := VBALL_SHOUTS[int(Time.get_ticks_msec() / 733) % VBALL_SHOUTS.size()]
+			speaker.show_speech_bubble(shout, 3.8)
 
 
 func _trigger_random_paired_conversation() -> void:
+	if GameState != null and (GameState.cinematic_playing or GameState.title_screen_open):
+		return
 	if npcs.size() < 2 or _player_ref == null or not is_instance_valid(_player_ref):
 		return
 	var ppos := _player_ref.global_position

@@ -542,6 +542,20 @@ class DK1LivingSoldier extends Node3D:
 			0.0,
 			_seat_height
 		)
+		if _base_prop != "rifle":
+			var prop_h := _rig.get("prop_holder") as Node3D
+			if prop_h != null:
+				var hide_prop := (
+					target_anim == "salute"
+					or target_anim == "photo_pose"
+					or target_anim == "watch_sky"
+					or target_anim == "wave"
+					or target_anim == "shelter_huddle"
+					or target_anim == "stretch_relax"
+				)
+				var want_vis := not hide_prop
+				if prop_h.visible != want_vis:
+					prop_h.visible = want_vis
 
 	func get_interact_world_pos() -> Vector3:
 		return global_position + Vector3(0.0, 1.0, 0.0)

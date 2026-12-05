@@ -41,6 +41,7 @@ const OFFSHORE_PATROL_RZ: float = 130.0      # Spans z in [420.0 .. 680.0]
 
 const LUT_SAMPLES: int = 32
 const HQ561_STERN_WAKE_Z: float = 33.2        # 68.0m hull (bow -34.0, stern +34.0) -> transom wake anchor
+const HQ561_WAKE_MAX_DIST_SQ: float = 540.0 * 540.0
 const HQ561_TURN_HEEL_GAIN: float = 0.135     # Displacement-hull outward centripetal heel gain
 const HQ561_MAX_TURN_HEEL_RAD: float = 0.14   # Safe outward heel clamp (+-8.0 deg)
 
@@ -209,6 +210,22 @@ func restore_fleet_save_state(st: Dictionary) -> void:
 		_begin_channel_approach_from_live(false)
 
 
+func reset_for_session_sync() -> void:
+	_hq561_urgent_timer = 0.0
+	_urgent_announced_approach = false
+	_arrival_horn_played = false
+	_depart_stage = 0
+	_depart_stow_timer = 0.0
+	_depart_dist = 0.0
+	_approach_has_leg0 = false
+	_approach_on_leg1 = false
+	_approach_dist = 0.0
+	_last_clock_h = -1.0
+	if _game_state == null:
+		_game_state = get_node_or_null("/root/GameState")
+	_update_hq561(0.016, true)
+
+
 func get_hq561_status() -> String:
 	match _hq561_phase:
 		"channel_approach":
@@ -342,11 +359,12 @@ func _build_hq561_supply_ship() -> void:
 		_hq561_thruster_stbd = foam.get("stbd_mesh", null) as MeshInstance3D
 		_hq561_thruster_stbd_mat = foam.get("stbd_mat", null) as StandardMaterial3D
 
-	# Persistent World-Space Curved Wake Trail (1 DC active underway, 0 DC moored/culled, cast_shadow OFF)
+	# Persistent World-Space Curved Wake Trail (1 DC active underway < 540m, 0 DC moored/far, cast_shadow OFF)
 	_hq561_wake = CurvedWakeTrail.new()
 	_hq561_wake.name = "HQ571CurvedWake"
 	_hq561_wake.set_meta("no_batch", true)
 	_hq561_wake.configure(5.4, 14.0, 2.8, 14.0)
+	_hq561_wake.visibility_range_end = 540.0
 	_hq561_root.add_child(_hq561_wake)
 
 
@@ -838,9 +856,17 @@ func _update_hq561(delta: float, immediate: bool) -> void:
 			snap_reset
 		)
 
-	# Persistent World-Space Curved Wake Trail (1 DC underway, 0 DC moored/idle/teleported)
+	# Persistent World-Space Curved Wake Trail (1 DC underway & camera < 540m, 0 DC moored/far/teleported)
 	if _hq561_wake != null and is_instance_valid(_hq561_wake):
-		if snap_reset or is_moored_locked:
+		var in_wake_range := false
+		if not snap_reset and not is_moored_locked:
+			var vp := get_viewport()
+			if vp != null:
+				var cam := vp.get_camera_3d()
+				if cam != null:
+					var ship_wp := _hq561_root.global_position if (_hq561_root != null and _hq561_root.is_inside_tree()) else Vector3(_hq561_pos.x, 0.0, _hq561_pos.y)
+					in_wake_range = cam.global_position.distance_squared_to(ship_wp) < HQ561_WAKE_MAX_DIST_SQ
+		if snap_reset or is_moored_locked or not in_wake_range:
 			if _hq561_wake.visible:
 				_hq561_wake.clear_trail()
 		else:
@@ -941,31 +967,6 @@ func _apply_hq561_buoyancy_damped(
 
 	_hq561_root.rotation = Vector3(0.0, _hq561_yaw, 0.0)
 	_hq561_hull.rotation = Vector3(_hq561_pitch_rad, 0.0, _hq561_roll_rad)
-
-
-func _apply_ship_buoyancy(
-	root_node: Node3D,
-	hull_node: Node3D,
-	pos2: Vector2,
-	yaw: float,
-	wave_tilt_gain: float,
-	max_tilt: float,
-	blend: float
-) -> void:
-	if root_node == null or hull_node == null:
-		return
-	var wy: float = float(_ocean_physics.sample_wave_height(pos2.x, pos2.y)) if _ocean_physics != null else 0.0
-	var wn: Vector3 = _ocean_physics.sample_wave_normal(pos2.x, pos2.y) if _ocean_physics != null else Vector3.UP
-
-	root_node.position = Vector3(pos2.x, wy, pos2.y)
-	root_node.rotation.y = yaw
-
-	var fwd := Vector3(-sin(yaw), 0.0, -cos(yaw))
-	var right := Vector3(cos(yaw), 0.0, -sin(yaw))
-	var target_pitch := clampf(-wn.dot(fwd) * wave_tilt_gain, -max_tilt, max_tilt)
-	var target_roll := clampf(wn.dot(right) * wave_tilt_gain * 1.35, -max_tilt * 1.35, max_tilt * 1.35)
-	hull_node.rotation.x = lerpf(hull_node.rotation.x, target_pitch, blend)
-	hull_node.rotation.z = lerpf(hull_node.rotation.z, target_roll, blend)
 
 
 func _configure_metal_meshes(root: Node, vis_end: float) -> void:

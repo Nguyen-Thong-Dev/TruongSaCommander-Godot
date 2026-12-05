@@ -445,7 +445,7 @@ func _on_weather_changed(weather_name: String) -> void:
 func is_physically_outdoors() -> bool:
 	if _staged_indoors or _indoor_state == 2 or goal_mode == "offshore":
 		return false
-	return _visual_root != null and _visual_root.visible
+	return _is_visible_context
 
 
 func is_fixed_guard_post() -> bool:
@@ -649,7 +649,7 @@ func compute_duty_lock() -> float:
 	):
 		duty_lock = 1.0
 		return 1.0
-	if goal_prop == "rifle" or goal_activity == "salute" or goal_activity == "climb_obstacle":
+	if goal_prop == "rifle" or goal_activity == "salute" or goal_activity == "climb_obstacle" or goal_activity == "repair_weld":
 		duty_lock = 1.0
 		return 1.0
 	if goal_activity == "meditate_pray" and goal_patrol_radius <= 0.15:
@@ -819,6 +819,9 @@ func apply_brain_reflex(
 				if (not _reflex_has_target) or _reflex_target_pos.distance_squared_to(snapped_t) > 1.44 or _reflex_move_elapsed < 0.15:
 					_reflex_has_target = true
 					_reflex_target_pos = snapped_t
+					if mode == "vehicle_evade":
+						_reflex_move_elapsed = 0.0
+						_wall_stuck_timer = 0.0
 					var dx_c := snapped_t.x - global_position.x
 					var dz_c := snapped_t.z - global_position.z
 					var arr_c := 0.24 if mode == "utility_social" else 0.75
@@ -1550,7 +1553,8 @@ func _physics_process(delta: float) -> void:
 		return
 
 	if _bubble_label != null and _bubble_timer > 0.0:
-		_bubble_label.visible = (player_dist_sq <= BUBBLE_DIST_SQ)
+		var suppress_bubble := GameState != null and (GameState.cinematic_playing or GameState.title_screen_open)
+		_bubble_label.visible = (not suppress_bubble) and (player_dist_sq <= BUBBLE_DIST_SQ)
 
 	# Decoupled 60 Hz move_and_slide() for moving NPCs + 30 Hz (LOD0) / 12 Hz (LOD1) NavMesh/RVO/Separation/Pose!
 	# Stationary NPCs skip move_and_slide() completely for zero Jolt overhead while moving NPCs achieve exact 100% speed & 0 foot sliding!
@@ -1597,6 +1601,8 @@ func _update_staged_indoor(delta: float) -> void:
 	if _player_ref != null and is_instance_valid(_player_ref):
 		dist_sq = global_position.distance_squared_to(_player_ref.global_position)
 
+	var suppress_in_bubble := GameState != null and (GameState.cinematic_playing or GameState.title_screen_open)
+
 	# State 1: Smoothly stand up from chair BEFORE walking away!
 	if _indoor_move_state == 1:
 		_moving_speed = 0.0
@@ -1605,7 +1611,7 @@ func _update_staged_indoor(delta: float) -> void:
 			_indoor_walk_elapsed = 0.0
 			_indoor_move_state = 2 if _indoor_use_center_wp else 3
 		if _bubble_label != null:
-			_bubble_label.visible = (_bubble_timer > 0.0)
+			_bubble_label.visible = (_bubble_timer > 0.0) and not suppress_in_bubble
 		_advance_and_apply_pose(delta, dist_sq)
 		_sync_collider_enabled()
 		return
@@ -1646,7 +1652,7 @@ func _update_staged_indoor(delta: float) -> void:
 					_indoor_cycle_count += 1
 					_indoor_dwell_timer = 18.0 + float((_rng_seed * 13 + _indoor_cycle_count * 7) % 15)
 		if _bubble_label != null:
-			_bubble_label.visible = (_bubble_timer > 0.0)
+			_bubble_label.visible = (_bubble_timer > 0.0) and not suppress_in_bubble
 		_advance_and_apply_pose(delta, dist_sq)
 		_sync_collider_enabled()
 		return
@@ -1691,7 +1697,7 @@ func _update_staged_indoor(delta: float) -> void:
 					_indoor_dwell_timer = 8.0 + float((_rng_seed + _indoor_cycle_count) % 6)
 
 	if _bubble_label != null:
-		_bubble_label.visible = (_bubble_timer > 0.0)
+		_bubble_label.visible = (_bubble_timer > 0.0) and not suppress_in_bubble
 	_advance_and_apply_pose(delta, dist_sq)
 	_sync_collider_enabled()
 
@@ -2880,8 +2886,28 @@ func _set_prop_safe(prop_id: String) -> void:
 		_apply_npc_visibility_range(_rig.get("rifle_sling_holder") as Node, NPC_VISIBILITY_RANGE_END)
 
 
+func clear_speech_bubble() -> void:
+	_bubble_timer = 0.0
+	if _bubble_label != null and is_instance_valid(_bubble_label):
+		_bubble_label.visible = false
+
+
+func clear_episodic_memory() -> void:
+	last_event_tag = ""
+	last_event_t = -999.0
+	last_player_greet_t = -999.0
+	_last_event_spoken_t = -999.0
+	mood_energy = 0.75
+	need_rest = 0.30
+	need_social = 0.35
+	need_refreshment = 0.30
+	need_curiosity = 0.30
+
+
 func show_speech_bubble(text: String, duration: float = 4.8) -> void:
 	if _bubble_label == null or text.is_empty():
+		return
+	if GameState != null and (GameState.cinematic_playing or GameState.title_screen_open):
 		return
 	_bubble_label.text = "%s:\n\"%s\"" % [display_name, text]
 	_bubble_timer = duration
@@ -2928,7 +2954,7 @@ func on_commander_horn(world_pos: Vector3, radius: float) -> void:
 				show_speech_bubble("Chào anh Thủ Trưởng! Đường đảo nay sạch đẹp quá!", 3.6)
 		return
 	# Preserve exact perpendicular curb target if NPCBrainDirector already initiated vehicle_evade on this horn!
-	if _reflex_mode == "vehicle_evade" and (_reflex_delay > 0.0 or _reflex_move_elapsed < 0.25):
+	if _reflex_mode == "vehicle_evade" and (_brain_director != null or _reflex_delay > 0.0 or _reflex_move_elapsed < 0.25):
 		return
 	var away_x := global_position.x - world_pos.x
 	var away_z := global_position.z - world_pos.z

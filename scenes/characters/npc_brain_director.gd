@@ -415,6 +415,9 @@ var _storm_stage: int = 0
 var _storm_memory_recorded: bool = false
 var _rainbow_active: bool = false
 var _was_photo_mode_open: bool = false
+var _was_cinematic_playing: bool = false
+var _weather_is_wet: bool = false
+var _weather_sync_accum: float = 0.0
 var _utility_cursor: int = 0
 var _prev_c295_phase: int = -1
 var _last_c295_arrival_mem_t: float = -999.0
@@ -637,9 +640,106 @@ func bind_world_refs(ctx: Dictionary) -> void:
 		_living_ai = ctx.get("living_ai") as Node
 	if ctx.has("rainbow_mesh"):
 		_rainbow_mesh = ctx.get("rainbow_mesh") as Node3D
+	if ctx.has("surface_fleet"):
+		_surface_fleet = ctx.get("surface_fleet") as Node3D
 
 	if is_inside_tree():
 		_ensure_autoloads_connected()
+
+
+func reset_for_session() -> void:
+	_npc_count = _npcs.size()
+	if _npc_count > _slot_cap:
+		_ensure_buffers_allocated(_npc_count)
+	for cid in range(MAX_CLUSTERS):
+		if _cl_active[cid] != 0:
+			_dissolve_cluster(cid, false)
+		_cl_active[cid] = 0
+		_cl_member_cnt[cid] = 0
+		_cl_timer[cid] = 0.0
+		_cl_turn1_spoken[cid] = 0
+		_cl_turn2_spoken[cid] = 0
+	_cl_members.fill(-1)
+
+	for s in range(_seat_count):
+		var occ := _seat_occupants[s]
+		_release_seat_slot(s)
+		if occ != null and is_instance_valid(occ):
+			occ.clear_brain_reflex("utility_seat")
+
+	for i in range(_npc_count):
+		var npc := _npcs[i]
+		if npc != null and is_instance_valid(npc):
+			npc.clear_brain_reflex()
+			npc.clear_speech_bubble()
+			npc.clear_episodic_memory()
+			npc._gaze_override_timer = 0.0
+			npc._gaze_override_priority = 0
+			npc._reaction_timer = 0.0
+			npc._reaction_anim = ""
+			npc._pair_timer = 0.0
+			npc._encouraged_day = -1
+
+	for i in range(_slot_cap):
+		_npc_greet_cd[i] = 2.0 + float((i * 7) % 6)
+		_npc_spectacle_cd[i] = 0.0
+		_npc_evade_cd[i] = 0.0
+		_npc_photo_active[i] = 0
+		_npc_photo_seen[i] = 0
+		_npc_seat_idx[i] = -1
+		_npc_cluster_id[i] = -1
+		_npc_utility_cd[i] = 1.5 + float((i * 11) % 7)
+		_npc_last_util_t[i] = _elapsed_t
+
+	_tick_accum = 0.0
+	_shelter_refresh_accum = 0.0
+	_weather_sync_accum = 0.0
+	_combat_alert_active = false
+	_garrison_order = ""
+	_storm_stage = 0
+	_storm_memory_recorded = false
+	_rainbow_active = false
+	_was_photo_mode_open = false
+	_was_cinematic_playing = _is_cinematic_playing()
+	_utility_cursor = 0
+	_prev_c295_phase = -1
+	_last_c295_arrival_mem_t = -999.0
+	_prev_vball_active = false
+	_last_vball_mem_t = -999.0
+	_active_missile_watch_timer = 0.0
+	_active_missile_idx = -1
+	_has_last_missile_site = false
+	_global_greet_cd = 3.0
+	_global_evade_bark_cd = 0.0
+	_global_aircraft_bark_cd = 0.0
+	_last_rainbow_trigger_t = -10.0
+
+	_refresh_weather_wet_cache()
+	_rebuild_spatial_grid()
+
+
+func on_cinematic_started() -> void:
+	_was_cinematic_playing = true
+	_npc_count = _npcs.size()
+	clear_all_utility_behaviors()
+	for i in range(_npc_count):
+		if i < _slot_cap:
+			_npc_photo_active[i] = 0
+			_npc_photo_seen[i] = 0
+			_npc_seat_idx[i] = -1
+			_npc_cluster_id[i] = -1
+		var npc := _npcs[i]
+		if npc != null and is_instance_valid(npc):
+			npc.clear_brain_reflex()
+			npc.clear_speech_bubble()
+			npc._gaze_override_timer = 0.0
+			npc._gaze_override_priority = 0
+			npc._reaction_timer = 0.0
+			npc._reaction_anim = ""
+			npc._pair_timer = 0.0
+	_was_photo_mode_open = false
+	_active_missile_watch_timer = 0.0
+	_active_missile_idx = -1
 
 
 func _ensure_autoloads_connected() -> void:
@@ -655,6 +755,9 @@ func _ensure_autoloads_connected() -> void:
 	if _game_state != null and is_instance_valid(_game_state):
 		if _game_state.has_signal("photo_saved") and not _game_state.is_connected("photo_saved", _on_photo_saved):
 			_game_state.connect("photo_saved", _on_photo_saved)
+		if _game_state.has_signal("weather_changed") and not _game_state.is_connected("weather_changed", _on_weather_changed):
+			_game_state.connect("weather_changed", _on_weather_changed)
+		_refresh_weather_wet_cache()
 	if _life_events != null and is_instance_valid(_life_events):
 		if _life_events.has_signal("storm_stage_changed") and not _life_events.is_connected("storm_stage_changed", on_storm_stage_changed):
 			_life_events.connect("storm_stage_changed", on_storm_stage_changed)
@@ -730,6 +833,8 @@ func _disconnect_all_signals() -> void:
 	if _game_state != null and is_instance_valid(_game_state):
 		if _game_state.has_signal("photo_saved") and _game_state.is_connected("photo_saved", _on_photo_saved):
 			_game_state.disconnect("photo_saved", _on_photo_saved)
+		if _game_state.has_signal("weather_changed") and _game_state.is_connected("weather_changed", _on_weather_changed):
+			_game_state.disconnect("weather_changed", _on_weather_changed)
 	if _life_events != null and is_instance_valid(_life_events):
 		if _life_events.has_signal("storm_stage_changed") and _life_events.is_connected("storm_stage_changed", on_storm_stage_changed):
 			_life_events.disconnect("storm_stage_changed", on_storm_stage_changed)
@@ -898,6 +1003,28 @@ func compute_grid_separation(npc: IslandNPC) -> Vector2:
 	return sep
 
 
+func _on_weather_changed(weather_name: String) -> void:
+	_weather_is_wet = (weather_name == "rain" or weather_name == "storm")
+	if _weather_is_wet:
+		clear_all_utility_behaviors()
+
+
+func _refresh_weather_wet_cache() -> void:
+	if _game_state != null and is_instance_valid(_game_state):
+		var w_v: Variant = _game_state.get("weather")
+		_weather_is_wet = (w_v == "rain" or w_v == "storm")
+	else:
+		_weather_is_wet = false
+
+
+func _is_cinematic_playing() -> bool:
+	return _game_state != null and bool(_game_state.get("cinematic_playing"))
+
+
+func _is_title_screen_open() -> bool:
+	return _game_state != null and bool(_game_state.get("title_screen_open"))
+
+
 # ==============================================================================
 # MAIN TICK: TIME-SLICED UTILITY AI (EVERY FRAME, 10 NPCS/SLICE) + 10 Hz BRAIN
 # ==============================================================================
@@ -907,8 +1034,14 @@ func _process(delta: float) -> void:
 	var dt := minf(delta, 0.10)
 	_elapsed_t += dt
 
-	# Time-sliced Utility AI runs 10 NPCs per frame (~7.1 Hz/NPC at 60 FPS, 0 heap allocs!)
-	_tick_utility_slice()
+	var is_cin := _is_cinematic_playing()
+	if is_cin:
+		if not _was_cinematic_playing:
+			on_cinematic_started()
+	else:
+		_was_cinematic_playing = false
+		# Time-sliced Utility AI runs 10 NPCs per frame (~7.1 Hz/NPC at 60 FPS, 0 heap allocs!)
+		_tick_utility_slice()
 
 	_tick_accum += dt
 	if _tick_accum < BRAIN_TICK_INTERVAL:
@@ -942,11 +1075,23 @@ func _tick_brain(step_dt: float) -> void:
 		if _npc_evade_cd[i] > 0.0:
 			_npc_evade_cd[i] = maxf(0.0, _npc_evade_cd[i] - step_dt)
 
+	# Low-rate weather wet-state fallback sync (0.5 Hz, 0 allocations) in addition to weather_changed signal
+	_weather_sync_accum += step_dt
+	if _weather_sync_accum >= 2.0:
+		_weather_sync_accum = 0.0
+		_refresh_weather_wet_cache()
+
 	# 1. Rebuild 16m x 16m spatial grid for all physically outdoor NPCs
 	_rebuild_spatial_grid()
 
 	# 2. P100: Moving vehicles corridor evasion (CommanderJeep +Z & IslandTraffic -Z)
 	_tick_vehicle_evasion()
+
+	var is_cinematic := _is_cinematic_playing()
+	if is_cinematic:
+		if not _was_cinematic_playing:
+			on_cinematic_started()
+		return
 
 	# 3. P90: Keep active combat/storm shelters maintained while alerts persist
 	if _combat_alert_active or _storm_stage == 1 or _storm_stage == 2 or _storm_stage == 3:
@@ -964,10 +1109,9 @@ func _tick_brain(step_dt: float) -> void:
 	_tick_low_flying_aircraft()
 	_tick_world_episodic_detectors()
 
-	# 5. P70: Photo Mode posing & Natural Commander Greeting
-	var is_cinematic := (_game_state != null and bool(_game_state.get("cinematic_playing")))
-	if not is_cinematic:
-		_tick_photo_mode()
+	# 5. P70: Photo Mode posing & Natural Commander Greeting (disabled while Main Menu is open)
+	_tick_photo_mode()
+	if not _is_title_screen_open():
 		_tick_commander_greeting()
 
 	# 6. P36-P42 Maintenance: Bench reservations (Polite Commander Yield) & 2-Turn Social Clusters
@@ -1049,6 +1193,7 @@ func _trigger_corridor_evade(
 	var right_x := -v_fwd.z
 	var right_z := v_fwd.x
 	var barks_used := 0
+	var allow_barks := not _is_cinematic_playing() and not _is_title_screen_open()
 
 	for fi in range(found):
 		var idx := _query_idx_buf[fi]
@@ -1072,7 +1217,7 @@ func _trigger_corridor_evade(
 
 		var curb_pos := _compute_curb_sidestep_pos(npc, v_pos, v_fwd, right_x, right_z, ahead_dist, half_len, half_w, lat)
 		var bark := ""
-		if barks_used < 2 and (_global_evade_bark_cd <= 0.0 or is_horn):
+		if allow_barks and barks_used < 2 and (_global_evade_bark_cd <= 0.0 or is_horn):
 			if npos.distance_squared_to(ref_pos) <= BARK_VISIBLE_DIST_SQ:
 				bark = _pick_evade_bark(npc, is_jeep)
 				barks_used += 1
@@ -1118,7 +1263,7 @@ func _compute_curb_sidestep_pos(
 
 
 func _on_jeep_horn_honked(world_pos: Vector3, radius: float) -> void:
-	if _npc_count <= 0:
+	if _npc_count <= 0 or _is_cinematic_playing() or _is_title_screen_open():
 		return
 	var j_fwd := Vector3(0.0, 0.0, 1.0)
 	if _jeep != null and is_instance_valid(_jeep):
@@ -1129,6 +1274,11 @@ func _on_jeep_horn_honked(world_pos: Vector3, radius: float) -> void:
 			j_fwd /= sqrt(jf_sq)
 		else:
 			j_fwd = Vector3(0.0, 0.0, 1.0)
+		if _jeep is RigidBody3D:
+			var j_vel := (_jeep as RigidBody3D).linear_velocity
+			var j_spd := sqrt(j_vel.x * j_vel.x + j_vel.z * j_vel.z)
+			if j_spd > 0.6 and (j_vel.x * j_fwd.x + j_vel.z * j_fwd.z) < -0.5:
+				j_fwd = -j_fwd
 
 	var ref_pos := _get_observer_pos()
 	# 1. Road corridor NPCs immediately sidestep to the curb (P100)
@@ -1150,7 +1300,7 @@ func _on_jeep_horn_honked(world_pos: Vector3, radius: float) -> void:
 
 
 func _on_traffic_horn_honked(world_pos: Vector3, fwd_dir: Vector3, half_width: float, _speed_mps: float) -> void:
-	if _npc_count <= 0:
+	if _npc_count <= 0 or _is_cinematic_playing():
 		return
 	var f := Vector3(fwd_dir.x, 0.0, fwd_dir.z)
 	var fsq := f.length_squared()
@@ -1178,9 +1328,12 @@ func on_combat_alert_changed(active: bool) -> void:
 				npc.clear_brain_reflex("combat_shelter")
 				npc.compute_duty_lock()
 		return
+	if _is_cinematic_playing():
+		return
 
 	clear_all_utility_behaviors()
 	var ref_pos := _get_observer_pos()
+	var allow_barks := not _is_title_screen_open()
 	var barks_used := 0
 	for i in range(_npc_count):
 		var npc := _npcs[i]
@@ -1192,7 +1345,7 @@ func on_combat_alert_changed(active: bool) -> void:
 			continue
 		var shelter_pos := npc.get_nearest_shelter_pos()
 		var bark := ""
-		if barks_used < 3 and npc.global_position.distance_squared_to(ref_pos) <= BARK_VISIBLE_DIST_SQ:
+		if allow_barks and barks_used < 3 and npc.global_position.distance_squared_to(ref_pos) <= BARK_VISIBLE_DIST_SQ:
 			bark = _pick_from_pool(BARK_COMBAT_SHELTER_CHILD if npc.is_child else BARK_COMBAT_SHELTER_CIV, npc._rng_seed)
 			barks_used += 1
 		var delay := _human_delay(npc._rng_seed, 2)
@@ -1212,6 +1365,8 @@ func on_storm_stage_changed(stage: int, _label: String) -> void:
 			if npc != null and is_instance_valid(npc):
 				npc.clear_brain_reflex("storm_shelter")
 		return
+	if _is_cinematic_playing():
+		return
 
 	if stage == 4:
 		_storm_memory_recorded = false
@@ -1227,6 +1382,7 @@ func on_storm_stage_changed(stage: int, _label: String) -> void:
 	if record_storm_now:
 		_storm_memory_recorded = true
 	var ref_pos := _get_observer_pos()
+	var allow_barks := not _is_title_screen_open()
 	var barks_used := 0
 	var prio := 90 if stage == 1 else 92
 	var dur := 40.0 if stage == 1 else 36.0
@@ -1244,7 +1400,7 @@ func on_storm_stage_changed(stage: int, _label: String) -> void:
 			continue
 		var shelter_pos := npc.get_nearest_shelter_pos()
 		var bark := ""
-		if barks_used < 3 and npc.global_position.distance_squared_to(ref_pos) <= BARK_VISIBLE_DIST_SQ:
+		if allow_barks and barks_used < 3 and npc.global_position.distance_squared_to(ref_pos) <= BARK_VISIBLE_DIST_SQ:
 			if stage == 1:
 				if npc.is_child:
 					bark = _pick_from_pool(BARK_STORM_STAGE1_CHILD, npc._rng_seed)
@@ -1265,6 +1421,8 @@ func on_rainbow_visibility_changed(active: bool) -> void:
 	if _npc_count <= 0:
 		return
 	if active:
+		if _is_cinematic_playing():
+			return
 		for i in range(_npc_count):
 			var npc := _npcs[i]
 			if npc != null and is_instance_valid(npc):
@@ -1278,6 +1436,8 @@ func on_rainbow_visibility_changed(active: bool) -> void:
 
 
 func _trigger_rainbow_viewing() -> void:
+	if _is_cinematic_playing():
+		return
 	# Debounce when rainbow_visibility_changed(true) and storm_stage_changed(4) fire back-to-back
 	if _elapsed_t - _last_rainbow_trigger_t < 2.0 and _last_rainbow_trigger_t >= 0.0:
 		return
@@ -1285,6 +1445,7 @@ func _trigger_rainbow_viewing() -> void:
 
 	var rainbow_pos := _get_rainbow_look_pos()
 	var ref_pos := _get_observer_pos()
+	var allow_barks := not _is_title_screen_open()
 	var barks_used := 0
 
 	for i in range(_npc_count):
@@ -1300,7 +1461,7 @@ func _trigger_rainbow_viewing() -> void:
 			continue
 		var pose := "point_sky" if (npc.is_child or (not npc.is_military and (npc._rng_seed % 2 == 0))) else "cheer_clap"
 		var bark := ""
-		if barks_used < 3 and npc.global_position.distance_squared_to(ref_pos) <= BARK_VISIBLE_DIST_SQ:
+		if allow_barks and barks_used < 3 and npc.global_position.distance_squared_to(ref_pos) <= BARK_VISIBLE_DIST_SQ:
 			if npc.is_child:
 				bark = _pick_from_pool(BARK_RAINBOW_CHILD, npc._rng_seed)
 			elif npc.is_military:
@@ -1345,6 +1506,8 @@ func _refresh_active_emergency_shelters() -> void:
 # P80: SPECTACLE REACTIONS (MISSILES & LOW-FLYING AIRCRAFT)
 # ==============================================================================
 func on_missile_launched(system_type: String, site_id: String, missile_idx: int) -> void:
+	if _is_cinematic_playing():
+		return
 	_npc_count = _npcs.size()
 	if _npc_count <= 0:
 		return
@@ -1366,6 +1529,7 @@ func on_missile_launched(system_type: String, site_id: String, missile_idx: int)
 
 	var ref_pos := _get_observer_pos()
 	var is_bastion := (system_type == "bastion")
+	var allow_barks := not _is_title_screen_open()
 	var barks_used := 0
 
 	for fi in range(found):
@@ -1380,7 +1544,7 @@ func on_missile_launched(system_type: String, site_id: String, missile_idx: int)
 			continue
 		var pose := "point_sky" if (npc.is_child or (npc._rng_seed % 3 == 0)) else "watch_sky"
 		var bark := ""
-		if barks_used < 3 and npc.global_position.distance_squared_to(ref_pos) <= BARK_VISIBLE_DIST_SQ:
+		if allow_barks and barks_used < 3 and npc.global_position.distance_squared_to(ref_pos) <= BARK_VISIBLE_DIST_SQ:
 			if is_bastion:
 				bark = _pick_from_pool(BARK_MISSILE_LAUNCH_BASTION_MIL if npc.is_military else BARK_MISSILE_LAUNCH_BASTION_CIV, npc._rng_seed)
 			else:
@@ -1394,6 +1558,8 @@ func on_missile_launched(system_type: String, site_id: String, missile_idx: int)
 func on_missile_impacted(system_type: String, hit_target: bool, impact_pos: Vector3, _summary: String) -> void:
 	_active_missile_watch_timer = 0.0
 	_active_missile_idx = -1
+	if _is_cinematic_playing():
+		return
 	_npc_count = _npcs.size()
 	if _npc_count <= 0:
 		return
@@ -1404,6 +1570,7 @@ func on_missile_impacted(system_type: String, hit_target: bool, impact_pos: Vect
 
 	var ref_pos := _get_observer_pos()
 	var pose := "cheer_clap" if hit_target else "watch_sky"
+	var allow_barks := not _is_title_screen_open()
 	var barks_used := 0
 	var max_r2 := MISSILE_REACT_RADIUS_M * MISSILE_REACT_RADIUS_M
 
@@ -1431,7 +1598,7 @@ func on_missile_impacted(system_type: String, hit_target: bool, impact_pos: Vect
 
 		npc.record_episodic_event("missile_launch", 0.10 if hit_target else 0.02)
 		var bark := ""
-		if barks_used < 3 and npos.distance_squared_to(ref_pos) <= BARK_VISIBLE_DIST_SQ:
+		if allow_barks and barks_used < 3 and npos.distance_squared_to(ref_pos) <= BARK_VISIBLE_DIST_SQ:
 			if not hit_target:
 				bark = _pick_from_pool(BARK_MISSILE_MISS, npc._rng_seed)
 			elif system_type == "bastion":
@@ -1512,6 +1679,7 @@ func _react_npcs_to_aircraft(ac_pos: Vector3, bark_pool: PackedStringArray, ref_
 	var found := _query_nearby_indices(Vector2(ac_pos.x, ac_pos.z), AIRCRAFT_REACT_RADIUS_M, _query_idx_buf)
 	if found <= 0:
 		return
+	var allow_barks := not _is_cinematic_playing() and not _is_title_screen_open()
 	var barks_used := 0
 	for fi in range(found):
 		var idx := _query_idx_buf[fi]
@@ -1524,7 +1692,7 @@ func _react_npcs_to_aircraft(ac_pos: Vector3, bark_pool: PackedStringArray, ref_
 			continue
 		var pose := "point_sky" if (npc.is_child or (npc._rng_seed % 3 == 0)) else "watch_sky"
 		var bark := ""
-		if barks_used < 2 and _global_aircraft_bark_cd <= 0.0:
+		if allow_barks and barks_used < 2 and _global_aircraft_bark_cd <= 0.0:
 			if npc.global_position.distance_squared_to(ref_pos) <= BARK_VISIBLE_DIST_SQ:
 				bark = _pick_from_pool(bark_pool, npc._rng_seed)
 				barks_used += 1
@@ -1539,7 +1707,12 @@ func _react_npcs_to_aircraft(ac_pos: Vector3, bark_pool: PackedStringArray, ref_
 # P70: PHOTO MODE POSING & NATURAL COMMANDER GREETING
 # ==============================================================================
 func _tick_photo_mode() -> void:
-	var photo_open := (_game_state != null and bool(_game_state.get("photo_mode_open")))
+	var photo_open := (
+		_game_state != null
+		and bool(_game_state.get("photo_mode_open"))
+		and not _is_cinematic_playing()
+		and not _is_title_screen_open()
+	)
 	if not photo_open:
 		if _was_photo_mode_open:
 			_was_photo_mode_open = false
@@ -1599,7 +1772,13 @@ func _tick_photo_mode() -> void:
 
 
 func _try_apply_photo_pose(idx: int, npc: IslandNPC, cam_pos: Vector3, cam_fwd: Vector3, max_r2: float) -> void:
-	if npc.is_busy_locked() or npc.get_reflex_priority() > 72:
+	if npc.get_reflex_priority() > 72:
+		return
+	if npc.goal_mode == "volleyball":
+		return
+	if npc.goal_activity == "sleep_lie" or (npc._staged_indoors and npc._indoor_slot_activity == "sleep_lie"):
+		return
+	if not npc._staged_indoors and npc._indoor_state != 0:
 		return
 	var target_eye := npc.global_position + Vector3(0.0, 1.05 if npc.is_child else 1.45, 0.0)
 	var to_npc := target_eye - cam_pos
@@ -1621,7 +1800,7 @@ func _try_apply_photo_pose(idx: int, npc: IslandNPC, cam_pos: Vector3, cam_fwd: 
 
 
 func _on_photo_saved(_entry: Dictionary) -> void:
-	if _npc_count <= 0:
+	if _npc_count <= 0 or _is_cinematic_playing() or _is_title_screen_open():
 		return
 	var vp := get_viewport()
 	var cam := vp.get_camera_3d() if vp != null else null
@@ -1671,7 +1850,7 @@ func _show_photo_thanks(npc: IslandNPC) -> void:
 
 
 func _tick_commander_greeting() -> void:
-	if _global_greet_cd > 0.0:
+	if _global_greet_cd > 0.0 or _is_cinematic_playing() or _is_title_screen_open():
 		return
 	if _player == null or not is_instance_valid(_player):
 		return
@@ -1793,8 +1972,8 @@ func _get_observer_pos() -> Vector3:
 # ==============================================================================
 func set_garrison_order_state(order_id: String, combat_active: bool) -> void:
 	_garrison_order = order_id
-	_combat_alert_active = combat_active
-	if combat_active or order_id == "combat_alert" or order_id == "flag_parade":
+	_combat_alert_active = combat_active or (order_id == "combat_alert")
+	if _combat_alert_active or order_id == "flag_parade":
 		clear_all_utility_behaviors()
 
 
@@ -1888,7 +2067,8 @@ func _release_seat_slot(seat_idx: int) -> void:
 func _tick_seat_reservations() -> void:
 	if _seat_count <= 0:
 		return
-	var check_player := (_player != null and is_instance_valid(_player) and not _is_player_strictly_indoors())
+	var title_open := _is_title_screen_open()
+	var check_player := (not title_open and _player != null and is_instance_valid(_player) and not _is_player_strictly_indoors())
 	var ppos := _player.global_position if check_player else Vector3.ZERO
 	var yield_r2 := UTILITY_BENCH_PLAYER_YIELD_M * UTILITY_BENCH_PLAYER_YIELD_M
 
@@ -1899,6 +2079,8 @@ func _tick_seat_reservations() -> void:
 		var npc_i := _seat_occ_npc_i[s]
 		if not is_instance_valid(occ) or not occ.is_physically_outdoors() or occ.get_reflex_mode() != "utility_seat" or occ.duty_lock >= 0.5:
 			_release_seat_slot(s)
+			if is_instance_valid(occ):
+				occ.clear_brain_reflex("utility_seat")
 			continue
 		if check_player:
 			var spos := _seat_pos[s]
@@ -1998,12 +2180,9 @@ func _tick_utility_slice() -> void:
 	if _is_player_strictly_indoors():
 		return
 
-	var block_actions := _combat_alert_active or (_storm_stage >= 1 and _storm_stage <= 3)
+	var block_actions := _combat_alert_active or _weather_is_wet or (_storm_stage >= 1 and _storm_stage <= 3)
 	if not block_actions and _game_state != null:
-		var w_str := str(_game_state.get("weather"))
-		if w_str == "rain" or w_str == "storm":
-			block_actions = true
-		elif bool(_game_state.get("cinematic_playing")) or bool(_game_state.get("photo_mode_open")):
+		if bool(_game_state.get("cinematic_playing")) or bool(_game_state.get("photo_mode_open")):
 			block_actions = true
 
 	var slice_n := mini(UTILITY_SLICE_SIZE, _npc_count)
@@ -2363,12 +2542,15 @@ func _tick_social_clusters(step_dt: float) -> void:
 			if mn.get_reflex_mode() != "utility_social":
 				valid = false
 				break
-			if state == 1 and not mn._reflex_arrived:
-				var sp := _cl_member_pos[flat_base + mi]
-				var dx := mn.global_position.x - sp.x
-				var dz := mn.global_position.z - sp.z
-				if dx * dx + dz * dz > 0.36 * 0.36:
+			if state == 1:
+				if mn._reflex_delay > 0.0:
 					all_arrived = false
+				elif not mn._reflex_arrived:
+					var sp := _cl_member_pos[flat_base + mi]
+					var dx := mn.global_position.x - sp.x
+					var dz := mn.global_position.z - sp.z
+					if dx * dx + dz * dz > 0.36 * 0.36:
+						all_arrived = false
 
 		if not valid:
 			_dissolve_cluster(cid, false)
@@ -2399,6 +2581,7 @@ func _tick_social_clusters(step_dt: float) -> void:
 		var a_eye := npc_a.global_position + Vector3(0.0, 1.08 if npc_a.is_child else 1.56, 0.0)
 		var b_eye := npc_b.global_position + Vector3(0.0, 1.08 if npc_b.is_child else 1.56, 0.0)
 
+		var allow_cluster_bubbles := not _is_cinematic_playing() and not _is_title_screen_open()
 		if state == 2:
 			# Turn 1 (0.0 .. 3.6s): Member A plays talk_pair & speaks Turn-1; B (and C) gaze straight at A!
 			if _cl_turn1_spoken[cid] == 0:
@@ -2406,7 +2589,7 @@ func _tick_social_clusters(step_dt: float) -> void:
 				var line1 := _get_cluster_line(_cl_topic[cid], _cl_variant[cid], true)
 				npc_a.apply_brain_reflex("utility_social", 42, 8.2, Vector3.INF, b_eye, "talk_pair", "", 0.0)
 				npc_a.set_gaze_override(b_eye, 3.6, 44)
-				if npc_a.global_position.distance_squared_to(ref_pos) <= BARK_VISIBLE_DIST_SQ:
+				if allow_cluster_bubbles and npc_a.global_position.distance_squared_to(ref_pos) <= BARK_VISIBLE_DIST_SQ:
 					npc_a.show_speech_bubble(line1, 3.4)
 				var b_listen_pose := "patrol_talk" if npc_b.is_military else "idle"
 				npc_b.apply_brain_reflex("utility_social", 42, 8.2, Vector3.INF, a_eye, b_listen_pose, "", 0.0)
@@ -2423,7 +2606,7 @@ func _tick_social_clusters(step_dt: float) -> void:
 				var line2 := _get_cluster_line(_cl_topic[cid], _cl_variant[cid], false)
 				npc_b.apply_brain_reflex("utility_social", 42, 4.0, Vector3.INF, a_eye, "talk_pair", "", 0.0)
 				npc_b.set_gaze_override(a_eye, 3.6, 44)
-				if npc_b.global_position.distance_squared_to(ref_pos) <= BARK_VISIBLE_DIST_SQ:
+				if allow_cluster_bubbles and npc_b.global_position.distance_squared_to(ref_pos) <= BARK_VISIBLE_DIST_SQ:
 					npc_b.show_speech_bubble(line2, 3.4)
 				npc_a.apply_brain_reflex("utility_social", 42, 4.0, Vector3.INF, b_eye, "idle", "", 0.0)
 				npc_a.set_gaze_override(b_eye, 3.6, 44)
@@ -2513,10 +2696,14 @@ func _nudge_clear_of_roads(pt: Vector3) -> Vector3:
 # V6.8.0 EPISODIC MEMORY WORLD DETECTORS (C-295M ARRIVAL, VOLLEYBALL, HQ-571)
 # ==============================================================================
 func _on_c295_cargo_delivered(_is_medevac: bool) -> void:
+	if _is_cinematic_playing():
+		return
 	_record_c295_arrival_memory()
 
 
 func _record_c295_arrival_memory() -> void:
+	if _is_cinematic_playing():
+		return
 	if _elapsed_t - _last_c295_arrival_mem_t < 60.0:
 		return
 	_last_c295_arrival_mem_t = _elapsed_t
@@ -2530,11 +2717,13 @@ func _record_c295_arrival_memory() -> void:
 
 func on_volleyball_state_changed(active: bool) -> void:
 	_prev_vball_active = active
-	if active:
+	if active and not _is_cinematic_playing():
 		_record_volleyball_memory()
 
 
 func _record_volleyball_memory() -> void:
+	if _is_cinematic_playing():
+		return
 	if _elapsed_t - _last_vball_mem_t < 120.0:
 		return
 	_last_vball_mem_t = _elapsed_t

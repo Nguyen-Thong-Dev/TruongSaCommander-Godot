@@ -406,7 +406,7 @@ func _register_wave6_systems() -> void:
 	if AudioManager != null:
 		AudioManager.attach_spatial_sources(_commander_jeep, _helicopter, _casa212, _cq_boat, _csb8002, _ssn189)
 	if SaveManager != null:
-		SaveManager.register_world_refs(_player, _commander_jeep, _cq_boat, _ssn189, _surface_fleet, _helicopter, _csb8002, _csb_rhib_cano)
+		SaveManager.register_world_refs(_player, _commander_jeep, _cq_boat, _ssn189, _surface_fleet, _helicopter, _csb8002, _csb_rhib_cano, _fishing_town, _living_ai, _marine_base)
 	if _airfield_uav != null:
 		_airfield_uav.setup_gate_targets(_player, _commander_jeep, _island_traffic)
 	if _living_ai != null and is_instance_valid(_living_ai) and _living_ai.has_method("bind_brain_world_refs"):
@@ -420,6 +420,7 @@ func _register_wave6_systems() -> void:
 			"helicopter": _helicopter,
 			"dk1_heli": _dk1_resupply_heli,
 			"missile_sim": _missile_sim,
+			"surface_fleet": _surface_fleet,
 			"living_ai": _living_ai,
 			"rainbow_mesh": _rainbow_mesh,
 		})
@@ -839,6 +840,10 @@ func start_cinematic_intro(source: String = "title") -> bool:
 
 	GameState.cinematic_playing = true
 	GameState.release_mouse_capture()
+	if _living_ai != null and is_instance_valid(_living_ai) and _living_ai.has_method("get_brain_director"):
+		var brain_dir: Variant = _living_ai.call("get_brain_director")
+		if brain_dir != null and is_instance_valid(brain_dir) and brain_dir.has_method("on_cinematic_started"):
+			brain_dir.call("on_cinematic_started")
 	if DisplayServer.get_name() != "headless":
 		GameState.mark_intro_cinematic_watched(true)
 
@@ -1050,6 +1055,8 @@ func dismiss_title_screen() -> void:
 
 func _reset_world_for_new_game() -> void:
 	GameState.reset_session_for_new_game()
+	if _marine_base != null and is_instance_valid(_marine_base):
+		_marine_base.set("_manual_alert_remaining", 0.0)
 	if IslandCommandManager != null:
 		for t in IslandCommandManager.civic_tasks:
 			t["status"] = "active"
@@ -1068,18 +1075,21 @@ func _reset_world_for_new_game() -> void:
 		_commander_jeep.global_position = CommanderJeep.SPAWN_POS
 		_commander_jeep.rotation = Vector3(0.0, CommanderJeep.SPAWN_YAW, 0.0)
 	if _cq_boat != null and is_instance_valid(_cq_boat):
-		_cq_boat.global_position = CQBoat.BERTH_POS
-		_cq_boat.set("_yaw", CQBoat.BERTH_YAW)
-		_cq_boat.rotation = Vector3(0.0, CQBoat.BERTH_YAW, 0.0)
-		_cq_boat.set("_speed_mps", 0.0)
-		_cq_boat.set("_auto_docking", false)
-		_cq_boat.set("_gps_autopilot", false)
-		var cq_gps: Variant = _cq_boat.get("_gps_route")
-		if cq_gps is Array:
-			(cq_gps as Array).clear()
-		var cq_dock: Variant = _cq_boat.get("_dock_route")
-		if cq_dock is Array:
-			(cq_dock as Array).clear()
+		if _cq_boat.has_method("restore_save_state"):
+			_cq_boat.call("restore_save_state", {})
+		else:
+			_cq_boat.global_position = CQBoat.BERTH_POS
+			_cq_boat.set("_yaw", CQBoat.BERTH_YAW)
+			_cq_boat.rotation = Vector3(0.0, CQBoat.BERTH_YAW, 0.0)
+			_cq_boat.set("_speed_mps", 0.0)
+			_cq_boat.set("_auto_docking", false)
+			_cq_boat.set("_gps_autopilot", false)
+			var cq_gps: Variant = _cq_boat.get("_gps_route")
+			if cq_gps is Array:
+				(cq_gps as Array).clear()
+			var cq_dock: Variant = _cq_boat.get("_dock_route")
+			if cq_dock is Array:
+				(cq_dock as Array).clear()
 	if _ssn189 != null and is_instance_valid(_ssn189):
 		_ssn189.clear_interior_walk_and_throttle()
 		_ssn189.global_position = SSN189Submarine.BERTH_POS
@@ -1112,11 +1122,19 @@ func _reset_world_for_new_game() -> void:
 		_helicopter.set("_rotor_rpm", 0.08)
 		_helicopter.global_position = HelicopterEC225.PAD_TRUONG_SA
 	if _surface_fleet != null and is_instance_valid(_surface_fleet):
-		_surface_fleet.set("_hq561_urgent_timer", 0.0)
+		if _surface_fleet.has_method("reset_for_session_sync"):
+			_surface_fleet.call("reset_for_session_sync")
+		else:
+			_surface_fleet.set("_hq561_urgent_timer", 0.0)
+	if _fishing_town != null and is_instance_valid(_fishing_town) and _fishing_town.has_method("reset_fleet_for_session"):
+		_fishing_town.call("reset_fleet_for_session")
 	if _rainbow_mesh != null:
 		_rainbow_mesh.visible = false
-	if _living_ai != null and _living_ai.has_method("apply_schedule_for_hour"):
-		_living_ai.call("apply_schedule_for_hour", 6.75, true)
+	if _living_ai != null and is_instance_valid(_living_ai):
+		if _living_ai.has_method("reset_for_session"):
+			_living_ai.call("reset_for_session")
+		elif _living_ai.has_method("apply_schedule_for_hour"):
+			_living_ai.call("apply_schedule_for_hour", 6.75, true)
 	_sync_atmosphere(true)
 	_update_rain_particles()
 	_sync_far_island_detail_culling()
@@ -4187,7 +4205,7 @@ func _on_csb_davit_toggle_requested() -> void:
 		if _csb_rhib_cano.can_hoist_now():
 			_handle_rhib_hoist_to_csb(false)
 		elif _hud != null:
-			_hud.show_toast("[XUỒNG CSB 8002-01] Canô RHIB đang ở xa mạn trái (> 24m) hoặc tốc độ chênh lệch lớn (> 8.5 kt). Hãy đưa Canô áp sát CSB 8002 trước khi cẩu!", 4.8)
+			_hud.show_toast("[XUỒNG CSB 8002-01] Canô RHIB đang ở xa mạn trái (> 16m) hoặc tốc độ chênh lệch lớn (> 8.5 kt). Hãy đưa Canô áp sát CSB 8002 trước khi cẩu!", 4.8)
 	elif _hud != null:
 		_hud.show_toast("[XUỒNG CSB 8002-01] Cần cẩu mạn trái đang vận hành cáp, vui lòng chờ giây lát...", 3.0)
 
@@ -4206,7 +4224,7 @@ func _handle_rhib_hoist_to_csb(from_inside_rhib: bool) -> void:
 		return
 	if not _csb_rhib_cano.can_hoist_now():
 		if _hud != null:
-			_hud.show_toast("[XUỒNG CSB 8002-01] Cần áp sát mạn trái CSB 8002 (< 24m) và giảm tốc (< 8.5 kt) trước khi cẩu lên tàu!", 4.5)
+			_hud.show_toast("[XUỒNG CSB 8002-01] Cần áp sát mạn trái CSB 8002 (< 16m) và giảm tốc (< 8.5 kt) trước khi cẩu lên tàu!", 4.5)
 		return
 	if from_inside_rhib and _active_vehicle == _csb_rhib_cano:
 		_touch_move_cache = Vector2.ZERO

@@ -678,6 +678,7 @@ func _update_airfield_ground_crew(dt: float, force: bool) -> void:
 			_m1_look_yaw = lerpf(_m1_look_yaw, m1_ly, gaze_alpha)
 			_m1_look_pitch = lerpf(_m1_look_pitch, m1_lp, gaze_alpha)
 			HumanoidRigHelper.apply_pose(_m1_rig, "photo_pose", _anim_t, 0.0, base_blend, 0.0, _m1_look_yaw, _m1_look_pitch)
+			_sync_crew_prop_visibility(_m1_rig, "photo_pose", true)
 		else:
 			var ac_found := false
 			var ac_air := false
@@ -711,6 +712,7 @@ func _update_airfield_ground_crew(dt: float, force: bool) -> void:
 					_m1_look_yaw = lerpf(_m1_look_yaw, m1_ly, gaze_alpha)
 					_m1_look_pitch = lerpf(_m1_look_pitch, m1_lp, gaze_alpha)
 					HumanoidRigHelper.apply_pose(_m1_rig, "watch_sky", _anim_t, 0.0, base_blend, 0.0, _m1_look_yaw, _m1_look_pitch)
+					_sync_crew_prop_visibility(_m1_rig, "watch_sky", true)
 				else:
 					_m1_node.rotation.y = lerp_angle(_m1_node.rotation.y, MARSHALLER_BASE_YAW, turn_alpha)
 					var rel_a := wrapf(yaw_a - _m1_node.rotation.y, -PI, PI)
@@ -719,6 +721,7 @@ func _update_airfield_ground_crew(dt: float, force: bool) -> void:
 					_m1_look_yaw = lerpf(_m1_look_yaw, m1_ly, gaze_alpha)
 					_m1_look_pitch = lerpf(_m1_look_pitch, m1_lp, gaze_alpha)
 					_pose_marshaller(_m1_rig, _m1_wave_blend, _anim_t, base_blend, _m1_look_yaw, _m1_look_pitch, true)
+					_sync_crew_prop_visibility(_m1_rig, "idle", true)
 			else:
 				_m1_node.rotation.y = lerp_angle(_m1_node.rotation.y, MARSHALLER_BASE_YAW, turn_alpha)
 				var has_pg1 := false
@@ -735,6 +738,7 @@ func _update_airfield_ground_crew(dt: float, force: bool) -> void:
 				_m1_look_yaw = lerpf(_m1_look_yaw, m1_ly, gaze_alpha)
 				_m1_look_pitch = lerpf(_m1_look_pitch, m1_lp, gaze_alpha)
 				_pose_marshaller(_m1_rig, _m1_wave_blend, _anim_t, base_blend, _m1_look_yaw, _m1_look_pitch, has_pg1)
+				_sync_crew_prop_visibility(_m1_rig, "idle", true)
 
 	# 2. Stand 2 Aircraft Marshaller (< 65m active-camera culled)
 	_m2_wave_blend = move_toward(_m2_wave_blend, 1.0 if eff_wave2 else 0.0, 1.0 if force else dt * 3.2)
@@ -755,6 +759,7 @@ func _update_airfield_ground_crew(dt: float, force: bool) -> void:
 			_m2_look_yaw = lerpf(_m2_look_yaw, m2_ly, gaze_alpha)
 			_m2_look_pitch = lerpf(_m2_look_pitch, m2_lp, gaze_alpha)
 			HumanoidRigHelper.apply_pose(_m2_rig, "photo_pose", _anim_t + 0.85, 0.0, base_blend, 0.0, _m2_look_yaw, _m2_look_pitch)
+			_sync_crew_prop_visibility(_m2_rig, "photo_pose", true)
 		else:
 			var ac2_found := false
 			var ac2_air := false
@@ -788,6 +793,7 @@ func _update_airfield_ground_crew(dt: float, force: bool) -> void:
 					_m2_look_yaw = lerpf(_m2_look_yaw, m2_ly, gaze_alpha)
 					_m2_look_pitch = lerpf(_m2_look_pitch, m2_lp, gaze_alpha)
 					HumanoidRigHelper.apply_pose(_m2_rig, "watch_sky", _anim_t + 0.85, 0.0, base_blend, 0.0, _m2_look_yaw, _m2_look_pitch)
+					_sync_crew_prop_visibility(_m2_rig, "watch_sky", true)
 				else:
 					_m2_node.rotation.y = lerp_angle(_m2_node.rotation.y, MARSHALLER_BASE_YAW, turn_alpha)
 					var rel_a2 := wrapf(yaw_a2 - _m2_node.rotation.y, -PI, PI)
@@ -796,6 +802,7 @@ func _update_airfield_ground_crew(dt: float, force: bool) -> void:
 					_m2_look_yaw = lerpf(_m2_look_yaw, m2_ly, gaze_alpha)
 					_m2_look_pitch = lerpf(_m2_look_pitch, m2_lp, gaze_alpha)
 					_pose_marshaller(_m2_rig, _m2_wave_blend, _anim_t + 0.85, base_blend, _m2_look_yaw, _m2_look_pitch, true)
+					_sync_crew_prop_visibility(_m2_rig, "idle", true)
 			else:
 				_m2_node.rotation.y = lerp_angle(_m2_node.rotation.y, MARSHALLER_BASE_YAW, turn_alpha)
 				var has_pg2 := false
@@ -812,6 +819,7 @@ func _update_airfield_ground_crew(dt: float, force: bool) -> void:
 				_m2_look_yaw = lerpf(_m2_look_yaw, m2_ly, gaze_alpha)
 				_m2_look_pitch = lerpf(_m2_look_pitch, m2_lp, gaze_alpha)
 				_pose_marshaller(_m2_rig, _m2_wave_blend, _anim_t + 0.85, base_blend, _m2_look_yaw, _m2_look_pitch, has_pg2)
+				_sync_crew_prop_visibility(_m2_rig, "idle", true)
 
 	# 3. ARFF Firefighter (patrols beside ARFF 6x6 Crash Tender or stands alert facing RWY 09/27)
 	if _arff_ff_node != null and (vis_ff or force) and not _arff_ff_rig.is_empty():
@@ -928,6 +936,28 @@ func _update_airfield_ground_crew(dt: float, force: bool) -> void:
 		_ff_look_yaw = lerpf(_ff_look_yaw, ff_ly, gaze_alpha)
 		_ff_look_pitch = lerpf(_ff_look_pitch, ff_lp, gaze_alpha)
 		HumanoidRigHelper.apply_pose(_arff_ff_rig, ff_act, ff_pose_t, ff_move_ratio, base_blend, 0.0, _ff_look_yaw, _ff_look_pitch)
+		_sync_crew_prop_visibility(_arff_ff_rig, ff_act, false)
+
+
+static func _sync_crew_prop_visibility(rig: Dictionary, act: String, include_left: bool) -> void:
+	if rig.is_empty() or rig.get("active_prop", "none") == "rifle":
+		return
+	var hide_prop := (
+		act == "salute"
+		or act == "photo_pose"
+		or act == "watch_sky"
+		or act == "wave"
+		or act == "shelter_huddle"
+		or act == "stretch_relax"
+	)
+	var want_vis := not hide_prop
+	var prop_h := rig.get("prop_holder") as Node3D
+	if prop_h != null and prop_h.visible != want_vis:
+		prop_h.visible = want_vis
+	if include_left:
+		var prop_lh := rig.get("prop_l_holder") as Node3D
+		if prop_lh != null and prop_lh.visible != want_vis:
+			prop_lh.visible = want_vis
 
 
 static func _is_in_photo_cone(

@@ -1173,7 +1173,7 @@ func _sync_transform_and_wake(delta: float) -> void:
 		else:
 			var wake_active := _current_depth < WAKE_MAX_DEPTH_M
 			var wake_depth_fade := 1.0 - smoothstep(1.0, WAKE_MAX_DEPTH_M, _current_depth)
-			var stern_world_xz := Vector2(global_position.x - fwd2.x * 35.5, global_position.z - fwd2.y * 35.5)
+			var stern_world_xz := Vector2(global_position.x - fwd2.x * 30.0, global_position.z - fwd2.y * 30.0)
 			var drift_rad: float = _hydro.drift_angle_rad if _hydro != null else 0.0
 			_curved_wake.update_trail(
 				dt,

@@ -380,6 +380,20 @@ static func update_controllers(controllers: Array, anim_t: float, player_world_p
 			0.0,
 			seat_h
 		)
+		if rig.get("active_prop", "none") != "rifle":
+			var prop_h := rig.get("prop_holder") as Node3D
+			if prop_h != null:
+				var hide_prop := (
+					target_act == "salute"
+					or target_act == "photo_pose"
+					or target_act == "watch_sky"
+					or target_act == "wave"
+					or target_act == "shelter_huddle"
+					or target_act == "stretch_relax"
+				)
+				var want_vis := not hide_prop
+				if prop_h.visible != want_vis:
+					prop_h.visible = want_vis
 
 
 # ==============================================================================

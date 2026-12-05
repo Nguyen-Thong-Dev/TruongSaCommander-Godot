@@ -145,7 +145,7 @@ var sub_speed: float = 0.0
 var sub_surf: float = 1.0
 var sub_depth: float = 0.0
 
-var aux_pos: Vector2 = Vector2(106.0, -16.5)
+var aux_pos: Vector2 = Vector2(106.0, -17.6)
 var aux_dir: Vector2 = Vector2(0.7, -0.7).normalized()
 var aux_speed: float = 0.0
 

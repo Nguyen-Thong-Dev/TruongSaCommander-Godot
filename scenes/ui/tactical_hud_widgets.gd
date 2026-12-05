@@ -817,7 +817,8 @@ class RudderHelmControl extends Control:
 
 		if font != null:
 			var show_drift := absf(drift_deg) >= 1.5
-			var left_s := ("TRƯỢT %d°" % int(round(absf(drift_deg)))) if show_drift else ("LÁI" if w < 228.0 else "BÁNH LÁI")
+			var drift_s := ("TR %d°" if w < 192.0 else "TRƯỢT %d°") % int(round(absf(drift_deg)))
+			var left_s := drift_s if show_drift else ("LÁI" if w < 228.0 else "BÁNH LÁI")
 			var left_col := (Color(1.0, 0.84, 0.36) if absf(drift_deg) >= 8.0 else Color(0.46, 0.96, 1.0)) if show_drift else Color(0.72, 0.92, 1.0, 0.90)
 			var heel_s := "%+.1f°" % heel_deg if w < 228.0 else "NGH %+.1f°" % heel_deg
 			var heel_col := Color(1.0, 0.86, 0.38) if absf(heel_deg) >= 1.2 else Color(0.72, 0.90, 0.98, 0.85)
@@ -831,8 +832,8 @@ class RudderHelmControl extends Control:
 			var left_w := font.get_string_size(left_s, HORIZONTAL_ALIGNMENT_LEFT, -1, 12).x
 			var right_w := font.get_string_size(heel_s, HORIZONTAL_ALIGNMENT_LEFT, -1, 12).x
 			var mid_x := 6.0 + left_w + 4.0
-			var mid_w := maxf((w - 6.0 - right_w - 4.0) - mid_x, 24.0)
-			if font.get_string_size(ang_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 12).x > mid_w:
+			var mid_w := (w - 6.0 - right_w - 4.0) - mid_x
+			if mid_w >= 26.0 and font.get_string_size(ang_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 12).x > mid_w:
 				if deg_val <= -1.0:
 					ang_txt = "T-%02d°" % int(round(absf(deg_val)))
 				elif deg_val >= 1.0:
@@ -841,7 +842,8 @@ class RudderHelmControl extends Control:
 					ang_txt = "0°"
 
 			draw_string(font, Vector2(6.0, 15.0), left_s, HORIZONTAL_ALIGNMENT_LEFT, left_w + 4.0, 12, left_col)
-			draw_string(font, Vector2(mid_x, 15.0), ang_txt, HORIZONTAL_ALIGNMENT_CENTER, mid_w, 12, angle_col)
+			if mid_w >= 26.0:
+				draw_string(font, Vector2(mid_x, 15.0), ang_txt, HORIZONTAL_ALIGNMENT_CENTER, mid_w, 12, angle_col)
 			draw_string(font, Vector2(w - 6.0 - right_w - 2.0, 15.0), heel_s, HORIZONTAL_ALIGNMENT_RIGHT, right_w + 2.0, 12, heel_col)
 
 		# Interactive horizontal Rudder Slider Track (y: 25..35)

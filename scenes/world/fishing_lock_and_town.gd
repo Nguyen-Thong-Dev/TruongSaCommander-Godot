@@ -57,6 +57,16 @@ func set_storm_shelter_active(active: bool) -> void:
 	_storm_shelter_active = active
 
 
+func reset_fleet_for_session() -> void:
+	_storm_shelter_active = false
+	_boat_last_clock_h = -1.0
+	for i in range(_boat_wakes.size()):
+		var wake := _boat_wakes[i]
+		if wake != null and is_instance_valid(wake):
+			wake.clear_trail()
+	_update_fishing_fleet(-1.0)
+
+
 func _ready() -> void:
 	_build_fishing_lock_breakwaters()
 	_build_fishing_lock_quays_and_stations()

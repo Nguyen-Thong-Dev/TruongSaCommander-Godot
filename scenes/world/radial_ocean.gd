@@ -82,6 +82,7 @@ func _sync_uniforms() -> void:
 	_ocean_mat.set_shader_parameter("u_rain_factor", GameState.rain_factor)
 	_ocean_mat.set_shader_parameter("u_wind_strength", GameState.wind_strength)
 	_ocean_mat.set_shader_parameter("u_wind_dir", OceanPhysics.wind_dir)
+	_ocean_mat.set_shader_parameter("u_wind_uv_phase", OceanPhysics.wind_uv_phase)
 	_ocean_mat.set_shader_parameter("u_sub_pos", GameState.sub_pos)
 	_ocean_mat.set_shader_parameter("u_sub_dir", GameState.sub_dir)
 	_ocean_mat.set_shader_parameter("u_sub_speed", GameState.sub_speed)

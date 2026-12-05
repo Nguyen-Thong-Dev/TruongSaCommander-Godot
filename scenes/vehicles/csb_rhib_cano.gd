@@ -213,7 +213,7 @@ func _ready() -> void:
 		"length_m": 7.6,
 		"beam_m": 2.75,
 		"rudder_arm_m": 3.5,
-		"max_fwd_mps": 18.2,
+		"max_fwd_mps": MAX_FORWARD_MPS,
 		"max_rev_mps": MAX_REVERSE_MPS,
 		"max_rudder_rad": deg_to_rad(38.0),
 		"rudder_slew_rps": deg_to_rad(125.0),

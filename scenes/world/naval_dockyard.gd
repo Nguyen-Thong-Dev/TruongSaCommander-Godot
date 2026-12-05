@@ -1609,7 +1609,7 @@ func _update_dockyard_crew(dt: float) -> void:
 
 		# Check Commander Inspection (< 6m)
 		var in_inspect := false
-		if not in_photo and has_player:
+		if not in_photo and not is_cin and has_player:
 			if wpos.distance_squared_to(player_pos) <= CREW_INSPECT_DIST_SQ:
 				in_inspect = true
 
@@ -1664,6 +1664,20 @@ func _update_dockyard_crew(dt: float) -> void:
 		w["look_pitch_cur"] = cur_lp
 
 		HumanoidRigHelper.apply_pose(rig, target_act, t_val, 0.0, pose_blend, 0.0, cur_ly, cur_lp)
+		if rig.get("active_prop", "none") != "rifle":
+			var prop_h := rig.get("prop_holder") as Node3D
+			if prop_h != null:
+				var hide_prop := (
+					target_act == "salute"
+					or target_act == "photo_pose"
+					or target_act == "watch_sky"
+					or target_act == "wave"
+					or target_act == "shelter_huddle"
+					or target_act == "stretch_relax"
+				)
+				var want_vis := not hide_prop
+				if prop_h.visible != want_vis:
+					prop_h.visible = want_vis
 
 
 # ==============================================================================

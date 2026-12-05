@@ -134,11 +134,12 @@ func step(
 
 	# 3. Stern rudder inflow speed (hull speed + propeller wash) & zero-speed guard
 	prop_wash_strength = absf(thr)
-	var prop_wash_rud := prop_wash_strength if thr >= -0.02 else (prop_wash_strength * 0.35)
+	var prop_wash_rud := prop_wash_strength if thr > 0.02 else (prop_wash_strength * 0.25 if (thr < -0.02 and u_rel <= 0.05) else 0.0)
 	var v_flow_sq := u_rel * u_rel + prop_wash_k * prop_wash_rud
 	var v_flow := sqrt(v_flow_sq)
 	var rudder_active := (absf(u_rel) >= 0.05) or (prop_wash_strength >= 0.02)
-	var flow_sign := -1.0 if (u_rel < -0.35 and thr <= 0.02) else 1.0
+	var v_signed := u_rel + (sqrt(prop_wash_k * prop_wash_rud) if thr > 0.02 else (-sqrt(prop_wash_k * prop_wash_rud) if (thr < -0.02 and u_rel <= 0.05) else 0.0))
+	var flow_sign := clampf(v_signed / 0.45, -1.0, 1.0)
 
 	# 4. Stern rudder lateral lift with stern flow-straightening & high-speed saturation guard
 	var f_rud := 0.0

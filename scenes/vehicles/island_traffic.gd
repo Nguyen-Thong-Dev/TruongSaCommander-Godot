@@ -650,7 +650,7 @@ func _should_yield_ahead(pf: PathFollow3D, half_len: float, half_width: float) -
 		var target := _yield_targets[i]
 		if target == null or not is_instance_valid(target) or not target.visible:
 			continue
-		if target.has_method("is_physically_outdoors") and not target.is_physically_outdoors():
+		if target.has_method("is_physically_outdoors") and not bool(target.call("is_physically_outdoors")):
 			continue
 		var diff := target.global_position - v_pos
 		if absf(diff.y) > 3.5:
@@ -675,7 +675,7 @@ func _should_yield_ahead(pf: PathFollow3D, half_len: float, half_width: float) -
 
 
 func _play_subtle_traffic_horn(world_pos: Vector3) -> void:
-	if _game_state != null and bool(_game_state.get("cinematic_playing")):
+	if _game_state != null and (bool(_game_state.get("cinematic_playing")) or bool(_game_state.get("title_screen_open"))):
 		return
 	if _interior_mgr != null and bool(_interior_mgr.get("is_inside_interior")):
 		if not (_interior_mgr.has_method("is_external_uav_pilot_view_active") and bool(_interior_mgr.call("is_external_uav_pilot_view_active"))):

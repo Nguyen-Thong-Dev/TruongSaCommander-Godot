@@ -34,6 +34,8 @@ var _w_nz: PackedFloat32Array = PackedFloat32Array()
 var ocean_time: float = 0.0
 ## Live prevailing ocean wind direction on XZ plane (always unit length; defaults along primary swell)
 var wind_dir: Vector2 = Vector2(0.891, 0.454)
+## Smoothly integrated normal-map wind UV scroll phase (wrapped mod 1024.0 -> zero weather jump)
+var wind_uv_phase: Vector2 = Vector2.ZERO
 var _base_wind_angle: float = 0.471299
 
 
@@ -66,6 +68,14 @@ func _process(delta: float) -> void:
 	var ang := _base_wind_angle + veer
 	wind_dir.x = cos(ang)
 	wind_dir.y = sin(ang)
+	var wind_spd_mul := 0.85 + GameState.wind_strength * 0.55
+	var nuv1_x := 0.891 * 0.40 + wind_dir.x * 0.60
+	var nuv1_y := 0.454 * 0.40 + wind_dir.y * 0.60
+	var nuv1_len := sqrt(nuv1_x * nuv1_x + nuv1_y * nuv1_y)
+	var inv_nuv1 := (1.0 / nuv1_len) if nuv1_len > 1e-4 else 1.0
+	var uv_step := delta * 0.0175 * wind_spd_mul * inv_nuv1
+	wind_uv_phase.x = fposmod(wind_uv_phase.x + nuv1_x * uv_step, 1024.0)
+	wind_uv_phase.y = fposmod(wind_uv_phase.y + nuv1_y * uv_step, 1024.0)
 
 
 ## Exact superellipse coastline radius for Dao Truong Sa Lon (rx=304m, rz=162..184m, p=2.45)

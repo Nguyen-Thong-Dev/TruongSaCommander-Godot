@@ -25,6 +25,9 @@ var _surface_fleet: Node3D = null
 var _helicopter: Node3D = null
 var _csb8002: Node = null
 var _csb_rhib_cano: Node = null
+var _fishing_town: Node = null
+var _living_ai: Node = null
+var _marine_base: Node = null
 
 
 func register_world_refs(
@@ -35,7 +38,10 @@ func register_world_refs(
 	surface_fleet: Node3D,
 	helicopter: Node3D,
 	csb8002: Node = null,
-	csb_rhib_cano: Node = null
+	csb_rhib_cano: Node = null,
+	fishing_town: Node = null,
+	living_ai: Node = null,
+	marine_base: Node = null
 ) -> void:
 	_player = player
 	_jeep = jeep
@@ -45,6 +51,9 @@ func register_world_refs(
 	_helicopter = helicopter
 	_csb8002 = csb8002
 	_csb_rhib_cano = csb_rhib_cano
+	_fishing_town = fishing_town
+	_living_ai = living_ai
+	_marine_base = marine_base
 
 
 func mark_gameplay_started() -> void:
@@ -391,16 +400,22 @@ func load_game() -> bool:
 
 	# 4. Fleet & Vessels
 	var vv: Variant = d.get("vessels")
+	if is_instance_valid(_surface_fleet) and _surface_fleet.has_method("reset_for_session_sync"):
+		_surface_fleet.call("reset_for_session_sync")
+
 	if vv is Dictionary:
 		var vd := vv as Dictionary
-		if is_instance_valid(_cq_boat) and vd.get("cq01") is Dictionary:
-			var cd := vd["cq01"] as Dictionary
-			var cp: Variant = cd.get("pos")
-			if cp is Array and (cp as Array).size() == 3:
-				_cq_boat.global_position = Vector3(float(cp[0]), float(cp[1]), float(cp[2]))
-			_cq_boat.set("_yaw", float(cd.get("yaw", -PI * 0.25)))
-			_cq_boat.set("_speed_mps", 0.0)
-			_cq_boat.rotation = Vector3(0.0, float(cd.get("yaw", -PI * 0.25)), 0.0)
+		if is_instance_valid(_cq_boat):
+			var cd: Dictionary = vd["cq01"] as Dictionary if vd.get("cq01") is Dictionary else {}
+			if _cq_boat.has_method("restore_save_state"):
+				_cq_boat.call("restore_save_state", cd)
+			elif not cd.is_empty():
+				var cp: Variant = cd.get("pos")
+				if cp is Array and (cp as Array).size() == 3:
+					_cq_boat.global_position = Vector3(float(cp[0]), float(cp[1]), float(cp[2]))
+				_cq_boat.set("_yaw", float(cd.get("yaw", -PI * 0.25)))
+				_cq_boat.set("_speed_mps", 0.0)
+				_cq_boat.rotation = Vector3(0.0, float(cd.get("yaw", -PI * 0.25)), 0.0)
 
 		if is_instance_valid(_ssn189) and vd.get("ssn189") is Dictionary:
 			var sd := vd["ssn189"] as Dictionary
@@ -438,6 +453,11 @@ func load_game() -> bool:
 			var pad_i := int(vd.get("ec225_pad", 0))
 			_helicopter.set("_current_pad", pad_i)
 			_helicopter.global_position = HelicopterEC225.PAD_DK1 if pad_i == 1 else HelicopterEC225.PAD_TRUONG_SA
+	elif is_instance_valid(_cq_boat) and _cq_boat.has_method("restore_save_state"):
+		_cq_boat.call("restore_save_state", {})
+
+	if is_instance_valid(_fishing_town) and _fishing_town.has_method("reset_fleet_for_session"):
+		_fishing_town.call("reset_fleet_for_session")
 
 	if is_instance_valid(_csb8002) and _csb8002.has_method("restore_save_state"):
 		var csb_data: Dictionary = {}
@@ -461,6 +481,11 @@ func load_game() -> bool:
 		if vv is Dictionary and (vv as Dictionary).get("csb_rhib") is Dictionary:
 			rhib_data = (vv as Dictionary)["csb_rhib"] as Dictionary
 		_csb_rhib_cano.call("restore_save_state", rhib_data)
+
+	if is_instance_valid(_marine_base):
+		_marine_base.set("_manual_alert_remaining", 0.0)
+	if is_instance_valid(_living_ai) and _living_ai.has_method("reset_for_session"):
+		_living_ai.call("reset_for_session")
 
 	# 5. IslandCommandManager (restore garrison order & reset non-done civic tasks cleanly to "active"!)
 	var cm_v: Variant = d.get("command_mgr")

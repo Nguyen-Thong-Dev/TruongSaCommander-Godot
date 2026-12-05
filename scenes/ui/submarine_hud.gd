@@ -509,6 +509,7 @@ func _refresh_bridge() -> void:
 	var pwr_pct := int(round(float(tel.get("pwr_pct", 18.0))))
 	var rud := float(tel.get("rudder", 0.0))
 	var heel_deg := float(tel.get("heel_deg", 0.0))
+	var drift_deg := float(tel.get("drift_deg", 0.0))
 	var thr_val := float(tel.get("throttle", 0.0))
 	var flood_on := bool(tel.get("floodlight_on", false))
 	var cam_mode := int(tel.get("cam_mode", 0))
@@ -534,7 +535,7 @@ func _refresh_bridge() -> void:
 			_rudder_helm.reset_rudder(false)
 	_was_autopilot_active = ap_active
 	if _rudder_helm != null:
-		_rudder_helm.set_actual_rudder(rud, heel_deg)
+		_rudder_helm.set_actual_rudder(rud, heel_deg, drift_deg)
 	if _depth_ruler != null:
 		_depth_ruler.set_depths(depth_val, tgt_depth)
 

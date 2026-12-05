@@ -11,6 +11,7 @@ const MAX_PTS: int = 48
 const VERT_COUNT: int = MAX_PTS * 2
 const INDEX_COUNT: int = (MAX_PTS - 1) * 6
 const PARAM_TIME: StringName = &"u_time"
+const WIDE_CUSTOM_AABB := AABB(Vector3(-240.0, -20.0, -240.0), Vector3(480.0, 40.0, 480.0))
 
 # Configurable ribbon shape parameters
 var _base_half_width: float = 5.75
@@ -29,12 +30,17 @@ var _ring_u_dist: PackedFloat32Array = PackedFloat32Array()
 var _head_slot: int = 0
 var _count: int = 0
 
-# Pre-allocated constant-size mesh buffers (zero per-frame heap allocations)
-var _verts: PackedVector3Array = PackedVector3Array()
-var _uvs: PackedVector2Array = PackedVector2Array()
-var _colors: PackedColorArray = PackedColorArray()
-var _indices: PackedInt32Array = PackedInt32Array()
-var _mesh_arrays: Array = []
+# Pre-allocated constant-size GPU region update buffers (zero per-frame heap/GPU allocations)
+var _vertex_bytes: PackedByteArray = PackedByteArray()
+var _attrib_bytes: PackedByteArray = PackedByteArray()
+var _mesh_rid: RID = RID()
+var _v_stride: int = 0
+var _a_stride: int = 0
+var _v_offset: int = 0
+var _col_offset: int = 0
+var _uv_offset: int = 0
+var _col_is_rgba8: bool = true
+var _can_update_regions: bool = false
 
 # Owned GPU resources (released cleanly in _exit_tree)
 var _arr_mesh: ArrayMesh = null
@@ -61,27 +67,6 @@ func _init() -> void:
 	_ring_drift.resize(MAX_PTS)
 	_ring_u_dist.resize(MAX_PTS)
 
-	_verts.resize(VERT_COUNT)
-	_uvs.resize(VERT_COUNT)
-	_colors.resize(VERT_COUNT)
-	_indices.resize(INDEX_COUNT)
-
-	for i in range(MAX_PTS - 1):
-		var v0 := i * 2
-		var v1 := v0 + 1
-		var v2 := v0 + 2
-		var v3 := v0 + 3
-		var idx := i * 6
-		_indices[idx] = v0
-		_indices[idx + 1] = v1
-		_indices[idx + 2] = v2
-		_indices[idx + 3] = v1
-		_indices[idx + 4] = v3
-		_indices[idx + 5] = v2
-
-	_mesh_arrays.resize(Mesh.ARRAY_MAX)
-	_mesh_arrays[Mesh.ARRAY_INDEX] = _indices
-
 
 func _ready() -> void:
 	top_level = true
@@ -97,16 +82,15 @@ func _exit_tree() -> void:
 	mesh = null
 	material_override = null
 	_arr_mesh = null
+	_mesh_rid = RID()
 	_mat = null
 	_shader = null
 	_ocean_physics = null
 	_mesh_ready = false
+	_can_update_regions = false
 	_count = 0
-	_mesh_arrays.clear()
-	_verts.clear()
-	_uvs.clear()
-	_colors.clear()
-	_indices.clear()
+	_vertex_bytes.clear()
+	_attrib_bytes.clear()
 	_ring_pos_xz.clear()
 	_ring_right_xz.clear()
 	_ring_age.clear()
@@ -132,8 +116,6 @@ func clear_trail() -> void:
 	_count = 0
 	_head_slot = 0
 	visible = false
-	if _arr_mesh != null and _arr_mesh.get_surface_count() > 0:
-		_arr_mesh.clear_surfaces()
 
 
 func update_trail(
@@ -282,10 +264,8 @@ func update_trail(
 
 
 func _rebuild_ribbon_mesh(anchor_xz: Vector2) -> void:
-	# Release Array references to Packed*Arrays before in-place writes to guarantee zero CoW clones
-	_mesh_arrays[Mesh.ARRAY_VERTEX] = null
-	_mesh_arrays[Mesh.ARRAY_TEX_UV] = null
-	_mesh_arrays[Mesh.ARRAY_COLOR] = null
+	if not _can_update_regions or not _mesh_rid.is_valid():
+		return
 
 	var inv_fade := 1.0 / _fade_time_sec
 	var inv_max_dist := 1.0 / maxf(_step_dist_m * float(MAX_PTS - 1), 1.0)
@@ -347,21 +327,57 @@ func _rebuild_ribbon_mesh(anchor_xz: Vector2) -> void:
 		var local_rx := rx - anchor_xz.x
 		var local_rz := rz - anchor_xz.y
 
-		_verts[v_left] = Vector3(local_lx, yl, local_lz)
-		_verts[v_right] = Vector3(local_rx, yr, local_rz)
-		_uvs[v_left] = Vector2(0.0, u_coord)
-		_uvs[v_right] = Vector2(1.0, u_coord)
+		var vo_l := v_left * _v_stride + _v_offset
+		_vertex_bytes.encode_float(vo_l, local_lx)
+		_vertex_bytes.encode_float(vo_l + 4, yl)
+		_vertex_bytes.encode_float(vo_l + 8, local_lz)
 
-		var head_fade := smoothstep(0.0, 2.4, dist_from_head)
+		var vo_r := v_right * _v_stride + _v_offset
+		_vertex_bytes.encode_float(vo_r, local_rx)
+		_vertex_bytes.encode_float(vo_r + 4, yr)
+		_vertex_bytes.encode_float(vo_r + 8, local_rz)
+
+		var head_fade := smoothstep(0.0, 1.1, dist_from_head)
 		var tail_fade := 1.0 - smoothstep(0.55, 1.0, life_t)
 		var buf_end_fade := 1.0
 		if _count == MAX_PTS and k >= MAX_PTS - 4:
 			buf_end_fade = clampf(float(MAX_PTS - 1 - k) / 3.0, 0.0, 1.0)
 		var stop_head_fade := 1.0 - smoothstep(0.65, 1.0, age_t)
 		var alpha_v := clampf(inten * head_fade * tail_fade * buf_end_fade * stop_head_fade, 0.0, 1.0)
-		var col := Color(life_t, inten, drift_v, alpha_v)
-		_colors[v_left] = col
-		_colors[v_right] = col
+
+		var a_l := v_left * _a_stride
+		var a_r := v_right * _a_stride
+		var uo_l := a_l + _uv_offset
+		_attrib_bytes.encode_float(uo_l, 0.0)
+		_attrib_bytes.encode_float(uo_l + 4, u_coord)
+		var uo_r := a_r + _uv_offset
+		_attrib_bytes.encode_float(uo_r, 1.0)
+		_attrib_bytes.encode_float(uo_r + 4, u_coord)
+
+		var co_l := a_l + _col_offset
+		var co_r := a_r + _col_offset
+		if _col_is_rgba8:
+			var cr := clampi(int(roundf(life_t * 255.0)), 0, 255)
+			var cg := clampi(int(roundf(inten * 255.0)), 0, 255)
+			var cb := clampi(int(roundf(drift_v * 255.0)), 0, 255)
+			var ca := clampi(int(roundf(alpha_v * 255.0)), 0, 255)
+			_attrib_bytes.encode_u8(co_l, cr)
+			_attrib_bytes.encode_u8(co_l + 1, cg)
+			_attrib_bytes.encode_u8(co_l + 2, cb)
+			_attrib_bytes.encode_u8(co_l + 3, ca)
+			_attrib_bytes.encode_u8(co_r, cr)
+			_attrib_bytes.encode_u8(co_r + 1, cg)
+			_attrib_bytes.encode_u8(co_r + 2, cb)
+			_attrib_bytes.encode_u8(co_r + 3, ca)
+		else:
+			_attrib_bytes.encode_float(co_l, life_t)
+			_attrib_bytes.encode_float(co_l + 4, inten)
+			_attrib_bytes.encode_float(co_l + 8, drift_v)
+			_attrib_bytes.encode_float(co_l + 12, alpha_v)
+			_attrib_bytes.encode_float(co_r, life_t)
+			_attrib_bytes.encode_float(co_r + 4, inten)
+			_attrib_bytes.encode_float(co_r + 8, drift_v)
+			_attrib_bytes.encode_float(co_r + 12, alpha_v)
 
 		last_cx = (local_lx + local_rx) * 0.5
 		last_cy = (yl + yr) * 0.5
@@ -369,37 +385,154 @@ func _rebuild_ribbon_mesh(anchor_xz: Vector2) -> void:
 		last_u = u_coord
 
 	# Degenerate unused tail vertices to last centerline point (zero raster area, constant buffer size)
-	var deg_pos := Vector3(last_cx, last_cy, last_cz)
-	var deg_uv := Vector2(0.5, last_u)
-	var deg_col := Color(1.0, 0.0, 0.0, 0.0)
 	for k in range(_count, MAX_PTS):
 		var v_left := k * 2
 		var v_right := v_left + 1
-		_verts[v_left] = deg_pos
-		_verts[v_right] = deg_pos
-		_uvs[v_left] = deg_uv
-		_uvs[v_right] = deg_uv
-		_colors[v_left] = deg_col
-		_colors[v_right] = deg_col
 
-	_mesh_arrays[Mesh.ARRAY_VERTEX] = _verts
-	_mesh_arrays[Mesh.ARRAY_TEX_UV] = _uvs
-	_mesh_arrays[Mesh.ARRAY_COLOR] = _colors
+		var vo_l := v_left * _v_stride + _v_offset
+		_vertex_bytes.encode_float(vo_l, last_cx)
+		_vertex_bytes.encode_float(vo_l + 4, last_cy)
+		_vertex_bytes.encode_float(vo_l + 8, last_cz)
+		var vo_r := v_right * _v_stride + _v_offset
+		_vertex_bytes.encode_float(vo_r, last_cx)
+		_vertex_bytes.encode_float(vo_r + 4, last_cy)
+		_vertex_bytes.encode_float(vo_r + 8, last_cz)
 
-	_arr_mesh.clear_surfaces()
-	_arr_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, _mesh_arrays)
+		var a_l := v_left * _a_stride
+		var a_r := v_right * _a_stride
+		var uo_l := a_l + _uv_offset
+		_attrib_bytes.encode_float(uo_l, 0.5)
+		_attrib_bytes.encode_float(uo_l + 4, last_u)
+		var uo_r := a_r + _uv_offset
+		_attrib_bytes.encode_float(uo_r, 0.5)
+		_attrib_bytes.encode_float(uo_r + 4, last_u)
 
-	# Drop extra references immediately so Packed*Arrays stay unique-owned for next frame
-	_mesh_arrays[Mesh.ARRAY_VERTEX] = null
-	_mesh_arrays[Mesh.ARRAY_TEX_UV] = null
-	_mesh_arrays[Mesh.ARRAY_COLOR] = null
+		var co_l := a_l + _col_offset
+		var co_r := a_r + _col_offset
+		if _col_is_rgba8:
+			_attrib_bytes.encode_u8(co_l, 255)
+			_attrib_bytes.encode_u8(co_l + 1, 0)
+			_attrib_bytes.encode_u8(co_l + 2, 0)
+			_attrib_bytes.encode_u8(co_l + 3, 0)
+			_attrib_bytes.encode_u8(co_r, 255)
+			_attrib_bytes.encode_u8(co_r + 1, 0)
+			_attrib_bytes.encode_u8(co_r + 2, 0)
+			_attrib_bytes.encode_u8(co_r + 3, 0)
+		else:
+			_attrib_bytes.encode_float(co_l, 1.0)
+			_attrib_bytes.encode_float(co_l + 4, 0.0)
+			_attrib_bytes.encode_float(co_l + 8, 0.0)
+			_attrib_bytes.encode_float(co_l + 12, 0.0)
+			_attrib_bytes.encode_float(co_r, 1.0)
+			_attrib_bytes.encode_float(co_r + 4, 0.0)
+			_attrib_bytes.encode_float(co_r + 8, 0.0)
+			_attrib_bytes.encode_float(co_r + 12, 0.0)
+
+	# In-place GPU buffer updates (0 surface rebuilds, 0 heap/GPU reallocations)
+	RenderingServer.mesh_surface_update_vertex_region(_mesh_rid, 0, 0, _vertex_bytes)
+	RenderingServer.mesh_surface_update_attribute_region(_mesh_rid, 0, 0, _attrib_bytes)
 
 
 func _ensure_mesh_ready() -> void:
 	if _mesh_ready:
 		return
 	_arr_mesh = ArrayMesh.new()
+
+	var init_verts := PackedVector3Array()
+	var init_uvs := PackedVector2Array()
+	var init_colors := PackedColorArray()
+	var init_indices := PackedInt32Array()
+	init_verts.resize(VERT_COUNT)
+	init_uvs.resize(VERT_COUNT)
+	init_colors.resize(VERT_COUNT)
+	init_indices.resize(INDEX_COUNT)
+	init_verts.fill(Vector3.ZERO)
+	init_verts[0] = Vector3(-1.0, 0.0, -1.0)
+	init_verts[1] = Vector3(1.0, 0.1, 1.0)
+	init_uvs.fill(Vector2(0.5, 0.0))
+	init_colors.fill(Color(1.0, 0.0, 0.0, 0.0))
+	for i in range(MAX_PTS - 1):
+		var v0 := i * 2
+		var v1 := v0 + 1
+		var v2 := v0 + 2
+		var v3 := v0 + 3
+		var idx := i * 6
+		init_indices[idx] = v0
+		init_indices[idx + 1] = v1
+		init_indices[idx + 2] = v2
+		init_indices[idx + 3] = v1
+		init_indices[idx + 4] = v3
+		init_indices[idx + 5] = v2
+
+	var init_arrays: Array = []
+	init_arrays.resize(Mesh.ARRAY_MAX)
+	init_arrays[Mesh.ARRAY_VERTEX] = init_verts
+	init_arrays[Mesh.ARRAY_TEX_UV] = init_uvs
+	init_arrays[Mesh.ARRAY_COLOR] = init_colors
+	init_arrays[Mesh.ARRAY_INDEX] = init_indices
+
+	# Allocate GPU surface ONCE ONLY with dynamic update hint & wide static AABB (never rebuild per frame)
+	_arr_mesh.add_surface_from_arrays(
+		Mesh.PRIMITIVE_TRIANGLES,
+		init_arrays,
+		[],
+		{},
+		Mesh.ARRAY_FLAG_USE_DYNAMIC_UPDATE
+	)
+	_arr_mesh.custom_aabb = WIDE_CUSTOM_AABB
+	custom_aabb = WIDE_CUSTOM_AABB
 	mesh = _arr_mesh
+
+	_mesh_rid = _arr_mesh.get_rid()
+	_can_update_regions = false
+	if _arr_mesh.get_surface_count() > 0 and _mesh_rid.is_valid():
+		var surf_fmt: int = _arr_mesh.surface_get_format(0)
+		var v_count: int = _arr_mesh.surface_get_array_len(0)
+		var is_compressed: bool = (surf_fmt & Mesh.ARRAY_FLAG_COMPRESS_ATTRIBUTES) != 0
+		var has_nrm_or_tan: bool = (surf_fmt & (Mesh.ARRAY_FORMAT_NORMAL | Mesh.ARRAY_FORMAT_TANGENT)) != 0
+		var has_req_arrays: bool = (
+			(surf_fmt & Mesh.ARRAY_FORMAT_VERTEX) != 0
+			and (surf_fmt & Mesh.ARRAY_FORMAT_COLOR) != 0
+			and (surf_fmt & Mesh.ARRAY_FORMAT_TEX_UV) != 0
+		)
+		_v_stride = RenderingServer.mesh_surface_get_format_vertex_stride(surf_fmt, v_count)
+		_a_stride = RenderingServer.mesh_surface_get_format_attribute_stride(surf_fmt, v_count)
+		_v_offset = RenderingServer.mesh_surface_get_format_offset(surf_fmt, v_count, RenderingServer.ARRAY_VERTEX)
+		_col_offset = RenderingServer.mesh_surface_get_format_offset(surf_fmt, v_count, RenderingServer.ARRAY_COLOR)
+		_uv_offset = RenderingServer.mesh_surface_get_format_offset(surf_fmt, v_count, RenderingServer.ARRAY_TEX_UV)
+
+		var col_bytes: int = 0
+		var uv_bytes: int = 0
+		if _a_stride > 0 and _col_offset >= 0 and _uv_offset >= 0 and _col_offset < _a_stride and _uv_offset < _a_stride:
+			if _uv_offset > _col_offset:
+				col_bytes = _uv_offset - _col_offset
+				uv_bytes = _a_stride - _uv_offset
+			elif _col_offset > _uv_offset:
+				uv_bytes = _col_offset - _uv_offset
+				col_bytes = _a_stride - _col_offset
+
+		var expected_v_bytes: int = _v_stride * v_count
+		var expected_a_bytes: int = _a_stride * v_count
+		var layout_ok: bool = (
+			has_req_arrays
+			and not is_compressed
+			and not has_nrm_or_tan
+			and v_count == VERT_COUNT
+			and _v_stride >= 12
+			and _v_offset >= 0
+			and (_v_offset + 12) <= _v_stride
+			and expected_v_bytes > 0
+			and expected_a_bytes > 0
+			and (col_bytes == 4 or col_bytes == 16)
+			and uv_bytes == 8
+		)
+		if layout_ok:
+			_col_is_rgba8 = (col_bytes == 4)
+			_vertex_bytes.resize(expected_v_bytes)
+			_attrib_bytes.resize(expected_a_bytes)
+			_vertex_bytes.fill(0)
+			_attrib_bytes.fill(0)
+			_can_update_regions = true
 
 	_shader = Shader.new()
 	_shader.code = """

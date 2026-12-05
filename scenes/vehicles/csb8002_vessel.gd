@@ -331,6 +331,7 @@ func _ready() -> void:
 		"max_rev_mps": MAX_REVERSE_MPS,
 		"max_rudder_rad": deg_to_rad(35.0),
 		"rudder_slew_rps": deg_to_rad(16.0),
+		"heel_centripetal_k": 0.151,
 		"is_planing_hull": false,
 	})
 
@@ -1869,6 +1870,8 @@ func _set_moored_at_berth(moored: bool) -> void:
 		_yaw = BERTH_YAW
 		_cam_follow_yaw = BERTH_YAW
 		global_position = BERTH_POS
+		_prev_world_pos = BERTH_POS
+		_world_vel = Vector3.ZERO
 		rotation = Vector3(0.0, BERTH_YAW, 0.0)
 		if _hydro != null:
 			_hydro.reset_motion(false)
@@ -2001,7 +2004,7 @@ func _sync_transform_and_wake(dt: float) -> void:
 		_pitch_vel += ((target_pitch - _pitch_rad) * 7.6 - _pitch_vel * 4.7) * dt
 		_roll_vel += ((target_roll - _roll_rad) * 7.4 - _roll_vel * 4.6) * dt
 		_pitch_rad = clampf(_pitch_rad + _pitch_vel * dt, -0.20, 0.20)
-		_roll_rad = clampf(_roll_rad + _roll_vel * dt, -0.22, 0.22)
+		_roll_rad = clampf(_roll_rad + _roll_vel * dt, -0.218, 0.218)
 
 		rotation_order = EULER_ORDER_YXZ
 		rotation = Vector3(_pitch_rad, _yaw, _roll_rad)
@@ -2386,7 +2389,7 @@ func _step_xo_temp_hold(dt: float) -> void:
 			var ff_t := spd_r * spd_r * 0.85 + spd_r * 0.15
 			hold_thr = clampf(ff_t + (_xo_hold_speed_mps - _speed_mps) * 0.22, 0.0, 1.0)
 		else:
-			ap_steer = clampf(yaw_err * 1.10 + _hydro.yaw_rate * 1.35, -0.75, 0.75)
+			ap_steer = clampf(yaw_err * 1.10 - _hydro.yaw_rate * 1.35, -0.75, 0.75)
 			var rev_r := clampf(absf(_xo_hold_speed_mps) / MAX_REVERSE_MPS, 0.0, 1.0)
 			var ff_r := -(rev_r * rev_r * 0.85 + rev_r * 0.15)
 			hold_thr = clampf(ff_r + (_xo_hold_speed_mps - _speed_mps) * 0.25, -1.0, 0.0)
@@ -2601,9 +2604,9 @@ func _step_ai_autopilot(dt: float) -> void:
 		_active_throttle = clampf(_speed_mps / MAX_REVERSE_MPS, -1.0, 0.0)
 		# Keep hull strictly aligned to BERTH_YAW (bow South) with gentle lateral alignment onto x = 236.5
 		var lat_err := BERTH_POS.x - cur.x
-		var corr_yaw := wrapf(BERTH_YAW + clampf(lat_err * 0.008, -0.09, 0.09), -PI, PI)
+		var corr_yaw := wrapf(BERTH_YAW - clampf(lat_err * 0.008, -0.09, 0.09), -PI, PI)
 		_yaw = lerp_angle(_yaw, corr_yaw, clampf(dt * 2.2, 0.0, 1.0))
-		_rudder = clampf(lat_err * 0.08, -0.35, 0.35)
+		_rudder = clampf(-lat_err * 0.08, -0.35, 0.35)
 		if _hydro != null:
 			_hydro.damp_lateral_and_yaw(dt, 6.0)
 			_hydro.surge_mps = _speed_mps
@@ -3728,7 +3731,7 @@ func _sync_lod_visibility() -> void:
 	if _deck_crew_group != null and is_instance_valid(_deck_crew_group):
 		_deck_crew_group.visible = (not in_enclosed_lower and not in_aft_cabin) and ((_is_controlling and not _drone_remote_paused) or (dist_sq <= 65.0 * 65.0))
 	if _underwater_drive_group != null and is_instance_valid(_underwater_drive_group):
-		_underwater_drive_group.visible = (not _is_moored_at_berth) and (not viewing_interior_walk) and (dist_sq <= 95.0 * 95.0)
+		_underwater_drive_group.visible = (not _is_moored_at_berth) and (not viewing_interior_walk) and (dist_sq <= 62.0 * 62.0)
 
 
 func _update_crew_animations(dt: float) -> void:
@@ -4643,7 +4646,7 @@ func get_vessel_telemetry_dict() -> Dictionary:
 		"heel_deg": rad_to_deg(_roll_rad),
 		"drift_deg": _hydro.get_drift_deg() if (_hydro != null and not _is_moored_at_berth) else 0.0,
 		"yaw_rate_dps": _hydro.get_yaw_rate_dps() if (_hydro != null and not _is_moored_at_berth) else 0.0,
-		"throttle": _throttle_override if _use_throttle_override else clampf(_speed_mps / MAX_FORWARD_MPS, -1.0, 1.0),
+		"throttle": _throttle_override if _use_throttle_override else (clampf(_speed_mps / MAX_REVERSE_MPS, -1.0, 0.0) if _speed_mps < 0.0 else clampf(_speed_mps / MAX_FORWARD_MPS, 0.0, 1.0)),
 		"moored": _is_moored_at_berth,
 		"cam_mode": _cam_mode,
 		"walking_onboard": _is_walking_onboard and _cic_station.is_empty(),
