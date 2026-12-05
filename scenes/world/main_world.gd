@@ -3,7 +3,7 @@ extends Node3D
 ## Wave 5 Main World Orchestrator:
 ## - Single DirectionalLight3D + Atmospheric Sky + Dynamic Deep-Abyss Underwater Fog (0..250m)
 ## - Hardware ArrayOccluder3D across Truong Sa Island, 3 Ports, Brigade 147, Commander Residence & DK1/15
-## - 27 Walkable Isolated Interiors via InteriorManager (0 LightmapGI) + 84 Living Island NPCs + 5 DK1/15 Soldiers
+## - 28 Walkable Isolated Interiors via InteriorManager (0 LightmapGI) + 84 Living Island NPCs + 5 DK1/15 Soldiers
 ## - Open Ocean Archipelago (Song Tu Tay, Sinh Ton, Nam Yet, Coral Reef, 250m Abyss Wreck, Blue Whale/Dolphins/Manta/Seagulls)
 ## - Cleanly Separated GTA HUDs: ExplorationHUD (>90% open), VehicleHUD (Jeep/CQ-01/EC-225), SubmarineHUD (SSN-189 ONLY!)
 ## - 5-Tab CommanderTablet + IslandCommandManager (5 Garrison Orders + 5 Fleet/Aviation Missions) + Photo Album (user://photos/)
@@ -56,10 +56,35 @@ const OUTDOOR_LIFE_SPOTS: Array[Dictionary] = [
 	{"id": "hq561_gift_pickup", "pos": Vector3(-56.0, 2.85, -35.0), "rad": 5.5, "prompt": "[E] Nhận 4 Kiện Quà & Thư Đất Liền Từ Tàu HQ-571"},
 	{"id": "civic_solar_ro", "pos": Vector3(-242.0, 2.52, -246.0), "rad": 5.2, "prompt": "[E] Kiểm Tra Trạm Điện Mặt Trời & Lọc RO"},
 	{"id": "civic_ice_fuel", "pos": Vector3(-204.0, 2.65, -124.0), "rad": 5.2, "prompt": "[E] Duyệt Lệnh Cấp Đá Lạnh & Dầu Diesel Âu Tàu"},
-	{"id": "civic_lighthouse", "pos": Vector3(86.0, 2.55, -184.0), "rad": 5.5, "prompt": "[E] Kiểm Tra Đèn Hải Đăng 30m Trước Đêm Giông"},
+	{"id": "civic_lighthouse", "pos": Vector3(216.0, 2.55, -128.4), "rad": 3.2, "prompt": "[E] Kiểm Tra Đèn Hải Đăng 30m Trước Đêm Giông"},
 	{"id": "civic_pagoda", "pos": Vector3(114.0, 2.55, -184.0), "rad": 5.5, "prompt": "[E] Dâng Hương Cầu Bình An Tại Chùa Trường Sa"},
 	{"id": "civic_veg_garden", "pos": Vector3(-94.0, 2.50, -244.0), "rad": 5.5, "prompt": "[E] Hái Rau Xanh & Nấu Liên Hoan Quân Dân"},
 	{"id": "volleyball_court", "pos": Vector3(-116.0, 2.52, -125.0), "rad": 6.5, "prompt": "[E] Đánh Bóng Chuyền 3v3"},
+]
+
+const LIGHTHOUSE_CENTER_XZ := Vector2(216.0, -138.0)
+const LIGHTHOUSE_BALCONY_Y: float = 30.0
+const LIGHTHOUSE_BALCONY_RETURN_POS := Vector3(216.0, 2.65, -130.6)
+const LIGHTHOUSE_BALCONY_RETURN_YAW: float = PI
+const LIGHTHOUSE_BALCONY_DOOR_SPOT: Dictionary = {
+	"id": "lighthouse_balcony_descend",
+	"pos": Vector3(216.0, 30.00, -136.60),
+	"rad": 2.4,
+	"prompt": "[E] Xuống Chân Tháp Hải Đăng",
+}
+const LIGHTHOUSE_BALCONY_BINO_SPOTS: Array[Dictionary] = [
+	{
+		"id": "lighthouse_balcony_binoculars",
+		"pos": Vector3(214.74, 30.00, -135.66),
+		"rad": 1.15,
+		"prompt": "[E] Ngắm Biển Đông Qua Ống Nhòm 30m",
+	},
+	{
+		"id": "lighthouse_balcony_binoculars",
+		"pos": Vector3(217.84, 30.00, -136.08),
+		"rad": 1.15,
+		"prompt": "[E] Ngắm Biển Đông Qua Ống Nhòm 30m",
+	},
 ]
 
 var _sky_mat: ShaderMaterial = null
@@ -2253,7 +2278,51 @@ func _scan_nearby_interactables() -> void:
 			_hud.set_interact_prompt(room_prompt, show_room_btn)
 		return
 
-	# Case B: Outdoors -> scan vehicles, defense stations, 20 doors, island NPCs, 5 DK1 soldiers & stone benches
+	# Case B: Outdoors -> scan vehicles, defense stations, 28 doors, island NPCs, 5 DK1 soldiers & stone benches
+	# V7.1.1 Wave 3: Elevated 30m Lighthouse Observation Balcony isolation
+	# Standing on the 30m balcony (Y >= 26.0) NEVER triggers ground-floor doors, vehicle boarding, benches, or Call Jeep!
+	var on_lighthouse_balcony := (
+		player_pos.y >= 26.0
+		and absf(player_pos.x - LIGHTHOUSE_CENTER_XZ.x) <= 7.5
+		and absf(player_pos.z - LIGHTHOUSE_CENTER_XZ.y) <= 7.5
+	)
+	if on_lighthouse_balcony:
+		if _door_markers_mm != null and is_instance_valid(_door_markers_mm):
+			_door_markers_mm.visible = false
+		var b_best_d2: float = INF
+		if absf(player_pos.y - LIGHTHOUSE_BALCONY_Y) < 2.6:
+			var lh_dpos: Vector3 = LIGHTHOUSE_BALCONY_DOOR_SPOT["pos"] as Vector3
+			var lh_drad: float = float(LIGHTHOUSE_BALCONY_DOOR_SPOT["rad"])
+			var lh_dx := player_pos.x - lh_dpos.x
+			var lh_dz := player_pos.z - lh_dpos.z
+			var lh_d2 := lh_dx * lh_dx + lh_dz * lh_dz
+			if lh_d2 <= lh_drad * lh_drad:
+				b_best_d2 = lh_d2
+				_nearby_life_spot = LIGHTHOUSE_BALCONY_DOOR_SPOT
+			for bspot in LIGHTHOUSE_BALCONY_BINO_SPOTS:
+				var bpos: Vector3 = bspot["pos"] as Vector3
+				var brad: float = float(bspot["rad"])
+				var bdx := player_pos.x - bpos.x
+				var bdz := player_pos.z - bpos.z
+				var bd2 := bdx * bdx + bdz * bdz
+				if bd2 <= brad * brad and bd2 < b_best_d2:
+					b_best_d2 = bd2
+					_nearby_life_spot = bspot
+		var show_bal_btn := not _nearby_life_spot.is_empty()
+		var bal_prompt := _get_life_spot_prompt(_nearby_life_spot) if show_bal_btn else ""
+		if show_bal_btn != _last_prompt_visible or bal_prompt != _last_prompt_text:
+			_last_prompt_visible = show_bal_btn
+			_last_prompt_text = bal_prompt
+			GameState.has_interact_prompt = show_bal_btn
+			_hud.set_interact_prompt(bal_prompt, show_bal_btn)
+		if _last_chauffeur_prompt_visible:
+			_last_chauffeur_prompt_visible = false
+			_last_secondary_prompt_text = ""
+			_hud.set_chauffeur_board_prompt("", false)
+		_hud.set_call_jeep_visible(false)
+		_player.suppress_weather_hotkey_g = false
+		return
+
 	_update_proximity_door_marker(player_pos)
 	var is_player_swimming := (_player.has_method("is_swimming") and bool(_player.call("is_swimming")))
 	var best_node: Node = null
@@ -2354,6 +2423,8 @@ func _scan_nearby_interactables() -> void:
 
 	# Check Wave 6 Outdoor Fishing, HQ-561 Gifts & Civic Outreach Spots
 	for spot in OUTDOOR_LIFE_SPOTS:
+		if not _nearby_door.is_empty() and str(_nearby_door.get("id", "")) == "lighthouse_tower" and str(spot.get("id", "")) == "civic_lighthouse":
+			continue
 		var spos: Vector3 = spot["pos"]
 		var srad: float = float(spot["rad"])
 		var sd2 := player_pos.distance_squared_to(spos)
@@ -2545,6 +2616,20 @@ func _handle_interact() -> void:
 
 	if not _nearby_life_spot.is_empty():
 		var sid := str(_nearby_life_spot.get("id", ""))
+		if sid == "lighthouse_balcony_descend":
+			if AudioManager != null and AudioManager.has_method("play_door_sound"):
+				AudioManager.call("play_door_sound", false)
+			_player.teleport_to(LIGHTHOUSE_BALCONY_RETURN_POS, LIGHTHOUSE_BALCONY_RETURN_YAW)
+			_hud.show_toast("[HẢI ĐĂNG] Đã xuống chân Tháp Hải Đăng Trường Sa", 4.0)
+			_scan_nearby_interactables()
+			return
+		if sid == "lighthouse_balcony_binoculars":
+			if AudioManager != null and AudioManager.has_method("play_ui_click"):
+				AudioManager.call("play_ui_click")
+			var weather_vi := GameState.get_weather_label_vi() if GameState != null and GameState.has_method("get_weather_label_vi") else "Biển lặng"
+			var beacon_vi := "Đèn Fresnel 18 hải lý đang phát sáng" if (GameState != null and GameState.lighthouse_active) else "Đèn Fresnel trực ban ngày"
+			_hud.show_toast("[ỐNG NHÒM HẢI ĐĂNG 30M] Toàn cảnh 360° Biển Đông: Quân Cảng · Cầu Cảng Kỳ Hạm HQ-179 · Đảo Song Tử Tây · Nhà Giàn DK1/15 | %s · %s (Nhấn [P] chụp ảnh!)" % [weather_vi, beacon_vi], 5.6)
+			return
 		if sid == "atc_flight_report":
 			_hud.open_modal("atc_control")
 			return

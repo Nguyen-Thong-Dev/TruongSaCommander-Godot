@@ -199,9 +199,9 @@ func get_ocean_calm_factor(wx: float, wz: float) -> float:
 	var lock_dist := sqrt(lock_dx * lock_dx + lock_dz * lock_dz)
 	var lock_calm := lerpf(0.10, 1.0, smoothstep(0.0, 26.0, lock_dist))
 
-	# V7.0.0: 1:1 Harbor Shelter (0.10 inside breakwaters -> smooth 1.0 outside harbor entrances, safe at 14m Force-12 storms)
-	var nav_dx := maxf(maxf(4.0 - wx, wx - 354.0), 0.0)
-	var nav_dz := maxf(maxf(-86.0 - wz, wz - 108.0), 0.0)
+	# V7.1.1: 1:1 Harbor Shelter (0.10 inside breakwaters & Outer Frigate Pier HQ-179 berth -> smooth 1.0 outside, safe at 14m Force-12 storms)
+	var nav_dx := maxf(maxf(4.0 - wx, wx - 415.0), 0.0)
+	var nav_dz := maxf(maxf(-86.0 - wz, wz - 148.0), 0.0)
 	var nav_calm := lerpf(0.10, 1.0, smoothstep(0.0, 48.0, sqrt(nav_dx * nav_dx + nav_dz * nav_dz)))
 
 	var civ_dx := maxf(maxf(-126.0 - wx, wx - 4.0), 0.0)
@@ -418,20 +418,22 @@ func sample_seabed_depth(wx: float, wz: float) -> float:
 	var undul_scale := lerpf(0.35, 18.0, smoothstep(1.2, 4.0, t_ts)) + 135.0 * smoothstep(2200.0, 4400.0, ts_dist)
 	var depth := d_shore + d_near + d_inner_shelf + d_outer_shelf + d_deep_sea + undul * undul_scale * smoothstep(1.02, 1.20, t_ts)
 
-	# 2. Dredged Naval Harbor & Civilian Port (X in [-130..360], Z in [-100..160]: 11.5..16.0m) + South/East Approach Fairway
+	# 2. Dredged Naval Harbor, Outer Deepwater Frigate Basin (HQ-179: 15.5..18.0m) & Civilian Port + South/East Approach Fairway
 	var water_mask := smoothstep(1.01, 1.09, t_ts)
-	var hb_dx := maxf(maxf(-130.0 - wx, wx - 360.0), 0.0)
-	var hb_dz := maxf(maxf(-100.0 - wz, wz - 160.0), 0.0)
+	var hb_dx := maxf(maxf(-130.0 - wx, wx - 425.0), 0.0)
+	var hb_dz := maxf(maxf(-100.0 - wz, wz - 170.0), 0.0)
 	var hb_mask := (1.0 - smoothstep(0.0, 72.0, sqrt(hb_dx * hb_dx + hb_dz * hb_dz))) * water_mask
 	if hb_mask > 0.001:
-		var dredge_depth := 12.6 + smoothstep(-95.0, 150.0, wz) * 2.8 + micro_u * 0.30
+		var frigate_basin := smoothstep(355.0, 382.0, wx) * smoothstep(-45.0, -10.0, wz)
+		var dredge_depth := 12.6 + smoothstep(-95.0, 150.0, wz) * 2.8 + frigate_basin * 3.0 + micro_u * 0.30
 		depth = lerpf(depth, dredge_depth, hb_mask)
 
-	var app_dx := maxf(maxf(-60.0 - wx, wx - 460.0), 0.0)
-	var app_dz := maxf(maxf(-70.0 - wz, wz - 260.0), 0.0)
+	var app_dx := maxf(maxf(-60.0 - wx, wx - 480.0), 0.0)
+	var app_dz := maxf(maxf(-70.0 - wz, wz - 280.0), 0.0)
 	var app_mask := (1.0 - smoothstep(0.0, 95.0, sqrt(app_dx * app_dx + app_dz * app_dz))) * water_mask
 	if app_mask > 0.001:
-		depth = maxf(depth, lerpf(depth, 14.2, app_mask))
+		var min_fairway := 14.2 + smoothstep(355.0, 382.0, wx) * 1.4
+		depth = maxf(depth, lerpf(depth, min_fairway, app_mask))
 
 	# 3. SW Fishing Lock dredged shallow basin (X in [-285..-148], Z in [-118..-42]: ~4.5..6.5m)
 	var lk_dx := maxf(maxf(-285.0 - wx, wx - (-148.0)), 0.0)
@@ -518,9 +520,9 @@ const MARINE_RING_LARGE: Array[Vector2] = [
 	Vector2(-385.0, -485.0), # 1: NW
 	Vector2(   0.0, -535.0), # 2: N
 	Vector2( 405.0, -475.0), # 3: NE
-	Vector2( 465.0, -165.0), # 4: E
-	Vector2( 465.0,  195.0), # 5: SE
-	Vector2( 130.0,  235.0), # 6: S
+	Vector2( 510.0, -165.0), # 4: E
+	Vector2( 510.0,  235.0), # 5: SE
+	Vector2( 160.0,  255.0), # 6: S
 	Vector2(-380.0,  125.0), # 7: SW
 ]
 
@@ -529,9 +531,9 @@ const MARINE_RING_SMALL: Array[Vector2] = [
 	Vector2(-355.0, -455.0), # 1: NW
 	Vector2(   0.0, -495.0), # 2: N
 	Vector2( 375.0, -445.0), # 3: NE
-	Vector2( 430.0, -165.0), # 4: E
-	Vector2( 430.0,  175.0), # 5: SE
-	Vector2( 130.0,  205.0), # 6: S
+	Vector2( 465.0, -165.0), # 4: E
+	Vector2( 465.0,  215.0), # 5: SE
+	Vector2( 150.0,  220.0), # 6: S
 	Vector2(-350.0,  105.0), # 7: SW
 ]
 
@@ -541,8 +543,9 @@ func _is_point_in_truong_sa_complex(p: Vector2, is_small_boat: bool) -> bool:
 	if get_normalized_island_t(p.x, p.y) < min_t:
 		return true
 	var pad := 16.0 if is_small_boat else 36.0
-	# Main Naval Port, Finger Piers 2 & 3, Zone B, Floating Drydock & SE Breakwater
-	if p.x >= (4.0 - pad) and p.x <= (364.0 + pad) and p.y >= (-16.0 - pad) and p.y <= (126.0 + pad):
+	var port_max_x := 384.0 if is_small_boat else 402.0
+	# Main Naval Port, Finger Piers 2 & 3, Zone B, Floating Drydock, SE Breakwater, Outer Frigate Pier & HQ-179 Berth
+	if p.x >= (4.0 - pad) and p.x <= (port_max_x + pad) and p.y >= (-16.0 - pad) and p.y <= (148.0 + pad):
 		return true
 	# South Naval Causeway & Mainland Port & SW Fishing Lock
 	if p.x >= (-296.0 - pad) and p.x <= (24.0 + pad) and p.y >= (-142.0 - pad) and p.y <= (-16.0 + pad):
@@ -662,6 +665,7 @@ func clamp_marine_destination(raw_target_xz: Vector2, is_small_boat: bool = fals
 			p = _push_out_rect_xz(p, 289.5, 316.5, 14.0, 98.5)        # Floating Drydock
 			p = _push_out_rect_xz(p, 343.5, 364.5, -16.5, 126.5)      # SE Breakwater
 			p = _push_out_rect_xz(p, 319.5, 364.5, 107.5, 126.5)      # SE Breakwater South Spur
+			p = _push_out_rect_xz(p, 359.6, 382.4, -12.4, 147.4)      # Outer Deepwater Frigate Pier (HQ-179)
 			p = _push_out_rect_xz(p, 3.5, 24.5, -110.5, -7.5)         # South Naval Causeway
 			p = _push_out_rect_xz(p, -112.4, -14.5, -50.4, -29.6)     # Mainland Passenger Port Quay
 			p = _push_out_rect_xz(p, -76.4, -35.6, -58.4, -47.0)      # Mainland Terminal North Apron
@@ -708,7 +712,7 @@ func clamp_marine_destination(raw_target_xz: Vector2, is_small_boat: bool = fals
 	if p.x >= 18.0 and p.x <= 355.0 and p.y >= -95.0 and p.y <= -12.0:
 		if is_small_boat:
 			return Vector2(clampf(p.x, 82.0, 340.0), clampf(p.y, -72.0, -24.0))
-		return Vector2(428.0, -52.0)
+		return Vector2(455.0, -52.0)
 
 	var min_t := 1.26 if is_small_boat else 1.42
 	var pad := 28.0 if is_small_boat else 54.0
@@ -724,11 +728,12 @@ func clamp_marine_destination(raw_target_xz: Vector2, is_small_boat: bool = fals
 			var safe_r := truong_sa_shore_radius(ang) * (min_t + 0.02)
 			p = ISLAND_CENTER + rel.normalized() * safe_r
 
-		# 2. Push out of Naval Port / Finger Piers / Zone B / SE Breakwater AABB
+		# 2. Push out of Naval Port / Finger Piers / Zone B / SE Breakwater / Outer Frigate Pier & HQ-179 AABB
+		var port_max_x := 384.0 if is_small_boat else 402.0
 		var px0 := 4.0 - pad
-		var px1 := 364.0 + pad
+		var px1 := port_max_x + pad
 		var pz0 := -16.0 - pad
-		var pz1 := 126.0 + pad
+		var pz1 := 148.0 + pad
 		if p.x > px0 and p.x < px1 and p.y > pz0 and p.y < pz1:
 			# Choose closest seaward exit (South or East; allow North only for CQ-01 if clearly north of pier)
 			var d_s := pz1 - p.y
@@ -801,13 +806,13 @@ func build_safe_marine_route(from_xz: Vector2, raw_target_xz: Vector2, is_small_
 					route.append(wp_l)
 					cur = wp_l
 	elif start_in_north_cove:
-		# Departing North-of-Pier CQ cove / SE Beach: ALWAYS route East around SE Breakwater via (165, -52) -> (428, -52)
+		# Departing North-of-Pier CQ cove / SE Beach: ALWAYS route East around SE Breakwater & Outer Frigate Pier via (165, -52) -> (455, -52)
 		if not goal_in_north_cove:
 			var stage_cq := Vector2(165.0, -52.0)
 			if cur.distance_to(stage_cq) > 18.0:
 				route.append(stage_cq)
 				cur = stage_cq
-			var east_exit := Vector2(428.0, -52.0)
+			var east_exit := Vector2(455.0, -52.0)
 			if cur.distance_to(east_exit) > 18.0:
 				route.append(east_exit)
 				cur = east_exit
@@ -822,11 +827,11 @@ func build_safe_marine_route(from_xz: Vector2, raw_target_xz: Vector2, is_small_
 		if not (goal_in_south_harbor and cur.distance_to(goal_xz) < 95.0 and not _segment_hits_truong_sa_complex(cur, goal_xz, small_mode)):
 			var exit_pt: Vector2
 			if cur.x >= 224.0:
-				exit_pt = Vector2(maxf(cur.x, 246.0), 185.0)
+				exit_pt = Vector2(maxf(cur.x, 246.0), 198.0)
 			elif cur.x >= 166.0:
-				exit_pt = Vector2(184.0, 172.0)
+				exit_pt = Vector2(184.0, 196.0)
 			else:
-				exit_pt = Vector2(clampf(cur.x, 42.0, 118.0), 162.0)
+				exit_pt = Vector2(clampf(cur.x, 42.0, 118.0), 202.0)
 			if cur.distance_to(exit_pt) > 20.0 and (goal_xz.distance_to(cur) > 35.0):
 				route.append(exit_pt)
 				cur = exit_pt
@@ -839,8 +844,8 @@ func build_safe_marine_route(from_xz: Vector2, raw_target_xz: Vector2, is_small_
 		post_waypoints.append(Vector2(-248.0, -78.0))
 		post_waypoints.append(goal_xz)
 	elif goal_in_north_cove and not start_in_north_cove:
-		route_goal = Vector2(428.0, -52.0)
-		post_waypoints.append(Vector2(428.0, -52.0))
+		route_goal = Vector2(455.0, -52.0)
+		post_waypoints.append(Vector2(455.0, -52.0))
 		post_waypoints.append(Vector2(165.0, -52.0))
 		post_waypoints.append(goal_xz)
 	elif goal_in_mainland and not start_in_mainland:
@@ -849,7 +854,7 @@ func build_safe_marine_route(from_xz: Vector2, raw_target_xz: Vector2, is_small_
 		post_waypoints.append(ml_gate)
 		post_waypoints.append(goal_xz)
 	elif goal_in_south_harbor and not start_in_south_harbor:
-		var sh_gate := Vector2(clampf(goal_xz.x, 42.0, 268.0), 185.0)
+		var sh_gate := Vector2(clampf(goal_xz.x, 42.0, 268.0), 192.0)
 		route_goal = sh_gate
 		post_waypoints.append(sh_gate)
 		post_waypoints.append(goal_xz)

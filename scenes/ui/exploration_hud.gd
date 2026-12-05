@@ -54,6 +54,7 @@ const MINIMAP_LANDMARKS: Array[Dictionary] = [
 	{"icon": "boat", "col": Color(0.38, 0.96, 0.64), "pos": Vector2(106.0, -16.5)}, # Ca nô CQ-01
 	{"icon": "jeep", "col": Color(0.76, 0.96, 0.42), "pos": Vector2(108.0, -135.0)},# Xe Jeep UAZ-469
 	{"icon": "helicopter", "col": Color(0.98, 0.72, 0.28), "pos": Vector2(128.0, -266.0)}, # Sân đỗ EC-225
+	{"icon": "lighthouse", "col": Color(1.0, 0.88, 0.36), "pos": Vector2(216.0, -138.0)}, # Hải Đăng Mũi Đông Nam
 ]
 
 
@@ -61,7 +62,7 @@ class RotatingMinimapControl extends Control:
 	signal minimap_tapped
 
 	const SHORE_POINTS: int = 28
-	const LANDMARK_ICONS: PackedStringArray = ["home", "hq", "anchor", "boat", "jeep", "helicopter"]
+	const LANDMARK_ICONS: PackedStringArray = ["home", "hq", "anchor", "boat", "jeep", "helicopter", "lighthouse"]
 	const LANDMARK_COLORS: PackedColorArray = [
 		Color(1.0, 0.86, 0.34),
 		Color(1.0, 0.44, 0.38),
@@ -69,6 +70,7 @@ class RotatingMinimapControl extends Control:
 		Color(0.38, 0.98, 0.66),
 		Color(0.76, 0.96, 0.42),
 		Color(0.98, 0.72, 0.28),
+		Color(1.0, 0.88, 0.36),
 	]
 
 	var player_pos: Vector3 = Vector3(44.0, 3.0, -2.0)
@@ -83,6 +85,8 @@ class RotatingMinimapControl extends Control:
 	var _arrow_scratch: PackedVector2Array = PackedVector2Array()
 	var _diamond_scratch: PackedVector2Array = PackedVector2Array()
 	var _tri_scratch: PackedVector2Array = PackedVector2Array()
+	var _pier_scratch: PackedVector2Array = PackedVector2Array()
+	var _bridge_scratch: PackedVector2Array = PackedVector2Array()
 	var _lm_positions: PackedVector2Array = PackedVector2Array()
 	var _lm_textures: Array[Texture2D] = []
 	var _tex_c295m: Texture2D = null
@@ -105,9 +109,12 @@ class RotatingMinimapControl extends Control:
 		_arrow_scratch.resize(4)
 		_diamond_scratch.resize(4)
 		_tri_scratch.resize(3)
+		_pier_scratch.resize(4)
+		_bridge_scratch.resize(4)
 		_lm_positions.resize(LANDMARK_ICONS.size())
 		_lm_positions[0] = Vector2(120.0, -124.0)
 		_lm_positions[1] = Vector2(0.0, -218.0)
+		_lm_positions[6] = Vector2(216.0, -138.0)
 		_lm_textures.resize(LANDMARK_ICONS.size())
 		if UIIcons != null:
 			for i in range(LANDMARK_ICONS.size()):
@@ -177,7 +184,7 @@ class RotatingMinimapControl extends Control:
 
 		# Truong Sa Lon island superellipse footprint rotated by player heading (cached 28 pts, 0 heap allocs!)
 		var dist_island := Vector2(player_pos.x - OceanPhysics.ISLAND_CENTER.x, player_pos.z - OceanPhysics.ISLAND_CENTER.y).length()
-		if dist_island < 560.0 and _shore_world_pts.size() == SHORE_POINTS:
+		if dist_island < 640.0 and _shore_world_pts.size() == SHORE_POINTS:
 			var max_r := r - 2.0
 			var max_r_sq := max_r * max_r
 			for i in range(SHORE_POINTS):
@@ -191,6 +198,36 @@ class RotatingMinimapControl extends Control:
 			if Geometry2D.triangulate_polygon(_poly_scratch).size() >= 3:
 				draw_colored_polygon(_poly_scratch, Color(0.18, 0.44, 0.24, 0.78))
 				draw_polyline(_poly_scratch, Color(0.76, 0.72, 0.52, 0.70), 1.4, true)
+
+			# Outer Deepwater Frigate Pier (HQ-179 x=[362..380], z=[-10..145]) & Zone B Bridge ([354..362, -10..14])
+			var pier_dx := maxf(0.0, maxf(354.0 - player_pos.x, player_pos.x - 380.0))
+			var pier_dz := maxf(0.0, maxf(-10.0 - player_pos.z, player_pos.z - 145.0))
+			if pier_dx * pier_dx + pier_dz * pier_dz <= 255.0 * 255.0:
+				_bridge_scratch[0] = _world_to_radar(354.0, -10.0, center, scale_px, cos_h, sin_h)
+				_bridge_scratch[1] = _world_to_radar(362.0, -10.0, center, scale_px, cos_h, sin_h)
+				_bridge_scratch[2] = _world_to_radar(362.0, 14.0, center, scale_px, cos_h, sin_h)
+				_bridge_scratch[3] = _world_to_radar(354.0, 14.0, center, scale_px, cos_h, sin_h)
+				for bi in range(4):
+					var boff := _bridge_scratch[bi] - center
+					var blsq := boff.length_squared()
+					if blsq > max_r_sq:
+						_bridge_scratch[bi] = center + boff * (max_r / sqrt(blsq))
+				if Geometry2D.triangulate_polygon(_bridge_scratch).size() >= 3:
+					draw_colored_polygon(_bridge_scratch, Color(0.62, 0.68, 0.74, 0.84))
+
+				_pier_scratch[0] = _world_to_radar(362.0, -10.0, center, scale_px, cos_h, sin_h)
+				_pier_scratch[1] = _world_to_radar(380.0, -10.0, center, scale_px, cos_h, sin_h)
+				_pier_scratch[2] = _world_to_radar(380.0, 145.0, center, scale_px, cos_h, sin_h)
+				_pier_scratch[3] = _world_to_radar(362.0, 145.0, center, scale_px, cos_h, sin_h)
+				for pi in range(4):
+					var poff := _pier_scratch[pi] - center
+					var plsq := poff.length_squared()
+					if plsq > max_r_sq:
+						_pier_scratch[pi] = center + poff * (max_r / sqrt(plsq))
+				if Geometry2D.triangulate_polygon(_pier_scratch).size() >= 3:
+					draw_colored_polygon(_pier_scratch, Color(0.68, 0.74, 0.80, 0.90))
+					draw_polyline(_pier_scratch, Color(0.96, 0.86, 0.42, 0.82), 1.2, true)
+					draw_line(_pier_scratch[3], _pier_scratch[0], Color(0.96, 0.86, 0.42, 0.82), 1.2, true)
 
 		# Runway 09/27 strip
 		var rwy_a := _world_to_radar(-165.0, -326.0, center, scale_px, cos_h, sin_h)
@@ -2585,7 +2622,12 @@ func _get_short_location_vi() -> String:
 		return "Rãnh 250m · Tàu Cổ"
 	if OceanPhysics.is_inside_chief_house_reserve(p.x, p.z, 3.0):
 		return "Nhà Riêng"
-	if p.x >= 146.0 and p.x <= 212.0 and p.z >= -150.0 and p.z <= -104.0:
+	var dist_lh := Vector2(p.x - 216.0, p.z + 138.0).length()
+	if p.y >= 26.0 and dist_lh < 12.0:
+		return "Ban Công Hải Đăng 30m"
+	if dist_lh < 18.0:
+		return "Mũi Hải Đăng Trường Sa"
+	if p.x >= 146.0 and p.x <= 200.0 and p.z >= -150.0 and p.z <= -104.0:
 		return "Trận Địa Bastion-P"
 	if p.x <= -178.0 and p.z >= -320.0 and p.z <= -244.0:
 		return "Trận Địa S-400 Tây Bắc"
@@ -2595,6 +2637,8 @@ func _get_short_location_vi() -> String:
 		return "Hầm Cảnh Báo Sớm"
 	if p.x >= 146.0 and p.x <= 250.0 and p.z >= -248.0 and p.z <= -148.0:
 		return "Lữ Đoàn 147"
+	if p.x >= 358.0 and p.x <= 418.0 and p.z >= -14.0 and p.z <= 152.0:
+		return "Cầu Cảng Kỳ Hạm HQ-179"
 	if p.z >= -40.0 and p.z <= 125.0 and p.x >= 248.0 and p.x <= 375.0:
 		return "Xưởng Molniya · Zone B"
 	if p.z >= -24.0 and p.z <= 125.0 and p.x >= 190.0 and p.x < 248.0:

@@ -75,6 +75,9 @@ const AVENUE_STREET_FURNITURE_2D: Array[Vector2] = [
 	Vector2(-215.0, -141.5), Vector2(-200.5, -141.5), Vector2(-171.5, -141.5),
 	Vector2(-154.5, -141.5), Vector2(-126.0, -141.4), Vector2(-104.0, -141.4),
 	Vector2(-195.5, -142.8), Vector2(-123.5, -142.8), Vector2(-14.0, -246.4),
+	# V7.1.1 SE Lighthouse Cape Terrace streetlamps, overlook benches & trash bin
+	Vector2(204.2, -146.2), Vector2(226.5, -146.2), Vector2(204.2, -126.0), Vector2(172.0, -149.9),
+	Vector2(209.0, -126.8), Vector2(225.2, -135.8), Vector2(206.0, -135.8),
 ]
 
 const AVENUE_DOORWAYS_2D: Array[Vector2] = [
@@ -98,8 +101,8 @@ const AVENUE_DOORWAYS_2D: Array[Vector2] = [
 	Vector2(-174.0, -122.85), Vector2(-174.0, -120.2),
 	Vector2( -84.0, -264.0),  Vector2( -84.0, -261.8),
 	Vector2(-146.0, -264.0),  Vector2(-146.0, -261.8),
-	# Non-interior landmark entrances & military gates
-	Vector2(  86.0, -187.0),  Vector2( 105.0, -192.0),
+	# Lighthouse Cape interior entrance & non-interior landmark gates
+	Vector2( 216.0, -133.0),  Vector2( 216.0, -130.6),  Vector2( 105.0, -192.0),
 	Vector2( 149.4, -192.0),  Vector2(  24.0, -254.0),
 	Vector2(  76.0, -254.0),  Vector2(  76.0, -258.5), Vector2(122.0, -254.0),
 ]
@@ -130,6 +133,11 @@ const CONTACT_SHADOW_BENCHES: Array[Array] = [
 	[Vector3(-39.5, 2.85, -41.5),   0.0],
 	[Vector3(-64.0, 2.85, -52.4),   PI],
 	[Vector3(-48.0, 2.85, -52.4),   PI],
+	# V7.1.1 Bang Vuong Mini-Garden benches (old lighthouse site) & SE Lighthouse Cape overlook benches
+	[Vector3( 84.35, 2.495, -197.85), 0.0],
+	[Vector3( 87.65, 2.495, -197.85), 0.0],
+	[Vector3(209.0,  2.495, -126.8),  0.46],
+	[Vector3(225.2,  2.495, -135.8),  0.60],
 ]
 
 var _wind_materials: Array[ShaderMaterial] = []
@@ -972,6 +980,20 @@ func _is_clear_for_tree(wx: float, wz: float) -> bool:
 		return false
 	if wx >= -24.0 and wx <= -16.0 and wz >= -362.0 and wz <= -357.0:
 		return false
+	# Keep V7.1.1 SE Lighthouse Cape (216, -138), stone terrace & SE coastal walkway clear of procedural trees
+	var dx_lh := wx - 216.0
+	var dz_lh := wz + 138.0
+	if dx_lh * dx_lh + dz_lh * dz_lh < 14.5 * 14.5:
+		return false
+	if wx >= 201.5 and wx <= 238.5 and wz >= -150.5 and wz <= -121.0:
+		return false
+	if wx >= 134.5 and wx <= 207.5 and wz >= -151.0 and wz <= -146.0:
+		return false
+	if wx >= 134.5 and wx <= 141.5 and wz >= -172.5 and wz <= -147.0:
+		return false
+	# Keep V7.1.1 Bang Vuong Mini-Garden paved courtyard (86, -192) clear of random trees (centerpiece planted explicitly!)
+	if wx >= 76.0 and wx <= 96.0 and wz >= -201.5 and wz <= -182.5:
+		return false
 	var dx_hp := wx - 128.0
 	var dz_hp := wz + 266.0
 	if dx_hp * dx_hp + dz_hp * dz_hp < 16.0 * 16.0:
@@ -1033,8 +1055,14 @@ func _is_clear_for_grass(wx: float, wz: float) -> bool:
 		return false
 	if wx >= 142.5 and wx <= 150.0 and wz >= -200.5 and wz <= -191.5:
 		return false
-	# Lighthouse base + forecourt (86, -192) & Pagoda courtyard pad (118, -192)
-	if wx >= 79.8 and wx <= 92.2 and wz >= -198.2 and wz <= -178.5:
+	# Bang Vuong Mini-Garden courtyard + entry footpaths (86, -192) & Pagoda courtyard pad (118, -192)
+	if wx >= 77.5 and wx <= 94.5 and wz >= -200.5 and wz <= -183.5:
+		return false
+	if wx >= 83.0 and wx <= 89.0 and wz >= -184.5 and wz <= -178.5:
+		return false
+	if wx >= 75.5 and wx <= 78.5 and wz >= -194.8 and wz <= -189.2:
+		return false
+	if wx >= 93.5 and wx <= 96.5 and wz >= -194.8 and wz <= -189.2:
 		return false
 	if wx >= 95.0 and wx <= 132.2 and wz >= -204.2 and wz <= -178.5:
 		return false
@@ -1128,6 +1156,13 @@ func _is_clear_for_grass(wx: float, wz: float) -> bool:
 	if wx >= -50.0 and wx <= 10.0 and wz >= -397.0 and wz <= -362.0:
 		return false
 	if wx >= -24.0 and wx <= -16.0 and wz >= -362.0 and wz <= -357.0:
+		return false
+	# 9. V7.1.1 SE Lighthouse Cape Stone Terrace (216, -138) & SE Coastal Walkway
+	if wx >= 202.5 and wx <= 236.8 and wz >= -148.2 and wz <= -122.4:
+		return false
+	if wx >= 135.8 and wx <= 207.5 and wz >= -150.3 and wz <= -146.9:
+		return false
+	if wx >= 135.8 and wx <= 140.7 and wz >= -172.5 and wz <= -147.0:
 		return false
 	return true
 
@@ -1258,7 +1293,7 @@ func _is_clear_for_flower_bed(wx: float, wz: float, yaw: float) -> bool:
 # SHARED TREE INSTANCE APPENDERS (+0 DRAW CALLS FOR ALL ROADSIDE AVENUE TREES!)
 # ==============================================================================
 
-func _append_bang_vuong_tree(wx: float, wz: float, wy: float, sc: float, yaw: float) -> void:
+func _append_bang_vuong_tree(wx: float, wz: float, wy: float, sc: float, yaw: float, shadow_y: float = NAN) -> void:
 	var tilt_x := _rng.randf_range(-0.04, 0.04)
 	var tilt_z := _rng.randf_range(-0.04, 0.04)
 	var tree_basis := Basis.from_euler(Vector3(tilt_x, yaw, tilt_z)).scaled(Vector3(sc, sc, sc))
@@ -1272,8 +1307,9 @@ func _append_bang_vuong_tree(wx: float, wz: float, wy: float, sc: float, yaw: fl
 		_rng.randf_range(0.88, 1.04)
 	))
 	_add_trunk_collider(wx, wz, 0.44, 3.0, wy)
-	if wy >= 2.30:
-		_append_contact_shadow(wx, wy, wz, 2.05 * sc, 2.05 * sc, yaw, 1.0)
+	var sy := wy if is_nan(shadow_y) else shadow_y
+	if sy >= 2.30:
+		_append_contact_shadow(wx, sy, wz, 2.05 * sc, 2.05 * sc, yaw, 1.0)
 
 	# 6 hanging square lantern fruits tucked cleanly under umbrella boughs
 	for fi in range(6):
@@ -1353,7 +1389,7 @@ func _build_bang_vuong() -> void:
 	var tree_spots: Array[Vector2] = [
 		Vector2(-60.0, -142.0), Vector2(-60.0, -184.0), Vector2(-60.0, -206.0),
 		Vector2(62.0, -142.0), Vector2(62.0, -166.0), Vector2(62.0, -212.0),
-		Vector2(98.0, -164.0), Vector2(102.0, -210.0), Vector2(136.0, -164.0),
+		Vector2(98.0, -164.0), Vector2(102.0, -210.0), Vector2(131.5, -163.5),
 		Vector2(138.0, -208.0), Vector2(-84.0, -162.0), Vector2(-84.0, -208.0),
 		Vector2(-114.0, -206.0), Vector2(-156.0, -206.0), Vector2(-156.0, -184.0),
 		Vector2(-190.0, -212.0), Vector2(-190.0, -176.0), Vector2(-236.0, -196.0),
@@ -1365,6 +1401,8 @@ func _build_bang_vuong() -> void:
 		var sc := _rng.randf_range(0.92, 1.24)
 		var yaw := _rng.randf_range(0.0, TAU)
 		_append_bang_vuong_tree(sp.x, sp.y, gy, sc, yaw)
+	# V7.1.1 Centerpiece Cay Bang Vuong in the raised stone planter at BangVuongMiniGarden (86, -192)
+	_append_bang_vuong_tree(86.0, -192.0, gy + 0.46, 1.06, 0.45, gy + 0.095)
 
 
 # ==============================================================================
@@ -1544,8 +1582,8 @@ func _append_roadside_avenue_trees() -> void:
 		var smax := 1.08 if kind == "bang_vuong" else 1.16
 		_try_add_avenue_tree(kind, float(sp[0]), -190.0, "west_main_axis_s", smin, smax, NAN, false, Vector2.RIGHT)
 
-	# 2. East Bypass Avenue around Lighthouse & Pagoda (x = 63.0, x = 66.5, z = -169.4, x = 133.4):
-	#    Bang Vuong, Dua Bien & Phong Ba — Lighthouse & Pagoda forecourts wide open, Kamaz z=-153 100% clear!
+	# 2. East Bypass Avenue around Bang Vuong Garden & Pagoda (x = 63.0, x = 66.5, z = -169.4, x = 133.4):
+	#    Bang Vuong, Dua Bien & Phong Ba — Garden & Pagoda forecourts wide open, Kamaz z=-153 100% clear!
 	var east_bypass_specs: Array[Array] = [
 		[ 63.0, -221.5, "coconut",    0.94, 1.14, Vector2.DOWN],
 		[ 63.0, -157.5, "coconut",    0.94, 1.14, Vector2.DOWN],
@@ -1904,17 +1942,18 @@ func _build_roadside_flower_beds() -> void:
 		add_bed.call(ax, -190.4, 0.0, p_idx, 1.02)
 		p_idx += 1
 
-	# 4. East Bypass Avenue, Lighthouse & Pagoda paths (Bougainvillea, Frangipani & Marigold accents!)
+	# 4. East Bypass Avenue, Bang Vuong Garden & Pagoda paths (Bougainvillea, Frangipani & Marigold accents!)
 	for ez in [-185.0, -176.2]:
 		add_bed.call(67.0, ez, PI * 0.5, p_idx, 1.02)
 		p_idx += 1
 	for ex in [76.5, 85.0, 93.0, 104.0, 112.5, 120.0, 126.5]:
 		add_bed.call(ex, -170.0, 0.0, p_idx, 1.02)
 		p_idx += 1
-	# Lighthouse forecourt flanks & Pagoda West/East garden borders
-	add_bed.call(79.0, -183.0, PI * 0.5, 1, 1.05)
-	add_bed.call(93.0, -183.0, PI * 0.5, 3, 1.05)
-	add_bed.call(94.0, -188.5, PI * 0.5, 2, 1.10)
+	# Bang Vuong Garden South & North borders + Pagoda East garden borders
+	add_bed.call(80.0, -182.2, 0.0, 1, 1.05)
+	add_bed.call(92.0, -182.2, 0.0, 3, 1.05)
+	add_bed.call(82.5, -201.6, 0.0, 2, 1.06)
+	add_bed.call(89.5, -201.6, 0.0, 0, 1.06)
 	add_bed.call(133.8, -186.5, PI * 0.5, 3, 1.02)
 	add_bed.call(133.8, -194.5, PI * 0.5, 0, 1.02)
 

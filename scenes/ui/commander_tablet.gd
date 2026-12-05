@@ -28,12 +28,14 @@ const MAP_POIS: Array[Dictionary] = [
 	{"id": "jeep", "icon": "jeep", "name": "Xe Chỉ Huy UAZ-469", "pos": Vector3(104.0, 2.70, -135.0), "yaw": -1.55, "col": Color(0.76, 0.96, 0.42), "tp": true},
 	{"id": "pier", "icon": "submarine", "name": "Quân Cảng & Kilo 636 HQ-182", "pos": Vector3(58.0, 3.05, 1.5), "yaw": 0.0, "col": Color(0.32, 0.92, 1.0), "tp": true},
 	{"id": "csb8002", "icon": "csb", "name": "Tàu CSB 8002", "pos": Vector3(224.0, 2.85, 58.0), "yaw": -PI * 0.5, "col": Color(1.0, 0.56, 0.24), "tp": true},
+	{"id": "hq179_pier", "icon": "anchor", "name": "Cầu Cảng Kỳ Hạm HQ-179", "pos": Vector3(375.5, 3.05, 62.0), "yaw": -PI * 0.5, "col": Color(0.42, 0.90, 1.0), "tp": true},
 	{"id": "cq", "icon": "boat", "name": "Xuồng Tuần Tra CQ-01", "pos": Vector3(106.0, 3.05, -8.0), "yaw": 0.0, "col": Color(0.38, 0.98, 0.66), "tp": true},
 	{"id": "heli", "icon": "helicopter", "name": "Sân Đỗ Trực Thăng EC-225", "pos": Vector3(121.0, 2.75, -260.0), "yaw": -0.82, "col": Color(0.98, 0.72, 0.28), "tp": true},
 	{"id": "air_terminal", "icon": "plane", "name": "Nhà Ga Hàng Không Trường Sa", "pos": Vector3(76.0, 2.65, -242.0), "yaw": 0.0, "col": Color(0.36, 0.86, 1.0), "tp": true},
 	{"id": "uav", "icon": "uav", "name": "Tiểu Đoàn UAV", "pos": Vector3(-84.0, 2.65, -261.8), "yaw": 0.0, "col": Color(0.28, 0.96, 0.64), "tp": true},
 	{"id": "brigade", "icon": "soldier", "name": "Căn Cứ Lữ Đoàn HQĐB 147", "pos": Vector3(196.0, 2.65, -214.0), "yaw": 0.0, "col": Color(0.45, 0.85, 0.42), "tp": true},
 	{"id": "bastion_site", "icon": "missile", "name": "Trận Địa Bastion-P", "pos": Vector3(146.0, 2.65, -138.0), "yaw": 0.0, "col": Color(1.0, 0.42, 0.30), "tp": true},
+	{"id": "lighthouse", "icon": "lighthouse", "name": "Hải Đăng Trường Sa (Ban Công 30m)", "pos": Vector3(216.0, 2.65, -130.6), "yaw": PI, "col": Color(1.0, 0.88, 0.34), "tp": true},
 	{"id": "s400_site", "icon": "radar", "name": "Trận Địa S-400 Tây Bắc", "pos": Vector3(-198.0, 2.65, -280.0), "yaw": 0.0, "col": Color(0.32, 0.88, 1.0), "tp": true},
 	{"id": "s400_site_ne", "icon": "radar", "name": "Trận Địa S-400 Đông Bắc", "pos": Vector3(198.0, 2.65, -278.0), "yaw": 0.0, "col": Color(0.32, 0.88, 1.0), "tp": true},
 	{"id": "aewc_bunker", "icon": "radar", "name": "Hầm Chỉ Huy Cảnh Báo Sớm AEW&C", "pos": Vector3(-20.0, 2.65, -361.0), "yaw": 0.0, "col": Color(0.24, 0.94, 0.88), "tp": true},
@@ -266,6 +268,30 @@ class ArchipelagoMapCanvas extends Control:
 		var r_a := _world_to_screen(-170.0, -326.0)
 		var r_b := _world_to_screen( 170.0, -326.0)
 		draw_line(r_a, r_b, Color(0.84, 0.88, 0.92, 0.8), maxf(2.0, 14.0 * zoom_px_per_m))
+
+		# 1B. Outer Deepwater Frigate Pier (Flagship HQ-179 x=[362..380], z=[-10..145]) & Zone B Bridge ([354..362, -10..14])
+		if zoom_px_per_m >= 0.06:
+			var br_tl := _world_to_screen(354.0, -10.0)
+			var br_br := _world_to_screen(362.0, 14.0)
+			var br_rect := Rect2(br_tl, Vector2(maxf(2.0, br_br.x - br_tl.x), maxf(3.0, br_br.y - br_tl.y)))
+			draw_rect(br_rect, Color(0.62, 0.68, 0.74, 0.88))
+			var fp_tl := _world_to_screen(362.0, -10.0)
+			var fp_br := _world_to_screen(380.0, 145.0)
+			var fp_rect := Rect2(fp_tl, Vector2(maxf(3.0, fp_br.x - fp_tl.x), maxf(10.0, fp_br.y - fp_tl.y)))
+			draw_rect(fp_rect, Color(0.68, 0.74, 0.80, 0.92))
+			draw_rect(fp_rect, Color(0.96, 0.86, 0.42, 0.86), false, 1.4)
+			var bcn_sc := _world_to_screen(371.0, 143.5)
+			draw_circle(bcn_sc, maxf(2.0, 2.4 * zoom_px_per_m), Color(0.24, 0.96, 0.56, 0.95))
+
+			# Relocated SE Cape Truong Sa Lighthouse tower & golden beacon halo at (216.0, -138.0)
+			var lh_sc := _world_to_screen(216.0, -138.0)
+			if Rect2(Vector2(-32.0, -32.0), size + Vector2(64.0, 64.0)).has_point(lh_sc):
+				var halo_r := maxf(6.5, 11.0 * zoom_px_per_m)
+				draw_circle(lh_sc, halo_r, Color(1.0, 0.88, 0.32, 0.22))
+				draw_arc(lh_sc, halo_r, 0.0, TAU, 20, Color(1.0, 0.90, 0.42, 0.72), 1.3, true)
+				var tower_r := maxf(3.0, 4.0 * zoom_px_per_m)
+				draw_circle(lh_sc, tower_r, Color(0.98, 0.96, 0.90, 0.96))
+				draw_arc(lh_sc, tower_r, 0.0, TAU, 16, Color(0.88, 0.24, 0.22, 0.95), 1.4, true)
 
 		# 2. Draw All 6 Offshore Island Landmasses/Outlines + Coral Reef & Abyssal Trench Zones
 		_draw_island_ellipse(Vector2(-720.0, -1650.0), 92.0, 62.0, Color(0.20, 0.56, 0.32, 0.88), Color(0.82, 0.78, 0.56, 0.85), 7.0)

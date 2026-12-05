@@ -16,7 +16,10 @@ class_name NavalDockyard
 ##      extended bow/stern 2-tier scaffolding, 2 rotating mini wing-wall cranes, 2 ballast water pumps,
 ##      3 live arc-welding spark spots + 1 high-pressure hull wash mist, amber beacons, East Fabrication &
 ##      Spare Parts staging yards, and 6 articulated 17-bone HumanoidRigHelper engineers & mechanics!
-##   9. Expanded SE Breakwater [346..362, -14..118] + South Spur [322..362, 110..124] + Tetrapods + Green Beacon (324, 117).
+##   9. Expanded SE Breakwater [346..362, 14..118] + South Spur [322..362, 110..124] + Tetrapods + Green Beacon (324, 117).
+##  10. Outer Deepwater Frigate Pier [362..380, -10..145] (155m x 18m, Y = 2.95m, seabed -5.5m) for Flagship HQ-179
+##      Dinh Tien Hoang berth at (392.0, 0.0, 62.0), yaw = PI, with wide Zone B access ramp, 2 SE Breakwater staircases,
+##      heavy double-bitt bollards, marine fenders, shore fuel/440V power manifolds, night-synced poles & South green beacon.
 
 const CREW_LOD_DIST_SQ: float = 95.0 * 95.0
 const CREW_INSPECT_DIST_SQ: float = 6.0 * 6.0
@@ -62,6 +65,7 @@ func _ready() -> void:
 	_setup_live_overhaul_effects()
 	_spawn_dockyard_crew()
 	_build_se_breakwater_and_tetrapods()
+	_build_outer_frigate_pier()
 	_spawn_molniya_squadron()
 	_spawn_static_kilo_hq183()
 
@@ -411,10 +415,12 @@ func _build_zone_b_apron_and_hangar() -> void:
 
 	# 5. Heavy Technical Apron [250..354, -14..14] (104m x 28m)
 	WorldBuilderUtils.add_box(self, Vector3(302.0, deck_cy, 0.0), Vector3(104.0, deck_h, 28.0), m_dark, true, false, "HeavyTechnicalApron")
-	# Yellow safety perimeter curbs (leaving West spine [z=-10..6] & South drydock bridge [x=296..310] open!)
+	# Yellow safety perimeter curbs (leaving West spine [z=-10..6], South drydock bridge [x=296..310] & SE Breakwater ramp [x=346..354] open!)
 	WorldBuilderUtils.add_box(self, Vector3(302.0, py + 0.07, -13.78), Vector3(103.6, 0.14, 0.42), m_yellow, false, false)
 	WorldBuilderUtils.add_box(self, Vector3(273.0, py + 0.07,  13.78), Vector3(45.6,  0.14, 0.42), m_yellow, false, false)
-	WorldBuilderUtils.add_box(self, Vector3(332.0, py + 0.07,  13.78), Vector3(43.6,  0.14, 0.42), m_yellow, false, false)
+	WorldBuilderUtils.add_box(self, Vector3(328.1, py + 0.07,  13.78), Vector3(35.8,  0.14, 0.42), m_yellow, false, false)
+	# Short East shoulder curb closing z in [-14..-10] cleanly into the Outer Frigate Pier North walkway edge
+	WorldBuilderUtils.add_box(self, Vector3(353.78, py + 0.07, -11.8), Vector3(0.42, 0.14, 4.0), m_yellow, false, false)
 
 	# 6. Large Naval Maintenance Hangar [268..314, -13.5..4.5] (46m wide x 18m deep x 13.5m high)
 	#    Positioned cleanly North of the gantry rails (z=6.5..12.8) so crane travels smoothly with ZERO collision!
@@ -1681,16 +1687,16 @@ func _update_dockyard_crew(dt: float) -> void:
 
 
 # ==============================================================================
-# 9. EXPANDED SE BREAKWATER [346..362, -14..118] + SOUTH SPUR [322..362, 110..124]
+# 9. EXPANDED SE BREAKWATER [346..362, 14..118] + SOUTH SPUR [322..362, 110..124]
 # ==============================================================================
 func _build_se_breakwater_and_tetrapods() -> void:
 	var m_rock := WorldBuilderUtils.get_mat("rock_breakwater")
 	var m_conc := WorldBuilderUtils.get_mat("concrete")
 	var m_white := WorldBuilderUtils.get_mat("white_paint")
 
-	# Longitudinal Breakwater Arm: x in [346..362], z in [-14..118] (16m wide x 132m long)
-	WorldBuilderUtils.add_box(self, Vector3(354.0, -0.4, 52.0), Vector3(16.0, 7.2, 132.0), m_rock, true, false, "SEBreakwaterCore")
-	WorldBuilderUtils.add_box(self, Vector3(354.0, 3.35, 52.0), Vector3(10.0, 0.35, 130.0), m_conc, true, false, "SEBreakwaterCap")
+	# Longitudinal Breakwater Arm: x in [346..362], z in [14..118] (16m wide x 104m long; z in [-10..14] is open Zone B -> Frigate Pier walkway!)
+	WorldBuilderUtils.add_box(self, Vector3(354.0, -0.4, 66.0), Vector3(16.0, 7.2, 104.0), m_rock, true, false, "SEBreakwaterCore")
+	WorldBuilderUtils.add_box(self, Vector3(354.0, 3.35, 65.75), Vector3(10.0, 0.35, 102.5), m_conc, true, false, "SEBreakwaterCap")
 
 	# South Harbor Entrance Spur: x in [322..362], z in [110..124] (40m wide x 14m deep)
 	WorldBuilderUtils.add_box(self, Vector3(342.0, -0.4, 117.0), Vector3(40.0, 7.2, 14.0), m_rock, true, false, "SEBreakwaterSpurCore")
@@ -1700,20 +1706,270 @@ func _build_se_breakwater_and_tetrapods() -> void:
 	WorldBuilderUtils.add_cylinder(self, Vector3(324.0, 6.16, 117.0), 0.75, 1.02, 5.26, m_white, true, false, 10)
 	WorldBuilderUtils.add_cylinder(self, Vector3(324.0, 9.22, 117.0), 0.56, 0.56, 0.86, WorldBuilderUtils.get_mat("beacon_green"), false, false, 10)
 
-	# MultiMeshInstance3D Tetrapod armor shielding seaward East face (x=363) & South face (z=125)
+	# MultiMeshInstance3D Tetrapod armor shielding North shoulder (z < -12), South Spur (x < 362) & South Pierhead (z > 145)
+	# East-side tetrapods along x >= 362, z in [-10..145] are removed so ZERO tetrapods clip the Outer Frigate Pier!
 	var tetra := WorldBuilderUtils.build_tetrapod_mesh(1.15)
 	var xforms: Array[Transform3D] = []
-	for iz in range(-12, 123, 4):
-		var zf := float(iz)
-		var b := Basis.from_euler(Vector3(sin(zf) * 0.3, zf * 0.7, cos(zf) * 0.3))
-		xforms.append(Transform3D(b, Vector3(362.8, 1.15, zf)))
-		xforms.append(Transform3D(b.rotated(Vector3.UP, 1.2), Vector3(364.4, 0.25, zf + 1.6)))
-	for ix in range(322, 365, 4):
+	# 1. South Harbor Spur seaward armor (x in [322..358], z = 124.8 & 126.2 -> cleanly West of Pier x = 362.0)
+	for ix in range(322, 360, 4):
 		var xf := float(ix)
 		var b := Basis.from_euler(Vector3(cos(xf) * 0.3, xf * 0.8, sin(xf) * 0.3))
 		xforms.append(Transform3D(b, Vector3(xf, 1.10, 124.8)))
 		xforms.append(Transform3D(b.rotated(Vector3.UP, 1.4), Vector3(xf + 1.5, 0.25, 126.2)))
+	# 2. West face of Outer Frigate Pier South extension (z in [128..144], x = 360.1 & 358.5 -> max x ~ 361.5 < 362.0)
+	for iz in range(128, 145, 4):
+		var zf := float(iz)
+		var b := Basis.from_euler(Vector3(sin(zf) * 0.3, zf * 0.7, cos(zf) * 0.3))
+		xforms.append(Transform3D(b, Vector3(360.1, 1.10, zf)))
+		xforms.append(Transform3D(b.rotated(Vector3.UP, 1.1), Vector3(358.5, 0.25, zf + 1.4)))
+	# 3. South Pierhead protective wrap (z = 146.8 & 148.2, x in [360..374] -> min z ~ 145.4 > 145.0, clear of East berth x = 380)
+	for ix in range(360, 375, 4):
+		var xf := float(ix)
+		var b := Basis.from_euler(Vector3(cos(xf) * 0.28, xf * 0.75, sin(xf) * 0.28))
+		xforms.append(Transform3D(b, Vector3(xf, 1.05, 146.8)))
+		xforms.append(Transform3D(b.rotated(Vector3.UP, 1.3), Vector3(xf + 1.4, 0.22, 148.2)))
+	# 4. North shoulder armor: Zone B Apron NE edge (z = -15.6 & -17.0) + Outer Frigate Pier North face (z = -12.0 & -13.6)
+	for ix in range(346, 359, 4):
+		var xf := float(ix)
+		var b := Basis.from_euler(Vector3(sin(xf) * 0.28, xf * 0.65, cos(xf) * 0.28))
+		xforms.append(Transform3D(b, Vector3(xf, 1.08, -15.6)))
+		xforms.append(Transform3D(b.rotated(Vector3.UP, 1.25), Vector3(xf + 1.4, 0.22, -17.0)))
+	for ix in range(362, 375, 4):
+		var xf := float(ix)
+		var b := Basis.from_euler(Vector3(cos(xf) * 0.28, xf * 0.85, sin(xf) * 0.28))
+		xforms.append(Transform3D(b, Vector3(xf, 1.08, -12.0)))
+		xforms.append(Transform3D(b.rotated(Vector3.UP, 1.35), Vector3(xf + 1.4, 0.22, -13.6)))
 	WorldBuilderUtils.create_multimesh(self, "SEBreakwaterTetrapods", tetra, xforms, false, 520.0)
+
+
+# ==============================================================================
+# 10. OUTER DEEPWATER FRIGATE PIER [362..380, -10..145] — FLAGSHIP HQ-179 BERTH
+#     155m x 18m heavy quay (Y = 2.95m, seabed -5.5m), batched static (~0 extra DC), 0 dynamic lights!
+#     Flagship HQ-179 Dinh Tien Hoang berth at (392.0, 0.0, 62.0), yaw = PI (bow facing South).
+# ==============================================================================
+func _add_pier_rail_segment(parent: Node3D, a: Vector3, b: Vector3, thick: float, mat: Material) -> void:
+	var diff := b - a
+	var seg_len := diff.length()
+	if seg_len < 0.02:
+		return
+	var mi := WorldBuilderUtils.add_box(parent, (a + b) * 0.5, Vector3(thick, thick, seg_len), mat, false, false)
+	var dir := diff / seg_len
+	var up_ref := Vector3.RIGHT if absf(dir.y) > 0.96 else Vector3.UP
+	var x_ax := up_ref.cross(dir).normalized()
+	var y_ax := dir.cross(x_ax).normalized()
+	mi.basis = Basis(x_ax, y_ax, dir)
+
+
+func _build_outer_frigate_pier() -> void:
+	var py := OceanPhysics.ISLAND_PIER_Y # 2.85m (Zone B Apron)
+	var fy := 2.95                       # Outer Deepwater Frigate Pier top deck
+	var seabed_y := -5.50
+	var pier_h := fy - seabed_y          # 8.45m solid concrete caisson down to seabed
+	var pier_cy := fy - pier_h * 0.5     # -1.275m
+
+	var m_conc := WorldBuilderUtils.get_mat("pier_concrete")
+	var m_dark := WorldBuilderUtils.get_mat("concrete_dark")
+	var m_yellow := WorldBuilderUtils.get_mat("yellow_paint")
+	var m_rubber := WorldBuilderUtils.get_mat("rubber_black")
+	var m_steel := WorldBuilderUtils.get_mat("navy_steel")
+	var m_white := WorldBuilderUtils.get_mat("white_paint")
+	var m_red := WorldBuilderUtils.get_mat("red_crimson")
+	var m_orange := WorldBuilderUtils.get_mat("container_orange")
+	var m_cb := WorldBuilderUtils.get_mat("crane_blue")
+	var m_gold := WorldBuilderUtils.get_mat("gold")
+	var m_stainless := WorldBuilderUtils.get_mat("stainless")
+	var m_green_beacon := WorldBuilderUtils.get_mat("beacon_green")
+
+	var pier := Node3D.new()
+	pier.name = "OuterFrigatePierComplex"
+	add_child(pier)
+
+	# 10a. Main Heavy Concrete Pier Caisson: x in [362.0..380.0], z in [-10.0..145.0] (155m x 18m, top Y = 2.95m)
+	WorldBuilderUtils.add_box(pier, Vector3(371.0, pier_cy, 67.5), Vector3(18.0, pier_h, 155.0), m_conc, true, false, "OuterFrigatePier")
+
+	# 10b. Wide Paved Zone B -> Outer Frigate Pier Access Roadway & Ramp (x in [354.0..362.0], z in [-10.0..14.0])
+	# Solid seabed caisson base up to Y = 2.84m + smooth 0.10m paved concrete ramp (2.85m -> 2.95m, 0.7 deg slope!)
+	var conn_h := (py - 0.01) - seabed_y
+	WorldBuilderUtils.add_box(pier, Vector3(358.0, seabed_y + conn_h * 0.5, 2.0), Vector3(8.0, conn_h, 24.0), m_dark, true, false, "FrigatePierAccessBase")
+	WorldBuilderUtils.add_ramp(pier, Vector3(354.0, py, 2.0), Vector3(362.0, fy - 0.002, 2.0), 23.8, m_conc, 0.34)
+	# Subtle yellow roadway edge stripes sloped 1:1 along the 0.10m ramp rise (x in [354.2..361.8], rot.z = atan2(0.10, 8.0))
+	var ramp_mid_y := (py + fy) * 0.5 + 0.012
+	var ramp_tilt := atan2(fy - py, 8.0)
+	var stripe_n := WorldBuilderUtils.add_box(pier, Vector3(358.0, ramp_mid_y, -8.8), Vector3(7.6, 0.024, 0.24), m_yellow, false, false)
+	stripe_n.rotation.z = ramp_tilt
+	var stripe_s := WorldBuilderUtils.add_box(pier, Vector3(358.0, ramp_mid_y,  7.6), Vector3(7.6, 0.024, 0.24), m_yellow, false, false)
+	stripe_s.rotation.z = ramp_tilt
+
+	# 10c. Walkable North Ramp linking Zone B Apron (Y = 2.85m) -> SE Breakwater Cap (Y = 3.525m) at x = 352.0, z = 9.0..14.6
+	WorldBuilderUtils.add_ramp(pier, Vector3(352.0, py, 9.0), Vector3(352.0, 3.525, 14.6), 3.6, m_conc, 0.34)
+	# Solid poured concrete side cheeks under North Breakwater ramp + twin steel/yellow handrails
+	for rx: float in [350.14, 353.86]:
+		WorldBuilderUtils.add_box(pier, Vector3(rx, py + 0.34, 11.8), Vector3(0.24, 0.68, 5.6), m_dark, false, false)
+		for si in range(4):
+			var u := float(si) / 3.0
+			var pz := lerpf(9.2, 14.4, u)
+			var base_y := lerpf(py, 3.525, u)
+			WorldBuilderUtils.add_box(pier, Vector3(rx, base_y + 0.52, pz), Vector3(0.08, 1.04, 0.08), m_steel, false, false)
+		_add_pier_rail_segment(pier, Vector3(rx, py + 1.02, 9.2), Vector3(rx, 3.525 + 1.02, 14.4), 0.075, m_yellow)
+		_add_pier_rail_segment(pier, Vector3(rx, py + 0.54, 9.2), Vector3(rx, 3.525 + 0.54, 14.4), 0.055, m_steel)
+
+	# 10d. 2 Walkable Concrete Staircases/Ramps linking SE Breakwater Cap (x=359.0, Y=3.525m) -> Outer Frigate Pier (x=364.9, Y=2.95m)
+	# Placed at z = 18.0 (North breakwater landing) and z = 95.0 (South breakwater landing), clearing SEBreakwaterCore (Y=3.20) cleanly!
+	var step_dx := 5.0 / 6.0
+	var step_dy := (3.525 - fy) / 6.0
+	for zc: float in [18.0, 95.0]:
+		# Flat top landing flush with SEBreakwaterCap East edge (x in [358.8..359.9], top Y = 3.525m)
+		WorldBuilderUtils.add_box(pier, Vector3(359.35, 3.2125, zc), Vector3(1.10, 0.625, 3.60), m_conc, true, false)
+		# Continuous silky-smooth Layer-1 collider ramp aligned exactly along step nosings (359.9, 3.525) -> (364.9, 2.95)
+		WorldBuilderUtils.add_collider_ramp(pier, Vector3(364.9, fy, zc), Vector3(359.9, 3.525, zc), 3.60, 0.22)
+		# 5 crisp stepped concrete treads (visual only, flush to collider ramp, extending solidly into pier deck)
+		for si in range(5):
+			var sx0 := 359.9 + float(si) * step_dx
+			var top_y := 3.525 - float(si + 1) * step_dy
+			var sh := top_y - (fy - 0.05)
+			WorldBuilderUtils.add_box(pier, Vector3(sx0 + step_dx * 0.5, (fy - 0.05) + sh * 0.5, zc), Vector3(step_dx + 0.02, sh, 3.60), m_conc, false, false)
+			WorldBuilderUtils.add_box(pier, Vector3(sx0 + step_dx - 0.045, top_y + 0.008, zc), Vector3(0.08, 0.016, 3.54), m_yellow, false, false)
+		# Flanking concrete parapet stringers & tubular steel/yellow safety handrails
+		for side_z: float in [zc - 1.90, zc + 1.90]:
+			WorldBuilderUtils.add_box(pier, Vector3(361.9, fy + 0.34, side_z), Vector3(6.1, 0.68, 0.22), m_dark, false, false)
+			for pi in range(4):
+				var u := float(pi) / 3.0
+				var px := lerpf(359.2, 364.7, u)
+				var py_rail := lerpf(3.525, fy, maxf(0.0, (px - 359.9) / 5.0))
+				WorldBuilderUtils.add_box(pier, Vector3(px, py_rail + 0.52, side_z), Vector3(0.08, 1.04, 0.08), m_steel, false, false)
+			_add_pier_rail_segment(pier, Vector3(359.2, 3.525 + 1.02, side_z), Vector3(359.9, 3.525 + 1.02, side_z), 0.075, m_yellow)
+			_add_pier_rail_segment(pier, Vector3(359.9, 3.525 + 1.02, side_z), Vector3(364.7, fy + 1.02, side_z), 0.075, m_yellow)
+			_add_pier_rail_segment(pier, Vector3(359.9, 3.525 + 0.54, side_z), Vector3(364.7, fy + 0.54, side_z), 0.055, m_steel)
+
+	# 10e. Yellow-Painted Deck Safety Striping, Gangway Boarding Zone (379.5, 2.95, 62.0) & Pier End Safety Curbs
+	# Continuous East berthing warning stripe (x = 377.4, z in [-8..143])
+	WorldBuilderUtils.add_box(pier, Vector3(377.4, fy + 0.012, 67.5), Vector3(0.32, 0.024, 151.0), m_yellow, false, false)
+	# Subtle East quay coping trim (leaves z in [56..68] completely flush & open for HQ-179 gangway boarding at (379.5, 2.95, 62.0)!)
+	WorldBuilderUtils.add_box(pier, Vector3(379.82, fy + 0.025, 23.0), Vector3(0.36, 0.05, 66.0), m_yellow, false, false)   # z in [-10..56]
+	WorldBuilderUtils.add_box(pier, Vector3(379.82, fy + 0.025, 106.5), Vector3(0.36, 0.05, 77.0), m_yellow, false, false) # z in [68..145]
+	# Crisp yellow boarding-apron box outline framing HQ-179 gangway zone (x in [373.8..379.7], z in [56.5..67.5])
+	WorldBuilderUtils.add_box(pier, Vector3(376.75, fy + 0.012, 56.5), Vector3(5.9, 0.024, 0.24), m_yellow, false, false)
+	WorldBuilderUtils.add_box(pier, Vector3(376.75, fy + 0.012, 67.5), Vector3(5.9, 0.024, 0.24), m_yellow, false, false)
+	WorldBuilderUtils.add_box(pier, Vector3(373.85, fy + 0.012, 62.0), Vector3(0.24, 0.024, 11.2), m_yellow, false, false)
+
+	# Low concrete safety curbs & removable steel bollard rails along North end (z=-9.78), South end (z=144.78) & West South spur (x=362.22)
+	WorldBuilderUtils.add_box(pier, Vector3(370.8, fy + 0.09, -9.78), Vector3(17.6, 0.18, 0.42), m_yellow, false, false)
+	WorldBuilderUtils.add_box(pier, Vector3(370.8, fy + 0.09, 144.78), Vector3(17.6, 0.18, 0.42), m_yellow, false, false)
+	WorldBuilderUtils.add_box(pier, Vector3(362.22, fy + 0.09, 131.3), Vector3(0.42, 0.18, 26.8), m_yellow, false, false)
+	for end_z: float in [-9.65, 144.65]:
+		for px: float in [363.6, 367.0, 370.4, 373.8, 377.2]:
+			WorldBuilderUtils.add_box(pier, Vector3(px, fy + 0.56, end_z), Vector3(0.11, 1.02, 0.11), m_steel, false, false)
+		WorldBuilderUtils.add_box(pier, Vector3(370.4, fy + 1.02, end_z), Vector3(13.7, 0.075, 0.075), m_yellow, false, false)
+		WorldBuilderUtils.add_box(pier, Vector3(370.4, fy + 0.56, end_z), Vector3(13.7, 0.055, 0.055), m_steel, false, false)
+	# West safety guardrail along the exposed South extension z in [118..144.5]
+	for wz in range(119, 145, 4):
+		WorldBuilderUtils.add_box(pier, Vector3(362.26, fy + 0.56, float(wz)), Vector3(0.09, 1.02, 0.09), m_steel, false, false)
+	WorldBuilderUtils.add_box(pier, Vector3(362.26, fy + 1.02, 131.6), Vector3(0.075, 0.075, 25.8), m_yellow, false, false)
+	WorldBuilderUtils.add_box(pier, Vector3(362.26, fy + 0.56, 131.6), Vector3(0.055, 0.055, 25.8), m_steel, false, false)
+
+	# 10f. Heavy Yellow/Black Cast-Iron Double-Bitt Bollards along East Berthing Edge (x = 378.8, z = 2..136)
+	# Clean 20m clear boarding zone [52..72] centered on HQ-179 gangway (379.5, 2.95, 62.0)!
+	var bol_zs: Array[float] = [2.0, 12.0, 22.0, 32.0, 42.0, 52.0, 72.0, 82.0, 92.0, 102.0, 112.0, 122.0, 130.0, 136.0]
+	for bz: float in bol_zs:
+		WorldBuilderUtils.add_box(pier, Vector3(378.8, fy + 0.06, bz), Vector3(0.76, 0.12, 1.66), m_rubber, false, false)
+		for off_z: float in [-0.42, 0.42]:
+			WorldBuilderUtils.add_cylinder(pier, Vector3(378.8, fy + 0.44, bz + off_z), 0.19, 0.22, 0.66, m_yellow, false, false, 10)
+			WorldBuilderUtils.add_cylinder(pier, Vector3(378.8, fy + 0.78, bz + off_z), 0.24, 0.24, 0.08, m_rubber, false, false, 10)
+		WorldBuilderUtils.add_box(pier, Vector3(378.8, fy + 0.44, bz), Vector3(0.16, 0.14, 0.88), m_rubber, false, false)
+
+	# 10g. Large Black Marine Rubber Panel Fenders along East Berthing Face (x = 380.35, z = 2..132)
+	for fz in range(2, 135, 10):
+		var fzf := float(fz)
+		WorldBuilderUtils.add_box(pier, Vector3(380.06, 1.55, fzf), Vector3(0.14, 2.28, 2.02), m_steel, false, false)
+		WorldBuilderUtils.add_box(pier, Vector3(380.38, 1.55, fzf), Vector3(0.68, 2.06, 1.80), m_rubber, false, false)
+		WorldBuilderUtils.add_box(pier, Vector3(380.22, 2.66, fzf), Vector3(0.38, 0.14, 1.88), m_yellow, false, false)
+		WorldBuilderUtils.add_box(pier, Vector3(380.22, 0.44, fzf), Vector3(0.38, 0.14, 1.88), m_yellow, false, false)
+
+	# 10h. Shore Fuel Bunkering, Fresh Water, Fire Main & 440V Electrical Power Manifolds along West Utility Kerb (x = 363.8)
+	# Split into Segment A [23..90] and Segment B [100..138] to keep Staircases at z=18 & z=95 completely clear!
+	var util_segs: Array[Array] = [
+		[23.0, 90.0],
+		[100.0, 138.0],
+	]
+	for seg: Array in util_segs:
+		var z0: float = float(seg[0])
+		var z1: float = float(seg[1])
+		var z_mid := (z0 + z1) * 0.5
+		var z_len := z1 - z0
+		# Concrete utility kerb plinth along West pier edge (x in [362.0..364.2])
+		WorldBuilderUtils.add_box(pier, Vector3(363.1, fy + 0.09, z_mid), Vector3(2.2, 0.18, z_len), m_dark, false, false)
+		# 3 Color-coded horizontal shore service pipes: Yellow Diesel F-76, Blue Fresh Water, Red Fire Main
+		var p_fuel := WorldBuilderUtils.add_cylinder(pier, Vector3(362.72, fy + 0.46, z_mid), 0.085, 0.085, z_len - 0.6, m_yellow, false, false, 8)
+		p_fuel.rotation.x = PI * 0.5
+		var p_water := WorldBuilderUtils.add_cylinder(pier, Vector3(362.72, fy + 0.74, z_mid), 0.075, 0.075, z_len - 0.6, m_cb, false, false, 8)
+		p_water.rotation.x = PI * 0.5
+		var p_fire := WorldBuilderUtils.add_cylinder(pier, Vector3(362.72, fy + 1.02, z_mid), 0.085, 0.085, z_len - 0.6, m_red, false, false, 8)
+		p_fire.rotation.x = PI * 0.5
+		# Steel pipe-rack stanchions every ~9.5m
+		var st_z := z0 + 1.0
+		while st_z <= z1 - 0.5:
+			WorldBuilderUtils.add_box(pier, Vector3(362.72, fy + 0.62, st_z), Vector3(0.28, 1.06, 0.10), m_steel, false, false)
+			st_z += 9.5
+
+	# 3 Heavy 440V Shore-Power Switchgear Cabinets & Fuel Bunkering Valve Manifolds (z = 34, 74, 114; x = 363.6)
+	for mz: float in [34.0, 74.0, 114.0]:
+		# 440V Shore Power Electrical Cabinet
+		WorldBuilderUtils.add_box(pier, Vector3(363.55, fy + 1.04, mz - 1.25), Vector3(1.18, 1.72, 2.05), m_steel, true, false)
+		WorldBuilderUtils.add_box(pier, Vector3(363.55, fy + 1.94, mz - 1.25), Vector3(1.28, 0.12, 2.15), m_dark, false, false)
+		WorldBuilderUtils.add_box(pier, Vector3(364.16, fy + 1.24, mz - 1.25), Vector3(0.06, 0.72, 1.25), m_orange, false, false)
+		WorldBuilderUtils.add_box(pier, Vector3(364.16, fy + 0.62, mz - 1.25), Vector3(0.06, 0.36, 1.35), m_dark, false, false)
+		WorldBuilderUtils.add_box(pier, Vector3(364.16, fy + 1.72, mz - 1.25), Vector3(0.08, 0.14, 1.90), m_yellow, false, false)
+		# Fuel / Water Bunkering Valve Manifold Skid & Coiled Hose Reel
+		WorldBuilderUtils.add_box(pier, Vector3(363.55, fy + 0.28, mz + 1.30), Vector3(1.12, 0.20, 2.10), m_dark, true, false)
+		WorldBuilderUtils.add_cylinder(pier, Vector3(363.48, fy + 0.78, mz + 0.80), 0.11, 0.11, 0.86, m_yellow, false, false, 8)
+		WorldBuilderUtils.add_cylinder(pier, Vector3(363.48, fy + 0.78, mz + 1.30), 0.10, 0.10, 0.86, m_cb, false, false, 8)
+		WorldBuilderUtils.add_cylinder(pier, Vector3(363.48, fy + 0.78, mz + 1.80), 0.11, 0.11, 0.86, m_red, false, false, 8)
+		for vz: float in [0.80, 1.30, 1.80]:
+			WorldBuilderUtils.add_cylinder(pier, Vector3(363.48, fy + 1.24, mz + vz), 0.14, 0.14, 0.06, m_gold, false, false, 8)
+			var br := WorldBuilderUtils.add_cylinder(pier, Vector3(363.76, fy + 0.92, mz + vz), 0.06, 0.06, 0.44, m_stainless, false, false, 6)
+			br.rotation.z = PI * 0.5
+		var hreel := WorldBuilderUtils.add_cylinder(pier, Vector3(363.72, fy + 0.62, mz + 2.55), 0.34, 0.34, 0.22, m_rubber, false, false, 10)
+		hreel.rotation.z = PI * 0.5
+
+	# 2 Naval Fire Hydrant & Hose Cabinets along West kerb (z = 52 & z = 104)
+	for hz: float in [52.0, 104.0]:
+		WorldBuilderUtils.add_box(pier, Vector3(363.62, fy + 0.86, hz), Vector3(0.68, 1.36, 0.96), m_red, false, false)
+		WorldBuilderUtils.add_box(pier, Vector3(363.98, fy + 1.18, hz), Vector3(0.04, 0.16, 0.82), m_white, false, false)
+
+	# 10i. Flagship Berth Identification Signboards & Grounded Bow/Stern Alignment Markers (0 emojis!)
+	# Main berth plaque on West kerb facing East directly across HQ-179 boarding zone (z = 62.0)
+	for sp_z: float in [59.8, 64.2]:
+		WorldBuilderUtils.add_cylinder(pier, Vector3(364.35, fy + 1.55, sp_z), 0.085, 0.095, 3.10, m_steel, false, false, 8)
+	_add_text_signboard(pier, Vector3(364.35, fy + 3.05, 62.0), Vector2(6.2, 1.12), "CAU CANG KY HAM HQ-179", PI * 0.5, Color(0.10, 0.24, 0.44), Color(0.98, 0.92, 0.38), 76, 0.0056, true, 0.14, 145.0)
+	# Pierhead entrance signboard mounted cleanly on North rail line (x = 370.4, z = -9.35, clear of 21m Zone B driveway!)
+	for ep_x: float in [368.6, 372.2]:
+		WorldBuilderUtils.add_cylinder(pier, Vector3(ep_x, fy + 1.50, -9.35), 0.08, 0.09, 3.00, m_steel, false, false, 8)
+	_add_text_signboard(pier, Vector3(370.4, fy + 2.95, -9.35), Vector2(5.2, 0.96), "BEN KY HAM · HQ-179", 0.0, Color(0.10, 0.24, 0.44), Color(0.98, 0.96, 0.90), 72, 0.0048, true, 0.12, 130.0)
+	# Grounded Stern / Bow berth alignment marker posts along West kerb (z = 22.5 & z = 120.5, clear of lamps & cabinets!)
+	for st_z: float in [22.5, 120.5]:
+		WorldBuilderUtils.add_cylinder(pier, Vector3(364.15, fy + 0.80, st_z), 0.05, 0.06, 1.60, m_steel, false, false, 8)
+		WorldBuilderUtils.add_box(pier, Vector3(364.22, fy + 1.32, st_z), Vector3(0.08, 0.72, 0.52), m_white, false, false)
+		WorldBuilderUtils.add_box(pier, Vector3(364.27, fy + 1.32, st_z), Vector3(0.04, 0.22, 0.46), m_red, false, false)
+
+	# 10j. 7 Emissive Naval Pier Light Poles along West Edge (x = 364.2, reusing _pier_lamp_bulb_mat, 0 Dynamic Lights!)
+	# All 7 poles strictly clear of Zone B driveway [-8..13], Staircases [16..20, 93..97], Signboard [59..65] & Cabinets!
+	var lamp_zs: Array[float] = [-8.8, 24.5, 46.0, 68.0, 89.5, 108.5, 134.0]
+	for lz: float in lamp_zs:
+		WorldBuilderUtils.add_box(pier, Vector3(364.2, fy + 0.18, lz), Vector3(0.56, 0.36, 0.56), m_dark, false, false)
+		WorldBuilderUtils.add_cylinder(pier, Vector3(364.2, fy + 3.45, lz), 0.085, 0.145, 6.50, m_steel, false, false, 8)
+		var arm := WorldBuilderUtils.add_box(pier, Vector3(364.72, fy + 6.72, lz), Vector3(1.18, 0.10, 0.12), m_steel, false, false)
+		arm.rotation.z = 0.12
+		WorldBuilderUtils.add_box(pier, Vector3(365.24, fy + 6.76, lz), Vector3(0.68, 0.16, 0.42), m_dark, false, false)
+		if _pier_lamp_bulb_mat != null:
+			WorldBuilderUtils.add_box(pier, Vector3(365.24, fy + 6.66, lz), Vector3(0.58, 0.06, 0.34), _pier_lamp_bulb_mat, false, false)
+
+	# 10k. Green Port-Side Navigation Beacon Post at South Pierhead (371.0, 2.95, 143.5) (Emissive Green, 0 Dynamic Lights!)
+	WorldBuilderUtils.add_cylinder(pier, Vector3(371.0, fy + 0.35, 143.5), 0.62, 0.72, 0.70, m_dark, true, false, 10)
+	WorldBuilderUtils.add_cylinder(pier, Vector3(371.0, fy + 2.55, 143.5), 0.28, 0.38, 3.80, m_white, true, false, 10)
+	WorldBuilderUtils.add_cylinder(pier, Vector3(371.0, fy + 2.55, 143.5), 0.35, 0.36, 0.42, m_green_beacon, false, false, 10)
+	WorldBuilderUtils.add_cylinder(pier, Vector3(371.0, fy + 4.52, 143.5), 0.54, 0.54, 0.12, m_steel, false, false, 10)
+	WorldBuilderUtils.add_cylinder(pier, Vector3(371.0, fy + 4.92, 143.5), 0.28, 0.28, 0.64, m_green_beacon, false, false, 10)
+	WorldBuilderUtils.add_cylinder(pier, Vector3(371.0, fy + 5.30, 143.5), 0.08, 0.32, 0.18, m_steel, false, false, 8)
 
 
 # ==============================================================================

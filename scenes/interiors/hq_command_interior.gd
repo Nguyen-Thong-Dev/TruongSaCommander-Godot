@@ -855,8 +855,9 @@ func _build_3d_archipelago_sandtable() -> void:
 	InteriorVisualUtils.add_box(st, Vector3( 0.12, 1.025,  0.60), Vector3(0.52, 0.03, 0.09), m_white, false, false)
 	InteriorVisualUtils.add_box(st, Vector3(-0.28, 1.095,  0.14), Vector3(0.18, 0.07, 0.10), m_white, false, false)
 	InteriorVisualUtils.add_box(st, Vector3(-0.28, 1.138,  0.14), Vector3(0.12, 0.035, 0.09), m_red, false, false)
-	InteriorVisualUtils.add_cyl(st, Vector3( 0.06, 1.14,   0.18), 0.024, 0.036, 0.19, m_white, false, false, 10)
-	InteriorVisualUtils.add_cyl(st, Vector3( 0.06, 1.24,   0.18), 0.026, 0.026, 0.035, m_beacon, false, false, 10)
+	# V7.1.1 Miniature Lighthouse relocated to the SE coastal cape rim overlooking the Naval Pier
+	InteriorVisualUtils.add_cyl(st, Vector3( 0.14, 1.14,   0.38), 0.024, 0.036, 0.19, m_white, false, false, 10)
+	InteriorVisualUtils.add_cyl(st, Vector3( 0.14, 1.24,   0.38), 0.026, 0.026, 0.035, m_beacon, false, false, 10)
 	InteriorVisualUtils.add_cyl(st, Vector3(-0.38, 1.16,   0.24), 0.012, 0.012, 0.24, m_gold, false, false, 8)
 	InteriorVisualUtils.add_box(st, Vector3(-0.31, 1.25,   0.24), Vector3(0.11, 0.07, 0.015), m_red, false, false)
 

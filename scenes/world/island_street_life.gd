@@ -525,7 +525,7 @@ func _build_curbstones() -> void:
 	_append_curb_line(red_xf, white_xf, Vector3(58.5, RY_EW, -199.7), Vector3(68.2, RY_EW, -199.7), true)
 	_append_curb_line(red_xf, white_xf, Vector3(58.5, RY_EW, -192.3), Vector3(68.2, RY_EW, -192.3), false)
 
-	# 2. East Bypass Road (z = -179.2 & -171.8, open at Lighthouse & Pagoda forecourts!)
+	# 2. East Bypass Road (z = -179.2 & -171.8, open at Bang Vuong Garden & Pagoda forecourts!)
 	_append_curb_line(red_xf, white_xf, Vector3( 76.8, RY_EW, -179.2), Vector3( 81.2, RY_EW, -179.2), true)
 	_append_curb_line(red_xf, white_xf, Vector3( 90.8, RY_EW, -179.2), Vector3( 95.2, RY_EW, -179.2), false)
 	_append_curb_line(red_xf, white_xf, Vector3(105.8, RY_EW, -179.2), Vector3(135.2, RY_EW, -179.2), true)
@@ -714,7 +714,7 @@ func _build_solar_streetlamps() -> void:
 	for lx in [-160.0, -132.0, -108.0, -77.5]:
 		_add_lamp(xforms, Vector3(lx, GY, -191.6), PI)
 
-	# 2. East Bypass Road (z=-179.9 facing +Z & z=-171.1 facing -Z, clearing Lighthouse/Pagoda forecourts)
+	# 2. East Bypass Road (z=-179.9 facing +Z & z=-171.1 facing -Z, clearing Bang Vuong Garden/Pagoda forecourts)
 	_add_lamp(xforms, Vector3( 79.0, GY, -179.9), 0.0)
 	_add_lamp(xforms, Vector3(114.0, GY, -179.9), 0.0)
 	_add_lamp(xforms, Vector3( 96.0, GY, -171.1), PI)
@@ -776,6 +776,12 @@ func _build_solar_streetlamps() -> void:
 		_add_lamp(xforms, Vector3( 188.8, GY, lz), -PI * 0.5) # East run facing West
 	for lx in [-152.0, -62.0, 11.0, 88.0, 166.0]:
 		_add_lamp(xforms, Vector3(lx, GY, -252.4), 0.0) # South run facing South into track (clears Airfield Gate x in [16,32]!)
+
+	# 11. V7.1.1 SE Lighthouse Cape Terrace & Coastal Walkway (0 dynamic lights, reuses Solar Streetlamp MultiMesh!)
+	_add_lamp(xforms, Vector3(204.2, RY_NS, -146.2), 0.0)
+	_add_lamp(xforms, Vector3(226.5, RY_NS, -146.2), 0.0)
+	_add_lamp(xforms, Vector3(204.2, RY_NS, -126.0), PI * 0.5)
+	_add_lamp(xforms, Vector3(172.0, GY,    -149.9), 0.0)
 
 	var pole_mesh := _build_streetlamp_pole_mesh()
 	var housing_mesh := _build_streetlamp_housing_mesh()
@@ -1040,6 +1046,9 @@ func _build_stone_park_benches() -> void:
 		[Vector3(-39.5, PIER_Y, -41.5), 0.0, "Ghế đá Cầu Cảng"],
 		[Vector3(-64.0, PIER_Y, -52.4), PI,  "Ghế đá Cầu Cảng"],
 		[Vector3(-48.0, PIER_Y, -52.4), PI,  "Ghế đá Cầu Cảng"],
+		# 6. V7.1.1 SE Lighthouse Cape Overlook (facing SSE/SE across East Sea & Naval Harbor!)
+		[Vector3(209.0, RY_NS, -126.8), 0.46, "Ghế đá Mũi Hải Đăng"],
+		[Vector3(225.2, RY_NS, -135.8), 0.60, "Ghế đá Mũi Hải Đăng"],
 	]
 
 	# Single combined lightweight Layer-1 StaticBody3D for all 25 stone benches (minimal physics overhead!)
@@ -1191,6 +1200,8 @@ func _build_flower_pots() -> void:
 		# Central Parade Plaza 4 corners (Wave 6: Monument has 4 built-in corner planters; legacy +/-5.4 pots removed; NE pot cleanly South of Kamaz z=-230!)
 		Vector3(-53.5, PY, -228.5), Vector3( 53.5, PY, -222.5),
 		Vector3(-53.5, PY, -111.5), Vector3( 50.5, PY, -111.5),
+		# V7.1.1 SE Lighthouse Cape entrance flanks (door (216, -133) & return (216, -130.6) >= 3.5m clear!)
+		Vector3(212.5, RY_NS, -132.4), Vector3(219.5, RY_NS, -132.4),
 	]
 
 	var xforms: Array[Transform3D] = []
@@ -1427,7 +1438,7 @@ func _build_trash_bins_and_boards() -> void:
 		[Vector3( -18.5, PY,     -210.5),  0.0],      # Command HQ West apron
 		[Vector3( -35.0, PY,     -164.5),  PI * 0.5], # Guest House South corner
 		[Vector3(  97.0, RY_NS,  -181.2),  PI * 0.5], # Pagoda Forecourt
-		[Vector3(  82.5, RY_NS,  -181.2),  0.0],      # Lighthouse Forecourt
+		[Vector3(  82.5, RY_NS,  -181.2),  0.0],      # Bang Vuong Garden Forecourt
 		[Vector3(-130.5, PY,     -230.0), -PI * 0.5], # Primary School Courtyard (cleanly South of Bench #15)
 		[Vector3(-131.5, GY,     -174.2), -PI * 0.5], # Medical Clinic North flank
 		[Vector3(-210.2, GY,     -167.2),  PI * 0.5], # Town Cafe corner
@@ -1439,6 +1450,7 @@ func _build_trash_bins_and_boards() -> void:
 		[Vector3( 135.0, PIER_Y,   -8.4),  0.0],      # Expanded Naval Port Spine
 		[Vector3( 262.0, PIER_Y,  -12.8),  0.0],      # Zone B Heavy Technical Apron
 		[Vector3(-184.0, QUAY_Y, -122.5),  0.0],      # Fishing Lock Quay
+		[Vector3( 206.0, RY_NS,  -135.8),  PI * 0.5], # SE Lighthouse Cape Terrace
 	]
 
 	var bin_xf: Array[Transform3D] = []

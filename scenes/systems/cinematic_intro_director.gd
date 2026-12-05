@@ -1628,7 +1628,7 @@ func _init_timeline_data() -> void:
 		},
 		{
 			"idx": 11, "start": 164.0, "end": 173.0, "time_label": "19:30",
-			"title": "Đêm Trường Sa & Ngọn Hải Đăng Bất Tử", "location": "Đường Băng Đêm · Hải Đăng 30m",
+			"title": "Đêm Trường Sa & Ngọn Hải Đăng Bất Tử", "location": "Đường Băng Đêm · Hải Đăng Mũi Đông Nam",
 			"hour": 19.50, "weather": "calm", "wave_level": 1, "music_movement": 5, "snap_ai_schedule": false,
 		},
 		{
@@ -1814,8 +1814,8 @@ func _init_timeline_data() -> void:
 		},
 		{
 			"tag": "11B", "start": 168.5, "end": 173.0, "mode": DynamicMode.STATIC_WORLD, "interior_id": "",
-			"pos_start": Vector3(64.0, 14.0, -162.0), "pos_end": Vector3(102.0, 35.5, -166.0),
-			"look_start": Vector3(86.0, 21.0, -192.0), "look_end": Vector3(86.0, 30.5, -192.0),
+			"pos_start": Vector3(244.0, 14.5, -108.0), "pos_end": Vector3(204.0, 37.5, -106.0),
+			"look_start": Vector3(216.0, 20.5, -138.0), "look_end": Vector3(216.0, 31.8, -138.0),
 			"fov_start": 48.0, "fov_end": 50.0, "ease": 3, "sway": 0.06, "fade_in_dur": 0.0, "fade_out_lead": 0.0,
 		},
 		# --- ACT 12 (173..180s) ---

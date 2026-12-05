@@ -44,6 +44,7 @@ var _last_papi09_whites: int = -1
 var _last_papi27_whites: int = -1
 var _stele_tex: ImageTexture = null
 var _hq_sign_tex: ImageTexture = null
+var _lighthouse_sign_tex: ImageTexture = null
 var _anim_t: float = 0.0
 
 
@@ -86,6 +87,7 @@ func _exit_tree() -> void:
 	_windsock_anchors.clear()
 	_stele_tex = null
 	_hq_sign_tex = null
+	_lighthouse_sign_tex = null
 	occluder_boxes.clear()
 
 
@@ -326,19 +328,28 @@ func _build_plaza_and_roads() -> void:
 	# East-West Island Spine Avenue (REAL Layer-1 asphalt colliders + 0.45m beveled grass-shoulder curbs!)
 	# 1. West Spine: West Turnaround Square (-192) -> Central Plaza (-57)
 	WorldBuilderUtils.add_slab_with_beveled_curbs(self, -192.0, -57.0, -199.5, -192.5, ry, 0.10, m_road, gy, 0.45, 12)
-	# 2. East Spine: Plaza East (57) -> West of Lighthouse (76) -> South Bypass around Lighthouse & Pagoda -> Brigade 147 West Gate (148)
+	# 2. East Spine: Plaza East (57) -> West of Bang Vuong Garden (76) -> South Bypass around Garden & Pagoda -> Brigade 147 West Gate (148)
 	WorldBuilderUtils.add_slab_with_beveled_curbs(self, 57.0, 76.0, -199.5, -192.5, ry, 0.10, m_road, gy, 0.45, 14)
 	WorldBuilderUtils.add_slab_with_beveled_curbs(self, 69.0, 76.0, -192.5, -172.0, ry_ns, 0.10, m_road, gy, 0.45, 3)
 	WorldBuilderUtils.add_slab_with_beveled_curbs(self, 69.0, 143.0, -179.0, -172.0, ry, 0.10, m_road, gy, 0.45, 12)
 	WorldBuilderUtils.add_slab_with_beveled_curbs(self, 136.0, 143.0, -199.5, -179.0, ry_ns, 0.10, m_road, gy, 0.45, 3)
 	WorldBuilderUtils.add_slab_with_beveled_curbs(self, 143.0, 148.0, -199.5, -192.5, ry, 0.10, m_road, gy, 0.45, 12)
 
-	# Non-piercing pedestrian forecourts to Lighthouse (86, -192), Pagoda Tam Quan (105, -192) & Radar (-64, -226)
-	WorldBuilderUtils.add_slab_with_beveled_curbs(self, 82.0, 90.0, -187.0, -179.0, ry_ns, 0.10, m_conc, gy, 0.45, 7)
+	# Non-piercing pedestrian forecourts to Bang Vuong Garden (86, -192), Pagoda Tam Quan (105, -192) & Radar (-64, -226)
+	WorldBuilderUtils.add_slab_with_beveled_curbs(self, 83.5, 88.5, -184.0, -179.0, ry_ns, 0.10, m_plaza, gy, 0.45, 3)
+	WorldBuilderUtils.add_slab_with_beveled_curbs(self, 76.0, 78.0, -194.2, -189.8, ry_ns, 0.10, m_plaza, gy, 0.35, 12)
+	WorldBuilderUtils.add_slab_with_beveled_curbs(self, 94.0, 96.0, -194.2, -189.8, ry_ns, 0.10, m_plaza, gy, 0.35, 12)
 	WorldBuilderUtils.add_slab_with_beveled_curbs(self, 96.0, 105.0, -196.0, -179.0, ry_ns, 0.10, m_conc, gy, 0.45, 7)
 	WorldBuilderUtils.add_slab_with_beveled_curbs(self, -72.0, -57.0, -232.0, -216.0, ry_ns, 0.10, m_conc, gy, 0.45, 13)
 	# Walkway leading to Chief's House Reserved SE Coastal Plot edge (stops cleanly outside x=108)
 	WorldBuilderUtils.add_slab_with_beveled_curbs(self, 57.0, 107.0, -128.0, -121.0, ry, 0.10, m_conc, gy, 0.45, 14)
+
+	# V7.1.1 Wave 3: SE Coastal Walkway & Stone Cape Terrace connecting East Bypass Road -> Relocated Lighthouse Cape (216, -138)
+	# N-S link from East Bypass South edge (z=-172) down to corridor North of Bastion-P SE (z=-149.8), clearing Residence & Bastion-P!
+	WorldBuilderUtils.add_slab_with_beveled_curbs(self, 136.5, 140.0, -172.0, -149.8, ry_ns, 0.10, m_conc, gy, 0.40, 3)
+	# E-W coastal walkway along clear corridor between Brigade 147 South fence (z=-150.5) & Bastion-P SE North berm (z=-147.0)
+	WorldBuilderUtils.add_slab_with_beveled_curbs(self, 136.5, 207.0, -149.8, -147.4, ry, 0.10, m_plaza, gy, 0.26, 13)
+	_build_lighthouse_cape_terrace(m_plaza, WorldBuilderUtils.get_mat("granite_plinth"), WorldBuilderUtils.get_mat("white_paint"))
 
 	# North-South asphalt approach from Plaza directly through relocated Airfield Main Gate (center x=+24.0, z=-254.0)!
 	# Uses ry (2.48m) strictly below red Jog Track (2.495m) for 0 Z-fighting + beveled grass shoulders!
@@ -1060,102 +1071,27 @@ func _build_central_landmarks() -> void:
 	occluder_boxes.append(AABB(Vector3(111.0, 2.4, -198.0), Vector3(14.0, 5.2, 10.0)))
 
 	# ------------------------------------------------------------------
-	# 7. Ngon Hai Dang 30m (86, -192) — Upgraded masonry keeper base,
-	#    doorway, observation gallery railings, framed lantern room & beam
+	# 7A. Vuon Hoa Bang Vuong Nho (86, -192) — Former lighthouse site
+	#     transformed into a serene stone-paved Bang Vuong garden in front
+	#     of Chua Truong Sa Lon with stone planters, benches & footpaths!
 	# ------------------------------------------------------------------
-	var lh := Node3D.new()
-	lh.name = "TruongSaLighthouse"
-	lh.position = Vector3(86.0, OceanPhysics.ISLAND_GROUND_Y, -192.0)
-	add_child(lh)
-	WorldBuilderUtils.add_box(lh, Vector3(0, 1.45, 0), Vector3(10.0, 2.9, 10.0), m_cream, true, true)
-	WorldBuilderUtils.add_building_trim(lh, 10.0, 2.9, 10.0, m_white, 0.45, -1.0)
-	WorldBuilderUtils.add_box(lh, Vector3(0, 3.05, 0), Vector3(10.6, 0.30, 10.6), m_roof, false, true)
-	# Keeper's entrance doorway facing South forecourt + recessed windows on E/W/N + AC unit
-	WorldBuilderUtils.add_framed_doorway(lh, Vector3(0.0, 0.0, 5.0), 0.0, 1.65, 2.35, false, "wood", true, true, 0.48)
-	WorldBuilderUtils.add_recessed_window(lh, Vector3( 5.0, 1.65, 0.0),  PI * 0.5, 1.45, 1.20, true, false)
-	WorldBuilderUtils.add_recessed_window(lh, Vector3(-5.0, 1.65, 0.0), -PI * 0.5, 1.45, 1.20, true, false)
-	WorldBuilderUtils.add_recessed_window(lh, Vector3( 0.0, 1.65, -5.0), PI, 1.60, 1.20, true, false)
-	WorldBuilderUtils.add_ac_unit(lh, Vector3(5.0, 1.2, -3.2), PI * 0.5)
-	# Banded 30m tapered masonry tower (alternating crisp white & crimson bands + vertical stairwell slits)
-	var band_h := 4.9
-	for bi in range(5):
-		var y_center := 2.9 + (float(bi) + 0.5) * band_h
-		var r_bot := lerpf(3.1, 1.82, float(bi) / 5.0)
-		var r_top := lerpf(3.1, 1.82, float(bi + 1) / 5.0)
-		var b_mat := m_white if (bi % 2 == 0) else m_red
-		WorldBuilderUtils.add_cylinder(lh, Vector3(0, y_center, 0), r_top, r_bot, band_h, b_mat, bi == 0, true, 16)
-		var r_mid := (r_bot + r_top) * 0.5
-		WorldBuilderUtils.add_box(lh, Vector3(0.0, y_center, r_mid + 0.03), Vector3(0.38, 1.05, 0.08), m_win, false, false)
-		WorldBuilderUtils.add_box(lh, Vector3(0.0, y_center, -(r_mid + 0.03)), Vector3(0.38, 1.05, 0.08), m_win, false, false)
-	# Observation gallery deck (y=27.6m) with real circular safety railing stanchions & top ring
-	WorldBuilderUtils.add_cylinder(lh, Vector3(0, 27.6, 0), 2.65, 2.18, 0.65, m_granite, false, false, 16)
-	WorldBuilderUtils.add_cylinder(lh, Vector3(0, 28.05, 0), 2.68, 2.68, 0.14, m_steel, false, false, 16)
-	for ri in range(12):
-		var ang := (float(ri) / 12.0) * TAU
-		var px := cos(ang) * 2.52
-		var pz := sin(ang) * 2.52
-		WorldBuilderUtils.add_cylinder(lh, Vector3(px, 28.58, pz), 0.045, 0.045, 1.05, m_white, false, false, 6)
-	var rail_ring := TorusMesh.new()
-	rail_ring.inner_radius = 2.47
-	rail_ring.outer_radius = 2.57
-	rail_ring.rings = 20
-	rail_ring.ring_segments = 6
-	rail_ring.material = m_white
-	var rail_mi := MeshInstance3D.new()
-	rail_mi.mesh = rail_ring
-	rail_mi.position = Vector3(0.0, 29.08, 0.0)
-	rail_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	lh.add_child(rail_mi)
-	# Framed glass lantern room + crimson cupola + golden lightning finial
-	_lighthouse_lantern_mat = StandardMaterial3D.new()
-	_lighthouse_lantern_mat.albedo_color = Color(1.0, 0.96, 0.80)
-	_lighthouse_lantern_mat.emission_enabled = true
-	_lighthouse_lantern_mat.emission = Color(1.0, 0.92, 0.62)
-	_lighthouse_lantern_mat.emission_energy_multiplier = 0.25
-	WorldBuilderUtils.add_cylinder(lh, Vector3(0, 29.1, 0), 1.48, 1.48, 2.25, _lighthouse_lantern_mat, false, false, 14)
-	for mi_idx in range(8):
-		var ang := (float(mi_idx) / 8.0) * TAU
-		WorldBuilderUtils.add_box(lh, Vector3(cos(ang) * 1.50, 29.1, sin(ang) * 1.50), Vector3(0.08, 2.25, 0.08), m_steel, false, false)
-	WorldBuilderUtils.add_cylinder(lh, Vector3(0, 30.9, 0), 0.16, 1.92, 1.65, m_red, false, true, 14)
-	WorldBuilderUtils.add_cylinder(lh, Vector3(0, 32.35, 0), 0.03, 0.07, 1.45, m_gold, false, false, 8)
+	_build_bang_vuong_mini_garden(
+		m_granite,
+		m_white,
+		WorldBuilderUtils.get_mat("plaza"),
+		m_soil,
+		m_bush,
+		m_red,
+		m_gold
+	)
 
-	# Rotating volumetric lighthouse cones with smooth radial & distance fade (0 dynamic lights!)
-	var beam_pivot := Node3D.new()
-	beam_pivot.name = "LighthouseBeamPivot"
-	beam_pivot.position = Vector3(0.0, 29.1, 0.0)
-	lh.add_child(beam_pivot)
-	var beam_shader := Shader.new()
-	beam_shader.code = """
-shader_type spatial;
-render_mode blend_add, depth_draw_never, cull_disabled, unshaded;
-uniform vec4 beam_color : source_color = vec4(1.0, 0.94, 0.72, 0.12);
-void fragment() {
-	float along = clamp(1.0 - UV.y, 0.0, 1.0);
-	float len_fade = pow(along, 1.85) * smoothstep(0.0, 0.12, UV.y);
-	float edge_fade = pow(abs(dot(normalize(NORMAL), normalize(VIEW))), 2.6);
-	ALBEDO = beam_color.rgb;
-	ALPHA = beam_color.a * len_fade * edge_fade;
-}
-"""
-	var beam_mat := ShaderMaterial.new()
-	beam_mat.shader = beam_shader
-	for side_dir in [-1.0, 1.0]:
-		var cone := CylinderMesh.new()
-		cone.top_radius = 0.55
-		cone.bottom_radius = 14.0
-		cone.height = 145.0
-		cone.radial_segments = 28
-		cone.rings = 4
-		cone.cap_top = false
-		cone.cap_bottom = false
-		cone.material = beam_mat
-		var c_mi := MeshInstance3D.new()
-		c_mi.mesh = cone
-		c_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		c_mi.position = Vector3(side_dir * 72.5, -3.5, 0.0)
-		c_mi.rotation = Vector3(0.0, 0.0, side_dir * (PI * 0.5 - 0.05))
-		beam_pivot.add_child(c_mi)
-	_lighthouse_beam_pivot = beam_pivot
+	# ------------------------------------------------------------------
+	# 7B. Ngon Hai Dang Truong Sa 30m — Relocated to SE Coastal Cape
+	#     (216.0, 2.40, -138.0), with walkable 30m Observation Balcony,
+	#     solid 360-deg circular railing collider, 2 sightseeing naval
+	#     binoculars, turret iron access door & rotating volumetric beam!
+	# ------------------------------------------------------------------
+	_build_se_cape_lighthouse(m_cream, m_white, m_red, m_roof, m_granite, m_steel, m_gold, m_win)
 
 	# 8. Cong Vien The Thao Ven Bien Nam — San Bong Chuyen 3v3 (-116, 2.52, -125)
 	#    Relocated from Central Plaza so Sovereignty Monument & Flagpole stay clean & symmetric!
@@ -1476,6 +1412,526 @@ func _build_pagoda_incense_burner(
 	puff.material = puff_mat
 	smoke.draw_pass_1 = puff
 	burner.add_child(smoke)
+
+
+# ==============================================================================
+# V7.1.1 WAVE 3: SE LIGHTHOUSE CAPE TERRACE, BANG VUONG GARDEN & WALKABLE 30M LIGHTHOUSE
+# ==============================================================================
+
+func _build_lighthouse_cape_terrace(m_plaza: Material, m_granite: Material, m_white: Material) -> void:
+	# Custom 8-vertex stone-paved cape terrace hugging the exact SE seawall lip (t <= 0.895, Y = 2.495m)
+	# Strictly clear of Bastion-P SE (x <= 196.0) and Brigade 147 South fence (z <= -150.5)!
+	var top_y: float = OceanPhysics.ISLAND_BRANCH_ROAD_Y + 0.015 # 2.495m
+	var bot_y: float = 1.95 # Deeply grounded into plateau & seawall crest -> zero floating slabs
+	var gy: float = OceanPhysics.ISLAND_GROUND_Y
+
+	var poly: Array[Vector2] = [
+		Vector2(203.0, -147.4),
+		Vector2(236.0, -147.4),
+		Vector2(236.0, -140.0),
+		Vector2(231.0, -136.5),
+		Vector2(223.0, -131.0),
+		Vector2(216.0, -127.0),
+		Vector2(208.0, -123.0),
+		Vector2(203.0, -123.0),
+	]
+	var center_xz := Vector2(216.0, -138.0)
+
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var n_pts := poly.size()
+	var uv_s := 0.22
+	var c_top := Vector3(center_xz.x, top_y, center_xz.y)
+	var c_uv := Vector2(center_xz.x * uv_s, center_xz.y * uv_s)
+
+	for i: int in range(n_pts):
+		var a2: Vector2 = poly[i]
+		var b2: Vector2 = poly[(i + 1) % n_pts]
+		var ta := Vector3(a2.x, top_y, a2.y)
+		var tb := Vector3(b2.x, top_y, b2.y)
+		var ba := Vector3(a2.x, bot_y, a2.y)
+		var bb := Vector3(b2.x, bot_y, b2.y)
+		var uva := Vector2(a2.x * uv_s, a2.y * uv_s)
+		var uvb := Vector2(b2.x * uv_s, b2.y * uv_s)
+		# Top walkable terrace fan
+		WorldBuilderUtils._st_add_tri_outward(st, c_top, ta, tb, Vector3.UP, c_uv, uva, uvb)
+		# Side stone retaining skirt
+		var edge_d := b2 - a2
+		var out_n := Vector3(edge_d.y, 0.0, -edge_d.x).normalized()
+		if out_n.dot(Vector3(a2.x - center_xz.x, 0.0, a2.y - center_xz.y)) < 0.0:
+			out_n = -out_n
+		WorldBuilderUtils._st_add_quad_outward(
+			st, ta, tb, bb, ba, out_n,
+			Vector2(0.0, 0.0), Vector2(edge_d.length() * uv_s, 0.0),
+			Vector2(edge_d.length() * uv_s, 0.6), Vector2(0.0, 0.6)
+		)
+
+	var terrace_mesh := _commit_batchable_st(st, m_plaza)
+	var body := StaticBody3D.new()
+	body.name = "LighthouseCapeTerraceBody"
+	body.collision_layer = 1
+	body.collision_mask = 0
+	var mi := MeshInstance3D.new()
+	mi.name = "LighthouseCapeTerraceMesh"
+	mi.mesh = terrace_mesh
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	body.add_child(mi)
+	var col := CollisionShape3D.new()
+	col.shape = terrace_mesh.create_trimesh_shape()
+	body.add_child(col)
+	add_child(body)
+
+	# Smooth beveled grass-to-terrace collider curbs along inland North & West edges (0 DC)
+	WorldBuilderUtils.add_collider_ramp(self, Vector3(219.5, gy, -147.85), Vector3(219.5, top_y, -147.4), 33.0, 0.14)
+	WorldBuilderUtils.add_collider_ramp(self, Vector3(202.55, gy, -135.2), Vector3(203.0, top_y, -135.2), 24.4, 0.14)
+
+	# Low granite coastal seawall coping curb along the seaward SE perimeter (edges 1..6)
+	var curb_root := Node3D.new()
+	curb_root.name = "LighthouseCapeSeawallCurb"
+	add_child(curb_root)
+	for ei: int in range(1, 7):
+		var a2: Vector2 = poly[ei]
+		var b2: Vector2 = poly[(ei + 1) % n_pts]
+		var seg := b2 - a2
+		var seg_len := seg.length()
+		if seg_len < 0.2:
+			continue
+		var mid2 := (a2 + b2) * 0.5
+		var yaw := atan2(seg.x, seg.y)
+		var b_node := WorldBuilderUtils.add_box(
+			curb_root,
+			Vector3(mid2.x, top_y + 0.22, mid2.y),
+			Vector3(0.36, 0.44, seg_len + 0.22),
+			m_granite,
+			true,
+			false
+		)
+		b_node.rotation.y = yaw
+		var cap_node := WorldBuilderUtils.add_box(
+			curb_root,
+			Vector3(mid2.x, top_y + 0.46, mid2.y),
+			Vector3(0.42, 0.06, seg_len + 0.24),
+			m_white,
+			false,
+			false
+		)
+		cap_node.rotation.y = yaw
+
+
+func _build_bang_vuong_mini_garden(
+	m_granite: Material,
+	m_white: Material,
+	m_plaza: Material,
+	m_soil: Material,
+	m_bush: Material,
+	m_red: Material,
+	m_gold: Material
+) -> void:
+	# Replaces old lighthouse site (86, -192) with a stone-paved Bang Vuong Flower Garden
+	# (Vuon Hoa Bang Vuong Nho) facing Chua Truong Sa Lon across the East path!
+	var gd := Node3D.new()
+	gd.name = "BangVuongMiniGarden"
+	gd.position = Vector3(86.0, OceanPhysics.ISLAND_GROUND_Y, -192.0)
+	add_child(gd)
+
+	var gy_loc := 0.0
+	var py_loc := 0.095 # World Y = 2.495m matching adjacent East/West/South garden paths
+
+	# 16m x 16m walkable stone-paved garden courtyard (world x in [78..94], z in [-200..-184])
+	WorldBuilderUtils.add_slab_with_beveled_curbs(gd, -8.0, 8.0, -8.0, 8.0, py_loc, 0.14, m_plaza, gy_loc, 0.40, 15)
+
+	# Decorative flush granite cross-path accent ribbons (North-South & East-West)
+	WorldBuilderUtils.add_box(gd, Vector3(0.0, py_loc + 0.008, 0.0), Vector3(3.4, 0.014, 15.8), m_granite, false, false)
+	WorldBuilderUtils.add_box(gd, Vector3(0.0, py_loc + 0.010, 0.0), Vector3(15.8, 0.014, 3.4), m_granite, false, false)
+
+	# Central octagonal raised granite planter for the centerpiece Cay Bang Vuong (planted by FloraMultiMesh at (86, -192))
+	WorldBuilderUtils.add_cylinder(gd, Vector3(0.0, py_loc + 0.22, 0.0), 2.08, 2.16, 0.44, m_granite, true, false, 8)
+	WorldBuilderUtils.add_cylinder(gd, Vector3(0.0, py_loc + 0.455, 0.0), 2.18, 2.18, 0.06, m_white, false, false, 8)
+	WorldBuilderUtils.add_cylinder(gd, Vector3(0.0, py_loc + 0.41, 0.0), 1.84, 1.84, 0.12, m_soil, false, false, 8)
+
+	# 4 Quadrant low stone flowerbed planters with lush matte shrubs & tropical floral accents (0 dynamic lights!)
+	var m_blossom_pink := StandardMaterial3D.new()
+	m_blossom_pink.albedo_color = Color(0.86, 0.26, 0.46)
+	m_blossom_pink.roughness = 0.80
+	m_blossom_pink.metallic_specular = 0.18
+	var m_blossom_gold := StandardMaterial3D.new()
+	m_blossom_gold.albedo_color = Color(0.92, 0.72, 0.20)
+	m_blossom_gold.roughness = 0.80
+	m_blossom_gold.metallic_specular = 0.18
+
+	var quad_centers: Array[Vector2] = [
+		Vector2(-5.45, -5.45),
+		Vector2( 5.45, -5.45),
+		Vector2(-5.45,  5.45),
+		Vector2( 5.45,  5.45),
+	]
+	for qi: int in range(quad_centers.size()):
+		var qc: Vector2 = quad_centers[qi]
+		WorldBuilderUtils.add_box(gd, Vector3(qc.x, py_loc + 0.17, qc.y), Vector3(3.70, 0.34, 3.70), m_granite, true, false)
+		WorldBuilderUtils.add_box(gd, Vector3(qc.x, py_loc + 0.355, qc.y), Vector3(3.84, 0.05, 3.84), m_white, false, false)
+		WorldBuilderUtils.add_box(gd, Vector3(qc.x, py_loc + 0.33, qc.y), Vector3(3.26, 0.08, 3.26), m_soil, false, false)
+		# Layered low sculpted tropical foliage cushions & floral clusters (cast_shadow = OFF, auto-batched)
+		WorldBuilderUtils.add_cylinder(gd, Vector3(qc.x, py_loc + 0.56, qc.y), 1.12, 1.32, 0.44, m_bush, false, false, 10)
+		var accent_mat := m_blossom_pink if (qi % 2 == 0) else m_blossom_gold
+		for fi: int in range(4):
+			var fa := (float(fi) / 4.0) * TAU + float(qi) * 0.45
+			var fx := qc.x + cos(fa) * 0.78
+			var fz := qc.y + sin(fa) * 0.78
+			WorldBuilderUtils.add_cylinder(gd, Vector3(fx, py_loc + 0.68, fz), 0.30, 0.42, 0.28, m_bush, false, false, 7)
+			WorldBuilderUtils.add_cylinder(gd, Vector3(fx, py_loc + 0.85, fz), 0.16, 0.24, 0.14, accent_mat, false, false, 6)
+		WorldBuilderUtils.add_cylinder(gd, Vector3(qc.x, py_loc + 0.86, qc.y), 0.28, 0.36, 0.18, m_red if (qi % 2 == 1) else m_gold, false, false, 7)
+
+	# 2 Carved Granite Park Benches along North garden alcove facing South (+Z) toward centerpiece Bang Vuong tree
+	# Solid Layer-1 colliders + sittable_anchors metadata so Commander & NPCs can sit cleanly!
+	var bench_xs: Array[float] = [-1.65, 1.65]
+	for bi: int in range(bench_xs.size()):
+		var bx: float = bench_xs[bi]
+		var bpos := Vector3(bx, py_loc, -5.85)
+		var b_holder := Node3D.new()
+		b_holder.name = "GardenStoneBench_%d" % (bi + 1)
+		b_holder.position = bpos
+		gd.add_child(b_holder)
+		# Legs, granite seat slab & gently angled backrest
+		WorldBuilderUtils.add_box(b_holder, Vector3(-0.62, 0.22, 0.02), Vector3(0.14, 0.44, 0.48), m_granite, false, false)
+		WorldBuilderUtils.add_box(b_holder, Vector3( 0.62, 0.22, 0.02), Vector3(0.14, 0.44, 0.48), m_granite, false, false)
+		WorldBuilderUtils.add_box(b_holder, Vector3(0.0, 0.46, 0.04), Vector3(1.68, 0.08, 0.48), m_white, false, false)
+		var back_mi := WorldBuilderUtils.add_box(b_holder, Vector3(0.0, 0.72, -0.20), Vector3(1.66, 0.30, 0.07), m_white, false, false)
+		back_mi.rotation.x = -0.20
+		# Solid Layer-1 collider matching bench footprint
+		var b_body := StaticBody3D.new()
+		b_body.collision_layer = 1
+		b_body.collision_mask = 0
+		b_body.position = Vector3(0.0, 0.43, 0.0)
+		var b_col := CollisionShape3D.new()
+		var b_sh := BoxShape3D.new()
+		b_sh.size = Vector3(1.70, 0.86, 0.56)
+		b_col.shape = b_sh
+		b_body.add_child(b_col)
+		b_holder.add_child(b_body)
+		# Sittable anchor facing South (+Z) -> sit_yaw = PI
+		var world_seat := Vector3(86.0 + bx, OceanPhysics.ISLAND_GROUND_Y + py_loc, -192.0 - 5.85 + 0.08)
+		var seat_m := Marker3D.new()
+		seat_m.name = "GardenBenchSeat_%d" % (bi + 1)
+		seat_m.position = Vector3(0.0, 0.0, 0.08)
+		seat_m.rotation.y = PI
+		seat_m.add_to_group("sittable_anchors")
+		seat_m.set_meta("seat_pos", world_seat)
+		seat_m.set_meta("yaw", PI)
+		seat_m.set_meta("seat_height", 0.49)
+		seat_m.set_meta("seat_type", "stone_bench")
+		seat_m.set_meta("seat_name", "Ghế đá Vườn Hoa Bàng Vuông")
+		b_holder.add_child(seat_m)
+
+
+func _build_se_cape_lighthouse(
+	m_cream: Material,
+	m_white: Material,
+	m_red: Material,
+	m_roof: Material,
+	m_granite: Material,
+	m_steel: Material,
+	m_gold: Material,
+	m_win: Material
+) -> void:
+	# Relocated 30m Truong Sa Lighthouse at SE Coastal Cape (216.0, 2.40, -138.0)
+	# - Ground entrance doorway faces South: world (216.0, 2.40, -133.0), return (216.0, 2.65, -130.6)
+	# - Real Walkable 30m Observation Balcony: floor top strictly at world Y = 30.00m (local Y = 27.60m), r = 2.98m
+	# - Solid 16-segment 360-deg Layer-1 perimeter safety railing collider -> impossible to fall off!
+	# - Central Fresnel lantern housing r <= 1.38m -> spacious 1.54m circular 360-deg walkway
+	# - Visible dark-iron access door on South face of turret: world (216.0, 30.00, -136.60)
+	# - 2 sightseeing naval binoculars on pedestals along South/SE railing (cast_shadow = OFF)
+	# - Strictly 0 dynamic lights outdoors!
+	var lh := Node3D.new()
+	lh.name = "TruongSaLighthouse"
+	lh.position = Vector3(216.0, OceanPhysics.ISLAND_GROUND_Y, -138.0)
+	add_child(lh)
+
+	var base_y: float = 0.095 # Flush atop SE Cape Stone Terrace (world Y = 2.495m)
+
+	# 1. Ground Keeper's Masonry Base House (10.0m x 2.95m x 10.0m, South face strictly at local z = +5.0 -> world z = -133.0!)
+	WorldBuilderUtils.add_box(lh, Vector3(0.0, base_y + 1.475, 0.0), Vector3(10.0, 2.95, 10.0), m_cream, true, true)
+	WorldBuilderUtils.add_building_trim(lh, 10.0, 2.95 + base_y, 10.0, m_white, 0.50, -1.0)
+	WorldBuilderUtils.add_box(lh, Vector3(0.0, base_y + 3.08, 0.0), Vector3(10.6, 0.28, 10.6), m_roof, false, true)
+	WorldBuilderUtils.add_box(lh, Vector3(0.0, base_y + 3.24, 0.0), Vector3(10.72, 0.07, 10.72), m_white, false, false)
+
+	# Keeper's entrance doorway facing South forecourt + warm brass sconces (emissive only, 0 lights!)
+	WorldBuilderUtils.add_framed_doorway(lh, Vector3(0.0, base_y, 5.0), 0.0, 1.75, 2.38, false, "wood", true, true, 0.46)
+	for sx: float in [-1.35, 1.35]:
+		WorldBuilderUtils.add_box(lh, Vector3(sx, base_y + 1.88, 5.08), Vector3(0.16, 0.26, 0.16), m_steel, false, false)
+		WorldBuilderUtils.add_box(lh, Vector3(sx, base_y + 1.88, 5.15), Vector3(0.11, 0.18, 0.06), _night_uplight_mat, false, false)
+
+	# Crisp Vietnamese Lighthouse Nameplate Pediment above South Entrance ("HẢI ĐĂNG TRƯỜNG SA")
+	WorldBuilderUtils.add_box(lh, Vector3(0.0, base_y + 3.68, 4.92), Vector3(4.10, 0.94, 0.36), m_white, false, false)
+	WorldBuilderUtils.add_box(lh, Vector3(0.0, base_y + 4.18, 4.92), Vector3(4.24, 0.10, 0.42), m_red, false, false)
+	WorldBuilderUtils.add_box(lh, Vector3(0.0, base_y + 3.68, 5.11), Vector3(3.76, 0.80, 0.05), m_gold, false, false)
+	_lighthouse_sign_tex = _generate_lighthouse_signboard_tex()
+	var lh_sign_mat := StandardMaterial3D.new()
+	lh_sign_mat.albedo_color = Color(0.95, 0.94, 0.92)
+	lh_sign_mat.albedo_texture = _lighthouse_sign_tex
+	lh_sign_mat.roughness = 0.74
+	lh_sign_mat.metallic_specular = 0.20
+	lh_sign_mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+	var lh_sign_qm := QuadMesh.new()
+	lh_sign_qm.size = Vector2(3.64, 0.70)
+	lh_sign_qm.material = lh_sign_mat
+	var lh_sign_mi := MeshInstance3D.new()
+	lh_sign_mi.mesh = lh_sign_qm
+	lh_sign_mi.position = Vector3(0.0, base_y + 3.68, 5.145)
+	lh_sign_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	lh.add_child(lh_sign_mi)
+
+	# Recessed shuttered windows on East/West/North facades + AC condenser unit
+	WorldBuilderUtils.add_recessed_window(lh, Vector3( 5.0, base_y + 1.65, 0.0),  PI * 0.5, 1.50, 1.22, true, false)
+	WorldBuilderUtils.add_recessed_window(lh, Vector3(-5.0, base_y + 1.65, 0.0), -PI * 0.5, 1.50, 1.22, true, false)
+	WorldBuilderUtils.add_recessed_window(lh, Vector3( 0.0, base_y + 1.65, -5.0), PI, 1.65, 1.22, true, false)
+	WorldBuilderUtils.add_ac_unit(lh, Vector3(5.0, base_y + 1.20, -3.2), PI * 0.5)
+
+	# 2. Banded Tapered Vietnamese Masonry Tower (local Y = 3.05 .. 26.90m, 5 crisp white/crimson bands)
+	var tower_y0: float = 3.05
+	var band_h: float = 4.77
+	for bi: int in range(5):
+		var y_center := tower_y0 + (float(bi) + 0.5) * band_h
+		var r_bot := lerpf(3.15, 2.02, float(bi) / 5.0)
+		var r_top := lerpf(3.15, 2.02, float(bi + 1) / 5.0)
+		var b_mat := m_white if (bi % 2 == 0) else m_red
+		WorldBuilderUtils.add_cylinder(lh, Vector3(0.0, y_center, 0.0), r_top, r_bot, band_h, b_mat, bi == 0, true, 18)
+		var r_mid := (r_bot + r_top) * 0.5
+		# Stairwell vertical porthole slit windows alternating N/S and E/W up the shaft
+		if bi % 2 == 0:
+			WorldBuilderUtils.add_box(lh, Vector3(0.0, y_center,  r_mid + 0.03), Vector3(0.38, 1.08, 0.08), m_win, false, false)
+			WorldBuilderUtils.add_box(lh, Vector3(0.0, y_center, -(r_mid + 0.03)), Vector3(0.38, 1.08, 0.08), m_win, false, false)
+		else:
+			WorldBuilderUtils.add_box(lh, Vector3( r_mid + 0.03, y_center, 0.0), Vector3(0.08, 1.08, 0.38), m_win, false, false)
+			WorldBuilderUtils.add_box(lh, Vector3(-(r_mid + 0.03), y_center, 0.0), Vector3(0.08, 1.08, 0.38), m_win, false, false)
+
+	# Solid vertical tower shaft collider (r = 2.05m, local Y = 3.0..27.0m)
+	var shaft_col_body := StaticBody3D.new()
+	shaft_col_body.name = "LighthouseShaftCollider"
+	shaft_col_body.collision_layer = 1
+	shaft_col_body.collision_mask = 0
+	shaft_col_body.position = Vector3(0.0, 15.0, 0.0)
+	var shaft_col := CollisionShape3D.new()
+	var shaft_sh := CylinderShape3D.new()
+	shaft_sh.radius = 2.05
+	shaft_sh.height = 24.0
+	shaft_col.shape = shaft_sh
+	shaft_col_body.add_child(shaft_col)
+	lh.add_child(shaft_col_body)
+
+	# 3. Real Walkable 30m Observation Balcony (EXACT top floor: local Y = 27.60m -> world Y = 30.00m!)
+	var deck_top_y: float = 27.60 # 2.40 + 27.60 = 30.00m world exact!
+	# Corbeled granite masonry support flare under balcony (local Y = 26.82 .. 27.30)
+	WorldBuilderUtils.add_cylinder(lh, Vector3(0.0, 27.06, 0.0), 2.98, 2.02, 0.48, m_granite, false, false, 20)
+	for ci: int in range(12):
+		var c_ang := (float(ci) / 12.0) * TAU
+		var corbel := WorldBuilderUtils.add_box(
+			lh,
+			Vector3(cos(c_ang) * 2.42, 27.02, sin(c_ang) * 2.42),
+			Vector3(0.22, 0.46, 0.62),
+			m_white,
+			false,
+			false
+		)
+		corbel.rotation.y = -c_ang + PI * 0.5
+	# Walkable circular floor slab (r = 2.98m, height = 0.30m, top strictly at deck_top_y = 27.60m, SOLID Layer-1 collider!)
+	WorldBuilderUtils.add_cylinder(lh, Vector3(0.0, deck_top_y - 0.15, 0.0), 2.98, 2.98, 0.30, m_granite, true, false, 24)
+	# Subtle steel edge fascia & non-slip perimeter toe-kick trim (flush at deck edge, cast_shadow = OFF)
+	var toe_ring := TorusMesh.new()
+	toe_ring.inner_radius = 2.90
+	toe_ring.outer_radius = 3.00
+	toe_ring.rings = 24
+	toe_ring.ring_segments = 6
+	toe_ring.material = m_steel
+	var toe_mi := MeshInstance3D.new()
+	toe_mi.mesh = toe_ring
+	toe_mi.position = Vector3(0.0, deck_top_y + 0.04, 0.0)
+	toe_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	lh.add_child(toe_mi)
+
+	# 4. Continuous 360-Degree Circular Perimeter Railing (Visual 1.15m + Solid 16-Segment Layer-1 Wall Collider 1.45m!)
+	var rail_r: float = 2.94
+	var rail_h: float = 1.15
+	for ri: int in range(16):
+		var ang := (float(ri) / 16.0) * TAU
+		var px := cos(ang) * rail_r
+		var pz := sin(ang) * rail_r
+		WorldBuilderUtils.add_cylinder(lh, Vector3(px, deck_top_y + rail_h * 0.5, pz), 0.042, 0.046, rail_h, m_white, false, false, 6)
+		WorldBuilderUtils.add_cylinder(lh, Vector3(px, deck_top_y + rail_h + 0.03, pz), 0.052, 0.052, 0.04, m_gold, false, false, 6)
+	for rail_spec: Array in [
+		[deck_top_y + 0.58, 2.91, 2.97, m_white],
+		[deck_top_y + rail_h, 2.89, 2.99, m_white],
+		[deck_top_y + rail_h + 0.045, 2.915, 2.965, m_gold],
+	]:
+		var tm := TorusMesh.new()
+		tm.inner_radius = float(rail_spec[1])
+		tm.outer_radius = float(rail_spec[2])
+		tm.rings = 24
+		tm.ring_segments = 6
+		tm.material = rail_spec[3] as Material
+		var tmi := MeshInstance3D.new()
+		tmi.mesh = tm
+		tmi.position = Vector3(0.0, float(rail_spec[0]), 0.0)
+		tmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		lh.add_child(tmi)
+
+	# Solid 16-segment overlapping perimeter safety collision wall (inner face r = 2.92m, height = 1.45m -> impossible to fall/jump off!)
+	var rail_col_body := StaticBody3D.new()
+	rail_col_body.name = "BalconySafetyRailingCollider"
+	rail_col_body.collision_layer = 1
+	rail_col_body.collision_mask = 0
+	lh.add_child(rail_col_body)
+	var seg_col_shape := BoxShape3D.new()
+	seg_col_shape.size = Vector3(1.34, 1.45, 0.14)
+	for si: int in range(16):
+		var a := (float(si) + 0.5) / 16.0 * TAU
+		var c_node := CollisionShape3D.new()
+		c_node.shape = seg_col_shape
+		c_node.position = Vector3(cos(a) * 2.99, deck_top_y + 0.725, sin(a) * 2.99)
+		c_node.rotation.y = atan2(cos(a), sin(a))
+		rail_col_body.add_child(c_node)
+
+	# 5. Central Fresnel Lantern Housing (r <= 1.38m -> spacious 1.54m-wide 360-deg walkway!)
+	WorldBuilderUtils.add_cylinder(lh, Vector3(0.0, deck_top_y + 0.59, 0.0), 1.38, 1.38, 1.18, m_white, false, false, 18)
+	WorldBuilderUtils.add_cylinder(lh, Vector3(0.0, deck_top_y + 1.19, 0.0), 1.42, 1.42, 0.12, m_red, false, false, 18)
+	# Solid central lantern turret collider (r = 1.38m, height = 4.20m)
+	var turret_col_body := StaticBody3D.new()
+	turret_col_body.name = "LanternTurretCollider"
+	turret_col_body.collision_layer = 1
+	turret_col_body.collision_mask = 0
+	turret_col_body.position = Vector3(0.0, deck_top_y + 2.10, 0.0)
+	var turret_col := CollisionShape3D.new()
+	var turret_sh := CylinderShape3D.new()
+	turret_sh.radius = 1.38
+	turret_sh.height = 4.20
+	turret_col.shape = turret_sh
+	turret_col_body.add_child(turret_col)
+	lh.add_child(turret_col_body)
+
+	# Visible Dark-Iron Access Door on South Face of Central Turret (local (0, 27.60, 1.38) -> world (216.0, 30.00, -136.62))
+	var iron_door := Node3D.new()
+	iron_door.name = "BalconyTurretAccessDoor"
+	iron_door.position = Vector3(0.0, deck_top_y, 1.38)
+	lh.add_child(iron_door)
+	WorldBuilderUtils.add_box(iron_door, Vector3(0.0, 1.02, 0.02), Vector3(0.96, 2.04, 0.09), m_steel, false, false)
+	WorldBuilderUtils.add_box(iron_door, Vector3(0.0, 1.00, 0.065), Vector3(0.80, 1.88, 0.045), WorldBuilderUtils.get_mat("rubber_black"), false, false)
+	WorldBuilderUtils.add_box(iron_door, Vector3(0.0, 0.56, 0.092), Vector3(0.68, 0.06, 0.02), m_steel, false, false)
+	WorldBuilderUtils.add_box(iron_door, Vector3(0.0, 1.48, 0.092), Vector3(0.68, 0.06, 0.02), m_steel, false, false)
+	# Brass porthole viewport & watertight lever wheel handle on iron turret door
+	var ph_rim := WorldBuilderUtils.add_cylinder(iron_door, Vector3(0.0, 1.56, 0.092), 0.16, 0.16, 0.04, m_gold, false, false, 12)
+	ph_rim.rotation.x = PI * 0.5
+	var ph_glass := WorldBuilderUtils.add_cylinder(iron_door, Vector3(0.0, 1.56, 0.106), 0.115, 0.115, 0.02, m_win, false, false, 12)
+	ph_glass.rotation.x = PI * 0.5
+	var wheel := WorldBuilderUtils.add_cylinder(iron_door, Vector3(0.24, 1.02, 0.115), 0.11, 0.11, 0.03, m_gold, false, false, 10)
+	wheel.rotation.x = PI * 0.5
+	WorldBuilderUtils.add_box(iron_door, Vector3(0.0, 2.09, 0.045), Vector3(0.76, 0.12, 0.05), m_red, false, false)
+	WorldBuilderUtils.add_box(iron_door, Vector3(0.0, 2.09, 0.075), Vector3(0.68, 0.04, 0.02), m_gold, false, false)
+
+	# 6. Glowing Fresnel Glass Lantern Room, Crimson Cupola & Golden Finial (0 dynamic lights!)
+	_lighthouse_lantern_mat = StandardMaterial3D.new()
+	_lighthouse_lantern_mat.albedo_color = Color(1.0, 0.96, 0.80)
+	_lighthouse_lantern_mat.emission_enabled = true
+	_lighthouse_lantern_mat.emission = Color(1.0, 0.92, 0.62)
+	_lighthouse_lantern_mat.emission_energy_multiplier = 0.25
+	var lantern_cy: float = deck_top_y + 2.34 # local 29.94 -> world 32.34m (overhead of Commander!)
+	WorldBuilderUtils.add_cylinder(lh, Vector3(0.0, lantern_cy, 0.0), 1.24, 1.24, 2.24, _lighthouse_lantern_mat, false, false, 16)
+	# Brass Fresnel prism rings & 8 dark-steel vertical lantern mullions (r = 1.35m)
+	for fy_off: float in [-0.62, 0.0, 0.62]:
+		WorldBuilderUtils.add_cylinder(lh, Vector3(0.0, lantern_cy + fy_off, 0.0), 1.28, 1.28, 0.07, m_gold, false, false, 16)
+	for mi_idx: int in range(8):
+		var m_ang := (float(mi_idx) / 8.0) * TAU + PI * 0.125
+		WorldBuilderUtils.add_box(lh, Vector3(cos(m_ang) * 1.34, lantern_cy, sin(m_ang) * 1.34), Vector3(0.075, 2.26, 0.075), m_steel, false, false)
+	# Crimson cupola dome roof & gilded lightning finial
+	WorldBuilderUtils.add_cylinder(lh, Vector3(0.0, deck_top_y + 3.50, 0.0), 1.54, 1.54, 0.14, m_steel, false, false, 16)
+	WorldBuilderUtils.add_cylinder(lh, Vector3(0.0, deck_top_y + 4.35, 0.0), 0.16, 1.72, 1.62, m_red, false, false, 16)
+	WorldBuilderUtils.add_cylinder(lh, Vector3(0.0, deck_top_y + 5.75, 0.0), 0.03, 0.07, 1.48, m_gold, false, false, 8)
+
+	# 7. Rotating Volumetric Lighthouse Beam Cones (unshaded additive shader, 0 dynamic lights, no_batch = true!)
+	var beam_pivot := Node3D.new()
+	beam_pivot.name = "LighthouseBeamPivot"
+	beam_pivot.position = Vector3(0.0, lantern_cy, 0.0)
+	lh.add_child(beam_pivot)
+	var beam_shader := Shader.new()
+	beam_shader.code = """
+shader_type spatial;
+render_mode blend_add, depth_draw_never, cull_disabled, unshaded;
+uniform vec4 beam_color : source_color = vec4(1.0, 0.94, 0.72, 0.12);
+void fragment() {
+	float along = clamp(1.0 - UV.y, 0.0, 1.0);
+	float len_fade = pow(along, 1.85) * smoothstep(0.0, 0.12, UV.y);
+	float edge_fade = pow(abs(dot(normalize(NORMAL), normalize(VIEW))), 2.6);
+	ALBEDO = beam_color.rgb;
+	ALPHA = beam_color.a * len_fade * edge_fade;
+}
+"""
+	var beam_mat := ShaderMaterial.new()
+	beam_mat.shader = beam_shader
+	for side_dir: float in [-1.0, 1.0]:
+		var cone := CylinderMesh.new()
+		cone.top_radius = 0.55
+		cone.bottom_radius = 14.0
+		cone.height = 155.0
+		cone.radial_segments = 28
+		cone.rings = 4
+		cone.cap_top = false
+		cone.cap_bottom = false
+		cone.material = beam_mat
+		var c_mi := MeshInstance3D.new()
+		c_mi.mesh = cone
+		c_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		c_mi.position = Vector3(side_dir * 77.5, -3.6, 0.0)
+		c_mi.rotation = Vector3(0.0, 0.0, side_dir * (PI * 0.5 - 0.05))
+		beam_pivot.add_child(c_mi)
+	_lighthouse_beam_pivot = beam_pivot
+
+	# 8. Two Sightseeing Naval Binoculars on Pedestals along South-West & South-East Ocean-Facing Railing (cast_shadow = OFF!)
+	_add_sightseeing_binoculars(lh, Vector3(-1.26, deck_top_y, 2.34), -0.46, m_steel, m_gold)
+	_add_sightseeing_binoculars(lh, Vector3( 1.84, deck_top_y, 1.92),  0.76, m_steel, m_gold)
+
+	occluder_boxes.append(AABB(Vector3(211.2, OceanPhysics.ISLAND_GROUND_Y, -142.8), Vector3(9.6, 3.0, 9.6)))
+
+
+func _add_sightseeing_binoculars(parent: Node3D, pos: Vector3, rot_y: float, m_steel: Material, m_gold: Material) -> void:
+	var bino := Node3D.new()
+	bino.position = pos
+	bino.rotation.y = rot_y
+	parent.add_child(bino)
+	var m_dark := WorldBuilderUtils.get_mat("rubber_black")
+	# Base flange, tapered naval-steel pedestal & brass azimuth collar
+	WorldBuilderUtils.add_cylinder(bino, Vector3(0.0, 0.04, 0.0), 0.16, 0.20, 0.08, m_steel, false, false, 10)
+	WorldBuilderUtils.add_cylinder(bino, Vector3(0.0, 0.62, 0.0), 0.055, 0.075, 1.12, m_steel, false, false, 10)
+	WorldBuilderUtils.add_cylinder(bino, Vector3(0.0, 1.20, 0.0), 0.085, 0.085, 0.09, m_gold, false, false, 10)
+	# Twin yoke arms holding optical housing tilted gently downward (-0.12 rad) toward ocean horizon (+Z)
+	WorldBuilderUtils.add_box(bino, Vector3(0.0, 1.29, 0.0), Vector3(0.24, 0.05, 0.08), m_gold, false, false)
+	for sx: float in [-0.10, 0.10]:
+		WorldBuilderUtils.add_box(bino, Vector3(sx, 1.37, 0.0), Vector3(0.04, 0.14, 0.06), m_gold, false, false)
+	var head := Node3D.new()
+	head.position = Vector3(0.0, 1.42, 0.0)
+	head.rotation.x = 0.10
+	bino.add_child(head)
+	WorldBuilderUtils.add_box(head, Vector3(0.0, 0.0, 0.02), Vector3(0.26, 0.13, 0.24), m_steel, false, false)
+	for sx: float in [-0.075, 0.075]:
+		var barrel := WorldBuilderUtils.add_cylinder(head, Vector3(sx, 0.0, 0.22), 0.056, 0.042, 0.26, m_steel, false, false, 10)
+		barrel.rotation.x = PI * 0.5
+		var lens_ring := WorldBuilderUtils.add_cylinder(head, Vector3(sx, 0.0, 0.355), 0.058, 0.058, 0.03, m_gold, false, false, 10)
+		lens_ring.rotation.x = PI * 0.5
+		var eyepiece := WorldBuilderUtils.add_cylinder(head, Vector3(sx, 0.0, -0.125), 0.030, 0.036, 0.08, m_dark, false, false, 8)
+		eyepiece.rotation.x = PI * 0.5
+
+
+func _generate_lighthouse_signboard_tex() -> ImageTexture:
+	var w := 512
+	var h := 128
+	var img := Image.create(w, h, false, Image.FORMAT_RGBA8)
+	var c_bg := Color(0.58, 0.08, 0.08, 1.0)
+	var c_inner := Color(0.66, 0.10, 0.10, 1.0)
+	var c_gold := Color(0.95, 0.78, 0.22, 1.0)
+	var c_cream := Color(0.98, 0.94, 0.80, 1.0)
+	img.fill(c_bg)
+	img.fill_rect(Rect2i(6, 6, w - 12, h - 12), c_gold)
+	img.fill_rect(Rect2i(11, 11, w - 22, h - 22), c_inner)
+	_lm_draw_text_centered(img, "HẢI ĐĂNG TRƯỜNG SA", 256.0, 32.0, 18.5, 36.0, 4.5, 4.4, c_gold)
+	_lm_draw_text_centered(img, "MŨI ĐÔNG NAM - 30M", 256.0, 82.0, 11.5, 22.0, 3.8, 3.0, c_cream)
+	return ImageTexture.create_from_image(img)
 
 
 func _build_airfield_and_jog_track() -> void:
