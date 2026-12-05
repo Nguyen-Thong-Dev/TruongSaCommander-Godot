@@ -274,6 +274,7 @@ static func build_character_rig(parent: Node3D, cast_shadow: bool = false, body_
 		"active_hat": "none",
 		"active_backpack": "",
 		"rifle_slung": false,
+		"is_military": false,
 		"look_yaw_smooth": 0.0,
 		"look_pitch_smooth": 0.0,
 	}
@@ -978,6 +979,25 @@ static func set_prop(rig: Dictionary, prop_type: String) -> void:
 		s_holder.add_child(mi_sling)
 		return
 
+	if p == "coffee_cup":
+		var mi_cup := MeshInstance3D.new()
+		mi_cup.name = "PropMesh_coffee_cup"
+		mi_cup.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		mi_cup.mesh = _get_or_build_prop_mesh("coffee_cup")
+		mi_cup.position = Vector3(0.0, 0.055, -0.018)
+		r_holder.add_child(mi_cup)
+		return
+
+	if p == "smartphone":
+		var mi_phone := MeshInstance3D.new()
+		mi_phone.name = "PropMesh_smartphone"
+		mi_phone.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		mi_phone.mesh = _get_or_build_prop_mesh("smartphone")
+		mi_phone.position = Vector3(0.0, 0.065, 0.016)
+		mi_phone.rotation = Vector3(0.14, 0.0, 0.0)
+		r_holder.add_child(mi_phone)
+		return
+
 	var mi := MeshInstance3D.new()
 	mi.name = "PropMesh_" + p
 	mi.cast_shadow = shadow_mode
@@ -1066,6 +1086,71 @@ static func _get_or_build_prop_mesh(prop_type: String) -> ArrayMesh:
 			_append_cyl(mesh, Vector3( 0.048, 0.242, -0.004), 0.005, 0.005, 0.068, m_steel, 8, Vector3(0.0, 0.0,  0.22))
 			_append_sphere(mesh, Vector3(-0.040, 0.276, -0.004), 0.010, m_dark, 8, 6)
 			_append_sphere(mesh, Vector3( 0.040, 0.276, -0.004), 0.010, m_dark, 8, 6)
+		"coffee_cup":
+			# Single-surface compact Vietnamese iced/hot coffee cup (1 DC, matte PBR via vertex colors)
+			var m_cup := _make_cached_mat("p_coffee_cup_vc", Color.WHITE, "", false, 0.78, 0.0)
+			m_cup.vertex_color_use_as_albedo = true
+			m_cup.metallic_specular = 0.18
+			var st_cup := SurfaceTool.new()
+			st_cup.begin(Mesh.PRIMITIVE_TRIANGLES)
+			st_cup.set_material(m_cup)
+			var c_body := CylinderMesh.new()
+			c_body.top_radius = 0.038
+			c_body.bottom_radius = 0.028
+			c_body.height = 0.112
+			c_body.radial_segments = 12
+			c_body.rings = 1
+			_append_prim_colored(st_cup, c_body, Transform3D(Basis.IDENTITY, Vector3(0.0, 0.044, 0.0)), Color(0.92, 0.88, 0.80))
+			var c_sleeve := CylinderMesh.new()
+			c_sleeve.top_radius = 0.0365
+			c_sleeve.bottom_radius = 0.0325
+			c_sleeve.height = 0.042
+			c_sleeve.radial_segments = 12
+			c_sleeve.rings = 1
+			_append_prim_colored(st_cup, c_sleeve, Transform3D(Basis.IDENTITY, Vector3(0.0, 0.046, 0.0)), Color(0.58, 0.39, 0.24))
+			var c_rim := CylinderMesh.new()
+			c_rim.top_radius = 0.041
+			c_rim.bottom_radius = 0.040
+			c_rim.height = 0.013
+			c_rim.radial_segments = 12
+			c_rim.rings = 1
+			_append_prim_colored(st_cup, c_rim, Transform3D(Basis.IDENTITY, Vector3(0.0, 0.104, 0.0)), Color(0.18, 0.15, 0.14))
+			var c_lid := CylinderMesh.new()
+			c_lid.top_radius = 0.035
+			c_lid.bottom_radius = 0.039
+			c_lid.height = 0.010
+			c_lid.radial_segments = 12
+			c_lid.rings = 1
+			_append_prim_colored(st_cup, c_lid, Transform3D(Basis.IDENTITY, Vector3(0.0, 0.114, 0.0)), Color(0.22, 0.19, 0.17))
+			var c_straw := CylinderMesh.new()
+			c_straw.top_radius = 0.0038
+			c_straw.bottom_radius = 0.0038
+			c_straw.height = 0.034
+			c_straw.radial_segments = 6
+			c_straw.rings = 1
+			_append_prim_colored(st_cup, c_straw, Transform3D(Basis.from_euler(Vector3(0.0, 0.0, -0.18)), Vector3(0.009, 0.130, 0.0)), Color(0.20, 0.56, 0.36))
+			st_cup.commit(mesh)
+		"smartphone":
+			# Single-surface compact dark handset + bright cyan/white screen face on +Z (1 DC, matte PBR)
+			var m_phone := _make_cached_mat("p_smartphone_vc", Color.WHITE, "", false, 0.74, 0.08)
+			m_phone.vertex_color_use_as_albedo = true
+			m_phone.metallic_specular = 0.22
+			var st_phone := SurfaceTool.new()
+			st_phone.begin(Mesh.PRIMITIVE_TRIANGLES)
+			st_phone.set_material(m_phone)
+			var b_chassis := BoxMesh.new()
+			b_chassis.size = Vector3(0.072, 0.146, 0.010)
+			_append_prim_colored(st_phone, b_chassis, Transform3D(Basis.IDENTITY, Vector3.ZERO), Color(0.11, 0.12, 0.15))
+			var b_cam := BoxMesh.new()
+			b_cam.size = Vector3(0.026, 0.026, 0.004)
+			_append_prim_colored(st_phone, b_cam, Transform3D(Basis.IDENTITY, Vector3(-0.016, 0.048, -0.006)), Color(0.06, 0.07, 0.09))
+			var b_screen := BoxMesh.new()
+			b_screen.size = Vector3(0.064, 0.132, 0.002)
+			_append_prim_colored(st_phone, b_screen, Transform3D(Basis.IDENTITY, Vector3(0.0, 0.0, 0.0055)), Color(0.76, 0.94, 1.0))
+			var b_header := BoxMesh.new()
+			b_header.size = Vector3(0.060, 0.020, 0.002)
+			_append_prim_colored(st_phone, b_header, Transform3D(Basis.IDENTITY, Vector3(0.0, 0.052, 0.0062)), Color(0.24, 0.56, 0.84))
+			st_phone.commit(mesh)
 		_:
 			_append_box(mesh, Vector3(0.0, 0.08, 0.0), Vector3(0.07, 0.15, 0.07), m_wood)
 
@@ -1187,6 +1272,14 @@ static func apply_pose(
 			or activity == "pushup"
 			or activity == "swim_tread"
 			or activity == "swim_stroke"
+			or activity == "watch_sky"
+			or activity == "point_sky"
+			or activity == "dodge_sidestep"
+			or activity == "photo_pose"
+			or activity == "check_phone"
+			or activity == "stretch_relax"
+			or activity == "shelter_huddle"
+			or activity == "cheer_clap"
 		)
 		if bool(rig.get("rifle_slung", false)) != should_sling:
 			rig["rifle_slung"] = should_sling
@@ -1818,6 +1911,183 @@ static func apply_pose(
 			neck_e = Vector3(sin(t * 2.6) * 0.05, g2 * 0.06, 0.0)
 			head_e = Vector3(sin(t * 2.6) * 0.08, g2 * 0.10, g1 * 0.04)
 
+		"watch_sky":
+			# Hand raised shading forehead/brow against tropical glare while gazing skyward!
+			var visor_bob := sin(t * 1.8) * 0.025
+			hips_off = Vector3(slow_sway * 0.010, breath * 0.005, 0.0)
+			spine_e = Vector3(0.03 + breath * 0.014, 0.0, slow_sway * 0.012)
+			chest_e = Vector3(0.04 + breath * 0.018, -0.04, 0.0)
+			neck_e = Vector3(0.04, 0.0, 0.0)
+			head_e = Vector3(0.06 + breath * 0.012, sin(t * 0.65) * 0.05, 0.0)
+			arm_r_e = Vector3(1.76 + visor_bob, 0.34, -0.32)
+			fore_r_e = Vector3(1.82 - visor_bob * 0.5, 0.0, 0.58)
+			hand_r_e = Vector3(-0.18, 0.0, 0.16)
+			arm_l_e = Vector3(0.06 + breath * 0.02, 0.0, 0.08)
+			fore_l_e = Vector3(0.24, 0.0, -0.06)
+			hand_l_e = Vector3(0.04, 0.0, 0.04)
+			thigh_l_e = Vector3(0.02, 0.0, 0.03)
+			thigh_r_e = Vector3(-0.02, 0.0, -0.03)
+
+		"point_sky":
+			# Right arm extended cleanly upward/forward pointing at sky target, left hand relaxed on hip/side!
+			var pt_bob := sin(t * 2.8) * 0.035
+			hips_off = Vector3(slow_sway * 0.010, breath * 0.005, 0.0)
+			spine_e = Vector3(0.03 + breath * 0.014, -0.05, slow_sway * 0.012)
+			chest_e = Vector3(0.04 + breath * 0.018, -0.07, 0.0)
+			neck_e = Vector3(0.05, 0.04, 0.0)
+			head_e = Vector3(0.08 + breath * 0.012, 0.06 + sin(t * 0.9) * 0.04, 0.0)
+			arm_r_e = Vector3(2.28 + pt_bob, 0.0, -0.14)
+			fore_r_e = Vector3(0.14 - pt_bob * 0.4, 0.0, 0.05)
+			hand_r_e = Vector3(-0.06, 0.0, 0.0)
+			arm_l_e = Vector3(-0.14, 0.0, 0.38)
+			fore_l_e = Vector3(0.74, 0.0, -0.52)
+			hand_l_e = Vector3(0.06, 0.0, -0.10)
+			thigh_l_e = Vector3(0.03, 0.0, 0.04)
+			thigh_r_e = Vector3(-0.02, 0.0, -0.04)
+
+		"dodge_sidestep":
+			# Athletic slight crouch + brisk lateral sidestep stride with balanced arms (0mm foot sinking across all 4 rigs!)
+			var stp := sin(t * 2.8)
+			var dodge_drop := thigh_len * 0.0827 + shin_len * 0.0528
+			hips_off = Vector3(stp * 0.035, -dodge_drop + absf(stp) * 0.012, 0.0)
+			hips_e = Vector3(0.0, stp * 0.08, -stp * 0.04)
+			spine_e = Vector3(-0.16, stp * 0.06, -stp * 0.04)
+			chest_e = Vector3(-0.06 + breath * 0.014, -stp * 0.08, 0.0)
+			neck_e = Vector3(0.10, 0.0, 0.0)
+			head_e = Vector3(0.12, 0.0, 0.0)
+			arm_r_e = Vector3(0.42 + stp * 0.22, 0.0, -0.38)
+			fore_r_e = Vector3(0.95 - stp * 0.12, 0.0, 0.18)
+			hand_r_e = Vector3(-0.10, 0.0, 0.0)
+			arm_l_e = Vector3(0.42 - stp * 0.22, 0.0, 0.38)
+			fore_l_e = Vector3(0.95 + stp * 0.12, 0.0, -0.18)
+			hand_l_e = Vector3(-0.10, 0.0, 0.0)
+			thigh_l_e = Vector3(0.36 + stp * 0.16, 0.0, 0.20 + maxf(0.0, stp) * 0.14)
+			shin_l_e = Vector3(-0.62 - maxf(0.0, stp) * 0.24, 0.0, 0.0)
+			foot_l_e = Vector3(0.24, 0.0, -0.08)
+			thigh_r_e = Vector3(0.36 - stp * 0.16, 0.0, -0.20 - maxf(0.0, -stp) * 0.14)
+			shin_r_e = Vector3(-0.62 - maxf(0.0, -stp) * 0.24, 0.0, 0.0)
+			foot_r_e = Vector3(0.24, 0.0, 0.08)
+
+		"photo_pose":
+			# Military -> crisp regulation naval salute (rifle auto-slung); Civilian -> warm cheerful head tilt & raised wave/V-gesture!
+			if bool(rig.get("is_military", false)):
+				spine_e = Vector3(-0.02 + breath * 0.008, 0.0, 0.0)
+				chest_e = Vector3(-0.02 + breath * 0.012, 0.0, 0.0)
+				arm_r_e = Vector3(1.90, 0.80, -0.10)
+				fore_r_e = Vector3(2.20, 0.0, 0.40)
+				hand_r_e = Vector3(0.02, 0.0, 0.02)
+				arm_l_e = Vector3(0.02, 0.0, 0.03)
+				fore_l_e = Vector3(0.06, 0.0, 0.0)
+				hand_l_e = Vector3.ZERO
+			else:
+				var pw := sin(t * 3.2)
+				hips_off = Vector3(slow_sway * 0.012, breath * 0.005, 0.0)
+				spine_e = Vector3(0.02 + breath * 0.012, 0.05, 0.03)
+				chest_e = Vector3(0.02 + breath * 0.015, 0.04, 0.02)
+				neck_e = Vector3(0.0, 0.02, 0.04)
+				head_e = Vector3(0.03, sin(t * 1.4) * 0.05, 0.12 + sin(t * 1.8) * 0.03)
+				arm_r_e = Vector3(1.35 + pw * 0.05, 0.18, -0.56 + pw * 0.06)
+				fore_r_e = Vector3(1.55, 0.0, 0.18 + pw * 0.12)
+				hand_r_e = Vector3(-0.18, 0.0, 0.10 + pw * 0.16)
+				arm_l_e = Vector3(-0.14, 0.0, 0.36)
+				fore_l_e = Vector3(0.74, 0.0, -0.50)
+				hand_l_e = Vector3(0.06, 0.0, -0.10)
+				thigh_l_e = Vector3(0.04, 0.0, 0.05)
+				thigh_r_e = Vector3(-0.02, 0.0, -0.04)
+
+		"check_phone":
+			# Holding smartphone at chest height (+Z screen aimed directly at eyes across all 4 variants!)
+			var scroll_t := sin(t * 3.8) * 0.025
+			hips_off = Vector3(slow_sway * 0.008, breath * 0.004, 0.0)
+			spine_e = Vector3(-0.05 + breath * 0.012, 0.0, slow_sway * 0.010)
+			chest_e = Vector3(-0.04 + breath * 0.016, 0.0, 0.0)
+			neck_e = Vector3(-0.14, 0.0, 0.0)
+			head_e = Vector3(-0.22 + breath * 0.012, sin(t * 0.9) * 0.04, 0.0)
+			arm_r_e = Vector3(0.42 + breath * 0.015, 0.0, -0.06)
+			fore_r_e = Vector3(1.46 + scroll_t * 0.5, 0.0, 0.38)
+			hand_r_e = Vector3(0.12 + scroll_t, 0.0, 0.06)
+			arm_l_e = Vector3(0.36, 0.0, 0.08)
+			fore_l_e = Vector3(1.34 - scroll_t * 0.8, 0.0, -0.34)
+			hand_l_e = Vector3(0.10 + scroll_t * 1.2, 0.0, -0.06)
+
+		"stretch_relax":
+			# Relaxed post-jog/post-work shoulder & overhead arm stretch with deep torso breathing!
+			var st_p := 0.5 - 0.5 * cos(t * 1.2)
+			var st_sway := sin(t * 0.85)
+			hips_off = Vector3(st_sway * 0.012, breath * 0.006 + st_p * 0.010, 0.0)
+			spine_e = Vector3(0.04 + st_p * 0.05, 0.0, st_sway * 0.04)
+			chest_e = Vector3(0.05 + st_p * 0.06 + breath * 0.022, 0.0, st_sway * 0.03)
+			neck_e = Vector3(0.04 + st_p * 0.04, 0.0, 0.0)
+			head_e = Vector3(0.06 + st_p * 0.06, st_sway * 0.06, st_sway * 0.05)
+			var sa_x := lerpf(2.42, 2.82, st_p)
+			var sa_z := lerpf(0.42, 0.26, st_p)
+			var sf_x := lerpf(0.56, 0.30, st_p)
+			var sf_z := lerpf(0.24, 0.20, st_p)
+			arm_r_e = Vector3(sa_x, 0.0, -sa_z)
+			fore_r_e = Vector3(sf_x, 0.0, sf_z)
+			hand_r_e = Vector3(-0.11, 0.0, 0.0)
+			arm_l_e = Vector3(sa_x, 0.0, sa_z)
+			fore_l_e = Vector3(sf_x, 0.0, -sf_z)
+			hand_l_e = Vector3(-0.11, 0.0, 0.0)
+			thigh_l_e = Vector3(0.02, 0.0, 0.05)
+			thigh_r_e = Vector3(0.02, 0.0, -0.05)
+
+		"shelter_huddle":
+			# Hunched protective crouch, right forearm shielding brow/head & left arm bracing chest against storm/alert!
+			var shiv := sin(t * 4.2)
+			var huddle_drop := thigh_len * 0.1152 + shin_len * 0.0360
+			hips_off = Vector3(shiv * 0.010, -huddle_drop + breath * 0.004, 0.0)
+			spine_e = Vector3(-0.24, 0.0, shiv * 0.025)
+			chest_e = Vector3(-0.16 + breath * 0.020, 0.0, shiv * 0.015)
+			neck_e = Vector3(-0.14, 0.0, 0.0)
+			head_e = Vector3(-0.12, sin(t * 1.6) * 0.08, 0.0)
+			arm_r_e = Vector3(1.86 + shiv * 0.03, 0.30, -0.36)
+			fore_r_e = Vector3(1.76, 0.0, 0.46)
+			hand_r_e = Vector3(0.08, 0.0, 0.10)
+			arm_l_e = Vector3(0.58, 0.0, 0.16)
+			fore_l_e = Vector3(1.74 + shiv * 0.03, 0.0, -0.70)
+			hand_l_e = Vector3(0.14, 0.0, -0.14)
+			thigh_l_e = Vector3(0.48, 0.0, 0.07)
+			shin_l_e = Vector3(-0.74, 0.0, 0.0)
+			foot_l_e = Vector3(0.26, 0.0, 0.0)
+			thigh_r_e = Vector3(0.48, 0.0, -0.07)
+			shin_r_e = Vector3(-0.74, 0.0, 0.0)
+			foot_r_e = Vector3(0.26, 0.0, 0.0)
+
+		"cheer_clap":
+			# Energetic rhythmic clapping blended smoothly with joyful upward V-cheer & upbeat bounce!
+			var clap_s := sin(t * 5.6)
+			var clap_t := 0.5 + 0.5 * clap_s
+			var cheer_mix := clampf(sin(t * 1.15) * 1.4 - 0.15, 0.0, 1.0)
+			var hop := maxf(0.0, clap_s) * lerpf(0.012, 0.036, cheer_mix)
+			hips_off = Vector3(sin(t * 2.8) * 0.014, hop, 0.0)
+			spine_e = Vector3(lerpf(0.02, 0.05, cheer_mix), sin(t * 2.8) * 0.04, sin(t * 2.8) * 0.03)
+			chest_e = Vector3(lerpf(0.03, 0.06, cheer_mix) + breath * 0.018, 0.0, 0.0)
+			neck_e = Vector3(lerpf(0.02, 0.05, cheer_mix), 0.0, 0.0)
+			head_e = Vector3(lerpf(0.04, 0.10, cheer_mix), sin(t * 2.4) * 0.08, sin(t * 2.8) * 0.04)
+			var clap_ax := 0.66
+			var clap_az := lerpf(0.28, 0.08, clap_t)
+			var clap_fx := lerpf(1.34, 1.50, clap_t)
+			var clap_fz := lerpf(0.22, 0.58, clap_t)
+			var up_ax := 2.58 + clap_s * 0.14
+			var up_az := 0.44 - clap_s * 0.06
+			var up_fx := 0.42 - clap_s * 0.10
+			var up_fz := 0.18
+			var ca_x := lerpf(clap_ax, up_ax, cheer_mix)
+			var ca_z := lerpf(clap_az, up_az, cheer_mix)
+			var cf_x := lerpf(clap_fx, up_fx, cheer_mix)
+			var cf_z := lerpf(clap_fz, up_fz, cheer_mix)
+			var ch_x := lerpf(lerpf(0.06, 0.10, clap_t), 0.0, cheer_mix)
+			var ch_z := lerpf(lerpf(0.06, 0.14, clap_t), 0.0, cheer_mix)
+			arm_r_e = Vector3(ca_x, 0.0, -ca_z)
+			fore_r_e = Vector3(cf_x, 0.0, cf_z)
+			hand_r_e = Vector3(ch_x, 0.0, ch_z)
+			arm_l_e = Vector3(ca_x, 0.0, ca_z)
+			fore_l_e = Vector3(cf_x, 0.0, -cf_z)
+			hand_l_e = Vector3(ch_x, 0.0, -ch_z)
+			thigh_l_e = Vector3(0.03, 0.0, 0.04)
+			thigh_r_e = Vector3(0.03, 0.0, -0.04)
+
 		_:
 			# Alive relaxed standing idle (or Pose A Vietnamese Army Guard Stand with rifle vertical beside right shoulder!)
 			if str(rig.get("active_prop", "none")) == "rifle":
@@ -1842,13 +2112,25 @@ static func apply_pose(
 				fore_r_e = Vector3(0.18 + breath * 0.03, 0.0, 0.0)
 				head_e = Vector3(breath * 0.02, sin(t * 0.55) * 0.14, slow_sway * 0.025)
 
-	# Additive <5m Gaze Look-At split naturally across Chest (18% shoulders) + Neck (28%) + Head (54%) when awake!
+	# Additive Multi-Target Gaze Look-At split naturally across Chest (18% yaw + skyward lean-back) + Neck + Head when awake!
 	var is_bar_exercise := (activity == "pull_up" or activity == "pull_up_high" or activity == "parallel_dips")
 	var is_swimming_act := (activity == "swim_tread" or activity == "swim_stroke")
 	if activity != "sleep_lie" and activity != "pushup" and not is_bar_exercise and not is_swimming_act:
 		var clamped_yaw := clampf(look_yaw, -0.88, 0.88)
-		var clamped_pitch := clampf(look_pitch, -0.32, 0.32)
-		var turn_shoulders := is_seated_activity(activity) or activity == "idle" or activity == "guard_stand" or activity == "salute" or activity == "wave" or activity == "talk_pair" or activity == "patrol_talk"
+		var clamped_pitch := clampf(look_pitch, -0.35, 0.65)
+		var turn_shoulders := (
+			is_seated_activity(activity)
+			or activity == "idle"
+			or activity == "guard_stand"
+			or activity == "salute"
+			or activity == "wave"
+			or activity == "talk_pair"
+			or activity == "patrol_talk"
+			or activity == "watch_sky"
+			or activity == "point_sky"
+			or activity == "photo_pose"
+			or activity == "cheer_clap"
+		)
 		if turn_shoulders:
 			chest_e.y += clamped_yaw * 0.18
 			neck_e.y += clamped_yaw * 0.28
@@ -1856,19 +2138,23 @@ static func apply_pose(
 		else:
 			neck_e.y += clamped_yaw * 0.35
 			head_e.y += clamped_yaw * 0.65
+		if clamped_pitch > 0.25:
+			var sky_t := (clamped_pitch - 0.25) / 0.40
+			var sky_smooth := sky_t * sky_t * (3.0 - 2.0 * sky_t)
+			chest_e.x += sky_smooth * 0.12
 		neck_e.x += clamped_pitch * 0.35
 		head_e.x += clamped_pitch * 0.65
 
-	# V3.0 Wave 4: Natural shoulder-level right-arm umbrella grip pose (NEVER open while seated/sleeping/volleyball/bars!)
+	# V3.0 Wave 4: Natural shoulder-level right-arm umbrella grip pose (NEVER open while seated/sleeping/volleyball/bars/huddling!)
 	if str(rig.get("weather_gear", "none")) == "umbrella":
 		var umb_holder: Node3D = rig.get("umbrella_holder") as Node3D
-		var allow_open := (not is_seated_activity(activity)) and activity != "sleep_lie" and activity != "volleyball_play" and activity != "pushup" and not is_bar_exercise and not is_swimming_act
+		var allow_open := (not is_seated_activity(activity)) and activity != "sleep_lie" and activity != "volleyball_play" and activity != "pushup" and activity != "shelter_huddle" and not is_bar_exercise and not is_swimming_act
 		if umb_holder != null and umb_holder.visible != allow_open:
 			umb_holder.visible = allow_open
 			var prop_h: Node3D = rig.get("prop_holder") as Node3D
 			if prop_h != null:
 				prop_h.visible = (not allow_open) and (not bool(rig.get("rifle_slung", false)))
-		if allow_open and activity != "salute":
+		if allow_open and activity != "salute" and not (activity == "photo_pose" and bool(rig.get("is_military", false))):
 			var u_sway := sin(t * 2.2) * 0.03
 			arm_r_e = Vector3(0.44 + u_sway, 0.0, -0.10)
 			fore_r_e = Vector3(1.12 - u_sway * 0.5, 0.0, 0.08)

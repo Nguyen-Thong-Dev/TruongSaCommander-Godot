@@ -180,6 +180,25 @@ var _weather_shelter_pos: Vector3 = Vector3.ZERO
 var _weather_shelter_yaw: float = 0.0
 var _weather_speed_mult: float = 1.0
 
+# V6.7.0 World-Reactive Brain Director, Dynamic Multi-Target Gaze & Priority Reflex State (zero per-frame heap allocs!)
+var _brain_director: Node = null
+var _gaze_override_pos: Vector3 = Vector3.ZERO
+var _gaze_override_timer: float = 0.0
+var _gaze_override_priority: int = 0
+var _reflex_mode: String = ""
+var _reflex_priority: int = 0
+var _reflex_timer: float = 0.0
+var _reflex_delay: float = 0.0
+var _reflex_target_pos: Vector3 = Vector3.ZERO
+var _reflex_has_target: bool = false
+var _reflex_look_pos: Vector3 = Vector3.ZERO
+var _reflex_has_look: bool = false
+var _reflex_pose: String = ""
+var _reflex_bark: String = ""
+var _reflex_arrived: bool = false
+var _reflex_move_elapsed: float = 0.0
+var _reflex_bark_shown: bool = false
+
 const RAIN_SHELTER_EAVES_CIVILIAN: Array[Vector3] = [
 	Vector3(-30.5, 2.52, -172.0),  # Guest House porch
 	Vector3(-206.5, 2.48, -172.0), # Town Cafe veranda
@@ -285,6 +304,8 @@ func _ready() -> void:
 
 	# Build smooth-skinned 17-bone Skeleton3D humanoid rig (cast_shadow = false for Metal 60 FPS Rule #1!)
 	_rig = HumanoidRigHelper.build_character_rig(_visual_root, false, body_type)
+	if not _rig.is_empty():
+		_rig["is_military"] = is_military
 	# Subtle natural individual height variation (+/-3%; child GLB already has authentic 1.24m proportions!)
 	var h_var := 0.97 + float(_rng_seed % 7) * 0.010
 	_visual_root.scale = Vector3(h_var, h_var, h_var)
@@ -317,6 +338,11 @@ func _ready() -> void:
 
 func _exit_tree() -> void:
 	_apron_holder = null
+	_brain_director = null
+	_player_ref = null
+	_peer_npcs.clear()
+	_indoor_room_ref = null
+	_indoor_slots_cache.clear()
 
 
 func _attach_vendor_apron(apron_col: Color) -> void:
@@ -433,7 +459,7 @@ func on_weather_changed(weather_name: String, immediate: bool = false) -> void:
 			_pick_nearest_rain_shelter()
 			_weather_shelter_active = true
 			_weather_speed_mult = 1.45
-			if _nav_agent != null and _indoor_state != 1:
+			if _nav_agent != null and _indoor_state != 1 and not (_is_reflex_active() and _reflex_has_target):
 				_nav_agent.target_position = _weather_shelter_pos
 	else:
 		_weather_want_gear = "none"
@@ -442,7 +468,7 @@ func on_weather_changed(weather_name: String, immediate: bool = false) -> void:
 			_set_active_weather_gear("none")
 		_weather_shelter_active = false
 		_weather_speed_mult = 1.0
-		if _nav_agent != null:
+		if _nav_agent != null and not (_is_reflex_active() and _reflex_has_target):
 			_nav_agent.target_position = goal_pos
 
 
@@ -453,13 +479,14 @@ func _set_active_weather_gear(mode: String) -> void:
 	HumanoidRigHelper.set_weather_gear(_rig, mode)
 
 
-func _pick_nearest_rain_shelter() -> void:
+func get_nearest_shelter_pos() -> Vector3:
 	var list: Array[Vector3] = RAIN_SHELTER_EAVES_MILITARY if _uses_rain_poncho else RAIN_SHELTER_EAVES_CIVILIAN
 	var best_pt := list[0]
 	var best_d2 := INF
 	var px := global_position.x
 	var pz := global_position.z
-	for pt in list:
+	for i in range(list.size()):
+		var pt := list[i]
 		var dx := pt.x - px
 		var dz := pt.z - pz
 		var d2 := dx * dx + dz * dz
@@ -469,7 +496,13 @@ func _pick_nearest_rain_shelter() -> void:
 	# Spread NPCs gently along the eave so they don't stack on one pixel
 	var spread_x := (float(_rng_seed % 5) - 2.0) * 0.72
 	var spread_z := (float((_rng_seed / 5) % 3) - 1.0) * 0.45
-	_weather_shelter_pos = _snap_to_navmesh(best_pt + Vector3(spread_x, 0.0, spread_z))
+	return _snap_to_navmesh(best_pt + Vector3(spread_x, 0.0, spread_z))
+
+
+func _pick_nearest_rain_shelter() -> void:
+	var px := global_position.x
+	var pz := global_position.z
+	_weather_shelter_pos = get_nearest_shelter_pos()
 	_weather_shelter_yaw = atan2(-(px - _weather_shelter_pos.x), -(pz - _weather_shelter_pos.z))
 
 
@@ -496,6 +529,180 @@ func _tick_weather_gear(delta: float) -> void:
 
 func set_peer_npcs_ref(peers: Array[IslandNPC]) -> void:
 	_peer_npcs = peers
+
+
+func set_brain_director(dir: Node) -> void:
+	_brain_director = dir
+
+
+func snap_point_to_navmesh(raw_pos: Vector3) -> Vector3:
+	return _snap_to_navmesh(raw_pos)
+
+
+func refresh_context_visibility() -> void:
+	_apply_context_visibility(_staged_indoors)
+
+
+func set_gaze_override(world_pos: Vector3, duration: float, priority: int = 50) -> void:
+	if duration <= 0.0 or not world_pos.is_finite():
+		return
+	if _gaze_override_timer > 0.0 and _gaze_override_priority > priority:
+		return
+	_gaze_override_pos = world_pos
+	_gaze_override_timer = duration
+	_gaze_override_priority = priority
+
+
+func get_reflex_priority() -> int:
+	return _reflex_priority if (_reflex_timer > 0.0 or _reflex_delay > 0.0) else 0
+
+
+func get_reflex_mode() -> String:
+	return _reflex_mode if (_reflex_timer > 0.0 or _reflex_delay > 0.0) else ""
+
+
+func is_busy_locked() -> bool:
+	if _staged_indoors or _indoor_state != 0:
+		return true
+	if goal_activity == "sleep_lie" or _current_slot_is_seated:
+		return true
+	if _is_exact_exercise_station(goal_activity) or _is_exact_exercise_station(_current_anim):
+		return true
+	if goal_mode == "volleyball" or is_fixed_guard_post() or _is_exact_podium_post(goal_pos):
+		return true
+	return false
+
+
+func _is_reflex_active() -> bool:
+	return _reflex_timer > 0.0 and _reflex_delay <= 0.0
+
+
+func _is_reflex_blocked(mode: String, priority: int) -> bool:
+	if mode.is_empty():
+		return true
+	if goal_activity == "sleep_lie" or (_staged_indoors and _indoor_slot_activity == "sleep_lie"):
+		return true
+	if _is_exact_exercise_station(_current_anim) or _is_exact_exercise_station(goal_activity):
+		return true
+	if _staged_indoors:
+		if mode != "photo_mode":
+			return true
+	else:
+		if not _is_visible_context:
+			return true
+		if goal_mode == "offshore" or (goal_mode == "indoor" and _indoor_state == 2):
+			return true
+		if _indoor_state == 1 and priority < 90:
+			return true
+		if goal_mode == "volleyball" and priority < 100:
+			return true
+		if (mode == "vehicle_evade" or mode == "combat_shelter" or mode == "storm_shelter") and (is_fixed_guard_post() or _is_exact_podium_post(goal_pos) or _current_slot_is_seated or goal_mode == "volleyball"):
+			return true
+	if (_reflex_timer > 0.0 or _reflex_delay > 0.0) and _reflex_mode != mode and _reflex_priority > priority:
+		return true
+	return false
+
+
+func apply_brain_reflex(
+	mode: String,
+	priority: int,
+	duration: float,
+	target_pos: Vector3 = Vector3.INF,
+	look_pos: Vector3 = Vector3.INF,
+	pose_name: String = "",
+	bark_text: String = "",
+	delay_sec: float = 0.0
+) -> bool:
+	if _is_reflex_blocked(mode, priority):
+		return false
+
+	var allow_target := target_pos.is_finite() and not _staged_indoors and not _current_slot_is_seated and not is_fixed_guard_post() and not _is_exact_podium_post(goal_pos) and goal_mode != "volleyball"
+	var same_mode_active := (_reflex_mode == mode) and (_reflex_timer > 0.0 or _reflex_delay > 0.0)
+	if same_mode_active:
+		_reflex_priority = maxi(_reflex_priority, priority)
+		_reflex_timer = maxf(_reflex_timer, maxf(duration, 0.1))
+		if look_pos.is_finite():
+			_reflex_has_look = true
+			_reflex_look_pos = look_pos
+		if not pose_name.is_empty():
+			_reflex_pose = pose_name
+		if allow_target:
+			var snapped_t := _snap_to_navmesh(target_pos)
+			if (not _reflex_has_target) or _reflex_target_pos.distance_squared_to(snapped_t) > 1.44 or _reflex_move_elapsed < 0.15:
+				_reflex_has_target = true
+				_reflex_target_pos = snapped_t
+				var dx_c := snapped_t.x - global_position.x
+				var dz_c := snapped_t.z - global_position.z
+				_reflex_arrived = (dx_c * dx_c + dz_c * dz_c <= 0.75 * 0.75)
+				if not _reflex_arrived and _reflex_delay <= 0.0 and _nav_agent != null:
+					_nav_agent.target_position = snapped_t
+		if not bark_text.is_empty() and bark_text != _reflex_bark:
+			_reflex_bark = bark_text
+			if _reflex_delay <= 0.0:
+				_reflex_bark_shown = true
+				show_speech_bubble(_reflex_bark, minf(maxf(_reflex_timer, 2.8), 4.6))
+		return true
+
+	_reflex_mode = mode
+	_reflex_priority = priority
+	_reflex_timer = maxf(duration, 0.1)
+	_reflex_delay = maxf(delay_sec, 0.0)
+	_reflex_has_target = allow_target
+	_reflex_target_pos = target_pos if allow_target else Vector3.ZERO
+	_reflex_has_look = look_pos.is_finite()
+	_reflex_look_pos = look_pos if _reflex_has_look else Vector3.ZERO
+	_reflex_pose = pose_name
+	_reflex_bark = bark_text
+	_reflex_arrived = not allow_target
+	_reflex_move_elapsed = 0.0
+	_reflex_bark_shown = false
+
+	if _reflex_delay <= 0.0:
+		_activate_pending_reflex()
+	return true
+
+
+func _activate_pending_reflex() -> void:
+	_reflex_delay = 0.0
+	_using_micro_subtarget = false
+	_pair_timer = 0.0
+	if _reflex_priority >= 90:
+		_reaction_timer = 0.0
+	if _reflex_has_target:
+		_reflex_target_pos = _snap_to_navmesh(_reflex_target_pos)
+		var dx_a := _reflex_target_pos.x - global_position.x
+		var dz_a := _reflex_target_pos.z - global_position.z
+		_reflex_arrived = (dx_a * dx_a + dz_a * dz_a <= 0.75 * 0.75)
+		if not _reflex_arrived and _nav_agent != null:
+			_nav_agent.target_position = _reflex_target_pos
+	else:
+		_reflex_arrived = true
+	if not _reflex_bark.is_empty() and not _reflex_bark_shown:
+		_reflex_bark_shown = true
+		show_speech_bubble(_reflex_bark, minf(maxf(_reflex_timer, 2.8), 4.6))
+
+
+func clear_brain_reflex(mode: String = "") -> void:
+	if _reflex_mode.is_empty() and _reflex_timer <= 0.0 and _reflex_delay <= 0.0:
+		return
+	if not mode.is_empty() and _reflex_mode != mode:
+		return
+	_reflex_mode = ""
+	_reflex_priority = 0
+	_reflex_timer = 0.0
+	_reflex_delay = 0.0
+	_reflex_target_pos = Vector3.ZERO
+	_reflex_has_target = false
+	_reflex_look_pos = Vector3.ZERO
+	_reflex_has_look = false
+	_reflex_pose = ""
+	_reflex_bark = ""
+	_reflex_arrived = false
+	_reflex_move_elapsed = 0.0
+	_reflex_bark_shown = false
+	if _nav_agent != null and not _staged_indoors:
+		var restore_pos := _weather_shelter_pos if (_weather_shelter_active and _indoor_state != 1) else goal_pos
+		_nav_agent.target_position = restore_pos
 
 
 func swap_appearance(new_spec: Dictionary) -> void:
@@ -601,6 +808,7 @@ func set_schedule_goal(goal: Dictionary, immediate_snap: bool = false) -> void:
 		return
 
 	if immediate_snap or goal_building_id == "submarine_interior":
+		clear_brain_reflex()
 		_reaction_timer = 0.0
 		_pair_timer = 0.0
 		_bubble_timer = 0.0
@@ -630,6 +838,7 @@ func set_schedule_goal(goal: Dictionary, immediate_snap: bool = false) -> void:
 		var same_building := (not prev_building_id.is_empty() and prev_building_id == goal_building_id)
 		if (prev_indoor_state == 2 and same_building) or prev_mode == "offshore" or InteriorManager.is_inside_interior:
 			# Already inside THIS same building or player isn't watching outdoors -> directly inside
+			clear_brain_reflex()
 			_indoor_state = 2
 			global_position = goal_pos
 			velocity = Vector3.ZERO
@@ -645,11 +854,12 @@ func set_schedule_goal(goal: Dictionary, immediate_snap: bool = false) -> void:
 			_indoor_state = 1
 			_door_pause_timer = 0.0
 			_door_walk_timeout = 55.0
-			if _nav_agent != null:
+			if _nav_agent != null and not (_is_reflex_active() and _reflex_has_target):
 				_nav_agent.max_speed = maxf(goal_move_speed, 2.2)
 				_nav_agent.target_position = goal_pos
 			_apply_context_visibility(false)
 	elif goal_mode == "offshore":
+		clear_brain_reflex()
 		_indoor_state = 0
 		velocity = Vector3.ZERO
 		_apply_context_visibility(false)
@@ -660,7 +870,7 @@ func set_schedule_goal(goal: Dictionary, immediate_snap: bool = false) -> void:
 			velocity = Vector3.ZERO
 		_indoor_state = 0
 		_door_pause_timer = 0.0
-		if _nav_agent != null:
+		if _nav_agent != null and not (_is_reflex_active() and _reflex_has_target):
 			_nav_agent.max_speed = maxf(goal_move_speed, 1.8)
 			_nav_agent.target_position = goal_pos
 		_apply_context_visibility(false)
@@ -668,7 +878,7 @@ func set_schedule_goal(goal: Dictionary, immediate_snap: bool = false) -> void:
 	if is_fixed_guard_post() and _weather_shelter_active:
 		_weather_shelter_active = false
 		_weather_speed_mult = 1.0
-		if _nav_agent != null and _indoor_state == 0:
+		if _nav_agent != null and _indoor_state == 0 and not (_is_reflex_active() and _reflex_has_target):
 			_nav_agent.target_position = goal_pos
 	if is_child:
 		sync_student_outfit_and_backpack(GameState.time_of_day)
@@ -694,6 +904,9 @@ func _snap_to_navmesh(raw_pos: Vector3) -> Vector3:
 
 ## Called automatically by InteriorManager.sync_npcs_for_building() whenever player enters/transfers/exits!
 func on_interior_context_changed(building_id: String, activity_slots: Array, room_node: Node3D) -> void:
+	clear_brain_reflex()
+	_gaze_override_timer = 0.0
+	_gaze_override_priority = 0
 	_reaction_timer = 0.0
 	_pair_timer = 0.0
 	_bubble_timer = 0.0
@@ -928,6 +1141,7 @@ func _apply_context_visibility(staged_in_active_room: bool) -> void:
 		if _nav_agent != null:
 			_nav_agent.avoidance_enabled = false
 		_sync_collider_enabled()
+		set_physics_process(true)
 		return
 
 	var hide_for_interior := InteriorManager.is_inside_interior and not InteriorManager.is_external_uav_pilot_view_active()
@@ -941,9 +1155,10 @@ func _apply_context_visibility(staged_in_active_room: bool) -> void:
 		if _nav_agent != null:
 			_nav_agent.avoidance_enabled = false
 		_sync_collider_enabled()
+		set_physics_process(false)
 		return
 
-	# Player is outdoors -> show outdoor NPCs AND NPCs currently walking to a building door (_indoor_state == 1)!
+	# Player is outdoors (or in external UAV/missile/aircraft live view) -> show outdoor NPCs AND NPCs walking to a building door (_indoor_state == 1)!
 	var outdoors_now := (goal_mode != "offshore") and not (goal_mode == "indoor" and _indoor_state == 2)
 	_is_visible_context = outdoors_now
 	if not outdoors_now:
@@ -954,7 +1169,11 @@ func _apply_context_visibility(staged_in_active_room: bool) -> void:
 			_bubble_label.visible = false
 		if _nav_agent != null:
 			_nav_agent.avoidance_enabled = false
-	_sync_collider_enabled()
+		_sync_collider_enabled()
+		set_physics_process(false)
+	else:
+		_sync_collider_enabled()
+		set_physics_process(true)
 
 
 func _on_velocity_computed(safe_vel: Vector3) -> void:
@@ -967,6 +1186,21 @@ func _physics_process(delta: float) -> void:
 		_bubble_timer -= delta
 		if _bubble_timer <= 0.0 and _bubble_label != null:
 			_bubble_label.visible = false
+
+	if _gaze_override_timer > 0.0:
+		_gaze_override_timer -= delta
+		if _gaze_override_timer <= 0.0:
+			_gaze_override_timer = 0.0
+			_gaze_override_priority = 0
+
+	if _reflex_delay > 0.0:
+		_reflex_delay -= delta
+		if _reflex_delay <= 0.0:
+			_activate_pending_reflex()
+	elif _reflex_timer > 0.0:
+		_reflex_timer -= delta
+		if _reflex_timer <= 0.0:
+			clear_brain_reflex()
 
 	if _reaction_timer > 0.0:
 		_reaction_timer -= delta
@@ -987,7 +1221,7 @@ func _physics_process(delta: float) -> void:
 		_update_staged_indoor(delta)
 		return
 
-	# Case 2: Player is indoors (and NOT in external UAV/Drone view) OR NPC is inside building / offshore -> hidden idle
+	# Case 2: Player is indoors (and NOT in external UAV/Drone view) OR NPC is inside building / offshore -> sleep physics!
 	var hide_for_interior := InteriorManager.is_inside_interior and not InteriorManager.is_external_uav_pilot_view_active()
 	if hide_for_interior or goal_mode == "offshore" or (goal_mode == "indoor" and _indoor_state == 2):
 		_lod_tier = 2
@@ -1000,7 +1234,9 @@ func _physics_process(delta: float) -> void:
 			_bubble_label.visible = false
 		if _nav_agent != null and _nav_agent.avoidance_enabled:
 			_nav_agent.avoidance_enabled = false
+			_has_safe_vel = false
 		_sync_collider_enabled()
+		set_physics_process(false)
 		return
 
 	# Case 3: Active camera & NPC are outdoors -> Camera3D-relative 3-Tier Metal 60 FPS LOD (185m / 240m aerial!)
@@ -1029,7 +1265,11 @@ func _physics_process(delta: float) -> void:
 		if _visual_root != null:
 			_visual_root.visible = (_lod_tier < 2)
 		if _nav_agent != null:
-			_nav_agent.avoidance_enabled = (_lod_tier < 2)
+			var want_avoid := (_lod_tier == 0) or (_lod_tier == 1 and not _is_phys_stationary)
+			if _nav_agent.avoidance_enabled != want_avoid:
+				_nav_agent.avoidance_enabled = want_avoid
+				if not want_avoid:
+					_has_safe_vel = false
 		if _bubble_label != null and _lod_tier > 0:
 			_bubble_label.visible = false
 		_sync_collider_enabled()
@@ -1037,7 +1277,11 @@ func _physics_process(delta: float) -> void:
 		became_visible = true
 		_visual_root.visible = true
 		if _nav_agent != null:
-			_nav_agent.avoidance_enabled = true
+			var want_avoid_vis := (_lod_tier == 0) or (_lod_tier == 1 and not _is_phys_stationary)
+			if _nav_agent.avoidance_enabled != want_avoid_vis:
+				_nav_agent.avoidance_enabled = want_avoid_vis
+				if not want_avoid_vis:
+					_has_safe_vel = false
 		_sync_collider_enabled()
 
 	if _lod_tier == 2:
@@ -1056,11 +1300,12 @@ func _physics_process(delta: float) -> void:
 
 	# Decoupled 60 Hz move_and_slide() for moving NPCs + 30 Hz (LOD0) / 12 Hz (LOD1) NavMesh/RVO/Separation/Pose!
 	# Stationary NPCs skip move_and_slide() completely for zero Jolt overhead while moving NPCs achieve exact 100% speed & 0 foot sliding!
+	var moving_reflex := _is_reflex_active() and _reflex_has_target and not _reflex_arrived
 	_move_accum += delta
 	if _lod_tier == 0:
 		_lod0_pose_accum += delta
 		if not became_visible and ((_npc_id_hash + Engine.get_physics_frames()) % 2) != 0:
-			if not _is_phys_stationary and _reaction_timer <= 0.0 and _pair_timer <= 0.0:
+			if not _is_phys_stationary and (moving_reflex or (_reaction_timer <= 0.0 and _pair_timer <= 0.0)):
 				_apply_character_slide(_cached_horiz_vel, delta)
 			return
 		var step_dt0 := minf(_move_accum, 0.10)
@@ -1074,7 +1319,7 @@ func _physics_process(delta: float) -> void:
 	else:
 		_anim_accum += delta
 		if not became_visible and _anim_accum < LOD1_ANIM_INTERVAL:
-			if not _is_phys_stationary and _reaction_timer <= 0.0 and _pair_timer <= 0.0:
+			if not _is_phys_stationary and (moving_reflex or (_reaction_timer <= 0.0 and _pair_timer <= 0.0)):
 				_apply_character_slide(_cached_horiz_vel, delta)
 			return
 		var step_dt1 := minf(_move_accum, 0.14)
@@ -1082,6 +1327,12 @@ func _physics_process(delta: float) -> void:
 		_move_accum = 0.0
 		_anim_accum = 0.0
 		_tick_outdoor_movement(step_dt1, true, delta)
+		if _nav_agent != null:
+			var want_avoid1 := not _is_phys_stationary
+			if _nav_agent.avoidance_enabled != want_avoid1:
+				_nav_agent.avoidance_enabled = want_avoid1
+				if not want_avoid1:
+					_has_safe_vel = false
 		if _indoor_state == 0:
 			_tick_micro_actions(step_dt1)
 		_advance_and_apply_pose(pose_dt1, player_dist_sq)
@@ -1107,7 +1358,14 @@ func _update_staged_indoor(delta: float) -> void:
 
 	# State 2 (routing via room-center clearance waypoint) & State 3 (walking smoothly to target slot at 1.05 m/s)
 	if _indoor_move_state == 2 or _indoor_move_state == 3:
-		if _reaction_timer > 0.0:
+		if _is_reflex_active():
+			_moving_speed = 0.0
+			if _reflex_has_look:
+				var rdx_in := _reflex_look_pos.x - global_position.x
+				var rdz_in := _reflex_look_pos.z - global_position.z
+				if rdx_in * rdx_in + rdz_in * rdz_in > 0.04:
+					rotation.y = lerp_angle(rotation.y, atan2(-rdx_in, -rdz_in), clampf(delta * 8.0, 0.0, 1.0))
+		elif _reaction_timer > 0.0:
 			_moving_speed = 0.0
 			rotation.y = lerp_angle(rotation.y, _reaction_yaw, clampf(delta * 8.0, 0.0, 1.0))
 		else:
@@ -1143,7 +1401,13 @@ func _update_staged_indoor(delta: float) -> void:
 	_moving_speed = 0.0
 	var is_sleeping := (_indoor_slot_activity == "sleep_lie" or goal_activity == "sleep_lie")
 	var is_seated_here := _current_slot_is_seated or HumanoidRigHelper.is_seated_activity(_indoor_slot_activity)
-	if _reaction_timer > 0.0:
+	if _is_reflex_active():
+		if not is_sleeping and not is_seated_here and _reflex_has_look:
+			var rdx0 := _reflex_look_pos.x - global_position.x
+			var rdz0 := _reflex_look_pos.z - global_position.z
+			if rdx0 * rdx0 + rdz0 * rdz0 > 0.04:
+				rotation.y = lerp_angle(rotation.y, atan2(-rdx0, -rdz0), clampf(delta * 8.0, 0.0, 1.0))
+	elif _reaction_timer > 0.0:
 		if not is_sleeping and not is_seated_here:
 			rotation.y = lerp_angle(rotation.y, _reaction_yaw, clampf(delta * 8.0, 0.0, 1.0))
 	elif _pair_timer > 0.0:
@@ -1602,7 +1866,9 @@ func _try_spontaneous_indoor_pair_chat(player_dist_sq: float) -> void:
 
 
 func _compute_soft_npc_separation() -> Vector2:
-	# Zero-allocation multi-directional soft separation (min_dist = 0.72m) between nearby visible outdoor NPCs
+	if _brain_director != null and is_instance_valid(_brain_director):
+		return _brain_director.call("compute_grid_separation", self) as Vector2
+	# Fallback zero-allocation multi-directional soft separation (min_dist = 0.72m) between nearby visible outdoor NPCs
 	var sep := Vector2.ZERO
 	var count := _peer_npcs.size()
 	if count == 0:
@@ -1658,6 +1924,114 @@ func _apply_character_slide(horiz_vel: Vector2, delta: float) -> void:
 
 
 func _tick_outdoor_movement(delta: float, use_rvo: bool, phys_delta: float = -1.0) -> void:
+	# V6.7.0 Priority Brain Reflex Movement & Holding (NEVER mutates goal_pos / goal_mode / goal_activity!)
+	if _is_reflex_active():
+		if _reflex_has_target and not _reflex_arrived:
+			_reflex_move_elapsed += delta
+			var max_move_t := 3.0 if _reflex_mode == "vehicle_evade" else (12.0 if (_reflex_mode == "combat_shelter" or _reflex_mode == "storm_shelter") else 8.0)
+			var dx_r := _reflex_target_pos.x - global_position.x
+			var dz_r := _reflex_target_pos.z - global_position.z
+			var dist_r := sqrt(dx_r * dx_r + dz_r * dz_r)
+			if dist_r <= 0.75 or _reflex_move_elapsed >= max_move_t:
+				_reflex_arrived = true
+				_moving_speed = 0.0
+				velocity = Vector3.ZERO
+				_cached_horiz_vel = Vector2.ZERO
+				_is_phys_stationary = true
+				_wall_stuck_timer = 0.0
+				_wall_stuck_count = 0
+				if use_rvo and _nav_agent != null and _nav_agent.avoidance_enabled:
+					_nav_agent.set_velocity(Vector3.ZERO)
+			else:
+				var reflex_spd := 4.2 if _reflex_mode == "vehicle_evade" else (3.8 if (_reflex_mode == "combat_shelter" or _reflex_mode == "storm_shelter") else 3.2)
+				var r_step := Vector3(dx_r, 0.0, dz_r)
+				if _nav_agent != null and not (_reflex_mode == "vehicle_evade" and dist_r <= 4.0):
+					if _nav_agent.target_position.distance_squared_to(_reflex_target_pos) > 0.25:
+						_nav_agent.target_position = _reflex_target_pos
+					var next_r := _nav_agent.get_next_path_position()
+					var nav_step := Vector3(next_r.x - global_position.x, 0.0, next_r.z - global_position.z)
+					if nav_step.length_squared() >= 0.01:
+						r_step = nav_step
+				var desired_r_dir := r_step.normalized()
+				var r_spd := minf(reflex_spd, dist_r / maxf(delta, 0.016))
+				var desired_r_vel := desired_r_dir * r_spd
+				if not use_rvo:
+					_cached_horiz_vel = Vector2.ZERO
+					_is_phys_stationary = true
+					global_position = _snap_to_navmesh(global_position + desired_r_vel * delta)
+					_moving_speed = Vector2(desired_r_vel.x, desired_r_vel.z).length()
+					if _moving_speed > 0.14:
+						rotation.y = lerp_angle(rotation.y, atan2(-desired_r_vel.x, -desired_r_vel.z), clampf(delta * 9.0, 0.0, 1.0))
+					return
+				var final_r_vel := desired_r_vel
+				if _reflex_mode != "vehicle_evade" and _nav_agent != null and _nav_agent.avoidance_enabled:
+					_nav_agent.max_speed = maxf(reflex_spd, 2.0)
+					_nav_agent.set_velocity(desired_r_vel)
+					if _has_safe_vel:
+						final_r_vel = Vector3(_safe_velocity.x, 0.0, _safe_velocity.z)
+				var move_r_2d := Vector2(final_r_vel.x, final_r_vel.z) + _compute_soft_npc_separation()
+				var max_rv := maxf(reflex_spd * 1.15, 2.6)
+				if move_r_2d.length_squared() > max_rv * max_rv:
+					move_r_2d = move_r_2d.normalized() * max_rv
+				_cached_horiz_vel = move_r_2d
+				_is_phys_stationary = (move_r_2d.length_squared() < 0.0004 and is_on_floor())
+				if not _is_phys_stationary:
+					var slide_r_dt := phys_delta if phys_delta > 0.0 else minf(delta, 0.05)
+					_apply_character_slide(_cached_horiz_vel, slide_r_dt)
+					var real_rv := get_real_velocity()
+					_moving_speed = Vector2(real_rv.x, real_rv.z).length()
+					if _moving_speed > 0.16:
+						rotation.y = lerp_angle(rotation.y, atan2(-real_rv.x, -real_rv.z), clampf(delta * 10.0, 0.0, 1.0))
+				else:
+					velocity = Vector3.ZERO
+					_moving_speed = 0.0
+				# Zero-alloc anti-stall guard during reflex move so NPC never stalls against curbs/walls
+				if _moving_speed < 0.18:
+					_wall_stuck_timer += delta
+					if _reflex_mode == "vehicle_evade" and _wall_stuck_timer > 0.85:
+						_reflex_arrived = true
+						_wall_stuck_timer = 0.0
+						_cached_horiz_vel = Vector2.ZERO
+						_is_phys_stationary = true
+					elif _wall_stuck_timer > 1.6:
+						_wall_stuck_timer = 0.0
+						var safe_r := _snap_to_navmesh(global_position)
+						var r_pdx := safe_r.x - global_position.x
+						var r_pdz := safe_r.z - global_position.z
+						var r_plen := sqrt(r_pdx * r_pdx + r_pdz * r_pdz)
+						if r_plen > 0.04:
+							var r_pstep := minf(r_plen, 0.45)
+							global_position.x += (r_pdx / r_plen) * r_pstep
+							global_position.z += (r_pdz / r_plen) * r_pstep
+							if safe_r.y >= 2.22:
+								global_position.y = maxf(global_position.y, safe_r.y)
+						elif dist_r <= 2.4:
+							_reflex_arrived = true
+						elif _nav_agent != null:
+							_has_safe_vel = false
+							_nav_agent.target_position = _reflex_target_pos
+				else:
+					_wall_stuck_timer = 0.0
+				return
+
+		# Reflex arrived (or look-in-place reflex): hold pose & face _reflex_look_pos cleanly
+		_moving_speed = 0.0
+		velocity = Vector3.ZERO
+		_cached_horiz_vel = Vector2.ZERO
+		_is_phys_stationary = true
+		_wall_stuck_timer = 0.0
+		if use_rvo and _nav_agent != null and _nav_agent.avoidance_enabled:
+			_nav_agent.set_velocity(Vector3.ZERO)
+		if _is_exact_podium_post(goal_pos):
+			global_position = goal_pos
+			rotation.y = goal_yaw
+		elif _reflex_has_look and not _current_slot_is_seated:
+			var ldx := _reflex_look_pos.x - global_position.x
+			var ldz := _reflex_look_pos.z - global_position.z
+			if ldx * ldx + ldz * ldz > 0.04:
+				rotation.y = lerp_angle(rotation.y, atan2(-ldx, -ldz), clampf(delta * 8.0, 0.0, 1.0))
+		return
+
 	# Handle door entry arrival pause cleanly before stepping inside building!
 	if _indoor_state == 1:
 		_door_walk_timeout -= delta
@@ -1720,6 +2094,54 @@ func _tick_outdoor_movement(delta: float, use_rvo: bool, phys_delta: float = -1.
 	var is_exact_seat := (not shelter_override) and (goal_mode == "outdoor_spot") and HumanoidRigHelper.is_seated_activity(goal_activity)
 	var is_exact_podium := (not shelter_override) and (goal_mode == "outdoor_spot") and _is_exact_podium_post(goal_pos)
 	var arrive_r := 1.05 if (is_exact_exercise or is_exact_seat or is_exact_podium) else (0.55 if (not shelter_override and goal_mode == "outdoor_loop") else 0.85)
+
+	# Polite stationary Player yield (< 1.25m) at outdoor_spot: step aside ~0.8m & face Thu Truong instead of blocking rigidly!
+	if use_rvo and goal_mode == "outdoor_spot" and not is_exact_exercise and not is_exact_seat and not is_exact_podium and not is_fixed_guard_post() and _player_ref != null and is_instance_valid(_player_ref) and not InteriorManager.is_inside_interior:
+		var py_dy := absf(global_position.y - _player_ref.global_position.y)
+		if py_dy < 1.8:
+			var py_dx := global_position.x - _player_ref.global_position.x
+			var py_dz := global_position.z - _player_ref.global_position.z
+			var py_d2 := py_dx * py_dx + py_dz * py_dz
+			if dist_t <= 1.85 and py_d2 < 1.25 * 1.25 and py_d2 > 0.0004:
+				var py_d := sqrt(py_d2)
+				var away_x := py_dx / py_d
+				var away_z := py_dz / py_d
+				var side_sign := 1.0 if ((_rng_seed % 2) == 0) else -1.0
+				var step_x := away_x * 0.78 + (-away_z * side_sign) * 0.62
+				var step_z := away_z * 0.78 + (away_x * side_sign) * 0.62
+				var probe_safe := _snap_to_navmesh(Vector3(global_position.x + step_x * 0.80, global_position.y, global_position.z + step_z * 0.80))
+				if probe_safe.y < 2.22 or probe_safe.distance_squared_to(global_position) < 0.09:
+					step_x = away_x * 0.78 - (-away_z * side_sign) * 0.62
+					step_z = away_z * 0.78 - (away_x * side_sign) * 0.62
+				var yield_spd := clampf((1.25 - py_d) * 2.6 + 0.55, 0.65, 1.85)
+				_cached_horiz_vel = Vector2(step_x * yield_spd, step_z * yield_spd)
+				_is_phys_stationary = false
+				_wall_stuck_timer = 0.0
+				if _using_micro_subtarget:
+					_using_micro_subtarget = false
+				if _nav_agent.avoidance_enabled:
+					_nav_agent.set_velocity(Vector3.ZERO)
+				var slide_y_dt := phys_delta if phys_delta > 0.0 else minf(delta, 0.05)
+				_apply_character_slide(_cached_horiz_vel, slide_y_dt)
+				var real_yv := get_real_velocity()
+				_moving_speed = Vector2(real_yv.x, real_yv.z).length()
+				rotation.y = lerp_angle(rotation.y, atan2(py_dx, py_dz), clampf(delta * 6.5, 0.0, 1.0))
+				return
+			# Hold respectfully at 1.25..1.95m while Thu Truong occupies our exact outdoor_spot (zero orbiting/jitter!)
+			if dist_t > arrive_r and dist_t <= 1.95 and py_d2 >= 1.25 * 1.25:
+				var td_x := target_now.x - _player_ref.global_position.x
+				var td_z := target_now.z - _player_ref.global_position.z
+				if td_x * td_x + td_z * td_z < 1.35 * 1.35:
+					_moving_speed = 0.0
+					velocity = Vector3.ZERO
+					_cached_horiz_vel = Vector2.ZERO
+					_is_phys_stationary = true
+					_wall_stuck_timer = 0.0
+					if _nav_agent.avoidance_enabled:
+						_nav_agent.set_velocity(Vector3.ZERO)
+					rotation.y = lerp_angle(rotation.y, atan2(py_dx, py_dz), clampf(delta * 5.5, 0.0, 1.0))
+					return
+
 	if dist_t <= arrive_r:
 		_moving_speed = 0.0
 		_cached_horiz_vel = Vector2.ZERO
@@ -1918,7 +2340,7 @@ func _tick_outdoor_movement(delta: float, use_rvo: bool, phys_delta: float = -1.
 
 
 func _tick_micro_actions(delta: float) -> void:
-	if _reaction_timer > 0.0 or _pair_timer > 0.0 or _moving_speed > 0.25:
+	if _is_reflex_active() or _reflex_delay > 0.0 or _reaction_timer > 0.0 or _pair_timer > 0.0 or _moving_speed > 0.25:
 		return
 	if goal_mode == "outdoor_loop" or goal_mode == "volleyball":
 		return
@@ -1945,22 +2367,47 @@ func _tick_micro_actions(delta: float) -> void:
 				_nav_agent.target_position = snapped
 
 
-func _compute_player_gaze(delta: float, dist_sq: float) -> void:
+func _compute_dynamic_gaze(delta: float, dist_sq: float) -> void:
 	var target_yaw := 0.0
 	var target_pitch := 0.0
-	if dist_sq <= GAZE_DIST_SQ and _player_ref != null and is_instance_valid(_player_ref) and _current_anim != "sleep_lie" and not _is_exact_exercise_station(_current_anim):
+	if _current_anim != "sleep_lie" and not _is_exact_exercise_station(_current_anim):
 		var eye_h := 1.10 if body_type == "child" else 1.58
-		var npc_eye := global_position + Vector3(0.0, eye_h, 0.0)
-		var player_eye := _player_ref.global_position + Vector3(0.0, 1.56, 0.0)
-		var to_p := player_eye - npc_eye
-		var horiz := Vector2(to_p.x, to_p.z).length()
-		if horiz > 0.35:
-			var world_yaw := atan2(-to_p.x, -to_p.z)
-			var rel_yaw := wrapf(world_yaw - rotation.y, -PI, PI)
-			# Only glance smoothly if player is within natural front 130-degree visual cone!
-			if absf(rel_yaw) <= 1.15:
-				target_yaw = clampf(rel_yaw, -0.78, 0.78)
-				target_pitch = clampf(atan2(to_p.y, horiz), -0.26, 0.26)
+		var use_override := false
+		var use_reflex_look := _is_reflex_active() and _reflex_has_look
+		var look_tgt := Vector3.ZERO
+		if use_reflex_look and _gaze_override_timer > 0.0:
+			use_override = true
+			look_tgt = _gaze_override_pos if _gaze_override_priority > _reflex_priority else _reflex_look_pos
+		elif use_reflex_look:
+			use_override = true
+			look_tgt = _reflex_look_pos
+		elif _gaze_override_timer > 0.0:
+			use_override = true
+			look_tgt = _gaze_override_pos
+
+		if use_override:
+			var dx := look_tgt.x - global_position.x
+			var dy := look_tgt.y - (global_position.y + eye_h)
+			var dz := look_tgt.z - global_position.z
+			var horiz := sqrt(dx * dx + dz * dz)
+			if horiz > 0.25 or absf(dy) > 0.25:
+				var world_yaw := atan2(-dx, -dz)
+				var rel_yaw := wrapf(world_yaw - rotation.y, -PI, PI)
+				if use_reflex_look or absf(rel_yaw) <= 2.1 or dy > 8.0:
+					target_yaw = clampf(rel_yaw, -0.85, 0.85)
+					target_pitch = clampf(atan2(dy, maxf(horiz, 0.25)), -0.35, 0.65)
+		elif dist_sq <= GAZE_DIST_SQ and _player_ref != null and is_instance_valid(_player_ref):
+			var dx_p := _player_ref.global_position.x - global_position.x
+			var dy_p := (_player_ref.global_position.y + 1.56) - (global_position.y + eye_h)
+			var dz_p := _player_ref.global_position.z - global_position.z
+			var horiz_p := sqrt(dx_p * dx_p + dz_p * dz_p)
+			if horiz_p > 0.35:
+				var world_yaw_p := atan2(-dx_p, -dz_p)
+				var rel_yaw_p := wrapf(world_yaw_p - rotation.y, -PI, PI)
+				# Only glance smoothly if player is within natural front 130-degree visual cone!
+				if absf(rel_yaw_p) <= 1.15:
+					target_yaw = clampf(rel_yaw_p, -0.78, 0.78)
+					target_pitch = clampf(atan2(dy_p, horiz_p), -0.26, 0.26)
 	_look_yaw_cur = lerpf(_look_yaw_cur, target_yaw, clampf(delta * 6.5, 0.0, 1.0))
 	_look_pitch_cur = lerpf(_look_pitch_cur, target_pitch, clampf(delta * 6.5, 0.0, 1.0))
 
@@ -1981,7 +2428,32 @@ func _advance_and_apply_pose(delta: float, dist_sq: float) -> void:
 	var at_outdoor_seat := (not _staged_indoors) and _current_slot_is_seated and (_indoor_state == 0) and (not _weather_shelter_active) and (_moving_speed <= 0.22) and (global_position.distance_squared_to(goal_pos) <= 1.25 * 1.25)
 	var seated_now := (_staged_indoors and _current_slot_is_seated) or at_outdoor_seat
 
-	if _staged_indoors and _indoor_move_state == 1:
+	if _is_reflex_active() and base_anim != "sleep_lie":
+		if _reflex_has_target and not _reflex_arrived:
+			if _reflex_mode == "vehicle_evade":
+				target_anim = "dodge_sidestep"
+			elif _reflex_mode == "combat_shelter" or _reflex_mode == "storm_shelter":
+				target_anim = "run"
+			else:
+				target_anim = "run" if _moving_speed > 2.6 else "walk"
+			target_prop = goal_prop if (goal_prop == "rifle" or goal_prop == "fish_tray" or goal_prop == "clipboard") else "none"
+			stride_coupled = (_moving_speed > 0.22)
+		elif seated_now:
+			target_anim = "sit_talk"
+			target_prop = base_prop
+		elif _reflex_mode == "vehicle_evade":
+			# Once safely at curb, switch cleanly from dodge_sidestep to salute (military) or wave (civilian)!
+			target_anim = "salute" if is_military else "wave"
+			target_prop = base_prop if base_prop == "rifle" else "none"
+		else:
+			target_anim = _reflex_pose if not _reflex_pose.is_empty() else ("salute" if is_military else "idle")
+			if target_anim == "check_phone":
+				target_prop = "smartphone"
+			elif target_anim == "salute" or target_anim == "wave" or target_anim == "photo_pose" or target_anim == "cheer_clap" or target_anim == "point_sky" or target_anim == "watch_sky" or target_anim == "shelter_huddle" or target_anim == "stretch_relax":
+				target_prop = base_prop if base_prop == "rifle" else "none"
+			else:
+				target_prop = base_prop
+	elif _staged_indoors and _indoor_move_state == 1:
 		target_anim = "idle"
 		target_prop = "none"
 	elif _staged_indoors and _moving_speed > 0.15:
@@ -2037,8 +2509,9 @@ func _advance_and_apply_pose(delta: float, dist_sq: float) -> void:
 
 	if stride_coupled:
 		var is_run := (target_anim == "run" or target_anim == "jog")
+		var is_dodge := (target_anim == "dodge_sidestep")
 		var is_march := (target_anim == "march")
-		var base_stride := 1.04 if is_run else (0.76 if is_march else 0.68)
+		var base_stride := 1.04 if is_run else (0.85 if is_dodge else (0.76 if is_march else 0.68))
 		if body_type == "child":
 			base_stride *= 0.72
 		var ref_spd := INDOOR_WALK_SPEED if _staged_indoors else maxf(goal_move_speed, 1.8)
@@ -2058,11 +2531,15 @@ func _advance_and_apply_pose(delta: float, dist_sq: float) -> void:
 			"cook_stir", "sort_fish", "sort_mail": phase_speed = 2.4
 			"type_radar", "type_console", "study_class": phase_speed = 2.8
 			"sit_talk": phase_speed = 1.8
+			"cheer_clap": phase_speed = 3.4
+			"dodge_sidestep": phase_speed = 3.2
+			"photo_pose", "check_phone", "stretch_relax", "shelter_huddle": phase_speed = 1.8
+			"watch_sky", "point_sky": phase_speed = 1.6
 			"meditate_pray", "sleep_lie": phase_speed = 1.0
 			_: phase_speed = 1.6
 		_anim_phase += delta * phase_speed
 
-	_compute_player_gaze(delta, dist_sq)
+	_compute_dynamic_gaze(delta, dist_sq)
 	var jt := _vball_jump_t if _vball_jumping else 0.0
 	var eff_seat_h := _get_local_seat_height()
 	if _is_bar_exercise_anim(_current_anim):
@@ -2107,7 +2584,7 @@ func show_speech_bubble(text: String, duration: float = 4.8) -> void:
 
 
 func start_pair_conversation(partner_pos: Vector3, line: String, duration: float = 5.5) -> void:
-	if _reaction_timer > 0.0 or _moving_speed > 0.35 or _indoor_state == 1 or (_staged_indoors and _indoor_move_state != 0) or _is_exact_exercise_station(_current_anim):
+	if _is_reflex_active() or _reflex_delay > 0.0 or _reaction_timer > 0.0 or _moving_speed > 0.35 or _indoor_state == 1 or (_staged_indoors and _indoor_move_state != 0) or _is_exact_exercise_station(_current_anim):
 		return
 	var dir := partner_pos - global_position
 	_pair_yaw = atan2(-dir.x, -dir.z)
@@ -2123,27 +2600,64 @@ func trigger_volleyball_jump(ball_target_pos: Vector3) -> void:
 	_vball_jump_t = 0.01
 
 
-## Wave 2 Commander Jeep Horn Hook (< 15m)
+## Wave 2 + V6.7.0 Commander Jeep Horn Hook (< 15m): brisk lateral curb sidestep first, NEVER freeze in the road!
 func on_commander_horn(world_pos: Vector3, radius: float) -> void:
 	if _staged_indoors or InteriorManager.is_inside_interior or not _is_visible_context or _indoor_state != 0 or _is_bar_exercise_anim(_current_anim):
 		return
 	var d2 := global_position.distance_squared_to(world_pos)
 	if d2 > radius * radius:
 		return
-	var dir := world_pos - global_position
-	_reaction_yaw = atan2(-dir.x, -dir.z)
-	_reaction_anim = "salute" if is_military else "wave"
-	_reaction_timer = 3.2
+	if _is_exact_podium_post(goal_pos) or _current_slot_is_seated or goal_mode == "volleyball" or is_fixed_guard_post():
+		var dir := world_pos - global_position
+		_reaction_yaw = atan2(-dir.x, -dir.z)
+		_reaction_anim = "salute" if is_military else "wave"
+		_reaction_timer = 3.2
+		if d2 < 9.0 * 9.0 or (_rng_seed % 4 == 0):
+			if is_military:
+				show_speech_bubble("Báo cáo Thủ Trưởng! Chúc chuyến công tác an toàn!", 3.6)
+			else:
+				show_speech_bubble("Chào anh Thủ Trưởng! Đường đảo nay sạch đẹp quá!", 3.6)
+		return
+	# Preserve exact perpendicular curb target if NPCBrainDirector already initiated vehicle_evade on this horn!
+	if _reflex_mode == "vehicle_evade" and (_reflex_delay > 0.0 or _reflex_move_elapsed < 0.25):
+		return
+	var away_x := global_position.x - world_pos.x
+	var away_z := global_position.z - world_pos.z
+	var away_len := sqrt(away_x * away_x + away_z * away_z)
+	if away_len < 0.05:
+		away_x = -sin(rotation.y)
+		away_z = -cos(rotation.y)
+		away_len = 1.0
+	away_x /= away_len
+	away_z /= away_len
+	var pref_sign := 1.0 if ((_rng_seed % 2) == 0) else -1.0
+	var side_x := -away_z * pref_sign
+	var side_z := away_x * pref_sign
+	var dodge_dist := 2.6 + float(_rng_seed % 5) * 0.10
+	var dir_x := away_x * 0.42 + side_x * 0.91
+	var dir_z := away_z * 0.42 + side_z * 0.91
+	var dn := sqrt(dir_x * dir_x + dir_z * dir_z)
+	dir_x /= dn
+	dir_z /= dn
+	var curb_pos := _snap_to_navmesh(Vector3(global_position.x + dir_x * dodge_dist, global_position.y, global_position.z + dir_z * dodge_dist))
+	if curb_pos.distance_squared_to(global_position) < 1.0:
+		var alt_x := away_x * 0.42 - side_x * 0.91
+		var alt_z := away_z * 0.42 - side_z * 0.91
+		var an := sqrt(alt_x * alt_x + alt_z * alt_z)
+		curb_pos = _snap_to_navmesh(Vector3(global_position.x + (alt_x / an) * dodge_dist, global_position.y, global_position.z + (alt_z / an) * dodge_dist))
+	var bark := ""
 	if d2 < 9.0 * 9.0 or (_rng_seed % 4 == 0):
 		if is_military:
-			show_speech_bubble("Báo cáo Thủ Trưởng! Chúc chuyến công tác an toàn!", 3.6)
+			bark = "Báo cáo Thủ Trưởng! Em nhường đường ngay ạ!"
 		else:
-			show_speech_bubble("Chào anh Thủ Trưởng! Đường đảo nay sạch đẹp quá!", 3.6)
+			bark = "Ấy, xe Thủ Trưởng tới! Em tránh sang lề ngay!"
+	var delay := 0.08 + float(_rng_seed % 7) * 0.045
+	apply_brain_reflex("vehicle_evade", 100, 3.6, curb_pos, world_pos, "dodge_sidestep", bark, delay)
 
 
 ## Wave 4 Commander Salute (`F`) Hook (< 18m)
 func on_commander_salute(world_pos: Vector3, radius: float) -> void:
-	if not is_talkable_in_current_context() or _is_bar_exercise_anim(_current_anim):
+	if not is_talkable_in_current_context() or _is_bar_exercise_anim(_current_anim) or get_reflex_priority() >= 90:
 		return
 	var d2 := global_position.distance_squared_to(world_pos)
 	if d2 > radius * radius:
@@ -2178,6 +2692,8 @@ func get_interact_prompt() -> String:
 
 
 func interact_with_commander(player_pos: Vector3) -> String:
+	if get_reflex_priority() < 90:
+		clear_brain_reflex()
 	var dir := player_pos - global_position
 	_reaction_yaw = atan2(-dir.x, -dir.z)
 	_reaction_anim = "salute" if is_military else "wave"

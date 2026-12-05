@@ -11,14 +11,22 @@ class_name IslandTraffic
 ## Zero dynamic lights (additive volumetric night cones + emissive brake/beacon lenses).
 ## Smart yield braking for players, NPCs, and CommanderJeep within <10m ahead along forward vector.
 
+signal traffic_horn_honked(world_pos: Vector3, fwd_dir: Vector3, half_width: float, speed_mps: float)
+
 const YIELD_DISTANCE_AHEAD := 10.0
 const YIELD_CHECK_INTERVAL := 1.0 / 15.0 # 15 Hz traffic yield checks
 const TARGET_CACHE_RETRY_INTERVAL := 1.0
+const NPC_YIELD_HORN_DELAY := 1.2
+const NPC_HORN_COOLDOWN := 4.8
 
 var _game_state: Node = null
+var _audio_mgr: Node = null
+var _interior_mgr: Node = null
 var _shared_beam_mat: ShaderMaterial = null
 var _vehicles: Array[Dictionary] = []
 var _yield_targets: Array[Node3D] = []
+var _yield_target_is_npc: PackedByteArray = PackedByteArray()
+var _last_yield_npc_only: bool = false
 var _targets_cached: bool = false
 var _target_refresh_timer: float = 0.0
 var _yield_check_accum: float = 0.0
@@ -31,8 +39,42 @@ func set_speed_multiplier(mult: float) -> void:
 	_speed_multiplier = clampf(mult, 0.5, 2.0)
 
 
+func get_active_vehicles_kinematics(out_arr: Array) -> int:
+	if not visible:
+		return 0
+	var written := 0
+	var cap := out_arr.size()
+	for i in range(_vehicles.size()):
+		if written >= cap:
+			break
+		var v: Dictionary = _vehicles[i]
+		var pf := v.get("pf") as PathFollow3D
+		if pf == null or not is_instance_valid(pf) or not pf.visible or not pf.is_inside_tree():
+			continue
+		var slot_v: Variant = out_arr[written]
+		if not (slot_v is Dictionary):
+			continue
+		var entry := slot_v as Dictionary
+		var fwd := -pf.global_transform.basis.z
+		fwd.y = 0.0
+		var flen_sq := fwd.length_squared()
+		if flen_sq > 0.0001:
+			fwd /= sqrt(flen_sq)
+		else:
+			fwd = Vector3(0.0, 0.0, -1.0)
+		entry["pos"] = pf.global_position
+		entry["fwd"] = fwd
+		entry["speed"] = float(v["speed"])
+		entry["half_len"] = float(v["half_len"])
+		entry["half_width"] = float(v["half_width"])
+		written += 1
+	return written
+
+
 func _ready() -> void:
 	_game_state = get_node_or_null("/root/GameState")
+	_audio_mgr = get_node_or_null("/root/AudioManager")
+	_interior_mgr = get_node_or_null("/root/InteriorManager")
 	_build_shared_volumetric_beam_material()
 	_spawn_kamaz_6x6()
 	_spawn_airfield_fuel_truck()
@@ -45,8 +87,11 @@ func _ready() -> void:
 func _exit_tree() -> void:
 	_vehicles.clear()
 	_yield_targets.clear()
+	_yield_target_is_npc.clear()
 	_shared_beam_mat = null
 	_game_state = null
+	_audio_mgr = null
+	_interior_mgr = null
 
 
 func _build_shared_volumetric_beam_material() -> void:
@@ -285,6 +330,15 @@ func _create_autonomous_vehicle(cfg: Dictionary) -> void:
 	var path_len := maxf(curve.get_baked_length(), 1.0)
 	pf.progress = path_len * float(cfg["start_ratio"])
 
+	# Lightweight moving RVO avoidance obstacle so walking NPCs naturally steer around traffic
+	var nav_obs := NavigationObstacle3D.new()
+	nav_obs.name = "TrafficNavObstacle"
+	nav_obs.avoidance_enabled = true
+	nav_obs.affect_navigation_mesh = false
+	nav_obs.radius = maxf(float(cfg["half_width"]) + 0.6, 1.8)
+	nav_obs.height = 2.6
+	pf.add_child(nav_obs)
+
 	var body_pivot := Node3D.new()
 	body_pivot.name = "BodyPivot"
 	pf.add_child(body_pivot)
@@ -416,6 +470,7 @@ func _create_autonomous_vehicle(cfg: Dictionary) -> void:
 	_vehicles.append({
 		"name": vname,
 		"pf": pf,
+		"nav_obstacle": nav_obs,
 		"body_pivot": body_pivot,
 		"path_len": path_len,
 		"cruise_speed": float(cfg["cruise_speed"]),
@@ -438,6 +493,9 @@ func _create_autonomous_vehicle(cfg: Dictionary) -> void:
 		"pause_timer": 0.0,
 		"pause_cooldown": 0.0,
 		"yielding": false,
+		"npc_blocked": false,
+		"npc_yield_timer": 0.0,
+		"npc_horn_cd": 0.0,
 		"phase_offset": float(_vehicles.size()) * 2.1,
 	})
 
@@ -539,22 +597,25 @@ func _apply_lod_and_shadows(root_node: Node) -> void:
 
 func _refresh_yield_targets() -> void:
 	_yield_targets.clear()
+	_yield_target_is_npc.clear()
 	var tree := get_tree()
 	if tree == null:
 		return
 
 	var has_player := false
 	var npc_count := 0
-	for grp in ["player", "island_npcs", "interactable_vehicles"]:
+	for grp: String in ["player", "island_npcs", "interactable_vehicles"]:
+		var is_npc_grp: bool = (grp == "island_npcs")
 		var nodes := tree.get_nodes_in_group(grp)
 		for n in nodes:
 			if n is Node3D and is_instance_valid(n):
 				var n3 := n as Node3D
 				if grp == "player":
 					has_player = true
-				elif grp == "island_npcs":
+				elif is_npc_grp:
 					npc_count += 1
 				_yield_targets.append(n3)
+				_yield_target_is_npc.append(1 if is_npc_grp else 0)
 
 	# Fallback lookup in case Wave 1 Player node has not been added to group "player" yet
 	if not has_player:
@@ -564,12 +625,14 @@ func _refresh_yield_targets() -> void:
 			if p != null and is_instance_valid(p):
 				has_player = true
 				_yield_targets.append(p)
+				_yield_target_is_npc.append(0)
 
 	if has_player and npc_count > 0:
 		_targets_cached = true
 
 
 func _should_yield_ahead(pf: PathFollow3D, half_len: float, half_width: float) -> bool:
+	_last_yield_npc_only = false
 	var v_pos := pf.global_position
 	var fwd := -pf.global_transform.basis.z
 	fwd.y = 0.0
@@ -580,9 +643,14 @@ func _should_yield_ahead(pf: PathFollow3D, half_len: float, half_width: float) -
 	var right := Vector3(-fwd.z, 0.0, fwd.x)
 
 	var corridor_half_w := half_width + 1.85
+	var hit_npc := false
+	var hit_other := false
+	var is_npc_size := _yield_target_is_npc.size()
 	for i in range(_yield_targets.size()):
 		var target := _yield_targets[i]
 		if target == null or not is_instance_valid(target) or not target.visible:
+			continue
+		if target.has_method("is_physically_outdoors") and not target.is_physically_outdoors():
 			continue
 		var diff := target.global_position - v_pos
 		if absf(diff.y) > 3.5:
@@ -593,8 +661,32 @@ func _should_yield_ahead(pf: PathFollow3D, half_len: float, half_width: float) -
 		if bumper_dist > -0.8 and bumper_dist < YIELD_DISTANCE_AHEAD:
 			var lat_dist := absf(diff.dot(right))
 			if lat_dist < corridor_half_w:
-				return true
+				if i < is_npc_size and _yield_target_is_npc[i] == 1:
+					hit_npc = true
+				else:
+					hit_other = true
+					break
+	if hit_other:
+		return true
+	if hit_npc:
+		_last_yield_npc_only = true
+		return true
 	return false
+
+
+func _play_subtle_traffic_horn(world_pos: Vector3) -> void:
+	if _game_state != null and bool(_game_state.get("cinematic_playing")):
+		return
+	if _interior_mgr != null and bool(_interior_mgr.get("is_inside_interior")):
+		if not (_interior_mgr.has_method("is_external_uav_pilot_view_active") and bool(_interior_mgr.call("is_external_uav_pilot_view_active"))):
+			return
+	var vp := get_viewport()
+	var cam := vp.get_camera_3d() if vp != null else null
+	if cam != null and is_instance_valid(cam):
+		if cam.global_position.distance_squared_to(world_pos) > 58.0 * 58.0:
+			return
+	if _audio_mgr != null and _audio_mgr.has_method("play_jeep_horn"):
+		_audio_mgr.call("play_jeep_horn")
 
 
 func _update_night_lights(force_update: bool) -> void:
@@ -662,8 +754,32 @@ func _process(delta: float) -> void:
 		# Smart yield check for player / NPCs / CommanderJeep within <10m ahead (15 Hz)
 		if run_yield_check:
 			v["yielding"] = _should_yield_ahead(pf, half_len, half_width)
+			v["npc_blocked"] = _last_yield_npc_only
 		var yielding: bool = bool(v["yielding"])
+		var npc_blocked: bool = bool(v["npc_blocked"])
 		var want_stop := yielding or (pause_timer > 0.0)
+
+		# Track outdoor-NPC road-block wait timer -> gentle horn after > 1.2s (cooldown >= 4.5s)
+		var npc_horn_cd: float = maxf(float(v["npc_horn_cd"]) - delta, 0.0)
+		var npc_yield_timer: float = float(v["npc_yield_timer"])
+		if yielding and npc_blocked and pause_timer <= 0.0:
+			npc_yield_timer += delta
+			if npc_yield_timer > NPC_YIELD_HORN_DELAY and npc_horn_cd <= 0.0:
+				npc_horn_cd = NPC_HORN_COOLDOWN
+				npc_yield_timer = 0.0
+				var h_fwd := -pf.global_transform.basis.z
+				h_fwd.y = 0.0
+				var h_len_sq := h_fwd.length_squared()
+				if h_len_sq > 0.0001:
+					h_fwd /= sqrt(h_len_sq)
+				else:
+					h_fwd = Vector3(0.0, 0.0, -1.0)
+				traffic_horn_honked.emit(pf.global_position, h_fwd, half_width, cur_speed)
+				_play_subtle_traffic_horn(pf.global_position)
+		else:
+			npc_yield_timer = 0.0
+		v["npc_yield_timer"] = npc_yield_timer
+		v["npc_horn_cd"] = npc_horn_cd
 
 		var target_speed := 0.0 if want_stop else (cruise_speed * _speed_multiplier)
 		var prev_speed := cur_speed
@@ -679,6 +795,16 @@ func _process(delta: float) -> void:
 
 		# Compute smooth path curvature steering angle from yaw rate
 		var fwd := -pf.global_transform.basis.z
+		var nav_obs := v["nav_obstacle"] as NavigationObstacle3D
+		if nav_obs != null:
+			var fx := fwd.x
+			var fz := fwd.z
+			var fsq := fx * fx + fz * fz
+			if fsq > 0.0001 and cur_speed > 0.05:
+				var inv_f := cur_speed / sqrt(fsq)
+				nav_obs.velocity = Vector3(fx * inv_f, 0.0, fz * inv_f)
+			else:
+				nav_obs.velocity = Vector3.ZERO
 		var cur_yaw := atan2(fwd.x, fwd.z)
 		var prev_yaw: float = v["prev_yaw"]
 		var dyaw := wrapf(cur_yaw - prev_yaw, -PI, PI)

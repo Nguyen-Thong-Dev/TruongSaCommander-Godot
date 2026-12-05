@@ -314,6 +314,18 @@ func _exit_tree() -> void:
 	_atc_controller = null
 	_airfield_expansion = null
 	_aewc_bunker_exterior = null
+	_missile_sim = null
+	_defense_hud = null
+	_dk1_resupply_heli = null
+	_csb_rhib_cano = null
+	_rainbow_mesh = null
+	if InteriorManager != null:
+		if InteriorManager.interior_entered.is_connected(_on_interior_entered):
+			InteriorManager.interior_entered.disconnect(_on_interior_entered)
+		if InteriorManager.interior_exited.is_connected(_on_interior_exited):
+			InteriorManager.interior_exited.disconnect(_on_interior_exited)
+	if IslandCommandManager != null and IslandCommandManager.command_announced.is_connected(_on_command_announced):
+		IslandCommandManager.command_announced.disconnect(_on_command_announced)
 	if GameState != null and GameState.settings_changed.is_connected(_apply_graphics_profile):
 		GameState.settings_changed.disconnect(_apply_graphics_profile)
 
@@ -397,6 +409,20 @@ func _register_wave6_systems() -> void:
 		SaveManager.register_world_refs(_player, _commander_jeep, _cq_boat, _ssn189, _surface_fleet, _helicopter, _csb8002, _csb_rhib_cano)
 	if _airfield_uav != null:
 		_airfield_uav.setup_gate_targets(_player, _commander_jeep, _island_traffic)
+	if _living_ai != null and is_instance_valid(_living_ai) and _living_ai.has_method("bind_brain_world_refs"):
+		_living_ai.bind_brain_world_refs({
+			"player": _player,
+			"jeep": _commander_jeep,
+			"traffic": _island_traffic,
+			"c295_transport": _c295_transport,
+			"c295_aewc": _c295_aewc,
+			"casa212": _casa212,
+			"helicopter": _helicopter,
+			"dk1_heli": _dk1_resupply_heli,
+			"missile_sim": _missile_sim,
+			"living_ai": _living_ai,
+			"rainbow_mesh": _rainbow_mesh,
+		})
 
 
 func _setup_sit_chill_controller() -> void:

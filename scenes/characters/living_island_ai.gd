@@ -104,24 +104,35 @@ var _hq_patrol_loop_guard4: PackedVector3Array = PackedVector3Array()
 var _c295_transport_ref: Node = null
 var _atc_ref: Node = null
 
+# V6.7.0 World-Reactive NPC Brain Director & Interior Sleep/Wake Sync
+var _brain_director: NPCBrainDirector = null
+var _pending_brain_ctx: Dictionary = {}
+var _last_hide_for_interior: bool = false
+
 
 func _ready() -> void:
 	_build_jog_track_3d()
 	_build_volleyball_prop()
 	if GameState != null and not GameState.weather_changed.is_connected(_on_weather_changed):
 		GameState.weather_changed.connect(_on_weather_changed)
+	if InteriorManager != null and not InteriorManager.interior_exited.is_connected(_on_interior_exited):
+		InteriorManager.interior_exited.connect(_on_interior_exited)
 	call_deferred("_initialize_population")
 
 
 func _exit_tree() -> void:
 	if GameState != null and GameState.weather_changed.is_connected(_on_weather_changed):
 		GameState.weather_changed.disconnect(_on_weather_changed)
+	if InteriorManager != null and InteriorManager.interior_exited.is_connected(_on_interior_exited):
+		InteriorManager.interior_exited.disconnect(_on_interior_exited)
 	_gate_guards.clear()
 	_gate_guard_cd.clear()
 	_vball_players.clear()
 	_player_ref = null
 	_c295_transport_ref = null
 	_atc_ref = null
+	_brain_director = null
+	_pending_brain_ctx.clear()
 
 
 func _on_weather_changed(weather_name: String) -> void:
@@ -142,6 +153,15 @@ func _initialize_population() -> void:
 		_player_ref = players[0] as Node3D
 
 	_spawn_all_56_npcs()
+	_brain_director = NPCBrainDirector.new()
+	_brain_director.name = "NPCBrainDirector"
+	add_child(_brain_director)
+	_brain_director.setup(npcs, _player_ref)
+	for i in range(npcs.size()):
+		npcs[i].set_brain_director(_brain_director)
+	if not _pending_brain_ctx.is_empty():
+		_brain_director.bind_world_refs(_pending_brain_ctx)
+	_last_hide_for_interior = InteriorManager.is_inside_interior and not InteriorManager.is_external_uav_pilot_view_active()
 	_last_time_hours = GameState.time_of_day
 
 	# Wait for the baked NavigationRegion3D map to complete its initial synchronization cleanly
@@ -156,6 +176,28 @@ func _initialize_population() -> void:
 	apply_schedule_for_hour(GameState.time_of_day, true)
 
 
+func bind_brain_world_refs(ctx: Dictionary) -> void:
+	_pending_brain_ctx = ctx
+	if _brain_director != null and is_instance_valid(_brain_director):
+		_brain_director.bind_world_refs(ctx)
+
+
+func get_brain_director() -> NPCBrainDirector:
+	return _brain_director
+
+
+func _refresh_all_npc_context_visibility() -> void:
+	for i in range(npcs.size()):
+		var npc := npcs[i]
+		if npc != null and is_instance_valid(npc):
+			npc.refresh_context_visibility()
+
+
+func _on_interior_exited(_building_id: String) -> void:
+	_last_hide_for_interior = InteriorManager.is_inside_interior and not InteriorManager.is_external_uav_pilot_view_active()
+	_refresh_all_npc_context_visibility()
+
+
 func set_combat_alert_active(active: bool) -> void:
 	if _combat_alert_active == active:
 		return
@@ -168,14 +210,22 @@ func set_combat_alert_active(active: bool) -> void:
 		_garrison_order_timer = 0.0
 	_last_phase_key = ""
 	apply_schedule_for_hour(GameState.time_of_day, false)
+	if _brain_director != null and is_instance_valid(_brain_director):
+		_brain_director.on_combat_alert_changed(active)
 
 
 ## Wave 5 Garrison Order Override (combat_alert | flag_parade | brigade_training | civic_outreach | cultural_sports | "")
 func set_garrison_order(order_id: String, duration_sec: float = 60.0) -> void:
+	var prev_order := _garrison_order
 	_garrison_order = order_id
 	_garrison_order_timer = maxf(duration_sec, 0.0) if not order_id.is_empty() else 0.0
 	_last_phase_key = ""
 	apply_schedule_for_hour(GameState.time_of_day, false)
+	if _brain_director != null and is_instance_valid(_brain_director):
+		if order_id == "combat_alert" and prev_order != "combat_alert":
+			_brain_director.on_combat_alert_changed(true)
+		elif prev_order == "combat_alert" and order_id != "combat_alert" and not _combat_alert_active:
+			_brain_director.on_combat_alert_changed(false)
 
 
 func get_active_garrison_order() -> String:
@@ -216,12 +266,21 @@ func _process(delta: float) -> void:
 	if npcs.is_empty():
 		return
 
+	# V6.7.0 Net-Positive CPU: wake/sleep NPCs immediately when Interior / External UAV/Missile/Aircraft live view toggles!
+	var hide_for_interior := InteriorManager.is_inside_interior and not InteriorManager.is_external_uav_pilot_view_active()
+	if hide_for_interior != _last_hide_for_interior:
+		_last_hide_for_interior = hide_for_interior
+		_refresh_all_npc_context_visibility()
+
 	if _garrison_order_timer > 0.0:
 		_garrison_order_timer -= delta
 		if _garrison_order_timer <= 0.0 and not _garrison_order.is_empty():
+			var ended_order := _garrison_order
 			_garrison_order = ""
 			_last_phase_key = ""
 			apply_schedule_for_hour(GameState.time_of_day, false)
+			if ended_order == "combat_alert" and not _combat_alert_active and _brain_director != null and is_instance_valid(_brain_director):
+				_brain_director.on_combat_alert_changed(false)
 
 	# Check 24h schedule transitions (handles both natural clock & instant Sleep / T+2h jumps!)
 	_schedule_check_accum += delta
@@ -270,6 +329,8 @@ func _update_airfield_gate_guards(delta: float) -> void:
 	for i in range(_gate_guards.size()):
 		var guard := _gate_guards[i]
 		if guard == null or not is_instance_valid(guard) or not guard.is_talkable_in_current_context():
+			continue
+		if guard.get_reflex_priority() >= 70:
 			continue
 		var d2 := guard.global_position.distance_squared_to(ppos)
 		if d2 > 16.0 * 16.0:
@@ -594,6 +655,8 @@ func _trigger_random_paired_conversation() -> void:
 	var candidates: Array[IslandNPC] = []
 	for npc in npcs:
 		if not npc.is_talkable_in_current_context():
+			continue
+		if npc.get_reflex_priority() > 0:
 			continue
 		if npc.goal_mode == "outdoor_loop" or npc.goal_mode == "volleyball":
 			continue
