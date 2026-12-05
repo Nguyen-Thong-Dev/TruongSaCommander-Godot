@@ -29,6 +29,7 @@ class UAVReticleControl extends Control:
 	var pitch_deg: float = 0.0
 	var tag_banner: String = ""
 	var c4isr_net: Node = null
+	var _caret_pts: PackedVector2Array = PackedVector2Array([Vector2.ZERO, Vector2.ZERO, Vector2.ZERO])
 
 	func _init() -> void:
 		mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -81,8 +82,11 @@ class UAVReticleControl extends Control:
 								draw_line(sp + Vector2(bsz - 2.0, 0.0), sp + Vector2(bsz + 5.0, 0.0), tcol, 1.4)
 								if font != null:
 									var lbl := "%s · %dm" % [cs, dist_m]
-									draw_rect(Rect2(sp.x - 42.0, sp.y - bsz - 18.0, 96.0, 15.0), Color(0.02, 0.08, 0.14, 0.72), true)
-									draw_string(font, Vector2(sp.x - 38.0, sp.y - bsz - 6.0), lbl, HORIZONTAL_ALIGNMENT_LEFT, 92.0, 11, tcol)
+									var lw := font.get_string_size(lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 11).x
+									var box_w := maxf(96.0, ceilf(lw) + 10.0)
+									var bx := clampf(sp.x - box_w * 0.5, 4.0, w - box_w - 4.0)
+									draw_rect(Rect2(bx, sp.y - bsz - 18.0, box_w, 15.0), Color(0.02, 0.08, 0.14, 0.72), true)
+									draw_string(font, Vector2(bx + 5.0, sp.y - bsz - 6.0), lbl, HORIZONTAL_ALIGNMENT_LEFT, box_w - 6.0, 11, tcol)
 							else:
 								var to_t := (tp - cam_pos).normalized()
 								var dx_r := cam_right.dot(to_t)
@@ -98,14 +102,17 @@ class UAVReticleControl extends Control:
 								ep.x = clampf(ep.x, 82.0, w - 168.0)
 								ep.y = clampf(ep.y, 64.0, h - 72.0)
 								var perp := Vector2(-dir2.y, dir2.x)
-								var tip := ep + dir2 * 10.0
-								var b1 := ep - dir2 * 4.0 + perp * 6.0
-								var b2 := ep - dir2 * 4.0 - perp * 6.0
-								draw_colored_polygon(PackedVector2Array([tip, b1, b2]), tcol)
+								_caret_pts[0] = ep + dir2 * 10.0
+								_caret_pts[1] = ep - dir2 * 4.0 + perp * 6.0
+								_caret_pts[2] = ep - dir2 * 4.0 - perp * 6.0
+								draw_colored_polygon(_caret_pts, tcol)
 								if font != null:
 									var elbl := "%s %dm" % [cs, dist_m]
-									draw_rect(Rect2(ep.x - 44.0, ep.y + 8.0, 100.0, 15.0), Color(0.02, 0.08, 0.14, 0.76), true)
-									draw_string(font, Vector2(ep.x - 40.0, ep.y + 19.0), elbl, HORIZONTAL_ALIGNMENT_LEFT, 94.0, 10, tcol)
+									var elw := font.get_string_size(elbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 10).x
+									var ebox_w := maxf(100.0, ceilf(elw) + 10.0)
+									var ebx := clampf(ep.x - ebox_w * 0.5, 4.0, w - ebox_w - 4.0)
+									draw_rect(Rect2(ebx, ep.y + 8.0, ebox_w, 15.0), Color(0.02, 0.08, 0.14, 0.76), true)
+									draw_string(font, Vector2(ebx + 5.0, ep.y + 19.0), elbl, HORIZONTAL_ALIGNMENT_LEFT, ebox_w - 6.0, 10, tcol)
 
 		# Center EO/IR Optical Crosshair (clean open center!)
 		var gap := 12.0
@@ -203,6 +210,7 @@ var _look_touch_id: int = -1
 var _alt_up_touch_id: int = -1
 var _alt_down_touch_id: int = -1
 var _tag_touch_id: int = -1
+var _tag_last_touch_ms: int = -1000
 var _c4isr_ref: Node = null
 var _mouse_stick_active: bool = false
 var _mouse_look_active: bool = false
@@ -482,7 +490,7 @@ func _build_ui() -> void:
 	_btn_tag_target.name = "BtnUAVTagTarget"
 	_btn_tag_target.add_theme_font_size_override("font_size", 12)
 	_btn_tag_target.tooltip_text = "[T] Đánh Dấu & Truyền Mục Tiêu Về Hầm P5 / HQ"
-	_btn_tag_target.pressed.connect(func() -> void: tag_target_requested.emit())
+	_btn_tag_target.pressed.connect(_on_tag_target_pressed)
 	_alt_vb.add_child(_btn_tag_target)
 
 	_zoom_vb = VBoxContainer.new()
@@ -666,6 +674,12 @@ func _on_alt_down_up() -> void:
 	_alt_down_held = false
 	_refresh_alt_highlights()
 	_forward_flight_input(Vector2.ZERO)
+
+
+func _on_tag_target_pressed() -> void:
+	if _tag_touch_id != -1 or (Time.get_ticks_msec() - _tag_last_touch_ms) < 450:
+		return
+	tag_target_requested.emit()
 
 
 func _refresh_alt_highlights() -> void:
@@ -853,6 +867,7 @@ func _has_any_active_touch() -> bool:
 		or _look_touch_id != -1
 		or _alt_up_touch_id != -1
 		or _alt_down_touch_id != -1
+		or _tag_touch_id != -1
 		or _mouse_stick_active
 		or _mouse_look_active
 		or _alt_up_held
@@ -1008,6 +1023,7 @@ func _input(event: InputEvent) -> void:
 			# Direct multi-touch tap for [T] HQ target designation so right thumb tags while left thumb flies!
 			if _btn_tag_target != null and _btn_tag_target.is_visible_in_tree() and _btn_tag_target.get_global_rect().has_point(touch.position) and _tag_touch_id == -1:
 				_tag_touch_id = touch.index
+				_tag_last_touch_ms = Time.get_ticks_msec()
 				if AudioManager != null and AudioManager.has_method("play_ui_click"):
 					AudioManager.call("play_ui_click")
 				tag_target_requested.emit()
@@ -1016,6 +1032,7 @@ func _input(event: InputEvent) -> void:
 		else:
 			if touch.index == _tag_touch_id:
 				_tag_touch_id = -1
+				_tag_last_touch_ms = Time.get_ticks_msec()
 				return
 			if touch.index == _alt_up_touch_id:
 				_alt_up_touch_id = -1

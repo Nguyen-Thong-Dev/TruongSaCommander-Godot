@@ -322,7 +322,7 @@ func get_runway_queue_count() -> int:
 # ==============================================================================
 # COMMANDER CONTROLS (AIRSPACE MODE, LIGHTS OVERRIDE, PRIORITY SORTIE)
 # ==============================================================================
-func set_airspace_mode(mode: String) -> void:
+func set_airspace_mode(mode: String, emit_notice: bool = true) -> void:
 	var m := mode.strip_edges().to_upper()
 	if m != MODE_CIVIL_MILITARY and m != MODE_MILITARY_LOCKDOWN and m != MODE_STORM_HOLD:
 		return
@@ -335,27 +335,30 @@ func set_airspace_mode(mode: String) -> void:
 			if airspace_mode != MODE_STORM_HOLD:
 				airspace_mode = MODE_STORM_HOLD
 				airspace_mode_changed.emit(airspace_mode)
-			atc_clearance_issued.emit(
-				"[ATC 09/27] Đang BÃO LỚN (Tạm Hoãn Do Bão)! Đã lưu chế độ chờ: %s." % get_airspace_mode_label_vi(_user_airspace_mode)
-			)
+			if emit_notice:
+				atc_clearance_issued.emit(
+					"[ATC 09/27] Đang BÃO LỚN (Tạm Hoãn Do Bão)! Đã lưu chế độ chờ: %s." % get_airspace_mode_label_vi(_user_airspace_mode)
+				)
 			return
 		_storm_hold_active = false
 		if airspace_mode != m:
 			airspace_mode = m
 			airspace_mode_changed.emit(airspace_mode)
-			atc_clearance_issued.emit("[ATC 09/27] Chuyển chế độ không phận -> %s." % get_airspace_mode_label_vi(airspace_mode))
+			if emit_notice:
+				atc_clearance_issued.emit("[ATC 09/27] Chuyển chế độ không phận -> %s." % get_airspace_mode_label_vi(airspace_mode))
 		return
 
 	# Explicit STORM_HOLD
 	if airspace_mode != MODE_STORM_HOLD:
 		airspace_mode = MODE_STORM_HOLD
 		airspace_mode_changed.emit(airspace_mode)
-		atc_clearance_issued.emit("[ATC 09/27] Kích hoạt TẠM HOÃN KHÔNG PHẬN DO BÃO (STOP BAR ĐỎ).")
+		if emit_notice:
+			atc_clearance_issued.emit("[ATC 09/27] Kích hoạt TẠM HOÃN KHÔNG PHẬN DO BÃO (STOP BAR ĐỎ).")
 
 
-func toggle_civil_military_mode() -> String:
+func toggle_civil_military_mode(emit_notice: bool = true) -> String:
 	var next_mode := MODE_MILITARY_LOCKDOWN if _user_airspace_mode == MODE_CIVIL_MILITARY else MODE_CIVIL_MILITARY
-	set_airspace_mode(next_mode)
+	set_airspace_mode(next_mode, emit_notice)
 	return airspace_mode
 
 

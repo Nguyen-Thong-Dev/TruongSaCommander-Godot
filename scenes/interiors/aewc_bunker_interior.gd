@@ -457,7 +457,7 @@ func _handle_aewc_scramble_console() -> Dictionary:
 			_play_radar_chime()
 			toast = "[HẦM C4ISR] C-295 AEW&C 8904 đang trên không (%s · %dm · LINK-T)! Quét tầm xa 4.500m (2x Radar đảo)." % [phase_vi, alt_m]
 		else:
-			var launched := bool(_aewc_ref.call("scramble_aewc")) if _aewc_ref.has_method("scramble_aewc") else false
+			var launched := bool(_aewc_ref.call("scramble_aewc", false)) if _aewc_ref.has_method("scramble_aewc") else false
 			if launched:
 				_play_radar_chime()
 				toast = "[HẦM C4ISR] XUẤT KÍCH KHẨN C-295 AEW&C 8904 từ Nhà vòm S2! Bay lên 260m mở rộng tầm phát hiện gấp đôi (4.500m LINK-T)."
@@ -478,7 +478,7 @@ func _handle_aewc_scramble_console() -> Dictionary:
 	if _c4isr_net_ref != null and is_instance_valid(_c4isr_net_ref) and _c4isr_net_ref.has_method("get_active_tracks"):
 		var cur_tr: Variant = _c4isr_net_ref.call("get_active_tracks")
 		if cur_tr is Array and (cur_tr as Array).is_empty() and _c4isr_net_ref.has_method("trigger_adiz_drill"):
-			var dr: Dictionary = _c4isr_net_ref.call("trigger_adiz_drill", "") as Dictionary
+			var dr: Dictionary = _c4isr_net_ref.call("trigger_adiz_drill", "", false) as Dictionary
 			if bool(dr.get("ok", false)):
 				toast += " | " + str(dr.get("toast", ""))
 
@@ -510,11 +510,14 @@ func _handle_push_hq_console() -> Dictionary:
 	var pkt_id := ""
 	var pkt_toast := ""
 	if _c4isr_net_ref != null and is_instance_valid(_c4isr_net_ref):
+		var cls_tid := ""
 		if _c4isr_net_ref.has_method("classify_track_at_bunker"):
-			_c4isr_net_ref.call("classify_track_at_bunker", "", "")
+			var cls_v: Variant = _c4isr_net_ref.call("classify_track_at_bunker", "", "")
+			if cls_v is Dictionary and bool((cls_v as Dictionary).get("ok", false)):
+				cls_tid = str((cls_v as Dictionary).get("track_id", ""))
 		var push_v: Variant = null
 		if _c4isr_net_ref.has_method("push_intel_packet_to_hq"):
-			push_v = _c4isr_net_ref.call("push_intel_packet_to_hq", "")
+			push_v = _c4isr_net_ref.call("push_intel_packet_to_hq", cls_tid, true)
 		elif _c4isr_net_ref.has_method("push_c4isr_picture_to_hq"):
 			push_v = _c4isr_net_ref.call("push_c4isr_picture_to_hq")
 		if push_v is Dictionary:
@@ -570,7 +573,7 @@ func _handle_sam_handoff_console() -> Dictionary:
 	var c4_summary := ""
 	var handled_by_c4 := false
 	if _c4isr_net_ref != null and is_instance_valid(_c4isr_net_ref) and _c4isr_net_ref.has_method("handoff_to_sam_batteries"):
-		var ho_v: Variant = _c4isr_net_ref.call("handoff_to_sam_batteries")
+		var ho_v: Variant = _c4isr_net_ref.call("handoff_to_sam_batteries", false)
 		if ho_v is Dictionary:
 			handled_by_c4 = bool((ho_v as Dictionary).get("ok", false))
 			c4_summary = str((ho_v as Dictionary).get("summary", ""))
@@ -629,7 +632,7 @@ func _handle_atc_airspace_console() -> Dictionary:
 
 	# Priority safety action: if an unverified CIVIL-UNID transit flight is active, verify IFF -> GREEN SAFE first!
 	if _c4isr_net_ref != null and is_instance_valid(_c4isr_net_ref) and _c4isr_net_ref.has_method("verify_civil_track_atc"):
-		var ver_v: Variant = _c4isr_net_ref.call("verify_civil_track_atc", "")
+		var ver_v: Variant = _c4isr_net_ref.call("verify_civil_track_atc", "", false)
 		if ver_v is Dictionary and bool((ver_v as Dictionary).get("ok", false)):
 			_play_radar_chime()
 			_refresh_live_c4isr_screens()
@@ -651,7 +654,7 @@ func _handle_atc_airspace_console() -> Dictionary:
 
 	if _atc_ref != null and is_instance_valid(_atc_ref):
 		if _atc_ref.has_method("toggle_civil_military_mode"):
-			_atc_ref.call("toggle_civil_military_mode")
+			_atc_ref.call("toggle_civil_military_mode", false)
 		mode_short = _get_atc_mode_short()
 		if _atc_ref.has_method("get_airspace_mode_label_vi"):
 			mode_label = str(_atc_ref.call("get_airspace_mode_label_vi"))

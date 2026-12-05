@@ -1495,7 +1495,7 @@ func _on_c4isr_hq_intel_received(packet: Dictionary) -> void:
 		var sum := str(packet.get("summary_vi", ""))
 		var auto_tag := " (Hầm P5 tự động chuyển tiếp)" if bool(packet.get("auto_relayed", false)) else ""
 		_hud.show_toast("[LINK-T HẦM P5 -> HQ: ĐÃ NHẬN %s]%s %s — Tới Bàn Tác Chiến [E] để phê duyệt!" % [pkt_id, auto_tag, sum], 6.0, "radar")
-	elif not in_bunker and not (InteriorManager != null and InteriorManager.is_inside_interior):
+	elif not in_bunker and not (InteriorManager != null and InteriorManager.is_inside_interior) and _active_aerial_mode != "uav":
 		var pkt_id2 := str(packet.get("packet_id", "PKT"))
 		_hud.show_toast("[LINK-T C4ISR] Hầm P5 đã chuyển gói tin %s về Sở Chỉ Huy (%s)!" % [pkt_id2, str(packet.get("callsign", ""))], 4.8, "radar")
 

@@ -2004,10 +2004,10 @@ func open_modal(modal_id: String, context: Dictionary = {}) -> void:
 			btn_drill.pressed.connect(func() -> void:
 				var net := _get_c4isr_network()
 				if net != null:
-					var dr := net.trigger_adiz_drill("")
+					var dr := net.trigger_adiz_drill("", false)
 					if bool(dr.get("ok", false)):
 						var new_tid := str(dr.get("track_id", ""))
-						net.push_intel_packet_to_hq(new_tid)
+						net.push_intel_packet_to_hq(new_tid, false)
 					else:
 						show_toast(str(dr.get("toast", "")), 4.8, "warning")
 					_refresh_hq_c4isr_modal()

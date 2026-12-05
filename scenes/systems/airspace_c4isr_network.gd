@@ -415,6 +415,7 @@ func _tick_dynamic_tracks(dt: float) -> void:
 	var show_sea_visual := false
 	var sea_vis_pos := Vector3.ZERO
 	var sea_vis_hdg := 0.0
+	var needs_snapshot_refresh := false
 
 	for i: int in range(_track_pool.size()):
 		var tr: Dictionary = _track_pool[i]
@@ -498,6 +499,8 @@ func _tick_dynamic_tracks(dt: float) -> void:
 			var d_csb := Vector2(pos.x - csb_pos.x, pos.z - csb_pos.y).length()
 			if d_csb <= CSB_INTERCEPT_CLEAR_DIST_M:
 				tr["retreating"] = true
+				tr["iff"] = IFF_CIVIL_SAFE
+				tr["threat_level"] = 0
 				var away := Vector2(rel_x, rel_z).normalized()
 				if away.length_squared() < 0.01:
 					away = Vector2(1.0, 0.0)
@@ -508,6 +511,7 @@ func _tick_dynamic_tracks(dt: float) -> void:
 					_latest_hq_packet["iff"] = IFF_FRIENDLY
 					_latest_hq_packet["resolved"] = true
 					_latest_hq_packet["summary_vi"] = "%s | CSB 8002 ĐÃ XUA ĐUỔI THÀNH CÔNG %s!" % [str(_latest_hq_packet["packet_id"]), cs_name]
+				needs_snapshot_refresh = true
 				c4isr_announced.emit("[C4ISR · CSB 8002] CSB 8002 đã tiếp cận áp sát & xua đuổi thành công %s rời khỏi vùng biển Trường Sa!" % cs_name)
 			else:
 				var rt_csb := float(tr["retarget_t"]) + dt
@@ -527,6 +531,8 @@ func _tick_dynamic_tracks(dt: float) -> void:
 				_on_track_newly_detected(tr)
 
 	_update_pooled_sea_bogey_visual(show_sea_visual, sea_vis_pos, sea_vis_hdg)
+	if needs_snapshot_refresh:
+		_refresh_c4isr_snapshot(0.0)
 
 
 func _tick_organic_spawner(dt: float) -> void:
@@ -650,7 +656,8 @@ func _refresh_c4isr_snapshot(step_dt: float) -> void:
 			_latest_hq_packet["heading_deg"] = ptr["heading_deg"]
 			_latest_hq_packet["range_m"] = ptr["range_m"]
 			_latest_hq_packet["bearing_deg"] = ptr["bearing_deg"]
-			_latest_hq_packet["iff"] = ptr["iff"]
+			if not bool(_latest_hq_packet["resolved"]):
+				_latest_hq_packet["iff"] = ptr["iff"]
 			_latest_hq_packet["stage"] = ptr["stage"]
 			_latest_hq_packet["assigned_action"] = ptr["assigned_action"]
 			_latest_hq_packet["uav_tagged"] = ptr["uav_tagged"]
@@ -713,7 +720,7 @@ func get_hq_packets_sent() -> int:
 # 4-STAGE C4ISR PIPELINE: DETECT -> CLASSIFY -> PUSH TO HQ -> APPROVE RESPONSE
 # ==============================================================================
 
-func trigger_adiz_drill(scenario_type: String = "") -> Dictionary:
+func trigger_adiz_drill(scenario_type: String = "", announce: bool = true) -> Dictionary:
 	var st := scenario_type.strip_edges().to_upper()
 	if st != TRACK_BOGEY_AIR and st != TRACK_CIVIL_UNID and st != TRACK_BOGEY_SEA:
 		var idx := _drill_cycle_idx % 3
@@ -724,7 +731,7 @@ func trigger_adiz_drill(scenario_type: String = "") -> Dictionary:
 			st = TRACK_BOGEY_SEA
 		else:
 			st = TRACK_CIVIL_UNID
-	var tr := _spawn_scenario_track(st, true)
+	var tr := _spawn_scenario_track(st, true, Vector3.INF, false)
 	if tr.is_empty():
 		return {"ok": false, "toast": "[C4ISR] Mạng theo dõi đang quá tải mục tiêu."}
 	_refresh_c4isr_snapshot(0.0)
@@ -740,7 +747,8 @@ func trigger_adiz_drill(scenario_type: String = "") -> Dictionary:
 		msg = "[DIỄN TẬP IFF] Phát hiện chuyến bay dân sự chưa khai báo IFF %s (%s) · Cự ly %dm · Cần Hầm P5 / ATC xác minh an toàn!" % [cs, tid, rng_i]
 	else:
 		msg = "[DIỄN TẬP BIỂN] Phát hiện tàu vỏ sắt lạ %s (%s) tiếp cận ngoài khơi · Cự ly %dm · Phương vị %03d° · Dùng UAV-01 [T] hoặc CSB 8002 / Bastion-P!" % [cs, tid, rng_i, brg_i]
-	c4isr_announced.emit(msg)
+	if announce:
+		c4isr_announced.emit(msg)
 	return {"ok": true, "track_id": tid, "track": tr, "toast": msg}
 
 
@@ -775,7 +783,7 @@ func classify_track_at_bunker(track_id: String = "", desired_iff: String = "") -
 	return {"ok": true, "track_id": tid, "iff": next_iff, "toast": msg}
 
 
-func verify_civil_track_atc(track_id: String = "") -> Dictionary:
+func verify_civil_track_atc(track_id: String = "", announce: bool = true) -> Dictionary:
 	var tr: Dictionary = {}
 	if not track_id.is_empty():
 		tr = _find_track_by_id(track_id)
@@ -794,6 +802,12 @@ func verify_civil_track_atc(track_id: String = "") -> Dictionary:
 	tr["classified_by"] = "ĐÀI ATC 09/27 & HẦM P5"
 	tr["stage"] = STAGE_ASSIGNED
 	tr["assigned_action"] = "verify_civil_atc"
+	if bool(_latest_hq_packet["has_packet"]) and str(_latest_hq_packet["track_id"]) == tid:
+		_latest_hq_packet["iff"] = IFF_CIVIL_SAFE
+		_latest_hq_packet["stage"] = STAGE_ASSIGNED
+		_latest_hq_packet["assigned_action"] = "verify_civil_atc"
+		_latest_hq_packet["resolved"] = true
+		_latest_hq_packet["summary_vi"] = "%s | %s (XANH · DÂN SỰ AN TOÀN) | Đã xác minh IFF · Khóa an toàn S-400" % [str(_latest_hq_packet["packet_id"]), str(tr["callsign"])]
 	if _game_state != null and _game_state.has_method("add_prestige"):
 		_game_state.call("add_prestige", 2.0)
 
@@ -802,16 +816,17 @@ func verify_civil_track_atc(track_id: String = "") -> Dictionary:
 	_refresh_c4isr_snapshot(0.0)
 
 	var msg := "[ATC 09/27 · XÁC MINH IFF] %s (%s) đã xác thực mã đáp -> XANH (DÂN SỰ AN TOÀN)! Khóa an toàn S-400 chống bắn nhầm (+2 Uy tín)." % [str(tr["callsign"]), tid]
-	c4isr_announced.emit(msg)
+	if announce:
+		c4isr_announced.emit(msg)
 	return {"ok": true, "track_id": tid, "iff": IFF_CIVIL_SAFE, "toast": msg}
 
 
-func push_intel_packet_to_hq(track_id: String = "") -> Dictionary:
+func push_intel_packet_to_hq(track_id: String = "", auto_classify_civil: bool = false) -> Dictionary:
 	var tr := _resolve_target_track(track_id, false)
 	var auto_spawned := false
 	if tr.is_empty():
 		# Always deliver a concrete live situation packet if triggered from Bunker P5 console
-		tr = _spawn_scenario_track(TRACK_BOGEY_AIR, true)
+		tr = _spawn_scenario_track(TRACK_BOGEY_AIR, true, Vector3.INF, false)
 		auto_spawned = true
 
 	if tr.is_empty():
@@ -820,11 +835,19 @@ func push_intel_packet_to_hq(track_id: String = "") -> Dictionary:
 	var tid := str(tr["id"])
 	var t_type := str(tr["type"])
 	if str(tr["iff"]) == IFF_UNKNOWN:
-		tr["iff"] = IFF_CIVIL_SAFE if t_type == TRACK_CIVIL_UNID else IFF_HOSTILE
-		tr["threat_level"] = 0 if str(tr["iff"]) == IFF_CIVIL_SAFE else 2
-		if str(tr["classified_by"]).is_empty():
-			tr["classified_by"] = "HẦM P5 C4ISR"
-		track_classified.emit(tid, str(tr["iff"]))
+		if t_type == TRACK_CIVIL_UNID:
+			if auto_classify_civil:
+				tr["iff"] = IFF_CIVIL_SAFE
+				tr["threat_level"] = 0
+				if str(tr["classified_by"]).is_empty():
+					tr["classified_by"] = "HẦM P5 C4ISR"
+				track_classified.emit(tid, IFF_CIVIL_SAFE)
+		else:
+			tr["iff"] = IFF_HOSTILE
+			tr["threat_level"] = 2
+			if str(tr["classified_by"]).is_empty():
+				tr["classified_by"] = "HẦM P5 C4ISR"
+			track_classified.emit(tid, IFF_HOSTILE)
 
 	_packet_seq += 1
 	_hq_packets_sent += 1
@@ -871,7 +894,7 @@ func push_to_hq() -> Dictionary:
 	return push_intel_packet_to_hq("")
 
 
-func approve_hq_response(track_id: String, action_type: String) -> Dictionary:
+func approve_hq_response(track_id: String, action_type: String, announce: bool = true) -> Dictionary:
 	_resolve_missing_world_refs()
 	var act := action_type.strip_edges().to_lower()
 	var tr := _find_track_by_id(track_id) if not track_id.is_empty() else {}
@@ -886,7 +909,8 @@ func approve_hq_response(track_id: String, action_type: String) -> Dictionary:
 			if not tr.is_empty() and str(tr["type"]) == TRACK_CIVIL_UNID:
 				if str(tr["iff"]) == IFF_CIVIL_SAFE:
 					msg = "[AN TOÀN IFF] %s đã được xác minh DÂN SỰ AN TOÀN -> Từ chối bàn giao hỏa lực S-400!" % str(tr["callsign"])
-					c4isr_announced.emit(msg)
+					if announce:
+						c4isr_announced.emit(msg)
 					return {"ok": false, "action": act, "toast": msg}
 				else:
 					# Check if another hostile air bogey exists first
@@ -895,7 +919,8 @@ func approve_hq_response(track_id: String, action_type: String) -> Dictionary:
 						tr = air_bogey
 					else:
 						msg = "[CẢNH BÁO IFF] %s có tín hiệu dân sự chưa xác minh -> Hãy xác minh IFF với Đài ATC trước để tránh bắn nhầm!" % str(tr["callsign"])
-						c4isr_announced.emit(msg)
+						if announce:
+							c4isr_announced.emit(msg)
 						return {"ok": false, "action": act, "toast": msg}
 
 			var t_pos := Vector3(180.0, 215.0, -1180.0)
@@ -992,7 +1017,7 @@ func approve_hq_response(track_id: String, action_type: String) -> Dictionary:
 			if _c295_aewc_ref != null and is_instance_valid(_c295_aewc_ref):
 				var launched := false
 				if _c295_aewc_ref.has_method("scramble_aewc"):
-					launched = bool(_c295_aewc_ref.call("scramble_aewc"))
+					launched = bool(_c295_aewc_ref.call("scramble_aewc", false))
 				if _game_state != null and _game_state.has_method("trigger_radar_long_scan"):
 					_game_state.call("trigger_radar_long_scan", 60.0)
 				ok = true
@@ -1008,7 +1033,7 @@ func approve_hq_response(track_id: String, action_type: String) -> Dictionary:
 
 		"lockdown_atc":
 			if _atc_ref != null and is_instance_valid(_atc_ref):
-				_atc_ref.set_airspace_mode(AirfieldATCController.MODE_MILITARY_LOCKDOWN)
+				_atc_ref.set_airspace_mode(AirfieldATCController.MODE_MILITARY_LOCKDOWN, false)
 				ok = true
 				msg = "[HQ -> ATC 09/27] Đã PHONG TỎA KHÔNG PHẬN QUÂN SỰ! Đình chỉ bay dân sự, ưu tiên tuyệt đối AEW&C & S-400!"
 				if not tr.is_empty() and str(tr["stage"]) != STAGE_ASSIGNED:
@@ -1019,7 +1044,7 @@ func approve_hq_response(track_id: String, action_type: String) -> Dictionary:
 
 		"unlock_atc":
 			if _atc_ref != null and is_instance_valid(_atc_ref):
-				_atc_ref.set_airspace_mode(AirfieldATCController.MODE_CIVIL_MILITARY)
+				_atc_ref.set_airspace_mode(AirfieldATCController.MODE_CIVIL_MILITARY, false)
 				ok = true
 				msg = "[HQ -> ATC 09/27] Đã MỞ KHÓA KHÔNG PHẬN DÂN SỰ - QUÂN SỰ! Khôi phục đường bay tiếp tế C-295M & VN-8618."
 			else:
@@ -1027,14 +1052,14 @@ func approve_hq_response(track_id: String, action_type: String) -> Dictionary:
 
 		"toggle_atc":
 			if _atc_ref != null and is_instance_valid(_atc_ref):
-				var new_mode := _atc_ref.toggle_civil_military_mode()
+				var new_mode := _atc_ref.toggle_civil_military_mode(false)
 				ok = true
 				msg = "[HQ -> ATC 09/27] Đã chuyển chế độ không phận -> %s." % _atc_ref.get_airspace_mode_label_vi(new_mode)
 			else:
 				msg = "[HQ -> ATC 09/27] Không kết nối được Đài ATC."
 
 		"verify_civil_atc":
-			return verify_civil_track_atc(track_id)
+			return verify_civil_track_atc(track_id, announce)
 
 		_:
 			return {"ok": false, "action": act, "toast": "[HQ C4ISR] Lệnh không hợp lệ: %s" % action_type}
@@ -1046,23 +1071,24 @@ func approve_hq_response(track_id: String, action_type: String) -> Dictionary:
 	_refresh_c4isr_snapshot(0.0)
 	var out_tid := str(tr.get("id", track_id))
 	hq_response_approved.emit(out_tid, act, msg)
-	c4isr_announced.emit(msg)
+	if announce:
+		c4isr_announced.emit(msg)
 	return {"ok": ok, "track_id": out_tid, "action": act, "toast": msg}
 
 
-func handoff_to_sam_batteries() -> Dictionary:
+func handoff_to_sam_batteries(announce: bool = true) -> Dictionary:
 	var air_tr := _find_best_track_for_type(TRACK_BOGEY_AIR)
 	var sea_tr := _find_best_track_for_type(TRACK_BOGEY_SEA)
 	var did_any := false
 	var parts: PackedStringArray = PackedStringArray()
 
 	if not air_tr.is_empty():
-		var r_air := approve_hq_response(str(air_tr["id"]), "handoff_s400")
+		var r_air := approve_hq_response(str(air_tr["id"]), "handoff_s400", announce)
 		if bool(r_air.get("ok", false)):
 			did_any = true
 			parts.append("S-400 khóa %s" % str(air_tr["callsign"]))
 	if not sea_tr.is_empty():
-		var r_sea := approve_hq_response(str(sea_tr["id"]), "handoff_bastion")
+		var r_sea := approve_hq_response(str(sea_tr["id"]), "handoff_bastion", announce)
 		if bool(r_sea.get("ok", false)):
 			did_any = true
 			parts.append("Bastion-P khóa %s" % str(sea_tr["callsign"]))
@@ -1139,14 +1165,14 @@ func tag_target_from_uav_eoir(cam_pos: Vector3, cam_forward: Vector3) -> Diction
 					out_dir = Vector2(1.0, 0.0)
 				safe_xz = ISLAND_REF_XZ + out_dir * 860.0
 			spawn_pos = Vector3(safe_xz.x, 0.0, safe_xz.y)
-			best_tr = _spawn_scenario_track(TRACK_BOGEY_SEA, true, spawn_pos)
+			best_tr = _spawn_scenario_track(TRACK_BOGEY_SEA, true, spawn_pos, false)
 		else:
 			var horiz := Vector3(fwd.x, 0.0, fwd.z).normalized()
 			if horiz.length_squared() < 0.01:
 				horiz = Vector3(0.0, 0.0, -1.0)
 			spawn_pos = cam_pos + horiz * 1650.0
 			spawn_pos.y = clampf(cam_pos.y + fwd.y * 800.0, 185.0, 250.0)
-			best_tr = _spawn_scenario_track(TRACK_BOGEY_AIR, true, spawn_pos)
+			best_tr = _spawn_scenario_track(TRACK_BOGEY_AIR, true, spawn_pos, false)
 
 	if best_tr.is_empty():
 		var hint := ""
@@ -1206,7 +1232,7 @@ func tag_target_from_uav_eoir(cam_pos: Vector3, cam_forward: Vector3) -> Diction
 # INTERNAL SCENARIO SPAWNER, AUTO-RELAY & SENSOR POLLING HELPERS
 # ==============================================================================
 
-func _spawn_scenario_track(scenario_type: String, force_detect_now: bool, custom_pos: Vector3 = Vector3.INF) -> Dictionary:
+func _spawn_scenario_track(scenario_type: String, force_detect_now: bool, custom_pos: Vector3 = Vector3.INF, announce_detect: bool = true) -> Dictionary:
 	var slot := _acquire_free_track_slot()
 	if slot.is_empty():
 		return {}
@@ -1314,11 +1340,11 @@ func _spawn_scenario_track(scenario_type: String, force_detect_now: bool, custom
 	slot["retreating"] = false
 
 	if detected_now:
-		_on_track_newly_detected(slot)
+		_on_track_newly_detected(slot, announce_detect)
 	return slot
 
 
-func _on_track_newly_detected(tr: Dictionary) -> void:
+func _on_track_newly_detected(tr: Dictionary, announce: bool = true) -> void:
 	track_detected.emit(tr)
 	var t_type := str(tr["type"])
 	var det_by := str(tr["detected_by"])
@@ -1330,7 +1356,7 @@ func _on_track_newly_detected(tr: Dictionary) -> void:
 		and bool(_interior_mgr.get("is_inside_interior"))
 		and str(_interior_mgr.get("current_building_id")) in ["aewc_bunker", "hq_command", "radar_ops", "commander_office"]
 	)
-	if in_c4isr_room:
+	if announce and in_c4isr_room:
 		if t_type == TRACK_BOGEY_AIR:
 			c4isr_announced.emit("[C4ISR · %s] Phát hiện sớm mục tiêu bay ADIZ %s (%dm · %03d°)! Đang chờ Hầm P5 phân loại & truyền về HQ." % [det_by, cs, rng_i, brg_i])
 		elif t_type == TRACK_CIVIL_UNID:
@@ -1344,11 +1370,11 @@ func _auto_relay_track_to_hq(track_id: String) -> void:
 	if tr.is_empty():
 		return
 	var t_type := str(tr["type"])
-	if str(tr["iff"]) == IFF_UNKNOWN:
-		tr["iff"] = IFF_CIVIL_SAFE if t_type == TRACK_CIVIL_UNID else IFF_HOSTILE
-		tr["threat_level"] = 0 if str(tr["iff"]) == IFF_CIVIL_SAFE else 2
+	if str(tr["iff"]) == IFF_UNKNOWN and t_type != TRACK_CIVIL_UNID:
+		tr["iff"] = IFF_HOSTILE
+		tr["threat_level"] = 2
 		tr["classified_by"] = "TRỰC BAN HẦM P5 (TỰ ĐỘNG)"
-		track_classified.emit(track_id, str(tr["iff"]))
+		track_classified.emit(track_id, IFF_HOSTILE)
 
 	_packet_seq += 1
 	_hq_packets_sent += 1
@@ -1470,7 +1496,7 @@ func _find_best_track_for_type(track_type: String) -> Dictionary:
 	var best_rng := INF
 	for i: int in range(_track_pool.size()):
 		var tr: Dictionary = _track_pool[i]
-		if bool(tr["active"]) and bool(tr["detected"]) and str(tr["type"]) == track_type:
+		if bool(tr["active"]) and bool(tr["detected"]) and not bool(tr["retreating"]) and str(tr["type"]) == track_type:
 			var r := float(tr["range_m"])
 			if r < best_rng:
 				best_rng = r

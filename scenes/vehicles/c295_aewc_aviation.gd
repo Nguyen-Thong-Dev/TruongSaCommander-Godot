@@ -199,19 +199,22 @@ func set_atc_controller(atc: AirfieldATCController) -> void:
 	set_world_refs(atc, _expansion)
 
 
-func scramble_aewc() -> bool:
+func scramble_aewc(emit_radio: bool = true) -> bool:
 	if _atc != null and _atc.airspace_mode == AirfieldATCController.MODE_STORM_HOLD:
-		radio_announced.emit("[AEW&C 8904] Tạm hoãn cất cánh cảnh giới: Không phận đang TẠM HOÃN DO BÃO (STOP BAR ĐỎ).")
+		if emit_radio:
+			radio_announced.emit("[AEW&C 8904] Tạm hoãn cất cánh cảnh giới: Không phận đang TẠM HOÃN DO BÃO (STOP BAR ĐỎ).")
 		return false
 	if _phase == Phase.PARKED_STAND2:
 		_manual_scramble = true
-		_start_scramble_sequence(true)
+		_start_scramble_sequence(true, emit_radio)
 		return true
 	if _phase == Phase.ON_STATION_ORBIT or _phase == Phase.CLIMB_TO_STATION:
 		_manual_scramble = true
-		radio_announced.emit("[AEW&C 8904] Đang trực cảnh giới trên không -> Duy trì quỹ đạo 260m (LINK-T ACTIVE).")
+		if emit_radio:
+			radio_announced.emit("[AEW&C 8904] Đang trực cảnh giới trên không -> Duy trì quỹ đạo 260m (LINK-T ACTIVE).")
 		return false
-	radio_announced.emit("[AEW&C 8904] Hiện đang ở trạng thái: %s." % get_flight_phase())
+	if emit_radio:
+		radio_announced.emit("[AEW&C 8904] Hiện đang ở trạng thái: %s." % get_flight_phase())
 	return false
 
 
@@ -398,13 +401,15 @@ func _check_duty_shift_end() -> void:
 		_begin_return_to_base(false)
 
 
-func _start_scramble_sequence(is_manual: bool) -> void:
+func _start_scramble_sequence(is_manual: bool, emit_radio: bool = true) -> void:
 	_has_takeoff_clearance = false
 	_has_landing_clearance = false
 	_waiting_atc = false
 	_holding_for_landing = false
 	_clearance_retry_t = 0.0
 	_set_phase(Phase.SPOOL_UP_SCRAMBLE)
+	if not emit_radio:
+		return
 	if is_manual:
 		radio_announced.emit("[AEW&C 8904] BÁO ĐỘNG XUẤT KÍCH CẢNH GIỚI! Thu sàn kỹ thuật S2, khởi động động cơ & radar EL/W-2090!")
 	else:
