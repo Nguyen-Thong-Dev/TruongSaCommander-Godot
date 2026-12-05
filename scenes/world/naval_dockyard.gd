@@ -18,6 +18,11 @@ class_name NavalDockyard
 ##      Spare Parts staging yards, and 6 articulated 17-bone HumanoidRigHelper engineers & mechanics!
 ##   9. Expanded SE Breakwater [346..362, -14..118] + South Spur [322..362, 110..124] + Tetrapods + Green Beacon (324, 117).
 
+const CREW_LOD_DIST_SQ: float = 95.0 * 95.0
+const CREW_INSPECT_DIST_SQ: float = 6.0 * 6.0
+const CREW_PHOTO_DIST_SQ: float = 18.0 * 18.0
+const CREW_PHOTO_MIN_DOT: float = 0.30
+
 var occluder_boxes: Array[AABB] = []
 
 var _anim_t: float = 0.0
@@ -33,10 +38,15 @@ var _amber_beacon_mat: StandardMaterial3D = null
 var _drydock_water_pumps: Array[GPUParticles3D] = []
 var _welding_spark_emitters: Array[GPUParticles3D] = []
 var _welding_flash_meshes: Array[MeshInstance3D] = []
+var _weld_spot_active: PackedByteArray = PackedByteArray()
 var _hull_wash_emitter: GPUParticles3D = null
 var _dockyard_crew: Array[Dictionary] = []
 var _sign_bg_mats: Dictionary = {}
 var _game_state: Node = null
+var _player_ref: Node3D = null
+var _player_poll_t: float = 0.0
+var _is_wet_weather: bool = false
+var _is_storm_weather: bool = false
 
 static var _cached_hardhat_yellow: ArrayMesh = null
 static var _cached_hardhat_white: ArrayMesh = null
@@ -74,19 +84,29 @@ func _exit_tree() -> void:
 	_drydock_water_pumps.clear()
 	_welding_spark_emitters.clear()
 	_welding_flash_meshes.clear()
+	_weld_spot_active.clear()
 	_hull_wash_emitter = null
 	_dockyard_crew.clear()
 	_mini_cranes.clear()
 	_molniya_radars.clear()
+	_sign_bg_mats.clear()
+	_gantry_carriage = null
+	_gantry_turret = null
+	_gantry_cable = null
+	_gantry_hook = null
+	_pier_lamp_bulb_mat = null
+	_amber_beacon_mat = null
+	_crane_vcol_mat = null
 	_game_state = null
+	_player_ref = null
 
 
 func _process(delta: float) -> void:
 	var dt := minf(delta, 0.05)
 	_anim_t += dt
 	_sync_night_and_working_hours(dt)
-	_update_welding_flashes()
 	_update_dockyard_crew(dt)
+	_update_welding_flashes()
 
 
 func _sync_night_and_working_hours(delta: float) -> void:
@@ -1147,6 +1167,8 @@ func _build_shipyard_fabrication_and_spare_yards() -> void:
 func _setup_live_overhaul_effects() -> void:
 	_welding_spark_emitters.clear()
 	_welding_flash_meshes.clear()
+	_weld_spot_active.resize(3)
+	_weld_spot_active.fill(1)
 
 	var fx_root := Node3D.new()
 	fx_root.name = "DockyardLiveOverhaulFX"
@@ -1270,9 +1292,19 @@ func _setup_live_overhaul_effects() -> void:
 
 
 func _update_welding_flashes() -> void:
-	for i in range(_welding_flash_meshes.size()):
+	var n_spots := _welding_flash_meshes.size()
+	for i in range(n_spots):
+		var spot_on := (not _is_wet_weather) and (i < _weld_spot_active.size() and _weld_spot_active[i] != 0)
+		if i < _welding_spark_emitters.size():
+			var sp := _welding_spark_emitters[i]
+			if sp != null and is_instance_valid(sp) and sp.emitting != spot_on:
+				sp.emitting = spot_on
 		var fl := _welding_flash_meshes[i]
 		if fl == null or not is_instance_valid(fl):
+			continue
+		if not spot_on:
+			if fl.visible:
+				fl.visible = false
 			continue
 		# High-frequency electric arc flicker with natural micro-pauses (0 dynamic lights!)
 		var phase := _anim_t * (17.5 + float(i) * 4.3) + float(i) * 2.1
@@ -1315,6 +1347,10 @@ func _spawn_dockyard_crew() -> void:
 			"hardhat": "yellow",
 			"skin_tone": "tanned",
 			"phase_offset": 0.0,
+			"weld_idx": 0,
+			"under_canopy": false,
+			"work_cycle_len": 19.0,
+			"break_dur": 4.2,
 		},
 		{
 			"name": "DockyardWelderStbd",
@@ -1325,6 +1361,10 @@ func _spawn_dockyard_crew() -> void:
 			"hardhat": "yellow",
 			"skin_tone": "medium",
 			"phase_offset": 1.3,
+			"weld_idx": 1,
+			"under_canopy": false,
+			"work_cycle_len": 21.5,
+			"break_dur": 4.6,
 		},
 		{
 			"name": "DockyardPropEngineer",
@@ -1335,6 +1375,10 @@ func _spawn_dockyard_crew() -> void:
 			"hardhat": "white",
 			"skin_tone": "fair",
 			"phase_offset": 2.4,
+			"weld_idx": -1,
+			"under_canopy": false,
+			"work_cycle_len": 20.0,
+			"break_dur": 3.8,
 		},
 		{
 			"name": "DockyardYardWelder",
@@ -1345,6 +1389,10 @@ func _spawn_dockyard_crew() -> void:
 			"hardhat": "yellow",
 			"skin_tone": "tanned",
 			"phase_offset": 3.7,
+			"weld_idx": 2,
+			"under_canopy": true,
+			"work_cycle_len": 22.5,
+			"break_dur": 4.5,
 		},
 		{
 			"name": "DockyardYardMechanic",
@@ -1355,6 +1403,10 @@ func _spawn_dockyard_crew() -> void:
 			"hardhat": "yellow",
 			"skin_tone": "deep",
 			"phase_offset": 4.9,
+			"weld_idx": -1,
+			"under_canopy": false,
+			"work_cycle_len": 18.0,
+			"break_dur": 3.9,
 		},
 		{
 			"name": "DockyardForeman",
@@ -1365,6 +1417,10 @@ func _spawn_dockyard_crew() -> void:
 			"hardhat": "white",
 			"skin_tone": "medium",
 			"phase_offset": 5.8,
+			"weld_idx": -1,
+			"under_canopy": false,
+			"work_cycle_len": 20.5,
+			"break_dur": 4.1,
 		},
 	]
 
@@ -1378,6 +1434,7 @@ func _spawn_dockyard_crew() -> void:
 
 		var rig: Dictionary = HumanoidRigHelper.build_character_rig(wnode, false, "male_adult")
 		if not rig.is_empty():
+			rig["is_military"] = true
 			HumanoidRigHelper.apply_appearance(rig, {
 				"skin_tone": str(sp["skin_tone"]),
 				"shirt": c_cov_top,
@@ -1396,8 +1453,15 @@ func _spawn_dockyard_crew() -> void:
 			"node": wnode,
 			"rig": rig,
 			"activity": str(sp["activity"]),
+			"base_yaw": float(sp["yaw"]),
 			"phase_offset": float(sp["phase_offset"]),
 			"world_pos": sp["pos"] as Vector3,
+			"weld_idx": int(sp["weld_idx"]),
+			"under_canopy": bool(sp["under_canopy"]),
+			"work_cycle_len": float(sp["work_cycle_len"]),
+			"break_dur": float(sp["break_dur"]),
+			"look_yaw_cur": 0.0,
+			"look_pitch_cur": 0.0,
 		})
 
 
@@ -1460,24 +1524,146 @@ func _update_dockyard_crew(dt: float) -> void:
 	_crew_anim_accum += dt
 	if _crew_anim_accum < 0.05:
 		return
+	var step_dt := _crew_anim_accum
 	_crew_anim_accum = 0.0
 
-	var cam := get_viewport().get_camera_3d()
-	if cam == null:
-		return
-	var cam_pos := cam.global_position
-	var max_dist_sq := 95.0 * 95.0
-	for w: Dictionary in _dockyard_crew:
+	# Weather safety check (electrical safety: pause welding sparks/arc flashes in rain & storm!)
+	var w_str := str(_game_state.get("weather")) if _game_state != null else "calm"
+	var rf := float(_game_state.get("rain_factor")) if _game_state != null else 0.0
+	var sf := float(_game_state.get("storm_factor")) if _game_state != null else 0.0
+	_is_storm_weather = (w_str == "storm" or sf > 0.50)
+	_is_wet_weather = (_is_storm_weather or w_str == "rain" or rf > 0.35)
+
+	# Lazily cache Player ref once (throttled when null, 0 Array allocations!)
+	if _player_ref == null or not is_instance_valid(_player_ref):
+		_player_poll_t -= step_dt
+		if _player_poll_t <= 0.0:
+			_player_poll_t = 1.0
+			var tree := get_tree()
+			if tree != null:
+				var p_node := tree.get_first_node_in_group("player")
+				if p_node is Node3D:
+					_player_ref = p_node as Node3D
+
+	var vp := get_viewport()
+	var cam: Camera3D = vp.get_camera_3d() if vp != null else null
+	var has_cam := (cam != null and is_instance_valid(cam))
+	var cam_pos := cam.global_position if has_cam else Vector3.ZERO
+	var is_cin := (_game_state != null and bool(_game_state.get("cinematic_playing")))
+	var photo_open := (not is_cin and _game_state != null and bool(_game_state.get("photo_mode_open")) and has_cam)
+	var cam_fwd := Vector3(0.0, 0.0, -1.0)
+	if photo_open:
+		var raw_f := -cam.global_transform.basis.z
+		var fsq := raw_f.length_squared()
+		if fsq > 0.0001:
+			cam_fwd = raw_f / sqrt(fsq)
+		else:
+			photo_open = false
+
+	var has_player := (_player_ref != null and is_instance_valid(_player_ref))
+	var player_pos := _player_ref.global_position if has_player else Vector3.ZERO
+	var turn_alpha := clampf(step_dt * 6.5, 0.0, 1.0)
+	var gaze_alpha := clampf(step_dt * 7.5, 0.0, 1.0)
+	var pose_blend := clampf(step_dt * 9.0, 0.12, 0.42)
+
+	for i in range(_dockyard_crew.size()):
+		var w: Dictionary = _dockyard_crew[i]
 		var rig: Dictionary = w["rig"] as Dictionary
 		if rig.is_empty():
 			continue
 		var wpos: Vector3 = w["world_pos"] as Vector3
-		if cam_pos.distance_squared_to(wpos) > max_dist_sq:
+		var weld_idx: int = int(w["weld_idx"])
+		var phase_off: float = float(w["phase_offset"])
+		var cycle_len: float = float(w["work_cycle_len"])
+		var break_dur: float = float(w["break_dur"])
+		var cyc_t := fposmod(_anim_t + phase_off * 3.1, cycle_len)
+		var on_break := (cyc_t >= (cycle_len - break_dur))
+
+		# Preserve strict < 95m Metal iOS LOD cutoff; still sync welding sparks for rain/storm/breaks!
+		if not has_cam or cam_pos.distance_squared_to(wpos) > CREW_LOD_DIST_SQ:
+			if weld_idx >= 0 and weld_idx < _weld_spot_active.size():
+				_weld_spot_active[weld_idx] = 0 if (_is_wet_weather or on_break) else 1
 			continue
-		var act: String = str(w["activity"])
-		var t_val: float = _anim_t + float(w["phase_offset"])
-		var look_yaw := sin(t_val * 0.65) * 0.32 if act == "examine_med" else 0.0
-		HumanoidRigHelper.apply_pose(rig, act, t_val, 0.0, 0.25, 0.0, look_yaw, 0.0)
+
+		var wnode := w["node"] as Node3D
+		if wnode == null or not is_instance_valid(wnode):
+			continue
+		var base_yaw: float = float(w["base_yaw"])
+		var base_act: String = str(w["activity"])
+		var under_canopy: bool = bool(w["under_canopy"])
+		var eye_y := wpos.y + 1.56
+		var t_val: float = _anim_t + phase_off
+
+		# Check Photo Mode (< 18m facing camera lens)
+		var in_photo := false
+		if photo_open:
+			var dx_cm := wpos.x - cam_pos.x
+			var dy_cm := eye_y - cam_pos.y
+			var dz_cm := wpos.z - cam_pos.z
+			var d2_cm := dx_cm * dx_cm + dy_cm * dy_cm + dz_cm * dz_cm
+			if d2_cm <= CREW_PHOTO_DIST_SQ and d2_cm > 0.09:
+				var inv_d := 1.0 / sqrt(d2_cm)
+				var vdot := (dx_cm * cam_fwd.x + dy_cm * cam_fwd.y + dz_cm * cam_fwd.z) * inv_d
+				if vdot > CREW_PHOTO_MIN_DOT:
+					in_photo = true
+
+		# Check Commander Inspection (< 6m)
+		var in_inspect := false
+		if not in_photo and has_player:
+			if wpos.distance_squared_to(player_pos) <= CREW_INSPECT_DIST_SQ:
+				in_inspect = true
+
+		var target_act := base_act
+		var target_yaw := base_yaw
+		var target_ly := 0.0
+		var target_lp := 0.0
+		var weld_on := false
+
+		if in_photo:
+			# Priority 1: Photo Mode (< 18m) -> pause welding, turn to lens, crisp military salute
+			var dx_c := cam_pos.x - wpos.x
+			var dy_c := cam_pos.y - eye_y
+			var dz_c := cam_pos.z - wpos.z
+			target_yaw = atan2(-dx_c, -dz_c)
+			target_ly = clampf(wrapf(target_yaw - wnode.rotation.y, -PI, PI), -0.82, 0.82)
+			target_lp = clampf(atan2(dy_c, maxf(sqrt(dx_c * dx_c + dz_c * dz_c), 0.30)), -0.30, 0.45)
+			target_act = "photo_pose"
+		elif in_inspect:
+			# Priority 2: Commander Shipyard Inspection (< 6m) -> pause welding, turn & salute Commander
+			var dx_p := player_pos.x - wpos.x
+			var dy_p := (player_pos.y + 1.56) - eye_y
+			var dz_p := player_pos.z - wpos.z
+			target_yaw = atan2(-dx_p, -dz_p)
+			target_ly = clampf(wrapf(target_yaw - wnode.rotation.y, -PI, PI), -0.80, 0.80)
+			target_lp = clampf(atan2(dy_p, maxf(sqrt(dx_p * dx_p + dz_p * dz_p), 0.30)), -0.28, 0.32)
+			target_act = "salute"
+		elif _is_wet_weather:
+			# Priority 3: Rain / Storm electrical safety pause + exposed engineers hunker in shelter_huddle
+			if not under_canopy or _is_storm_weather:
+				target_act = "shelter_huddle"
+			else:
+				target_act = "idle"
+		elif on_break:
+			# Priority 4: Natural 3.5..5.0s work/rest break (stretch shoulders, pause welding arc/sparks!)
+			target_act = "stretch_relax"
+			target_ly = sin(t_val * 0.55) * 0.24
+		else:
+			# Active shipyard welding / hull inspection
+			target_act = base_act
+			weld_on = (weld_idx >= 0)
+			if base_act == "examine_med":
+				target_ly = sin(t_val * 0.65) * 0.32
+
+		if weld_idx >= 0 and weld_idx < _weld_spot_active.size():
+			_weld_spot_active[weld_idx] = 1 if (weld_on and not _is_wet_weather) else 0
+
+		wnode.rotation.y = lerp_angle(wnode.rotation.y, target_yaw, turn_alpha)
+		var cur_ly := lerpf(float(w["look_yaw_cur"]), target_ly, gaze_alpha)
+		var cur_lp := lerpf(float(w["look_pitch_cur"]), target_lp, gaze_alpha)
+		w["look_yaw_cur"] = cur_ly
+		w["look_pitch_cur"] = cur_lp
+
+		HumanoidRigHelper.apply_pose(rig, target_act, t_val, 0.0, pose_blend, 0.0, cur_ly, cur_lp)
 
 
 # ==============================================================================

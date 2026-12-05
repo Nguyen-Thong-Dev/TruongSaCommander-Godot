@@ -46,6 +46,11 @@ const CAB_DOOR_X0: float = -3.80
 const CAB_DOOR_X1: float = -2.40
 const CAB_DOOR_TOP_Y: float = 15.20
 
+const ATC_AIRCRAFT_TRACK_DIST_SQ: float = 160.0 * 160.0
+const ATC_PLAYER_GAZE_DIST_SQ: float = 7.0 * 7.0
+const ATC_PHOTO_DIST_SQ: float = 18.0 * 18.0
+const ATC_PHOTO_MIN_DOT: float = 0.30
+
 
 # ==============================================================================
 # PUBLIC FACTORY & CONTROLLER ANIMATION CONTRACT
@@ -161,7 +166,7 @@ static func build_atc_tower(parent: Node3D, base_world_pos: Vector3) -> Dictiona
 	_build_dual_aerodrome_beacon(tower_root, live_ctrl)
 
 	# 12. Spawn 4 Lightweight Articulated ATC Personnel: 2 on Floor 4 + 1 on Floor 1 Lobby + 1 on Floor 2 VHF/UHF Racks (cast_shadow = OFF, < 65m culled!)
-	var controllers := _build_atc_controllers(tower_root)
+	var controllers := _build_atc_controllers(tower_root, live_ctrl)
 
 	return {
 		"root": tower_root,
@@ -178,7 +183,14 @@ static func update_controllers(controllers: Array, anim_t: float, player_world_p
 	if controllers.is_empty():
 		return
 	var active_cam_pos := player_world_pos
+	var active_cam_fwd := Vector3(0.0, 0.0, -1.0)
+	var has_cam := false
 	var cam_resolved := false
+	var world_cache_synced := false
+	var photo_open := false
+	var live_ctrl: ATCLiveDisplayController = null
+	var eff_player_pos := player_world_pos
+
 	for i in range(controllers.size()):
 		var entry_v: Variant = controllers[i]
 		if not (entry_v is Dictionary):
@@ -193,7 +205,12 @@ static func update_controllers(controllers: Array, anim_t: float, player_world_p
 			if vp != null:
 				var cam := vp.get_camera_3d()
 				if cam != null and is_instance_valid(cam):
+					has_cam = true
 					active_cam_pos = cam.global_position
+					var raw_f := -cam.global_transform.basis.z
+					var fsq := raw_f.length_squared()
+					if fsq > 0.0001:
+						active_cam_fwd = raw_f / sqrt(fsq)
 		var rig: Dictionary = c.get("rig", {}) as Dictionary
 		if rig.is_empty():
 			continue
@@ -208,10 +225,25 @@ static func update_controllers(controllers: Array, anim_t: float, player_world_p
 			if not show_now:
 				continue
 
-		var to_p := player_world_pos - ctrl_pos
+		var to_p := eff_player_pos - ctrl_pos
 		var dist_sq := to_p.length_squared()
 		if dist_sq > 4225.0 and cam_dist_sq > 4225.0:
 			continue
+
+		# Lazily sync cached C-295 / Player / GameState refs ONCE per frame strictly inside < 65m LOD!
+		if not world_cache_synced:
+			world_cache_synced = true
+			var lc_v: Variant = c.get("live_ctrl", null)
+			if lc_v is ATCLiveDisplayController and is_instance_valid(lc_v):
+				live_ctrl = lc_v as ATCLiveDisplayController
+				live_ctrl.sync_controller_world_cache(anim_t)
+				if eff_player_pos.z < -9000.0 and live_ctrl._player_ref != null and is_instance_valid(live_ctrl._player_ref):
+					eff_player_pos = live_ctrl._player_ref.global_position
+					to_p = eff_player_pos - ctrl_pos
+					dist_sq = to_p.length_squared()
+				var gs := live_ctrl._game_state
+				if gs != null and is_instance_valid(gs) and has_cam:
+					photo_open = bool(gs.get("photo_mode_open")) and not bool(gs.get("cinematic_playing"))
 
 		var prev_t: float = float(c.get("last_t", anim_t - 0.016))
 		var dt := clampf(anim_t - prev_t, 0.016, 0.08) if anim_t > prev_t else 0.016
@@ -220,31 +252,120 @@ static func update_controllers(controllers: Array, anim_t: float, player_world_p
 		var base_yaw: float = float(c.get("base_yaw", 0.0))
 		var is_seated: bool = bool(c.get("is_seated", false))
 		var can_salute: bool = bool(c.get("salute_on_approach", false))
+		var can_watch_runway: bool = bool(c.get("can_watch_runway", false))
 		var seat_h: float = float(c.get("seat_height", 0.46))
 		var phase_off: float = float(c.get("phase_offset", 0.0))
 		var target_act: String = str(c.get("activity", "idle"))
 
-		var on_same_floor := (player_world_pos.y >= ctrl_pos.y - 0.85) and (player_world_pos.y <= ctrl_pos.y + 2.85)
-		var look_yaw := 0.0
-		var look_pitch := 0.0
+		var eye_y := ctrl_pos.y + (1.18 if is_seated else 1.56)
+		var on_same_floor := (eff_player_pos.y >= ctrl_pos.y - 0.85) and (eff_player_pos.y <= ctrl_pos.y + 2.85)
+		var target_look_yaw := 0.0
+		var target_look_pitch := 0.0
 		var target_yaw := base_yaw
 
-		if can_salute and not is_seated and on_same_floor and dist_sq <= 49.0:
+		# Check Photo Mode (< 18m active camera in front of lens & matching floor / 360 glass cab)
+		var in_photo := false
+		if photo_open and cam_dist_sq <= ATC_PHOTO_DIST_SQ and cam_dist_sq > 0.09:
+			var max_dy := 6.5 if can_watch_runway else 3.2
+			if absf(active_cam_pos.y - eye_y) <= max_dy:
+				var dx_cm := ctrl_pos.x - active_cam_pos.x
+				var dy_cm := eye_y - active_cam_pos.y
+				var dz_cm := ctrl_pos.z - active_cam_pos.z
+				var d2_cm := dx_cm * dx_cm + dy_cm * dy_cm + dz_cm * dz_cm
+				if d2_cm > 0.09:
+					var inv_d := 1.0 / sqrt(d2_cm)
+					var vdot := (dx_cm * active_cam_fwd.x + dy_cm * active_cam_fwd.y + dz_cm * active_cam_fwd.z) * inv_d
+					if vdot > ATC_PHOTO_MIN_DOT:
+						in_photo = true
+
+		if in_photo:
+			# Priority 1: Photo Mode military salute / seated camera gaze straight into lens
+			var dx_c := active_cam_pos.x - ctrl_pos.x
+			var dy_c := active_cam_pos.y - eye_y
+			var dz_c := active_cam_pos.z - ctrl_pos.z
+			var horiz_c := sqrt(dx_c * dx_c + dz_c * dz_c)
+			var yaw_c := atan2(-dx_c, -dz_c)
+			if is_seated:
+				target_act = "sit_talk"
+				var rel_sc := wrapf(yaw_c - ctrl_node.rotation.y, -PI, PI)
+				if absf(rel_sc) <= 1.50:
+					target_look_yaw = clampf(rel_sc, -0.84, 0.84)
+					target_look_pitch = clampf(atan2(dy_c, maxf(horiz_c, 0.30)), -0.28, 0.42)
+			else:
+				target_act = "photo_pose"
+				target_yaw = yaw_c
+				target_look_yaw = clampf(wrapf(yaw_c - ctrl_node.rotation.y, -PI, PI), -0.82, 0.82)
+				target_look_pitch = clampf(atan2(dy_c, maxf(horiz_c, 0.30)), -0.30, 0.45)
+		elif can_salute and not is_seated and on_same_floor and dist_sq <= ATC_PLAYER_GAZE_DIST_SQ:
+			# Priority 2: Standing Officer salutes Commander on approach (< 7m same floor)
 			target_act = "salute"
-			var horiz := Vector2(to_p.x, to_p.z).length()
+			var horiz := sqrt(to_p.x * to_p.x + to_p.z * to_p.z)
 			if horiz > 0.25:
 				target_yaw = atan2(-to_p.x, -to_p.z)
-				look_pitch = clampf(atan2(to_p.y, horiz), -0.22, 0.22)
-		elif on_same_floor and dist_sq <= 30.25:
-			var horiz2 := Vector2(to_p.x, to_p.z).length()
-			if horiz2 > 0.30:
-				var rel_y := wrapf(atan2(-to_p.x, -to_p.z) - ctrl_node.rotation.y, -PI, PI)
-				if absf(rel_y) <= 1.25:
-					look_yaw = clampf(rel_y, -0.78, 0.78)
-					look_pitch = clampf(atan2(to_p.y, horiz2), -0.22, 0.22)
+				target_look_yaw = clampf(wrapf(target_yaw - ctrl_node.rotation.y, -PI, PI), -0.78, 0.78)
+				target_look_pitch = clampf(atan2((eff_player_pos.y + 1.56) - eye_y, horiz), -0.26, 0.28)
+		else:
+			# Priority 3: Floor 4 360-glass officers track moving C-295M / C-295 AEW&C within < 160m
+			var tracking_ac := false
+			if can_watch_runway and live_ctrl != null:
+				var ac_found := false
+				var ac_air := false
+				var ac_pos := Vector3.ZERO
+				var best_ac_d2 := ATC_AIRCRAFT_TRACK_DIST_SQ
+				if live_ctrl._c295_tr_moving:
+					var d2_tr := ctrl_pos.distance_squared_to(live_ctrl._c295_tr_pos)
+					if d2_tr <= best_ac_d2:
+						best_ac_d2 = d2_tr
+						ac_found = true
+						ac_air = live_ctrl._c295_tr_airborne
+						ac_pos = live_ctrl._c295_tr_pos
+				if live_ctrl._c295_aw_moving:
+					var d2_aw := ctrl_pos.distance_squared_to(live_ctrl._c295_aw_pos)
+					if d2_aw < best_ac_d2:
+						best_ac_d2 = d2_aw
+						ac_found = true
+						ac_air = live_ctrl._c295_aw_airborne
+						ac_pos = live_ctrl._c295_aw_pos
+
+				# If player is right next to seated controller (< 4.5m), give player gaze priority over ground taxi
+				var player_close_seated := (is_seated and on_same_floor and dist_sq <= 20.25)
+				if ac_found and not (player_close_seated and not ac_air):
+					var dx_a := ac_pos.x - ctrl_pos.x
+					var dy_a := ac_pos.y - eye_y
+					var dz_a := ac_pos.z - ctrl_pos.z
+					var horiz_a := sqrt(dx_a * dx_a + dz_a * dz_a)
+					var yaw_a := atan2(-dx_a, -dz_a)
+					if is_seated:
+						var rel_a := wrapf(yaw_a - ctrl_node.rotation.y, -PI, PI)
+						if absf(rel_a) <= 1.55 or ac_air:
+							target_look_yaw = clampf(rel_a, -0.84, 0.84)
+							target_look_pitch = clampf(atan2(dy_a, maxf(horiz_a, 0.50)), -0.32, 0.58)
+							tracking_ac = true
+					else:
+						target_yaw = yaw_a
+						target_look_yaw = clampf(wrapf(yaw_a - ctrl_node.rotation.y, -PI, PI), -0.84, 0.84)
+						target_look_pitch = clampf(atan2(dy_a, maxf(horiz_a, 0.50)), -0.32, 0.60)
+						if ac_air:
+							target_act = "watch_sky"
+						tracking_ac = true
+
+			# Priority 4: Natural Player proximity gaze (< 7m on same floor)
+			if not tracking_ac and on_same_floor and dist_sq <= ATC_PLAYER_GAZE_DIST_SQ:
+				var horiz2 := sqrt(to_p.x * to_p.x + to_p.z * to_p.z)
+				if horiz2 > 0.30:
+					var rel_y := wrapf(atan2(-to_p.x, -to_p.z) - ctrl_node.rotation.y, -PI, PI)
+					if absf(rel_y) <= 1.35:
+						target_look_yaw = clampf(rel_y, -0.80, 0.80)
+						target_look_pitch = clampf(atan2((eff_player_pos.y + 1.56) - eye_y, horiz2), -0.26, 0.28)
 
 		if not is_seated:
 			ctrl_node.rotation.y = lerp_angle(ctrl_node.rotation.y, target_yaw, clampf(dt * 6.0, 0.0, 1.0))
+
+		var gaze_alpha := clampf(dt * 7.5, 0.0, 1.0)
+		var cur_ly := lerpf(float(c.get("look_yaw_cur", 0.0)), target_look_yaw, gaze_alpha)
+		var cur_lp := lerpf(float(c.get("look_pitch_cur", 0.0)), target_look_pitch, gaze_alpha)
+		c["look_yaw_cur"] = cur_ly
+		c["look_pitch_cur"] = cur_lp
 
 		var anim_speed := 1.45 if (target_act == "type_radar" or target_act == "type_console") else 1.20
 		HumanoidRigHelper.apply_pose(
@@ -254,8 +375,8 @@ static func update_controllers(controllers: Array, anim_t: float, player_world_p
 			1.0,
 			clampf(dt * 10.0, 0.08, 1.0),
 			0.0,
-			look_yaw,
-			look_pitch,
+			cur_ly,
+			cur_lp,
 			0.0,
 			seat_h
 		)
@@ -1233,7 +1354,7 @@ static func _build_rotating_radar(tower_root: Node3D) -> Node3D:
 # ==============================================================================
 # 6. 2 LIVE ARTICULATED AIR TRAFFIC CONTROLLERS ON FLOOR 4 (cast_shadow = OFF)
 # ==============================================================================
-static func _build_atc_controllers(tower_root: Node3D) -> Array[Dictionary]:
+static func _build_atc_controllers(tower_root: Node3D, live_ctrl: ATCLiveDisplayController = null) -> Array[Dictionary]:
 	var grp := Node3D.new()
 	grp.name = "ATCControllersGroup"
 	grp.set_meta("no_batch", true)
@@ -1251,6 +1372,7 @@ static func _build_atc_controllers(tower_root: Node3D) -> Array[Dictionary]:
 
 	var rig1 := HumanoidRigHelper.build_character_rig(n1, false, "male_adult")
 	if not rig1.is_empty():
+		rig1["is_military"] = true
 		HumanoidRigHelper.apply_appearance(rig1, {
 			"uniform_style": "ceremonial_white",
 			"shirt": Color(0.95, 0.96, 0.98),
@@ -1265,14 +1387,18 @@ static func _build_atc_controllers(tower_root: Node3D) -> Array[Dictionary]:
 	list.append({
 		"node": n1,
 		"rig": rig1,
+		"live_ctrl": live_ctrl,
 		"role": "radar_controller",
 		"base_yaw": 0.0,
 		"activity": "type_radar",
 		"seat_height": 0.46,
 		"is_seated": true,
 		"salute_on_approach": false,
+		"can_watch_runway": true,
 		"phase_offset": 0.0,
 		"last_t": 0.0,
+		"look_yaw_cur": 0.0,
+		"look_pitch_cur": 0.0,
 	})
 
 	# Officer 2: Standing Flight Director near North-East Glass (+1.95, 12.80, -2.55) observing Runway 09/27
@@ -1286,6 +1412,7 @@ static func _build_atc_controllers(tower_root: Node3D) -> Array[Dictionary]:
 
 	var rig2 := HumanoidRigHelper.build_character_rig(n2, false, "male_adult")
 	if not rig2.is_empty():
+		rig2["is_military"] = true
 		HumanoidRigHelper.apply_appearance(rig2, {
 			"uniform_style": "ceremonial_white",
 			"shirt": Color(0.95, 0.96, 0.98),
@@ -1301,14 +1428,18 @@ static func _build_atc_controllers(tower_root: Node3D) -> Array[Dictionary]:
 	list.append({
 		"node": n2,
 		"rig": rig2,
+		"live_ctrl": live_ctrl,
 		"role": "flight_director",
 		"base_yaw": 0.22,
 		"activity": "idle",
 		"seat_height": 0.46,
 		"is_seated": false,
 		"salute_on_approach": true,
+		"can_watch_runway": true,
 		"phase_offset": 1.7,
 		"last_t": 0.0,
+		"look_yaw_cur": 0.0,
+		"look_pitch_cur": 0.0,
 	})
 
 	# Officer 3 (Wave 6): Ground Lobby / Floor 1 Seated ATC Reception Desk Officer at (2.48, 0.015, -0.45) facing West (-X)
@@ -1321,6 +1452,7 @@ static func _build_atc_controllers(tower_root: Node3D) -> Array[Dictionary]:
 
 	var rig3 := HumanoidRigHelper.build_character_rig(n3, false, "female_adult")
 	if not rig3.is_empty():
+		rig3["is_military"] = true
 		HumanoidRigHelper.apply_appearance(rig3, {
 			"uniform_style": "ceremonial_white",
 			"shirt": Color(0.95, 0.96, 0.98),
@@ -1335,15 +1467,19 @@ static func _build_atc_controllers(tower_root: Node3D) -> Array[Dictionary]:
 	list.append({
 		"node": n3,
 		"rig": rig3,
+		"live_ctrl": live_ctrl,
 		"role": "lobby_receptionist",
 		"base_yaw": PI * 0.5,
 		"activity": "type_console",
 		"seat_height": 0.495,
 		"is_seated": true,
 		"salute_on_approach": false,
+		"can_watch_runway": false,
 		"cull_dist_sq": 65.0 * 65.0,
 		"phase_offset": 0.85,
 		"last_t": 0.0,
+		"look_yaw_cur": 0.0,
+		"look_pitch_cur": 0.0,
 	})
 
 	# Officer 4 (Wave 6): Floor 2 (Y = FLOOR_H = 3.20m) VHF/UHF Transmitter Rack Technician at (-0.32, 3.20, 0.35) facing South (+Z)
@@ -1356,6 +1492,7 @@ static func _build_atc_controllers(tower_root: Node3D) -> Array[Dictionary]:
 
 	var rig4 := HumanoidRigHelper.build_character_rig(n4, false, "male_adult")
 	if not rig4.is_empty():
+		rig4["is_military"] = true
 		HumanoidRigHelper.apply_appearance(rig4, {
 			"uniform_style": "khaki",
 			"shirt": Color(0.24, 0.38, 0.54),
@@ -1371,15 +1508,19 @@ static func _build_atc_controllers(tower_root: Node3D) -> Array[Dictionary]:
 	list.append({
 		"node": n4,
 		"rig": rig4,
+		"live_ctrl": live_ctrl,
 		"role": "vhf_rack_technician",
 		"base_yaw": PI,
 		"activity": "examine_med",
 		"seat_height": 0.46,
 		"is_seated": false,
 		"salute_on_approach": true,
+		"can_watch_runway": false,
 		"cull_dist_sq": 65.0 * 65.0,
 		"phase_offset": 2.4,
 		"last_t": 0.0,
+		"look_yaw_cur": 0.0,
+		"look_pitch_cur": 0.0,
 	})
 
 	return list
@@ -1635,6 +1776,17 @@ class ATCLiveDisplayController extends Node:
 	var _atc: AirfieldATCController = null
 	var _c4isr_net: Node = null
 	var _game_state: Node = null
+	var _c295_transport_ref: Node = null
+	var _c295_aewc_ref: Node = null
+	var _player_ref: Node3D = null
+	var _c295_ref_poll_t: float = 0.0
+	var _c295_last_sync_t: float = -10.0
+	var _c295_tr_moving: bool = false
+	var _c295_tr_airborne: bool = false
+	var _c295_tr_pos: Vector3 = Vector3.ZERO
+	var _c295_aw_moving: bool = false
+	var _c295_aw_airborne: bool = false
+	var _c295_aw_pos: Vector3 = Vector3.ZERO
 
 	var _fids_bg: Image = null
 	var _fids_img: Image = null
@@ -1678,6 +1830,67 @@ class ATCLiveDisplayController extends Node:
 		_atc = null
 		_c4isr_net = null
 		_game_state = null
+		_c295_transport_ref = null
+		_c295_aewc_ref = null
+		_player_ref = null
+
+
+	func sync_controller_world_cache(anim_t: float) -> void:
+		if anim_t - _c295_last_sync_t < 0.0001 and _c295_last_sync_t >= 0.0:
+			return
+		var dt := clampf(anim_t - _c295_last_sync_t, 0.016, 0.15) if _c295_last_sync_t >= 0.0 else 0.016
+		_c295_last_sync_t = anim_t
+
+		if _game_state == null:
+			_game_state = get_node_or_null("/root/GameState")
+
+		var need_tr := (_c295_transport_ref == null or not is_instance_valid(_c295_transport_ref))
+		var need_aw := (_c295_aewc_ref == null or not is_instance_valid(_c295_aewc_ref))
+		var need_pl := (_player_ref == null or not is_instance_valid(_player_ref))
+		if need_tr or need_aw or need_pl:
+			_c295_ref_poll_t -= dt
+			if _c295_ref_poll_t <= 0.0:
+				_c295_ref_poll_t = 0.65
+				var tree := get_tree()
+				if tree != null:
+					if need_tr:
+						_c295_transport_ref = tree.get_first_node_in_group("c295_transport")
+					if need_aw:
+						_c295_aewc_ref = tree.get_first_node_in_group("c295_aewc")
+					if need_pl:
+						var p := tree.get_first_node_in_group("player")
+						if p is Node3D:
+							_player_ref = p as Node3D
+
+		if _c295_transport_ref != null and is_instance_valid(_c295_transport_ref):
+			var ph1 := int(_c295_transport_ref.get("_phase"))
+			var spd1 := float(_c295_transport_ref.get("_speed"))
+			_c295_tr_moving = (ph1 == 2 or ph1 == 4 or ph1 == 5 or ph1 == 6 or ph1 == 7 or ph1 == 8 or (ph1 == 3 and spd1 > 0.5))
+			if _c295_tr_moving:
+				var c1 := _c295_transport_ref as C295TransportAviation
+				_c295_tr_airborne = c1.is_airborne() if c1 != null else (ph1 == 5 or ph1 == 6)
+				_c295_tr_pos = c1.get_aircraft_world_pos() if c1 != null else (_c295_transport_ref as Node3D).global_position
+				_c295_tr_pos.y += 2.4
+			else:
+				_c295_tr_airborne = false
+		else:
+			_c295_tr_moving = false
+			_c295_tr_airborne = false
+
+		if _c295_aewc_ref != null and is_instance_valid(_c295_aewc_ref):
+			var ph2 := int(_c295_aewc_ref.get("_phase"))
+			var spd2 := float(_c295_aewc_ref.get("_speed"))
+			_c295_aw_moving = (ph2 == 2 or ph2 == 4 or ph2 == 5 or ph2 == 6 or ph2 == 7 or ph2 == 8 or ph2 == 9 or (ph2 == 3 and spd2 > 0.5))
+			if _c295_aw_moving:
+				var c2 := _c295_aewc_ref as C295AewcAviation
+				_c295_aw_airborne = c2.is_airborne() if c2 != null else (ph2 == 5 or ph2 == 6 or ph2 == 7)
+				_c295_aw_pos = c2.get_aircraft_world_pos() if c2 != null else (_c295_aewc_ref as Node3D).global_position
+				_c295_aw_pos.y += 2.4
+			else:
+				_c295_aw_airborne = false
+		else:
+			_c295_aw_moving = false
+			_c295_aw_airborne = false
 
 
 	func bind_aerodrome_beacon(pivot: Node3D, head_mat: StandardMaterial3D, beam_mi: MeshInstance3D, beam_mat: StandardMaterial3D) -> void:

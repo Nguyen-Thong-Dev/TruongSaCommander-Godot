@@ -40,10 +40,15 @@ const STAND2_DECK_ACTIVE_POS := Vector3(150.4, APRON_Y, -296.0)
 # Lightweight non-NavMesh Airfield Ground Crew (3 total: Stand 1 & 2 Marshallers + ARFF Firefighter)
 # Active-camera < 65m distance-culled, cast_shadow = OFF, 0 dynamic lights, zero-alloc _process()
 const CREW_CULL_DIST_SQ: float = 65.0 * 65.0
+const MARSHALLER_BASE_YAW: float = -2.3562
 const MARSHALLER_S1_POS := Vector3(83.5, APRON_Y, -308.0)
 const MARSHALLER_S2_POS := Vector3(129.5, APRON_Y, -311.5)
 const ARFF_PATROL_A := Vector3(52.70, GROUND_Y, -262.10)
 const ARFF_PATROL_B := Vector3(52.70, GROUND_Y, -258.40)
+const CREW_AIRCRAFT_TRACK_DIST_SQ: float = 160.0 * 160.0
+const CREW_PLAYER_GAZE_DIST_SQ: float = 7.0 * 7.0
+const CREW_PHOTO_DIST_SQ: float = 18.0 * 18.0
+const CREW_PHOTO_MIN_DOT: float = 0.30
 
 const ATLAS_W: int = 1024
 const ATLAS_H: int = 512
@@ -103,6 +108,17 @@ var _m2_wave_blend: float = 0.0
 var _aircraft_poll_accum: float = 0.0
 var _c295_transport_ref: Node = null
 var _c295_aewc_ref: Node = null
+var _player_ref: Node3D = null
+var _c295_transport_moving: bool = false
+var _c295_transport_airborne: bool = false
+var _c295_aewc_moving: bool = false
+var _c295_aewc_airborne: bool = false
+var _m1_look_yaw: float = 0.0
+var _m1_look_pitch: float = 0.0
+var _m2_look_yaw: float = 0.0
+var _m2_look_pitch: float = 0.0
+var _ff_look_yaw: float = 0.0
+var _ff_look_pitch: float = 0.0
 var _arff_patrol_t: float = 0.0
 
 ## Draw-call diagnostic breakdown
@@ -212,6 +228,7 @@ func _exit_tree() -> void:
 	_arff_ff_rig.clear()
 	_c295_transport_ref = null
 	_c295_aewc_ref = null
+	_player_ref = null
 	_wand_mesh = null
 	_m_wand_s1 = null
 	_m_wand_s2 = null
@@ -407,6 +424,7 @@ func _build_airfield_ground_crew() -> void:
 	_crew_root.add_child(_m1_node)
 	_m1_rig = HumanoidRigHelper.build_character_rig(_m1_node, false, "male_adult")
 	if not _m1_rig.is_empty():
+		_m1_rig["is_military"] = true
 		HumanoidRigHelper.apply_appearance(_m1_rig, {
 			"uniform_style": "civilian",
 			"skin_tone": "tanned",
@@ -430,6 +448,7 @@ func _build_airfield_ground_crew() -> void:
 	_crew_root.add_child(_m2_node)
 	_m2_rig = HumanoidRigHelper.build_character_rig(_m2_node, false, "male_adult")
 	if not _m2_rig.is_empty():
+		_m2_rig["is_military"] = true
 		HumanoidRigHelper.apply_appearance(_m2_rig, {
 			"uniform_style": "civilian",
 			"skin_tone": "medium",
@@ -453,6 +472,7 @@ func _build_airfield_ground_crew() -> void:
 	_crew_root.add_child(_arff_ff_node)
 	_arff_ff_rig = HumanoidRigHelper.build_character_rig(_arff_ff_node, false, "male_adult")
 	if not _arff_ff_rig.is_empty():
+		_arff_ff_rig["is_military"] = true
 		HumanoidRigHelper.apply_appearance(_arff_ff_rig, {
 			"uniform_style": "civilian",
 			"skin_tone": "tanned",
@@ -531,14 +551,25 @@ func _poll_c295_marshaller_auto_wave(dt: float, force: bool) -> void:
 	if tree == null:
 		return
 
+	if _player_ref == null or not is_instance_valid(_player_ref):
+		var p_node := tree.get_first_node_in_group("player")
+		if p_node is Node3D:
+			_player_ref = p_node as Node3D
+
 	if _c295_transport_ref == null or not is_instance_valid(_c295_transport_ref):
 		_c295_transport_ref = tree.get_first_node_in_group("c295_transport")
 	if _c295_transport_ref != null:
 		var ph1 := int(_c295_transport_ref.get("_phase"))
 		# C295TransportAviation.Phase: 1=CLOSE_RAMP_START, 2=TAXI_OUT_RWY09, 7=LANDING_ROLLOUT, 8=TAXI_IN_STAND1
 		_stand1_auto_wave = (ph1 == 1 or ph1 == 2 or ph1 == 7 or ph1 == 8)
+		var spd1 := float(_c295_transport_ref.get("_speed"))
+		_c295_transport_moving = (ph1 == 2 or ph1 == 4 or ph1 == 5 or ph1 == 6 or ph1 == 7 or ph1 == 8 or (ph1 == 3 and spd1 > 0.5))
+		var c1 := _c295_transport_ref as C295TransportAviation
+		_c295_transport_airborne = c1.is_airborne() if c1 != null else (ph1 == 5 or ph1 == 6)
 	else:
 		_stand1_auto_wave = false
+		_c295_transport_moving = false
+		_c295_transport_airborne = false
 
 	if _c295_aewc_ref == null or not is_instance_valid(_c295_aewc_ref):
 		_c295_aewc_ref = tree.get_first_node_in_group("c295_aewc")
@@ -546,8 +577,14 @@ func _poll_c295_marshaller_auto_wave(dt: float, force: bool) -> void:
 		var ph2 := int(_c295_aewc_ref.get("_phase"))
 		# C295AewcAviation.Phase: 1=SPOOL_UP_SCRAMBLE, 2=TAXI_OUT_RWY09, 8=LANDING_ROLLOUT, 9=TAXI_IN_STAND2
 		_stand2_auto_wave = (ph2 == 1 or ph2 == 2 or ph2 == 8 or ph2 == 9)
+		var spd2 := float(_c295_aewc_ref.get("_speed"))
+		_c295_aewc_moving = (ph2 == 2 or ph2 == 4 or ph2 == 5 or ph2 == 6 or ph2 == 7 or ph2 == 8 or ph2 == 9 or (ph2 == 3 and spd2 > 0.5))
+		var c2 := _c295_aewc_ref as C295AewcAviation
+		_c295_aewc_airborne = c2.is_airborne() if c2 != null else (ph2 == 5 or ph2 == 6 or ph2 == 7)
 	else:
 		_stand2_auto_wave = false
+		_c295_aewc_moving = false
+		_c295_aewc_airborne = false
 
 
 func _update_airfield_ground_crew(dt: float, force: bool) -> void:
@@ -574,75 +611,355 @@ func _update_airfield_ground_crew(dt: float, force: bool) -> void:
 	var cam_pos: Vector3 = cam.global_position if has_cam else Vector3.ZERO
 	var base_blend: float = 1.0 if force else minf(dt * 10.0, 0.35)
 
+	var vis1 := false
+	if _m1_node != null:
+		vis1 = (not has_cam) or (cam_pos.distance_squared_to(_m1_node.global_position) <= CREW_CULL_DIST_SQ)
+		_m1_node.visible = vis1
+	var vis2 := false
+	if _m2_node != null:
+		vis2 = (not has_cam) or (cam_pos.distance_squared_to(_m2_node.global_position) <= CREW_CULL_DIST_SQ)
+		_m2_node.visible = vis2
+	var vis_ff := false
+	if _arff_ff_node != null:
+		vis_ff = (not has_cam) or (cam_pos.distance_squared_to(_arff_ff_node.global_position) <= CREW_CULL_DIST_SQ)
+		_arff_ff_node.visible = vis_ff
+
+	if not vis1 and not vis2 and not vis_ff and not force:
+		return
+
+	# Resolve shared frame stimulus once strictly inside < 65m LOD (zero allocations!)
+	var is_cin := (_game_state != null and bool(_game_state.get("cinematic_playing")))
+	var photo_open := (not is_cin and _game_state != null and bool(_game_state.get("photo_mode_open")) and has_cam)
+	var cam_fwd := Vector3(0.0, 0.0, -1.0)
+	if photo_open:
+		var raw_f := -cam.global_transform.basis.z
+		var fsq := raw_f.length_squared()
+		if fsq > 0.0001:
+			cam_fwd = raw_f / sqrt(fsq)
+		else:
+			photo_open = false
+
+	var has_player := (_player_ref != null and is_instance_valid(_player_ref))
+	var player_pos := _player_ref.global_position if has_player else Vector3.ZERO
+
+	var has_ac1 := (_c295_transport_moving and _c295_transport_ref != null and is_instance_valid(_c295_transport_ref))
+	var ac1_pos := Vector3.ZERO
+	if has_ac1:
+		var c1_typed := _c295_transport_ref as C295TransportAviation
+		ac1_pos = c1_typed.get_aircraft_world_pos() if c1_typed != null else (_c295_transport_ref as Node3D).global_position
+		ac1_pos.y += 2.4
+
+	var has_ac2 := (_c295_aewc_moving and _c295_aewc_ref != null and is_instance_valid(_c295_aewc_ref))
+	var ac2_pos := Vector3.ZERO
+	if has_ac2:
+		var c2_typed := _c295_aewc_ref as C295AewcAviation
+		ac2_pos = c2_typed.get_aircraft_world_pos() if c2_typed != null else (_c295_aewc_ref as Node3D).global_position
+		ac2_pos.y += 2.4
+
+	var gaze_alpha := 1.0 if force else clampf(dt * 7.5, 0.0, 1.0)
+	var turn_alpha := 1.0 if force else clampf(dt * 6.5, 0.0, 1.0)
+
 	# 1. Stand 1 Aircraft Marshaller (< 65m active-camera culled)
 	_m1_wave_blend = move_toward(_m1_wave_blend, 1.0 if eff_wave1 else 0.0, 1.0 if force else dt * 3.2)
-	if _m1_node != null:
-		var vis1 := (not has_cam) or (cam_pos.distance_squared_to(_m1_node.global_position) <= CREW_CULL_DIST_SQ)
-		_m1_node.visible = vis1
-		if (vis1 or force) and not _m1_rig.is_empty():
-			_pose_marshaller(_m1_rig, _m1_wave_blend, _anim_t, base_blend)
+	if _m1_node != null and (vis1 or force) and not _m1_rig.is_empty():
+		var m1_pos := _m1_node.global_position
+		var m1_eye_y := m1_pos.y + 1.56
+		var m1_photo := _is_in_photo_cone(m1_pos, m1_eye_y, photo_open, cam_pos, cam_fwd)
+		var m1_ly := 0.0
+		var m1_lp := 0.0
+		if m1_photo:
+			var dx_c := cam_pos.x - m1_pos.x
+			var dy_c := cam_pos.y - m1_eye_y
+			var dz_c := cam_pos.z - m1_pos.z
+			var yaw_c := atan2(-dx_c, -dz_c)
+			_m1_node.rotation.y = lerp_angle(_m1_node.rotation.y, yaw_c, turn_alpha)
+			m1_ly = clampf(wrapf(yaw_c - _m1_node.rotation.y, -PI, PI), -0.82, 0.82)
+			m1_lp = clampf(atan2(dy_c, maxf(sqrt(dx_c * dx_c + dz_c * dz_c), 0.30)), -0.30, 0.45)
+			_m1_look_yaw = lerpf(_m1_look_yaw, m1_ly, gaze_alpha)
+			_m1_look_pitch = lerpf(_m1_look_pitch, m1_lp, gaze_alpha)
+			HumanoidRigHelper.apply_pose(_m1_rig, "photo_pose", _anim_t, 0.0, base_blend, 0.0, _m1_look_yaw, _m1_look_pitch)
+		else:
+			var ac_found := false
+			var ac_air := false
+			var ac_tgt := Vector3.ZERO
+			var best_d2 := CREW_AIRCRAFT_TRACK_DIST_SQ
+			if has_ac1:
+				var d2_1 := m1_pos.distance_squared_to(ac1_pos)
+				if d2_1 <= best_d2:
+					best_d2 = d2_1
+					ac_found = true
+					ac_air = _c295_transport_airborne
+					ac_tgt = ac1_pos
+			if has_ac2:
+				var d2_2 := m1_pos.distance_squared_to(ac2_pos)
+				if d2_2 < best_d2:
+					best_d2 = d2_2
+					ac_found = true
+					ac_air = _c295_aewc_airborne
+					ac_tgt = ac2_pos
+
+			if ac_found:
+				var dx_a := ac_tgt.x - m1_pos.x
+				var dy_a := ac_tgt.y - m1_eye_y
+				var dz_a := ac_tgt.z - m1_pos.z
+				var horiz_a := sqrt(dx_a * dx_a + dz_a * dz_a)
+				var yaw_a := atan2(-dx_a, -dz_a)
+				if not eff_wave1 and ac_air and ac_tgt.y > APRON_Y + 6.0:
+					_m1_node.rotation.y = lerp_angle(_m1_node.rotation.y, yaw_a, turn_alpha * 0.85)
+					m1_ly = clampf(wrapf(yaw_a - _m1_node.rotation.y, -PI, PI), -0.84, 0.84)
+					m1_lp = clampf(atan2(dy_a, maxf(horiz_a, 0.40)), -0.25, 0.60)
+					_m1_look_yaw = lerpf(_m1_look_yaw, m1_ly, gaze_alpha)
+					_m1_look_pitch = lerpf(_m1_look_pitch, m1_lp, gaze_alpha)
+					HumanoidRigHelper.apply_pose(_m1_rig, "watch_sky", _anim_t, 0.0, base_blend, 0.0, _m1_look_yaw, _m1_look_pitch)
+				else:
+					_m1_node.rotation.y = lerp_angle(_m1_node.rotation.y, MARSHALLER_BASE_YAW, turn_alpha)
+					var rel_a := wrapf(yaw_a - _m1_node.rotation.y, -PI, PI)
+					m1_ly = clampf(rel_a, -0.84, 0.84)
+					m1_lp = clampf(atan2(dy_a, maxf(horiz_a, 0.40)), -0.25, 0.60)
+					_m1_look_yaw = lerpf(_m1_look_yaw, m1_ly, gaze_alpha)
+					_m1_look_pitch = lerpf(_m1_look_pitch, m1_lp, gaze_alpha)
+					_pose_marshaller(_m1_rig, _m1_wave_blend, _anim_t, base_blend, _m1_look_yaw, _m1_look_pitch, true)
+			else:
+				_m1_node.rotation.y = lerp_angle(_m1_node.rotation.y, MARSHALLER_BASE_YAW, turn_alpha)
+				var has_pg1 := false
+				if has_player and m1_pos.distance_squared_to(player_pos) <= CREW_PLAYER_GAZE_DIST_SQ:
+					var dx_p := player_pos.x - m1_pos.x
+					var dz_p := player_pos.z - m1_pos.z
+					var horiz_p := sqrt(dx_p * dx_p + dz_p * dz_p)
+					if horiz_p > 0.30:
+						var rel_p := wrapf(atan2(-dx_p, -dz_p) - _m1_node.rotation.y, -PI, PI)
+						if absf(rel_p) <= 1.35:
+							m1_ly = clampf(rel_p, -0.80, 0.80)
+							m1_lp = clampf(atan2((player_pos.y + 1.56) - m1_eye_y, horiz_p), -0.26, 0.26)
+							has_pg1 = true
+				_m1_look_yaw = lerpf(_m1_look_yaw, m1_ly, gaze_alpha)
+				_m1_look_pitch = lerpf(_m1_look_pitch, m1_lp, gaze_alpha)
+				_pose_marshaller(_m1_rig, _m1_wave_blend, _anim_t, base_blend, _m1_look_yaw, _m1_look_pitch, has_pg1)
 
 	# 2. Stand 2 Aircraft Marshaller (< 65m active-camera culled)
 	_m2_wave_blend = move_toward(_m2_wave_blend, 1.0 if eff_wave2 else 0.0, 1.0 if force else dt * 3.2)
-	if _m2_node != null:
-		var vis2 := (not has_cam) or (cam_pos.distance_squared_to(_m2_node.global_position) <= CREW_CULL_DIST_SQ)
-		_m2_node.visible = vis2
-		if (vis2 or force) and not _m2_rig.is_empty():
-			_pose_marshaller(_m2_rig, _m2_wave_blend, _anim_t + 0.85, base_blend)
+	if _m2_node != null and (vis2 or force) and not _m2_rig.is_empty():
+		var m2_pos := _m2_node.global_position
+		var m2_eye_y := m2_pos.y + 1.56
+		var m2_photo := _is_in_photo_cone(m2_pos, m2_eye_y, photo_open, cam_pos, cam_fwd)
+		var m2_ly := 0.0
+		var m2_lp := 0.0
+		if m2_photo:
+			var dx_c2 := cam_pos.x - m2_pos.x
+			var dy_c2 := cam_pos.y - m2_eye_y
+			var dz_c2 := cam_pos.z - m2_pos.z
+			var yaw_c2 := atan2(-dx_c2, -dz_c2)
+			_m2_node.rotation.y = lerp_angle(_m2_node.rotation.y, yaw_c2, turn_alpha)
+			m2_ly = clampf(wrapf(yaw_c2 - _m2_node.rotation.y, -PI, PI), -0.82, 0.82)
+			m2_lp = clampf(atan2(dy_c2, maxf(sqrt(dx_c2 * dx_c2 + dz_c2 * dz_c2), 0.30)), -0.30, 0.45)
+			_m2_look_yaw = lerpf(_m2_look_yaw, m2_ly, gaze_alpha)
+			_m2_look_pitch = lerpf(_m2_look_pitch, m2_lp, gaze_alpha)
+			HumanoidRigHelper.apply_pose(_m2_rig, "photo_pose", _anim_t + 0.85, 0.0, base_blend, 0.0, _m2_look_yaw, _m2_look_pitch)
+		else:
+			var ac2_found := false
+			var ac2_air := false
+			var ac2_tgt := Vector3.ZERO
+			var best2_d2 := CREW_AIRCRAFT_TRACK_DIST_SQ
+			if has_ac2:
+				var d2_a2 := m2_pos.distance_squared_to(ac2_pos)
+				if d2_a2 <= best2_d2:
+					best2_d2 = d2_a2
+					ac2_found = true
+					ac2_air = _c295_aewc_airborne
+					ac2_tgt = ac2_pos
+			if has_ac1:
+				var d2_a1 := m2_pos.distance_squared_to(ac1_pos)
+				if d2_a1 < best2_d2:
+					best2_d2 = d2_a1
+					ac2_found = true
+					ac2_air = _c295_transport_airborne
+					ac2_tgt = ac1_pos
+
+			if ac2_found:
+				var dx_a2 := ac2_tgt.x - m2_pos.x
+				var dy_a2 := ac2_tgt.y - m2_eye_y
+				var dz_a2 := ac2_tgt.z - m2_pos.z
+				var horiz_a2 := sqrt(dx_a2 * dx_a2 + dz_a2 * dz_a2)
+				var yaw_a2 := atan2(-dx_a2, -dz_a2)
+				if not eff_wave2 and ac2_air and ac2_tgt.y > APRON_Y + 6.0:
+					_m2_node.rotation.y = lerp_angle(_m2_node.rotation.y, yaw_a2, turn_alpha * 0.85)
+					m2_ly = clampf(wrapf(yaw_a2 - _m2_node.rotation.y, -PI, PI), -0.84, 0.84)
+					m2_lp = clampf(atan2(dy_a2, maxf(horiz_a2, 0.40)), -0.25, 0.60)
+					_m2_look_yaw = lerpf(_m2_look_yaw, m2_ly, gaze_alpha)
+					_m2_look_pitch = lerpf(_m2_look_pitch, m2_lp, gaze_alpha)
+					HumanoidRigHelper.apply_pose(_m2_rig, "watch_sky", _anim_t + 0.85, 0.0, base_blend, 0.0, _m2_look_yaw, _m2_look_pitch)
+				else:
+					_m2_node.rotation.y = lerp_angle(_m2_node.rotation.y, MARSHALLER_BASE_YAW, turn_alpha)
+					var rel_a2 := wrapf(yaw_a2 - _m2_node.rotation.y, -PI, PI)
+					m2_ly = clampf(rel_a2, -0.84, 0.84)
+					m2_lp = clampf(atan2(dy_a2, maxf(horiz_a2, 0.40)), -0.25, 0.60)
+					_m2_look_yaw = lerpf(_m2_look_yaw, m2_ly, gaze_alpha)
+					_m2_look_pitch = lerpf(_m2_look_pitch, m2_lp, gaze_alpha)
+					_pose_marshaller(_m2_rig, _m2_wave_blend, _anim_t + 0.85, base_blend, _m2_look_yaw, _m2_look_pitch, true)
+			else:
+				_m2_node.rotation.y = lerp_angle(_m2_node.rotation.y, MARSHALLER_BASE_YAW, turn_alpha)
+				var has_pg2 := false
+				if has_player and m2_pos.distance_squared_to(player_pos) <= CREW_PLAYER_GAZE_DIST_SQ:
+					var dx_p2 := player_pos.x - m2_pos.x
+					var dz_p2 := player_pos.z - m2_pos.z
+					var horiz_p2 := sqrt(dx_p2 * dx_p2 + dz_p2 * dz_p2)
+					if horiz_p2 > 0.30:
+						var rel_p2 := wrapf(atan2(-dx_p2, -dz_p2) - _m2_node.rotation.y, -PI, PI)
+						if absf(rel_p2) <= 1.35:
+							m2_ly = clampf(rel_p2, -0.80, 0.80)
+							m2_lp = clampf(atan2((player_pos.y + 1.56) - m2_eye_y, horiz_p2), -0.26, 0.26)
+							has_pg2 = true
+				_m2_look_yaw = lerpf(_m2_look_yaw, m2_ly, gaze_alpha)
+				_m2_look_pitch = lerpf(_m2_look_pitch, m2_lp, gaze_alpha)
+				_pose_marshaller(_m2_rig, _m2_wave_blend, _anim_t + 0.85, base_blend, _m2_look_yaw, _m2_look_pitch, has_pg2)
 
 	# 3. ARFF Firefighter (patrols beside ARFF 6x6 Crash Tender or stands alert facing RWY 09/27)
-	if _arff_ff_node != null:
+	if _arff_ff_node != null and (vis_ff or force) and not _arff_ff_rig.is_empty():
+		var ff_pos := _arff_ff_node.global_position
+		var ff_eye_y := ff_pos.y + 1.56
+		var ff_photo := _is_in_photo_cone(ff_pos, ff_eye_y, photo_open, cam_pos, cam_fwd)
 		var ff_act: String = "examine_med"
 		var ff_move_ratio: float = 0.0
 		var ff_pose_t: float = _anim_t
-		if _alert_mode:
-			var to_a := ARFF_PATROL_A - _arff_ff_node.position
-			to_a.y = 0.0
-			var dist_a := to_a.length()
-			if dist_a > 0.08:
-				var step := minf(dist_a, dt * 2.6)
-				_arff_ff_node.position += (to_a / dist_a) * step
-				_arff_ff_node.rotation.y = lerp_angle(_arff_ff_node.rotation.y, 0.0, minf(dt * 8.0, 1.0))
-				ff_act = "run"
-				ff_move_ratio = 1.0
-				ff_pose_t = _anim_t * 7.8
-			else:
-				_arff_ff_node.position = ARFF_PATROL_A
-				_arff_ff_node.rotation.y = lerp_angle(_arff_ff_node.rotation.y, -0.35, minf(dt * 6.0, 1.0))
-				ff_act = "guard_stand"
+		var ff_ly := 0.0
+		var ff_lp := 0.0
+
+		if ff_photo:
+			var dx_cf := cam_pos.x - ff_pos.x
+			var dy_cf := cam_pos.y - ff_eye_y
+			var dz_cf := cam_pos.z - ff_pos.z
+			var yaw_cf := atan2(-dx_cf, -dz_cf)
+			_arff_ff_node.rotation.y = lerp_angle(_arff_ff_node.rotation.y, yaw_cf, turn_alpha)
+			ff_ly = clampf(wrapf(yaw_cf - _arff_ff_node.rotation.y, -PI, PI), -0.82, 0.82)
+			ff_lp = clampf(atan2(dy_cf, maxf(sqrt(dx_cf * dx_cf + dz_cf * dz_cf), 0.30)), -0.30, 0.45)
+			ff_act = "photo_pose"
 		else:
-			_arff_patrol_t = fmod(_arff_patrol_t + dt, 18.0)
-			if _arff_patrol_t < 5.0:
-				_arff_ff_node.position = ARFF_PATROL_A
-				_arff_ff_node.rotation.y = lerp_angle(_arff_ff_node.rotation.y, 1.25, 1.0 if force else minf(dt * 5.0, 1.0))
-				ff_act = "examine_med"
-			elif _arff_patrol_t < 9.0:
-				var seg_s := (_arff_patrol_t - 5.0) * 0.25
-				_arff_ff_node.position = ARFF_PATROL_A.lerp(ARFF_PATROL_B, seg_s)
-				_arff_ff_node.rotation.y = lerp_angle(_arff_ff_node.rotation.y, PI, minf(dt * 7.0, 1.0))
-				ff_act = "walk"
-				ff_move_ratio = 0.72
-				ff_pose_t = _anim_t * 5.2
-			elif _arff_patrol_t < 14.0:
-				_arff_ff_node.position = ARFF_PATROL_B
-				_arff_ff_node.rotation.y = lerp_angle(_arff_ff_node.rotation.y, 1.62, minf(dt * 5.0, 1.0))
-				ff_act = "examine_med"
+			var acf_found := false
+			var acf_air := false
+			var acf_tgt := Vector3.ZERO
+			var bestf_d2 := CREW_AIRCRAFT_TRACK_DIST_SQ
+			if has_ac1:
+				var d2_f1 := ff_pos.distance_squared_to(ac1_pos)
+				if d2_f1 <= bestf_d2:
+					bestf_d2 = d2_f1
+					acf_found = true
+					acf_air = _c295_transport_airborne
+					acf_tgt = ac1_pos
+			if has_ac2:
+				var d2_f2 := ff_pos.distance_squared_to(ac2_pos)
+				if d2_f2 < bestf_d2:
+					bestf_d2 = d2_f2
+					acf_found = true
+					acf_air = _c295_aewc_airborne
+					acf_tgt = ac2_pos
+
+			if not _alert_mode and acf_found and acf_air and acf_tgt.y > GROUND_Y + 6.0:
+				var dx_af := acf_tgt.x - ff_pos.x
+				var dy_af := acf_tgt.y - ff_eye_y
+				var dz_af := acf_tgt.z - ff_pos.z
+				var horiz_af := sqrt(dx_af * dx_af + dz_af * dz_af)
+				var yaw_af := atan2(-dx_af, -dz_af)
+				_arff_ff_node.rotation.y = lerp_angle(_arff_ff_node.rotation.y, yaw_af, turn_alpha * 0.85)
+				ff_ly = clampf(wrapf(yaw_af - _arff_ff_node.rotation.y, -PI, PI), -0.84, 0.84)
+				ff_lp = clampf(atan2(dy_af, maxf(horiz_af, 0.40)), -0.25, 0.60)
+				ff_act = "watch_sky"
 			else:
-				var seg_n := (_arff_patrol_t - 14.0) * 0.25
-				_arff_ff_node.position = ARFF_PATROL_B.lerp(ARFF_PATROL_A, seg_n)
-				_arff_ff_node.rotation.y = lerp_angle(_arff_ff_node.rotation.y, 0.0, minf(dt * 7.0, 1.0))
-				ff_act = "walk"
-				ff_move_ratio = 0.72
-				ff_pose_t = _anim_t * 5.2
+				if _alert_mode:
+					var to_a := ARFF_PATROL_A - _arff_ff_node.position
+					to_a.y = 0.0
+					var dist_a := to_a.length()
+					if dist_a > 0.08:
+						var step := minf(dist_a, dt * 2.6)
+						_arff_ff_node.position += (to_a / dist_a) * step
+						_arff_ff_node.rotation.y = lerp_angle(_arff_ff_node.rotation.y, 0.0, minf(dt * 8.0, 1.0))
+						ff_act = "run"
+						ff_move_ratio = 1.0
+						ff_pose_t = _anim_t * 7.8
+					else:
+						_arff_ff_node.position = ARFF_PATROL_A
+						_arff_ff_node.rotation.y = lerp_angle(_arff_ff_node.rotation.y, -0.35, minf(dt * 6.0, 1.0))
+						ff_act = "guard_stand"
+				else:
+					_arff_patrol_t = fmod(_arff_patrol_t + dt, 18.0)
+					if _arff_patrol_t < 5.0:
+						_arff_ff_node.position = ARFF_PATROL_A
+						_arff_ff_node.rotation.y = lerp_angle(_arff_ff_node.rotation.y, 1.25, 1.0 if force else minf(dt * 5.0, 1.0))
+						ff_act = "examine_med"
+					elif _arff_patrol_t < 9.0:
+						var seg_s := (_arff_patrol_t - 5.0) * 0.25
+						_arff_ff_node.position = ARFF_PATROL_A.lerp(ARFF_PATROL_B, seg_s)
+						_arff_ff_node.rotation.y = lerp_angle(_arff_ff_node.rotation.y, PI, minf(dt * 7.0, 1.0))
+						ff_act = "walk"
+						ff_move_ratio = 0.72
+						ff_pose_t = _anim_t * 5.2
+					elif _arff_patrol_t < 14.0:
+						_arff_ff_node.position = ARFF_PATROL_B
+						_arff_ff_node.rotation.y = lerp_angle(_arff_ff_node.rotation.y, 1.62, minf(dt * 5.0, 1.0))
+						ff_act = "examine_med"
+					else:
+						var seg_n := (_arff_patrol_t - 14.0) * 0.25
+						_arff_ff_node.position = ARFF_PATROL_B.lerp(ARFF_PATROL_A, seg_n)
+						_arff_ff_node.rotation.y = lerp_angle(_arff_ff_node.rotation.y, 0.0, minf(dt * 7.0, 1.0))
+						ff_act = "walk"
+						ff_move_ratio = 0.72
+						ff_pose_t = _anim_t * 5.2
 
-		var vis_ff := (not has_cam) or (cam_pos.distance_squared_to(_arff_ff_node.global_position) <= CREW_CULL_DIST_SQ)
-		_arff_ff_node.visible = vis_ff
-		if (vis_ff or force) and not _arff_ff_rig.is_empty():
-			HumanoidRigHelper.apply_pose(_arff_ff_rig, ff_act, ff_pose_t, ff_move_ratio, base_blend)
+				# Track moving aircraft or nearby Commander (< 7m) with smooth head/neck gaze
+				var ff_cur_pos := _arff_ff_node.global_position
+				if acf_found:
+					var dx_ag := acf_tgt.x - ff_cur_pos.x
+					var dy_ag := acf_tgt.y - (ff_cur_pos.y + 1.56)
+					var dz_ag := acf_tgt.z - ff_cur_pos.z
+					var horiz_ag := sqrt(dx_ag * dx_ag + dz_ag * dz_ag)
+					var rel_ag := wrapf(atan2(-dx_ag, -dz_ag) - _arff_ff_node.rotation.y, -PI, PI)
+					if absf(rel_ag) <= 1.55 or dy_ag > 5.0:
+						ff_ly = clampf(rel_ag, -0.84, 0.84)
+						ff_lp = clampf(atan2(dy_ag, maxf(horiz_ag, 0.40)), -0.25, 0.60)
+				elif has_player and ff_cur_pos.distance_squared_to(player_pos) <= CREW_PLAYER_GAZE_DIST_SQ:
+					var dx_pf := player_pos.x - ff_cur_pos.x
+					var dz_pf := player_pos.z - ff_cur_pos.z
+					var horiz_pf := sqrt(dx_pf * dx_pf + dz_pf * dz_pf)
+					if horiz_pf > 0.30:
+						var rel_pf := wrapf(atan2(-dx_pf, -dz_pf) - _arff_ff_node.rotation.y, -PI, PI)
+						if absf(rel_pf) <= 1.35:
+							ff_ly = clampf(rel_pf, -0.80, 0.80)
+							ff_lp = clampf(atan2((player_pos.y + 1.56) - (ff_cur_pos.y + 1.56), horiz_pf), -0.26, 0.26)
+
+		_ff_look_yaw = lerpf(_ff_look_yaw, ff_ly, gaze_alpha)
+		_ff_look_pitch = lerpf(_ff_look_pitch, ff_lp, gaze_alpha)
+		HumanoidRigHelper.apply_pose(_arff_ff_rig, ff_act, ff_pose_t, ff_move_ratio, base_blend, 0.0, _ff_look_yaw, _ff_look_pitch)
 
 
-static func _pose_marshaller(rig: Dictionary, wave_blend: float, t: float, base_blend: float) -> void:
-	HumanoidRigHelper.apply_pose(rig, "idle", t, 0.0, base_blend)
+static func _is_in_photo_cone(
+	crew_pos: Vector3,
+	eye_y: float,
+	photo_open: bool,
+	cam_pos: Vector3,
+	cam_fwd: Vector3
+) -> bool:
+	if not photo_open:
+		return false
+	var dx := crew_pos.x - cam_pos.x
+	var dy := eye_y - cam_pos.y
+	var dz := crew_pos.z - cam_pos.z
+	var d2 := dx * dx + dy * dy + dz * dz
+	if d2 > CREW_PHOTO_DIST_SQ or d2 < 0.09:
+		return false
+	var inv_d := 1.0 / sqrt(d2)
+	var vdot := (dx * cam_fwd.x + dy * cam_fwd.y + dz * cam_fwd.z) * inv_d
+	return vdot > CREW_PHOTO_MIN_DOT
+
+
+static func _pose_marshaller(
+	rig: Dictionary,
+	wave_blend: float,
+	t: float,
+	base_blend: float,
+	look_yaw: float = 0.0,
+	look_pitch: float = 0.0,
+	has_gaze_target: bool = false
+) -> void:
+	HumanoidRigHelper.apply_pose(rig, "idle", t, 0.0, base_blend, 0.0, look_yaw, look_pitch)
 	var skel: Skeleton3D = rig["skeleton"]
 	var bone_ids: PackedInt32Array = rig["bone_ids"]
 	var rest_rots: Array[Quaternion] = rig["rest_rots"]
@@ -666,7 +983,7 @@ static func _pose_marshaller(rig: Dictionary, wave_blend: float, t: float, base_
 	_pose_bone_direct(skel, bone_ids, rest_rots, HumanoidRigHelper.BoneSlot.UPPER_ARM_L, arm_l)
 	_pose_bone_direct(skel, bone_ids, rest_rots, HumanoidRigHelper.BoneSlot.FOREARM_L, fore_l)
 	_pose_bone_direct(skel, bone_ids, rest_rots, HumanoidRigHelper.BoneSlot.HAND_L, hand_l)
-	if wave_blend > 0.05:
+	if wave_blend > 0.05 and not has_gaze_target:
 		var head_look := Vector3(0.12 * wave_blend, sin(t * 1.1) * 0.08, 0.0)
 		_pose_bone_direct(skel, bone_ids, rest_rots, HumanoidRigHelper.BoneSlot.HEAD, head_look)
 

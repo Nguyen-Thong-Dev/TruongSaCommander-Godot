@@ -1,7 +1,7 @@
 extends Node
 class_name NPCBrainDirector
 
-## V6.7.0 Living Island NPC Brain Director (Metal iOS 60 FPS, 100% Zero-Alloc Steady-State).
+## V6.8.0 Living Island NPC Brain Director (Metal iOS 60 FPS, 100% Zero-Alloc Steady-State).
 ## Centralizes:
 ## 1. Pre-allocated 16m x 16m 2D Spatial Hash Grid (flat PackedInt32Array linked lists, 10 Hz rebuild)
 ##    for O(1)-neighborhood queries & drop-in grid-accelerated soft NPC separation (3x3 cells).
@@ -10,6 +10,11 @@ class_name NPCBrainDirector
 ##    - P90  COMBAT_SHELTER & STORM_EMERGENCY (+ Post-Storm Rainbow Sky Viewing)
 ##    - P80  SPECTACLE_REACT: Bastion-P / S-400 launches & intercepts + low-flying aircraft (<100m, <130m)
 ##    - P70  PLAYER_SOCIAL & PHOTO_MODE: Camera pose/salute, photo-saved thanks, outfit-aware greetings
+## 3. Time-Sliced Utility AI (10 NPCs/frame ~7 Hz/NPC, priority 36..42, strict duty_lock guardrails):
+##    - 25+ Outdoor Bench Reservations (cached once from "sittable_anchors") + Polite Commander Seat Yield
+##    - 2-3 NPC 2-Turn Topic-Paired Conversational Clusters (MAX_CLUSTERS=6 flat pool, exact gaze lock)
+##    - Micro-Actions (Seawall Lookouts, HQ-571 / C-295M Activity Watching, Stretch Relax, Check Phone)
+##    - 7-Tag Episodic Memory Recording across world events -> contextual [E] reactions
 ## Strict Guardrails: 0 new CharacterBody3D, 0 dynamic lights, 0 per-tick heap allocations,
 ## 0 Unicode emojis or non-ASCII arrows, full signal disconnect & ref cleanup in _exit_tree().
 
@@ -44,6 +49,114 @@ const GREET_RADIUS_M: float = 8.5
 
 const BARK_VISIBLE_DIST_SQ: float = 34.0 * 34.0
 const DEFAULT_RAINBOW_SKY_POS := Vector3(160.0, 95.0, -320.0)
+
+# V6.8.0 Time-Sliced Utility AI, Bench Pool & 2-Turn Social Cluster Constants
+const UTILITY_SLICE_SIZE: int = 10 # 10 NPCs/frame -> ~7.1 Hz/NPC at 60 FPS for 84 NPCs (0 alloc!)
+const UTILITY_BENCH_SEARCH_M: float = 42.0
+const UTILITY_BENCH_PLAYER_RESERVE_M: float = 18.0
+const UTILITY_BENCH_PLAYER_EXCLUDE_M: float = 3.5
+const UTILITY_BENCH_PLAYER_YIELD_M: float = 2.6
+const UTILITY_SOCIAL_SEARCH_M: float = 9.0
+const UTILITY_SEAWALL_SEARCH_M: float = 38.0
+const UTILITY_WATCH_ACTIVITY_M: float = 85.0
+const MAX_CLUSTERS: int = 6
+const MAX_CLUSTER_MEMBERS: int = 3
+const CLUSTER_FLAT_SLOTS: int = MAX_CLUSTERS * MAX_CLUSTER_MEMBERS
+const VBALL_COURT_CENTER := Vector3(-116.0, 2.52, -125.0)
+const C295_STAND1_LOOK := Vector3(90.0, 4.8, -296.0)
+const MAINLAND_PORT_CENTER := Vector3(-56.0, 2.85, -36.0)
+
+# Pre-baked safe coastal seawall lookouts (100% clear of roads & water) + matching outward sea gaze vectors
+const SEAWALL_LOOKOUTS: PackedVector3Array = [
+	Vector3(-204.0, 2.65, -135.0), # Fishing Lock Quay West
+	Vector3(-178.0, 2.65, -135.0), # Fishing Lock Quay East
+	Vector3(-150.0, 2.48, -139.0), # Coastal Promenade West (South of Kamaz lane)
+	Vector3(-110.0, 2.52, -112.0), # South Coastal Sports Park Seawall
+	Vector3(-76.0,  2.85, -44.0),  # Mainland Port West Edge
+	Vector3(-38.0,  2.85, -44.0),  # Mainland Port East Edge
+	Vector3(-16.0,  2.52, -108.0), # Central Plaza South Promenade
+	Vector3( 34.0,  2.52, -102.0), # Naval Pier SE Overlook
+	Vector3( 88.0,  2.48, -126.0), # SE Coastal Terrace
+	Vector3(-212.0, 2.48, -158.0), # Town West Seawall
+]
+const SEAWALL_LOOK_DIRS: PackedVector3Array = [
+	Vector3( 0.0,  0.0,  1.0),
+	Vector3( 0.0,  0.0,  1.0),
+	Vector3( 0.0,  0.0,  1.0),
+	Vector3( 0.0,  0.0,  1.0),
+	Vector3(-0.35, 0.0,  0.94),
+	Vector3( 0.35, 0.0,  0.94),
+	Vector3( 0.0,  0.0,  1.0),
+	Vector3( 0.45, 0.0,  0.89),
+	Vector3( 0.25, 0.0,  0.97),
+	Vector3(-1.0,  0.0,  0.0),
+]
+
+const PORT_WATCH_SPOTS: PackedVector3Array = [
+	Vector3(-64.0, 2.85, -39.5),
+	Vector3(-52.0, 2.85, -39.5),
+	Vector3(-43.0, 2.85, -40.5),
+]
+const AIRFIELD_WATCH_SPOTS: PackedVector3Array = [
+	Vector3(62.0, 2.52, -252.0),
+	Vector3(70.0, 2.52, -252.0),
+	Vector3(82.0, 2.52, -252.0),
+]
+
+const BARK_SEAT_YIELD_MIL: PackedStringArray = [
+	"Kính mời Thủ Trưởng ngồi ạ!",
+	"Báo cáo, mời Thủ Trưởng ngồi nghỉ chân ạ!",
+]
+const BARK_SEAT_YIELD_CIV: PackedStringArray = [
+	"Mời Thủ Trưởng ngồi nghỉ chân ạ!",
+	"Chào Thủ Trưởng, mời Thủ Trưởng ngồi hóng gió biển ạ!",
+]
+
+# 5 Topic-Paired 2-Turn Vietnamese Social Cluster Banks (Turn-1 Statement <-> Exact Matching Turn-2 Reply)
+const CL_T0_TURN1: PackedStringArray = [
+	"Gió biển hôm nay thổi mát rượi, sóng ngoài khơi nhìn êm quá bạn nhỉ!",
+	"Mùa này nắng Trường Sa rực rỡ nhưng chiều xuống gió biển dịu hẳn!",
+]
+const CL_T0_TURN2: PackedStringArray = [
+	"Đúng rồi, nắng đẹp trời trong thế này ra dạo bờ kè thích thật đấy!",
+	"Công nhận, cây Bàng Vuông với Phong Ba xanh um nên đứng dưới bóng mát lắm!",
+]
+
+const CL_T1_TURN1: PackedStringArray = [
+	"Nghe tin tàu HQ-571 chuyến này chở nhiều rau quả tươi và thư tay đất liền lắm!",
+	"Mỗi lần thấy tàu vận tải HQ-571 kéo còi cập cảng là cả đảo lại rộn ràng hẳn lên!",
+]
+const CL_T1_TURN2: PackedStringArray = [
+	"Thế hả, lát nữa ra cầu cảng đón tàu xem có bưu kiện từ gia đình gửi ra không!",
+	"Đúng thật, tình cảm hậu phương đất liền gửi ra tiếp thêm bao nhiêu sức mạnh!",
+]
+
+const CL_T2_TURN1: PackedStringArray = [
+	"Hôm nay máy bay C-295M 8901 bay qua đường băng 09/27 nghe tiếng động cơ khí thế quá!",
+	"Bạn đã xem máy bay C-295M mở cửa khoang sau bốc hàng ở sân đỗ Stand 1 chưa?",
+]
+const CL_T2_TURN2: PackedStringArray = [
+	"Có cầu hàng không C-295M nối đất liền, hàng tiếp tế với y tế khẩn cấp nhanh gọn hẳn!",
+	"Rồi nhé, anh em kỹ thuật với xe dẫn đường làm việc nhịp nhàng chuyên nghiệp lắm!",
+]
+
+const CL_T3_TURN1: PackedStringArray = [
+	"Chiều nay 16h15 ra Công viên ven biển cổ vũ trận bóng chuyền 3v3 nhé!",
+	"Sân bóng chuyền ven biển chiều nào cũng đông vui nhất đảo luôn ấy!",
+]
+const CL_T3_TURN2: PackedStringArray = [
+	"Nhất định rồi, mấy anh Lữ đoàn 147 với anh em ngư dân đập bóng căng lắm!",
+	"Ừ, vừa hóng gió biển mát vừa reo hò cổ vũ xong ai cũng thấy khỏe khoắn hẳn!",
+]
+
+const CL_T4_TURN1: PackedStringArray = [
+	"Tối qua bạn gọi điện về đất liền thăm nhà chưa, ngoài ấy mọi người khỏe cả chứ?",
+	"Sống ở Trường Sa xa quê nhưng có bà con và đồng đội quây quần thấy ấm lòng thật!",
+]
+const CL_T4_TURN2: PackedStringArray = [
+	"Cảm ơn bạn, mình mới gọi về xong — nghe kể đảo mình khang trang mà gia đình mừng lắm!",
+	"Chuẩn luôn, tối cuối tuần lại tụ tập Nhà Văn Hóa nghe đàn guitar hát về đất liền nhé!",
+]
 
 # Launch site elevated sky targets for missile launches
 const SITE_LAUNCH_SKY_POS: Dictionary = {
@@ -242,6 +355,31 @@ var _npc_spectacle_cd: PackedFloat32Array = PackedFloat32Array()
 var _npc_evade_cd: PackedFloat32Array = PackedFloat32Array()
 var _npc_photo_active: PackedByteArray = PackedByteArray()
 var _npc_photo_seen: PackedByteArray = PackedByteArray()
+var _npc_seat_idx: PackedInt32Array = PackedInt32Array()
+var _npc_cluster_id: PackedInt32Array = PackedInt32Array()
+var _npc_utility_cd: PackedFloat32Array = PackedFloat32Array()
+var _npc_last_util_t: PackedFloat32Array = PackedFloat32Array()
+
+# --- Cached Outdoor Bench Pool (discovered ONCE from "sittable_anchors", 0 per-frame scans!) ---
+var _seats_discovered: bool = false
+var _seat_count: int = 0
+var _seat_pos: PackedVector3Array = PackedVector3Array()
+var _seat_yaw: PackedFloat32Array = PackedFloat32Array()
+var _seat_height: PackedFloat32Array = PackedFloat32Array()
+var _seat_occupants: Array[IslandNPC] = []
+var _seat_occ_npc_i: PackedInt32Array = PackedInt32Array()
+
+# --- Fixed 2-3 NPC Social Cluster Pool (MAX_CLUSTERS = 6, flat typed arrays, 0 alloc!) ---
+var _cl_active: PackedByteArray = PackedByteArray()
+var _cl_topic: PackedInt32Array = PackedInt32Array()
+var _cl_variant: PackedInt32Array = PackedInt32Array()
+var _cl_timer: PackedFloat32Array = PackedFloat32Array()
+var _cl_member_cnt: PackedInt32Array = PackedInt32Array()
+var _cl_center: PackedVector3Array = PackedVector3Array()
+var _cl_turn1_spoken: PackedByteArray = PackedByteArray()
+var _cl_turn2_spoken: PackedByteArray = PackedByteArray()
+var _cl_members: PackedInt32Array = PackedInt32Array()
+var _cl_member_pos: PackedVector3Array = PackedVector3Array()
 
 # --- Pre-allocated Reusable Scratch Buffers (0 runtime allocs!) ---
 var _query_idx_buf: PackedInt32Array = PackedInt32Array()
@@ -261,6 +399,7 @@ var _dk1_heli: Node3D = null
 var _missile_sim: Node = null
 var _living_ai: Node = null
 var _rainbow_mesh: Node3D = null
+var _surface_fleet: Node3D = null
 
 var _game_state: Node = null
 var _life_events: Node = null
@@ -271,9 +410,17 @@ var _tick_accum: float = 0.0
 var _elapsed_t: float = 0.0
 var _shelter_refresh_accum: float = 0.0
 var _combat_alert_active: bool = false
+var _garrison_order: String = ""
 var _storm_stage: int = 0
+var _storm_memory_recorded: bool = false
 var _rainbow_active: bool = false
 var _was_photo_mode_open: bool = false
+var _utility_cursor: int = 0
+var _prev_c295_phase: int = -1
+var _last_c295_arrival_mem_t: float = -999.0
+var _prev_vball_active: bool = false
+var _last_vball_mem_t: float = -999.0
+var _cluster_topic_cycle: int = 0
 
 var _active_missile_watch_timer: float = 0.0
 var _active_missile_idx: int = -1
@@ -295,6 +442,7 @@ func _init() -> void:
 func _ready() -> void:
 	_ensure_buffers_allocated(maxi(MAX_NPCS, _npcs.size()))
 	_ensure_autoloads_connected()
+	_discover_outdoor_seats_once()
 	if not _npcs.is_empty():
 		_rebuild_spatial_grid()
 
@@ -317,6 +465,7 @@ func _exit_tree() -> void:
 	_missile_sim = null
 	_living_ai = null
 	_rainbow_mesh = null
+	_surface_fleet = null
 	_game_state = null
 	_life_events = null
 	_interior_mgr = null
@@ -330,7 +479,30 @@ func _exit_tree() -> void:
 	_npc_evade_cd.clear()
 	_npc_photo_active.clear()
 	_npc_photo_seen.clear()
+	_npc_seat_idx.clear()
+	_npc_cluster_id.clear()
+	_npc_utility_cd.clear()
+	_npc_last_util_t.clear()
 	_query_idx_buf.clear()
+
+	_seat_pos.clear()
+	_seat_yaw.clear()
+	_seat_height.clear()
+	_seat_occupants.clear()
+	_seat_occ_npc_i.clear()
+	_seat_count = 0
+	_seats_discovered = false
+
+	_cl_active.clear()
+	_cl_topic.clear()
+	_cl_variant.clear()
+	_cl_timer.clear()
+	_cl_member_cnt.clear()
+	_cl_center.clear()
+	_cl_turn1_spoken.clear()
+	_cl_turn2_spoken.clear()
+	_cl_members.clear()
+	_cl_member_pos.clear()
 	_slot_cap = 0
 
 
@@ -341,6 +513,26 @@ func _ensure_buffers_allocated(min_npcs: int) -> void:
 	if _cell_heads.size() != GRID_CELLS:
 		_cell_heads.resize(GRID_CELLS)
 		_cell_heads.fill(-1)
+
+	if _cl_active.size() != MAX_CLUSTERS:
+		_cl_active.resize(MAX_CLUSTERS)
+		_cl_active.fill(0)
+		_cl_topic.resize(MAX_CLUSTERS)
+		_cl_topic.fill(0)
+		_cl_variant.resize(MAX_CLUSTERS)
+		_cl_variant.fill(0)
+		_cl_timer.resize(MAX_CLUSTERS)
+		_cl_timer.fill(0.0)
+		_cl_member_cnt.resize(MAX_CLUSTERS)
+		_cl_member_cnt.fill(0)
+		_cl_center.resize(MAX_CLUSTERS)
+		_cl_turn1_spoken.resize(MAX_CLUSTERS)
+		_cl_turn1_spoken.fill(0)
+		_cl_turn2_spoken.resize(MAX_CLUSTERS)
+		_cl_turn2_spoken.fill(0)
+		_cl_members.resize(CLUSTER_FLAT_SLOTS)
+		_cl_members.fill(-1)
+		_cl_member_pos.resize(CLUSTER_FLAT_SLOTS)
 
 	if _veh_buf.is_empty():
 		for _i in range(4):
@@ -365,6 +557,10 @@ func _ensure_buffers_allocated(min_npcs: int) -> void:
 	_npc_evade_cd.resize(_slot_cap)
 	_npc_photo_active.resize(_slot_cap)
 	_npc_photo_seen.resize(_slot_cap)
+	_npc_seat_idx.resize(_slot_cap)
+	_npc_cluster_id.resize(_slot_cap)
+	_npc_utility_cd.resize(_slot_cap)
+	_npc_last_util_t.resize(_slot_cap)
 	_query_idx_buf.resize(_slot_cap)
 	for i in range(prev_cap, _slot_cap):
 		_npc_next[i] = -1
@@ -374,6 +570,10 @@ func _ensure_buffers_allocated(min_npcs: int) -> void:
 		_npc_evade_cd[i] = 0.0
 		_npc_photo_active[i] = 0
 		_npc_photo_seen[i] = 0
+		_npc_seat_idx[i] = -1
+		_npc_cluster_id[i] = -1
+		_npc_utility_cd[i] = 1.5 + float((i * 11) % 7)
+		_npc_last_util_t[i] = 0.0
 		_query_idx_buf[i] = -1
 
 
@@ -386,12 +586,23 @@ func setup(npcs_ref: Array[IslandNPC], player_ref: Node3D) -> void:
 		_player = player_ref
 	_npc_count = _npcs.size()
 	_ensure_buffers_allocated(maxi(MAX_NPCS, _npc_count))
+	for s in range(_seat_count):
+		_seat_occupants[s] = null
+		_seat_occ_npc_i[s] = -1
+	_cl_active.fill(0)
+	_cl_members.fill(-1)
 	for i in range(_npc_count):
 		_npc_greet_cd[i] = 2.0 + float((i * 7) % 6)
 		_npc_spectacle_cd[i] = 0.0
 		_npc_evade_cd[i] = 0.0
 		_npc_photo_active[i] = 0
 		_npc_photo_seen[i] = 0
+		_npc_seat_idx[i] = -1
+		_npc_cluster_id[i] = -1
+		_npc_utility_cd[i] = 1.5 + float((i * 11) % 7)
+		_npc_last_util_t[i] = _elapsed_t
+	_utility_cursor = 0
+	_discover_outdoor_seats_once()
 	_rebuild_spatial_grid()
 
 
@@ -407,7 +618,9 @@ func bind_world_refs(ctx: Dictionary) -> void:
 		_traffic = ctx.get("traffic") as Node3D
 		_connect_traffic()
 	if ctx.has("c295_transport"):
+		_disconnect_c295()
 		_c295_transport = ctx.get("c295_transport") as Node3D
+		_connect_c295()
 	if ctx.has("c295_aewc"):
 		_c295_aewc = ctx.get("c295_aewc") as Node3D
 	if ctx.has("casa212"):
@@ -450,6 +663,11 @@ func _ensure_autoloads_connected() -> void:
 	_connect_jeep()
 	_connect_traffic()
 	_connect_missile_sim()
+	_connect_c295()
+	if _surface_fleet == null:
+		var root_sc := get_tree().current_scene
+		if root_sc != null:
+			_surface_fleet = root_sc.get_node_or_null("SurfaceFleet") as Node3D
 
 
 func _connect_jeep() -> void:
@@ -492,10 +710,23 @@ func _disconnect_missile_sim() -> void:
 			_missile_sim.disconnect("missile_impacted", on_missile_impacted)
 
 
+func _connect_c295() -> void:
+	if _c295_transport != null and is_instance_valid(_c295_transport):
+		if _c295_transport.has_signal("cargo_delivered") and not _c295_transport.is_connected("cargo_delivered", _on_c295_cargo_delivered):
+			_c295_transport.connect("cargo_delivered", _on_c295_cargo_delivered)
+
+
+func _disconnect_c295() -> void:
+	if _c295_transport != null and is_instance_valid(_c295_transport):
+		if _c295_transport.has_signal("cargo_delivered") and _c295_transport.is_connected("cargo_delivered", _on_c295_cargo_delivered):
+			_c295_transport.disconnect("cargo_delivered", _on_c295_cargo_delivered)
+
+
 func _disconnect_all_signals() -> void:
 	_disconnect_jeep()
 	_disconnect_traffic()
 	_disconnect_missile_sim()
+	_disconnect_c295()
 	if _game_state != null and is_instance_valid(_game_state):
 		if _game_state.has_signal("photo_saved") and _game_state.is_connected("photo_saved", _on_photo_saved):
 			_game_state.disconnect("photo_saved", _on_photo_saved)
@@ -668,13 +899,17 @@ func compute_grid_separation(npc: IslandNPC) -> Vector2:
 
 
 # ==============================================================================
-# MAIN 10 Hz BRAIN TICK (ZERO RUNTIME ALLOCATIONS)
+# MAIN TICK: TIME-SLICED UTILITY AI (EVERY FRAME, 10 NPCS/SLICE) + 10 Hz BRAIN
 # ==============================================================================
 func _process(delta: float) -> void:
 	if delta <= 0.00001:
 		return
 	var dt := minf(delta, 0.10)
 	_elapsed_t += dt
+
+	# Time-sliced Utility AI runs 10 NPCs per frame (~7.1 Hz/NPC at 60 FPS, 0 heap allocs!)
+	_tick_utility_slice()
+
 	_tick_accum += dt
 	if _tick_accum < BRAIN_TICK_INTERVAL:
 		return
@@ -689,6 +924,8 @@ func _tick_brain(step_dt: float) -> void:
 		return
 	if _npc_count > _slot_cap:
 		_ensure_buffers_allocated(_npc_count)
+	if not _seats_discovered:
+		_discover_outdoor_seats_once()
 
 	# Decay global & per-NPC cooldowns (flat arrays, zero allocations)
 	if _global_greet_cd > 0.0:
@@ -720,17 +957,22 @@ func _tick_brain(step_dt: float) -> void:
 	else:
 		_shelter_refresh_accum = 0.0
 
-	# 4. P80: Live missile sky tracking + low-flying aircraft spectacle reactions
+	# 4. P80: Live missile sky tracking + low-flying aircraft spectacle reactions + episodic event detectors
 	if _active_missile_watch_timer > 0.0:
 		_active_missile_watch_timer = maxf(0.0, _active_missile_watch_timer - step_dt)
 		_tick_active_missile_gaze()
 	_tick_low_flying_aircraft()
+	_tick_world_episodic_detectors()
 
 	# 5. P70: Photo Mode posing & Natural Commander Greeting
 	var is_cinematic := (_game_state != null and bool(_game_state.get("cinematic_playing")))
 	if not is_cinematic:
 		_tick_photo_mode()
 		_tick_commander_greeting()
+
+	# 6. P36-P42 Maintenance: Bench reservations (Polite Commander Yield) & 2-Turn Social Clusters
+	_tick_seat_reservations()
+	_tick_social_clusters(step_dt)
 
 
 # ==============================================================================
@@ -934,14 +1176,18 @@ func on_combat_alert_changed(active: bool) -> void:
 			var npc := _npcs[i]
 			if npc != null and is_instance_valid(npc):
 				npc.clear_brain_reflex("combat_shelter")
+				npc.compute_duty_lock()
 		return
 
+	clear_all_utility_behaviors()
 	var ref_pos := _get_observer_pos()
 	var barks_used := 0
 	for i in range(_npc_count):
 		var npc := _npcs[i]
 		if npc == null or not is_instance_valid(npc):
 			continue
+		npc.record_episodic_event("combat_alert", -0.04)
+		npc.compute_duty_lock()
 		if npc.is_military or not npc.is_physically_outdoors() or npc.is_busy_locked():
 			continue
 		var shelter_pos := npc.get_nearest_shelter_pos()
@@ -960,6 +1206,7 @@ func on_storm_stage_changed(stage: int, _label: String) -> void:
 		return
 
 	if stage <= 0:
+		_storm_memory_recorded = false
 		for i in range(_npc_count):
 			var npc := _npcs[i]
 			if npc != null and is_instance_valid(npc):
@@ -967,6 +1214,7 @@ func on_storm_stage_changed(stage: int, _label: String) -> void:
 		return
 
 	if stage == 4:
+		_storm_memory_recorded = false
 		for i in range(_npc_count):
 			var npc := _npcs[i]
 			if npc != null and is_instance_valid(npc):
@@ -974,6 +1222,10 @@ func on_storm_stage_changed(stage: int, _label: String) -> void:
 		_trigger_rainbow_viewing()
 		return
 
+	clear_all_utility_behaviors()
+	var record_storm_now := not _storm_memory_recorded
+	if record_storm_now:
+		_storm_memory_recorded = true
 	var ref_pos := _get_observer_pos()
 	var barks_used := 0
 	var prio := 90 if stage == 1 else 92
@@ -984,6 +1236,8 @@ func on_storm_stage_changed(stage: int, _label: String) -> void:
 		var npc := _npcs[i]
 		if npc == null or not is_instance_valid(npc):
 			continue
+		if record_storm_now:
+			npc.record_episodic_event("storm", -0.06)
 		if not npc.is_physically_outdoors() or npc.is_busy_locked():
 			continue
 		if _is_fixed_post_npc(npc):
@@ -1037,7 +1291,10 @@ func _trigger_rainbow_viewing() -> void:
 		var npc := _npcs[i]
 		if npc == null or not is_instance_valid(npc):
 			continue
-		if not npc.is_physically_outdoors() or npc.is_busy_locked() or _is_fixed_post_npc(npc):
+		if not npc.is_physically_outdoors():
+			continue
+		npc.record_episodic_event("rainbow", 0.16)
+		if npc.is_busy_locked() or _is_fixed_post_npc(npc):
 			continue
 		if npc.get_reflex_priority() > 82:
 			continue
@@ -1114,7 +1371,10 @@ func on_missile_launched(system_type: String, site_id: String, missile_idx: int)
 	for fi in range(found):
 		var idx := _query_idx_buf[fi]
 		var npc := _npcs[idx]
-		if npc == null or not is_instance_valid(npc) or npc.is_busy_locked():
+		if npc == null or not is_instance_valid(npc):
+			continue
+		npc.record_episodic_event("missile_launch", 0.08)
+		if npc.is_busy_locked():
 			continue
 		if npc.get_reflex_priority() > 80:
 			continue
@@ -1169,6 +1429,7 @@ func on_missile_impacted(system_type: String, hit_target: bool, impact_pos: Vect
 		if not in_range:
 			continue
 
+		npc.record_episodic_event("missile_launch", 0.10 if hit_target else 0.02)
 		var bark := ""
 		if barks_used < 3 and npos.distance_squared_to(ref_pos) <= BARK_VISIBLE_DIST_SQ:
 			if not hit_target:
@@ -1375,9 +1636,12 @@ func _on_photo_saved(_entry: Dictionary) -> void:
 		var npc := _npcs[i]
 		if npc == null or not is_instance_valid(npc):
 			continue
-		if _npc_photo_active[i] == 0 and npc.get_reflex_mode() != "photo_mode":
-			continue
 		var d2 := npc.global_position.distance_squared_to(ref_pos)
+		var was_posing := (_npc_photo_active[i] != 0 or npc.get_reflex_mode() == "photo_mode")
+		if was_posing or (npc.is_talkable_in_current_context() and d2 <= 12.0 * 12.0):
+			npc.record_episodic_event("photo_taken", 0.12)
+		if not was_posing:
+			continue
 		if d2 < best1_d2:
 			best2_idx = best1_idx
 			best2_d2 = best1_d2
@@ -1450,6 +1714,7 @@ func _tick_commander_greeting() -> void:
 	var delay := _human_delay(chosen._rng_seed, 10)
 	if chosen.apply_brain_reflex("player_greet", 70, 3.2, Vector3.INF, ppos, pose, greet_line, delay):
 		chosen.set_gaze_override(ppos + Vector3(0.0, 1.56, 0.0), 3.2, 70)
+		chosen.last_player_greet_t = float(Time.get_ticks_msec()) * 0.001
 		_npc_greet_cd[best_idx] = 45.0 + float((chosen._rng_seed * 13 + int(_elapsed_t)) % 46)
 		_global_greet_cd = 5.5
 
@@ -1521,3 +1786,820 @@ func _get_observer_pos() -> Vector3:
 	if _player != null and is_instance_valid(_player):
 		return _player.global_position
 	return Vector3.ZERO
+
+
+# ==============================================================================
+# V6.8.0 DUTY LOCK SYNC, OUTDOOR BENCH DISCOVERY & POLITE COMMANDER YIELD
+# ==============================================================================
+func set_garrison_order_state(order_id: String, combat_active: bool) -> void:
+	_garrison_order = order_id
+	_combat_alert_active = combat_active
+	if combat_active or order_id == "combat_alert" or order_id == "flag_parade":
+		clear_all_utility_behaviors()
+
+
+func is_duty_order_locked_for_npc(npc: IslandNPC) -> bool:
+	if _combat_alert_active or _garrison_order == "combat_alert" or _garrison_order == "flag_parade":
+		return true
+	if _garrison_order == "brigade_training" and npc != null and npc.is_military:
+		return true
+	return false
+
+
+func clear_all_utility_behaviors() -> void:
+	for cid in range(MAX_CLUSTERS):
+		if _cl_active[cid] != 0:
+			_dissolve_cluster(cid, false)
+	for s in range(_seat_count):
+		if _seat_occupants[s] != null:
+			var occ := _seat_occupants[s]
+			_release_seat_slot(s)
+			if is_instance_valid(occ) and occ.get_reflex_mode() == "utility_seat":
+				occ.clear_brain_reflex("utility_seat")
+	for i in range(_npc_count):
+		var npc := _npcs[i]
+		if npc != null and is_instance_valid(npc):
+			var p := npc.get_reflex_priority()
+			if p > 0 and p <= 50:
+				npc.clear_brain_reflex()
+
+
+func _discover_outdoor_seats_once() -> void:
+	if _seats_discovered or not is_inside_tree():
+		return
+	var tree := get_tree()
+	if tree == null:
+		return
+	var anchors := tree.get_nodes_in_group("sittable_anchors")
+	if anchors.is_empty():
+		return
+	_seats_discovered = true
+	_seat_pos.clear()
+	_seat_yaw.clear()
+	_seat_height.clear()
+	_seat_occupants.clear()
+	_seat_occ_npc_i.clear()
+
+	for i in range(anchors.size()):
+		var node := anchors[i]
+		if node == null or not is_instance_valid(node) or not (node is Node3D):
+			continue
+		var n3 := node as Node3D
+		var spos: Vector3 = n3.get_meta("seat_pos", n3.global_position)
+		# Skip indoor seats (Y < -10m) and offshore DK1 platform seats!
+		if spos.y < -10.0 or spos.y > 12.0:
+			continue
+		var stype: String = str(n3.get_meta("seat_type", "stone_bench"))
+		# Skip offshore DK1 bench and Market Tea Stools (facing North straight into solid veranda table collider;
+		# South stools stay reserved for Commander while LivingIslandAI staffs the North market stools!)
+		if stype == "dk1_tea_bench" or stype == "market_tea_stool" or spos.x < -340.0 or spos.x > 340.0 or spos.z < -460.0 or spos.z > 40.0:
+			continue
+		var syaw: float = float(n3.get_meta("yaw", n3.global_rotation.y))
+		var sh: float = float(n3.get_meta("seat_height", 0.49))
+		if sh <= 0.05:
+			sh = 0.49
+		_seat_pos.append(spos)
+		_seat_yaw.append(syaw)
+		_seat_height.append(sh)
+		_seat_occupants.append(null)
+		_seat_occ_npc_i.append(-1)
+	_seat_count = _seat_pos.size()
+
+
+func release_npc_seat(npc: IslandNPC) -> void:
+	if npc == null or _seat_count <= 0:
+		return
+	for s in range(_seat_count):
+		if _seat_occupants[s] == npc:
+			_release_seat_slot(s)
+			return
+
+
+func _release_seat_slot(seat_idx: int) -> void:
+	if seat_idx < 0 or seat_idx >= _seat_count:
+		return
+	var npc_i := _seat_occ_npc_i[seat_idx]
+	if npc_i >= 0 and npc_i < _slot_cap and _npc_seat_idx[npc_i] == seat_idx:
+		_npc_seat_idx[npc_i] = -1
+	_seat_occupants[seat_idx] = null
+	_seat_occ_npc_i[seat_idx] = -1
+
+
+func _tick_seat_reservations() -> void:
+	if _seat_count <= 0:
+		return
+	var check_player := (_player != null and is_instance_valid(_player) and not _is_player_strictly_indoors())
+	var ppos := _player.global_position if check_player else Vector3.ZERO
+	var yield_r2 := UTILITY_BENCH_PLAYER_YIELD_M * UTILITY_BENCH_PLAYER_YIELD_M
+
+	for s in range(_seat_count):
+		var occ := _seat_occupants[s]
+		if occ == null:
+			continue
+		var npc_i := _seat_occ_npc_i[s]
+		if not is_instance_valid(occ) or not occ.is_physically_outdoors() or occ.get_reflex_mode() != "utility_seat" or occ.duty_lock >= 0.5:
+			_release_seat_slot(s)
+			continue
+		if check_player:
+			var spos := _seat_pos[s]
+			if absf(ppos.y - spos.y) < 2.2:
+				var dx := ppos.x - spos.x
+				var dz := ppos.z - spos.z
+				if dx * dx + dz * dz < yield_r2:
+					var was_close := occ._reflex_seated or occ.global_position.distance_squared_to(spos) <= 9.0
+					var syaw := _seat_yaw[s]
+					_release_seat_slot(s)
+					occ.clear_brain_reflex("utility_seat")
+					if npc_i >= 0 and npc_i < _slot_cap:
+						_npc_utility_cd[npc_i] = 20.0
+					if was_close:
+						var fwd_x := -sin(syaw)
+						var fwd_z := -cos(syaw)
+						var side_sign := 1.0 if ((occ._rng_seed % 2) == 0) else -1.0
+						var right_x := cos(syaw) * side_sign
+						var right_z := -sin(syaw) * side_sign
+						var clear_raw := Vector3(spos.x + fwd_x * 1.15 + right_x * 1.10, spos.y, spos.z + fwd_z * 1.15 + right_z * 1.10)
+						var clear_pos := occ.snap_point_to_navmesh(clear_raw)
+						var bark := _pick_from_pool(BARK_SEAT_YIELD_MIL if occ.is_military else BARK_SEAT_YIELD_CIV, occ._rng_seed)
+						var pose := "salute" if occ.is_military else "wave"
+						occ.apply_brain_reflex("seat_yield", 55, 2.8, clear_pos, ppos, pose, bark, 0.0)
+						occ.set_gaze_override(ppos + Vector3(0.0, 1.56, 0.0), 2.8, 56)
+
+
+func _find_best_free_seat(npc_idx: int, npc_pos: Vector3, max_dist: float) -> int:
+	if _seat_count <= 0:
+		return -1
+	var check_player := (_player != null and is_instance_valid(_player) and not _is_player_strictly_indoors())
+	var ppos := _player.global_position if check_player else Vector3.ZERO
+	var excl_r2 := UTILITY_BENCH_PLAYER_EXCLUDE_M * UTILITY_BENCH_PLAYER_EXCLUDE_M
+	var near_r2 := UTILITY_BENCH_PLAYER_RESERVE_M * UTILITY_BENCH_PLAYER_RESERVE_M
+	var max_d2 := max_dist * max_dist
+
+	var free_near_player := 0
+	if check_player:
+		for s in range(_seat_count):
+			if _seat_occupants[s] != null:
+				continue
+			var sp := _seat_pos[s]
+			var dxp := sp.x - ppos.x
+			var dzp := sp.z - ppos.z
+			if dxp * dxp + dzp * dzp <= near_r2:
+				free_near_player += 1
+
+	var best_s := -1
+	var best_score := 1e12
+	var start_s := (npc_idx * 3) % _seat_count
+	for off in range(_seat_count):
+		var s := (start_s + off) % _seat_count
+		if _seat_occupants[s] != null:
+			continue
+		var sp := _seat_pos[s]
+		var dx := sp.x - npc_pos.x
+		var dz := sp.z - npc_pos.z
+		var d2 := dx * dx + dz * dz
+		if d2 > max_d2:
+			continue
+		if check_player:
+			var dxp := sp.x - ppos.x
+			var dzp := sp.z - ppos.z
+			var dp2 := dxp * dxp + dzp * dzp
+			if dp2 < excl_r2:
+				continue
+			if dp2 <= near_r2 and free_near_player <= 1:
+				continue
+		# Avoid seats already physically occupied by a non-utility NPC within 0.85m
+		var near_occ := _query_nearby_indices(Vector2(sp.x, sp.z), 0.90, _query_idx_buf)
+		var seat_crowded := false
+		for ni in range(near_occ):
+			var oi := _query_idx_buf[ni]
+			if oi != npc_idx:
+				seat_crowded = true
+				break
+		if seat_crowded:
+			continue
+		# Slight deterministic spread so neighbors diversify across nearby benches
+		var jitter := float((npc_idx * 17 + s * 13) % 7) * 4.0
+		var score := d2 + jitter
+		if score < best_score:
+			best_score = score
+			best_s = s
+	return best_s
+
+
+# ==============================================================================
+# V6.8.0 TIME-SLICED UTILITY AI (10 NPCS/FRAME ~7.1 Hz/NPC, ZERO ALLOC)
+# ==============================================================================
+func _tick_utility_slice() -> void:
+	_npc_count = _npcs.size()
+	if _npc_count <= 0:
+		return
+	if _npc_count > _slot_cap:
+		_ensure_buffers_allocated(_npc_count)
+	if _is_player_strictly_indoors():
+		return
+
+	var block_actions := _combat_alert_active or (_storm_stage >= 1 and _storm_stage <= 3)
+	if not block_actions and _game_state != null:
+		var w_str := str(_game_state.get("weather"))
+		if w_str == "rain" or w_str == "storm":
+			block_actions = true
+		elif bool(_game_state.get("cinematic_playing")) or bool(_game_state.get("photo_mode_open")):
+			block_actions = true
+
+	var slice_n := mini(UTILITY_SLICE_SIZE, _npc_count)
+	for _k in range(slice_n):
+		var idx := _utility_cursor
+		_utility_cursor = (_utility_cursor + 1) % _npc_count
+		var npc := _npcs[idx]
+		if npc == null or not is_instance_valid(npc):
+			continue
+		var dt_slice := clampf(_elapsed_t - _npc_last_util_t[idx], 0.0, 0.50)
+		_npc_last_util_t[idx] = _elapsed_t
+		if _npc_utility_cd[idx] > 0.0:
+			_npc_utility_cd[idx] = maxf(0.0, _npc_utility_cd[idx] - dt_slice)
+
+		if not npc.is_physically_outdoors():
+			npc.need_rest = maxf(0.08, npc.need_rest - dt_slice * 0.015)
+			continue
+
+		npc.compute_duty_lock()
+
+		var rmode := npc.get_reflex_mode()
+		if rmode == "utility_seat":
+			if npc._reflex_seated:
+				npc.need_rest = maxf(0.05, npc.need_rest - dt_slice * 0.032)
+				npc.need_refreshment = maxf(0.05, npc.need_refreshment - dt_slice * 0.028)
+				npc.mood_energy = minf(1.0, npc.mood_energy + dt_slice * 0.008)
+			continue
+		elif rmode == "utility_social":
+			npc.need_social = maxf(0.05, npc.need_social - dt_slice * 0.035)
+			continue
+		elif rmode == "utility_micro":
+			npc.need_curiosity = maxf(0.05, npc.need_curiosity - dt_slice * 0.034)
+			npc.need_rest = maxf(0.05, npc.need_rest - dt_slice * 0.016)
+			continue
+
+		# Advance scalar needs smoothly (pure scalar math, 0 alloc!)
+		npc.need_rest = minf(1.0, npc.need_rest + dt_slice * 0.0042)
+		npc.need_social = minf(1.0, npc.need_social + dt_slice * 0.0048)
+		npc.need_refreshment = minf(1.0, npc.need_refreshment + dt_slice * 0.0038)
+		npc.need_curiosity = minf(1.0, npc.need_curiosity + dt_slice * 0.0044)
+		npc.mood_energy = lerpf(npc.mood_energy, 0.76, clampf(dt_slice * 0.004, 0.0, 0.1))
+
+		# Strict Duty Lock & Reflex Guardrails: sentries/operators/busy/alerted NPCs NEVER leave post!
+		if block_actions or npc.duty_lock >= 0.5 or npc.is_busy_locked():
+			continue
+		if npc.get_reflex_priority() >= 35 or npc._reaction_timer > 0.0 or npc._pair_timer > 0.0:
+			continue
+		if _npc_utility_cd[idx] > 0.0 or _npc_seat_idx[idx] >= 0 or _npc_cluster_id[idx] >= 0:
+			continue
+
+		# Score 3 Utility Candidates (pure scalar math, 0 heap allocs!)
+		var s_seat := maxf(npc.need_rest, npc.need_refreshment) * 1.04 + (0.06 if not npc.is_child else -0.06)
+		var s_social := npc.need_social * 1.08 + (0.05 if npc.is_child else 0.0)
+		var s_micro := npc.need_curiosity * 1.02 + npc.need_rest * 0.15
+
+		var best_s := maxf(s_seat, maxf(s_social, s_micro))
+		if best_s < 0.52:
+			continue
+
+		var started := false
+		if s_social >= s_seat and s_social >= s_micro:
+			started = _try_form_social_cluster(idx)
+			if not started and s_seat >= s_micro:
+				started = _try_start_utility_seat(idx, npc)
+			if not started:
+				started = _try_start_utility_micro(idx, npc)
+		elif s_seat >= s_micro:
+			started = _try_start_utility_seat(idx, npc)
+			if not started and s_social >= s_micro:
+				started = _try_form_social_cluster(idx)
+			if not started:
+				started = _try_start_utility_micro(idx, npc)
+		else:
+			started = _try_start_utility_micro(idx, npc)
+			if not started and s_seat >= s_social:
+				started = _try_start_utility_seat(idx, npc)
+			if not started:
+				started = _try_form_social_cluster(idx)
+
+		if not started:
+			_npc_utility_cd[idx] = 6.0
+
+
+func _try_start_utility_seat(idx: int, npc: IslandNPC) -> bool:
+	if _seat_count <= 0:
+		return false
+	var seat_idx := _find_best_free_seat(idx, npc.global_position, UTILITY_BENCH_SEARCH_M)
+	if seat_idx < 0:
+		return false
+
+	var spos := _seat_pos[seat_idx]
+	var syaw := _seat_yaw[seat_idx]
+	var sh := _seat_height[seat_idx]
+	var look_pt := spos + Vector3(-sin(syaw) * 4.0, 1.35, -cos(syaw) * 4.0)
+
+	var pose := "sit_chair"
+	var prop := "none"
+	var is_monk := (npc.body_type == "monk_elder")
+	if npc.is_child:
+		pose = "sit_talk" if ((npc._rng_seed + int(_elapsed_t)) % 2 == 0) else "sit_chair"
+		prop = "none"
+	elif is_monk:
+		pose = "drink_tea" if npc.need_refreshment >= npc.need_rest else "sit_chair"
+		prop = "coffee_cup" if pose == "drink_tea" else "none"
+	elif npc.need_refreshment >= npc.need_rest:
+		pose = "drink_tea"
+		prop = "coffee_cup"
+	elif ((npc._rng_seed + int(_elapsed_t)) % 3) == 0:
+		pose = "check_phone"
+		prop = "smartphone"
+	else:
+		pose = "sit_talk" if (npc._rng_seed % 2 == 0) else "sit_chair"
+		prop = "none"
+
+	var walk_dist := Vector2(spos.x - npc.global_position.x, spos.z - npc.global_position.z).length()
+	var dwell_sec := 16.0 + float((npc._rng_seed * 7 + int(_elapsed_t)) % 13) # 16..28s
+	var total_dur := dwell_sec + walk_dist * 0.52 + 2.5
+	var delay := _human_delay(npc._rng_seed, 12) * 0.5
+	if npc.apply_brain_reflex("utility_seat", 40, total_dur, spos, look_pt, pose, "", delay, prop, sh):
+		_seat_occupants[seat_idx] = npc
+		_seat_occ_npc_i[seat_idx] = idx
+		_npc_seat_idx[idx] = seat_idx
+		_npc_utility_cd[idx] = total_dur + 12.0 + float(npc._rng_seed % 10)
+		return true
+	return false
+
+
+func _try_start_utility_micro(idx: int, npc: IslandNPC) -> bool:
+	var npos := npc.global_position
+	var roll := absi(npc._rng_seed + int(_elapsed_t * 0.5)) % 4
+
+	# 1. Watch live island activity (HQ-571 at Mainland Port or C-295M at Stand 1) when within < 85m
+	if roll == 0 or npc.need_curiosity >= 0.72:
+		if _is_hq571_near_port():
+			var d_port_sq := Vector2(npos.x - MAINLAND_PORT_CENTER.x, npos.z - MAINLAND_PORT_CENTER.z).length_squared()
+			if d_port_sq <= UTILITY_WATCH_ACTIVITY_M * UTILITY_WATCH_ACTIVITY_M:
+				var spot_p := PORT_WATCH_SPOTS[absi(npc._rng_seed) % PORT_WATCH_SPOTS.size()]
+				var ship_xz := _get_hq571_pos_xz()
+				var look_ship := Vector3(ship_xz.x, 5.5, ship_xz.y)
+				var w_dist_p := Vector2(spot_p.x - npos.x, spot_p.z - npos.z).length()
+				var dur_p := 10.5 + float(npc._rng_seed % 5) + w_dist_p * 0.50
+				if npc.apply_brain_reflex("utility_micro", 36, dur_p, spot_p, look_ship, "watch_sky", "", _human_delay(npc._rng_seed, 14) * 0.5):
+					npc.set_gaze_override(look_ship, dur_p, 38)
+					_npc_utility_cd[idx] = dur_p + 14.0
+					return true
+		if _is_c295_at_stand1():
+			var d_air_sq := Vector2(npos.x - C295_STAND1_LOOK.x, npos.z - C295_STAND1_LOOK.z).length_squared()
+			if d_air_sq <= UTILITY_WATCH_ACTIVITY_M * UTILITY_WATCH_ACTIVITY_M:
+				var spot_a := AIRFIELD_WATCH_SPOTS[absi(npc._rng_seed) % AIRFIELD_WATCH_SPOTS.size()]
+				var w_dist_a := Vector2(spot_a.x - npos.x, spot_a.z - npos.z).length()
+				var dur_a := 10.5 + float(npc._rng_seed % 5) + w_dist_a * 0.50
+				if npc.apply_brain_reflex("utility_micro", 36, dur_a, spot_a, C295_STAND1_LOOK, "watch_sky", "", _human_delay(npc._rng_seed, 15) * 0.5):
+					npc.set_gaze_override(C295_STAND1_LOOK, dur_a, 38)
+					_npc_utility_cd[idx] = dur_a + 14.0
+					return true
+
+	# 2. Admire sea from nearest pre-baked coastal seawall lookout (< 38m)
+	if roll <= 1:
+		var best_li := -1
+		var best_d2 := UTILITY_SEAWALL_SEARCH_M * UTILITY_SEAWALL_SEARCH_M
+		var check_p := (_player != null and is_instance_valid(_player) and not _is_player_strictly_indoors())
+		var ppos := _player.global_position if check_p else Vector3.ZERO
+		for li in range(SEAWALL_LOOKOUTS.size()):
+			var lp := SEAWALL_LOOKOUTS[li]
+			var dx := lp.x - npos.x
+			var dz := lp.z - npos.z
+			var d2 := dx * dx + dz * dz
+			if d2 > best_d2:
+				continue
+			if check_p:
+				var dpx := lp.x - ppos.x
+				var dpz := lp.z - ppos.z
+				if dpx * dpx + dpz * dpz < 2.6 * 2.6:
+					continue
+			best_d2 = d2
+			best_li = li
+		if best_li >= 0:
+			var lpos := SEAWALL_LOOKOUTS[best_li]
+			var ldir := SEAWALL_LOOK_DIRS[best_li]
+			# Subtle deterministic lateral offset so 2 NPCs admiring the sea stand side by side
+			var lat_off := (float(npc._rng_seed % 5) - 2.0) * 0.65
+			var target_sea := Vector3(lpos.x - ldir.z * lat_off, lpos.y, lpos.z + ldir.x * lat_off)
+			var look_sea := target_sea + ldir * 28.0 + Vector3(0.0, 2.2, 0.0)
+			var walk_d := sqrt(best_d2)
+			var dur_sea := 9.5 + float(npc._rng_seed % 5) + walk_d * 0.50
+			var sea_pose := "watch_sky" if (npc._rng_seed % 2 == 0) else "idle"
+			if npc.apply_brain_reflex("utility_micro", 36, dur_sea, target_sea, look_sea, sea_pose, "", _human_delay(npc._rng_seed, 16) * 0.5):
+				npc.set_gaze_override(look_sea, dur_sea, 38)
+				_npc_utility_cd[idx] = dur_sea + 14.0
+				return true
+
+	# 3. In-place stretch_relax (4.0s)
+	if roll == 2 or npc.is_child or npc.body_type == "monk_elder" or (roll != 3 and npc.need_rest >= npc.need_curiosity):
+		if npc.apply_brain_reflex("utility_micro", 36, 4.0, Vector3.INF, Vector3.INF, "stretch_relax", "", _human_delay(npc._rng_seed, 17) * 0.4, "none", 0.0):
+			npc.need_rest = maxf(0.10, npc.need_rest - 0.22)
+			_npc_utility_cd[idx] = 16.0 + float(npc._rng_seed % 8)
+			return true
+
+	# 4. In-place check_phone with smartphone prop (5.5s, adults only)
+	if npc.apply_brain_reflex("utility_micro", 36, 5.5, Vector3.INF, Vector3.INF, "check_phone", "", _human_delay(npc._rng_seed, 18) * 0.4, "smartphone", 0.0):
+		npc.need_curiosity = maxf(0.10, npc.need_curiosity - 0.26)
+		_npc_utility_cd[idx] = 18.0 + float(npc._rng_seed % 8)
+		return true
+	return false
+
+
+# ==============================================================================
+# V6.8.0 2-3 NPC 2-TURN CONVERSATIONAL CLUSTERS (MAX_CLUSTERS=6, ZERO ALLOC)
+# ==============================================================================
+func _try_form_social_cluster(seed_idx: int) -> bool:
+	var cid := -1
+	for c in range(MAX_CLUSTERS):
+		if _cl_active[c] == 0:
+			cid = c
+			break
+	if cid < 0:
+		return false
+
+	var npc_a := _npcs[seed_idx]
+	if npc_a == null or not is_instance_valid(npc_a):
+		return false
+	var pos_a := npc_a.global_position
+	var found := _query_nearby_indices(Vector2(pos_a.x, pos_a.z), UTILITY_SOCIAL_SEARCH_M, _query_idx_buf)
+	if found < 2:
+		return false
+
+	var idx_b := -1
+	var best_b_score := -1.0
+	var idx_c := -1
+	var best_c_score := -1.0
+
+	for fi in range(found):
+		var oi := _query_idx_buf[fi]
+		if oi == seed_idx or oi < 0 or oi >= _npc_count:
+			continue
+		if _npc_cluster_id[oi] >= 0 or _npc_seat_idx[oi] >= 0 or _npc_utility_cd[oi] > 0.0:
+			continue
+		var other := _npcs[oi]
+		if other == null or not is_instance_valid(other) or not other.is_physically_outdoors():
+			continue
+		if absf(other.global_position.y - pos_a.y) > 1.8:
+			continue
+		if other.compute_duty_lock() >= 0.5 or other.is_busy_locked():
+			continue
+		if other.get_reflex_priority() >= 35 or other._reaction_timer > 0.0 or other._pair_timer > 0.0:
+			continue
+		var d2 := other.global_position.distance_squared_to(pos_a)
+		if d2 < 0.85 * 0.85 or d2 > UTILITY_SOCIAL_SEARCH_M * UTILITY_SOCIAL_SEARCH_M:
+			continue
+		var p_score := other.need_social + (1.0 - sqrt(d2) / UTILITY_SOCIAL_SEARCH_M) * 0.45
+		if p_score > best_b_score:
+			idx_c = idx_b
+			best_c_score = best_b_score
+			idx_b = oi
+			best_b_score = p_score
+		elif p_score > best_c_score:
+			idx_c = oi
+			best_c_score = p_score
+
+	if idx_b < 0:
+		return false
+
+	var npc_b := _npcs[idx_b]
+	var npc_c: IslandNPC = _npcs[idx_c] if idx_c >= 0 else null
+	var m_cnt := 3 if npc_c != null else 2
+
+	# Compute meeting center snapped to NavMesh, clear of vehicle roads & player!
+	var raw_center := (pos_a + npc_b.global_position + npc_c.global_position) / 3.0 if m_cnt == 3 else (pos_a + npc_b.global_position) * 0.5
+	raw_center = _nudge_clear_of_roads(raw_center)
+	var center := npc_a.snap_point_to_navmesh(raw_center)
+	if center.y < 2.22 or not _is_clear_of_roads(center):
+		return false
+	if _player != null and is_instance_valid(_player) and not _is_player_strictly_indoors():
+		var dpx := center.x - _player.global_position.x
+		var dpz := center.z - _player.global_position.z
+		if dpx * dpx + dpz * dpz < 2.4 * 2.4:
+			return false
+
+	# Arrange 2-3 members cleanly on a 1.5-2.0m circle facing center (radius 0.84m for 2 -> 1.68m; 0.95m for 3 -> 1.65m chord)
+	var ring_r := 0.95 if m_cnt == 3 else 0.84
+	var base_ang := atan2(pos_a.z - center.z, pos_a.x - center.x)
+	var step_ang := TAU / float(m_cnt)
+	var flat_base := cid * MAX_CLUSTER_MEMBERS
+
+	_cl_members[flat_base + 0] = seed_idx
+	_cl_members[flat_base + 1] = idx_b
+	_cl_members[flat_base + 2] = idx_c
+
+	var applied_all := true
+	for mi in range(m_cnt):
+		var m_idx := _cl_members[flat_base + mi]
+		var m_npc := _npcs[m_idx]
+		var ang := base_ang + float(mi) * step_ang
+		var raw_spot := Vector3(center.x + cos(ang) * ring_r, center.y, center.z + sin(ang) * ring_r)
+		var spot := m_npc.snap_point_to_navmesh(raw_spot)
+		_cl_member_pos[flat_base + mi] = spot
+		var delay := _human_delay(m_npc._rng_seed, 19 + mi) * 0.45
+		if not m_npc.apply_brain_reflex("utility_social", 42, 16.0, spot, center, "idle", "", delay):
+			applied_all = false
+			break
+
+	if not applied_all:
+		for mi in range(m_cnt):
+			var m_idx := _cl_members[flat_base + mi]
+			if m_idx >= 0 and m_idx < _npc_count:
+				var mn := _npcs[m_idx]
+				if mn != null and is_instance_valid(mn) and mn.get_reflex_mode() == "utility_social":
+					mn.clear_brain_reflex("utility_social")
+			_cl_members[flat_base + mi] = -1
+		return false
+
+	# Choose contextual topic (0=weather, 1=HQ-571, 2=C-295M, 3=volleyball, 4=mainland family)
+	_cluster_topic_cycle = (_cluster_topic_cycle + 1) & 0x7FFFFFFF
+	var topic := _cluster_topic_cycle % 5
+	if _is_hq571_near_port() and (_cluster_topic_cycle % 3 == 0):
+		topic = 1
+	elif _is_c295_at_stand1() and (_cluster_topic_cycle % 3 == 1):
+		topic = 2
+	elif _prev_vball_active and (_cluster_topic_cycle % 2 == 0):
+		topic = 3
+
+	_cl_active[cid] = 1 # walking_in
+	_cl_topic[cid] = topic
+	_cl_variant[cid] = (npc_a._rng_seed + _cluster_topic_cycle) % 2
+	_cl_timer[cid] = 0.0
+	_cl_member_cnt[cid] = m_cnt
+	_cl_center[cid] = center
+	_cl_turn1_spoken[cid] = 0
+	_cl_turn2_spoken[cid] = 0
+	for mi in range(m_cnt):
+		var m_idx := _cl_members[flat_base + mi]
+		_npc_cluster_id[m_idx] = cid
+		_npc_utility_cd[m_idx] = 22.0 + float(mi * 2)
+	return true
+
+
+func _tick_social_clusters(step_dt: float) -> void:
+	var ref_pos := _get_observer_pos()
+	for cid in range(MAX_CLUSTERS):
+		var state := _cl_active[cid]
+		if state == 0:
+			continue
+		var m_cnt := _cl_member_cnt[cid]
+		var flat_base := cid * MAX_CLUSTER_MEMBERS
+		var valid := (m_cnt >= 2)
+		var all_arrived := true
+
+		for mi in range(m_cnt):
+			var m_idx := _cl_members[flat_base + mi]
+			if m_idx < 0 or m_idx >= _npc_count:
+				valid = false
+				break
+			var mn := _npcs[m_idx]
+			if mn == null or not is_instance_valid(mn) or not mn.is_physically_outdoors() or mn.duty_lock >= 0.5:
+				valid = false
+				break
+			if mn.get_reflex_mode() != "utility_social":
+				valid = false
+				break
+			if state == 1 and not mn._reflex_arrived:
+				var sp := _cl_member_pos[flat_base + mi]
+				var dx := mn.global_position.x - sp.x
+				var dz := mn.global_position.z - sp.z
+				if dx * dx + dz * dz > 0.36 * 0.36:
+					all_arrived = false
+
+		if not valid:
+			_dissolve_cluster(cid, false)
+			continue
+
+		_cl_timer[cid] += step_dt
+
+		if state == 1:
+			if all_arrived:
+				for mi_s in range(m_cnt):
+					var mn_s := _npcs[_cl_members[flat_base + mi_s]]
+					mn_s._reflex_arrived = true
+					mn_s._moving_speed = 0.0
+					mn_s.velocity = Vector3.ZERO
+					mn_s._cached_horiz_vel = Vector2.ZERO
+					mn_s._is_phys_stationary = true
+				_cl_active[cid] = 2
+				_cl_timer[cid] = 0.0
+				_cl_turn1_spoken[cid] = 0
+				_cl_turn2_spoken[cid] = 0
+			elif _cl_timer[cid] >= 9.0:
+				_dissolve_cluster(cid, false)
+			continue
+
+		var npc_a := _npcs[_cl_members[flat_base + 0]]
+		var npc_b := _npcs[_cl_members[flat_base + 1]]
+		var npc_c: IslandNPC = _npcs[_cl_members[flat_base + 2]] if m_cnt >= 3 else null
+		var a_eye := npc_a.global_position + Vector3(0.0, 1.08 if npc_a.is_child else 1.56, 0.0)
+		var b_eye := npc_b.global_position + Vector3(0.0, 1.08 if npc_b.is_child else 1.56, 0.0)
+
+		if state == 2:
+			# Turn 1 (0.0 .. 3.6s): Member A plays talk_pair & speaks Turn-1; B (and C) gaze straight at A!
+			if _cl_turn1_spoken[cid] == 0:
+				_cl_turn1_spoken[cid] = 1
+				var line1 := _get_cluster_line(_cl_topic[cid], _cl_variant[cid], true)
+				npc_a.apply_brain_reflex("utility_social", 42, 8.2, Vector3.INF, b_eye, "talk_pair", "", 0.0)
+				npc_a.set_gaze_override(b_eye, 3.6, 44)
+				if npc_a.global_position.distance_squared_to(ref_pos) <= BARK_VISIBLE_DIST_SQ:
+					npc_a.show_speech_bubble(line1, 3.4)
+				var b_listen_pose := "patrol_talk" if npc_b.is_military else "idle"
+				npc_b.apply_brain_reflex("utility_social", 42, 8.2, Vector3.INF, a_eye, b_listen_pose, "", 0.0)
+				npc_b.set_gaze_override(a_eye, 3.6, 44)
+				if npc_c != null:
+					npc_c.apply_brain_reflex("utility_social", 42, 8.2, Vector3.INF, a_eye, "idle", "", 0.0)
+					npc_c.set_gaze_override(a_eye, 3.6, 44)
+			if _cl_timer[cid] >= 3.8:
+				_cl_active[cid] = 3
+		elif state == 3:
+			# Turn 2 (3.8 .. 7.4s): Member B looks straight at A, plays talk_pair & speaks exact matching Turn-2 answer; A (and C) gaze at B!
+			if _cl_turn2_spoken[cid] == 0:
+				_cl_turn2_spoken[cid] = 1
+				var line2 := _get_cluster_line(_cl_topic[cid], _cl_variant[cid], false)
+				npc_b.apply_brain_reflex("utility_social", 42, 4.0, Vector3.INF, a_eye, "talk_pair", "", 0.0)
+				npc_b.set_gaze_override(a_eye, 3.6, 44)
+				if npc_b.global_position.distance_squared_to(ref_pos) <= BARK_VISIBLE_DIST_SQ:
+					npc_b.show_speech_bubble(line2, 3.4)
+				npc_a.apply_brain_reflex("utility_social", 42, 4.0, Vector3.INF, b_eye, "idle", "", 0.0)
+				npc_a.set_gaze_override(b_eye, 3.6, 44)
+				if npc_c != null:
+					var c_listen_pose := "patrol_talk" if npc_c.is_military else "idle"
+					npc_c.apply_brain_reflex("utility_social", 42, 4.0, Vector3.INF, b_eye, c_listen_pose, "", 0.0)
+					npc_c.set_gaze_override(b_eye, 3.6, 44)
+			if _cl_timer[cid] >= 7.4:
+				_dissolve_cluster(cid, true)
+
+
+func _dissolve_cluster(cid: int, completed: bool) -> void:
+	if cid < 0 or cid >= MAX_CLUSTERS or _cl_active[cid] == 0:
+		return
+	var m_cnt := _cl_member_cnt[cid]
+	var flat_base := cid * MAX_CLUSTER_MEMBERS
+	for mi in range(MAX_CLUSTER_MEMBERS):
+		var m_idx := _cl_members[flat_base + mi]
+		_cl_members[flat_base + mi] = -1
+		if mi < m_cnt and m_idx >= 0 and m_idx < _slot_cap:
+			if _npc_cluster_id[m_idx] == cid:
+				_npc_cluster_id[m_idx] = -1
+			if m_idx < _npc_count:
+				var mn := _npcs[m_idx]
+				if mn != null and is_instance_valid(mn):
+					if completed:
+						mn.need_social = maxf(0.05, mn.need_social - 0.52)
+						mn.mood_energy = minf(1.0, mn.mood_energy + 0.06)
+					if mn.get_reflex_mode() == "utility_social":
+						mn.clear_brain_reflex("utility_social")
+					_npc_utility_cd[m_idx] = 20.0 + float((mn._rng_seed + mi * 3) % 11)
+	_cl_active[cid] = 0
+	_cl_member_cnt[cid] = 0
+	_cl_timer[cid] = 0.0
+	_cl_turn1_spoken[cid] = 0
+	_cl_turn2_spoken[cid] = 0
+
+
+func _get_cluster_line(topic: int, variant: int, is_turn1: bool) -> String:
+	var v := absi(variant) % 2
+	match topic:
+		0:
+			return CL_T0_TURN1[v] if is_turn1 else CL_T0_TURN2[v]
+		1:
+			return CL_T1_TURN1[v] if is_turn1 else CL_T1_TURN2[v]
+		2:
+			return CL_T2_TURN1[v] if is_turn1 else CL_T2_TURN2[v]
+		3:
+			return CL_T3_TURN1[v] if is_turn1 else CL_T3_TURN2[v]
+		_:
+			return CL_T4_TURN1[v] if is_turn1 else CL_T4_TURN2[v]
+
+
+func _is_clear_of_roads(pt: Vector3) -> bool:
+	# Keep social clusters clear of active Kamaz/BTR vehicle lanes & airfield apron/runway
+	if pt.z < -250.0:
+		return false
+	if absf(pt.z + 196.0) < 3.4 and pt.x > -148.0 and pt.x < 30.0:
+		return false
+	if absf(pt.x + 142.0) < 3.4 and pt.z > -200.0 and pt.z < -142.0:
+		return false
+	if absf(pt.z + 146.0) < 3.4 and pt.x > -146.0 and pt.x < -88.0:
+		return false
+	if pt.x > 6.5 and pt.x < 21.5 and pt.z > -112.0 and pt.z < -22.0:
+		return false
+	if absf(pt.x - 143.0) < 3.4 and pt.z > -232.0 and pt.z < -160.0:
+		return false
+	return true
+
+
+func _nudge_clear_of_roads(pt: Vector3) -> Vector3:
+	var out := pt
+	if absf(out.z + 196.0) < 3.4 and out.x > -148.0 and out.x < 30.0:
+		out.z = -191.8 if out.z >= -196.0 else -200.2
+	if absf(out.x + 142.0) < 3.4 and out.z > -200.0 and out.z < -142.0:
+		out.x = -137.8 if out.x >= -142.0 else -146.2
+	if absf(out.z + 146.0) < 3.4 and out.x > -146.0 and out.x < -88.0:
+		out.z = -141.6 if out.z >= -146.0 else -150.4
+	if out.x > 6.5 and out.x < 21.5 and out.z > -112.0 and out.z < -22.0:
+		out.x = 23.0 if out.x >= 14.0 else 5.0
+	if absf(out.x - 143.0) < 3.4 and out.z > -232.0 and out.z < -160.0:
+		out.x = 138.6
+	return out
+
+
+# ==============================================================================
+# V6.8.0 EPISODIC MEMORY WORLD DETECTORS (C-295M ARRIVAL, VOLLEYBALL, HQ-571)
+# ==============================================================================
+func _on_c295_cargo_delivered(_is_medevac: bool) -> void:
+	_record_c295_arrival_memory()
+
+
+func _record_c295_arrival_memory() -> void:
+	if _elapsed_t - _last_c295_arrival_mem_t < 60.0:
+		return
+	_last_c295_arrival_mem_t = _elapsed_t
+	_npc_count = _npcs.size()
+	for i in range(_npc_count):
+		var npc := _npcs[i]
+		if npc != null and is_instance_valid(npc):
+			if npc.is_physically_outdoors() or npc.goal_building_id == "air_terminal":
+				npc.record_episodic_event("c295_arrival", 0.10)
+
+
+func on_volleyball_state_changed(active: bool) -> void:
+	_prev_vball_active = active
+	if active:
+		_record_volleyball_memory()
+
+
+func _record_volleyball_memory() -> void:
+	if _elapsed_t - _last_vball_mem_t < 120.0:
+		return
+	_last_vball_mem_t = _elapsed_t
+	_npc_count = _npcs.size()
+	var r2 := 95.0 * 95.0
+	for i in range(_npc_count):
+		var npc := _npcs[i]
+		if npc == null or not is_instance_valid(npc):
+			continue
+		if npc.goal_mode == "volleyball":
+			npc.record_episodic_event("volleyball", 0.12)
+		elif npc.is_physically_outdoors():
+			var dx := npc.global_position.x - VBALL_COURT_CENTER.x
+			var dz := npc.global_position.z - VBALL_COURT_CENTER.z
+			if dx * dx + dz * dz <= r2:
+				npc.record_episodic_event("volleyball", 0.10)
+
+
+func _tick_world_episodic_detectors() -> void:
+	# 1. C-295M 8901 landing / arrival phase transition (LANDING_ROLLOUT = 7, CARGO_DELIVERED = 9)
+	if _c295_transport != null and is_instance_valid(_c295_transport):
+		var c295m := _c295_transport as C295TransportAviation
+		var ph := int(c295m._phase) if c295m != null else -1
+		if ph != _prev_c295_phase:
+			if _prev_c295_phase >= 0 and (ph == 7 or ph == 9):
+				_record_c295_arrival_memory()
+			_prev_c295_phase = ph
+
+	# 2. Active 3v3 Volleyball match detection via LivingIslandAI getter
+	if _living_ai != null and is_instance_valid(_living_ai):
+		var lai := _living_ai as LivingIslandAI
+		if lai != null:
+			var vb := lai.is_volleyball_active()
+			if vb and (not _prev_vball_active or (_elapsed_t - _last_vball_mem_t) >= 120.0):
+				_record_volleyball_memory()
+			_prev_vball_active = vb
+
+
+func _is_c295_at_stand1() -> bool:
+	if _c295_transport == null or not is_instance_valid(_c295_transport):
+		return false
+	var c295m := _c295_transport as C295TransportAviation
+	if c295m == null:
+		return false
+	# PARKED_STAND1(0), TAXI_IN_STAND1(8), CARGO_DELIVERED(9)
+	var ph := int(c295m._phase)
+	return ph == 0 or ph == 8 or ph == 9
+
+
+func _is_hq571_near_port() -> bool:
+	if _surface_fleet == null or not is_instance_valid(_surface_fleet):
+		return false
+	var sf := _surface_fleet as SurfaceFleet
+	if sf == null:
+		return false
+	var ph := sf._hq561_phase
+	if ph == "berthed" or ph == "berthing_lateral" or ph == "channel_approach":
+		return true
+	var p2 := sf.get_hq561_pos_xz()
+	return p2.y < 140.0
+
+
+func _get_hq571_pos_xz() -> Vector2:
+	if _surface_fleet != null and is_instance_valid(_surface_fleet):
+		var sf := _surface_fleet as SurfaceFleet
+		if sf != null:
+			return sf.get_hq561_pos_xz()
+	return Vector2(-66.0, -24.8)

@@ -29,6 +29,35 @@ const CABIN_FLOOR_Y: float = 12.05
 const CABIN_CEIL_Y: float = 15.25
 const CABIN_LIGHT_RANGE_SQ: float = 22.0 * 22.0
 const RESUPPLY_CRATES_LOCAL := Vector3(12.2, 12.0, 1.2)
+const DK1_LIVE_ACTIVE_RANGE_SQ: float = 185.0 * 185.0
+const HELI_REACT_DIST_SQ: float = 140.0 * 140.0
+const HELI_CLOSE_WAVE_DIST_SQ: float = 75.0 * 75.0
+const PHOTO_REACT_DIST_SQ: float = 22.0 * 22.0
+const PHOTO_MIN_VIEW_DOT: float = 0.30
+const CONV_PLAYER_DIST_SQ: float = 26.0 * 26.0
+const CONV_TURN1_END: float = 3.6
+const CONV_TURN2_START: float = 3.8
+const CONV_TOTAL_DUR: float = 7.2
+
+# Pre-allocated 2-turn DK1/15 duty conversations (0 runtime string allocs, 0 emoji!)
+# Indices 0..1: Captain Hung <-> Logistics Duc; 2..3: Captain Hung <-> Sentry Nam; 4..5: Sentry Nam <-> Logistics Duc
+const DK1_CONV_A: PackedStringArray = [
+	"Đại úy Lê Văn Hùng:\n\"Tình hình tiếp tế sàn Đông thế nào rồi đồng chí Đức?\"",
+	"Đại úy Lê Văn Hùng:\n\"Kiểm tra bồn nước ngọt và tua-bin gió Khối B chưa?\"",
+	"Đại úy Lê Văn Hùng:\n\"Mặt biển phía Nam ca trực này có tàu lạ áp sát không đồng chí Nam?\"",
+	"Đại úy Lê Văn Hùng:\n\"Gió biển bắt đầu lên, đồng chí kiểm tra chốt cầu cập xuồng nhé.\"",
+	"Trung sĩ Trần Văn Nam:\n\"Chiều nay gió mát ghê, kho hậu cần còn nhiều rau xanh không Đức?\"",
+	"Trung sĩ Trần Văn Nam:\n\"Sắp tới giờ trực thăng tiếp tế ra rồi, anh em chuẩn bị đón thư đất liền nhé!\"",
+]
+const DK1_CONV_B: PackedStringArray = [
+	"Trung sĩ Hoàng Minh Đức:\n\"Báo cáo Đại úy, lưới đệm và cẩu hàng đã sẵn sàng đón VN-8618 ạ!\"",
+	"Trung sĩ Hoàng Minh Đức:\n\"Rõ! Bồn nước đầy 95%, hai tua-bin gió quay ổn định thưa Đại úy!\"",
+	"Trung sĩ Trần Văn Nam:\n\"Báo cáo Đại úy, chỉ có 2 tàu cá ngư dân ta hoạt động bình thường ạ!\"",
+	"Trung sĩ Trần Văn Nam:\n\"Rõ thưa Đại úy! Sàn cập xuồng và phao cứu sinh đều chắc chắn!\"",
+	"Trung sĩ Hoàng Minh Đức:\n\"Vườn Khối B mới hái cải xanh tươi, tối nay bếp có canh ngon đấy Nam!\"",
+	"Trung sĩ Hoàng Minh Đức:\n\"Nhất trí! Mình vừa kiểm kê xong bãi đáp Đông, chờ lệnh là triển khai ngay!\"",
+]
+const DK1_CONV_INTERVALS: PackedFloat32Array = [17.5, 21.0, 16.5, 23.5, 19.0, 22.0]
 
 var occluder_boxes: Array[AABB] = []
 
@@ -44,6 +73,24 @@ var _strobe_mat: StandardMaterial3D = null
 var _green_emissive_mat: StandardMaterial3D = null
 var _game_state: Node = null
 var _player_cache: Node3D = null
+var _vn8618_cache: Node3D = null
+var _ec225_cache: Node3D = null
+var _world_ref_poll_t: float = 0.0
+var _heli_active: bool = false
+var _heli_close: bool = false
+var _heli_pos: Vector3 = Vector3.ZERO
+var _storm_bracing: bool = false
+var _photo_mode_active: bool = false
+var _photo_cam_pos: Vector3 = Vector3.ZERO
+var _photo_cam_fwd: Vector3 = Vector3(0.0, 0.0, -1.0)
+var _conv_cooldown: float = 9.0
+var _conv_active: bool = false
+var _conv_elapsed: float = 0.0
+var _conv_turn_applied: int = 0
+var _conv_line_idx: int = 0
+var _conv_active_pair_line: int = 0
+var _conv_speaker_a: DK1LivingSoldier = null
+var _conv_speaker_b: DK1LivingSoldier = null
 var _anim_t: float = 0.0
 
 
@@ -155,6 +202,7 @@ class DK1LivingSoldier extends Node3D:
 	var _base_yaw: float = 0.0
 	var _seat_height: float = 0.46
 	var _is_seated: bool = false
+	var _exposed_deck: bool = true
 	var _auto_salute_radius: float = 0.0
 	var _patrol_points: PackedVector3Array = PackedVector3Array()
 	var _patrol_idx: int = 0
@@ -165,7 +213,20 @@ class DK1LivingSoldier extends Node3D:
 	var _dialogue_lines: PackedStringArray = PackedStringArray()
 	var _dialogue_cursor: int = 0
 	var _player_ref: Node3D = null
+	var _player_poll_t: float = 0.0
 	var _anim_accum: float = 0.0
+	var _look_yaw_cur: float = 0.0
+	var _look_pitch_cur: float = 0.0
+	var _ctx_heli_active: bool = false
+	var _ctx_heli_close: bool = false
+	var _ctx_heli_pos: Vector3 = Vector3.ZERO
+	var _ctx_storm_bracing: bool = false
+	var _ctx_photo_active: bool = false
+	var _ctx_photo_cam_pos: Vector3 = Vector3.ZERO
+	var _ctx_photo_cam_fwd: Vector3 = Vector3(0.0, 0.0, -1.0)
+	var _conv_role: int = 0
+	var _conv_partner_pos: Vector3 = Vector3.ZERO
+	var _ambient_bubble_active: bool = false
 
 	func setup(cfg: Dictionary) -> void:
 		soldier_id = str(cfg.get("id", "dk1_s"))
@@ -179,6 +240,7 @@ class DK1LivingSoldier extends Node3D:
 		_base_prop = str(cfg.get("prop", "none"))
 		_seat_height = float(cfg.get("seat_height", 0.46))
 		_is_seated = HumanoidRigHelper.is_seated_activity(_base_activity)
+		_exposed_deck = bool(cfg.get("exposed_deck", not _is_seated))
 		_auto_salute_radius = float(cfg.get("auto_salute_radius", 0.0))
 		var pts_v: Variant = cfg.get("patrol_points", PackedVector3Array())
 		if pts_v is PackedVector3Array:
@@ -193,6 +255,7 @@ class DK1LivingSoldier extends Node3D:
 
 		_rig = HumanoidRigHelper.build_character_rig(self, false, "male_adult")
 		if not _rig.is_empty():
+			_rig["is_military"] = true
 			HumanoidRigHelper.apply_appearance(_rig, cfg.get("palette", {}) as Dictionary)
 			HumanoidRigHelper.set_prop(_rig, _base_prop)
 			_apply_vis_range(_rig.get("root") as Node, 165.0)
@@ -210,13 +273,32 @@ class DK1LivingSoldier extends Node3D:
 		_bubble.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		_bubble.width = 400.0
 		_bubble.visible = false
+		_bubble.visibility_range_end = 34.0
 		_bubble.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		add_child(_bubble)
 
 	func _exit_tree() -> void:
+		if _bubble != null and is_instance_valid(_bubble):
+			_bubble.visible = false
 		_rig.clear()
 		_bubble = null
 		_player_ref = null
+		_ambient_bubble_active = false
+		_conv_role = 0
+
+	func set_ambient_speech(line_text: String) -> void:
+		if _reaction_timer > 0.0 or _bubble_timer > 0.0:
+			return
+		if _bubble != null and is_instance_valid(_bubble):
+			_bubble.text = line_text
+			_bubble.visible = true
+			_ambient_bubble_active = true
+
+	func clear_ambient_speech() -> void:
+		if _ambient_bubble_active:
+			_ambient_bubble_active = false
+			if _bubble_timer <= 0.0 and _bubble != null and is_instance_valid(_bubble):
+				_bubble.visible = false
 
 	func _apply_vis_range(node: Node, max_dist: float) -> void:
 		if node == null:
@@ -233,14 +315,18 @@ class DK1LivingSoldier extends Node3D:
 			for ch in cur.get_children():
 				stack.push_back(ch)
 
-	func _get_player_node() -> Node3D:
+	func _get_player_node(dt: float) -> Node3D:
 		if _player_ref != null and is_instance_valid(_player_ref):
 			return _player_ref
+		_player_poll_t -= dt
+		if _player_poll_t > 0.0:
+			return null
+		_player_poll_t = 1.0
 		var tree := get_tree()
 		if tree != null:
-			var plist := tree.get_nodes_in_group("player")
-			if not plist.is_empty() and plist[0] is Node3D:
-				_player_ref = plist[0] as Node3D
+			var p := tree.get_first_node_in_group("player")
+			if p is Node3D:
+				_player_ref = p as Node3D
 		return _player_ref
 
 	func _process(delta: float) -> void:
@@ -253,6 +339,8 @@ class DK1LivingSoldier extends Node3D:
 		if cam != null:
 			dist_sq = cam.global_position.distance_squared_to(global_position)
 		if dist_sq > 175.0 * 175.0:
+			if _ambient_bubble_active:
+				clear_ambient_speech()
 			return
 		if dist_sq > 65.0 * 65.0:
 			_anim_accum += dt
@@ -263,67 +351,184 @@ class DK1LivingSoldier extends Node3D:
 
 		if _bubble_timer > 0.0:
 			_bubble_timer -= dt
-			if _bubble_timer <= 0.0 and _bubble != null:
+			if _bubble_timer <= 0.0 and _bubble != null and not _ambient_bubble_active:
 				_bubble.visible = false
+		elif _ambient_bubble_active and dist_sq > 34.0 * 34.0:
+			clear_ambient_speech()
 
 		if _reaction_timer > 0.0:
 			_reaction_timer = maxf(0.0, _reaction_timer - dt)
 
-		var player := _get_player_node()
+		var my_pos := global_position
+		var eye_y := my_pos.y + (1.18 if _is_seated else 1.56)
+		var player := _get_player_node(dt)
 		var auto_salute := false
-		var look_yaw := 0.0
-		var look_pitch := 0.0
+		var target_look_yaw := 0.0
+		var target_look_pitch := 0.0
+		var player_dist_sq := 999999.0
+		var to_p := Vector3.ZERO
 		if player != null and is_instance_valid(player):
-			var to_p := player.global_position - global_position
-			var pd2 := to_p.length_squared()
-			if _auto_salute_radius > 0.1 and not _is_seated and pd2 <= _auto_salute_radius * _auto_salute_radius:
+			to_p = player.global_position - my_pos
+			player_dist_sq = to_p.length_squared()
+			if _auto_salute_radius > 0.1 and not _is_seated and player_dist_sq <= _auto_salute_radius * _auto_salute_radius:
 				auto_salute = true
 				_reaction_yaw = atan2(-to_p.x, -to_p.z)
-			if pd2 <= 36.0:
-				var horiz := Vector2(to_p.x, to_p.z).length()
-				if horiz > 0.35:
-					var rel_y := wrapf(atan2(-to_p.x, -to_p.z) - rotation.y, -PI, PI)
-					if absf(rel_y) <= 1.25:
-						look_yaw = clampf(rel_y, -0.78, 0.78)
-						look_pitch = clampf(atan2(to_p.y, horiz), -0.24, 0.24)
+
+		# Check Photo Mode framing (< 22m & in front of active camera lens)
+		var in_photo_pose := false
+		if _ctx_photo_active and _reaction_timer <= 0.0:
+			var to_me := Vector3(my_pos.x, eye_y, my_pos.z) - _ctx_photo_cam_pos
+			var cam_d2 := to_me.length_squared()
+			if cam_d2 <= PHOTO_REACT_DIST_SQ and cam_d2 > 0.09:
+				var inv_d := 1.0 / sqrt(cam_d2)
+				var vdot := (to_me.x * _ctx_photo_cam_fwd.x + to_me.y * _ctx_photo_cam_fwd.y + to_me.z * _ctx_photo_cam_fwd.z) * inv_d
+				if vdot > PHOTO_MIN_VIEW_DOT:
+					in_photo_pose = true
 
 		var target_anim := _base_activity
 		var move_ratio := 1.0
 
-		if _reaction_timer > 0.0 or auto_salute:
+		if _reaction_timer > 0.0:
+			# Priority 1: Direct [E] Commander interaction (100% preserved!)
 			if _is_seated:
 				target_anim = "sit_talk"
 			else:
 				target_anim = "salute"
-				rotation.y = lerp_angle(rotation.y, _reaction_yaw, clampf(dt * 6.0, 0.0, 1.0))
+				rotation.y = lerp_angle(rotation.y, _reaction_yaw, clampf(dt * 6.5, 0.0, 1.0))
+			if player != null and is_instance_valid(player):
+				var dx_r := to_p.x
+				var dz_r := to_p.z
+				var horiz_r := sqrt(dx_r * dx_r + dz_r * dz_r)
+				if horiz_r > 0.25:
+					var rel_r := wrapf(atan2(-dx_r, -dz_r) - rotation.y, -PI, PI)
+					target_look_yaw = clampf(rel_r, -0.78, 0.78)
+					target_look_pitch = clampf(atan2((player.global_position.y + 1.56) - eye_y, horiz_r), -0.26, 0.26)
 			_anim_phase += dt * 1.8
-		elif not _is_seated and _patrol_points.size() >= 2:
-			if _patrol_pause > 0.0:
-				_patrol_pause -= dt
-				rotation.y = lerp_angle(rotation.y, _base_yaw, clampf(dt * 3.5, 0.0, 1.0))
-				_anim_phase += dt * (2.2 if _base_activity == "water_garden" else 1.6)
+		elif in_photo_pose:
+			# Priority 2: Photo Mode regulation salute / gaze straight into camera lens
+			if _ambient_bubble_active:
+				clear_ambient_speech()
+			var dx_c := _ctx_photo_cam_pos.x - my_pos.x
+			var dy_c := _ctx_photo_cam_pos.y - eye_y
+			var dz_c := _ctx_photo_cam_pos.z - my_pos.z
+			var horiz_c := sqrt(dx_c * dx_c + dz_c * dz_c)
+			var yaw_c := atan2(-dx_c, -dz_c)
+			if _is_seated:
+				target_anim = "sit_talk"
+				var rel_sc := wrapf(yaw_c - rotation.y, -PI, PI)
+				if absf(rel_sc) <= 1.50:
+					target_look_yaw = clampf(rel_sc, -0.84, 0.84)
+					target_look_pitch = clampf(atan2(dy_c, maxf(horiz_c, 0.30)), -0.28, 0.42)
 			else:
-				var goal_local: Vector3 = _patrol_points[_patrol_idx]
-				var diff := goal_local - position
-				diff.y = 0.0
-				var dist := diff.length()
-				if dist <= 0.18:
-					_patrol_idx = (_patrol_idx + 1) % _patrol_points.size()
-					_patrol_pause = 6.5 if _base_activity == "water_garden" else 5.0
-					_anim_phase += dt * 1.6
+				target_anim = "photo_pose"
+				rotation.y = lerp_angle(rotation.y, yaw_c, clampf(dt * 7.5, 0.0, 1.0))
+				var rel_c := wrapf(yaw_c - rotation.y, -PI, PI)
+				target_look_yaw = clampf(rel_c, -0.82, 0.82)
+				target_look_pitch = clampf(atan2(dy_c, maxf(horiz_c, 0.30)), -0.30, 0.45)
+			_anim_phase += dt * 1.5
+		elif _ctx_heli_active and (_exposed_deck or _is_seated):
+			# Priority 3: Helicopter approach (VN-8618 or EC-225 within < 140m & airborne/landing)
+			var dx_h := _ctx_heli_pos.x - my_pos.x
+			var dy_h := _ctx_heli_pos.y - eye_y
+			var dz_h := _ctx_heli_pos.z - my_pos.z
+			var horiz_h := sqrt(dx_h * dx_h + dz_h * dz_h)
+			var yaw_h := atan2(-dx_h, -dz_h)
+			if _is_seated:
+				target_anim = _base_activity
+				var rel_sh := wrapf(yaw_h - rotation.y, -PI, PI)
+				if absf(rel_sh) <= 1.45:
+					target_look_yaw = clampf(rel_sh, -0.78, 0.78)
+					target_look_pitch = clampf(atan2(dy_h, maxf(horiz_h, 0.50)), -0.18, 0.42)
+				_anim_phase += dt * 2.4
+			else:
+				rotation.y = lerp_angle(rotation.y, yaw_h, clampf(dt * 5.2, 0.0, 1.0))
+				var rel_h := wrapf(yaw_h - rotation.y, -PI, PI)
+				target_look_yaw = clampf(rel_h, -0.84, 0.84)
+				target_look_pitch = clampf(atan2(dy_h, maxf(horiz_h, 0.40)), -0.20, 0.60)
+				var is_welcomer := (soldier_id == "le_van_hung" or soldier_id == "hoang_minh_duc")
+				if _ctx_heli_close and is_welcomer:
+					target_anim = "wave"
+					_anim_phase += dt * 1.5
 				else:
-					var step := minf(_patrol_speed * dt, dist)
-					var dir := diff / dist
-					position += dir * step
-					var move_yaw := atan2(-dir.x, -dir.z)
-					rotation.y = lerp_angle(rotation.y, move_yaw, clampf(dt * 6.5, 0.0, 1.0))
-					target_anim = "walk"
-					move_ratio = 0.65
-					_anim_phase += (_patrol_speed / 0.68) * PI * dt
+					target_anim = "watch_sky"
+					_anim_phase += dt * 1.4
+		elif _ctx_storm_bracing and _exposed_deck and not _is_seated:
+			# Priority 4: Storm wind bracing on exposed DK1/15 deck
+			target_anim = "shelter_huddle"
+			rotation.y = lerp_angle(rotation.y, _base_yaw, clampf(dt * 3.0, 0.0, 1.0))
+			_anim_phase += dt * 1.7
+		elif auto_salute:
+			# Priority 5: Auto-salute for DK1 Commander on approach
+			if _ambient_bubble_active:
+				clear_ambient_speech()
+			target_anim = "salute"
+			rotation.y = lerp_angle(rotation.y, _reaction_yaw, clampf(dt * 6.0, 0.0, 1.0))
+			if player != null and is_instance_valid(player):
+				var horiz_a := sqrt(to_p.x * to_p.x + to_p.z * to_p.z)
+				if horiz_a > 0.30:
+					var rel_a := wrapf(atan2(-to_p.x, -to_p.z) - rotation.y, -PI, PI)
+					target_look_yaw = clampf(rel_a, -0.78, 0.78)
+					target_look_pitch = clampf(atan2((player.global_position.y + 1.56) - eye_y, horiz_a), -0.24, 0.24)
+			_anim_phase += dt * 1.8
+		elif _conv_role != 0 and not _is_seated:
+			# Priority 6: Short 2-Turn Duty Conversation between 2 deck soldiers
+			var dx_p := _conv_partner_pos.x - my_pos.x
+			var dy_p := (_conv_partner_pos.y + 1.56) - eye_y
+			var dz_p := _conv_partner_pos.z - my_pos.z
+			var horiz_p := sqrt(dx_p * dx_p + dz_p * dz_p)
+			if horiz_p > 0.25:
+				var yaw_p := atan2(-dx_p, -dz_p)
+				rotation.y = lerp_angle(rotation.y, yaw_p, clampf(dt * 5.8, 0.0, 1.0))
+				var rel_p := wrapf(yaw_p - rotation.y, -PI, PI)
+				target_look_yaw = clampf(rel_p, -0.75, 0.75)
+				target_look_pitch = clampf(atan2(dy_p, horiz_p), -0.20, 0.20)
+			if _conv_role == 1:
+				target_anim = "talk_pair"
+				_anim_phase += dt * 1.8
+			else:
+				target_anim = "idle"
+				_anim_phase += dt * 1.4
 		else:
-			rotation.y = lerp_angle(rotation.y, _base_yaw, clampf(dt * 3.5, 0.0, 1.0))
-			var spd := 2.6 if _base_activity == "type_radar" else (2.2 if _base_activity == "water_garden" else 1.6)
-			_anim_phase += dt * spd
+			# Default Patrol / Idle / Radar / Garden + natural < 6m player gaze
+			if player != null and is_instance_valid(player) and player_dist_sq <= 36.0:
+				var horiz_g := sqrt(to_p.x * to_p.x + to_p.z * to_p.z)
+				if horiz_g > 0.35:
+					var rel_g := wrapf(atan2(-to_p.x, -to_p.z) - rotation.y, -PI, PI)
+					if absf(rel_g) <= 1.25:
+						target_look_yaw = clampf(rel_g, -0.78, 0.78)
+						target_look_pitch = clampf(atan2((player.global_position.y + 1.56) - eye_y, horiz_g), -0.24, 0.24)
+
+			if not _is_seated and _patrol_points.size() >= 2:
+				if _patrol_pause > 0.0:
+					_patrol_pause -= dt
+					rotation.y = lerp_angle(rotation.y, _base_yaw, clampf(dt * 3.5, 0.0, 1.0))
+					_anim_phase += dt * (2.2 if _base_activity == "water_garden" else 1.6)
+				else:
+					var goal_local: Vector3 = _patrol_points[_patrol_idx]
+					var diff := goal_local - position
+					diff.y = 0.0
+					var dist := diff.length()
+					if dist <= 0.18:
+						_patrol_idx = (_patrol_idx + 1) % _patrol_points.size()
+						_patrol_pause = 6.5 if _base_activity == "water_garden" else 5.0
+						_anim_phase += dt * 1.6
+					else:
+						var step := minf(_patrol_speed * dt, dist)
+						var dir := diff / dist
+						position += dir * step
+						var move_yaw := atan2(-dir.x, -dir.z)
+						rotation.y = lerp_angle(rotation.y, move_yaw, clampf(dt * 6.5, 0.0, 1.0))
+						target_anim = "walk"
+						move_ratio = 0.65
+						_anim_phase += (_patrol_speed / 0.68) * PI * dt
+			else:
+				rotation.y = lerp_angle(rotation.y, _base_yaw, clampf(dt * 3.5, 0.0, 1.0))
+				var spd := 2.6 if _base_activity == "type_radar" else (2.2 if _base_activity == "water_garden" else 1.6)
+				_anim_phase += dt * spd
+
+		var gaze_alpha := clampf(dt * 7.5, 0.0, 1.0)
+		_look_yaw_cur = lerpf(_look_yaw_cur, target_look_yaw, gaze_alpha)
+		_look_pitch_cur = lerpf(_look_pitch_cur, target_look_pitch, gaze_alpha)
 
 		HumanoidRigHelper.apply_pose(
 			_rig,
@@ -332,8 +537,8 @@ class DK1LivingSoldier extends Node3D:
 			move_ratio,
 			clampf(dt * 10.0, 0.0, 1.0),
 			0.0,
-			look_yaw,
-			look_pitch,
+			_look_yaw_cur,
+			_look_pitch_cur,
 			0.0,
 			_seat_height
 		)
@@ -353,6 +558,8 @@ class DK1LivingSoldier extends Node3D:
 		return "[E] Trò chuyện: %s (%s)" % [display_name, role_title]
 
 	func interact_with_commander(player_pos: Vector3) -> String:
+		_ambient_bubble_active = false
+		_conv_role = 0
 		var dir := player_pos - global_position
 		if not _is_seated:
 			_reaction_yaw = atan2(-dir.x, -dir.z)
@@ -487,6 +694,7 @@ func _ready() -> void:
 
 
 func _exit_tree() -> void:
+	_stop_duty_conversation()
 	for lgt in _cabin_lights:
 		if lgt != null and is_instance_valid(lgt):
 			lgt.visible = false
@@ -502,6 +710,10 @@ func _exit_tree() -> void:
 	_green_emissive_mat = null
 	_game_state = null
 	_player_cache = null
+	_vn8618_cache = null
+	_ec225_cache = null
+	_conv_speaker_a = null
+	_conv_speaker_b = null
 
 
 func _process(delta: float) -> void:
@@ -535,6 +747,256 @@ func _process(delta: float) -> void:
 	# Proximity-gated indoor cabin OmniLights (< 22.0m -> ON; afar -> 0 active dynamic lights!)
 	_update_cabin_light_proximity(cur_night)
 
+	# Live zero-alloc DK1/15 Garrison Reactions (Helicopter approach, Storm bracing, Photo Mode, 2-Turn Duty Chat)
+	_update_dk1_live_reactions(dt)
+
+
+func _ensure_dk1_world_refs(dt: float) -> void:
+	var need_player := (_player_cache == null or not is_instance_valid(_player_cache))
+	var need_vn := (_vn8618_cache == null or not is_instance_valid(_vn8618_cache))
+	var need_ec := (_ec225_cache == null or not is_instance_valid(_ec225_cache))
+	if not need_player and not need_vn and not need_ec:
+		return
+	_world_ref_poll_t -= dt
+	if _world_ref_poll_t > 0.0:
+		return
+	_world_ref_poll_t = 1.0
+
+	var tree := get_tree()
+	if tree == null:
+		return
+	if need_player:
+		var p := tree.get_first_node_in_group("player")
+		if p is Node3D:
+			_player_cache = p as Node3D
+	var p_parent := get_parent()
+	var cur_scene := tree.current_scene
+	if need_vn:
+		var vn: Node = p_parent.get_node_or_null("DK1ResupplyHeli") if p_parent != null else null
+		if vn == null and cur_scene != null:
+			vn = cur_scene.get_node_or_null("DK1ResupplyHeli")
+		if vn is Node3D:
+			_vn8618_cache = vn as Node3D
+	if need_ec:
+		var ec: Node = p_parent.get_node_or_null("HelicopterEC225") if p_parent != null else null
+		if ec == null and cur_scene != null:
+			ec = cur_scene.get_node_or_null("HelicopterEC225")
+		if ec is Node3D:
+			_ec225_cache = ec as Node3D
+
+
+func _update_dk1_live_reactions(dt: float) -> void:
+	if _dk1_soldiers.is_empty():
+		return
+	var deck_center := global_position + Vector3(0.0, WORKING_DECK_Y, 0.0)
+	var vp := get_viewport()
+	var cam: Camera3D = vp.get_camera_3d() if vp != null else null
+	var cam_near := (cam != null and is_instance_valid(cam) and cam.global_position.distance_squared_to(deck_center) <= DK1_LIVE_ACTIVE_RANGE_SQ)
+	var player_near := (_player_cache != null and is_instance_valid(_player_cache) and _player_cache.global_position.distance_squared_to(deck_center) <= DK1_LIVE_ACTIVE_RANGE_SQ)
+	if not cam_near and not player_near:
+		if _conv_active:
+			_stop_duty_conversation()
+		return
+
+	_ensure_dk1_world_refs(dt)
+
+	# 1. Helicopter Approach Detection (VN-8618 or EC-225 within < 140m & airborne/landing)
+	_heli_active = false
+	_heli_close = false
+	var best_h_d2 := HELI_REACT_DIST_SQ
+	var pad_top_y := global_position.y + HELIPAD_DECK_Y
+
+	if _vn8618_cache != null and is_instance_valid(_vn8618_cache):
+		var vn_pos := _vn8618_cache.global_position
+		var vn_d2 := vn_pos.distance_squared_to(deck_center)
+		if vn_d2 < best_h_d2:
+			var vn_h := _vn8618_cache as DK1ResupplyHeli
+			var vn_active := false
+			if vn_h != null:
+				var vn_ph := vn_h.get_phase()
+				vn_active = vn_h.is_airborne() and (vn_ph != "unloading_dk1" or vn_h.is_using_hover_sling() or vn_pos.y > pad_top_y + 0.45)
+			else:
+				vn_active = (vn_pos.y > pad_top_y + 0.8)
+			if vn_active:
+				best_h_d2 = vn_d2
+				_heli_active = true
+				_heli_pos = vn_pos
+
+	if _ec225_cache != null and is_instance_valid(_ec225_cache):
+		var ec_pos := _ec225_cache.global_position
+		var ec_d2 := ec_pos.distance_squared_to(deck_center)
+		if ec_d2 < best_h_d2:
+			var ec_mode := int(_ec225_cache.get("_flight_mode"))
+			var ec_active := (ec_mode != 0) or (ec_pos.y > pad_top_y + 0.8)
+			if ec_active:
+				best_h_d2 = ec_d2
+				_heli_active = true
+				_heli_pos = ec_pos
+
+	if _heli_active:
+		_heli_close = (best_h_d2 <= HELI_CLOSE_WAVE_DIST_SQ)
+
+	# 2. Storm Bracing & Photo Mode State
+	var w_str := str(_game_state.get("weather")) if _game_state != null else "calm"
+	var sf := float(_game_state.get("storm_factor")) if _game_state != null else 0.0
+	_storm_bracing = (w_str == "storm" or sf > 0.55)
+
+	var is_cin := (_game_state != null and bool(_game_state.get("cinematic_playing")))
+	_photo_mode_active = false
+	if not is_cin and _game_state != null and bool(_game_state.get("photo_mode_open")) and cam != null and is_instance_valid(cam):
+		var cfwd := -cam.global_transform.basis.z
+		var cfwd_sq := cfwd.length_squared()
+		if cfwd_sq > 0.0001:
+			_photo_mode_active = true
+			_photo_cam_pos = cam.global_position
+			_photo_cam_fwd = cfwd / sqrt(cfwd_sq)
+
+	# 3. Short 2-Turn Duty Conversation (calm/rain only, player < 26m, no storm/heli/photo)
+	var player_conv_range := (
+		_player_cache != null
+		and is_instance_valid(_player_cache)
+		and _player_cache.global_position.distance_squared_to(deck_center) <= CONV_PLAYER_DIST_SQ
+	)
+	var allow_conv := player_conv_range and not _storm_bracing and not _heli_active and not _photo_mode_active and not is_cin
+	_tick_duty_conversation(dt, allow_conv)
+
+	# 4. Push scalar context directly to the 5 DK1LivingSoldiers (zero allocations!)
+	var has_valid_player := (_player_cache != null and is_instance_valid(_player_cache))
+	for i in range(_dk1_soldiers.size()):
+		var s := _dk1_soldiers[i] as DK1LivingSoldier
+		if s == null or not is_instance_valid(s):
+			continue
+		if has_valid_player:
+			s._player_ref = _player_cache
+		s._ctx_heli_active = _heli_active
+		s._ctx_heli_close = _heli_close
+		s._ctx_heli_pos = _heli_pos
+		s._ctx_storm_bracing = _storm_bracing
+		s._ctx_photo_active = _photo_mode_active
+		s._ctx_photo_cam_pos = _photo_cam_pos
+		s._ctx_photo_cam_fwd = _photo_cam_fwd
+
+
+func _tick_duty_conversation(dt: float, allow_conv: bool) -> void:
+	if _conv_active:
+		if not allow_conv or _conv_speaker_a == null or _conv_speaker_b == null or not is_instance_valid(_conv_speaker_a) or not is_instance_valid(_conv_speaker_b):
+			_stop_duty_conversation()
+			return
+		if _conv_speaker_a._reaction_timer > 0.0 or _conv_speaker_b._reaction_timer > 0.0:
+			_stop_duty_conversation()
+			return
+		if _conv_speaker_a._bubble_timer > 0.0 or _conv_speaker_b._bubble_timer > 0.0:
+			_stop_duty_conversation()
+			return
+		if _conv_speaker_a._auto_salute_radius > 0.1 and _player_cache != null and is_instance_valid(_player_cache):
+			if _player_cache.global_position.distance_squared_to(_conv_speaker_a.global_position) <= _conv_speaker_a._auto_salute_radius * _conv_speaker_a._auto_salute_radius:
+				_stop_duty_conversation()
+				return
+
+		_conv_elapsed += dt
+		_conv_speaker_a._conv_partner_pos = _conv_speaker_b.global_position
+		_conv_speaker_b._conv_partner_pos = _conv_speaker_a.global_position
+
+		if _conv_elapsed < CONV_TURN1_END:
+			if _conv_turn_applied != 1:
+				_conv_turn_applied = 1
+				_conv_speaker_a._conv_role = 1
+				_conv_speaker_b._conv_role = 2
+				_conv_speaker_a.set_ambient_speech(DK1_CONV_A[_conv_active_pair_line])
+				_conv_speaker_b.clear_ambient_speech()
+		elif _conv_elapsed < CONV_TURN2_START:
+			if _conv_turn_applied != 2:
+				_conv_turn_applied = 2
+				_conv_speaker_a._conv_role = 2
+				_conv_speaker_b._conv_role = 2
+				_conv_speaker_a.clear_ambient_speech()
+				_conv_speaker_b.clear_ambient_speech()
+		elif _conv_elapsed < CONV_TOTAL_DUR:
+			if _conv_turn_applied != 3:
+				_conv_turn_applied = 3
+				_conv_speaker_a._conv_role = 2
+				_conv_speaker_b._conv_role = 1
+				_conv_speaker_a.clear_ambient_speech()
+				_conv_speaker_b.set_ambient_speech(DK1_CONV_B[_conv_active_pair_line])
+		else:
+			_stop_duty_conversation()
+			_conv_cooldown = DK1_CONV_INTERVALS[_conv_line_idx % DK1_CONV_INTERVALS.size()]
+			_conv_line_idx = (_conv_line_idx + 1) % 6
+		return
+
+	if not allow_conv:
+		return
+
+	_conv_cooldown -= dt
+	if _conv_cooldown > 0.0:
+		return
+
+	if _dk1_soldiers.size() < 5:
+		_conv_cooldown = 18.0
+		return
+
+	var s_hung := _dk1_soldiers[0] as DK1LivingSoldier
+	var s_nam := _dk1_soldiers[2] as DK1LivingSoldier
+	var s_duc := _dk1_soldiers[4] as DK1LivingSoldier
+	if s_hung == null or s_nam == null or s_duc == null:
+		_conv_cooldown = 18.0
+		return
+
+	# Check whether Captain Hung is currently auto-saluting player (< 8.5m)
+	var hung_busy := (s_hung._reaction_timer > 0.0 or s_hung._bubble_timer > 0.0)
+	if not hung_busy and _player_cache != null and is_instance_valid(_player_cache):
+		if _player_cache.global_position.distance_squared_to(s_hung.global_position) <= 8.5 * 8.5:
+			hung_busy = true
+
+	var line_slot := _conv_line_idx % 6
+	var chosen_a: DK1LivingSoldier = null
+	var chosen_b: DK1LivingSoldier = null
+	if hung_busy:
+		# Fallback to Sentry Nam <-> Logistics Duc when Captain Hung is saluting Commander
+		line_slot = 4 + (_conv_line_idx % 2)
+		chosen_a = s_nam
+		chosen_b = s_duc
+	elif line_slot <= 1 and s_duc.position.z >= 2.2:
+		chosen_a = s_hung
+		chosen_b = s_duc
+	elif line_slot <= 3:
+		line_slot = 2 + (_conv_line_idx % 2)
+		chosen_a = s_hung
+		chosen_b = s_nam
+	else:
+		chosen_a = s_nam
+		chosen_b = s_duc
+
+	if chosen_a == null or chosen_b == null or chosen_a._reaction_timer > 0.0 or chosen_b._reaction_timer > 0.0:
+		_conv_cooldown = 6.0
+		return
+	if chosen_a._bubble_timer > 0.0 or chosen_b._bubble_timer > 0.0:
+		_conv_cooldown = 6.0
+		return
+
+	_conv_speaker_a = chosen_a
+	_conv_speaker_b = chosen_b
+	_conv_active_pair_line = line_slot
+	_conv_active = true
+	_conv_elapsed = 0.0
+	_conv_turn_applied = 0
+	_conv_speaker_a._conv_partner_pos = _conv_speaker_b.global_position
+	_conv_speaker_b._conv_partner_pos = _conv_speaker_a.global_position
+
+
+func _stop_duty_conversation() -> void:
+	if _conv_speaker_a != null and is_instance_valid(_conv_speaker_a):
+		_conv_speaker_a.clear_ambient_speech()
+		_conv_speaker_a._conv_role = 0
+	if _conv_speaker_b != null and is_instance_valid(_conv_speaker_b):
+		_conv_speaker_b.clear_ambient_speech()
+		_conv_speaker_b._conv_role = 0
+	_conv_speaker_a = null
+	_conv_speaker_b = null
+	_conv_active = false
+	_conv_elapsed = 0.0
+	_conv_turn_applied = 0
+
 
 func _update_cabin_light_proximity(cur_night: float) -> void:
 	if _cabin_lights.is_empty():
@@ -548,9 +1010,9 @@ func _update_cabin_light_proximity(cur_night: float) -> void:
 		if _player_cache == null or not is_instance_valid(_player_cache):
 			var tree := get_tree()
 			if tree != null:
-				var plist := tree.get_nodes_in_group("player")
-				if not plist.is_empty() and plist[0] is Node3D:
-					_player_cache = plist[0] as Node3D
+				var p := tree.get_first_node_in_group("player")
+				if p is Node3D:
+					_player_cache = p as Node3D
 		if _player_cache != null and _player_cache.global_position.distance_squared_to(cabin_world) < CABIN_LIGHT_RANGE_SQ:
 			near_cabin = true
 

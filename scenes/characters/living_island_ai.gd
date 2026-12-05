@@ -208,6 +208,8 @@ func set_combat_alert_active(active: bool) -> void:
 	elif not active and _garrison_order == "combat_alert":
 		_garrison_order = ""
 		_garrison_order_timer = 0.0
+	if _brain_director != null and is_instance_valid(_brain_director):
+		_brain_director.set_garrison_order_state(_garrison_order, _combat_alert_active)
 	_last_phase_key = ""
 	apply_schedule_for_hour(GameState.time_of_day, false)
 	if _brain_director != null and is_instance_valid(_brain_director):
@@ -219,6 +221,8 @@ func set_garrison_order(order_id: String, duration_sec: float = 60.0) -> void:
 	var prev_order := _garrison_order
 	_garrison_order = order_id
 	_garrison_order_timer = maxf(duration_sec, 0.0) if not order_id.is_empty() else 0.0
+	if _brain_director != null and is_instance_valid(_brain_director):
+		_brain_director.set_garrison_order_state(_garrison_order, _combat_alert_active)
 	_last_phase_key = ""
 	apply_schedule_for_hour(GameState.time_of_day, false)
 	if _brain_director != null and is_instance_valid(_brain_director):
@@ -230,6 +234,14 @@ func set_garrison_order(order_id: String, duration_sec: float = 60.0) -> void:
 
 func get_active_garrison_order() -> String:
 	return _garrison_order
+
+
+func is_combat_alert_active() -> bool:
+	return _combat_alert_active
+
+
+func is_volleyball_active() -> bool:
+	return _vball_active
 
 
 func _build_jog_track_3d() -> void:
@@ -277,6 +289,8 @@ func _process(delta: float) -> void:
 		if _garrison_order_timer <= 0.0 and not _garrison_order.is_empty():
 			var ended_order := _garrison_order
 			_garrison_order = ""
+			if _brain_director != null and is_instance_valid(_brain_director):
+				_brain_director.set_garrison_order_state(_garrison_order, _combat_alert_active)
 			_last_phase_key = ""
 			apply_schedule_for_hour(GameState.time_of_day, false)
 			if ended_order == "combat_alert" and not _combat_alert_active and _brain_director != null and is_instance_valid(_brain_director):
@@ -341,6 +355,7 @@ func _update_airfield_gate_guards(delta: float) -> void:
 			guard._reaction_yaw = atan2(-dir.x, -dir.z)
 			guard._reaction_anim = "salute"
 			guard._reaction_timer = 3.8
+			guard.last_player_greet_t = float(Time.get_ticks_msec()) * 0.001
 			if guard.faction_group == "hq_guard":
 				guard.show_speech_bubble("Nghiêm! Chào Thủ Trưởng vào Sở Chỉ Huy Quần đảo Trường Sa!", 4.6)
 			else:
@@ -445,18 +460,32 @@ func apply_schedule_for_hour(hr: float, immediate_snap: bool = false) -> void:
 
 	_vball_players.clear()
 	_parade_slot_counter = 0
+	var prev_vball := _vball_active
 	_vball_active = (phase == "sports_sunset") or (_garrison_order == "cultural_sports" and hr >= 6.0 and hr < 18.0)
+
+	if _brain_director != null and is_instance_valid(_brain_director):
+		_brain_director.set_garrison_order_state(_garrison_order, _combat_alert_active)
+		_brain_director.clear_all_utility_behaviors()
 
 	for i in range(npcs.size()):
 		var npc := npcs[i]
+		if npc.get_reflex_priority() > 0 and npc.get_reflex_priority() <= 50:
+			npc.clear_brain_reflex()
 		var goal := _resolve_garrison_override(npc, i, hr, radar_shift)
 		if goal.is_empty():
 			goal = _resolve_goal_for_npc(npc, i, phase, radar_shift, guard_shift, hr)
 		npc.set_schedule_goal(goal, immediate_snap)
+		npc.compute_duty_lock()
 		if npc.is_child:
 			npc.sync_student_outfit_and_backpack(hr)
 		if int(goal.get("volleyball_team", -1)) >= 0:
 			_vball_players.append(npc)
+
+	if _brain_director != null and is_instance_valid(_brain_director):
+		if _vball_active and not prev_vball:
+			_brain_director.on_volleyball_state_changed(true)
+		elif not _vball_active and prev_vball:
+			_brain_director.on_volleyball_state_changed(false)
 
 	# If player is currently inside a walkable interior room, immediately re-sync room occupancy!
 	if InteriorManager.is_inside_interior and InteriorManager.current_room != null:
