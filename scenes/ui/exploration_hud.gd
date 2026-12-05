@@ -2082,6 +2082,8 @@ func _get_short_location_vi() -> String:
 		return "Trận Địa S-400 Tây Bắc"
 	if p.x >= 178.0 and p.z >= -320.0 and p.z <= -244.0:
 		return "Trận Địa S-400 Đông Bắc"
+	if p.x >= -50.0 and p.x <= 10.0 and p.z >= -398.0 and p.z <= -360.0:
+		return "Hầm Chỉ Huy AEW&C"
 	if p.x >= 146.0 and p.x <= 250.0 and p.z >= -248.0 and p.z <= -148.0:
 		return "Lữ Đoàn 147"
 	if p.z >= -40.0 and p.z <= 125.0 and p.x >= 248.0 and p.x <= 375.0:

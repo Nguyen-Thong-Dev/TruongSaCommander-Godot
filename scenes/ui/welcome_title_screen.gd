@@ -161,9 +161,9 @@ func _build_ui() -> void:
 	title.add_theme_color_override("font_color", Color(0.98, 0.99, 1.0))
 	vbox.add_child(title)
 
-	# Subtitle + Release Version Badge (v6.2.2)
+	# Subtitle + Release Version Badge (v6.3.0)
 	var sub := Label.new()
-	sub.text = "v6.2.2 — Phi Đội C-295M 8901 & C-295 AEW&C 8904 · Camera Quan Sát · Cảng HK 09/27"
+	sub.text = "v6.3.0 — Hầm Chỉ Huy C4ISR AEW&C · Phi Đội C-295M & AEW&C 8904 · Cảng HK 09/27"
 	sub.add_theme_font_size_override("font_size", 13)
 	sub.add_theme_color_override("font_color", Color(0.74, 0.90, 1.0))
 	sub.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -211,9 +211,9 @@ func _build_ui() -> void:
 	_btn_guide.pressed.connect(open_guide_modal)
 	vbox.add_child(_btn_guide)
 
-	# Footer badge (v6.2.2)
+	# Footer badge (v6.3.0)
 	var footer := Label.new()
-	footer.text = "v6.2.2 · Metal Native 60 FPS · C-295M & AEW&C 8904 · Cảng HK 09/27 · 26 Nội Thất"
+	footer.text = "v6.3.0 · Metal Native 60 FPS · Hầm C4ISR AEW&C · C-295M & 8904 · 27 Nội Thất"
 	footer.add_theme_font_size_override("font_size", 12)
 	footer.add_theme_color_override("font_color", Color(0.66, 0.78, 0.90, 0.90))
 	footer.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER

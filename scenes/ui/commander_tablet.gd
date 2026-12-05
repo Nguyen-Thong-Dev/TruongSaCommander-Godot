@@ -35,6 +35,7 @@ const MAP_POIS: Array[Dictionary] = [
 	{"id": "bastion_site", "icon": "missile", "name": "Trận Địa Bastion-P", "pos": Vector3(146.0, 2.65, -138.0), "yaw": 0.0, "col": Color(1.0, 0.42, 0.30), "tp": true},
 	{"id": "s400_site", "icon": "radar", "name": "Trận Địa S-400 Tây Bắc", "pos": Vector3(-198.0, 2.65, -280.0), "yaw": 0.0, "col": Color(0.32, 0.88, 1.0), "tp": true},
 	{"id": "s400_site_ne", "icon": "radar", "name": "Trận Địa S-400 Đông Bắc", "pos": Vector3(198.0, 2.65, -278.0), "yaw": 0.0, "col": Color(0.32, 0.88, 1.0), "tp": true},
+	{"id": "aewc_bunker", "icon": "radar", "name": "Hầm Chỉ Huy Cảnh Báo Sớm AEW&C", "pos": Vector3(-20.0, 2.65, -361.0), "yaw": 0.0, "col": Color(0.24, 0.94, 0.88), "tp": true},
 	{"id": "town", "icon": "school", "name": "Thị Trấn · Trường Học · Y Tế", "pos": Vector3(-142.0, 2.65, -226.0), "yaw": 0.0, "col": Color(0.86, 0.78, 0.98), "tp": true},
 	{"id": "volleyball", "icon": "volleyball", "name": "Công Viên Thể Thao & Bóng Chuyền 3v3", "pos": Vector3(-116.0, 2.65, -135.0), "yaw": PI, "col": Color(0.98, 0.78, 0.28), "tp": true},
 	{"id": "market", "icon": "market", "name": "Chợ Thị Trấn Trường Sa", "pos": Vector3(-83.0, 2.55, -189.0), "yaw": 0.0, "col": Color(1.0, 0.72, 0.28), "tp": true},

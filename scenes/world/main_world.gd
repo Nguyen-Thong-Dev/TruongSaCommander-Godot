@@ -83,6 +83,7 @@ var _defense_live_cam_active: bool = false
 var _dk1_resupply_heli: DK1ResupplyHeli = null
 var _atc_controller: AirfieldATCController = null
 var _airfield_expansion: AirfieldExpansionBuilder = null
+var _aewc_bunker_exterior: AEWCBunkerExterior = null
 var _c295_transport: C295TransportAviation = null
 var _c295_aewc: C295AewcAviation = null
 var _aircraft_observer_active: bool = false
@@ -170,9 +171,16 @@ func _ready() -> void:
 	else:
 		add_child(_airfield_expansion)
 
+	_aewc_bunker_exterior = AEWCBunkerExterior.new()
+	_aewc_bunker_exterior.name = "AEWCBunkerExterior"
+	if _nav_region != null and is_instance_valid(_nav_region):
+		_nav_region.add_child(_aewc_bunker_exterior)
+	else:
+		add_child(_aewc_bunker_exterior)
+
 	_build_hardware_occluder()
 	WorldBuilderUtils.merge_island_static_batches(
-		[_island, _naval_dockyard, _mainland_port, _fishing_town, _marine_base, _commander_residence, _airfield_uav, _airfield_expansion],
+		[_island, _naval_dockyard, _mainland_port, _fishing_town, _marine_base, _commander_residence, _airfield_uav, _airfield_expansion, _aewc_bunker_exterior],
 		_nav_region
 	)
 	_build_exterior_door_markers()
@@ -256,6 +264,7 @@ func _exit_tree() -> void:
 	_observer_btn_exit = null
 	_atc_controller = null
 	_airfield_expansion = null
+	_aewc_bunker_exterior = null
 	if GameState != null and GameState.settings_changed.is_connected(_apply_graphics_profile):
 		GameState.settings_changed.disconnect(_apply_graphics_profile)
 
@@ -281,6 +290,7 @@ func _register_interior_context() -> void:
 		_c295_aewc,
 		_flora,
 		_airfield_expansion,
+		_aewc_bunker_exterior,
 		_occluder_inst,
 		_door_markers_mm,
 		_rainbow_mesh,
@@ -385,6 +395,8 @@ func _setup_c295_aviation() -> void:
 	_c295_aewc.name = "C295AewcAviation"
 	add_child(_c295_aewc)
 	_c295_aewc.set_world_refs(_atc_controller, _airfield_expansion)
+	if _aewc_bunker_exterior != null and is_instance_valid(_aewc_bunker_exterior):
+		_aewc_bunker_exterior.set_aewc_target(_c295_aewc)
 
 	# Refresh ATC Tower Lobby FIDS & 4th-Floor Radar screens so all 6 fleet aircraft show immediately!
 	if _island != null and is_instance_valid(_island) and _island.has_method("set_atc_controller"):
@@ -1684,6 +1696,8 @@ func _on_combat_alert_changed(active: bool, source_name: String) -> void:
 		_living_ai.set_combat_alert_active(active)
 	if _airfield_expansion != null and is_instance_valid(_airfield_expansion):
 		_airfield_expansion.set_alert_mode(active)
+	if _aewc_bunker_exterior != null and is_instance_valid(_aewc_bunker_exterior):
+		_aewc_bunker_exterior.set_alert_mode(active)
 	if active:
 		if _c295_aewc != null and is_instance_valid(_c295_aewc):
 			_c295_aewc.scramble_aewc()
@@ -2158,6 +2172,29 @@ func _process_room_interact_result(res: Dictionary, action_id: String = "") -> v
 		GameState.apply_buff(buff_name, 120.0)
 
 	var toast_msg: String = str(res.get("toast", ""))
+	var toast_dur: float = 5.2
+	if room_action in ["aewc_scramble_toggle", "aewc_push_hq", "aewc_sam_handoff", "aewc_atc_airspace_toggle"]:
+		toast_dur = 6.0
+		if room_action == "aewc_scramble_toggle":
+			if _aewc_bunker_exterior != null and is_instance_valid(_aewc_bunker_exterior) and _c295_aewc != null and is_instance_valid(_c295_aewc):
+				_aewc_bunker_exterior.set_aewc_target(_c295_aewc)
+			if IslandCommandManager != null:
+				IslandCommandManager.complete_civic_task("inspect_defense")
+			if IslandLifeEvents != null:
+				IslandLifeEvents.unlock_diary("d03")
+		elif room_action == "aewc_push_hq":
+			if AudioManager != null:
+				AudioManager.play_sonar_ping()
+			if IslandCommandManager != null:
+				IslandCommandManager.complete_civic_task("inspect_defense")
+			if IslandLifeEvents != null:
+				IslandLifeEvents.unlock_diary("d03")
+		elif room_action == "aewc_sam_handoff":
+			if IslandCommandManager != null:
+				IslandCommandManager.complete_civic_task("inspect_defense")
+		elif room_action == "aewc_atc_airspace_toggle":
+			if AudioManager != null:
+				AudioManager.play_ui_click()
 	if action_id == "terminal_dispatch_supply" and not bool(res.get("c295_dispatched", false)):
 		if _c295_transport != null and is_instance_valid(_c295_transport):
 			_c295_transport.dispatch_supply_flight(false)
@@ -2184,7 +2221,7 @@ func _process_room_interact_result(res: Dictionary, action_id: String = "") -> v
 			IslandLifeEvents.unlock_diary("d03")
 
 	if not toast_msg.is_empty():
-		_hud.show_toast(toast_msg, 5.2)
+		_hud.show_toast(toast_msg, toast_dur)
 
 	var portal_target: String = str(res.get("portal_target", ""))
 	if portal_target == "exit_to_island":
@@ -3068,6 +3105,10 @@ func get_atc_controller() -> AirfieldATCController:
 
 func get_airfield_expansion() -> AirfieldExpansionBuilder:
 	return _airfield_expansion
+
+
+func get_aewc_bunker_exterior() -> AEWCBunkerExterior:
+	return _aewc_bunker_exterior
 
 
 func get_c295_transport() -> C295TransportAviation:
@@ -4086,7 +4127,7 @@ func _build_hardware_occluder() -> void:
 		return
 	var verts := PackedVector3Array()
 	var indices := PackedInt32Array()
-	for src in [_island, _naval_dockyard, _mainland_port, _fishing_town, _marine_base, _commander_residence, _airfield_uav, _airfield_expansion, _dk1_platform]:
+	for src in [_island, _naval_dockyard, _mainland_port, _fishing_town, _marine_base, _commander_residence, _airfield_uav, _airfield_expansion, _aewc_bunker_exterior, _dk1_platform]:
 		if src == null:
 			continue
 		for box: AABB in src.occluder_boxes:

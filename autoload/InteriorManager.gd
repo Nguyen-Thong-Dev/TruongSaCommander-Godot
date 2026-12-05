@@ -1,9 +1,9 @@
 extends Node
 
 ## Wave 3 Interior Streaming & Isolation Manager (Autoload: InteriorManager)
-## Manages all 26 walkable building interiors on Dao Truong Sa Lon & SSN-189 Bach Dang:
+## Manages all 27 walkable building interiors on Dao Truong Sa Lon & SSN-189 Bach Dang:
 ## - Smooth 0.25s fade-out -> interior swap -> 0.25s fade-in via CanvasLayer (layer = 95)
-## - Standard isolation for rooms #2..20, #22 (`uav_barracks`) & #26 (`air_terminal`): hides exterior world, DirectionalLight3D & outdoor WorldEnvironment
+## - Standard isolation for rooms #2..20, #22 (`uav_barracks`), #26 (`air_terminal`) & #27 (`aewc_bunker`): hides exterior world, DirectionalLight3D & outdoor WorldEnvironment
 ## - Visual Layer 1/2 Live-Feed Isolation for #21 (`uav_ops`), #1 (`commander_home`), `bastion_ops`, `s400_ops_nw` & `s400_ops_ne`:
 ##   keeps real island, ocean, sky, launchers & missiles alive on Layer 1 for live SubViewport feeds & observation cameras
 ##   while rendering the interior room, Player Avatar & staged NPCs strictly on Layer 2!
@@ -18,7 +18,7 @@ const FADE_DURATION: float = 0.25
 const INTERIOR_STAGE_POS := Vector3(0.0, -180.0, 0.0)
 const DOOR_INTERACT_RADIUS: float = 3.4
 
-## Scene registry mapping all 26 building_ids to their packed interior scenes
+## Scene registry mapping all 27 building_ids to their packed interior scenes
 const BUILDING_SCENES: Dictionary = {
 	"commander_home": "res://scenes/interiors/CommanderHomeInterior.tscn",
 	"commander_office": "res://scenes/interiors/CommanderOfficeInterior.tscn",
@@ -46,9 +46,10 @@ const BUILDING_SCENES: Dictionary = {
 	"s400_ops_nw": "res://scenes/interiors/S400OpsInterior.tscn",
 	"s400_ops_ne": "res://scenes/interiors/S400OpsInterior.tscn",
 	"air_terminal": "res://scenes/interiors/AirTerminalInterior.tscn",
+	"aewc_bunker": "res://scenes/interiors/AEWCBunkerInterior.tscn",
 }
 
-## Verified 26 Exterior Door Catalog - every door & return coordinate clears wall colliders >= 1.0m
+## Verified 27 Exterior Door Catalog - every door & return coordinate clears wall colliders >= 1.0m
 const EXTERIOR_DOORS: Array[Dictionary] = [
 	{
 		"id": "commander_home",
@@ -284,6 +285,15 @@ const EXTERIOR_DOORS: Array[Dictionary] = [
 		"return_yaw": PI,
 		"radius": 3.4,
 	},
+	{
+		"id": "aewc_bunker",
+		"name": "Hầm Chỉ Huy Cảnh Báo Sớm & Phòng Không",
+		"prompt": "[E] Vào Hầm Chỉ Huy Cảnh Báo Sớm & Phòng Không",
+		"door_pos": Vector3(-20.0, 2.52, -366.8),
+		"return_pos": Vector3(-20.0, 2.65, -363.2),
+		"return_yaw": PI,
+		"radius": 3.4,
+	},
 ]
 
 var is_transitioning: bool = false
@@ -410,7 +420,7 @@ func set_external_uav_pilot_view(active: bool) -> void:
 					current_room.call("set_live_feed_paused", true)
 				current_room.visible = false
 		else:
-			# Standard isolated interior (e.g. air_terminal, hq_command, commander_office, submarine_interior):
+			# Standard isolated interior (e.g. air_terminal, aewc_bunker, hq_command, commander_office, submarine_interior):
 			# Temporarily mute interior WorldEnvironment & room, restore exterior world/sky/sun for aerial camera!
 			_ext_view_used_standard_restore = true
 			_saved_room_world_env = null

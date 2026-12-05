@@ -967,6 +967,11 @@ func _is_clear_for_tree(wx: float, wz: float) -> bool:
 		return false
 	if wx >= 140.0 and wx <= 198.0 and wz >= -149.0 and wz <= -119.0:
 		return false
+	# Keep Wave 4 AEW&C Command Bunker (Plot P5) & South concrete approach walkway clear of trees
+	if wx >= -50.0 and wx <= 10.0 and wz >= -397.0 and wz <= -362.0:
+		return false
+	if wx >= -24.0 and wx <= -16.0 and wz >= -362.0 and wz <= -357.0:
+		return false
 	var dx_hp := wx - 128.0
 	var dz_hp := wz + 266.0
 	if dx_hp * dx_hp + dz_hp * dz_hp < 16.0 * 16.0:
@@ -1118,6 +1123,11 @@ func _is_clear_for_grass(wx: float, wz: float) -> bool:
 	if wx >= 192.0 and wx <= 250.0 and wz >= -302.0 and wz <= -254.0:
 		return false
 	if wx >= 140.0 and wx <= 198.0 and wz >= -149.0 and wz <= -119.0:
+		return false
+	# 8. Wave 4 AEW&C Command Bunker Compound (Plot P5) & South concrete walkway connector (aewc_bunker_exterior.gd)
+	if wx >= -50.0 and wx <= 10.0 and wz >= -397.0 and wz <= -362.0:
+		return false
+	if wx >= -24.0 and wx <= -16.0 and wz >= -362.0 and wz <= -357.0:
 		return false
 	return true
 
@@ -1614,7 +1624,6 @@ func _append_roadside_avenue_trees() -> void:
 		[-134.0, "phi_lao"],
 		[-102.0, "phong_ba"],
 		[ -64.0, "phi_lao"],
-		[ -20.0, "phong_ba"],
 		[  18.0, "phi_lao"],
 		[  58.0, "phong_ba"],
 		[ 100.0, "phi_lao"],
