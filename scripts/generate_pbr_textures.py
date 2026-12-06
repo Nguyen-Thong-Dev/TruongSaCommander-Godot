@@ -9,6 +9,7 @@ All tiled textures are strictly periodic (toroidal wrapping = zero visible seams
 Normal maps follow Godot 4 OpenGL tangent-space convention (+X right, +Y up in image).
 """
 
+import argparse
 import math
 import os
 import sys
@@ -159,8 +160,20 @@ def save_rgb(name: str, arr_01: np.ndarray) -> None:
     Image.fromarray(u8, mode="RGB").save(os.path.join(OUT_DIR, name), optimize=True)
 
 
-def save_u8_rgb(name: str, u8: np.ndarray) -> None:
-    Image.fromarray(u8, mode="RGB").save(os.path.join(OUT_DIR, name), optimize=True)
+def save_u8_rgb(name: str, u8: np.ndarray, compress_level: int = 9) -> None:
+    Image.fromarray(u8, mode="RGB").save(
+        os.path.join(OUT_DIR, name),
+        optimize=True,
+        compress_level=compress_level,
+    )
+
+
+def save_u8_rgba(name: str, u8: np.ndarray, compress_level: int = 9) -> None:
+    Image.fromarray(u8, mode="RGBA").save(
+        os.path.join(OUT_DIR, name),
+        optimize=True,
+        compress_level=compress_level,
+    )
 
 
 def save_gray(name: str, arr_01: np.ndarray) -> None:
@@ -470,50 +483,581 @@ def gen_all_pbr_materials() -> None:
 
 
 # ==============================================================================
-# OCEAN NORMAL MAP, LACY FOAM TEXTURE & SOFT V-WAKE TEXTURE
+# AAA OCEAN ATLAS HELPERS (FFT PHILLIPS/JONSWAP, PERIODIC WARP, ORGANIC BUBBLES)
 # ==============================================================================
 
-def gen_ocean_and_wake_textures() -> None:
-    S = 512
-    # 19. ocean_normal.png — Strictly periodic multi-directional capillary ripple spectrum (FFT-like sum of periodic waves!)
-    y = np.linspace(0.0, 2.0 * math.pi, S, endpoint=False, dtype=np.float32)
-    x = np.linspace(0.0, 2.0 * math.pi, S, endpoint=False, dtype=np.float32)
+def _smoothstep(edge0: float, edge1: float, x: np.ndarray) -> np.ndarray:
+    t = np.clip((x - edge0) / max(edge1 - edge0, 1e-8), 0.0, 1.0)
+    return t * t * (3.0 - 2.0 * t)
+
+
+def _periodic_bicubic_sample(arr: np.ndarray, x_coord: np.ndarray, y_coord: np.ndarray) -> np.ndarray:
+    """Strictly periodic 2D Catmull-Rom cubic resampling on a toroidal grid."""
+    h, w = arr.shape
+    x = np.mod(x_coord, float(w))
+    y = np.mod(y_coord, float(h))
+    ix = np.floor(x).astype(np.int32)
+    iy = np.floor(y).astype(np.int32)
+    fx = (x - ix).astype(np.float32)
+    fy = (y - iy).astype(np.float32)
+
+    def catmull_weights(t: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+        t2 = t * t
+        t3 = t2 * t
+        w0 = -0.5 * t3 + t2 - 0.5 * t
+        w1 = 1.5 * t3 - 2.5 * t2 + 1.0
+        w2 = -1.5 * t3 + 2.0 * t2 + 0.5 * t
+        w3 = 0.5 * t3 - 0.5 * t2
+        return w0, w1, w2, w3
+
+    wx = catmull_weights(fx)
+    wy = catmull_weights(fy)
+
+    xs = [(ix + d) % w for d in (-1, 0, 1, 2)]
+    ys = [(iy + d) % h for d in (-1, 0, 1, 2)]
+
+    out = np.zeros_like(arr, dtype=np.float32)
+    for j in range(4):
+        row_acc = np.zeros_like(arr, dtype=np.float32)
+        yj = ys[j]
+        for i in range(4):
+            row_acc += wx[i] * arr[yj, xs[i]]
+        out += wy[j] * row_acc
+    return out
+
+
+def _fft_band_field(
+    size: int,
+    k_low: float,
+    k_high: float,
+    beta: float,
+    seed: int,
+    wind_dir: tuple[float, float] | None = None,
+    aniso: float = 0.0,
+) -> np.ndarray:
+    """Strictly periodic band-limited Gaussian field via np.fft.ifft2, zero-mean unit-std."""
+    rng = np.random.default_rng(seed)
+    white = rng.standard_normal((size, size)).astype(np.float64)
+    z_k = np.fft.fft2(white) / float(size)
+
+    freq = np.fft.fftfreq(size, d=1.0 / size).astype(np.float64)
+    ky, kx = np.meshgrid(freq, freq, indexing="ij")
+    kmag = np.hypot(kx, ky)
+    k_safe = np.maximum(kmag, 1e-6)
+
+    band = _smoothstep(k_low * 0.55, k_low * 1.25, kmag) * np.exp(-((kmag / max(k_high, 1.0)) ** 2.6))
+    spec = band / (k_safe ** beta)
+    spec[0, 0] = 0.0
+
+    if wind_dir is not None and aniso > 0.0:
+        wx, wy = wind_dir
+        inv_w = 1.0 / max(math.hypot(wx, wy), 1e-6)
+        wx *= inv_w
+        wy *= inv_w
+        cos_t = (kx * wx + ky * wy) / k_safe
+        # Elongate structures along wind_dir => more power perpendicular to wind_dir
+        perp_t = np.sqrt(np.maximum(0.0, 1.0 - cos_t * cos_t))
+        spec *= (1.0 - aniso) + aniso * (0.25 + 1.55 * (perp_t ** 2))
+
+    field = np.fft.ifft2(z_k * np.sqrt(np.maximum(spec, 0.0))).real.astype(np.float32)
+    std = float(field.std())
+    if std > 1e-6:
+        field = (field - float(field.mean())) / std
+    return field
+
+
+def _periodic_curl_flow(size: int, k_low: float, k_high: float, beta: float, seed: int) -> tuple[np.ndarray, np.ndarray]:
+    """Divergence-free strictly periodic 2D curl flow (vx, vy) with unit RMS magnitude."""
+    psi = _fft_band_field(size, k_low, k_high, beta, seed)
+    psi_k = np.fft.fft2(psi.astype(np.float64))
+    freq = np.fft.fftfreq(size, d=1.0 / size).astype(np.float64)
+    ky, kx = np.meshgrid(freq, freq, indexing="ij")
+    scale = 2.0 * math.pi / float(size)
+    # Curl of scalar streamfunction psi: vx = dpsi/dy, vy = -dpsi/dx
+    vx = np.fft.ifft2(1j * ky * scale * psi_k).real.astype(np.float32)
+    vy = np.fft.ifft2(-1j * kx * scale * psi_k).real.astype(np.float32)
+    rms = float(np.sqrt(np.mean(vx * vx + vy * vy)))
+    if rms > 1e-8:
+        vx /= rms
+        vy /= rms
+    return vx, vy
+
+
+def _organic_bubble_layer(
+    size: int,
+    cells_x: int,
+    cells_y: int,
+    seed: int,
+    r_min: float,
+    r_max: float,
+    rim_width: float = 0.24,
+    fill_prob: float = 0.90,
+    flow_angle_rad: float = 0.47,
+    ovoid_stretch: float = 0.22,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """
+    Strictly periodic organic round/ovoid bubble cavities & rims (ZERO Voronoi straight lines).
+    Returns (cavity_hole, bubble_rim, bubble_dome) each in [0, 1].
+    """
+    rng = np.random.default_rng(seed)
+    # Mild jitter (0.18..0.82) gives organic Poisson-like packing without harsh grid lines
+    pts_x = rng.uniform(0.18, 0.82, (cells_y, cells_x)).astype(np.float32)
+    pts_y = rng.uniform(0.18, 0.82, (cells_y, cells_x)).astype(np.float32)
+    rad = rng.uniform(r_min, r_max, (cells_y, cells_x)).astype(np.float32)
+    active = (rng.random((cells_y, cells_x)) < fill_prob).astype(np.float32)
+    weight = active * rng.uniform(0.68, 1.0, (cells_y, cells_x)).astype(np.float32)
+    ang = (flow_angle_rad + rng.uniform(-0.55, 0.55, (cells_y, cells_x))).astype(np.float32)
+    cos_a = np.cos(ang)
+    sin_a = np.sin(ang)
+    elong = rng.uniform(1.0 - ovoid_stretch, 1.0 + ovoid_stretch, (cells_y, cells_x)).astype(np.float32)
+
+    y = np.linspace(0.0, float(cells_y), size, endpoint=False, dtype=np.float32)
+    x = np.linspace(0.0, float(cells_x), size, endpoint=False, dtype=np.float32)
     yy, xx = np.meshgrid(y, x, indexing="ij")
+    ix = np.floor(xx).astype(np.int32)
+    iy = np.floor(yy).astype(np.int32)
+    fx = xx - ix
+    fy = yy - iy
 
-    rng = np.random.default_rng(2026)
-    h = np.zeros((S, S), dtype=np.float32)
-    # 36 integer-frequency periodic wavelets across multiple scales -> mathematically 100% seamless & organic!
-    for _ in range(36):
-        kx = int(rng.integers(-18, 19))
-        ky = int(rng.integers(-18, 19))
-        if kx == 0 and ky == 0:
-            continue
-        kmag = math.hypot(kx, ky)
-        if kmag < 2.0 or kmag > 22.0:
-            continue
-        amp = 1.0 / (kmag ** 1.38)
-        ph = float(rng.uniform(0.0, 2.0 * math.pi))
-        # Slightly sharp trocoidal wave crests (sin + 0.22*cos(2x))
-        arg = kx * xx + ky * yy + ph
-        h += amp * (np.sin(arg) + 0.22 * np.cos(2.0 * arg))
-    # Add fine capillary fBm detail
-    h = (h - h.min()) / (h.max() - h.min() + 1e-6)
-    h = h * 0.78 + fbm_tileable(S, 16, 16, 4, 0.55, 2027) * 0.22
-    ocean_norm = height_to_normal_opengl(h, strength=4.2)
-    save_u8_rgb("ocean_normal.png", ocean_norm)
-    print("  [OCEAN] ocean_normal.png (512x512 seamless capillary wave normal map)")
+    cavity = np.zeros((size, size), dtype=np.float32)
+    rim = np.zeros((size, size), dtype=np.float32)
+    dome = np.zeros((size, size), dtype=np.float32)
 
-    # 20. ocean_foam.png — Lacy bubbly cellular sea-foam mask (seamless grayscale)
-    d1_a, edge_a, _ = worley_tileable(S, 10, 10, 2101)
-    d1_b, edge_b, _ = worley_tileable(S, 24, 24, 2102)
-    n_f = fbm_tileable(S, 12, 12, 4, 0.55, 2103)
-    lace_a = np.clip(1.0 - edge_a / 0.16, 0.0, 1.0)
-    lace_b = np.clip(1.0 - edge_b / 0.22, 0.0, 1.0)
-    foam = np.clip(lace_a * 0.55 + lace_b * 0.45 + (n_f - 0.45) * 0.55, 0.0, 1.0)
-    save_gray("ocean_foam.png", foam)
-    print("  [OCEAN] ocean_foam.png (512x512 seamless cellular sea foam)")
+    inv_rim_w = 1.0 / max(rim_width, 1e-4)
+    for dy in (-1, 0, 1):
+        for dx in (-1, 0, 1):
+            nx = (ix + dx) % cells_x
+            ny = (iy + dy) % cells_y
+            px = (float(dx) + pts_x[ny, nx]) - fx
+            py = (float(dy) + pts_y[ny, nx]) - fy
 
-    # 21. wake_v_foam.png — Soft feathery V-shaped Kelvin wake + stern propeller wash (RGBA transparent!)
+            ca = cos_a[ny, nx]
+            sa = sin_a[ny, nx]
+            rx = px * ca + py * sa
+            ry = -px * sa + py * ca
+            el = elong[ny, nx]
+            # Ovoid distance normalized by per-bubble radius
+            u = np.sqrt((rx / el) ** 2 + (ry * el) ** 2) / rad[ny, nx]
+
+            w = weight[ny, nx]
+            # Smooth round/ovoid popped hole inside u < 0.92
+            c_loc = (1.0 - _smoothstep(0.36, 0.96, u)) * w
+            # Curved frothy bubble ring right around the bubble rim u ~ 0.95
+            r_loc = np.exp(-(((u - 0.95) * inv_rim_w) ** 2)) * w
+            # Raised micro-bubble dome peaking at center u = 0
+            d_loc = (1.0 - _smoothstep(0.0, 0.98, u)) ** 1.35 * w
+
+            cavity = np.maximum(cavity, c_loc)
+            rim = np.maximum(rim, r_loc)
+            dome = np.maximum(dome, d_loc)
+
+    return np.clip(cavity, 0.0, 1.0), np.clip(rim, 0.0, 1.0), np.clip(dome, 0.0, 1.0)
+
+
+def _gen_ocean_normal_fft(size: int = 1024) -> np.ndarray:
+    """
+    Synthesizes 1024x1024 seamless OpenGL tangent-space ocean normal map directly via
+    np.fft.ifft2() from a 2D directional Phillips/JONSWAP gravity + capillary spectrum
+    with choppy crest sharpening and subtle wind-axis asymmetry.
+    """
+    patch_m = 48.0
+    dk = 2.0 * math.pi / patch_m
+    freq = np.fft.fftfreq(size, d=1.0 / size).astype(np.float64)
+    ky_idx, kx_idx = np.meshgrid(freq, freq, indexing="ij")
+    kx = kx_idx * dk
+    ky = ky_idx * dk
+    k_cyc = np.hypot(kx_idx, ky_idx)
+    k = k_cyc * dk
+    k_safe = np.maximum(k, 1e-6)
+
+    # Dominant wind axis aligned with default ocean shader u_wind_dir = (0.891, 0.454)
+    wx, wy = 0.891, 0.454
+    w_len = math.hypot(wx, wy)
+    wx /= w_len
+    wy /= w_len
+
+    k_dot_w = (kx * wx + ky * wy) / k_safe
+    k_cross_w = (ky * wx - kx * wy) / k_safe
+    theta = np.arctan2(k_cross_w, k_dot_w)
+
+    # 1. Mid-frequency directional JONSWAP + Phillips gravity wave spectrum
+    k_p_cyc = 7.5
+    k_p = k_p_cyc * dk
+    # Suppress lowest modes k_cyc < 3 to prevent large-scale square tile repetition
+    low_cut = _smoothstep(2.5, 5.5, k_cyc)
+    s_pm = np.exp(-1.25 * (k_p / k_safe) ** 4) / (k_safe ** 4)
+    sigma = np.where(k_safe <= k_p, 0.075, 0.095)
+    r_j = np.exp(-0.5 * ((np.sqrt(k_safe / k_p) - 1.0) / sigma) ** 2)
+    jonswap_peak = 3.0 ** r_j
+    grav_hi_cut = np.exp(-((k_cyc / 62.0) ** 2.6))
+
+    fwd = np.maximum(k_dot_w, 0.0)
+    bwd = np.maximum(-k_dot_w, 0.0)
+    # Directional wind lobe + bimodal short-crested oblique wave facets (+-36 deg)
+    bimodal = 0.34 * (
+        np.exp(-(((theta - 0.63) / 0.42) ** 2))
+        + np.exp(-(((theta + 0.63) / 0.42) ** 2))
+    )
+    d_grav = (fwd ** 2.8) + bimodal + 0.06 * (bwd ** 2.0)
+    psi_grav = low_cut * s_pm * jonswap_peak * grav_hi_cut * d_grav
+    psi_grav[0, 0] = 0.0
+
+    # 2. High-frequency wind-driven capillary & short-gravity ripples (cleanly band-limited)
+    cap_band = _smoothstep(16.0, 38.0, k_cyc) * np.exp(-((k_cyc / 116.0) ** 2.8))
+    d_cap = 0.56 * (np.abs(k_dot_w) ** 1.6) + 0.24 * (fwd ** 1.45) + 0.20 * (
+        np.exp(-(((np.abs(theta) - 0.55) / 0.44) ** 2))
+    ) + 0.10
+    psi_cap = cap_band / (k_safe ** 3.05) * d_cap
+    psi_cap[0, 0] = 0.0
+
+    # Balance gravity vs capillary slope variance (k^2 * Psi) cleanly
+    grav_slope_var = float(np.sum((k_safe ** 2) * psi_grav))
+    cap_slope_var = float(np.sum((k_safe ** 2) * psi_cap))
+    psi_grav_n = psi_grav / max(grav_slope_var, 1e-12)
+    psi_cap_n = psi_cap / max(cap_slope_var, 1e-12)
+    psi_total = 0.68 * psi_grav_n + 0.32 * psi_cap_n
+
+    # Hermitian-symmetric complex Gaussian spectrum from real white noise FFT
+    rng = np.random.default_rng(7501)
+    white = rng.standard_normal((size, size)).astype(np.float64)
+    z_k = np.fft.fft2(white) / float(size)
+
+    h_grav_k = z_k * np.sqrt(np.maximum(0.68 * psi_grav_n, 0.0))
+    h_total_k = z_k * np.sqrt(np.maximum(psi_total, 0.0))
+
+    h_base = np.fft.ifft2(h_total_k).real.astype(np.float32)
+    h_grav = np.fft.ifft2(h_grav_k).real.astype(np.float32)
+    h_grav_std = float(h_grav.std())
+    h_grav_unit = h_grav / max(h_grav_std, 1e-6)
+
+    # 3. Tessendorf choppy horizontal displacement (sharp crests, broad rounded troughs)
+    #    plus subtle wind-axis leaning asymmetry (steeper downwind face)
+    dx_k = -1j * (kx / k_safe) * h_grav_k
+    dy_k = -1j * (ky / k_safe) * h_grav_k
+    dx_k[0, 0] = 0.0
+    dy_k[0, 0] = 0.0
+    disp_x = np.fft.ifft2(dx_k).real.astype(np.float32)
+    disp_y = np.fft.ifft2(dy_k).real.astype(np.float32)
+
+    # Bound choppy displacement Jacobian strictly below folding threshold
+    d_scale = 2.0 * math.pi / float(size)
+    ddx = np.fft.ifft2(1j * kx_idx * d_scale * np.fft.fft2(disp_x.astype(np.float64))).real
+    ddy = np.fft.ifft2(1j * ky_idx * d_scale * np.fft.fft2(disp_y.astype(np.float64))).real
+    max_div = float(np.max(np.abs(ddx) + np.abs(ddy)))
+    lam_chop = 0.44 / max(max_div, 1e-6)
+
+    # Wind-axis wave steepening: crests lean subtly downwind for realistic slope skewness
+    skew_px = 1.65
+    yy, xx = np.meshgrid(np.arange(size, dtype=np.float32), np.arange(size, dtype=np.float32), indexing="ij")
+    adv_x = xx - lam_chop * disp_x - skew_px * h_grav_unit * float(wx)
+    adv_y = yy - lam_chop * disp_y - skew_px * h_grav_unit * float(wy)
+    h_sharp = _periodic_bicubic_sample(h_base, adv_x, adv_y)
+
+    # Add crisp secondary parasitic capillary ripples concentrated on wave crests/fronts
+    rng_p = np.random.default_rng(7502)
+    z_p = np.fft.fft2(rng_p.standard_normal((size, size)).astype(np.float64)) / float(size)
+    para_band = _smoothstep(48.0, 80.0, k_cyc) * np.exp(-((k_cyc / 132.0) ** 3.0))
+    para_spec = para_band / (k_safe ** 2.75) * (0.42 + 0.58 * (fwd ** 1.6))
+    para_spec[0, 0] = 0.0
+    para_h = np.fft.ifft2(z_p * np.sqrt(np.maximum(para_spec, 0.0))).real.astype(np.float32)
+    para_h /= max(float(para_h.std()), 1e-6)
+    crest_gate = _smoothstep(-0.20, 1.35, h_grav_unit)
+    h_final = h_sharp + para_h * (float(h_sharp.std()) * 0.052) * (0.30 + 0.70 * crest_gate)
+
+    # 4. Exact spectral spatial derivatives matching Godot 4 OpenGL tangent-space convention:
+    #    +X right (R > 128), +Y up on image / -row (G > 128), +Z out (B > 128).
+    h_fin_k = np.fft.fft2(h_final.astype(np.float64))
+    anti_ring = np.exp(-((k_cyc / 165.0) ** 4.0))
+    dh_dx = np.fft.ifft2(1j * (kx_idx * d_scale) * h_fin_k * anti_ring).real.astype(np.float32)
+    dh_dy_down = np.fft.ifft2(1j * (ky_idx * d_scale) * h_fin_k * anti_ring).real.astype(np.float32)
+
+    # Normalize slope amplitude to match AAA multi-octave shader calibration
+    rms_slope = float(np.sqrt(0.5 * (np.mean(dh_dx * dh_dx) + np.mean(dh_dy_down * dh_dy_down))))
+    target_slope = 0.270
+    gain = target_slope / max(rms_slope, 1e-8)
+
+    nx = -dh_dx * gain
+    ny = dh_dy_down * gain
+    # Soft tanh limiter prevents extreme spikes while keeping crisp faceted glints (B strictly > 128)
+    slope_mag = np.hypot(nx, ny)
+    max_slope = 1.15
+    soft_scale = np.where(slope_mag > 1e-6, (max_slope * np.tanh(slope_mag / max_slope)) / np.maximum(slope_mag, 1e-6), 1.0)
+    nx *= soft_scale
+    ny *= soft_scale
+    nz = np.ones_like(nx, dtype=np.float32)
+    inv_len = 1.0 / np.sqrt(nx * nx + ny * ny + nz * nz + 1e-8)
+    nx *= inv_len
+    ny *= inv_len
+    nz *= inv_len
+
+    rgb = np.stack([nx * 0.5 + 0.5, ny * 0.5 + 0.5, nz * 0.5 + 0.5], axis=-1)
+    return np.clip(rgb * 255.0 + 0.5, 0, 255).astype(np.uint8)
+
+
+def _gen_ocean_foam_rgba(size: int = 1024) -> np.ndarray:
+    """
+    Synthesizes 1024x1024 seamless 4-channel RGBA ocean foam atlas:
+      R: Dense Creamy Whitecap (thick billowy foam cores with organic frothy margins)
+      G: Organic Eroded Lace (multi-scale domain-warped round/ovoid bubbles, wide [0,1] contrast)
+      B: Subsurface Aerated Bubble Cloud (soft swirling underwater aerated clouds wider than R)
+      A: Micro-Bubbles & Foam Thickness Height (micro-bubbles + raised heightfield aligned with R/G)
+    """
+    yy, xx = np.meshgrid(np.arange(size, dtype=np.float32), np.arange(size, dtype=np.float32), indexing="ij")
+    wind_dir = (0.891, 0.454)
+    flow_ang = math.atan2(wind_dir[1], wind_dir[0])
+
+    freq = np.fft.fftfreq(size, d=1.0 / size).astype(np.float64)
+    ky_f, kx_f = np.meshgrid(freq, freq, indexing="ij")
+    k_rad = np.hypot(kx_f, ky_f)
+
+    # Graceful 2-scale strictly periodic curl flow (deforms bubbles organically without turning them into smoke)
+    curl1_x, curl1_y = _periodic_curl_flow(size, k_low=2.0, k_high=9.0, beta=2.05, seed=7601)
+    curl2_x, curl2_y = _periodic_curl_flow(size, k_low=7.0, k_high=24.0, beta=1.90, seed=7602)
+
+    warp_macro_x = xx + curl1_x * 16.0 + curl2_x * 5.0
+    warp_macro_y = yy + curl1_y * 16.0 + curl2_y * 5.0
+    warp_lg_x = xx + curl1_x * 11.5 + curl2_x * 3.2
+    warp_lg_y = yy + curl1_y * 11.5 + curl2_y * 3.2
+    warp_md_x = xx + curl1_x * 7.5 + curl2_x * 2.2
+    warp_md_y = yy + curl1_y * 7.5 + curl2_y * 2.2
+    warp_sm_x = xx + curl1_x * 4.2 + curl2_x * 1.4
+    warp_sm_y = yy + curl1_y * 4.2 + curl2_y * 1.4
+
+    # Macro billowy breaking-foam cloud envelope (anisotropically sheared along wind/current)
+    macro_raw = _fft_band_field(size, k_low=2.0, k_high=11.0, beta=2.25, seed=7610, wind_dir=wind_dir, aniso=0.32)
+    med_raw = _fft_band_field(size, k_low=6.0, k_high=28.0, beta=2.00, seed=7611, wind_dir=wind_dir, aniso=0.22)
+    fine_raw = _fft_band_field(size, k_low=18.0, k_high=64.0, beta=1.85, seed=7612)
+
+    macro_w = _periodic_bicubic_sample(macro_raw, warp_macro_x, warp_macro_y)
+    med_w = _periodic_bicubic_sample(med_raw, warp_lg_x, warp_lg_y)
+    fine_w = _periodic_bicubic_sample(fine_raw, warp_sm_x, warp_sm_y)
+    macro_01 = np.clip(0.50 + 0.28 * macro_w + 0.13 * med_w, 0.0, 1.0)
+
+    # Multi-scale organic round/ovoid bubble cavities & curved frothy rims (ZERO straight Voronoi lines)
+    cav_xl, rim_xl, _ = _organic_bubble_layer(
+        size, 8, 8, seed=7619, r_min=0.38, r_max=0.62, rim_width=0.26, fill_prob=0.84,
+        flow_angle_rad=flow_ang, ovoid_stretch=0.24,
+    )
+    cav_lg, rim_lg, _ = _organic_bubble_layer(
+        size, 15, 15, seed=7620, r_min=0.34, r_max=0.58, rim_width=0.24, fill_prob=0.92,
+        flow_angle_rad=flow_ang, ovoid_stretch=0.20,
+    )
+    cav_md, rim_md, dome_md = _organic_bubble_layer(
+        size, 28, 28, seed=7621, r_min=0.30, r_max=0.54, rim_width=0.25, fill_prob=0.93,
+        flow_angle_rad=flow_ang, ovoid_stretch=0.17,
+    )
+    cav_sm, rim_sm, dome_sm = _organic_bubble_layer(
+        size, 52, 52, seed=7622, r_min=0.26, r_max=0.46, rim_width=0.28, fill_prob=0.90,
+        flow_angle_rad=flow_ang, ovoid_stretch=0.14,
+    )
+    _, _, dome_micro = _organic_bubble_layer(
+        size, 80, 80, seed=7623, r_min=0.28, r_max=0.46, rim_width=0.30, fill_prob=0.94,
+        flow_angle_rad=flow_ang, ovoid_stretch=0.10,
+    )
+
+    # Gently warp each bubble scale along flow so bubbles remain recognizable curved ovoids & rings
+    cav_xl_w = _periodic_bicubic_sample(cav_xl, warp_lg_x, warp_lg_y)
+    rim_xl_w = _periodic_bicubic_sample(rim_xl, warp_lg_x, warp_lg_y)
+    cav_lg_w = _periodic_bicubic_sample(cav_lg, warp_lg_x, warp_lg_y)
+    rim_lg_w = _periodic_bicubic_sample(rim_lg, warp_lg_x, warp_lg_y)
+    cav_md_w = _periodic_bicubic_sample(cav_md, warp_md_x, warp_md_y)
+    rim_md_w = _periodic_bicubic_sample(rim_md, warp_md_x, warp_md_y)
+    cav_sm_w = _periodic_bicubic_sample(cav_sm, warp_sm_x, warp_sm_y)
+    rim_sm_w = _periodic_bicubic_sample(rim_sm, warp_sm_x, warp_sm_y)
+    dome_md_w = _periodic_bicubic_sample(dome_md, warp_md_x, warp_md_y)
+    dome_sm_w = _periodic_bicubic_sample(dome_sm, warp_sm_x, warp_sm_y)
+    dome_micro_w = _periodic_bicubic_sample(dome_micro, warp_sm_x, warp_sm_y)
+
+    # ------------------------------------------------------------------
+    # Channel G: Organic Eroded Lace (distinct curved round/ovoid bubble lace, wide [0, 1] contrast)
+    # ------------------------------------------------------------------
+    # Multi-scale popped bubble cavities carve dark round/ovoid water holes; bright curved rims form lace bridges
+    web_holes = (1.0 - 0.72 * cav_xl_w) * (1.0 - 0.66 * cav_lg_w) * (1.0 - 0.50 * cav_md_w) * (1.0 - 0.24 * cav_sm_w)
+    curved_rims = rim_xl_w * 0.34 + rim_lg_w * 0.44 + rim_md_w * 0.36 + rim_sm_w * 0.18
+    lace_flow_mod = 0.68 + 0.32 * macro_01 + 0.14 * np.clip(0.5 + 0.35 * med_w, 0.0, 1.0)
+    lace_raw = (web_holes * 0.52 + curved_rims * 0.62) * lace_flow_mod + fine_w * 0.035
+    # Mild anti-aliasing low-pass keeps bubble edges crisp with smooth mipmaps and compact PNG size
+    lace_k = np.fft.fft2(lace_raw.astype(np.float64))
+    lace_aa = np.fft.ifft2(lace_k * np.exp(-((k_rad / 108.0) ** 3.0))).real.astype(np.float32)
+    p2, p985 = np.percentile(lace_aa, [2.0, 98.5])
+    foam_lace = np.clip((lace_aa - p2) / max(float(p985 - p2), 1e-5), 0.0, 1.0).astype(np.float32)
+
+    # ------------------------------------------------------------------
+    # Channel R: Dense Creamy Whitecap (soft billowy puffy foam mounds + frothy bubbly margins)
+    # ------------------------------------------------------------------
+    billow_cloud = macro_01 * 0.68 + np.clip(0.5 + 0.30 * med_w, 0.0, 1.0) * 0.32
+    # Gradual billowy dome response (rich creamy mid-tones, NEVER flat binary ink blobs!)
+    core_soft = _smoothstep(0.28, 0.84, billow_cloud)
+    core_puff = np.power(core_soft, 0.85)
+    # Frothy margins chewed organically by round/ovoid bubble cavities & lace bridges
+    margin_mask = _smoothstep(0.02, 0.32, core_puff) * (1.0 - _smoothstep(0.55, 0.90, core_puff))
+    bubble_bite = 0.56 * cav_lg_w + 0.44 * cav_md_w + 0.24 * cav_sm_w
+    creamy_detail = 0.82 + 0.18 * np.clip(0.5 + 0.28 * fine_w + 0.24 * rim_md_w, 0.0, 1.0)
+    foam_thick = core_puff * creamy_detail * (1.0 - margin_mask * 0.54 * np.clip(bubble_bite, 0.0, 1.0))
+    # Connect strongest lacy foam knots smoothly into creamy cores
+    foam_thick = np.clip(
+        foam_thick + _smoothstep(0.58, 0.92, foam_lace) * 0.28 * _smoothstep(0.18, 0.54, billow_cloud),
+        0.0,
+        1.0,
+    )
+    thick_k_raw = np.fft.fft2(foam_thick.astype(np.float64))
+    foam_thick = np.fft.ifft2(thick_k_raw * np.exp(-((k_rad / 92.0) ** 3.0))).real.astype(np.float32)
+    pt1, pt99 = np.percentile(foam_thick, [1.5, 99.4])
+    foam_thick = np.clip((foam_thick - pt1) / max(float(pt99 - pt1), 1e-5), 0.0, 1.0).astype(np.float32)
+
+    # ------------------------------------------------------------------
+    # Channel B: Subsurface Aerated Bubble Cloud (soft swirling clouds extending wider than R)
+    # ------------------------------------------------------------------
+    sub_turb = _fft_band_field(size, k_low=2.0, k_high=14.0, beta=2.30, seed=7630, wind_dir=wind_dir, aniso=0.46)
+    sub_plume = _fft_band_field(size, k_low=4.5, k_high=22.0, beta=2.20, seed=7631, wind_dir=wind_dir, aniso=0.52)
+    sub_w1 = _periodic_bicubic_sample(sub_turb, warp_macro_x + curl1_x * 10.0, warp_macro_y + curl1_y * 10.0)
+    sub_w2 = _periodic_bicubic_sample(sub_plume, warp_lg_x, warp_lg_y)
+
+    # Wide soft underwater halo around creamy cores via FFT Gaussian dilation
+    thick_k = np.fft.fft2(foam_thick.astype(np.float64))
+    thick_halo = np.fft.ifft2(thick_k * np.exp(-((k_rad / 10.5) ** 2))).real.astype(np.float32)
+    thick_halo = np.clip(thick_halo * 1.48, 0.0, 1.0)
+
+    sub_clouds = np.clip(0.50 + 0.28 * sub_w1 + 0.16 * sub_w2, 0.0, 1.0)
+    foam_sub = np.clip(thick_halo * 0.52 + sub_clouds * 0.56 - 0.10, 0.0, 1.0)
+    sub_k = np.fft.fft2(foam_sub.astype(np.float64))
+    foam_sub = np.fft.ifft2(sub_k * np.exp(-((k_rad / 38.0) ** 2.6))).real.astype(np.float32)
+    ps1, ps99 = np.percentile(foam_sub, [1.5, 99.0])
+    foam_sub = np.clip((foam_sub - ps1) / max(float(ps99 - ps1), 1e-5), 0.0, 1.0).astype(np.float32)
+
+    # ------------------------------------------------------------------
+    # Channel A: Micro-Bubbles & Foam Thickness Height (aligned with R & G for dFdx/dFdy bevels)
+    # ------------------------------------------------------------------
+    thick_mound = np.fft.ifft2(thick_k * np.exp(-((k_rad / 28.0) ** 2.4))).real.astype(np.float32)
+    thick_mound = np.clip(thick_mound, 0.0, 1.0)
+    lace_k2 = np.fft.fft2(foam_lace.astype(np.float64))
+    lace_relief = np.fft.ifft2(lace_k2 * np.exp(-((k_rad / 72.0) ** 2.6))).real.astype(np.float32)
+    lace_relief = np.clip(lace_relief, 0.0, 1.0)
+
+    # Raised 3D pillowy mounds under R + medium ridges along G lace strands
+    base_height = np.clip(thick_mound * 0.52 + lace_relief * 0.44 + foam_thick * 0.12, 0.0, 1.0)
+    micro_bubbles = dome_micro_w * 0.48 + dome_sm_w * 0.34 + dome_md_w * 0.18
+    foam_presence = _smoothstep(0.05, 0.32, np.maximum(foam_thick, foam_lace * 0.90))
+    foam_height = np.clip(
+        base_height * (0.72 + 0.34 * micro_bubbles) + micro_bubbles * 0.18 * foam_presence,
+        0.0,
+        1.0,
+    )
+    fh_k = np.fft.fft2(foam_height.astype(np.float64))
+    foam_height = np.fft.ifft2(fh_k * np.exp(-((k_rad / 102.0) ** 3.0))).real.astype(np.float32)
+    ph1, ph99 = np.percentile(foam_height, [1.5, 99.2])
+    foam_height = np.clip((foam_height - ph1) / max(float(ph99 - ph1), 1e-5), 0.0, 1.0).astype(np.float32)
+
+    rgba = np.stack([foam_thick, foam_lace, foam_sub, foam_height], axis=-1)
+    return np.clip(rgba * 255.0 + 0.5, 0, 255).astype(np.uint8)
+
+
+def _gen_ocean_spray_puff_rgba(size: int = 512) -> np.ndarray:
+    """
+    Synthesizes 512x512 RGBA radial-soft sea-spray mist & flying droplet sheet.
+    Fades smoothly to strictly alpha = 0 well before all 4 borders (zero square edges).
+    """
+    lin = np.linspace(-1.0, 1.0, size, dtype=np.float32)
+    yy, xx = np.meshgrid(lin, lin, indexing="ij")
+    rr = np.hypot(xx, yy)
+
+    # Gentle organic curl warp so sea-spray reads as airy billowing mist (not swirly smoke)
+    cx, cy = _periodic_curl_flow(size, k_low=2.0, k_high=10.0, beta=2.1, seed=7701)
+    px_y, px_x = np.meshgrid(np.arange(size, dtype=np.float32), np.arange(size, dtype=np.float32), indexing="ij")
+    w_x = px_x + cx * 9.5
+    w_y = px_y + cy * 9.5
+
+    n_cloud = _fft_band_field(size, k_low=2.0, k_high=12.0, beta=2.25, seed=7702)
+    n_wisp = _fft_band_field(size, k_low=5.0, k_high=30.0, beta=2.00, seed=7703)
+    n_fine = _fft_band_field(size, k_low=14.0, k_high=64.0, beta=1.90, seed=7704)
+
+    cloud_w = _periodic_bicubic_sample(n_cloud, w_x, w_y)
+    wisp_w = _periodic_bicubic_sample(n_wisp, w_x, w_y)
+    fine_w = _periodic_bicubic_sample(n_fine, px_x + cx * 4.5, px_y + cy * 4.5)
+    mist_tex = np.clip(0.58 + 0.22 * cloud_w + 0.14 * wisp_w + 0.06 * fine_w, 0.0, 1.0)
+
+    # Asymmetric cluster of soft billowy sea-spray mist puffs
+    lobes = [
+        (0.00,  0.01, 0.45, 0.88),
+        (-0.17, -0.05, 0.35, 0.68),
+        (0.19, -0.07, 0.33, 0.66),
+        (-0.09,  0.16, 0.31, 0.60),
+        (0.14,  0.14, 0.29, 0.56),
+        (0.02, -0.19, 0.28, 0.54),
+    ]
+    puff_env = np.zeros((size, size), dtype=np.float32)
+    for lx, ly, lrad, lamp in lobes:
+        d = np.hypot(xx - lx, yy - ly) / lrad
+        puff_env += lamp * np.exp(-(d * d) * 1.48)
+    puff_env = np.clip(puff_env / 1.44, 0.0, 1.0)
+
+    # Billowing airy mist core alpha (soft wispy edges, never a flat circle)
+    mist_alpha = puff_env * (0.46 + 0.72 * mist_tex) * _smoothstep(0.14, 0.58, puff_env + mist_tex * 0.34)
+    mist_alpha = np.clip(mist_alpha * 0.84, 0.0, 0.86)
+
+    # Scattered crisp fine water droplets & micro-flecks flying outward from the mist core
+    rng = np.random.default_rng(7710)
+    droplets = np.zeros((size, size), dtype=np.float32)
+    num_drops = 115
+    for i in range(num_drops):
+        ang = float(rng.uniform(0.0, 2.0 * math.pi))
+        # Concentrate droplets around the bursting spray rim (0.14..0.74), strictly inside 0.78
+        dist = float(0.14 + 0.60 * (rng.random() ** 0.68))
+        dx = math.cos(ang) * dist
+        dy = math.sin(ang) * dist
+        # Mix of crisp tiny micro-flecks (1.4px..3px) and occasional splash drops (3.5px..5.5px)
+        is_fine = (i % 3 != 0)
+        dr = float(rng.uniform(0.0055, 0.0115) if is_fine else rng.uniform(0.012, 0.020)) * (1.0 - 0.28 * dist)
+        elong = float(rng.uniform(1.0, 1.55))
+        ca, sa = math.cos(ang), math.sin(ang)
+        rx = (xx - dx) * ca + (yy - dy) * sa
+        ry = -(xx - dx) * sa + (yy - dy) * ca
+        du = np.sqrt((rx / (dr * elong)) ** 2 + (ry / dr) ** 2)
+        amp = float(rng.uniform(0.55, 0.95)) * (1.0 - 0.30 * dist)
+        drop_blob = (1.0 - _smoothstep(0.32, 1.0, du)) * amp
+        droplets = np.maximum(droplets, drop_blob)
+
+    # Strict radial border guard -> guaranteed alpha == 0 for r >= 0.84 (38+ px margin on all 4 borders!)
+    border_guard = 1.0 - _smoothstep(0.56, 0.84, rr)
+    alpha = np.clip(np.maximum(mist_alpha, droplets * 0.94) * border_guard, 0.0, 1.0)
+    alpha = np.where(rr >= 0.84, 0.0, alpha)
+
+    # Soft volumetric sea-spray RGB (luminous mist core & glistening white droplets, never dark behind alpha)
+    shade = np.clip(0.58 - 0.22 * yy + 0.18 * mist_tex + 0.20 * droplets, 0.0, 1.0)
+    rgb = lerp_rgb((0.85, 0.92, 0.968), (0.98, 0.992, 1.0), shade)
+
+    rgba = np.concatenate([
+        np.clip(rgb * 255.0 + 0.5, 0, 255).astype(np.uint8),
+        np.clip(alpha * 255.0 + 0.5, 0, 255).astype(np.uint8)[..., None],
+    ], axis=-1)
+    return rgba
+
+
+# ==============================================================================
+# OCEAN NORMAL MAP, 4-CHANNEL FOAM ATLAS, SPRAY PUFF & SOFT V-WAKE TEXTURE
+# ==============================================================================
+
+def gen_ocean_and_wake_textures(include_wake: bool = True) -> None:
+    # 19. ocean_normal.png (1024x1024 RGB seamless FFT Phillips/JONSWAP + capillary ripples)
+    ocean_norm = _gen_ocean_normal_fft(1024)
+    save_u8_rgb("ocean_normal.png", ocean_norm, compress_level=9)
+    print("  [OCEAN] ocean_normal.png (1024x1024 RGB seamless FFT Phillips/JONSWAP normal map)")
+
+    # 20. ocean_foam.png (1024x1024 RGBA 4-channel organic sea foam atlas)
+    ocean_foam_rgba = _gen_ocean_foam_rgba(1024)
+    save_u8_rgba("ocean_foam.png", ocean_foam_rgba, compress_level=9)
+    print("  [OCEAN] ocean_foam.png (1024x1024 RGBA seamless 4-channel foam atlas: R=thick G=lace B=sub A=height)")
+
+    # 21. ocean_spray_puff.png (512x512 RGBA radial-soft mist & flying droplets)
+    spray_rgba = _gen_ocean_spray_puff_rgba(512)
+    save_u8_rgba("ocean_spray_puff.png", spray_rgba, compress_level=9)
+    print("  [OCEAN] ocean_spray_puff.png (512x512 RGBA radial-soft mist & droplet spray sheet)")
+
+    if not include_wake:
+        return
+
+    # 22. wake_v_foam.png — Soft feathery V-shaped Kelvin wake + stern propeller wash (RGBA transparent!)
+    S = 512
     u = np.linspace(0.0, 1.0, S, dtype=np.float32)
     v = np.linspace(0.0, 1.0, S, dtype=np.float32)  # v=0 near stern, v=1 far trailing end
     vv, uu = np.meshgrid(v, u, indexing="ij")
@@ -529,9 +1073,10 @@ def gen_ocean_and_wake_textures() -> None:
     v_fade = np.clip(vv / 0.10, 0.0, 1.0) * np.clip((1.0 - vv) / 0.55, 0.0, 1.0) ** 1.25
     side_fade = np.clip((1.0 - dx) / 0.14, 0.0, 1.0)
 
-    # Organic foam breakup noise
+    # Organic foam breakup using downsampled 512x512 organic foam lace channel
+    foam_512 = ocean_foam_rgba[::2, ::2, 1].astype(np.float32) / 255.0
     w_noise = fbm_tileable(S, 10, 14, 4, 0.55, 2201)
-    w_lace = np.clip(foam * 0.55 + w_noise * 0.45, 0.0, 1.0)
+    w_lace = np.clip(foam_512 * 0.55 + w_noise * 0.45, 0.0, 1.0)
 
     alpha = np.clip((v_arms * 0.88 + prop_wash * 0.92) * v_fade * side_fade * (0.48 + 0.72 * w_lace), 0.0, 1.0)
     # Slight turquoise tint at faint wake edges, bright aerated white at dense core
@@ -540,7 +1085,7 @@ def gen_ocean_and_wake_textures() -> None:
         np.clip(rgb * 255.0 + 0.5, 0, 255).astype(np.uint8),
         np.clip(alpha * 255.0 + 0.5, 0, 255).astype(np.uint8)[..., None],
     ], axis=-1)
-    Image.fromarray(rgba, mode="RGBA").save(os.path.join(OUT_DIR, "wake_v_foam.png"), optimize=True)
+    save_u8_rgba("wake_v_foam.png", rgba, compress_level=9)
     print("  [OCEAN] wake_v_foam.png (512x512 RGBA soft feathery Kelvin V-wake)")
 
 
@@ -729,10 +1274,28 @@ def gen_vietnamese_signage() -> None:
 
 
 def main() -> None:
+    parser = argparse.ArgumentParser(
+        description="Truong Sa Commander Seamless PBR & AAA Ocean Texture Atlas Generator"
+    )
+    parser.add_argument(
+        "--ocean-only",
+        action="store_true",
+        help="Regenerate ONLY the AAA ocean texture atlas (ocean_normal.png, ocean_foam.png, ocean_spray_puff.png)",
+    )
+    args = parser.parse_args()
+
     ensure_dir(OUT_DIR)
-    print(f"Generating V2.0 Phase 2 PBR texture library in {OUT_DIR} ...")
+    if args.ocean_only:
+        print(f"Generating v7.5.0 Wave 1 AAA Ocean Texture Atlas (--ocean-only) in {OUT_DIR} ...")
+        gen_ocean_and_wake_textures(include_wake=False)
+        ocean_files = ("ocean_normal.png", "ocean_foam.png", "ocean_spray_puff.png")
+        ocean_bytes = sum(os.path.getsize(os.path.join(OUT_DIR, f)) for f in ocean_files)
+        print(f"DONE (ocean-only): {len(ocean_files)} PNG textures generated, total = {ocean_bytes / (1024 * 1024):.2f} MB")
+        return
+
+    print(f"Generating V2.0 Phase 2 PBR + v7.5.0 Ocean texture library in {OUT_DIR} ...")
     gen_all_pbr_materials()
-    gen_ocean_and_wake_textures()
+    gen_ocean_and_wake_textures(include_wake=True)
     gen_vietnam_flag()
     gen_national_emblem()
     gen_vietnamese_signage()

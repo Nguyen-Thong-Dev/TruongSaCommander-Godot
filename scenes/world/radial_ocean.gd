@@ -1,14 +1,14 @@
 extends MeshInstance3D
 class_name RadialOceanMesh
 
-## V7.1.0 Wave 2 Camera-following concentric radial ocean grid (1.5m near camera, 128/96 sectors, expanding to 13.5km horizon).
-## SNAP_GRID_M = 3.0m matches exact multiple of inner vertex spacing -> zero wave-snap jitter when moving!
-## Single draw call, zero runtime allocations, full ARRAY_TANGENT for 3-octave normal sparkles, cast_shadow = OFF.
+## v7.5.0 Wave 1 Camera-following concentric radial ocean grid (1.0m near camera, 128 sectors desktop & mobile, expanding to 13.5km horizon).
+## SNAP_GRID_M = 2.0m matches exact multiple of inner vertex spacing -> zero wave-snap jitter when moving.
+## Single draw call (1 DC), zero runtime allocations, full ARRAY_TANGENT for 4-octave normal sparkles, cast_shadow = OFF.
 
 const RADIAL_SECTORS_DESKTOP: int = 128
-const RADIAL_SECTORS_MOBILE: int = 96
+const RADIAL_SECTORS_MOBILE: int = 128
 const MAX_RADIUS: float = 13500.0
-const SNAP_GRID_M: float = 3.0
+const SNAP_GRID_M: float = 2.0
 
 var _ocean_mat: ShaderMaterial = null
 var _shader_full: Shader = null
@@ -83,6 +83,8 @@ func _sync_uniforms() -> void:
 	_ocean_mat.set_shader_parameter("u_wave_height", GameState.wave_height)
 	_ocean_mat.set_shader_parameter("u_sun_dir", GameState.sun_direction)
 	_ocean_mat.set_shader_parameter("u_sun_color", GameState.light_color)
+	_ocean_mat.set_shader_parameter("u_moon_dir", GameState.moon_direction)
+	_ocean_mat.set_shader_parameter("u_light_energy", GameState.light_energy)
 	_ocean_mat.set_shader_parameter("u_horizon_color", GameState.horizon_color)
 	_ocean_mat.set_shader_parameter("u_zenith_color", GameState.zenith_color)
 	_ocean_mat.set_shader_parameter("u_day_factor", GameState.day_factor)
@@ -104,53 +106,54 @@ func _sync_uniforms() -> void:
 func _build_radial_grid_mesh() -> ArrayMesh:
 	var is_mobile := OS.has_feature("ios") or OS.has_feature("mobile")
 	var sectors := RADIAL_SECTORS_MOBILE if is_mobile else RADIAL_SECTORS_DESKTOP
-	# V3.0 Wave 4 ultra-smooth multi-tier concentric ring spacing aligned to SNAP_GRID_M = 3.0m
+	# v7.5.0 Wave 1 high-resolution multi-tier concentric ring spacing aligned to SNAP_GRID_M = 2.0m
 	var radii: PackedFloat32Array = PackedFloat32Array()
-	var r := 0.0
+	var r: float = 0.0
 	radii.append(0.0)
 	while r < MAX_RADIUS:
 		var step: float
-		if r < 48.0:
-			step = 1.5
-		elif r < 120.0:
-			step = 3.0
-		elif r < 264.0:
-			step = 6.0
-		elif r < 624.0:
-			step = 15.0
-		elif r < 1584.0:
-			step = 48.0
-		elif r < 3888.0:
-			step = 192.0
-		elif r < 7984.0:
-			step = 512.0
+		if r < 40.0:
+			step = 1.0
+		elif r < 100.0:
+			step = 2.0
+		elif r < 220.0:
+			step = 4.0
+		elif r < 540.0:
+			step = 10.0
+		elif r < 1420.0:
+			step = 32.0
+		elif r < 3660.0:
+			step = 140.0
+		elif r < 7760.0:
+			step = 410.0
 		else:
-			step = 2758.0
+			step = 2870.0
 		r = minf(r + step, MAX_RADIUS)
 		radii.append(r)
 
-	var ring_count := radii.size()
+	var ring_count: int = radii.size()
 	var verts := PackedVector3Array()
 	var normals := PackedVector3Array()
 	var tangents := PackedFloat32Array()
 	var uvs := PackedVector2Array()
 	var indices := PackedInt32Array()
+	var default_tangent := PackedFloat32Array([1.0, 0.0, 0.0, 1.0])
 
 	# Center vertex at index 0
 	verts.append(Vector3.ZERO)
 	normals.append(Vector3.UP)
-	tangents.append_array([1.0, 0.0, 0.0, 1.0])
+	tangents.append_array(default_tangent)
 	uvs.append(Vector2(0.5, 0.5))
 
 	for ri in range(1, ring_count):
-		var rad := radii[ri]
+		var rad: float = radii[ri]
 		for si in range(sectors):
-			var ang := (float(si) / float(sectors)) * TAU
-			var vx := cos(ang) * rad
-			var vz := sin(ang) * rad
+			var ang: float = (float(si) / float(sectors)) * TAU
+			var vx: float = cos(ang) * rad
+			var vz: float = sin(ang) * rad
 			verts.append(Vector3(vx, 0.0, vz))
 			normals.append(Vector3.UP)
-			tangents.append_array([1.0, 0.0, 0.0, 1.0])
+			tangents.append_array(default_tangent)
 			uvs.append(Vector2(vx * 0.001, vz * 0.001))
 
 	# Center triangle fan (winding CCW viewed from +Y -> front-face up)
