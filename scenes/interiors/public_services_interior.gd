@@ -141,6 +141,7 @@ var _interactables: Array[Dictionary] = []
 var _local_mats: Dictionary = {}
 var _owned_materials: Array[Material] = []
 var _owned_textures: Array[Texture2D] = []
+var _owned_screen_meshes: Array[MeshInstance3D] = []
 
 # Animated elements (zero allocations in _process!)
 var _ceiling_fans: Array[Node3D] = []
@@ -315,10 +316,23 @@ func _exit_tree() -> void:
 
 func _release_owned_resources() -> void:
 	for entry: Dictionary in _dyn_viewports:
+		var vp_v: Variant = entry.get("vp", null)
+		if vp_v is SubViewport and is_instance_valid(vp_v):
+			(vp_v as SubViewport).render_target_update_mode = SubViewport.UPDATE_DISABLED
 		var mat_v: Variant = entry.get("mat", null)
 		if mat_v is StandardMaterial3D:
 			(mat_v as StandardMaterial3D).albedo_texture = null
 	_dyn_viewports.clear()
+
+	for smi: MeshInstance3D in _owned_screen_meshes:
+		if smi != null and is_instance_valid(smi):
+			smi.material_override = null
+			if smi.mesh is PrimitiveMesh:
+				(smi.mesh as PrimitiveMesh).material = null
+			elif smi.mesh is ArrayMesh and (smi.mesh as ArrayMesh).get_surface_count() > 0:
+				(smi.mesh as ArrayMesh).surface_set_material(0, null)
+			smi.mesh = null
+	_owned_screen_meshes.clear()
 
 	if _ecg_mat != null:
 		_ecg_mat.albedo_texture = null
@@ -330,6 +344,14 @@ func _release_owned_resources() -> void:
 			sm.normal_texture = null
 			sm.roughness_texture = null
 			sm.emission_texture = null
+	for k in _local_mats.keys():
+		var lm_v: Variant = _local_mats[k]
+		if lm_v is StandardMaterial3D:
+			var lsm := lm_v as StandardMaterial3D
+			lsm.albedo_texture = null
+			lsm.normal_texture = null
+			lsm.roughness_texture = null
+			lsm.emission_texture = null
 	_owned_materials.clear()
 	_owned_textures.clear()
 	_ecg_bg = null
@@ -463,7 +485,7 @@ func trigger_room_interact(action_id: String) -> Dictionary:
 		"medevac_air_transfer", "confirm_medevac_transfer":
 			return _handle_medevac_air_transfer()
 		"inspect_class":
-			result["toast"] = "Thăm Khối Tiểu Học (Cô Thư): 8 em nhỏ đồng thanh chào Thủ Trưởng và đọc bài 'Em yêu biển đảo quê hương'!"
+			result["toast"] = "Thăm Khối Tiểu Học (Cô giáo Nguyễn Minh Thư): 8 em nhỏ đồng thanh chào Thủ Trưởng và đọc bài 'Em yêu biển đảo quê hương'!"
 		"inspect_ms_class":
 			result["toast"] = "Thăm Khối THCS (Thầy Quân): Các em học sinh lớp 6-9 đang học Địa lý Quần đảo Trường Sa & Hệ Mặt Trời vô cùng hào hứng!"
 			result["morale_delta"] = 2.0
@@ -1164,7 +1186,7 @@ func _build_school() -> void:
 		_create_chalkboard_texture("LỚP TIỂU HỌC", [
 			"TUẦN 12 · TẬP ĐỌC: EM YÊU BIỂN ĐẢO QUÊ HƯƠNG",
 			"TOÁN: 45 + 38 = 83    |    120 - 45 = 75",
-			"CÔ THƯ NHẮC: GIỮ VỞ SẠCH · CHỮ ĐẸP · YÊU TRƯỜNG SA!",
+			"CÔ GIÁO NGUYỄN MINH THƯ: GIỮ VỞ SẠCH · YÊU TRƯỜNG SA!",
 		]),
 		m_wood_d
 	)
@@ -1225,7 +1247,7 @@ func _build_school() -> void:
 	_globe_rotor = g_pivot
 
 	_register_activity_slot("teacher", "teach", Vector3(-4.35, 0.16, -3.95), PI)
-	_register_interactable("inspect_class", "[E] Thăm Lớp Tiểu Học (Cô Thư) & Trò Chuyện Cùng Các Em Nhỏ", Vector3(-2.15, 1.05, -3.45), 3.4)
+	_register_interactable("inspect_class", "[E] Thăm Lớp Tiểu Học (Cô giáo Nguyễn Minh Thư) & Trò Chuyện Cùng Các Em Nhỏ", Vector3(-2.15, 1.05, -3.45), 3.4)
 
 	# 4 Double Primary Desks = 8 Student Seats (pri_desk_1..8) in 2 columns x 2 rows
 	var book_mats: Array[Material] = [m_red, m_blue, m_green, m_yellow]
@@ -2747,6 +2769,7 @@ func _build_ultrasound_machine(
 	mi.position = Vector3(0.0, 1.38, -0.055)
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	us.add_child(mi)
+	_owned_screen_meshes.append(mi)
 
 
 func _build_crash_cart_and_o2(
@@ -2770,9 +2793,9 @@ func _build_crash_cart_and_o2(
 	_add_box(pos + Vector3(-0.10, 1.16,  0.105), Vector3(0.18, 0.025, 0.01), m_led, false, false)
 	for px: float in [-0.30, 0.10]:
 		_add_box(pos + Vector3(px, 1.10, 0.02), Vector3(0.08, 0.12, 0.10), m_red, false, false)
-	# Twin Tall Teal Medical Oxygen Tanks (O2) with brass/steel regulator heads beside Crash Cart
+	# Twin Tall Teal Medical Oxygen Tanks (O2Tank_1/2) shifted West by -0.22m for clean 12.5cm clearance from Crash Cart!
 	for oi in range(2):
-		var ox := pos.x - 0.62 + float(oi) * 0.26
+		var ox := pos.x - 0.84 + float(oi) * 0.26
 		var oz := pos.z + 0.18 - float(oi) * 0.28
 		_add_cylinder(Vector3(ox, 0.62, oz), 0.105, 0.105, 1.24, m_teal, true, false)
 		_add_cylinder(Vector3(ox, 1.29, oz), 0.045, 0.102, 0.12, m_teal, false, false)
@@ -2912,7 +2935,7 @@ func _get_shared_leaf_mat() -> StandardMaterial3D:
 	return m
 
 
-func _add_shared_framed_panel(pos: Vector3, rot_y: float, panel_size: Vector2, panel_mat: Material, frame_mat: Material) -> void:
+func _add_shared_framed_panel(pos: Vector3, rot_y: float, panel_size: Vector2, panel_mat: Material, frame_mat: Material) -> MeshInstance3D:
 	var art := Node3D.new()
 	art.position = pos
 	art.rotation.y = rot_y
@@ -2931,6 +2954,7 @@ func _add_shared_framed_panel(pos: Vector3, rot_y: float, panel_size: Vector2, p
 	mi.position = Vector3(0.0, 0.0, 0.025)
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	art.add_child(mi)
+	return mi
 
 
 func _add_cpu_framed_board(pos: Vector3, rot_y: float, panel_size: Vector2, tex: ImageTexture, frame_mat: Material) -> void:
@@ -2944,7 +2968,9 @@ func _add_cpu_framed_board(pos: Vector3, rot_y: float, panel_size: Vector2, tex:
 	mat.emission_energy_multiplier = 0.08
 	mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR
 	_owned_materials.append(mat)
-	_add_shared_framed_panel(pos, rot_y, panel_size, mat, frame_mat)
+	var mi := _add_shared_framed_panel(pos, rot_y, panel_size, mat, frame_mat)
+	mi.set_meta("no_batch", true)
+	_owned_screen_meshes.append(mi)
 
 
 # ==============================================================================
@@ -2974,6 +3000,7 @@ func _build_cpu_ecg_screen(parent: Node3D, quad_size: Vector2, local_pos: Vector
 	mi.position = local_pos
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	parent.add_child(mi)
+	_owned_screen_meshes.append(mi)
 	_ecg_accum = 0.0
 	_render_ecg_live()
 

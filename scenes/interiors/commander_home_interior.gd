@@ -32,65 +32,104 @@ const PORT_CAM_BASE_POS := Vector3(123.0, 4.85, -116.2)
 const PORT_CAM_BASE_TARGET := Vector3(105.0, 1.5, 40.0)
 const PORT_PARALLAX_MAX_M: float = 0.90
 
-const TV_VIEW_SIZE := Vector2i(384, 240)
-const TV_REFRESH_INTERVAL: float = 0.25 # 4 Hz lightweight 2D broadcast redraw
+const TV_VIEW_W: int = 256
+const TV_VIEW_H: int = 160
+const TV_REFRESH_INTERVAL: float = 1.0 # 1 Hz pure CPU ImageTexture broadcast (0 SubViewport -> -13 MB VRAM!)
+
+const TV_TICKER_LINES: Array[String] = [
+	"THỜI SỰ VTV1 · TRƯỜNG SA VỮNG CHẮC",
+	"HQ-179 & KILO 636 SẴN SÀNG CHIẾN ĐẤU",
+	"QUÂN DÂN TRƯỜNG SA ĐOÀN KẾT, ĐẦM ẤM",
+	"HQ-571 & C-295M ĐẢM BẢO TIẾP TẾ ĐẢO",
+]
+
+const TV_VN_LOWER_TO_UPPER: Dictionary = {
+	"a": "A", "b": "B", "c": "C", "d": "D", "e": "E", "f": "F", "g": "G", "h": "H", "i": "I",
+	"j": "J", "k": "K", "l": "L", "m": "M", "n": "N", "o": "O", "p": "P", "q": "Q", "r": "R",
+	"s": "S", "t": "T", "u": "U", "v": "V", "w": "W", "x": "X", "y": "Y", "z": "Z",
+	"á": "Á", "à": "À", "ả": "Ả", "ã": "Ã", "ạ": "Ạ",
+	"ă": "Ă", "ắ": "Ắ", "ằ": "Ằ", "ẳ": "Ẳ", "ẵ": "Ẵ", "ặ": "Ặ",
+	"â": "Â", "ấ": "Ấ", "ầ": "Ầ", "ẩ": "Ẩ", "ẫ": "Ẫ", "ậ": "Ậ",
+	"đ": "Đ",
+	"é": "É", "è": "È", "ẻ": "Ẻ", "ẽ": "Ẽ", "ẹ": "Ẹ",
+	"ê": "Ê", "ế": "Ế", "ề": "Ề", "ể": "Ể", "ễ": "Ễ", "ệ": "Ệ",
+	"í": "Í", "ì": "Ì", "ỉ": "Ỉ", "ĩ": "Ĩ", "ị": "Ị",
+	"ó": "Ó", "ò": "Ò", "ỏ": "Ỏ", "õ": "Õ", "ọ": "Ọ",
+	"ô": "Ô", "ố": "Ố", "ồ": "Ồ", "ổ": "Ổ", "ỗ": "Ỗ", "ộ": "Ộ",
+	"ơ": "Ơ", "ớ": "Ớ", "ờ": "Ờ", "ở": "Ở", "ỡ": "Ỡ", "ợ": "Ợ",
+	"ú": "Ú", "ù": "Ù", "ủ": "Ủ", "ũ": "Ũ", "ụ": "Ụ",
+	"ư": "Ư", "ứ": "Ứ", "ừ": "Ừ", "ử": "Ử", "ữ": "Ữ", "ự": "Ự",
+	"ý": "Ý", "ỳ": "Ỳ", "ỷ": "Ỷ", "ỹ": "Ỹ", "ỵ": "Ỵ",
+}
+
+const TV_VN_DECOMP: Dictionary = {
+	"Á": ["A", 0, 1], "À": ["A", 0, 2], "Ả": ["A", 0, 3], "Ã": ["A", 0, 4], "Ạ": ["A", 0, 5],
+	"Ă": ["A", 3, 0], "Ắ": ["A", 3, 1], "Ằ": ["A", 3, 2], "Ẳ": ["A", 3, 3], "Ẵ": ["A", 3, 4], "Ặ": ["A", 3, 5],
+	"Â": ["A", 2, 0], "Ấ": ["A", 2, 1], "Ầ": ["A", 2, 2], "Ẩ": ["A", 2, 3], "Ẫ": ["A", 2, 4], "Ậ": ["A", 2, 5],
+	"Đ": ["D", 1, 0],
+	"É": ["E", 0, 1], "È": ["E", 0, 2], "Ẻ": ["E", 0, 3], "Ẽ": ["E", 0, 4], "Ẹ": ["E", 0, 5],
+	"Ê": ["E", 2, 0], "Ế": ["E", 2, 1], "Ề": ["E", 2, 2], "Ể": ["E", 2, 3], "Ễ": ["E", 2, 4], "Ệ": ["E", 2, 5],
+	"Í": ["I", 0, 1], "Ì": ["I", 0, 2], "Ỉ": ["I", 0, 3], "Ĩ": ["I", 0, 4], "Ị": ["I", 0, 5],
+	"Ó": ["O", 0, 1], "Ò": ["O", 0, 2], "Ỏ": ["O", 0, 3], "Õ": ["O", 0, 4], "Ọ": ["O", 0, 5],
+	"Ô": ["O", 2, 0], "Ố": ["O", 2, 1], "Ồ": ["O", 2, 2], "Ổ": ["O", 2, 3], "Ỗ": ["O", 2, 4], "Ộ": ["O", 2, 5],
+	"Ơ": ["O", 4, 0], "Ớ": ["O", 4, 1], "Ờ": ["O", 4, 2], "Ở": ["O", 4, 3], "Ỡ": ["O", 4, 4], "Ợ": ["O", 4, 5],
+	"Ú": ["U", 0, 1], "Ù": ["U", 0, 2], "Ủ": ["U", 0, 3], "Ũ": ["U", 0, 4], "Ụ": ["U", 0, 5],
+	"Ư": ["U", 4, 0], "Ứ": ["U", 4, 1], "Ừ": ["U", 4, 2], "Ử": ["U", 4, 3], "Ữ": ["U", 4, 4], "Ự": ["U", 4, 5],
+	"Ý": ["Y", 0, 1], "Ỳ": ["Y", 0, 2], "Ỷ": ["Y", 0, 3], "Ỹ": ["Y", 0, 4], "Ỵ": ["Y", 0, 5],
+}
+
+const TV_FONT_5X7: Dictionary = {
+	"A": [0x0E, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11],
+	"B": [0x1E, 0x11, 0x11, 0x1E, 0x11, 0x11, 0x1E],
+	"C": [0x0E, 0x11, 0x10, 0x10, 0x10, 0x11, 0x0E],
+	"D": [0x1C, 0x12, 0x11, 0x11, 0x11, 0x12, 0x1C],
+	"E": [0x1F, 0x10, 0x10, 0x1E, 0x10, 0x10, 0x1F],
+	"F": [0x1F, 0x10, 0x10, 0x1E, 0x10, 0x10, 0x10],
+	"G": [0x0E, 0x11, 0x10, 0x17, 0x11, 0x11, 0x0F],
+	"H": [0x11, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11],
+	"I": [0x0E, 0x04, 0x04, 0x04, 0x04, 0x04, 0x0E],
+	"J": [0x07, 0x02, 0x02, 0x02, 0x12, 0x12, 0x0C],
+	"K": [0x11, 0x12, 0x14, 0x18, 0x14, 0x12, 0x11],
+	"L": [0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x1F],
+	"M": [0x11, 0x1B, 0x15, 0x15, 0x11, 0x11, 0x11],
+	"N": [0x11, 0x19, 0x15, 0x13, 0x11, 0x11, 0x11],
+	"O": [0x0E, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0E],
+	"P": [0x1E, 0x11, 0x11, 0x1E, 0x10, 0x10, 0x10],
+	"Q": [0x0E, 0x11, 0x11, 0x11, 0x15, 0x12, 0x0D],
+	"R": [0x1E, 0x11, 0x11, 0x1E, 0x14, 0x12, 0x11],
+	"S": [0x0F, 0x10, 0x10, 0x0E, 0x01, 0x01, 0x1E],
+	"T": [0x1F, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04],
+	"U": [0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0E],
+	"V": [0x11, 0x11, 0x11, 0x11, 0x11, 0x0A, 0x04],
+	"W": [0x11, 0x11, 0x11, 0x15, 0x15, 0x1B, 0x11],
+	"X": [0x11, 0x11, 0x0A, 0x04, 0x0A, 0x11, 0x11],
+	"Y": [0x11, 0x11, 0x0A, 0x04, 0x04, 0x04, 0x04],
+	"Z": [0x1F, 0x01, 0x02, 0x04, 0x08, 0x10, 0x1F],
+	"0": [0x0E, 0x11, 0x13, 0x15, 0x19, 0x11, 0x0E],
+	"1": [0x04, 0x0C, 0x04, 0x04, 0x04, 0x04, 0x0E],
+	"2": [0x0E, 0x11, 0x01, 0x06, 0x08, 0x10, 0x1F],
+	"3": [0x1E, 0x01, 0x01, 0x0E, 0x01, 0x01, 0x1E],
+	"4": [0x02, 0x06, 0x0A, 0x12, 0x1F, 0x02, 0x02],
+	"5": [0x1F, 0x10, 0x1E, 0x01, 0x01, 0x11, 0x0E],
+	"6": [0x06, 0x08, 0x10, 0x1E, 0x11, 0x11, 0x0E],
+	"7": [0x1F, 0x01, 0x02, 0x04, 0x08, 0x08, 0x08],
+	"8": [0x0E, 0x11, 0x11, 0x0E, 0x11, 0x11, 0x0E],
+	"9": [0x0E, 0x11, 0x11, 0x0F, 0x01, 0x02, 0x0C],
+	":": [0x00, 0x04, 0x04, 0x00, 0x04, 0x04, 0x00],
+	".": [0x00, 0x00, 0x00, 0x00, 0x00, 0x0C, 0x0C],
+	",": [0x00, 0x00, 0x00, 0x00, 0x04, 0x04, 0x08],
+	"-": [0x00, 0x00, 0x00, 0x1F, 0x00, 0x00, 0x00],
+	"&": [0x0C, 0x12, 0x14, 0x08, 0x15, 0x12, 0x0D],
+	"·": [0x00, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00],
+	">": [0x10, 0x08, 0x04, 0x02, 0x04, 0x08, 0x10],
+	"!": [0x04, 0x04, 0x04, 0x04, 0x04, 0x00, 0x04],
+}
 
 const FAMILY_LETTERS: Array[String] = [
 	"[THƯ GIA ĐÌNH] Phương Anh nhắn: 'Chiều nay em nấu canh chua cá mú và rau muống đảo, xong ca trực anh về sớm ăn cơm với hai con nhé!' (+15 Thể lực, +2 Quân Dân)",
 	"[ẢNH GIA ĐÌNH] Quốc Minh khoe mô hình tàu hộ vệ vẽ tặng bố Quốc Thông nhân dịp kỷ niệm ngày ra nhận nhiệm vụ tại Đảo Trường Sa Lớn! (+15 Thể lực, +2 Quân Dân)",
 	"[THƯ GIA ĐÌNH] Minh Anh viết bài thơ nhỏ trên góc ảnh: 'Bố em đứng gác giữa biển xanh · Chiều về cả nhà nghe sóng hát an lành.' (+15 Thể lực, +2 Quân Dân)",
 ]
-
-
-class HomeVTV1Canvas extends Control:
-	var anim_time: float = 0.0
-	var clock_str: String = "09:30"
-	var weather_label: String = "Nắng nhẹ · Biển êm"
-	var ticker_text: String = "THỜI SỰ VTV1  ·  QUẦN ĐẢO TRƯỜNG SA VỮNG CHẮC NƠI ĐẦU SÓNG  ·  HẠM ĐỘI HQ-179 & KILO 636 HQ-182 SẴN SÀNG CHIẾN ĐẤU  ·  QUÂN DÂN TRÊN ĐẢO ĐOÀN KẾT, ĐẦM ẤM  ·  "
-
-	func _draw() -> void:
-		var font := ThemeDB.fallback_font
-		var w := size.x
-		var h := size.y
-		draw_rect(Rect2(0.0, 0.0, w, h), Color(0.08, 0.21, 0.38), true)
-		draw_rect(Rect2(0.0, 0.0, w, 36.0), Color(0.05, 0.13, 0.26), true)
-
-		# Left panel: East Sea & Truong Sa forecast graphic
-		draw_rect(Rect2(12.0, 44.0, 174.0, 148.0), Color(0.11, 0.34, 0.56), true)
-		draw_rect(Rect2(12.0, 44.0, 174.0, 148.0), Color(0.45, 0.76, 0.96, 0.55), false, 1.5)
-		var pulse_r := 8.0 + fmod(anim_time * 16.0, 22.0)
-		var pulse_a := clampf(1.0 - (pulse_r - 8.0) / 22.0, 0.0, 0.85)
-		var isl := Vector2(102.0, 122.0)
-		draw_arc(isl, pulse_r, 0.0, TAU, 20, Color(1.0, 0.92, 0.38, pulse_a), 2.0)
-		draw_circle(isl, 5.5, Color(0.95, 0.24, 0.18))
-		draw_circle(isl, 2.5, Color(1.0, 0.94, 0.30))
-		draw_string(font, Vector2(20.0, 64.0), "BIỂN ĐÔNG · TRƯỜNG SA", HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(0.94, 0.99, 1.0))
-		draw_string(font, Vector2(64.0, 152.0), "TRƯỜNG SA LỚN", HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(1.0, 0.95, 0.58))
-		draw_string(font, Vector2(20.0, 180.0), "29 C · Gió cấp 3-4", HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(0.84, 0.98, 0.94))
-
-		# Right panel: Broadcast news studio card
-		draw_rect(Rect2(196.0, 44.0, 176.0, 148.0), Color(0.13, 0.36, 0.60), true)
-		draw_rect(Rect2(196.0, 44.0, 176.0, 26.0), Color(0.82, 0.14, 0.16), true)
-		draw_string(font, Vector2(206.0, 62.0), "BẢN TIN BIỂN ĐẢO", HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(1.0, 0.96, 0.84))
-		draw_string(font, Vector2(204.0, 92.0), "Đảo Trường Sa Lớn:", HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(0.80, 0.94, 1.0))
-		draw_string(font, Vector2(204.0, 116.0), weather_label, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(1.0, 0.94, 0.58))
-		draw_string(font, Vector2(204.0, 140.0), "Quân dân vững tay chèo", HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(0.66, 0.96, 0.78))
-		draw_string(font, Vector2(204.0, 164.0), "Tầm nhìn xa > 10 km", HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(0.88, 0.96, 0.98))
-		draw_string(font, Vector2(204.0, 184.0), "Phát sóng: " + clock_str, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(0.84, 0.90, 0.96))
-
-		# Top header: VTV1 HD logo + LIVE dot + clock
-		draw_rect(Rect2(12.0, 6.0, 82.0, 24.0), Color(0.84, 0.10, 0.12), true)
-		draw_string(font, Vector2(19.0, 23.0), "VTV1 HD", HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color(1.0, 1.0, 1.0))
-		var live_a := 0.45 + 0.55 * absf(sin(anim_time * 3.0))
-		draw_circle(Vector2(108.0, 18.0), 4.5, Color(1.0, 0.25, 0.20, live_a))
-		draw_string(font, Vector2(118.0, 23.0), "TRỰC TIẾP", HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(0.95, 0.97, 1.0))
-		draw_string(font, Vector2(w - 64.0, 24.0), clock_str, HORIZONTAL_ALIGNMENT_LEFT, -1, 15, Color(1.0, 0.92, 0.50))
-
-		# Bottom red-gold scrolling ticker
-		draw_rect(Rect2(0.0, h - 38.0, w, 38.0), Color(0.76, 0.09, 0.11), true)
-		draw_rect(Rect2(0.0, h - 38.0, w, 2.5), Color(1.0, 0.86, 0.22), true)
-		var scroll_px := fmod(anim_time * 42.0, 780.0)
-		draw_string(font, Vector2(w - scroll_px, h - 13.0), ticker_text + ticker_text, HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(1.0, 0.98, 0.92))
 
 
 var _building_id: String = "commander_home"
@@ -113,14 +152,15 @@ var _port_vp_init_frames: int = 0
 var _player_ref: Node3D = null
 var _parallax_cur: Vector2 = Vector2.ZERO
 
-# Lightweight 2D SubViewport for Living Room VTV1 Smart TV (384x240 @ 4 Hz, 0 3D passes)
-var _tv_vp: SubViewport = null
-var _tv_canvas: HomeVTV1Canvas = null
+# Pure CPU 256x160 ImageTexture for Living Room VTV1 Smart TV (1 Hz, 0 SubViewport, reuses Image buffer!)
+var _tv_bg: Image = null
+var _tv_img: Image = null
+var _tv_tex: ImageTexture = null
 var _tv_screen_mat: StandardMaterial3D = null
 var _tv_screen_mesh: MeshInstance3D = null
 var _tv_accum: float = 0.0
-var _tv_init_frames: int = 0
-var _tv_anim_t: float = 0.0
+var _tv_tick_step: int = 0
+var _tv_game_state: Node = null
 
 # Procedural Family Photo Texture (256x160 CPU ImageTexture, freed cleanly in _exit_tree)
 var _family_photo_tex: ImageTexture = null
@@ -149,6 +189,7 @@ var _m_green: Material = null
 
 
 func _ready() -> void:
+	_tv_game_state = get_node_or_null("/root/GameState")
 	_init_materials()
 	_setup_lighting_and_environment()
 	_build_port_view_subviewport()
@@ -184,18 +225,19 @@ func _exit_tree() -> void:
 	_port_vp = null
 	_port_cam = null
 
-	if _tv_vp != null and is_instance_valid(_tv_vp):
-		_tv_vp.render_target_update_mode = SubViewport.UPDATE_DISABLED
 	if _tv_screen_mat != null:
 		_tv_screen_mat.albedo_texture = null
 	if _tv_screen_mesh != null and is_instance_valid(_tv_screen_mesh):
 		_tv_screen_mesh.material_override = null
 		if _tv_screen_mesh.mesh is PrimitiveMesh:
 			(_tv_screen_mesh.mesh as PrimitiveMesh).material = null
+		_tv_screen_mesh.mesh = null
 	_tv_screen_mesh = null
 	_tv_screen_mat = null
-	_tv_canvas = null
-	_tv_vp = null
+	_tv_tex = null
+	_tv_img = null
+	_tv_bg = null
+	_tv_game_state = null
 
 	if _family_photo_mat != null:
 		_family_photo_mat.albedo_texture = null
@@ -203,6 +245,7 @@ func _exit_tree() -> void:
 		_family_photo_mesh.material_override = null
 		if _family_photo_mesh.mesh is PrimitiveMesh:
 			(_family_photo_mesh.mesh as PrimitiveMesh).material = null
+		_family_photo_mesh.mesh = null
 	_family_photo_mesh = null
 	_family_photo_mat = null
 	_family_photo_tex = null
@@ -250,13 +293,13 @@ func _process(delta: float) -> void:
 				_port_vp_init_frames += 1
 			_trigger_port_view_refresh(false)
 
-	if _tv_vp != null and is_instance_valid(_tv_vp) and _tv_canvas != null and is_instance_valid(_tv_canvas):
-		_tv_anim_t += delta
+	if _tv_tex != null and _tv_img != null and _tv_bg != null:
 		_tv_accum += delta
-		if _tv_init_frames < 2 or _tv_accum >= TV_REFRESH_INTERVAL:
-			_tv_accum = 0.0
-			if _tv_init_frames < 2:
-				_tv_init_frames += 1
+		if _tv_accum >= TV_REFRESH_INTERVAL:
+			_tv_accum -= TV_REFRESH_INTERVAL
+			if _tv_accum > TV_REFRESH_INTERVAL:
+				_tv_accum = 0.0
+			_tv_tick_step += 1
 			_trigger_tv_refresh(false)
 
 
@@ -328,26 +371,45 @@ func _trigger_port_view_refresh(force_base_pose: bool) -> void:
 	_port_vp.render_target_update_mode = SubViewport.UPDATE_ONCE
 
 
-func _trigger_tv_refresh(force_now: bool) -> void:
-	if _tv_vp == null or not is_instance_valid(_tv_vp) or _tv_canvas == null or not is_instance_valid(_tv_canvas):
+func _trigger_tv_refresh(_force_now: bool) -> void:
+	if _tv_tex == null or _tv_img == null or _tv_bg == null:
 		return
-	_tv_canvas.anim_time = _tv_anim_t
-	var gs := get_node_or_null("/root/GameState")
-	if gs != null:
+	_tv_img.copy_from(_tv_bg)
+
+	var clock_str := "09:30"
+	var weather_line := "NẮNG ẤM · BIỂN ÊM"
+	var gs := _tv_game_state
+	if gs != null and is_instance_valid(gs):
 		if gs.has_method("get_time_string"):
-			_tv_canvas.clock_str = str(gs.call("get_time_string"))
-		var w_str := str(gs.get("weather_display_name")) if gs.get("weather_display_name") != null else ""
-		if not w_str.is_empty():
-			_tv_canvas.weather_label = w_str
-		elif float(gs.get("storm_factor")) > 0.35:
-			_tv_canvas.weather_label = "Mưa bão · Cảnh báo gió"
+			clock_str = str(gs.call("get_time_string"))
+		if float(gs.get("storm_factor")) > 0.35:
+			weather_line = "MƯA BÃO · GIÓ LỚN"
 		elif float(gs.get("rain_factor")) > 0.25:
-			_tv_canvas.weather_label = "Mưa rào nhiệt đới"
+			weather_line = "MƯA RÀO NHIỆT ĐỚI"
 		else:
-			_tv_canvas.weather_label = "Nắng ấm · Biển êm"
-	_tv_canvas.queue_redraw()
-	if force_now or _tv_vp.render_target_update_mode != SubViewport.UPDATE_ONCE:
-		_tv_vp.render_target_update_mode = SubViewport.UPDATE_ONCE
+			weather_line = "NẮNG ẤM · BIỂN ÊM"
+
+	# Pulsing red LIVE indicator dot & top-right broadcast clock
+	var live_col := Color(1.0, 0.24, 0.18, 1.0) if (_tv_tick_step & 1) == 0 else Color(0.55, 0.12, 0.10, 1.0)
+	_img_fill_circle(_tv_img, 66, 12, 3, live_col)
+	_tv_draw_text_5x7(_tv_img, clock_str, 218, 9, Color(1.0, 0.92, 0.50, 1.0))
+
+	# Expanding radar/weather pulse ring around Truong Sa Lon on East Sea map card
+	var pulse_r := 7 + (_tv_tick_step % 4) * 5
+	var pulse_col := Color(1.0, 0.92, 0.42, 1.0) if (_tv_tick_step % 4) < 2 else Color(0.65, 0.86, 0.98, 1.0)
+	_tv_draw_circle_outline(_tv_img, 63, 76, pulse_r, pulse_col)
+	_img_fill_circle(_tv_img, 63, 76, 4, Color(0.95, 0.24, 0.18, 1.0))
+	_img_fill_circle(_tv_img, 63, 76, 2, Color(1.0, 0.94, 0.32, 1.0))
+
+	# Right news card dynamic weather & broadcast timestamp
+	_tv_draw_text_5x7(_tv_img, weather_line, 132, 68, Color(1.0, 0.94, 0.56, 1.0))
+	_tv_draw_text_5x7(_tv_img, "PHÁT SÓNG: " + clock_str, 132, 114, Color(0.84, 0.92, 0.98, 1.0))
+
+	# Bottom red-gold news ticker rotating crisp headlines every 4s (0 string concat!)
+	var line_idx := (_tv_tick_step >> 2) % TV_TICKER_LINES.size()
+	_tv_draw_text_5x7(_tv_img, TV_TICKER_LINES[line_idx], 10, 144, Color(1.0, 0.98, 0.92, 1.0))
+
+	_tv_tex.update(_tv_img)
 
 
 func get_building_id() -> String:
@@ -912,16 +974,19 @@ func _build_zone1_living_room_and_veranda() -> void:
 	InteriorVisualUtils.add_cyl(living, Vector3(sx + 0.49, 0.57, 2.85), 0.045, 0.048, 0.055, _m_green, false, false, 8)
 	InteriorVisualUtils.add_cyl(living, Vector3(sx + 0.56, 0.57, 2.90), 0.042, 0.046, 0.055, _m_gold, false, false, 8)
 
-	# Low Teak TV Console + Live VTV1 HD Smart TV at (-0.20, 0.0, +0.95) facing South (+Z) toward Sofa
-	InteriorVisualUtils.add_box(living, Vector3(sx, 0.28, 0.95), Vector3(2.12, 0.56, 0.48), _m_wood_mahogany, true, true, "TVConsole")
-	InteriorVisualUtils.add_box(living, Vector3(sx, 0.58, 0.95), Vector3(2.18, 0.05, 0.52), _m_floor_wood, false, false)
-	for dx_t: float in [-0.66, 0.0, 0.66]:
-		InteriorVisualUtils.add_box(living, Vector3(sx + dx_t, 0.34, 1.20), Vector3(0.14, 0.03, 0.03), _m_gold, false, false)
+	# Low Teak TV Console + Pure CPU VTV1 HD Smart TV against PartBathSouthE right of Bathroom doorway (X=+1.75, Z=-2.44)
+	# Strictly clear of Bathroom doorway X[-0.90..+0.90] & Master Bedroom doorway X=+3.00, facing South (+Z) toward Sofa!
+	var tv_x := 1.75
+	var tv_z := -2.44
+	InteriorVisualUtils.add_box(living, Vector3(tv_x, 0.28, tv_z), Vector3(1.62, 0.56, 0.44), _m_wood_mahogany, true, true, "TVConsole")
+	InteriorVisualUtils.add_box(living, Vector3(tv_x, 0.58, tv_z), Vector3(1.68, 0.05, 0.48), _m_floor_wood, false, false)
+	for dx_t: float in [-0.52, 0.0, 0.52]:
+		InteriorVisualUtils.add_box(living, Vector3(tv_x + dx_t, 0.34, tv_z + 0.23), Vector3(0.14, 0.03, 0.03), _m_gold, false, false)
 	# TV stand neck & slim bezel
-	InteriorVisualUtils.add_box(living, Vector3(sx, 0.68, 0.95), Vector3(0.46, 0.04, 0.24), _m_granite, false, false)
-	InteriorVisualUtils.add_box(living, Vector3(sx, 0.78, 0.95), Vector3(0.14, 0.20, 0.08), _m_granite, false, false)
-	InteriorVisualUtils.add_box(living, Vector3(sx, 1.22, 0.95), Vector3(1.52, 0.90, 0.06), _m_granite, false, false)
-	_build_vtv1_tv_screen(living, Vector3(sx, 1.22, 0.99), Vector2(1.44, 0.82))
+	InteriorVisualUtils.add_box(living, Vector3(tv_x, 0.68, tv_z), Vector3(0.44, 0.04, 0.22), _m_granite, false, false)
+	InteriorVisualUtils.add_box(living, Vector3(tv_x, 0.78, tv_z), Vector3(0.14, 0.20, 0.08), _m_granite, false, false)
+	InteriorVisualUtils.add_box(living, Vector3(tv_x, 1.22, tv_z), Vector3(1.48, 0.88, 0.06), _m_granite, false, false)
+	_build_vtv1_tv_screen(living, Vector3(tv_x, 1.22, tv_z + 0.04), Vector2(1.40, 0.80))
 
 	# Trophy Cabinet ("Tu Ky Vat Thu Truong") against Master South Wall (X=+4.25, Z=+0.38, facing South +Z)
 	_build_trophy_cabinet(living, Vector3(4.25, 0.0, 0.38))
@@ -938,25 +1003,16 @@ func _build_zone1_living_room_and_veranda() -> void:
 
 
 func _build_vtv1_tv_screen(parent: Node3D, pos: Vector3, screen_size: Vector2) -> void:
-	var vp := SubViewport.new()
-	vp.name = "HomeVTV1SubViewport"
-	vp.size = TV_VIEW_SIZE
-	vp.disable_3d = true
-	vp.transparent_bg = false
-	vp.gui_disable_input = true
-	vp.render_target_update_mode = SubViewport.UPDATE_ONCE
-	add_child(vp)
-	_tv_vp = vp
-
-	var canvas := HomeVTV1Canvas.new()
-	canvas.name = "HomeVTV1Canvas"
-	canvas.size = Vector2(TV_VIEW_SIZE.x, TV_VIEW_SIZE.y)
-	vp.add_child(canvas)
-	_tv_canvas = canvas
+	# Pure CPU 256x160 ImageTexture VTV1 Bien Dao screen (0 SubViewport -> reclaims ~13 MB Metal VRAM!)
+	_tv_bg = _build_vtv1_template_image()
+	_tv_img = Image.create(TV_VIEW_W, TV_VIEW_H, false, Image.FORMAT_RGBA8)
+	_tv_img.copy_from(_tv_bg)
+	_tv_tex = ImageTexture.create_from_image(_tv_img)
 
 	var smat := StandardMaterial3D.new()
 	smat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	smat.albedo_texture = vp.get_texture()
+	smat.albedo_color = Color.WHITE
+	smat.albedo_texture = _tv_tex
 	smat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR
 	_tv_screen_mat = smat
 
@@ -971,6 +1027,133 @@ func _build_vtv1_tv_screen(parent: Node3D, pos: Vector3, screen_size: Vector2) -
 	mi.set_meta("no_batch", true)
 	parent.add_child(mi)
 	_tv_screen_mesh = mi
+
+
+func _build_vtv1_template_image() -> Image:
+	var img := Image.create(TV_VIEW_W, TV_VIEW_H, false, Image.FORMAT_RGBA8)
+	img.fill(Color(0.065, 0.175, 0.325, 1.0))
+	# Top VTV1 HD header bar
+	img.fill_rect(Rect2i(0, 0, TV_VIEW_W, 24), Color(0.042, 0.112, 0.225, 1.0))
+	img.fill_rect(Rect2i(6, 4, 50, 16), Color(0.84, 0.10, 0.12, 1.0))
+	_tv_draw_text_5x7(img, "VTV1 HD", 10, 9, Color(1.0, 1.0, 1.0, 1.0))
+	_tv_draw_text_5x7(img, "TRỰC TIẾP", 74, 9, Color(0.95, 0.97, 1.0, 1.0))
+
+	# Left East Sea & Truong Sa forecast graphic panel
+	img.fill_rect(Rect2i(6, 28, 114, 102), Color(0.095, 0.295, 0.505, 1.0))
+	_tv_draw_rect_outline(img, 6, 28, 114, 102, Color(0.42, 0.74, 0.96, 1.0))
+	for gx in [36, 63, 90]:
+		img.fill_rect(Rect2i(gx, 46, 1, 56), Color(0.14, 0.38, 0.60, 1.0))
+	for gy in [58, 76, 94]:
+		img.fill_rect(Rect2i(12, gy, 102, 1), Color(0.14, 0.38, 0.60, 1.0))
+	# Distant Spratly islets accents
+	_img_fill_circle(img, 42, 66, 2, Color(0.45, 0.88, 0.72, 1.0))
+	_img_fill_circle(img, 84, 64, 2, Color(0.45, 0.88, 0.72, 1.0))
+	_img_fill_circle(img, 78, 90, 2, Color(0.45, 0.88, 0.72, 1.0))
+	_tv_draw_text_5x7(img, "BIỂN ĐÔNG · TS", 14, 34, Color(0.94, 0.99, 1.0, 1.0))
+	_tv_draw_text_5x7(img, "TRƯỜNG SA LỚN", 24, 105, Color(1.0, 0.95, 0.58, 1.0))
+	_tv_draw_text_5x7(img, "29C · GIÓ CẤP 3-4", 12, 118, Color(0.82, 0.98, 0.94, 1.0))
+
+	# Right Broadcast News Studio card
+	img.fill_rect(Rect2i(126, 28, 124, 102), Color(0.115, 0.325, 0.545, 1.0))
+	img.fill_rect(Rect2i(126, 28, 124, 18), Color(0.82, 0.14, 0.16, 1.0))
+	_tv_draw_rect_outline(img, 126, 28, 124, 102, Color(0.42, 0.74, 0.96, 1.0))
+	_tv_draw_text_5x7(img, "BẢN TIN BIỂN ĐẢO", 136, 34, Color(1.0, 0.96, 0.84, 1.0))
+	_tv_draw_text_5x7(img, "ĐẢO TRƯỜNG SA LỚN:", 132, 53, Color(0.80, 0.94, 1.0, 1.0))
+	_tv_draw_text_5x7(img, "QUÂN DÂN VỮNG BỀN", 132, 84, Color(0.66, 0.96, 0.78, 1.0))
+	_tv_draw_text_5x7(img, "TẦM NHÌN XA > 10KM", 132, 99, Color(0.88, 0.96, 0.98, 1.0))
+
+	# Bottom red-gold news ticker strip
+	img.fill_rect(Rect2i(0, 134, TV_VIEW_W, 2), Color(1.0, 0.86, 0.22, 1.0))
+	img.fill_rect(Rect2i(0, 136, TV_VIEW_W, 24), Color(0.76, 0.09, 0.11, 1.0))
+	return img
+
+
+static func _tv_put_px(img: Image, x: int, y: int, col: Color) -> void:
+	if x >= 0 and y >= 0 and x < img.get_width() and y < img.get_height():
+		img.set_pixel(x, y, col)
+
+
+static func _tv_draw_rect_outline(img: Image, x: int, y: int, w: int, h: int, col: Color) -> void:
+	img.fill_rect(Rect2i(x, y, w, 1), col)
+	img.fill_rect(Rect2i(x, y + h - 1, w, 1), col)
+	img.fill_rect(Rect2i(x, y, 1, h), col)
+	img.fill_rect(Rect2i(x + w - 1, y, 1, h), col)
+
+
+static func _tv_draw_circle_outline(img: Image, cx: int, cy: int, r: int, col: Color) -> void:
+	var steps := 24
+	for i in range(steps):
+		var a := float(i) * (TAU / float(steps))
+		var px := cx + int(round(cos(a) * float(r)))
+		var py := cy + int(round(sin(a) * float(r)))
+		_tv_put_px(img, px, py, col)
+
+
+static func _tv_draw_text_5x7(img: Image, raw_text: String, x0: int, y0: int, col: Color) -> void:
+	var cx := x0
+	var n := raw_text.length()
+	for i in range(n):
+		var ch := raw_text.substr(i, 1)
+		if ch == " ":
+			cx += 4
+			continue
+		var up_ch := str(TV_VN_LOWER_TO_UPPER.get(ch, ch))
+		var base_ch := up_ch
+		var mod := 0
+		var tone := 0
+		var dec_v: Variant = TV_VN_DECOMP.get(up_ch, null)
+		if dec_v is Array:
+			var dec := dec_v as Array
+			base_ch = str(dec[0])
+			mod = int(dec[1])
+			tone = int(dec[2])
+
+		var rows_v: Variant = TV_FONT_5X7.get(base_ch, null)
+		if rows_v is Array:
+			var rows := rows_v as Array
+			for r in range(7):
+				var bits: int = int(rows[r])
+				if bits == 0:
+					continue
+				for c in range(5):
+					if (bits & (1 << (4 - c))) != 0:
+						_tv_put_px(img, cx + c, y0 + r, col)
+
+		var tone_y := y0 - 2
+		if mod == 1:
+			for bi in range(4):
+				_tv_put_px(img, cx + bi - 1, y0 + 3, col)
+		elif mod == 2:
+			_tv_put_px(img, cx + 1, y0 - 1, col)
+			_tv_put_px(img, cx + 2, y0 - 2, col)
+			_tv_put_px(img, cx + 3, y0 - 1, col)
+			tone_y = y0 - 3
+		elif mod == 3:
+			_tv_put_px(img, cx + 1, y0 - 2, col)
+			_tv_put_px(img, cx + 2, y0 - 1, col)
+			_tv_put_px(img, cx + 3, y0 - 2, col)
+			tone_y = y0 - 3
+		elif mod == 4:
+			_tv_put_px(img, cx + 5, y0, col)
+			_tv_put_px(img, cx + 5, y0 + 1, col)
+
+		if tone == 1:
+			_tv_put_px(img, cx + 3, tone_y, col)
+			_tv_put_px(img, cx + 4, tone_y - 1, col)
+		elif tone == 2:
+			_tv_put_px(img, cx + 1, tone_y - 1, col)
+			_tv_put_px(img, cx + 2, tone_y, col)
+		elif tone == 3:
+			_tv_put_px(img, cx + 2, tone_y - 1, col)
+			_tv_put_px(img, cx + 3, tone_y - 1, col)
+			_tv_put_px(img, cx + 2, tone_y, col)
+		elif tone == 4:
+			_tv_put_px(img, cx + 1, tone_y, col)
+			_tv_put_px(img, cx + 2, tone_y - 1, col)
+			_tv_put_px(img, cx + 3, tone_y, col)
+		elif tone == 5:
+			_tv_put_px(img, cx + 2, y0 + 8, col)
+		cx += 6
 
 
 func _build_trophy_cabinet(parent: Node3D, cab_pos: Vector3) -> void:
@@ -1182,18 +1365,18 @@ func _build_zone2_kitchen_and_family_dining() -> void:
 	kit.name = "Zone2_KitchenAndDining"
 	add_child(kit)
 
-	# Ceramic tiled kitchen floor & glossy tiled backsplash along North & West kitchen walls
-	InteriorVisualUtils.add_box(kit, Vector3(-8.45, 0.010, -0.35), Vector3(4.90, 0.020, 4.20), _m_tile_bath, false, false)
-	InteriorVisualUtils.add_box(kit, Vector3(-8.60, 1.38, -2.48), Vector3(4.60, 0.92, 0.04), _m_tile_bath, false, false)
-	InteriorVisualUtils.add_box(kit, Vector3(-10.94, 1.38, -0.45), Vector3(0.04, 0.92, 3.90), _m_tile_bath, false, false)
+	# Ceramic tiled kitchen floor & glossy tiled backsplash flush into NW corner (0cm wall/corner gap!)
+	InteriorVisualUtils.add_box(kit, Vector3(-8.49, 0.010, -0.375), Vector3(4.98, 0.020, 4.25), _m_tile_bath, false, false)
+	InteriorVisualUtils.add_box(kit, Vector3(-8.63, 1.38, -2.48), Vector3(4.66, 0.92, 0.04), _m_tile_bath, false, false)
+	InteriorVisualUtils.add_box(kit, Vector3(-10.94, 1.38, -0.425), Vector3(0.04, 0.92, 4.15), _m_tile_bath, false, false)
 
-	# L-Shaped Lower Teak Cabinetry & Dark Granite Countertop (height 0.90m)
-	InteriorVisualUtils.add_box(kit, Vector3(-8.80, 0.44, -2.06), Vector3(2.50, 0.88, 0.82), _m_floor_wood, true, false, "KitchenCounterN")
-	InteriorVisualUtils.add_box(kit, Vector3(-8.80, 0.91, -2.06), Vector3(2.58, 0.06, 0.88), _m_granite, false, false)
-	InteriorVisualUtils.add_box(kit, Vector3(-10.45, 0.44, -0.35), Vector3(0.84, 0.88, 4.20), _m_floor_wood, true, false, "KitchenCounterW")
-	InteriorVisualUtils.add_box(kit, Vector3(-10.45, 0.91, -0.35), Vector3(0.90, 0.06, 4.28), _m_granite, false, false)
+	# L-Shaped Lower Teak Cabinetry & Dark Granite Countertop (height 0.90m, sealed flush into NW corner, 0cm gap!)
+	InteriorVisualUtils.add_box(kit, Vector3(-8.765, 0.44, -2.08), Vector3(2.57, 0.88, 0.84), _m_floor_wood, true, false, "KitchenCounterN")
+	InteriorVisualUtils.add_box(kit, Vector3(-8.73, 0.91, -2.07), Vector3(2.58, 0.06, 0.90), _m_granite, false, false)
+	InteriorVisualUtils.add_box(kit, Vector3(-10.50, 0.44, -0.375), Vector3(0.90, 0.88, 4.25), _m_floor_wood, true, false, "KitchenCounterW")
+	InteriorVisualUtils.add_box(kit, Vector3(-10.49, 0.91, -0.365), Vector3(0.94, 0.06, 4.31), _m_granite, false, false)
 	for kx: float in [-9.40, -8.80, -8.20]:
-		InteriorVisualUtils.add_box(kit, Vector3(kx, 0.66, -1.63), Vector3(0.14, 0.025, 0.03), _m_gold, false, false)
+		InteriorVisualUtils.add_box(kit, Vector3(kx, 0.66, -1.645), Vector3(0.14, 0.025, 0.03), _m_gold, false, false)
 
 	# Upper Wall-Mounted Cabinets + Under-Cabinet LED Task Strip
 	InteriorVisualUtils.add_box(kit, Vector3(-8.80, 2.30, -2.28), Vector3(2.52, 0.84, 0.42), _m_floor_wood, false, false)

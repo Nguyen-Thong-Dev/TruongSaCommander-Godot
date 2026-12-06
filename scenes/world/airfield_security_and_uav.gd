@@ -1365,7 +1365,7 @@ func _init_custom_materials() -> void:
 	_m_fence_steel.roughness = 0.70
 	_m_fence_steel.metallic_specular = 0.28
 
-	# 2. Procedural 64x64 tileable B40 diamond steel wire mesh (ALPHA_SCISSOR, ~52.7% wire coverage, mipmap-free -> crisp near & far!)
+	# 2. Procedural 64x64 tileable B40 diamond steel wire mesh (ALPHA_SCISSOR, ~52.34% wire coverage > 0.44 threshold, mipmapped -> zero distant moire shimmer!)
 	var mesh_img := Image.create(64, 64, false, Image.FORMAT_RGBA8)
 	for y in range(64):
 		for x in range(64):
@@ -1379,18 +1379,19 @@ func _init_custom_materials() -> void:
 				mesh_img.set_pixel(x, y, Color(0.22 * hi, 0.34 * hi, 0.24 * hi, 1.0))
 			else:
 				mesh_img.set_pixel(x, y, Color(0.18, 0.28, 0.20, 0.0))
+	mesh_img.generate_mipmaps()
 	var mesh_tex := ImageTexture.create_from_image(mesh_img)
 
 	_m_fence_mesh = StandardMaterial3D.new()
 	_m_fence_mesh.albedo_texture = mesh_tex
 	_m_fence_mesh.albedo_color = Color.WHITE
 	_m_fence_mesh.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
-	_m_fence_mesh.alpha_scissor_threshold = 0.22
+	_m_fence_mesh.alpha_scissor_threshold = 0.44
 	_m_fence_mesh.cull_mode = BaseMaterial3D.CULL_DISABLED
 	_m_fence_mesh.metallic = 0.20
 	_m_fence_mesh.roughness = 0.68
 	_m_fence_mesh.metallic_specular = 0.26
-	_m_fence_mesh.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR
+	_m_fence_mesh.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 
 	# 3. Procedural 64x64 crisp red-white diagonal reflective warning stripes for 1.8m runway-end safety fence
 	var warn_img := Image.create(64, 64, false, Image.FORMAT_RGB8)

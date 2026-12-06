@@ -65,7 +65,7 @@ const AVENUE_STREET_FURNITURE_2D: Array[Vector2] = [
 	# Utility Power Poles (3 residential runs)
 	Vector2(-174.0, -201.0), Vector2(-152.0, -201.0), Vector2(-132.0, -201.0),
 	Vector2(-112.0, -201.0), Vector2( -92.0, -201.0), Vector2( -72.0, -201.0),
-	Vector2(-148.8, -225.0), Vector2(-147.2, -206.0), Vector2(-147.2, -186.0),
+	Vector2(-155.5, -225.0), Vector2(-147.2, -206.0), Vector2(-147.2, -186.0),
 	Vector2(-147.2, -166.0), Vector2(-147.2, -149.5),
 	Vector2(-233.2, -234.0), Vector2(-254.2, -214.0), Vector2(-254.2, -194.0),
 	Vector2(-233.2, -174.0), Vector2(-233.2, -154.0),
@@ -1015,7 +1015,7 @@ func _is_clear_for_tree(wx: float, wz: float) -> bool:
 	if wx >= -91.0 and wx <= -75.0 and wz >= -172.5 and wz <= -166.8:
 		return false
 	# Keep Wave 2/5 military bases, expanded missile defense batteries, Helipad H & CommanderJeep spawn clear of trees
-	if wx >= 145.0 and wx <= 249.0 and wz >= -248.5 and wz <= -147.5:
+	if wx >= 146.5 and wx <= 249.0 and wz >= -248.5 and wz <= -147.5:
 		return false
 	if wx >= -250.0 and wx <= -192.0 and wz >= -302.0 and wz <= -258.0:
 		return false
@@ -1050,6 +1050,19 @@ func _is_clear_for_tree(wx: float, wz: float) -> bool:
 	var dz_jp := wz + 135.0
 	if dx_jp * dx_jp + dz_jp * dz_jp < 6.0 * 6.0:
 		return false
+	if not _is_clear_of_kamaz_and_furniture(wx, wz, 2.6, 2.6):
+		return false
+	return true
+
+
+func _is_clear_of_kamaz_and_furniture(wx: float, wz: float, min_kamaz_dist: float = 2.6, min_furn_dist: float = 2.6) -> bool:
+	var p2 := Vector2(wx, wz)
+	if _dist_to_kamaz_sq(p2) < min_kamaz_dist * min_kamaz_dist:
+		return false
+	var f2 := min_furn_dist * min_furn_dist
+	for sf in AVENUE_STREET_FURNITURE_2D:
+		if p2.distance_squared_to(sf) < f2:
+			return false
 	return true
 
 
@@ -1446,16 +1459,18 @@ func _append_coconut_tree(wx: float, wz: float, wy: float, sc: float, yaw: float
 func _build_bang_vuong() -> void:
 	var tree_spots: Array[Vector2] = [
 		Vector2(-60.0, -142.0), Vector2(-60.0, -184.0), Vector2(-60.0, -206.0),
-		Vector2(62.0, -142.0), Vector2(62.0, -166.0), Vector2(62.0, -212.0),
+		Vector2(65.5, -144.5), Vector2(62.0, -166.0), Vector2(62.0, -212.0),
 		Vector2(98.0, -164.0), Vector2(102.0, -210.0), Vector2(131.5, -163.5),
 		Vector2(138.0, -208.0), Vector2(-84.0, -162.0), Vector2(-84.0, -208.0),
 		Vector2(-114.0, -206.0), Vector2(-156.0, -206.0), Vector2(-156.0, -184.0),
-		Vector2(-197.0, -216.0), Vector2(-197.0, -164.0), Vector2(-256.0, -202.0),
+		Vector2(-202.0, -234.0), Vector2(-197.0, -164.0), Vector2(-256.0, -202.0),
 		Vector2(-42.0, -104.5), Vector2(46.0, -106.0),
 	]
 
 	var gy := OceanPhysics.ISLAND_GROUND_Y
 	for sp in tree_spots:
+		if not _is_clear_of_kamaz_and_furniture(sp.x, sp.y, 2.6, 2.6):
+			continue
 		var sc := _rng.randf_range(0.92, 1.24)
 		var yaw := _rng.randf_range(0.0, TAU)
 		_append_bang_vuong_tree(sp.x, sp.y, gy, sc, yaw)
@@ -1527,16 +1542,16 @@ func _build_phi_lao() -> void:
 
 func _build_coconut_palms() -> void:
 	var spots: Array[Vector2] = [
-		Vector2(142.0, -162.0), Vector2(138.0, -142.0), Vector2(142.0, -220.0),
+		Vector2(142.0, -162.0), Vector2(138.0, -142.0), Vector2(145.5, -220.0),
 		Vector2(102.0, -164.0), Vector2(74.0, -166.0), Vector2(76.0, -214.0),
 		Vector2(-74.0, -152.0), Vector2(-92.0, -152.0), Vector2(-110.0, -152.0),
 		Vector2(-156.0, -152.0), Vector2(-176.0, -152.0), Vector2(-202.0, -154.0),
 		Vector2(-236.0, -162.0), Vector2(-246.0, -182.0), Vector2(-257.0, -218.0),
 		Vector2(-72.0, -116.0), Vector2(-52.0, -102.0), Vector2(54.0, -112.0),
 		Vector2(76.0, -116.0), Vector2(92.0, -114.0), Vector2(136.0, -146.0),
-		Vector2(86.0, -148.0), Vector2(112.0, -152.0), Vector2(126.0, -152.0),
+		Vector2(86.0, -148.0), Vector2(112.0, -148.5), Vector2(126.0, -152.0),
 		Vector2(-132.0, -188.0), Vector2(-174.0, -232.0), Vector2(-188.0, -234.0),
-		Vector2(-235.0, -233.0), Vector2(-218.0, -236.0), Vector2(-78.0, -234.0),
+		Vector2(-239.0, -233.0), Vector2(-218.0, -236.0), Vector2(-78.0, -234.0),
 		Vector2(96.0, -234.0),
 	]
 

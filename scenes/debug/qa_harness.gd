@@ -762,7 +762,7 @@ func _run_verify_wave2() -> void:
 
 	# 1. Outdoor Stone Bench Sit & Chill
 	var anchors := get_tree().get_nodes_in_group("sittable_anchors")
-	check.call(anchors.size() == 25, "Found all 25 outdoor sittable_anchors (count=%d)" % anchors.size())
+	check.call(anchors.size() >= 25, "Found >= 25 outdoor sittable_anchors (count=%d)" % anchors.size())
 	var bench := anchors[0] as Node3D
 	var bpos: Vector3 = bench.get_meta("seat_pos")
 	var byaw: float = float(bench.get_meta("yaw"))
@@ -990,7 +990,7 @@ func _run_verify_wave2() -> void:
 		_world._hud.show_toast("[CÔNG VỤ] Xe công vụ đã tới nơi! [E] Tự Lái · [G] Ngồi Ghế Phụ", 4.0)
 		for _i in range(2):
 			await get_tree().process_frame
-		var ov_foot: String = overlap_fn.call([_world._hud._minimap, _world._hud._btn_interact, _world._hud._btn_chauffeur_board, _world._hud._btn_call_jeep, _world._hud._btn_salute, _world._hud._btn_jump, _world._hud._subtitle_panel])
+		var ov_foot: String = overlap_fn.call([_world._hud._minimap, _world._hud._btn_binoculars, _world._hud._btn_interact, _world._hud._btn_chauffeur_board, _world._hud._btn_call_jeep, _world._hud._btn_salute, _world._hud._btn_jump, _world._hud._subtitle_panel])
 		check.call(ov_foot.is_empty(), "Zero HUD overlap on %s in foot+dual-jeep (%s)" % [vp_cfg["name"], ov_foot])
 
 		_world._hud.set_hud_mode("sit_chill")

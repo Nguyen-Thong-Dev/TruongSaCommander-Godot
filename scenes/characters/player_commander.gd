@@ -474,6 +474,8 @@ func _set_swimming(active: bool) -> void:
 		if active and OceanPhysics != null:
 			_update_swim_ripple_ring(0.0, OceanPhysics.sample_wave_height(global_position.x, global_position.z), 0.0)
 	if active:
+		if _binoculars_active:
+			set_binoculars_view(false)
 		_emote_anim = ""
 		_emote_timer = 0.0
 		if not _rig.is_empty():
@@ -527,7 +529,7 @@ func apply_outfit_by_id(outfit_id: String) -> void:
 
 
 func trigger_salute() -> void:
-	if not _is_active or is_sitting_chill:
+	if not _is_active or is_sitting_chill or _binoculars_active:
 		return
 	_emote_anim = "salute"
 	_emote_timer = 1.9
@@ -770,14 +772,14 @@ func is_player_active() -> bool:
 
 
 func set_virtual_move(move_vec: Vector2) -> void:
-	if not _is_active or is_sitting_chill:
+	if not _is_active or is_sitting_chill or _binoculars_active:
 		_virtual_move = Vector2.ZERO
 		return
 	_virtual_move = move_vec.limit_length(1.0)
 
 
 func set_touch_sprint(active: bool) -> void:
-	_touch_sprint_active = active and _is_active and not is_sitting_chill
+	_touch_sprint_active = active and _is_active and not is_sitting_chill and not _binoculars_active
 
 
 func is_sprinting() -> bool:
@@ -807,7 +809,10 @@ func set_binoculars_view(active: bool, target_fov: float = 0.0) -> void:
 			_bino_saved_avatar_visible = (_avatar_root.visible if _avatar_root != null else false)
 			_bino_saved_fov = _get_base_camera_fov()
 			_binoculars_active = true
+			_virtual_move = Vector2.ZERO
+			_touch_sprint_active = false
 			_is_sprinting_now = false
+			_jump_requested = false
 			if _rmb_looking:
 				_rmb_looking = false
 				if GameState != null:
@@ -870,7 +875,7 @@ func apply_binoculars_look_delta(delta_px: Vector2, sens_mult: float = 1.0) -> v
 
 
 func request_jump() -> void:
-	if _is_active and not is_sitting_chill:
+	if _is_active and not is_sitting_chill and not _binoculars_active:
 		_jump_requested = true
 
 
@@ -942,7 +947,7 @@ func _unhandled_key_input(event: InputEvent) -> void:
 		elif event.keycode == KEY_G:
 			if not suppress_weather_hotkey_g and not is_sitting_chill and not is_chauffeur_passenger:
 				GameState.cycle_weather()
-		elif _is_active and not is_sitting_chill:
+		elif _is_active and not is_sitting_chill and not _binoculars_active:
 			if event.keycode == KEY_V:
 				toggle_camera_mode()
 			elif event.keycode == KEY_F:
@@ -1065,17 +1070,19 @@ func _physics_process(delta: float) -> void:
 	elif _is_swimming:
 		_set_swimming(false)
 
-	var kb_x := float(Input.is_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT)) \
-		- float(Input.is_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT))
-	var kb_y := float(Input.is_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN)) \
-		- float(Input.is_key_pressed(KEY_W) or Input.is_key_pressed(KEY_UP))
-	var kb_active := absf(kb_x) > 0.01 or absf(kb_y) > 0.01
-	var input_vec := Vector2(kb_x, kb_y).limit_length(1.0) if kb_active else _virtual_move
+	var input_vec := Vector2.ZERO
+	if not _binoculars_active:
+		var kb_x := float(Input.is_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT)) \
+			- float(Input.is_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT))
+		var kb_y := float(Input.is_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN)) \
+			- float(Input.is_key_pressed(KEY_W) or Input.is_key_pressed(KEY_UP))
+		var kb_active := absf(kb_x) > 0.01 or absf(kb_y) > 0.01
+		input_vec = Vector2(kb_x, kb_y).limit_length(1.0) if kb_active else _virtual_move
 
-	if Input.is_key_pressed(KEY_Q):
-		rotate_y(1.8 * delta)
-	elif Input.is_key_pressed(KEY_E) and not GameState.has_interact_prompt:
-		rotate_y(-1.8 * delta)
+		if Input.is_key_pressed(KEY_Q):
+			rotate_y(1.8 * delta)
+		elif Input.is_key_pressed(KEY_E) and not GameState.has_interact_prompt:
+			rotate_y(-1.8 * delta)
 
 	# Strictly separate Walk/Sprint on land vs Swim/Swim-Sprint in water with hysteresis latch
 	var shift_pressed: bool = Input.is_key_pressed(KEY_SHIFT) or (_has_sprint_action and Input.is_action_pressed(&"sprint"))
@@ -1105,7 +1112,7 @@ func _physics_process(delta: float) -> void:
 		# [C2] Smooth ramp-climb assist so swimming onto submerged DK1/shore ramps glides straight onto dry stairs!
 		if is_on_floor() and submerge_depth < 1.38 and velocity.y < -0.6:
 			velocity.y = -0.6
-		var wants_climb := _jump_requested or Input.is_key_pressed(KEY_SPACE)
+		var wants_climb := (not _binoculars_active) and (_jump_requested or Input.is_key_pressed(KEY_SPACE))
 		if wants_climb and is_on_floor() and submerge_depth < 1.35:
 			velocity.y = 3.6
 		_jump_requested = false
@@ -1114,7 +1121,7 @@ func _physics_process(delta: float) -> void:
 		if not is_on_floor():
 			velocity.y -= gravity * delta
 		else:
-			var wants_jump := _jump_requested or Input.is_key_pressed(KEY_SPACE)
+			var wants_jump := (not _binoculars_active) and (_jump_requested or Input.is_key_pressed(KEY_SPACE))
 			if wants_jump:
 				velocity.y = jump_velocity
 				_emote_anim = ""

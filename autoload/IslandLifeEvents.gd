@@ -2,7 +2,7 @@ extends Node
 
 ## Wave 6 Living Soul & Civic Events Orchestrator (Autoload: IslandLifeEvents):
 ## 1. 4-Stage Tropical Storm Response (Warning -> Prep Orders -> Landfall -> Post-Storm Rainbow + Big Reward!)
-## 2. HQ-571 Mainland Gifts & Letters Chain (4 heartfelt hand-deliveries: School, 6 Town Families, Fishermen, DK1/15)
+## 2. HQ-571 Mainland Gifts & Letters Chain (4 heartfelt hand-deliveries: School, 11 Town Families, Fishermen, DK1/15)
 ## 3. 10 Organic Civic Outreach & Civil-Military Aviation Situations ("Sổ Dân Vận", incl. C-295M Airlift & MEDEVAC!)
 ## 4. Relaxing Island Life (Cafe Wonder Clues, Cultural Night Guitar, Pier/Lock Fishing)
 ## 5. 32-Entry Auto-Unlocking "Nhật Ký Thủ Trưởng" (displayed in Commander Home & Tablet Tab 4!)
@@ -71,9 +71,9 @@ const DIARY_CATALOG: Array[Dictionary] = [
 	{"id": "d12", "title": "12. Cứu Hộ Tàu Cá Hỏng Máy Giữa Trùng Khơi", "text": "Không để bất kỳ ngư dân nào đơn độc giữa đại dương. Tàu cá đã được lai dắt an toàn về Âu tàu Trường Sa!"},
 	{"id": "d13", "title": "13. Chuyến Tàu HQ-571 Mang Quà & Thư Đất Liền", "text": "Còi tàu HQ-571 vang lên từ chân trời mang theo hàng trăm lá thư tay từ ông bà đất liền gửi thăm gia đình Quốc Thông - Phương Anh, sách mới cho Quốc Minh và Minh Anh cùng tình cảm nồng hậu gửi quân dân Trường Sa."},
 	{"id": "d14", "title": "14. Trao Quà & Sách Vở Tận Tay Trường Tiểu - Trung Học Trường Sa", "text": "Tiếng cười reo vang của Quốc Minh, Minh Anh và các em học sinh Trường Tiểu - Trung Học Trường Sa khi ôm bộ sách truyện và bút màu mới gửi ra từ Hà Nội và TP.HCM."},
-	{"id": "d15", "title": "15. Thăm Hỏi & Tặng Quà 6 Hộ Dân Thị Trấn", "text": "Tình quân dân cá nước bền chặt trong từng ngôi nhà mái ngói đỏ giữa Trường Sa Lớn."},
+	{"id": "d15", "title": "15. Thăm Hỏi & Tặng Quà 11 Hộ Dân Thị Trấn", "text": "Tình quân dân cá nước bền chặt trong từng ngôi nhà mái ngói đỏ giữa Trường Sa Lớn."},
 	{"id": "d16", "title": "16. Gửi Quà Động Viên Ngư Dân Âu Tàu", "text": "Bà con ngư dân xúc động nhận lá cờ Tổ quốc mới và hộp thuốc y tế trước chuyến đánh bắt xa bờ."},
-	{"id": "d17", "title": "17. Vượt Sóng Ra Nhà Giàn DK1/15 Trao Quà", "text": "Bắt tay 3 chiến sĩ kiên cường trên sàn thép DK1/15: 'Còn người, còn Nhà Giàn!' — khoảnh khắc không thể nào quên."},
+	{"id": "d17", "title": "17. Vượt Sóng Ra Nhà Giàn DK1/15 Trao Quà", "text": "Bắt tay 5 chiến sĩ kiên cường trên sàn thép DK1/15: 'Còn người, còn Nhà Giàn!' — khoảnh khắc không thể nào quên."},
 	{"id": "d18", "title": "18. Cảnh Báo Bão Nhiệt Đới Từ Trạm Khí Tượng", "text": "Áp suất giảm nhanh, gió biển nổi cấp mạnh. Toàn đảo lập tức bước vào phương án phòng chống bão khẩn cấp."},
 	{"id": "d19", "title": "19. Gọi 4 Tàu Cá Vào Âu Tàu & Chằng Chống Nhà Dân", "text": "Bốn con tàu cá nối đuôi nhau vào Âu tàu an toàn, bộ đội Lữ đoàn 147 giúp từng hộ dân gia cố mái nhà."},
 	{"id": "d20", "title": "20. Bão Tan · Cầu Vồng Rực Rỡ Bắt Ngang Trường Sa", "text": "Đứng vững qua tâm bão không một thiệt hại. Cầu vồng 7 sắc hiện lên rực rỡ báo hiệu ngày mới bình yên!"},
@@ -102,8 +102,8 @@ var storm_completed_count: int = 0
 # --- HQ-561 4-Parcel Mainland Gift Chain ---
 var gift_chain_active: bool = false
 var gift_parcels: Dictionary = {
-	"school": {"title": "Quà & Sách Trường Tiểu - Trung Học Trường Sa", "pos": Vector3(-142.0, 2.65, -230.0), "delivered": false, "thanks": "Thầy Khôi, Cô Thư cùng Quốc Minh, Minh Anh và các cháu học sinh Trường Tiểu - Trung Học Trường Sa reo vui: 'Chúng cháu cảm ơn bác Thủ Trưởng Quốc Thông và các cô chú đất liền gửi sách vở đẹp quá!'"},
-	"town_families": {"title": "Thư & Quà 6 Hộ Dân Thị Trấn", "pos": Vector3(-124.0, 2.62, -210.4), "delivered": false, "thanks": "Anh Minh & Chị Lan xúc động: 'Nhận thư nhà từ đất liền mà rưng rưng nước mắt, cảm ơn Thủ Trưởng mang tận cửa!'"},
+	"school": {"title": "Quà & Sách Trường Tiểu - Trung Học Trường Sa", "pos": Vector3(-142.0, 2.65, -230.0), "delivered": false, "thanks": "Cô Thư, Thầy Quân cùng các em học sinh reo vui — Quốc Minh và Minh Anh chạy lại ôm Bố Quốc Thông: 'Cảm ơn Bố và các cô chú đất liền gửi sách vở đẹp quá!'"},
+	"town_families": {"title": "Thư & Quà 11 Hộ Dân Thị Trấn", "pos": Vector3(-124.0, 2.62, -210.4), "delivered": false, "thanks": "Anh Minh & Chị Lan xúc động: 'Nhận thư nhà từ đất liền mà rưng rưng nước mắt, cảm ơn Thủ Trưởng mang tận cửa!'"},
 	"fishermen_lock": {"title": "Cờ Tổ Quốc & Thuốc Ngư Dân Âu Tàu", "pos": Vector3(-174.0, 2.80, -120.2), "delivered": false, "thanks": "Thuyền trưởng Huỳnh Văn Ba nắm chặt tay: 'Có lá cờ mới và hộp thuốc Thủ Trưởng trao, tàu tôi vững tâm vươn khơi!'"},
 	"dk1_platform": {"title": "Quà & Thư Chiến Sĩ Nhà Giàn DK1/15", "pos": Vector3(1555.0, 12.02, 1321.5), "delivered": false, "thanks": "Đại úy Lê Văn Hùng (DK1/15) nghiêm chào: 'Nhận quà Thủ Trưởng vượt sóng mang ra, anh em Nhà Giàn ấm lòng vô cùng!'"},
 }
@@ -274,7 +274,7 @@ func issue_storm_prep_action(prep_id: String) -> String:
 		"brace_roofs":
 			storm_prep_roofs = true
 			IslandCommandManager.issue_garrison_order("civic_outreach")
-			msg = "[CHỈ HUY] Đã điều Lữ đoàn HQĐB 147 tỏa sang Thị trấn giúp 6 hộ dân chằng chống mái nhà!"
+			msg = "[CHỈ HUY] Đã điều Lữ đoàn HQĐB 147 tỏa sang Thị trấn giúp 11 hộ dân chằng chống mái nhà!"
 		"rescue_standby":
 			storm_prep_rescue = true
 			IslandCommandManager.issue_fleet_order("csb8002", "rescue")

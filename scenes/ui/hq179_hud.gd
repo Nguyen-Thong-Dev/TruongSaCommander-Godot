@@ -1083,7 +1083,6 @@ func _on_flycam_pressed() -> void:
 
 
 func _on_binoculars_pressed() -> void:
-	action_pressed.emit("binoculars")
 	binoculars_requested.emit()
 
 

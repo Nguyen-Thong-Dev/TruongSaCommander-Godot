@@ -796,7 +796,7 @@ func set_actions(actions: Array[Dictionary]) -> void:
 			continue
 		var ico := _action_id_to_icon(aid)
 		var st := _style_gold if (aid == "heli_fly_dk1" or aid == "hoist" or aid == "cargo_op") else _style_btn
-		var min_w := 92.0 if drive_mode else 108.0
+		var min_w := 96.0 if drive_mode else 108.0
 		var ico_tint := Color(0.68, 0.94, 1.0)
 		if aid == "gps_auto":
 			min_w = 98.0 if _vehicle_kind == "rhib" else 104.0
@@ -811,7 +811,7 @@ func set_actions(actions: Array[Dictionary]) -> void:
 			min_w = 116.0
 			ico_tint = Color(1.0, 0.90, 0.42)
 		elif aid == "beacon" and (_vehicle_kind == "cq" or _vehicle_kind == "rhib"):
-			min_w = 78.0 if _vehicle_kind == "rhib" else 82.0
+			min_w = 84.0
 		var full_lbl := str(a.get("label", aid))
 		var btn := _make_btn(full_lbl, Vector2(min_w, 50), st, Color(0.95, 0.99, 1.0), ico, ico_tint)
 		btn.clip_text = true
@@ -1392,7 +1392,7 @@ func _apply_responsive_layout() -> void:
 			if b.visible:
 				vis_btns.append(b)
 				var base_w := float(b.get_meta("base_min_w", b.custom_minimum_size.x))
-				var want_w := maxf(base_w - 10.0, 74.0) if _is_compact_w else base_w
+				var want_w := maxf(base_w - 8.0, 84.0) if _is_compact_w else base_w
 				total_1row_w += want_w
 		if vis_btns.size() > 1:
 			total_1row_w += float(act_sep * (vis_btns.size() - 1))
@@ -1408,8 +1408,8 @@ func _apply_responsive_layout() -> void:
 			if not is_instance_valid(b):
 				continue
 			var base_w := float(b.get_meta("base_min_w", b.custom_minimum_size.x))
-			var want_w := maxf(base_w - 10.0, 72.0) if _is_compact_w else base_w
-			b.custom_minimum_size = Vector2(clampf(want_w, 56.0, maxf(max_btn_w, 56.0)), act_h)
+			var want_w := maxf(base_w - 8.0, 84.0) if _is_compact_w else base_w
+			b.custom_minimum_size = Vector2(clampf(want_w, 84.0, maxf(max_btn_w, 84.0)), act_h)
 			if b.visible:
 				var target_row := _action_row_top if (use_two_rows and vis_idx < top_count) else _action_row_bot
 				if b.get_parent() != target_row:

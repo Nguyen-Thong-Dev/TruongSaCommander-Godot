@@ -498,6 +498,7 @@ var _touch_controls_enabled: bool = false
 var _tablet_open: bool = false
 var _camera_mode_open: bool = false
 var _defense_console_open: bool = false
+var _binoculars_open: bool = false
 
 const TOAST_ENTER_DUR: float = 0.16
 const TOAST_SLIDE_PX: float = 12.0
@@ -507,6 +508,7 @@ var _minimap_redraw_accum: float = 0.0
 var _minimap_last_pos: Vector3 = Vector3(1e9, 0.0, 0.0)
 var _minimap_last_heading: float = 1e9
 var _last_safe_w: float = 1280.0
+var _last_safe_h: float = 720.0
 var _subtitle_time_left: float = 0.0
 var _subtitle_target_top: float = 54.0
 var _subtitle_enter_t: float = 1.0
@@ -541,6 +543,9 @@ var _btn_photo: Button = null
 var _btn_view: Button = null
 var _btn_settings: Button = null
 var _btn_binoculars: Button = null
+var _tr_vbox: VBoxContainer = null
+var _map_align_row: HBoxContainer = null
+var _interact_row: HBoxContainer = null
 var _minimap: RotatingMinimapControl = null
 var _sub_interior_bar: PanelContainer = null
 var _lbl_sub_int_status: Label = null
@@ -647,9 +652,12 @@ var _style_modal_btn_hi: StyleBoxFlat = null
 
 func _ready() -> void:
 	layer = 10
+	add_to_group("exploration_hud")
 	_touch_controls_enabled = GameState.show_virtual_joystick
 	_init_styles()
 	_build_ui_tree()
+	if not visibility_changed.is_connected(_on_hud_visibility_changed):
+		visibility_changed.connect(_on_hud_visibility_changed)
 	get_viewport().size_changed.connect(_apply_safe_area)
 	if not GameState.settings_changed.is_connected(_on_settings_changed):
 		GameState.settings_changed.connect(_on_settings_changed)
@@ -675,6 +683,8 @@ func _exit_tree() -> void:
 	_reset_sprint_state()
 	if _camera_mode_open and GameState != null:
 		GameState.photo_mode_open = false
+	if visibility_changed.is_connected(_on_hud_visibility_changed):
+		visibility_changed.disconnect(_on_hud_visibility_changed)
 	var vp := get_viewport()
 	if vp != null and vp.size_changed.is_connected(_apply_safe_area):
 		vp.size_changed.disconnect(_apply_safe_area)
@@ -702,6 +712,9 @@ func _exit_tree() -> void:
 	_active_dialogue_npc = null
 	_tablet_badge_panel = null
 	_lbl_tablet_badge = null
+	_tr_vbox = null
+	_map_align_row = null
+	_interact_row = null
 	_dlg_reward_badge = null
 	_ico_dlg_reward = null
 	_lbl_dlg_reward = null
@@ -1074,6 +1087,7 @@ func _build_ui_tree() -> void:
 	tr_vbox.add_theme_constant_override("separation", 8)
 	tr_vbox.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_explore_layer.add_child(tr_vbox)
+	_tr_vbox = tr_vbox
 
 	var btn_row := HBoxContainer.new()
 	btn_row.alignment = BoxContainer.ALIGNMENT_END
@@ -1082,7 +1096,7 @@ func _build_ui_tree() -> void:
 	tr_vbox.add_child(btn_row)
 
 	_btn_tablet = _make_btn("Tablet", Vector2(108, 50), _style_btn_gold, Color(1.0, 0.92, 0.56), "tablet", Color(1.0, 0.88, 0.42))
-	_btn_tablet.pressed.connect(func() -> void: tablet_requested.emit(1))
+	_btn_tablet.pressed.connect(_on_tablet_button_pressed)
 	btn_row.add_child(_btn_tablet)
 
 	# Crisp numeric approval queue notification badge on top-right corner of Tablet button (0 click interference!)
@@ -1137,6 +1151,7 @@ func _build_ui_tree() -> void:
 	map_align.add_theme_constant_override("separation", 8)
 	map_align.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	tr_vbox.add_child(map_align)
+	_map_align_row = map_align
 
 	_btn_binoculars = _make_btn("", Vector2(54, 50), _style_btn, Color(0.94, 0.98, 1.0), "binoculars", Color(0.46, 0.94, 1.0))
 	_btn_binoculars.name = "BtnBinoculars"
@@ -1167,6 +1182,7 @@ func _build_ui_tree() -> void:
 	interact_row.add_theme_constant_override("separation", 8)
 	interact_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_explore_layer.add_child(interact_row)
+	_interact_row = interact_row
 
 	_btn_chauffeur_board = _make_btn("[G] Ngồi Ghế Phụ", Vector2(196, 54), _style_btn_gold, Color(1.0, 0.95, 0.66), "hq", Color(1.0, 0.90, 0.46))
 	_btn_chauffeur_board.name = "BtnChauffeurBoard"
@@ -1778,6 +1794,15 @@ func bind_kamaz_ref(truck: Node3D) -> void:
 			_minimap.kamaz_pos = Vector2(_kamaz_ref.global_position.x, _kamaz_ref.global_position.z)
 
 
+func _on_tablet_button_pressed() -> void:
+	var urgent_n := maxi(0, _badge_last_urgent)
+	if IslandCommandManager != null and IslandCommandManager.has_method("get_approval_counts"):
+		var counts_v: Variant = IslandCommandManager.call("get_approval_counts")
+		if counts_v is Dictionary:
+			urgent_n = maxi(0, int((counts_v as Dictionary).get("urgent", urgent_n)))
+	tablet_requested.emit(CommanderTablet.TAB_APPROVALS if urgent_n > 0 else 1)
+
+
 func _on_approvals_changed(pending_count: int, urgent_count: int) -> void:
 	_apply_tablet_badge_state(pending_count, urgent_count)
 
@@ -1871,7 +1896,23 @@ func _sync_layer_visibility() -> void:
 	if _chauffeur_layer != null:
 		_chauffeur_layer.visible = (_hud_mode == "chauffeur") and not hide_chrome
 	if _toast_layer != null:
-		_toast_layer.visible = not _minigame_hidden and not _defense_console_open
+		_toast_layer.visible = visible and not _minigame_hidden and not _defense_console_open and not _binoculars_open
+
+
+func _on_hud_visibility_changed() -> void:
+	if not visible:
+		_cancel_active_touches()
+	_sync_layer_visibility()
+
+
+func set_binoculars_open(is_open: bool) -> void:
+	if _binoculars_open == is_open:
+		_sync_layer_visibility()
+		return
+	_binoculars_open = is_open
+	if is_open:
+		_cancel_active_touches()
+	_sync_layer_visibility()
 
 
 func set_defense_console_open(is_open: bool) -> void:
@@ -1957,8 +1998,7 @@ func set_hud_hidden_for_capture(hidden_for_shot: bool) -> void:
 	if hidden_for_shot:
 		_reset_sprint_state()
 	visible = not hidden_for_shot
-	if _toast_layer != null:
-		_toast_layer.visible = not hidden_for_shot
+	_sync_layer_visibility()
 
 
 func set_camera_mode_label(is_tpp: bool) -> void:
@@ -2032,7 +2072,11 @@ func _sync_sprint_hold_state() -> void:
 	if want_active != _sprint_hold_emitted:
 		_sprint_hold_emitted = want_active
 		sprint_toggled.emit(want_active)
-	_apply_sprint_button_visual(_sprint_hold_emitted or _sprint_visual_active)
+	if not want_active:
+		_sprint_visual_active = false
+		_apply_sprint_button_visual(false)
+	else:
+		_apply_sprint_button_visual(_sprint_visual_active or _sprint_hold_emitted)
 
 
 func _reset_sprint_state() -> void:
@@ -2048,7 +2092,7 @@ func _reset_sprint_state() -> void:
 
 func set_sprint_visual_active(active: bool) -> void:
 	_sprint_visual_active = active
-	_apply_sprint_button_visual(_sprint_hold_emitted or _sprint_visual_active)
+	_apply_sprint_button_visual(active)
 
 
 func _apply_sprint_button_visual(is_active: bool) -> void:
@@ -2214,44 +2258,75 @@ func _sync_subtitle_bar_layout() -> void:
 	if _subtitle_panel == null:
 		return
 	var safe_w := maxf(320.0, _last_safe_w)
+	var safe_h := maxf(240.0, _last_safe_h)
 	var target_top := 54.0
-	var sub_hw := maxf(108.0, minf(280.0, minf(safe_w * 0.42, safe_w * 0.5 - 156.0)))
+	var free_l := 12.0
+	var free_r := safe_w - 12.0
+	var want_w := minf(540.0, safe_w * 0.62)
+
 	if _tablet_open:
-		# Sits cleanly right below the 7-tab CommanderTablet bar
-		target_top = 60.0
-		sub_hw = clampf(safe_w * 0.44, 130.0, 290.0)
+		# Nudges Toast cleanly below the 7-tab CommanderTablet header at every viewport scale
+		target_top = 54.0 if (safe_w < 740.0 or safe_h < 340.0) else (66.0 if safe_w < 1260.0 else 70.0)
+		free_l = 16.0
+		free_r = safe_w - 16.0
+		want_w = clampf(safe_w * 0.78, 220.0, 560.0)
 	elif _camera_mode_open:
 		# Clears CameraPhotoOverlay wonder_pill (offset_top 8..48)
 		target_top = 54.0
-		sub_hw = clampf(safe_w * 0.42, 130.0, 280.0)
+		free_l = 12.0
+		free_r = safe_w - 12.0
+		want_w = clampf(safe_w * 0.72, 220.0, 540.0)
 	elif _hud_mode == "sit_chill":
 		target_top = 8.0
-		sub_hw = clampf(safe_w * 0.44, 130.0, 290.0)
+		free_l = 12.0
+		free_r = safe_w - 12.0
+		want_w = clampf(safe_w * 0.76, 220.0, 560.0)
 	elif _hud_mode == "chauffeur":
 		target_top = 56.0
-		sub_hw = clampf(safe_w * 0.42, 130.0, 280.0)
+		free_l = 12.0
+		free_r = safe_w - 12.0
+		want_w = clampf(safe_w * 0.72, 220.0, 540.0)
 	elif _hud_mode == "vehicle":
-		# Clears HeadingTape (0..44) & top-right toolbar with 0px overlap
-		target_top = 50.0
-		sub_hw = maxf(108.0, minf(260.0, minf(safe_w * 0.38, safe_w * 0.5 - 156.0)))
+		# Clears HeadingTape (0..44), TopRightBar (0..52), and left TruckCargoStatusPill (x >= 228 / 266)
+		target_top = 54.0
+		free_l = 266.0 if safe_w >= 860.0 else 228.0
+		free_r = safe_w - 12.0
+		free_l = minf(free_l, maxf(12.0, free_r - 180.0))
+		want_w = minf(520.0, maxf(180.0, free_r - free_l))
 	elif _hud_mode == "submarine" or _hud_mode == "onboard_walk":
-		# Clears HQ179HUD / CSB8002HUD / SubmarineHUD HeadingTape & right clusters
-		target_top = 50.0
-		sub_hw = maxf(108.0, minf(250.0, minf(safe_w * 0.36, safe_w * 0.5 - 168.0)))
+		# Clears SubmarineHUD / HQ179HUD / CSB8002HUD HeadingTape, right tactical stack (>= 248px), and left telemetry/aux row
+		target_top = 52.0 if safe_h >= 340.0 else 50.0
+		free_r = safe_w - 248.0
+		var left_clear := 244.0 if safe_w >= 860.0 else (212.0 if safe_w >= 680.0 else 176.0)
+		free_l = minf(left_clear, maxf(12.0, free_r - 180.0))
+		want_w = minf(420.0, maxf(180.0, free_r - free_l))
 	elif _hud_mode == "uav":
 		target_top = 48.0
-		sub_hw = maxf(108.0, minf(250.0, minf(safe_w * 0.38, safe_w * 0.5 - 156.0)))
+		free_l = 16.0
+		free_r = safe_w - 168.0
+		want_w = minf(500.0, maxf(180.0, free_r - free_l))
 	else:
-		# Foot exploration: clears TopStatusPill, top-right buttons & RotatingMinimap (>= 8px margin)
+		# Foot exploration: clears TopStatusPill and reserves 218px (safe_h >= 356) / 194px (safe_h < 356)
+		# on the right for BOTH RotatingMinimap AND BtnBinoculars (0px overlap!)
 		if _sub_interior_bar != null and _sub_interior_bar.visible and safe_w < 960.0:
 			target_top = 106.0
 		else:
 			target_top = 54.0
-		sub_hw = maxf(108.0, minf(280.0, minf(safe_w * 0.42, safe_w * 0.5 - 156.0)))
+		var right_reserve := 218.0 if safe_h >= 356.0 else 194.0
+		free_l = 12.0
+		free_r = safe_w - right_reserve
+		want_w = minf(540.0, maxf(180.0, safe_w * 0.56))
+
+	var avail_w := maxf(160.0, free_r - free_l)
+	var toast_w := minf(want_w, avail_w)
+	var ideal_l := (safe_w - toast_w) * 0.5
+	var final_l := clampf(ideal_l, free_l, maxf(free_l, free_r - toast_w))
 
 	_subtitle_target_top = target_top
-	_subtitle_panel.offset_left = -sub_hw
-	_subtitle_panel.offset_right = sub_hw
+	_subtitle_panel.anchor_left = 0.0
+	_subtitle_panel.anchor_right = 0.0
+	_subtitle_panel.offset_left = final_l
+	_subtitle_panel.offset_right = final_l + toast_w
 	if _subtitle_enter_t >= 1.0:
 		_subtitle_panel.offset_top = target_top
 		_subtitle_panel.offset_bottom = target_top
@@ -2306,8 +2381,6 @@ func set_minigame_hidden(hidden: bool) -> void:
 		_reset_sprint_state()
 	visible = not hidden
 	_sync_layer_visibility()
-	if _toast_layer != null:
-		_toast_layer.visible = not hidden
 	if hidden:
 		_hide_toast_immediately()
 
@@ -3202,9 +3275,67 @@ func _apply_safe_area() -> void:
 	var safe_w := maxf(320.0, vp_size.x - inset_l - inset_r)
 	var safe_h := maxf(240.0, vp_size.y - inset_t - inset_b)
 	_last_safe_w = safe_w
+	_last_safe_h = safe_h
+	var map_sz := 148.0
+	var tr_sep := 8
+	var top_btn_h := 50.0
+	if safe_h < 290.0:
+		map_sz = 96.0
+		tr_sep = 4
+		top_btn_h = 46.0
+	elif safe_h < 340.0:
+		map_sz = 104.0
+		tr_sep = 4
+		top_btn_h = 48.0
+	elif safe_h < 356.0:
+		map_sz = 124.0
+		tr_sep = 6
+		top_btn_h = 50.0
+	if _tr_vbox != null:
+		_tr_vbox.add_theme_constant_override("separation", tr_sep)
+		_tr_vbox.offset_bottom = top_btn_h + float(tr_sep) + map_sz + 4.0
+	if _btn_tablet != null:
+		_btn_tablet.custom_minimum_size = Vector2(108.0, top_btn_h)
+	for b_top in [_btn_flycam, _btn_photo, _btn_view, _btn_settings, _btn_binoculars]:
+		if b_top != null:
+			b_top.custom_minimum_size = Vector2(54.0, top_btn_h)
 	if _minimap != null:
-		var map_sz := 124.0 if safe_h < 356.0 else 148.0
 		_minimap.custom_minimum_size = Vector2(map_sz, map_sz)
+	if _interact_row != null:
+		if safe_h < 290.0:
+			_interact_row.offset_top = -114.0
+			_interact_row.offset_bottom = -64.0
+		elif safe_h < 340.0:
+			_interact_row.offset_top = -124.0
+			_interact_row.offset_bottom = -72.0
+		else:
+			_interact_row.offset_top = -138.0
+			_interact_row.offset_bottom = -80.0
+	var inter_h := 46.0 if safe_h < 290.0 else (48.0 if safe_h < 340.0 else 54.0)
+	if _btn_interact != null:
+		_btn_interact.custom_minimum_size = Vector2(196.0, inter_h)
+	if _btn_chauffeur_board != null:
+		_btn_chauffeur_board.custom_minimum_size = Vector2(196.0, inter_h)
+	if _br_actions_row != null:
+		if safe_h < 290.0:
+			_br_actions_row.offset_top = -58.0
+			_br_actions_row.offset_bottom = -4.0
+		elif safe_h < 340.0:
+			_br_actions_row.offset_top = -64.0
+			_br_actions_row.offset_bottom = -4.0
+		else:
+			_br_actions_row.offset_top = -70.0
+			_br_actions_row.offset_bottom = -6.0
+	var act_sq := 48.0 if safe_h < 290.0 else (50.0 if safe_h < 340.0 else 56.0)
+	var jump_sq := 52.0 if safe_h < 290.0 else (56.0 if safe_h < 340.0 else 62.0)
+	if _btn_salute != null:
+		_btn_salute.custom_minimum_size = Vector2(act_sq, act_sq)
+	if _btn_sprint != null:
+		_btn_sprint.custom_minimum_size = Vector2(act_sq, act_sq)
+	if _btn_jump != null:
+		_btn_jump.custom_minimum_size = Vector2(jump_sq, jump_sq)
+	if _btn_call_jeep != null:
+		_btn_call_jeep.custom_minimum_size = Vector2(106.0 if safe_h < 290.0 else (110.0 if safe_h < 340.0 else 118.0), 46.0 if safe_h < 290.0 else (48.0 if safe_h < 340.0 else 52.0))
 	if _sit_chill_panel != null:
 		var sit_hw := minf(350.0, safe_w * 0.48)
 		_sit_chill_panel.offset_left = -sit_hw
@@ -3421,7 +3552,7 @@ func _unhandled_key_input(event: InputEvent) -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if GameState.is_gameplay_input_blocked() or _hud_mode == "title" or _hud_mode == "uav" or _minigame_hidden:
+	if not visible or _binoculars_open or GameState.is_gameplay_input_blocked() or _hud_mode == "title" or _hud_mode == "uav" or _minigame_hidden:
 		return
 	if event is InputEventMouseButton:
 		var mb := event as InputEventMouseButton
@@ -3521,7 +3652,7 @@ func _update_joystick_from_pos(pos: Vector2) -> void:
 
 
 func _input(event: InputEvent) -> void:
-	if GameState.is_gameplay_input_blocked() or _hud_mode == "title" or _hud_mode == "uav" or _minigame_hidden:
+	if not visible or _binoculars_open or GameState.is_gameplay_input_blocked() or _hud_mode == "title" or _hud_mode == "uav" or _minigame_hidden:
 		if _joystick_touch_id != -1 or _mouse_joystick_active or _mouse_look_active or _look_touch_id != -1 or _sprint_touch_id != -1 or _sprint_btn_down or _sprint_hold_emitted:
 			_cancel_active_touches()
 		return
@@ -3637,7 +3768,7 @@ func _draw_virtual_joystick() -> void:
 	if show_joy:
 		var j_rad := _active_joystick_radius()
 		var active := (_joystick_touch_id != -1) or _mouse_joystick_active
-		var sprinting := active and (_current_move.length() > 0.90 or _sprint_hold_emitted or _sprint_visual_active)
+		var sprinting := active and (_current_move.length() > 0.90 or _sprint_visual_active)
 		var ring_fill := Color(0.03, 0.11, 0.21, 0.44 if active else 0.26)
 		var ring_border := Color(1.0, 0.86, 0.34, 0.92) if sprinting else Color(0.32, 0.86, 0.98, 0.90 if active else 0.58)
 		var knob_fill := Color(1.0, 0.88, 0.38, 0.92) if sprinting else Color(0.36, 0.88, 0.98, 0.90 if active else 0.62)

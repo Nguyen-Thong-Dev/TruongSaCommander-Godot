@@ -66,7 +66,7 @@ const OUTDOOR_LIFE_SPOTS: Array[Dictionary] = [
 const CANTEEN_ISLAND_STORIES: Array[String] = [
 	"[CĂNG-TIN TRƯỜNG SA] Ly trà đá mát lạnh dưới tán bàng vuông (+25 Thể lực · +2 Tinh thần). Bác Năm ngư dân Bình Định kể: 'Đêm biển động cấp 7, thấy ánh đèn Hải Đăng Trường Sa 30m quét qua mặt sóng là anh em thuyền viên yên tâm cập Âu Tàu ngay!'",
 	"[CĂNG-TIN TRƯỜNG SA] Nhâm nhi trà đá cùng chiến sĩ đảo (+25 Thể lực · +2 Tinh thần). Chú Tư chủ tàu cá kể: 'Mỗi chuyến biển xa, bà con ghé âu tàu nhận đá cây miễn phí, bơm nước ngọt từ trạm RO rồi mới yên tâm vươn khơi!'",
-	"[CĂNG-TIN TRƯỜNG SA] Trà đá mát rượi gió biển Tây (+25 Thể lực · +2 Tinh thần). Cô giáo Mai chia sẻ: 'Sáu em nhỏ Trường Tiểu Học Trường Sa thích nhất buổi chiều ra sân bóng chuyền xem các chú bộ đội thi đấu dưới đèn pha!'",
+	"[CĂNG-TIN TRƯỜNG SA] Trà đá mát rượi gió biển Tây (+25 Thể lực · +2 Tinh thần). Cô Thư và Thầy Quân ở Trường Tiểu - Trung Học Trường Sa chia sẻ: 'Các em học sinh thích nhất buổi chiều ra sân bóng chuyền xem các chú bộ đội thi đấu dưới đèn pha!'",
 	"[CĂNG-TIN TRƯỜNG SA] Ngồi ghế nhựa xanh nghe chuyện biển đảo (+25 Thể lực · +2 Tinh thần). Thiếu úy Hùng cười bảo: 'Hôm nào tàu HQ-571 cập cảng chở thư nhà với rau xanh đất liền, cả khu dân cư phía Tây vui như mở hội!'",
 	"[CĂNG-TIN TRƯỜNG SA] Ly trà đá đậm tình quân dân (+25 Thể lực · +2 Tinh thần). Anh Ba thợ máy Âu Tàu nói: 'Thấy Kỳ Hạm HQ-179, CSB 8002 với Kilo 636 trực chiến ngoài quân cảng, bà con yên lòng bám biển quanh năm!'",
 ]
@@ -561,8 +561,11 @@ func _exit_tree() -> void:
 		IslandCommandManager.command_announced.disconnect(_on_command_announced)
 	if IslandCommandManager != null and IslandCommandManager.has_signal("logistics_mission_changed") and IslandCommandManager.is_connected("logistics_mission_changed", _on_logistics_mission_changed):
 		IslandCommandManager.disconnect("logistics_mission_changed", _on_logistics_mission_changed)
-	if GameState != null and GameState.settings_changed.is_connected(_apply_graphics_profile):
-		GameState.settings_changed.disconnect(_apply_graphics_profile)
+	if GameState != null:
+		if GameState.settings_changed.is_connected(_apply_graphics_profile):
+			GameState.settings_changed.disconnect(_apply_graphics_profile)
+		if GameState.gps_changed.is_connected(_on_gps_changed):
+			GameState.gps_changed.disconnect(_on_gps_changed)
 
 
 func _register_interior_context() -> void:
@@ -1437,7 +1440,9 @@ func dismiss_title_screen() -> void:
 
 
 func _reset_world_for_new_game() -> void:
+	_close_binoculars_if_open()
 	_stop_exercise_silently(true)
+	_canteen_story_idx = 0
 	GameState.reset_session_for_new_game()
 	if _marine_base != null and is_instance_valid(_marine_base):
 		_marine_base.set("_manual_alert_remaining", 0.0)
@@ -1705,7 +1710,7 @@ func _build_exterior_door_markers() -> void:
 func _update_proximity_door_marker(player_pos: Vector3) -> void:
 	if _door_markers_mm == null or not is_instance_valid(_door_markers_mm):
 		return
-	if InteriorManager.is_inside_interior:
+	if InteriorManager.is_inside_interior or _is_binoculars_open():
 		_door_markers_mm.visible = false
 		return
 	var best_dist_sq := 144.0 # 12.0m proximity threshold
@@ -2013,7 +2018,19 @@ func _process(delta: float) -> void:
 		if _logistics_beacon_mat_ring != null:
 			_logistics_beacon_mat_ring.albedo_color.a = 0.64 + b_wave * 0.28
 
-	if not GameState.cinematic_playing and _active_vehicle == null and _active_aerial_mode.is_empty() and not _defense_live_cam_active and not _aircraft_observer_active and not _exercise_cam_active and not is_any_minigame_active():
+	if _hud != null and is_instance_valid(_hud):
+		var sprinting_now: bool = false
+		if not GameState.cinematic_playing and not GameState.title_screen_open and _active_aerial_mode.is_empty() and not _defense_live_cam_active and not _aircraft_observer_active and not _exercise_cam_active and not is_any_minigame_active() and not _is_binoculars_open():
+			if _active_vehicle == null:
+				if _player != null and is_instance_valid(_player):
+					sprinting_now = _player.is_sprinting()
+			elif _active_vehicle == _hq179 and _hq179 != null and is_instance_valid(_hq179):
+				sprinting_now = _hq179.is_sprinting()
+			elif _active_vehicle == _csb8002 and _csb8002 != null and is_instance_valid(_csb8002):
+				sprinting_now = _csb8002.is_sprinting()
+		_hud.set_sprint_visual_active(sprinting_now)
+
+	if not GameState.cinematic_playing and _active_vehicle == null and _active_aerial_mode.is_empty() and not _defense_live_cam_active and not _aircraft_observer_active and not _exercise_cam_active and not is_any_minigame_active() and not _is_binoculars_open():
 		_scan_timer += delta
 		if _scan_timer >= PROXIMITY_SCAN_INTERVAL:
 			_scan_timer = 0.0
@@ -2428,16 +2445,24 @@ func _on_c4isr_hq_intel_received(packet: Dictionary) -> void:
 		var pkt_id := str(packet.get("packet_id", "PKT"))
 		var sum := str(packet.get("summary_vi", ""))
 		var auto_tag := " (Hầm P5 tự động chuyển tiếp)" if bool(packet.get("auto_relayed", false)) else ""
-		_hud.show_toast("[LINK-T HẦM P5 -> HQ: ĐÃ NHẬN %s]%s %s — Tới Bàn Tác Chiến [E] để phê duyệt!" % [pkt_id, auto_tag, sum], 6.0, "radar")
+		_hud.show_toast("[LINK-T HẦM P5 -> HQ: ĐÃ NHẬN %s]%s %s — Tới Bàn Tác Chiến [E] để phê duyệt!" % [pkt_id, auto_tag, sum], 6.0, "radar", "urgent_alert")
 	elif not in_bunker and not (InteriorManager != null and InteriorManager.is_inside_interior) and _active_aerial_mode != "uav":
 		var pkt_id2 := str(packet.get("packet_id", "PKT"))
-		_hud.show_toast("[LINK-T C4ISR] Hầm P5 đã chuyển gói tin %s về Sở Chỉ Huy (%s)!" % [pkt_id2, str(packet.get("callsign", ""))], 4.8, "radar")
+		_hud.show_toast("[LINK-T C4ISR] Hầm P5 đã chuyển gói tin %s về Sở Chỉ Huy (%s)!" % [pkt_id2, str(packet.get("callsign", ""))], 4.8, "radar", "urgent_alert")
 
 
 func _on_c4isr_announced(msg: String) -> void:
 	if _hud == null or GameState.title_screen_open or GameState.cinematic_playing or msg.is_empty():
 		return
-	_hud.show_toast(msg, 5.4, "radar")
+	var is_urgent := (
+		msg.contains("Phát hiện")
+		or msg.contains("CẢNH BÁO")
+		or msg.contains("ADIZ")
+		or msg.contains("BÁO ĐỘNG")
+		or msg.contains("chưa khai báo IFF")
+		or msg.contains("vỏ sắt lạ")
+	)
+	_hud.show_toast(msg, 5.4, "radar", "urgent_alert" if is_urgent else "system")
 
 
 func _on_c295_cargo_delivered(is_medevac: bool) -> void:
@@ -2622,6 +2647,7 @@ func _apply_detail_cull_state() -> void:
 
 
 func _on_photo_mode_opened() -> void:
+	_close_binoculars_if_open()
 	if _vehicle_hud != null:
 		_vehicle_hud.visible = false
 	if _sub_hud != null:
@@ -2873,6 +2899,10 @@ func _scan_nearby_interactables() -> void:
 	if _player == null or not is_instance_valid(_player):
 		return
 	if is_any_minigame_active():
+		return
+	if _is_binoculars_open():
+		if _door_markers_mm != null and is_instance_valid(_door_markers_mm):
+			_door_markers_mm.visible = false
 		return
 	if _sit_chill != null and _sit_chill.is_sitting():
 		_nearby_target = null
@@ -3372,9 +3402,15 @@ func _handle_interact() -> void:
 			if AudioManager != null and AudioManager.has_method("play_ui_click"):
 				AudioManager.call("play_ui_click")
 			var story_count := CANTEEN_ISLAND_STORIES.size()
-			var story := CANTEEN_ISLAND_STORIES[_canteen_story_idx % story_count] if story_count > 0 else "[CĂNG-TIN TRƯỜNG SA] Ly trà đá mát lạnh giữa biển đảo! (+25 Thể lực · +2 Tinh thần)"
-			if story_count > 0:
-				_canteen_story_idx = (_canteen_story_idx + 1) % story_count
+			var story := ""
+			if IslandLifeEvents != null and (_canteen_story_idx % 2) == 0:
+				story = "%s (+25 Thể lực · +2 Tinh thần)" % IslandLifeEvents.get_next_cafe_wonder_clue()
+			elif story_count > 0:
+				story = CANTEEN_ISLAND_STORIES[(_canteen_story_idx >> 1) % story_count]
+			else:
+				story = "[CĂNG-TIN TRƯỜNG SA] Ly trà đá mát lạnh giữa biển đảo! (+25 Thể lực · +2 Tinh thần)"
+			var cycle_len := maxi(2, story_count * 2)
+			_canteen_story_idx = (_canteen_story_idx + 1) % cycle_len
 			if IslandLifeEvents != null:
 				IslandLifeEvents.unlock_diary("d03")
 			_hud.show_toast(story, 6.2)
@@ -3523,14 +3559,32 @@ func _process_room_interact_result(res: Dictionary, action_id: String = "") -> v
 			toast_msg = IslandLifeEvents.get_next_cafe_wonder_clue()
 		elif action_id == "medical_checkup" or action_id == "heal_clinic":
 			IslandLifeEvents.complete_civic_situation("fever_fisherman", "[QUÂN Y] Thủ Trưởng Quốc Thông cùng Bác sĩ Phước khám và hạ sốt kịp thời cho ngư dân Quảng Ngãi tại Bệnh Xá! (+4 Uy tín · +5 Quân Dân)")
-		elif action_id == "inspect_class":
-			IslandLifeEvents.complete_civic_situation("school_story", "[TRƯỜNG HỌC] Thủ Trưởng Quốc Thông kể chuyện biển đảo & tàu ngầm Kilo 636 HQ-182 cho Quốc Minh, Minh Anh và các em học sinh Trường Tiểu - Trung Học Trường Sa! (+4 Uy tín · +5 Quân Dân)")
-			IslandLifeEvents.deliver_gift_parcel("school")
-		elif action_id == "cook_meal" or action_id == "family_meal":
+		elif action_id == "inspect_class" or action_id == "inspect_ms_class":
+			var prev_sup_school := _suppress_life_event_toast_in_interact
+			_suppress_life_event_toast_in_interact = true
+			var school_story_msg := "[TRƯỜNG HỌC] Thủ Trưởng Quốc Thông kể chuyện biển đảo & tàu ngầm Kilo 636 HQ-182 cho Quốc Minh, Minh Anh và các em học sinh Trường Tiểu - Trung Học Trường Sa! (+4 Uy tín · +5 Quân Dân)"
+			var school_story_done := IslandLifeEvents.complete_civic_situation("school_story", school_story_msg)
+			var school_gift_msg := IslandLifeEvents.deliver_gift_parcel("school")
+			_suppress_life_event_toast_in_interact = prev_sup_school
+			if not school_gift_msg.is_empty():
+				toast_msg = school_gift_msg
+			elif school_story_done:
+				toast_msg = school_story_msg
+		elif action_id == "cook_meal" or action_id == "family_meal" or action_id == "commander_family_meal":
+			var prev_sup_meal := _suppress_life_event_toast_in_interact
+			_suppress_life_event_toast_in_interact = true
+			var feast_msg := "[DÂN VẬN] Bữa cơm hải sản Âu Tàu & rau xanh vườn đảo gắn kết tình quân dân đầm ấm! (+4 Uy tín · +5 Quân Dân)"
+			var feast_done := false
 			if not cooked_caught:
-				IslandLifeEvents.complete_civic_situation("seafood_feast", "[DÂN VẬN] Bữa cơm hải sản Âu Tàu & rau xanh vườn đảo gắn kết tình quân dân đầm ấm! (+4 Uy tín · +5 Quân Dân)")
+				feast_done = IslandLifeEvents.complete_civic_situation("seafood_feast", feast_msg)
+			var town_gift_msg := ""
 			if action_id == "family_meal":
-				IslandLifeEvents.deliver_gift_parcel("town_families")
+				town_gift_msg = IslandLifeEvents.deliver_gift_parcel("town_families")
+			_suppress_life_event_toast_in_interact = prev_sup_meal
+			if not town_gift_msg.is_empty():
+				toast_msg = town_gift_msg
+			elif feast_done:
+				toast_msg = feast_msg
 		elif action_id == "inspect_seafood":
 			IslandLifeEvents.deliver_gift_parcel("fishermen_lock")
 		elif action_id in ["brew_tea", "commander_desk", "inspect_sandtable", "tea_table", "ops_table"]:
@@ -4933,6 +4987,7 @@ func _enter_aircraft_observer_mode(aircraft_id: String) -> bool:
 	if _defense_live_cam_active:
 		_on_defense_live_cam_exited()
 	_close_hq179_cic_live_cam_if_active()
+	_close_binoculars_if_open()
 	if _sit_chill != null and _sit_chill.is_sitting():
 		_sit_chill.stand_up(true)
 	if _hud != null:
@@ -5388,6 +5443,7 @@ func _on_tablet_exercise_camera_toggle_requested() -> void:
 	if _defense_live_cam_active:
 		_on_defense_live_cam_exited()
 	_close_hq179_cic_live_cam_if_active()
+	_close_binoculars_if_open()
 	if _sit_chill != null and _sit_chill.is_sitting():
 		_sit_chill.stand_up(true)
 	_exercise_director.toggle_exercise_camera()
@@ -6005,6 +6061,7 @@ func _handle_rhib_hoist_to_csb(from_inside_rhib: bool) -> void:
 func _open_defense_fire_control(modal_id: String) -> void:
 	if _defense_hud == null or not is_instance_valid(_defense_hud) or _missile_sim == null or not is_instance_valid(_missile_sim):
 		return
+	_close_binoculars_if_open()
 	if _hud != null:
 		if _hud.is_photo_mode_open():
 			_hud.close_photo_mode()
@@ -6714,7 +6771,8 @@ func _sync_logistics_beacon_from_manager() -> void:
 
 
 func _on_logistics_mission_changed(state_dict: Dictionary) -> void:
-	var has_target: bool = (not state_dict.is_empty()) and (state_dict.get("target_pos") is Vector3) and (not str(state_dict.get("stage", "")).is_empty())
+	var stg: String = str(state_dict.get("stage", ""))
+	var has_target: bool = (not state_dict.is_empty()) and (state_dict.get("target_pos") is Vector3) and (stg == "TO_PICKUP" or stg == "TO_DROPOFF")
 	_logistics_beacon_active = has_target
 	if _logistics_beacon_root != null and is_instance_valid(_logistics_beacon_root):
 		if has_target:
@@ -6724,7 +6782,7 @@ func _on_logistics_mission_changed(state_dict: Dictionary) -> void:
 		else:
 			_logistics_beacon_root.visible = false
 	if _kamaz_truck != null and is_instance_valid(_kamaz_truck) and _kamaz_truck.has_method("set_cargo_visual_loaded"):
-		var loaded: bool = has_target and (bool(state_dict.get("cargo_loaded", false)) or str(state_dict.get("stage", "")) == "TO_DROPOFF")
+		var loaded: bool = has_target and (bool(state_dict.get("cargo_loaded", false)) or stg == "TO_DROPOFF")
 		var cargo_lbl: String = str(state_dict.get("cargo_label", "")) if loaded else ""
 		_kamaz_truck.call("set_cargo_visual_loaded", loaded, cargo_lbl)
 
@@ -6760,12 +6818,6 @@ func _perform_kamaz_cargo_op(truck: Node) -> void:
 	var res: Dictionary = res_v as Dictionary if res_v is Dictionary else {}
 	if not bool(res.get("ok", false)):
 		return
-	var active_v: Variant = IslandCommandManager.call("get_active_logistics_mission") if IslandCommandManager.has_method("get_active_logistics_mission") else {}
-	var active_d: Dictionary = active_v as Dictionary if active_v is Dictionary else {}
-	var loaded: bool = (not active_d.is_empty()) and (bool(active_d.get("cargo_loaded", false)) or str(active_d.get("stage", "")) == "TO_DROPOFF")
-	var cargo_lbl: String = str(active_d.get("cargo_label", "")) if loaded else ""
-	if truck.has_method("set_cargo_visual_loaded"):
-		truck.call("set_cargo_visual_loaded", loaded, cargo_lbl)
 	if AudioManager != null and AudioManager.has_method("play_ui_click"):
 		AudioManager.call("play_ui_click")
 	if _vehicle_hud != null and _vehicle_hud.visible and _active_vehicle == truck and truck.has_method("get_action_buttons"):
@@ -6871,6 +6923,9 @@ func _on_binoculars_opened() -> void:
 	_bino_saved_csb_hud_vis = (_csb8002_hud != null and is_instance_valid(_csb8002_hud) and _csb8002_hud.visible)
 	_bino_saved_hq179_hud_vis = (_hq179_hud != null and is_instance_valid(_hq179_hud) and _hq179_hud.visible)
 	if _hud != null and is_instance_valid(_hud):
+		_hud._cancel_active_touches()
+		if _hud.has_method("set_binoculars_open"):
+			_hud.call("set_binoculars_open", true)
 		_hud.visible = false
 	if _csb8002_hud != null and is_instance_valid(_csb8002_hud):
 		_csb8002_hud.visible = false
@@ -6882,6 +6937,8 @@ func _on_binoculars_opened() -> void:
 
 func _on_binoculars_closed() -> void:
 	if _hud != null and is_instance_valid(_hud):
+		if _hud.has_method("set_binoculars_open"):
+			_hud.call("set_binoculars_open", false)
 		if _bino_saved_hud_vis and not GameState.title_screen_open and not GameState.cinematic_playing:
 			_hud.visible = true
 	if _csb8002_hud != null and is_instance_valid(_csb8002_hud):
@@ -6890,6 +6947,8 @@ func _on_binoculars_closed() -> void:
 	if _hq179_hud != null and is_instance_valid(_hq179_hud):
 		if _bino_saved_hq179_hud_vis and _active_vehicle == _hq179 and _active_aerial_mode.is_empty() and not GameState.cinematic_playing:
 			_hq179_hud.visible = true
+	if not GameState.title_screen_open and not GameState.cinematic_playing and _active_vehicle == null and _player != null and is_instance_valid(_player) and not InteriorManager.is_inside_interior:
+		_update_proximity_door_marker(_player.global_position)
 
 
 func _on_binoculars_photo_requested() -> void:

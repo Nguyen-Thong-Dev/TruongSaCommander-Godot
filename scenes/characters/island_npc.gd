@@ -34,6 +34,21 @@ const INDOOR_FAMILY_CHAT_LINES: PackedStringArray = [
 	"Các cháu học hành chăm ngoan, nhà cửa lúc nào cũng rộn tiếng cười!",
 ]
 
+const INDOOR_COMMANDER_FAMILY_CHAT_LINES: PackedStringArray = [
+	"Nước trà sen vừa pha thơm lắm, ngồi xuống nghỉ tay chút chờ Anh Quốc Thông về nhé!",
+	"Hôm nay gió biển thổi vào cửa sổ mát rượi, nhìn ra Quân Cảng thấy rõ tàu của Anh Quốc Thông luôn!",
+	"Chiều nay nhà mình làm thêm nồi canh chua cá mú nóng đãi Anh Quốc Thông nhé!",
+	"Anh Quốc Thông bận rộn cả ngày, tối nay cả nhà quây quần trò chuyện thật vui nhé!",
+	"Ngoài vườn hoa Bàng Vuông nở thơm quá, lát cả nhà ra hóng gió cùng Anh Quốc Thông nhé!",
+]
+
+const INDOOR_COMMANDER_KIDS_CHAT_LINES: PackedStringArray = [
+	"Hôm nay ở trường vui lắm, lát kể cho Bố Quốc Thông nghe nha!",
+	"Mẹ Phương Anh nấu canh chua cá mú thơm quá, sắp đến giờ Bố về ăn cơm rồi!",
+	"Làm xong bài tập rồi tối nay hai anh em mình xem thời sự cùng Bố và mẹ nhé!",
+	"Nhìn qua cửa sổ thấy tàu chiến ngoài Quân Cảng của Bố oai ghê!",
+]
+
 const INDOOR_WORK_CHAT_LINES: PackedStringArray = [
 	"Ca trực hôm nay mọi thông số đều ổn định 100% nhé đồng chí!",
 	"Để tôi kiểm tra lại sổ trực và bảng phân công cho thật chuẩn!",
@@ -174,6 +189,10 @@ var _indoor_departing: bool = false
 var _indoor_depart_timer: float = 0.0
 var _indoor_depart_target: Vector3 = Vector3.ZERO
 var _indoor_depart_building_id: String = ""
+const MAX_INDOOR_WPS: int = 8
+var _indoor_wp_list: PackedVector3Array = PackedVector3Array()
+var _indoor_wp_count: int = 0
+var _indoor_wp_idx: int = 0
 
 # V3.0 Wave 4 — Weather-Reactive NPC State (Umbrella / Military Poncho / Shelter-Seeking AI)
 var _uses_rain_poncho: bool = false
@@ -381,6 +400,9 @@ func _ready() -> void:
 	_saved_outdoor_yaw = rotation.y
 	_last_door_pos = global_position
 	_nav_map = get_world_3d().navigation_map if get_world_3d() != null else RID()
+	_indoor_wp_list.resize(MAX_INDOOR_WPS)
+	_indoor_wp_count = 0
+	_indoor_wp_idx = 0
 
 
 func _exit_tree() -> void:
@@ -390,6 +412,9 @@ func _exit_tree() -> void:
 	_peer_npcs.clear()
 	_indoor_room_ref = null
 	_indoor_slots_cache.clear()
+	_indoor_wp_list.clear()
+	_indoor_wp_count = 0
+	_indoor_wp_idx = 0
 
 
 func _attach_vendor_apron(apron_col: Color) -> void:
@@ -975,6 +1000,7 @@ func swap_appearance(new_spec: Dictionary) -> void:
 	appearance_spec = new_spec
 	if not _rig.is_empty():
 		HumanoidRigHelper.apply_appearance(_rig, new_spec)
+		_apply_npc_visibility_range(_visual_root, NPC_VISIBILITY_RANGE_END)
 
 
 func sync_student_outfit_and_backpack(hour: float) -> void:
@@ -1055,14 +1081,15 @@ func set_schedule_goal(goal: Dictionary, immediate_snap: bool = false) -> void:
 		goal_pos = goal_loop_points[goal_loop_index]
 
 	# Snap goal position onto baked NavMesh cleanly when on island (skip submarine crew, offshore, exact exercise, outdoor tea stools & exact sentry podiums!)
-	var is_outdoor_seat := (goal_mode == "outdoor_spot") and HumanoidRigHelper.is_seated_activity(goal_activity)
+	var goal_seat_h := float(goal.get("seat_height", 0.0))
+	var is_outdoor_seat := (goal_mode == "outdoor_spot") and (goal_seat_h > 0.05)
 	var is_podium_post := (goal_mode == "outdoor_spot") and _is_exact_podium_post(goal_pos)
 	if goal_mode != "offshore" and goal_building_id != "submarine_interior" and not (goal_mode == "outdoor_spot" and _is_exact_exercise_station(goal_activity)) and not is_outdoor_seat and not is_podium_post:
 		goal_pos = _snap_to_navmesh(goal_pos)
 
 	if not _staged_indoors:
 		_current_slot_is_seated = is_outdoor_seat
-		_current_seat_height = float(goal.get("seat_height", 0.46)) if is_outdoor_seat else 0.46
+		_current_seat_height = goal_seat_h if is_outdoor_seat else 0.46
 
 	# Clear any low-priority Utility AI reflex (priority <= 50) on schedule change so NPC obeys 24h phase immediately!
 	if get_reflex_priority() > 0 and get_reflex_priority() <= 50:
@@ -1105,13 +1132,17 @@ func set_schedule_goal(goal: Dictionary, immediate_snap: bool = false) -> void:
 					_last_door_pos = safe_exit_door
 				_indoor_departing = true
 				_indoor_depart_building_id = cur_bldg
-				_indoor_depart_timer = 2.6
 				_current_slot_is_seated = false
 				_indoor_move_state = 0
+				_indoor_wp_count = 0
+				_indoor_wp_idx = 0
 				if _indoor_room_ref != null and is_instance_valid(_indoor_room_ref):
 					_indoor_depart_target = _get_room_exit_world_pos(_indoor_room_ref)
+					var depart_len := _build_indoor_departure_waypoints(cur_bldg, _indoor_room_ref, _indoor_depart_target)
+					_indoor_depart_timer = clampf(depart_len / INDOOR_WALK_SPEED + 2.2, 2.8, 22.0)
 				else:
 					_indoor_depart_target = global_position
+					_indoor_depart_timer = 2.6
 				var farewell := _pick_indoor_depart_farewell()
 				if not farewell.is_empty():
 					show_speech_bubble(farewell, 2.5)
@@ -1329,12 +1360,19 @@ func on_interior_context_changed(building_id: String, activity_slots: Array, roo
 
 	# Check whether this NPC belongs inside the currently entered building right now
 	var can_stage_here := (goal_mode == "indoor" and goal_building_id == building_id)
-	if can_stage_here and building_id == "commander_home":
-		# Prevent 200m ghost teleport: ONLY stage Commander family indoors if already inside (_indoor_state == 2),
-		# already staged here, OR physically within < 12m of the house door!
-		var home_door := _get_building_return_pos("commander_home", goal_pos)
-		var near_home := (global_position.distance_squared_to(home_door) < 12.0 * 12.0) or (global_position.distance_squared_to(goal_pos) < 12.0 * 12.0)
-		if not _staged_indoors and _indoor_state != 2 and not near_home:
+	var needs_anti_ghost := (
+		building_id == "commander_home"
+		or (
+			faction_group == "commander_family"
+			and (building_id == "school" or building_id == "medical_clinic" or building_id == "library_hall")
+		)
+	)
+	if can_stage_here and needs_anti_ghost:
+		# Prevent 200m ghost teleport: ONLY stage indoors if already inside (_indoor_state == 2),
+		# already staged here, OR physically within < 12m of the building door!
+		var bldg_door := _get_building_return_pos(building_id, goal_pos)
+		var near_bldg := (global_position.distance_squared_to(bldg_door) < 12.0 * 12.0) or (global_position.distance_squared_to(goal_pos) < 12.0 * 12.0)
+		if not _staged_indoors and _indoor_state != 2 and not near_bldg:
 			can_stage_here = false
 
 	if can_stage_here:
@@ -1403,6 +1441,8 @@ func _reset_indoor_walk_state() -> void:
 	_indoor_chat_cooldown = 6.0 + float(_rng_seed % 9)
 	_indoor_chat_check_accum = 0.0
 	_indoor_walk_elapsed = 0.0
+	_indoor_wp_count = 0
+	_indoor_wp_idx = 0
 	_moving_speed = 0.0
 
 
@@ -1413,11 +1453,14 @@ func _get_local_seat_height() -> float:
 
 
 func _sanitize_seated_anim(anim_name: String) -> String:
-	if not _current_slot_is_seated:
-		return anim_name
+	# Bidirectional contract: seated slots MUST stay seated; standing/bed slots MUST NEVER sit on invisible chairs!
+	if _current_slot_is_seated:
+		if HumanoidRigHelper.is_seated_activity(anim_name):
+			return anim_name
+		return "sit_talk"
 	if HumanoidRigHelper.is_seated_activity(anim_name):
-		return anim_name
-	return "sit_talk"
+		return "patrol_talk"
+	return anim_name
 
 
 func _is_indoor_slot_claimed(slot_name: String) -> bool:
@@ -1509,17 +1552,15 @@ func _place_at_interior_slot(activity_slots: Array, room_node: Node3D) -> void:
 
 	_indoor_current_slot_name = chosen_name
 	_indoor_slot_yaw = slot_yaw
+	_current_slot_is_seated = (slot_seat_h > 0.05)
+	_current_seat_height = slot_seat_h if _current_slot_is_seated else 0.46
 	if used_fallback_slot:
-		_current_slot_is_seated = (slot_seat_h > 0.05) or HumanoidRigHelper.is_seated_activity(slot_default_act)
-		_current_seat_height = slot_seat_h if slot_seat_h > 0.05 else 0.46
 		var resolved := _resolve_indoor_slot_activity_and_prop(chosen_name, slot_default_act, _current_slot_is_seated)
 		_indoor_slot_activity = str(resolved["act"])
 		_indoor_slot_alt_activity = str(resolved["alt_act"])
 		_indoor_slot_prop = str(resolved["prop"])
 		_indoor_slot_alt_prop = str(resolved["alt_prop"])
 	else:
-		_current_slot_is_seated = (slot_seat_h > 0.05) or HumanoidRigHelper.is_seated_activity(slot_default_act) or HumanoidRigHelper.is_seated_activity(goal_activity)
-		_current_seat_height = slot_seat_h if slot_seat_h > 0.05 else 0.46
 		_indoor_slot_activity = _sanitize_seated_anim(goal_activity)
 		_indoor_slot_alt_activity = _sanitize_seated_anim(goal_alt_activity)
 		_indoor_slot_prop = goal_prop
@@ -1774,10 +1815,15 @@ func _update_staged_indoor(delta: float) -> void:
 
 	var suppress_in_bubble := GameState != null and (GameState.cinematic_playing or GameState.title_screen_open)
 
-	# Seamless Indoor Departure: say brief farewell & walk cleanly toward room exit door before stepping outdoors!
+	# Seamless Indoor Departure: say brief farewell & walk cleanly through hallways to room exit door!
 	if _indoor_departing:
 		_indoor_depart_timer -= delta
-		var reached_exit := _step_indoor_walk_toward(_indoor_depart_target, delta, 0.45)
+		var reached_exit := false
+		if _indoor_wp_idx < _indoor_wp_count:
+			if _step_indoor_walk_toward(_indoor_wp_list[_indoor_wp_idx], delta, 0.34):
+				_indoor_wp_idx += 1
+		else:
+			reached_exit = _step_indoor_walk_toward(_indoor_depart_target, delta, 0.45)
 		if reached_exit or _indoor_depart_timer <= 0.0:
 			_finish_indoor_departure()
 			return
@@ -1793,14 +1839,14 @@ func _update_staged_indoor(delta: float) -> void:
 		_indoor_stand_timer -= delta
 		if _indoor_stand_timer <= 0.0:
 			_indoor_walk_elapsed = 0.0
-			_indoor_move_state = 2 if _indoor_use_center_wp else 3
+			_indoor_move_state = 2 if (_indoor_use_center_wp or _indoor_wp_count > 0) else 3
 		if _bubble_label != null:
 			_bubble_label.visible = (_bubble_timer > 0.0) and not suppress_in_bubble
 		_advance_and_apply_pose(delta, dist_sq)
 		_sync_collider_enabled()
 		return
 
-	# State 2 (routing via room-center clearance waypoint) & State 3 (walking smoothly to target slot at 1.05 m/s)
+	# State 2 (routing via hallway/clearance waypoints) & State 3 (walking smoothly to target slot at 1.05 m/s)
 	if _indoor_move_state == 2 or _indoor_move_state == 3:
 		if _is_reflex_active():
 			_moving_speed = 0.0
@@ -1814,11 +1860,24 @@ func _update_staged_indoor(delta: float) -> void:
 			rotation.y = lerp_angle(rotation.y, _reaction_yaw, clampf(delta * 8.0, 0.0, 1.0))
 		else:
 			_indoor_walk_elapsed += delta
-			var dest := _indoor_waypoint_pos if _indoor_move_state == 2 else _indoor_target_pos
-			var arrived := _step_indoor_walk_toward(dest, delta, 0.36 if _indoor_move_state == 2 else 0.10)
-			if arrived or _indoor_walk_elapsed > 14.0:
-				if _indoor_move_state == 2 and _indoor_walk_elapsed <= 14.0:
-					_indoor_move_state = 3
+			var dest := _indoor_target_pos
+			var arrive_tol := 0.10
+			if _indoor_move_state == 2:
+				if _indoor_wp_idx < _indoor_wp_count:
+					dest = _indoor_wp_list[_indoor_wp_idx]
+					arrive_tol = 0.32
+				else:
+					dest = _indoor_waypoint_pos
+					arrive_tol = 0.36
+			var arrived := _step_indoor_walk_toward(dest, delta, arrive_tol)
+			if arrived or _indoor_walk_elapsed > 22.0:
+				if _indoor_move_state == 2 and _indoor_walk_elapsed <= 22.0:
+					if _indoor_wp_idx < _indoor_wp_count:
+						_indoor_wp_idx += 1
+						if _indoor_wp_idx >= _indoor_wp_count:
+							_indoor_move_state = 3
+					else:
+						_indoor_move_state = 3
 				else:
 					# Clean arrival at new slot -> sync seat_height, seated flag, activity & yaw!
 					global_position = _indoor_target_pos
@@ -1832,6 +1891,8 @@ func _update_staged_indoor(delta: float) -> void:
 					_indoor_slot_alt_prop = _indoor_target_alt_prop
 					_indoor_slot_yaw = _indoor_target_yaw
 					_indoor_move_state = 0
+					_indoor_wp_count = 0
+					_indoor_wp_idx = 0
 					_moving_speed = 0.0
 					_indoor_cycle_count += 1
 					_indoor_dwell_timer = 18.0 + float((_rng_seed * 13 + _indoor_cycle_count * 7) % 15)
@@ -1844,7 +1905,7 @@ func _update_staged_indoor(delta: float) -> void:
 	# State 0: Dwelling naturally at current indoor slot
 	_moving_speed = 0.0
 	var is_sleeping := (_indoor_slot_activity == "sleep_lie" or goal_activity == "sleep_lie")
-	var is_seated_here := _current_slot_is_seated or HumanoidRigHelper.is_seated_activity(_indoor_slot_activity)
+	var is_seated_here := _current_slot_is_seated
 	if _is_reflex_active():
 		if not is_sleeping and not is_seated_here and _reflex_has_look:
 			var rdx0 := _reflex_look_pos.x - global_position.x
@@ -2212,12 +2273,17 @@ func _resolve_indoor_slot_activity_and_prop(slot_name: String, raw_act: String, 
 					act = "idle"
 					alt_act = "patrol_talk"
 
-	# Strict Wave 1 seated contract: NEVER assign a standing activity to a seated slot!
+	# Bidirectional seated contract: never stand in a seated slot OR sit on an invisible chair!
 	if is_seated:
 		if not HumanoidRigHelper.is_seated_activity(act):
 			act = "sit_talk"
 		if not HumanoidRigHelper.is_seated_activity(alt_act):
 			alt_act = "sit_chair"
+	else:
+		if HumanoidRigHelper.is_seated_activity(act):
+			act = "patrol_talk"
+		if HumanoidRigHelper.is_seated_activity(alt_act):
+			alt_act = "idle"
 
 	return {"act": act, "alt_act": alt_act, "prop": prop, "alt_prop": alt_prop}
 
@@ -2273,6 +2339,249 @@ func _get_room_clearance_local_pos() -> Vector3:
 			return Vector3(0.0, 0.0, 0.55)
 
 
+func _push_indoor_wp_local(room_node: Node3D, local_pt: Vector3, floor_y: float) -> void:
+	if _indoor_wp_count >= MAX_INDOOR_WPS:
+		return
+	if _indoor_wp_list.size() < MAX_INDOOR_WPS:
+		_indoor_wp_list.resize(MAX_INDOOR_WPS)
+	var wp := room_node.global_transform * local_pt
+	wp.y = floor_y
+	if _indoor_wp_count > 0:
+		var prev := _indoor_wp_list[_indoor_wp_count - 1]
+		var dxp := wp.x - prev.x
+		var dzp := wp.z - prev.z
+		if dxp * dxp + dzp * dzp < 0.25 * 0.25:
+			return
+	else:
+		var dxc := wp.x - global_position.x
+		var dzc := wp.z - global_position.z
+		if dxc * dxc + dzc * dzc < 0.25 * 0.25:
+			return
+	_indoor_wp_list[_indoor_wp_count] = wp
+	_indoor_wp_count += 1
+
+
+func _build_indoor_slot_waypoints(
+	bldg_id: String,
+	from_slot: String,
+	to_slot: String,
+	cur_local: Vector3,
+	tgt_local: Vector3,
+	room_node: Node3D,
+	floor_y: float
+) -> bool:
+	_indoor_wp_count = 0
+	_indoor_wp_idx = 0
+	if bldg_id == "medical_clinic":
+		# Route cleanly out of partition-walled bays onto central X=0 corridor, then into target bay!
+		if from_slot == "pharmacy" or from_slot == "cabinet_check" or (cur_local.x < -1.8 and cur_local.z < -2.3):
+			_push_indoor_wp_local(room_node, Vector3(-1.45, 0.0, -4.45), floor_y)
+			_push_indoor_wp_local(room_node, Vector3(0.0, 0.0, -4.45), floor_y)
+		elif from_slot == "doctor_desk" or (cur_local.x < -4.4 and cur_local.z >= -2.3 and cur_local.z < 1.7):
+			_push_indoor_wp_local(room_node, Vector3(-4.95, 0.0, 1.30), floor_y)
+			_push_indoor_wp_local(room_node, Vector3(-1.55, 0.0, 1.55), floor_y)
+			_push_indoor_wp_local(room_node, Vector3(0.0, 0.0, 1.55), floor_y)
+		elif from_slot == "ultrasound_op":
+			_push_indoor_wp_local(room_node, Vector3(-1.40, 0.0, -0.55), floor_y)
+			_push_indoor_wp_local(room_node, Vector3(0.0, 0.0, -0.55), floor_y)
+		elif from_slot == "triage_desk":
+			_push_indoor_wp_local(room_node, Vector3(-1.55, 0.0, 1.85), floor_y)
+			_push_indoor_wp_local(room_node, Vector3(0.0, 0.0, 1.85), floor_y)
+		elif from_slot.begins_with("wait_chair_") or (cur_local.x < -1.8 and cur_local.z >= 3.2):
+			_push_indoor_wp_local(room_node, Vector3(cur_local.x, 0.0, 4.15), floor_y)
+			_push_indoor_wp_local(room_node, Vector3(-1.50, 0.0, 4.15), floor_y)
+			_push_indoor_wp_local(room_node, Vector3(0.0, 0.0, 4.15), floor_y)
+		elif from_slot == "ward_check_1":
+			_push_indoor_wp_local(room_node, Vector3(0.0, 0.0, -4.15), floor_y)
+		elif from_slot == "ward_check_2":
+			_push_indoor_wp_local(room_node, Vector3(0.0, 0.0, -1.45), floor_y)
+		elif from_slot == "iv_check":
+			_push_indoor_wp_local(room_node, Vector3(0.0, 0.0, 1.65), floor_y)
+		elif from_slot == "stretcher_prep":
+			_push_indoor_wp_local(room_node, Vector3(0.0, 0.0, 2.65), floor_y)
+
+		if to_slot == "pharmacy" or to_slot == "cabinet_check":
+			_push_indoor_wp_local(room_node, Vector3(0.0, 0.0, -4.45), floor_y)
+			_push_indoor_wp_local(room_node, Vector3(-1.45, 0.0, -4.45), floor_y)
+		elif to_slot == "doctor_desk":
+			_push_indoor_wp_local(room_node, Vector3(0.0, 0.0, 1.55), floor_y)
+			_push_indoor_wp_local(room_node, Vector3(-1.55, 0.0, 1.55), floor_y)
+			_push_indoor_wp_local(room_node, Vector3(-4.95, 0.0, 1.30), floor_y)
+		elif to_slot == "ultrasound_op":
+			_push_indoor_wp_local(room_node, Vector3(0.0, 0.0, -0.55), floor_y)
+			_push_indoor_wp_local(room_node, Vector3(-1.40, 0.0, -0.55), floor_y)
+		elif to_slot == "triage_desk":
+			_push_indoor_wp_local(room_node, Vector3(0.0, 0.0, 1.85), floor_y)
+			_push_indoor_wp_local(room_node, Vector3(-1.55, 0.0, 1.85), floor_y)
+		elif to_slot.begins_with("wait_chair_"):
+			_push_indoor_wp_local(room_node, Vector3(0.0, 0.0, 4.15), floor_y)
+			_push_indoor_wp_local(room_node, Vector3(-1.50, 0.0, 4.15), floor_y)
+			_push_indoor_wp_local(room_node, Vector3(tgt_local.x, 0.0, 4.15), floor_y)
+		elif to_slot == "ward_check_1":
+			_push_indoor_wp_local(room_node, Vector3(0.0, 0.0, -4.15), floor_y)
+		elif to_slot == "ward_check_2":
+			_push_indoor_wp_local(room_node, Vector3(0.0, 0.0, -1.45), floor_y)
+		elif to_slot == "iv_check":
+			_push_indoor_wp_local(room_node, Vector3(0.0, 0.0, 1.65), floor_y)
+		elif to_slot == "stretcher_prep":
+			_push_indoor_wp_local(room_node, Vector3(0.0, 0.0, 2.65), floor_y)
+		return _indoor_wp_count > 0
+
+	if bldg_id == "school":
+		# Route cleanly around WingFrontDivider (X=0, Z[-5.70..-2.23]) via open cross-aisle Z = -2.05!
+		if from_slot == "teacher" or (cur_local.x < -0.5 and cur_local.z < -2.2):
+			_push_indoor_wp_local(room_node, Vector3(-4.35, 0.0, -2.05), floor_y)
+			_push_indoor_wp_local(room_node, Vector3(0.0, 0.0, -2.05), floor_y)
+		elif from_slot == "ms_teacher" or (cur_local.x > 0.5 and cur_local.z < -2.2):
+			_push_indoor_wp_local(room_node, Vector3(4.35, 0.0, -2.05), floor_y)
+			_push_indoor_wp_local(room_node, Vector3(0.0, 0.0, -2.05), floor_y)
+
+		if to_slot == "teacher":
+			_push_indoor_wp_local(room_node, Vector3(0.0, 0.0, -2.05), floor_y)
+			_push_indoor_wp_local(room_node, Vector3(-4.35, 0.0, -2.05), floor_y)
+		elif to_slot == "ms_teacher":
+			_push_indoor_wp_local(room_node, Vector3(0.0, 0.0, -2.05), floor_y)
+			_push_indoor_wp_local(room_node, Vector3(4.35, 0.0, -2.05), floor_y)
+		elif to_slot == "aisle_check":
+			_push_indoor_wp_local(room_node, Vector3(0.0, 0.0, -2.05), floor_y)
+		return _indoor_wp_count > 0
+
+	if bldg_id == "commander_home":
+		# Route around MainSofa, TeaTable, Armchair & FamilyDiningTable via open Living/Kitchen spine!
+		if from_slot == "sofa_wife":
+			_push_indoor_wp_local(room_node, Vector3(-1.68, 0.0, 3.65), floor_y)
+			_push_indoor_wp_local(room_node, Vector3(-1.68, 0.0, 1.75), floor_y)
+			_push_indoor_wp_local(room_node, Vector3(-4.35, 0.0, 1.75), floor_y)
+		elif from_slot == "sofa_kid":
+			_push_indoor_wp_local(room_node, Vector3(1.65, 0.0, 3.65), floor_y)
+			_push_indoor_wp_local(room_node, Vector3(1.65, 0.0, 1.75), floor_y)
+			_push_indoor_wp_local(room_node, Vector3(-4.35, 0.0, 1.75), floor_y)
+		elif from_slot == "armchair":
+			_push_indoor_wp_local(room_node, Vector3(-1.68, 0.0, 2.85), floor_y)
+			_push_indoor_wp_local(room_node, Vector3(-1.68, 0.0, 1.75), floor_y)
+			_push_indoor_wp_local(room_node, Vector3(-4.35, 0.0, 1.75), floor_y)
+		elif from_slot == "cook":
+			_push_indoor_wp_local(room_node, Vector3(-4.35, 0.0, -0.80), floor_y)
+			_push_indoor_wp_local(room_node, Vector3(-4.35, 0.0, 1.75), floor_y)
+		elif from_slot == "dining_wife" or from_slot == "dining_son":
+			_push_indoor_wp_local(room_node, Vector3(-6.60, 0.0, 2.80), floor_y)
+			_push_indoor_wp_local(room_node, Vector3(-4.35, 0.0, 2.80), floor_y)
+			_push_indoor_wp_local(room_node, Vector3(-4.35, 0.0, 1.75), floor_y)
+		elif from_slot == "dining_daughter":
+			_push_indoor_wp_local(room_node, Vector3(-6.60, 0.0, 5.85), floor_y)
+			_push_indoor_wp_local(room_node, Vector3(-4.35, 0.0, 5.85), floor_y)
+			_push_indoor_wp_local(room_node, Vector3(-4.35, 0.0, 1.75), floor_y)
+
+		if to_slot == "sofa_wife":
+			_push_indoor_wp_local(room_node, Vector3(-4.35, 0.0, 1.75), floor_y)
+			_push_indoor_wp_local(room_node, Vector3(-1.68, 0.0, 1.75), floor_y)
+			_push_indoor_wp_local(room_node, Vector3(-1.68, 0.0, 3.65), floor_y)
+		elif to_slot == "sofa_kid":
+			_push_indoor_wp_local(room_node, Vector3(-4.35, 0.0, 1.75), floor_y)
+			_push_indoor_wp_local(room_node, Vector3(1.65, 0.0, 1.75), floor_y)
+			_push_indoor_wp_local(room_node, Vector3(1.65, 0.0, 3.65), floor_y)
+		elif to_slot == "armchair":
+			_push_indoor_wp_local(room_node, Vector3(-4.35, 0.0, 1.75), floor_y)
+			_push_indoor_wp_local(room_node, Vector3(-1.68, 0.0, 1.75), floor_y)
+			_push_indoor_wp_local(room_node, Vector3(-1.68, 0.0, 2.85), floor_y)
+		elif to_slot == "cook":
+			_push_indoor_wp_local(room_node, Vector3(-4.35, 0.0, 1.75), floor_y)
+			_push_indoor_wp_local(room_node, Vector3(-4.35, 0.0, -0.80), floor_y)
+		elif to_slot == "dining_wife" or to_slot == "dining_son":
+			_push_indoor_wp_local(room_node, Vector3(-4.35, 0.0, 1.75), floor_y)
+			_push_indoor_wp_local(room_node, Vector3(-4.35, 0.0, 2.80), floor_y)
+			_push_indoor_wp_local(room_node, Vector3(-6.60, 0.0, 2.80), floor_y)
+		elif to_slot == "dining_daughter":
+			_push_indoor_wp_local(room_node, Vector3(-4.35, 0.0, 1.75), floor_y)
+			_push_indoor_wp_local(room_node, Vector3(-4.35, 0.0, 5.85), floor_y)
+			_push_indoor_wp_local(room_node, Vector3(-6.60, 0.0, 5.85), floor_y)
+		return _indoor_wp_count > 0
+
+	return false
+
+
+func _build_indoor_departure_waypoints(bldg_id: String, room_node: Node3D, exit_world: Vector3) -> float:
+	_indoor_wp_count = 0
+	_indoor_wp_idx = 0
+	var floor_y := room_node.global_position.y
+	var cur_local := room_node.to_local(global_position)
+	if bldg_id == "commander_home":
+		# Route family cleanly through bedroom/study doorways & hallways to South Exit Door (NEVER through walls!)
+		if cur_local.z < -2.40 and cur_local.x < 2.8:
+			# Kids Bedroom -> Kids Doorway (-5.30, -2.60) -> West Spine -> South Hall -> Exit Door
+			_push_indoor_wp_local(room_node, Vector3(-5.30, 0.0, -3.20), floor_y)
+			_push_indoor_wp_local(room_node, Vector3(-5.30, 0.0, -1.20), floor_y)
+			_push_indoor_wp_local(room_node, Vector3(-4.35, 0.0, 5.85), floor_y)
+			_push_indoor_wp_local(room_node, Vector3(0.0, 0.0, 6.25), floor_y)
+		elif cur_local.x > 2.8 and cur_local.z < -0.10:
+			# Master Bedroom -> Master Doorway (+3.00, -1.50) -> East Spine (clear of TrophyCabinet & Sofa) -> Exit Door
+			_push_indoor_wp_local(room_node, Vector3(4.20, 0.0, -1.50), floor_y)
+			_push_indoor_wp_local(room_node, Vector3(2.30, 0.0, -1.50), floor_y)
+			_push_indoor_wp_local(room_node, Vector3(2.30, 0.0, 1.75), floor_y)
+			_push_indoor_wp_local(room_node, Vector3(2.35, 0.0, 5.85), floor_y)
+			_push_indoor_wp_local(room_node, Vector3(0.0, 0.0, 6.25), floor_y)
+		elif cur_local.x > 5.4 and cur_local.z >= -0.10:
+			# Home Study -> Study Doorway (+5.60, +1.00) -> East Spine -> Exit Door
+			_push_indoor_wp_local(room_node, Vector3(6.20, 0.0, 1.20), floor_y)
+			_push_indoor_wp_local(room_node, Vector3(2.35, 0.0, 1.75), floor_y)
+			_push_indoor_wp_local(room_node, Vector3(2.35, 0.0, 5.85), floor_y)
+			_push_indoor_wp_local(room_node, Vector3(0.0, 0.0, 6.25), floor_y)
+		elif _indoor_current_slot_name == "sofa_wife" or (cur_local.x >= -2.1 and cur_local.x <= 0.1 and cur_local.z > 3.5 and cur_local.z < 5.2):
+			_push_indoor_wp_local(room_node, Vector3(-1.68, 0.0, 3.65), floor_y)
+			_push_indoor_wp_local(room_node, Vector3(-2.35, 0.0, 4.35), floor_y)
+			_push_indoor_wp_local(room_node, Vector3(-2.35, 0.0, 5.85), floor_y)
+			_push_indoor_wp_local(room_node, Vector3(0.0, 0.0, 6.25), floor_y)
+		elif _indoor_current_slot_name == "sofa_kid" or (cur_local.x > 0.1 and cur_local.x <= 2.1 and cur_local.z > 3.5 and cur_local.z < 5.2):
+			_push_indoor_wp_local(room_node, Vector3(1.65, 0.0, 3.65), floor_y)
+			_push_indoor_wp_local(room_node, Vector3(2.35, 0.0, 4.35), floor_y)
+			_push_indoor_wp_local(room_node, Vector3(2.35, 0.0, 5.85), floor_y)
+			_push_indoor_wp_local(room_node, Vector3(0.0, 0.0, 6.25), floor_y)
+		elif cur_local.x < -5.2:
+			if cur_local.z < 2.2:
+				_push_indoor_wp_local(room_node, Vector3(-4.35, 0.0, -0.80), floor_y)
+			elif cur_local.z < 4.4:
+				_push_indoor_wp_local(room_node, Vector3(-6.60, 0.0, 2.80), floor_y)
+				_push_indoor_wp_local(room_node, Vector3(-4.35, 0.0, 2.80), floor_y)
+			else:
+				_push_indoor_wp_local(room_node, Vector3(-6.60, 0.0, 5.85), floor_y)
+			_push_indoor_wp_local(room_node, Vector3(-4.35, 0.0, 5.85), floor_y)
+			_push_indoor_wp_local(room_node, Vector3(0.0, 0.0, 6.25), floor_y)
+		elif cur_local.z < 5.2:
+			if cur_local.x < 0.0:
+				_push_indoor_wp_local(room_node, Vector3(-4.35, 0.0, 5.85), floor_y)
+			else:
+				_push_indoor_wp_local(room_node, Vector3(2.35, 0.0, 5.85), floor_y)
+			_push_indoor_wp_local(room_node, Vector3(0.0, 0.0, 6.25), floor_y)
+	elif bldg_id == "medical_clinic":
+		if _indoor_current_slot_name == "pharmacy" or _indoor_current_slot_name == "cabinet_check" or (cur_local.x < -1.8 and cur_local.z < -2.3):
+			_push_indoor_wp_local(room_node, Vector3(-1.45, 0.0, -4.45), floor_y)
+			_push_indoor_wp_local(room_node, Vector3(0.0, 0.0, -4.45), floor_y)
+		elif _indoor_current_slot_name == "doctor_desk" or (cur_local.x < -4.4 and cur_local.z >= -2.3 and cur_local.z < 1.7):
+			_push_indoor_wp_local(room_node, Vector3(-4.95, 0.0, 1.30), floor_y)
+			_push_indoor_wp_local(room_node, Vector3(-1.55, 0.0, 1.55), floor_y)
+			_push_indoor_wp_local(room_node, Vector3(0.0, 0.0, 1.55), floor_y)
+		elif _indoor_current_slot_name.begins_with("wait_chair_") or (cur_local.x < -1.8 and cur_local.z >= 3.2):
+			_push_indoor_wp_local(room_node, Vector3(cur_local.x, 0.0, 4.15), floor_y)
+			_push_indoor_wp_local(room_node, Vector3(-1.50, 0.0, 4.15), floor_y)
+		_push_indoor_wp_local(room_node, Vector3(0.0, 0.0, 4.65), floor_y)
+	elif bldg_id == "school":
+		if cur_local.z < -2.2:
+			_push_indoor_wp_local(room_node, Vector3(cur_local.x, 0.0, -2.05), floor_y)
+			_push_indoor_wp_local(room_node, Vector3(0.0, 0.0, -2.05), floor_y)
+		elif absf(cur_local.x) > 1.2:
+			_push_indoor_wp_local(room_node, Vector3(0.0, 0.0, clampf(cur_local.z, -2.05, 4.0)), floor_y)
+		_push_indoor_wp_local(room_node, Vector3(0.0, 0.0, 4.20), floor_y)
+
+	var total_len := 0.0
+	var prev_pt := global_position
+	for wi in range(_indoor_wp_count):
+		var wp := _indoor_wp_list[wi]
+		total_len += Vector2(wp.x - prev_pt.x, wp.z - prev_pt.z).length()
+		prev_pt = wp
+	total_len += Vector2(exit_world.x - prev_pt.x, exit_world.z - prev_pt.z).length()
+	return total_len
+
+
 func _begin_indoor_slot_transition() -> bool:
 	if _indoor_room_ref == null or not is_instance_valid(_indoor_room_ref) or _indoor_slots_cache.is_empty():
 		return false
@@ -2298,7 +2607,7 @@ func _begin_indoor_slot_transition() -> bool:
 	var target_name := str(chosen.get("name", ""))
 	var target_seat_h := float(chosen.get("seat_height", 0.0))
 	var target_raw_act := str(chosen.get("activity", ""))
-	var target_is_seated := (target_seat_h > 0.05) or HumanoidRigHelper.is_seated_activity(target_raw_act)
+	var target_is_seated := (target_seat_h > 0.05)
 	var pose_info := _extract_slot_world_pose(chosen, _indoor_room_ref)
 	var target_pos: Vector3 = pose_info["pos"]
 	var target_yaw: float = float(pose_info["yaw"])
@@ -2314,7 +2623,7 @@ func _begin_indoor_slot_transition() -> bool:
 	_indoor_target_prop = str(resolved["prop"])
 	_indoor_target_alt_prop = str(resolved["alt_prop"])
 
-	# Route via room-center clearance waypoint when crossing between opposite sides to avoid furniture cleanly!
+	# Route via room-specific hallway waypoints (Hospital/School/Commander Home) or room-center clearance waypoint!
 	var center_local := _get_room_clearance_local_pos()
 	var center_world := _indoor_room_ref.global_transform * center_local
 	center_world.y = target_pos.y
@@ -2322,9 +2631,12 @@ func _begin_indoor_slot_transition() -> bool:
 
 	var cur_local := _indoor_room_ref.to_local(global_position)
 	var tgt_local := _indoor_room_ref.to_local(target_pos)
+	var has_hallway_wps := _build_indoor_slot_waypoints(
+		goal_building_id, _indoor_current_slot_name, target_name, cur_local, tgt_local, _indoor_room_ref, target_pos.y
+	)
 	var flat_dist := Vector2(target_pos.x - global_position.x, target_pos.z - global_position.z).length()
 	var opposite_sides := (cur_local.x * tgt_local.x < -0.6) or (cur_local.z * tgt_local.z < -0.6)
-	_indoor_use_center_wp = (flat_dist > 2.4 or opposite_sides) and (global_position.distance_to(center_world) > 0.85)
+	_indoor_use_center_wp = has_hallway_wps or ((flat_dist > 2.4 or opposite_sides) and (global_position.distance_to(center_world) > 0.85))
 	_indoor_walk_elapsed = 0.0
 
 	# Stand up smoothly before walking if currently seated!
@@ -2357,9 +2669,13 @@ func _try_spontaneous_indoor_pair_chat(player_dist_sq: float) -> void:
 		# Found a nearby standing indoor partner -> face one another & play warm Vietnamese talk_pair!
 		var line := ""
 		if player_dist_sq <= 100.0:
-			var is_home := goal_building_id == "commander_home" or goal_building_id.begins_with("civilian_house_") or goal_building_id == "guest_house"
-			var pool := INDOOR_FAMILY_CHAT_LINES if is_home else INDOOR_WORK_CHAT_LINES
-			line = pool[(_rng_seed + _indoor_cycle_count + i) % pool.size()]
+			if faction_group == "commander_family":
+				var fam_pool := INDOOR_COMMANDER_FAMILY_CHAT_LINES if npc_id == "fam_wife" else INDOOR_COMMANDER_KIDS_CHAT_LINES
+				line = fam_pool[(_rng_seed + _indoor_cycle_count + i) % fam_pool.size()]
+			else:
+				var is_home := goal_building_id == "commander_home" or goal_building_id.begins_with("civilian_house_") or goal_building_id == "guest_house"
+				var pool := INDOOR_FAMILY_CHAT_LINES if is_home else INDOOR_WORK_CHAT_LINES
+				line = pool[(_rng_seed + _indoor_cycle_count + i) % pool.size()]
 		start_pair_conversation(peer.global_position, line, 5.2)
 		peer.start_pair_conversation(global_position, "", 5.2)
 		var cd := 22.0 + float((_rng_seed + i * 3) % 11)
@@ -3055,6 +3371,8 @@ func _advance_and_apply_pose(delta: float, dist_sq: float) -> void:
 
 	if seated_now:
 		target_anim = _sanitize_seated_anim(target_anim)
+	elif not _reflex_seated and not stride_coupled and HumanoidRigHelper.is_seated_activity(target_anim):
+		target_anim = "patrol_talk"
 
 	if _apron_holder != null:
 		_apron_holder.visible = (target_anim != "sleep_lie") and (not _staged_indoors)
@@ -3192,8 +3510,13 @@ func on_commander_horn(world_pos: Vector3, radius: float) -> void:
 		_reaction_yaw = atan2(-dir.x, -dir.z)
 		_reaction_anim = "salute" if is_military else "wave"
 		_reaction_timer = 3.2
-		if d2 < 9.0 * 9.0 or (_rng_seed % 4 == 0):
-			if is_military:
+		if d2 < 9.0 * 9.0 or (_rng_seed % 4 == 0) or faction_group == "commander_family":
+			if faction_group == "commander_family":
+				if npc_id == "fam_wife":
+					show_speech_bubble("Anh Quốc Thông đi công tác lái xe cẩn thận nhé!", 3.6)
+				else:
+					show_speech_bubble("Bố Quốc Thông ơi! Bố đi làm nhớ về sớm với nhà mình nhé!", 3.6)
+			elif is_military:
 				show_speech_bubble("Báo cáo Thủ Trưởng! Chúc chuyến công tác an toàn!", 3.6)
 			else:
 				show_speech_bubble("Chào anh Thủ Trưởng! Đường đảo nay sạch đẹp quá!", 3.6)
@@ -3247,8 +3570,14 @@ func on_commander_salute(world_pos: Vector3, radius: float) -> void:
 	last_player_greet_t = float(Time.get_ticks_msec()) * 0.001
 	if _reflex_seated:
 		set_gaze_override(world_pos + Vector3(0.0, 1.56, 0.0), 2.8, 65)
-		if d2 < 6.5 * 6.5 and (_rng_seed % 3 == 0):
-			show_speech_bubble("Chào Thủ Trưởng ạ!" if not is_military else "Báo cáo chào Thủ Trưởng!", 3.2)
+		if d2 < 6.5 * 6.5 and (_rng_seed % 3 == 0 or faction_group == "commander_family"):
+			if faction_group == "commander_family":
+				if npc_id == "fam_wife":
+					show_speech_bubble("Anh Quốc Thông ngồi nghỉ cùng em một chút cho đỡ mệt nhé!", 3.6)
+				else:
+					show_speech_bubble("Bố ơi! Con chào bố Quốc Thông ạ!", 3.4)
+			else:
+				show_speech_bubble("Chào Thủ Trưởng ạ!" if not is_military else "Báo cáo chào Thủ Trưởng!", 3.2)
 		return
 	var dir := world_pos - global_position
 	_reaction_yaw = atan2(-dir.x, -dir.z)
@@ -3364,7 +3693,7 @@ func respond_area_report() -> String:
 				rep = "Báo cáo lúc %s: Bệnh xá Trường Sa đủ cơ số thuốc men, sức khỏe quân dân và ngư dân đều ổn định!" % hr_str
 			"commander_family":
 				if npc_id == "fam_wife":
-					rep = "Báo cáo 'Thủ Trưởng Quốc Thông' lúc %s: Cả nhà mình đều khỏe, Quốc Minh và Minh Anh ngoan ngoãn lắm, cơm canh nóng hổi luôn sẵn sàng chờ anh về!" % hr_str
+					rep = "Anh Quốc Thông yên tâm công tác nhé (%s): Cả nhà mình đều khỏe, Quốc Minh và Minh Anh ngoan ngoãn lắm, cơm canh nóng hổi luôn sẵn sàng chờ anh về!" % hr_str
 				elif npc_id == "fam_son":
 					rep = "Báo cáo bố Quốc Thông lúc %s: Con học xong bài lớp 7 rồi, chiều nay bố rảnh nhớ ra sân bóng chuyền cổ vũ con với các chú Lữ đoàn 147 nhé bố ơi!" % hr_str
 				else:

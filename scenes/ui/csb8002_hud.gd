@@ -637,7 +637,6 @@ func _on_rudder_helm_changed(val: float) -> void:
 
 
 func _on_binoculars_pressed() -> void:
-	action_pressed.emit("binoculars")
 	binoculars_requested.emit()
 
 
@@ -1270,15 +1269,15 @@ func _sync_bottom_bar_layout(walking: bool) -> void:
 	var eot_r := 78.0 if is_super_compact else (84.0 if _is_ultra_narrow else (94.0 if _is_compact_w else 104.0))
 	var helm_l := -188.0 if is_super_compact else (-202.0 if _is_ultra_narrow else (-226.0 if _is_compact_w else -248.0))
 	var sep := 3 if _is_ultra_narrow else (4 if _is_compact_w else 6)
+	var walk_joy_left := 168.0
 	if _bot_bar != null:
 		if walking:
-			var joy_left := 168.0
 			if _exploration_hud_ref != null and is_instance_valid(_exploration_hud_ref) and _exploration_hud_ref.has_method("get_joystick_right_edge_px"):
 				var joy_right_global := float(_exploration_hud_ref.call("get_joystick_right_edge_px"))
 				var safe_l := _safe_root.offset_left if _safe_root != null else 12.0
-				joy_left = maxf(12.0, joy_right_global - safe_l + 14.0)
-			_bot_bar.offset_left = joy_left
-			_bot_bar.offset_right = -12.0
+				walk_joy_left = maxf(12.0, joy_right_global - safe_l + 14.0)
+			_bot_bar.offset_left = walk_joy_left
+			_bot_bar.offset_right = -72.0
 		else:
 			_bot_bar.offset_left = eot_r
 			_bot_bar.offset_right = helm_l
@@ -1287,8 +1286,10 @@ func _sync_bottom_bar_layout(walking: bool) -> void:
 	var btn_fs := 12 if _is_compact_w else 13
 	var avail_bot_w := maxf(safe_w - eot_r - absf(helm_l), 180.0)
 	var max_each := floorf((avail_bot_w - float(sep * 3)) / 4.0)
-	var cam_w := (114.0 if _is_compact_w else 130.0) if walking else minf(68.0 if _is_ultra_narrow else (98.0 if _is_compact_w else 114.0), max_each)
-	var walk_w := (128.0 if _is_compact_w else 152.0) if walking else minf(74.0 if _is_ultra_narrow else (108.0 if _is_compact_w else 138.0), max_each)
+	var avail_walk_w := maxf(safe_w - walk_joy_left - 72.0, 120.0)
+	var max_walk_each := floorf((avail_walk_w - float(sep)) * 0.5)
+	var cam_w := minf(114.0 if _is_compact_w else 130.0, max_walk_each) if walking else minf(68.0 if _is_ultra_narrow else (98.0 if _is_compact_w else 114.0), max_each)
+	var walk_w := minf(128.0 if _is_compact_w else 152.0, max_walk_each) if walking else minf(74.0 if _is_ultra_narrow else (108.0 if _is_compact_w else 138.0), max_each)
 	var water_w := minf(64.0 if _is_ultra_narrow else (94.0 if _is_compact_w else 112.0), max_each)
 	var cannon_w := minf(70.0 if _is_ultra_narrow else (96.0 if _is_compact_w else 128.0), max_each)
 	for b_cfg in [

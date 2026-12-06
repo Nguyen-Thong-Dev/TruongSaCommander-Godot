@@ -669,6 +669,7 @@ func clamp_marine_destination(raw_target_xz: Vector2, is_small_boat: bool = fals
 			p = _push_out_rect_xz(p, 399.6, 422.4, -12.4, 152.4)      # Relocated Outer Deepwater Frigate Pier (HQ-179) [402..420, -10..150]
 			p = _push_out_rect_xz(p, 3.5, 24.5, -110.5, -7.5)         # South Naval Causeway
 			p = _push_out_rect_xz(p, -112.4, -14.5, -50.4, -29.6)     # Mainland Passenger Port Quay
+			p = _push_out_rect_xz(p, -19.3, -7.1, -38.9, -22.6)       # East Express Floating Pier [-16.9..-9.5, -36.5..-25.0]
 			p = _push_out_rect_xz(p, -76.4, -35.6, -58.4, -47.0)      # Mainland Terminal North Apron
 			p = _push_out_rect_xz(p, -31.4, -16.6, -110.4, -46.0)     # West Port Causeway
 			# SW Fishing Lock breakwaters & quays (26m West mouth x=-285, z in [-88.5..-67.5] stays open!)
@@ -712,7 +713,7 @@ func clamp_marine_destination(raw_target_xz: Vector2, is_small_boat: bool = fals
 	# V7.9.0: Preserve navigable North-of-Pier CQ Cove targets for small boats (and gate large vessels cleanly to East Gate (510, -52)!)
 	if p.x >= 18.0 and p.x <= 402.0 and p.y >= -95.0 and p.y <= -12.0:
 		if is_small_boat:
-			return Vector2(clampf(p.x, 82.0, 392.0), clampf(p.y, -72.0, -24.0))
+			return Vector2(clampf(p.x, 82.0, 402.0), clampf(p.y, -72.0, -24.0))
 		return Vector2(510.0, -52.0)
 
 	var min_t := 1.26 if is_small_boat else 1.42

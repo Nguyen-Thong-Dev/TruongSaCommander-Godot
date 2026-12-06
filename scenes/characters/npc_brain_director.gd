@@ -111,6 +111,14 @@ const BARK_SEAT_YIELD_CIV: PackedStringArray = [
 	"Mời Thủ Trưởng ngồi nghỉ chân ạ!",
 	"Chào Thủ Trưởng, mời Thủ Trưởng ngồi hóng gió biển ạ!",
 ]
+const BARK_SEAT_YIELD_FAMILY_WIFE: PackedStringArray = [
+	"Anh Quốc Thông ngồi đây nghỉ chân cùng em đi anh ơi!",
+	"Anh Quốc Thông mới đi tuần về à? Ngồi đây hóng gió biển cho mát nhé anh!",
+]
+const BARK_SEAT_YIELD_FAMILY_KIDS: PackedStringArray = [
+	"Bố ơi! Bố ngồi đây nghỉ chân với con đi ạ!",
+	"Bố Quốc Thông ngồi đây hóng gió biển cho đỡ mệt bố nhé!",
+]
 
 # 5 Topic-Paired 2-Turn Vietnamese Social Cluster Banks (Turn-1 Statement <-> Exact Matching Turn-2 Reply)
 const CL_T0_TURN1: PackedStringArray = [
@@ -2167,7 +2175,11 @@ func _tick_seat_reservations() -> void:
 						var right_z := -sin(syaw) * side_sign
 						var clear_raw := Vector3(spos.x + fwd_x * 1.15 + right_x * 1.10, spos.y, spos.z + fwd_z * 1.15 + right_z * 1.10)
 						var clear_pos := occ.snap_point_to_navmesh(clear_raw)
-						var bark := _pick_from_pool(BARK_SEAT_YIELD_MIL if occ.is_military else BARK_SEAT_YIELD_CIV, occ._rng_seed)
+						var bark := ""
+						if occ.faction_group == "commander_family":
+							bark = _pick_from_pool(BARK_SEAT_YIELD_FAMILY_WIFE if occ.npc_id == "fam_wife" else BARK_SEAT_YIELD_FAMILY_KIDS, occ._rng_seed)
+						else:
+							bark = _pick_from_pool(BARK_SEAT_YIELD_MIL if occ.is_military else BARK_SEAT_YIELD_CIV, occ._rng_seed)
 						var pose := "salute" if occ.is_military else "wave"
 						occ.apply_brain_reflex("seat_yield", 55, 2.8, clear_pos, ppos, pose, bark, 0.0)
 						occ.set_gaze_override(ppos + Vector3(0.0, 1.56, 0.0), 2.8, 56)
@@ -2560,14 +2572,22 @@ func _try_form_social_cluster(seed_idx: int) -> bool:
 		return false
 
 	# Choose contextual topic (0=weather, 1=HQ-571, 2=C-295M, 3=volleyball, 4=mainland family)
+	# Exclude commander_family from Topic 4 (calling mainland family — Commander Quoc Thong's family lives on Truong Sa!)
+	var has_cmd_family := (
+		npc_a.faction_group == "commander_family"
+		or npc_b.faction_group == "commander_family"
+		or (npc_c != null and npc_c.faction_group == "commander_family")
+	)
 	_cluster_topic_cycle = (_cluster_topic_cycle + 1) & 0x7FFFFFFF
-	var topic := _cluster_topic_cycle % 5
+	var topic := _cluster_topic_cycle % (4 if has_cmd_family else 5)
 	if _is_hq571_near_port() and (_cluster_topic_cycle % 3 == 0):
 		topic = 1
 	elif _is_c295_at_stand1() and (_cluster_topic_cycle % 3 == 1):
 		topic = 2
 	elif _prev_vball_active and (_cluster_topic_cycle % 2 == 0):
 		topic = 3
+	if has_cmd_family and topic == 4:
+		topic = 0
 
 	_cl_active[cid] = 1 # walking_in
 	_cl_topic[cid] = topic

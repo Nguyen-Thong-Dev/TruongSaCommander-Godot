@@ -943,7 +943,9 @@ func _is_trapped_in_dry_core_for_swim(raw_pos: Vector3) -> bool:
 		return true
 	if wx >= 402.0 and wx <= 420.0 and wz >= -10.0 and wz <= 150.0:
 		return true
-	if wx >= -110.0 and wx <= -18.0 and wz >= -48.0 and wz <= -32.0:
+	if wx >= -110.0 and wx <= -16.9 and wz >= -48.0 and wz <= -32.0:
+		return true
+	if wx >= -16.9 and wx <= -9.5 and wz >= -36.5 and wz <= -25.0:
 		return true
 
 	# 6 Offshore islands dry land cores
@@ -1012,10 +1014,14 @@ func _resolve_safe_exterior_pos(raw_pos: Vector3, is_swimming: bool = false) -> 
 	if raw_pos.x > 362.0 and raw_pos.x < 401.5 and raw_pos.z > 4.5 and raw_pos.z <= 150.0 and raw_pos.y >= 2.0 and raw_pos.y <= 18.0:
 		return Vector3(416.5, 3.05, 65.0)
 	var on_naval_piers := (raw_pos.x >= -95.0 and raw_pos.x <= 362.5 and raw_pos.z >= -120.0 and raw_pos.z <= 125.0)
+	var on_mainland_quay := (raw_pos.x >= -112.0 and raw_pos.x <= -14.0 and raw_pos.z >= -120.0 and raw_pos.z <= -28.0)
+	var on_express_floating_pier := (raw_pos.x >= -17.1 and raw_pos.x <= -9.3 and raw_pos.z >= -36.7 and raw_pos.z <= -24.8)
 	var on_hq179_trestle := (raw_pos.x >= 353.5 and raw_pos.x <= 402.5 and raw_pos.z >= -10.5 and raw_pos.z <= 4.5)
 	var on_hq179_pier := (raw_pos.x >= 401.5 and raw_pos.x <= 420.5 and raw_pos.z >= -10.5 and raw_pos.z <= 150.5)
 	var on_fishing_quay := (raw_pos.x >= -295.0 and raw_pos.x <= -140.0 and raw_pos.z >= -145.0 and raw_pos.z <= -36.0)
-	if (on_naval_piers or on_hq179_trestle or on_hq179_pier or on_fishing_quay) and raw_pos.y >= 2.20 and raw_pos.y <= 18.0:
+	if on_express_floating_pier and raw_pos.y >= 1.25 and raw_pos.y <= 18.0:
+		return raw_pos
+	if (on_naval_piers or on_mainland_quay or on_hq179_trestle or on_hq179_pier or on_fishing_quay) and raw_pos.y >= 2.20 and raw_pos.y <= 18.0:
 		return raw_pos
 
 	# 4. Valid 6 offshore islands (Song Tu Tay, Sinh Ton, Nam Yet, Dao Da Lon, Dao Da Tay, Dao An Bang)

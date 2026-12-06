@@ -2202,8 +2202,9 @@ func _push_point_out_obstacles(pt: Vector2) -> Vector2:
 	p = _push_out_rect(p, 394.0, 428.0, -18.0, 158.0)
 	# South Naval Causeway [6..22, -108..-10]
 	p = _push_out_rect(p, -2.0, 30.0, -118.0, -4.0)
-	# Mainland Port [-118..-12, -56..-22]
+	# Mainland Port [-118..-12, -56..-22] & East Express Floating Pier [-16.9..-9.5, -36.5..-25.0]
 	p = _push_out_rect(p, -120.0, -10.0, -58.0, -20.0)
+	p = _push_out_rect(p, -26.9, 0.5, -46.5, -15.0)
 	# SW Fishing Lock [-298..-138, -144..-30]
 	p = _push_out_rect(p, -300.0, -136.0, -146.0, -28.0)
 

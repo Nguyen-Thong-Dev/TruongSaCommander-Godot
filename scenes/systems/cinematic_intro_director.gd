@@ -1651,7 +1651,7 @@ func _init_timeline_data() -> void:
 		},
 		{
 			"idx": 9, "start": 134.0, "end": 150.0, "time_label": "14:30",
-			"title": "Hơi Ấm Quân Dân & Tiếng Chuông Chùa Đảo", "location": "Trường Tiểu Học · Thị Trấn · Âu Tàu · Chùa Đảo",
+			"title": "Hơi Ấm Quân Dân & Tiếng Chuông Chùa Đảo", "location": "Trường Tiểu - Trung Học Trường Sa · Thị Trấn · Âu Tàu · Chùa Đảo",
 			"hour": 14.52, "weather": "calm", "wave_level": 1, "music_movement": 4, "snap_ai_schedule": true,
 		},
 		{
@@ -1959,7 +1959,7 @@ func _init_timeline_data() -> void:
 		},
 		# Act 9
 		{
-			"start": 134.4, "end": 139.0, "speaker": "Thầy giáo Trần Minh Khôi", "role": "Trường Tiểu Học Trường Sa", "is_military": false,
+			"start": 134.4, "end": 139.0, "speaker": "Cô giáo Nguyễn Minh Thư", "role": "Trường Tiểu - Trung Học Trường Sa", "is_military": false,
 			"line": "Dưới tán phượng vĩ đỏ rực giữa trùng khơi, tiếng trẻ thơ đọc bài và vui đùa là niềm tin tươi sáng nhất của đảo xa.",
 		},
 		{

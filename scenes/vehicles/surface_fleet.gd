@@ -46,12 +46,12 @@ const HQ561_TURN_HEEL_GAIN: float = 0.135     # Displacement-hull outward centri
 const HQ561_MAX_TURN_HEEL_RAD: float = 0.14   # Safe outward heel clamp (+-8.0 deg)
 
 # --- Express Passenger Ferry "Truong Sa Express" (20.0m x 5.6m, <= 4 DC, 0 Dynamic Lights) ---
-# Alternates cleanly with HQ-571: docked at Mainland Port East Berth / East Express Floating Pier
-# during 06:00-08:15, 11:45-14:45, 18:15-22:00 and cruises scenic offshore routes when HQ-571 is berthed!
-const EXPRESS_BERTH := Vector2(-23.0, -25.5)
-const EXPRESS_BERTH_YAW: float = PI * 0.5     # Facing West (-X): stern (+Z -> +X) meets Floating Pier X=-12.80!
-const EXPRESS_STAGE_POS := Vector2(-23.0, 2.0)
-const EXPRESS_DEPART_STAGE_POS := Vector2(-23.5, 4.0)
+# Alternates cleanly with HQ-571: docked starboard-alongside East Express Floating Pier South face (Z = -25.0)
+# during 06:00-07:30, 11:45-14:00, 18:15-22:00 (clears HQ-571 stern X<=-32.0 by 2.5m & pontoon Z<=-25.0 by 0.2m)!
+const EXPRESS_BERTH := Vector2(-19.5, -22.0)
+const EXPRESS_BERTH_YAW: float = PI * 0.5     # Facing West (-X): bow/stern X[-29.5..-9.5], starboard (-Z) meets Floating Pier Z=-25.0!
+const EXPRESS_STAGE_POS := Vector2(-19.5, 3.0)
+const EXPRESS_DEPART_STAGE_POS := Vector2(-20.0, 5.0)
 const EXPRESS_ENTRY_WAYPOINT := Vector2(-38.0, 125.0)
 const EXPRESS_PATROL_CENTER := Vector2(95.0, 410.0)
 const EXPRESS_PATROL_RX: float = 230.0
@@ -143,10 +143,12 @@ var _sp1_lut: PackedFloat32Array = PackedFloat32Array()
 var _express_root: Node3D = null
 var _express_hull: Node3D = null
 var _express_mooring_rig: MeshInstance3D = null
+var _express_gangway_collider: CollisionShape3D = null
 var _express_wake: CurvedWakeTrail = null
 var _express_hull_mat: StandardMaterial3D = null
 var _express_nav_mat: StandardMaterial3D = null
 var _express_mooring_mat: StandardMaterial3D = null
+var _express_last_night_factor: float = -1.0
 var _express_phase: String = "offshore_cruise"
 var _express_pos: Vector2 = Vector2(95.0, 525.0)
 var _express_last_pos: Vector2 = Vector2(95.0, 525.0)
@@ -222,9 +224,11 @@ func _exit_tree() -> void:
 	_express_root = null
 	_express_hull = null
 	_express_mooring_rig = null
+	_express_gangway_collider = null
 	_express_hull_mat = null
 	_express_nav_mat = null
 	_express_mooring_mat = null
+	_express_last_night_factor = -1.0
 	_exp_sp0_lut.clear()
 	_exp_sp1_lut.clear()
 	_game_state = null
@@ -256,7 +260,7 @@ func get_express_ferry_status() -> String:
 		"departing":
 			return "Tàu Cao Tốc Trường Sa Express đang rời Bến Đông Cảng Đất Liền ra khơi"
 		_:
-			return "Tàu Cao Tốc Trường Sa Express đang hải trình ngoài khơi (Cập bến 06:00-08:15, 11:45-14:45 & 18:15-22:00)"
+			return "Tàu Cao Tốc Trường Sa Express đang hải trình ngoài khơi (Cập bến 06:00-07:30, 11:45-14:00 & 18:15-22:00)"
 
 
 func get_fleet_world_positions() -> Dictionary:
@@ -1328,11 +1332,11 @@ func _build_express_hull_mesh() -> ArrayMesh:
 		[Vector3( 1.45, 1.92, -7.2), Vector3( 1.45, 2.48, -7.2)],
 	]:
 		_exp_add_beam(st, px_p[0] as Vector3, px_p[1] as Vector3, 0.045, c_white)
-	# Aft boarding deck teak non-slip pad (z in [5.8..9.9], y=1.56) + Port aft rail (Starboard-aft open for Pier!)
+	# Aft boarding deck teak non-slip pad (z in [5.8..9.9], y=1.56) + Port/Stern rails (Starboard-aft lz[7.15..9.85] open for South Floating Pier!)
 	_exp_add_box(st, Vector3(0.0, 1.56, 7.85), Vector3(4.65, 0.06, 4.05), c_teak)
 	_exp_add_box(st, Vector3(-2.46, 2.02, 7.85), Vector3(0.10, 0.88, 4.00), c_white)
-	_exp_add_box(st, Vector3( 2.46, 2.02, 7.20), Vector3(0.10, 0.88, 2.60), c_white)
-	_exp_add_box(st, Vector3(-1.25, 2.02, 9.86), Vector3(2.45, 0.88, 0.10), c_white)
+	_exp_add_box(st, Vector3( 2.46, 2.02, 6.50), Vector3(0.10, 0.88, 1.30), c_white)
+	_exp_add_box(st, Vector3( 0.00, 2.02, 9.86), Vector3(4.92, 0.88, 0.10), c_white)
 	# Aft boarding deck port passenger bench
 	_exp_add_box(st, Vector3(-1.72, 1.94, 7.65), Vector3(0.56, 0.10, 2.50), c_seat)
 	_exp_add_box(st, Vector3(-1.98, 2.26, 7.65), Vector3(0.10, 0.56, 2.50), c_seat)
@@ -1462,27 +1466,32 @@ func _build_express_nav_lights_mesh() -> ArrayMesh:
 
 
 func _build_express_mooring_rig_mesh() -> ArrayMesh:
-	# Lowered stern boarding gangway plate + 2 taut stern mooring hawsers aligned 1:1 with East Floating Pier!
-	# When berthed at (-23.0, 0.0, -25.5) with yaw = PI * 0.5:
-	#   world = (-23.0 + lz, ly, -25.5 - lx)
-	#   Boarding gate center local (lx=+1.10, ly=1.58, lz=+9.75..+10.58) -> world X[-13.25..-12.42], Z=-26.60!
-	#   Bollard #2 (-12.35, 1.78, -28.30) -> local (2.80, 1.78, 10.65)
-	#   Bollard #3 (-12.35, 1.78, -25.40) -> local (-0.10, 1.78, 10.65)
+	# Lowered starboard-aft wooden/aluminum boarding gangway + 2 catenary mooring hawsers aligned 1:1 with East Floating Pier South face!
+	# When berthed at (-19.5, 0.0, -22.0) with yaw = PI * 0.5:
+	#   world = (-19.5 + lz, ly, -22.0 - lx)
+	#   South boarding gate center local (lx=+2.10..+3.35, ly=1.58, lz=+8.35) -> world X=-11.15, Z[-25.35..-24.10]!
+	#   SW Dolphin Piling (-12.60, -25.20) -> local (+3.20, +6.90); SE Dolphin Piling (-9.70, -25.20) -> local (+3.20, +9.80)
+	#   Bollard #3 (-12.35, 1.78, -25.85) -> local (+3.85, 1.78, +7.15)
+	#   Bollard #4 (-10.05, 1.78, -25.85) -> local (+3.85, 1.78, +9.45)
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var c_wood := Color(0.58, 0.42, 0.25)
 	var c_alu := Color(0.74, 0.78, 0.82)
 	var c_grip := Color(0.28, 0.32, 0.36)
 	var c_yellow := Color(0.92, 0.74, 0.16)
 	var c_rope := Color(0.76, 0.64, 0.44)
 
-	# Stern boarding ramp bridge plate & low yellow guide kerbs
-	_exp_add_box(st, Vector3(1.10, 1.58, 10.18), Vector3(1.42, 0.08, 0.96), c_alu)
-	_exp_add_box(st, Vector3(1.10, 1.625, 10.18), Vector3(1.22, 0.02, 0.88), c_grip)
-	_exp_add_box(st, Vector3(0.42, 1.68, 10.18), Vector3(0.08, 0.16, 0.96), c_yellow)
-	_exp_add_box(st, Vector3(1.78, 1.68, 10.18), Vector3(0.08, 0.16, 0.96), c_yellow)
-	# Twin taut stern mooring lines onto East Floating Pier bollards
-	_exp_add_beam(st, Vector3( 2.35, 1.70, 9.45), Vector3( 2.80, 1.78, 10.65), 0.065, c_rope)
-	_exp_add_beam(st, Vector3(-0.35, 1.70, 9.45), Vector3(-0.10, 1.78, 10.65), 0.065, c_rope)
+	# Starboard-aft wooden boarding gangway bridge & low yellow guide kerbs (zero gap between deck lx=+2.35 and pontoon lx=+3.00!)
+	_exp_add_box(st, Vector3(2.725, 1.56, 8.35), Vector3(1.28, 0.08, 1.66), c_alu)
+	_exp_add_box(st, Vector3(2.725, 1.605, 8.35), Vector3(1.22, 0.04, 1.50), c_wood)
+	_exp_add_box(st, Vector3(2.725, 1.63, 8.35), Vector3(1.16, 0.015, 1.32), c_grip)
+	_exp_add_box(st, Vector3(2.725, 1.68, 7.56), Vector3(1.28, 0.16, 0.08), c_yellow)
+	_exp_add_box(st, Vector3(2.725, 1.68, 9.14), Vector3(1.28, 0.16, 0.08), c_yellow)
+	# Twin slightly slackened catenary mooring lines clearing SW (+3.20, +6.90) & SE (+3.20, +9.80) Dolphin Pilings cleanly!
+	_exp_add_beam(st, Vector3(2.52, 1.72, 7.22), Vector3(3.20, 1.64, 7.28), 0.065, c_rope)
+	_exp_add_beam(st, Vector3(3.20, 1.64, 7.28), Vector3(3.85, 1.78, 7.15), 0.065, c_rope)
+	_exp_add_beam(st, Vector3(2.52, 1.72, 9.48), Vector3(3.20, 1.64, 9.38), 0.065, c_rope)
+	_exp_add_beam(st, Vector3(3.20, 1.64, 9.38), Vector3(3.85, 1.78, 9.45), 0.065, c_rope)
 
 	var mesh := st.commit()
 	var mat := StandardMaterial3D.new()
@@ -1506,8 +1515,9 @@ func _build_express_passenger_ferry() -> void:
 	_express_hull.rotation_order = EULER_ORDER_YXZ
 	_express_root.add_child(_express_hull)
 
-	# Solid Layer-1 collider fitted cleanly to 20.0m x 5.6m express ferry hull
-	_add_basic_ship_collider(_express_hull, "ExpressFerryCollider", Vector3(5.4, 4.4, 19.6), Vector3(0.0, 1.5, 0.0))
+	# Solid Layer-1 colliders fitted cleanly to 20.0m x 5.6m express ferry (walkable aft teak boarding deck Y=1.58m!)
+	_add_basic_ship_collider(_express_hull, "ExpressFerryCabinCollider", Vector3(5.4, 4.4, 15.6), Vector3(0.0, 1.5, -2.0))
+	_add_basic_ship_collider(_express_hull, "ExpressFerryAftDeckCollider", Vector3(5.0, 2.2, 4.1), Vector3(0.0, 0.48, 7.85))
 
 	# DC #1: Merged Express Ferry Hull, Livery, Glass Wheelhouse & Passenger Deck Seating
 	var hull_mi := MeshInstance3D.new()
@@ -1534,7 +1544,7 @@ func _build_express_passenger_ferry() -> void:
 	flag.visibility_range_end = 420.0
 	flag.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
 
-	# DC #4A (berthed only): Stern Boarding Ramp & Twin Mooring Lines (visible = false underway!)
+	# DC #4A (berthed only): Starboard-Aft Wooden Boarding Gangway + Layer-1 StaticBody3D Collider + Mooring Lines!
 	_express_mooring_rig = MeshInstance3D.new()
 	_express_mooring_rig.name = "ExpressFerryMooringRig"
 	_express_mooring_rig.mesh = _build_express_mooring_rig_mesh()
@@ -1543,6 +1553,20 @@ func _build_express_passenger_ferry() -> void:
 	_express_mooring_rig.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
 	_express_mooring_rig.visible = false
 	_express_hull.add_child(_express_mooring_rig)
+
+	var exp_gw_sb := StaticBody3D.new()
+	exp_gw_sb.name = "ExpressGangwayColliderBody"
+	exp_gw_sb.collision_layer = 1
+	exp_gw_sb.collision_mask = 0
+	exp_gw_sb.position = Vector3(2.725, 1.56, 8.35)
+	var exp_gw_cs := CollisionShape3D.new()
+	var exp_gw_bx := BoxShape3D.new()
+	exp_gw_bx.size = Vector3(1.36, 0.16, 1.70)
+	exp_gw_cs.shape = exp_gw_bx
+	exp_gw_cs.disabled = true
+	exp_gw_sb.add_child(exp_gw_cs)
+	_express_mooring_rig.add_child(exp_gw_sb)
+	_express_gangway_collider = exp_gw_cs
 
 	# DC #4B (underway only): Lightweight World-Space Curved Wake Trail (visible = false berthed!)
 	_express_wake = CurvedWakeTrail.new()
@@ -1556,8 +1580,8 @@ func _build_express_passenger_ferry() -> void:
 func _build_express_approach_leg1() -> void:
 	# Clean approach arc from harbor entry (-38, 125) staying strictly West of Naval Pier (X>=10) & South of Floating Pier!
 	_exp_sp1_p0 = EXPRESS_ENTRY_WAYPOINT
-	_exp_sp1_p1 = Vector2(-10.0, 72.0)
-	_exp_sp1_p2 = Vector2(-6.0, 2.0)
+	_exp_sp1_p1 = Vector2(-8.0, 72.0)
+	_exp_sp1_p2 = Vector2(-4.0, 3.0)
 	_exp_sp1_p3 = EXPRESS_STAGE_POS
 	_exp_sp1_len = _rebuild_arc_lut(_exp_sp1_p0, _exp_sp1_p1, _exp_sp1_p2, _exp_sp1_p3, _exp_sp1_lut)
 
@@ -1606,26 +1630,36 @@ func _begin_express_departing(silent: bool) -> void:
 		fleet_announcement.emit("Tàu Cao Tốc Trường Sa Express rời Bến Đông Cảng Đất Liền ra hải trình!")
 
 
-func _is_express_berth_window(h: float) -> bool:
-	# Strictly alternating with HQ-571 (08:30-11:30 & 15:00-18:00):
-	# Express berthed 06:00-08:15, 11:45-14:45, 18:15-22:00!
+func _should_express_yield_to_hq571() -> bool:
+	# Yield East Berth smoothly for BOTH scheduled and emergency HQ-571 sorties starting from approach phase!
 	return (
-		(h >= 6.00 and h <= 8.25)
-		or (h >= 11.75 and h <= 14.75)
+		_hq561_phase == "channel_approach"
+		or _hq561_phase == "berthing_lateral"
+		or _hq561_phase == "berthed"
+		or _hq561_urgent_timer > 0.0
+	)
+
+
+func _is_express_berth_window(h: float) -> bool:
+	# Strictly alternating with HQ-571 (approach 07:50/14:20, berthed 08:30-11:30 & 15:00-18:00):
+	# Express departs before 07:35 & 14:05 -> berthed 06:00-07:30, 11:45-14:00, 18:15-22:00!
+	return (
+		(h >= 6.00 and h <= 7.50)
+		or (h >= 11.75 and h <= 14.00)
 		or (h >= 18.25 and h <= 22.00)
 	)
 
 
 func _is_express_approach_window(h: float) -> bool:
 	return (
-		(h >= 5.75 and h < 8.20)
-		or (h >= 11.583 and h < 14.70)
+		(h >= 5.75 and h < 7.45)
+		or (h >= 11.583 and h < 13.95)
 		or (h >= 18.083 and h < 21.95)
 	)
 
 
 func _sync_express_to_clock_immediate(h: float) -> void:
-	var hq_blocking := _hq561_urgent_timer > 0.0 and (_hq561_phase == "berthing_lateral" or _hq561_phase == "berthed")
+	var hq_blocking := _should_express_yield_to_hq571()
 	if _is_express_berth_window(h) and not hq_blocking:
 		_express_phase = "berthed"
 		_express_pos = EXPRESS_BERTH
@@ -1731,10 +1765,10 @@ func _update_express_ferry(delta: float, immediate: bool) -> void:
 		_sync_express_to_clock_immediate(h)
 		_reset_express_hydro_state(true)
 
-	# Yield East Berth smoothly if HQ-571 is urgently called into harbor so vessels never crowd!
-	var hq_urgent_yield := _hq561_urgent_timer > 0.0 and (_hq561_phase == "berthing_lateral" or _hq561_phase == "berthed")
-	var want_approach := _is_express_approach_window(h) and not hq_urgent_yield
-	var want_stay_berthed := (_is_express_berth_window(h) or _is_express_approach_window(h)) and not hq_urgent_yield
+	# Yield East Berth smoothly for BOTH scheduled & emergency HQ-571 sorties starting from approach phase!
+	var hq_yield := _should_express_yield_to_hq571()
+	var want_approach := _is_express_approach_window(h) and not hq_yield
+	var want_stay_berthed := (_is_express_berth_window(h) or _is_express_approach_window(h)) and not hq_yield
 	var target_buoy := _express_buoyancy_blend if snap_reset else 1.0
 
 	if not snap_reset:
@@ -1763,53 +1797,55 @@ func _update_express_ferry(delta: float, immediate: bool) -> void:
 					target_buoy = 1.0
 
 			"channel_approach":
-				var rem_dist := (_exp_sp0_len - _express_approach_dist) + _exp_sp1_len if (_express_approach_has_leg0 and not _express_approach_on_leg1) else (_exp_sp1_len - _express_approach_dist)
-				var target_spd := EXPRESS_CRUISE_MPS
-				if rem_dist <= 220.0:
-					if rem_dist > 110.0:
-						target_spd = lerpf(EXPRESS_APPROACH_MPS, EXPRESS_CRUISE_MPS, smoothstep(110.0, 220.0, rem_dist))
-					elif rem_dist > 36.0:
-						target_spd = lerpf(EXPRESS_STAGE_MPS, EXPRESS_APPROACH_MPS, smoothstep(36.0, 110.0, rem_dist))
-					else:
-						target_spd = lerpf(1.40, EXPRESS_STAGE_MPS, smoothstep(0.0, 36.0, rem_dist))
-				_express_speed = move_toward(_express_speed, target_spd, 1.25 * delta)
-				_express_approach_dist += _express_speed * delta
-
-				if _express_approach_has_leg0 and not _express_approach_on_leg1:
-					if _express_approach_dist >= _exp_sp0_len:
-						_express_approach_dist -= _exp_sp0_len
-						_express_approach_on_leg1 = true
-				if _express_approach_has_leg0 and not _express_approach_on_leg1:
-					var u0 := _dist_to_u(_exp_sp0_lut, _exp_sp0_len, _express_approach_dist)
-					_express_pos = _eval_cubic(_exp_sp0_p0, _exp_sp0_p1, _exp_sp0_p2, _exp_sp0_p3, u0)
-					var t0 := _eval_cubic_deriv(_exp_sp0_p0, _exp_sp0_p1, _exp_sp0_p2, _exp_sp0_p3, u0)
-					if t0.length_squared() > 0.001:
-						_express_yaw = _step_angle(_express_yaw, atan2(-t0.x, -t0.y), 0.55 * delta)
+				if hq_yield:
+					_express_phase = "offshore_cruise"
+					_express_patrol_angle = PI * 0.5
 				else:
-					if _express_approach_dist >= _exp_sp1_len:
-						_express_pos = EXPRESS_STAGE_POS
-						_express_yaw = lerp_angle(_express_yaw, EXPRESS_BERTH_YAW, 0.5)
-						_express_phase = "berthing_lateral"
+					var rem_dist := (_exp_sp0_len - _express_approach_dist) + _exp_sp1_len if (_express_approach_has_leg0 and not _express_approach_on_leg1) else (_exp_sp1_len - _express_approach_dist)
+					var target_spd := EXPRESS_CRUISE_MPS
+					if rem_dist <= 220.0:
+						if rem_dist > 110.0:
+							target_spd = lerpf(EXPRESS_APPROACH_MPS, EXPRESS_CRUISE_MPS, smoothstep(110.0, 220.0, rem_dist))
+						elif rem_dist > 36.0:
+							target_spd = lerpf(EXPRESS_STAGE_MPS, EXPRESS_APPROACH_MPS, smoothstep(36.0, 110.0, rem_dist))
+						else:
+							target_spd = lerpf(1.40, EXPRESS_STAGE_MPS, smoothstep(0.0, 36.0, rem_dist))
+					_express_speed = move_toward(_express_speed, target_spd, 1.25 * delta)
+					_express_approach_dist += _express_speed * delta
+
+					if _express_approach_has_leg0 and not _express_approach_on_leg1:
+						if _express_approach_dist >= _exp_sp0_len:
+							_express_approach_dist -= _exp_sp0_len
+							_express_approach_on_leg1 = true
+					if _express_approach_has_leg0 and not _express_approach_on_leg1:
+						var u0 := _dist_to_u(_exp_sp0_lut, _exp_sp0_len, _express_approach_dist)
+						_express_pos = _eval_cubic(_exp_sp0_p0, _exp_sp0_p1, _exp_sp0_p2, _exp_sp0_p3, u0)
+						var t0 := _eval_cubic_deriv(_exp_sp0_p0, _exp_sp0_p1, _exp_sp0_p2, _exp_sp0_p3, u0)
+						if t0.length_squared() > 0.001:
+							_express_yaw = _step_angle(_express_yaw, atan2(-t0.x, -t0.y), 0.55 * delta)
 					else:
-						var u1 := _dist_to_u(_exp_sp1_lut, _exp_sp1_len, _express_approach_dist)
-						_express_pos = _eval_cubic(_exp_sp1_p0, _exp_sp1_p1, _exp_sp1_p2, _exp_sp1_p3, u1)
-						var t1 := _eval_cubic_deriv(_exp_sp1_p0, _exp_sp1_p1, _exp_sp1_p2, _exp_sp1_p3, u1)
-						var curve_yaw := atan2(-t1.x, -t1.y) if t1.length_squared() > 0.001 else EXPRESS_BERTH_YAW
-						var align_blend := smoothstep(0.80, 1.0, u1)
-						_express_yaw = _step_angle(_express_yaw, lerp_angle(curve_yaw, EXPRESS_BERTH_YAW, align_blend), 0.62 * delta)
+						if _express_approach_dist >= _exp_sp1_len:
+							_express_pos = EXPRESS_STAGE_POS
+							_express_yaw = lerp_angle(_express_yaw, EXPRESS_BERTH_YAW, 0.5)
+							_express_phase = "berthing_lateral"
+						else:
+							var u1 := _dist_to_u(_exp_sp1_lut, _exp_sp1_len, _express_approach_dist)
+							_express_pos = _eval_cubic(_exp_sp1_p0, _exp_sp1_p1, _exp_sp1_p2, _exp_sp1_p3, u1)
+							var t1 := _eval_cubic_deriv(_exp_sp1_p0, _exp_sp1_p1, _exp_sp1_p2, _exp_sp1_p3, u1)
+							var curve_yaw := atan2(-t1.x, -t1.y) if t1.length_squared() > 0.001 else EXPRESS_BERTH_YAW
+							var align_blend := smoothstep(0.80, 1.0, u1)
+							_express_yaw = _step_angle(_express_yaw, lerp_angle(curve_yaw, EXPRESS_BERTH_YAW, align_blend), 0.62 * delta)
 				target_buoy = 1.0
 
 			"berthing_lateral":
-				if hq_urgent_yield:
+				if hq_yield:
 					_begin_express_departing(true)
 					_express_depart_stage = 1
 				else:
 					var clear_z := maxf(0.0, _express_pos.y - EXPRESS_BERTH.y)
 					var lat_target := lerpf(0.42, EXPRESS_LATERAL_MPS, smoothstep(0.0, 5.5, clear_z))
 					_express_speed = move_toward(_express_speed, lat_target, 0.90 * delta)
-					# Keep 0.6m West clearance off Floating Pier until aligned with berth Z, then gently kiss fenders!
-					var target_x := (EXPRESS_BERTH.x - 0.60) if clear_z > 1.2 else EXPRESS_BERTH.x
-					_express_pos.x = move_toward(_express_pos.x, target_x, 0.85 * delta)
+					_express_pos.x = move_toward(_express_pos.x, EXPRESS_BERTH.x, 0.85 * delta)
 					_express_pos.y = maxf(EXPRESS_BERTH.y, _express_pos.y - _express_speed * delta)
 					_express_yaw = _step_angle(_express_yaw, EXPRESS_BERTH_YAW, 0.72 * delta)
 					target_buoy = smoothstep(0.0, 7.0, clear_z)
@@ -1880,6 +1916,16 @@ func _update_express_ferry(delta: float, immediate: bool) -> void:
 
 	if _express_mooring_rig != null:
 		_express_mooring_rig.visible = is_berthed
+	if _express_gangway_collider != null:
+		_express_gangway_collider.disabled = not is_berthed
+
+	# Scale Express Ferry unshaded nav lights & cabin glow cleanly by GameState.night_factor (zero alloc!)
+	if _express_nav_mat != null:
+		var nf := clampf(float(_game_state.night_factor), 0.0, 1.0) if _game_state != null else 0.0
+		if immediate or absf(nf - _express_last_night_factor) > 0.012:
+			_express_last_night_factor = nf
+			var nav_gain := lerpf(0.42, 2.55, nf)
+			_express_nav_mat.albedo_color = Color(nav_gain, nav_gain, nav_gain, 1.0)
 
 	var is_forward_sailing := (
 		_express_phase == "offshore_cruise"

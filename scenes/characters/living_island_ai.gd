@@ -110,6 +110,8 @@ var npcs: Array[IslandNPC] = []
 var _player_ref: Node3D = null
 var _jog_track_3d: PackedVector3Array = PackedVector3Array()
 var _last_phase_key: String = ""
+var _last_sched_int_key: int = -1
+var _last_sched_order: String = ""
 var _last_time_hours: float = -1.0
 var _schedule_check_accum: float = 0.0
 var _pair_chat_timer: float = 4.0
@@ -150,6 +152,11 @@ var _last_hide_for_interior: bool = false
 
 # V8.0.0 Cached Commander Family NPC refs (fam_wife, fam_son, fam_daughter) for zero-scan Tablet Tab 3 API
 var _family_npcs: Array[IslandNPC] = []
+# OPT-4 Zero-allocation caches & reusable scratch buffers (cleared in _exit_tree)
+var _student_npcs: Array[IslandNPC] = []
+var _pair_candidates_buf: Array[IslandNPC] = []
+var _pair_a_buf: Array[IslandNPC] = []
+var _pair_b_buf: Array[IslandNPC] = []
 
 
 func _ready() -> void:
@@ -171,6 +178,10 @@ func _exit_tree() -> void:
 	_gate_guard_cd.clear()
 	_vball_players.clear()
 	_family_npcs.clear()
+	_student_npcs.clear()
+	_pair_candidates_buf.clear()
+	_pair_a_buf.clear()
+	_pair_b_buf.clear()
 	_player_ref = null
 	_c295_transport_ref = null
 	_atc_ref = null
@@ -234,6 +245,8 @@ func reset_for_session() -> void:
 	_garrison_order = ""
 	_garrison_order_timer = 0.0
 	_last_phase_key = ""
+	_last_sched_int_key = -1
+	_last_sched_order = ""
 	_schedule_check_accum = 0.0
 	_pair_chat_timer = 4.0
 	_gate_guard_scan_accum = 0.0
@@ -295,6 +308,8 @@ func set_combat_alert_active(active: bool) -> void:
 	if _brain_director != null and is_instance_valid(_brain_director):
 		_brain_director.set_garrison_order_state(_garrison_order, _combat_alert_active)
 	_last_phase_key = ""
+	_last_sched_int_key = -1
+	_last_sched_order = ""
 	apply_schedule_for_hour(GameState.time_of_day, false)
 	if _brain_director != null and is_instance_valid(_brain_director):
 		_brain_director.on_combat_alert_changed(active)
@@ -308,6 +323,8 @@ func set_garrison_order(order_id: String, duration_sec: float = 60.0) -> void:
 	if _brain_director != null and is_instance_valid(_brain_director):
 		_brain_director.set_garrison_order_state(_garrison_order, _combat_alert_active)
 	_last_phase_key = ""
+	_last_sched_int_key = -1
+	_last_sched_order = ""
 	apply_schedule_for_hour(GameState.time_of_day, false)
 	if _brain_director != null and is_instance_valid(_brain_director):
 		if order_id == "combat_alert" and prev_order != "combat_alert":
@@ -376,6 +393,8 @@ func _process(delta: float) -> void:
 			if _brain_director != null and is_instance_valid(_brain_director):
 				_brain_director.set_garrison_order_state(_garrison_order, _combat_alert_active)
 			_last_phase_key = ""
+			_last_sched_int_key = -1
+			_last_sched_order = ""
 			apply_schedule_for_hour(GameState.time_of_day, false)
 			if ended_order == "combat_alert" and not _combat_alert_active and _brain_director != null and is_instance_valid(_brain_director):
 				_brain_director.on_combat_alert_changed(false)
@@ -388,14 +407,13 @@ func _process(delta: float) -> void:
 		var hour_jump := absf(hr - _last_time_hours)
 		if hour_jump > 12.0:
 			hour_jump = 24.0 - hour_jump
-		var phase_key := _compute_schedule_key(hr)
-		if phase_key != _last_phase_key or hour_jump > 0.75:
+		var sched_int := _compute_schedule_int_key(hr)
+		if sched_int != _last_sched_int_key or _garrison_order != _last_sched_order or _last_phase_key.is_empty() or hour_jump > 0.75:
 			var snap := (hour_jump > 0.75)
 			apply_schedule_for_hour(hr, snap)
 		else:
-			for npc in npcs:
-				if npc.is_student:
-					npc.sync_student_outfit_and_backpack(hr)
+			for i in range(_student_npcs.size()):
+				_student_npcs[i].sync_student_outfit_and_backpack(hr)
 		_last_time_hours = hr
 
 	# Animate parabolic flying volleyball during 16:30-19:30 floodlit match when outdoors
@@ -548,6 +566,28 @@ func _is_c295m_terminal_rush() -> bool:
 	return false
 
 
+func _compute_schedule_int_key(hr: float) -> int:
+	# OPT-4: Zero-allocation packed integer key for 0.40s schedule polling!
+	var phase_idx := _get_time_phase_idx(hr)         # 0..9 (4 bits)
+	var radar_shift := int(floor(hr / 8.0)) % 3      # 0..2 (2 bits)
+	var guard_shift := int(floor(hr / 4.0)) % 2      # 0..1 (1 bit)
+	var mkt_v := _get_market_vendor_window(hr)       # 0..2 (2 bits)
+	var mkt_s := _get_market_shop_session(hr)        # 0..3 (2 bits)
+	var fam_k := _get_family_slot_key(hr)            # 0..19 (5 bits)
+	var alert_bit := 1 if _combat_alert_active else 0
+	var c295_bit := 1 if _is_c295m_terminal_rush() else 0
+	return (
+		phase_idx
+		| (radar_shift << 4)
+		| (guard_shift << 6)
+		| (mkt_v << 7)
+		| (mkt_s << 9)
+		| (fam_k << 11)
+		| (alert_bit << 16)
+		| (c295_bit << 17)
+	)
+
+
 func _compute_schedule_key(hr: float) -> String:
 	var phase := _get_time_phase(hr)
 	var radar_shift := int(floor(hr / 8.0)) % 3
@@ -558,6 +598,28 @@ func _compute_schedule_key(hr: float) -> String:
 	var alert_tag := "A1" if _combat_alert_active else "A0"
 	var c295_tag := "C1" if _is_c295m_terminal_rush() else "C0"
 	return "%s_R%d_G%d_MV%d_MS%d_F%d_%s_%s_O:%s" % [phase, radar_shift, guard_shift, mkt_v, mkt_s, fam_k, alert_tag, c295_tag, _garrison_order]
+
+
+func _get_time_phase_idx(hr: float) -> int:
+	if hr >= 5.25 and hr < 6.25:
+		return 1 # dawn_jog
+	if hr >= 6.25 and hr < 7.0:
+		return 2 # flag_ceremony
+	if hr >= 7.0 and hr < 8.5:
+		return 3 # morning_work
+	if hr >= 8.5 and hr < 11.5:
+		return 4 # hq561_morning
+	if hr >= 11.5 and hr < 13.5:
+		return 5 # noon_lunch
+	if hr >= 13.5 and hr < 14.85:
+		return 6 # afternoon_drill
+	if hr >= 14.85 and hr < 16.25:
+		return 7 # fleet_return
+	if hr >= 16.25 and hr < 18.25:
+		return 8 # sports_sunset
+	if hr >= 18.25 and hr < 21.5:
+		return 9 # cultural_night
+	return 0 # night_watch
 
 
 func _get_time_phase(hr: float) -> String:
@@ -584,6 +646,8 @@ func _get_time_phase(hr: float) -> String:
 
 func apply_schedule_for_hour(hr: float, immediate_snap: bool = false) -> void:
 	_last_time_hours = hr
+	_last_sched_int_key = _compute_schedule_int_key(hr)
+	_last_sched_order = _garrison_order
 	_last_phase_key = _compute_schedule_key(hr)
 	var phase := _get_time_phase(hr)
 	var radar_shift := int(floor(hr / 8.0)) % 3
@@ -816,7 +880,7 @@ func _trigger_random_paired_conversation() -> void:
 	if npcs.size() < 2 or _player_ref == null or not is_instance_valid(_player_ref):
 		return
 	var ppos := _player_ref.global_position
-	var candidates: Array[IslandNPC] = []
+	_pair_candidates_buf.clear()
 	for npc in npcs:
 		if not npc.is_talkable_in_current_context():
 			continue
@@ -827,28 +891,31 @@ func _trigger_random_paired_conversation() -> void:
 		if npc.goal_activity == "sleep_lie" or npc.goal_activity == "pushup" or npc.goal_activity == "salute" or npc.goal_activity == "pull_up" or npc.goal_activity == "pull_up_high" or npc.goal_activity == "parallel_dips":
 			continue
 		if npc.global_position.distance_squared_to(ppos) <= 28.0 * 28.0:
-			candidates.append(npc)
+			_pair_candidates_buf.append(npc)
 
-	if candidates.size() < 2:
+	var cand_cnt := _pair_candidates_buf.size()
+	if cand_cnt < 2:
 		return
 
-	# Collect ALL valid nearby pairs and rotate randomly across them (never stuck on candidates[0]/[1]!)
-	var valid_pairs: Array[Array] = []
-	for i in range(candidates.size()):
-		var a := candidates[i]
-		for j in range(i + 1, candidates.size()):
-			var b := candidates[j]
+	# Collect ALL valid nearby pairs using reusable flat buffers (OPT-4: zero per-call Array allocations!)
+	_pair_a_buf.clear()
+	_pair_b_buf.clear()
+	for i in range(cand_cnt):
+		var a := _pair_candidates_buf[i]
+		for j in range(i + 1, cand_cnt):
+			var b := _pair_candidates_buf[j]
 			var d2 := a.global_position.distance_squared_to(b.global_position)
 			if d2 >= 0.8 * 0.8 and d2 <= 5.5 * 5.5:
-				valid_pairs.append([a, b])
+				_pair_a_buf.append(a)
+				_pair_b_buf.append(b)
 
-	if valid_pairs.is_empty():
+	var pair_cnt := _pair_a_buf.size()
+	if pair_cnt == 0:
 		return
 
-	_pair_rng_offset = (_pair_rng_offset + 1 + (int(Time.get_ticks_msec() / 500) % 3)) % valid_pairs.size()
-	var chosen := valid_pairs[_pair_rng_offset]
-	var speaker: IslandNPC = chosen[0] as IslandNPC
-	var listener: IslandNPC = chosen[1] as IslandNPC
+	_pair_rng_offset = (_pair_rng_offset + 1 + (int(Time.get_ticks_msec() / 500) % 3)) % pair_cnt
+	var speaker: IslandNPC = _pair_a_buf[_pair_rng_offset]
+	var listener: IslandNPC = _pair_b_buf[_pair_rng_offset]
 	if (_pair_rng_offset % 2) == 1:
 		var tmp := speaker
 		speaker = listener
@@ -1233,7 +1300,7 @@ func _resolve_goal_for_npc(
 		if post_idx == 3:
 			return _indoor("aewc_bunker", "aewc_sam_4", "type_console", "sit_talk", "none", "clipboard", _get_door_return_pos("aewc_bunker"))
 		if is_vball_hours:
-			if post_idx == 4:
+			if post_idx == 4 and eff_hr < 18.5:
 				return _indoor("bastion_ops", "bastion_console_2", "type_console", "sit_talk", "none", "clipboard", _get_door_return_pos("bastion_ops"))
 			if post_idx == 0:
 				return _vball(0, 0)
@@ -1610,7 +1677,7 @@ func _resolve_goal_for_npc(
 					return _indoor("school", "teacher", "talk_pair", "patrol_talk", "book", "clipboard", sch_door)
 				"noon_lunch": return _indoor("civilian_house_2", "eat_dinner", "eat_meal", "sit_talk", "none", "none", t1_door)
 				"afternoon_drill", "fleet_return":
-					return _indoor("school", "teacher", "patrol_talk", "read_book", "book", "book", sch_door)
+					return _indoor("school", "teacher", "patrol_talk", "idle", "book", "book", sch_door)
 				"sports_sunset":
 					return _outdoor(Vector3(-140.0, 2.52, -222.0), 0.0, "talk_pair", "wave", "book", 2.5)
 				_: return _indoor("civilian_house_2", "sleep", "sleep_lie", "sleep_lie", "none", "none", t1_door)
@@ -1622,7 +1689,7 @@ func _resolve_goal_for_npc(
 			if eff_hr >= 18.5 and eff_hr < 19.5:
 				return _outdoor(VBALL_EAST_PROMENADE_SPOTS[3], PI * 0.5, "wave", "talk_pair", "none", 1.1)
 			if eff_hr >= 19.75 and eff_hr < 21.0:
-				return _indoor("library_hall", "bookshelf_browse", "read_book", "patrol_talk", "book", "book", lib_door)
+				return _indoor("library_hall", "bookshelf_browse", "patrol_talk", "idle", "book", "book", lib_door)
 			if eff_hr >= 19.5 and eff_hr < 19.75:
 				return _outdoor(Vector3(-216.2, 2.52, -206.2), 0.35, "talk_pair", "wave", "tea_cup", 1.4)
 			match phase:
@@ -1632,7 +1699,7 @@ func _resolve_goal_for_npc(
 					return _indoor("school", "ms_teacher", "talk_pair", "patrol_talk", "book", "clipboard", sch_door)
 				"noon_lunch": return _indoor("civilian_house_7", "eat_dinner", "eat_meal", "sit_talk", "none", "none", t2_door)
 				"afternoon_drill", "fleet_return":
-					return _indoor("school", "ms_teacher", "patrol_talk", "read_book", "book", "clipboard", sch_door)
+					return _indoor("school", "ms_teacher", "patrol_talk", "idle", "book", "book", sch_door)
 				"sports_sunset":
 					return _outdoor(Vector3(-145.0, 2.52, -222.0), 0.0, "talk_pair", "wave", "book", 2.5)
 				_: return _indoor("civilian_house_7", "sleep", "sleep_lie", "sleep_lie", "none", "none", t2_door)
@@ -2008,7 +2075,7 @@ func _resolve_commander_family_goal(
 		if hr >= 18.5 and hr < 19.25:
 			return _canteen_seat(1)
 		if hr >= 19.25 and hr < 19.75:
-			return _indoor("library_hall", "bookshelf_browse", "read_book", "sit_talk", "book", "book", lib_door)
+			return _indoor("library_hall", "bookshelf_browse", "patrol_talk", "idle", "book", "book", lib_door)
 		if hr >= 19.75 and hr < 21.0:
 			return _indoor("commander_home", "study_son", "study_class", "read_book", "book", "book", home_door)
 		if hr >= 21.0 and hr < 21.75:
@@ -2050,7 +2117,7 @@ func _resolve_hospital_patient_goal(id: String, phase: String, cli_door: Vector3
 			if id == "fish_7":
 				return _indoor("medical_clinic", "ward_bed_1", "sleep_lie", "sleep_lie", "none", "none", cli_door)
 			if id == "fish_8":
-				return _indoor("medical_clinic", "exam_patient", "sit_chair", "sit_talk", "none", "none", cli_door)
+				return _indoor("medical_clinic", "exam_patient", "sleep_lie", "sleep_lie", "none", "none", cli_door)
 			if id == "civ_5":
 				return _indoor("medical_clinic", "wait_chair_1", "sit_chair", "sit_talk", "none", "none", cli_door)
 		"morning_work":
@@ -2059,7 +2126,7 @@ func _resolve_hospital_patient_goal(id: String, phase: String, cli_door: Vector3
 			if id == "fam_3":
 				return _indoor("medical_clinic", "ward_bed_2", "sleep_lie", "sleep_lie", "none", "none", cli_door)
 			if id == "fam_5":
-				return _indoor("medical_clinic", "exam_patient", "sit_chair", "sit_talk", "none", "none", cli_door)
+				return _indoor("medical_clinic", "exam_patient", "sleep_lie", "sleep_lie", "none", "none", cli_door)
 			if id == "fam_4":
 				return _indoor("medical_clinic", "wait_chair_1", "sit_chair", "sit_talk", "none", "none", cli_door)
 			if id == "vis_3":
@@ -2070,7 +2137,7 @@ func _resolve_hospital_patient_goal(id: String, phase: String, cli_door: Vector3
 			if id == "fam_3":
 				return _indoor("medical_clinic", "ward_bed_2", "sleep_lie", "sleep_lie", "none", "none", cli_door)
 			if id == "fam_5":
-				return _indoor("medical_clinic", "exam_patient", "sit_chair", "sit_talk", "none", "none", cli_door)
+				return _indoor("medical_clinic", "exam_patient", "sleep_lie", "sleep_lie", "none", "none", cli_door)
 			if id == "fam_4":
 				return _indoor("medical_clinic", "wait_chair_1", "sit_chair", "sit_talk", "none", "none", cli_door)
 			if id == "fish_8":
@@ -2081,7 +2148,7 @@ func _resolve_hospital_patient_goal(id: String, phase: String, cli_door: Vector3
 			if id == "fam_3":
 				return _indoor("medical_clinic", "ward_bed_2", "sleep_lie", "sleep_lie", "none", "none", cli_door)
 			if id == "vis_3":
-				return _indoor("medical_clinic", "exam_patient", "sit_chair", "sit_talk", "none", "none", cli_door)
+				return _indoor("medical_clinic", "exam_patient", "sleep_lie", "sleep_lie", "none", "none", cli_door)
 			if id == "fam_5":
 				return _indoor("medical_clinic", "wait_chair_1", "sit_chair", "sit_talk", "none", "none", cli_door)
 		"afternoon_drill":
@@ -2090,7 +2157,7 @@ func _resolve_hospital_patient_goal(id: String, phase: String, cli_door: Vector3
 			if id == "fam_3":
 				return _indoor("medical_clinic", "ward_bed_2", "sleep_lie", "sleep_lie", "none", "none", cli_door)
 			if id == "fish_7":
-				return _indoor("medical_clinic", "exam_patient", "sit_chair", "sit_talk", "none", "none", cli_door)
+				return _indoor("medical_clinic", "exam_patient", "sleep_lie", "sleep_lie", "none", "none", cli_door)
 			if id == "civ_3":
 				return _indoor("medical_clinic", "wait_chair_1", "sit_chair", "sit_talk", "none", "none", cli_door)
 			if id == "vis_4":
@@ -2099,7 +2166,7 @@ func _resolve_hospital_patient_goal(id: String, phase: String, cli_door: Vector3
 			if id == "fish_6":
 				return _indoor("medical_clinic", "ward_bed_1", "sleep_lie", "sleep_lie", "none", "none", cli_door)
 			if id == "fish_7":
-				return _indoor("medical_clinic", "exam_patient", "sit_chair", "sit_talk", "none", "none", cli_door)
+				return _indoor("medical_clinic", "exam_patient", "sleep_lie", "sleep_lie", "none", "none", cli_door)
 			if id == "fam_3":
 				return _indoor("medical_clinic", "wait_chair_1", "sit_chair", "sit_talk", "none", "none", cli_door)
 			if id == "fam_5":
@@ -2110,7 +2177,7 @@ func _resolve_hospital_patient_goal(id: String, phase: String, cli_door: Vector3
 			if id == "fish_8":
 				return _indoor("medical_clinic", "ward_bed_2", "sleep_lie", "sleep_lie", "none", "none", cli_door)
 			if id == "fam_5":
-				return _indoor("medical_clinic", "exam_patient", "sit_chair", "sit_talk", "none", "none", cli_door)
+				return _indoor("medical_clinic", "exam_patient", "sleep_lie", "sleep_lie", "none", "none", cli_door)
 			if id == "civ_4":
 				return _indoor("medical_clinic", "wait_chair_1", "sit_chair", "sit_talk", "none", "none", cli_door)
 			if id == "fam_3":
@@ -2121,7 +2188,7 @@ func _resolve_hospital_patient_goal(id: String, phase: String, cli_door: Vector3
 			if id == "fish_8":
 				return _indoor("medical_clinic", "ward_bed_2", "sleep_lie", "sleep_lie", "none", "none", cli_door)
 			if id == "fish_7":
-				return _indoor("medical_clinic", "exam_patient", "sit_chair", "sit_talk", "none", "none", cli_door)
+				return _indoor("medical_clinic", "exam_patient", "sleep_lie", "sleep_lie", "none", "none", cli_door)
 			if id == "fam_5":
 				return _indoor("medical_clinic", "wait_chair_1", "sit_chair", "sit_talk", "none", "none", cli_door)
 		_:
@@ -2130,7 +2197,7 @@ func _resolve_hospital_patient_goal(id: String, phase: String, cli_door: Vector3
 			if id == "fish_8":
 				return _indoor("medical_clinic", "ward_bed_2", "sleep_lie", "sleep_lie", "none", "none", cli_door)
 			if id == "fam_5":
-				return _indoor("medical_clinic", "exam_patient", "sit_chair", "sit_talk", "none", "none", cli_door)
+				return _indoor("medical_clinic", "exam_patient", "sleep_lie", "sleep_lie", "none", "none", cli_door)
 			if id == "vis_4":
 				return _indoor("medical_clinic", "wait_chair_1", "sit_chair", "sit_talk", "none", "none", cli_door)
 	return {}
@@ -2241,10 +2308,12 @@ func _indoor(
 	alt_prop: String,
 	door_pos: Vector3
 ) -> Dictionary:
-	# Strict Wave 1 Seated Guardrail: NEVER assign a standing alt_activity to a seated schedule block!
+	# Bidirectional Seated Guardrail: never mix standing/seated alt_activity on the same slot!
 	var safe_alt_act := alt_act
 	if HumanoidRigHelper.is_seated_activity(act) and not HumanoidRigHelper.is_seated_activity(safe_alt_act):
 		safe_alt_act = "sit_talk"
+	elif not HumanoidRigHelper.is_seated_activity(act) and act != "sleep_lie" and HumanoidRigHelper.is_seated_activity(safe_alt_act):
+		safe_alt_act = "patrol_talk"
 	return {
 		"mode": "indoor",
 		"building_id": building_id,
@@ -2391,7 +2460,7 @@ func _spawn_all_56_npcs() -> void:
 	var pal_medic := _make_palette("khaki", Color(0.68, 0.62, 0.46), Color(0.22, 0.30, 0.24), Color(0.86, 0.18, 0.18), "field_cap", Color(0.64, 0.58, 0.42), true, false, "male_adult", "tanned")
 	var pal_fisherman := _make_palette("civilian", Color(0.26, 0.50, 0.68), Color(0.24, 0.28, 0.34), Color(0.82, 0.68, 0.32), "fisherman_hat", Color(0.88, 0.79, 0.56), true, true, "male_adult", "deep")
 	var pal_fisherman2 := _make_palette("civilian", Color(0.68, 0.36, 0.26), Color(0.22, 0.26, 0.30), Color(0.74, 0.64, 0.42), "fisherman_hat", Color(0.88, 0.79, 0.56), true, true, "male_adult", "tanned")
-	var pal_teacher := _make_palette("civilian", Color(0.86, 0.92, 0.98), Color(0.18, 0.24, 0.36), Color(0.42, 0.28, 0.18), "none", Color.WHITE, true, false, "male_adult", "fair")
+	var pal_teacher := _make_palette("ao_dai", Color(0.76, 0.88, 0.96), Color(0.95, 0.96, 0.98), Color(0.94, 0.80, 0.34), "hair_bun", Color.WHITE, false, false, "female_adult", "fair")
 	var pal_teacher_ms := _make_palette("civilian", Color(0.80, 0.90, 0.96), Color(0.16, 0.20, 0.30), Color(0.32, 0.22, 0.14), "none", Color.WHITE, false, false, "male_adult", "medium")
 	var pal_monk := _make_palette("monk_robe", Color(0.56, 0.38, 0.20), Color(0.50, 0.34, 0.18), Color(0.84, 0.60, 0.18), "none", Color.WHITE, false, false, "monk_elder", "monk", Color(0.86, 0.58, 0.14))
 
@@ -2452,7 +2521,7 @@ func _spawn_all_56_npcs() -> void:
 	var roster: Array[Dictionary] = [
 		# --- 1. Command & Staff (6 Continuous 24/7 HQ Staff + Logistics Officer) ---
 		{"id": "cmd_cos", "name": "Thiếu tá Nguyễn Quang Hùng", "role": "Tham mưu trưởng Đảo", "group": "military", "military": true, "home": "hq_command", "work": "hq_command", "slot": "briefing_1", "appearance": pal_officer_white, "area_report": "Sở Chỉ Huy Liên Hợp vận hành 100%, 3 màn hình tác chiến cập nhật trực tiếp CSB 8002, Kilo 636 HQ-182, HQ-571, UAV-01 và trực thăng tiếp tế VN-8618!", "dialogues": PackedStringArray(["Báo cáo Thủ Trưởng! Ban Tham mưu trực 24/24 bên Sa bàn 3D, toàn đảo duy trì SSCĐ cấp 1!", "Các trận địa S-400 Tây Bắc, Đông Bắc và Bastion-P Đông Nam đều đồng bộ tọa độ với Sở Chỉ Huy!", "Mời Thủ Trưởng kiểm tra 3 màn hình tác chiến lớn hoặc bấm [E] nghe báo cáo tổng hợp!"])},
-		{"id": "cmd_pol", "name": "Trung tá Trần Văn Bình", "role": "Chính ủy / Chính trị viên Đảo", "group": "military", "military": true, "home": "marine_barracks", "work": "hq_command", "slot": "briefing_2", "appearance": pal_officer_white, "area_report": "Tinh thần cán bộ chiến sĩ trên Đảo Trường Sa Lớn, Nhà Giàn DK1/15 và 6 hộ dân Thị trấn đạt mức rất cao!", "dialogues": PackedStringArray(["Báo cáo Thủ Trưởng, tinh thần quân dân toàn đảo và 5 chiến sĩ Nhà Giàn DK1/15 rất vững vàng!", "Chợ Thị Trấn Trường Sa sáng chiều nhộn nhịp, bà con phấn khởi đón tàu đất liền HQ-571 cập bến!", "Tối nay 18h30 mời Thủ Trưởng dự Đêm Văn Nghệ giao lưu quân dân tại Nhà Văn Hóa!"])},
+		{"id": "cmd_pol", "name": "Trung tá Trần Văn Bình", "role": "Chính ủy / Chính trị viên Đảo", "group": "military", "military": true, "home": "marine_barracks", "work": "hq_command", "slot": "briefing_2", "appearance": pal_officer_white, "area_report": "Tinh thần cán bộ chiến sĩ trên Đảo Trường Sa Lớn, Nhà Giàn DK1/15 và 11 hộ dân Thị trấn đạt mức rất cao!", "dialogues": PackedStringArray(["Báo cáo Thủ Trưởng, tinh thần quân dân toàn đảo và 5 chiến sĩ Nhà Giàn DK1/15 rất vững vàng!", "Chợ Thị Trấn Trường Sa sáng chiều nhộn nhịp, bà con phấn khởi đón tàu đất liền HQ-571 cập bến!", "Tối nay 18h30 mời Thủ Trưởng dự Đêm Văn Nghệ giao lưu quân dân tại Nhà Văn Hóa!"])},
 		{"id": "cmd_ops", "name": "Đại úy Lê Minh Tuấn", "role": "Sĩ quan Trực Hạm đội", "group": "military", "military": true, "home": "hq_command", "work": "hq_command", "slot": "briefing_3", "appearance": pal_officer_khaki, "area_report": "Hải đồ biên đội thực theo dõi chặt chẽ CSB 8002, Kilo 636 HQ-182, biên đội Molniya 377-378-375 và tàu vận tải HQ-571!", "dialogues": PackedStringArray(["Báo cáo Thủ Trưởng! Hải đồ biên đội cập nhật liên tục vị trí CSB 8002, Kilo 636 HQ-182 và HQ-571!", "Biên đội tên lửa Molniya 377-378-375 cùng tàu cá ngư dân ngoài khơi đều nằm trong vùng bảo vệ an toàn!", "Mọi lệnh điều động hạm đội từ Bảng Chỉ Huy Chiến Thuật đều truyền thẳng tới đài chỉ huy tàu tức thì!"])},
 		{"id": "hq_comms", "name": "Thượng sĩ Vũ Đức Mạnh", "role": "Chiến sĩ Thông tin Điện đài · Sở Chỉ Huy", "group": "military", "military": true, "home": "hq_command", "work": "hq_command", "slot": "hq_radio_slot", "appearance": pal_sailor, "area_report": "Đài vô tuyến HF/VHF kết nối thông suốt 24/24 với Nhà Giàn DK1/15, Song Tử Tây, Sinh Tồn và Bộ Tư lệnh Vùng 4 Hải quân!", "dialogues": PackedStringArray(["Báo cáo Thủ Trưởng! Kênh vô tuyến HF/VHF với Nhà Giàn DK1/15 và Vùng 4 Hải quân rõ nét 100%!", "Tín hiệu liên lạc trực thăng tiếp tế VN-8618 và đài canh cứu hộ biển luôn giữ thông suốt từng giây!", "Thủ Trưởng có thể bấm [E] ngay tại Đài Radio để trao đổi trực tiếp với Đại úy Lê Văn Hùng ngoài DK1/15!"])},
 		{"id": "hq_aide", "name": "Binh nhất Nguyễn Hữu Tài", "role": "Chiến sĩ Văn thư · Phục vụ Sở Chỉ Huy", "group": "military", "military": true, "home": "hq_command", "work": "hq_command", "slot": "hq_aide_slot", "appearance": pal_sailor, "area_report": "Sổ trực ban, điện mật từ Bộ Tư lệnh Vùng 4 và ấm trà nóng luôn sẵn sàng phục vụ Thủ Trưởng cùng kíp trực Sở Chỉ Huy!", "dialogues": PackedStringArray(["Em báo cáo Thủ Trưởng! Sổ trực ban tổng hợp và công điện mới từ Vùng 4 đã xếp gọn trên bàn Văn thư!", "Mời Thủ Trưởng dùng chén trà nóng Trường Sa, các đồng chí sĩ quan trực ban đang bám sát 3 màn hình tác chiến!", "Đường dây nóng màu đỏ Vùng 4 và máy in lệnh chiến thuật hoạt động ổn định 100% ạ!"])},
@@ -2490,7 +2559,7 @@ func _spawn_all_56_npcs() -> void:
 		{"id": "vis_1", "name": "Nhà báo Trần Thanh Tùng", "role": "Đoàn Công tác Đất liền", "group": "visitor", "military": false, "home": "guest_house", "work": "guest_house", "appearance": pal_visitor, "dialogues": PackedStringArray(["Chào Thủ Trưởng! Đặt chân lên Trường Sa Lớn xanh mát thế này thật sự xúc động quá!", "Tôi vừa chụp được bộ ảnh bình minh Cột Mốc Chủ Quyền tuyệt đẹp!"])},
 		{"id": "vis_2", "name": "NSƯT Phạm Ngọc Anh", "role": "Đoàn Văn công Đất liền", "group": "visitor", "military": false, "home": "guest_house", "work": "library_hall", "appearance": pal_fem_artist, "dialogues": PackedStringArray(["Tối nay 18h30 mời Thủ Trưởng ghé Nhà Văn Hóa nghe bọn em hát Nơi Đảo Xa nhé!"])},
 		{"id": "vis_3", "name": "Kỹ sư Lê Hoàng Việt", "role": "Đoàn Công tác Hà Nội", "group": "visitor", "military": false, "home": "guest_house", "work": "guest_house", "appearance": pal_civ_c, "dialogues": PackedStringArray(["Hệ thống điện mặt trời và lọc nước ngọt trên đảo hiện đại ngoài sức tưởng tượng, thưa Thủ Trưởng!"])},
-		{"id": "vis_4", "name": "Chị Võ Thị Kim Ngân", "role": "Đoàn Đại biểu TP.HCM", "group": "visitor", "military": false, "home": "guest_house", "work": "guest_house", "appearance": pal_fem_lotus, "dialogues": PackedStringArray(["Các em nhỏ ở Trường Tiểu học Trường Sa lễ phép và học giỏi lắm anh Thủ Trưởng ạ!"])},
+		{"id": "vis_4", "name": "Chị Võ Thị Kim Ngân", "role": "Đoàn Đại biểu TP.HCM", "group": "visitor", "military": false, "home": "guest_house", "work": "guest_house", "appearance": pal_fem_lotus, "dialogues": PackedStringArray(["Các em nhỏ ở Trường Tiểu - Trung Học Trường Sa lễ phép và học giỏi lắm anh Thủ Trưởng ạ!"])},
 
 		# --- 6. 8 Fishing Lock Fishermen (Ngư dân Âu Tàu) ---
 		{"id": "fish_1", "name": "Thuyền trưởng Huỳnh Văn Ba", "role": "Ngư dân Bình Định", "group": "fisherman", "military": false, "home": "seafood_house", "work": "seafood_house", "appearance": pal_fisherman, "dialogues": PackedStringArray(["Cảm ơn Thủ Trưởng và bộ đội nhiều lắm! Có Âu Tàu Trường Sa bà con yên tâm vươn khơi!", "Chiều nay 15h tàu cá tụi tôi cập bến đầy khoang cá ngừ đại dương luôn!"])},
@@ -2508,7 +2577,7 @@ func _spawn_all_56_npcs() -> void:
 		{"id": "med_nurse", "name": "Y tá Đại úy Lê Thị Hồng Nhung", "role": "Điều dưỡng Quân Dân Y", "group": "medical", "military": true, "home": "medical_clinic", "work": "medical_clinic", "slot": "pharmacy", "appearance": pal_nurse_fem, "dialogues": PackedStringArray(["Em chào Thủ Trưởng! Tủ thuốc, tủ lạnh vắc-xin và phòng điều trị nội trú luôn ngăn nắp sạch sẽ ạ!"])},
 		{"id": "med_nurse_2", "name": "Điều dưỡng Trung úy Phạm Thị Mai", "role": "Điều dưỡng Tiếp đón & Theo dõi ECG", "group": "medical", "military": true, "home": "medical_clinic", "work": "medical_clinic", "slot": "triage_desk", "appearance": pal_nurse_fem_2, "area_report": "Quầy tiếp đón, dây truyền dịch và màn hình theo dõi nhịp tim ECG 3 giường bệnh hoạt động liên tục 24/7!", "dialogues": PackedStringArray(["Em chào Thủ Trưởng! Các bệnh nhân nội trú ở khu giường bệnh đều ổn định nhịp tim và được chăm sóc chu đáo ạ!", "Quầy tiếp đón luôn sẵn sàng hướng dẫn bà con và ngư dân khám bệnh bất cứ lúc nào!"])},
 		{"id": "med_medic", "name": "Quân y sĩ Thượng sĩ Đỗ Văn Khải", "role": "Quân y Cấp cứu MEDEVAC", "group": "medical", "military": true, "home": "medical_clinic", "work": "medical_clinic", "slot": "stretcher_prep", "appearance": pal_medic, "area_report": "Xe cứu thương MEDEVAC và khoang cáng cấp cứu trước sảnh Trạm Y Tế luôn sẵn sàng xuất kích trong 60 giây!", "dialogues": PackedStringArray(["Báo cáo Thủ Trưởng! Xe cứu thương và bộ cáng MEDEVAC ngoài mái che luôn kiểm tra sẵn sàng chuyển bệnh nhân ra đường băng 09/27!", "Ban ngày em trực sảnh cấp cứu ngoài trời, tối vào hỗ trợ kíp trực trong Trạm Y tế ạ!"])},
-		{"id": "sch_teacher", "name": "Thầy giáo Trần Minh Khôi", "role": "Giáo viên Tiểu học Trường Sa", "group": "school", "military": false, "home": "civilian_house_2", "work": "school", "slot": "teacher", "appearance": pal_teacher, "dialogues": PackedStringArray(["Chào Thủ Trưởng! Sáng nay lớp học Địa lý Biển Đảo các cháu Tiểu học hào hứng lắm ạ!", "Mời Thủ Trưởng ghé thăm lớp học khi có thời gian nhé!"])},
+		{"id": "sch_teacher", "name": "Cô giáo Nguyễn Minh Thư", "role": "Giáo viên Tiểu học Trường Sa", "group": "school", "military": false, "body_type": "female_adult", "home": "civilian_house_2", "work": "school", "slot": "teacher", "appearance": pal_teacher, "area_report": "Khối Tiểu Học (lớp 1-5) có các em chăm ngoan, bé Minh Anh và các bạn đang học bài Địa lý Biển Đảo rất sôi nổi!", "dialogues": PackedStringArray(["Chào Thủ Trưởng Quốc Thông! Sáng nay lớp Tiểu học của bé Minh Anh học bài Địa lý Biển Đảo hào hứng lắm ạ!", "Các cháu Tiểu học rất ngoan và tự hào về biển đảo quê hương, mời Thủ Trưởng ghé thăm lớp khi có thời gian nhé!"])},
 		{"id": "sch_teacher_2", "name": "Thầy Trần Minh Quân", "role": "Giáo viên THCS Trường Sa", "group": "school", "military": false, "home": "civilian_house_7", "work": "school", "slot": "ms_teacher", "appearance": pal_teacher_ms, "area_report": "Khối Trung Học Cơ Sở (lớp 6-9) học tập nghiêm túc với bản đồ Quần đảo Trường Sa và mô hình Hệ Mặt Trời mới!", "dialogues": PackedStringArray(["Chào Thủ Trưởng Quốc Thông! Em Quốc Minh và các em lớp THCS học môn Khoa học và Địa lý Biển Đảo rất xuất sắc ạ!", "Chiều nay dạy xong thầy trò tụi em ra sân bóng chuyền cổ vũ các chiến sĩ và học sinh thi đấu!"])},
 		{"id": "stu_1", "name": "Bé Minh Khang", "role": "Học sinh Lớp 4 (Nhà 1)", "group": "school", "military": false, "child": true, "is_student": true, "school_level": "primary", "home": "civilian_house_1", "work": "school", "slot": "pri_desk_1", "appearance": pal_stu_boy1, "school_appearance": pal_stu_boy1, "casual_appearance": pal_stu_casual1, "dialogues": PackedStringArray(["Cháu chào bác Thủ Trưởng ạ! Lớn lên cháu muốn lái tàu ngầm Kilo 636 giống bác!"])},
 		{"id": "stu_2", "name": "Bé Ngọc Hân", "role": "Học sinh Lớp 3 (Nhà 2)", "group": "school", "military": false, "child": true, "is_student": true, "school_level": "primary", "home": "civilian_house_2", "work": "school", "slot": "pri_desk_2", "appearance": pal_stu_girl1, "school_appearance": pal_stu_girl1, "casual_appearance": pal_stu_casual2, "dialogues": PackedStringArray(["Cháu chào chú Thủ Trưởng! Hôm nay cháu với bạn Minh Anh đều được điểm 10 môn Tập đọc đấy ạ!"])},
@@ -2528,7 +2597,7 @@ func _spawn_all_56_npcs() -> void:
 		{"id": "civ_2", "name": "Chị Trần Thị Lan", "role": "Hộ dân Nhà Số 2", "group": "civilian", "military": false, "home": "civilian_house_2", "work": "civilian_house_2", "appearance": pal_fem_coral, "dialogues": PackedStringArray(["Anh Thủ Trưởng đi tuần về ghé nhà em dùng bữa cơm cá biển nóng hổi nhé!"])},
 		{"id": "civ_3", "name": "Chú Nguyễn Văn Hải", "role": "Hộ dân Nhà Số 3", "group": "civilian", "military": false, "home": "civilian_house_3", "work": "civilian_house_3", "appearance": pal_civ_c, "dialogues": PackedStringArray(["Sáng nào chú cũng đi bộ vòng đường chạy 1.05km, gió Trường Sa khỏe người lắm cháu Thủ Trưởng!"])},
 		{"id": "civ_4", "name": "Cô Lê Thị Hoa", "role": "Hộ dân Nhà Số 4", "group": "civilian", "military": false, "home": "civilian_house_4", "work": "civilian_house_4", "appearance": pal_fem_amber, "dialogues": PackedStringArray(["Đảo mình ngày càng khang trang, tối nào bà con cũng ra ngắm Hoa Bàng Vuông nở thơm phức!"])},
-		{"id": "civ_5", "name": "Anh Đỗ Quốc Tuấn", "role": "Kỹ thuật điện nước · Nhà Số 5", "group": "civilian", "military": false, "home": "civilian_house_5", "work": "civilian_house_5", "appearance": pal_civ_a, "dialogues": PackedStringArray(["Báo cáo anh Thủ Trưởng, dàn pin mặt trời 6 hộ dân và đèn đường chạy ổn định 100%!"])},
+		{"id": "civ_5", "name": "Anh Đỗ Quốc Tuấn", "role": "Kỹ thuật điện nước · Nhà Số 5", "group": "civilian", "military": false, "home": "civilian_house_5", "work": "civilian_house_5", "appearance": pal_civ_a, "dialogues": PackedStringArray(["Báo cáo anh Thủ Trưởng, dàn pin mặt trời 11 hộ dân và đèn đường chạy ổn định 100%!"])},
 		{"id": "civ_6", "name": "Chú Võ Văn Sơn", "role": "Hộ dân Nhà Số 6", "group": "civilian", "military": false, "home": "civilian_house_6", "work": "civilian_house_6", "appearance": pal_civ_c, "dialogues": PackedStringArray(["Sống giữa tình quân dân Trường Sa ấm áp thế này, gia đình chú gắn bó mãi với đảo!"])},
 		# --- 8b. 6 Town Family Homemakers & Elders (`fam_1..6` -> warm lived-in family homes all day!) ---
 		{"id": "fam_1", "name": "Chị Nguyễn Thị Hương", "role": "Nội trợ · Gia đình Nhà Số 1", "group": "family", "military": false, "home": "civilian_house_1", "work": "civilian_house_1", "appearance": pal_fem_teal, "dialogues": PackedStringArray(["Mời Thủ Trưởng vào nhà ngồi uống chén trà nóng và thưởng thức đĩa trái cây tươi nhé!", "Nhà cửa sáng sủa mát gió biển, các cháu đi học về lúc nào cũng vui rộn ràng!"])},
@@ -2663,6 +2732,7 @@ func _spawn_all_56_npcs() -> void:
 	_gate_guards.clear()
 	_gate_guard_cd.clear()
 	_family_npcs.clear()
+	_student_npcs.clear()
 	_hq_patrol_loop_guard3.clear()
 	_hq_patrol_loop_guard4.clear()
 
@@ -2687,6 +2757,8 @@ func _spawn_all_56_npcs() -> void:
 		npcs.append(npc)
 		if npc.faction_group == "commander_family":
 			_family_npcs.append(npc)
+		if npc.is_student:
+			_student_npcs.append(npc)
 		if npc.faction_group == "airfield_guard" or npc.npc_id == "hq_guard_1" or npc.npc_id == "hq_guard_2":
 			_gate_guards.append(npc)
 			_gate_guard_cd.append(0.0)

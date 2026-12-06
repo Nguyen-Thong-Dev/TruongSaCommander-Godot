@@ -152,6 +152,7 @@ var _board_bg: Image = null
 var _board_img: Image = null
 var _board_tex: ImageTexture = null
 var _board_mat: StandardMaterial3D = null
+var _board_mesh: MeshInstance3D = null
 
 # Per-visit station state
 var _manifest_logged_visit: bool = false
@@ -203,6 +204,12 @@ func _exit_tree() -> void:
 	if _cmd_mgr != null and is_instance_valid(_cmd_mgr):
 		if _cmd_mgr.has_signal("logistics_mission_changed") and _cmd_mgr.is_connected("logistics_mission_changed", _on_logistics_mission_changed):
 			_cmd_mgr.disconnect("logistics_mission_changed", _on_logistics_mission_changed)
+	if _board_mesh != null and is_instance_valid(_board_mesh):
+		_board_mesh.material_override = null
+		if _board_mesh.mesh is PrimitiveMesh:
+			(_board_mesh.mesh as PrimitiveMesh).material = null
+		_board_mesh.mesh = null
+	_board_mesh = null
 	if _board_mat != null:
 		_board_mat.albedo_texture = null
 		_board_mat.emission_texture = null
@@ -734,12 +741,13 @@ func _build_three_tier_pallet_racks_and_stock() -> void:
 			drum_xforms.append(Transform3D(Basis.IDENTITY.scaled(Vector3(0.58, 0.90, 0.58)), Vector3(-5.95 + dx_i, 0.16 + 0.45, -3.55 + dz_i)))
 			drum_cols.append(c_drum_navy if dx_i < 0.0 else (c_drum_red if dz_i < 0.0 else c_drum_yel))
 
-	# Mid-East Quick Resupply Pallet (Medicine & Field Rations — reflects GameState med_kits!)
-	_build_floor_pallet(Vector3(5.65, 0.0, 0.25), Vector3(1.35, 0.14, 1.55))
+	# Mid-East Quick Resupply Pallet shifted +0.06m East (5.65 -> 5.71) cleanly clear of ResupplyCounter!
+	var resup_pallet_x := 5.71
+	_build_floor_pallet(Vector3(resup_pallet_x, 0.0, 0.25), Vector3(1.35, 0.14, 1.55))
 	for mi in range(mini(extra_med_crates, 6)):
 		var mx := -0.28 + float(mi % 2) * 0.58
 		var mz := -0.40 + float((mi >> 1) % 3) * 0.40
-		crate_xforms.append(Transform3D(Basis.IDENTITY.scaled(Vector3(0.48, 0.38, 0.34)), Vector3(5.65 + mx, 0.14 + 0.19, 0.25 + mz)))
+		crate_xforms.append(Transform3D(Basis.IDENTITY.scaled(Vector3(0.48, 0.38, 0.34)), Vector3(resup_pallet_x + mx, 0.14 + 0.19, 0.25 + mz)))
 		crate_cols.append(c_medicine if mi % 2 == 0 else c_ration_b)
 
 	# DK1/15 Waterproof Staged Cargo Crates on NE Packing Pallet (4.25, 0.0, -5.55)
@@ -879,6 +887,7 @@ func _build_manifest_desk_and_live_board() -> void:
 	bmi.position = Vector3(0.0, 2.48, -hd + 0.145)
 	bmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(bmi)
+	_board_mesh = bmi
 
 	# Quartermaster Logistics Manifest Desk (NW-North: -2.60, 0.0, -4.65)
 	var desk := Vector3(-2.60, 0.0, -4.65)

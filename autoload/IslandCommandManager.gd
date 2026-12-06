@@ -66,7 +66,7 @@ const LOGISTICS_MISSIONS: Array[Dictionary] = [
 		"pickup_name": "Kho Hậu Cần Trường Sa",
 		"pickup_pos": Vector3(44.8, 2.52, -124.0),
 		"dropoff_name": "Sân Cấp Cứu Trạm Y Tế Quân Dân Y",
-		"dropoff_pos": Vector3(-124.0, 2.52, -155.0),
+		"dropoff_pos": Vector3(-124.0, 2.52, -158.8),
 		"radius": 12.0,
 		"stock_key": "med_supplies",
 		"stock_delta": 15,
@@ -102,7 +102,7 @@ const LOGISTICS_MISSIONS: Array[Dictionary] = [
 		"pickup_name": "Kho Hậu Cần Trường Sa",
 		"pickup_pos": Vector3(44.8, 2.52, -124.0),
 		"dropoff_name": "Đường Mới Nhà Văn Hóa Trường Sa",
-		"dropoff_pos": Vector3(-198.0, 2.52, -218.0),
+		"dropoff_pos": Vector3(-206.5, 2.52, -216.0),
 		"radius": 12.0,
 		"stock_key": "building_mat",
 		"stock_delta": 15,
@@ -277,8 +277,8 @@ var civic_tasks: Array[Dictionary] = [
 		"icon": "radar",
 		"title": "Kiểm Tra SSCĐ Trận Địa S-400 & Bastion-P",
 		"giver": "Thiếu tá Nguyễn Quang Hùng (Tham mưu trưởng)",
-		"desc": "Kiểm tra trực tiếp trận địa phòng không S-400 Tây Bắc (-203, -285) hoặc phát lệnh huấn luyện Lữ đoàn 147.",
-		"pos": Vector3(-203.4, 2.48, -285.5),
+		"desc": "Kiểm tra trực tiếp trận địa phòng không S-400 Tây Bắc (-221, -280) hoặc phát lệnh huấn luyện Lữ đoàn 147.",
+		"pos": Vector3(-221.0, 2.52, -280.0),
 		"reward": "+6 Uy tín · +3 QĐ",
 		"status": "active",
 	},
@@ -286,7 +286,7 @@ var civic_tasks: Array[Dictionary] = [
 		"id": "visit_school_clinic",
 		"icon": "school",
 		"title": "Thăm Trường Tiểu - Trung Học & Trạm Y Tế Quân Dân Y",
-		"giver": "Thầy giáo Trần Minh Khôi & Bác sĩ Phước",
+		"giver": "Cô giáo Nguyễn Minh Thư & Bác sĩ Phước",
 		"desc": "Ghé thăm lớp học các em nhỏ Trường Tiểu - Trung Học Trường Sa (-142, -230) và kiểm tra thuốc men tại Trạm Y tế.",
 		"pos": Vector3(-142.0, 2.65, -230.0),
 		"reward": "+4 Uy tín · +6 QĐ",
@@ -679,10 +679,10 @@ func issue_garrison_order(order_id: String) -> String:
 			if is_day:
 				if IslandLifeEvents != null:
 					IslandLifeEvents.unlock_diary("d24")
-				GameState.set_gps_pin("Sân Bóng Chuyền 3v3", Vector3(-116.0, 2.52, -125.0), "volleyball")
-				msg = "[CHỈ HUY] GIAO LƯU THỂ THAO: Mở trận Bóng chuyền 3v3 sôi nổi tại Công viên Thể thao Ven Biển Nam!"
+				GameState.set_gps_pin("Sân Bóng Chuyền 3v3", Vector3(-240.0, 2.52, -203.0), "volleyball")
+				msg = "[CHỈ HUY] GIAO LƯU THỂ THAO: Mở trận Bóng chuyền 3v3 sôi nổi tại Sân Bóng Chuyền Khu Văn Hóa Tây!"
 			else:
-				GameState.set_gps_pin("Nhà Văn Hóa · Đêm Guitar", Vector3(-206.4, 2.52, -218.0), "guitar")
+				GameState.set_gps_pin("Nhà Văn Hóa · Đêm Guitar", Vector3(-219.0, 2.52, -212.6), "guitar")
 				msg = "[CHỈ HUY] ĐÊM VĂN NGHỆ TRƯỜNG SA: Ban nhạc Guitar & quân dân hội tụ tại Nhà Văn Hóa!"
 		_:
 			return clear_garrison_order()
@@ -868,9 +868,16 @@ func issue_fleet_order(unit_id: String, mission_id: String) -> String:
 					msg = "[HẠM ĐỘI] Tàu HQ-571 đang triển khai chuyến tiếp tế khẩn cấp hôm nay về Cảng Đất Liền!"
 		"casa212":
 			if _casa212 != null:
-				_casa212.force_recon_sortie()
-				play_sonar_ping()
-				msg = "[KHÔNG QUÂN] CASA-212: Cất cánh bay trinh sát Đường băng 09, quét Radar toàn bộ mục tiêu biển (60s)!"
+				var launched_c212 := bool(_casa212.force_recon_sortie())
+				if launched_c212:
+					play_sonar_ping()
+					msg = "[KHÔNG QUÂN] CASA-212: Cất cánh bay trinh sát Đường băng 09, quét Radar toàn bộ mục tiêu biển (60s)!"
+				else:
+					var storm_hold_c212 := (GameState != null and GameState.storm_factor > 0.60)
+					if storm_hold_c212:
+						msg = "[KHÔNG QUÂN] CASA-212: Đang tạm hoãn xuất kích do bão lớn (ATC Storm Hold)!"
+					else:
+						msg = "[KHÔNG QUÂN] CASA-212 hiện đang thực hiện hành trình bay trinh sát trên không!"
 		"ec225":
 			if _ec225 != null:
 				_ec225.prepare_for_commander()
@@ -1930,11 +1937,19 @@ func approve_dossier(id: String, action: String = "approve") -> Dictionary:
 		return _approval_result(false, clean_id, clean_action, 2, "[PHÊ DUYỆT] Công văn đã được xử lý hoặc không còn hiệu lực.")
 
 	var dossier: Dictionary = _routine_dossiers[found_idx]
+	var meta: Dictionary = dossier.get("meta", {}) as Dictionary if dossier.get("meta") is Dictionary else {}
+	var kind := str(meta.get("kind", dossier.get("category", "")))
+
+	# Never overwrite an active KamAZ-65224 delivery that already has cargo loaded in TO_DROPOFF!
+	if kind == "logistics_dispatch" and _logistics_stage == "TO_DROPOFF":
+		var cur_drop_name := str(_cached_active_mission.get("dropoff_name", "điểm bàn giao"))
+		var busy_msg := "[PHÊ DUYỆT · HẬU CẦN] Xe KamAZ-65224 đang chở hàng tới %s! Hãy hoàn tất dỡ hàng trước khi nhận lệnh điều vận mới." % cur_drop_name
+		command_announced.emit(busy_msg)
+		return _approval_result(false, clean_id, clean_action, 2, busy_msg)
+
 	_routine_dossiers.remove_at(found_idx)
 	approvals_completed_count += 1
 
-	var meta: Dictionary = dossier.get("meta", {}) as Dictionary if dossier.get("meta") is Dictionary else {}
-	var kind := str(meta.get("kind", dossier.get("category", "")))
 	var toast_msg := ""
 	var started_mission: Dictionary = {}
 
@@ -1961,12 +1976,23 @@ func approve_dossier(id: String, action: String = "approve") -> Dictionary:
 			if GameState != null:
 				GameState.trigger_radar_long_scan(45.0)
 				GameState.add_prestige(4.0)
+			var casa_launched := false
 			if _casa212 != null:
-				_casa212.force_recon_sortie()
-				play_sonar_ping()
-			elif _living_ai != null and active_garrison_order.is_empty():
+				casa_launched = bool(_casa212.force_recon_sortie())
+				if casa_launched:
+					play_sonar_ping()
+			var b147_started := false
+			if _living_ai != null and active_garrison_order.is_empty():
 				issue_garrison_order("brigade_training")
-			toast_msg = "[PHÊ DUYỆT · TÁC CHIẾN] Đã duyệt quét Radar tầm xa 3.1km & xuất kích trinh sát CASA-212 bảo vệ Trường Sa! (+4 Uy tín)"
+				b147_started = true
+			if casa_launched and b147_started:
+				toast_msg = "[PHÊ DUYỆT · TÁC CHIẾN] Đã duyệt quét Radar tầm xa 3.1km, Lữ đoàn HQĐB 147 cơ động huấn luyện & xuất kích trinh sát CASA-212! (+4 Uy tín)"
+			elif casa_launched:
+				toast_msg = "[PHÊ DUYỆT · TÁC CHIẾN] Đã duyệt quét Radar tầm xa 3.1km & xuất kích trinh sát CASA-212 bảo vệ Trường Sa! (+4 Uy tín)"
+			elif b147_started:
+				toast_msg = "[PHÊ DUYỆT · TÁC CHIẾN] Đã duyệt quét Radar tầm xa 3.1km & Lữ đoàn HQĐB 147 cơ động huấn luyện (CASA-212 đang bận hoặc tạm hoãn do thời tiết)! (+4 Uy tín)"
+			else:
+				toast_msg = "[PHÊ DUYỆT · TÁC CHIẾN] Đã duyệt quét Radar tầm xa 3.1km (CASA-212 đang bận hoặc tạm hoãn do thời tiết)! (+4 Uy tín)"
 			command_announced.emit(toast_msg)
 		"clinic_outreach":
 			if GameState != null:

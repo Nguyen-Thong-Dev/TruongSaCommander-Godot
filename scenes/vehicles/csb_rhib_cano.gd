@@ -1841,6 +1841,7 @@ func _resolve_obstacle_avoidance(prev_xz: Vector2, next_xz: Vector2) -> Vector2:
 	p = _push_out_rect(p, 399.6, 422.4, -12.4, 152.4)
 	p = _push_out_rect(p, 3.5, 24.5, -110.5, -7.5)
 	p = _push_out_rect(p, -112.4, -14.5, -50.4, -29.6)
+	p = _push_out_rect(p, -19.3, -7.1, -38.9, -22.6)     # East Express Floating Pier [-16.9..-9.5, -36.5..-25.0]
 	p = _push_out_rect(p, -76.4, -35.6, -58.4, -47.0)
 	p = _push_out_rect(p, -31.4, -16.6, -110.4, -46.0)
 	# SW Fishing Lock breakwaters & quays (26m West mouth open at x=-285, z in [-88.5..-67.5]!)

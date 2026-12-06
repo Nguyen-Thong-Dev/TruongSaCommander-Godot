@@ -983,8 +983,9 @@ func _resolve_obstacle_avoidance(prev_xz: Vector2, next_xz: Vector2) -> Vector2:
 	p = _push_out_rect(p, 398.5, 423.8, -13.5, 153.5)
 	# South Naval Causeway [6..22, -108..-10] with hull margin
 	p = _push_out_rect(p, 2.5, 25.5, -111.5, -6.5)
-	# Mainland Port Quay [-110..-18, -48..-32] + West Causeway [-29..-19, -108..-48]
-	p = _push_out_rect(p, -113.5, -14.5, -51.5, -28.5)
+	# Mainland Port Quay [-110..-16.9, -48..-32], East Express Floating Pier [-16.9..-9.5, -36.5..-25.0] & West Causeway [-29..-19, -108..-48]
+	p = _push_out_rect(p, -113.5, -13.4, -51.5, -28.5)
+	p = _push_out_rect(p, -20.4, -6.0, -40.0, -21.5)
 	p = _push_out_rect(p, -32.5, -15.5, -112.0, -45.0)
 	# SW Fishing Lock Breakwaters [-285..-148, -138..-42]
 	p = _push_out_rect(p, -295.0, -141.0, -142.0, -34.0)

@@ -42,15 +42,15 @@ const BINOCULAR_LANDMARKS: Array[Dictionary] = [
 	{"name": "Quân Cảng Trường Sa", "pos": Vector3(110.0, 4.0, 40.0), "rad": 42.0, "min_d": 35.0},
 	{"name": "Cột Mốc Chủ Quyền Trường Sa", "pos": Vector3(0.0, 7.0, -138.0), "rad": 16.0, "min_d": 18.0},
 	{"name": "Sở Chỉ Huy Đảo Trường Sa", "pos": Vector3(0.0, 8.0, -218.0), "rad": 24.0, "min_d": 24.0},
-	{"name": "Tháp Không Lưu ATC & Đường Băng 09/27", "pos": Vector3(68.0, 14.0, -276.0), "rad": 32.0, "min_d": 28.0},
+	{"name": "Tháp Không Lưu ATC & Đường Băng 09/27", "pos": Vector3(46.0, 14.0, -274.0), "rad": 32.0, "min_d": 28.0},
 	{"name": "Hầm Chỉ Huy Cảnh Báo Sớm AEW&C", "pos": Vector3(-20.0, 8.0, -380.0), "rad": 24.0, "min_d": 24.0},
-	{"name": "Trận Địa S-400 Tây Bắc", "pos": Vector3(-198.0, 9.0, -280.0), "rad": 24.0, "min_d": 24.0},
-	{"name": "Trận Địa S-400 Đông Bắc", "pos": Vector3(198.0, 9.0, -278.0), "rad": 24.0, "min_d": 24.0},
-	{"name": "Trận Địa Bastion-P", "pos": Vector3(146.0, 6.0, -138.0), "rad": 22.0, "min_d": 22.0},
+	{"name": "Trận Địa S-400 Tây Bắc", "pos": Vector3(-221.0, 9.0, -280.0), "rad": 24.0, "min_d": 24.0},
+	{"name": "Trận Địa S-400 Đông Bắc", "pos": Vector3(221.0, 9.0, -278.0), "rad": 24.0, "min_d": 24.0},
+	{"name": "Trận Địa Bastion-P", "pos": Vector3(169.0, 6.0, -134.0), "rad": 22.0, "min_d": 22.0},
 	{"name": "Căn Cứ Lữ Đoàn HQĐB 147", "pos": Vector3(196.0, 8.0, -214.0), "rad": 32.0, "min_d": 28.0},
 	{"name": "Âu Tàu Ngư Dân Trường Sa", "pos": Vector3(-174.0, 5.0, -120.0), "rad": 30.0, "min_d": 28.0},
 	{"name": "Kho Hậu Cần & Tiếp Tế Trường Sa", "pos": Vector3(44.0, 6.0, -128.0), "rad": 20.0, "min_d": 22.0},
-	{"name": "Chùa Trường Sa Lớn", "pos": Vector3(-120.0, 8.0, -198.0), "rad": 20.0, "min_d": 22.0},
+	{"name": "Chùa Trường Sa Lớn", "pos": Vector3(118.0, 8.0, -192.0), "rad": 20.0, "min_d": 22.0},
 	{"name": "Đảo Trường Sa Lớn", "pos": Vector3(0.0, 8.0, -200.0), "rad": 210.0, "min_d": 380.0},
 ]
 
@@ -64,6 +64,8 @@ var _context_label: String = ""
 
 var _target_cam: Camera3D = null
 var _look_owner: Node = null
+var _owner_has_is_swimming: bool = false
+var _owner_has_is_bino_active: bool = false
 
 var _optic_canvas: _BinocularsOpticsCanvas = null
 var _safe_root: Control = null
@@ -124,7 +126,12 @@ func _exit_tree() -> void:
 	if _is_open:
 		_restore_camera_and_owner_state()
 		_is_open = false
+		var tree_e: SceneTree = get_tree()
+		if tree_e != null:
+			tree_e.call_group("exploration_hud", "set_binoculars_open", false)
 	_cancel_drag_state()
+	_owner_has_is_swimming = false
+	_owner_has_is_bino_active = false
 
 	var vp: Viewport = get_viewport()
 	if vp != null and vp.size_changed.is_connected(_refresh_layout):
@@ -186,25 +193,32 @@ func open_binoculars(
 	_target_name = ""
 	_target_dist_m = -1.0
 
+	_owner_has_is_swimming = false
+	_owner_has_is_bino_active = false
 	if _look_owner != null and is_instance_valid(_look_owner):
 		if _look_owner.has_method("set_binoculars_view"):
 			_look_owner.call("set_binoculars_view", true, 0.0)
 		if _look_owner.has_method("set_look_sensitivity_mult"):
 			_look_owner.call("set_look_sensitivity_mult", get_look_sensitivity_mult())
+		_owner_has_is_swimming = _look_owner.has_method("is_swimming")
+		_owner_has_is_bino_active = _look_owner.has_method("is_binoculars_active")
 
 	if _target_cam != null and is_instance_valid(_target_cam):
 		if _target_cam.far < MIN_OUTDOOR_FAR_M:
 			_target_cam.far = MIN_OUTDOOR_FAR_M
 
 	_exclude_rids.clear()
-	if _look_owner != null and is_instance_valid(_look_owner) and _look_owner is CollisionObject3D:
-		_exclude_rids.append((_look_owner as CollisionObject3D).get_rid())
+	if _look_owner != null and is_instance_valid(_look_owner):
+		_collect_collision_rids(_look_owner, _exclude_rids)
 	if _ray_query != null:
 		_ray_query.exclude = _exclude_rids
 
 	_refresh_live_target_cache()
 	_is_open = true
 	visible = true
+	var tree_o: SceneTree = get_tree()
+	if tree_o != null:
+		tree_o.call_group("exploration_hud", "set_binoculars_open", true)
 	set_process(true)
 	set_process_input(true)
 	_cancel_drag_state()
@@ -223,6 +237,8 @@ func close_binoculars() -> void:
 	if not _is_open:
 		return
 	_is_open = false
+	_owner_has_is_swimming = false
+	_owner_has_is_bino_active = false
 	_cancel_drag_state()
 	_restore_camera_and_owner_state()
 	_live_targets.clear()
@@ -232,9 +248,23 @@ func close_binoculars() -> void:
 	_target_cam = null
 	_look_owner = null
 	visible = false
+	var tree_c: SceneTree = get_tree()
+	if tree_c != null:
+		tree_c.call_group("exploration_hud", "set_binoculars_open", false)
 	set_process(false)
 	set_process_input(false)
 	binoculars_closed.emit()
+
+
+func _collect_collision_rids(root: Node, out_rids: Array[RID]) -> void:
+	if root == null or not is_instance_valid(root):
+		return
+	if root is CollisionObject3D:
+		var rid: RID = (root as CollisionObject3D).get_rid()
+		if rid.is_valid():
+			out_rids.append(rid)
+	for ch: Node in root.get_children():
+		_collect_collision_rids(ch, out_rids)
 
 
 func is_open() -> bool:
@@ -459,6 +489,7 @@ func _is_overlay_input_paused() -> bool:
 		or GameState.modal_open
 		or GameState.photo_mode_open
 		or GameState.cinematic_playing
+		or GameState.aircraft_observer_open
 	)
 
 
@@ -609,12 +640,25 @@ func _on_close_pressed() -> void:
 func _process(delta: float) -> void:
 	if not _is_open:
 		return
+	if _is_overlay_input_paused():
+		close_binoculars()
+		return
 	if _target_cam == null or not is_instance_valid(_target_cam) or not _target_cam.is_inside_tree():
 		close_binoculars()
 		return
-	if InteriorManager != null and InteriorManager.is_transitioning:
+	if InteriorManager != null and (InteriorManager.is_transitioning or InteriorManager.is_inside_interior):
 		close_binoculars()
 		return
+	if _look_owner != null:
+		if not is_instance_valid(_look_owner):
+			close_binoculars()
+			return
+		if _owner_has_is_swimming and bool(_look_owner.call("is_swimming")):
+			close_binoculars()
+			return
+		if _owner_has_is_bino_active and not bool(_look_owner.call("is_binoculars_active")):
+			close_binoculars()
+			return
 
 	# Smooth optical FOV interpolation (delta * 10.0)
 	var next_fov: float = lerpf(_target_cam.fov, _target_fov, clampf(delta * FOV_LERP_SPEED, 0.0, 1.0))
@@ -1057,12 +1101,13 @@ class _BinocularsOpticsCanvas extends Control:
 	func _draw_mil_dot_reticle(c: Vector2, sz: Vector2, font: Font, compact: bool) -> void:
 		var vf_rad: float = deg_to_rad(clampf(current_fov, 10.0, 90.0))
 		var px_per_rad: float = (sz.y * 0.5) / maxf(tan(vf_rad * 0.5), 0.05)
-		var step_5mil: float = clampf(px_per_rad * 0.0105, 11.0 if compact else 14.0, 26.0 if compact else 34.0)
-		var max_h_ticks: int = 8  # +-40 mil
-		var max_v_ticks: int = 5  # +-25 mil
-		var h_arm: float = step_5mil * float(max_h_ticks) + 8.0
-		var v_arm: float = step_5mil * float(max_v_ticks) + 8.0
-		var gap: float = 8.0
+		# True optical 5-mil tick spacing = 0.005 rad scaled smoothly with live FOV (x2 -> x4)
+		var step_5mil: float = clampf(px_per_rad * 0.005, 2.5, 48.0)
+		var max_h_ticks: int = clampi(int(floorf((sz.x * 0.24) / step_5mil)), 4, 16)
+		var max_v_ticks: int = clampi(int(floorf((sz.y * 0.26) / step_5mil)), 3, 10)
+		var h_arm: float = step_5mil * float(max_h_ticks) + 6.0
+		var v_arm: float = step_5mil * float(max_v_ticks) + 6.0
+		var gap: float = minf(6.5, maxf(3.0, step_5mil * 0.85))
 
 		# Fine central crosshair axes
 		draw_line(Vector2(c.x - h_arm, c.y), Vector2(c.x - gap, c.y), COL_RETICLE_DIM, 1.2, true)
@@ -1071,48 +1116,60 @@ class _BinocularsOpticsCanvas extends Control:
 		draw_line(Vector2(c.x, c.y + gap), Vector2(c.x, c.y + v_arm), COL_RETICLE_DIM, 1.2, true)
 
 		# Central laser dot + subtle lock ring
-		draw_circle(c, 2.2, COL_AMBER if not target_name.is_empty() else COL_RETICLE)
-		draw_arc(c, 6.5, 0.0, TAU, 24, Color(COL_RETICLE.r, COL_RETICLE.g, COL_RETICLE.b, 0.36), 1.0, true)
+		draw_circle(c, 2.1, COL_AMBER if not target_name.is_empty() else COL_RETICLE)
+		draw_arc(c, maxf(gap - 0.8, 3.2), 0.0, TAU, 24, Color(COL_RETICLE.r, COL_RETICLE.g, COL_RETICLE.b, 0.36), 1.0, true)
 
 		var fs_mil: int = 9 if compact else 10
+		var lbl_step_ticks: int = 2 if step_5mil >= 9.0 else (4 if step_5mil >= 4.5 else 8)
+		var dot_r: float = 2.0 if step_5mil >= 7.0 else 1.4
 		# Horizontal 5 / 10 mil graduations & mil-dots
 		for ti: int in range(1, max_h_ticks + 1):
 			var off_x: float = step_5mil * float(ti)
+			if off_x < gap + 0.5:
+				continue
 			var is_10mil: bool = (ti % 2 == 0)
-			var tick_h: float = 6.5 if is_10mil else 3.8
+			if not is_10mil and step_5mil < 3.5:
+				continue
+			var tick_h: float = (6.0 if is_10mil else 3.4) if step_5mil >= 5.0 else (4.6 if is_10mil else 2.6)
 			for sgn_i: int in range(2):
 				var sgn: float = -1.0 if sgn_i == 0 else 1.0
 				var tx: float = c.x + sgn * off_x
 				draw_line(Vector2(tx, c.y - tick_h), Vector2(tx, c.y + tick_h), COL_RETICLE, 1.4 if is_10mil else 1.0, true)
 				if is_10mil:
-					draw_circle(Vector2(tx, c.y), 2.1, COL_RETICLE)
-					if font != null and (ti == 2 or ti == 4 or ti == 6 or ti == 8):
+					draw_circle(Vector2(tx, c.y), dot_r, COL_RETICLE)
+					if font != null and (ti % lbl_step_ticks == 0):
 						var mil_val: int = ti * 5
 						draw_string(font, Vector2(tx - 10.0, c.y + tick_h + 11.0), "%d" % mil_val, HORIZONTAL_ALIGNMENT_CENTER, 20.0, fs_mil, COL_RETICLE_DIM)
 
 		# Vertical 5 / 10 mil graduations & mil-dots
 		for ti: int in range(1, max_v_ticks + 1):
 			var off_y: float = step_5mil * float(ti)
+			if off_y < gap + 0.5:
+				continue
 			var is_10mil: bool = (ti % 2 == 0)
-			var tick_w: float = 6.5 if is_10mil else 3.8
+			if not is_10mil and step_5mil < 3.5:
+				continue
+			var tick_w: float = (6.0 if is_10mil else 3.4) if step_5mil >= 5.0 else (4.6 if is_10mil else 2.6)
 			for sgn_i: int in range(2):
 				var sgn: float = -1.0 if sgn_i == 0 else 1.0
 				var ty: float = c.y + sgn * off_y
 				draw_line(Vector2(c.x - tick_w, ty), Vector2(c.x + tick_w, ty), COL_RETICLE, 1.4 if is_10mil else 1.0, true)
 				if is_10mil:
-					draw_circle(Vector2(c.x, ty), 2.1, COL_RETICLE)
-					if font != null and (ti == 2 or ti == 4):
+					draw_circle(Vector2(c.x, ty), dot_r, COL_RETICLE)
+					if font != null and (ti % lbl_step_ticks == 0):
 						var mil_val: int = ti * 5
 						draw_string(font, Vector2(c.x + tick_w + 4.0, ty + 3.5), "%d" % mil_val, HORIZONTAL_ALIGNMENT_LEFT, -1, fs_mil, COL_RETICLE_DIM)
 
 	func _draw_stadiametric_rangefinder(c: Vector2, sz: Vector2, font: Font, compact: bool) -> void:
 		# Classic naval ship stadiametric range-estimation curve (H_ref = 20m superstructure height, 0.5..4.0 km)
+		# Scales vertically by zoom_mult / 2.0 (1.0x at x2, 2.0x at x4) to match angular optical magnification!
 		var base_w: float = 112.0 if compact else 156.0
-		var max_h: float = 42.0 if compact else 58.0
 		var x0: float = maxf(safe_left + (18.0 if compact else 32.0), c.x - (210.0 if compact else 305.0))
 		var y_base: float = minf(sz.y - safe_bottom - (26.0 if compact else 36.0), c.y + (96.0 if compact else 148.0))
 		if x0 + base_w > c.x - 28.0:
 			x0 = maxf(safe_left + 12.0, c.x - base_w - 32.0)
+		var zoom_scale: float = maxf(zoom_mult * 0.5, 0.5)
+		var max_h: float = minf((42.0 if compact else 58.0) * zoom_scale, maxf(24.0, y_base - safe_top - 52.0))
 
 		# Waterline horizontal reference bar
 		draw_line(Vector2(x0, y_base), Vector2(x0 + base_w, y_base), COL_RETICLE, 1.4, true)

@@ -171,8 +171,27 @@ class DK1InteractStation extends Node3D:
 		var icm := get_node_or_null("/root/IslandCommandManager")
 		if ile != null and ile.has_method("unlock_diary"):
 			ile.call("unlock_diary", "d17")
+		# Suppress duplicate civic-task completion toast on the same frame as returning the guestbook toast
+		var completed_visit := false
 		if icm != null and icm.has_method("complete_civic_task"):
-			icm.call("complete_civic_task", "visit_dk1")
+			var tree := get_tree()
+			var mw: Node = tree.current_scene if tree != null else null
+			if mw == null or not ("_suppress_life_event_toast_in_interact" in mw):
+				var p: Node = get_parent()
+				while p != null:
+					if "_suppress_life_event_toast_in_interact" in p:
+						mw = p
+						break
+					p = p.get_parent()
+			var had_suppress := false
+			var prev_suppress := false
+			if mw != null and "_suppress_life_event_toast_in_interact" in mw:
+				had_suppress = true
+				prev_suppress = bool(mw.get("_suppress_life_event_toast_in_interact"))
+				mw.set("_suppress_life_event_toast_in_interact", true)
+			completed_visit = bool(icm.call("complete_civic_task", "visit_dk1"))
+			if had_suppress:
+				mw.set("_suppress_life_event_toast_in_interact", prev_suppress)
 		if not _guestbook_signed:
 			_guestbook_signed = true
 			if gs != null:
@@ -180,6 +199,8 @@ class DK1InteractStation extends Node3D:
 					gs.call("add_prestige", 6.0)
 				if gs.has_method("add_morale"):
 					gs.call("add_morale", 6.0)
+			if completed_visit:
+				return "[SỔ THĂM DK1/15] Thủ Trưởng đã ký lưu bút động viên 5 cán bộ chiến sĩ Nhà Giàn DK1/15: 'Còn người, còn Nhà Giàn!' · Hoàn thành công tác thăm DK1/15 (+11 Uy tín · +11 Quân Dân)"
 			return "[SỔ THĂM DK1/15] Thủ Trưởng đã ký lưu bút động viên 5 cán bộ chiến sĩ Nhà Giàn DK1/15: 'Còn người, còn Nhà Giàn!' (+6 Uy tín · +6 Quân Dân)"
 		return "[SỔ THĂM DK1/15] Lưu bút của Thủ Trưởng được lưu trang trọng tại Phòng Trực Ban Nhà Giàn DK1/15."
 

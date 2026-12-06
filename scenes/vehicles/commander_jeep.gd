@@ -463,7 +463,18 @@ func _is_on_paved_surface(px: float, pz: float) -> bool:
 		return true
 	if px >= -193.0 and px <= -175.0 and pz >= -205.0 and pz <= -187.0:
 		return true
-	if px >= -156.0 and px <= -128.0 and pz >= -245.0 and pz <= -228.0:
+	# Expanded Primary & Middle School Courtyard (X[-170..-116], Z[-245..-227]) + Gate Approach
+	if px >= -171.0 and px <= -115.0 and pz >= -246.0 and pz <= -226.0:
+		return true
+	# West Town Cultural Hall + Volleyball Court + Open-Air Canteen Plaza & Solar Path
+	if px >= -254.0 and px <= -208.0 and pz >= -231.0 and pz <= -188.0:
+		return true
+	if px >= -245.0 and px <= -239.0 and pz >= -238.5 and pz <= -229.5:
+		return true
+	# Hospital Emergency Canopy Concrete Receiving Bay & West Ambulance Apron
+	if px >= -138.5 and px <= -117.5 and pz >= -163.5 and pz <= -157.0:
+		return true
+	if px >= -138.5 and px <= -131.0 and pz >= -174.0 and pz <= -163.0:
 		return true
 	if px >= -234.0 and px <= -226.0 and pz >= -237.0 and pz <= -147.0:
 		return true

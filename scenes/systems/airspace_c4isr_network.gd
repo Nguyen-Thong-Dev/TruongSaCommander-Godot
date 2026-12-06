@@ -236,7 +236,7 @@ func _init_preallocated_pools() -> void:
 		["hq378", "Molniya 378", "HQ-378", "SEA", Vector3(201.5, 0.0, 52.0)],
 		["hq375", "Molniya 375", "HQ-375", "SEA", Vector3(303.0, 0.0, 58.0)],
 		["hq179", "HQ-179 Đinh Tiên Hoàng", "HQ-179", "SEA", Vector3(433.0, 0.0, 65.0)],
-		["ka27pl", "Ka-27PL Săn Ngầm", "Ka-27PL", "AIR", Vector3(433.0, 5.44, 105.5)],
+		["ka27pl", "Ka-27PL Săn Ngầm", "Ka-27PL", "AIR", Vector3(433.0, 5.44, 24.5)],
 	]
 	for spec: Array in unit_specs:
 		var u_id := str(spec[0])

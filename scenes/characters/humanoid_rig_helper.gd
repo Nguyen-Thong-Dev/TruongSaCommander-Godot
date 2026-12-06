@@ -793,7 +793,9 @@ static func _set_child_backpack(rig: Dictionary, body_col: Color, accent_col: Co
 		return
 	var holder: Node3D = rig["backpack_holder"]
 	var allow_now := bool(rig.get("backpack_allowed", false))
-	var key := "bp_%s_%s" % [_col_key(body_col), _col_key(accent_col)]
+	var btype: String = str(rig.get("body_type", "child"))
+	var is_teen := (btype == "teen_male" or btype == "teen_female")
+	var key := "bp_%s_%s_%s" % ["teen" if is_teen else "child", _col_key(body_col), _col_key(accent_col)]
 	if str(rig.get("active_backpack", "")) == key:
 		holder.visible = allow_now
 		return
@@ -804,16 +806,12 @@ static func _set_child_backpack(rig: Dictionary, body_col: Color, accent_col: Co
 	var mi := MeshInstance3D.new()
 	mi.name = "ChildBackpackMesh"
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if bool(rig.get("cast_shadow", false)) else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	mi.mesh = _get_or_build_backpack_mesh(key, body_col, accent_col)
-	var btype: String = str(rig.get("body_type", "child"))
-	if btype == "teen_male" or btype == "teen_female":
-		mi.position = Vector3(0.0, 0.02, 0.032)
-		mi.scale = Vector3(1.08, 1.08, 1.08)
+	mi.mesh = _get_or_build_backpack_mesh(key, body_col, accent_col, is_teen)
 	holder.add_child(mi)
 	holder.visible = allow_now
 
 
-static func _get_or_build_backpack_mesh(key: String, body_col: Color, accent_col: Color) -> ArrayMesh:
+static func _get_or_build_backpack_mesh(key: String, body_col: Color, accent_col: Color, is_teen: bool = false) -> ArrayMesh:
 	if _backpack_mesh_cache.has(key):
 		return _backpack_mesh_cache[key] as ArrayMesh
 	var mesh := ArrayMesh.new()
@@ -826,20 +824,39 @@ static func _get_or_build_backpack_mesh(key: String, body_col: Color, accent_col
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	st.set_material(m_bp)
 
-	# Local Chest coordinates on child (Chest origin = Y 0.830, +Z = back, -Z = front, shoulder_dy = +0.106, chest_rz = 0.090)
-	var bp_z := 0.156
-	var bp_y := -0.004
-	# Main padded school backpack body & rounded top flap
-	_append_box_colored(st, Vector3(0.0, bp_y, bp_z), Vector3(0.21, 0.25, 0.105), body_col)
-	_append_box_colored(st, Vector3(0.0, bp_y + 0.125, bp_z - 0.006), Vector3(0.185, 0.038, 0.092), body_col)
-	# Contrasting zippered front pocket, metallic zipper tab & top carry loop
-	_append_box_colored(st, Vector3(0.0, bp_y - 0.045, bp_z + 0.056), Vector3(0.165, 0.12, 0.028), accent_col)
-	_append_box_colored(st, Vector3(0.0, bp_y + 0.015, bp_z + 0.072), Vector3(0.11, 0.010, 0.008), c_clip)
-	_append_box_colored(st, Vector3(0.0, bp_y + 0.155, bp_z - 0.015), Vector3(0.068, 0.024, 0.020), accent_col)
-	# Dual padded shoulder straps wrapping cleanly over shoulders onto chest
-	for sx_s: float in [-0.088, 0.088]:
-		_append_box_colored(st, Vector3(sx_s, 0.126, 0.010), Vector3(0.032, 0.020, 0.190), accent_col)
-		_append_box_colored(st, Vector3(sx_s, bp_y + 0.016, -0.098), Vector3(0.030, 0.21, 0.018), accent_col)
+	if is_teen:
+		# Dedicated teen_male / teen_female geometry calibrated to scaled adult Chest bone:
+		# wraps cleanly outside chest (front_z = -0.128, top_y = 0.162, sx = +-0.112, bp_z = 0.185) with 0cm sinking!
+		var bp_z := 0.185
+		var bp_y := 0.012
+		var top_y := 0.162
+		var front_z := -0.128
+		# Main padded school backpack body & rounded top flap
+		_append_box_colored(st, Vector3(0.0, bp_y, bp_z), Vector3(0.24, 0.28, 0.115), body_col)
+		_append_box_colored(st, Vector3(0.0, bp_y + 0.140, bp_z - 0.006), Vector3(0.21, 0.042, 0.100), body_col)
+		# Contrasting zippered front pocket, metallic zipper tab & top carry loop
+		_append_box_colored(st, Vector3(0.0, bp_y - 0.050, bp_z + 0.062), Vector3(0.185, 0.135, 0.030), accent_col)
+		_append_box_colored(st, Vector3(0.0, bp_y + 0.018, bp_z + 0.079), Vector3(0.125, 0.011, 0.009), c_clip)
+		_append_box_colored(st, Vector3(0.0, bp_y + 0.172, bp_z - 0.016), Vector3(0.076, 0.026, 0.022), accent_col)
+		# Dual padded shoulder straps wrapping cleanly outside teen shoulders & chest
+		for sx_s: float in [-0.112, 0.112]:
+			_append_box_colored(st, Vector3(sx_s, top_y, 0.004), Vector3(0.036, 0.022, 0.272), accent_col)
+			_append_box_colored(st, Vector3(sx_s, bp_y + 0.022, front_z), Vector3(0.034, 0.265, 0.020), accent_col)
+	else:
+		# Local Chest coordinates on child (Chest origin = Y 0.830, +Z = back, -Z = front, shoulder_dy = +0.106, chest_rz = 0.090)
+		var bp_z := 0.156
+		var bp_y := -0.004
+		# Main padded school backpack body & rounded top flap
+		_append_box_colored(st, Vector3(0.0, bp_y, bp_z), Vector3(0.21, 0.25, 0.105), body_col)
+		_append_box_colored(st, Vector3(0.0, bp_y + 0.125, bp_z - 0.006), Vector3(0.185, 0.038, 0.092), body_col)
+		# Contrasting zippered front pocket, metallic zipper tab & top carry loop
+		_append_box_colored(st, Vector3(0.0, bp_y - 0.045, bp_z + 0.056), Vector3(0.165, 0.12, 0.028), accent_col)
+		_append_box_colored(st, Vector3(0.0, bp_y + 0.015, bp_z + 0.072), Vector3(0.11, 0.010, 0.008), c_clip)
+		_append_box_colored(st, Vector3(0.0, bp_y + 0.155, bp_z - 0.015), Vector3(0.068, 0.024, 0.020), accent_col)
+		# Dual padded shoulder straps wrapping cleanly over shoulders onto chest
+		for sx_s: float in [-0.088, 0.088]:
+			_append_box_colored(st, Vector3(sx_s, 0.126, 0.010), Vector3(0.032, 0.020, 0.190), accent_col)
+			_append_box_colored(st, Vector3(sx_s, bp_y + 0.016, -0.098), Vector3(0.030, 0.21, 0.018), accent_col)
 
 	st.commit(mesh)
 	_backpack_mesh_cache[key] = mesh
@@ -1148,7 +1165,7 @@ static func _get_or_build_prop_mesh(prop_type: String) -> ArrayMesh:
 					_append_box_colored(st, Vector3(0.0, 0.20, -0.054), Vector3(0.075, 0.024, 0.014), c_steel)
 				"book":
 					_append_box_colored(st, Vector3(0.0, 0.06, -0.04), Vector3(0.18, 0.23, 0.034), c_blue)
-					_append_box_colored(st, Vector3(0.0, 0.06, -0.04), Vector3(0.165, 0.215, 0.028), c_white)
+					_append_box_colored(st, Vector3(0.010, 0.06, -0.04), Vector3(0.165, 0.215, 0.028), c_white)
 				"tea_cup":
 					_append_cyl_colored(st, Vector3(0.0, 0.04, -0.02), 0.036, 0.028, 0.080, c_white, 12)
 					_append_cyl_colored(st, Vector3(0.0, 0.075, -0.02), 0.032, 0.032, 0.010, c_wood, 10)

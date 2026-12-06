@@ -1039,8 +1039,9 @@ func _resolve_nav_boundaries(prev_xz: Vector2, next_xz: Vector2) -> Vector2:
 	p = _push_out_rect(p, 394.0, 428.0, -18.0, 158.0)
 	# South Naval Causeway [6..22, -108..-10] with submarine beam margin
 	p = _push_out_rect(p, -2.0, 30.0, -116.0, -4.0)
-	# Mainland Port [-118..-12, -56..-22]
+	# Mainland Port [-118..-12, -56..-22] & East Express Floating Pier [-16.9..-9.5, -36.5..-25.0]
 	p = _push_out_rect(p, -118.0, -12.0, -56.0, -22.0)
+	p = _push_out_rect(p, -24.9, -1.5, -44.5, -17.0)
 	# SW Fishing Lock [-298..-138, -144..-30]
 	p = _push_out_rect(p, -298.0, -138.0, -144.0, -30.0)
 

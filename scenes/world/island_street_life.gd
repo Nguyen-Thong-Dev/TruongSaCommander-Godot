@@ -543,7 +543,7 @@ func _build_curbstones() -> void:
 	_append_curb_line(red_xf, white_xf, Vector3(-191.5, PY, -204.1), Vector3(-176.5, PY, -204.1), true)
 	_append_curb_line(red_xf, white_xf, Vector3(-191.5, PY, -187.9), Vector3(-176.5, PY, -187.9), false)
 	_append_curb_line(red_xf, white_xf, Vector3(-192.1, PY, -203.6), Vector3(-192.1, PY, -199.0), false)
-	_append_curb_line(red_xf, white_xf, Vector3(-192.1, PY, -193.0), Vector3(-192.1, PY, -188.4), true)
+	_append_curb_line(red_xf, white_xf, Vector3(-192.1, PY, -193.0), Vector3(-192.1, PY, -189.0), true)
 	_append_curb_line(red_xf, white_xf, Vector3(-175.9, PY, -203.6), Vector3(-175.9, PY, -200.2), true)
 	_append_curb_line(red_xf, white_xf, Vector3(-175.9, PY, -191.8), Vector3(-175.9, PY, -188.4), false)
 
@@ -878,10 +878,10 @@ func _build_utility_poles_and_wires() -> void:
 			],
 		},
 		{
-			# Run 2: Town N-S lane (North pole relocated to (-148.8, -225.0) clearing expanded School front gate!)
+			# Run 2: Town N-S lane (North pole relocated West to (-155.5, -225.0) opening 100% of School facade & gate sign!)
 			"yaw": 0.0,
 			"pts": [
-				Vector3(-148.8, GY, -225.0),
+				Vector3(-155.5, GY, -225.0),
 				Vector3(-147.2, GY, -206.0),
 				Vector3(-147.2, GY, -186.0),
 				Vector3(-147.2, GY, -166.0),
@@ -1203,8 +1203,8 @@ func _build_flower_pots() -> void:
 		Vector3(-222.2, PY, -215.2), Vector3(-215.8, PY, -215.2),
 		# Primary & Middle School (door -142, -233.2)
 		Vector3(-148.1, PY, -233.0), Vector3(-136.5, PY, -233.0),
-		# CivilianHouse_7 (former Town Cafe plot, door -213, -172)
-		Vector3(-213.4, GY, -175.8), Vector3(-213.4, GY, -168.2),
+		# CivilianHouse_7 (former Town Cafe plot, door -213, -172; shifted to X=-212.85 clearing wall trim cleanly!)
+		Vector3(-212.85, GY, -175.8), Vector3(-212.85, GY, -168.2),
 		# Central Parade Plaza 4 corners (Wave 6: Monument has 4 built-in corner planters; legacy +/-5.4 pots removed; NE pot cleanly South of Kamaz z=-230!)
 		Vector3(-53.5, PY, -228.5), Vector3( 53.5, PY, -222.5),
 		Vector3(-53.5, PY, -111.5), Vector3( 50.5, PY, -111.5),
@@ -1867,12 +1867,13 @@ func _build_harbor_nautical_props() -> void:
 		drum_xf.append(Transform3D(Basis(Vector3.UP, d_pos.x * 0.7), d_pos))
 		drum_cols.append(drum_palette[ci % drum_palette.size()])
 
-	# Simple StaticBody3D box colliders covering the 7 heavy cargo pallet stacks
+	# Simple StaticBody3D box colliders covering the 8 heavy cargo pallet stacks
 	_add_static_box_collider("PalletStack_CraneW_Col",    Vector3(256.45, PIER_Y + 0.55, -11.4), Vector3(3.3, 1.1, 1.3))
 	_add_static_box_collider("PalletStack_CraneE_Col",    Vector3(263.25, PIER_Y + 0.55, -11.4), Vector3(3.3, 1.1, 1.3))
 	_add_static_box_collider("PalletStack_WorkshopW_Col", Vector3(324.05, PIER_Y + 0.55,  -4.0), Vector3(3.3, 1.1, 1.3))
 	_add_static_box_collider("PalletStack_WorkshopE_Col", Vector3(334.05, PIER_Y + 0.55,  -4.0), Vector3(3.3, 1.1, 1.3))
 	_add_static_box_collider("PalletStack_Warehouse_Col", Vector3( 49.40, PY     + 0.55,-129.9), Vector3(2.8, 1.1, 1.2))
+	_add_static_box_collider("PalletStack_WarehouseW_Col",Vector3( 30.20, PY     + 0.55,-130.2), Vector3(1.5, 1.1, 1.3))
 	_add_static_box_collider("PalletStack_MainlandW_Col", Vector3(-86.55, PIER_Y + 0.55, -44.8), Vector3(3.3, 1.1, 1.3))
 	_add_static_box_collider("PalletStack_MainlandE_Col", Vector3(-77.95, PIER_Y + 0.55, -44.8), Vector3(3.3, 1.1, 1.3))
 

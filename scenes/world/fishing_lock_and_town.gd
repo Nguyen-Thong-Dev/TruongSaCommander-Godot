@@ -28,6 +28,7 @@ var _squid_light_mesh: ArrayMesh = null
 var _school_sign_atlas_tex: ImageTexture = null
 var _west_complex_sign_atlas_tex: ImageTexture = null
 var _west_complex_glow_mat: StandardMaterial3D = null
+var _canteen_led_mat: StandardMaterial3D = null
 var _volleyball_net_tex: ImageTexture = null
 var _canteen_sittable_anchors: Array[Marker3D] = []
 var _storm_shelter_active: bool = false
@@ -158,6 +159,7 @@ func _exit_tree() -> void:
 	_school_sign_atlas_tex = null
 	_west_complex_sign_atlas_tex = null
 	_west_complex_glow_mat = null
+	_canteen_led_mat = null
 	_volleyball_net_tex = null
 	_canteen_sittable_anchors.clear()
 	_mooring_rig_mat = null
@@ -177,6 +179,11 @@ func _process(delta: float) -> void:
 	if _west_complex_glow_mat != null and visible:
 		var glow := clampf(GameState.night_factor * 1.15 + GameState.storm_factor * 0.28, 0.0, 1.0)
 		_west_complex_glow_mat.emission_energy_multiplier = lerpf(0.10, 3.40, glow)
+	if _canteen_led_mat != null and visible:
+		var hr := GameState.time_of_day
+		var evening_active := (hr >= 16.5 or hr < 6.8)
+		var e_glow := 1.0 if evening_active else clampf(GameState.night_factor * 2.2 + GameState.storm_factor * 0.60, 0.0, 1.0)
+		_canteen_led_mat.emission_energy_multiplier = lerpf(0.55, 2.6, e_glow)
 	# NEVER gate offshore fishing fleet updates on self.visible (FishingLockAndTown is far-culled at 1550m!)
 	_update_fishing_fleet(delta)
 
@@ -2603,19 +2610,35 @@ func _build_open_air_canteen_structure_and_seating(can: Node3D, can_center: Vect
 	rf_mi.set_meta("no_batch", true)
 	can.add_child(rf_mi)
 
-	# --- (C) Warm Evening/Night Emissive Festoon String Lights (1 DC, 0 dynamic lights!) ---
+	# --- (C) Warm Evening/Night Emissive LED Strips (4 Roof Beams + Counter Edge) & Festoon String Lights (1 DC, 0 dynamic lights!) ---
+	_canteen_led_mat = StandardMaterial3D.new()
+	_canteen_led_mat.albedo_color = Color(1.0, 0.94, 0.72)
+	_canteen_led_mat.roughness = 0.28
+	_canteen_led_mat.metallic_specular = 0.16
+	_canteen_led_mat.emission_enabled = true
+	_canteen_led_mat.emission = Color(1.0, 0.84, 0.42)
+	_canteen_led_mat.emission_energy_multiplier = 2.6
+
 	var st_sl := SurfaceTool.new()
 	st_sl.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var c_bulb := Color(1.0, 0.94, 0.74)
+	var c_bulb := Color(1.0, 0.95, 0.74)
+	# Warm-yellow emissive festoon string bulbs across all 4 ceiling bays
 	for sz_l: float in [-4.5, -1.5, 1.5, 4.5]:
 		for bi: int in range(9):
 			var u := float(bi) / 8.0
 			var bx := lerpf(-6.1, 6.1, u)
 			var sag := 0.22 * 4.0 * u * (1.0 - u)
 			var by := 3.44 - sag
-			_st_box_xf(st_sl, Transform3D(Basis.IDENTITY, Vector3(bx, by, sz_l)), Vector3(0.11, 0.13, 0.11), c_bulb)
+			_st_box_xf(st_sl, Transform3D(Basis.IDENTITY, Vector3(bx, by, sz_l)), Vector3(0.13, 0.14, 0.13), c_bulb)
+	# 4 continuous warm-yellow emissive LED strips mounted cleanly under the 4 roof beams
+	for bx_beam: float in col_xs:
+		_st_box_xf(st_sl, Transform3D(Basis.IDENTITY, Vector3(bx_beam, 3.49, 0.0)), Vector3(0.08, 0.036, 9.90), c_bulb)
+	# Warm-yellow under-counter LED strips tracing both South & West beverage counter edges
+	_st_box_xf(st_sl, Transform3D(Basis.IDENTITY, Vector3(4.30, 0.90, -1.53)), Vector3(3.84, 0.032, 0.045), c_bulb)
+	_st_box_xf(st_sl, Transform3D(Basis.IDENTITY, Vector3(2.35, 0.90, -3.45)), Vector3(0.045, 0.032, 2.18), c_bulb)
+
 	var sl_mesh := st_sl.commit()
-	sl_mesh.surface_set_material(0, _west_complex_glow_mat)
+	sl_mesh.surface_set_material(0, _canteen_led_mat)
 	var sl_mi := MeshInstance3D.new()
 	sl_mi.name = "CanteenEmissiveStringLights"
 	sl_mi.mesh = sl_mesh

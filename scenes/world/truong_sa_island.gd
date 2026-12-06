@@ -345,8 +345,8 @@ func _build_plaza_and_roads() -> void:
 	WorldBuilderUtils.add_slab_with_beveled_curbs(self, -72.0, -57.0, -232.0, -216.0, ry_ns, 0.10, m_conc, gy, 0.45, 13)
 	# Concrete Jeep UAZ-469 driveway X[57.0..103.0], Z[-137.4..-132.8] from Plaza straight into Commander's carport gate (X=103.0)
 	WorldBuilderUtils.add_slab_with_beveled_curbs(self, 57.0, 103.0, -137.4, -132.8, ry, 0.10, m_conc, gy, 0.45, 12)
-	# Shortened pedestrian walkway X[57.0..103.0], Z[-128.0..-121.0] leading cleanly to Commander's pedestrian gate (103.0, 2.48, -124.5)
-	WorldBuilderUtils.add_slab_with_beveled_curbs(self, 57.0, 103.0, -128.0, -121.0, ry, 0.10, m_conc, gy, 0.45, 12)
+	# Narrowed pedestrian walkway X[57.0..103.0], Z[-126.4..-122.6] matching Commander's pedestrian fence gate (3.8m opening)
+	WorldBuilderUtils.add_slab_with_beveled_curbs(self, 57.0, 103.0, -126.4, -122.6, ry, 0.10, m_conc, gy, 0.45, 12)
 
 	# V7.1.1 Wave 3: SE Coastal Walkway & Stone Cape Terrace connecting East Bypass Road -> Relocated Lighthouse Cape (216, -138)
 	# N-S link from East Bypass South edge (z=-172) down to corridor North of Bastion-P SE (z=-149.8), clearing Residence & Bastion-P!

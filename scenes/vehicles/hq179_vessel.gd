@@ -54,7 +54,7 @@ const PARAM_BOIL_STORM_FACTOR: StringName = &"u_storm_factor"
 const HOME_BERTH_POS := Vector3(433.0, 0.0, 65.0)
 const HOME_BERTH_YAW: float = PI
 const PIER_GANGWAY_POS := Vector3(419.5, 2.95, 65.0)
-const PIER_GANGWAY_RADIUS: float = 6.2
+const PIER_GANGWAY_RADIUS: float = 6.8
 const PIER_EXIT_POS := Vector3(416.5, 3.05, 65.0)
 const SWIM_BOARDING_MIN_DIST_SQ: float = 36.0
 
@@ -2249,7 +2249,7 @@ func is_player_in_boarding_zone(world_pos: Vector3) -> bool:
 
 func get_boarding_distance_sq(world_pos: Vector3) -> float:
 	# When berthed at home pier and on the pier/gangway side, return REAL squared distance to PIER_GANGWAY_POS
-	# (tight <= 6.2m activation radius) so HQ-179 NEVER steals [E] from CommanderJeep on the pier!
+	# (tight <= 6.8m activation radius) so HQ-179 NEVER steals [E] from CommanderJeep on the pier!
 	var near_home_pier: bool = (global_position.distance_squared_to(HOME_BERTH_POS) < 22.0 * 22.0)
 	if near_home_pier:
 		var gw_d2: float = world_pos.distance_squared_to(PIER_GANGWAY_POS)
@@ -3839,19 +3839,21 @@ func import_save_dict(d: Dictionary) -> void:
 	var sx: float = float(d.get("x", HOME_BERTH_POS.x))
 	var sz: float = float(d.get("z", HOME_BERTH_POS.z))
 	var syaw: float = float(d.get("yaw", HOME_BERTH_YAW))
-	if not is_finite(sx) or not is_finite(sz) or Vector2(sx, sz).length() > WORLD_BOUNDS_LIMIT:
-		sx = HOME_BERTH_POS.x
-		sz = HOME_BERTH_POS.z
-		syaw = HOME_BERTH_YAW
-	# Seamless v7.9.0 save migration: move legacy v7.8.0 berth (392, 62) cleanly to relocated berth (433, 65)
-	elif Vector2(sx - 392.0, sz - 62.0).length_squared() < 14.0 * 14.0:
+	# Seamless v7.9.0+ save migration matching SaveManager._migrate_legacy_hq179_save_dict() 1:1
+	var invalid_xy: bool = (not is_finite(sx)) or (not is_finite(sz)) or Vector2(sx, sz).length() > WORLD_BOUNDS_LIMIT
+	var old_berth_near: bool = (not invalid_xy) and Vector2(sx, sz).distance_to(Vector2(392.5, 63.0)) <= 22.0
+	var hits_new_pier: bool = (not invalid_xy) and (sx >= 393.0 and sx <= 429.0 and sz >= -19.0 and sz <= 159.0)
+	var hits_new_trestle: bool = (not invalid_xy) and (sx >= 345.0 and sx <= 411.0 and sz >= -19.0 and sz <= 13.0)
+	var in_old_pocket: bool = (not invalid_xy) and (sx >= 362.0 and sx <= 402.0 and sz >= 4.0 and sz <= 150.0)
+	var migrated_berth: bool = invalid_xy or old_berth_near or hits_new_pier or hits_new_trestle or in_old_pocket
+	if migrated_berth:
 		sx = HOME_BERTH_POS.x
 		sz = HOME_BERTH_POS.z
 		syaw = HOME_BERTH_YAW
 	global_position = Vector3(sx, 0.0, sz)
 	_yaw = syaw
 	rotation = Vector3(0.0, _yaw, 0.0)
-	_eot_norm = clampf(float(d.get("eot", 0.0)), -1.0, 1.0)
+	_eot_norm = 0.0 if migrated_berth else clampf(float(d.get("eot", 0.0)), -1.0, 1.0)
 	_rudder_cmd = 0.0
 	stop_autopilot()
 	if _hydro != null:
@@ -4105,12 +4107,19 @@ func _physics_process(delta: float) -> void:
 		var next_z: float = global_position.z + _hydro.world_vel_xz.y * dt
 
 		# 3-Point Hull Collision avoidance & 6800m world bounds
-		var pushed: Vector2 = _clamp_and_resolve_obstacles(Vector2(next_x, next_z))
+		var pushed: Vector2 = _clamp_and_resolve_obstacles(Vector2(next_x, next_z), dt)
 		global_position = Vector3(pushed.x, 0.0, pushed.y)
 	else:
-		# Keep RTH lateral-thruster slide strictly east of relocated pier berth (x >= 433.0) with zero hydro drift
-		if global_position.x < HOME_BERTH_POS.x:
-			global_position.x = HOME_BERTH_POS.x
+		# Do NOT bypass 3-point obstacle resolution before |angle_diff| < 0.10 AND cur.x >= 472.0 (or aligned Stage 2/3!)
+		var rth_yaw_err: float = absf(angle_difference(_yaw, HOME_BERTH_YAW))
+		var rth_bypass_obs: bool = (
+			_rth_stage >= 3
+			or (_rth_stage == 2 and rth_yaw_err < 0.06)
+			or (_rth_stage == 1 and rth_yaw_err < 0.10 and global_position.x >= 472.0)
+		)
+		if not rth_bypass_obs:
+			var rth_pushed: Vector2 = _clamp_and_resolve_obstacles(Vector2(global_position.x, global_position.z), dt)
+			global_position = Vector3(rth_pushed.x, 0.0, rth_pushed.y)
 		if _hydro != null:
 			_hydro.world_vel_xz = Vector2.ZERO
 	rotation = Vector3(0.0, _yaw, 0.0)
@@ -5163,38 +5172,37 @@ func _step_autopilot(dt: float) -> void:
 					var hold_eot: float = clampf(d_hold / 95.0, 0.16, 0.44)
 					_steer_toward_point(RTH_HOLD_POS, hold_eot, 0.14)
 					return
-			# Offshore pre-alignment station-keeping at (472.0, 65.0) until heading yaw == PI (0 deg bow sweep near pier!)
+			# Offshore pre-alignment station-keeping: ONLY rotate _yaw toward PI once hull is clear outside X >= 492.0!
 			_eot_norm = 0.0
 			_rudder_cmd = 0.0
 			if _hydro != null:
 				_hydro.reset_motion(false)
 			var yaw_diff: float = angle_difference(_yaw, HOME_BERTH_YAW)
-			# If large yaw rotation is still needed, keep hull strictly at X >= 492 so 67.5m bow/stern never nears pier!
-			var hold_target_x: float = maxf(cur.x, 492.0) if absf(yaw_diff) > 0.35 else RTH_HOLD_POS.x
-			var step_x: float = maxf(move_toward(cur.x, hold_target_x, 4.50 * dt), 471.5)
+			var needs_yaw_align: bool = absf(yaw_diff) >= 0.025
+			var hold_target_x: float = maxf(cur.x, 492.0) if needs_yaw_align else RTH_HOLD_POS.x
+			var step_x: float = move_toward(cur.x, hold_target_x, 4.50 * dt)
 			var step_z: float = move_toward(cur.y, RTH_HOLD_POS.y, 4.50 * dt)
 			global_position = Vector3(step_x, 0.0, step_z)
-			var yaw_step: float = clampf(yaw_diff, -0.62 * dt, 0.62 * dt)
-			_yaw = wrapf(_yaw + yaw_step, -PI, PI)
+			if needs_yaw_align and cur.x >= 492.0:
+				var yaw_step: float = clampf(yaw_diff, -0.62 * dt, 0.62 * dt)
+				_yaw = wrapf(_yaw + yaw_step, -PI, PI)
 			if Vector2(step_x, step_z).distance_to(RTH_HOLD_POS) < 1.2 and absf(angle_difference(_yaw, HOME_BERTH_YAW)) < 0.025:
-				global_position = Vector3(RTH_HOLD_POS.x, 0.0, RTH_HOLD_POS.y)
-				_yaw = HOME_BERTH_YAW
 				_rth_stage1_aligning = false
 				_rth_stage = 2
 			return
 		elif _rth_stage == 2:
-			# Stage 2: Pure parallel lateral-thruster slide X = 472.0 -> 433.0 holding Z = 65.0, yaw = PI (ZERO yaw swing!)
+			# Stage 2: Smooth parallel lateral-thruster slide along X -> 433.0, Z -> 65.0 with smooth yaw convergence (zero snap!)
 			_eot_norm = 0.0
 			_rudder_cmd = 0.0
 			if _hydro != null:
 				_hydro.reset_motion(false)
 			var rem_x: float = absf(cur.x - HOME_BERTH_POS.x)
 			var lat_spd: float = clampf(rem_x * 0.24, 0.90, 3.80)
-			var next_x: float = maxf(move_toward(cur.x, HOME_BERTH_POS.x, lat_spd * dt), HOME_BERTH_POS.x)
+			var next_x: float = move_toward(cur.x, HOME_BERTH_POS.x, lat_spd * dt)
 			var next_z: float = move_toward(cur.y, HOME_BERTH_POS.z, 2.40 * dt)
-			_yaw = HOME_BERTH_YAW
+			_yaw = lerp_angle(_yaw, HOME_BERTH_YAW, minf(dt * 1.4, 1.0))
 			global_position = Vector3(next_x, 0.0, next_z)
-			if absf(next_x - HOME_BERTH_POS.x) < 0.35 and absf(next_z - HOME_BERTH_POS.z) < 0.35:
+			if absf(next_x - HOME_BERTH_POS.x) < 0.35 and absf(next_z - HOME_BERTH_POS.z) < 0.35 and absf(angle_difference(_yaw, HOME_BERTH_YAW)) < 0.025:
 				_rth_stage = 3
 			return
 		else:
@@ -5337,7 +5345,7 @@ func _is_point_marine_obstructed(p: Vector2) -> bool:
 	return false
 
 
-func _clamp_and_resolve_obstacles(pos_xz: Vector2) -> Vector2:
+func _clamp_and_resolve_obstacles(pos_xz: Vector2, dt: float = 0.0167) -> Vector2:
 	var p: Vector2 = pos_xz
 	# 1. Outer world bounds (6800m)
 	var r: float = p.length()
@@ -5346,6 +5354,7 @@ func _clamp_and_resolve_obstacles(pos_xz: Vector2) -> Vector2:
 
 	# 2. 3-Point Hull Collision simultaneously checking [stern (+58m local Z), midship (0m), bow (-58m local Z)]
 	# with pad = 9.0m (zero hot-loop heap allocations!). Guarantees bow/stern NEVER clip pier, crane, drydock or islands!
+	var pre_obs_p: Vector2 = p
 	var fwd_xz := Vector2(-sin(_yaw), -cos(_yaw))
 	var pad: float = HULL_COLLISION_PAD
 	var hit_any: bool = false
@@ -5368,9 +5377,10 @@ func _clamp_and_resolve_obstacles(pos_xz: Vector2) -> Vector2:
 			p = _push_station_out_rect(p, st_off, 250.0, 354.0, -14.0, 14.0, pad)
 			# F. Main Naval Pier 1 + Extended Spine + Finger Piers 2 & 3 + Molniya 377/378 + CSB 8002 slip [10..250, -14..108]
 			p = _push_station_out_rect(p, st_off, 10.0, 250.0, -14.0, 108.0, pad)
-			# G. South Naval Causeway [6..22, -108..-10], Mainland Passenger Port Quay [-110..-18, -56..-32] & SW Fishing Lock [-292..-142, -140..-36]
+			# G. South Naval Causeway [6..22, -108..-10], Mainland Passenger Port Quay [-110..-16.9, -56..-32], East Express Floating Pier [-16.9..-9.5, -36.5..-25.0] & SW Fishing Lock [-292..-142, -140..-36]
 			p = _push_station_out_rect(p, st_off, 6.0, 22.0, -108.0, -10.0, pad)
-			p = _push_station_out_rect(p, st_off, -110.0, -18.0, -56.0, -32.0, pad)
+			p = _push_station_out_rect(p, st_off, -110.0, -16.9, -56.0, -32.0, pad)
+			p = _push_station_out_rect(p, st_off, -16.9, -9.5, -36.5, -25.0, pad)
 			p = _push_station_out_rect(p, st_off, -292.0, -142.0, -140.0, -36.0, pad)
 
 			# H. Truong Sa Island superellipse reef & dry landmass (matches CSB 8002 / OceanPhysics 1:1!)
@@ -5409,8 +5419,22 @@ func _clamp_and_resolve_obstacles(pos_xz: Vector2) -> Vector2:
 				hit_any = true
 
 	if hit_any and _hydro != null:
-		_hydro.surge_mps *= 0.80
-		_hydro.yaw_rate *= 0.72
+		var damp_f: float = exp(-maxf(dt, 0.001) * 2.5)
+		var push_vec: Vector2 = p - pre_obs_p
+		var push_len_sq: float = push_vec.length_squared()
+		if push_len_sq > 0.000001:
+			var push_n: Vector2 = push_vec / sqrt(push_len_sq)
+			var right_xz := Vector2(cos(_yaw), -sin(_yaw))
+			# Cancel ONLY the sway_mps component pushing INTO the pier/obstacle; leave seaward sway & parallel surge 100% free!
+			if (_hydro.sway_mps * right_xz.dot(push_n)) < 0.0:
+				_hydro.sway_mps = 0.0
+			var fwd_dot_n: float = fwd_xz.dot(push_n)
+			if absf(fwd_dot_n) > 0.35 and (_hydro.surge_mps * fwd_dot_n) < 0.0:
+				_hydro.surge_mps *= damp_f
+			_hydro.yaw_rate *= damp_f
+			_hydro.world_vel_xz = fwd_xz * _hydro.surge_mps + right_xz * _hydro.sway_mps
+		else:
+			_hydro.yaw_rate *= damp_f
 	return p
 
 

@@ -206,6 +206,15 @@ func _prune_stale_hooks() -> void:
 			var bid: int = int(bid_v)
 			if not is_instance_id_valid(bid):
 				stale_b.append(bid)
+			else:
+				var obj := instance_from_id(bid)
+				if obj == null or obj.is_queued_for_deletion():
+					if obj is BaseButton:
+						var btn := obj as BaseButton
+						var cb: Callable = _hooked_buttons[bid_v] as Callable
+						if btn.gui_input.is_connected(cb):
+							btn.gui_input.disconnect(cb)
+					stale_b.append(bid)
 		for bid in stale_b:
 			_hooked_buttons.erase(bid)
 	if not _hooked_sliders.is_empty():
@@ -214,6 +223,15 @@ func _prune_stale_hooks() -> void:
 			var sid: int = int(sid_v)
 			if not is_instance_id_valid(sid):
 				stale_s.append(sid)
+			else:
+				var obj := instance_from_id(sid)
+				if obj == null or obj.is_queued_for_deletion():
+					if obj is HSlider:
+						var sl := obj as HSlider
+						var cb: Callable = _hooked_sliders[sid_v] as Callable
+						if sl.gui_input.is_connected(cb):
+							sl.gui_input.disconnect(cb)
+					stale_s.append(sid)
 		for sid in stale_s:
 			_hooked_sliders.erase(sid)
 
@@ -419,6 +437,11 @@ func _input(event: InputEvent) -> void:
 		_touch_last_pos = sd.position
 		_touch_drag_px += delta_p.length()
 		_sync_scroll_tracker()
+		if _slider_active != null and is_instance_valid(_slider_active) and _slider_intent == SLIDER_INTENT_HORIZONTAL:
+			var vp_sd: Viewport = get_viewport()
+			if vp_sd != null:
+				vp_sd.set_input_as_handled()
+			return
 		if _slider_active == null or _slider_intent == SLIDER_INTENT_VERTICAL:
 			if _touch_drag_px >= DRAG_GUARD_PX or absi(_scroll.scroll_vertical - _press_scroll_v) >= SCROLL_DELTA_GUARD_PX:
 				_activate_drag_guard()
@@ -696,9 +719,11 @@ func _on_slider_gui_input(event: InputEvent, sl: HSlider) -> void:
 			elif abs_y >= SLIDER_INTENT_PX or dist >= SLIDER_INTENT_PX * 1.25:
 				_slider_intent = SLIDER_INTENT_VERTICAL
 				_drag_guarded = true
-				_apply_scroll_delta_y(-total.y)
+				if not _slider_from_emulated:
+					_apply_scroll_delta_y(-total.y)
 		elif _slider_intent == SLIDER_INTENT_HORIZONTAL:
 			_scrub_slider_to_local_x(sl, mm.position.x)
 		elif _slider_intent == SLIDER_INTENT_VERTICAL:
 			_drag_guarded = true
-			_apply_scroll_delta_y(-step.y)
+			if not _slider_from_emulated:
+				_apply_scroll_delta_y(-step.y)

@@ -4038,12 +4038,12 @@ func _update_approval_tab_badge() -> void:
 	else:
 		tb.text = "Phê Duyệt"
 	if not _hide_tab_icons:
-		var ico_sz := 12 if _is_ultra_compact else (14 if _is_compact_tabs else 17)
+		var ico_sz := 12 if (_is_ultra_compact or _is_compact_tabs) else 17
 		if _approval_urgent_count > 0:
 			UIIcons.apply_button_icon(tb, "warning", ico_sz, Color(1.0, 0.44, 0.36))
 		else:
 			UIIcons.apply_button_icon(tb, "check", ico_sz, Color(1.0, 0.76, 0.34))
-		tb.add_theme_constant_override("h_separation", 2 if _is_ultra_compact else (4 if _is_compact_tabs else 6))
+		tb.add_theme_constant_override("h_separation", 2 if _is_ultra_compact else (3 if _is_compact_tabs else 6))
 	else:
 		tb.icon = null
 	_update_tab_button_styles()
@@ -4214,40 +4214,66 @@ func _refresh_approvals_tab() -> void:
 			)
 			btn_flow.add_child(b_app)
 
-			# Optional secondary tactical action (e.g. C4ISR Scramble AEW&C / Bastion-P handoff)
+			var has_self_gps_action := false
+			# Optional secondary tactical action (e.g. C4ISR Scramble AEW&C / Bastion-P handoff / QNg-918 self-drive GPS rescue)
 			if actions_arr.size() > 1:
 				for ai in range(1, actions_arr.size()):
 					if not (actions_arr[ai] is Dictionary):
 						continue
 					var a_extra := actions_arr[ai] as Dictionary
 					var extra_id := str(a_extra.get("id", ""))
-					if extra_id.is_empty() or extra_id == "self":
+					if extra_id.is_empty():
 						continue
+					var is_self_act := (extra_id == "self")
+					if is_self_act:
+						has_self_gps_action = true
 					var extra_lbl := str(a_extra.get("label", extra_id))
-					var b_ex := _make_btn(extra_lbl, Vector2(130, 42), _style_btn, Color(0.94, 0.98, 1.0), "radar", Color(0.46, 0.94, 1.0))
+					var b_ex := _make_btn(
+						extra_lbl,
+						Vector2(142, 42) if is_self_act else Vector2(130, 42),
+						_style_btn_gold if is_self_act else _style_btn,
+						Color(1.0, 0.94, 0.56) if is_self_act else Color(0.94, 0.98, 1.0),
+						"gps" if is_self_act else "radar",
+						Color(1.0, 0.88, 0.40) if is_self_act else Color(0.46, 0.94, 1.0)
+					)
 					b_ex.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 					var cap_extra := extra_id
 					b_ex.pressed.connect(func() -> void:
 						_suppress_approvals_signal_refresh = true
 						var res_e: Dictionary = IslandCommandManager.approve_dossier(cap_did, cap_extra)
 						_suppress_approvals_signal_refresh = false
+						if is_self_act and _map_canvas != null:
+							_map_canvas.queue_redraw()
 						var t_e := str(res_e.get("toast", ""))
 						if _lbl_approvals_feedback != null and not t_e.is_empty():
 							_lbl_approvals_feedback.text = t_e
-							_lbl_approvals_feedback.add_theme_color_override("font_color", Color(0.56, 0.98, 0.78))
+							_lbl_approvals_feedback.add_theme_color_override("font_color", Color(1.0, 0.92, 0.48) if is_self_act else Color(0.56, 0.98, 0.78))
 							_lbl_approvals_feedback.visible = true
 						_refresh_approvals_tab()
 					)
 					btn_flow.add_child(b_ex)
 
-			# [Ghim GPS] when dossier resolves to a world coordinate
+			# [Ghim GPS] when dossier resolves to a world coordinate (skip duplicate when explicit "self" GPS action is already shown)
 			var gps_info := _resolve_dossier_gps_target(d)
-			if bool(gps_info.get("has_pos", false)):
+			if not has_self_gps_action and bool(gps_info.get("has_pos", false)):
 				var g_pos: Vector3 = gps_info["pos"] as Vector3
 				var g_lbl: String = str(gps_info["label"])
 				var g_ico: String = str(gps_info["icon"])
 				var b_gps := _make_btn("Ghim GPS", Vector2(106, 42), _style_btn_gold, Color(1.0, 0.94, 0.56), "gps", Color(1.0, 0.88, 0.40))
 				b_gps.pressed.connect(func() -> void:
+					if cap_did == "urgent_offshore_rescue":
+						_suppress_approvals_signal_refresh = true
+						var res_s: Dictionary = IslandCommandManager.approve_dossier("urgent_offshore_rescue", "self")
+						_suppress_approvals_signal_refresh = false
+						if _map_canvas != null:
+							_map_canvas.queue_redraw()
+						var t_s := str(res_s.get("toast", ""))
+						if _lbl_approvals_feedback != null and not t_s.is_empty():
+							_lbl_approvals_feedback.text = t_s
+							_lbl_approvals_feedback.add_theme_color_override("font_color", Color(1.0, 0.92, 0.48))
+							_lbl_approvals_feedback.visible = true
+						_refresh_approvals_tab()
+						return
 					GameState.set_gps_pin(g_lbl, g_pos, g_ico)
 					if _map_canvas != null:
 						_map_canvas.queue_redraw()
@@ -4370,6 +4396,7 @@ func is_tablet_open() -> bool:
 
 
 func _update_tab_button_styles() -> void:
+	var use_compact_style := _is_ultra_compact or _is_compact_tabs
 	for i in range(_tab_buttons.size()):
 		var tb := _tab_buttons[i]
 		if tb == null:
@@ -4378,11 +4405,11 @@ func _update_tab_button_styles() -> void:
 		var is_urgent_tab := (i == TAB_APPROVALS and _approval_urgent_count > 0)
 		var st: StyleBoxFlat
 		if is_urgent_tab:
-			if _is_ultra_compact:
+			if use_compact_style:
 				st = _style_tab_compact_urgent_active if is_sel else _style_tab_compact_urgent
 			else:
 				st = _style_tab_urgent_active if is_sel else _style_tab_urgent
-		elif _is_ultra_compact:
+		elif use_compact_style:
 			st = _style_tab_compact_active if is_sel else _style_tab_compact
 		else:
 			st = _style_btn_active if is_sel else _style_btn
@@ -4509,7 +4536,7 @@ func _apply_safe_area() -> void:
 		_frame.offset_bottom = 0.0
 
 	var ultra_compact := safe_w < 740.0 or safe_h < 340.0
-	var compact_tabs := safe_w < 1180.0
+	var compact_tabs := safe_w < 1260.0
 	var hide_tab_icons := safe_w < 640.0
 	_is_ultra_compact = ultra_compact
 	_is_compact_tabs = compact_tabs
@@ -4527,8 +4554,9 @@ func _apply_safe_area() -> void:
 	if _top_bar != null:
 		_top_bar.add_theme_constant_override("separation", 3 if ultra_compact else (4 if compact_tabs else 6))
 
-	# All 7 tabs + Close [X] strictly fit in 1 crisp single row even on iPhone 1.30x Safe Area (~550-600px)!
+	# All 7 tabs + Close [X] strictly fit in 1 crisp single row across 560..1259px & >= 1260px (0px clipping / overflow!)
 	var ultra_tab_fs := 10 if safe_w < 680.0 else 11
+	var compact_tab_fs := 11 if safe_w < 860.0 else 12
 	for i in range(mini(_tab_buttons.size(), TAB_DEFS.size())):
 		var tb := _tab_buttons[i]
 		if tb == null:
@@ -4547,9 +4575,9 @@ func _apply_safe_area() -> void:
 				tb.add_theme_constant_override("h_separation", 2)
 		elif compact_tabs:
 			tb.custom_minimum_size = Vector2(0, 44)
-			tb.add_theme_font_size_override("font_size", 12)
-			UIIcons.apply_button_icon(tb, str(td["icon"]), 14, td["tint"] as Color)
-			tb.add_theme_constant_override("h_separation", 4)
+			tb.add_theme_font_size_override("font_size", compact_tab_fs)
+			UIIcons.apply_button_icon(tb, str(td["icon"]), 12 if safe_w < 860.0 else 14, td["tint"] as Color)
+			tb.add_theme_constant_override("h_separation", 3)
 		else:
 			tb.custom_minimum_size = Vector2(0, 48)
 			tb.add_theme_font_size_override("font_size", 13)
@@ -4567,10 +4595,10 @@ func _apply_safe_area() -> void:
 		elif compact_tabs:
 			_btn_close.text = "Đóng"
 			_btn_close.custom_minimum_size = Vector2(68, 44)
-			_btn_close.add_theme_font_size_override("font_size", 12)
-			UIIcons.apply_button_icon(_btn_close, "close", 14, Color(1.0, 0.82, 0.78))
-			_btn_close.add_theme_stylebox_override("normal", _style_btn_danger)
-			_btn_close.add_theme_stylebox_override("hover", _style_btn_danger)
+			_btn_close.add_theme_font_size_override("font_size", compact_tab_fs)
+			UIIcons.apply_button_icon(_btn_close, "close", 13, Color(1.0, 0.82, 0.78))
+			_btn_close.add_theme_stylebox_override("normal", _style_btn_compact_danger)
+			_btn_close.add_theme_stylebox_override("hover", _style_btn_compact_danger)
 		else:
 			_btn_close.text = "Đóng"
 			_btn_close.custom_minimum_size = Vector2(90, 48)

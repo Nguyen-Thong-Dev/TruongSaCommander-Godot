@@ -13,8 +13,8 @@ signal cargo_op_requested(truck: Node)
 signal cargo_state_changed(loaded: bool, label: String)
 
 const GLB_PATH := "res://assets/models/Kamaz6x6.glb"
-const SPAWN_POS := Vector3(225.65, 2.66, -214.20)
-const RESET_POS := Vector3(225.65, 2.76, -214.20)
+const SPAWN_POS := Vector3(225.65, 2.62, -214.20)
+const RESET_POS := Vector3(225.65, 2.68, -214.20)
 const SPAWN_YAW := -PI * 0.5 # Local +Z forward points straight West out of Marine Base 147 Motor Pool Bay 1
 
 const CABIN_CAM_POS := Vector3(0.48, 2.45, 1.95)
@@ -41,7 +41,7 @@ const HORN_RING_DURATION := 0.95
 
 # Verified wide paved road & pier recovery anchors across Truong Sa Lon
 const SAFE_RECOVERY_NODES: Array[Vector3] = [
-	Vector3(225.65, 2.66, -214.20), # Marine Base 147 Motor Pool Bay 1
+	Vector3(225.65, 2.62, -214.20), # Marine Base 147 Motor Pool Bay 1
 	Vector3(172.0,  2.54, -196.0),  # Marine Base 147 Internal Parade Avenue
 	Vector3(145.0,  2.54, -196.0),  # Marine Base 147 West Gate Approach
 	Vector3( 72.5,  2.54, -175.5),  # East Spine South Bypass
@@ -61,7 +61,7 @@ const SAFE_RECOVERY_NODES: Array[Vector3] = [
 	Vector3( 14.0,  2.56,  -72.0),  # South Naval Causeway
 	Vector3( 42.0,  2.90,   -2.0),  # Main Naval Pier 1
 	Vector3(180.0,  2.90,   -2.0),  # Naval Dockyard Technical Apron
-	Vector3(310.0,  2.90,   -3.0),  # Zone B Heavy Apron
+	Vector3(259.0,  2.90,   -2.0),  # Zone B Heavy Apron (clear of dockyard building)
 	Vector3(382.0,  3.00,   -3.0),  # FlagshipApproachTrestle Mid
 	Vector3(411.0,  3.00,   42.0),  # OuterFrigatePier Mid
 ]
@@ -148,6 +148,9 @@ var _ray_exclude: Array[RID] = []
 var _steering_wheel: Node3D = null
 var _steering_base_basis: Basis = Basis.IDENTITY
 var _cabin_interior_root: Node3D = null
+var _fpp_cabin_frame_root: Node3D = null
+var _fpp_windshield_mat: StandardMaterial3D = null
+var _glb_chassis_meshes: Array[MeshInstance3D] = []
 var _cargo_bed_visual: Node3D = null
 var _cab_glass_mat: StandardMaterial3D = null
 var _headlight_beams: Node3D = null
@@ -210,6 +213,9 @@ func _exit_tree() -> void:
 		_rear_spray_r.emitting = false
 	_rear_spray_mat = null
 	_cab_glass_mat = null
+	_fpp_windshield_mat = null
+	_fpp_cabin_frame_root = null
+	_glb_chassis_meshes.clear()
 	_headlight_lens_mat = null
 	_brakelight_mat = null
 	_marker_amber_mat = null
@@ -251,13 +257,13 @@ func _configure_physics_and_wheels() -> void:
 		if w == null:
 			continue
 		w.wheel_radius = 0.56
-		w.wheel_rest_length = 0.30
-		w.suspension_travel = 0.32
-		# Tuned heavy 6x6 suspension: firm zero-bounce compression over curbs & trestle ramps
-		w.suspension_stiffness = 28.0
-		w.suspension_max_force = 44000.0
-		w.damping_compression = 4.2
-		w.damping_relaxation = 5.4
+		w.wheel_rest_length = 0.24
+		w.suspension_travel = 0.26
+		# Tuned heavy 6x6 suspension: stands cleanly at Y ~= 2.58m with zero sink over curbs & trestle ramps
+		w.suspension_stiffness = 128.0
+		w.suspension_max_force = 95000.0
+		w.damping_compression = 8.5
+		w.damping_relaxation = 11.0
 		w.wheel_friction_slip = 3.4
 		w.wheel_roll_influence = 0.08
 		w.use_as_traction = true
@@ -318,19 +324,24 @@ func _attach_glb_wheel(glb_root: Node3D, node_name: String, target_wheel: Vehicl
 
 
 func _tune_glb_materials(root_node: Node) -> void:
+	_glb_chassis_meshes.clear()
 	_cab_glass_mat = StandardMaterial3D.new()
 	_cab_glass_mat.albedo_color = Color(0.12, 0.24, 0.32, 0.42)
 	_cab_glass_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	_cab_glass_mat.roughness = 0.12
 	_cab_glass_mat.metallic = 0.24
+	_cab_glass_mat.cull_mode = BaseMaterial3D.CULL_BACK
 	_cab_glass_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
 
+	var tuned_cull_mats: Dictionary = {}
 	var stack: Array[Node] = [root_node]
 	while not stack.is_empty():
 		var n: Node = stack.pop_back()
 		if n is MeshInstance3D:
 			var mi := n as MeshInstance3D
 			var is_chassis := mi.name.contains("Chassis")
+			if is_chassis:
+				_glb_chassis_meshes.append(mi)
 			mi.cast_shadow = (
 				GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 				if is_chassis
@@ -339,13 +350,20 @@ func _tune_glb_materials(root_node: Node) -> void:
 			mi.visibility_range_end = 520.0 if is_chassis else 300.0
 			mi.visibility_range_end_margin = 30.0
 			mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
-			# Replace opaque CabGlass with clear tinted windshield glass so CabinCamera sees through cleanly!
+			# Enforce CULL_BACK on cabin/body materials (GLB exports doubleSided=true) and clear tinted glass!
 			if mi.mesh != null:
 				var sc := mi.mesh.get_surface_count()
 				for si in range(sc):
 					var smat := mi.mesh.surface_get_material(si)
 					if smat != null and (smat.resource_name.contains("Glass") or smat.resource_name.contains("glass")):
 						mi.set_surface_override_material(si, _cab_glass_mat)
+					elif smat is BaseMaterial3D:
+						var tuned: BaseMaterial3D = tuned_cull_mats.get(smat, null)
+						if tuned == null:
+							tuned = (smat as BaseMaterial3D).duplicate() as BaseMaterial3D
+							tuned.cull_mode = BaseMaterial3D.CULL_BACK
+							tuned_cull_mats[smat] = tuned
+						mi.set_surface_override_material(si, tuned)
 		for c in n.get_children():
 			stack.push_back(c)
 
@@ -461,12 +479,17 @@ func _build_cabin_interior_and_steering() -> void:
 	_append_st_box(st_trim, Vector3(0.06, 2.06, 2.74), Vector3(0.08, 0.08, 0.08), c_dash)
 	_append_st_box(st_trim, Vector3(-0.10, 1.78, 2.86), Vector3(0.035, 0.28, 0.035), c_metal)
 
-	# Cab floor mat, rear inner bulkhead, ceiling headliner & left/right inner door panels
-	_append_st_box(st_trim, Vector3(0.0, 1.28, 2.76), Vector3(2.26, 0.06, 1.64), c_rubber)
-	_append_st_box(st_trim, Vector3(0.0, 1.94, 1.90), Vector3(2.28, 1.32, 0.05), c_olive)
-	_append_st_box(st_trim, Vector3(0.0, 2.60, 2.76), Vector3(2.24, 0.05, 1.62), c_roof)
-	_append_st_box(st_trim, Vector3( 1.14, 1.62, 2.76), Vector3(0.06, 0.66, 1.56), c_olive)
-	_append_st_box(st_trim, Vector3(-1.14, 1.62, 2.76), Vector3(0.06, 0.66, 1.56), c_olive)
+	# Cab floor mat, rear inner bulkhead (pushed back to Z = 1.62 -> 0.33m behind CabinCamera!), ceiling & door panels
+	_append_st_box(st_trim, Vector3(0.0, 1.28, 2.60), Vector3(2.26, 0.06, 1.96), c_rubber)
+	_append_st_box(st_trim, Vector3(0.0, 1.94, 1.62), Vector3(2.28, 1.32, 0.05), c_olive)
+	_append_st_box(st_trim, Vector3(0.0, 2.60, 2.60), Vector3(2.24, 0.05, 1.94), c_roof)
+	_append_st_box(st_trim, Vector3( 1.14, 1.62, 2.60), Vector3(0.06, 0.66, 1.88), c_olive)
+	_append_st_box(st_trim, Vector3(-1.14, 1.62, 2.60), Vector3(0.06, 0.66, 1.88), c_olive)
+	# Rear B-pillars & upper side window rails framing side cabin vision cleanly
+	_append_st_box(st_trim, Vector3( 1.13, 2.24, 1.66), Vector3(0.08, 0.68, 0.10), c_olive)
+	_append_st_box(st_trim, Vector3(-1.13, 2.24, 1.66), Vector3(0.08, 0.68, 0.10), c_olive)
+	_append_st_box(st_trim, Vector3( 1.13, 2.55, 2.60), Vector3(0.08, 0.08, 1.88), c_olive)
+	_append_st_box(st_trim, Vector3(-1.13, 2.55, 2.60), Vector3(0.08, 0.08, 1.88), c_olive)
 
 	# Windshield A-pillars, center windshield divider bar & overhead sun-visor bar
 	_append_st_box(st_trim, Vector3( 1.13, 2.24, 3.55), Vector3(0.09, 0.68, 0.11), c_olive)
@@ -584,6 +607,69 @@ func _build_cabin_interior_and_steering() -> void:
 
 	_steering_wheel = sw_pivot
 	_steering_base_basis = sw_pivot.basis
+
+	# FPP-only procedural exterior cabin frame (visible ONLY when _is_cabin_cam == true & GLB ChassisBody hidden):
+	# Green KamAZ hood brow + left/right side mirrors (1 DC) + clear windshield glass alpha=0.12 (1 DC), 0 shadows!
+	_fpp_cabin_frame_root = Node3D.new()
+	_fpp_cabin_frame_root.name = "FppCabinExteriorFrame"
+	_fpp_cabin_frame_root.visible = false
+	_cabin_interior_root.add_child(_fpp_cabin_frame_root)
+
+	var st_fpp := SurfaceTool.new()
+	st_fpp.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var c_hood := Color(0.20, 0.27, 0.14)
+	var c_hood_dark := Color(0.14, 0.19, 0.10)
+	var c_mirror_glass := Color(0.56, 0.72, 0.82)
+	# Olive-green KamAZ front hood & lower windshield cowl visible over dashboard
+	_append_st_box(st_fpp, Vector3(0.0, 1.82, 3.82), Vector3(2.24, 0.16, 0.56), c_hood)
+	_append_st_box(st_fpp, Vector3(0.0, 1.74, 4.10), Vector3(2.14, 0.14, 0.24), c_hood_dark)
+	_append_st_box(st_fpp, Vector3( 1.06, 1.78, 3.86), Vector3(0.18, 0.18, 0.52), c_hood)
+	_append_st_box(st_fpp, Vector3(-1.06, 1.78, 3.86), Vector3(0.18, 0.18, 0.52), c_hood)
+	# Twin resting windshield wiper arms at base of glass
+	_append_st_box(st_fpp, Vector3( 0.52, 1.94, 3.59), Vector3(0.62, 0.024, 0.024), c_dash)
+	_append_st_box(st_fpp, Vector3(-0.52, 1.94, 3.59), Vector3(0.62, 0.024, 0.024), c_dash)
+	# Left & Right heavy KamAZ exterior side mirrors + tubular mounting arms
+	for sx: float in [-1.0, 1.0]:
+		_append_st_box(st_fpp, Vector3(sx * 1.24, 2.40, 3.44), Vector3(0.22, 0.028, 0.028), c_dash)
+		_append_st_box(st_fpp, Vector3(sx * 1.24, 1.98, 3.44), Vector3(0.22, 0.028, 0.028), c_dash)
+		_append_st_box(st_fpp, Vector3(sx * 1.34, 2.19, 3.44), Vector3(0.028, 0.44, 0.028), c_dash)
+		_append_st_box(st_fpp, Vector3(sx * 1.32, 2.20, 3.35), Vector3(0.18, 0.36, 0.05), c_dash)
+		_append_st_box(st_fpp, Vector3(sx * 1.32, 2.20, 3.32), Vector3(0.15, 0.32, 0.012), c_mirror_glass)
+
+	var fpp_mesh := st_fpp.commit()
+	var fpp_mat := StandardMaterial3D.new()
+	fpp_mat.vertex_color_use_as_albedo = true
+	fpp_mat.roughness = 0.64
+	fpp_mat.metallic = 0.16
+	fpp_mesh.surface_set_material(0, fpp_mat)
+
+	var fpp_mi := MeshInstance3D.new()
+	fpp_mi.name = "FppHoodAndMirrorsMesh"
+	fpp_mi.mesh = fpp_mesh
+	fpp_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	fpp_mi.visibility_range_end = 26.0
+	_fpp_cabin_frame_root.add_child(fpp_mi)
+
+	# Clear FPP windshield pane (alpha = 0.12, CULL_BACK, facing driver -Z -> 100% clear day & night!)
+	_fpp_windshield_mat = StandardMaterial3D.new()
+	_fpp_windshield_mat.albedo_color = Color(0.56, 0.78, 0.88, 0.12)
+	_fpp_windshield_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_fpp_windshield_mat.roughness = 0.08
+	_fpp_windshield_mat.metallic = 0.12
+	_fpp_windshield_mat.cull_mode = BaseMaterial3D.CULL_BACK
+	_fpp_windshield_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+
+	var ws_quad := QuadMesh.new()
+	ws_quad.size = Vector2(2.18, 0.60)
+	ws_quad.material = _fpp_windshield_mat
+	var ws_mi := MeshInstance3D.new()
+	ws_mi.name = "FppWindshieldGlass"
+	ws_mi.mesh = ws_quad
+	ws_mi.position = Vector3(0.0, 2.24, 3.555)
+	ws_mi.rotation.y = PI
+	ws_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	ws_mi.visibility_range_end = 26.0
+	_fpp_cabin_frame_root.add_child(ws_mi)
 
 
 func _build_dynamic_cargo_bed() -> void:
@@ -906,16 +992,27 @@ func _is_on_paved_surface(px: float, pz: float) -> bool:
 		return true
 	if px >= -73.0 and px <= -56.0 and pz >= -233.0 and pz <= -215.0:
 		return true
-	# 4. Residential Town Asphalt Roads, School Gate & Cultural Hall Road
+	# 4. Residential Town Asphalt Roads, Expanded School Courtyard, Cultural/Volleyball/Canteen Plaza & Hospital Apron
 	if px >= -147.0 and px <= -137.0 and pz >= -232.0 and pz <= -147.0:
 		return true
 	if px >= -234.0 and px <= -79.0 and pz >= -150.0 and pz <= -142.0:
 		return true
 	if px >= -193.0 and px <= -175.0 and pz >= -205.0 and pz <= -187.0:
 		return true
-	if px >= -156.0 and px <= -128.0 and pz >= -245.0 and pz <= -220.0:
+	# Expanded Primary & Middle School Courtyard (X[-170..-116], Z[-245..-227]) + Gate Approach
+	if px >= -171.0 and px <= -115.0 and pz >= -246.0 and pz <= -220.0:
+		return true
+	# West Town Cultural Hall + Volleyball Court + Open-Air Canteen Plaza & Solar Path
+	if px >= -254.0 and px <= -208.0 and pz >= -231.0 and pz <= -188.0:
+		return true
+	if px >= -245.0 and px <= -239.0 and pz >= -238.5 and pz <= -229.5:
 		return true
 	if px >= -234.0 and px <= -190.0 and pz >= -237.0 and pz <= -147.0:
+		return true
+	# Hospital Emergency Canopy Concrete Receiving Bay & West Ambulance Apron
+	if px >= -138.5 and px <= -117.5 and pz >= -163.5 and pz <= -157.0:
+		return true
+	if px >= -138.5 and px <= -131.0 and pz >= -174.0 and pz <= -163.0:
 		return true
 	# 5. Commander Residence Driveway & Courtyard
 	if px >= 56.0 and px <= 135.0 and pz >= -141.0 and pz <= -112.0:
@@ -1414,10 +1511,16 @@ func _honk_horn() -> void:
 
 
 func _apply_active_camera() -> void:
+	var in_fpp := _is_controlled and _is_cabin_cam
+	for mi in _glb_chassis_meshes:
+		if mi != null and is_instance_valid(mi):
+			mi.visible = not in_fpp
+	if _fpp_cabin_frame_root != null and is_instance_valid(_fpp_cabin_frame_root):
+		_fpp_cabin_frame_root.visible = in_fpp
 	if _cab_glass_mat != null:
 		_cab_glass_mat.albedo_color = (
-			Color(0.18, 0.30, 0.36, 0.14)
-			if (_is_controlled and _is_cabin_cam)
+			Color(0.18, 0.30, 0.36, 0.12)
+			if in_fpp
 			else Color(0.12, 0.24, 0.32, 0.42)
 		)
 	if not _is_controlled:
@@ -1625,7 +1728,8 @@ func export_save_dict() -> Dictionary:
 	return {
 		"pos": [pos.x, pos.y, pos.z],
 		"yaw": yaw,
-		"headlights": _lights_override == 1 or (_lights_override == -1 and _lights_active),
+		"lights_override": _lights_override,
+		"headlights": _lights_override == 1,
 		"cargo_loaded": _cargo_loaded,
 		"cargo_label": _cargo_label,
 	}
@@ -1643,7 +1747,7 @@ func import_save_dict(d: Dictionary) -> void:
 		var pa := pos_v as Array
 		var cand := Vector3(float(pa[0]), float(pa[1]), float(pa[2]))
 		if cand.is_finite() and cand.y >= 1.6 and cand.y <= 14.0 and absf(cand.x) <= 500.0 and absf(cand.z) <= 500.0:
-			target_pos = Vector3(cand.x, cand.y if cand.y >= 2.58 else 2.66, cand.z)
+			target_pos = Vector3(cand.x, cand.y if cand.y >= 2.54 else 2.62, cand.z)
 
 	var target_yaw := float(d.get("yaw", SPAWN_YAW))
 	if not is_finite(target_yaw):
@@ -1671,8 +1775,15 @@ func import_save_dict(d: Dictionary) -> void:
 	if _camera_rig != null:
 		_camera_rig.global_position = target_pos + Vector3(0.0, CHASE_CAM_HEIGHT, 0.0)
 
-	if d.has("headlights"):
-		_lights_override = 1 if bool(d["headlights"]) else -1
+	if d.has("lights_override"):
+		_lights_override = clampi(int(d["lights_override"]), -1, 1)
+	elif d.has("headlights"):
+		var auto_night := false
+		if _game_state != null:
+			var nf: float = float(_game_state.get("night_factor"))
+			var sf: float = float(_game_state.get("storm_factor"))
+			auto_night = (nf > 0.35 or sf > 0.45)
+		_lights_override = 1 if (bool(d["headlights"]) and not auto_night) else -1
 	else:
 		_lights_override = -1
 	_update_lights_state(true)
