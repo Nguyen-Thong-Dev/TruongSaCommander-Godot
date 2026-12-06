@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       version_tag:
-        description: "Release version tag (e.g. v7.8.0)"
+        description: "Release version tag (e.g. v8.0.0)"
         required: false
-        default: "v7.8.0"
+        default: "v8.0.0"
         type: string
       runner:
         description: "macOS runner pool (macos-15-intel avoids arm64 queue congestion)"
@@ -48,7 +48,7 @@ jobs:
         run: |
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
             RAW_TAG="${{ inputs.version_tag }}"
-            [ -z "$RAW_TAG" ] && RAW_TAG="v7.8.0"
+            [ -z "$RAW_TAG" ] && RAW_TAG="v8.0.0"
           else
             RAW_TAG="${GITHUB_REF_NAME}"
           fi

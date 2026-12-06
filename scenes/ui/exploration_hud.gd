@@ -78,6 +78,8 @@ class RotatingMinimapControl extends Control:
 	var player_pos: Vector3 = Vector3(44.0, 3.0, -2.0)
 	var heading_rad: float = 0.0
 	var jeep_pos: Vector2 = Vector2(108.5, -135.2)
+	var kamaz_pos: Vector2 = Vector2(225.65, -214.20)
+	var kamaz_active: bool = false
 	var heli_pos: Vector2 = Vector2(128.0, -266.0)
 	var pulse_t: float = 0.0
 	var c4isr_snapshot: Dictionary = {}
@@ -91,6 +93,7 @@ class RotatingMinimapControl extends Control:
 	var _bridge_scratch: PackedVector2Array = PackedVector2Array()
 	var _lm_positions: PackedVector2Array = PackedVector2Array()
 	var _lm_textures: Array[Texture2D] = []
+	var _tex_kamaz: Texture2D = null
 	var _tex_c295m: Texture2D = null
 	var _tex_aewc: Texture2D = null
 	var _tex_casa212: Texture2D = null
@@ -123,6 +126,7 @@ class RotatingMinimapControl extends Control:
 		if UIIcons != null:
 			for i in range(LANDMARK_ICONS.size()):
 				_lm_textures[i] = UIIcons.get_icon(LANDMARK_ICONS[i], LANDMARK_COLORS[i])
+			_tex_kamaz = UIIcons.get_icon("truck", Color(0.98, 0.78, 0.30))
 			_tex_c295m = UIIcons.get_icon("plane", Color(0.56, 0.96, 1.0))
 			_tex_aewc = UIIcons.get_icon("plane", Color(0.16, 0.98, 1.0))
 			_tex_casa212 = UIIcons.get_icon("plane", Color(0.46, 0.94, 0.68))
@@ -135,6 +139,7 @@ class RotatingMinimapControl extends Control:
 	func _exit_tree() -> void:
 		c4isr_snapshot = {}
 		_lm_textures.clear()
+		_tex_kamaz = null
 		_tex_c295m = null
 		_tex_aewc = null
 		_tex_casa212 = null
@@ -293,6 +298,17 @@ class RotatingMinimapControl extends Control:
 				if tex != null:
 					var ico_half := 5.5 if is_clamped_jeep else 6.0
 					draw_texture_rect(tex, Rect2(draw_pt - Vector2(ico_half, ico_half), Vector2(ico_half * 2.0, ico_half * 2.0)), false)
+
+		# Live KamAZ-65224 Logistics Truck pin on minimap (0 heap allocations!)
+		if kamaz_active and kamaz_pos.is_finite():
+			var k_pt := _world_to_radar(kamaz_pos.x, kamaz_pos.y, center, scale_px, cos_h, sin_h)
+			if (k_pt - center).length_squared() <= lm_max_r_sq:
+				draw_circle(k_pt, 7.0, Color(0.03, 0.08, 0.14, 0.90))
+				draw_arc(k_pt, 7.0, 0.0, TAU, 16, Color(0.98, 0.78, 0.30), 1.2, true)
+				if _tex_kamaz == null and UIIcons != null:
+					_tex_kamaz = UIIcons.get_icon("truck", Color(0.98, 0.78, 0.30))
+				if _tex_kamaz != null:
+					draw_texture_rect(_tex_kamaz, Rect2(k_pt - Vector2(5.5, 5.5), Vector2(11.0, 11.0)), false)
 
 		# Live C4ISR Friendly Aviation (C-295M, C-295 AEW&C, CASA-212, UAV-01, VN-8618) & CSB 8002 Flagship (0 heap allocs!)
 		var c4_alert_lvl := 0
@@ -454,6 +470,7 @@ var _current_move: Vector2 = Vector2.ZERO
 
 var _player_ref: Node3D = null
 var _jeep_ref: Node3D = null
+var _kamaz_ref: Node3D = null
 var _heli_ref: Node3D = null
 var _sub_ref: Node = null
 var _atc_ref: AirfieldATCController = null
@@ -482,11 +499,19 @@ var _tablet_open: bool = false
 var _camera_mode_open: bool = false
 var _defense_console_open: bool = false
 
+const TOAST_ENTER_DUR: float = 0.16
+const TOAST_SLIDE_PX: float = 12.0
+
 var _stats_timer: float = 0.0
 var _minimap_redraw_accum: float = 0.0
 var _minimap_last_pos: Vector3 = Vector3(1e9, 0.0, 0.0)
 var _minimap_last_heading: float = 1e9
+var _last_safe_w: float = 1280.0
 var _subtitle_time_left: float = 0.0
+var _subtitle_target_top: float = 54.0
+var _subtitle_enter_t: float = 1.0
+var _subtitle_font_sz: int = 13
+var _suppress_toast_frame: int = -1
 var _active_modal_id: String = ""
 
 var _safe_root: Control = null
@@ -507,6 +532,10 @@ var _lbl_pill_gps: Label = null
 var _last_pill_weather_id: String = ""
 var _last_pill_gps_id: String = ""
 var _btn_tablet: Button = null
+var _tablet_badge_panel: PanelContainer = null
+var _lbl_tablet_badge: Label = null
+var _badge_last_pending: int = -1
+var _badge_last_urgent: int = -1
 var _btn_flycam: Button = null
 var _btn_photo: Button = null
 var _btn_view: Button = null
@@ -591,6 +620,9 @@ var _btn_modal_close: Button = null
 var _dialogue_panel: PanelContainer = null
 var _lbl_dlg_name: Label = null
 var _lbl_dlg_role: Label = null
+var _dlg_reward_badge: PanelContainer = null
+var _ico_dlg_reward: TextureRect = null
+var _lbl_dlg_reward: Label = null
 var _lbl_dlg_speech: Label = null
 var _btn_dlg_encourage: Button = null
 var _btn_dlg_report: Button = null
@@ -598,6 +630,11 @@ var _btn_dlg_close: Button = null
 var _active_dialogue_npc: Node = null
 
 var _style_pill: StyleBoxFlat = null
+var _style_toast: StyleBoxFlat = null
+var _style_toast_urgent: StyleBoxFlat = null
+var _style_badge_urgent: StyleBoxFlat = null
+var _style_badge_routine: StyleBoxFlat = null
+var _style_dlg_reward: StyleBoxFlat = null
 var _style_btn: StyleBoxFlat = null
 var _style_btn_gold: StyleBoxFlat = null
 var _style_btn_sprint_active: StyleBoxFlat = null
@@ -616,6 +653,14 @@ func _ready() -> void:
 	get_viewport().size_changed.connect(_apply_safe_area)
 	if not GameState.settings_changed.is_connected(_on_settings_changed):
 		GameState.settings_changed.connect(_on_settings_changed)
+	if IslandCommandManager != null and IslandCommandManager.has_signal("approvals_changed"):
+		if not IslandCommandManager.is_connected("approvals_changed", _on_approvals_changed):
+			IslandCommandManager.connect("approvals_changed", _on_approvals_changed)
+	if IslandLifeEvents != null:
+		if IslandLifeEvents.has_signal("medevac_stage_changed") and not IslandLifeEvents.is_connected("medevac_stage_changed", _on_medevac_stage_changed):
+			IslandLifeEvents.connect("medevac_stage_changed", _on_medevac_stage_changed)
+		elif IslandLifeEvents.has_signal("medevac_state_changed") and not IslandLifeEvents.is_connected("medevac_state_changed", _on_medevac_stage_changed):
+			IslandLifeEvents.connect("medevac_state_changed", _on_medevac_stage_changed)
 	_apply_safe_area()
 	_is_inside_interior = InteriorManager.is_inside_interior if InteriorManager != null else false
 	_sync_flycam_button_visibility()
@@ -623,6 +668,7 @@ func _ready() -> void:
 	_sync_layer_visibility()
 	_update_joystick_visibility()
 	_refresh_pill_text()
+	_sync_tablet_approval_badge()
 
 
 func _exit_tree() -> void:
@@ -634,9 +680,17 @@ func _exit_tree() -> void:
 		vp.size_changed.disconnect(_apply_safe_area)
 	if GameState != null and GameState.settings_changed.is_connected(_on_settings_changed):
 		GameState.settings_changed.disconnect(_on_settings_changed)
+	if IslandCommandManager != null and IslandCommandManager.has_signal("approvals_changed") and IslandCommandManager.is_connected("approvals_changed", _on_approvals_changed):
+		IslandCommandManager.disconnect("approvals_changed", _on_approvals_changed)
+	if IslandLifeEvents != null:
+		if IslandLifeEvents.has_signal("medevac_stage_changed") and IslandLifeEvents.is_connected("medevac_stage_changed", _on_medevac_stage_changed):
+			IslandLifeEvents.disconnect("medevac_stage_changed", _on_medevac_stage_changed)
+		if IslandLifeEvents.has_signal("medevac_state_changed") and IslandLifeEvents.is_connected("medevac_state_changed", _on_medevac_stage_changed):
+			IslandLifeEvents.disconnect("medevac_state_changed", _on_medevac_stage_changed)
 	_sibling_huds.clear()
 	_player_ref = null
 	_jeep_ref = null
+	_kamaz_ref = null
 	_heli_ref = null
 	_sub_ref = null
 	_atc_ref = null
@@ -646,6 +700,11 @@ func _exit_tree() -> void:
 	_clear_atc_modal_refs()
 	_clear_hq_c4isr_modal_refs()
 	_active_dialogue_npc = null
+	_tablet_badge_panel = null
+	_lbl_tablet_badge = null
+	_dlg_reward_badge = null
+	_ico_dlg_reward = null
+	_lbl_dlg_reward = null
 
 
 func set_atc_controller(atc: AirfieldATCController) -> void:
@@ -712,6 +771,66 @@ func _init_styles() -> void:
 	_style_pill.content_margin_top = 8.0
 	_style_pill.content_margin_right = 16.0
 	_style_pill.content_margin_bottom = 8.0
+
+	_style_toast = StyleBoxFlat.new()
+	_style_toast.bg_color = Color(0.03, 0.10, 0.19, 0.88)
+	_style_toast.border_width_left = 1
+	_style_toast.border_width_top = 1
+	_style_toast.border_width_right = 1
+	_style_toast.border_width_bottom = 1
+	_style_toast.border_color = Color(0.36, 0.84, 0.98, 0.70)
+	_style_toast.corner_radius_top_left = 16
+	_style_toast.corner_radius_top_right = 16
+	_style_toast.corner_radius_bottom_right = 16
+	_style_toast.corner_radius_bottom_left = 16
+	_style_toast.content_margin_left = 12.0
+	_style_toast.content_margin_top = 6.0
+	_style_toast.content_margin_right = 12.0
+	_style_toast.content_margin_bottom = 6.0
+
+	_style_toast_urgent = _style_toast.duplicate() as StyleBoxFlat
+	_style_toast_urgent.bg_color = Color(0.24, 0.05, 0.06, 0.94)
+	_style_toast_urgent.border_width_left = 2
+	_style_toast_urgent.border_width_top = 2
+	_style_toast_urgent.border_width_right = 2
+	_style_toast_urgent.border_width_bottom = 2
+	_style_toast_urgent.border_color = Color(1.0, 0.34, 0.28, 0.95)
+
+	_style_badge_urgent = StyleBoxFlat.new()
+	_style_badge_urgent.bg_color = Color(0.92, 0.16, 0.16, 0.98)
+	_style_badge_urgent.border_width_left = 1
+	_style_badge_urgent.border_width_top = 1
+	_style_badge_urgent.border_width_right = 1
+	_style_badge_urgent.border_width_bottom = 1
+	_style_badge_urgent.border_color = Color(1.0, 0.86, 0.84, 0.95)
+	_style_badge_urgent.corner_radius_top_left = 10
+	_style_badge_urgent.corner_radius_top_right = 10
+	_style_badge_urgent.corner_radius_bottom_right = 10
+	_style_badge_urgent.corner_radius_bottom_left = 10
+	_style_badge_urgent.content_margin_left = 5.0
+	_style_badge_urgent.content_margin_top = 1.0
+	_style_badge_urgent.content_margin_right = 5.0
+	_style_badge_urgent.content_margin_bottom = 1.0
+
+	_style_badge_routine = _style_badge_urgent.duplicate() as StyleBoxFlat
+	_style_badge_routine.bg_color = Color(0.84, 0.56, 0.08, 0.98)
+	_style_badge_routine.border_color = Color(1.0, 0.94, 0.66, 0.95)
+
+	_style_dlg_reward = StyleBoxFlat.new()
+	_style_dlg_reward.bg_color = Color(0.08, 0.28, 0.18, 0.95)
+	_style_dlg_reward.border_width_left = 1
+	_style_dlg_reward.border_width_top = 1
+	_style_dlg_reward.border_width_right = 1
+	_style_dlg_reward.border_width_bottom = 1
+	_style_dlg_reward.border_color = Color(0.42, 0.98, 0.66, 0.92)
+	_style_dlg_reward.corner_radius_top_left = 10
+	_style_dlg_reward.corner_radius_top_right = 10
+	_style_dlg_reward.corner_radius_bottom_right = 10
+	_style_dlg_reward.corner_radius_bottom_left = 10
+	_style_dlg_reward.content_margin_left = 9.0
+	_style_dlg_reward.content_margin_top = 3.0
+	_style_dlg_reward.content_margin_right = 9.0
+	_style_dlg_reward.content_margin_bottom = 3.0
 
 	_style_btn = StyleBoxFlat.new()
 	_style_btn.bg_color = Color(0.04, 0.13, 0.24, 0.82)
@@ -966,6 +1085,33 @@ func _build_ui_tree() -> void:
 	_btn_tablet.pressed.connect(func() -> void: tablet_requested.emit(1))
 	btn_row.add_child(_btn_tablet)
 
+	# Crisp numeric approval queue notification badge on top-right corner of Tablet button (0 click interference!)
+	_tablet_badge_panel = PanelContainer.new()
+	_tablet_badge_panel.name = "TabletApprovalBadge"
+	_tablet_badge_panel.visible = false
+	_tablet_badge_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_tablet_badge_panel.anchor_left = 1.0
+	_tablet_badge_panel.anchor_right = 1.0
+	_tablet_badge_panel.anchor_top = 0.0
+	_tablet_badge_panel.anchor_bottom = 0.0
+	_tablet_badge_panel.offset_left = -22.0
+	_tablet_badge_panel.offset_right = 2.0
+	_tablet_badge_panel.offset_top = -4.0
+	_tablet_badge_panel.offset_bottom = 16.0
+	_tablet_badge_panel.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	_tablet_badge_panel.add_theme_stylebox_override("panel", _style_badge_routine)
+	_btn_tablet.add_child(_tablet_badge_panel)
+
+	_lbl_tablet_badge = Label.new()
+	_lbl_tablet_badge.name = "LblTabletBadgeCount"
+	_lbl_tablet_badge.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_lbl_tablet_badge.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_lbl_tablet_badge.add_theme_font_size_override("font_size", 11)
+	_lbl_tablet_badge.add_theme_color_override("font_color", Color(1.0, 0.99, 0.96))
+	_lbl_tablet_badge.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_lbl_tablet_badge.text = "0"
+	_tablet_badge_panel.add_child(_lbl_tablet_badge)
+
 	_btn_flycam = _make_btn("", Vector2(54, 50), _style_btn, Color(0.94, 0.98, 1.0), "drone", Color(0.46, 0.98, 0.88))
 	_btn_flycam.name = "BtnFlycam"
 	_btn_flycam.tooltip_text = "Triển khai Flycam Cá Nhân"
@@ -1071,7 +1217,7 @@ func _build_ui_tree() -> void:
 	_btn_jump.button_down.connect(func() -> void: jump_pressed.emit())
 	_br_actions_row.add_child(_btn_jump)
 
-	# Bottom-Center Single Elegant Subtitle / Toast Bar on dedicated layer = 50 (ABOVE CommanderTablet layer = 30!)
+	# Top-Center Compact Auto-Sizing Toast Bar on dedicated layer = 50 (ABOVE CommanderTablet layer = 30, 0px overlap!)
 	_toast_layer = CanvasLayer.new()
 	_toast_layer.name = "ToastLayer"
 	_toast_layer.layer = 50
@@ -1095,25 +1241,27 @@ func _build_ui_tree() -> void:
 	_subtitle_panel.name = "SubtitleBar"
 	_subtitle_panel.visible = false
 	_subtitle_panel.anchor_left = 0.5
-	_subtitle_panel.anchor_top = 1.0
+	_subtitle_panel.anchor_top = 0.0
 	_subtitle_panel.anchor_right = 0.5
-	_subtitle_panel.anchor_bottom = 1.0
-	_subtitle_panel.offset_left = -300.0
-	_subtitle_panel.offset_top = -114.0
-	_subtitle_panel.offset_right = 300.0
-	_subtitle_panel.offset_bottom = -68.0
+	_subtitle_panel.anchor_bottom = 0.0
+	_subtitle_panel.offset_left = -280.0
+	_subtitle_panel.offset_top = 54.0
+	_subtitle_panel.offset_right = 280.0
+	_subtitle_panel.offset_bottom = 54.0
+	_subtitle_panel.grow_vertical = Control.GROW_DIRECTION_END
 	_subtitle_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_subtitle_panel.add_theme_stylebox_override("panel", _style_pill)
+	_subtitle_panel.add_theme_stylebox_override("panel", _style_toast)
 	_toast_safe_root.add_child(_subtitle_panel)
 
 	var sub_row := HBoxContainer.new()
 	sub_row.alignment = BoxContainer.ALIGNMENT_CENTER
-	sub_row.add_theme_constant_override("separation", 8)
+	sub_row.add_theme_constant_override("separation", 7)
 	sub_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_subtitle_panel.add_child(sub_row)
 
-	_ico_subtitle = UIIcons.make_icon_rect("radio", 18, Color(1.0, 0.88, 0.42))
+	_ico_subtitle = UIIcons.make_icon_rect("radio", 16, Color(1.0, 0.88, 0.42))
 	_ico_subtitle.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_ico_subtitle.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	sub_row.add_child(_ico_subtitle)
 
 	_lbl_subtitle = Label.new()
@@ -1121,7 +1269,9 @@ func _build_ui_tree() -> void:
 	_lbl_subtitle.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 	_lbl_subtitle.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	_lbl_subtitle.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_lbl_subtitle.add_theme_font_size_override("font_size", 14)
+	_lbl_subtitle.max_lines_visible = 2
+	_lbl_subtitle.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	_lbl_subtitle.add_theme_font_size_override("font_size", 13)
 	_lbl_subtitle.add_theme_color_override("font_color", Color(1.0, 0.96, 0.84))
 	_lbl_subtitle.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	sub_row.add_child(_lbl_subtitle)
@@ -1316,7 +1466,7 @@ func _build_camera_photo_overlay() -> void:
 	_lbl_photo_wonder.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_lbl_photo_wonder.add_theme_font_size_override("font_size", 14)
 	_lbl_photo_wonder.add_theme_color_override("font_color", Color(1.0, 0.92, 0.44))
-	_lbl_photo_wonder.text = "CHẾ ĐỘ MÁY ẢNH · Ngắm cảnh Trường Sa & 7 Kỳ Quan"
+	_lbl_photo_wonder.text = "CHẾ ĐỘ MÁY ẢNH · Thủ Trưởng Quốc Thông & 7 Kỳ Quan"
 	wp_row.add_child(_lbl_photo_wonder)
 
 	var bar := HBoxContainer.new()
@@ -1445,9 +1595,37 @@ func _build_npc_dialogue_panel() -> void:
 
 	_lbl_dlg_role = Label.new()
 	_lbl_dlg_role.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_lbl_dlg_role.clip_text = true
+	_lbl_dlg_role.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	_lbl_dlg_role.add_theme_font_size_override("font_size", 13)
 	_lbl_dlg_role.add_theme_color_override("font_color", Color(0.62, 0.88, 0.98))
 	hdr.add_child(_lbl_dlg_role)
+
+	_dlg_reward_badge = PanelContainer.new()
+	_dlg_reward_badge.name = "NPCRewardBadge"
+	_dlg_reward_badge.visible = false
+	_dlg_reward_badge.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_dlg_reward_badge.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_dlg_reward_badge.add_theme_stylebox_override("panel", _style_dlg_reward)
+	hdr.add_child(_dlg_reward_badge)
+
+	var rwd_hb := HBoxContainer.new()
+	rwd_hb.alignment = BoxContainer.ALIGNMENT_CENTER
+	rwd_hb.add_theme_constant_override("separation", 5)
+	rwd_hb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_dlg_reward_badge.add_child(rwd_hb)
+
+	_ico_dlg_reward = UIIcons.make_icon_rect("heart", 13, Color(0.56, 1.0, 0.76))
+	_ico_dlg_reward.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	rwd_hb.add_child(_ico_dlg_reward)
+
+	_lbl_dlg_reward = Label.new()
+	_lbl_dlg_reward.name = "LblNPCRewardBadge"
+	_lbl_dlg_reward.add_theme_font_size_override("font_size", 12)
+	_lbl_dlg_reward.add_theme_color_override("font_color", Color(0.76, 1.0, 0.84))
+	_lbl_dlg_reward.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_lbl_dlg_reward.text = "+2 Uy tín · +3 Tinh thần"
+	rwd_hb.add_child(_lbl_dlg_reward)
 
 	_btn_dlg_close = _make_btn("Đóng", Vector2(98, 48), _style_btn, Color(0.94, 0.98, 1.0), "close", Color.WHITE)
 	_btn_dlg_close.pressed.connect(close_npc_dialogue)
@@ -1475,11 +1653,24 @@ func _build_npc_dialogue_panel() -> void:
 	btn_row.add_child(_btn_dlg_report)
 
 
+func _show_dlg_reward_badge(badge_text: String, icon_id: String = "heart") -> void:
+	if _dlg_reward_badge == null or _lbl_dlg_reward == null:
+		return
+	if badge_text.is_empty():
+		_dlg_reward_badge.visible = false
+		return
+	_lbl_dlg_reward.text = badge_text
+	if _ico_dlg_reward != null and UIIcons != null:
+		_ico_dlg_reward.texture = UIIcons.get_icon(icon_id, Color(0.56, 1.0, 0.76))
+	_dlg_reward_badge.visible = true
+
+
 func open_npc_dialogue(data: Dictionary) -> void:
 	if _dialogue_panel == null:
 		return
 	close_modal()
 	_cancel_active_touches()
+	_hide_toast_immediately()
 	GameState.release_mouse_capture()
 	_active_dialogue_npc = data.get("npc", null) as Node
 	_lbl_dlg_name.text = str(data.get("name", "Chiến sĩ Trường Sa"))
@@ -1487,14 +1678,12 @@ func open_npc_dialogue(data: Dictionary) -> void:
 	_lbl_dlg_speech.text = "\"%s\"" % str(data.get("speech", ""))
 	var can_boost := bool(data.get("can_boost", true))
 	_btn_dlg_encourage.text = "Thăm hỏi / Động viên (+Uy tín)" if can_boost else "Thăm hỏi / Động viên"
+	var init_badge := str(data.get("reward_badge", ""))
+	_show_dlg_reward_badge(init_badge, "star" if not init_badge.is_empty() else "heart")
 	_dialogue_panel.visible = true
 	GameState.modal_open = true
 	if _btn_interact != null:
 		_btn_interact.visible = false
-	# Lift Toast SubtitleBar cleanly ABOVE NPCDialoguePanel so they NEVER overlap!
-	if _subtitle_panel != null:
-		_subtitle_panel.offset_top = -254.0
-		_subtitle_panel.offset_bottom = -204.0
 	_update_joystick_visibility()
 
 
@@ -1502,6 +1691,8 @@ func close_npc_dialogue() -> void:
 	if _dialogue_panel == null or not _dialogue_panel.visible:
 		return
 	_dialogue_panel.visible = false
+	if _dlg_reward_badge != null:
+		_dlg_reward_badge.visible = false
 	_active_dialogue_npc = null
 	_sync_subtitle_bar_layout()
 	if _modal_panel == null or not _modal_panel.visible:
@@ -1515,20 +1706,38 @@ func is_npc_dialogue_open() -> bool:
 
 func _on_dlg_encourage_pressed() -> void:
 	if _active_dialogue_npc != null and is_instance_valid(_active_dialogue_npc) and _active_dialogue_npc.has_method("respond_encourage"):
+		var p_before := GameState.prestige if GameState != null else 0.0
+		var m_before := GameState.morale if GameState != null else 0.0
 		var res: Dictionary = _active_dialogue_npc.call("respond_encourage")
 		_lbl_dlg_speech.text = "\"%s\"" % str(res.get("reply", ""))
 		_btn_dlg_encourage.text = "Thăm hỏi / Động viên"
-		var tmsg := str(res.get("toast", ""))
-		if not tmsg.is_empty():
-			show_toast(tmsg, 4.2, "heart")
+		var dp := int(round((GameState.prestige - p_before) if GameState != null else 0.0))
+		var dm := int(round((GameState.morale - m_before) if GameState != null else 0.0))
+		var awarded := bool(res.get("awarded", false))
+		var badge_txt := str(res.get("badge", ""))
+		if badge_txt.is_empty():
+			if dp > 0 and dm > 0:
+				badge_txt = "+%d Uy tín · +%d Tinh thần" % [dp, dm]
+			elif dp > 0:
+				badge_txt = "+%d Uy tín" % dp
+			elif dm > 0:
+				badge_txt = "+%d Tinh thần" % dm
+			elif awarded:
+				badge_txt = "+2 Uy tín · +3 Tinh thần"
+			else:
+				badge_txt = "Đã thăm hỏi hôm nay"
+		_show_dlg_reward_badge(badge_txt, "heart" if (awarded or dp > 0 or dm > 0) else "check")
 		_refresh_pill_text()
 	else:
 		GameState.add_morale(1.0)
-		_lbl_dlg_speech.text = "\"Cảm ơn Thủ Trưởng đã quan tâm động viên! Quân dân Trường Sa luôn vững tin!\""
-		show_toast("[DÂN VẬN] +1 Tinh thần quân dân Trường Sa!", 3.6, "heart")
+		_lbl_dlg_speech.text = "\"Cảm ơn Thủ Trưởng Quốc Thông đã quan tâm động viên! Quân dân Trường Sa luôn vững tin!\""
+		_show_dlg_reward_badge("+1 Tinh thần", "heart")
+		_refresh_pill_text()
 
 
 func _on_dlg_report_pressed() -> void:
+	if _dlg_reward_badge != null:
+		_dlg_reward_badge.visible = false
 	if _active_dialogue_npc != null and is_instance_valid(_active_dialogue_npc) and _active_dialogue_npc.has_method("respond_area_report"):
 		var rep := str(_active_dialogue_npc.call("respond_area_report"))
 		_lbl_dlg_speech.text = "\"%s\"" % rep
@@ -1559,6 +1768,56 @@ func bind_world_refs(player: Node3D, jeep: Node3D, heli: Node3D) -> void:
 	_player_ref = player
 	_jeep_ref = jeep
 	_heli_ref = heli
+
+
+func bind_kamaz_ref(truck: Node3D) -> void:
+	_kamaz_ref = truck
+	if _minimap != null and is_instance_valid(_minimap):
+		_minimap.kamaz_active = (_kamaz_ref != null and is_instance_valid(_kamaz_ref))
+		if _minimap.kamaz_active and _kamaz_ref.global_position.is_finite():
+			_minimap.kamaz_pos = Vector2(_kamaz_ref.global_position.x, _kamaz_ref.global_position.z)
+
+
+func _on_approvals_changed(pending_count: int, urgent_count: int) -> void:
+	_apply_tablet_badge_state(pending_count, urgent_count)
+
+
+func _on_medevac_stage_changed(_stage: int = 0, _label: String = "") -> void:
+	_sync_tablet_approval_badge()
+
+
+func _sync_tablet_approval_badge() -> void:
+	var pending := 0
+	var urgent := 0
+	if IslandCommandManager != null and IslandCommandManager.has_method("get_approval_counts"):
+		var counts_v: Variant = IslandCommandManager.call("get_approval_counts")
+		if counts_v is Dictionary:
+			var counts := counts_v as Dictionary
+			pending = int(counts.get("pending", 0))
+			urgent = int(counts.get("urgent", 0))
+	elif IslandLifeEvents != null and IslandLifeEvents.has_method("has_active_medevac") and bool(IslandLifeEvents.call("has_active_medevac")):
+		pending = 1
+		urgent = 1
+	_apply_tablet_badge_state(pending, urgent)
+
+
+func _apply_tablet_badge_state(pending_count: int, urgent_count: int) -> void:
+	if _tablet_badge_panel == null or _lbl_tablet_badge == null:
+		return
+	var p := maxi(0, pending_count)
+	var u := maxi(0, urgent_count)
+	if p == _badge_last_pending and u == _badge_last_urgent:
+		return
+	_badge_last_pending = p
+	_badge_last_urgent = u
+	if p <= 0:
+		_tablet_badge_panel.visible = false
+		return
+	_lbl_tablet_badge.text = "9+" if p > 9 else str(p)
+	var st := _style_badge_urgent if u > 0 else _style_badge_routine
+	_tablet_badge_panel.add_theme_stylebox_override("panel", st)
+	_lbl_tablet_badge.add_theme_color_override("font_color", Color(1.0, 0.98, 0.98) if u > 0 else Color(1.0, 0.99, 0.92))
+	_tablet_badge_panel.visible = true
 
 
 func bind_submarine_ref(sub: Node) -> void:
@@ -1619,9 +1878,7 @@ func set_defense_console_open(is_open: bool) -> void:
 	_defense_console_open = is_open
 	if is_open:
 		_cancel_active_touches()
-		if _subtitle_panel != null:
-			_subtitle_panel.visible = false
-			_subtitle_time_left = 0.0
+		_hide_toast_immediately()
 	_sync_layer_visibility()
 	_update_joystick_visibility()
 
@@ -1657,6 +1914,7 @@ func set_tablet_open(is_open: bool) -> void:
 		_cancel_active_touches()
 		GameState.release_mouse_capture()
 	_sync_layer_visibility()
+	_sync_subtitle_bar_layout()
 	_update_joystick_visibility()
 
 
@@ -1671,6 +1929,7 @@ func open_photo_mode() -> void:
 	_sync_layer_visibility()
 	if _photo_overlay != null:
 		_photo_overlay.visible = true
+	_sync_subtitle_bar_layout()
 	_update_joystick_visibility()
 	_update_photo_wonder_label()
 	photo_mode_opened.emit()
@@ -1685,6 +1944,7 @@ func close_photo_mode() -> void:
 	if _photo_overlay != null:
 		_photo_overlay.visible = false
 	_sync_layer_visibility()
+	_sync_subtitle_bar_layout()
 	_update_joystick_visibility()
 	photo_mode_closed.emit()
 
@@ -1938,46 +2198,105 @@ func trigger_photo_flash() -> void:
 	_photo_flash_rect.visible = true
 
 
+func _hide_toast_immediately() -> void:
+	_subtitle_time_left = 0.0
+	_subtitle_enter_t = 1.0
+	if _subtitle_panel != null:
+		_subtitle_panel.visible = false
+		_subtitle_panel.modulate.a = 1.0
+
+
+func suppress_toasts_this_frame() -> void:
+	_suppress_toast_frame = Engine.get_process_frames()
+
+
 func _sync_subtitle_bar_layout() -> void:
 	if _subtitle_panel == null:
 		return
-	if is_npc_dialogue_open():
-		_subtitle_panel.offset_top = -254.0
-		_subtitle_panel.offset_bottom = -204.0
+	var safe_w := maxf(320.0, _last_safe_w)
+	var target_top := 54.0
+	var sub_hw := maxf(108.0, minf(280.0, minf(safe_w * 0.42, safe_w * 0.5 - 156.0)))
+	if _tablet_open:
+		# Sits cleanly right below the 7-tab CommanderTablet bar
+		target_top = 60.0
+		sub_hw = clampf(safe_w * 0.44, 130.0, 290.0)
+	elif _camera_mode_open:
+		# Clears CameraPhotoOverlay wonder_pill (offset_top 8..48)
+		target_top = 54.0
+		sub_hw = clampf(safe_w * 0.42, 130.0, 280.0)
+	elif _hud_mode == "sit_chill":
+		target_top = 8.0
+		sub_hw = clampf(safe_w * 0.44, 130.0, 290.0)
 	elif _hud_mode == "chauffeur":
-		var bar_top_abs := absf(_chauffeur_dest_bar.offset_top) if _chauffeur_dest_bar != null else 118.0
-		var sub_bot := -(bar_top_abs + 8.0)
-		_subtitle_panel.offset_bottom = sub_bot
-		_subtitle_panel.offset_top = sub_bot - 48.0
-	elif _hud_mode == "sit_chill" or _hud_mode == "uav":
-		_subtitle_panel.offset_top = -132.0
-		_subtitle_panel.offset_bottom = -82.0
-	elif _exploration_visible and ((_btn_interact != null and _btn_interact.visible) or (_btn_chauffeur_board != null and _btn_chauffeur_board.visible)):
-		# Lift Toast cleanly ABOVE bottom-right contextual [E]/[G] buttons -> zero overlap on 19.5:9!
-		_subtitle_panel.offset_top = -194.0
-		_subtitle_panel.offset_bottom = -144.0
+		target_top = 56.0
+		sub_hw = clampf(safe_w * 0.42, 130.0, 280.0)
+	elif _hud_mode == "vehicle":
+		# Clears HeadingTape (0..44) & top-right toolbar with 0px overlap
+		target_top = 50.0
+		sub_hw = maxf(108.0, minf(260.0, minf(safe_w * 0.38, safe_w * 0.5 - 156.0)))
+	elif _hud_mode == "submarine" or _hud_mode == "onboard_walk":
+		# Clears HQ179HUD / CSB8002HUD / SubmarineHUD HeadingTape & right clusters
+		target_top = 50.0
+		sub_hw = maxf(108.0, minf(250.0, minf(safe_w * 0.36, safe_w * 0.5 - 168.0)))
+	elif _hud_mode == "uav":
+		target_top = 48.0
+		sub_hw = maxf(108.0, minf(250.0, minf(safe_w * 0.38, safe_w * 0.5 - 156.0)))
 	else:
-		var sub_lift := 14.0 if (_hud_mode == "submarine" and GameState != null and GameState.hud_ui_scale >= 1.25) else 0.0
-		_subtitle_panel.offset_top = -122.0 - sub_lift
-		_subtitle_panel.offset_bottom = -74.0 - sub_lift
+		# Foot exploration: clears TopStatusPill, top-right buttons & RotatingMinimap (>= 8px margin)
+		if _sub_interior_bar != null and _sub_interior_bar.visible and safe_w < 960.0:
+			target_top = 106.0
+		else:
+			target_top = 54.0
+		sub_hw = maxf(108.0, minf(280.0, minf(safe_w * 0.42, safe_w * 0.5 - 156.0)))
+
+	_subtitle_target_top = target_top
+	_subtitle_panel.offset_left = -sub_hw
+	_subtitle_panel.offset_right = sub_hw
+	if _subtitle_enter_t >= 1.0:
+		_subtitle_panel.offset_top = target_top
+		_subtitle_panel.offset_bottom = target_top
+	if _lbl_subtitle != null:
+		var want_fs := 12 if safe_w < 740.0 else 13
+		if _subtitle_font_sz != want_fs:
+			_subtitle_font_sz = want_fs
+			_lbl_subtitle.add_theme_font_size_override("font_size", want_fs)
 
 
-func show_toast(msg: String, duration: float = 4.4, icon_id: String = "") -> void:
+func show_toast(msg: String, duration: float = 3.2, icon_id: String = "", source: String = "system") -> void:
 	if _minigame_hidden or _defense_console_open or (GameState != null and GameState.cinematic_playing) or _subtitle_panel == null or _lbl_subtitle == null or msg.is_empty():
 		return
+	var is_urgent := (source == "urgent_alert")
+	if _suppress_toast_frame == Engine.get_process_frames() and not is_urgent:
+		return
+	if is_npc_dialogue_open():
+		if not is_urgent:
+			return
+		if _lbl_dlg_speech != null:
+			var clean_msg := msg.strip_edges().trim_prefix("\"").trim_suffix("\"").strip_edges()
+			var clean_dlg := _lbl_dlg_speech.text.strip_edges().trim_prefix("\"").trim_suffix("\"").strip_edges()
+			if not clean_msg.is_empty() and not clean_dlg.is_empty() and (clean_msg == clean_dlg or (clean_msg.length() >= 12 and clean_dlg.length() >= 12 and (clean_dlg.contains(clean_msg) or clean_msg.contains(clean_dlg)))):
+				return
 	_lbl_subtitle.text = msg
+	_subtitle_panel.add_theme_stylebox_override("panel", _style_toast_urgent if is_urgent else _style_toast)
+	_lbl_subtitle.add_theme_color_override("font_color", Color(1.0, 0.92, 0.90) if is_urgent else Color(1.0, 0.96, 0.84))
 	if _ico_subtitle != null and UIIcons != null:
 		var use_id := icon_id if not icon_id.is_empty() else UIIcons.infer_icon_from_text(msg)
-		var ico_tint := Color(1.0, 0.88, 0.42)
-		if use_id == "warning" or use_id == "sos":
-			ico_tint = Color(1.0, 0.46, 0.36)
-		elif use_id == "check":
-			ico_tint = Color(0.42, 0.98, 0.66)
-		elif use_id in ["submarine", "csb", "ship", "radar", "sonar", "uav", "rain", "storm"]:
-			ico_tint = Color(0.45, 0.92, 1.0)
+		var ico_tint := Color(1.0, 0.42, 0.34) if is_urgent else Color(1.0, 0.88, 0.42)
+		if not is_urgent:
+			if use_id == "warning" or use_id == "sos":
+				ico_tint = Color(1.0, 0.46, 0.36)
+			elif use_id == "check":
+				ico_tint = Color(0.42, 0.98, 0.66)
+			elif use_id in ["submarine", "csb", "ship", "radar", "sonar", "uav", "rain", "storm"]:
+				ico_tint = Color(0.45, 0.92, 1.0)
 		_ico_subtitle.texture = UIIcons.get_icon(use_id, ico_tint)
 	_subtitle_time_left = maxf(duration, 1.8)
-	_subtitle_panel.modulate.a = 1.0
+	_subtitle_enter_t = 0.0
+	_sync_subtitle_bar_layout()
+	var start_y := _subtitle_target_top - TOAST_SLIDE_PX
+	_subtitle_panel.offset_top = start_y
+	_subtitle_panel.offset_bottom = start_y
+	_subtitle_panel.modulate.a = 0.0
 	_subtitle_panel.visible = true
 
 
@@ -1989,9 +2308,8 @@ func set_minigame_hidden(hidden: bool) -> void:
 	_sync_layer_visibility()
 	if _toast_layer != null:
 		_toast_layer.visible = not hidden
-	if hidden and _subtitle_panel != null:
-		_subtitle_panel.visible = false
-		_subtitle_time_left = 0.0
+	if hidden:
+		_hide_toast_immediately()
 
 
 func set_interior_mode(inside: bool) -> void:
@@ -2057,7 +2375,7 @@ func open_modal(modal_id: String, context: Dictionary = {}) -> void:
 
 	match modal_id:
 		"sleep_picker":
-			_lbl_modal_title.text = "NGHỈ NGƠI · CHỌN GIỜ THỨC DẬY"
+			_lbl_modal_title.text = "NGHỈ NGƠI · THỦ TRƯỞNG QUỐC THÔNG"
 			_lbl_modal_subtitle.text = "Giờ đảo: %s  |  Thể lực %d%%  ·  Nghỉ ngơi hồi phục 100%% Thể lực." % [GameState.get_time_string(), int(round(GameState.stamina))]
 			for ch in SLEEP_CHOICES:
 				var hr: float = float(ch["hour"])
@@ -2074,7 +2392,7 @@ func open_modal(modal_id: String, context: Dictionary = {}) -> void:
 				)
 				_modal_body_vbox.add_child(b)
 		"outfit_picker":
-			_lbl_modal_title.text = "TỦ 4 TRANG PHỤC THỦ TRƯỞNG"
+			_lbl_modal_title.text = "TỦ 4 TRANG PHỤC THỦ TRƯỞNG QUỐC THÔNG"
 			_lbl_modal_subtitle.text = "Đang mặc: %s  ·  Chạm nút Góc Nhìn (góc phải) để chuyển TPP ngắm quân phục." % GameState.get_outfit_name()
 			for i in range(GameState.OUTFIT_NAMES.size()):
 				var is_cur := (i == GameState.current_outfit)
@@ -2091,7 +2409,7 @@ func open_modal(modal_id: String, context: Dictionary = {}) -> void:
 		"trophy_diary":
 			var diary_cnt := IslandLifeEvents.unlocked_diary_ids.size() if IslandLifeEvents != null else 0
 			var diary_total := IslandLifeEvents.get_total_diary_count() if (IslandLifeEvents != null and IslandLifeEvents.has_method("get_total_diary_count")) else 30
-			_lbl_modal_title.text = "TỦ KỶ VẬT & %d DÒNG NHẬT KÝ THỦ TRƯỞNG (%d/%d)" % [diary_total, diary_cnt, diary_total]
+			_lbl_modal_title.text = "TỦ KỶ VẬT & %d DÒNG NHẬT KÝ THỦ TRƯỞNG QUỐC THÔNG (%d/%d)" % [diary_total, diary_cnt, diary_total]
 			_lbl_modal_subtitle.text = "Bộ sưu tập kỷ vật, thư đất liền, 7 Kỳ Quan (%d/7) & Nhật Ký Hải Trình." % GameState.discovered_wonders.size()
 			if IslandLifeEvents != null:
 				for d_item in IslandLifeEvents.DIARY_CATALOG:
@@ -2474,6 +2792,11 @@ func _process(delta: float) -> void:
 			_minimap.player_pos = _player_ref.global_position
 		if _jeep_ref != null and is_instance_valid(_jeep_ref) and _jeep_ref.global_position.is_finite():
 			_minimap.jeep_pos = Vector2(_jeep_ref.global_position.x, _jeep_ref.global_position.z)
+		if _kamaz_ref != null and is_instance_valid(_kamaz_ref) and _kamaz_ref.global_position.is_finite():
+			_minimap.kamaz_active = true
+			_minimap.kamaz_pos = Vector2(_kamaz_ref.global_position.x, _kamaz_ref.global_position.z)
+		else:
+			_minimap.kamaz_active = false
 		if _heli_ref != null and is_instance_valid(_heli_ref):
 			_minimap.heli_pos = Vector2(_heli_ref.global_position.x, _heli_ref.global_position.z)
 		var c4_net := _get_c4isr_network()
@@ -2489,12 +2812,21 @@ func _process(delta: float) -> void:
 			_minimap.queue_redraw()
 
 	if _subtitle_time_left > 0.0:
+		if _subtitle_enter_t < 1.0:
+			_subtitle_enter_t = minf(1.0, _subtitle_enter_t + delta / TOAST_ENTER_DUR)
+			var inv_t := 1.0 - _subtitle_enter_t
+			var ease_out := 1.0 - inv_t * inv_t * inv_t
+			var cur_y := _subtitle_target_top - TOAST_SLIDE_PX * (1.0 - ease_out)
+			_subtitle_panel.offset_top = cur_y
+			_subtitle_panel.offset_bottom = cur_y
+			_subtitle_panel.modulate.a = ease_out
 		_subtitle_time_left = maxf(0.0, _subtitle_time_left - delta)
 		if _subtitle_time_left <= 0.0:
 			_subtitle_panel.visible = false
 			_subtitle_panel.modulate.a = 1.0
-		elif _subtitle_time_left < 0.8:
-			_subtitle_panel.modulate.a = clampf(_subtitle_time_left / 0.8, 0.0, 1.0)
+		elif _subtitle_time_left < 0.6:
+			var fade_a := clampf(_subtitle_time_left / 0.6, 0.0, 1.0)
+			_subtitle_panel.modulate.a = minf(_subtitle_panel.modulate.a, fade_a) if _subtitle_enter_t < 1.0 else fade_a
 
 
 func _refresh_atc_modal() -> void:
@@ -2712,7 +3044,7 @@ func _update_photo_wonder_label() -> void:
 		if _ico_photo_wonder != null:
 			_ico_photo_wonder.texture = UIIcons.get_icon("star", Color(1.0, 0.90, 0.36))
 	else:
-		_lbl_photo_wonder.text = "MÁY ẢNH THỦ TRƯỞNG · Kỳ Quan: %d/7 · Chụp lưu Album" % GameState.discovered_wonders.size()
+		_lbl_photo_wonder.text = "MÁY ẢNH THỦ TRƯỞNG QUỐC THÔNG · Kỳ Quan: %d/7 · Chụp lưu Album" % GameState.discovered_wonders.size()
 		if _ico_photo_wonder != null:
 			_ico_photo_wonder.texture = UIIcons.get_icon("camera", Color(1.0, 0.92, 0.44))
 
@@ -2726,7 +3058,10 @@ func _refresh_sub_interior_bar() -> void:
 		and InteriorManager.is_inside_interior
 		and InteriorManager.current_building_id == "submarine_interior"
 	)
+	var prev_sub_bar_vis := _sub_interior_bar.visible
 	_sub_interior_bar.visible = show_sub_bar
+	if prev_sub_bar_vis != show_sub_bar:
+		_sync_subtitle_bar_layout()
 	if not show_sub_bar or _lbl_sub_int_status == null:
 		return
 	var kts := 0.0
@@ -2866,13 +3201,10 @@ func _apply_safe_area() -> void:
 	# Responsive clamping so bottom bars, modals, minimap & toasts NEVER overflow or collide at 1.15x/1.30x UI scale!
 	var safe_w := maxf(320.0, vp_size.x - inset_l - inset_r)
 	var safe_h := maxf(240.0, vp_size.y - inset_t - inset_b)
+	_last_safe_w = safe_w
 	if _minimap != null:
 		var map_sz := 124.0 if safe_h < 356.0 else 148.0
 		_minimap.custom_minimum_size = Vector2(map_sz, map_sz)
-	if _subtitle_panel != null:
-		var sub_hw := minf(310.0, safe_w * 0.44) if safe_w >= 960.0 else minf(248.0, safe_w * 0.36)
-		_subtitle_panel.offset_left = -sub_hw
-		_subtitle_panel.offset_right = sub_hw
 	if _sit_chill_panel != null:
 		var sit_hw := minf(350.0, safe_w * 0.48)
 		_sit_chill_panel.offset_left = -sit_hw

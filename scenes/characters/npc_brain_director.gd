@@ -50,8 +50,8 @@ const GREET_RADIUS_M: float = 8.5
 const BARK_VISIBLE_DIST_SQ: float = 34.0 * 34.0
 const DEFAULT_RAINBOW_SKY_POS := Vector3(160.0, 95.0, -320.0)
 
-# V6.8.0 Time-Sliced Utility AI, Bench Pool & 2-Turn Social Cluster Constants
-const UTILITY_SLICE_SIZE: int = 10 # 10 NPCs/frame -> ~7.1 Hz/NPC at 60 FPS for 84 NPCs (0 alloc!)
+# V8.0.0 Time-Sliced Utility AI, Bench Pool & 2-Turn Social Cluster Constants
+const UTILITY_SLICE_SIZE: int = 10 # 10 NPCs/frame -> ~6.3 Hz/NPC at 60 FPS for 95 NPCs (0 alloc!)
 const UTILITY_BENCH_SEARCH_M: float = 42.0
 const UTILITY_BENCH_PLAYER_RESERVE_M: float = 18.0
 const UTILITY_BENCH_PLAYER_EXCLUDE_M: float = 3.5
@@ -62,7 +62,7 @@ const UTILITY_WATCH_ACTIVITY_M: float = 85.0
 const MAX_CLUSTERS: int = 6
 const MAX_CLUSTER_MEMBERS: int = 3
 const CLUSTER_FLAT_SLOTS: int = MAX_CLUSTERS * MAX_CLUSTER_MEMBERS
-const VBALL_COURT_CENTER := Vector3(-116.0, 2.52, -125.0)
+const VBALL_COURT_CENTER := Vector3(-240.0, 2.52, -203.0)
 const C295_STAND1_LOOK := Vector3(90.0, 4.8, -296.0)
 const MAINLAND_PORT_CENTER := Vector3(-56.0, 2.85, -36.0)
 
@@ -141,8 +141,8 @@ const CL_T2_TURN2: PackedStringArray = [
 ]
 
 const CL_T3_TURN1: PackedStringArray = [
-	"Chiều nay 16h15 ra Công viên ven biển cổ vũ trận bóng chuyền 3v3 nhé!",
-	"Sân bóng chuyền ven biển chiều nào cũng đông vui nhất đảo luôn ấy!",
+	"Chiều nay 16h30 ra sân thị trấn cổ vũ trận bóng chuyền 3v3 đèn pha nhé!",
+	"Sân bóng chuyền ven biển chiều tối nào cũng đông vui nhất đảo luôn ấy!",
 ]
 const CL_T3_TURN2: PackedStringArray = [
 	"Nhất định rồi, mấy anh Lữ đoàn 147 với anh em ngư dân đập bóng căng lắm!",
@@ -175,6 +175,14 @@ const BARK_EVADE_JEEP_CIV: PackedStringArray = [
 	"Tránh sang lề nhường xe Thủ Trưởng nhé!",
 	"Xe Thủ Trưởng tới, bước lên vỉa hè nào!",
 	"Chào Thủ Trưởng, bà con nhường đường ạ!",
+]
+const BARK_EVADE_JEEP_FAMILY_WIFE: PackedStringArray = [
+	"Anh Quốc Thông lái xe cẩn thận nhé, em tránh sang lề đây!",
+	"Anh ơi đi xe chậm thôi nhé, em nhường đường cho xe anh đây!",
+]
+const BARK_EVADE_JEEP_FAMILY_KIDS: PackedStringArray = [
+	"Bố ơi lái xe cẩn thận nhé, con né sang vỉa hè đây!",
+	"Xe Jeep của bố kìa! Con tránh sang lề ngay bố ơi!",
 ]
 const BARK_EVADE_TRAFFIC_MIL: PackedStringArray = [
 	"Nhường đường xe quân sự!",
@@ -290,6 +298,14 @@ const BARK_PHOTO_THANKS_CIV: PackedStringArray = [
 const BARK_PHOTO_THANKS_CHILD: PackedStringArray = [
 	"Cháu cảm ơn chú Thủ Trưởng chụp ảnh đẹp quá ạ!",
 ]
+const BARK_PHOTO_THANKS_FAMILY_WIFE: PackedStringArray = [
+	"Cảm ơn anh Quốc Thông! Ảnh gia đình mình giữa Trường Sa đẹp quá anh ơi!",
+	"Anh chụp khéo quá, tối về nhà cho hai con xem ngay nhé anh!",
+]
+const BARK_PHOTO_THANKS_FAMILY_KIDS: PackedStringArray = [
+	"Con cảm ơn bố chụp ảnh đẹp quá bố ơi!",
+	"Oa bố chụp ảnh xịn quá, lưu vào Album gia đình mình nhé bố!",
+]
 
 # Outfit-aware natural Commander greetings (0=ceremonial white, 1=khaki, 2=marine camo, 3=casual)
 const BARK_GREET_OUTFIT0_MIL: PackedStringArray = [
@@ -341,6 +357,32 @@ const BARK_GREET_OUTFIT3_CHILD: PackedStringArray = [
 
 const BARK_GREET_MONK: PackedStringArray = [
 	"A Di Đà Phật! Chào Thủ Trưởng, chúc quân dân toàn đảo bình an!",
+]
+const BARK_GREET_FAMILY_WIFE_O0: PackedStringArray = [
+	"Anh Quốc Thông hôm nay mặc lễ phục trắng bảnh quá! Nhớ giữ gìn sức khỏe nhé anh!",
+	"Anh ơi đi kiểm tra đảo về sớm ăn cơm cùng ba mẹ con nhé!",
+]
+const BARK_GREET_FAMILY_WIFE_O1: PackedStringArray = [
+	"Anh Quốc Thông đi thị sát có mệt không anh? Về nhà em pha trà nóng cho nhé!",
+	"Anh ơi đi thăm đơn vị xong ghé sân bóng chuyền xem Quốc Minh đánh bóng nha!",
+]
+const BARK_GREET_FAMILY_WIFE_O2: PackedStringArray = [
+	"Anh Quốc Thông mặc rằn ri ra thao trường khí thế quá! Nhớ uống đủ nước nhé anh!",
+	"Anh ơi mặc đồ dã chiến đi tập với bộ đội cẩn thận nắng gió nha anh!",
+]
+const BARK_GREET_FAMILY_WIFE_O3: PackedStringArray = [
+	"Anh Quốc Thông đi dạo hóng gió biển với em và hai con nhé!",
+	"Chiều nay gió biển mát quá anh ơi, mình ghé Quán Nước Mở làm ly trà đá nha!",
+]
+const BARK_GREET_FAMILY_SON: PackedStringArray = [
+	"Bố ơi! Hôm nay trên lớp THCS con vừa được điểm 10 môn Địa lý Biển Đảo đấy ạ!",
+	"Bố ơi chiều 16h30 bố nhớ ra sân thị trấn xem con đánh bóng chuyền 3v3 nhé!",
+	"Chào bố! Bố đi thị sát xong nhớ về ăn cơm tối cùng mẹ và hai anh em nhé bố!",
+]
+const BARK_GREET_FAMILY_DAUGHTER: PackedStringArray = [
+	"Bố ơi! Hôm nay ở lớp con được cô khen viết chữ đẹp lắm ạ!",
+	"Bố ơi chiều nay bố đi dạo bờ biển với mẹ và hai anh em nhé!",
+	"A bố Quốc Thông kìa! Bố đi làm có mệt không bố ơi?",
 ]
 
 # --- Spatial Hash Grid (100% flat pre-allocated PackedInt32Array, zero heap allocs!) ---
@@ -1780,7 +1822,8 @@ func _try_apply_photo_pose(idx: int, npc: IslandNPC, cam_pos: Vector3, cam_fwd: 
 		return
 	if not npc._staged_indoors and npc._indoor_state != 0:
 		return
-	var target_eye := npc.global_position + Vector3(0.0, 1.05 if npc.is_child else 1.45, 0.0)
+	var eye_y := 1.05 if npc.is_child else (1.36 if (npc.body_type == "teen_male" or npc.body_type == "teen_female") else 1.45)
+	var target_eye := npc.global_position + Vector3(0.0, eye_y, 0.0)
 	var to_npc := target_eye - cam_pos
 	var d2 := to_npc.length_squared()
 	if d2 > max_r2 or d2 < 0.04:
@@ -1840,7 +1883,12 @@ func _show_photo_thanks(npc: IslandNPC) -> void:
 	if npc == null or not is_instance_valid(npc):
 		return
 	var line := ""
-	if npc.is_child:
+	if npc.faction_group == "commander_family":
+		if npc.npc_id == "fam_wife":
+			line = _pick_from_pool(BARK_PHOTO_THANKS_FAMILY_WIFE, npc._rng_seed)
+		else:
+			line = _pick_from_pool(BARK_PHOTO_THANKS_FAMILY_KIDS, npc._rng_seed)
+	elif npc.is_child:
 		line = _pick_from_pool(BARK_PHOTO_THANKS_CHILD, npc._rng_seed)
 	elif npc.is_military:
 		line = _pick_from_pool(BARK_PHOTO_THANKS_MIL, npc._rng_seed)
@@ -1894,7 +1942,10 @@ func _tick_commander_greeting() -> void:
 	if chosen.apply_brain_reflex("player_greet", 70, 3.2, Vector3.INF, ppos, pose, greet_line, delay):
 		chosen.set_gaze_override(ppos + Vector3(0.0, 1.56, 0.0), 3.2, 70)
 		chosen.last_player_greet_t = float(Time.get_ticks_msec()) * 0.001
-		_npc_greet_cd[best_idx] = 45.0 + float((chosen._rng_seed * 13 + int(_elapsed_t)) % 46)
+		if chosen.faction_group == "commander_family":
+			_npc_greet_cd[best_idx] = 32.0 + float((chosen._rng_seed * 11 + int(_elapsed_t)) % 18)
+		else:
+			_npc_greet_cd[best_idx] = 45.0 + float((chosen._rng_seed * 13 + int(_elapsed_t)) % 46)
 		_global_greet_cd = 5.5
 
 
@@ -1916,11 +1967,25 @@ func _pick_from_pool(pool: PackedStringArray, seed_val: int) -> String:
 
 func _pick_evade_bark(npc: IslandNPC, is_jeep: bool) -> String:
 	if is_jeep:
+		if npc.faction_group == "commander_family":
+			if npc.npc_id == "fam_wife":
+				return _pick_from_pool(BARK_EVADE_JEEP_FAMILY_WIFE, npc._rng_seed)
+			return _pick_from_pool(BARK_EVADE_JEEP_FAMILY_KIDS, npc._rng_seed)
 		return _pick_from_pool(BARK_EVADE_JEEP_MIL if npc.is_military else BARK_EVADE_JEEP_CIV, npc._rng_seed)
 	return _pick_from_pool(BARK_EVADE_TRAFFIC_MIL if npc.is_military else BARK_EVADE_TRAFFIC_CIV, npc._rng_seed)
 
 
 func _pick_outfit_greeting(npc: IslandNPC, outfit_idx: int) -> String:
+	if npc.faction_group == "commander_family":
+		if npc.npc_id == "fam_wife":
+			match outfit_idx:
+				0: return _pick_from_pool(BARK_GREET_FAMILY_WIFE_O0, npc._rng_seed)
+				1: return _pick_from_pool(BARK_GREET_FAMILY_WIFE_O1, npc._rng_seed)
+				2: return _pick_from_pool(BARK_GREET_FAMILY_WIFE_O2, npc._rng_seed)
+				_: return _pick_from_pool(BARK_GREET_FAMILY_WIFE_O3, npc._rng_seed)
+		elif npc.npc_id == "fam_son":
+			return _pick_from_pool(BARK_GREET_FAMILY_SON, npc._rng_seed)
+		return _pick_from_pool(BARK_GREET_FAMILY_DAUGHTER, npc._rng_seed)
 	if npc.body_type == "monk_elder":
 		return _pick_from_pool(BARK_GREET_MONK, npc._rng_seed)
 	match outfit_idx:
@@ -2578,8 +2643,10 @@ func _tick_social_clusters(step_dt: float) -> void:
 		var npc_a := _npcs[_cl_members[flat_base + 0]]
 		var npc_b := _npcs[_cl_members[flat_base + 1]]
 		var npc_c: IslandNPC = _npcs[_cl_members[flat_base + 2]] if m_cnt >= 3 else null
-		var a_eye := npc_a.global_position + Vector3(0.0, 1.08 if npc_a.is_child else 1.56, 0.0)
-		var b_eye := npc_b.global_position + Vector3(0.0, 1.08 if npc_b.is_child else 1.56, 0.0)
+		var a_eye_y := 1.08 if npc_a.is_child else (1.38 if (npc_a.body_type == "teen_male" or npc_a.body_type == "teen_female") else 1.56)
+		var b_eye_y := 1.08 if npc_b.is_child else (1.38 if (npc_b.body_type == "teen_male" or npc_b.body_type == "teen_female") else 1.56)
+		var a_eye := npc_a.global_position + Vector3(0.0, a_eye_y, 0.0)
+		var b_eye := npc_b.global_position + Vector3(0.0, b_eye_y, 0.0)
 
 		var allow_cluster_bubbles := not _is_cinematic_playing() and not _is_title_screen_open()
 		if state == 2:

@@ -50,6 +50,8 @@ var role_title: String = "Chiến sĩ"
 var faction_group: String = "military" # military | marine | radar | aviation | fisherman | medical | school | civilian | visitor | cultural | sub_crew
 var is_military: bool = true
 var is_child: bool = false
+var is_student: bool = false
+var school_level: String = "" # "" | "primary" | "middle"
 var body_type: String = "male_adult"
 var home_building: String = "marine_barracks"
 var work_building: String = "hq_command"
@@ -168,6 +170,10 @@ var _indoor_use_center_wp: bool = false
 var _indoor_chat_cooldown: float = 10.0
 var _indoor_chat_check_accum: float = 0.0
 var _indoor_walk_elapsed: float = 0.0
+var _indoor_departing: bool = false
+var _indoor_depart_timer: float = 0.0
+var _indoor_depart_target: Vector3 = Vector3.ZERO
+var _indoor_depart_building_id: String = ""
 
 # V3.0 Wave 4 — Weather-Reactive NPC State (Umbrella / Military Poncho / Shelter-Seeking AI)
 var _uses_rain_poncho: bool = false
@@ -220,17 +226,25 @@ var _last_event_spoken_t: float = -999.0
 
 const RAIN_SHELTER_EAVES_CIVILIAN: Array[Vector3] = [
 	Vector3(-30.5, 2.52, -172.0),  # Guest House porch
-	Vector3(-206.5, 2.48, -172.0), # Town Cafe veranda
-	Vector3(-142.0, 2.52, -229.0), # School front eave
-	Vector3(-205.5, 2.48, -218.0), # Library Hall veranda
+	Vector3(-218.5, 2.52, -198.0), # Open-Air Military-Civilian Canteen roof
+	Vector3(-142.0, 2.52, -230.6), # School front eave
+	Vector3(-219.0, 2.52, -212.6), # Cultural Hall veranda
 	Vector3(-135.2, 2.48, -168.0), # Clinic front porch
+	Vector3(-124.0, 2.48, -160.8), # Clinic Emergency Ambulance Canopy
 	Vector3(-104.0, 2.48, -209.5), # House 1 eave
 	Vector3(-124.0, 2.48, -209.5), # House 2 eave
 	Vector3(-168.0, 2.48, -209.5), # House 3 eave
 	Vector3(-104.0, 2.48, -180.5), # House 4 eave
 	Vector3(-168.0, 2.48, -180.5), # House 5 eave
 	Vector3(-192.5, 2.48, -196.0), # House 6 eave
+	Vector3(-210.4, 2.48, -172.0), # House 7 eave
+	Vector3(-188.0, 2.48, -179.6), # House 8 eave
+	Vector3(-188.0, 2.48, -210.4), # House 9 eave
+	Vector3(-124.0, 2.48, -133.6), # House 10 eave
+	Vector3(-104.0, 2.48, -133.6), # House 11 eave
+	Vector3(110.2, 2.62, -125.0),  # Commander Residence veranda
 	Vector3(-56.0, 2.85, -35.5),   # Mainland Terminal veranda
+	Vector3(-32.5, 2.85, -43.4),   # Mainland Port Waiting Pavilion
 	Vector3(-174.0, 2.65, -120.0), # Seafood House awning
 	Vector3(-83.0, 2.48, -179.0),  # Truong Sa Town Market Hall roof
 	Vector3(0.0, 2.52, -203.5),    # HQ Command portico
@@ -239,6 +253,7 @@ const RAIN_SHELTER_EAVES_CIVILIAN: Array[Vector3] = [
 const RAIN_SHELTER_EAVES_MILITARY: Array[Vector3] = [
 	Vector3(0.0, 2.52, -203.5),    # HQ Command portico
 	Vector3(14.0, 2.52, -205.5),   # Commander Office wing
+	Vector3(44.0, 2.52, -127.8),   # Logistics Warehouse eave
 	Vector3(196.0, 2.65, -215.8),  # Marine Barracks veranda
 	Vector3(-64.0, 2.52, -216.2),  # Radar Ops doorway
 	Vector3(-84.0, 2.52, -261.5),  # UAV Ops front eave
@@ -267,12 +282,19 @@ func _ready() -> void:
 		add_child(_body_collider)
 
 	# Unscaled direct-child CapsuleShape3D (NEVER under scaled _visual_root!)
+	var is_teen_body := (body_type == "teen_male" or body_type == "teen_female")
 	if body_type == "child":
 		var child_cap := CapsuleShape3D.new()
 		child_cap.radius = 0.26
 		child_cap.height = 1.24
 		_body_collider.shape = child_cap
 		_body_collider.position = Vector3(0.0, 0.62, 0.0)
+	elif is_teen_body:
+		var teen_cap := CapsuleShape3D.new()
+		teen_cap.radius = 0.29
+		teen_cap.height = 1.50
+		_body_collider.shape = teen_cap
+		_body_collider.position = Vector3(0.0, 0.75, 0.0)
 	else:
 		if _body_collider.shape == null:
 			var adult_cap := CapsuleShape3D.new()
@@ -292,8 +314,8 @@ func _ready() -> void:
 		add_child(_nav_agent)
 
 	_nav_agent.avoidance_enabled = true
-	_nav_agent.radius = 0.42 if not is_child else 0.34
-	_nav_agent.height = 1.75 if not is_child else 1.25
+	_nav_agent.radius = 0.34 if body_type == "child" else (0.38 if is_teen_body else 0.42)
+	_nav_agent.height = 1.25 if body_type == "child" else (1.52 if is_teen_body else 1.75)
 	_nav_agent.path_desired_distance = 0.48
 	_nav_agent.target_desired_distance = 0.50
 	_nav_agent.neighbor_distance = 4.6
@@ -309,7 +331,7 @@ func _ready() -> void:
 		_bubble_label = Label3D.new()
 		_bubble_label.name = "SpeechBubble"
 		add_child(_bubble_label)
-	_bubble_label.position = Vector3(0.0, 1.54 if body_type == "child" else 2.08, 0.0)
+	_bubble_label.position = Vector3(0.0, 1.54 if body_type == "child" else (1.84 if is_teen_body else 2.08), 0.0)
 	_bubble_label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	_bubble_label.font_size = 20
 	_bubble_label.pixel_size = 0.0026
@@ -333,7 +355,7 @@ func _ready() -> void:
 		HumanoidRigHelper.apply_appearance(_rig, appearance_spec)
 		if appearance_spec.has("apron_color") and appearance_spec["apron_color"] is Color:
 			_attach_vendor_apron(appearance_spec["apron_color"] as Color)
-	if is_child:
+	if is_student:
 		sync_student_outfit_and_backpack(GameState.time_of_day)
 
 	# V3.0 Wave 4: Pre-attach hidden 3D umbrella or military olive rain poncho once at spawn (0 runtime allocs!)
@@ -383,7 +405,7 @@ func _attach_vendor_apron(apron_col: Color) -> void:
 	holder.name = "VendorApronHolder"
 	attach.add_child(holder)
 
-	var is_fem := (body_type == "female_adult")
+	var is_fem := (body_type == "female_adult" or body_type == "teen_female")
 	var front_z := -0.106 if is_fem else -0.122
 	var bib_w := 0.22 if is_fem else 0.25
 	var skirt_w := 0.26 if is_fem else 0.29
@@ -956,7 +978,7 @@ func swap_appearance(new_spec: Dictionary) -> void:
 
 
 func sync_student_outfit_and_backpack(hour: float) -> void:
-	if not is_child or _rig.is_empty():
+	if not is_student or _rig.is_empty():
 		return
 	# 1. School uniform strictly during 06:15 - 11:30; bright casual home outfit outside school hours!
 	if not school_appearance_spec.is_empty() and not casual_appearance_spec.is_empty():
@@ -981,11 +1003,13 @@ func configure_profile(profile: Dictionary, player_ref: Node3D, seed_val: int) -
 	faction_group = str(profile.get("group", "military"))
 	is_military = bool(profile.get("military", true))
 	is_child = bool(profile.get("child", false))
+	is_student = bool(profile.get("is_student", is_child))
+	school_level = str(profile.get("school_level", "primary" if is_child else ""))
 	home_building = str(profile.get("home", "marine_barracks"))
 	work_building = str(profile.get("work", "hq_command"))
 	preferred_slot = str(profile.get("slot", ""))
 	appearance_spec = profile.get("appearance", {})
-	school_appearance_spec = profile.get("school_appearance", appearance_spec if is_child else {})
+	school_appearance_spec = profile.get("school_appearance", appearance_spec if is_student else {})
 	casual_appearance_spec = profile.get("casual_appearance", {})
 	_active_outfit_mode = "default"
 	body_type = str(profile.get("body_type", appearance_spec.get("body_type", "child" if is_child else "male_adult")))
@@ -1045,17 +1069,62 @@ func set_schedule_goal(goal: Dictionary, immediate_snap: bool = false) -> void:
 		clear_brain_reflex()
 
 	if _staged_indoors:
-		_saved_outdoor_pos = goal_pos
-		_saved_outdoor_yaw = goal_yaw
-		_last_door_pos = goal_pos
-		_indoor_state = 2 if goal_mode == "indoor" else 0
+		var cur_bldg := InteriorManager.current_building_id if (InteriorManager != null and InteriorManager.is_inside_interior) else prev_building_id
+		var cur_door := _get_building_return_pos(cur_bldg, prev_door_pos if prev_door_pos.length_squared() > 1.0 else _last_door_pos)
+		if immediate_snap:
+			_indoor_departing = false
+			_indoor_depart_timer = 0.0
+			_indoor_depart_building_id = ""
+			_saved_outdoor_pos = goal_pos
+			_saved_outdoor_yaw = goal_yaw
+			_last_door_pos = goal_pos
+			_indoor_state = 2 if goal_mode == "indoor" else 0
+		else:
+			var staying_here := (goal_mode == "indoor" and not cur_bldg.is_empty() and goal_building_id == cur_bldg)
+			if staying_here:
+				_indoor_departing = false
+				_indoor_depart_timer = 0.0
+				_indoor_depart_building_id = ""
+				_saved_outdoor_pos = _snap_to_navmesh(cur_door)
+				_saved_outdoor_yaw = goal_yaw
+				_last_door_pos = cur_door
+				_indoor_state = 2
+			else:
+				# Seamless Indoor -> Outdoor transition: preserve building exterior return door (NO 200m ghost teleport!),
+				# say brief farewell & step out the exit door to walk naturally across the island!
+				var safe_exit_door := _snap_to_navmesh(cur_door)
+				_saved_outdoor_pos = safe_exit_door
+				_saved_outdoor_yaw = goal_yaw
+				if goal_mode == "indoor":
+					_indoor_state = 1
+					_door_pause_timer = 0.0
+					_door_walk_timeout = 55.0
+					_last_door_pos = goal_pos
+				else:
+					_indoor_state = 0
+					_last_door_pos = safe_exit_door
+				_indoor_departing = true
+				_indoor_depart_building_id = cur_bldg
+				_indoor_depart_timer = 2.6
+				_current_slot_is_seated = false
+				_indoor_move_state = 0
+				if _indoor_room_ref != null and is_instance_valid(_indoor_room_ref):
+					_indoor_depart_target = _get_room_exit_world_pos(_indoor_room_ref)
+				else:
+					_indoor_depart_target = global_position
+				var farewell := _pick_indoor_depart_farewell()
+				if not farewell.is_empty():
+					show_speech_bubble(farewell, 2.5)
 		duty_lock = compute_duty_lock()
-		if is_child:
+		if is_student:
 			sync_student_outfit_and_backpack(GameState.time_of_day)
 		return
 
 	if immediate_snap or goal_building_id == "submarine_interior":
 		clear_brain_reflex()
+		_indoor_departing = false
+		_indoor_depart_timer = 0.0
+		_indoor_depart_building_id = ""
 		_reaction_timer = 0.0
 		_pair_timer = 0.0
 		_bubble_timer = 0.0
@@ -1076,7 +1145,7 @@ func set_schedule_goal(goal: Dictionary, immediate_snap: bool = false) -> void:
 			_nav_agent.target_position = goal_pos
 		_apply_context_visibility(false)
 		duty_lock = compute_duty_lock()
-		if is_child:
+		if is_student:
 			sync_student_outfit_and_backpack(GameState.time_of_day)
 		return
 
@@ -1129,7 +1198,79 @@ func set_schedule_goal(goal: Dictionary, immediate_snap: bool = false) -> void:
 		if _nav_agent != null and _indoor_state == 0 and not (_is_reflex_active() and _reflex_has_target):
 			_nav_agent.target_position = goal_pos
 	duty_lock = compute_duty_lock()
-	if is_child:
+	if is_student:
+		sync_student_outfit_and_backpack(GameState.time_of_day)
+
+
+func _get_building_return_pos(building_id: String, fallback: Vector3) -> Vector3:
+	if not building_id.is_empty() and InteriorManager != null and InteriorManager.has_method("get_door_by_id"):
+		var d: Dictionary = InteriorManager.call("get_door_by_id", building_id)
+		if not d.is_empty() and d.has("return_pos"):
+			return d["return_pos"] as Vector3
+	return fallback
+
+
+func _get_room_exit_world_pos(room_node: Node3D) -> Vector3:
+	if room_node == null or not is_instance_valid(room_node):
+		return global_position
+	var floor_y := room_node.global_position.y
+	if room_node.has_method("get_interactables"):
+		var inters: Variant = room_node.call("get_interactables")
+		if inters is Array:
+			for item in (inters as Array):
+				if item is Dictionary:
+					var aid := str((item as Dictionary).get("id", ""))
+					if aid == "exit_to_island" or aid == "exit_door":
+						var anode := (item as Dictionary).get("node") as Node3D
+						if anode != null and is_instance_valid(anode):
+							return Vector3(anode.global_position.x, floor_y, anode.global_position.z)
+	if room_node.has_method("get_spawn_transform"):
+		var st: Transform3D = room_node.call("get_spawn_transform") as Transform3D
+		var wp := room_node.global_transform * st.origin
+		return Vector3(wp.x, floor_y, wp.z)
+	return Vector3(room_node.global_position.x, floor_y, room_node.global_position.z + 2.5)
+
+
+func _pick_indoor_depart_farewell() -> String:
+	if npc_id == "fam_wife":
+		if goal_mode == "indoor" and goal_building_id == "medical_clinic":
+			return "Anh Quốc Thông ở nhà nhé, em ghé Trạm Y tế thăm bà con một lát!"
+		return "Anh Quốc Thông ơi, em ra ngoài một lát rồi về nấu cơm nhé!"
+	if npc_id == "fam_son":
+		if goal_mode == "indoor" and goal_building_id == "school":
+			return "Con chào bố Quốc Thông, con đi học lớp 7 đây ạ!"
+		return "Bố ơi con ra ngoài chơi thể thao với mẹ và em một lát nhé!"
+	if npc_id == "fam_daughter":
+		if goal_mode == "indoor" and goal_building_id == "school":
+			return "Bố ơi con đi học đây ạ!"
+		return "Bố ơi con ra ngoài chơi với mẹ và anh Quốc Minh nhé!"
+	if faction_group == "medical":
+		return "Tôi ra sảnh cấp cứu bên ngoài kiểm tra một lát nhé!"
+	if is_military:
+		return "Tôi xin phép ra ngoài làm nhiệm vụ ngay!"
+	return "Tôi xin phép ra ngoài một lát nhé!"
+
+
+func _finish_indoor_departure() -> void:
+	_indoor_departing = false
+	_indoor_depart_timer = 0.0
+	_indoor_depart_building_id = ""
+	if _staged_indoors:
+		_staged_indoors = false
+		_reset_indoor_walk_state()
+		_current_slot_is_seated = false
+		_current_seat_height = 0.46
+		global_position = _saved_outdoor_pos
+		velocity = Vector3.ZERO
+		_cached_horiz_vel = Vector2.ZERO
+		_is_phys_stationary = true
+		rotation.y = _saved_outdoor_yaw
+		if _nav_agent != null and goal_mode != "offshore" and (goal_mode != "indoor" or _indoor_state == 1):
+			_nav_agent.max_speed = maxf(goal_move_speed, 2.0)
+			_nav_agent.target_position = goal_pos
+	_apply_context_visibility(false)
+	duty_lock = compute_duty_lock()
+	if is_student:
 		sync_student_outfit_and_backpack(GameState.time_of_day)
 
 
@@ -1153,6 +1294,10 @@ func _snap_to_navmesh(raw_pos: Vector3) -> Vector3:
 
 ## Called automatically by InteriorManager.sync_npcs_for_building() whenever player enters/transfers/exits!
 func on_interior_context_changed(building_id: String, activity_slots: Array, room_node: Node3D) -> void:
+	# Preserve active natural indoor departure farewell + walk toward room exit door while player stays inside the same room!
+	if _staged_indoors and _indoor_departing and not building_id.is_empty() and _indoor_depart_building_id == building_id:
+		return
+
 	clear_brain_reflex()
 	_gaze_override_timer = 0.0
 	_gaze_override_priority = 0
@@ -1162,6 +1307,9 @@ func on_interior_context_changed(building_id: String, activity_slots: Array, roo
 	if _bubble_label != null:
 		_bubble_label.visible = false
 	if building_id.is_empty() or room_node == null:
+		_indoor_departing = false
+		_indoor_depart_timer = 0.0
+		_indoor_depart_building_id = ""
 		if _staged_indoors:
 			_staged_indoors = false
 			_reset_indoor_walk_state()
@@ -1170,17 +1318,34 @@ func on_interior_context_changed(building_id: String, activity_slots: Array, roo
 			global_position = _saved_outdoor_pos
 			velocity = Vector3.ZERO
 			rotation.y = _saved_outdoor_yaw
+		if _nav_agent != null and goal_mode != "offshore" and (goal_mode != "indoor" or _indoor_state == 1):
+			_nav_agent.max_speed = maxf(goal_move_speed, 2.0)
+			_nav_agent.target_position = goal_pos
 		_apply_context_visibility(false)
 		duty_lock = compute_duty_lock()
-		if is_child:
+		if is_student:
 			sync_student_outfit_and_backpack(GameState.time_of_day)
 		return
 
 	# Check whether this NPC belongs inside the currently entered building right now
-	if goal_mode == "indoor" and goal_building_id == building_id:
+	var can_stage_here := (goal_mode == "indoor" and goal_building_id == building_id)
+	if can_stage_here and building_id == "commander_home":
+		# Prevent 200m ghost teleport: ONLY stage Commander family indoors if already inside (_indoor_state == 2),
+		# already staged here, OR physically within < 12m of the house door!
+		var home_door := _get_building_return_pos("commander_home", goal_pos)
+		var near_home := (global_position.distance_squared_to(home_door) < 12.0 * 12.0) or (global_position.distance_squared_to(goal_pos) < 12.0 * 12.0)
+		if not _staged_indoors and _indoor_state != 2 and not near_home:
+			can_stage_here = false
+
+	if can_stage_here:
+		_indoor_departing = false
+		_indoor_depart_timer = 0.0
+		_indoor_depart_building_id = ""
 		if not _staged_indoors:
-			_saved_outdoor_pos = global_position
+			var door_fb := _get_building_return_pos(building_id, global_position)
+			_saved_outdoor_pos = _snap_to_navmesh(door_fb) if _indoor_state == 2 else global_position
 			_saved_outdoor_yaw = rotation.y
+			_last_door_pos = door_fb
 		_staged_indoors = true
 		_indoor_state = 2
 		velocity = Vector3.ZERO
@@ -1195,12 +1360,15 @@ func on_interior_context_changed(building_id: String, activity_slots: Array, roo
 		_set_active_weather_gear("none")
 		_current_anim = _sanitize_seated_anim(_indoor_slot_activity)
 		_set_prop_safe(_indoor_slot_prop)
-		if is_child:
+		if is_student:
 			sync_student_outfit_and_backpack(GameState.time_of_day)
 		var eff_seat_h := _get_local_seat_height()
 		HumanoidRigHelper.apply_pose(_rig, _current_anim, _anim_phase, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0, eff_seat_h)
 		_sync_collider_enabled()
 	else:
+		_indoor_departing = false
+		_indoor_depart_timer = 0.0
+		_indoor_depart_building_id = ""
 		if _staged_indoors:
 			_staged_indoors = false
 			_reset_indoor_walk_state()
@@ -1209,8 +1377,11 @@ func on_interior_context_changed(building_id: String, activity_slots: Array, roo
 			global_position = _saved_outdoor_pos
 			velocity = Vector3.ZERO
 			rotation.y = _saved_outdoor_yaw
+			if _nav_agent != null and goal_mode != "offshore" and (goal_mode != "indoor" or _indoor_state == 1):
+				_nav_agent.max_speed = maxf(goal_move_speed, 2.0)
+				_nav_agent.target_position = goal_pos
 		_apply_context_visibility(false)
-		if is_child:
+		if is_student:
 			sync_student_outfit_and_backpack(GameState.time_of_day)
 
 
@@ -1377,7 +1548,7 @@ func _sync_collider_enabled() -> void:
 	if _body_collider == null:
 		return
 	var vis := (_visual_root != null and _visual_root.visible)
-	var indoor_moving := _staged_indoors and (_indoor_move_state != 0)
+	var indoor_moving := _staged_indoors and (_indoor_move_state != 0 or _indoor_departing)
 	var disable_col := (not vis) or (_current_anim == "sleep_lie") or _is_bar_exercise_anim(_current_anim) or (goal_mode == "volleyball") or indoor_moving or _reflex_seated
 	if _body_collider.disabled != disable_col:
 		_body_collider.disabled = disable_col
@@ -1603,6 +1774,19 @@ func _update_staged_indoor(delta: float) -> void:
 
 	var suppress_in_bubble := GameState != null and (GameState.cinematic_playing or GameState.title_screen_open)
 
+	# Seamless Indoor Departure: say brief farewell & walk cleanly toward room exit door before stepping outdoors!
+	if _indoor_departing:
+		_indoor_depart_timer -= delta
+		var reached_exit := _step_indoor_walk_toward(_indoor_depart_target, delta, 0.45)
+		if reached_exit or _indoor_depart_timer <= 0.0:
+			_finish_indoor_departure()
+			return
+		if _bubble_label != null:
+			_bubble_label.visible = (_bubble_timer > 0.0) and not suppress_in_bubble
+		_advance_and_apply_pose(delta, dist_sq)
+		_sync_collider_enabled()
+		return
+
 	# State 1: Smoothly stand up from chair BEFORE walking away!
 	if _indoor_move_state == 1:
 		_moving_speed = 0.0
@@ -1762,25 +1946,25 @@ func _step_indoor_walk_toward(dest: Vector3, delta: float, arrive_radius: float)
 func _is_indoor_role_pinned() -> bool:
 	if goal_activity == "sleep_lie" or _indoor_slot_activity == "sleep_lie":
 		return true
+	if _indoor_current_slot_name.begins_with("ward_bed_") or goal_slot_name.begins_with("ward_bed_"):
+		return true
+	if (_indoor_current_slot_name == "exam_patient" or goal_slot_name == "exam_patient") and faction_group != "medical":
+		return true
 	if _indoor_current_slot_name == "bed_2" or goal_slot_name == "bed_2":
 		return true
 	if (_indoor_current_slot_name == "bed_1" or goal_slot_name == "bed_1") and faction_group != "medical":
 		return true
 	if goal_building_id == "submarine_interior" and goal_slot_name == "sub_cic_helm":
 		return true
-	if goal_building_id == "school" and is_child and goal_activity == "study_class":
+	if goal_building_id == "school" and is_student and goal_activity == "study_class":
 		return true
+	if goal_building_id == "commander_home":
+		if goal_slot_name == "study_son" or goal_slot_name == "study_daughter":
+			return true
+		if goal_activity == "eat_meal" and goal_slot_name.begins_with("dining_"):
+			return true
 	if goal_building_id == "library_hall" and (goal_slot_name == "stage_guitar" or goal_slot_name == "stage_singer"):
 		return true
-	# Keep active doctor seated/examining if sole clinician on duty inside medical_clinic
-	if npc_id == "med_doc" and goal_building_id == "medical_clinic":
-		var med_staff_count := 0
-		for i in range(_peer_npcs.size()):
-			var peer := _peer_npcs[i]
-			if peer != null and peer._staged_indoors and peer.faction_group == "medical":
-				med_staff_count += 1
-		if med_staff_count <= 1:
-			return true
 	return false
 
 
@@ -1789,10 +1973,10 @@ func _is_slot_allowed_for_npc(entry: Dictionary, room_node: Node3D) -> bool:
 	var sact := str(entry.get("activity", ""))
 	if sname.is_empty():
 		return false
-	# Never auto-walk into sleeping beds/bunks during awake room-local activity!
+	# Never auto-walk into sleeping beds/bunks or inpatient ward beds during awake room-local activity!
 	if sact == "sleep" or sact == "bed_rest" or sact == "barracks_rest" or sact == "sleep_lie":
 		return false
-	if sname.begins_with("bunk_") or sname.begins_with("sleep") or sname == "bed_2":
+	if sname.begins_with("bunk_") or sname.begins_with("sleep") or sname.begins_with("ward_bed_") or sname == "exam_patient" or sname == "bed_2":
 		return false
 
 	var pose_info := _extract_slot_world_pose(entry, room_node)
@@ -1810,18 +1994,43 @@ func _is_slot_allowed_for_npc(entry: Dictionary, room_node: Node3D) -> bool:
 			return false
 
 	match goal_building_id:
+		"commander_home":
+			# Keep Living Room + Kitchen/Dining open zone roaming partition-safe (never cross Kids/Master walls or take Commander's seat!)
+			if sname == "sit_tea" or sname == "read_diary" or sname == "study_son" or sname == "study_daughter":
+				return false
+			if npc_id == "fam_wife":
+				return sname == "cook" or sname == "sofa_wife" or sname == "armchair" or sname == "dining_wife"
+			if npc_id == "fam_son":
+				return sname == "sofa_kid" or sname == "armchair" or sname == "dining_son"
+			if npc_id == "fam_daughter":
+				return sname == "armchair" or sname == "sofa_kid" or sname == "dining_daughter"
+			return sname == "armchair" or sname == "sofa_kid"
 		"town_cafe":
 			if npc_id == "cafe_owner":
 				return sname == "barista" or sname == "serve_table_1" or sname == "serve_table_3" or sname == "counter_chat"
 			return sname.begins_with("table_") or sname == "counter_chat"
 		"medical_clinic":
 			if faction_group == "medical":
-				return sname == "doctor_desk" or sname == "pharmacy" or sname == "cabinet_check" or sname == "ward_check"
-			return sname == "bed_1"
+				if npc_id == "med_doc" or npc_id == "med_doc_2":
+					return sname == "doctor_desk" or sname == "ultrasound_op" or sname == "ward_check_1" or sname == "ward_check_2" or sname == "cabinet_check" or sname == "iv_check"
+				if npc_id == "med_nurse" or npc_id == "med_nurse_2":
+					return sname == "triage_desk" or sname == "pharmacy" or sname == "cabinet_check" or sname == "ward_check_1" or sname == "ward_check_2" or sname == "iv_check"
+				if npc_id == "med_medic":
+					return sname == "stretcher_prep" or sname == "triage_desk" or sname == "iv_check" or sname == "ward_check_2" or sname == "pharmacy"
+				return sname == "doctor_desk" or sname == "ultrasound_op" or sname == "triage_desk" or sname == "pharmacy" or sname == "cabinet_check" or sname == "ward_check_1" or sname == "ward_check_2" or sname == "iv_check" or sname == "stretcher_prep"
+			return sname.begins_with("wait_chair_")
 		"school":
 			if npc_id == "sch_teacher":
 				return sname == "teacher" or sname == "aisle_check"
-			return sname.begins_with("desk_")
+			if npc_id == "sch_teacher_2":
+				return sname == "ms_teacher" or sname == "aisle_check"
+			if school_level == "middle":
+				return sname.begins_with("ms_desk_")
+			if school_level == "primary" or is_child:
+				return sname.begins_with("pri_desk_")
+			return sname.begins_with("pri_desk_") or sname.begins_with("ms_desk_")
+		"logistics_warehouse":
+			return sname == "logistics_desk" or sname == "crate_check_1" or sname == "crate_check_2" or sname == "forklift_bay"
 		"mainland_terminal":
 			if npc_id == "term_1" or npc_id == "term_2":
 				return sname == "ticket_desk" or sname == "postal_sort" or sname == "board_check"
@@ -1841,7 +2050,7 @@ func _is_slot_allowed_for_npc(entry: Dictionary, room_node: Node3D) -> bool:
 			return _get_sub_compartment_idx(cur_lz) == _get_sub_compartment_idx(tgt_lz)
 		_:
 			if goal_building_id.begins_with("civilian_house_"):
-				if sname == "study" and not is_child:
+				if sname == "study" and not is_student:
 					return false
 				return true
 			return true
@@ -1873,11 +2082,41 @@ func _resolve_indoor_slot_activity_and_prop(slot_name: String, raw_act: String, 
 		alt_act = "idle"
 		prop = "clipboard"
 		alt_prop = "clipboard"
-	elif slot_name == "cabinet_check" or slot_name == "ward_check":
+	elif slot_name == "cabinet_check" or slot_name == "ward_check" or slot_name == "ward_check_1" or slot_name == "ward_check_2" or slot_name == "ultrasound_op" or slot_name == "iv_check" or slot_name == "stretcher_prep":
 		act = "examine_med"
 		alt_act = "patrol_talk"
-		prop = "stethoscope" if npc_id == "med_doc" else "clipboard"
+		prop = "stethoscope" if (npc_id == "med_doc" or npc_id == "med_doc_2") else "clipboard"
 		alt_prop = "clipboard"
+	elif slot_name == "triage_desk":
+		act = "type_console"
+		alt_act = "sit_talk"
+		prop = "clipboard"
+		alt_prop = "clipboard"
+	elif slot_name == "logistics_desk":
+		act = "type_console"
+		alt_act = "sit_talk"
+		prop = "clipboard"
+		alt_prop = "clipboard"
+	elif slot_name == "crate_check_1" or slot_name == "crate_check_2" or slot_name == "forklift_bay":
+		act = "examine_med"
+		alt_act = "patrol_talk"
+		prop = "clipboard"
+		alt_prop = "clipboard"
+	elif slot_name == "sofa_wife" or slot_name == "sofa_kid" or slot_name == "armchair":
+		act = "drink_tea" if npc_id == "fam_wife" else "sit_talk"
+		alt_act = "sit_chair"
+		prop = "tea_cup" if npc_id == "fam_wife" else "none"
+		alt_prop = prop
+	elif slot_name.begins_with("dining_"):
+		act = "eat_meal"
+		alt_act = "sit_talk"
+		prop = "none"
+		alt_prop = "none"
+	elif slot_name == "study_son" or slot_name == "study_daughter":
+		act = "study_class"
+		alt_act = "read_book"
+		prop = "book"
+		alt_prop = "book"
 	elif slot_name == "torpedo_bay" or slot_name == "sub_torpedo_port" or slot_name == "sub_torpedo_stbd" or slot_name == "sub_reactor_watch" or slot_name == "sub_diesel_stbd":
 		act = "examine_med"
 		alt_act = "patrol_talk"
@@ -1953,8 +2192,8 @@ func _resolve_indoor_slot_activity_and_prop(slot_name: String, raw_act: String, 
 			"read_book":
 				act = "read_book"
 				alt_act = "sit_talk"
-				prop = "stethoscope" if (npc_id == "med_doc" and slot_name == "doctor_desk") else "book"
-				alt_prop = "clipboard" if npc_id == "med_doc" else "book"
+				prop = "stethoscope" if ((npc_id == "med_doc" or npc_id == "med_doc_2") and slot_name == "doctor_desk") else "book"
+				alt_prop = "clipboard" if (npc_id == "med_doc" or npc_id == "med_doc_2") else "book"
 			"type_console", "type_radar":
 				act = "type_console"
 				alt_act = "sit_talk"
@@ -2023,7 +2262,11 @@ func _get_room_clearance_local_pos() -> Vector3:
 		"library_hall":
 			return Vector3(0.0, 0.0, 0.35)
 		"school":
-			return Vector3(0.0, 0.0, 0.0)
+			return Vector3(0.0, 0.0, 0.20)
+		"commander_home":
+			return Vector3(-4.2, 0.0, 1.40) # Wide open walkway between Living Room & Kitchen/Dining (0 walls!)
+		"logistics_warehouse":
+			return Vector3(0.0, 0.0, 0.50) # Wide open center cargo aisle between pallet racks!
 		_:
 			if goal_building_id.begins_with("civilian_house_"):
 				return Vector3(0.0, 0.0, 0.85)
@@ -2114,7 +2357,7 @@ func _try_spontaneous_indoor_pair_chat(player_dist_sq: float) -> void:
 		# Found a nearby standing indoor partner -> face one another & play warm Vietnamese talk_pair!
 		var line := ""
 		if player_dist_sq <= 100.0:
-			var is_home := goal_building_id.begins_with("civilian_house_") or goal_building_id == "guest_house"
+			var is_home := goal_building_id == "commander_home" or goal_building_id.begins_with("civilian_house_") or goal_building_id == "guest_house"
 			var pool := INDOOR_FAMILY_CHAT_LINES if is_home else INDOOR_WORK_CHAT_LINES
 			line = pool[(_rng_seed + _indoor_cycle_count + i) % pool.size()]
 		start_pair_conversation(peer.global_position, line, 5.2)
@@ -2346,7 +2589,7 @@ func _tick_outdoor_movement(delta: float, use_rvo: bool, phys_delta: float = -1.
 				global_position = goal_pos
 				_set_active_weather_gear("none")
 				_apply_context_visibility(false)
-				if is_child:
+				if is_student:
 					sync_student_outfit_and_backpack(GameState.time_of_day)
 			return
 
@@ -2613,7 +2856,7 @@ func _tick_outdoor_movement(delta: float, use_rvo: bool, phys_delta: float = -1.
 				_wall_stuck_count = 0
 				_set_active_weather_gear("none")
 				_apply_context_visibility(false)
-				if is_child:
+				if is_student:
 					sync_student_outfit_and_backpack(GameState.time_of_day)
 				return
 			elif _wall_stuck_count >= 3 and not shelter_override and goal_mode == "outdoor_spot" and dist_t <= 2.4:
@@ -2668,7 +2911,7 @@ func _compute_dynamic_gaze(delta: float, dist_sq: float) -> void:
 	var target_yaw := 0.0
 	var target_pitch := 0.0
 	if _current_anim != "sleep_lie" and not _is_exact_exercise_station(_current_anim):
-		var eye_h := 1.10 if body_type == "child" else 1.58
+		var eye_h := 1.10 if body_type == "child" else (1.38 if (body_type == "teen_male" or body_type == "teen_female") else 1.58)
 		var use_override := false
 		var use_reflex_look := _is_reflex_active() and _reflex_has_look and not (_reflex_seated and _gaze_override_timer <= 0.0)
 		var look_tgt := Vector3.ZERO
@@ -2829,6 +3072,8 @@ func _advance_and_apply_pose(delta: float, dist_sq: float) -> void:
 		var base_stride := 1.04 if is_run else (0.85 if is_dodge else (0.76 if is_march else 0.68))
 		if body_type == "child":
 			base_stride *= 0.72
+		elif body_type == "teen_male" or body_type == "teen_female":
+			base_stride *= 0.88
 		var ref_spd := INDOOR_WALK_SPEED if _staged_indoors else maxf(goal_move_speed, 1.8)
 		move_ratio = clampf(_moving_speed / ref_spd, 0.35, 1.0)
 		# EXACT velocity-coupled stride radians -> 0% foot skating!
@@ -2982,7 +3227,9 @@ func on_commander_horn(world_pos: Vector3, radius: float) -> void:
 		curb_pos = _snap_to_navmesh(Vector3(global_position.x + (alt_x / an) * dodge_dist, global_position.y, global_position.z + (alt_z / an) * dodge_dist))
 	var bark := ""
 	if d2 < 9.0 * 9.0 or (_rng_seed % 4 == 0):
-		if is_military:
+		if faction_group == "commander_family":
+			bark = "Anh Quốc Thông chạy xe cẩn thận nhé!" if npc_id == "fam_wife" else "Bố ơi! Con đứng gọn lên lề đường rồi ạ!"
+		elif is_military:
 			bark = "Báo cáo Thủ Trưởng! Em nhường đường ngay ạ!"
 		else:
 			bark = "Ấy, xe Thủ Trưởng tới! Em tránh sang lề ngay!"
@@ -3007,8 +3254,13 @@ func on_commander_salute(world_pos: Vector3, radius: float) -> void:
 	_reaction_yaw = atan2(-dir.x, -dir.z)
 	_reaction_anim = "salute" if is_military else "wave"
 	_reaction_timer = 2.6
-	if d2 < 6.5 * 6.5 and (_rng_seed % 3 == 0):
-		if is_military:
+	if d2 < 6.5 * 6.5 and (_rng_seed % 3 == 0 or faction_group == "commander_family"):
+		if faction_group == "commander_family":
+			if npc_id == "fam_wife":
+				show_speech_bubble("Anh Quốc Thông đi công tác thuận lợi nhé, tối về sớm với mẹ con em!", 3.6)
+			else:
+				show_speech_bubble("Bố ơi! Con chào bố ạ!", 3.4)
+		elif is_military:
 			show_speech_bubble("Nghiêm! Chào Thủ Trưởng!", 3.2)
 		else:
 			show_speech_bubble("Chào anh Thủ Trưởng ạ!", 3.2)
@@ -3021,7 +3273,8 @@ func is_talkable_in_current_context() -> bool:
 
 
 func get_interact_world_pos() -> Vector3:
-	return global_position + Vector3(0.0, 0.85 if body_type == "child" else 1.0, 0.0)
+	var h_ofs := 0.85 if body_type == "child" else (0.92 if (body_type == "teen_male" or body_type == "teen_female") else 1.0)
+	return global_position + Vector3(0.0, h_ofs, 0.0)
 
 
 func get_interact_radius() -> float:
@@ -3068,7 +3321,15 @@ func respond_encourage() -> Dictionary:
 		awarded = true
 
 	var reply := ""
-	if body_type == "child":
+	if npc_id == "fam_wife":
+		reply = "Cảm ơn anh Quốc Thông lúc nào cũng thương yêu mẹ con em! Anh nhớ giữ gìn sức khỏe nhé!"
+	elif npc_id == "fam_son":
+		reply = "Con cảm ơn bố Quốc Thông ạ! Con hứa học thật giỏi lớp 7 để sau này nối nghiệp bố bảo vệ biển đảo!"
+	elif npc_id == "fam_daughter":
+		reply = "Con cảm ơn bố ơi! Hôm nay ở lớp con viết chữ đẹp được cô khen lắm đấy bố ạ!"
+	elif school_level == "middle":
+		reply = "Em cảm ơn chú Thủ Trưởng động viên ạ! Chúng em hứa học thật tốt môn Khoa học và Địa lý Biển Đảo!"
+	elif body_type == "child":
 		reply = "Cháu cảm ơn chú Thủ Trưởng nhiều ạ! Cháu hứa sẽ chăm ngoan, học thật giỏi!"
 	elif body_type == "monk_elder":
 		reply = "A Di Đà Phật! Cảm ơn tấm lòng của Thủ Trưởng, chúc quân dân toàn đảo bình an!"
@@ -3101,8 +3362,15 @@ func respond_area_report() -> String:
 				rep = "Báo cáo lúc %s: Trạm Radar 11 bắt mục tiêu ổn định bán kính 300km, vùng biển Trường Sa hoàn toàn yên bình (%s)." % [hr_str, w_vi]
 			"medical":
 				rep = "Báo cáo lúc %s: Bệnh xá Trường Sa đủ cơ số thuốc men, sức khỏe quân dân và ngư dân đều ổn định!" % hr_str
+			"commander_family":
+				if npc_id == "fam_wife":
+					rep = "Báo cáo 'Thủ Trưởng Quốc Thông' lúc %s: Cả nhà mình đều khỏe, Quốc Minh và Minh Anh ngoan ngoãn lắm, cơm canh nóng hổi luôn sẵn sàng chờ anh về!" % hr_str
+				elif npc_id == "fam_son":
+					rep = "Báo cáo bố Quốc Thông lúc %s: Con học xong bài lớp 7 rồi, chiều nay bố rảnh nhớ ra sân bóng chuyền cổ vũ con với các chú Lữ đoàn 147 nhé bố ơi!" % hr_str
+				else:
+					rep = "Báo cáo bố ơi lúc %s: Con làm xong bài Tập đọc rồi, con với mẹ luôn chờ bố về ăn cơm tối ạ!" % hr_str
 			"school":
-				rep = "Báo cáo lúc %s: Trường Tiểu học Trường Sa duy trì sỹ số 100%%, các em học tập sôi nổi và ngoan ngoãn!" % hr_str
+				rep = "Báo cáo lúc %s: Trường Tiểu - Trung Học Trường Sa duy trì sỹ số 100%%, cả khối Tiểu học và THCS học tập sôi nổi, ngoan ngoãn!" % hr_str
 			"fisherman":
 				rep = "Báo cáo Thủ Trưởng lúc %s: Âu tàu Trường Sa đón tàu cá tránh gió an toàn, nước ngọt và đá lạnh đầy đủ (%s)." % [hr_str, w_vi]
 			"aviation":
@@ -3182,16 +3450,101 @@ func _pick_episodic_memory_line(tag: String) -> String:
 	return ""
 
 
+func _pick_commander_family_dialogue(hr: float, weather: String) -> String:
+	var p := global_position
+	var near_market := Vector2(p.x + 83.0, p.z + 179.0).length_squared() < 26.0 * 26.0
+	var near_vball := Vector2(p.x + 240.0, p.z + 203.0).length_squared() < 32.0 * 32.0
+	var near_canteen := Vector2(p.x + 218.5, p.z + 198.0).length_squared() < 24.0 * 24.0
+	var near_clinic := Vector2(p.x + 134.8, p.z + 168.0).length_squared() < 24.0 * 24.0
+
+	if npc_id == "fam_wife":
+		if weather == "storm" or weather == "rain":
+			return "Anh ơi ngoài trời mưa gió rồi, anh Quốc Thông mặc áo mưa cẩn thận giữ gìn sức khỏe nhé!"
+		if _staged_indoors and goal_building_id == "commander_home":
+			if _indoor_current_slot_name == "cook" or (hr >= 5.5 and hr < 6.5) or (hr >= 11.25 and hr < 13.5):
+				return "Anh Quốc Thông về đúng lúc lắm! Em nấu xong canh chua cá mú với rau vườn đảo nóng hổi rồi, cả nhà mình ăn cơm nhé!"
+			if hr >= 20.0 and hr < 21.75:
+				return "Anh Quốc Thông ngồi uống chén trà sen với em nhé, Quốc Minh và Minh Anh đang chăm chỉ học bài trong phòng rồi!"
+			if hr >= 21.75 or hr < 5.5:
+				return "Khuya rồi anh ơi, anh Quốc Thông đi nghỉ sớm mai còn ra kiểm tra các đơn vị nhé!"
+			return "Anh Quốc Thông ơi, nhà mình lúc nào cũng gọn gàng ấm cúng chờ anh đi công tác về!"
+		if _staged_indoors and goal_building_id == "library_hall":
+			return "Anh Quốc Thông cũng ghé Nhà Văn Hóa nghe đàn guitar cùng mẹ con em à? Không khí ấm áp quá anh ơi!"
+		if _staged_indoors and goal_building_id == "medical_clinic":
+			return "Anh ơi em ghé thăm hỏi các y bác sĩ và bà con ở Trạm Y tế, ai cũng khen bệnh xá mình nay khang trang tận tình quá!"
+		if near_market:
+			return "Anh ơi em vừa chọn được mớ cá thu tươi Âu Tàu với rau xanh vườn đảo, trưa nay anh Quốc Thông nhớ về ăn cơm với mẹ con nhé!"
+		if near_vball:
+			return "Anh Quốc Thông ra cổ vũ con trai Quốc Minh đánh bóng chuyền cùng hai mẹ con kìa, vui quá anh ơi!"
+		if near_canteen:
+			return "Anh Quốc Thông ghé Quán Nước ngồi hóng gió biển với mẹ con em làm ly trà đá mát lạnh nhé!"
+		if near_clinic:
+			return "Anh ơi em vừa ghé hỏi thăm tình hình các bác sĩ Trạm Y tế và bà con thị trấn, mọi người đều gửi lời hỏi thăm anh Quốc Thông!"
+		return "Anh Quốc Thông đi thị sát đấy à? Em vừa đi thăm hỏi bà con thị trấn, ai cũng phấn khởi lắm anh ơi!"
+
+	if npc_id == "fam_son":
+		if weather == "storm":
+			return "Bố ơi gió bão to quá, con đưa em Minh Anh vào nhà an toàn cùng mẹ Phương Anh rồi bố yên tâm công tác nhé!"
+		if _staged_indoors and goal_building_id == "school":
+			return "Bố ơi! Con đang học lớp 7 môn Địa lý Biển Đảo của thầy Quân, thầy vừa khen con vẽ sơ đồ quần đảo Trường Sa đẹp lắm ạ!"
+		if _staged_indoors and goal_building_id == "commander_home":
+			if _indoor_current_slot_name == "study_son" or (hr >= 20.0 and hr < 21.75):
+				return "Bố ơi, con đang làm bài tập Toán với ngắm mô hình tàu hộ vệ HQ-179 trên bàn học đây ạ!"
+			if hr >= 11.5 and hr < 13.5:
+				return "Bố ơi về ăn cơm trưa với mẹ và hai con đi ạ, hôm nay mẹ Phương Anh kho cá biển thơm lắm!"
+			if hr >= 21.75 or hr < 5.5:
+				return "Con chúc bố Quốc Thông ngủ ngon ạ, mai con dậy sớm chào cờ cùng bố nhé!"
+			return "Bố ơi! Hôm nay bố có cho con ra xem các chú luyện tập trên tàu HQ-179 không bố?"
+		if _staged_indoors and goal_building_id == "library_hall":
+			return "Bố ơi tối nay chú Đạt đánh đàn guitar hát về Trường Sa hay quá, cả nhà mình cùng nghe nhé bố!"
+		if near_vball:
+			return "Bố ơi! Bố nhìn con đánh bóng chuyền với các chú Lữ đoàn 147 có oai không bố?"
+		if near_canteen:
+			return "Bố ơi đánh bóng xong ra Quán Nước uống trà đá với mẹ và em Minh Anh mát quá bố ơi!"
+		if hr >= 6.25 and hr < 7.0:
+			return "Bố ơi! Sáng nay chào cờ bên Cột Mốc Chủ Quyền cùng bố con thấy tự hào lắm ạ!"
+		return "Bố ơi! Bố đi kiểm tra đơn vị về nhớ ghé chơi với con và em Minh Anh nhé!"
+
+	# fam_daughter (Minh Anh)
+	if weather == "storm":
+		return "Bố ơi ngoài trời gió mạnh quá, con ngoan ngoãn ở cạnh mẹ với anh Quốc Minh rồi, bố đi làm nhớ cẩn thận nhé!"
+	if _staged_indoors and goal_building_id == "school":
+		return "Bố ơi! Hôm nay ở lớp Tiểu học con được điểm 10 môn Tập đọc đấy, lát về con khoe vở với bố Quốc Thông nhé!"
+	if _staged_indoors and goal_building_id == "commander_home":
+		if _indoor_current_slot_name == "study_daughter" or (hr >= 20.0 and hr < 21.75):
+			return "Bố ơi con đang tập viết bài thơ tặng bố bên bàn học chung với anh Quốc Minh đây ạ!"
+		if hr >= 11.5 and hr < 13.5:
+			return "Bố ơi con đói bụng rồi, bố vào ăn cơm mẹ Phương Anh nấu cùng con đi bố!"
+		if hr >= 21.75 or hr < 5.5:
+			return "Con chúc bố ngủ ngon ạ!"
+		return "Bố ơi! Nhà mình nhìn ra Quân Cảng thấy cả tàu chiến to đẹp quá bố ạ!"
+	if _staged_indoors and goal_building_id == "library_hall":
+		return "Bố ơi ở Nhà Văn Hóa các cô chú hát hay quá, bố ngồi cạnh con nghe nhé!"
+	if near_vball:
+		return "Bố ơi! Con với mẹ đang cổ vũ anh Quốc Minh đánh bóng chuyền, anh Minh chơi giỏi lắm bố ơi!"
+	if near_canteen:
+		return "Bố ơi ngồi Quán Nước với mẹ con thích lắm, gió biển thổi mát rượi luôn!"
+	return "Bố ơi nắm tay con đi dạo hóng gió biển với mẹ Phương Anh và anh Minh nhé!"
+
+
 func _pick_contextual_dialogue() -> String:
+	var hr := GameState.time_of_day
+	var weather := GameState.weather
+
+	if faction_group == "commander_family":
+		# Alternate warm time/location-aware family line with curated personal lines on repeated talks!
+		var use_ctx := (_dialogue_cursor % 2 == 0) or dialogue_pool.is_empty()
+		_dialogue_cursor += 1
+		if use_ctx:
+			return _pick_commander_family_dialogue(hr, weather)
+		return dialogue_pool[(_dialogue_cursor / 2) % dialogue_pool.size()]
+
 	var now_sec := float(Time.get_ticks_msec()) * 0.001
 	if not last_event_tag.is_empty() and (now_sec - last_event_t) <= 180.0 and _last_event_spoken_t < last_event_t:
 		var mem_line := _pick_episodic_memory_line(last_event_tag)
 		if not mem_line.is_empty():
 			_last_event_spoken_t = now_sec
 			return mem_line
-
-	var hr := GameState.time_of_day
-	var weather := GameState.weather
 
 	if weather == "storm":
 		if is_military:

@@ -1,13 +1,14 @@
 extends CanvasLayer
 class_name CommanderTablet
 
-## Wave 6 `Tablet Thủ Trưởng` (`CommanderTablet.tscn` — 6 Full Apps in 1):
-## - Tab 1 (0): Bản Đồ & GPS Hạm Đội (2-finger pinch zoom & pan, live fleet/island/open-ocean map, multi-waypoint routes, Live-Fire overlay, Pin GPS & Fast Travel)
-## - Tab 2 (1): Chỉ Huy Đảo & Hạm Đội (5 Garrison Orders + Fleet Command Formation/ROE/Kilo Depth/Quick-Board + Autonomous Fleet/Aviation Missions)
+## Wave 4 v8.0.0 `Tablet Thủ Trưởng` (`CommanderTablet.tscn` — 7 Full Apps in 1):
+## - Tab 1 (0): Bản Đồ & GPS Hạm Đội (2-finger pinch zoom & pan, live fleet/island/KamAZ-65224/open-ocean map, multi-waypoint routes, Live-Fire overlay, Pin GPS & Fast Travel)
+## - Tab 2 (1): Chỉ Huy Đảo & Hạm Đội (5 Garrison Orders + Logistics Warehouse & KamAZ-65224 Dispatch + Fleet Command Formation/ROE/Kilo Depth/Quick-Board + Autonomous Fleet/Aviation Missions)
 ## - Tab 3 (2): Dân Vận & Đời Sống (Living island civic requests, optional Pin GPS / Dismiss)
-## - Tab 4 (3): Hồ Sơ & Nhật Ký (Commander stats, resources, 7 Wonders, user://photos/ Album, Diary, Save/Load)
+## - Tab 4 (3): Hồ Sơ Thủ Trưởng Quốc Thông & Nhật Ký (Commander stats, live 4-person Family Tracker, resources, 7 Wonders, user://photos/ Album, Diary, Save/Load)
 ## - Tab 5 (4): Cài Đặt (Graphics Mượt/Cao/Tối Đa, Touch Sensitivity, Audio Volume, Time Speed 1x-10x)
 ## - Tab 6 (5): Tập Trận (Live-Fire Exercise Designer: 4 Scenarios, Target Steppers, 8 Forces, Live BDA Scoreboard, Exercise Camera)
+## - Tab 7 (6): Phê Duyệt (`TAB_APPROVALS = 6`: 2-Tier Official Dossiers, Live Urgent Alerts, Category Filters, 1-tap Approve/GPS/Defer)
 
 signal tablet_closed
 signal tablet_toggle_requested(tab_idx: int)
@@ -24,6 +25,8 @@ signal play_cinematic_intro_requested
 signal board_ship_bridge_requested(ship_id: String)
 signal exercise_camera_toggle_requested()
 
+const TAB_APPROVALS: int = 6
+
 const TAB_DEFS: Array[Dictionary] = [
 	{"short": "Bản Đồ", "full": "Bản Đồ & GPS", "icon": "map", "tint": Color(0.45, 0.92, 1.0)},
 	{"short": "Hạm Đội", "full": "Chỉ Huy & Hạm Đội", "icon": "hq", "tint": Color(1.0, 0.88, 0.40)},
@@ -31,6 +34,24 @@ const TAB_DEFS: Array[Dictionary] = [
 	{"short": "Hồ Sơ", "full": "Hồ Sơ & Nhật Ký", "icon": "home", "tint": Color(1.0, 0.88, 0.48)},
 	{"short": "Cài Đặt", "full": "Cài Đặt", "icon": "settings", "tint": Color(0.84, 0.92, 1.0)},
 	{"short": "Tập Trận", "full": "Tập Trận", "icon": "missile", "tint": Color(1.0, 0.56, 0.36)},
+	{"short": "Phê Duyệt", "full": "Phê Duyệt", "icon": "check", "tint": Color(1.0, 0.76, 0.34)},
+]
+
+const APPROVAL_FILTER_DEFS: Array[Dictionary] = [
+	{"id": "all", "label": "Tất Cả", "icon": "clipboard", "tint": Color(0.74, 0.94, 1.0)},
+	{"id": "urgent", "label": "Khẩn Cấp", "icon": "warning", "tint": Color(1.0, 0.46, 0.36)},
+	{"id": "logistics", "label": "Hậu Cần", "icon": "truck", "tint": Color(1.0, 0.82, 0.34)},
+	{"id": "military", "label": "Quân Sự", "icon": "radar", "tint": Color(0.36, 0.94, 1.0)},
+	{"id": "civic", "label": "Dân Vận", "icon": "heart", "tint": Color(0.52, 0.98, 0.74)},
+]
+
+const WAREHOUSE_STOCK_KEYS: PackedStringArray = [
+	"rations",
+	"water",
+	"fuel",
+	"med_supplies",
+	"building_mat",
+	"school_culture",
 ]
 
 const MAP_TARGET_DEFS: Array[Dictionary] = [
@@ -103,11 +124,12 @@ const EXERCISE_FORCE_DEFS: Array[Dictionary] = [
 ]
 
 const MAP_POIS: Array[Dictionary] = [
-	{"id": "home", "icon": "home", "name": "Nhà Riêng Thủ Trưởng Quốc Thông", "pos": Vector3(110.2, 2.62, -125.0), "yaw": -PI * 0.5, "col": Color(1.0, 0.86, 0.34), "tp": true},
+	{"id": "home", "icon": "home", "name": "Nhà Gia Đình Thủ Trưởng Quốc Thông", "pos": Vector3(110.2, 2.62, -125.0), "yaw": -PI * 0.5, "col": Color(1.0, 0.86, 0.34), "tp": true},
 	{"id": "office", "icon": "hq", "name": "Phòng Làm Việc Thủ Trưởng", "pos": Vector3(14.0, 2.65, -206.6), "yaw": 0.0, "col": Color(1.0, 0.44, 0.38), "tp": true},
 	{"id": "plaza", "icon": "flag", "name": "Quảng Trường & Cột Mốc", "pos": Vector3(0.0, 2.65, -126.0), "yaw": 0.0, "col": Color(1.0, 0.32, 0.28), "tp": true},
-	{"id": "logistics", "icon": "gift", "name": "Kho Hậu Cần & Tiếp Tế Trường Sa", "pos": Vector3(44.0, 2.65, -127.8), "yaw": 0.0, "col": Color(0.96, 0.78, 0.34), "tp": true},
+	{"id": "logistics", "icon": "warehouse", "name": "Kho Hậu Cần & Tiếp Tế Trường Sa", "pos": Vector3(44.0, 2.65, -127.8), "yaw": 0.0, "col": Color(0.96, 0.78, 0.34), "tp": true},
 	{"id": "jeep", "icon": "jeep", "name": "Xe Chỉ Huy UAZ-469", "pos": Vector3(108.5, 2.65, -135.2), "yaw": -PI * 0.5, "col": Color(0.76, 0.96, 0.42), "tp": true},
+	{"id": "kamaz", "icon": "truck", "name": "Xe Tải KamAZ-65224 6x6", "pos": Vector3(225.65, 2.66, -214.20), "yaw": -PI * 0.5, "col": Color(0.98, 0.76, 0.28), "tp": true},
 	{"id": "pier", "icon": "submarine", "name": "Quân Cảng & Kilo 636 HQ-182", "pos": Vector3(58.0, 3.05, 1.5), "yaw": 0.0, "col": Color(0.32, 0.92, 1.0), "tp": true},
 	{"id": "csb8002", "icon": "csb", "name": "Tàu CSB 8002", "pos": Vector3(224.0, 2.85, 58.0), "yaw": -PI * 0.5, "col": Color(1.0, 0.56, 0.24), "tp": true},
 	{"id": "hq179_pier", "icon": "anchor", "name": "Cầu Cảng Kỳ Hạm HQ-179", "pos": Vector3(416.5, 3.05, 65.0), "yaw": -PI * 0.5, "col": Color(0.42, 0.90, 1.0), "tp": true},
@@ -121,8 +143,11 @@ const MAP_POIS: Array[Dictionary] = [
 	{"id": "s400_site", "icon": "radar", "name": "Trận Địa S-400 Tây Bắc", "pos": Vector3(-198.0, 2.65, -280.0), "yaw": 0.0, "col": Color(0.32, 0.88, 1.0), "tp": true},
 	{"id": "s400_site_ne", "icon": "radar", "name": "Trận Địa S-400 Đông Bắc", "pos": Vector3(198.0, 2.65, -278.0), "yaw": 0.0, "col": Color(0.32, 0.88, 1.0), "tp": true},
 	{"id": "aewc_bunker", "icon": "radar", "name": "Hầm Chỉ Huy Cảnh Báo Sớm AEW&C", "pos": Vector3(-20.0, 2.65, -361.0), "yaw": 0.0, "col": Color(0.24, 0.94, 0.88), "tp": true},
-	{"id": "town", "icon": "school", "name": "Thị Trấn · Trường Tiểu-THCS · Y Tế", "pos": Vector3(-142.0, 2.65, -224.5), "yaw": 0.0, "col": Color(0.86, 0.78, 0.98), "tp": true},
-	{"id": "volleyball", "icon": "volleyball", "name": "Nhà Văn Hóa · Bóng Chuyền 3v3 · Quán Nước", "pos": Vector3(-235.5, 2.65, -193.5), "yaw": 0.0, "col": Color(0.98, 0.78, 0.28), "tp": true},
+	{"id": "town", "icon": "school", "name": "Trường Tiểu - Trung Học Trường Sa", "pos": Vector3(-142.0, 2.65, -224.5), "yaw": 0.0, "col": Color(0.86, 0.78, 0.98), "tp": true},
+	{"id": "clinic", "icon": "clinic", "name": "Trạm Y Tế Quân Dân Y", "pos": Vector3(-134.8, 2.62, -168.0), "yaw": -PI * 0.5, "col": Color(0.46, 0.96, 0.78), "tp": true},
+	{"id": "library_hall", "icon": "book", "name": "Nhà Văn Hóa & Thư Viện Trường Sa", "pos": Vector3(-219.0, 2.65, -212.6), "yaw": 0.0, "col": Color(0.92, 0.74, 0.98), "tp": true},
+	{"id": "volleyball", "icon": "volleyball", "name": "Sân Bóng Chuyền 3v3 Ven Biển", "pos": Vector3(-240.0, 2.62, -203.0), "yaw": 0.0, "col": Color(0.98, 0.78, 0.28), "tp": true},
+	{"id": "open_canteen", "icon": "coffee", "name": "Quán Nước Mở Quân Dân", "pos": Vector3(-218.5, 2.62, -198.0), "yaw": 0.0, "col": Color(0.98, 0.86, 0.42), "tp": true},
 	{"id": "market", "icon": "market", "name": "Chợ Thị Trấn Trường Sa", "pos": Vector3(-83.0, 2.55, -189.0), "yaw": 0.0, "col": Color(1.0, 0.72, 0.28), "tp": true},
 	{"id": "lock", "icon": "fish", "name": "Âu Tàu Ngư Dân & Trạm Hải Sản", "pos": Vector3(-174.0, 2.80, -120.2), "yaw": PI, "col": Color(0.36, 0.84, 0.96), "tp": true},
 	{"id": "dk1", "icon": "dk1", "name": "Nhà Giàn DK1/15 (Ngoài khơi)", "pos": Vector3(1561.0, 17.6, 1320.5), "yaw": 0.7, "col": Color(1.0, 0.76, 0.22), "tp": true},
@@ -170,6 +195,7 @@ class ArchipelagoMapCanvas extends Control:
 	var _fleet_cmd_ref: Node = null
 	var _exercise_dir_ref: Node = null
 	var _jeep_ref: Node3D = null
+	var _kamaz_ref: Node3D = null
 	var _ellipse_fill: PackedVector2Array = PackedVector2Array()
 	var _ellipse_ring: PackedVector2Array = PackedVector2Array()
 	var _island_poly: PackedVector2Array = PackedVector2Array()
@@ -188,6 +214,7 @@ class ArchipelagoMapCanvas extends Control:
 		_fleet_cmd_ref = null
 		_exercise_dir_ref = null
 		_jeep_ref = null
+		_kamaz_ref = null
 		_ellipse_fill.clear()
 		_ellipse_ring.clear()
 		_island_poly.clear()
@@ -330,18 +357,45 @@ class ArchipelagoMapCanvas extends Control:
 					return _jeep_ref
 		return null
 
+	func _get_live_kamaz() -> Node3D:
+		if _kamaz_ref != null and is_instance_valid(_kamaz_ref):
+			return _kamaz_ref
+		var tree := get_tree()
+		if tree != null:
+			var cur_scene := tree.current_scene
+			if cur_scene != null:
+				var kn := cur_scene.get_node_or_null("KamAZ65224") as Node3D
+				if kn != null and is_instance_valid(kn):
+					_kamaz_ref = kn
+					return _kamaz_ref
+			for v in tree.get_nodes_in_group("interactable_vehicles"):
+				if v is Node3D and is_instance_valid(v) and (v is KamAZ65224 or v.name == "KamAZ65224"):
+					_kamaz_ref = v as Node3D
+					return _kamaz_ref
+		return null
+
 	func _get_poi_live_pos(poi: Dictionary) -> Vector3:
-		if str(poi.get("id", "")) == "jeep":
+		var pid := str(poi.get("id", ""))
+		if pid == "jeep":
 			var jeep := _get_live_jeep()
 			if jeep != null and jeep.global_position.is_finite():
 				return jeep.global_position
+		elif pid == "kamaz":
+			var kamaz := _get_live_kamaz()
+			if kamaz != null and kamaz.global_position.is_finite():
+				return kamaz.global_position
 		return poi["pos"] as Vector3
 
 	func _get_poi_live_yaw(poi: Dictionary) -> float:
-		if str(poi.get("id", "")) == "jeep":
+		var pid := str(poi.get("id", ""))
+		if pid == "jeep":
 			var jeep := _get_live_jeep()
 			if jeep != null and jeep.global_transform.basis.is_finite():
 				return jeep.global_rotation.y
+		elif pid == "kamaz":
+			var kamaz := _get_live_kamaz()
+			if kamaz != null and kamaz.global_transform.basis.is_finite():
+				return kamaz.global_rotation.y
 		return float(poi.get("yaw", 0.0))
 
 	func _handle_tap(tap_pos: Vector2) -> void:
@@ -369,7 +423,7 @@ class ArchipelagoMapCanvas extends Control:
 				"yaw": 0.0,
 				"tp": false,
 			}
-		elif str(best_poi.get("id", "")) == "jeep":
+		elif str(best_poi.get("id", "")) in ["jeep", "kamaz"]:
 			best_poi = best_poi.duplicate()
 			best_poi["pos"] = _get_poi_live_pos(best_poi)
 			best_poi["yaw"] = _get_poi_live_yaw(best_poi)
@@ -813,7 +867,22 @@ class ArchipelagoMapCanvas extends Control:
 		# 4C. Live-Fire Exercise Active Tactical Targets (Triangle=AIR, Diamond=SEA, Crosshair Square=SHORE)
 		_draw_exercise_targets(ex_bda, font)
 
-		# 5. Landmark POIs (Vector UIIcons + clean labels; live tracking for CommanderJeep UAZ-469!)
+		# 4D. Active KamAZ-65224 Logistics Hauling Route Overlay (if hauling mission active)
+		if IslandCommandManager != null and IslandCommandManager.has_method("get_active_logistics_mission"):
+			var log_m: Dictionary = IslandCommandManager.get_active_logistics_mission()
+			if not log_m.is_empty():
+				var l_tgt_v: Variant = log_m.get("target_pos")
+				if l_tgt_v is Vector3:
+					var l_tgt: Vector3 = l_tgt_v as Vector3
+					var kamaz_node := _get_live_kamaz()
+					var k_pos := kamaz_node.global_position if (kamaz_node != null and kamaz_node.global_position.is_finite()) else Vector3(225.65, 2.66, -214.20)
+					var k_sc := _world_to_screen(k_pos.x, k_pos.z)
+					var t_sc := _world_to_screen(l_tgt.x, l_tgt.z)
+					var route_col := Color(1.0, 0.82, 0.28, 0.90)
+					_draw_dashed_line(k_sc, t_sc, route_col, 2.0, 7.0, 5.0)
+					draw_arc(t_sc, 11.0, 0.0, TAU, 20, route_col, 2.0, true)
+
+		# 5. Landmark POIs (Vector UIIcons + clean labels; live tracking for CommanderJeep UAZ-469 & KamAZ-65224!)
 		for poi in MAP_POIS:
 			var pid := str(poi["id"])
 			var wp := _get_poi_live_pos(poi)
@@ -825,8 +894,8 @@ class ArchipelagoMapCanvas extends Control:
 			var rad := 9.0 if is_sel else 7.5
 			draw_circle(sp, rad, Color(0.02, 0.08, 0.16, 0.90))
 			draw_arc(sp, rad, 0.0, TAU, 18, pcol, 1.4 if is_sel else 1.1, true)
-			if pid == "jeep":
-				draw_arc(sp, rad + 3.0, 0.0, TAU, 18, Color(pcol.r, pcol.g, pcol.b, 0.50), 1.2, true)
+			if pid == "jeep" or pid == "kamaz":
+				draw_arc(sp, rad + 3.0, 0.0, TAU, 18, Color(pcol.r, pcol.g, pcol.b, 0.55), 1.3, true)
 			if UIIcons != null:
 				var isz := 14.0 if is_sel else 12.0
 				draw_texture_rect(UIIcons.get_icon(str(poi["icon"]), pcol), Rect2(sp - Vector2(isz * 0.5, isz * 0.5), Vector2(isz, isz)), false)
@@ -855,8 +924,12 @@ var _tab_buttons: Array[Button] = []
 var _tab_pages: Array[Control] = []
 var _active_tab: int = 0
 var _is_ultra_compact: bool = false
+var _is_compact_tabs: bool = false
+var _hide_tab_icons: bool = false
 var _player_ref: Node3D = null
 var _jeep_ref: Node3D = null
+var _kamaz_ref: Node3D = null
+var _living_ai_ref: Node = null
 var _fleet_cmd_ref: Node = null
 var _exercise_dir_ref: Node = null
 
@@ -912,6 +985,13 @@ var _lbl_c295_aewc_status: Label = null
 var _btn_c295_aewc_scramble: Button = null
 var _btn_c295_aewc_recall: Button = null
 
+# Tab 1 Logistics Warehouse & KamAZ-65224 Dispatch Card refs
+var _log_stock_bars: Dictionary = {} # stock_key -> ProgressBar
+var _log_stock_pct_lbls: Dictionary = {} # stock_key -> Label
+var _lbl_log_route_status: Label = null
+var _btn_log_dispatch: Button = null
+var _btn_log_pin_gps: Button = null
+
 # Tab 2 Civic refs
 var _civic_sc: ScrollContainer = null
 var _civic_list_vb: VBoxContainer = null
@@ -962,6 +1042,21 @@ var _btn_ex_cam: Button = null
 var _btn_ex_stop: Button = null
 var _ex_refresh_accum: float = 0.0
 
+# Tab 6 Official Approvals (Phê Duyệt) refs
+var _approvals_sc: ScrollContainer = null
+var _approvals_vb: VBoxContainer = null
+var _approvals_list_vb: VBoxContainer = null
+var _lbl_app_pending_val: Label = null
+var _lbl_app_urgent_val: Label = null
+var _lbl_app_done_val: Label = null
+var _lbl_approvals_feedback: Label = null
+var _approval_filter: String = "all"
+var _approval_filter_btns: Dictionary = {} # filter_id -> Button
+var _approval_pending_count: int = 0
+var _approval_urgent_count: int = 0
+var _urgent_pulse_phase: float = 0.0
+var _suppress_approvals_signal_refresh: bool = false
+
 var _style_panel: StyleBoxFlat = null
 var _style_card: StyleBoxFlat = null
 var _style_btn: StyleBoxFlat = null
@@ -971,6 +1066,10 @@ var _style_btn_danger: StyleBoxFlat = null
 var _style_btn_pressed: StyleBoxFlat = null
 var _style_tab_compact: StyleBoxFlat = null
 var _style_tab_compact_active: StyleBoxFlat = null
+var _style_tab_urgent: StyleBoxFlat = null
+var _style_tab_urgent_active: StyleBoxFlat = null
+var _style_tab_compact_urgent: StyleBoxFlat = null
+var _style_tab_compact_urgent_active: StyleBoxFlat = null
 var _style_btn_compact: StyleBoxFlat = null
 var _style_btn_compact_active: StyleBoxFlat = null
 var _style_btn_compact_gold: StyleBoxFlat = null
@@ -980,6 +1079,14 @@ var _style_btn_compact_danger: StyleBoxFlat = null
 var _style_btn_exercise_start: StyleBoxFlat = null
 var _style_chip_off: StyleBoxFlat = null
 var _style_bda_cell: StyleBoxFlat = null
+var _style_approval_urgent_card: StyleBoxFlat = null
+var _style_approval_routine_card: StyleBoxFlat = null
+var _style_approval_badge_urgent: StyleBoxFlat = null
+var _style_approval_badge_routine: StyleBoxFlat = null
+var _style_stock_bar_bg: StyleBoxFlat = null
+var _style_stock_bar_fill_ok: StyleBoxFlat = null
+var _style_stock_bar_fill_warn: StyleBoxFlat = null
+var _style_stock_bar_fill_low: StyleBoxFlat = null
 
 
 func _ready() -> void:
@@ -997,6 +1104,8 @@ func _ready() -> void:
 			GameState.commander_stats_changed.connect(_on_commander_stats_changed)
 		if not GameState.photo_saved.is_connected(_on_photo_saved):
 			GameState.photo_saved.connect(_on_photo_saved)
+		if GameState.has_signal("warehouse_stock_changed") and not GameState.warehouse_stock_changed.is_connected(_on_warehouse_stock_changed):
+			GameState.warehouse_stock_changed.connect(_on_warehouse_stock_changed)
 	if IslandCommandManager != null:
 		if not IslandCommandManager.garrison_order_changed.is_connected(_on_garrison_order_changed):
 			IslandCommandManager.garrison_order_changed.connect(_on_garrison_order_changed)
@@ -1004,9 +1113,14 @@ func _ready() -> void:
 			IslandCommandManager.fleet_status_changed.connect(_refresh_command_tab)
 		if not IslandCommandManager.civic_tasks_changed.is_connected(_refresh_civic_tab):
 			IslandCommandManager.civic_tasks_changed.connect(_refresh_civic_tab)
+		if IslandCommandManager.has_signal("approvals_changed") and not IslandCommandManager.approvals_changed.is_connected(_on_approvals_changed):
+			IslandCommandManager.approvals_changed.connect(_on_approvals_changed)
+		if IslandCommandManager.has_signal("logistics_mission_changed") and not IslandCommandManager.logistics_mission_changed.is_connected(_on_logistics_mission_changed):
+			IslandCommandManager.logistics_mission_changed.connect(_on_logistics_mission_changed)
 	if IslandLifeEvents != null:
 		if not IslandLifeEvents.life_data_changed.is_connected(_on_life_data_changed):
 			IslandLifeEvents.life_data_changed.connect(_on_life_data_changed)
+	_sync_approval_counts_from_manager()
 	_apply_safe_area()
 
 
@@ -1021,6 +1135,8 @@ func _exit_tree() -> void:
 			GameState.commander_stats_changed.disconnect(_on_commander_stats_changed)
 		if GameState.photo_saved.is_connected(_on_photo_saved):
 			GameState.photo_saved.disconnect(_on_photo_saved)
+		if GameState.has_signal("warehouse_stock_changed") and GameState.warehouse_stock_changed.is_connected(_on_warehouse_stock_changed):
+			GameState.warehouse_stock_changed.disconnect(_on_warehouse_stock_changed)
 	if IslandCommandManager != null:
 		if IslandCommandManager.garrison_order_changed.is_connected(_on_garrison_order_changed):
 			IslandCommandManager.garrison_order_changed.disconnect(_on_garrison_order_changed)
@@ -1028,6 +1144,10 @@ func _exit_tree() -> void:
 			IslandCommandManager.fleet_status_changed.disconnect(_refresh_command_tab)
 		if IslandCommandManager.civic_tasks_changed.is_connected(_refresh_civic_tab):
 			IslandCommandManager.civic_tasks_changed.disconnect(_refresh_civic_tab)
+		if IslandCommandManager.has_signal("approvals_changed") and IslandCommandManager.approvals_changed.is_connected(_on_approvals_changed):
+			IslandCommandManager.approvals_changed.disconnect(_on_approvals_changed)
+		if IslandCommandManager.has_signal("logistics_mission_changed") and IslandCommandManager.logistics_mission_changed.is_connected(_on_logistics_mission_changed):
+			IslandCommandManager.logistics_mission_changed.disconnect(_on_logistics_mission_changed)
 	if IslandLifeEvents != null:
 		if IslandLifeEvents.life_data_changed.is_connected(_on_life_data_changed):
 			IslandLifeEvents.life_data_changed.disconnect(_on_life_data_changed)
@@ -1035,6 +1155,8 @@ func _exit_tree() -> void:
 	_exercise_dir_ref = null
 	_player_ref = null
 	_jeep_ref = null
+	_kamaz_ref = null
+	_living_ai_ref = null
 	_map_target_btns.clear()
 	_fc_formation_btns.clear()
 	_fc_roe_btns.clear()
@@ -1043,6 +1165,9 @@ func _exit_tree() -> void:
 	_fc_compact_btns.clear()
 	_ex_scenario_btns.clear()
 	_ex_force_btns.clear()
+	_approval_filter_btns.clear()
+	_log_stock_bars.clear()
+	_log_stock_pct_lbls.clear()
 	_pending_thumb_loads.clear()
 	_photo_thumb_cache.clear()
 	_last_hq179_ka27_btn_tier = -1
@@ -1083,10 +1208,41 @@ func _on_garrison_order_changed(_a: Variant = null, _b: Variant = null, _c: Vari
 
 
 func _on_life_data_changed() -> void:
+	_sync_approval_counts_from_manager()
 	if visible and _active_tab == 2:
 		_refresh_civic_tab()
 	elif visible and _active_tab == 3:
 		_refresh_profile_tab()
+	elif visible and _active_tab == TAB_APPROVALS:
+		_refresh_approvals_tab()
+
+
+func _on_approvals_changed(pending_count: int, urgent_count: int) -> void:
+	_approval_pending_count = maxi(0, pending_count)
+	_approval_urgent_count = maxi(0, urgent_count)
+	_update_approval_tab_badge()
+	if not _suppress_approvals_signal_refresh and visible and _active_tab == TAB_APPROVALS:
+		_refresh_approvals_tab()
+
+
+func _on_logistics_mission_changed(_state: Dictionary) -> void:
+	_refresh_logistics_card()
+	if visible and _active_tab == 0 and _map_canvas != null:
+		_map_canvas.queue_redraw()
+
+
+func _on_warehouse_stock_changed(_stock_key: String, _new_value: int) -> void:
+	_refresh_logistics_card()
+
+
+func _sync_approval_counts_from_manager() -> void:
+	if IslandCommandManager != null and IslandCommandManager.has_method("get_approval_counts"):
+		var cnt_v: Variant = IslandCommandManager.call("get_approval_counts")
+		if cnt_v is Dictionary:
+			var cnt := cnt_v as Dictionary
+			_approval_pending_count = maxi(0, int(cnt.get("pending", 0)))
+			_approval_urgent_count = maxi(0, int(cnt.get("urgent", 0)))
+	_update_approval_tab_badge()
 
 
 func _on_commander_stats_changed() -> void:
@@ -1166,18 +1322,38 @@ func _init_styles() -> void:
 	_style_btn_pressed.bg_color = Color(0.18, 0.48, 0.64, 0.98)
 
 	_style_tab_compact = _style_btn.duplicate() as StyleBoxFlat
-	_style_tab_compact.set_corner_radius_all(8)
-	_style_tab_compact.content_margin_left = 4.0
+	_style_tab_compact.set_corner_radius_all(7)
+	_style_tab_compact.content_margin_left = 3.0
 	_style_tab_compact.content_margin_top = 4.0
-	_style_tab_compact.content_margin_right = 4.0
+	_style_tab_compact.content_margin_right = 3.0
 	_style_tab_compact.content_margin_bottom = 4.0
 
 	_style_tab_compact_active = _style_btn_active.duplicate() as StyleBoxFlat
-	_style_tab_compact_active.set_corner_radius_all(8)
-	_style_tab_compact_active.content_margin_left = 4.0
+	_style_tab_compact_active.set_corner_radius_all(7)
+	_style_tab_compact_active.content_margin_left = 3.0
 	_style_tab_compact_active.content_margin_top = 4.0
-	_style_tab_compact_active.content_margin_right = 4.0
+	_style_tab_compact_active.content_margin_right = 3.0
 	_style_tab_compact_active.content_margin_bottom = 4.0
+
+	_style_tab_urgent = _style_btn.duplicate() as StyleBoxFlat
+	_style_tab_urgent.bg_color = Color(0.28, 0.08, 0.10, 0.96)
+	_style_tab_urgent.border_color = Color(1.0, 0.28, 0.22, 0.96)
+	_style_tab_urgent.set_border_width_all(2)
+
+	_style_tab_urgent_active = _style_btn_active.duplicate() as StyleBoxFlat
+	_style_tab_urgent_active.bg_color = Color(0.38, 0.12, 0.14, 0.98)
+	_style_tab_urgent_active.border_color = Color(1.0, 0.34, 0.24, 1.0)
+	_style_tab_urgent_active.set_border_width_all(2)
+
+	_style_tab_compact_urgent = _style_tab_compact.duplicate() as StyleBoxFlat
+	_style_tab_compact_urgent.bg_color = Color(0.28, 0.08, 0.10, 0.96)
+	_style_tab_compact_urgent.border_color = Color(1.0, 0.28, 0.22, 0.96)
+	_style_tab_compact_urgent.set_border_width_all(2)
+
+	_style_tab_compact_urgent_active = _style_tab_compact_active.duplicate() as StyleBoxFlat
+	_style_tab_compact_urgent_active.bg_color = Color(0.38, 0.12, 0.14, 0.98)
+	_style_tab_compact_urgent_active.border_color = Color(1.0, 0.34, 0.24, 1.0)
+	_style_tab_compact_urgent_active.set_border_width_all(2)
 
 	_style_btn_compact = _style_btn.duplicate() as StyleBoxFlat
 	_style_btn_compact.set_corner_radius_all(8)
@@ -1232,6 +1408,53 @@ func _init_styles() -> void:
 	_style_bda_cell.content_margin_top = 5.0
 	_style_bda_cell.content_margin_right = 8.0
 	_style_bda_cell.content_margin_bottom = 5.0
+
+	_style_approval_urgent_card = _style_card.duplicate() as StyleBoxFlat
+	_style_approval_urgent_card.bg_color = Color(0.24, 0.06, 0.08, 0.94)
+	_style_approval_urgent_card.border_color = Color(1.0, 0.42, 0.24, 0.96)
+	_style_approval_urgent_card.set_border_width_all(2)
+
+	_style_approval_routine_card = _style_card.duplicate() as StyleBoxFlat
+	_style_approval_routine_card.bg_color = Color(0.05, 0.13, 0.23, 0.92)
+	_style_approval_routine_card.border_color = Color(0.34, 0.76, 0.94, 0.62)
+
+	_style_approval_badge_urgent = StyleBoxFlat.new()
+	_style_approval_badge_urgent.bg_color = Color(0.74, 0.14, 0.14, 0.96)
+	_style_approval_badge_urgent.border_color = Color(1.0, 0.74, 0.34, 0.95)
+	_style_approval_badge_urgent.set_border_width_all(1)
+	_style_approval_badge_urgent.set_corner_radius_all(6)
+	_style_approval_badge_urgent.content_margin_left = 7.0
+	_style_approval_badge_urgent.content_margin_top = 2.0
+	_style_approval_badge_urgent.content_margin_right = 7.0
+	_style_approval_badge_urgent.content_margin_bottom = 2.0
+
+	_style_approval_badge_routine = StyleBoxFlat.new()
+	_style_approval_badge_routine.bg_color = Color(0.08, 0.24, 0.36, 0.94)
+	_style_approval_badge_routine.border_color = Color(0.42, 0.84, 0.98, 0.75)
+	_style_approval_badge_routine.set_border_width_all(1)
+	_style_approval_badge_routine.set_corner_radius_all(6)
+	_style_approval_badge_routine.content_margin_left = 7.0
+	_style_approval_badge_routine.content_margin_top = 2.0
+	_style_approval_badge_routine.content_margin_right = 7.0
+	_style_approval_badge_routine.content_margin_bottom = 2.0
+
+	_style_stock_bar_bg = StyleBoxFlat.new()
+	_style_stock_bar_bg.bg_color = Color(0.02, 0.06, 0.12, 0.92)
+	_style_stock_bar_bg.border_color = Color(0.24, 0.54, 0.72, 0.50)
+	_style_stock_bar_bg.set_border_width_all(1)
+	_style_stock_bar_bg.set_corner_radius_all(4)
+
+	_style_stock_bar_fill_ok = StyleBoxFlat.new()
+	_style_stock_bar_fill_ok.bg_color = Color(0.26, 0.88, 0.62, 0.96)
+	_style_stock_bar_fill_ok.set_corner_radius_all(3)
+
+	_style_stock_bar_fill_warn = StyleBoxFlat.new()
+	_style_stock_bar_fill_warn.bg_color = Color(0.98, 0.78, 0.24, 0.96)
+	_style_stock_bar_fill_warn.set_corner_radius_all(3)
+
+	_style_stock_bar_fill_low = StyleBoxFlat.new()
+	_style_stock_bar_fill_low.bg_color = Color(0.96, 0.32, 0.26, 0.96)
+	_style_stock_bar_fill_low.set_corner_radius_all(3)
 
 
 func _make_btn(txt: String, min_sz: Vector2, style: StyleBox = null, col: Color = Color(0.95, 0.99, 1.0), icon_id: String = "", icon_tint: Color = Color.WHITE) -> Button:
@@ -1306,7 +1529,7 @@ func _build_tablet_ui() -> void:
 	_btn_close.pressed.connect(close_tablet)
 	_top_bar.add_child(_btn_close)
 
-	# Content stack (indices 0..4 preserved, index 5 = Tập Trận!)
+	# Content stack (indices 0..5 preserved, index 6 = TAB_APPROVALS Phê Duyệt!)
 	var body := Control.new()
 	body.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_root_vb.add_child(body)
@@ -1317,6 +1540,7 @@ func _build_tablet_ui() -> void:
 	_tab_pages.append(_build_tab_profile(body))
 	_tab_pages.append(_build_tab_settings(body))
 	_tab_pages.append(_build_tab_exercise(body))
+	_tab_pages.append(_build_approvals_tab(body))
 	select_tab(0)
 
 
@@ -1517,10 +1741,16 @@ func _on_pin_selected_poi() -> void:
 		return
 	var nm := str(_selected_poi["name"])
 	var pin_pos := _selected_poi["pos"] as Vector3
-	if str(_selected_poi.get("id", "")) == "jeep":
+	var pid := str(_selected_poi.get("id", ""))
+	if pid == "jeep":
 		var live_jeep := _get_live_jeep()
 		if live_jeep != null and live_jeep.global_position.is_finite():
 			pin_pos = live_jeep.global_position
+			_selected_poi["pos"] = pin_pos
+	elif pid == "kamaz":
+		var live_kamaz := _get_live_kamaz()
+		if live_kamaz != null and live_kamaz.global_position.is_finite():
+			pin_pos = live_kamaz.global_position
 			_selected_poi["pos"] = pin_pos
 	GameState.set_gps_pin(nm, pin_pos, str(_selected_poi.get("icon", "gps")))
 	if _lbl_map_sel != null and _lbl_map_sel.text.find("Chạy GPS") == -1:
@@ -1539,7 +1769,8 @@ func _on_fast_travel_selected_poi() -> void:
 	var wp: Vector3 = _selected_poi["pos"]
 	var yaw: float = float(_selected_poi.get("yaw", 0.0))
 	var nm: String = str(_selected_poi.get("name", ""))
-	if str(_selected_poi.get("id", "")) == "jeep":
+	var pid := str(_selected_poi.get("id", ""))
+	if pid == "jeep":
 		var live_jeep := _get_live_jeep()
 		if live_jeep != null and live_jeep.global_position.is_finite():
 			if live_jeep.has_method("get_safe_fast_travel_pos"):
@@ -1554,6 +1785,21 @@ func _on_fast_travel_selected_poi() -> void:
 				yaw = atan2(-dx_j, -dz_j)
 			elif live_jeep.global_transform.basis.is_finite():
 				yaw = live_jeep.global_rotation.y
+	elif pid == "kamaz":
+		var live_kamaz := _get_live_kamaz()
+		if live_kamaz != null and live_kamaz.global_position.is_finite():
+			if live_kamaz.has_method("get_safe_fast_travel_pos"):
+				wp = live_kamaz.call("get_safe_fast_travel_pos") as Vector3
+			else:
+				wp = live_kamaz.global_position + Vector3(3.2, 0.25, 0.0)
+			if not wp.is_finite():
+				wp = live_kamaz.global_position + Vector3(3.2, 0.25, 0.0)
+			var dx_k := live_kamaz.global_position.x - wp.x
+			var dz_k := live_kamaz.global_position.z - wp.z
+			if dx_k * dx_k + dz_k * dz_k > 0.04:
+				yaw = atan2(-dx_k, -dz_k)
+			elif live_kamaz.global_transform.basis.is_finite():
+				yaw = live_kamaz.global_rotation.y
 	close_tablet()
 	fast_travel_requested.emit(wp, yaw, nm)
 
@@ -1623,6 +1869,8 @@ func _build_tab_command(parent: Control) -> Control:
 	b_norm.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	b_norm.pressed.connect(func() -> void: IslandCommandManager.clear_garrison_order())
 	left_vb.add_child(b_norm)
+
+	_build_logistics_warehouse_card(left_vb)
 
 	# RIGHT COLUMN: Fleet Command Center + Autonomous Fleet & Aviation Orders
 	_cmd_right_sc = ScrollContainer.new()
@@ -2199,11 +2447,206 @@ func _format_ka27_tablet_status(ka_state: String, ka_airborne: bool) -> String:
 	return "Đang Tuần Tra" if ka_airborne else "Trong Hầm"
 
 
+func _build_logistics_warehouse_card(parent: VBoxContainer) -> void:
+	var card := PanelContainer.new()
+	card.name = "CardLogisticsWarehouse"
+	card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	card.add_theme_stylebox_override("panel", _style_card)
+	parent.add_child(card)
+
+	var vb := VBoxContainer.new()
+	vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	vb.add_theme_constant_override("separation", 6)
+	card.add_child(vb)
+
+	var hdr := HBoxContainer.new()
+	hdr.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	hdr.add_theme_constant_override("separation", 6)
+	hdr.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	vb.add_child(hdr)
+
+	var ico_wh := TextureRect.new()
+	ico_wh.texture = UIIcons.get_icon("warehouse", Color(1.0, 0.86, 0.34))
+	ico_wh.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	ico_wh.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	ico_wh.custom_minimum_size = Vector2(17.0, 17.0)
+	ico_wh.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	ico_wh.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hdr.add_child(ico_wh)
+
+	var hdr_lbl := Label.new()
+	hdr_lbl.text = "ĐIỀU PHỐI KHO HẬU CẦN & XE TẢI KAMAZ-65224"
+	hdr_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	hdr_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	hdr_lbl.add_theme_font_size_override("font_size", 13)
+	hdr_lbl.add_theme_color_override("font_color", Color(1.0, 0.90, 0.42))
+	hdr_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hdr.add_child(hdr_lbl)
+
+	var ico_tr := TextureRect.new()
+	ico_tr.texture = UIIcons.get_icon("truck", Color(0.46, 0.96, 1.0))
+	ico_tr.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	ico_tr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	ico_tr.custom_minimum_size = Vector2(17.0, 17.0)
+	ico_tr.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	ico_tr.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hdr.add_child(ico_tr)
+
+	# Live 6-category stock progress bars
+	var grid := GridContainer.new()
+	grid.columns = 2
+	grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	grid.add_theme_constant_override("h_separation", 8)
+	grid.add_theme_constant_override("v_separation", 5)
+	vb.add_child(grid)
+
+	_log_stock_bars.clear()
+	_log_stock_pct_lbls.clear()
+	for sk in WAREHOUSE_STOCK_KEYS:
+		var cell := VBoxContainer.new()
+		cell.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		cell.add_theme_constant_override("separation", 2)
+		grid.add_child(cell)
+
+		var top_r := HBoxContainer.new()
+		top_r.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		cell.add_child(top_r)
+
+		var lbl_name := Label.new()
+		lbl_name.text = str(IslandCommandManager.STOCK_LABELS_VI.get(sk, sk))
+		lbl_name.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		lbl_name.clip_text = true
+		lbl_name.add_theme_font_size_override("font_size", 11)
+		lbl_name.add_theme_color_override("font_color", Color(0.84, 0.94, 1.0))
+		top_r.add_child(lbl_name)
+
+		var lbl_pct := Label.new()
+		lbl_pct.text = "80%"
+		lbl_pct.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		lbl_pct.add_theme_font_size_override("font_size", 11)
+		lbl_pct.add_theme_color_override("font_color", Color(0.48, 0.98, 0.72))
+		top_r.add_child(lbl_pct)
+
+		var pb := ProgressBar.new()
+		pb.min_value = 0.0
+		pb.max_value = 100.0
+		pb.value = 80.0
+		pb.show_percentage = false
+		pb.custom_minimum_size = Vector2(0, 8)
+		pb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		pb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		pb.add_theme_stylebox_override("background", _style_stock_bar_bg)
+		pb.add_theme_stylebox_override("fill", _style_stock_bar_fill_ok)
+		cell.add_child(pb)
+
+		_log_stock_bars[sk] = pb
+		_log_stock_pct_lbls[sk] = lbl_pct
+
+	_lbl_log_route_status = Label.new()
+	_lbl_log_route_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_lbl_log_route_status.add_theme_font_size_override("font_size", 12)
+	_lbl_log_route_status.add_theme_color_override("font_color", Color(0.76, 0.95, 1.0))
+	_lbl_log_route_status.text = "Trạng thái KamAZ-65224: Sẵn sàng nhận lệnh vận chuyển."
+	vb.add_child(_lbl_log_route_status)
+
+	var act_flow := HFlowContainer.new()
+	act_flow.add_theme_constant_override("h_separation", 6)
+	act_flow.add_theme_constant_override("v_separation", 6)
+	vb.add_child(act_flow)
+
+	_btn_log_dispatch = _make_btn("Cấp Lệnh Chạy KamAZ", Vector2(168, 44), _style_btn_gold, Color(1.0, 0.95, 0.62), "truck", Color(1.0, 0.88, 0.38))
+	_btn_log_dispatch.name = "BtnLogisticsDispatchKamAZ"
+	_btn_log_dispatch.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_btn_log_dispatch.pressed.connect(func() -> void:
+		if IslandCommandManager != null and IslandCommandManager.has_method("start_logistics_mission"):
+			IslandCommandManager.start_logistics_mission("")
+		_refresh_logistics_card()
+		if _map_canvas != null:
+			_map_canvas.queue_redraw()
+	)
+	act_flow.add_child(_btn_log_dispatch)
+
+	_btn_log_pin_gps = _make_btn("Ghim GPS Điểm Hàng", Vector2(156, 44), _style_btn_active, Color(0.95, 0.99, 1.0), "gps", Color(1.0, 0.88, 0.36))
+	_btn_log_pin_gps.name = "BtnLogisticsPinGPS"
+	_btn_log_pin_gps.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_btn_log_pin_gps.pressed.connect(_on_logistics_pin_gps_pressed)
+	act_flow.add_child(_btn_log_pin_gps)
+
+
+func _on_logistics_pin_gps_pressed() -> void:
+	if IslandCommandManager != null and IslandCommandManager.has_method("get_active_logistics_mission"):
+		var active := IslandCommandManager.get_active_logistics_mission()
+		if not active.is_empty():
+			var tpos_v: Variant = active.get("target_pos")
+			if tpos_v is Vector3:
+				var stg := str(active.get("stage", "TO_PICKUP"))
+				var prefix := "[XẾP HÀNG] " if stg == "TO_PICKUP" else "[DỠ HÀNG] "
+				var ico := "truck" if stg == "TO_PICKUP" else "warehouse"
+				var tname := str(active.get("target_name", "Kho Hậu Cần"))
+				GameState.set_gps_pin(prefix + tname, tpos_v as Vector3, ico)
+				if _map_canvas != null:
+					_map_canvas.queue_redraw()
+				close_tablet()
+				return
+	var live_kamaz := _get_live_kamaz()
+	var kpos := live_kamaz.global_position if (live_kamaz != null and live_kamaz.global_position.is_finite()) else Vector3(225.65, 2.66, -214.20)
+	GameState.set_gps_pin("Xe Tải KamAZ-65224 6x6", kpos, "truck")
+	if _map_canvas != null:
+		_map_canvas.queue_redraw()
+	close_tablet()
+
+
+func _refresh_logistics_card() -> void:
+	if GameState != null and GameState.has_method("get_warehouse_stock_snapshot"):
+		var snap: Dictionary = GameState.get_warehouse_stock_snapshot()
+		for sk in WAREHOUSE_STOCK_KEYS:
+			var val := clampi(int(snap.get(sk, 0)), 0, 100)
+			if _log_stock_bars.has(sk):
+				var pb := _log_stock_bars[sk] as ProgressBar
+				if pb != null:
+					pb.value = float(val)
+					var fill_st := _style_stock_bar_fill_ok if val >= 60 else (_style_stock_bar_fill_warn if val >= 35 else _style_stock_bar_fill_low)
+					pb.add_theme_stylebox_override("fill", fill_st)
+			if _log_stock_pct_lbls.has(sk):
+				var pl := _log_stock_pct_lbls[sk] as Label
+				if pl != null:
+					pl.text = "%d%%" % val
+					var pcol := Color(0.48, 0.98, 0.72) if val >= 60 else (Color(1.0, 0.86, 0.36) if val >= 35 else Color(1.0, 0.44, 0.36))
+					pl.add_theme_color_override("font_color", pcol)
+	if IslandCommandManager == null:
+		return
+	var active: Dictionary = IslandCommandManager.get_active_logistics_mission() if IslandCommandManager.has_method("get_active_logistics_mission") else {}
+	var done_cnt := int(IslandCommandManager.logistics_completed_count)
+	if _lbl_log_route_status != null:
+		if active.is_empty():
+			_lbl_log_route_status.text = "Tuyến KamAZ-65224: Sẵn sàng · Đã hoàn thành: %d chuyến tiếp tế" % done_cnt
+			_lbl_log_route_status.add_theme_color_override("font_color", Color(0.76, 0.95, 1.0))
+		else:
+			var stg := str(active.get("stage", "TO_PICKUP"))
+			var stitle := str(active.get("short_title", ""))
+			var cargo := str(active.get("cargo_label", ""))
+			if stg == "TO_PICKUP":
+				_lbl_log_route_status.text = "Đang chạy: %s\nBước 1/2: Tới %s xếp '%s'" % [stitle, str(active.get("pickup_name", "")), cargo]
+			else:
+				_lbl_log_route_status.text = "Đang chạy: %s\nBước 2/2: Đã xếp '%s' -> Giao tới %s" % [stitle, cargo, str(active.get("dropoff_name", ""))]
+			_lbl_log_route_status.add_theme_color_override("font_color", Color(1.0, 0.92, 0.48))
+	if _btn_log_dispatch != null:
+		_btn_log_dispatch.text = "Đổi Tuyến KamAZ Mới" if not active.is_empty() else "Cấp Lệnh Chạy KamAZ"
+	if _btn_log_pin_gps != null:
+		if active.is_empty():
+			_btn_log_pin_gps.text = "Ghim GPS Xe KamAZ"
+		elif str(active.get("stage", "TO_PICKUP")) == "TO_PICKUP":
+			_btn_log_pin_gps.text = "Ghim GPS Xếp Hàng"
+		else:
+			_btn_log_pin_gps.text = "Ghim GPS Dỡ Hàng"
+
+
 func _refresh_command_tab() -> void:
 	if _lbl_garrison_status != null:
 		var t_left := int(ceil(IslandCommandManager.active_garrison_timer))
 		var t_tag := (" (còn %ds)" % t_left) if t_left > 0 else ""
 		_lbl_garrison_status.text = "Trạng thái bộ đội: %s%s" % [IslandCommandManager.get_garrison_order_label(), t_tag]
+	_refresh_logistics_card()
 	var s := IslandCommandManager.get_fleet_snapshot()
 	_refresh_fleet_command_card(s)
 	if _lbl_fleet_status != null:
@@ -2669,6 +3112,74 @@ func _build_tab_profile(parent: Control) -> Control:
 	return sc
 
 
+func _get_living_island_ai() -> Node:
+	if _living_ai_ref != null and is_instance_valid(_living_ai_ref):
+		return _living_ai_ref
+	if IslandCommandManager != null:
+		var lai_v: Variant = IslandCommandManager.get("_living_ai")
+		if lai_v is Node and is_instance_valid(lai_v as Node):
+			_living_ai_ref = lai_v as Node
+			return _living_ai_ref
+	var tree := get_tree()
+	if tree != null:
+		var cur_scene := tree.current_scene
+		if cur_scene != null:
+			var n := cur_scene.get_node_or_null("LivingIslandAI")
+			if n != null and is_instance_valid(n):
+				_living_ai_ref = n
+				return _living_ai_ref
+		var grp_n := tree.get_first_node_in_group("living_island_ai")
+		if grp_n != null and is_instance_valid(grp_n):
+			_living_ai_ref = grp_n
+			return _living_ai_ref
+	return null
+
+
+func _get_commander_family_records() -> Array[Dictionary]:
+	var lai := _get_living_island_ai()
+	if lai != null and lai.has_method("get_commander_family_live_status"):
+		var raw_v: Variant = lai.call("get_commander_family_live_status")
+		if raw_v is Array:
+			var out: Array[Dictionary] = []
+			for item in (raw_v as Array):
+				if item is Dictionary:
+					out.append(item as Dictionary)
+			if not out.is_empty():
+				return out
+	return [
+		{
+			"id": "fam_wife",
+			"name": GameState.COMMANDER_WIFE if GameState != null else "Phương Anh",
+			"relation": "Vợ Thủ Trưởng",
+			"activity": "Chăm lo tổ ấm & giao lưu quân dân",
+			"location_name": "Nhà Gia Đình Thủ Trưởng Quốc Thông",
+			"world_pos": Vector3(110.2, 2.62, -125.0),
+			"is_indoors": true,
+			"room_id": "commander_home",
+		},
+		{
+			"id": "fam_son",
+			"name": GameState.COMMANDER_SON if GameState != null else "Quốc Minh",
+			"relation": "Con trai · Lớp 7 THCS",
+			"activity": "Học tập & rèn luyện thể thao",
+			"location_name": "Trường Tiểu - Trung Học Trường Sa",
+			"world_pos": Vector3(-142.0, 2.65, -224.5),
+			"is_indoors": true,
+			"room_id": "school",
+		},
+		{
+			"id": "fam_daughter",
+			"name": GameState.COMMANDER_DAUGHTER if GameState != null else "Minh Anh",
+			"relation": "Con gái · Lớp 3 Tiểu học",
+			"activity": "Học tập & vui chơi trên đảo",
+			"location_name": "Trường Tiểu - Trung Học Trường Sa",
+			"world_pos": Vector3(-142.0, 2.65, -224.5),
+			"is_indoors": true,
+			"room_id": "school",
+		},
+	]
+
+
 func _refresh_profile_tab() -> void:
 	if _profile_vb == null:
 		return
@@ -2687,7 +3198,10 @@ func _refresh_profile_tab() -> void:
 		if not active_paths.has(cached_p):
 			_photo_thumb_cache.erase(cached_p)
 
-	# 1. Commander Stats & Save/Load Bar
+	var cmd_name := GameState.get_commander_display_name() if GameState.has_method("get_commander_display_name") else "Quốc Thông"
+	var ppos := _player_ref.global_position if (_player_ref != null and is_instance_valid(_player_ref)) else Vector3(110.2, 2.62, -125.0)
+
+	# 1. Commander Quốc Thông Profile Stats & Save/Load Bar
 	var top_card := PanelContainer.new()
 	top_card.add_theme_stylebox_override("panel", _style_card)
 	_profile_vb.add_child(top_card)
@@ -2695,7 +3209,8 @@ func _refresh_profile_tab() -> void:
 	tv.add_theme_constant_override("separation", 8)
 	top_card.add_child(tv)
 
-	var l_stat := UIIcons.make_icon_label("hq", "HỒ SƠ THỦ TRƯỞNG · Ngày %d (%s)  |  Thể lực: %d%%  |  Uy tín: %d  |  Quân Dân: %d\nQuân phục: %s" % [
+	var l_stat := UIIcons.make_icon_label("hq", "HỒ SƠ THỦ TRƯỞNG %s · Ngày %d (%s)  |  Thể lực: %d%%  |  Uy tín: %d  |  Quân Dân: %d\nQuân phục: %s" % [
+		cmd_name.to_upper(),
 		GameState.day_count, GameState.get_time_string(),
 		int(round(GameState.stamina)), int(round(GameState.prestige)), int(round(GameState.morale)),
 		GameState.get_outfit_name(),
@@ -2703,16 +3218,26 @@ func _refresh_profile_tab() -> void:
 	(l_stat.get_child(1) as Label).autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	tv.add_child(l_stat)
 
-	var l_inv := UIIcons.make_icon_label("gift", "Kho Thủ Trưởng:  Hải sản: %d   |   Rau xanh: %d   |   Quà đất liền (tặng DK1): %d   |   Túi quân y: %d" % [
+	var l_bio := Label.new()
+	l_bio.text = "Chỉ Huy Trưởng Đảo Trường Sa Lớn (%s) · Sinh sống cùng gia đình (vợ Phương Anh, con trai Quốc Minh Lớp 7 THCS, con gái Minh Anh Lớp 3 Tiểu học) tại Nhà Gia Đình Thủ Trưởng (120, -124)." % cmd_name
+	l_bio.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	l_bio.add_theme_font_size_override("font_size", 12)
+	l_bio.add_theme_color_override("font_color", Color(0.82, 0.93, 1.0))
+	tv.add_child(l_bio)
+
+	var l_inv := UIIcons.make_icon_label("gift", "Kho Cá Nhân Thủ Trưởng %s:  Hải sản: %d   |   Rau xanh: %d   |   Quà đất liền (tặng DK1): %d   |   Túi quân y: %d" % [
+		cmd_name,
 		int(GameState.inventory.get("seafood", 0)),
 		int(GameState.inventory.get("fresh_veg", 0)),
 		int(GameState.inventory.get("mainland_gifts", 0)),
 		int(GameState.inventory.get("med_kits", 0)),
 	], 12, Color(0.64, 0.96, 0.84), Color(0.64, 0.96, 0.84), 16)
+	(l_inv.get_child(1) as Label).autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	tv.add_child(l_inv)
 
-	var act_row := HBoxContainer.new()
-	act_row.add_theme_constant_override("separation", 8)
+	var act_row := HFlowContainer.new()
+	act_row.add_theme_constant_override("h_separation", 8)
+	act_row.add_theme_constant_override("v_separation", 6)
 	tv.add_child(act_row)
 
 	var b_save := _make_btn("Lưu Game", Vector2(128, 44), _style_btn_gold, Color(1.0, 0.94, 0.56), "save", Color(1.0, 0.88, 0.42))
@@ -2729,6 +3254,71 @@ func _refresh_profile_tab() -> void:
 		outfit_modal_requested.emit()
 	)
 	act_row.add_child(b_out)
+
+	# 1B. Live 4-Person Family Tracker Card (Thủ Trưởng Quốc Thông · Phương Anh · Quốc Minh · Minh Anh)
+	var fam_card := PanelContainer.new()
+	fam_card.name = "CardCommanderFamily"
+	fam_card.add_theme_stylebox_override("panel", _style_card)
+	_profile_vb.add_child(fam_card)
+
+	var fvb := VBoxContainer.new()
+	fvb.add_theme_constant_override("separation", 6)
+	fam_card.add_child(fvb)
+
+	var f_hdr := _wrap_icon_label(UIIcons.make_icon_label("heart", "GIA ĐÌNH THỦ TRƯỞNG %s TRÊN ĐẢO TRƯỜNG SA (4 Thành Viên)" % cmd_name.to_upper(), 14, Color(1.0, 0.88, 0.42), Color(1.0, 0.54, 0.62), 18))
+	fvb.add_child(f_hdr)
+
+	var f_self := _wrap_icon_label(UIIcons.make_icon_label("hq", "Thủ Trưởng %s · Chỉ Huy Trưởng Đảo · Tọa độ hiện tại (X: %.0f, Z: %.0f)" % [cmd_name, ppos.x, ppos.z], 12, Color(0.56, 0.96, 1.0), Color(1.0, 0.86, 0.36), 15))
+	fvb.add_child(f_self)
+
+	var fam_records := _get_commander_family_records()
+	for rec in fam_records:
+		var fid := str(rec.get("id", ""))
+		var fname := str(rec.get("name", ""))
+		var frel := str(rec.get("relation", ""))
+		var fact := str(rec.get("activity", "Sinh hoạt trên đảo"))
+		var floc := str(rec.get("location_name", "Đảo Trường Sa Lớn"))
+		var findoors := bool(rec.get("is_indoors", false))
+		var fpos_v: Variant = rec.get("world_pos", Vector3(110.2, 2.62, -125.0))
+		var fpos: Vector3 = fpos_v as Vector3 if fpos_v is Vector3 else Vector3(110.2, 2.62, -125.0)
+		var fdist := int(round(ppos.distance_to(fpos)))
+
+		var mcard := PanelContainer.new()
+		mcard.add_theme_stylebox_override("panel", _style_bda_cell)
+		fvb.add_child(mcard)
+
+		var mrow := HBoxContainer.new()
+		mrow.add_theme_constant_override("separation", 8)
+		mcard.add_child(mrow)
+
+		var minfo := VBoxContainer.new()
+		minfo.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		minfo.add_theme_constant_override("separation", 2)
+		mrow.add_child(minfo)
+
+		var m_ico := "heart" if fid == "fam_wife" else ("school" if fid in ["fam_son", "fam_daughter"] else "user")
+		var m_col := Color(1.0, 0.80, 0.86) if fid == "fam_wife" else (Color(0.56, 0.94, 1.0) if fid == "fam_son" else Color(1.0, 0.92, 0.56))
+		var in_tag := "Trong nhà" if findoors else "Ngoài trời"
+		var ml1 := _wrap_icon_label(UIIcons.make_icon_label(m_ico, "%s (%s) · %s [%s] · Cách %dm" % [fname, frel, floc, in_tag, fdist], 13, m_col, m_col, 15))
+		minfo.add_child(ml1)
+
+		var ml2 := Label.new()
+		ml2.text = "Hoạt động hiện tại: %s" % fact
+		ml2.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		ml2.add_theme_font_size_override("font_size", 12)
+		ml2.add_theme_color_override("font_color", Color(0.84, 0.94, 0.98))
+		minfo.add_child(ml2)
+
+		var pin_title := "%s (%s)" % [fname, floc]
+		var pin_pos := fpos
+		var b_fpin := _make_btn("Ghim GPS", Vector2(106, 42), _style_btn_gold, Color(1.0, 0.94, 0.56), "gps", Color(1.0, 0.88, 0.40))
+		b_fpin.pressed.connect(func() -> void:
+			GameState.set_gps_pin(pin_title, pin_pos, "heart")
+			if _map_canvas != null:
+				_map_canvas.queue_redraw()
+			close_tablet()
+		)
+		mrow.add_child(b_fpin)
 
 	# 2. 7 Wonders of Truong Sa Checklist
 	var w_hdr := UIIcons.make_icon_label("star", "7 KỲ QUAN QUẦN ĐẢO TRƯỜNG SA (%d / 7 đã khám phá qua Máy Ảnh)" % GameState.discovered_wonders.size(), 14, Color(1.0, 0.88, 0.36), Color(1.0, 0.88, 0.36), 17)
@@ -2752,7 +3342,7 @@ func _refresh_profile_tab() -> void:
 		wc.add_child(wl)
 
 	# 3. Photo Album (real PNG thumbnails from user://photos/)
-	var a_hdr := UIIcons.make_icon_label("photo", "ALBUM ẢNH THỦ TRƯỞNG (%d ảnh đã lưu tại user://photos/)" % GameState.photo_album.size(), 14, Color(0.54, 0.94, 1.0), Color(0.54, 0.94, 1.0), 17)
+	var a_hdr := UIIcons.make_icon_label("photo", "ALBUM ẢNH THỦ TRƯỞNG %s (%d ảnh đã lưu tại user://photos/)" % [cmd_name.to_upper(), GameState.photo_album.size()], 14, Color(0.54, 0.94, 1.0), Color(0.54, 0.94, 1.0), 17)
 	_profile_vb.add_child(a_hdr)
 
 	if GameState.photo_album.is_empty():
@@ -2787,10 +3377,10 @@ func _refresh_profile_tab() -> void:
 			pl.add_theme_font_size_override("font_size", 12)
 			pvb.add_child(pl)
 
-	# 4. Commander Diary ("Nhật Ký Thủ Trưởng")
+	# 4. Commander Diary ("Nhật Ký Thủ Trưởng Quốc Thông")
 	var diary_cnt := IslandLifeEvents.unlocked_diary_ids.size() if IslandLifeEvents != null else 0
 	var diary_total := IslandLifeEvents.get_total_diary_count() if (IslandLifeEvents != null and IslandLifeEvents.has_method("get_total_diary_count")) else 32
-	var d_hdr := UIIcons.make_icon_label("book", "NHẬT KÝ THỦ TRƯỞNG (%d / %d dòng hải trình · Tự động ghi nhận khi khám phá)" % [diary_cnt, diary_total], 14, Color(1.0, 0.88, 0.36), Color(1.0, 0.88, 0.36), 17)
+	var d_hdr := UIIcons.make_icon_label("book", "NHẬT KÝ THỦ TRƯỞNG %s (%d / %d dòng hải trình · Tự động ghi nhận khi khám phá)" % [cmd_name.to_upper(), diary_cnt, diary_total], 14, Color(1.0, 0.88, 0.36), Color(1.0, 0.88, 0.36), 17)
 	_profile_vb.add_child(d_hdr)
 
 	if IslandLifeEvents != null:
@@ -3246,6 +3836,448 @@ func _refresh_exercise_bda_only() -> void:
 		_btn_ex_cam.add_theme_stylebox_override("hover", cst)
 
 
+# ==============================================================================
+# TAB 6 (TAB_APPROVALS = 6) — PHÊ DUYỆT CÔNG VĂN & MỆNH LỆNH KHẨN CẤP
+# ==============================================================================
+func _build_approvals_tab(parent: Control) -> Control:
+	var sc := ScrollContainer.new()
+	sc.name = "TabApprovalsScroll"
+	sc.scroll_deadzone = 18
+	sc.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	parent.add_child(sc)
+	_approvals_sc = sc
+
+	_approvals_vb = VBoxContainer.new()
+	_approvals_vb.name = "TabApprovalsVBox"
+	_approvals_vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_approvals_vb.add_theme_constant_override("separation", 8)
+	sc.add_child(_approvals_vb)
+
+	# 1. Top KPI Summary Bar: Chờ duyệt / Khẩn cấp / Đã duyệt
+	var kpi_card := PanelContainer.new()
+	kpi_card.name = "CardApprovalsKPI"
+	kpi_card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	kpi_card.add_theme_stylebox_override("panel", _style_card)
+	_approvals_vb.add_child(kpi_card)
+
+	var kpi_vb := VBoxContainer.new()
+	kpi_vb.add_theme_constant_override("separation", 6)
+	kpi_card.add_child(kpi_vb)
+
+	var kpi_hdr := _wrap_icon_label(UIIcons.make_icon_label("check", "BÀN KÝ DUYỆT CÔNG VĂN & CHỈ THỊ KHẨN · THỦ TRƯỞNG QUỐC THÔNG", 13, Color(1.0, 0.90, 0.40), Color(1.0, 0.80, 0.34), 17))
+	kpi_vb.add_child(kpi_hdr)
+
+	var kpi_grid := GridContainer.new()
+	kpi_grid.columns = 3
+	kpi_grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	kpi_grid.add_theme_constant_override("h_separation", 6)
+	kpi_grid.add_theme_constant_override("v_separation", 6)
+	kpi_vb.add_child(kpi_grid)
+
+	_lbl_app_pending_val = _make_bda_cell(kpi_grid, "Chờ duyệt", "0", Color(1.0, 0.90, 0.42))
+	_lbl_app_urgent_val = _make_bda_cell(kpi_grid, "Khẩn cấp", "0", Color(1.0, 0.44, 0.36))
+	_lbl_app_done_val = _make_bda_cell(kpi_grid, "Đã duyệt", "0", Color(0.46, 0.98, 0.72))
+
+	# 2. Category Filter Pills: Tất Cả / Khẩn Cấp / Hậu Cần / Quân Sự / Dân Vận
+	var filter_flow := HFlowContainer.new()
+	filter_flow.name = "ApprovalsFilterBar"
+	filter_flow.add_theme_constant_override("h_separation", 6)
+	filter_flow.add_theme_constant_override("v_separation", 5)
+	_approvals_vb.add_child(filter_flow)
+
+	_approval_filter_btns.clear()
+	for fdef in APPROVAL_FILTER_DEFS:
+		var fid := str(fdef["id"])
+		var ftint := fdef["tint"] as Color
+		var fb := _make_btn(str(fdef["label"]), Vector2(0, 40), _style_btn_compact, Color(0.95, 0.99, 1.0), str(fdef["icon"]), ftint)
+		fb.add_theme_font_size_override("font_size", 12)
+		UIIcons.apply_button_icon(fb, str(fdef["icon"]), 14, ftint)
+		fb.add_theme_constant_override("h_separation", 4)
+		fb.pressed.connect(func() -> void: _select_approval_filter(fid))
+		filter_flow.add_child(fb)
+		_approval_filter_btns[fid] = fb
+
+	# 3. Live action feedback banner (hidden until user approves/pins/defers)
+	_lbl_approvals_feedback = Label.new()
+	_lbl_approvals_feedback.visible = false
+	_lbl_approvals_feedback.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_lbl_approvals_feedback.add_theme_font_size_override("font_size", 12)
+	_lbl_approvals_feedback.add_theme_color_override("font_color", Color(0.56, 0.98, 0.78))
+	_approvals_vb.add_child(_lbl_approvals_feedback)
+
+	# 4. Priority Dossier Card List (rebuilt dynamically on change)
+	_approvals_list_vb = VBoxContainer.new()
+	_approvals_list_vb.name = "ApprovalsDossierList"
+	_approvals_list_vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_approvals_list_vb.add_theme_constant_override("separation", 8)
+	_approvals_vb.add_child(_approvals_list_vb)
+
+	_apply_scroll_pass_filters(_approvals_vb)
+	TouchScrollGuard.install(sc)
+	TouchScrollGuard.refresh_children(sc)
+	_sync_approval_filter_buttons()
+	return sc
+
+
+func _select_approval_filter(filter_id: String) -> void:
+	_approval_filter = filter_id
+	_sync_approval_filter_buttons()
+	_refresh_approvals_tab()
+
+
+func _sync_approval_filter_buttons() -> void:
+	for fid in _approval_filter_btns.keys():
+		var fb := _approval_filter_btns[fid] as Button
+		if fb == null:
+			continue
+		var is_sel := (str(fid) == _approval_filter)
+		var st := _style_btn_compact
+		if is_sel:
+			if str(fid) == "urgent":
+				st = _style_btn_compact_danger
+			elif str(fid) == "logistics":
+				st = _style_btn_compact_gold
+			elif str(fid) == "military":
+				st = _style_btn_compact_cyan
+			elif str(fid) == "civic":
+				st = _style_btn_compact_emerald
+			else:
+				st = _style_btn_compact_active
+		fb.add_theme_stylebox_override("normal", st)
+		fb.add_theme_stylebox_override("hover", st)
+
+
+func _dossier_matches_filter(d: Dictionary, filter_id: String) -> bool:
+	if filter_id == "all":
+		return true
+	var is_urg := bool(d.get("urgent", false)) or int(d.get("tier", 2)) == 1
+	if filter_id == "urgent":
+		return is_urg
+	var cat := str(d.get("category", "")).to_lower()
+	var did := str(d.get("id", "")).to_lower()
+	match filter_id:
+		"logistics":
+			return cat in ["logistics", "fishing_lock", "infra"]
+		"military":
+			return cat in ["c4isr", "defense"] or did in ["urgent_storm_brace_roofs", "urgent_storm_rescue_standby"]
+		"civic":
+			return cat in ["medevac", "storm", "rescue", "clinic", "berth", "fishing_lock"]
+	return true
+
+
+func _resolve_dossier_gps_target(d: Dictionary) -> Dictionary:
+	var meta_v: Variant = d.get("meta")
+	var meta: Dictionary = meta_v as Dictionary if meta_v is Dictionary else {}
+	var did := str(d.get("id", ""))
+	var cat := str(d.get("category", "")).to_lower()
+	var kind := str(meta.get("kind", cat)).to_lower()
+
+	if meta.has("pos") and meta["pos"] is Vector3:
+		return {
+			"has_pos": true,
+			"pos": meta["pos"] as Vector3,
+			"label": str(d.get("title", "Mục tiêu công văn")),
+			"icon": str(d.get("icon", "gps")),
+		}
+
+	if kind == "logistics_dispatch" and IslandCommandManager != null:
+		var route_id := str(meta.get("route_id", ""))
+		for m: Dictionary in IslandCommandManager.LOGISTICS_MISSIONS:
+			if str(m.get("id", "")) == route_id:
+				return {
+					"has_pos": true,
+					"pos": m["pickup_pos"] as Vector3,
+					"label": "[XẾP HÀNG] %s" % str(m.get("pickup_name", "Kho Hậu Cần")),
+					"icon": "truck",
+				}
+		return {
+			"has_pos": true,
+			"pos": Vector3(44.8, 2.52, -124.0),
+			"label": "Kho Hậu Cần & Tiếp Tế Trường Sa",
+			"icon": "warehouse",
+		}
+
+	match did:
+		"urgent_medevac":
+			return {"has_pos": true, "pos": Vector3(76.0, 2.65, -242.0), "label": "Nhà Ga Hàng Không · MEDEVAC C-295M", "icon": "sos"}
+		"urgent_c4isr":
+			return {"has_pos": true, "pos": Vector3(-20.0, 2.65, -361.0), "label": "Hầm Chỉ Huy Cảnh Báo Sớm AEW&C (P5)", "icon": "radar"}
+		"urgent_storm_shelter_boats":
+			return {"has_pos": true, "pos": Vector3(-174.0, 2.80, -120.2), "label": "Âu Tàu Ngư Dân Tránh Bão", "icon": "storm"}
+		"urgent_storm_brace_roofs":
+			return {"has_pos": true, "pos": Vector3(-142.0, 2.65, -210.4), "label": "Thị Trấn Trường Sa · Chằng Chống Bão", "icon": "shield"}
+		"urgent_storm_rescue_standby":
+			return {"has_pos": true, "pos": Vector3(224.0, 2.85, 58.0), "label": "Tàu CSB 8002 · Ứng Trực Cứu Hộ Bão", "icon": "csb"}
+		"urgent_offshore_rescue":
+			return {"has_pos": true, "pos": Vector3(-480.0, 0.0, 140.0), "label": "Cứu Hộ Tàu Cá QNg-918", "icon": "sos"}
+
+	match kind:
+		"lock_ice_fuel", "fishing_lock":
+			return {"has_pos": true, "pos": Vector3(-204.0, 2.65, -124.0), "label": "Trạm Đá Lạnh & Dầu Âu Tàu", "icon": "fuel"}
+		"berth_clearance", "berth":
+			return {"has_pos": true, "pos": Vector3(-174.0, 2.80, -120.2), "label": "Âu Tàu Ngư Dân Trường Sa", "icon": "fish"}
+		"b147_drill_recon", "defense":
+			return {"has_pos": true, "pos": Vector3(196.0, 2.65, -214.0), "label": "Căn Cứ Lữ Đoàn HQĐB 147", "icon": "radar"}
+		"clinic_outreach", "clinic":
+			return {"has_pos": true, "pos": Vector3(-134.8, 2.62, -168.0), "label": "Trạm Y Tế Quân Dân Y", "icon": "clinic"}
+		"infra_maintenance", "infra":
+			return {"has_pos": true, "pos": Vector3(216.0, 2.65, -130.6), "label": "Hải Đăng Trường Sa 30m", "icon": "lighthouse"}
+
+	return {"has_pos": false}
+
+
+func _update_approval_tab_badge() -> void:
+	if _tab_buttons.size() <= TAB_APPROVALS:
+		return
+	var tb := _tab_buttons[TAB_APPROVALS]
+	if tb == null:
+		return
+	if _approval_pending_count > 0:
+		tb.text = "Duyệt (%d)" % _approval_pending_count
+	else:
+		tb.text = "Phê Duyệt"
+	if not _hide_tab_icons:
+		var ico_sz := 12 if _is_ultra_compact else (14 if _is_compact_tabs else 17)
+		if _approval_urgent_count > 0:
+			UIIcons.apply_button_icon(tb, "warning", ico_sz, Color(1.0, 0.44, 0.36))
+		else:
+			UIIcons.apply_button_icon(tb, "check", ico_sz, Color(1.0, 0.76, 0.34))
+		tb.add_theme_constant_override("h_separation", 2 if _is_ultra_compact else (4 if _is_compact_tabs else 6))
+	else:
+		tb.icon = null
+	_update_tab_button_styles()
+
+
+func _refresh_approvals_tab() -> void:
+	if _approvals_list_vb == null:
+		return
+
+	# Sync KPI counters live from IslandCommandManager
+	var pending_n := 0
+	var urgent_n := 0
+	var done_n := 0
+	if IslandCommandManager != null:
+		if IslandCommandManager.has_method("get_approval_counts"):
+			var cnt_v: Variant = IslandCommandManager.call("get_approval_counts")
+			if cnt_v is Dictionary:
+				var cnt := cnt_v as Dictionary
+				pending_n = maxi(0, int(cnt.get("pending", 0)))
+				urgent_n = maxi(0, int(cnt.get("urgent", 0)))
+		done_n = maxi(0, int(IslandCommandManager.approvals_completed_count))
+	_approval_pending_count = pending_n
+	_approval_urgent_count = urgent_n
+	_update_approval_tab_badge()
+
+	if _lbl_app_pending_val != null:
+		_lbl_app_pending_val.text = str(pending_n)
+	if _lbl_app_urgent_val != null:
+		_lbl_app_urgent_val.text = str(urgent_n)
+		_lbl_app_urgent_val.add_theme_color_override(
+			"font_color",
+			Color(1.0, 0.38, 0.30) if urgent_n > 0 else Color(0.54, 0.94, 0.76)
+		)
+	if _lbl_app_done_val != null:
+		_lbl_app_done_val.text = str(done_n)
+
+	# Rebuild dossier card list cleanly
+	for c in _approvals_list_vb.get_children():
+		_approvals_list_vb.remove_child(c)
+		c.queue_free()
+
+	var all_dossiers: Array[Dictionary] = []
+	if IslandCommandManager != null and IslandCommandManager.has_method("get_pending_approvals"):
+		all_dossiers = IslandCommandManager.get_pending_approvals()
+
+	var filtered: Array[Dictionary] = []
+	# Ensure Tier 1 Urgent dossiers stay strictly pinned at top
+	for d in all_dossiers:
+		if (bool(d.get("urgent", false)) or int(d.get("tier", 2)) == 1) and _dossier_matches_filter(d, _approval_filter):
+			filtered.append(d)
+	for d in all_dossiers:
+		if not (bool(d.get("urgent", false)) or int(d.get("tier", 2)) == 1) and _dossier_matches_filter(d, _approval_filter):
+			filtered.append(d)
+
+	if filtered.is_empty():
+		var emp_card := PanelContainer.new()
+		emp_card.add_theme_stylebox_override("panel", _style_card)
+		_approvals_list_vb.add_child(emp_card)
+		var emp_lbl := _wrap_icon_label(UIIcons.make_icon_label(
+			"check",
+			"Không có công văn chờ duyệt trong nhóm này. Các đơn vị trên Đảo Trường Sa đang duy trì trạng thái trực ban & sinh hoạt ổn định!",
+			13,
+			Color(0.56, 0.98, 0.76),
+			Color(0.46, 0.98, 0.72),
+			18
+		))
+		emp_card.add_child(emp_lbl)
+	else:
+		var has_urgent_hdr := false
+		var has_routine_hdr := false
+		for d in filtered:
+			var did := str(d.get("id", ""))
+			var is_urg := bool(d.get("urgent", false)) or int(d.get("tier", 2)) == 1
+			if is_urg and not has_urgent_hdr:
+				has_urgent_hdr = true
+				var uh := _wrap_icon_label(UIIcons.make_icon_label("warning", "TẦNG 1 · BÁO CÁO KHẨN CẤP (ƯU TIÊN XỬ LÝ NGAY)", 12, Color(1.0, 0.54, 0.38), Color(1.0, 0.42, 0.30), 15))
+				_approvals_list_vb.add_child(uh)
+			elif not is_urg and not has_routine_hdr:
+				has_routine_hdr = true
+				var rh := _wrap_icon_label(UIIcons.make_icon_label("clipboard", "TẦNG 2 · CÔNG VĂN ĐIỀU HÀNH THƯỜNG KỲ", 12, Color(0.56, 0.92, 1.0), Color(0.46, 0.88, 1.0), 15))
+				_approvals_list_vb.add_child(rh)
+
+			var card := PanelContainer.new()
+			card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			card.add_theme_stylebox_override("panel", _style_approval_urgent_card if is_urg else _style_approval_routine_card)
+			_approvals_list_vb.add_child(card)
+
+			var cvb := VBoxContainer.new()
+			cvb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			cvb.add_theme_constant_override("separation", 5)
+			card.add_child(cvb)
+
+			var top_row := HBoxContainer.new()
+			top_row.add_theme_constant_override("separation", 6)
+			cvb.add_child(top_row)
+
+			var ico_id := str(d.get("icon", "warning" if is_urg else "clipboard"))
+			var title_col := Color(1.0, 0.92, 0.62) if is_urg else Color(0.95, 0.99, 1.0)
+			var ico_col := Color(1.0, 0.56, 0.34) if is_urg else Color(0.48, 0.92, 1.0)
+			var t_box := _wrap_icon_label(UIIcons.make_icon_label(ico_id, str(d.get("title", "Công văn")), 13, title_col, ico_col, 17))
+			top_row.add_child(t_box)
+
+			var badge_panel := PanelContainer.new()
+			badge_panel.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+			badge_panel.add_theme_stylebox_override("panel", _style_approval_badge_urgent if is_urg else _style_approval_badge_routine)
+			top_row.add_child(badge_panel)
+
+			var badge_lbl := Label.new()
+			badge_lbl.text = str(d.get("badge", "KHẨN CẤP" if is_urg else "THƯỜNG KỲ"))
+			badge_lbl.add_theme_font_size_override("font_size", 10)
+			badge_lbl.add_theme_color_override("font_color", Color(1.0, 0.96, 0.84) if is_urg else Color(0.84, 0.96, 1.0))
+			badge_panel.add_child(badge_lbl)
+
+			var sender_txt := str(d.get("sender", ""))
+			if not sender_txt.is_empty():
+				var l_snd := Label.new()
+				l_snd.text = "Đơn vị trình: %s" % sender_txt
+				l_snd.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+				l_snd.add_theme_font_size_override("font_size", 11)
+				l_snd.add_theme_color_override("font_color", Color(1.0, 0.78, 0.64) if is_urg else Color(0.64, 0.88, 0.98))
+				cvb.add_child(l_snd)
+
+			var l_sum := Label.new()
+			l_sum.text = str(d.get("summary", ""))
+			l_sum.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			l_sum.add_theme_font_size_override("font_size", 12)
+			l_sum.add_theme_color_override("font_color", Color(0.95, 0.97, 1.0))
+			cvb.add_child(l_sum)
+
+			var btn_flow := HFlowContainer.new()
+			btn_flow.add_theme_constant_override("h_separation", 6)
+			btn_flow.add_theme_constant_override("v_separation", 6)
+			cvb.add_child(btn_flow)
+
+			var actions_v: Variant = d.get("actions", [])
+			var actions_arr: Array = actions_v as Array if actions_v is Array else []
+			var primary_act_id := "approve"
+			var primary_lbl := str(d.get("approve_label", "Phê Duyệt"))
+			if not actions_arr.is_empty() and actions_arr[0] is Dictionary:
+				var a0 := actions_arr[0] as Dictionary
+				primary_act_id = str(a0.get("id", "approve"))
+				if not str(a0.get("label", "")).is_empty():
+					primary_lbl = str(a0.get("label", primary_lbl))
+
+			var approve_btn_txt := "Phê Duyệt" if primary_lbl == "Phê Duyệt" else ("Phê Duyệt · %s" % primary_lbl)
+			var b_app := _make_btn(
+				approve_btn_txt,
+				Vector2(142, 42),
+				_style_btn_gold if is_urg else _style_btn_active,
+				Color(1.0, 0.97, 0.76) if is_urg else Color(0.95, 0.99, 1.0),
+				"check",
+				Color(0.48, 1.0, 0.72)
+			)
+			b_app.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			var cap_did := did
+			var cap_act := primary_act_id
+			b_app.pressed.connect(func() -> void:
+				_suppress_approvals_signal_refresh = true
+				var res: Dictionary = IslandCommandManager.approve_dossier(cap_did, cap_act)
+				_suppress_approvals_signal_refresh = false
+				var toast_str := str(res.get("toast", ""))
+				if _lbl_approvals_feedback != null and not toast_str.is_empty():
+					_lbl_approvals_feedback.text = toast_str
+					_lbl_approvals_feedback.add_theme_color_override("font_color", Color(0.56, 0.98, 0.78) if bool(res.get("ok", true)) else Color(1.0, 0.64, 0.44))
+					_lbl_approvals_feedback.visible = true
+				_refresh_approvals_tab()
+				_refresh_logistics_card()
+			)
+			btn_flow.add_child(b_app)
+
+			# Optional secondary tactical action (e.g. C4ISR Scramble AEW&C / Bastion-P handoff)
+			if actions_arr.size() > 1:
+				for ai in range(1, actions_arr.size()):
+					if not (actions_arr[ai] is Dictionary):
+						continue
+					var a_extra := actions_arr[ai] as Dictionary
+					var extra_id := str(a_extra.get("id", ""))
+					if extra_id.is_empty() or extra_id == "self":
+						continue
+					var extra_lbl := str(a_extra.get("label", extra_id))
+					var b_ex := _make_btn(extra_lbl, Vector2(130, 42), _style_btn, Color(0.94, 0.98, 1.0), "radar", Color(0.46, 0.94, 1.0))
+					b_ex.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+					var cap_extra := extra_id
+					b_ex.pressed.connect(func() -> void:
+						_suppress_approvals_signal_refresh = true
+						var res_e: Dictionary = IslandCommandManager.approve_dossier(cap_did, cap_extra)
+						_suppress_approvals_signal_refresh = false
+						var t_e := str(res_e.get("toast", ""))
+						if _lbl_approvals_feedback != null and not t_e.is_empty():
+							_lbl_approvals_feedback.text = t_e
+							_lbl_approvals_feedback.add_theme_color_override("font_color", Color(0.56, 0.98, 0.78))
+							_lbl_approvals_feedback.visible = true
+						_refresh_approvals_tab()
+					)
+					btn_flow.add_child(b_ex)
+
+			# [Ghim GPS] when dossier resolves to a world coordinate
+			var gps_info := _resolve_dossier_gps_target(d)
+			if bool(gps_info.get("has_pos", false)):
+				var g_pos: Vector3 = gps_info["pos"] as Vector3
+				var g_lbl: String = str(gps_info["label"])
+				var g_ico: String = str(gps_info["icon"])
+				var b_gps := _make_btn("Ghim GPS", Vector2(106, 42), _style_btn_gold, Color(1.0, 0.94, 0.56), "gps", Color(1.0, 0.88, 0.40))
+				b_gps.pressed.connect(func() -> void:
+					GameState.set_gps_pin(g_lbl, g_pos, g_ico)
+					if _map_canvas != null:
+						_map_canvas.queue_redraw()
+					if _lbl_approvals_feedback != null:
+						_lbl_approvals_feedback.text = "[GPS] Đã ghim tọa độ: %s (X: %.0f, Z: %.0f)" % [g_lbl, g_pos.x, g_pos.z]
+						_lbl_approvals_feedback.add_theme_color_override("font_color", Color(1.0, 0.92, 0.48))
+						_lbl_approvals_feedback.visible = true
+				)
+				btn_flow.add_child(b_gps)
+
+			# [Hoãn] defer dossier
+			var b_def := _make_btn("Hoãn", Vector2(82, 42), _style_btn, Color(0.88, 0.94, 0.98), "clock", Color(0.76, 0.88, 0.96))
+			b_def.pressed.connect(func() -> void:
+				_suppress_approvals_signal_refresh = true
+				var res_d: Dictionary = IslandCommandManager.defer_dossier(cap_did)
+				_suppress_approvals_signal_refresh = false
+				var t_d := str(res_d.get("toast", ""))
+				if _lbl_approvals_feedback != null and not t_d.is_empty():
+					_lbl_approvals_feedback.text = t_d
+					_lbl_approvals_feedback.add_theme_color_override("font_color", Color(0.84, 0.92, 0.98))
+					_lbl_approvals_feedback.visible = true
+				_refresh_approvals_tab()
+			)
+			btn_flow.add_child(b_def)
+
+	_apply_scroll_pass_filters(_approvals_list_vb)
+	if _approvals_sc != null:
+		TouchScrollGuard.refresh_children(_approvals_sc)
+
+
 func bind_player(player: Node3D) -> void:
 	_player_ref = player
 
@@ -3254,6 +4286,37 @@ func bind_jeep(jeep: Node3D) -> void:
 	_jeep_ref = jeep
 	if _map_canvas != null:
 		_map_canvas._jeep_ref = jeep
+
+
+func bind_kamaz(truck: Node3D) -> void:
+	_kamaz_ref = truck
+	if _map_canvas != null:
+		_map_canvas._kamaz_ref = truck
+
+
+func _get_live_kamaz() -> Node3D:
+	if _kamaz_ref != null and is_instance_valid(_kamaz_ref):
+		if _map_canvas != null and _map_canvas._kamaz_ref != _kamaz_ref:
+			_map_canvas._kamaz_ref = _kamaz_ref
+		return _kamaz_ref
+	if _map_canvas != null:
+		var found := _map_canvas._get_live_kamaz()
+		if found != null:
+			_kamaz_ref = found
+			return _kamaz_ref
+	var tree := get_tree()
+	if tree != null:
+		var cur_scene := tree.current_scene
+		if cur_scene != null:
+			var kn := cur_scene.get_node_or_null("KamAZ65224") as Node3D
+			if kn != null and is_instance_valid(kn):
+				bind_kamaz(kn)
+				return _kamaz_ref
+		for v in tree.get_nodes_in_group("interactable_vehicles"):
+			if v is Node3D and is_instance_valid(v) and (v is KamAZ65224 or v.name == "KamAZ65224"):
+				bind_kamaz(v as Node3D)
+				return _kamaz_ref
+	return null
 
 
 func _get_live_jeep() -> Node3D:
@@ -3289,6 +4352,7 @@ func open_tablet(tab_idx: int = 0) -> void:
 	GameState.release_mouse_capture()
 	_cmd_refresh_accum = 0.0
 	_ex_refresh_accum = 0.0
+	_sync_approval_counts_from_manager()
 	select_tab(tab_idx)
 
 
@@ -3311,13 +4375,25 @@ func _update_tab_button_styles() -> void:
 		if tb == null:
 			continue
 		var is_sel := (i == _active_tab)
+		var is_urgent_tab := (i == TAB_APPROVALS and _approval_urgent_count > 0)
 		var st: StyleBoxFlat
-		if _is_ultra_compact:
+		if is_urgent_tab:
+			if _is_ultra_compact:
+				st = _style_tab_compact_urgent_active if is_sel else _style_tab_compact_urgent
+			else:
+				st = _style_tab_urgent_active if is_sel else _style_tab_urgent
+		elif _is_ultra_compact:
 			st = _style_tab_compact_active if is_sel else _style_tab_compact
 		else:
 			st = _style_btn_active if is_sel else _style_btn
 		tb.add_theme_stylebox_override("normal", st)
 		tb.add_theme_stylebox_override("hover", st)
+		if is_urgent_tab:
+			tb.add_theme_color_override("font_color", Color(1.0, 0.90, 0.86))
+		elif i == TAB_APPROVALS and _approval_pending_count > 0:
+			tb.add_theme_color_override("font_color", Color(1.0, 0.94, 0.62))
+		else:
+			tb.add_theme_color_override("font_color", Color(0.95, 0.99, 1.0))
 
 
 func select_tab(idx: int) -> void:
@@ -3332,6 +4408,8 @@ func select_tab(idx: int) -> void:
 					_map_canvas.player_pos = _player_ref.global_position
 				if _jeep_ref != null and is_instance_valid(_jeep_ref):
 					_map_canvas._jeep_ref = _jeep_ref
+				if _kamaz_ref != null and is_instance_valid(_kamaz_ref):
+					_map_canvas._kamaz_ref = _kamaz_ref
 				_map_canvas.queue_redraw()
 		1:
 			_cmd_refresh_accum = 0.0
@@ -3342,11 +4420,31 @@ func select_tab(idx: int) -> void:
 		5:
 			_ex_refresh_accum = 0.0
 			_refresh_exercise_tab()
+		TAB_APPROVALS:
+			_refresh_approvals_tab()
 
 
 func _process(delta: float) -> void:
 	if not visible:
 		return
+	# Zero-allocation pulsing red border highlight on Tab 6 whenever urgent_count > 0
+	if _approval_urgent_count > 0:
+		_urgent_pulse_phase = fmod(_urgent_pulse_phase + delta * 4.5, TAU)
+		var pulse_t := 0.5 + 0.5 * sin(_urgent_pulse_phase)
+		var pulse_col := Color(
+			lerpf(0.76, 1.0, pulse_t),
+			lerpf(0.16, 0.40, pulse_t),
+			lerpf(0.14, 0.24, pulse_t),
+			lerpf(0.78, 1.0, pulse_t)
+		)
+		if _style_tab_urgent != null:
+			_style_tab_urgent.border_color = pulse_col
+		if _style_tab_urgent_active != null:
+			_style_tab_urgent_active.border_color = pulse_col
+		if _style_tab_compact_urgent != null:
+			_style_tab_compact_urgent.border_color = pulse_col
+		if _style_tab_compact_urgent_active != null:
+			_style_tab_compact_urgent_active.border_color = pulse_col
 	if _active_tab == 0 and _map_canvas != null:
 		if _player_ref != null and is_instance_valid(_player_ref):
 			_map_canvas.player_pos = _player_ref.global_position
@@ -3411,8 +4509,11 @@ func _apply_safe_area() -> void:
 		_frame.offset_bottom = 0.0
 
 	var ultra_compact := safe_w < 740.0 or safe_h < 340.0
-	var compact_tabs := safe_w < 1040.0
+	var compact_tabs := safe_w < 1180.0
+	var hide_tab_icons := safe_w < 640.0
 	_is_ultra_compact = ultra_compact
+	_is_compact_tabs = compact_tabs
+	_hide_tab_icons = hide_tab_icons
 
 	if _root_margin != null:
 		var mh := 8 if ultra_compact else 14
@@ -3424,56 +4525,57 @@ func _apply_safe_area() -> void:
 	if _root_vb != null:
 		_root_vb.add_theme_constant_override("separation", 5 if ultra_compact else 8)
 	if _top_bar != null:
-		_top_bar.add_theme_constant_override("separation", 4 if ultra_compact else 6)
+		_top_bar.add_theme_constant_override("separation", 3 if ultra_compact else (4 if compact_tabs else 6))
 
-	# All 6 tabs + Close [X] strictly fit inside ~600px at 812x375 @ 1.30x & 844x390 @ 1.30x!
-	var hide_tab_icons := safe_w < 560.0
+	# All 7 tabs + Close [X] strictly fit in 1 crisp single row even on iPhone 1.30x Safe Area (~550-600px)!
+	var ultra_tab_fs := 10 if safe_w < 680.0 else 11
 	for i in range(mini(_tab_buttons.size(), TAB_DEFS.size())):
 		var tb := _tab_buttons[i]
 		if tb == null:
 			continue
 		var td: Dictionary = TAB_DEFS[i]
-		tb.text = str(td["short"]) if compact_tabs else str(td["full"])
+		if i != TAB_APPROVALS:
+			tb.text = str(td["short"]) if compact_tabs else str(td["full"])
 		tb.clip_text = compact_tabs
 		if ultra_compact:
-			tb.custom_minimum_size = Vector2(0, 40)
-			tb.add_theme_font_size_override("font_size", 11)
+			tb.custom_minimum_size = Vector2(0, 38)
+			tb.add_theme_font_size_override("font_size", ultra_tab_fs)
 			if hide_tab_icons:
 				tb.icon = null
 			else:
-				UIIcons.apply_button_icon(tb, str(td["icon"]), 13, td["tint"] as Color)
-				tb.add_theme_constant_override("h_separation", 3)
+				UIIcons.apply_button_icon(tb, str(td["icon"]), 12, td["tint"] as Color)
+				tb.add_theme_constant_override("h_separation", 2)
 		elif compact_tabs:
-			tb.custom_minimum_size = Vector2(0, 46)
+			tb.custom_minimum_size = Vector2(0, 44)
 			tb.add_theme_font_size_override("font_size", 12)
-			UIIcons.apply_button_icon(tb, str(td["icon"]), 15, td["tint"] as Color)
+			UIIcons.apply_button_icon(tb, str(td["icon"]), 14, td["tint"] as Color)
 			tb.add_theme_constant_override("h_separation", 4)
 		else:
-			tb.custom_minimum_size = Vector2(0, 50)
-			tb.add_theme_font_size_override("font_size", 14)
-			UIIcons.apply_button_icon(tb, str(td["icon"]), 18, td["tint"] as Color)
+			tb.custom_minimum_size = Vector2(0, 48)
+			tb.add_theme_font_size_override("font_size", 13)
+			UIIcons.apply_button_icon(tb, str(td["icon"]), 17, td["tint"] as Color)
 			tb.add_theme_constant_override("h_separation", 6)
-	_update_tab_button_styles()
+	_update_approval_tab_badge()
 
 	if _btn_close != null:
 		if ultra_compact:
 			_btn_close.text = ""
-			_btn_close.custom_minimum_size = Vector2(40, 40)
-			UIIcons.apply_button_icon(_btn_close, "close", 16, Color(1.0, 0.84, 0.80))
+			_btn_close.custom_minimum_size = Vector2(36, 38)
+			UIIcons.apply_button_icon(_btn_close, "close", 15, Color(1.0, 0.84, 0.80))
 			_btn_close.add_theme_stylebox_override("normal", _style_btn_compact_danger)
 			_btn_close.add_theme_stylebox_override("hover", _style_btn_compact_danger)
 		elif compact_tabs:
 			_btn_close.text = "Đóng"
-			_btn_close.custom_minimum_size = Vector2(76, 46)
+			_btn_close.custom_minimum_size = Vector2(68, 44)
 			_btn_close.add_theme_font_size_override("font_size", 12)
-			UIIcons.apply_button_icon(_btn_close, "close", 15, Color(1.0, 0.82, 0.78))
+			UIIcons.apply_button_icon(_btn_close, "close", 14, Color(1.0, 0.82, 0.78))
 			_btn_close.add_theme_stylebox_override("normal", _style_btn_danger)
 			_btn_close.add_theme_stylebox_override("hover", _style_btn_danger)
 		else:
 			_btn_close.text = "Đóng"
-			_btn_close.custom_minimum_size = Vector2(96, 50)
-			_btn_close.add_theme_font_size_override("font_size", 14)
-			UIIcons.apply_button_icon(_btn_close, "close", 18, Color(1.0, 0.82, 0.78))
+			_btn_close.custom_minimum_size = Vector2(90, 48)
+			_btn_close.add_theme_font_size_override("font_size", 13)
+			UIIcons.apply_button_icon(_btn_close, "close", 17, Color(1.0, 0.82, 0.78))
 			_btn_close.add_theme_stylebox_override("normal", _style_btn_danger)
 			_btn_close.add_theme_stylebox_override("hover", _style_btn_danger)
 
@@ -3543,3 +4645,8 @@ func _apply_safe_area() -> void:
 		_btn_ex_cam.add_theme_font_size_override("font_size", 12 if ultra_compact else 14)
 	if _btn_ex_stop != null:
 		_btn_ex_stop.add_theme_font_size_override("font_size", 12 if ultra_compact else 14)
+	for afid in _approval_filter_btns.keys():
+		var afb := _approval_filter_btns[afid] as Button
+		if afb != null:
+			afb.custom_minimum_size = Vector2(0, 36 if ultra_compact else 40)
+			afb.add_theme_font_size_override("font_size", 11 if ultra_compact else 12)

@@ -644,6 +644,8 @@ func _register_command_manager() -> void:
 
 
 func _on_command_announced(msg: String) -> void:
+	if _suppress_life_event_toast_in_interact or GameState.cinematic_playing:
+		return
 	if _hud != null:
 		_hud.show_toast(msg, 4.8)
 
@@ -1030,7 +1032,8 @@ func _on_life_event_announced(msg: String) -> void:
 	if _suppress_life_event_toast_in_interact or GameState.cinematic_playing:
 		return
 	if _hud != null:
-		_hud.show_toast(msg, 5.4)
+		var src := "urgent_alert" if (msg.contains("BÁO BÃO") or msg.contains("CẢNH BÁO BÃO") or msg.contains("BÃO LỚN ĐỔ BỘ") or msg.contains("MEDEVAC KHẨN") or msg.contains("CẤP CỨU ĐƯỜNG KHÔNG")) else "system"
+		_hud.show_toast(msg, 5.4, "", src)
 
 
 func _setup_title_screen() -> void:
@@ -1599,7 +1602,7 @@ func _on_title_continue_game() -> void:
 		if GameState.iphone_test_mode:
 			_hud.show_toast("[HỆ THỐNG] Test iPhone (Ngày %d · %s): Joystick Cố Định · Vuốt màn hình xoay Camera · [F3] Đồng hồ Analog!" % [GameState.day_count, GameState.get_time_string()], 5.8)
 		else:
-			_hud.show_toast("[LƯU GAME] Chào mừng trở lại! Đã khôi phục tiến trình Ngày %d · %s." % [GameState.day_count, GameState.get_time_string()], 4.8)
+			_hud.show_toast("[LƯU GAME] Chào mừng Thủ Trưởng Quốc Thông trở lại! Đã khôi phục tiến trình Ngày %d · %s." % [GameState.day_count, GameState.get_time_string()], 4.8)
 	else:
 		_on_title_new_game()
 
@@ -2067,12 +2070,16 @@ func _process(delta: float) -> void:
 
 func _connect_ui_and_player() -> void:
 	_hud.bind_world_refs(_player, _commander_jeep, _helicopter)
+	if _kamaz_truck != null and is_instance_valid(_kamaz_truck) and _hud.has_method("bind_kamaz_ref"):
+		_hud.call("bind_kamaz_ref", _kamaz_truck)
 	if _hud.has_method("bind_submarine_ref"):
 		_hud.bind_submarine_ref(_ssn189)
 	_hud.set_camera_mode_label(_player.is_third_person)
 	_tablet.bind_player(_player)
 	if _tablet.has_method("bind_jeep"):
 		_tablet.bind_jeep(_commander_jeep)
+	if _kamaz_truck != null and is_instance_valid(_kamaz_truck) and _tablet.has_method("bind_kamaz"):
+		_tablet.call("bind_kamaz", _kamaz_truck)
 
 	_player.camera_mode_changed.connect(_hud.set_camera_mode_label)
 	_player.commander_saluted.connect(_on_commander_saluted)
@@ -2682,7 +2689,7 @@ func _on_fast_travel_requested(world_pos: Vector3, yaw_rad: float, label: String
 
 func _on_save_requested() -> void:
 	var ok := SaveManager.save_game("manual") if SaveManager != null else GameState.save_game_state(_player.global_position, _player.rotation.y)
-	_hud.show_toast("[LƯU GAME] Đã lưu toàn bộ tiến trình Thủ Trưởng (Tàu, Jeep, Dân Vận & Nhật Ký)!" if ok else "Không thể lưu file Save!")
+	_hud.show_toast("[LƯU GAME] Đã lưu toàn bộ tiến trình Thủ Trưởng Quốc Thông (Tàu, Jeep, KamAZ, Dân Vận & Nhật Ký)!" if ok else "Không thể lưu file Save!")
 
 
 func _on_load_requested() -> void:
@@ -2724,7 +2731,7 @@ func _on_load_requested() -> void:
 	_sync_csb8002_rhib_hud_state()
 	_restore_loaded_active_vehicle()
 	_tablet.close_tablet()
-	_hud.show_toast("[LƯU GAME] Đã khôi phục toàn bộ bản Save Thủ Trưởng (Ngày %d · %s)!" % [GameState.day_count, GameState.get_time_string()])
+	_hud.show_toast("[LƯU GAME] Đã khôi phục toàn bộ bản Save Thủ Trưởng Quốc Thông (Ngày %d · %s)!" % [GameState.day_count, GameState.get_time_string()])
 
 
 func _on_photo_capture_requested() -> void:
@@ -2798,12 +2805,12 @@ func _on_photo_capture_requested() -> void:
 			if not wid.is_empty():
 				_hud.show_toast("[KỲ QUAN] ĐÃ CHỤP KỲ QUAN: %s! (+5 Uy tín · +4 Quân Dân · Xem trong Tablet -> Hồ Sơ)" % title, 5.2)
 			else:
-				_hud.show_toast("[MÁY ẢNH] Đã lưu ảnh vào Album Thủ Trưởng (%s)!" % fname, 4.0)
+				_hud.show_toast("[MÁY ẢNH] Đã lưu ảnh vào Album Thủ Trưởng Quốc Thông (%s)!" % fname, 4.0)
 	_capturing_photo = false
 
 
 func _on_commander_saluted(_world_pos: Vector3) -> void:
-	_hud.show_toast("[CHỈ HUY] Thủ Trưởng chào điều lệnh! Quân dân xung quanh nghiêm chào đáp lễ.", 3.2)
+	_hud.show_toast("[CHỈ HUY] Thủ Trưởng Quốc Thông chào điều lệnh! Quân dân xung quanh nghiêm chào đáp lễ.", 3.2)
 
 
 func _on_hud_salute_pressed() -> void:
@@ -2836,7 +2843,7 @@ func _on_combat_alert_changed(active: bool, source_name: String) -> void:
 			and _atc_controller.airspace_mode == AirfieldATCController.MODE_STORM_HOLD
 		) or GameState.storm_factor > 0.60
 		var aewc_note := "AEW&C 8904 xuất kích cảnh giới!" if aewc_launched else ("AEW&C 8904 trực chiến Nhà vòm S2 (Hoãn Bão)!" if aewc_storm_hold else "AEW&C 8904 duy trì trực cảnh giới!")
-		_hud.show_toast("[CHỈ HUY] BÁO ĐỘNG SSCĐ (%s): Nâng bệ phóng S-400 & Bastion-P 90° · %s" % [source_name, aewc_note])
+		_hud.show_toast("[CHỈ HUY] BÁO ĐỘNG SSCĐ (%s): Nâng bệ phóng S-400 & Bastion-P 90° · %s" % [source_name, aewc_note], 5.2, "warning", "urgent_alert")
 	else:
 		_hud.show_toast("Kết thúc báo động SSCĐ · Các trận địa trở về trực ban.")
 
@@ -3298,6 +3305,8 @@ func _handle_interact() -> void:
 		return
 
 	if _nearby_npc != null and is_instance_valid(_nearby_npc):
+		var prev_suppress := _suppress_life_event_toast_in_interact
+		_suppress_life_event_toast_in_interact = true
 		var dlg_data: Dictionary = {}
 		var reply := ""
 		if _nearby_npc.has_method("get_dialogue_data"):
@@ -3322,7 +3331,7 @@ func _handle_interact() -> void:
 				var g_reply := IslandLifeEvents.deliver_gift_parcel("dk1_platform")
 				if not g_reply.is_empty():
 					dlg_data["speech"] = g_reply
-					_hud.show_toast(g_reply, 5.4)
+					dlg_data["reward_badge"] = "+4 Uy tín · +5 Quân Dân"
 			elif InteriorManager.is_inside_interior and IslandLifeEvents.gift_chain_active:
 				var bid := InteriorManager.current_building_id
 				var g_in := ""
@@ -3334,9 +3343,10 @@ func _handle_interact() -> void:
 					g_in = IslandLifeEvents.deliver_gift_parcel("fishermen_lock")
 				if not g_in.is_empty():
 					dlg_data["speech"] = g_in
-					_hud.show_toast(g_in, 5.4)
+					dlg_data["reward_badge"] = "+4 Uy tín · +5 Quân Dân"
 
 		_hud.open_npc_dialogue(dlg_data)
+		_suppress_life_event_toast_in_interact = prev_suppress
 		return
 
 	if not _nearby_life_spot.is_empty():
@@ -3386,7 +3396,7 @@ func _handle_interact() -> void:
 					if not IslandLifeEvents.complete_civic_situation("lighthouse_check", "[DÂN VẬN] Đã kiểm tra xong trục xoay & nguồn điện dự phòng Hải Đăng 30m — sáng rõ suốt đêm giông! (+4 Uy tín · +5 Quân Dân)"):
 						_hud.show_toast("[HẢI ĐĂNG] Ngọn Hải Đăng Trường Sa 30m vận hành tin cậy 100%.")
 				"civic_pagoda":
-					if not IslandLifeEvents.complete_civic_situation("pagoda_incense", "[DÂN VẬN] Thủ Trưởng dâng nén hương thơm tại Chùa Trường Sa Lớn cầu quốc thái dân an, sóng yên biển lặng! (+4 Uy tín · +5 Quân Dân)"):
+					if not IslandLifeEvents.complete_civic_situation("pagoda_incense", "[DÂN VẬN] Thủ Trưởng Quốc Thông dâng nén hương thơm tại Chùa Trường Sa Lớn cầu quốc thái dân an, sóng yên biển lặng! (+4 Uy tín · +5 Quân Dân)"):
 						_hud.show_toast("[CHÙA ĐẢO] Tiếng chuông Chùa Trường Sa Lớn ngân vang thanh tịnh giữa biển trời.")
 				"civic_veg_garden":
 					GameState.add_inventory("fresh_veg", 2)
@@ -3512,9 +3522,9 @@ func _process_room_interact_result(res: Dictionary, action_id: String = "") -> v
 		if action_id == "drink_cafe":
 			toast_msg = IslandLifeEvents.get_next_cafe_wonder_clue()
 		elif action_id == "medical_checkup" or action_id == "heal_clinic":
-			IslandLifeEvents.complete_civic_situation("fever_fisherman", "[QUÂN Y] Thủ Trưởng cùng Bác sĩ Phước khám và hạ sốt kịp thời cho ngư dân Quảng Ngãi tại Bệnh Xá! (+4 Uy tín · +5 Quân Dân)")
+			IslandLifeEvents.complete_civic_situation("fever_fisherman", "[QUÂN Y] Thủ Trưởng Quốc Thông cùng Bác sĩ Phước khám và hạ sốt kịp thời cho ngư dân Quảng Ngãi tại Bệnh Xá! (+4 Uy tín · +5 Quân Dân)")
 		elif action_id == "inspect_class":
-			IslandLifeEvents.complete_civic_situation("school_story", "[TRƯỜNG HỌC] Thủ Trưởng kể chuyện biển đảo & tàu ngầm Kilo 636 HQ-182 cho 6 em nhỏ Trường Tiểu Học Trường Sa! (+4 Uy tín · +5 Quân Dân)")
+			IslandLifeEvents.complete_civic_situation("school_story", "[TRƯỜNG HỌC] Thủ Trưởng Quốc Thông kể chuyện biển đảo & tàu ngầm Kilo 636 HQ-182 cho Quốc Minh, Minh Anh và các em học sinh Trường Tiểu - Trung Học Trường Sa! (+4 Uy tín · +5 Quân Dân)")
 			IslandLifeEvents.deliver_gift_parcel("school")
 		elif action_id == "cook_meal" or action_id == "family_meal":
 			if not cooked_caught:
@@ -4020,7 +4030,7 @@ func _on_sit_chill_photo_requested() -> void:
 			var title := str(wonder.get("title", "Thư giãn Trường Sa (%s)" % GameState.get_time_string()))
 			var wid := str(wonder.get("id", ""))
 			GameState.register_photo(user_path, title, wid)
-			_hud.show_toast("[MÁY ẢNH] Đã chụp ảnh khoảnh khắc Trường Sa (%s)!" % fname, 4.0)
+			_hud.show_toast("[MÁY ẢNH] Đã chụp ảnh khoảnh khắc Trường Sa vào Album Thủ Trưởng Quốc Thông (%s)!" % fname, 4.0)
 		else:
 			_hud.show_toast("[MÁY ẢNH] Đã ghi nhận khung hình Trường Sa!", 3.2)
 	else:
@@ -4638,7 +4648,7 @@ func _capture_aerial_photo() -> void:
 					_hud.show_toast("[KỲ QUAN] ĐÃ CHỤP KỲ QUAN TỪ TRÊN KHÔNG: %s! (+5 Uy tín · +4 Quân Dân)" % title, 5.2)
 				else:
 					var tag := "[UAV]" if mode_snap == "uav" else "[FLYCAM]"
-					_hud.show_toast("%s Đã chụp không ảnh lưu vào Album Thủ Trưởng (%s)!" % [tag, fname], 4.2)
+					_hud.show_toast("%s Đã chụp không ảnh lưu vào Album Thủ Trưởng Quốc Thông (%s)!" % [tag, fname], 4.2)
 	elif _hud != null:
 		var tag := "[UAV]" if mode_snap == "uav" else "[FLYCAM]"
 		_hud.show_toast("%s Đã ghi nhận khung hình không ảnh Trường Sa!" % tag, 3.4)

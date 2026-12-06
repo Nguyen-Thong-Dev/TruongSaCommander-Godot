@@ -132,7 +132,29 @@ class DK1Soldier extends Node3D:
 		var dir := player_pos - global_position
 		rotation.y = atan2(-dir.x, -dir.z)
 		_salute_timer = 3.8
-		IslandCommandManager.complete_civic_task("visit_dk1")
+		# Suppress duplicate civic-task completion toast on the same frame as opening NPC dialogue
+		var tree := get_tree()
+		var mw: Node = tree.current_scene if tree != null else null
+		if mw == null or not ("_suppress_life_event_toast_in_interact" in mw):
+			var p: Node = get_parent()
+			while p != null:
+				if "_suppress_life_event_toast_in_interact" in p:
+					mw = p
+					break
+				p = p.get_parent()
+		var had_suppress := false
+		var prev_suppress := false
+		if mw != null and "_suppress_life_event_toast_in_interact" in mw:
+			had_suppress = true
+			prev_suppress = bool(mw.get("_suppress_life_event_toast_in_interact"))
+			mw.set("_suppress_life_event_toast_in_interact", true)
+		var hud := mw.get_node_or_null("ExplorationHUD") if mw != null else null
+		if hud != null and hud.has_method("suppress_toasts_this_frame"):
+			hud.call("suppress_toasts_this_frame")
+		if IslandCommandManager != null:
+			IslandCommandManager.complete_civic_task("visit_dk1")
+		if had_suppress:
+			mw.set("_suppress_life_event_toast_in_interact", prev_suppress)
 		var dk1_done := false
 		if IslandLifeEvents != null and IslandLifeEvents.gift_parcels.has("dk1_platform"):
 			dk1_done = bool(IslandLifeEvents.gift_parcels["dk1_platform"].get("delivered", false))
