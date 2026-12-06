@@ -67,6 +67,7 @@ class DK1Soldier extends Node3D:
 	var gift_delivered: bool = false
 	var _encouraged_day: int = -1
 	var _rig: Dictionary = {}
+	var _base_prop: String = "none"
 	var _phase: float = 0.0
 	var _salute_timer: float = 0.0
 	var _base_yaw: float = 0.0
@@ -78,6 +79,7 @@ class DK1Soldier extends Node3D:
 		soldier_role = s_role
 		display_name = s_name
 		role_title = s_role
+		_base_prop = prop_id
 		name = "DK1Soldier_" + s_name.replace(" ", "_")
 		global_position = world_pos
 		rotation.y = yaw
@@ -107,12 +109,19 @@ class DK1Soldier extends Node3D:
 			_bubble_timer -= delta
 			if _bubble_timer <= 0.0 and _bubble != null:
 				_bubble.visible = false
-		if _salute_timer > 0.0:
+		var saluting := _salute_timer > 0.0
+		if saluting:
 			_salute_timer -= delta
 			HumanoidRigHelper.apply_pose(_rig, "salute", _phase, 1.0, clampf(delta * 10.0, 0.0, 1.0))
 		else:
 			rotation.y = lerp_angle(rotation.y, _base_yaw, clampf(delta * 3.0, 0.0, 1.0))
 			HumanoidRigHelper.apply_pose(_rig, "idle", _phase, 1.0, clampf(delta * 6.0, 0.0, 1.0))
+		if _base_prop != "rifle" and _base_prop != "none":
+			var prop_h := _rig.get("prop_holder") as Node3D
+			if prop_h != null:
+				var want_vis := not saluting
+				if prop_h.visible != want_vis:
+					prop_h.visible = want_vis
 
 	func get_interact_world_pos() -> Vector3:
 		return global_position + Vector3(0.0, 1.0, 0.0)

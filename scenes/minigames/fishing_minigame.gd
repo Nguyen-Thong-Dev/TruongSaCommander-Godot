@@ -2751,7 +2751,7 @@ func _compute_rod_grip_world_pos() -> Vector3:
 	if not rig.is_empty():
 		var holder := rig.get("prop_holder", null) as Node3D
 		if holder != null and is_instance_valid(holder):
-			var hp := holder.global_position
+			var hp := holder.to_global(Vector3(0.042, 0.058, 0.012))
 			# Guard against pre-update skeleton origin frames
 			if hp.distance_squared_to(fallback) < 0.72:
 				return hp

@@ -9,12 +9,13 @@ class_name IslandNPC
 ## - Exact dynamic seat_height sitting poses (NEVER stands up inside chairs on reactions/alt_activity!)
 ## - Smooth < 5m Head/Neck/Shoulder gaze look-at toward Thủ Trưởng + 3-Tier Metal 60 FPS LOD
 
+const HERO_DIST_SQ: float = 12.0 * 12.0
 const LOD0_DIST_SQ: float = 30.0 * 30.0
 const LOD1_DIST_SQ: float = 185.0 * 185.0
 const LOD1_AERIAL_DIST_SQ: float = 240.0 * 240.0
 const NPC_VISIBILITY_RANGE_END: float = 240.0
 const BUBBLE_DIST_SQ: float = 22.0 * 22.0
-const GAZE_DIST_SQ: float = 5.0 * 5.0
+const GAZE_DIST_SQ: float = 8.5 * 8.5
 const INTERACT_RADIUS: float = 3.2
 const LOD1_ANIM_INTERVAL: float = 1.0 / 12.0 # ~12 Hz at LOD1
 const LOD2_LOGIC_INTERVAL: float = 0.50 # 2 Hz
@@ -135,6 +136,7 @@ var _reaction_anim: String = ""
 var _reaction_yaw: float = 0.0
 var _pair_timer: float = 0.0
 var _pair_yaw: float = 0.0
+var _pair_is_listener: bool = false
 var _bubble_timer: float = 0.0
 
 var _vball_jump_t: float = 0.0
@@ -156,7 +158,6 @@ var _peer_npcs: Array[IslandNPC] = []
 var _rng_seed: int = 1
 var _current_seat_height: float = 0.46
 var _current_slot_is_seated: bool = false
-var _apron_holder: Node3D = null
 
 # V3.0 Wave 2 — Room-Local Indoor Walking & Living AI State (zero per-frame heap allocations!)
 var _indoor_room_ref: Node3D = null
@@ -363,24 +364,23 @@ func _ready() -> void:
 	_bubble_label.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
 	# Build smooth-skinned 17-bone Skeleton3D humanoid rig (cast_shadow = false for Metal 60 FPS Rule #1!)
+	_npc_id_hash = absi(npc_id.hash())
 	_rig = HumanoidRigHelper.build_character_rig(_visual_root, false, body_type)
 	if not _rig.is_empty():
 		_rig["is_military"] = is_military
+		_rig["idle_variant"] = _npc_id_hash % 5
 	# Subtle natural individual height variation (+/-3%; child GLB already has authentic 1.24m proportions!)
 	var h_var := 0.97 + float(_rng_seed % 7) * 0.010
 	_visual_root.scale = Vector3(h_var, h_var, h_var)
 
 	if not appearance_spec.is_empty():
 		HumanoidRigHelper.apply_appearance(_rig, appearance_spec)
-		if appearance_spec.has("apron_color") and appearance_spec["apron_color"] is Color:
-			_attach_vendor_apron(appearance_spec["apron_color"] as Color)
 	if is_student:
 		sync_student_outfit_and_backpack(GameState.time_of_day)
 
 	# V3.0 Wave 4: Pre-attach hidden 3D umbrella or military olive rain poncho once at spawn (0 runtime allocs!)
 	# Weather changes are dispatched once centrally by LivingIslandAI._on_weather_changed (no duplicate signal!).
 	_uses_rain_poncho = is_military or faction_group in ["military", "marine", "radar", "aviation", "sub_crew", "uav", "airfield_guard", "uav_battalion"]
-	_npc_id_hash = absi(npc_id.hash())
 	_umbrella_color_idx = _npc_id_hash % HumanoidRigHelper.UMBRELLA_COLORS.size()
 	HumanoidRigHelper.prebuild_weather_gear(_rig, _umbrella_color_idx, _uses_rain_poncho)
 	_apply_npc_visibility_range(_visual_root, NPC_VISIBILITY_RANGE_END)
@@ -406,7 +406,6 @@ func _ready() -> void:
 
 
 func _exit_tree() -> void:
-	_apron_holder = null
 	_brain_director = null
 	_player_ref = null
 	_peer_npcs.clear()
@@ -415,59 +414,6 @@ func _exit_tree() -> void:
 	_indoor_wp_list.clear()
 	_indoor_wp_count = 0
 	_indoor_wp_idx = 0
-
-
-func _attach_vendor_apron(apron_col: Color) -> void:
-	var skel: Skeleton3D = _rig.get("skeleton") as Skeleton3D
-	if skel == null:
-		return
-	var attach := BoneAttachment3D.new()
-	attach.name = "VendorApronAttach"
-	attach.bone_name = "Spine"
-	skel.add_child(attach)
-
-	var holder := Node3D.new()
-	holder.name = "VendorApronHolder"
-	attach.add_child(holder)
-
-	var is_fem := (body_type == "female_adult" or body_type == "teen_female")
-	var front_z := -0.106 if is_fem else -0.122
-	var bib_w := 0.22 if is_fem else 0.25
-	var skirt_w := 0.26 if is_fem else 0.29
-	var waist_w := 0.27 if is_fem else 0.30
-	var waist_d := 0.21 if is_fem else 0.24
-
-	var st := SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var c_trim := apron_col.lightened(0.18)
-	var bm_bib := BoxMesh.new()
-	bm_bib.size = Vector3(bib_w, 0.24, 0.022)
-	HumanoidRigHelper._append_prim_colored(st, bm_bib, Transform3D(Basis.IDENTITY, Vector3(0.0, 0.14, front_z)), apron_col)
-	var bm_pkt := BoxMesh.new()
-	bm_pkt.size = Vector3(bib_w * 0.62, 0.085, 0.014)
-	HumanoidRigHelper._append_prim_colored(st, bm_pkt, Transform3D(Basis.IDENTITY, Vector3(0.0, -0.08, front_z - 0.012)), c_trim)
-	var bm_belt := BoxMesh.new()
-	bm_belt.size = Vector3(waist_w, 0.040, waist_d)
-	HumanoidRigHelper._append_prim_colored(st, bm_belt, Transform3D(Basis.IDENTITY, Vector3(0.0, 0.02, 0.0)), c_trim)
-	var bm_skirt := BoxMesh.new()
-	bm_skirt.size = Vector3(skirt_w, 0.30, 0.022)
-	HumanoidRigHelper._append_prim_colored(st, bm_skirt, Transform3D(Basis.IDENTITY, Vector3(0.0, -0.13, front_z - 0.004)), apron_col)
-
-	var mat := StandardMaterial3D.new()
-	mat.vertex_color_use_as_albedo = true
-	mat.albedo_color = Color.WHITE
-	mat.roughness = 0.80
-	mat.metallic = 0.0
-	mat.metallic_specular = 0.18
-	var mesh := st.commit()
-	mesh.surface_set_material(0, mat)
-
-	var mi := MeshInstance3D.new()
-	mi.name = "VendorApronMesh"
-	mi.mesh = mesh
-	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	holder.add_child(mi)
-	_apron_holder = holder
 
 
 func _apply_npc_visibility_range(node: Node, max_dist: float) -> void:
@@ -734,7 +680,10 @@ func _is_reflex_seat_pose(pose_name: String) -> bool:
 		or pose_name == "sit_talk"
 		or pose_name == "sit_chair"
 		or pose_name == "read_book"
+		or pose_name == "read_book_2hand"
 		or pose_name == "check_phone"
+		or pose_name == "sit_phone"
+		or pose_name == "study_write"
 	)
 
 
@@ -1768,13 +1717,14 @@ func _physics_process(delta: float) -> void:
 		var suppress_bubble := GameState != null and (GameState.cinematic_playing or GameState.title_screen_open)
 		_bubble_label.visible = (not suppress_bubble) and (player_dist_sq <= BUBBLE_DIST_SQ)
 
-	# Decoupled 60 Hz move_and_slide() for moving NPCs + 30 Hz (LOD0) / 12 Hz (LOD1) NavMesh/RVO/Separation/Pose!
+	# Decoupled Hero 60 Hz (< 12m) + 30 Hz (LOD0 12..30m) + 12 Hz (LOD1 30..185m) NavMesh/RVO/Separation/Pose!
 	# Stationary NPCs skip move_and_slide() completely for zero Jolt overhead while moving NPCs achieve exact 100% speed & 0 foot sliding!
 	var moving_reflex := _is_reflex_active() and _reflex_has_target and not _reflex_arrived
 	_move_accum += delta
 	if _lod_tier == 0:
 		_lod0_pose_accum += delta
-		if not became_visible and ((_npc_id_hash + Engine.get_physics_frames()) % 2) != 0:
+		var is_hero_60hz := player_dist_sq < HERO_DIST_SQ
+		if not became_visible and not is_hero_60hz and ((_npc_id_hash + Engine.get_physics_frames()) % 2) != 0:
 			if not _is_phys_stationary and (moving_reflex or (_reaction_timer <= 0.0 and _pair_timer <= 0.0)):
 				_apply_character_slide(_cached_horiz_vel, delta)
 			return
@@ -2017,7 +1967,7 @@ func _is_indoor_role_pinned() -> bool:
 		return true
 	if goal_building_id == "submarine_interior" and goal_slot_name == "sub_cic_helm":
 		return true
-	if goal_building_id == "school" and is_student and goal_activity == "study_class":
+	if goal_building_id == "school" and is_student and (goal_activity == "study_class" or goal_activity == "study_write"):
 		return true
 	if goal_building_id == "commander_home":
 		if goal_slot_name == "study_son" or goal_slot_name == "study_daughter":
@@ -2131,10 +2081,15 @@ func _resolve_indoor_slot_activity_and_prop(slot_name: String, raw_act: String, 
 	elif slot_name == "bookcase_browse" or slot_name == "bookshelf_browse" or slot_name == "showcase_view":
 		act = "patrol_talk"
 		alt_act = "idle"
-		prop = "book"
+		prop = "open_book"
 		alt_prop = "book"
-	elif slot_name == "sandtable_west" or slot_name == "sandtable_east" or slot_name == "ops_console" or slot_name == "plotting_west" or slot_name == "plotting_east" or slot_name == "chart_inspect" or slot_name == "barometer_check" or slot_name == "rifle_rack_check":
-		act = "examine_med"
+	elif slot_name == "sandtable_west" or slot_name == "sandtable_east" or slot_name == "plotting_west" or slot_name == "plotting_east" or slot_name == "chart_inspect":
+		act = "inspect_sandtable"
+		alt_act = "patrol_talk"
+		prop = "clipboard"
+		alt_prop = "clipboard"
+	elif slot_name == "ops_console" or slot_name == "barometer_check" or slot_name == "rifle_rack_check":
+		act = "inspect_cargo"
 		alt_act = "patrol_talk"
 		prop = "clipboard"
 		alt_prop = "clipboard"
@@ -2144,9 +2099,10 @@ func _resolve_indoor_slot_activity_and_prop(slot_name: String, raw_act: String, 
 		prop = "clipboard"
 		alt_prop = "clipboard"
 	elif slot_name == "cabinet_check" or slot_name == "ward_check" or slot_name == "ward_check_1" or slot_name == "ward_check_2" or slot_name == "ultrasound_op" or slot_name == "iv_check" or slot_name == "stretcher_prep":
-		act = "examine_med"
+		var is_doctor := (npc_id == "med_doc" or npc_id == "med_doc_2")
+		act = "doctor_exam" if is_doctor else "inspect_cargo"
 		alt_act = "patrol_talk"
-		prop = "stethoscope" if (npc_id == "med_doc" or npc_id == "med_doc_2") else "clipboard"
+		prop = "stethoscope" if is_doctor else "clipboard"
 		alt_prop = "clipboard"
 	elif slot_name == "triage_desk":
 		act = "type_console"
@@ -2159,7 +2115,7 @@ func _resolve_indoor_slot_activity_and_prop(slot_name: String, raw_act: String, 
 		prop = "clipboard"
 		alt_prop = "clipboard"
 	elif slot_name == "crate_check_1" or slot_name == "crate_check_2" or slot_name == "forklift_bay":
-		act = "examine_med"
+		act = "inspect_cargo"
 		alt_act = "patrol_talk"
 		prop = "clipboard"
 		alt_prop = "clipboard"
@@ -2174,23 +2130,23 @@ func _resolve_indoor_slot_activity_and_prop(slot_name: String, raw_act: String, 
 		prop = "none"
 		alt_prop = "none"
 	elif slot_name == "study_son" or slot_name == "study_daughter":
-		act = "study_class"
-		alt_act = "read_book"
-		prop = "book"
-		alt_prop = "book"
+		act = "study_write"
+		alt_act = "read_book_2hand"
+		prop = "pen"
+		alt_prop = "open_book"
 	elif slot_name == "torpedo_bay" or slot_name == "sub_torpedo_port" or slot_name == "sub_torpedo_stbd" or slot_name == "sub_reactor_watch" or slot_name == "sub_diesel_stbd":
-		act = "examine_med"
+		act = "inspect_cargo"
 		alt_act = "patrol_talk"
 		prop = "clipboard"
 		alt_prop = "wrench"
 	elif slot_name == "sub_cic_chart" or slot_name == "sub_cic_periscope" or slot_name == "sub_switchboard_check":
-		act = "examine_med"
+		act = "inspect_sandtable" if slot_name == "sub_cic_chart" else "inspect_cargo"
 		alt_act = "patrol_talk"
 		prop = "clipboard"
 		alt_prop = "clipboard"
 	elif slot_name == "sub_galley_cook":
-		act = "cook_stir"
-		alt_act = "cook_stir"
+		act = "cook_stir_2hand"
+		alt_act = "cook_stir_2hand"
 		prop = "cooking_pan"
 		alt_prop = "cooking_pan"
 	elif slot_name == "sub_galley_prep" or slot_name == "sub_galley_serve":
@@ -2206,17 +2162,17 @@ func _resolve_indoor_slot_activity_and_prop(slot_name: String, raw_act: String, 
 	else:
 		match raw_act:
 			"cook":
-				act = "cook_stir"
+				act = "cook_stir_2hand"
 				alt_act = "idle"
 				prop = "cooking_pan"
 				alt_prop = "tea_cup"
 			"pharmacy":
-				act = "examine_med"
+				act = "inspect_cargo"
 				alt_act = "patrol_talk"
 				prop = "clipboard"
 				alt_prop = "clipboard"
 			"barista":
-				act = "cook_stir"
+				act = "cook_stir_2hand"
 				alt_act = "talk_pair"
 				prop = "tea_cup"
 				alt_prop = "tea_cup"
@@ -2231,10 +2187,10 @@ func _resolve_indoor_slot_activity_and_prop(slot_name: String, raw_act: String, 
 				prop = "fish_tray"
 				alt_prop = "clipboard"
 			"teach":
-				act = "talk_pair"
-				alt_act = "patrol_talk"
-				prop = "book"
-				alt_prop = "clipboard"
+				act = "chalk_teach"
+				alt_act = "talk_pair"
+				prop = "chalk"
+				alt_prop = "open_book"
 			"drink_tea":
 				act = "drink_tea"
 				alt_act = "sit_talk"
@@ -2245,16 +2201,16 @@ func _resolve_indoor_slot_activity_and_prop(slot_name: String, raw_act: String, 
 				alt_act = "sit_talk"
 				prop = "none"
 				alt_prop = "none"
-			"study_class":
-				act = "study_class"
-				alt_act = "read_book"
-				prop = "book"
-				alt_prop = "book"
-			"read_book":
-				act = "read_book"
+			"study_class", "study_write":
+				act = "study_write"
+				alt_act = "read_book_2hand"
+				prop = "pen"
+				alt_prop = "open_book"
+			"read_book", "read_book_2hand":
+				act = "read_book_2hand"
 				alt_act = "sit_talk"
-				prop = "stethoscope" if ((npc_id == "med_doc" or npc_id == "med_doc_2") and slot_name == "doctor_desk") else "book"
-				alt_prop = "clipboard" if (npc_id == "med_doc" or npc_id == "med_doc_2") else "book"
+				prop = "stethoscope" if ((npc_id == "med_doc" or npc_id == "med_doc_2") and slot_name == "doctor_desk") else "open_book"
+				alt_prop = "clipboard" if (npc_id == "med_doc" or npc_id == "med_doc_2") else "open_book"
 			"type_console", "type_radar":
 				act = "type_console"
 				alt_act = "sit_talk"
@@ -2710,8 +2666,10 @@ func _try_spontaneous_indoor_pair_chat(player_dist_sq: float) -> void:
 				var is_home := goal_building_id == "commander_home" or goal_building_id.begins_with("civilian_house_") or goal_building_id == "guest_house"
 				var pool := INDOOR_FAMILY_CHAT_LINES if is_home else INDOOR_WORK_CHAT_LINES
 				line = pool[(_rng_seed + _indoor_cycle_count + i) % pool.size()]
-		start_pair_conversation(peer.global_position, line, 5.2)
-		peer.start_pair_conversation(global_position, "", 5.2)
+		var peer_eye_h := 1.10 if peer.body_type == "child" else (1.38 if (peer.body_type == "teen_male" or peer.body_type == "teen_female") else 1.58)
+		var my_eye_h := 1.10 if body_type == "child" else (1.38 if (body_type == "teen_male" or body_type == "teen_female") else 1.58)
+		start_pair_conversation(peer.global_position, line, 5.2, peer_eye_h)
+		peer.start_pair_conversation(global_position, "", 5.2, my_eye_h)
 		var cd := 22.0 + float((_rng_seed + i * 3) % 11)
 		_indoor_chat_cooldown = cd
 		peer._indoor_chat_cooldown = cd
@@ -3330,8 +3288,8 @@ func _advance_and_apply_pose(delta: float, dist_sq: float) -> void:
 			stride_coupled = (_moving_speed > 0.22)
 		elif _reflex_seated:
 			# Utility bench sitting: exact seated skeleton pose + optional coffee_cup / smartphone prop!
-			if _reflex_pose == "check_phone":
-				target_anim = "read_book"
+			if _reflex_pose == "check_phone" or _reflex_pose == "sit_phone":
+				target_anim = "sit_phone"
 				target_prop = _reflex_prop if not _reflex_prop.is_empty() else "smartphone"
 			elif HumanoidRigHelper.is_seated_activity(_reflex_pose):
 				target_anim = _reflex_pose
@@ -3392,24 +3350,29 @@ func _advance_and_apply_pose(delta: float, dist_sq: float) -> void:
 			else:
 				target_prop = base_prop
 	elif _pair_timer > 0.0 and base_anim != "sleep_lie":
-		target_anim = "sit_talk" if seated_now else "talk_pair"
+		target_anim = "sit_talk" if seated_now else ("listen_nod" if _pair_is_listener else "talk_pair")
 		target_prop = base_prop
 	elif _moving_speed > 0.22:
 		target_anim = goal_move_anim
-		target_prop = goal_prop if (goal_prop == "rifle" or goal_prop == "fish_tray" or goal_prop == "clipboard") else "none"
+		target_prop = goal_prop if (goal_prop == "rifle" or goal_prop == "fish_tray" or goal_prop == "clipboard" or goal_prop == "watering_can" or goal_prop == "broom" or goal_prop == "fishing_rod") else "none"
 		stride_coupled = true
 	else:
 		if _micro_stage == 1 and base_alt_anim != base_anim:
 			target_anim = base_alt_anim
 			target_prop = base_alt_prop
 
+	if _vball_jumping and goal_mode == "volleyball":
+		target_anim = "volleyball_play"
+
 	if seated_now:
 		target_anim = _sanitize_seated_anim(target_anim)
 	elif not _reflex_seated and not stride_coupled and HumanoidRigHelper.is_seated_activity(target_anim):
 		target_anim = "patrol_talk"
 
-	if _apron_holder != null:
-		_apron_holder.visible = (target_anim != "sleep_lie") and (not _staged_indoors)
+	if appearance_spec.get("gear", "") == "vendor_apron":
+		var gear_h := _rig.get("uniform_gear_holder") as Node3D
+		if gear_h != null:
+			gear_h.visible = (target_anim != "sleep_lie")
 
 	var prev_bar_ex := _is_bar_exercise_anim(_current_anim)
 	_current_anim = target_anim
@@ -3437,12 +3400,15 @@ func _advance_and_apply_pose(delta: float, dist_sq: float) -> void:
 			"parallel_dips": phase_speed = 1.35
 			"pushup": phase_speed = 2.6
 			"climb_obstacle": phase_speed = 3.2
-			"volleyball_play": phase_speed = 2.8
+			"volleyball_play", "volleyball_dig", "volleyball_set": phase_speed = 2.8
+			"kid_play_bounce": phase_speed = 2.9
 			"play_guitar": phase_speed = 2.6
 			"repair_weld": phase_speed = 3.0
-			"cook_stir", "sort_fish", "sort_mail": phase_speed = 2.4
-			"type_radar", "type_console", "study_class": phase_speed = 2.8
-			"sit_talk": phase_speed = 1.8
+			"cook_stir", "cook_stir_2hand", "sort_fish", "sort_mail", "sweep_broom": phase_speed = 2.4
+			"type_radar", "type_console", "study_class", "study_write": phase_speed = 2.8
+			"chalk_teach": phase_speed = 2.2
+			"doctor_exam", "inspect_cargo", "inspect_sandtable", "binoculars_look", "fish_cast_reel": phase_speed = 1.65
+			"sit_talk", "listen_nod", "sit_phone", "read_book_2hand": phase_speed = 1.8
 			"cheer_clap": phase_speed = 3.4
 			"dodge_sidestep": phase_speed = 3.2
 			"photo_pose", "check_phone", "stretch_relax", "shelter_huddle": phase_speed = 1.8
@@ -3468,7 +3434,8 @@ func _advance_and_apply_pose(delta: float, dist_sq: float) -> void:
 		_look_yaw_cur,
 		_look_pitch_cur,
 		0.0,
-		eff_seat_h
+		eff_seat_h,
+		delta
 	)
 
 
@@ -3479,6 +3446,7 @@ func _set_prop_safe(prop_id: String) -> void:
 	if not _rig.is_empty():
 		HumanoidRigHelper.set_prop(_rig, prop_id)
 		_apply_npc_visibility_range(_rig.get("prop_holder") as Node, NPC_VISIBILITY_RANGE_END)
+		_apply_npc_visibility_range(_rig.get("prop_l_holder") as Node, NPC_VISIBILITY_RANGE_END)
 		_apply_npc_visibility_range(_rig.get("chest_prop_holder") as Node, NPC_VISIBILITY_RANGE_END)
 		_apply_npc_visibility_range(_rig.get("rifle_sling_holder") as Node, NPC_VISIBILITY_RANGE_END)
 
@@ -3515,12 +3483,14 @@ func show_speech_bubble(text: String, duration: float = 4.8) -> void:
 			_bubble_label.visible = true
 
 
-func start_pair_conversation(partner_pos: Vector3, line: String, duration: float = 5.5) -> void:
+func start_pair_conversation(partner_pos: Vector3, line: String, duration: float = 5.5, partner_eye_h: float = 1.56) -> void:
 	if _is_reflex_active() or _reflex_delay > 0.0 or _reaction_timer > 0.0 or _moving_speed > 0.35 or _indoor_state == 1 or (_staged_indoors and _indoor_move_state != 0) or _is_exact_exercise_station(_current_anim):
 		return
 	var dir := partner_pos - global_position
 	_pair_yaw = atan2(-dir.x, -dir.z)
 	_pair_timer = duration
+	_pair_is_listener = line.is_empty()
+	set_gaze_override(Vector3(partner_pos.x, partner_pos.y + partner_eye_h, partner_pos.z), duration, 48)
 	if not line.is_empty():
 		show_speech_bubble(line, duration - 0.3)
 

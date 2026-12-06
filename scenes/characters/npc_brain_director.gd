@@ -2670,7 +2670,7 @@ func _tick_social_clusters(step_dt: float) -> void:
 
 		var allow_cluster_bubbles := not _is_cinematic_playing() and not _is_title_screen_open()
 		if state == 2:
-			# Turn 1 (0.0 .. 3.6s): Member A plays talk_pair & speaks Turn-1; B (and C) gaze straight at A!
+			# Turn 1 (0.0 .. 3.6s): Member A plays talk_pair & speaks Turn-1; B (and C) listen with listen_nod & gaze straight at A!
 			if _cl_turn1_spoken[cid] == 0:
 				_cl_turn1_spoken[cid] = 1
 				var line1 := _get_cluster_line(_cl_topic[cid], _cl_variant[cid], true)
@@ -2678,16 +2678,15 @@ func _tick_social_clusters(step_dt: float) -> void:
 				npc_a.set_gaze_override(b_eye, 3.6, 44)
 				if allow_cluster_bubbles and npc_a.global_position.distance_squared_to(ref_pos) <= BARK_VISIBLE_DIST_SQ:
 					npc_a.show_speech_bubble(line1, 3.4)
-				var b_listen_pose := "patrol_talk" if npc_b.is_military else "idle"
-				npc_b.apply_brain_reflex("utility_social", 42, 8.2, Vector3.INF, a_eye, b_listen_pose, "", 0.0)
+				npc_b.apply_brain_reflex("utility_social", 42, 8.2, Vector3.INF, a_eye, "listen_nod", "", 0.0)
 				npc_b.set_gaze_override(a_eye, 3.6, 44)
 				if npc_c != null:
-					npc_c.apply_brain_reflex("utility_social", 42, 8.2, Vector3.INF, a_eye, "idle", "", 0.0)
+					npc_c.apply_brain_reflex("utility_social", 42, 8.2, Vector3.INF, a_eye, "listen_nod", "", 0.0)
 					npc_c.set_gaze_override(a_eye, 3.6, 44)
 			if _cl_timer[cid] >= 3.8:
 				_cl_active[cid] = 3
 		elif state == 3:
-			# Turn 2 (3.8 .. 7.4s): Member B looks straight at A, plays talk_pair & speaks exact matching Turn-2 answer; A (and C) gaze at B!
+			# Turn 2 (3.8 .. 7.4s): Member B looks straight at A, plays talk_pair & speaks exact matching Turn-2 answer; A (and C) listen with listen_nod & gaze at B!
 			if _cl_turn2_spoken[cid] == 0:
 				_cl_turn2_spoken[cid] = 1
 				var line2 := _get_cluster_line(_cl_topic[cid], _cl_variant[cid], false)
@@ -2695,11 +2694,10 @@ func _tick_social_clusters(step_dt: float) -> void:
 				npc_b.set_gaze_override(a_eye, 3.6, 44)
 				if allow_cluster_bubbles and npc_b.global_position.distance_squared_to(ref_pos) <= BARK_VISIBLE_DIST_SQ:
 					npc_b.show_speech_bubble(line2, 3.4)
-				npc_a.apply_brain_reflex("utility_social", 42, 4.0, Vector3.INF, b_eye, "idle", "", 0.0)
+				npc_a.apply_brain_reflex("utility_social", 42, 4.0, Vector3.INF, b_eye, "listen_nod", "", 0.0)
 				npc_a.set_gaze_override(b_eye, 3.6, 44)
 				if npc_c != null:
-					var c_listen_pose := "patrol_talk" if npc_c.is_military else "idle"
-					npc_c.apply_brain_reflex("utility_social", 42, 4.0, Vector3.INF, b_eye, c_listen_pose, "", 0.0)
+					npc_c.apply_brain_reflex("utility_social", 42, 4.0, Vector3.INF, b_eye, "listen_nod", "", 0.0)
 					npc_c.set_gaze_override(b_eye, 3.6, 44)
 			if _cl_timer[cid] >= 7.4:
 				_dissolve_cluster(cid, true)

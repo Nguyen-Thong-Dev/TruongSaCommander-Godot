@@ -4139,25 +4139,25 @@ func _update_crew_animations(dt: float) -> void:
 		match role:
 			"helmsman":
 				if seated:
-					HumanoidRigHelper.apply_pose(rig, "steer_wheel", t_off, 1.0, blend, 0.0, _rudder * 0.35, -0.04, _rudder * 0.65, 0.52)
+					HumanoidRigHelper.apply_pose(rig, "steer_wheel", t_off, 1.0, blend, 0.0, _rudder * 0.35, -0.04, _rudder * 0.65, 0.52, step_dt)
 				else:
-					HumanoidRigHelper.apply_pose(rig, "idle", t_off, 1.0, blend, 0.0, _rudder * 0.45, -0.04, _rudder * 0.65)
+					HumanoidRigHelper.apply_pose(rig, "idle", t_off, 1.0, blend, 0.0, _rudder * 0.45, -0.04, _rudder * 0.65, 0.46, step_dt)
 			"lookout":
 				var scan_yaw := sin(_anim_t * 0.42) * 0.72
 				var scan_pitch := -0.03 + sin(_anim_t * 0.28) * 0.05
-				HumanoidRigHelper.apply_pose(rig, "idle", t_off, 1.0, blend, 0.0, scan_yaw, scan_pitch)
+				HumanoidRigHelper.apply_pose(rig, "binoculars_look", t_off, 1.0, blend, 0.0, scan_yaw, scan_pitch, 0.0, 0.46, step_dt)
 			"cic_officer":
-				HumanoidRigHelper.apply_pose(rig, "type_radar", t_off, 1.0, blend, 0.0, sin(_anim_t * 0.65) * 0.18, -0.06, 0.0, 0.525)
+				HumanoidRigHelper.apply_pose(rig, "type_radar", t_off, 1.0, blend, 0.0, sin(_anim_t * 0.65) * 0.18, -0.06, 0.0, 0.525, step_dt)
 			"medic":
-				HumanoidRigHelper.apply_pose(rig, "examine_med", t_off, 1.0, blend, 0.0, sin(_anim_t * 0.52) * 0.22, -0.08)
+				HumanoidRigHelper.apply_pose(rig, "doctor_exam", t_off, 1.0, blend, 0.0, sin(_anim_t * 0.52) * 0.22, -0.08, 0.0, 0.46, step_dt)
 			"flight_deck":
 				if heli_marshalling:
-					# Energetic flight-deck wand marshalling during SAR Heli spool-up, takeoff & landing!
-					HumanoidRigHelper.apply_pose(rig, "wave", _anim_t * 1.35, 1.0, blend, 0.0, sin(_anim_t * 1.6) * 0.24, 0.18)
+					# Energetic 2-hand flight-deck wand marshalling during SAR Heli spool-up, takeoff & landing!
+					HumanoidRigHelper.apply_pose(rig, "marshall_dual_wave", _anim_t * 1.35, 1.0, blend, 0.0, sin(_anim_t * 1.6) * 0.24, 0.18, 0.0, 0.46, step_dt)
 				else:
-					HumanoidRigHelper.apply_pose(rig, "idle", t_off, 1.0, blend, 0.0, sin(_anim_t * 0.48) * 0.35, 0.02)
+					HumanoidRigHelper.apply_pose(rig, "idle", t_off, 1.0, blend, 0.0, sin(_anim_t * 0.48) * 0.35, 0.02, 0.0, 0.46, step_dt)
 			_:
-				HumanoidRigHelper.apply_pose(rig, "sit_chair" if seated else "idle", t_off, 1.0, blend)
+				HumanoidRigHelper.apply_pose(rig, "sit_chair" if seated else "idle", t_off, 1.0, blend, 0.0, 0.0, 0.0, 0.0, 0.46, step_dt)
 
 
 # ==============================================================================

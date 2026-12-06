@@ -507,7 +507,7 @@ class DK1LivingSoldier extends Node3D:
 				target_anim = "talk_pair"
 				_anim_phase += dt * 1.8
 			else:
-				target_anim = "idle"
+				target_anim = "listen_nod"
 				_anim_phase += dt * 1.4
 		else:
 			# Default Patrol / Idle / Radar / Garden + natural < 6m player gaze
@@ -561,7 +561,8 @@ class DK1LivingSoldier extends Node3D:
 			_look_yaw_cur,
 			_look_pitch_cur,
 			0.0,
-			_seat_height
+			_seat_height,
+			dt
 		)
 		if _base_prop != "rifle":
 			var prop_h := _rig.get("prop_holder") as Node3D
@@ -1999,8 +2000,10 @@ func _commit_consolidated_meshes(
 # ==============================================================================
 func _build_dk1_soldiers() -> void:
 	var pal_officer := {
+		"face_style": "male_tanned",
 		"skin_tone": "tanned",
 		"uniform_style": "ceremonial_white",
+		"gear": "officer_k08",
 		"shirt": Color(0.95, 0.96, 0.98),
 		"trousers": Color(0.09, 0.16, 0.28),
 		"shoes": Color(0.10, 0.11, 0.13),
@@ -2010,40 +2013,60 @@ func _build_dk1_soldiers() -> void:
 		"hat_color": Color(0.96, 0.97, 0.99),
 	}
 	var pal_radar_off := {
+		"face_style": "male_medium",
 		"skin_tone": "medium",
-		"uniform_style": "khaki",
-		"shirt": Color(0.74, 0.66, 0.46),
-		"trousers": Color(0.48, 0.42, 0.30),
-		"shoes": Color(0.14, 0.12, 0.10),
+		"uniform_style": "navy_k82",
+		"gear": "officer_k08",
+		"shirt": Color(0.14, 0.24, 0.38),
+		"trousers": Color(0.08, 0.14, 0.26),
+		"shoes": Color(0.10, 0.11, 0.13),
 		"hair": Color(0.10, 0.09, 0.08),
-		"accent": Color(0.84, 0.68, 0.24),
+		"accent": Color(0.90, 0.76, 0.24),
 		"short_sleeves": true,
 		"hat": "field_cap",
-		"hat_color": Color(0.64, 0.56, 0.38),
+		"hat_color": Color(0.10, 0.18, 0.32),
 	}
 	var pal_sailor := {
+		"face_style": "male_tanned",
 		"skin_tone": "tanned",
 		"uniform_style": "sailor_stripe",
+		"gear": "none",
 		"shirt": Color.WHITE,
 		"trousers": Color(0.10, 0.18, 0.32),
 		"shoes": Color(0.10, 0.11, 0.13),
 		"hair": Color(0.10, 0.09, 0.08),
 		"accent": Color(0.16, 0.38, 0.66),
 		"short_sleeves": true,
-		"hat": "field_cap",
+		"hat": "sailor_cap",
 		"hat_color": Color(0.95, 0.96, 0.98),
 	}
+	var pal_logistics := {
+		"face_style": "male_medium",
+		"skin_tone": "medium",
+		"uniform_style": "navy_k82",
+		"gear": "none",
+		"shirt": Color(0.14, 0.24, 0.38),
+		"trousers": Color(0.08, 0.14, 0.26),
+		"shoes": Color(0.10, 0.11, 0.13),
+		"hair": Color(0.10, 0.09, 0.08),
+		"accent": Color(0.88, 0.72, 0.24),
+		"short_sleeves": true,
+		"hat": "field_cap",
+		"hat_color": Color(0.10, 0.18, 0.32),
+	}
 	var pal_field := {
+		"face_style": "male_deep",
 		"skin_tone": "deep",
 		"uniform_style": "marine_camo",
+		"gear": "marine_rig",
 		"shirt": Color(0.24, 0.36, 0.20),
 		"trousers": Color(0.20, 0.30, 0.17),
 		"shoes": Color(0.12, 0.11, 0.10),
 		"hair": Color(0.10, 0.09, 0.08),
 		"accent": Color(0.32, 0.38, 0.22),
 		"short_sleeves": true,
-		"hat": "field_cap",
-		"hat_color": Color(0.24, 0.34, 0.20),
+		"hat": "helmet",
+		"hat_color": Color(0.22, 0.32, 0.18),
 	}
 
 	var specs: Array[Dictionary] = [
@@ -2119,13 +2142,13 @@ func _build_dk1_soldiers() -> void:
 			"role": "Chiến sĩ Hậu Cần",
 			"local_pos": Vector3(9.0, WORKING_DECK_Y + 0.02, 4.4),
 			"yaw": -PI * 0.5,
-			"activity": "idle",
+			"activity": "inspect_cargo",
 			"prop": "clipboard",
 			"patrol_points": PackedVector3Array([
 				Vector3(9.0, WORKING_DECK_Y + 0.02, 0.4),
 				Vector3(9.0, WORKING_DECK_Y + 0.02, 4.6),
 			]),
-			"palette": pal_sailor,
+			"palette": pal_logistics,
 			"lines": PackedStringArray([
 				"Báo cáo Thủ Trưởng! Khu vực sàn Đông và cẩu hàng đã sẵn sàng tiếp nhận lương thực, thư đất liền từ trực thăng VN-8618!",
 				"Khi sàn H có trực thăng Thủ Trưởng đậu, tổ bay VN-8618 sẽ treo cẩu thả kiện hàng chuẩn xác ngay sàn Đông này ạ!",

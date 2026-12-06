@@ -87,17 +87,19 @@ const AN_BANG_APPROACH_XZ := Vector2(3250.0, 2068.0)
 const TRUONG_SA_BEACH_XZ := Vector2(116.0, -98.0)
 
 const COXSWAIN_APPEARANCE: Dictionary = {
+	"face_style": "male_tanned",
 	"skin_tone": "tanned",
-	"uniform_style": "navy",
-	"shirt": Color(0.92, 0.94, 0.97),
-	"trousers": Color(0.11, 0.19, 0.32),
+	"uniform_style": "coast_guard",
+	"gear": "none",
+	"shirt": Color(0.14, 0.34, 0.64),
+	"trousers": Color(0.08, 0.14, 0.28),
 	"shoes": Color(0.10, 0.10, 0.12),
 	"hair": Color(0.08, 0.08, 0.08),
-	"accent": Color(0.94, 0.38, 0.10),
+	"accent": Color(0.92, 0.76, 0.22),
 	"short_sleeves": true,
 	"shorts": false,
-	"hat": "cap",
-	"hat_color": Color(0.12, 0.22, 0.38),
+	"hat": "field_cap",
+	"hat_color": Color(0.10, 0.24, 0.48),
 }
 
 const CHAUFFEUR_DESTINATIONS: Array[Dictionary] = [
@@ -2077,12 +2079,12 @@ func _update_animated_parts(delta: float) -> void:
 	# 4. Animate Coxswain & Seated Commander rigs (zero alloc!)
 	var blend := clampf(delta * 10.0, 0.0, 1.0)
 	if _npc_coxswain != null and _npc_coxswain.visible and not _coxswain_rig.is_empty():
-		HumanoidRigHelper.apply_pose(_coxswain_rig, "steer_wheel", _anim_t, 1.0, blend, 0.0, rud_norm * 0.22, -0.02, -rud_norm * 0.58)
+		HumanoidRigHelper.apply_pose(_coxswain_rig, "steer_wheel", _anim_t, 1.0, blend, 0.0, rud_norm * 0.22, -0.02, -rud_norm * 0.58, 0.46, delta)
 	if _seated_commander != null and _seated_commander.visible and not _seated_commander_rig.is_empty():
 		if is_chauffeur_mode():
-			HumanoidRigHelper.apply_pose(_seated_commander_rig, "sit_chair", _anim_t, 1.0, blend, 0.0, sin(_anim_t * 0.42) * 0.32, 0.0, 0.0, 0.48)
+			HumanoidRigHelper.apply_pose(_seated_commander_rig, "sit_chair", _anim_t, 1.0, blend, 0.0, sin(_anim_t * 0.42) * 0.32, 0.0, 0.0, 0.48, delta)
 		else:
-			HumanoidRigHelper.apply_pose(_seated_commander_rig, "steer_wheel", _anim_t, 1.0, blend, 0.0, rud_norm * 0.22, -0.02, -rud_norm * 0.58)
+			HumanoidRigHelper.apply_pose(_seated_commander_rig, "steer_wheel", _anim_t, 1.0, blend, 0.0, rud_norm * 0.22, -0.02, -rud_norm * 0.58, 0.46, delta)
 
 
 func _update_cameras(delta: float) -> void:

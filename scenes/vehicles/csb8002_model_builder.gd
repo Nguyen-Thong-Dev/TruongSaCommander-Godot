@@ -71,7 +71,6 @@ static var _cached_metal_mat: StandardMaterial3D = null
 static var _cached_turret76_mat: StandardMaterial3D = null
 static var _cached_bronze_mat: StandardMaterial3D = null
 static var _cached_rope_mat: StandardMaterial3D = null
-static var _cached_wand_mat: StandardMaterial3D = null
 static var _cached_livery_tex: ImageTexture = null
 static var _cached_screens_tex: ImageTexture = null
 
@@ -218,20 +217,6 @@ static func _get_rope_mat() -> StandardMaterial3D:
 	m.roughness = 0.84
 	m.metallic_specular = 0.18
 	_cached_rope_mat = m
-	return m
-
-
-static func _get_wand_mat() -> StandardMaterial3D:
-	if _cached_wand_mat != null:
-		return _cached_wand_mat
-	var m := StandardMaterial3D.new()
-	m.albedo_color = Color(1.0, 0.44, 0.08)
-	m.emission_enabled = true
-	m.emission = Color(1.0, 0.38, 0.05)
-	m.emission_energy_multiplier = 2.2
-	m.roughness = 0.74
-	m.metallic_specular = 0.20
-	_cached_wand_mat = m
 	return m
 
 
@@ -952,12 +937,14 @@ static func _spawn_coast_guard_crew(deck_parent: Node3D, lower_parent: Node3D) -
 			"init_pose": "idle",
 			"prop": "none",
 			"appearance": {
+				"face_style": "male_medium",
 				"skin_tone": "medium",
 				"shirt": c_csb_blue,
 				"trousers": c_navy_tr,
 				"accent": c_gold,
 				"short_sleeves": true,
-				"uniform_style": "civilian",
+				"uniform_style": "coast_guard",
+				"gear": "officer_k08",
 				"hat": "peaked_cap",
 				"hat_color": c_kepi_w,
 			},
@@ -967,17 +954,19 @@ static func _spawn_coast_guard_crew(deck_parent: Node3D, lower_parent: Node3D) -
 			"pos": Vector3(5.40, 11.40, -5.50),
 			"yaw": 0.0,
 			"seated": false,
-			"init_pose": "idle",
+			"init_pose": "binoculars_look",
 			"prop": "binoculars",
 			"appearance": {
+				"face_style": "male_tanned",
 				"skin_tone": "tanned",
 				"shirt": c_csb_blue,
 				"trousers": c_navy_tr,
 				"accent": c_gold,
 				"short_sleeves": true,
-				"uniform_style": "civilian",
+				"uniform_style": "coast_guard",
+				"gear": "none",
 				"hat": "field_cap",
-				"hat_color": Color(0.12, 0.28, 0.56),
+				"hat_color": Color(0.10, 0.24, 0.48),
 			},
 		},
 		{
@@ -988,12 +977,14 @@ static func _spawn_coast_guard_crew(deck_parent: Node3D, lower_parent: Node3D) -
 			"init_pose": "type_radar",
 			"prop": "none",
 			"appearance": {
+				"face_style": "male_fair",
 				"skin_tone": "fair",
 				"shirt": c_csb_blue,
 				"trousers": c_navy_tr,
 				"accent": c_gold,
 				"short_sleeves": true,
-				"uniform_style": "civilian",
+				"uniform_style": "coast_guard",
+				"gear": "officer_k08",
 				"hat": "peaked_cap",
 				"hat_color": c_kepi_w,
 			},
@@ -1003,15 +994,17 @@ static func _spawn_coast_guard_crew(deck_parent: Node3D, lower_parent: Node3D) -
 			"pos": Vector3(-3.20, 1.90, 2.55),
 			"yaw": -PI * 0.5,
 			"seated": false,
-			"init_pose": "examine_med",
+			"init_pose": "doctor_exam",
 			"prop": "stethoscope",
 			"appearance": {
+				"face_style": "male_medium",
 				"skin_tone": "medium",
 				"shirt": Color(0.95, 0.96, 0.97),
 				"trousers": c_navy_tr,
 				"accent": Color(0.84, 0.16, 0.16),
 				"short_sleeves": false,
 				"uniform_style": "medical_blouse",
+				"gear": "medical_coat",
 				"hat": "none",
 			},
 		},
@@ -1023,12 +1016,14 @@ static func _spawn_coast_guard_crew(deck_parent: Node3D, lower_parent: Node3D) -
 			"init_pose": "idle",
 			"prop": "marshalling_wands",
 			"appearance": {
+				"face_style": "male_tanned",
 				"skin_tone": "tanned",
 				"shirt": c_hivis_y,
 				"trousers": c_navy_tr,
 				"accent": Color(0.96, 0.42, 0.10),
 				"short_sleeves": false,
-				"uniform_style": "civilian",
+				"uniform_style": "coast_guard",
+				"gear": "none",
 				"hat": "field_cap",
 				"hat_color": c_hivis_y,
 			},
@@ -1052,12 +1047,8 @@ static func _spawn_coast_guard_crew(deck_parent: Node3D, lower_parent: Node3D) -
 		if not rig.is_empty():
 			HumanoidRigHelper.apply_appearance(rig, sp["appearance"] as Dictionary)
 			var prop_kind: String = str(sp["prop"])
-			if prop_kind == "stethoscope":
-				HumanoidRigHelper.set_prop(rig, "stethoscope")
-			elif prop_kind == "binoculars":
-				_attach_binoculars(rig)
-			elif prop_kind == "marshalling_wands":
-				_attach_marshalling_wands(rig)
+			if prop_kind != "none":
+				HumanoidRigHelper.set_prop(rig, prop_kind)
 			var is_seated: bool = bool(sp["seated"])
 			HumanoidRigHelper.apply_pose(
 				rig,
@@ -1091,50 +1082,6 @@ static func _set_vis_range_recursive(node: Node, vis_end: float) -> void:
 		gi.visibility_range_end = vis_end
 	for c: Node in node.get_children():
 		_set_vis_range_recursive(c, vis_end)
-
-
-static func _attach_binoculars(rig: Dictionary) -> void:
-	var holder: Node3D = rig.get("prop_holder") as Node3D
-	if holder == null:
-		return
-	var st := SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var c_blk := Color(0.12, 0.13, 0.15)
-	var c_lens := Color(0.18, 0.42, 0.56)
-	_st_cyl(st, Vector3(-0.042, 0.06, -0.04), 0.024, 0.018, 0.13, c_blk, 8, Vector3(PI * 0.5, 0.0, 0.0))
-	_st_cyl(st, Vector3( 0.042, 0.06, -0.04), 0.024, 0.018, 0.13, c_blk, 8, Vector3(PI * 0.5, 0.0, 0.0))
-	_st_box(st, Vector3(0.0, 0.06, -0.04), Vector3(0.08, 0.025, 0.05), c_blk)
-	_st_cyl(st, Vector3(-0.042, 0.06, -0.106), 0.020, 0.020, 0.01, c_lens, 8, Vector3(PI * 0.5, 0.0, 0.0))
-	_st_cyl(st, Vector3( 0.042, 0.06, -0.106), 0.020, 0.020, 0.01, c_lens, 8, Vector3(PI * 0.5, 0.0, 0.0))
-	var m: ArrayMesh = st.commit()
-	m.surface_set_material(0, _get_metal_mat())
-	var mi := MeshInstance3D.new()
-	mi.name = "LookoutBinoculars"
-	mi.mesh = m
-	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	mi.visibility_range_end = 65.0
-	holder.add_child(mi)
-
-
-static func _attach_marshalling_wands(rig: Dictionary) -> void:
-	var wand_mat: StandardMaterial3D = _get_wand_mat()
-	var wm := CylinderMesh.new()
-	wm.top_radius = 0.019
-	wm.bottom_radius = 0.024
-	wm.height = 0.34
-	wm.radial_segments = 8
-	wm.material = wand_mat
-	for hkey: String in ["prop_holder", "prop_l_holder"]:
-		var holder: Node3D = rig.get(hkey) as Node3D
-		if holder == null:
-			continue
-		var cone := MeshInstance3D.new()
-		cone.name = "GlowingMarshallingWand"
-		cone.mesh = wm
-		cone.position = Vector3(0.0, 0.21, -0.02)
-		cone.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		cone.visibility_range_end = 65.0
-		holder.add_child(cone)
 
 
 # ==============================================================================

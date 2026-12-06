@@ -13,11 +13,13 @@ signal swimming_changed(active: bool)
 
 const OUTFIT_SPECS: Array[Dictionary] = [
 	{
-		# 0: ceremonial_white — Quân phục Lễ nghi Trắng
+		# 0: ceremonial_white — Quân phục Lễ nghi Trắng K08
 		"id": "ceremonial_white",
 		"cache_key": "cmd_white",
+		"face_style": "male_medium",
 		"skin_tone": "medium",
 		"uniform_style": "ceremonial_white",
+		"gear": "officer_k08",
 		"shirt": Color(0.96, 0.97, 0.99),
 		"trousers": Color(0.08, 0.14, 0.26),
 		"shoes": Color(0.08, 0.09, 0.11),
@@ -29,27 +31,31 @@ const OUTFIT_SPECS: Array[Dictionary] = [
 		"hat_color": Color(0.96, 0.97, 0.99),
 	},
 	{
-		# 1: tactical_khaki — Quân phục Kaki Công tác
+		# 1: tactical_khaki — Quân phục Công tác Hải quân K82
 		"id": "tactical_khaki",
-		"cache_key": "cmd_khaki",
+		"cache_key": "cmd_k82_navy",
+		"face_style": "male_medium",
 		"skin_tone": "medium",
-		"uniform_style": "khaki",
-		"shirt": Color(0.74, 0.66, 0.46),
-		"trousers": Color(0.54, 0.47, 0.32),
-		"shoes": Color(0.18, 0.13, 0.09),
+		"uniform_style": "navy_k82",
+		"gear": "none",
+		"shirt": Color(0.14, 0.24, 0.38),
+		"trousers": Color(0.08, 0.14, 0.26),
+		"shoes": Color(0.10, 0.10, 0.12),
 		"hair": Color(0.10, 0.09, 0.08),
-		"accent": Color(0.84, 0.68, 0.24),
+		"accent": Color(0.90, 0.76, 0.24),
 		"short_sleeves": false,
 		"shorts": false,
 		"hat": "field_cap",
-		"hat_color": Color(0.64, 0.56, 0.38),
+		"hat_color": Color(0.10, 0.18, 0.32),
 	},
 	{
-		# 2: marine_camo — Quân phục Dã chiến Rằn ri HQĐB
+		# 2: marine_camo — Quân phục Dã chiến Rằn ri HQĐB K20
 		"id": "marine_camo",
 		"cache_key": "cmd_camo",
+		"face_style": "male_tanned",
 		"skin_tone": "tanned",
 		"uniform_style": "marine_camo",
+		"gear": "marine_rig",
 		"shirt": Color(0.24, 0.36, 0.20),
 		"trousers": Color(0.20, 0.30, 0.17),
 		"shoes": Color(0.13, 0.12, 0.10),
@@ -61,12 +67,14 @@ const OUTFIT_SPECS: Array[Dictionary] = [
 		"hat_color": Color(0.22, 0.32, 0.18),
 	},
 	{
-		# 3: casual_island — Thường phục Áo phông Hải quân + Quần short
+		# 3: casual_island — Thường phục Gia đình Áo Polo + Quần short
 		"id": "casual_island",
 		"cache_key": "cmd_casual",
+		"face_style": "male_medium",
 		"skin_tone": "medium",
-		"uniform_style": "sailor_stripe",
-		"shirt": Color.WHITE,
+		"uniform_style": "casual_polo",
+		"gear": "none",
+		"shirt": Color(0.24, 0.50, 0.78),
 		"trousers": Color(0.72, 0.64, 0.48),
 		"shoes": Color(0.92, 0.94, 0.96),
 		"hair": Color(0.10, 0.09, 0.08),
@@ -144,8 +152,6 @@ var _sit_anim: String = "sit_chair"
 var _sit_prop: String = "none"
 var _sit_seat_height: float = 0.49
 var _saved_tpp_before_sit: bool = false
-var _coffee_cup_mesh: MeshInstance3D = null
-var _coffee_cup_array_mesh: ArrayMesh = null
 var _rig: Dictionary = {}
 var _rmb_looking: bool = false
 var _step_dist_accum: float = 0.0
@@ -220,10 +226,6 @@ func _exit_tree() -> void:
 			InteriorManager.interior_entered.disconnect(_on_interior_entered_cam)
 		if InteriorManager.interior_exited.is_connected(_on_interior_exited_cam):
 			InteriorManager.interior_exited.disconnect(_on_interior_exited_cam)
-	if _coffee_cup_mesh != null and is_instance_valid(_coffee_cup_mesh):
-		_coffee_cup_mesh.queue_free()
-	_coffee_cup_mesh = null
-	_coffee_cup_array_mesh = null
 	if _swim_ripple_mat != null:
 		_swim_ripple_mat.set_shader_parameter(SWIM_PARAM_FOAM_TEX, null)
 		_swim_ripple_mat.shader = null
@@ -641,82 +643,10 @@ func _get_scale_compensated_seat_height(world_seat_h: float) -> float:
 	return world_seat_h / maxf(scale_y, 0.5)
 
 
-func _clear_custom_coffee_prop() -> void:
-	if _coffee_cup_mesh != null and is_instance_valid(_coffee_cup_mesh):
-		var p := _coffee_cup_mesh.get_parent()
-		if p != null:
-			p.remove_child(_coffee_cup_mesh)
-		_coffee_cup_mesh.queue_free()
-	_coffee_cup_mesh = null
-
-
-func _get_or_build_coffee_cup_mesh() -> ArrayMesh:
-	if _coffee_cup_array_mesh != null:
-		return _coffee_cup_array_mesh
-	var mesh := ArrayMesh.new()
-	var m_glass := StandardMaterial3D.new()
-	m_glass.albedo_color = Color(0.90, 0.96, 0.98, 0.55)
-	m_glass.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	m_glass.roughness = 0.14
-	var m_coffee := StandardMaterial3D.new()
-	m_coffee.albedo_color = Color(0.24, 0.13, 0.06)
-	m_coffee.roughness = 0.22
-	var m_straw := StandardMaterial3D.new()
-	m_straw.albedo_color = Color(0.96, 0.97, 0.98)
-	m_straw.roughness = 0.45
-
-	var st := SurfaceTool.new()
-	var c_glass := CylinderMesh.new()
-	c_glass.top_radius = 0.036
-	c_glass.bottom_radius = 0.028
-	c_glass.height = 0.105
-	c_glass.radial_segments = 12
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	st.set_material(m_glass)
-	st.append_from(c_glass, 0, Transform3D(Basis.IDENTITY, Vector3(0.0, 0.052, -0.02)))
-	st.commit(mesh)
-
-	var c_liq := CylinderMesh.new()
-	c_liq.top_radius = 0.031
-	c_liq.bottom_radius = 0.024
-	c_liq.height = 0.072
-	c_liq.radial_segments = 10
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	st.set_material(m_coffee)
-	st.append_from(c_liq, 0, Transform3D(Basis.IDENTITY, Vector3(0.0, 0.042, -0.02)))
-	st.commit(mesh)
-
-	var c_str := CylinderMesh.new()
-	c_str.top_radius = 0.004
-	c_str.bottom_radius = 0.004
-	c_str.height = 0.085
-	c_str.radial_segments = 6
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	st.set_material(m_straw)
-	st.append_from(c_str, 0, Transform3D(Basis(Vector3(0.18, 0.0, 0.12).normalized(), 0.15), Vector3(0.010, 0.098, -0.02)))
-	st.commit(mesh)
-
-	_coffee_cup_array_mesh = mesh
-	return mesh
-
-
 func _apply_handheld_prop(prop_name: String) -> void:
-	_clear_custom_coffee_prop()
 	if _rig.is_empty():
 		return
-	if prop_name == "coffee_cup":
-		HumanoidRigHelper.set_hand_prop(_rig, "none")
-		var holder := _rig.get("prop_holder", null) as Node3D
-		if holder != null and is_instance_valid(holder):
-			var mi := MeshInstance3D.new()
-			mi.name = "PropMesh_coffee_cup"
-			mi.mesh = _get_or_build_coffee_cup_mesh()
-			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-			mi.position = Vector3(0.0, 0.05, -0.02)
-			holder.add_child(mi)
-			_coffee_cup_mesh = mi
-	else:
-		HumanoidRigHelper.set_hand_prop(_rig, prop_name)
+	HumanoidRigHelper.set_prop(_rig, prop_name)
 
 
 func set_player_active(active: bool) -> void:
@@ -1007,7 +937,8 @@ func _physics_process(delta: float) -> void:
 				0.0,
 				0.0,
 				0.0,
-				eff_seat_h
+				eff_seat_h,
+				delta
 			)
 		return
 
@@ -1268,7 +1199,7 @@ func _physics_process(delta: float) -> void:
 				var desired_avatar_yaw := atan2(-local_vel.x, -local_vel.z)
 				_avatar_root.rotation.y = lerp_angle(_avatar_root.rotation.y, desired_avatar_yaw, clampf(delta * 11.0, 0.0, 1.0))
 
-		HumanoidRigHelper.apply_pose(_rig, anim_name, _anim_phase, move_ratio, clampf(delta * 14.0, 0.0, 1.0))
+		HumanoidRigHelper.apply_pose(_rig, anim_name, _anim_phase, move_ratio, clampf(delta * 14.0, 0.0, 1.0), 0.0, 0.0, 0.0, 0.0, 0.46, delta)
 	elif _avatar_root != null:
 		_avatar_root.rotation.y = 0.0
 

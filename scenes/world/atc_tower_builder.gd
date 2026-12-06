@@ -378,7 +378,8 @@ static func update_controllers(controllers: Array, anim_t: float, player_world_p
 			cur_ly,
 			cur_lp,
 			0.0,
-			seat_h
+			seat_h,
+			dt
 		)
 		if rig.get("active_prop", "none") != "rifle":
 			var prop_h := rig.get("prop_holder") as Node3D
@@ -1388,12 +1389,14 @@ static func _build_atc_controllers(tower_root: Node3D, live_ctrl: ATCLiveDisplay
 	if not rig1.is_empty():
 		rig1["is_military"] = true
 		HumanoidRigHelper.apply_appearance(rig1, {
-			"uniform_style": "ceremonial_white",
-			"shirt": Color(0.95, 0.96, 0.98),
-			"trousers": Color(0.10, 0.16, 0.28),
+			"uniform_style": "air_force",
+			"gear": "none",
+			"shirt": Color(0.24, 0.42, 0.62),
+			"trousers": Color(0.12, 0.20, 0.34),
 			"shoes": Color(0.10, 0.10, 0.12),
+			"face_style": "male_medium",
 			"skin_tone": "medium",
-			"hat": "none",
+			"hat": "comms_headset",
 		})
 		_apply_npc_vis_guard(rig1.get("root") as Node, 150.0)
 		HumanoidRigHelper.apply_pose(rig1, "type_radar", 0.0, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.46)
@@ -1416,7 +1419,7 @@ static func _build_atc_controllers(tower_root: Node3D, live_ctrl: ATCLiveDisplay
 	})
 
 	# Officer 2: Standing Flight Director near North-East Glass (+1.95, 12.80, -2.55) observing Runway 09/27
-	# Automatically turns & executes crisp Vietnamese Naval salute when Commander steps onto Floor 4 (< 7m)!
+	# Automatically turns & executes crisp Vietnamese Air Force salute when Commander steps onto Floor 4 (< 7m)!
 	var n2 := Node3D.new()
 	n2.name = "ATCController_Director"
 	n2.position = Vector3(1.95, FLOOR4_Y, -2.55)
@@ -1428,13 +1431,14 @@ static func _build_atc_controllers(tower_root: Node3D, live_ctrl: ATCLiveDisplay
 	if not rig2.is_empty():
 		rig2["is_military"] = true
 		HumanoidRigHelper.apply_appearance(rig2, {
-			"uniform_style": "ceremonial_white",
-			"shirt": Color(0.95, 0.96, 0.98),
-			"trousers": Color(0.10, 0.16, 0.28),
+			"uniform_style": "air_force",
+			"gear": "officer_k08",
+			"shirt": Color(0.24, 0.42, 0.62),
+			"trousers": Color(0.12, 0.20, 0.34),
 			"shoes": Color(0.10, 0.10, 0.12),
+			"face_style": "male_tanned",
 			"skin_tone": "tanned",
-			"hat": "peaked_cap",
-			"hat_color": Color(0.95, 0.96, 0.98),
+			"hat": "comms_headset",
 		})
 		_apply_npc_vis_guard(rig2.get("root") as Node, 150.0)
 		HumanoidRigHelper.apply_pose(rig2, "idle", 0.0, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.46)
@@ -1468,12 +1472,16 @@ static func _build_atc_controllers(tower_root: Node3D, live_ctrl: ATCLiveDisplay
 	if not rig3.is_empty():
 		rig3["is_military"] = true
 		HumanoidRigHelper.apply_appearance(rig3, {
-			"uniform_style": "ceremonial_white",
-			"shirt": Color(0.95, 0.96, 0.98),
-			"trousers": Color(0.10, 0.16, 0.28),
+			"uniform_style": "air_force",
+			"gear": "female_skirt",
+			"shirt": Color(0.24, 0.42, 0.62),
+			"trousers": Color(0.12, 0.20, 0.34),
+			"skirt_color": Color(0.12, 0.20, 0.34),
 			"shoes": Color(0.10, 0.10, 0.12),
+			"face_style": "female_fair",
 			"skin_tone": "fair",
-			"hat": "hair_bun",
+			"hat": "comms_headset",
+			"hair_style": "hair_bun",
 		})
 		_apply_npc_vis_guard(rig3.get("root") as Node, 65.0)
 		HumanoidRigHelper.apply_pose(rig3, "type_console", 0.0, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.495)
@@ -1508,16 +1516,18 @@ static func _build_atc_controllers(tower_root: Node3D, live_ctrl: ATCLiveDisplay
 	if not rig4.is_empty():
 		rig4["is_military"] = true
 		HumanoidRigHelper.apply_appearance(rig4, {
-			"uniform_style": "khaki",
-			"shirt": Color(0.24, 0.38, 0.54),
-			"trousers": Color(0.14, 0.22, 0.34),
+			"uniform_style": "air_force",
+			"gear": "none",
+			"shirt": Color(0.24, 0.42, 0.62),
+			"trousers": Color(0.12, 0.20, 0.34),
 			"shoes": Color(0.10, 0.10, 0.12),
+			"face_style": "male_medium",
 			"skin_tone": "medium",
-			"hat": "none",
+			"hat": "comms_headset",
 		})
 		HumanoidRigHelper.set_prop(rig4, "clipboard")
 		_apply_npc_vis_guard(rig4.get("root") as Node, 65.0)
-		HumanoidRigHelper.apply_pose(rig4, "examine_med", 0.0, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.46)
+		HumanoidRigHelper.apply_pose(rig4, "inspect_cargo", 0.0, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.46)
 
 	list.append({
 		"node": n4,
@@ -1525,7 +1535,7 @@ static func _build_atc_controllers(tower_root: Node3D, live_ctrl: ATCLiveDisplay
 		"live_ctrl": live_ctrl,
 		"role": "vhf_rack_technician",
 		"base_yaw": PI,
-		"activity": "examine_med",
+		"activity": "inspect_cargo",
 		"seat_height": 0.46,
 		"is_seated": false,
 		"salute_on_approach": true,
