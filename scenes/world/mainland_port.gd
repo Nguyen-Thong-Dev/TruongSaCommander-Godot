@@ -779,7 +779,7 @@ func _generate_island_map_texture() -> ImageTexture:
 	fill_rect.call(186, 188, 60, 12, c_pier)
 	# Landmark markers: Flagpole/HQ (gold), Pagoda/Lighthouse (gold), Terminal (blue), "YOU ARE HERE" pin (red+gold)!
 	fill_rect.call(252, 130, 8, 8, c_gold)       # Monument & Flagpole
-	fill_rect.call(306, 134, 8, 8, c_gold)       # Lighthouse
+	fill_rect.call(374, 159, 8, 8, c_gold)       # Lighthouse (SE Cape 216, -138)
 	fill_rect.call(324, 134, 8, 8, c_red)        # Pagoda
 	fill_rect.call(214, 186, 14, 8, c_blue_roof) # Passenger Terminal
 	# "YOU ARE HERE" bright crimson-gold bullseye on Mainland Port!

@@ -237,12 +237,12 @@ class EOTThrottleSlider extends Control:
 	signal throttle_changed(norm: float)
 
 	const DETENTS: Array[Dictionary] = [
-		{"val": 1.00,  "code": "FLANK", "pct": "+100%", "col": Color(1.00, 0.60, 0.24)},
-		{"val": 0.75,  "code": "FULL",  "pct": "+75%",  "col": Color(0.32, 0.96, 0.72)},
-		{"val": 0.50,  "code": "HALF",  "pct": "+50%",  "col": Color(0.34, 0.88, 1.00)},
-		{"val": 0.25,  "code": "SLOW",  "pct": "+25%",  "col": Color(0.56, 0.84, 0.98)},
-		{"val": 0.00,  "code": "STOP",  "pct": "0%",    "col": Color(0.96, 0.84, 0.36)},
-		{"val": -0.50, "code": "ASTRN", "pct": "-50%",  "col": Color(1.00, 0.44, 0.40)},
+		{"val": 1.00,  "code": "FLANK", "short": "FLK", "pct": "+100%", "col": Color(1.00, 0.60, 0.24)},
+		{"val": 0.75,  "code": "FULL",  "short": "FUL", "pct": "+75%",  "col": Color(0.32, 0.96, 0.72)},
+		{"val": 0.50,  "code": "HALF",  "short": "HLF", "pct": "+50%",  "col": Color(0.34, 0.88, 1.00)},
+		{"val": 0.25,  "code": "SLOW",  "short": "SLW", "pct": "+25%",  "col": Color(0.56, 0.84, 0.98)},
+		{"val": 0.00,  "code": "STOP",  "short": "STP", "pct": "0%",    "col": Color(0.96, 0.84, 0.36)},
+		{"val": -0.50, "code": "ASTRN", "short": "AST", "pct": "-50%",  "col": Color(1.00, 0.44, 0.40)},
 	]
 	const PAD_TOP: float = 30.0
 	const PAD_BOT: float = 30.0
@@ -257,6 +257,13 @@ class EOTThrottleSlider extends Control:
 	func _init() -> void:
 		custom_minimum_size = Vector2(96.0, 244.0)
 		mouse_filter = Control.MOUSE_FILTER_STOP
+
+	func set_compact_size(w: float, h: float) -> void:
+		custom_minimum_size = Vector2(maxf(w, 56.0), maxf(h, 120.0))
+		queue_redraw()
+
+	func _get_pad_v() -> float:
+		return 22.0 if size.y < 185.0 else PAD_TOP
 
 	func _notification(what: int) -> void:
 		if what == NOTIFICATION_VISIBILITY_CHANGED and not is_visible_in_tree():
@@ -281,13 +288,15 @@ class EOTThrottleSlider extends Control:
 			queue_redraw()
 
 	func _val_to_y(v: float) -> float:
-		var track_h := maxf(size.y - PAD_TOP - PAD_BOT, 20.0)
+		var pad_v := _get_pad_v()
+		var track_h := maxf(size.y - pad_v * 2.0, 20.0)
 		var t := clampf((1.0 - v) / 1.5, 0.0, 1.0)
-		return PAD_TOP + t * track_h
+		return pad_v + t * track_h
 
 	func _y_to_val(local_y: float, snap_detent: bool) -> float:
-		var track_h := maxf(size.y - PAD_TOP - PAD_BOT, 20.0)
-		var t := clampf((local_y - PAD_TOP) / track_h, 0.0, 1.0)
+		var pad_v := _get_pad_v()
+		var track_h := maxf(size.y - pad_v * 2.0, 20.0)
+		var t := clampf((local_y - pad_v) / track_h, 0.0, 1.0)
 		var raw := 1.0 - t * 1.5
 		if snap_detent:
 			var best_v := raw
@@ -385,19 +394,25 @@ class EOTThrottleSlider extends Control:
 	func _draw() -> void:
 		var w := size.x
 		var h := size.y
+		if w < 44.0 or h < 90.0:
+			return
 		var font := ThemeDB.fallback_font
+		var compact_w := w < 84.0
+		var narrow_w := w < 78.0
+		var pad_v := _get_pad_v()
 
 		# Glass pill container
 		draw_rect(Rect2(0.0, 0.0, w, h), TacticalHUDWidgets.GLASS_BG, true)
 		draw_rect(Rect2(0.0, 0.0, w, h), Color(accent_color.r, accent_color.g, accent_color.b, 0.68), false, 1.0)
 
+		var hdr_fs := 10 if narrow_w else 12
 		if font != null:
-			draw_string(font, Vector2(0.0, 14.5), "EOT", HORIZONTAL_ALIGNMENT_CENTER, w, 12, Color(0.72, 0.92, 1.0, 0.92))
+			draw_string(font, Vector2(0.0, 13.0 if pad_v < 26.0 else 14.5), "EOT", HORIZONTAL_ALIGNMENT_CENTER, w, hdr_fs, Color(0.72, 0.92, 1.0, 0.92))
 
-		var track_x := 24.0
-		var track_w := 12.0
-		var y_top := PAD_TOP
-		var y_bot := h - PAD_BOT
+		var track_x := clampf(w * 0.27, 15.0, 24.0) if compact_w else 24.0
+		var track_w := 10.0 if compact_w else 12.0
+		var y_top := pad_v
+		var y_bot := h - pad_v
 		var y_zero := _val_to_y(0.0)
 		var y_cur := _val_to_y(throttle_norm)
 
@@ -410,31 +425,43 @@ class EOTThrottleSlider extends Control:
 		if absf(y_cur - y_zero) > 1.5:
 			var fy0 := minf(y_cur, y_zero)
 			var fy1 := maxf(y_cur, y_zero)
-			draw_rect(Rect2(track_x - 4.0, fy0, 8.0, fy1 - fy0), fill_col, true)
+			var bar_hw := 3.0 if compact_w else 4.0
+			draw_rect(Rect2(track_x - bar_hw, fy0, bar_hw * 2.0, fy1 - fy0), fill_col, true)
 
-		# Detent ticks & labels (12px legible on iPhone 13!)
+		# Detent ticks & adaptive labels (zero right overflow even at w = 66px!)
+		var tick_x0 := track_x + (6.0 if compact_w else 7.0)
+		var tick_x1 := track_x + (11.0 if compact_w else 15.0)
+		var lbl_x := tick_x1 + (2.5 if compact_w else 4.0)
+		var lbl_max_w := maxf(w - lbl_x - 2.0, 18.0)
+		var lbl_fs := 10 if narrow_w else (11 if compact_w else 12)
+		var lbl_y_off := 3.5 if lbl_fs <= 10 else 4.5
 		for d in DETENTS:
 			var dv: float = float(d["val"])
 			var dy := _val_to_y(dv)
 			var dc: Color = d["col"]
 			var is_near := absf(throttle_norm - dv) < 0.09
 			var tick_col := dc if is_near else Color(0.72, 0.88, 0.96, 0.45)
-			draw_line(Vector2(track_x + 7.0, dy), Vector2(track_x + 15.0, dy), tick_col, 2.0 if is_near else 1.0)
+			draw_line(Vector2(tick_x0, dy), Vector2(tick_x1, dy), tick_col, 2.0 if is_near else 1.0)
 			if font != null:
 				var lbl_col := dc if is_near else Color(0.78, 0.90, 0.96, 0.78)
-				draw_string(font, Vector2(track_x + 19.0, dy + 4.5), str(d["code"]), HORIZONTAL_ALIGNMENT_LEFT, maxf(w - track_x - 21.0, 40.0), 12, lbl_col)
+				var code_txt := str(d["short"]) if narrow_w else str(d["code"])
+				draw_string(font, Vector2(lbl_x, dy + lbl_y_off), code_txt, HORIZONTAL_ALIGNMENT_LEFT, lbl_max_w, lbl_fs, lbl_col)
 
-		# Knurled Brass/Cyan Telegraph Lever Handle (36x18 ergonomic thumb grip!)
-		var h_rect := Rect2(6.0, y_cur - 9.0, 36.0, 18.0)
+		# Knurled Brass/Cyan Telegraph Lever Handle (scaled smoothly to width/height)
+		var handle_w := clampf(track_x * 1.55, 22.0, 36.0) if compact_w else 36.0
+		var handle_h := 14.0 if pad_v < 26.0 else 18.0
+		var handle_x := maxf(3.0, track_x - handle_w * 0.5)
+		var h_rect := Rect2(handle_x, y_cur - handle_h * 0.5, handle_w, handle_h)
 		draw_rect(h_rect, Color(0.08, 0.22, 0.34, 0.96), true)
 		draw_rect(h_rect, fill_col, false, 1.8)
-		draw_line(Vector2(11.0, y_cur), Vector2(37.0, y_cur), Color(0.96, 0.99, 1.0, 0.92), 1.8)
+		draw_line(Vector2(handle_x + 4.0, y_cur), Vector2(handle_x + handle_w - 4.0, y_cur), Color(0.96, 0.99, 1.0, 0.92), 1.8)
 
-		# Bottom percentage readout (12px)
+		# Bottom percentage readout
 		if font != null:
 			var pct_i := int(round(throttle_norm * 100.0))
 			var pct_s := "STOP" if pct_i == 0 else "%+d%%" % pct_i
-			draw_string(font, Vector2(0.0, h - 7.0), pct_s, HORIZONTAL_ALIGNMENT_CENTER, w, 12, fill_col if pct_i != 0 else Color(0.96, 0.86, 0.42))
+			var bot_y := h - (5.0 if pad_v < 26.0 else 7.0)
+			draw_string(font, Vector2(0.0, bot_y), pct_s, HORIZONTAL_ALIGNMENT_CENTER, w, hdr_fs, fill_col if pct_i != 0 else Color(0.96, 0.86, 0.42))
 
 
 # ==============================================================================
@@ -619,6 +646,25 @@ class RudderHelmControl extends Control:
 		custom_minimum_size = Vector2(240.0, 102.0)
 		mouse_filter = Control.MOUSE_FILTER_STOP
 
+	func set_compact_size(w: float, h: float) -> void:
+		custom_minimum_size = Vector2(maxf(w, 152.0), maxf(h, 78.0))
+		queue_redraw()
+
+	func is_user_dragging() -> bool:
+		return _active_touch_idx != -1 or _mouse_active or _hold_zone != 0
+
+	func set_rudder_target_silent(val: float) -> void:
+		if is_user_dragging():
+			return
+		var clamped := clampf(val, -1.0, 1.0)
+		if absf(clamped - rudder_target) >= 0.005:
+			rudder_target = clamped
+			_last_emitted = clamped
+			queue_redraw()
+
+	func _slider_split_y() -> float:
+		return 34.0 if size.y < 96.0 else 44.0
+
 	func _notification(what: int) -> void:
 		if what == NOTIFICATION_VISIBILITY_CHANGED and not is_visible_in_tree():
 			reset_rudder(true)
@@ -670,7 +716,8 @@ class RudderHelmControl extends Control:
 		var w := maxf(size.x, 120.0)
 		var b_split_l := w * 0.35
 		var b_split_r := w * 0.65
-		if local_pos.y <= 44.0:
+		var split_y := _slider_split_y()
+		if local_pos.y <= split_y:
 			_hold_zone = 2
 			rudder_target = _x_to_slider_val(local_pos.x)
 			_emit_if_changed(true)
@@ -701,7 +748,8 @@ class RudderHelmControl extends Control:
 		var w := maxf(size.x, 120.0)
 		var b_split_l := w * 0.35
 		var b_split_r := w * 0.65
-		if local_pos.y <= 44.0 and local_pos.y >= -18.0:
+		var split_y := _slider_split_y()
+		if local_pos.y <= split_y and local_pos.y >= -18.0:
 			_hold_zone = 2
 			rudder_target = _x_to_slider_val(local_pos.x)
 			_emit_if_changed(false)
@@ -802,6 +850,10 @@ class RudderHelmControl extends Control:
 		if w < 100.0 or h < 60.0:
 			return
 		var font := ThemeDB.fallback_font
+		var compact_h := h < 96.0
+		var compact_w := w < 200.0
+		var hdr_fs := 10 if compact_w else 12
+		var hdr_y := 13.0 if compact_h else 15.0
 
 		# Main translucent naval glass panel
 		draw_rect(Rect2(0.0, 0.0, w, h), TacticalHUDWidgets.GLASS_BG, true)
@@ -829,11 +881,11 @@ class RudderHelmControl extends Control:
 			elif deg_val >= 1.0:
 				ang_txt = "PHẢI +%02d°" % int(round(absf(deg_val)))
 
-			var left_w := font.get_string_size(left_s, HORIZONTAL_ALIGNMENT_LEFT, -1, 12).x
-			var right_w := font.get_string_size(heel_s, HORIZONTAL_ALIGNMENT_LEFT, -1, 12).x
+			var left_w := font.get_string_size(left_s, HORIZONTAL_ALIGNMENT_LEFT, -1, hdr_fs).x
+			var right_w := font.get_string_size(heel_s, HORIZONTAL_ALIGNMENT_LEFT, -1, hdr_fs).x
 			var mid_x := 6.0 + left_w + 4.0
 			var mid_w := (w - 6.0 - right_w - 4.0) - mid_x
-			if mid_w >= 26.0 and font.get_string_size(ang_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 12).x > mid_w:
+			if mid_w >= 24.0 and font.get_string_size(ang_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, hdr_fs).x > mid_w:
 				if deg_val <= -1.0:
 					ang_txt = "T-%02d°" % int(round(absf(deg_val)))
 				elif deg_val >= 1.0:
@@ -841,18 +893,18 @@ class RudderHelmControl extends Control:
 				else:
 					ang_txt = "0°"
 
-			draw_string(font, Vector2(6.0, 15.0), left_s, HORIZONTAL_ALIGNMENT_LEFT, left_w + 4.0, 12, left_col)
-			if mid_w >= 26.0:
-				draw_string(font, Vector2(mid_x, 15.0), ang_txt, HORIZONTAL_ALIGNMENT_CENTER, mid_w, 12, angle_col)
-			draw_string(font, Vector2(w - 6.0 - right_w - 2.0, 15.0), heel_s, HORIZONTAL_ALIGNMENT_RIGHT, right_w + 2.0, 12, heel_col)
+			draw_string(font, Vector2(6.0, hdr_y), left_s, HORIZONTAL_ALIGNMENT_LEFT, left_w + 4.0, hdr_fs, left_col)
+			if mid_w >= 24.0:
+				draw_string(font, Vector2(mid_x, hdr_y), ang_txt, HORIZONTAL_ALIGNMENT_CENTER, mid_w, hdr_fs, angle_col)
+			draw_string(font, Vector2(w - 6.0 - right_w - 2.0, hdr_y), heel_s, HORIZONTAL_ALIGNMENT_RIGHT, right_w + 2.0, hdr_fs, heel_col)
 
-		# Interactive horizontal Rudder Slider Track (y: 25..35)
-		var track_l := 12.0
-		var track_r := w - 12.0
-		var track_w := track_r - track_l
+		# Interactive horizontal Rudder Slider Track (adapts cleanly to compact height)
+		var track_l := 10.0 if compact_w else 12.0
+		var track_r := w - track_l
+		var track_w := maxf(track_r - track_l, 20.0)
 		var track_cx := track_l + track_w * 0.5
-		var track_y := 25.0
-		var track_h := 10.0
+		var track_y := 20.0 if compact_h else 25.0
+		var track_h := 8.0 if compact_h else 10.0
 
 		draw_rect(Rect2(track_l, track_y, track_w, track_h), Color(0.01, 0.04, 0.08, 0.94), true)
 		draw_rect(Rect2(track_l, track_y, track_w * 0.5, track_h), Color(1.0, 0.42, 0.36, 0.20), true)
@@ -873,17 +925,18 @@ class RudderHelmControl extends Control:
 
 		# Draggable brass/cyan rudder command thumb
 		var target_x := track_cx + rudder_target * (track_w * 0.5)
-		var thumb_rect := Rect2(target_x - 7.0, track_y - 3.5, 14.0, track_h + 7.0)
+		var thumb_hw := 6.0 if compact_w else 7.0
+		var thumb_rect := Rect2(target_x - thumb_hw, track_y - 3.0, thumb_hw * 2.0, track_h + 6.0)
 		var thumb_col := Color(0.98, 0.86, 0.38) if _hold_zone == 2 else angle_col
 		draw_rect(thumb_rect, Color(0.06, 0.18, 0.28, 0.98), true)
 		draw_rect(thumb_rect, thumb_col, false, 1.8)
 		draw_line(Vector2(target_x, track_y - 1.0), Vector2(target_x, track_y + track_h + 1.0), Color(0.98, 0.99, 1.0, 0.92), 1.5)
 
-		# Bottom row: 3 quick-touch buttons (TRÁI PORT | GIỮA 0° | PHẢI STBD) — 52pt ergonomic height!
+		# Bottom row: 3 quick-touch buttons (TRÁI PORT | GIỮA 0° | PHẢI STBD) — strictly bounded inside h (0px overflow!)
 		var pad := 4.0
-		var gap := 4.0
-		var btn_y := 46.0
-		var btn_h := maxf(h - btn_y - pad, 52.0)
+		var gap := 3.0 if compact_w else 4.0
+		var btn_y := (track_y + track_h + 7.0) if compact_h else 46.0
+		var btn_h := maxf(h - btn_y - pad, 34.0)
 		var usable_w := w - pad * 2.0 - gap * 2.0
 		var w_side := usable_w * 0.35
 		var w_mid := usable_w - w_side * 2.0
@@ -892,40 +945,48 @@ class RudderHelmControl extends Control:
 		var r_mid := Rect2(pad + w_side + gap, btn_y, w_mid, btn_h)
 		var r_right := Rect2(pad + w_side + gap + w_mid + gap, btn_y, w_side, btn_h)
 
+		var btn_fs := 10 if (compact_w or compact_h) else 12
+		var sub_fs := 10 if (compact_w or compact_h) else 11
+		var y_l1 := btn_y + btn_h * 0.44
+		var y_l2 := btn_y + btn_h * 0.82
+		var tri_h := 4.0 if compact_w else 5.0
+		var tri_in := 8.0 if compact_w else 11.0
+		var txt_in := 14.0 if compact_w else 18.0
+
 		# Left Button: PORT / TRÁI
 		var l_active := (_hold_zone == -1) or (rudder_target < -0.05)
 		draw_rect(r_left, Color(0.34, 0.11, 0.12, 0.92) if _hold_zone == -1 else Color(0.14, 0.08, 0.10, 0.88), true)
 		draw_rect(r_left, col_port if l_active else Color(col_port.r, col_port.g, col_port.b, 0.55), false, 1.6 if _hold_zone == -1 else 1.0)
-		var la_cy := r_left.position.y + r_left.size.y * 0.36
-		var la_x := r_left.position.x + 11.0
+		var la_cy := r_left.position.y + btn_h * 0.35
+		var la_x := r_left.position.x + tri_in
 		draw_colored_polygon(PackedVector2Array([
-			Vector2(la_x - 4.5, la_cy),
-			Vector2(la_x + 3.5, la_cy - 5.0),
-			Vector2(la_x + 3.5, la_cy + 5.0),
+			Vector2(la_x - tri_h * 0.9, la_cy),
+			Vector2(la_x + tri_h * 0.7, la_cy - tri_h),
+			Vector2(la_x + tri_h * 0.7, la_cy + tri_h),
 		]), col_port)
 		if font != null:
-			draw_string(font, Vector2(r_left.position.x + 18.0, r_left.position.y + 23.0), "TRÁI", HORIZONTAL_ALIGNMENT_LEFT, w_side - 20.0, 12, Color(1.0, 0.94, 0.92))
-			draw_string(font, Vector2(r_left.position.x, r_left.position.y + 42.0), "PORT", HORIZONTAL_ALIGNMENT_CENTER, w_side, 12, Color(1.0, 0.72, 0.64, 0.90))
+			draw_string(font, Vector2(r_left.position.x + txt_in, y_l1), "TRÁI", HORIZONTAL_ALIGNMENT_LEFT, maxf(w_side - txt_in - 2.0, 16.0), btn_fs, Color(1.0, 0.94, 0.92))
+			draw_string(font, Vector2(r_left.position.x, y_l2), "PORT", HORIZONTAL_ALIGNMENT_CENTER, w_side, sub_fs, Color(1.0, 0.72, 0.64, 0.90))
 
 		# Center Button: GIỮA 0° (instant midships!)
 		var m_centered := absf(rudder_target) < 0.02
 		draw_rect(r_mid, Color(0.18, 0.15, 0.05, 0.92) if m_centered else Color(0.05, 0.14, 0.22, 0.90), true)
 		draw_rect(r_mid, TacticalHUDWidgets.BORDER_BRASS if m_centered else Color(accent_color.r, accent_color.g, accent_color.b, 0.65), false, 1.5 if m_centered else 1.0)
 		if font != null:
-			draw_string(font, Vector2(r_mid.position.x, r_mid.position.y + 23.0), "GIỮA", HORIZONTAL_ALIGNMENT_CENTER, w_mid, 12, Color(1.0, 0.94, 0.64) if m_centered else Color(0.92, 0.98, 1.0))
-			draw_string(font, Vector2(r_mid.position.x, r_mid.position.y + 42.0), "0°", HORIZONTAL_ALIGNMENT_CENTER, w_mid, 12, Color(1.0, 0.88, 0.42) if m_centered else Color(0.68, 0.90, 0.98))
+			draw_string(font, Vector2(r_mid.position.x, y_l1), "GIỮA", HORIZONTAL_ALIGNMENT_CENTER, w_mid, btn_fs, Color(1.0, 0.94, 0.64) if m_centered else Color(0.92, 0.98, 1.0))
+			draw_string(font, Vector2(r_mid.position.x, y_l2), "0°", HORIZONTAL_ALIGNMENT_CENTER, w_mid, sub_fs, Color(1.0, 0.88, 0.42) if m_centered else Color(0.68, 0.90, 0.98))
 
 		# Right Button: STBD / PHẢI
 		var r_active := (_hold_zone == 1) or (rudder_target > 0.05)
 		draw_rect(r_right, Color(0.06, 0.30, 0.24, 0.92) if _hold_zone == 1 else Color(0.05, 0.16, 0.16, 0.88), true)
 		draw_rect(r_right, col_stbd if r_active else Color(col_stbd.r, col_stbd.g, col_stbd.b, 0.55), false, 1.6 if _hold_zone == 1 else 1.0)
-		var ra_cy := r_right.position.y + r_right.size.y * 0.36
-		var ra_x := r_right.position.x + r_right.size.x - 11.0
+		var ra_cy := r_right.position.y + btn_h * 0.35
+		var ra_x := r_right.position.x + r_right.size.x - tri_in
 		draw_colored_polygon(PackedVector2Array([
-			Vector2(ra_x + 4.5, ra_cy),
-			Vector2(ra_x - 3.5, ra_cy - 5.0),
-			Vector2(ra_x - 3.5, ra_cy + 5.0),
+			Vector2(ra_x + tri_h * 0.9, ra_cy),
+			Vector2(ra_x - tri_h * 0.7, ra_cy - tri_h),
+			Vector2(ra_x - tri_h * 0.7, ra_cy + tri_h),
 		]), col_stbd)
 		if font != null:
-			draw_string(font, Vector2(r_right.position.x + 2.0, r_right.position.y + 23.0), "PHẢI", HORIZONTAL_ALIGNMENT_RIGHT, w_side - 20.0, 12, Color(0.92, 1.0, 0.96))
-			draw_string(font, Vector2(r_right.position.x, r_right.position.y + 42.0), "STBD", HORIZONTAL_ALIGNMENT_CENTER, w_side, 12, Color(0.56, 0.98, 0.82, 0.90))
+			draw_string(font, Vector2(r_right.position.x + 2.0, y_l1), "PHẢI", HORIZONTAL_ALIGNMENT_RIGHT, maxf(w_side - txt_in - 2.0, 16.0), btn_fs, Color(0.92, 1.0, 0.96))
+			draw_string(font, Vector2(r_right.position.x, y_l2), "STBD", HORIZONTAL_ALIGNMENT_CENTER, w_side, sub_fs, Color(0.56, 0.98, 0.82, 0.90))

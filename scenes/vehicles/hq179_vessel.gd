@@ -166,6 +166,7 @@ var _bridge_helmsman_node: Node3D = null
 var _bridge_watch_rigs: Array[Dictionary] = []
 var _bridge_watch_anim_t: float = 0.0
 var _bridge_watch_accum: float = 0.0
+var _bridge_watch_vis_accum: float = 0.0
 var _bridge_ecdis_mi: MeshInstance3D = null
 var _bridge_ecdis_mat: ShaderMaterial = null
 var _bridge_hatches_mi: MeshInstance3D = null
@@ -186,6 +187,7 @@ var _yaw: float = HOME_BERTH_YAW
 var _world_vel: Vector3 = Vector3.ZERO
 var _eot_norm: float = 0.0
 var _rudder_cmd: float = 0.0
+var _kb_rudder_active: bool = false
 var _sm_heave: float = 0.0
 var _sm_pitch: float = 0.0
 var _sm_roll: float = 0.0
@@ -314,6 +316,7 @@ var _ciws_burst_target: Vector3 = Vector3.ZERO
 var _ciws_use_port: bool = true
 var _ciws_use_stbd: bool = true
 var _ciws_hit_accum: float = 0.0
+var _ciws_target_id: String = ""
 
 # Shared pooled ImmediateMesh for 130mm flash/shells + CIWS tracers + Paket-NK torpedoes & bubble wakes (1 DC active, 0 DC idle!)
 var _vfx_mesh: ImmediateMesh = null
@@ -647,19 +650,38 @@ func _refine_walkable_layout() -> void:
 		"max_z": -10.75,
 		"floor_y": 9.00,
 	})
+	# Bridge wing walkways are cleanly split from the outer upper-stair slot (|x| in [5.88..6.78], z < -8.25)
+	# so walking fore/aft along the bridge wing inner strip (|x| in [4.50..5.86]) NEVER drops into the stairs,
+	# while the doorway (|x| = 4.50..4.65, z in [-9.35..-7.35]) stays 100% unobstructed!
 	_walk_zones.append({
 		"id": "bridge_wing_port",
-		"min_x": -6.78,
+		"min_x": -5.86,
 		"max_x": -4.50,
 		"min_z": -10.72,
 		"max_z": -7.35,
 		"floor_y": 12.60,
 	})
 	_walk_zones.append({
+		"id": "bridge_wing_port_top",
+		"min_x": -6.78,
+		"max_x": -5.75,
+		"min_z": -8.35,
+		"max_z": -7.35,
+		"floor_y": 12.60,
+	})
+	_walk_zones.append({
 		"id": "bridge_wing_stbd",
 		"min_x": 4.50,
-		"max_x": 6.78,
+		"max_x": 5.86,
 		"min_z": -10.72,
+		"max_z": -7.35,
+		"floor_y": 12.60,
+	})
+	_walk_zones.append({
+		"id": "bridge_wing_stbd_top",
+		"min_x": 5.75,
+		"max_x": 6.78,
+		"min_z": -8.35,
 		"max_z": -7.35,
 		"floor_y": 12.60,
 	})
@@ -672,13 +694,13 @@ func _refine_walkable_layout() -> void:
 		"floor_y": 12.60,
 	})
 
-	# Twin exterior stairs use inner band |x| in [5.78..6.56] on lower flight so the outer corridor
-	# strip |x| in [6.58..7.36] stays flat at Y = 5.40 for seamless Foredeck <-> Helideck transit!
+	# Twin exterior stairs: lower flight uses inner band |x| in [5.78..6.56] (leaving outer main corridor flat at Y=5.40);
+	# upper flight uses outer band |x| in [5.88..6.78] from mid-landing (-11.40) up to aft wing stairhead (-8.25).
 	_stairs.clear()
 	_stairs.append({"min_x": -6.56, "max_x": -5.78, "z_a": -16.10, "z_b": -12.60, "y_a": 5.40, "y_b": 9.00})
 	_stairs.append({"min_x":  5.78, "max_x":  6.56, "z_a": -16.10, "z_b": -12.60, "y_a": 5.40, "y_b": 9.00})
-	_stairs.append({"min_x": -6.70, "max_x": -5.58, "z_a": -11.40, "z_b":  -8.00, "y_a": 9.00, "y_b": 12.60})
-	_stairs.append({"min_x":  5.58, "max_x":  6.70, "z_a": -11.40, "z_b":  -8.00, "y_a": 9.00, "y_b": 12.60})
+	_stairs.append({"min_x": -6.78, "max_x": -5.88, "z_a": -11.40, "z_b":  -8.25, "y_a": 9.00, "y_b": 12.60})
+	_stairs.append({"min_x":  5.88, "max_x":  6.78, "z_a": -11.40, "z_b":  -8.25, "y_a": 9.00, "y_b": 12.60})
 
 	# Physical deck/furniture blockers (prevent clipping through 130mm gun turret & bridge aft desks/chairs)
 	_walk_blockers.clear()
@@ -845,7 +867,8 @@ func _build_bridge_crew_and_details() -> void:
 		if not rig.is_empty():
 			HumanoidRigHelper.apply_appearance(rig, sp["appearance"] as Dictionary)
 			HumanoidRigHelper.apply_pose(rig, "idle", float(sp["phase"]), 0.0, 1.0)
-			_set_subtree_visibility_range(holder, 54.0)
+			# Cull bridge officers aggressively outside bridge (<= 22m) so exterior close-up HQ-179 stays <= 32 DC!
+			_set_subtree_visibility_range(holder, 22.0)
 			_bridge_watch_rigs.append({
 				"role": role_id,
 				"node": holder,
@@ -868,26 +891,39 @@ func _set_subtree_visibility_range(node: Node, max_dist: float) -> void:
 		_set_subtree_visibility_range(child, max_dist)
 
 
+func _is_camera_near_bridge() -> bool:
+	if _is_controlled and not _suspended_for_interior:
+		if _cam_mode == CamMode.BRIDGE_FPP:
+			return true
+		if _cam_mode == CamMode.DECK_WALK:
+			return _walk_local_pos.y >= 10.0 and _walk_local_pos.z >= -16.0 and _walk_local_pos.z <= -2.0
+		return false
+	if _hull_root == null or not is_instance_valid(_hull_root):
+		return false
+	var vp: Viewport = get_viewport()
+	var cur_cam: Camera3D = vp.get_camera_3d() if vp != null else null
+	if cur_cam != null and is_instance_valid(cur_cam):
+		var bridge_w: Vector3 = _hull_root.to_global(Vector3(0.0, 13.6, -9.5))
+		return cur_cam.global_position.distance_squared_to(bridge_w) <= 17.5 * 17.5
+	return false
+
+
 func _update_bridge_watch_visibility() -> void:
+	if _bridge_watch_group != null and is_instance_valid(_bridge_watch_group):
+		_bridge_watch_group.visible = _is_camera_near_bridge()
 	if _bridge_helmsman_node != null and is_instance_valid(_bridge_helmsman_node):
 		# Hide Helmsman ONLY while Commander sits in BRIDGE_FPP behind the exact wheel!
 		_bridge_helmsman_node.visible = not (_is_controlled and _cam_mode == CamMode.BRIDGE_FPP)
 
 
 func _update_bridge_watch_officers(dt: float) -> void:
-	if _bridge_watch_rigs.is_empty() or _bridge_watch_group == null or not _bridge_watch_group.visible:
+	if _bridge_watch_rigs.is_empty() or _bridge_watch_group == null:
 		return
-	var should_anim: bool = false
-	if _is_controlled and _cam_mode != CamMode.EXTERIOR_ORBIT:
-		should_anim = true
-	else:
-		var vp: Viewport = get_viewport()
-		var cur_cam: Camera3D = vp.get_camera_3d() if vp != null else null
-		if cur_cam != null and is_instance_valid(cur_cam):
-			var bridge_w: Vector3 = _hull_root.to_global(Vector3(0.0, 13.6, -9.5))
-			if cur_cam.global_position.distance_squared_to(bridge_w) <= 58.0 * 58.0:
-				should_anim = true
-	if not should_anim:
+	_bridge_watch_vis_accum += dt
+	if _bridge_watch_vis_accum >= 0.12:
+		_bridge_watch_vis_accum = 0.0
+		_bridge_watch_group.visible = _is_camera_near_bridge()
+	if not _bridge_watch_group.visible:
 		return
 
 	_bridge_watch_anim_t += dt
@@ -1548,6 +1584,7 @@ func _init_weapon_pools() -> void:
 			"age": 0.0,
 			"max_age": 12.0,
 			"target_shore": false,
+			"target_id": "",
 		})
 
 	for _i: int in range(CIWS_TRACER_POOL_SIZE):
@@ -1567,12 +1604,13 @@ func _init_weapon_pools() -> void:
 			"active": false,
 			"pos": Vector3.ZERO,
 			"dir": Vector3.FORWARD,
-			"speed": 24.0,
+			"speed": 32.0,
 			"age": 0.0,
-			"max_age": 48.0,
+			"max_age": 52.0,
 			"dist_traveled": 0.0,
-			"max_range": 1550.0,
+			"max_range": 1600.0,
 			"target_xz": Vector2.ZERO,
+			"target_id": "",
 			"has_target": false,
 			"wake_pts": wake_pts,
 			"wake_count": 0,
@@ -1681,6 +1719,7 @@ func _init_telemetry_dict() -> void:
 		"eot_norm": 0.0,
 		"eot_label": "STOP",
 		"rudder_norm": 0.0,
+		"rudder_cmd": 0.0,
 		"rudder_deg": 0.0,
 		"heel_deg": 0.0,
 		"drift_deg": 0.0,
@@ -1853,11 +1892,16 @@ func exit_vehicle(force: bool = false) -> Dictionary:
 			landing_label = String(ld["name"])
 			break
 
-	# Also check Truong Sa main beach south/west fallback
+	# Also check Truong Sa main beach south/west fallback using true OceanPhysics.ISLAND_CENTER (0, -240)
 	if is_overboard:
-		var dist_ts: float = ship_xz.distance_to(Vector2(0.0, 0.0))
-		if dist_ts < 255.0 and global_position.x > -240.0 and global_position.x < 350.0:
-			exit_pos = Vector3(clampf(global_position.x, -160.0, 160.0), 2.85, clampf(global_position.z, -160.0, 125.0))
+		var island_c: Vector2 = OceanPhysics.ISLAND_CENTER if OceanPhysics != null else Vector2(0.0, -240.0)
+		var rel_ts: Vector2 = ship_xz - island_c
+		var shore_r: float = OceanPhysics.truong_sa_shore_radius(atan2(rel_ts.y, rel_ts.x)) if (OceanPhysics != null and OceanPhysics.has_method("truong_sa_shore_radius")) else 240.0
+		if rel_ts.length() < shore_r + 55.0:
+			var dir_ts: Vector2 = rel_ts.normalized() if rel_ts.length_squared() > 1.0 else Vector2(0.0, 1.0)
+			var land_xz: Vector2 = island_c + dir_ts * maxf(shore_r * 0.92, 30.0)
+			var land_y: float = OceanPhysics.sample_truong_sa_terrain_y(land_xz.x, land_xz.y) if (OceanPhysics != null and OceanPhysics.has_method("sample_truong_sa_terrain_y")) else 2.5
+			exit_pos = Vector3(land_xz.x, maxf(1.25, land_y + 0.18), land_xz.y)
 			is_overboard = false
 			landing_label = "Đảo Trường Sa Lớn"
 
@@ -1897,6 +1941,7 @@ func set_eot_normalized(val: float) -> void:
 func set_rudder_normalized(val: float) -> void:
 	if _autopilot_mode != "manual" and absf(val) > 0.08:
 		stop_autopilot()
+	_kb_rudder_active = false
 	_rudder_cmd = clampf(val, -1.0, 1.0)
 
 
@@ -2166,6 +2211,12 @@ func get_world_velocity() -> Vector3:
 	return _world_vel
 
 
+func get_hull_world_transform() -> Transform3D:
+	if _hull_root != null and is_instance_valid(_hull_root):
+		return _hull_root.global_transform
+	return global_transform
+
+
 # ==============================================================================
 # NAVIGATION & AUTOPILOT (GPS, PATROL, PD-DAMPED RETURN TO OUTER FRIGATE PIER)
 # ==============================================================================
@@ -2174,9 +2225,9 @@ func start_gps_autopilot(dest_xz: Vector2, label: String = "") -> void:
 	var from_xz := Vector2(global_position.x, global_position.z)
 	var clamped_dst: Vector2 = dest_xz
 	if OceanPhysics != null and OceanPhysics.has_method("clamp_marine_destination"):
-		clamped_dst = OceanPhysics.clamp_marine_destination(dest_xz, true)
+		clamped_dst = OceanPhysics.clamp_marine_destination(dest_xz, false)
 	if OceanPhysics != null and OceanPhysics.has_method("build_safe_marine_route"):
-		_ap_waypoints = OceanPhysics.build_safe_marine_route(from_xz, clamped_dst, true)
+		_ap_waypoints = OceanPhysics.build_safe_marine_route(from_xz, clamped_dst, false)
 	else:
 		_ap_waypoints = PackedVector2Array([clamped_dst])
 	_ap_wp_idx = 0
@@ -2231,7 +2282,7 @@ func command_return_to_harbor() -> void:
 	var from_xz := Vector2(global_position.x, global_position.z)
 	var approach_pt := Vector2(432.0, 210.0)
 	if OceanPhysics != null and OceanPhysics.has_method("build_safe_marine_route"):
-		_ap_waypoints = OceanPhysics.build_safe_marine_route(from_xz, approach_pt, true)
+		_ap_waypoints = OceanPhysics.build_safe_marine_route(from_xz, approach_pt, false)
 	else:
 		_ap_waypoints = PackedVector2Array([approach_pt])
 	_ap_wp_idx = 0
@@ -2436,32 +2487,52 @@ func fire_130mm_gun(target_pos: Vector3 = Vector3.INF) -> bool:
 
 	var resolved: Dictionary = _resolve_gun_target(target_pos)
 	var tgt: Vector3 = resolved["pos"] as Vector3
+	var tgt_id: String = String(resolved.get("id", ""))
+	var tgt_vel: Vector3 = resolved.get("vel", Vector3.ZERO) as Vector3
 	var is_shore_tgt: bool = bool(resolved["is_shore"])
 
-	# Slew turret & elevate barrel cleanly in hull local frame
-	var muzzle_w: Vector3 = _gun130_muzzle.global_position if (_gun130_muzzle != null and is_instance_valid(_gun130_muzzle)) else _hull_root.to_global(Vector3(0.0, 6.9, -56.5))
-	var base_w: Vector3 = _gun130_turret_pivot.global_position if (_gun130_turret_pivot != null and is_instance_valid(_gun130_turret_pivot)) else _hull_root.to_global(Vector3(0.0, 5.5, -48.5))
-	var rel_local: Vector3 = _hull_root.global_basis.inverse() * (tgt - base_w)
-	var horiz_d: float = maxf(25.0, Vector2(rel_local.x, rel_local.z).length())
-	_gun130_yaw_tgt = clampf(atan2(-rel_local.x, -rel_local.z), -2.35, 2.35)
-
-	# Compute ballistic arc solution (v0 = 310 m/s, g = 28 m/s^2 scaled for crisp gameplay arc)
+	# Ballistic lead prediction for moving surface targets (v0 = 310 m/s, g = 28 m/s^2)
 	var v0: float = 310.0
 	var g_eff: float = 28.0
-	var dy: float = tgt.y - muzzle_w.y
+	var muzzle_w: Vector3 = _gun130_muzzle.global_position if (_gun130_muzzle != null and is_instance_valid(_gun130_muzzle)) else _hull_root.to_global(Vector3(0.0, 6.9, -56.5))
+	var base_w: Vector3 = _gun130_turret_pivot.global_position if (_gun130_turret_pivot != null and is_instance_valid(_gun130_turret_pivot)) else _hull_root.to_global(Vector3(0.0, 5.5, -48.5))
+	var aim_pos: Vector3 = tgt
+	if not is_shore_tgt and tgt_vel.length_squared() > 0.25:
+		var est_hdist: float = Vector2(tgt.x - muzzle_w.x, tgt.z - muzzle_w.z).length()
+		var lead_t: float = clampf(est_hdist / v0, 0.15, 6.5) * 0.92
+		aim_pos = Vector3(tgt.x + tgt_vel.x * lead_t, tgt.y, tgt.z + tgt_vel.z * lead_t)
+
+	# Slew turret & clamp firing azimuth strictly to physical +-2.35 rad stop (NEVER shoot backward through Glass Bridge!)
+	var rel_local: Vector3 = _hull_root.global_basis.inverse() * (aim_pos - base_w)
+	var horiz_d: float = maxf(25.0, Vector2(rel_local.x, rel_local.z).length())
+	var raw_az: float = atan2(-rel_local.x, -rel_local.z)
+	var clamped_az: float = clampf(raw_az, -2.35, 2.35)
+	_gun130_yaw_tgt = clamped_az
+
+	var dy: float = aim_pos.y - muzzle_w.y
 	var flight_t: float = clampf(horiz_d / v0, 0.25, 9.5)
 	var vy: float = (dy + 0.5 * g_eff * flight_t * flight_t) / flight_t
 	var elev_rad: float = clampf(atan2(vy, v0), -0.06, 0.88)
 	_gun130_pitch_tgt = elev_rad
 
 	# Snap partially toward aim immediately so shell leaves muzzle convincingly
-	_gun130_yaw_curr = lerp_angle(_gun130_yaw_curr, _gun130_yaw_tgt, 0.65)
+	_gun130_yaw_curr = clampf(lerp_angle(_gun130_yaw_curr, _gun130_yaw_tgt, 0.65), -2.35, 2.35)
 	_gun130_pitch_curr = lerpf(_gun130_pitch_curr, _gun130_pitch_tgt, 0.65)
 	_apply_gun130_transforms()
 	muzzle_w = _gun130_muzzle.global_position if (_gun130_muzzle != null and is_instance_valid(_gun130_muzzle)) else muzzle_w
 
-	var d_xz := Vector3(tgt.x - muzzle_w.x, 0.0, tgt.z - muzzle_w.z)
-	var dir_xz: Vector3 = d_xz.normalized() if d_xz.length_squared() > 1.0 else (-_hull_root.global_basis.z)
+	# Compute world horizontal launch direction strictly respecting the +-2.35 rad turret traverse limit!
+	var dir_xz: Vector3
+	var muzzle_rel_local: Vector3 = _hull_root.global_basis.inverse() * (aim_pos - muzzle_w)
+	var muzzle_raw_az: float = atan2(-muzzle_rel_local.x, -muzzle_rel_local.z)
+	if absf(raw_az) <= 2.35 and absf(muzzle_raw_az) <= 2.35:
+		var d_xz := Vector3(aim_pos.x - muzzle_w.x, 0.0, aim_pos.z - muzzle_w.z)
+		dir_xz = d_xz.normalized() if d_xz.length_squared() > 1.0 else (-_hull_root.global_basis.z)
+	else:
+		var clamped_local_dir := Vector3(-sin(clamped_az), 0.0, -cos(clamped_az))
+		var world_dir := _hull_root.global_basis * clamped_local_dir
+		world_dir.y = 0.0
+		dir_xz = world_dir.normalized() if world_dir.length_squared() > 0.001 else (-_hull_root.global_basis.z)
 	var shell_vel: Vector3 = dir_xz * v0 + Vector3(0.0, vy, 0.0)
 
 	# Allocate pooled shell slot (zero heap alloc!)
@@ -2474,6 +2545,7 @@ func fire_130mm_gun(target_pos: Vector3 = Vector3.INF) -> bool:
 			sh["age"] = 0.0
 			sh["max_age"] = flight_t + 1.8
 			sh["target_shore"] = is_shore_tgt
+			sh["target_id"] = tgt_id
 			break
 
 	_gun130_recoil = 1.0
@@ -2498,15 +2570,20 @@ func fire_palash_ciws(target_pos: Vector3 = Vector3.INF) -> bool:
 		return false
 
 	var tgt: Vector3 = target_pos
+	var tgt_id: String = ""
+	var air_res: Dictionary = _resolve_air_target("", target_pos)
+	var air_id: String = String(air_res.get("id", ""))
 	if not tgt.is_finite():
-		var air_res: Dictionary = _resolve_air_target("", Vector3.INF)
-		var air_id: String = String(air_res["id"])
 		if not air_id.is_empty():
 			tgt = air_res["pos"] as Vector3
+			tgt_id = air_id
 		else:
 			var sea_res: Dictionary = _resolve_sea_target(Vector3.INF, 420.0)
 			tgt = sea_res["pos"] as Vector3
 			tgt.y = maxf(tgt.y, 18.0)
+	else:
+		tgt = air_res["pos"] as Vector3
+		tgt_id = air_id
 
 	var rel_local: Vector3 = _hull_root.to_local(tgt)
 	_ciws_use_port = (rel_local.x <= 80.0)
@@ -2520,6 +2597,7 @@ func fire_palash_ciws(target_pos: Vector3 = Vector3.INF) -> bool:
 	_ciws_port_yaw_tgt = yaw_port
 	_ciws_stbd_yaw_tgt = yaw_stbd
 	_ciws_burst_target = tgt
+	_ciws_target_id = tgt_id
 	_ciws_burst_timer = 1.15
 	_ciws_emit_accum = 0.0
 	_ciws_hit_accum = 0.28
@@ -2547,7 +2625,17 @@ func fire_paket_torpedo(side: String = "auto") -> bool:
 
 	var resolved: Dictionary = _resolve_sea_target(Vector3.INF, 950.0)
 	var tgt: Vector3 = resolved["pos"] as Vector3
-	var has_live_tgt: bool = not String(resolved["id"]).is_empty()
+	var tid: String = String(resolved.get("id", ""))
+	var has_live_tgt: bool = (not tid.is_empty() and tid != "gps_target")
+	var dist_to_tgt: float = Vector2(tgt.x - global_position.x, tgt.z - global_position.z).length()
+	# Cap realistic Paket-NK 324mm torpedo firing range at <= 1600m (never waste torpedoes out of range!)
+	if has_live_tgt and dist_to_tgt > 1600.0:
+		announcement_requested.emit("[HQ-179] Mục tiêu ở cự ly %.0fm vượt tầm ngư lôi Paket-NK (tối đa 1600m)! Hãy áp sát <= 1600m hoặc dùng tên lửa Oniks." % dist_to_tgt)
+		return false
+	if tid == "gps_target" and dist_to_tgt > 1600.0:
+		var to_gps := Vector2(tgt.x - global_position.x, tgt.z - global_position.z).normalized()
+		tgt = Vector3(global_position.x + to_gps.x * 1500.0, 0.0, global_position.z + to_gps.y * 1500.0)
+		tid = ""
 	var rel_local: Vector3 = _hull_root.to_local(tgt)
 
 	var use_port: bool = true
@@ -2592,12 +2680,13 @@ func fire_paket_torpedo(side: String = "auto") -> bool:
 	chosen_slot["active"] = true
 	chosen_slot["pos"] = start_w
 	chosen_slot["dir"] = dir_w
-	chosen_slot["speed"] = 24.5
+	chosen_slot["speed"] = 32.0
 	chosen_slot["age"] = 0.0
-	chosen_slot["max_age"] = 48.0
+	chosen_slot["max_age"] = 52.0
 	chosen_slot["dist_traveled"] = 0.0
-	chosen_slot["max_range"] = 1480.0
+	chosen_slot["max_range"] = 1600.0
 	chosen_slot["target_xz"] = Vector2(tgt.x, tgt.z)
+	chosen_slot["target_id"] = tid if has_live_tgt else ""
 	chosen_slot["has_target"] = has_live_tgt
 	chosen_slot["wake_count"] = 1
 	chosen_slot["wake_accum"] = 0.0
@@ -2642,6 +2731,149 @@ func reload_all_weapons(silent: bool = false) -> void:
 		announcement_requested.emit("[HQ-179] Đã tiếp đầy cơ số vũ khí Kỳ Hạm (8 Oniks · 8 Kalibr · 32 Redut · 60 đạn 130mm · 12 CIWS · 8 Paket-NK)!")
 
 
+func clear_active_projectiles() -> void:
+	_gun130_flash_t = 0.0
+	_ciws_burst_timer = 0.0
+	_ciws_emit_accum = 0.0
+	_ciws_hit_accum = 0.0
+	_ciws_target_id = ""
+	if _ciws_audio != null and is_instance_valid(_ciws_audio) and _ciws_audio.playing:
+		_ciws_audio.stop()
+	for sh: Dictionary in _shells_pool:
+		sh["active"] = false
+		sh["age"] = 0.0
+		sh["target_id"] = ""
+	for tr: Dictionary in _ciws_pool:
+		tr["active"] = false
+		tr["age"] = 0.0
+	for tp: Dictionary in _torp_pool:
+		tp["active"] = false
+		tp["age"] = 0.0
+		tp["dist_traveled"] = 0.0
+		tp["wake_count"] = 0
+		tp["has_target"] = false
+		tp["target_id"] = ""
+	if _vfx_mesh != null:
+		_vfx_mesh.clear_surfaces()
+	if _vfx_mi != null and is_instance_valid(_vfx_mi):
+		_vfx_mi.visible = false
+	_vfx_has_active = false
+
+
+func reset_for_session() -> void:
+	clear_active_projectiles()
+	_cancel_missile_chase_cam_if_needed()
+	_is_controlled = false
+	_suspended_for_interior = false
+	_mouse_dragging = false
+	_touch_move = Vector2.ZERO
+	_touch_drag_id = -1
+	_pinch_touches.clear()
+	_cam_mode = CamMode.EXTERIOR_ORBIT
+	_walk_local_pos = BRIDGE_RETURN_LOCAL
+	_walk_look_yaw = 0.0
+	_walk_look_pitch = -0.03
+	_bridge_look_yaw = 0.0
+	_bridge_look_pitch = -0.04
+	_active_deck_prompt = ""
+	_active_deck_action = ""
+	for c: Camera3D in [_orbit_cam, _bridge_cam, _walk_cam]:
+		if c != null and is_instance_valid(c):
+			c.current = false
+
+	# Close all 48 VLS hatches cleanly
+	_uksk_lid_timers.fill(0.0)
+	_uksk_lid_angles.fill(0.0)
+	if _uksk_lids_mm != null and not _uksk_lid_base_xforms.is_empty():
+		for i: int in range(UKSK_CELL_COUNT):
+			HQ179ModelBuilderScript.set_vls_lid_angle(_uksk_lids_mm, _uksk_lid_base_xforms, i, 0.0)
+	_redut_lid_timers.fill(0.0)
+	_redut_lid_angles.fill(0.0)
+	if _redut_lids_mm != null and not _redut_lid_base_xforms.is_empty():
+		for i: int in range(REDUT_CELL_COUNT):
+			HQ179ModelBuilderScript.set_vls_lid_angle(_redut_lids_mm, _redut_lid_base_xforms, i, 0.0)
+
+	# Close hangar shutter, boat bay/davit & torpedo shutters cleanly
+	_hangar_open_target = 0.0
+	_hangar_open_curr = 0.0
+	if _hangar_door_pivot != null and is_instance_valid(_hangar_door_pivot):
+		_hangar_door_pivot.scale.y = 1.0
+	_boat_bay_open_target = 0.0
+	_boat_bay_open_curr = 0.0
+	if _boat_bay_door_port != null and is_instance_valid(_boat_bay_door_port):
+		_boat_bay_door_port.rotation.z = 0.0
+	_boat_davit_target = 0.0
+	_boat_davit_curr = 0.0
+	if _boat_davit_pivot != null and is_instance_valid(_boat_davit_pivot):
+		_boat_davit_pivot.position.x = _boat_davit_base_x
+	_torp_door_port_timer = 0.0
+	_torp_door_stbd_timer = 0.0
+	_torp_door_port_open = 0.0
+	_torp_door_stbd_open = 0.0
+	if _torp_door_port != null and is_instance_valid(_torp_door_port):
+		_torp_door_port.rotation.z = 0.0
+	if _torp_door_stbd != null and is_instance_valid(_torp_door_stbd):
+		_torp_door_stbd.rotation.z = 0.0
+
+	# Reset weapon cooldowns, ammo, cursors & turret orientations
+	_cd_vls = 0.0
+	_cd_130mm = 0.0
+	_cd_ciws = 0.0
+	_cd_torp = 0.0
+	reload_all_weapons(true)
+	_active_weapon = "130mm"
+	_chase_cam_enabled = false
+	_gun130_yaw_curr = 0.0
+	_gun130_yaw_tgt = 0.0
+	_gun130_pitch_curr = 0.06
+	_gun130_pitch_tgt = 0.06
+	_gun130_recoil = 0.0
+	_apply_gun130_transforms()
+	_ciws_port_yaw_curr = 0.0
+	_ciws_port_yaw_tgt = 0.0
+	_ciws_stbd_yaw_curr = 0.0
+	_ciws_stbd_yaw_tgt = 0.0
+	if _ciws_port_pivot != null and is_instance_valid(_ciws_port_pivot):
+		_ciws_port_pivot.rotation.y = 0.0
+	if _ciws_stbd_pivot != null and is_instance_valid(_ciws_stbd_pivot):
+		_ciws_stbd_pivot.rotation.y = 0.0
+
+	# Reset helm, autopilot, hydrodynamics, wake & return cleanly to home berth
+	stop_autopilot()
+	_rth_stage = 0
+	_ap_silent = false
+	_eot_norm = 0.0
+	_rudder_cmd = 0.0
+	_kb_rudder_active = false
+	_sm_heave = 0.0
+	_sm_pitch = 0.0
+	_sm_roll = 0.0
+	_bow_slam_factor = 0.0
+	_slam_cooldown = 0.0
+	_bow_spray_timer = 0.0
+	_world_vel = Vector3.ZERO
+	global_position = HOME_BERTH_POS
+	_yaw = HOME_BERTH_YAW
+	rotation = Vector3(0.0, _yaw, 0.0)
+	if _hull_root != null and is_instance_valid(_hull_root):
+		_hull_root.position = Vector3.ZERO
+		_hull_root.rotation = Vector3.ZERO
+	if _hydro != null:
+		_hydro.reset_motion(false)
+	if _bow_spray != null and is_instance_valid(_bow_spray):
+		_bow_spray.emitting = false
+	if _boil_mi != null and is_instance_valid(_boil_mi):
+		_boil_mi.visible = false
+	if _wake_trail != null and is_instance_valid(_wake_trail) and _wake_trail.has_method("clear_trail"):
+		_wake_trail.call("clear_trail")
+	if _engine_player != null and is_instance_valid(_engine_player) and _engine_player.playing:
+		_engine_player.stop()
+	if _ka27_heli != null and is_instance_valid(_ka27_heli) and _ka27_heli.has_method("reset_for_session"):
+		_ka27_heli.call("reset_for_session")
+	_update_deck_walk_prompt_ui()
+	_update_bridge_watch_visibility()
+
+
 # ==============================================================================
 # TELEMETRY & SAVE / LOAD (ZERO-ALLOC TELEMETRY + SAVEMANAGER.GD COMPATIBLE)
 # ==============================================================================
@@ -2676,6 +2908,7 @@ func get_vessel_telemetry_dict() -> Dictionary:
 	_telemetry_dict["eot_norm"] = _eot_norm
 	_telemetry_dict["eot_label"] = _format_eot_label(_eot_norm)
 	_telemetry_dict["rudder_norm"] = rudder_n
+	_telemetry_dict["rudder_cmd"] = _rudder_cmd
 	_telemetry_dict["rudder_deg"] = rudder_n * 35.0
 	_telemetry_dict["heel_deg"] = heel_deg
 	_telemetry_dict["drift_deg"] = drift_deg
@@ -2733,6 +2966,7 @@ func export_save_dict() -> Dictionary:
 func import_save_dict(d: Dictionary) -> void:
 	if d.is_empty():
 		return
+	clear_active_projectiles()
 	var sx: float = float(d.get("x", HOME_BERTH_POS.x))
 	var sz: float = float(d.get("z", HOME_BERTH_POS.z))
 	if not is_finite(sx) or not is_finite(sz) or Vector2(sx, sz).length() > WORLD_BOUNDS_LIMIT:
@@ -2947,31 +3181,43 @@ func _physics_process(delta: float) -> void:
 			turn_in += 1.0
 		if absf(turn_in) > 0.01:
 			stop_autopilot()
+			_kb_rudder_active = true
 			_rudder_cmd = clampf(move_toward(_rudder_cmd, turn_in, 2.2 * dt), -1.0, 1.0)
-		elif _autopilot_mode == "manual" and not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
-			# Gentle keyboard rudder recenter when keyboard released
-			pass
+		elif _autopilot_mode == "manual" and _kb_rudder_active and not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
+			# Gentle keyboard rudder recenter when A/D released (preserves touch/HUD helm slider drags!)
+			_rudder_cmd = move_toward(_rudder_cmd, 0.0, 1.45 * dt)
+			if absf(_rudder_cmd) <= 0.005:
+				_rudder_cmd = 0.0
+				_kb_rudder_active = false
 
+	var prev_pos: Vector3 = global_position
+	var rth_stage2_tick: bool = (_autopilot_mode == "rth" and _rth_stage == 2)
 	if _autopilot_mode != "manual":
 		_step_autopilot(dt)
 
-	# 3-DOF CODAG Ship Hydrodynamics (0 heap allocs!)
-	var prev_pos: Vector3 = global_position
-	var fwd_xz := Vector2(-sin(_yaw), -cos(_yaw))
-	var right_xz := Vector2(cos(_yaw), -sin(_yaw))
-	var wave_orb_slope := Vector4.ZERO
-	var calm_factor: float = 1.0
-	if OceanPhysics != null:
-		wave_orb_slope = OceanPhysics.sample_wave_orbital_and_slope(global_position.x, global_position.z)
-		calm_factor = OceanPhysics.get_ocean_calm_factor(global_position.x, global_position.z)
-	_hydro.step(dt, _eot_norm, _rudder_cmd, fwd_xz, right_xz, wave_orb_slope, _bow_slam_factor, calm_factor)
-	_yaw = wrapf(_yaw + _hydro.yaw_rate * dt, -PI, PI)
-	var next_x: float = global_position.x + _hydro.world_vel_xz.x * dt
-	var next_z: float = global_position.z + _hydro.world_vel_xz.y * dt
+	# 3-DOF CODAG Ship Hydrodynamics (0 heap allocs! Skip velocity accumulation while RTH Stage 2 lerps cleanly into berth)
+	if not rth_stage2_tick and not (_autopilot_mode == "rth" and _rth_stage == 2):
+		var fwd_xz := Vector2(-sin(_yaw), -cos(_yaw))
+		var right_xz := Vector2(cos(_yaw), -sin(_yaw))
+		var wave_orb_slope := Vector4.ZERO
+		var calm_factor: float = 1.0
+		if OceanPhysics != null:
+			wave_orb_slope = OceanPhysics.sample_wave_orbital_and_slope(global_position.x, global_position.z)
+			calm_factor = OceanPhysics.get_ocean_calm_factor(global_position.x, global_position.z)
+		_hydro.step(dt, _eot_norm, _rudder_cmd, fwd_xz, right_xz, wave_orb_slope, _bow_slam_factor, calm_factor)
+		_yaw = wrapf(_yaw + _hydro.yaw_rate * dt, -PI, PI)
+		var next_x: float = global_position.x + _hydro.world_vel_xz.x * dt
+		var next_z: float = global_position.z + _hydro.world_vel_xz.y * dt
 
-	# Collision avoidance & 6800m world bounds
-	var pushed: Vector2 = _clamp_and_resolve_obstacles(Vector2(next_x, next_z))
-	global_position = Vector3(pushed.x, 0.0, pushed.y)
+		# Collision avoidance & 6800m world bounds
+		var pushed: Vector2 = _clamp_and_resolve_obstacles(Vector2(next_x, next_z))
+		global_position = Vector3(pushed.x, 0.0, pushed.y)
+	else:
+		# Keep RTH Stage 2 slide strictly east of Outer Frigate Pier corner (x >= 392.0) with zero hydro drift
+		if global_position.x < 392.0:
+			global_position.x = 392.0
+		if _hydro != null:
+			_hydro.world_vel_xz = Vector2.ZERO
 	rotation = Vector3(0.0, _yaw, 0.0)
 	_world_vel = (global_position - prev_pos) / dt
 
@@ -3101,9 +3347,13 @@ func _update_mechanical_animations(dt: float) -> void:
 	if _eot_lever_r != null:
 		_eot_lever_r.rotation.x = eot_ang
 
-	# 4. Aft Hangar Rolling Shutter Door (rolls cleanly upward into lintel Y = 10.62)
-	if absf(_hangar_open_curr - _hangar_open_target) > 0.002:
-		_hangar_open_curr = move_toward(_hangar_open_curr, _hangar_open_target, 0.72 * dt)
+	# 4. Aft Hangar Rolling Shutter Door (rolls cleanly upward into lintel Y = 10.62;
+	#    holds safely ajar while Commander is inside hangar so 0% softlock!)
+	var eff_hangar_target: float = _hangar_open_target
+	if _is_commander_inside_hangar():
+		eff_hangar_target = maxf(eff_hangar_target, 0.88)
+	if absf(_hangar_open_curr - eff_hangar_target) > 0.002:
+		_hangar_open_curr = move_toward(_hangar_open_curr, eff_hangar_target, 0.72 * dt)
 		if _hangar_door_pivot != null:
 			_hangar_door_pivot.scale.y = lerpf(1.0, 0.06, _hangar_open_curr)
 
@@ -3225,15 +3475,25 @@ func _update_weapons_and_vfx(dt: float) -> void:
 		var hit_shore: bool = false
 		var hit: bool = false
 		var hit_pos: Vector3 = pos
-		# Check Dao Da Lon real terrain height if near training island
+		# Check Dao Da Lon real terrain height using LOCAL coordinates (d_dl_x, d_dl_z)!
 		var d_dl_x: float = pos.x - 2850.0
 		var d_dl_z: float = pos.z + 2450.0
 		if d_dl_x * d_dl_x + d_dl_z * d_dl_z < 420.0 * 420.0:
-			var terrain_y: float = RuggedTrainingIslandBuilder.sample_da_lon_height(pos.x, pos.z)
-			if terrain_y > 0.4 and pos.y <= terrain_y + 1.2:
+			var prev_p: Vector3 = sh["prev_pos"] as Vector3
+			var mid_x: float = (prev_p.x + pos.x) * 0.5
+			var mid_y: float = (prev_p.y + pos.y) * 0.5
+			var mid_z: float = (prev_p.z + pos.z) * 0.5
+			var mid_ty: float = RuggedTrainingIslandBuilder.sample_da_lon_height(mid_x - 2850.0, mid_z + 2450.0)
+			if mid_ty > 0.4 and mid_y <= mid_ty + 1.2:
 				hit = true
 				hit_shore = true
-				hit_pos = Vector3(pos.x, maxf(terrain_y, pos.y), pos.z)
+				hit_pos = Vector3(mid_x, maxf(mid_ty, mid_y), mid_z)
+			else:
+				var terrain_y: float = RuggedTrainingIslandBuilder.sample_da_lon_height(d_dl_x, d_dl_z)
+				if terrain_y > 0.4 and pos.y <= terrain_y + 1.2:
+					hit = true
+					hit_shore = true
+					hit_pos = Vector3(pos.x, maxf(terrain_y, pos.y), pos.z)
 		if not hit:
 			var wy: float = OceanPhysics.sample_wave_height(pos.x, pos.z) if OceanPhysics != null else 0.0
 			if pos.y <= wy or age >= float(sh["max_age"]):
@@ -3247,14 +3507,24 @@ func _update_weapons_and_vfx(dt: float) -> void:
 			if AudioManager != null and AudioManager.has_method("play_missile_explosion"):
 				AudioManager.play_missile_explosion()
 			var ex_sh: Node = _resolve_exercise_dir()
+			var ex_sh_hit: bool = false
 			if ex_sh != null and ex_sh.has_method("is_exercise_active") and bool(ex_sh.call("is_exercise_active")) and ex_sh.has_method("register_weapon_hit"):
-				ex_sh.call("register_weapon_hit", hit_pos, 38.0, 55.0, "Pháo A-192M 130mm", "HQ-179 Đinh Tiên Hoàng")
+				ex_sh_hit = bool(ex_sh.call("register_weapon_hit", hit_pos, 38.0, 55.0, "Pháo A-192M 130mm", "HQ-179 Đinh Tiên Hoàng"))
+			if not hit_shore and not ex_sh_hit:
+				_apply_non_exercise_sea_hit(hit_pos, 42.0, "Pháo A-192M 130mm", String(sh.get("target_id", "")))
 		else:
 			any_active = true
 
-	# 3. Emit & step pooled Palash CIWS glowing tracers
+	# 3. Emit & step pooled Palash CIWS glowing tracers (live target_id tracking on all 3 burst beats!)
 	if _ciws_burst_timer > 0.0:
 		_ciws_burst_timer = maxf(0.0, _ciws_burst_timer - dt)
+		if not _ciws_target_id.is_empty():
+			var live_ciws_pos: Vector3 = _lookup_live_target_pos(_ciws_target_id, Vector3.INF)
+			if live_ciws_pos.is_finite():
+				_ciws_burst_target = live_ciws_pos
+				var rel_live: Vector3 = _hull_root.to_local(live_ciws_pos)
+				_ciws_port_yaw_tgt = atan2(-(rel_live.x + 4.45), -(rel_live.z - 35.80))
+				_ciws_stbd_yaw_tgt = atan2(-(rel_live.x - 4.45), -(rel_live.z - 35.80))
 		_ciws_emit_accum += dt
 		while _ciws_emit_accum >= 0.045:
 			_ciws_emit_accum -= 0.045
@@ -3265,10 +3535,17 @@ func _update_weapons_and_vfx(dt: float) -> void:
 		_ciws_hit_accum -= dt
 		if _ciws_hit_accum <= 0.0:
 			_ciws_hit_accum = 0.36
-			var ex_cw: Node = _resolve_exercise_dir()
-			if ex_cw != null and ex_cw.has_method("is_exercise_active") and bool(ex_cw.call("is_exercise_active")) and ex_cw.has_method("register_weapon_hit"):
-				if _ciws_burst_target.distance_to(global_position) <= 1850.0:
-					ex_cw.call("register_weapon_hit", _ciws_burst_target, 46.0, 28.0, "Palash CIWS 30mm", "HQ-179 Đinh Tiên Hoàng")
+			if not _ciws_target_id.is_empty():
+				var beat_pos: Vector3 = _lookup_live_target_pos(_ciws_target_id, Vector3.INF)
+				if beat_pos.is_finite():
+					_ciws_burst_target = beat_pos
+			if _ciws_burst_target.distance_to(global_position) <= 1850.0:
+				var ex_cw: Node = _resolve_exercise_dir()
+				var ex_cw_hit: bool = false
+				if ex_cw != null and ex_cw.has_method("is_exercise_active") and bool(ex_cw.call("is_exercise_active")) and ex_cw.has_method("register_weapon_hit"):
+					ex_cw_hit = bool(ex_cw.call("register_weapon_hit", _ciws_burst_target, 46.0, 28.0, "Palash CIWS 30mm", "HQ-179 Đinh Tiên Hoàng"))
+				if not ex_cw_hit:
+					_apply_non_exercise_air_hit(_ciws_burst_target, 72.0, "Palash CIWS 30mm", _ciws_target_id)
 
 	for tr: Dictionary in _ciws_pool:
 		if not bool(tr["active"]):
@@ -3284,7 +3561,7 @@ func _update_weapons_and_vfx(dt: float) -> void:
 		else:
 			any_active = true
 
-	# 4. Step pooled Paket-NK 324mm surface-running torpedoes + bubble wakes
+	# 4. Step pooled Paket-NK 324mm surface-running torpedoes + live target_id homing + island collision!
 	for tp: Dictionary in _torp_pool:
 		if not bool(tp["active"]):
 			continue
@@ -3293,29 +3570,44 @@ func _update_weapons_and_vfx(dt: float) -> void:
 		var spd: float = float(tp["speed"])
 		var age: float = float(tp["age"]) + dt
 		tp["age"] = age
+		var tp_tid: String = String(tp.get("target_id", ""))
 
-		# Homing turn toward target XZ after 1.8s water-entry run
-		if bool(tp["has_target"]) and age > 1.8:
-			var txz: Vector2 = tp["target_xz"] as Vector2
-			var to_t := Vector3(txz.x - p.x, 0.0, txz.y - p.z)
-			var dist_t: float = to_t.length()
-			if dist_t < 24.0:
-				tp["active"] = false
-				if sim != null and sim.has_method("spawn_shore_or_water_impact"):
-					sim.call("spawn_shore_or_water_impact", p, false, 1.45)
-				if AudioManager != null and AudioManager.has_method("play_missile_explosion"):
-					AudioManager.play_missile_explosion()
-				var ex_tp: Node = _resolve_exercise_dir()
-				var ex_tp_hit: bool = false
-				if ex_tp != null and ex_tp.has_method("is_exercise_active") and bool(ex_tp.call("is_exercise_active")) and ex_tp.has_method("register_weapon_hit"):
-					ex_tp_hit = bool(ex_tp.call("register_weapon_hit", p, 36.0, 95.0, "Ngư lôi Paket-NK 324mm", "HQ-179 Đinh Tiên Hoàng"))
-				if not ex_tp_hit:
-					announcement_requested.emit("[HQ-179] Ngư lôi Paket-NK 324mm đánh trúng mục tiêu mặt nước!")
-				continue
-			if dist_t > 1.0:
-				var desired: Vector3 = to_t / dist_t
-				d = d.lerp(desired, minf(1.0, 0.95 * dt)).normalized()
-				tp["dir"] = d
+		# Live target_id tracking & homing turn after 1.5s water-entry run
+		if bool(tp["has_target"]):
+			var actual_txz: Vector2 = tp["target_xz"] as Vector2
+			var steer_txz: Vector2 = actual_txz
+			if not tp_tid.is_empty():
+				var live_tp_pos: Vector3 = _lookup_live_target_pos(tp_tid, Vector3.INF)
+				if live_tp_pos.is_finite():
+					actual_txz = Vector2(live_tp_pos.x, live_tp_pos.z)
+					tp["target_xz"] = actual_txz
+					var live_tp_vel: Vector3 = _lookup_live_target_vel(tp_tid)
+					var est_dist: float = Vector2(actual_txz.x - p.x, actual_txz.y - p.z).length()
+					var lead_t: float = clampf(est_dist / maxf(spd, 20.0), 0.0, 2.5) * 0.55
+					steer_txz = Vector2(actual_txz.x + live_tp_vel.x * lead_t, actual_txz.y + live_tp_vel.z * lead_t)
+			if age > 1.5:
+				var dist_actual: float = Vector2(actual_txz.x - p.x, actual_txz.y - p.z).length()
+				if dist_actual < 26.0:
+					tp["active"] = false
+					if sim != null and sim.has_method("spawn_shore_or_water_impact"):
+						sim.call("spawn_shore_or_water_impact", p, false, 1.45)
+					if AudioManager != null and AudioManager.has_method("play_missile_explosion"):
+						AudioManager.play_missile_explosion()
+					var ex_tp: Node = _resolve_exercise_dir()
+					var ex_tp_hit: bool = false
+					if ex_tp != null and ex_tp.has_method("is_exercise_active") and bool(ex_tp.call("is_exercise_active")) and ex_tp.has_method("register_weapon_hit"):
+						ex_tp_hit = bool(ex_tp.call("register_weapon_hit", p, 36.0, 95.0, "Ngư lôi Paket-NK 324mm", "HQ-179 Đinh Tiên Hoàng"))
+					if not ex_tp_hit:
+						var sea_hit: bool = _apply_non_exercise_sea_hit(p, 42.0, "Ngư lôi Paket-NK 324mm", tp_tid)
+						if not sea_hit:
+							announcement_requested.emit("[HQ-179] Ngư lôi Paket-NK 324mm đánh trúng mục tiêu mặt nước!")
+					continue
+				var to_t := Vector3(steer_txz.x - p.x, 0.0, steer_txz.y - p.z)
+				var dist_t: float = to_t.length()
+				if dist_t > 1.0:
+					var desired: Vector3 = to_t / dist_t
+					d = d.lerp(desired, minf(1.0, 1.45 * dt)).normalized()
+					tp["dir"] = d
 
 		var step_d: float = spd * dt
 		p += d * step_d
@@ -3324,6 +3616,15 @@ func _update_weapons_and_vfx(dt: float) -> void:
 		tp["pos"] = p
 		var dist_tr: float = float(tp["dist_traveled"]) + step_d
 		tp["dist_traveled"] = dist_tr
+
+		# Strict island collision check (Truong Sa + all 6 offshore islands -> NEVER swim through land!)
+		if _is_point_inside_any_island(p.x, p.z):
+			tp["active"] = false
+			if sim != null and sim.has_method("spawn_shore_or_water_impact"):
+				sim.call("spawn_shore_or_water_impact", Vector3(p.x, maxf(wy, 0.5), p.z), true, 1.15)
+			if AudioManager != null and AudioManager.has_method("play_missile_explosion"):
+				AudioManager.play_missile_explosion()
+			continue
 
 		# Shift wake history ring (zero alloc!)
 		var wa: float = float(tp["wake_accum"]) + dt
@@ -3344,8 +3645,11 @@ func _update_weapons_and_vfx(dt: float) -> void:
 			if AudioManager != null and AudioManager.has_method("play_missile_explosion"):
 				AudioManager.play_missile_explosion()
 			var ex_tp_end: Node = _resolve_exercise_dir()
+			var ex_end_hit: bool = false
 			if ex_tp_end != null and ex_tp_end.has_method("is_exercise_active") and bool(ex_tp_end.call("is_exercise_active")) and ex_tp_end.has_method("register_weapon_hit"):
-				ex_tp_end.call("register_weapon_hit", p, 34.0, 85.0, "Ngư lôi Paket-NK 324mm", "HQ-179 Đinh Tiên Hoàng")
+				ex_end_hit = bool(ex_tp_end.call("register_weapon_hit", p, 34.0, 85.0, "Ngư lôi Paket-NK 324mm", "HQ-179 Đinh Tiên Hoàng"))
+			if not ex_end_hit:
+				_apply_non_exercise_sea_hit(p, 38.0, "Ngư lôi Paket-NK 324mm", tp_tid)
 		else:
 			any_active = true
 
@@ -3525,10 +3829,25 @@ func _sync_player_onboard_transform() -> void:
 		(_player_ref as CharacterBody3D).velocity = Vector3.ZERO
 
 
+func _is_commander_inside_hangar() -> bool:
+	if not _is_controlled or _suspended_for_interior or _cam_mode != CamMode.DECK_WALK:
+		return false
+	return (
+		absf(_walk_local_pos.x) <= 3.70
+		and _walk_local_pos.z >= 34.50
+		and _walk_local_pos.z <= 47.70
+		and absf(_walk_local_pos.y - 5.40) < 1.50
+	)
+
+
 func _step_deck_walk(dt: float) -> void:
 	if _is_input_blocked():
 		_touch_move = Vector2.ZERO
 		return
+	# Anti-softlock: if hangar shutter is closing while Commander stands inside, smoothly guide out onto helideck (z = 48.6)!
+	if _is_commander_inside_hangar() and (_hangar_open_target < 0.5 or _hangar_open_curr <= 0.65):
+		_walk_local_pos.z = move_toward(_walk_local_pos.z, 48.60, 6.5 * dt)
+		_walk_local_pos.y = lerpf(_walk_local_pos.y, 5.40, minf(1.0, 14.0 * dt))
 	var in_x: float = _touch_move.x
 	var in_z: float = _touch_move.y
 	if Input.is_key_pressed(KEY_W) or Input.is_key_pressed(KEY_UP):
@@ -3603,17 +3922,17 @@ func _sample_walkable_deck_y(lx: float, lz: float, cur_y: float) -> float:
 	if _is_blocked_on_deck(lx, lz, cur_y):
 		return INF
 
-	# 1. Prioritize exterior staircases when near stair elevation (dy < 1.05m -> smooth climb & descent!)
+	# 1. Prioritize exterior staircases ONLY when inside stair band & close to step elevation (dy < 0.85m!)
 	var best_stair_y: float = INF
-	var best_stair_dy: float = 1.05
+	var best_stair_dy: float = 0.85
 	for i: int in range(_stairs.size()):
 		var st: Dictionary = _stairs[i]
 		var x0: float = float(st["min_x"])
 		var x1: float = float(st["max_x"])
 		var za: float = float(st["z_a"])
 		var zb: float = float(st["z_b"])
-		var z_lo: float = minf(za, zb) - 0.38
-		var z_hi: float = maxf(za, zb) + 0.38
+		var z_lo: float = minf(za, zb) - 0.18
+		var z_hi: float = maxf(za, zb) + 0.18
 		if lx >= x0 and lx <= x1 and lz >= z_lo and lz <= z_hi:
 			var t: float = clampf((lz - za) / (zb - za), 0.0, 1.0) if absf(zb - za) > 0.01 else 0.0
 			var sy: float = lerpf(float(st["y_a"]), float(st["y_b"]), t)
@@ -3734,15 +4053,17 @@ func _step_autopilot(dt: float) -> void:
 					return
 			_rth_stage = 1
 		elif _rth_stage == 1:
-			# Line up South of berth facing North/South glide slot
-			var lineup := Vector2(400.0, 152.0)
-			if cur.distance_to(lineup) < 22.0:
+			# Line up South-East of berth safely clear of Outer Frigate Pier corner (391.6, 158.4)!
+			var lineup := Vector2(404.0, 166.0)
+			if cur.distance_to(lineup) < 20.0 and cur.x >= 392.5:
 				_rth_stage = 2
+				if _hydro != null:
+					_hydro.reset_motion(false)
 			else:
 				_steer_toward_point(lineup, 0.42, 0.22)
 			return
 		else:
-			# Stage 2: Precision PD-damped slide onto HOME_BERTH_POS (392.0, 0.0, 62.0), yaw = PI
+			# Stage 2: Precision damped slide onto HOME_BERTH_POS (392.0, 0.0, 62.0), yaw = PI (x >= 392.0 clear of corner!)
 			var berth := Vector2(HOME_BERTH_POS.x, HOME_BERTH_POS.z)
 			var err: Vector2 = berth - cur
 			var dist: float = err.length()
@@ -3759,13 +4080,13 @@ func _step_autopilot(dt: float) -> void:
 				reload_all_weapons(true)
 				announcement_requested.emit("[HQ-179] Đã cập Cầu Cảng Kỳ Hạm HQ-179 an toàn! Toàn bộ cơ số vũ khí đã được bổ sung đầy.")
 				return
-			# Gentle damped approach blend for zero-overshoot berth contact
+			# Gentle damped approach blend for zero-overshoot berth contact (no hydro drift!)
 			_eot_norm = 0.0
 			_rudder_cmd = 0.0
 			if _hydro != null:
-				_hydro.surge_mps = move_toward(_hydro.surge_mps, 0.0, 4.0 * dt)
-				_hydro.damp_lateral_and_yaw(dt, 6.0)
+				_hydro.reset_motion(false)
 			var step_pos: Vector2 = cur.lerp(berth, minf(1.0, 1.35 * dt))
+			step_pos.x = maxf(step_pos.x, 392.0)
 			global_position = Vector3(step_pos.x, 0.0, step_pos.y)
 			_yaw = lerp_angle(_yaw, HOME_BERTH_YAW, minf(1.0, 1.45 * dt))
 			return
@@ -3918,6 +4239,23 @@ func _resolve_sea_target(explicit_pos: Vector3, fallback_dist: float) -> Diction
 				var ep: Vector3 = ex_near.get("pos", explicit_pos) as Vector3
 				if Vector2(ep.x - explicit_pos.x, ep.z - explicit_pos.z).length() <= 180.0:
 					return {"pos": ep, "id": String(ex_near.get("id", ""))}
+		if _cached_c4isr == null or not is_instance_valid(_cached_c4isr):
+			_cached_c4isr = get_tree().get_first_node_in_group("airspace_c4isr_network")
+		if _cached_c4isr != null and _cached_c4isr.has_method("find_nearest_hostile_track_id") and _cached_c4isr.has_method("get_track_live_pos"):
+			var near_c4: String = String(_cached_c4isr.call("find_nearest_hostile_track_id", "sea", explicit_pos, 180.0))
+			if not near_c4.is_empty():
+				var near_c4_p: Vector3 = _cached_c4isr.call("get_track_live_pos", near_c4, explicit_pos) as Vector3
+				if near_c4_p.is_finite():
+					return {"pos": near_c4_p, "id": near_c4}
+		var sim_e: Node = _resolve_missile_sim()
+		if sim_e != null:
+			var bs_e: Variant = sim_e.get("_barge_state")
+			if bs_e is int and int(bs_e) == 1:
+				var bp_e: Variant = sim_e.get("_barge_pos")
+				if bp_e is Vector3:
+					var bpv: Vector3 = bp_e as Vector3
+					if Vector2(bpv.x - explicit_pos.x, bpv.z - explicit_pos.z).length() <= 180.0:
+						return {"pos": bpv, "id": "barge_target"}
 		return {"pos": explicit_pos, "id": ""}
 
 	# 0. Active Live-Fire Exercise Sea Target
@@ -4038,12 +4376,28 @@ func _resolve_air_target(explicit_id: String, explicit_pos: Vector3) -> Dictiona
 	var ex_dir: Node = _resolve_exercise_dir()
 	var ex_active: bool = (ex_dir != null and ex_dir.has_method("is_exercise_active") and bool(ex_dir.call("is_exercise_active")) and ex_dir.has_method("get_nearest_alive_target"))
 	if explicit_pos.is_finite():
-		if explicit_id.is_empty() and ex_active:
-			var ex_a0: Dictionary = ex_dir.call("get_nearest_alive_target", explicit_pos, "AIR") as Dictionary
-			if not ex_a0.is_empty():
-				var ep0: Vector3 = ex_a0.get("pos", explicit_pos) as Vector3
-				if ep0.distance_to(explicit_pos) <= 220.0:
-					return {"pos": ep0, "id": String(ex_a0.get("id", ""))}
+		if explicit_id.is_empty():
+			if ex_active:
+				var ex_a0: Dictionary = ex_dir.call("get_nearest_alive_target", explicit_pos, "AIR") as Dictionary
+				if not ex_a0.is_empty():
+					var ep0: Vector3 = ex_a0.get("pos", explicit_pos) as Vector3
+					if ep0.distance_to(explicit_pos) <= 220.0:
+						return {"pos": ep0, "id": String(ex_a0.get("id", ""))}
+			if _cached_c4isr == null or not is_instance_valid(_cached_c4isr):
+				_cached_c4isr = get_tree().get_first_node_in_group("airspace_c4isr_network")
+			if _cached_c4isr != null and _cached_c4isr.has_method("find_nearest_hostile_track_id") and _cached_c4isr.has_method("get_track_live_pos"):
+				var near_aid: String = String(_cached_c4isr.call("find_nearest_hostile_track_id", "air", explicit_pos, 220.0))
+				if not near_aid.is_empty():
+					var near_ap: Vector3 = _cached_c4isr.call("get_track_live_pos", near_aid, explicit_pos) as Vector3
+					if near_ap.is_finite():
+						return {"pos": near_ap, "id": near_aid}
+			var sim_a: Node = _resolve_missile_sim()
+			if sim_a != null:
+				var ds_a: Variant = sim_a.get("_drone_state")
+				if ds_a is int and int(ds_a) == 1:
+					var dp_a: Variant = sim_a.get("_drone_pos")
+					if dp_a is Vector3 and (dp_a as Vector3).distance_to(explicit_pos) <= 220.0:
+						return {"pos": dp_a as Vector3, "id": "drone"}
 		return {"pos": explicit_pos, "id": explicit_id}
 
 	# 0. Active Live-Fire Exercise Air Target
@@ -4107,38 +4461,257 @@ func _resolve_air_target(explicit_id: String, explicit_pos: Vector3) -> Dictiona
 
 
 func _resolve_gun_target(explicit_pos: Vector3) -> Dictionary:
+	var ex_dir: Node = _resolve_exercise_dir()
+	var ex_active: bool = (ex_dir != null and ex_dir.has_method("is_exercise_active") and bool(ex_dir.call("is_exercise_active")) and ex_dir.has_method("get_nearest_alive_target"))
 	if explicit_pos.is_finite():
-		return {"pos": explicit_pos, "is_shore": explicit_pos.y >= 1.5}
+		if ex_active:
+			var ex_s0: Dictionary = ex_dir.call("get_nearest_alive_target", explicit_pos, "SEA") as Dictionary
+			if not ex_s0.is_empty():
+				var ep_s: Vector3 = ex_s0.get("pos", explicit_pos) as Vector3
+				if Vector2(ep_s.x - explicit_pos.x, ep_s.z - explicit_pos.z).length() <= 180.0:
+					var sid0: String = String(ex_s0.get("id", ""))
+					return {"pos": ep_s, "is_shore": false, "id": sid0, "vel": _lookup_live_target_vel(sid0)}
+			var ex_sh0: Dictionary = ex_dir.call("get_nearest_alive_target", explicit_pos, "SHORE") as Dictionary
+			if not ex_sh0.is_empty():
+				var ep_sh: Vector3 = ex_sh0.get("pos", explicit_pos) as Vector3
+				if ep_sh.distance_to(explicit_pos) <= 180.0:
+					return {"pos": ep_sh, "is_shore": true, "id": String(ex_sh0.get("id", "")), "vel": Vector3.ZERO}
+		var sea_match: Dictionary = _resolve_sea_target(explicit_pos, 720.0)
+		var sm_id: String = String(sea_match.get("id", ""))
+		if not sm_id.is_empty():
+			return {"pos": sea_match["pos"] as Vector3, "is_shore": false, "id": sm_id, "vel": _lookup_live_target_vel(sm_id)}
+		var dl_dx: float = explicit_pos.x - 2850.0
+		var dl_dz: float = explicit_pos.z + 2450.0
+		var on_da_lon: bool = (dl_dx * dl_dx + dl_dz * dl_dz < 320.0 * 320.0 and RuggedTrainingIslandBuilder.sample_da_lon_height(dl_dx, dl_dz) > 0.5)
+		return {"pos": explicit_pos, "is_shore": on_da_lon, "id": "", "vel": Vector3.ZERO}
 
 	# 0. Active Live-Fire Exercise Sea or Shore target within 2250m
-	var ex_dir: Node = _resolve_exercise_dir()
-	if ex_dir != null and ex_dir.has_method("is_exercise_active") and bool(ex_dir.call("is_exercise_active")) and ex_dir.has_method("get_nearest_alive_target"):
+	if ex_active:
 		var ex_s: Dictionary = ex_dir.call("get_nearest_alive_target", global_position, "SEA") as Dictionary
 		var ex_sh: Dictionary = ex_dir.call("get_nearest_alive_target", global_position, "SHORE") as Dictionary
 		var d_s: float = float(ex_s.get("dist_m", 99999.0)) if not ex_s.is_empty() else 99999.0
 		var d_sh: float = float(ex_sh.get("dist_m", 99999.0)) if not ex_sh.is_empty() else 99999.0
 		if d_s <= d_sh and d_s <= 2250.0:
-			return {"pos": ex_s.get("pos", Vector3.ZERO) as Vector3, "is_shore": false}
+			var es_id: String = String(ex_s.get("id", ""))
+			return {"pos": ex_s.get("pos", Vector3.ZERO) as Vector3, "is_shore": false, "id": es_id, "vel": _lookup_live_target_vel(es_id)}
 		if d_sh <= 2250.0:
-			return {"pos": ex_sh.get("pos", Vector3.ZERO) as Vector3, "is_shore": true}
+			return {"pos": ex_sh.get("pos", Vector3.ZERO) as Vector3, "is_shore": true, "id": String(ex_sh.get("id", "")), "vel": Vector3.ZERO}
 
-	# If near Dao Da Lon (< 1600m), aim at training shore anchor!
+	# If near Dao Da Lon (< 1650m), aim at training shore anchor!
 	if Vector2(global_position.x - 2850.0, global_position.z + 2450.0).length() < 1650.0:
 		var k_res: Dictionary = _resolve_kalibr_target(Vector3.INF)
 		var kp: Vector3 = k_res["pos"] as Vector3
-		if kp.y >= 1.5:
-			return {"pos": kp, "is_shore": true}
+		var k_id: String = String(k_res.get("id", ""))
+		if kp.y >= 1.5 or k_id.begins_with("da_lon"):
+			return {"pos": kp, "is_shore": true, "id": k_id, "vel": Vector3.ZERO}
 
-	# Otherwise engage floating barge / hostile sea track within 1800m or fire 720m ahead
+	# Otherwise engage floating barge / hostile sea track within 1950m or fire 720m ahead
 	var s_res: Dictionary = _resolve_sea_target(Vector3.INF, 720.0)
 	var sp: Vector3 = s_res["pos"] as Vector3
+	var s_id: String = String(s_res.get("id", ""))
 	if global_position.distance_to(sp) > 1950.0:
 		var fwd: Vector3 = -global_basis.z
 		fwd.y = 0.0
 		fwd = fwd.normalized() if fwd.length_squared() > 0.01 else Vector3(0.0, 0.0, 1.0)
 		sp = global_position + fwd * 720.0
 		sp.y = 0.0
-	return {"pos": sp, "is_shore": false}
+		s_id = ""
+	return {"pos": sp, "is_shore": false, "id": s_id, "vel": _lookup_live_target_vel(s_id)}
+
+
+func _lookup_live_target_pos(target_id: String, fallback: Vector3) -> Vector3:
+	if target_id.is_empty():
+		return fallback
+	if target_id.begins_with("EX-"):
+		var ex_dir: Node = _resolve_exercise_dir()
+		if ex_dir != null and ex_dir.has_method("is_target_alive") and bool(ex_dir.call("is_target_alive", target_id)):
+			if ex_dir.has_method("get_target_live_pos"):
+				return ex_dir.call("get_target_live_pos", target_id, fallback) as Vector3
+		return fallback
+	if target_id == "barge_target":
+		var sim_b: Node = _resolve_missile_sim()
+		if sim_b != null:
+			var bs: Variant = sim_b.get("_barge_state")
+			if bs is int and int(bs) == 1:
+				var bp: Variant = sim_b.get("_barge_pos")
+				if bp is Vector3:
+					return bp as Vector3
+		return fallback
+	if target_id == "drone":
+		var sim_d: Node = _resolve_missile_sim()
+		if sim_d != null:
+			var ds: Variant = sim_d.get("_drone_state")
+			if ds is int and int(ds) == 1:
+				var dp: Variant = sim_d.get("_drone_pos")
+				if dp is Vector3:
+					return dp as Vector3
+		return fallback
+	if _cached_c4isr == null or not is_instance_valid(_cached_c4isr):
+		_cached_c4isr = get_tree().get_first_node_in_group("airspace_c4isr_network")
+	if _cached_c4isr != null and _cached_c4isr.has_method("is_track_active") and bool(_cached_c4isr.call("is_track_active", target_id)):
+		if _cached_c4isr.has_method("get_track_live_pos"):
+			return _cached_c4isr.call("get_track_live_pos", target_id, fallback) as Vector3
+	return fallback
+
+
+func _lookup_live_target_vel(target_id: String) -> Vector3:
+	if target_id.is_empty() or target_id == "barge_target" or target_id == "gps_target":
+		return Vector3.ZERO
+	if target_id.begins_with("EX-"):
+		var ex_dir: Node = _resolve_exercise_dir()
+		if ex_dir != null and ex_dir.has_method("get_target_live_vel"):
+			return ex_dir.call("get_target_live_vel", target_id) as Vector3
+		return Vector3.ZERO
+	if target_id == "drone":
+		var sim_d: Node = _resolve_missile_sim()
+		if sim_d != null:
+			var ds: Variant = sim_d.get("_drone_state")
+			if ds is int and int(ds) == 1:
+				var dv: Variant = sim_d.get("_drone_vel")
+				if dv is Vector3:
+					return dv as Vector3
+		return Vector3.ZERO
+	if _cached_c4isr == null or not is_instance_valid(_cached_c4isr):
+		_cached_c4isr = get_tree().get_first_node_in_group("airspace_c4isr_network")
+	if _cached_c4isr != null and _cached_c4isr.has_method("is_track_active") and bool(_cached_c4isr.call("is_track_active", target_id)):
+		if _cached_c4isr.has_method("get_track_live_vel"):
+			return _cached_c4isr.call("get_track_live_vel", target_id) as Vector3
+	return Vector3.ZERO
+
+
+func _is_point_inside_any_island(wx: float, wz: float) -> bool:
+	if OceanPhysics != null:
+		if OceanPhysics.has_method("is_inside_island_plateau") and bool(OceanPhysics.is_inside_island_plateau(wx, wz, 0.04)):
+			return true
+		for m: Vector4 in OceanPhysics.SAT_ISLAND_MASKS:
+			if m.z <= 1.0 or m.w <= 1.0:
+				continue
+			var dx: float = (wx - m.x) / m.z
+			var dz: float = (wz - m.y) / m.w
+			if dx * dx + dz * dz <= 1.04:
+				return true
+	return false
+
+
+func _apply_non_exercise_sea_hit(hit_pos: Vector3, radius_m: float, weapon_label: String, target_id: String = "") -> bool:
+	var scored: bool = false
+	var sim: Node = _resolve_missile_sim()
+	if sim != null:
+		var bs_v: Variant = sim.get("_barge_state")
+		if bs_v is int and int(bs_v) == 1:
+			var bxz_v: Variant = sim.get("_barge_xz")
+			if bxz_v is Vector2:
+				var bxz: Vector2 = bxz_v as Vector2
+				if Vector2(hit_pos.x - bxz.x, hit_pos.z - bxz.y).length() <= maxf(radius_m, 40.0):
+					sim.set("_barge_state", 2)
+					sim.set("_barge_state_t", 0.0)
+					sim.set("_bastion_locked", false)
+					var blbl: String = String(sim.get("_barge_label")) if sim.get("_barge_label") != null else "Bia tàu mục tiêu"
+					announcement_requested.emit("[HQ-179] TRÚNG ĐÍCH! %s đánh chìm %s tại (%.0f, %.0f)!" % [weapon_label, blbl, hit_pos.x, hit_pos.z])
+					scored = true
+
+	if _cached_c4isr == null or not is_instance_valid(_cached_c4isr):
+		_cached_c4isr = get_tree().get_first_node_in_group("airspace_c4isr_network")
+	if _cached_c4isr != null and _cached_c4isr.has_method("get_active_tracks"):
+		var tracks_v: Variant = _cached_c4isr.call("get_active_tracks")
+		if tracks_v is Array:
+			var matched_tr: Dictionary = {}
+			var best_d: float = maxf(radius_m, 48.0)
+			for tr_v: Variant in tracks_v:
+				if not (tr_v is Dictionary):
+					continue
+				var tr: Dictionary = tr_v as Dictionary
+				if not bool(tr.get("active", false)) or bool(tr.get("retreating", false)) or bool(tr.get("is_exercise", false)):
+					continue
+				var dom: String = String(tr.get("domain", "")).to_upper()
+				if dom != "SEA":
+					continue
+				var iff_s: String = String(tr.get("iff", ""))
+				var tp_s: String = String(tr.get("type", ""))
+				if iff_s == "CIVIL_SAFE" or iff_s == "FRIENDLY" or tp_s == "CIVIL-UNID":
+					continue
+				var tp: Vector3 = tr.get("pos", Vector3.ZERO) as Vector3
+				var d: float = Vector2(tp.x - hit_pos.x, tp.z - hit_pos.z).length()
+				var tid_s: String = String(tr.get("id", ""))
+				var eff_rad: float = maxf(best_d, 62.0) if (not target_id.is_empty() and tid_s == target_id) else best_d
+				if d <= eff_rad:
+					best_d = d
+					matched_tr = tr
+			if not matched_tr.is_empty():
+				var cs: String = String(matched_tr.get("callsign", "Mục tiêu biển"))
+				if _cached_c4isr.has_method("_retire_track_cleanly"):
+					_cached_c4isr.call("_retire_track_cleanly", matched_tr, true)
+				if _cached_c4isr.has_method("_refresh_c4isr_snapshot"):
+					_cached_c4isr.call("_refresh_c4isr_snapshot", 0.0)
+				announcement_requested.emit("[HQ-179 · C4ISR] TRÚNG ĐÍCH! %s tiêu diệt %s — khôi phục vùng biển Trường Sa an toàn!" % [weapon_label, cs])
+				scored = true
+	return scored
+
+
+func _apply_non_exercise_air_hit(hit_pos: Vector3, radius_m: float, weapon_label: String, target_id: String = "") -> bool:
+	var scored: bool = false
+	var sim: Node = _resolve_missile_sim()
+	if sim != null:
+		var ds_v: Variant = sim.get("_drone_state")
+		if ds_v is int and int(ds_v) == 1:
+			var dp_v: Variant = sim.get("_drone_pos")
+			if dp_v is Vector3:
+				var dp: Vector3 = dp_v as Vector3
+				var d_dr: float = dp.distance_to(hit_pos)
+				if d_dr <= maxf(radius_m, 72.0) and dp.distance_to(global_position) <= 1850.0:
+					sim.set("_drone_state", 2)
+					sim.set("_drone_shot_t", 0.0)
+					sim.set("_s400_locked", false)
+					if sim.has_method("_spawn_vfx_event"):
+						sim.call("_spawn_vfx_event", dp, "airburst", 0.85)
+					if AudioManager != null and AudioManager.has_method("play_missile_explosion"):
+						AudioManager.play_missile_explosion()
+					announcement_requested.emit("[HQ-179 · %s] ĐÁNH CHẶN THÀNH CÔNG! Bắn hạ máy bay mục tiêu ở độ cao %.0fm!" % [weapon_label, dp.y])
+					scored = true
+
+	if _cached_c4isr == null or not is_instance_valid(_cached_c4isr):
+		_cached_c4isr = get_tree().get_first_node_in_group("airspace_c4isr_network")
+	if _cached_c4isr != null and _cached_c4isr.has_method("get_active_tracks"):
+		var tracks_v: Variant = _cached_c4isr.call("get_active_tracks")
+		if tracks_v is Array:
+			var matched_tr: Dictionary = {}
+			var best_d: float = maxf(radius_m, 75.0)
+			for tr_v: Variant in tracks_v:
+				if not (tr_v is Dictionary):
+					continue
+				var tr: Dictionary = tr_v as Dictionary
+				if not bool(tr.get("active", false)) or bool(tr.get("retreating", false)) or bool(tr.get("is_exercise", false)):
+					continue
+				var dom: String = String(tr.get("domain", "")).to_upper()
+				if dom != "AIR":
+					continue
+				var iff_s: String = String(tr.get("iff", ""))
+				var tp_s: String = String(tr.get("type", ""))
+				if iff_s == "CIVIL_SAFE" or iff_s == "FRIENDLY" or tp_s == "CIVIL-UNID":
+					continue
+				var tp: Vector3 = tr.get("pos", Vector3.ZERO) as Vector3
+				if tp.distance_to(global_position) > 1850.0:
+					continue
+				var d: float = tp.distance_to(hit_pos)
+				var tid_s: String = String(tr.get("id", ""))
+				var eff_rad: float = maxf(best_d, 95.0) if (not target_id.is_empty() and tid_s == target_id) else best_d
+				if d <= eff_rad:
+					best_d = d
+					matched_tr = tr
+			if not matched_tr.is_empty():
+				var cs: String = String(matched_tr.get("callsign", "Mục tiêu bay"))
+				var mpos: Vector3 = matched_tr.get("pos", hit_pos) as Vector3
+				if _cached_c4isr.has_method("_retire_track_cleanly"):
+					_cached_c4isr.call("_retire_track_cleanly", matched_tr, true)
+				if _cached_c4isr.has_method("_refresh_c4isr_snapshot"):
+					_cached_c4isr.call("_refresh_c4isr_snapshot", 0.0)
+				if sim != null and sim.has_method("_spawn_vfx_event"):
+					sim.call("_spawn_vfx_event", mpos, "airburst", 0.85)
+				if AudioManager != null and AudioManager.has_method("play_missile_explosion"):
+					AudioManager.play_missile_explosion()
+				announcement_requested.emit("[HQ-179 · C4ISR] ĐÁNH CHẶN THÀNH CÔNG! %s bắn hạ %s ở độ cao %.0fm!" % [weapon_label, cs, maxf(mpos.y, 0.0)])
+				scored = true
+	return scored
 
 
 static func _format_eot_label(eot: float) -> String:

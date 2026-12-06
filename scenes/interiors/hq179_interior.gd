@@ -134,12 +134,17 @@ var _fire_ctrl_layer: CanvasLayer = null
 var _fire_safe_root: Control = null
 var _panel_backdrop: ColorRect = null
 var _panel_card: PanelContainer = null
+var _panel_title_lbl: Label = null
 var _panel_lbl_sub: Label = null
 var _panel_lbl_status: Label = null
+var _panel_close_btn: Button = null
 var _btn_live_cam_toggle: Button = null
 var _btn_watch_deck: Button = null
 var _weapon_buttons: Dictionary = {} # weapon_id -> Button
 var _live_cam_bar: Control = null
+var _live_cam_top_badge: PanelContainer = null
+var _live_cam_tr_hb: HBoxContainer = null
+var _live_cam_bot_hb: HBoxContainer = null
 var _live_cam_badge_lbl: Label = null
 var _live_cam_angle_btn: Button = null
 var _live_cam_return_btn: Button = null
@@ -422,11 +427,16 @@ func _exit_tree() -> void:
 	_fire_safe_root = null
 	_panel_backdrop = null
 	_panel_card = null
+	_panel_title_lbl = null
 	_panel_lbl_sub = null
 	_panel_lbl_status = null
+	_panel_close_btn = null
 	_btn_live_cam_toggle = null
 	_btn_watch_deck = null
 	_live_cam_bar = null
+	_live_cam_top_badge = null
+	_live_cam_tr_hb = null
+	_live_cam_bot_hb = null
 	_live_cam_badge_lbl = null
 	_live_cam_angle_btn = null
 	_live_cam_return_btn = null
@@ -2901,25 +2911,30 @@ func _build_cic_obs_camera_and_ui() -> void:
 	title_vb.add_theme_constant_override("separation", 1)
 	h_row.add_child(title_vb)
 
-	var lbl_t := Label.new()
-	lbl_t.text = "ĐÀI HỎA LỰC TÍCH HỢP CIC · HQ-179 ĐINH TIÊN HOÀNG"
-	lbl_t.add_theme_font_size_override("font_size", 14)
-	lbl_t.add_theme_color_override("font_color", Color(0.98, 0.88, 0.44))
-	title_vb.add_child(lbl_t)
+	_panel_title_lbl = Label.new()
+	_panel_title_lbl.text = "ĐÀI HỎA LỰC TÍCH HỢP CIC · HQ-179 ĐINH TIÊN HOÀNG"
+	_panel_title_lbl.add_theme_font_size_override("font_size", 14)
+	_panel_title_lbl.add_theme_color_override("font_color", Color(0.98, 0.88, 0.44))
+	_panel_title_lbl.clip_text = true
+	_panel_title_lbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	title_vb.add_child(_panel_title_lbl)
 
 	_panel_lbl_sub = Label.new()
 	_panel_lbl_sub.text = "0.0 KT · HDG 180° · UKC 13.3m · VLS 48/48"
 	_panel_lbl_sub.add_theme_font_size_override("font_size", 11)
 	_panel_lbl_sub.add_theme_color_override("font_color", Color(0.68, 0.92, 1.0))
+	_panel_lbl_sub.clip_text = true
+	_panel_lbl_sub.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	title_vb.add_child(_panel_lbl_sub)
 
-	var btn_close := TacticalHUDWidgets.make_naval_btn("Đóng", Vector2(72, 40), _style_danger, _style_pressed, Color(1.0, 0.92, 0.90), "exit", Color(1.0, 0.80, 0.76), 12)
-	btn_close.pressed.connect(_close_fire_panel)
-	h_row.add_child(btn_close)
+	_panel_close_btn = TacticalHUDWidgets.make_naval_btn("Đóng", Vector2(68, 38), _style_danger, _style_pressed, Color(1.0, 0.92, 0.90), "exit", Color(1.0, 0.80, 0.76), 12)
+	_panel_close_btn.clip_text = true
+	_panel_close_btn.pressed.connect(_close_fire_panel)
+	h_row.add_child(_panel_close_btn)
 
 	# Row 1: 4 VLS Missile Systems (Oniks, Kalibr, 9M96E2, 9M96D)
 	var row_vls := HBoxContainer.new()
-	row_vls.add_theme_constant_override("separation", 6)
+	row_vls.add_theme_constant_override("separation", 5)
 	row_vls.alignment = BoxContainer.ALIGNMENT_CENTER
 	vb.add_child(row_vls)
 
@@ -2931,15 +2946,16 @@ func _build_cic_obs_camera_and_ui() -> void:
 	]
 	for ws: Array in w_specs_1:
 		var wid: String = str(ws[0])
-		var b := TacticalHUDWidgets.make_naval_btn(str(ws[1]), Vector2(124, 46), ws[4] as StyleBox, _style_pressed, Color(0.96, 0.99, 1.0), str(ws[2]), ws[3] as Color, 11)
+		var b := TacticalHUDWidgets.make_naval_btn(str(ws[1]), Vector2(72, 42), ws[4] as StyleBox, _style_pressed, Color(0.96, 0.99, 1.0), str(ws[2]), ws[3] as Color, 11)
 		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		b.clip_text = true
 		b.pressed.connect(_on_cic_weapon_pressed.bind(wid))
 		row_vls.add_child(b)
 		_weapon_buttons[wid] = b
 
 	# Row 2: 130mm Naval Gun, Palash CIWS, Paket-NK Torpedoes
 	var row_gun := HBoxContainer.new()
-	row_gun.add_theme_constant_override("separation", 6)
+	row_gun.add_theme_constant_override("separation", 5)
 	row_gun.alignment = BoxContainer.ALIGNMENT_CENTER
 	vb.add_child(row_gun)
 
@@ -2950,20 +2966,21 @@ func _build_cic_obs_camera_and_ui() -> void:
 	]
 	for ws: Array in w_specs_2:
 		var wid: String = str(ws[0])
-		var b := TacticalHUDWidgets.make_naval_btn(str(ws[1]), Vector2(150, 46), ws[4] as StyleBox, _style_pressed, Color(0.96, 0.99, 1.0), str(ws[2]), ws[3] as Color, 11)
+		var b := TacticalHUDWidgets.make_naval_btn(str(ws[1]), Vector2(88, 42), ws[4] as StyleBox, _style_pressed, Color(0.96, 0.99, 1.0), str(ws[2]), ws[3] as Color, 11)
 		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		b.clip_text = true
 		b.pressed.connect(_on_cic_weapon_pressed.bind(wid))
 		row_gun.add_child(b)
 		_weapon_buttons[wid] = b
 
 	# Row 3: Live Cam Toggle + Direct Watch Bow VLS Deck Button
 	var row_cam := HBoxContainer.new()
-	row_cam.add_theme_constant_override("separation", 6)
+	row_cam.add_theme_constant_override("separation", 5)
 	vb.add_child(row_cam)
 
 	_btn_live_cam_toggle = TacticalHUDWidgets.make_naval_btn(
 		"Live Cam Ống Phóng & Bám Đuôi: BẬT",
-		Vector2(240, 44),
+		Vector2(140, 40),
 		_style_active,
 		_style_pressed,
 		Color(0.94, 1.0, 1.0),
@@ -2972,12 +2989,13 @@ func _build_cic_obs_camera_and_ui() -> void:
 		11
 	)
 	_btn_live_cam_toggle.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_btn_live_cam_toggle.clip_text = true
 	_btn_live_cam_toggle.pressed.connect(_on_toggle_live_cam_pref)
 	row_cam.add_child(_btn_live_cam_toggle)
 
 	_btn_watch_deck = TacticalHUDWidgets.make_naval_btn(
 		"Xem Boong VLS Trực Tiếp",
-		Vector2(180, 44),
+		Vector2(124, 40),
 		_style_gold,
 		_style_pressed,
 		Color(1.0, 0.96, 0.82),
@@ -2985,7 +3003,8 @@ func _build_cic_obs_camera_and_ui() -> void:
 		Color(1.0, 0.88, 0.44),
 		11
 	)
-	_btn_watch_deck.pressed.connect(func() -> void: _enter_cic_live_cam(0))
+	_btn_watch_deck.clip_text = true
+	_btn_watch_deck.pressed.connect(func() -> void: _enter_cic_live_cam(0, false))
 	row_cam.add_child(_btn_watch_deck)
 
 	_panel_lbl_status = Label.new()
@@ -2995,7 +3014,7 @@ func _build_cic_obs_camera_and_ui() -> void:
 	_panel_lbl_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	vb.add_child(_panel_lbl_status)
 
-	# --- B. Layer-1 Live Cam Floating Bar (visible ONLY during _cic_live_cam_active) ---
+	# --- B. Layer-1 Live Cam Floating Bar (visible ONLY during _cic_live_cam_active, 100% responsive!) ---
 	_live_cam_bar = Control.new()
 	_live_cam_bar.name = "CICLiveCamBar"
 	_live_cam_bar.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -3003,53 +3022,51 @@ func _build_cic_obs_camera_and_ui() -> void:
 	_live_cam_bar.visible = false
 	_fire_safe_root.add_child(_live_cam_bar)
 
-	# Top-Left Status Badge
-	var top_badge := PanelContainer.new()
-	top_badge.add_theme_stylebox_override("panel", _style_glass)
-	top_badge.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	top_badge.anchor_left = 0.0; top_badge.anchor_top = 0.0
-	top_badge.anchor_right = 0.0; top_badge.anchor_bottom = 0.0
-	top_badge.offset_left = 0.0; top_badge.offset_top = 0.0
-	top_badge.offset_right = 330.0; top_badge.offset_bottom = 44.0
-	_live_cam_bar.add_child(top_badge)
+	# Top-Left Status Badge (dynamically bounded in _refresh_fire_ui_layout -> 0px overlap!)
+	_live_cam_top_badge = PanelContainer.new()
+	_live_cam_top_badge.add_theme_stylebox_override("panel", _style_glass)
+	_live_cam_top_badge.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_live_cam_top_badge.anchor_left = 0.0; _live_cam_top_badge.anchor_top = 0.0
+	_live_cam_top_badge.anchor_right = 0.0; _live_cam_top_badge.anchor_bottom = 0.0
+	_live_cam_bar.add_child(_live_cam_top_badge)
 
 	_live_cam_badge_lbl = Label.new()
 	_live_cam_badge_lbl.text = "LIVE CAM BOONG VLS HQ-179 · LAYER 1 TRỰC TIẾP"
 	_live_cam_badge_lbl.add_theme_font_size_override("font_size", 12)
 	_live_cam_badge_lbl.add_theme_color_override("font_color", Color(0.46, 0.96, 1.0))
 	_live_cam_badge_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_live_cam_badge_lbl.clip_text = true
+	_live_cam_badge_lbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	_live_cam_badge_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	top_badge.add_child(_live_cam_badge_lbl)
+	_live_cam_top_badge.add_child(_live_cam_badge_lbl)
 
 	# Top-Right Controls: Switch Cam Angle + [Quay Lai Phong CIC]
-	var tr_hb := HBoxContainer.new()
-	tr_hb.alignment = BoxContainer.ALIGNMENT_END
-	tr_hb.add_theme_constant_override("separation", 6)
-	tr_hb.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	tr_hb.anchor_left = 1.0; tr_hb.anchor_top = 0.0
-	tr_hb.anchor_right = 1.0; tr_hb.anchor_bottom = 0.0
-	tr_hb.offset_left = -316.0; tr_hb.offset_top = 0.0
-	tr_hb.offset_right = 0.0; tr_hb.offset_bottom = 46.0
-	_live_cam_bar.add_child(tr_hb)
+	_live_cam_tr_hb = HBoxContainer.new()
+	_live_cam_tr_hb.alignment = BoxContainer.ALIGNMENT_END
+	_live_cam_tr_hb.add_theme_constant_override("separation", 6)
+	_live_cam_tr_hb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_live_cam_tr_hb.anchor_left = 1.0; _live_cam_tr_hb.anchor_top = 0.0
+	_live_cam_tr_hb.anchor_right = 1.0; _live_cam_tr_hb.anchor_bottom = 0.0
+	_live_cam_bar.add_child(_live_cam_tr_hb)
 
-	_live_cam_angle_btn = TacticalHUDWidgets.make_naval_btn("Đổi Góc Cam", Vector2(114, 44), _style_btn, _style_pressed, Color(0.94, 0.99, 1.0), "eye", Color(0.56, 0.95, 1.0), 11)
+	_live_cam_angle_btn = TacticalHUDWidgets.make_naval_btn("Đổi Góc Cam", Vector2(96, 40), _style_btn, _style_pressed, Color(0.94, 0.99, 1.0), "eye", Color(0.56, 0.95, 1.0), 11)
+	_live_cam_angle_btn.clip_text = true
 	_live_cam_angle_btn.pressed.connect(_on_cycle_obs_cam_angle)
-	tr_hb.add_child(_live_cam_angle_btn)
+	_live_cam_tr_hb.add_child(_live_cam_angle_btn)
 
-	_live_cam_return_btn = TacticalHUDWidgets.make_naval_btn("[Quay Lại Phòng CIC]", Vector2(174, 44), _style_danger, _style_pressed, Color(1.0, 0.94, 0.92), "door", Color(1.0, 0.82, 0.76), 12)
+	_live_cam_return_btn = TacticalHUDWidgets.make_naval_btn("[Quay Lại Phòng CIC]", Vector2(128, 40), _style_danger, _style_pressed, Color(1.0, 0.94, 0.92), "door", Color(1.0, 0.82, 0.76), 12)
+	_live_cam_return_btn.clip_text = true
 	_live_cam_return_btn.pressed.connect(exit_cic_live_cam)
-	tr_hb.add_child(_live_cam_return_btn)
+	_live_cam_tr_hb.add_child(_live_cam_return_btn)
 
-	# Bottom-Center Quick-Fire Dock while watching Layer-1 Deck Cam
-	var bot_hb := HBoxContainer.new()
-	bot_hb.alignment = BoxContainer.ALIGNMENT_CENTER
-	bot_hb.add_theme_constant_override("separation", 5)
-	bot_hb.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	bot_hb.anchor_left = 0.5; bot_hb.anchor_top = 1.0
-	bot_hb.anchor_right = 0.5; bot_hb.anchor_bottom = 1.0
-	bot_hb.offset_left = -305.0; bot_hb.offset_top = -48.0
-	bot_hb.offset_right = 305.0; bot_hb.offset_bottom = 0.0
-	_live_cam_bar.add_child(bot_hb)
+	# Bottom-Center Quick-Fire Dock while watching Layer-1 Deck Cam (responsive width <= safe_w!)
+	_live_cam_bot_hb = HBoxContainer.new()
+	_live_cam_bot_hb.alignment = BoxContainer.ALIGNMENT_CENTER
+	_live_cam_bot_hb.add_theme_constant_override("separation", 5)
+	_live_cam_bot_hb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_live_cam_bot_hb.anchor_left = 0.5; _live_cam_bot_hb.anchor_top = 1.0
+	_live_cam_bot_hb.anchor_right = 0.5; _live_cam_bot_hb.anchor_bottom = 1.0
+	_live_cam_bar.add_child(_live_cam_bot_hb)
 
 	var qspecs: Array[Array] = [
 		["oniks", "Oniks", _style_orange],
@@ -3061,9 +3078,11 @@ func _build_cic_obs_camera_and_ui() -> void:
 	]
 	for qs: Array in qspecs:
 		var wid: String = str(qs[0])
-		var qb := TacticalHUDWidgets.make_naval_btn(str(qs[1]), Vector2(88, 42), qs[2] as StyleBox, _style_pressed, Color(0.96, 0.99, 1.0), "", Color.WHITE, 11)
+		var qb := TacticalHUDWidgets.make_naval_btn(str(qs[1]), Vector2(54, 40), qs[2] as StyleBox, _style_pressed, Color(0.96, 0.99, 1.0), "", Color.WHITE, 11)
+		qb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		qb.clip_text = true
 		qb.pressed.connect(_on_cic_weapon_pressed.bind(wid))
-		bot_hb.add_child(qb)
+		_live_cam_bot_hb.add_child(qb)
 		_live_cam_quick_btns[wid] = qb
 
 	var vp := get_viewport()
@@ -3083,19 +3102,102 @@ func _refresh_fire_ui_layout() -> void:
 	var vs := vp.get_visible_rect().size
 	if vs.x < 10.0 or vs.y < 10.0:
 		return
-	var pad := 8.0 if vs.y < 360.0 else 12.0
+	var pad := 6.0 if vs.y < 360.0 else 10.0
 	TacticalHUDWidgets.apply_ios_safe_area(_fire_safe_root, vp, pad)
 	var safe_w := maxf(320.0, vs.x - _fire_safe_root.offset_left + _fire_safe_root.offset_right)
-	var safe_h := maxf(240.0, vs.y - _fire_safe_root.offset_top + _fire_safe_root.offset_bottom)
+	var safe_h := maxf(220.0, vs.y - _fire_safe_root.offset_top + _fire_safe_root.offset_bottom)
+	var is_compact := (safe_w < 700.0)
+	var is_ultra_short := (safe_h < 335.0)
 
-	var card_w := clampf(safe_w * 0.88, 320.0, 620.0)
-	var card_h := clampf(safe_h * 0.86, 224.0, 294.0)
+	# 1. Centered Responsive CIC Fire Control Card (strictly fits iPhone 1.30x safe-area!)
+	var card_w := clampf(safe_w * (0.96 if is_compact else 0.88), minf(safe_w - 6.0, 316.0), 620.0)
+	var card_h := clampf(safe_h * (0.94 if is_ultra_short else 0.86), minf(safe_h - 6.0, 214.0), 296.0)
 	_panel_card.anchor_left = 0.5; _panel_card.anchor_top = 0.5
 	_panel_card.anchor_right = 0.5; _panel_card.anchor_bottom = 0.5
 	_panel_card.offset_left = -card_w * 0.5
 	_panel_card.offset_right = card_w * 0.5
 	_panel_card.offset_top = -card_h * 0.5
 	_panel_card.offset_bottom = card_h * 0.5
+
+	var inner_w := maxf(280.0, card_w - 28.0)
+	var w_btn_h := 36.0 if is_ultra_short else 44.0
+	var w_fs := 10 if is_compact else 11
+	var w1 := maxf(62.0, floorf((inner_w - 18.0) / 4.0))
+	var w2 := maxf(84.0, floorf((inner_w - 12.0) / 3.0))
+	for wid: String in ["oniks", "kalibr", "9m96e2", "9m96d"]:
+		if _weapon_buttons.has(wid):
+			var b: Button = _weapon_buttons[wid] as Button
+			if b != null:
+				b.custom_minimum_size = Vector2(w1, w_btn_h)
+				b.add_theme_font_size_override("font_size", w_fs)
+	for wid: String in ["130mm", "ciws", "torp"]:
+		if _weapon_buttons.has(wid):
+			var b: Button = _weapon_buttons[wid] as Button
+			if b != null:
+				b.custom_minimum_size = Vector2(w2, w_btn_h)
+				b.add_theme_font_size_override("font_size", w_fs)
+	if _panel_title_lbl != null:
+		_panel_title_lbl.add_theme_font_size_override("font_size", 12 if is_compact else 14)
+	if _panel_lbl_sub != null:
+		_panel_lbl_sub.add_theme_font_size_override("font_size", 10 if is_compact else 11)
+	if _panel_lbl_status != null:
+		_panel_lbl_status.add_theme_font_size_override("font_size", 10 if is_compact else 11)
+	if _panel_close_btn != null:
+		_panel_close_btn.custom_minimum_size = Vector2(62.0 if is_compact else 72.0, 34.0 if is_ultra_short else 40.0)
+		_panel_close_btn.add_theme_font_size_override("font_size", 11 if is_compact else 12)
+	if _btn_watch_deck != null and _btn_live_cam_toggle != null:
+		var watch_w := clampf(inner_w * 0.40, 118.0, 184.0)
+		var tog_w := maxf(136.0, inner_w - watch_w - 8.0)
+		var cam_h := 36.0 if is_ultra_short else 42.0
+		_btn_live_cam_toggle.custom_minimum_size = Vector2(tog_w, cam_h)
+		_btn_watch_deck.custom_minimum_size = Vector2(watch_w, cam_h)
+		_btn_live_cam_toggle.add_theme_font_size_override("font_size", w_fs)
+		_btn_watch_deck.add_theme_font_size_override("font_size", w_fs)
+
+	# 2. Layer-1 Live Cam Bar (mathematically 0px overlap between Top-Left Badge & Top-Right Buttons, 0px overflow on Bottom Dock!)
+	var bar_h := 38.0 if is_ultra_short else 44.0
+	var top_sep := 4 if is_compact else 6
+	var angle_w := 90.0 if is_compact else 116.0
+	var ret_w := 120.0 if is_compact else 174.0
+	var tr_w := angle_w + ret_w + float(top_sep) + 2.0
+	if _live_cam_tr_hb != null:
+		_live_cam_tr_hb.add_theme_constant_override("separation", top_sep)
+		_live_cam_tr_hb.offset_left = -tr_w
+		_live_cam_tr_hb.offset_top = 0.0
+		_live_cam_tr_hb.offset_right = 0.0
+		_live_cam_tr_hb.offset_bottom = bar_h + 2.0
+	if _live_cam_angle_btn != null:
+		_live_cam_angle_btn.text = "Góc Cam" if is_compact else "Đổi Góc Cam"
+		_live_cam_angle_btn.custom_minimum_size = Vector2(angle_w, bar_h)
+		_live_cam_angle_btn.add_theme_font_size_override("font_size", 10 if is_compact else 11)
+	if _live_cam_return_btn != null:
+		_live_cam_return_btn.text = "Về Phòng CIC" if is_compact else "[Quay Lại Phòng CIC]"
+		_live_cam_return_btn.custom_minimum_size = Vector2(ret_w, bar_h)
+		_live_cam_return_btn.add_theme_font_size_override("font_size", 10 if is_compact else 12)
+	if _live_cam_top_badge != null:
+		var badge_w := clampf(safe_w - tr_w - 10.0, 128.0, 340.0)
+		_live_cam_top_badge.offset_left = 0.0
+		_live_cam_top_badge.offset_top = 0.0
+		_live_cam_top_badge.offset_right = badge_w
+		_live_cam_top_badge.offset_bottom = bar_h
+	if _live_cam_badge_lbl != null:
+		_live_cam_badge_lbl.add_theme_font_size_override("font_size", 10 if is_compact else 12)
+
+	if _live_cam_bot_hb != null:
+		var bot_sep := 4 if is_compact else 5
+		var bot_w := clampf(safe_w - 8.0, 280.0, 580.0)
+		var qb_w := maxf(42.0, floorf((bot_w - float(bot_sep * 5)) / 6.0))
+		var qb_h := 36.0 if is_ultra_short else 42.0
+		_live_cam_bot_hb.add_theme_constant_override("separation", bot_sep)
+		_live_cam_bot_hb.offset_left = -bot_w * 0.5
+		_live_cam_bot_hb.offset_right = bot_w * 0.5
+		_live_cam_bot_hb.offset_top = -(qb_h + 4.0)
+		_live_cam_bot_hb.offset_bottom = 0.0
+		for k: String in _live_cam_quick_btns.keys():
+			var qb: Button = _live_cam_quick_btns[k] as Button
+			if qb != null:
+				qb.custom_minimum_size = Vector2(qb_w, qb_h)
+				qb.add_theme_font_size_override("font_size", 10 if is_compact else 11)
 
 
 func _open_fire_panel() -> void:
@@ -3152,7 +3254,7 @@ func _on_cycle_obs_cam_angle() -> void:
 		_obs_cam.make_current()
 
 
-func _enter_cic_live_cam(angle_idx: int = 0) -> void:
+func _enter_cic_live_cam(angle_idx: int = 0, preserve_ship_chase: bool = false) -> void:
 	_refresh_world_refs()
 	_obs_cam_angle = clampi(angle_idx, 0, 1)
 	var already_live := _cic_live_cam_active
@@ -3168,6 +3270,7 @@ func _enter_cic_live_cam(angle_idx: int = 0) -> void:
 		_panel_card.visible = false
 	if _live_cam_bar != null:
 		_live_cam_bar.visible = true
+	_refresh_fire_ui_layout()
 
 	if _game_state != null:
 		_game_state.set("modal_open", false)
@@ -3193,7 +3296,11 @@ func _enter_cic_live_cam(angle_idx: int = 0) -> void:
 			im.call("set_external_uav_pilot_view", true)
 
 	_position_obs_cam()
-	if _obs_cam != null and is_instance_valid(_obs_cam):
+	var chase_live := false
+	if preserve_ship_chase and _missile_sim_ref != null and is_instance_valid(_missile_sim_ref) and _missile_sim_ref.has_method("is_ship_missile_cam_active"):
+		chase_live = bool(_missile_sim_ref.call("is_ship_missile_cam_active"))
+	_was_ship_chase_active = chase_live
+	if not chase_live and _obs_cam != null and is_instance_valid(_obs_cam):
 		_obs_cam.cull_mask = 1
 		_obs_cam.far = OBS_CAM_FAR
 		_obs_cam.make_current()
@@ -3249,10 +3356,8 @@ func _on_cic_weapon_pressed(weapon_id: String) -> void:
 
 	var want_live_cam := _cic_live_cam_enabled or _cic_live_cam_active
 	var is_vls := weapon_id in ["oniks", "kalibr", "9m96e2", "9m96d"]
-	if want_live_cam:
-		var ang := 1 if weapon_id == "torp" else 0
-		_enter_cic_live_cam(ang)
 
+	# Fire weapon FIRST, and ONLY enter Layer-1 CIC Live Cam AFTER fired == true!
 	var fired := false
 	match weapon_id:
 		"oniks":
@@ -3276,6 +3381,10 @@ func _on_cic_weapon_pressed(weapon_id: String) -> void:
 		"torp":
 			if _hq179_ref.has_method("fire_paket_torpedo"):
 				fired = bool(_hq179_ref.call("fire_paket_torpedo", "auto"))
+
+	if fired and want_live_cam:
+		var ang := 1 if weapon_id == "torp" else 0
+		_enter_cic_live_cam(ang, is_vls)
 
 	_sync_ship_telemetry()
 	_sync_vls_board()
@@ -3334,6 +3443,7 @@ func _sync_fire_panel_readout() -> void:
 
 
 func _force_cleanup_cic_ui_on_exit() -> void:
+	var was_live := _cic_live_cam_active
 	_cic_live_cam_active = false
 	_fire_panel_open = false
 	_was_ship_chase_active = false
@@ -3341,5 +3451,26 @@ func _force_cleanup_cic_ui_on_exit() -> void:
 		_missile_sim_ref.call("cancel_ship_missile_cam")
 	if _obs_cam != null and is_instance_valid(_obs_cam):
 		_obs_cam.current = false
+	if _fire_ctrl_layer != null and is_instance_valid(_fire_ctrl_layer):
+		_fire_ctrl_layer.visible = false
+	if _panel_backdrop != null and is_instance_valid(_panel_backdrop):
+		_panel_backdrop.visible = false
+	if _panel_card != null and is_instance_valid(_panel_card):
+		_panel_card.visible = false
+	if _live_cam_bar != null and is_instance_valid(_live_cam_bar):
+		_live_cam_bar.visible = false
 	if _game_state != null:
 		_game_state.set("modal_open", false)
+	if was_live:
+		var im := get_node_or_null("/root/InteriorManager")
+		if im == null and InteriorManager != null:
+			im = InteriorManager
+		if im != null and im.has_method("set_external_uav_pilot_view"):
+			im.call("set_external_uav_pilot_view", false)
+		if _player_ref != null and is_instance_valid(_player_ref):
+			_player_ref.set("suppress_weather_hotkey_g", false)
+			if _player_ref.has_method("set_player_active"):
+				_player_ref.call("set_player_active", true)
+		if _hud_ref != null and is_instance_valid(_hud_ref):
+			if _hud_ref.has_method("set_hud_mode"):
+				_hud_ref.call("set_hud_mode", _saved_hud_mode if not _saved_hud_mode.is_empty() else "foot")

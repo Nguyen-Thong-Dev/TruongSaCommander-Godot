@@ -932,22 +932,44 @@ func launch_ship_vls_missile(
 			safe_target.y = 0.0
 
 	var tid := target_id.strip_edges()
-	var is_shore_launch := ((prof == "kalibr" or prof == "klub_s") and safe_target.y >= 1.5)
+	var can_be_shore := (prof == "kalibr" or prof == "klub_s")
+	var is_shore_launch := false
+	if can_be_shore:
+		if tid.begins_with("EX-SHR"):
+			is_shore_launch = true
+		elif tid.begins_with("EX-SEA") or tid.begins_with("EX-AIR") or tid == "drone":
+			is_shore_launch = false
+		else:
+			is_shore_launch = _is_shore_terrain_point(safe_target)
 	if tid.is_empty():
 		var ex_auto := _resolve_exercise_dir()
 		if ex_auto != null and ex_auto.has_method("is_exercise_active") and bool(ex_auto.call("is_exercise_active")) and ex_auto.has_method("get_nearest_alive_target"):
-			var want_ex_kind := "AIR" if is_sam else ("SHORE" if is_shore_launch else "SEA")
-			var ex_t: Dictionary = ex_auto.call("get_nearest_alive_target", safe_target, want_ex_kind) as Dictionary
-			if ex_t.is_empty() and not is_sam and (prof == "kalibr" or prof == "klub_s"):
-				ex_t = ex_auto.call("get_nearest_alive_target", safe_target, "SHORE") as Dictionary
-			if not ex_t.is_empty():
-				var ex_p := ex_t.get("pos", safe_target) as Vector3
-				var d_ex := ex_p.distance_to(safe_target) if is_sam else Vector2(ex_p.x - safe_target.x, ex_p.z - safe_target.z).length()
-				if d_ex <= 240.0:
-					tid = str(ex_t.get("id", ""))
-					safe_target = ex_p
-					if str(ex_t.get("kind", "")).to_upper() == "SHORE":
-						is_shore_launch = true
+			if is_sam:
+				var ex_air: Dictionary = ex_auto.call("get_nearest_alive_target", safe_target, "AIR") as Dictionary
+				if not ex_air.is_empty():
+					var ex_ap := ex_air.get("pos", safe_target) as Vector3
+					if ex_ap.distance_to(safe_target) <= 240.0:
+						tid = str(ex_air.get("id", ""))
+						safe_target = ex_ap
+			else:
+				var ex_sea: Dictionary = ex_auto.call("get_nearest_alive_target", safe_target, "SEA") as Dictionary
+				var ex_shr: Dictionary = ex_auto.call("get_nearest_alive_target", safe_target, "SHORE") as Dictionary if can_be_shore else {}
+				var d_sea := INF
+				var d_shr := INF
+				if not ex_sea.is_empty():
+					var ex_sp := ex_sea.get("pos", safe_target) as Vector3
+					d_sea = Vector2(ex_sp.x - safe_target.x, ex_sp.z - safe_target.z).length()
+				if not ex_shr.is_empty():
+					var ex_shp := ex_shr.get("pos", safe_target) as Vector3
+					d_shr = Vector2(ex_shp.x - safe_target.x, ex_shp.z - safe_target.z).length()
+				if d_shr <= 240.0 and d_shr <= d_sea:
+					tid = str(ex_shr.get("id", ""))
+					safe_target = ex_shr.get("pos", safe_target) as Vector3
+					is_shore_launch = true
+				elif d_sea <= 240.0:
+					tid = str(ex_sea.get("id", ""))
+					safe_target = ex_sea.get("pos", safe_target) as Vector3
+					is_shore_launch = false
 	if tid.is_empty() and not is_shore_launch:
 		if is_sam and _drone_state == DroneState.FLYING and safe_target.distance_to(_drone_pos) <= 180.0:
 			tid = "drone"
@@ -984,9 +1006,9 @@ func launch_ship_vls_missile(
 	m["target_label"] = tid if not tid.is_empty() else ("(%.0f, %.0f)" % [safe_target.x, safe_target.z])
 
 	var tgt_is_barge := false
-	if not is_sam and _barge_state == BargeState.FLOATING:
+	if not is_sam and not is_shore_launch and _barge_state == BargeState.FLOATING:
 		var db := Vector2(safe_target.x - _barge_xz.x, safe_target.z - _barge_xz.y).length()
-		if db <= 60.0 and safe_target.y < 1.5:
+		if db <= 60.0:
 			tgt_is_barge = true
 	m["target_is_barge"] = tgt_is_barge
 
@@ -1124,6 +1146,25 @@ func launch_ship_vls_missile(
 		_activate_ship_chase_cam(chosen)
 
 	return chosen
+
+
+func _is_shore_terrain_point(p: Vector3) -> bool:
+	var dl_x := p.x - 2850.0
+	var dl_z := p.z + 2450.0
+	if dl_x * dl_x + dl_z * dl_z < 240.0 * 240.0:
+		if RuggedTrainingIslandBuilder.sample_da_lon_height(dl_x, dl_z) > 0.5:
+			return true
+	if OceanPhysics != null:
+		if OceanPhysics.has_method("is_inside_island_plateau") and bool(OceanPhysics.call("is_inside_island_plateau", p.x, p.z, -0.04)):
+			return true
+		for sm: Vector4 in OceanPhysics.SAT_ISLAND_MASKS:
+			if sm.z <= 0.001 or sm.w <= 0.001:
+				continue
+			var ex := (p.x - sm.x) / sm.z
+			var ez := (p.z - sm.y) / sm.w
+			if ex * ex + ez * ez <= 1.0:
+				return true
+	return false
 
 
 func cancel_ship_missile_cam() -> void:
@@ -2181,13 +2222,17 @@ func _tick_bastion_missile(slot_idx: int, m: Dictionary, dt: float) -> void:
 		if is_shore:
 			var seg_d3 := _closest_point_dist_3d(prev_pos, pos, tgt_pos)
 			var hit_xz := _closest_point_dist_xz(prev_pos, pos, tgt_pos)
-			if seg_d3 <= 14.0 or (hit_xz <= 18.0 and pos.y <= tgt_pos.y + 4.5) or ft > max_ft:
-				_detonate_bastion_missile(slot_idx, m, tgt_pos)
+			if seg_d3 <= 14.0 or (hit_xz <= 18.0 and pos.y <= tgt_pos.y + 4.5):
+				_detonate_bastion_missile(slot_idx, m, tgt_pos, false)
+			elif ft > max_ft:
+				_detonate_bastion_missile(slot_idx, m, pos, true)
 		else:
 			var seg_dist_k := _closest_point_dist_xz(prev_pos, pos, tgt_pos)
 			var hit_rad_k := BASTION_BARGE_HIT_RADIUS * 0.65 if bool(m["target_is_barge"]) else 16.0
-			if seg_dist_k <= hit_rad_k or ft > max_ft:
-				_detonate_bastion_missile(slot_idx, m, Vector3(tgt_pos.x, maxf(wave_y, 0.0), tgt_pos.z))
+			if seg_dist_k <= hit_rad_k:
+				_detonate_bastion_missile(slot_idx, m, Vector3(tgt_pos.x, maxf(wave_y, 0.0), tgt_pos.z), false)
+			elif ft > max_ft:
+				_detonate_bastion_missile(slot_idx, m, pos, true)
 		return
 
 	# Bastion-P / Ship P-800 Oniks supersonic sea-skimming cruise
@@ -2220,11 +2265,13 @@ func _tick_bastion_missile(slot_idx: int, m: Dictionary, dt: float) -> void:
 	# PHASE 6: IMPACT_DETONATION check (swept horizontal segment distance -> 0 tunneling at 240-260 m/s!)
 	var seg_dist := _closest_point_dist_xz(prev_pos, pos, tgt_pos)
 	var hit_rad := BASTION_BARGE_HIT_RADIUS * 0.65 if bool(m["target_is_barge"]) else (18.0 if bool(m["is_ship_vls"]) else BASTION_IMPACT_RADIUS)
-	if seg_dist <= hit_rad or ft > max_ft:
-		_detonate_bastion_missile(slot_idx, m, Vector3(tgt_pos.x, maxf(wave_y, 0.0), tgt_pos.z))
+	if seg_dist <= hit_rad:
+		_detonate_bastion_missile(slot_idx, m, Vector3(tgt_pos.x, maxf(wave_y, 0.0), tgt_pos.z), false)
+	elif ft > max_ft:
+		_detonate_bastion_missile(slot_idx, m, pos, true)
 
 
-func _detonate_bastion_missile(slot_idx: int, m: Dictionary, impact_pos: Vector3) -> void:
+func _detonate_bastion_missile(slot_idx: int, m: Dictionary, impact_pos: Vector3, expired_self_destruct: bool = false) -> void:
 	var prof: String = str(m["profile"])
 	var is_ship: bool = bool(m["is_ship_vls"])
 	var is_shore: bool = bool(m["is_shore_target"])
@@ -2247,7 +2294,13 @@ func _detonate_bastion_missile(slot_idx: int, m: Dictionary, impact_pos: Vector3
 		_ship_cam_impact_pos = impact_pos
 		_ship_cam_linger_timer = 2.6
 
-	if is_shore:
+	if expired_self_destruct:
+		var wy_sd := OceanPhysics.sample_wave_height(impact_pos.x, impact_pos.z) if OceanPhysics != null else 0.0
+		if impact_pos.y > wy_sd + 6.0:
+			_spawn_vfx_event(impact_pos, "airburst", 0.95)
+		else:
+			_spawn_vfx_event(Vector3(impact_pos.x, wy_sd, impact_pos.z), "water_impact", 0.85)
+	elif is_shore:
 		_spawn_vfx_event(impact_pos, "shore_explosion", 1.25)
 	else:
 		_spawn_vfx_event(impact_pos, "water_impact", 1.0)
@@ -2255,7 +2308,7 @@ func _detonate_bastion_missile(slot_idx: int, m: Dictionary, impact_pos: Vector3
 		AudioManager.play_missile_explosion()
 
 	var hit_barge := false
-	if not is_shore and (_barge_state == BargeState.FLOATING or (_barge_state == BargeState.SINKING and _barge_state_t < 4.5)):
+	if not expired_self_destruct and not is_shore and (_barge_state == BargeState.FLOATING or (_barge_state == BargeState.SINKING and _barge_state_t < 4.5)):
 		var d_barge := Vector2(impact_pos.x - _barge_xz.x, impact_pos.z - _barge_xz.y).length()
 		if d_barge <= BASTION_BARGE_HIT_RADIUS:
 			hit_barge = true
@@ -2264,7 +2317,7 @@ func _detonate_bastion_missile(slot_idx: int, m: Dictionary, impact_pos: Vector3
 				_barge_state_t = 0.0
 
 	var hit_target := hit_barge
-	if is_ship:
+	if not expired_self_destruct and is_ship:
 		if is_shore:
 			hit_target = true
 		elif not tid.is_empty():
@@ -2276,7 +2329,7 @@ func _detonate_bastion_missile(slot_idx: int, m: Dictionary, impact_pos: Vector3
 
 	var ex_hit := false
 	var ex_dir := _resolve_exercise_dir()
-	if ex_dir != null and ex_dir.has_method("is_exercise_active") and bool(ex_dir.call("is_exercise_active")) and ex_dir.has_method("register_weapon_hit"):
+	if not expired_self_destruct and ex_dir != null and ex_dir.has_method("is_exercise_active") and bool(ex_dir.call("is_exercise_active")) and ex_dir.has_method("register_weapon_hit"):
 		var ex_wpn := "Bastion-P Oniks"
 		var ex_dmg := 110.0
 		var ex_rad := 52.0
@@ -2298,7 +2351,11 @@ func _detonate_bastion_missile(slot_idx: int, m: Dictionary, impact_pos: Vector3
 
 	missile_phase_changed.emit(prof, "IMPACT_DETONATION")
 	var summary := ""
-	if is_ship:
+	if expired_self_destruct:
+		var msl_sd := "3M-54 Klub-S" if prof == "klub_s" else ("Kalibr-NK" if prof == "kalibr" else "P-800 Oniks")
+		var src_sd := src_lbl if is_ship else "BASTION-P"
+		summary = "[%s] %s hết tầm bay, tự hủy an toàn tại (%.0f, %.0f)!" % [src_sd, msl_sd, impact_pos.x, impact_pos.z]
+	elif is_ship:
 		var msl_nm := "3M-54 Klub-S" if prof == "klub_s" else ("Kalibr-NK" if prof == "kalibr" else "P-800 Oniks")
 		if is_shore:
 			summary = "[%s] TRÚNG ĐÍCH BỜ ĐẢO! %s công phá mục tiêu tại (%.0f, %.0f · cao %.0fm)!" % [src_lbl, msl_nm, impact_pos.x, impact_pos.z, impact_pos.y]

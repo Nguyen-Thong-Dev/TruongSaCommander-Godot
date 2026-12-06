@@ -270,8 +270,6 @@ func _build_ui() -> void:
 	_lbl_depth.add_theme_font_size_override("font_size", 11)
 	_lbl_depth.add_theme_color_override("font_color", Color(0.72, 0.92, 0.98))
 	_lbl_depth.text = "ĐỘ SÂU 15m"
-	_lbl_depth.clip_text = true
-	_lbl_depth.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	_lbl_depth.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_depth_ukc_row.add_child(_lbl_depth)
 
@@ -681,9 +679,11 @@ func _apply_responsive_layout() -> void:
 	if _lbl_ukc != null:
 		_lbl_ukc.add_theme_font_size_override("font_size", du_fs)
 
-	var pill_max_w := 154.0 if is_super_compact else (178.0 if ultra_narrow else (214.0 if compact_w else 258.0))
-	var pill_h := 54.0 if is_ultra_short else (58.0 if compact_h else 64.0)
+	var pill_max_w := 160.0 if is_super_compact else (182.0 if ultra_narrow else (218.0 if compact_w else 258.0))
+	var pill_min_h := _top_pill.get_combined_minimum_size().y if _top_pill != null else 64.0
+	var pill_h := maxf(64.0 if (is_ultra_short or compact_h) else 68.0, pill_min_h)
 	if _top_pill != null:
+		_top_pill.custom_minimum_size = Vector2(pill_max_w, pill_h)
 		_top_pill.offset_left = 0.0
 		_top_pill.offset_top = 0.0
 		_top_pill.offset_right = pill_max_w
@@ -743,18 +743,20 @@ func _apply_responsive_layout() -> void:
 		var eot_h := minf(204.0 if compact_h else 244.0, avail_eot_h)
 		var ideal_top := (safe_h - eot_h) * 0.5
 		var final_top := maxf(ideal_top, min_eot_top)
+		var final_bot := minf(final_top + eot_h, safe_h - 2.0)
+		_eot_slider.set_compact_size(eot_w, maxf(final_bot - final_top, 120.0))
 		_eot_slider.anchor_top = 0.0
 		_eot_slider.anchor_bottom = 0.0
 		_eot_slider.offset_left = 0.0
 		_eot_slider.offset_right = eot_w
 		_eot_slider.offset_top = final_top
-		_eot_slider.offset_bottom = minf(final_top + eot_h, safe_h - 2.0)
+		_eot_slider.offset_bottom = final_bot
 
 	var helm_w := 184.0 if is_super_compact else (200.0 if ultra_narrow else (220.0 if compact_w else 240.0))
 	var helm_h := 96.0 if compact_h else 102.0
 	var bot_m := 2.0 if is_ultra_short else 4.0
 	if _rudder_helm != null:
-		_rudder_helm.custom_minimum_size = Vector2(helm_w, helm_h)
+		_rudder_helm.set_compact_size(helm_w, helm_h)
 		_rudder_helm.offset_left = -helm_w
 		_rudder_helm.offset_top = -(helm_h + bot_m)
 		_rudder_helm.offset_bottom = -bot_m

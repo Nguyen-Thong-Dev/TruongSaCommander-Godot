@@ -1044,6 +1044,8 @@ func _resolve_obstacle_avoidance(prev_xz: Vector2, next_xz: Vector2) -> Vector2:
 	# Expanded SE Breakwater [346..362, -14..118] + South Harbor Spur [322..362, 110..124]
 	p = _push_out_rect(p, 342.8, 366.0, -17.2, 127.5)
 	p = _push_out_rect(p, 318.8, 366.0, 106.8, 127.5)
+	# Outer Deepwater Frigate Pier HQ-179 [362..380, -10..145] (x1=383.8 leaves HQ-179 berth x=392 unobstructed!)
+	p = _push_out_rect(p, 358.5, 383.8, -13.5, 148.5)
 	# South Naval Causeway [6..22, -108..-10] with hull margin
 	p = _push_out_rect(p, 2.5, 25.5, -111.5, -6.5)
 	# Mainland Port Quay [-110..-18, -48..-32] + West Causeway [-29..-19, -108..-48]
@@ -1450,6 +1452,8 @@ func _find_smart_disembark_position() -> Vector3:
 		return Vector3(150.0, 3.05, clampf(pos2.y, 12.0, 94.0))
 	if _dist_to_rect(pos2, 210.0, 226.0, 6.0, 108.0) < 22.0:
 		return Vector3(218.0, 3.05, clampf(pos2.y, 12.0, 102.0))
+	if _dist_to_rect(pos2, 362.0, 380.0, -10.0, 145.0) < 22.0 and (pos2.x >= 354.0 or pos2.y >= 115.0 or pos2.y <= -6.0):
+		return Vector3(375.0, 3.05, clampf(pos2.y, 4.0, 136.0))
 	if _dist_to_rect(pos2, -110.0, -17.0, -48.0, -32.0) < 22.0:
 		return Vector3(clampf(pos2.x, -104.0, -24.0), 3.05, -36.0)
 	if _dist_to_rect(pos2, -214.0, -206.0, -118.0, -74.0) < 22.0:

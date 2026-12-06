@@ -2177,6 +2177,8 @@ func _push_point_out_obstacles(pt: Vector2) -> Vector2:
 	# Expanded SE Breakwater [346..362, -14..118] + South Harbor Spur [322..362, 110..124]
 	p = _push_out_rect(p, 336.0, 374.0, -22.0, 134.0)
 	p = _push_out_rect(p, 312.0, 374.0, 102.0, 134.0)
+	# Outer Deepwater Frigate Pier HQ-179 [362..380, -10..145] (x1=388 keeps HQ-179 berth x=392 unobstructed!)
+	p = _push_out_rect(p, 354.0, 388.0, -18.0, 153.0)
 	# South Naval Causeway [6..22, -108..-10]
 	p = _push_out_rect(p, -2.0, 30.0, -118.0, -4.0)
 	# Mainland Port [-118..-12, -56..-22]
@@ -3378,7 +3380,7 @@ func _update_weapons_and_aim(dt: float) -> void:
 		var dl_dx := pos.x - 2850.0
 		var dl_dz := pos.z + 2450.0
 		if dl_dx * dl_dx + dl_dz * dl_dz < 420.0 * 420.0:
-			var ty_dl := RuggedTrainingIslandBuilder.sample_da_lon_height(pos.x, pos.z)
+			var ty_dl := RuggedTrainingIslandBuilder.sample_da_lon_height(dl_dx, dl_dz)
 			if ty_dl > 0.4 and pos.y <= ty_dl + 1.4:
 				hit_76 = true
 				hit_shore_76 = true
@@ -3449,6 +3451,7 @@ func _update_weapons_and_aim(dt: float) -> void:
 			mi.visible = false
 			continue
 		var pos: Vector3 = entry["pos"] as Vector3
+		var prev_pos := pos
 		var vel: Vector3 = entry["vel"] as Vector3
 		vel.y -= 9.81 * dt
 		pos += vel * dt
@@ -3458,12 +3461,25 @@ func _update_weapons_and_aim(dt: float) -> void:
 		if vel.length_squared() > 0.1:
 			mi.look_at(pos + vel, Vector3.UP)
 
+		# Mid-air proximity fuse check (radius <= 22m) against LiveFireExerciseDirector AIR targets ([HIGH-12])
+		var ex_23_air := _resolve_exercise_dir()
+		if ex_23_air != null and ex_23_air.has_method("is_exercise_active") and bool(ex_23_air.call("is_exercise_active")):
+			if ex_23_air.has_method("check_air_proximity_hit"):
+				var air_hit: Vector3 = ex_23_air.call("check_air_proximity_hit", prev_pos, pos, 22.0, 14.0, "Pháo 23mm Đôi", "CSB 8002") as Vector3
+				if air_hit.is_finite():
+					entry["active"] = false
+					mi.visible = false
+					var msim_23 := _resolve_missile_sim()
+					if msim_23 != null and msim_23.has_method("spawn_airburst_impact"):
+						msim_23.call("spawn_airburst_impact", air_hit, 0.48)
+					continue
+
 		var hit_23 := false
 		var hit_pos_23 := pos
 		var dl23_x := pos.x - 2850.0
 		var dl23_z := pos.z + 2450.0
 		if dl23_x * dl23_x + dl23_z * dl23_z < 420.0 * 420.0:
-			var ty_23 := RuggedTrainingIslandBuilder.sample_da_lon_height(pos.x, pos.z)
+			var ty_23 := RuggedTrainingIslandBuilder.sample_da_lon_height(dl23_x, dl23_z)
 			if ty_23 > 0.4 and pos.y <= ty_23 + 1.0:
 				hit_23 = true
 				hit_pos_23 = Vector3(pos.x, maxf(ty_23, pos.y), pos.z)
@@ -3562,7 +3578,45 @@ func fire_76mm() -> bool:
 	return true
 
 
-func ai_fire_76mm_at(target_pos: Vector3) -> bool:
+func clear_active_projectiles() -> void:
+	for sh in _shell76_pool:
+		sh["active"] = false
+		sh["age"] = 0.0
+		var smi := sh.get("node") as MeshInstance3D
+		if smi != null and is_instance_valid(smi):
+			smi.visible = false
+	for sp76 in _splash76_pool:
+		sp76["active"] = false
+		sp76["age"] = 0.0
+		var root76 := sp76.get("node") as Node3D
+		if root76 != null and is_instance_valid(root76):
+			root76.visible = false
+	for entry in _tracer_pool:
+		entry["active"] = false
+		entry["age"] = 0.0
+		var mi := entry.get("node") as MeshInstance3D
+		if mi != null and is_instance_valid(mi):
+			mi.visible = false
+	for sp in _splash_pool:
+		sp["active"] = false
+		sp["age"] = 0.0
+		var sroot := sp.get("node") as Node3D
+		if sroot != null and is_instance_valid(sroot):
+			sroot.visible = false
+	_firing_burst_remaining = 0
+	_gun23_shot_report_accum = 0
+	_gun76_flash_timer = 0.0
+	if _gun76_flash_mesh != null and is_instance_valid(_gun76_flash_mesh):
+		_gun76_flash_mesh.visible = false
+	_flash_left_timer = 0.0
+	if _flash_left_mesh != null and is_instance_valid(_flash_left_mesh):
+		_flash_left_mesh.visible = false
+	_flash_right_timer = 0.0
+	if _flash_right_mesh != null and is_instance_valid(_flash_right_mesh):
+		_flash_right_mesh.visible = false
+
+
+func ai_fire_76mm_at(target_pos: Vector3, target_vel: Vector3 = Vector3.ZERO) -> bool:
 	if not target_pos.is_finite():
 		return false
 	if _gun76_cooldown > 0.01:
@@ -3572,21 +3626,41 @@ func ai_fire_76mm_at(target_pos: Vector3) -> bool:
 	if _shell76_pool.is_empty():
 		return false
 
-	# Slew bow 76mm turret toward target and hold aim for 4.5s
+	# Light ballistic velocity lead for moving USV / sea targets ([HIGH-12])
+	var lead_vel := target_vel
+	var ex_ai := _resolve_exercise_dir()
+	if lead_vel.length_squared() < 0.01 and ex_ai != null and ex_ai.has_method("is_exercise_active") and bool(ex_ai.call("is_exercise_active")) and ex_ai.has_method("get_nearest_alive_target"):
+		var ex_sea: Dictionary = ex_ai.call("get_nearest_alive_target", target_pos, "SEA") as Dictionary
+		if not ex_sea.is_empty():
+			var sp := ex_sea.get("pos", target_pos) as Vector3
+			if Vector2(sp.x - target_pos.x, sp.z - target_pos.z).length() <= 85.0:
+				var sv: Variant = ex_sea.get("vel", Vector3.ZERO)
+				if sv is Vector3:
+					lead_vel = sv as Vector3
+
+	var launch_pos := _turret_76mm_muzzle.global_position
+	var aim_pos := target_pos
+	if lead_vel.length_squared() > 0.25:
+		var d_est := maxf(25.0, Vector2(target_pos.x - launch_pos.x, target_pos.z - launch_pos.z).length())
+		var v_est := clampf(sqrt(d_est * GUN76_GRAVITY * 1.18), GUN76_MUZZLE_VEL, 265.0)
+		var t_est := clampf(d_est / v_est, 0.25, 8.0)
+		aim_pos = target_pos + Vector3(lead_vel.x, 0.0, lead_vel.z) * (t_est * 0.85)
+
+	# Slew bow 76mm turret toward lead aim point and hold aim for 4.5s
 	if _turret_76mm_yaw != null and is_instance_valid(_turret_76mm_yaw):
 		var yaw_parent := _turret_76mm_yaw.get_parent() as Node3D
 		if yaw_parent != null:
-			var local_t := yaw_parent.to_local(target_pos) - _turret_76mm_yaw.position
+			var local_t := yaw_parent.to_local(aim_pos) - _turret_76mm_yaw.position
 			_ai_gun76_aim_yaw = clampf(atan2(-local_t.x, -local_t.z), -GUN76_MAX_YAW_RAD, GUN76_MAX_YAW_RAD)
 			_turret_76mm_yaw.rotation.y = lerp_angle(_turret_76mm_yaw.rotation.y, _ai_gun76_aim_yaw, 0.72)
 
-	var launch_pos := _turret_76mm_muzzle.global_position
-	var delta_xz := Vector3(target_pos.x - launch_pos.x, 0.0, target_pos.z - launch_pos.z)
+	launch_pos = _turret_76mm_muzzle.global_position
+	var delta_xz := Vector3(aim_pos.x - launch_pos.x, 0.0, aim_pos.z - launch_pos.z)
 	var horiz_d := maxf(25.0, delta_xz.length())
 	var dir_xz := delta_xz / horiz_d
 	var v_horiz := clampf(sqrt(horiz_d * GUN76_GRAVITY * 1.18), GUN76_MUZZLE_VEL, 265.0)
 	var flight_t := clampf(horiz_d / v_horiz, 0.25, 12.0)
-	var vy := ((target_pos.y - launch_pos.y) + 0.5 * GUN76_GRAVITY * flight_t * flight_t) / flight_t
+	var vy := ((aim_pos.y - launch_pos.y) + 0.5 * GUN76_GRAVITY * flight_t * flight_t) / flight_t
 	_ai_gun76_aim_pitch = clampf(atan2(vy, v_horiz), GUN76_MIN_PITCH_RAD, GUN76_MAX_PITCH_RAD)
 	_ai_gun76_aim_timer = 4.5
 	if _turret_76mm_pitch != null and is_instance_valid(_turret_76mm_pitch):
@@ -3607,8 +3681,10 @@ func ai_fire_76mm_at(target_pos: Vector3) -> bool:
 	sh["age"] = 0.0
 	sh["pos"] = launch_pos
 	sh["vel"] = shell_vel
-	sh["is_shore"] = target_pos.y >= 1.5
-	sh["target_pos"] = target_pos
+	var dl_tx := target_pos.x - 2850.0
+	var dl_tz := target_pos.z + 2450.0
+	sh["is_shore"] = (dl_tx * dl_tx + dl_tz * dl_tz < 360.0 * 360.0 and RuggedTrainingIslandBuilder.sample_da_lon_height(dl_tx, dl_tz) > 0.5)
+	sh["target_pos"] = aim_pos
 	smi.global_position = launch_pos
 	if shell_vel.length_squared() > 0.1:
 		smi.look_at(launch_pos + shell_vel, Vector3.UP)
@@ -3623,7 +3699,6 @@ func ai_fire_76mm_at(target_pos: Vector3) -> bool:
 
 	if _audio_mgr != null and _audio_mgr.has_method("play_cannon_76mm"):
 		_audio_mgr.call("play_cannon_76mm")
-	var ex_ai := _resolve_exercise_dir()
 	if ex_ai != null and ex_ai.has_method("is_exercise_active") and bool(ex_ai.call("is_exercise_active")) and ex_ai.has_method("register_shot_fired"):
 		ex_ai.call("register_shot_fired", "Pháo Hạm 76mm", "CSB 8002")
 	return true
@@ -4184,6 +4259,8 @@ func _find_smart_disembark_position() -> Vector3:
 		return Vector3(clampf(pos2.x, 130.0, 244.0), 3.05, -2.0)
 	if _dist_to_rect(pos2, 142.0, 158.0, 6.0, 100.0) < 22.0:
 		return Vector3(150.0, 3.05, clampf(pos2.y, 12.0, 94.0))
+	if _dist_to_rect(pos2, 362.0, 380.0, -10.0, 145.0) < 22.0 and (pos2.x >= 354.0 or pos2.y >= 115.0 or pos2.y <= -6.0):
+		return Vector3(375.0, 3.05, clampf(pos2.y, 4.0, 136.0))
 	if _dist_to_rect(pos2, -110.0, -17.0, -48.0, -32.0) < 22.0:
 		return Vector3(clampf(pos2.x, -104.0, -24.0), 3.05, -36.0)
 	if _dist_to_rect(pos2, -214.0, -206.0, -118.0, -74.0) < 22.0:

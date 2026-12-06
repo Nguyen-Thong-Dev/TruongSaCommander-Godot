@@ -63,6 +63,7 @@ const HQ179_RANGE_130MM_M: float = 2200.0
 const HQ179_RANGE_CIWS_M: float = 950.0
 const CSB8002_RANGE_76MM_M: float = 1900.0
 const KILO636_RANGE_WEAPON_M: float = 3600.0
+const KILO636_RANGE_TORPEDO_M: float = 1650.0
 
 const CD_HQ179_VLS_SEC: float = 3.6
 const CD_HQ179_GUN_SEC: float = 2.4
@@ -189,6 +190,7 @@ func _init_preallocated_containers() -> void:
 		"kind": "",
 		"name": "",
 		"pos": Vector3.ZERO,
+		"vel": Vector3.ZERO,
 		"dist": INF,
 	}
 
@@ -1051,7 +1053,7 @@ func _tick_roe_weapons_free() -> void:
 				if bool(_hq179.call("fire_palash_ciws", ciws_t["pos"] as Vector3)):
 					_cd_hq179_ciws = CD_HQ179_CIWS_SEC
 
-	# 2. CSB 8002 DN-2000 (76mm Naval Gun at SEA / SHORE targets < 1900m)
+	# 2. CSB 8002 DN-2000 (76mm Naval Gun at SEA / SHORE targets < 1900m with moving-USV velocity lead)
 	if _cd_csb8002 <= 0.0 and _csb8002 != null and is_instance_valid(_csb8002) and _csb8002 is Node3D:
 		if _csb8002.has_method("ai_fire_76mm_at"):
 			var csb_pos := (_csb8002 as Node3D).global_position
@@ -1059,18 +1061,23 @@ func _tick_roe_weapons_free() -> void:
 			if not bool(csb_t["found"]):
 				csb_t = _find_roe_target(SHIP_CSB8002, csb_pos, "SHORE", CSB8002_RANGE_76MM_M, ex_active, false)
 			if bool(csb_t["found"]):
-				if bool(_csb8002.call("ai_fire_76mm_at", csb_t["pos"] as Vector3)):
+				if bool(_csb8002.call("ai_fire_76mm_at", csb_t["pos"] as Vector3, csb_t["vel"] as Vector3)):
 					_cd_csb8002 = CD_CSB8002_76MM_SEC
 
-	# 3. Kilo 636 HQ-182 (Klub-S cruise missile / 533mm torpedo at SEA / SHORE targets < 3600m)
+	# 3. Kilo 636 HQ-182 (<= 22m: Klub-S missile <= 3600m SEA/SHORE; > 22m: 533mm torpedo <= 1650m SEA only!)
 	if _cd_kilo636 <= 0.0 and _kilo636 != null and is_instance_valid(_kilo636) and _kilo636 is Node3D:
 		if _kilo636.has_method("ai_fire_weapon_at"):
 			var kilo_pos := (_kilo636 as Node3D).global_position
-			var kilo_t := _find_roe_target(SHIP_KILO636, kilo_pos, "SEA", KILO636_RANGE_WEAPON_M, ex_active, false)
-			if not bool(kilo_t["found"]):
-				kilo_t = _find_roe_target(SHIP_KILO636, kilo_pos, "SHORE", KILO636_RANGE_WEAPON_M, ex_active, false)
+			var kilo_depth := float(_kilo636.get("_current_depth"))
+			var kilo_t: Dictionary
+			if kilo_depth > 22.0:
+				kilo_t = _find_roe_target(SHIP_KILO636, kilo_pos, "SEA", KILO636_RANGE_TORPEDO_M, ex_active, false)
+			else:
+				kilo_t = _find_roe_target(SHIP_KILO636, kilo_pos, "SEA", KILO636_RANGE_WEAPON_M, ex_active, false)
+				if not bool(kilo_t["found"]):
+					kilo_t = _find_roe_target(SHIP_KILO636, kilo_pos, "SHORE", KILO636_RANGE_WEAPON_M, ex_active, false)
 			if bool(kilo_t["found"]):
-				if bool(_kilo636.call("ai_fire_weapon_at", kilo_t["pos"] as Vector3)):
+				if bool(_kilo636.call("ai_fire_weapon_at", kilo_t["pos"] as Vector3, str(kilo_t["id"]), str(kilo_t["kind"]))):
 					_cd_kilo636 = CD_KILO636_WEAPON_SEC
 
 
@@ -1109,6 +1116,7 @@ func _find_roe_target(
 	_tmp_target_out["kind"] = ""
 	_tmp_target_out["name"] = ""
 	_tmp_target_out["pos"] = Vector3.ZERO
+	_tmp_target_out["vel"] = Vector3.ZERO
 	_tmp_target_out["dist"] = INF
 
 	# 1. Live Fire Exercise targets take priority while an exercise is active
@@ -1131,6 +1139,8 @@ func _find_roe_target(
 							_tmp_target_out["kind"] = str(ex_d.get("kind", kind_filter))
 							_tmp_target_out["name"] = str(ex_d.get("name", "Mục tiêu tập trận"))
 							_tmp_target_out["pos"] = tp
+							var vel_v: Variant = ex_d.get("vel", Vector3.ZERO)
+							_tmp_target_out["vel"] = vel_v as Vector3 if vel_v is Vector3 else Vector3.ZERO
 							_tmp_target_out["dist"] = d
 							return _tmp_target_out
 		# During an active exercise, weapons focus on exercise targets only

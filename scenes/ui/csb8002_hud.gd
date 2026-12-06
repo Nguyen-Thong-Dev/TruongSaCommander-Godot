@@ -222,8 +222,6 @@ func _build_ui() -> void:
 	_lbl_depth.add_theme_font_size_override("font_size", 11)
 	_lbl_depth.add_theme_color_override("font_color", Color(0.72, 0.92, 0.98))
 	_lbl_depth.text = "ĐỘ SÂU 18m"
-	_lbl_depth.clip_text = true
-	_lbl_depth.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	_lbl_depth.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_depth_ukc_row.add_child(_lbl_depth)
 
@@ -450,22 +448,22 @@ func _build_ui() -> void:
 	_bot_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_safe_root.add_child(_bot_bar)
 
-	_btn_cam = _make_btn("Buồng Lái", Vector2(106, 50), _style_btn, Color(0.94, 0.99, 1.0), "eye", Color.WHITE)
+	_btn_cam = _make_btn("Buồng Lái", Vector2(114, 50), _style_btn, Color(0.94, 0.99, 1.0), "eye", Color.WHITE)
 	_btn_cam.clip_text = true
 	_btn_cam.pressed.connect(func() -> void: action_pressed.emit("toggle_cam"))
 	_bot_bar.add_child(_btn_cam)
 
-	_btn_walk = _make_btn("Đi Trong Tàu", Vector2(122, 50), _style_btn, Color(0.94, 0.99, 1.0), "walk", Color(0.56, 0.94, 1.0))
+	_btn_walk = _make_btn("Đi Trong Tàu", Vector2(138, 50), _style_btn, Color(0.94, 0.99, 1.0), "walk", Color(0.56, 0.94, 1.0))
 	_btn_walk.clip_text = true
 	_btn_walk.pressed.connect(func() -> void: action_pressed.emit("toggle_walk"))
 	_bot_bar.add_child(_btn_walk)
 
-	_btn_water = _make_btn("Vòi Rồng", Vector2(104, 50), _style_btn, Color(0.94, 0.99, 1.0), "water_cannon", Color(0.46, 0.92, 1.0))
+	_btn_water = _make_btn("Vòi Rồng", Vector2(112, 50), _style_btn, Color(0.94, 0.99, 1.0), "water_cannon", Color(0.46, 0.92, 1.0))
 	_btn_water.clip_text = true
 	_btn_water.pressed.connect(func() -> void: action_pressed.emit("water_cannon"))
 	_bot_bar.add_child(_btn_water)
 
-	_btn_cannon = _make_btn("Pháo 23mm", Vector2(114, 50), _style_active_orange, Color(1.0, 0.95, 0.88), "cannon", Color(1.0, 0.88, 0.54))
+	_btn_cannon = _make_btn("Pháo 23mm", Vector2(128, 50), _style_active_orange, Color(1.0, 0.95, 0.88), "cannon", Color(1.0, 0.88, 0.54))
 	_btn_cannon.clip_text = true
 	_btn_cannon.pressed.connect(func() -> void: action_pressed.emit("autocannon"))
 	_bot_bar.add_child(_btn_cannon)
@@ -1016,9 +1014,11 @@ func _apply_responsive_layout() -> void:
 	if _lbl_ukc != null:
 		_lbl_ukc.add_theme_font_size_override("font_size", du_fs)
 
-	var pill_max_w := 152.0 if is_super_compact else (166.0 if _is_ultra_narrow else (196.0 if _is_compact_w else 234.0))
-	var pill_h := 56.0 if _is_compact_h else 64.0
+	var pill_max_w := 156.0 if is_super_compact else (172.0 if _is_ultra_narrow else (204.0 if _is_compact_w else 238.0))
+	var pill_min_h := _top_pill.get_combined_minimum_size().y if _top_pill != null else 64.0
+	var pill_h := maxf(64.0 if (_is_compact_h or _is_ultra_short) else 68.0, pill_min_h)
 	if _top_pill != null:
+		_top_pill.custom_minimum_size = Vector2(pill_max_w, pill_h)
 		_top_pill.offset_left = 0.0
 		_top_pill.offset_top = 0.0
 		_top_pill.offset_right = pill_max_w
@@ -1100,19 +1100,21 @@ func _apply_responsive_layout() -> void:
 		var eot_h := minf(244.0 if not _is_compact_h else 204.0, avail_eot_h)
 		var ideal_top := (safe_h - eot_h) * 0.5
 		var final_top := maxf(ideal_top, min_eot_top)
+		var final_bot := minf(final_top + eot_h, safe_h - 2.0)
+		_eot_slider.set_compact_size(eot_w, maxf(final_bot - final_top, 120.0))
 		_eot_slider.anchor_top = 0.0
 		_eot_slider.anchor_bottom = 0.0
 		_eot_slider.offset_left = 0.0
 		_eot_slider.offset_right = eot_w
 		_eot_slider.offset_top = final_top
-		_eot_slider.offset_bottom = minf(final_top + eot_h, safe_h - 2.0)
+		_eot_slider.offset_bottom = final_bot
 
 	# Bottom-Right Rudder Helm Control — strictly >= 102px height so 52pt buttons NEVER clip at bottom!
 	var helm_w := 184.0 if is_super_compact else (196.0 if _is_ultra_narrow else (220.0 if _is_compact_w else 240.0))
 	var helm_h := 102.0
 	var helm_bot_margin := 2.0 if _is_ultra_short else 4.0
 	if _rudder_helm != null:
-		_rudder_helm.custom_minimum_size = Vector2(helm_w, helm_h)
+		_rudder_helm.set_compact_size(helm_w, helm_h)
 		_rudder_helm.offset_left = -helm_w
 		_rudder_helm.offset_top = -(helm_h + helm_bot_margin)
 		_rudder_helm.offset_bottom = -helm_bot_margin
@@ -1261,10 +1263,10 @@ func _sync_bottom_bar_layout(walking: bool) -> void:
 	var btn_fs := 12 if _is_compact_w else 13
 	var avail_bot_w := maxf(safe_w - eot_r - absf(helm_l), 180.0)
 	var max_each := floorf((avail_bot_w - float(sep * 3)) / 4.0)
-	var cam_w := (108.0 if _is_compact_w else 124.0) if walking else minf(64.0 if _is_ultra_narrow else (92.0 if _is_compact_w else 106.0), max_each)
-	var walk_w := (120.0 if _is_compact_w else 142.0) if walking else minf(68.0 if _is_ultra_narrow else (96.0 if _is_compact_w else 122.0), max_each)
-	var water_w := minf(60.0 if _is_ultra_narrow else (86.0 if _is_compact_w else 104.0), max_each)
-	var cannon_w := minf(66.0 if _is_ultra_narrow else (86.0 if _is_compact_w else 114.0), max_each)
+	var cam_w := (114.0 if _is_compact_w else 130.0) if walking else minf(68.0 if _is_ultra_narrow else (98.0 if _is_compact_w else 114.0), max_each)
+	var walk_w := (128.0 if _is_compact_w else 152.0) if walking else minf(74.0 if _is_ultra_narrow else (108.0 if _is_compact_w else 138.0), max_each)
+	var water_w := minf(64.0 if _is_ultra_narrow else (94.0 if _is_compact_w else 112.0), max_each)
+	var cannon_w := minf(70.0 if _is_ultra_narrow else (96.0 if _is_compact_w else 128.0), max_each)
 	for b_cfg in [
 		[_btn_cam, cam_w],
 		[_btn_walk, walk_w],

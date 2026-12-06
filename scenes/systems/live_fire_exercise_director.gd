@@ -347,16 +347,27 @@ func stop_and_cleanup_exercise() -> void:
 	if _c4isr_net != null and is_instance_valid(_c4isr_net) and _c4isr_net.has_method("clear_exercise_tracks"):
 		_c4isr_net.call("clear_exercise_tracks")
 
-	# Silently restore shore battery & flagship ammo + lower shore launchers
+	# Silently abort active missiles/chase cam, clear vessel projectiles & restore shore battery ammo ([HIGH-9])
 	if _missile_sim != null and is_instance_valid(_missile_sim):
+		if _missile_sim.has_method("cancel_ship_missile_cam"):
+			_missile_sim.call("cancel_ship_missile_cam")
+		if _missile_sim.has_method("reset_active_engagements"):
+			_missile_sim.call("reset_active_engagements", false)
 		if _missile_sim.has_method("reload_all_sites_silent"):
 			_missile_sim.call("reload_all_sites_silent")
 		if _missile_sim.has_method("elevate_site"):
 			_missile_sim.call("elevate_site", "bastion_se", false)
 			_missile_sim.call("elevate_site", "s400_nw", false)
 			_missile_sim.call("elevate_site", "s400_ne", false)
-	if _hq179 != null and is_instance_valid(_hq179) and _hq179.has_method("reload_all_weapons"):
-		_hq179.call("reload_all_weapons", true)
+	if _hq179 != null and is_instance_valid(_hq179):
+		if _hq179.has_method("clear_active_projectiles"):
+			_hq179.call("clear_active_projectiles")
+		if _hq179.has_method("reload_all_weapons"):
+			_hq179.call("reload_all_weapons", true)
+	if _csb8002 != null and is_instance_valid(_csb8002) and _csb8002.has_method("clear_active_projectiles"):
+		_csb8002.call("clear_active_projectiles")
+	if _kilo636 != null and is_instance_valid(_kilo636) and _kilo636.has_method("clear_active_projectiles"):
+		_kilo636.call("clear_active_projectiles")
 
 	# Restore peacetime ROE if we automatically raised it to WEAPONS_FREE
 	if _auto_changed_roe and _fleet_cmd != null and is_instance_valid(_fleet_cmd) and _fleet_cmd.has_method("set_roe"):
@@ -534,6 +545,38 @@ func get_target_live_vel(target_id: String) -> Vector3:
 		if bool(t["enabled"]) and bool(t["alive"]) and str(t["id"]) == target_id:
 			return t["vel"] as Vector3
 	return Vector3.ZERO
+
+
+## Zero-alloc swept mid-air proximity check for 23mm/CIWS rounds against live Exercise AIR targets ([HIGH-12])
+func check_air_proximity_hit(
+	prev_pos: Vector3,
+	cur_pos: Vector3,
+	proximity_m: float,
+	damage: float,
+	weapon_label: String,
+	source_name: String
+) -> Vector3:
+	if not _active or not cur_pos.is_finite():
+		return Vector3.INF
+	var seg := cur_pos - prev_pos
+	var seg_len2 := seg.length_squared()
+	var rad := maxf(proximity_m, 4.0)
+	var best_pt := Vector3.INF
+	var best_d := INF
+	for i: int in range(MAX_SEA_TARGETS, MAX_SEA_TARGETS + MAX_AIR_TARGETS):
+		var t: Dictionary = _targets[i]
+		if not bool(t["enabled"]) or not bool(t["alive"]):
+			continue
+		var tp := t["pos"] as Vector3
+		var u := clampf((tp - prev_pos).dot(seg) / seg_len2, 0.0, 1.0) if seg_len2 > 1e-6 else 1.0
+		var closest := prev_pos + seg * u
+		var d := closest.distance_to(tp)
+		if d <= rad and d < best_d:
+			best_d = d
+			best_pt = closest
+	if best_pt.is_finite():
+		register_weapon_hit(best_pt, rad, damage, weapon_label, source_name)
+	return best_pt
 
 
 # ==============================================================================
@@ -1352,9 +1395,10 @@ func _update_observer_camera(dt: float, snap: bool) -> void:
 	var desired_pos := look_pt + cam_off
 	var wy := OceanPhysics.sample_wave_height(desired_pos.x, desired_pos.z) if (OceanPhysics != null and OceanPhysics.has_method("sample_wave_height")) else 0.0
 	var ground_y := maxf(wy + 12.0, 12.0)
-	var d_dl := Vector2(desired_pos.x - DA_LON_CENTER_XZ.x, desired_pos.z - DA_LON_CENTER_XZ.y).length()
-	if d_dl < 460.0:
-		ground_y = maxf(ground_y, RuggedTrainingIslandBuilder.sample_da_lon_height(desired_pos.x, desired_pos.z) + 14.0)
+	var dl_lx := desired_pos.x - DA_LON_CENTER_XZ.x
+	var dl_lz := desired_pos.z - DA_LON_CENTER_XZ.y
+	if dl_lx * dl_lx + dl_lz * dl_lz < 460.0 * 460.0:
+		ground_y = maxf(ground_y, RuggedTrainingIslandBuilder.sample_da_lon_height(dl_lx, dl_lz) + 14.0)
 	desired_pos.y = maxf(desired_pos.y, ground_y)
 
 	if snap or not _obs_cam_initialized:
@@ -1750,8 +1794,16 @@ func _resolve_missing_refs() -> void:
 		_hq179 = tree.get_first_node_in_group("hq179_vessel")
 	if _csb8002 == null or not is_instance_valid(_csb8002):
 		_csb8002 = tree.get_first_node_in_group("csb8002_vessel")
+		if (_csb8002 == null or not is_instance_valid(_csb8002)) and IslandCommandManager != null:
+			var cv: Variant = IslandCommandManager.get("_csb8002")
+			if cv is Node and is_instance_valid(cv as Node):
+				_csb8002 = cv as Node
 	if _kilo636 == null or not is_instance_valid(_kilo636):
 		_kilo636 = tree.get_first_node_in_group("ssn189_submarine")
+		if (_kilo636 == null or not is_instance_valid(_kilo636)) and IslandCommandManager != null:
+			var kv: Variant = IslandCommandManager.get("_ssn189")
+			if kv is Node and is_instance_valid(kv as Node):
+				_kilo636 = kv as Node
 	if _marine_base == null or not is_instance_valid(_marine_base):
 		_marine_base = tree.get_first_node_in_group("marine_base_defense")
 	if _aewc == null or not is_instance_valid(_aewc):

@@ -180,7 +180,8 @@ void vertex() {
 
 	float harbor_calm = min(nav_calm, civ_calm);
 
-	// 8-slot Satellite Island anti-flood shelter & dry-core depression (slots 0..2 active, 3..7 reserved)
+	// 8-slot Satellite Island anti-flood shelter & dry-core depression (slots 0..5 active, 6..7 reserved)
+	// Tightened into dry core (el < 0.72) so landing piers, bays & Da Tay lagoon match CPU Y=0.00m 1:1!
 	float sat_calm = 1.0;
 	float sat_depress = 0.0;
 	for (int i = 0; i < 8; i++) {
@@ -191,7 +192,7 @@ void vertex() {
 		vec2 srel = (xz - sm.xy) / sm.zw;
 		float el = length(srel);
 		sat_calm = min(sat_calm, smoothstep(1.04, 1.68, el));
-		sat_depress = max(sat_depress, 1.0 - smoothstep(0.84, 1.03, el));
+		sat_depress = max(sat_depress, 1.0 - smoothstep(0.55, 0.72, el));
 	}
 
 	float H = u_wave_height * dist_atten * island_calm * lock_calm * harbor_calm * sat_calm;

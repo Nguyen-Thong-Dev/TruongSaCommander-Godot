@@ -600,6 +600,7 @@ func _build_weapon_pools() -> void:
 			"dir": Vector3.FORWARD,
 			"speed": 34.0,
 			"has_target": false,
+			"target_id": "",
 			"target_xz": Vector2.ZERO,
 		})
 
@@ -1071,6 +1072,8 @@ func _resolve_nav_boundaries(prev_xz: Vector2, next_xz: Vector2) -> Vector2:
 	# Expanded SE Breakwater [346..362, -14..118] + South Harbor Spur [322..362, 110..124]
 	p = _push_out_rect(p, 338.0, 372.0, -22.0, 132.0)
 	p = _push_out_rect(p, 314.0, 372.0, 102.0, 132.0)
+	# Outer Deepwater Frigate Pier HQ-179 [362..380, -10..145] (x1=388 keeps HQ-179 berth x=392 unobstructed!)
+	p = _push_out_rect(p, 354.0, 388.0, -18.0, 153.0)
 	# South Naval Causeway [6..22, -108..-10] with submarine beam margin
 	p = _push_out_rect(p, -2.0, 30.0, -116.0, -4.0)
 	# Mainland Port [-118..-12, -56..-22]
@@ -1389,7 +1392,7 @@ func _update_weapons(delta: float) -> void:
 		var z_axis := x_axis.cross(up_axis).normalized()
 		node.basis = Basis(x_axis, up_axis, z_axis)
 
-	# Update active 533mm heavyweight bow torpedoes (straight or guided live-fire strike!)
+	# Update active 533mm heavyweight bow torpedoes (dynamic live-target homing + island collision guard!)
 	for entry in _torp_pool:
 		if not entry["active"]:
 			continue
@@ -1400,21 +1403,43 @@ func _update_weapons(delta: float) -> void:
 		var pos: Vector3 = entry["pos"] as Vector3
 		var dir: Vector3 = entry["dir"] as Vector3
 		var has_tgt: bool = bool(entry.get("has_target", false))
+		var tid: String = str(entry.get("target_id", ""))
 
 		if has_tgt:
 			var txz: Vector2 = entry.get("target_xz", Vector2.ZERO) as Vector2
+			var ex_live := _resolve_exercise_dir()
+			if ex_live != null and ex_live.has_method("is_exercise_active") and bool(ex_live.call("is_exercise_active")):
+				if not tid.is_empty():
+					if ex_live.has_method("is_target_alive") and bool(ex_live.call("is_target_alive", tid)):
+						var live_p: Vector3 = ex_live.call("get_target_live_pos", tid, Vector3(txz.x, 0.0, txz.y)) as Vector3
+						txz = Vector2(live_p.x, live_p.z)
+						entry["target_xz"] = txz
+					elif ex_live.has_method("get_nearest_alive_target"):
+						var next_t: Dictionary = ex_live.call("get_nearest_alive_target", pos, "SEA") as Dictionary
+						if not next_t.is_empty():
+							var np := next_t.get("pos", Vector3.ZERO) as Vector3
+							if Vector2(np.x - pos.x, np.z - pos.z).length() <= 450.0:
+								tid = str(next_t.get("id", ""))
+								txz = Vector2(np.x, np.z)
+								entry["target_id"] = tid
+								entry["target_xz"] = txz
+							else:
+								tid = ""
+								entry["target_id"] = ""
+
 			var to_t := Vector3(txz.x - pos.x, 0.0, txz.y - pos.z)
 			var dist_t := to_t.length()
-			if age > 0.8 and dist_t > 1.0:
+			if age > 0.65 and dist_t > 1.0:
 				var desired_h := to_t / dist_t
 				var wy_t := float(_ocean_physics.sample_wave_height(pos.x, pos.z)) if (_ocean_physics != null and _ocean_physics.has_method("sample_wave_height")) else 0.0
 				var target_y := (wy_t - 1.2) if dist_t < 280.0 else maxf(pos.y, wy_t - 14.0)
-				var vy_dir := clampf((target_y - pos.y) * 0.06, -0.35, 0.35)
+				var vy_dir := clampf((target_y - pos.y) * 0.08, -0.38, 0.38)
 				var desired_3d := Vector3(desired_h.x, vy_dir, desired_h.z).normalized()
-				dir = dir.lerp(desired_3d, clampf(delta * 1.4, 0.0, 1.0)).normalized()
+				dir = dir.lerp(desired_3d, clampf(delta * 2.2, 0.0, 1.0)).normalized()
 				entry["dir"] = dir
-			if dist_t < 24.0 or age >= max_age:
+			if dist_t < 26.0:
 				entry["active"] = false
+				entry["target_id"] = ""
 				node.visible = false
 				var wy_hit := float(_ocean_physics.sample_wave_height(pos.x, pos.z)) if (_ocean_physics != null and _ocean_physics.has_method("sample_wave_height")) else 0.0
 				var hit_p := Vector3(pos.x, wy_hit, pos.z)
@@ -1423,20 +1448,49 @@ func _update_weapons(delta: float) -> void:
 					msim.call("spawn_shore_or_water_impact", hit_p, false, 1.45)
 				if AudioManager != null and AudioManager.has_method("play_missile_explosion"):
 					AudioManager.call("play_missile_explosion")
-				var ex_d := _resolve_exercise_dir()
-				if ex_d != null and ex_d.has_method("is_exercise_active") and bool(ex_d.call("is_exercise_active")) and ex_d.has_method("register_weapon_hit"):
-					ex_d.call("register_weapon_hit", hit_p, 38.0, 100.0, "Ngư lôi 533mm", "Kilo 636 HQ-182")
+				if ex_live != null and ex_live.has_method("is_exercise_active") and bool(ex_live.call("is_exercise_active")) and ex_live.has_method("register_weapon_hit"):
+					ex_live.call("register_weapon_hit", hit_p, 38.0, 100.0, "Ngư lôi 533mm", "Kilo 636 HQ-182")
+				continue
+			if age >= max_age:
+				entry["active"] = false
+				entry["target_id"] = ""
+				node.visible = false
 				continue
 		elif age >= max_age:
 			entry["active"] = false
+			entry["target_id"] = ""
 			node.visible = false
 			continue
 
 		pos += dir * float(entry["speed"]) * delta
+		if _torpedo_hits_island(pos.x, pos.z):
+			entry["active"] = false
+			entry["target_id"] = ""
+			node.visible = false
+			var wy_isl := float(_ocean_physics.sample_wave_height(pos.x, pos.z)) if (_ocean_physics != null and _ocean_physics.has_method("sample_wave_height")) else 0.0
+			var msim_i := _resolve_missile_sim()
+			if msim_i != null and msim_i.has_method("spawn_shore_or_water_impact"):
+				msim_i.call("spawn_shore_or_water_impact", Vector3(pos.x, maxf(wy_isl, 0.2), pos.z), false, 0.72)
+			continue
+
 		entry["pos"] = pos
 		node.global_position = pos
 		if dir.length_squared() > 0.01:
 			node.look_at(pos + dir * 20.0, Vector3.UP)
+
+
+func _torpedo_hits_island(wx: float, wz: float) -> bool:
+	if _ocean_physics != null:
+		if _ocean_physics.has_method("is_inside_island_plateau") and bool(_ocean_physics.call("is_inside_island_plateau", wx, wz, -0.10)):
+			return true
+		for sm: Vector4 in _ocean_physics.SAT_ISLAND_MASKS:
+			if sm.z <= 0.001 or sm.w <= 0.001:
+				continue
+			var ex := (wx - sm.x) / sm.z
+			var ez := (wz - sm.y) / sm.w
+			if ex * ex + ez * ez <= 1.02 * 1.02:
+				return true
+	return false
 
 
 func _update_cameras(delta: float) -> void:
@@ -1748,14 +1802,12 @@ func set_target_depth(depth_m: float) -> void:
 
 
 func set_ai_target_depth(depth_m: float) -> void:
-	# Preserves active fleet/GPS autopilot route while respecting seabed safety clamp (water_depth_m - 6.5m)
-	var max_safe := MAX_DEPTH_M
-	if _has_seabed_depth and _ocean_physics != null:
-		var wd := float(_ocean_physics.sample_seabed_depth(global_position.x, global_position.z))
-		max_safe = minf(max_safe, maxf(0.0, wd - SEABED_CLEARANCE_M))
-	_target_depth = clampf(depth_m, 0.0, max_safe)
+	# Store desired tactical depth directly without truncating in shallow harbor water;
+	# _step_ballast_and_propulsion() dynamically enforces real-time seabed clearance each tick ([HIGH-10])
+	_target_depth = clampf(depth_m, 0.0, MAX_DEPTH_M)
 	if _target_depth > 0.5 and _is_moored_at_berth:
-		_set_moored_at_berth(false)
+		if autopilot_mission or absf(_speed_mps) > 0.35 or _use_throttle_override:
+			_set_moored_at_berth(false)
 
 
 func set_throttle_override(throttle_norm: float) -> void:
@@ -1874,21 +1926,91 @@ func exit_interior_walk_mode(player: Node3D = null) -> void:
 	_apply_active_camera()
 
 
+func clear_active_projectiles() -> void:
+	for entry in _vls_pool:
+		entry["active"] = false
+		entry["age"] = 0.0
+		var node := entry.get("node") as Node3D
+		if node != null and is_instance_valid(node):
+			node.visible = false
+	for entry in _torp_pool:
+		entry["active"] = false
+		entry["age"] = 0.0
+		entry["has_target"] = false
+		entry["target_id"] = ""
+		var tnode := entry.get("node") as Node3D
+		if tnode != null and is_instance_valid(tnode):
+			tnode.visible = false
+	_ai_weapon_cd = 0.0
+
+
+func _is_shore_target(target_pos: Vector3, target_id: String = "", target_kind: String = "") -> bool:
+	var k := target_kind.strip_edges().to_upper()
+	if k == "SHORE":
+		return true
+	if k == "SEA" or k == "AIR":
+		return false
+	var tid := target_id.strip_edges()
+	if tid.begins_with("EX-SHR"):
+		return true
+	if tid.begins_with("EX-SEA") or tid.begins_with("EX-AIR") or tid == "drone":
+		return false
+	var dl_x := target_pos.x - 2850.0
+	var dl_z := target_pos.z + 2450.0
+	if dl_x * dl_x + dl_z * dl_z < 240.0 * 240.0:
+		if RuggedTrainingIslandBuilder.sample_da_lon_height(dl_x, dl_z) > 0.5:
+			return true
+	if _ocean_physics != null:
+		if _ocean_physics.has_method("is_inside_island_plateau") and bool(_ocean_physics.call("is_inside_island_plateau", target_pos.x, target_pos.z, -0.04)):
+			return true
+		for sm: Vector4 in _ocean_physics.SAT_ISLAND_MASKS:
+			if sm.z <= 0.001 or sm.w <= 0.001:
+				continue
+			var ex := (target_pos.x - sm.x) / sm.z
+			var ez := (target_pos.z - sm.y) / sm.w
+			if ex * ex + ez * ez <= 1.0:
+				return true
+	return false
+
+
 func launch_vls() -> void:
-	# If Live-Fire Exercise is active and Kilo 636 is at launch depth (<= 22m), launch real guided Klub-S via MissileDefenseSimulator!
+	# [MEDIUM-9] Klub-S missile launch requires surfaced or periscope depth (<= 22m) so manual launches always score real BDA!
+	if _current_depth > 22.0:
+		submarine_announcement.emit("[Kilo 636] Đang ở độ sâu -%.0fm! Hãy nổi lên độ sâu <= 22m để phóng tên lửa hành trình Klub-S (3M-54E)!" % _current_depth)
+		return
+
+	# 1. If Live-Fire Exercise is active, fire real tracked Klub-S at nearest SEA or SHORE exercise target
 	var ex_d := _resolve_exercise_dir()
-	if _current_depth <= 22.0 and ex_d != null and ex_d.has_method("is_exercise_active") and bool(ex_d.call("is_exercise_active")) and ex_d.has_method("get_nearest_alive_target"):
+	if ex_d != null and ex_d.has_method("is_exercise_active") and bool(ex_d.call("is_exercise_active")) and ex_d.has_method("get_nearest_alive_target"):
 		var ex_t: Dictionary = ex_d.call("get_nearest_alive_target", global_position, "SEA") as Dictionary
 		if ex_t.is_empty():
 			ex_t = ex_d.call("get_nearest_alive_target", global_position, "SHORE") as Dictionary
 		if not ex_t.is_empty() and float(ex_t.get("dist_m", 99999.0)) <= 5200.0:
 			var prev_cd := _ai_weapon_cd
 			_ai_weapon_cd = 0.0
-			if ai_fire_weapon_at(ex_t.get("pos", Vector3.ZERO) as Vector3):
+			if ai_fire_weapon_at(ex_t.get("pos", Vector3.ZERO) as Vector3, str(ex_t.get("id", "")), str(ex_t.get("kind", ""))):
 				return
 			_ai_weapon_cd = prev_cd
 
-	# Authentic Kilo 636 Klub-S (3M-54E) cruise missile launch breaching cleanly from bow/forward launch zone!
+	# 2. Outside exercise: still launch real tracked Klub-S via MissileDefenseSimulator (GPS pin or forward sea point)
+	var msim := _resolve_missile_sim()
+	if msim != null and msim.has_method("launch_ship_vls_missile"):
+		var bow_w := _hull_root.to_global(Vector3(0.0, 1.5, -33.0))
+		var wy := float(_ocean_physics.sample_wave_height(bow_w.x, bow_w.z)) if (_ocean_physics != null and _ocean_physics.has_method("sample_wave_height")) else 0.0
+		var launch_pos_m := Vector3(bow_w.x, maxf(wy + 1.4, bow_w.y), bow_w.z)
+		var launch_xf := Transform3D(Basis.IDENTITY, launch_pos_m)
+		var fwd_h := Vector3(-sin(_yaw), 0.0, -cos(_yaw)).normalized()
+		var manual_tgt := launch_pos_m + fwd_h * 1600.0
+		manual_tgt.y = 0.0
+		if _game_state != null and bool(_game_state.gps_active):
+			var gp: Vector3 = _game_state.gps_target
+			if gp.is_finite():
+				manual_tgt = gp
+		var m_slot := int(msim.call("launch_ship_vls_missile", launch_xf, "klub_s", manual_tgt, "", "Kilo 636 HQ-182", false))
+		if m_slot >= 0:
+			return
+
+	# Fallback visual launch only if MissileDefenseSimulator is unavailable or all slots busy
 	var entry := _vls_pool[_vls_next_idx]
 	var slot := _vls_next_idx
 	_vls_next_idx = (_vls_next_idx + 1) % _vls_pool.size()
@@ -1921,25 +2043,30 @@ func launch_torpedo() -> void:
 	var fwd := (-_hull_root.global_transform.basis.z).normalized()
 
 	var has_ex_tgt := false
+	var ex_tid := ""
 	var ex_txz := Vector2.ZERO
 	var ex_d := _resolve_exercise_dir()
 	if ex_d != null and ex_d.has_method("is_exercise_active") and bool(ex_d.call("is_exercise_active")) and ex_d.has_method("get_nearest_alive_target"):
 		var ex_s: Dictionary = ex_d.call("get_nearest_alive_target", global_position, "SEA") as Dictionary
-		if not ex_s.is_empty() and float(ex_s.get("dist_m", 99999.0)) <= 2400.0:
+		if not ex_s.is_empty():
 			var ep := ex_s.get("pos", Vector3.ZERO) as Vector3
-			has_ex_tgt = true
-			ex_txz = Vector2(ep.x, ep.z)
+			var d_h := Vector2(ep.x - launch_pos.x, ep.z - launch_pos.z).length()
+			if d_h <= 1650.0:
+				has_ex_tgt = true
+				ex_tid = str(ex_s.get("id", ""))
+				ex_txz = Vector2(ep.x, ep.z)
 		if ex_d.has_method("register_shot_fired"):
 			ex_d.call("register_shot_fired", "Ngư lôi 533mm", "Kilo 636 HQ-182")
 
 	var node: Node3D = entry["node"]
 	entry["active"] = true
 	entry["age"] = 0.0
-	entry["max_age"] = 46.0 if has_ex_tgt else 6.0
+	entry["max_age"] = 48.0 if has_ex_tgt else 8.0
 	entry["pos"] = launch_pos
 	entry["dir"] = fwd
 	entry["speed"] = 36.0
 	entry["has_target"] = has_ex_tgt
+	entry["target_id"] = ex_tid
 	entry["target_xz"] = ex_txz
 	node.global_position = launch_pos
 	node.look_at(launch_pos + fwd * 20.0, Vector3.UP)
@@ -1949,9 +2076,12 @@ func launch_torpedo() -> void:
 	submarine_announcement.emit("Phóng ngư lôi hạng nặng 533mm từ ống phóng mũi Kilo 636 HQ-182!")
 
 
-func ai_fire_weapon_at(target_pos: Vector3) -> bool:
+func ai_fire_weapon_at(target_pos: Vector3, target_id: String = "", target_kind: String = "") -> bool:
 	if not target_pos.is_finite() or _ai_weapon_cd > 0.0:
 		return false
+
+	var is_shore := _is_shore_target(target_pos, target_id, target_kind)
+	var tid := target_id.strip_edges()
 
 	# Surfaced or periscope depth (<= 22m): launch real 3M-54 Klub-S cruise missile via MissileDefenseSimulator!
 	if _current_depth <= 22.0:
@@ -1962,31 +2092,49 @@ func ai_fire_weapon_at(target_pos: Vector3) -> bool:
 		var wy := float(_ocean_physics.sample_wave_height(bow_w.x, bow_w.z)) if (_ocean_physics != null and _ocean_physics.has_method("sample_wave_height")) else 0.0
 		var launch_pos := Vector3(bow_w.x, maxf(wy + 1.4, bow_w.y), bow_w.z)
 		var launch_xf := Transform3D(Basis.IDENTITY, launch_pos)
-		var tid := ""
-		var ex_d := _resolve_exercise_dir()
-		if ex_d != null and ex_d.has_method("is_exercise_active") and bool(ex_d.call("is_exercise_active")) and ex_d.has_method("get_nearest_alive_target"):
-			var want_k := "SHORE" if target_pos.y >= 1.5 else "SEA"
-			var ex_t: Dictionary = ex_d.call("get_nearest_alive_target", target_pos, want_k) as Dictionary
-			if not ex_t.is_empty():
-				var ep := ex_t.get("pos", target_pos) as Vector3
-				if ep.distance_to(target_pos) <= 220.0:
-					tid = str(ex_t.get("id", ""))
+		if tid.is_empty():
+			var ex_d := _resolve_exercise_dir()
+			if ex_d != null and ex_d.has_method("is_exercise_active") and bool(ex_d.call("is_exercise_active")) and ex_d.has_method("get_nearest_alive_target"):
+				var ex_sea: Dictionary = ex_d.call("get_nearest_alive_target", target_pos, "SEA") as Dictionary
+				var ex_shr: Dictionary = ex_d.call("get_nearest_alive_target", target_pos, "SHORE") as Dictionary
+				var d_sea := INF
+				var d_shr := INF
+				if not ex_sea.is_empty():
+					var sp := ex_sea.get("pos", target_pos) as Vector3
+					d_sea = Vector2(sp.x - target_pos.x, sp.z - target_pos.z).length()
+				if not ex_shr.is_empty():
+					var shp := ex_shr.get("pos", target_pos) as Vector3
+					d_shr = Vector2(shp.x - target_pos.x, shp.z - target_pos.z).length()
+				if d_shr <= 220.0 and d_shr <= d_sea:
+					tid = str(ex_shr.get("id", ""))
+				elif d_sea <= 220.0:
+					tid = str(ex_sea.get("id", ""))
 		var m_slot := int(msim.call("launch_ship_vls_missile", launch_xf, "klub_s", target_pos, tid, "Kilo 636 HQ-182", false))
 		if m_slot < 0:
 			return false
 		_ai_weapon_cd = 6.5
 		return true
 
-	# Deep submerged (> 22m): launch guided 533mm heavyweight torpedo strike against surface sea targets!
-	if target_pos.y >= 2.0 or _torp_pool.is_empty():
+	# Deep submerged (> 22m): launch guided 533mm heavyweight torpedo strictly against SEA targets <= 1650m ([HIGH-11 & MEDIUM-2])
+	if is_shore or _torp_pool.is_empty():
 		return false
 	var entry := _torp_pool[_torp_next_idx]
 	var slot := _torp_next_idx
-	_torp_next_idx = (_torp_next_idx + 1) % _torp_pool.size()
 	var side_x := -1.3 if (slot % 2 == 0) else 1.3
 	var launch_pos := _hull_root.to_global(Vector3(side_x, -1.6, -36.5))
 	var to_t := Vector3(target_pos.x - launch_pos.x, 0.0, target_pos.z - launch_pos.z)
+	if to_t.length() > 1650.0:
+		return false
+	_torp_next_idx = (_torp_next_idx + 1) % _torp_pool.size()
 	var fwd := to_t.normalized() if to_t.length_squared() > 1.0 else (-_hull_root.global_transform.basis.z).normalized()
+
+	var ex_td := _resolve_exercise_dir()
+	if tid.is_empty() and ex_td != null and ex_td.has_method("is_exercise_active") and bool(ex_td.call("is_exercise_active")) and ex_td.has_method("get_nearest_alive_target"):
+		var ex_s: Dictionary = ex_td.call("get_nearest_alive_target", target_pos, "SEA") as Dictionary
+		if not ex_s.is_empty():
+			var esp := ex_s.get("pos", target_pos) as Vector3
+			if Vector2(esp.x - target_pos.x, esp.z - target_pos.z).length() <= 220.0:
+				tid = str(ex_s.get("id", ""))
 
 	var node: Node3D = entry["node"]
 	entry["active"] = true
@@ -1996,6 +2144,7 @@ func ai_fire_weapon_at(target_pos: Vector3) -> bool:
 	entry["dir"] = fwd
 	entry["speed"] = 36.0
 	entry["has_target"] = true
+	entry["target_id"] = tid
 	entry["target_xz"] = Vector2(target_pos.x, target_pos.z)
 	node.global_position = launch_pos
 	node.look_at(launch_pos + fwd * 20.0, Vector3.UP)
@@ -2003,7 +2152,6 @@ func ai_fire_weapon_at(target_pos: Vector3) -> bool:
 	_ai_weapon_cd = 7.5
 	if AudioManager != null and AudioManager.has_method("play_torpedo_launch"):
 		AudioManager.call("play_torpedo_launch")
-	var ex_td := _resolve_exercise_dir()
 	if ex_td != null and ex_td.has_method("is_exercise_active") and bool(ex_td.call("is_exercise_active")) and ex_td.has_method("register_shot_fired"):
 		ex_td.call("register_shot_fired", "Ngư lôi 533mm", "Kilo 636 HQ-182")
 	submarine_announcement.emit("[Kilo 636] Phóng ngư lôi dẫn đường 533mm tấn công mục tiêu mặt biển từ độ sâu -%.0fm!" % _current_depth)
@@ -2180,6 +2328,8 @@ func _find_smart_disembark_position() -> Vector3:
 		return Vector3(150.0, 3.05, clampf(pos2.y, 12.0, 94.0))
 	if _dist_to_rect(pos2, 210.0, 226.0, 6.0, 108.0) < 22.0:
 		return Vector3(218.0, 3.05, clampf(pos2.y, 12.0, 102.0))
+	if _dist_to_rect(pos2, 362.0, 380.0, -10.0, 145.0) < 22.0 and (pos2.x >= 354.0 or pos2.y >= 115.0 or pos2.y <= -6.0):
+		return Vector3(375.0, 3.05, clampf(pos2.y, 4.0, 136.0))
 	if _dist_to_rect(pos2, -110.0, -17.0, -48.0, -32.0) < 22.0:
 		return Vector3(clampf(pos2.x, -102.0, -24.0), 3.05, -36.0)
 	if _dist_to_rect(pos2, -214.0, -206.0, -118.0, -74.0) < 22.0:

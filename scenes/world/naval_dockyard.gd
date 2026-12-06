@@ -1940,11 +1940,11 @@ func _build_outer_frigate_pier() -> void:
 	# Main berth plaque on West kerb facing East directly across HQ-179 boarding zone (z = 62.0)
 	for sp_z: float in [59.8, 64.2]:
 		WorldBuilderUtils.add_cylinder(pier, Vector3(364.35, fy + 1.55, sp_z), 0.085, 0.095, 3.10, m_steel, false, false, 8)
-	_add_text_signboard(pier, Vector3(364.35, fy + 3.05, 62.0), Vector2(6.2, 1.12), "CAU CANG KY HAM HQ-179", PI * 0.5, Color(0.10, 0.24, 0.44), Color(0.98, 0.92, 0.38), 76, 0.0056, true, 0.14, 145.0)
+	_add_text_signboard(pier, Vector3(364.35, fy + 3.05, 62.0), Vector2(6.2, 1.12), "CẦU CẢNG KỲ HẠM HQ-179", PI * 0.5, Color(0.10, 0.24, 0.44), Color(0.98, 0.92, 0.38), 76, 0.0056, true, 0.14, 145.0)
 	# Pierhead entrance signboard mounted cleanly on North rail line (x = 370.4, z = -9.35, clear of 21m Zone B driveway!)
 	for ep_x: float in [368.6, 372.2]:
 		WorldBuilderUtils.add_cylinder(pier, Vector3(ep_x, fy + 1.50, -9.35), 0.08, 0.09, 3.00, m_steel, false, false, 8)
-	_add_text_signboard(pier, Vector3(370.4, fy + 2.95, -9.35), Vector2(5.2, 0.96), "BEN KY HAM · HQ-179", 0.0, Color(0.10, 0.24, 0.44), Color(0.98, 0.96, 0.90), 72, 0.0048, true, 0.12, 130.0)
+	_add_text_signboard(pier, Vector3(370.4, fy + 2.95, -9.35), Vector2(5.2, 0.96), "BẾN KỲ HẠM · HQ-179", 0.0, Color(0.10, 0.24, 0.44), Color(0.98, 0.96, 0.90), 72, 0.0048, true, 0.12, 130.0)
 	# Grounded Stern / Bow berth alignment marker posts along West kerb (z = 22.5 & z = 120.5, clear of lamps & cabinets!)
 	for st_z: float in [22.5, 120.5]:
 		WorldBuilderUtils.add_cylinder(pier, Vector3(364.15, fy + 0.80, st_z), 0.05, 0.06, 1.60, m_steel, false, false, 8)

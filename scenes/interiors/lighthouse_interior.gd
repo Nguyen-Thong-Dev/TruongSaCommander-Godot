@@ -34,7 +34,8 @@ const STAIR_THETA_START: float = -PI * 0.5 # North (-Z) arch entry, climbs clock
 const STAIR_STEP_COUNT: int = 54
 const STAIR_RAMP_SLICES: int = 90
 
-const SPAWN_LOCAL_POS := Vector3(0.0, 0.08, 3.25)
+const SPAWN_LOCAL_POS := Vector3(-1.85, 0.08, 2.75)
+const SPAWN_LOCAL_YAW: float = 0.56
 const EXIT_DOOR_LOCAL_POS := Vector3(0.0, 1.15, 3.65)
 const BALCONY_WORLD_SPAWN := Vector3(216.0, 30.15, -135.80)
 const BALCONY_WORLD_YAW: float = PI # Faces South (+Z) out over East Sea & Naval Harbor; iron turret door right behind!
@@ -187,7 +188,7 @@ func get_building_name() -> String:
 func get_spawn_transform() -> Transform3D:
 	if _spawn_point != null:
 		return _spawn_point.transform
-	return Transform3D(Basis.IDENTITY, SPAWN_LOCAL_POS)
+	return Transform3D(Basis(Vector3.UP, SPAWN_LOCAL_YAW), SPAWN_LOCAL_POS)
 
 
 func get_spawn_point() -> Vector3:
@@ -917,7 +918,7 @@ func _build_spawn_doors_and_interactables() -> void:
 	_spawn_point = Marker3D.new()
 	_spawn_point.name = "SpawnPoint"
 	_spawn_point.position = SPAWN_LOCAL_POS
-	_spawn_point.rotation = Vector3.ZERO # Faces North (-Z) into Watch Room & Spiral Stair Arch!
+	_spawn_point.rotation = Vector3(0.0, SPAWN_LOCAL_YAW, 0.0) # Faces WNW toward Watch Desk, Vietnam Map & Spiral Stair Arch!
 	add_child(_spawn_point)
 
 	# 1. Ground Floor South Exit Door at (0.0, 0.0, +4.26)

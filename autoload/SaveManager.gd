@@ -176,6 +176,7 @@ func auto_save(reason: String = "auto") -> bool:
 func save_game(reason: String = "manual") -> bool:
 	var p_pos := Vector3(116.8, 2.95, -119.6)
 	var p_yaw := 2.801
+	var player_is_swimming := false
 	var active_vehicle_id := ""
 	if InteriorManager != null and InteriorManager.is_inside_interior:
 		if InteriorManager.current_building_id == "hq179_interior":
@@ -236,10 +237,15 @@ func save_game(reason: String = "manual") -> bool:
 	elif is_instance_valid(_player):
 		var raw_p := _player.global_position
 		var is_swim := _player.has_method("is_swimming") and bool(_player.call("is_swimming"))
-		if is_swim or raw_p.y < 1.85:
-			p_pos = _resolve_safe_exterior_pos(raw_p)
+		if is_swim:
+			if _is_trapped_in_dry_core_for_swim(raw_p):
+				p_pos = _nearest_safe_harbor_pier(raw_p)
+				player_is_swimming = false
+			else:
+				p_pos = _resolve_safe_exterior_pos(raw_p, true)
+				player_is_swimming = true
 		else:
-			p_pos = _resolve_safe_exterior_pos(raw_p)
+			p_pos = _resolve_safe_exterior_pos(raw_p, false)
 		p_yaw = _player.rotation.y
 
 	# Final safety net: never persist non-finite coords or InteriorStage (Y=-180m) even if Exercise Camera was open!
@@ -342,6 +348,7 @@ func save_game(reason: String = "manual") -> bool:
 		"settings": GameState.export_settings_dict(),
 		"player_pos": [p_pos.x, p_pos.y, p_pos.z],
 		"player_yaw": p_yaw,
+		"is_swimming": player_is_swimming,
 		"active_vehicle": active_vehicle_id,
 		"jeep": jeep_dict,
 		"vessels": vessels_dict,
@@ -479,18 +486,25 @@ func load_game() -> bool:
 	GameState.set_time_speed_multiplier(float(d.get("time_speed", 1.0)))
 	GameState.commander_stats_changed.emit()
 
-	# 2. PlayerCommander position & yaw (V5.0 safe land/deck validation -> never drops into ocean!)
+	# 2. PlayerCommander position & yaw (V5.0 safe land/deck validation + [MEDIUM-8] direct water-surface swim restore!)
 	if is_instance_valid(_player):
 		var pp: Variant = d.get("player_pos")
 		if pp is Array and (pp as Array).size() == 3:
 			var raw_loaded := Vector3(float(pp[0]), float(pp[1]), float(pp[2]))
-			var pos := _resolve_safe_exterior_pos(raw_loaded)
+			var saved_is_swim := bool(d.get("is_swimming", false))
+			var restore_swim := saved_is_swim and last_loaded_active_vehicle.is_empty() and not _is_trapped_in_dry_core_for_swim(raw_loaded)
+			var pos := _resolve_safe_exterior_pos(raw_loaded, saved_is_swim)
 			var yaw := float(d.get("player_yaw", 2.78))
 			if _player.has_method("teleport_to"):
 				_player.call("teleport_to", pos, yaw)
 			else:
 				_player.global_position = pos
 				_player.rotation.y = yaw
+			if restore_swim:
+				if _player.has_method("prepare_overboard_swim"):
+					_player.call("prepare_overboard_swim")
+				if _player.has_method("is_player_active") and bool(_player.call("is_player_active")) and _player.has_method("_set_swimming"):
+					_player.call("_set_swimming", true)
 
 	# 3. CommanderJeep UAZ-469
 	var jv: Variant = d.get("jeep")
@@ -680,11 +694,88 @@ func _sanitize_legacy_icon_id(raw_icon: String, fallback_label: String) -> Strin
 	return "gps"
 
 
-func _resolve_safe_exterior_pos(raw_pos: Vector3) -> Vector3:
+func _is_trapped_in_dry_core_for_swim(raw_pos: Vector3) -> bool:
+	if not is_finite(raw_pos.x) or not is_finite(raw_pos.y) or not is_finite(raw_pos.z):
+		return true
+	var wx := raw_pos.x
+	var wz := raw_pos.z
+	var p2 := Vector2(wx, wz)
+
+	# Dredged navigable water inside SW Fishing Lock is valid for swimming
+	var in_lock_water := (wx >= -278.0 and wx <= -155.0 and wz >= -115.0 and wz <= -49.0)
+	if not in_lock_water and OceanPhysics != null:
+		if float(OceanPhysics.get_normalized_island_t(wx, wz)) <= 1.00:
+			return true
+
+	# Solid concrete harbor piers, breakwaters & HQ-179 Flagship Pier footprints
+	if wx >= 10.0 and wx <= 250.0 and wz >= -12.7 and wz <= 6.0:
+		return true
+	if wx >= 142.0 and wx <= 158.0 and wz >= 6.0 and wz <= 100.0:
+		return true
+	if wx >= 210.0 and wx <= 226.0 and wz >= 6.0 and wz <= 108.0:
+		return true
+	if wx >= 250.0 and wx <= 354.0 and wz >= -14.0 and wz <= 14.0:
+		return true
+	if wx >= 346.0 and wx <= 362.0 and wz >= -14.0 and wz <= 124.0:
+		return true
+	if wx >= 322.0 and wx <= 362.0 and wz >= 110.0 and wz <= 124.0:
+		return true
+	if wx >= 362.0 and wx <= 380.0 and wz >= -10.0 and wz <= 145.0:
+		return true
+	if wx >= -110.0 and wx <= -18.0 and wz >= -48.0 and wz <= -32.0:
+		return true
+
+	# 6 Offshore islands dry land cores
+	if OceanPhysics != null:
+		for sm: Vector4 in OceanPhysics.SAT_ISLAND_MASKS:
+			if sm.z <= 0.001 or sm.w <= 0.001:
+				continue
+			var ex := (wx - sm.x) / sm.z
+			var ez := (wz - sm.y) / sm.w
+			if ex * ex + ez * ez <= 0.96 * 0.96:
+				return true
+
+	# DK1/15 steel piling footprint
+	if p2.distance_to(Vector2(1555.0, 1315.0)) <= 20.0 or p2.distance_to(Vector2(1555.0, 1285.0)) <= 13.0:
+		return true
+
+	return false
+
+
+func _nearest_safe_harbor_pier(raw_pos: Vector3) -> Vector3:
+	if not is_finite(raw_pos.x) or not is_finite(raw_pos.z):
+		return Vector3(116.8, 2.95, -119.6)
+	var p2 := Vector2(raw_pos.x, raw_pos.z)
+	if p2.distance_to(Vector2(1555.0, 1315.0)) <= 180.0:
+		return Vector3(1555.0, 12.15, 1322.5)
+	if p2.distance_to(Vector2(392.0, 62.0)) <= 110.0:
+		return Vector3(376.5, 3.05, 62.0)
+	if p2.distance_to(Vector2(236.5, 58.0)) <= 95.0:
+		return Vector3(224.8, 2.95, 56.2)
+	if raw_pos.z > -45.0 and raw_pos.x > -95.0 and raw_pos.x < 140.0:
+		return Vector3(58.0, 3.05, 2.2)
+	if raw_pos.z > -145.0 and raw_pos.x <= -95.0 and raw_pos.x > -310.0:
+		return Vector3(-174.0, 2.82, -120.2)
+	return Vector3(116.8, 2.95, -119.6)
+
+
+func _resolve_safe_exterior_pos(raw_pos: Vector3, is_swimming: bool = false) -> Vector3:
 	if not is_finite(raw_pos.x) or not is_finite(raw_pos.y) or not is_finite(raw_pos.z):
 		return Vector3(116.8, 2.95, -119.6)
 
 	var p2 := Vector2(raw_pos.x, raw_pos.z)
+
+	# [MEDIUM-8] Saved while swimming: restore directly onto live water surface (wave_y - 0.52m) or nearest safe pier if trapped in dry core!
+	# NEVER keep a Y >= 2.8m storm wave crest height that drops the player from mid-air!
+	if is_swimming:
+		if _is_trapped_in_dry_core_for_swim(raw_pos):
+			return _nearest_safe_harbor_pier(raw_pos)
+		var r_swim := p2.length()
+		if r_swim > 6800.0 and r_swim > 0.001:
+			p2 = p2 * (6800.0 / r_swim)
+		var wave_y := OceanPhysics.sample_wave_height(p2.x, p2.y) if (OceanPhysics != null and OceanPhysics.has_method("sample_wave_height")) else 0.0
+		return Vector3(p2.x, wave_y - 0.52, p2.y)
+
 	# 1. Valid DK1/15 boat-landing, stairs, working deck, helipad & Block-B position ([M11] y >= 2.8m!)
 	var dk1_dist := p2.distance_to(Vector2(1555.0, 1300.0))
 	if dk1_dist <= 56.0 and raw_pos.y >= 2.8 and raw_pos.y <= 24.0:
@@ -715,15 +806,5 @@ func _resolve_safe_exterior_pos(raw_pos: Vector3) -> Vector3:
 		if p2.distance_to(Vector2(sz.x, sz.y)) <= sz.z and raw_pos.y >= 1.85 and raw_pos.y <= 36.0:
 			return raw_pos
 
-	# 5. Swimming / mid-ocean / invalid altitude -> snap cleanly to nearest safe deck or pier!
-	if p2.distance_to(Vector2(1555.0, 1315.0)) <= 180.0:
-		return Vector3(1555.0, 12.15, 1322.5)
-	if p2.distance_to(Vector2(392.0, 62.0)) <= 110.0:
-		return Vector3(376.5, 3.05, 62.0)
-	if p2.distance_to(Vector2(236.5, 58.0)) <= 95.0:
-		return Vector3(224.8, 2.95, 56.2)
-	if raw_pos.z > -45.0 and raw_pos.x > -95.0 and raw_pos.x < 140.0:
-		return Vector3(58.0, 3.05, 2.2)
-	if raw_pos.z > -145.0 and raw_pos.x <= -95.0 and raw_pos.x > -310.0:
-		return Vector3(-174.0, 2.82, -120.2)
-	return Vector3(116.8, 2.95, -119.6)
+	# 5. Mid-ocean / invalid altitude -> snap cleanly to nearest safe deck or pier!
+	return _nearest_safe_harbor_pier(raw_pos)

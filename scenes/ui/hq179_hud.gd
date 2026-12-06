@@ -33,7 +33,9 @@ var _lbl_nav: Label = null
 var _lbl_depth_ukc: Label = null
 var _heading_tape: TacticalHUDWidgets.HeadingTapeControl = null
 
-var _top_right_bar: HBoxContainer = null
+var _top_right_root: VBoxContainer = null
+var _top_right_row1: HBoxContainer = null
+var _top_right_row2: HBoxContainer = null
 var _btn_tablet: Button = null
 var _btn_photo: Button = null
 var _btn_ka27: Button = null
@@ -74,7 +76,10 @@ var _style_pressed: StyleBoxFlat = null
 # Cached responsive & telemetry state (avoid redundant style/layout churn)
 var _is_ultra_short: bool = false
 var _is_compact_w: bool = false
+var _ops_two_col: bool = false
+var _top_right_two_row: bool = false
 var _weapon_two_row: bool = true
+var _weapon_btn_w: float = 96.0
 var _last_ukc_tier: int = -1
 var _was_autopilot: bool = false
 var _update_accum: float = 0.0
@@ -204,9 +209,11 @@ func _make_btn(
 	icon_tint: Color,
 	font_size: int = 12
 ) -> Button:
-	return TacticalHUDWidgets.make_naval_btn(
+	var b := TacticalHUDWidgets.make_naval_btn(
 		text, min_sz, style, _style_pressed, text_col, icon_id, icon_tint, font_size
 	)
+	b.clip_text = true
+	return b
 
 
 func _build_ui() -> void:
@@ -232,6 +239,9 @@ func _build_ui() -> void:
 	_lbl_title.text = "HQ-179 ĐINH TIÊN HOÀNG · PROJECT 22350"
 	_lbl_title.add_theme_font_size_override("font_size", 12)
 	_lbl_title.add_theme_color_override("font_color", Color(0.98, 0.88, 0.46))
+	_lbl_title.clip_text = true
+	_lbl_title.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	_lbl_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_lbl_title.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	pill_vb.add_child(_lbl_title)
 
@@ -239,6 +249,9 @@ func _build_ui() -> void:
 	_lbl_nav.text = "0.0 KT · HDG 180° · STOP · Lái Tay"
 	_lbl_nav.add_theme_font_size_override("font_size", 11)
 	_lbl_nav.add_theme_color_override("font_color", Color(0.92, 0.98, 1.0))
+	_lbl_nav.clip_text = true
+	_lbl_nav.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	_lbl_nav.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_lbl_nav.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	pill_vb.add_child(_lbl_nav)
 
@@ -246,6 +259,9 @@ func _build_ui() -> void:
 	_lbl_depth_ukc.text = "ĐỘ SÂU 17.8m · UKC 13.3m · 130mm"
 	_lbl_depth_ukc.add_theme_font_size_override("font_size", 11)
 	_lbl_depth_ukc.add_theme_color_override("font_color", COL_UKC_NORMAL)
+	_lbl_depth_ukc.clip_text = true
+	_lbl_depth_ukc.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	_lbl_depth_ukc.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_lbl_depth_ukc.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	pill_vb.add_child(_lbl_depth_ukc)
 
@@ -255,41 +271,55 @@ func _build_ui() -> void:
 	_heading_tape.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_safe_root.add_child(_heading_tape)
 
-	# 3. Top-Right Ship-Ops Bar (Ka-27PL, Xuong Cano, Vao Noi That, Roi Tau + wide Tablet/Photo)
-	_top_right_bar = HBoxContainer.new()
-	_top_right_bar.name = "TopRightShipOps"
-	_top_right_bar.alignment = BoxContainer.ALIGNMENT_END
-	_top_right_bar.add_theme_constant_override("separation", 5)
-	_top_right_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_safe_root.add_child(_top_right_bar)
+	# 3. Top-Right Ship-Ops Cluster (1-row on wide >= 1180px; 2 neat right-aligned rows on iPhone 1.30x -> 0px Compass overlap!)
+	_top_right_root = VBoxContainer.new()
+	_top_right_root.name = "TopRightShipOps"
+	_top_right_root.add_theme_constant_override("separation", 4)
+	_top_right_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_safe_root.add_child(_top_right_root)
 
-	_btn_tablet = _make_btn("Tablet", Vector2(78, 44), _style_btn, Color(0.94, 0.99, 1.0), "tablet", Color(0.48, 0.92, 1.0), 11)
+	_top_right_row1 = HBoxContainer.new()
+	_top_right_row1.name = "TopRightRow1"
+	_top_right_row1.alignment = BoxContainer.ALIGNMENT_END
+	_top_right_row1.add_theme_constant_override("separation", 5)
+	_top_right_row1.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_top_right_root.add_child(_top_right_row1)
+
+	_top_right_row2 = HBoxContainer.new()
+	_top_right_row2.name = "TopRightRow2"
+	_top_right_row2.alignment = BoxContainer.ALIGNMENT_END
+	_top_right_row2.add_theme_constant_override("separation", 5)
+	_top_right_row2.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_top_right_row2.visible = false
+	_top_right_root.add_child(_top_right_row2)
+
+	_btn_tablet = _make_btn("Tablet", Vector2(78, 42), _style_btn, Color(0.94, 0.99, 1.0), "tablet", Color(0.48, 0.92, 1.0), 11)
 	_btn_tablet.pressed.connect(func() -> void: tablet_requested.emit(0))
-	_top_right_bar.add_child(_btn_tablet)
+	_top_right_row1.add_child(_btn_tablet)
 
-	_btn_photo = _make_btn("", Vector2(44, 44), _style_btn, Color(0.94, 0.99, 1.0), "camera", Color.WHITE, 11)
+	_btn_photo = _make_btn("", Vector2(44, 42), _style_btn, Color(0.94, 0.99, 1.0), "camera", Color.WHITE, 11)
 	_btn_photo.pressed.connect(func() -> void: photo_mode_requested.emit())
-	_top_right_bar.add_child(_btn_photo)
+	_top_right_row1.add_child(_btn_photo)
 
-	_btn_ka27 = _make_btn("Ka-27PL", Vector2(88, 44), _style_btn, Color(0.94, 0.99, 1.0), "helicopter", Color(0.48, 0.94, 1.0), 11)
+	_btn_ka27 = _make_btn("Ka-27PL", Vector2(92, 42), _style_btn, Color(0.94, 0.99, 1.0), "helicopter", Color(0.48, 0.94, 1.0), 11)
 	_btn_ka27.name = "BtnKa27PL"
 	_btn_ka27.pressed.connect(_on_ka27_pressed)
-	_top_right_bar.add_child(_btn_ka27)
+	_top_right_row1.add_child(_btn_ka27)
 
-	_btn_boat = _make_btn("Xuồng Cano", Vector2(96, 44), _style_btn, Color(0.94, 0.99, 1.0), "boat", Color(0.56, 0.94, 1.0), 11)
+	_btn_boat = _make_btn("Xuồng Cano", Vector2(104, 42), _style_btn, Color(0.94, 0.99, 1.0), "boat", Color(0.56, 0.94, 1.0), 11)
 	_btn_boat.name = "BtnShipBoat"
 	_btn_boat.pressed.connect(_on_boat_pressed)
-	_top_right_bar.add_child(_btn_boat)
+	_top_right_row1.add_child(_btn_boat)
 
-	_btn_interior = _make_btn("Vào Nội Thất", Vector2(106, 44), _style_gold, Color(1.0, 0.96, 0.78), "door", Color(1.0, 0.88, 0.45), 11)
+	_btn_interior = _make_btn("Nội Thất", Vector2(92, 42), _style_gold, Color(1.0, 0.96, 0.78), "door", Color(1.0, 0.88, 0.45), 11)
 	_btn_interior.name = "BtnEnterInterior"
 	_btn_interior.pressed.connect(_on_enter_interior_pressed)
-	_top_right_bar.add_child(_btn_interior)
+	_top_right_row1.add_child(_btn_interior)
 
-	_btn_exit = _make_btn("Rời Tàu", Vector2(84, 44), _style_danger, Color(1.0, 0.93, 0.90), "exit", Color(1.0, 0.80, 0.76), 11)
+	_btn_exit = _make_btn("Rời Tàu", Vector2(82, 42), _style_danger, Color(1.0, 0.93, 0.90), "exit", Color(1.0, 0.80, 0.76), 11)
 	_btn_exit.name = "BtnExitHQ179"
 	_btn_exit.pressed.connect(_on_exit_pressed)
-	_top_right_bar.add_child(_btn_exit)
+	_top_right_row1.add_child(_btn_exit)
 
 	# 4. Left Engine Order Telegraph (EOT CODAG Slider)
 	_eot_slider = TacticalHUDWidgets.EOTThrottleSlider.new()
@@ -410,64 +440,93 @@ func refresh_layout() -> void:
 
 	_is_compact_w = (safe_w < 760.0)
 	_is_ultra_short = (safe_h < 335.0)
-	var show_extra_top: bool = (safe_w >= 880.0)
+	var is_mid_w: bool = (safe_w < 1140.0)
+	var use_top_two_rows: bool = (safe_w < 1180.0)
+	var compact_top_btns: bool = (safe_w < 860.0)
 
-	# 1. Top-Left Telemetry Pill
-	var pill_w: float = 202.0 if _is_compact_w else 296.0
-	var pill_h: float = 46.0 if _is_ultra_short else 62.0
+	var btn_pad_h: float = 4.5 if _is_compact_w else (5.5 if is_mid_w else 7.0)
+	for sb: StyleBoxFlat in [_style_btn, _style_active_cyan, _style_active_orange, _style_gold, _style_danger, _style_disabled, _style_pressed]:
+		if sb != null:
+			sb.content_margin_left = btn_pad_h
+			sb.content_margin_right = btn_pad_h
+
+	# 1. Top-Left Telemetry Pill (strictly clamped to pill_w so it never pushes into HeadingTape!)
+	var pill_w: float = 196.0 if _is_compact_w else (256.0 if is_mid_w else 292.0)
+	var pill_h: float = 48.0 if _is_ultra_short else 62.0
+	_top_pill.custom_minimum_size = Vector2(pill_w, pill_h)
 	_top_pill.anchor_left = 0.0; _top_pill.anchor_top = 0.0
 	_top_pill.anchor_right = 0.0; _top_pill.anchor_bottom = 0.0
 	_top_pill.offset_left = 0.0; _top_pill.offset_top = 0.0
 	_top_pill.offset_right = pill_w; _top_pill.offset_bottom = pill_h
 
 	_lbl_title.visible = not _is_ultra_short
-	var f_main: int = 10 if _is_compact_w else 12
+	var f_main: int = 10 if _is_compact_w else (11 if is_mid_w else 12)
 	var f_sub: int = 10 if _is_compact_w else 11
 	_lbl_title.add_theme_font_size_override("font_size", f_main)
 	_lbl_nav.add_theme_font_size_override("font_size", f_sub)
 	_lbl_depth_ukc.add_theme_font_size_override("font_size", f_sub)
 
-	# 2. Top-Right Ship-Ops Bar
-	_btn_tablet.visible = show_extra_top
-	_btn_photo.visible = show_extra_top
-	var top_btn_h: float = 38.0 if _is_ultra_short else 44.0
-	var top_fs: int = 10 if _is_compact_w else 11
-	var top_sep: int = 4 if _is_compact_w else 6
-	_top_right_bar.add_theme_constant_override("separation", top_sep)
+	# 2. Top-Right Ship-Ops Cluster (auto-folds into 2 clean rows when safe_w < 1180 -> 0px Compass overlap!)
+	_reparent_top_right_rows(use_top_two_rows)
+	var top_btn_h: float = 36.0 if _is_ultra_short else (40.0 if use_top_two_rows else 44.0)
+	var row2_btn_h: float = 34.0 if _is_ultra_short else 38.0
+	var top_fs: int = 10 if compact_top_btns else 11
+	var top_sep: int = 3 if compact_top_btns else (4 if use_top_two_rows else 5)
+	var top_ico: int = 14 if compact_top_btns else 16
+	_top_right_row1.add_theme_constant_override("separation", top_sep)
+	_top_right_row2.add_theme_constant_override("separation", top_sep)
 
-	var w_ka27: float = 70.0 if _is_compact_w else 88.0
-	var w_boat: float = 60.0 if _is_compact_w else 96.0
-	var w_int: float = 74.0 if _is_compact_w else 108.0
-	var w_exit: float = 56.0 if _is_compact_w else 84.0
-	_btn_ka27.custom_minimum_size = Vector2(w_ka27, top_btn_h)
-	_btn_boat.custom_minimum_size = Vector2(w_boat, top_btn_h)
+	_btn_tablet.visible = true
+	_btn_photo.visible = true
+	var w_tab: float = 40.0 if compact_top_btns else (76.0 if use_top_two_rows else 80.0)
+	var w_pho: float = 40.0 if compact_top_btns else 44.0
+	var w_ka27: float = 78.0 if compact_top_btns else 92.0
+	var w_boat: float = 68.0 if compact_top_btns else 104.0
+	var w_int: float = 78.0 if compact_top_btns else (92.0 if use_top_two_rows else 98.0)
+	var w_exit: float = 56.0 if compact_top_btns else (80.0 if use_top_two_rows else 84.0)
+
+	_btn_tablet.text = "" if compact_top_btns else "Tablet"
+	_btn_tablet.custom_minimum_size = Vector2(w_tab, top_btn_h)
+	_btn_photo.custom_minimum_size = Vector2(w_pho, top_btn_h)
+	_btn_ka27.custom_minimum_size = Vector2(w_ka27, row2_btn_h if use_top_two_rows else top_btn_h)
+	_btn_boat.custom_minimum_size = Vector2(w_boat, row2_btn_h if use_top_two_rows else top_btn_h)
 	_btn_interior.custom_minimum_size = Vector2(w_int, top_btn_h)
 	_btn_exit.custom_minimum_size = Vector2(w_exit, top_btn_h)
-	_btn_boat.text = "Cano" if _is_compact_w else "Xuồng Cano"
-	_btn_interior.text = "Nội Thất" if _is_compact_w else "Vào Nội Thất"
-	_btn_exit.text = "Rời" if _is_compact_w else "Rời Tàu"
+
+	_btn_boat.text = "Cano" if compact_top_btns else "Xuồng Cano"
+	_btn_interior.text = "Nội Thất"
+	_btn_exit.text = "Rời" if compact_top_btns else "Rời Tàu"
 	for b: Button in [_btn_ka27, _btn_boat, _btn_interior, _btn_exit, _btn_tablet]:
 		b.add_theme_font_size_override("font_size", top_fs)
+	UIIcons.apply_button_icon(_btn_tablet, "tablet", 18 if compact_top_btns else top_ico, Color(0.48, 0.92, 1.0))
+	UIIcons.apply_button_icon(_btn_photo, "camera", 18 if compact_top_btns else top_ico, Color.WHITE)
+	UIIcons.apply_button_icon(_btn_ka27, "helicopter", top_ico, Color(0.48, 0.94, 1.0))
+	UIIcons.apply_button_icon(_btn_boat, "boat", top_ico, Color(0.56, 0.94, 1.0))
+	UIIcons.apply_button_icon(_btn_interior, "door", top_ico, Color(1.0, 0.88, 0.45))
+	UIIcons.apply_button_icon(_btn_exit, "exit", top_ico, Color(1.0, 0.80, 0.76))
 
-	var tr_total_w: float = w_ka27 + w_boat + w_int + w_exit + float(top_sep * 3)
-	if show_extra_top:
-		tr_total_w += 78.0 + 44.0 + float(top_sep * 2)
-	_top_right_bar.anchor_left = 1.0; _top_right_bar.anchor_top = 0.0
-	_top_right_bar.anchor_right = 1.0; _top_right_bar.anchor_bottom = 0.0
-	_top_right_bar.offset_left = -tr_total_w
-	_top_right_bar.offset_top = 0.0
-	_top_right_bar.offset_right = 0.0
-	_top_right_bar.offset_bottom = top_btn_h + 2.0
+	var tr_row1_w: float = (w_tab + w_pho + w_int + w_exit + float(top_sep * 3)) if use_top_two_rows else (w_tab + w_pho + w_ka27 + w_boat + w_int + w_exit + float(top_sep * 5))
+	var tr_row2_w: float = (w_ka27 + w_boat + float(top_sep)) if use_top_two_rows else 0.0
+	var tr_actual_row1_w: float = maxf(tr_row1_w, _top_right_row1.get_combined_minimum_size().x)
+	var tr_total_w: float = maxf(tr_actual_row1_w, tr_row2_w)
+	var tr_total_h: float = (top_btn_h + 4.0 + row2_btn_h + 2.0) if use_top_two_rows else (top_btn_h + 2.0)
+	_top_right_root.anchor_left = 1.0; _top_right_root.anchor_top = 0.0
+	_top_right_root.anchor_right = 1.0; _top_right_root.anchor_bottom = 0.0
+	_top_right_root.offset_left = -tr_total_w
+	_top_right_root.offset_top = 0.0
+	_top_right_root.offset_right = 0.0
+	_top_right_root.offset_bottom = tr_total_h
 
-	# 3. Top-Center HeadingTapeControl (strictly bounded between Pill and Top-Right Bar!)
+	# 3. Top-Center HeadingTapeControl (strictly bounded between Pill and Top-Right Row 1 with real min-size!)
 	var mid_left: float = pill_w + 8.0
-	var mid_right: float = safe_w - tr_total_w - 8.0
+	var mid_right: float = safe_w - tr_actual_row1_w - 8.0
 	var avail_mid: float = mid_right - mid_left
-	if avail_mid >= 136.0:
+	if avail_mid >= 124.0:
 		var tape_w: float = minf(268.0, avail_mid)
-		var tape_h: float = 38.0 if _is_ultra_short else 44.0
+		var tape_h: float = 36.0 if _is_ultra_short else (40.0 if use_top_two_rows else 44.0)
 		var cx: float = (mid_left + mid_right) * 0.5
 		_heading_tape.visible = true
+		_heading_tape.custom_minimum_size = Vector2(tape_w, tape_h)
 		_heading_tape.anchor_left = 0.0; _heading_tape.anchor_top = 0.0
 		_heading_tape.anchor_right = 0.0; _heading_tape.anchor_bottom = 0.0
 		_heading_tape.offset_left = cx - tape_w * 0.5
@@ -477,12 +536,13 @@ func refresh_layout() -> void:
 	else:
 		_heading_tape.visible = false
 
-	# 4. Left EOTThrottleSlider (strictly below Top-Left Pill)
-	var eot_w: float = 68.0 if _is_compact_w else 90.0
-	var eot_top: float = pill_h + 4.0
-	var eot_bot: float = safe_h - 2.0
-	var eot_h: float = minf(242.0, maxf(136.0, eot_bot - eot_top))
+	# 4. Left EOTThrottleSlider (strictly below Top-Left Pill; dynamically shrinks custom_minimum_size!)
+	var eot_w: float = 68.0 if _is_compact_w else (80.0 if is_mid_w else 90.0)
+	var eot_top: float = pill_h + 6.0
+	var eot_bot: float = safe_h - 4.0
+	var eot_h: float = minf(220.0 if safe_h < 420.0 else 242.0, maxf(132.0, eot_bot - eot_top))
 	var eot_y0: float = eot_top + maxf(0.0, (eot_bot - eot_top - eot_h) * 0.5)
+	_eot_slider.set_compact_size(eot_w, eot_h)
 	_eot_slider.anchor_left = 0.0; _eot_slider.anchor_top = 0.0
 	_eot_slider.anchor_right = 0.0; _eot_slider.anchor_bottom = 0.0
 	_eot_slider.offset_left = 0.0
@@ -490,51 +550,69 @@ func refresh_layout() -> void:
 	_eot_slider.offset_right = eot_w
 	_eot_slider.offset_bottom = eot_y0 + eot_h
 
-	# 5. Bottom-Right RudderHelmControl
-	var helm_w: float = 176.0 if _is_compact_w else 232.0
-	var helm_h: float = 88.0 if _is_ultra_short else 104.0
+	# 5. Bottom-Right RudderHelmControl (dynamically shrinks custom_minimum_size -> 0px right/bottom clipping!)
+	var helm_w: float = 176.0 if _is_compact_w else (208.0 if is_mid_w else 232.0)
+	var helm_h: float = 86.0 if _is_ultra_short else (94.0 if safe_h < 420.0 else 102.0)
+	var bot_pad: float = 2.0
+	_rudder_helm.set_compact_size(helm_w, helm_h)
 	_rudder_helm.anchor_left = 1.0; _rudder_helm.anchor_top = 1.0
 	_rudder_helm.anchor_right = 1.0; _rudder_helm.anchor_bottom = 1.0
 	_rudder_helm.offset_left = -helm_w
-	_rudder_helm.offset_top = -helm_h
+	_rudder_helm.offset_top = -(helm_h + bot_pad)
 	_rudder_helm.offset_right = 0.0
-	_rudder_helm.offset_bottom = 0.0
+	_rudder_helm.offset_bottom = -bot_pad
 
-	# 6. Bottom-Center 7-Weapon Action Dock (strictly inside [eot_w + 6, safe_w - helm_w - 6])
-	var dock_left: float = eot_w + 6.0
-	var dock_right: float = safe_w - helm_w - 6.0
-	var avail_dock_w: float = maxf(240.0, dock_right - dock_left)
-	var use_two_rows: bool = (avail_dock_w < 580.0)
+	# 6. Bottom-Center 7-Weapon Action Dock (folds 4+3 when safe_w < 1140 -> 0px overlap with EOT or RudderHelm!)
+	var dock_left: float = eot_w + 8.0
+	var dock_right: float = safe_w - helm_w - 8.0
+	var avail_dock_w: float = maxf(220.0, dock_right - dock_left)
+	var use_two_rows: bool = (safe_w < 1140.0) or (avail_dock_w < 740.0)
 	_reparent_weapon_rows(use_two_rows)
 
-	var w_btn_h: float = 38.0 if _is_ultra_short else 46.0
+	var w_btn_h: float = 36.0 if _is_ultra_short else (41.0 if use_two_rows else 46.0)
 	var w_sep: int = 3 if _is_compact_w else 5
 	var w_fs: int = 10 if _is_compact_w else 11
+	var w_ico: int = 13 if _is_compact_w else (15 if use_two_rows else 16)
 	_weapon_row1.add_theme_constant_override("separation", w_sep)
 	_weapon_row2.add_theme_constant_override("separation", w_sep)
 
 	var w_btn_w: float = 0.0
 	if use_two_rows:
-		w_btn_w = floorf(clampf((avail_dock_w - float(w_sep * 3)) / 4.0, 56.0, 108.0))
+		w_btn_w = floorf(clampf((avail_dock_w - float(w_sep * 3)) / 4.0, 54.0, 114.0))
 	else:
-		w_btn_w = floorf(clampf((avail_dock_w - float(w_sep * 6)) / 7.0, 74.0, 112.0))
+		w_btn_w = floorf(clampf((avail_dock_w - float(w_sep * 6)) / 7.0, 92.0, 114.0))
+	_weapon_btn_w = w_btn_w
 
-	for wb: Button in [_btn_w_130mm, _btn_w_oniks, _btn_w_kalibr, _btn_w_9m96e2, _btn_w_9m96d, _btn_w_ciws, _btn_w_torp]:
+	var w_specs: Array[Array] = [
+		[_btn_w_130mm, "cannon", Color(1.0, 0.86, 0.44)],
+		[_btn_w_oniks, "missile", Color(1.0, 0.56, 0.30)],
+		[_btn_w_kalibr, "missile", Color(1.0, 0.78, 0.32)],
+		[_btn_w_9m96e2, "radar", Color(0.46, 0.92, 1.0)],
+		[_btn_w_9m96d, "shield", Color(0.42, 0.86, 1.0)],
+		[_btn_w_ciws, "fire", Color(1.0, 0.66, 0.28)],
+		[_btn_w_torp, "torpedo", Color(0.42, 0.94, 0.88)],
+	]
+	for ws: Array in w_specs:
+		var wb: Button = ws[0] as Button
+		wb.clip_text = true
 		wb.custom_minimum_size = Vector2(w_btn_w, w_btn_h)
 		wb.add_theme_font_size_override("font_size", w_fs)
+		UIIcons.apply_button_icon(wb, str(ws[1]), w_ico, ws[2] as Color)
 
 	var dock_h: float = (w_btn_h * 2.0 + 4.0) if use_two_rows else w_btn_h
 	_weapon_dock.anchor_left = 0.0; _weapon_dock.anchor_top = 1.0
 	_weapon_dock.anchor_right = 0.0; _weapon_dock.anchor_bottom = 1.0
 	_weapon_dock.offset_left = dock_left
-	_weapon_dock.offset_top = -dock_h
+	_weapon_dock.offset_top = -(dock_h + bot_pad)
 	_weapon_dock.offset_right = dock_right
-	_weapon_dock.offset_bottom = 0.0
+	_weapon_dock.offset_bottom = -bot_pad
 
-	# 7. Left-Mid Compact Ops Stack (2x2 on ultra-short -> guarantees >= 44px clearance above Weapon Dock!)
-	var ops_x: float = eot_w + 6.0
-	var ops_y: float = pill_h + 4.0
-	if _is_ultra_short:
+	# 7. Left-Mid Compact Ops Stack (2x2 on short screens -> guarantees >= 44px clearance above 2-row Weapon Dock!)
+	var ops_x: float = eot_w + 8.0
+	var ops_y: float = pill_h + 6.0
+	var ops_two_col: bool = _is_ultra_short or (safe_h < 380.0)
+	_ops_two_col = ops_two_col
+	if ops_two_col:
 		_ops_grid.columns = 2
 		var ob_w: float = 68.0 if _is_compact_w else 86.0
 		var ob_h: float = 34.0
@@ -550,16 +628,39 @@ func refresh_layout() -> void:
 	else:
 		_ops_grid.columns = 1
 		var ob_w: float = 104.0
-		var ob_h: float = 40.0
+		var ob_h: float = 38.0 if safe_h < 460.0 else 40.0
 		for ob: Button in [_btn_gps, _btn_dock, _btn_cam, _btn_chase_cam]:
 			ob.custom_minimum_size = Vector2(ob_w, ob_h)
 			ob.add_theme_font_size_override("font_size", 11)
 		_ops_grid.anchor_left = 0.0; _ops_grid.anchor_top = 0.0
 		_ops_grid.anchor_right = 0.0; _ops_grid.anchor_bottom = 0.0
 		_ops_grid.offset_left = ops_x
-		_ops_grid.offset_top = ops_y + 4.0
+		_ops_grid.offset_top = ops_y + 2.0
 		_ops_grid.offset_right = ops_x + ob_w
-		_ops_grid.offset_bottom = ops_y + 4.0 + ob_h * 4.0 + 12.0
+		_ops_grid.offset_bottom = ops_y + 2.0 + ob_h * 4.0 + 12.0
+	_last_ammo_key = ""
+	_last_ops_key = ""
+
+
+func _reparent_top_right_rows(two_rows: bool) -> void:
+	if _top_right_two_row == two_rows and _top_right_row1.get_child_count() > 0:
+		return
+	_top_right_two_row = two_rows
+	var all_top: Array[Button] = [_btn_tablet, _btn_photo, _btn_ka27, _btn_boat, _btn_interior, _btn_exit]
+	for b: Button in all_top:
+		var p: Node = b.get_parent()
+		if p != null:
+			p.remove_child(b)
+	if two_rows:
+		for b: Button in [_btn_tablet, _btn_photo, _btn_interior, _btn_exit]:
+			_top_right_row1.add_child(b)
+		for b: Button in [_btn_ka27, _btn_boat]:
+			_top_right_row2.add_child(b)
+		_top_right_row2.visible = true
+	else:
+		for b: Button in all_top:
+			_top_right_row1.add_child(b)
+		_top_right_row2.visible = false
 
 
 func _reparent_weapon_rows(two_rows: bool) -> void:
@@ -596,6 +697,7 @@ func update_telemetry(tel: Dictionary) -> void:
 	var eot_n: float = float(tel.get("eot_norm", 0.0))
 	var eot_lbl: String = String(tel.get("eot_label", "STOP"))
 	var rud_n: float = float(tel.get("rudder_norm", 0.0))
+	var rud_cmd: float = float(tel.get("rudder_cmd", rud_n))
 	var heel_deg: float = float(tel.get("heel_deg", 0.0))
 	var drift_deg: float = float(tel.get("drift_deg", 0.0))
 	var depth_m: float = float(tel.get("water_depth_m", 17.8))
@@ -641,41 +743,45 @@ func update_telemetry(tel: Dictionary) -> void:
 		_rudder_helm.reset_rudder(false)
 	_was_autopilot = ap_active
 	if _rudder_helm != null:
+		if not ap_active and not _rudder_helm.is_user_dragging():
+			_rudder_helm.set_rudder_target_silent(rud_cmd)
 		_rudder_helm.set_actual_rudder(rud_n, heel_deg, drift_deg)
 
 	# 3. Weapon Dock Ammo Badges & Highlights (only touch Buttons when state changes!)
+	var short_w_lbl: bool = _is_compact_w or (_weapon_btn_w < 96.0)
 	var ammo_key: String = "%s_%d_%d_%d_%d_%d_%d_%d_%d" % [
-		active_w, a_130, a_onk, a_kal, a_e2, a_d, a_ciws, a_torp, 1 if _is_compact_w else 0
+		active_w, a_130, a_onk, a_kal, a_e2, a_d, a_ciws, a_torp, 1 if short_w_lbl else 0
 	]
 	if ammo_key != _last_ammo_key:
 		_last_ammo_key = ammo_key
 		_update_weapon_btn(_btn_w_130mm, "130mm %d" % a_130, a_130, active_w == "130mm", true)
 		_update_weapon_btn(_btn_w_oniks, "Oniks %d" % a_onk, a_onk, active_w == "oniks", true)
 		_update_weapon_btn(_btn_w_kalibr, "Kalibr %d" % a_kal, a_kal, active_w == "kalibr", true)
-		_update_weapon_btn(_btn_w_9m96e2, ("E2 %d" if _is_compact_w else "9M96E2 %d") % a_e2, a_e2, active_w == "9m96e2", false)
-		_update_weapon_btn(_btn_w_9m96d, ("96D %d" if _is_compact_w else "9M96D %d") % a_d, a_d, active_w == "9m96d", false)
+		_update_weapon_btn(_btn_w_9m96e2, ("E2 %d" if short_w_lbl else "9M96E2 %d") % a_e2, a_e2, active_w == "9m96e2", false)
+		_update_weapon_btn(_btn_w_9m96d, ("96D %d" if short_w_lbl else "9M96D %d") % a_d, a_d, active_w == "9m96d", false)
 		_update_weapon_btn(_btn_w_ciws, "CIWS %d" % a_ciws, a_ciws, active_w == "ciws", true)
-		_update_weapon_btn(_btn_w_torp, ("Lôi %d" if _is_compact_w else "Ngư lôi %d") % a_torp, a_torp, active_w == "torp", false)
+		_update_weapon_btn(_btn_w_torp, ("Lôi %d" if short_w_lbl else "Ngư lôi %d") % a_torp, a_torp, active_w == "torp", false)
 
 	# 4. Ops & Ship-Ops Dynamic Button States
 	var gps_pinned: bool = (GameState != null and bool(GameState.gps_active))
+	var short_ops: bool = _is_ultra_short or _ops_two_col
 	var ops_key: String = "%s_%s_%s_%s_%d_%d_%d" % [
-		ap_mode, cam_lbl, ka27_st, boat_st, 1 if chase_on else 0, 1 if gps_pinned else 0, 1 if _is_ultra_short else 0
+		ap_mode, cam_lbl, ka27_st, boat_st, 1 if chase_on else 0, 1 if gps_pinned else 0, 1 if short_ops else 0
 	]
 	if ops_key != _last_ops_key:
 		_last_ops_key = ops_key
 		var gps_on: bool = (ap_mode == "gps")
-		_btn_gps.text = "Dừng" if (gps_on and _is_ultra_short) else ("Dừng GPS" if gps_on else ("GPS" if _is_ultra_short else "Chạy GPS"))
+		_btn_gps.text = "Dừng" if (gps_on and short_ops) else ("Dừng GPS" if gps_on else ("GPS" if short_ops else "Chạy GPS"))
 		_set_btn_style(_btn_gps, _style_gold if gps_on else (_style_active_cyan if gps_pinned else _style_btn))
 
 		var rth_on: bool = (ap_mode == "rth")
-		_btn_dock.text = "Neo" if _is_ultra_short else ("Đang Neo" if rth_on else "Neo Cảng")
+		_btn_dock.text = "Neo" if short_ops else ("Đang Neo" if rth_on else "Neo Cảng")
 		_set_btn_style(_btn_dock, _style_gold if rth_on else _style_btn)
 
-		_btn_cam.text = cam_lbl if not _is_ultra_short else ("Lái" if cam_lbl == "Buồng Lái" else ("Boong" if cam_lbl == "Đi Boong" else "Góc"))
+		_btn_cam.text = cam_lbl if not short_ops else ("Lái" if cam_lbl == "Buồng Lái" else ("Boong" if cam_lbl == "Đi Boong" else "Góc"))
 		_set_btn_style(_btn_cam, _style_active_cyan if cam_lbl != "Toàn Cảnh" else _style_btn)
 
-		_btn_chase_cam.text = ("Cam TL" if _is_ultra_short else "Cam Tên Lửa")
+		_btn_chase_cam.text = ("Cam TL" if short_ops else "Cam Tên Lửa")
 		_set_btn_style(_btn_chase_cam, _style_gold if chase_on else _style_btn)
 
 		var ka_air: bool = (ka27_st != "hangar_stowed")

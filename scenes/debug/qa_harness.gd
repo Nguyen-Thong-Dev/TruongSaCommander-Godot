@@ -71,7 +71,7 @@ func _run_offline_navmesh_bake() -> void:
 	nav_mesh.filter_low_hanging_obstacles = true
 	nav_mesh.filter_ledge_spans = true
 	nav_mesh.filter_walkable_low_height_spans = true
-	nav_mesh.filter_baking_aabb = AABB(Vector3(-340.0, 2.25, -435.0), Vector3(715.0, 3.20, 575.0))
+	nav_mesh.filter_baking_aabb = AABB(Vector3(-340.0, 2.25, -435.0), Vector3(725.0, 3.20, 585.0))
 	var src_data := NavigationMeshSourceGeometryData3D.new()
 	NavigationServer3D.parse_source_geometry_data(nav_mesh, src_data, _world._nav_region)
 	NavigationServer3D.bake_from_source_geometry_data(nav_mesh, src_data)

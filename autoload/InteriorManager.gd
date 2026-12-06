@@ -932,13 +932,22 @@ func _set_uav_live_subpixel_muted(muted: bool) -> void:
 		if not _uav_live_muted_nodes.is_empty():
 			return
 		var is_ops_feed := _is_live_ops_room(current_building_id)
-		# For live ops rooms (uav_ops / bastion_ops / s400_ops_nw / s400_ops_ne): mute subpixel/far-off exterior subtrees invisible on 384x240 wall feed.
+		var is_hq179_cic := (current_building_id == "hq179_interior")
+		# For shore live ops rooms (uav_ops / bastion_ops / s400_ops_nw / s400_ops_ne): mute subpixel/far-off exterior subtrees invisible on 384x240 wall feed.
+		# For hq179_interior: HQ-179 operates across open ocean & Da Lon range, so KEEP OpenOceanWorld (all 6 offshore islands) & DK1Platform visible!
 		# For commander_home: keep CQBoat, OpenOceanWorld, DK1Platform & IslandStreetLife visible through port windows; only hide DoorThresholdMarkers!
 		var targets: Array[Node3D] = []
 		for node in _exterior_nodes:
 			if node == null or not is_instance_valid(node):
 				continue
-			if is_ops_feed:
+			if is_hq179_cic:
+				if node.name in ["CommanderJeep", "IslandTraffic", "CQBoat", "DoorThresholdMarkers"]:
+					targets.append(node)
+				elif node.name == "IslandNavRegion":
+					var sl := node.get_node_or_null("IslandStreetLife") as Node3D
+					if sl != null:
+						targets.append(sl)
+			elif is_ops_feed:
 				if node.name in ["OpenOceanWorld", "DK1Platform", "CommanderJeep", "IslandTraffic", "CQBoat", "DoorThresholdMarkers"]:
 					targets.append(node)
 				elif node.name == "IslandNavRegion":

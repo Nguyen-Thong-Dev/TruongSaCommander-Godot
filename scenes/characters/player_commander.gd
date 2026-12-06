@@ -722,12 +722,35 @@ func _physics_process(delta: float) -> void:
 			)
 		return
 
+	var in_interior := InteriorManager != null and InteriorManager.is_inside_interior
 	var blocked := GameState.is_gameplay_input_blocked()
 	if blocked:
 		if _rmb_looking:
 			_rmb_looking = false
 			GameState.release_mouse_capture()
 		_jump_requested = false
+		if not in_interior and OceanPhysics != null:
+			var b_wave_y := OceanPhysics.sample_wave_height(global_position.x, global_position.z)
+			var b_submerge := b_wave_y - global_position.y
+			var b_on_solid_pier := is_on_floor() and global_position.y >= 2.50
+			if not _is_swimming and not b_on_solid_pier and not is_on_floor():
+				if b_submerge >= SWIM_EXIT_DEPTH or (b_submerge >= 0.0 and OceanPhysics.sample_seabed_depth(global_position.x, global_position.z) >= 1.5):
+					_set_swimming(true)
+			if _is_swimming:
+				var target_y := b_wave_y - SWIM_FLOAT_OFFSET
+				velocity = Vector3(0.0, clampf((target_y - global_position.y) * 10.0, -9.5, 9.5), 0.0)
+				move_and_slide()
+				velocity = Vector3.ZERO
+				if _camera_pivot != null:
+					var min_pivot_y := (b_wave_y + 0.34) - global_position.y
+					var want_pivot_y := maxf(_base_cam_pivot_y, min_pivot_y)
+					_camera_pivot.position.y = lerpf(_camera_pivot.position.y, want_pivot_y, clampf(delta * 12.0, 0.0, 1.0))
+				_clamp_swim_tpp_camera(b_wave_y)
+				if _swim_ripple_mesh != null:
+					_swim_ripple_mesh.position = Vector3(0.0, (b_wave_y + 0.04) - global_position.y, 0.0)
+				if _nav_obstacle != null:
+					_nav_obstacle.velocity = Vector3.ZERO
+				return
 		if not is_on_floor():
 			velocity.y -= gravity * delta
 		velocity.x = move_toward(velocity.x, 0.0, 24.0 * delta)
@@ -738,7 +761,6 @@ func _physics_process(delta: float) -> void:
 		return
 
 	# Live Ocean Wave Swimming Detection (outdoors only — interiors live at Y = -180.0!)
-	var in_interior := InteriorManager != null and InteriorManager.is_inside_interior
 	var wave_y := 0.0
 	var submerge_depth := -10.0
 	if not in_interior and OceanPhysics != null:

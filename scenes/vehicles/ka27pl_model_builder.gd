@@ -37,6 +37,8 @@ static var _cached_glass_mesh: ArrayMesh = null
 static var _cached_markings_mesh: ArrayMesh = null
 static var _cached_rotor_upper_mesh: ArrayMesh = null
 static var _cached_rotor_lower_mesh: ArrayMesh = null
+static var _cached_rotor_upper_folded_mesh: ArrayMesh = null
+static var _cached_rotor_lower_folded_mesh: ArrayMesh = null
 static var _cached_blur_disc_mesh: ArrayMesh = null
 static var _cached_nav_lamps_mesh: ArrayMesh = null
 static var _cached_strobe_mesh: ArrayMesh = null
@@ -161,7 +163,9 @@ static func build_ka27pl(parent: Node3D) -> Dictionary:
 	markings_mi.visibility_range_end = 260.0
 	visual_root.add_child(markings_mi)
 
-	# 4. Upper Coaxial 3-Blade Rotor Pivot (Y = 3.95m) (1 DC)
+	# 4. Upper Coaxial 3-Blade Rotor Pivot (Y = 3.95m) (1 DC; starts folded aft for hangar stowage!)
+	var ru_spread: ArrayMesh = _get_or_build_coaxial_rotor_mesh(true)
+	var ru_folded: ArrayMesh = _get_or_build_folded_coaxial_rotor_mesh(true)
 	var rotor_upper_pivot := Node3D.new()
 	rotor_upper_pivot.name = "RotorUpperPivot"
 	rotor_upper_pivot.position = ROTOR_UPPER_LOCAL
@@ -169,21 +173,23 @@ static func build_ka27pl(parent: Node3D) -> Dictionary:
 	visual_root.add_child(rotor_upper_pivot)
 	var ru_mi := MeshInstance3D.new()
 	ru_mi.name = "Ka27_RotorUpperMesh"
-	ru_mi.mesh = _get_or_build_coaxial_rotor_mesh(true)
+	ru_mi.mesh = ru_folded
 	ru_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	ru_mi.visibility_range_end = 2400.0
 	rotor_upper_pivot.add_child(ru_mi)
 
-	# 5. Lower Coaxial 3-Blade Rotor Pivot (Y = 3.15m, offset 60 deg at rest!) (1 DC)
+	# 5. Lower Coaxial 3-Blade Rotor Pivot (Y = 3.15m; starts folded aft aligned along tail boom!) (1 DC)
+	var rl_spread: ArrayMesh = _get_or_build_coaxial_rotor_mesh(false)
+	var rl_folded: ArrayMesh = _get_or_build_folded_coaxial_rotor_mesh(false)
 	var rotor_lower_pivot := Node3D.new()
 	rotor_lower_pivot.name = "RotorLowerPivot"
 	rotor_lower_pivot.position = ROTOR_LOWER_LOCAL
-	rotor_lower_pivot.rotation.y = PI / 3.0
+	rotor_lower_pivot.rotation.y = 0.0
 	rotor_lower_pivot.set_meta("no_batch", true)
 	visual_root.add_child(rotor_lower_pivot)
 	var rl_mi := MeshInstance3D.new()
 	rl_mi.name = "Ka27_RotorLowerMesh"
-	rl_mi.mesh = _get_or_build_coaxial_rotor_mesh(false)
+	rl_mi.mesh = rl_folded
 	rl_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	rl_mi.visibility_range_end = 2400.0
 	rotor_lower_pivot.add_child(rl_mi)
@@ -237,6 +243,12 @@ static func build_ka27pl(parent: Node3D) -> Dictionary:
 		"visual_root": visual_root,
 		"rotor_upper_pivot": rotor_upper_pivot,
 		"rotor_lower_pivot": rotor_lower_pivot,
+		"rotor_upper_mi": ru_mi,
+		"rotor_lower_mi": rl_mi,
+		"rotor_upper_spread_mesh": ru_spread,
+		"rotor_lower_spread_mesh": rl_spread,
+		"rotor_upper_folded_mesh": ru_folded,
+		"rotor_lower_folded_mesh": rl_folded,
 		"rotor_blur_disc": rotor_blur_disc,
 		"rotor_blur_mat": rotor_blur_mat,
 		"nav_lamps_root": nav_lamps_root,
@@ -665,6 +677,78 @@ static func _get_or_build_coaxial_rotor_mesh(is_upper: bool) -> ArrayMesh:
 		_cached_rotor_upper_mesh = m
 	else:
 		_cached_rotor_lower_mesh = m
+	return m
+
+
+static func _get_or_build_folded_coaxial_rotor_mesh(is_upper: bool) -> ArrayMesh:
+	if is_upper and _cached_rotor_upper_folded_mesh != null:
+		return _cached_rotor_upper_folded_mesh
+	if not is_upper and _cached_rotor_lower_folded_mesh != null:
+		return _cached_rotor_lower_folded_mesh
+
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+
+	var c_blade  := Color(0.16, 0.17, 0.20)
+	var c_le     := Color(0.38, 0.42, 0.46)
+	var c_hub    := Color(0.26, 0.30, 0.34)
+	var c_metal  := Color(0.58, 0.62, 0.66)
+	var c_warn_y := Color(0.95, 0.78, 0.12)
+	var c_warn_r := Color(0.88, 0.18, 0.12)
+
+	# Identical coaxial central hub & swashplate collar
+	_st_cyl(st, Vector3(0.0, 0.0, 0.0), 0.34, 0.36, 0.18, c_hub, 12)
+	if is_upper:
+		_st_ellipsoid(st, Vector3(0.0, 0.14, 0.0), Vector3(0.32, 0.16, 0.32), c_hub, 10, 5)
+	else:
+		_st_cyl(st, Vector3(0.0, -0.22, 0.0), 0.32, 0.32, 0.07, c_metal, 12)
+
+	# Authentic Kamov Ka-27PL shipborne hangar blade folding:
+	# All 3 blades fold neatly aft (+Z) over tail boom (|x| <= 1.25m << 4.5m hangar wall, z <= +6.0m < hangar door!)
+	var fold_angles: Array[float] = [-PI * 0.5 - 0.15, -PI * 0.5, -PI * 0.5 + 0.15]
+	var fold_y_offs: Array[float] = [-0.04, 0.03, -0.04]
+	for bi: int in range(3):
+		var ang: float = fold_angles[bi]
+		var y_bias: float = fold_y_offs[bi]
+		var rot_b := Basis(Vector3.UP, ang)
+		_st_box_xf(st, Transform3D(rot_b, rot_b * Vector3(0.56, y_bias, 0.0)), Vector3.ZERO, Vector3(0.62, 0.09, 0.20), c_hub)
+		_st_beam(st, rot_b * Vector3(0.28, -0.22, 0.08), rot_b * Vector3(0.40, y_bias, 0.10), 0.026, 0.026, c_metal)
+
+		var segs: Array[Array] = [
+			[0.86, 5.45, 0.42, 0.38, c_blade],
+			[5.45, 5.90, 0.38, 0.35, c_warn_y],
+			[5.90, 6.32, 0.35, 0.28, c_warn_r],
+		]
+		var cone_s: float = 0.018 if is_upper else 0.036
+		for bs: Array in segs:
+			var r0: float = float(bs[0]); var r1: float = float(bs[1])
+			var hc0: float = float(bs[2]) * 0.5; var hc1: float = float(bs[3]) * 0.5
+			var bcol: Color = bs[4] as Color
+			var y0: float = y_bias + (r0 - 0.7) * cone_s
+			var y1: float = y_bias + (r1 - 0.7) * cone_s
+			var th: float = 0.028
+
+			var a_le := rot_b * Vector3(r0, y0, -hc0)
+			var a_te := rot_b * Vector3(r0, y0,  hc0)
+			var a_tp := rot_b * Vector3(r0, y0 + th, -hc0 * 0.25)
+			var a_bt := rot_b * Vector3(r0, y0 - th, -hc0 * 0.25)
+			var b_le := rot_b * Vector3(r1, y1, -hc1)
+			var b_te := rot_b * Vector3(r1, y1,  hc1)
+			var b_tp := rot_b * Vector3(r1, y1 + th * 0.85, -hc1 * 0.25)
+			var b_bt := rot_b * Vector3(r1, y1 - th * 0.85, -hc1 * 0.25)
+
+			var le_c: Color = c_le if bcol == c_blade else bcol
+			_st_quad_outward(st, a_le, a_tp, b_tp, b_le, le_c, Vector3.UP)
+			_st_quad_outward(st, a_tp, a_te, b_te, b_tp, bcol, Vector3.UP)
+			_st_quad_outward(st, a_le, b_le, b_bt, a_bt, le_c, Vector3.DOWN)
+			_st_quad_outward(st, a_bt, b_bt, b_te, a_te, bcol, Vector3.DOWN)
+
+	var m: ArrayMesh = st.commit()
+	m.surface_set_material(0, _get_rotor_mat())
+	if is_upper:
+		_cached_rotor_upper_folded_mesh = m
+	else:
+		_cached_rotor_lower_folded_mesh = m
 	return m
 
 

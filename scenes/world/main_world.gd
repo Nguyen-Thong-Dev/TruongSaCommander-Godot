@@ -221,6 +221,8 @@ var _cinematic_saved_uav_hud: bool = false
 var _cinematic_saved_defense_hud: bool = false
 var _cinematic_saved_perf_hud: bool = false
 var _cinematic_saved_tablet_open: bool = false
+var _tablet_saved_hq179_hud: bool = false
+var _tablet_saved_hq179_deck_prompt: bool = false
 
 
 func _ready() -> void:
@@ -1044,6 +1046,19 @@ func start_cinematic_intro(source: String = "title") -> bool:
 	GameState.cinematic_playing = true
 	GameState.release_mouse_capture()
 	_stop_exercise_silently(false)
+	if _missile_sim != null and is_instance_valid(_missile_sim):
+		if _missile_sim.has_method("cancel_ship_missile_cam"):
+			_missile_sim.call("cancel_ship_missile_cam")
+		if _missile_sim.has_method("reset_active_engagements"):
+			_missile_sim.call("reset_active_engagements", false)
+	if _fleet_cmd_mgr != null and is_instance_valid(_fleet_cmd_mgr) and _fleet_cmd_mgr.has_method("set_roe"):
+		_fleet_cmd_mgr.call("set_roe", "PEACEFUL")
+	if _hq179 != null and is_instance_valid(_hq179) and _hq179.has_method("clear_active_projectiles"):
+		_hq179.call("clear_active_projectiles")
+	if _csb8002 != null and is_instance_valid(_csb8002) and _csb8002.has_method("clear_active_projectiles"):
+		_csb8002.call("clear_active_projectiles")
+	if _ssn189 != null and is_instance_valid(_ssn189) and _ssn189.has_method("clear_active_projectiles"):
+		_ssn189.call("clear_active_projectiles")
 	if _living_ai != null and is_instance_valid(_living_ai) and _living_ai.has_method("get_brain_director"):
 		var brain_dir: Variant = _living_ai.call("get_brain_director")
 		if brain_dir != null and is_instance_valid(brain_dir) and brain_dir.has_method("on_cinematic_started"):
@@ -1310,6 +1325,8 @@ func _reset_world_for_new_game() -> void:
 				(cq_dock as Array).clear()
 	if _ssn189 != null and is_instance_valid(_ssn189):
 		_ssn189.clear_interior_walk_and_throttle()
+		if _ssn189.has_method("clear_active_projectiles"):
+			_ssn189.call("clear_active_projectiles")
 		_ssn189.global_position = SSN189Submarine.BERTH_POS
 		_ssn189.set("_yaw", SSN189Submarine.BERTH_YAW)
 		_ssn189.rotation = Vector3(0.0, SSN189Submarine.BERTH_YAW, 0.0)
@@ -1324,23 +1341,37 @@ func _reset_world_for_new_game() -> void:
 				"ap_route_id": "patrol",
 				"ap_mission_label": "Neo Quân Cảng",
 			})
-	if _csb8002 != null and is_instance_valid(_csb8002) and _csb8002.has_method("restore_save_state"):
-		_csb8002.call("restore_save_state", {
-			"moored": true,
-			"autopilot": false,
-			"ap_mode": "",
-			"ap_phase": 0,
-			"ap_label": "Neo Cầu Cảng 3",
-		})
+	if _csb8002 != null and is_instance_valid(_csb8002):
+		if _csb8002.has_method("clear_active_projectiles"):
+			_csb8002.call("clear_active_projectiles")
+		if _csb8002.has_method("restore_save_state"):
+			_csb8002.call("restore_save_state", {
+				"moored": true,
+				"autopilot": false,
+				"ap_mode": "",
+				"ap_phase": 0,
+				"ap_label": "Neo Cầu Cảng 3",
+			})
 	if _hq179 != null and is_instance_valid(_hq179):
-		_hq179.import_save_dict({
-			"x": HQ179Vessel.HOME_BERTH_POS.x,
-			"z": HQ179Vessel.HOME_BERTH_POS.z,
-			"yaw": HQ179Vessel.HOME_BERTH_YAW,
-			"eot": 0.0,
-			"ka27": {},
-		})
-		_hq179.reload_all_weapons(true)
+		if _hq179.has_method("reset_for_session"):
+			_hq179.call("reset_for_session")
+		else:
+			_hq179.import_save_dict({
+				"x": HQ179Vessel.HOME_BERTH_POS.x,
+				"z": HQ179Vessel.HOME_BERTH_POS.z,
+				"yaw": HQ179Vessel.HOME_BERTH_YAW,
+				"eot": 0.0,
+				"ka27": {},
+			})
+			_hq179.reload_all_weapons(true)
+		var ka27_reset: Node3D = _hq179.get_ka27_heli() if _hq179.has_method("get_ka27_heli") else null
+		if ka27_reset != null and is_instance_valid(ka27_reset) and ka27_reset.has_method("reset_for_session"):
+			ka27_reset.call("reset_for_session")
+	if _hq179_boat != null and is_instance_valid(_hq179_boat):
+		if _hq179_boat.has_method("reset_for_session"):
+			_hq179_boat.call("reset_for_session")
+		else:
+			_hq179_boat.restore_save_state({})
 	_cleanup_v604_active_systems(true)
 	if _helicopter != null and is_instance_valid(_helicopter):
 		_helicopter.set("_current_pad", 0)
@@ -2237,14 +2268,76 @@ func _open_tablet_tab(tab_idx: int) -> void:
 		_hud.close_photo_mode()
 	_hud.close_npc_dialogue()
 	_hud.close_modal()
+	var was_already_open: bool = (_tablet != null and _tablet.is_tablet_open())
+	if not was_already_open:
+		_tablet_saved_hq179_hud = (_hq179_hud != null and is_instance_valid(_hq179_hud) and _hq179_hud.visible)
+		_tablet_saved_hq179_deck_prompt = false
+		if _hq179 != null and is_instance_valid(_hq179) and _hq179.has_method("get_deck_walk_prompt_layer"):
+			var hq_prompt_layer: CanvasLayer = _hq179.call("get_deck_walk_prompt_layer") as CanvasLayer
+			if hq_prompt_layer != null and is_instance_valid(hq_prompt_layer):
+				_tablet_saved_hq179_deck_prompt = hq_prompt_layer.visible
+	if _hq179 != null and is_instance_valid(_hq179) and _hq179.has_method("get_deck_walk_prompt_layer"):
+		var hq_prompt_hide: CanvasLayer = _hq179.call("get_deck_walk_prompt_layer") as CanvasLayer
+		if hq_prompt_hide != null and is_instance_valid(hq_prompt_hide):
+			hq_prompt_hide.visible = false
+	if _vehicle_hud != null and is_instance_valid(_vehicle_hud):
+		_vehicle_hud.visible = false
+	if _sub_hud != null and is_instance_valid(_sub_hud):
+		_sub_hud.visible = false
+	if _csb8002_hud != null and is_instance_valid(_csb8002_hud):
+		_csb8002_hud.visible = false
+	if _hq179_hud != null and is_instance_valid(_hq179_hud):
+		_hq179_hud.visible = false
 	_hud.set_tablet_open(true)
 	_tablet.open_tablet(tab_idx)
+	if _hq179 != null and is_instance_valid(_hq179) and _hq179.has_method("_update_deck_walk_prompt_ui"):
+		_hq179.call("_update_deck_walk_prompt_ui")
 	_set_tablet_background_cull(true)
 
 
 func _on_tablet_closed() -> void:
+	var was_hq179_hud: bool = _tablet_saved_hq179_hud
+	var was_hq179_prompt: bool = _tablet_saved_hq179_deck_prompt
+	_tablet_saved_hq179_hud = false
+	_tablet_saved_hq179_deck_prompt = false
 	_set_tablet_background_cull(false)
 	_hud.set_tablet_open(false)
+	var blocked_by_mode: bool = (
+		GameState.title_screen_open
+		or GameState.cinematic_playing
+		or InteriorManager.is_inside_interior
+		or (_hud != null and _hud.is_photo_mode_open())
+		or not _active_aerial_mode.is_empty()
+		or _aircraft_observer_active
+		or _exercise_cam_active
+		or _defense_live_cam_active
+	)
+	if not blocked_by_mode and _active_vehicle != null and is_instance_valid(_active_vehicle):
+		if _active_vehicle == _ssn189:
+			if _sub_hud != null and is_instance_valid(_sub_hud):
+				_sub_hud.visible = true
+		elif _active_vehicle == _csb8002:
+			if _csb8002_hud != null and is_instance_valid(_csb8002_hud):
+				_csb8002_hud.visible = true
+		elif _active_vehicle == _hq179:
+			if _hq179_hud != null and is_instance_valid(_hq179_hud):
+				_hq179_hud.visible = true
+			if _hq179 != null and is_instance_valid(_hq179):
+				if _hq179.has_method("_update_deck_walk_prompt_ui"):
+					_hq179.call("_update_deck_walk_prompt_ui")
+				if was_hq179_prompt and _hq179.has_method("is_deck_walking") and bool(_hq179.call("is_deck_walking")) and _hq179.has_method("get_deck_walk_prompt_layer"):
+					var hq_prompt_layer: CanvasLayer = _hq179.call("get_deck_walk_prompt_layer") as CanvasLayer
+					var p_txt: String = String(_hq179.call("get_deck_walk_prompt")) if _hq179.has_method("get_deck_walk_prompt") else ""
+					if hq_prompt_layer != null and is_instance_valid(hq_prompt_layer) and not p_txt.is_empty():
+						hq_prompt_layer.visible = true
+		elif _is_active_vehicle_in_chauffeur_mode():
+			if _vehicle_hud != null and is_instance_valid(_vehicle_hud):
+				_vehicle_hud.visible = false
+		else:
+			if _vehicle_hud != null and is_instance_valid(_vehicle_hud):
+				_vehicle_hud.visible = true
+	elif was_hq179_hud and _hq179_hud != null and is_instance_valid(_hq179_hud):
+		_hq179_hud.visible = false
 
 
 func _set_tablet_background_cull(active: bool) -> void:
@@ -3707,10 +3800,23 @@ func _exit_active_vehicle(force: bool = false) -> bool:
 
 func _on_sub_handover_to_xo() -> void:
 	if _active_vehicle == _ssn189 and _ssn189 != null:
-		if not _exit_active_vehicle():
+		if not _exit_active_vehicle(true):
 			return
+		var pier_pos: Vector3 = SSN189Submarine.PIER_EXIT_POS
+		if _player != null and is_instance_valid(_player):
+			_player.teleport_to(pier_pos, PI)
+			_player.set_player_active(true)
+			if _hud != null:
+				_hud.set_camera_mode_label(_player.is_third_person)
+		if _open_ocean != null and is_instance_valid(_open_ocean) and _open_ocean.has_method("_update_distance_streaming"):
+			_open_ocean._update_distance_streaming(pier_pos, true)
+		_sync_far_island_detail_culling()
+		_sync_atmosphere(true)
+		_update_rain_particles()
+		_scan_nearby_interactables()
 		_ssn189.start_autopilot_patrol()
-		_hud.show_toast("[HẠM ĐỘI] Đã giao quyền lái cho Thuyền Phó AI! Kilo 636 HQ-182 tiếp tục hải trình tuần tra & tự về cầu cảng.", 5.0)
+		if _hud != null:
+			_hud.show_toast("Đã bàn giao Kilo 636 cho Thuyền Phó tiếp tục tuần tra · Thủ Trưởng trở về Cầu Cảng!", 5.0)
 
 
 func _sanitize_disembark_pos(pos: Vector3) -> Vector3:
@@ -5626,15 +5732,28 @@ func _cleanup_v604_active_systems(reset_world_objects: bool = false) -> void:
 		_sync_csb8002_rhib_hud_state()
 	if _missile_sim != null and is_instance_valid(_missile_sim) and _missile_sim.has_method("cancel_ship_missile_cam"):
 		_missile_sim.call("cancel_ship_missile_cam")
-	if reset_world_objects and _hq179_boat != null and is_instance_valid(_hq179_boat):
-		if _active_vehicle == _hq179_boat:
-			_exit_active_vehicle(true)
-		_hq179_boat.restore_save_state({})
+	if reset_world_objects:
+		if _csb8002 != null and is_instance_valid(_csb8002) and _csb8002.has_method("clear_active_projectiles"):
+			_csb8002.call("clear_active_projectiles")
+		if _ssn189 != null and is_instance_valid(_ssn189) and _ssn189.has_method("clear_active_projectiles"):
+			_ssn189.call("clear_active_projectiles")
 	if reset_world_objects and _hq179 != null and is_instance_valid(_hq179):
 		if _active_vehicle == _hq179:
 			_exit_active_vehicle(true)
 		if _hq179.has_method("clear_interior_suspend"):
 			_hq179.clear_interior_suspend()
+		if _hq179.has_method("reset_for_session"):
+			_hq179.call("reset_for_session")
+		var ka27_cleanup_reset: Node3D = _hq179.get_ka27_heli() if _hq179.has_method("get_ka27_heli") else null
+		if ka27_cleanup_reset != null and is_instance_valid(ka27_cleanup_reset) and ka27_cleanup_reset.has_method("reset_for_session"):
+			ka27_cleanup_reset.call("reset_for_session")
+	if reset_world_objects and _hq179_boat != null and is_instance_valid(_hq179_boat):
+		if _active_vehicle == _hq179_boat:
+			_exit_active_vehicle(true)
+		if _hq179_boat.has_method("reset_for_session"):
+			_hq179_boat.call("reset_for_session")
+		else:
+			_hq179_boat.restore_save_state({})
 
 
 func get_csb_rhib_cano() -> CSBRhibCano:

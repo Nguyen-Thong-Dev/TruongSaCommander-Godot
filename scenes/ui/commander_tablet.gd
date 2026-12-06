@@ -837,7 +837,15 @@ var _btn_map_tp: Button = null
 var _selected_poi: Dictionary = {}
 
 # Tab 1 Command refs
+var _tab_cmd_root: Control = null
 var _tab_cmd_hb: HBoxContainer = null
+var _cmd_left_sc: ScrollContainer = null
+var _cmd_right_sc: ScrollContainer = null
+var _cmd_left_vb: VBoxContainer = null
+var _cmd_right_vb: VBoxContainer = null
+var _cmd_single_sc: ScrollContainer = null
+var _cmd_single_vb: VBoxContainer = null
+var _cmd_is_single_col: bool = false
 var _lbl_garrison_status: Label = null
 var _lbl_fleet_status: Label = null
 var _lbl_fc_summary: Label = null
@@ -1301,7 +1309,7 @@ func _build_tab_map(parent: Control) -> Control:
 
 	for td in MAP_TARGET_DEFS:
 		var mode_id := str(td["id"])
-		var b_tgt := _make_btn(str(td["label"]), Vector2(0, 36), _style_btn_compact, Color(0.95, 0.99, 1.0), str(td["icon"]), td["tint"] as Color)
+		var b_tgt := _make_btn(str(td["label"]), Vector2(0, 38), _style_btn_compact, Color(0.95, 0.99, 1.0), str(td["icon"]), td["tint"] as Color)
 		b_tgt.add_theme_font_size_override("font_size", 12)
 		UIIcons.apply_button_icon(b_tgt, str(td["icon"]), 14, td["tint"] as Color)
 		b_tgt.add_theme_constant_override("h_separation", 4)
@@ -1309,7 +1317,7 @@ func _build_tab_map(parent: Control) -> Control:
 		_map_target_bar.add_child(b_tgt)
 		_map_target_btns[mode_id] = b_tgt
 
-	_btn_map_clear_route = _make_btn("Xóa Tuyến", Vector2(0, 36), _style_btn_compact_danger, Color(1.0, 0.92, 0.90), "close", Color(1.0, 0.68, 0.62))
+	_btn_map_clear_route = _make_btn("Xóa Tuyến", Vector2(0, 38), _style_btn_compact_danger, Color(1.0, 0.92, 0.90), "close", Color(1.0, 0.68, 0.62))
 	_btn_map_clear_route.add_theme_font_size_override("font_size", 12)
 	UIIcons.apply_button_icon(_btn_map_clear_route, "close", 13, Color(1.0, 0.68, 0.62))
 	_btn_map_clear_route.add_theme_constant_override("h_separation", 4)
@@ -1476,22 +1484,43 @@ func _on_fast_travel_selected_poi() -> void:
 # TAB 1 — CHỈ HUY ĐẢO & HẠM ĐỘI
 # ==============================================================================
 func _build_tab_command(parent: Control) -> Control:
+	_tab_cmd_root = Control.new()
+	_tab_cmd_root.name = "TabCommandRoot"
+	_tab_cmd_root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	parent.add_child(_tab_cmd_root)
+
 	_tab_cmd_hb = HBoxContainer.new()
 	_tab_cmd_hb.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_tab_cmd_hb.add_theme_constant_override("separation", 12)
-	parent.add_child(_tab_cmd_hb)
+	_tab_cmd_root.add_child(_tab_cmd_hb)
+
+	# Unified 1-column ScrollContainer used automatically on narrow/ultra_compact screens (safe_w < 740px)
+	_cmd_single_sc = ScrollContainer.new()
+	_cmd_single_sc.name = "TabCommandSingleScroll"
+	_cmd_single_sc.scroll_deadzone = 12
+	_cmd_single_sc.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_cmd_single_sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_cmd_single_sc.visible = false
+	_tab_cmd_root.add_child(_cmd_single_sc)
+
+	_cmd_single_vb = VBoxContainer.new()
+	_cmd_single_vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_cmd_single_vb.add_theme_constant_override("separation", 10)
+	_cmd_single_vb.mouse_filter = Control.MOUSE_FILTER_PASS
+	_cmd_single_sc.add_child(_cmd_single_vb)
 
 	# LEFT COLUMN: 5 Garrison Orders on Island
-	var left_sc := ScrollContainer.new()
-	left_sc.scroll_deadzone = 12
-	left_sc.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	left_sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	_tab_cmd_hb.add_child(left_sc)
+	_cmd_left_sc = ScrollContainer.new()
+	_cmd_left_sc.scroll_deadzone = 12
+	_cmd_left_sc.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_cmd_left_sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_tab_cmd_hb.add_child(_cmd_left_sc)
 
-	var left_vb := VBoxContainer.new()
-	left_vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	left_vb.add_theme_constant_override("separation", 7)
-	left_sc.add_child(left_vb)
+	_cmd_left_vb = VBoxContainer.new()
+	_cmd_left_vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_cmd_left_vb.add_theme_constant_override("separation", 7)
+	_cmd_left_sc.add_child(_cmd_left_vb)
+	var left_vb := _cmd_left_vb
 
 	var h_gar := _wrap_icon_label(UIIcons.make_icon_label("hq", "5 LỆNH CHỈ HUY BỘ ĐỘI TRÊN ĐẢO (Hiệu ứng 3D tức thì)", 14, Color(1.0, 0.88, 0.36), Color(1.0, 0.88, 0.36), 18))
 	left_vb.add_child(h_gar)
@@ -1518,16 +1547,17 @@ func _build_tab_command(parent: Control) -> Control:
 	left_vb.add_child(b_norm)
 
 	# RIGHT COLUMN: Fleet Command Center + Autonomous Fleet & Aviation Orders
-	var right_sc := ScrollContainer.new()
-	right_sc.scroll_deadzone = 12
-	right_sc.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	right_sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	_tab_cmd_hb.add_child(right_sc)
+	_cmd_right_sc = ScrollContainer.new()
+	_cmd_right_sc.scroll_deadzone = 12
+	_cmd_right_sc.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_cmd_right_sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_tab_cmd_hb.add_child(_cmd_right_sc)
 
-	var right_vb := VBoxContainer.new()
-	right_vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	right_vb.add_theme_constant_override("separation", 7)
-	right_sc.add_child(right_vb)
+	_cmd_right_vb = VBoxContainer.new()
+	_cmd_right_vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_cmd_right_vb.add_theme_constant_override("separation", 7)
+	_cmd_right_sc.add_child(_cmd_right_vb)
+	var right_vb := _cmd_right_vb
 
 	var h_flt := _wrap_icon_label(UIIcons.make_icon_label("anchor", "ĐIỀU ĐỘNG HẠM ĐỘI & KHÔNG QUÂN TRƯỜNG SA", 14, Color(0.44, 0.92, 1.0), Color(0.44, 0.92, 1.0), 18))
 	right_vb.add_child(h_flt)
@@ -1565,7 +1595,29 @@ func _build_tab_command(parent: Control) -> Control:
 
 	_apply_scroll_pass_filters(left_vb)
 	_apply_scroll_pass_filters(right_vb)
-	return _tab_cmd_hb
+	return _tab_cmd_root
+
+
+func _set_cmd_tab_single_column(single_col: bool) -> void:
+	if _cmd_left_vb == null or _cmd_right_vb == null or _cmd_single_vb == null:
+		return
+	if _cmd_is_single_col == single_col:
+		return
+	_cmd_is_single_col = single_col
+	if single_col:
+		if _cmd_left_vb.get_parent() != _cmd_single_vb:
+			_cmd_left_vb.reparent(_cmd_single_vb, false)
+		if _cmd_right_vb.get_parent() != _cmd_single_vb:
+			_cmd_right_vb.reparent(_cmd_single_vb, false)
+		_cmd_single_sc.visible = true
+		_tab_cmd_hb.visible = false
+	else:
+		if _cmd_left_vb.get_parent() != _cmd_left_sc:
+			_cmd_left_vb.reparent(_cmd_left_sc, false)
+		if _cmd_right_vb.get_parent() != _cmd_right_sc:
+			_cmd_right_vb.reparent(_cmd_right_sc, false)
+		_cmd_single_sc.visible = false
+		_tab_cmd_hb.visible = true
 
 
 func _wrap_icon_label(hb: HBoxContainer) -> HBoxContainer:
@@ -2789,7 +2841,19 @@ func _build_tab_exercise(parent: Control) -> Control:
 	_btn_ex_cam = _make_btn("XEM CAMERA TẬP TRẬN", Vector2(0, 46), _style_btn_gold, Color(1.0, 0.96, 0.74), "eye", Color(0.45, 0.96, 1.0))
 	_btn_ex_cam.name = "BtnExerciseCamera"
 	_btn_ex_cam.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_btn_ex_cam.add_theme_stylebox_override("disabled", _style_chip_off)
+	_btn_ex_cam.add_theme_color_override("font_disabled_color", Color(0.54, 0.64, 0.74, 0.75))
+	_btn_ex_cam.disabled = true
 	_btn_ex_cam.pressed.connect(func() -> void:
+		var dir := _get_exercise_director()
+		var is_ex_active := false
+		if dir != null and dir.has_method("get_bda_snapshot"):
+			var bv: Variant = dir.call("get_bda_snapshot")
+			if bv is Dictionary:
+				is_ex_active = bool((bv as Dictionary).get("active", false))
+		if not is_ex_active:
+			_refresh_exercise_bda_only()
+			return
 		close_tablet()
 		exercise_camera_toggle_requested.emit()
 	)
@@ -3003,7 +3067,8 @@ func _refresh_exercise_bda_only() -> void:
 	if _btn_ex_start != null:
 		_btn_ex_start.text = "TÁI KHỞI ĐỘNG TẬP TRẬN BẮN ĐẠN THẬT" if active else "BẮT ĐẦU TẬP TRẬN BẮN ĐẠN THẬT"
 	if _btn_ex_cam != null:
-		var cst := _style_btn_active if active else _style_btn_gold
+		_btn_ex_cam.disabled = not active
+		var cst := _style_btn_active if active else _style_chip_off
 		_btn_ex_cam.add_theme_stylebox_override("normal", cst)
 		_btn_ex_cam.add_theme_stylebox_override("hover", cst)
 
@@ -3232,10 +3297,10 @@ func _apply_safe_area() -> void:
 	for k in _map_target_btns.keys():
 		var mb := _map_target_btns[k] as Button
 		if mb != null:
-			mb.custom_minimum_size = Vector2(0, 32 if ultra_compact else 38)
+			mb.custom_minimum_size = Vector2(0, 38 if ultra_compact else 40)
 			mb.add_theme_font_size_override("font_size", 11 if ultra_compact else 12)
 	if _btn_map_clear_route != null:
-		_btn_map_clear_route.custom_minimum_size = Vector2(0, 32 if ultra_compact else 38)
+		_btn_map_clear_route.custom_minimum_size = Vector2(0, 38 if ultra_compact else 40)
 		_btn_map_clear_route.add_theme_font_size_override("font_size", 11 if ultra_compact else 12)
 	if _btn_map_pin != null:
 		_btn_map_pin.custom_minimum_size = Vector2(92, 34) if ultra_compact else Vector2(124, 42)
@@ -3256,7 +3321,8 @@ func _apply_safe_area() -> void:
 		_btn_map_tp.add_theme_stylebox_override("normal", tst)
 		_btn_map_tp.add_theme_stylebox_override("hover", tst)
 
-	# Responsive Tab 1 Fleet Command & Tab 5 Exercise button typography
+	# Responsive Tab 1 Fleet Command (1-column vertical scroll when safe_w < 740) & Tab 5 Exercise button typography
+	_set_cmd_tab_single_column(safe_w < 740.0)
 	if _tab_cmd_hb != null:
 		_tab_cmd_hb.add_theme_constant_override("separation", 8 if ultra_compact else 12)
 	var fc_fs := 11 if ultra_compact else 12

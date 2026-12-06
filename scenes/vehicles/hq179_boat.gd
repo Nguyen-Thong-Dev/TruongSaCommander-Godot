@@ -103,6 +103,7 @@ const CHAUFFEUR_DESTINATIONS: Array[Dictionary] = [
 	{"id": "an_bang",     "short": "An Bang",    "name": "Đảo An Bang",       "icon": "lighthouse", "pos_xz": Vector2(3250.0, 2068.0),  "dynamic_carrier": false},
 	{"id": "song_tu_tay", "short": "Song Tử",    "name": "Đảo Song Tử Tây",   "icon": "lighthouse", "pos_xz": Vector2(-712.2, -1584.0), "dynamic_carrier": false},
 	{"id": "sinh_ton",    "short": "Sinh Tồn",   "name": "Đảo Sinh Tồn",      "icon": "flag",       "pos_xz": Vector2(1327.8, 397.0),   "dynamic_carrier": false},
+	{"id": "nam_yet",     "short": "Nam Yết",    "name": "Đảo Nam Yết",       "icon": "island",     "pos_xz": Vector2(-1342.2, -218.5), "dynamic_carrier": false},
 	{"id": "dk1",         "short": "DK1/15",     "name": "Nhà Giàn DK1/15",   "icon": "dk1",        "pos_xz": Vector2(1535.8, 1316.0),  "dynamic_carrier": false},
 	{"id": "hq179_pier",  "short": "Cầu Kỳ Hạm", "name": "Cầu Cảng HQ-179",   "icon": "anchor",     "pos_xz": Vector2(394.0, 148.0),    "dynamic_carrier": false},
 ]
@@ -1102,13 +1103,22 @@ func _release_control_for_recover() -> void:
 	_sync_occupant_rigs()
 
 
+func _get_carrier_hull_xform() -> Transform3D:
+	if _carrier != null and is_instance_valid(_carrier):
+		if _carrier.has_method("get_hull_world_transform"):
+			return _carrier.call("get_hull_world_transform") as Transform3D
+		return _carrier.global_transform
+	return Transform3D(Basis(Vector3.UP, PI), Vector3(392.0, 0.0, 62.0))
+
+
 func _snap_to_carrier_stowed() -> void:
 	if _carrier == null or not is_instance_valid(_carrier):
 		return
-	var xform := _carrier.global_transform
-	global_position = xform * _stowed_local_pos
-	global_rotation = _carrier.global_rotation
-	_yaw = _carrier.global_rotation.y
+	var xform := _get_carrier_hull_xform()
+	var hull_basis := xform.basis.orthonormalized()
+	global_transform = Transform3D(hull_basis, xform * _stowed_local_pos)
+	var fwd := -hull_basis.z
+	_yaw = atan2(-fwd.x, -fwd.z)
 	_pitch_rad = 0.0
 	_roll_rad = 0.0
 	_speed_mps = 0.0
@@ -1135,8 +1145,11 @@ func _step_bay_animation(delta: float) -> void:
 
 	_launch_timer += delta
 	var u := clampf(_launch_timer / LAUNCH_DURATION, 0.0, 1.0)
-	var xform := _carrier.global_transform
+	var xform := _get_carrier_hull_xform()
+	var hull_basis := xform.basis.orthonormalized()
+	var hull_q := Quaternion(hull_basis)
 	var carrier_yaw := _carrier.global_rotation.y
+	var flat_q := Quaternion(Basis(Vector3.UP, carrier_yaw))
 
 	if _boat_state == BoatState.LAUNCHING:
 		var stowed_w := xform * _stowed_local_pos
@@ -1145,13 +1158,11 @@ func _step_bay_animation(delta: float) -> void:
 		var splash_w := Vector3(outboard_w.x, water_y, outboard_w.z)
 		if u < 0.45:
 			var s := _smoothstep01(u / 0.45)
-			global_position = stowed_w.lerp(outboard_w, s)
-			global_rotation = _carrier.global_rotation
+			global_transform = Transform3D(hull_basis, stowed_w.lerp(outboard_w, s))
 		else:
 			var s := _smoothstep01((u - 0.45) / 0.55)
-			global_position = outboard_w.lerp(splash_w, s)
-			var ce := _carrier.global_rotation
-			global_rotation = Vector3(lerpf(ce.x, 0.0, s), ce.y, lerpf(ce.z, 0.0, s))
+			var cur_basis := Basis(hull_q.slerp(flat_q, s)).orthonormalized()
+			global_transform = Transform3D(cur_basis, outboard_w.lerp(splash_w, s))
 		_yaw = carrier_yaw
 		_cam_follow_yaw = _yaw
 		if _hull_root != null:
@@ -1190,9 +1201,10 @@ func _step_bay_animation(delta: float) -> void:
 		var stowed_w := xform * _stowed_local_pos
 		if u < 0.55:
 			var s := _smoothstep01(u / 0.55)
-			global_position = _recover_start_world_pos.lerp(outboard_w, s)
+			var start_q := Quaternion(Basis(Vector3.UP, _recover_start_yaw))
+			var lift_basis := Basis(start_q.slerp(hull_q, s)).orthonormalized()
+			global_transform = Transform3D(lift_basis, _recover_start_world_pos.lerp(outboard_w, s))
 			_yaw = lerp_angle(_recover_start_yaw, carrier_yaw, s)
-			rotation = Vector3(0.0, _yaw, 0.0)
 			if _hull_root != null:
 				_hull_root.rotation = _hull_root.rotation.lerp(Vector3.ZERO, clampf(delta * 8.0, 0.0, 1.0))
 		else:
@@ -1200,9 +1212,10 @@ func _step_bay_animation(delta: float) -> void:
 				_recover_davit_retracted = true
 				_set_carrier_bay_and_davit(true, false)
 			var s := _smoothstep01((u - 0.55) / 0.45)
-			global_position = outboard_w.lerp(stowed_w, s)
-			var te := _carrier.global_rotation
-			global_rotation = Vector3(lerpf(0.0, te.x, s), lerp_angle(_yaw, te.y, s), lerpf(0.0, te.z, s))
+			global_transform = Transform3D(hull_basis, outboard_w.lerp(stowed_w, s))
+			_yaw = carrier_yaw
+			if _hull_root != null:
+				_hull_root.rotation = Vector3.ZERO
 		if u >= 1.0:
 			_boat_state = BoatState.STOWED_IN_BAY
 			_set_carrier_bay_and_davit(false, false)
@@ -1417,10 +1430,12 @@ func _pick_carrier_bypass_end_z(c_loc: Vector3, carrier_vel_xz: Vector2) -> floa
 	var bow_clear := true
 	var stern_clear := true
 	if _ocean_physics != null and _ocean_physics.has_method("clamp_marine_destination"):
-		var bow_clamped: Vector2 = _ocean_physics.call("clamp_marine_destination", bow_xz, true, true)
-		var stern_clamped: Vector2 = _ocean_physics.call("clamp_marine_destination", stern_xz, true, true)
-		bow_clear = bow_clamped.distance_to(bow_xz) < 4.5
-		stern_clear = stern_clamped.distance_to(stern_xz) < 4.5
+		if bow_xz.length() <= 5150.0:
+			var bow_clamped: Vector2 = _ocean_physics.call("clamp_marine_destination", bow_xz, true, true)
+			bow_clear = bow_clamped.distance_to(bow_xz) < 4.5
+		if stern_xz.length() <= 5150.0:
+			var stern_clamped: Vector2 = _ocean_physics.call("clamp_marine_destination", stern_xz, true, true)
+			stern_clear = stern_clamped.distance_to(stern_xz) < 4.5
 	if bow_clear and not stern_clear:
 		return -82.0
 	if stern_clear and not bow_clear:
@@ -1751,8 +1766,8 @@ func _resolve_obstacle_avoidance(prev_xz: Vector2, next_xz: Vector2) -> Vector2:
 			collided = true
 
 	var world_r := p.length()
-	if world_r > 5200.0:
-		p = p * (5200.0 / world_r)
+	if world_r > 6800.0:
+		p = p * (6800.0 / world_r)
 		collided = true
 
 	if collided or p.distance_squared_to(next_xz) > 0.002:
@@ -2075,11 +2090,19 @@ func _start_player_gps_autopilot(target_xz: Vector2, label: String) -> void:
 
 func _plan_shallow_route(target_xz: Vector2) -> void:
 	var cur := Vector2(global_position.x, global_position.z)
+	var clamped_outer := target_xz.limit_length(6800.0)
 	var route: Array[Vector2] = []
-	if _ocean_physics != null and _ocean_physics.has_method("build_safe_marine_route"):
-		route = _ocean_physics.call("build_safe_marine_route", cur, target_xz, true, true)
+	if clamped_outer.length() > 5150.0:
+		# Allow boat to pursue HQ-179 all the way out to 6800m deep open ocean without 5200m clamp truncation
+		if _ocean_physics != null and _ocean_physics.has_method("build_safe_marine_route") and cur.length() <= 5150.0:
+			route = _ocean_physics.call("build_safe_marine_route", cur, clamped_outer.limit_length(5150.0), true, true)
+			route.append(clamped_outer)
+		else:
+			route = [clamped_outer]
+	elif _ocean_physics != null and _ocean_physics.has_method("build_safe_marine_route"):
+		route = _ocean_physics.call("build_safe_marine_route", cur, clamped_outer, true, true)
 	if route.is_empty():
-		route = [target_xz]
+		route = [clamped_outer]
 	if _nav_dest_idx == 0 and _carrier != null and is_instance_valid(_carrier):
 		var approach_from := route[route.size() - 2] if route.size() >= 2 else cur
 		var c_loc := _carrier.to_local(Vector3(approach_from.x, _carrier.global_position.y, approach_from.y))
@@ -2453,3 +2476,13 @@ func restore_save_state(data: Dictionary) -> void:
 
 func import_save_dict(data: Dictionary) -> void:
 	restore_save_state(data)
+
+
+func reset_for_session() -> void:
+	if _is_controlling:
+		_release_control_for_recover()
+	_launch_timer = 0.0
+	_recover_davit_retracted = false
+	_beacon_enabled = true
+	restore_save_state({})
+	boat_state_changed.emit(_boat_state)
