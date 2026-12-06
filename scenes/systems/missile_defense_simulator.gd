@@ -2721,7 +2721,30 @@ func _activate_ship_chase_cam(slot_idx: int) -> void:
 	_ship_cam_linger_timer = 0.0
 	_cam_chase_initialized = false
 	_update_ship_chase_camera(0.016, true)
-	_cam_chase.make_current()
+	if _ship_cam_active:
+		_cam_chase.make_current()
+
+
+func activate_latest_ship_chase_cam() -> bool:
+	if _live_obs_active:
+		return false
+	var chosen := -1
+	if _focus_missile_slot >= 0 and _focus_missile_slot < _missiles.size():
+		var fm: Dictionary = _missiles[_focus_missile_slot]
+		var fph: int = int(fm["phase"])
+		if bool(fm.get("active", false)) and bool(fm.get("is_ship_vls", false)) and fph != MissilePhase.IDLE and fph != MissilePhase.DETONATED_LINGER:
+			chosen = _focus_missile_slot
+	if chosen < 0:
+		for i: int in range(_missiles.size() - 1, -1, -1):
+			var m: Dictionary = _missiles[i]
+			var ph: int = int(m["phase"])
+			if bool(m.get("active", false)) and bool(m.get("is_ship_vls", false)) and ph != MissilePhase.IDLE and ph != MissilePhase.DETONATED_LINGER:
+				chosen = i
+				break
+	if chosen < 0:
+		return false
+	_activate_ship_chase_cam(chosen)
+	return _ship_cam_active
 
 
 func _update_ship_chase_camera(dt: float, snap: bool) -> void:

@@ -2515,8 +2515,8 @@ func fire_130mm_gun(target_pos: Vector3 = Vector3.INF) -> bool:
 	var elev_rad: float = clampf(atan2(vy, v0), -0.06, 0.88)
 	_gun130_pitch_tgt = elev_rad
 
-	# Snap partially toward aim immediately so shell leaves muzzle convincingly
-	_gun130_yaw_curr = clampf(lerp_angle(_gun130_yaw_curr, _gun130_yaw_tgt, 0.65), -2.35, 2.35)
+	# Snap partially toward aim immediately so shell leaves muzzle convincingly (lerpf keeps slew over the bow, never wrapping through Glass Bridge!)
+	_gun130_yaw_curr = clampf(lerpf(_gun130_yaw_curr, _gun130_yaw_tgt, 0.65), -2.35, 2.35)
 	_gun130_pitch_curr = lerpf(_gun130_pitch_curr, _gun130_pitch_tgt, 0.65)
 	_apply_gun130_transforms()
 	muzzle_w = _gun130_muzzle.global_position if (_gun130_muzzle != null and is_instance_valid(_gun130_muzzle)) else muzzle_w
@@ -3386,7 +3386,7 @@ func _update_mechanical_animations(dt: float) -> void:
 			_torp_door_stbd.rotation.z = 1.48 * _torp_door_stbd_open
 
 	# 7. A-192M 130mm Gun Turret Slew, Pitch & Recoil + Palash CIWS Mounts
-	_gun130_yaw_curr = lerp_angle(_gun130_yaw_curr, _gun130_yaw_tgt, minf(1.0, 5.5 * dt))
+	_gun130_yaw_curr = clampf(lerpf(_gun130_yaw_curr, _gun130_yaw_tgt, minf(1.0, 5.5 * dt)), -2.35, 2.35)
 	_gun130_pitch_curr = lerpf(_gun130_pitch_curr, _gun130_pitch_tgt, minf(1.0, 6.0 * dt))
 	if _gun130_recoil > 0.0:
 		_gun130_recoil = maxf(0.0, _gun130_recoil - 2.6 * dt)
@@ -4581,7 +4581,7 @@ func _lookup_live_target_vel(target_id: String) -> Vector3:
 
 func _is_point_inside_any_island(wx: float, wz: float) -> bool:
 	if OceanPhysics != null:
-		if OceanPhysics.has_method("is_inside_island_plateau") and bool(OceanPhysics.is_inside_island_plateau(wx, wz, 0.04)):
+		if OceanPhysics.has_method("is_inside_island_plateau") and bool(OceanPhysics.is_inside_island_plateau(wx, wz, -0.10)):
 			return true
 		for m: Vector4 in OceanPhysics.SAT_ISLAND_MASKS:
 			if m.z <= 1.0 or m.w <= 1.0:

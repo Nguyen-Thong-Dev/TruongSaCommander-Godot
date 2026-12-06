@@ -3295,6 +3295,9 @@ func _enter_cic_live_cam(angle_idx: int = 0, preserve_ship_chase: bool = false) 
 		if im != null and im.has_method("set_external_uav_pilot_view"):
 			im.call("set_external_uav_pilot_view", true)
 
+		if preserve_ship_chase and _missile_sim_ref != null and is_instance_valid(_missile_sim_ref) and _missile_sim_ref.has_method("activate_latest_ship_chase_cam"):
+			_missile_sim_ref.call("activate_latest_ship_chase_cam")
+
 	_position_obs_cam()
 	var chase_live := false
 	if preserve_ship_chase and _missile_sim_ref != null and is_instance_valid(_missile_sim_ref) and _missile_sim_ref.has_method("is_ship_missile_cam_active"):
@@ -3355,6 +3358,7 @@ func _on_cic_weapon_pressed(weapon_id: String) -> void:
 		return
 
 	var want_live_cam := _cic_live_cam_enabled or _cic_live_cam_active
+	var pass_chase_cam := want_live_cam and _cic_live_cam_active
 	var is_vls := weapon_id in ["oniks", "kalibr", "9m96e2", "9m96d"]
 
 	# Fire weapon FIRST, and ONLY enter Layer-1 CIC Live Cam AFTER fired == true!
@@ -3362,16 +3366,16 @@ func _on_cic_weapon_pressed(weapon_id: String) -> void:
 	match weapon_id:
 		"oniks":
 			if _hq179_ref.has_method("fire_uksk_oniks"):
-				fired = bool(_hq179_ref.call("fire_uksk_oniks", Vector3.INF, want_live_cam))
+				fired = bool(_hq179_ref.call("fire_uksk_oniks", Vector3.INF, pass_chase_cam))
 		"kalibr":
 			if _hq179_ref.has_method("fire_uksk_kalibr"):
-				fired = bool(_hq179_ref.call("fire_uksk_kalibr", Vector3.INF, want_live_cam))
+				fired = bool(_hq179_ref.call("fire_uksk_kalibr", Vector3.INF, pass_chase_cam))
 		"9m96e2":
 			if _hq179_ref.has_method("fire_redut_sam"):
-				fired = bool(_hq179_ref.call("fire_redut_sam", "9m96e2", "", Vector3.INF, want_live_cam))
+				fired = bool(_hq179_ref.call("fire_redut_sam", "9m96e2", "", Vector3.INF, pass_chase_cam))
 		"9m96d":
 			if _hq179_ref.has_method("fire_redut_sam"):
-				fired = bool(_hq179_ref.call("fire_redut_sam", "9m96d", "", Vector3.INF, want_live_cam))
+				fired = bool(_hq179_ref.call("fire_redut_sam", "9m96d", "", Vector3.INF, pass_chase_cam))
 		"130mm":
 			if _hq179_ref.has_method("fire_130mm_gun"):
 				fired = bool(_hq179_ref.call("fire_130mm_gun", Vector3.INF))
