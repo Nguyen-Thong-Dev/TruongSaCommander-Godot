@@ -45,6 +45,7 @@ var _last_papi27_whites: int = -1
 var _stele_tex: ImageTexture = null
 var _hq_sign_tex: ImageTexture = null
 var _lighthouse_sign_tex: ImageTexture = null
+var _warehouse_sign_tex: ImageTexture = null
 var _anim_t: float = 0.0
 
 
@@ -88,6 +89,7 @@ func _exit_tree() -> void:
 	_stele_tex = null
 	_hq_sign_tex = null
 	_lighthouse_sign_tex = null
+	_warehouse_sign_tex = null
 	occluder_boxes.clear()
 
 
@@ -341,8 +343,10 @@ func _build_plaza_and_roads() -> void:
 	WorldBuilderUtils.add_slab_with_beveled_curbs(self, 94.0, 96.0, -194.2, -189.8, ry_ns, 0.10, m_plaza, gy, 0.35, 12)
 	WorldBuilderUtils.add_slab_with_beveled_curbs(self, 96.0, 105.0, -196.0, -179.0, ry_ns, 0.10, m_conc, gy, 0.45, 7)
 	WorldBuilderUtils.add_slab_with_beveled_curbs(self, -72.0, -57.0, -232.0, -216.0, ry_ns, 0.10, m_conc, gy, 0.45, 13)
-	# Walkway leading to Chief's House Reserved SE Coastal Plot edge (stops cleanly outside x=108)
-	WorldBuilderUtils.add_slab_with_beveled_curbs(self, 57.0, 107.0, -128.0, -121.0, ry, 0.10, m_conc, gy, 0.45, 14)
+	# Concrete Jeep UAZ-469 driveway X[57.0..103.0], Z[-137.4..-132.8] from Plaza straight into Commander's carport gate (X=103.0)
+	WorldBuilderUtils.add_slab_with_beveled_curbs(self, 57.0, 103.0, -137.4, -132.8, ry, 0.10, m_conc, gy, 0.45, 12)
+	# Shortened pedestrian walkway X[57.0..103.0], Z[-128.0..-121.0] leading cleanly to Commander's pedestrian gate (103.0, 2.48, -124.5)
+	WorldBuilderUtils.add_slab_with_beveled_curbs(self, 57.0, 103.0, -128.0, -121.0, ry, 0.10, m_conc, gy, 0.45, 12)
 
 	# V7.1.1 Wave 3: SE Coastal Walkway & Stone Cape Terrace connecting East Bypass Road -> Relocated Lighthouse Cape (216, -138)
 	# N-S link from East Bypass South edge (z=-172) down to corridor North of Bastion-P SE (z=-149.8), clearing Residence & Bastion-P!
@@ -1093,179 +1097,183 @@ func _build_central_landmarks() -> void:
 	# ------------------------------------------------------------------
 	_build_se_cape_lighthouse(m_cream, m_white, m_red, m_roof, m_granite, m_steel, m_gold, m_win)
 
-	# 8. Cong Vien The Thao Ven Bien Nam — San Bong Chuyen 3v3 (-116, 2.52, -125)
-	#    Relocated from Central Plaza so Sovereignty Monument & Flagpole stay clean & symmetric!
-	#    Slab 24m x 16m (X[-128..-104], Z[-133..-117]), 4m tiled walkway from Coastal Promenade (Z=-143.5),
-	#    2 North mini wood/steel spectator bleachers (Z=-131.6) & 4 emissive floodlight poles (0 dynamic lights!).
-	var vb := Node3D.new()
-	vb.name = "VolleyballCourt"
-	vb.position = Vector3(-116.0, g, -125.0)
-	vb.rotation.y = 0.0
-	add_child(vb)
-
-	var gy_local := OceanPhysics.ISLAND_GROUND_Y - g # -0.12m (island grass plateau)
-	var ry_local := OceanPhysics.ISLAND_BRANCH_ROAD_Y - g # -0.04m (Coastal Promenade top)
-	var m_plaza := WorldBuilderUtils.get_mat("plaza")
-
-	# Flat concrete sports court slab 24.0m x 16.0m (world X[-128..-104], Z[-133..-117], top_y = 2.52)
-	WorldBuilderUtils.add_slab(vb, -12.0, 12.0, -8.0, 8.0, 0.0, 0.18, m_conc, true)
-	# Smooth beveled grass-to-slab collider curbs (0 DC), keeping the 4m North walkway mouth X[-2..+2] flush!
-	WorldBuilderUtils.add_collider_ramp(vb, Vector3(-12.45, gy_local, 0.0), Vector3(-12.0, 0.0, 0.0), 16.0, 0.14)
-	WorldBuilderUtils.add_collider_ramp(vb, Vector3( 12.45, gy_local, 0.0), Vector3( 12.0, 0.0, 0.0), 16.0, 0.14)
-	WorldBuilderUtils.add_collider_ramp(vb, Vector3(0.0, gy_local,  8.45), Vector3(0.0, 0.0,  8.0), 24.0, 0.14)
-	WorldBuilderUtils.add_collider_ramp(vb, Vector3(-7.0, gy_local, -8.45), Vector3(-7.0, 0.0, -8.0), 10.0, 0.14)
-	WorldBuilderUtils.add_collider_ramp(vb, Vector3( 7.0, gy_local, -8.45), Vector3( 7.0, 0.0, -8.0), 10.0, 0.14)
-	# Crisp flush granite coping border around slab perimeter (open at 4m North walkway entrance)
-	WorldBuilderUtils.add_box(vb, Vector3(-11.91, 0.006, 0.0), Vector3(0.18, 0.012, 16.0), m_granite, false, false)
-	WorldBuilderUtils.add_box(vb, Vector3( 11.91, 0.006, 0.0), Vector3(0.18, 0.012, 16.0), m_granite, false, false)
-	WorldBuilderUtils.add_box(vb, Vector3(0.0, 0.006,  7.91), Vector3(23.64, 0.012, 0.18), m_granite, false, false)
-	WorldBuilderUtils.add_box(vb, Vector3(-7.0, 0.006, -7.91), Vector3(9.64, 0.012, 0.18), m_granite, false, false)
-	WorldBuilderUtils.add_box(vb, Vector3( 7.0, 0.006, -7.91), Vector3(9.64, 0.012, 0.18), m_granite, false, false)
-
-	# 4.0m-wide tiled walkway from Coastal Promenade (Z=-143.5, y=2.48) down to court (Z=-133.0, y=2.52)
-	# Endpoints inset 0.20m because add_ramp extends +/-0.20m -> exact Z[-18.5..-8.0] with 0 Z-fighting!
-	WorldBuilderUtils.add_ramp(
-		vb,
-		Vector3(0.0, ry_local - 0.002, -18.3),
-		Vector3(0.0, -0.002, -8.2),
-		4.0,
-		m_plaza,
-		0.16
-	)
-	# Smooth beveled side collider curbs & crisp white edging along the 4m tiled walkway
-	WorldBuilderUtils.add_collider_ramp(vb, Vector3(-2.45, gy_local, -13.25), Vector3(-2.0, (ry_local) * 0.5, -13.25), 10.1, 0.14)
-	WorldBuilderUtils.add_collider_ramp(vb, Vector3( 2.45, gy_local, -13.25), Vector3( 2.0, (ry_local) * 0.5, -13.25), 10.1, 0.14)
-	var walk_pitch := -atan2(-ry_local, 10.5)
-	for wx_e: float in [-2.08, 2.08]:
-		var curb_mi := WorldBuilderUtils.add_box(vb, Vector3(wx_e, ry_local * 0.5 - 0.008, -13.25), Vector3(0.16, 0.036, 10.46), m_white, false, false)
-		curb_mi.rotation.x = walk_pitch
-
-	# Blue playing court surface (18.4m x 9.6m, top +0.026m -> strictly below +0.058m ball shadow & +0.062m target ring!)
-	WorldBuilderUtils.add_box(vb, Vector3(0.0, 0.013, 0.0), Vector3(18.4, 0.026, 9.6), WorldBuilderUtils.get_mat("court_blue"), false, false)
-	# Crisp FIVB 18m x 9m white court lines (sidelines, endlines, centerline & 3m attack lines)
-	WorldBuilderUtils.add_box(vb, Vector3(0.0, 0.031,  4.50), Vector3(18.12, 0.010, 0.12), m_white, false, false)
-	WorldBuilderUtils.add_box(vb, Vector3(0.0, 0.031, -4.50), Vector3(18.12, 0.010, 0.12), m_white, false, false)
-	WorldBuilderUtils.add_box(vb, Vector3(-9.00, 0.031, 0.0), Vector3(0.12, 0.010, 9.12), m_white, false, false)
-	WorldBuilderUtils.add_box(vb, Vector3( 9.00, 0.031, 0.0), Vector3(0.12, 0.010, 9.12), m_white, false, false)
-	WorldBuilderUtils.add_box(vb, Vector3( 0.00, 0.031, 0.0), Vector3(0.10, 0.010, 9.00), m_white, false, false)
-	WorldBuilderUtils.add_box(vb, Vector3(-3.00, 0.031, 0.0), Vector3(0.09, 0.010, 9.00), m_white, false, false)
-	WorldBuilderUtils.add_box(vb, Vector3( 3.00, 0.031, 0.0), Vector3(0.09, 0.010, 9.00), m_white, false, false)
-
-	# Steel net posts + base collars + fiberglass red-white antennas
-	for post_z: float in [-4.85, 4.85]:
-		WorldBuilderUtils.add_box(vb, Vector3(0.0, 0.04, post_z), Vector3(0.28, 0.08, 0.28), m_white, false, false)
-		WorldBuilderUtils.add_box(vb, Vector3(0.0, 1.25, post_z), Vector3(0.14, 2.50, 0.14), m_steel, true, false)
-		WorldBuilderUtils.add_box(vb, Vector3(0.0, 2.53, post_z), Vector3(0.18, 0.06, 0.18), m_gold, false, false)
-	for ant_z: float in [-4.50, 4.50]:
-		WorldBuilderUtils.add_box(vb, Vector3(0.0, 2.65, ant_z), Vector3(0.028, 0.40, 0.028), m_red, false, false)
-		WorldBuilderUtils.add_box(vb, Vector3(0.0, 3.02, ant_z), Vector3(0.028, 0.34, 0.028), m_white, false, false)
-	# Crisp realistic translucent woven-cord volleyball net with top & bottom white canvas tape!
-	WorldBuilderUtils.add_box(vb, Vector3(0.0, 2.45, 0.0), Vector3(0.055, 0.08, 9.62), m_white, false, false)
-	WorldBuilderUtils.add_box(vb, Vector3(0.0, 1.54, 0.0), Vector3(0.045, 0.05, 9.62), m_white, false, false)
-	var net_img := Image.create(64, 64, false, Image.FORMAT_RGBA8)
-	net_img.fill(Color(0.0, 0.0, 0.0, 0.0))
-	for py in range(64):
-		for px in range(64):
-			var on_line := (px % 16 < 2) or (py % 16 < 2)
-			if on_line:
-				net_img.set_pixel(px, py, Color(0.95, 0.97, 0.99, 0.72))
-			else:
-				net_img.set_pixel(px, py, Color(0.92, 0.95, 0.98, 0.05))
-	var net_tex := ImageTexture.create_from_image(net_img)
-	var net_mat := StandardMaterial3D.new()
-	net_mat.albedo_texture = net_tex
-	net_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	net_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
-	net_mat.roughness = 0.85
-	net_mat.uv1_scale = Vector3(16.0, 2.0, 1.0)
-	var net_quad := QuadMesh.new()
-	net_quad.size = Vector2(9.58, 0.88)
-	net_quad.material = net_mat
-	var net_mi := MeshInstance3D.new()
-	net_mi.name = "VolleyballWovenNet"
-	net_mi.set_meta("no_batch", true)
-	net_mi.mesh = net_quad
-	net_mi.position = Vector3(0.0, 1.995, 0.0)
-	net_mi.rotation.y = PI * 0.5
-	net_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	vb.add_child(net_mi)
-
-	# 2 Mini Wood/Steel Spectator Bleachers along North edge (world Z = -131.6 -> local z = -6.6)
-	# Flanking the 4m North walkway & cheering apron cleanly; strictly behind court from SW broadcast camera!
-	for b_side: float in [-1.0, 1.0]:
-		var bx := b_side * 7.8 # World X = -123.8 (West) & -108.2 (East), width 4.8m
-		var bl := Node3D.new()
-		bl.name = "VolleyballBleacher_%s" % ("West" if b_side < 0.0 else "East")
-		bl.position = Vector3(bx, 0.0, -6.60)
-		vb.add_child(bl)
-		# Compact static collider (4.80m x 1.20m x 0.90m -> world Z[-132.05..-131.15])
-		var bl_body := StaticBody3D.new()
-		bl_body.collision_layer = 1
-		bl_body.collision_mask = 0
-		bl_body.position = Vector3(0.0, 0.60, 0.0)
-		var bl_col := CollisionShape3D.new()
-		var bl_sh := BoxShape3D.new()
-		bl_sh.size = Vector3(4.80, 1.20, 0.90)
-		bl_col.shape = bl_sh
-		bl_body.add_child(bl_col)
-		bl.add_child(bl_body)
-		# 2-tier wooden bench planks + footrest + top backrest rail facing South (+Z)
-		WorldBuilderUtils.add_box(bl, Vector3(0.0, 0.44,  0.28), Vector3(4.80, 0.06, 0.34), m_wood, false, false)
-		WorldBuilderUtils.add_box(bl, Vector3(0.0, 0.42, -0.02), Vector3(4.80, 0.05, 0.22), m_wood, false, false)
-		WorldBuilderUtils.add_box(bl, Vector3(0.0, 0.82, -0.22), Vector3(4.80, 0.06, 0.34), m_wood, false, false)
-		WorldBuilderUtils.add_box(bl, Vector3(0.0, 1.16, -0.41), Vector3(4.80, 0.14, 0.05), m_wood, false, false)
-		# 3 stepped navy-steel A-frame supports per bleacher
-		for fx: float in [-1.95, 0.0, 1.95]:
-			WorldBuilderUtils.add_box(bl, Vector3(fx, 0.03, 0.0), Vector3(0.08, 0.06, 0.88), m_steel, false, false)
-			WorldBuilderUtils.add_box(bl, Vector3(fx, 0.22,  0.34), Vector3(0.08, 0.40, 0.08), m_steel, false, false)
-			WorldBuilderUtils.add_box(bl, Vector3(fx, 0.41, -0.04), Vector3(0.08, 0.78, 0.08), m_steel, false, false)
-			WorldBuilderUtils.add_box(bl, Vector3(fx, 0.60, -0.39), Vector3(0.08, 1.18, 0.08), m_steel, false, false)
-			WorldBuilderUtils.add_box(bl, Vector3(fx, 0.40,  0.14), Vector3(0.06, 0.06, 0.44), m_steel, false, false)
-			WorldBuilderUtils.add_box(bl, Vector3(fx, 0.78, -0.21), Vector3(0.06, 0.06, 0.40), m_steel, false, false)
-
-	# 4 Emissive Sports Floodlight Poles at the 4 slab corners (0 dynamic lights, cast_shadow = OFF!)
-	# Placed at local (+/-11.80, +/-7.80) so SW pole stays strictly BEHIND the broadcast camera (-11.5, 4.28, +7.5)!
-	for p_sx: float in [-1.0, 1.0]:
-		for p_sz: float in [-1.0, 1.0]:
-			var pole := Node3D.new()
-			pole.position = Vector3(p_sx * 11.80, 0.0, p_sz * 7.80)
-			pole.rotation.y = atan2(-p_sx * 11.80, -p_sz * 7.80)
-			vb.add_child(pole)
-			WorldBuilderUtils.add_box(pole, Vector3(0.0, 0.22, 0.0), Vector3(0.34, 0.44, 0.34), m_granite, true, false)
-			WorldBuilderUtils.add_cylinder(pole, Vector3(0.0, 3.60, 0.0), 0.065, 0.105, 6.80, m_steel, false, false, 8)
-			WorldBuilderUtils.add_box(pole, Vector3(0.0, 6.95, 0.14), Vector3(1.16, 0.08, 0.12), m_steel, false, false)
-			for lx_h: float in [-0.36, 0.36]:
-				var lamp_box := WorldBuilderUtils.add_box(pole, Vector3(lx_h, 6.84, 0.26), Vector3(0.42, 0.22, 0.14), m_steel, false, false)
-				lamp_box.rotation.x = 0.48
-				var led_face := WorldBuilderUtils.add_box(pole, Vector3(lx_h, 6.81, 0.33), Vector3(0.36, 0.16, 0.03), _night_uplight_mat, false, false)
-				led_face.rotation.x = 0.48
+	# 8. San Bong Chuyen 3v3 relocated to West Town Community Complex (-240.0, 2.52, -203.0) in fishing_lock_and_town.gd
+	#    (Former coastal plot (-116, -125) now houses CivilianHouse_10 & CivilianHouse_11!)
 
 	# ------------------------------------------------------------------
-	# 9. Kho Hau Can (42, -136) — Pitched corrugated gable roof, framed
-	#    loading/side doors, clerestory windows, AC unit & sign_logistics.png
+	# 9. Kho Hau Can - Ky Thuat Quan Dao Truong Sa (41.0, 2.52, -138.0)
+	#    Upgraded 22m x 6.8m x 13m naval logistics & technical warehouse
+	#    (X[30.0..52.0], Z[-144.5..-131.5]), South loading canopy, 2 roll-up
+	#    cargo bays, procedural signboard, 20ft container + static forklift on
+	#    West flank, keeping main door X[40..47] at Z=-130.6 & KamAZ-65224
+	#    parking (44.8, 2.52, -124.0) 100% unobstructed!
 	# ------------------------------------------------------------------
 	var wh := Node3D.new()
 	wh.name = "LogisticsWarehouse"
-	wh.position = Vector3(42.0, g, -136.0)
+	wh.position = Vector3(41.0, g, -138.0)
 	add_child(wh)
-	WorldBuilderUtils.add_box(wh, Vector3(0, 3.0, 0), Vector3(20.0, 6.0, 11.0), m_cream, true, true)
-	WorldBuilderUtils.add_building_trim(wh, 20.0, 6.0, 11.0, m_white, 0.48, -1.0)
-	WorldBuilderUtils.add_pitched_gable_roof(wh, Vector3(0.0, 6.0, 0.0), 20.0, 11.0, 2.15, WorldBuilderUtils.get_mat("roof_metal"), m_cream, 0.85, true, true)
-	# Wide industrial steel double cargo doors (South & West) + clerestory windows on all 4 facades
-	WorldBuilderUtils.add_framed_doorway(wh, Vector3(2.8, 0.0, 5.5), 0.0, 3.2, 3.15, true, "steel", true, true, 0.45)
-	WorldBuilderUtils.add_framed_doorway(wh, Vector3(-10.0, 0.0, 0.0), -PI * 0.5, 2.4, 2.85, true, "steel", true, true, 0.45)
-	WorldBuilderUtils.add_framed_sign(wh, Vector3(2.8, 4.92, 5.54), Vector2(6.2, 1.55), "signs/sign_logistics.png", 0.0, m_gold)
-	for wx in [-6.5, -2.5, 7.2]:
-		WorldBuilderUtils.add_recessed_window(wh, Vector3(wx, 4.45, 5.5), 0.0, 1.8, 1.0, false, false)
-	for wx in [-6.5, 0.0, 6.5]:
-		WorldBuilderUtils.add_recessed_window(wh, Vector3(wx, 4.45, -5.5), PI, 1.8, 1.0, false, false)
-	for wz in [-2.6, 2.6]:
-		WorldBuilderUtils.add_recessed_window(wh, Vector3( 10.0, 4.45, wz),  PI * 0.5, 1.6, 1.0, false, false)
-	WorldBuilderUtils.add_ac_unit(wh, Vector3(10.0, 2.4, 0.0), PI * 0.5)
-	# Stacked supply crates & container outside SW dock
-	WorldBuilderUtils.add_box(wh, Vector3(-6.0, 1.1, 6.8), Vector3(2.2, 2.2, 2.2), WorldBuilderUtils.get_mat("wood_brown"), true, false)
-	WorldBuilderUtils.add_box(wh, Vector3(-3.4, 1.1, 6.8), Vector3(2.2, 2.2, 2.2), WorldBuilderUtils.get_mat("container_teal"), true, false)
-	occluder_boxes.append(AABB(Vector3(32.5, g, -141.0), Vector3(19.0, 5.8, 10.2)))
+	var m_roof_metal := WorldBuilderUtils.get_mat("roof_metal")
+	var m_yellow := WorldBuilderUtils.get_mat("yellow_paint")
+	var m_rubber := WorldBuilderUtils.get_mat("rubber_black")
+	var m_teal := WorldBuilderUtils.get_mat("container_teal")
+	var m_fork_y := WorldBuilderUtils.get_mat("crane_yellow")
+	var m_wood_crate := WorldBuilderUtils.get_mat("wood_brown")
+	var m_roof_b := WorldBuilderUtils.get_mat("roof_blue")
+
+	# Main 22.0m x 6.8m x 13.0m warehouse hall + white structural trim & vertical pilasters
+	WorldBuilderUtils.add_box(wh, Vector3(0.0, 3.4, 0.0), Vector3(22.0, 6.8, 13.0), m_cream, true, true)
+	WorldBuilderUtils.add_building_trim(wh, 22.0, 6.8, 13.0, m_white, 0.52, -1.0)
+	for px_p: float in [-5.5, 0.0, 5.5]:
+		WorldBuilderUtils.add_box(wh, Vector3(px_p, 3.4, -6.54), Vector3(0.32, 6.72, 0.14), m_white, false, false)
+	WorldBuilderUtils.add_box(wh, Vector3(-1.2, 3.4, 6.54), Vector3(0.36, 6.72, 0.14), m_white, false, false)
+	WorldBuilderUtils.add_pitched_gable_roof(wh, Vector3(0.0, 6.8, 0.0), 22.0, 13.0, 2.35, m_roof_metal, m_cream, 0.90, true, true)
+	# Twin rooftop stainless turbine exhaust vents (cast_shadow = OFF)
+	for vx_r: float in [-5.4, 5.4]:
+		WorldBuilderUtils.add_cylinder(wh, Vector3(vx_r, 8.95, 0.0), 0.34, 0.38, 0.42, m_steel, false, false, 10)
+		WorldBuilderUtils.add_cylinder(wh, Vector3(vx_r, 9.32, 0.0), 0.48, 0.44, 0.34, m_inox, false, false, 10)
+
+	# South Loading Canopy (Z = -131.5..-128.5 -> local z in [+6.5..+9.5], clear headroom 4.45m!)
+	# Support columns placed STRICTLY outside X[40..47] (local x in [-1.0..+6.0]) & clear of East pallet bay (x=48.1..50.8)!
+	var can_col_xs: Array[float] = [-10.2, -2.2, 6.8, 10.8]
+	for cx_c: float in can_col_xs:
+		WorldBuilderUtils.add_box(wh, Vector3(cx_c, 0.24, 9.25), Vector3(0.42, 0.48, 0.42), m_granite, true, false)
+		WorldBuilderUtils.add_box(wh, Vector3(cx_c, 2.46, 9.25), Vector3(0.24, 4.10, 0.24), m_steel, true, false)
+		WorldBuilderUtils.add_cylinder(wh, Vector3(cx_c, 0.48, 9.56), 0.075, 0.075, 0.96, m_yellow, false, false, 8)
+		# Diagonal steel knee-brace from column top back toward warehouse wall
+		var brace := WorldBuilderUtils.add_box(wh, Vector3(cx_c, 4.02, 8.52), Vector3(0.10, 0.10, 1.55), m_steel, false, false)
+		brace.rotation.x = 0.42
+	# Canopy corrugated steel roof deck, navy fascia beam & 4 night-synced emissive bay strips (0 dynamic lights!)
+	var can_roof := WorldBuilderUtils.add_box(wh, Vector3(0.0, 4.62, 8.05), Vector3(22.4, 0.14, 3.26), m_roof_metal, false, true)
+	can_roof.rotation.x = 0.06
+	WorldBuilderUtils.add_box(wh, Vector3(0.0, 4.52, 9.54), Vector3(22.48, 0.34, 0.16), m_steel, false, false)
+	WorldBuilderUtils.add_box(wh, Vector3(0.0, 4.72, 9.54), Vector3(22.56, 0.08, 0.20), m_yellow, false, false)
+	for lx_bay: float in [-7.2, -2.4, 2.5, 7.6]:
+		WorldBuilderUtils.add_box(wh, Vector3(lx_bay, 4.46, 8.15), Vector3(1.65, 0.05, 0.18), _night_uplight_mat, false, false)
+
+	# 2 Industrial Steel Roll-Up Cargo Doors on South Facade (local z = +6.5 -> world Z = -131.5)
+	# Bay 1 (West, world X = 35.0): 4.0m x 3.8m ribbed roll-up door
+	# Bay 2 (East, world X = 43.5): Main #30 logistics_warehouse entry (4.2m x 3.8m, 100% clear across X[40..47]!)
+	var bay_specs: Array[Array] = [
+		[-6.0, 4.0, 3.8],
+		[ 2.5, 4.2, 3.8],
+	]
+	for bsp: Array in bay_specs:
+		var bx: float = float(bsp[0])
+		var bw: float = float(bsp[1])
+		var bh: float = float(bsp[2])
+		# Heavy steel jambs, overhead roller shutter box & recessed corrugated door leaf
+		WorldBuilderUtils.add_box(wh, Vector3(bx - bw * 0.5 - 0.12, bh * 0.5, 6.56), Vector3(0.24, bh, 0.22), m_steel, false, false)
+		WorldBuilderUtils.add_box(wh, Vector3(bx + bw * 0.5 + 0.12, bh * 0.5, 6.56), Vector3(0.24, bh, 0.22), m_steel, false, false)
+		WorldBuilderUtils.add_box(wh, Vector3(bx, bh + 0.26, 6.66), Vector3(bw + 0.56, 0.52, 0.42), m_steel, false, false)
+		WorldBuilderUtils.add_box(wh, Vector3(bx, bh * 0.5, 6.53), Vector3(bw, bh, 0.08), m_roof_b, false, false)
+		for ri: int in range(7):
+			var ry_s := 0.42 + float(ri) * 0.50
+			WorldBuilderUtils.add_box(wh, Vector3(bx, ry_s, 6.585), Vector3(bw - 0.12, 0.045, 0.03), m_inox, false, false)
+		# Safety yellow-black wheel bumper bollards flanking jambs & floor threshold stripe
+		for bsx: float in [-1.0, 1.0]:
+			var pol_x := bx + bsx * (bw * 0.5 + 0.34)
+			WorldBuilderUtils.add_cylinder(wh, Vector3(pol_x, 0.42, 6.82), 0.08, 0.08, 0.84, m_yellow, false, false, 8)
+			WorldBuilderUtils.add_cylinder(wh, Vector3(pol_x, 0.68, 6.82), 0.086, 0.086, 0.14, m_rubber, false, false, 8)
+		WorldBuilderUtils.add_box(wh, Vector3(bx, 0.014, 6.90), Vector3(bw + 0.4, 0.024, 0.45), m_yellow, false, false)
+
+	# Side Steel Personnel Access Door beside East Bay (world X = 46.7) & West Technical Service Door
+	WorldBuilderUtils.add_framed_doorway(wh, Vector3(5.8, 0.0, 6.5), 0.0, 1.25, 2.32, false, "steel", false, false)
+	WorldBuilderUtils.add_framed_doorway(wh, Vector3(-11.0, 0.0, 3.6), -PI * 0.5, 1.80, 2.45, true, "steel", true, false)
+
+	# Crisp Procedural Military Logistics Signboard "KHO HẬU CẦN - KỸ THUẬT QUẦN ĐẢO TRƯỜNG SA"
+	_warehouse_sign_tex = _generate_warehouse_signboard_tex()
+	var wh_sign_mat := StandardMaterial3D.new()
+	wh_sign_mat.albedo_color = Color(0.95, 0.94, 0.92)
+	wh_sign_mat.albedo_texture = _warehouse_sign_tex
+	wh_sign_mat.roughness = 0.74
+	wh_sign_mat.metallic_specular = 0.20
+	wh_sign_mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+	WorldBuilderUtils.add_box(wh, Vector3(0.0, 5.42, 9.54), Vector3(11.40, 1.32, 0.12), m_gold, false, false)
+	var wh_sign_qm := QuadMesh.new()
+	wh_sign_qm.size = Vector2(11.20, 1.18)
+	wh_sign_qm.material = wh_sign_mat
+	var wh_sign_mi := MeshInstance3D.new()
+	wh_sign_mi.name = "LogisticsWarehouseSignboard"
+	wh_sign_mi.mesh = wh_sign_qm
+	wh_sign_mi.position = Vector3(0.0, 5.42, 9.615)
+	wh_sign_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	wh.add_child(wh_sign_mi)
+
+	# High industrial clerestory windows on North, East & West facades + South upper gables + East AC units
+	for wx: float in [-8.0, -2.6, 2.6, 8.0]:
+		WorldBuilderUtils.add_recessed_window(wh, Vector3(wx, 5.25, -6.5), PI, 2.2, 1.05, false, false)
+	for wx: float in [-8.4, 8.4]:
+		WorldBuilderUtils.add_recessed_window(wh, Vector3(wx, 5.45, 6.5), 0.0, 2.0, 0.95, false, false)
+	for wz: float in [-3.4, 3.4]:
+		WorldBuilderUtils.add_recessed_window(wh, Vector3(11.0, 5.25, wz), PI * 0.5, 2.0, 1.05, false, false)
+	WorldBuilderUtils.add_recessed_window(wh, Vector3(-11.0, 5.25, -3.4), -PI * 0.5, 2.0, 1.05, false, false)
+	WorldBuilderUtils.add_ac_unit(wh, Vector3(11.0, 2.5, -1.2), PI * 0.5)
+	WorldBuilderUtils.add_ac_unit(wh, Vector3(11.0, 2.5,  1.8), PI * 0.5)
+
+	# 20ft Naval Logistics Shipping Container on West Flank (world (28.25, g, -140.5), 2.44m x 2.59m x 6.06m)
+	var cont := Node3D.new()
+	cont.name = "Logistics20ftContainer"
+	cont.position = Vector3(-12.75, 0.0, -2.5)
+	wh.add_child(cont)
+	WorldBuilderUtils.add_box(cont, Vector3(0.0, 1.30, 0.0), Vector3(2.44, 2.59, 6.06), m_teal, true, true)
+	# Corner castings, vertical corrugated ribs & rear steel double locking bars (cast_shadow = OFF)
+	for cz_rib: float in [-2.4, -1.6, -0.8, 0.0, 0.8, 1.6, 2.4]:
+		WorldBuilderUtils.add_box(cont, Vector3(-1.23, 1.30, cz_rib), Vector3(0.04, 2.36, 0.14), m_teal, false, false)
+		WorldBuilderUtils.add_box(cont, Vector3( 1.23, 1.30, cz_rib), Vector3(0.04, 2.36, 0.14), m_teal, false, false)
+	WorldBuilderUtils.add_box(cont, Vector3(0.0, 2.56, 0.0), Vector3(2.48, 0.10, 6.10), m_steel, false, false)
+	WorldBuilderUtils.add_box(cont, Vector3(0.0, 0.08, 0.0), Vector3(2.48, 0.14, 6.10), m_steel, false, false)
+	for lb_x: float in [-0.45, -0.14, 0.14, 0.45]:
+		WorldBuilderUtils.add_cylinder(cont, Vector3(lb_x, 1.30, 3.05), 0.025, 0.025, 2.28, m_inox, false, false, 6)
+
+	# Static Yellow Logistics Forklift parked on SW Flank (world (28.6, g, -133.6), cast_shadow = OFF, compact collider!)
+	var fl := Node3D.new()
+	fl.name = "LogisticsStaticForklift"
+	fl.position = Vector3(-12.4, 0.0, 4.4)
+	fl.rotation.y = 0.28
+	wh.add_child(fl)
+	var fl_body := StaticBody3D.new()
+	fl_body.collision_layer = 1
+	fl_body.collision_mask = 0
+	fl_body.position = Vector3(0.0, 1.05, 0.35)
+	var fl_col := CollisionShape3D.new()
+	var fl_sh := BoxShape3D.new()
+	fl_sh.size = Vector3(1.42, 2.10, 3.45)
+	fl_col.shape = fl_sh
+	fl_body.add_child(fl_col)
+	fl.add_child(fl_body)
+	# Yellow body chassis + heavy rear counterweight + 4 rubber wheels
+	WorldBuilderUtils.add_box(fl, Vector3(0.0, 0.62, -0.22), Vector3(1.18, 0.64, 1.76), m_fork_y, false, false)
+	WorldBuilderUtils.add_box(fl, Vector3(0.0, 0.72, -1.04), Vector3(1.16, 0.78, 0.44), m_steel, false, false)
+	WorldBuilderUtils.add_box(fl, Vector3(0.0, 1.06, -0.42), Vector3(0.56, 0.24, 0.52), m_rubber, false, false)
+	WorldBuilderUtils.add_box(fl, Vector3(0.0, 1.34, -0.62), Vector3(0.54, 0.42, 0.12), m_rubber, false, false)
+	var steer_col := WorldBuilderUtils.add_cylinder(fl, Vector3(0.0, 1.18, 0.26), 0.04, 0.04, 0.56, m_steel, false, false, 6)
+	steer_col.rotation.x = -0.35
+	var steer_whl := WorldBuilderUtils.add_cylinder(fl, Vector3(0.0, 1.42, 0.14), 0.16, 0.16, 0.04, m_rubber, false, false, 10)
+	steer_whl.rotation.x = -0.35
+	for wx_w: float in [-0.62, 0.62]:
+		var fw := WorldBuilderUtils.add_cylinder(fl, Vector3(wx_w, 0.32, 0.48), 0.32, 0.32, 0.22, m_rubber, false, false, 10)
+		fw.rotation.z = PI * 0.5
+		var rw := WorldBuilderUtils.add_cylinder(fl, Vector3(wx_w, 0.25, -0.78), 0.25, 0.25, 0.18, m_rubber, false, false, 10)
+		rw.rotation.z = PI * 0.5
+	# ROPS overhead safety cage (4 slim steel posts + slatted guard roof)
+	for rx_c: float in [-0.52, 0.52]:
+		WorldBuilderUtils.add_box(fl, Vector3(rx_c, 1.52, -0.78), Vector3(0.065, 1.24, 0.065), m_steel, false, false)
+		var fpost := WorldBuilderUtils.add_box(fl, Vector3(rx_c, 1.52, 0.40), Vector3(0.065, 1.24, 0.065), m_steel, false, false)
+		fpost.rotation.x = -0.14
+		WorldBuilderUtils.add_box(fl, Vector3(rx_c, 2.12, -0.18), Vector3(0.07, 0.07, 1.32), m_steel, false, false)
+	WorldBuilderUtils.add_box(fl, Vector3(0.0, 2.14, -0.18), Vector3(1.12, 0.06, 1.28), m_steel, false, false)
+	# Twin hydraulic vertical mast rails, carriage & steel forks carrying a wooden naval supply crate!
+	for mx_m: float in [-0.34, 0.34]:
+		WorldBuilderUtils.add_box(fl, Vector3(mx_m, 1.48, 0.84), Vector3(0.11, 2.44, 0.12), m_steel, false, false)
+		WorldBuilderUtils.add_box(fl, Vector3(mx_m, 0.18, 1.44), Vector3(0.12, 0.055, 1.18), m_steel, false, false)
+	WorldBuilderUtils.add_box(fl, Vector3(0.0, 0.56, 0.90), Vector3(0.92, 0.68, 0.08), m_steel, false, false)
+	WorldBuilderUtils.add_box(fl, Vector3(0.0, 2.66, 0.84), Vector3(0.80, 0.10, 0.14), m_steel, false, false)
+	WorldBuilderUtils.add_box(fl, Vector3(0.0, 0.58, 1.48), Vector3(1.06, 0.72, 0.96), m_wood_crate, false, false)
+
+	# Neatly staged supply crate tucked under far West canopy edge (world X = 32.0, Z = -130.6 -> 8m clear of X[40..47]!)
+	WorldBuilderUtils.add_box(wh, Vector3(-9.0, 0.65, 7.6), Vector3(1.5, 1.3, 1.4), m_wood_crate, true, false)
+
+	occluder_boxes.append(AABB(Vector3(30.5, g, -144.0), Vector3(21.0, 6.6, 12.0)))
 
 
 func _add_pagoda_round_window(
@@ -3260,6 +3268,34 @@ static func _generate_hq_signboard_tex() -> ImageTexture:
 	return ImageTexture.create_from_image(img)
 
 
+static func _generate_warehouse_signboard_tex() -> ImageTexture:
+	const W := 1024
+	const H := 256
+	var img := Image.create(W, H, false, Image.FORMAT_RGBA8)
+
+	var c_navy := Color(0.08, 0.18, 0.34, 1.0)
+	var c_crimson := Color(0.62, 0.10, 0.11, 1.0)
+	var c_gold := Color(0.98, 0.84, 0.24, 1.0)
+	var c_cream := Color(0.97, 0.94, 0.84, 1.0)
+
+	img.fill(c_navy)
+	img.fill_rect(Rect2i(0, 0, W, 18), c_crimson)
+	img.fill_rect(Rect2i(0, H - 18, W, 18), c_crimson)
+	img.fill_rect(Rect2i(12, 22, W - 24, 5), c_gold)
+	img.fill_rect(Rect2i(12, H - 27, W - 24, 5), c_gold)
+	img.fill_rect(Rect2i(12, 22, 5, H - 44), c_gold)
+	img.fill_rect(Rect2i(W - 17, 22, 5, H - 44), c_gold)
+
+	_lm_fill_star5(img, 54.0, 128.0, 22.0, 9.5, c_gold)
+	_lm_fill_star5(img, 970.0, 128.0, 22.0, 9.5, c_gold)
+
+	_lm_draw_text_centered(img, "KHO HẬU CẦN - KỸ THUẬT QUẦN ĐẢO TRƯỜNG SA", 512.0, 72.0, 17.0, 50.0, 4.4, 4.4, c_gold)
+	_lm_draw_text_centered(img, "BẢO ĐẢM HẬU CẦN · VẬT TƯ · TIẾP TẾ ĐẢO & NHÀ GIÀN", 512.0, 168.0, 11.8, 28.0, 3.2, 2.8, c_cream)
+
+	img.generate_mipmaps()
+	return ImageTexture.create_from_image(img)
+
+
 static func _lm_blend(img: Image, x: int, y: int, col: Color, cov: float) -> void:
 	if x < 0 or y < 0 or x >= img.get_width() or y >= img.get_height():
 		return
@@ -3405,7 +3441,7 @@ static func _lm_decompose_vn_char(ch: String) -> Array:
 
 
 static func _lm_char_width_scale(base_ch: String) -> float:
-	if base_ch == "I" or base_ch == "'":
+	if base_ch == "I" or base_ch == "'" or base_ch == "·":
 		return 0.40
 	if base_ch == "°" or base_ch == "\"":
 		return 0.58
@@ -3495,6 +3531,9 @@ static func _lm_draw_text_centered(
 
 
 static func _lm_draw_glyph_strokes(img: Image, ch: String, x: float, y: float, w: float, h: float, ht: float, col: Color) -> void:
+	if ch == "·":
+		_lm_fill_circle(img, x + w * 0.5, y + h * 0.50, ht * 1.15, col)
+		return
 	var segs: Array[Array] = []
 	match ch:
 		"A":
@@ -3530,6 +3569,9 @@ static func _lm_draw_glyph_strokes(img: Image, ch: String, x: float, y: float, w
 		"O":
 			segs = [[0.20, 0.0, 0.80, 0.0], [0.80, 0.0, 1.0, 0.20], [1.0, 0.20, 1.0, 0.80], [1.0, 0.80, 0.80, 1.0],
 				[0.80, 1.0, 0.20, 1.0], [0.20, 1.0, 0.0, 0.80], [0.0, 0.80, 0.0, 0.20], [0.0, 0.20, 0.20, 0.0]]
+		"P":
+			segs = [[0.0, 0.0, 0.0, 1.0], [0.0, 0.0, 0.78, 0.0], [0.78, 0.0, 0.98, 0.16], [0.98, 0.16, 0.98, 0.38],
+				[0.98, 0.38, 0.78, 0.54], [0.78, 0.54, 0.0, 0.54]]
 		"Q":
 			segs = [[0.20, 0.0, 0.80, 0.0], [0.80, 0.0, 1.0, 0.20], [1.0, 0.20, 1.0, 0.80], [1.0, 0.80, 0.80, 1.0],
 				[0.80, 1.0, 0.20, 1.0], [0.20, 1.0, 0.0, 0.80], [0.0, 0.80, 0.0, 0.20], [0.0, 0.20, 0.20, 0.0],
@@ -3579,6 +3621,11 @@ static func _lm_draw_glyph_strokes(img: Image, ch: String, x: float, y: float, w
 			segs = [[0.28, 0.02, 0.24, 0.28], [0.72, 0.02, 0.68, 0.28]]
 		"-":
 			segs = [[0.14, 0.50, 0.86, 0.50]]
+		"&":
+			segs = [[0.92, 1.0, 0.16, 0.26], [0.16, 0.26, 0.26, 0.04], [0.26, 0.04, 0.62, 0.04], [0.62, 0.04, 0.70, 0.24],
+				[0.70, 0.24, 0.08, 0.72], [0.08, 0.72, 0.24, 1.0], [0.24, 1.0, 0.64, 1.0], [0.64, 1.0, 0.96, 0.60]]
+		"/":
+			segs = [[0.86, 0.0, 0.14, 1.0]]
 	for sg: Array in segs:
 		_lm_thick_line(
 			img,

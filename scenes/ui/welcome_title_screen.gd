@@ -165,9 +165,9 @@ func _build_ui() -> void:
 	title.add_theme_color_override("font_color", Color(0.98, 0.99, 1.0))
 	vbox.add_child(title)
 
-	# Subtitle + Release Version Badge (v7.9.0)
+	# Subtitle + Release Version Badge (v7.9.2)
 	var sub := Label.new()
-	sub.text = "v7.9.0 — Ka-27PL Sân Đáp H & Gấp Cánh Mượt · Flycam HQ-179 135m & HUD Đi Boong Thoáng · Đại Dương 3 Lớp JONSWAP"
+	sub.text = "v7.9.2 - Quy Hoạch Khu Dân Cư Phía Tây & Nhà Công Vụ Quốc Thông · 5 Nội Thất Nâng Cấp · Ka-27PL Sân Đáp H & Flycam HQ-179"
 	sub.add_theme_font_size_override("font_size", 13)
 	sub.add_theme_color_override("font_color", Color(0.74, 0.90, 1.0))
 	sub.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -226,9 +226,9 @@ func _build_ui() -> void:
 	_btn_guide.pressed.connect(open_guide_modal)
 	vbox.add_child(_btn_guide)
 
-	# Footer badge (v7.9.0)
+	# Footer badge (v7.9.2)
 	var footer := Label.new()
-	footer.text = "v7.9.0 · Metal Native 30/60 FPS · Ka-27PL Sân Đáp H · Flycam HQ-179 135m · HUD Đi Boong Thoáng · 6 Đảo · 102 NPC · 29 Nội Thất"
+	footer.text = "v7.9.2 · Metal Native 30/60 FPS · Khu Dân Cư Tây & Nhà Công Vụ 32x30m · Ka-27PL & HQ-179 · 6 Đảo · 102 NPC · 29 Nội Thất"
 	footer.add_theme_font_size_override("font_size", 12)
 	footer.add_theme_color_override("font_color", Color(0.66, 0.78, 0.90, 0.90))
 	footer.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -295,7 +295,7 @@ func _build_modals() -> void:
 	s_hdr.add_theme_constant_override("separation", 10)
 	s_vb.add_child(s_hdr)
 
-	var s_title := UIIcons.make_icon_label("settings", "CÀI ĐẶT HỆ THỐNG · TRƯỜNG SA CHỈ HUY TRƯỞNG v7.9.0", 16, Color(1.0, 0.88, 0.42), Color(0.42, 0.92, 1.0), 20)
+	var s_title := UIIcons.make_icon_label("settings", "CÀI ĐẶT HỆ THỐNG · TRƯỜNG SA CHỈ HUY TRƯỞNG v7.9.2", 16, Color(1.0, 0.88, 0.42), Color(0.42, 0.92, 1.0), 20)
 	s_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	s_hdr.add_child(s_title)
 

@@ -532,12 +532,12 @@ func _build_curbstones() -> void:
 	_append_curb_line(red_xf, white_xf, Vector3(105.8, RY_EW, -179.2), Vector3(135.2, RY_EW, -179.2), true)
 	_append_curb_line(red_xf, white_xf, Vector3( 76.8, RY_EW, -171.8), Vector3(135.2, RY_EW, -171.8), false)
 
-	# 3. Town N-S Avenue (x = -146.0 & -138.0, z in [-228, -149], open at E-W Spine & Medical Clinic entry!)
-	_append_curb_line(red_xf, white_xf, Vector3(-146.0, RY_NS, -226.2), Vector3(-146.0, RY_NS, -201.0), true)
+	# 3. Town N-S Avenue (x = -146.0 & -138.0, z in [-223.8, -149.2], open at School gate, E-W Spine, Medical Clinic & ER Bay!)
+	_append_curb_line(red_xf, white_xf, Vector3(-146.0, RY_NS, -223.8), Vector3(-146.0, RY_NS, -201.0), true)
 	_append_curb_line(red_xf, white_xf, Vector3(-146.0, RY_NS, -191.0), Vector3(-146.0, RY_NS, -149.2), false)
-	_append_curb_line(red_xf, white_xf, Vector3(-138.0, RY_NS, -226.2), Vector3(-138.0, RY_NS, -201.0), false)
+	_append_curb_line(red_xf, white_xf, Vector3(-138.0, RY_NS, -223.8), Vector3(-138.0, RY_NS, -201.0), false)
 	_append_curb_line(red_xf, white_xf, Vector3(-138.0, RY_NS, -191.0), Vector3(-138.0, RY_NS, -171.0), true)
-	_append_curb_line(red_xf, white_xf, Vector3(-138.0, RY_NS, -165.0), Vector3(-138.0, RY_NS, -149.2), false)
+	_append_curb_line(red_xf, white_xf, Vector3(-138.0, RY_NS, -157.8), Vector3(-138.0, RY_NS, -149.2), false)
 
 	# 4. West Turnaround Square Rim (x in [-192, -176], z in [-204, -188], open at E-W Spine & House 6 entry!)
 	_append_curb_line(red_xf, white_xf, Vector3(-191.5, PY, -204.1), Vector3(-176.5, PY, -204.1), true)
@@ -599,7 +599,7 @@ func _build_road_markings() -> void:
 		x += 5.2
 
 	# 3. Town N-S Avenue (x = -142.0, road_y = 2.495)
-	var z := -223.8
+	var z := -222.2
 	while z <= -152.0:
 		var in_spine := (z > -201.5 and z < -190.5)
 		var in_clinic_cw := (z > -171.2 and z < -164.8)
@@ -618,9 +618,9 @@ func _build_road_markings() -> void:
 	for bi in range(-6, 7):
 		xforms.append(Transform3D(Basis.IDENTITY.scaled(Vector3(0.42, 1.0, 2.4)), Vector3(float(bi) * 0.85, PY + 0.025, -196.0)))
 
-	# CW 2: School (-142, -227.8), bars along Z across N-S Avenue width x in [-145.0, -139.0]
+	# CW 2: School (-142, -225.4) directly South of expanded School Front Gate (Z = -227.0)
 	for bi in range(-3, 4):
-		xforms.append(Transform3D(Basis.IDENTITY.scaled(Vector3(0.42, 1.0, 2.2)), Vector3(-142.0 + float(bi) * 0.88, RY_NS + 0.025, -227.8)))
+		xforms.append(Transform3D(Basis.IDENTITY.scaled(Vector3(0.42, 1.0, 2.2)), Vector3(-142.0 + float(bi) * 0.88, RY_NS + 0.025, -225.4)))
 
 	# CW 3: Medical Clinic (-142, -168) connecting West curb directly to Medical Clinic East entry (-136, -168)
 	for bi in range(-3, 4):
@@ -739,10 +739,10 @@ func _build_solar_streetlamps() -> void:
 		_add_lamp(xforms, Vector3(lx, PY, -109.5), PI)
 	for lz in [-210.0, -184.0, -154.0, -132.0]:
 		_add_lamp(xforms, Vector3(-55.5, PY, lz), PI * 0.5)
-	# [M7] Shifted East Plaza lamps inward to x=53.5 & SE corner lamp North to z=-137.4 -> 100% clear of Jeep x=56 / z=-135!
+	# [M7/v7.9.2] Shifted East Plaza lamps inward to x=53.5 & SE corner lamp North to z=-139.6 -> 100% clear of Jeep driveway Z[-137.4..-132.8]!
 	for lz in [-212.0, -184.0, -158.0]:
 		_add_lamp(xforms, Vector3( 53.5, PY, lz), -PI * 0.5)
-	_add_lamp(xforms, Vector3( 60.2, GY, -137.4), -PI * 0.5)
+	_add_lamp(xforms, Vector3( 60.2, GY, -139.6), -PI * 0.5)
 
 	# 6. South Naval Causeway (x=6.5 facing +X, x=21.5 facing -X)
 	for lz in [-92.0, -68.0, -44.0, -22.0]:
@@ -878,10 +878,10 @@ func _build_utility_poles_and_wires() -> void:
 			],
 		},
 		{
-			# Run 2: Town N-S lane (x = -147.2)
+			# Run 2: Town N-S lane (North pole relocated to (-148.8, -225.0) clearing expanded School front gate!)
 			"yaw": 0.0,
 			"pts": [
-				Vector3(-147.2, GY, -226.0),
+				Vector3(-148.8, GY, -225.0),
 				Vector3(-147.2, GY, -206.0),
 				Vector3(-147.2, GY, -186.0),
 				Vector3(-147.2, GY, -166.0),
@@ -889,12 +889,12 @@ func _build_utility_poles_and_wires() -> void:
 			],
 		},
 		{
-			# Run 3: West service lane (x = -233.2)
+			# Run 3: West service lane (2 middle poles relocated West to x=-254.2 clearing Cultural/Volleyball complex!)
 			"yaw": 0.0,
 			"pts": [
 				Vector3(-233.2, GY, -234.0),
-				Vector3(-233.2, GY, -214.0),
-				Vector3(-233.2, GY, -194.0),
+				Vector3(-254.2, GY, -214.0),
+				Vector3(-254.2, GY, -194.0),
 				Vector3(-233.2, GY, -174.0),
 				Vector3(-233.2, GY, -154.0),
 			],
@@ -1033,15 +1033,15 @@ func _build_stone_park_benches() -> void:
 		[Vector3( 97.5, RY_NS, -184.0), PI * 0.5, "Ghế đá Chùa Trường Sa"],
 		[Vector3( 97.5, RY_NS, -194.5), PI * 0.5, "Ghế đá Chùa Trường Sa"],
 		# 3. School Courtyard (flanking outer courtyard, facing inward, >= 10m from door!)
-		[Vector3(-153.5, PY, -231.4),  PI * 0.5, "Ghế đá Sân trường Tiểu học"],
-		[Vector3(-130.5, PY, -231.4), -PI * 0.5, "Ghế đá Sân trường Tiểu học"],
-		# 4. Coastal Promenade seaside edge overlooking ocean & Fishing Lock (cleanly South of Kamaz!)
+		[Vector3(-154.0, PY, -230.2),  PI * 0.5, "Ghế đá Sân trường Tiểu - Trung học"],
+		[Vector3(-130.0, PY, -230.2), -PI * 0.5, "Ghế đá Sân trường Tiểu - Trung học"],
+		# 4. Coastal Promenade seaside edge overlooking ocean & Fishing Lock (cleanly clears Houses #10 & #11 walkways!)
 		[Vector3(-215.0, GY, -141.5), 0.0, "Ghế đá Đại lộ Trường Sa"],
 		[Vector3(-200.5, GY, -141.5), 0.0, "Ghế đá Đại lộ Trường Sa"],
 		[Vector3(-171.5, GY, -141.5), 0.0, "Ghế đá Đại lộ Trường Sa"],
 		[Vector3(-154.5, GY, -141.5), 0.0, "Ghế đá Đại lộ Trường Sa"],
-		[Vector3(-126.0, GY, -141.4), 0.0, "Ghế đá Đại lộ Trường Sa"],
-		[Vector3(-104.0, GY, -141.4), 0.0, "Ghế đá Đại lộ Trường Sa"],
+		[Vector3(-129.0, GY, -141.4), 0.0, "Ghế đá Đại lộ Trường Sa"],
+		[Vector3(-114.0, GY, -141.4), 0.0, "Ghế đá Đại lộ Trường Sa"],
 		# 5. Mainland Port waiting apron (clear of Terminal door (-56,-38.8), roof eaves & seawall edge!)
 		[Vector3(-70.8, PIER_Y, -41.5), 0.0, "Ghế đá Cầu Cảng"],
 		[Vector3(-39.5, PIER_Y, -41.5), 0.0, "Ghế đá Cầu Cảng"],
@@ -1050,6 +1050,13 @@ func _build_stone_park_benches() -> void:
 		# 6. V7.1.1 SE Lighthouse Cape Overlook (facing SSE/SE across East Sea & Naval Harbor!)
 		[Vector3(209.0, RY_NS, -126.8), 0.46, "Ghế đá Mũi Hải Đăng"],
 		[Vector3(225.2, RY_NS, -135.8), 0.60, "Ghế đá Mũi Hải Đăng"],
+		# 7. V7.9.2 West Town Cultural Hall & Volleyball Court Community Plaza (+0 DC in StoneBenchesMM!)
+		[Vector3(-224.8, PY, -214.2), 0.0, "Ghế đá Nhà Văn Hóa Trường Sa"],
+		[Vector3(-213.2, PY, -214.2), 0.0, "Ghế đá Nhà Văn Hóa Trường Sa"],
+		[Vector3(-224.2, PY, -206.4), PI,  "Ghế đá Nhà Văn Hóa Trường Sa"],
+		[Vector3(-213.8, PY, -206.4), PI,  "Ghế đá Nhà Văn Hóa Trường Sa"],
+		[Vector3(-232.0, PY, -191.6), PI,  "Ghế đá Sân Bóng Chuyền Trường Sa"],
+		[Vector3(-239.0, PY, -191.6), PI,  "Ghế đá Sân Bóng Chuyền Trường Sa"],
 	]
 
 	# Single combined lightweight Layer-1 StaticBody3D for all 25 stone benches (minimal physics overhead!)
@@ -1192,12 +1199,12 @@ func _build_flower_pots() -> void:
 		# Command HQ Portico (doors 0,-207.2 & 14,-209 -> >= 4.0m clear!)
 		Vector3( -6.5, PY, -208.2), Vector3(  6.5, PY, -208.2),
 		Vector3(-14.5, PY, -209.5), Vector3( 18.0, PY, -209.5),
-		# Cultural Hall (door -209, -218)
-		Vector3(-209.5, GY, -222.2), Vector3(-209.5, GY, -213.8),
-		# Primary School (door -142, -232.6)
+		# Cultural Hall South entrance (door -219, -215.2)
+		Vector3(-222.2, PY, -215.2), Vector3(-215.8, PY, -215.2),
+		# Primary & Middle School (door -142, -233.2)
 		Vector3(-148.1, PY, -233.0), Vector3(-136.5, PY, -233.0),
-		# Town Cafe (door -210.8, -172)
-		Vector3(-210.6, GY, -175.6), Vector3(-210.6, GY, -168.4),
+		# CivilianHouse_7 (former Town Cafe plot, door -213, -172)
+		Vector3(-213.4, GY, -175.8), Vector3(-213.4, GY, -168.2),
 		# Central Parade Plaza 4 corners (Wave 6: Monument has 4 built-in corner planters; legacy +/-5.4 pots removed; NE pot cleanly South of Kamaz z=-230!)
 		Vector3(-53.5, PY, -228.5), Vector3( 53.5, PY, -222.5),
 		Vector3(-53.5, PY, -111.5), Vector3( 50.5, PY, -111.5),
@@ -1323,21 +1330,23 @@ func _build_motorbikes_and_bicycles() -> void:
 		[Vector3( -99.2, GY,     -179.0),  2.80, Color(0.95, 0.94, 0.90)], # House 4 (Pearl White)
 		[Vector3(-163.2, GY,     -179.0), -2.70, Color(0.84, 0.18, 0.16)], # House 5 (Red)
 		[Vector3(-197.0, GY,     -190.2),  1.35, Color(0.20, 0.50, 0.42)], # House 6 (Coastal Teal)
-		[Vector3(-211.2, GY,     -166.2),  0.95, Color(0.88, 0.20, 0.16)], # Town Cafe
-		[Vector3(-211.2, GY,     -211.2),  1.45, Color(0.86, 0.88, 0.90)], # Cultural Hall
-		[Vector3(-130.8, GY,     -161.8), -1.25, Color(0.95, 0.95, 0.92)], # Medical Clinic
+		[Vector3(-211.2, GY,     -166.2),  0.95, Color(0.88, 0.20, 0.16)], # House 7
+		[Vector3(-210.4, PY,     -211.2),  1.45, Color(0.86, 0.88, 0.90)], # Cultural Hall Plaza
+		[Vector3(-132.0, GY,     -174.6), -1.25, Color(0.95, 0.95, 0.92)], # Medical Clinic North flank
 		[Vector3( -70.2, PIER_Y,  -45.8),  0.25, Color(0.18, 0.44, 0.82)], # Mainland Terminal
 	]
 
-	# 8 Parked Vietnamese Bicycles — Houses, Town Cafe, Cultural Hall, School & Mainland Terminal! (18 total!)
+	# 10 Parked Vietnamese Bicycles — Houses, Cultural Hall, expanded School Bike Shed & Mainland Terminal!
 	var bike_specs: Array[Array] = [
 		[Vector3(-109.2, GY,     -211.0), -0.45, Color(0.26, 0.62, 0.86)], # House 1
 		[Vector3(-173.2, GY,     -211.2),  0.30, Color(0.86, 0.24, 0.28)], # House 3
 		[Vector3(-173.2, GY,     -178.8),  2.95, Color(0.28, 0.68, 0.46)], # House 5
-		[Vector3(-211.4, GY,     -177.8),  1.70, Color(0.92, 0.90, 0.84)], # Town Cafe
-		[Vector3(-213.4, GY,     -211.2),  1.30, Color(0.24, 0.56, 0.84)], # Cultural Hall
-		[Vector3(-155.4, PY,     -237.5),  1.52, Color(0.88, 0.28, 0.34)], # Primary School #1
-		[Vector3(-155.4, PY,     -239.2),  1.62, Color(0.24, 0.64, 0.52)], # Primary School #2
+		[Vector3(-211.4, GY,     -177.8),  1.70, Color(0.92, 0.90, 0.84)], # House 7
+		[Vector3(-210.4, PY,     -209.2),  1.30, Color(0.24, 0.56, 0.84)], # Cultural Hall Plaza
+		[Vector3(-165.4, PY,     -237.5),  1.52, Color(0.88, 0.28, 0.34)], # School West Bike Shed #1
+		[Vector3(-165.4, PY,     -239.2),  1.62, Color(0.24, 0.64, 0.52)], # School West Bike Shed #2
+		[Vector3(-165.4, PY,     -240.8),  1.48, Color(0.22, 0.48, 0.84)], # School West Bike Shed #3
+		[Vector3(-163.2, PY,     -238.4),  1.60, Color(0.90, 0.72, 0.20)], # School West Bike Shed #4
 		[Vector3( -70.2, PIER_Y,  -47.4),  0.15, Color(0.82, 0.85, 0.88)], # Mainland Terminal
 	]
 
@@ -1440,12 +1449,12 @@ func _build_trash_bins_and_boards() -> void:
 		[Vector3( -35.0, PY,     -164.5),  PI * 0.5], # Guest House South corner
 		[Vector3(  97.0, RY_NS,  -181.2),  PI * 0.5], # Pagoda Forecourt
 		[Vector3(  82.5, RY_NS,  -181.2),  0.0],      # Bang Vuong Garden Forecourt
-		[Vector3(-130.5, PY,     -230.0), -PI * 0.5], # Primary School Courtyard (cleanly South of Bench #15)
+		[Vector3(-129.0, PY,     -228.5), -PI * 0.5], # Expanded School Courtyard South-East
 		[Vector3(-131.5, GY,     -174.2), -PI * 0.5], # Medical Clinic North flank
-		[Vector3(-210.2, GY,     -167.2),  PI * 0.5], # Town Cafe corner
-		[Vector3(-209.2, GY,     -223.8),  PI * 0.5], # Cultural Hall corner (outside wall, 5.8m from door!)
+		[Vector3(-210.2, GY,     -167.2),  PI * 0.5], # House 7 corner
+		[Vector3(-210.6, PY,     -202.8),  PI * 0.5], # Open-Air Canteen & Cultural Hall Plaza East
 		[Vector3(-195.5, GY,     -142.8),  PI],       # Coastal Promenade West
-		[Vector3(-123.5, GY,     -142.8),  PI],       # Coastal Promenade East
+		[Vector3(-116.5, GY,     -142.8),  PI],       # Coastal Promenade East (clear of Houses 10 & 11 walkways!)
 		[Vector3( -68.5, PIER_Y,  -41.5),  0.0],      # Mainland Port Terminal
 		[Vector3(  36.0, PIER_Y,   -8.5),  0.0],      # Main Naval Pier
 		[Vector3( 135.0, PIER_Y,   -8.4),  0.0],      # Expanded Naval Port Spine
@@ -1803,10 +1812,10 @@ func _build_harbor_nautical_props() -> void:
 		[Vector3(324.9, PIER_Y,  -4.0), -0.03],
 		[Vector3(333.2, PIER_Y,  -4.0), -0.05],
 		[Vector3(334.9, PIER_Y,  -4.0),  0.04],
-		# Zone C: Logistics Warehouse (42..51, 2.52, -129.2, East of existing crates at 36..38.6 & clear of Kamaz!)
-		[Vector3( 42.4, PY,     -129.2),  0.00],
-		[Vector3( 44.1, PY,     -129.2),  0.04],
-		[Vector3( 45.8, PY,     -129.2), -0.05],
+		# Zone C: Logistics Warehouse (relocated East to x=48.7..50.1 & far West x=30.2, freeing main door X[40..47] & canopy columns!)
+		[Vector3( 48.7, PY,     -129.9),  0.02],
+		[Vector3( 50.1, PY,     -129.9), -0.04],
+		[Vector3( 30.2, PY,     -130.2),  0.05],
 		# Zone D: Mainland Port Container Crane (-88..-76, 2.85, -44.8, cleanly North of ContainerCrane!)
 		[Vector3(-87.4, PIER_Y,  -44.8),  0.06],
 		[Vector3(-85.7, PIER_Y,  -44.8), -0.04],
@@ -1829,12 +1838,12 @@ func _build_harbor_nautical_props() -> void:
 		[Vector3(336.5, PIER_Y,  -4.2), 1],
 		[Vector3(337.2, PIER_Y,  -3.9), 0],
 		[Vector3(336.7, PIER_Y,  -3.3), 2],
-		# Zone C: Logistics Warehouse
-		[Vector3( 47.4, PY,     -129.4), 1],
-		[Vector3( 48.1, PY,     -129.2), 1],
-		[Vector3( 47.7, PY,     -128.6), 2],
-		[Vector3( 48.8, PY,     -129.1), 0],
-		[Vector3( 48.4, PY,     -128.5), 3],
+		# Zone C: Logistics Warehouse (clustered cleanly at SE corner x=52.3..53.1, freeing main door X[40..47] & East column!)
+		[Vector3( 52.3, PY,     -130.6), 1],
+		[Vector3( 53.0, PY,     -130.4), 1],
+		[Vector3( 52.4, PY,     -129.8), 2],
+		[Vector3( 53.1, PY,     -129.6), 0],
+		[Vector3( 52.7, PY,     -129.1), 3],
 		# Zone D: Mainland Port Container Crane
 		[Vector3(-83.8, PIER_Y,  -45.0), 0],
 		[Vector3(-83.1, PIER_Y,  -44.7), 2],
@@ -1863,7 +1872,7 @@ func _build_harbor_nautical_props() -> void:
 	_add_static_box_collider("PalletStack_CraneE_Col",    Vector3(263.25, PIER_Y + 0.55, -11.4), Vector3(3.3, 1.1, 1.3))
 	_add_static_box_collider("PalletStack_WorkshopW_Col", Vector3(324.05, PIER_Y + 0.55,  -4.0), Vector3(3.3, 1.1, 1.3))
 	_add_static_box_collider("PalletStack_WorkshopE_Col", Vector3(334.05, PIER_Y + 0.55,  -4.0), Vector3(3.3, 1.1, 1.3))
-	_add_static_box_collider("PalletStack_Warehouse_Col", Vector3( 44.10, PY     + 0.55,-129.2), Vector3(4.9, 1.1, 1.3))
+	_add_static_box_collider("PalletStack_Warehouse_Col", Vector3( 49.40, PY     + 0.55,-129.9), Vector3(2.8, 1.1, 1.2))
 	_add_static_box_collider("PalletStack_MainlandW_Col", Vector3(-86.55, PIER_Y + 0.55, -44.8), Vector3(3.3, 1.1, 1.3))
 	_add_static_box_collider("PalletStack_MainlandE_Col", Vector3(-77.95, PIER_Y + 0.55, -44.8), Vector3(3.3, 1.1, 1.3))
 

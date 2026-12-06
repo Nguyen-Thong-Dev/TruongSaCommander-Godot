@@ -52,7 +52,7 @@ const MINIMAP_LANDMARKS: Array[Dictionary] = [
 	{"icon": "hq", "col": Color(1.0, 0.42, 0.36), "pos": Vector2(0.0, -218.0)},     # Đài Chỉ Huy
 	{"icon": "anchor", "col": Color(0.32, 0.92, 1.0),  "pos": Vector2(68.0, 18.0)}, # Quân Cảng / SSN-189
 	{"icon": "boat", "col": Color(0.38, 0.96, 0.64), "pos": Vector2(106.0, -16.5)}, # Ca nô CQ-01
-	{"icon": "jeep", "col": Color(0.76, 0.96, 0.42), "pos": Vector2(108.0, -135.0)},# Xe Jeep UAZ-469
+	{"icon": "jeep", "col": Color(0.76, 0.96, 0.42), "pos": Vector2(108.5, -135.2)},# Xe Jeep UAZ-469
 	{"icon": "helicopter", "col": Color(0.98, 0.72, 0.28), "pos": Vector2(128.0, -266.0)}, # Sân đỗ EC-225
 	{"icon": "lighthouse", "col": Color(1.0, 0.88, 0.36), "pos": Vector2(216.0, -138.0)}, # Hải Đăng Mũi Đông Nam
 ]
@@ -75,7 +75,7 @@ class RotatingMinimapControl extends Control:
 
 	var player_pos: Vector3 = Vector3(44.0, 3.0, -2.0)
 	var heading_rad: float = 0.0
-	var jeep_pos: Vector2 = Vector2(108.0, -135.0)
+	var jeep_pos: Vector2 = Vector2(108.5, -135.2)
 	var heli_pos: Vector2 = Vector2(128.0, -266.0)
 	var pulse_t: float = 0.0
 	var c4isr_snapshot: Dictionary = {}
@@ -2686,11 +2686,13 @@ func _get_short_location_vi() -> String:
 		return "Quân Cảng"
 	if p.z > -60.0 and p.x < -14.0 and p.x > -120.0:
 		return "Cảng Đất Liền"
-	if p.x >= -130.0 and p.x <= -102.0 and p.z >= -144.0 and p.z <= -115.0:
-		return "Công Viên Thể Thao"
+	if p.x >= 26.0 and p.x <= 56.0 and p.z >= -148.0 and p.z <= -126.0:
+		return "Kho Hậu Cần - Kỹ Thuật"
+	if p.x >= -255.0 and p.x <= -209.0 and p.z >= -232.0 and p.z <= -189.0:
+		return "Khu Văn Hóa · Bóng Chuyền"
 	if p.z > -142.0 and p.x <= -140.0:
 		return "Âu Tàu Ngư Dân"
-	if p.x < -65.0 and p.z <= -142.0:
+	if (p.x < -65.0 and p.z <= -142.0) or (p.x > -140.0 and p.x <= -94.0 and p.z > -142.0 and p.z <= -118.0):
 		return "Thị Trấn Trường Sa"
 	if p.x >= 55.0 and p.x <= 100.0 and p.z >= -278.0 and p.z <= -235.0:
 		return "Nhà Ga Hàng Không"

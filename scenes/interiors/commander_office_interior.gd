@@ -53,6 +53,10 @@ var _m_led_white: StandardMaterial3D = null
 var _m_cyan_trim: StandardMaterial3D = null
 var _m_glass_clear: StandardMaterial3D = null
 var _m_banker_green: StandardMaterial3D = null
+var _status_scr_mat: StandardMaterial3D = null
+var _tacmap_scr_mat: StandardMaterial3D = null
+var _family_photo_tex: ImageTexture = null
+var _family_photo_mat: StandardMaterial3D = null
 
 
 class StatusMonitorCanvas extends Control:
@@ -434,6 +438,7 @@ func _ready() -> void:
 	_build_tactical_map_wall()
 	_build_bookshelves_and_windows()
 	_update_live_screens()
+	WorldBuilderUtils.batch_static_meshes(self, 0.0)
 
 
 func _process(delta: float) -> void:
@@ -813,9 +818,25 @@ func _build_commander_executive_desk() -> void:
 	InteriorVisualUtils.add_box(desk, Vector3(-1.14, 0.37, 0.0), Vector3(0.84, 0.74, 1.04), _m_mahogany, true, true)
 	InteriorVisualUtils.add_box(desk, Vector3( 1.14, 0.37, 0.0), Vector3(0.84, 0.74, 1.04), _m_mahogany, true, true)
 	InteriorVisualUtils.add_box(desk, Vector3(0.0, 0.38, 0.44), Vector3(1.54, 0.70, 0.08), _m_panel_wood, true, true)
-	# Decorative front gold molding & nameplate
+	# Decorative front gold molding & beveled executive nameplate ("CHỈ HUY TRƯỞNG · QUỐC THÔNG")
 	InteriorVisualUtils.add_box(desk, Vector3(0.0, 0.38, 0.49), Vector3(1.26, 0.48, 0.025), _m_mahogany, false, false)
-	InteriorVisualUtils.add_box(desk, Vector3(0.0, 0.86, 0.42), Vector3(0.68, 0.10, 0.08), m_gold, false, false)
+	InteriorVisualUtils.add_box(desk, Vector3(0.0, 0.865, 0.42), Vector3(0.80, 0.11, 0.09), m_gold, false, false)
+	InteriorVisualUtils.add_box(desk, Vector3(0.0, 0.865, 0.462), Vector3(0.74, 0.084, 0.014), _m_mahogany, false, false)
+	var nameplate_lbl := Label3D.new()
+	nameplate_lbl.name = "CommanderNameplateLabel"
+	nameplate_lbl.text = "CHỈ HUY TRƯỞNG · QUỐC THÔNG"
+	nameplate_lbl.position = Vector3(0.0, 0.866, 0.472)
+	nameplate_lbl.font_size = 26
+	nameplate_lbl.pixel_size = 0.00145
+	nameplate_lbl.outline_size = 4
+	nameplate_lbl.modulate = Color(1.0, 0.90, 0.42)
+	nameplate_lbl.outline_modulate = Color(0.14, 0.08, 0.03)
+	nameplate_lbl.double_sided = false
+	nameplate_lbl.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	desk.add_child(nameplate_lbl)
+
+	# Small Framed Standing Family Photo on Right-Front Desk Corner (1.36, 0.823, 0.34)
+	_build_desk_family_photo(desk, Vector3(1.36, 0.823, 0.34), -0.58, m_gold)
 	# Leather desk blotter + stacked operational dossier folders + brass pen holder
 	InteriorVisualUtils.add_box(desk, Vector3(0.0, 0.826, 0.04), Vector3(1.06, 0.015, 0.62), _m_leather, false, false)
 	InteriorVisualUtils.add_box(desk, Vector3(-0.34, 0.845, 0.08), Vector3(0.32, 0.028, 0.24), m_red, false, false)
@@ -888,10 +909,13 @@ func _build_commander_executive_desk() -> void:
 	var scr_mat := StandardMaterial3D.new()
 	scr_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	scr_mat.albedo_texture = vp.get_texture()
+	_status_scr_mat = scr_mat
 	var scr_quad := QuadMesh.new()
 	scr_quad.size = Vector2(0.86, 0.44)
 	scr_quad.material = scr_mat
 	var scr_mi := MeshInstance3D.new()
+	scr_mi.name = "IslandStatusScreenQuad"
+	scr_mi.set_meta("no_batch", true)
 	scr_mi.mesh = scr_quad
 	scr_mi.position = Vector3(0.0, 0.42, 0.032)
 	scr_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -950,10 +974,13 @@ func _build_tactical_map_wall() -> void:
 	var map_mat := StandardMaterial3D.new()
 	map_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	map_mat.albedo_texture = vp.get_texture()
+	_tacmap_scr_mat = map_mat
 	var map_quad := QuadMesh.new()
 	map_quad.size = Vector2(2.88, 2.10)
 	map_quad.material = map_mat
 	var map_mi := MeshInstance3D.new()
+	map_mi.name = "TacticalMapScreenQuad"
+	map_mi.set_meta("no_batch", true)
 	map_mi.mesh = map_quad
 	map_mi.position = Vector3(0.0, 0.0, 0.025)
 	map_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -1047,7 +1074,154 @@ func _build_bookshelves_and_windows() -> void:
 		)
 
 
+func _build_desk_family_photo(parent: Node3D, base_pos: Vector3, rot_y: float, m_gold: Material) -> void:
+	# Small Standing Framed Coastal Family Photo on Commander's Executive Desk Corner (CPU ImageTexture, 0 SubViewport)
+	var holder := Node3D.new()
+	holder.name = "DeskFamilyPhoto"
+	holder.position = base_pos
+	holder.rotation.y = rot_y
+	parent.add_child(holder)
+
+	# Tilted standing picture frame + thin mahogany easel prop leg
+	var frame := Node3D.new()
+	frame.position = Vector3(0.0, 0.138, 0.0)
+	frame.rotation.x = -0.18
+	holder.add_child(frame)
+
+	var fw := 0.22
+	var fh := 0.27
+	InteriorVisualUtils.add_box(frame, Vector3(0.0, 0.0, -0.008), Vector3(fw, fh, 0.014), _m_mahogany, false, false)
+	InteriorVisualUtils.add_box(frame, Vector3(0.0,  fh * 0.5 - 0.009, 0.004), Vector3(fw + 0.008, 0.018, 0.014), m_gold, false, false)
+	InteriorVisualUtils.add_box(frame, Vector3(0.0, -fh * 0.5 + 0.009, 0.004), Vector3(fw + 0.008, 0.018, 0.014), m_gold, false, false)
+	InteriorVisualUtils.add_box(frame, Vector3(-fw * 0.5 + 0.009, 0.0, 0.004), Vector3(0.018, fh, 0.014), m_gold, false, false)
+	InteriorVisualUtils.add_box(frame, Vector3( fw * 0.5 - 0.009, 0.0, 0.004), Vector3(0.018, fh, 0.014), m_gold, false, false)
+
+	var leg := InteriorVisualUtils.add_box(holder, Vector3(0.0, 0.095, -0.055), Vector3(0.045, 0.20, 0.012), _m_mahogany, false, false)
+	leg.rotation.x = 0.36
+
+	_family_photo_tex = _create_family_photo_texture()
+	_family_photo_mat = StandardMaterial3D.new()
+	_family_photo_mat.albedo_color = Color(0.98, 0.98, 0.98)
+	_family_photo_mat.albedo_texture = _family_photo_tex
+	_family_photo_mat.roughness = 0.28
+	_family_photo_mat.emission_enabled = true
+	_family_photo_mat.emission_texture = _family_photo_tex
+	_family_photo_mat.emission_energy_multiplier = 0.14
+	_family_photo_mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR
+
+	var qm := QuadMesh.new()
+	qm.size = Vector2(fw - 0.036, fh - 0.036)
+	qm.material = _family_photo_mat
+	var pmi := MeshInstance3D.new()
+	pmi.name = "DeskFamilyPhotoQuad"
+	pmi.set_meta("no_batch", true)
+	pmi.mesh = qm
+	pmi.position = Vector3(0.0, 0.0, 0.008)
+	pmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	frame.add_child(pmi)
+
+
+func _create_family_photo_texture() -> ImageTexture:
+	# Pure CPU 192x240 Warm Coastal Family Portrait (0 SubViewport!)
+	var pw := 192
+	var ph := 240
+	var img := Image.create(pw, ph, false, Image.FORMAT_RGBA8)
+	# Crisp ivory archival photo mat border
+	img.fill(Color(0.97, 0.95, 0.90, 1.0))
+	var pad := 12
+	var ix0 := pad
+	var iy0 := pad
+	var iw := pw - pad * 2
+	var ih := ph - pad * 2 - 8
+
+	# Warm golden-hour sky gradient + turquoise ocean + coral sand beach
+	for py in range(iy0, iy0 + ih):
+		var t := float(py - iy0) / float(ih)
+		var col: Color
+		if t < 0.46:
+			col = Color(0.38, 0.68, 0.94, 1.0).lerp(Color(1.0, 0.84, 0.56, 1.0), t / 0.46)
+		elif t < 0.68:
+			col = Color(0.14, 0.52, 0.72, 1.0).lerp(Color(0.26, 0.72, 0.82, 1.0), (t - 0.46) / 0.22)
+		else:
+			col = Color(0.92, 0.84, 0.66, 1.0).lerp(Color(0.84, 0.74, 0.54, 1.0), (t - 0.68) / 0.32)
+		img.fill_rect(Rect2i(ix0, py, iw, 1), col)
+
+	# Glowing sunset sun + soft sea shimmer
+	_photo_fill_circle(img, 142, 62, 16, Color(1.0, 0.94, 0.66, 1.0))
+	img.fill_rect(Rect2i(126, 114, 32, 3), Color(1.0, 0.92, 0.64, 1.0))
+	img.fill_rect(Rect2i(132, 124, 22, 2), Color(1.0, 0.90, 0.60, 1.0))
+
+	# Warm portrait silhouettes of Commander Quoc Thong (white naval tunic), wife (soft pink ao dai) & 2 smiling children
+	var c_skin := Color(0.92, 0.74, 0.60, 1.0)
+	var c_hair := Color(0.14, 0.11, 0.10, 1.0)
+	var c_white := Color(0.96, 0.97, 0.99, 1.0)
+	var c_navy := Color(0.12, 0.22, 0.40, 1.0)
+	var c_aodai := Color(0.88, 0.36, 0.44, 1.0)
+	var c_kid1 := Color(0.24, 0.60, 0.88, 1.0)
+	var c_kid2 := Color(0.95, 0.76, 0.24, 1.0)
+	var c_gold := Color(0.96, 0.80, 0.20, 1.0)
+
+	# Commander (Left-center)
+	img.fill_rect(Rect2i(50, 128, 30, 44), c_white)
+	img.fill_rect(Rect2i(54, 172, 22, 40), c_navy)
+	img.fill_rect(Rect2i(50, 128, 8, 5), c_gold)
+	img.fill_rect(Rect2i(72, 128, 8, 5), c_gold)
+	_photo_fill_circle(img, 65, 112, 12, c_skin)
+	img.fill_rect(Rect2i(53, 98, 24, 8), c_white)
+	img.fill_rect(Rect2i(54, 105, 22, 3), c_navy)
+
+	# Spouse in Ao Dai (Right-center)
+	img.fill_rect(Rect2i(110, 134, 26, 62), c_aodai)
+	img.fill_rect(Rect2i(114, 196, 18, 16), c_white)
+	_photo_fill_circle(img, 123, 118, 11, c_skin)
+	_photo_fill_circle(img, 123, 114, 11, c_hair)
+	_photo_fill_circle(img, 123, 119, 9, c_skin)
+
+	# Two happy children standing in front holding hands
+	img.fill_rect(Rect2i(78, 164, 18, 28), c_kid1)
+	img.fill_rect(Rect2i(80, 192, 14, 20), c_navy)
+	_photo_fill_circle(img, 87, 152, 9, c_skin)
+	img.fill_rect(Rect2i(79, 143, 16, 6), c_hair)
+
+	img.fill_rect(Rect2i(98, 170, 16, 26), c_kid2)
+	img.fill_rect(Rect2i(100, 196, 12, 16), c_white)
+	_photo_fill_circle(img, 106, 158, 8, c_skin)
+	img.fill_rect(Rect2i(98, 150, 16, 6), c_hair)
+
+	# Subtle warm gold inner mat hairline
+	img.fill_rect(Rect2i(ix0, iy0, iw, 2), c_gold)
+	img.fill_rect(Rect2i(ix0, iy0 + ih - 2, iw, 2), c_gold)
+	img.fill_rect(Rect2i(ix0, iy0, 2, ih), c_gold)
+	img.fill_rect(Rect2i(ix0 + iw - 2, iy0, 2, ih), c_gold)
+	return ImageTexture.create_from_image(img)
+
+
+static func _photo_fill_circle(img: Image, cx: int, cy: int, r: int, col: Color) -> void:
+	var w := img.get_width()
+	var h := img.get_height()
+	var r2 := r * r
+	for dy in range(-r, r + 1):
+		var py := cy + dy
+		if py < 0 or py >= h:
+			continue
+		for dx in range(-r, r + 1):
+			var px := cx + dx
+			if px >= 0 and px < w and (dx * dx + dy * dy <= r2):
+				img.set_pixel(px, py, col)
+
+
 func _exit_tree() -> void:
+	if _status_scr_mat != null:
+		_status_scr_mat.albedo_texture = null
+	if _tacmap_scr_mat != null:
+		_tacmap_scr_mat.albedo_texture = null
+	if _family_photo_mat != null:
+		_family_photo_mat.albedo_texture = null
+		_family_photo_mat.emission_texture = null
+	_status_scr_mat = null
+	_tacmap_scr_mat = null
+	_family_photo_tex = null
+	_family_photo_mat = null
 	if _tacmap_canvas is TacticalMapWallCanvas:
 		var tc := _tacmap_canvas as TacticalMapWallCanvas
 		tc.friendly_units = _EMPTY_ARR

@@ -174,7 +174,7 @@ func auto_save(reason: String = "auto") -> bool:
 
 
 func save_game(reason: String = "manual") -> bool:
-	var p_pos := Vector3(116.8, 2.95, -119.6)
+	var p_pos := Vector3(118.0, 2.95, -118.5)
 	var p_yaw := 2.801
 	var player_is_swimming := false
 	var active_vehicle_id := ""
@@ -808,7 +808,7 @@ func _is_trapped_in_dry_core_for_swim(raw_pos: Vector3) -> bool:
 
 func _nearest_safe_harbor_pier(raw_pos: Vector3) -> Vector3:
 	if not is_finite(raw_pos.x) or not is_finite(raw_pos.z):
-		return Vector3(116.8, 2.95, -119.6)
+		return Vector3(118.0, 2.95, -118.5)
 	var p2 := Vector2(raw_pos.x, raw_pos.z)
 	if p2.distance_to(Vector2(1555.0, 1315.0)) <= 180.0:
 		return Vector3(1555.0, 12.15, 1322.5)
@@ -820,12 +820,12 @@ func _nearest_safe_harbor_pier(raw_pos: Vector3) -> Vector3:
 		return Vector3(58.0, 3.05, 2.2)
 	if raw_pos.z > -145.0 and raw_pos.x <= -95.0 and raw_pos.x > -310.0:
 		return Vector3(-174.0, 2.82, -120.2)
-	return Vector3(116.8, 2.95, -119.6)
+	return Vector3(118.0, 2.95, -118.5)
 
 
 func _resolve_safe_exterior_pos(raw_pos: Vector3, is_swimming: bool = false) -> Vector3:
 	if not is_finite(raw_pos.x) or not is_finite(raw_pos.y) or not is_finite(raw_pos.z):
-		return Vector3(116.8, 2.95, -119.6)
+		return Vector3(118.0, 2.95, -118.5)
 
 	var p2 := Vector2(raw_pos.x, raw_pos.z)
 

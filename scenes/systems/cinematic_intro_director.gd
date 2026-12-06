@@ -1616,7 +1616,7 @@ func _init_timeline_data() -> void:
 		},
 		{
 			"idx": 2, "start": 16.0, "end": 30.0, "time_label": "06:30",
-			"title": "Nhịp Sống Sớm Mai Đảo Tiền Tiêu", "location": "Đường Ven Biển & Nhà Thủ Trưởng",
+			"title": "Nhịp Sống Sớm Mai Đảo Tiền Tiêu", "location": "Đường Ven Biển & Nhà Công Vụ Chỉ Huy Trưởng",
 			"hour": 6.50, "weather": "calm", "wave_level": 2, "music_movement": 1, "snap_ai_schedule": true,
 		},
 		{
@@ -1656,7 +1656,7 @@ func _init_timeline_data() -> void:
 		},
 		{
 			"idx": 10, "start": 150.0, "end": 164.0, "time_label": "16:45",
-			"title": "Hoàng Hôn Rực Lửa Sân Bóng Chuyền", "location": "Công Viên Thể Thao & Đại Lộ Ven Biển Nam",
+			"title": "Hoàng Hôn Rực Lửa Sân Bóng Chuyền", "location": "Sân Bóng Chuyền · Quán Nước & Nhà Văn Hóa · Đại Lộ Nam",
 			"hour": 16.75, "weather": "calm", "wave_level": 1, "music_movement": 4, "snap_ai_schedule": true,
 		},
 		{
@@ -1694,8 +1694,8 @@ func _init_timeline_data() -> void:
 		},
 		{
 			"tag": "2B", "start": 23.0, "end": 30.0, "mode": DynamicMode.STATIC_WORLD, "interior_id": "",
-			"pos_start": Vector3(95.0, 6.6, -145.0), "pos_end": Vector3(124.0, 7.8, -110.0),
-			"look_start": Vector3(112.0, 4.2, -126.0), "look_end": Vector3(106.0, 3.2, -22.0),
+			"pos_start": Vector3(92.0, 7.4, -144.0), "pos_end": Vector3(124.0, 8.2, -108.0),
+			"look_start": Vector3(114.0, 4.4, -130.0), "look_end": Vector3(106.0, 3.4, -22.0),
 			"fov_start": 50.0, "fov_end": 52.0, "ease": 1, "sway": 0.06, "fade_in_dur": 0.0, "fade_out_lead": 0.0,
 		},
 		# --- ACT 3 (30..44s) ---
@@ -1828,8 +1828,8 @@ func _init_timeline_data() -> void:
 		# --- ACT 10 (150..164s) ---
 		{
 			"tag": "10A", "start": 150.0, "end": 157.5, "mode": DynamicMode.STATIC_WORLD, "interior_id": "",
-			"pos_start": Vector3(-130.0, 5.4, -112.0), "pos_end": Vector3(-101.0, 6.2, -116.0),
-			"look_start": Vector3(-116.0, 4.0, -125.0), "look_end": Vector3(-116.0, 4.2, -125.0),
+			"pos_start": Vector3(-254.0, 7.2, -188.0), "pos_end": Vector3(-206.0, 8.6, -187.5),
+			"look_start": Vector3(-238.0, 3.8, -203.5), "look_end": Vector3(-219.5, 4.4, -210.0),
 			"fov_start": 48.0, "fov_end": 46.0, "ease": 1, "sway": 0.10, "fade_in_dur": 0.0, "fade_out_lead": 0.0,
 		},
 		{
@@ -1881,7 +1881,7 @@ func _init_timeline_data() -> void:
 		},
 		{
 			"start": 23.4, "end": 29.4, "speaker": "Thiếu tá Nguyễn Quang Hùng", "role": "Tham Mưu Trưởng Đảo", "is_military": true,
-			"line": "Báo cáo Thủ Trưởng! Toàn đảo đã bước vào ngày trực mới, xe chỉ huy UAZ-469 sẵn sàng đón Thủ Trưởng đi kiểm tra đơn vị!",
+			"line": "Báo cáo Thủ Trưởng Quốc Thông! Toàn đảo đã bước vào ngày trực mới, xe chỉ huy UAZ-469 sẵn sàng đón Thủ Trưởng đi kiểm tra đơn vị!",
 		},
 		# Act 3
 		{
@@ -1890,7 +1890,7 @@ func _init_timeline_data() -> void:
 		},
 		{
 			"start": 36.4, "end": 39.8, "speaker": "Chiến sĩ Vệ Binh", "role": "Cổng Sở Chỉ Huy", "is_military": true,
-			"line": "Nghiêm! Kính chào Thủ Trưởng về Sở Chỉ Huy chủ trì giao ban tác chiến sáng!",
+			"line": "Nghiêm! Kính chào Thủ Trưởng Quốc Thông về Sở Chỉ Huy chủ trì giao ban tác chiến sáng!",
 		},
 		{
 			"start": 40.3, "end": 43.7, "speaker": "Thuyết Minh", "role": "Phòng Làm Việc Thủ Trưởng", "is_military": false,
@@ -1972,8 +1972,8 @@ func _init_timeline_data() -> void:
 		},
 		# Act 10
 		{
-			"start": 150.5, "end": 157.0, "speaker": "Chiến sĩ & Thanh Niên Đảo", "role": "Công Viên Thể Thao Ven Biển", "is_military": false,
-			"line": "Đập bóng đi đồng đội ơi! Chiều hoàng hôn rực lửa trên sân bóng chuyền 3v3 — nơi tình quân dân gắn bó như một gia đình!",
+			"start": 150.5, "end": 157.0, "speaker": "Chiến sĩ & Thanh Niên Đảo", "role": "Sân Bóng Chuyền · Quán Nước & Nhà Văn Hóa", "is_military": false,
+			"line": "Đập bóng đi đồng đội ơi! Chiều hoàng hôn rực lửa trên sân bóng chuyền 3v3 bên Quán Nước & Nhà Văn Hóa Quân Dân!",
 		},
 		{
 			"start": 157.9, "end": 163.5, "speaker": "Thuyết Minh", "role": "Đại Lộ Ven Biển Nam · 16:45", "is_military": false,
@@ -1991,7 +1991,7 @@ func _init_timeline_data() -> void:
 		# Act 12
 		{
 			"start": 173.1, "end": 176.2, "speaker": "Thuyết Minh", "role": "Trường Sa: Chỉ Huy Trưởng", "is_military": false,
-			"line": "Mỗi ngày mới nơi đầu sóng là một khúc tráng ca bất tử. Chào mừng Thủ Trưởng nhận nhiệm vụ tại Đảo Trường Sa Lớn!",
+			"line": "Mỗi ngày mới nơi đầu sóng là một khúc tráng ca bất tử. Chào mừng Thủ Trưởng Quốc Thông nhận nhiệm vụ tại Đảo Trường Sa Lớn!",
 		},
 	]
 

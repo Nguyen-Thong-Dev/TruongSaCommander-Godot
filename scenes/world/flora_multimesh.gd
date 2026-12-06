@@ -54,7 +54,7 @@ const AVENUE_STREET_FURNITURE_2D: Array[Vector2] = [
 	Vector2(-46.0, -230.5), Vector2(-24.0, -230.5), Vector2(14.5, -230.5), Vector2(33.5, -230.5), Vector2(46.0, -233.6),
 	Vector2(-46.0, -109.5), Vector2(-33.5, -109.5), Vector2(-14.5, -109.5), Vector2(34.0, -109.5), Vector2(52.0, -109.5),
 	Vector2(-55.5, -210.0), Vector2(-55.5, -184.0), Vector2(-55.5, -154.0), Vector2(-55.5, -132.0),
-	Vector2( 53.5, -212.0), Vector2( 53.5, -184.0), Vector2( 53.5, -158.0), Vector2( 60.2, -137.4),
+	Vector2( 53.5, -212.0), Vector2( 53.5, -184.0), Vector2( 53.5, -158.0), Vector2( 60.2, -139.6),
 	# Perimeter Jogging Track streetlamps
 	Vector2(-150.0, -358.8), Vector2(-90.0, -358.8), Vector2(-30.0, -358.8),
 	Vector2(  30.0, -358.8), Vector2( 90.0, -358.8), Vector2(150.0, -358.8),
@@ -65,23 +65,23 @@ const AVENUE_STREET_FURNITURE_2D: Array[Vector2] = [
 	# Utility Power Poles (3 residential runs)
 	Vector2(-174.0, -201.0), Vector2(-152.0, -201.0), Vector2(-132.0, -201.0),
 	Vector2(-112.0, -201.0), Vector2( -92.0, -201.0), Vector2( -72.0, -201.0),
-	Vector2(-147.2, -226.0), Vector2(-147.2, -206.0), Vector2(-147.2, -186.0),
+	Vector2(-148.8, -225.0), Vector2(-147.2, -206.0), Vector2(-147.2, -186.0),
 	Vector2(-147.2, -166.0), Vector2(-147.2, -149.5),
-	Vector2(-233.2, -234.0), Vector2(-233.2, -214.0), Vector2(-233.2, -194.0),
+	Vector2(-233.2, -234.0), Vector2(-254.2, -214.0), Vector2(-254.2, -194.0),
 	Vector2(-233.2, -174.0), Vector2(-233.2, -154.0),
 	# Propaganda Bulletin Boards
 	Vector2(-55.5, -190.0), Vector2(24.0, -110.5), Vector2(-178.0, -190.0), Vector2(-42.0, -45.5),
 	# Coastal Promenade benches, trash bins & Jog Track distance marker post
 	Vector2(-215.0, -141.5), Vector2(-200.5, -141.5), Vector2(-171.5, -141.5),
-	Vector2(-154.5, -141.5), Vector2(-126.0, -141.4), Vector2(-104.0, -141.4),
-	Vector2(-195.5, -142.8), Vector2(-123.5, -142.8), Vector2(-14.0, -246.4),
+	Vector2(-154.5, -141.5), Vector2(-129.0, -141.4), Vector2(-114.0, -141.4),
+	Vector2(-195.5, -142.8), Vector2(-116.5, -142.8), Vector2(-14.0, -246.4),
 	# V7.1.1 SE Lighthouse Cape Terrace streetlamps, overlook benches & trash bin
 	Vector2(204.2, -146.2), Vector2(226.5, -146.2), Vector2(204.2, -126.0), Vector2(172.0, -149.9),
 	Vector2(209.0, -126.8), Vector2(225.2, -135.8), Vector2(206.0, -135.8),
 ]
 
 const AVENUE_DOORWAYS_2D: Array[Vector2] = [
-	Vector2(115.85, -125.20), Vector2(113.20, -125.20),
+	Vector2(113.20, -125.00), Vector2(110.20, -125.00), Vector2(103.0, -124.5), Vector2(103.0, -135.2),
 	Vector2(  14.0, -209.0),  Vector2(  14.0, -206.6),
 	Vector2(   0.0, -207.2),  Vector2(   0.0, -204.5),
 	Vector2( -64.0, -219.5),  Vector2( -64.0, -217.0),
@@ -94,10 +94,21 @@ const AVENUE_DOORWAYS_2D: Array[Vector2] = [
 	Vector2(-104.0, -177.0),  Vector2(-104.0, -179.6),
 	Vector2(-168.0, -177.0),  Vector2(-168.0, -179.6),
 	Vector2(-195.8, -196.0),  Vector2(-193.2, -196.0),
+	# V7.9.2 Civilian Houses #7..#11 doorways & returns
+	Vector2(-213.0, -172.0),  Vector2(-210.4, -172.0),
+	Vector2(-188.0, -177.0),  Vector2(-188.0, -179.6),
+	Vector2(-188.0, -213.0),  Vector2(-188.0, -210.4),
+	Vector2(-124.0, -131.0),  Vector2(-124.0, -133.6),
+	Vector2(-104.0, -131.0),  Vector2(-104.0, -133.6),
+	# Hospital main West entrance & South Emergency Canopy bay
 	Vector2(-132.0, -168.0),  Vector2(-134.8, -168.0),
-	Vector2(-142.0, -232.6),  Vector2(-142.0, -230.0),
-	Vector2(-209.0, -218.0),  Vector2(-206.4, -218.0),
-	Vector2(-210.8, -172.0),  Vector2(-208.2, -172.0),
+	Vector2(-125.6, -163.0),  Vector2(-124.0, -159.5),
+	# Expanded Primary & Middle School door & front gate
+	Vector2(-142.0, -233.2),  Vector2(-142.0, -230.4),  Vector2(-142.0, -227.0),
+	# Cultural Hall #17 South entrance onto shared West Town plaza
+	Vector2(-219.0, -215.2),  Vector2(-219.0, -212.6),
+	# Upgraded Logistics Warehouse #30 South door & loading apron
+	Vector2(  43.5, -130.6),  Vector2(  43.5, -128.2),
 	Vector2(-174.0, -122.85), Vector2(-174.0, -120.2),
 	Vector2( -84.0, -264.0),  Vector2( -84.0, -261.8),
 	Vector2(-146.0, -264.0),  Vector2(-146.0, -261.8),
@@ -121,14 +132,14 @@ const CONTACT_SHADOW_BENCHES: Array[Array] = [
 	[Vector3( 26.0, 2.52, -188.0),  0.0],
 	[Vector3( 97.5, 2.495, -184.0), PI * 0.5],
 	[Vector3( 97.5, 2.495, -194.5), PI * 0.5],
-	[Vector3(-153.5, 2.52, -231.4),  PI * 0.5],
-	[Vector3(-130.5, 2.52, -231.4), -PI * 0.5],
+	[Vector3(-154.0, 2.52, -230.2),  PI * 0.5],
+	[Vector3(-130.0, 2.52, -230.2), -PI * 0.5],
 	[Vector3(-215.0, 2.40, -141.5), 0.0],
 	[Vector3(-200.5, 2.40, -141.5), 0.0],
 	[Vector3(-171.5, 2.40, -141.5), 0.0],
 	[Vector3(-154.5, 2.40, -141.5), 0.0],
-	[Vector3(-126.0, 2.40, -141.4), 0.0],
-	[Vector3(-104.0, 2.40, -141.4), 0.0],
+	[Vector3(-129.0, 2.40, -141.4), 0.0],
+	[Vector3(-114.0, 2.40, -141.4), 0.0],
 	[Vector3(-70.8, 2.85, -41.5),   0.0],
 	[Vector3(-39.5, 2.85, -41.5),   0.0],
 	[Vector3(-64.0, 2.85, -52.4),   PI],
@@ -138,6 +149,15 @@ const CONTACT_SHADOW_BENCHES: Array[Array] = [
 	[Vector3( 87.65, 2.495, -197.85), 0.0],
 	[Vector3(209.0,  2.495, -126.8),  0.46],
 	[Vector3(225.2,  2.495, -135.8),  0.60],
+	# V7.9.2 West Town Cultural Hall & Volleyball Court stone benches + Hospital waiting benches
+	[Vector3(-224.8, 2.52, -214.2), 0.0],
+	[Vector3(-213.2, 2.52, -214.2), 0.0],
+	[Vector3(-224.2, 2.52, -206.4), PI],
+	[Vector3(-213.8, 2.52, -206.4), PI],
+	[Vector3(-232.0, 2.52, -191.6), PI],
+	[Vector3(-239.0, 2.52, -191.6), PI],
+	[Vector3(-133.5, 2.40, -163.8), -PI * 0.5],
+	[Vector3(-133.5, 2.40, -172.2), -PI * 0.5],
 ]
 
 var _wind_materials: Array[ShaderMaterial] = []
@@ -947,19 +967,47 @@ func _is_clear_for_tree(wx: float, wz: float) -> bool:
 		return false
 	if wx >= 67.0 and wx <= 145.0 and wz >= -181.0 and wz <= -170.0:
 		return false
-	if wx >= 55.0 and wx <= 109.0 and wz >= -130.0 and wz <= -119.0:
+	if wx >= 55.0 and wx <= 105.0 and wz >= -130.0 and wz <= -119.0:
 		return false
-	if wx >= -235.0 and wx <= -225.0 and wz >= -238.0 and wz <= -146.0:
+	# Keep V7.9.2 Commander Jeep Driveway X[57..103], Z[-137.4..-132.8] & expanded Residence compound clear of trees
+	if wx >= 55.0 and wx <= 105.0 and wz >= -139.0 and wz <= -131.5:
+		return false
+	if wx >= 102.0 and wx <= 136.5 and wz >= -143.0 and wz <= -111.0:
+		return false
+	# Keep adjusted West Town Service Lane & West Town Cultural/Volleyball/Canteen Complex + Solar path clear
+	if wx >= -235.0 and wx <= -225.0 and wz >= -185.0 and wz <= -146.0:
+		return false
+	if wx >= -254.0 and wx <= -208.0 and wz >= -231.0 and wz <= -188.0:
+		return false
+	if wx >= -245.5 and wx <= -238.5 and wz >= -238.5 and wz <= -229.5:
 		return false
 	if absf(wx - (-142.0)) < 7.0 and wz > -246.0 and wz < -140.0:
 		return false
 	# Keep Fishing Lock Concrete Quay & Breakwater clear of Phong Ba / coastal trees
 	if wx >= -252.0 and wx <= -142.0 and wz >= -142.0 and wz <= -114.0:
 		return false
-	# Keep expanded Primary School campus & South Coastal Volleyball Sports Park clear of procedural trees
-	if wx >= -159.5 and wx <= -124.0 and wz >= -245.1 and wz <= -228.5:
+	# Keep expanded Primary & Middle School campus (54m x 18m) clear of procedural trees
+	if wx >= -171.0 and wx <= -115.0 and wz >= -246.0 and wz <= -226.0:
 		return false
-	if wx >= -129.0 and wx <= -103.0 and wz >= -143.5 and wz <= -116.5:
+	# Keep V7.9.2 Civilian Houses #7..#11, walkways & Hospital South Emergency Canopy clear of trees
+	# (Old volleyball court exclusion at (-116, -125) removed in favor of Houses #10 & #11!)
+	if wx >= -223.5 and wx <= -208.5 and wz >= -178.5 and wz <= -165.5:
+		return false
+	if wx >= -194.8 and wx <= -181.2 and wz >= -178.5 and wz <= -166.5:
+		return false
+	if wx >= -194.8 and wx <= -181.2 and wz >= -223.5 and wz <= -211.5:
+		return false
+	if wx >= -130.8 and wx <= -117.2 and wz >= -132.5 and wz <= -120.5:
+		return false
+	if wx >= -110.8 and wx <= -97.2 and wz >= -132.5 and wz <= -120.5:
+		return false
+	if wx >= -126.5 and wx <= -121.5 and wz >= -144.0 and wz <= -130.0:
+		return false
+	if wx >= -106.5 and wx <= -101.5 and wz >= -144.0 and wz <= -130.0:
+		return false
+	if wx >= -135.5 and wx <= -115.5 and wz >= -174.5 and wz <= -156.5:
+		return false
+	if wx >= -139.0 and wx <= -130.0 and wz >= -163.8 and wz <= -157.5:
 		return false
 	# Keep Cho Thi Tran Truong Sa hall, North entry forecourt & South veranda slab clear (preserves shade Bang Vuong at (-84, -162)!)
 	if wx >= -93.5 and wx <= -72.5 and wz >= -192.5 and wz <= -170.5:
@@ -1032,14 +1080,8 @@ func _is_clear_for_grass(wx: float, wz: float) -> bool:
 		if _dist_to_segment_sq(p2, JOG_TRACK_POINTS[ji], JOG_TRACK_POINTS[(ji + 1) % n_jog]) < 2.8 * 2.8:
 			return false
 
-	# 4. Commander Residence villa, wood deck (x in [114,129], z in [-129,-117]), stone walkways, pavers & planter
-	if wx >= 113.2 and wx <= 129.8 and wz >= -131.6 and wz <= -116.5:
-		return false
-	if wx >= 107.5 and wx <= 114.6 and wz >= -134.2 and wz <= -122.8:
-		return false
-	if wx >= 111.5 and wx <= 126.5 and wz >= -117.6 and wz <= -115.6:
-		return false
-	if wx >= 126.8 and wx <= 130.5 and wz >= -119.0 and wz <= -115.2:
+	# 4. Commander Residence expanded 32x30m compound (X[103..135], Z[-142..-112])
+	if wx >= 102.5 and wx <= 135.5 and wz >= -142.5 and wz <= -111.5:
 		return false
 
 	# 5. Main Island Paved Roads, Forecourts & Causeways (truong_sa_island.gd)
@@ -1069,8 +1111,10 @@ func _is_clear_for_grass(wx: float, wz: float) -> bool:
 	# Radar pad & forecourt (-64, -226)
 	if wx >= -73.0 and wx <= -56.5 and wz >= -233.5 and wz <= -215.0:
 		return false
-	# Walkway to Commander Residence (x in [57, 107], z in [-128, -121])
-	if wx >= 56.5 and wx <= 108.5 and wz >= -129.0 and wz <= -120.0:
+	# Commander Jeep Driveway (X[57..103], Z[-137.4..-132.8]) & shortened pedestrian walkway (X[57..103], Z[-128..-121])
+	if wx >= 56.5 and wx <= 104.0 and wz >= -138.2 and wz <= -132.0:
+		return false
+	if wx >= 56.5 and wx <= 104.0 and wz >= -129.0 and wz <= -120.0:
 		return false
 	# Plaza-to-Airfield N-S connector (relocated to center x=+24.0!) & Air Terminal Landside Forecourt + Passenger Gate walkway
 	if wx >= 16.5 and wx <= 31.5 and wz >= -255.5 and wz <= -231.5:
@@ -1085,33 +1129,35 @@ func _is_clear_for_grass(wx: float, wz: float) -> bool:
 		return false
 
 	# 6. Town Paved Roads, Courtyards, Fishing Quay & ALL Building Footprints (fishing_lock_and_town.gd)
-	if wx >= -146.8 and wx <= -137.2 and wz >= -230.0 and wz <= -147.5:
+	if wx >= -146.8 and wx <= -137.2 and wz >= -227.5 and wz <= -147.5:
 		return false
 	if wx >= -233.5 and wx <= -79.0 and wz >= -149.5 and wz <= -142.5:
 		return false
 	if wx >= -193.0 and wx <= -175.0 and wz >= -205.0 and wz <= -187.0:
 		return false
-	# Expanded Primary School Courtyard (v6.1.1: X[-160.0..-123.5], Z[-245.5..-228.0])
-	if wx >= -160.0 and wx <= -123.5 and wz >= -245.5 and wz <= -228.0:
+	# Expanded Primary & Middle School Courtyard (v7.9.2: X[-170..-116], Z[-245..-227])
+	if wx >= -171.0 and wx <= -115.0 and wz >= -246.0 and wz <= -226.0:
 		return false
-	# South Coastal Volleyball Sports Park & Walkway (v6.1.1: X[-129.0..-103.0], Z[-143.5..-115.9])
-	if wx >= -129.0 and wx <= -103.0 and wz >= -143.5 and wz <= -115.9:
+	# West Town Cultural Hall + Relocated Volleyball Court + Open-Air Canteen Plaza & Solar Park path
+	if wx >= -254.0 and wx <= -208.0 and wz >= -231.0 and wz <= -188.0:
 		return false
-	# West service lanes
-	if wx >= -233.5 and wx <= -226.5 and wz >= -237.0 and wz <= -147.5:
+	if wx >= -245.0 and wx <= -239.0 and wz >= -238.5 and wz <= -229.5:
+		return false
+	# Adjusted West service lanes (trimmed West Lane & Cross-N)
+	if wx >= -233.5 and wx <= -226.5 and wz >= -184.0 and wz <= -147.5:
 		return false
 	if wx >= -210.0 and wx <= -203.0 and wz >= -231.0 and wz <= -202.0:
 		return false
 	if wx >= -209.5 and wx <= -202.5 and wz >= -190.0 and wz <= -147.5:
 		return false
-	if wx >= -228.5 and wx <= -191.0 and wz >= -211.0 and wz <= -203.0:
+	if wx >= -210.0 and wx <= -191.0 and wz >= -211.0 and wz <= -203.0:
 		return false
-	if wx >= -228.5 and wx <= -191.0 and wz >= -190.0 and wz <= -182.0:
+	if wx >= -233.5 and wx <= -191.0 and wz >= -190.0 and wz <= -182.0:
 		return false
 	# Fishing Lock Ramp & Quay
 	if wx >= -247.0 and wx <= -146.0 and wz >= -145.5:
 		return false
-	# 6 Civilian Houses (strictly outside footprints & porches)
+	# 11 Civilian Houses (#1..#6 + #7..#11) & front entry walkways (strictly outside footprints & porches)
 	if wx >= -110.8 and wx <= -97.2 and wz >= -223.5 and wz <= -211.5:
 		return false
 	if wx >= -130.8 and wx <= -117.2 and wz >= -223.5 and wz <= -211.5:
@@ -1124,14 +1170,26 @@ func _is_clear_for_grass(wx: float, wz: float) -> bool:
 		return false
 	if wx >= -207.6 and wx <= -195.2 and wz >= -202.8 and wz <= -189.2:
 		return false
-	# Medical Clinic, Vegetable Garden, Cultural Hall, Town Cafe, Solar/RO, Guest House West edge
-	if wx >= -133.5 and wx <= -115.5 and wz >= -174.5 and wz <= -161.5:
+	if wx >= -223.2 and wx <= -208.2 and wz >= -178.5 and wz <= -165.5:
+		return false
+	if wx >= -194.8 and wx <= -181.2 and wz >= -178.5 and wz <= -166.5:
+		return false
+	if wx >= -194.8 and wx <= -181.2 and wz >= -223.5 and wz <= -211.5:
+		return false
+	if wx >= -130.8 and wx <= -117.2 and wz >= -132.5 and wz <= -120.5:
+		return false
+	if wx >= -110.8 and wx <= -97.2 and wz >= -132.5 and wz <= -120.5:
+		return false
+	if wx >= -126.5 and wx <= -121.5 and wz >= -144.0 and wz <= -130.0:
+		return false
+	if wx >= -106.5 and wx <= -101.5 and wz >= -144.0 and wz <= -130.0:
+		return false
+	# Medical Clinic + South Emergency Canopy & West ambulance bay, Vegetable Garden, Solar/RO, Guest House West edge
+	if wx >= -135.0 and wx <= -115.5 and wz >= -174.5 and wz <= -156.8:
+		return false
+	if wx >= -138.8 and wx <= -130.0 and wz >= -163.5 and wz <= -157.5:
 		return false
 	if wx >= -103.5 and wx <= -84.5 and wz >= -253.5 and wz <= -238.5:
-		return false
-	if wx >= -227.5 and wx <= -208.5 and wz >= -225.5 and wz <= -210.5:
-		return false
-	if wx >= -225.5 and wx <= -208.2 and wz >= -178.0 and wz <= -166.0:
 		return false
 	if wx >= -253.0 and wx <= -231.0 and wz >= -254.0 and wz <= -236.0:
 		return false
@@ -1392,7 +1450,7 @@ func _build_bang_vuong() -> void:
 		Vector2(98.0, -164.0), Vector2(102.0, -210.0), Vector2(131.5, -163.5),
 		Vector2(138.0, -208.0), Vector2(-84.0, -162.0), Vector2(-84.0, -208.0),
 		Vector2(-114.0, -206.0), Vector2(-156.0, -206.0), Vector2(-156.0, -184.0),
-		Vector2(-190.0, -212.0), Vector2(-190.0, -176.0), Vector2(-236.0, -196.0),
+		Vector2(-197.0, -216.0), Vector2(-197.0, -164.0), Vector2(-256.0, -202.0),
 		Vector2(-42.0, -104.5), Vector2(46.0, -106.0),
 	]
 
@@ -1473,12 +1531,12 @@ func _build_coconut_palms() -> void:
 		Vector2(102.0, -164.0), Vector2(74.0, -166.0), Vector2(76.0, -214.0),
 		Vector2(-74.0, -152.0), Vector2(-92.0, -152.0), Vector2(-110.0, -152.0),
 		Vector2(-156.0, -152.0), Vector2(-176.0, -152.0), Vector2(-202.0, -154.0),
-		Vector2(-236.0, -162.0), Vector2(-246.0, -182.0), Vector2(-252.0, -210.0),
+		Vector2(-236.0, -162.0), Vector2(-246.0, -182.0), Vector2(-257.0, -218.0),
 		Vector2(-72.0, -116.0), Vector2(-52.0, -102.0), Vector2(54.0, -112.0),
 		Vector2(76.0, -116.0), Vector2(92.0, -114.0), Vector2(136.0, -146.0),
 		Vector2(86.0, -148.0), Vector2(112.0, -152.0), Vector2(126.0, -152.0),
-		Vector2(-132.0, -188.0), Vector2(-161.2, -228.0), Vector2(-188.0, -234.0),
-		Vector2(-238.0, -222.0), Vector2(-218.0, -236.0), Vector2(-78.0, -234.0),
+		Vector2(-132.0, -188.0), Vector2(-174.0, -232.0), Vector2(-188.0, -234.0),
+		Vector2(-235.0, -233.0), Vector2(-218.0, -236.0), Vector2(-78.0, -234.0),
 		Vector2(96.0, -234.0),
 	]
 
@@ -1602,11 +1660,11 @@ func _append_roadside_avenue_trees() -> void:
 	for sp in east_bypass_specs:
 		_try_add_avenue_tree(sp[2], float(sp[0]), float(sp[1]), "east_bypass", float(sp[3]), float(sp[4]), NAN, false, sp[5])
 
-	# 3. Commander Residence Promenade (z = -130.6 & z = -118.4, x in [65, 100]):
-	#    Shaded Coconut Palm avenue — strictly clear of Jeep parking pad (108, -135) & Residence reserve!
-	for cx in [67.0, 75.5, 84.0, 92.5, 100.0]:
-		_try_add_avenue_tree("coconut", cx, -130.6, "residence_promenade_n", 0.96, 1.18, NAN, false, Vector2.RIGHT)
-	for cx in [66.5, 83.5, 98.5]:
+	# 3. Commander Residence Promenade (z = -139.6 North of Jeep driveway & z = -118.4 South of walkway, x in [65, 96]):
+	#    Shaded Coconut Palm avenue — strictly clear of concrete Jeep driveway Z[-137.4..-132.8] & Residence reserve!
+	for cx in [67.0, 75.5, 84.0, 92.5]:
+		_try_add_avenue_tree("coconut", cx, -139.6, "residence_promenade_n", 0.96, 1.18, NAN, false, Vector2.RIGHT)
+	for cx in [66.5, 83.5, 95.5]:
 		_try_add_avenue_tree("coconut", cx, -118.4, "residence_promenade_s", 0.96, 1.18, NAN, false, Vector2.RIGHT)
 
 	# 4. New Airfield Gate Entrance (x = 14.8 & x = 33.2, z = -237.5, -244.5):
@@ -1957,11 +2015,11 @@ func _build_roadside_flower_beds() -> void:
 	add_bed.call(133.8, -186.5, PI * 0.5, 3, 1.02)
 	add_bed.call(133.8, -194.5, PI * 0.5, 0, 1.02)
 
-	# 5. Commander Residence Promenade (North z = -129.8 & South z = -119.4, graceful Bougainvillea & Frangipani!)
+	# 5. Commander Residence Promenade (median z = -130.4 between Jeep driveway & walkway, plus South z = -119.4)
 	var res_pal := [0, 3, 1, 2, 0]
 	var rx_north := [62.5, 71.2, 79.8, 88.2, 96.2]
 	for i in range(rx_north.size()):
-		add_bed.call(rx_north[i], -129.8, 0.0, res_pal[i % res_pal.size()], 1.06)
+		add_bed.call(rx_north[i], -130.4, 0.0, res_pal[i % res_pal.size()], 1.06)
 	var rx_south := [62.5, 71.2, 79.8, 88.0, 95.5]
 	for i in range(rx_south.size()):
 		add_bed.call(rx_south[i], -119.4, 0.0, res_pal[(i + 1) % res_pal.size()], 1.06)

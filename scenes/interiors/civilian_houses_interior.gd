@@ -1,18 +1,18 @@
 extends Node3D
 class_name CivilianHousesInterior
 
-## V3.0 Wave 2 — Bright Cozy Walkable Civilian Interiors for "Trường Sa: Thủ Trưởng Đảo" (Godot 4.7.2 Metal iOS 60 FPS)
-## Supports 7 configurable building variants via configure_variant(building_id):
-##   - "guest_house"        : Nhà Khách Thủ Đô (16m x 12m x 3.8m)
-##   - "civilian_house_1..6": 6 distinct bright tropical Vietnamese family homes (11m x 9m x 3.4m)
+## V7.9.2 Wave 2 — Bright Cozy Walkable Civilian Interiors for "Trường Sa: Thủ Trưởng Đảo" (Godot 4.7.2 Metal iOS 30/60 FPS)
+## Supports 12 configurable building variants via configure_variant(building_id):
+##   - "guest_house"         : Nhà Khách Thủ Đô (16m x 12m x 3.8m)
+##   - "civilian_house_1..11": 11 distinct bright tropical Vietnamese family homes (11m x 9m x 3.4m)
 ##
 ## Features:
-##   - Bright airy sunlit ambient (0.64 neutral-white) + warm-white LED ceiling lights + unshadowed soft fill (Metal 60 FPS)
-##   - 6 unique clean pastel wall palettes (warm cream, soft mint green, butter yellow, pale coastal sky, warm peach-ivory, light sage-cream)
+##   - Bright airy sunlit ambient (0.64 neutral-white) + warm-white LED ceiling lights + unshadowed soft fill (Metal 30/60 FPS)
+##   - 11 unique clean pastel wall palettes & alternating architectural layouts for every island household
 ##   - Sunlit ocean-view coastal windows with pastel cream/sky-blue curtains + luminous sky-blue daylight glass frames
 ##   - Cozy lived-in family life: bright fabric sofa set, tropical fruit platter & porcelain teapot, modern coastal VTV1 TV,
 ##     gently oscillating standing fan, lush potted houseplants, family bookcase, warm framed family photos & kids' toy/drawing corner!
-##   - Compact tasteful wall-mounted light-wood ancestral shelf ONLY in 2 elder-family homes (house 3 & 5), ZERO dark altars or red embers!
+##   - Compact tasteful wall-mounted light-wood ancestral shelf ONLY in elder-family homes (#3, #5, #8, #11), ZERO dark altars or red embers!
 ##
 ## Shared Interior Room Contract:
 ##   get_building_id(), get_building_name(), configure_variant(id),
@@ -112,6 +112,81 @@ const HOUSE_PROFILES: Dictionary = {
 		"meal_dish": "cá chim nướng muối ớt, cá kho tộ, canh cải xanh & cơm nóng thơm lừng",
 		"greeting": "Chú Sơn rót chén trà nóng, kể chuyện bám biển giữ ngư trường trong bữa cơm thân mật quân dân!",
 	},
+	"civilian_house_7": {
+		"name": "Nhà Dân Thị Trấn Số 7 (Gia đình Anh Dũng)",
+		"palette_label": "soft_coral_sand",
+		"wall": Color(0.98, 0.92, 0.86),
+		"dado": Color(0.92, 0.82, 0.72),
+		"floor": Color(0.98, 0.96, 0.92),
+		"wood": Color(0.82, 0.65, 0.46),
+		"fabric": Color(0.18, 0.56, 0.66),
+		"bedspread": Color(0.86, 0.48, 0.36),
+		"curtain": Color(0.96, 0.94, 0.88),
+		"elder_shelf": false,
+		"mirror": 1.0,
+		"meal_dish": "cá cam hấp xì dầu, mực rim me, canh bí đỏ & cơm trắng nóng dẻo",
+		"greeting": "Vợ chồng Anh Dũng tất bật dọn mâm cơm chiều, ríu rít mời Thủ Trưởng thưởng thức món biển mới đánh bắt!",
+	},
+	"civilian_house_8": {
+		"name": "Nhà Dân Thị Trấn Số 8 (Gia đình Cô Mai)",
+		"palette_label": "pale_lavender_mist",
+		"wall": Color(0.93, 0.91, 0.97),
+		"dado": Color(0.84, 0.80, 0.92),
+		"floor": Color(0.97, 0.96, 0.99),
+		"wood": Color(0.84, 0.69, 0.52),
+		"fabric": Color(0.86, 0.66, 0.26),
+		"bedspread": Color(0.48, 0.44, 0.72),
+		"curtain": Color(0.97, 0.96, 0.92),
+		"elder_shelf": true,
+		"mirror": -1.0,
+		"meal_dish": "cá bạc má kho cà chua, canh rau đay cua biển, cà pháo muối & cơm nóng",
+		"greeting": "Cô Mai niềm nở pha bình trà nhài thơm ngát, mời Thủ Trưởng dùng bữa cơm gia đình ấm áp tình đảo xa!",
+	},
+	"civilian_house_9": {
+		"name": "Nhà Dân Thị Trấn Số 9 (Gia đình Chú Bình)",
+		"palette_label": "seafoam_breeze",
+		"wall": Color(0.86, 0.95, 0.93),
+		"dado": Color(0.72, 0.88, 0.86),
+		"floor": Color(0.95, 0.98, 0.97),
+		"wood": Color(0.80, 0.64, 0.48),
+		"fabric": Color(0.86, 0.46, 0.26),
+		"bedspread": Color(0.22, 0.62, 0.68),
+		"curtain": Color(0.96, 0.95, 0.90),
+		"elder_shelf": false,
+		"mirror": 1.0,
+		"meal_dish": "cá trích nướng than hoa, gỏi cá biển cuốn bánh tráng, canh chua & rau sống vườn đảo",
+		"greeting": "Chú Bình vừa vá xong tay lưới, vui vẻ mời Thủ Trưởng ngồi vào bàn kể chuyện mùa biển lặng Trường Sa!",
+	},
+	"civilian_house_10": {
+		"name": "Nhà Dân Thị Trấn Số 10 (Gia đình Chị Thảo)",
+		"palette_label": "sunlit_apricot",
+		"wall": Color(0.99, 0.94, 0.82),
+		"dado": Color(0.94, 0.85, 0.66),
+		"floor": Color(0.98, 0.96, 0.91),
+		"wood": Color(0.86, 0.70, 0.50),
+		"fabric": Color(0.22, 0.46, 0.74),
+		"bedspread": Color(0.36, 0.72, 0.56),
+		"curtain": Color(0.88, 0.94, 0.99),
+		"elder_shelf": false,
+		"mirror": -1.0,
+		"meal_dish": "tôm biển rim mặn ngọt, cá đối kho dưa cải, canh mồng tơi & cơm trắng",
+		"greeting": "Chị Thảo cùng các con nhỏ rộn ràng đón Thủ Trưởng ghé thăm, căn nhà ngập tràn tiếng cười quân dân!",
+	},
+	"civilian_house_11": {
+		"name": "Nhà Dân Thị Trấn Số 11 (Gia đình Bác Phúc)",
+		"palette_label": "warm_shell_cream",
+		"wall": Color(0.96, 0.93, 0.87),
+		"dado": Color(0.86, 0.82, 0.72),
+		"floor": Color(0.97, 0.95, 0.91),
+		"wood": Color(0.78, 0.61, 0.44),
+		"fabric": Color(0.24, 0.58, 0.44),
+		"bedspread": Color(0.88, 0.66, 0.28),
+		"curtain": Color(0.86, 0.93, 0.98),
+		"elder_shelf": true,
+		"mirror": 1.0,
+		"meal_dish": "cá chẽm kho nghệ, canh chua đầu cá, rau lang luộc chấm mắm tỏi & cơm dẻo",
+		"greeting": "Bác Phúc xúc động mời Thủ Trưởng chén trà nóng và mâm cơm đầm ấm, gửi trọn niềm tin vào bộ đội đảo!",
+	},
 }
 
 var _building_id: String = DEFAULT_VARIANT
@@ -132,6 +207,7 @@ var _standing_fan_heads: Array[Node3D] = []
 var _standing_fan_rotors: Array[Node3D] = []
 var _tv_viewport: SubViewport = null
 var _tv_canvas: Control = null
+var _tv_mat: StandardMaterial3D = null
 var _tv_accum: float = 0.0
 var _tv_init_frames: int = 0
 var _anim_time: float = 0.0
@@ -225,6 +301,23 @@ func _ready() -> void:
 	if _built_variant_id.is_empty():
 		_build_current_variant()
 	_request_tv_redraw(true)
+
+
+func _exit_tree() -> void:
+	if _tv_mat != null:
+		_tv_mat.albedo_texture = null
+	_activity_slots.clear()
+	_interactables.clear()
+	_ceiling_fans.clear()
+	_standing_fan_heads.clear()
+	_standing_fan_rotors.clear()
+	_local_mats.clear()
+	_tv_viewport = null
+	_tv_canvas = null
+	_tv_mat = null
+	_room_root = null
+	_spawn_point = null
+	_game_state = null
 
 
 func _process(delta: float) -> void:
@@ -334,6 +427,8 @@ func _normalize_variant_id(raw_id: String) -> String:
 
 
 func _clear_previous_room() -> void:
+	if _tv_mat != null:
+		_tv_mat.albedo_texture = null
 	_activity_slots.clear()
 	_interactables.clear()
 	_ceiling_fans.clear()
@@ -342,6 +437,7 @@ func _clear_previous_room() -> void:
 	_local_mats.clear()
 	_tv_viewport = null
 	_tv_canvas = null
+	_tv_mat = null
 	_tv_accum = 0.0
 	_tv_init_frames = 0
 
@@ -943,8 +1039,8 @@ func _build_civilian_house(prof: Dictionary) -> void:
 		m_wood_l, m_linen, m_bloom_red, m_bloom_yel, m_pastel_sky, m_pastel_mint, m_fruit_orange
 	)
 
-	# 10. Spinning 3-Blade Ceiling Fan + Bright Warm-White LED Ceiling Lights + Soft Unshadowed Fill (Metal 60 FPS!)
-	var fan_rotor := InteriorVisualUtils.add_ceiling_fan(_room_root, Vector3(0.0, room_h, 0.10), m_wood_l, m_steel)
+	# 10. Merged 1-DC Spinning Ceiling Fan + Bright Warm-White LED Ceiling Lights + Soft Unshadowed Fill (Metal 30/60 FPS!)
+	var fan_rotor := _build_batched_ceiling_fan(Vector3(0.0, room_h, 0.10), m_wood_l, m_steel)
 	_ceiling_fans.append(fan_rotor)
 	InteriorVisualUtils.add_ceiling_fixture(_room_root, Vector3(-1.4 * m, room_h, -0.8), Color(0.99, 0.98, 0.94), 0.32, 2.2)
 	InteriorVisualUtils.add_ceiling_fixture(_room_root, Vector3( 2.8 * m, room_h,  1.6), Color(0.99, 0.98, 0.94), 0.30, 2.1)
@@ -1187,6 +1283,58 @@ func _build_vtv1_screen(pos: Vector3, screen_size: Vector2) -> void:
 
 	_tv_viewport = vp
 	_tv_canvas = canvas
+	_tv_mat = smat
+
+
+func _build_batched_ceiling_fan(pos: Vector3, m_blade: Material, m_metal: Material) -> Node3D:
+	# Static mount & downrod batch into m_metal (0 extra DC); hub + 3 blades merge into 1-DC ArrayMesh (no_batch=true)
+	_add_cylinder(pos + Vector3(0.0, -0.03, 0.0), 0.10, 0.08, 0.06, m_metal, false, false)
+	_add_cylinder(pos + Vector3(0.0, -0.22, 0.0), 0.022, 0.022, 0.36, m_metal, false, false)
+	var rotor := Node3D.new()
+	rotor.name = "BatchedFanRotor"
+	rotor.set_meta("no_batch", true)
+	rotor.position = pos + Vector3(0.0, -0.40, 0.0)
+	_room_root.add_child(rotor)
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	_st_append_box(st, Transform3D.IDENTITY, Vector3(0.24, 0.09, 0.24))
+	for bi in range(3):
+		var ang := float(bi) * (TAU / 3.0)
+		var b_xf := Transform3D(Basis(Vector3.UP, ang) * Basis(Vector3.FORWARD, 0.08), Vector3(sin(ang) * 0.46, 0.0, cos(ang) * 0.46))
+		_st_append_box(st, b_xf, Vector3(0.14, 0.016, 0.72))
+	st.generate_normals()
+	var mesh := st.commit()
+	mesh.surface_set_material(0, m_blade)
+	var mi := MeshInstance3D.new()
+	mi.mesh = mesh
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	rotor.add_child(mi)
+	return rotor
+
+
+static func _st_append_box(st: SurfaceTool, xf: Transform3D, sz: Vector3) -> void:
+	var hx := sz.x * 0.5
+	var hy := sz.y * 0.5
+	var hz := sz.z * 0.5
+	var faces: Array = [
+		[Vector3(-hx, -hy,  hz), Vector3( hx, -hy,  hz), Vector3( hx,  hy,  hz), Vector3(-hx,  hy,  hz)],
+		[Vector3( hx, -hy, -hz), Vector3(-hx, -hy, -hz), Vector3(-hx,  hy, -hz), Vector3( hx,  hy, -hz)],
+		[Vector3( hx, -hy,  hz), Vector3( hx, -hy, -hz), Vector3( hx,  hy, -hz), Vector3( hx,  hy,  hz)],
+		[Vector3(-hx, -hy, -hz), Vector3(-hx, -hy,  hz), Vector3(-hx,  hy,  hz), Vector3(-hx,  hy, -hz)],
+		[Vector3(-hx,  hy,  hz), Vector3( hx,  hy,  hz), Vector3( hx,  hy, -hz), Vector3(-hx,  hy, -hz)],
+		[Vector3(-hx, -hy, -hz), Vector3( hx, -hy, -hz), Vector3( hx, -hy,  hz), Vector3(-hx, -hy,  hz)],
+	]
+	for f in faces:
+		var v0: Vector3 = xf * (f[0] as Vector3)
+		var v1: Vector3 = xf * (f[1] as Vector3)
+		var v2: Vector3 = xf * (f[2] as Vector3)
+		var v3: Vector3 = xf * (f[3] as Vector3)
+		st.add_vertex(v0)
+		st.add_vertex(v1)
+		st.add_vertex(v2)
+		st.add_vertex(v0)
+		st.add_vertex(v2)
+		st.add_vertex(v3)
 
 
 # ==============================================================================

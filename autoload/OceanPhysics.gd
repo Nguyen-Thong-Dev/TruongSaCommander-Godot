@@ -12,9 +12,9 @@ const ISLAND_SEAWALL_TOP_Y: float = 2.60
 const ISLAND_PIER_Y: float = 2.85
 const FISHING_QUAY_Y: float = 2.65
 
-## Reserved SE coastal plot for Chief's Private House (x in [108, 132], z in [-134, -114])
-const CHIEF_HOUSE_MIN := Vector2(108.0, -134.0)
-const CHIEF_HOUSE_MAX := Vector2(132.0, -114.0)
+## Reserved SE coastal plot for Chief's Private Compound (x in [103, 135], z in [-142, -112] -> 32 x 30m)
+const CHIEF_HOUSE_MIN := Vector2(103.0, -142.0)
+const CHIEF_HOUSE_MAX := Vector2(135.0, -112.0)
 
 ## 6 Incommensurate Gerstner Waves: [dir_x, dir_z, wavelength, steepness, amp_ratio, speed]
 const W_DX: PackedFloat32Array = [0.891, -0.418, 0.276, -0.858, 0.642, -0.194]

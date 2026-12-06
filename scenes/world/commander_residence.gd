@@ -1,14 +1,15 @@
 extends Node3D
 class_name CommanderResidence
 
-## Exterior Naval Villa for the Island Commander ("Nhà Riêng Thủ Trưởng")
-## Placed at World (120.0, 2.40, -124.0), strictly inside reserved SE coastal plot:
-##   world x in [108.0, 132.0], z in [-134.0, -114.0]  (local x in [-12, +12], z in [-10, +10])
-## Metal 60 FPS Guardrail #1: STRICTLY 0 OmniLight3D / 0 SpotLight3D / 0 DirectionalLight3D!
-## Night warmth is achieved via emissive windows + additive volumetric porch light cones
-## synced smoothly to GameState.night_factor.
+## Exterior Naval Family Compound for Commander Quoc Thong ("Nha Cong Vu Chi Huy Truong")
+## Placed at World (120.0, 2.40, -124.0), strictly inside reserved 32m x 30m SE coastal plot:
+##   world X in [103.0, 135.0], Z in [-142.0, -112.0]  (local X in [-17.0, +15.0], Z in [-18.0, +12.0])
+## Metal iOS 30 FPS Guardrails:
+##   - STRICTLY 0 OmniLight3D / 0 SpotLight3D / 0 DirectionalLight3D outdoors!
+##   - All static architecture uses shared WorldBuilderUtils.get_mat(...) so IslandMergedMajorBatches auto-batches cleanly!
+##   - Night warmth via shared window_glow + emissive lanterns/LED bars + additive volumetric porch cones synced to GameState.night_factor.
 
-const DOOR_LOCAL_POS := Vector3(-4.15, 0.45, -1.20)
+const DOOR_LOCAL_POS := Vector3(-6.80, 0.45, -1.00) # World (113.20, 2.85, -125.00)
 
 var occluder_boxes: Array[AABB] = []
 
@@ -16,33 +17,73 @@ var _game_state: Node = null
 var _ocean_physics: Node = null
 var _porch_beam_mat: ShaderMaterial = null
 var _porch_bulb_mat: StandardMaterial3D = null
-var _villa_window_mat: StandardMaterial3D = null
-var _bollard_glow_mat: StandardMaterial3D = null
 var _foliage_mats: Array[ShaderMaterial] = []
 var _bang_vuong_flower_mat: ShaderMaterial = null
 var _bang_vuong_flowers_mm: MultiMeshInstance3D = null
 
-var _m_wood_deck: StandardMaterial3D = null
-var _m_wood_dark: StandardMaterial3D = null
-var _m_wood_trim: StandardMaterial3D = null
-var _m_shutter_teal: StandardMaterial3D = null
+var _m_wood_deck: Material = null
+var _m_wood_dark: Material = null
+var _m_wood_trim: Material = null
+var _m_shutter_green: Material = null
 var _m_stone_path: Material = null
-var _m_ceramic: StandardMaterial3D = null
-var _m_hedge: StandardMaterial3D = null
+var _m_concrete: Material = null
+var _m_white: Material = null
+var _m_cream: Material = null
+var _m_roof: Material = null
+var _m_roof_metal: Material = null
+var _m_navy: Material = null
+var _m_steel: Material = null
+var _m_gold: Material = null
+var _m_red: Material = null
+var _m_yellow: Material = null
+var _m_window_glow: Material = null
+var _m_hedge: Material = null
+var _m_rubber: Material = null
 
 
 func _ready() -> void:
 	_game_state = get_node_or_null("/root/GameState")
 	_ocean_physics = get_node_or_null("/root/OceanPhysics")
 	_init_villa_materials()
-	_build_courtyard_and_walkway()
-	_build_picket_fence_and_mailbox()
-	_build_naval_villa_architecture()
-	_build_sea_view_deck_and_tea_set()
+	_build_courtyard_and_walkways()
+	_build_perimeter_fence_gates_and_mailbox()
+	_build_jeep_carport_and_parking_bay()
+	_build_two_wing_family_villa()
+	_build_porch_veranda_and_rattan_tea_set()
+	_build_garden_swing()
 	_build_porch_volumetric_lanterns()
-	_build_corner_bang_vuong_tree()
+	_build_se_corner_bang_vuong_tree()
 	WorldBuilderUtils.batch_static_meshes(self, 95.0)
 	_sync_night_and_wind()
+
+
+func _exit_tree() -> void:
+	_game_state = null
+	_ocean_physics = null
+	_porch_beam_mat = null
+	_porch_bulb_mat = null
+	_foliage_mats.clear()
+	_bang_vuong_flower_mat = null
+	_bang_vuong_flowers_mm = null
+	_m_wood_deck = null
+	_m_wood_dark = null
+	_m_wood_trim = null
+	_m_shutter_green = null
+	_m_stone_path = null
+	_m_concrete = null
+	_m_white = null
+	_m_cream = null
+	_m_roof = null
+	_m_roof_metal = null
+	_m_navy = null
+	_m_steel = null
+	_m_gold = null
+	_m_red = null
+	_m_yellow = null
+	_m_window_glow = null
+	_m_hedge = null
+	_m_rubber = null
+	occluder_boxes.clear()
 
 
 func _process(_delta: float) -> void:
@@ -56,129 +97,149 @@ func get_door_world_pos() -> Vector3:
 
 
 func _init_villa_materials() -> void:
+	# Shared WorldBuilderUtils materials -> auto-merged cleanly into IslandMergedMajorBatches!
 	_m_wood_deck = WorldBuilderUtils.get_mat("wood_deck")
-
-	_m_wood_dark = StandardMaterial3D.new()
-	_m_wood_dark.albedo_color = Color(0.62, 0.56, 0.52)
-	WorldBuilderUtils.apply_pbr_set(_m_wood_dark, "wood_interior", Vector3(0.65, 0.65, 0.65), 0.90, 0.95)
-
-	_m_wood_trim = StandardMaterial3D.new()
-	_m_wood_trim.albedo_color = Color(0.90, 0.84, 0.78)
-	WorldBuilderUtils.apply_pbr_set(_m_wood_trim, "wood_deck", Vector3(0.55, 0.55, 0.55), 0.95, 0.95)
-
-	_m_shutter_teal = StandardMaterial3D.new()
-	_m_shutter_teal.albedo_color = Color(0.14, 0.36, 0.42)
-	_m_shutter_teal.roughness = 0.62
-
+	_m_wood_dark = WorldBuilderUtils.get_mat("wood_door")
+	_m_wood_trim = WorldBuilderUtils.get_mat("wood_interior")
+	_m_shutter_green = WorldBuilderUtils.get_mat("shutter_green")
 	_m_stone_path = WorldBuilderUtils.get_mat("plaza")
-
-	_m_ceramic = StandardMaterial3D.new()
-	_m_ceramic.albedo_color = Color(0.88, 0.89, 0.91)
-	_m_ceramic.roughness = 0.24
-
+	_m_concrete = WorldBuilderUtils.get_mat("concrete")
+	_m_white = WorldBuilderUtils.get_mat("white_paint")
+	_m_cream = WorldBuilderUtils.get_mat("stucco_cream")
+	_m_roof = WorldBuilderUtils.get_mat("roof_red")
+	_m_roof_metal = WorldBuilderUtils.get_mat("roof_metal")
+	_m_navy = WorldBuilderUtils.get_mat("navy_steel")
+	_m_steel = WorldBuilderUtils.get_mat("stainless")
+	_m_gold = WorldBuilderUtils.get_mat("gold")
+	_m_red = WorldBuilderUtils.get_mat("red_crimson")
+	_m_yellow = WorldBuilderUtils.get_mat("yellow_paint")
+	_m_window_glow = WorldBuilderUtils.get_mat("window_glow")
 	_m_hedge = WorldBuilderUtils.get_mat("crop_green")
+	_m_rubber = WorldBuilderUtils.get_mat("rubber_black")
 
-	_villa_window_mat = StandardMaterial3D.new()
-	_villa_window_mat.albedo_color = Color(0.24, 0.35, 0.44)
-	_villa_window_mat.roughness = 0.22
-	_villa_window_mat.metallic = 0.15
-	_villa_window_mat.emission_enabled = true
-	_villa_window_mat.emission = Color(1.0, 0.82, 0.48)
-	_villa_window_mat.emission_energy_multiplier = 0.18
-
+	# Single shared night-reactive warm bulb/LED material for lanterns, carport bars & bollards (0 dynamic lights!)
 	_porch_bulb_mat = StandardMaterial3D.new()
 	_porch_bulb_mat.albedo_color = Color(1.0, 0.94, 0.78)
+	_porch_bulb_mat.roughness = 0.25
 	_porch_bulb_mat.emission_enabled = true
 	_porch_bulb_mat.emission = Color(1.0, 0.84, 0.50)
 	_porch_bulb_mat.emission_energy_multiplier = 0.45
 
-	_bollard_glow_mat = StandardMaterial3D.new()
-	_bollard_glow_mat.albedo_color = Color(1.0, 0.92, 0.72)
-	_bollard_glow_mat.emission_enabled = true
-	_bollard_glow_mat.emission = Color(1.0, 0.82, 0.45)
-	_bollard_glow_mat.emission_energy_multiplier = 0.25
+
+func _add_sign_label(
+	parent: Node3D,
+	node_name: String,
+	text_val: String,
+	pos: Vector3,
+	rot_y: float,
+	font_sz: int,
+	px_size: float,
+	col: Color,
+	outline_sz: int = 4,
+	vis_end: float = 115.0
+) -> Label3D:
+	var lbl := Label3D.new()
+	lbl.name = node_name
+	lbl.text = text_val
+	lbl.position = pos
+	lbl.rotation.y = rot_y
+	lbl.font_size = font_sz
+	lbl.pixel_size = px_size
+	lbl.outline_size = outline_sz
+	lbl.modulate = col
+	lbl.outline_modulate = Color(0.08, 0.04, 0.03, 0.92)
+	lbl.shaded = false
+	lbl.double_sided = false
+	lbl.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	lbl.visibility_range_end = vis_end
+	lbl.visibility_range_end_margin = 14.0
+	lbl.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+	parent.add_child(lbl)
+	return lbl
 
 
-func _build_courtyard_and_walkway() -> void:
+func _build_courtyard_and_walkways() -> void:
 	var yard := Node3D.new()
-	yard.name = "CourtyardAndWalkway"
+	yard.name = "CourtyardAndWalkways"
 	add_child(yard)
 
-	# Subtle manicured coastal lawn bed keeping exact Y=0.02 cleanly above base terrain
+	# Manicured coastal lawn strictly inside compound [-16.8..+14.8, -17.8..+11.8] (top at local Y = +0.02)
 	var lawn_mat := WorldBuilderUtils.get_mat("tropical_grass")
-	WorldBuilderUtils.add_box(yard, Vector3(0.0, -0.02, 0.0), Vector3(22.4, 0.08, 18.4), lawn_mat, false, false)
+	WorldBuilderUtils.add_box(yard, Vector3(-1.0, -0.02, -3.0), Vector3(31.6, 0.08, 29.6), lawn_mat, false, false)
 
-	# Stone walkway connecting West Island Path (-11.8, -1.2) -> Villa Front Porch Steps (-6.4, -1.2) [z in -2.4..0.0]
-	WorldBuilderUtils.add_box(yard, Vector3(-9.0, 0.04, -1.2), Vector3(5.6, 0.08, 2.4), _m_stone_path, false, false)
+	# Main stone entry walkway connecting Pedestrian Gate (lx=-17.0, lz=-0.5 -> World (103.0, 2.48, -124.5))
+	# cleanly to Front Porch Stairs & Return Point (lx=-9.8, lz=-1.0 -> World (110.2, 2.48, -125.0))
+	WorldBuilderUtils.add_slab_with_beveled_curbs(yard, -17.0, -9.2, -2.35, 1.05, 0.08, 0.10, _m_stone_path, 0.0, 0.36, 14)
 
-	# Stone driveway/footpath connecting North-West Jeep Gate (-8.6, -9.5) -> Front Walkway edge (-8.6, -2.4) [no Z-fighting overlap!]
-	WorldBuilderUtils.add_box(yard, Vector3(-8.6, 0.04, -5.95), Vector3(2.8, 0.08, 7.1), _m_stone_path, false, false)
+	# Stone footpath connecting South edge of Carport Pad (lx in [-11.4..-9.4], lz=-6.5) -> Main Entry Walkway (lz=-2.35)
+	WorldBuilderUtils.add_slab_with_beveled_curbs(yard, -11.4, -9.2, -6.5, -2.35, 0.08, 0.10, _m_stone_path, 0.0, 0.32, 3)
 
-	# Decorative stone stepping pavers curving from porch down toward the sea-view lawn
+	# Decorative stone stepping pavers curving from Entry Walkway -> SW Garden Swing -> Veranda Stairs -> SE Bang Vuong Tree
 	var paver_mesh := BoxMesh.new()
-	paver_mesh.size = Vector3(0.85, 0.06, 0.65)
+	paver_mesh.size = Vector3(0.88, 0.06, 0.68)
 	paver_mesh.material = _m_stone_path
 	var paver_xf: Array[Transform3D] = []
 	var paver_pts: Array[Vector2] = [
-		Vector2(-7.8, 1.4), Vector2(-7.5, 2.5), Vector2(-7.0, 3.6),
-		Vector2(-6.4, 4.7), Vector2(-5.4, 5.6), Vector2(-4.1, 6.4),
-		Vector2(-2.6, 7.1), Vector2(-1.1, 7.5), Vector2(0.5, 7.7),
-		Vector2(2.2, 7.7), Vector2(3.9, 7.6), Vector2(5.5, 7.4),
+		Vector2(-12.6, 2.1), Vector2(-12.6, 3.3), Vector2(-12.6, 4.5), Vector2(-12.6, 5.7),
+		Vector2(-10.8, 7.6), Vector2(-9.3, 8.4), Vector2(-7.7, 9.0), Vector2(-6.0, 9.3),
+		Vector2(-4.3, 9.4), Vector2(-2.6, 9.5), Vector2(-0.8, 9.5), Vector2(1.0, 9.6),
+		Vector2(2.8, 9.6), Vector2(4.6, 9.6), Vector2(6.4, 9.6), Vector2(8.2, 9.6),
+		Vector2(9.7, 9.5),
 	]
 	for i in range(paver_pts.size()):
 		var pt := paver_pts[i]
-		var rot_y := float(i) * 0.08 - 0.35
+		var rot_y := sin(float(i) * 0.45) * 0.14
 		paver_xf.append(Transform3D(Basis(Vector3.UP, rot_y), Vector3(pt.x, 0.04, pt.y)))
 	WorldBuilderUtils.create_multimesh(yard, "GardenSteppingStones", paver_mesh, paver_xf, false, 180.0)
 
-	# Solar garden bollards flanking walkway (emissive glow cap only, 0 dynamic lights!)
-	var m_steel := WorldBuilderUtils.get_mat("navy_steel")
+	# Solar garden bollards flanking entry walkway & sea-view path (pure emissive cap, 0 dynamic lights!)
 	var bollard_spots: Array[Vector3] = [
-		Vector3(-10.2, 0.0, -7.8),
-		Vector3(-6.9, 0.0, -7.8),
-		Vector3(-10.2, 0.0, -3.2),
-		Vector3(-10.2, 0.0, 0.6),
-		Vector3(-6.9, 0.0, 1.6),
-		Vector3(5.6, 0.0, 8.1),
+		Vector3(-15.5, 0.0, -2.95),
+		Vector3(-15.5, 0.0,  1.65),
+		Vector3(-12.4, 0.0, -2.95),
+		Vector3(-12.4, 0.0,  1.65),
+		Vector3(-14.6, 0.0,  9.20),
+		Vector3( -4.2, 0.0,  9.95),
+		Vector3(  3.8, 0.0, 10.10),
+		Vector3(  9.4, 0.0, 10.20),
 	]
 	for bp in bollard_spots:
-		WorldBuilderUtils.add_cylinder(yard, bp + Vector3(0.0, 0.30, 0.0), 0.065, 0.075, 0.60, m_steel, false, false, 8)
-		WorldBuilderUtils.add_cylinder(yard, bp + Vector3(0.0, 0.66, 0.0), 0.075, 0.075, 0.14, _bollard_glow_mat, false, false, 8)
-		WorldBuilderUtils.add_cylinder(yard, bp + Vector3(0.0, 0.76, 0.0), 0.03, 0.095, 0.07, m_steel, false, false, 8)
+		WorldBuilderUtils.add_cylinder(yard, bp + Vector3(0.0, 0.30, 0.0), 0.065, 0.075, 0.60, _m_navy, false, false, 8)
+		WorldBuilderUtils.add_cylinder(yard, bp + Vector3(0.0, 0.66, 0.0), 0.075, 0.075, 0.14, _porch_bulb_mat, false, false, 8)
+		WorldBuilderUtils.add_cylinder(yard, bp + Vector3(0.0, 0.76, 0.0), 0.03, 0.095, 0.07, _m_navy, false, false, 8)
 
-	# Trimmed coastal garden hedges inside North-East and East fence edges
-	WorldBuilderUtils.add_box(yard, Vector3(4.5, 0.38, -8.55), Vector3(11.6, 0.76, 0.85), _m_hedge, true, false)
-	WorldBuilderUtils.add_box(yard, Vector3(10.55, 0.38, -2.2), Vector3(0.85, 0.76, 11.4), _m_hedge, true, false)
+	# Trimmed coastal garden hedges inside North, East & SW perimeter fence edges
+	WorldBuilderUtils.add_box(yard, Vector3(3.2, 0.42, -16.85), Vector3(20.6, 0.84, 0.90), _m_hedge, true, false)
+	WorldBuilderUtils.add_box(yard, Vector3(13.85, 0.42, -6.2), Vector3(0.90, 0.84, 19.4), _m_hedge, true, false)
+	WorldBuilderUtils.add_box(yard, Vector3(-15.85, 0.36, 7.2), Vector3(0.80, 0.72, 7.2), _m_hedge, true, false)
 
 
-func _build_picket_fence_and_mailbox() -> void:
+func _build_perimeter_fence_gates_and_mailbox() -> void:
 	var fence := Node3D.new()
 	fence.name = "PerimeterPicketFence"
 	add_child(fence)
 
-	var m_white := WorldBuilderUtils.get_mat("white_paint")
-	var m_red := WorldBuilderUtils.get_mat("red_crimson")
-	var m_gold := WorldBuilderUtils.get_mat("gold")
-
-	# Fence segments [p0, p1] strictly inside [-11.3..+11.3, -9.3..+9.3]
-	# Open NW Jeep gate: North edge x in [-11.3, -6.2] OPEN (5.1m wide facing Jeep at (108,-135))
-	# Open West walkway gate: West edge z in [-4.2, +2.4] OPEN (6.6m wide meeting island concrete path)
+	# Perimeter strictly inside compound X[103.2..134.8], Z[-141.8..-112.2] -> local [-16.8..+14.8, -17.8..+11.8]
+	# West Fence openings:
+	#   1. Carport Driveway Gate: local Z in [-14.5..-8.0] (6.5m clear opening, World Z[-138.5..-132.0])
+	#   2. Main Pedestrian Gate:  local Z in [-2.4..+1.4]  (3.8m clear opening, centered World (103.0, 2.48, -124.5))
 	var segments: Array[Array] = [
-		[Vector2(-6.2, -9.3), Vector2(11.3, -9.3)],   # North fence East of Jeep gate
-		[Vector2(11.3, -9.3), Vector2(11.3, 9.3)],    # East fence
-		[Vector2(11.3, 9.3), Vector2(-11.3, 9.3)],    # South sea-facing low picket fence
-		[Vector2(-11.3, 9.3), Vector2(-11.3, 2.4)],   # West fence South wing
-		[Vector2(-11.3, -4.2), Vector2(-11.3, -9.3)], # West fence North wing
+		[Vector2(-16.8, -17.8), Vector2(14.8, -17.8)],  # North perimeter fence
+		[Vector2(14.8, -17.8), Vector2(14.8, 11.8)],    # East perimeter fence
+		[Vector2(14.8, 11.8), Vector2(-16.8, 11.8)],    # South sea-facing low picket fence
+		[Vector2(-16.8, -17.8), Vector2(-16.8, -14.7)], # West NW stub North of carport gate
+		[Vector2(-16.8, -7.8), Vector2(-16.8, -2.6)],   # West divider between carport & pedestrian gates
+		[Vector2(-16.8, 1.6), Vector2(-16.8, 11.8)],    # West SW wing South of pedestrian gate
 	]
 
 	var picket_mesh := BoxMesh.new()
-	picket_mesh.size = Vector3(0.09, 0.94, 0.04)
-	picket_mesh.material = m_white
+	picket_mesh.size = Vector3(0.09, 0.96, 0.04)
+	picket_mesh.material = _m_white
 	var picket_xf: Array[Transform3D] = []
 
 	var post_mesh := BoxMesh.new()
-	post_mesh.size = Vector3(0.18, 1.12, 0.18)
-	post_mesh.material = m_white
+	post_mesh.size = Vector3(0.18, 1.14, 0.18)
+	post_mesh.material = _m_white
 	var post_xf: Array[Transform3D] = []
 
 	for seg in segments:
@@ -190,23 +251,23 @@ func _build_picket_fence_and_mailbox() -> void:
 		var yaw := atan2(diff.x, diff.y)
 		var basis := Basis(Vector3.UP, yaw)
 
-		# Horizontal rails + solid collider along segment (collision_layer = 1)
+		# Solid fence collider on collision_layer = 1
 		var rail_body := StaticBody3D.new()
 		rail_body.collision_layer = 1
 		rail_body.collision_mask = 0
-		rail_body.position = Vector3(mid.x, 0.50, mid.y)
+		rail_body.position = Vector3(mid.x, 0.52, mid.y)
 		rail_body.rotation.y = yaw
 		var col := CollisionShape3D.new()
 		var shape := BoxShape3D.new()
-		shape.size = Vector3(0.22, 1.02, length)
+		shape.size = Vector3(0.22, 1.04, length)
 		col.shape = shape
 		rail_body.add_child(col)
 		fence.add_child(rail_body)
 
-		for ry in [0.24, 0.74]:
+		for ry: float in [0.24, 0.76]:
 			var rm := BoxMesh.new()
 			rm.size = Vector3(0.07, 0.07, length)
-			rm.material = m_white
+			rm.material = _m_white
 			var rmi := MeshInstance3D.new()
 			rmi.mesh = rm
 			rmi.position = Vector3(mid.x, ry, mid.y)
@@ -214,181 +275,346 @@ func _build_picket_fence_and_mailbox() -> void:
 			rmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			fence.add_child(rmi)
 
-		# Fence posts every ~2.6m
 		var n_posts := maxi(2, int(round(length / 2.6)) + 1)
 		for pi in range(n_posts):
 			var t := float(pi) / float(n_posts - 1)
 			var pt := a.lerp(b, t)
-			post_xf.append(Transform3D(Basis.IDENTITY, Vector3(pt.x, 0.56, pt.y)))
+			post_xf.append(Transform3D(Basis.IDENTITY, Vector3(pt.x, 0.57, pt.y)))
 
-		# Vertical white pickets every 0.28m (1 MultiMesh draw call!)
 		var n_pickets := maxi(2, int(floor(length / 0.28)))
 		for ki in range(1, n_pickets):
 			var t := float(ki) / float(n_pickets)
 			var pt := a.lerp(b, t)
-			picket_xf.append(Transform3D(basis, Vector3(pt.x, 0.50, pt.y)))
+			picket_xf.append(Transform3D(basis, Vector3(pt.x, 0.51, pt.y)))
 
 	WorldBuilderUtils.create_multimesh(fence, "PicketSlatsMultiMesh", picket_mesh, picket_xf, false, 260.0)
 	WorldBuilderUtils.create_multimesh(fence, "FencePostsMultiMesh", post_mesh, post_xf, true, 300.0)
 
-	# Tall White Gate Pillars with Red-Gold Naval Caps framing both openings
-	var gate_pillars: Array[Vector2] = [
-		Vector2(-11.3, -9.3),
-		Vector2(-6.2, -9.3),
-		Vector2(-11.3, -4.2),
-		Vector2(-11.3, 2.4),
+	# Carport Driveway Gate Pillars (clear 6.4m opening at X=103.2, Z[-138.7..-131.8])
+	var carport_pillars: Array[Vector2] = [
+		Vector2(-16.8, -14.7),
+		Vector2(-16.8, -7.8),
 	]
-	for gp in gate_pillars:
-		WorldBuilderUtils.add_box(fence, Vector3(gp.x, 0.72, gp.y), Vector3(0.42, 1.44, 0.42), m_white, true, true)
-		WorldBuilderUtils.add_box(fence, Vector3(gp.x, 1.49, gp.y), Vector3(0.52, 0.10, 0.52), m_red, false, false)
-		WorldBuilderUtils.add_box(fence, Vector3(gp.x, 1.59, gp.y), Vector3(0.24, 0.12, 0.24), m_gold, false, false)
+	for gp in carport_pillars:
+		WorldBuilderUtils.add_box(fence, Vector3(gp.x, 0.85, gp.y), Vector3(0.46, 1.70, 0.46), _m_white, true, true)
+		WorldBuilderUtils.add_box(fence, Vector3(gp.x, 1.76, gp.y), Vector3(0.56, 0.12, 0.56), _m_red, false, false)
+		WorldBuilderUtils.add_box(fence, Vector3(gp.x, 1.88, gp.y), Vector3(0.24, 0.14, 0.24), _m_gold, false, false)
 
-	# Red-White Naval Mailbox ("Hòm Thư Thủ Trưởng") next to NW Jeep Gate pillar
+	# Main Pedestrian Gate Arch at World (103.0, 2.48, -124.5) -> local (-16.8, 0.0, -0.5)
+	var ped_pillars: Array[Vector2] = [
+		Vector2(-16.8, -2.6),
+		Vector2(-16.8,  1.6),
+	]
+	for pp in ped_pillars:
+		WorldBuilderUtils.add_box(fence, Vector3(pp.x, 1.48, pp.y), Vector3(0.48, 2.96, 0.48), _m_white, true, true)
+		WorldBuilderUtils.add_box(fence, Vector3(pp.x, 0.20, pp.y), Vector3(0.56, 0.40, 0.56), _m_concrete, false, false)
+		WorldBuilderUtils.add_box(fence, Vector3(pp.x, 3.02, pp.y), Vector3(0.58, 0.12, 0.58), _m_red, false, false)
+		WorldBuilderUtils.add_box(fence, Vector3(pp.x, 3.16, pp.y), Vector3(0.20, 0.18, 0.20), _porch_bulb_mat, false, false)
+
+	# Overhead Gate Signboard Arch Beam & Framed Naval Signboard facing West (-X)
+	WorldBuilderUtils.add_box(fence, Vector3(-16.8, 2.96, -0.5), Vector3(0.34, 0.34, 4.65), _m_white, false, true)
+	WorldBuilderUtils.add_box(fence, Vector3(-16.8, 3.24, -0.5), Vector3(0.52, 0.18, 4.95), _m_roof, false, true)
+	# Crimson signboard with gold border facing West (-X)
+	WorldBuilderUtils.add_box(fence, Vector3(-16.96, 2.96, -0.5), Vector3(0.08, 0.56, 3.92), _m_gold, false, false)
+	WorldBuilderUtils.add_box(fence, Vector3(-17.00, 2.96, -0.5), Vector3(0.05, 0.46, 3.80), _m_red, false, false)
+	_add_sign_label(
+		fence,
+		"MainGateSignLabel",
+		"NHÀ CÔNG VỤ CHỈ HUY TRƯỞNG · QUỐC THÔNG",
+		Vector3(-17.05, 2.96, -0.5),
+		-PI * 0.5,
+		42,
+		0.0044,
+		Color(1.0, 0.92, 0.38),
+		4,
+		130.0
+	)
+
+	# Red-White Naval Mailbox ("Hom Thu Chi Huy Truong") right beside South Pedestrian Gate pillar
 	var mb := Node3D.new()
 	mb.name = "NavalMailbox"
-	mb.position = Vector3(-5.65, 0.0, -8.85)
+	mb.position = Vector3(-16.30, 0.0, 2.35)
 	fence.add_child(mb)
-	WorldBuilderUtils.add_box(mb, Vector3(0.0, 0.55, 0.0), Vector3(0.11, 1.10, 0.11), m_white, true, false)
-	WorldBuilderUtils.add_box(mb, Vector3(0.0, 1.16, 0.0), Vector3(0.32, 0.24, 0.44), m_red, false, true)
-	WorldBuilderUtils.add_box(mb, Vector3(0.0, 1.29, 0.0), Vector3(0.34, 0.06, 0.46), m_white, false, false)
-	WorldBuilderUtils.add_box(mb, Vector3(0.0, 1.16, -0.225), Vector3(0.24, 0.05, 0.02), m_white, false, false)
-	WorldBuilderUtils.add_box(mb, Vector3(0.175, 1.22, -0.08), Vector3(0.03, 0.18, 0.04), m_gold, false, false)
+	WorldBuilderUtils.add_box(mb, Vector3(0.0, 0.56, 0.0), Vector3(0.12, 1.12, 0.12), _m_white, true, false)
+	WorldBuilderUtils.add_box(mb, Vector3(0.0, 1.22, 0.0), Vector3(0.36, 0.30, 0.48), _m_red, false, true)
+	WorldBuilderUtils.add_box(mb, Vector3(0.0, 1.39, 0.0), Vector3(0.40, 0.06, 0.52), _m_white, false, false)
+	WorldBuilderUtils.add_box(mb, Vector3(-0.185, 1.26, 0.0), Vector3(0.02, 0.05, 0.28), _m_white, false, false)
+	WorldBuilderUtils.add_box(mb, Vector3(0.0, 1.28, -0.255), Vector3(0.04, 0.18, 0.03), _m_gold, false, false)
+	_add_sign_label(
+		mb,
+		"MailboxLabel",
+		"HÒM THƯ\nCHỈ HUY TRƯỞNG\nQUỐC THÔNG",
+		Vector3(-0.195, 1.16, 0.0),
+		-PI * 0.5,
+		22,
+		0.0022,
+		Color(1.0, 0.95, 0.72),
+		3,
+		48.0
+	)
 
 
-func _build_naval_villa_architecture() -> void:
+func _build_jeep_carport_and_parking_bay() -> void:
+	# NW Carport & Parking Bay: World X[103.0..113.0], Z[-140.5..-130.5] -> local X[-17.0..-7.0], Z[-16.5..-6.5]
+	# Jeep UAZ-469 spawns at World (108.5, 2.65, -135.2) -> local (-11.5, 0.25, -11.2), facing straight West (-X).
+	var cp := Node3D.new()
+	cp.name = "JeepCarportBay"
+	add_child(cp)
+
+	var pad_y := 0.08 # Matches World Y = 2.48 concrete Jeep driveway height!
+
+	# Reinforced concrete parking pad with flush West entry & beveled East/North/South edges
+	WorldBuilderUtils.add_slab_with_beveled_curbs(cp, -17.0, -7.0, -16.5, -6.5, pad_y, 0.10, _m_concrete, 0.0, 0.42, 14)
+
+	# Crisp painted white stall markings framing the UAZ-469 bay (center -11.5, -11.2)
+	WorldBuilderUtils.add_box(cp, Vector3(-11.5, pad_y + 0.005, -13.15), Vector3(5.6, 0.01, 0.12), _m_white, false, false)
+	WorldBuilderUtils.add_box(cp, Vector3(-11.5, pad_y + 0.005,  -9.25), Vector3(5.6, 0.01, 0.12), _m_white, false, false)
+	WorldBuilderUtils.add_box(cp, Vector3( -8.7, pad_y + 0.005, -11.20), Vector3(0.12, 0.01, 4.02), _m_white, false, false)
+
+	# Rear Wheel Stop strictly at World X = 110.9 -> local X = -9.10 (behind Jeep rear bumper at -9.56!)
+	WorldBuilderUtils.add_box(cp, Vector3(-9.10, pad_y + 0.06, -11.20), Vector3(0.22, 0.12, 2.20), _m_rubber, true, false, "CarportWheelStop")
+	for sz: float in [-0.75, -0.25, 0.25, 0.75]:
+		WorldBuilderUtils.add_box(cp, Vector3(-9.10, pad_y + 0.124, -11.20 + sz), Vector3(0.225, 0.012, 0.22), _m_yellow, false, false)
+
+	# 4 Corner Steel Canopy Columns placed strictly at outer bay corners (7.0m x 7.6m span -> NEVER blocks doors or turning!)
+	# Bottom of lowest overhead beam sits at pad_y + 3.20m = 3.28m -> exact 3.20m clear headroom!
+	var beam_bot_y := pad_y + 3.20 # 3.28m
+	var beam_h := 0.24
+	var beam_mid_y := beam_bot_y + beam_h * 0.5 # 3.40m
+	var col_h := beam_bot_y + beam_h - pad_y # 3.44m
+	var col_coords: Array[Vector2] = [
+		Vector2(-15.0, -15.0), # NW
+		Vector2( -8.0, -15.0), # NE
+		Vector2(-15.0,  -7.4), # SW
+		Vector2( -8.0,  -7.4), # SE
+	]
+	for cc in col_coords:
+		# Concrete pedestal collar + painted naval steel I-post
+		WorldBuilderUtils.add_box(cp, Vector3(cc.x, pad_y + 0.16, cc.y), Vector3(0.34, 0.32, 0.34), _m_white, false, false)
+		WorldBuilderUtils.add_box(cp, Vector3(cc.x, pad_y + col_h * 0.5, cc.y), Vector3(0.20, col_h, 0.20), _m_navy, true, true)
+
+	# Perimeter Steel Fascia Header Frame (bottom strictly at ly = 3.28m)
+	WorldBuilderUtils.add_box(cp, Vector3(-15.0, beam_mid_y, -11.20), Vector3(0.22, beam_h, 8.20), _m_navy, false, true)
+	WorldBuilderUtils.add_box(cp, Vector3( -8.0, beam_mid_y, -11.20), Vector3(0.22, beam_h, 8.20), _m_navy, false, true)
+	WorldBuilderUtils.add_box(cp, Vector3(-11.5, beam_mid_y, -15.00), Vector3(7.40, beam_h, 0.22), _m_navy, false, true)
+	WorldBuilderUtils.add_box(cp, Vector3(-11.5, beam_mid_y,  -7.40), Vector3(7.40, beam_h, 0.22), _m_navy, false, true)
+
+	# Timber Purlin Slats (MultiMeshInstance3D = 1 DC) + Gently Sloped Weatherproof Metal Canopy Roof
+	var purlin_mesh := BoxMesh.new()
+	purlin_mesh.size = Vector3(7.60, 0.14, 0.12)
+	purlin_mesh.material = _m_wood_trim
+	var purlin_xf: Array[Transform3D] = []
+	for pi in range(9):
+		var pz := -14.8 + float(pi) * 0.90
+		purlin_xf.append(Transform3D(Basis.IDENTITY, Vector3(-11.5, beam_bot_y + beam_h + 0.07, pz)))
+	WorldBuilderUtils.create_multimesh(cp, "CarportTimberPurlins", purlin_mesh, purlin_xf, false, 220.0)
+
+	var roof_slab := BoxMesh.new()
+	roof_slab.size = Vector3(7.90, 0.12, 8.40)
+	roof_slab.material = _m_roof_metal
+	var roof_mi := MeshInstance3D.new()
+	roof_mi.name = "CarportCanopyRoof"
+	roof_mi.mesh = roof_slab
+	roof_mi.position = Vector3(-11.5, beam_bot_y + beam_h + 0.22, -11.20)
+	roof_mi.rotation.x = -0.055 # Sheds tropical rain gently North
+	roof_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	cp.add_child(roof_mi)
+
+	# Emissive under-canopy LED light strips (0 dynamic lights!)
+	for lz: float in [-12.8, -9.6]:
+		WorldBuilderUtils.add_box(cp, Vector3(-11.5, beam_bot_y + 0.16, lz), Vector3(4.6, 0.05, 0.10), _porch_bulb_mat, false, false)
+
+	# Carport West Fascia Signboard: "BÃI ĐỖ XE CHỈ HUY · UAZ-469"
+	WorldBuilderUtils.add_box(cp, Vector3(-15.14, beam_mid_y + 0.04, -11.20), Vector3(0.06, 0.44, 3.60), _m_gold, false, false)
+	WorldBuilderUtils.add_box(cp, Vector3(-15.17, beam_mid_y + 0.04, -11.20), Vector3(0.04, 0.36, 3.48), _m_navy, false, false)
+	_add_sign_label(
+		cp,
+		"CarportSignLabel",
+		"BÃI ĐỖ XE CHỈ HUY · UAZ-469",
+		Vector3(-15.22, beam_mid_y + 0.04, -11.20),
+		-PI * 0.5,
+		42,
+		0.0046,
+		Color(1.0, 0.92, 0.40),
+		4,
+		135.0
+	)
+
+
+func _build_two_wing_family_villa() -> void:
+	# 2-Wing Family Villa strictly within World X[114..132], Z[-137..-123] -> local X[-6.0..+12.0], Z[-13.0..+1.0]
 	var villa := Node3D.new()
 	villa.name = "NavalVillaStructure"
 	add_child(villa)
 
-	var m_cream := WorldBuilderUtils.get_mat("stucco_cream")
-	var m_white := WorldBuilderUtils.get_mat("white_paint")
-	var m_roof := WorldBuilderUtils.get_mat("roof_red")
-	var m_conc := WorldBuilderUtils.get_mat("concrete")
-	var m_navy := WorldBuilderUtils.get_mat("navy_steel")
-	var m_gold := WorldBuilderUtils.get_mat("gold")
-	var m_red := WorldBuilderUtils.get_mat("red_crimson")
-
-	# Villa center: x = +3.0, z = -2.1 -> footprint x in [-2.8, +8.8] (11.6m), z in [-6.8, +2.6] (9.4m)
-	var vx := 3.0
-	var vz := -2.1
-	var vw := 11.6
-	var vd := 9.4
 	var plinth_h := 0.45
-	var wall_h := 3.55
-	var eave_y := plinth_h + wall_h # 4.00m
 
-	# Concrete plinth foundation + subtle navy baseboard trim
-	WorldBuilderUtils.add_box(villa, Vector3(vx, plinth_h * 0.5, vz), Vector3(vw + 0.3, plinth_h, vd + 0.3), m_conc, true, true, "VillaPlinth")
-	WorldBuilderUtils.add_box(villa, Vector3(vx, plinth_h + 0.14, vz), Vector3(vw + 0.12, 0.28, vd + 0.12), m_navy, false, false)
+	# --- WING A (South Main Wing: Living Room, Dining & Study) X[-6.0..+12.0] (18.0m), Z[-6.5..+1.0] (7.5m) ---
+	var ax := 3.0
+	var az := -2.75
+	var aw := 18.0
+	var ad := 7.5
+	var aw_h := 3.60
+	var a_eave_y := plinth_h + aw_h # 4.05m
 
-	# Main Cream Stucco Villa Core (solid collider on collision_layer = 1)
-	WorldBuilderUtils.add_box(villa, Vector3(vx, plinth_h + wall_h * 0.5, vz), Vector3(vw, wall_h, vd), m_cream, true, true, "VillaMainBody")
+	WorldBuilderUtils.add_box(villa, Vector3(ax, plinth_h * 0.5, az), Vector3(aw + 0.32, plinth_h, ad + 0.32), _m_concrete, true, true, "VillaPlinthMain")
+	WorldBuilderUtils.add_box(villa, Vector3(ax, plinth_h + 0.14, az), Vector3(aw + 0.12, 0.28, ad + 0.12), _m_navy, false, false)
+	WorldBuilderUtils.add_box(villa, Vector3(ax, plinth_h + aw_h * 0.5, az), Vector3(aw, aw_h, ad), _m_cream, true, true, "VillaBodyMain")
+	WorldBuilderUtils.add_box(villa, Vector3(ax, a_eave_y - 0.12, az), Vector3(aw + 0.38, 0.24, ad + 0.38), _m_white, false, false)
+	for cx: float in [ax - aw * 0.5, ax + aw * 0.5]:
+		for cz: float in [az - ad * 0.5, az + ad * 0.5]:
+			WorldBuilderUtils.add_box(villa, Vector3(cx, plinth_h + aw_h * 0.5, cz), Vector3(0.36, aw_h + 0.08, 0.36), _m_white, false, false)
 
-	# Crisp White Corner Pilasters & Top Cornice Band
-	for cx in [vx - vw * 0.5, vx + vw * 0.5]:
-		for cz in [vz - vd * 0.5, vz + vd * 0.5]:
-			WorldBuilderUtils.add_box(villa, Vector3(cx, plinth_h + wall_h * 0.5, cz), Vector3(0.36, wall_h + 0.08, 0.36), m_white, false, false)
-	WorldBuilderUtils.add_box(villa, Vector3(vx, eave_y - 0.12, vz), Vector3(vw + 0.35, 0.24, vd + 0.35), m_white, false, false)
-
-	# Pitched Red Vietnamese Tiled Roof (true pitched gable + overhangs + golden ridge cap!)
-	var roof_overhang_x := vw + 1.8 # 13.4m E-W length
-	var half_span_z := vd * 0.5 + 1.15 # 5.85m half span N-S
-	var ridge_rise := 2.35
-	var slope_len := sqrt(half_span_z * half_span_z + ridge_rise * ridge_rise)
-	var slope_angle := atan2(ridge_rise, half_span_z)
-
-	# North & South pitched tiled roof slopes
-	for side_z in [-1.0, 1.0]:
-		var slope_mesh := BoxMesh.new()
-		slope_mesh.size = Vector3(roof_overhang_x, 0.22, slope_len + 0.20)
-		slope_mesh.material = m_roof
+	# Wing A Pitched Red Clay Tiled Roof (E-W ridge)
+	var a_over_x := aw + 1.8
+	var a_half_z := ad * 0.5 + 1.05
+	var a_rise := 2.20
+	var a_slope_len := sqrt(a_half_z * a_half_z + a_rise * a_rise)
+	var a_slope_ang := atan2(a_rise, a_half_z)
+	for side_z: float in [-1.0, 1.0]:
+		var sm := BoxMesh.new()
+		sm.size = Vector3(a_over_x, 0.22, a_slope_len + 0.18)
+		sm.material = _m_roof
 		var smi := MeshInstance3D.new()
-		smi.mesh = slope_mesh
-		smi.position = Vector3(vx, eave_y + ridge_rise * 0.5, vz + side_z * (half_span_z * 0.5))
-		smi.rotation.x = side_z * slope_angle
+		smi.mesh = sm
+		smi.position = Vector3(ax, a_eave_y + a_rise * 0.5, az + side_z * (a_half_z * 0.5))
+		smi.rotation.x = side_z * a_slope_ang
 		smi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 		villa.add_child(smi)
+	WorldBuilderUtils.add_box(villa, Vector3(ax, a_eave_y + a_rise + 0.08, az), Vector3(a_over_x + 0.24, 0.26, 0.34), _m_roof, false, true)
+	WorldBuilderUtils.add_box(villa, Vector3(ax, a_eave_y + a_rise + 0.23, az), Vector3(a_over_x + 0.30, 0.08, 0.18), _m_white, false, false)
 
-	# Roof Ridge Beam & Vietnamese Terracotta Finial Trim
-	WorldBuilderUtils.add_box(villa, Vector3(vx, eave_y + ridge_rise + 0.08, vz), Vector3(roof_overhang_x + 0.24, 0.26, 0.34), m_roof, false, true)
-	WorldBuilderUtils.add_box(villa, Vector3(vx, eave_y + ridge_rise + 0.23, vz), Vector3(roof_overhang_x + 0.30, 0.08, 0.18), m_white, false, false)
-
-	# Triangular Cream Gable End Walls (East & West ends closing the pitched roof cleanly!)
-	var gable_mesh := _build_gable_prism_mesh(vd, ridge_rise, 0.24, m_cream)
-	for side_x in [-1.0, 1.0]:
+	var gable_a := _build_gable_prism_mesh(ad, a_rise, 0.24, _m_cream)
+	for side_x: float in [-1.0, 1.0]:
 		var gmi := MeshInstance3D.new()
-		gmi.mesh = gable_mesh
-		gmi.position = Vector3(vx + side_x * (vw * 0.5 - 0.10), eave_y, vz)
+		gmi.mesh = gable_a
+		gmi.position = Vector3(ax + side_x * (aw * 0.5 - 0.10), a_eave_y, az)
 		gmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 		villa.add_child(gmi)
-		# Decorative circular coastal attic louver vent on each gable
 		WorldBuilderUtils.add_cylinder(
 			villa,
-			Vector3(vx + side_x * (vw * 0.5 + 0.04), eave_y + ridge_rise * 0.45, vz),
-			0.44, 0.44, 0.10, m_white, false, false, 12
+			Vector3(ax + side_x * (aw * 0.5 + 0.04), a_eave_y + a_rise * 0.46, az),
+			0.44, 0.44, 0.10, _m_white, false, false, 12
 		).rotation.z = PI * 0.5
 		WorldBuilderUtils.add_cylinder(
 			villa,
-			Vector3(vx + side_x * (vw * 0.5 + 0.07), eave_y + ridge_rise * 0.45, vz),
-			0.34, 0.34, 0.08, _m_shutter_teal, false, false, 12
+			Vector3(ax + side_x * (aw * 0.5 + 0.07), a_eave_y + a_rise * 0.46, az),
+			0.34, 0.34, 0.08, _m_shutter_green, false, false, 12
 		).rotation.z = PI * 0.5
 
-	# Front Entrance Door on West Facade (x = vx - vw*0.5 = -2.80, z = -1.20) facing West/SW
-	var door_x := vx - vw * 0.5 - 0.05
-	var door_z := -1.20
-	# Crisp white doorframe + polished mahogany double door + brass handles + glass transom
-	WorldBuilderUtils.add_box(villa, Vector3(door_x, plinth_h + 1.25, door_z), Vector3(0.18, 2.50, 1.92), m_white, false, false)
-	WorldBuilderUtils.add_box(villa, Vector3(door_x - 0.03, plinth_h + 1.12, door_z - 0.42), Vector3(0.12, 2.22, 0.80), _m_wood_dark, false, false)
-	WorldBuilderUtils.add_box(villa, Vector3(door_x - 0.03, plinth_h + 1.12, door_z + 0.42), Vector3(0.12, 2.22, 0.80), _m_wood_dark, false, false)
-	# Warm glowing glass panels in top half of doors & transom
-	WorldBuilderUtils.add_box(villa, Vector3(door_x - 0.06, plinth_h + 1.56, door_z - 0.42), Vector3(0.06, 0.78, 0.54), _villa_window_mat, false, false)
-	WorldBuilderUtils.add_box(villa, Vector3(door_x - 0.06, plinth_h + 1.56, door_z + 0.42), Vector3(0.06, 0.78, 0.54), _villa_window_mat, false, false)
-	WorldBuilderUtils.add_box(villa, Vector3(door_x - 0.05, plinth_h + 2.34, door_z), Vector3(0.08, 0.28, 1.66), _villa_window_mat, false, false)
-	# Brass door handles & Commander House red-gold nameplate
-	WorldBuilderUtils.add_box(villa, Vector3(door_x - 0.11, plinth_h + 1.02, door_z - 0.10), Vector3(0.05, 0.22, 0.04), m_gold, false, false)
-	WorldBuilderUtils.add_box(villa, Vector3(door_x - 0.11, plinth_h + 1.02, door_z + 0.10), Vector3(0.05, 0.22, 0.04), m_gold, false, false)
-	WorldBuilderUtils.add_box(villa, Vector3(door_x - 0.04, plinth_h + 1.92, door_z + 1.32), Vector3(0.06, 0.34, 0.62), m_red, false, false)
-	WorldBuilderUtils.add_box(villa, Vector3(door_x - 0.06, plinth_h + 1.92, door_z + 1.32), Vector3(0.04, 0.24, 0.52), m_gold, false, false)
+	# --- WING B (North Bedroom Wing: Master, Kids & Bath) X[-5.4..+11.4] (16.8m), Z[-13.0..-6.5] (6.5m) ---
+	var bx := 3.0
+	var bz := -9.75
+	var bw := 16.8
+	var bd := 6.5
+	var bw_h := 3.45
+	var b_eave_y := plinth_h + bw_h # 3.90m
 
-	# Warm Night-Glowing Windows with White Frames & Coastal Teal Louvered Shutters
-	# South sea-view facade (facing SSN-189!)
-	for wx in [0.1, 3.0, 5.9]:
-		_add_villa_window(villa, Vector3(wx, plinth_h + 1.92, vz + vd * 0.5 + 0.04), 0.0, 1.75, 1.45)
-	# North facade (facing Jeep & island plaza)
-	for wx in [-0.2, 3.0, 6.2]:
-		_add_villa_window(villa, Vector3(wx, plinth_h + 1.92, vz - vd * 0.5 - 0.04), PI, 1.65, 1.35)
-	# West facade North window (beside front door)
-	_add_villa_window(villa, Vector3(vx - vw * 0.5 - 0.04, plinth_h + 1.92, -4.75), -PI * 0.5, 1.60, 1.35)
+	WorldBuilderUtils.add_box(villa, Vector3(bx, plinth_h * 0.5, bz), Vector3(bw + 0.30, plinth_h, bd + 0.30), _m_concrete, true, true, "VillaPlinthNorth")
+	WorldBuilderUtils.add_box(villa, Vector3(bx, plinth_h + 0.14, bz), Vector3(bw + 0.12, 0.28, bd + 0.12), _m_navy, false, false)
+	WorldBuilderUtils.add_box(villa, Vector3(bx, plinth_h + bw_h * 0.5, bz), Vector3(bw, bw_h, bd), _m_cream, true, true, "VillaBodyNorth")
+	WorldBuilderUtils.add_box(villa, Vector3(bx, b_eave_y - 0.12, bz), Vector3(bw + 0.36, 0.24, bd + 0.36), _m_white, false, false)
+	for cx: float in [bx - bw * 0.5, bx + bw * 0.5]:
+		WorldBuilderUtils.add_box(villa, Vector3(cx, plinth_h + bw_h * 0.5, bz - bd * 0.5), Vector3(0.34, bw_h + 0.08, 0.34), _m_white, false, false)
+
+	# Wing B Pitched Red Clay Tiled Roof (E-W parallel twin gable, classic Vietnamese coastal compound!)
+	var b_over_x := bw + 1.6
+	var b_half_z := bd * 0.5 + 1.00
+	var b_rise := 2.00
+	var b_slope_len := sqrt(b_half_z * b_half_z + b_rise * b_rise)
+	var b_slope_ang := atan2(b_rise, b_half_z)
+	for side_z: float in [-1.0, 1.0]:
+		var sm2 := BoxMesh.new()
+		sm2.size = Vector3(b_over_x, 0.20, b_slope_len + 0.16)
+		sm2.material = _m_roof
+		var smi2 := MeshInstance3D.new()
+		smi2.mesh = sm2
+		smi2.position = Vector3(bx, b_eave_y + b_rise * 0.5, bz + side_z * (b_half_z * 0.5))
+		smi2.rotation.x = side_z * b_slope_ang
+		smi2.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+		villa.add_child(smi2)
+	WorldBuilderUtils.add_box(villa, Vector3(bx, b_eave_y + b_rise + 0.07, bz), Vector3(b_over_x + 0.22, 0.24, 0.32), _m_roof, false, true)
+	WorldBuilderUtils.add_box(villa, Vector3(bx, b_eave_y + b_rise + 0.21, bz), Vector3(b_over_x + 0.28, 0.07, 0.16), _m_white, false, false)
+
+	var gable_b := _build_gable_prism_mesh(bd, b_rise, 0.22, _m_cream)
+	for side_x: float in [-1.0, 1.0]:
+		var gmi2 := MeshInstance3D.new()
+		gmi2.mesh = gable_b
+		gmi2.position = Vector3(bx + side_x * (bw * 0.5 - 0.10), b_eave_y, bz)
+		gmi2.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+		villa.add_child(gmi2)
+
+	# Front Entrance Double Door on West Facade (lx = -6.0, lz = -1.0 -> aligns with InteriorManager (113.2, 2.85, -125.0)!)
+	var door_x := ax - aw * 0.5 - 0.04
+	var door_z := -1.00
+	WorldBuilderUtils.add_box(villa, Vector3(door_x, plinth_h + 1.28, door_z), Vector3(0.18, 2.56, 2.00), _m_white, false, false)
+	WorldBuilderUtils.add_box(villa, Vector3(door_x - 0.03, plinth_h + 1.14, door_z - 0.44), Vector3(0.12, 2.26, 0.84), _m_wood_dark, false, false)
+	WorldBuilderUtils.add_box(villa, Vector3(door_x - 0.03, plinth_h + 1.14, door_z + 0.44), Vector3(0.12, 2.26, 0.84), _m_wood_dark, false, false)
+	WorldBuilderUtils.add_box(villa, Vector3(door_x - 0.06, plinth_h + 1.58, door_z - 0.44), Vector3(0.06, 0.80, 0.56), _m_window_glow, false, false)
+	WorldBuilderUtils.add_box(villa, Vector3(door_x - 0.06, plinth_h + 1.58, door_z + 0.44), Vector3(0.06, 0.80, 0.56), _m_window_glow, false, false)
+	WorldBuilderUtils.add_box(villa, Vector3(door_x - 0.05, plinth_h + 2.38, door_z), Vector3(0.08, 0.28, 1.72), _m_window_glow, false, false)
+	WorldBuilderUtils.add_box(villa, Vector3(door_x - 0.11, plinth_h + 1.04, door_z - 0.10), Vector3(0.05, 0.22, 0.04), _m_gold, false, false)
+	WorldBuilderUtils.add_box(villa, Vector3(door_x - 0.11, plinth_h + 1.04, door_z + 0.10), Vector3(0.05, 0.22, 0.04), _m_gold, false, false)
+
+	# Crisp Crimson-Gold Front Door Nameplate + Label3D
+	WorldBuilderUtils.add_box(villa, Vector3(door_x - 0.04, plinth_h + 1.92, door_z + 1.42), Vector3(0.06, 0.42, 0.86), _m_gold, false, false)
+	WorldBuilderUtils.add_box(villa, Vector3(door_x - 0.06, plinth_h + 1.92, door_z + 1.42), Vector3(0.04, 0.34, 0.78), _m_red, false, false)
+	_add_sign_label(
+		villa,
+		"FrontDoorNameplateLabel",
+		"NHÀ CÔNG VỤ\nCHỈ HUY TRƯỞNG · QUỐC THÔNG",
+		Vector3(door_x - 0.10, plinth_h + 1.92, door_z + 1.42),
+		-PI * 0.5,
+		22,
+		0.0020,
+		Color(1.0, 0.94, 0.42),
+		3,
+		45.0
+	)
+
+	# Warm Night-Glowing Coastal Windows with White Frames & Green-Teal Shutters
+	# South sea-view facade overlooking veranda & Kilo 636 naval harbor
+	for wx: float in [-3.1, 0.9, 5.1, 9.2]:
+		_add_villa_window(villa, Vector3(wx, plinth_h + 1.96, az + ad * 0.5 + 0.04), 0.0, 2.05, 1.52)
+	# North facade (Master & Kids bedrooms + Bath)
+	for wx: float in [-2.6, 1.2, 4.9, 8.8]:
+		_add_villa_window(villa, Vector3(wx, plinth_h + 1.88, bz - bd * 0.5 - 0.04), PI, 1.75, 1.38)
+	# West facade windows (Main wing beside door + North bedroom wing overlooking carport)
+	_add_villa_window(villa, Vector3(ax - aw * 0.5 - 0.04, plinth_h + 1.92, -4.45), -PI * 0.5, 1.70, 1.38)
+	_add_villa_window(villa, Vector3(bx - bw * 0.5 - 0.04, plinth_h + 1.88, -9.80), -PI * 0.5, 1.70, 1.35)
 	# East facade windows
-	for wz in [-4.2, 0.1]:
-		_add_villa_window(villa, Vector3(vx + vw * 0.5 + 0.04, plinth_h + 1.92, wz), PI * 0.5, 1.60, 1.35)
+	_add_villa_window(villa, Vector3(ax + aw * 0.5 + 0.04, plinth_h + 1.92, -2.75), PI * 0.5, 1.80, 1.42)
+	_add_villa_window(villa, Vector3(bx + bw * 0.5 + 0.04, plinth_h + 1.88, -9.75), PI * 0.5, 1.80, 1.38)
 
-	# Register villa core into hardware ArrayOccluder3D (world-space AABB!)
+	# Split-AC outdoor units on North-East service wall (uses shared WorldBuilderUtils materials!)
+	WorldBuilderUtils.add_ac_unit(villa, Vector3(6.8, plinth_h + 1.05, bz - bd * 0.5), PI)
+	WorldBuilderUtils.add_ac_unit(villa, Vector3(-0.6, plinth_h + 1.05, bz - bd * 0.5), PI)
+
+	# Register both villa wings into hardware ArrayOccluder3D (world-space AABBs!)
 	occluder_boxes.append(AABB(
-		global_position + Vector3(vx - vw * 0.5 + 0.2, 0.0, vz - vd * 0.5 + 0.2),
-		Vector3(vw - 0.4, eave_y - 0.1, vd - 0.4)
+		global_position + Vector3(ax - aw * 0.5 + 0.25, 0.0, az - ad * 0.5 + 0.25),
+		Vector3(aw - 0.50, a_eave_y - 0.10, ad - 0.50)
+	))
+	occluder_boxes.append(AABB(
+		global_position + Vector3(bx - bw * 0.5 + 0.25, 0.0, bz - bd * 0.5 + 0.25),
+		Vector3(bw - 0.50, b_eave_y - 0.10, bd - 0.50)
 	))
 
 
 func _add_villa_window(parent: Node3D, pos: Vector3, rot_y: float, w: float, h: float) -> void:
-	var m_white := WorldBuilderUtils.get_mat("white_paint")
 	var wn := Node3D.new()
 	wn.position = pos
 	wn.rotation.y = rot_y
 	parent.add_child(wn)
 
-	# Outer white frame & sill
-	WorldBuilderUtils.add_box(wn, Vector3(0.0, 0.0, 0.0), Vector3(w + 0.16, h + 0.16, 0.10), m_white, false, false)
-	WorldBuilderUtils.add_box(wn, Vector3(0.0, -h * 0.5 - 0.10, 0.06), Vector3(w + 0.30, 0.10, 0.22), m_white, false, false)
-	# Warm night-emissive window glass
-	WorldBuilderUtils.add_box(wn, Vector3(0.0, 0.0, 0.03), Vector3(w - 0.04, h - 0.04, 0.06), _villa_window_mat, false, false)
-	# Cross mullions
-	WorldBuilderUtils.add_box(wn, Vector3(0.0, 0.0, 0.06), Vector3(0.06, h, 0.04), m_white, false, false)
-	WorldBuilderUtils.add_box(wn, Vector3(0.0, 0.05, 0.06), Vector3(w, 0.06, 0.04), m_white, false, false)
-	# Louvered teal wooden shutters flanking window
-	var sh_w := w * 0.34
-	WorldBuilderUtils.add_box(wn, Vector3(-w * 0.5 - sh_w * 0.5 - 0.08, 0.0, 0.04), Vector3(sh_w, h + 0.06, 0.06), _m_shutter_teal, false, false)
-	WorldBuilderUtils.add_box(wn, Vector3( w * 0.5 + sh_w * 0.5 + 0.08, 0.0, 0.04), Vector3(sh_w, h + 0.06, 0.06), _m_shutter_teal, false, false)
+	WorldBuilderUtils.add_box(wn, Vector3(0.0, 0.0, 0.0), Vector3(w + 0.16, h + 0.16, 0.10), _m_white, false, false)
+	WorldBuilderUtils.add_box(wn, Vector3(0.0, -h * 0.5 - 0.10, 0.06), Vector3(w + 0.30, 0.10, 0.22), _m_white, false, false)
+	WorldBuilderUtils.add_box(wn, Vector3(0.0, 0.0, 0.03), Vector3(w - 0.04, h - 0.04, 0.06), _m_window_glow, false, false)
+	WorldBuilderUtils.add_box(wn, Vector3(0.0, 0.0, 0.06), Vector3(0.06, h, 0.04), _m_white, false, false)
+	WorldBuilderUtils.add_box(wn, Vector3(0.0, 0.05, 0.06), Vector3(w, 0.06, 0.04), _m_white, false, false)
+	var sh_w := w * 0.32
+	WorldBuilderUtils.add_box(wn, Vector3(-w * 0.5 - sh_w * 0.5 - 0.08, 0.0, 0.04), Vector3(sh_w, h + 0.06, 0.06), _m_shutter_green, false, false)
+	WorldBuilderUtils.add_box(wn, Vector3( w * 0.5 + sh_w * 0.5 + 0.08, 0.0, 0.04), Vector3(sh_w, h + 0.06, 0.06), _m_shutter_green, false, false)
 
 
 func _build_gable_prism_mesh(base_width_z: float, peak_h: float, thick_x: float, mat: Material) -> ArrayMesh:
@@ -399,19 +625,16 @@ func _build_gable_prism_mesh(base_width_z: float, peak_h: float, thick_x: float,
 	var n_north := Vector3(0.0, hz, -peak_h).normalized()
 	var n_south := Vector3(0.0, hz,  peak_h).normalized()
 
-	# East (+X) triangle — outward CW winding, crisp flat +X normal
 	st.set_normal(Vector3.RIGHT)
 	st.add_vertex(Vector3(hx, 0.0, hz))
 	st.add_vertex(Vector3(hx, peak_h, 0.0))
 	st.add_vertex(Vector3(hx, 0.0, -hz))
 
-	# West (-X) triangle — outward CW winding, crisp flat -X normal
 	st.set_normal(Vector3.LEFT)
 	st.add_vertex(Vector3(-hx, 0.0, -hz))
 	st.add_vertex(Vector3(-hx, peak_h, 0.0))
 	st.add_vertex(Vector3(-hx, 0.0, hz))
 
-	# North (-Z, +Y) slope quad — outward CW winding
 	st.set_normal(n_north)
 	st.add_vertex(Vector3(-hx, 0.0, -hz))
 	st.add_vertex(Vector3( hx, peak_h, 0.0))
@@ -420,7 +643,6 @@ func _build_gable_prism_mesh(base_width_z: float, peak_h: float, thick_x: float,
 	st.add_vertex(Vector3( hx, 0.0, -hz))
 	st.add_vertex(Vector3( hx, peak_h, 0.0))
 
-	# South (+Z, +Y) slope quad — outward CW winding
 	st.set_normal(n_south)
 	st.add_vertex(Vector3( hx, 0.0, hz))
 	st.add_vertex(Vector3(-hx, peak_h, 0.0))
@@ -429,109 +651,170 @@ func _build_gable_prism_mesh(base_width_z: float, peak_h: float, thick_x: float,
 	st.add_vertex(Vector3(-hx, 0.0, hz))
 	st.add_vertex(Vector3(-hx, peak_h, 0.0))
 
-	var am := st.commit()
+	var arrs := st.commit_to_arrays()
+	var am := ArrayMesh.new()
+	am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrs)
 	am.surface_set_material(0, mat)
+	am.set_meta("cpu_arrays", arrs)
 	return am
 
 
-func _build_sea_view_deck_and_tea_set() -> void:
+func _build_porch_veranda_and_rattan_tea_set() -> void:
+	# West Entry Porch + Grand Ocean-View Timber Veranda:
+	#   West Entry Porch: local X[-8.6..-6.0], Z[-3.4..+1.0] (World X[111.4..114.0], Z[-127.4..-123.0])
+	#   Ocean-View Timber Veranda: local X[-9.0..+11.5], Z[+1.0..+7.5] (World X[111.0..131.5], Z[-123.0..-116.5])
+	#   Keeps World (118.0, 2.95, -118.5) -> local (-2.0, 0.55, +5.5) and (116.8, 2.95, -119.6) 100% CLEAR for Player spawn!
 	var deck := Node3D.new()
 	deck.name = "SeaViewDeckAndPorch"
 	add_child(deck)
 
-	var m_white := WorldBuilderUtils.get_mat("white_paint")
-	var m_roof := WorldBuilderUtils.get_mat("roof_red")
 	var deck_y := 0.45
 
-	# Wrap-around Elevated Wooden Deck:
-	# 1. West Entry Porch: x in [-5.8, -2.8], z in [-3.4, +2.6] (top at y = 0.45)
-	WorldBuilderUtils.add_box(deck, Vector3(-4.3, deck_y * 0.5, -0.4), Vector3(3.0, deck_y, 6.0), _m_wood_deck, true, true, "WestEntryPorch")
-	# 2. South-West Sea-View Deck facing SSN-189: x in [-5.8, +8.4], z in [+2.6, +6.4] (top at y = 0.45)
-	WorldBuilderUtils.add_box(deck, Vector3(1.3, deck_y * 0.5, 4.5), Vector3(14.2, deck_y, 3.8), _m_wood_deck, true, true, "SouthSeaViewDeck")
+	# 1. West Entry Porch (top Y = 0.45 -> World 2.85m, meets DOOR_LOCAL_POS (-6.80, 0.45, -1.00))
+	WorldBuilderUtils.add_box(deck, Vector3(-7.30, deck_y * 0.5, -1.20), Vector3(2.60, deck_y, 4.40), _m_wood_deck, true, true, "WestEntryPorch")
+	# 2. Grand Ocean-View Timber Veranda (20.5m x 6.5m, top Y = 0.45 -> World 2.85m)
+	WorldBuilderUtils.add_box(deck, Vector3(1.25, deck_y * 0.5, 4.25), Vector3(20.50, deck_y, 6.50), _m_wood_deck, true, true, "SouthSeaViewVeranda")
 
-	# Smooth walkable front stairs + ramp on West porch leading down to stone walkway (x=-5.8 -> -6.8, z in [-2.6, +0.2])
-	WorldBuilderUtils.add_box(deck, Vector3(-6.05, 0.15, -1.2), Vector3(0.50, 0.30, 2.8), _m_wood_trim, false, true)
-	WorldBuilderUtils.add_box(deck, Vector3(-6.45, 0.08, -1.2), Vector3(0.45, 0.16, 2.8), _m_wood_trim, false, true)
-	WorldBuilderUtils.add_ramp(deck, Vector3(-6.75, 0.02, -1.2), Vector3(-5.75, deck_y, -1.2), 2.8, _m_wood_trim, 0.18)
+	# Smooth walkable front stairs + ramp on West Entry Porch down to Stone Landing (lx = -8.6 -> -9.5, lz = -1.0)
+	WorldBuilderUtils.add_box(deck, Vector3(-8.82, 0.16, -1.00), Vector3(0.46, 0.32, 3.00), _m_wood_trim, false, true)
+	WorldBuilderUtils.add_box(deck, Vector3(-9.20, 0.09, -1.00), Vector3(0.42, 0.18, 3.00), _m_wood_trim, false, true)
+	WorldBuilderUtils.add_ramp(deck, Vector3(-9.48, 0.04, -1.00), Vector3(-8.55, deck_y, -1.00), 3.00, _m_wood_trim, 0.18)
 
-	# Second smooth garden step down from SW deck edge (x=-3.2, z=+6.4 -> +7.2)
-	WorldBuilderUtils.add_box(deck, Vector3(-3.2, 0.14, 6.65), Vector3(2.4, 0.28, 0.48), _m_wood_trim, false, true)
-	WorldBuilderUtils.add_ramp(deck, Vector3(-3.2, 0.02, 7.20), Vector3(-3.2, deck_y, 6.35), 2.4, _m_wood_trim, 0.18)
+	# Wide South garden stairs + ramp descending from Veranda center-west (lx = -2.0, lz = +7.5 -> +8.4)
+	WorldBuilderUtils.add_box(deck, Vector3(-2.00, 0.15, 7.72), Vector3(3.00, 0.30, 0.46), _m_wood_trim, false, true)
+	WorldBuilderUtils.add_box(deck, Vector3(-2.00, 0.08, 8.12), Vector3(3.00, 0.16, 0.42), _m_wood_trim, false, true)
+	WorldBuilderUtils.add_ramp(deck, Vector3(-2.00, 0.02, 8.38), Vector3(-2.00, deck_y, 7.45), 3.00, _m_wood_trim, 0.18)
 
-	# Crisp White Wooden Porch Columns supporting West Entry Awning & South Sea-View Pergola
+	# White Porch & Veranda Columns (carefully spaced clear of Player spawn (-2.0, +5.5) and Port-View Cam (+3.0, +7.8)!)
 	var col_pts: Array[Vector2] = [
-		Vector2(-5.55, -3.15),
-		Vector2(-5.55, 0.65),
-		Vector2(-5.55, 6.15),
-		Vector2(-1.40, 6.15),
-		Vector2(3.40, 6.15),
-		Vector2(8.15, 6.15),
+		Vector2(-8.40, -3.20),
+		Vector2(-8.40,  0.80),
+		Vector2(-8.75,  7.22),
+		Vector2(-4.60,  7.22),
+		Vector2( 1.40,  7.22),
+		Vector2( 6.40,  7.22),
+		Vector2(11.25,  7.22),
 	]
 	for cp in col_pts:
-		WorldBuilderUtils.add_box(deck, Vector3(cp.x, deck_y + 1.50, cp.y), Vector3(0.20, 3.00, 0.20), m_white, true, true)
+		WorldBuilderUtils.add_box(deck, Vector3(cp.x, deck_y + 1.52, cp.y), Vector3(0.20, 3.04, 0.20), _m_white, true, true)
 
-	# Sloped Porch Roof Canopy over West Front Entrance
+	# Sloped Red Tiled Awning over West Entry Porch
 	var porch_roof := BoxMesh.new()
-	porch_roof.size = Vector3(3.4, 0.14, 6.6)
-	porch_roof.material = m_roof
+	porch_roof.size = Vector3(3.15, 0.14, 5.10)
+	porch_roof.material = _m_roof
 	var pr_mi := MeshInstance3D.new()
 	pr_mi.mesh = porch_roof
-	pr_mi.position = Vector3(-4.35, deck_y + 3.22, -0.4)
+	pr_mi.position = Vector3(-7.35, deck_y + 3.24, -1.20)
 	pr_mi.rotation.z = 0.17
 	pr_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 	deck.add_child(pr_mi)
 
-	# Wooden Sea-View Pergola Header & Rafters along South Deck (x in [-5.6, +8.3], z in [2.6, 6.3])
-	WorldBuilderUtils.add_box(deck, Vector3(1.3, deck_y + 3.05, 6.15), Vector3(14.0, 0.18, 0.20), m_white, false, false)
+	# Wooden Sea-View Pergola Header & Rafters along South Veranda (strictly <= Z = +7.38 so Port-View Cam Z = +7.80 stays 100% clear!)
+	WorldBuilderUtils.add_box(deck, Vector3(1.25, deck_y + 3.08, 7.22), Vector3(20.30, 0.18, 0.20), _m_white, false, false)
 	var rafter_mesh := BoxMesh.new()
-	rafter_mesh.size = Vector3(0.11, 0.16, 4.0)
+	rafter_mesh.size = Vector3(0.11, 0.16, 6.20)
 	rafter_mesh.material = _m_wood_trim
 	var rafter_xf: Array[Transform3D] = []
-	for rx_i in range(16):
-		var rx := -5.4 + float(rx_i) * 0.90
-		rafter_xf.append(Transform3D(Basis.IDENTITY, Vector3(rx, deck_y + 3.20, 4.45)))
-	WorldBuilderUtils.create_multimesh(deck, "DeckPergolaRafters", rafter_mesh, rafter_xf, false, 200.0)
+	for rx_i in range(22):
+		var rx := -8.60 + float(rx_i) * 0.94
+		rafter_xf.append(Transform3D(Basis.IDENTITY, Vector3(rx, deck_y + 3.24, 4.25)))
+	WorldBuilderUtils.create_multimesh(deck, "VerandaPergolaRafters", rafter_mesh, rafter_xf, false, 200.0)
 
-	# Wooden Deck Safety Railings (leaving stairs open at West z in [-2.6, 0.2] and South x in [-4.4, -2.0])
-	_add_deck_railing(deck, Vector3(-5.60, deck_y, 3.40), Vector3(0.14, 0.90, 5.60), m_white)
-	_add_deck_railing(deck, Vector3(3.20, deck_y, 6.22), Vector3(10.20, 0.90, 0.14), m_white)
-	_add_deck_railing(deck, Vector3(8.22, deck_y, 4.45), Vector3(0.14, 0.90, 3.60), m_white)
+	# Veranda Safety Railings (leaving West entry stairs & South center-west stairs wide open!)
+	_add_deck_railing(deck, Vector3(-8.85, deck_y, 4.25), Vector3(0.14, 0.90, 6.20), _m_white)
+	_add_deck_railing(deck, Vector3(11.35, deck_y, 4.25), Vector3(0.14, 0.90, 6.20), _m_white)
+	_add_deck_railing(deck, Vector3(-6.20, deck_y, 7.30), Vector3(5.20, 0.90, 0.14), _m_white)
+	_add_deck_railing(deck, Vector3( 5.45, deck_y, 7.30), Vector3(11.80, 0.90, 0.14), _m_white)
 
-	# Porch Tea Table & 2 Wooden Chairs angled South-West directly toward SSN-189 Submarine!
+	# Woven Rattan Tea Set on East-Center Veranda facing Kilo 636 Naval Harbor (Local (+5.4, 0.45, +4.3))
 	var tea := Node3D.new()
-	tea.name = "SeaViewTeaSet"
-	tea.position = Vector3(2.2, deck_y, 4.55)
-	tea.rotation.y = -0.35 # Angled SW toward SSN-189 at (68, 0, 18)
+	tea.name = "SeaViewRattanTeaSet"
+	tea.position = Vector3(5.40, deck_y, 4.30)
+	tea.rotation.y = -0.32 # Angled SW toward Kilo 636 Naval Harbor
 	deck.add_child(tea)
 
-	# Round wooden tea table
-	WorldBuilderUtils.add_cylinder(tea, Vector3(0.0, 0.64, 0.0), 0.56, 0.56, 0.06, _m_wood_dark, true, true, 14)
-	WorldBuilderUtils.add_cylinder(tea, Vector3(0.0, 0.32, 0.0), 0.08, 0.11, 0.62, _m_wood_dark, false, false, 8)
-	WorldBuilderUtils.add_cylinder(tea, Vector3(0.0, 0.03, 0.0), 0.34, 0.38, 0.06, _m_wood_dark, false, false, 10)
-	# Ceramic teapot & 2 teacups on tray
-	WorldBuilderUtils.add_cylinder(tea, Vector3(0.0, 0.685, 0.0), 0.24, 0.24, 0.02, _m_wood_trim, false, false, 12)
-	WorldBuilderUtils.add_cylinder(tea, Vector3(-0.04, 0.77, -0.02), 0.08, 0.10, 0.14, _m_ceramic, false, false, 10)
-	WorldBuilderUtils.add_cylinder(tea, Vector3(0.13, 0.73, 0.06), 0.038, 0.032, 0.07, _m_ceramic, false, false, 8)
-	WorldBuilderUtils.add_cylinder(tea, Vector3(-0.14, 0.73, 0.11), 0.038, 0.032, 0.07, _m_ceramic, false, false, 8)
+	# Round rattan-framed tea table with slatted wood top & woven skirt
+	WorldBuilderUtils.add_cylinder(tea, Vector3(0.0, 0.62, 0.0), 0.66, 0.66, 0.07, _m_wood_trim, true, true, 14)
+	WorldBuilderUtils.add_cylinder(tea, Vector3(0.0, 0.56, 0.0), 0.60, 0.56, 0.08, _m_wood_dark, false, false, 12)
+	WorldBuilderUtils.add_cylinder(tea, Vector3(0.0, 0.28, 0.0), 0.18, 0.24, 0.54, _m_wood_trim, false, false, 10)
+	WorldBuilderUtils.add_cylinder(tea, Vector3(0.0, 0.03, 0.0), 0.40, 0.44, 0.06, _m_wood_dark, false, false, 10)
+	# Porcelain teapot, 4 teacups & tropical fruit tray
+	WorldBuilderUtils.add_cylinder(tea, Vector3(0.0, 0.67, 0.0), 0.30, 0.30, 0.02, _m_wood_dark, false, false, 12)
+	WorldBuilderUtils.add_cylinder(tea, Vector3(-0.05, 0.76, -0.03), 0.085, 0.105, 0.15, _m_white, false, false, 10)
+	WorldBuilderUtils.add_cylinder(tea, Vector3(-0.05, 0.84, -0.03), 0.035, 0.04, 0.03, _m_gold, false, false, 8)
+	var cup_pts: Array[Vector2] = [Vector2(0.14, 0.08), Vector2(-0.14, 0.12), Vector2(0.12, -0.13), Vector2(-0.16, -0.10)]
+	for cp_t in cup_pts:
+		WorldBuilderUtils.add_cylinder(tea, Vector3(cp_t.x, 0.715, cp_t.y), 0.038, 0.032, 0.07, _m_white, false, false, 8)
 
-	# Two Wooden Deck Chairs flanking tea table facing SW sea
-	for side_c in [-1.0, 1.0]:
+	# 2-Seat Rattan Loveseat behind table facing SW toward harbor
+	var love := Node3D.new()
+	love.position = Vector3(0.0, 0.0, -1.32)
+	tea.add_child(love)
+	WorldBuilderUtils.add_box(love, Vector3(0.0, 0.24, 0.0), Vector3(1.62, 0.32, 0.72), _m_wood_trim, true, true)
+	WorldBuilderUtils.add_box(love, Vector3(0.0, 0.46, 0.02), Vector3(1.48, 0.14, 0.64), _m_cream, false, false)
+	WorldBuilderUtils.add_box(love, Vector3(0.0, 0.66, -0.32), Vector3(1.62, 0.64, 0.10), _m_wood_trim, false, true)
+	WorldBuilderUtils.add_box(love, Vector3(0.0, 0.68, -0.22), Vector3(1.46, 0.44, 0.12), _m_cream, false, false)
+	for ax_r: float in [-0.77, 0.77]:
+		WorldBuilderUtils.add_box(love, Vector3(ax_r, 0.48, 0.0), Vector3(0.10, 0.48, 0.72), _m_wood_dark, false, false)
+
+	# 2 Matching Rattan Armchairs flanking tea table facing sea harbor
+	for side_c: float in [-1.0, 1.0]:
 		var ch := Node3D.new()
-		ch.position = Vector3(side_c * 1.05, 0.0, -0.15)
-		ch.rotation.y = side_c * -0.42
+		ch.position = Vector3(side_c * 1.28, 0.0, 0.12)
+		ch.rotation.y = side_c * -0.58
 		tea.add_child(ch)
-		# Seat, backrest, armrests & legs
-		WorldBuilderUtils.add_box(ch, Vector3(0.0, 0.44, 0.0), Vector3(0.58, 0.06, 0.56), _m_wood_trim, true, false)
-		WorldBuilderUtils.add_box(ch, Vector3(0.0, 0.76, -0.25), Vector3(0.58, 0.58, 0.06), _m_wood_trim, false, false)
-		WorldBuilderUtils.add_box(ch, Vector3(-0.27, 0.60, 0.0), Vector3(0.06, 0.05, 0.54), _m_wood_dark, false, false)
-		WorldBuilderUtils.add_box(ch, Vector3( 0.27, 0.60, 0.0), Vector3(0.06, 0.05, 0.54), _m_wood_dark, false, false)
-		for lx in [-0.24, 0.24]:
-			for lz in [-0.23, 0.23]:
-				WorldBuilderUtils.add_box(ch, Vector3(lx, 0.22, lz), Vector3(0.055, 0.44, 0.055), _m_wood_dark, false, false)
+		WorldBuilderUtils.add_box(ch, Vector3(0.0, 0.24, 0.0), Vector3(0.68, 0.32, 0.66), _m_wood_trim, true, true)
+		WorldBuilderUtils.add_box(ch, Vector3(0.0, 0.45, 0.02), Vector3(0.58, 0.12, 0.56), _m_cream, false, false)
+		WorldBuilderUtils.add_box(ch, Vector3(0.0, 0.66, -0.29), Vector3(0.68, 0.62, 0.09), _m_wood_trim, false, true)
+		WorldBuilderUtils.add_box(ch, Vector3(0.0, 0.68, -0.20), Vector3(0.54, 0.42, 0.10), _m_cream, false, false)
+		WorldBuilderUtils.add_box(ch, Vector3(-0.31, 0.48, 0.0), Vector3(0.08, 0.46, 0.64), _m_wood_dark, false, false)
+		WorldBuilderUtils.add_box(ch, Vector3( 0.31, 0.48, 0.0), Vector3(0.08, 0.46, 0.64), _m_wood_dark, false, false)
+
+
+func _build_garden_swing() -> void:
+	# Sculpted Wooden Garden Swing ("Xich Du Go Vuon Bien") in SW lawn overlooking Naval Harbor!
+	# Local (-12.6, 0.0, +7.2) -> World (107.4, 2.40, -116.8), inside fence & clear of walkway/stairs.
+	var sw := Node3D.new()
+	sw.name = "WoodenGardenSwing"
+	sw.position = Vector3(-12.60, 0.0, 7.20)
+	sw.rotation.y = 0.28 # Faces SSE toward sea & Kilo 636 harbor
+	add_child(sw)
+
+	# Compact stone patio pad under swing
+	WorldBuilderUtils.add_box(sw, Vector3(0.0, 0.03, 0.0), Vector3(3.10, 0.06, 2.20), _m_stone_path, false, false)
+
+	# A-Frame Teak Timber Support Legs (left & right) + Overhead Crossbeam + Slatted Shade Trellis
+	for side_x: float in [-1.18, 1.18]:
+		var leg_f := WorldBuilderUtils.add_box(sw, Vector3(side_x, 1.15, 0.38), Vector3(0.13, 2.38, 0.13), _m_wood_dark, true, true)
+		leg_f.rotation.x = -0.28
+		var leg_b := WorldBuilderUtils.add_box(sw, Vector3(side_x, 1.15, -0.38), Vector3(0.13, 2.38, 0.13), _m_wood_dark, true, true)
+		leg_b.rotation.x = 0.28
+		# Side tie-bar brace
+		WorldBuilderUtils.add_box(sw, Vector3(side_x, 0.92, 0.0), Vector3(0.10, 0.10, 0.96), _m_wood_trim, false, false)
+
+	# Top ridge beam + slatted pergola shade canopy
+	WorldBuilderUtils.add_box(sw, Vector3(0.0, 2.26, 0.0), Vector3(2.84, 0.16, 0.16), _m_wood_dark, false, true)
+	for rz: float in [-0.46, -0.23, 0.0, 0.23, 0.46]:
+		WorldBuilderUtils.add_box(sw, Vector3(0.0, 2.40, rz), Vector3(2.96, 0.07, 0.10), _m_wood_trim, false, false)
+	for rx: float in [-1.18, 0.0, 1.18]:
+		WorldBuilderUtils.add_box(sw, Vector3(rx, 2.34, 0.0), Vector3(0.10, 0.09, 1.24), _m_wood_dark, false, false)
+
+	# Twin Steel Suspension Chains holding the Suspended Teak Swing Bench
+	for cx: float in [-0.78, 0.78]:
+		WorldBuilderUtils.add_cylinder(sw, Vector3(cx, 1.42, -0.14), 0.018, 0.018, 1.62, _m_steel, false, false, 6)
+		WorldBuilderUtils.add_cylinder(sw, Vector3(cx, 1.42,  0.22), 0.018, 0.018, 1.62, _m_steel, false, false, 6)
+
+	# Suspended Slatted Wooden Bench Seat, Backrest, Armrests & Cushion
+	WorldBuilderUtils.add_box(sw, Vector3(0.0, 0.56, 0.04), Vector3(1.66, 0.09, 0.58), _m_wood_deck, true, true, "GardenSwingBench")
+	WorldBuilderUtils.add_box(sw, Vector3(0.0, 0.64, 0.04), Vector3(1.52, 0.08, 0.48), _m_cream, false, false)
+	var back := WorldBuilderUtils.add_box(sw, Vector3(0.0, 0.92, -0.24), Vector3(1.66, 0.56, 0.08), _m_wood_deck, false, true)
+	back.rotation.x = -0.16
+	for ax_s: float in [-0.80, 0.80]:
+		WorldBuilderUtils.add_box(sw, Vector3(ax_s, 0.76, 0.04), Vector3(0.08, 0.08, 0.58), _m_wood_dark, false, false)
+		WorldBuilderUtils.add_box(sw, Vector3(ax_s, 0.66, 0.24), Vector3(0.07, 0.22, 0.07), _m_wood_dark, false, false)
 
 
 func _add_deck_railing(parent: Node3D, base_center: Vector3, dims: Vector3, mat: Material) -> void:
-	# Top cap rail + mid rail + collider on collision_layer = 1
 	var body := StaticBody3D.new()
 	body.collision_layer = 1
 	body.collision_mask = 0
@@ -553,8 +836,6 @@ func _build_porch_volumetric_lanterns() -> void:
 	lanterns.name = "PorchVolumetricLanterns"
 	add_child(lanterns)
 
-	var m_navy := WorldBuilderUtils.get_mat("navy_steel")
-
 	var cone_shader := Shader.new()
 	cone_shader.code = """
 shader_type spatial;
@@ -573,20 +854,21 @@ void fragment() {
 	_porch_beam_mat.shader = cone_shader
 	_porch_beam_mat.set_shader_parameter("u_intensity", 0.0)
 
-	# 1. Front Entry Door Lantern + 2. Sea-View Tea Deck Lantern
+	# 1. West Front Entry Lantern, 2. Veranda Center-West Lantern, 3. Rattan Tea Veranda Lantern
 	var spots: Array[Vector3] = [
-		Vector3(-4.15, 3.25, -1.20),
-		Vector3(2.20, 3.35, 4.55),
+		Vector3(-7.30, 3.28, -1.00),
+		Vector3(-2.00, 3.38,  4.30),
+		Vector3( 5.40, 3.38,  4.30),
 	]
 	for sp in spots:
-		WorldBuilderUtils.add_cylinder(lanterns, sp + Vector3(0.0, 0.22, 0.0), 0.025, 0.025, 0.36, m_navy, false, false, 6)
-		WorldBuilderUtils.add_cylinder(lanterns, sp + Vector3(0.0, 0.04, 0.0), 0.12, 0.22, 0.10, m_navy, false, false, 10)
+		WorldBuilderUtils.add_cylinder(lanterns, sp + Vector3(0.0, 0.22, 0.0), 0.025, 0.025, 0.36, _m_navy, false, false, 6)
+		WorldBuilderUtils.add_cylinder(lanterns, sp + Vector3(0.0, 0.04, 0.0), 0.12, 0.22, 0.10, _m_navy, false, false, 10)
 		WorldBuilderUtils.add_cylinder(lanterns, sp - Vector3(0.0, 0.09, 0.0), 0.11, 0.10, 0.20, _porch_bulb_mat, false, false, 10)
 
 		var cone := CylinderMesh.new()
 		cone.top_radius = 0.14
-		cone.bottom_radius = 2.25
-		cone.height = 2.75
+		cone.bottom_radius = 2.35
+		cone.height = 2.80
 		cone.radial_segments = 16
 		cone.rings = 3
 		cone.cap_top = false
@@ -594,58 +876,60 @@ void fragment() {
 		cone.material = _porch_beam_mat
 		var cmi := MeshInstance3D.new()
 		cmi.mesh = cone
-		cmi.position = sp - Vector3(0.0, 1.50, 0.0)
+		cmi.position = sp - Vector3(0.0, 1.52, 0.0)
 		cmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		lanterns.add_child(cmi)
 
 
-func _build_corner_bang_vuong_tree() -> void:
-	# Corner Bang Vuong tree in SE courtyard wooden planter at local (8.6, 0.0, 7.0)
-	# -> world (128.6, 2.40, -117.0), strictly inside [108..132, -134..-114] and 27m from Jeep!
+func _build_se_corner_bang_vuong_tree() -> void:
+	# Large Barringtonia ("Bang Vuong") Tree inside SE yard corner:
+	# World (131.5, 2.40, -114.5) -> local (+11.5, 0.0, +9.5), strictly inside compound X[103..135], Z[-142..-112]!
 	var tree := Node3D.new()
 	tree.name = "CornerBangVuongPlanter"
-	tree.position = Vector3(8.6, 0.0, 7.0)
+	tree.position = Vector3(11.50, 0.0, 9.50)
 	add_child(tree)
 
 	var m_soil := WorldBuilderUtils.get_mat("soil_dark")
 	var m_bark := WorldBuilderUtils.get_mat("wood_brown")
 
-	# Raised coastal teak planter box (2.1m x 0.56m x 2.1m, solid collider on collision_layer = 1)
-	WorldBuilderUtils.add_box(tree, Vector3(0.0, 0.28, 0.0), Vector3(2.10, 0.56, 2.10), _m_wood_trim, true, true, "BangVuongPlanterBox")
-	WorldBuilderUtils.add_box(tree, Vector3(0.0, 0.56, 0.0), Vector3(2.24, 0.08, 2.24), _m_wood_dark, false, false)
-	WorldBuilderUtils.add_box(tree, Vector3(0.0, 0.53, 0.0), Vector3(1.86, 0.06, 1.86), m_soil, false, false)
+	# Raised coastal teak planter box (2.30m x 0.56m x 2.30m, solid collider on collision_layer = 1)
+	WorldBuilderUtils.add_box(tree, Vector3(0.0, 0.28, 0.0), Vector3(2.30, 0.56, 2.30), _m_wood_trim, true, true, "BangVuongPlanterBox")
+	WorldBuilderUtils.add_box(tree, Vector3(0.0, 0.56, 0.0), Vector3(2.46, 0.08, 2.46), _m_wood_dark, false, false)
+	WorldBuilderUtils.add_box(tree, Vector3(0.0, 0.53, 0.0), Vector3(2.04, 0.06, 2.04), m_soil, false, false)
 
-	# Sculpted Bang Vuong trunk & 4 angled primary bark boughs visible naturally under the airy umbrella canopy
-	WorldBuilderUtils.add_cylinder(tree, Vector3(0.0, 1.75, 0.0), 0.18, 0.29, 2.50, m_bark, true, true, 10)
-	var br1 := WorldBuilderUtils.add_cylinder(tree, Vector3(-0.56, 3.05, -0.22), 0.08, 0.14, 1.38, m_bark, false, true, 8)
-	br1.rotation = Vector3(0.18, 0.0, 0.56)
-	var br2 := WorldBuilderUtils.add_cylinder(tree, Vector3(0.52, 3.12, 0.28), 0.08, 0.13, 1.34, m_bark, false, true, 8)
-	br2.rotation = Vector3(-0.22, 0.0, -0.54)
-	var br3 := WorldBuilderUtils.add_cylinder(tree, Vector3(-0.20, 3.08, 0.52), 0.075, 0.12, 1.28, m_bark, false, true, 8)
-	br3.rotation = Vector3(-0.52, 0.0, 0.18)
-	var br4 := WorldBuilderUtils.add_cylinder(tree, Vector3(0.24, 3.10, -0.50), 0.075, 0.12, 1.26, m_bark, false, true, 8)
-	br4.rotation = Vector3(0.50, 0.0, -0.20)
+	# Sculpted grand Bang Vuong trunk & 5 spreading primary bark boughs
+	WorldBuilderUtils.add_cylinder(tree, Vector3(0.0, 1.95, 0.0), 0.22, 0.34, 2.90, m_bark, true, true, 10)
+	var bough_specs: Array[Array] = [
+		[Vector3(-0.68, 3.45, -0.26), Vector3( 0.18, 0.0,  0.58), 1.62],
+		[Vector3( 0.64, 3.52,  0.30), Vector3(-0.22, 0.0, -0.56), 1.56],
+		[Vector3(-0.24, 3.48,  0.64), Vector3(-0.54, 0.0,  0.18), 1.50],
+		[Vector3( 0.28, 3.50, -0.60), Vector3( 0.52, 0.0, -0.20), 1.48],
+		[Vector3( 0.04, 3.68,  0.08), Vector3(-0.10, 0.0,  0.12), 1.32],
+	]
+	for bs in bough_specs:
+		var br := WorldBuilderUtils.add_cylinder(tree, bs[0] as Vector3, 0.09, 0.16, float(bs[2]), m_bark, false, true, 8)
+		br.rotation = bs[1] as Vector3
 
-	# Natural matte GPU-swaying alpha-cutout Bang Vuong 24-card umbrella canopy (radius <= 2.05m, cleanly inside plot!)
+	# Grand GPU-swaying alpha-cutout Bang Vuong umbrella canopy (24-card lush coastal crown)
 	var leaf_mat := _make_foliage_wind_mat(Color(1.0, 1.0, 1.0), Color(0.36, 0.62, 0.26), 0.09, 1.4, 0.74, 0.18)
 	var leaf_tex := FloraMultiMesh.load_foliage_tex("bang_vuong_leaf.png")
 	if leaf_tex != null:
 		leaf_mat.set_shader_parameter("u_albedo_tex", leaf_tex)
 		leaf_mat.set_shader_parameter("u_use_texture", true)
 		leaf_mat.set_shader_parameter("u_alpha_scissor", 0.44)
-	var canopy_mesh := FloraMultiMesh.build_bang_vuong_canopy_mesh(0.58, 3.72)
+	var canopy_mesh := FloraMultiMesh.build_bang_vuong_canopy_mesh(0.76, 4.18)
 	canopy_mesh.surface_set_material(0, leaf_mat)
 	var canopy_xf: Array[Transform3D] = [Transform3D.IDENTITY]
 	WorldBuilderUtils.create_multimesh(tree, "BangVuongCanopy", canopy_mesh, canopy_xf, true, 260.0)
 
 	# Hanging 4-sided lantern square Qua Bang Vuong fruits
 	var fruit_mat := _make_foliage_wind_mat(Color(0.42, 0.58, 0.24), Color(0.50, 0.64, 0.28), 0.12, 1.7, 0.74, 0.16)
-	var fruit_mesh := FloraMultiMesh.build_bang_vuong_fruit_mesh(0.84)
+	var fruit_mesh := FloraMultiMesh.build_bang_vuong_fruit_mesh(0.92)
 	fruit_mesh.surface_set_material(0, fruit_mat)
 	var fruit_xf: Array[Transform3D] = []
-	for fi in range(6):
-		var ang := (float(fi) / 6.0) * TAU + 0.3
-		fruit_xf.append(Transform3D(Basis(Vector3.UP, ang), Vector3(cos(ang) * 1.12, 3.02, sin(ang) * 1.12)))
+	for fi in range(8):
+		var ang := (float(fi) / 8.0) * TAU + 0.25
+		fruit_xf.append(Transform3D(Basis(Vector3.UP, ang), Vector3(cos(ang) * 1.42, 3.38, sin(ang) * 1.42)))
 	WorldBuilderUtils.create_multimesh(tree, "BangVuongFruits", fruit_mesh, fruit_xf, false, 180.0)
 
 	# Night-blooming Hoa Bang Vuong crossed star-burst blossom cards (open & glow 18:30 - 05:30!)
@@ -658,13 +942,13 @@ func _build_corner_bang_vuong_tree() -> void:
 		_bang_vuong_flower_mat.set_shader_parameter("u_albedo_tex", flower_tex)
 		_bang_vuong_flower_mat.set_shader_parameter("u_use_texture", true)
 		_bang_vuong_flower_mat.set_shader_parameter("u_alpha_scissor", 0.34)
-	var flower_mesh := FloraMultiMesh.build_bang_vuong_flower_mesh(0.28)
+	var flower_mesh := FloraMultiMesh.build_bang_vuong_flower_mesh(0.32)
 	flower_mesh.surface_set_material(0, _bang_vuong_flower_mat)
 	var flower_xf: Array[Transform3D] = []
-	for fli in range(10):
-		var ang := (float(fli) / 10.0) * TAU + 0.15
-		var rad := 1.42 if (fli % 2 == 0) else 1.18
-		var fy := 3.68 + sin(float(fli) * 1.7) * 0.34
+	for fli in range(12):
+		var ang := (float(fli) / 12.0) * TAU + 0.15
+		var rad := 1.76 if (fli % 2 == 0) else 1.44
+		var fy := 4.10 + sin(float(fli) * 1.7) * 0.36
 		flower_xf.append(Transform3D(
 			Basis.from_euler(Vector3(0.18 * sin(float(fli)), ang, 0.18 * cos(float(fli)))),
 			Vector3(cos(ang) * rad, fy, sin(ang) * rad)
@@ -707,14 +991,10 @@ func _sync_night_and_wind() -> void:
 	var o_time: float = float(_ocean_physics.get("ocean_time")) if _ocean_physics != null else 0.0
 
 	var glow := clampf(night_f * 1.15 + storm_f * 0.35, 0.0, 1.0)
-	if _villa_window_mat != null:
-		_villa_window_mat.emission_energy_multiplier = lerpf(0.06, 1.95, glow)
 	if _porch_bulb_mat != null:
 		_porch_bulb_mat.emission_energy_multiplier = lerpf(0.18, 3.40, glow)
 	if _porch_beam_mat != null:
 		_porch_beam_mat.set_shader_parameter("u_intensity", smoothstep(0.15, 0.85, glow))
-	if _bollard_glow_mat != null:
-		_bollard_glow_mat.emission_energy_multiplier = lerpf(0.08, 2.60, glow)
 
 	for fm in _foliage_mats:
 		fm.set_shader_parameter("u_time", o_time)

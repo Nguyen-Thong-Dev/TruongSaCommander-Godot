@@ -103,10 +103,11 @@ const EXERCISE_FORCE_DEFS: Array[Dictionary] = [
 ]
 
 const MAP_POIS: Array[Dictionary] = [
-	{"id": "home", "icon": "home", "name": "Nhà Riêng Thủ Trưởng", "pos": Vector3(113.2, 2.65, -125.2), "yaw": -PI * 0.5, "col": Color(1.0, 0.86, 0.34), "tp": true},
+	{"id": "home", "icon": "home", "name": "Nhà Riêng Thủ Trưởng Quốc Thông", "pos": Vector3(110.2, 2.62, -125.0), "yaw": -PI * 0.5, "col": Color(1.0, 0.86, 0.34), "tp": true},
 	{"id": "office", "icon": "hq", "name": "Phòng Làm Việc Thủ Trưởng", "pos": Vector3(14.0, 2.65, -206.6), "yaw": 0.0, "col": Color(1.0, 0.44, 0.38), "tp": true},
 	{"id": "plaza", "icon": "flag", "name": "Quảng Trường & Cột Mốc", "pos": Vector3(0.0, 2.65, -126.0), "yaw": 0.0, "col": Color(1.0, 0.32, 0.28), "tp": true},
-	{"id": "jeep", "icon": "jeep", "name": "Xe Chỉ Huy UAZ-469", "pos": Vector3(104.0, 2.70, -135.0), "yaw": -1.55, "col": Color(0.76, 0.96, 0.42), "tp": true},
+	{"id": "logistics", "icon": "gift", "name": "Kho Hậu Cần & Tiếp Tế Trường Sa", "pos": Vector3(44.0, 2.65, -127.8), "yaw": 0.0, "col": Color(0.96, 0.78, 0.34), "tp": true},
+	{"id": "jeep", "icon": "jeep", "name": "Xe Chỉ Huy UAZ-469", "pos": Vector3(108.5, 2.65, -135.2), "yaw": -PI * 0.5, "col": Color(0.76, 0.96, 0.42), "tp": true},
 	{"id": "pier", "icon": "submarine", "name": "Quân Cảng & Kilo 636 HQ-182", "pos": Vector3(58.0, 3.05, 1.5), "yaw": 0.0, "col": Color(0.32, 0.92, 1.0), "tp": true},
 	{"id": "csb8002", "icon": "csb", "name": "Tàu CSB 8002", "pos": Vector3(224.0, 2.85, 58.0), "yaw": -PI * 0.5, "col": Color(1.0, 0.56, 0.24), "tp": true},
 	{"id": "hq179_pier", "icon": "anchor", "name": "Cầu Cảng Kỳ Hạm HQ-179", "pos": Vector3(416.5, 3.05, 65.0), "yaw": -PI * 0.5, "col": Color(0.42, 0.90, 1.0), "tp": true},
@@ -120,8 +121,8 @@ const MAP_POIS: Array[Dictionary] = [
 	{"id": "s400_site", "icon": "radar", "name": "Trận Địa S-400 Tây Bắc", "pos": Vector3(-198.0, 2.65, -280.0), "yaw": 0.0, "col": Color(0.32, 0.88, 1.0), "tp": true},
 	{"id": "s400_site_ne", "icon": "radar", "name": "Trận Địa S-400 Đông Bắc", "pos": Vector3(198.0, 2.65, -278.0), "yaw": 0.0, "col": Color(0.32, 0.88, 1.0), "tp": true},
 	{"id": "aewc_bunker", "icon": "radar", "name": "Hầm Chỉ Huy Cảnh Báo Sớm AEW&C", "pos": Vector3(-20.0, 2.65, -361.0), "yaw": 0.0, "col": Color(0.24, 0.94, 0.88), "tp": true},
-	{"id": "town", "icon": "school", "name": "Thị Trấn · Trường Học · Y Tế", "pos": Vector3(-142.0, 2.65, -226.0), "yaw": 0.0, "col": Color(0.86, 0.78, 0.98), "tp": true},
-	{"id": "volleyball", "icon": "volleyball", "name": "Công Viên Thể Thao & Bóng Chuyền 3v3", "pos": Vector3(-116.0, 2.65, -135.0), "yaw": PI, "col": Color(0.98, 0.78, 0.28), "tp": true},
+	{"id": "town", "icon": "school", "name": "Thị Trấn · Trường Tiểu-THCS · Y Tế", "pos": Vector3(-142.0, 2.65, -224.5), "yaw": 0.0, "col": Color(0.86, 0.78, 0.98), "tp": true},
+	{"id": "volleyball", "icon": "volleyball", "name": "Nhà Văn Hóa · Bóng Chuyền 3v3 · Quán Nước", "pos": Vector3(-235.5, 2.65, -193.5), "yaw": 0.0, "col": Color(0.98, 0.78, 0.28), "tp": true},
 	{"id": "market", "icon": "market", "name": "Chợ Thị Trấn Trường Sa", "pos": Vector3(-83.0, 2.55, -189.0), "yaw": 0.0, "col": Color(1.0, 0.72, 0.28), "tp": true},
 	{"id": "lock", "icon": "fish", "name": "Âu Tàu Ngư Dân & Trạm Hải Sản", "pos": Vector3(-174.0, 2.80, -120.2), "yaw": PI, "col": Color(0.36, 0.84, 0.96), "tp": true},
 	{"id": "dk1", "icon": "dk1", "name": "Nhà Giàn DK1/15 (Ngoài khơi)", "pos": Vector3(1561.0, 17.6, 1320.5), "yaw": 0.7, "col": Color(1.0, 0.76, 0.22), "tp": true},
@@ -157,7 +158,7 @@ class ArchipelagoMapCanvas extends Control:
 
 	var pan_world: Vector2 = Vector2(0.0, -180.0)
 	var zoom_px_per_m: float = 0.62 # Island view default (~0.62 px/m); Archipelago view (0.040 px/m, min 0.020)
-	var player_pos: Vector3 = Vector3(116.8, 2.95, -119.6)
+	var player_pos: Vector3 = Vector3(118.0, 2.95, -118.5)
 	var selected_poi: Dictionary = {}
 	var tap_mode: String = "personal" # "personal" | "hq179" | "csb8002" | "kilo636" | "fleet"
 

@@ -1,9 +1,9 @@
 extends Node
 
 ## Wave 3 Interior Streaming & Isolation Manager (Autoload: InteriorManager)
-## Manages all 29 walkable building & vessel interiors on Dao Truong Sa Lon, SSN-189 & HQ-179:
+## Manages all 35 walkable building & vessel interiors on Dao Truong Sa Lon, SSN-189 & HQ-179:
 ## - Smooth 0.25s fade-out -> interior swap -> 0.25s fade-in via CanvasLayer (layer = 95)
-## - Standard isolation for rooms #2..20, #22 (`uav_barracks`), #26 (`air_terminal`), #27 (`aewc_bunker`) & #28 (`lighthouse_tower`): hides exterior world, DirectionalLight3D & outdoor WorldEnvironment
+## - Standard isolation for rooms #2..20, #22 (`uav_barracks`), #26 (`air_terminal`), #27 (`aewc_bunker`), #28 (`lighthouse_tower`), #30 (`logistics_warehouse`) & #31..35 (`civilian_house_7..11`): hides exterior world, DirectionalLight3D & outdoor WorldEnvironment
 ## - Visual Layer 1/2 Live-Feed Isolation for #21 (`uav_ops`), #1 (`commander_home`), `bastion_ops`, `s400_ops_nw`, `s400_ops_ne` & #29 (`hq179_interior`):
 ##   keeps real island, ocean, sky, moving HQ-179, launchers & missiles alive on Layer 1 for live SubViewport feeds & observation cameras
 ##   while rendering the interior room, Player Avatar & staged NPCs strictly on Layer 2!
@@ -18,7 +18,7 @@ const FADE_DURATION: float = 0.25
 const INTERIOR_STAGE_POS := Vector3(0.0, -180.0, 0.0)
 const DOOR_INTERACT_RADIUS: float = 3.4
 
-## Scene registry mapping all 29 building_ids to their packed interior scenes
+## Scene registry mapping all 35 building_ids to their packed interior scenes
 const BUILDING_SCENES: Dictionary = {
 	"commander_home": "res://scenes/interiors/CommanderHomeInterior.tscn",
 	"commander_office": "res://scenes/interiors/CommanderOfficeInterior.tscn",
@@ -34,11 +34,16 @@ const BUILDING_SCENES: Dictionary = {
 	"civilian_house_4": "res://scenes/interiors/CivilianHousesInterior.tscn",
 	"civilian_house_5": "res://scenes/interiors/CivilianHousesInterior.tscn",
 	"civilian_house_6": "res://scenes/interiors/CivilianHousesInterior.tscn",
+	"civilian_house_7": "res://scenes/interiors/CivilianHousesInterior.tscn",
+	"civilian_house_8": "res://scenes/interiors/CivilianHousesInterior.tscn",
+	"civilian_house_9": "res://scenes/interiors/CivilianHousesInterior.tscn",
+	"civilian_house_10": "res://scenes/interiors/CivilianHousesInterior.tscn",
+	"civilian_house_11": "res://scenes/interiors/CivilianHousesInterior.tscn",
 	"medical_clinic": "res://scenes/interiors/PublicServicesInterior.tscn",
 	"school": "res://scenes/interiors/PublicServicesInterior.tscn",
 	"library_hall": "res://scenes/interiors/PublicServicesInterior.tscn",
 	"mainland_terminal": "res://scenes/interiors/PublicServicesInterior.tscn",
-	"town_cafe": "res://scenes/interiors/PublicServicesInterior.tscn",
+	"town_cafe": "res://scenes/interiors/PublicServicesInterior.tscn", # Legacy save fallback (exterior replaced by Open-Air Canteen)
 	"seafood_house": "res://scenes/interiors/PublicServicesInterior.tscn",
 	"uav_ops": "res://scenes/interiors/UAVOpsInterior.tscn",
 	"uav_barracks": "res://scenes/interiors/UAVBarracksInterior.tscn",
@@ -49,16 +54,26 @@ const BUILDING_SCENES: Dictionary = {
 	"aewc_bunker": "res://scenes/interiors/AEWCBunkerInterior.tscn",
 	"lighthouse_tower": "res://scenes/interiors/LighthouseInterior.tscn",
 	"hq179_interior": "res://scenes/interiors/HQ179Interior.tscn",
+	"logistics_warehouse": "res://scenes/interiors/logistics_warehouse_interior.tscn",
 }
 
-## Verified 28 Exterior Door Catalog - every door & return coordinate clears wall colliders >= 1.0m
+## Legacy exterior return fallbacks for rooms retired from EXTERIOR_DOORS (kept in BUILDING_SCENES for legacy saves & QA)
+const LEGACY_DOOR_FALLBACKS: Dictionary = {
+	"town_cafe": {
+		"name": "Quán Nước Quân Dân · Nhà Văn Hóa",
+		"return_pos": Vector3(-218.5, 2.62, -198.0),
+		"return_yaw": PI,
+	},
+}
+
+## Verified 33 Exterior Door Catalog - every door & return coordinate clears wall colliders >= 1.0m
 const EXTERIOR_DOORS: Array[Dictionary] = [
 	{
 		"id": "commander_home",
-		"name": "Nhà Riêng Thủ Trưởng",
-		"prompt": "[E] Vào Nhà Riêng Thủ Trưởng",
-		"door_pos": Vector3(115.85, 2.85, -125.20),
-		"return_pos": Vector3(113.20, 2.62, -125.20),
+		"name": "Nhà Công Vụ Chỉ Huy Trưởng · Quốc Thông",
+		"prompt": "[E] Vào Nhà Riêng Thủ Trưởng Quốc Thông",
+		"door_pos": Vector3(113.2, 2.85, -125.0),
+		"return_pos": Vector3(110.2, 2.62, -125.0),
 		"return_yaw": PI * 0.5,
 		"radius": 3.4,
 	},
@@ -190,10 +205,10 @@ const EXTERIOR_DOORS: Array[Dictionary] = [
 	},
 	{
 		"id": "school",
-		"name": "Trường Tiểu Học Trường Sa",
-		"prompt": "[E] Vào Trường Tiểu Học Trường Sa",
-		"door_pos": Vector3(-142.0, 2.52, -232.6),
-		"return_pos": Vector3(-142.0, 2.65, -230.0),
+		"name": "Trường Tiểu - Trung Học Trường Sa",
+		"prompt": "[E] Vào Trường Tiểu - Trung Học Trường Sa",
+		"door_pos": Vector3(-142.0, 2.52, -233.2),
+		"return_pos": Vector3(-142.0, 2.65, -230.6),
 		"return_yaw": PI,
 		"radius": 3.4,
 	},
@@ -201,9 +216,9 @@ const EXTERIOR_DOORS: Array[Dictionary] = [
 		"id": "library_hall",
 		"name": "Nhà Văn Hóa & Thư Viện Trường Sa",
 		"prompt": "[E] Vào Nhà Văn Hóa & Thư Viện",
-		"door_pos": Vector3(-209.0, 2.48, -218.0),
-		"return_pos": Vector3(-206.4, 2.62, -218.0),
-		"return_yaw": -PI * 0.5,
+		"door_pos": Vector3(-219.0, 2.52, -215.2),
+		"return_pos": Vector3(-219.0, 2.65, -212.6),
+		"return_yaw": PI,
 		"radius": 3.4,
 	},
 	{
@@ -213,15 +228,6 @@ const EXTERIOR_DOORS: Array[Dictionary] = [
 		"door_pos": Vector3(-56.0, 2.85, -38.8),
 		"return_pos": Vector3(-56.0, 3.02, -36.0),
 		"return_yaw": PI,
-		"radius": 3.4,
-	},
-	{
-		"id": "town_cafe",
-		"name": "Quán Nước & Tạp Hóa Quân Dân",
-		"prompt": "[E] Vào Quán Nước & Tạp Hóa Quân Dân",
-		"door_pos": Vector3(-210.8, 2.48, -172.0),
-		"return_pos": Vector3(-208.2, 2.62, -172.0),
-		"return_yaw": -PI * 0.5,
 		"radius": 3.4,
 	},
 	{
@@ -304,6 +310,60 @@ const EXTERIOR_DOORS: Array[Dictionary] = [
 		"return_pos": Vector3(216.0, 2.65, -130.6),
 		"return_yaw": PI,
 		"radius": 3.5,
+	},
+	{
+		"id": "logistics_warehouse",
+		"name": "Kho Hậu Cần & Tiếp Tế Trường Sa",
+		"prompt": "[E] Vào Kho Hậu Cần & Tiếp Tế Trường Sa",
+		"door_pos": Vector3(44.0, 2.52, -130.6),
+		"return_pos": Vector3(44.0, 2.65, -127.8),
+		"return_yaw": PI,
+		"radius": 3.5,
+	},
+	{
+		"id": "civilian_house_7",
+		"name": "Nhà Dân Số 7 (Gia đình Anh Dũng)",
+		"prompt": "[E] Ghé Thăm Nhà Dân Số 7 (Anh Dũng)",
+		"door_pos": Vector3(-213.0, 2.48, -172.0),
+		"return_pos": Vector3(-210.4, 2.62, -172.0),
+		"return_yaw": -PI * 0.5,
+		"radius": 3.4,
+	},
+	{
+		"id": "civilian_house_8",
+		"name": "Nhà Dân Số 8 (Gia đình Cô Mai)",
+		"prompt": "[E] Ghé Thăm Nhà Dân Số 8 (Cô Mai)",
+		"door_pos": Vector3(-188.0, 2.48, -177.0),
+		"return_pos": Vector3(-188.0, 2.62, -179.6),
+		"return_yaw": 0.0,
+		"radius": 3.4,
+	},
+	{
+		"id": "civilian_house_9",
+		"name": "Nhà Dân Số 9 (Gia đình Chú Bình)",
+		"prompt": "[E] Ghé Thăm Nhà Dân Số 9 (Chú Bình)",
+		"door_pos": Vector3(-188.0, 2.48, -213.0),
+		"return_pos": Vector3(-188.0, 2.62, -210.4),
+		"return_yaw": PI,
+		"radius": 3.4,
+	},
+	{
+		"id": "civilian_house_10",
+		"name": "Nhà Dân Số 10 (Gia đình Chị Thảo)",
+		"prompt": "[E] Ghé Thăm Nhà Dân Số 10 (Chị Thảo)",
+		"door_pos": Vector3(-124.0, 2.48, -131.0),
+		"return_pos": Vector3(-124.0, 2.62, -133.6),
+		"return_yaw": 0.0,
+		"radius": 3.4,
+	},
+	{
+		"id": "civilian_house_11",
+		"name": "Nhà Dân Số 11 (Gia đình Bác Phúc)",
+		"prompt": "[E] Ghé Thăm Nhà Dân Số 11 (Bác Phúc)",
+		"door_pos": Vector3(-104.0, 2.48, -131.0),
+		"return_pos": Vector3(-104.0, 2.62, -133.6),
+		"return_yaw": 0.0,
+		"radius": 3.4,
 	},
 ]
 
@@ -571,6 +631,10 @@ func enter_building(building_id: String, immediate: bool = false) -> bool:
 	if not door.is_empty():
 		saved_exterior_pos = door["return_pos"]
 		saved_exterior_yaw = float(door["return_yaw"])
+	elif LEGACY_DOOR_FALLBACKS.has(building_id):
+		var legacy: Dictionary = LEGACY_DOOR_FALLBACKS[building_id]
+		saved_exterior_pos = legacy["return_pos"]
+		saved_exterior_yaw = float(legacy["return_yaw"])
 	else:
 		saved_exterior_pos = _player.global_position
 		saved_exterior_yaw = _player.rotation.y
@@ -637,6 +701,10 @@ func transfer_to_interior(target_building_id: String, immediate: bool = false) -
 	if not target_door.is_empty():
 		saved_exterior_pos = target_door["return_pos"]
 		saved_exterior_yaw = float(target_door["return_yaw"])
+	elif LEGACY_DOOR_FALLBACKS.has(target_building_id):
+		var target_legacy: Dictionary = LEGACY_DOOR_FALLBACKS[target_building_id]
+		saved_exterior_pos = target_legacy["return_pos"]
+		saved_exterior_yaw = float(target_legacy["return_yaw"])
 
 	var target_live_layers := _uses_live_layer_isolation(target_building_id)
 	_set_exterior_isolated(not target_live_layers)
@@ -695,6 +763,11 @@ func exit_to_island(immediate: bool = false, custom_pos: Vector3 = Vector3.INF, 
 	# Teleport back to safe exterior return point (or custom balcony/overlook target) BEFORE clearing is_inside_interior
 	var exit_pos: Vector3 = custom_pos if custom_pos.is_finite() else saved_exterior_pos
 	var exit_yaw: float = custom_yaw if not is_nan(custom_yaw) else saved_exterior_yaw
+	if not custom_pos.is_finite() and LEGACY_DOOR_FALLBACKS.has(exiting_id):
+		if not exit_pos.is_finite() or exit_pos == Vector3.ZERO or exit_pos.y < -50.0:
+			var legacy_exit: Dictionary = LEGACY_DOOR_FALLBACKS[exiting_id]
+			exit_pos = legacy_exit["return_pos"]
+			exit_yaw = float(legacy_exit["return_yaw"])
 	_place_player(exit_pos, exit_yaw)
 
 	is_inside_interior = false
@@ -867,7 +940,12 @@ func _mount_room(building_id: String) -> bool:
 		current_building_name = "Kỳ Hạm HQ-179 Đinh Tiên Hoàng (Nội Thất 4 Khoang)"
 	else:
 		var door := get_door_by_id(building_id)
-		current_building_name = str(door.get("name", building_id))
+		if not door.is_empty():
+			current_building_name = str(door.get("name", building_id))
+		elif LEGACY_DOOR_FALLBACKS.has(building_id):
+			current_building_name = str((LEGACY_DOOR_FALLBACKS[building_id] as Dictionary).get("name", building_id))
+		else:
+			current_building_name = building_id
 
 	_place_player(spawn_world.origin, spawn_yaw)
 

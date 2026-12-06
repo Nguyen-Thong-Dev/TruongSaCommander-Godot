@@ -126,6 +126,7 @@ navigation_mesh = ExtResource("11_navmesh")
 [node name="OpenOceanWorld" parent="." instance=ExtResource("23_open_ocean")]
 
 [node name="CommanderJeep" parent="." instance=ExtResource("14_jeep")]
+transform = Transform3D(0, 0, -1, 0, 1, 0, 1, 0, 0, 108.5, 2.65, -135.2)
 
 [node name="IslandTraffic" parent="." instance=ExtResource("15_traffic")]
 
@@ -150,7 +151,7 @@ transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -180, 0)
 [node name="LivingIslandAI" parent="." instance=ExtResource("22_living_ai")]
 
 [node name="Player" parent="." instance=ExtResource("9_player")]
-transform = Transform3D(-0.9425, 0, 0.3343, 0, 1, 0, -0.3343, 0, -0.9425, 116.8, 2.95, -119.6)
+transform = Transform3D(-0.9425, 0, 0.3343, 0, 1, 0, -0.3343, 0, -0.9425, 118, 2.95, -118.5)
 
 [node name="ExplorationHUD" parent="." instance=ExtResource("10_ehud")]
 

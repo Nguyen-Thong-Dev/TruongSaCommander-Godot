@@ -59,7 +59,16 @@ const OUTDOOR_LIFE_SPOTS: Array[Dictionary] = [
 	{"id": "civic_lighthouse", "pos": Vector3(216.0, 2.55, -128.4), "rad": 3.2, "prompt": "[E] Kiểm Tra Đèn Hải Đăng 30m Trước Đêm Giông"},
 	{"id": "civic_pagoda", "pos": Vector3(114.0, 2.55, -184.0), "rad": 5.5, "prompt": "[E] Dâng Hương Cầu Bình An Tại Chùa Trường Sa"},
 	{"id": "civic_veg_garden", "pos": Vector3(-94.0, 2.50, -244.0), "rad": 5.5, "prompt": "[E] Hái Rau Xanh & Nấu Liên Hoan Quân Dân"},
-	{"id": "volleyball_court", "pos": Vector3(-116.0, 2.52, -125.0), "rad": 6.5, "prompt": "[E] Đánh Bóng Chuyền 3v3"},
+	{"id": "volleyball_court", "pos": Vector3(-240.0, 2.52, -203.0), "rad": 6.8, "prompt": "[E] Đánh Bóng Chuyền 3v3"},
+	{"id": "open_air_canteen", "pos": Vector3(-218.5, 2.52, -198.0), "rad": 5.2, "prompt": "[E] Uống Trà Đá & Nghe Chuyện Biển Đảo"},
+]
+
+const CANTEEN_ISLAND_STORIES: Array[String] = [
+	"[CĂNG-TIN TRƯỜNG SA] Ly trà đá mát lạnh dưới tán bàng vuông (+25 Thể lực · +2 Tinh thần). Bác Năm ngư dân Bình Định kể: 'Đêm biển động cấp 7, thấy ánh đèn Hải Đăng Trường Sa 30m quét qua mặt sóng là anh em thuyền viên yên tâm cập Âu Tàu ngay!'",
+	"[CĂNG-TIN TRƯỜNG SA] Nhâm nhi trà đá cùng chiến sĩ đảo (+25 Thể lực · +2 Tinh thần). Chú Tư chủ tàu cá kể: 'Mỗi chuyến biển xa, bà con ghé âu tàu nhận đá cây miễn phí, bơm nước ngọt từ trạm RO rồi mới yên tâm vươn khơi!'",
+	"[CĂNG-TIN TRƯỜNG SA] Trà đá mát rượi gió biển Tây (+25 Thể lực · +2 Tinh thần). Cô giáo Mai chia sẻ: 'Sáu em nhỏ Trường Tiểu Học Trường Sa thích nhất buổi chiều ra sân bóng chuyền xem các chú bộ đội thi đấu dưới đèn pha!'",
+	"[CĂNG-TIN TRƯỜNG SA] Ngồi ghế nhựa xanh nghe chuyện biển đảo (+25 Thể lực · +2 Tinh thần). Thiếu úy Hùng cười bảo: 'Hôm nào tàu HQ-571 cập cảng chở thư nhà với rau xanh đất liền, cả khu dân cư phía Tây vui như mở hội!'",
+	"[CĂNG-TIN TRƯỜNG SA] Ly trà đá đậm tình quân dân (+25 Thể lực · +2 Tinh thần). Anh Ba thợ máy Âu Tàu nói: 'Thấy Kỳ Hạm HQ-179, CSB 8002 với Kilo 636 trực chiến ngoài quân cảng, bà con yên lòng bám biển quanh năm!'",
 ]
 
 const LIGHTHOUSE_CENTER_XZ := Vector2(216.0, -138.0)
@@ -179,6 +188,7 @@ var _nearby_target: Node = null
 var _nearby_npc: Node = null
 var _nearby_door: Dictionary = {}
 var _nearby_life_spot: Dictionary = {}
+var _canteen_story_idx: int = 0
 var _atc_console_spot: Dictionary = {
 	"id": "atc_flight_report",
 	"pos": Vector3(46.0, 15.32, -277.20),
@@ -853,7 +863,7 @@ func _start_volleyball_minigame() -> void:
 		return
 	_prepare_for_minigame()
 	_volleyball_minigame.call("start_minigame", _player, {
-		"court_center": Vector3(-116.0, 2.52, -125.0),
+		"court_center": Vector3(-240.0, 2.52, -203.0),
 		"living_ai": _living_ai,
 	})
 
@@ -933,12 +943,14 @@ func _get_life_spot_prompt(spot: Dictionary) -> String:
 	var sid := str(spot.get("id", ""))
 	if sid == "volleyball_court":
 		var tod := GameState.time_of_day
-		if tod >= 16.0 and tod <= 17.75:
+		if tod >= 16.0 and tod <= 18.0:
 			return "[E] Đánh Bóng Chuyền 3v3 (Giờ Thể Thao!)"
-		elif tod >= 6.0 and tod <= 19.0:
+		elif tod > 18.0 and tod <= 21.0:
+			return "[E] Đánh Bóng Chuyền 3v3 (Đèn Pha Đêm)"
+		elif tod >= 6.0 and tod < 16.0:
 			return "[E] Đánh Bóng Chuyền 3v3"
 		else:
-			return "[E] Sân Bóng Chuyền (Mở 06:00–19:00)"
+			return "[E] Sân Bóng Chuyền (Mở 06:00-21:00)"
 	return str(spot.get("prompt", ""))
 
 
@@ -1342,7 +1354,7 @@ func _reset_world_for_new_game() -> void:
 	if IslandLifeEvents != null:
 		IslandLifeEvents.import_save_dict({"unlocked_diary_ids": ["d01"]})
 	if _player != null and is_instance_valid(_player):
-		_player.teleport_to(Vector3(116.8, 2.95, -119.6), 2.799)
+		_player.teleport_to(Vector3(118.0, 2.95, -118.5), 2.799)
 	if _commander_jeep != null and is_instance_valid(_commander_jeep):
 		_commander_jeep.cancel_orderly()
 		if _commander_jeep is RigidBody3D:
@@ -1463,7 +1475,7 @@ func _on_title_new_game() -> void:
 	if GameState.iphone_test_mode:
 		_hud.show_toast("[HỆ THỐNG] Chế độ Test iPhone: Joystick Cố Định (tùy chỉnh trong Cài Đặt) · Vuốt màn hình xoay Camera · [F3] Analog FPS!", 6.0)
 	else:
-		_hud.show_toast("[CHỈ HUY] 06:45 — Chào mừng Thủ Trưởng! Phía trước hiên nhà là tàu ngầm Kilo 636 HQ-182 neo uy nghi.", 5.5)
+		_hud.show_toast("[CHỈ HUY] 06:45 - Chào mừng Thủ Trưởng Quốc Thông! Phía trước hiên nhà là tàu ngầm Kilo 636 HQ-182 neo uy nghi.", 5.5)
 
 
 func _on_title_continue_game() -> void:
@@ -2778,7 +2790,7 @@ func _scan_nearby_interactables() -> void:
 					best_item = {}
 					_nearby_npc = near_npc
 
-		# V3.0 Wave 2: Indoor Sit & Chill slots (commander_home/sit_tea, commander_office/commander_chair, town_cafe/table_1..3)
+		# V3.0 Wave 2: Indoor Sit & Chill slots (commander_home/sit_tea, commander_office/commander_chair, cultural_hall/seating)
 		if _sit_chill != null:
 			var near_seat := _sit_chill.find_nearest_seat(player_pos)
 			if not near_seat.is_empty():
@@ -3188,6 +3200,21 @@ func _handle_interact() -> void:
 		if sid == "atc_flight_report":
 			_hud.open_modal("atc_control")
 			return
+		if sid == "open_air_canteen":
+			GameState.add_stamina(25.0)
+			GameState.add_morale(2.0)
+			if _player != null and is_instance_valid(_player):
+				_player.start_sit_tea(3.2)
+			if AudioManager != null and AudioManager.has_method("play_ui_click"):
+				AudioManager.call("play_ui_click")
+			var story_count := CANTEEN_ISLAND_STORIES.size()
+			var story := CANTEEN_ISLAND_STORIES[_canteen_story_idx % story_count] if story_count > 0 else "[CĂNG-TIN TRƯỜNG SA] Ly trà đá mát lạnh giữa biển đảo! (+25 Thể lực · +2 Tinh thần)"
+			if story_count > 0:
+				_canteen_story_idx = (_canteen_story_idx + 1) % story_count
+			if IslandLifeEvents != null:
+				IslandLifeEvents.unlock_diary("d03")
+			_hud.show_toast(story, 6.2)
+			return
 		if IslandLifeEvents != null:
 			match sid:
 				"fishing_naval_pier", "fishing_lock_pier":
@@ -3213,10 +3240,10 @@ func _handle_interact() -> void:
 						_hud.show_toast("[DÂN VẬN] Đã hái thêm +2 Rau xanh tươi mướt từ Vườn Tăng Gia Trường Sa!")
 				"volleyball_court":
 					var tod := GameState.time_of_day
-					if tod >= 6.0 and tod <= 19.0:
+					if tod >= 6.0 and tod <= 21.0:
 						_start_volleyball_minigame()
 					else:
-						_hud.show_toast("[THỂ THAO] Sân bóng chuyền 3v3 hoạt động ban ngày (06:00–19:00, sôi nổi nhất giờ thể thao 16:00–17:45)!", 4.5)
+						_hud.show_toast("[THỂ THAO] Sân bóng chuyền 3v3 mở cửa 06:00-21:00 (đèn pha buổi tối 18:00-21:00, sôi nổi nhất giờ thể thao 16:00-18:00)!", 4.5)
 		return
 
 	if InteriorManager.is_inside_interior:
@@ -3286,7 +3313,7 @@ func _process_room_interact_result(res: Dictionary, action_id: String = "") -> v
 	if absf(morale_delta) > 0.001:
 		GameState.add_morale(morale_delta)
 	if (absf(stamina_delta) > 0.001 or cooked_caught) and _player != null:
-		if action_id.contains("tea") or action_id.contains("cafe") or action_id.contains("meal") or action_id.contains("cook"):
+		if action_id.contains("tea") or action_id.contains("cafe") or action_id.contains("meal") or action_id.contains("dinner") or action_id.contains("cook"):
 			_player.start_sit_tea(3.6)
 
 	var buff_name: String = str(res.get("buff_name", ""))

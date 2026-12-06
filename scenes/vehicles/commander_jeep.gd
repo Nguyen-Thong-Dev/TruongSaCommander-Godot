@@ -24,9 +24,9 @@ enum DriveMode {
 }
 
 const GLB_PATH := "res://assets/models/UAZ469_Jeep.glb"
-const SPAWN_POS := Vector3(108.0, 2.65, -135.0)
-const RESET_POS := Vector3(108.0, 2.75, -135.0)
-const SPAWN_YAW := -1.85 # Local +Z forward points West-Northwest toward Central Plaza
+const SPAWN_POS := Vector3(108.5, 2.65, -135.2)
+const RESET_POS := Vector3(108.5, 2.75, -135.2)
+const SPAWN_YAW := -PI * 0.5 # Local +Z forward points straight West out the 6m carport gate!
 
 const DRIVER_SEAT_POS := Vector3(0.38, 0.38, -0.22)
 const PASSENGER_SEAT_POS := Vector3(-0.38, 0.38, -0.22)
@@ -85,7 +85,7 @@ const ORDERLY_APPEARANCE: Dictionary = {
 }
 
 const CHAUFFEUR_DESTINATIONS: Array[Dictionary] = [
-	{"id": "home", "short": "Nhà Riêng", "name": "Nhà Riêng Thủ Trưởng", "pos": Vector3(106.0, 2.65, -135.0)},
+	{"id": "home", "short": "Nhà Riêng", "name": "Nhà Riêng Thủ Trưởng", "pos": Vector3(103.0, 2.65, -135.2)},
 	{"id": "hq", "short": "Đài Chỉ Huy", "name": "Đài Chỉ Huy", "pos": Vector3(12.0, 2.52, -196.0)},
 	{"id": "airfield", "short": "Sân Bay", "name": "Sân Bay / UAV", "pos": Vector3(24.0, 2.52, -261.0)},
 	{"id": "market", "short": "Chợ Đảo", "name": "Chợ Thị Trấn Trường Sa", "pos": Vector3(-83.0, 2.52, -196.0)},
@@ -99,7 +99,7 @@ const CHAUFFEUR_DESTINATIONS: Array[Dictionary] = [
 # ZERO diagonal grass shortcuts; strictly honors Welcome Gate (-24,-106), Airfield Gate (24,-254),
 # and East Spine South Bypass around Lighthouse (86,-192) & Pagoda (105..118,-192)!
 const ROAD_GRAPH_NODES: Array[Vector3] = [
-	Vector3(106.0, 2.65, -135.0),  # 0:  Commander Residence Driveway
+	Vector3(103.0, 2.65, -135.2),  # 0:  Commander Residence Carport West Gate & Driveway
 	Vector3( 56.0, 2.52, -135.0),  # 1:  Plaza East-South Junction
 	Vector3( 56.0, 2.52, -120.0),  # 2:  Plaza SE Corner
 	Vector3( 14.0, 2.52, -114.0),  # 3:  Plaza South / South Naval Causeway Head
@@ -276,6 +276,8 @@ var _action_buttons: Array[Dictionary] = [
 
 func _ready() -> void:
 	add_to_group("interactable_vehicles")
+	global_position = SPAWN_POS
+	global_rotation = Vector3(0.0, SPAWN_YAW, 0.0)
 	_game_state = get_node_or_null("/root/GameState")
 	_ocean_physics = get_node_or_null("/root/OceanPhysics")
 	_configure_physics_and_wheels()
@@ -469,8 +471,8 @@ func _is_on_paved_surface(px: float, pz: float) -> bool:
 		return true
 	if px >= -229.0 and px <= -191.0 and ((pz >= -211.0 and pz <= -203.0) or (pz >= -190.0 and pz <= -182.0)):
 		return true
-	# 5. Commander Residence Paved Walkway, Driveway & Concrete Courtyard
-	if px >= 56.0 and px <= 134.0 and pz >= -136.0 and pz <= -113.0:
+	# 5. Commander Residence Paved Walkway, Concrete Jeep Driveway, Carport & Courtyard
+	if px >= 56.0 and px <= 135.0 and pz >= -141.0 and pz <= -112.0:
 		return true
 	# 6. Marine Brigade 147 Paved Base & Defense Concrete Pads
 	if px >= 147.0 and px <= 248.0 and pz >= -247.0 and pz <= -149.0:
@@ -2260,7 +2262,7 @@ func get_safe_fast_travel_pos() -> Vector3:
 
 func _find_safe_disembark_position(prefer_passenger_side: bool = false) -> Vector3:
 	if not global_position.is_finite():
-		return SPAWN_POS + Vector3(2.2, 0.25, 0.0)
+		return SPAWN_POS + Vector3(0.0, 0.25, 2.2)
 	# Candidate offsets in local +Z-forward Jeep space: driver left (+X), passenger right (-X), rear (-Z), front (+Z)
 	var candidates: Array[Vector3]
 	if prefer_passenger_side:

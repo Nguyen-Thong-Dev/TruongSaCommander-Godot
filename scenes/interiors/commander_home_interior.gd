@@ -1,33 +1,107 @@
 extends Node3D
 class_name CommanderHomeInterior
 
-## Walkable Sunlit Naval Commander Villa Interior ("Nhà Riêng Thủ Trưởng" — building_id: "commander_home")
-## V2.0 Phase 4 Overhaul (15m x 12m x 3.6m, Metal iOS 60 FPS):
-## - ZERO LightmapGI! Real soft-shadow OmniLight3D + warm bounce fill + ACES Glow via InteriorVisualUtils
-## - 100% PBR textures (teak wood floor, stucco cream, woven rug art, marble/granite, fabric upholstery)
-## - Live time-of-day/weather Scenic Coastal Windows with curtains & daytime angled sunbeam shafts
-## - Sculpted teak living room sofa set, glass-top coffee table, 3-blade animated ceiling fan
-## - Lit glass Trophy Cabinet showcasing scaled-down Kilo 636 (HQ-182) submarine miniature + framed Truong Sa Sunrise art
-## - Upgraded Kitchenette (granite counter, recessed sink & curved faucet, induction stove, pot/pan, tiled backsplash)
-## - Cozy Bedroom with twin glowing bedside lamps & 4-door teak wardrobe slightly ajar showing 4 hanging naval uniforms!
+## Walkable Sunlit 4-Person Naval Commander Family Home Interior
+## ("Nha Cong Vu Chi Huy Truong Quoc Thong" - building_id: "commander_home")
+## V7.9.2 Overhaul (22.0m x 16.0m x 3.80m, Metal iOS 30/60 FPS, ~20-24 DC):
+## - Preserves Layer 1/2 Live Port View (512x288 @ 15 Hz SubViewport, 0 WorldEnvironment, 0 LightmapGI)
+## - Max 2 soft-shadow OmniLight3D + 2 shadowless bounce fill lights strictly on light_cull_mask = 2
+## - 6 Complete Family Zones with >= 2.2m Central Hallway & 1.8m open doorways:
+##     1. Living Room & Sea Veranda (X[-5.5..+5.5], Z[+0.5..+7.8]): sofa + tea table, live VTV1 TV,
+##        Trophy Cabinet (Kilo 636 miniature), Family Photo Frame & Mainland Letters
+##     2. Kitchen & 4-Seat Family Dining (X[-10.8..-5.8], Z[-2.5..+7.5]): L-counter, induction stove,
+##        family fridge, 4-chair teak dining table with island meal
+##     3. Master Bedroom - Quoc Thong & Phuong Anh (X[+3.2..+10.8], Z[-7.8..-0.2]): king double bed,
+##        vanity dresser & mirror, 4-Outfit Naval Wardrobe
+##     4. Kids Bedroom & Study - Quoc Minh & Minh Anh (X[-10.8..-3.2], Z[-7.8..-2.6]): 2 kids beds,
+##        double study desk, bookshelf, desktop globe & warship model
+##     5. Home Study Office (X[+5.8..+10.8], Z[+0.5..+7.5]): half-glass partition, ocean-view desk,
+##        Truong Sa nautical chart & bookcase
+##     6. Bathroom & Laundry (X[-2.8..+2.8], Z[-7.8..-3.0]): ceramic tiles, double vanity sink,
+##        glass shower stall & front-loading washing machine
+## - Static meshes batched via WorldBuilderUtils.batch_static_meshes(self, 0.0) while preserving Layer 2!
 
-const ROOM_W: float = 15.0
-const ROOM_D: float = 12.0
-const ROOM_H: float = 3.60
+const ROOM_W: float = 22.0
+const ROOM_D: float = 16.0
+const ROOM_H: float = 3.80
 const DEFAULT_KITCHEN_PROMPT: String = "[E] Nấu cá tươi & rau đảo (Buff)"
+
 const PORT_VIEW_SIZE := Vector2i(512, 288)
 const PORT_VIEW_REFRESH_INTERVAL: float = 1.0 / 15.0 # 15 Hz Metal mobile throttle
-const PORT_CAM_BASE_POS := Vector3(123.0, 4.77, -117.30)
+const PORT_CAM_BASE_POS := Vector3(123.0, 4.85, -116.2)
 const PORT_CAM_BASE_TARGET := Vector3(105.0, 1.5, 40.0)
 const PORT_PARALLAX_MAX_M: float = 0.90
 
+const TV_VIEW_SIZE := Vector2i(384, 240)
+const TV_REFRESH_INTERVAL: float = 0.25 # 4 Hz lightweight 2D broadcast redraw
+
+const FAMILY_LETTERS: Array[String] = [
+	"[THƯ GIA ĐÌNH] Phương Anh nhắn: 'Chiều nay em nấu canh chua cá mú và rau muống đảo, xong ca trực anh về sớm ăn cơm với hai con nhé!' (+15 Thể lực, +2 Quân Dân)",
+	"[ẢNH GIA ĐÌNH] Quốc Minh khoe mô hình tàu hộ vệ vẽ tặng bố Quốc Thông nhân dịp kỷ niệm ngày ra nhận nhiệm vụ tại Đảo Trường Sa Lớn! (+15 Thể lực, +2 Quân Dân)",
+	"[THƯ GIA ĐÌNH] Minh Anh viết bài thơ nhỏ trên góc ảnh: 'Bố em đứng gác giữa biển xanh · Chiều về cả nhà nghe sóng hát an lành.' (+15 Thể lực, +2 Quân Dân)",
+]
+
+
+class HomeVTV1Canvas extends Control:
+	var anim_time: float = 0.0
+	var clock_str: String = "09:30"
+	var weather_label: String = "Nắng nhẹ · Biển êm"
+	var ticker_text: String = "THỜI SỰ VTV1  ·  QUẦN ĐẢO TRƯỜNG SA VỮNG CHẮC NƠI ĐẦU SÓNG  ·  HẠM ĐỘI HQ-179 & KILO 636 HQ-182 SẴN SÀNG CHIẾN ĐẤU  ·  QUÂN DÂN TRÊN ĐẢO ĐOÀN KẾT, ĐẦM ẤM  ·  "
+
+	func _draw() -> void:
+		var font := ThemeDB.fallback_font
+		var w := size.x
+		var h := size.y
+		draw_rect(Rect2(0.0, 0.0, w, h), Color(0.08, 0.21, 0.38), true)
+		draw_rect(Rect2(0.0, 0.0, w, 36.0), Color(0.05, 0.13, 0.26), true)
+
+		# Left panel: East Sea & Truong Sa forecast graphic
+		draw_rect(Rect2(12.0, 44.0, 174.0, 148.0), Color(0.11, 0.34, 0.56), true)
+		draw_rect(Rect2(12.0, 44.0, 174.0, 148.0), Color(0.45, 0.76, 0.96, 0.55), false, 1.5)
+		var pulse_r := 8.0 + fmod(anim_time * 16.0, 22.0)
+		var pulse_a := clampf(1.0 - (pulse_r - 8.0) / 22.0, 0.0, 0.85)
+		var isl := Vector2(102.0, 122.0)
+		draw_arc(isl, pulse_r, 0.0, TAU, 20, Color(1.0, 0.92, 0.38, pulse_a), 2.0)
+		draw_circle(isl, 5.5, Color(0.95, 0.24, 0.18))
+		draw_circle(isl, 2.5, Color(1.0, 0.94, 0.30))
+		draw_string(font, Vector2(20.0, 64.0), "BIỂN ĐÔNG · TRƯỜNG SA", HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(0.94, 0.99, 1.0))
+		draw_string(font, Vector2(64.0, 152.0), "TRƯỜNG SA LỚN", HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(1.0, 0.95, 0.58))
+		draw_string(font, Vector2(20.0, 180.0), "29 C · Gió cấp 3-4", HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(0.84, 0.98, 0.94))
+
+		# Right panel: Broadcast news studio card
+		draw_rect(Rect2(196.0, 44.0, 176.0, 148.0), Color(0.13, 0.36, 0.60), true)
+		draw_rect(Rect2(196.0, 44.0, 176.0, 26.0), Color(0.82, 0.14, 0.16), true)
+		draw_string(font, Vector2(206.0, 62.0), "BẢN TIN BIỂN ĐẢO", HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(1.0, 0.96, 0.84))
+		draw_string(font, Vector2(204.0, 92.0), "Đảo Trường Sa Lớn:", HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(0.80, 0.94, 1.0))
+		draw_string(font, Vector2(204.0, 116.0), weather_label, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(1.0, 0.94, 0.58))
+		draw_string(font, Vector2(204.0, 140.0), "Quân dân vững tay chèo", HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(0.66, 0.96, 0.78))
+		draw_string(font, Vector2(204.0, 164.0), "Tầm nhìn xa > 10 km", HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(0.88, 0.96, 0.98))
+		draw_string(font, Vector2(204.0, 184.0), "Phát sóng: " + clock_str, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(0.84, 0.90, 0.96))
+
+		# Top header: VTV1 HD logo + LIVE dot + clock
+		draw_rect(Rect2(12.0, 6.0, 82.0, 24.0), Color(0.84, 0.10, 0.12), true)
+		draw_string(font, Vector2(19.0, 23.0), "VTV1 HD", HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color(1.0, 1.0, 1.0))
+		var live_a := 0.45 + 0.55 * absf(sin(anim_time * 3.0))
+		draw_circle(Vector2(108.0, 18.0), 4.5, Color(1.0, 0.25, 0.20, live_a))
+		draw_string(font, Vector2(118.0, 23.0), "TRỰC TIẾP", HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(0.95, 0.97, 1.0))
+		draw_string(font, Vector2(w - 64.0, 24.0), clock_str, HORIZONTAL_ALIGNMENT_LEFT, -1, 15, Color(1.0, 0.92, 0.50))
+
+		# Bottom red-gold scrolling ticker
+		draw_rect(Rect2(0.0, h - 38.0, w, 38.0), Color(0.76, 0.09, 0.11), true)
+		draw_rect(Rect2(0.0, h - 38.0, w, 2.5), Color(1.0, 0.86, 0.22), true)
+		var scroll_px := fmod(anim_time * 42.0, 780.0)
+		draw_string(font, Vector2(w - scroll_px, h - 13.0), ticker_text + ticker_text, HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(1.0, 0.98, 0.92))
+
+
 var _building_id: String = "commander_home"
-var _building_name: String = "Nhà Riêng Thủ Trưởng"
+var _building_name: String = "Nhà Công Vụ Chỉ Huy Trưởng · Quốc Thông"
 var _spawn_point: Marker3D = null
 var _activity_slots: Array[Dictionary] = []
 var _interactables: Array[Dictionary] = []
-var _ceiling_fan_rotor: Node3D = null
+var _ceiling_fan_rotors: Array[Node3D] = []
+var _animated_doors: Array[Node3D] = []
 var _camera_env: Environment = null
+var _family_letter_idx: int = 0
 
 # Live Naval Port-View SubViewport & Layer 1 Camera3D (512x288 @ 15 Hz, smooth parallax)
 var _port_vp: SubViewport = null
@@ -39,38 +113,58 @@ var _port_vp_init_frames: int = 0
 var _player_ref: Node3D = null
 var _parallax_cur: Vector2 = Vector2.ZERO
 
+# Lightweight 2D SubViewport for Living Room VTV1 Smart TV (384x240 @ 4 Hz, 0 3D passes)
+var _tv_vp: SubViewport = null
+var _tv_canvas: HomeVTV1Canvas = null
+var _tv_screen_mat: StandardMaterial3D = null
+var _tv_screen_mesh: MeshInstance3D = null
+var _tv_accum: float = 0.0
+var _tv_init_frames: int = 0
+var _tv_anim_t: float = 0.0
+
+# Procedural Family Photo Texture (256x160 CPU ImageTexture, freed cleanly in _exit_tree)
+var _family_photo_tex: ImageTexture = null
+var _family_photo_mat: StandardMaterial3D = null
+var _family_photo_mesh: MeshInstance3D = null
+
+# Shared Disciplined Interior PBR Palette (~16-18 batched materials -> ~20-24 DC total!)
 var _m_floor_wood: StandardMaterial3D = null
 var _m_wall_cream: StandardMaterial3D = null
-var _m_wainscot: StandardMaterial3D = null
-var _m_ceiling: StandardMaterial3D = null
-var _m_rug_art: StandardMaterial3D = null
+var _m_wood_mahogany: StandardMaterial3D = null
+var _m_granite: StandardMaterial3D = null
+var _m_tile_bath: StandardMaterial3D = null
 var _m_sofa_fabric: StandardMaterial3D = null
 var _m_cushion_cream: StandardMaterial3D = null
 var _m_cushion_gold: StandardMaterial3D = null
-var _m_wood_mahogany: StandardMaterial3D = null
-var _m_wood_oak: StandardMaterial3D = null
-var _m_granite: StandardMaterial3D = null
 var _m_glass_clear: StandardMaterial3D = null
 var _m_lamp_glow: StandardMaterial3D = null
-var _m_bed_sheet: StandardMaterial3D = null
-var _m_bed_navy: StandardMaterial3D = null
-var _m_tile_kitchen: StandardMaterial3D = null
-var _m_backsplash: StandardMaterial3D = null
-var _m_pot_steam: StandardMaterial3D = null
+var _m_rug_art: StandardMaterial3D = null
+var _m_chart_map: StandardMaterial3D = null
+var _m_vn_map: StandardMaterial3D = null
+var _m_white: Material = null
+var _m_gold: Material = null
+var _m_steel: Material = null
+var _m_red: Material = null
+var _m_green: Material = null
 
 
 func _ready() -> void:
 	_init_materials()
 	_setup_lighting_and_environment()
-	_build_room_shell()
-	_build_spawn_and_exit()
-	_build_living_room_tea_area()
-	_build_trophy_and_diary_cabinet()
-	_build_kitchen_area()
-	_build_bedroom_and_wardrobe()
 	_build_port_view_subviewport()
-	_build_coastal_windows_and_decor()
+	_build_room_shell_and_partitions()
+	_build_spawn_and_exit()
+	_build_zone1_living_room_and_veranda()
+	_build_zone2_kitchen_and_family_dining()
+	_build_zone3_master_bedroom()
+	_build_zone4_kids_bedroom_and_study()
+	_build_zone5_home_study_office()
+	_build_zone6_bathroom_and_laundry()
+	_build_panoramic_windows_and_decor()
+	WorldBuilderUtils.batch_static_meshes(self, 0.0)
+	_enforce_layer2_recursive(self)
 	_trigger_port_view_refresh(true)
+	_trigger_tv_refresh(true)
 
 
 func _exit_tree() -> void:
@@ -83,42 +177,71 @@ func _exit_tree() -> void:
 			mi.material_override = null
 			if mi.mesh is PrimitiveMesh:
 				(mi.mesh as PrimitiveMesh).material = null
+			elif mi.mesh is ArrayMesh and (mi.mesh as ArrayMesh).get_surface_count() > 0:
+				(mi.mesh as ArrayMesh).surface_set_material(0, null)
 	_south_window_meshes.clear()
 	_port_window_mat = null
 	_port_vp = null
 	_port_cam = null
+
+	if _tv_vp != null and is_instance_valid(_tv_vp):
+		_tv_vp.render_target_update_mode = SubViewport.UPDATE_DISABLED
+	if _tv_screen_mat != null:
+		_tv_screen_mat.albedo_texture = null
+	if _tv_screen_mesh != null and is_instance_valid(_tv_screen_mesh):
+		_tv_screen_mesh.material_override = null
+		if _tv_screen_mesh.mesh is PrimitiveMesh:
+			(_tv_screen_mesh.mesh as PrimitiveMesh).material = null
+	_tv_screen_mesh = null
+	_tv_screen_mat = null
+	_tv_canvas = null
+	_tv_vp = null
+
+	if _family_photo_mat != null:
+		_family_photo_mat.albedo_texture = null
+	if _family_photo_mesh != null and is_instance_valid(_family_photo_mesh):
+		_family_photo_mesh.material_override = null
+		if _family_photo_mesh.mesh is PrimitiveMesh:
+			(_family_photo_mesh.mesh as PrimitiveMesh).material = null
+	_family_photo_mesh = null
+	_family_photo_mat = null
+	_family_photo_tex = null
+
 	_camera_env = null
 	_player_ref = null
-	_ceiling_fan_rotor = null
+	_ceiling_fan_rotors.clear()
+	_animated_doors.clear()
 	_spawn_point = null
 	_activity_slots.clear()
 	_interactables.clear()
 	_m_floor_wood = null
 	_m_wall_cream = null
-	_m_wainscot = null
-	_m_ceiling = null
-	_m_rug_art = null
+	_m_wood_mahogany = null
+	_m_granite = null
+	_m_tile_bath = null
 	_m_sofa_fabric = null
 	_m_cushion_cream = null
 	_m_cushion_gold = null
-	_m_wood_mahogany = null
-	_m_wood_oak = null
-	_m_granite = null
 	_m_glass_clear = null
 	_m_lamp_glow = null
-	_m_bed_sheet = null
-	_m_bed_navy = null
-	_m_tile_kitchen = null
-	_m_backsplash = null
-	_m_pot_steam = null
+	_m_rug_art = null
+	_m_chart_map = null
+	_m_vn_map = null
+	_m_white = null
+	_m_gold = null
+	_m_steel = null
+	_m_red = null
+	_m_green = null
 
 
 func _process(delta: float) -> void:
-	if _ceiling_fan_rotor != null:
-		_ceiling_fan_rotor.rotation.y = fposmod(_ceiling_fan_rotor.rotation.y + delta * 2.1, TAU)
+	for rotor in _ceiling_fan_rotors:
+		if rotor != null and is_instance_valid(rotor):
+			rotor.rotation.y = fposmod(rotor.rotation.y + delta * 2.15, TAU)
+
+	var room_local_pos := _get_commander_room_local_pos()
 
 	if _port_vp != null and is_instance_valid(_port_vp) and _port_cam != null and is_instance_valid(_port_cam):
-		var room_local_pos := _get_commander_room_local_pos()
 		update_port_view_parallax(room_local_pos, false, delta)
 		_port_vp_accum += delta
 		if _port_vp_init_frames < 3 or _port_vp_accum >= PORT_VIEW_REFRESH_INTERVAL:
@@ -126,6 +249,26 @@ func _process(delta: float) -> void:
 			if _port_vp_init_frames < 3:
 				_port_vp_init_frames += 1
 			_trigger_port_view_refresh(false)
+
+	if _tv_vp != null and is_instance_valid(_tv_vp) and _tv_canvas != null and is_instance_valid(_tv_canvas):
+		_tv_anim_t += delta
+		_tv_accum += delta
+		if _tv_init_frames < 2 or _tv_accum >= TV_REFRESH_INTERVAL:
+			_tv_accum = 0.0
+			if _tv_init_frames < 2:
+				_tv_init_frames += 1
+			_trigger_tv_refresh(false)
+
+
+func _enforce_layer2_recursive(node: Node) -> void:
+	if node == null or not is_instance_valid(node) or node is SubViewport:
+		return
+	if node is VisualInstance3D:
+		(node as VisualInstance3D).layers = 2
+	if node is Light3D:
+		(node as Light3D).light_cull_mask = 2
+	for c: Node in node.get_children():
+		_enforce_layer2_recursive(c)
 
 
 func get_camera_environment() -> Environment:
@@ -167,10 +310,10 @@ func update_port_view_parallax(room_local_pos: Vector3, immediate: bool = false,
 	else:
 		_parallax_cur = _parallax_cur.lerp(target_par, clampf(delta * 5.5, 0.0, 1.0))
 
-	# Keep exterior camera strictly South of Villa porch columns & lanterns (z >= -117.55) while applying smooth +/-0.9m parallax!
-	var cam_z_ofs := clampf(_parallax_cur.y, -0.25, PORT_PARALLAX_MAX_M)
+	# Keep exterior camera strictly South of veranda columns & rafters (z >= -116.40) with smooth +/-0.9m parallax!
+	var cam_z_ofs := clampf(_parallax_cur.y, -0.20, PORT_PARALLAX_MAX_M)
 	var cam_pos := PORT_CAM_BASE_POS + Vector3(_parallax_cur.x, 0.0, cam_z_ofs)
-	cam_pos.z = maxf(cam_pos.z, -117.55)
+	cam_pos.z = maxf(cam_pos.z, -116.40)
 	var look_target := PORT_CAM_BASE_TARGET + Vector3(-_parallax_cur.x * 12.0, 0.0, -_parallax_cur.y * 6.0)
 	_port_cam.cull_mask = 1
 	_port_cam.global_transform = Transform3D(Basis.IDENTITY, cam_pos).looking_at(look_target, Vector3.UP)
@@ -183,6 +326,28 @@ func _trigger_port_view_refresh(force_base_pose: bool) -> void:
 		_port_cam.cull_mask = 1
 		_port_cam.global_transform = Transform3D(Basis.IDENTITY, PORT_CAM_BASE_POS).looking_at(PORT_CAM_BASE_TARGET, Vector3.UP)
 	_port_vp.render_target_update_mode = SubViewport.UPDATE_ONCE
+
+
+func _trigger_tv_refresh(force_now: bool) -> void:
+	if _tv_vp == null or not is_instance_valid(_tv_vp) or _tv_canvas == null or not is_instance_valid(_tv_canvas):
+		return
+	_tv_canvas.anim_time = _tv_anim_t
+	var gs := get_node_or_null("/root/GameState")
+	if gs != null:
+		if gs.has_method("get_time_string"):
+			_tv_canvas.clock_str = str(gs.call("get_time_string"))
+		var w_str := str(gs.get("weather_display_name")) if gs.get("weather_display_name") != null else ""
+		if not w_str.is_empty():
+			_tv_canvas.weather_label = w_str
+		elif float(gs.get("storm_factor")) > 0.35:
+			_tv_canvas.weather_label = "Mưa bão · Cảnh báo gió"
+		elif float(gs.get("rain_factor")) > 0.25:
+			_tv_canvas.weather_label = "Mưa rào nhiệt đới"
+		else:
+			_tv_canvas.weather_label = "Nắng ấm · Biển êm"
+	_tv_canvas.queue_redraw()
+	if force_now or _tv_vp.render_target_update_mode != SubViewport.UPDATE_ONCE:
+		_tv_vp.render_target_update_mode = SubViewport.UPDATE_ONCE
 
 
 func get_building_id() -> String:
@@ -201,7 +366,7 @@ func configure_variant(building_id: String) -> void:
 func get_spawn_transform() -> Transform3D:
 	if _spawn_point != null:
 		return _spawn_point.transform
-	return Transform3D(Basis(Vector3.UP, 0.16), Vector3(0.0, 0.08, 3.70))
+	return Transform3D(Basis(Vector3.UP, 0.08), Vector3(0.0, 0.08, 5.85))
 
 
 func get_activity_slots() -> Array[Dictionary]:
@@ -257,9 +422,53 @@ func trigger_room_interact(action_id: String) -> Dictionary:
 				"buff_name": "",
 				"portal_target": "",
 			}
+		"family_photo_letter":
+			var msg := FAMILY_LETTERS[_family_letter_idx % FAMILY_LETTERS.size()]
+			_family_letter_idx = (_family_letter_idx + 1) % FAMILY_LETTERS.size()
+			var ile_f := get_node_or_null("/root/IslandLifeEvents")
+			if ile_f != null and ile_f.has_method("unlock_diary"):
+				ile_f.call("unlock_diary", "d03")
+			return {
+				"toast": msg,
+				"modal": "",
+				"stamina_delta": 15.0,
+				"morale_delta": 2.0,
+				"buff_name": "",
+				"portal_target": "",
+			}
+		"commander_family_meal":
+			return {
+				"toast": "[BỮA CƠM GIA ĐÌNH] Cả nhà Quốc Thông · Phương Anh · Quốc Minh · Minh Anh quây quần bên mâm cơm cá biển Trường Sa nóng hổi! (+45 Thể lực, +3 Quân Dân)",
+				"modal": "",
+				"stamina_delta": 45.0,
+				"morale_delta": 3.0,
+				"buff_name": "Cơm Nhà Đầm Ấm (+15% Thể lực)",
+				"portal_target": "",
+			}
+		"home_study_brief", "read_diary":
+			var ile_s := get_node_or_null("/root/IslandLifeEvents")
+			if ile_s != null and ile_s.has_method("unlock_diary"):
+				ile_s.call("unlock_diary", "d03")
+			return {
+				"toast": "[PHÒNG ĐỌC SÁCH] Chỉ Huy Trưởng Quốc Thông rà soát hải đồ Quần Đảo Trường Sa, lịch trực hạm đội & ghi sổ công tác! (+15 Thể lực, +1 Uy Tín)",
+				"modal": "",
+				"stamina_delta": 15.0,
+				"prestige_delta": 1.0,
+				"buff_name": "",
+				"portal_target": "",
+			}
+		"kids_study_desk":
+			return {
+				"toast": "[GÓC HỌC TẬP] Quốc Minh đang vẽ sơ đồ tàu chiến bên mô hình hộ vệ hạm, còn Minh Anh nắn nót tập viết về Trường Sa! (+10 Thể lực, +2 Quân Dân)",
+				"modal": "",
+				"stamina_delta": 10.0,
+				"morale_delta": 2.0,
+				"buff_name": "",
+				"portal_target": "",
+			}
 		"sleep_bed":
 			return {
-				"toast": "Chọn khung giờ nghỉ ngơi tại Nhà Thủ Trưởng...",
+				"toast": "Chọn khung giờ nghỉ ngơi tại Nhà Công Vụ Chỉ Huy Trưởng...",
 				"modal": "sleep_picker",
 				"stamina_delta": 0.0,
 				"buff_name": "",
@@ -267,7 +476,7 @@ func trigger_room_interact(action_id: String) -> Dictionary:
 			}
 		"wardrobe_4_outfits":
 			return {
-				"toast": "Mở Tủ 4 Trang Phục Hải Quân Thủ Trưởng...",
+				"toast": "Mở Tủ 4 Trang Phục Hải Quân Chỉ Huy Trưởng...",
 				"modal": "outfit_picker",
 				"stamina_delta": 0.0,
 				"buff_name": "",
@@ -291,7 +500,7 @@ func trigger_room_interact(action_id: String) -> Dictionary:
 					ile.call("unlock_diary", "d11")
 				_refresh_kitchen_prompt()
 				return {
-					"toast": "[BẾP NHÀ RIÊNG] Thủ Trưởng nấu món %s (%.1fkg) vừa câu thơm lừng căn bếp! (Thể lực 100%%, +6 Quân Dân, +2 Uy Tín)" % [sp, wt],
+					"toast": "[BẾP NHÀ RIÊNG] Chỉ Huy Trưởng nấu món %s (%.1fkg) vừa câu thơm lừng căn bếp! (Thể lực 100%%, +6 Quân Dân, +2 Uy Tín)" % [sp, wt],
 					"modal": "",
 					"stamina_delta": 0.0,
 					"cooked_caught_fish": true,
@@ -316,57 +525,129 @@ func trigger_room_interact(action_id: String) -> Dictionary:
 
 
 func _init_materials() -> void:
-	_m_floor_wood = InteriorVisualUtils.make_pbr_mat("wood_interior", Color(0.98, 0.93, 0.85), Vector3(0.42, 0.42, 0.42), 0.78, 0.68)
-	_m_wall_cream = InteriorVisualUtils.make_pbr_mat("stucco_cream", Color(0.98, 0.95, 0.89), Vector3(0.32, 0.32, 0.32), 0.24, 0.88)
-	_m_wainscot = InteriorVisualUtils.make_pbr_mat("wood_interior", Color(0.66, 0.49, 0.36), Vector3(0.55, 0.55, 0.55), 0.62, 0.60)
-	_m_ceiling = InteriorVisualUtils.make_pbr_mat("stucco_white", Color(0.96, 0.94, 0.90), Vector3(0.28, 0.28, 0.28), 0.14, 0.90)
-	_m_wood_mahogany = InteriorVisualUtils.make_pbr_mat("wood_interior", Color(0.74, 0.54, 0.38), Vector3(0.58, 0.58, 0.58), 0.55, 0.48)
-	_m_wood_oak = InteriorVisualUtils.make_pbr_mat("wood_deck", Color(0.94, 0.86, 0.74), Vector3(0.48, 0.48, 0.48), 0.65, 0.58)
-	_m_granite = InteriorVisualUtils.make_pbr_mat("concrete_plaza", Color(0.24, 0.26, 0.28), Vector3(0.85, 0.85, 0.85), 0.22, 0.26, 0.12)
-	_m_tile_kitchen = InteriorVisualUtils.make_pbr_mat("tile_floor_vn", Color(0.95, 0.94, 0.92), Vector3(0.55, 0.55, 0.55), 0.65, 0.48)
-	_m_backsplash = InteriorVisualUtils.make_pbr_mat("tile_floor_vn", Color(0.86, 0.92, 0.94), Vector3(0.95, 0.95, 0.95), 0.55, 0.34)
+	# Disciplined shared material palette so WorldBuilderUtils.batch_static_meshes(self, 0.0) keeps interior ~20-24 DC!
+	_m_floor_wood = InteriorVisualUtils.make_pbr_mat("wood_interior", Color(0.96, 0.90, 0.80), Vector3(0.42, 0.42, 0.42), 0.72, 0.66)
+	_m_wall_cream = InteriorVisualUtils.make_pbr_mat("stucco_cream", Color(0.98, 0.95, 0.89), Vector3(0.32, 0.32, 0.32), 0.22, 0.88)
+	_m_wood_mahogany = InteriorVisualUtils.make_pbr_mat("wood_interior", Color(0.68, 0.49, 0.35), Vector3(0.56, 0.56, 0.56), 0.58, 0.50)
+	_m_granite = InteriorVisualUtils.make_pbr_mat("concrete_plaza", Color(0.22, 0.24, 0.27), Vector3(0.85, 0.85, 0.85), 0.22, 0.28, 0.14)
+	_m_tile_bath = InteriorVisualUtils.make_pbr_mat("tile_floor_vn", Color(0.92, 0.95, 0.96), Vector3(0.62, 0.62, 0.62), 0.58, 0.38)
 
-	_m_sofa_fabric = InteriorVisualUtils.make_fabric_mat(Color(0.16, 0.30, 0.46), 0.90)
-	_m_cushion_cream = InteriorVisualUtils.make_fabric_mat(Color(0.92, 0.87, 0.76), 0.92)
-	_m_cushion_gold = InteriorVisualUtils.make_fabric_mat(Color(0.82, 0.64, 0.28), 0.88)
-	_m_bed_sheet = InteriorVisualUtils.make_fabric_mat(Color(0.95, 0.96, 0.97), 0.88)
-	_m_bed_navy = InteriorVisualUtils.make_fabric_mat(Color(0.12, 0.24, 0.42), 0.86)
+	_m_sofa_fabric = InteriorVisualUtils.make_fabric_mat(Color(0.14, 0.28, 0.45), 0.88)
+	_m_cushion_cream = InteriorVisualUtils.make_fabric_mat(Color(0.94, 0.91, 0.84), 0.90)
+	_m_cushion_gold = InteriorVisualUtils.make_fabric_mat(Color(0.84, 0.64, 0.30), 0.88)
 
-	# Woven cream-navy-gold bordered rug texture
 	_m_rug_art = StandardMaterial3D.new()
 	_m_rug_art.albedo_color = Color(0.96, 0.95, 0.93)
 	_m_rug_art.albedo_texture = WorldBuilderUtils.load_tex("interiors/military/art_rug_pattern.png")
 	_m_rug_art.roughness = 0.94
 	_m_rug_art.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
-	var rug_nrm := WorldBuilderUtils.load_tex("stucco_white_normal.png")
-	if rug_nrm != null:
-		_m_rug_art.normal_enabled = true
-		_m_rug_art.normal_texture = rug_nrm
-		_m_rug_art.normal_scale = 0.14
 
 	_m_glass_clear = StandardMaterial3D.new()
 	_m_glass_clear.albedo_color = Color(0.76, 0.92, 0.98, 0.22)
 	_m_glass_clear.roughness = 0.06
-	_m_glass_clear.metallic = 0.18
+	_m_glass_clear.metallic = 0.16
 	_m_glass_clear.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 
-	_m_lamp_glow = InteriorVisualUtils.make_emissive_mat(Color(1.0, 0.96, 0.86), Color(1.0, 0.84, 0.54), 2.5)
+	_m_lamp_glow = InteriorVisualUtils.make_emissive_mat(Color(1.0, 0.96, 0.86), Color(1.0, 0.84, 0.54), 2.4)
 
-	_m_pot_steam = StandardMaterial3D.new()
-	_m_pot_steam.albedo_color = Color(0.94, 0.97, 1.0, 0.30)
-	_m_pot_steam.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	_m_pot_steam.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_m_chart_map = StandardMaterial3D.new()
+	_m_chart_map.albedo_color = Color(0.95, 0.96, 0.96)
+	_m_chart_map.albedo_texture = WorldBuilderUtils.load_tex("interiors/military/art_tactical_east_sea_map.png")
+	_m_chart_map.roughness = 0.42
+	_m_chart_map.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+
+	_m_vn_map = StandardMaterial3D.new()
+	_m_vn_map.albedo_color = Color(0.96, 0.96, 0.95)
+	_m_vn_map.albedo_texture = WorldBuilderUtils.load_tex("interiors/civilian/school_vietnam_map.png")
+	_m_vn_map.roughness = 0.44
+	_m_vn_map.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+
+	_m_white = WorldBuilderUtils.get_mat("white_paint")
+	_m_gold = WorldBuilderUtils.get_mat("gold")
+	_m_steel = WorldBuilderUtils.get_mat("stainless")
+	_m_red = WorldBuilderUtils.get_mat("red_crimson")
+	_m_green = WorldBuilderUtils.get_mat("crop_green")
 
 
-func _add_rug_panel(parent: Node3D, pos: Vector3, size_xz: Vector2) -> void:
-	var pm := PlaneMesh.new()
-	pm.size = size_xz
-	pm.material = _m_rug_art
+func _add_rug_box(parent: Node3D, pos: Vector3, size_xz: Vector2) -> void:
+	# Thin BoxMesh so all 3 woven rugs auto-batch into 1 single Draw Call!
+	InteriorVisualUtils.add_box(parent, Vector3(pos.x, 0.008, pos.z), Vector3(size_xz.x, 0.014, size_xz.y), _m_rug_art, false, false)
+
+
+func _add_ceiling_lamp(parent: Node3D, pos: Vector3, radius: float = 0.32) -> void:
+	# Reuses shared _m_gold & _m_lamp_glow -> +0 extra Draw Calls after batching!
+	InteriorVisualUtils.add_cyl(parent, pos + Vector3(0.0, -0.025, 0.0), radius * 1.08, radius * 1.02, 0.05, _m_gold, false, false, 14)
+	InteriorVisualUtils.add_cyl(parent, pos + Vector3(0.0, -0.068, 0.0), radius * 0.90, radius * 0.80, 0.06, _m_lamp_glow, false, false, 14)
+
+
+func _add_batched_ceiling_fan(parent: Node3D, pos: Vector3) -> Node3D:
+	# Static mount stays in room batch; spinning rotor is pre-batched into 1 single DC & marked no_batch = true!
+	InteriorVisualUtils.add_cyl(parent, pos + Vector3(0.0, -0.03, 0.0), 0.11, 0.09, 0.06, _m_steel, false, false, 10)
+	InteriorVisualUtils.add_cyl(parent, pos + Vector3(0.0, -0.22, 0.0), 0.024, 0.024, 0.36, _m_steel, false, false, 8)
+
+	var rotor := Node3D.new()
+	rotor.name = "CeilingFanRotor"
+	rotor.position = pos + Vector3(0.0, -0.40, 0.0)
+	parent.add_child(rotor)
+	InteriorVisualUtils.add_cyl(rotor, Vector3.ZERO, 0.14, 0.15, 0.10, _m_wood_mahogany, false, false, 12)
+	for bi in range(3):
+		var ang := float(bi) * (TAU / 3.0)
+		var arm := Node3D.new()
+		arm.rotation.y = ang
+		rotor.add_child(arm)
+		var blade := InteriorVisualUtils.add_box(arm, Vector3(0.0, 0.0, 0.50), Vector3(0.15, 0.018, 0.78), _m_wood_mahogany, false, false)
+		blade.rotation.z = 0.08
+	WorldBuilderUtils.batch_static_meshes(rotor, 0.0)
+	rotor.set_meta("no_batch", true)
+	_ceiling_fan_rotors.append(rotor)
+	return rotor
+
+
+func _add_framed_map(parent: Node3D, pos: Vector3, rot_y: float, panel_size: Vector2, map_mat: Material) -> void:
+	var holder := Node3D.new()
+	holder.position = pos
+	holder.rotation.y = rot_y
+	parent.add_child(holder)
+	var fw := 0.055
+	InteriorVisualUtils.add_box(holder, Vector3(0.0,  panel_size.y * 0.5 + fw * 0.5, 0.02), Vector3(panel_size.x + fw * 2.0, fw, 0.04), _m_gold, false, false)
+	InteriorVisualUtils.add_box(holder, Vector3(0.0, -panel_size.y * 0.5 - fw * 0.5, 0.02), Vector3(panel_size.x + fw * 2.0, fw, 0.04), _m_gold, false, false)
+	InteriorVisualUtils.add_box(holder, Vector3(-panel_size.x * 0.5 - fw * 0.5, 0.0, 0.02), Vector3(fw, panel_size.y, 0.04), _m_gold, false, false)
+	InteriorVisualUtils.add_box(holder, Vector3( panel_size.x * 0.5 + fw * 0.5, 0.0, 0.02), Vector3(fw, panel_size.y, 0.04), _m_gold, false, false)
+	var qm := QuadMesh.new()
+	qm.size = panel_size
+	qm.material = map_mat
 	var mi := MeshInstance3D.new()
-	mi.mesh = pm
-	mi.position = pos
+	mi.mesh = qm
+	mi.position = Vector3(0.0, 0.0, 0.026)
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	parent.add_child(mi)
+	holder.add_child(mi)
+
+
+func _add_potted_indoor_plant(parent: Node3D, pos: Vector3, s: float = 1.0) -> void:
+	# Reuses shared _m_wood_mahogany, _m_granite, _m_green -> +0 extra Draw Calls after batching!
+	var p := Node3D.new()
+	p.position = pos
+	p.scale = Vector3.ONE * s
+	parent.add_child(p)
+	InteriorVisualUtils.add_cyl(p, Vector3(0.0, 0.22, 0.0), 0.23, 0.16, 0.44, _m_wood_mahogany, true, true, 10)
+	InteriorVisualUtils.add_cyl(p, Vector3(0.0, 0.43, 0.0), 0.20, 0.20, 0.02, _m_granite, false, false, 8)
+	InteriorVisualUtils.add_cyl(p, Vector3(0.0, 0.62, 0.0), 0.025, 0.038, 0.38, _m_wood_mahogany, false, false, 6)
+	for li in range(5):
+		var a := float(li) * (TAU / 5.0)
+		var lf := InteriorVisualUtils.add_box(p, Vector3(cos(a) * 0.18, 0.86 + float(li % 2) * 0.12, sin(a) * 0.18), Vector3(0.28, 0.04, 0.18), _m_green, false, false)
+		lf.rotation = Vector3(0.32 * sin(a), a, 0.32 * cos(a))
+
+
+func _add_open_interior_door(parent: Node3D, hinge_pos: Vector3, open_yaw: float, leaf_w: float = 1.05, leaf_h: float = 2.26) -> void:
+	# Marked no_batch = true as an animated/interactive interior door pivot (swung wide open so zero walkway block!)
+	var pivot := Node3D.new()
+	pivot.name = "InteriorDoorPivot"
+	pivot.position = hinge_pos
+	pivot.rotation.y = open_yaw
+	pivot.set_meta("no_batch", true)
+	parent.add_child(pivot)
+	InteriorVisualUtils.add_box(pivot, Vector3(leaf_w * 0.5, leaf_h * 0.5, 0.0), Vector3(leaf_w, leaf_h, 0.05), _m_wood_mahogany, false, false)
+	_animated_doors.append(pivot)
 
 
 func _register_slot(slot_name: String, activity: String, pos: Vector3, rot_y: float, seat_height: float = 0.0) -> void:
@@ -402,452 +683,50 @@ func _setup_lighting_and_environment() -> void:
 	# Clean Interior Camera3D Environment (NO WorldEnvironment node so Layer 1 outdoor Truong Sa sky stays live!)
 	var cam_env := Environment.new()
 	cam_env.background_mode = Environment.BG_COLOR
-	cam_env.background_color = Color(0.13, 0.11, 0.09)
+	cam_env.background_color = Color(0.14, 0.12, 0.10)
 	cam_env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	cam_env.ambient_light_color = Color(0.84, 0.78, 0.68)
-	cam_env.ambient_light_energy = 0.34
+	cam_env.ambient_light_color = Color(0.88, 0.83, 0.74)
+	cam_env.ambient_light_energy = 0.38
 	cam_env.tonemap_mode = Environment.TONE_MAPPER_ACES
-	cam_env.tonemap_exposure = 1.05
+	cam_env.tonemap_exposure = 1.06
 	cam_env.tonemap_white = 6.0
 	cam_env.glow_enabled = true
 	cam_env.glow_normalized = true
-	cam_env.glow_intensity = 0.42
-	cam_env.glow_bloom = 0.10
+	cam_env.glow_intensity = 0.40
+	cam_env.glow_bloom = 0.08
 	cam_env.glow_blend_mode = Environment.GLOW_BLEND_MODE_SOFTLIGHT
 	cam_env.glow_hdr_threshold = 1.05
 	if RenderingServer.get_current_rendering_method() != "mobile":
 		cam_env.ssao_enabled = true
 		cam_env.ssao_radius = 0.85
-		cam_env.ssao_intensity = 1.15
+		cam_env.ssao_intensity = 1.10
 	_camera_env = cam_env
 
-	# 2 Real Soft-Shadow OmniLight3D (Living Room & Bedroom) + 1 Shadowless Bounce Fill strictly on Layer 2
+	# Strictly MAX 2 Soft-Shadow OmniLight3D + 2 Shadowless Fill Bounce Lights — ALL on light_cull_mask = 2!
 	var l_living := InteriorVisualUtils.add_shadow_omni_light(
-		self,
-		Vector3(-2.35, 3.05, 0.55),
-		Color(1.0, 0.92, 0.76),
-		2.05,
-		16.5,
-		2.2,
-		1.08
+		self, Vector3(-0.20, 3.25, 3.10), Color(1.0, 0.93, 0.79), 2.15, 19.0, 2.2, 1.06
 	)
-	var l_bed := InteriorVisualUtils.add_shadow_omni_light(
-		self,
-		Vector3(4.95, 3.05, -1.55),
-		Color(1.0, 0.88, 0.68),
-		1.65,
-		13.5,
-		2.2,
-		1.10
+	var l_master := InteriorVisualUtils.add_shadow_omni_light(
+		self, Vector3(6.80, 3.25, -4.10), Color(1.0, 0.89, 0.72), 1.80, 16.5, 2.2, 1.08
 	)
-	var l_kit := InteriorVisualUtils.add_fill_omni_light(
-		self,
-		Vector3(-4.85, 2.85, -3.55),
-		Color(0.96, 0.94, 0.88),
-		0.85,
-		13.5,
-		1.05
+	var l_west := InteriorVisualUtils.add_fill_omni_light(
+		self, Vector3(-7.60, 3.20, -4.20), Color(0.98, 0.96, 0.90), 1.25, 16.0, 1.04
 	)
-	for fl: OmniLight3D in [l_living, l_bed, l_kit]:
+	var l_bath_study := InteriorVisualUtils.add_fill_omni_light(
+		self, Vector3(3.20, 3.20, 3.20), Color(0.97, 0.96, 0.92), 1.00, 14.5, 1.05
+	)
+	for fl: OmniLight3D in [l_living, l_master, l_west, l_bath_study]:
 		fl.light_cull_mask = 2
 
-	# Warm Flush Ceiling Fixtures + Spinning 3-Blade Coastal Ceiling Fan
-	InteriorVisualUtils.add_ceiling_fixture(self, Vector3(-5.20, ROOM_H, -3.60), Color(1.0, 0.92, 0.76), 0.32, 2.4)
-	InteriorVisualUtils.add_ceiling_fixture(self, Vector3( 4.95, ROOM_H, -1.55), Color(1.0, 0.86, 0.62), 0.36, 2.5)
-	InteriorVisualUtils.add_ceiling_fixture(self, Vector3( 0.00, ROOM_H,  3.20), Color(1.0, 0.90, 0.70), 0.30, 2.2)
-	_ceiling_fan_rotor = InteriorVisualUtils.add_ceiling_fan(self, Vector3(-3.30, ROOM_H, 0.70), _m_wood_mahogany)
-
-
-func _build_room_shell() -> void:
-	var shell := Node3D.new()
-	shell.name = "RoomShell"
-	add_child(shell)
-
-	var hw := ROOM_W * 0.5 # 7.5
-	var hd := ROOM_D * 0.5 # 6.0
-	var wt := 0.36
-
-	# Sealed Teak Floor (top strictly Y = 0.0, cast_shadow = false)
-	InteriorVisualUtils.add_box(shell, Vector3(0.0, -0.20, 0.0), Vector3(ROOM_W + wt * 2.0, 0.40, ROOM_D + wt * 2.0), _m_floor_wood, true, false, "Floor")
-	# Sealed Plaster Ceiling at Y = ROOM_H (cast_shadow = false)
-	InteriorVisualUtils.add_box(shell, Vector3(0.0, ROOM_H + 0.18, 0.0), Vector3(ROOM_W + wt * 2.0, 0.36, ROOM_D + wt * 2.0), _m_ceiling, true, false, "Ceiling")
-
-	# Exposed Teak Ceiling Beams & Perimeter Crown Molding
-	for bx: float in [-4.8, -1.2, 2.35, 5.4]:
-		InteriorVisualUtils.add_box(shell, Vector3(bx, ROOM_H - 0.10, 0.0), Vector3(0.22, 0.20, ROOM_D), _m_wainscot, false, true)
-	InteriorVisualUtils.add_box(shell, Vector3(0.0, ROOM_H - 0.06, -hd + 0.05), Vector3(ROOM_W, 0.12, 0.10), _m_wainscot, false, false)
-	InteriorVisualUtils.add_box(shell, Vector3(0.0, ROOM_H - 0.06,  hd - 0.05), Vector3(ROOM_W, 0.12, 0.10), _m_wainscot, false, false)
-	InteriorVisualUtils.add_box(shell, Vector3(-hw + 0.05, ROOM_H - 0.06, 0.0), Vector3(0.10, 0.12, ROOM_D), _m_wainscot, false, false)
-	InteriorVisualUtils.add_box(shell, Vector3( hw - 0.05, ROOM_H - 0.06, 0.0), Vector3(0.10, 0.12, ROOM_D), _m_wainscot, false, false)
-
-	# 4 Sealed Shadow-Casting Perimeter Walls
-	InteriorVisualUtils.add_box(shell, Vector3(0.0, ROOM_H * 0.5, -hd - wt * 0.5), Vector3(ROOM_W + wt * 2.0, ROOM_H, wt), _m_wall_cream, true, true, "WallNorth")
-	InteriorVisualUtils.add_box(shell, Vector3(0.0, ROOM_H * 0.5,  hd + wt * 0.5), Vector3(ROOM_W + wt * 2.0, ROOM_H, wt), _m_wall_cream, true, true, "WallSouth")
-	InteriorVisualUtils.add_box(shell, Vector3(-hw - wt * 0.5, ROOM_H * 0.5, 0.0), Vector3(wt, ROOM_H, ROOM_D + wt * 2.0), _m_wall_cream, true, true, "WallWest")
-	InteriorVisualUtils.add_box(shell, Vector3( hw + wt * 0.5, ROOM_H * 0.5, 0.0), Vector3(wt, ROOM_H, ROOM_D + wt * 2.0), _m_wall_cream, true, true, "WallEast")
-
-	# Paneled Mahogany Wainscoting + Chair Rail Trim around lower walls
-	InteriorVisualUtils.add_box(shell, Vector3(0.0, 0.50, -hd + 0.025), Vector3(ROOM_W, 1.00, 0.05), _m_wainscot, false, false)
-	InteriorVisualUtils.add_box(shell, Vector3(0.0, 1.02, -hd + 0.045), Vector3(ROOM_W, 0.05, 0.08), _m_wood_mahogany, false, false)
-	InteriorVisualUtils.add_box(shell, Vector3(0.0, 0.50,  hd - 0.025), Vector3(ROOM_W, 1.00, 0.05), _m_wainscot, false, false)
-	InteriorVisualUtils.add_box(shell, Vector3(0.0, 1.02,  hd - 0.045), Vector3(ROOM_W, 0.05, 0.08), _m_wood_mahogany, false, false)
-	InteriorVisualUtils.add_box(shell, Vector3(-hw + 0.025, 0.50, 0.0), Vector3(0.05, 1.00, ROOM_D), _m_wainscot, false, false)
-	InteriorVisualUtils.add_box(shell, Vector3(-hw + 0.045, 1.02, 0.0), Vector3(0.08, 0.05, ROOM_D), _m_wood_mahogany, false, false)
-	InteriorVisualUtils.add_box(shell, Vector3( hw - 0.025, 0.50, 0.0), Vector3(0.05, 1.00, ROOM_D), _m_wainscot, false, false)
-	InteriorVisualUtils.add_box(shell, Vector3( hw - 0.045, 1.02, 0.0), Vector3(0.08, 0.05, ROOM_D), _m_wood_mahogany, false, false)
-
-	# Shadow-Casting Bedroom Partial Partition at x = +2.35 (z in [-6.0, -0.4], leaving wide walkway South!)
-	InteriorVisualUtils.add_box(shell, Vector3(2.35, ROOM_H * 0.5, -3.20), Vector3(0.22, ROOM_H, 5.60), _m_wall_cream, true, true, "BedroomPartition")
-	InteriorVisualUtils.add_box(shell, Vector3(2.35, 0.50, -3.20), Vector3(0.27, 1.00, 5.64), _m_wainscot, false, false)
-	InteriorVisualUtils.add_box(shell, Vector3(2.35, 1.02, -3.20), Vector3(0.30, 0.05, 5.68), _m_wood_mahogany, false, false)
-	# Decorative vertical teak divider slats extending South (z = -0.25 .. +0.35)
-	for sz: float in [-0.25, -0.05, 0.15, 0.35]:
-		InteriorVisualUtils.add_box(shell, Vector3(2.35, ROOM_H * 0.5, sz), Vector3(0.10, ROOM_H, 0.08), _m_wood_oak, true, true)
-
-
-func _build_spawn_and_exit() -> void:
-	# SpawnPoint safely inside room facing slightly NW into the sunlit living room & trophy showcase (-Z local)
-	_spawn_point = Marker3D.new()
-	_spawn_point.name = "SpawnPoint"
-	_spawn_point.position = Vector3(0.0, 0.08, 3.70)
-	_spawn_point.rotation = Vector3(0.0, 0.16, 0.0)
-	add_child(_spawn_point)
-
-	# South Double Coastal Villa Exit Door ("exit_to_island") at (0.0, 0.0, +5.94)
-	var door := Node3D.new()
-	door.name = "ExitDoor"
-	door.position = Vector3(0.0, 0.0, ROOM_D * 0.5 - 0.06)
-	add_child(door)
-
-	var m_white := WorldBuilderUtils.get_mat("white_paint")
-	var m_gold := WorldBuilderUtils.get_mat("gold")
-	InteriorVisualUtils.add_box(door, Vector3(0.0, 1.24, 0.0), Vector3(2.00, 2.48, 0.14), m_white, false, true)
-	InteriorVisualUtils.add_box(door, Vector3(-0.44, 1.12, -0.04), Vector3(0.84, 2.22, 0.08), _m_wood_mahogany, false, true)
-	InteriorVisualUtils.add_box(door, Vector3( 0.44, 1.12, -0.04), Vector3(0.84, 2.22, 0.08), _m_wood_mahogany, false, true)
-	# Door upper scenic glass transoms using live coastal shader
-	for sx: float in [-0.44, 0.44]:
-		var dq := QuadMesh.new()
-		dq.size = Vector2(0.52, 0.74)
-		dq.material = InteriorVisualUtils.get_scenic_window_mat(0)
-		var dmi := MeshInstance3D.new()
-		dmi.mesh = dq
-		dmi.position = Vector3(sx, 1.56, -0.088)
-		dmi.rotation.y = PI
-		dmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		door.add_child(dmi)
-		InteriorVisualUtils.add_box(door, Vector3(sx, 1.56, -0.095), Vector3(0.52, 0.03, 0.025), m_white, false, false)
-	InteriorVisualUtils.add_box(door, Vector3(-0.10, 1.02, -0.10), Vector3(0.045, 0.22, 0.045), m_gold, false, false)
-	InteriorVisualUtils.add_box(door, Vector3( 0.10, 1.02, -0.10), Vector3(0.045, 0.22, 0.045), m_gold, false, false)
-	# Woven coir welcome mat
-	InteriorVisualUtils.add_box(door, Vector3(0.0, 0.012, -0.62), Vector3(1.50, 0.024, 0.78), _m_wood_oak, false, false)
-
-	_register_interactable("exit_to_island", "[E] Ra Ngoài Đảo", Vector3(0.0, 1.15, 5.45), 2.6)
-
-
-func _build_living_room_tea_area() -> void:
-	var living := Node3D.new()
-	living.name = "LivingRoomTeaSet"
-	add_child(living)
-
-	var m_white := WorldBuilderUtils.get_mat("white_paint")
-	var m_gold := WorldBuilderUtils.get_mat("gold")
-	var m_red := WorldBuilderUtils.get_mat("red_crimson")
-	var m_green := WorldBuilderUtils.get_mat("crop_green")
-
-	# Woven patterned cream-navy-gold living-room rug (y = 0.008, cast_shadow = false)
-	_add_rug_panel(living, Vector3(-3.55, 0.008, 0.85), Vector2(4.90, 4.20))
-
-	# Sculpted Teak 3-Seat Sofa facing North (x = -3.60, z = +2.25)
-	InteriorVisualUtils.add_box(living, Vector3(-3.60, 0.30, 2.25), Vector3(2.86, 0.18, 0.92), _m_wood_mahogany, true, true, "MainSofa")
-	for lx: float in [-1.32, 0.0, 1.32]:
-		for lz: float in [-0.38, 0.38]:
-			InteriorVisualUtils.add_box(living, Vector3(-3.60 + lx, 0.11, 2.25 + lz), Vector3(0.09, 0.22, 0.09), _m_wood_mahogany, false, true)
-	# Sculpted teak armrests
-	for sx: float in [-1.35, 1.35]:
-		InteriorVisualUtils.add_box(living, Vector3(-3.60 + sx, 0.56, 2.25), Vector3(0.16, 0.44, 0.94), _m_wood_mahogany, false, true)
-		InteriorVisualUtils.add_box(living, Vector3(-3.60 + sx, 0.79, 2.25), Vector3(0.19, 0.05, 0.96), _m_wood_oak, false, true)
-	# Back frame + 3 segmented plush fabric seat & back cushions
-	InteriorVisualUtils.add_box(living, Vector3(-3.60, 0.82, 2.66), Vector3(2.86, 0.74, 0.14), _m_wood_mahogany, false, true)
-	for ci in range(3):
-		var cx := -4.44 + float(ci) * 0.84
-		InteriorVisualUtils.add_box(living, Vector3(cx, 0.47, 2.19), Vector3(0.80, 0.18, 0.74), _m_sofa_fabric, false, true)
-		InteriorVisualUtils.add_box(living, Vector3(cx, 0.84, 2.50), Vector3(0.79, 0.54, 0.16), _m_sofa_fabric, false, true)
-	# Angled contrast throw pillows (cream & antique gold)
-	var pil_l := InteriorVisualUtils.add_box(living, Vector3(-4.62, 0.74, 2.34), Vector3(0.42, 0.38, 0.15), _m_cushion_cream, false, false)
-	pil_l.rotation = Vector3(-0.18, 0.24, 0.08)
-	var pil_r := InteriorVisualUtils.add_box(living, Vector3(-2.58, 0.74, 2.34), Vector3(0.42, 0.38, 0.15), _m_cushion_gold, false, false)
-	pil_r.rotation = Vector3(-0.18, -0.24, -0.08)
-
-	# Matching Sculpted Teak Armchair on West side of rug (x = -5.58, z = +0.55)
-	InteriorVisualUtils.add_box(living, Vector3(-5.58, 0.30, 0.55), Vector3(0.94, 0.18, 1.08), _m_wood_mahogany, true, true, "Armchair")
-	for lx: float in [-0.38, 0.38]:
-		for lz: float in [-0.45, 0.45]:
-			InteriorVisualUtils.add_box(living, Vector3(-5.58 + lx, 0.11, 0.55 + lz), Vector3(0.08, 0.22, 0.08), _m_wood_mahogany, false, true)
-	for sz: float in [-0.47, 0.47]:
-		InteriorVisualUtils.add_box(living, Vector3(-5.58, 0.56, 0.55 + sz), Vector3(0.94, 0.44, 0.14), _m_wood_mahogany, false, true)
-	InteriorVisualUtils.add_box(living, Vector3(-5.52, 0.47, 0.55), Vector3(0.76, 0.18, 0.80), _m_sofa_fabric, false, true)
-	InteriorVisualUtils.add_box(living, Vector3(-5.98, 0.82, 0.55), Vector3(0.14, 0.72, 1.08), _m_wood_mahogany, false, true)
-	InteriorVisualUtils.add_box(living, Vector3(-5.82, 0.82, 0.55), Vector3(0.16, 0.52, 0.78), _m_sofa_fabric, false, true)
-	var pil_a := InteriorVisualUtils.add_box(living, Vector3(-5.68, 0.72, 0.55), Vector3(0.14, 0.34, 0.38), _m_cushion_cream, false, false)
-	pil_a.rotation.z = -0.18
-
-	# Glass-Top Teak Coffee Table at (-3.60, 0.0, +0.60)
-	InteriorVisualUtils.add_box(living, Vector3(-3.60, 0.46, 0.60), Vector3(1.68, 0.07, 0.98), _m_wood_mahogany, true, true, "TeaTable")
-	# Glass inset top + lower slatted shelf + 4 tapered legs
-	InteriorVisualUtils.add_box(living, Vector3(-3.60, 0.50, 0.60), Vector3(1.44, 0.02, 0.76), _m_glass_clear, false, false)
-	InteriorVisualUtils.add_box(living, Vector3(-3.60, 0.18, 0.60), Vector3(1.46, 0.04, 0.76), _m_wood_oak, false, true)
-	for lx: float in [-0.74, 0.74]:
-		for lz: float in [-0.40, 0.40]:
-			InteriorVisualUtils.add_box(living, Vector3(-3.60 + lx, 0.22, 0.60 + lz), Vector3(0.085, 0.44, 0.085), _m_wood_mahogany, false, true)
-
-	# Bamboo tea tray + sculpted ceramic teapot + 4 teacups + lotus plate (cast_shadow = false on tiny trinkets)
-	InteriorVisualUtils.add_box(living, Vector3(-3.72, 0.525, 0.60), Vector3(0.72, 0.03, 0.46), _m_wood_oak, false, false)
-	InteriorVisualUtils.add_cyl(living, Vector3(-3.82, 0.62, 0.58), 0.085, 0.115, 0.16, m_white, false, false, 14)
-	InteriorVisualUtils.add_cyl(living, Vector3(-3.82, 0.71, 0.58), 0.045, 0.050, 0.03, m_gold, false, false, 10)
-	var spout := InteriorVisualUtils.add_cyl(living, Vector3(-3.70, 0.64, 0.58), 0.016, 0.026, 0.11, m_white, false, false, 8)
-	spout.rotation.z = -0.82
-	InteriorVisualUtils.add_cyl(living, Vector3(-3.52, 0.61, 0.50), 0.055, 0.055, 0.15, m_red, false, false, 12)
-	var cup_offsets: Array[Vector2] = [Vector2(-0.30, 0.14), Vector2(-0.16, 0.15), Vector2(-0.02, 0.14), Vector2(0.10, 0.10)]
-	for cup_ofs: Vector2 in cup_offsets:
-		InteriorVisualUtils.add_cyl(living, Vector3(-3.60 + cup_ofs.x, 0.575, 0.60 + cup_ofs.y), 0.034, 0.028, 0.065, m_white, false, false, 10)
-	# Lotus porcelain fruit plate on right end of coffee table
-	InteriorVisualUtils.add_cyl(living, Vector3(-3.04, 0.53, 0.62), 0.16, 0.11, 0.03, m_white, false, false, 14)
-	InteriorVisualUtils.add_cyl(living, Vector3(-3.07, 0.57, 0.60), 0.045, 0.048, 0.055, m_green, false, false, 8)
-	InteriorVisualUtils.add_cyl(living, Vector3(-2.99, 0.57, 0.65), 0.042, 0.046, 0.055, m_gold, false, false, 8)
-
-	_register_interactable("brew_tea", "[E] Pha trà ấm (+35 Thể lực)", Vector3(-3.60, 0.65, 0.60), 2.6)
-	_register_slot("sit_tea", "drink_tea", Vector3(-3.60, 0.0, 2.08), 0.0, 0.535)
-
-
-func _build_trophy_and_diary_cabinet() -> void:
-	# Tủ Kỷ Vật Thủ Trưởng along North-Center Wall (x = -1.10, z = -5.45)
-	var cab := Node3D.new()
-	cab.name = "CommanderTrophyCabinet"
-	cab.position = Vector3(-1.10, 0.0, -5.45)
-	add_child(cab)
-
-	var m_gold := WorldBuilderUtils.get_mat("gold")
-	var m_red := WorldBuilderUtils.get_mat("red_crimson")
-	var m_white := WorldBuilderUtils.get_mat("white_paint")
-
-	# Solid Mahogany Base Credenza (y = 0..0.72) + Side/Back/Top Display Frame (3.4m x 2.38m x 0.80m)
-	InteriorVisualUtils.add_box(cab, Vector3(0.0, 0.36, 0.0), Vector3(3.44, 0.72, 0.80), _m_wood_mahogany, true, true, "TrophyCabinetBase")
-	# Credenza cabinet doors + brass handles
-	for dx: float in [-1.10, 0.0, 1.10]:
-		InteriorVisualUtils.add_box(cab, Vector3(dx, 0.36, 0.405), Vector3(1.02, 0.58, 0.025), _m_wainscot, false, false)
-		InteriorVisualUtils.add_box(cab, Vector3(dx, 0.42, 0.425), Vector3(0.14, 0.03, 0.03), m_gold, false, false)
-	InteriorVisualUtils.add_box(cab, Vector3(0.0, 1.56, -0.36), Vector3(3.44, 1.68, 0.08), _m_wood_mahogany, true, true)
-	InteriorVisualUtils.add_box(cab, Vector3(-1.68, 1.56, 0.0), Vector3(0.08, 1.68, 0.78), _m_wood_mahogany, true, true)
-	InteriorVisualUtils.add_box(cab, Vector3( 1.68, 1.56, 0.0), Vector3(0.08, 1.68, 0.78), _m_wood_mahogany, true, true)
-	InteriorVisualUtils.add_box(cab, Vector3(0.0, 2.38, 0.0), Vector3(3.58, 0.12, 0.88), _m_wood_mahogany, false, true)
-	# Internal glass display shelves & warm top showcase LED bar
-	InteriorVisualUtils.add_box(cab, Vector3(0.0, 1.38, 0.0), Vector3(3.26, 0.035, 0.66), _m_glass_clear, false, false)
-	InteriorVisualUtils.add_box(cab, Vector3(0.0, 2.28, 0.05), Vector3(3.12, 0.04, 0.08), _m_lamp_glow, false, false)
-	# Front clear showcase glass panes
-	InteriorVisualUtils.add_box(cab, Vector3(0.0, 1.56, 0.37), Vector3(3.26, 1.58, 0.025), _m_glass_clear, false, false)
-
-	# Centerpiece: Scaled-Down Kilo 636 (HQ-182) Submarine Miniature (~1.15m) on Walnut-Brass Plinth!
-	InteriorVisualUtils.add_box(cab, Vector3(0.0, 1.435, 0.02), Vector3(1.24, 0.07, 0.36), _m_wood_oak, false, false)
-	InteriorVisualUtils.add_box(cab, Vector3(0.0, 1.435, 0.205), Vector3(0.46, 0.05, 0.02), m_gold, false, false)
-	for px: float in [-0.32, 0.32]:
-		InteriorVisualUtils.add_box(cab, Vector3(px, 1.53, 0.02), Vector3(0.05, 0.14, 0.14), m_gold, false, false)
-
-	Kilo636Builder.spawn_trophy_miniature(cab, Vector3(0.0, 1.58, 0.02), -PI * 0.5, 1.15)
-
-	# Left Shelf: Framed Truong Sa Mini Art Cards & Golden Brass Cup
-	InteriorVisualUtils.add_framed_artwork(cab, Vector3(-1.14, 1.72, -0.26), 0.0, Vector2(0.76, 0.40), "interiors/military/art_truong_sa_sunrise.png", m_gold, 0.05)
-	InteriorVisualUtils.add_cyl(cab, Vector3(-1.26, 0.90, 0.04), 0.09, 0.05, 0.24, m_gold, false, false, 12)
-	InteriorVisualUtils.add_cyl(cab, Vector3(-1.26, 0.76, 0.04), 0.11, 0.12, 0.06, _m_wood_mahogany, false, false, 12)
-	InteriorVisualUtils.add_framed_artwork(cab, Vector3(-0.78, 1.02, -0.22), 0.0, Vector2(0.46, 0.34), "vn_flag.png", m_gold, 0.0)
-
-	# Right Shelf: Stack of Mainland Letters (red ribbon) + Commander Leather Diary + Naval Medal Case
-	for li in range(5):
-		InteriorVisualUtils.add_box(cab, Vector3(1.14, 0.75 + float(li) * 0.03, 0.04), Vector3(0.32, 0.024, 0.22), m_white, false, false)
-	InteriorVisualUtils.add_box(cab, Vector3(1.14, 0.83, 0.04), Vector3(0.045, 0.16, 0.23), m_red, false, false)
-	InteriorVisualUtils.add_box(cab, Vector3(0.46, 0.77, 0.08), Vector3(0.34, 0.07, 0.44), m_red, false, false)
-	InteriorVisualUtils.add_box(cab, Vector3(0.46, 0.81, 0.08), Vector3(0.14, 0.015, 0.14), m_gold, false, false)
-	InteriorVisualUtils.add_box(cab, Vector3(1.12, 1.72, -0.14), Vector3(0.46, 0.34, 0.06), m_red, false, false)
-	InteriorVisualUtils.add_cyl(cab, Vector3(1.12, 1.72, -0.09), 0.09, 0.09, 0.03, m_gold, false, false, 12)
-
-	_register_interactable("trophy_cabinet", "[E] Xem Tủ Kỷ Vật & Nhật Ký", Vector3(-1.10, 1.25, -4.75), 2.8)
-	_register_slot("read_diary", "read_diary", Vector3(-1.10, 0.0, -4.05), 0.0)
-
-
-func _build_kitchen_area() -> void:
-	# North-West Kitchenette Zone (x in [-7.35, -3.70], z in [-5.85, -2.55])
-	var kit := Node3D.new()
-	kit.name = "IslandKitchen"
-	add_child(kit)
-
-	var m_steel := WorldBuilderUtils.get_mat("stainless")
-	var m_gold := WorldBuilderUtils.get_mat("gold")
-	var m_dark := WorldBuilderUtils.get_mat("rubber_black")
-	var m_crop := WorldBuilderUtils.get_mat("crop_green")
-	var m_white := WorldBuilderUtils.get_mat("white_paint")
-	var m_red_glow := InteriorVisualUtils.make_emissive_mat(Color(0.85, 0.18, 0.12), Color(1.0, 0.24, 0.12), 1.4)
-	var m_fish := InteriorVisualUtils.make_pbr_mat("naval_steel", Color(0.72, 0.86, 0.96), Vector3(1.2, 1.2, 1.2), 0.25, 0.32, 0.45)
-	var m_basket := InteriorVisualUtils.make_pbr_mat("wood_deck", Color(0.82, 0.66, 0.40), Vector3(1.0, 1.0, 1.0), 0.72, 0.86)
-
-	# Tiled kitchen floor inset + glossy ceramic tile backsplash along North & West walls
-	InteriorVisualUtils.add_box(kit, Vector3(-5.55, 0.010, -4.25), Vector3(3.55, 0.020, 3.15), _m_tile_kitchen, false, false)
-	InteriorVisualUtils.add_box(kit, Vector3(-5.55, 1.38, -5.94), Vector3(3.50, 0.92, 0.04), _m_backsplash, false, false)
-	InteriorVisualUtils.add_box(kit, Vector3(-7.44, 1.38, -4.20), Vector3(0.04, 0.92, 2.90), _m_backsplash, false, false)
-
-	# L-Shaped Lower Wood Cabinetry & Dark Granite Countertop (height 0.90m)
-	InteriorVisualUtils.add_box(kit, Vector3(-5.55, 0.44, -5.42), Vector3(3.48, 0.88, 0.82), _m_wood_oak, true, true, "KitchenCounterN")
-	InteriorVisualUtils.add_box(kit, Vector3(-5.55, 0.91, -5.42), Vector3(3.56, 0.06, 0.88), _m_granite, false, true)
-	InteriorVisualUtils.add_box(kit, Vector3(-6.98, 0.44, -3.90), Vector3(0.82, 0.88, 2.30), _m_wood_oak, true, true, "KitchenCounterW")
-	InteriorVisualUtils.add_box(kit, Vector3(-6.98, 0.91, -3.90), Vector3(0.88, 0.06, 2.36), _m_granite, false, true)
-	# Cabinet door grooves & brass handles
-	for kx: float in [-6.45, -5.55, -4.65]:
-		InteriorVisualUtils.add_box(kit, Vector3(kx, 0.45, -4.99), Vector3(0.82, 0.74, 0.02), _m_wainscot, false, false)
-		InteriorVisualUtils.add_box(kit, Vector3(kx, 0.66, -4.97), Vector3(0.14, 0.025, 0.03), m_gold, false, false)
-
-	# Upper Wall-Mounted Teak Cabinets + Under-Cabinet Warm LED Task Strip
-	InteriorVisualUtils.add_box(kit, Vector3(-5.55, 2.28, -5.66), Vector3(3.26, 0.82, 0.44), _m_wood_oak, false, true)
-	for ux: float in [-6.58, -5.55, -4.52]:
-		InteriorVisualUtils.add_box(kit, Vector3(ux, 2.28, -5.43), Vector3(0.96, 0.74, 0.025), _m_wainscot, false, false)
-		InteriorVisualUtils.add_box(kit, Vector3(ux, 2.02, -5.40), Vector3(0.12, 0.025, 0.03), m_gold, false, false)
-	InteriorVisualUtils.add_box(kit, Vector3(-5.55, 1.86, -5.56), Vector3(2.85, 0.025, 0.05), _m_lamp_glow, false, false)
-
-	# Recessed Stainless Steel Sink Basin & Curved Gooseneck Faucet on North-West section
-	InteriorVisualUtils.add_box(kit, Vector3(-6.36, 0.945, -5.40), Vector3(0.74, 0.02, 0.52), m_steel, false, false)
-	InteriorVisualUtils.add_box(kit, Vector3(-6.36, 0.938, -5.40), Vector3(0.62, 0.03, 0.40), m_dark, false, false)
-	InteriorVisualUtils.add_cyl(kit, Vector3(-6.36, 1.12, -5.68), 0.018, 0.022, 0.34, m_steel, false, false, 10)
-	var f_arc := InteriorVisualUtils.add_cyl(kit, Vector3(-6.36, 1.28, -5.58), 0.016, 0.016, 0.22, m_steel, false, false, 8)
-	f_arc.rotation.x = PI * 0.5
-	InteriorVisualUtils.add_cyl(kit, Vector3(-6.36, 1.24, -5.48), 0.014, 0.016, 0.09, m_steel, false, false, 8)
-
-	# Black Glass 2-Burner Induction Cooktop + Steaming Soup Pot & Frying Pan
-	InteriorVisualUtils.add_box(kit, Vector3(-5.10, 0.955, -5.40), Vector3(0.96, 0.04, 0.58), m_dark, false, false)
-	InteriorVisualUtils.add_cyl(kit, Vector3(-5.34, 0.98, -5.40), 0.14, 0.14, 0.012, m_red_glow, false, false, 14)
-	InteriorVisualUtils.add_cyl(kit, Vector3(-4.84, 0.98, -5.40), 0.13, 0.13, 0.012, m_steel, false, false, 14)
-	# Stainless Soup Pot with twin handles, lid & gentle steam wisp
-	InteriorVisualUtils.add_cyl(kit, Vector3(-5.34, 1.10, -5.40), 0.165, 0.155, 0.22, m_steel, false, false, 14)
-	InteriorVisualUtils.add_cyl(kit, Vector3(-5.34, 1.22, -5.40), 0.17, 0.17, 0.025, m_steel, false, false, 14)
-	InteriorVisualUtils.add_cyl(kit, Vector3(-5.34, 1.25, -5.40), 0.03, 0.03, 0.03, m_dark, false, false, 8)
-	InteriorVisualUtils.add_cyl(kit, Vector3(-5.34, 1.46, -5.40), 0.16, 0.06, 0.34, _m_pot_steam, false, false, 10)
-	# Frying Pan on right burner
-	InteriorVisualUtils.add_cyl(kit, Vector3(-4.84, 1.02, -5.40), 0.15, 0.13, 0.065, m_dark, false, false, 14)
-	InteriorVisualUtils.add_box(kit, Vector3(-4.60, 1.04, -5.24), Vector3(0.24, 0.025, 0.035), m_dark, false, false)
-
-	# Wooden Cutting Board + Plated Tropical Meal on West Counter
-	InteriorVisualUtils.add_box(kit, Vector3(-6.92, 0.955, -2.95), Vector3(0.44, 0.03, 0.34), _m_wood_oak, false, false)
-	InteriorVisualUtils.add_cyl(kit, Vector3(-6.92, 0.96, -3.55), 0.17, 0.13, 0.03, m_white, false, false, 12)
-	# Fresh Silver Sea Fish & Island Vegetables in Bamboo Baskets
-	InteriorVisualUtils.add_cyl(kit, Vector3(-6.92, 1.05, -4.18), 0.30, 0.23, 0.20, m_basket, false, false, 12)
-	for fi in range(3):
-		var fish := InteriorVisualUtils.add_cyl(kit, Vector3(-6.96 + float(fi) * 0.055, 1.15, -4.18 + float(fi - 1) * 0.09), 0.042, 0.065, 0.34, m_fish, false, false, 8)
-		fish.rotation = Vector3(0.15, 0.4 * float(fi), PI * 0.48)
-	InteriorVisualUtils.add_cyl(kit, Vector3(-6.92, 1.04, -4.84), 0.25, 0.20, 0.18, m_basket, false, false, 12)
-	for vi in range(4):
-		var v_ang := float(vi) * 1.57
-		var veg := MeshInstance3D.new()
-		var vs := SphereMesh.new()
-		vs.radius = 0.105
-		vs.height = 0.15
-		vs.material = m_crop
-		veg.mesh = vs
-		veg.position = Vector3(-6.92 + cos(v_ang) * 0.08, 1.14, -4.84 + sin(v_ang) * 0.08)
-		veg.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		kit.add_child(veg)
-
-	_register_interactable("cook_meal", DEFAULT_KITCHEN_PROMPT, Vector3(-5.45, 1.05, -4.55), 2.7)
-	_register_slot("cook", "cook", Vector3(-5.30, 0.0, -4.25), 0.0)
-
-
-func _build_bedroom_and_wardrobe() -> void:
-	# East Bedroom Wing (x in [+2.6, +7.35], z in [-5.8, +5.6])
-	var bed_area := Node3D.new()
-	bed_area.name = "CommanderBedroom"
-	add_child(bed_area)
-
-	var m_white := WorldBuilderUtils.get_mat("white_paint")
-	var m_gold := WorldBuilderUtils.get_mat("gold")
-	var m_steel := WorldBuilderUtils.get_mat("stainless")
-	var m_khaki := InteriorVisualUtils.make_fabric_mat(Color(0.70, 0.62, 0.44), 0.82)
-	var m_camo := InteriorVisualUtils.make_pbr_mat("camo_military", Color.WHITE, Vector3(1.2, 1.2, 1.2), 0.35, 0.88)
-	var m_polo := InteriorVisualUtils.make_fabric_mat(Color(0.18, 0.48, 0.72), 0.82)
-
-	# Cozy bedside woven patterned rug
-	_add_rug_panel(bed_area, Vector3(4.95, 0.008, -3.55), Vector2(3.70, 3.30))
-
-	# Sculpted Teak Naval Bed against East Wall (center x = +5.95, z = -3.55, 2.26m x 1.82m)
-	InteriorVisualUtils.add_box(bed_area, Vector3(5.95, 0.25, -3.55), Vector3(2.28, 0.42, 1.84), _m_wood_mahogany, true, true, "NavalBed")
-	# Paneled Headboard & Low Footboard
-	InteriorVisualUtils.add_box(bed_area, Vector3(7.06, 0.84, -3.55), Vector3(0.14, 1.28, 1.90), _m_wood_mahogany, false, true)
-	InteriorVisualUtils.add_box(bed_area, Vector3(6.98, 0.88, -3.55), Vector3(0.04, 0.96, 1.66), _m_wainscot, false, false)
-	InteriorVisualUtils.add_box(bed_area, Vector3(4.84, 0.44, -3.55), Vector3(0.10, 0.56, 1.88), _m_wood_mahogany, false, true)
-	# Plush white mattress + turned-down cream trim + folded navy naval quilt + 2 pillows
-	InteriorVisualUtils.add_box(bed_area, Vector3(5.94, 0.56, -3.55), Vector3(2.12, 0.24, 1.70), _m_bed_sheet, false, true)
-	InteriorVisualUtils.add_box(bed_area, Vector3(5.58, 0.70, -3.55), Vector3(1.42, 0.09, 1.74), _m_bed_navy, false, true)
-	InteriorVisualUtils.add_box(bed_area, Vector3(6.32, 0.71, -3.55), Vector3(0.22, 0.08, 1.74), _m_cushion_cream, false, false)
-	InteriorVisualUtils.add_box(bed_area, Vector3(6.68, 0.74, -4.00), Vector3(0.46, 0.16, 0.64), _m_bed_sheet, false, false)
-	InteriorVisualUtils.add_box(bed_area, Vector3(6.68, 0.74, -3.10), Vector3(0.46, 0.16, 0.64), _m_bed_sheet, false, false)
-	InteriorVisualUtils.add_box(bed_area, Vector3(6.46, 0.73, -3.55), Vector3(0.24, 0.14, 0.56), _m_cushion_gold, false, false)
-
-	# Twin Bedside Nightstands + Warm Glowing Emissive Reading Lamps (both sides of bed!)
-	for nz: float in [-2.18, -4.92]:
-		InteriorVisualUtils.add_box(bed_area, Vector3(6.74, 0.30, nz), Vector3(0.56, 0.60, 0.56), _m_wood_mahogany, true, true)
-		InteriorVisualUtils.add_box(bed_area, Vector3(6.45, 0.38, nz), Vector3(0.03, 0.22, 0.44), _m_wainscot, false, false)
-		InteriorVisualUtils.add_box(bed_area, Vector3(6.43, 0.38, nz), Vector3(0.03, 0.03, 0.10), m_gold, false, false)
-		InteriorVisualUtils.add_cyl(bed_area, Vector3(6.74, 0.72, nz), 0.055, 0.09, 0.24, m_gold, false, false, 12)
-		InteriorVisualUtils.add_cyl(bed_area, Vector3(6.74, 0.93, nz), 0.13, 0.20, 0.24, _m_lamp_glow, false, false, 14)
-
-	_register_interactable("sleep_bed", "[E] Nghỉ ngơi (Chọn 5 khung giờ)", Vector3(5.15, 0.80, -3.55), 2.8)
-	_register_slot("sleep", "sleep", Vector3(4.35, 0.0, -3.55), -PI * 0.5)
-
-	# 4-Door Teak Wardrobe slightly ajar showing hanging Ceremonial/Khaki/Camo/Striped uniforms!
-	var ward := Node3D.new()
-	ward.name = "Wardrobe4Outfits"
-	ward.position = Vector3(6.92, 0.0, 2.65)
-	bed_area.add_child(ward)
-
-	# Hollow-front mahogany wardrobe cabinet shell (back, sides, top, base + recessed uniform interior!)
-	InteriorVisualUtils.add_box(ward, Vector3(0.24, 1.18, 0.0), Vector3(0.32, 2.36, 2.34), _m_wood_mahogany, true, true, "WardrobeBody")
-	InteriorVisualUtils.add_box(ward, Vector3(-0.08, 0.12, 0.0), Vector3(0.72, 0.24, 2.34), _m_wood_mahogany, true, true)
-	InteriorVisualUtils.add_box(ward, Vector3(-0.08, 2.32, 0.0), Vector3(0.76, 0.14, 2.40), _m_wood_mahogany, false, true)
-	InteriorVisualUtils.add_box(ward, Vector3(-0.08, 1.22, -1.14), Vector3(0.72, 2.22, 0.08), _m_wood_mahogany, true, true)
-	InteriorVisualUtils.add_box(ward, Vector3(-0.08, 1.22,  1.14), Vector3(0.72, 2.22, 0.08), _m_wood_mahogany, true, true)
-	# Warm illuminated wardrobe interior oak backing, top LED strip & chrome hanging rod
-	InteriorVisualUtils.add_box(ward, Vector3(0.06, 1.24, 0.0), Vector3(0.04, 2.02, 2.18), _m_wood_oak, false, false)
-	InteriorVisualUtils.add_box(ward, Vector3(-0.18, 2.22, 0.0), Vector3(0.06, 0.03, 2.00), _m_lamp_glow, false, false)
-	var rod := InteriorVisualUtils.add_cyl(ward, Vector3(-0.16, 1.98, 0.0), 0.016, 0.016, 2.18, m_steel, false, false, 8)
-	rod.rotation.x = PI * 0.5
-
-	# 4 Distinct Sculpted Naval Uniforms hanging cleanly inside the recessed cabinet on brass hangers!
-	var outfit_mats: Array[Material] = [m_white, m_khaki, m_camo, m_polo]
-	for oi in range(4):
-		var oz := -0.78 + float(oi) * 0.52
-		# Brass coat hanger + tunic torso + trousers + gold epaulettes
-		InteriorVisualUtils.add_box(ward, Vector3(-0.16, 1.92, oz), Vector3(0.03, 0.035, 0.36), m_gold, false, false)
-		InteriorVisualUtils.add_box(ward, Vector3(-0.16, 1.54, oz), Vector3(0.14, 0.70, 0.34), outfit_mats[oi], false, false)
-		InteriorVisualUtils.add_box(ward, Vector3(-0.16, 0.96, oz), Vector3(0.11, 0.46, 0.26), _m_bed_navy if oi == 0 else outfit_mats[oi], false, false)
-		if oi <= 1:
-			InteriorVisualUtils.add_box(ward, Vector3(-0.22, 1.85, oz - 0.11), Vector3(0.05, 0.03, 0.09), m_gold, false, false)
-			InteriorVisualUtils.add_box(ward, Vector3(-0.22, 1.85, oz + 0.11), Vector3(0.05, 0.03, 0.09), m_gold, false, false)
-
-	# 4 Teak Doors at front face (x = -0.44): outer 2 closed, center 2 swung gently OUTWARD (-X) revealing uniforms!
-	InteriorVisualUtils.add_box(ward, Vector3(-0.44, 1.24, -0.84), Vector3(0.045, 2.02, 0.54), _m_wood_mahogany, false, true)
-	InteriorVisualUtils.add_box(ward, Vector3(-0.47, 1.18, -0.62), Vector3(0.035, 0.22, 0.035), m_gold, false, false)
-	InteriorVisualUtils.add_box(ward, Vector3(-0.44, 1.24,  0.84), Vector3(0.045, 2.02, 0.54), _m_wood_mahogany, false, true)
-	InteriorVisualUtils.add_box(ward, Vector3(-0.47, 1.18,  0.62), Vector3(0.035, 0.22, 0.035), m_gold, false, false)
-	# Center-North door hinged at z = -0.56, leaf extends +Z, rot_y = -0.62 swings OUTWARD toward -X!
-	var door_cn := Node3D.new()
-	door_cn.position = Vector3(-0.44, 1.24, -0.56)
-	door_cn.rotation.y = -0.62
-	ward.add_child(door_cn)
-	InteriorVisualUtils.add_box(door_cn, Vector3(0.0, 0.0, 0.27), Vector3(0.045, 2.02, 0.54), _m_wood_mahogany, false, true)
-	InteriorVisualUtils.add_box(door_cn, Vector3(-0.035, -0.06, 0.46), Vector3(0.035, 0.22, 0.035), m_gold, false, false)
-	# Center-South door hinged at z = +0.56, leaf extends -Z, rot_y = +0.54 swings OUTWARD toward -X!
-	var door_cs := Node3D.new()
-	door_cs.position = Vector3(-0.44, 1.24, 0.56)
-	door_cs.rotation.y = 0.54
-	ward.add_child(door_cs)
-	InteriorVisualUtils.add_box(door_cs, Vector3(0.0, 0.0, -0.27), Vector3(0.045, 2.02, 0.54), _m_wood_mahogany, false, true)
-	InteriorVisualUtils.add_box(door_cs, Vector3(-0.035, -0.06, -0.46), Vector3(0.035, 0.22, 0.035), m_gold, false, false)
-
-	_register_interactable("wardrobe_4_outfits", "[E] Thay Trang Phục (4 bộ)", Vector3(6.05, 1.20, 2.65), 2.7)
+	# Warm Flush Ceiling Fixtures across all 6 zones + 2 Pre-Batched Spinning Ceiling Fans
+	_add_ceiling_lamp(self, Vector3(-8.35, ROOM_H,  4.45), 0.34) # Dining
+	_add_ceiling_lamp(self, Vector3(-8.50, ROOM_H, -0.60), 0.28) # Kitchen
+	_add_ceiling_lamp(self, Vector3( 0.00, ROOM_H, -1.20), 0.30) # Central Hallway
+	_add_ceiling_lamp(self, Vector3(-7.00, ROOM_H, -5.30), 0.32) # Kids Bedroom
+	_add_ceiling_lamp(self, Vector3( 0.00, ROOM_H, -5.40), 0.28) # Bathroom
+	_add_ceiling_lamp(self, Vector3( 8.35, ROOM_H,  4.20), 0.32) # Home Study Office
+	_add_batched_ceiling_fan(self, Vector3(-0.20, ROOM_H, 3.10))
+	_add_batched_ceiling_fan(self, Vector3( 7.20, ROOM_H, -4.20))
 
 
 func _build_port_view_subviewport() -> void:
@@ -885,105 +764,929 @@ func _build_port_view_subviewport() -> void:
 	_port_window_mat = wmat
 
 
-func _bind_live_port_view_to_window(win_node: Node3D) -> void:
-	if win_node == null or _port_window_mat == null:
-		return
-	var pane := win_node.get_node_or_null("WindowOceanBackdrop") as MeshInstance3D
-	if pane == null:
-		return
-	pane.set_meta("no_batch", true)
-	if pane.mesh is PrimitiveMesh:
-		(pane.mesh as PrimitiveMesh).material = _port_window_mat
-	else:
-		pane.material_override = _port_window_mat
-	pane.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	_south_window_meshes.append(pane)
+func _build_room_shell_and_partitions() -> void:
+	var shell := Node3D.new()
+	shell.name = "RoomShellAndPartitions"
+	add_child(shell)
+
+	var hw := ROOM_W * 0.5 # 11.0
+	var hd := ROOM_D * 0.5 # 8.0
+	var wt := 0.36
+	var pt := 0.20
+
+	# Sealed Teak Floor (top strictly Y = 0.0, cast_shadow = OFF) & Crisp White Plaster Ceiling (Y = 3.80)
+	InteriorVisualUtils.add_box(shell, Vector3(0.0, -0.20, 0.0), Vector3(ROOM_W + wt * 2.0, 0.40, ROOM_D + wt * 2.0), _m_floor_wood, true, false, "Floor")
+	InteriorVisualUtils.add_box(shell, Vector3(0.0, ROOM_H + 0.18, 0.0), Vector3(ROOM_W + wt * 2.0, 0.36, ROOM_D + wt * 2.0), _m_white, true, false, "Ceiling")
+
+	# Exposed Mahogany Ceiling Beams & Perimeter Crown Molding
+	for bx: float in [-8.2, -3.0, 3.0, 8.2]:
+		InteriorVisualUtils.add_box(shell, Vector3(bx, ROOM_H - 0.10, 0.0), Vector3(0.22, 0.20, ROOM_D), _m_wood_mahogany, false, true)
+	InteriorVisualUtils.add_box(shell, Vector3(0.0, ROOM_H - 0.06, -hd + 0.05), Vector3(ROOM_W, 0.12, 0.10), _m_wood_mahogany, false, true)
+	InteriorVisualUtils.add_box(shell, Vector3(0.0, ROOM_H - 0.06,  hd - 0.05), Vector3(ROOM_W, 0.12, 0.10), _m_wood_mahogany, false, true)
+	InteriorVisualUtils.add_box(shell, Vector3(-hw + 0.05, ROOM_H - 0.06, 0.0), Vector3(0.10, 0.12, ROOM_D), _m_wood_mahogany, false, true)
+	InteriorVisualUtils.add_box(shell, Vector3( hw - 0.05, ROOM_H - 0.06, 0.0), Vector3(0.10, 0.12, ROOM_D), _m_wood_mahogany, false, true)
+
+	# 4 Sealed Shadow-Casting Outer Perimeter Walls
+	InteriorVisualUtils.add_box(shell, Vector3(0.0, ROOM_H * 0.5, -hd - wt * 0.5), Vector3(ROOM_W + wt * 2.0, ROOM_H, wt), _m_wall_cream, true, true, "WallNorth")
+	InteriorVisualUtils.add_box(shell, Vector3(0.0, ROOM_H * 0.5,  hd + wt * 0.5), Vector3(ROOM_W + wt * 2.0, ROOM_H, wt), _m_wall_cream, true, true, "WallSouth")
+	InteriorVisualUtils.add_box(shell, Vector3(-hw - wt * 0.5, ROOM_H * 0.5, 0.0), Vector3(wt, ROOM_H, ROOM_D + wt * 2.0), _m_wall_cream, true, true, "WallWest")
+	InteriorVisualUtils.add_box(shell, Vector3( hw + wt * 0.5, ROOM_H * 0.5, 0.0), Vector3(wt, ROOM_H, ROOM_D + wt * 2.0), _m_wall_cream, true, true, "WallEast")
+
+	# Lower Mahogany Wainscoting around perimeter
+	InteriorVisualUtils.add_box(shell, Vector3(0.0, 0.48, -hd + 0.025), Vector3(ROOM_W, 0.96, 0.05), _m_wood_mahogany, false, true)
+	InteriorVisualUtils.add_box(shell, Vector3(0.0, 0.48,  hd - 0.025), Vector3(ROOM_W, 0.96, 0.05), _m_wood_mahogany, false, true)
+	InteriorVisualUtils.add_box(shell, Vector3(-hw + 0.025, 0.48, 0.0), Vector3(0.05, 0.96, ROOM_D), _m_wood_mahogany, false, true)
+	InteriorVisualUtils.add_box(shell, Vector3( hw - 0.025, 0.48, 0.0), Vector3(0.05, 0.96, ROOM_D), _m_wood_mahogany, false, true)
+
+	# --- INTERNAL PARTITIONS (All doorways >= 1.80m wide; Central Hallway Z[-2.6..+0.7] = 3.30m wide!) ---
+	# 1. Kids Bedroom East / Bathroom West Wall: X = -3.0, Z in [-8.0..-2.6]
+	InteriorVisualUtils.add_box(shell, Vector3(-3.00, ROOM_H * 0.5, -5.30), Vector3(pt, ROOM_H, 5.40), _m_wall_cream, true, true, "PartKidsBath")
+
+	# 2. Kids Bedroom South Wall: Z = -2.60, X[-11.0..-6.2] & X[-4.4..-3.0] -> Open 1.80m doorway X[-6.2..-4.4]!
+	InteriorVisualUtils.add_box(shell, Vector3(-8.60, ROOM_H * 0.5, -2.60), Vector3(4.80, ROOM_H, pt), _m_wall_cream, true, true, "PartKidsSouthW")
+	InteriorVisualUtils.add_box(shell, Vector3(-3.70, ROOM_H * 0.5, -2.60), Vector3(1.40, ROOM_H, pt), _m_wall_cream, true, true, "PartKidsSouthE")
+	InteriorVisualUtils.add_box(shell, Vector3(-5.30, 3.12, -2.60), Vector3(1.80, 1.36, pt), _m_wall_cream, false, true)
+	_add_open_interior_door(shell, Vector3(-6.15, 0.0, -2.72), 1.48, 1.05, 2.28)
+
+	# 3. Bathroom South Wall: Z = -2.80, X[-3.0..-0.9] & X[+0.9..+3.0] -> Open 1.80m doorway X[-0.9..+0.9]!
+	InteriorVisualUtils.add_box(shell, Vector3(-1.95, ROOM_H * 0.5, -2.80), Vector3(2.10, ROOM_H, pt), _m_wall_cream, true, true, "PartBathSouthW")
+	InteriorVisualUtils.add_box(shell, Vector3( 1.95, ROOM_H * 0.5, -2.80), Vector3(2.10, ROOM_H, pt), _m_wall_cream, true, true, "PartBathSouthE")
+	InteriorVisualUtils.add_box(shell, Vector3( 0.00, 3.12, -2.80), Vector3(1.80, 1.36, pt), _m_wall_cream, false, true)
+
+	# 4. Master Bedroom West Wall: X = +3.0, Z[-8.0..-2.4] & Z[-0.6..-0.1] -> Open 1.80m doorway Z[-2.4..-0.6]!
+	InteriorVisualUtils.add_box(shell, Vector3(3.00, ROOM_H * 0.5, -5.20), Vector3(pt, ROOM_H, 5.60), _m_wall_cream, true, true, "PartMasterWestN")
+	InteriorVisualUtils.add_box(shell, Vector3(3.00, ROOM_H * 0.5, -0.35), Vector3(pt, ROOM_H, 0.50), _m_wall_cream, true, true, "PartMasterWestS")
+	InteriorVisualUtils.add_box(shell, Vector3(3.00, 3.12, -1.50), Vector3(pt, 1.36, 1.80), _m_wall_cream, false, true)
+	_add_open_interior_door(shell, Vector3(3.12, 0.0, -2.35), 0.12, 1.05, 2.28)
+
+	# 5. Master Bedroom South Wall (also North wall of Trophy alcove & Home Study Office): Z = -0.10, X[+3.0..+11.0]
+	InteriorVisualUtils.add_box(shell, Vector3(7.00, ROOM_H * 0.5, -0.10), Vector3(8.00, ROOM_H, pt), _m_wall_cream, true, true, "PartMasterSouth")
+
+	# 6. Home Study Office West Half-Glass Partition: X = +5.60, Z[+2.0..+8.0] (Open 2.10m entry Z[-0.1..+2.0]!)
+	InteriorVisualUtils.add_box(shell, Vector3(5.60, 0.48, 5.00), Vector3(0.18, 0.96, 6.00), _m_wood_mahogany, true, true, "StudyKneeWall")
+	InteriorVisualUtils.add_box(shell, Vector3(5.60, 3.38, 5.00), Vector3(0.18, 0.84, 6.00), _m_wall_cream, false, true)
+	InteriorVisualUtils.add_box(shell, Vector3(5.60, 1.96, 5.00), Vector3(0.04, 1.98, 5.88), _m_glass_clear, true, false, "StudyGlassPartition")
+	for mz: float in [2.04, 3.50, 5.00, 6.50, 7.94]:
+		InteriorVisualUtils.add_box(shell, Vector3(5.60, 1.96, mz), Vector3(0.12, 2.02, 0.10), _m_wood_mahogany, false, true)
+	InteriorVisualUtils.add_box(shell, Vector3(5.60, 0.98, 5.00), Vector3(0.22, 0.06, 6.04), _m_wood_mahogany, false, true)
+	InteriorVisualUtils.add_box(shell, Vector3(5.60, 2.96, 5.00), Vector3(0.22, 0.08, 6.04), _m_wood_mahogany, false, true)
 
 
-func _build_coastal_windows_and_decor() -> void:
+func _build_spawn_and_exit() -> void:
+	_spawn_point = Marker3D.new()
+	_spawn_point.name = "SpawnPoint"
+	_spawn_point.position = Vector3(0.0, 0.08, 5.85)
+	_spawn_point.rotation = Vector3(0.0, 0.08, 0.0)
+	add_child(_spawn_point)
+
+	# South Double Coastal Villa Exit Door ("exit_to_island") at (0.0, 0.0, +7.94)
+	var door := Node3D.new()
+	door.name = "ExitDoor"
+	door.position = Vector3(0.0, 0.0, ROOM_D * 0.5 - 0.06)
+	add_child(door)
+
+	InteriorVisualUtils.add_box(door, Vector3(0.0, 1.26, 0.0), Vector3(2.04, 2.52, 0.14), _m_white, false, false)
+	InteriorVisualUtils.add_box(door, Vector3(-0.45, 1.14, -0.04), Vector3(0.86, 2.26, 0.08), _m_wood_mahogany, false, true)
+	InteriorVisualUtils.add_box(door, Vector3( 0.45, 1.14, -0.04), Vector3(0.86, 2.26, 0.08), _m_wood_mahogany, false, true)
+	InteriorVisualUtils.add_box(door, Vector3(-0.45, 1.58, -0.08), Vector3(0.54, 0.76, 0.03), _m_glass_clear, false, false)
+	InteriorVisualUtils.add_box(door, Vector3( 0.45, 1.58, -0.08), Vector3(0.54, 0.76, 0.03), _m_glass_clear, false, false)
+	InteriorVisualUtils.add_box(door, Vector3(-0.10, 1.04, -0.10), Vector3(0.045, 0.22, 0.045), _m_gold, false, false)
+	InteriorVisualUtils.add_box(door, Vector3( 0.10, 1.04, -0.10), Vector3(0.045, 0.22, 0.045), _m_gold, false, false)
+	InteriorVisualUtils.add_box(door, Vector3(0.0, 0.014, -0.62), Vector3(1.56, 0.026, 0.80), _m_floor_wood, false, false)
+
+	_register_interactable("exit_to_island", "[E] Ra Ngoài Đảo", Vector3(0.0, 1.15, 7.35), 2.6)
+
+
+func _build_zone1_living_room_and_veranda() -> void:
+	# Zone 1: Living Room & Sea Veranda (X[-5.5..+5.5], Z[+0.5..+7.8])
+	var living := Node3D.new()
+	living.name = "Zone1_LivingRoom"
+	add_child(living)
+
+	# Woven patterned living-room rug
+	_add_rug_box(living, Vector3(-0.35, 0.0, 3.30), Vector2(5.80, 4.40))
+
+	# Sculpted Teak 3-Seat Sofa at (-0.20, 0.0, +4.35) facing North (-Z) toward VTV1 TV!
+	var sx := -0.20
+	var sz := 4.35
+	InteriorVisualUtils.add_box(living, Vector3(sx, 0.30, sz), Vector3(3.04, 0.18, 0.94), _m_wood_mahogany, true, true, "MainSofa")
+	for lx: float in [-1.40, 0.0, 1.40]:
+		for lz: float in [-0.38, 0.38]:
+			InteriorVisualUtils.add_box(living, Vector3(sx + lx, 0.11, sz + lz), Vector3(0.09, 0.22, 0.09), _m_wood_mahogany, false, true)
+	for ax: float in [-1.44, 1.44]:
+		InteriorVisualUtils.add_box(living, Vector3(sx + ax, 0.56, sz), Vector3(0.16, 0.44, 0.96), _m_wood_mahogany, false, true)
+	InteriorVisualUtils.add_box(living, Vector3(sx, 0.82, sz + 0.41), Vector3(3.04, 0.74, 0.14), _m_wood_mahogany, false, true)
+	for ci in range(3):
+		var cx := sx - 0.92 + float(ci) * 0.92
+		InteriorVisualUtils.add_box(living, Vector3(cx, 0.47, sz - 0.06), Vector3(0.86, 0.18, 0.74), _m_sofa_fabric, false, false)
+		InteriorVisualUtils.add_box(living, Vector3(cx, 0.84, sz + 0.25), Vector3(0.85, 0.54, 0.16), _m_sofa_fabric, false, false)
+	var pil_l := InteriorVisualUtils.add_box(living, Vector3(sx - 1.12, 0.74, sz + 0.08), Vector3(0.40, 0.36, 0.14), _m_cushion_cream, false, false)
+	pil_l.rotation = Vector3(-0.18, 0.24, 0.08)
+	var pil_r := InteriorVisualUtils.add_box(living, Vector3(sx + 1.12, 0.74, sz + 0.08), Vector3(0.40, 0.36, 0.14), _m_cushion_gold, false, false)
+	pil_r.rotation = Vector3(-0.18, -0.24, -0.08)
+
+	# Matching Sculpted Teak Armchair on West side of rug (-2.75, 0.0, +2.85) facing East (+X)
+	InteriorVisualUtils.add_box(living, Vector3(-2.75, 0.30, 2.85), Vector3(0.94, 0.18, 1.08), _m_wood_mahogany, true, true, "Armchair")
+	for sz_a: float in [-0.47, 0.47]:
+		InteriorVisualUtils.add_box(living, Vector3(-2.75, 0.56, 2.85 + sz_a), Vector3(0.94, 0.44, 0.14), _m_wood_mahogany, false, true)
+	InteriorVisualUtils.add_box(living, Vector3(-2.70, 0.47, 2.85), Vector3(0.76, 0.18, 0.80), _m_sofa_fabric, false, false)
+	InteriorVisualUtils.add_box(living, Vector3(-3.16, 0.82, 2.85), Vector3(0.14, 0.72, 1.08), _m_wood_mahogany, false, true)
+	InteriorVisualUtils.add_box(living, Vector3(-3.00, 0.82, 2.85), Vector3(0.16, 0.52, 0.78), _m_sofa_fabric, false, false)
+	InteriorVisualUtils.add_box(living, Vector3(-2.86, 0.72, 2.85), Vector3(0.14, 0.34, 0.38), _m_cushion_cream, false, false)
+
+	# Glass-Top Teak Coffee Table & Lotus Tea Set at (-0.20, 0.0, +2.85)
+	InteriorVisualUtils.add_box(living, Vector3(sx, 0.46, 2.85), Vector3(1.72, 0.07, 0.98), _m_wood_mahogany, true, true, "TeaTable")
+	InteriorVisualUtils.add_box(living, Vector3(sx, 0.50, 2.85), Vector3(1.48, 0.02, 0.76), _m_glass_clear, false, false)
+	InteriorVisualUtils.add_box(living, Vector3(sx, 0.18, 2.85), Vector3(1.48, 0.04, 0.76), _m_floor_wood, false, false)
+	for lx: float in [-0.76, 0.76]:
+		for lz: float in [-0.40, 0.40]:
+			InteriorVisualUtils.add_box(living, Vector3(sx + lx, 0.22, 2.85 + lz), Vector3(0.085, 0.44, 0.085), _m_wood_mahogany, false, true)
+	# Tea tray, porcelain teapot, 4 teacups & fruit bowl
+	InteriorVisualUtils.add_box(living, Vector3(sx - 0.12, 0.525, 2.85), Vector3(0.74, 0.03, 0.48), _m_floor_wood, false, false)
+	InteriorVisualUtils.add_cyl(living, Vector3(sx - 0.22, 0.62, 2.83), 0.085, 0.115, 0.16, _m_white, false, false, 12)
+	InteriorVisualUtils.add_cyl(living, Vector3(sx - 0.22, 0.71, 2.83), 0.045, 0.050, 0.03, _m_gold, false, false, 8)
+	InteriorVisualUtils.add_cyl(living, Vector3(sx + 0.06, 0.61, 2.75), 0.055, 0.055, 0.15, _m_red, false, false, 10)
+	for cup_ofs: Vector2 in [Vector2(-0.30, 0.14), Vector2(-0.15, 0.15), Vector2(0.0, 0.14), Vector2(0.14, 0.10)]:
+		InteriorVisualUtils.add_cyl(living, Vector3(sx + cup_ofs.x, 0.575, 2.85 + cup_ofs.y), 0.034, 0.028, 0.065, _m_white, false, false, 8)
+	InteriorVisualUtils.add_cyl(living, Vector3(sx + 0.52, 0.53, 2.87), 0.16, 0.11, 0.03, _m_white, false, false, 12)
+	InteriorVisualUtils.add_cyl(living, Vector3(sx + 0.49, 0.57, 2.85), 0.045, 0.048, 0.055, _m_green, false, false, 8)
+	InteriorVisualUtils.add_cyl(living, Vector3(sx + 0.56, 0.57, 2.90), 0.042, 0.046, 0.055, _m_gold, false, false, 8)
+
+	# Low Teak TV Console + Live VTV1 HD Smart TV at (-0.20, 0.0, +0.95) facing South (+Z) toward Sofa
+	InteriorVisualUtils.add_box(living, Vector3(sx, 0.28, 0.95), Vector3(2.12, 0.56, 0.48), _m_wood_mahogany, true, true, "TVConsole")
+	InteriorVisualUtils.add_box(living, Vector3(sx, 0.58, 0.95), Vector3(2.18, 0.05, 0.52), _m_floor_wood, false, false)
+	for dx_t: float in [-0.66, 0.0, 0.66]:
+		InteriorVisualUtils.add_box(living, Vector3(sx + dx_t, 0.34, 1.20), Vector3(0.14, 0.03, 0.03), _m_gold, false, false)
+	# TV stand neck & slim bezel
+	InteriorVisualUtils.add_box(living, Vector3(sx, 0.68, 0.95), Vector3(0.46, 0.04, 0.24), _m_granite, false, false)
+	InteriorVisualUtils.add_box(living, Vector3(sx, 0.78, 0.95), Vector3(0.14, 0.20, 0.08), _m_granite, false, false)
+	InteriorVisualUtils.add_box(living, Vector3(sx, 1.22, 0.95), Vector3(1.52, 0.90, 0.06), _m_granite, false, false)
+	_build_vtv1_tv_screen(living, Vector3(sx, 1.22, 0.99), Vector2(1.44, 0.82))
+
+	# Trophy Cabinet ("Tu Ky Vat Thu Truong") against Master South Wall (X=+4.25, Z=+0.38, facing South +Z)
+	_build_trophy_cabinet(living, Vector3(4.25, 0.0, 0.38))
+
+	# Grand Family Photo Frame ("Quoc Thong · Phuong Anh · Quoc Minh · Minh Anh") on Hallway Focal Wall (-1.95, ..., -2.68)
+	_build_family_photo_feature_wall(living, Vector3(-1.95, 0.0, -2.68))
+
+	# Living Room Slots & Interactables (preserves sit_tea for SitChillController!)
+	_register_interactable("brew_tea", "[E] Pha trà sen ấm (+35 Thể lực)", Vector3(sx, 0.65, 2.85), 2.6)
+	_register_slot("sit_tea", "drink_tea", Vector3(sx, 0.0, 4.18), 0.0, 0.535)
+	_register_slot("sofa_wife", "sit_talk", Vector3(sx - 0.92, 0.0, 4.18), 0.0, 0.535)
+	_register_slot("sofa_kid", "sit_chair", Vector3(sx + 0.92, 0.0, 4.18), 0.0, 0.535)
+	_register_slot("armchair", "sit_talk", Vector3(-2.60, 0.0, 2.85), -PI * 0.5, 0.535)
+
+
+func _build_vtv1_tv_screen(parent: Node3D, pos: Vector3, screen_size: Vector2) -> void:
+	var vp := SubViewport.new()
+	vp.name = "HomeVTV1SubViewport"
+	vp.size = TV_VIEW_SIZE
+	vp.disable_3d = true
+	vp.transparent_bg = false
+	vp.gui_disable_input = true
+	vp.render_target_update_mode = SubViewport.UPDATE_ONCE
+	add_child(vp)
+	_tv_vp = vp
+
+	var canvas := HomeVTV1Canvas.new()
+	canvas.name = "HomeVTV1Canvas"
+	canvas.size = Vector2(TV_VIEW_SIZE.x, TV_VIEW_SIZE.y)
+	vp.add_child(canvas)
+	_tv_canvas = canvas
+
+	var smat := StandardMaterial3D.new()
+	smat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	smat.albedo_texture = vp.get_texture()
+	smat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR
+	_tv_screen_mat = smat
+
+	var qm := QuadMesh.new()
+	qm.size = screen_size
+	qm.material = smat
+	var mi := MeshInstance3D.new()
+	mi.name = "VTV1ScreenMesh"
+	mi.mesh = qm
+	mi.position = pos
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mi.set_meta("no_batch", true)
+	parent.add_child(mi)
+	_tv_screen_mesh = mi
+
+
+func _build_trophy_cabinet(parent: Node3D, cab_pos: Vector3) -> void:
+	var cab := Node3D.new()
+	cab.name = "CommanderTrophyCabinet"
+	cab.position = cab_pos
+	parent.add_child(cab)
+
+	InteriorVisualUtils.add_box(cab, Vector3(0.0, 0.36, 0.0), Vector3(2.24, 0.72, 0.70), _m_wood_mahogany, true, true, "TrophyCabinetBase")
+	for dx: float in [-0.72, 0.0, 0.72]:
+		InteriorVisualUtils.add_box(cab, Vector3(dx, 0.42, 0.365), Vector3(0.14, 0.03, 0.03), _m_gold, false, false)
+	InteriorVisualUtils.add_box(cab, Vector3(0.0, 1.56, -0.32), Vector3(2.24, 1.68, 0.07), _m_wood_mahogany, true, true)
+	InteriorVisualUtils.add_box(cab, Vector3(-1.08, 1.56, 0.0), Vector3(0.08, 1.68, 0.68), _m_wood_mahogany, true, true)
+	InteriorVisualUtils.add_box(cab, Vector3( 1.08, 1.56, 0.0), Vector3(0.08, 1.68, 0.68), _m_wood_mahogany, true, true)
+	InteriorVisualUtils.add_box(cab, Vector3(0.0, 2.38, 0.0), Vector3(2.36, 0.12, 0.76), _m_wood_mahogany, false, true)
+	InteriorVisualUtils.add_box(cab, Vector3(0.0, 1.38, 0.0), Vector3(2.08, 0.035, 0.58), _m_glass_clear, false, false)
+	InteriorVisualUtils.add_box(cab, Vector3(0.0, 2.28, 0.04), Vector3(1.96, 0.04, 0.08), _m_lamp_glow, false, false)
+	InteriorVisualUtils.add_box(cab, Vector3(0.0, 1.56, 0.33), Vector3(2.08, 1.58, 0.025), _m_glass_clear, false, false)
+
+	# Centerpiece: Scaled-Down Kilo 636 (HQ-182) Submarine Miniature (~1.05m) on Brass Plinth
+	InteriorVisualUtils.add_box(cab, Vector3(0.0, 1.435, 0.02), Vector3(1.16, 0.07, 0.32), _m_floor_wood, false, false)
+	InteriorVisualUtils.add_box(cab, Vector3(0.0, 1.435, 0.185), Vector3(0.42, 0.05, 0.02), _m_gold, false, false)
+	for px: float in [-0.30, 0.30]:
+		InteriorVisualUtils.add_box(cab, Vector3(px, 1.53, 0.02), Vector3(0.05, 0.14, 0.12), _m_gold, false, false)
+	var mini := Kilo636Builder.spawn_trophy_miniature(cab, Vector3(0.0, 1.58, 0.02), -PI * 0.5, 1.05)
+	if mini != null:
+		mini.set_meta("no_batch", true)
+
+	# Brass Cup, Mainland Letters & Naval Medal Case on lower display deck
+	InteriorVisualUtils.add_cyl(cab, Vector3(-0.74, 0.90, 0.04), 0.085, 0.05, 0.24, _m_gold, false, false, 10)
+	InteriorVisualUtils.add_cyl(cab, Vector3(-0.74, 0.76, 0.04), 0.105, 0.115, 0.06, _m_wood_mahogany, false, true, 10)
+	for li in range(4):
+		InteriorVisualUtils.add_box(cab, Vector3(0.70, 0.75 + float(li) * 0.03, 0.04), Vector3(0.30, 0.024, 0.20), _m_white, false, false)
+	InteriorVisualUtils.add_box(cab, Vector3(0.70, 0.82, 0.04), Vector3(0.04, 0.14, 0.21), _m_red, false, false)
+	InteriorVisualUtils.add_box(cab, Vector3(0.05, 0.77, 0.06), Vector3(0.34, 0.07, 0.40), _m_red, false, false)
+	InteriorVisualUtils.add_box(cab, Vector3(0.05, 0.81, 0.06), Vector3(0.12, 0.015, 0.12), _m_gold, false, false)
+	InteriorVisualUtils.add_box(cab, Vector3(0.74, 1.84, -0.14), Vector3(0.38, 0.28, 0.06), _m_red, false, false)
+	InteriorVisualUtils.add_cyl(cab, Vector3(0.74, 1.84, -0.09), 0.075, 0.075, 0.03, _m_gold, false, false, 10)
+
+	_register_interactable("trophy_cabinet", "[E] Xem Tủ Kỷ Vật & Nhật Ký", cab_pos + Vector3(0.0, 1.25, 0.72), 2.7)
+
+
+func _build_family_photo_texture() -> ImageTexture:
+	# Crisp 256x160 CPU-painted sunlit coastal portrait of Quoc Thong, Phuong Anh, Quoc Minh & Minh Anh (160 KB VRAM!)
+	var w := 256
+	var h := 160
+	var img := Image.create(w, h, false, Image.FORMAT_RGBA8)
+	# Warm Truong Sa tropical sky & turquoise ocean horizon + golden sandy beach
+	for y in range(h):
+		var t := float(y) / float(h)
+		var col: Color
+		if t < 0.56:
+			col = Color(0.28, 0.62, 0.90).lerp(Color(0.86, 0.93, 0.98), t / 0.56)
+		elif t < 0.74:
+			col = Color(0.09, 0.44, 0.68).lerp(Color(0.18, 0.62, 0.76), (t - 0.56) / 0.18)
+		else:
+			col = Color(0.88, 0.80, 0.64).lerp(Color(0.78, 0.68, 0.52), (t - 0.74) / 0.26)
+		for x in range(w):
+			img.set_pixel(x, y, col)
+	# Golden morning sun & distant sovereignty stele silhouette
+	_img_fill_circle(img, 212, 34, 15, Color(1.0, 0.94, 0.66))
+	_img_fill_rect(img, 24, 62, 10, 32, Color(0.90, 0.88, 0.84))
+	_img_fill_rect(img, 26, 56, 6, 6, Color(0.84, 0.16, 0.14))
+
+	# 4 Family Figures standing together on Truong Sa beach:
+	# 1. Quoc Thong (tall, ceremonial white naval uniform + gold epaulettes + peaked cap)
+	_img_draw_person(img, 86, 146, 56, 22, Color(0.95, 0.96, 0.98), Color(0.12, 0.22, 0.38), Color(0.92, 0.76, 0.62), Color(0.10, 0.10, 0.12), true)
+	# 2. Phuong Anh (graceful pearl-cyan Vietnamese ao dai)
+	_img_draw_person(img, 128, 146, 50, 19, Color(0.34, 0.68, 0.82), Color(0.94, 0.96, 0.98), Color(0.94, 0.80, 0.68), Color(0.08, 0.07, 0.08), false)
+	# 3. Quoc Minh (older son, naval blue-white striped shirt)
+	_img_draw_person(img, 164, 148, 38, 15, Color(0.18, 0.42, 0.72), Color(0.22, 0.28, 0.36), Color(0.93, 0.78, 0.64), Color(0.10, 0.09, 0.09), false)
+	# 4. Minh Anh (younger daughter, sunny yellow coastal dress)
+	_img_draw_person(img, 192, 150, 31, 13, Color(0.96, 0.76, 0.24), Color(0.96, 0.76, 0.24), Color(0.95, 0.80, 0.68), Color(0.09, 0.08, 0.08), false)
+
+	# Crisp inner cream mat border
+	for x in range(w):
+		for b in range(6):
+			img.set_pixel(x, b, Color(0.96, 0.93, 0.86))
+			img.set_pixel(x, h - 1 - b, Color(0.96, 0.93, 0.86))
+	for y in range(h):
+		for b in range(6):
+			img.set_pixel(b, y, Color(0.96, 0.93, 0.86))
+			img.set_pixel(w - 1 - b, y, Color(0.96, 0.93, 0.86))
+
+	return ImageTexture.create_from_image(img)
+
+
+func _img_fill_rect(img: Image, x0: int, y0: int, rw: int, rh: int, col: Color) -> void:
+	var w := img.get_width()
+	var h := img.get_height()
+	for y in range(maxi(y0, 0), mini(y0 + rh, h)):
+		for x in range(maxi(x0, 0), mini(x0 + rw, w)):
+			img.set_pixel(x, y, col)
+
+
+func _img_fill_circle(img: Image, cx: int, cy: int, r: int, col: Color) -> void:
+	var w := img.get_width()
+	var h := img.get_height()
+	var r2 := r * r
+	for y in range(maxi(cy - r, 0), mini(cy + r + 1, h)):
+		for x in range(maxi(cx - r, 0), mini(cx + r + 1, w)):
+			var dx := x - cx
+			var dy := y - cy
+			if dx * dx + dy * dy <= r2:
+				img.set_pixel(x, y, col)
+
+
+func _img_draw_person(
+	img: Image,
+	cx: int,
+	foot_y: int,
+	body_h: int,
+	body_w: int,
+	top_col: Color,
+	bot_col: Color,
+	skin_col: Color,
+	hair_col: Color,
+	has_officer_cap: bool
+) -> void:
+	var half_w := body_w >> 1
+	var legs_h := int(float(body_h) * 0.44)
+	var torso_h := body_h - legs_h
+	var waist_y := foot_y - legs_h
+	var sh_y := waist_y - torso_h
+	var head_r := maxi(int(float(body_w) * 0.38), 5)
+	_img_fill_rect(img, cx - half_w + 2, waist_y, body_w - 4, legs_h, bot_col)
+	_img_fill_rect(img, cx - half_w, sh_y, body_w, torso_h, top_col)
+	_img_fill_circle(img, cx, sh_y - head_r - 1, head_r, skin_col)
+	_img_fill_rect(img, cx - head_r, sh_y - head_r * 2 - 2, head_r * 2, head_r - 1, hair_col)
+	if has_officer_cap:
+		_img_fill_rect(img, cx - half_w, sh_y, 5, 3, Color(0.92, 0.76, 0.22))
+		_img_fill_rect(img, cx + half_w - 5, sh_y, 5, 3, Color(0.92, 0.76, 0.22))
+		_img_fill_rect(img, cx - head_r - 2, sh_y - head_r * 2 - 4, head_r * 2 + 4, 4, Color(0.96, 0.97, 0.99))
+		_img_fill_rect(img, cx - head_r, sh_y - head_r * 2, head_r * 2, 2, Color(0.12, 0.16, 0.22))
+
+
+func _build_family_photo_feature_wall(parent: Node3D, base_pos: Vector3) -> void:
+	# Wall-mounted Family Photo Gallery Frame + Mainland Letters Console Table on Hallway Focal Wall (facing South +Z)
+	var fw_root := Node3D.new()
+	fw_root.name = "FamilyPhotoGalleryWall"
+	fw_root.position = base_pos
+	parent.add_child(fw_root)
+
+	# Warm golden picture lamp bar above portrait
+	InteriorVisualUtils.add_box(fw_root, Vector3(0.0, 2.52, 0.14), Vector3(1.10, 0.04, 0.14), _m_gold, false, false)
+	InteriorVisualUtils.add_box(fw_root, Vector3(0.0, 2.49, 0.16), Vector3(0.98, 0.025, 0.06), _m_lamp_glow, false, false)
+
+	# Ornate Gold & Mahogany Frame (1.52m x 0.96m) centered at Y = 1.92
+	var pw := 1.44
+	var ph := 0.90
+	var py := 1.92
+	InteriorVisualUtils.add_box(fw_root, Vector3(0.0, py, 0.02), Vector3(pw + 0.14, ph + 0.14, 0.04), _m_wood_mahogany, false, true)
+	InteriorVisualUtils.add_box(fw_root, Vector3(0.0, py + ph * 0.5 + 0.03, 0.045), Vector3(pw + 0.08, 0.05, 0.04), _m_gold, false, false)
+	InteriorVisualUtils.add_box(fw_root, Vector3(0.0, py - ph * 0.5 - 0.03, 0.045), Vector3(pw + 0.08, 0.05, 0.04), _m_gold, false, false)
+	InteriorVisualUtils.add_box(fw_root, Vector3(-pw * 0.5 - 0.03, py, 0.045), Vector3(0.05, ph, 0.04), _m_gold, false, false)
+	InteriorVisualUtils.add_box(fw_root, Vector3( pw * 0.5 + 0.03, py, 0.045), Vector3(0.05, ph, 0.04), _m_gold, false, false)
+
+	_family_photo_tex = _build_family_photo_texture()
+	_family_photo_mat = StandardMaterial3D.new()
+	_family_photo_mat.albedo_color = Color(0.98, 0.98, 0.97)
+	_family_photo_mat.albedo_texture = _family_photo_tex
+	_family_photo_mat.roughness = 0.36
+	_family_photo_mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR
+	var pqm := QuadMesh.new()
+	pqm.size = Vector2(pw, ph)
+	pqm.material = _family_photo_mat
+	var pmi := MeshInstance3D.new()
+	pmi.name = "FamilyPhotoCanvasMesh"
+	pmi.mesh = pqm
+	pmi.position = Vector3(0.0, py, 0.048)
+	pmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	pmi.set_meta("no_batch", true)
+	fw_root.add_child(pmi)
+	_family_photo_mesh = pmi
+
+	# Crisp Brass Nameplate + Label3D beneath family portrait
+	InteriorVisualUtils.add_box(fw_root, Vector3(0.0, 1.32, 0.03), Vector3(1.56, 0.16, 0.03), _m_wood_mahogany, false, false)
+	var lbl := Label3D.new()
+	lbl.name = "FamilyPhotoNameplate"
+	lbl.text = "Quốc Thông · Phương Anh · Quốc Minh · Minh Anh"
+	lbl.position = Vector3(0.0, 1.32, 0.058)
+	lbl.font_size = 24
+	lbl.pixel_size = 0.0020
+	lbl.outline_size = 4
+	lbl.modulate = Color(1.0, 0.94, 0.48)
+	lbl.outline_modulate = Color(0.08, 0.05, 0.03, 0.92)
+	lbl.shaded = false
+	lbl.double_sided = false
+	lbl.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	fw_root.add_child(lbl)
+
+	# Slender Teak Letter Console Table beneath photo (0.36m deep -> keeps 2.8m wide hallway clear!)
+	InteriorVisualUtils.add_box(fw_root, Vector3(0.0, 0.78, 0.22), Vector3(1.58, 0.06, 0.36), _m_wood_mahogany, true, true, "FamilyLetterConsole")
+	for lx: float in [-0.70, 0.70]:
+		InteriorVisualUtils.add_box(fw_root, Vector3(lx, 0.38, 0.22), Vector3(0.06, 0.76, 0.30), _m_wood_mahogany, false, true)
+	# Stack of handwritten family letters + flower vase
+	for li in range(3):
+		InteriorVisualUtils.add_box(fw_root, Vector3(-0.34, 0.83 + float(li) * 0.022, 0.22), Vector3(0.28, 0.018, 0.20), _m_white, false, false)
+	InteriorVisualUtils.add_box(fw_root, Vector3(-0.34, 0.86, 0.22), Vector3(0.035, 0.08, 0.21), _m_red, false, false)
+	InteriorVisualUtils.add_cyl(fw_root, Vector3(0.42, 0.94, 0.22), 0.07, 0.09, 0.24, _m_white, false, false, 10)
+	InteriorVisualUtils.add_cyl(fw_root, Vector3(0.42, 1.12, 0.22), 0.14, 0.06, 0.16, _m_green, false, false, 8)
+
+	_register_interactable("family_photo_letter", "[E] Đọc Thư & Xem Ảnh Gia Đình", base_pos + Vector3(0.0, 1.35, 0.88), 2.7)
+
+
+func _build_zone2_kitchen_and_family_dining() -> void:
+	# Zone 2: Kitchen & 4-Seat Family Dining (X[-10.8..-5.8], Z[-2.5..+7.5])
+	var kit := Node3D.new()
+	kit.name = "Zone2_KitchenAndDining"
+	add_child(kit)
+
+	# Ceramic tiled kitchen floor & glossy tiled backsplash along North & West kitchen walls
+	InteriorVisualUtils.add_box(kit, Vector3(-8.45, 0.010, -0.35), Vector3(4.90, 0.020, 4.20), _m_tile_bath, false, false)
+	InteriorVisualUtils.add_box(kit, Vector3(-8.60, 1.38, -2.48), Vector3(4.60, 0.92, 0.04), _m_tile_bath, false, false)
+	InteriorVisualUtils.add_box(kit, Vector3(-10.94, 1.38, -0.45), Vector3(0.04, 0.92, 3.90), _m_tile_bath, false, false)
+
+	# L-Shaped Lower Teak Cabinetry & Dark Granite Countertop (height 0.90m)
+	InteriorVisualUtils.add_box(kit, Vector3(-8.80, 0.44, -2.06), Vector3(2.50, 0.88, 0.82), _m_floor_wood, true, false, "KitchenCounterN")
+	InteriorVisualUtils.add_box(kit, Vector3(-8.80, 0.91, -2.06), Vector3(2.58, 0.06, 0.88), _m_granite, false, false)
+	InteriorVisualUtils.add_box(kit, Vector3(-10.45, 0.44, -0.35), Vector3(0.84, 0.88, 4.20), _m_floor_wood, true, false, "KitchenCounterW")
+	InteriorVisualUtils.add_box(kit, Vector3(-10.45, 0.91, -0.35), Vector3(0.90, 0.06, 4.28), _m_granite, false, false)
+	for kx: float in [-9.40, -8.80, -8.20]:
+		InteriorVisualUtils.add_box(kit, Vector3(kx, 0.66, -1.63), Vector3(0.14, 0.025, 0.03), _m_gold, false, false)
+
+	# Upper Wall-Mounted Cabinets + Under-Cabinet LED Task Strip
+	InteriorVisualUtils.add_box(kit, Vector3(-8.80, 2.30, -2.28), Vector3(2.52, 0.84, 0.42), _m_floor_wood, false, false)
+	InteriorVisualUtils.add_box(kit, Vector3(-8.80, 1.86, -2.18), Vector3(2.30, 0.025, 0.05), _m_lamp_glow, false, false)
+
+	# Double-Door Family Refrigerator at (-6.98, 0.0, -2.04) — safely West of Kids Bedroom door (X[-6.2..-4.4])!
+	InteriorVisualUtils.add_box(kit, Vector3(-6.98, 0.98, -2.04), Vector3(0.88, 1.96, 0.78), _m_white, true, false, "FamilyFridge")
+	InteriorVisualUtils.add_box(kit, Vector3(-6.98, 1.38, -1.64), Vector3(0.86, 0.03, 0.03), _m_granite, false, false)
+	InteriorVisualUtils.add_box(kit, Vector3(-6.98, 0.98, -1.64), Vector3(0.03, 1.88, 0.03), _m_granite, false, false)
+	for fh: float in [-7.08, -6.88]:
+		InteriorVisualUtils.add_box(kit, Vector3(fh, 1.16, -1.62), Vector3(0.03, 0.36, 0.04), _m_steel, false, false)
+		InteriorVisualUtils.add_box(kit, Vector3(fh, 1.56, -1.62), Vector3(0.03, 0.24, 0.04), _m_steel, false, false)
+	# Kids colorful fridge magnets
+	InteriorVisualUtils.add_box(kit, Vector3(-7.22, 1.62, -1.635), Vector3(0.10, 0.12, 0.015), _m_red, false, false)
+	InteriorVisualUtils.add_box(kit, Vector3(-6.74, 1.68, -1.635), Vector3(0.12, 0.10, 0.015), _m_gold, false, false)
+
+	# Recessed Stainless Sink & Gooseneck Faucet on West Counter
+	InteriorVisualUtils.add_box(kit, Vector3(-10.42, 0.945, -1.15), Vector3(0.56, 0.02, 0.76), _m_steel, false, false)
+	InteriorVisualUtils.add_box(kit, Vector3(-10.42, 0.938, -1.15), Vector3(0.44, 0.03, 0.64), _m_granite, false, false)
+	InteriorVisualUtils.add_cyl(kit, Vector3(-10.72, 1.12, -1.15), 0.018, 0.022, 0.34, _m_steel, false, false, 8)
+	var f_arc := InteriorVisualUtils.add_cyl(kit, Vector3(-10.62, 1.28, -1.15), 0.016, 0.016, 0.22, _m_steel, false, false, 8)
+	f_arc.rotation.z = PI * 0.5
+
+	# 2-Burner Induction Cooktop + Stainless Soup Pot & Frying Pan on North Counter
+	InteriorVisualUtils.add_box(kit, Vector3(-8.80, 0.955, -2.04), Vector3(0.96, 0.04, 0.58), _m_granite, false, false)
+	InteriorVisualUtils.add_cyl(kit, Vector3(-9.04, 1.09, -2.04), 0.16, 0.15, 0.22, _m_steel, false, false, 12)
+	InteriorVisualUtils.add_cyl(kit, Vector3(-9.04, 1.21, -2.04), 0.165, 0.165, 0.025, _m_steel, false, false, 12)
+	InteriorVisualUtils.add_cyl(kit, Vector3(-8.54, 1.02, -2.04), 0.15, 0.13, 0.065, _m_granite, false, false, 12)
+
+	# Cutting Board, Fresh Island Fish & Green Vegetables Basket on West Counter
+	InteriorVisualUtils.add_box(kit, Vector3(-10.40, 0.955, 0.95), Vector3(0.36, 0.03, 0.48), _m_floor_wood, false, false)
+	InteriorVisualUtils.add_cyl(kit, Vector3(-10.40, 1.04, 0.15), 0.26, 0.20, 0.18, _m_floor_wood, false, false, 10)
+	for vi in range(3):
+		InteriorVisualUtils.add_cyl(kit, Vector3(-10.42 + float(vi) * 0.05, 1.15, 0.10 + float(vi - 1) * 0.08), 0.08, 0.09, 0.12, _m_green, false, false, 8)
+	InteriorVisualUtils.add_cyl(kit, Vector3(-10.40, 0.96, -0.45), 0.18, 0.14, 0.03, _m_white, false, false, 10)
+	var fish := InteriorVisualUtils.add_cyl(kit, Vector3(-10.40, 1.01, -0.45), 0.04, 0.06, 0.30, _m_steel, false, false, 8)
+	fish.rotation.x = PI * 0.5
+
+	_register_interactable("cook_meal", DEFAULT_KITCHEN_PROMPT, Vector3(-8.80, 1.05, -1.15), 2.7)
+	_register_slot("cook", "cook", Vector3(-8.80, 0.0, -1.15), 0.0)
+
+	# --- 4-Seat Teak Family Dining Table (X = -8.35, Z = +4.45) overlooking South Port-View Window! ---
+	var dx := -8.35
+	var dz := 4.45
+	InteriorVisualUtils.add_box(kit, Vector3(dx, 0.76, dz), Vector3(1.94, 0.07, 1.14), _m_wood_mahogany, true, true, "FamilyDiningTable")
+	for tlx: float in [-0.84, 0.84]:
+		for tlz: float in [-0.46, 0.46]:
+			InteriorVisualUtils.add_box(kit, Vector3(dx + tlx, 0.37, dz + tlz), Vector3(0.085, 0.74, 0.085), _m_wood_mahogany, false, true)
+
+	# Appetizing Island Family Meal Spread (soup pot, fish platter, greens dish, 4 rice bowls & tea pitcher!)
+	InteriorVisualUtils.add_cyl(kit, Vector3(dx, 0.86, dz), 0.18, 0.15, 0.13, _m_white, false, false, 12)
+	InteriorVisualUtils.add_cyl(kit, Vector3(dx, 0.93, dz), 0.15, 0.15, 0.02, _m_cushion_gold, false, false, 10)
+	InteriorVisualUtils.add_cyl(kit, Vector3(dx - 0.38, 0.82, dz - 0.06), 0.17, 0.14, 0.035, _m_white, false, false, 10)
+	InteriorVisualUtils.add_cyl(kit, Vector3(dx - 0.38, 0.86, dz - 0.06), 0.12, 0.12, 0.05, _m_green, false, false, 8)
+	InteriorVisualUtils.add_cyl(kit, Vector3(dx + 0.38, 0.82, dz + 0.06), 0.17, 0.14, 0.035, _m_white, false, false, 10)
+	InteriorVisualUtils.add_cyl(kit, Vector3(dx + 0.38, 0.85, dz + 0.06), 0.09, 0.11, 0.06, _m_red, false, false, 8)
+	InteriorVisualUtils.add_cyl(kit, Vector3(dx + 0.68, 0.90, dz - 0.24), 0.065, 0.08, 0.20, _m_glass_clear, false, false, 10)
+	for b_pt: Vector2 in [Vector2(-0.50, -0.36), Vector2(0.50, -0.36), Vector2(-0.50, 0.36), Vector2(0.50, 0.36)]:
+		InteriorVisualUtils.add_cyl(kit, Vector3(dx + b_pt.x, 0.83, dz + b_pt.y), 0.075, 0.048, 0.065, _m_white, false, false, 10)
+
+	# 4 Matching Teak Dining Chairs (North pair facing South, South pair facing North)
+	var chair_specs: Array[Array] = [
+		[Vector3(dx - 0.50, 0.0, dz - 0.88), PI],
+		[Vector3(dx + 0.50, 0.0, dz - 0.88), PI],
+		[Vector3(dx - 0.50, 0.0, dz + 0.88), 0.0],
+		[Vector3(dx + 0.50, 0.0, dz + 0.88), 0.0],
+	]
+	for cs in chair_specs:
+		_add_teak_chair(kit, cs[0] as Vector3, float(cs[1]), 0.47)
+
+	# 3 Family Dining NPC Slots + Family Meal Interactable (4th chair open for Commander Quoc Thong!)
+	_register_slot("dining_wife", "eat_meal", Vector3(dx - 0.50, 0.0, dz - 0.85), PI, 0.47)
+	_register_slot("dining_son", "eat_meal", Vector3(dx + 0.50, 0.0, dz - 0.85), PI, 0.47)
+	_register_slot("dining_daughter", "eat_meal", Vector3(dx + 0.50, 0.0, dz + 0.85), 0.0, 0.47)
+	_register_interactable("commander_family_meal", "[E] Dùng Bữa Cơm Gia Đình (+45 Thể Lực)", Vector3(dx, 0.85, dz), 2.7)
+
+
+func _add_teak_chair(parent: Node3D, pos: Vector3, rot_y: float, seat_h: float = 0.47) -> void:
+	# Local -Z is forward (facing direction of seated character!)
+	var ch := Node3D.new()
+	ch.position = pos
+	ch.rotation.y = rot_y
+	parent.add_child(ch)
+	InteriorVisualUtils.add_box(ch, Vector3(0.0, seat_h - 0.03, 0.0), Vector3(0.48, 0.06, 0.46), _m_wood_mahogany, false, true)
+	InteriorVisualUtils.add_box(ch, Vector3(0.0, seat_h + 0.015, 0.0), Vector3(0.42, 0.04, 0.40), _m_cushion_cream, false, false)
+	InteriorVisualUtils.add_box(ch, Vector3(0.0, seat_h + 0.28, 0.21), Vector3(0.48, 0.54, 0.05), _m_wood_mahogany, false, true)
+	for lx: float in [-0.20, 0.20]:
+		for lz: float in [-0.19, 0.19]:
+			InteriorVisualUtils.add_box(ch, Vector3(lx, (seat_h - 0.03) * 0.5, lz), Vector3(0.05, seat_h - 0.03, 0.05), _m_wood_mahogany, false, true)
+
+
+func _build_zone3_master_bedroom() -> void:
+	# Zone 3: Master Bedroom - Quoc Thong & Phuong Anh (X[+3.2..+10.8], Z[-7.8..-0.2])
+	var master := Node3D.new()
+	master.name = "Zone3_MasterBedroom"
+	add_child(master)
+
+	_add_rug_box(master, Vector3(7.65, 0.0, -4.35), Vector2(4.40, 3.80))
+
+	# King-Size Teak Double Bed against East Wall (center (+9.65, 0.0, -4.35), 2.34m x 2.14m)
+	var bx := 9.65
+	var bz := -4.35
+	InteriorVisualUtils.add_box(master, Vector3(bx, 0.25, bz), Vector3(2.34, 0.42, 2.14), _m_wood_mahogany, true, true, "MasterDoubleBed")
+	InteriorVisualUtils.add_box(master, Vector3(bx + 1.15, 0.86, bz), Vector3(0.14, 1.32, 2.22), _m_wood_mahogany, false, true)
+	InteriorVisualUtils.add_box(master, Vector3(bx - 1.14, 0.44, bz), Vector3(0.10, 0.56, 2.18), _m_wood_mahogany, false, true)
+	# Mattress, crisp white sheets, navy quilt, gold bolster & twin pillow pairs
+	InteriorVisualUtils.add_box(master, Vector3(bx - 0.02, 0.56, bz), Vector3(2.18, 0.24, 2.00), _m_cushion_cream, false, false)
+	InteriorVisualUtils.add_box(master, Vector3(bx - 0.36, 0.70, bz), Vector3(1.48, 0.09, 2.04), _m_sofa_fabric, false, false)
+	InteriorVisualUtils.add_box(master, Vector3(bx + 0.42, 0.71, bz), Vector3(0.22, 0.08, 2.04), _m_cushion_cream, false, false)
+	InteriorVisualUtils.add_box(master, Vector3(bx + 0.78, 0.75, bz - 0.52), Vector3(0.46, 0.16, 0.74), _m_white, false, false)
+	InteriorVisualUtils.add_box(master, Vector3(bx + 0.78, 0.75, bz + 0.52), Vector3(0.46, 0.16, 0.74), _m_white, false, false)
+	InteriorVisualUtils.add_box(master, Vector3(bx + 0.54, 0.74, bz), Vector3(0.22, 0.14, 0.78), _m_cushion_gold, false, false)
+
+	# Twin Nightstands & Warm Emissive Bedside Reading Lamps
+	for nz: float in [bz - 1.50, bz + 1.50]:
+		InteriorVisualUtils.add_box(master, Vector3(10.48, 0.30, nz), Vector3(0.56, 0.60, 0.56), _m_wood_mahogany, true, true)
+		InteriorVisualUtils.add_box(master, Vector3(10.19, 0.38, nz), Vector3(0.03, 0.03, 0.12), _m_gold, false, false)
+		InteriorVisualUtils.add_cyl(master, Vector3(10.48, 0.72, nz), 0.055, 0.085, 0.24, _m_gold, false, false, 10)
+		InteriorVisualUtils.add_cyl(master, Vector3(10.48, 0.93, nz), 0.13, 0.20, 0.24, _m_lamp_glow, false, false, 12)
+
+	# Phuong Anh's Vanity Dresser, Backlit Mirror & Upholstered Stool against North Wall (+6.20, 0.0, -7.45)
+	InteriorVisualUtils.add_box(master, Vector3(6.20, 0.38, -7.45), Vector3(1.50, 0.76, 0.54), _m_wood_mahogany, true, true, "VanityDresser")
+	for vx: float in [5.78, 6.20, 6.62]:
+		InteriorVisualUtils.add_box(master, Vector3(vx, 0.58, -7.16), Vector3(0.12, 0.03, 0.03), _m_gold, false, false)
+	# Framed vanity mirror + jewelry box + lamp
+	InteriorVisualUtils.add_box(master, Vector3(6.20, 1.48, -7.70), Vector3(1.16, 1.06, 0.05), _m_gold, false, false)
+	InteriorVisualUtils.add_box(master, Vector3(6.20, 1.48, -7.67), Vector3(1.04, 0.94, 0.03), _m_glass_clear, false, false)
+	InteriorVisualUtils.add_box(master, Vector3(6.20, 2.04, -7.68), Vector3(0.92, 0.03, 0.06), _m_lamp_glow, false, false)
+	InteriorVisualUtils.add_box(master, Vector3(5.68, 0.82, -7.42), Vector3(0.24, 0.10, 0.18), _m_red, false, false)
+	InteriorVisualUtils.add_cyl(master, Vector3(6.68, 0.85, -7.42), 0.035, 0.045, 0.14, _m_gold, false, false, 8)
+	# Padded vanity stool
+	InteriorVisualUtils.add_box(master, Vector3(6.20, 0.24, -6.68), Vector3(0.46, 0.44, 0.40), _m_wood_mahogany, false, true)
+	InteriorVisualUtils.add_box(master, Vector3(6.20, 0.48, -6.68), Vector3(0.44, 0.08, 0.38), _m_cushion_cream, false, false)
+
+	# 4-Outfit Naval Wardrobe along Master South Wall (center (+6.85, 0.0, -0.62), facing North -Z)
+	var ward := Node3D.new()
+	ward.name = "Wardrobe4Outfits"
+	ward.position = Vector3(6.85, 0.0, -0.62)
+	ward.rotation.y = -PI * 0.5 # Local -X front face now faces North (-Z) into Master Bedroom!
+	master.add_child(ward)
+
+	InteriorVisualUtils.add_box(ward, Vector3(0.24, 1.18, 0.0), Vector3(0.32, 2.36, 2.34), _m_wood_mahogany, true, true, "WardrobeBody")
+	InteriorVisualUtils.add_box(ward, Vector3(-0.08, 0.12, 0.0), Vector3(0.72, 0.24, 2.34), _m_wood_mahogany, true, true)
+	InteriorVisualUtils.add_box(ward, Vector3(-0.08, 2.32, 0.0), Vector3(0.76, 0.14, 2.40), _m_wood_mahogany, false, true)
+	InteriorVisualUtils.add_box(ward, Vector3(-0.08, 1.22, -1.14), Vector3(0.72, 2.22, 0.08), _m_wood_mahogany, true, true)
+	InteriorVisualUtils.add_box(ward, Vector3(-0.08, 1.22,  1.14), Vector3(0.72, 2.22, 0.08), _m_wood_mahogany, true, true)
+	InteriorVisualUtils.add_box(ward, Vector3(0.06, 1.24, 0.0), Vector3(0.04, 2.02, 2.18), _m_floor_wood, false, false)
+	InteriorVisualUtils.add_box(ward, Vector3(-0.18, 2.22, 0.0), Vector3(0.06, 0.03, 2.00), _m_lamp_glow, false, false)
+	var rod := InteriorVisualUtils.add_cyl(ward, Vector3(-0.16, 1.98, 0.0), 0.016, 0.016, 2.18, _m_steel, false, false, 8)
+	rod.rotation.x = PI * 0.5
+
+	# 4 Hanging Naval Outfits inside recessed cabinet (Ceremonial White, Khaki Gold, Camo Green, Striped Navy)
+	var outfit_mats: Array[Material] = [_m_white, _m_cushion_gold, _m_green, _m_sofa_fabric]
+	for oi in range(4):
+		var oz := -0.78 + float(oi) * 0.52
+		InteriorVisualUtils.add_box(ward, Vector3(-0.16, 1.92, oz), Vector3(0.03, 0.035, 0.36), _m_gold, false, false)
+		InteriorVisualUtils.add_box(ward, Vector3(-0.16, 1.54, oz), Vector3(0.14, 0.70, 0.34), outfit_mats[oi], false, false)
+		InteriorVisualUtils.add_box(ward, Vector3(-0.16, 0.96, oz), Vector3(0.11, 0.46, 0.26), _m_sofa_fabric if oi == 0 else outfit_mats[oi], false, false)
+		if oi <= 1:
+			InteriorVisualUtils.add_box(ward, Vector3(-0.22, 1.85, oz - 0.11), Vector3(0.05, 0.03, 0.09), _m_gold, false, false)
+			InteriorVisualUtils.add_box(ward, Vector3(-0.22, 1.85, oz + 0.11), Vector3(0.05, 0.03, 0.09), _m_gold, false, false)
+
+	# Outer 2 doors closed, center 2 doors gently ajar revealing uniforms!
+	InteriorVisualUtils.add_box(ward, Vector3(-0.44, 1.24, -0.84), Vector3(0.045, 2.02, 0.54), _m_wood_mahogany, false, true)
+	InteriorVisualUtils.add_box(ward, Vector3(-0.47, 1.18, -0.62), Vector3(0.035, 0.22, 0.035), _m_gold, false, false)
+	InteriorVisualUtils.add_box(ward, Vector3(-0.44, 1.24,  0.84), Vector3(0.045, 2.02, 0.54), _m_wood_mahogany, false, true)
+	InteriorVisualUtils.add_box(ward, Vector3(-0.47, 1.18,  0.62), Vector3(0.035, 0.22, 0.035), _m_gold, false, false)
+	var d_cn := Node3D.new()
+	d_cn.position = Vector3(-0.44, 1.24, -0.56)
+	d_cn.rotation.y = -0.58
+	ward.add_child(d_cn)
+	InteriorVisualUtils.add_box(d_cn, Vector3(0.0, 0.0, 0.27), Vector3(0.045, 2.02, 0.54), _m_wood_mahogany, false, true)
+	InteriorVisualUtils.add_box(d_cn, Vector3(-0.035, -0.06, 0.46), Vector3(0.035, 0.22, 0.035), _m_gold, false, false)
+	var d_cs := Node3D.new()
+	d_cs.position = Vector3(-0.44, 1.24, 0.56)
+	d_cs.rotation.y = 0.52
+	ward.add_child(d_cs)
+	InteriorVisualUtils.add_box(d_cs, Vector3(0.0, 0.0, -0.27), Vector3(0.045, 2.02, 0.54), _m_wood_mahogany, false, true)
+	InteriorVisualUtils.add_box(d_cs, Vector3(-0.035, -0.06, -0.46), Vector3(0.035, 0.22, 0.035), _m_gold, false, false)
+
+	_register_interactable("sleep_bed", "[E] Nghỉ ngơi (Chọn 5 khung giờ)", Vector3(8.40, 0.85, -4.35), 2.9)
+	_register_interactable("wardrobe_4_outfits", "[E] Thay Trang Phục (4 bộ)", Vector3(6.85, 1.20, -1.52), 2.7)
+	_register_slot("sleep", "sleep", Vector3(9.50, 0.58, -4.85), PI * 0.5)
+	_register_slot("sleep_wife", "sleep", Vector3(9.50, 0.58, -3.85), PI * 0.5)
+
+
+func _build_zone4_kids_bedroom_and_study() -> void:
+	# Zone 4: Kids Bedroom & Study - Quoc Minh & Minh Anh (X[-10.8..-3.2], Z[-7.8..-2.6])
+	var kids := Node3D.new()
+	kids.name = "Zone4_KidsBedroomAndStudy"
+	add_child(kids)
+
+	_add_rug_box(kids, Vector3(-6.80, 0.0, -5.20), Vector2(3.60, 3.00))
+
+	# Bed 1 (Quoc Minh - Naval Blue Quilt) against West Wall (-9.55, 0.0, -6.60)
+	_add_kids_single_bed(kids, Vector3(-9.55, 0.0, -6.60), _m_sofa_fabric, "KidsBedSon")
+	# Bed 2 (Minh Anh - Warm Gold Quilt) against West Wall (-9.55, 0.0, -4.40)
+	_add_kids_single_bed(kids, Vector3(-9.55, 0.0, -4.40), _m_cushion_gold, "KidsBedDaughter")
+	# Shared Nightstand + Warm Bedside Lamp between the 2 kids beds
+	InteriorVisualUtils.add_box(kids, Vector3(-10.24, 0.28, -5.50), Vector3(0.52, 0.56, 0.52), _m_wood_mahogany, true, true)
+	InteriorVisualUtils.add_cyl(kids, Vector3(-10.24, 0.68, -5.50), 0.05, 0.075, 0.22, _m_gold, false, false, 8)
+	InteriorVisualUtils.add_cyl(kids, Vector3(-10.24, 0.86, -5.50), 0.11, 0.16, 0.20, _m_lamp_glow, false, false, 10)
+
+	# Double Study Desk against North Wall (-5.65, 0.0, -7.56, width 2.66m) for Quoc Minh & Minh Anh!
+	var desk_x := -5.65
+	var desk_z := -7.56
+	InteriorVisualUtils.add_box(kids, Vector3(desk_x, 0.74, desk_z), Vector3(2.66, 0.06, 0.72), _m_floor_wood, true, false, "KidsDoubleStudyDesk")
+	InteriorVisualUtils.add_box(kids, Vector3(desk_x - 1.24, 0.36, desk_z), Vector3(0.14, 0.72, 0.68), _m_wood_mahogany, false, true)
+	InteriorVisualUtils.add_box(kids, Vector3(desk_x, 0.36, desk_z), Vector3(0.40, 0.72, 0.64), _m_wood_mahogany, true, true)
+	InteriorVisualUtils.add_box(kids, Vector3(desk_x + 1.24, 0.36, desk_z), Vector3(0.14, 0.72, 0.68), _m_wood_mahogany, false, true)
+	# Two matching kids study chairs facing North desk
+	_add_teak_chair(kids, Vector3(desk_x - 0.62, 0.0, -6.82), 0.0, 0.45)
+	_add_teak_chair(kids, Vector3(desk_x + 0.62, 0.0, -6.82), 0.0, 0.45)
+
+	# Open notebooks, warm study lamp, Desktop Globe & Miniature Warship Model on Double Study Desk!
+	InteriorVisualUtils.add_box(kids, Vector3(desk_x - 0.64, 0.785, desk_z + 0.08), Vector3(0.40, 0.025, 0.28), _m_white, false, false)
+	InteriorVisualUtils.add_box(kids, Vector3(desk_x + 0.62, 0.785, desk_z + 0.08), Vector3(0.40, 0.025, 0.28), _m_white, false, false)
+	InteriorVisualUtils.add_cyl(kids, Vector3(desk_x, 0.94, desk_z - 0.20), 0.02, 0.04, 0.34, _m_gold, false, false, 8)
+	InteriorVisualUtils.add_cyl(kids, Vector3(desk_x, 1.12, desk_z - 0.14), 0.08, 0.13, 0.14, _m_lamp_glow, false, false, 10)
+
+	# Sculpted Desktop Globe on Minh Anh's side (right end of desk)
+	var gl_pos := Vector3(desk_x + 1.04, 0.77, desk_z - 0.10)
+	InteriorVisualUtils.add_cyl(kids, gl_pos + Vector3(0.0, 0.03, 0.0), 0.075, 0.09, 0.06, _m_wood_mahogany, false, true, 10)
+	InteriorVisualUtils.add_cyl(kids, gl_pos + Vector3(0.0, 0.14, 0.0), 0.015, 0.015, 0.22, _m_gold, false, false, 8)
+	var globe_sp := MeshInstance3D.new()
+	var gs := SphereMesh.new()
+	gs.radius = 0.13
+	gs.height = 0.26
+	gs.radial_segments = 14
+	gs.rings = 10
+	gs.material = _m_sofa_fabric
+	globe_sp.mesh = gs
+	globe_sp.position = gl_pos + Vector3(0.0, 0.26, 0.0)
+	globe_sp.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	kids.add_child(globe_sp)
+	InteriorVisualUtils.add_box(kids, gl_pos + Vector3(0.06, 0.28, 0.10), Vector3(0.09, 0.07, 0.05), _m_green, false, false)
+
+	# Miniature Naval Frigate Warship Model on Quoc Minh's side (left end of desk)!
+	var ws_pos := Vector3(desk_x - 0.92, 0.77, desk_z - 0.12)
+	InteriorVisualUtils.add_box(kids, ws_pos + Vector3(0.0, 0.025, 0.0), Vector3(0.62, 0.05, 0.18), _m_wood_mahogany, false, true)
+	InteriorVisualUtils.add_box(kids, ws_pos + Vector3(0.0, 0.10, 0.0), Vector3(0.56, 0.08, 0.11), _m_steel, false, false)
+	InteriorVisualUtils.add_box(kids, ws_pos + Vector3(-0.04, 0.18, 0.0), Vector3(0.24, 0.09, 0.085), _m_steel, false, false)
+	InteriorVisualUtils.add_box(kids, ws_pos + Vector3(0.02, 0.26, 0.0), Vector3(0.06, 0.12, 0.05), _m_steel, false, false)
+	InteriorVisualUtils.add_cyl(kids, ws_pos + Vector3(0.02, 0.34, 0.0), 0.008, 0.014, 0.10, _m_gold, false, false, 6)
+	InteriorVisualUtils.add_box(kids, ws_pos + Vector3(-0.20, 0.15, 0.0), Vector3(0.06, 0.04, 0.04), _m_granite, false, false)
+
+	# Framed Vietnam Sea-Island Map above double study desk
+	_add_framed_map(kids, Vector3(desk_x, 1.92, -7.94), 0.0, Vector2(1.56, 1.02), _m_vn_map)
+
+	# Kids Tall Bookshelf against East Kids Wall (-3.42, 0.0, -5.25) stocked with colorful textbooks
+	InteriorVisualUtils.add_box(kids, Vector3(-3.42, 1.04, -5.25), Vector3(0.44, 2.08, 1.82), _m_wood_mahogany, true, true, "KidsBookshelf")
+	var book_mats: Array[Material] = [_m_red, _m_sofa_fabric, _m_cushion_gold, _m_green, _m_white]
+	for sh_i in range(4):
+		var sy := 0.42 + float(sh_i) * 0.44
+		InteriorVisualUtils.add_box(kids, Vector3(-3.46, sy, -5.25), Vector3(0.40, 0.04, 1.70), _m_floor_wood, false, false)
+		for bi in range(6):
+			var bz := -5.92 + float(bi) * 0.25
+			InteriorVisualUtils.add_box(kids, Vector3(-3.48, sy + 0.15, bz), Vector3(0.22, 0.24, 0.14), book_mats[(sh_i + bi) % book_mats.size()], false, false)
+
+	_register_slot("sleep_son", "sleep", Vector3(-9.45, 0.56, -6.60), -PI * 0.5)
+	_register_slot("sleep_daughter", "sleep", Vector3(-9.45, 0.56, -4.40), -PI * 0.5)
+	_register_slot("study_son", "study_class", Vector3(desk_x - 0.62, 0.0, -6.82), 0.0, 0.45)
+	_register_slot("study_daughter", "study_class", Vector3(desk_x + 0.62, 0.0, -6.82), 0.0, 0.45)
+	_register_interactable("kids_study_desk", "[E] Xem Góc Học Tập Quốc Minh & Minh Anh", Vector3(desk_x, 0.90, -6.48), 2.5)
+
+
+func _add_kids_single_bed(parent: Node3D, pos: Vector3, quilt_mat: Material, node_name: String) -> void:
+	InteriorVisualUtils.add_box(parent, pos + Vector3(0.0, 0.24, 0.0), Vector3(2.08, 0.40, 1.12), _m_wood_mahogany, true, true, node_name)
+	InteriorVisualUtils.add_box(parent, pos + Vector3(-1.02, 0.68, 0.0), Vector3(0.10, 0.96, 1.18), _m_wood_mahogany, false, true)
+	InteriorVisualUtils.add_box(parent, pos + Vector3( 1.02, 0.40, 0.0), Vector3(0.08, 0.48, 1.16), _m_wood_mahogany, false, true)
+	InteriorVisualUtils.add_box(parent, pos + Vector3(0.02, 0.52, 0.0), Vector3(1.94, 0.20, 1.02), _m_cushion_cream, false, false)
+	InteriorVisualUtils.add_box(parent, pos + Vector3(0.28, 0.64, 0.0), Vector3(1.36, 0.08, 1.06), quilt_mat, false, false)
+	InteriorVisualUtils.add_box(parent, pos + Vector3(-0.68, 0.67, 0.0), Vector3(0.42, 0.14, 0.66), _m_white, false, false)
+
+
+func _build_zone5_home_study_office() -> void:
+	# Zone 5: Home Study Office (X[+5.8..+10.8], Z[+0.5..+7.5]) — Half-Glass Partition + Ocean-View Desk + Truong Sa Chart!
+	var study := Node3D.new()
+	study.name = "Zone5_HomeStudyOffice"
+	add_child(study)
+
+	# Executive Ocean-View Teak Desk (+8.35, 0.0, +4.95) facing South toward Live Port-View Window!
+	var sx := 8.35
+	var sz := 4.95
+	InteriorVisualUtils.add_box(study, Vector3(sx, 0.78, sz), Vector3(1.94, 0.08, 0.96), _m_wood_mahogany, true, true, "StudyOceanDesk")
+	InteriorVisualUtils.add_box(study, Vector3(sx - 0.74, 0.37, sz), Vector3(0.44, 0.74, 0.86), _m_wood_mahogany, true, true)
+	InteriorVisualUtils.add_box(study, Vector3(sx + 0.74, 0.37, sz), Vector3(0.44, 0.74, 0.86), _m_wood_mahogany, true, true)
+	InteriorVisualUtils.add_box(study, Vector3(sx, 0.42, sz + 0.40), Vector3(1.10, 0.66, 0.06), _m_wood_mahogany, false, true)
+
+	# Desk Truong Sa Nautical Chart spread flat + Brass Banker Desk Lamp + Diary + Radio Handset
+	var dq := QuadMesh.new()
+	dq.size = Vector2(0.86, 0.56)
+	dq.material = _m_chart_map
+	var dmi := MeshInstance3D.new()
+	dmi.mesh = dq
+	dmi.position = Vector3(sx - 0.08, 0.826, sz)
+	dmi.rotation.x = -PI * 0.5
+	dmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	study.add_child(dmi)
+	InteriorVisualUtils.add_box(study, Vector3(sx + 0.56, 0.84, sz - 0.08), Vector3(0.32, 0.05, 0.42), _m_red, false, false)
+	InteriorVisualUtils.add_cyl(study, Vector3(sx - 0.72, 0.96, sz + 0.22), 0.03, 0.06, 0.28, _m_gold, false, false, 8)
+	InteriorVisualUtils.add_box(study, Vector3(sx - 0.72, 1.12, sz + 0.16), Vector3(0.24, 0.10, 0.14), _m_lamp_glow, false, false)
+	InteriorVisualUtils.add_box(study, Vector3(sx + 0.72, 0.86, sz + 0.24), Vector3(0.20, 0.08, 0.14), _m_granite, false, false)
+
+	# Executive Study Chair behind desk facing South (+Z) out to Naval Harbor!
+	_add_teak_chair(study, Vector3(sx, 0.0, 3.95), PI, 0.50)
+
+	# Large Framed Truong Sa Nautical Chart on North Study Wall (+8.35, 1.98, +0.04)
+	_add_framed_map(study, Vector3(sx, 1.98, 0.04), 0.0, Vector2(2.10, 1.24), _m_chart_map)
+
+	# Tall Naval Reference Bookcase against East Study Wall (+10.56, 0.0, +2.65)
+	InteriorVisualUtils.add_box(study, Vector3(10.56, 1.12, 2.65), Vector3(0.46, 2.24, 2.16), _m_wood_mahogany, true, true, "StudyBookcase")
+	var binder_mats: Array[Material] = [_m_sofa_fabric, _m_red, _m_cushion_gold, _m_white]
+	for si in range(4):
+		var sy := 0.44 + float(si) * 0.46
+		InteriorVisualUtils.add_box(study, Vector3(10.52, sy, 2.65), Vector3(0.42, 0.04, 2.04), _m_floor_wood, false, false)
+		for bi in range(7):
+			InteriorVisualUtils.add_box(study, Vector3(10.50, sy + 0.16, 1.85 + float(bi) * 0.26), Vector3(0.24, 0.26, 0.16), binder_mats[(si + bi) % binder_mats.size()], false, false)
+
+	_register_slot("read_diary", "read_diary", Vector3(sx, 0.0, 3.95), PI, 0.50)
+	_register_interactable("home_study_brief", "[E] Xem Hải Đồ Trường Sa & Nhật Ký Công Tác", Vector3(sx, 0.95, 4.35), 2.7)
+
+
+func _build_zone6_bathroom_and_laundry() -> void:
+	# Zone 6: Bathroom & Laundry (X[-2.8..+2.8], Z[-7.8..-3.0])
+	var bath := Node3D.new()
+	bath.name = "Zone6_BathroomAndLaundry"
+	add_child(bath)
+
+	# Ceramic tiled floor & 1.80m tiled wet-zone walls
+	InteriorVisualUtils.add_box(bath, Vector3(0.0, 0.012, -5.40), Vector3(5.80, 0.022, 5.00), _m_tile_bath, false, false)
+	InteriorVisualUtils.add_box(bath, Vector3(0.0, 0.92, -7.88), Vector3(5.80, 1.84, 0.04), _m_tile_bath, false, false)
+	InteriorVisualUtils.add_box(bath, Vector3(-2.86, 0.92, -5.40), Vector3(0.04, 1.84, 5.00), _m_tile_bath, false, false)
+	InteriorVisualUtils.add_box(bath, Vector3( 2.86, 0.92, -5.40), Vector3(0.04, 1.84, 5.00), _m_tile_bath, false, false)
+
+	# Double Vanity Sink & Wide Backlit Mirror along West Wall (-2.42, 0.0, -5.45)
+	InteriorVisualUtils.add_box(bath, Vector3(-2.42, 0.42, -5.45), Vector3(0.68, 0.84, 2.20), _m_wood_mahogany, true, true, "BathDoubleVanity")
+	InteriorVisualUtils.add_box(bath, Vector3(-2.42, 0.86, -5.45), Vector3(0.74, 0.06, 2.26), _m_granite, false, false)
+	for sz_b: float in [-5.98, -4.92]:
+		InteriorVisualUtils.add_cyl(bath, Vector3(-2.36, 0.92, sz_b), 0.24, 0.20, 0.09, _m_white, false, false, 12)
+		InteriorVisualUtils.add_cyl(bath, Vector3(-2.68, 1.02, sz_b), 0.018, 0.022, 0.22, _m_steel, false, false, 8)
+	# Backlit Bathroom Mirror + Rolled Towels
+	InteriorVisualUtils.add_box(bath, Vector3(-2.82, 1.62, -5.45), Vector3(0.05, 1.02, 2.08), _m_steel, false, false)
+	InteriorVisualUtils.add_box(bath, Vector3(-2.79, 1.62, -5.45), Vector3(0.03, 0.92, 1.98), _m_glass_clear, false, false)
+	InteriorVisualUtils.add_box(bath, Vector3(-2.80, 2.16, -5.45), Vector3(0.06, 0.04, 1.88), _m_lamp_glow, false, false)
+	InteriorVisualUtils.add_box(bath, Vector3(-2.36, 0.93, -5.45), Vector3(0.22, 0.10, 0.30), _m_cushion_cream, false, false)
+
+	# Walk-In Glass Shower Stall in NE Bathroom corner (X[+0.85..+2.80], Z[-7.80..-5.85])
+	InteriorVisualUtils.add_box(bath, Vector3(1.82, 0.06, -6.82), Vector3(1.94, 0.10, 1.94), _m_white, false, false)
+	InteriorVisualUtils.add_box(bath, Vector3(1.82, 1.16, -5.85), Vector3(1.92, 2.14, 0.04), _m_glass_clear, true, false, "ShowerGlassS")
+	InteriorVisualUtils.add_box(bath, Vector3(0.86, 1.16, -7.22), Vector3(0.04, 2.14, 1.12), _m_glass_clear, true, false, "ShowerGlassW")
+	InteriorVisualUtils.add_box(bath, Vector3(1.82, 2.24, -5.85), Vector3(1.96, 0.05, 0.06), _m_steel, false, false)
+	# Chrome rainfall shower column & head on East shower wall
+	InteriorVisualUtils.add_cyl(bath, Vector3(2.74, 1.56, -6.82), 0.018, 0.018, 1.35, _m_steel, false, false, 8)
+	InteriorVisualUtils.add_cyl(bath, Vector3(2.48, 2.22, -6.82), 0.14, 0.12, 0.04, _m_steel, false, false, 12)
+
+	# Front-Loading Washing Machine & Laundry Shelf in SE Bathroom corner (+2.24, 0.0, -3.95)
+	InteriorVisualUtils.add_box(bath, Vector3(2.24, 0.45, -3.95), Vector3(0.72, 0.90, 0.72), _m_white, true, false, "WashingMachine")
+	var drum := InteriorVisualUtils.add_cyl(bath, Vector3(1.86, 0.44, -3.95), 0.22, 0.22, 0.05, _m_granite, false, false, 14)
+	drum.rotation.z = PI * 0.5
+	var rim := InteriorVisualUtils.add_cyl(bath, Vector3(1.87, 0.44, -3.95), 0.26, 0.26, 0.03, _m_steel, false, false, 14)
+	rim.rotation.z = PI * 0.5
+	# Laundry basket on top + detergent shelf
+	InteriorVisualUtils.add_box(bath, Vector3(2.24, 1.04, -3.95), Vector3(0.46, 0.26, 0.42), _m_cushion_cream, false, false)
+	InteriorVisualUtils.add_box(bath, Vector3(2.54, 1.62, -3.95), Vector3(0.32, 0.04, 0.96), _m_floor_wood, false, false)
+	InteriorVisualUtils.add_cyl(bath, Vector3(2.54, 1.76, -3.72), 0.065, 0.075, 0.24, _m_sofa_fabric, false, false, 8)
+	InteriorVisualUtils.add_cyl(bath, Vector3(2.54, 1.75, -4.16), 0.06, 0.07, 0.22, _m_cushion_gold, false, false, 8)
+
+	# Porcelain Toilet tucked in NW Bathroom corner (-0.65, 0.0, -7.25)
+	InteriorVisualUtils.add_box(bath, Vector3(-0.65, 0.56, -7.62), Vector3(0.44, 0.62, 0.22), _m_white, true, false, "BathToilet")
+	InteriorVisualUtils.add_cyl(bath, Vector3(-0.65, 0.24, -7.28), 0.22, 0.17, 0.42, _m_white, false, false, 12)
+
+
+func _build_panoramic_windows_and_decor() -> void:
 	var decor := Node3D.new()
 	decor.name = "CoastalWindowsAndDecor"
 	add_child(decor)
 
-	var m_gold := WorldBuilderUtils.get_mat("gold")
-	var m_white := WorldBuilderUtils.get_mat("white_paint")
+	var hw := ROOM_W * 0.5
+	var hd := ROOM_D * 0.5
 
-	# Live Naval Port-View South Windows (+Z = +6.0, rot_y = PI so +Z faces North INTO room)
-	# Backed by shared 512x288 SubViewport (Layer 1 real ocean, HQ-182, CQ-01, CSB 8002, live sky & weather!)
-	var south_win_w := InteriorVisualUtils.add_scenic_window(
-		decor,
-		Vector3(-4.40, 1.92, ROOM_D * 0.5),
-		PI,
-		2.30,
-		1.52,
-		Color(0.92, 0.87, 0.78),
-		0,
-		true,
-		true,
-		true,
-		_m_wood_mahogany
-	)
-	_bind_live_port_view_to_window(south_win_w)
+	# 4 Panoramic South Live Port-View Windows (Dining, Living W, Living E, Home Study)
+	# All 4 live ocean panes are merged into 1 single ArrayMesh (no_batch = true -> 1 DC total for live port view!)
+	var south_specs: Array[Array] = [
+		[Vector3(-8.30, 1.96, hd), 2.70, 1.62], # Zone 2 Family Dining Sea View
+		[Vector3(-3.25, 1.96, hd), 2.90, 1.68], # Zone 1 Living Room West Sea View
+		[Vector3( 3.25, 1.96, hd), 2.90, 1.68], # Zone 1 Living Room East Sea View
+		[Vector3( 8.35, 1.96, hd), 2.70, 1.62], # Zone 5 Home Study Ocean View
+	]
+	var port_st := SurfaceTool.new()
+	port_st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for sp in south_specs:
+		var wpos: Vector3 = sp[0]
+		var ww: float = float(sp[1])
+		var wh: float = float(sp[2])
+		_add_window_frame_and_curtains(decor, wpos, PI, ww, wh)
+		# Quad facing -Z (North INTO room), upright UV (u: 0..1 left-to-right, v: 0..1 top-to-bottom)
+		var pz := wpos.z - 0.04
+		var x0 := wpos.x - ww * 0.5
+		var x1 := wpos.x + ww * 0.5
+		var y0 := wpos.y - wh * 0.5
+		var y1 := wpos.y + wh * 0.5
+		var n_in := Vector3(0.0, 0.0, -1.0)
+		port_st.set_normal(n_in); port_st.set_uv(Vector2(1.0, 0.0)); port_st.add_vertex(Vector3(x0, y1, pz))
+		port_st.set_normal(n_in); port_st.set_uv(Vector2(0.0, 1.0)); port_st.add_vertex(Vector3(x1, y0, pz))
+		port_st.set_normal(n_in); port_st.set_uv(Vector2(0.0, 0.0)); port_st.add_vertex(Vector3(x1, y1, pz))
+		port_st.set_normal(n_in); port_st.set_uv(Vector2(1.0, 0.0)); port_st.add_vertex(Vector3(x0, y1, pz))
+		port_st.set_normal(n_in); port_st.set_uv(Vector2(1.0, 1.0)); port_st.add_vertex(Vector3(x0, y0, pz))
+		port_st.set_normal(n_in); port_st.set_uv(Vector2(0.0, 1.0)); port_st.add_vertex(Vector3(x1, y0, pz))
 
-	var south_win_e := InteriorVisualUtils.add_scenic_window(
-		decor,
-		Vector3(4.30, 1.92, ROOM_D * 0.5),
-		PI,
-		2.20,
-		1.52,
-		Color(0.92, 0.87, 0.78),
-		0,
-		true,
-		true,
-		true,
-		_m_wood_mahogany
-	)
-	_bind_live_port_view_to_window(south_win_e)
-	# West wall (-X = -7.5, rot_y = +PI*0.5 so +Z faces East INTO living room onto the rug!)
-	InteriorVisualUtils.add_scenic_window(
-		decor,
-		Vector3(-ROOM_W * 0.5, 1.92, 0.65),
-		PI * 0.5,
-		2.10,
-		1.52,
-		Color(0.92, 0.87, 0.78),
-		1,
-		true,
-		true,
-		true,
-		_m_wood_mahogany
-	)
-	# East Bedroom Window (+X = +7.5, rot_y = -PI*0.5 so +Z faces West INTO bedroom!)
-	InteriorVisualUtils.add_scenic_window(
-		decor,
-		Vector3(ROOM_W * 0.5, 1.92, -0.45),
-		-PI * 0.5,
-		1.80,
-		1.42,
-		Color(0.88, 0.84, 0.76),
-		0,
-		true,
-		true,
-		true,
-		_m_wood_mahogany
-	)
+	var port_mesh := port_st.commit()
+	port_mesh.surface_set_material(0, _port_window_mat)
+	var port_mi := MeshInstance3D.new()
+	port_mi.name = "PortViewSouthPanes"
+	port_mi.mesh = port_mesh
+	port_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	port_mi.set_meta("no_batch", true)
+	decor.add_child(port_mi)
+	_south_window_meshes.append(port_mi)
 
-	# Framed Painterly Truong Sa Sunrise Painting on Bedroom Partition West face (facing Living Room!)
-	InteriorVisualUtils.add_framed_artwork(
-		decor,
-		Vector3(2.24, 2.02, -2.55),
-		-PI * 0.5,
-		Vector2(1.96, 0.98),
-		"interiors/military/art_truong_sa_sunrise.png",
-		m_gold,
-		0.08
-	)
-	# Brass Naval Bulkhead Wall Clock beside painting
-	var clk := InteriorVisualUtils.add_cyl(decor, Vector3(2.22, 2.52, -4.45), 0.24, 0.24, 0.06, m_gold, false, false, 18)
+	# 2 Side Scenic Coastal Windows (West Kids Bedroom & East Master Bedroom) merged into 1 single Shader ArrayMesh (1 DC!)
+	var side_st := SurfaceTool.new()
+	side_st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var side_specs: Array[Array] = [
+		[Vector3(-hw, 1.96, -5.50),  PI * 0.5, 1.90, 1.46], # West Kids Room (faces +X)
+		[Vector3( hw, 1.96, -2.10), -PI * 0.5, 1.90, 1.46], # East Master Room (faces -X)
+	]
+	for ssp in side_specs:
+		var spos: Vector3 = ssp[0]
+		var srot: float = float(ssp[1])
+		var sw: float = float(ssp[2])
+		var sh: float = float(ssp[3])
+		_add_window_frame_and_curtains(decor, spos, srot, sw, sh)
+		var xf := Transform3D(Basis(Vector3.UP, srot), spos)
+		var n_dir := xf.basis * Vector3(0.0, 0.0, 1.0)
+		var p_tl := xf * Vector3(-sw * 0.5,  sh * 0.5, 0.04)
+		var p_tr := xf * Vector3( sw * 0.5,  sh * 0.5, 0.04)
+		var p_br := xf * Vector3( sw * 0.5, -sh * 0.5, 0.04)
+		var p_bl := xf * Vector3(-sw * 0.5, -sh * 0.5, 0.04)
+		side_st.set_normal(n_dir); side_st.set_uv(Vector2(0.0, 0.0)); side_st.add_vertex(p_tl)
+		side_st.set_normal(n_dir); side_st.set_uv(Vector2(1.0, 0.0)); side_st.add_vertex(p_tr)
+		side_st.set_normal(n_dir); side_st.set_uv(Vector2(1.0, 1.0)); side_st.add_vertex(p_br)
+		side_st.set_normal(n_dir); side_st.set_uv(Vector2(0.0, 0.0)); side_st.add_vertex(p_tl)
+		side_st.set_normal(n_dir); side_st.set_uv(Vector2(1.0, 1.0)); side_st.add_vertex(p_br)
+		side_st.set_normal(n_dir); side_st.set_uv(Vector2(0.0, 1.0)); side_st.add_vertex(p_bl)
+
+	var side_mesh := side_st.commit()
+	side_mesh.surface_set_material(0, InteriorVisualUtils.get_scenic_window_mat(0))
+	var side_mi := MeshInstance3D.new()
+	side_mi.name = "ScenicSideWindowPanes"
+	side_mi.mesh = side_mesh
+	side_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	side_mi.set_meta("no_batch", true)
+	decor.add_child(side_mi)
+
+	# Brass Naval Bulkhead Wall Clock on Hallway East Wall (+2.88, 2.48, -0.35)
+	var clk := InteriorVisualUtils.add_cyl(decor, Vector3(2.86, 2.48, -0.35), 0.24, 0.24, 0.06, _m_gold, false, false, 16)
 	clk.rotation.z = PI * 0.5
-	var clk_face := InteriorVisualUtils.add_cyl(decor, Vector3(2.19, 2.52, -4.45), 0.20, 0.20, 0.02, m_white, false, false, 18)
+	var clk_face := InteriorVisualUtils.add_cyl(decor, Vector3(2.83, 2.48, -0.35), 0.20, 0.20, 0.02, _m_white, false, false, 16)
 	clk_face.rotation.z = PI * 0.5
 
-	# Real Alpha-Cutout Tropical Indoor Plants (Bang Vuong foliage!)
-	InteriorVisualUtils.add_potted_plant(decor, Vector3(-6.60, 0.0, 5.10), 1.05)
-	InteriorVisualUtils.add_potted_plant(decor, Vector3( 1.45, 0.0, -5.25), 0.90)
+	# Potted Tropical Indoor Plants (reusing shared palette -> +0 extra DC!)
+	_add_potted_indoor_plant(decor, Vector3(-5.15, 0.0, 7.15), 1.05)
+	_add_potted_indoor_plant(decor, Vector3( 4.95, 0.0, 7.15), 1.00)
+	_add_potted_indoor_plant(decor, Vector3( 3.75, 0.0, -7.25), 0.92)
+
+
+func _add_window_frame_and_curtains(parent: Node3D, pos: Vector3, rot_y: float, width: float, height: float) -> void:
+	# Reuses shared _m_wood_mahogany, _m_white, _m_steel, _m_gold, _m_cushion_cream -> 0 extra material buckets!
+	var win := Node3D.new()
+	win.position = pos
+	win.rotation.y = rot_y
+	parent.add_child(win)
+
+	var depth := 0.18
+	var fw := 0.10
+	InteriorVisualUtils.add_box(win, Vector3(0.0,  height * 0.5 + fw * 0.5, depth * 0.5), Vector3(width + fw * 2.0 + 0.08, fw, depth), _m_wood_mahogany, false, true)
+	InteriorVisualUtils.add_box(win, Vector3(0.0, -height * 0.5 - fw * 0.5, depth * 0.65), Vector3(width + fw * 2.0 + 0.18, fw * 1.15, depth + 0.12), _m_wood_mahogany, false, true)
+	InteriorVisualUtils.add_box(win, Vector3(-width * 0.5 - fw * 0.5, 0.0, depth * 0.5), Vector3(fw, height, depth), _m_wood_mahogany, false, true)
+	InteriorVisualUtils.add_box(win, Vector3( width * 0.5 + fw * 0.5, 0.0, depth * 0.5), Vector3(fw, height, depth), _m_wood_mahogany, false, true)
+	# Crisp white coastal storm muntin bars
+	InteriorVisualUtils.add_box(win, Vector3(0.0, 0.0, 0.095), Vector3(0.045, height, 0.045), _m_white, false, false)
+	InteriorVisualUtils.add_box(win, Vector3(0.0, height * 0.18, 0.095), Vector3(width, 0.04, 0.045), _m_white, false, false)
+	# Curtain rod + draped cream fabric curtains
+	var rod_y := height * 0.5 + fw + 0.14
+	var rod_len := width + 0.70
+	var rod := InteriorVisualUtils.add_cyl(win, Vector3(0.0, rod_y, depth + 0.06), 0.018, 0.018, rod_len, _m_steel, false, false, 8)
+	rod.rotation.z = PI * 0.5
+	for sx: float in [-1.0, 1.0]:
+		InteriorVisualUtils.add_cyl(win, Vector3(sx * (rod_len * 0.5 + 0.03), rod_y, depth + 0.06), 0.035, 0.035, 0.07, _m_gold, false, false, 8)
+		var curt_h := height + 0.52
+		var curt_w := clampf(width * 0.15, 0.24, 0.42)
+		var cx := sx * (width * 0.5 + curt_w * 0.30)
+		for pi in range(2):
+			var px := cx + (float(pi) - 0.5) * (curt_w * 0.42)
+			InteriorVisualUtils.add_cyl(win, Vector3(px, rod_y - curt_h * 0.5 - 0.03, depth + 0.07), curt_w * 0.24, curt_w * 0.28, curt_h, _m_cushion_cream, false, false, 8)

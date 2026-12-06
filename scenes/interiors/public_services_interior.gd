@@ -1,10 +1,10 @@
 extends Node3D
 class_name PublicServicesInterior
 
-## V2.0 Phase 4 — Walkable Public Service Interiors for "Truong Sa: Chi Huy Truong" (Godot 4.7.2 Metal iOS 60 FPS)
+## V7.9.2 Wave 2 — Walkable Public Service Interiors for "Truong Sa: Chi Huy Truong" (Godot 4.7.2 Metal iOS 30/60 FPS)
 ## Supports 6 configurable building variants via configure_variant(building_id):
-##   - "medical_clinic"    : Tram Y Te Quan Dan Y (13m x 10m x 3.6m) — Glossy tile, MultiMesh pharmacy, 2 beds, IV stands, curtains, Live ECG
-##   - "school"            : Truong Tieu Hoc Truong Sa (14m x 10m x 3.8m) — Sunbeams, Chalkboard, Bac Ho portrait, 5 Dieu, Vietnam Map, spinning Globe, 6 desks
+##   - "medical_clinic"    : Tram Y Te Quan Dan Y (16m x 12m x 3.8m) — 5 Zones: Reception/Triage, Pharmacy + Vaccine Fridge, Exam + Portable Ultrasound, 3-Bed Inpatient Ward + Live 512x320 CPU ECG (0 SubViewport) + Crash Cart/O2, MEDEVAC Stretcher Bay
+##   - "school"            : Truong Tieu Hoc & THCS Truong Sa (16m x 11.5m x 3.8m) — Dual Wings: West Primary (4 double desks = 8 seats, Co Thu podium) & East Middle School (3 large double desks = 6 seats, Thay Quan podium, Spratly Map & Solar System Board)
 ##   - "library_hall"      : Nha Van Hoa & Thu Vien (16m x 12m x 4.2m) — MultiMesh bookshelves, Tradition showcase, Crimson Stage + SpotLight3D + sculpted Guitar
 ##   - "mainland_terminal" : Nha Ga Cang Khach & Buu Cuc (16m x 10m x 4.0m) — Panoramic harbor windows, Glass ticket/post counters, parcels, Live HQ-571 & C-295M LED
 ##   - "town_cafe"         : Quan Nuoc & Tap Hoa Quan Dan (11m x 9m x 3.4m) — Gach Bong tile, Coffee Phin, Menu board, MultiMesh groceries, warm lanterns
@@ -19,11 +19,109 @@ const DEFAULT_VARIANT: String = "medical_clinic"
 
 const VALID_VARIANTS: Dictionary = {
 	"medical_clinic": "Trạm Y Tế Quân Dân Y",
-	"school": "Trường Tiểu Học Trường Sa",
+	"school": "Trường Tiểu Học & THCS Trường Sa",
 	"library_hall": "Nhà Văn Hóa & Thư Viện Trường Sa",
 	"mainland_terminal": "Nhà Ga Cảng Khách & Bưu Cục Đất Liền",
 	"town_cafe": "Quán Nước & Tạp Hóa Quân Dân",
 	"seafood_house": "Trạm Thu Mua Hải Sản Âu Tàu",
+}
+
+const ECG_W: int = 512
+const ECG_H: int = 320
+const ECG_UPDATE_INTERVAL: float = 0.125 # ~8 Hz zero-alloc CPU ECG sweep (0 SubViewport)
+
+const VN_LOWER_TO_UPPER: Dictionary = {
+	"a": "A", "b": "B", "c": "C", "d": "D", "e": "E", "f": "F", "g": "G", "h": "H", "i": "I",
+	"j": "J", "k": "K", "l": "L", "m": "M", "n": "N", "o": "O", "p": "P", "q": "Q", "r": "R",
+	"s": "S", "t": "T", "u": "U", "v": "V", "w": "W", "x": "X", "y": "Y", "z": "Z",
+	"á": "Á", "à": "À", "ả": "Ả", "ã": "Ã", "ạ": "Ạ",
+	"ă": "Ă", "ắ": "Ắ", "ằ": "Ằ", "ẳ": "Ẳ", "ẵ": "Ẵ", "ặ": "Ặ",
+	"â": "Â", "ấ": "Ấ", "ầ": "Ầ", "ẩ": "Ẩ", "ẫ": "Ẫ", "ậ": "Ậ",
+	"đ": "Đ",
+	"é": "É", "è": "È", "ẻ": "Ẻ", "ẽ": "Ẽ", "ẹ": "Ẹ",
+	"ê": "Ê", "ế": "Ế", "ề": "Ề", "ể": "Ể", "ễ": "Ễ", "ệ": "Ệ",
+	"í": "Í", "ì": "Ì", "ỉ": "Ỉ", "ĩ": "Ĩ", "ị": "Ị",
+	"ó": "Ó", "ò": "Ò", "ỏ": "Ỏ", "õ": "Õ", "ọ": "Ọ",
+	"ô": "Ô", "ố": "Ố", "ồ": "Ồ", "ổ": "Ổ", "ỗ": "Ỗ", "ộ": "Ộ",
+	"ơ": "Ơ", "ớ": "Ớ", "ờ": "Ờ", "ở": "Ở", "ỡ": "Ỡ", "ợ": "Ợ",
+	"ú": "Ú", "ù": "Ù", "ủ": "Ủ", "ũ": "Ũ", "ụ": "Ụ",
+	"ư": "Ư", "ứ": "Ứ", "ừ": "Ừ", "ử": "Ử", "ữ": "Ữ", "ự": "Ự",
+	"ý": "Ý", "ỳ": "Ỳ", "ỷ": "Ỷ", "ỹ": "Ỹ", "ỵ": "Ỵ",
+}
+
+const VN_DECOMP: Dictionary = {
+	"Á": ["A", 0, 1], "À": ["A", 0, 2], "Ả": ["A", 0, 3], "Ã": ["A", 0, 4], "Ạ": ["A", 0, 5],
+	"Ă": ["A", 3, 0], "Ắ": ["A", 3, 1], "Ằ": ["A", 3, 2], "Ẳ": ["A", 3, 3], "Ẵ": ["A", 3, 4], "Ặ": ["A", 3, 5],
+	"Â": ["A", 2, 0], "Ấ": ["A", 2, 1], "Ầ": ["A", 2, 2], "Ẩ": ["A", 2, 3], "Ẫ": ["A", 2, 4], "Ậ": ["A", 2, 5],
+	"Đ": ["D", 1, 0],
+	"É": ["E", 0, 1], "È": ["E", 0, 2], "Ẻ": ["E", 0, 3], "Ẽ": ["E", 0, 4], "Ẹ": ["E", 0, 5],
+	"Ê": ["E", 2, 0], "Ế": ["E", 2, 1], "Ề": ["E", 2, 2], "Ể": ["E", 2, 3], "Ễ": ["E", 2, 4], "Ệ": ["E", 2, 5],
+	"Í": ["I", 0, 1], "Ì": ["I", 0, 2], "Ỉ": ["I", 0, 3], "Ĩ": ["I", 0, 4], "Ị": ["I", 0, 5],
+	"Ó": ["O", 0, 1], "Ò": ["O", 0, 2], "Ỏ": ["O", 0, 3], "Õ": ["O", 0, 4], "Ọ": ["O", 0, 5],
+	"Ô": ["O", 2, 0], "Ố": ["O", 2, 1], "Ồ": ["O", 2, 2], "Ổ": ["O", 2, 3], "Ỗ": ["O", 2, 4], "Ộ": ["O", 2, 5],
+	"Ơ": ["O", 4, 0], "Ớ": ["O", 4, 1], "Ờ": ["O", 4, 2], "Ở": ["O", 4, 3], "Ỡ": ["O", 4, 4], "Ợ": ["O", 4, 5],
+	"Ú": ["U", 0, 1], "Ù": ["U", 0, 2], "Ủ": ["U", 0, 3], "Ũ": ["U", 0, 4], "Ụ": ["U", 0, 5],
+	"Ư": ["U", 4, 0], "Ứ": ["U", 4, 1], "Ừ": ["U", 4, 2], "Ử": ["U", 4, 3], "Ữ": ["U", 4, 4], "Ự": ["U", 4, 5],
+	"Ý": ["Y", 0, 1], "Ỳ": ["Y", 0, 2], "Ỷ": ["Y", 0, 3], "Ỹ": ["Y", 0, 4], "Ỵ": ["Y", 0, 5],
+}
+
+const FONT_5X7: Dictionary = {
+	"A": [0x0E, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11],
+	"B": [0x1E, 0x11, 0x11, 0x1E, 0x11, 0x11, 0x1E],
+	"C": [0x0E, 0x11, 0x10, 0x10, 0x10, 0x11, 0x0E],
+	"D": [0x1C, 0x12, 0x11, 0x11, 0x11, 0x12, 0x1C],
+	"E": [0x1F, 0x10, 0x10, 0x1E, 0x10, 0x10, 0x1F],
+	"F": [0x1F, 0x10, 0x10, 0x1E, 0x10, 0x10, 0x10],
+	"G": [0x0E, 0x11, 0x10, 0x17, 0x11, 0x11, 0x0F],
+	"H": [0x11, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11],
+	"I": [0x0E, 0x04, 0x04, 0x04, 0x04, 0x04, 0x0E],
+	"J": [0x07, 0x02, 0x02, 0x02, 0x12, 0x12, 0x0C],
+	"K": [0x11, 0x12, 0x14, 0x18, 0x14, 0x12, 0x11],
+	"L": [0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x1F],
+	"M": [0x11, 0x1B, 0x15, 0x15, 0x11, 0x11, 0x11],
+	"N": [0x11, 0x19, 0x15, 0x13, 0x11, 0x11, 0x11],
+	"O": [0x0E, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0E],
+	"P": [0x1E, 0x11, 0x11, 0x1E, 0x10, 0x10, 0x10],
+	"Q": [0x0E, 0x11, 0x11, 0x11, 0x15, 0x12, 0x0D],
+	"R": [0x1E, 0x11, 0x11, 0x1E, 0x14, 0x12, 0x11],
+	"S": [0x0F, 0x10, 0x10, 0x0E, 0x01, 0x01, 0x1E],
+	"T": [0x1F, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04],
+	"U": [0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0E],
+	"V": [0x11, 0x11, 0x11, 0x11, 0x11, 0x0A, 0x04],
+	"W": [0x11, 0x11, 0x11, 0x15, 0x15, 0x1B, 0x11],
+	"X": [0x11, 0x11, 0x0A, 0x04, 0x0A, 0x11, 0x11],
+	"Y": [0x11, 0x11, 0x0A, 0x04, 0x04, 0x04, 0x04],
+	"Z": [0x1F, 0x01, 0x02, 0x04, 0x08, 0x10, 0x1F],
+	"0": [0x0E, 0x11, 0x13, 0x15, 0x19, 0x11, 0x0E],
+	"1": [0x04, 0x0C, 0x04, 0x04, 0x04, 0x04, 0x0E],
+	"2": [0x0E, 0x11, 0x01, 0x06, 0x08, 0x10, 0x1F],
+	"3": [0x1E, 0x01, 0x01, 0x0E, 0x01, 0x01, 0x1E],
+	"4": [0x02, 0x06, 0x0A, 0x12, 0x1F, 0x02, 0x02],
+	"5": [0x1F, 0x10, 0x1E, 0x01, 0x01, 0x11, 0x0E],
+	"6": [0x06, 0x08, 0x10, 0x1E, 0x11, 0x11, 0x0E],
+	"7": [0x1F, 0x01, 0x02, 0x04, 0x08, 0x08, 0x08],
+	"8": [0x0E, 0x11, 0x11, 0x0E, 0x11, 0x11, 0x0E],
+	"9": [0x0E, 0x11, 0x11, 0x0F, 0x01, 0x02, 0x0C],
+	":": [0x00, 0x04, 0x04, 0x00, 0x04, 0x04, 0x00],
+	".": [0x00, 0x00, 0x00, 0x00, 0x00, 0x0C, 0x0C],
+	",": [0x00, 0x00, 0x00, 0x00, 0x04, 0x04, 0x08],
+	"-": [0x00, 0x00, 0x00, 0x1F, 0x00, 0x00, 0x00],
+	"+": [0x00, 0x04, 0x04, 0x1F, 0x04, 0x04, 0x00],
+	"/": [0x01, 0x02, 0x02, 0x04, 0x08, 0x08, 0x10],
+	"(": [0x02, 0x04, 0x08, 0x08, 0x08, 0x04, 0x02],
+	")": [0x08, 0x04, 0x02, 0x02, 0x02, 0x04, 0x08],
+	"[": [0x0E, 0x08, 0x08, 0x08, 0x08, 0x08, 0x0E],
+	"]": [0x0E, 0x02, 0x02, 0x02, 0x02, 0x02, 0x0E],
+	"|": [0x04, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04],
+	"%": [0x19, 0x1A, 0x02, 0x04, 0x08, 0x0B, 0x13],
+	"&": [0x0C, 0x12, 0x14, 0x08, 0x15, 0x12, 0x0D],
+	"!": [0x04, 0x04, 0x04, 0x04, 0x04, 0x00, 0x04],
+	"=": [0x00, 0x00, 0x1F, 0x00, 0x1F, 0x00, 0x00],
+	"^": [0x04, 0x0A, 0x11, 0x00, 0x00, 0x00, 0x00],
+	"·": [0x00, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00],
+	"°": [0x06, 0x09, 0x06, 0x00, 0x00, 0x00, 0x00],
+	">": [0x10, 0x08, 0x04, 0x02, 0x04, 0x08, 0x10],
+	"<": [0x02, 0x04, 0x08, 0x10, 0x08, 0x04, 0x02],
 }
 
 var _building_id: String = DEFAULT_VARIANT
@@ -41,6 +139,8 @@ var _last_medevac_stage_prompt: int = -1
 var _activity_slots: Array[Dictionary] = []
 var _interactables: Array[Dictionary] = []
 var _local_mats: Dictionary = {}
+var _owned_materials: Array[Material] = []
+var _owned_textures: Array[Texture2D] = []
 
 # Animated elements (zero allocations in _process!)
 var _ceiling_fans: Array[Node3D] = []
@@ -48,139 +148,19 @@ var _steam_puffs: Array[Dictionary] = []
 var _globe_rotor: Node3D = null
 var _anim_time: float = 0.0
 
-# Throttled live SubViewport entries: { "vp", "canvas", "interval", "accum", "mode", "init_left" }
+# Pure CPU ImageTexture Live 512x320 ECG Monitor (0 SubViewport, 0 per-frame allocations!)
+var _ecg_bg: Image = null
+var _ecg_img: Image = null
+var _ecg_tex: ImageTexture = null
+var _ecg_mat: StandardMaterial3D = null
+var _ecg_accum: float = 0.0
+
+# Throttled live SubViewport entries (used by mainland_terminal LED): { "vp", "canvas", "interval", "accum", "mode", "init_left" }
 var _dyn_viewports: Array[Dictionary] = []
 
 
 # ==============================================================================
-# INNER CLASS 1: Live Animated ECG Heartbeat Monitor Canvas (512x320 @ ~12 Hz)
-# ==============================================================================
-class ECGMonitorCanvas extends Control:
-	var anim_time: float = 0.0
-	var bpm_value: int = 72
-	var blink_on: bool = true
-	var medevac_urgent: bool = false
-	var medevac_completed: bool = false
-	var medevac_badge: String = "MEDEVAC: SẴN SÀNG"
-
-	static func _sample_pqrst(phase: float) -> float:
-		var p := fposmod(phase, 1.0)
-		if p >= 0.12 and p <= 0.22:
-			return 0.15 * sin(((p - 0.12) / 0.10) * PI)
-		elif p >= 0.27 and p < 0.30:
-			return -0.16 * ((p - 0.27) / 0.03)
-		elif p >= 0.30 and p < 0.335:
-			return lerpf(-0.16, 1.0, (p - 0.30) / 0.035)
-		elif p >= 0.335 and p < 0.37:
-			return lerpf(1.0, -0.30, (p - 0.335) / 0.035)
-		elif p >= 0.37 and p < 0.40:
-			return lerpf(-0.30, 0.0, (p - 0.37) / 0.03)
-		elif p >= 0.48 and p <= 0.66:
-			return 0.28 * sin(((p - 0.48) / 0.18) * PI)
-		return 0.0
-
-	func _draw() -> void:
-		var w := size.x
-		var h := size.y
-		var font := ThemeDB.fallback_font
-		if font == null:
-			return
-
-		draw_rect(Rect2(0.0, 0.0, w, h), Color(0.022, 0.060, 0.056), true)
-		draw_rect(Rect2(0.0, 0.0, w, 36.0), Color(0.05, 0.14, 0.16), true)
-		draw_string(font, Vector2(12.0, 24.0), "TRẠM Y TẾ QUÂN DÂN Y · ECG-II", HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color(0.68, 0.98, 0.88))
-
-		var badge_bg := Color(0.08, 0.24, 0.30)
-		var badge_fg := Color(0.62, 0.94, 1.0)
-		if medevac_urgent:
-			badge_bg = Color(0.76, 0.14, 0.14) if blink_on else Color(0.42, 0.10, 0.10)
-			badge_fg = Color(1.0, 0.96, 0.72)
-		elif medevac_completed:
-			badge_bg = Color(0.09, 0.36, 0.22)
-			badge_fg = Color(0.62, 1.0, 0.78)
-		draw_rect(Rect2(314.0, 6.0, 188.0, 24.0), badge_bg, true)
-		draw_string(font, Vector2(322.0, 22.0), medevac_badge, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, badge_fg)
-
-		var gx0 := 14.0
-		var gy0 := 46.0
-		var gw := 330.0
-		var gh := 260.0
-		draw_rect(Rect2(gx0, gy0, gw, gh), Color(0.016, 0.042, 0.038), true)
-
-		for xi in range(1, 10):
-			var lx := gx0 + (gw / 10.0) * float(xi)
-			draw_line(Vector2(lx, gy0), Vector2(lx, gy0 + gh), Color(0.08, 0.25, 0.18, 0.45), 1.0)
-		for yi in range(1, 8):
-			var ly := gy0 + (gh / 8.0) * float(yi)
-			draw_line(Vector2(gx0, ly), Vector2(gx0 + gw, ly), Color(0.08, 0.25, 0.18, 0.45), 1.0)
-
-		var base_y := gy0 + 104.0
-		var amp_y := 64.0
-		var sweep_speed := 96.0
-		var sweep_x := fmod(anim_time * sweep_speed, gw)
-		var gap_w := 20.0
-		var samples := 110
-		var step_x := gw / float(samples)
-		var prev_pt := Vector2.ZERO
-		var has_prev := false
-
-		for si in range(samples + 1):
-			var local_x := float(si) * step_x
-			var dist_ahead := fposmod(local_x - sweep_x, gw)
-			if dist_ahead < gap_w:
-				has_prev = false
-				continue
-			var trace_t := anim_time - (fposmod(sweep_x - local_x, gw) / sweep_speed)
-			var val := _sample_pqrst(trace_t * (float(bpm_value) / 60.0))
-			var pt := Vector2(gx0 + local_x, base_y - val * amp_y)
-			if has_prev:
-				var freshness := clampf(1.0 - (fposmod(sweep_x - local_x, gw) / gw) * 0.55, 0.35, 1.0)
-				draw_line(prev_pt, pt, Color(0.14, 1.0, 0.44, freshness), 2.5)
-			prev_pt = pt
-			has_prev = true
-
-		var head_val := _sample_pqrst(anim_time * (float(bpm_value) / 60.0))
-		var head_pt := Vector2(gx0 + sweep_x, base_y - head_val * amp_y)
-		draw_circle(head_pt, 5.0, Color(0.78, 1.0, 0.86))
-
-		var pleth_y := gy0 + 212.0
-		var p_prev := Vector2.ZERO
-		var p_has := false
-		for si in range(84):
-			var lx := float(si) * (gw / 84.0)
-			if fposmod(lx - sweep_x, gw) < gap_w:
-				p_has = false
-				continue
-			var tt := anim_time - (fposmod(sweep_x - lx, gw) / sweep_speed)
-			var pv := sin(tt * TAU * 1.2) * 0.65 + sin(tt * TAU * 2.4 + 0.8) * 0.28
-			var pt := Vector2(gx0 + lx, pleth_y - pv * 22.0)
-			if p_has:
-				draw_line(p_prev, pt, Color(0.18, 0.88, 1.0, 0.88), 2.0)
-			p_prev = pt
-			p_has = true
-
-		draw_string(font, Vector2(gx0 + 8.0, gy0 + 20.0), "II  1mV", HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(0.20, 0.96, 0.45))
-		draw_string(font, Vector2(gx0 + 8.0, gy0 + 180.0), "PLETH · SpO2", HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(0.24, 0.90, 1.0))
-
-		var rx := 356.0
-		draw_rect(Rect2(rx, gy0, 142.0, gh), Color(0.03, 0.08, 0.09), true)
-		var beat_pulse := 0.55 + 0.45 * maxf(0.0, head_val)
-		draw_circle(Vector2(rx + 22.0, gy0 + 28.0), 7.0 * (0.85 + 0.25 * beat_pulse), Color(1.0, 0.22, 0.22))
-		draw_string(font, Vector2(rx + 36.0, gy0 + 34.0), "HR / BPM", HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color(0.55, 0.96, 0.65))
-		draw_string(font, Vector2(rx + 16.0, gy0 + 86.0), str(bpm_value), HORIZONTAL_ALIGNMENT_LEFT, -1, 44, Color(0.16, 1.0, 0.46))
-		draw_string(font, Vector2(rx + 86.0, gy0 + 82.0), "BPM", HORIZONTAL_ALIGNMENT_LEFT, -1, 15, Color(0.55, 0.96, 0.66))
-
-		draw_line(Vector2(rx + 8.0, gy0 + 106.0), Vector2(rx + 134.0, gy0 + 106.0), Color(0.16, 0.34, 0.36), 1.2)
-		draw_string(font, Vector2(rx + 12.0, gy0 + 130.0), "SpO2", HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color(0.45, 0.90, 1.0))
-		draw_string(font, Vector2(rx + 12.0, gy0 + 166.0), "99 %", HORIZONTAL_ALIGNMENT_LEFT, -1, 28, Color(0.24, 0.92, 1.0))
-
-		draw_line(Vector2(rx + 8.0, gy0 + 186.0), Vector2(rx + 134.0, gy0 + 186.0), Color(0.16, 0.34, 0.36), 1.2)
-		draw_string(font, Vector2(rx + 12.0, gy0 + 210.0), "NIBP mmHg", HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(1.0, 0.84, 0.42))
-		draw_string(font, Vector2(rx + 12.0, gy0 + 242.0), "118/76", HORIZONTAL_ALIGNMENT_LEFT, -1, 24, Color(1.0, 0.86, 0.36))
-
-
-# ==============================================================================
-# INNER CLASS 2: Live Mainland Port HQ-571 & C-295M LED Board (640x320 @ 4 Hz)
+# INNER CLASS: Live Mainland Port HQ-571 & C-295M LED Board (640x320 @ 4 Hz)
 # ==============================================================================
 class FerryLEDBoardCanvas extends Control:
 	var clock_str: String = "06:45"
@@ -311,15 +291,13 @@ func _ready() -> void:
 	_resolve_world_service_refs()
 	if _built_variant_id.is_empty():
 		_build_current_variant()
+	if _ecg_tex != null:
+		_render_ecg_live()
 	_refresh_all_viewports(true)
 
 
 func _exit_tree() -> void:
-	for entry: Dictionary in _dyn_viewports:
-		var mat_v: Variant = entry.get("mat", null)
-		if mat_v is StandardMaterial3D:
-			(mat_v as StandardMaterial3D).albedo_texture = null
-	_dyn_viewports.clear()
+	_release_owned_resources()
 	_ceiling_fans.clear()
 	_steam_puffs.clear()
 	_activity_slots.clear()
@@ -335,7 +313,35 @@ func _exit_tree() -> void:
 	_last_medevac_stage_prompt = -1
 
 
+func _release_owned_resources() -> void:
+	for entry: Dictionary in _dyn_viewports:
+		var mat_v: Variant = entry.get("mat", null)
+		if mat_v is StandardMaterial3D:
+			(mat_v as StandardMaterial3D).albedo_texture = null
+	_dyn_viewports.clear()
+
+	if _ecg_mat != null:
+		_ecg_mat.albedo_texture = null
+		_ecg_mat.emission_texture = null
+	for mat: Material in _owned_materials:
+		if mat is StandardMaterial3D:
+			var sm := mat as StandardMaterial3D
+			sm.albedo_texture = null
+			sm.normal_texture = null
+			sm.roughness_texture = null
+			sm.emission_texture = null
+	_owned_materials.clear()
+	_owned_textures.clear()
+	_ecg_bg = null
+	_ecg_img = null
+	_ecg_tex = null
+	_ecg_mat = null
+	_ecg_accum = 0.0
+
+
 func _resolve_world_service_refs() -> void:
+	if not is_inside_tree():
+		return
 	if _game_state == null or not is_instance_valid(_game_state):
 		_game_state = get_node_or_null("/root/GameState")
 	if _life_events == null or not is_instance_valid(_life_events):
@@ -373,7 +379,14 @@ func _process(delta: float) -> void:
 		var sc: float = sin(phase * PI) * 1.15
 		node.scale = Vector3(maxf(sc, 0.05), maxf(sc * 1.25, 0.05), maxf(sc, 0.05))
 
-	# Throttled live SubViewport redraws (~12 Hz ECG, ~4 Hz HQ-571 & C-295M LED)
+	# Live CPU ImageTexture 512x320 ECG Monitor (~8 Hz, 0 SubViewport, 0 per-frame allocations!)
+	if _ecg_tex != null and _ecg_img != null and _ecg_bg != null:
+		_ecg_accum += delta
+		if _ecg_accum >= ECG_UPDATE_INTERVAL:
+			_ecg_accum = 0.0
+			_render_ecg_live()
+
+	# Throttled live SubViewport redraws (~4 Hz HQ-571 & C-295M LED in mainland_terminal)
 	for entry: Dictionary in _dyn_viewports:
 		var vp: SubViewport = entry["vp"]
 		var canvas: Control = entry["canvas"]
@@ -444,10 +457,16 @@ func trigger_room_interact(action_id: String) -> Dictionary:
 			result["toast"] = "Bác sĩ Quân Dân Y đã khám tổng quát: Nhịp tim 72 BPM, huyết áp 118/76 ổn định! Hồi phục 100% Thể lực."
 			result["stamina_delta"] = 100.0
 			result["buff_name"] = "Sức khỏe dồi dào"
+		"ultrasound_exam":
+			result["toast"] = "[SIÊU ÂM DI ĐỘNG] Kiểm tra máy siêu âm 3.5 MHz & bàn khám: đầu dò ổn định, hình ảnh sắc nét, sẵn sàng cấp cứu ngư dân & chiến sĩ!"
+			result["stamina_delta"] = 10.0
 		"medevac_air_transfer", "confirm_medevac_transfer":
 			return _handle_medevac_air_transfer()
 		"inspect_class":
-			result["toast"] = "Thăm lớp học Trường Tiểu Học Trường Sa: Các em nhỏ đồng thanh chào Thủ Trưởng và đọc bài 'Em yêu biển đảo quê hương'!"
+			result["toast"] = "Thăm Khối Tiểu Học (Cô Thư): 8 em nhỏ đồng thanh chào Thủ Trưởng và đọc bài 'Em yêu biển đảo quê hương'!"
+		"inspect_ms_class":
+			result["toast"] = "Thăm Khối THCS (Thầy Quân): Các em học sinh lớp 6-9 đang học Địa lý Quần đảo Trường Sa & Hệ Mặt Trời vô cùng hào hứng!"
+			result["morale_delta"] = 2.0
 		"play_guitar":
 			result["action"] = "start_guitar_minigame"
 			result["stage_world_pos"] = to_global(Vector3(0.0, 0.45, -3.55))
@@ -600,15 +619,11 @@ func _normalize_variant_id(raw_id: String) -> String:
 
 
 func _clear_previous_room() -> void:
-	for entry: Dictionary in _dyn_viewports:
-		var mat_v: Variant = entry.get("mat", null)
-		if mat_v is StandardMaterial3D:
-			(mat_v as StandardMaterial3D).albedo_texture = null
+	_release_owned_resources()
 	_activity_slots.clear()
 	_interactables.clear()
 	_ceiling_fans.clear()
 	_steam_puffs.clear()
-	_dyn_viewports.clear()
 	_local_mats.clear()
 	_globe_rotor = null
 	_last_medevac_stage_prompt = -1
@@ -656,6 +671,7 @@ func _build_current_variant() -> void:
 			_build_medical_clinic()
 
 	_built_variant_id = _building_id
+	WorldBuilderUtils.batch_static_meshes(_room_root, 0.0)
 	if is_inside_tree():
 		_resolve_world_service_refs()
 		_update_medevac_prompt(true)
@@ -665,32 +681,7 @@ func _build_current_variant() -> void:
 func _sync_viewport_entry(entry: Dictionary) -> void:
 	var mode: String = String(entry["mode"])
 	var canvas: Control = entry["canvas"]
-	if mode == "ecg":
-		var ecg := canvas as ECGMonitorCanvas
-		if ecg != null:
-			_resolve_world_service_refs()
-			ecg.anim_time = _anim_time
-			ecg.blink_on = int(floor(_anim_time * 2.0)) % 2 == 0
-			var m_stage := 0
-			var m_done := false
-			if _life_events != null and is_instance_valid(_life_events):
-				if _life_events.has_method("get_medevac_stage"):
-					m_stage = int(_life_events.call("get_medevac_stage"))
-				if _life_events.has_method("is_air_medevac_completed"):
-					m_done = bool(_life_events.call("is_air_medevac_completed"))
-			ecg.medevac_urgent = (m_stage == 1)
-			ecg.medevac_completed = (m_stage == 2 or m_done)
-			if m_stage == 1:
-				ecg.medevac_badge = "MEDEVAC KHẨN -> C-295M"
-				ecg.bpm_value = 104 + int(round(sin(_anim_time * 0.9) * 3.0))
-			elif m_stage == 2:
-				ecg.medevac_badge = "MEDEVAC: C-295M ĐÃ BAY"
-				ecg.bpm_value = 72 + int(round(sin(_anim_time * 0.45)))
-			else:
-				ecg.medevac_badge = "MEDEVAC: SẴN SÀNG"
-				ecg.bpm_value = 72 + int(round(sin(_anim_time * 0.45)))
-			_update_medevac_prompt(false)
-	elif mode == "ferry":
+	if mode == "ferry":
 		var led := canvas as FerryLEDBoardCanvas
 		if led != null:
 			_resolve_world_service_refs()
@@ -779,6 +770,8 @@ func _shorten_c295_phase(raw_phase: String) -> String:
 
 
 func _refresh_all_viewports(force_now: bool) -> void:
+	if _ecg_tex != null and _ecg_img != null and _ecg_bg != null:
+		_render_ecg_live()
 	for entry: Dictionary in _dyn_viewports:
 		var vp: SubViewport = entry["vp"]
 		var canvas: Control = entry["canvas"]
@@ -790,106 +783,135 @@ func _refresh_all_viewports(force_now: bool) -> void:
 
 
 # ==============================================================================
-# VARIANT 1: TRAM Y TE QUAN DAN Y ("medical_clinic", 13m x 10m x 3.6m)
+# VARIANT 1: TRAM Y TE QUAN DAN Y ("medical_clinic", 16m x 12m x 3.8m)
+# 5 Lively Clinical Zones + Live 512x320 CPU ECG (0 SubViewport) + ~20 DC Batched
 # ==============================================================================
 func _build_medical_clinic() -> void:
-	var w := 13.0
-	var d := 10.0
-	var h := 3.6
+	var w := 16.0
+	var d := 12.0
+	var h := 3.8
 	var hw := w * 0.5
 	var hd := d * 0.5
 
 	var mc_env := InteriorVisualUtils.setup_interior_environment(
 		_room_root,
 		Color(0.76, 0.87, 0.90),
-		Color(0.94, 0.98, 0.99),
-		0.62,
-		0.26,
+		Color(0.95, 0.98, 0.99),
+		0.64,
+		0.24,
 		0.05
 	)
 	if mc_env != null and mc_env.environment != null:
-		mc_env.environment.ambient_light_energy = 0.62
-		mc_env.environment.ambient_light_color = Color(0.94, 0.98, 0.99)
+		mc_env.environment.ambient_light_energy = 0.64
+		mc_env.environment.ambient_light_color = Color(0.95, 0.98, 0.99)
 
-	# 100% PBR Clinical Materials
-	var m_floor := InteriorVisualUtils.make_pbr_mat("tile_floor_vn", Color(0.95, 0.98, 0.98), Vector3(0.65, 0.65, 0.65), 0.40, 0.28)
-	var m_wall := InteriorVisualUtils.make_pbr_mat("stucco_white", Color(0.93, 0.96, 0.96), Vector3(0.36, 0.36, 0.36), 0.20, 0.88)
-	var m_dado := InteriorVisualUtils.make_pbr_mat("tile_floor_vn", Color(0.64, 0.84, 0.82), Vector3(0.85, 0.85, 0.85), 0.35, 0.36)
-	var m_ceil := InteriorVisualUtils.make_pbr_mat("stucco_white", Color(0.95, 0.97, 0.98), Vector3(0.30, 0.30, 0.30), 0.14, 0.94)
-	var m_cabinet := InteriorVisualUtils.make_pbr_mat("stucco_white", Color(0.92, 0.95, 0.96), Vector3(0.55, 0.55, 0.55), 0.16, 0.42)
-	var m_oak := InteriorVisualUtils.make_pbr_mat("wood_deck", Color(0.76, 0.58, 0.40), Vector3(0.55, 0.55, 0.55), 0.42, 0.58)
+	# Tight 12-material PBR palette (all props cast_shadow=false with shadowless fill -> ~20 DC total after batching!)
+	var m_floor := InteriorVisualUtils.make_pbr_mat("tile_floor_vn", Color(0.95, 0.98, 0.98), Vector3(0.62, 0.62, 0.62), 0.36, 0.28)
+	var m_wall := InteriorVisualUtils.make_pbr_mat("stucco_white", Color(0.94, 0.97, 0.97), Vector3(0.36, 0.36, 0.36), 0.18, 0.88)
+	var m_dado := InteriorVisualUtils.make_pbr_mat("tile_floor_vn", Color(0.62, 0.84, 0.82), Vector3(0.85, 0.85, 0.85), 0.32, 0.34)
+	var m_cabinet := InteriorVisualUtils.make_pbr_mat("stucco_white", Color(0.93, 0.96, 0.97), Vector3(0.55, 0.55, 0.55), 0.14, 0.40)
+	var m_oak := InteriorVisualUtils.make_pbr_mat("wood_deck", Color(0.78, 0.60, 0.42), Vector3(0.55, 0.55, 0.55), 0.40, 0.56)
 	var m_steel := WorldBuilderUtils.get_mat("stainless")
-	var m_dark := InteriorVisualUtils.make_pbr_mat("naval_steel", Color(0.18, 0.22, 0.26), Vector3(0.60, 0.60, 0.60), 0.25, 0.44, 0.22)
-	var m_sheet := InteriorVisualUtils.make_fabric_mat(Color(0.96, 0.98, 0.99), 0.86)
-	var m_blanket := InteriorVisualUtils.make_fabric_mat(Color(0.42, 0.74, 0.88), 0.88)
+	var m_dark := InteriorVisualUtils.make_pbr_mat("naval_steel", Color(0.18, 0.22, 0.26), Vector3(0.60, 0.60, 0.60), 0.24, 0.44, 0.22)
+	var m_blanket := InteriorVisualUtils.make_fabric_mat(Color(0.30, 0.66, 0.84), 0.86)
 	var m_curtain := _transparent_mat("mc_curtain_green", Color(0.60, 0.88, 0.74, 0.84), 0.88)
-	var m_glass := _transparent_mat("mc_glass", Color(0.80, 0.94, 0.98, 0.24), 0.08)
-	var m_saline := _transparent_mat("mc_saline", Color(0.82, 0.95, 1.0, 0.56), 0.12)
-	var m_red := _gloss_mat("mc_red", Color(0.84, 0.14, 0.14), 0.42, 0.0)
-	var m_blue := _gloss_mat("mc_blue", Color(0.22, 0.56, 0.82), 0.45, 0.0)
+	var m_glass := _transparent_mat("mc_glass", Color(0.80, 0.94, 0.98, 0.34), 0.10)
+	var m_red := _gloss_mat("mc_red", Color(0.84, 0.14, 0.14), 0.40, 0.0)
+	var m_teal := _gloss_mat("mc_teal", Color(0.14, 0.58, 0.56), 0.36, 0.12)
 	var m_led := InteriorVisualUtils.make_emissive_mat(Color(0.96, 0.99, 1.0), Color(0.92, 0.98, 1.0), 2.1)
+	var m_sheet := InteriorVisualUtils.make_fabric_mat(Color(0.97, 0.99, 1.0), 0.86)
 
-	# 1. Sealed Clinical Room Shell + Mint Tile Dado + Medical Cross + Signboard
-	_build_room_shell(w, d, h, m_floor, m_wall, m_ceil, m_steel)
+	# 1. Sealed Clinical Room Shell (16m x 12m x 3.8m) + Mint Tile Dado + North Red Cross & Signboard
+	_build_room_shell(w, d, h, m_floor, m_wall, m_wall, m_steel)
 	_add_box(Vector3(0.0, 0.58, -hd + 0.025), Vector3(w - 0.1, 1.16, 0.05), m_dado, false, false)
 	_add_box(Vector3(-hw + 0.025, 0.58, 0.0), Vector3(0.05, 1.16, d - 0.1), m_dado, false, false)
 	_add_box(Vector3( hw - 0.025, 0.58, 0.0), Vector3(0.05, 1.16, d - 0.1), m_dado, false, false)
-	# Crisp Red Medical Cross + Clinic Header Sign on North Wall Center
-	_add_box(Vector3(0.0, 2.02, -hd + 0.05), Vector3(0.76, 0.24, 0.04), m_red, false, false)
-	_add_box(Vector3(0.0, 2.02, -hd + 0.05), Vector3(0.24, 0.76, 0.04), m_red, false, false)
+	# Crisp Red Medical Cross + Clinic Header Sign on North Wall Center (clear central corridor sightline!)
+	_add_box(Vector3(0.0, 2.02, -hd + 0.05), Vector3(0.82, 0.26, 0.04), m_red, false, false)
+	_add_box(Vector3(0.0, 2.02, -hd + 0.05), Vector3(0.26, 0.82, 0.04), m_red, false, false)
 	InteriorVisualUtils.add_framed_artwork(
-		_room_root, Vector3(0.0, 2.98, -hd + 0.03), 0.0, Vector2(2.60, 0.65),
+		_room_root, Vector3(0.0, 3.06, -hd + 0.03), 0.0, Vector2(2.80, 0.70),
 		"signs/sign_medical_clinic.png", m_steel, 0.06
 	)
+	# Subtle teal floor corridor guide strips framing wide central boulevard (X in [-1.5..+1.5])
+	_add_box(Vector3(-1.45, 0.006, 0.10), Vector3(0.10, 0.012, 10.6), m_teal, false, false)
+	_add_box(Vector3( 1.45, 0.006, 0.10), Vector3(0.10, 0.012, 10.6), m_teal, false, false)
 
-	# Live Scenic Coastal Windows (West above doctor desk, East above clinical beds)
+	# 2 Wide Coastal Scenic Windows (West Exam/Lobby + East Inpatient Ward, no extra sunbeam DC bloat)
 	InteriorVisualUtils.add_scenic_window(
-		_room_root, Vector3(-hw + 0.02, 2.08, 1.65), PI * 0.5, 2.05, 1.32,
-		Color(0.82, 0.93, 0.90), 0, true, true, true, m_steel
+		_room_root, Vector3(-hw + 0.02, 2.15, 0.20), PI * 0.5, 2.60, 1.36,
+		Color(0.82, 0.93, 0.90), 0, false, false, true, m_steel
 	)
 	InteriorVisualUtils.add_scenic_window(
-		_room_root, Vector3(hw - 0.02, 2.15, -2.75), -PI * 0.5, 1.75, 1.18,
-		Color(0.84, 0.94, 0.92), 1, true, false, true, m_steel
-	)
-	InteriorVisualUtils.add_scenic_window(
-		_room_root, Vector3(hw - 0.02, 2.15, 1.35), -PI * 0.5, 1.75, 1.18,
-		Color(0.84, 0.94, 0.92), 0, true, false, true, m_steel
+		_room_root, Vector3(hw - 0.02, 2.15, -1.45), -PI * 0.5, 3.10, 1.36,
+		Color(0.84, 0.94, 0.92), 1, false, false, true, m_steel
 	)
 
-	# 2. Verified Forward-Facing SpawnPoint & South Exit Door (-basis.z = North into clinic!)
-	_spawn_point.transform = Transform3D(Basis.IDENTITY, Vector3(0.0, 0.08, hd - 2.10))
-	_build_exit_door(Vector3(0.0, 0.0, hd - 0.05), 1.65, 2.25, m_cabinet, m_steel)
+	# Forward-Facing SpawnPoint & South Exit Door (-basis.z = North straight down central corridor!)
+	_spawn_point.transform = Transform3D(Basis.IDENTITY, Vector3(0.0, 0.08, hd - 1.95))
+	_build_exit_door(Vector3(0.0, 0.0, hd - 0.05), 1.85, 2.30, m_cabinet, m_steel)
 
-	# 3. NW Pharmacy Counter & Glass-Front Stocked Medicine Cabinet (MultiMesh Bottles + Boxes!)
-	_add_box(Vector3(-4.1, 0.50, -2.15), Vector3(3.6, 1.00, 0.72), m_cabinet, true, true)
-	_add_box(Vector3(-4.1, 1.02, -2.15), Vector3(3.7, 0.05, 0.82), m_dado, false, true)
-	# First-aid box with red cross + prescription clipboard on dispensing counter
-	_add_box(Vector3(-4.45, 1.14, -2.05), Vector3(0.46, 0.18, 0.24), m_cabinet, false, false)
-	_add_box(Vector3(-4.45, 1.14, -1.92), Vector3(0.14, 0.04, 0.01), m_red, false, false)
-	_add_box(Vector3(-4.45, 1.14, -1.92), Vector3(0.04, 0.14, 0.01), m_red, false, false)
-	_add_box(Vector3(-3.35, 1.07, -2.06), Vector3(0.32, 0.02, 0.24), m_oak, false, false)
+	# ==========================================================================
+	# ZONE 1: RECEPTION & WAITING LOBBY (SW: triage_desk, wait_chair_1..3)
+	# ==========================================================================
+	var rec_pos := Vector3(-4.15, 0.0, 2.75)
+	_add_box(rec_pos + Vector3(0.0, 0.52, 0.0), Vector3(2.85, 1.04, 0.72), m_cabinet, true, false)
+	_add_box(rec_pos + Vector3(0.0, 1.06, 0.0), Vector3(2.96, 0.06, 0.84), m_oak, false, false)
+	_add_box(rec_pos + Vector3(-1.38, 0.52, -0.62), Vector3(0.24, 1.04, 0.92), m_cabinet, true, false)
+	# Front triage red-cross badge, intake monitor, clipboard & sanitizer on reception desk
+	_add_box(rec_pos + Vector3(0.0, 0.62, 0.375), Vector3(0.26, 0.08, 0.02), m_red, false, false)
+	_add_box(rec_pos + Vector3(0.0, 0.62, 0.375), Vector3(0.08, 0.26, 0.02), m_red, false, false)
+	_add_box(rec_pos + Vector3(-0.75, 1.28, -0.06), Vector3(0.46, 0.30, 0.04), m_dark, false, false)
+	_add_box(rec_pos + Vector3(-0.75, 1.12, -0.06), Vector3(0.08, 0.08, 0.08), m_steel, false, false)
+	_add_box(rec_pos + Vector3( 0.25, 1.11,  0.04), Vector3(0.36, 0.025, 0.26), m_sheet, false, false)
+	_add_cylinder(rec_pos + Vector3(0.95, 1.17, 0.04), 0.035, 0.042, 0.16, m_glass, false, false)
+	_build_chair(rec_pos + Vector3(0.0, 0.0, -0.70), PI, m_steel, m_blanket, false)
+	_register_activity_slot("triage_desk", "sit_chair", rec_pos + Vector3(0.0, 0.0, -0.70), PI, 0.47)
 
-	# Tall Glass-Front Aluminum/White Pharmacy Cabinet behind counter
-	var cab_x := -4.1
+	# Waiting Lobby Seating Row (3 waiting chairs + magazine side table)
+	var wait_xs: Array[float] = [-6.10, -4.85, -3.60]
+	for wi in range(wait_xs.size()):
+		var wx: float = wait_xs[wi]
+		_build_chair(Vector3(wx, 0.0, 4.95), 0.0, m_steel, m_blanket, false)
+		_register_activity_slot("wait_chair_%d" % (wi + 1), "sit_chair", Vector3(wx, 0.0, 4.95), 0.0, 0.47)
+	# Compact waiting coffee/magazine table & patient health board
+	_add_box(Vector3(-7.05, 0.44, 4.95), Vector3(0.62, 0.05, 0.62), m_oak, true, false)
+	for lx: float in [-0.24, 0.24]:
+		for lz: float in [-0.24, 0.24]:
+			_add_box(Vector3(-7.05 + lx, 0.22, 4.95 + lz), Vector3(0.04, 0.44, 0.04), m_steel, false, false)
+	_add_box(Vector3(-7.05, 0.48, 4.92), Vector3(0.28, 0.025, 0.22), m_sheet, false, false)
+	_add_box(Vector3(-7.00, 0.505, 4.98), Vector3(0.24, 0.02, 0.18), m_teal, false, false)
+
+	# ==========================================================================
+	# ZONE 2: PHARMACY COUNTER & VACCINE REFRIGERATOR (NW: pharmacy, cabinet_check)
+	# ==========================================================================
+	_add_box(Vector3(-5.05, 0.50, -3.15), Vector3(3.80, 1.00, 0.72), m_cabinet, true, false)
+	_add_box(Vector3(-5.05, 1.02, -3.15), Vector3(3.92, 0.05, 0.82), m_dado, false, false)
+	# First-aid box, prescription clipboard & dispensing bottles on pharmacy counter
+	_add_box(Vector3(-5.70, 1.14, -3.05), Vector3(0.46, 0.18, 0.24), m_cabinet, false, false)
+	_add_box(Vector3(-5.70, 1.14, -2.92), Vector3(0.14, 0.04, 0.01), m_red, false, false)
+	_add_box(Vector3(-5.70, 1.14, -2.92), Vector3(0.04, 0.14, 0.01), m_red, false, false)
+	_add_box(Vector3(-4.30, 1.07, -3.06), Vector3(0.32, 0.02, 0.24), m_oak, false, false)
+	_add_cylinder(Vector3(-3.75, 1.13, -3.05), 0.035, 0.042, 0.16, m_glass, false, false)
+
+	# Tall Glass-Front Aluminum Pharmacy Cabinet along NW North wall
+	var cab_x := -5.45
 	var cab_z := -hd + 0.34
-	_add_box(Vector3(cab_x, 0.32, cab_z), Vector3(3.75, 0.64, 0.50), m_cabinet, true, true)
-	_add_box(Vector3(cab_x, 1.54, cab_z - 0.22), Vector3(3.75, 1.84, 0.06), m_cabinet, true, true)
-	_add_box(Vector3(cab_x - 1.84, 1.54, cab_z), Vector3(0.07, 1.84, 0.50), m_steel, false, true)
-	_add_box(Vector3(cab_x + 1.84, 1.54, cab_z), Vector3(0.07, 1.84, 0.50), m_steel, false, true)
-	_add_box(Vector3(cab_x, 2.48, cab_z), Vector3(3.80, 0.08, 0.54), m_steel, false, true)
-	# 4 internal display shelves + crisp cabinet LED illumination strip + glass sliding front doors
+	_add_box(Vector3(cab_x, 0.32, cab_z), Vector3(3.75, 0.64, 0.50), m_cabinet, true, false)
+	_add_box(Vector3(cab_x, 1.54, cab_z - 0.22), Vector3(3.75, 1.84, 0.06), m_cabinet, true, false)
+	_add_box(Vector3(cab_x - 1.84, 1.54, cab_z), Vector3(0.07, 1.84, 0.50), m_steel, false, false)
+	_add_box(Vector3(cab_x + 1.84, 1.54, cab_z), Vector3(0.07, 1.84, 0.50), m_steel, false, false)
+	_add_box(Vector3(cab_x, 2.48, cab_z), Vector3(3.80, 0.08, 0.54), m_steel, false, false)
 	for sy: float in [0.96, 1.38, 1.80, 2.22]:
 		_add_box(Vector3(cab_x, sy - 0.14, cab_z), Vector3(3.64, 0.03, 0.44), m_steel, false, false)
 	_add_box(Vector3(cab_x, 2.41, cab_z + 0.08), Vector3(3.48, 0.025, 0.06), m_led, false, false)
 	_add_box(Vector3(cab_x, 1.56, cab_z + 0.24), Vector3(3.64, 1.80, 0.02), m_glass, false, false)
 	_add_box(Vector3(cab_x, 1.56, cab_z + 0.25), Vector3(0.04, 1.80, 0.03), m_steel, false, false)
-	# Organized clinic hand sanitizer & medicine dispensing tray on counter
-	_add_cylinder(Vector3(-2.82, 1.13, -2.05), 0.035, 0.042, 0.16, m_saline, false, false)
-	_add_box(Vector3(-5.18, 1.07, -2.06), Vector3(0.42, 0.03, 0.28), m_steel, false, false)
-	_add_cylinder(Vector3(-5.26, 1.13, -2.06), 0.028, 0.028, 0.09, m_blue, false, false)
-	_add_cylinder(Vector3(-5.12, 1.13, -2.04), 0.028, 0.028, 0.09, m_red, false, false)
 
-	# MultiMesh #1: Colorful Medicine Boxes + MultiMesh #2: Cylindrical Medicine Bottles (96 items, 2 draw calls!)
+	# Medical Vaccine Refrigerator (2C-8C cold-chain storage) right beside Pharmacy Cabinet!
+	_build_vaccine_fridge(Vector3(-2.65, 0.0, -hd + 0.44), m_cabinet, m_teal, m_steel, m_glass, m_led, m_red)
+
+	# MultiMesh #1: Medicine Boxes + MultiMesh #2: Medicine & Vaccine Bottles (100+ items in 2 draw calls!)
 	var box_xforms: Array[Transform3D] = []
 	var box_cols := PackedColorArray()
 	var bot_xforms: Array[Transform3D] = []
@@ -914,110 +936,155 @@ func _build_medical_clinic() -> void:
 				var br := 0.038 + float(si % 2) * 0.008
 				bot_xforms.append(Transform3D(Basis.IDENTITY.scaled(Vector3(br * 2.0, th, br * 2.0)), Vector3(mx, shelf_y + th * 0.5, cab_z + 0.02)))
 				bot_cols.append(col)
-				# Second row bottle tucked neatly behind
 				bot_xforms.append(Transform3D(Basis.IDENTITY.scaled(Vector3(br * 1.9, th * 0.92, br * 1.9)), Vector3(mx + 0.05, shelf_y + th * 0.46, cab_z - 0.10)))
 				bot_cols.append(med_palette[(si * 3 + mi + 2) % med_palette.size()])
+	# Add chilled vaccine vials inside the Vaccine Refrigerator shelves (0 extra DCs!)
+	for vsi in range(3):
+		var vy := 0.92 + float(vsi) * 0.34
+		for vi in range(5):
+			var vx := -2.65 - 0.24 + float(vi) * 0.12
+			bot_xforms.append(Transform3D(Basis.IDENTITY.scaled(Vector3(0.055, 0.11, 0.055)), Vector3(vx, vy + 0.055, -hd + 0.52)))
+			bot_cols.append(Color(0.30, 0.82, 0.96) if vi % 2 == 0 else Color(0.96, 0.98, 1.0))
 	_create_colored_box_multimesh("PharmacyMedBoxesMM", box_xforms, box_cols, 0.48)
 	_create_colored_cyl_multimesh("PharmacyMedBottlesMM", bot_xforms, bot_cols, 0.24)
-	_register_activity_slot("pharmacy", "pharmacy", Vector3(-4.1, 0.0, -3.45), PI)
+	_register_activity_slot("pharmacy", "pharmacy", Vector3(-5.10, 0.0, -4.45), PI)
+	_register_activity_slot("cabinet_check", "pharmacy", Vector3(-2.65, 0.0, -4.45), 0.0)
 
-	# 4. SW Doctor's Consultation Desk ("medical_checkup")
-	var doc_pos := Vector3(-4.2, 0.0, 1.65)
-	_add_box(doc_pos + Vector3(0.0, 0.74, 0.0), Vector3(1.98, 0.07, 0.94), m_oak, true, true)
-	_add_box(doc_pos + Vector3(-0.78, 0.37, 0.0), Vector3(0.34, 0.74, 0.86), m_cabinet, true, true)
-	_add_box(doc_pos + Vector3( 0.78, 0.37, 0.0), Vector3(0.34, 0.74, 0.86), m_cabinet, true, true)
-	# Medical files, desktop monitor, stainless tray & sculpted stethoscope
-	_add_box(doc_pos + Vector3(0.40, 0.80, -0.14), Vector3(0.40, 0.03, 0.28), m_cabinet, false, false)
-	_add_box(doc_pos + Vector3(-0.42, 0.94, -0.22), Vector3(0.46, 0.30, 0.04), m_dark, false, true)
-	_add_box(doc_pos + Vector3(-0.42, 0.79, -0.22), Vector3(0.10, 0.08, 0.08), m_steel, false, false)
-	_add_cylinder(doc_pos + Vector3(0.10, 0.795, 0.20), 0.11, 0.09, 0.035, m_steel, false, false)
-	# Stethoscope chestpiece & tubing on desk
-	_add_cylinder(doc_pos + Vector3(0.08, 0.818, 0.20), 0.028, 0.028, 0.015, m_steel, false, false)
-	_add_box(doc_pos + Vector3(0.18, 0.785, 0.26), Vector3(0.20, 0.012, 0.018), m_dark, false, false)
-	_add_box(doc_pos + Vector3(0.28, 0.785, 0.18), Vector3(0.018, 0.012, 0.18), m_dark, false, false)
-	_build_chair(doc_pos + Vector3(0.0, 0.0, 0.86), 0.0, m_steel, m_blue)
-	_build_stool(doc_pos + Vector3(0.0, 0.0, -0.82), m_steel, m_blue)
-	InteriorVisualUtils.add_potted_plant(_room_root, Vector3(-5.75, 0.0, 4.15), 0.95)
+	# ==========================================================================
+	# ZONE 3: EXAMINATION ROOM — PORTABLE ULTRASOUND + EXAM TABLE + DOCTOR DESK
+	# (doctor_desk, ultrasound_op, exam_patient)
+	# ==========================================================================
+	# Clean clinical half-height frosted partition framing the Examination Room (wide 2.2m open corridor entry!)
+	_add_box(Vector3(-5.95, 0.60, -2.18), Vector3(3.85, 1.20, 0.10), m_cabinet, true, false)
+	_add_box(Vector3(-5.95, 1.56, -2.18), Vector3(3.80, 0.72, 0.03), m_glass, false, false)
+	_add_box(Vector3(-5.95, 1.94, -2.18), Vector3(3.88, 0.05, 0.08), m_steel, false, false)
+
+	# Doctor's Consultation Desk ("medical_checkup")
+	var doc_pos := Vector3(-6.15, 0.0, -0.82)
+	_add_box(doc_pos + Vector3(0.0, 0.74, 0.0), Vector3(1.88, 0.07, 0.88), m_oak, true, false)
+	_add_box(doc_pos + Vector3(-0.74, 0.37, 0.0), Vector3(0.32, 0.74, 0.80), m_cabinet, true, false)
+	_add_box(doc_pos + Vector3( 0.74, 0.37, 0.0), Vector3(0.32, 0.74, 0.80), m_cabinet, true, false)
+	_add_box(doc_pos + Vector3(0.38, 0.80, -0.12), Vector3(0.38, 0.03, 0.26), m_sheet, false, false)
+	_add_box(doc_pos + Vector3(-0.40, 0.94, -0.20), Vector3(0.44, 0.28, 0.04), m_dark, false, false)
+	_add_box(doc_pos + Vector3(-0.40, 0.79, -0.20), Vector3(0.10, 0.08, 0.08), m_steel, false, false)
+	_add_cylinder(doc_pos + Vector3(0.10, 0.795, 0.18), 0.10, 0.085, 0.035, m_steel, false, false)
+	# Sculpted Stethoscope on Doctor's desk
+	_add_cylinder(doc_pos + Vector3(0.08, 0.818, 0.18), 0.028, 0.028, 0.015, m_steel, false, false)
+	_add_box(doc_pos + Vector3(0.18, 0.785, 0.24), Vector3(0.20, 0.012, 0.018), m_dark, false, false)
+	_add_box(doc_pos + Vector3(0.28, 0.785, 0.16), Vector3(0.018, 0.012, 0.18), m_dark, false, false)
+	_build_chair(doc_pos + Vector3(0.0, 0.0, 0.85), 0.0, m_steel, m_blanket, false)
+	_build_stool(doc_pos + Vector3(0.0, 0.0, -0.78), m_steel, m_blanket, false)
 
 	_register_interactable(
 		"medical_checkup",
 		"[E] Khám Sức Khỏe Quân Dân Y (Hồi 100% Thể lực)",
-		doc_pos + Vector3(0.35, 0.95, -0.25),
-		2.8
+		doc_pos + Vector3(0.45, 0.95, 0.15),
+		3.0
 	)
-	_register_activity_slot("doctor_desk", "read_book", doc_pos + Vector3(0.0, 0.0, 0.82), 0.0, 0.47)
+	_register_activity_slot("doctor_desk", "read_book", doc_pos + Vector3(0.0, 0.0, 0.85), 0.0, 0.47)
 
-	# 5. East Ward: 2 Detailed Hospital Beds + 2 Stainless IV Drip Stands + Light-Green Privacy Curtains + Live ECG
-	_build_hospital_bed(Vector3(4.65, 0.0, -2.75), m_steel, m_sheet, m_blanket)
-	_build_hospital_bed(Vector3(4.65, 0.0,  1.35), m_steel, m_sheet, m_blanket)
-	_build_iv_drip_stand(Vector3(5.68, 0.0, -3.55), m_steel, m_saline)
-	_build_iv_drip_stand(Vector3(5.68, 0.0,  0.55), m_steel, m_saline)
+	# Clinical Exam Table (mattress top strictly Y = 0.60, East pillow +X -> rot_y = +PI*0.5)
+	_build_exam_table(Vector3(-3.35, 0.0, 0.55), m_steel, m_blanket, m_sheet)
+	_register_activity_slot("exam_patient", "bed_rest", Vector3(-3.45, 0.60, 0.55), PI * 0.5)
 
-	# Ceiling-mounted stainless track + pleated light-green hospital privacy curtains (non-colliding!)
-	_add_box(Vector3(4.65, 2.86, -0.70), Vector3(3.30, 0.05, 0.05), m_steel, false, false)
-	for px: float in [-1.35, -0.90, -0.45, 0.0, 0.45, 0.90, 1.35]:
-		_add_cylinder(Vector3(4.65 + px, 1.72, -0.70 + (0.04 if absf(px) > 0.5 else -0.02)), 0.22, 0.24, 2.24, m_curtain, false, false)
+	# Portable Ultrasound Machine on wheeled cart directly North of Exam Table (0 SubViewport, CPU 256x192 screen!)
+	_build_ultrasound_machine(Vector3(-3.35, 0.0, -1.25), m_cabinet, m_dark, m_steel, m_teal, m_led)
+	_register_activity_slot("ultrasound_op", "examine_med", Vector3(-3.15, 0.0, -0.55), 0.0)
+	_register_interactable(
+		"ultrasound_exam",
+		"[E] Kiểm Tra Máy Siêu Âm Di Động 3.5 MHz & Bàn Khám",
+		Vector3(-3.35, 1.02, -1.05),
+		2.6
+	)
 
-	# Rolling Clinical Cart with Live ECG Heartbeat Monitor (512x320 @ 12 Hz) + MEDEVAC Air-Transfer Station
+	# ==========================================================================
+	# ZONE 4: 3-BED INPATIENT WARD + 3 IV STANDS + LIVE 512x320 CPU ECG + CRASH CART/O2
+	# (ward_bed_1..3 @ Y=0.60, ward_check_1, ward_check_2, iv_check, medevac_air_transfer)
+	# ==========================================================================
+	var ward_zs: Array[float] = [-4.15, -1.45, 1.25]
+	for bi in range(ward_zs.size()):
+		var bz: float = ward_zs[bi]
+		_build_hospital_bed(Vector3(6.15, 0.0, bz), m_steel, m_sheet, m_blanket, false)
+		_build_iv_drip_stand(Vector3(7.24, 0.0, bz - 0.78), m_steel, m_glass, false)
+		_register_activity_slot("ward_bed_%d" % (bi + 1), "bed_rest", Vector3(6.05, 0.60, bz), PI * 0.5)
+
+	# Overhead stainless privacy curtain tracks & pleated light-green curtains separating the 3 beds (non-colliding!)
+	for cz: float in [-2.80, -0.10]:
+		_add_box(Vector3(6.15, 2.90, cz), Vector3(3.30, 0.05, 0.05), m_steel, false, false)
+		for px: float in [-1.35, -0.90, -0.45, 0.0, 0.45, 0.90, 1.35]:
+			_add_cylinder(Vector3(6.15 + px, 1.76, cz + (0.04 if absf(px) > 0.5 else -0.02)), 0.22, 0.24, 2.24, m_curtain, false, false)
+
+	# Rolling Clinical Cart with PURE CPU 512x320 Live ECG Monitor (0 SubViewport!) + MEDEVAC Hotline
 	var ecg_stand := Node3D.new()
 	ecg_stand.name = "ECGMonitorStand"
-	ecg_stand.position = Vector3(2.80, 0.0, -1.65)
-	ecg_stand.rotation.y = -0.68
+	ecg_stand.position = Vector3(3.25, 0.0, -2.75)
+	ecg_stand.rotation.y = -0.58
 	_room_root.add_child(ecg_stand)
-	_add_box_to(ecg_stand, Vector3(0.0, 0.56, 0.0), Vector3(0.56, 1.12, 0.44), m_cabinet, true, true)
-	_add_box_to(ecg_stand, Vector3(0.0, 1.38, 0.0), Vector3(0.78, 0.54, 0.16), m_dark, false, true)
-	# Compact MEDEVAC red-cross transfer clipboard & VHF aviation hotline handset on cart shelf (0 extra lights)
+	_add_box_to(ecg_stand, Vector3(0.0, 0.56, 0.0), Vector3(0.58, 1.12, 0.44), m_cabinet, true, false)
+	_add_box_to(ecg_stand, Vector3(0.0, 1.38, 0.0), Vector3(0.80, 0.54, 0.16), m_dark, false, false)
+	# MEDEVAC red-cross clipboard & VHF aviation hotline handset on cart shelf
 	_add_box_to(ecg_stand, Vector3(-0.14, 1.135, 0.16), Vector3(0.24, 0.025, 0.16), m_red, false, false)
 	_add_box_to(ecg_stand, Vector3(-0.14, 1.150, 0.16), Vector3(0.10, 0.008, 0.03), m_cabinet, false, false)
 	_add_box_to(ecg_stand, Vector3(-0.14, 1.150, 0.16), Vector3(0.03, 0.008, 0.10), m_cabinet, false, false)
 	_add_box_to(ecg_stand, Vector3( 0.18, 1.160, 0.15), Vector3(0.10, 0.075, 0.09), m_dark, false, false)
 	_add_cylinder_to(ecg_stand, Vector3(0.20, 1.245, 0.14), 0.008, 0.008, 0.14, m_steel, false, false)
-	_attach_subviewport_screen(
-		ecg_stand,
-		"ECGMonitor",
-		ECGMonitorCanvas.new(),
-		Vector2i(512, 320),
-		Vector2(0.70, 0.46),
-		Vector3(0.0, 1.38, 0.09),
-		0.0,
-		0.083,
-		"ecg"
-	)
+	_build_cpu_ecg_screen(ecg_stand, Vector2(0.72, 0.46), Vector3(0.0, 1.38, 0.09))
+
 	_register_interactable(
 		"medevac_air_transfer",
 		"[E] Xác Nhận Chuyển Tuyến Cấp Cứu Đường Không MEDEVAC -> C-295M",
-		Vector3(2.80, 1.10, -1.65),
+		Vector3(3.25, 1.10, -2.75),
 		3.2
 	)
 	_update_medevac_prompt(true)
 
-	# Patient consultation chair beside Bed 1 (seated patient fish_7 faces Doctor cleanly, zero air-sitting!)
-	_build_chair(Vector3(3.18, 0.0, -2.75), PI * 0.5, m_steel, m_blue)
-	_register_activity_slot("bed_1", "sit_chair", Vector3(3.18, 0.0, -2.75), PI * 0.5, 0.47)
-	# Bed 2 mattress top at Y=0.60, head resting cleanly on East pillow (+X via rot_y = +PI*0.5)!
-	_register_activity_slot("bed_2", "bed_rest", Vector3(4.55, 0.60,  1.35), PI * 0.5)
-	# Additional standing clinical rounds slots + Wall Duty-Roster Board + extra potted greenery!
-	_register_activity_slot("cabinet_check", "pharmacy", Vector3(-2.65, 0.0, -3.45), 0.0, 0.0)
-	_register_activity_slot("ward_check", "examine_med", Vector3(2.35, 0.0, -0.45), -PI * 0.5, 0.0)
-	_build_duty_roster_board(Vector3(3.25, 2.10, -hd + 0.05), 0.0, 1.75, 1.08, m_steel, m_cabinet, m_blue, m_red)
-	InteriorVisualUtils.add_potted_plant(_room_root, Vector3(2.45, 0.0, 4.15), 0.88)
+	# Emergency Crash Cart + Defibrillator + Twin Teal Medical Oxygen Tanks
+	_build_crash_cart_and_o2(Vector3(3.30, 0.0, 0.15), m_red, m_cabinet, m_steel, m_dark, m_teal, m_led)
 
-	# 6. Clean Clinical LED Ceiling Panels + Bright Unshadowed Daylight Fill Lights (Metal 60 FPS!)
-	for lx: float in [-3.2, 3.2]:
-		_add_box(Vector3(lx, h - 0.04, -0.85), Vector3(1.15, 0.06, 0.34), m_led, false, false)
-	_add_box(Vector3(0.0, h - 0.04, 2.25), Vector3(1.15, 0.06, 0.34), m_led, false, false)
+	# Ward nursing/rounds activity slots
+	_register_activity_slot("ward_check_1", "examine_med", Vector3(4.35, 0.0, -4.15), -PI * 0.5)
+	_register_activity_slot("ward_check_2", "examine_med", Vector3(4.35, 0.0, -1.45), -PI * 0.5)
+	_register_activity_slot("iv_check", "examine_med", Vector3(4.50, 0.0, 1.25), -PI * 0.5)
+	_build_duty_roster_board(Vector3(3.65, 2.15, -hd + 0.05), 0.0, 1.85, 1.08, m_steel, m_cabinet, m_teal, m_red)
 
-	InteriorVisualUtils.add_fill_omni_light(_room_root, Vector3(-3.2, h - 0.48, -0.75), Color(0.96, 0.99, 1.0), 1.18, 14.5, 1.05)
-	InteriorVisualUtils.add_fill_omni_light(_room_root, Vector3( 3.2, h - 0.48, -0.75), Color(0.96, 0.99, 1.0), 1.18, 14.5, 1.05)
-	InteriorVisualUtils.add_fill_omni_light(_room_root, Vector3( 0.0, 2.30,  2.40), Color(0.95, 0.98, 1.0), 0.62, 13.0, 1.05)
+	# ==========================================================================
+	# ZONE 5: MEDEVAC STRETCHER BAY (SE: stretcher_prep)
+	# ==========================================================================
+	# High-visibility clinical transfer bay border right beside South Exit Door for rapid C-295M rollout!
+	_add_box(Vector3(5.25, 0.006, 3.05), Vector3(4.30, 0.012, 0.09), m_red, false, false)
+	_add_box(Vector3(5.25, 0.006, 5.55), Vector3(4.30, 0.012, 0.09), m_red, false, false)
+	_add_box(Vector3(3.15, 0.006, 4.30), Vector3(0.09, 0.012, 2.58), m_red, false, false)
+	_add_box(Vector3(7.35, 0.006, 4.30), Vector3(0.09, 0.012, 2.58), m_red, false, false)
+	_build_medevac_stretcher(Vector3(5.25, 0.0, 4.35), m_steel, m_red, m_blanket, m_dark, m_teal)
+	# Wall-mounted Emergency Trauma Supply Box on SE East wall
+	_add_box(Vector3(hw - 0.16, 1.55, 4.35), Vector3(0.24, 0.72, 0.96), m_cabinet, false, false)
+	_add_box(Vector3(hw - 0.29, 1.55, 4.35), Vector3(0.02, 0.24, 0.08), m_red, false, false)
+	_add_box(Vector3(hw - 0.29, 1.55, 4.35), Vector3(0.02, 0.08, 0.24), m_red, false, false)
+	_register_activity_slot("stretcher_prep", "examine_med", Vector3(5.25, 0.0, 3.25), PI)
+
+	# 2 Shared-material Tropical Potted Plants (only 2 DCs total across room!)
+	_build_shared_potted_plant(Vector3(-2.15, 0.0, 5.15), 0.92, m_oak)
+	_build_shared_potted_plant(Vector3( 2.15, 0.0, 5.15), 0.92, m_oak)
+
+	# 2 Merged-Blade Ceiling Fans (strictly 1 DC each, no_batch=true on rotor!) + Clean Clinical LED Panels + Shadowless Daylight Fill
+	_ceiling_fans.append(_build_batched_ceiling_fan(Vector3(-4.10, h, -0.35), m_cabinet, m_steel))
+	_ceiling_fans.append(_build_batched_ceiling_fan(Vector3( 4.10, h, -0.35), m_cabinet, m_steel))
+	for lx: float in [-4.2, 0.0, 4.2]:
+		_add_box(Vector3(lx, h - 0.04, -3.15), Vector3(1.25, 0.05, 0.32), m_led, false, false)
+		_add_box(Vector3(lx, h - 0.04,  2.85), Vector3(1.25, 0.05, 0.32), m_led, false, false)
+
+	InteriorVisualUtils.add_fill_omni_light(_room_root, Vector3(-4.2, h - 0.48, -0.75), Color(0.96, 0.99, 1.0), 1.24, 16.5, 1.05)
+	InteriorVisualUtils.add_fill_omni_light(_room_root, Vector3( 4.2, h - 0.48, -0.75), Color(0.96, 0.99, 1.0), 1.24, 16.5, 1.05)
+	InteriorVisualUtils.add_fill_omni_light(_room_root, Vector3( 0.0, 2.35,  3.10), Color(0.95, 0.98, 1.0), 0.68, 15.0, 1.05)
 
 
 # ==============================================================================
-# VARIANT 2: TRUONG TIEU HOC TRUONG SA ("school", 14m x 10m x 3.8m)
+# VARIANT 2: TRUONG TIEU HOC & THCS TRUONG SA ("school", 16m x 11.5m x 3.8m)
+# West Wing: Khoi Tieu Hoc (8 seats, Co Thu) | East Wing: Khoi THCS (6 seats, Thay Quan)
 # ==============================================================================
 func _build_school() -> void:
-	var w := 14.0
-	var d := 10.0
+	var w := 16.0
+	var d := 11.5
 	var h := 3.8
 	var hw := w * 0.5
 	var hd := d * 0.5
@@ -1027,151 +1094,246 @@ func _build_school() -> void:
 		Color(0.78, 0.88, 0.95),
 		Color(0.98, 0.97, 0.92),
 		0.64,
-		0.28,
+		0.26,
 		0.05
 	)
 	if sc_env != null and sc_env.environment != null:
 		sc_env.environment.ambient_light_energy = 0.64
 		sc_env.environment.ambient_light_color = Color(0.98, 0.97, 0.92)
 
-	# 100% PBR Cheerful Classroom Materials
-	var m_floor := InteriorVisualUtils.make_pbr_mat("tile_floor_vn", Color(0.92, 0.88, 0.78), Vector3(0.58, 0.58, 0.58), 0.48, 0.54)
-	var m_wall := InteriorVisualUtils.make_pbr_mat("stucco_cream", Color(0.97, 0.94, 0.84), Vector3(0.38, 0.38, 0.38), 0.28, 0.90)
-	var m_dado := InteriorVisualUtils.make_pbr_mat("stucco_white", Color(0.74, 0.87, 0.94), Vector3(0.42, 0.42, 0.42), 0.22, 0.78)
-	var m_ceil := InteriorVisualUtils.make_pbr_mat("stucco_white", Color(0.97, 0.97, 0.95), Vector3(0.30, 0.30, 0.30), 0.16, 0.94)
-	var m_wood := InteriorVisualUtils.make_pbr_mat("wood_deck", Color(0.88, 0.70, 0.48), Vector3(0.55, 0.55, 0.55), 0.46, 0.58)
-	var m_wood_d := InteriorVisualUtils.make_pbr_mat("wood_interior", Color(0.72, 0.54, 0.38), Vector3(0.55, 0.55, 0.55), 0.52, 0.56)
-	var m_steel := InteriorVisualUtils.make_pbr_mat("naval_steel", Color(0.36, 0.42, 0.48), Vector3(0.60, 0.60, 0.60), 0.28, 0.45, 0.35)
+	# Tight 11-material Classroom PBR Palette (all props cast_shadow=false -> ~18 DC after batching!)
+	var m_floor := InteriorVisualUtils.make_pbr_mat("tile_floor_vn", Color(0.92, 0.88, 0.78), Vector3(0.56, 0.56, 0.56), 0.44, 0.52)
+	var m_wall := InteriorVisualUtils.make_pbr_mat("stucco_cream", Color(0.97, 0.94, 0.85), Vector3(0.38, 0.38, 0.38), 0.24, 0.90)
+	var m_dado := InteriorVisualUtils.make_pbr_mat("stucco_white", Color(0.74, 0.87, 0.94), Vector3(0.42, 0.42, 0.42), 0.20, 0.78)
+	var m_wood := InteriorVisualUtils.make_pbr_mat("wood_deck", Color(0.88, 0.70, 0.48), Vector3(0.55, 0.55, 0.55), 0.44, 0.58)
+	var m_wood_d := InteriorVisualUtils.make_pbr_mat("wood_interior", Color(0.72, 0.54, 0.38), Vector3(0.55, 0.55, 0.55), 0.48, 0.56)
+	var m_steel := InteriorVisualUtils.make_pbr_mat("naval_steel", Color(0.36, 0.42, 0.48), Vector3(0.60, 0.60, 0.60), 0.26, 0.45, 0.35)
 	var m_gold := WorldBuilderUtils.get_mat("gold")
 	var m_paper := InteriorVisualUtils.make_fabric_mat(Color(0.96, 0.97, 0.98), 0.85)
-	var m_red := _gloss_mat("sc_red", Color(0.84, 0.18, 0.18), 0.55, 0.0)
+	var m_red := _gloss_mat("sc_red", Color(0.84, 0.18, 0.18), 0.52, 0.0)
 	var m_blue := _gloss_mat("sc_blue", Color(0.16, 0.48, 0.80), 0.42, 0.0)
-	var m_green := _gloss_mat("sc_green", Color(0.24, 0.62, 0.28), 0.64, 0.0)
-	var m_ink := _gloss_mat("sc_ink", Color(0.10, 0.14, 0.32), 0.22, 0.10)
-	var m_yellow := _gloss_mat("sc_yellow", Color(0.94, 0.80, 0.24), 0.56, 0.0)
+	var m_green := _gloss_mat("sc_green", Color(0.24, 0.62, 0.28), 0.62, 0.0)
+	var m_yellow := _gloss_mat("sc_yellow", Color(0.94, 0.80, 0.24), 0.54, 0.0)
 
-	# 1. Sealed Classroom Shell + Sky-Blue Dado + Sunlit Scenic Coastal Windows w/ Sunbeams!
-	_build_room_shell(w, d, h, m_floor, m_wall, m_ceil, m_wood_d)
+	# 1. Sealed Dual-Wing Classroom Shell (16m x 11.5m x 3.8m) + Sky-Blue Dado
+	_build_room_shell(w, d, h, m_floor, m_wall, m_wall, m_wood_d)
 	_add_box(Vector3(0.0, 0.52, -hd + 0.022), Vector3(w - 0.1, 1.04, 0.044), m_dado, false, false)
 	_add_box(Vector3(-hw + 0.022, 0.52, 0.0), Vector3(0.044, 1.04, d - 0.1), m_dado, false, false)
 	_add_box(Vector3( hw - 0.022, 0.52, 0.0), Vector3(0.044, 1.04, d - 0.1), m_dado, false, false)
-	for wz: float in [-2.05, 0.45, 2.85]:
-		InteriorVisualUtils.add_scenic_window(
-			_room_root, Vector3(-hw + 0.02, 2.02, wz), PI * 0.5, 1.72, 1.34,
-			Color(0.84, 0.92, 0.96), 1, true, true, true, m_wood_d
-		)
-		InteriorVisualUtils.add_scenic_window(
-			_room_root, Vector3(hw - 0.02, 2.02, wz), -PI * 0.5, 1.72, 1.34,
-			Color(0.84, 0.92, 0.96), 0, true, true, true, m_wood_d
-		)
 
-	# 2. Verified Forward-Facing SpawnPoint & South Exit Door (-basis.z = North straight down central aisle!)
-	_spawn_point.transform = Transform3D(Basis.IDENTITY, Vector3(0.0, 0.08, hd - 2.00))
-	_build_exit_door(Vector3(0.0, 0.0, hd - 0.05), 1.55, 2.25, m_wood_d, m_gold)
+	# Architectural Open-Arch Center Wing Divider separating North Front Teaching Zones (leaves central corridor Z in [-2.2..+5.5] 100% unobstructed!)
+	_add_box(Vector3(0.0, 1.35, -4.05), Vector3(0.18, 2.70, 3.30), m_wall, true, false, "WingFrontDivider")
+	_add_box(Vector3(0.0, 0.52, -4.05), Vector3(0.22, 1.04, 3.30), m_dado, false, false)
+	_add_box(Vector3(0.0, 1.90, -2.35), Vector3(0.24, 3.80, 0.24), m_wood_d, true, false)
+	_add_box(Vector3(0.0, h - 0.18, 0.0), Vector3(0.24, 0.36, d - 0.1), m_wood_d, false, false)
 
-	# 3. North Front Teaching Wall: Crisp Chalkboard + Portrait of Bac Ho + 5 Dieu Bac Ho + Vietnam Map!
-	InteriorVisualUtils.add_framed_artwork(
-		_room_root, Vector3(0.0, 1.72, -hd + 0.04), 0.0, Vector2(3.40, 1.70),
-		"interiors/civilian/school_chalkboard.png", m_wood_d, 0.06
+	# Sunlit Coastal Windows (West Primary Wing + East Middle School Wing)
+	InteriorVisualUtils.add_scenic_window(
+		_room_root, Vector3(-hw + 0.02, 2.02, 0.25), PI * 0.5, 2.60, 1.36,
+		Color(0.84, 0.92, 0.96), 1, false, false, true, m_wood_d
 	)
-	# Protruding wooden chalk tray + white/yellow chalk sticks + felt board duster
-	_add_box(Vector3(0.0, 0.84, -hd + 0.14), Vector3(3.52, 0.06, 0.16), m_wood, false, true)
-	for cx: float in [-0.72, -0.56, 0.48]:
-		_add_box(Vector3(cx, 0.885, -hd + 0.15), Vector3(0.085, 0.018, 0.018), m_paper, false, false)
-	_add_box(Vector3(0.64, 0.885, -hd + 0.15), Vector3(0.08, 0.018, 0.018), m_yellow, false, false)
-	_add_box(Vector3(-1.12, 0.895, -hd + 0.15), Vector3(0.18, 0.048, 0.065), m_wood_d, false, false)
-
-	# Portrait of Ho Chi Minh centered proudly above chalkboard
-	InteriorVisualUtils.add_framed_artwork(
-		_room_root, Vector3(0.0, 3.16, -hd + 0.04), 0.0, Vector2(0.76, 0.95),
-		"interiors/civilian/portrait_bac_ho.png", m_gold, 0.08
+	InteriorVisualUtils.add_scenic_window(
+		_room_root, Vector3(hw - 0.02, 2.02, 1.85), -PI * 0.5, 2.40, 1.36,
+		Color(0.84, 0.92, 0.96), 0, false, false, true, m_wood_d
 	)
-	# Left front wall: Iconic "5 Dieu Bac Ho Day" crimson-gold plaque
+
+	# Forward-Facing SpawnPoint & South Exit Door (-basis.z = North straight down central corridor!)
+	_spawn_point.transform = Transform3D(Basis.IDENTITY, Vector3(0.0, 0.08, hd - 1.85))
+	_build_exit_door(Vector3(0.0, 0.0, hd - 0.05), 1.65, 2.25, m_wood_d, m_gold)
+
+	# Shared Bac Ho Portrait material (1 DC for both wings!)
+	var bac_ho_tex := WorldBuilderUtils.load_tex("interiors/civilian/portrait_bac_ho.png")
+	var m_bac_ho := StandardMaterial3D.new()
+	m_bac_ho.albedo_color = Color(0.95, 0.95, 0.95)
+	m_bac_ho.albedo_texture = bac_ho_tex
+	m_bac_ho.roughness = 0.42
+	if bac_ho_tex != null:
+		m_bac_ho.emission_enabled = true
+		m_bac_ho.emission_texture = bac_ho_tex
+		m_bac_ho.emission_energy_multiplier = 0.08
+	_owned_materials.append(m_bac_ho)
+
+	# ==========================================================================
+	# WEST WING — KHOI TIEU HOC (PRIMARY: 4 double desks = 8 seats pri_desk_1..8, Co Thu teacher podium)
+	# ==========================================================================
+	# Green Chalkboard "LỚP TIỂU HỌC" (CPU ImageTexture, 0 SubViewport) + chalk tray + chalk & duster
+	_add_cpu_framed_board(
+		Vector3(-4.15, 1.68, -hd + 0.04),
+		0.0,
+		Vector2(3.30, 1.48),
+		_create_chalkboard_texture("LỚP TIỂU HỌC", [
+			"TUẦN 12 · TẬP ĐỌC: EM YÊU BIỂN ĐẢO QUÊ HƯƠNG",
+			"TOÁN: 45 + 38 = 83    |    120 - 45 = 75",
+			"CÔ THƯ NHẮC: GIỮ VỞ SẠCH · CHỮ ĐẸP · YÊU TRƯỜNG SA!",
+		]),
+		m_wood_d
+	)
+	_add_box(Vector3(-4.15, 0.90, -hd + 0.14), Vector3(3.40, 0.06, 0.16), m_wood, false, false)
+	for cx_c: float in [-4.85, -4.68, -3.55]:
+		_add_box(Vector3(cx_c, 0.945, -hd + 0.15), Vector3(0.085, 0.018, 0.018), m_paper, false, false)
+	_add_box(Vector3(-3.38, 0.945, -hd + 0.15), Vector3(0.08, 0.018, 0.018), m_yellow, false, false)
+	_add_box(Vector3(-5.25, 0.955, -hd + 0.15), Vector3(0.18, 0.048, 0.065), m_wood_d, false, false)
+
+	# Portrait of Bac Ho above Primary chalkboard + "5 Dieu Bac Ho Day" on NW wall
+	_add_shared_framed_panel(Vector3(-4.15, 3.06, -hd + 0.04), 0.0, Vector2(0.66, 0.82), m_bac_ho, m_gold)
 	InteriorVisualUtils.add_framed_artwork(
-		_room_root, Vector3(-4.25, 2.02, -hd + 0.04), 0.0, Vector2(1.44, 1.80),
+		_room_root, Vector3(-6.85, 1.98, -hd + 0.04), 0.0, Vector2(1.26, 1.58),
 		"interiors/civilian/school_5_dieu_bac_ho.png", m_gold, 0.07
 	)
-	# Right front wall: Colorful Vietnam Map (Ha Noi, TP.HCM, Hoang Sa & Truong Sa)
-	InteriorVisualUtils.add_framed_artwork(
-		_room_root, Vector3(4.25, 2.02, -hd + 0.04), 0.0, Vector2(1.36, 2.04),
-		"interiors/civilian/school_vietnam_map.png", m_wood_d, 0.06
-	)
 
-	# 4. Teacher's Wooden Podium & Desk with Spinning 3D Globe ("inspect_class")
-	_add_box(Vector3(0.0, 0.08, -3.72), Vector3(5.80, 0.16, 1.65), m_wood, true, true, "TeacherPodium")
-	var tdesk := Vector3(1.95, 0.16, -3.55)
-	_add_box(tdesk + Vector3(0.0, 0.39, 0.0), Vector3(1.50, 0.78, 0.72), m_wood_d, true, true)
-	_add_box(tdesk + Vector3(0.0, 0.79, 0.0), Vector3(1.58, 0.05, 0.78), m_wood, false, true)
-	_add_box(tdesk + Vector3(-0.38, 0.84, 0.05), Vector3(0.36, 0.05, 0.25), m_red, false, false)
-	_add_box(tdesk + Vector3(-0.38, 0.87, 0.05), Vector3(0.32, 0.02, 0.22), m_paper, false, false)
-	_add_cylinder(tdesk + Vector3(-0.02, 0.825, 0.16), 0.008, 0.006, 0.60, m_wood_d, false, false).rotation.z = PI * 0.5
-	_build_chair(tdesk + Vector3(0.0, 0.0, -0.68), PI, m_wood_d, m_wood)
+	# Co Thu Teacher Podium & Desk with Spinning 3D Globe ("teacher", "inspect_class")
+	_add_box(Vector3(-4.20, 0.08, -4.15), Vector3(4.60, 0.16, 1.55), m_wood, true, false, "PrimaryTeacherPodium")
+	var p_tdesk := Vector3(-2.70, 0.16, -3.95)
+	_add_box(p_tdesk + Vector3(0.0, 0.39, 0.0), Vector3(1.42, 0.78, 0.68), m_wood_d, true, false)
+	_add_box(p_tdesk + Vector3(0.0, 0.79, 0.0), Vector3(1.50, 0.05, 0.74), m_wood, false, false)
+	_add_box(p_tdesk + Vector3(-0.34, 0.84, 0.04), Vector3(0.34, 0.05, 0.24), m_red, false, false)
+	_add_box(p_tdesk + Vector3(-0.34, 0.87, 0.04), Vector3(0.30, 0.02, 0.20), m_paper, false, false)
+	_add_cylinder(p_tdesk + Vector3(-0.02, 0.825, 0.14), 0.008, 0.006, 0.56, m_wood_d, false, false).rotation.z = PI * 0.5
+	_build_chair(p_tdesk + Vector3(0.0, 0.0, -0.64), PI, m_wood_d, m_wood, false)
 
-	# Spinning 3D Desktop Globe (Qua Dia Cau) on Teacher's Desk!
-	var globe_base := tdesk + Vector3(0.46, 0.82, 0.04)
-	_add_cylinder(globe_base + Vector3(0.0, 0.025, 0.0), 0.09, 0.11, 0.05, m_wood_d, false, false)
-	_add_cylinder(globe_base + Vector3(0.0, 0.12, 0.0), 0.016, 0.016, 0.16, m_gold, false, false)
-	# Brass meridian half-frame
-	_add_box(globe_base + Vector3(-0.155, 0.30, 0.0), Vector3(0.016, 0.32, 0.016), m_gold, false, false)
+	# Spinning 3D Desktop Globe on Co Thu's Desk (strict no_batch on rotor!)
+	var globe_base := p_tdesk + Vector3(0.42, 0.82, 0.04)
+	_add_cylinder(globe_base + Vector3(0.0, 0.025, 0.0), 0.085, 0.105, 0.05, m_wood_d, false, false)
+	_add_cylinder(globe_base + Vector3(0.0, 0.12, 0.0), 0.015, 0.015, 0.16, m_gold, false, false)
+	_add_box(globe_base + Vector3(-0.145, 0.30, 0.0), Vector3(0.016, 0.30, 0.016), m_gold, false, false)
 	var g_pivot := Node3D.new()
 	g_pivot.name = "DesktopGlobeRotor"
+	g_pivot.set_meta("no_batch", true)
 	g_pivot.position = globe_base + Vector3(0.0, 0.30, 0.0)
-	g_pivot.rotation.z = 0.38  # Authentic 23.5 deg axial tilt
+	g_pivot.rotation.z = 0.38
 	_room_root.add_child(g_pivot)
 	var sm := SphereMesh.new()
-	sm.radius = 0.145
-	sm.height = 0.29
-	sm.radial_segments = 16
-	sm.rings = 10
+	sm.radius = 0.14
+	sm.height = 0.28
+	sm.radial_segments = 14
+	sm.rings = 8
 	sm.material = m_blue
 	var g_mi := MeshInstance3D.new()
 	g_mi.mesh = sm
-	g_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	g_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	g_pivot.add_child(g_mi)
-	for patch_pos: Vector3 in [
-		Vector3(0.11, 0.05, 0.04),
-		Vector3(-0.11, -0.02, 0.06),
-		Vector3(0.02, 0.04, -0.12),
-		Vector3(0.06, -0.08, 0.09),
-	]:
-		_add_box_to(g_pivot, patch_pos, Vector3(0.085, 0.095, 0.065), m_green, false, false)
+	var g_land := _build_merged_box_mesh([
+		[Vector3(0.105, 0.05, 0.04), Vector3(0.08, 0.09, 0.06)],
+		[Vector3(-0.105, -0.02, 0.06), Vector3(0.08, 0.09, 0.06)],
+		[Vector3(0.02, 0.04, -0.115), Vector3(0.08, 0.09, 0.06)],
+		[Vector3(0.06, -0.08, 0.085), Vector3(0.08, 0.09, 0.06)],
+	], m_green)
+	var gl_mi := MeshInstance3D.new()
+	gl_mi.mesh = g_land
+	gl_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	g_pivot.add_child(gl_mi)
 	_globe_rotor = g_pivot
 
-	_register_interactable("inspect_class", "[E] Thăm lớp học & Trò chuyện cùng các em nhỏ", Vector3(0.95, 1.05, -3.40), 3.0)
-	_register_activity_slot("teacher", "teach", Vector3(0.0, 0.16, -3.55), PI)
+	_register_activity_slot("teacher", "teach", Vector3(-4.35, 0.16, -3.95), PI)
+	_register_interactable("inspect_class", "[E] Thăm Lớp Tiểu Học (Cô Thư) & Trò Chuyện Cùng Các Em Nhỏ", Vector3(-2.15, 1.05, -3.45), 3.4)
 
-	# 5. 6 Detailed Wooden Student Desks & Benches (2 columns x 3 rows, 2.2m clear central aisle!)
-	var desk_idx := 1
-	var row_zs: Array[float] = [-1.55, 0.05, 1.65]
-	var col_xs: Array[float] = [-3.40, 3.40]
+	# 4 Double Primary Desks = 8 Student Seats (pri_desk_1..8) in 2 columns x 2 rows
 	var book_mats: Array[Material] = [m_red, m_blue, m_green, m_yellow]
-	for rz: float in row_zs:
-		for cx: float in col_xs:
-			_build_student_desk_pair(
+	var pri_cols: Array[float] = [-6.05, -2.85]
+	var pri_rows: Array[float] = [-1.25, 0.95]
+	var pri_seat_idx := 1
+	var pri_desk_n := 0
+	for rz: float in pri_rows:
+		for cx: float in pri_cols:
+			_build_student_desk_pair_sized(
 				Vector3(cx, 0.0, rz),
-				m_wood, m_wood_d, m_steel, m_paper, m_ink,
-				book_mats[desk_idx % book_mats.size()],
-				book_mats[(desk_idx + 1) % book_mats.size()]
+				1.56, 0.48, 0.68, 0.42,
+				m_wood, m_wood_d, m_steel, m_paper,
+				book_mats[pri_desk_n % book_mats.size()],
+				book_mats[(pri_desk_n + 1) % book_mats.size()]
 			)
-			_register_activity_slot("desk_%d" % desk_idx, "study_class", Vector3(cx, 0.0, rz + 0.45), 0.0, 0.445)
-			desk_idx += 1
+			_register_activity_slot("pri_desk_%d" % pri_seat_idx, "study_class", Vector3(cx - 0.38, 0.0, rz + 0.45), 0.0, 0.445)
+			pri_seat_idx += 1
+			_register_activity_slot("pri_desk_%d" % pri_seat_idx, "study_class", Vector3(cx + 0.38, 0.0, rz + 0.45), 0.0, 0.445)
+			pri_seat_idx += 1
+			pri_desk_n += 1
 
-	# Potted plants framing back corners + Classroom Duty-Roster & Star Board + teacher aisle stroll slot!
-	InteriorVisualUtils.add_potted_plant(_room_root, Vector3(-6.15, 0.0, 4.10), 0.95)
-	InteriorVisualUtils.add_potted_plant(_room_root, Vector3( 6.15, 0.0, 4.10), 0.95)
-	_build_duty_roster_board(Vector3(-3.85, 2.02, hd - 0.05), PI, 1.85, 1.10, m_wood_d, m_paper, m_blue, m_red)
-	_register_activity_slot("aisle_check", "teach", Vector3(0.0, 0.0, 0.05), PI, 0.0)
+	# ==========================================================================
+	# EAST WING — KHOI TRUNG HOC CO SO (MIDDLE SCHOOL: 3 large double desks = 6 seats ms_desk_1..6, Thay Quan ms_teacher)
+	# ==========================================================================
+	# Green Chalkboard "LỚP TRUNG HỌC CƠ SỞ" (CPU ImageTexture, 0 SubViewport) + chalk tray
+	_add_cpu_framed_board(
+		Vector3(4.15, 1.68, -hd + 0.04),
+		0.0,
+		Vector2(3.30, 1.48),
+		_create_chalkboard_texture("LỚP TRUNG HỌC CƠ SỞ", [
+			"ĐỊA LÝ 8: CHỦ QUYỀN QUẦN ĐẢO HOÀNG SA - TRƯỜNG SA",
+			"TOÁN 9: A^2 + B^2 = C^2  |  KHOA HỌC: HỆ MẶT TRỜI",
+			"THẦY QUÂN: HỌC TỐT KHOA HỌC · VỮNG BƯỚC TƯƠNG LAI!",
+		]),
+		m_wood_d
+	)
+	_add_box(Vector3(4.15, 0.90, -hd + 0.14), Vector3(3.40, 0.06, 0.16), m_wood, false, false)
+	for cx_m: float in [3.45, 3.62, 4.75]:
+		_add_box(Vector3(cx_m, 0.945, -hd + 0.15), Vector3(0.085, 0.018, 0.018), m_paper, false, false)
+	_add_box(Vector3(4.92, 0.945, -hd + 0.15), Vector3(0.08, 0.018, 0.018), m_yellow, false, false)
+	_add_box(Vector3(3.05, 0.955, -hd + 0.15), Vector3(0.18, 0.048, 0.065), m_wood_d, false, false)
 
-	# 6. 2 Spinning 3-Blade Ceiling Fans + Warm-White LED Fixtures + Bright Unshadowed Fill Lights (Metal 60 FPS!)
-	_ceiling_fans.append(InteriorVisualUtils.add_ceiling_fan(_room_root, Vector3(-2.9, h, -0.1), m_wood_d, m_steel))
-	_ceiling_fans.append(InteriorVisualUtils.add_ceiling_fan(_room_root, Vector3( 2.9, h, -0.1), m_wood_d, m_steel))
-	InteriorVisualUtils.add_ceiling_fixture(_room_root, Vector3(-3.0, h, -2.4), Color(0.99, 0.98, 0.94), 0.30, 2.2)
-	InteriorVisualUtils.add_ceiling_fixture(_room_root, Vector3( 3.0, h, -2.4), Color(0.99, 0.98, 0.94), 0.30, 2.2)
-	InteriorVisualUtils.add_ceiling_fixture(_room_root, Vector3( 0.0, h,  2.4), Color(0.99, 0.98, 0.94), 0.30, 2.1)
+	# Portrait of Bac Ho above Middle School chalkboard + Spratly Sea-Island Map (NE North wall)
+	_add_shared_framed_panel(Vector3(4.15, 3.06, -hd + 0.04), 0.0, Vector2(0.66, 0.82), m_bac_ho, m_gold)
+	InteriorVisualUtils.add_framed_artwork(
+		_room_root, Vector3(6.85, 1.98, -hd + 0.04), 0.0, Vector2(1.30, 1.92),
+		"interiors/civilian/school_vietnam_map.png", m_wood_d, 0.06
+	)
 
-	InteriorVisualUtils.add_fill_omni_light(_room_root, Vector3(-3.1, h - 0.55, -0.75), Color(0.99, 0.98, 0.94), 1.25, 15.0, 1.05)
-	InteriorVisualUtils.add_fill_omni_light(_room_root, Vector3( 3.1, h - 0.55, -0.75), Color(0.99, 0.98, 0.94), 1.25, 15.0, 1.05)
-	InteriorVisualUtils.add_fill_omni_light(_room_root, Vector3( 0.0, 2.30,  2.35), Color(0.97, 0.98, 0.96), 0.62, 14.0, 1.05)
+	# Solar System Educational Board on East Wall of Middle School Wing (512x256 CPU ImageTexture!)
+	_add_cpu_framed_board(
+		Vector3(hw - 0.04, 2.02, -1.65),
+		-PI * 0.5,
+		Vector2(2.45, 1.24),
+		_create_solar_system_texture(),
+		m_wood_d
+	)
+
+	# Thay Quan Teacher Podium & Desk ("ms_teacher", "inspect_ms_class")
+	_add_box(Vector3(4.20, 0.08, -4.15), Vector3(4.60, 0.16, 1.55), m_wood, true, false, "MiddleSchoolTeacherPodium")
+	var m_tdesk := Vector3(2.70, 0.16, -3.95)
+	_add_box(m_tdesk + Vector3(0.0, 0.39, 0.0), Vector3(1.46, 0.78, 0.70), m_wood_d, true, false)
+	_add_box(m_tdesk + Vector3(0.0, 0.79, 0.0), Vector3(1.54, 0.05, 0.76), m_wood, false, false)
+	# Geometry triangle set-square, science textbooks & wooden pointer on Thay Quan's desk
+	_add_box(m_tdesk + Vector3(-0.36, 0.84, 0.04), Vector3(0.36, 0.05, 0.25), m_blue, false, false)
+	_add_box(m_tdesk + Vector3(-0.36, 0.875, 0.04), Vector3(0.32, 0.025, 0.21), m_paper, false, false)
+	_add_box(m_tdesk + Vector3( 0.28, 0.83, -0.02), Vector3(0.32, 0.02, 0.20), m_yellow, false, false)
+	_add_cylinder(m_tdesk + Vector3(0.52, 0.90, -0.08), 0.045, 0.065, 0.16, m_blue, false, false)
+	_add_cylinder(m_tdesk + Vector3(-0.02, 0.825, 0.16), 0.008, 0.006, 0.58, m_wood_d, false, false).rotation.z = PI * 0.5
+	_build_chair(m_tdesk + Vector3(0.0, 0.0, -0.66), PI, m_wood_d, m_wood, false)
+
+	_register_activity_slot("ms_teacher", "teach", Vector3(4.35, 0.16, -3.95), PI)
+	_register_interactable("inspect_ms_class", "[E] Thăm Lớp THCS (Thầy Quân) & Xem Bản Đồ Biển Đảo - Hệ Mặt Trời", Vector3(2.85, 1.05, -3.45), 3.2)
+
+	# 3 Larger Middle-School Double Desks = 6 Seats (ms_desk_1..6) in 3 spacious rows
+	var ms_rows: Array[float] = [-1.35, 0.55, 2.45]
+	var ms_seat_idx := 1
+	for ri in range(ms_rows.size()):
+		var rz: float = ms_rows[ri]
+		_build_student_desk_pair_sized(
+			Vector3(4.35, 0.0, rz),
+			2.04, 0.56, 0.73, 0.44,
+			m_wood, m_wood_d, m_steel, m_paper,
+			book_mats[(ri + 1) % book_mats.size()],
+			book_mats[(ri + 2) % book_mats.size()]
+		)
+		_register_activity_slot("ms_desk_%d" % ms_seat_idx, "study_class", Vector3(4.35 - 0.52, 0.0, rz + 0.48), 0.0, 0.465)
+		ms_seat_idx += 1
+		_register_activity_slot("ms_desk_%d" % ms_seat_idx, "study_class", Vector3(4.35 + 0.52, 0.0, rz + 0.48), 0.0, 0.465)
+		ms_seat_idx += 1
+
+	# Classroom Duty-Roster Board + Potted Greenery + Central Hallway Patrol Slot
+	_build_duty_roster_board(Vector3(-4.45, 2.02, hd - 0.05), PI, 1.95, 1.10, m_wood_d, m_paper, m_blue, m_red)
+	_build_shared_potted_plant(Vector3(-7.05, 0.0, 4.75), 0.92, m_wood_d)
+	_build_shared_potted_plant(Vector3( 7.05, 0.0, 4.75), 0.92, m_wood_d)
+	_register_activity_slot("aisle_check", "teach", Vector3(0.0, 0.0, 0.20), PI)
+
+	# 2 Merged-Blade Ceiling Fans (1 DC each, no_batch=true on rotor!) + Warm-White LED Fixtures + Bright Fill Lights
+	_ceiling_fans.append(_build_batched_ceiling_fan(Vector3(-4.35, h, 0.05), m_wood_d, m_steel))
+	_ceiling_fans.append(_build_batched_ceiling_fan(Vector3( 4.35, h, 0.25), m_wood_d, m_steel))
+	InteriorVisualUtils.add_ceiling_fixture(_room_root, Vector3(-4.35, h, -2.55), Color(0.99, 0.98, 0.94), 0.30, 2.2)
+	InteriorVisualUtils.add_ceiling_fixture(_room_root, Vector3( 4.35, h, -2.55), Color(0.99, 0.98, 0.94), 0.30, 2.2)
+	InteriorVisualUtils.add_ceiling_fixture(_room_root, Vector3( 0.00, h,  2.75), Color(0.99, 0.98, 0.94), 0.30, 2.1)
+
+	InteriorVisualUtils.add_fill_omni_light(_room_root, Vector3(-4.35, h - 0.52, -0.55), Color(0.99, 0.98, 0.94), 1.28, 16.5, 1.05)
+	InteriorVisualUtils.add_fill_omni_light(_room_root, Vector3( 4.35, h - 0.52, -0.55), Color(0.99, 0.98, 0.94), 1.28, 16.5, 1.05)
+	InteriorVisualUtils.add_fill_omni_light(_room_root, Vector3( 0.00, 2.35,  2.85), Color(0.97, 0.98, 0.96), 0.66, 15.0, 1.05)
 
 
 # ==============================================================================
@@ -1941,6 +2103,7 @@ func _add_steam_puffs(base_pos: Vector3, m_steam: Material, count: int = 2) -> v
 	for i in range(count):
 		var mi := _add_sphere(base_pos + Vector3(0.0, float(i) * 0.08, 0.0), 0.026, m_steam, false)
 		mi.name = "SteamPuff_%d" % _steam_puffs.size()
+		mi.set_meta("no_batch", true)
 		_steam_puffs.append({
 			"node": mi,
 			"base_pos": base_pos,
@@ -1986,6 +2149,7 @@ func _attach_subviewport_screen(
 
 	var mi := MeshInstance3D.new()
 	mi.name = screen_name + "_Quad"
+	mi.set_meta("no_batch", true)
 	mi.mesh = qm
 	mi.position = local_pos
 	mi.rotation.y = yaw
@@ -2003,27 +2167,27 @@ func _attach_subviewport_screen(
 	})
 
 
-func _build_hospital_bed(pos: Vector3, m_steel: Material, m_sheet: Material, m_blanket: Material) -> void:
-	_add_box(pos + Vector3(0.0, 0.34, 0.0), Vector3(2.06, 0.14, 1.04), m_steel, true, true)
-	_add_box(pos + Vector3(0.0, 0.50, 0.0), Vector3(1.98, 0.20, 0.96), m_sheet, false, true)
+func _build_hospital_bed(pos: Vector3, m_steel: Material, m_sheet: Material, m_blanket: Material, cast_shadow: bool = true) -> void:
+	_add_box(pos + Vector3(0.0, 0.34, 0.0), Vector3(2.06, 0.14, 1.04), m_steel, true, cast_shadow)
+	_add_box(pos + Vector3(0.0, 0.50, 0.0), Vector3(1.98, 0.20, 0.96), m_sheet, false, cast_shadow)
 	# Neatly folded medical blanket across lower half + plump pillow
 	_add_box(pos + Vector3(-0.28, 0.615, 0.0), Vector3(1.16, 0.045, 0.96), m_blanket, false, false)
 	_add_box(pos + Vector3( 0.72, 0.655, 0.0), Vector3(0.38, 0.125, 0.60), m_sheet, false, false)
 	# Stainless head/foot frames, protective side rails & legs
-	_add_box(pos + Vector3( 0.98, 0.68, 0.0), Vector3(0.055, 0.80, 1.02), m_steel, false, true)
-	_add_box(pos + Vector3(-0.98, 0.56, 0.0), Vector3(0.055, 0.56, 1.02), m_steel, false, true)
+	_add_box(pos + Vector3( 0.98, 0.68, 0.0), Vector3(0.055, 0.80, 1.02), m_steel, false, cast_shadow)
+	_add_box(pos + Vector3(-0.98, 0.56, 0.0), Vector3(0.055, 0.56, 1.02), m_steel, false, cast_shadow)
 	for sz: float in [-0.50, 0.50]:
 		_add_box(pos + Vector3(0.18, 0.64, sz), Vector3(0.95, 0.035, 0.03), m_steel, false, false)
 	for lx: float in [-0.94, 0.94]:
 		for lz: float in [-0.46, 0.46]:
-			_add_cylinder(pos + Vector3(lx, 0.17, lz), 0.028, 0.028, 0.34, m_steel, false, true)
+			_add_cylinder(pos + Vector3(lx, 0.17, lz), 0.028, 0.028, 0.34, m_steel, false, cast_shadow)
 
 
-func _build_iv_drip_stand(pos: Vector3, m_steel: Material, m_saline: Material) -> void:
+func _build_iv_drip_stand(pos: Vector3, m_steel: Material, m_saline: Material, cast_shadow: bool = true) -> void:
 	# 4-prong wheeled stainless base + upright pole + top cross-hook + clear saline IV bag & tubing!
 	_add_box(pos + Vector3(0.0, 0.04, 0.0), Vector3(0.46, 0.035, 0.05), m_steel, false, false)
 	_add_box(pos + Vector3(0.0, 0.04, 0.0), Vector3(0.05, 0.035, 0.46), m_steel, false, false)
-	_add_cylinder(pos + Vector3(0.0, 1.00, 0.0), 0.016, 0.022, 1.92, m_steel, false, true)
+	_add_cylinder(pos + Vector3(0.0, 1.00, 0.0), 0.016, 0.022, 1.92, m_steel, false, cast_shadow)
 	_add_box(pos + Vector3(0.0, 1.94, 0.0), Vector3(0.32, 0.022, 0.022), m_steel, false, false)
 	# Clear saline infusion bag hanging on hook + drip chamber
 	_add_box(pos + Vector3(-0.12, 1.76, 0.0), Vector3(0.095, 0.22, 0.045), m_saline, false, false)
@@ -2031,34 +2195,36 @@ func _build_iv_drip_stand(pos: Vector3, m_steel: Material, m_saline: Material) -
 	_add_cylinder(pos + Vector3( 0.12, 1.78, 0.0), 0.036, 0.036, 0.16, m_saline, false, false)
 
 
-func _build_student_desk_pair(
+func _build_student_desk_pair_sized(
 	pos: Vector3,
+	desk_w: float,
+	desk_d: float,
+	desk_h: float,
+	bench_h: float,
 	m_wood: Material,
 	m_wood_d: Material,
 	m_steel: Material,
 	m_paper: Material,
-	m_ink: Material,
 	m_book_a: Material,
 	m_book_b: Material
 ) -> void:
-	# 2-seat Vietnamese classroom desk (1.72m wide) + cubby + matching slatted bench
-	_add_box(pos + Vector3(0.0, 0.68, 0.0), Vector3(1.72, 0.05, 0.50), m_wood, true, true)
-	_add_box(pos + Vector3(0.0, 0.54, -0.02), Vector3(1.62, 0.18, 0.42), m_wood_d, false, true)
-	for lx: float in [-0.78, 0.78]:
-		_add_box(pos + Vector3(lx, 0.34, 0.0), Vector3(0.05, 0.68, 0.44), m_steel, false, true)
-	# 2 Open student notebooks, stacked textbooks, inkwell & pen cases on desktop!
-	for sx: float in [-0.42, 0.42]:
-		_add_box(pos + Vector3(sx, 0.715, 0.03), Vector3(0.32, 0.016, 0.22), m_paper, false, false)
-		_add_box(pos + Vector3(sx + 0.24, 0.725, -0.06), Vector3(0.18, 0.034, 0.24), m_book_a if sx < 0.0 else m_book_b, false, false)
-		_add_box(pos + Vector3(sx - 0.22, 0.720, -0.14), Vector3(0.16, 0.024, 0.05), m_wood_d, false, false)  # Pen case
-		_add_cylinder(pos + Vector3(sx, 0.728, -0.16), 0.022, 0.024, 0.04, m_ink, false, false)  # Inkwell
-	# Student backpack hanging on side hook
-	_add_box(pos + Vector3(0.90, 0.46, 0.0), Vector3(0.12, 0.32, 0.26), m_book_a, false, true)
-	# Matching 2-seat wooden student bench
-	_add_box(pos + Vector3(0.0, 0.42, 0.46), Vector3(1.66, 0.05, 0.30), m_wood, true, true)
-	_add_box(pos + Vector3(0.0, 0.66, 0.59), Vector3(1.66, 0.16, 0.04), m_wood, false, true)
-	for lx: float in [-0.74, 0.74]:
-		_add_box(pos + Vector3(lx, 0.21, 0.46), Vector3(0.05, 0.42, 0.26), m_steel, false, true)
+	# Configurable 2-seat Vietnamese classroom desk (Primary 1.56m or Middle School 2.04m)
+	var half_w := desk_w * 0.5
+	var seat_off := desk_w * 0.24
+	_add_box(pos + Vector3(0.0, desk_h, 0.0), Vector3(desk_w, 0.05, desk_d), m_wood, true, false)
+	_add_box(pos + Vector3(0.0, desk_h - 0.14, -0.02), Vector3(desk_w - 0.10, 0.18, desk_d - 0.08), m_wood_d, false, false)
+	for lx: float in [-(half_w - 0.08), (half_w - 0.08)]:
+		_add_box(pos + Vector3(lx, desk_h * 0.5, 0.0), Vector3(0.05, desk_h, desk_d - 0.06), m_steel, false, false)
+	for sx: float in [-seat_off, seat_off]:
+		_add_box(pos + Vector3(sx, desk_h + 0.035, 0.03), Vector3(0.32, 0.016, 0.22), m_paper, false, false)
+		_add_box(pos + Vector3(sx + 0.22, desk_h + 0.045, -0.06), Vector3(0.18, 0.034, 0.24), m_book_a if sx < 0.0 else m_book_b, false, false)
+		_add_box(pos + Vector3(sx - 0.20, desk_h + 0.040, -0.14), Vector3(0.16, 0.024, 0.05), m_wood_d, false, false)
+	_add_box(pos + Vector3(half_w + 0.04, desk_h - 0.22, 0.0), Vector3(0.11, 0.30, 0.24), m_book_a, false, false)
+	var bench_z := desk_d * 0.5 + 0.21
+	_add_box(pos + Vector3(0.0, bench_h, bench_z), Vector3(desk_w - 0.06, 0.05, 0.30), m_wood, true, false)
+	_add_box(pos + Vector3(0.0, bench_h + 0.24, bench_z + 0.13), Vector3(desk_w - 0.06, 0.16, 0.04), m_wood, false, false)
+	for lx: float in [-(half_w - 0.12), (half_w - 0.12)]:
+		_add_box(pos + Vector3(lx, bench_h * 0.5, bench_z), Vector3(0.05, bench_h, 0.26), m_steel, false, false)
 
 
 func _build_acoustic_guitar(
@@ -2325,23 +2491,23 @@ func _build_exit_door(pos: Vector3, door_w: float, door_h: float, m_door: Materi
 	_register_interactable("exit_to_island", "[E] Ra Ngoài Đảo", pos + Vector3(0.0, 1.15, -0.35), 2.5)
 
 
-func _build_chair(pos: Vector3, yaw: float, m_frame: Material, m_seat: Material) -> void:
+func _build_chair(pos: Vector3, yaw: float, m_frame: Material, m_seat: Material, cast_shadow: bool = true) -> void:
 	var n := Node3D.new()
 	n.position = pos
 	n.rotation.y = yaw
 	_room_root.add_child(n)
-	_add_box_to(n, Vector3(0.0, 0.44, 0.0), Vector3(0.46, 0.06, 0.46), m_seat, true, true)
-	_add_box_to(n, Vector3(0.0, 0.74, 0.20), Vector3(0.44, 0.56, 0.06), m_frame, false, true)
+	_add_box_to(n, Vector3(0.0, 0.44, 0.0), Vector3(0.46, 0.06, 0.46), m_seat, true, cast_shadow)
+	_add_box_to(n, Vector3(0.0, 0.74, 0.20), Vector3(0.44, 0.56, 0.06), m_frame, false, cast_shadow)
 	for lx: float in [-0.19, 0.19]:
 		for lz: float in [-0.19, 0.19]:
-			_add_box_to(n, Vector3(lx, 0.22, lz), Vector3(0.05, 0.44, 0.05), m_frame, false, true)
+			_add_box_to(n, Vector3(lx, 0.22, lz), Vector3(0.05, 0.44, 0.05), m_frame, false, cast_shadow)
 
 
-func _build_stool(pos: Vector3, m_leg: Material, m_top: Material) -> void:
-	_add_cylinder(pos + Vector3(0.0, 0.42, 0.0), 0.19, 0.19, 0.05, m_top, true, true)
+func _build_stool(pos: Vector3, m_leg: Material, m_top: Material, cast_shadow: bool = true) -> void:
+	_add_cylinder(pos + Vector3(0.0, 0.42, 0.0), 0.19, 0.19, 0.05, m_top, true, cast_shadow)
 	for lx: float in [-0.12, 0.12]:
 		for lz: float in [-0.12, 0.12]:
-			_add_box(pos + Vector3(lx, 0.20, lz), Vector3(0.04, 0.40, 0.04), m_leg, false, true)
+			_add_box(pos + Vector3(lx, 0.20, lz), Vector3(0.04, 0.40, 0.04), m_leg, false, cast_shadow)
 
 
 func _register_activity_slot(slot_name: String, activity: String, pos: Vector3, yaw: float, seat_height: float = 0.0) -> void:
@@ -2490,3 +2656,744 @@ func _add_sphere(pos: Vector3, radius: float, mat: Material, cast_shadow: bool =
 	)
 	_room_root.add_child(mi)
 	return mi
+
+
+# ==============================================================================
+# V7.9.2 WAVE 2: HOSPITAL & SCHOOL PROPS + PURE CPU 512x320 ECG (0 SubViewport)
+# ==============================================================================
+func _build_vaccine_fridge(
+	pos: Vector3,
+	m_body: Material,
+	m_teal: Material,
+	m_steel: Material,
+	m_glass: Material,
+	m_led: Material,
+	m_red: Material
+) -> void:
+	# Medical 2C-8C Cold-Chain Vaccine Refrigerator (0 extra lights!)
+	_add_box(pos + Vector3(0.0, 0.98, -0.06), Vector3(0.88, 1.96, 0.62), m_body, true, false, "VaccineFridge")
+	_add_box(pos + Vector3(0.0, 1.98, 0.0), Vector3(0.92, 0.18, 0.68), m_teal, false, false)
+	# Digital cold-chain temperature LED strip on top fascia + red cross medical seal
+	_add_box(pos + Vector3(0.18, 1.98, 0.345), Vector3(0.24, 0.07, 0.02), m_led, false, false)
+	_add_box(pos + Vector3(-0.26, 1.98, 0.345), Vector3(0.12, 0.035, 0.02), m_red, false, false)
+	_add_box(pos + Vector3(-0.26, 1.98, 0.345), Vector3(0.035, 0.12, 0.02), m_red, false, false)
+	# Front display glass door frame + shelves + chrome vertical handle
+	for sy: float in [0.90, 1.24, 1.58]:
+		_add_box(pos + Vector3(0.0, sy, 0.06), Vector3(0.76, 0.025, 0.46), m_steel, false, false)
+	_add_box(pos + Vector3(0.0, 1.24, 0.29), Vector3(0.76, 1.28, 0.02), m_glass, false, false)
+	_add_box(pos + Vector3(0.38, 1.24, 0.31), Vector3(0.05, 1.32, 0.05), m_steel, false, false)
+	_add_box(pos + Vector3(-0.38, 1.24, 0.31), Vector3(0.05, 1.32, 0.05), m_steel, false, false)
+	_add_box(pos + Vector3(-0.33, 1.24, 0.36), Vector3(0.025, 0.44, 0.05), m_steel, false, false)
+
+
+func _build_exam_table(pos: Vector3, m_steel: Material, m_pad: Material, m_sheet: Material) -> void:
+	# Clinical Examination Table (mattress top strictly Y = 0.60m for exam_patient lying alignment!)
+	_add_box(pos + Vector3(0.0, 0.36, 0.0), Vector3(1.94, 0.12, 0.80), m_steel, true, false, "MedicalExamTable")
+	_add_box(pos + Vector3(0.0, 0.51, 0.0), Vector3(1.88, 0.18, 0.76), m_pad, false, false)
+	# Sanitary white paper exam sheet & East pillow (+X head end)
+	_add_box(pos + Vector3(-0.12, 0.608, 0.0), Vector3(1.36, 0.014, 0.70), m_sheet, false, false)
+	_add_box(pos + Vector3( 0.68, 0.648, 0.0), Vector3(0.36, 0.11, 0.56), m_sheet, false, false)
+	for lx: float in [-0.84, 0.84]:
+		for lz: float in [-0.34, 0.34]:
+			_add_cylinder(pos + Vector3(lx, 0.18, lz), 0.026, 0.026, 0.36, m_steel, false, false)
+	# Compact stainless patient step stool beside table
+	_add_box(pos + Vector3(0.0, 0.18, -0.58), Vector3(0.46, 0.04, 0.28), m_steel, false, false)
+	for sx: float in [-0.19, 0.19]:
+		_add_box(pos + Vector3(sx, 0.09, -0.58), Vector3(0.03, 0.18, 0.24), m_steel, false, false)
+
+
+func _build_ultrasound_machine(
+	pos: Vector3,
+	m_body: Material,
+	m_dark: Material,
+	m_steel: Material,
+	m_teal: Material,
+	m_led: Material
+) -> void:
+	# Wheeled Portable Ultrasound Cart + Articulated Console + Dual Transducer Probes + 256x192 CPU B-mode Screen
+	var us := Node3D.new()
+	us.name = "PortableUltrasoundMachine"
+	us.position = pos
+	_room_root.add_child(us)
+
+	_add_box_to(us, Vector3(0.0, 0.08, 0.0), Vector3(0.58, 0.08, 0.54), m_dark, true, false)
+	_add_box_to(us, Vector3(0.0, 0.50, -0.04), Vector3(0.46, 0.76, 0.42), m_body, true, false)
+	_add_box_to(us, Vector3(0.0, 0.90, 0.02), Vector3(0.56, 0.08, 0.48), m_teal, false, false)
+	# Control panel keyboard + trackball + probe holders on right side + gel bottle
+	_add_box_to(us, Vector3(-0.04, 0.955, 0.06), Vector3(0.36, 0.03, 0.22), m_dark, false, false)
+	_add_cylinder_to(us, Vector3(0.16, 0.96, 0.10), 0.028, 0.028, 0.03, m_led, false, false)
+	_add_cylinder_to(us, Vector3(0.24, 0.96, -0.08), 0.022, 0.016, 0.12, m_body, false, false)
+	_add_cylinder_to(us, Vector3(-0.24, 0.98, -0.10), 0.026, 0.026, 0.14, m_teal, false, false)
+	# Articulated monitor arm & diagnostic display facing South (+Z) toward exam table & operator
+	_add_cylinder_to(us, Vector3(0.0, 1.12, -0.14), 0.028, 0.032, 0.36, m_steel, false, false)
+	_add_box_to(us, Vector3(0.0, 1.38, -0.10), Vector3(0.62, 0.44, 0.08), m_dark, false, false)
+
+	var tex := _create_ultrasound_texture()
+	_owned_textures.append(tex)
+	var smat := StandardMaterial3D.new()
+	smat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	smat.albedo_color = Color.WHITE
+	smat.albedo_texture = tex
+	smat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR
+	_owned_materials.append(smat)
+
+	var qm := QuadMesh.new()
+	qm.size = Vector2(0.54, 0.36)
+	qm.material = smat
+	var mi := MeshInstance3D.new()
+	mi.name = "UltrasoundScreen_Quad"
+	mi.set_meta("no_batch", true)
+	mi.mesh = qm
+	mi.position = Vector3(0.0, 1.38, -0.055)
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	us.add_child(mi)
+
+
+func _build_crash_cart_and_o2(
+	pos: Vector3,
+	m_red: Material,
+	m_white: Material,
+	m_steel: Material,
+	m_dark: Material,
+	m_teal: Material,
+	m_led: Material
+) -> void:
+	# Red 5-Drawer Emergency Crash Cart + Top Defibrillator + 2 Tall Teal Medical Oxygen Cylinders
+	_add_box(pos + Vector3(0.0, 0.50, 0.0), Vector3(0.76, 0.90, 0.52), m_red, true, false, "EmergencyCrashCart")
+	_add_box(pos + Vector3(0.0, 0.97, 0.0), Vector3(0.80, 0.05, 0.56), m_steel, false, false)
+	for dy: float in [0.22, 0.40, 0.58, 0.76]:
+		_add_box(pos + Vector3(0.0, dy, 0.268), Vector3(0.62, 0.13, 0.02), m_white, false, false)
+		_add_box(pos + Vector3(0.0, dy, 0.282), Vector3(0.18, 0.025, 0.02), m_steel, false, false)
+	# Defibrillator unit on cart top with glowing status strip & twin shock paddles
+	_add_box(pos + Vector3(-0.10, 1.12, -0.04), Vector3(0.36, 0.24, 0.26), m_white, false, false)
+	_add_box(pos + Vector3(-0.10, 1.14,  0.095), Vector3(0.24, 0.14, 0.015), m_dark, false, false)
+	_add_box(pos + Vector3(-0.10, 1.16,  0.105), Vector3(0.18, 0.025, 0.01), m_led, false, false)
+	for px: float in [-0.30, 0.10]:
+		_add_box(pos + Vector3(px, 1.10, 0.02), Vector3(0.08, 0.12, 0.10), m_red, false, false)
+	# Twin Tall Teal Medical Oxygen Tanks (O2) with brass/steel regulator heads beside Crash Cart
+	for oi in range(2):
+		var ox := pos.x - 0.62 + float(oi) * 0.26
+		var oz := pos.z + 0.18 - float(oi) * 0.28
+		_add_cylinder(Vector3(ox, 0.62, oz), 0.105, 0.105, 1.24, m_teal, true, false)
+		_add_cylinder(Vector3(ox, 1.29, oz), 0.045, 0.102, 0.12, m_teal, false, false)
+		_add_cylinder(Vector3(ox, 1.40, oz), 0.028, 0.028, 0.12, m_steel, false, false)
+		_add_box(Vector3(ox, 1.42, oz + 0.04), Vector3(0.08, 0.05, 0.04), m_dark, false, false)
+
+
+func _build_medevac_stretcher(
+	pos: Vector3,
+	m_steel: Material,
+	m_red: Material,
+	m_pad: Material,
+	m_dark: Material,
+	m_teal: Material
+) -> void:
+	# Wheeled Aluminum MEDEVAC Trauma Stretcher / Gurney with spine board, straps & portable O2 bottle
+	_add_box(pos + Vector3(0.0, 0.70, 0.0), Vector3(2.04, 0.07, 0.74), m_steel, true, false, "MedevacStretcher")
+	_add_box(pos + Vector3(0.0, 0.77, 0.0), Vector3(1.94, 0.09, 0.66), m_pad, false, false)
+	# Emergency red spine board + 3 black restraint straps
+	_add_box(pos + Vector3(0.0, 0.825, 0.0), Vector3(1.72, 0.025, 0.48), m_red, false, false)
+	for sx: float in [-0.52, 0.0, 0.52]:
+		_add_box(pos + Vector3(sx, 0.842, 0.0), Vector3(0.07, 0.015, 0.68), m_dark, false, false)
+	# Collapsible side guard rails & undercarriage cross-frame + portable O2 bottle + 4 caster wheels
+	for sz: float in [-0.36, 0.36]:
+		_add_box(pos + Vector3(0.0, 0.86, sz), Vector3(1.28, 0.03, 0.03), m_steel, false, false)
+	_add_box(pos + Vector3(0.0, 0.24, 0.0), Vector3(1.62, 0.05, 0.54), m_steel, false, false)
+	_add_cylinder(pos + Vector3(0.25, 0.32, 0.0), 0.07, 0.07, 0.64, m_teal, false, false).rotation.z = PI * 0.5
+	for lx: float in [-0.74, 0.74]:
+		for lz: float in [-0.26, 0.26]:
+			_add_cylinder(pos + Vector3(lx, 0.44, lz), 0.022, 0.022, 0.50, m_steel, false, false)
+			_add_cylinder(pos + Vector3(lx, 0.08, lz), 0.075, 0.075, 0.05, m_dark, false, false).rotation.x = PI * 0.5
+
+
+func _build_batched_ceiling_fan(pos: Vector3, m_blade: Material, m_metal: Material) -> Node3D:
+	# Canopy & downrod stay static and batch automatically into m_metal (0 extra DC!).
+	# Spinning hub + 3 blades merge into 1 single ArrayMesh (no_batch=true -> strictly 1 DC per fan!)
+	_add_cylinder(pos + Vector3(0.0, -0.03, 0.0), 0.10, 0.08, 0.06, m_metal, false, false)
+	_add_cylinder(pos + Vector3(0.0, -0.22, 0.0), 0.022, 0.022, 0.36, m_metal, false, false)
+
+	var rotor := Node3D.new()
+	rotor.name = "BatchedFanRotor"
+	rotor.set_meta("no_batch", true)
+	rotor.position = pos + Vector3(0.0, -0.40, 0.0)
+	_room_root.add_child(rotor)
+
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	# Center hub box
+	_st_append_box(st, Transform3D.IDENTITY, Vector3(0.24, 0.09, 0.24))
+	# 3 pitched ceiling fan blades merged into the same 1-DC ArrayMesh
+	for bi in range(3):
+		var ang := float(bi) * (TAU / 3.0)
+		var b_xf := Transform3D(Basis(Vector3.UP, ang) * Basis(Vector3.FORWARD, 0.08), Vector3(sin(ang) * 0.48, 0.0, cos(ang) * 0.48))
+		_st_append_box(st, b_xf, Vector3(0.15, 0.018, 0.74))
+	st.generate_normals()
+	var mesh := st.commit()
+	mesh.surface_set_material(0, m_blade)
+
+	var mi := MeshInstance3D.new()
+	mi.mesh = mesh
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	rotor.add_child(mi)
+	return rotor
+
+
+func _build_merged_box_mesh(specs: Array, mat: Material) -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for entry in specs:
+		var p: Vector3 = entry[0]
+		var sz: Vector3 = entry[1]
+		_st_append_box(st, Transform3D(Basis.IDENTITY, p), sz)
+	st.generate_normals()
+	var mesh := st.commit()
+	mesh.surface_set_material(0, mat)
+	return mesh
+
+
+static func _st_append_box(st: SurfaceTool, xf: Transform3D, sz: Vector3) -> void:
+	var hx := sz.x * 0.5
+	var hy := sz.y * 0.5
+	var hz := sz.z * 0.5
+	var faces: Array = [
+		[Vector3(-hx, -hy,  hz), Vector3( hx, -hy,  hz), Vector3( hx,  hy,  hz), Vector3(-hx,  hy,  hz)],
+		[Vector3( hx, -hy, -hz), Vector3(-hx, -hy, -hz), Vector3(-hx,  hy, -hz), Vector3( hx,  hy, -hz)],
+		[Vector3( hx, -hy,  hz), Vector3( hx, -hy, -hz), Vector3( hx,  hy, -hz), Vector3( hx,  hy,  hz)],
+		[Vector3(-hx, -hy, -hz), Vector3(-hx, -hy,  hz), Vector3(-hx,  hy,  hz), Vector3(-hx,  hy, -hz)],
+		[Vector3(-hx,  hy,  hz), Vector3( hx,  hy,  hz), Vector3( hx,  hy, -hz), Vector3(-hx,  hy, -hz)],
+		[Vector3(-hx, -hy, -hz), Vector3( hx, -hy, -hz), Vector3( hx, -hy,  hz), Vector3(-hx, -hy,  hz)],
+	]
+	for f in faces:
+		var v0: Vector3 = xf * (f[0] as Vector3)
+		var v1: Vector3 = xf * (f[1] as Vector3)
+		var v2: Vector3 = xf * (f[2] as Vector3)
+		var v3: Vector3 = xf * (f[3] as Vector3)
+		st.add_vertex(v0)
+		st.add_vertex(v1)
+		st.add_vertex(v2)
+		st.add_vertex(v0)
+		st.add_vertex(v2)
+		st.add_vertex(v3)
+
+
+func _build_shared_potted_plant(pos: Vector3, plant_scale: float, m_pot: Material) -> void:
+	# Reuses shared pot material + 1 shared leaf material across all potted plants in the room -> minimal DCs!
+	var p := Node3D.new()
+	p.position = pos
+	p.scale = Vector3.ONE * plant_scale
+	_room_root.add_child(p)
+	_add_cylinder_to(p, Vector3(0.0, 0.22, 0.0), 0.23, 0.16, 0.44, m_pot, true, false)
+	var m_leaf := _get_shared_leaf_mat()
+	for li in range(4):
+		var qm := QuadMesh.new()
+		qm.size = Vector2(0.74, 0.74)
+		qm.material = m_leaf
+		var mi := MeshInstance3D.new()
+		mi.mesh = qm
+		var a := float(li) * (PI * 0.25)
+		mi.position = Vector3(0.0, 0.80 + float(li % 2) * 0.12, 0.0)
+		mi.rotation = Vector3(0.28 * (1.0 if li % 2 == 0 else -1.0), a, 0.15)
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		p.add_child(mi)
+
+
+func _get_shared_leaf_mat() -> StandardMaterial3D:
+	if _local_mats.has("shared_leaf"):
+		return _local_mats["shared_leaf"] as StandardMaterial3D
+	var m := StandardMaterial3D.new()
+	m.albedo_color = Color(0.95, 1.0, 0.92)
+	m.albedo_texture = WorldBuilderUtils.load_tex("foliage/bang_vuong_leaf.png")
+	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
+	m.alpha_scissor_threshold = 0.42
+	m.cull_mode = BaseMaterial3D.CULL_DISABLED
+	m.roughness = 0.48
+	_local_mats["shared_leaf"] = m
+	_owned_materials.append(m)
+	return m
+
+
+func _add_shared_framed_panel(pos: Vector3, rot_y: float, panel_size: Vector2, panel_mat: Material, frame_mat: Material) -> void:
+	var art := Node3D.new()
+	art.position = pos
+	art.rotation.y = rot_y
+	_room_root.add_child(art)
+	var fw := 0.055
+	var fd := 0.04
+	_add_box_to(art, Vector3(0.0,  panel_size.y * 0.5 + fw * 0.5, fd * 0.5), Vector3(panel_size.x + fw * 2.0, fw, fd), frame_mat, false, false)
+	_add_box_to(art, Vector3(0.0, -panel_size.y * 0.5 - fw * 0.5, fd * 0.5), Vector3(panel_size.x + fw * 2.0, fw, fd), frame_mat, false, false)
+	_add_box_to(art, Vector3(-panel_size.x * 0.5 - fw * 0.5, 0.0, fd * 0.5), Vector3(fw, panel_size.y, fd), frame_mat, false, false)
+	_add_box_to(art, Vector3( panel_size.x * 0.5 + fw * 0.5, 0.0, fd * 0.5), Vector3(fw, panel_size.y, fd), frame_mat, false, false)
+	var qm := QuadMesh.new()
+	qm.size = panel_size
+	qm.material = panel_mat
+	var mi := MeshInstance3D.new()
+	mi.mesh = qm
+	mi.position = Vector3(0.0, 0.0, 0.025)
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	art.add_child(mi)
+
+
+func _add_cpu_framed_board(pos: Vector3, rot_y: float, panel_size: Vector2, tex: ImageTexture, frame_mat: Material) -> void:
+	_owned_textures.append(tex)
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = Color(0.96, 0.96, 0.96)
+	mat.albedo_texture = tex
+	mat.roughness = 0.56
+	mat.emission_enabled = true
+	mat.emission_texture = tex
+	mat.emission_energy_multiplier = 0.08
+	mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR
+	_owned_materials.append(mat)
+	_add_shared_framed_panel(pos, rot_y, panel_size, mat, frame_mat)
+
+
+# ==============================================================================
+# PURE CPU 512x320 LIVE ECG MONITOR (0 SubViewport, 0 Per-Frame Allocations!)
+# ==============================================================================
+func _build_cpu_ecg_screen(parent: Node3D, quad_size: Vector2, local_pos: Vector3) -> void:
+	_ecg_bg = _build_ecg_template()
+	_ecg_img = Image.create(ECG_W, ECG_H, false, Image.FORMAT_RGBA8)
+	_ecg_img.copy_from(_ecg_bg)
+	_ecg_tex = ImageTexture.create_from_image(_ecg_img)
+	_owned_textures.append(_ecg_tex)
+
+	_ecg_mat = StandardMaterial3D.new()
+	_ecg_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_ecg_mat.albedo_color = Color.WHITE
+	_ecg_mat.albedo_texture = _ecg_tex
+	_ecg_mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR
+	_owned_materials.append(_ecg_mat)
+
+	var qm := QuadMesh.new()
+	qm.size = quad_size
+	qm.material = _ecg_mat
+	var mi := MeshInstance3D.new()
+	mi.name = "ECGMonitor_CPU_Quad"
+	mi.set_meta("no_batch", true)
+	mi.mesh = qm
+	mi.position = local_pos
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	parent.add_child(mi)
+	_ecg_accum = 0.0
+	_render_ecg_live()
+
+
+func _build_ecg_template() -> Image:
+	var img := Image.create(ECG_W, ECG_H, false, Image.FORMAT_RGBA8)
+	img.fill(Color(0.022, 0.060, 0.056, 1.0))
+	img.fill_rect(Rect2i(0, 0, ECG_W, 36), Color(0.05, 0.14, 0.16, 1.0))
+	_draw_text_5x7(img, "TRẠM Y TẾ QUÂN DÂN Y · ECG-II", 12, 14, 1, Color(0.68, 0.98, 0.88, 1.0))
+
+	# Waveform dark panel & crisp 10x8 clinical grid
+	var gx0 := 14
+	var gy0 := 46
+	var gw := 330
+	var gh := 260
+	img.fill_rect(Rect2i(gx0, gy0, gw, gh), Color(0.016, 0.042, 0.038, 1.0))
+	var grid_col := Color(0.06, 0.19, 0.14, 1.0)
+	for xi in range(1, 10):
+		var lx := gx0 + int(float(gw * xi) / 10.0)
+		img.fill_rect(Rect2i(lx, gy0, 1, gh), grid_col)
+	for yi in range(1, 8):
+		var ly := gy0 + int(float(gh * yi) / 8.0)
+		img.fill_rect(Rect2i(gx0, ly, gw, 1), grid_col)
+	_draw_rect_outline(img, gx0, gy0, gw, gh, Color(0.14, 0.36, 0.30, 1.0))
+	_draw_text_5x7(img, "II  1MV  25MM/S", gx0 + 8, gy0 + 10, 1, Color(0.20, 0.96, 0.45, 1.0))
+	_draw_text_5x7(img, "PLETH · SPO2", gx0 + 8, gy0 + 168, 1, Color(0.24, 0.90, 1.0, 1.0))
+
+	# Right vitals numeric column
+	var rx := 356
+	img.fill_rect(Rect2i(rx, gy0, 142, gh), Color(0.03, 0.08, 0.09, 1.0))
+	_draw_rect_outline(img, rx, gy0, 142, gh, Color(0.14, 0.34, 0.36, 1.0))
+	_draw_text_5x7(img, "HR / BPM", rx + 36, gy0 + 22, 1, Color(0.55, 0.96, 0.65, 1.0))
+	img.fill_rect(Rect2i(rx + 8, gy0 + 104, 126, 2), Color(0.16, 0.34, 0.36, 1.0))
+	_draw_text_5x7(img, "SPO2 %", rx + 12, gy0 + 118, 1, Color(0.45, 0.90, 1.0, 1.0))
+	img.fill_rect(Rect2i(rx + 8, gy0 + 184, 126, 2), Color(0.16, 0.34, 0.36, 1.0))
+	_draw_text_5x7(img, "NIBP MMHG", rx + 12, gy0 + 196, 1, Color(1.0, 0.84, 0.42, 1.0))
+	_draw_text_5x7(img, "118/76", rx + 14, gy0 + 220, 2, Color(1.0, 0.86, 0.36, 1.0))
+	return img
+
+
+static func _sample_pqrst(phase: float) -> float:
+	var p := fposmod(phase, 1.0)
+	if p >= 0.12 and p <= 0.22:
+		return 0.15 * sin(((p - 0.12) / 0.10) * PI)
+	elif p >= 0.27 and p < 0.30:
+		return -0.16 * ((p - 0.27) / 0.03)
+	elif p >= 0.30 and p < 0.335:
+		return lerpf(-0.16, 1.0, (p - 0.30) / 0.035)
+	elif p >= 0.335 and p < 0.37:
+		return lerpf(1.0, -0.30, (p - 0.335) / 0.035)
+	elif p >= 0.37 and p < 0.40:
+		return lerpf(-0.30, 0.0, (p - 0.37) / 0.03)
+	elif p >= 0.48 and p <= 0.66:
+		return 0.28 * sin(((p - 0.48) / 0.18) * PI)
+	return 0.0
+
+
+func _render_ecg_live() -> void:
+	if _ecg_img == null or _ecg_bg == null or _ecg_tex == null:
+		return
+	_resolve_world_service_refs()
+	_ecg_img.copy_from(_ecg_bg)
+
+	var blink_on := (int(floor(_anim_time * 2.0)) % 2) == 0
+	var m_stage := 0
+	var m_done := false
+	if _life_events != null and is_instance_valid(_life_events):
+		if _life_events.has_method("get_medevac_stage"):
+			m_stage = int(_life_events.call("get_medevac_stage"))
+		if _life_events.has_method("is_air_medevac_completed"):
+			m_done = bool(_life_events.call("is_air_medevac_completed"))
+
+	var bpm_val := 72 + int(round(sin(_anim_time * 0.45)))
+	var spo2_str := "99 %"
+	var badge_txt := "MEDEVAC: SẴN SÀNG"
+	var badge_bg := Color(0.08, 0.24, 0.30, 1.0)
+	var badge_fg := Color(0.62, 0.94, 1.0, 1.0)
+	if m_stage == 1:
+		bpm_val = 104 + int(round(sin(_anim_time * 0.9) * 3.0))
+		spo2_str = "93 %"
+		badge_txt = "MEDEVAC KHẨN -> C-295M"
+		badge_bg = Color(0.76, 0.14, 0.14, 1.0) if blink_on else Color(0.42, 0.10, 0.10, 1.0)
+		badge_fg = Color(1.0, 0.96, 0.72, 1.0)
+	elif m_stage == 2 or m_done:
+		badge_txt = "MEDEVAC: C-295M ĐÃ BAY"
+		badge_bg = Color(0.09, 0.36, 0.22, 1.0)
+		badge_fg = Color(0.62, 1.0, 0.78, 1.0)
+
+	_ecg_img.fill_rect(Rect2i(306, 6, 198, 24), badge_bg)
+	_draw_text_5x7(_ecg_img, badge_txt, 312, 14, 1, badge_fg)
+
+	# Sweep ECG-II PQRST & SpO2 Pleth waveforms directly into CPU buffer (0 alloc!)
+	var gx0 := 14
+	var gy0 := 46
+	var gw := 330.0
+	var base_y := float(gy0) + 104.0
+	var amp_y := 60.0
+	var sweep_speed := 96.0
+	var sweep_x := fmod(_anim_time * sweep_speed, gw)
+	var gap_w := 20.0
+	var samples := 96
+	var step_x := gw / float(samples)
+	var bpm_hz := float(bpm_val) / 60.0
+
+	var prev_x := 0
+	var prev_y := 0
+	var has_prev := false
+	for si in range(samples + 1):
+		var lx := float(si) * step_x
+		if fposmod(lx - sweep_x, gw) < gap_w:
+			has_prev = false
+			continue
+		var trace_t := _anim_time - (fposmod(sweep_x - lx, gw) / sweep_speed)
+		var val := _sample_pqrst(trace_t * bpm_hz)
+		var px := gx0 + int(round(lx))
+		var py := int(round(base_y - val * amp_y))
+		if has_prev:
+			var fresh := clampf(1.0 - (fposmod(sweep_x - lx, gw) / gw) * 0.55, 0.38, 1.0)
+			_img_draw_thick_line(_ecg_img, prev_x, prev_y, px, py, Color(0.14 * fresh, 1.0 * fresh, 0.44 * fresh, 1.0))
+		prev_x = px
+		prev_y = py
+		has_prev = true
+
+	var head_val := _sample_pqrst(_anim_time * bpm_hz)
+	_draw_filled_circle(_ecg_img, gx0 + int(round(sweep_x)), int(round(base_y - head_val * amp_y)), 4, Color(0.80, 1.0, 0.88, 1.0))
+
+	# Lower SpO2 Plethysmograph trace
+	var pleth_y := float(gy0) + 216.0
+	var p_has := false
+	var ppx := 0
+	var ppy := 0
+	for si in range(72):
+		var lx := float(si) * (gw / 72.0)
+		if fposmod(lx - sweep_x, gw) < gap_w:
+			p_has = false
+			continue
+		var tt := _anim_time - (fposmod(sweep_x - lx, gw) / sweep_speed)
+		var pv := sin(tt * TAU * 1.2) * 0.65 + sin(tt * TAU * 2.4 + 0.8) * 0.28
+		var px := gx0 + int(round(lx))
+		var py := int(round(pleth_y - pv * 20.0))
+		if p_has:
+			_img_draw_thick_line(_ecg_img, ppx, ppy, px, py, Color(0.18, 0.88, 1.0, 1.0))
+		ppx = px
+		ppy = py
+		p_has = true
+
+	# Right Vitals Readouts
+	var rx := 356
+	var heart_r := 7 if head_val > 0.35 else 5
+	_draw_filled_circle(_ecg_img, rx + 20, gy0 + 25, heart_r, Color(1.0, 0.22, 0.22, 1.0))
+	var bpm_col := Color(1.0, 0.42, 0.30, 1.0) if m_stage == 1 else Color(0.16, 1.0, 0.46, 1.0)
+	_draw_text_5x7(_ecg_img, str(bpm_val), rx + 14, gy0 + 48, 4, bpm_col)
+	_draw_text_5x7(_ecg_img, spo2_str, rx + 14, gy0 + 138, 3, Color(0.24, 0.92, 1.0, 1.0))
+
+	_ecg_tex.update(_ecg_img)
+	_update_medevac_prompt(false)
+
+
+func _create_ultrasound_texture() -> ImageTexture:
+	# Pure CPU 256x192 B-Mode Convex Ultrasound Diagnostic Screen (0 SubViewport!)
+	var uw := 256
+	var uh := 192
+	var img := Image.create(uw, uh, false, Image.FORMAT_RGBA8)
+	img.fill(Color(0.025, 0.035, 0.045, 1.0))
+	img.fill_rect(Rect2i(0, 0, uw, 22), Color(0.05, 0.10, 0.14, 1.0))
+	_draw_text_5x7(img, "SIÊU ÂM 3.5MHZ · B-MODE", 8, 7, 1, Color(0.45, 0.94, 1.0, 1.0))
+
+	# Draw realistic convex sector scan fan with soft tissue echoes
+	var cx := 128.0
+	var cy := 28.0
+	for py in range(30, 174):
+		var dy := float(py) - cy
+		for px in range(24, 232):
+			var dx := float(px) - cx
+			var r := sqrt(dx * dx + dy * dy)
+			if r < 24.0 or r > 142.0:
+				continue
+			var ang := atan2(dx, dy)
+			if absf(ang) > 0.68:
+				continue
+			# Subtle layered organ tissue rings + speckle grain
+			var ring := 0.5 + 0.5 * sin(r * 0.22 + cos(ang * 5.0) * 1.4)
+			var cavity := 1.0 - exp(-(((dx + 12.0) * (dx + 12.0) + (dy - 88.0) * (dy - 88.0)) / 360.0))
+			var grain := float(((px * 73 + py * 139) % 29)) / 29.0
+			var lum := clampf((0.14 + 0.34 * ring * cavity + 0.18 * grain) * (1.0 - (r - 24.0) / 210.0), 0.04, 0.82)
+			img.set_pixel(px, py, Color(lum * 0.88, lum * 0.96, lum, 1.0))
+
+	# Depth tick markers along right edge & measurement caliper crosshairs
+	for ti in range(1, 6):
+		var ty := 36 + ti * 26
+		img.fill_rect(Rect2i(238, ty, 10, 2), Color(0.32, 0.90, 0.96, 1.0))
+	_draw_text_5x7(img, "D:14CM  GN:62  FPS:30", 8, 178, 1, Color(0.68, 0.86, 0.94, 1.0))
+	_draw_rect_outline(img, 0, 0, uw, uh, Color(0.18, 0.44, 0.54, 1.0))
+	return ImageTexture.create_from_image(img)
+
+
+func _create_chalkboard_texture(header_title: String, lines: Array[String]) -> ImageTexture:
+	# Pure CPU 512x256 Vietnamese Green Classroom Chalkboard (0 SubViewport!)
+	var bw := 512
+	var bh := 256
+	var img := Image.create(bw, bh, false, Image.FORMAT_RGBA8)
+	img.fill(Color(0.082, 0.228, 0.152, 1.0))
+	# Subtle chalkboard slate texture & faint chalk-dust horizon lines
+	for gy in range(32, bh - 12, 32):
+		img.fill_rect(Rect2i(14, gy, bw - 28, 1), Color(0.11, 0.27, 0.19, 1.0))
+	_draw_rect_outline(img, 8, 8, bw - 16, bh - 16, Color(0.84, 0.92, 0.86, 1.0))
+	# Gold-yellow centered classroom title banner
+	_draw_text_5x7_centered(img, header_title, bw >> 1, 24, 3, Color(1.0, 0.95, 0.62, 1.0))
+	img.fill_rect(Rect2i(64, 54, bw - 128, 2), Color(0.92, 0.96, 0.90, 1.0))
+	# Chalk lesson lines
+	var c_chalk := Color(0.94, 0.98, 0.95, 1.0)
+	var c_accent := Color(0.76, 0.96, 1.0, 1.0)
+	for i in range(lines.size()):
+		var ly := 78 + i * 44
+		_draw_text_5x7(img, lines[i], 28, ly, 1, c_accent if i == 1 else c_chalk)
+	# Small chalk triangle / wave sketch on bottom-right corner
+	_img_draw_thick_line(img, 396, 224, 476, 224, Color(0.96, 0.94, 0.64, 1.0))
+	_img_draw_thick_line(img, 396, 224, 396, 174, Color(0.96, 0.94, 0.64, 1.0))
+	_img_draw_thick_line(img, 396, 174, 476, 224, Color(0.96, 0.94, 0.64, 1.0))
+	return ImageTexture.create_from_image(img)
+
+
+func _create_solar_system_texture() -> ImageTexture:
+	# Pure CPU 512x256 Middle School Solar System Science Board ("HỆ MẶT TRỜI")
+	var sw := 512
+	var sh := 256
+	var img := Image.create(sw, sh, false, Image.FORMAT_RGBA8)
+	img.fill(Color(0.032, 0.052, 0.122, 1.0))
+	img.fill_rect(Rect2i(0, 0, sw, 32), Color(0.06, 0.12, 0.28, 1.0))
+	img.fill_rect(Rect2i(0, 32, sw, 2), Color(0.96, 0.80, 0.24, 1.0))
+	_draw_text_5x7_centered(img, "HỆ MẶT TRỜI · KHOA HỌC TỰ NHIÊN THCS", sw >> 1, 11, 1, Color(1.0, 0.94, 0.56, 1.0))
+
+	# Subtle background stars
+	for si in range(44):
+		var sx := (si * 97 + 19) % (sw - 12) + 6
+		var sy := 40 + ((si * 53 + 11) % (sh - 56))
+		img.set_pixel(sx, sy, Color(0.86, 0.92, 1.0, 1.0))
+
+	# Glowing Golden Sun on left edge
+	_draw_filled_circle(img, 24, 142, 42, Color(1.0, 0.62, 0.12, 1.0))
+	_draw_filled_circle(img, 24, 142, 34, Color(1.0, 0.88, 0.28, 1.0))
+	_draw_text_5x7(img, "MẶT TRỜI", 6, 200, 1, Color(1.0, 0.90, 0.42, 1.0))
+
+	# 8 Planets with orbital arcs & Vietnamese names
+	var planets: Array = [
+		[92,  142, 6,  Color(0.72, 0.70, 0.68, 1.0), "THỦY"],
+		[132, 128, 9,  Color(0.92, 0.74, 0.42, 1.0), "KIM"],
+		[176, 148, 10, Color(0.22, 0.60, 0.96, 1.0), "TRÁI ĐẤT"],
+		[222, 132, 8,  Color(0.86, 0.34, 0.22, 1.0), "HỎA"],
+		[282, 144, 22, Color(0.84, 0.66, 0.46, 1.0), "MỘC"],
+		[354, 134, 17, Color(0.92, 0.82, 0.52, 1.0), "THỔ"],
+		[420, 148, 12, Color(0.46, 0.86, 0.94, 1.0), "T.VƯƠNG"],
+		[472, 136, 12, Color(0.24, 0.44, 0.92, 1.0), "H.VƯƠNG"],
+	]
+	for pi in range(planets.size()):
+		var p: Array = planets[pi]
+		var px: int = int(p[0])
+		var py: int = int(p[1])
+		var pr: int = int(p[2])
+		var pcol: Color = p[3]
+		var pname: String = String(p[4])
+		# Vertical curved orbit guide arc
+		for oy in range(44, 232, 3):
+			var ox := px - int(absf(float(oy - 142)) * 0.14)
+			if ox > 58 and ox < sw - 4:
+				img.set_pixel(ox, oy, Color(0.22, 0.34, 0.52, 1.0))
+		# Saturn's golden ring
+		if pi == 5:
+			_img_draw_thick_line(img, px - 28, py + 7, px + 28, py - 7, Color(0.96, 0.88, 0.64, 1.0))
+		_draw_filled_circle(img, px, py, pr, pcol)
+		if pi == 2:
+			_draw_filled_circle(img, px - 2, py - 2, 4, Color(0.24, 0.78, 0.38, 1.0))
+		var lbl_y := (py + pr + 10) if (pi % 2 == 0) else (py - pr - 18)
+		_draw_text_5x7_centered(img, pname, px, lbl_y, 1, Color(0.92, 0.96, 1.0, 1.0))
+
+	_draw_rect_outline(img, 0, 0, sw, sh, Color(0.24, 0.46, 0.72, 1.0))
+	return ImageTexture.create_from_image(img)
+
+
+# ==============================================================================
+# ZERO-ALLOC 5x7 VIETNAMESE BITMAP RASTERIZER & PIXEL PRIMITIVES
+# ==============================================================================
+static func _put_px(img: Image, x: int, y: int, col: Color) -> void:
+	if x >= 0 and y >= 0 and x < img.get_width() and y < img.get_height():
+		img.set_pixel(x, y, col)
+
+
+static func _put_block(img: Image, x: int, y: int, sc: int, col: Color) -> void:
+	if sc <= 1:
+		_put_px(img, x, y, col)
+		return
+	var w := img.get_width()
+	var h := img.get_height()
+	for dy in range(sc):
+		var py := y + dy
+		if py < 0 or py >= h:
+			continue
+		for dx in range(sc):
+			var px := x + dx
+			if px >= 0 and px < w:
+				img.set_pixel(px, py, col)
+
+
+static func _measure_text_5x7(raw_text: String, sc: int) -> int:
+	var total := 0
+	var n := raw_text.length()
+	for i in range(n):
+		var ch := raw_text.substr(i, 1)
+		total += (4 * sc) if ch == " " else (6 * sc)
+	return maxi(0, total - sc)
+
+
+static func _draw_text_5x7_centered(img: Image, raw_text: String, center_x: int, y0: int, sc: int, col: Color) -> void:
+	var tw := _measure_text_5x7(raw_text, sc)
+	_draw_text_5x7(img, raw_text, center_x - (tw >> 1), y0, sc, col)
+
+
+static func _draw_text_5x7(img: Image, raw_text: String, x0: int, y0: int, sc: int, col: Color) -> void:
+	var cx := x0
+	var adv := 6 * sc
+	var n := raw_text.length()
+	for i in range(n):
+		var ch := raw_text.substr(i, 1)
+		if ch == " ":
+			cx += 4 * sc
+			continue
+		var up_ch := str(VN_LOWER_TO_UPPER.get(ch, ch))
+		var base_ch := up_ch
+		var mod := 0
+		var tone := 0
+		var dec_v: Variant = VN_DECOMP.get(up_ch, null)
+		if dec_v is Array:
+			var dec := dec_v as Array
+			base_ch = str(dec[0])
+			mod = int(dec[1])
+			tone = int(dec[2])
+
+		var rows_v: Variant = FONT_5X7.get(base_ch, null)
+		if rows_v is Array:
+			var rows := rows_v as Array
+			for r in range(7):
+				var bits: int = int(rows[r])
+				if bits == 0:
+					continue
+				for c in range(5):
+					if (bits & (1 << (4 - c))) != 0:
+						_put_block(img, cx + c * sc, y0 + r * sc, sc, col)
+
+		var tone_y := y0 - 2 * sc
+		if mod == 1:
+			for bi in range(4):
+				_put_block(img, cx + (bi - 1) * sc, y0 + 3 * sc, sc, col)
+		elif mod == 2:
+			_put_block(img, cx + 1 * sc, y0 - 1 * sc, sc, col)
+			_put_block(img, cx + 2 * sc, y0 - 2 * sc, sc, col)
+			_put_block(img, cx + 3 * sc, y0 - 1 * sc, sc, col)
+			tone_y = y0 - 3 * sc
+		elif mod == 3:
+			_put_block(img, cx + 1 * sc, y0 - 2 * sc, sc, col)
+			_put_block(img, cx + 2 * sc, y0 - 1 * sc, sc, col)
+			_put_block(img, cx + 3 * sc, y0 - 2 * sc, sc, col)
+			tone_y = y0 - 3 * sc
+		elif mod == 4:
+			_put_block(img, cx + 5 * sc, y0, sc, col)
+			_put_block(img, cx + 5 * sc, y0 + sc, sc, col)
+
+		if tone == 1:
+			_put_block(img, cx + 3 * sc, tone_y, sc, col)
+			_put_block(img, cx + 4 * sc, tone_y - sc, sc, col)
+		elif tone == 2:
+			_put_block(img, cx + 1 * sc, tone_y - sc, sc, col)
+			_put_block(img, cx + 2 * sc, tone_y, sc, col)
+		elif tone == 3:
+			_put_block(img, cx + 2 * sc, tone_y - sc, sc, col)
+			_put_block(img, cx + 3 * sc, tone_y - sc, sc, col)
+			_put_block(img, cx + 2 * sc, tone_y, sc, col)
+		elif tone == 4:
+			_put_block(img, cx + 1 * sc, tone_y, sc, col)
+			_put_block(img, cx + 2 * sc, tone_y - sc, sc, col)
+			_put_block(img, cx + 3 * sc, tone_y, sc, col)
+		elif tone == 5:
+			_put_block(img, cx + 2 * sc, y0 + 8 * sc, sc, col)
+		cx += adv
+
+
+static func _draw_rect_outline(img: Image, x: int, y: int, w: int, h: int, col: Color) -> void:
+	img.fill_rect(Rect2i(x, y, w, 1), col)
+	img.fill_rect(Rect2i(x, y + h - 1, w, 1), col)
+	img.fill_rect(Rect2i(x, y, 1, h), col)
+	img.fill_rect(Rect2i(x + w - 1, y, 1, h), col)
+
+
+static func _draw_filled_circle(img: Image, cx: int, cy: int, r: int, col: Color) -> void:
+	var r2 := r * r
+	for dy in range(-r, r + 1):
+		for dx in range(-r, r + 1):
+			if dx * dx + dy * dy <= r2:
+				_put_px(img, cx + dx, cy + dy, col)
+
+
+static func _img_draw_thick_line(img: Image, x0: int, y0: int, x1: int, y1: int, col: Color) -> void:
+	var dx := absi(x1 - x0)
+	var dy := absi(y1 - y0)
+	var sx := 1 if x0 < x1 else -1
+	var sy := 1 if y0 < y1 else -1
+	var err := dx - dy
+	var cx := x0
+	var cy := y0
+	var steps := 0
+	var max_steps := dx + dy + 2
+	while steps < max_steps:
+		_put_px(img, cx, cy, col)
+		_put_px(img, cx, cy + 1, col)
+		if cx == x1 and cy == y1:
+			break
+		var e2 := err * 2
+		if e2 > -dy:
+			err -= dy
+			cx += sx
+		if e2 < dx:
+			err += dx
+			cy += sy
+		steps += 1
