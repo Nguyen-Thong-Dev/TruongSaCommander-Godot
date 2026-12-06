@@ -80,6 +80,16 @@ const HALF_LEN_BUOY: float = 58.0
 const HALF_BEAM_BUOY: float = 7.6
 const WORLD_BOUNDS_LIMIT: float = 6800.0
 const CAMERA_FAR_OUTDOOR: float = 11000.0
+const WALK_CAM_BASE_FOV: float = 66.0
+const BRIDGE_CAM_BASE_FOV: float = 64.0
+const STAMINA_SPRINT_START_MIN: float = 12.0
+const STAMINA_SPRINT_RECOVER_MIN: float = 18.0
+const STAMINA_SPRINT_EXHAUST_AT: float = 0.5
+const STAMINA_SPRINT_DRAIN_DECK: float = 2.0
+const STAMINA_REGEN_DELAY_SEC: float = 1.5
+const STAMINA_REGEN_IDLE_RATE: float = 4.0
+const STAMINA_REGEN_WALK_RATE: float = 1.8
+const SPRINT_FOV_BOOST_DEG: float = 5.5
 const BRIDGE_CAM_LOCAL := Vector3(0.0, 14.28, -9.95)
 const BRIDGE_HATCH_INTERACT_LOCAL := Vector3(0.0, 12.60, -6.70)
 const BRIDGE_RETURN_LOCAL := Vector3(0.0, 12.60, -8.35)
@@ -283,6 +293,15 @@ var _walk_local_pos: Vector3 = BRIDGE_RETURN_LOCAL
 var _walk_look_yaw: float = 0.0
 var _walk_look_pitch: float = -0.03
 var _walk_step_timer: float = 0.0
+var _touch_sprint_active: bool = false
+var _is_sprinting_now: bool = false
+var _sprint_exhausted: bool = false
+var _time_since_sprint: float = STAMINA_REGEN_DELAY_SEC
+var _has_sprint_action: bool = false
+var _look_sens_mult: float = 1.0
+var _binoculars_active: bool = false
+var _bino_saved_cam_mode: int = CamMode.EXTERIOR_ORBIT
+var _bino_saved_fov: float = BRIDGE_CAM_BASE_FOV
 var _active_deck_prompt: String = ""
 var _active_deck_action: String = ""
 var _last_deck_interact_frame: int = -1
@@ -422,6 +441,7 @@ func _ready() -> void:
 	add_to_group("hq179_vessel")
 	add_to_group("naval_vessels")
 	add_to_group("interactable_vehicles")
+	_has_sprint_action = InputMap.has_action(&"sprint")
 
 	global_position = HOME_BERTH_POS
 	_yaw = HOME_BERTH_YAW
@@ -445,10 +465,14 @@ func _ready() -> void:
 
 
 func _exit_tree() -> void:
+	if _binoculars_active:
+		set_binoculars_view(false)
 	_is_controlled = false
 	_suspended_for_interior = false
 	_drone_remote_paused = false
 	_xo_temp_hold_active = false
+	_touch_sprint_active = false
+	_is_sprinting_now = false
 	if _mouse_dragging:
 		_mouse_dragging = false
 		if GameState != null and GameState.has_method("release_mouse_capture"):
@@ -1251,7 +1275,7 @@ func _set_subtree_visibility_range(node: Node, max_dist: float) -> void:
 
 func _is_camera_near_bridge() -> bool:
 	if _is_controlled and not _suspended_for_interior and not _drone_remote_paused:
-		if _cam_mode == CamMode.BRIDGE_FPP:
+		if _cam_mode == CamMode.BRIDGE_FPP or (_binoculars_active and _cam_mode != CamMode.DECK_WALK):
 			return true
 		if _cam_mode == CamMode.DECK_WALK:
 			return _walk_local_pos.y >= 10.0 and _walk_local_pos.z >= -16.0 and _walk_local_pos.z <= -2.0
@@ -1270,8 +1294,9 @@ func _update_bridge_watch_visibility() -> void:
 	if _bridge_watch_group != null and is_instance_valid(_bridge_watch_group):
 		_bridge_watch_group.visible = _is_camera_near_bridge()
 	if _bridge_helmsman_node != null and is_instance_valid(_bridge_helmsman_node):
-		# Hide Helmsman ONLY while Commander sits in BRIDGE_FPP behind the exact wheel!
-		_bridge_helmsman_node.visible = not (_is_controlled and not _suspended_for_interior and not _drone_remote_paused and _cam_mode == CamMode.BRIDGE_FPP)
+		# Hide Helmsman ONLY while Commander sits in BRIDGE_FPP (or bridge binoculars) behind the exact wheel!
+		var in_bridge_cam: bool = (_cam_mode == CamMode.BRIDGE_FPP) or (_binoculars_active and _cam_mode != CamMode.DECK_WALK)
+		_bridge_helmsman_node.visible = not (_is_controlled and not _suspended_for_interior and not _drone_remote_paused and in_bridge_cam)
 
 
 func _update_bridge_watch_officers(dt: float) -> void:
@@ -2325,12 +2350,16 @@ func can_exit_vehicle() -> bool:
 
 
 func exit_vehicle(force: bool = false) -> Dictionary:
+	if _binoculars_active:
+		set_binoculars_view(false)
 	_cancel_missile_chase_cam_if_needed()
 	var was_walking: bool = (_cam_mode == CamMode.DECK_WALK)
 	_is_controlled = false
 	_suspended_for_interior = false
 	_drone_remote_paused = false
 	_xo_temp_hold_active = false
+	_touch_sprint_active = false
+	_is_sprinting_now = false
 	if _mouse_dragging:
 		_mouse_dragging = false
 		if GameState != null and GameState.has_method("release_mouse_capture"):
@@ -2434,11 +2463,15 @@ func request_enter_interior() -> void:
 func suspend_control_for_interior() -> void:
 	# Suspends helm/deck input & ship cameras cleanly while Commander walks inside #29 hq179_interior
 	# WITHOUT stopping Autopilot (GPS/Patrol/RTH) or snapping EOT throttle to zero!
+	if _binoculars_active:
+		set_binoculars_view(false)
 	_cancel_missile_chase_cam_if_needed()
 	_is_controlled = false
 	_suspended_for_interior = true
 	_drone_remote_paused = false
 	_xo_temp_hold_active = false
+	_touch_sprint_active = false
+	_is_sprinting_now = false
 	if _mouse_dragging:
 		_mouse_dragging = false
 		if GameState != null and GameState.has_method("release_mouse_capture"):
@@ -2538,8 +2571,90 @@ func set_touch_input(move_vec: Vector2, look_delta: Vector2) -> void:
 		_touch_move = Vector2.ZERO
 		return
 	_touch_move = move_vec.limit_length(1.0)
-	if look_delta.length_squared() > 0.0001:
-		_apply_camera_look_delta(look_delta)
+	if not _binoculars_active and look_delta.length_squared() > 0.0001:
+		_apply_camera_look_delta(look_delta * _look_sens_mult)
+
+
+func set_touch_sprint(active: bool) -> void:
+	_touch_sprint_active = active and _is_controlled and not _suspended_for_interior and not _drone_remote_paused
+
+
+func is_sprinting() -> bool:
+	return _is_sprinting_now and _cam_mode == CamMode.DECK_WALK
+
+
+func set_look_sensitivity_mult(mult: float) -> void:
+	_look_sens_mult = clampf(mult, 0.05, 2.0)
+
+
+func get_binoculars_camera() -> Camera3D:
+	if _cam_mode == CamMode.DECK_WALK and _walk_cam != null and is_instance_valid(_walk_cam):
+		return _walk_cam
+	if _bridge_cam != null and is_instance_valid(_bridge_cam):
+		return _bridge_cam
+	return get_active_camera()
+
+
+func is_binoculars_active() -> bool:
+	return _binoculars_active
+
+
+func set_binoculars_view(active: bool, target_fov: float = 0.0) -> void:
+	if active:
+		if not _binoculars_active:
+			_binoculars_active = true
+			_is_sprinting_now = false
+			_bino_saved_cam_mode = _cam_mode
+			var bcam: Camera3D = get_binoculars_camera()
+			_bino_saved_fov = bcam.fov if bcam != null else BRIDGE_CAM_BASE_FOV
+			if _mouse_dragging:
+				_mouse_dragging = false
+				if GameState != null and GameState.has_method("release_mouse_capture"):
+					GameState.release_mouse_capture()
+			_pinch_touches.clear()
+			_pinch_prev_dist = 0.0
+			if _cam_mode == CamMode.EXTERIOR_ORBIT and _bridge_cam != null and is_instance_valid(_bridge_cam):
+				_bridge_cam.position = _bridge_cam_local
+				_bridge_cam.rotation = Vector3(_bridge_look_pitch, _bridge_look_yaw, 0.0)
+				_bridge_cam.far = CAMERA_FAR_OUTDOOR
+				_bridge_cam.make_current()
+			elif bcam != null and is_instance_valid(bcam):
+				bcam.far = CAMERA_FAR_OUTDOOR
+				bcam.make_current()
+			_update_bridge_watch_visibility()
+		if target_fov > 1.0:
+			var bcam2: Camera3D = get_binoculars_camera()
+			if bcam2 != null and is_instance_valid(bcam2):
+				bcam2.fov = target_fov
+	else:
+		if not _binoculars_active:
+			return
+		_binoculars_active = false
+		_look_sens_mult = 1.0
+		if _bridge_cam != null and is_instance_valid(_bridge_cam):
+			_bridge_cam.fov = BRIDGE_CAM_BASE_FOV
+		if _walk_cam != null and is_instance_valid(_walk_cam):
+			_walk_cam.fov = WALK_CAM_BASE_FOV
+		_cam_mode = _bino_saved_cam_mode
+		if _is_controlled and not _suspended_for_interior and not _drone_remote_paused:
+			_activate_current_camera()
+		_update_bridge_watch_visibility()
+
+
+func apply_binoculars_look_delta(delta_px: Vector2, sens_mult: float = 1.0) -> void:
+	if not _is_controlled or _suspended_for_interior or _drone_remote_paused:
+		return
+	var sm: float = clampf(sens_mult, 0.05, 2.0)
+	if _cam_mode == CamMode.DECK_WALK:
+		_walk_look_yaw = wrapf(_walk_look_yaw - delta_px.x * 0.0052 * sm, -PI, PI)
+		_walk_look_pitch = clampf(_walk_look_pitch - delta_px.y * 0.0046 * sm, -1.08, 1.02)
+		if _walk_cam != null and is_instance_valid(_walk_cam):
+			_walk_cam.rotation = Vector3(_walk_look_pitch, _walk_look_yaw, 0.0)
+	else:
+		_bridge_look_yaw = wrapf(_bridge_look_yaw - delta_px.x * 0.0048 * sm, -PI, PI)
+		_bridge_look_pitch = clampf(_bridge_look_pitch - delta_px.y * 0.0045 * sm, -0.52, 0.45)
+		if _bridge_cam != null and is_instance_valid(_bridge_cam):
+			_bridge_cam.rotation = Vector3(_bridge_look_pitch, _bridge_look_yaw, 0.0)
 
 
 func get_active_camera() -> Camera3D:
@@ -2566,6 +2681,10 @@ func set_camera_mode(mode: int) -> void:
 		_scan_deck_walk_interact_prompts()
 	elif not now_walk:
 		_touch_move = Vector2.ZERO
+		_touch_sprint_active = false
+		_is_sprinting_now = false
+		if _walk_cam != null and is_instance_valid(_walk_cam) and not _binoculars_active:
+			_walk_cam.fov = WALK_CAM_BASE_FOV
 		_active_deck_prompt = ""
 		_active_deck_action = ""
 	if _is_controlled:
@@ -2857,8 +2976,12 @@ func set_drone_remote_handover(active: bool) -> void:
 	if active:
 		if _drone_remote_paused:
 			return
+		if _binoculars_active:
+			set_binoculars_view(false)
 		_cancel_missile_chase_cam_if_needed()
 		_pre_drone_cam_mode = _cam_mode
+		_touch_sprint_active = false
+		_is_sprinting_now = false
 		if _mouse_dragging:
 			_mouse_dragging = false
 			if GameState != null and GameState.has_method("release_mouse_capture"):
@@ -3786,7 +3909,7 @@ func _is_input_blocked() -> bool:
 
 
 func _input(event: InputEvent) -> void:
-	if not _is_controlled or _suspended_for_interior or _drone_remote_paused:
+	if not _is_controlled or _suspended_for_interior or _drone_remote_paused or _binoculars_active:
 		return
 	if _is_input_blocked():
 		_pinch_touches.clear()
@@ -3824,7 +3947,7 @@ func _input(event: InputEvent) -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if not _is_controlled or _suspended_for_interior or _drone_remote_paused:
+	if not _is_controlled or _suspended_for_interior or _drone_remote_paused or _binoculars_active:
 		return
 	if _is_input_blocked():
 		if _mouse_dragging:
@@ -4585,6 +4708,10 @@ func _update_wake_and_audio(dt: float) -> void:
 func _update_cameras(_dt: float) -> void:
 	if not _is_controlled or _drone_remote_paused:
 		return
+	if _binoculars_active and _cam_mode == CamMode.EXTERIOR_ORBIT and _bridge_cam != null:
+		_bridge_cam.position = _bridge_cam_local
+		_bridge_cam.rotation = Vector3(_bridge_look_pitch, _bridge_look_yaw, 0.0)
+		return
 	if _cam_mode == CamMode.EXTERIOR_ORBIT and _orbit_cam != null:
 		var pivot := Vector3(0.0, 11.5, 0.0)
 		var cp: float = cos(_orbit_pitch)
@@ -4703,11 +4830,27 @@ func _step_deck_walk(dt: float) -> void:
 		in_x += 1.0
 
 	var input_len_sq: float = in_x * in_x + in_z * in_z
+	var shift_pressed: bool = Input.is_key_pressed(KEY_SHIFT) or (_has_sprint_action and Input.is_action_pressed(&"sprint"))
+	var wants_sprint: bool = (input_len_sq > 0.0004) and (not _binoculars_active) and (shift_pressed or _touch_sprint_active)
+	var cur_stamina: float = GameState.stamina if GameState != null else 100.0
+	if _sprint_exhausted and cur_stamina >= STAMINA_SPRINT_RECOVER_MIN:
+		_sprint_exhausted = false
+	var sprinting: bool = false
+	if wants_sprint and not _sprint_exhausted:
+		if _is_sprinting_now:
+			if cur_stamina <= STAMINA_SPRINT_EXHAUST_AT:
+				_sprint_exhausted = true
+			else:
+				sprinting = true
+		elif cur_stamina >= STAMINA_SPRINT_START_MIN:
+			sprinting = true
+	_is_sprinting_now = sprinting
+
+	var moved_any: bool = false
 	if input_len_sq > 0.0004:
 		var mag: float = minf(1.0, sqrt(input_len_sq))
 		var move_dir := Vector3(in_x, 0.0, in_z).normalized()
 		var rotated: Vector3 = Basis(Vector3.UP, _walk_look_yaw) * move_dir
-		var sprinting: bool = Input.is_key_pressed(KEY_SHIFT) or (_touch_move.length_squared() > 0.81)
 		var spd: float = (5.4 if sprinting else 3.5) * mag
 		var total_step: Vector3 = rotated * spd * dt
 		var step_dist: float = sqrt(total_step.x * total_step.x + total_step.z * total_step.z)
@@ -4739,12 +4882,40 @@ func _step_deck_walk(dt: float) -> void:
 						_walk_local_pos.y = lerpf(_walk_local_pos.y, fy_z, minf(1.0, 16.0 * sub_dt))
 						moved = true
 
+		moved_any = moved
 		if moved:
+			if sprinting and GameState != null:
+				_time_since_sprint = 0.0
+				var next_stam: float = GameState.add_stamina(-STAMINA_SPRINT_DRAIN_DECK * dt)
+				if next_stam <= STAMINA_SPRINT_EXHAUST_AT:
+					_sprint_exhausted = true
+					_is_sprinting_now = false
+					sprinting = false
 			_walk_step_timer -= dt * (1.28 if sprinting else 1.0)
 			if _walk_step_timer <= 0.0:
 				_walk_step_timer = 0.42
 				if AudioManager != null and AudioManager.has_method("play_footstep"):
 					AudioManager.play_footstep("concrete")
+		else:
+			_is_sprinting_now = false
+			sprinting = false
+	else:
+		_is_sprinting_now = false
+
+	# Passive deck stamina regeneration after 1.5s without sprinting (+4.0/s standing, +1.8/s walking)
+	if not _is_sprinting_now:
+		_time_since_sprint = minf(_time_since_sprint + dt, 10.0)
+		if _time_since_sprint >= STAMINA_REGEN_DELAY_SEC and GameState != null and GameState.stamina < 100.0:
+			var regen_rate: float = STAMINA_REGEN_WALK_RATE if moved_any else STAMINA_REGEN_IDLE_RATE
+			GameState.add_stamina(regen_rate * dt)
+
+	# Smooth deck-sprint FOV lerp +5.5 deg (yields 100% whenever Binoculars are active!)
+	if _walk_cam != null and is_instance_valid(_walk_cam) and not _binoculars_active:
+		var want_fov: float = WALK_CAM_BASE_FOV + (SPRINT_FOV_BOOST_DEG if (_is_sprinting_now and moved_any) else 0.0)
+		if absf(_walk_cam.fov - want_fov) > 0.02:
+			_walk_cam.fov = lerpf(_walk_cam.fov, want_fov, clampf(dt * 8.0, 0.0, 1.0))
+		else:
+			_walk_cam.fov = want_fov
 
 	_scan_deck_walk_interact_prompts()
 

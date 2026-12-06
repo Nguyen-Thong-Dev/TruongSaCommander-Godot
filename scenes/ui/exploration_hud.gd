@@ -30,6 +30,8 @@ signal chauffeur_camera_toggle_pressed
 signal chauffeur_hoist_pressed
 signal flycam_requested
 signal return_to_kilo_exterior_pressed
+signal sprint_toggled(active: bool)
+signal binoculars_requested
 
 const SLEEP_CHOICES: Array[Dictionary] = [
 	{"label": "05:30 · Chào cờ sáng", "hour": 5.5, "toast": "Thức dậy lúc 05:30 đón bình minh & nghi lễ Chào cờ sáng Trường Sa! (Thể lực 100%)"},
@@ -509,15 +511,24 @@ var _btn_flycam: Button = null
 var _btn_photo: Button = null
 var _btn_view: Button = null
 var _btn_settings: Button = null
+var _btn_binoculars: Button = null
 var _minimap: RotatingMinimapControl = null
 var _sub_interior_bar: PanelContainer = null
 var _lbl_sub_int_status: Label = null
 var _btn_sub_ext_pilot: Button = null
 var _btn_interact: Button = null
 var _btn_chauffeur_board: Button = null
+var _br_actions_row: HBoxContainer = null
 var _btn_call_jeep: Button = null
+var _call_jeep_wanted: bool = false
 var _btn_salute: Button = null
+var _btn_sprint: Button = null
 var _btn_jump: Button = null
+var _sprint_btn_down: bool = false
+var _sprint_touch_id: int = -1
+var _sprint_hold_emitted: bool = false
+var _sprint_visual_active: bool = false
+var _sprint_visual_applied: int = -1
 var _subtitle_panel: PanelContainer = null
 var _ico_subtitle: TextureRect = null
 var _lbl_subtitle: Label = null
@@ -589,6 +600,7 @@ var _active_dialogue_npc: Node = null
 var _style_pill: StyleBoxFlat = null
 var _style_btn: StyleBoxFlat = null
 var _style_btn_gold: StyleBoxFlat = null
+var _style_btn_sprint_active: StyleBoxFlat = null
 var _style_btn_pressed: StyleBoxFlat = null
 var _style_interact: StyleBoxFlat = null
 var _style_modal: StyleBoxFlat = null
@@ -607,11 +619,14 @@ func _ready() -> void:
 	_apply_safe_area()
 	_is_inside_interior = InteriorManager.is_inside_interior if InteriorManager != null else false
 	_sync_flycam_button_visibility()
+	_sync_binoculars_button_visibility()
+	_sync_layer_visibility()
 	_update_joystick_visibility()
 	_refresh_pill_text()
 
 
 func _exit_tree() -> void:
+	_reset_sprint_state()
 	if _camera_mode_open and GameState != null:
 		GameState.photo_mode_open = false
 	var vp := get_viewport()
@@ -717,6 +732,14 @@ func _init_styles() -> void:
 	_style_btn_gold = _style_btn.duplicate() as StyleBoxFlat
 	_style_btn_gold.bg_color = Color(0.16, 0.12, 0.04, 0.86)
 	_style_btn_gold.border_color = Color(0.96, 0.78, 0.28, 0.88)
+
+	_style_btn_sprint_active = _style_btn_gold.duplicate() as StyleBoxFlat
+	_style_btn_sprint_active.bg_color = Color(0.28, 0.20, 0.04, 0.96)
+	_style_btn_sprint_active.border_width_left = 2
+	_style_btn_sprint_active.border_width_top = 2
+	_style_btn_sprint_active.border_width_right = 2
+	_style_btn_sprint_active.border_width_bottom = 2
+	_style_btn_sprint_active.border_color = Color(1.0, 0.88, 0.34, 0.98)
 
 	_style_btn_pressed = _style_btn.duplicate() as StyleBoxFlat
 	_style_btn_pressed.bg_color = Color(0.14, 0.42, 0.58, 0.95)
@@ -961,11 +984,20 @@ func _build_ui_tree() -> void:
 	_btn_settings.pressed.connect(func() -> void: tablet_requested.emit(4))
 	btn_row.add_child(_btn_settings)
 
-	# Rotating Circular Minimap right-aligned underneath the top buttons
+	# Rotating Circular Minimap right-aligned underneath the top buttons + Binoculars immediately to its LEFT
 	var map_align := HBoxContainer.new()
+	map_align.name = "MinimapAndBinocularsRow"
 	map_align.alignment = BoxContainer.ALIGNMENT_END
+	map_align.add_theme_constant_override("separation", 8)
 	map_align.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	tr_vbox.add_child(map_align)
+
+	_btn_binoculars = _make_btn("", Vector2(54, 50), _style_btn, Color(0.94, 0.98, 1.0), "binoculars", Color(0.46, 0.94, 1.0))
+	_btn_binoculars.name = "BtnBinoculars"
+	_btn_binoculars.tooltip_text = "Ống Nhòm Quân Sự [B]"
+	_btn_binoculars.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+	_btn_binoculars.pressed.connect(_on_binoculars_pressed)
+	map_align.add_child(_btn_binoculars)
 
 	_minimap = RotatingMinimapControl.new()
 	_minimap.name = "RotatingMinimap"
@@ -1002,34 +1034,42 @@ func _build_ui_tree() -> void:
 	_btn_interact.pressed.connect(func() -> void: interact_pressed.emit())
 	interact_row.add_child(_btn_interact)
 
-	var br_row := HBoxContainer.new()
-	br_row.name = "BottomRightActions"
-	br_row.anchor_left = 1.0
-	br_row.anchor_top = 1.0
-	br_row.anchor_right = 1.0
-	br_row.anchor_bottom = 1.0
-	br_row.offset_left = -290.0
-	br_row.offset_top = -70.0
-	br_row.offset_right = -4.0
-	br_row.offset_bottom = -6.0
-	br_row.alignment = BoxContainer.ALIGNMENT_END
-	br_row.add_theme_constant_override("separation", 10)
-	br_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_explore_layer.add_child(br_row)
+	_br_actions_row = HBoxContainer.new()
+	_br_actions_row.name = "BottomRightActions"
+	_br_actions_row.anchor_left = 1.0
+	_br_actions_row.anchor_top = 1.0
+	_br_actions_row.anchor_right = 1.0
+	_br_actions_row.anchor_bottom = 1.0
+	_br_actions_row.offset_left = -346.0
+	_br_actions_row.offset_top = -70.0
+	_br_actions_row.offset_right = -4.0
+	_br_actions_row.offset_bottom = -6.0
+	_br_actions_row.alignment = BoxContainer.ALIGNMENT_END
+	_br_actions_row.add_theme_constant_override("separation", 10)
+	_br_actions_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_safe_root.add_child(_br_actions_row)
 
 	_btn_call_jeep = _make_btn("Gọi Xe", Vector2(118, 52), _style_btn_gold, Color(1.0, 0.94, 0.62), "phone", Color(1.0, 0.88, 0.42))
 	_btn_call_jeep.name = "BtnCallJeep"
 	_btn_call_jeep.visible = false
 	_btn_call_jeep.pressed.connect(func() -> void: call_jeep_pressed.emit())
-	br_row.add_child(_btn_call_jeep)
+	_br_actions_row.add_child(_btn_call_jeep)
 
 	_btn_salute = _make_btn("", Vector2(56, 56), _style_btn_gold, Color(1.0, 0.92, 0.56), "hq", Color(1.0, 0.88, 0.42))
 	_btn_salute.pressed.connect(func() -> void: salute_pressed.emit())
-	br_row.add_child(_btn_salute)
+	_br_actions_row.add_child(_btn_salute)
+
+	_btn_sprint = _make_btn("", Vector2(56, 56), _style_btn, Color(0.94, 0.98, 1.0), "sprint", Color(0.56, 0.96, 1.0))
+	_btn_sprint.name = "BtnSprint"
+	_btn_sprint.tooltip_text = "Giữ Chạy Nhanh [Shift]"
+	_btn_sprint.button_down.connect(_on_sprint_button_down)
+	_btn_sprint.button_up.connect(_on_sprint_button_up)
+	_btn_sprint.visibility_changed.connect(_on_sprint_visibility_changed)
+	_br_actions_row.add_child(_btn_sprint)
 
 	_btn_jump = _make_btn("", Vector2(62, 62), _style_btn, Color(0.94, 0.98, 1.0), "arrow_up", Color.WHITE)
 	_btn_jump.button_down.connect(func() -> void: jump_pressed.emit())
-	br_row.add_child(_btn_jump)
+	_br_actions_row.add_child(_btn_jump)
 
 	# Bottom-Center Single Elegant Subtitle / Toast Bar on dedicated layer = 50 (ABOVE CommanderTablet layer = 30!)
 	_toast_layer = CanvasLayer.new()
@@ -1552,9 +1592,21 @@ func _update_joystick_visibility() -> void:
 
 
 func _sync_layer_visibility() -> void:
-	var hide_chrome := _camera_mode_open or _tablet_open or _defense_console_open
+	var hide_chrome := _camera_mode_open or _tablet_open or _defense_console_open or _minigame_hidden
 	if _explore_layer != null:
 		_explore_layer.visible = _exploration_visible and not hide_chrome
+	if _br_actions_row != null:
+		var is_foot := (_hud_mode == "foot")
+		var is_onboard := (_hud_mode == "onboard_walk")
+		_br_actions_row.visible = (is_foot or is_onboard) and not hide_chrome
+		if _btn_call_jeep != null:
+			_btn_call_jeep.visible = is_foot and _call_jeep_wanted
+		if _btn_salute != null:
+			_btn_salute.visible = is_foot
+		if _btn_jump != null:
+			_btn_jump.visible = is_foot
+		if _btn_sprint != null:
+			_btn_sprint.visible = is_foot or is_onboard
 	if _sit_chill_layer != null:
 		_sit_chill_layer.visible = (_hud_mode == "sit_chill") and not hide_chrome
 	if _chauffeur_layer != null:
@@ -1578,6 +1630,8 @@ func set_hud_mode(mode: String) -> void:
 	var prev_mode := _hud_mode
 	_hud_mode = mode
 	_exploration_visible = (mode == "foot")
+	if prev_mode != mode or (mode != "foot" and mode != "onboard_walk"):
+		_reset_sprint_state()
 	if mode == "title" or mode == "sit_chill" or mode == "chauffeur" or mode == "uav" or mode == "vehicle" or mode == "submarine":
 		_cancel_active_touches()
 	if mode != "chauffeur" and _btn_chauf_hoist != null:
@@ -1586,6 +1640,7 @@ func set_hud_mode(mode: String) -> void:
 	if (prev_mode == "onboard_walk") != (mode == "onboard_walk"):
 		_recalc_joystick_default_center()
 	_sync_flycam_button_visibility()
+	_sync_binoculars_button_visibility()
 	_refresh_sub_interior_bar()
 	_sync_subtitle_bar_layout()
 	_update_joystick_visibility()
@@ -1639,6 +1694,8 @@ func is_photo_mode_open() -> bool:
 
 
 func set_hud_hidden_for_capture(hidden_for_shot: bool) -> void:
+	if hidden_for_shot:
+		_reset_sprint_state()
 	visible = not hidden_for_shot
 	if _toast_layer != null:
 		_toast_layer.visible = not hidden_for_shot
@@ -1655,6 +1712,7 @@ func set_swimming_indicator(active: bool) -> void:
 	if _pill_swim_box != null:
 		_pill_swim_box.visible = active
 	_sync_flycam_button_visibility()
+	_sync_binoculars_button_visibility()
 
 
 func set_flycam_button_visible(can_show: bool) -> void:
@@ -1666,6 +1724,86 @@ func _sync_flycam_button_visibility() -> void:
 	if _btn_flycam == null:
 		return
 	_btn_flycam.visible = (_hud_mode == "foot") and not _is_inside_interior and not _is_swimming and _flycam_allowed
+
+
+func _sync_binoculars_button_visibility() -> void:
+	if _btn_binoculars == null:
+		return
+	_btn_binoculars.visible = (_hud_mode == "foot") and not _is_inside_interior and not _is_swimming
+
+
+func _on_binoculars_pressed() -> void:
+	if _hud_mode != "foot" or _is_inside_interior or _is_swimming:
+		return
+	if _tablet_open or _camera_mode_open or _defense_console_open or _minigame_hidden or is_modal_open():
+		return
+	if GameState != null and GameState.is_gameplay_input_blocked():
+		return
+	binoculars_requested.emit()
+
+
+func _can_sprint_button_be_active() -> bool:
+	if _hud_mode != "foot" and _hud_mode != "onboard_walk":
+		return false
+	if _tablet_open or _camera_mode_open or _defense_console_open or _minigame_hidden or is_modal_open():
+		return false
+	if GameState != null and GameState.is_gameplay_input_blocked():
+		return false
+	return true
+
+
+func _on_sprint_button_down() -> void:
+	_sprint_btn_down = true
+	_sync_sprint_hold_state()
+
+
+func _on_sprint_button_up() -> void:
+	_sprint_btn_down = false
+	_sync_sprint_hold_state()
+
+
+func _on_sprint_visibility_changed() -> void:
+	if _btn_sprint != null and not _btn_sprint.is_visible_in_tree():
+		_reset_sprint_state()
+
+
+func _sync_sprint_hold_state() -> void:
+	var want_active := (_sprint_btn_down or _sprint_touch_id != -1) and _can_sprint_button_be_active()
+	if want_active != _sprint_hold_emitted:
+		_sprint_hold_emitted = want_active
+		sprint_toggled.emit(want_active)
+	_apply_sprint_button_visual(_sprint_hold_emitted or _sprint_visual_active)
+
+
+func _reset_sprint_state() -> void:
+	var was_emitted := _sprint_hold_emitted
+	_sprint_btn_down = false
+	_sprint_touch_id = -1
+	_sprint_hold_emitted = false
+	_sprint_visual_active = false
+	if was_emitted:
+		sprint_toggled.emit(false)
+	_apply_sprint_button_visual(false)
+
+
+func set_sprint_visual_active(active: bool) -> void:
+	_sprint_visual_active = active
+	_apply_sprint_button_visual(_sprint_hold_emitted or _sprint_visual_active)
+
+
+func _apply_sprint_button_visual(is_active: bool) -> void:
+	if _btn_sprint == null:
+		return
+	var state_i := 1 if is_active else 0
+	if _sprint_visual_applied == state_i:
+		return
+	_sprint_visual_applied = state_i
+	var st := _style_btn_sprint_active if is_active else _style_btn
+	_btn_sprint.add_theme_stylebox_override("normal", st)
+	_btn_sprint.add_theme_stylebox_override("hover", st)
+	_btn_sprint.self_modulate = Color(1.0, 0.96, 0.72, 1.0) if is_active else Color.WHITE
+	var ico_col := Color(1.0, 0.90, 0.36) if is_active else Color(0.56, 0.96, 1.0)
+	UIIcons.apply_button_icon(_btn_sprint, "sprint", 22, ico_col)
 
 
 func set_interact_prompt(prompt_text: String, show_button: bool) -> void:
@@ -1690,9 +1828,10 @@ func set_chauffeur_board_prompt(prompt_text: String, show_button: bool) -> void:
 
 
 func set_call_jeep_visible(show_button: bool, is_calling: bool = false) -> void:
+	_call_jeep_wanted = show_button
 	if _btn_call_jeep == null:
 		return
-	_btn_call_jeep.visible = show_button
+	_btn_call_jeep.visible = show_button and (_hud_mode == "foot")
 	if show_button:
 		_btn_call_jeep.text = "Đang Tới..." if is_calling else "Gọi Xe"
 		UIIcons.apply_button_icon(_btn_call_jeep, "jeep" if is_calling else "phone", 18, Color(1.0, 0.88, 0.42))
@@ -1844,7 +1983,10 @@ func show_toast(msg: String, duration: float = 4.4, icon_id: String = "") -> voi
 
 func set_minigame_hidden(hidden: bool) -> void:
 	_minigame_hidden = hidden
+	if hidden:
+		_reset_sprint_state()
 	visible = not hidden
+	_sync_layer_visibility()
 	if _toast_layer != null:
 		_toast_layer.visible = not hidden
 	if hidden and _subtitle_panel != null:
@@ -1854,9 +1996,11 @@ func set_minigame_hidden(hidden: bool) -> void:
 
 func set_interior_mode(inside: bool) -> void:
 	_is_inside_interior = inside
+	_reset_sprint_state()
 	close_npc_dialogue()
 	close_modal()
 	_sync_flycam_button_visibility()
+	_sync_binoculars_button_visibility()
 	_refresh_sub_interior_bar()
 	_refresh_pill_text()
 
@@ -2719,9 +2863,12 @@ func _apply_safe_area() -> void:
 		_toast_safe_root.offset_right = -inset_r
 		_toast_safe_root.offset_bottom = -inset_b
 
-	# Responsive clamping so bottom bars, modals & toasts NEVER overflow or collide at 1.15x/1.30x UI scale!
+	# Responsive clamping so bottom bars, modals, minimap & toasts NEVER overflow or collide at 1.15x/1.30x UI scale!
 	var safe_w := maxf(320.0, vp_size.x - inset_l - inset_r)
 	var safe_h := maxf(240.0, vp_size.y - inset_t - inset_b)
+	if _minimap != null:
+		var map_sz := 124.0 if safe_h < 356.0 else 148.0
+		_minimap.custom_minimum_size = Vector2(map_sz, map_sz)
 	if _subtitle_panel != null:
 		var sub_hw := minf(310.0, safe_w * 0.44) if safe_w >= 960.0 else minf(248.0, safe_w * 0.36)
 		_subtitle_panel.offset_left = -sub_hw
@@ -2841,6 +2988,7 @@ func _sync_touch_look_state() -> void:
 
 
 func _cancel_active_touches() -> void:
+	_reset_sprint_state()
 	_joystick_touch_id = -1
 	_mouse_joystick_active = false
 	_mouse_look_active = false
@@ -2875,7 +3023,11 @@ func _is_point_over_interactive_ui(pos: Vector2) -> bool:
 				return true
 		return false
 	if _explore_layer != null and _explore_layer.visible:
-		for ctrl in [_btn_tablet, _btn_flycam, _btn_photo, _btn_view, _btn_settings, _minimap, _btn_sub_ext_pilot, _sub_interior_bar, _btn_interact, _btn_chauffeur_board, _btn_call_jeep, _btn_salute, _btn_jump]:
+		for ctrl in [_btn_tablet, _btn_flycam, _btn_photo, _btn_view, _btn_settings, _btn_binoculars, _minimap, _btn_sub_ext_pilot, _sub_interior_bar, _btn_interact, _btn_chauffeur_board]:
+			if ctrl != null and ctrl.visible and ctrl.get_global_rect().has_point(pos):
+				return true
+	if _br_actions_row != null and _br_actions_row.visible:
+		for ctrl in [_btn_call_jeep, _btn_salute, _btn_sprint, _btn_jump]:
 			if ctrl != null and ctrl.visible and ctrl.get_global_rect().has_point(pos):
 				return true
 	# Explicit multi-touch hit-test across ALL registered sibling HUD layers (VehicleHUD, SubmarineHUD, CSB8002HUD, PerfAnalogHUD)
@@ -3038,9 +3190,42 @@ func _update_joystick_from_pos(pos: Vector2) -> void:
 
 func _input(event: InputEvent) -> void:
 	if GameState.is_gameplay_input_blocked() or _hud_mode == "title" or _hud_mode == "uav" or _minigame_hidden:
-		if _joystick_touch_id != -1 or _mouse_joystick_active or _mouse_look_active or _look_touch_id != -1:
+		if _joystick_touch_id != -1 or _mouse_joystick_active or _mouse_look_active or _look_touch_id != -1 or _sprint_touch_id != -1 or _sprint_btn_down or _sprint_hold_emitted:
 			_cancel_active_touches()
 		return
+	if _sprint_btn_down and event is InputEventMouseButton:
+		var smb := event as InputEventMouseButton
+		if smb.device != InputEvent.DEVICE_ID_EMULATION and smb.button_index == MOUSE_BUTTON_LEFT and not smb.pressed:
+			_sprint_btn_down = false
+			_sync_sprint_hold_state()
+	if event is InputEventScreenTouch:
+		var st := event as InputEventScreenTouch
+		if st.device != InputEvent.DEVICE_ID_EMULATION:
+			if st.pressed:
+				if _sprint_touch_id == -1 and _btn_sprint != null and _btn_sprint.is_visible_in_tree() and _can_sprint_button_be_active() and _btn_sprint.get_global_rect().has_point(st.position):
+					_sprint_touch_id = st.index
+					_sync_sprint_hold_state()
+					get_viewport().set_input_as_handled()
+					return
+				if st.index > 0 and _btn_binoculars != null and _btn_binoculars.is_visible_in_tree() and _btn_binoculars.get_global_rect().has_point(st.position):
+					_on_binoculars_pressed()
+					get_viewport().set_input_as_handled()
+					return
+			elif st.index == _sprint_touch_id:
+				_sprint_touch_id = -1
+				_sprint_btn_down = false
+				_sync_sprint_hold_state()
+				get_viewport().set_input_as_handled()
+				return
+	elif event is InputEventScreenDrag and _sprint_touch_id != -1:
+		var sd := event as InputEventScreenDrag
+		if sd.device != InputEvent.DEVICE_ID_EMULATION and sd.index == _sprint_touch_id:
+			if _btn_sprint == null or not _btn_sprint.is_visible_in_tree() or not _can_sprint_button_be_active() or not _btn_sprint.get_global_rect().grow(32.0).has_point(sd.position):
+				_sprint_touch_id = -1
+				_sprint_btn_down = false
+				_sync_sprint_hold_state()
+			get_viewport().set_input_as_handled()
+			return
 	if _mouse_joystick_active:
 		if event is InputEventMouseButton:
 			var mb := event as InputEventMouseButton
@@ -3120,7 +3305,7 @@ func _draw_virtual_joystick() -> void:
 	if show_joy:
 		var j_rad := _active_joystick_radius()
 		var active := (_joystick_touch_id != -1) or _mouse_joystick_active
-		var sprinting := active and _current_move.length() > 0.90
+		var sprinting := active and (_current_move.length() > 0.90 or _sprint_hold_emitted or _sprint_visual_active)
 		var ring_fill := Color(0.03, 0.11, 0.21, 0.44 if active else 0.26)
 		var ring_border := Color(1.0, 0.86, 0.34, 0.92) if sprinting else Color(0.32, 0.86, 0.98, 0.90 if active else 0.58)
 		var knob_fill := Color(1.0, 0.88, 0.38, 0.92) if sprinting else Color(0.36, 0.88, 0.98, 0.90 if active else 0.62)

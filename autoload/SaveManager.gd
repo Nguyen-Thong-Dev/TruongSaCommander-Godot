@@ -15,10 +15,13 @@ signal load_completed(ok: bool)
 
 const SAVE_PATH: String = "user://truongsa_save.json"
 const SAVE_SCHEMA_VERSION: int = 6
+const KAMAZ_SPAWN_POS := Vector3(225.65, 2.66, -214.20)
+const KAMAZ_SPAWN_YAW: float = -PI * 0.5
 
 var _gameplay_started: bool = false
 var _player: Node3D = null
 var _jeep: Node3D = null
+var kamaz_node: Node3D = null
 var _cq_boat: Node3D = null
 var _ssn189: Node3D = null
 var _surface_fleet: Node3D = null
@@ -38,6 +41,7 @@ var last_loaded_active_vehicle: String = ""
 func _exit_tree() -> void:
 	_player = null
 	_jeep = null
+	kamaz_node = null
 	_cq_boat = null
 	_ssn189 = null
 	_surface_fleet = null
@@ -66,10 +70,13 @@ func register_world_refs(
 	living_ai: Node = null,
 	marine_base: Node = null,
 	hq179: Node = null,
-	hq179_boat: Node = null
+	hq179_boat: Node = null,
+	kamaz: Node3D = null
 ) -> void:
 	_player = player
 	_jeep = jeep
+	if kamaz != null:
+		kamaz_node = kamaz
 	_cq_boat = cq_boat
 	_ssn189 = ssn189
 	_surface_fleet = surface_fleet
@@ -81,6 +88,29 @@ func register_world_refs(
 	_marine_base = marine_base
 	_hq179 = hq179
 	_hq179_boat = hq179_boat
+
+
+func register_kamaz(node: Node3D) -> void:
+	kamaz_node = node
+
+
+func _resolve_kamaz_node() -> Node3D:
+	if kamaz_node != null and is_instance_valid(kamaz_node):
+		return kamaz_node
+	var tree := get_tree()
+	if tree != null:
+		for v: Node in tree.get_nodes_in_group("interactable_vehicles"):
+			if v is Node3D and is_instance_valid(v):
+				if v.name == "KamAZ65224" or (v.has_method("get_vehicle_hud_kind") and str(v.call("get_vehicle_hud_kind")) == "truck"):
+					kamaz_node = v as Node3D
+					return kamaz_node
+		var cur_scene := tree.current_scene
+		if cur_scene != null:
+			var by_name := cur_scene.get_node_or_null("KamAZ65224")
+			if by_name is Node3D and is_instance_valid(by_name):
+				kamaz_node = by_name as Node3D
+				return kamaz_node
+	return null
 
 
 func register_hq179_refs(hq179: Node, hq179_boat: Node = null) -> void:
@@ -178,6 +208,7 @@ func save_game(reason: String = "manual") -> bool:
 	var p_yaw := 2.801
 	var player_is_swimming := false
 	var active_vehicle_id := ""
+	var kmz := _resolve_kamaz_node()
 	if InteriorManager != null and InteriorManager.is_inside_interior:
 		if InteriorManager.current_building_id == "hq179_interior":
 			# Never save InteriorStage (Y=-180m) or floating/mid-ocean HQ-179 deck coords!
@@ -236,6 +267,22 @@ func save_game(reason: String = "manual") -> bool:
 			jp = CommanderJeep.SPAWN_POS
 		p_pos = _resolve_safe_exterior_pos(Vector3(jp.x + 2.2, maxf(jp.y, 2.65), jp.z))
 		p_yaw = _jeep.rotation.y if is_finite(_jeep.rotation.y) else CommanderJeep.SPAWN_YAW
+	elif is_instance_valid(kmz) and (
+		(kmz.has_method("is_player_driving") and bool(kmz.call("is_player_driving")))
+		or (kmz.has_method("is_player_controlling") and bool(kmz.call("is_player_controlling")))
+	):
+		var kp := kmz.global_position
+		var kyaw := kmz.rotation.y if is_finite(kmz.rotation.y) else KAMAZ_SPAWN_YAW
+		if not _is_valid_jeep_pos(kp):
+			kp = KAMAZ_SPAWN_POS
+			kyaw = KAMAZ_SPAWN_YAW
+		var dismount_side := Vector3(kp.x - cos(kyaw) * 2.8, maxf(kp.y, 2.65), kp.z + sin(kyaw) * 2.8)
+		if not _is_valid_jeep_pos(dismount_side):
+			dismount_side = Vector3(kp.x + cos(kyaw) * 2.8, maxf(kp.y, 2.65), kp.z - sin(kyaw) * 2.8)
+		if not _is_valid_jeep_pos(dismount_side):
+			dismount_side = Vector3(kp.x, maxf(kp.y, 2.65), kp.z)
+		p_pos = _resolve_safe_exterior_pos(dismount_side, false)
+		p_yaw = kyaw
 	elif is_instance_valid(_player):
 		var raw_p := _player.global_position
 		var is_swim := _player.has_method("is_swimming") and bool(_player.call("is_swimming"))
@@ -266,6 +313,37 @@ func save_game(reason: String = "manual") -> bool:
 		jeep_dict = {
 			"pos": [jpos.x, jpos.y, jpos.z],
 			"yaw": jyaw,
+		}
+
+	var kamaz_dict := {}
+	if is_instance_valid(kmz):
+		var raw_kd: Dictionary = {}
+		if kmz.has_method("export_save_dict"):
+			var exp_v: Variant = kmz.call("export_save_dict")
+			if exp_v is Dictionary:
+				raw_kd = (exp_v as Dictionary).duplicate(true)
+		var kpos := kmz.global_position
+		var kyaw := kmz.rotation.y
+		var raw_kpos: Variant = raw_kd.get("pos")
+		if raw_kpos is Array and (raw_kpos as Array).size() == 3:
+			var kpa := raw_kpos as Array
+			if (kpa[0] is float or kpa[0] is int) and (kpa[1] is float or kpa[1] is int) and (kpa[2] is float or kpa[2] is int):
+				kpos = Vector3(float(kpa[0]), float(kpa[1]), float(kpa[2]))
+		if raw_kd.has("yaw") and (raw_kd["yaw"] is float or raw_kd["yaw"] is int):
+			kyaw = float(raw_kd["yaw"])
+		if not _is_valid_jeep_pos(kpos):
+			kpos = KAMAZ_SPAWN_POS
+			kyaw = KAMAZ_SPAWN_YAW
+		elif not is_finite(kyaw):
+			kyaw = KAMAZ_SPAWN_YAW
+		var k_loaded: bool = bool(raw_kd.get("cargo_loaded", kmz.call("is_cargo_loaded") if kmz.has_method("is_cargo_loaded") else false))
+		var k_label: String = str(raw_kd.get("cargo_label", kmz.call("get_cargo_label") if kmz.has_method("get_cargo_label") else ""))
+		kamaz_dict = {
+			"pos": [kpos.x, kpos.y, kpos.z],
+			"yaw": kyaw,
+			"headlights": bool(raw_kd.get("headlights", false)),
+			"cargo_loaded": k_loaded,
+			"cargo_label": k_label,
 		}
 
 	var vessels_dict := {}
@@ -310,20 +388,34 @@ func save_game(reason: String = "manual") -> bool:
 		if hq179_boat_st is Dictionary:
 			vessels_dict["hq179_boat"] = hq179_boat_st
 
-	var cmd_done: Array[String] = []
-	var cmd_dismissed: Array[String] = []
-	if IslandCommandManager != null:
-		for t in IslandCommandManager.civic_tasks:
-			var st_str := str(t.get("status", "active"))
-			if st_str == "done":
-				cmd_done.append(str(t.get("id", "")))
-			elif st_str == "dismissed":
-				cmd_dismissed.append(str(t.get("id", "")))
+	var cmd_mgr_dict: Dictionary = {}
+	if IslandCommandManager != null and IslandCommandManager.has_method("serialize_state"):
+		var ser_v: Variant = IslandCommandManager.call("serialize_state")
+		if ser_v is Dictionary:
+			cmd_mgr_dict = ser_v as Dictionary
+	else:
+		var cmd_done: Array[String] = []
+		var cmd_dismissed: Array[String] = []
+		if IslandCommandManager != null:
+			for t in IslandCommandManager.civic_tasks:
+				var st_str := str(t.get("status", "active"))
+				if st_str == "done":
+					cmd_done.append(str(t.get("id", "")))
+				elif st_str == "dismissed":
+					cmd_dismissed.append(str(t.get("id", "")))
+		cmd_mgr_dict = {
+			"active_order": IslandCommandManager.active_garrison_order if IslandCommandManager != null else "",
+			"active_order_timer": IslandCommandManager.active_garrison_timer if IslandCommandManager != null else 0.0,
+			"last_urgent_supply_day": IslandCommandManager._last_urgent_supply_day if IslandCommandManager != null else -1,
+			"civic_done": cmd_done,
+			"civic_dismissed": cmd_dismissed,
+		}
 
 	var data := {
 		"version": SAVE_SCHEMA_VERSION,
 		"saved_at_unix": Time.get_unix_time_from_system(),
 		"reason": reason,
+		"commander_name": GameState.get_commander_display_name(),
 		"time_of_day": GameState.time_of_day,
 		"day_count": GameState.day_count,
 		"weather": GameState.weather,
@@ -333,6 +425,7 @@ func save_game(reason: String = "manual") -> bool:
 		"morale": GameState.morale,
 		"current_outfit": GameState.current_outfit,
 		"inventory": GameState.inventory,
+		"warehouse_stock": GameState.get_warehouse_stock_snapshot(),
 		"gps": {
 			"active": GameState.gps_active,
 			"label": GameState.gps_label,
@@ -360,14 +453,9 @@ func save_game(reason: String = "manual") -> bool:
 		"is_swimming": player_is_swimming,
 		"active_vehicle": active_vehicle_id,
 		"jeep": jeep_dict,
+		"kamaz": kamaz_dict,
 		"vessels": vessels_dict,
-		"command_mgr": {
-			"active_order": IslandCommandManager.active_garrison_order if IslandCommandManager != null else "",
-			"active_order_timer": IslandCommandManager.active_garrison_timer if IslandCommandManager != null else 0.0,
-			"last_urgent_supply_day": IslandCommandManager._last_urgent_supply_day if IslandCommandManager != null else -1,
-			"civic_done": cmd_done,
-			"civic_dismissed": cmd_dismissed,
-		},
+		"command_mgr": cmd_mgr_dict,
 		"life_events": IslandLifeEvents.export_save_dict() if IslandLifeEvents != null else {},
 	}
 
@@ -404,6 +492,7 @@ func load_game() -> bool:
 	_cleanup_active_exercise_and_fleet()
 
 	# Exit interior cleanly before restoring exterior positions without overwriting the save file!
+	var kmz := _resolve_kamaz_node()
 	if InteriorManager != null and InteriorManager.is_inside_interior:
 		if InteriorManager.current_building_id == "hq179_interior":
 			var cur_room := InteriorManager.current_room
@@ -414,6 +503,8 @@ func load_game() -> bool:
 		InteriorManager.suppress_next_exit_autosave = false
 
 	# 1. Core GameState
+	var loaded_cmd_name := str(d.get("commander_name", GameState.COMMANDER_NAME)).strip_edges()
+	GameState.commander_name = loaded_cmd_name if not loaded_cmd_name.is_empty() else GameState.COMMANDER_NAME
 	GameState.set_time_hours(float(d.get("time_of_day", 6.75)))
 	GameState.day_count = int(d.get("day_count", 1))
 	GameState.set_weather(str(d.get("weather", "calm")), true)
@@ -423,6 +514,8 @@ func load_game() -> bool:
 	GameState.set_outfit(int(d.get("current_outfit", 0)))
 	if d.get("inventory") is Dictionary:
 		GameState.inventory = (d["inventory"] as Dictionary).duplicate()
+	var ws_v: Variant = d.get("warehouse_stock")
+	GameState.import_warehouse_stock(ws_v as Dictionary if ws_v is Dictionary else {})
 	GameState.discovered_wonders.clear()
 	if d.get("discovered_wonders") is Array:
 		for w in d["discovered_wonders"]:
@@ -547,6 +640,59 @@ func load_game() -> bool:
 			jrb.angular_velocity = Vector3.ZERO
 		_jeep.global_transform = Transform3D(Basis.from_euler(Vector3(0.0, target_jyaw, 0.0)), target_jpos)
 
+	# 3B. KamAZ-65224 6x6 Military Logistics Truck (validate dry-land/paved coords, backward-compatible with older saves!)
+	var kmz_load := _resolve_kamaz_node()
+	if is_instance_valid(kmz_load):
+		var kv: Variant = d.get("kamaz")
+		if kv is Dictionary and not (kv as Dictionary).is_empty():
+			var kd := kv as Dictionary
+			var target_kpos := KAMAZ_SPAWN_POS
+			var target_kyaw := KAMAZ_SPAWN_YAW
+			var kp_v: Variant = kd.get("pos")
+			if kp_v is Array and (kp_v as Array).size() == 3:
+				var kpa := kp_v as Array
+				if (
+					(kpa[0] is float or kpa[0] is int)
+					and (kpa[1] is float or kpa[1] is int)
+					and (kpa[2] is float or kpa[2] is int)
+				):
+					var loaded_kpos := Vector3(float(kpa[0]), float(kpa[1]), float(kpa[2]))
+					var raw_kyaw: Variant = kd.get("yaw", KAMAZ_SPAWN_YAW)
+					var loaded_kyaw := float(raw_kyaw) if (raw_kyaw is float or raw_kyaw is int) else KAMAZ_SPAWN_YAW
+					if _is_valid_jeep_pos(loaded_kpos):
+						target_kpos = Vector3(loaded_kpos.x, maxf(loaded_kpos.y, 2.55), loaded_kpos.z)
+						target_kyaw = loaded_kyaw if is_finite(loaded_kyaw) else KAMAZ_SPAWN_YAW
+			var clean_kd: Dictionary = {
+				"pos": [target_kpos.x, target_kpos.y, target_kpos.z],
+				"yaw": target_kyaw,
+				"headlights": bool(kd.get("headlights", false)),
+				"cargo_loaded": bool(kd.get("cargo_loaded", false)),
+				"cargo_label": str(kd.get("cargo_label", "")),
+			}
+			kmz_load.visible = true
+			if kmz_load.has_method("import_save_dict"):
+				kmz_load.call("import_save_dict", clean_kd)
+			else:
+				if kmz_load is RigidBody3D:
+					var krb := kmz_load as RigidBody3D
+					krb.freeze = false
+					krb.sleeping = false
+					krb.linear_velocity = Vector3.ZERO
+					krb.angular_velocity = Vector3.ZERO
+				kmz_load.global_transform = Transform3D(Basis.from_euler(Vector3(0.0, target_kyaw, 0.0)), target_kpos)
+		else:
+			kmz_load.visible = true
+			if kmz_load.has_method("reset_to_spawn"):
+				kmz_load.call("reset_to_spawn")
+			else:
+				if kmz_load is RigidBody3D:
+					var krb2 := kmz_load as RigidBody3D
+					krb2.freeze = false
+					krb2.sleeping = false
+					krb2.linear_velocity = Vector3.ZERO
+					krb2.angular_velocity = Vector3.ZERO
+				kmz_load.global_transform = Transform3D(Basis.from_euler(Vector3(0.0, KAMAZ_SPAWN_YAW, 0.0)), KAMAZ_SPAWN_POS)
+
 	# 4. Fleet & Vessels
 	var vv: Variant = d.get("vessels")
 	if is_instance_valid(_surface_fleet) and _surface_fleet.has_method("reset_for_session_sync"):
@@ -669,10 +815,12 @@ func load_game() -> bool:
 	if is_instance_valid(_living_ai) and _living_ai.has_method("reset_for_session"):
 		_living_ai.call("reset_for_session")
 
-	# 5. IslandCommandManager (restore garrison order & reset non-done civic tasks cleanly to "active"!)
+	# 5. IslandCommandManager (restore garrison order, civic tasks, logistics routes & 2-tier approval queue!)
 	var cm_v: Variant = d.get("command_mgr")
 	if IslandCommandManager != null:
-		if cm_v is Dictionary:
+		if IslandCommandManager.has_method("deserialize_state"):
+			IslandCommandManager.call("deserialize_state", cm_v as Dictionary if cm_v is Dictionary else {})
+		elif cm_v is Dictionary:
 			var cm := cm_v as Dictionary
 			var done_arr: Array = cm.get("civic_done", [])
 			var dismissed_arr: Array = cm.get("civic_dismissed", [])
@@ -688,12 +836,21 @@ func load_game() -> bool:
 			var saved_timer := float(cm.get("active_order_timer", 45.0 if not saved_ord.is_empty() else 0.0))
 			IslandCommandManager._last_urgent_supply_day = int(cm.get("last_urgent_supply_day", -1))
 			IslandCommandManager.restore_garrison_order(saved_ord, saved_timer)
+			IslandCommandManager.civic_tasks_changed.emit()
 		else:
 			for t in IslandCommandManager.civic_tasks:
 				t["status"] = "active"
 			IslandCommandManager._last_urgent_supply_day = -1
 			IslandCommandManager.clear_garrison_order_silent()
-		IslandCommandManager.civic_tasks_changed.emit()
+			IslandCommandManager.civic_tasks_changed.emit()
+
+		# Ensure KamAZ cargo bed visual stays synchronized with active TO_DROPOFF logistics mission
+		if is_instance_valid(kmz_load) and kmz_load.has_method("set_cargo_visual_loaded") and IslandCommandManager.has_method("get_active_logistics_mission"):
+			var act_m_v: Variant = IslandCommandManager.call("get_active_logistics_mission")
+			if act_m_v is Dictionary:
+				var act_m := act_m_v as Dictionary
+				if str(act_m.get("stage", "")) == "TO_DROPOFF":
+					kmz_load.call("set_cargo_visual_loaded", true, str(act_m.get("cargo_label", "")))
 
 	# 6. IslandLifeEvents (always invoke import_save_dict so active storm/rainbow clears cleanly!)
 	var le_v: Variant = d.get("life_events")

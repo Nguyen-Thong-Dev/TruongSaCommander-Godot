@@ -80,6 +80,16 @@ const XO_AVOID_DEG_OFFSETS: PackedFloat32Array = [25.0, -25.0, 50.0, -50.0, 78.0
 const XO_PROBE_DISTS: PackedFloat32Array = [45.0, 85.0, XO_OBSTACLE_LOOKAHEAD_M]
 const WALK_CAM_FAR_NORMAL: float = 11000.0
 const WALK_CAM_FAR_ENCLOSED: float = 45.0
+const WALK_CAM_BASE_FOV: float = 72.0
+const BRIDGE_CAM_BASE_FOV: float = 72.0
+const STAMINA_SPRINT_START_MIN: float = 12.0
+const STAMINA_SPRINT_RECOVER_MIN: float = 18.0
+const STAMINA_SPRINT_EXHAUST_AT: float = 0.5
+const STAMINA_SPRINT_DRAIN_DECK: float = 2.0
+const STAMINA_REGEN_DELAY_SEC: float = 1.5
+const STAMINA_REGEN_IDLE_RATE: float = 4.0
+const STAMINA_REGEN_WALK_RATE: float = 1.8
+const SPRINT_FOV_BOOST_DEG: float = 5.5
 
 const AUTOPILOT_PATROL_WPS: Array[Vector2] = [
 	Vector2(236.5, 175.0),
@@ -267,6 +277,15 @@ var _in_engine_room: bool = false
 
 var _touch_move: Vector2 = Vector2.ZERO
 var _touch_rudder: float = 0.0
+var _touch_sprint_active: bool = false
+var _is_sprinting_now: bool = false
+var _sprint_exhausted: bool = false
+var _time_since_sprint: float = STAMINA_REGEN_DELAY_SEC
+var _has_sprint_action: bool = false
+var _look_sens_mult: float = 1.0
+var _binoculars_active: bool = false
+var _bino_saved_cam_mode: int = 0
+var _bino_saved_fov: float = BRIDGE_CAM_BASE_FOV
 var _rmb_looking: bool = false
 var _touch_look_sens: float = 0.0046
 var _last_action_frame: int = -1
@@ -357,6 +376,7 @@ func _ready() -> void:
 	_life_events = get_node_or_null("/root/IslandLifeEvents")
 	rotation_order = EULER_ORDER_YXZ
 	add_to_group("interactable_vehicles")
+	_has_sprint_action = InputMap.has_action(&"sprint")
 
 	_hydro = ShipHydrodynamics3DOF.new()
 	_hydro.configure({
@@ -395,6 +415,10 @@ func _ready() -> void:
 
 
 func _exit_tree() -> void:
+	if _binoculars_active:
+		set_binoculars_view(false)
+	_touch_sprint_active = false
+	_is_sprinting_now = false
 	if _rmb_looking:
 		_rmb_looking = false
 		if _game_state != null and _game_state.has_method("release_mouse_capture"):
@@ -1647,7 +1671,7 @@ func _play_ship_horn() -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if not _is_controlling or _drone_remote_paused:
+	if not _is_controlling or _drone_remote_paused or _binoculars_active:
 		return
 	if _is_input_blocked():
 		if _rmb_looking:
@@ -2759,6 +2783,7 @@ func _resolve_rescue_on_arrival() -> void:
 # SEAMLESS ONBOARD WALK MODE (ZERO-DRIFT LOCAL SHIP COORDS + STAIRS + PROMPTS)
 # ==============================================================================
 func _step_onboard_walk(dt: float, input_blocked: bool) -> void:
+	var moved_any: bool = false
 	if not input_blocked:
 		var kb_x := float(Input.is_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT)) \
 			- float(Input.is_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT))
@@ -2770,8 +2795,23 @@ func _step_onboard_walk(dt: float, input_blocked: bool) -> void:
 		if Input.is_key_pressed(KEY_Q):
 			_onboard_local_yaw = wrapf(_onboard_local_yaw + 1.8 * dt, -PI, PI)
 
-		var wants_sprint := Input.is_key_pressed(KEY_SHIFT) if kb_active else (_touch_move.length() > 0.90)
-		var walk_spd := 4.8 if wants_sprint else 3.2
+		var shift_pressed: bool = Input.is_key_pressed(KEY_SHIFT) or (_has_sprint_action and Input.is_action_pressed(&"sprint"))
+		var wants_sprint: bool = (in_vec.length_squared() > 0.0004) and (not _binoculars_active) and (shift_pressed or _touch_sprint_active)
+		var cur_stamina: float = GameState.stamina if GameState != null else 100.0
+		if _sprint_exhausted and cur_stamina >= STAMINA_SPRINT_RECOVER_MIN:
+			_sprint_exhausted = false
+		var sprinting: bool = false
+		if wants_sprint and not _sprint_exhausted:
+			if _is_sprinting_now:
+				if cur_stamina <= STAMINA_SPRINT_EXHAUST_AT:
+					_sprint_exhausted = true
+				else:
+					sprinting = true
+			elif cur_stamina >= STAMINA_SPRINT_START_MIN:
+				sprinting = true
+		_is_sprinting_now = sprinting
+
+		var walk_spd := 4.8 if sprinting else 3.2
 		var local_move := Basis(Vector3.UP, _onboard_local_yaw) * Vector3(in_vec.x, 0.0, in_vec.y)
 		local_move.y = 0.0
 
@@ -2783,17 +2823,47 @@ func _step_onboard_walk(dt: float, input_blocked: bool) -> void:
 			_onboard_local_pos.z = resolved.z
 			_onboard_local_pos.y = lerpf(_onboard_local_pos.y, resolved.y, clampf(dt * 18.0, 0.0, 1.0))
 
+			moved_any = moved_dist > 0.002
+			if moved_any and sprinting and GameState != null:
+				_time_since_sprint = 0.0
+				var next_stam: float = GameState.add_stamina(-STAMINA_SPRINT_DRAIN_DECK * dt)
+				if next_stam <= STAMINA_SPRINT_EXHAUST_AT:
+					_sprint_exhausted = true
+					_is_sprinting_now = false
+					sprinting = false
+			elif not moved_any:
+				_is_sprinting_now = false
+				sprinting = false
+
 			# Deck footstep cadence
 			_onboard_step_accum += moved_dist
-			var stride := 2.05 if wants_sprint else 1.55
+			var stride := 2.05 if sprinting else 1.55
 			if _onboard_step_accum >= stride:
 				_onboard_step_accum = 0.0
 				if _audio_mgr != null and _audio_mgr.has_method("play_footstep"):
 					_audio_mgr.call("play_footstep", "concrete")
 		else:
+			_is_sprinting_now = false
 			var floor_y := _sample_onboard_floor_y(_onboard_local_pos.x, _onboard_local_pos.z, _onboard_local_pos.y)
 			if not is_nan(floor_y):
 				_onboard_local_pos.y = lerpf(_onboard_local_pos.y, floor_y, clampf(dt * 16.0, 0.0, 1.0))
+
+		# Passive deck stamina regeneration after 1.5s without sprinting (+4.0/s standing, +1.8/s walking)
+		if not _is_sprinting_now:
+			_time_since_sprint = minf(_time_since_sprint + dt, 10.0)
+			if _time_since_sprint >= STAMINA_REGEN_DELAY_SEC and GameState != null and GameState.stamina < 100.0:
+				var regen_rate: float = STAMINA_REGEN_WALK_RATE if moved_any else STAMINA_REGEN_IDLE_RATE
+				GameState.add_stamina(regen_rate * dt)
+	else:
+		_is_sprinting_now = false
+
+	# Smooth deck-sprint FOV lerp +5.5 deg (yields 100% whenever Binoculars are active!)
+	if _walk_cam != null and is_instance_valid(_walk_cam) and not _binoculars_active:
+		var want_fov: float = WALK_CAM_BASE_FOV + (SPRINT_FOV_BOOST_DEG if (_is_sprinting_now and moved_any) else 0.0)
+		if absf(_walk_cam.fov - want_fov) > 0.02:
+			_walk_cam.fov = lerpf(_walk_cam.fov, want_fov, clampf(dt * 8.0, 0.0, 1.0))
+		else:
+			_walk_cam.fov = want_fov
 
 	if _walk_cam_pivot != null:
 		_walk_cam_pivot.position = _onboard_local_pos + Vector3(0.0, 1.62, 0.0)
@@ -3085,7 +3155,7 @@ func _disable_all_ship_cameras() -> void:
 func _update_walk_cam_far_plane() -> void:
 	if _walk_cam == null or not is_instance_valid(_walk_cam):
 		return
-	var target_far := WALK_CAM_FAR_ENCLOSED if is_in_enclosed_lower_compartment() else WALK_CAM_FAR_NORMAL
+	var target_far := WALK_CAM_FAR_NORMAL if _binoculars_active else (WALK_CAM_FAR_ENCLOSED if is_in_enclosed_lower_compartment() else WALK_CAM_FAR_NORMAL)
 	if absf(_walk_cam.far - target_far) > 0.5:
 		_walk_cam.far = target_far
 
@@ -4161,10 +4231,14 @@ func enter_vehicle(player: Node3D) -> void:
 
 
 func exit_vehicle() -> Vector3:
+	if _binoculars_active:
+		set_binoculars_view(false)
 	var exiting_player := _player_ref
 	var was_rope_ladder_override := _use_pending_exit_override
 	_is_controlling = false
 	_is_walking_onboard = false
+	_touch_sprint_active = false
+	_is_sprinting_now = false
 	_cic_station = ""
 	_cic_23mm_holding = false
 	_drone_remote_paused = false
@@ -4510,9 +4584,13 @@ func enter_cic_station(station_id: String) -> void:
 			_throttle_override = clampf(_speed_mps / MAX_FORWARD_MPS, 0.0, 1.0)
 		_use_throttle_override = true
 
+	if _binoculars_active:
+		set_binoculars_view(false)
 	_cic_station = sid
 	_cic_23mm_holding = false
 	_touch_move = Vector2.ZERO
+	_touch_sprint_active = false
+	_is_sprinting_now = false
 	_touch_rudder = 0.0
 	_active_onboard_prompt = ""
 	_active_onboard_action = ""
@@ -4675,6 +4753,8 @@ func set_drone_remote_handover(active: bool) -> void:
 	if active:
 		if _drone_remote_paused:
 			return
+		if _binoculars_active:
+			set_binoculars_view(false)
 		_pre_drone_cam_mode = _cam_mode
 		_pre_drone_walking = _is_walking_onboard
 		_pre_drone_cic_station = _cic_station
@@ -4683,6 +4763,8 @@ func set_drone_remote_handover(active: bool) -> void:
 			_rmb_looking = false
 			_release_mouse_capture()
 		_touch_move = Vector2.ZERO
+		_touch_sprint_active = false
+		_is_sprinting_now = false
 		_touch_rudder = 0.0
 		_cic_23mm_holding = false
 		_firing_burst_remaining = 0
@@ -4732,30 +4814,108 @@ func set_touch_input(move_vec: Vector2, look_delta: Vector2) -> void:
 	if not _is_controlling or _drone_remote_paused:
 		return
 	_touch_move = move_vec.limit_length(1.0)
-	if look_delta.length_squared() <= 0.0001:
+	if _binoculars_active or look_delta.length_squared() <= 0.0001:
 		return
+	var ld: Vector2 = look_delta * _look_sens_mult
 	_cam_idle_timer = 0.0
 	if _cic_station == "gun_76mm":
-		_cic_76mm_aim_yaw = clampf(_cic_76mm_aim_yaw - look_delta.x * _touch_look_sens * 0.85, -GUN76_MAX_YAW_RAD, GUN76_MAX_YAW_RAD)
-		_cic_76mm_aim_pitch = clampf(_cic_76mm_aim_pitch - look_delta.y * _touch_look_sens * 0.85, GUN76_MIN_PITCH_RAD, GUN76_MAX_PITCH_RAD)
+		_cic_76mm_aim_yaw = clampf(_cic_76mm_aim_yaw - ld.x * _touch_look_sens * 0.85, -GUN76_MAX_YAW_RAD, GUN76_MAX_YAW_RAD)
+		_cic_76mm_aim_pitch = clampf(_cic_76mm_aim_pitch - ld.y * _touch_look_sens * 0.85, GUN76_MIN_PITCH_RAD, GUN76_MAX_PITCH_RAD)
 	elif _cic_station == "gun_23mm":
-		_cic_23mm_aim_yaw = clampf(_cic_23mm_aim_yaw - look_delta.x * _touch_look_sens * 0.90, -2.44, 2.44)
-		_cic_23mm_aim_pitch = clampf(_cic_23mm_aim_pitch - look_delta.y * _touch_look_sens * 0.90, -0.49, 0.73)
+		_cic_23mm_aim_yaw = clampf(_cic_23mm_aim_yaw - ld.x * _touch_look_sens * 0.90, -2.44, 2.44)
+		_cic_23mm_aim_pitch = clampf(_cic_23mm_aim_pitch - ld.y * _touch_look_sens * 0.90, -0.49, 0.73)
 	elif _cic_station == "water_cannon":
-		var dyaw := -look_delta.x * _touch_look_sens * 0.92
-		var dpitch := -look_delta.y * _touch_look_sens * 0.80
+		var dyaw := -ld.x * _touch_look_sens * 0.92
+		var dpitch := -ld.y * _touch_look_sens * 0.80
 		_cic_wc_cam_yaw = clampf(_cic_wc_cam_yaw + dyaw, -WC_MAX_YAW_RAD, WC_MAX_YAW_RAD)
 		_cic_wc_cam_pitch = clampf(_cic_wc_cam_pitch + dpitch * 0.65, -0.52, 0.38)
 		aim_water_cannon_delta(dyaw, dpitch)
 	elif _is_walking_onboard:
-		_onboard_local_yaw = wrapf(_onboard_local_yaw - look_delta.x * _touch_look_sens, -PI, PI)
-		_onboard_local_pitch = clampf(_onboard_local_pitch - look_delta.y * _touch_look_sens, -1.12, 1.08)
+		_onboard_local_yaw = wrapf(_onboard_local_yaw - ld.x * _touch_look_sens, -PI, PI)
+		_onboard_local_pitch = clampf(_onboard_local_pitch - ld.y * _touch_look_sens, -1.12, 1.08)
 	elif _cam_mode == 1:
-		_bridge_yaw = wrapf(_bridge_yaw - look_delta.x * _touch_look_sens, -PI, PI)
-		_bridge_pitch = clampf(_bridge_pitch - look_delta.y * _touch_look_sens, -0.55, 0.45)
+		_bridge_yaw = wrapf(_bridge_yaw - ld.x * _touch_look_sens, -PI, PI)
+		_bridge_pitch = clampf(_bridge_pitch - ld.y * _touch_look_sens, -0.55, 0.45)
 	else:
-		_orbit_yaw = wrapf(_orbit_yaw - look_delta.x * _touch_look_sens, -PI, PI)
-		_orbit_pitch = clampf(_orbit_pitch - look_delta.y * _touch_look_sens, -0.82, 0.14)
+		_orbit_yaw = wrapf(_orbit_yaw - ld.x * _touch_look_sens, -PI, PI)
+		_orbit_pitch = clampf(_orbit_pitch - ld.y * _touch_look_sens, -0.82, 0.14)
+
+
+func set_touch_sprint(active: bool) -> void:
+	_touch_sprint_active = active and _is_controlling and not _drone_remote_paused
+
+
+func is_sprinting() -> bool:
+	return _is_sprinting_now and _is_walking_onboard and _cic_station.is_empty()
+
+
+func set_look_sensitivity_mult(mult: float) -> void:
+	_look_sens_mult = clampf(mult, 0.05, 2.0)
+
+
+func get_binoculars_camera() -> Camera3D:
+	if _is_walking_onboard and _cic_station.is_empty() and _walk_cam != null and is_instance_valid(_walk_cam):
+		return _walk_cam
+	if _bridge_cam != null and is_instance_valid(_bridge_cam):
+		return _bridge_cam
+	return _chase_cam
+
+
+func is_binoculars_active() -> bool:
+	return _binoculars_active
+
+
+func set_binoculars_view(active: bool, target_fov: float = 0.0) -> void:
+	if active:
+		if not _binoculars_active:
+			_binoculars_active = true
+			_is_sprinting_now = false
+			_bino_saved_cam_mode = _cam_mode
+			var bcam: Camera3D = get_binoculars_camera()
+			_bino_saved_fov = bcam.fov if bcam != null else BRIDGE_CAM_BASE_FOV
+			if _rmb_looking:
+				_rmb_looking = false
+				_release_mouse_capture()
+			if not _is_walking_onboard and _cic_station.is_empty() and _cam_mode == 0 and _bridge_cam != null and is_instance_valid(_bridge_cam):
+				_disable_all_ship_cameras()
+				_bridge_cam.far = WALK_CAM_FAR_NORMAL
+				_bridge_cam.make_current()
+			elif _is_walking_onboard and _walk_cam != null and is_instance_valid(_walk_cam):
+				_walk_cam.far = WALK_CAM_FAR_NORMAL
+				_walk_cam.make_current()
+		if target_fov > 1.0:
+			var bcam2: Camera3D = get_binoculars_camera()
+			if bcam2 != null and is_instance_valid(bcam2):
+				bcam2.fov = target_fov
+	else:
+		if not _binoculars_active:
+			return
+		_binoculars_active = false
+		_look_sens_mult = 1.0
+		if _bridge_cam != null and is_instance_valid(_bridge_cam):
+			_bridge_cam.fov = BRIDGE_CAM_BASE_FOV
+		if _walk_cam != null and is_instance_valid(_walk_cam):
+			_walk_cam.fov = WALK_CAM_BASE_FOV
+		_cam_mode = _bino_saved_cam_mode
+		if _is_controlling and not _drone_remote_paused:
+			_refresh_active_camera_and_lights()
+
+
+func apply_binoculars_look_delta(delta_px: Vector2, sens_mult: float = 1.0) -> void:
+	if not _is_controlling or _drone_remote_paused:
+		return
+	_cam_idle_timer = 0.0
+	var sm: float = clampf(sens_mult, 0.05, 2.0)
+	if _is_walking_onboard and _cic_station.is_empty():
+		_onboard_local_yaw = wrapf(_onboard_local_yaw - delta_px.x * _touch_look_sens * sm, -PI, PI)
+		_onboard_local_pitch = clampf(_onboard_local_pitch - delta_px.y * _touch_look_sens * sm, -1.12, 1.08)
+		if _walk_cam_pivot != null and is_instance_valid(_walk_cam_pivot):
+			_walk_cam_pivot.rotation = Vector3(_onboard_local_pitch, _onboard_local_yaw, 0.0)
+	else:
+		_bridge_yaw = wrapf(_bridge_yaw - delta_px.x * _touch_look_sens * sm, -PI, PI)
+		_bridge_pitch = clampf(_bridge_pitch - delta_px.y * _touch_look_sens * sm, -0.55, 0.45)
+		if _bridge_pivot != null and is_instance_valid(_bridge_pivot):
+			_bridge_pivot.rotation = Vector3(_bridge_pitch, _bridge_yaw, 0.0)
 
 
 func set_touch_rudder(rudder_in: float) -> void:
@@ -4807,6 +4967,10 @@ func trigger_action(action_id: String) -> void:
 				_cic_23mm_holding = false
 			if _is_walking_onboard:
 				_is_walking_onboard = false
+				_touch_sprint_active = false
+				_is_sprinting_now = false
+				if _walk_cam != null and is_instance_valid(_walk_cam) and not _binoculars_active:
+					_walk_cam.fov = WALK_CAM_BASE_FOV
 				_active_onboard_prompt = ""
 				_active_onboard_action = ""
 				_cam_mode = 0
@@ -4841,6 +5005,10 @@ func trigger_action(action_id: String) -> void:
 				walk_mode_changed.emit(true)
 				vessel_announcement.emit("[HẠM ĐỘI] Chế độ Đi Trong Tàu CSB 8002! Tự do di chuyển 360° Boong Ngoài <-> Buồng Lái <-> CIC <-> Phòng Nghỉ/Ăn <-> Hậu Cần <-> Phòng Máy!")
 			else:
+				_touch_sprint_active = false
+				_is_sprinting_now = false
+				if _walk_cam != null and is_instance_valid(_walk_cam) and not _binoculars_active:
+					_walk_cam.fov = WALK_CAM_BASE_FOV
 				_active_onboard_prompt = ""
 				_active_onboard_action = ""
 				_cam_mode = 1

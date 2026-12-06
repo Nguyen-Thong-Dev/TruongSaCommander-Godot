@@ -17,6 +17,7 @@ signal throttle_selected(throttle_norm: float)
 signal rudder_changed(rudder_norm: float)
 signal tablet_requested(tab_idx: int)
 signal photo_mode_requested
+signal binoculars_requested
 signal exit_vessel_pressed
 signal deploy_drone_requested
 signal davit_toggle_requested
@@ -57,6 +58,7 @@ var _btn_heli_rescue: Button = null
 var _btn_heli_recall: Button = null
 var _btn_tablet: Button = null
 var _btn_photo: Button = null
+var _btn_binoculars: Button = null
 var _btn_exit: Button = null
 var _top_right_bar: HBoxContainer = null
 var _right_stack: VBoxContainer = null
@@ -125,6 +127,9 @@ func _exit_tree() -> void:
 		vp.size_changed.disconnect(_apply_safe_area)
 	if GameState != null and GameState.settings_changed.is_connected(_apply_safe_area):
 		GameState.settings_changed.disconnect(_apply_safe_area)
+	if _btn_binoculars != null and is_instance_valid(_btn_binoculars) and _btn_binoculars.pressed.is_connected(_on_binoculars_pressed):
+		_btn_binoculars.pressed.disconnect(_on_binoculars_pressed)
+	_btn_binoculars = null
 	_vessel_ref = null
 	_exploration_hud_ref = null
 
@@ -287,9 +292,15 @@ func _build_ui() -> void:
 	_btn_tablet.pressed.connect(func() -> void: tablet_requested.emit(0))
 	_top_right_bar.add_child(_btn_tablet)
 
-	_btn_photo = _make_btn("", Vector2(52, 50), _style_btn, Color(0.94, 0.99, 1.0), "camera", Color.WHITE)
+	_btn_photo = _make_btn("", Vector2(50, 50), _style_btn, Color(0.94, 0.99, 1.0), "camera", Color.WHITE)
 	_btn_photo.pressed.connect(func() -> void: photo_mode_requested.emit())
 	_top_right_bar.add_child(_btn_photo)
+
+	_btn_binoculars = _make_btn("", Vector2(50, 50), _style_btn, Color(0.94, 0.99, 1.0), "binoculars", Color(0.46, 0.94, 1.0))
+	_btn_binoculars.name = "BtnCSB8002Binoculars"
+	_btn_binoculars.tooltip_text = "Ống Nhòm Quân Sự"
+	_btn_binoculars.pressed.connect(_on_binoculars_pressed)
+	_top_right_bar.add_child(_btn_binoculars)
 
 	_btn_autopilot = _make_btn("Tự Lái", Vector2(114, 50), _style_btn, Color(0.94, 0.99, 1.0), "compass", Color(0.48, 0.92, 1.0))
 	_btn_autopilot.pressed.connect(func() -> void:
@@ -625,6 +636,11 @@ func _on_rudder_helm_changed(val: float) -> void:
 		_vessel_ref.call("set_touch_rudder", val)
 
 
+func _on_binoculars_pressed() -> void:
+	action_pressed.emit("binoculars")
+	binoculars_requested.emit()
+
+
 func _make_btn(lbl: String, min_sz: Vector2, style: StyleBox, col: Color = Color(0.94, 0.99, 1.0), icon_id: String = "", icon_tint: Color = Color.WHITE) -> Button:
 	return TacticalHUDWidgets.make_naval_btn(lbl, min_sz, style, _style_pressed, col, icon_id, icon_tint, 13)
 
@@ -766,6 +782,8 @@ func update_telemetry(tel: Dictionary) -> void:
 		_aux_ops_bar.visible = not in_cic
 	if _bot_bar != null:
 		_bot_bar.visible = not in_cic
+	if _btn_binoculars != null:
+		_btn_binoculars.visible = not in_cic
 
 	_is_walking_state = walking
 	_cic_station_state = cic_st
@@ -1014,7 +1032,7 @@ func _apply_responsive_layout() -> void:
 	if _lbl_ukc != null:
 		_lbl_ukc.add_theme_font_size_override("font_size", du_fs)
 
-	var pill_max_w := 156.0 if is_super_compact else (172.0 if _is_ultra_narrow else (204.0 if _is_compact_w else 238.0))
+	var pill_max_w := 152.0 if is_super_compact else (172.0 if _is_ultra_narrow else (204.0 if _is_compact_w else 238.0))
 	var pill_min_h := _top_pill.get_combined_minimum_size().y if _top_pill != null else 64.0
 	var pill_h := maxf(64.0 if (_is_compact_h or _is_ultra_short) else 68.0, pill_min_h)
 	if _top_pill != null:
@@ -1027,25 +1045,31 @@ func _apply_responsive_layout() -> void:
 	var btn_fs := 12 if _is_compact_w else 13
 	var ico_sz := 14 if is_super_compact else (16 if _is_compact_w else 18)
 	var top_btn_h := 48.0 if _is_compact_h else 50.0
-	var tr_sep := 3 if _is_ultra_narrow else (4 if _is_compact_w else 6)
+	var tr_sep := 2 if is_super_compact else (3 if _is_ultra_narrow else (4 if _is_compact_w else 6))
 
-	var w_tab := 48.0 if _is_ultra_narrow else (70.0 if _is_compact_w else 96.0)
-	var w_pho := 48.0 if _is_compact_w else 52.0
-	var w_aut := 60.0 if is_super_compact else (64.0 if _is_ultra_narrow else (92.0 if _is_compact_w else 114.0))
-	var w_ext := 54.0 if is_super_compact else (58.0 if _is_ultra_narrow else (88.0 if _is_compact_w else 104.0))
-	var tr_total_w := w_tab + w_pho + w_aut + w_ext + float(tr_sep * 3) + 4.0
+	var w_tab := 40.0 if is_super_compact else (44.0 if _is_ultra_narrow else (64.0 if _is_compact_w else 96.0))
+	var w_pho := 40.0 if is_super_compact else (44.0 if _is_ultra_narrow else (46.0 if _is_compact_w else 50.0))
+	var w_bino := 40.0 if is_super_compact else (44.0 if _is_ultra_narrow else (46.0 if _is_compact_w else 50.0))
+	var w_aut := 56.0 if is_super_compact else (62.0 if _is_ultra_narrow else (88.0 if _is_compact_w else 114.0))
+	var w_ext := 52.0 if is_super_compact else (56.0 if _is_ultra_narrow else (82.0 if _is_compact_w else 104.0))
+	var tr_total_w := w_tab + w_pho + w_bino + w_aut + w_ext + float(tr_sep * 4) + 4.0
 
 	if _top_right_bar != null:
 		_top_right_bar.add_theme_constant_override("separation", tr_sep)
 		_top_right_bar.offset_left = -tr_total_w
 		_top_right_bar.offset_bottom = top_btn_h + 2.0
+	var top_icon_only_sz := 16 if is_super_compact else (18 if _is_compact_w else 20)
 	if _btn_tablet != null:
 		_btn_tablet.text = "" if _is_ultra_narrow else ("Tab" if _is_compact_w else "Tablet")
 		_btn_tablet.custom_minimum_size = Vector2(w_tab, top_btn_h)
 		_btn_tablet.add_theme_font_size_override("font_size", btn_fs)
-		UIIcons.apply_button_icon(_btn_tablet, "tablet", 20 if _is_ultra_narrow else ico_sz, Color(0.48, 0.92, 1.0))
+		UIIcons.apply_button_icon(_btn_tablet, "tablet", top_icon_only_sz if _is_ultra_narrow else ico_sz, Color(0.48, 0.92, 1.0))
 	if _btn_photo != null:
 		_btn_photo.custom_minimum_size = Vector2(w_pho, top_btn_h)
+		UIIcons.apply_button_icon(_btn_photo, "camera", top_icon_only_sz, Color.WHITE)
+	if _btn_binoculars != null:
+		_btn_binoculars.custom_minimum_size = Vector2(w_bino, top_btn_h)
+		UIIcons.apply_button_icon(_btn_binoculars, "binoculars", top_icon_only_sz, Color(0.46, 0.94, 1.0))
 	if _btn_autopilot != null:
 		_btn_autopilot.custom_minimum_size = Vector2(w_aut, top_btn_h)
 		_btn_autopilot.add_theme_font_size_override("font_size", btn_fs)

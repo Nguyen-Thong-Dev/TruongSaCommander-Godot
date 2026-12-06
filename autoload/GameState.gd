@@ -14,10 +14,25 @@ signal gps_changed(active: bool, label: String, world_pos: Vector3)
 signal wonder_discovered(wonder_id: String, title: String)
 signal photo_saved(entry: Dictionary)
 signal settings_changed()
+signal warehouse_stock_changed(stock_key: String, new_value: int)
 
 const SAVE_PATH: String = "user://truongsa_save.json"
 const SETTINGS_PATH: String = "user://truongsa_settings.json"
 const PHOTOS_DIR: String = "user://photos"
+
+const COMMANDER_NAME := "Quốc Thông"
+const COMMANDER_WIFE := "Phương Anh"
+const COMMANDER_SON := "Quốc Minh"
+const COMMANDER_DAUGHTER := "Minh Anh"
+
+const DEFAULT_WAREHOUSE_STOCK: Dictionary = {
+	"rations": 85,
+	"water": 90,
+	"fuel": 80,
+	"med_supplies": 75,
+	"building_mat": 70,
+	"school_culture": 80,
+}
 
 const WEATHER_STATES: PackedStringArray = ["calm", "rain", "storm"]
 const WAVE_LEVEL_LABELS: PackedStringArray = [
@@ -155,7 +170,8 @@ var aux_speed: float = 0.0
 
 var whale_world_pos: Vector3 = Vector3(580.0, -4.5, 680.0)
 
-## Wave 3 + Wave 5 Commander Life Stats, Inventory, GPS, Album & Settings
+## Wave 3 + Wave 5 Commander Life Stats, Family Identity, Warehouse Stock, Inventory, GPS, Album & Settings
+var commander_name: String = COMMANDER_NAME
 var stamina: float = 95.0
 var prestige: float = 85.0
 var morale: float = 80.0
@@ -169,6 +185,15 @@ var inventory: Dictionary = {
 	"fresh_veg": 8,
 	"mainland_gifts": 5,
 	"med_kits": 3,
+}
+
+var warehouse_stock: Dictionary = {
+	"rations": 85,
+	"water": 90,
+	"fuel": 80,
+	"med_supplies": 75,
+	"building_mat": 70,
+	"school_culture": 80,
 }
 
 var gps_active: bool = false
@@ -218,7 +243,7 @@ var trophies_log: Array[Dictionary] = [
 	{
 		"category": "Kỷ vật Hải Quân",
 		"title": "Mô hình Tàu Ngầm Kilo 636 HQ-182 Hà Nội",
-		"detail": "Tỷ lệ 1:100 chế tác từ đồng và gỗ lũa Trường Sa. Ghi dấu chiến công tuần tra thầm lặng bảo vệ thềm lục địa và tuyến hàng hải trọng yếu Biển Đông.",
+		"detail": "Tỷ lệ 1:100 chế tác từ đồng và gỗ lũa Trường Sa đặt trang trọng tại phòng khách Nhà Công Vụ Chỉ Huy Trưởng Quốc Thông. Ghi dấu chiến công tuần tra thầm lặng bảo vệ thềm lục địa và tuyến hàng hải trọng yếu Biển Đông.",
 	},
 	{
 		"category": "Kỳ quan Trường Sa",
@@ -228,17 +253,17 @@ var trophies_log: Array[Dictionary] = [
 	{
 		"category": "Thiên nhiên Đảo Xa",
 		"title": "Tiêu bản Quả & Hoa Bàng Vuông Nở Đêm",
-		"detail": "Loài hoa kiên cường chỉ bung nở rực rỡ từ 18:30 đến 05:30 sáng dưới gió mặn trùng khơi, tỏa hương dịu nhẹ khắp khuôn viên Nhà Thủ Trưởng.",
+		"detail": "Loài hoa kiên cường chỉ bung nở rực rỡ từ 18:30 đến 05:30 sáng dưới gió mặn trùng khơi, tỏa hương dịu nhẹ khắp hiên nhà gia đình Quốc Thông - Phương Anh và hai con nhỏ.",
 	},
 	{
 		"category": "Thư Đất Liền",
-		"title": "Tập Thư Tay Chuyến Tàu HQ-571",
-		"detail": "Những lá thư đầy yêu thương từ gia đình, học sinh cả nước và Bộ Tư lệnh Vùng 4 Hải Quân gửi ra qua Bưu cục Cảng Đất Liền.",
+		"title": "Tập Thư Tay Gia Đình & Chuyến Tàu HQ-571",
+		"detail": "Những lá thư đầy yêu thương từ ông bà nội ngoại gửi ra đảo thăm gia đình Chỉ Huy Trưởng Quốc Thông, chị Phương Anh cùng hai bé Quốc Minh và Minh Anh, xen lẫn thư học sinh cả nước và Bộ Tư lệnh Vùng 4 Hải Quân gửi qua Bưu cục Cảng Đất Liền.",
 	},
 	{
 		"category": "Nhật Ký Thủ Trưởng",
-		"title": "Sổ Trực Ban & Ghi Chép Hải Trình",
-		"detail": "Ngày 1: Kiểm tra SSCĐ hai trận địa S-400 & Bastion-P, thăm bà con thị trấn, tiếp tế nước ngọt Âu tàu và chuẩn bị chuyến bay thăm Nhà Giàn DK1/15.",
+		"title": "Sổ Trực Ban & Tổ Ấm Gia Đình Quốc Thông",
+		"detail": "Ngày 1: Sáng sớm cùng Phương Anh tiễn hai bé Quốc Minh và Minh Anh tới Trường Tiểu - Trung Học Trường Sa; sau đó kiểm tra SSCĐ hai trận địa S-400 & Bastion-P, kiểm kê Kho Hậu Cần, thăm bà con thị trấn và chuẩn bị chuyến bay thăm Nhà Giàn DK1/15.",
 	},
 ]
 
@@ -297,7 +322,12 @@ func _ready() -> void:
 			show_perf_analog_hud = true
 
 
+func reset_state() -> void:
+	reset_session_for_new_game()
+
+
 func reset_session_for_new_game() -> void:
+	commander_name = COMMANDER_NAME
 	photo_mode_open = false
 	aircraft_observer_open = false
 	cinematic_playing = false
@@ -322,13 +352,23 @@ func reset_session_for_new_game() -> void:
 		"mainland_gifts": 5,
 		"med_kits": 3,
 	}
+	reset_warehouse_stock(false)
 	discovered_wonders.clear()
 	photo_album.clear()
-	trophies_log = [
+	trophies_log = _build_default_trophies_log()
+	set_outfit(0)
+	stamina_changed.emit(stamina)
+	buff_changed.emit("", 0.0)
+	commander_stats_changed.emit()
+	settings_changed.emit()
+
+
+func _build_default_trophies_log() -> Array[Dictionary]:
+	return [
 		{
 			"category": "Kỷ vật Hải Quân",
 			"title": "Mô hình Tàu Ngầm Kilo 636 HQ-182 Hà Nội",
-			"detail": "Tỷ lệ 1:100 chế tác từ đồng và gỗ lũa Trường Sa. Ghi dấu chiến công tuần tra thầm lặng bảo vệ thềm lục địa và tuyến hàng hải trọng yếu Biển Đông.",
+			"detail": "Tỷ lệ 1:100 chế tác từ đồng và gỗ lũa Trường Sa đặt trang trọng tại phòng khách Nhà Công Vụ Chỉ Huy Trưởng Quốc Thông. Ghi dấu chiến công tuần tra thầm lặng bảo vệ thềm lục địa và tuyến hàng hải trọng yếu Biển Đông.",
 		},
 		{
 			"category": "Kỳ quan Trường Sa",
@@ -338,24 +378,19 @@ func reset_session_for_new_game() -> void:
 		{
 			"category": "Thiên nhiên Đảo Xa",
 			"title": "Tiêu bản Quả & Hoa Bàng Vuông Nở Đêm",
-			"detail": "Loài hoa kiên cường chỉ bung nở rực rỡ từ 18:30 đến 05:30 sáng dưới gió mặn trùng khơi, tỏa hương dịu nhẹ khắp khuôn viên Nhà Thủ Trưởng.",
+			"detail": "Loài hoa kiên cường chỉ bung nở rực rỡ từ 18:30 đến 05:30 sáng dưới gió mặn trùng khơi, tỏa hương dịu nhẹ khắp hiên nhà gia đình Quốc Thông - Phương Anh và hai con nhỏ.",
 		},
 		{
 			"category": "Thư Đất Liền",
-			"title": "Tập Thư Tay Chuyến Tàu HQ-571",
-			"detail": "Những lá thư đầy yêu thương từ gia đình, học sinh cả nước và Bộ Tư lệnh Vùng 4 Hải Quân gửi ra qua Bưu cục Cảng Đất Liền.",
+			"title": "Tập Thư Tay Gia Đình & Chuyến Tàu HQ-571",
+			"detail": "Những lá thư đầy yêu thương từ ông bà nội ngoại gửi ra đảo thăm gia đình Chỉ Huy Trưởng Quốc Thông, chị Phương Anh cùng hai bé Quốc Minh và Minh Anh, xen lẫn thư học sinh cả nước và Bộ Tư lệnh Vùng 4 Hải Quân gửi qua Bưu cục Cảng Đất Liền.",
 		},
 		{
 			"category": "Nhật Ký Thủ Trưởng",
-			"title": "Sổ Trực Ban & Ghi Chép Hải Trình",
-			"detail": "Ngày 1: Kiểm tra SSCĐ hai trận địa S-400 & Bastion-P, thăm bà con thị trấn, tiếp tế nước ngọt Âu tàu và chuẩn bị chuyến bay thăm Nhà Giàn DK1/15.",
+			"title": "Sổ Trực Ban & Tổ Ấm Gia Đình Quốc Thông",
+			"detail": "Ngày 1: Sáng sớm cùng Phương Anh tiễn hai bé Quốc Minh và Minh Anh tới Trường Tiểu - Trung Học Trường Sa; sau đó kiểm tra SSCĐ hai trận địa S-400 & Bastion-P, kiểm kê Kho Hậu Cần, thăm bà con thị trấn và chuẩn bị chuyến bay thăm Nhà Giàn DK1/15.",
 		},
 	]
-	set_outfit(0)
-	stamina_changed.emit(stamina)
-	buff_changed.emit("", 0.0)
-	commander_stats_changed.emit()
-	settings_changed.emit()
 
 
 func is_mobile_platform() -> bool:
@@ -537,6 +572,70 @@ func add_inventory(item_key: String, delta_amount: int) -> int:
 	inventory[item_key] = nxt
 	commander_stats_changed.emit()
 	return nxt
+
+
+func get_commander_display_name() -> String:
+	var trimmed := commander_name.strip_edges()
+	return trimmed if not trimmed.is_empty() else COMMANDER_NAME
+
+
+func get_family_members() -> Dictionary:
+	return {
+		"commander": get_commander_display_name(),
+		"wife": COMMANDER_WIFE,
+		"son": COMMANDER_SON,
+		"daughter": COMMANDER_DAUGHTER,
+	}
+
+
+func get_warehouse_stock(stock_key: String) -> int:
+	return clampi(int(warehouse_stock.get(stock_key, DEFAULT_WAREHOUSE_STOCK.get(stock_key, 0))), 0, 100)
+
+
+func set_warehouse_stock(stock_key: String, value: int, emit_signals: bool = true) -> int:
+	if not DEFAULT_WAREHOUSE_STOCK.has(stock_key):
+		return 0
+	var clamped := clampi(value, 0, 100)
+	warehouse_stock[stock_key] = clamped
+	if emit_signals:
+		warehouse_stock_changed.emit(stock_key, clamped)
+		commander_stats_changed.emit()
+	return clamped
+
+
+func add_warehouse_stock(stock_key: String, delta_amount: int) -> int:
+	if not DEFAULT_WAREHOUSE_STOCK.has(stock_key):
+		return 0
+	var cur := get_warehouse_stock(stock_key)
+	return set_warehouse_stock(stock_key, cur + delta_amount, true)
+
+
+func reset_warehouse_stock(emit_signals: bool = true) -> void:
+	warehouse_stock = DEFAULT_WAREHOUSE_STOCK.duplicate()
+	if emit_signals:
+		for k in DEFAULT_WAREHOUSE_STOCK.keys():
+			warehouse_stock_changed.emit(str(k), int(warehouse_stock[k]))
+		commander_stats_changed.emit()
+
+
+func get_warehouse_stock_snapshot() -> Dictionary:
+	var out: Dictionary = {}
+	for k in DEFAULT_WAREHOUSE_STOCK.keys():
+		out[k] = get_warehouse_stock(str(k))
+	return out
+
+
+func import_warehouse_stock(raw_stock: Dictionary) -> void:
+	warehouse_stock = DEFAULT_WAREHOUSE_STOCK.duplicate()
+	if not raw_stock.is_empty():
+		for k in DEFAULT_WAREHOUSE_STOCK.keys():
+			if raw_stock.has(k):
+				var v: Variant = raw_stock[k]
+				if v is int or v is float:
+					warehouse_stock[k] = clampi(int(roundf(float(v))), 0, 100)
+	for k in DEFAULT_WAREHOUSE_STOCK.keys():
+		warehouse_stock_changed.emit(str(k), int(warehouse_stock[k]))
+	commander_stats_changed.emit()
 
 
 func set_gps_pin(label: String, world_pos: Vector3, icon: String = "gps") -> void:
@@ -939,6 +1038,7 @@ func load_settings() -> bool:
 func save_game_state(player_pos: Vector3, player_yaw: float) -> bool:
 	var data := {
 		"version": 6,
+		"commander_name": get_commander_display_name(),
 		"time_of_day": time_of_day,
 		"day_count": day_count,
 		"weather": weather,
@@ -948,6 +1048,7 @@ func save_game_state(player_pos: Vector3, player_yaw: float) -> bool:
 		"morale": morale,
 		"current_outfit": current_outfit,
 		"inventory": inventory,
+		"warehouse_stock": get_warehouse_stock_snapshot(),
 		"discovered_wonders": discovered_wonders,
 		"photo_album": photo_album,
 		"trophies_log": trophies_log,
@@ -987,6 +1088,8 @@ func load_game_state() -> Dictionary:
 	if not (parsed is Dictionary):
 		return {}
 	var d := parsed as Dictionary
+	var loaded_name := str(d.get("commander_name", COMMANDER_NAME)).strip_edges()
+	commander_name = loaded_name if not loaded_name.is_empty() else COMMANDER_NAME
 	set_time_hours(float(d.get("time_of_day", 6.75)))
 	day_count = int(d.get("day_count", 1))
 	set_weather(str(d.get("weather", "calm")), true)
@@ -997,6 +1100,8 @@ func load_game_state() -> Dictionary:
 	set_outfit(int(d.get("current_outfit", 0)))
 	if d.get("inventory") is Dictionary:
 		inventory = (d["inventory"] as Dictionary).duplicate()
+	var ws_v: Variant = d.get("warehouse_stock")
+	import_warehouse_stock(ws_v as Dictionary if ws_v is Dictionary else {})
 	discovered_wonders.clear()
 	if d.get("discovered_wonders") is Array:
 		for w in d["discovered_wonders"]:

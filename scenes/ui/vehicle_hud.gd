@@ -75,13 +75,17 @@ class SteerAngleIndicator extends Control:
 
 
 var _active_vehicle: Node = null
-var _vehicle_kind: String = "jeep" # "jeep" | "cq" | "rhib" | "heli"
+var _vehicle_kind: String = "jeep" # "jeep" | "truck" | "cq" | "rhib" | "heli"
 var _safe_root: Control = null
 var _speed_card: PanelContainer = null
 var _marine_depth_pill: PanelContainer = null
 var _lbl_depth: Label = null
 var _lbl_ukc: Label = null
 var _last_ukc_tier: int = -1
+var _cargo_status_pill: PanelContainer = null
+var _ico_cargo_status: TextureRect = null
+var _lbl_cargo_status: Label = null
+var _last_cargo_tier: int = -1
 
 var _ico_vehicle: TextureRect = null
 var _lbl_speed_num: Label = null
@@ -125,6 +129,7 @@ var _brake_touch_id: int = -1
 var _btn_gps_auto: Button = null
 var _btn_dock_port: Button = null
 var _btn_hoist: Button = null
+var _btn_cargo_op: Button = null
 var _btn_chauffeur_switch: Button = null
 var _update_timer: float = 0.0
 
@@ -309,6 +314,35 @@ func _build_ui() -> void:
 	_lbl_ukc.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_lbl_ukc.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	du_hb.add_child(_lbl_ukc)
+
+	# 1C. Top-Left Truck Cargo Status Chip (strictly visible ONLY for "truck" KamAZ-65224!)
+	_cargo_status_pill = PanelContainer.new()
+	_cargo_status_pill.name = "TruckCargoStatusPill"
+	_cargo_status_pill.add_theme_stylebox_override("panel", _style_depth_normal)
+	_cargo_status_pill.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_cargo_status_pill.visible = false
+	_safe_root.add_child(_cargo_status_pill)
+
+	var cg_hb := HBoxContainer.new()
+	cg_hb.add_theme_constant_override("separation", 6)
+	cg_hb.alignment = BoxContainer.ALIGNMENT_BEGIN
+	cg_hb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_cargo_status_pill.add_child(cg_hb)
+
+	_ico_cargo_status = UIIcons.make_icon_rect("warehouse", 14, Color(0.86, 0.94, 0.48))
+	_ico_cargo_status.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	cg_hb.add_child(_ico_cargo_status)
+
+	_lbl_cargo_status = Label.new()
+	_lbl_cargo_status.name = "TruckCargoStatusLabel"
+	_lbl_cargo_status.add_theme_font_size_override("font_size", 12)
+	_lbl_cargo_status.add_theme_color_override("font_color", Color(0.84, 0.95, 1.0))
+	_lbl_cargo_status.text = "THÙNG HÀNG: TRỐNG"
+	_lbl_cargo_status.clip_text = true
+	_lbl_cargo_status.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	_lbl_cargo_status.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_lbl_cargo_status.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	cg_hb.add_child(_lbl_cargo_status)
 
 	# 2. Top-Center Scrolling Heading Tape (HDG + GPS bearing, 296x44)
 	_heading_tape = TacticalHUDWidgets.HeadingTapeControl.new()
@@ -655,9 +689,9 @@ func _set_steer_state(left_on: bool, right_on: bool) -> void:
 		_btn_steer_right.add_theme_stylebox_override("hover", st_r)
 		_btn_steer_right.modulate = Color(1.16, 1.24, 1.28, 1.0) if _steer_right_held else Color.WHITE
 	# Raw direction: -1.0 = Left, +1.0 = Right.
-	# CommanderJeep expects +1.0 Left / -1.0 Right; CQBoat expects -1.0 Left / +1.0 Right!
+	# VehicleBody3D ("jeep" & "truck") expects +1.0 Left / -1.0 Right; boats expect -1.0 Left / +1.0 Right!
 	var raw_dir := (-1.0 if _steer_left_held else 0.0) + (1.0 if _steer_right_held else 0.0)
-	var vehicle_steer := -raw_dir if _vehicle_kind == "jeep" else raw_dir
+	var vehicle_steer := -raw_dir if (_vehicle_kind == "jeep" or _vehicle_kind == "truck") else raw_dir
 	if _active_vehicle != null and is_instance_valid(_active_vehicle) and _active_vehicle.has_method("set_touch_steer"):
 		_active_vehicle.call("set_touch_steer", vehicle_steer)
 
@@ -694,8 +728,11 @@ func hide_hud() -> void:
 	_clear_all_touch_holds()
 	_active_vehicle = null
 	_last_ukc_tier = -1
+	_last_cargo_tier = -1
 	if _marine_depth_pill != null:
 		_marine_depth_pill.visible = false
+	if _cargo_status_pill != null:
+		_cargo_status_pill.visible = false
 	visible = false
 	set_actions([])
 
@@ -704,12 +741,16 @@ func _detect_vehicle_kind() -> void:
 	_vehicle_kind = "jeep"
 	if _active_vehicle != null and _active_vehicle.has_method("get_vehicle_hud_kind"):
 		_vehicle_kind = str(_active_vehicle.call("get_vehicle_hud_kind"))
+	elif _active_vehicle is KamAZ65224:
+		_vehicle_kind = "truck"
 	elif _active_vehicle is CQBoat:
 		_vehicle_kind = "cq"
 	elif _active_vehicle is HelicopterEC225:
 		_vehicle_kind = "heli"
 	if _ico_vehicle != null:
 		match _vehicle_kind:
+			"truck":
+				_ico_vehicle.texture = UIIcons.get_icon("truck", Color(0.86, 0.94, 0.44))
 			"cq":
 				_ico_vehicle.texture = UIIcons.get_icon("boat", Color(0.38, 0.96, 0.72))
 			"rhib":
@@ -718,15 +759,19 @@ func _detect_vehicle_kind() -> void:
 				_ico_vehicle.texture = UIIcons.get_icon("helicopter", Color(1.0, 0.80, 0.34))
 			_:
 				_ico_vehicle.texture = UIIcons.get_icon("jeep", Color(0.76, 0.96, 0.42))
-	var show_drive_ctrls := (_vehicle_kind == "jeep" or _vehicle_kind == "cq" or _vehicle_kind == "rhib")
+	var show_drive_ctrls := (_vehicle_kind == "jeep" or _vehicle_kind == "truck" or _vehicle_kind == "cq" or _vehicle_kind == "rhib")
 	var is_marine := (_vehicle_kind == "cq" or _vehicle_kind == "rhib")
+	var is_truck := (_vehicle_kind == "truck")
 	if _steer_cluster != null:
 		_steer_cluster.visible = show_drive_ctrls
 	if _pedal_bar != null:
 		_pedal_bar.visible = show_drive_ctrls
 	if _marine_depth_pill != null:
 		_marine_depth_pill.visible = is_marine
+	if _cargo_status_pill != null:
+		_cargo_status_pill.visible = is_truck
 	_last_ukc_tier = -1
+	_last_cargo_tier = -1
 	_apply_responsive_layout()
 
 
@@ -740,16 +785,17 @@ func set_actions(actions: Array[Dictionary]) -> void:
 	_btn_gps_auto = null
 	_btn_dock_port = null
 	_btn_hoist = null
+	_btn_cargo_op = null
 	_btn_chauffeur_switch = null
 	if _action_row_bot == null:
 		return
-	var drive_mode := (_vehicle_kind == "jeep" or _vehicle_kind == "cq" or _vehicle_kind == "rhib")
+	var drive_mode := (_vehicle_kind == "jeep" or _vehicle_kind == "truck" or _vehicle_kind == "cq" or _vehicle_kind == "rhib")
 	for a in actions:
 		var aid: String = str(a.get("id", ""))
 		if aid.is_empty() or aid == "cam":
 			continue
 		var ico := _action_id_to_icon(aid)
-		var st := _style_gold if (aid == "heli_fly_dk1" or aid == "hoist") else _style_btn
+		var st := _style_gold if (aid == "heli_fly_dk1" or aid == "hoist" or aid == "cargo_op") else _style_btn
 		var min_w := 92.0 if drive_mode else 108.0
 		var ico_tint := Color(0.68, 0.94, 1.0)
 		if aid == "gps_auto":
@@ -760,6 +806,9 @@ func set_actions(actions: Array[Dictionary]) -> void:
 			ico_tint = Color(0.56, 0.94, 1.0)
 		elif aid == "hoist":
 			min_w = 108.0
+			ico_tint = Color(1.0, 0.90, 0.42)
+		elif aid == "cargo_op":
+			min_w = 116.0
 			ico_tint = Color(1.0, 0.90, 0.42)
 		elif aid == "beacon" and (_vehicle_kind == "cq" or _vehicle_kind == "rhib"):
 			min_w = 78.0 if _vehicle_kind == "rhib" else 82.0
@@ -778,9 +827,27 @@ func set_actions(actions: Array[Dictionary]) -> void:
 		elif aid == "hoist":
 			btn.name = "HoistRhibBtn"
 			_btn_hoist = btn
+		elif aid == "cargo_op":
+			btn.name = "CargoOpBtn"
+			_btn_cargo_op = btn
 		btn.pressed.connect(func() -> void: vehicle_action_pressed.emit(aid))
 		_action_row_bot.add_child(btn)
 		_action_buttons.append(btn)
+
+	# Ensure contextual gold "Xếp Hàng" / "Dỡ Hàng" button exists for KamAZ-65224 truck!
+	if _vehicle_kind == "truck" and _btn_cargo_op == null and _active_vehicle != null:
+		var b_cargo := _make_btn("Xếp Hàng", Vector2(116, 50), _style_gold, Color(1.0, 0.95, 0.68), "warehouse", Color(1.0, 0.90, 0.42))
+		b_cargo.name = "CargoOpBtn"
+		b_cargo.clip_text = true
+		b_cargo.visible = false
+		b_cargo.disabled = true
+		b_cargo.set_meta("base_min_w", 116.0)
+		b_cargo.set_meta("action_id", "cargo_op")
+		b_cargo.set_meta("full_label", "Xếp Hàng")
+		b_cargo.pressed.connect(func() -> void: vehicle_action_pressed.emit("cargo_op"))
+		_action_row_bot.add_child(b_cargo)
+		_action_buttons.append(b_cargo)
+		_btn_cargo_op = b_cargo
 
 	# Ensure contextual "Cẩu Lên Tàu" button exists for RHIB even if custom actions omitted it
 	if _vehicle_kind == "rhib" and _btn_hoist == null and _active_vehicle != null and _active_vehicle.has_method("can_hoist_now"):
@@ -820,7 +887,86 @@ func set_actions(actions: Array[Dictionary]) -> void:
 		_btn_chauffeur_switch = b_cox
 
 	_sync_rhib_hoist_button(false)
+	if _vehicle_kind == "truck" and _active_vehicle is Node3D and is_instance_valid(_active_vehicle):
+		_sync_truck_logistics_ui((_active_vehicle as Node3D).global_position, false)
 	_apply_responsive_layout()
+
+
+func _sync_truck_logistics_ui(vpos: Vector3, relayout_on_change: bool = true) -> void:
+	if _vehicle_kind != "truck":
+		return
+	var can_load := false
+	var can_unload := false
+	var btn_lbl := ""
+	var mission_dict: Dictionary = {}
+	if IslandCommandManager != null and IslandCommandManager.has_method("check_truck_logistics_zone"):
+		var z_v: Variant = IslandCommandManager.call("check_truck_logistics_zone", vpos)
+		if z_v is Dictionary:
+			var zd := z_v as Dictionary
+			can_load = bool(zd.get("can_load", false))
+			can_unload = bool(zd.get("can_unload", false))
+			btn_lbl = str(zd.get("button_label", ""))
+			var m_v: Variant = zd.get("mission", {})
+			if m_v is Dictionary:
+				mission_dict = m_v as Dictionary
+
+	var is_loaded := false
+	var cargo_lbl := ""
+	if _active_vehicle != null and is_instance_valid(_active_vehicle):
+		if _active_vehicle.has_method("is_cargo_loaded"):
+			is_loaded = bool(_active_vehicle.call("is_cargo_loaded"))
+		if _active_vehicle.has_method("get_cargo_label"):
+			cargo_lbl = str(_active_vehicle.call("get_cargo_label"))
+
+	var show_cargo_btn := can_load or can_unload
+	if _btn_cargo_op != null and is_instance_valid(_btn_cargo_op):
+		var resolved_lbl := btn_lbl
+		if resolved_lbl.is_empty():
+			resolved_lbl = "Xếp Hàng" if can_load else ("Dỡ Hàng" if can_unload else "Xếp Hàng")
+		var vis_changed := (_btn_cargo_op.visible != show_cargo_btn)
+		_btn_cargo_op.visible = show_cargo_btn
+		_btn_cargo_op.disabled = not show_cargo_btn
+		_btn_cargo_op.set_meta("full_label", resolved_lbl)
+		if _btn_cargo_op.text != resolved_lbl:
+			_btn_cargo_op.text = resolved_lbl
+		if vis_changed:
+			var cst := _style_gold if show_cargo_btn else _style_btn
+			_btn_cargo_op.add_theme_stylebox_override("normal", cst)
+			_btn_cargo_op.add_theme_stylebox_override("hover", cst)
+			if relayout_on_change:
+				_apply_responsive_layout()
+
+	if _cargo_status_pill != null and _lbl_cargo_status != null:
+		_cargo_status_pill.visible = true
+		var mission_cargo := str(mission_dict.get("cargo_label", ""))
+		var chip_text := "THÙNG HÀNG: TRỐNG"
+		var tier := 0 # 0 = idle empty, 1 = carrying/active, 2 = in load/unload zone!
+		if can_load:
+			tier = 2
+			chip_text = "SẴN SÀNG XẾP: %s" % (mission_cargo if not mission_cargo.is_empty() else "Hàng Hậu Cần")
+		elif can_unload:
+			tier = 2
+			var drop_lbl := cargo_lbl if not cargo_lbl.is_empty() else (mission_cargo if not mission_cargo.is_empty() else "Hàng Hậu Cần")
+			chip_text = "SẴN SÀNG DỠ: %s" % drop_lbl
+		elif is_loaded:
+			tier = 1
+			var shown := cargo_lbl if not cargo_lbl.is_empty() else (mission_cargo if not mission_cargo.is_empty() else "Hàng Hậu Cần")
+			chip_text = "ĐANG CHỞ: %s" % shown
+		elif not mission_dict.is_empty():
+			tier = 1
+			var p_name := str(mission_dict.get("pickup_name", ""))
+			chip_text = ("ĐI LẤY HÀNG: %s" % p_name) if not p_name.is_empty() else "LỆNH VẬN TẢI: ĐI NHẬN HÀNG"
+		if _lbl_cargo_status.text != chip_text:
+			_lbl_cargo_status.text = chip_text
+		if tier != _last_cargo_tier:
+			_last_cargo_tier = tier
+			var col := Color(1.0, 0.90, 0.42) if tier == 2 else (Color(0.56, 0.96, 0.78) if tier == 1 else Color(0.76, 0.90, 0.98))
+			_lbl_cargo_status.add_theme_color_override("font_color", col)
+			var st := _style_depth_caution if tier == 2 else _style_depth_normal
+			if st != null:
+				_cargo_status_pill.add_theme_stylebox_override("panel", st)
+			if _ico_cargo_status != null:
+				_ico_cargo_status.texture = UIIcons.get_icon("warehouse", col)
 
 
 func _sync_rhib_hoist_button(relayout_on_change: bool = true) -> void:
@@ -849,6 +995,8 @@ func _action_id_to_icon(aid: String) -> String:
 			return "anchor"
 		"hoist":
 			return "csb"
+		"cargo_op":
+			return "warehouse"
 		"gps_auto", "autopilot_gps":
 			return "gps"
 		"heli_tour_island":
@@ -902,6 +1050,33 @@ func _refresh_telemetry() -> void:
 		if _steer_indicator != null:
 			var jeep_steer_rad := float(_active_vehicle.get("_steer_current"))
 			_steer_indicator.set_steer_norm(-jeep_steer_rad / CommanderJeep.MAX_STEER_RAD, 29.0, "VÔ-LĂNG")
+	elif _vehicle_kind == "truck" and _active_vehicle is RigidBody3D:
+		var rb := _active_vehicle as RigidBody3D
+		var fwd := rb.global_transform.basis.z
+		var fwd_mps := rb.linear_velocity.dot(fwd)
+		var kmh := absf(fwd_mps) * 3.6
+		hdg_deg = fposmod(rad_to_deg(atan2(fwd.x, -fwd.z)), 360.0)
+		var gear_v: Variant = _active_vehicle.get("_gear_label")
+		var gear := str(gear_v) if (gear_v is String and not str(gear_v).is_empty()) else "P"
+		if gear.is_empty():
+			if kmh < 0.8:
+				gear = "P" if _brake_held else "N"
+			elif fwd_mps < -0.5:
+				gear = "R"
+			else:
+				gear = "D"
+		if _lbl_speed_num != null:
+			_lbl_speed_num.text = "%02d" % int(round(kmh))
+		if _lbl_speed_unit != null:
+			_lbl_speed_unit.text = "KM/H"
+		if _lbl_badge != null:
+			_lbl_badge.text = gear
+		if _lbl_subinfo != null:
+			_lbl_subinfo.text = "KamAZ-65224 6x6"
+		if _steer_indicator != null:
+			var truck_steer_rad := float(_active_vehicle.get("_steer_current"))
+			_steer_indicator.set_steer_norm(-truck_steer_rad / KamAZ65224.MAX_STEER_RAD, 30.0, "VÔ-LĂNG")
+		_sync_truck_logistics_ui(vpos, true)
 	elif _vehicle_kind == "cq":
 		var spd_mps: float = absf(float(_active_vehicle.get("_speed_mps")))
 		var kts := spd_mps * 1.94384
@@ -1105,6 +1280,21 @@ func _apply_responsive_layout() -> void:
 		_marine_depth_pill.offset_right = du_w
 		_marine_depth_pill.offset_bottom = du_top + du_h
 
+	if _cargo_status_pill != null:
+		var is_truck := (_vehicle_kind == "truck")
+		_cargo_status_pill.visible = is_truck
+		var cg_fs := 11 if _is_super_compact else 12
+		if _lbl_cargo_status != null:
+			_lbl_cargo_status.add_theme_font_size_override("font_size", cg_fs)
+		var sc_h_t := maxf(_speed_card.get_combined_minimum_size().y, 42.0 if is_short_h else 46.0) if _speed_card != null else 46.0
+		var cg_top := sc_h_t + (4.0 if is_short_h else 6.0)
+		var cg_h := 24.0 if is_short_h else 28.0
+		var cg_w := 172.0 if _is_super_compact else (220.0 if ultra_narrow else 258.0)
+		_cargo_status_pill.offset_left = 0.0
+		_cargo_status_pill.offset_top = cg_top
+		_cargo_status_pill.offset_right = cg_w
+		_cargo_status_pill.offset_bottom = cg_top + cg_h
+
 	if _heading_tape != null:
 		var want_tape_w := 178.0 if _is_super_compact else (206.0 if ultra_narrow else (238.0 if _is_compact_w else 296.0))
 		var tape_h := 40.0 if ultra_narrow else (42.0 if _is_compact_w else 44.0)
@@ -1121,7 +1311,7 @@ func _apply_responsive_layout() -> void:
 		_heading_tape.offset_bottom = tape_h
 
 	# Compact Steer & Pedal clusters on small iPhone viewports so center Action Bar always has comfortable room
-	var show_drive_ctrls := (_vehicle_kind == "jeep" or _vehicle_kind == "cq" or _vehicle_kind == "rhib")
+	var show_drive_ctrls := (_vehicle_kind == "jeep" or _vehicle_kind == "truck" or _vehicle_kind == "cq" or _vehicle_kind == "rhib")
 	var steer_btn_w := 74.0 if _is_super_compact else (82.0 if ultra_narrow else 88.0)
 	var steer_btn_h := 66.0 if is_short_h else 74.0
 	var steer_sep := 4 if _is_super_compact else 8

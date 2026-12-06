@@ -1,4 +1,4 @@
-[gd_scene load_steps=37 format=3]
+[gd_scene load_steps=38 format=3]
 
 [ext_resource type="Script" path="res://scenes/world/main_world.gd" id="1_world"]
 [ext_resource type="Shader" path="res://shaders/atmospheric_sky.gdshader" id="2_sky_shader"]
@@ -33,6 +33,7 @@
 [ext_resource type="Script" path="res://scenes/ui/csb8002_hud.gd" id="31_csb_hud"]
 [ext_resource type="Script" path="res://scenes/ui/perf_analog_hud.gd" id="32_perf_hud"]
 [ext_resource type="Script" path="res://scenes/ui/uav_pilot_hud.gd" id="33_uav_hud"]
+[ext_resource type="PackedScene" path="res://scenes/vehicles/KamAZ65224.tscn" id="34_kamaz"]
 
 [sub_resource type="ShaderMaterial" id="SkyMat_atmo"]
 shader = ExtResource("2_sky_shader")
@@ -127,6 +128,9 @@ navigation_mesh = ExtResource("11_navmesh")
 
 [node name="CommanderJeep" parent="." instance=ExtResource("14_jeep")]
 transform = Transform3D(0, 0, -1, 0, 1, 0, 1, 0, 0, 108.5, 2.65, -135.2)
+
+[node name="KamAZ65224" parent="." instance=ExtResource("34_kamaz")]
+transform = Transform3D(0, 0, -1, 0, 1, 0, 1, 0, 0, 225.65, 2.66, -214.2)
 
 [node name="IslandTraffic" parent="." instance=ExtResource("15_traffic")]
 

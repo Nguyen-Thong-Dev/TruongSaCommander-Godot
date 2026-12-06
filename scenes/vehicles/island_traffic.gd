@@ -17,6 +17,9 @@ const YIELD_DISTANCE_AHEAD := 10.0
 const JEEP_YIELD_AHEAD_MIN := -1.5
 const JEEP_YIELD_AHEAD_MAX := 12.5
 const JEEP_YIELD_LATERAL_MAX := 3.6
+const TRUCK_YIELD_AHEAD_MIN := -2.5
+const TRUCK_YIELD_AHEAD_MAX := 14.5
+const TRUCK_YIELD_LATERAL_MAX := 4.2
 const YIELD_CHECK_INTERVAL := 1.0 / 15.0 # 15 Hz traffic yield checks
 const TARGET_CACHE_RETRY_INTERVAL := 1.0
 const NPC_YIELD_HORN_DELAY := 1.2
@@ -33,6 +36,7 @@ var _yield_target_is_jeep: PackedByteArray = PackedByteArray()
 var _last_yield_npc_only: bool = false
 var _targets_cached: bool = false
 var _target_refresh_timer: float = 0.0
+var _target_refresh_retries: int = 0
 var _yield_check_accum: float = 0.0
 var _anim_t: float = 0.0
 var _lights_on: bool = false
@@ -604,6 +608,30 @@ func _apply_lod_and_shadows(root_node: Node) -> void:
 			stack.push_back(c)
 
 
+func register_yield_vehicle(veh: Node3D) -> void:
+	if veh == null or not is_instance_valid(veh):
+		return
+	var tier := _classify_vehicle_yield_tier(veh)
+	for i in range(_yield_targets.size()):
+		if _yield_targets[i] == veh:
+			if i < _yield_target_is_jeep.size():
+				_yield_target_is_jeep[i] = maxi(_yield_target_is_jeep[i], tier)
+			return
+	_yield_targets.append(veh)
+	_yield_target_is_npc.append(0)
+	_yield_target_is_jeep.append(tier)
+
+
+func _classify_vehicle_yield_tier(n3: Node3D) -> int:
+	if n3 == null:
+		return 0
+	if n3 is KamAZ65224 or n3.name == "KamAZ65224" or n3.name.contains("KamAZ") or n3.name.contains("Kamaz"):
+		return 2
+	if n3 is VehicleBody3D or n3 is CommanderJeep or n3.name == "CommanderJeep":
+		return 1
+	return 0
+
+
 func _refresh_yield_targets() -> void:
 	_yield_targets.clear()
 	_yield_target_is_npc.clear()
@@ -614,6 +642,7 @@ func _refresh_yield_targets() -> void:
 
 	var has_player := false
 	var has_jeep := false
+	var has_kamaz := false
 	var npc_count := 0
 	for grp: String in ["player", "island_npcs", "interactable_vehicles"]:
 		var is_npc_grp: bool = (grp == "island_npcs")
@@ -621,37 +650,63 @@ func _refresh_yield_targets() -> void:
 		for n in nodes:
 			if n is Node3D and is_instance_valid(n):
 				var n3 := n as Node3D
-				var is_jeep := (n3 is CommanderJeep or n3.name == "CommanderJeep")
+				if _yield_targets.has(n3):
+					continue
+				var veh_tier := _classify_vehicle_yield_tier(n3)
 				if grp == "player":
 					has_player = true
 				elif is_npc_grp:
 					npc_count += 1
-				if is_jeep:
+				if veh_tier == 2:
+					has_kamaz = true
+				elif veh_tier == 1:
 					has_jeep = true
 				_yield_targets.append(n3)
 				_yield_target_is_npc.append(1 if is_npc_grp else 0)
-				_yield_target_is_jeep.append(1 if is_jeep else 0)
+				_yield_target_is_jeep.append(veh_tier)
 
-	# Fallback lookups in case Player or CommanderJeep node has not been added to group yet
+	# Fallback scan on current scene root for Player and ALL VehicleBody3D vehicles (Jeep, KamAZ-65224, etc.)
 	var root_node := tree.current_scene
 	if root_node != null:
 		if not has_player:
 			var p := root_node.get_node_or_null("Player") as Node3D
-			if p != null and is_instance_valid(p):
+			if p != null and is_instance_valid(p) and not _yield_targets.has(p):
 				has_player = true
 				_yield_targets.append(p)
 				_yield_target_is_npc.append(0)
 				_yield_target_is_jeep.append(0)
+		for child in root_node.get_children():
+			if child is VehicleBody3D and is_instance_valid(child):
+				var v3 := child as Node3D
+				var v_tier := _classify_vehicle_yield_tier(v3)
+				if v_tier == 2:
+					has_kamaz = true
+				elif v_tier == 1:
+					has_jeep = true
+				if not _yield_targets.has(v3):
+					_yield_targets.append(v3)
+					_yield_target_is_npc.append(0)
+					_yield_target_is_jeep.append(v_tier)
 		if not has_jeep:
 			var j := root_node.get_node_or_null("CommanderJeep") as Node3D
-			if j != null and is_instance_valid(j):
+			if j != null and is_instance_valid(j) and not _yield_targets.has(j):
 				has_jeep = true
 				_yield_targets.append(j)
 				_yield_target_is_npc.append(0)
 				_yield_target_is_jeep.append(1)
+		if not has_kamaz:
+			var k := root_node.get_node_or_null("KamAZ65224") as Node3D
+			if k != null and is_instance_valid(k) and not _yield_targets.has(k):
+				has_kamaz = true
+				_yield_targets.append(k)
+				_yield_target_is_npc.append(0)
+				_yield_target_is_jeep.append(2)
 
 	if has_player and has_jeep and npc_count > 0:
-		_targets_cached = true
+		if has_kamaz or _target_refresh_retries >= 6:
+			_targets_cached = true
+		else:
+			_target_refresh_retries += 1
 
 
 func _should_yield_ahead(pf: PathFollow3D, half_len: float, half_width: float) -> bool:
@@ -667,6 +722,7 @@ func _should_yield_ahead(pf: PathFollow3D, half_len: float, half_width: float) -
 
 	var corridor_half_w := half_width + 1.85
 	var jeep_corridor_half_w := maxf(corridor_half_w, JEEP_YIELD_LATERAL_MAX)
+	var truck_corridor_half_w := maxf(corridor_half_w, TRUCK_YIELD_LATERAL_MAX)
 	var hit_npc := false
 	var hit_other := false
 	var is_npc_size := _yield_target_is_npc.size()
@@ -675,21 +731,24 @@ func _should_yield_ahead(pf: PathFollow3D, half_len: float, half_width: float) -
 		var target := _yield_targets[i]
 		if target == null or not is_instance_valid(target):
 			continue
-		var is_jeep := (i < is_jeep_size and _yield_target_is_jeep[i] == 1)
-		if is_jeep:
-			# Always yield to CommanderJeep even if temporarily hidden (visible == false), with wider safety corridor!
+		var veh_tier := int(_yield_target_is_jeep[i]) if i < is_jeep_size else 0
+		if veh_tier > 0:
+			# Always yield to all VehicleBody3D nodes (CommanderJeep & KamAZ65224) even if hidden during interior visit!
 			var jpos := target.global_position
 			if not jpos.is_finite():
 				continue
 			var jdiff := jpos - v_pos
-			if absf(jdiff.y) > 4.0:
+			if absf(jdiff.y) > 4.5:
 				continue
 			jdiff.y = 0.0
 			var j_ahead := jdiff.dot(fwd)
 			var j_bumper := j_ahead - half_len
-			if j_bumper >= JEEP_YIELD_AHEAD_MIN and j_bumper <= JEEP_YIELD_AHEAD_MAX:
+			var ahead_min := TRUCK_YIELD_AHEAD_MIN if veh_tier == 2 else JEEP_YIELD_AHEAD_MIN
+			var ahead_max := TRUCK_YIELD_AHEAD_MAX if veh_tier == 2 else JEEP_YIELD_AHEAD_MAX
+			var lat_max := truck_corridor_half_w if veh_tier == 2 else jeep_corridor_half_w
+			if j_bumper >= ahead_min and j_bumper <= ahead_max:
 				var j_lat := absf(jdiff.dot(right))
-				if j_lat <= jeep_corridor_half_w:
+				if j_lat <= lat_max:
 					hit_other = true
 					break
 			continue

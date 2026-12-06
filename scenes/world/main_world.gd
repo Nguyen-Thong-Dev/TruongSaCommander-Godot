@@ -115,6 +115,18 @@ var _door_markers_mm: Node3D = null
 var _door_marker_mat: StandardMaterial3D = null
 
 var _active_vehicle: Node = null
+var _kamaz_truck: Node3D = null
+var _logistics_beacon_root: Node3D = null
+var _logistics_beacon_pillar: MeshInstance3D = null
+var _logistics_beacon_ring: MeshInstance3D = null
+var _logistics_beacon_mat_pillar: StandardMaterial3D = null
+var _logistics_beacon_mat_ring: StandardMaterial3D = null
+var _logistics_beacon_active: bool = false
+var _logistics_beacon_pulse_t: float = 0.0
+var _binoculars_overlay: BinocularsOverlay = null
+var _bino_saved_hud_vis: bool = false
+var _bino_saved_csb_hud_vis: bool = false
+var _bino_saved_hq179_hud_vis: bool = false
 var _csb_rhib_cano: CSBRhibCano = null
 var _hq179: HQ179Vessel = null
 var _hq179_boat: HQ179Boat = null
@@ -269,6 +281,9 @@ func _ready() -> void:
 		fleet_root.reparent(self, true)
 		_offshore_fishing_fleet = fleet_root
 	_build_exterior_door_markers()
+	_kamaz_truck = get_node_or_null("KamAZ65224") as Node3D
+	_setup_logistics_beacon()
+	_setup_binoculars_overlay()
 	_setup_post_storm_rainbow()
 	_dk1_resupply_heli = DK1ResupplyHeli.new()
 	_dk1_resupply_heli.name = "DK1ResupplyHeli"
@@ -431,6 +446,44 @@ func _exit_tree() -> void:
 	if _commander_jeep != null and is_instance_valid(_commander_jeep):
 		if _commander_jeep.has_signal("jeep_recovered") and _commander_jeep.jeep_recovered.is_connected(_on_commander_jeep_recovered):
 			_commander_jeep.jeep_recovered.disconnect(_on_commander_jeep_recovered)
+	if _kamaz_truck != null and is_instance_valid(_kamaz_truck):
+		if _kamaz_truck.has_signal("horn_honked") and _kamaz_truck.is_connected("horn_honked", _on_kamaz_horn_honked):
+			_kamaz_truck.disconnect("horn_honked", _on_kamaz_horn_honked)
+		if _kamaz_truck.has_signal("truck_recovered") and _kamaz_truck.is_connected("truck_recovered", _on_kamaz_truck_recovered):
+			_kamaz_truck.disconnect("truck_recovered", _on_kamaz_truck_recovered)
+		if _kamaz_truck.has_signal("cargo_op_requested") and _kamaz_truck.is_connected("cargo_op_requested", _on_kamaz_cargo_op_requested):
+			_kamaz_truck.disconnect("cargo_op_requested", _on_kamaz_cargo_op_requested)
+	_kamaz_truck = null
+	if _binoculars_overlay != null and is_instance_valid(_binoculars_overlay):
+		if _binoculars_overlay.is_open():
+			_binoculars_overlay.close_binoculars()
+		if _binoculars_overlay.binoculars_opened.is_connected(_on_binoculars_opened):
+			_binoculars_overlay.binoculars_opened.disconnect(_on_binoculars_opened)
+		if _binoculars_overlay.binoculars_closed.is_connected(_on_binoculars_closed):
+			_binoculars_overlay.binoculars_closed.disconnect(_on_binoculars_closed)
+		if _binoculars_overlay.photo_requested.is_connected(_on_binoculars_photo_requested):
+			_binoculars_overlay.photo_requested.disconnect(_on_binoculars_photo_requested)
+	_binoculars_overlay = null
+	if hud_valid:
+		if _hud.has_signal("binoculars_requested") and _hud.is_connected("binoculars_requested", _toggle_binoculars):
+			_hud.disconnect("binoculars_requested", _toggle_binoculars)
+		if _hud.has_signal("sprint_toggled") and _hud.is_connected("sprint_toggled", _on_hud_sprint_toggled):
+			_hud.disconnect("sprint_toggled", _on_hud_sprint_toggled)
+	if _csb8002_hud != null and is_instance_valid(_csb8002_hud):
+		if _csb8002_hud.has_signal("binoculars_requested") and _csb8002_hud.is_connected("binoculars_requested", _toggle_binoculars):
+			_csb8002_hud.disconnect("binoculars_requested", _toggle_binoculars)
+	if _logistics_beacon_pillar != null and is_instance_valid(_logistics_beacon_pillar):
+		_logistics_beacon_pillar.mesh = null
+		_logistics_beacon_pillar.material_override = null
+	if _logistics_beacon_ring != null and is_instance_valid(_logistics_beacon_ring):
+		_logistics_beacon_ring.mesh = null
+		_logistics_beacon_ring.material_override = null
+	_logistics_beacon_pillar = null
+	_logistics_beacon_ring = null
+	_logistics_beacon_mat_pillar = null
+	_logistics_beacon_mat_ring = null
+	_logistics_beacon_root = null
+	_logistics_beacon_active = false
 	if _hq179 != null and is_instance_valid(_hq179):
 		if hud_valid and _hq179.announcement_requested.is_connected(_hud.show_toast):
 			_hq179.announcement_requested.disconnect(_hud.show_toast)
@@ -467,6 +520,8 @@ func _exit_tree() -> void:
 			_hq179_hud.gps_pin_requested.disconnect(_on_marine_gps_pin_needed)
 		if _hq179_hud.has_signal("deploy_drone_requested") and _hq179_hud.deploy_drone_requested.is_connected(_deploy_commander_drone):
 			_hq179_hud.deploy_drone_requested.disconnect(_deploy_commander_drone)
+		if _hq179_hud.has_signal("binoculars_requested") and _hq179_hud.is_connected("binoculars_requested", _toggle_binoculars):
+			_hq179_hud.disconnect("binoculars_requested", _toggle_binoculars)
 	if _commander_drone != null and is_instance_valid(_commander_drone):
 		if _commander_drone.drone_recalled.is_connected(_on_commander_drone_recalled):
 			_commander_drone.drone_recalled.disconnect(_on_commander_drone_recalled)
@@ -504,6 +559,8 @@ func _exit_tree() -> void:
 			InteriorManager.interior_exited.disconnect(_on_interior_exited)
 	if IslandCommandManager != null and IslandCommandManager.command_announced.is_connected(_on_command_announced):
 		IslandCommandManager.command_announced.disconnect(_on_command_announced)
+	if IslandCommandManager != null and IslandCommandManager.has_signal("logistics_mission_changed") and IslandCommandManager.is_connected("logistics_mission_changed", _on_logistics_mission_changed):
+		IslandCommandManager.disconnect("logistics_mission_changed", _on_logistics_mission_changed)
 	if GameState != null and GameState.settings_changed.is_connected(_apply_graphics_profile):
 		GameState.settings_changed.disconnect(_apply_graphics_profile)
 
@@ -542,6 +599,10 @@ func _register_interior_context() -> void:
 		var ka27_ext: Node3D = _hq179.get_ka27_heli()
 		if ka27_ext != null and is_instance_valid(ka27_ext):
 			exterior_nodes.append(ka27_ext)
+	if _kamaz_truck != null and is_instance_valid(_kamaz_truck):
+		exterior_nodes.append(_kamaz_truck)
+	if _logistics_beacon_root != null and is_instance_valid(_logistics_beacon_root):
+		exterior_nodes.append(_logistics_beacon_root)
 	InteriorManager.register_world_context(
 		self,
 		_player,
@@ -577,6 +638,9 @@ func _register_command_manager() -> void:
 		IslandCommandManager.register_fleet_command_manager(_fleet_cmd_mgr)
 	if not IslandCommandManager.command_announced.is_connected(_on_command_announced):
 		IslandCommandManager.command_announced.connect(_on_command_announced)
+	if IslandCommandManager.has_signal("logistics_mission_changed") and not IslandCommandManager.is_connected("logistics_mission_changed", _on_logistics_mission_changed):
+		IslandCommandManager.connect("logistics_mission_changed", _on_logistics_mission_changed)
+	_sync_logistics_beacon_from_manager()
 
 
 func _on_command_announced(msg: String) -> void:
@@ -595,12 +659,20 @@ func _register_wave6_systems() -> void:
 			IslandLifeEvents.medevac_dispatch_requested.connect(_on_medevac_dispatch_requested)
 	if AudioManager != null:
 		AudioManager.attach_spatial_sources(_commander_jeep, _helicopter, _casa212, _cq_boat, _csb8002, _ssn189)
+		if _kamaz_truck != null and is_instance_valid(_kamaz_truck) and AudioManager.has_method("set_kamaz_ref"):
+			AudioManager.call("set_kamaz_ref", _kamaz_truck)
 	if SaveManager != null:
-		SaveManager.register_world_refs(_player, _commander_jeep, _cq_boat, _ssn189, _surface_fleet, _helicopter, _csb8002, _csb_rhib_cano, _fishing_town, _living_ai, _marine_base, _hq179, _hq179_boat)
+		SaveManager.register_world_refs(_player, _commander_jeep, _cq_boat, _ssn189, _surface_fleet, _helicopter, _csb8002, _csb_rhib_cano, _fishing_town, _living_ai, _marine_base, _hq179, _hq179_boat, _kamaz_truck)
+		if _kamaz_truck != null and is_instance_valid(_kamaz_truck) and SaveManager.has_method("register_kamaz"):
+			SaveManager.call("register_kamaz", _kamaz_truck)
 		if SaveManager.has_method("register_wave6_fleet_refs"):
 			SaveManager.call("register_wave6_fleet_refs", _fleet_cmd_mgr, _exercise_director)
 	if _airfield_uav != null:
 		_airfield_uav.setup_gate_targets(_player, _commander_jeep, _island_traffic)
+		if _kamaz_truck != null and is_instance_valid(_kamaz_truck) and _airfield_uav.has_method("set_kamaz_ref"):
+			_airfield_uav.call("set_kamaz_ref", _kamaz_truck)
+	if _island_traffic != null and is_instance_valid(_island_traffic) and _kamaz_truck != null and is_instance_valid(_kamaz_truck) and _island_traffic.has_method("register_yield_vehicle"):
+		_island_traffic.call("register_yield_vehicle", _kamaz_truck)
 	if _living_ai != null and is_instance_valid(_living_ai) and _living_ai.has_method("bind_brain_world_refs"):
 		_living_ai.bind_brain_world_refs({
 			"player": _player,
@@ -1021,6 +1093,7 @@ func _setup_cinematic_intro_system() -> void:
 		"dk1_platform": _dk1_platform,
 		"dk1_heli": _dk1_resupply_heli,
 		"commander_jeep": _commander_jeep,
+		"kamaz_truck": _kamaz_truck,
 		"helicopter": _helicopter,
 		"living_ai": _living_ai,
 		"sun_light": _sun_light,
@@ -1112,6 +1185,15 @@ func start_cinematic_intro(source: String = "title") -> bool:
 	if _commander_jeep != null and is_instance_valid(_commander_jeep):
 		_commander_jeep.cancel_orderly()
 		_commander_jeep.visible = true
+		if _commander_jeep.has_method("set_intro_freeze"):
+			_commander_jeep.call("set_intro_freeze", true)
+	if _kamaz_truck != null and is_instance_valid(_kamaz_truck):
+		_kamaz_truck.visible = true
+		if _kamaz_truck.has_method("set_intro_freeze"):
+			_kamaz_truck.call("set_intro_freeze", true)
+	if _logistics_beacon_root != null and is_instance_valid(_logistics_beacon_root):
+		_logistics_beacon_root.visible = false
+	_close_binoculars_if_open()
 	if _living_ai != null and is_instance_valid(_living_ai) and _living_ai.has_method("get_brain_director"):
 		var brain_dir: Variant = _living_ai.call("get_brain_director")
 		if brain_dir != null and is_instance_valid(brain_dir) and brain_dir.has_method("on_cinematic_started"):
@@ -1224,8 +1306,18 @@ func _on_cinematic_intro_finished(source: String) -> void:
 		if _title_screen != null and _title_screen.has_method("set_temporarily_hidden_for_cinematic"):
 			_title_screen.set_temporarily_hidden_for_cinematic(false, source == "title_settings")
 
-	if _commander_jeep != null and is_instance_valid(_commander_jeep) and not InteriorManager.is_inside_interior:
-		_commander_jeep.visible = true
+	if _commander_jeep != null and is_instance_valid(_commander_jeep):
+		if _commander_jeep.has_method("set_intro_freeze"):
+			_commander_jeep.call("set_intro_freeze", false)
+		if not InteriorManager.is_inside_interior:
+			_commander_jeep.visible = true
+	if _kamaz_truck != null and is_instance_valid(_kamaz_truck):
+		if _kamaz_truck.has_method("set_intro_freeze"):
+			_kamaz_truck.call("set_intro_freeze", false)
+		if not InteriorManager.is_inside_interior:
+			_kamaz_truck.visible = true
+	if _logistics_beacon_root != null and is_instance_valid(_logistics_beacon_root):
+		_logistics_beacon_root.visible = _logistics_beacon_active and not InteriorManager.is_inside_interior
 	_sync_atmosphere(true)
 	_update_rain_particles()
 	_update_storm_spindrift(0.0)
@@ -1295,6 +1387,7 @@ func _return_to_main_menu() -> void:
 	_stop_exercise_silently(true)
 	_cleanup_v604_active_systems(false)
 	_stop_any_active_minigame()
+	_close_binoculars_if_open()
 	exit_active_aerial_mode(true)
 	if _commander_jeep != null and is_instance_valid(_commander_jeep):
 		_commander_jeep.cancel_orderly()
@@ -1346,11 +1439,15 @@ func _reset_world_for_new_game() -> void:
 	if _marine_base != null and is_instance_valid(_marine_base):
 		_marine_base.set("_manual_alert_remaining", 0.0)
 	if IslandCommandManager != null:
-		for t in IslandCommandManager.civic_tasks:
-			t["status"] = "active"
-		IslandCommandManager._last_urgent_supply_day = -1
-		IslandCommandManager.clear_garrison_order_silent()
-		IslandCommandManager.civic_tasks_changed.emit()
+		if IslandCommandManager.has_method("reset_session_for_new_game"):
+			IslandCommandManager.call("reset_session_for_new_game")
+		else:
+			for t in IslandCommandManager.civic_tasks:
+				t["status"] = "active"
+			IslandCommandManager._last_urgent_supply_day = -1
+			IslandCommandManager.clear_garrison_order_silent()
+			IslandCommandManager.civic_tasks_changed.emit()
+		_sync_logistics_beacon_from_manager()
 	if IslandLifeEvents != null:
 		IslandLifeEvents.import_save_dict({"unlocked_diary_ids": ["d01"]})
 	if _player != null and is_instance_valid(_player):
@@ -1365,6 +1462,10 @@ func _reset_world_for_new_game() -> void:
 			jrb.angular_velocity = Vector3.ZERO
 		_commander_jeep.global_transform = Transform3D(Basis.from_euler(Vector3(0.0, CommanderJeep.SPAWN_YAW, 0.0)), CommanderJeep.SPAWN_POS)
 		_commander_jeep.visible = true
+	if _kamaz_truck != null and is_instance_valid(_kamaz_truck):
+		if _kamaz_truck.has_method("reset_to_spawn"):
+			_kamaz_truck.call("reset_to_spawn")
+		_kamaz_truck.visible = true
 	if _cq_boat != null and is_instance_valid(_cq_boat):
 		if _cq_boat.has_method("restore_save_state"):
 			_cq_boat.call("restore_save_state", {})
@@ -1490,6 +1591,9 @@ func _on_title_continue_game() -> void:
 			_commander_jeep.cancel_orderly()
 			if not InteriorManager.is_inside_interior:
 				_commander_jeep.visible = true
+		if _kamaz_truck != null and is_instance_valid(_kamaz_truck) and not InteriorManager.is_inside_interior:
+			_kamaz_truck.visible = true
+		_sync_logistics_beacon_from_manager()
 		_sync_csb8002_rhib_hud_state()
 		_restore_loaded_active_vehicle()
 		if GameState.iphone_test_mode:
@@ -1623,10 +1727,14 @@ func _update_proximity_door_marker(player_pos: Vector3) -> void:
 
 
 func _on_interior_entered(building_id: String, _room_node: Node3D, _slots: Array) -> void:
+	_close_binoculars_if_open()
+	_on_hud_sprint_toggled(false)
 	_far_island_culled = false
 	_tablet_3d_culled = false
 	if _door_markers_mm != null and is_instance_valid(_door_markers_mm):
 		_door_markers_mm.visible = false
+	if _logistics_beacon_root != null and is_instance_valid(_logistics_beacon_root):
+		_logistics_beacon_root.visible = false
 	if GameState.cinematic_playing:
 		_update_rain_particles()
 		_update_storm_spindrift(0.0)
@@ -1723,6 +1831,8 @@ func _on_interior_exited(_building_id: String) -> void:
 	_sync_far_island_detail_culling()
 	if _rainbow_mesh != null and IslandLifeEvents != null:
 		_rainbow_mesh.visible = (IslandLifeEvents.storm_stage == 4)
+	if _logistics_beacon_root != null and is_instance_valid(_logistics_beacon_root):
+		_logistics_beacon_root.visible = _logistics_beacon_active and not GameState.cinematic_playing
 	if _door_markers_mm != null and is_instance_valid(_door_markers_mm):
 		if not GameState.cinematic_playing and _active_vehicle == null and _player != null and is_instance_valid(_player):
 			_update_proximity_door_marker(_player.global_position)
@@ -1753,6 +1863,8 @@ func _cache_interactables() -> void:
 		_interactable_vehicles.append(_hq179)
 	if _hq179_boat != null and is_instance_valid(_hq179_boat) and not _interactable_vehicles.has(_hq179_boat):
 		_interactable_vehicles.append(_hq179_boat)
+	if _kamaz_truck != null and is_instance_valid(_kamaz_truck) and not _interactable_vehicles.has(_kamaz_truck):
+		_interactable_vehicles.append(_kamaz_truck)
 	for s in tree.get_nodes_in_group("interactable_stations"):
 		if is_instance_valid(s):
 			_interactable_stations.append(s)
@@ -1826,6 +1938,12 @@ func _unhandled_key_input(event: InputEvent) -> void:
 				_deploy_commander_drone()
 				get_viewport().set_input_as_handled()
 			return
+		if event.keycode == KEY_B:
+			if _toggle_binoculars():
+				get_viewport().set_input_as_handled()
+			return
+		if _is_binoculars_open():
+			return
 		if _defense_live_cam_active:
 			return
 		if _sit_chill != null and _sit_chill.is_sitting():
@@ -1883,6 +2001,14 @@ func _process(delta: float) -> void:
 
 	if _aircraft_observer_active:
 		_tick_aircraft_observer(delta)
+
+	if _logistics_beacon_active and _logistics_beacon_root != null and is_instance_valid(_logistics_beacon_root) and _logistics_beacon_root.visible:
+		_logistics_beacon_pulse_t = fmod(_logistics_beacon_pulse_t + delta, TAU * 10.0)
+		var b_wave: float = 0.5 + 0.5 * sin(_logistics_beacon_pulse_t * 3.2)
+		if _logistics_beacon_mat_pillar != null:
+			_logistics_beacon_mat_pillar.albedo_color.a = 0.16 + b_wave * 0.14
+		if _logistics_beacon_mat_ring != null:
+			_logistics_beacon_mat_ring.albedo_color.a = 0.64 + b_wave * 0.28
 
 	if not GameState.cinematic_playing and _active_vehicle == null and _active_aerial_mode.is_empty() and not _defense_live_cam_active and not _aircraft_observer_active and not _exercise_cam_active and not is_any_minigame_active():
 		_scan_timer += delta
@@ -1976,6 +2102,10 @@ func _connect_ui_and_player() -> void:
 		_hud.chauffeur_hoist_pressed.connect(_on_chauffeur_hoist_pressed)
 	if _hud.has_signal("flycam_requested"):
 		_hud.flycam_requested.connect(_deploy_commander_drone)
+	if _hud.has_signal("binoculars_requested") and not _hud.is_connected("binoculars_requested", _toggle_binoculars):
+		_hud.connect("binoculars_requested", _toggle_binoculars)
+	if _hud.has_signal("sprint_toggled") and not _hud.is_connected("sprint_toggled", _on_hud_sprint_toggled):
+		_hud.connect("sprint_toggled", _on_hud_sprint_toggled)
 	if _hud.has_signal("return_to_kilo_exterior_pressed"):
 		_hud.return_to_kilo_exterior_pressed.connect(_return_to_kilo636_exterior)
 	if not GameState.gps_changed.is_connected(_on_gps_changed):
@@ -2033,6 +2163,8 @@ func _connect_ui_and_player() -> void:
 			_csb8002_hud.tablet_requested.connect(_open_tablet_tab)
 		if not _csb8002_hud.photo_mode_requested.is_connected(_hud.open_photo_mode):
 			_csb8002_hud.photo_mode_requested.connect(_hud.open_photo_mode)
+		if _csb8002_hud.has_signal("binoculars_requested") and not _csb8002_hud.is_connected("binoculars_requested", _toggle_binoculars):
+			_csb8002_hud.connect("binoculars_requested", _toggle_binoculars)
 		if not _csb8002_hud.exit_vessel_pressed.is_connected(_exit_active_vehicle):
 			_csb8002_hud.exit_vessel_pressed.connect(_exit_active_vehicle)
 		if _csb8002_hud.has_signal("deploy_drone_requested") and not _csb8002_hud.deploy_drone_requested.is_connected(_deploy_commander_drone):
@@ -2062,6 +2194,8 @@ func _connect_ui_and_player() -> void:
 			_hq179_hud.tablet_requested.connect(_open_tablet_tab)
 		if not _hq179_hud.photo_mode_requested.is_connected(_hud.open_photo_mode):
 			_hq179_hud.photo_mode_requested.connect(_hud.open_photo_mode)
+		if _hq179_hud.has_signal("binoculars_requested") and not _hq179_hud.is_connected("binoculars_requested", _toggle_binoculars):
+			_hq179_hud.connect("binoculars_requested", _toggle_binoculars)
 		if not _hq179_hud.gps_pin_requested.is_connected(_on_marine_gps_pin_needed):
 			_hq179_hud.gps_pin_requested.connect(_on_marine_gps_pin_needed)
 		if _hq179_hud.has_signal("deploy_drone_requested") and not _hq179_hud.deploy_drone_requested.is_connected(_deploy_commander_drone):
@@ -2183,6 +2317,13 @@ func _connect_world_announcements() -> void:
 		)
 		if _commander_jeep.has_signal("jeep_recovered") and not _commander_jeep.jeep_recovered.is_connected(_on_commander_jeep_recovered):
 			_commander_jeep.jeep_recovered.connect(_on_commander_jeep_recovered)
+	if _kamaz_truck != null and is_instance_valid(_kamaz_truck):
+		if _kamaz_truck.has_signal("horn_honked") and not _kamaz_truck.is_connected("horn_honked", _on_kamaz_horn_honked):
+			_kamaz_truck.connect("horn_honked", _on_kamaz_horn_honked)
+		if _kamaz_truck.has_signal("truck_recovered") and not _kamaz_truck.is_connected("truck_recovered", _on_kamaz_truck_recovered):
+			_kamaz_truck.connect("truck_recovered", _on_kamaz_truck_recovered)
+		if _kamaz_truck.has_signal("cargo_op_requested") and not _kamaz_truck.is_connected("cargo_op_requested", _on_kamaz_cargo_op_requested):
+			_kamaz_truck.connect("cargo_op_requested", _on_kamaz_cargo_op_requested)
 	if _cq_boat != null:
 		_cq_boat.boat_announcement.connect(_hud.show_toast)
 	if _ssn189 != null:
@@ -2341,6 +2482,7 @@ func _open_tablet_tab(tab_idx: int) -> void:
 	if _exercise_cam_active and _exercise_director != null and is_instance_valid(_exercise_director):
 		_exercise_director.set_exercise_camera_active(false)
 	_close_hq179_cic_live_cam_if_active()
+	_close_binoculars_if_open()
 	if _hud.is_photo_mode_open():
 		_hud.close_photo_mode()
 	_hud.close_npc_dialogue()
@@ -2514,6 +2656,7 @@ func _on_fast_travel_requested(world_pos: Vector3, yaw_rad: float, label: String
 		return
 	_cleanup_v604_active_systems(false)
 	_stop_any_active_minigame()
+	_close_binoculars_if_open()
 	exit_active_aerial_mode(true)
 	if _commander_jeep != null and is_instance_valid(_commander_jeep):
 		_commander_jeep.cancel_orderly()
@@ -2552,6 +2695,7 @@ func _on_load_requested() -> void:
 	_stop_exercise_silently(true)
 	_cleanup_v604_active_systems(true)
 	_stop_any_active_minigame()
+	_close_binoculars_if_open()
 	exit_active_aerial_mode(true)
 	if _commander_jeep != null and is_instance_valid(_commander_jeep):
 		_commander_jeep.cancel_orderly()
@@ -2592,6 +2736,7 @@ func _on_photo_capture_requested() -> void:
 	var wonder := GameState.detect_nearby_wonder(ref_pos)
 
 	# Hide all HUD layers briefly so saved photo is pure 3D scenery!
+	var prev_hud_vis := _hud.visible
 	var prev_v := _vehicle_hud.visible
 	var prev_s := _sub_hud.visible
 	var prev_c := _csb8002_hud != null and _csb8002_hud.visible
@@ -2599,6 +2744,7 @@ func _on_photo_capture_requested() -> void:
 	var prev_d := _defense_hud != null and is_instance_valid(_defense_hud) and _defense_hud.visible
 	var prev_e := _exercise_cam_hud_layer != null and is_instance_valid(_exercise_cam_hud_layer) and _exercise_cam_hud_layer.visible
 	var prev_p := _perf_analog_hud != null and _perf_analog_hud.visible
+	var prev_bino := _binoculars_overlay != null and is_instance_valid(_binoculars_overlay) and _binoculars_overlay.visible
 	_hud.set_hud_hidden_for_capture(true)
 	_vehicle_hud.visible = false
 	_sub_hud.visible = false
@@ -2612,11 +2758,15 @@ func _on_photo_capture_requested() -> void:
 		_exercise_cam_hud_layer.visible = false
 	if _perf_analog_hud != null:
 		_perf_analog_hud.visible = false
+	if _binoculars_overlay != null and is_instance_valid(_binoculars_overlay):
+		_binoculars_overlay.visible = false
 	await get_tree().process_frame
 	await get_tree().process_frame
 
 	var img := get_viewport().get_texture().get_image()
 	_hud.set_hud_hidden_for_capture(false)
+	if not prev_hud_vis:
+		_hud.visible = false
 	_vehicle_hud.visible = prev_v
 	_sub_hud.visible = prev_s
 	if _csb8002_hud != null:
@@ -2629,6 +2779,8 @@ func _on_photo_capture_requested() -> void:
 		_exercise_cam_hud_layer.visible = prev_e and _exercise_cam_active
 	if _perf_analog_hud != null:
 		_perf_analog_hud.visible = prev_p
+	if _binoculars_overlay != null and is_instance_valid(_binoculars_overlay):
+		_binoculars_overlay.visible = prev_bino and _binoculars_overlay.is_open()
 
 	if img != null:
 		var abs_dir := ProjectSettings.globalize_path(GameState.PHOTOS_DIR)
@@ -3130,6 +3282,12 @@ func _handle_interact() -> void:
 			if not _hq179.trigger_deck_walk_interact():
 				_hud.show_toast("[HQ-179] Lại gần Đài Chỉ Huy, Cửa Hầm Nội Thất, Khoang Xuồng, Cửa Hầm Trực Thăng hoặc Cầu Lên Tàu để nhấn [E], hoặc bấm [C] / Rời Tàu.", 3.4)
 			return
+		if _active_vehicle == _kamaz_truck and _kamaz_truck != null and is_instance_valid(_kamaz_truck):
+			if IslandCommandManager != null and IslandCommandManager.has_method("check_truck_logistics_zone"):
+				var zcheck: Dictionary = IslandCommandManager.call("check_truck_logistics_zone", _kamaz_truck.global_position) as Dictionary
+				if bool(zcheck.get("can_load", false)) or bool(zcheck.get("can_unload", false)):
+					_perform_kamaz_cargo_op(_kamaz_truck)
+					return
 		_exit_active_vehicle()
 		return
 
@@ -3191,11 +3349,7 @@ func _handle_interact() -> void:
 			_scan_nearby_interactables()
 			return
 		if sid == "lighthouse_balcony_binoculars":
-			if AudioManager != null and AudioManager.has_method("play_ui_click"):
-				AudioManager.call("play_ui_click")
-			var weather_vi := GameState.get_weather_label_vi() if GameState != null and GameState.has_method("get_weather_label_vi") else "Biển lặng"
-			var beacon_vi := "Đèn Fresnel 18 hải lý đang phát sáng" if (GameState != null and GameState.lighthouse_active) else "Đèn Fresnel trực ban ngày"
-			_hud.show_toast("[ỐNG NHÒM HẢI ĐĂNG 30M] Toàn cảnh 360° Biển Đông: Quân Cảng · Cầu Cảng Kỳ Hạm HQ-179 · Đảo Song Tử Tây · Nhà Giàn DK1/15 | %s · %s (Nhấn [P] chụp ảnh!)" % [weather_vi, beacon_vi], 5.6)
+			_toggle_binoculars(false, "HẢI ĐĂNG TRƯỜNG SA · 30M")
 			return
 		if sid == "atc_flight_report":
 			_hud.open_modal("atc_control")
@@ -3403,6 +3557,8 @@ func _process_room_interact_result(res: Dictionary, action_id: String = "") -> v
 
 
 func _enter_vehicle(vehicle: Node, board_mode: String = "") -> void:
+	_close_binoculars_if_open()
+	_on_hud_sprint_toggled(false)
 	if _commander_jeep != null and is_instance_valid(_commander_jeep):
 		_commander_jeep.cancel_orderly()
 	if _sit_chill != null and _sit_chill.is_sitting():
@@ -3535,6 +3691,7 @@ func _command_direct_board_ship(ship_id: String) -> void:
 		_exercise_director.set_exercise_camera_active(false)
 	_exit_aircraft_observer_mode(true)
 	_stop_any_active_minigame()
+	_close_binoculars_if_open()
 	exit_active_aerial_mode(true)
 	if _sit_chill != null and _sit_chill.is_sitting():
 		_sit_chill.stand_up(true)
@@ -3670,6 +3827,8 @@ func _enter_vehicle_as_chauffeur(vehicle: Node) -> void:
 		return
 	if _sit_chill != null and _sit_chill.is_sitting():
 		_sit_chill.stand_up(true)
+	_close_binoculars_if_open()
+	_on_hud_sprint_toggled(false)
 	_touch_move_cache = Vector2.ZERO
 	_active_vehicle = vehicle
 	_nearby_target = null
@@ -3870,6 +4029,8 @@ func _on_sit_chill_photo_requested() -> void:
 
 
 func _exit_active_vehicle(force: bool = false) -> bool:
+	_close_binoculars_if_open()
+	_on_hud_sprint_toggled(false)
 	if _active_vehicle == null or not is_instance_valid(_active_vehicle):
 		_active_vehicle = null
 		return false
@@ -3975,6 +4136,8 @@ func _enter_uav01_pilot_mode(ctx: Dictionary) -> bool:
 		return true
 	if _active_aerial_mode == "drone":
 		exit_active_aerial_mode(true)
+	_close_binoculars_if_open()
+	_on_hud_sprint_toggled(false)
 	if _sit_chill != null and _sit_chill.is_sitting():
 		_sit_chill.stand_up(true)
 	if _hud != null:
@@ -4115,6 +4278,8 @@ func _deploy_commander_drone() -> bool:
 
 	if _commander_jeep != null and is_instance_valid(_commander_jeep):
 		_commander_jeep.cancel_orderly()
+	_close_binoculars_if_open()
+	_on_hud_sprint_toggled(false)
 	if _hud != null:
 		if _hud.is_photo_mode_open():
 			_hud.close_photo_mode()
@@ -5484,7 +5649,7 @@ func get_active_aerial_mode() -> String:
 
 
 func _on_hud_move_changed(move_vec: Vector2) -> void:
-	if is_any_minigame_active() or not _active_aerial_mode.is_empty() or _defense_live_cam_active or _aircraft_observer_active or _exercise_cam_active or _is_hq179_cic_live_cam_active():
+	if _is_binoculars_open() or is_any_minigame_active() or not _active_aerial_mode.is_empty() or _defense_live_cam_active or _aircraft_observer_active or _exercise_cam_active or _is_hq179_cic_live_cam_active():
 		_touch_move_cache = Vector2.ZERO
 		return
 	_touch_move_cache = move_vec
@@ -5497,8 +5662,19 @@ func _on_hud_move_changed(move_vec: Vector2) -> void:
 		_player.set_virtual_move(_touch_move_cache)
 
 
+func _on_hud_sprint_toggled(active: bool) -> void:
+	if _is_binoculars_open() or is_any_minigame_active() or not _active_aerial_mode.is_empty() or _defense_live_cam_active or _aircraft_observer_active or _exercise_cam_active or _is_hq179_cic_live_cam_active():
+		active = false
+	if _player != null and is_instance_valid(_player) and _player.has_method("set_touch_sprint"):
+		_player.call("set_touch_sprint", active and _active_vehicle == null)
+	if _hq179 != null and is_instance_valid(_hq179) and _hq179.has_method("set_touch_sprint"):
+		_hq179.call("set_touch_sprint", active and _active_vehicle == _hq179)
+	if _csb8002 != null and is_instance_valid(_csb8002) and _csb8002.has_method("set_touch_sprint"):
+		_csb8002.call("set_touch_sprint", active and _active_vehicle == _csb8002)
+
+
 func _on_hud_look_dragged(delta_px: Vector2) -> void:
-	if is_any_minigame_active() or not _active_aerial_mode.is_empty() or _defense_live_cam_active or _aircraft_observer_active or _exercise_cam_active or _is_hq179_cic_live_cam_active():
+	if _is_binoculars_open() or is_any_minigame_active() or not _active_aerial_mode.is_empty() or _defense_live_cam_active or _aircraft_observer_active or _exercise_cam_active or _is_hq179_cic_live_cam_active():
 		return
 	if _sit_chill != null and _sit_chill.is_sitting():
 		_sit_chill.apply_orbit_drag(delta_px)
@@ -5511,7 +5687,7 @@ func _on_hud_look_dragged(delta_px: Vector2) -> void:
 
 
 func _on_hud_jump_pressed() -> void:
-	if is_any_minigame_active() or not _active_aerial_mode.is_empty() or _defense_live_cam_active or _aircraft_observer_active or _exercise_cam_active or _is_hq179_cic_live_cam_active():
+	if _is_binoculars_open() or is_any_minigame_active() or not _active_aerial_mode.is_empty() or _defense_live_cam_active or _aircraft_observer_active or _exercise_cam_active or _is_hq179_cic_live_cam_active():
 		return
 	if _sit_chill != null and _sit_chill.is_sitting():
 		_sit_chill.stand_up()
@@ -5521,7 +5697,7 @@ func _on_hud_jump_pressed() -> void:
 
 
 func _on_toggle_camera() -> void:
-	if is_any_minigame_active() or not _active_aerial_mode.is_empty() or _defense_live_cam_active or _aircraft_observer_active or _exercise_cam_active or _is_hq179_cic_live_cam_active():
+	if _is_binoculars_open() or is_any_minigame_active() or not _active_aerial_mode.is_empty() or _defense_live_cam_active or _aircraft_observer_active or _exercise_cam_active or _is_hq179_cic_live_cam_active():
 		return
 	if _sit_chill != null and _sit_chill.is_sitting():
 		return
@@ -5640,6 +5816,8 @@ func _enter_hq179_interior(immediate: bool = false) -> void:
 		return
 	if not _active_aerial_mode.is_empty() or _aircraft_observer_active or _exercise_cam_active or _defense_live_cam_active:
 		return
+	_close_binoculars_if_open()
+	_on_hud_sprint_toggled(false)
 	if _hud != null:
 		if _hud.is_photo_mode_open():
 			_hud.close_photo_mode()
@@ -6461,4 +6639,250 @@ func _update_storm_spindrift(delta: float) -> void:
 				_storm_spindrift.visible = false
 		elif _storm_spindrift.visible:
 			_storm_spindrift.visible = false
+
+
+# ==============================================================================
+# V7.9.5 WAVE 3 — KAMAZ-65224 LOGISTICS BEACON & MILITARY BINOCULARS OVERLAY
+# ==============================================================================
+
+func _setup_logistics_beacon() -> void:
+	# Lightweight 3D yellow logistics mission beacon (2 DC active, 0 DC idle, cast_shadow = OFF, 0 dynamic lights!)
+	_logistics_beacon_root = Node3D.new()
+	_logistics_beacon_root.name = "LogisticsZoneBeacon"
+	_logistics_beacon_root.visible = false
+	add_child(_logistics_beacon_root)
+
+	_logistics_beacon_mat_pillar = StandardMaterial3D.new()
+	_logistics_beacon_mat_pillar.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_logistics_beacon_mat_pillar.cull_mode = BaseMaterial3D.CULL_DISABLED
+	_logistics_beacon_mat_pillar.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_logistics_beacon_mat_pillar.albedo_color = Color(1.0, 0.84, 0.22, 0.22)
+
+	var cyl := CylinderMesh.new()
+	cyl.top_radius = 1.65
+	cyl.bottom_radius = 2.05
+	cyl.height = 14.0
+	cyl.radial_segments = 16
+	cyl.cap_top = false
+	cyl.cap_bottom = false
+	cyl.material = _logistics_beacon_mat_pillar
+
+	_logistics_beacon_pillar = MeshInstance3D.new()
+	_logistics_beacon_pillar.name = "LogisticsBeaconPillar"
+	_logistics_beacon_pillar.mesh = cyl
+	_logistics_beacon_pillar.position = Vector3(0.0, 7.0, 0.0)
+	_logistics_beacon_pillar.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_logistics_beacon_root.add_child(_logistics_beacon_pillar)
+
+	_logistics_beacon_mat_ring = StandardMaterial3D.new()
+	_logistics_beacon_mat_ring.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_logistics_beacon_mat_ring.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_logistics_beacon_mat_ring.albedo_color = Color(1.0, 0.88, 0.28, 0.82)
+
+	var torus := TorusMesh.new()
+	torus.inner_radius = 3.60
+	torus.outer_radius = 4.25
+	torus.rings = 24
+	torus.ring_segments = 8
+	torus.material = _logistics_beacon_mat_ring
+
+	_logistics_beacon_ring = MeshInstance3D.new()
+	_logistics_beacon_ring.name = "LogisticsBeaconRing"
+	_logistics_beacon_ring.mesh = torus
+	_logistics_beacon_ring.position = Vector3(0.0, 0.16, 0.0)
+	_logistics_beacon_ring.scale = Vector3(1.0, 0.28, 1.0)
+	_logistics_beacon_ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_logistics_beacon_root.add_child(_logistics_beacon_ring)
+
+
+func _sync_logistics_beacon_from_manager() -> void:
+	if IslandCommandManager == null or not IslandCommandManager.has_method("get_active_logistics_mission"):
+		_on_logistics_mission_changed({})
+		return
+	var active_v: Variant = IslandCommandManager.call("get_active_logistics_mission")
+	_on_logistics_mission_changed(active_v as Dictionary if active_v is Dictionary else {})
+
+
+func _on_logistics_mission_changed(state_dict: Dictionary) -> void:
+	var has_target: bool = (not state_dict.is_empty()) and (state_dict.get("target_pos") is Vector3) and (not str(state_dict.get("stage", "")).is_empty())
+	_logistics_beacon_active = has_target
+	if _logistics_beacon_root != null and is_instance_valid(_logistics_beacon_root):
+		if has_target:
+			var tp: Vector3 = state_dict["target_pos"] as Vector3
+			_logistics_beacon_root.global_position = tp
+			_logistics_beacon_root.visible = (not InteriorManager.is_inside_interior) and (not GameState.cinematic_playing)
+		else:
+			_logistics_beacon_root.visible = false
+	if _kamaz_truck != null and is_instance_valid(_kamaz_truck) and _kamaz_truck.has_method("set_cargo_visual_loaded"):
+		var loaded: bool = has_target and (bool(state_dict.get("cargo_loaded", false)) or str(state_dict.get("stage", "")) == "TO_DROPOFF")
+		var cargo_lbl: String = str(state_dict.get("cargo_label", "")) if loaded else ""
+		_kamaz_truck.call("set_cargo_visual_loaded", loaded, cargo_lbl)
+
+
+func _on_kamaz_horn_honked(world_pos: Vector3, radius: float) -> void:
+	# KamAZ65224 already plays AudioManager.play_truck_horn() internally -> toast + NPC reaction only!
+	var tree: SceneTree = get_tree()
+	if tree != null:
+		tree.call_group("island_npcs", "on_commander_salute", world_pos, maxf(radius, 18.0))
+	if _hud != null and is_instance_valid(_hud):
+		_hud.show_toast("[HẬU CẦN] Xe Vận Tải KamAZ-65224: Còi hơi kép báo hiệu đường thông thoáng!", 3.6)
+
+
+func _on_kamaz_truck_recovered(reason: String) -> void:
+	if _hud != null and is_instance_valid(_hud):
+		var reason_txt: String = reason.strip_edges()
+		if reason_txt.is_empty():
+			_hud.show_toast("[HẬU CẦN] Xe Vận Tải KamAZ-65224 đã tự động khôi phục về trục đường an toàn gần nhất!", 5.0)
+		else:
+			_hud.show_toast("[HẬU CẦN] Xe Vận Tải KamAZ-65224 đã tự động khôi phục về đường an toàn (%s)!" % reason_txt, 5.0)
+
+
+func _on_kamaz_cargo_op_requested(truck: Node) -> void:
+	_perform_kamaz_cargo_op(truck)
+
+
+func _perform_kamaz_cargo_op(truck: Node) -> void:
+	if truck == null or not is_instance_valid(truck) or not (truck is Node3D):
+		return
+	if IslandCommandManager == null or not IslandCommandManager.has_method("perform_truck_cargo_op"):
+		return
+	var res_v: Variant = IslandCommandManager.call("perform_truck_cargo_op", (truck as Node3D).global_position)
+	var res: Dictionary = res_v as Dictionary if res_v is Dictionary else {}
+	if not bool(res.get("ok", false)):
+		return
+	var active_v: Variant = IslandCommandManager.call("get_active_logistics_mission") if IslandCommandManager.has_method("get_active_logistics_mission") else {}
+	var active_d: Dictionary = active_v as Dictionary if active_v is Dictionary else {}
+	var loaded: bool = (not active_d.is_empty()) and (bool(active_d.get("cargo_loaded", false)) or str(active_d.get("stage", "")) == "TO_DROPOFF")
+	var cargo_lbl: String = str(active_d.get("cargo_label", "")) if loaded else ""
+	if truck.has_method("set_cargo_visual_loaded"):
+		truck.call("set_cargo_visual_loaded", loaded, cargo_lbl)
+	if AudioManager != null and AudioManager.has_method("play_ui_click"):
+		AudioManager.call("play_ui_click")
+	if _vehicle_hud != null and _vehicle_hud.visible and _active_vehicle == truck and truck.has_method("get_action_buttons"):
+		_vehicle_hud.set_actions(truck.call("get_action_buttons"))
+
+
+func get_kamaz_truck() -> Node3D:
+	return _kamaz_truck
+
+
+func _setup_binoculars_overlay() -> void:
+	if _binoculars_overlay != null and is_instance_valid(_binoculars_overlay):
+		return
+	_binoculars_overlay = BinocularsOverlay.new()
+	_binoculars_overlay.name = "BinocularsOverlay"
+	add_child(_binoculars_overlay)
+	if not _binoculars_overlay.binoculars_opened.is_connected(_on_binoculars_opened):
+		_binoculars_overlay.binoculars_opened.connect(_on_binoculars_opened)
+	if not _binoculars_overlay.binoculars_closed.is_connected(_on_binoculars_closed):
+		_binoculars_overlay.binoculars_closed.connect(_on_binoculars_closed)
+	if not _binoculars_overlay.photo_requested.is_connected(_on_binoculars_photo_requested):
+		_binoculars_overlay.photo_requested.connect(_on_binoculars_photo_requested)
+
+
+func get_binoculars_overlay() -> BinocularsOverlay:
+	return _binoculars_overlay
+
+
+func _is_binoculars_open() -> bool:
+	return _binoculars_overlay != null and is_instance_valid(_binoculars_overlay) and _binoculars_overlay.is_open()
+
+
+func _close_binoculars_if_open() -> void:
+	if _binoculars_overlay != null and is_instance_valid(_binoculars_overlay) and _binoculars_overlay.is_open():
+		_binoculars_overlay.close_binoculars()
+
+
+func _toggle_binoculars(start_4x: bool = false, context_override: String = "") -> bool:
+	if _binoculars_overlay == null or not is_instance_valid(_binoculars_overlay):
+		return false
+	if _binoculars_overlay.is_open() and context_override.is_empty():
+		_binoculars_overlay.close_binoculars()
+		return true
+
+	if GameState.is_gameplay_input_blocked() or GameState.photo_mode_open or is_any_minigame_active():
+		return false
+	if InteriorManager != null and (InteriorManager.is_inside_interior or InteriorManager.is_transitioning):
+		if _hud != null:
+			_hud.show_toast("[ỐNG NHÒM] Hãy bước ra ngoài trời hoặc boong tàu trước khi sử dụng Ống Nhòm!", 3.4)
+		return false
+	if not _active_aerial_mode.is_empty() or _defense_live_cam_active or _aircraft_observer_active or _exercise_cam_active or _is_hq179_cic_live_cam_active():
+		return false
+	if _sit_chill != null and _sit_chill.is_sitting():
+		return false
+
+	var cam: Camera3D = null
+	var owner: Node = null
+	var ctx_label: String = context_override.strip_edges()
+
+	if _active_vehicle == null:
+		if _player == null or not is_instance_valid(_player):
+			return false
+		if _player.has_method("is_swimming") and bool(_player.call("is_swimming")):
+			if _hud != null:
+				_hud.show_toast("[ỐNG NHÒM] Không thể dùng ống nhòm khi đang bơi dưới biển!", 3.2)
+			return false
+		cam = _player.get_binoculars_camera() if _player.has_method("get_binoculars_camera") else get_viewport().get_camera_3d()
+		owner = _player
+		if ctx_label.is_empty():
+			var d_lh: float = Vector2(_player.global_position.x - LIGHTHOUSE_CENTER_XZ.x, _player.global_position.z - LIGHTHOUSE_CENTER_XZ.y).length()
+			if d_lh <= 10.5 and _player.global_position.y >= LIGHTHOUSE_BALCONY_Y - 2.5:
+				ctx_label = "HẢI ĐĂNG TRƯỜNG SA · 30M"
+			else:
+				ctx_label = "ĐẢO TRƯỜNG SA LỚN"
+	elif _active_vehicle == _hq179 and _hq179 != null and is_instance_valid(_hq179):
+		cam = _hq179.get_binoculars_camera() if _hq179.has_method("get_binoculars_camera") else _hq179.get_active_camera()
+		owner = _hq179
+		if ctx_label.is_empty():
+			ctx_label = "KỲ HẠM HQ-179 · ĐI BOONG" if _hq179.is_deck_walking() else "KỲ HẠM HQ-179 · ĐÀI CHỈ HUY"
+	elif _active_vehicle == _csb8002 and _csb8002 != null and is_instance_valid(_csb8002):
+		var tel: Dictionary = _csb8002.get_vessel_telemetry_dict()
+		if not str(tel.get("cic_station", "")).is_empty():
+			return false
+		cam = _csb8002.get_binoculars_camera() if _csb8002.has_method("get_binoculars_camera") else get_viewport().get_camera_3d()
+		owner = _csb8002
+		if ctx_label.is_empty():
+			ctx_label = "TÀU CSB 8002 · BOONG TÀU" if _csb8002.is_walking_onboard() else "TÀU CSB 8002 · BUỒNG LÁI"
+	else:
+		if _hud != null:
+			_hud.show_toast("[ỐNG NHÒM] Dùng ống nhòm trên đảo, Ban Công Hải Đăng 30m, hoặc boong/buồng lái HQ-179 & CSB 8002!", 3.6)
+		return false
+
+	if cam == null or not is_instance_valid(cam):
+		return false
+	_on_hud_sprint_toggled(false)
+	_touch_move_cache = Vector2.ZERO
+	_binoculars_overlay.open_binoculars(cam, owner, ctx_label, start_4x)
+	return true
+
+
+func _on_binoculars_opened() -> void:
+	_bino_saved_hud_vis = (_hud != null and is_instance_valid(_hud) and _hud.visible)
+	_bino_saved_csb_hud_vis = (_csb8002_hud != null and is_instance_valid(_csb8002_hud) and _csb8002_hud.visible)
+	_bino_saved_hq179_hud_vis = (_hq179_hud != null and is_instance_valid(_hq179_hud) and _hq179_hud.visible)
+	if _hud != null and is_instance_valid(_hud):
+		_hud.visible = false
+	if _csb8002_hud != null and is_instance_valid(_csb8002_hud):
+		_csb8002_hud.visible = false
+	if _hq179_hud != null and is_instance_valid(_hq179_hud):
+		_hq179_hud.visible = false
+	if _door_markers_mm != null and is_instance_valid(_door_markers_mm):
+		_door_markers_mm.visible = false
+
+
+func _on_binoculars_closed() -> void:
+	if _hud != null and is_instance_valid(_hud):
+		if _bino_saved_hud_vis and not GameState.title_screen_open and not GameState.cinematic_playing:
+			_hud.visible = true
+	if _csb8002_hud != null and is_instance_valid(_csb8002_hud):
+		if _bino_saved_csb_hud_vis and _active_vehicle == _csb8002 and _active_aerial_mode.is_empty() and not GameState.cinematic_playing:
+			_csb8002_hud.visible = true
+	if _hq179_hud != null and is_instance_valid(_hq179_hud):
+		if _bino_saved_hq179_hud_vis and _active_vehicle == _hq179 and _active_aerial_mode.is_empty() and not GameState.cinematic_playing:
+			_hq179_hud.visible = true
+
+
+func _on_binoculars_photo_requested() -> void:
+	_on_photo_capture_requested()
+
 

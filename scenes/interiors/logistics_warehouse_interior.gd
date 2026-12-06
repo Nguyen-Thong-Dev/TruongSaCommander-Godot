@@ -125,6 +125,7 @@ var _interactables: Array[Dictionary] = []
 
 var _game_state: Node = null
 var _life_events: Node = null
+var _cmd_mgr: Node = null
 
 # Owned materials & textures (cleanly released in _exit_tree -> 0 ObjectDB leaks!)
 var _owned_materials: Array[Material] = []
@@ -163,6 +164,7 @@ var _dk1_rewarded_visit: bool = false
 func _ready() -> void:
 	_game_state = get_node_or_null("/root/GameState")
 	_life_events = get_node_or_null("/root/IslandLifeEvents")
+	_cmd_mgr = get_node_or_null("/root/IslandCommandManager")
 
 	_init_materials()
 	_setup_lighting_and_environment()
@@ -175,11 +177,32 @@ func _ready() -> void:
 	_register_slots_and_interactables()
 	_render_live_stock_board()
 
+	if _game_state != null and is_instance_valid(_game_state):
+		if _game_state.has_signal("warehouse_stock_changed") and not _game_state.is_connected("warehouse_stock_changed", _on_warehouse_stock_changed):
+			_game_state.connect("warehouse_stock_changed", _on_warehouse_stock_changed)
+	if _cmd_mgr != null and is_instance_valid(_cmd_mgr):
+		if _cmd_mgr.has_signal("logistics_mission_changed") and not _cmd_mgr.is_connected("logistics_mission_changed", _on_logistics_mission_changed):
+			_cmd_mgr.connect("logistics_mission_changed", _on_logistics_mission_changed)
+
 	# Batch all static geometry by (Material, cast_shadow) -> strictly <= 20 DC on Metal!
 	WorldBuilderUtils.batch_static_meshes(self, 0.0)
 
 
+func _on_warehouse_stock_changed(_stock_key: String, _new_val: int) -> void:
+	_render_live_stock_board()
+
+
+func _on_logistics_mission_changed(_state_dict: Dictionary) -> void:
+	_render_live_stock_board()
+
+
 func _exit_tree() -> void:
+	if _game_state != null and is_instance_valid(_game_state):
+		if _game_state.has_signal("warehouse_stock_changed") and _game_state.is_connected("warehouse_stock_changed", _on_warehouse_stock_changed):
+			_game_state.disconnect("warehouse_stock_changed", _on_warehouse_stock_changed)
+	if _cmd_mgr != null and is_instance_valid(_cmd_mgr):
+		if _cmd_mgr.has_signal("logistics_mission_changed") and _cmd_mgr.is_connected("logistics_mission_changed", _on_logistics_mission_changed):
+			_cmd_mgr.disconnect("logistics_mission_changed", _on_logistics_mission_changed)
 	if _board_mat != null:
 		_board_mat.albedo_texture = null
 		_board_mat.emission_texture = null
@@ -214,6 +237,7 @@ func _exit_tree() -> void:
 	_spawn_point = null
 	_game_state = null
 	_life_events = null
+	_cmd_mgr = null
 
 
 func _process(delta: float) -> void:
@@ -306,6 +330,14 @@ func _read_live_stock() -> Dictionary:
 	var day_n := 1
 	var airlifts := 0
 	var weather_vi := "Biển lặng"
+	var stock_rations := 85
+	var stock_water := 90
+	var stock_fuel := 80
+	var stock_med := 75
+	var stock_building := 70
+	var stock_school := 80
+	var active_mission: Dictionary = {}
+	var completed_hauls := 0
 	if _game_state != null and is_instance_valid(_game_state):
 		var inv_v: Variant = _game_state.get("inventory")
 		if inv_v is Dictionary:
@@ -314,20 +346,45 @@ func _read_live_stock() -> Dictionary:
 			sea = int(inv.get("seafood", sea))
 			gifts = int(inv.get("mainland_gifts", gifts))
 			meds = int(inv.get("med_kits", meds))
+		var ws_v: Variant = null
+		if _game_state.has_method("get_warehouse_stock_snapshot"):
+			ws_v = _game_state.call("get_warehouse_stock_snapshot")
+		else:
+			ws_v = _game_state.get("warehouse_stock")
+		if ws_v is Dictionary:
+			var ws := ws_v as Dictionary
+			stock_rations = clampi(int(ws.get("rations", stock_rations)), 0, 100)
+			stock_water = clampi(int(ws.get("water", stock_water)), 0, 100)
+			stock_fuel = clampi(int(ws.get("fuel", stock_fuel)), 0, 100)
+			stock_med = clampi(int(ws.get("med_supplies", stock_med)), 0, 100)
+			stock_building = clampi(int(ws.get("building_mat", stock_building)), 0, 100)
+			stock_school = clampi(int(ws.get("school_culture", stock_school)), 0, 100)
 		day_n = maxi(1, int(_game_state.get("day_count")))
 		if _game_state.has_method("get_weather_label_vi"):
 			weather_vi = str(_game_state.call("get_weather_label_vi"))
 	if _life_events != null and is_instance_valid(_life_events):
 		airlifts = int(_life_events.get("airlift_delivery_count"))
-	var rations_kg := 2400 + veg * 35 + airlifts * 180
-	var ro_water_l := 18500 + airlifts * 600
-	var diesel_l := 14200 + airlifts * 400
-	var spare_kits := 48 + airlifts * 6
+	if _cmd_mgr != null and is_instance_valid(_cmd_mgr):
+		if _cmd_mgr.has_method("get_active_logistics_mission"):
+			var am_v: Variant = _cmd_mgr.call("get_active_logistics_mission")
+			if am_v is Dictionary:
+				active_mission = am_v as Dictionary
+		completed_hauls = maxi(0, int(_cmd_mgr.get("logistics_completed_count")))
+	var rations_kg := int(round(float(stock_rations) * 32.0)) + veg * 20 + airlifts * 120
+	var ro_water_l := int(round(float(stock_water) * 220.0)) + airlifts * 400
+	var diesel_l := int(round(float(stock_fuel) * 190.0)) + airlifts * 300
+	var spare_kits := int(round(float(stock_building) * 0.72)) + airlifts * 4
 	return {
 		"veg": veg,
 		"sea": sea,
 		"gifts": gifts,
 		"meds": meds,
+		"stock_rations": stock_rations,
+		"stock_water": stock_water,
+		"stock_fuel": stock_fuel,
+		"stock_med": stock_med,
+		"stock_building": stock_building,
+		"stock_school": stock_school,
 		"rations_kg": rations_kg,
 		"ro_water_l": ro_water_l,
 		"diesel_l": diesel_l,
@@ -335,6 +392,8 @@ func _read_live_stock() -> Dictionary:
 		"day": day_n,
 		"airlifts": airlifts,
 		"weather": weather_vi,
+		"active_mission": active_mission,
+		"completed_hauls": completed_hauls,
 	}
 
 
@@ -346,12 +405,55 @@ func _handle_manifest_desk() -> Dictionary:
 		_manifest_logged_visit = true
 		p_delta = 1.0
 		bonus = " (+1 Uy tín)"
+
+	var stock_summary := "Lương %d%% · Nước %d%% · Dầu %d%% · Y tế %d%% · KT %d%% · VH %d%%" % [
+		int(st["stock_rations"]),
+		int(st["stock_water"]),
+		int(st["stock_fuel"]),
+		int(st["stock_med"]),
+		int(st["stock_building"]),
+		int(st["stock_school"]),
+	]
+
+	var active_m: Dictionary = st.get("active_mission", {}) as Dictionary
+	var toast_msg := ""
+	if active_m.is_empty():
+		if _cmd_mgr != null and is_instance_valid(_cmd_mgr) and _cmd_mgr.has_method("start_logistics_mission"):
+			var res_v: Variant = _cmd_mgr.call("start_logistics_mission", "")
+			if res_v is Dictionary:
+				var res := res_v as Dictionary
+				if bool(res.get("ok", false)):
+					var m_title := str(res.get("title", "Vận chuyển hậu cần"))
+					var m_pickup := str(res.get("pickup_name", "điểm lấy hàng"))
+					var m_dropoff := str(res.get("dropoff_name", "điểm giao hàng"))
+					toast_msg = "[ĐIỀU PHỐI KHO · CẤP LỆNH KAMAZ] %s (%s -> %s) · Tồn kho: %s.%s" % [
+						m_title, m_pickup, m_dropoff, stock_summary, bonus
+					]
+				else:
+					toast_msg = "[SỔ KHO · NGÀY %d] %s | %s%s" % [
+						int(st["day"]), stock_summary, str(res.get("toast", "")), bonus
+					]
+		if toast_msg.is_empty():
+			toast_msg = "[SỔ KHO HẬU CẦN · NGÀY %d] %s | Đã nhận %d chuyến C-295M.%s" % [
+				int(st["day"]), stock_summary, int(st["airlifts"]), bonus
+			]
+	else:
+		var stage := str(active_m.get("stage", "TO_PICKUP"))
+		var cargo := str(active_m.get("cargo_label", "vật tư hậu cần"))
+		var pickup_n := str(active_m.get("pickup_name", "điểm tập kết"))
+		var dropoff_n := str(active_m.get("dropoff_name", "điểm bàn giao"))
+		var progress_vi := (
+			"Chờ xe KamAZ-65224 tới %s xếp '%s'" % [pickup_n, cargo]
+			if stage == "TO_PICKUP"
+			else "Xe KamAZ-65224 đang chở '%s' -> giao tới %s" % [cargo, dropoff_n]
+		)
+		toast_msg = "[ĐIỀU PHỐI KHO · ĐANG CHẠY TUYẾN] %s | Tồn kho: %s.%s" % [
+			progress_vi, stock_summary, bonus
+		]
+
 	_render_live_stock_board()
 	return {
-		"toast": "[SỔ KHO HẬU CẦN · NGÀY %d] Lương thực %dkg | Nước RO %dL | Dầu DO %dL | Quân y %d thùng | Rau %d · Quà %d | Đã nhận %d chuyến C-295M.%s" % [
-			int(st["day"]), int(st["rations_kg"]), int(st["ro_water_l"]), int(st["diesel_l"]),
-			int(st["meds"]) + 12, int(st["veg"]), int(st["gifts"]), int(st["airlifts"]), bonus
-		],
+		"toast": toast_msg,
 		"modal": "",
 		"stamina_delta": 0.0,
 		"prestige_delta": p_delta,
@@ -938,7 +1040,7 @@ func _register_slots_and_interactables() -> void:
 	# 4 Mandatory Interactive Stations + Exit Door
 	_register_interactable(
 		"logistics_manifest_desk",
-		"[E] Bàn Điều Phối & Sổ Kiểm Kê Kho Hậu Cần",
+		"[E] Bàn Điều Phối Kho · Kiểm Kê & Cấp Lệnh Xe KamAZ",
 		Vector3(-2.60, 1.05, -3.95),
 		3.1
 	)
@@ -995,6 +1097,26 @@ func _build_stock_board_template() -> Image:
 	return img
 
 
+func _stock_status_label(pct: int) -> String:
+	if pct >= 85:
+		return "ĐẦY ĐỦ"
+	if pct >= 65:
+		return "ỔN ĐỊNH"
+	if pct >= 45:
+		return "TRUNG BÌNH"
+	return "CẦN TIẾP TẾ"
+
+
+func _stock_status_color(pct: int) -> Color:
+	if pct >= 85:
+		return Color(0.24, 0.96, 0.48, 1.0)
+	if pct >= 65:
+		return Color(0.32, 0.90, 1.0, 1.0)
+	if pct >= 45:
+		return Color(1.0, 0.78, 0.24, 1.0)
+	return Color(1.0, 0.36, 0.30, 1.0)
+
+
 func _render_live_stock_board() -> void:
 	if _board_img == null or _board_bg == null or _board_tex == null:
 		return
@@ -1003,19 +1125,25 @@ func _render_live_stock_board() -> void:
 
 	var c_cream := Color(0.94, 0.97, 1.0, 1.0)
 	var c_gold := Color(1.0, 0.88, 0.34, 1.0)
-	var c_green := Color(0.24, 0.96, 0.48, 1.0)
 	var c_cyan := Color(0.32, 0.90, 1.0, 1.0)
-	var c_amber := Color(1.0, 0.78, 0.24, 1.0)
+	var c_green := Color(0.24, 0.96, 0.48, 1.0)
 
 	_draw_text_5x7(_board_img, "NGÀY %02d" % int(st["day"]), 432, 11, 1, c_cyan)
 
+	var p_rat := int(st["stock_rations"])
+	var p_wat := int(st["stock_water"])
+	var p_fue := int(st["stock_fuel"])
+	var p_med := int(st["stock_med"])
+	var p_bld := int(st["stock_building"])
+	var p_sch := int(st["stock_school"])
+
 	var rows: Array = [
-		["LƯƠNG KHÔ & GẠO TẺ", "%d KG (RAU:%d)" % [int(st["rations_kg"]), int(st["veg"])], "ĐỦ DỰ TRỮ", c_green],
-		["NƯỚC NGỌT LỌC RO", "%d LÍT" % int(st["ro_water_l"]), "TINH KHIẾT", c_cyan],
-		["VẬT TƯ QUÂN Y", "%d THÙNG (TÚI:%d)" % [int(st["meds"]) + 12, int(st["meds"])], "BẢO QUẢN LẠNH", c_green],
-		["DẦU DIESEL DO & NHỚT", "%d LÍT (56 PHUY)" % int(st["diesel_l"]), "NIÊM PHONG", c_gold],
-		["PHỤ TÙNG KỸ THUẬT", "%d BỘ · CÁ:%d" % [int(st["spare_kits"]), int(st["sea"])], "SẴN SÀNG", c_green],
-		["TIẾP TẾ NHÀ GIÀN DK1", "%d KIỆN (QUÀ:%d)" % [_dk1_packed_count + 4, int(st["gifts"])], "ĐÃ ĐÓNG GÓI" if _dk1_packed_count > 0 else "CHỜ XUẤT BẾN", c_green if _dk1_packed_count > 0 else c_amber],
+		["LƯƠNG THỰC & GẠO TẺ", "%3d%% · %d KG" % [p_rat, int(st["rations_kg"])], _stock_status_label(p_rat), _stock_status_color(p_rat)],
+		["NƯỚC NGỌT LỌC RO", "%3d%% · %d LÍT" % [p_wat, int(st["ro_water_l"])], _stock_status_label(p_wat), _stock_status_color(p_wat)],
+		["NHIÊN LIỆU DẦU DO", "%3d%% · %d LÍT" % [p_fue, int(st["diesel_l"])], _stock_status_label(p_fue), _stock_status_color(p_fue)],
+		["VẬT TƯ QUÂN Y", "%3d%% · %d THÙNG" % [p_med, int(st["meds"]) + 12], _stock_status_label(p_med), _stock_status_color(p_med)],
+		["VẬT TƯ KỸ THUẬT", "%3d%% · %d BỘ" % [p_bld, int(st["spare_kits"])], _stock_status_label(p_bld), _stock_status_color(p_bld)],
+		["GIÁO DỤC & VĂN HÓA", "%3d%% · DK1:%d" % [p_sch, _dk1_packed_count + 4], _stock_status_label(p_sch), _stock_status_color(p_sch)],
 	]
 	for ri in range(rows.size()):
 		var row: Array = rows[ri]
@@ -1024,12 +1152,22 @@ func _render_live_stock_board() -> void:
 		_draw_text_5x7(_board_img, String(row[1]), 222, ty, 1, c_gold)
 		_draw_text_5x7(_board_img, String(row[2]), 364, ty, 1, row[3] as Color)
 
-	var audit_txt := "ĐÃ KIỂM KÊ" if _inspected_visit else "CHỜ KIỂM KÊ"
-	_draw_text_5x7(
-		_board_img,
-		"TIẾP VẬN C-295M: %d CHUYẾN · %s · %s" % [int(st["airlifts"]), audit_txt, String(st["weather"]).to_upper()],
-		14, 236, 1, c_cyan
-	)
+	var active_m: Dictionary = st.get("active_mission", {}) as Dictionary
+	if not active_m.is_empty():
+		var stg := str(active_m.get("stage", "TO_PICKUP"))
+		var stg_vi := "XẾP HÀNG" if stg == "TO_PICKUP" else "GIAO HÀNG"
+		var tgt_vi := str(active_m.get("target_name", active_m.get("dropoff_name", "ĐÍCH"))).to_upper()
+		var line := "KAMAZ [%s] -> %s" % [stg_vi, tgt_vi]
+		if line.length() > 78:
+			line = line.substr(0, 78)
+		_draw_text_5x7(_board_img, line, 14, 236, 1, c_green if stg == "TO_DROPOFF" else c_gold)
+	else:
+		var hauls := int(st.get("completed_hauls", 0))
+		_draw_text_5x7(
+			_board_img,
+			"KAMAZ: %d CHUYẾN · C-295M: %d · [E] BÀN ĐIỀU PHỐI CẤP LỆNH" % [hauls, int(st["airlifts"])],
+			14, 236, 1, c_cyan
+		)
 	_board_tex.update(_board_img)
 
 

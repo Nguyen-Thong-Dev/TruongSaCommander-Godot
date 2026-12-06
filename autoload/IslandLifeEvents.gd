@@ -51,26 +51,26 @@ const WONDER_CLUES: PackedStringArray = [
 	"[QUÁN NƯỚC] \"Ngư dân Bình Định kể ngoài khơi Tây Bắc (-1275, -1515) có Bãi San Hô Cạn rực rỡ hàng trăm cá rạn!\"",
 	"[QUÁN NƯỚC] \"Thuyền trưởng tàu cá nghe tiếng Cá Voi Xanh hát vang vọng ở vùng biển Đông Nam (580, 680)!\"",
 	"[QUÁN NƯỚC] \"Trắc thủ Sonar nói sâu -182m tại Rãnh Đại Dương (2260, -2500) có Xác Tàu Cổ phát sáng sinh học!\"",
-	"[QUÁN NƯỚC] \"Sau 18h30 tối, Hoa Bàng Vuông trước Nhà Riêng Thủ Trưởng nở rực rỡ thơm ngát cả hiên nhà!\"",
+	"[QUÁN NƯỚC] \"Sau 18h30 tối, Hoa Bàng Vuông trước Nhà Công Vụ Thủ Trưởng Quốc Thông nở rực rỡ thơm ngát cả hiên nhà!\"",
 	"[QUÁN NƯỚC] \"Bay EC-225 ra Nhà Giàn DK1/15 (1555, 1315) hoặc ghé Đảo Song Tử Tây (-720, -1650) ngắm Hải đăng 36m đẹp lắm!\"",
 ]
 
 ## 32-Entry Nhật Ký Thủ Trưởng catalog (unlocked dynamically by gameplay + milestones!)
 const DIARY_CATALOG: Array[Dictionary] = [
-	{"id": "d01", "title": "01. Bình Minh Đầu Tiên Trên Hiên Nhà Thủ Trưởng", "text": "06:45 sáng, đứng từ hiên gỗ hướng biển nhìn ra tàu ngầm Kilo 636 HQ-182 Hà Nội neo uy nghi giữa nắng vàng Trường Sa."},
+	{"id": "d01", "title": "01. Bình Minh Đầu Tiên Trên Hiên Nhà Gia Đình Quốc Thông", "text": "06:45 sáng, Chỉ Huy Trưởng Quốc Thông cùng vợ Phương Anh và hai con Quốc Minh, Minh Anh đứng trên hiên gỗ Nhà Công Vụ nhìn ra tàu ngầm Kilo 636 HQ-182 Hà Nội neo uy nghi giữa nắng vàng Trường Sa."},
 	{"id": "d02", "title": "02. Lễ Chào Cờ Dưới Cột Mốc Chủ Quyền", "text": "Toàn quân dân trang nghiêm chào Quốc kỳ giữa gió biển. Lời thề giữ biển khắc sâu trong tim mỗi người lính đảo."},
 	{"id": "d03", "title": "03. Chén Trà Sen Sáng Cùng Tham Mưu Trưởng", "text": "Bàn tác chiến sáng rực bản đồ quần đảo. Mọi đơn vị báo cáo duy trì SSCĐ cấp 1 an toàn tuyệt đối."},
 	{"id": "d04", "title": "04. Còi Xe Jeep UAZ-469 Trên Đường Ven Đảo", "text": "Vòng quanh đảo kiểm tra các phân khu, đi đến đâu bộ đội cũng đứng nghiêm chào, bà con vẫy tay cười rạng rỡ."},
 	{"id": "d05", "title": "05. Khám Bệnh Cho Ngư Dân Bị Sốt Tại Bệnh Xá", "text": "Cùng Bác sĩ Phước và Y tá Nhung truyền nước, hạ sốt kịp thời cho ngư dân Quảng Ngãi vào tránh gió."},
 	{"id": "d06", "title": "06. Đảm Bảo Nguồn Điện Mặt Trời & Nước Ngọt RO", "text": "Kiểm tra dàn pin mặt trời và hệ thống lọc nước biển RO — mạch sống xanh giúp cả thị trấn và vườn rau luôn đủ nước."},
-	{"id": "d07", "title": "07. Tiết Kể Chuyện Biển Đảo Ở Trường Tiểu Học", "text": "Ánh mắt trong veo của 6 em học sinh Trường Sa khi nghe kể về lịch sử Hoàng Sa – Trường Sa và tàu ngầm Kilo 636 Hà Nội."},
+	{"id": "d07", "title": "07. Tiết Kể Chuyện Biển Đảo Ở Trường Tiểu - Trung Học Trường Sa", "text": "Ánh mắt trong veo của Quốc Minh, Minh Anh và các em học sinh Trường Tiểu - Trung Học Trường Sa khi nghe kể về lịch sử Hoàng Sa - Trường Sa và tàu ngầm Kilo 636 Hà Nội."},
 	{"id": "d08", "title": "08. Tiếp Tế Đá Lạnh & Dầu Diesel Tại Âu Tàu", "text": "Những mẻ đá cây và nước ngọt miễn phí giúp tàu cá bà con yên tâm vươn khơi bám biển dài ngày."},
 	{"id": "d09", "title": "09. Kiểm Tra Ngọn Hải Đăng 30m Trước Đêm Giông", "text": "Đèn pha Hải đăng quay đều 360 độ xuyên màn đêm, là điểm tựa vững chãi dẫn đường cho mọi con tàu về bến."},
 	{"id": "d10", "title": "10. Nén Hương Bình An Tại Chùa Trường Sa Lớn", "text": "Tiếng chuông chùa ngân vang giữa sóng biển. Cầu cho quốc thái dân an, sóng yên biển lặng, mọi chuyến hải trình bình an."},
-	{"id": "d11", "title": "11. Bữa Cơm Liên Hoan Hải Sản & Rau Xanh Đảo", "text": "Cá tươi Âu tàu kho tộ cùng rau cải xanh mướt hái tận vườn — hương vị mộc mạc mà ấm áp tình đồng đội."},
+	{"id": "d11", "title": "11. Bữa Cơm Liên Hoan Hải Sản & Rau Xanh Đảo", "text": "Cá tươi Âu tàu kho tộ do Phương Anh nấu cùng rau cải xanh mướt hái tận vườn — cả nhà Quốc Thông, Quốc Minh, Minh Anh quây quần ấm áp tình quân dân đảo xa."},
 	{"id": "d12", "title": "12. Cứu Hộ Tàu Cá Hỏng Máy Giữa Trùng Khơi", "text": "Không để bất kỳ ngư dân nào đơn độc giữa đại dương. Tàu cá đã được lai dắt an toàn về Âu tàu Trường Sa!"},
-	{"id": "d13", "title": "13. Chuyến Tàu HQ-571 Mang Quà & Thư Đất Liền", "text": "Còi tàu HQ-571 vang lên từ chân trời mang theo hàng trăm lá thư tay và tình cảm nồng hậu từ đất liền."},
-	{"id": "d14", "title": "14. Trao Quà & Sách Vở Tận Tay Trường Tiểu Học", "text": "Tiếng cười reo vang của các cháu nhỏ khi ôm bộ sách truyện và bút màu mới gửi ra từ Hà Nội và TP.HCM."},
+	{"id": "d13", "title": "13. Chuyến Tàu HQ-571 Mang Quà & Thư Đất Liền", "text": "Còi tàu HQ-571 vang lên từ chân trời mang theo hàng trăm lá thư tay từ ông bà đất liền gửi thăm gia đình Quốc Thông - Phương Anh, sách mới cho Quốc Minh và Minh Anh cùng tình cảm nồng hậu gửi quân dân Trường Sa."},
+	{"id": "d14", "title": "14. Trao Quà & Sách Vở Tận Tay Trường Tiểu - Trung Học Trường Sa", "text": "Tiếng cười reo vang của Quốc Minh, Minh Anh và các em học sinh Trường Tiểu - Trung Học Trường Sa khi ôm bộ sách truyện và bút màu mới gửi ra từ Hà Nội và TP.HCM."},
 	{"id": "d15", "title": "15. Thăm Hỏi & Tặng Quà 6 Hộ Dân Thị Trấn", "text": "Tình quân dân cá nước bền chặt trong từng ngôi nhà mái ngói đỏ giữa Trường Sa Lớn."},
 	{"id": "d16", "title": "16. Gửi Quà Động Viên Ngư Dân Âu Tàu", "text": "Bà con ngư dân xúc động nhận lá cờ Tổ quốc mới và hộp thuốc y tế trước chuyến đánh bắt xa bờ."},
 	{"id": "d17", "title": "17. Vượt Sóng Ra Nhà Giàn DK1/15 Trao Quà", "text": "Bắt tay 3 chiến sĩ kiên cường trên sàn thép DK1/15: 'Còn người, còn Nhà Giàn!' — khoảnh khắc không thể nào quên."},
@@ -86,7 +86,7 @@ const DIARY_CATALOG: Array[Dictionary] = [
 	{"id": "d27", "title": "27. Lặn Sâu -182m Khám Phá Xác Tàu Cổ Rãnh Đại Dương", "text": "Chùm đèn pha xuyên màn nước đen kịt hé lộ con tàu cổ huyền bí giữa rãnh sâu 250m."},
 	{"id": "d28", "title": "28. Tiếng Hát Cá Voi Xanh Vang Vọng Trên Màn Sonar", "text": "Gã khổng lồ hiền hòa của đại dương trồi lên phun nước trắng xóa bên mạn tàu giữa nắng mai."},
 	{"id": "d29", "title": "29. Chuyến Bay Trực Thăng EC-225 Qua Các Đảo Vệ Tinh", "text": "Nhìn từ trên cao, Song Tử Tây, Sinh Tồn, Nam Yết và Trường Sa Lớn như chuỗi ngọc xanh của Tổ quốc."},
-	{"id": "d30", "title": "30. Kỷ Niệm Chương Chỉ Huy Trưởng Trường Sa", "text": "Ghi dấu hành trình gắn bó trọn vẹn với biển đảo quê hương — Trường Sa mãi trong trái tim mỗi người Việt Nam!"},
+	{"id": "d30", "title": "30. Kỷ Niệm Chương Chỉ Huy Trưởng Quốc Thông", "text": "Ghi dấu hành trình gắn bó trọn vẹn của Chỉ Huy Trưởng Quốc Thông cùng gia đình Phương Anh, Quốc Minh và Minh Anh nơi đầu sóng ngọn gió — Trường Sa mãi là quê hương thân thương trong trái tim mỗi người Việt Nam!"},
 	{"id": "d31", "title": "31. Cầu Hàng Không C-295M Chở Quà & Báo Xuân Đất Liền", "text": "Cánh quạt đôi C-295M 8901 hạ cánh êm ái xuống Đường băng 09/27 Trường Sa, mang theo nhu yếu phẩm, thuốc men và những số báo xuân ấm áp từ đất liền."},
 	{"id": "d32", "title": "32. Chuyến Bay Cấp Cứu Đường Không MEDEVAC Giữa Trùng Khơi", "text": "Hiệp đồng thần tốc giữa Trạm Y Tế Quân Dân Y, Nhà Ga Hàng Không và kíp bay C-295M 8901 đưa ngư dân gặp nạn về đất liền điều trị kịp thời — mệnh lệnh từ trái tim người lính đảo!"},
 ]
@@ -102,7 +102,7 @@ var storm_completed_count: int = 0
 # --- HQ-561 4-Parcel Mainland Gift Chain ---
 var gift_chain_active: bool = false
 var gift_parcels: Dictionary = {
-	"school": {"title": "Quà & Sách Trường Tiểu Học", "pos": Vector3(-142.0, 2.65, -230.0), "delivered": false, "thanks": "Thầy Khôi & 6 cháu học sinh reo vui: 'Cháu cảm ơn bác Thủ Trưởng và các cô chú đất liền gửi sách vở đẹp quá!'"},
+	"school": {"title": "Quà & Sách Trường Tiểu - Trung Học Trường Sa", "pos": Vector3(-142.0, 2.65, -230.0), "delivered": false, "thanks": "Thầy Khôi, Cô Thư cùng Quốc Minh, Minh Anh và các cháu học sinh Trường Tiểu - Trung Học Trường Sa reo vui: 'Chúng cháu cảm ơn bác Thủ Trưởng Quốc Thông và các cô chú đất liền gửi sách vở đẹp quá!'"},
 	"town_families": {"title": "Thư & Quà 6 Hộ Dân Thị Trấn", "pos": Vector3(-124.0, 2.62, -210.4), "delivered": false, "thanks": "Anh Minh & Chị Lan xúc động: 'Nhận thư nhà từ đất liền mà rưng rưng nước mắt, cảm ơn Thủ Trưởng mang tận cửa!'"},
 	"fishermen_lock": {"title": "Cờ Tổ Quốc & Thuốc Ngư Dân Âu Tàu", "pos": Vector3(-174.0, 2.80, -120.2), "delivered": false, "thanks": "Thuyền trưởng Huỳnh Văn Ba nắm chặt tay: 'Có lá cờ mới và hộp thuốc Thủ Trưởng trao, tàu tôi vững tâm vươn khơi!'"},
 	"dk1_platform": {"title": "Quà & Thư Chiến Sĩ Nhà Giàn DK1/15", "pos": Vector3(1555.0, 12.02, 1321.5), "delivered": false, "thanks": "Đại úy Lê Văn Hùng (DK1/15) nghiêm chào: 'Nhận quà Thủ Trưởng vượt sóng mang ra, anh em Nhà Giàn ấm lòng vô cùng!'"},
@@ -112,7 +112,7 @@ var gift_parcels: Dictionary = {
 var civic_situations: Array[Dictionary] = [
 	{"id": "fever_fisherman", "icon": "clinic", "title": "1. Khám cho ngư dân bị sốt cùng Bác sĩ", "pos": Vector3(-134.8, 2.62, -168.0), "done": false, "diary": "d05", "desc": "Ghé Trạm Y Tế (-132, -168) thăm hỏi ngư dân bị sốt và hỗ trợ Bác sĩ Phước cấp thuốc."},
 	{"id": "solar_ro_check", "icon": "sun", "title": "2. Kiểm tra sự cố Trạm Điện Mặt Trời / Lọc RO", "pos": Vector3(-242.0, 2.52, -246.0), "done": false, "diary": "d06", "desc": "Tới khu Điện Mặt Trời & Lọc RO Tây Bắc (-242, -246) kiểm tra áp suất lọc nước ngọt cho Thị trấn."},
-	{"id": "school_story", "icon": "school", "title": "3. Kể chuyện biển đảo tại Trường Tiểu Học", "pos": Vector3(-142.0, 2.65, -230.0), "done": false, "diary": "d07", "desc": "Ghé Trường Tiểu Học Trường Sa (-142, -232) giao lưu kể chuyện chủ quyền cùng 6 em nhỏ."},
+	{"id": "school_story", "icon": "school", "title": "3. Kể chuyện biển đảo tại Trường Tiểu - Trung Học Trường Sa", "pos": Vector3(-142.0, 2.65, -230.0), "done": false, "diary": "d07", "desc": "Ghé Trường Tiểu - Trung Học Trường Sa (-142, -232) giao lưu kể chuyện chủ quyền cùng thầy cô, hai bé Quốc Minh - Minh Anh và các em học sinh."},
 	{"id": "ice_fuel_lock", "icon": "fuel", "title": "4. Cấp đá lạnh & dầu diesel tại Âu Tàu", "pos": Vector3(-204.0, 2.65, -124.0), "done": false, "diary": "d08", "desc": "Tới Trạm Đá Lạnh & Dầu Âu Tàu (-204, -128) duyệt lệnh cấp đá miễn phí cho tàu cá."},
 	{"id": "lighthouse_check", "icon": "lighthouse", "title": "5. Kiểm tra đèn Hải Đăng 30m trước đêm giông", "pos": Vector3(216.0, 2.55, -133.0), "done": false, "diary": "d09", "desc": "Tới chân Hải Đăng Trường Sa tại Mũi Đông Nam (216, -138) kiểm tra trục xoay và nguồn điện dự phòng."},
 	{"id": "pagoda_incense", "icon": "pagoda", "title": "6. Dâng hương cầu bình an tại Chùa Trường Sa", "pos": Vector3(114.0, 2.55, -184.0), "done": false, "diary": "d10", "desc": "Ghé Chùa Trường Sa Lớn (118, -192) dâng hương cùng Thầy Thích Minh Tâm cầu bình an cho đảo."},
@@ -533,7 +533,12 @@ func confirm_medevac_transfer(source_room: String = "medical_clinic") -> Diction
 	var clean_source := source_room.strip_edges().to_lower()
 	if clean_source.is_empty():
 		clean_source = "medical_clinic"
-	var room_vi := "Nhà Ga Hàng Không Trường Sa" if clean_source == "air_terminal" else "Trạm Y Tế Quân Dân Y"
+	var room_vi_map: Dictionary = {
+		"air_terminal": "Nhà Ga Hàng Không Trường Sa",
+		"medical_clinic": "Trạm Y Tế Quân Dân Y",
+		"tablet": "Tablet Thủ Trưởng",
+	}
+	var room_vi: String = str(room_vi_map.get(clean_source, "Trạm Y Tế Quân Dân Y"))
 
 	if medevac_patient_label.is_empty():
 		var c: Dictionary = MEDEVAC_CASES[medevac_case_index % MEDEVAC_CASES.size()]

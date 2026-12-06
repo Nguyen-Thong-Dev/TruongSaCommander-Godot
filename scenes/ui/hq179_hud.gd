@@ -17,6 +17,7 @@ signal exit_vessel_pressed
 signal enter_interior_pressed
 signal tablet_requested(tab_idx: int)
 signal photo_mode_requested
+signal binoculars_requested
 signal deploy_drone_requested
 signal gps_pin_requested
 signal action_pressed(action_id: String)
@@ -40,6 +41,7 @@ var _top_right_row1: HBoxContainer = null
 var _top_right_row2: HBoxContainer = null
 var _btn_tablet: Button = null
 var _btn_photo: Button = null
+var _btn_binoculars: Button = null
 var _btn_flycam: Button = null
 var _btn_interior: Button = null
 var _btn_exit: Button = null
@@ -117,6 +119,9 @@ func _exit_tree() -> void:
 		vp.size_changed.disconnect(refresh_layout)
 	if GameState != null and GameState.settings_changed.is_connected(refresh_layout):
 		GameState.settings_changed.disconnect(refresh_layout)
+	if _btn_binoculars != null and is_instance_valid(_btn_binoculars) and _btn_binoculars.pressed.is_connected(_on_binoculars_pressed):
+		_btn_binoculars.pressed.disconnect(_on_binoculars_pressed)
+	_btn_binoculars = null
 	_vessel_ref = null
 	_exploration_hud_ref = null
 
@@ -312,6 +317,12 @@ func _build_ui() -> void:
 	_btn_photo.name = "BtnHQ179Photo"
 	_btn_photo.pressed.connect(func() -> void: photo_mode_requested.emit())
 	_top_right_row1.add_child(_btn_photo)
+
+	_btn_binoculars = _make_btn("Nhòm", Vector2(68, 40), _style_btn, Color(0.94, 0.99, 1.0), "binoculars", Color(0.46, 0.94, 1.0), 11)
+	_btn_binoculars.name = "BtnHQ179Binoculars"
+	_btn_binoculars.tooltip_text = "Ống Nhòm Quân Sự"
+	_btn_binoculars.pressed.connect(_on_binoculars_pressed)
+	_top_right_row1.add_child(_btn_binoculars)
 
 	_btn_flycam = _make_btn("Flycam", Vector2(82, 40), _style_btn, Color(0.94, 0.99, 1.0), "drone", Color(0.48, 0.94, 1.0), 11)
 	_btn_flycam.name = "BtnHQ179Flycam"
@@ -509,6 +520,7 @@ func refresh_layout() -> void:
 
 	var w_tab: float = 32.0 if _is_ultra_narrow else (36.0 if _is_compact_top else 76.0)
 	var w_pho: float = 32.0 if _is_ultra_narrow else (36.0 if _is_compact_top else 64.0)
+	var w_bino: float = 32.0 if _is_ultra_narrow else (36.0 if _is_compact_top else (40.0 if is_mid_w else 68.0))
 	var w_fly: float = 50.0 if _is_ultra_narrow else (66.0 if _is_compact_top else 82.0)
 	var w_int: float = 60.0 if _is_ultra_narrow else (68.0 if _is_compact_top else 90.0)
 	var w_exit: float = 44.0 if _is_ultra_narrow else (50.0 if _is_compact_top else 82.0)
@@ -520,12 +532,14 @@ func refresh_layout() -> void:
 
 	_btn_tablet.text = "" if _is_compact_top else "Tablet"
 	_btn_photo.text = "" if _is_compact_top else "Ảnh"
+	_btn_binoculars.text = "" if (_is_compact_top or is_mid_w) else "Nhòm"
 	_btn_flycam.text = "Cam" if _is_ultra_narrow else "Flycam"
 	_btn_interior.text = "Khoang" if _is_compact_top else "Nội Thất"
 	_btn_exit.text = "Rời" if _is_compact_top else "Rời Tàu"
 
 	_btn_tablet.custom_minimum_size = Vector2(w_tab, top_btn_h)
 	_btn_photo.custom_minimum_size = Vector2(w_pho, top_btn_h)
+	_btn_binoculars.custom_minimum_size = Vector2(w_bino, top_btn_h)
 	_btn_flycam.custom_minimum_size = Vector2(w_fly, top_btn_h)
 	_btn_interior.custom_minimum_size = Vector2(w_int, top_btn_h)
 	_btn_exit.custom_minimum_size = Vector2(w_exit, top_btn_h)
@@ -535,17 +549,18 @@ func refresh_layout() -> void:
 	_btn_ka27_flight.custom_minimum_size = Vector2(w_flt, row2_btn_h)
 	_btn_boat.custom_minimum_size = Vector2(w_boat, row2_btn_h)
 
-	for b: Button in [_btn_tablet, _btn_photo, _btn_flycam, _btn_interior, _btn_exit, _btn_hangar_door, _btn_ka27_spot, _btn_ka27_flight, _btn_boat]:
+	for b: Button in [_btn_tablet, _btn_photo, _btn_binoculars, _btn_flycam, _btn_interior, _btn_exit, _btn_hangar_door, _btn_ka27_spot, _btn_ka27_flight, _btn_boat]:
 		b.add_theme_font_size_override("font_size", top_fs)
 	var icon_only_sz: int = 15 if _is_ultra_narrow else (16 if _is_compact_top else top_ico)
 	UIIcons.apply_button_icon(_btn_tablet, "tablet", icon_only_sz, Color(0.48, 0.92, 1.0))
 	UIIcons.apply_button_icon(_btn_photo, "camera", icon_only_sz, Color.WHITE)
+	UIIcons.apply_button_icon(_btn_binoculars, "binoculars", icon_only_sz if (_is_compact_top or is_mid_w) else top_ico, Color(0.46, 0.94, 1.0))
 	UIIcons.apply_button_icon(_btn_flycam, "drone", top_ico, Color(0.48, 0.94, 1.0))
 	UIIcons.apply_button_icon(_btn_interior, "door", top_ico, Color(1.0, 0.88, 0.45))
 	UIIcons.apply_button_icon(_btn_exit, "exit", top_ico, Color(1.0, 0.80, 0.76))
 	UIIcons.apply_button_icon(_btn_boat, "boat", top_ico, Color(0.56, 0.94, 1.0))
 
-	var tr_row1_w: float = w_tab + w_pho + w_fly + w_int + w_exit + float(top_sep * 4)
+	var tr_row1_w: float = w_tab + w_pho + w_bino + w_fly + w_int + w_exit + float(top_sep * 5)
 	var tr_row2_w: float = w_door + w_spot + w_flt + w_boat + float(top_sep * 3)
 	var tr_actual_row1_w: float = maxf(tr_row1_w, _top_right_row1.get_combined_minimum_size().x)
 	var tr_actual_row2_w: float = maxf(tr_row2_w, _top_right_row2.get_combined_minimum_size().x)
@@ -1065,6 +1080,11 @@ func _on_chase_cam_pressed() -> void:
 func _on_flycam_pressed() -> void:
 	action_pressed.emit("deploy_drone")
 	deploy_drone_requested.emit()
+
+
+func _on_binoculars_pressed() -> void:
+	action_pressed.emit("binoculars")
+	binoculars_requested.emit()
 
 
 func _on_hangar_door_pressed() -> void:

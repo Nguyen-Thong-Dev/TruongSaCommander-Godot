@@ -645,12 +645,15 @@ func enter_building(building_id: String, immediate: bool = false) -> bool:
 		await _fade_to(1.0, FADE_DURATION)
 
 	var use_live_layers := _uses_live_layer_isolation(building_id)
+	_set_land_vehicles_interior_freeze(true)
 	if not use_live_layers:
 		_set_exterior_isolated(true)
 	var ok := _mount_room(building_id)
 	if not ok:
 		_apply_live_layer_isolation(false, null)
 		_set_exterior_isolated(false)
+		_ensure_commander_jeep_visible()
+		_set_land_vehicles_interior_freeze(false)
 		if not immediate:
 			await _fade_to(0.0, FADE_DURATION)
 		is_transitioning = false
@@ -707,12 +710,15 @@ func transfer_to_interior(target_building_id: String, immediate: bool = false) -
 		saved_exterior_yaw = float(target_legacy["return_yaw"])
 
 	var target_live_layers := _uses_live_layer_isolation(target_building_id)
+	_set_land_vehicles_interior_freeze(true)
 	_set_exterior_isolated(not target_live_layers)
 
 	var ok := _mount_room(target_building_id)
 	if not ok:
 		_apply_live_layer_isolation(false, null)
 		_set_exterior_isolated(false)
+		_ensure_commander_jeep_visible()
+		_set_land_vehicles_interior_freeze(false)
 		_place_player(saved_exterior_pos, saved_exterior_yaw)
 		is_inside_interior = false
 		current_building_id = ""
@@ -759,6 +765,7 @@ func exit_to_island(immediate: bool = false, custom_pos: Vector3 = Vector3.INF, 
 	_unmount_current_room()
 	_set_exterior_isolated(false)
 	_ensure_commander_jeep_visible()
+	_set_land_vehicles_interior_freeze(false)
 
 	# Teleport back to safe exterior return point (or custom balcony/overlook target) BEFORE clearing is_inside_interior
 	var exit_pos: Vector3 = custom_pos if custom_pos.is_finite() else saved_exterior_pos
@@ -812,12 +819,15 @@ func enter_building_with_swap(building_id: String, on_black: Callable, fallback_
 	saved_exterior_yaw = float(door.get("return_yaw", PI)) if not door.is_empty() else PI
 
 	var use_live_layers := _uses_live_layer_isolation(building_id)
+	_set_land_vehicles_interior_freeze(true)
 	if not use_live_layers:
 		_set_exterior_isolated(true)
 	var ok := _mount_room(building_id)
 	if not ok:
 		_apply_live_layer_isolation(false, null)
 		_set_exterior_isolated(false)
+		_ensure_commander_jeep_visible()
+		_set_land_vehicles_interior_freeze(false)
 		if not immediate:
 			await _fade_to(0.0, FADE_DURATION)
 		is_transitioning = false
@@ -859,6 +869,7 @@ func exit_to_vehicle_with_swap(on_black: Callable, immediate: bool = false) -> b
 	_unmount_current_room()
 	_set_exterior_isolated(false)
 	_ensure_commander_jeep_visible()
+	_set_land_vehicles_interior_freeze(false)
 
 	# Skip Pier 1 snap and suppress exit autosave spam; run on_black BEFORE interior_exited so active vehicle & player transform are synced!
 	suppress_next_exit_autosave = true
@@ -981,10 +992,30 @@ func _uses_live_layer_isolation(building_id: String) -> bool:
 
 
 func _ensure_commander_jeep_visible() -> void:
+	var seen_kamaz := false
 	for node in _exterior_nodes:
-		if node != null and is_instance_valid(node) and node.name == "CommanderJeep":
+		if node != null and is_instance_valid(node) and node.name in ["CommanderJeep", "KamAZ65224"]:
 			node.visible = true
-			break
+			if node.name == "KamAZ65224":
+				seen_kamaz = true
+	if not seen_kamaz and _main_root != null and is_instance_valid(_main_root):
+		var kmz := _main_root.get_node_or_null("KamAZ65224") as Node3D
+		if kmz != null and is_instance_valid(kmz):
+			kmz.visible = true
+
+
+func _set_land_vehicles_interior_freeze(frozen: bool) -> void:
+	var seen_kamaz := false
+	for node in _exterior_nodes:
+		if node != null and is_instance_valid(node) and node.name in ["CommanderJeep", "KamAZ65224"]:
+			if node.name == "KamAZ65224":
+				seen_kamaz = true
+			if node.has_method("set_interior_freeze"):
+				node.call("set_interior_freeze", frozen)
+	if not seen_kamaz and _main_root != null and is_instance_valid(_main_root):
+		var kmz := _main_root.get_node_or_null("KamAZ65224")
+		if kmz != null and is_instance_valid(kmz) and kmz.has_method("set_interior_freeze"):
+			kmz.call("set_interior_freeze", frozen)
 
 
 func _set_exterior_isolated(isolated: bool) -> void:
@@ -1009,7 +1040,7 @@ func _set_exterior_isolated(isolated: bool) -> void:
 		for i in range(_exterior_nodes.size()):
 			var node := _exterior_nodes[i]
 			if node != null and is_instance_valid(node):
-				if node.name == "CommanderJeep":
+				if node.name in ["CommanderJeep", "KamAZ65224"]:
 					node.visible = true
 				else:
 					node.visible = _saved_exterior_vis[i] if i < _saved_exterior_vis.size() else true
@@ -1033,14 +1064,14 @@ func _set_uav_live_subpixel_muted(muted: bool) -> void:
 			if node == null or not is_instance_valid(node):
 				continue
 			if is_hq179_cic:
-				if node.name in ["CommanderJeep", "IslandTraffic", "CQBoat", "DoorThresholdMarkers"]:
+				if node.name in ["CommanderJeep", "KamAZ65224", "IslandTraffic", "CQBoat", "DoorThresholdMarkers"]:
 					targets.append(node)
 				elif node.name == "IslandNavRegion":
 					var sl := node.get_node_or_null("IslandStreetLife") as Node3D
 					if sl != null:
 						targets.append(sl)
 			elif is_ops_feed:
-				if node.name in ["OpenOceanWorld", "DK1Platform", "CommanderJeep", "IslandTraffic", "CQBoat", "DoorThresholdMarkers"]:
+				if node.name in ["OpenOceanWorld", "DK1Platform", "CommanderJeep", "KamAZ65224", "IslandTraffic", "CQBoat", "DoorThresholdMarkers"]:
 					targets.append(node)
 				elif node.name == "IslandNavRegion":
 					var sl := node.get_node_or_null("IslandStreetLife") as Node3D
@@ -1057,7 +1088,7 @@ func _set_uav_live_subpixel_muted(muted: bool) -> void:
 		for i in range(_uav_live_muted_nodes.size()):
 			var t := _uav_live_muted_nodes[i]
 			if t != null and is_instance_valid(t):
-				if t.name == "CommanderJeep":
+				if t.name in ["CommanderJeep", "KamAZ65224"]:
 					t.visible = true
 				else:
 					t.visible = _uav_live_muted_vis[i] if i < _uav_live_muted_vis.size() else true

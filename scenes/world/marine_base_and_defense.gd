@@ -179,7 +179,7 @@ func _ready() -> void:
 		_welding_arc_mesh.set_meta("no_batch", true)
 	if _brigade_flag_cloth != null:
 		_brigade_flag_cloth.set_meta("no_batch", true)
-	for dyn_name: String in ["PT76_AmphibiousTank", "BTR60PB_GarageAPC", "MotorPool_Kamaz6x6", "MotorPool_UAZ469"]:
+	for dyn_name: String in ["PT76_AmphibiousTank", "BTR60PB_GarageAPC", "MotorPool_UAZ469"]:
 		var dn := _find_node_by_name(self, dyn_name)
 		if dn != null:
 			dn.set_meta("no_batch", true)
@@ -1223,16 +1223,8 @@ func _build_brigade_logistics_and_motor_pool(root: Node3D, st_signs: SurfaceTool
 	WorldBuilderUtils.add_box(mp, Vector3(-8.28, 4.92, 0.0), Vector3(0.18, 0.62, 13.2), m_red, false, false)
 	WorldBuilderUtils.add_box(mp, Vector3(-8.36, 4.92, 0.0), Vector3(0.05, 0.10, 12.8), m_gold, false, false)
 
-	# Bay 1 (North): Parked Kamaz 6x6 Military Cargo Truck facing West (-X -> rot_y = +PI/2)
-	var kamaz_anchor := Node3D.new()
-	kamaz_anchor.name = "MotorPool_Kamaz6x6"
-	kamaz_anchor.position = Vector3(-1.10, 0.10, -2.70)
-	kamaz_anchor.rotation.y = PI * 0.5
-	kamaz_anchor.set_meta("no_batch", true)
-	mp.add_child(kamaz_anchor)
-	if not _try_instantiate_parked_vehicle_glb("res://assets/models/Kamaz6x6.glb", kamaz_anchor, 260.0):
-		_build_kamaz_fallback(kamaz_anchor)
-	_add_invisible_collider(kamaz_anchor, Vector3(0.0, 1.45, 0.0), Vector3(2.55, 2.90, 7.80))
+	# Bay 1 (North) at world (225.65, 2.58, -214.20) is cleared for the live drivable KamAZ65224 6x6 truck!
+	# (Static MotorPool_Kamaz6x6 removed -> reclaims ~31 DC and keeps Bay 1 collider-free.)
 
 	# Bay 2 (South): Parked UAZ-469 Military Command Jeep facing West (-X -> rot_y = +PI/2)
 	var uaz_anchor := Node3D.new()
@@ -4531,18 +4523,6 @@ func _try_instantiate_parked_vehicle_glb(res_path: String, parent: Node3D, vis_e
 	if min_y < INF and absf(min_y) > 0.01 and absf(min_y) < 1.5:
 		inst.position.y = -min_y
 	return true
-
-
-func _build_kamaz_fallback(parent: Node3D) -> void:
-	var m_rubber := WorldBuilderUtils.get_mat("rubber_black")
-	var m_glass := WorldBuilderUtils.get_mat("glass_navy")
-	WorldBuilderUtils.add_box(parent, Vector3(0.0, 1.72, -2.25), Vector3(2.38, 1.56, 2.25), _m_olive, false, false)
-	WorldBuilderUtils.add_box(parent, Vector3(0.0, 2.02, -3.38), Vector3(2.05, 0.56, 0.06), m_glass, false, false)
-	WorldBuilderUtils.add_box(parent, Vector3(0.0, 1.98,  1.25), Vector3(2.44, 1.85, 4.75), _m_olive_dark, false, false)
-	for wz: float in [-2.35, 0.95, 2.35]:
-		for sx: float in [-1.12, 1.12]:
-			var wh := WorldBuilderUtils.add_cylinder(parent, Vector3(sx, 0.56, wz), 0.56, 0.56, 0.36, m_rubber, false, false, 10)
-			wh.rotation.z = PI * 0.5
 
 
 func _build_uaz469_fallback(parent: Node3D) -> void:

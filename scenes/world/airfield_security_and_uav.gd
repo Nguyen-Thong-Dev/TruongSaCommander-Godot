@@ -27,6 +27,7 @@ const GATE_HOLD_OPEN_SEC: float = 1.25
 
 const TERM_GATE_CENTER := Vector3(76.0, GROUND_Y, -254.0)
 const TERM_GATE_TRIGGER_RADIUS: float = 9.5
+const VEHICLE_GATE_EXTRA_RADIUS: float = 3.0
 const TERM_BARRIER_HALF_SPAN: float = 4.10
 const TERM_BARRIER_SCALE_X: float = 0.81
 const TERM_BARRIER_PIVOT_Z: float = -255.15
@@ -108,9 +109,12 @@ var _term_barrier_scale_basis: Basis = Basis.from_scale(Vector3(TERM_BARRIER_SCA
 
 var _player_ref: Node3D = null
 var _jeep_ref: Node3D = null
+var _kamaz_ref: Node3D = null
+var _ground_vehicles: Array[Node3D] = []
 var _traffic_root: Node = null
 var _traffic_followers: Array[Node3D] = []
 var _target_scan_accum: float = 0.0
+var _kamaz_scan_retries: int = 0
 
 ## Rotating UAV Ops rooftop datalink mast
 var _datalink_mast_pivot: Node3D = null
@@ -256,6 +260,11 @@ func _exit_tree() -> void:
 	_trail_left_pts.clear()
 	_trail_right_pts.clear()
 	_traffic_followers.clear()
+	_ground_vehicles.clear()
+	_player_ref = null
+	_jeep_ref = null
+	_kamaz_ref = null
+	_traffic_root = null
 	_c4isr_net_ref = null
 	_last_tag_status = ""
 	_last_tag_timer = 0.0
@@ -263,11 +272,20 @@ func _exit_tree() -> void:
 	_m_term_gate_led = null
 
 
-func setup_gate_targets(player_node: Node3D, jeep_node: Node3D, traffic_node: Node) -> void:
+func setup_gate_targets(player_node: Node3D, jeep_node: Node3D, traffic_node: Node, kamaz_node: Node3D = null) -> void:
 	_player_ref = player_node
 	_jeep_ref = jeep_node
+	if kamaz_node != null:
+		_kamaz_ref = kamaz_node
 	_traffic_root = traffic_node
 	_collect_traffic_followers()
+	_collect_ground_vehicles()
+
+
+func set_kamaz_ref(truck: Node3D) -> void:
+	_kamaz_ref = truck
+	if truck != null and is_instance_valid(truck) and not _ground_vehicles.has(truck):
+		_ground_vehicles.append(truck)
 
 
 # ==============================================================================
@@ -615,7 +633,10 @@ func _process(delta: float) -> void:
 	_target_scan_accum += dt
 	if _target_scan_accum >= 1.5:
 		_target_scan_accum = 0.0
-		if _player_ref == null or not is_instance_valid(_player_ref) or _jeep_ref == null or not is_instance_valid(_jeep_ref):
+		var need_kamaz_scan := (_kamaz_ref == null or not is_instance_valid(_kamaz_ref)) and _kamaz_scan_retries < 8
+		if _player_ref == null or not is_instance_valid(_player_ref) or _jeep_ref == null or not is_instance_valid(_jeep_ref) or need_kamaz_scan:
+			if need_kamaz_scan:
+				_kamaz_scan_retries += 1
 			_refresh_gate_targets()
 
 	# 1. Automated Airfield Main Gate barriers & emissive status LED
@@ -637,17 +658,44 @@ func _refresh_gate_targets() -> void:
 		var p := tree.get_first_node_in_group("player")
 		if p is Node3D:
 			_player_ref = p as Node3D
-	if _jeep_ref == null or not is_instance_valid(_jeep_ref):
-		var vehicles := tree.get_nodes_in_group("interactable_vehicles")
-		for v in vehicles:
-			if v is Node3D and (v.name.contains("Jeep") or v.get_script() != null and str(v.get_script().resource_path).contains("commander_jeep")):
-				_jeep_ref = v as Node3D
-				break
+	_collect_ground_vehicles()
 	if _traffic_root == null or not is_instance_valid(_traffic_root):
 		var scene_root := tree.current_scene
 		if scene_root != null:
 			_traffic_root = scene_root.get_node_or_null("IslandTraffic")
 	_collect_traffic_followers()
+
+
+func _collect_ground_vehicles() -> void:
+	_ground_vehicles.clear()
+	if _jeep_ref != null and is_instance_valid(_jeep_ref):
+		_ground_vehicles.append(_jeep_ref)
+	if _kamaz_ref != null and is_instance_valid(_kamaz_ref) and not _ground_vehicles.has(_kamaz_ref):
+		_ground_vehicles.append(_kamaz_ref)
+	var tree := get_tree()
+	if tree == null:
+		return
+	var vehicles := tree.get_nodes_in_group("interactable_vehicles")
+	for v in vehicles:
+		if not (v is Node3D) or not is_instance_valid(v):
+			continue
+		var v3 := v as Node3D
+		var sp := str(v.get_script().resource_path) if v.get_script() != null else ""
+		if (_jeep_ref == null or not is_instance_valid(_jeep_ref)) and (v.name.contains("Jeep") or sp.contains("commander_jeep")):
+			_jeep_ref = v3
+		if (_kamaz_ref == null or not is_instance_valid(_kamaz_ref)) and (v3 is KamAZ65224 or v.name.contains("KamAZ") or v.name.contains("Kamaz") or sp.contains("kamaz_65224")):
+			_kamaz_ref = v3
+		if v3 is VehicleBody3D and not _ground_vehicles.has(v3):
+			_ground_vehicles.append(v3)
+	var scene_root := tree.current_scene
+	if scene_root != null:
+		for child in scene_root.get_children():
+			if child is VehicleBody3D and is_instance_valid(child):
+				var c3 := child as Node3D
+				if (_kamaz_ref == null or not is_instance_valid(_kamaz_ref)) and (c3 is KamAZ65224 or child.name.contains("KamAZ") or child.name.contains("Kamaz")):
+					_kamaz_ref = c3
+				if not _ground_vehicles.has(c3):
+					_ground_vehicles.append(c3)
 
 
 func _collect_traffic_followers() -> void:
@@ -689,8 +737,18 @@ func _apply_gate_led_state(mat: StandardMaterial3D, is_open: bool) -> void:
 
 
 func _sync_gate_barriers(dt: float, force_update: bool) -> void:
-	# 1. Military Main Gate (24.0, 2.52, -254.0), radius 10.5m -> _barriers_mm instances 0 & 1
-	var detected := _is_entity_near_point(_player_ref, GATE_CENTER, GATE_TRIGGER_RADIUS) or _is_entity_near_point(_jeep_ref, GATE_CENTER, GATE_TRIGGER_RADIUS)
+	# 1. Military Main Gate (24.0, 2.52, -254.0), radius 10.5m (+3.0m lead for VehicleBody3D trucks) -> _barriers_mm instances 0 & 1
+	var veh_main_rad := GATE_TRIGGER_RADIUS + VEHICLE_GATE_EXTRA_RADIUS
+	var detected := (
+		_is_entity_near_point(_player_ref, GATE_CENTER, GATE_TRIGGER_RADIUS)
+		or _is_entity_near_point(_jeep_ref, GATE_CENTER, veh_main_rad)
+		or _is_entity_near_point(_kamaz_ref, GATE_CENTER, veh_main_rad)
+	)
+	if not detected:
+		for i in range(_ground_vehicles.size()):
+			if _is_entity_near_point(_ground_vehicles[i], GATE_CENTER, veh_main_rad):
+				detected = true
+				break
 	if not detected:
 		for i in range(_traffic_followers.size()):
 			if _is_entity_near_point(_traffic_followers[i], GATE_CENTER, GATE_TRIGGER_RADIUS):
@@ -735,8 +793,18 @@ func _sync_gate_barriers(dt: float, force_update: bool) -> void:
 		_gate_led_was_open = led_open
 		_apply_gate_led_state(_m_gate_led, led_open)
 
-	# 2. Civil-Military Passenger Terminal Gate (76.0, 2.52, -254.0), radius 9.5m -> _barriers_mm instances 2 & 3
-	var term_detected := _is_entity_near_point(_player_ref, TERM_GATE_CENTER, TERM_GATE_TRIGGER_RADIUS) or _is_entity_near_point(_jeep_ref, TERM_GATE_CENTER, TERM_GATE_TRIGGER_RADIUS)
+	# 2. Civil-Military Passenger Terminal Gate (76.0, 2.52, -254.0), radius 9.5m (+3.0m lead for VehicleBody3D trucks) -> _barriers_mm instances 2 & 3
+	var veh_term_rad := TERM_GATE_TRIGGER_RADIUS + VEHICLE_GATE_EXTRA_RADIUS
+	var term_detected := (
+		_is_entity_near_point(_player_ref, TERM_GATE_CENTER, TERM_GATE_TRIGGER_RADIUS)
+		or _is_entity_near_point(_jeep_ref, TERM_GATE_CENTER, veh_term_rad)
+		or _is_entity_near_point(_kamaz_ref, TERM_GATE_CENTER, veh_term_rad)
+	)
+	if not term_detected:
+		for i in range(_ground_vehicles.size()):
+			if _is_entity_near_point(_ground_vehicles[i], TERM_GATE_CENTER, veh_term_rad):
+				term_detected = true
+				break
 	if not term_detected:
 		for i in range(_traffic_followers.size()):
 			if _is_entity_near_point(_traffic_followers[i], TERM_GATE_CENTER, TERM_GATE_TRIGGER_RADIUS):

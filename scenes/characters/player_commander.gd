@@ -86,6 +86,18 @@ const SWIM_ENTER_DEPTH: float = 1.05
 const SWIM_EXIT_DEPTH: float = 0.80
 const SWIM_FLOAT_OFFSET: float = 1.28
 
+const STAMINA_SPRINT_START_MIN: float = 12.0
+const STAMINA_SPRINT_RECOVER_MIN: float = 18.0
+const STAMINA_SPRINT_EXHAUST_AT: float = 0.5
+const STAMINA_SPRINT_DRAIN_LAND: float = 2.0
+const STAMINA_SPRINT_DRAIN_SWIM: float = 2.4
+const STAMINA_REGEN_DELAY_SEC: float = 1.5
+const STAMINA_REGEN_IDLE_RATE: float = 4.0
+const STAMINA_REGEN_WALK_RATE: float = 1.8
+const SPRINT_FOV_BOOST_DEG: float = 5.5
+const BASE_FOV_FPP: float = 72.0
+const BASE_FOV_TPP: float = 68.0
+
 const SWIM_PARAM_FOAM_TEX: StringName = &"u_foam_tex"
 const SWIM_PARAM_TIME: StringName = &"u_time"
 const SWIM_PARAM_SPEED_NORM: StringName = &"u_speed_norm"
@@ -138,6 +150,17 @@ var _rig: Dictionary = {}
 var _rmb_looking: bool = false
 var _step_dist_accum: float = 0.0
 var _restore_tpp_after_sub: bool = false
+var _touch_sprint_active: bool = false
+var _is_sprinting_now: bool = false
+var _sprint_exhausted: bool = false
+var _time_since_sprint: float = STAMINA_REGEN_DELAY_SEC
+var _has_sprint_action: bool = false
+var _look_sens_mult: float = 1.0
+var _binoculars_active: bool = false
+var _bino_saved_tpp: bool = false
+var _bino_saved_avatar_visible: bool = false
+var _bino_saved_fov: float = BASE_FOV_FPP
+var _bino_target_fov: float = 0.0
 
 @onready var _collision_shape: CollisionShape3D = $CollisionShape3D
 @onready var _nav_obstacle: NavigationObstacle3D = get_node_or_null("PlayerNavObstacle") as NavigationObstacle3D
@@ -149,6 +172,7 @@ var _restore_tpp_after_sub: bool = false
 
 func _ready() -> void:
 	add_to_group("player")
+	_has_sprint_action = InputMap.has_action(&"sprint")
 	# Jolt Physics Layer Architecture: Player (Layer 2) collides with World(1) + Vehicles(2) + NPCs(4/bit8)
 	collision_layer = 2
 	collision_mask = 1 | 2 | 8
@@ -187,6 +211,15 @@ func _ready() -> void:
 
 
 func _exit_tree() -> void:
+	if _binoculars_active:
+		set_binoculars_view(false)
+	if GameState != null and GameState.outfit_changed.is_connected(_on_outfit_changed):
+		GameState.outfit_changed.disconnect(_on_outfit_changed)
+	if InteriorManager != null:
+		if InteriorManager.interior_entered.is_connected(_on_interior_entered_cam):
+			InteriorManager.interior_entered.disconnect(_on_interior_entered_cam)
+		if InteriorManager.interior_exited.is_connected(_on_interior_exited_cam):
+			InteriorManager.interior_exited.disconnect(_on_interior_exited_cam)
 	if _coffee_cup_mesh != null and is_instance_valid(_coffee_cup_mesh):
 		_coffee_cup_mesh.queue_free()
 	_coffee_cup_mesh = null
@@ -453,6 +486,10 @@ func _set_swimming(active: bool) -> void:
 
 
 func _on_interior_entered_cam(building_id: String, _room_node: Node3D, _slots: Array) -> void:
+	if _binoculars_active:
+		set_binoculars_view(false)
+	_touch_sprint_active = false
+	_is_sprinting_now = false
 	_set_swimming(false)
 	if building_id == "submarine_interior":
 		_restore_tpp_after_sub = is_third_person
@@ -514,6 +551,8 @@ func enter_sit_chill(
 	anim_name: String = "sit_chair",
 	prop_name: String = "none"
 ) -> void:
+	if _binoculars_active:
+		set_binoculars_view(false)
 	is_sitting_chill = true
 	_sit_anim = anim_name if not anim_name.is_empty() else "sit_chair"
 	_sit_prop = prop_name if not prop_name.is_empty() else "none"
@@ -521,6 +560,8 @@ func enter_sit_chill(
 	_saved_tpp_before_sit = is_third_person
 
 	_virtual_move = Vector2.ZERO
+	_touch_sprint_active = false
+	_is_sprinting_now = false
 	_jump_requested = false
 	_rmb_looking = false
 	_emote_anim = ""
@@ -677,6 +718,8 @@ func _apply_handheld_prop(prop_name: String) -> void:
 
 
 func set_player_active(active: bool) -> void:
+	if not active and _binoculars_active:
+		set_binoculars_view(false)
 	_is_active = active
 	if active:
 		is_chauffeur_passenger = false
@@ -684,6 +727,8 @@ func set_player_active(active: bool) -> void:
 		is_sitting_chill = false
 		_apply_handheld_prop("none")
 	_virtual_move = Vector2.ZERO
+	_touch_sprint_active = false
+	_is_sprinting_now = false
 	_jump_requested = false
 	_rmb_looking = false
 	_step_dist_accum = 0.0
@@ -731,16 +776,95 @@ func set_virtual_move(move_vec: Vector2) -> void:
 	_virtual_move = move_vec.limit_length(1.0)
 
 
+func set_touch_sprint(active: bool) -> void:
+	_touch_sprint_active = active and _is_active and not is_sitting_chill
+
+
+func is_sprinting() -> bool:
+	return _is_sprinting_now
+
+
+func set_look_sensitivity_mult(mult: float) -> void:
+	_look_sens_mult = clampf(mult, 0.05, 2.0)
+
+
+func get_look_sensitivity_mult() -> float:
+	return _look_sens_mult
+
+
+func get_binoculars_camera() -> Camera3D:
+	return _camera
+
+
+func is_binoculars_active() -> bool:
+	return _binoculars_active
+
+
+func set_binoculars_view(active: bool, target_fov: float = 0.0) -> void:
+	if active:
+		if not _binoculars_active:
+			_bino_saved_tpp = is_third_person
+			_bino_saved_avatar_visible = (_avatar_root.visible if _avatar_root != null else false)
+			_bino_saved_fov = _get_base_camera_fov()
+			_binoculars_active = true
+			_is_sprinting_now = false
+			if _rmb_looking:
+				_rmb_looking = false
+				if GameState != null:
+					GameState.release_mouse_capture()
+			is_third_person = false
+			if _avatar_root != null:
+				_avatar_root.visible = false
+			if _spring_arm != null:
+				_spring_arm.spring_length = 0.0
+			if _camera != null:
+				_camera.position.x = 0.0
+				_camera.position.y = 0.0
+		_bino_target_fov = target_fov
+		if target_fov > 1.0 and _camera != null:
+			_camera.fov = target_fov
+	else:
+		if not _binoculars_active:
+			return
+		_binoculars_active = false
+		_bino_target_fov = 0.0
+		_look_sens_mult = 1.0
+		is_third_person = _bino_saved_tpp
+		if _avatar_root != null:
+			_avatar_root.visible = _bino_saved_avatar_visible or is_third_person or is_sitting_chill
+		if _spring_arm != null:
+			_spring_arm.spring_length = _desired_spring_length()
+		if _camera != null:
+			_camera.fov = _bino_saved_fov if _bino_saved_fov > 1.0 else _get_base_camera_fov()
+
+
 func apply_look_delta(delta_px: Vector2) -> void:
 	if not _is_active or is_sitting_chill:
 		return
-	rotate_y(-delta_px.x * touch_look_sensitivity)
+	var eff_sens: float = touch_look_sensitivity * _look_sens_mult
+	rotate_y(-delta_px.x * eff_sens)
 	_pitch_rad = clampf(
-		_pitch_rad - delta_px.y * touch_look_sensitivity,
+		_pitch_rad - delta_px.y * eff_sens,
 		deg_to_rad(min_pitch_deg),
 		deg_to_rad(max_pitch_deg)
 	)
 	_camera_pivot.rotation.x = _pitch_rad
+	if _is_swimming and OceanPhysics != null:
+		_clamp_swim_tpp_camera(OceanPhysics.sample_wave_height(global_position.x, global_position.z))
+
+
+func apply_binoculars_look_delta(delta_px: Vector2, sens_mult: float = 1.0) -> void:
+	if not _is_active or is_sitting_chill:
+		return
+	var eff_sens: float = touch_look_sensitivity * clampf(sens_mult, 0.05, 2.0)
+	rotate_y(-delta_px.x * eff_sens)
+	_pitch_rad = clampf(
+		_pitch_rad - delta_px.y * eff_sens,
+		deg_to_rad(min_pitch_deg),
+		deg_to_rad(max_pitch_deg)
+	)
+	if _camera_pivot != null:
+		_camera_pivot.rotation.x = _pitch_rad
 	if _is_swimming and OceanPhysics != null:
 		_clamp_swim_tpp_camera(OceanPhysics.sample_wave_height(global_position.x, global_position.z))
 
@@ -751,10 +875,15 @@ func request_jump() -> void:
 
 
 func toggle_camera_mode() -> bool:
+	if _binoculars_active:
+		return is_third_person
 	return set_camera_mode(not is_third_person)
 
 
 func set_camera_mode(third_person: bool) -> bool:
+	if _binoculars_active:
+		_bino_saved_tpp = third_person
+		return is_third_person
 	if is_third_person == third_person:
 		_apply_camera_mode(false)
 		return is_third_person
@@ -783,7 +912,7 @@ func reset_to_pier() -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if not _is_active or is_sitting_chill or GameState.is_gameplay_input_blocked():
+	if not _is_active or is_sitting_chill or _binoculars_active or GameState.is_gameplay_input_blocked():
 		if _rmb_looking:
 			_rmb_looking = false
 			GameState.release_mouse_capture()
@@ -823,18 +952,28 @@ func _unhandled_key_input(event: InputEvent) -> void:
 					reset_to_pier()
 
 
+func _get_base_camera_fov() -> float:
+	return BASE_FOV_TPP if is_third_person else BASE_FOV_FPP
+
+
 func _apply_camera_mode(immediate: bool) -> void:
+	if _binoculars_active:
+		if _avatar_root != null:
+			_avatar_root.visible = false
+		if _spring_arm != null:
+			_spring_arm.spring_length = 0.0
+		return
 	if _avatar_root != null:
 		_avatar_root.visible = is_third_person or is_sitting_chill
 	if _spring_arm != null and immediate:
 		var target_arm := _desired_spring_length()
 		_spring_arm.spring_length = target_arm
 	if _camera != null:
-		_camera.fov = 68.0 if is_third_person else 72.0
+		_camera.fov = _get_base_camera_fov()
 
 
 func _desired_spring_length() -> float:
-	if not is_third_person:
+	if _binoculars_active or not is_third_person:
 		return 0.0
 	if InteriorManager.is_indoors:
 		return 0.0 if InteriorManager.current_building_id == "submarine_interior" else 1.35
@@ -870,6 +1009,13 @@ func _physics_process(delta: float) -> void:
 	var in_interior := InteriorManager != null and InteriorManager.is_inside_interior
 	var blocked := GameState.is_gameplay_input_blocked()
 	if blocked:
+		_is_sprinting_now = false
+		if _camera != null and not _binoculars_active:
+			var base_b_fov: float = _get_base_camera_fov()
+			if absf(_camera.fov - base_b_fov) > 0.02:
+				_camera.fov = lerpf(_camera.fov, base_b_fov, clampf(delta * 8.0, 0.0, 1.0))
+			else:
+				_camera.fov = base_b_fov
 		if _rmb_looking:
 			_rmb_looking = false
 			GameState.release_mouse_capture()
@@ -931,9 +1077,23 @@ func _physics_process(delta: float) -> void:
 	elif Input.is_key_pressed(KEY_E) and not GameState.has_interact_prompt:
 		rotate_y(-1.8 * delta)
 
-	# Strictly separate Walk/Sprint on land vs Swim/Swim-Sprint in water
-	var wants_sprint := Input.is_key_pressed(KEY_SHIFT) if kb_active else (_virtual_move.length() > 0.90)
-	var is_sprinting := wants_sprint and GameState.stamina > 10.0
+	# Strictly separate Walk/Sprint on land vs Swim/Swim-Sprint in water with hysteresis latch
+	var shift_pressed: bool = Input.is_key_pressed(KEY_SHIFT) or (_has_sprint_action and Input.is_action_pressed(&"sprint"))
+	var is_moving_input: bool = input_vec.length_squared() > 0.01
+	var wants_sprint: bool = is_moving_input and (not _binoculars_active) and (shift_pressed or _touch_sprint_active)
+	var cur_stamina: float = GameState.stamina if GameState != null else 100.0
+	if _sprint_exhausted and cur_stamina >= STAMINA_SPRINT_RECOVER_MIN:
+		_sprint_exhausted = false
+	var is_sprinting_now: bool = false
+	if wants_sprint and not _sprint_exhausted:
+		if _is_sprinting_now:
+			if cur_stamina <= STAMINA_SPRINT_EXHAUST_AT:
+				_sprint_exhausted = true
+			else:
+				is_sprinting_now = true
+		elif cur_stamina >= STAMINA_SPRINT_START_MIN:
+			is_sprinting_now = true
+	_is_sprinting_now = is_sprinting_now
 	var speed_mult := 1.15 if GameState.buff_timer > 0.0 else 1.0
 	var target_speed := 0.0
 	if _is_swimming:
@@ -949,7 +1109,7 @@ func _physics_process(delta: float) -> void:
 		if wants_climb and is_on_floor() and submerge_depth < 1.35:
 			velocity.y = 3.6
 		_jump_requested = false
-		target_speed = (SWIM_SPRINT_SPEED if is_sprinting else SWIM_SPEED) * speed_mult
+		target_speed = (SWIM_SPRINT_SPEED if is_sprinting_now else SWIM_SPEED) * speed_mult
 	else:
 		if not is_on_floor():
 			velocity.y -= gravity * delta
@@ -960,7 +1120,7 @@ func _physics_process(delta: float) -> void:
 				_emote_anim = ""
 				_emote_timer = 0.0
 		_jump_requested = false
-		target_speed = (sprint_speed if is_sprinting else walk_speed) * speed_mult
+		target_speed = (sprint_speed if is_sprinting_now else walk_speed) * speed_mult
 
 	var move_dir := (transform.basis * Vector3(input_vec.x, 0.0, input_vec.y))
 	move_dir.y = 0.0
@@ -975,9 +1135,17 @@ func _physics_process(delta: float) -> void:
 			_emote_anim = ""
 			_emote_timer = 0.0
 			HumanoidRigHelper.set_hand_prop(_rig, "none")
-		if is_sprinting:
-			GameState.add_stamina((-2.4 if _is_swimming else -2.0) * delta)
+		if is_sprinting_now:
+			_time_since_sprint = 0.0
+			var drain_rate: float = STAMINA_SPRINT_DRAIN_SWIM if _is_swimming else STAMINA_SPRINT_DRAIN_LAND
+			var next_stam: float = GameState.add_stamina(-drain_rate * delta)
+			if next_stam <= STAMINA_SPRINT_EXHAUST_AT:
+				_sprint_exhausted = true
+				_is_sprinting_now = false
+				is_sprinting_now = false
 	else:
+		_is_sprinting_now = false
+		is_sprinting_now = false
 		velocity.x = move_toward(velocity.x, 0.0, decel_xz * delta)
 		velocity.z = move_toward(velocity.z, 0.0, decel_xz * delta)
 
@@ -991,6 +1159,25 @@ func _physics_process(delta: float) -> void:
 			_nav_obstacle.velocity = Vector3(real_v.x, 0.0, real_v.z)
 
 	var horiz_spd := Vector2(velocity.x, velocity.z).length()
+
+	# Passive stamina regeneration after 1.5s without sprinting (ONLY on land/deck, NEVER while swimming!)
+	if not _is_sprinting_now:
+		if _is_swimming:
+			_time_since_sprint = 0.0
+		else:
+			_time_since_sprint = minf(_time_since_sprint + delta, 10.0)
+			if _time_since_sprint >= STAMINA_REGEN_DELAY_SEC and GameState != null and GameState.stamina < 100.0:
+				var regen_rate: float = STAMINA_REGEN_WALK_RATE if horiz_spd > 0.35 else STAMINA_REGEN_IDLE_RATE
+				GameState.add_stamina(regen_rate * delta)
+
+	# Smooth FOV lerp +5.5 deg while sprinting (yields 100% whenever Binoculars are active!)
+	if _camera != null and not _binoculars_active:
+		var base_fov: float = _get_base_camera_fov()
+		var target_fov: float = base_fov + (SPRINT_FOV_BOOST_DEG if (_is_sprinting_now and not _is_swimming and horiz_spd > 4.2) else 0.0)
+		if absf(_camera.fov - target_fov) > 0.02:
+			_camera.fov = lerpf(_camera.fov, target_fov, clampf(delta * 8.0, 0.0, 1.0))
+		else:
+			_camera.fov = target_fov
 
 	# Keep FPP & TPP camera smoothly above wave crests + animate lightweight water-ripple ring while swimming!
 	if _is_swimming:
@@ -1010,7 +1197,7 @@ func _physics_process(delta: float) -> void:
 		# Footstep cadence audio (grass / concrete / wood)
 		if is_on_floor() and horiz_spd > 0.65:
 			_step_dist_accum += horiz_spd * delta
-			var stride_m := 2.35 if is_sprinting else 1.75
+			var stride_m := 2.35 if _is_sprinting_now else 1.75
 			if _step_dist_accum >= stride_m:
 				_step_dist_accum = 0.0
 				if AudioManager != null and AudioManager.has_method("play_footstep"):
@@ -1023,8 +1210,11 @@ func _physics_process(delta: float) -> void:
 		reset_to_pier()
 
 	# Smooth wall-safe SpringArm3D transition (auto-retracts in tight indoor rooms!)
-	var desired_arm := _desired_spring_length()
-	_spring_arm.spring_length = lerpf(_spring_arm.spring_length, desired_arm, clampf(delta * 10.0, 0.0, 1.0))
+	if _binoculars_active:
+		_spring_arm.spring_length = 0.0
+	else:
+		var desired_arm := _desired_spring_length()
+		_spring_arm.spring_length = lerpf(_spring_arm.spring_length, desired_arm, clampf(delta * 10.0, 0.0, 1.0))
 
 	if _emote_timer > 0.0:
 		_emote_timer -= delta

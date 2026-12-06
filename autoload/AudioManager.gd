@@ -73,6 +73,7 @@ var _wav_room_cafe: AudioStreamWAV = null
 var _wav_bugle: AudioStreamWAV = null
 var _wav_ship_horn: AudioStreamWAV = null
 var _wav_jeep_horn: AudioStreamWAV = null
+var _wav_truck_horn: AudioStreamWAV = null
 var _wav_sonar: AudioStreamWAV = null
 var _wav_whale: AudioStreamWAV = null
 var _wav_guitar_strum: AudioStreamWAV = null
@@ -80,6 +81,7 @@ var _wav_siren: AudioStreamWAV = null
 var _wav_heli_rotor: AudioStreamWAV = null
 var _wav_prop_engine: AudioStreamWAV = null
 var _wav_jeep_engine: AudioStreamWAV = null
+var _wav_kamaz_engine: AudioStreamWAV = null
 var _wav_cq_engine: AudioStreamWAV = null
 var _wav_marine_diesel: AudioStreamWAV = null
 var _wav_step_grass: AudioStreamWAV = null
@@ -144,6 +146,8 @@ var _cine_pending_is_switch: bool = false
 # Live 3D spatial sources attached to world vehicles/aircraft
 var _jeep_ref: Node = null
 var _jeep_audio_3d: AudioStreamPlayer3D = null
+var _kamaz_ref: Node = null
+var _kamaz_audio_3d: AudioStreamPlayer3D = null
 var _heli_ref: Node = null
 var _heli_audio_3d: AudioStreamPlayer3D = null
 var _casa_ref: Node = null
@@ -208,12 +212,14 @@ func _exit_tree() -> void:
 		if is_instance_valid(p):
 			p.stop()
 			p.stream = null
-	for p3 in [_jeep_audio_3d, _heli_audio_3d, _casa_audio_3d, _cq_audio_3d]:
+	for p3 in [_jeep_audio_3d, _kamaz_audio_3d, _heli_audio_3d, _casa_audio_3d, _cq_audio_3d]:
 		if is_instance_valid(p3):
 			p3.stop()
 			p3.stream = null
 	_jeep_ref = null
 	_jeep_audio_3d = null
+	_kamaz_ref = null
+	_kamaz_audio_3d = null
 	_heli_ref = null
 	_heli_audio_3d = null
 	_casa_ref = null
@@ -238,6 +244,7 @@ func _exit_tree() -> void:
 	_wav_bugle = null
 	_wav_ship_horn = null
 	_wav_jeep_horn = null
+	_wav_truck_horn = null
 	_wav_sonar = null
 	_wav_whale = null
 	_wav_guitar_strum = null
@@ -245,6 +252,7 @@ func _exit_tree() -> void:
 	_wav_heli_rotor = null
 	_wav_prop_engine = null
 	_wav_jeep_engine = null
+	_wav_kamaz_engine = null
 	_wav_cq_engine = null
 	_wav_marine_diesel = null
 	_wav_step_grass = null
@@ -378,6 +386,7 @@ func _synthesize_all_streams() -> void:
 	_wav_bugle = _gen_flag_bugle_motif()
 	_wav_ship_horn = _gen_ship_horn(2.1)
 	_wav_jeep_horn = _gen_jeep_horn(0.36)
+	_wav_truck_horn = _gen_truck_horn(0.72)
 	_wav_sonar = _gen_sonar_ping(1.15)
 	_wav_whale = _gen_blue_whale_song(2.6)
 	_wav_guitar_strum = _gen_guitar_chord_strum(1.35)
@@ -385,6 +394,7 @@ func _synthesize_all_streams() -> void:
 	_wav_heli_rotor = _gen_heli_rotor_loop(1.2)
 	_wav_prop_engine = _gen_turboprop_loop(1.4)
 	_wav_jeep_engine = _gen_jeep_engine_loop(1.1)
+	_wav_kamaz_engine = _gen_kamaz_diesel_loop(1.4)
 	_wav_cq_engine = _gen_cq_outboard_loop(1.2)
 	_wav_marine_diesel = _gen_marine_diesel_loop(1.6)
 	_wav_step_grass = _gen_footstep_wav("grass")
@@ -472,13 +482,15 @@ func _bind_3d_cleanup(p3: AudioStreamPlayer3D) -> void:
 	)
 
 
-func attach_spatial_sources(jeep: Node, ec225: Node, casa212: Node, cq_boat: Node = null, csb8002: Node = null, ssn189: Node = null) -> void:
+func attach_spatial_sources(jeep: Node, ec225: Node, casa212: Node, cq_boat: Node = null, csb8002: Node = null, ssn189: Node = null, kamaz: Node = null) -> void:
 	_jeep_ref = jeep
 	_heli_ref = ec225
 	_casa_ref = casa212
 	_cq_ref = cq_boat
 	_csb_ref = csb8002
 	_sub_ref = ssn189
+	if kamaz != null:
+		set_kamaz_ref(kamaz)
 
 	if is_instance_valid(_jeep_ref) and _jeep_audio_3d == null:
 		_jeep_audio_3d = AudioStreamPlayer3D.new()
@@ -531,6 +543,30 @@ func attach_spatial_sources(jeep: Node, ec225: Node, casa212: Node, cq_boat: Nod
 		_cq_ref.add_child(_cq_audio_3d)
 		if not _is_headless:
 			_cq_audio_3d.play()
+
+
+func set_kamaz_ref(truck: Node) -> void:
+	if _kamaz_ref == truck and is_instance_valid(_kamaz_audio_3d):
+		return
+	if is_instance_valid(_kamaz_audio_3d):
+		_kamaz_audio_3d.stop()
+		_kamaz_audio_3d.stream = null
+		if _kamaz_audio_3d.get_parent() != null:
+			_kamaz_audio_3d.get_parent().remove_child(_kamaz_audio_3d)
+		_kamaz_audio_3d.queue_free()
+	_kamaz_audio_3d = null
+	_kamaz_ref = truck
+	if is_instance_valid(_kamaz_ref):
+		_kamaz_audio_3d = AudioStreamPlayer3D.new()
+		_kamaz_audio_3d.name = "KamazDieselAudio3D"
+		_kamaz_audio_3d.stream = _wav_kamaz_engine
+		_kamaz_audio_3d.unit_size = 13.0
+		_kamaz_audio_3d.max_distance = 125.0
+		_kamaz_audio_3d.volume_db = -36.0
+		_bind_3d_cleanup(_kamaz_audio_3d)
+		_kamaz_ref.add_child(_kamaz_audio_3d)
+		if not _is_headless:
+			_kamaz_audio_3d.play()
 
 
 func _get_listener_pos() -> Vector3:
@@ -803,6 +839,17 @@ func _process(delta: float) -> void:
 		_jeep_audio_3d.pitch_scale = clampf(0.82 + speed * 0.048, 0.80, 1.95)
 		_sync_pause_3d(_jeep_audio_3d)
 
+	if is_instance_valid(_kamaz_audio_3d) and is_instance_valid(_kamaz_ref):
+		var kamaz_active := bool(_kamaz_ref.get("_is_controlled"))
+		var k_speed := 0.0
+		if _kamaz_ref is RigidBody3D:
+			k_speed = (_kamaz_ref as RigidBody3D).linear_velocity.length()
+		var k_cabin_damp := -3.5 if bool(_kamaz_ref.get("_is_cabin_cam")) else 0.0
+		var k_target_db := -65.0 if exterior_mute or (not kamaz_active and k_speed < 0.35) else clampf(-11.5 + minf(k_speed * 0.56, 6.2) + k_cabin_damp + cine_duck_veh, -65.0, -3.2)
+		_kamaz_audio_3d.volume_db = lerpf(_kamaz_audio_3d.volume_db, k_target_db, dt * 5.5)
+		_kamaz_audio_3d.pitch_scale = clampf(0.76 + k_speed * 0.052, 0.74, 1.58)
+		_sync_pause_3d(_kamaz_audio_3d)
+
 	if is_instance_valid(_heli_audio_3d) and is_instance_valid(_heli_ref):
 		var rpm := float(_heli_ref.get("_rotor_rpm"))
 		var target_db := -65.0 if exterior_mute or rpm < 0.06 else clampf(-19.0 + rpm * 16.0 + cine_duck_veh, -65.0, -2.5)
@@ -886,6 +933,10 @@ func play_ship_horn() -> void:
 
 func play_jeep_horn() -> void:
 	_play_cue(_wav_jeep_horn, -3.5, true)
+
+
+func play_truck_horn() -> void:
+	_play_cue(_wav_truck_horn, -2.5, true)
 
 
 func play_sonar_ping() -> void:
@@ -2135,6 +2186,36 @@ func _gen_jeep_horn(duration: float) -> AudioStreamWAV:
 	return _pack_pcm_wav(out, false)
 
 
+func _gen_truck_horn(duration: float) -> AudioStreamWAV:
+	# Deep Russian military KamAZ-65224 dual-tone pneumatic air horn (185 Hz F#3 + 233 Hz Bb3 + brass overtones)
+	var n := int(duration * SAMPLE_RATE)
+	var out := PackedFloat32Array()
+	out.resize(n)
+	var lp := 0.0
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 65224
+	for i in range(n):
+		var t := float(i) / float(SAMPLE_RATE)
+		var attack := minf(t / 0.035, 1.0)
+		var release := minf((duration - t) / 0.095, 1.0)
+		var env := attack * release
+		var air_burst := exp(-t * 18.0) * 0.14
+		var white := rng.randf_range(-1.0, 1.0)
+		lp += (white - lp) * 0.22
+		var f1 := 185.0
+		var f2 := 233.08
+		var horn := (
+			sin(TAU * f1 * t) * 0.44
+			+ sin(TAU * f2 * t) * 0.40
+			+ sin(TAU * (f1 * 2.0) * t) * 0.20
+			+ sin(TAU * (f2 * 2.0) * t) * 0.16
+			+ sin(TAU * (f1 * 3.0) * t) * 0.09
+			+ lp * air_burst
+		)
+		out[i] = clampf(tanh(horn * 1.55) * env * 0.62, -0.85, 0.85)
+	return _pack_pcm_wav(out, false)
+
+
 func _gen_sonar_ping(duration: float) -> AudioStreamWAV:
 	var n := int(duration * SAMPLE_RATE)
 	var out := PackedFloat32Array()
@@ -2248,6 +2329,37 @@ func _gen_jeep_engine_loop(duration: float) -> AudioStreamWAV:
 		lp += (white - lp) * 0.12
 		var cyl := sin(TAU * 50.0 * t) * 0.42 + sin(TAU * 100.0 * t) * 0.28 + sin(TAU * 150.0 * t) * 0.14
 		out[i] = clampf((cyl + lp * 0.25) * 0.52, -0.85, 0.85)
+	return _pack_pcm_wav(out, true)
+
+
+func _gen_kamaz_diesel_loop(duration: float) -> AudioStreamWAV:
+	# Deep KamAZ-740 V8 turbodiesel engine rumble (exact integer 34 Hz cycles for seamless zero-click loop!)
+	var fade_n := int(LOOP_CROSSFADE_SEC * SAMPLE_RATE)
+	var fund_cycles := maxi(2, int(round(duration * 17.0)) * 2)
+	var base_n := int(round((float(fund_cycles) / 34.0) * float(SAMPLE_RATE)))
+	var n := base_n + fade_n
+	var out := PackedFloat32Array()
+	out.resize(n)
+	var lp1 := 0.0
+	var lp2 := 0.0
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 6522401
+	var inv_base := 1.0 / float(base_n)
+	for i in range(n):
+		var frac := float(i % base_n) * inv_base
+		var base_ph := TAU * float(fund_cycles) * frac
+		var w := rng.randf_range(-1.0, 1.0)
+		lp1 += (w - lp1) * 0.11
+		lp2 += (lp1 - lp2) * 0.07
+		var chug := 0.84 + 0.16 * sin(base_ph * 0.5)
+		var diesel := (
+			sin(base_ph) * 0.44
+			+ sin(base_ph * 2.0) * 0.28
+			+ sin(base_ph * 3.0) * 0.16
+			+ sin(base_ph * 4.0) * 0.08
+			+ sin(base_ph * 8.0) * 0.04
+		)
+		out[i] = clampf(tanh((diesel * chug + lp2 * 0.42) * 1.15) * 0.58, -0.85, 0.85)
 	return _pack_pcm_wav(out, true)
 
 

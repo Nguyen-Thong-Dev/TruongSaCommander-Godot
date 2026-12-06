@@ -11,6 +11,204 @@ signal command_announced(msg: String)
 signal garrison_order_changed(order_id: String, label: String, time_left: float)
 signal fleet_status_changed()
 signal civic_tasks_changed()
+signal logistics_mission_changed(state_dict: Dictionary)
+signal approvals_changed(pending_count: int, urgent_count: int)
+
+const WAREHOUSE_LOAD_POS := Vector3(44.8, 2.52, -124.0)
+const LOGISTICS_ZONE_RADIUS: float = 12.0
+const MAX_PENDING_ROUTINE_DOSSIERS: int = 4
+const ROUTINE_DOSSIER_INTERVAL_SEC: float = 95.0
+const URGENT_DEFER_COOLDOWN_SEC: float = 120.0
+
+## 6 Paved-Road KamAZ-65224 Logistics Hauling Routes (100% unobstructed aprons & asphalt roads)
+const LOGISTICS_MISSIONS: Array[Dictionary] = [
+	{
+		"id": "haul_port_to_wh",
+		"title": "Chở Lương Thực & Nhu Yếu Phẩm: Cảng Đất Liền -> Kho Hậu Cần",
+		"short_title": "Cảng Đất Liền -> Kho Hậu Cần",
+		"cargo_label": "Lương thực & Nhu yếu phẩm HQ-571",
+		"pickup_name": "Bến Hàng Cảng Đất Liền",
+		"pickup_pos": Vector3(-34.0, 2.85, -39.0),
+		"dropoff_name": "Kho Hậu Cần Trường Sa",
+		"dropoff_pos": Vector3(44.8, 2.52, -124.0),
+		"radius": 12.0,
+		"stock_key": "rations",
+		"stock_delta": 15,
+		"bonus_stock_key": "water",
+		"bonus_stock_delta": 6,
+		"prestige_reward": 4.0,
+		"morale_reward": 4.0,
+		"icon": "truck",
+	},
+	{
+		"id": "haul_dock_to_b147",
+		"title": "Chở Dầu DO & Phụ Tùng Kỹ Thuật: Quân Cảng -> Lữ Đoàn HQĐB 147",
+		"short_title": "Quân Cảng -> Bãi Xe HQĐB 147",
+		"cargo_label": "Phuy dầu DO & Phụ tùng kỹ thuật",
+		"pickup_name": "Sân Kỹ Thuật Quân Cảng (Khu B)",
+		"pickup_pos": Vector3(259.0, 2.85, -2.0),
+		"dropoff_name": "Bãi Xe Lữ Đoàn HQĐB 147",
+		"dropoff_pos": Vector3(212.0, 2.48, -212.0),
+		"radius": 12.0,
+		"stock_key": "fuel",
+		"stock_delta": 15,
+		"bonus_stock_key": "building_mat",
+		"bonus_stock_delta": 6,
+		"prestige_reward": 5.0,
+		"morale_reward": 3.0,
+		"icon": "fuel",
+	},
+	{
+		"id": "haul_wh_to_clinic",
+		"title": "Cấp Phát Thuốc Men & Vật Tư Y Tế: Kho Hậu Cần -> Trạm Y Tế",
+		"short_title": "Kho Hậu Cần -> Bệnh Xá Quân Dân Y",
+		"cargo_label": "Thuốc men & Vật tư y tế quân dân",
+		"pickup_name": "Kho Hậu Cần Trường Sa",
+		"pickup_pos": Vector3(44.8, 2.52, -124.0),
+		"dropoff_name": "Sân Cấp Cứu Trạm Y Tế Quân Dân Y",
+		"dropoff_pos": Vector3(-124.0, 2.52, -155.0),
+		"radius": 12.0,
+		"stock_key": "med_supplies",
+		"stock_delta": 15,
+		"bonus_stock_key": "",
+		"bonus_stock_delta": 0,
+		"prestige_reward": 4.0,
+		"morale_reward": 5.0,
+		"icon": "clinic",
+	},
+	{
+		"id": "haul_wh_to_school",
+		"title": "Chở Sách Vở & Thiết Bị: Kho Hậu Cần -> Trường Tiểu - Trung Học",
+		"short_title": "Kho Hậu Cần -> Trường Tiểu - THCS",
+		"cargo_label": "Sách giáo khoa & Thiết bị học tập",
+		"pickup_name": "Kho Hậu Cần Trường Sa",
+		"pickup_pos": Vector3(44.8, 2.52, -124.0),
+		"dropoff_name": "Cổng Trường Tiểu - Trung Học Trường Sa",
+		"dropoff_pos": Vector3(-142.0, 2.52, -224.0),
+		"radius": 12.0,
+		"stock_key": "school_culture",
+		"stock_delta": 15,
+		"bonus_stock_key": "",
+		"bonus_stock_delta": 0,
+		"prestige_reward": 4.0,
+		"morale_reward": 6.0,
+		"icon": "school",
+	},
+	{
+		"id": "haul_wh_to_cultural",
+		"title": "Chở Vật Tư & Ấn Phẩm: Kho Hậu Cần -> Nhà Văn Hóa Trường Sa",
+		"short_title": "Kho Hậu Cần -> Nhà Văn Hóa",
+		"cargo_label": "Vật tư xây dựng & Ấn phẩm văn hóa",
+		"pickup_name": "Kho Hậu Cần Trường Sa",
+		"pickup_pos": Vector3(44.8, 2.52, -124.0),
+		"dropoff_name": "Đường Mới Nhà Văn Hóa Trường Sa",
+		"dropoff_pos": Vector3(-198.0, 2.52, -218.0),
+		"radius": 12.0,
+		"stock_key": "building_mat",
+		"stock_delta": 15,
+		"bonus_stock_key": "school_culture",
+		"bonus_stock_delta": 6,
+		"prestige_reward": 4.0,
+		"morale_reward": 5.0,
+		"icon": "book",
+	},
+	{
+		"id": "haul_airlift_to_wh",
+		"title": "Tiếp Nhận Hàng Cầu Hàng Không C-295M -> Kho Hậu Cần",
+		"short_title": "Sân Đỗ C-295M -> Kho Hậu Cần",
+		"cargo_label": "Kiện hàng tiếp tế đường không C-295M",
+		"pickup_name": "Sân Đỗ C-295M · Nhà Ga Hàng Không",
+		"pickup_pos": Vector3(88.0, 2.585, -280.8),
+		"dropoff_name": "Kho Hậu Cần Trường Sa",
+		"dropoff_pos": Vector3(44.8, 2.52, -124.0),
+		"radius": 12.0,
+		"stock_key": "water",
+		"stock_delta": 15,
+		"bonus_stock_key": "med_supplies",
+		"bonus_stock_delta": 6,
+		"prestige_reward": 5.0,
+		"morale_reward": 5.0,
+		"icon": "plane",
+	},
+]
+
+const STOCK_LABELS_VI: Dictionary = {
+	"rations": "Lương thực",
+	"water": "Nước ngọt RO",
+	"fuel": "Dầu DO",
+	"med_supplies": "Quân y",
+	"building_mat": "Vật tư XD",
+	"school_culture": "Giáo dục - VH",
+}
+
+const ROUTINE_DOSSIER_TEMPLATES: Array[Dictionary] = [
+	{
+		"kind": "logistics_dispatch",
+		"category": "logistics",
+		"icon": "truck",
+		"badge": "THƯỜNG KỲ · HẬU CẦN",
+		"title": "Lệnh Điều Xe KamAZ-65224 Vận Chuyển Hàng Hậu Cần",
+		"sender": "Ban Hậu Cần - Kỹ Thuật Đảo Trường Sa",
+		"summary": "Đề nghị Thủ Trưởng Quốc Thông phê duyệt điều động xe vận tải KamAZ-65224 thực hiện chuyến hàng tiếp tế giữa Kho Hậu Cần và các phân khu trên đảo.",
+		"approve_label": "Cấp Lệnh Chạy Xe",
+		"defer_label": "Để Sau",
+	},
+	{
+		"kind": "lock_ice_fuel",
+		"category": "fishing_lock",
+		"icon": "fuel",
+		"badge": "THƯỜNG KỲ · ÂU TÀU",
+		"title": "Duyệt Hạn Mức Đá Lạnh & Dầu Diesel Cho Ngư Dân",
+		"sender": "Ban Quản Lý Âu Tàu Trường Sa",
+		"summary": "Đề nghị ký duyệt xuất cấp miễn phí nước ngọt, đá cây và dầu DO giá đất liền cho 4 tàu cá ngư dân chuẩn bị vươn khơi đánh bắt dài ngày.",
+		"approve_label": "Duyệt Cấp Đá & Dầu",
+		"defer_label": "Để Sau",
+	},
+	{
+		"kind": "berth_clearance",
+		"category": "berth",
+		"icon": "fish",
+		"badge": "THƯỜNG KỲ · CẢNG VỤ",
+		"title": "Phê Duyệt Cầu Bến Tránh Trú Gió Cho Tàu Cá",
+		"sender": "Trạm Kiểm Soát Biên Phòng & Âu Tàu",
+		"summary": "Đề nghị cấp phép ưu tiên cầu bến tránh trú gió mùa tại Âu Tàu Tây Nam và mở kênh vô tuyến hướng dẫn luồng lạch cho đội tàu cá ngoài khơi.",
+		"approve_label": "Duyệt Mở Cầu Bến",
+		"defer_label": "Để Sau",
+	},
+	{
+		"kind": "b147_drill_recon",
+		"category": "defense",
+		"icon": "radar",
+		"badge": "THƯỜNG KỲ · TÁC CHIẾN",
+		"title": "Kế Hoạch Huấn Luyện HQĐB 147 & Quét Radar Tầm Xa",
+		"sender": "Tham Mưu Trưởng · Lữ Đoàn HQĐB 147",
+		"summary": "Đề nghị phê duyệt tăng cường quét Radar tầm xa 3.1km kết hợp trực bay trinh sát CASA-212 và diễn tập cơ động Lữ đoàn HQĐB 147.",
+		"approve_label": "Duyệt Kế Hoạch",
+		"defer_label": "Để Sau",
+	},
+	{
+		"kind": "clinic_outreach",
+		"category": "clinic",
+		"icon": "clinic",
+		"badge": "THƯỜNG KỲ · QUÂN DÂN Y",
+		"title": "Kế Hoạch Khám Bệnh & Phát Thuốc Lưu Động Thị Trấn",
+		"sender": "Bác sĩ Phước · Trạm Y Tế Quân Dân Y",
+		"summary": "Đề nghị phê duyệt tổ quân y lưu động khám sức khỏe định kỳ cho bà con 11 hộ dân Thị trấn, ngư dân Âu Tàu và học sinh Trường Tiểu - Trung Học.",
+		"approve_label": "Duyệt Khám Lưu Động",
+		"defer_label": "Để Sau",
+	},
+	{
+		"kind": "infra_maintenance",
+		"category": "infra",
+		"icon": "lighthouse",
+		"badge": "THƯỜNG KỲ · KỸ THUẬT",
+		"title": "Bảo Dưỡng Điện Mặt Trời, Lọc Nước RO & Hải Đăng 30m",
+		"sender": "Tổ Kỹ Thuật Điện - Nước & Hải Đăng Trường Sa",
+		"summary": "Đề nghị phê duyệt lịch bảo dưỡng hệ thống pin mặt trời, màng lọc nước biển RO và trục quay thấu kính Fresnel Hải Đăng Trường Sa.",
+		"approve_label": "Duyệt Bảo Dưỡng",
+		"defer_label": "Để Sau",
+	},
+]
 
 const GARRISON_ORDERS: Array[Dictionary] = [
 	{
@@ -87,9 +285,9 @@ var civic_tasks: Array[Dictionary] = [
 	{
 		"id": "visit_school_clinic",
 		"icon": "school",
-		"title": "Thăm Lớp Học Tiểu Học & Trạm Y Tế Quân Dân Y",
+		"title": "Thăm Trường Tiểu - Trung Học & Trạm Y Tế Quân Dân Y",
 		"giver": "Thầy giáo Trần Minh Khôi & Bác sĩ Phước",
-		"desc": "Ghé thăm lớp học các em nhỏ Trường Sa (-142, -230) và kiểm tra thuốc men tại Trạm Y tế.",
+		"desc": "Ghé thăm lớp học các em nhỏ Trường Tiểu - Trung Học Trường Sa (-142, -230) và kiểm tra thuốc men tại Trạm Y tế.",
 		"pos": Vector3(-142.0, 2.65, -230.0),
 		"reward": "+4 Uy tín · +6 QĐ",
 		"status": "active",
@@ -131,11 +329,45 @@ var _dk1_heli: Node = null
 var _c295_transport: Node = null
 var _c295_aewc: Node = null
 var _fleet_cmd_mgr: Node = null
+var _c4isr_ref: Node = null
 var _empty_wp_hq179: Array[Vector2] = []
 var _empty_wp_csb8002: Array[Vector2] = []
 var _empty_wp_kilo636: Array[Vector2] = []
 var _empty_fleet_waypoints: Dictionary = {}
 var _last_urgent_supply_day: int = -1
+
+# --- Logistics 6-Route Hauling State Machine (IDLE -> TO_PICKUP -> TO_DROPOFF -> COMPLETE) ---
+var _logistics_active_id: String = ""
+var _logistics_stage: String = "IDLE"
+var _logistics_cargo_loaded: bool = false
+var logistics_completed_count: int = 0
+var _logistics_completed_ids: Array[String] = []
+var _logistics_mission_cursor: int = 0
+var _logistics_last_completed_id: String = ""
+var _cached_active_mission: Dictionary = {}
+var _empty_logistics_dict: Dictionary = {}
+var _cached_zone_result: Dictionary = {
+	"can_load": false,
+	"can_unload": false,
+	"mission": {},
+	"prompt": "",
+	"button_label": "",
+}
+var _cached_load_prompt: String = ""
+var _cached_unload_prompt: String = ""
+
+# --- 2-Tier Official Approval Queue State (Tier 1 Live Urgent + Tier 2 Periodic Routine max 4) ---
+var _routine_dossiers: Array[Dictionary] = []
+var _routine_seq: int = 1
+var _routine_template_cursor: int = 0
+var _routine_spawn_timer: float = 0.0
+var _approval_elapsed: float = 0.0
+var _approval_poll_accum: float = 0.0
+var _last_emitted_pending: int = -1
+var _last_emitted_urgent: int = -1
+var approvals_completed_count: int = 0
+var _deferred_urgent_until: Dictionary = {}
+var _deferred_urgent_tokens: Dictionary = {}
 
 
 func _ready() -> void:
@@ -144,17 +376,54 @@ func _ready() -> void:
 		"csb8002": _empty_wp_csb8002,
 		"kilo636": _empty_wp_kilo636,
 	}
+	_cached_zone_result["mission"] = _empty_logistics_dict
+	_seed_initial_routine_dossiers()
+	call_deferred("_connect_life_event_signals")
+
+
+func _connect_life_event_signals() -> void:
+	if IslandLifeEvents != null and is_instance_valid(IslandLifeEvents):
+		if IslandLifeEvents.has_signal("life_data_changed") and not IslandLifeEvents.is_connected("life_data_changed", _on_life_events_changed):
+			IslandLifeEvents.connect("life_data_changed", _on_life_events_changed)
+		if IslandLifeEvents.has_signal("medevac_stage_changed") and not IslandLifeEvents.is_connected("medevac_stage_changed", _on_life_events_stage_changed):
+			IslandLifeEvents.connect("medevac_stage_changed", _on_life_events_stage_changed)
+		if IslandLifeEvents.has_signal("storm_stage_changed") and not IslandLifeEvents.is_connected("storm_stage_changed", _on_life_events_stage_changed):
+			IslandLifeEvents.connect("storm_stage_changed", _on_life_events_stage_changed)
+	_sync_approval_counts_if_changed(true)
+
+
+func _on_life_events_changed() -> void:
+	_sync_approval_counts_if_changed(true)
+
+
+func _on_life_events_stage_changed(_stage: int, _label: String) -> void:
+	_sync_approval_counts_if_changed(true)
 
 
 func _exit_tree() -> void:
 	if _fleet_cmd_mgr != null and is_instance_valid(_fleet_cmd_mgr):
 		if _fleet_cmd_mgr.has_signal("fleet_command_changed") and _fleet_cmd_mgr.is_connected("fleet_command_changed", _on_fleet_command_changed):
 			_fleet_cmd_mgr.disconnect("fleet_command_changed", _on_fleet_command_changed)
+	if IslandLifeEvents != null and is_instance_valid(IslandLifeEvents):
+		if IslandLifeEvents.has_signal("life_data_changed") and IslandLifeEvents.is_connected("life_data_changed", _on_life_events_changed):
+			IslandLifeEvents.disconnect("life_data_changed", _on_life_events_changed)
+		if IslandLifeEvents.has_signal("medevac_stage_changed") and IslandLifeEvents.is_connected("medevac_stage_changed", _on_life_events_stage_changed):
+			IslandLifeEvents.disconnect("medevac_stage_changed", _on_life_events_stage_changed)
+		if IslandLifeEvents.has_signal("storm_stage_changed") and IslandLifeEvents.is_connected("storm_stage_changed", _on_life_events_stage_changed):
+			IslandLifeEvents.disconnect("storm_stage_changed", _on_life_events_stage_changed)
 	_fleet_cmd_mgr = null
+	_c4isr_ref = null
 	_empty_wp_hq179.clear()
 	_empty_wp_csb8002.clear()
 	_empty_wp_kilo636.clear()
 	_empty_fleet_waypoints.clear()
+	_logistics_completed_ids.clear()
+	_cached_active_mission.clear()
+	_cached_zone_result.clear()
+	_empty_logistics_dict.clear()
+	_routine_dossiers.clear()
+	_deferred_urgent_until.clear()
+	_deferred_urgent_tokens.clear()
 	_marine_base = null
 	_living_ai = null
 	_island_traffic = null
@@ -315,6 +584,20 @@ func _process(delta: float) -> void:
 		active_garrison_timer = maxf(0.0, active_garrison_timer - delta)
 		if active_garrison_timer <= 0.0 and not active_garrison_order.is_empty():
 			clear_garrison_order()
+
+	# Zero-allocation steady-state timers for periodic routine dossiers & live urgent badge sync
+	_approval_elapsed += delta
+	var gameplay_live := (GameState == null) or (not GameState.title_screen_open and not GameState.cinematic_playing)
+	if gameplay_live:
+		if _routine_dossiers.size() < MAX_PENDING_ROUTINE_DOSSIERS:
+			_routine_spawn_timer += delta
+			if _routine_spawn_timer >= ROUTINE_DOSSIER_INTERVAL_SEC:
+				_routine_spawn_timer = 0.0
+				_spawn_next_routine_dossier(true)
+		_approval_poll_accum += delta
+		if _approval_poll_accum >= 1.0:
+			_approval_poll_accum = 0.0
+			_sync_approval_counts_if_changed(false)
 
 
 func play_sonar_ping() -> void:
@@ -969,3 +1252,1050 @@ func complete_civic_task(task_id: String) -> bool:
 			civic_tasks_changed.emit()
 			return true
 	return false
+
+
+# ==============================================================================
+# LOGISTICS WAREHOUSE 6-ROUTE KAMAZ-65224 HAULING SYSTEM (REQ #9)
+# State machine: IDLE -> TO_PICKUP -> TO_DROPOFF -> COMPLETE
+# ==============================================================================
+func get_logistics_missions_catalog() -> Array[Dictionary]:
+	return LOGISTICS_MISSIONS
+
+
+func _find_logistics_mission_def(mission_id: String) -> Dictionary:
+	for m: Dictionary in LOGISTICS_MISSIONS:
+		if str(m["id"]) == mission_id:
+			return m
+	return {}
+
+
+func _pick_recommended_logistics_mission_id() -> String:
+	var best_id := str(LOGISTICS_MISSIONS[_logistics_mission_cursor % LOGISTICS_MISSIONS.size()]["id"])
+	if GameState == null:
+		_logistics_mission_cursor += 1
+		return best_id
+	var lowest_val := 101
+	var found_lowest := false
+	var n := LOGISTICS_MISSIONS.size()
+	for offset in range(n):
+		var idx := (_logistics_mission_cursor + offset) % n
+		var m := LOGISTICS_MISSIONS[idx]
+		var mid := str(m["id"])
+		if mid == _logistics_last_completed_id and n > 1:
+			continue
+		var sk := str(m["stock_key"])
+		var sval := GameState.get_warehouse_stock(sk)
+		if not found_lowest or sval < lowest_val:
+			lowest_val = sval
+			best_id = mid
+			found_lowest = true
+	_logistics_mission_cursor = (_logistics_mission_cursor + 1) % n
+	return best_id
+
+
+func _rebuild_cached_active_mission() -> void:
+	if _logistics_stage == "IDLE" or _logistics_active_id.is_empty():
+		_cached_active_mission.clear()
+		_cached_load_prompt = ""
+		_cached_unload_prompt = ""
+		return
+	var m := _find_logistics_mission_def(_logistics_active_id)
+	if m.is_empty():
+		_logistics_active_id = ""
+		_logistics_stage = "IDLE"
+		_logistics_cargo_loaded = false
+		_cached_active_mission.clear()
+		_cached_load_prompt = ""
+		_cached_unload_prompt = ""
+		return
+	var p_pos: Vector3 = m["pickup_pos"] as Vector3
+	var d_pos: Vector3 = m["dropoff_pos"] as Vector3
+	var is_pickup := (_logistics_stage == "TO_PICKUP")
+	var cargo_lbl := str(m["cargo_label"])
+	_cached_active_mission["id"] = str(m["id"])
+	_cached_active_mission["title"] = str(m["title"])
+	_cached_active_mission["short_title"] = str(m["short_title"])
+	_cached_active_mission["cargo_label"] = cargo_lbl
+	_cached_active_mission["stage"] = _logistics_stage
+	_cached_active_mission["pickup_pos"] = p_pos
+	_cached_active_mission["dropoff_pos"] = d_pos
+	_cached_active_mission["target_pos"] = p_pos if is_pickup else d_pos
+	_cached_active_mission["pickup_name"] = str(m["pickup_name"])
+	_cached_active_mission["dropoff_name"] = str(m["dropoff_name"])
+	_cached_active_mission["target_name"] = str(m["pickup_name"]) if is_pickup else str(m["dropoff_name"])
+	_cached_active_mission["radius"] = float(m.get("radius", LOGISTICS_ZONE_RADIUS))
+	_cached_active_mission["stock_key"] = str(m["stock_key"])
+	_cached_active_mission["stock_delta"] = int(m.get("stock_delta", 15))
+	_cached_active_mission["cargo_loaded"] = _logistics_cargo_loaded
+	_cached_active_mission["icon"] = str(m.get("icon", "truck"))
+	_cached_load_prompt = "[E] Xếp hàng lên KamAZ: %s" % cargo_lbl
+	_cached_unload_prompt = "[E] Dỡ hàng bàn giao: %s" % cargo_lbl
+
+
+func _clear_logistics_gps_if_ours() -> void:
+	if GameState != null and GameState.gps_active:
+		if GameState.gps_label.begins_with("[XẾP HÀNG]") or GameState.gps_label.begins_with("[DỠ HÀNG]"):
+			GameState.clear_gps_pin()
+
+
+func start_logistics_mission(mission_id: String = "") -> Dictionary:
+	var target_id := mission_id.strip_edges()
+	if target_id.is_empty():
+		target_id = _pick_recommended_logistics_mission_id()
+	var m := _find_logistics_mission_def(target_id)
+	if m.is_empty():
+		m = LOGISTICS_MISSIONS[0]
+		target_id = str(m["id"])
+
+	_logistics_active_id = target_id
+	_logistics_stage = "TO_PICKUP"
+	_logistics_cargo_loaded = false
+	_rebuild_cached_active_mission()
+
+	var pickup_name := str(m["pickup_name"])
+	var pickup_pos: Vector3 = m["pickup_pos"] as Vector3
+	if GameState != null:
+		GameState.set_gps_pin("[XẾP HÀNG] %s" % pickup_name, pickup_pos, "truck")
+
+	var state := get_active_logistics_mission()
+	var msg := "[HẬU CẦN · KAMAZ] Nhận lệnh vận chuyển: %s. Lái xe KamAZ-65224 tới %s theo GPS để xếp hàng!" % [
+		str(m["short_title"]),
+		pickup_name,
+	]
+	logistics_mission_changed.emit(state)
+	command_announced.emit(msg)
+	var out := state.duplicate()
+	out["ok"] = true
+	out["mission"] = state
+	out["toast"] = msg
+	return out
+
+
+func complete_logistics_pickup() -> Dictionary:
+	if _logistics_stage != "TO_PICKUP" or _logistics_active_id.is_empty():
+		return {
+			"ok": false,
+			"stage": _logistics_stage,
+			"toast": "[HẬU CẦN] Hiện không có chuyến hàng nào đang chờ xếp lên xe KamAZ-65224.",
+		}
+	var m := _find_logistics_mission_def(_logistics_active_id)
+	if m.is_empty():
+		cancel_logistics_mission()
+		return {"ok": false, "stage": "IDLE", "toast": "[HẬU CẦN] Không tìm thấy lộ trình vận chuyển hợp lệ."}
+
+	_logistics_stage = "TO_DROPOFF"
+	_logistics_cargo_loaded = true
+	_rebuild_cached_active_mission()
+
+	var dropoff_name := str(m["dropoff_name"])
+	var dropoff_pos: Vector3 = m["dropoff_pos"] as Vector3
+	var cargo_lbl := str(m["cargo_label"])
+	if GameState != null:
+		GameState.set_gps_pin("[DỠ HÀNG] %s" % dropoff_name, dropoff_pos, "warehouse")
+
+	var state := get_active_logistics_mission()
+	var msg := "[HẬU CẦN · XẾP HÀNG] Đã xếp '%s' lên thùng xe KamAZ-65224! Đưa hàng tới %s theo GPS." % [
+		cargo_lbl,
+		dropoff_name,
+	]
+	logistics_mission_changed.emit(state)
+	command_announced.emit(msg)
+	var out := state.duplicate()
+	out["ok"] = true
+	out["mission"] = state
+	out["toast"] = msg
+	return out
+
+
+func complete_logistics_dropoff() -> Dictionary:
+	if _logistics_stage != "TO_DROPOFF" or _logistics_active_id.is_empty():
+		return {
+			"ok": false,
+			"stage": _logistics_stage,
+			"toast": "[HẬU CẦN] Thùng xe KamAZ-65224 chưa có kiện hàng cần bàn giao.",
+		}
+	var m := _find_logistics_mission_def(_logistics_active_id)
+	if m.is_empty():
+		cancel_logistics_mission()
+		return {"ok": false, "stage": "IDLE", "toast": "[HẬU CẦN] Không tìm thấy lộ trình vận chuyển hợp lệ."}
+
+	var mid := str(m["id"])
+	var cargo_lbl := str(m["cargo_label"])
+	var dropoff_name := str(m["dropoff_name"])
+	var stock_key := str(m["stock_key"])
+	var stock_delta := int(m.get("stock_delta", 15))
+	var bonus_key := str(m.get("bonus_stock_key", ""))
+	var bonus_delta := int(m.get("bonus_stock_delta", 0))
+	var p_rew := float(m.get("prestige_reward", 4.0))
+	var m_rew := float(m.get("morale_reward", 4.0))
+
+	var new_stock := 100
+	if GameState != null:
+		new_stock = GameState.add_warehouse_stock(stock_key, stock_delta)
+		if not bonus_key.is_empty() and bonus_delta != 0:
+			GameState.add_warehouse_stock(bonus_key, bonus_delta)
+		if mid == "haul_wh_to_clinic":
+			GameState.add_inventory("med_kits", 1)
+		elif mid == "haul_port_to_wh":
+			GameState.add_inventory("fresh_veg", 1)
+		GameState.add_prestige(p_rew)
+		GameState.add_morale(m_rew)
+
+	logistics_completed_count += 1
+	_logistics_last_completed_id = mid
+	if not _logistics_completed_ids.has(mid):
+		_logistics_completed_ids.append(mid)
+	_clear_logistics_gps_if_ours()
+
+	var stock_vi := str(STOCK_LABELS_VI.get(stock_key, stock_key))
+	var msg := "[HẬU CẦN · HOÀN THÀNH] Đã bàn giao '%s' tại %s! Kho %s +%d%% (%d%%) · +%.0f Uy tín · +%.0f Quân Dân." % [
+		cargo_lbl,
+		dropoff_name,
+		stock_vi,
+		stock_delta,
+		new_stock,
+		p_rew,
+		m_rew,
+	]
+
+	var complete_state: Dictionary = {
+		"ok": true,
+		"completed": true,
+		"id": mid,
+		"title": str(m["title"]),
+		"short_title": str(m["short_title"]),
+		"cargo_label": cargo_lbl,
+		"stage": "COMPLETE",
+		"pickup_pos": m["pickup_pos"] as Vector3,
+		"dropoff_pos": m["dropoff_pos"] as Vector3,
+		"target_pos": m["dropoff_pos"] as Vector3,
+		"pickup_name": str(m["pickup_name"]),
+		"dropoff_name": dropoff_name,
+		"radius": float(m.get("radius", LOGISTICS_ZONE_RADIUS)),
+		"stock_key": stock_key,
+		"stock_delta": stock_delta,
+		"stock_value": new_stock,
+		"cargo_loaded": false,
+		"prestige_delta": p_rew,
+		"morale_delta": m_rew,
+		"completed_count": logistics_completed_count,
+		"toast": msg,
+	}
+
+	_logistics_active_id = ""
+	_logistics_stage = "IDLE"
+	_logistics_cargo_loaded = false
+	_rebuild_cached_active_mission()
+
+	logistics_mission_changed.emit(complete_state)
+	command_announced.emit(msg)
+	_sync_approval_counts_if_changed(true)
+	return complete_state
+
+
+func cancel_logistics_mission() -> void:
+	if _logistics_stage == "IDLE" and _logistics_active_id.is_empty():
+		return
+	_clear_logistics_gps_if_ours()
+	_logistics_active_id = ""
+	_logistics_stage = "IDLE"
+	_logistics_cargo_loaded = false
+	_rebuild_cached_active_mission()
+	logistics_mission_changed.emit({})
+	command_announced.emit("[HẬU CẦN] Đã hủy chuyến vận chuyển KamAZ-65224 hiện tại.")
+
+
+func get_active_logistics_mission() -> Dictionary:
+	if _logistics_stage == "IDLE" or _logistics_active_id.is_empty() or _cached_active_mission.is_empty():
+		return {}
+	return _cached_active_mission.duplicate()
+
+
+func check_truck_logistics_zone(truck_pos: Vector3) -> Dictionary:
+	# Zero-allocation steady-state check (safe for per-frame or 4-10 Hz VehicleHUD polling!)
+	if _logistics_stage == "IDLE" or _logistics_active_id.is_empty() or _cached_active_mission.is_empty():
+		_cached_zone_result["can_load"] = false
+		_cached_zone_result["can_unload"] = false
+		_cached_zone_result["mission"] = _empty_logistics_dict
+		_cached_zone_result["prompt"] = ""
+		_cached_zone_result["button_label"] = ""
+		return _cached_zone_result
+
+	var tpos: Vector3 = _cached_active_mission["target_pos"] as Vector3
+	var rad: float = float(_cached_active_mission["radius"])
+	var dx := truck_pos.x - tpos.x
+	var dz := truck_pos.z - tpos.z
+	var dy := absf(truck_pos.y - tpos.y)
+	var in_zone := (dx * dx + dz * dz <= rad * rad) and (dy <= 4.5)
+
+	_cached_zone_result["mission"] = _cached_active_mission
+	if in_zone and _logistics_stage == "TO_PICKUP":
+		_cached_zone_result["can_load"] = true
+		_cached_zone_result["can_unload"] = false
+		_cached_zone_result["prompt"] = _cached_load_prompt
+		_cached_zone_result["button_label"] = "Xếp Hàng"
+	elif in_zone and _logistics_stage == "TO_DROPOFF":
+		_cached_zone_result["can_load"] = false
+		_cached_zone_result["can_unload"] = true
+		_cached_zone_result["prompt"] = _cached_unload_prompt
+		_cached_zone_result["button_label"] = "Dỡ Hàng"
+	else:
+		_cached_zone_result["can_load"] = false
+		_cached_zone_result["can_unload"] = false
+		_cached_zone_result["prompt"] = ""
+		_cached_zone_result["button_label"] = ""
+	return _cached_zone_result
+
+
+func perform_truck_cargo_op(truck_pos: Vector3) -> Dictionary:
+	var zone := check_truck_logistics_zone(truck_pos)
+	if bool(zone.get("can_load", false)):
+		return complete_logistics_pickup()
+	if bool(zone.get("can_unload", false)):
+		return complete_logistics_dropoff()
+	if _logistics_stage == "IDLE" or _cached_active_mission.is_empty():
+		var idle_msg := "[HẬU CẦN] Chưa có lệnh vận chuyển. Hãy mở Tablet -> Phê Duyệt để nhận chuyến hàng KamAZ-65224!"
+		command_announced.emit(idle_msg)
+		return {"ok": false, "toast": idle_msg}
+	var tpos: Vector3 = _cached_active_mission["target_pos"] as Vector3
+	var dist_m := Vector2(truck_pos.x - tpos.x, truck_pos.z - tpos.z).length()
+	var tname := str(_cached_active_mission.get("target_name", "điểm tập kết"))
+	var verb := "xếp hàng" if _logistics_stage == "TO_PICKUP" else "dỡ hàng"
+	var far_msg := "[HẬU CẦN] Hãy lái xe KamAZ-65224 tới gần %s (còn %.0fm) để %s!" % [tname, dist_m, verb]
+	command_announced.emit(far_msg)
+	return {"ok": false, "distance_m": dist_m, "toast": far_msg}
+
+
+# ==============================================================================
+# 2-TIER OFFICIAL APPROVAL QUEUE (REQ #10)
+# Tier 1: Live Urgent (always pinned at top, dynamically synthesized)
+# Tier 2: Periodic Routine Official Dossiers (capped at MAX_PENDING_ROUTINE_DOSSIERS = 4)
+# ==============================================================================
+func _resolve_c4isr_network() -> Node:
+	if _c4isr_ref != null and is_instance_valid(_c4isr_ref):
+		return _c4isr_ref
+	var tree := get_tree()
+	if tree != null:
+		var found := tree.get_first_node_in_group("airspace_c4isr_network")
+		if found != null and is_instance_valid(found):
+			_c4isr_ref = found
+			return _c4isr_ref
+	return null
+
+
+func _is_urgent_deferred(urgent_id: String, token: String) -> bool:
+	if not _deferred_urgent_until.has(urgent_id):
+		return false
+	var saved_tok := str(_deferred_urgent_tokens.get(urgent_id, ""))
+	if saved_tok != token:
+		return false
+	return _approval_elapsed < float(_deferred_urgent_until[urgent_id])
+
+
+func _is_offshore_rescue_pending() -> bool:
+	if IslandLifeEvents == null or not is_instance_valid(IslandLifeEvents):
+		return false
+	for s: Dictionary in IslandLifeEvents.civic_situations:
+		if str(s.get("id", "")) == "boat_rescue_choice":
+			return not bool(s.get("done", false))
+	return false
+
+
+func _has_live_c4isr_urgent_packet() -> bool:
+	var c4 := _resolve_c4isr_network()
+	if c4 == null or not c4.has_method("get_latest_hq_packet"):
+		return false
+	var pkt_v: Variant = c4.call("get_latest_hq_packet")
+	if not (pkt_v is Dictionary):
+		return false
+	var pkt := pkt_v as Dictionary
+	if not bool(pkt.get("has_packet", false)) or bool(pkt.get("resolved", false)):
+		return false
+	if not str(pkt.get("assigned_action", "")).is_empty():
+		return false
+	var tid := str(pkt.get("track_id", ""))
+	if tid.is_empty():
+		return false
+	if c4.has_method("is_track_active") and not bool(c4.call("is_track_active", tid)):
+		return false
+	var tok := str(pkt.get("packet_id", tid))
+	return not _is_urgent_deferred("urgent_c4isr", tok)
+
+
+func _compute_urgent_count_zero_alloc() -> int:
+	var c := 0
+	if IslandLifeEvents != null and is_instance_valid(IslandLifeEvents):
+		if IslandLifeEvents.has_active_medevac():
+			if not _deferred_urgent_until.has("urgent_medevac") or not _is_urgent_deferred("urgent_medevac", "%d_%d" % [IslandLifeEvents.medevac_case_index, IslandLifeEvents.medevac_completed_count]):
+				c += 1
+		if IslandLifeEvents.storm_stage == 1 or IslandLifeEvents.storm_stage == 2:
+			if not IslandLifeEvents.storm_prep_boats:
+				if not _deferred_urgent_until.has("urgent_storm_shelter_boats") or not _is_urgent_deferred("urgent_storm_shelter_boats", str(IslandLifeEvents.storm_completed_count)):
+					c += 1
+			if not IslandLifeEvents.storm_prep_roofs:
+				if not _deferred_urgent_until.has("urgent_storm_brace_roofs") or not _is_urgent_deferred("urgent_storm_brace_roofs", str(IslandLifeEvents.storm_completed_count)):
+					c += 1
+			if not IslandLifeEvents.storm_prep_rescue:
+				if not _deferred_urgent_until.has("urgent_storm_rescue_standby") or not _is_urgent_deferred("urgent_storm_rescue_standby", str(IslandLifeEvents.storm_completed_count)):
+					c += 1
+		if _is_offshore_rescue_pending():
+			if not _deferred_urgent_until.has("urgent_offshore_rescue") or not _is_urgent_deferred("urgent_offshore_rescue", "qng918"):
+				c += 1
+	if _has_live_c4isr_urgent_packet():
+		c += 1
+	return c
+
+
+func _sync_approval_counts_if_changed(force_emit: bool = false) -> void:
+	var urgent := _compute_urgent_count_zero_alloc()
+	var pending := urgent + _routine_dossiers.size()
+	if force_emit or pending != _last_emitted_pending or urgent != _last_emitted_urgent:
+		_last_emitted_pending = pending
+		_last_emitted_urgent = urgent
+		approvals_changed.emit(pending, urgent)
+
+
+func get_approval_counts() -> Dictionary:
+	var urgent := _compute_urgent_count_zero_alloc()
+	var routine := _routine_dossiers.size()
+	return {
+		"pending": urgent + routine,
+		"urgent": urgent,
+		"routine": routine,
+	}
+
+
+func get_pending_approvals() -> Array[Dictionary]:
+	var result: Array[Dictionary] = []
+
+	# ---- TIER 1: LIVE URGENT (ALWAYS PINNED AT TOP) ----
+	if IslandLifeEvents != null and is_instance_valid(IslandLifeEvents):
+		# 1A. C-295M MEDEVAC Airlift
+		if IslandLifeEvents.has_active_medevac():
+			var med_tok := "%d_%d" % [IslandLifeEvents.medevac_case_index, IslandLifeEvents.medevac_completed_count]
+			if not _is_urgent_deferred("urgent_medevac", med_tok):
+				var patient := IslandLifeEvents.get_medevac_patient_label()
+				result.append({
+					"id": "urgent_medevac",
+					"tier": 1,
+					"urgent": true,
+					"category": "medevac",
+					"icon": "sos",
+					"badge": "KHẨN CẤP · MEDEVAC",
+					"title": "Duyệt Bay Cấp Cứu Đường Không C-295M",
+					"sender": "Trạm Y Tế Quân Dân Y & Nhà Ga Hàng Không",
+					"summary": "Bệnh nhân: %s. Đề nghị Thủ Trưởng Quốc Thông ký lệnh chuyển tuyến khẩn lên phi cơ C-295M 8901 bay về đất liền!" % patient,
+					"approve_label": "Duyệt Bay MEDEVAC",
+					"defer_label": "Tạm Hoãn",
+					"actions": [
+						{"id": "approve", "label": "Duyệt Bay MEDEVAC"},
+					],
+					"meta": {"token": med_tok, "patient": patient},
+				})
+
+	# 1B. C4ISR Airspace / Radar Alert Packet
+	var c4 := _resolve_c4isr_network()
+	if c4 != null and c4.has_method("get_latest_hq_packet"):
+		var pkt_v: Variant = c4.call("get_latest_hq_packet")
+		if pkt_v is Dictionary:
+			var pkt := pkt_v as Dictionary
+			var tid := str(pkt.get("track_id", ""))
+			var has_pkt := (
+				bool(pkt.get("has_packet", false))
+				and not bool(pkt.get("resolved", false))
+				and str(pkt.get("assigned_action", "")).is_empty()
+				and not tid.is_empty()
+				and (not c4.has_method("is_track_active") or bool(c4.call("is_track_active", tid)))
+			)
+			if has_pkt:
+				var c4_tok := str(pkt.get("packet_id", tid))
+				if not _is_urgent_deferred("urgent_c4isr", c4_tok):
+					var cs := str(pkt.get("callsign", tid))
+					var dom := str(pkt.get("domain", "AIR"))
+					var ttype := str(pkt.get("type", ""))
+					var det_by := str(pkt.get("detected_by", "RADAR ĐẢO"))
+					var sum_vi := str(pkt.get("summary_vi", "Phát hiện mục tiêu lạ tiếp cận vùng trời/vùng biển Trường Sa."))
+					var primary_act := "handoff_s400"
+					var primary_lbl := "Bàn Giao S-400"
+					var actions_arr: Array[Dictionary] = []
+					if ttype == "CIVIL-UNID":
+						primary_act = "verify_civil_atc"
+						primary_lbl = "Xác Minh IFF (ATC)"
+						actions_arr = [
+							{"id": "verify_civil_atc", "label": "Xác Minh IFF (ATC)"},
+							{"id": "scramble_aewc", "label": "Cất Cánh AEW&C"},
+						]
+					elif dom == "SEA":
+						primary_act = "intercept_csb8002"
+						primary_lbl = "Cử CSB 8002 Ngăn Chặn"
+						actions_arr = [
+							{"id": "intercept_csb8002", "label": "Cử CSB 8002 Ngăn Chặn"},
+							{"id": "handoff_bastion", "label": "Bàn Giao Bastion-P"},
+						]
+					else:
+						primary_act = "handoff_s400"
+						primary_lbl = "Bàn Giao S-400"
+						actions_arr = [
+							{"id": "handoff_s400", "label": "Bàn Giao S-400"},
+							{"id": "scramble_aewc", "label": "Cất Cánh AEW&C"},
+						]
+					result.append({
+						"id": "urgent_c4isr",
+						"tier": 1,
+						"urgent": true,
+						"category": "c4isr",
+						"icon": "radar",
+						"badge": "KHẨN CẤP · C4ISR",
+						"title": "Báo Cáo Mục Tiêu: %s (%s)" % [cs, dom],
+						"sender": "Hầm Cảnh Báo Sớm AEW&C (P5) · %s" % det_by,
+						"summary": sum_vi,
+						"approve_label": primary_lbl,
+						"defer_label": "Tạm Hoãn",
+						"actions": actions_arr,
+						"meta": {
+							"token": c4_tok,
+							"track_id": tid,
+							"domain": dom,
+							"track_type": ttype,
+							"default_action": primary_act,
+						},
+					})
+
+	# 1C. Storm Preparedness Directives (Stage 1 & 2)
+	if IslandLifeEvents != null and is_instance_valid(IslandLifeEvents):
+		if IslandLifeEvents.storm_stage == 1 or IslandLifeEvents.storm_stage == 2:
+			var st_tok := "%d" % IslandLifeEvents.storm_completed_count
+			if not IslandLifeEvents.storm_prep_boats and not _is_urgent_deferred("urgent_storm_shelter_boats", st_tok):
+				result.append({
+					"id": "urgent_storm_shelter_boats",
+					"tier": 1,
+					"urgent": true,
+					"category": "storm",
+					"icon": "storm",
+					"badge": "KHẨN CẤP · PHÒNG BÃO",
+					"title": "Lệnh Gọi 4 Tàu Cá Vào Âu Tàu Tránh Bão",
+					"sender": "Trạm Khí Tượng Thủy Văn Trường Sa",
+					"summary": "Áp suất giảm nhanh, bão nhiệt đới tiến sát đảo! Đề nghị phát còi gọi toàn bộ tàu cá ngoài khơi vào Âu Tàu neo đậu an toàn.",
+					"approve_label": "Gọi Tàu Vào Âu",
+					"defer_label": "Tạm Hoãn",
+					"actions": [{"id": "shelter_boats", "label": "Gọi Tàu Vào Âu"}],
+					"meta": {"token": st_tok, "prep_id": "shelter_boats"},
+				})
+			if not IslandLifeEvents.storm_prep_roofs and not _is_urgent_deferred("urgent_storm_brace_roofs", st_tok):
+				result.append({
+					"id": "urgent_storm_brace_roofs",
+					"tier": 1,
+					"urgent": true,
+					"category": "storm",
+					"icon": "shield",
+					"badge": "KHẨN CẤP · PHÒNG BÃO",
+					"title": "Điều Lữ Đoàn HQĐB 147 Chằng Chống Nhà Dân",
+					"sender": "Ban Chỉ Huy Phòng Chống Thiên Tai Đảo",
+					"summary": "Đề nghị điều động chiến sĩ Lữ đoàn HQĐB 147 tỏa sang Thị trấn hỗ trợ bà con gia cố mái ngói và cửa sổ trước khi tâm bão đổ bộ.",
+					"approve_label": "Điều HQĐB 147",
+					"defer_label": "Tạm Hoãn",
+					"actions": [{"id": "brace_roofs", "label": "Điều HQĐB 147"}],
+					"meta": {"token": st_tok, "prep_id": "brace_roofs"},
+				})
+			if not IslandLifeEvents.storm_prep_rescue and not _is_urgent_deferred("urgent_storm_rescue_standby", st_tok):
+				result.append({
+					"id": "urgent_storm_rescue_standby",
+					"tier": 1,
+					"urgent": true,
+					"category": "storm",
+					"icon": "csb",
+					"badge": "KHẨN CẤP · CỨU HỘ BÃO",
+					"title": "Cử CSB 8002 & Trực Thăng SAR Ứng Trực Cứu Hộ",
+					"sender": "Sở Chỉ Huy Cứu Hộ Hàng Hải Trường Sa",
+					"summary": "Đề nghị phê duyệt lệnh xuất kích ứng trực cho tàu Cảnh sát biển CSB 8002 và trực thăng SAR sẵn sàng cứu nạn trong mưa bão.",
+					"approve_label": "Cử CSB 8002 & SAR",
+					"defer_label": "Tạm Hoãn",
+					"actions": [{"id": "rescue_standby", "label": "Cử CSB 8002 & SAR"}],
+					"meta": {"token": st_tok, "prep_id": "rescue_standby"},
+				})
+
+		# 1D. Fishing Vessel QNg-918 Offshore Distress Rescue
+		if _is_offshore_rescue_pending() and not _is_urgent_deferred("urgent_offshore_rescue", "qng918"):
+			result.append({
+				"id": "urgent_offshore_rescue",
+				"tier": 1,
+				"urgent": true,
+				"category": "rescue",
+				"icon": "sos",
+				"badge": "KHẨN CẤP · SOS NGƯ DÂN",
+				"title": "Tín Hiệu SOS Tàu Cá QNg-918 Hỏng Máy Ngoài Khơi",
+				"sender": "Đài Thông Tin Duyên Hải Trường Sa (-480, 140)",
+				"summary": "Tàu cá QNg-918 báo hỏng trục chân vịt cách đảo về phía Tây Nam! Đề nghị Thủ Trưởng duyệt cử CSB 8002 & Trực thăng SAR đi cứu hộ ngay.",
+				"approve_label": "Cử CSB 8002 Cứu Hộ",
+				"defer_label": "Tạm Hoãn",
+				"actions": [
+					{"id": "fleet", "label": "Cử CSB 8002 Cứu Hộ"},
+					{"id": "self", "label": "Ghim GPS Tự Lái Ra Cứu"},
+				],
+				"meta": {"token": "qng918", "pos": Vector3(-480.0, 0.0, 140.0)},
+			})
+
+	# ---- TIER 2: PERIODIC ROUTINE OFFICIAL DOSSIERS (CAPPED AT MAX 4) ----
+	for rd: Dictionary in _routine_dossiers:
+		result.append(rd.duplicate(true))
+
+	return result
+
+
+func approve_dossier(id: String, action: String = "approve") -> Dictionary:
+	var clean_id := id.strip_edges()
+	var clean_action := action.strip_edges().to_lower()
+	if clean_action.is_empty():
+		clean_action = "approve"
+
+	# ---- TIER 1 LIVE URGENT HANDLERS ----
+	if clean_id == "urgent_medevac":
+		if IslandLifeEvents == null or not is_instance_valid(IslandLifeEvents):
+			return _approval_result(false, clean_id, clean_action, 1, "[PHÊ DUYỆT] Hệ thống MEDEVAC chưa sẵn sàng.")
+		_deferred_urgent_until.erase("urgent_medevac")
+		var res := IslandLifeEvents.confirm_medevac_transfer("tablet")
+		_sync_approval_counts_if_changed(true)
+		return _approval_result(bool(res.get("ok", true)), clean_id, clean_action, 1, str(res.get("toast", "")))
+
+	if clean_id == "urgent_c4isr":
+		var c4 := _resolve_c4isr_network()
+		if c4 == null or not c4.has_method("approve_hq_response"):
+			return _approval_result(false, clean_id, clean_action, 1, "[PHÊ DUYỆT] Mạng C4ISR chưa sẵn sàng tiếp nhận lệnh.")
+		var pkt_v: Variant = c4.call("get_latest_hq_packet") if c4.has_method("get_latest_hq_packet") else {}
+		var pkt: Dictionary = pkt_v as Dictionary if pkt_v is Dictionary else {}
+		var tid := str(pkt.get("track_id", ""))
+		var mapped_act := clean_action
+		if mapped_act == "approve":
+			var ttype := str(pkt.get("type", ""))
+			var dom := str(pkt.get("domain", "AIR"))
+			if ttype == "CIVIL-UNID":
+				mapped_act = "verify_civil_atc"
+			elif dom == "SEA":
+				mapped_act = "intercept_csb8002"
+			else:
+				mapped_act = "handoff_s400"
+		_deferred_urgent_until.erase("urgent_c4isr")
+		var c4_res_v: Variant = c4.call("approve_hq_response", tid, mapped_act, true)
+		var c4_res: Dictionary = c4_res_v as Dictionary if c4_res_v is Dictionary else {}
+		_sync_approval_counts_if_changed(true)
+		return _approval_result(bool(c4_res.get("ok", false)), clean_id, mapped_act, 1, str(c4_res.get("toast", "")))
+
+	if clean_id in ["urgent_storm_shelter_boats", "urgent_storm_brace_roofs", "urgent_storm_rescue_standby", "urgent_storm_prep"]:
+		if IslandLifeEvents == null or not is_instance_valid(IslandLifeEvents):
+			return _approval_result(false, clean_id, clean_action, 1, "[PHÊ DUYỆT] Hệ thống ứng phó bão chưa sẵn sàng.")
+		var prep_id := ""
+		if clean_id == "urgent_storm_shelter_boats":
+			prep_id = "shelter_boats"
+		elif clean_id == "urgent_storm_brace_roofs":
+			prep_id = "brace_roofs"
+		elif clean_id == "urgent_storm_rescue_standby":
+			prep_id = "rescue_standby"
+		elif clean_action in ["shelter_boats", "brace_roofs", "rescue_standby"]:
+			prep_id = clean_action
+		elif not IslandLifeEvents.storm_prep_boats:
+			prep_id = "shelter_boats"
+		elif not IslandLifeEvents.storm_prep_roofs:
+			prep_id = "brace_roofs"
+		else:
+			prep_id = "rescue_standby"
+		_deferred_urgent_until.erase(clean_id)
+		var storm_msg := IslandLifeEvents.issue_storm_prep_action(prep_id)
+		_sync_approval_counts_if_changed(true)
+		return _approval_result(true, clean_id, prep_id, 1, storm_msg)
+
+	if clean_id == "urgent_offshore_rescue":
+		if IslandLifeEvents == null or not is_instance_valid(IslandLifeEvents):
+			return _approval_result(false, clean_id, clean_action, 1, "[PHÊ DUYỆT] Hệ thống dân vận cứu hộ chưa sẵn sàng.")
+		_deferred_urgent_until.erase("urgent_offshore_rescue")
+		if clean_action == "self" or clean_action == "personal":
+			if GameState != null:
+				GameState.set_gps_pin("Cứu Hộ Tàu Cá QNg-918", Vector3(-480.0, 0.0, 140.0), "sos")
+			var self_msg := "[CỨU HỘ] Đã ghim GPS tọa độ tàu cá QNg-918 (-480, 140)! Thủ Trưởng có thể trực tiếp lái CSB 8002 hoặc xuồng CQ-01 ra cứu."
+			command_announced.emit(self_msg)
+			_deferred_urgent_tokens["urgent_offshore_rescue"] = "qng918"
+			_deferred_urgent_until["urgent_offshore_rescue"] = _approval_elapsed + URGENT_DEFER_COOLDOWN_SEC
+			_sync_approval_counts_if_changed(true)
+			return _approval_result(true, clean_id, "self", 1, self_msg)
+		var r_msg := IslandLifeEvents.resolve_offshore_boat_rescue(true)
+		_sync_approval_counts_if_changed(true)
+		return _approval_result(true, clean_id, "fleet", 1, r_msg)
+
+	# ---- TIER 2 ROUTINE DOSSIER HANDLERS ----
+	var found_idx := -1
+	for i in range(_routine_dossiers.size()):
+		if str(_routine_dossiers[i].get("id", "")) == clean_id:
+			found_idx = i
+			break
+	if found_idx < 0:
+		return _approval_result(false, clean_id, clean_action, 2, "[PHÊ DUYỆT] Công văn đã được xử lý hoặc không còn hiệu lực.")
+
+	var dossier: Dictionary = _routine_dossiers[found_idx]
+	_routine_dossiers.remove_at(found_idx)
+	approvals_completed_count += 1
+
+	var meta: Dictionary = dossier.get("meta", {}) as Dictionary if dossier.get("meta") is Dictionary else {}
+	var kind := str(meta.get("kind", dossier.get("category", "")))
+	var toast_msg := ""
+	var started_mission: Dictionary = {}
+
+	match kind:
+		"logistics_dispatch":
+			var route_id := str(meta.get("route_id", ""))
+			started_mission = start_logistics_mission(route_id)
+			toast_msg = str(started_mission.get("toast", "[PHÊ DUYỆT] Đã ký lệnh điều xe KamAZ-65224 thực hiện chuyến hàng hậu cần!"))
+		"lock_ice_fuel":
+			if GameState != null:
+				GameState.add_morale(4.0)
+				GameState.add_prestige(3.0)
+			if IslandLifeEvents != null and is_instance_valid(IslandLifeEvents):
+				IslandLifeEvents.complete_civic_situation("ice_fuel_lock")
+			toast_msg = "[PHÊ DUYỆT · ÂU TÀU] Thủ Trưởng Quốc Thông đã duyệt xuất cấp đá lạnh, nước ngọt và dầu DO cho ngư dân Âu Tàu! (+3 Uy tín · +4 Quân Dân)"
+			command_announced.emit(toast_msg)
+		"berth_clearance":
+			if GameState != null:
+				GameState.add_morale(3.0)
+				GameState.add_prestige(3.0)
+			toast_msg = "[PHÊ DUYỆT · CẢNG VỤ] Đã phê duyệt cầu bến tránh trú gió và mở kênh vô tuyến dẫn luồng Âu Tàu cho tàu cá! (+3 Uy tín · +3 Quân Dân)"
+			command_announced.emit(toast_msg)
+		"b147_drill_recon":
+			if GameState != null:
+				GameState.trigger_radar_long_scan(45.0)
+				GameState.add_prestige(4.0)
+			if _casa212 != null:
+				_casa212.force_recon_sortie()
+				play_sonar_ping()
+			elif _living_ai != null and active_garrison_order.is_empty():
+				issue_garrison_order("brigade_training")
+			toast_msg = "[PHÊ DUYỆT · TÁC CHIẾN] Đã duyệt quét Radar tầm xa 3.1km & xuất kích trinh sát CASA-212 bảo vệ Trường Sa! (+4 Uy tín)"
+			command_announced.emit(toast_msg)
+		"clinic_outreach":
+			if GameState != null:
+				GameState.add_morale(5.0)
+				GameState.add_prestige(3.0)
+				GameState.add_inventory("med_kits", 1)
+			if IslandLifeEvents != null and is_instance_valid(IslandLifeEvents):
+				IslandLifeEvents.complete_civic_situation("fever_fisherman")
+			toast_msg = "[PHÊ DUYỆT · QUÂN DÂN Y] Đã duyệt tổ quân y lưu động khám bệnh, phát thuốc cho bà con Thị trấn & Trường Tiểu - Trung Học! (+1 Túi y tế · +3 Uy tín · +5 Quân Dân)"
+			command_announced.emit(toast_msg)
+		"infra_maintenance":
+			if GameState != null:
+				GameState.add_prestige(4.0)
+				GameState.add_morale(3.0)
+				GameState.add_warehouse_stock("water", 8)
+			if IslandLifeEvents != null and is_instance_valid(IslandLifeEvents):
+				if not IslandLifeEvents.complete_civic_situation("solar_ro_check"):
+					IslandLifeEvents.complete_civic_situation("lighthouse_check")
+			toast_msg = "[PHÊ DUYỆT · KỸ THUẬT] Đã duyệt bảo dưỡng Trạm Điện Mặt Trời, lọc nước RO & thấu kính Hải Đăng 30m! (Nước RO +8% · +4 Uy tín · +3 Quân Dân)"
+			command_announced.emit(toast_msg)
+		_:
+			if GameState != null:
+				GameState.add_prestige(2.0)
+				GameState.add_morale(2.0)
+			toast_msg = "[PHÊ DUYỆT] Thủ Trưởng Quốc Thông đã ký duyệt công văn: %s (+2 Uy tín · +2 Quân Dân)." % str(dossier.get("title", clean_id))
+			command_announced.emit(toast_msg)
+
+	_sync_approval_counts_if_changed(true)
+	var out := _approval_result(true, clean_id, clean_action, 2, toast_msg)
+	if not started_mission.is_empty():
+		out["mission"] = started_mission
+	return out
+
+
+func defer_dossier(id: String) -> Dictionary:
+	var clean_id := id.strip_edges()
+
+	# Tier 1 live urgent defer -> snooze temporarily for URGENT_DEFER_COOLDOWN_SEC unless event token changes
+	if clean_id.begins_with("urgent_"):
+		var tok := "default"
+		if clean_id == "urgent_medevac" and IslandLifeEvents != null:
+			tok = "%d_%d" % [IslandLifeEvents.medevac_case_index, IslandLifeEvents.medevac_completed_count]
+		elif clean_id == "urgent_c4isr":
+			var c4 := _resolve_c4isr_network()
+			if c4 != null and c4.has_method("get_latest_hq_packet"):
+				var pkt_v: Variant = c4.call("get_latest_hq_packet")
+				if pkt_v is Dictionary:
+					var pkt := pkt_v as Dictionary
+					tok = str(pkt.get("packet_id", pkt.get("track_id", "c4isr")))
+		elif clean_id.begins_with("urgent_storm_") and IslandLifeEvents != null:
+			tok = "%d" % IslandLifeEvents.storm_completed_count
+		elif clean_id == "urgent_offshore_rescue":
+			tok = "qng918"
+		_deferred_urgent_tokens[clean_id] = tok
+		_deferred_urgent_until[clean_id] = _approval_elapsed + URGENT_DEFER_COOLDOWN_SEC
+		var u_msg := "[PHÊ DUYỆT] Đã tạm hoãn báo cáo khẩn (sẽ nhắc lại sau 2 phút nếu chưa xử lý)."
+		command_announced.emit(u_msg)
+		_sync_approval_counts_if_changed(true)
+		return _approval_result(true, clean_id, "defer", 1, u_msg)
+
+	# Tier 2 routine defer -> dismiss cleanly from active queue so fresh dossiers can arrive
+	for i in range(_routine_dossiers.size()):
+		if str(_routine_dossiers[i].get("id", "")) == clean_id:
+			var d_title := str(_routine_dossiers[i].get("title", clean_id))
+			_routine_dossiers.remove_at(i)
+			var r_msg := "[PHÊ DUYỆT] Đã tạm hoãn công văn: %s." % d_title
+			command_announced.emit(r_msg)
+			_sync_approval_counts_if_changed(true)
+			return _approval_result(true, clean_id, "defer", 2, r_msg)
+
+	return _approval_result(false, clean_id, "defer", 2, "[PHÊ DUYỆT] Không tìm thấy công văn cần tạm hoãn.")
+
+
+func _approval_result(ok: bool, id: String, action: String, tier: int, toast: String) -> Dictionary:
+	var counts := get_approval_counts()
+	return {
+		"ok": ok,
+		"id": id,
+		"action": action,
+		"tier": tier,
+		"toast": toast,
+		"pending": int(counts["pending"]),
+		"urgent": int(counts["urgent"]),
+		"routine": int(counts["routine"]),
+	}
+
+
+func _seed_initial_routine_dossiers() -> void:
+	_routine_dossiers.clear()
+	_routine_seq = 1
+	_routine_template_cursor = 0
+	_routine_spawn_timer = 0.0
+	# Seed 3 balanced initial routine dossiers (Logistics KamAZ dispatch + Fishing Lock + Readiness)
+	_append_routine_dossier_by_template_idx(0)
+	_append_routine_dossier_by_template_idx(1)
+	_append_routine_dossier_by_template_idx(3)
+	_routine_template_cursor = 2
+
+
+func _has_routine_kind_pending(kind: String) -> bool:
+	for rd: Dictionary in _routine_dossiers:
+		var meta: Dictionary = rd.get("meta", {}) as Dictionary if rd.get("meta") is Dictionary else {}
+		if str(meta.get("kind", "")) == kind:
+			return true
+	return false
+
+
+func _append_routine_dossier_by_template_idx(tpl_idx: int) -> bool:
+	if _routine_dossiers.size() >= MAX_PENDING_ROUTINE_DOSSIERS:
+		return false
+	var tpl: Dictionary = ROUTINE_DOSSIER_TEMPLATES[tpl_idx % ROUTINE_DOSSIER_TEMPLATES.size()]
+	var kind := str(tpl["kind"])
+	if _has_routine_kind_pending(kind):
+		return false
+
+	var did := "routine_%s_%03d" % [kind, _routine_seq]
+	_routine_seq += 1
+
+	var title_str := str(tpl["title"])
+	var summary_str := str(tpl["summary"])
+	var meta: Dictionary = {"kind": kind}
+
+	if kind == "logistics_dispatch":
+		var route_id := _pick_recommended_logistics_mission_id()
+		var route_def := _find_logistics_mission_def(route_id)
+		if not route_def.is_empty():
+			meta["route_id"] = route_id
+			title_str = "Lệnh Vận Chuyển KamAZ: %s" % str(route_def["short_title"])
+			summary_str = "Đề nghị Thủ Trưởng Quốc Thông duyệt điều xe KamAZ-65224 chở '%s' từ %s -> %s." % [
+				str(route_def["cargo_label"]),
+				str(route_def["pickup_name"]),
+				str(route_def["dropoff_name"]),
+			]
+
+	var approve_lbl := str(tpl["approve_label"])
+	_routine_dossiers.append({
+		"id": did,
+		"tier": 2,
+		"urgent": false,
+		"category": str(tpl["category"]),
+		"icon": str(tpl["icon"]),
+		"badge": str(tpl["badge"]),
+		"title": title_str,
+		"sender": str(tpl["sender"]),
+		"summary": summary_str,
+		"approve_label": approve_lbl,
+		"defer_label": str(tpl["defer_label"]),
+		"actions": [{"id": "approve", "label": approve_lbl}],
+		"meta": meta,
+	})
+	return true
+
+
+func _spawn_next_routine_dossier(emit_signal: bool = true) -> bool:
+	if _routine_dossiers.size() >= MAX_PENDING_ROUTINE_DOSSIERS:
+		return false
+	var n := ROUTINE_DOSSIER_TEMPLATES.size()
+	for offset in range(n):
+		var idx := (_routine_template_cursor + offset) % n
+		if _append_routine_dossier_by_template_idx(idx):
+			_routine_template_cursor = (idx + 1) % n
+			if emit_signal:
+				_sync_approval_counts_if_changed(true)
+			return true
+	return false
+
+
+# ==============================================================================
+# SERIALIZATION & NEW-GAME RESET (100% BACKWARD COMPATIBLE WITH OLDER SAVES)
+# ==============================================================================
+func reset_session_for_new_game() -> void:
+	clear_garrison_order_silent()
+	_last_urgent_supply_day = -1
+	for t: Dictionary in civic_tasks:
+		t["status"] = "active"
+	_clear_logistics_gps_if_ours()
+	_logistics_active_id = ""
+	_logistics_stage = "IDLE"
+	_logistics_cargo_loaded = false
+	logistics_completed_count = 0
+	_logistics_completed_ids.clear()
+	_logistics_mission_cursor = 0
+	_logistics_last_completed_id = ""
+	_rebuild_cached_active_mission()
+
+	approvals_completed_count = 0
+	_deferred_urgent_until.clear()
+	_deferred_urgent_tokens.clear()
+	_approval_elapsed = 0.0
+	_approval_poll_accum = 0.0
+	_seed_initial_routine_dossiers()
+
+	civic_tasks_changed.emit()
+	logistics_mission_changed.emit({})
+	_sync_approval_counts_if_changed(true)
+
+
+func serialize_state() -> Dictionary:
+	var cmd_done: Array[String] = []
+	var cmd_dismissed: Array[String] = []
+	for t: Dictionary in civic_tasks:
+		var st_str := str(t.get("status", "active"))
+		if st_str == "done":
+			cmd_done.append(str(t.get("id", "")))
+		elif st_str == "dismissed":
+			cmd_dismissed.append(str(t.get("id", "")))
+
+	return {
+		"active_order": active_garrison_order,
+		"active_order_timer": active_garrison_timer,
+		"last_urgent_supply_day": _last_urgent_supply_day,
+		"civic_done": cmd_done,
+		"civic_dismissed": cmd_dismissed,
+		"logistics": {
+			"active_id": _logistics_active_id,
+			"stage": _logistics_stage,
+			"cargo_loaded": _logistics_cargo_loaded,
+			"completed_count": logistics_completed_count,
+			"completed_ids": _logistics_completed_ids.duplicate(),
+			"cursor": _logistics_mission_cursor,
+			"last_completed_id": _logistics_last_completed_id,
+		},
+		"approvals": {
+			"routine_dossiers": _routine_dossiers.duplicate(true),
+			"approved_count": approvals_completed_count,
+			"routine_seq": _routine_seq,
+			"template_cursor": _routine_template_cursor,
+		},
+	}
+
+
+func deserialize_state(data: Dictionary) -> void:
+	_deferred_urgent_until.clear()
+	_deferred_urgent_tokens.clear()
+	_approval_elapsed = 0.0
+	_approval_poll_accum = 0.0
+
+	if data.is_empty():
+		for t: Dictionary in civic_tasks:
+			t["status"] = "active"
+		_last_urgent_supply_day = -1
+		clear_garrison_order_silent()
+		_logistics_active_id = ""
+		_logistics_stage = "IDLE"
+		_logistics_cargo_loaded = false
+		logistics_completed_count = 0
+		_logistics_completed_ids.clear()
+		_logistics_mission_cursor = 0
+		_logistics_last_completed_id = ""
+		_rebuild_cached_active_mission()
+		approvals_completed_count = 0
+		_seed_initial_routine_dossiers()
+		civic_tasks_changed.emit()
+		logistics_mission_changed.emit({})
+		_sync_approval_counts_if_changed(true)
+		return
+
+	# 1. Legacy & current civic tasks + garrison order
+	var done_v: Variant = data.get("civic_done", [])
+	var done_arr: Array = done_v as Array if done_v is Array else []
+	var dis_v: Variant = data.get("civic_dismissed", [])
+	var dismissed_arr: Array = dis_v as Array if dis_v is Array else []
+	for t: Dictionary in civic_tasks:
+		var tid := str(t.get("id", ""))
+		if done_arr.has(tid):
+			t["status"] = "done"
+		elif dismissed_arr.has(tid):
+			t["status"] = "dismissed"
+		else:
+			t["status"] = "active"
+	var saved_ord := str(data.get("active_order", ""))
+	var saved_timer := float(data.get("active_order_timer", 45.0 if not saved_ord.is_empty() else 0.0))
+	_last_urgent_supply_day = int(data.get("last_urgent_supply_day", -1))
+	restore_garrison_order(saved_ord, saved_timer)
+
+	# 2. Logistics 6-route hauling state (gracefully defaults to IDLE on older saves!)
+	_logistics_active_id = ""
+	_logistics_stage = "IDLE"
+	_logistics_cargo_loaded = false
+	logistics_completed_count = 0
+	_logistics_completed_ids.clear()
+	_logistics_mission_cursor = 0
+	_logistics_last_completed_id = ""
+	var log_v: Variant = data.get("logistics")
+	if log_v is Dictionary:
+		var ld := log_v as Dictionary
+		var aid := str(ld.get("active_id", ""))
+		var stg := str(ld.get("stage", "IDLE"))
+		if (stg == "TO_PICKUP" or stg == "TO_DROPOFF") and not _find_logistics_mission_def(aid).is_empty():
+			_logistics_active_id = aid
+			_logistics_stage = stg
+			_logistics_cargo_loaded = (stg == "TO_DROPOFF") or bool(ld.get("cargo_loaded", false))
+		logistics_completed_count = maxi(0, int(ld.get("completed_count", 0)))
+		_logistics_mission_cursor = maxi(0, int(ld.get("cursor", 0)))
+		_logistics_last_completed_id = str(ld.get("last_completed_id", ""))
+		var cids_v: Variant = ld.get("completed_ids")
+		if cids_v is Array:
+			for cid: Variant in (cids_v as Array):
+				var cs := str(cid)
+				if not cs.is_empty() and not _logistics_completed_ids.has(cs):
+					_logistics_completed_ids.append(cs)
+	_rebuild_cached_active_mission()
+
+	# 3. 2-Tier Official Approval Queue state (seeds defaults cleanly on older saves!)
+	var app_v: Variant = data.get("approvals")
+	if app_v is Dictionary:
+		var ad := app_v as Dictionary
+		approvals_completed_count = maxi(0, int(ad.get("approved_count", 0)))
+		_routine_seq = maxi(1, int(ad.get("routine_seq", 1)))
+		_routine_template_cursor = maxi(0, int(ad.get("template_cursor", 0)))
+		_routine_dossiers.clear()
+		var rd_v: Variant = ad.get("routine_dossiers")
+		if rd_v is Array:
+			for item: Variant in (rd_v as Array):
+				if _routine_dossiers.size() >= MAX_PENDING_ROUTINE_DOSSIERS:
+					break
+				if item is Dictionary:
+					var idict := item as Dictionary
+					var rid := str(idict.get("id", "")).strip_edges()
+					if not rid.is_empty():
+						var clean_d: Dictionary = idict.duplicate(true)
+						clean_d["tier"] = int(clean_d.get("tier", 2))
+						clean_d["urgent"] = bool(clean_d.get("urgent", false))
+						_routine_dossiers.append(clean_d)
+		_routine_spawn_timer = 0.0
+	else:
+		approvals_completed_count = 0
+		_seed_initial_routine_dossiers()
+
+	civic_tasks_changed.emit()
+	logistics_mission_changed.emit(get_active_logistics_mission())
+	_sync_approval_counts_if_changed(true)
