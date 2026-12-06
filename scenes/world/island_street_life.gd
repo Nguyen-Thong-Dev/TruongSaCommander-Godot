@@ -139,7 +139,8 @@ func _add_mm(
 				c_local,
 				cast_shadow,
 				eff_vis,
-				c_col
+				c_col,
+				false
 			)
 			mmi.position = c_cent
 			if first_mmi == null:
@@ -159,7 +160,7 @@ func _add_mm(
 
 	_draw_call_count += 1
 	var eff_vis := (max_r + vis_end) if vis_end > 0.0 else 0.0
-	var mmi := WorldBuilderUtils.create_multimesh(self, node_name, mesh, local_xf, cast_shadow, eff_vis, colors)
+	var mmi := WorldBuilderUtils.create_multimesh(self, node_name, mesh, local_xf, cast_shadow, eff_vis, colors, false)
 	mmi.position = centroid
 	return mmi
 

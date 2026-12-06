@@ -1297,7 +1297,7 @@ func _init_custom_materials() -> void:
 	_m_fence_steel.roughness = 0.70
 	_m_fence_steel.metallic_specular = 0.28
 
-	# 2. Procedural 64x64 tileable B40 diamond steel wire mesh (ALPHA_SCISSOR -> crisp, zero alpha-sort issues!)
+	# 2. Procedural 64x64 tileable B40 diamond steel wire mesh (ALPHA_SCISSOR, ~52.7% wire coverage, mipmap-free -> crisp near & far!)
 	var mesh_img := Image.create(64, 64, false, Image.FORMAT_RGBA8)
 	for y in range(64):
 		for x in range(64):
@@ -1306,24 +1306,23 @@ func _init_custom_materials() -> void:
 			var e1: int = mini(d1, 16 - d1)
 			var e2: int = mini(d2, 16 - d2)
 			var dmin: int = mini(e1, e2)
-			if dmin <= 1:
-				var hi := 1.15 if dmin == 0 else 0.88
+			if dmin <= 2:
+				var hi := 1.18 if dmin == 0 else (0.96 if dmin == 1 else 0.78)
 				mesh_img.set_pixel(x, y, Color(0.22 * hi, 0.34 * hi, 0.24 * hi, 1.0))
 			else:
 				mesh_img.set_pixel(x, y, Color(0.18, 0.28, 0.20, 0.0))
-	mesh_img.generate_mipmaps()
 	var mesh_tex := ImageTexture.create_from_image(mesh_img)
 
 	_m_fence_mesh = StandardMaterial3D.new()
 	_m_fence_mesh.albedo_texture = mesh_tex
 	_m_fence_mesh.albedo_color = Color.WHITE
 	_m_fence_mesh.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
-	_m_fence_mesh.alpha_scissor_threshold = 0.42
+	_m_fence_mesh.alpha_scissor_threshold = 0.22
 	_m_fence_mesh.cull_mode = BaseMaterial3D.CULL_DISABLED
 	_m_fence_mesh.metallic = 0.20
 	_m_fence_mesh.roughness = 0.68
 	_m_fence_mesh.metallic_specular = 0.26
-	_m_fence_mesh.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+	_m_fence_mesh.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR
 
 	# 3. Procedural 64x64 crisp red-white diagonal reflective warning stripes for 1.8m runway-end safety fence
 	var warn_img := Image.create(64, 64, false, Image.FORMAT_RGB8)
@@ -1664,7 +1663,7 @@ func _build_main_gate_and_guardhouse(st_details: SurfaceTool) -> void:
 		Transform3D(_term_barrier_scale_basis, Vector3(TERM_GATE_CENTER.x - TERM_BARRIER_HALF_SPAN, BARRIER_PIVOT_Y, TERM_BARRIER_PIVOT_Z)),
 		Transform3D(Basis(Vector3.UP, PI) * _term_barrier_scale_basis, Vector3(TERM_GATE_CENTER.x + TERM_BARRIER_HALF_SPAN, BARRIER_PIVOT_Y, TERM_BARRIER_PIVOT_Z)),
 	]
-	_barriers_mm = WorldBuilderUtils.create_multimesh(self, "GateBarriersMultiMesh", barrier_mesh, barrier_xforms, false, 0.0)
+	_barriers_mm = WorldBuilderUtils.create_multimesh(self, "GateBarriersMultiMesh", barrier_mesh, barrier_xforms, false, 0.0, PackedColorArray(), false)
 	_barriers_mm.custom_aabb = AABB(Vector3(16.0, 2.0, -257.0), Vector3(68.0, 8.0, 4.0))
 
 	# Emissive Gate Status Signal Dome on East control box (1 DC, 0 dynamic lights!)

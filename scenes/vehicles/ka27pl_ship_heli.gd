@@ -1531,7 +1531,7 @@ func _get_ship_hull_world_xform() -> Transform3D:
 		if _ship_ref.has_method("get_hull_world_transform"):
 			return _ship_ref.call("get_hull_world_transform") as Transform3D
 		return _ship_ref.global_transform
-	return Transform3D(Basis(Vector3.UP, PI), Vector3(392.0, 0.0, 62.0))
+	return Transform3D(Basis(Vector3.UP, PI), Vector3(433.0, 0.0, 65.0))
 
 
 func _get_ship_local_world_xform(local_pt: Vector3) -> Transform3D:
@@ -1546,7 +1546,7 @@ func _get_xform_yaw(xf: Transform3D) -> float:
 func _get_ship_xz() -> Vector2:
 	if _ship_ref != null and is_instance_valid(_ship_ref):
 		return Vector2(_ship_ref.global_position.x, _ship_ref.global_position.z)
-	return Vector2(392.0, 62.0)
+	return Vector2(433.0, 65.0)
 
 
 func _get_ship_yaw() -> float:

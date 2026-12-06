@@ -920,10 +920,14 @@ func _is_on_pier_deck_surface(px: float, pz: float) -> bool:
 		return true
 	if px >= 209.0 and px <= 227.0 and pz >= 5.0 and pz <= 109.0:
 		return true
-	# Zone B Apron, SE Breakwater & Outer Frigate Pier HQ-179 [250..380, -14..145]
+	# Zone B Apron, SE Breakwater, FlagshipApproachTrestle [354..402, -10..4] & OuterFrigatePier [402..420, -10..150]
 	if px >= 249.0 and px <= 355.0 and pz >= -15.0 and pz <= 15.0:
 		return true
-	if px >= 345.0 and px <= 381.0 and pz >= -14.0 and pz <= 146.0:
+	if px >= 345.0 and px <= 363.0 and pz >= -14.0 and pz <= 125.0:
+		return true
+	if px >= 353.0 and px <= 403.0 and pz >= -11.0 and pz <= 5.0:
+		return true
+	if px >= 401.0 and px <= 421.0 and pz >= -11.0 and pz <= 151.0:
 		return true
 	# West Mainland Causeway & Port Quays + Fishing Lock Quays
 	if px >= -32.0 and px <= -16.0 and pz >= -110.0 and pz <= -32.0:
@@ -2353,7 +2357,7 @@ func _resolve_orderly_land_pos(raw_pos: Vector3, check_live_height: bool, snap_n
 	if _ocean_physics == null or not _ocean_physics.has_method("get_normalized_island_t"):
 		return raw_pos
 	var island_t := float(_ocean_physics.call("get_normalized_island_t", raw_pos.x, raw_pos.z))
-	if island_t > 2.60:
+	if island_t > 2.75:
 		return Vector3.INF
 	if check_live_height and raw_pos.y < 2.0:
 		return Vector3.INF

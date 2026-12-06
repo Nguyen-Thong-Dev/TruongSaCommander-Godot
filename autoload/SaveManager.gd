@@ -183,7 +183,7 @@ func save_game(reason: String = "manual") -> bool:
 			# Never save InteriorStage (Y=-180m) or floating/mid-ocean HQ-179 deck coords!
 			# Save safe Outer Frigate Pier fallback + active_vehicle="hq179" so load restores aboard HQ-179 (docked or sailing!)
 			active_vehicle_id = "hq179"
-			p_pos = Vector3(376.5, 3.05, 62.0)
+			p_pos = Vector3(416.5, 3.05, 65.0)
 			p_yaw = -PI * 0.5
 		else:
 			p_pos = InteriorManager.saved_exterior_pos
@@ -196,14 +196,14 @@ func save_game(reason: String = "manual") -> bool:
 	):
 		# Save safe exterior fallback on Outer Frigate Pier + record active_vehicle = "hq179"
 		active_vehicle_id = "hq179"
-		p_pos = Vector3(376.5, 3.05, 62.0)
+		p_pos = Vector3(416.5, 3.05, 65.0)
 		p_yaw = -PI * 0.5
 	elif is_instance_valid(_hq179_boat) and (
 		(_hq179_boat.has_method("is_player_controlling") and bool(_hq179_boat.call("is_player_controlling")))
 		or (_hq179_boat.has_method("is_chauffeur_mode") and bool(_hq179_boat.call("is_chauffeur_mode")))
 	):
 		active_vehicle_id = "hq179_boat"
-		var hq_boat_pos: Vector3 = (_hq179_boat as Node3D).global_position if _hq179_boat is Node3D else Vector3(376.5, 3.05, 62.0)
+		var hq_boat_pos: Vector3 = (_hq179_boat as Node3D).global_position if _hq179_boat is Node3D else Vector3(416.5, 3.05, 65.0)
 		p_pos = _resolve_safe_exterior_pos(hq_boat_pos)
 		p_yaw = -PI * 0.5
 	elif is_instance_valid(_csb8002) and _csb8002.has_method("is_player_controlling") and bool(_csb8002.call("is_player_controlling")):
@@ -653,6 +653,7 @@ func load_game() -> bool:
 				if _hq179.has_method("reload_all_weapons"):
 					_hq179.call("reload_all_weapons", true)
 			else:
+				hq179_data = _migrate_legacy_hq179_save_dict(hq179_data)
 				_hq179.call("import_save_dict", hq179_data)
 
 	if is_instance_valid(_hq179_boat) and _hq179_boat.has_method("import_save_dict"):
@@ -735,8 +736,13 @@ func _is_valid_jeep_pos(pos: Vector3) -> bool:
 			return true
 	elif absf(pos.x) <= 320.0 and absf(pos.z + 240.0) <= 220.0 and pos.y >= 2.0:
 		return true
-	# Valid Naval Causeway, Main Pier 1, Finger Piers 2/3, Zone B Dockyard & Outer Frigate Pier HQ-179
-	if pos.x >= 4.0 and pos.x <= 382.0 and pos.z >= -115.0 and pos.z <= 148.0 and pos.y >= 2.2:
+	# Valid Naval Causeway, Main Pier 1, Finger Piers 2/3, Zone B Dockyard & SE Breakwater
+	if pos.x >= 4.0 and pos.x <= 362.5 and pos.z >= -115.0 and pos.z <= 125.0 and pos.y >= 2.2:
+		return true
+	# Valid FlagshipApproachTrestle [354..402, -10..4] & Relocated OuterFrigatePier [402..420, -10..150]
+	if pos.x >= 353.5 and pos.x <= 402.5 and pos.z >= -10.5 and pos.z <= 4.5 and pos.y >= 2.2:
+		return true
+	if pos.x >= 401.5 and pos.x <= 420.5 and pos.z >= -10.5 and pos.z <= 150.5 and pos.y >= 2.2:
 		return true
 	# Valid West Mainland Port Causeway & Quays
 	if pos.x >= -114.0 and pos.x <= -14.0 and pos.z >= -115.0 and pos.z <= -28.0 and pos.y >= 2.2:
@@ -776,7 +782,9 @@ func _is_trapped_in_dry_core_for_swim(raw_pos: Vector3) -> bool:
 		return true
 	if wx >= 322.0 and wx <= 362.0 and wz >= 110.0 and wz <= 124.0:
 		return true
-	if wx >= 362.0 and wx <= 380.0 and wz >= -10.0 and wz <= 145.0:
+	if wx >= 354.0 and wx <= 402.0 and wz >= -10.0 and wz <= 4.0:
+		return true
+	if wx >= 402.0 and wx <= 420.0 and wz >= -10.0 and wz <= 150.0:
 		return true
 	if wx >= -110.0 and wx <= -18.0 and wz >= -48.0 and wz <= -32.0:
 		return true
@@ -804,8 +812,8 @@ func _nearest_safe_harbor_pier(raw_pos: Vector3) -> Vector3:
 	var p2 := Vector2(raw_pos.x, raw_pos.z)
 	if p2.distance_to(Vector2(1555.0, 1315.0)) <= 180.0:
 		return Vector3(1555.0, 12.15, 1322.5)
-	if p2.distance_to(Vector2(392.0, 62.0)) <= 110.0:
-		return Vector3(376.5, 3.05, 62.0)
+	if p2.distance_to(Vector2(433.0, 65.0)) <= 130.0:
+		return Vector3(416.5, 3.05, 65.0)
 	if p2.distance_to(Vector2(236.5, 58.0)) <= 95.0:
 		return Vector3(224.8, 2.95, 56.2)
 	if raw_pos.z > -45.0 and raw_pos.x > -95.0 and raw_pos.x < 140.0:
@@ -842,11 +850,15 @@ func _resolve_safe_exterior_pos(raw_pos: Vector3, is_swimming: bool = false) -> 
 	if island_t <= 1.00 and raw_pos.y >= 2.15 and raw_pos.y <= 32.0:
 		return Vector3(raw_pos.x, maxf(raw_pos.y, 2.48), raw_pos.z)
 
-	# 3. Valid harbor piers, Mainland Port, Finger Piers 1-3, Drydock, Zone B Shipyard, Outer Frigate Pier HQ-179, or Fishing Lock Quays
-	var on_naval_piers := (raw_pos.x >= -95.0 and raw_pos.x <= 355.0 and raw_pos.z >= -120.0 and raw_pos.z <= 115.0)
-	var on_hq179_pier := (raw_pos.x >= 354.0 and raw_pos.x <= 382.0 and raw_pos.z >= -14.0 and raw_pos.z <= 148.0)
+	# 3. Valid harbor piers, Mainland Port, Finger Piers 1-3, Drydock, Zone B Shipyard, Trestle & Outer Frigate Pier HQ-179, or Fishing Lock Quays
+	# Seamless v7.9.0 migration: player saved on legacy HQ-179 pier/gangway X(362..401.5), Z(4.5..150) relocates cleanly onto new pier exit!
+	if raw_pos.x > 362.0 and raw_pos.x < 401.5 and raw_pos.z > 4.5 and raw_pos.z <= 150.0 and raw_pos.y >= 2.0 and raw_pos.y <= 18.0:
+		return Vector3(416.5, 3.05, 65.0)
+	var on_naval_piers := (raw_pos.x >= -95.0 and raw_pos.x <= 362.5 and raw_pos.z >= -120.0 and raw_pos.z <= 125.0)
+	var on_hq179_trestle := (raw_pos.x >= 353.5 and raw_pos.x <= 402.5 and raw_pos.z >= -10.5 and raw_pos.z <= 4.5)
+	var on_hq179_pier := (raw_pos.x >= 401.5 and raw_pos.x <= 420.5 and raw_pos.z >= -10.5 and raw_pos.z <= 150.5)
 	var on_fishing_quay := (raw_pos.x >= -295.0 and raw_pos.x <= -140.0 and raw_pos.z >= -145.0 and raw_pos.z <= -36.0)
-	if (on_naval_piers or on_hq179_pier or on_fishing_quay) and raw_pos.y >= 2.20 and raw_pos.y <= 18.0:
+	if (on_naval_piers or on_hq179_trestle or on_hq179_pier or on_fishing_quay) and raw_pos.y >= 2.20 and raw_pos.y <= 18.0:
 		return raw_pos
 
 	# 4. Valid 6 offshore islands (Song Tu Tay, Sinh Ton, Nam Yet, Dao Da Lon, Dao Da Tay, Dao An Bang)
@@ -864,3 +876,24 @@ func _resolve_safe_exterior_pos(raw_pos: Vector3, is_swimming: bool = false) -> 
 
 	# 5. Mid-ocean / invalid altitude -> snap cleanly to nearest safe deck or pier!
 	return _nearest_safe_harbor_pier(raw_pos)
+
+
+func _migrate_legacy_hq179_save_dict(raw_data: Dictionary) -> Dictionary:
+	# Relocates legacy saves berthed near old (392, 62)/(393, 65) or overlapping the new pier [402..420, -10..150] / trestle [354..402, -10..4]
+	var hx: float = float(raw_data.get("x", 433.0))
+	var hz: float = float(raw_data.get("z", 65.0))
+	var invalid_xy := (not is_finite(hx)) or (not is_finite(hz))
+	var old_berth_near := (not invalid_xy) and Vector2(hx, hz).distance_to(Vector2(392.5, 63.0)) <= 22.0
+	var hits_new_pier := (not invalid_xy) and (hx >= 393.0 and hx <= 429.0 and hz >= -19.0 and hz <= 159.0)
+	var hits_new_trestle := (not invalid_xy) and (hx >= 345.0 and hx <= 411.0 and hz >= -19.0 and hz <= 13.0)
+	var in_old_pocket := (not invalid_xy) and (hx >= 362.0 and hx <= 402.0 and hz >= 4.0 and hz <= 150.0)
+	if invalid_xy or old_berth_near or hits_new_pier or hits_new_trestle or in_old_pocket:
+		var migrated := raw_data.duplicate(true)
+		migrated["x"] = 433.0
+		migrated["z"] = 65.0
+		migrated["yaw"] = PI
+		migrated["eot"] = 0.0
+		migrated["speed_mps"] = 0.0
+		migrated["autopilot_mode"] = "manual"
+		return migrated
+	return raw_data

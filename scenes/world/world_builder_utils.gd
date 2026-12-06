@@ -849,8 +849,20 @@ static func create_multimesh(
 	transforms: Array[Transform3D],
 	cast_shadow: bool = false,
 	vis_end: float = 0.0,
-	colors: PackedColorArray = PackedColorArray()
+	colors: PackedColorArray = PackedColorArray(),
+	auto_center: bool = true
 ) -> MultiMeshInstance3D:
+	var centroid := Vector3.ZERO
+	var do_center := auto_center and not transforms.is_empty()
+	if do_center:
+		var min_p: Vector3 = transforms[0].origin
+		var max_p: Vector3 = transforms[0].origin
+		for i in range(1, transforms.size()):
+			var p: Vector3 = transforms[i].origin
+			min_p = min_p.min(p)
+			max_p = max_p.max(p)
+		centroid = (min_p + max_p) * 0.5
+
 	var mm := MultiMesh.new()
 	mm.transform_format = MultiMesh.TRANSFORM_3D
 	if colors.size() == transforms.size() and colors.size() > 0:
@@ -858,22 +870,29 @@ static func create_multimesh(
 	mm.mesh = mesh
 	mm.instance_count = transforms.size()
 	for i in range(transforms.size()):
-		mm.set_instance_transform(i, transforms[i])
+		var t: Transform3D = transforms[i]
+		if do_center:
+			t = Transform3D(t.basis, t.origin - centroid)
+		mm.set_instance_transform(i, t)
 		if mm.use_colors:
 			mm.set_instance_color(i, colors[i])
 
 	var mmi := MultiMeshInstance3D.new()
 	mmi.name = node_name
+	if do_center:
+		mmi.position = centroid
 	mmi.multimesh = mm
+	if not transforms.is_empty() and mesh != null:
+		mmi.custom_aabb = mm.get_aabb().grow(1.5)
 	mmi.cast_shadow = (
 		GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 		if cast_shadow
 		else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	)
+	mmi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
 	if vis_end > 0.0:
 		mmi.visibility_range_end = vis_end
 		mmi.visibility_range_end_margin = vis_end * 0.12
-		mmi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
 	parent.add_child(mmi)
 	return mmi
 

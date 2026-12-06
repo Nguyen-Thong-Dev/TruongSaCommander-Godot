@@ -15,6 +15,8 @@ class_name MainlandPort
 var occluder_boxes: Array[AABB] = []
 var _crane_pivot: Node3D = null
 var _pennant_shader_mat: ShaderMaterial = null
+var _warm_led_mat: StandardMaterial3D = null
+var _last_night_glow: float = -1.0
 var _custom_mats: Dictionary = {}
 var _anim_t: float = 0.0
 
@@ -24,12 +26,23 @@ func _ready() -> void:
 	_build_welcome_arch()
 	_build_terminal_and_crane()
 	_build_arrival_plaza_amenities()
+	_build_east_zone_and_express_pier()
+	_build_north_dropoff_apron()
+	_build_west_cargo_berth()
 	_build_promenade_flora_and_flags()
 	if _crane_pivot != null:
 		WorldBuilderUtils.batch_static_meshes(_crane_pivot, 0.0)
 		_crane_pivot.set_meta("no_batch", true)
 	# Fold ALL static architecture into IslandMergedMajorBatches in main_world.gd (0 extra Draw Calls!)
 	WorldBuilderUtils.batch_static_meshes(self, 0.0)
+	_sync_night_emissives(true)
+
+
+func _exit_tree() -> void:
+	_crane_pivot = null
+	_pennant_shader_mat = null
+	_warm_led_mat = null
+	_custom_mats.clear()
 
 
 func _process(delta: float) -> void:
@@ -39,6 +52,88 @@ func _process(delta: float) -> void:
 	if _pennant_shader_mat != null:
 		var wind := 0.45 + GameState.wind_strength * 1.15
 		_pennant_shader_mat.set_shader_parameter("u_wind_strength", clampf(wind, 0.0, 3.0))
+	_sync_night_emissives(false)
+
+
+func _get_warm_led_mat() -> StandardMaterial3D:
+	# Single shared warm coastal emissive strip/lantern material (1 merged static DC across whole port, 0 dynamic lights!)
+	if _warm_led_mat != null:
+		return _warm_led_mat
+	var m := StandardMaterial3D.new()
+	m.albedo_color = Color(0.98, 0.94, 0.82)
+	m.roughness = 0.40
+	m.metallic = 0.0
+	m.metallic_specular = 0.16
+	m.emission_enabled = true
+	m.emission = Color(1.0, 0.86, 0.56)
+	m.emission_energy_multiplier = 0.24
+	_warm_led_mat = m
+	_custom_mats["port_warm_led"] = m
+	return m
+
+
+func _sync_night_emissives(force: bool) -> void:
+	if _warm_led_mat == null:
+		return
+	var nf := clampf(GameState.night_factor, 0.0, 1.0)
+	if force or absf(nf - _last_night_glow) > 0.012:
+		_last_night_glow = nf
+		_warm_led_mat.emission_energy_multiplier = lerpf(0.22, 2.55, nf)
+
+
+func _add_port_label(
+	parent: Node3D,
+	node_name: String,
+	text_val: String,
+	pos: Vector3,
+	rot_y: float = 0.0,
+	font_sz: int = 44,
+	px_sz: float = 0.0036,
+	col: Color = Color(1.0, 0.92, 0.36),
+	outline_col: Color = Color(0.18, 0.06, 0.06),
+	vis_end: float = 85.0,
+	wrap_w: float = 0.0
+) -> Label3D:
+	var lbl := Label3D.new()
+	lbl.name = node_name
+	lbl.text = text_val
+	lbl.position = pos
+	lbl.rotation.y = rot_y
+	if wrap_w > 0.0:
+		lbl.autowrap_mode = TextServer.AUTOWRAP_WORD
+		lbl.width = wrap_w
+	lbl.font_size = font_sz
+	lbl.pixel_size = px_sz
+	lbl.modulate = col
+	lbl.outline_size = 3
+	lbl.outline_modulate = outline_col
+	lbl.shaded = false
+	lbl.double_sided = false
+	lbl.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	lbl.visibility_range_end = vis_end
+	parent.add_child(lbl)
+	return lbl
+
+
+func _add_luggage_trolley(parent: Node3D, pos: Vector3, rot_y: float, with_collider: bool = false) -> void:
+	# Reusable airport/port stainless baggage cart (shared mats -> folds into IslandMergedMajorBatches at 0 extra DC!)
+	var m_steel := WorldBuilderUtils.get_mat("navy_steel")
+	var m_stainless := WorldBuilderUtils.get_mat("stainless")
+	var m_red := WorldBuilderUtils.get_mat("red_crimson")
+	var m_rubber := WorldBuilderUtils.get_mat("rubber_black")
+
+	var cart := Node3D.new()
+	cart.position = pos
+	cart.rotation.y = rot_y
+	parent.add_child(cart)
+	WorldBuilderUtils.add_box(cart, Vector3(0.0, 0.19, 0.0), Vector3(1.18, 0.06, 0.68), m_steel, with_collider, false)
+	WorldBuilderUtils.add_box(cart, Vector3(-0.56, 0.62, 0.0), Vector3(0.05, 0.84, 0.66), m_stainless, false, false)
+	WorldBuilderUtils.add_box(cart, Vector3( 0.56, 0.50, 0.0), Vector3(0.05, 0.60, 0.66), m_stainless, false, false)
+	WorldBuilderUtils.add_box(cart, Vector3(-0.56, 1.03, 0.0), Vector3(0.07, 0.06, 0.68), m_red, false, false)
+	WorldBuilderUtils.add_box(cart, Vector3(-0.32, 0.82, 0.0), Vector3(0.46, 0.24, 0.62), m_stainless, false, false)
+	for wx: float in [-0.42, 0.42]:
+		for wz: float in [-0.26, 0.26]:
+			WorldBuilderUtils.add_cylinder(cart, Vector3(wx, 0.08, wz), 0.08, 0.08, 0.05, m_rubber, false, false, 8)
 
 
 static func _add_3d_gold_star5(parent: Node3D, center: Vector3, r_outer: float, r_inner: float, face_z: float, mat: Material) -> void:
@@ -155,10 +250,11 @@ func _build_quay_and_causeway() -> void:
 			WorldBuilderUtils.add_box(self, Vector3(box_x, walk_y + 0.43, pz), Vector3(0.62, 0.06, 2.36), m_white, false, false)
 			WorldBuilderUtils.add_box(self, Vector3(box_x, walk_y + 0.39, pz), Vector3(0.46, 0.06, 2.18), m_soil, false, false)
 
-	# Safety Yellow Curbs along Mainland Quay edges
+	# Safety Yellow Curbs along Mainland Quay edges (clean pedestrian cutout Z[-36.4..-33.2] on East edge for Express Floating Pier!)
 	WorldBuilderUtils.add_box(self, Vector3(-63.45, py + 0.07, -32.22), Vector3(92.7, 0.14, 0.42), m_yellow, false, false)
 	WorldBuilderUtils.add_box(self, Vector3(-109.78, py + 0.07, -40.0), Vector3(0.42, 0.14, 15.6), m_yellow, false, false)
-	WorldBuilderUtils.add_box(self, Vector3(-17.12, py + 0.07, -40.0), Vector3(0.42, 0.14, 15.6), m_yellow, false, false)
+	WorldBuilderUtils.add_box(self, Vector3(-17.12, py + 0.07, -42.1), Vector3(0.42, 0.14, 11.4), m_yellow, false, false)
+	WorldBuilderUtils.add_box(self, Vector3(-17.12, py + 0.07, -32.7), Vector3(0.42, 0.14, 1.0), m_yellow, false, false)
 
 	# MultiMeshInstance3D: Bollards + Fenders (preserved exact X coordinates -104..-24 at z=-32.9 for HQ-561 mooring!)
 	var bol_mesh := CylinderMesh.new()
@@ -224,14 +320,23 @@ func _build_welcome_arch() -> void:
 		WorldBuilderUtils.add_box(arch, Vector3(px, 7.40, 0.0), Vector3(1.30, 1.36, 1.44), m_cream, false, true)
 		WorldBuilderUtils.add_box(arch, Vector3(px, 8.16, 0.0), Vector3(1.52, 0.22, 1.66), m_white, false, false)
 		WorldBuilderUtils.add_box(arch, Vector3(px, 8.32, 0.0), Vector3(1.58, 0.12, 1.72), m_gold, false, false)
-		# Ceremonial stepped coastal pillar finial lantern cap (8.38..9.48m)
+		# Ceremonial stepped coastal pillar finial lantern cap (8.38..9.48m) + night emissive beacon globe (0 dynamic lights!)
 		WorldBuilderUtils.add_box(arch, Vector3(px, 8.64, 0.0), Vector3(1.06, 0.52, 1.14), m_red, false, false)
+		WorldBuilderUtils.add_box(arch, Vector3(px, 8.64,  0.58), Vector3(0.62, 0.34, 0.04), _get_warm_led_mat(), false, false)
+		WorldBuilderUtils.add_box(arch, Vector3(px, 8.64, -0.58), Vector3(0.62, 0.34, 0.04), _get_warm_led_mat(), false, false)
 		WorldBuilderUtils.add_box(arch, Vector3(px, 8.98, 0.0), Vector3(1.24, 0.16, 1.30), m_gold, false, false)
-		WorldBuilderUtils.add_cylinder(arch, Vector3(px, 9.28, 0.0), 0.10, 0.34, 0.48, m_gold, false, false, 8)
+		WorldBuilderUtils.add_cylinder(arch, Vector3(px, 9.26, 0.0), 0.14, 0.34, 0.42, m_gold, false, false, 8)
+		# Pillar top warm coastal beacon lantern at Y = 9.48m + red coastal obstruction marker cap
+		WorldBuilderUtils.add_cylinder(arch, Vector3(px, 9.52, 0.0), 0.18, 0.16, 0.24, _get_warm_led_mat(), false, false, 10)
+		WorldBuilderUtils.add_cylinder(arch, Vector3(px, 9.69, 0.0), 0.08, 0.12, 0.12, WorldBuilderUtils.get_mat("beacon_red"), false, false, 8)
 
 	# Main Overhead Ceremonial Portal Beam (clear underside height = 6.48m > 6.40m!)
 	# Spans cleanly across both pillars (width = 14.8m, y in [6.48, 8.14], depth = 1.14m; cast_shadow=false -> 0 extra DC!)
 	WorldBuilderUtils.add_box(arch, Vector3(0.0, 6.55, 0.0), Vector3(14.8, 0.14, 1.24), m_gold, false, false)
+	# Warm night emissive LED down-strip recessed cleanly along Welcome Gate underside (Y = 6.48m, 0 dynamic lights!)
+	WorldBuilderUtils.add_box(arch, Vector3(0.0, 6.465, 0.0), Vector3(11.8, 0.04, 0.34), _get_warm_led_mat(), false, false)
+	WorldBuilderUtils.add_box(arch, Vector3(0.0, 6.66,  0.66), Vector3(13.4, 0.04, 0.05), _get_warm_led_mat(), false, false)
+	WorldBuilderUtils.add_box(arch, Vector3(0.0, 6.66, -0.66), Vector3(13.4, 0.04, 0.05), _get_warm_led_mat(), false, false)
 	WorldBuilderUtils.add_box(arch, Vector3(0.0, 7.31, 0.0), Vector3(14.5, 1.40, 1.14), m_red, false, false)
 	WorldBuilderUtils.add_box(arch, Vector3(0.0, 8.08, 0.0), Vector3(15.0, 0.16, 1.32), m_gold, false, false)
 
@@ -334,6 +439,24 @@ func _build_terminal_and_crane() -> void:
 	WorldBuilderUtils.add_box(term, Vector3(0.0, 4.02, 9.24), Vector3(6.8, 0.10, 0.06), m_gold, false, false)
 	# 4 Portico support columns with stone plinth pedestals + overhead longitudinal header beam (cast_shadow=false -> 0 extra DC!)
 	WorldBuilderUtils.add_box(term, Vector3(0.0, 3.44, 8.80), Vector3(20.9, 0.24, 0.36), m_white, false, false)
+	# Warm emissive LED strip recessed under Forecourt Portico canopy soffit (0 dynamic lights!)
+	var m_led := _get_warm_led_mat()
+	WorldBuilderUtils.add_box(term, Vector3(0.0, 3.53, 8.50), Vector3(20.4, 0.04, 0.16), m_led, false, false)
+	WorldBuilderUtils.add_box(term, Vector3(-7.5, 3.53, 6.75), Vector3(0.14, 0.04, 3.40), m_led, false, false)
+	WorldBuilderUtils.add_box(term, Vector3( 7.5, 3.53, 6.75), Vector3(0.14, 0.04, 3.40), m_led, false, false)
+	# Hanging overhead Gate Signboards under Portico header beam ("CONG LEN TAU SO 1" & "CONG LEN TAU SO 2")
+	for g_spec: Array in [
+		[-7.5, "GateSign1", "CỔNG LÊN TÀU SỐ 1\nTÀU HQ-571"],
+		[ 7.5, "GateSign2", "CỔNG LÊN TÀU SỐ 2\nTRƯỜNG SA EXPRESS"],
+	]:
+		var gx: float = float(g_spec[0])
+		var gname: String = str(g_spec[1])
+		var gtxt: String = str(g_spec[2])
+		WorldBuilderUtils.add_box(term, Vector3(gx - 0.95, 3.30, 8.80), Vector3(0.04, 0.18, 0.04), m_steel, false, false)
+		WorldBuilderUtils.add_box(term, Vector3(gx + 0.95, 3.30, 8.80), Vector3(0.04, 0.18, 0.04), m_steel, false, false)
+		WorldBuilderUtils.add_box(term, Vector3(gx, 3.04, 8.80), Vector3(2.86, 0.46, 0.09), m_gold, false, false)
+		WorldBuilderUtils.add_box(term, Vector3(gx, 3.04, 8.80), Vector3(2.74, 0.36, 0.11), m_roof_b, false, false)
+		_add_port_label(term, gname, gtxt, Vector3(gx, 3.04, 8.87), 0.0, 34, 0.0029, Color(1.0, 0.94, 0.42), Color(0.06, 0.14, 0.28), 85.0)
 	for cx: float in [-10.2, -4.8, 4.8, 10.2]:
 		WorldBuilderUtils.add_box(term, Vector3(cx, 0.36, 8.80), Vector3(0.56, 0.72, 0.56), m_plinth, true, false)
 		WorldBuilderUtils.add_cylinder(term, Vector3(cx, 2.02, 8.80), 0.19, 0.22, 2.66, m_white, false, false, 10)
@@ -472,11 +595,67 @@ func _build_arrival_plaza_amenities() -> void:
 		for pz: float in [-1.25, 1.25]:
 			WorldBuilderUtils.add_box(pav, Vector3(px, 0.24, pz), Vector3(0.36, 0.48, 0.36), m_plinth, true, false)
 			WorldBuilderUtils.add_cylinder(pav, Vector3(px, 1.62, pz), 0.11, 0.12, 2.48, m_white, false, false, 8)
-	# Coastal blue pitched pavilion canopy + crisp white soffit
+	# Coastal blue pitched pavilion canopy + crisp white soffit + warm night emissive ceiling strip (0 dynamic lights!)
 	WorldBuilderUtils.add_box(pav, Vector3(0.0, 2.86, 0.0), Vector3(7.2, 0.12, 3.3), m_white, false, false)
+	WorldBuilderUtils.add_box(pav, Vector3(0.0, 2.79, 0.0), Vector3(5.6, 0.035, 0.18), _get_warm_led_mat(), false, false)
 	WorldBuilderUtils.add_pitched_gable_roof(pav, Vector3(0.0, 2.94, 0.0), 6.8, 2.9, 0.86, m_roof_b, m_white, 0.52, true, false)
 	_add_coastal_waiting_bench(pav, Vector3(-1.55, 0.08, -0.20), 0.0)
 	_add_coastal_waiting_bench(pav, Vector3( 1.55, 0.08, -0.20), 0.0)
+
+	# 4b2. Terminal Front Forecourt Queue Stanchion Barriers (X[-63..-60.8] & X[-51.2..-46.0]),
+	#      strictly keeping HQ-571 boarding corridor X[-60.5..-51.5], door (-56,-38.8) & gift pickup (-56,-35.0) 100% open!
+	var stanchion_runs: Array[Array] = [
+		[-63.0, -61.9, -60.8],
+		[-51.2, -49.9, -48.6, -47.3, -46.0],
+	]
+	for run_xs in stanchion_runs:
+		var x_first: float = float(run_xs[0])
+		var x_last: float = float(run_xs[run_xs.size() - 1])
+		for sx_v in run_xs:
+			var sx: float = float(sx_v)
+			WorldBuilderUtils.add_cylinder(self, Vector3(sx, py + 0.025, -34.6), 0.14, 0.16, 0.05, m_steel, false, false, 8)
+			WorldBuilderUtils.add_cylinder(self, Vector3(sx, py + 0.48,  -34.6), 0.028, 0.030, 0.90, m_stainless, false, false, 8)
+			WorldBuilderUtils.add_cylinder(self, Vector3(sx, py + 0.95,  -34.6), 0.042, 0.042, 0.06, m_gold, false, false, 8)
+		# Retractable crimson queue belt spanning posts + lightweight slim collider strictly outside center lane
+		var run_len := absf(x_last - x_first)
+		var run_cx := (x_first + x_last) * 0.5
+		WorldBuilderUtils.add_box(self, Vector3(run_cx, py + 0.84, -34.6), Vector3(run_len, 0.065, 0.025), m_red, true, false)
+		WorldBuilderUtils.add_box(self, Vector3(run_cx, py + 0.44, -34.6), Vector3(run_len, 0.035, 0.020), m_steel, false, false)
+	# Short guide return belts framing inner corridor entry columns (-60.8 & -51.2)
+	for inner_x: float in [-60.8, -51.2]:
+		WorldBuilderUtils.add_cylinder(self, Vector3(inner_x, py + 0.025, -35.3), 0.14, 0.16, 0.05, m_steel, false, false, 8)
+		WorldBuilderUtils.add_cylinder(self, Vector3(inner_x, py + 0.48,  -35.3), 0.028, 0.030, 0.90, m_stainless, false, false, 8)
+		WorldBuilderUtils.add_box(self, Vector3(inner_x, py + 0.84, -34.95), Vector3(0.025, 0.065, 0.70), m_red, false, false)
+
+	# 4b3. Ferry Timetable Board on East Portico Pillar bay (-49.5, py, -36.5) — 0 SubViewport, crisp Label3D!
+	var tt_board := Node3D.new()
+	tt_board.name = "FerryTimetableBoard"
+	tt_board.position = Vector3(-49.5, py, -36.5)
+	add_child(tt_board)
+	WorldBuilderUtils.add_box(tt_board, Vector3(0.0, 0.14, 0.0), Vector3(1.52, 0.28, 0.34), m_plinth, true, false)
+	WorldBuilderUtils.add_box(tt_board, Vector3(-0.66, 1.15, 0.0), Vector3(0.08, 1.90, 0.08), m_steel, false, false)
+	WorldBuilderUtils.add_box(tt_board, Vector3( 0.66, 1.15, 0.0), Vector3(0.08, 1.90, 0.08), m_steel, false, false)
+	WorldBuilderUtils.add_box(tt_board, Vector3(0.0, 1.48, 0.0), Vector3(1.54, 1.18, 0.12), m_gold, true, false)
+	WorldBuilderUtils.add_box(tt_board, Vector3(0.0, 1.48, 0.01), Vector3(1.44, 1.08, 0.12), m_roof_b, false, false)
+	WorldBuilderUtils.add_box(tt_board, Vector3(0.0, 1.91, 0.02), Vector3(1.42, 0.20, 0.12), m_red, false, false)
+	WorldBuilderUtils.add_box(tt_board, Vector3(0.0, 2.09, 0.06), Vector3(1.58, 0.05, 0.24), _get_warm_led_mat(), false, false)
+	_add_port_label(tt_board, "TimetableHeader", "LỊCH TÀU CẬP & RỜI BẾN", Vector3(0.0, 1.91, 0.09), 0.0, 34, 0.0024, Color(1.0, 0.93, 0.38), Color(0.24, 0.04, 0.04), 68.0)
+	_add_port_label(
+		tt_board,
+		"TimetableBody",
+		"HQ-571 TRƯỜNG SA (CỔNG 1)\n08:30 - 11:30  |  15:00 - 18:00\n\nTRƯỜNG SA EXPRESS (CỔNG 2)\n06:00 - 08:15  |  11:45 - 14:45\nCHUYẾN TỐI: 18:15 - 22:00",
+		Vector3(0.0, 1.38, 0.09),
+		0.0,
+		26,
+		0.0021,
+		Color(0.95, 0.98, 1.0),
+		Color(0.04, 0.10, 0.20),
+		65.0
+	)
+
+	# 4b4. 2 Extra Passenger Luggage Trolleys tucked cleanly on Forecourt flanks (strictly outside center corridor!)
+	_add_luggage_trolley(self, Vector3(-64.2, py, -36.6),  0.22, true)
+	_add_luggage_trolley(self, Vector3(-47.4, py, -36.6), -0.25, true)
 
 	# 4c. Colorful Tropical Planter Beds framing Terminal Portico, Waiting Pavilion & North Apron
 	var bed_specs: Array[Array] = [
@@ -799,6 +978,550 @@ func _generate_island_map_texture() -> ImageTexture:
 
 
 # ==============================================================================
+# 4B. EAST ARRIVAL ZONE (TICKET KIOSK, SHADED NOOKS, TROLLEY BAY) &
+#     EAST EXPRESS FLOATING PIER (X[-16.9..-9.5], Z[-36.5..-25.0])
+#     Leaves 15.5m (>15m!) clear of Naval Port Causeway (X = 6.0)!
+# ==============================================================================
+func _build_east_zone_and_express_pier() -> void:
+	var py := OceanPhysics.ISLAND_PIER_Y # 2.85m
+	var m_white := WorldBuilderUtils.get_mat("white_paint")
+	var m_cream := WorldBuilderUtils.get_mat("stucco_cream")
+	var m_roof_b := WorldBuilderUtils.get_mat("roof_blue")
+	var m_red := WorldBuilderUtils.get_mat("red_crimson")
+	var m_gold := WorldBuilderUtils.get_mat("gold")
+	var m_steel := WorldBuilderUtils.get_mat("navy_steel")
+	var m_stainless := WorldBuilderUtils.get_mat("stainless")
+	var m_glass := WorldBuilderUtils.get_mat("glass_navy")
+	var m_plinth := WorldBuilderUtils.get_mat("plinth_base")
+	var m_soil := WorldBuilderUtils.get_mat("soil_dark")
+	var m_yellow := WorldBuilderUtils.get_mat("yellow_paint")
+	var m_wood := WorldBuilderUtils.get_mat("wood_deck")
+	var m_rubber := WorldBuilderUtils.get_mat("rubber_black")
+	var m_conc_dk := WorldBuilderUtils.get_mat("concrete_dark")
+	var m_led := _get_warm_led_mat()
+
+	# 1. Ticket & Security Control Kiosk at (-22.5, 2.85, -42.5) — 3.8m x 2.8m, 0 dynamic lights!
+	var kiosk := Node3D.new()
+	kiosk.name = "TicketSecurityKiosk"
+	kiosk.position = Vector3(-22.5, py, -42.5)
+	add_child(kiosk)
+	# Plinth base + lower stucco body (3.8 x 2.8m) + upper fascia collar + solid collider
+	WorldBuilderUtils.add_box(kiosk, Vector3(0.0, 0.12, 0.0), Vector3(3.94, 0.24, 2.94), m_plinth, true, false)
+	WorldBuilderUtils.add_box(kiosk, Vector3(0.0, 0.64, 0.0), Vector3(3.80, 0.88, 2.80), m_cream, true, false)
+	WorldBuilderUtils.add_box(kiosk, Vector3(0.0, 2.50, 0.0), Vector3(3.84, 0.56, 2.84), m_white, false, false)
+	# 4 corner structural pilasters framing wrap-around panoramic service windows (Y = 1.08..2.22m)
+	for kx: float in [-1.78, 1.78]:
+		for kz: float in [-1.28, 1.28]:
+			WorldBuilderUtils.add_box(kiosk, Vector3(kx, 1.65, kz), Vector3(0.24, 1.18, 0.24), m_white, true, false)
+	# Recessed tinted glass panels on South (+Z), East (+X), West (-X) & North (-Z)
+	WorldBuilderUtils.add_box(kiosk, Vector3(0.0, 1.65,  1.32), Vector3(3.32, 1.12, 0.08), m_glass, false, false)
+	WorldBuilderUtils.add_box(kiosk, Vector3(0.0, 1.65, -1.32), Vector3(3.32, 1.12, 0.08), m_cream, true, false)
+	WorldBuilderUtils.add_box(kiosk, Vector3( 1.82, 1.65, 0.0), Vector3(0.08, 1.12, 2.32), m_glass, false, false)
+	WorldBuilderUtils.add_box(kiosk, Vector3(-1.82, 1.65, 0.0), Vector3(0.08, 1.12, 2.32), m_glass, false, false)
+	# Crisp stainless window mullions & ticket pass-through trays + external service counter shelves (South & East)
+	for mx: float in [-0.62, 0.62]:
+		WorldBuilderUtils.add_box(kiosk, Vector3(mx, 1.65, 1.36), Vector3(0.06, 1.14, 0.08), m_stainless, false, false)
+	WorldBuilderUtils.add_box(kiosk, Vector3(0.0, 1.08,  1.54), Vector3(3.46, 0.08, 0.42), m_stainless, false, false)
+	WorldBuilderUtils.add_box(kiosk, Vector3(2.02, 1.08, 0.0), Vector3(0.38, 0.08, 2.36), m_stainless, false, false)
+	# Night emissive counter LED strips under eaves & subtle glowing interior counter bar (0 dynamic lights!)
+	WorldBuilderUtils.add_box(kiosk, Vector3(0.0, 2.36,  1.56), Vector3(3.40, 0.04, 0.14), m_led, false, false)
+	WorldBuilderUtils.add_box(kiosk, Vector3(2.04, 2.36, 0.0), Vector3(0.14, 0.04, 2.32), m_led, false, false)
+	WorldBuilderUtils.add_box(kiosk, Vector3(0.0, 1.24,  1.22), Vector3(2.80, 0.06, 0.12), m_led, false, false)
+	# Wide overhanging coastal navy-blue awning canopy & crisp crimson-gold signage fascia
+	var k_roof := WorldBuilderUtils.add_box(kiosk, Vector3(0.0, 2.94, 0.14), Vector3(4.86, 0.16, 4.02), m_roof_b, false, false)
+	k_roof.rotation.x = 0.07
+	WorldBuilderUtils.add_box(kiosk, Vector3(0.0, 2.78, 0.14), Vector3(4.68, 0.08, 3.84), m_white, false, false)
+	WorldBuilderUtils.add_box(kiosk, Vector3(0.0, 2.66, 2.08), Vector3(4.66, 0.34, 0.08), m_red, false, false)
+	WorldBuilderUtils.add_box(kiosk, Vector3(0.0, 2.48, 2.09), Vector3(4.72, 0.06, 0.10), m_gold, false, false)
+	_add_port_label(kiosk, "TicketKioskSignS", "KIỂM SOÁT AN NINH & VÉ TÀU", Vector3(0.0, 2.66, 2.15), 0.0, 38, 0.0033, Color(1.0, 0.93, 0.38), Color(0.24, 0.04, 0.04), 85.0)
+	_add_port_label(kiosk, "TicketKioskSignE", "VÉ TÀU CAO TỐC", Vector3(2.38, 2.68, 0.10), PI * 0.5, 34, 0.0031, Color(1.0, 0.93, 0.38), Color(0.24, 0.04, 0.04), 75.0)
+
+	# 2. Two Shaded Bench / Planter Nooks along X = -18.8 (facing West -X, clear of Kiosk, East Lamp & Pier entry!)
+	for nz: float in [-44.2, -39.2]:
+		var nook := Node3D.new()
+		nook.position = Vector3(-18.55, py, nz)
+		add_child(nook)
+		_add_coastal_waiting_bench(nook, Vector3(0.0, 0.0, 0.0), -PI * 0.5)
+		# Compact coastal pergola shade roof + rear steel posts + warm night emissive ceiling strip
+		for pz: float in [-1.10, 1.10]:
+			WorldBuilderUtils.add_box(nook, Vector3(0.62, 1.32, pz), Vector3(0.12, 2.64, 0.12), m_white, true, false)
+			WorldBuilderUtils.add_box(nook, Vector3(0.08, 2.60, pz), Vector3(1.24, 0.10, 0.12), m_white, false, false)
+		var n_roof := WorldBuilderUtils.add_box(nook, Vector3(0.04, 2.72, 0.0), Vector3(1.44, 0.10, 2.64), m_roof_b, false, false)
+		n_roof.rotation.z = 0.07
+		WorldBuilderUtils.add_box(nook, Vector3(0.08, 2.58, 0.0), Vector3(0.12, 0.035, 1.96), m_led, false, false)
+		# Flanking square tropical stone planter boxes (floral clusters instanced in PortFloralPlantersMM -> 0 DC!)
+		for fl_z: float in [-1.48, 1.48]:
+			WorldBuilderUtils.add_box(nook, Vector3(0.05, 0.21, fl_z), Vector3(0.76, 0.42, 0.76), m_cream, true, false)
+			WorldBuilderUtils.add_box(nook, Vector3(0.05, 0.44, fl_z), Vector3(0.84, 0.06, 0.84), m_white, false, false)
+			WorldBuilderUtils.add_box(nook, Vector3(0.05, 0.40, fl_z), Vector3(0.64, 0.05, 0.64), m_soil, false, false)
+
+	# 3. Luggage Trolley Parking Bay at (-27.2, 2.85, -37.2)
+	var tbay := Node3D.new()
+	tbay.name = "LuggageTrolleyParkingBay"
+	tbay.position = Vector3(-27.2, py, -37.2)
+	add_child(tbay)
+	WorldBuilderUtils.add_box(tbay, Vector3( 0.0, 0.015,  0.96), Vector3(3.40, 0.02, 0.10), m_yellow, false, false)
+	WorldBuilderUtils.add_box(tbay, Vector3( 0.0, 0.015, -0.96), Vector3(3.40, 0.02, 0.10), m_yellow, false, false)
+	WorldBuilderUtils.add_box(tbay, Vector3(-1.66, 0.015, 0.0), Vector3(0.10, 0.02, 2.02), m_yellow, false, false)
+	WorldBuilderUtils.add_box(tbay, Vector3( 1.66, 0.015, 0.0), Vector3(0.10, 0.02, 2.02), m_yellow, false, false)
+	# Stainless bay corral railing along North (-Z) & West (-X) edges
+	for rx: float in [-1.62, 0.0, 1.62]:
+		WorldBuilderUtils.add_cylinder(tbay, Vector3(rx, 0.44, -0.92), 0.035, 0.038, 0.88, m_stainless, false, false, 8)
+	WorldBuilderUtils.add_cylinder(tbay, Vector3(-1.62, 0.44, 0.90), 0.035, 0.038, 0.88, m_stainless, false, false, 8)
+	WorldBuilderUtils.add_box(tbay, Vector3(0.0, 0.84, -0.92), Vector3(3.26, 0.05, 0.05), m_stainless, true, false)
+	WorldBuilderUtils.add_box(tbay, Vector3(-1.62, 0.84, 0.0), Vector3(0.05, 0.05, 1.84), m_stainless, true, false)
+	# Overhead blue-gold trolley bay sign plate
+	WorldBuilderUtils.add_box(tbay, Vector3(0.0, 1.44, -0.92), Vector3(0.07, 1.18, 0.07), m_steel, false, false)
+	WorldBuilderUtils.add_box(tbay, Vector3(0.0, 1.98, -0.92), Vector3(1.66, 0.36, 0.08), m_gold, false, false)
+	WorldBuilderUtils.add_box(tbay, Vector3(0.0, 1.98, -0.91), Vector3(1.56, 0.28, 0.09), m_roof_b, false, false)
+	_add_port_label(tbay, "TrolleyBaySign", "XE ĐẨY HÀNH LÝ", Vector3(0.0, 1.98, -0.84), 0.0, 32, 0.0026, Color(1.0, 0.94, 0.42), Color(0.05, 0.12, 0.24), 65.0)
+	# 3 neatly parked stainless passenger baggage trolleys (0 extra DC!)
+	_add_luggage_trolley(tbay, Vector3(-0.92, 0.0, 0.06), PI * 0.5, false)
+	_add_luggage_trolley(tbay, Vector3( 0.00, 0.0, 0.06), PI * 0.5, false)
+	_add_luggage_trolley(tbay, Vector3( 0.92, 0.0, 0.06), PI * 0.5, false)
+
+	# 4. East Express Floating Pier: X[-16.9..-9.5], Z[-36.5..-25.0] (15.5m clear of Naval Causeway X=6.0!)
+	var pier := Node3D.new()
+	pier.name = "EastExpressFloatingPier"
+	add_child(pier)
+	var pont_y: float = 1.55 # Floating pontoon boarding deck matching Truong Sa Express aft deck Y=1.55m!
+
+	# 4a. Shore Entry Gateway Arch at X = -16.95, Z = -34.8 (3.04m clear walk opening)
+	for gz: float in [-36.32, -33.28]:
+		WorldBuilderUtils.add_box(pier, Vector3(-16.95, py + 0.24, gz), Vector3(0.42, 0.48, 0.42), m_plinth, true, false)
+		WorldBuilderUtils.add_box(pier, Vector3(-16.95, py + 1.62, gz), Vector3(0.22, 2.38, 0.22), m_white, true, false)
+		WorldBuilderUtils.add_box(pier, Vector3(-16.95, py + 2.82, gz), Vector3(0.30, 0.10, 0.30), m_gold, false, false)
+	WorldBuilderUtils.add_box(pier, Vector3(-16.95, py + 3.04, -34.80), Vector3(0.34, 0.44, 3.66), m_roof_b, false, false)
+	WorldBuilderUtils.add_box(pier, Vector3(-16.95, py + 3.29, -34.80), Vector3(0.42, 0.08, 3.78), m_gold, false, false)
+	WorldBuilderUtils.add_box(pier, Vector3(-16.95, py + 2.79, -34.80), Vector3(0.18, 0.04, 2.86), m_led, false, false)
+	_add_port_label(pier, "ExpressPierArchW", "BẾN TÀU CAO TỐC · TRƯỜNG SA EXPRESS", Vector3(-17.16, py + 3.04, -34.80), -PI * 0.5, 36, 0.0028, Color(1.0, 0.93, 0.38), Color(0.06, 0.14, 0.28), 90.0)
+	_add_port_label(pier, "ExpressPierArchE", "BẾN TÀU CAO TỐC · TRƯỜNG SA EXPRESS", Vector3(-16.74, py + 3.04, -34.80),  PI * 0.5, 36, 0.0028, Color(1.0, 0.93, 0.38), Color(0.06, 0.14, 0.28), 90.0)
+
+	# 4b. Walkable Sloped Boarding Gangway Bridge: (-16.9, 2.85, -34.8) -> (-12.8, 1.55, -34.8), width 2.8m
+	WorldBuilderUtils.add_ramp(pier, Vector3(-16.9, py, -34.8), Vector3(-12.8, pont_y, -34.8), 2.80, m_wood, 0.24)
+	# Twin steel side stringers, angled guardrails & sloped safety colliders along gangway
+	var gw_dx := 4.1
+	var gw_dy := pont_y - py # -1.30m
+	var gw_len := sqrt(gw_dx * gw_dx + gw_dy * gw_dy)
+	var gw_tilt := atan2(gw_dy, gw_dx)
+	for side_z: float in [-36.15, -33.45]:
+		var ra := Vector3(-16.9, py + 1.02, side_z)
+		var rb := Vector3(-12.8, pont_y + 1.02, side_z)
+		WorldBuilderUtils._add_beam_between(pier, ra, rb, 0.08, 0.08, m_white, false)
+		WorldBuilderUtils._add_beam_between(pier, ra - Vector3(0.0, 0.48, 0.0), rb - Vector3(0.0, 0.48, 0.0), 0.06, 0.06, m_stainless, false)
+		WorldBuilderUtils._add_beam_between(pier, Vector3(-16.9, py - 0.08, side_z), Vector3(-12.8, pont_y - 0.08, side_z), 0.14, 0.24, m_steel, false)
+		for rt: float in [0.0, 0.25, 0.50, 0.75, 1.0]:
+			var rp := ra.lerp(rb, rt)
+			WorldBuilderUtils.add_box(pier, Vector3(rp.x, rp.y - 0.50, side_z), Vector3(0.08, 1.02, 0.08), m_white, false, false)
+		# Invisible sloped handrail collider preventing fall-off
+		var gw_col_body := StaticBody3D.new()
+		gw_col_body.collision_layer = 1
+		gw_col_body.collision_mask = 0
+		gw_col_body.position = Vector3(-14.85, (py + pont_y) * 0.5 + 0.52, side_z)
+		gw_col_body.rotation.z = gw_tilt
+		var gw_cs := CollisionShape3D.new()
+		var gw_bx := BoxShape3D.new()
+		gw_bx.size = Vector3(gw_len, 1.04, 0.16)
+		gw_cs.shape = gw_bx
+		gw_col_body.add_child(gw_cs)
+		pier.add_child(gw_col_body)
+
+	# 4c. Main Floating Pontoon Deck: X[-12.8..-9.5], Z[-36.5..-25.0] (3.3m x 11.5m, top Y = 1.55m, solid collider!)
+	WorldBuilderUtils.add_box(pier, Vector3(-11.15, pont_y - 0.13, -30.75), Vector3(3.30, 0.26, 11.50), m_wood, true, false, "ExpressPontoonDeck")
+	# Perimeter steel deck edging & yellow safety threshold stripe along West boarding gate Z[-28.0..-25.2]
+	WorldBuilderUtils.add_box(pier, Vector3(-11.15, pont_y - 0.28, -30.75), Vector3(3.42, 0.18, 11.62), m_steel, false, false)
+	WorldBuilderUtils.add_box(pier, Vector3(-12.64, pont_y + 0.015, -26.60), Vector3(0.24, 0.02, 2.80), m_yellow, false, false)
+	# Twin heavy dark marine buoyancy pontoon hulls submerged cleanly into water (Y in [-1.15..1.20])
+	WorldBuilderUtils.add_box(pier, Vector3(-12.18, 0.02, -30.75), Vector3(0.95, 2.34, 11.20), m_conc_dk, false, false)
+	WorldBuilderUtils.add_box(pier, Vector3(-10.12, 0.02, -30.75), Vector3(0.95, 2.34, 11.20), m_conc_dk, false, false)
+	# Heavy black rubber dock fender bumpers along West ferry boarding face (X = -12.88)
+	for fz: float in [-31.0, -29.2, -27.4, -25.8]:
+		WorldBuilderUtils.add_box(pier, Vector3(-12.88, 0.72, fz), Vector3(0.22, 1.38, 0.92), m_rubber, false, false)
+
+	# 4d. 4 Steel Guide Dolphin Pilings anchoring pontoon to seabed (-5.5m -> +3.10m) + Red/Green seaward beacon caps!
+	var piling_specs: Array[Array] = [
+		[Vector3(-12.60, 0.0, -36.30), false, false],
+		[Vector3( -9.70, 0.0, -36.30), false, false],
+		[Vector3(-12.60, 0.0, -25.20), true,  true],  # SW seaward tip: Green starboard harbor light
+		[Vector3( -9.70, 0.0, -25.20), true,  false], # SE seaward tip: Red port warning light
+	]
+	for ps in piling_specs:
+		var pp: Vector3 = ps[0]
+		var has_beacon: bool = bool(ps[1])
+		var is_green: bool = bool(ps[2])
+		WorldBuilderUtils.add_cylinder(pier, Vector3(pp.x, -1.20, pp.z), 0.20, 0.22, 8.60, m_steel, true, false, 10)
+		WorldBuilderUtils.add_cylinder(pier, Vector3(pp.x, 2.38, pp.z), 0.21, 0.21, 1.38, m_white, false, false, 10)
+		WorldBuilderUtils.add_cylinder(pier, Vector3(pp.x, 1.62, pp.z), 0.28, 0.28, 0.22, m_yellow, false, false, 10)
+		if has_beacon:
+			var bmat := WorldBuilderUtils.get_mat("beacon_green" if is_green else "beacon_red")
+			WorldBuilderUtils.add_cylinder(pier, Vector3(pp.x, 3.22, pp.z), 0.14, 0.16, 0.28, bmat, false, false, 8)
+		else:
+			WorldBuilderUtils.add_cylinder(pier, Vector3(pp.x, 3.16, pp.z), 0.22, 0.22, 0.14, m_gold, false, false, 8)
+
+	# 4e. Pontoon Perimeter Safety Railings (with colliders, strictly leaving West Boarding Gate Z[-28.0..-25.2] OPEN!)
+	var rail_runs: Array[Array] = [
+		# [center_pos, size_xz_len, is_along_z]
+		[Vector3(-11.15, pont_y, -36.38), 3.10, false], # North edge
+		[Vector3( -9.62, pont_y, -30.75), 11.20, true], # East edge
+		[Vector3(-11.15, pont_y, -25.12), 3.10, false], # South edge
+		[Vector3(-12.68, pont_y, -30.70), 5.40, true],  # West-North edge (Z[-33.4..-28.0])
+	]
+	for rr in rail_runs:
+		var rc: Vector3 = rr[0]
+		var rlen: float = float(rr[1])
+		var along_z: bool = bool(rr[2])
+		var top_sz := Vector3(0.08, 0.08, rlen) if along_z else Vector3(rlen, 0.08, 0.08)
+		var mid_sz := Vector3(0.05, 0.05, rlen) if along_z else Vector3(rlen, 0.05, 0.05)
+		var col_sz := Vector3(0.16, 1.06, rlen) if along_z else Vector3(rlen, 1.06, 0.16)
+		WorldBuilderUtils.add_box(pier, rc + Vector3(0.0, 1.02, 0.0), top_sz, m_white, false, false)
+		WorldBuilderUtils.add_box(pier, rc + Vector3(0.0, 0.54, 0.0), mid_sz, m_stainless, false, false)
+		# Vertical stanchion posts every ~1.8m
+		var segs := maxi(2, int(round(rlen / 1.85)))
+		for si in range(segs + 1):
+			var off := lerpf(-rlen * 0.5, rlen * 0.5, float(si) / float(segs))
+			var ppos := rc + (Vector3(0.0, 0.52, off) if along_z else Vector3(off, 0.52, 0.0))
+			WorldBuilderUtils.add_box(pier, ppos, Vector3(0.08, 1.04, 0.08), m_white, false, false)
+		# Single clean collider per edge
+		var r_body := StaticBody3D.new()
+		r_body.collision_layer = 1
+		r_body.collision_mask = 0
+		r_body.position = rc + Vector3(0.0, 0.53, 0.0)
+		var r_cs := CollisionShape3D.new()
+		var r_bx := BoxShape3D.new()
+		r_bx.size = col_sz
+		r_cs.shape = r_bx
+		r_body.add_child(r_cs)
+		pier.add_child(r_body)
+
+	# 4f. 4 Marine Yellow Mooring Bollards on Pontoon (bollard #2 & #3 match Truong Sa Express stern ropes!)
+	for bpos: Vector3 in [
+		Vector3(-12.35, pont_y, -31.80),
+		Vector3(-12.35, pont_y, -28.30),
+		Vector3(-12.35, pont_y, -25.40),
+		Vector3(-10.05, pont_y, -27.50),
+	]:
+		WorldBuilderUtils.add_box(pier, bpos + Vector3(0.0, 0.04, 0.0), Vector3(0.36, 0.08, 0.36), m_steel, false, false)
+		WorldBuilderUtils.add_cylinder(pier, bpos + Vector3(0.0, 0.24, 0.0), 0.13, 0.15, 0.36, m_yellow, true, false, 8)
+		WorldBuilderUtils.add_cylinder(pier, bpos + Vector3(0.0, 0.44, 0.0), 0.18, 0.15, 0.08, m_yellow, false, false, 8)
+
+
+# ==============================================================================
+# 4C. NORTH DROP-OFF APRON (TerminalApron: X[-70..-42], Z[-55.6..-49.5])
+#     Jeep Pickup Canopy, Benches at (-56, -53.6), 4 Planters, Mailbox/Info Kiosk
+#     & Continuous North Edge Safety Railing along Z = -55.8 (with collider)!
+# ==============================================================================
+func _build_north_dropoff_apron() -> void:
+	var py := OceanPhysics.ISLAND_PIER_Y # 2.85m
+	var m_white := WorldBuilderUtils.get_mat("white_paint")
+	var m_cream := WorldBuilderUtils.get_mat("stucco_cream")
+	var m_roof_b := WorldBuilderUtils.get_mat("roof_blue")
+	var m_red := WorldBuilderUtils.get_mat("red_crimson")
+	var m_gold := WorldBuilderUtils.get_mat("gold")
+	var m_steel := WorldBuilderUtils.get_mat("navy_steel")
+	var m_stainless := WorldBuilderUtils.get_mat("stainless")
+	var m_plinth := WorldBuilderUtils.get_mat("plinth_base")
+	var m_soil := WorldBuilderUtils.get_mat("soil_dark")
+	var m_yellow := WorldBuilderUtils.get_mat("yellow_paint")
+	var m_led := _get_warm_led_mat()
+
+	# 1. Jeep Passenger Pickup / Drop-off Canopy centered at (-56.0, py, -53.2)
+	#    Clear height 3.35m (>2.2m Jeep roof), cleanly clearing stone benches (-64,-52.4) & (-48,-52.4) & Terminal eave (-50.15)!
+	var canopy := Node3D.new()
+	canopy.name = "NorthJeepDropoffCanopy"
+	canopy.position = Vector3(-56.0, py, -53.2)
+	add_child(canopy)
+	# Yellow pavement pickup bay lane stripe along South side of canopy
+	WorldBuilderUtils.add_box(canopy, Vector3(0.0, 0.015, 2.25), Vector3(10.6, 0.02, 0.14), m_yellow, false, false)
+	WorldBuilderUtils.add_box(canopy, Vector3(-5.25, 0.015, 1.35), Vector3(0.14, 0.02, 1.90), m_yellow, false, false)
+	WorldBuilderUtils.add_box(canopy, Vector3( 5.25, 0.015, 1.35), Vector3(0.14, 0.02, 1.90), m_yellow, false, false)
+	# 4 coastal plinth-and-steel columns spanning 10.0m wide x 3.6m deep (wide clear bay for pickup & waiting!)
+	for cx: float in [-5.0, 5.0]:
+		for cz: float in [-1.80, 1.80]:
+			WorldBuilderUtils.add_box(canopy, Vector3(cx, 0.28, cz), Vector3(0.42, 0.56, 0.42), m_plinth, true, false)
+			WorldBuilderUtils.add_cylinder(canopy, Vector3(cx, 1.96, cz), 0.12, 0.14, 2.86, m_white, false, false, 8)
+			WorldBuilderUtils.add_box(canopy, Vector3(cx, 3.40, cz), Vector3(0.36, 0.10, 0.36), m_gold, false, false)
+	# Sloped coastal blue canopy roof, crisp white soffit & warm night emissive LED strip (0 dynamic lights!)
+	WorldBuilderUtils.add_box(canopy, Vector3(0.0, 3.46, 0.0), Vector3(10.7, 0.14, 4.10), m_white, false, false)
+	WorldBuilderUtils.add_box(canopy, Vector3(0.0, 3.37, 0.0), Vector3(8.8, 0.04, 0.18), m_led, false, false)
+	WorldBuilderUtils.add_pitched_gable_roof(canopy, Vector3(0.0, 3.54, 0.0), 10.6, 3.9, 0.78, m_roof_b, m_white, 0.46, true, false)
+	WorldBuilderUtils.add_box(canopy, Vector3(0.0, 3.50, 2.08), Vector3(7.4, 0.34, 0.08), m_roof_b, false, false)
+	WorldBuilderUtils.add_box(canopy, Vector3(0.0, 3.32, 2.09), Vector3(7.5, 0.05, 0.10), m_gold, false, false)
+	_add_port_label(canopy, "NorthDropoffSignS", "ĐIỂM ĐÓN TRẢ KHÁCH · XE JEEP", Vector3(0.0, 3.50, 2.15), 0.0, 36, 0.0032, Color(1.0, 0.93, 0.38), Color(0.06, 0.14, 0.28), 80.0)
+	_add_port_label(canopy, "NorthDropoffSignN", "ĐIỂM ĐÓN TRẢ KHÁCH · XE JEEP", Vector3(0.0, 3.50, -2.15), PI, 36, 0.0032, Color(1.0, 0.93, 0.38), Color(0.06, 0.14, 0.28), 80.0)
+
+	# 2. Shaded Waiting Benches centered at (-56.0, py, -53.6) under canopy
+	_add_coastal_waiting_bench(self, Vector3(-57.6, py, -53.6), 0.0)
+	_add_coastal_waiting_bench(self, Vector3(-54.4, py, -53.6), 0.0)
+
+	# 3. 4 Tropical Flowering Planters along North Apron (florals instanced in PortFloralPlantersMM -> 0 extra DC!)
+	for px: float in [-67.2, -61.8, -50.2, -44.8]:
+		var bp := Vector3(px, py, -54.8)
+		WorldBuilderUtils.add_box(self, bp + Vector3(0.0, 0.22, 0.0), Vector3(1.85, 0.44, 0.92), m_cream, true, false)
+		WorldBuilderUtils.add_box(self, bp + Vector3(0.0, 0.47, 0.0), Vector3(1.95, 0.06, 1.02), m_white, false, false)
+		WorldBuilderUtils.add_box(self, bp + Vector3(0.0, 0.42, 0.0), Vector3(1.69, 0.06, 0.76), m_soil, false, false)
+
+	# 4. Vietnamese Postal Mailbox & Info Kiosk at (-44.2, py, -52.2) (clear of bench -48,-52.4 & planter -40.2,-53.2!)
+	var post_kiosk := Node3D.new()
+	post_kiosk.name = "NorthApronMailboxInfoKiosk"
+	post_kiosk.position = Vector3(-44.2, py, -52.2)
+	post_kiosk.rotation.y = -0.32
+	add_child(post_kiosk)
+	# Bright yellow-and-red Vietnam Post coastal mailbox pillar (left side)
+	WorldBuilderUtils.add_box(post_kiosk, Vector3(-0.78, 0.14, 0.0), Vector3(0.56, 0.28, 0.52), m_plinth, true, false)
+	WorldBuilderUtils.add_box(post_kiosk, Vector3(-0.78, 0.74, 0.0), Vector3(0.46, 0.92, 0.42), m_yellow, true, false)
+	WorldBuilderUtils.add_box(post_kiosk, Vector3(-0.78, 1.24, 0.0), Vector3(0.52, 0.14, 0.48), m_red, false, false)
+	WorldBuilderUtils.add_box(post_kiosk, Vector3(-0.78, 0.98, 0.22), Vector3(0.32, 0.06, 0.04), m_steel, false, false)
+	WorldBuilderUtils.add_box(post_kiosk, Vector3(-0.78, 0.72, 0.22), Vector3(0.34, 0.18, 0.03), m_red, false, false)
+	# Sleek coastal Info Stand with hooded roof & warm night LED bar (right side)
+	WorldBuilderUtils.add_box(post_kiosk, Vector3(0.36, 0.14, 0.0), Vector3(1.24, 0.28, 0.34), m_plinth, true, false)
+	WorldBuilderUtils.add_box(post_kiosk, Vector3(-0.18, 1.12, 0.0), Vector3(0.08, 1.76, 0.08), m_white, false, false)
+	WorldBuilderUtils.add_box(post_kiosk, Vector3( 0.90, 1.12, 0.0), Vector3(0.08, 1.76, 0.08), m_white, false, false)
+	WorldBuilderUtils.add_box(post_kiosk, Vector3(0.36, 1.38, 0.0), Vector3(1.20, 0.96, 0.12), m_gold, true, false)
+	WorldBuilderUtils.add_box(post_kiosk, Vector3(0.36, 1.38, 0.01), Vector3(1.10, 0.86, 0.12), m_roof_b, false, false)
+	WorldBuilderUtils.add_box(post_kiosk, Vector3(0.36, 1.98, 0.05), Vector3(1.42, 0.10, 0.46), m_roof_b, false, false)
+	WorldBuilderUtils.add_box(post_kiosk, Vector3(0.36, 1.90, 0.12), Vector3(1.16, 0.04, 0.10), m_led, false, false)
+	_add_port_label(post_kiosk, "PostInfoLabel", "BƯU ĐIỆN TRƯỜNG SA\nHÒM THƯ & THÔNG TIN", Vector3(0.36, 1.40, 0.09), 0.0, 28, 0.0022, Color(1.0, 0.94, 0.44), Color(0.05, 0.12, 0.24), 60.0)
+
+	# 5. North Edge Safety Railing along Z = -55.8 (X[-73.8..-38.2]) + East/West return railings (with solid colliders!)
+	var n_rail_len := 35.6 # -73.8 to -38.2
+	WorldBuilderUtils.add_box(self, Vector3(-56.0, py + 0.09, -55.80), Vector3(n_rail_len, 0.18, 0.22), m_plinth, false, false)
+	WorldBuilderUtils.add_box(self, Vector3(-56.0, py + 1.02, -55.80), Vector3(n_rail_len, 0.09, 0.12), m_white, false, false)
+	WorldBuilderUtils.add_box(self, Vector3(-56.0, py + 0.56, -55.80), Vector3(n_rail_len, 0.05, 0.07), m_stainless, false, false)
+	for pi in range(13):
+		var rx := lerpf(-73.8, -38.2, float(pi) / 12.0)
+		WorldBuilderUtils.add_box(self, Vector3(rx, py + 0.54, -55.80), Vector3(0.14, 1.04, 0.14), m_white, false, false)
+		WorldBuilderUtils.add_box(self, Vector3(rx, py + 1.09, -55.80), Vector3(0.18, 0.06, 0.18), m_cream, false, false)
+	var nr_body := StaticBody3D.new()
+	nr_body.name = "NorthApronSafetyRailingCollider"
+	nr_body.collision_layer = 1
+	nr_body.collision_mask = 0
+	nr_body.position = Vector3(-56.0, py + 0.56, -55.80)
+	var nr_cs := CollisionShape3D.new()
+	var nr_bx := BoxShape3D.new()
+	nr_bx.size = Vector3(n_rail_len, 1.12, 0.24)
+	nr_cs.shape = nr_bx
+	nr_body.add_child(nr_cs)
+	add_child(nr_body)
+
+	# East & West short return safety railings along TerminalApron edges (Z[-55.8..-48.2])
+	for side_x: float in [-73.80, -38.20]:
+		WorldBuilderUtils.add_box(self, Vector3(side_x, py + 0.09, -52.0), Vector3(0.22, 0.18, 7.6), m_plinth, false, false)
+		WorldBuilderUtils.add_box(self, Vector3(side_x, py + 1.02, -52.0), Vector3(0.12, 0.09, 7.6), m_white, false, false)
+		WorldBuilderUtils.add_box(self, Vector3(side_x, py + 0.56, -52.0), Vector3(0.07, 0.05, 7.6), m_stainless, false, false)
+		for rz: float in [-53.3, -50.8, -48.2]:
+			WorldBuilderUtils.add_box(self, Vector3(side_x, py + 0.54, rz), Vector3(0.14, 1.04, 0.14), m_white, false, false)
+		var sr_body := StaticBody3D.new()
+		sr_body.collision_layer = 1
+		sr_body.collision_mask = 0
+		sr_body.position = Vector3(side_x, py + 0.56, -52.0)
+		var sr_cs := CollisionShape3D.new()
+		var sr_bx := BoxShape3D.new()
+		sr_bx.size = Vector3(0.24, 1.12, 7.6)
+		sr_cs.shape = sr_bx
+		sr_body.add_child(sr_cs)
+		add_child(sr_body)
+
+
+# ==============================================================================
+# 4D. WEST CARGO BERTH (X[-109.2..-88.5], Z[-38.8..-33.5])
+#     Cargo Tally Booth at (-91.5, 2.85, -43.5), 2 Flatbed Handcarts,
+#     Batched Strapped Cargo Crates (1 DC <115m) & Safety Cones/Bollards (1 DC)!
+# ==============================================================================
+func _build_safety_cone_mesh() -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var c_base := Color(0.14, 0.15, 0.16)
+	var c_org := Color(0.92, 0.34, 0.08)
+	var c_wht := Color(0.95, 0.96, 0.96)
+	# Weighted rubber base + 3-tier reflective orange-white-orange coastal safety cone (height 0.68m)
+	_st_box_xf(st, Transform3D(Basis.IDENTITY, Vector3(0.0, 0.025, 0.0)), Vector3(0.36, 0.05, 0.36), c_base)
+	_st_box_xf(st, Transform3D(Basis.IDENTITY, Vector3(0.0, 0.16, 0.0)), Vector3(0.24, 0.22, 0.24), c_org)
+	_st_box_xf(st, Transform3D(Basis.IDENTITY, Vector3(0.0, 0.36, 0.0)), Vector3(0.18, 0.18, 0.18), c_wht)
+	_st_box_xf(st, Transform3D(Basis.IDENTITY, Vector3(0.0, 0.56, 0.0)), Vector3(0.11, 0.22, 0.11), c_org)
+	var mesh := st.commit()
+	var mat := StandardMaterial3D.new()
+	mat.vertex_color_use_as_albedo = true
+	mat.albedo_color = Color.WHITE
+	mat.roughness = 0.72
+	mat.metallic = 0.0
+	mat.metallic_specular = 0.20
+	_custom_mats["safety_cone_vc"] = mat
+	mesh.surface_set_material(0, mat)
+	return mesh
+
+
+func _build_west_cargo_berth() -> void:
+	var py := OceanPhysics.ISLAND_PIER_Y # 2.85m
+	var m_cream := WorldBuilderUtils.get_mat("stucco_cream")
+	var m_white := WorldBuilderUtils.get_mat("white_paint")
+	var m_roof_b := WorldBuilderUtils.get_mat("roof_blue")
+	var m_steel := WorldBuilderUtils.get_mat("navy_steel")
+	var m_stainless := WorldBuilderUtils.get_mat("stainless")
+	var m_glass := WorldBuilderUtils.get_mat("glass_navy")
+	var m_plinth := WorldBuilderUtils.get_mat("plinth_base")
+	var m_yellow := WorldBuilderUtils.get_mat("yellow_paint")
+	var m_wood := WorldBuilderUtils.get_mat("wood_deck")
+	var m_rubber := WorldBuilderUtils.get_mat("rubber_black")
+	var m_gold := WorldBuilderUtils.get_mat("gold")
+	var m_led := _get_warm_led_mat()
+
+	# 1. Cargo Tally Booth at (-91.5, 2.85, -43.5) — clears Containers (X<=-94.7), Pallets (X>=-88.2) & Crane!
+	var tally := Node3D.new()
+	tally.name = "CargoTallyBooth"
+	tally.position = Vector3(-91.5, py, -43.5)
+	add_child(tally)
+	WorldBuilderUtils.add_box(tally, Vector3(0.0, 0.10, 0.0), Vector3(2.94, 0.20, 2.54), m_plinth, true, false)
+	WorldBuilderUtils.add_box(tally, Vector3(0.0, 0.62, 0.0), Vector3(2.80, 0.86, 2.40), m_cream, true, false)
+	WorldBuilderUtils.add_box(tally, Vector3(0.0, 2.36, 0.0), Vector3(2.84, 0.42, 2.44), m_white, false, false)
+	for tx: float in [-1.28, 1.28]:
+		for tz: float in [-1.08, 1.08]:
+			WorldBuilderUtils.add_box(tally, Vector3(tx, 1.60, tz), Vector3(0.22, 1.12, 0.22), m_steel, true, false)
+	WorldBuilderUtils.add_box(tally, Vector3(0.0, 1.60,  1.12), Vector3(2.34, 1.06, 0.08), m_glass, false, false)
+	WorldBuilderUtils.add_box(tally, Vector3( 1.32, 1.60, 0.0), Vector3(0.08, 1.06, 1.94), m_glass, false, false)
+	WorldBuilderUtils.add_box(tally, Vector3(-1.32, 1.60, 0.0), Vector3(0.08, 1.06, 1.94), m_cream, true, false)
+	WorldBuilderUtils.add_box(tally, Vector3(0.0, 1.60, -1.12), Vector3(2.34, 1.06, 0.08), m_cream, true, false)
+	# External tally counter ledge & warm night LED overhang strip (0 dynamic lights!)
+	WorldBuilderUtils.add_box(tally, Vector3(0.0, 1.05, 1.34), Vector3(2.40, 0.07, 0.36), m_steel, false, false)
+	WorldBuilderUtils.add_box(tally, Vector3(0.0, 2.46, 1.36), Vector3(2.40, 0.04, 0.12), m_led, false, false)
+	var t_roof := WorldBuilderUtils.add_box(tally, Vector3(0.0, 2.74, 0.12), Vector3(3.46, 0.14, 3.24), m_roof_b, false, false)
+	t_roof.rotation.x = 0.08
+	WorldBuilderUtils.add_box(tally, Vector3(0.0, 2.52, 1.56), Vector3(3.26, 0.28, 0.08), m_steel, false, false)
+	WorldBuilderUtils.add_box(tally, Vector3(0.0, 2.37, 1.57), Vector3(3.30, 0.05, 0.09), m_yellow, false, false)
+	_add_port_label(tally, "TallyBoothSign", "KIỂM ĐẾM HÀNG HÓA", Vector3(0.0, 2.52, 1.63), 0.0, 34, 0.0029, Color(1.0, 0.92, 0.34), Color(0.08, 0.12, 0.18), 75.0)
+
+	# 2. Two Industrial Cargo Handcarts / Flatbeds inside X[-109.2..-88.5], Z[-38.8..-33.5] (0 extra DC frames!)
+	var flatbeds: Array[Array] = [
+		[Vector3(-91.2, py, -36.8),  0.14],
+		[Vector3(-102.6, py, -36.2), -0.18],
+	]
+	for fb in flatbeds:
+		var fpos: Vector3 = fb[0]
+		var fyaw: float = float(fb[1])
+		var cart := Node3D.new()
+		cart.position = fpos
+		cart.rotation.y = fyaw
+		add_child(cart)
+		WorldBuilderUtils.add_box(cart, Vector3(0.0, 0.28, 0.0), Vector3(1.90, 0.10, 1.04), m_steel, true, false)
+		WorldBuilderUtils.add_box(cart, Vector3(0.0, 0.35, 0.0), Vector3(1.82, 0.04, 0.96), m_wood, false, false)
+		WorldBuilderUtils.add_box(cart, Vector3(-0.92, 0.78, -0.44), Vector3(0.06, 0.92, 0.06), m_yellow, false, false)
+		WorldBuilderUtils.add_box(cart, Vector3(-0.92, 0.78,  0.44), Vector3(0.06, 0.92, 0.06), m_yellow, false, false)
+		WorldBuilderUtils.add_box(cart, Vector3(-0.92, 1.22,  0.00), Vector3(0.06, 0.06, 0.94), m_yellow, false, false)
+		WorldBuilderUtils.add_box(cart, Vector3(-0.92, 0.86,  0.00), Vector3(0.05, 0.05, 0.88), m_stainless, false, false)
+		for wx: float in [-0.68, 0.68]:
+			for wz: float in [-0.42, 0.42]:
+				var wh := WorldBuilderUtils.add_cylinder(cart, Vector3(wx, 0.12, wz), 0.12, 0.12, 0.08, m_rubber, false, false, 8)
+				wh.rotation.x = PI * 0.5
+
+	# 3. Strapped Cargo Crate Staging Pallets + Flatbed Cargo Loads (batched into 1 single vertex-colored ArrayMesh -> 1 DC!)
+	# Wooden duckboard bases (batched at 0 DC) + solid colliders
+	WorldBuilderUtils.add_box(self, Vector3(-106.8, py + 0.08, -36.8), Vector3(2.40, 0.16, 1.75), m_wood, true, false)
+	WorldBuilderUtils.add_box(self, Vector3( -96.2, py + 0.08, -36.6), Vector3(2.20, 0.16, 1.55), m_wood, true, false)
+	# Invisible crate stack colliders matching the stacked crate heights
+	for col_spec: Array in [
+		[Vector3(-106.8, py + 0.72, -36.8), Vector3(2.35, 1.28, 1.65)],
+		[Vector3( -96.2, py + 0.68, -36.6), Vector3(2.10, 1.20, 1.45)],
+	]:
+		var cb := StaticBody3D.new()
+		cb.collision_layer = 1
+		cb.collision_mask = 0
+		cb.position = col_spec[0] as Vector3
+		var ccs := CollisionShape3D.new()
+		var cbx := BoxShape3D.new()
+		cbx.size = col_spec[1] as Vector3
+		ccs.shape = cbx
+		cb.add_child(ccs)
+		add_child(cb)
+
+	var st_cargo := SurfaceTool.new()
+	st_cargo.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var c_timber := Color(0.72, 0.56, 0.34)
+	var c_olive := Color(0.28, 0.38, 0.24)
+	var c_tarp := Color(0.18, 0.42, 0.58)
+	var c_ochre := Color(0.78, 0.60, 0.24)
+	var c_strap := Color(0.15, 0.16, 0.18)
+
+	var crate_items: Array[Array] = [
+		# West cargo staging stack (-106.8, py, -36.8)
+		[Vector3(-107.40, py + 0.54, -37.10), Vector3(0.96, 0.76, 0.86),  0.04, c_timber],
+		[Vector3(-106.25, py + 0.50, -37.05), Vector3(0.92, 0.68, 0.82), -0.05, c_olive],
+		[Vector3(-107.30, py + 0.46, -36.28), Vector3(0.84, 0.60, 0.66),  0.06, c_tarp],
+		[Vector3(-106.30, py + 0.48, -36.32), Vector3(0.80, 0.64, 0.64), -0.04, c_timber],
+		[Vector3(-106.85, py + 1.14, -37.05), Vector3(0.98, 0.48, 0.76),  0.08, c_olive],
+		# Mid cargo staging stack (-96.2, py, -36.6)
+		[Vector3( -96.72, py + 0.52, -36.82), Vector3(0.94, 0.72, 0.84), -0.04, c_timber],
+		[Vector3( -95.68, py + 0.50, -36.74), Vector3(0.88, 0.68, 0.80),  0.05, c_tarp],
+		[Vector3( -96.24, py + 1.08, -36.76), Vector3(0.82, 0.44, 0.68), -0.06, c_ochre],
+		[Vector3( -96.10, py + 0.42, -36.02), Vector3(0.76, 0.52, 0.54),  0.04, c_olive],
+		# Cargo loads resting cleanly on the 2 flatbed handcarts
+		[Vector3( -90.96, py + 0.68, -36.78), Vector3(0.86, 0.62, 0.78),  0.14, c_timber],
+		[Vector3( -91.68, py + 0.62, -36.88), Vector3(0.54, 0.50, 0.72),  0.14, c_olive],
+		[Vector3(-102.32, py + 0.66, -36.24), Vector3(0.82, 0.58, 0.76), -0.18, c_tarp],
+		[Vector3(-103.05, py + 0.60, -36.12), Vector3(0.52, 0.46, 0.68), -0.18, c_ochre],
+	]
+	var cargo_origin := Vector3(-99.0, py, -36.6)
+	for ci in crate_items:
+		var cp: Vector3 = (ci[0] as Vector3) - cargo_origin
+		var csz: Vector3 = ci[1]
+		var cyaw: float = float(ci[2])
+		var ccol: Color = ci[3]
+		var cxf := Transform3D(Basis(Vector3.UP, cyaw), cp)
+		_st_box_xf(st_cargo, cxf, csz, ccol)
+		_st_box_xf(st_cargo, cxf, Vector3(csz.x + 0.025, 0.045, csz.z + 0.025), c_strap)
+		_st_box_xf(st_cargo, cxf, Vector3(0.045, csz.y + 0.025, csz.z + 0.025), c_strap)
+
+	var cargo_mat := StandardMaterial3D.new()
+	cargo_mat.vertex_color_use_as_albedo = true
+	cargo_mat.albedo_color = Color.WHITE
+	cargo_mat.roughness = 0.85
+	cargo_mat.metallic = 0.0
+	cargo_mat.metallic_specular = 0.18
+	_custom_mats["west_cargo_vc"] = cargo_mat
+	var cargo_mesh := st_cargo.commit()
+	cargo_mesh.surface_set_material(0, cargo_mat)
+	var cargo_mi := MeshInstance3D.new()
+	cargo_mi.name = "WestCargoPropsMesh"
+	cargo_mi.position = cargo_origin
+	cargo_mi.mesh = cargo_mesh
+	cargo_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	cargo_mi.visibility_range_end = 115.0
+	cargo_mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
+	cargo_mi.set_meta("no_batch", true)
+	add_child(cargo_mi)
+
+	# 4. Industrial Safety Guard Bollards (0 extra DC) & Reflective Safety Cones (1 MM DC <100m!)
+	for bpos: Vector3 in [
+		Vector3(-93.2, py, -42.0),
+		Vector3(-89.8, py, -42.0),
+		Vector3(-89.2, py, -38.4),
+		Vector3(-108.6, py, -38.4),
+		Vector3(-108.6, py, -34.4),
+		Vector3(-89.2, py, -34.4),
+	]:
+		WorldBuilderUtils.add_cylinder(self, bpos + Vector3(0.0, 0.44, 0.0), 0.085, 0.095, 0.88, m_yellow, true, false, 8)
+		WorldBuilderUtils.add_cylinder(self, bpos + Vector3(0.0, 0.74, 0.0), 0.092, 0.092, 0.14, m_rubber, false, false, 8)
+		WorldBuilderUtils.add_cylinder(self, bpos + Vector3(0.0, 0.90, 0.0), 0.085, 0.085, 0.05, m_gold, false, false, 8)
+
+	var cone_pts: Array[Vector3] = [
+		Vector3(-108.4, py, -36.4),
+		Vector3(-104.8, py, -38.5),
+		Vector3(-100.4, py, -38.5),
+		Vector3( -94.2, py, -38.5),
+		Vector3( -89.4, py, -36.5),
+		Vector3(-105.0, py, -34.3),
+		Vector3(-100.8, py, -34.3),
+		Vector3( -95.2, py, -34.3),
+		Vector3( -90.4, py, -34.3),
+		Vector3( -87.4, py, -38.2),
+		Vector3( -87.4, py, -35.4),
+	]
+	var cone_xf: Array[Transform3D] = []
+	for cp: Vector3 in cone_pts:
+		cone_xf.append(Transform3D(Basis.IDENTITY, cp))
+	var cones_mm := WorldBuilderUtils.create_multimesh(self, "PortCargoSafetyConesMM", _build_safety_cone_mesh(), cone_xf, false, 100.0)
+	cones_mm.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
+
+
+# ==============================================================================
 # 5. PROMENADE TROPICAL FLOWERS, WAVING VIETNAM FLAGS & CRIMSON-GOLD PENNANTS
 #    3 Shared MultiMeshInstance3D Draw Calls TOTAL (1 Flora + 1 Flags + 1 Pennants)!
 # ==============================================================================
@@ -1034,7 +1757,7 @@ func _build_promenade_flora_and_flags() -> void:
 			floral_cols.append(tints[fi % tints.size()])
 			fi += 1
 
-	# Arrival Plaza planter bed clusters
+	# Arrival Plaza, North Drop-off Apron (4 beds) & East Nook (4 beds) floral clusters — all share 1 MultiMesh DC!
 	var plaza_floral_specs: Array[Array] = [
 		[Vector3(-66.6, py + 0.40, -36.6), 0.0, Vector3(1.45, 1.12, 1.08)],
 		[Vector3(-45.4, py + 0.40, -36.6), PI,  Vector3(1.45, 1.12, 1.08)],
@@ -1042,6 +1765,16 @@ func _build_promenade_flora_and_flags() -> void:
 		[Vector3(-28.4, py + 0.40, -43.4), PI,  Vector3(1.25, 1.05, 1.12)],
 		[Vector3(-71.8, py + 0.40, -53.2), PI * 0.5, Vector3(1.35, 1.10, 1.12)],
 		[Vector3(-40.2, py + 0.40, -53.2), PI * 0.5, Vector3(1.35, 1.10, 1.12)],
+		# 4 North Drop-off Apron flowering planters (Z = -54.8, long axis along world X -> rotated PI/2)
+		[Vector3(-67.2, py + 0.40, -54.8), PI * 0.5, Vector3(0.92, 1.02, 1.15)],
+		[Vector3(-61.8, py + 0.40, -54.8), PI * 0.5, Vector3(0.92, 1.02, 1.15)],
+		[Vector3(-50.2, py + 0.40, -54.8), PI * 0.5, Vector3(0.92, 1.02, 1.15)],
+		[Vector3(-44.8, py + 0.40, -54.8), PI * 0.5, Vector3(0.92, 1.02, 1.15)],
+		# 4 East shaded bench nook flanking square planters (X = -18.50)
+		[Vector3(-18.50, py + 0.38, -45.68), 0.0, Vector3(0.88, 0.96, 0.48)],
+		[Vector3(-18.50, py + 0.38, -42.72), PI,  Vector3(0.88, 0.96, 0.48)],
+		[Vector3(-18.50, py + 0.38, -40.68), 0.0, Vector3(0.88, 0.96, 0.48)],
+		[Vector3(-18.50, py + 0.38, -37.72), PI,  Vector3(0.88, 0.96, 0.48)],
 	]
 	for pf in plaza_floral_specs:
 		var pp: Vector3 = pf[0]
@@ -1051,7 +1784,17 @@ func _build_promenade_flora_and_flags() -> void:
 		floral_cols.append(tints[fi % tints.size()])
 		fi += 1
 
-	WorldBuilderUtils.create_multimesh(self, "PortFloralPlantersMM", _build_floral_cluster_mesh(), floral_xf, false, 130.0, floral_cols)
+	# Centered on cluster centroid (-44.6, 2.85, -69.4) without double-offsetting WBU.create_multimesh(auto_center=true)!
+	var floral_mm := WorldBuilderUtils.create_multimesh(self, "PortFloralPlantersMM", _build_floral_cluster_mesh(), floral_xf, false, 155.0, floral_cols)
+	if floral_mm.position.length_squared() < 0.01 and floral_mm.multimesh != null:
+		var fallback_c := Vector3(-44.6, py, -69.4)
+		floral_mm.position = fallback_c
+		var fmm := floral_mm.multimesh
+		for k in range(fmm.instance_count):
+			var tx := fmm.get_instance_transform(k)
+			fmm.set_instance_transform(k, Transform3D(tx.basis, tx.origin - fallback_c))
+		floral_mm.custom_aabb = fmm.get_aabb().grow(1.5)
+	floral_mm.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
 
 	# 2. Waving Vietnam National Flags & Crimson-Gold Vertical Welcome Pennants (2 Shared DCs!)
 	#    Causeway poles at z = -100, -86, -72, -58 (both sides -> strictly clear of lamps at z=-92 & z=-68!)

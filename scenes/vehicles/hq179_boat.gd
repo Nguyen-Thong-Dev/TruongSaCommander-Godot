@@ -101,7 +101,7 @@ const COXSWAIN_APPEARANCE: Dictionary = {
 }
 
 const CHAUFFEUR_DESTINATIONS: Array[Dictionary] = [
-	{"id": "hq179",       "short": "Tàu HQ-179", "name": "Về Tàu HQ-179",     "icon": "ship",       "pos_xz": Vector2(406.2, 46.0),     "dynamic_carrier": true},
+	{"id": "hq179",       "short": "Tàu HQ-179", "name": "Về Tàu HQ-179",     "icon": "ship",       "pos_xz": Vector2(447.2, 49.0),     "dynamic_carrier": true},
 	{"id": "da_lon",      "short": "Đá Lớn",     "name": "Đảo Đá Lớn",        "icon": "island",     "pos_xz": Vector2(2712.0, -2354.0), "dynamic_carrier": false},
 	{"id": "da_tay",      "short": "Đá Tây",     "name": "Đảo Đá Tây",        "icon": "island",     "pos_xz": Vector2(-2950.0, 1534.0), "dynamic_carrier": false},
 	{"id": "an_bang",     "short": "An Bang",    "name": "Đảo An Bang",       "icon": "lighthouse", "pos_xz": Vector2(3250.0, 2068.0),  "dynamic_carrier": false},
@@ -109,7 +109,7 @@ const CHAUFFEUR_DESTINATIONS: Array[Dictionary] = [
 	{"id": "sinh_ton",    "short": "Sinh Tồn",   "name": "Đảo Sinh Tồn",      "icon": "flag",       "pos_xz": Vector2(1327.8, 397.0),   "dynamic_carrier": false},
 	{"id": "nam_yet",     "short": "Nam Yết",    "name": "Đảo Nam Yết",       "icon": "island",     "pos_xz": Vector2(-1342.2, -218.5), "dynamic_carrier": false},
 	{"id": "dk1",         "short": "DK1/15",     "name": "Nhà Giàn DK1/15",   "icon": "dk1",        "pos_xz": Vector2(1535.8, 1316.0),  "dynamic_carrier": false},
-	{"id": "hq179_pier",  "short": "Cầu Kỳ Hạm", "name": "Cầu Cảng HQ-179",   "icon": "anchor",     "pos_xz": Vector2(394.0, 148.0),    "dynamic_carrier": false},
+	{"id": "hq179_pier",  "short": "Cầu Kỳ Hạm", "name": "Cầu Cảng HQ-179",   "icon": "anchor",     "pos_xz": Vector2(428.0, 156.0),    "dynamic_carrier": false},
 ]
 
 # Cached shared procedural meshes & materials (zero redundant GPU uploads, 0 leaks)
@@ -1083,7 +1083,7 @@ func _get_carrier_hull_xform() -> Transform3D:
 		if _carrier.has_method("get_hull_world_transform"):
 			return _carrier.call("get_hull_world_transform") as Transform3D
 		return _carrier.global_transform
-	return Transform3D(Basis(Vector3.UP, PI), Vector3(392.0, 0.0, 62.0))
+	return Transform3D(Basis(Vector3.UP, PI), Vector3(433.0, 0.0, 65.0))
 
 
 func _snap_to_carrier_stowed() -> void:
@@ -1690,7 +1690,8 @@ func _resolve_obstacle_avoidance(prev_xz: Vector2, next_xz: Vector2) -> Vector2:
 	p = _push_out_rect(p, 289.5, 316.5, 14.0, 98.5)
 	p = _push_out_rect(p, 343.5, 364.5, -16.5, 126.5)
 	p = _push_out_rect(p, 319.5, 364.5, 107.5, 126.5)
-	p = _push_out_rect(p, 359.6, 382.4, -12.4, 147.4)  # Outer Deepwater Frigate Pier!
+	p = _push_out_rect(p, 351.6, 404.4, -12.4, 6.4)     # Flagship Approach Trestle!
+	p = _push_out_rect(p, 399.6, 422.4, -12.4, 152.4)   # Relocated Outer Deepwater Frigate Pier!
 	p = _push_out_rect(p, 3.5, 24.5, -110.5, -7.5)
 	p = _push_out_rect(p, -112.4, -14.5, -50.4, -29.6)
 	p = _push_out_rect(p, -76.4, -35.6, -58.4, -47.0)
@@ -2170,9 +2171,11 @@ func _find_smart_disembark_position() -> Vector3:
 	if pos2.distance_to(Vector2(DK1_WEST_LANDING.x, DK1_WEST_LANDING.z)) < 22.0 or pos2.distance_to(DK1_BLOCK_A_CENTER) < 30.0:
 		return DK1_WEST_LANDING
 
-	# 3. Outer Deepwater Frigate Pier HQ-179 (x in [362..380], z in [-10..145], Y = 2.95) & Truong Sa Piers
-	if _dist_to_rect(pos2, 362.0, 380.0, -10.0, 145.0) < 24.0:
-		return Vector3(374.0, 3.05, clampf(pos2.y, -4.0, 140.0))
+	# 3. Relocated Outer Deepwater Frigate Pier HQ-179 (x in [402..420], z in [-10..150], Y = 2.95), Trestle & Truong Sa Piers
+	if _dist_to_rect(pos2, 402.0, 420.0, -10.0, 150.0) < 24.0:
+		return Vector3(414.0, 3.05, clampf(pos2.y, -4.0, 144.0))
+	if _dist_to_rect(pos2, 354.0, 402.0, -10.0, 4.0) < 22.0:
+		return Vector3(clampf(pos2.x, 358.0, 398.0), 3.05, -3.0)
 	if _dist_to_rect(pos2, 10.0, 126.0, -12.7, 6.0) < 22.0:
 		return Vector3(clampf(pos2.x, 18.0, 122.0), 3.05, -2.0)
 	if _dist_to_rect(pos2, 126.0, 250.0, -10.0, 6.0) < 22.0:

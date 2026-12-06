@@ -6,7 +6,7 @@ class_name DefenseFireControlHUD
 ## - Mode A ("console_bastion" / "console_s400"):
 ##     * Custom _draw() PPI Tactical Radar handling iOS multi-touch strictly in _input(event)
 ##       (device != DEVICE_ID_EMULATION, get_global_rect().has_point(), matching ArchipelagoMapCanvas)
-##     * Right ScrollContainer with scroll_deadzone = 12 & MOUSE_FILTER_PASS on all cards/labels/buttons
+##     * Right ScrollContainer with TouchScrollGuard (scroll_deadzone = 18) & MOUSE_FILTER_PASS on all cards/labels/buttons
 ##     * Bastion-P: tap sea GPS lock, 1-tap Target Barge presets (East/SE/NE), Lock Pinned GPS,
 ##       Elevate 90 deg, Fire Single/Salvo-2, Reload, Live Cam
 ##     * S-400: 91N6E/92N6E Airspace Radar w/ green friendly IFF (anti-friendly-fire),
@@ -580,6 +580,7 @@ func open_console(console_mode: String = "console_bastion") -> void:
 		_radar_canvas.reset_view_for_mode("s400" if is_s400 else "bastion")
 	if _right_scroll != null:
 		_right_scroll.scroll_vertical = 0
+		TouchScrollGuard.refresh_children(_right_scroll)
 	if GameState != null:
 		GameState.release_mouse_capture()
 	_apply_safe_area()
@@ -739,9 +740,7 @@ func _register_compact_btn(btn: Button, full_txt: String, short_txt: String) -> 
 func _apply_scroll_pass_filters(node: Node) -> void:
 	if node is Control:
 		var ctrl := node as Control
-		if ctrl is Range:
-			ctrl.mouse_filter = Control.MOUSE_FILTER_STOP
-		else:
+		if not (ctrl is ScrollBar):
 			ctrl.mouse_filter = Control.MOUSE_FILTER_PASS
 	for child in node.get_children():
 		_apply_scroll_pass_filters(child)
@@ -849,10 +848,10 @@ func _build_console_mode_ui() -> void:
 	btn_zout.pressed.connect(func() -> void: _radar_canvas.zoom_by(0.80))
 	radar_foot.add_child(btn_zout)
 
-	# Right Pane: iOS Touch-Safe ScrollContainer (scroll_deadzone = 12, MOUSE_FILTER_PASS on all children!)
+	# Right Pane: iOS Touch-Safe ScrollContainer (TouchScrollGuard, scroll_deadzone = 18, MOUSE_FILTER_PASS on all children!)
 	_right_scroll = ScrollContainer.new()
 	_right_scroll.name = "FireControlScroll"
-	_right_scroll.scroll_deadzone = 12
+	_right_scroll.scroll_deadzone = 18
 	_right_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	_right_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_right_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -867,8 +866,10 @@ func _build_console_mode_ui() -> void:
 	_build_bastion_panel(scroll_stack)
 	_build_s400_panel(scroll_stack)
 
-	# Enforce iOS ScrollContainer touch rule: MOUSE_FILTER_PASS on every card/label/container/button inside!
+	# Enforce iOS ScrollContainer touch rule + TouchScrollGuard to prevent accidental missile launches!
 	_apply_scroll_pass_filters(scroll_stack)
+	TouchScrollGuard.install(_right_scroll)
+	TouchScrollGuard.refresh_children(_right_scroll)
 
 
 func _build_bastion_panel(parent: VBoxContainer) -> void:

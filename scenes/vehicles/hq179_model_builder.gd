@@ -652,7 +652,7 @@ static func build_hq179_vessel(parent: Node3D) -> Dictionary:
 
 
 # ==============================================================================
-# PUBLIC STATIC API 2: FLAGSHIP PIER WALKABLE 20.8 DEG GANGWAY + 6 MOORING LINES
+# PUBLIC STATIC API 2: FLAGSHIP PIER WALKABLE 18.2 DEG GANGWAY + 6 MOORING LINES
 # (<= 1 DC TOTAL WHEN BERTHED, 0 DC AT SEA, CAST_SHADOW = OFF, 0 DYNAMIC LIGHTS)
 # ==============================================================================
 
@@ -666,7 +666,7 @@ static func build_berth_mooring_and_gangway(berth_pos: Vector3, berth_yaw: float
 
 	var ship_xf := Transform3D(Basis(Vector3.UP, berth_yaw), berth_pos)
 	var pier_y: float = 2.95
-	var bollard_x: float = 378.80
+	var bollard_x: float = 418.80
 	var bollard_y: float = pier_y + 0.44
 
 	# Batch ALL 6 taut mooring hawsers + bollard collars + complete 1.60m walkable gangway into 1 single DC!
@@ -683,15 +683,15 @@ static func build_berth_mooring_and_gangway(berth_pos: Vector3, berth_yaw: float
 	var c_yellow    := Color(0.88, 0.72, 0.16)
 	var c_net       := Color(0.82, 0.85, 0.88)
 
-	# 1. Six Taut Naval Mooring Hawsers to HQ-179 Flagship Pier bollards (z = 12, 32, 52, 72, 92, 112 at berth_pos.z = 62)
+	# 1. Six Taut Naval Mooring Hawsers to Relocated HQ-179 Flagship Pier bollards (z = 15, 35, 55, 75, 95, 115 at berth_pos.z = 65)
 	var bz_offs: Array[float] = [-50.0, -30.0, -10.0, 10.0, 30.0, 50.0]
 	var ship_fairleads: Array[Vector3] = [
-		Vector3(6.55, 5.62,  56.0),  # Stern Line -> z = 12
-		Vector3(7.15, 5.62,  36.0),  # Aft Breast -> z = 32
-		Vector3(7.42, 5.62,  16.0),  # Aft Spring -> z = 52
-		Vector3(7.42, 5.62, -16.0),  # Fwd Spring -> z = 72
-		Vector3(6.88, 5.62, -34.0),  # Fwd Breast -> z = 92
-		Vector3(4.30, 5.95, -53.2),  # Head Line  -> z = 112
+		Vector3(6.55, 5.62,  56.0),  # Stern Line -> z = 15
+		Vector3(7.15, 5.62,  36.0),  # Aft Breast -> z = 35
+		Vector3(7.42, 5.62,  16.0),  # Aft Spring -> z = 55
+		Vector3(7.42, 5.62, -16.0),  # Fwd Spring -> z = 75
+		Vector3(6.88, 5.62, -34.0),  # Fwd Breast -> z = 95
+		Vector3(4.30, 5.95, -53.2),  # Head Line  -> z = 115
 	]
 	for i: int in range(6):
 		var p_ship: Vector3 = ship_xf * ship_fairleads[i]
@@ -704,9 +704,9 @@ static func build_berth_mooring_and_gangway(berth_pos: Vector3, berth_yaw: float
 		_st_beam(st, q2, p_pier, 0.072, 0.072, c_rope)
 		_st_cyl(st, p_pier + Vector3(0.0, 0.04, 0.0), 0.25, 0.25, 0.14, c_rope_dk, 8)
 
-	# 2. Walkable 1.60m-wide Naval Accommodation Gangway (20.8 deg smooth slope!)
-	# Connects Pier (378.20, 2.95, 62.0) -> HQ-179 Starboard Gate (384.65, 5.40, 62.0)
-	var pier_pt := Vector3(378.20, pier_y, berth_pos.z)
+	# 2. Walkable 1.60m-wide Naval Accommodation Gangway (7.45m horizontal span, 18.2 deg smooth slope!)
+	# Connects Pier (418.20, 2.95, 65.0) -> HQ-179 Starboard Gate (425.65, 5.40, 65.0)
+	var pier_pt := Vector3(418.20, pier_y, berth_pos.z)
 	var ship_pt: Vector3 = ship_xf * Vector3(7.35, MAIN_DECK_Y, 0.0)
 	var span: Vector3 = ship_pt - pier_pt
 	var gw_len: float = span.length()
@@ -758,7 +758,7 @@ static func build_berth_mooring_and_gangway(berth_pos: Vector3, berth_yaw: float
 	rig_mi.visibility_range_end = 420.0
 	rig_root.add_child(rig_mi)
 
-	# Walkable Layer-1 StaticBody3D collider aligned 1:1 with the 20.8 deg gangway surface
+	# Walkable Layer-1 StaticBody3D collider aligned 1:1 with the 18.2 deg gangway surface
 	var gw_sb := StaticBody3D.new()
 	gw_sb.name = "HQ179GangwayCollider"
 	gw_sb.collision_layer = 1

@@ -21,6 +21,7 @@ var is_open: bool = true
 var _root: Control = null
 var _safe_container: Control = null
 var _card: PanelContainer = null
+var _card_scroll: ScrollContainer = null
 var _vista_pill: PanelContainer = null
 var _btn_continue: Button = null
 var _lbl_save_info: Label = null
@@ -36,6 +37,7 @@ var _modal_dimmer: ColorRect = null
 var _settings_modal: PanelContainer = null
 var _settings_view: SettingsPanelView = null
 var _guide_modal: PanelContainer = null
+var _guide_scroll: ScrollContainer = null
 var _confirm_modal: PanelContainer = null
 
 var _fade_tween: Tween = null
@@ -99,9 +101,7 @@ func _refresh_vista_subtitle() -> void:
 func _apply_scroll_pass_filters(node: Node) -> void:
 	if node is Control:
 		var ctrl := node as Control
-		if ctrl is Range:
-			ctrl.mouse_filter = Control.MOUSE_FILTER_STOP
-		else:
+		if not (ctrl is ScrollBar):
 			ctrl.mouse_filter = Control.MOUSE_FILTER_PASS
 	for child in node.get_children():
 		_apply_scroll_pass_filters(child)
@@ -142,11 +142,12 @@ func _build_ui() -> void:
 
 	var card_scroll := ScrollContainer.new()
 	card_scroll.name = "CardScroll"
-	card_scroll.scroll_deadzone = 12
+	card_scroll.scroll_deadzone = 18
 	card_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	card_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	card_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	_card.add_child(card_scroll)
+	_card_scroll = card_scroll
 
 	var vbox := VBoxContainer.new()
 	vbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -164,9 +165,9 @@ func _build_ui() -> void:
 	title.add_theme_color_override("font_color", Color(0.98, 0.99, 1.0))
 	vbox.add_child(title)
 
-	# Subtitle + Release Version Badge (v7.8.0)
+	# Subtitle + Release Version Badge (v7.9.0)
 	var sub := Label.new()
-	sub.text = "v7.8.0 — Ka-27PL Sân Đáp H & Gấp Cánh Mượt · Flycam HQ-179 135m & HUD Đi Boong Thoáng · Đại Dương 3 Lớp JONSWAP"
+	sub.text = "v7.9.0 — Ka-27PL Sân Đáp H & Gấp Cánh Mượt · Flycam HQ-179 135m & HUD Đi Boong Thoáng · Đại Dương 3 Lớp JONSWAP"
 	sub.add_theme_font_size_override("font_size", 13)
 	sub.add_theme_color_override("font_color", Color(0.74, 0.90, 1.0))
 	sub.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -225,9 +226,9 @@ func _build_ui() -> void:
 	_btn_guide.pressed.connect(open_guide_modal)
 	vbox.add_child(_btn_guide)
 
-	# Footer badge (v7.8.0)
+	# Footer badge (v7.9.0)
 	var footer := Label.new()
-	footer.text = "v7.8.0 · Metal Native 30/60 FPS · Ka-27PL Sân Đáp H · Flycam HQ-179 135m · HUD Đi Boong Thoáng · 6 Đảo · 102 NPC · 29 Nội Thất"
+	footer.text = "v7.9.0 · Metal Native 30/60 FPS · Ka-27PL Sân Đáp H · Flycam HQ-179 135m · HUD Đi Boong Thoáng · 6 Đảo · 102 NPC · 29 Nội Thất"
 	footer.add_theme_font_size_override("font_size", 12)
 	footer.add_theme_color_override("font_color", Color(0.66, 0.78, 0.90, 0.90))
 	footer.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -235,6 +236,8 @@ func _build_ui() -> void:
 	vbox.add_child(footer)
 
 	_apply_scroll_pass_filters(vbox)
+	TouchScrollGuard.install(card_scroll)
+	TouchScrollGuard.refresh_children(card_scroll)
 
 	# Subtle live caption badge at bottom-right highlighting the live 3D Kilo 636 & CSB 8002 vista
 	_vista_pill = PanelContainer.new()
@@ -292,7 +295,7 @@ func _build_modals() -> void:
 	s_hdr.add_theme_constant_override("separation", 10)
 	s_vb.add_child(s_hdr)
 
-	var s_title := UIIcons.make_icon_label("settings", "CÀI ĐẶT HỆ THỐNG · TRƯỜNG SA CHỈ HUY TRƯỞNG v7.8.0", 16, Color(1.0, 0.88, 0.42), Color(0.42, 0.92, 1.0), 20)
+	var s_title := UIIcons.make_icon_label("settings", "CÀI ĐẶT HỆ THỐNG · TRƯỜNG SA CHỈ HUY TRƯỞNG v7.9.0", 16, Color(1.0, 0.88, 0.42), Color(0.42, 0.92, 1.0), 20)
 	s_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	s_hdr.add_child(s_title)
 
@@ -343,10 +346,11 @@ func _build_modals() -> void:
 	g_hdr.add_child(btn_g_close)
 
 	var g_scroll := ScrollContainer.new()
-	g_scroll.scroll_deadzone = 12
+	g_scroll.scroll_deadzone = 18
 	g_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	g_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	g_vb.add_child(g_scroll)
+	_guide_scroll = g_scroll
 
 	var g_body := VBoxContainer.new()
 	g_body.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -391,6 +395,8 @@ func _build_modals() -> void:
 		bvb.add_child(dl)
 
 	_apply_scroll_pass_filters(g_body)
+	TouchScrollGuard.install(g_scroll)
+	TouchScrollGuard.refresh_children(g_scroll)
 
 	# 3. New Game Overwrite Confirmation Modal (shown only when a save already exists)
 	_confirm_modal = PanelContainer.new()
@@ -491,6 +497,8 @@ func _refresh_save_button() -> void:
 		if has_save:
 			var summary := SaveManager.get_save_summary()
 			_lbl_save_info.text = summary if not summary.is_empty() else "Đã tìm thấy bản lưu gần nhất"
+	if _card_scroll != null:
+		TouchScrollGuard.refresh_children(_card_scroll)
 
 
 func _apply_safe_area() -> void:
@@ -586,6 +594,8 @@ func open_guide_modal() -> void:
 		_modal_dimmer.visible = true
 	if _guide_modal != null:
 		_guide_modal.visible = true
+	if _guide_scroll != null:
+		TouchScrollGuard.refresh_children(_guide_scroll)
 	_apply_safe_area()
 
 

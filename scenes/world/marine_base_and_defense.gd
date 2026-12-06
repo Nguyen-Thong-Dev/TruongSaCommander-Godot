@@ -477,53 +477,75 @@ func _build_marine_brigade_147_base() -> void:
 	WorldBuilderUtils.add_slab(root, 148.0, 218.0, -206.0, -192.0, PAD_Y, 0.06, m_road, false)
 	WorldBuilderUtils.add_slab(root, 168.0, 214.0, -219.0, -206.0, PAD_Y + 0.015, 0.06, m_conc, false)
 
-	# Perimeter fence posts & rails via MultiMeshInstance3D (leaving wide gate z in [-197.5, -186.5] open!)
+	# Perimeter fence posts & rails via MultiMeshInstance3D (leaving wide gate z in [-198.5, -185.5] open!)
+	# Grounded flush on OceanPhysics.ISLAND_GROUND_Y (2.40m) to close exterior/interior bottom gaps completely.
+	var fence_base_y: float = OceanPhysics.ISLAND_GROUND_Y
+	var post_h := 2.41
+	var post_y := fence_base_y + post_h * 0.5
 	var post_mesh := BoxMesh.new()
-	post_mesh.size = Vector3(0.24, 2.35, 0.24)
+	post_mesh.size = Vector3(0.24, post_h, 0.24)
 	post_mesh.material = m_white
 	var post_xforms: Array[Transform3D] = []
 
+	var panel_h := 2.04
+	var panel_y := fence_base_y + panel_h * 0.5
 	var panel_mesh := BoxMesh.new()
-	panel_mesh.size = Vector3(1.0, 1.95, 0.10)
+	panel_mesh.size = Vector3(1.0, panel_h, 0.10)
 	panel_mesh.material = _m_olive_dark
 	var panel_xforms: Array[Transform3D] = []
 
-	# North & South fences (z = -245.5 & z = -150.5, x in [148..246])
-	for fz in [-245.5, -150.5]:
-		for fx in range(148, 248, 6):
-			var x0 := float(fx)
-			post_xforms.append(Transform3D(Basis.IDENTITY, Vector3(x0, GROUND_Y + 1.18, fz)))
-			if fx + 6 <= 246:
+	# North & South fences (z = -245.5 & z = -150.5, x in [148.5..246.0], 16 uniform bays)
+	var ns_spans := 16
+	var ns_step := (246.0 - 148.5) / float(ns_spans)
+	var ns_panel_len := ns_step - 0.16
+	for fz: float in [-245.5, -150.5]:
+		for i in range(ns_spans + 1):
+			var px := 148.5 + float(i) * ns_step
+			post_xforms.append(Transform3D(Basis.IDENTITY, Vector3(px, post_y, fz)))
+			if i < ns_spans:
 				panel_xforms.append(Transform3D(
-					Basis.IDENTITY.scaled(Vector3(5.8, 1.0, 1.0)),
-					Vector3(x0 + 3.0, GROUND_Y + 1.05, fz)
+					Basis.IDENTITY.scaled_local(Vector3(ns_panel_len, 1.0, 1.0)),
+					Vector3(px + ns_step * 0.5, panel_y, fz)
 				))
-	# East fence (x = 246.0, z in [-245.5..-150.5])
-	for fz_i in range(-245, -149, 6):
-		var z0 := float(fz_i)
-		post_xforms.append(Transform3D(Basis.IDENTITY, Vector3(246.0, GROUND_Y + 1.18, z0)))
-		if fz_i + 6 <= -150:
-			var b := Basis.from_euler(Vector3(0.0, PI * 0.5, 0.0)).scaled(Vector3(5.8, 1.0, 1.0))
-			panel_xforms.append(Transform3D(b, Vector3(246.0, GROUND_Y + 1.05, z0 + 3.0)))
-	# West fence (x = 148.5), skipping open gate span z in [-198.5, -185.5]
-	for fz_i in range(-245, -149, 6):
-		var z0 := float(fz_i)
-		if z0 > -199.5 and z0 < -184.5:
-			continue
-		post_xforms.append(Transform3D(Basis.IDENTITY, Vector3(148.5, GROUND_Y + 1.18, z0)))
-		var z_mid := z0 + 3.0
-		if z_mid > -199.0 and z_mid < -185.0:
-			continue
-		if fz_i + 6 <= -150:
-			var b := Basis.from_euler(Vector3(0.0, PI * 0.5, 0.0)).scaled(Vector3(5.8, 1.0, 1.0))
-			panel_xforms.append(Transform3D(b, Vector3(148.5, GROUND_Y + 1.05, z_mid)))
 
-	WorldBuilderUtils.create_multimesh(root, "MarineBaseFencePosts", post_mesh, post_xforms, false, 380.0)
-	WorldBuilderUtils.create_multimesh(root, "MarineBaseFencePanels", panel_mesh, panel_xforms, false, 340.0)
+	# East fence (x = 246.0, z in [-245.5..-150.5], 16 uniform bays closing cleanly into NE & SE corners)
+	var east_spans := 16
+	var east_step := (-150.5 - (-245.5)) / float(east_spans)
+	var east_panel_len := east_step - 0.16
+	var rot_ew := Basis.from_euler(Vector3(0.0, PI * 0.5, 0.0))
+	for i in range(east_spans):
+		var z0 := -245.5 + float(i) * east_step
+		if i > 0:
+			post_xforms.append(Transform3D(Basis.IDENTITY, Vector3(246.0, post_y, z0)))
+		var b_e := rot_ew.scaled_local(Vector3(east_panel_len, 1.0, 1.0))
+		panel_xforms.append(Transform3D(b_e, Vector3(246.0, panel_y, z0 + east_step * 0.5)))
 
-	# Invisible solid static fence colliders on layer 1 (keeping gate z in [-197.5, -186.5] completely unobstructed!)
-	_add_invisible_collider(root, Vector3(197.0, GROUND_Y + 1.2, -245.5), Vector3(98.0, 2.4, 0.4))
-	_add_invisible_collider(root, Vector3(197.0, GROUND_Y + 1.2, -150.5), Vector3(98.0, 2.4, 0.4))
+	# West-North wing (x = 148.5, z in [-245.5..-198.5], joins NW corner post to North gate pillar at Z=-198.4)
+	var wn_spans := 8
+	var wn_step := (-198.5 - (-245.5)) / float(wn_spans)
+	var wn_panel_len := wn_step - 0.16
+	for i in range(wn_spans):
+		var z0 := -245.5 + float(i) * wn_step
+		var b_wn := rot_ew.scaled_local(Vector3(wn_panel_len, 1.0, 1.0))
+		panel_xforms.append(Transform3D(b_wn, Vector3(148.5, panel_y, z0 + wn_step * 0.5)))
+		post_xforms.append(Transform3D(Basis.IDENTITY, Vector3(148.5, post_y, z0 + wn_step)))
+
+	# West-South wing (x = 148.5, z in [-185.5..-150.5], joins South gate pillar at Z=-185.6 to SW corner post)
+	var ws_spans := 6
+	var ws_step := (-150.5 - (-185.5)) / float(ws_spans)
+	var ws_panel_len := ws_step - 0.16
+	for i in range(ws_spans):
+		var z0 := -185.5 + float(i) * ws_step
+		post_xforms.append(Transform3D(Basis.IDENTITY, Vector3(148.5, post_y, z0)))
+		var b_ws := rot_ew.scaled_local(Vector3(ws_panel_len, 1.0, 1.0))
+		panel_xforms.append(Transform3D(b_ws, Vector3(148.5, panel_y, z0 + ws_step * 0.5)))
+
+	WorldBuilderUtils.create_multimesh(root, "MarineBaseFencePosts", post_mesh, post_xforms, false, 0.0)
+	WorldBuilderUtils.create_multimesh(root, "MarineBaseFencePanels", panel_mesh, panel_xforms, false, 0.0)
+
+	# Invisible solid static fence colliders on layer 1 (1:1 parity with visual panels, keeping gate z in [-198.5, -185.5] open!)
+	_add_invisible_collider(root, Vector3(197.25, GROUND_Y + 1.2, -245.5), Vector3(97.5, 2.4, 0.4))
+	_add_invisible_collider(root, Vector3(197.25, GROUND_Y + 1.2, -150.5), Vector3(97.5, 2.4, 0.4))
 	_add_invisible_collider(root, Vector3(246.0, GROUND_Y + 1.2, -198.0), Vector3(0.4, 2.4, 95.0))
 	_add_invisible_collider(root, Vector3(148.5, GROUND_Y + 1.2, -222.0), Vector3(0.4, 2.4, 47.0))
 	_add_invisible_collider(root, Vector3(148.5, GROUND_Y + 1.2, -168.0), Vector3(0.4, 2.4, 35.0))

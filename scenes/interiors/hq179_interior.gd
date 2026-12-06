@@ -181,7 +181,7 @@ var _cached_ammo_9m96d: int = MAX_9M96D
 var _cached_ammo_130mm: int = MAX_130MM
 var _cached_ammo_ciws: int = MAX_CIWS
 var _cached_ammo_torp: int = MAX_TORP
-var _cached_ship_pos: Vector3 = Vector3(392.0, 0.0, 62.0)
+var _cached_ship_pos: Vector3 = Vector3(433.0, 0.0, 65.0)
 var _cached_ship_yaw: float = PI
 var _cached_air_tracks: int = 0
 var _cached_sea_tracks: int = 0
@@ -229,7 +229,7 @@ var _m_gauge_glow: StandardMaterial3D = null
 # ==============================================================================
 class PolimentAESACanvas extends Control:
 	var sweep_rad: float = 0.0
-	var ship_xz: Vector2 = Vector2(392.0, 62.0)
+	var ship_xz: Vector2 = Vector2(433.0, 65.0)
 	var ship_hdg_deg: float = 180.0
 	var speed_kts: float = 0.0
 	var eot_label: String = "STOP"
@@ -839,7 +839,7 @@ func _handle_vls_reload() -> Dictionary:
 			AudioManager.call("play_ui_click")
 		return _make_interact_res("[HẦM VLS HQ-179] Toàn bộ 48 ống VLS (8 Oniks · 8 Kalibr · 32 Redut), 60 đạn 130mm, 12 CIWS & 8 ngư lôi Paket-NK đang ĐẦY CƠ SỐ SẴN SÀNG!")
 
-	var pier_dist := Vector2(_cached_ship_pos.x - 392.0, _cached_ship_pos.z - 62.0).length()
+	var pier_dist := Vector2(_cached_ship_pos.x - 433.0, _cached_ship_pos.z - 65.0).length()
 	if _cached_at_berth or pier_dist <= 125.0:
 		if _hq179_ref.has_method("reload_all_weapons"):
 			_hq179_ref.call("reload_all_weapons", true)

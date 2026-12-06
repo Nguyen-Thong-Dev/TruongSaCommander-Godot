@@ -109,7 +109,7 @@ const MAP_POIS: Array[Dictionary] = [
 	{"id": "jeep", "icon": "jeep", "name": "Xe Chỉ Huy UAZ-469", "pos": Vector3(104.0, 2.70, -135.0), "yaw": -1.55, "col": Color(0.76, 0.96, 0.42), "tp": true},
 	{"id": "pier", "icon": "submarine", "name": "Quân Cảng & Kilo 636 HQ-182", "pos": Vector3(58.0, 3.05, 1.5), "yaw": 0.0, "col": Color(0.32, 0.92, 1.0), "tp": true},
 	{"id": "csb8002", "icon": "csb", "name": "Tàu CSB 8002", "pos": Vector3(224.0, 2.85, 58.0), "yaw": -PI * 0.5, "col": Color(1.0, 0.56, 0.24), "tp": true},
-	{"id": "hq179_pier", "icon": "anchor", "name": "Cầu Cảng Kỳ Hạm HQ-179", "pos": Vector3(375.5, 3.05, 62.0), "yaw": -PI * 0.5, "col": Color(0.42, 0.90, 1.0), "tp": true},
+	{"id": "hq179_pier", "icon": "anchor", "name": "Cầu Cảng Kỳ Hạm HQ-179", "pos": Vector3(416.5, 3.05, 65.0), "yaw": -PI * 0.5, "col": Color(0.42, 0.90, 1.0), "tp": true},
 	{"id": "cq", "icon": "boat", "name": "Xuồng Tuần Tra CQ-01", "pos": Vector3(106.0, 3.05, -8.0), "yaw": 0.0, "col": Color(0.38, 0.98, 0.66), "tp": true},
 	{"id": "heli", "icon": "helicopter", "name": "Sân Đỗ Trực Thăng EC-225", "pos": Vector3(121.0, 2.75, -260.0), "yaw": -0.82, "col": Color(0.98, 0.72, 0.28), "tp": true},
 	{"id": "air_terminal", "icon": "plane", "name": "Nhà Ga Hàng Không Trường Sa", "pos": Vector3(76.0, 2.65, -242.0), "yaw": 0.0, "col": Color(0.36, 0.86, 1.0), "tp": true},
@@ -644,18 +644,19 @@ class ArchipelagoMapCanvas extends Control:
 		var r_b := _world_to_screen( 170.0, -326.0)
 		draw_line(r_a, r_b, Color(0.84, 0.88, 0.92, 0.8), maxf(2.0, 14.0 * zoom_px_per_m))
 
-		# 1B. Outer Deepwater Frigate Pier (Flagship HQ-179 x=[362..380], z=[-10..145]) & Zone B Bridge ([354..362, -10..14])
+		# 1B. Relocated Outer Deepwater Frigate Pier (Flagship HQ-179 x=[402..420], z=[-10..150]) & Flagship Approach Trestle ([354..402, -10..4])
 		if zoom_px_per_m >= 0.06:
-			var br_tl := _world_to_screen(354.0, -10.0)
-			var br_br := _world_to_screen(362.0, 14.0)
-			var br_rect := Rect2(br_tl, Vector2(maxf(2.0, br_br.x - br_tl.x), maxf(3.0, br_br.y - br_tl.y)))
-			draw_rect(br_rect, Color(0.62, 0.68, 0.74, 0.88))
-			var fp_tl := _world_to_screen(362.0, -10.0)
-			var fp_br := _world_to_screen(380.0, 145.0)
+			var tr_tl := _world_to_screen(354.0, -10.0)
+			var tr_br := _world_to_screen(402.0, 4.0)
+			var tr_rect := Rect2(tr_tl, Vector2(maxf(4.0, tr_br.x - tr_tl.x), maxf(3.0, tr_br.y - tr_tl.y)))
+			draw_rect(tr_rect, Color(0.62, 0.68, 0.74, 0.90))
+			draw_rect(tr_rect, Color(0.84, 0.90, 0.96, 0.72), false, 1.1)
+			var fp_tl := _world_to_screen(402.0, -10.0)
+			var fp_br := _world_to_screen(420.0, 150.0)
 			var fp_rect := Rect2(fp_tl, Vector2(maxf(3.0, fp_br.x - fp_tl.x), maxf(10.0, fp_br.y - fp_tl.y)))
 			draw_rect(fp_rect, Color(0.68, 0.74, 0.80, 0.92))
 			draw_rect(fp_rect, Color(0.96, 0.86, 0.42, 0.86), false, 1.4)
-			var bcn_sc := _world_to_screen(371.0, 143.5)
+			var bcn_sc := _world_to_screen(411.0, 148.5)
 			draw_circle(bcn_sc, maxf(2.0, 2.4 * zoom_px_per_m), Color(0.24, 0.96, 0.56, 0.95))
 
 			# Relocated SE Cape Truong Sa Lighthouse tower & golden beacon halo at (216.0, -138.0)
@@ -698,8 +699,8 @@ class ArchipelagoMapCanvas extends Control:
 		var snap := IslandCommandManager.get_fleet_snapshot()
 		var csb_pos_v: Variant = snap.get("csb8002_pos", Vector2(236.5, 58.0))
 		var csb_pos: Vector2 = csb_pos_v as Vector2 if csb_pos_v is Vector2 else Vector2(236.5, 58.0)
-		var hq179_pos_v: Variant = snap.get("hq179_pos", Vector2(392.0, 62.0))
-		var hq179_pos: Vector2 = hq179_pos_v as Vector2 if hq179_pos_v is Vector2 else Vector2(392.0, 62.0)
+		var hq179_pos_v: Variant = snap.get("hq179_pos", Vector2(433.0, 65.0))
+		var hq179_pos: Vector2 = hq179_pos_v as Vector2 if hq179_pos_v is Vector2 else Vector2(433.0, 65.0)
 
 		_draw_fleet_routes(snap, hq179_pos, csb_pos, font)
 
@@ -911,9 +912,11 @@ var _btn_c295_aewc_scramble: Button = null
 var _btn_c295_aewc_recall: Button = null
 
 # Tab 2 Civic refs
+var _civic_sc: ScrollContainer = null
 var _civic_list_vb: VBoxContainer = null
 
 # Tab 3 Profile & Album refs
+var _profile_sc: ScrollContainer = null
 var _profile_vb: VBoxContainer = null
 var _photo_thumb_cache: Dictionary = {} # path -> ImageTexture
 var _pending_thumb_loads: Array[Dictionary] = []
@@ -923,6 +926,7 @@ var _cmd_refresh_accum: float = 0.0
 var _settings_view: SettingsPanelView = null
 
 # Tab 5 Live-Fire Exercise Designer & BDA refs
+var _exercise_sc: ScrollContainer = null
 var _ex_scenario: String = "OPEN_SEA_SE"
 var _ex_sea_count: int = 3
 var _ex_air_count: int = 2
@@ -1097,12 +1101,19 @@ func _on_photo_saved(_entry: Dictionary) -> void:
 func _apply_scroll_pass_filters(node: Node) -> void:
 	if node is Control:
 		var ctrl := node as Control
-		if ctrl is Range:
-			ctrl.mouse_filter = Control.MOUSE_FILTER_STOP
-		else:
+		if not (ctrl is ScrollBar):
 			ctrl.mouse_filter = Control.MOUSE_FILTER_PASS
 	for child in node.get_children():
 		_apply_scroll_pass_filters(child)
+
+
+func _detach_scroll_guard(sc: ScrollContainer) -> void:
+	if sc == null:
+		return
+	var g := sc.get_node_or_null("TouchScrollGuard")
+	if g != null:
+		sc.remove_child(g)
+		g.queue_free()
 
 
 func _init_styles() -> void:
@@ -1563,7 +1574,7 @@ func _build_tab_command(parent: Control) -> Control:
 	# Unified 1-column ScrollContainer used automatically on narrow/ultra_compact screens (safe_w < 740px)
 	_cmd_single_sc = ScrollContainer.new()
 	_cmd_single_sc.name = "TabCommandSingleScroll"
-	_cmd_single_sc.scroll_deadzone = 12
+	_cmd_single_sc.scroll_deadzone = 18
 	_cmd_single_sc.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_cmd_single_sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	_cmd_single_sc.visible = false
@@ -1577,7 +1588,7 @@ func _build_tab_command(parent: Control) -> Control:
 
 	# LEFT COLUMN: 5 Garrison Orders on Island
 	_cmd_left_sc = ScrollContainer.new()
-	_cmd_left_sc.scroll_deadzone = 12
+	_cmd_left_sc.scroll_deadzone = 18
 	_cmd_left_sc.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_cmd_left_sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	_tab_cmd_hb.add_child(_cmd_left_sc)
@@ -1614,7 +1625,7 @@ func _build_tab_command(parent: Control) -> Control:
 
 	# RIGHT COLUMN: Fleet Command Center + Autonomous Fleet & Aviation Orders
 	_cmd_right_sc = ScrollContainer.new()
-	_cmd_right_sc.scroll_deadzone = 12
+	_cmd_right_sc.scroll_deadzone = 18
 	_cmd_right_sc.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_cmd_right_sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	_tab_cmd_hb.add_child(_cmd_right_sc)
@@ -1661,6 +1672,10 @@ func _build_tab_command(parent: Control) -> Control:
 
 	_apply_scroll_pass_filters(left_vb)
 	_apply_scroll_pass_filters(right_vb)
+	TouchScrollGuard.install(_cmd_left_sc)
+	TouchScrollGuard.refresh_children(_cmd_left_sc)
+	TouchScrollGuard.install(_cmd_right_sc)
+	TouchScrollGuard.refresh_children(_cmd_right_sc)
 	return _tab_cmd_root
 
 
@@ -1671,19 +1686,28 @@ func _set_cmd_tab_single_column(single_col: bool) -> void:
 		return
 	_cmd_is_single_col = single_col
 	if single_col:
+		_detach_scroll_guard(_cmd_left_sc)
+		_detach_scroll_guard(_cmd_right_sc)
 		if _cmd_left_vb.get_parent() != _cmd_single_vb:
 			_cmd_left_vb.reparent(_cmd_single_vb, false)
 		if _cmd_right_vb.get_parent() != _cmd_single_vb:
 			_cmd_right_vb.reparent(_cmd_single_vb, false)
 		_cmd_single_sc.visible = true
 		_tab_cmd_hb.visible = false
+		TouchScrollGuard.install(_cmd_single_sc)
+		TouchScrollGuard.refresh_children(_cmd_single_sc)
 	else:
+		_detach_scroll_guard(_cmd_single_sc)
 		if _cmd_left_vb.get_parent() != _cmd_left_sc:
 			_cmd_left_vb.reparent(_cmd_left_sc, false)
 		if _cmd_right_vb.get_parent() != _cmd_right_sc:
 			_cmd_right_vb.reparent(_cmd_right_sc, false)
 		_cmd_single_sc.visible = false
 		_tab_cmd_hb.visible = true
+		TouchScrollGuard.install(_cmd_left_sc)
+		TouchScrollGuard.refresh_children(_cmd_left_sc)
+		TouchScrollGuard.install(_cmd_right_sc)
+		TouchScrollGuard.refresh_children(_cmd_right_sc)
 
 
 func _wrap_icon_label(hb: HBoxContainer) -> HBoxContainer:
@@ -2373,15 +2397,17 @@ func _refresh_fleet_command_card(s: Dictionary) -> void:
 # ==============================================================================
 func _build_tab_civic(parent: Control) -> Control:
 	var sc := ScrollContainer.new()
-	sc.scroll_deadzone = 12
+	sc.scroll_deadzone = 18
 	sc.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	parent.add_child(sc)
+	_civic_sc = sc
 
 	_civic_list_vb = VBoxContainer.new()
 	_civic_list_vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_civic_list_vb.add_theme_constant_override("separation", 8)
 	sc.add_child(_civic_list_vb)
+	TouchScrollGuard.install(sc)
 	return sc
 
 
@@ -2619,6 +2645,8 @@ func _refresh_civic_tab() -> void:
 			row.add_child(b_skip)
 
 	_apply_scroll_pass_filters(_civic_list_vb)
+	if _civic_sc != null:
+		TouchScrollGuard.refresh_children(_civic_sc)
 
 
 # ==============================================================================
@@ -2626,15 +2654,17 @@ func _refresh_civic_tab() -> void:
 # ==============================================================================
 func _build_tab_profile(parent: Control) -> Control:
 	var sc := ScrollContainer.new()
-	sc.scroll_deadzone = 12
+	sc.scroll_deadzone = 18
 	sc.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	parent.add_child(sc)
+	_profile_sc = sc
 
 	_profile_vb = VBoxContainer.new()
 	_profile_vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_profile_vb.add_theme_constant_override("separation", 10)
 	sc.add_child(_profile_vb)
+	TouchScrollGuard.install(sc)
 	return sc
 
 
@@ -2782,6 +2812,8 @@ func _refresh_profile_tab() -> void:
 			dc.add_child(dl)
 
 	_apply_scroll_pass_filters(_profile_vb)
+	if _profile_sc != null:
+		TouchScrollGuard.refresh_children(_profile_sc)
 
 
 # ==============================================================================
@@ -2810,10 +2842,11 @@ func _refresh_settings_tab() -> void:
 # ==============================================================================
 func _build_tab_exercise(parent: Control) -> Control:
 	var sc := ScrollContainer.new()
-	sc.scroll_deadzone = 12
+	sc.scroll_deadzone = 18
 	sc.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	parent.add_child(sc)
+	_exercise_sc = sc
 
 	var ex_vb := VBoxContainer.new()
 	ex_vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -3001,6 +3034,8 @@ func _build_tab_exercise(parent: Control) -> Control:
 	act_row2.add_child(_btn_ex_stop)
 
 	_apply_scroll_pass_filters(ex_vb)
+	TouchScrollGuard.install(sc)
+	TouchScrollGuard.refresh_children(sc)
 	_sync_exercise_controls()
 	return sc
 
@@ -3151,6 +3186,8 @@ func _on_exercise_stop_pressed() -> void:
 func _refresh_exercise_tab() -> void:
 	_sync_exercise_controls()
 	_refresh_exercise_bda_only()
+	if _exercise_sc != null:
+		TouchScrollGuard.refresh_children(_exercise_sc)
 
 
 func _refresh_exercise_bda_only() -> void:

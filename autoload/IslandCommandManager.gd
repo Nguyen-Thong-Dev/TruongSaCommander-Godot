@@ -527,7 +527,7 @@ func issue_fleet_order(unit_id: String, mission_id: String) -> String:
 					"return", "rth", "dock":
 						if _hq179.has_method("command_return_to_harbor"):
 							_hq179.call("command_return_to_harbor")
-						msg = "[KỲ HẠM HQ-179] HQ-179 Đinh Tiên Hoàng đang cơ động quay về cập Cầu Cảng Kỳ Hạm (392, 62)!"
+						msg = "[KỲ HẠM HQ-179] HQ-179 Đinh Tiên Hoàng đang cơ động quay về cập Cầu Cảng Kỳ Hạm (433, 65)!"
 					"stop", "off", "manual":
 						if _hq179.has_method("stop_autopilot"):
 							_hq179.call("stop_autopilot")
@@ -813,14 +813,14 @@ func get_fleet_snapshot() -> Dictionary:
 		if _c295_aewc.has_method("get_airspeed_knots"):
 			c295_aewc_knots = float(_c295_aewc.call("get_airspeed_knots"))
 
-	var hq179_pos: Vector2 = Vector2(392.0, 62.0)
+	var hq179_pos: Vector2 = Vector2(433.0, 65.0)
 	var hq179_heading: int = 180
 	var hq179_knots: float = 0.0
 	var hq179_mode: String = "manual"
 	var hq179_state: String = "Neo Cầu Cảng HQ-179"
 	var hq179_boat_state: String = "stowed_in_bay"
 	var hq179_boat_label: String = "Trong Khoang"
-	var ka27pl_pos: Vector3 = Vector3(392.0, 5.44, 102.5)
+	var ka27pl_pos: Vector3 = Vector3(433.0, 5.44, 105.5)
 	var ka27pl_state: String = "hangar_stowed"
 	var ka27pl_status: String = "Trong Hầm"
 	var ka27pl_airborne: bool = false

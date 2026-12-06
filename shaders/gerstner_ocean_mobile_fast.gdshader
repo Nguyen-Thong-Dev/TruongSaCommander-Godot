@@ -170,9 +170,9 @@ void vertex() {
 	float lock_dz = max(max(-118.0 - xz.y, xz.y - (-42.0)), 0.0);
 	float lock_calm = mix(0.10, 1.0, smoothstep(0.0, 26.0, length(vec2(lock_dx, lock_dz))));
 
-	// V7.1.1 1:1 Harbor Shelter (Naval Harbor + Outer Frigate Pier HQ-179 berth + Mainland Civilian Port -> 0.10 inside, 1.0 outside)
-	float nav_dx = max(max(4.0 - xz.x, xz.x - 415.0), 0.0);
-	float nav_dz = max(max(-86.0 - xz.y, xz.y - 148.0), 0.0);
+	// V7.9.0 1:1 Harbor Shelter (Naval Harbor + Relocated Outer Frigate Pier HQ-179 berth (433, 65) + Mainland Civilian Port -> 0.10 inside, 1.0 outside)
+	float nav_dx = max(max(4.0 - xz.x, xz.x - 460.0), 0.0);
+	float nav_dz = max(max(-86.0 - xz.y, xz.y - 158.0), 0.0);
 	float nav_calm = mix(0.10, 1.0, smoothstep(0.0, 48.0, length(vec2(nav_dx, nav_dz))));
 
 	float civ_dx = max(max(-126.0 - xz.x, xz.x - 4.0), 0.0);

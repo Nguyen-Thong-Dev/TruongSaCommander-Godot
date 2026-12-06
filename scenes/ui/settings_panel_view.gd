@@ -86,7 +86,7 @@ var _style_btn_pressed: StyleBoxFlat = null
 
 func _ready() -> void:
 	horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	scroll_deadzone = 12
+	scroll_deadzone = 18
 	size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	size_flags_vertical = Control.SIZE_EXPAND_FILL
 	if not _built:
@@ -116,6 +116,8 @@ func setup(mode: String = "ingame") -> void:
 		_init_styles()
 		_build_ui()
 		_built = true
+	else:
+		TouchScrollGuard.refresh_children(self)
 	if _ingame_time_box != null:
 		_ingame_time_box.visible = (_mode == "ingame")
 	if _btn_return_menu != null:
@@ -212,7 +214,8 @@ func _make_section_card(icon_id: String, title: String, icon_col: Color) -> VBox
 
 func _make_slider(min_v: float, max_v: float, step_v: float) -> HSlider:
 	var sl := HSlider.new()
-	sl.mouse_filter = Control.MOUSE_FILTER_STOP
+	sl.mouse_filter = Control.MOUSE_FILTER_PASS
+	sl.focus_mode = Control.FOCUS_NONE
 	sl.min_value = min_v
 	sl.max_value = max_v
 	sl.step = step_v
@@ -224,9 +227,7 @@ func _make_slider(min_v: float, max_v: float, step_v: float) -> HSlider:
 func _apply_scroll_pass_filters(node: Node) -> void:
 	if node is Control:
 		var ctrl := node as Control
-		if ctrl is Range:
-			ctrl.mouse_filter = Control.MOUSE_FILTER_STOP
-		else:
+		if not (ctrl is ScrollBar):
 			ctrl.mouse_filter = Control.MOUSE_FILTER_PASS
 	for child in node.get_children():
 		_apply_scroll_pass_filters(child)
@@ -628,6 +629,8 @@ func _build_ui() -> void:
 	_root_vb.add_child(_btn_return_menu)
 
 	_apply_scroll_pass_filters(_root_vb)
+	TouchScrollGuard.install(self)
+	TouchScrollGuard.refresh_children(self)
 
 
 func refresh_from_state() -> void:

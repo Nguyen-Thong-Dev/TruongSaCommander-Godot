@@ -2210,7 +2210,8 @@ func _build_grass_tufts() -> void:
 			local_xf,
 			false,
 			max_r + 55.0,
-			col_arr
+			col_arr,
+			false
 		)
 		mmi.position = centroid
 
@@ -2433,7 +2434,8 @@ func _create_chunked_mm(
 			local_xf,
 			false,
 			eff_vis,
-			col_arr
+			col_arr,
+			false
 		)
 		mmi.position = centroid
 	return holder

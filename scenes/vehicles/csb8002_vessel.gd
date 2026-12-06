@@ -83,8 +83,8 @@ const WALK_CAM_FAR_ENCLOSED: float = 45.0
 
 const AUTOPILOT_PATROL_WPS: Array[Vector2] = [
 	Vector2(236.5, 175.0),
-	Vector2(415.0, 265.0),
-	Vector2(475.0, 25.0),
+	Vector2(465.0, 265.0),
+	Vector2(505.0, 25.0),
 	Vector2(380.0, -365.0),
 	Vector2(45.0, -495.0),
 	Vector2(-375.0, -355.0),
@@ -2173,8 +2173,9 @@ func _push_point_out_obstacles(pt: Vector2) -> Vector2:
 	# Expanded SE Breakwater [346..362, -14..118] + South Harbor Spur [322..362, 110..124]
 	p = _push_out_rect(p, 336.0, 374.0, -22.0, 134.0)
 	p = _push_out_rect(p, 312.0, 374.0, 102.0, 134.0)
-	# Outer Deepwater Frigate Pier HQ-179 [362..380, -10..145] (x1=388 keeps HQ-179 berth x=392 unobstructed!)
-	p = _push_out_rect(p, 354.0, 388.0, -18.0, 153.0)
+	# Flagship Approach Trestle [354..402, -10..4] & Relocated Outer Deepwater Frigate Pier HQ-179 [402..420, -10..150] (x1=428 keeps HQ-179 berth x=433 unobstructed!)
+	p = _push_out_rect(p, 346.0, 410.0, -18.0, 12.0)
+	p = _push_out_rect(p, 394.0, 428.0, -18.0, 158.0)
 	# South Naval Causeway [6..22, -108..-10]
 	p = _push_out_rect(p, -2.0, 30.0, -118.0, -4.0)
 	# Mainland Port [-118..-12, -56..-22]
@@ -4255,8 +4256,10 @@ func _find_smart_disembark_position() -> Vector3:
 		return Vector3(clampf(pos2.x, 130.0, 244.0), 3.05, -2.0)
 	if _dist_to_rect(pos2, 142.0, 158.0, 6.0, 100.0) < 22.0:
 		return Vector3(150.0, 3.05, clampf(pos2.y, 12.0, 94.0))
-	if _dist_to_rect(pos2, 362.0, 380.0, -10.0, 145.0) < 22.0 and (pos2.x >= 354.0 or pos2.y >= 115.0 or pos2.y <= -6.0):
-		return Vector3(375.0, 3.05, clampf(pos2.y, 4.0, 136.0))
+	if _dist_to_rect(pos2, 402.0, 420.0, -10.0, 150.0) < 22.0 and (pos2.x >= 394.0 or pos2.y >= 115.0 or pos2.y <= -6.0):
+		return Vector3(415.0, 3.05, clampf(pos2.y, 4.0, 142.0))
+	if _dist_to_rect(pos2, 354.0, 402.0, -10.0, 4.0) < 22.0:
+		return Vector3(clampf(pos2.x, 358.0, 398.0), 3.05, -3.0)
 	if _dist_to_rect(pos2, -110.0, -17.0, -48.0, -32.0) < 22.0:
 		return Vector3(clampf(pos2.x, -104.0, -24.0), 3.05, -36.0)
 	if _dist_to_rect(pos2, -214.0, -206.0, -118.0, -74.0) < 22.0:

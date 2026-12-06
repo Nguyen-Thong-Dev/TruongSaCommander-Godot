@@ -19,6 +19,13 @@ const RIG_PATHS: Dictionary = {
 	"female_adult": "res://assets/models/HumanoidFemale.glb",
 	"child": "res://assets/models/HumanoidChild.glb",
 	"monk_elder": "res://assets/models/HumanoidMonk.glb",
+	"teen_male": "res://assets/models/HumanoidRig.glb",
+	"teen_female": "res://assets/models/HumanoidFemale.glb",
+}
+
+const RIG_SCALES: Dictionary = {
+	"teen_male": 0.87,
+	"teen_female": 0.89,
 }
 
 const CHAR_TEX_DIR: String = "res://assets/textures/characters/"
@@ -99,12 +106,12 @@ static func _load_char_tex(filename: String) -> Texture2D:
 
 static func _get_rig_scene(body_type: String) -> PackedScene:
 	var key := body_type if RIG_PATHS.has(body_type) else "male_adult"
-	if _rig_scene_cache.has(key):
-		return _rig_scene_cache[key] as PackedScene
 	var path: String = str(RIG_PATHS[key])
+	if _rig_scene_cache.has(path):
+		return _rig_scene_cache[path] as PackedScene
 	if ResourceLoader.exists(path):
 		var sc := ResourceLoader.load(path) as PackedScene
-		_rig_scene_cache[key] = sc
+		_rig_scene_cache[path] = sc
 		return sc
 	return null
 
@@ -118,6 +125,9 @@ static func build_character_rig(parent: Node3D, cast_shadow: bool = false, body_
 
 	var root := scene.instantiate() as Node3D
 	root.name = "HumanoidRigRoot"
+	var rig_scale: float = float(RIG_SCALES.get(btype, 1.0))
+	if not is_equal_approx(rig_scale, 1.0):
+		root.scale = Vector3(rig_scale, rig_scale, rig_scale)
 	parent.add_child(root)
 
 	var skel := _find_first_skeleton(root)
@@ -155,7 +165,7 @@ static func build_character_rig(parent: Node3D, cast_shadow: bool = false, body_
 			rest_rots[bi] = Quaternion.IDENTITY
 			rest_positions[bi] = Vector3.ZERO
 
-	# Compute exact skeleton leg/hip metrics so sitting/sleeping/walking fit EVERY body variant!
+	# Compute exact skeleton leg/hip metrics calibrated by rig_scale so sitting/sleeping/walking fit EVERY body variant!
 	var hips_rest_y: float = (rest_pos.get("Hips", Vector3(0.0, 0.93, 0.0)) as Vector3).y
 	var thigh_dy: float = (rest_pos.get("ThighR", Vector3(0.0, -0.01, 0.0)) as Vector3).y
 	var thigh_len: float = 0.43
@@ -170,12 +180,18 @@ static func build_character_rig(parent: Node3D, cast_shadow: bool = false, body_
 		"child":
 			thigh_r = 0.060
 			foot_sole_h = 0.06
-		"female_adult":
+		"female_adult", "teen_female":
 			thigh_r = 0.066
 			foot_sole_h = 0.08
 		"monk_elder":
 			thigh_r = 0.072
 			foot_sole_h = 0.085
+	hips_rest_y *= rig_scale
+	thigh_dy *= rig_scale
+	thigh_len *= rig_scale
+	shin_len *= rig_scale
+	thigh_r *= rig_scale
+	foot_sole_h *= rig_scale
 
 	# BoneAttachment3D slots: Head (hats), HandR (primary props), HandL (secondary props), Chest (guitar + slung rifle!)
 	var head_attach := BoneAttachment3D.new()
@@ -243,6 +259,7 @@ static func build_character_rig(parent: Node3D, cast_shadow: bool = false, body_
 	return {
 		"root": root,
 		"body_type": btype,
+		"rig_scale": rig_scale,
 		"skeleton": skel,
 		"body_mesh": body_mesh,
 		"bones": bones,
@@ -308,7 +325,7 @@ static func _resolve_face_texture_name(body_type: String, skin_tone: String) -> 
 		return "face_child.png"
 	if body_type == "monk_elder":
 		return "face_monk.png"
-	if body_type == "female_adult":
+	if body_type == "female_adult" or body_type == "teen_female":
 		if skin_tone == "tanned" or skin_tone == "deep" or skin_tone == "medium" or skin_tone == "female_medium":
 			return "face_female_medium.png"
 		return "face_female_fair.png"
@@ -328,7 +345,7 @@ static func _resolve_skin_color(body_type: String, skin_tone: String, explicit_s
 		return SKIN_TONES["child"]
 	if body_type == "monk_elder":
 		return SKIN_TONES["monk"]
-	if body_type == "female_adult":
+	if body_type == "female_adult" or body_type == "teen_female":
 		if skin_tone == "tanned" or skin_tone == "deep" or skin_tone == "medium" or skin_tone == "female_medium":
 			return SKIN_TONES["female_medium"]
 		return SKIN_TONES["female_fair"]
@@ -416,7 +433,7 @@ static func apply_appearance(rig: Dictionary, spec: Dictionary) -> void:
 	if uniform_style.is_empty():
 		if btype == "monk_elder":
 			uniform_style = "monk_robe"
-		elif btype == "child":
+		elif btype == "child" or btype == "teen_male" or btype == "teen_female":
 			uniform_style = "school_student"
 		elif legacy_pat == "camo" or hat_type == "helmet":
 			uniform_style = "marine_camo"
@@ -483,8 +500,8 @@ static func apply_appearance(rig: Dictionary, spec: Dictionary) -> void:
 		hat_type = "none" # Bald monk never wears a hat!
 	_set_hat(rig, hat_type, hat_col, hair_col)
 
-	# Dynamic toggleable 3D primary-school backpack for child characters (hidden automatically during eat_meal/sleep_lie!)
-	if btype == "child":
+	# Dynamic toggleable 3D school backpack for child & teen students (hidden automatically during eat_meal/sleep_lie!)
+	if btype == "child" or btype == "teen_male" or btype == "teen_female":
 		_set_child_backpack(rig, extra_col, accent_col)
 	elif rig.has("backpack_holder"):
 		(rig["backpack_holder"] as Node3D).visible = false
@@ -788,6 +805,10 @@ static func _set_child_backpack(rig: Dictionary, body_col: Color, accent_col: Co
 	mi.name = "ChildBackpackMesh"
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if bool(rig.get("cast_shadow", false)) else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	mi.mesh = _get_or_build_backpack_mesh(key, body_col, accent_col)
+	var btype: String = str(rig.get("body_type", "child"))
+	if btype == "teen_male" or btype == "teen_female":
+		mi.position = Vector3(0.0, 0.02, 0.032)
+		mi.scale = Vector3(1.08, 1.08, 1.08)
 	holder.add_child(mi)
 	holder.visible = allow_now
 
@@ -796,25 +817,31 @@ static func _get_or_build_backpack_mesh(key: String, body_col: Color, accent_col
 	if _backpack_mesh_cache.has(key):
 		return _backpack_mesh_cache[key] as ArrayMesh
 	var mesh := ArrayMesh.new()
-	var m_body := _make_cached_mat("bp_body_" + _col_key(body_col), body_col, "trousers_fabric.png", true, 0.78, 0.0)
-	var m_acc := _make_cached_mat("bp_acc_" + _col_key(accent_col), accent_col, "", false, 0.56, 0.08)
-	var m_clip := _make_cached_mat("p_steel", Color(0.76, 0.80, 0.84), "", false, 0.28, 0.72)
+	# Single-surface vertex-colored woven fabric backpack (9 DC -> 1 DC!)
+	var m_bp := _make_cached_mat("bp_vc_fabric", Color.WHITE, "trousers_fabric.png", true, 0.76, 0.04)
+	m_bp.vertex_color_use_as_albedo = true
+	var c_clip := Color(0.76, 0.80, 0.84)
+
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	st.set_material(m_bp)
 
 	# Local Chest coordinates on child (Chest origin = Y 0.830, +Z = back, -Z = front, shoulder_dy = +0.106, chest_rz = 0.090)
 	var bp_z := 0.156
 	var bp_y := -0.004
 	# Main padded school backpack body & rounded top flap
-	_append_box(mesh, Vector3(0.0, bp_y, bp_z), Vector3(0.21, 0.25, 0.105), m_body)
-	_append_box(mesh, Vector3(0.0, bp_y + 0.125, bp_z - 0.006), Vector3(0.185, 0.038, 0.092), m_body)
+	_append_box_colored(st, Vector3(0.0, bp_y, bp_z), Vector3(0.21, 0.25, 0.105), body_col)
+	_append_box_colored(st, Vector3(0.0, bp_y + 0.125, bp_z - 0.006), Vector3(0.185, 0.038, 0.092), body_col)
 	# Contrasting zippered front pocket, metallic zipper tab & top carry loop
-	_append_box(mesh, Vector3(0.0, bp_y - 0.045, bp_z + 0.056), Vector3(0.165, 0.12, 0.028), m_acc)
-	_append_box(mesh, Vector3(0.0, bp_y + 0.015, bp_z + 0.072), Vector3(0.11, 0.010, 0.008), m_clip)
-	_append_box(mesh, Vector3(0.0, bp_y + 0.155, bp_z - 0.015), Vector3(0.068, 0.024, 0.020), m_acc)
-	# Dual padded shoulder straps wrapping cleanly over child shoulders onto chest
+	_append_box_colored(st, Vector3(0.0, bp_y - 0.045, bp_z + 0.056), Vector3(0.165, 0.12, 0.028), accent_col)
+	_append_box_colored(st, Vector3(0.0, bp_y + 0.015, bp_z + 0.072), Vector3(0.11, 0.010, 0.008), c_clip)
+	_append_box_colored(st, Vector3(0.0, bp_y + 0.155, bp_z - 0.015), Vector3(0.068, 0.024, 0.020), accent_col)
+	# Dual padded shoulder straps wrapping cleanly over shoulders onto chest
 	for sx_s: float in [-0.088, 0.088]:
-		_append_box(mesh, Vector3(sx_s, 0.126, 0.010), Vector3(0.032, 0.020, 0.190), m_acc)
-		_append_box(mesh, Vector3(sx_s, bp_y + 0.016, -0.098), Vector3(0.030, 0.21, 0.018), m_acc)
+		_append_box_colored(st, Vector3(sx_s, 0.126, 0.010), Vector3(0.032, 0.020, 0.190), accent_col)
+		_append_box_colored(st, Vector3(sx_s, bp_y + 0.016, -0.098), Vector3(0.030, 0.21, 0.018), accent_col)
 
+	st.commit(mesh)
 	_backpack_mesh_cache[key] = mesh
 	return mesh
 
@@ -839,7 +866,7 @@ static func _set_hat(rig: Dictionary, hat_type: String, hat_col: Color, hair_col
 	mi.mesh = _get_or_build_hat_mesh(cache_key, hat_type, hat_col, hair_col)
 	# Scale & seat hat cleanly onto each body variant's head dimensions!
 	match btype:
-		"female_adult":
+		"female_adult", "teen_female":
 			mi.position = Vector3(0.0, 0.140, 0.0)
 			mi.scale = Vector3(0.93, 0.93, 0.93)
 		"child":
@@ -855,61 +882,74 @@ static func _get_or_build_hat_mesh(key: String, hat_type: String, hat_col: Color
 		return _hat_mesh_cache[key] as ArrayMesh
 
 	var mesh := ArrayMesh.new()
-	var m_main := _make_cached_mat("hat_main_" + _col_key(hat_col), hat_col, "", false, 0.56, 0.05)
-	var m_visor := _make_cached_mat("hat_visor_gloss", Color(0.04, 0.04, 0.05), "", false, 0.14, 0.22)
-	var m_band := _make_cached_mat("hat_navy_band", Color(0.08, 0.14, 0.28), "", false, 0.58, 0.08)
-	var m_gold := _make_cached_mat("hat_gold", Color(0.96, 0.78, 0.22), "", false, 0.24, 0.76)
-	var m_red := _make_cached_mat("hat_red", Color(0.86, 0.14, 0.14), "", false, 0.42, 0.10)
+	# Single-surface vertex-colored headgear (2..8 DC -> 1 DC per character!)
+	var c_main := hat_col
+	var c_visor := Color(0.05, 0.05, 0.07)
+	var c_band := Color(0.08, 0.14, 0.28)
+	var c_gold := Color(0.96, 0.78, 0.22)
+	var c_red := Color(0.86, 0.14, 0.14)
+
+	var mat: StandardMaterial3D
+	if hat_type == "helmet":
+		mat = _make_cached_mat("hat_camo_helm_vc", Color.WHITE, "uniform_marine_camo.png", true, 0.72, 0.08)
+	elif hat_type == "fisherman_hat":
+		mat = _make_cached_mat("hat_nonla_vc", Color.WHITE, "trousers_fabric.png", true, 0.82, 0.0)
+	else:
+		mat = _make_cached_mat("hat_vc_std", Color.WHITE, "", false, 0.48, 0.14)
+	mat.vertex_color_use_as_albedo = true
+
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	st.set_material(mat)
 
 	match hat_type:
 		"peaked_cap":
-			# Authentic Vietnamese Navy Peaked Cap ("Mũ Kê-Pi Hải Quân"):
-			# Flared oval white/khaki crown + navy headband + golden cord + GLOSSY BLACK VISOR + Red-Gold Star!
-			_append_cyl(mesh, Vector3(0.0, 0.025, 0.0), 0.102, 0.098, 0.045, m_band, 16)
-			_append_cyl(mesh, Vector3(0.0, 0.068, -0.006), 0.128, 0.102, 0.048, m_main, 18)
-			_append_cyl(mesh, Vector3(0.0, 0.093, -0.008), 0.112, 0.126, 0.016, m_main, 18)
+			# Authentic Vietnamese Navy Peaked Cap ("Mu Ke-Pi Hai Quan"):
+			# Flared oval white/khaki crown + navy headband + golden cord + dark visor + Red-Gold Star!
+			_append_cyl_colored(st, Vector3(0.0, 0.025, 0.0), 0.102, 0.098, 0.045, c_band, 16)
+			_append_cyl_colored(st, Vector3(0.0, 0.068, -0.006), 0.128, 0.102, 0.048, c_main, 18)
+			_append_cyl_colored(st, Vector3(0.0, 0.093, -0.008), 0.112, 0.126, 0.016, c_main, 18)
 			# Gold chin-cord band across front
-			_append_box(mesh, Vector3(0.0, 0.024, -0.100), Vector3(0.145, 0.014, 0.016), m_gold)
-			# Sculpted glossy black visor angled smoothly over brow
-			_append_box(mesh, Vector3(0.0, 0.012, -0.124), Vector3(0.158, 0.014, 0.072), m_visor, Vector3(0.24, 0.0, 0.0))
-			_append_cyl(mesh, Vector3(0.0, 0.005, -0.142), 0.076, 0.078, 0.012, m_visor, 14)
+			_append_box_colored(st, Vector3(0.0, 0.024, -0.100), Vector3(0.145, 0.014, 0.016), c_gold)
+			# Sculpted dark visor angled smoothly over brow
+			_append_box_colored(st, Vector3(0.0, 0.012, -0.124), Vector3(0.158, 0.014, 0.072), c_visor, Vector3(0.24, 0.0, 0.0))
+			_append_cyl_colored(st, Vector3(0.0, 0.005, -0.142), 0.076, 0.078, 0.012, c_visor, 14)
 			# Crisp Red-and-Gold Naval Star Emblem right above visor!
-			_append_cyl(mesh, Vector3(0.0, 0.056, -0.108), 0.022, 0.022, 0.012, m_red, 12, Vector3(PI * 0.5, 0.0, 0.0))
-			_append_cyl(mesh, Vector3(0.0, 0.056, -0.114), 0.013, 0.013, 0.010, m_gold, 5, Vector3(PI * 0.5, 0.0, 0.0))
+			_append_cyl_colored(st, Vector3(0.0, 0.056, -0.108), 0.022, 0.022, 0.012, c_red, 12, Vector3(PI * 0.5, 0.0, 0.0))
+			_append_cyl_colored(st, Vector3(0.0, 0.056, -0.114), 0.013, 0.013, 0.010, c_gold, 5, Vector3(PI * 0.5, 0.0, 0.0))
 		"field_cap":
-			_append_cyl(mesh, Vector3(0.0, 0.040, 0.0), 0.104, 0.104, 0.068, m_main, 16)
-			_append_box(mesh, Vector3(0.0, 0.016, -0.118), Vector3(0.144, 0.013, 0.068), m_main, Vector3(0.18, 0.0, 0.0))
-			_append_cyl(mesh, Vector3(0.0, 0.044, -0.104), 0.017, 0.017, 0.008, m_red, 10, Vector3(PI * 0.5, 0.0, 0.0))
-			_append_cyl(mesh, Vector3(0.0, 0.044, -0.108), 0.009, 0.009, 0.008, m_gold, 5, Vector3(PI * 0.5, 0.0, 0.0))
+			_append_cyl_colored(st, Vector3(0.0, 0.040, 0.0), 0.104, 0.104, 0.068, c_main, 16)
+			_append_box_colored(st, Vector3(0.0, 0.016, -0.118), Vector3(0.144, 0.013, 0.068), c_main, Vector3(0.18, 0.0, 0.0))
+			_append_cyl_colored(st, Vector3(0.0, 0.044, -0.104), 0.017, 0.017, 0.008, c_red, 10, Vector3(PI * 0.5, 0.0, 0.0))
+			_append_cyl_colored(st, Vector3(0.0, 0.044, -0.108), 0.009, 0.009, 0.008, c_gold, 5, Vector3(PI * 0.5, 0.0, 0.0))
 		"helmet":
-			var m_camo := _make_cached_mat("hat_camo_helm", Color(0.84, 0.88, 0.80), "uniform_marine_camo.png", true, 0.72, 0.08)
-			_append_sphere(mesh, Vector3(0.0, 0.025, 0.004), 0.116, m_camo, 16, 10)
-			_append_cyl(mesh, Vector3(0.0, -0.008, 0.004), 0.118, 0.122, 0.042, m_camo, 16)
-			_append_box(mesh, Vector3(0.0, 0.028, -0.098), Vector3(0.188, 0.018, 0.014), m_visor)
+			var c_camo := Color(0.84, 0.88, 0.80)
+			_append_sphere_colored(st, Vector3(0.0, 0.025, 0.004), 0.116, c_camo, 16, 10)
+			_append_cyl_colored(st, Vector3(0.0, -0.008, 0.004), 0.118, 0.122, 0.042, c_camo, 16)
+			_append_box_colored(st, Vector3(0.0, 0.028, -0.098), Vector3(0.188, 0.018, 0.014), c_visor)
 		"fisherman_hat":
-			# Authentic Vietnamese Conical Hat ("Nón Lá") with bamboo rim & silk chin strap!
-			var m_leaf := _make_cached_mat("hat_nonla", Color(0.88, 0.79, 0.56), "trousers_fabric.png", true, 0.84, 0.0)
-			var m_rim := _make_cached_mat("hat_nonla_rim", Color(0.72, 0.60, 0.36), "", false, 0.82, 0.0)
-			_append_cyl(mesh, Vector3(0.0, 0.088, 0.0), 0.014, 0.255, 0.165, m_leaf, 22)
-			_append_cyl(mesh, Vector3(0.0, 0.008, 0.0), 0.258, 0.258, 0.014, m_rim, 22)
-			# Delicate crimson/cream silk chin strap hugging cheeks
-			_append_box(mesh, Vector3(-0.088, -0.068, -0.010), Vector3(0.009, 0.135, 0.010), m_red, Vector3(0.0, 0.0, 0.20))
-			_append_box(mesh, Vector3( 0.088, -0.068, -0.010), Vector3(0.009, 0.135, 0.010), m_red, Vector3(0.0, 0.0, -0.20))
+			# Authentic Vietnamese Conical Hat ("Non La") with bamboo rim & silk chin strap!
+			var c_leaf := Color(0.88, 0.79, 0.56)
+			var c_rim := Color(0.72, 0.60, 0.36)
+			_append_cyl_colored(st, Vector3(0.0, 0.088, 0.0), 0.014, 0.255, 0.165, c_leaf, 22)
+			_append_cyl_colored(st, Vector3(0.0, 0.008, 0.0), 0.258, 0.258, 0.014, c_rim, 22)
+			# Delicate crimson silk chin strap hugging cheeks
+			_append_box_colored(st, Vector3(-0.088, -0.068, -0.010), Vector3(0.009, 0.135, 0.010), c_red, Vector3(0.0, 0.0, 0.20))
+			_append_box_colored(st, Vector3( 0.088, -0.068, -0.010), Vector3(0.009, 0.135, 0.010), c_red, Vector3(0.0, 0.0, -0.20))
 		"pigtails":
 			# Cute twin side hair buns / pigtails + crimson hair ribbons for school girls!
-			var m_h := _make_cached_mat("hat_hair_" + _col_key(hair_col), hair_col, "", false, 0.56, 0.05)
 			for side_x: float in [-1.0, 1.0]:
-				_append_sphere(mesh, Vector3(side_x * 0.112, -0.015, 0.025), 0.036, m_h, 12, 8)
-				_append_cyl(mesh, Vector3(side_x * 0.122, -0.068, 0.032), 0.022, 0.014, 0.088, m_h, 10)
-				_append_cyl(mesh, Vector3(side_x * 0.098, -0.006, 0.022), 0.024, 0.024, 0.016, m_red, 10, Vector3(0.0, 0.0, side_x * 0.6))
+				_append_sphere_colored(st, Vector3(side_x * 0.112, -0.015, 0.025), 0.036, hair_col, 12, 8)
+				_append_cyl_colored(st, Vector3(side_x * 0.122, -0.068, 0.032), 0.022, 0.014, 0.088, hair_col, 10)
+				_append_cyl_colored(st, Vector3(side_x * 0.098, -0.006, 0.022), 0.024, 0.024, 0.016, c_red, 10, Vector3(0.0, 0.0, side_x * 0.6))
 		"hair_bun":
-			# Elegant low Vietnamese hair bun ("tóc búi thấp") + gold hairclip for female officers/nurses/artists!
-			var m_h := _make_cached_mat("hat_hair_" + _col_key(hair_col), hair_col, "", false, 0.56, 0.05)
-			_append_sphere(mesh, Vector3(0.0, -0.035, 0.112), 0.048, m_h, 14, 10)
-			_append_box(mesh, Vector3(0.0, -0.010, 0.148), Vector3(0.058, 0.012, 0.014), m_gold)
+			# Elegant low Vietnamese hair bun ("toc bui thap") + gold hairclip for female officers/nurses/artists!
+			_append_sphere_colored(st, Vector3(0.0, -0.035, 0.112), 0.048, hair_col, 14, 10)
+			_append_box_colored(st, Vector3(0.0, -0.010, 0.148), Vector3(0.058, 0.012, 0.014), c_gold)
 		_:
-			_append_cyl(mesh, Vector3(0.0, 0.040, 0.0), 0.104, 0.104, 0.062, m_main, 14)
+			_append_cyl_colored(st, Vector3(0.0, 0.040, 0.0), 0.104, 0.104, 0.062, c_main, 14)
 
+	st.commit(mesh)
 	_hat_mesh_cache[key] = mesh
 	return mesh
 
@@ -1011,81 +1051,18 @@ static func _get_or_build_prop_mesh(prop_type: String) -> ArrayMesh:
 		return _prop_mesh_cache[prop_type] as ArrayMesh
 
 	var mesh := ArrayMesh.new()
-	var m_wood := _make_cached_mat("p_wood", Color(0.56, 0.34, 0.18), "", false, 0.62, 0.04)
-	var m_wood_l := _make_cached_mat("p_wood_l", Color(0.84, 0.60, 0.30), "", false, 0.54, 0.04)
-	var m_dark := _make_cached_mat("p_dark", Color(0.14, 0.15, 0.17), "", false, 0.36, 0.55)
-	var m_steel := _make_cached_mat("p_steel", Color(0.76, 0.80, 0.84), "", false, 0.28, 0.72)
-	var m_white := _make_cached_mat("p_white", Color(0.95, 0.96, 0.98), "", false, 0.68, 0.0)
-	var m_green := _make_cached_mat("p_green", Color(0.18, 0.58, 0.30), "", false, 0.58, 0.04)
-	var m_blue := _make_cached_mat("p_blue", Color(0.16, 0.48, 0.82), "", false, 0.44, 0.05)
-	var m_yellow := _make_cached_mat("p_yellow", Color(0.96, 0.82, 0.22), "", false, 0.44, 0.05)
-	var m_red := _make_cached_mat("p_red", Color(0.86, 0.20, 0.18), "", false, 0.48, 0.05)
+	# Single-surface vertex-colored props (2..9 DC -> 1 DC per prop!)
+	var c_wood := Color(0.56, 0.34, 0.18)
+	var c_wood_l := Color(0.84, 0.60, 0.30)
+	var c_dark := Color(0.14, 0.15, 0.17)
+	var c_steel := Color(0.76, 0.80, 0.84)
+	var c_white := Color(0.95, 0.96, 0.98)
+	var c_green := Color(0.18, 0.58, 0.30)
+	var c_blue := Color(0.16, 0.48, 0.82)
+	var c_yellow := Color(0.96, 0.82, 0.22)
+	var c_red := Color(0.86, 0.20, 0.18)
 
 	match prop_type:
-		"rifle":
-			# Detailed compact AK-style naval infantry rifle
-			_append_box(mesh, Vector3(0.0, -0.18, 0.0), Vector3(0.046, 0.26, 0.072), m_wood)
-			_append_box(mesh, Vector3(0.0, 0.08, 0.0), Vector3(0.048, 0.30, 0.072), m_dark)
-			_append_box(mesh, Vector3(0.0, 0.28, 0.0), Vector3(0.044, 0.18, 0.062), m_wood)
-			_append_cyl(mesh, Vector3(0.0, 0.49, 0.0), 0.013, 0.015, 0.32, m_dark, 10)
-			_append_box(mesh, Vector3(0.0, 0.12, -0.095), Vector3(0.032, 0.17, 0.056), m_dark, Vector3(-0.34, 0.0, 0.0))
-			_append_box(mesh, Vector3(0.0, -0.04, -0.062), Vector3(0.028, 0.095, 0.036), m_wood, Vector3(0.28, 0.0, 0.0))
-		"guitar":
-			# Sculpted Horizontal Acoustic Guitar cradled across Chest! (+X = lower bout, -X = neck/headstock)
-			_append_cyl(mesh, Vector3(0.14, -0.02, 0.0), 0.145, 0.145, 0.082, m_wood_l, 16, Vector3(PI * 0.5, 0.0, 0.0))
-			_append_cyl(mesh, Vector3(0.00, 0.01, 0.0), 0.108, 0.108, 0.080, m_wood_l, 16, Vector3(PI * 0.5, 0.0, 0.0))
-			_append_cyl(mesh, Vector3(0.04, 0.00, -0.043), 0.044, 0.044, 0.008, m_dark, 14, Vector3(PI * 0.5, 0.0, 0.0))
-			_append_box(mesh, Vector3(0.15, -0.02, -0.044), Vector3(0.024, 0.085, 0.010), m_dark)
-			# Long mahogany neck & headstock extending cleanly to player's left hand (-X)!
-			_append_box(mesh, Vector3(-0.24, 0.02, -0.012), Vector3(0.38, 0.044, 0.024), m_wood)
-			_append_box(mesh, Vector3(-0.46, 0.02, -0.016), Vector3(0.10, 0.066, 0.022), m_wood)
-			# Crisp steel strings along neck
-			_append_box(mesh, Vector3(-0.08, 0.01, -0.036), Vector3(0.46, 0.026, 0.004), m_steel)
-		"watering_can":
-			_append_cyl(mesh, Vector3(0.0, 0.08, -0.02), 0.115, 0.125, 0.21, m_green, 12)
-			_append_cyl(mesh, Vector3(0.0, 0.12, -0.22), 0.018, 0.026, 0.25, m_green, 8, Vector3(1.12, 0.0, 0.0))
-			_append_cyl(mesh, Vector3(0.0, 0.17, -0.34), 0.044, 0.022, 0.05, m_steel, 10, Vector3(1.12, 0.0, 0.0))
-		"wrench":
-			_append_box(mesh, Vector3(0.0, 0.12, 0.0), Vector3(0.026, 0.30, 0.014), m_steel)
-			_append_box(mesh, Vector3(0.0, 0.28, 0.0), Vector3(0.072, 0.055, 0.018), m_steel)
-		"cooking_pan":
-			# Stainless spatula/ladle for stirring stove pot!
-			_append_cyl(mesh, Vector3(0.0, 0.12, 0.0), 0.010, 0.012, 0.28, m_wood, 8)
-			_append_box(mesh, Vector3(0.0, 0.28, -0.02), Vector3(0.075, 0.095, 0.012), m_steel, Vector3(0.32, 0.0, 0.0))
-		"clipboard":
-			_append_box(mesh, Vector3(0.0, 0.08, -0.04), Vector3(0.21, 0.27, 0.016), m_wood)
-			_append_box(mesh, Vector3(0.0, 0.08, -0.050), Vector3(0.18, 0.23, 0.006), m_white)
-			_append_box(mesh, Vector3(0.0, 0.20, -0.054), Vector3(0.075, 0.024, 0.014), m_steel)
-		"book":
-			_append_box(mesh, Vector3(0.0, 0.06, -0.04), Vector3(0.18, 0.23, 0.034), m_blue)
-			_append_box(mesh, Vector3(0.0, 0.06, -0.04), Vector3(0.165, 0.215, 0.028), m_white)
-		"tea_cup":
-			_append_cyl(mesh, Vector3(0.0, 0.04, -0.02), 0.036, 0.028, 0.080, m_white, 12)
-			_append_cyl(mesh, Vector3(0.0, 0.075, -0.02), 0.032, 0.032, 0.010, m_wood, 10)
-		"fish_tray":
-			_append_box(mesh, Vector3(-0.14, 0.04, -0.14), Vector3(0.42, 0.045, 0.30), m_steel)
-			_append_cyl(mesh, Vector3(-0.20, 0.078, -0.14), 0.045, 0.028, 0.22, m_blue, 10, Vector3(0.0, 0.25, PI * 0.5))
-			_append_cyl(mesh, Vector3(-0.08, 0.078, -0.16), 0.042, 0.026, 0.20, m_steel, 10, Vector3(0.0, -0.20, PI * 0.5))
-		"mail_stamp":
-			_append_box(mesh, Vector3(0.0, 0.05, -0.02), Vector3(0.065, 0.022, 0.048), m_red)
-			_append_cyl(mesh, Vector3(0.0, 0.095, -0.02), 0.016, 0.022, 0.075, m_wood, 10)
-		"volleyball":
-			# TRUE SphereMesh Volleyball with crisp yellow/blue panels (NO cylinder!)
-			_append_sphere(mesh, Vector3(0.0, 0.11, -0.02), 0.112, m_yellow, 16, 12)
-			_append_cyl(mesh, Vector3(0.0, 0.11, -0.02), 0.114, 0.114, 0.042, m_blue, 16)
-		"stethoscope":
-			# Sculpted silver-black clinical stethoscope (bell chestpiece + diaphragm + acoustic tubing + binaurals!)
-			_append_cyl(mesh, Vector3(0.0, 0.015, -0.035), 0.026, 0.028, 0.016, m_steel, 14, Vector3(PI * 0.5, 0.0, 0.0))
-			_append_cyl(mesh, Vector3(0.0, 0.015, -0.044), 0.020, 0.020, 0.008, m_dark, 12, Vector3(PI * 0.5, 0.0, 0.0))
-			# Flexible dark rubber Y-tubing curving upward from chestpiece to binaural headset
-			_append_cyl(mesh, Vector3(0.0, 0.085, -0.020), 0.007, 0.007, 0.135, m_dark, 8, Vector3(0.18, 0.0, 0.0))
-			_append_cyl(mesh, Vector3(-0.028, 0.175, -0.006), 0.006, 0.006, 0.095, m_dark, 8, Vector3(0.0, 0.0, 0.42))
-			_append_cyl(mesh, Vector3( 0.028, 0.175, -0.006), 0.006, 0.006, 0.095, m_dark, 8, Vector3(0.0, 0.0, -0.42))
-			# Metallic curved stainless ear tubes + dark soft ear tips
-			_append_cyl(mesh, Vector3(-0.048, 0.242, -0.004), 0.005, 0.005, 0.068, m_steel, 8, Vector3(0.0, 0.0, -0.22))
-			_append_cyl(mesh, Vector3( 0.048, 0.242, -0.004), 0.005, 0.005, 0.068, m_steel, 8, Vector3(0.0, 0.0,  0.22))
-			_append_sphere(mesh, Vector3(-0.040, 0.276, -0.004), 0.010, m_dark, 8, 6)
-			_append_sphere(mesh, Vector3( 0.040, 0.276, -0.004), 0.010, m_dark, 8, 6)
 		"coffee_cup":
 			# Single-surface compact Vietnamese iced/hot coffee cup (1 DC, matte PBR via vertex colors)
 			var m_cup := _make_cached_mat("p_coffee_cup_vc", Color.WHITE, "", false, 0.78, 0.0)
@@ -1094,41 +1071,11 @@ static func _get_or_build_prop_mesh(prop_type: String) -> ArrayMesh:
 			var st_cup := SurfaceTool.new()
 			st_cup.begin(Mesh.PRIMITIVE_TRIANGLES)
 			st_cup.set_material(m_cup)
-			var c_body := CylinderMesh.new()
-			c_body.top_radius = 0.038
-			c_body.bottom_radius = 0.028
-			c_body.height = 0.112
-			c_body.radial_segments = 12
-			c_body.rings = 1
-			_append_prim_colored(st_cup, c_body, Transform3D(Basis.IDENTITY, Vector3(0.0, 0.044, 0.0)), Color(0.92, 0.88, 0.80))
-			var c_sleeve := CylinderMesh.new()
-			c_sleeve.top_radius = 0.0365
-			c_sleeve.bottom_radius = 0.0325
-			c_sleeve.height = 0.042
-			c_sleeve.radial_segments = 12
-			c_sleeve.rings = 1
-			_append_prim_colored(st_cup, c_sleeve, Transform3D(Basis.IDENTITY, Vector3(0.0, 0.046, 0.0)), Color(0.58, 0.39, 0.24))
-			var c_rim := CylinderMesh.new()
-			c_rim.top_radius = 0.041
-			c_rim.bottom_radius = 0.040
-			c_rim.height = 0.013
-			c_rim.radial_segments = 12
-			c_rim.rings = 1
-			_append_prim_colored(st_cup, c_rim, Transform3D(Basis.IDENTITY, Vector3(0.0, 0.104, 0.0)), Color(0.18, 0.15, 0.14))
-			var c_lid := CylinderMesh.new()
-			c_lid.top_radius = 0.035
-			c_lid.bottom_radius = 0.039
-			c_lid.height = 0.010
-			c_lid.radial_segments = 12
-			c_lid.rings = 1
-			_append_prim_colored(st_cup, c_lid, Transform3D(Basis.IDENTITY, Vector3(0.0, 0.114, 0.0)), Color(0.22, 0.19, 0.17))
-			var c_straw := CylinderMesh.new()
-			c_straw.top_radius = 0.0038
-			c_straw.bottom_radius = 0.0038
-			c_straw.height = 0.034
-			c_straw.radial_segments = 6
-			c_straw.rings = 1
-			_append_prim_colored(st_cup, c_straw, Transform3D(Basis.from_euler(Vector3(0.0, 0.0, -0.18)), Vector3(0.009, 0.130, 0.0)), Color(0.20, 0.56, 0.36))
+			_append_cyl_colored(st_cup, Vector3(0.0, 0.044, 0.0), 0.038, 0.028, 0.112, Color(0.92, 0.88, 0.80), 12)
+			_append_cyl_colored(st_cup, Vector3(0.0, 0.046, 0.0), 0.0365, 0.0325, 0.042, Color(0.58, 0.39, 0.24), 12)
+			_append_cyl_colored(st_cup, Vector3(0.0, 0.104, 0.0), 0.041, 0.040, 0.013, Color(0.18, 0.15, 0.14), 12)
+			_append_cyl_colored(st_cup, Vector3(0.0, 0.114, 0.0), 0.035, 0.039, 0.010, Color(0.22, 0.19, 0.17), 12)
+			_append_cyl_colored(st_cup, Vector3(0.009, 0.130, 0.0), 0.0038, 0.0038, 0.034, Color(0.20, 0.56, 0.36), 6, Vector3(0.0, 0.0, -0.18))
 			st_cup.commit(mesh)
 		"smartphone":
 			# Single-surface compact dark handset + bright cyan/white screen face on +Z (1 DC, matte PBR)
@@ -1138,57 +1085,129 @@ static func _get_or_build_prop_mesh(prop_type: String) -> ArrayMesh:
 			var st_phone := SurfaceTool.new()
 			st_phone.begin(Mesh.PRIMITIVE_TRIANGLES)
 			st_phone.set_material(m_phone)
-			var b_chassis := BoxMesh.new()
-			b_chassis.size = Vector3(0.072, 0.146, 0.010)
-			_append_prim_colored(st_phone, b_chassis, Transform3D(Basis.IDENTITY, Vector3.ZERO), Color(0.11, 0.12, 0.15))
-			var b_cam := BoxMesh.new()
-			b_cam.size = Vector3(0.026, 0.026, 0.004)
-			_append_prim_colored(st_phone, b_cam, Transform3D(Basis.IDENTITY, Vector3(-0.016, 0.048, -0.006)), Color(0.06, 0.07, 0.09))
-			var b_screen := BoxMesh.new()
-			b_screen.size = Vector3(0.064, 0.132, 0.002)
-			_append_prim_colored(st_phone, b_screen, Transform3D(Basis.IDENTITY, Vector3(0.0, 0.0, 0.0055)), Color(0.76, 0.94, 1.0))
-			var b_header := BoxMesh.new()
-			b_header.size = Vector3(0.060, 0.020, 0.002)
-			_append_prim_colored(st_phone, b_header, Transform3D(Basis.IDENTITY, Vector3(0.0, 0.052, 0.0062)), Color(0.24, 0.56, 0.84))
+			_append_box_colored(st_phone, Vector3.ZERO, Vector3(0.072, 0.146, 0.010), Color(0.11, 0.12, 0.15))
+			_append_box_colored(st_phone, Vector3(-0.016, 0.048, -0.006), Vector3(0.026, 0.026, 0.004), Color(0.06, 0.07, 0.09))
+			_append_box_colored(st_phone, Vector3(0.0, 0.0, 0.0055), Vector3(0.064, 0.132, 0.002), Color(0.76, 0.94, 1.0))
+			_append_box_colored(st_phone, Vector3(0.0, 0.052, 0.0062), Vector3(0.060, 0.020, 0.002), Color(0.24, 0.56, 0.84))
 			st_phone.commit(mesh)
 		_:
-			_append_box(mesh, Vector3(0.0, 0.08, 0.0), Vector3(0.07, 0.15, 0.07), m_wood)
+			var is_metallic_prop := (
+				prop_type == "rifle"
+				or prop_type == "wrench"
+				or prop_type == "cooking_pan"
+				or prop_type == "fish_tray"
+				or prop_type == "stethoscope"
+			)
+			var m_prop := _make_cached_mat(
+				"p_prop_metal_vc" if is_metallic_prop else "p_prop_matte_vc",
+				Color.WHITE,
+				"",
+				false,
+				0.36 if is_metallic_prop else 0.56,
+				0.42 if is_metallic_prop else 0.05
+			)
+			m_prop.vertex_color_use_as_albedo = true
+			var st := SurfaceTool.new()
+			st.begin(Mesh.PRIMITIVE_TRIANGLES)
+			st.set_material(m_prop)
+
+			match prop_type:
+				"rifle":
+					# Detailed compact AK-style naval infantry rifle
+					_append_box_colored(st, Vector3(0.0, -0.18, 0.0), Vector3(0.046, 0.26, 0.072), c_wood)
+					_append_box_colored(st, Vector3(0.0, 0.08, 0.0), Vector3(0.048, 0.30, 0.072), c_dark)
+					_append_box_colored(st, Vector3(0.0, 0.28, 0.0), Vector3(0.044, 0.18, 0.062), c_wood)
+					_append_cyl_colored(st, Vector3(0.0, 0.49, 0.0), 0.013, 0.015, 0.32, c_dark, 10)
+					_append_box_colored(st, Vector3(0.0, 0.12, -0.095), Vector3(0.032, 0.17, 0.056), c_dark, Vector3(-0.34, 0.0, 0.0))
+					_append_box_colored(st, Vector3(0.0, -0.04, -0.062), Vector3(0.028, 0.095, 0.036), c_wood, Vector3(0.28, 0.0, 0.0))
+				"guitar":
+					# Sculpted Horizontal Acoustic Guitar cradled across Chest! (+X = lower bout, -X = neck/headstock)
+					_append_cyl_colored(st, Vector3(0.14, -0.02, 0.0), 0.145, 0.145, 0.082, c_wood_l, 16, Vector3(PI * 0.5, 0.0, 0.0))
+					_append_cyl_colored(st, Vector3(0.00, 0.01, 0.0), 0.108, 0.108, 0.080, c_wood_l, 16, Vector3(PI * 0.5, 0.0, 0.0))
+					_append_cyl_colored(st, Vector3(0.04, 0.00, -0.043), 0.044, 0.044, 0.008, c_dark, 14, Vector3(PI * 0.5, 0.0, 0.0))
+					_append_box_colored(st, Vector3(0.15, -0.02, -0.044), Vector3(0.024, 0.085, 0.010), c_dark)
+					# Long mahogany neck & headstock extending cleanly to player's left hand (-X)!
+					_append_box_colored(st, Vector3(-0.24, 0.02, -0.012), Vector3(0.38, 0.044, 0.024), c_wood)
+					_append_box_colored(st, Vector3(-0.46, 0.02, -0.016), Vector3(0.10, 0.066, 0.022), c_wood)
+					# Crisp steel strings along neck
+					_append_box_colored(st, Vector3(-0.08, 0.01, -0.036), Vector3(0.46, 0.026, 0.004), c_steel)
+				"watering_can":
+					_append_cyl_colored(st, Vector3(0.0, 0.08, -0.02), 0.115, 0.125, 0.21, c_green, 12)
+					_append_cyl_colored(st, Vector3(0.0, 0.12, -0.22), 0.018, 0.026, 0.25, c_green, 8, Vector3(1.12, 0.0, 0.0))
+					_append_cyl_colored(st, Vector3(0.0, 0.17, -0.34), 0.044, 0.022, 0.05, c_steel, 10, Vector3(1.12, 0.0, 0.0))
+				"wrench":
+					_append_box_colored(st, Vector3(0.0, 0.12, 0.0), Vector3(0.026, 0.30, 0.014), c_steel)
+					_append_box_colored(st, Vector3(0.0, 0.28, 0.0), Vector3(0.072, 0.055, 0.018), c_steel)
+				"cooking_pan":
+					# Stainless spatula/ladle for stirring stove pot!
+					_append_cyl_colored(st, Vector3(0.0, 0.12, 0.0), 0.010, 0.012, 0.28, c_wood, 8)
+					_append_box_colored(st, Vector3(0.0, 0.28, -0.02), Vector3(0.075, 0.095, 0.012), c_steel, Vector3(0.32, 0.0, 0.0))
+				"clipboard":
+					_append_box_colored(st, Vector3(0.0, 0.08, -0.04), Vector3(0.21, 0.27, 0.016), c_wood)
+					_append_box_colored(st, Vector3(0.0, 0.08, -0.050), Vector3(0.18, 0.23, 0.006), c_white)
+					_append_box_colored(st, Vector3(0.0, 0.20, -0.054), Vector3(0.075, 0.024, 0.014), c_steel)
+				"book":
+					_append_box_colored(st, Vector3(0.0, 0.06, -0.04), Vector3(0.18, 0.23, 0.034), c_blue)
+					_append_box_colored(st, Vector3(0.0, 0.06, -0.04), Vector3(0.165, 0.215, 0.028), c_white)
+				"tea_cup":
+					_append_cyl_colored(st, Vector3(0.0, 0.04, -0.02), 0.036, 0.028, 0.080, c_white, 12)
+					_append_cyl_colored(st, Vector3(0.0, 0.075, -0.02), 0.032, 0.032, 0.010, c_wood, 10)
+				"fish_tray":
+					_append_box_colored(st, Vector3(-0.14, 0.04, -0.14), Vector3(0.42, 0.045, 0.30), c_steel)
+					_append_cyl_colored(st, Vector3(-0.20, 0.078, -0.14), 0.045, 0.028, 0.22, c_blue, 10, Vector3(0.0, 0.25, PI * 0.5))
+					_append_cyl_colored(st, Vector3(-0.08, 0.078, -0.16), 0.042, 0.026, 0.20, c_steel, 10, Vector3(0.0, -0.20, PI * 0.5))
+				"mail_stamp":
+					_append_box_colored(st, Vector3(0.0, 0.05, -0.02), Vector3(0.065, 0.022, 0.048), c_red)
+					_append_cyl_colored(st, Vector3(0.0, 0.095, -0.02), 0.016, 0.022, 0.075, c_wood, 10)
+				"volleyball":
+					# TRUE SphereMesh Volleyball with crisp yellow/blue panels (NO cylinder!)
+					_append_sphere_colored(st, Vector3(0.0, 0.11, -0.02), 0.112, c_yellow, 16, 12)
+					_append_cyl_colored(st, Vector3(0.0, 0.11, -0.02), 0.114, 0.114, 0.042, c_blue, 16)
+				"stethoscope":
+					# Sculpted silver-black clinical stethoscope (bell chestpiece + diaphragm + acoustic tubing + binaurals!)
+					_append_cyl_colored(st, Vector3(0.0, 0.015, -0.035), 0.026, 0.028, 0.016, c_steel, 14, Vector3(PI * 0.5, 0.0, 0.0))
+					_append_cyl_colored(st, Vector3(0.0, 0.015, -0.044), 0.020, 0.020, 0.008, c_dark, 12, Vector3(PI * 0.5, 0.0, 0.0))
+					# Flexible dark rubber Y-tubing curving upward from chestpiece to binaural headset
+					_append_cyl_colored(st, Vector3(0.0, 0.085, -0.020), 0.007, 0.007, 0.135, c_dark, 8, Vector3(0.18, 0.0, 0.0))
+					_append_cyl_colored(st, Vector3(-0.028, 0.175, -0.006), 0.006, 0.006, 0.095, c_dark, 8, Vector3(0.0, 0.0, 0.42))
+					_append_cyl_colored(st, Vector3( 0.028, 0.175, -0.006), 0.006, 0.006, 0.095, c_dark, 8, Vector3(0.0, 0.0, -0.42))
+					# Metallic curved stainless ear tubes + dark soft ear tips
+					_append_cyl_colored(st, Vector3(-0.048, 0.242, -0.004), 0.005, 0.005, 0.068, c_steel, 8, Vector3(0.0, 0.0, -0.22))
+					_append_cyl_colored(st, Vector3( 0.048, 0.242, -0.004), 0.005, 0.005, 0.068, c_steel, 8, Vector3(0.0, 0.0,  0.22))
+					_append_sphere_colored(st, Vector3(-0.040, 0.276, -0.004), 0.010, c_dark, 8, 6)
+					_append_sphere_colored(st, Vector3( 0.040, 0.276, -0.004), 0.010, c_dark, 8, 6)
+				_:
+					_append_box_colored(st, Vector3(0.0, 0.08, 0.0), Vector3(0.07, 0.15, 0.07), c_wood)
+
+			st.commit(mesh)
 
 	_prop_mesh_cache[prop_type] = mesh
 	return mesh
 
 
-static func _append_box(mesh: ArrayMesh, pos: Vector3, sz: Vector3, mat: Material, rot_euler: Vector3 = Vector3.ZERO) -> void:
+static func _append_box_colored(st: SurfaceTool, pos: Vector3, sz: Vector3, col: Color, rot_euler: Vector3 = Vector3.ZERO) -> void:
 	var bm := BoxMesh.new()
 	bm.size = sz
-	_append_prim(mesh, bm, Transform3D(Basis.from_euler(rot_euler), pos), mat)
+	_append_prim_colored(st, bm, Transform3D(Basis.from_euler(rot_euler), pos), col)
 
 
-static func _append_cyl(mesh: ArrayMesh, pos: Vector3, top_r: float, bot_r: float, h: float, mat: Material, segs: int = 12, rot_euler: Vector3 = Vector3.ZERO) -> void:
+static func _append_cyl_colored(st: SurfaceTool, pos: Vector3, top_r: float, bot_r: float, h: float, col: Color, segs: int = 12, rot_euler: Vector3 = Vector3.ZERO) -> void:
 	var cm := CylinderMesh.new()
 	cm.top_radius = top_r
 	cm.bottom_radius = bot_r
 	cm.height = h
 	cm.radial_segments = segs
 	cm.rings = 1
-	_append_prim(mesh, cm, Transform3D(Basis.from_euler(rot_euler), pos), mat)
+	_append_prim_colored(st, cm, Transform3D(Basis.from_euler(rot_euler), pos), col)
 
 
-static func _append_sphere(mesh: ArrayMesh, pos: Vector3, rad: float, mat: Material, segs: int = 14, rings: int = 10) -> void:
+static func _append_sphere_colored(st: SurfaceTool, pos: Vector3, rad: float, col: Color, segs: int = 14, rings: int = 10) -> void:
 	var sm := SphereMesh.new()
 	sm.radius = rad
 	sm.height = rad * 2.0
 	sm.radial_segments = segs
 	sm.rings = rings
-	_append_prim(mesh, sm, Transform3D(Basis.IDENTITY, pos), mat)
-
-
-static func _append_prim(dst: ArrayMesh, prim: PrimitiveMesh, xform: Transform3D, mat: Material) -> void:
-	var st := SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	st.set_material(mat)
-	st.append_from(prim, 0, xform)
-	st.commit(dst)
+	_append_prim_colored(st, sm, Transform3D(Basis.IDENTITY, pos), col)
 
 
 static func _append_prim_colored(st: SurfaceTool, prim: PrimitiveMesh, xform: Transform3D, col: Color) -> void:
@@ -1255,6 +1274,8 @@ static func apply_pose(
 	var shin_len: float = float(rig.get("shin_len", 0.40))
 	var foot_sole_h: float = float(rig.get("foot_sole_h", 0.09))
 	var hips_rest_y: float = float(rig.get("hips_rest_y", 0.93))
+	var rig_scale: float = float(rig.get("rig_scale", 1.0))
+	var inv_scale: float = 1.0 / maxf(rig_scale, 0.1)
 
 	# Auto-sling rifle onto back during Salute, Wave, Conversation, Sitting, Sleeping, Praying, or Exercises!
 	if str(rig.get("active_prop", "none")) == "rifle":
@@ -1288,8 +1309,9 @@ static func apply_pose(
 			(rig["prop_holder"] as Node3D).visible = (not should_sling) and (not umb_vis)
 			(rig["rifle_sling_holder"] as Node3D).visible = should_sling
 
-	# Dynamic 3D child backpack rule: ONLY shown when backpack_allowed (outdoor school commute) AND not seated/sleeping/playing!
-	if str(rig.get("body_type", "")) == "child" and rig.has("backpack_holder"):
+	# Dynamic 3D student backpack rule: ONLY shown when backpack_allowed (outdoor school commute) AND not seated/sleeping/playing!
+	var rig_btype: String = str(rig.get("body_type", ""))
+	if (rig_btype == "child" or rig_btype == "teen_male" or rig_btype == "teen_female") and rig.has("backpack_holder"):
 		var bp_h: Node3D = rig["backpack_holder"]
 		var show_bp := bool(rig.get("backpack_allowed", false)) and (not is_seated_activity(activity)) and (activity != "sleep_lie") and (activity != "volleyball_play")
 		if bp_h.visible != show_bp:
@@ -1323,10 +1345,10 @@ static func apply_pose(
 	var shin_r_e := Vector3.ZERO
 	var foot_r_e := Vector3.ZERO
 
-	# Exact dynamic seat drop by actual seat_height & character bone metrics (child vs adult):
+	# Exact dynamic seat drop by actual seat_height & calibrated bone metrics (child/teen/adult):
 	# Thigh underside lands flush at seat_height while feet rest naturally on floor Y = 0.00!
 	var eff_seat_h: float = seat_height if seat_height > 0.05 else 0.46
-	var seat_drop: float = (eff_seat_h + thigh_r - thigh_dy) - hips_rest_y
+	var seat_drop: float = ((eff_seat_h + thigh_r - thigh_dy) - hips_rest_y) * inv_scale
 	var leg_clearance: float = (eff_seat_h + thigh_r) - (shin_len + foot_sole_h)
 	var sit_thigh_x: float = acos(clampf(leg_clearance / maxf(thigh_len, 0.24), -0.06, 0.28))
 	var sit_shin_x: float = -sit_thigh_x + clampf((leg_clearance - 0.05) * 0.35, -0.04, 0.12)
@@ -1640,7 +1662,7 @@ static func apply_pose(
 		"sleep_lie":
 			# Cleanly aligned ON mattress top (ActivitySlot.y = mattress top Y!):
 			# Lying relaxed on back (-PI*0.5 pitch), head resting on pillow, chest rising softly!
-			hips_off = Vector3(0.0, -hips_rest_y + 0.13, 0.0)
+			hips_off = Vector3(0.0, (-hips_rest_y + 0.13 * rig_scale) * inv_scale, 0.0)
 			hips_e = Vector3(-PI * 0.5, 0.0, 0.0)
 			spine_e = Vector3(breath * 0.015, 0.0, 0.0)
 			chest_e = Vector3(breath * 0.025, 0.0, 0.0)
@@ -1782,7 +1804,7 @@ static func apply_pose(
 			fore_l_e = Vector3(fore_x, 0.0, -fore_z)
 			hand_l_e = Vector3(0.35, 0.0, 0.0)
 			var palm_pos_pu := _compute_right_palm_fk(rest_positions, rest_rots, hips_e, spine_e, chest_e, arm_r_e, fore_r_e, hand_r_e)
-			hips_off = Vector3(0.0, bar_h - palm_pos_pu.y, -palm_pos_pu.z)
+			hips_off = Vector3(0.0, bar_h * inv_scale - palm_pos_pu.y, -palm_pos_pu.z)
 			# Knees tucked neatly behind & clear of sand pit!
 			thigh_l_e = Vector3(-0.14, 0.0, 0.05)
 			shin_l_e = Vector3(-1.42, 0.0, 0.0)
@@ -1810,7 +1832,7 @@ static func apply_pose(
 			fore_l_e = Vector3(d_fore_x, 0.0, -d_fore_z)
 			hand_l_e = Vector3(-0.30, 0.0, 0.0)
 			var palm_pos_dip := _compute_right_palm_fk(rest_positions, rest_rots, hips_e, spine_e, chest_e, arm_r_e, fore_r_e, hand_r_e)
-			hips_off = Vector3(0.0, dip_bar_h - palm_pos_dip.y, -palm_pos_dip.z)
+			hips_off = Vector3(0.0, dip_bar_h * inv_scale - palm_pos_dip.y, -palm_pos_dip.z)
 			# Legs suspended & neatly folded behind above sand!
 			thigh_l_e = Vector3(-0.12, 0.0, 0.04)
 			shin_l_e = Vector3(-1.40, 0.0, 0.0)
@@ -1838,7 +1860,7 @@ static func apply_pose(
 			fore_l_e = Vector3(p_fore_x, 0.0, -p_fore_z)
 			hand_l_e = Vector3(-1.15, 0.0, 0.0)
 			var palm_pu := _compute_right_palm_fk(rest_positions, rest_rots, hips_e, spine_e, chest_e, arm_r_e, fore_r_e, hand_r_e)
-			hips_off = Vector3(0.0, 0.03 - palm_pu.y, -0.45 - palm_pu.z)
+			hips_off = Vector3(0.0, 0.03 * inv_scale - palm_pu.y, -0.45 - palm_pu.z)
 			thigh_l_e = Vector3(0.0, 0.0, 0.04)
 			thigh_r_e = Vector3(0.0, 0.0, -0.04)
 			foot_l_e = Vector3(0.10, 0.0, 0.0)
@@ -1946,9 +1968,9 @@ static func apply_pose(
 			thigh_r_e = Vector3(-0.02, 0.0, -0.04)
 
 		"dodge_sidestep":
-			# Athletic slight crouch + brisk lateral sidestep stride with balanced arms (0mm foot sinking across all 4 rigs!)
+			# Athletic slight crouch + brisk lateral sidestep stride with balanced arms (0mm foot sinking across all 6 rigs!)
 			var stp := sin(t * 2.8)
-			var dodge_drop := thigh_len * 0.0827 + shin_len * 0.0528
+			var dodge_drop := (thigh_len * 0.0827 + shin_len * 0.0528) * inv_scale
 			hips_off = Vector3(stp * 0.035, -dodge_drop + absf(stp) * 0.012, 0.0)
 			hips_e = Vector3(0.0, stp * 0.08, -stp * 0.04)
 			spine_e = Vector3(-0.16, stp * 0.06, -stp * 0.04)
@@ -2035,7 +2057,7 @@ static func apply_pose(
 		"shelter_huddle":
 			# Hunched protective crouch, right forearm shielding brow/head & left arm bracing chest against storm/alert!
 			var shiv := sin(t * 4.2)
-			var huddle_drop := thigh_len * 0.1152 + shin_len * 0.0360
+			var huddle_drop := (thigh_len * 0.1152 + shin_len * 0.0360) * inv_scale
 			hips_off = Vector3(shiv * 0.010, -huddle_drop + breath * 0.004, 0.0)
 			spine_e = Vector3(-0.24, 0.0, shiv * 0.025)
 			chest_e = Vector3(-0.16 + breath * 0.020, 0.0, shiv * 0.015)

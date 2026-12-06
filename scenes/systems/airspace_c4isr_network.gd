@@ -235,8 +235,8 @@ func _init_preallocated_pools() -> void:
 		["hq377", "Molniya 377", "HQ-377", "SEA", Vector3(166.5, 0.0, 52.0)],
 		["hq378", "Molniya 378", "HQ-378", "SEA", Vector3(201.5, 0.0, 52.0)],
 		["hq375", "Molniya 375", "HQ-375", "SEA", Vector3(303.0, 0.0, 58.0)],
-		["hq179", "HQ-179 Đinh Tiên Hoàng", "HQ-179", "SEA", Vector3(392.0, 0.0, 62.0)],
-		["ka27pl", "Ka-27PL Săn Ngầm", "Ka-27PL", "AIR", Vector3(392.0, 5.44, 102.5)],
+		["hq179", "HQ-179 Đinh Tiên Hoàng", "HQ-179", "SEA", Vector3(433.0, 0.0, 65.0)],
+		["ka27pl", "Ka-27PL Săn Ngầm", "Ka-27PL", "AIR", Vector3(433.0, 5.44, 105.5)],
 	]
 	for spec: Array in unit_specs:
 		var u_id := str(spec[0])
@@ -338,7 +338,7 @@ func _init_preallocated_pools() -> void:
 		"sensor_range_m": GROUND_RADAR_RANGE_M,
 		"ground_radar_range_m": GROUND_RADAR_RANGE_M,
 		"poliment_aesa_active": false,
-		"poliment_aesa_pos": Vector3(392.0, 0.0, 62.0),
+		"poliment_aesa_pos": Vector3(433.0, 0.0, 65.0),
 		"poliment_aesa_range_m": 0.0,
 		"hq179_available": false,
 		"aewc_range_advantage": 1.0,
@@ -632,7 +632,7 @@ func _refresh_c4isr_snapshot(step_dt: float) -> void:
 	var ground_rng := _get_ground_radar_range_m()
 	var aewc_rng := _get_aewc_radar_range_m()
 	var poliment_active := _is_poliment_aesa_active()
-	var hq179_xz := _get_hq179_xz() if poliment_active else Vector2(392.0, 62.0)
+	var hq179_xz := _get_hq179_xz() if poliment_active else Vector2(433.0, 65.0)
 	var eff_rng := maxf(aewc_rng if _is_aewc_radar_active() else ground_rng, POLIMENT_AESA_RANGE_M if poliment_active else 0.0)
 
 	# 1. Refresh all 14 friendly forces in-place (zero-alloc)
@@ -2477,7 +2477,7 @@ func _get_hq179_xz() -> Vector2:
 	if _hq179_ref != null and is_instance_valid(_hq179_ref) and _hq179_ref is Node3D:
 		var gp := (_hq179_ref as Node3D).global_position
 		return Vector2(gp.x, gp.z)
-	return Vector2(392.0, 62.0)
+	return Vector2(433.0, 65.0)
 
 
 func _is_aewc_radar_active() -> bool:

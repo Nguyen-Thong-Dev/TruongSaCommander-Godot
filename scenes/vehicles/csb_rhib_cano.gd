@@ -1836,8 +1836,9 @@ func _resolve_obstacle_avoidance(prev_xz: Vector2, next_xz: Vector2) -> Vector2:
 	p = _push_out_rect(p, 289.5, 316.5, 14.0, 98.5)
 	p = _push_out_rect(p, 343.5, 364.5, -16.5, 126.5)
 	p = _push_out_rect(p, 319.5, 364.5, 107.5, 126.5)
-	# Outer Deepwater Frigate Pier HQ-179 [362..380, -10..145] matching OceanPhysics RHIB clearance (2.4m pad)
-	p = _push_out_rect(p, 359.6, 382.4, -12.4, 147.4)
+	# Flagship Approach Trestle [354..402, -10..4] & Relocated Outer Deepwater Frigate Pier HQ-179 [402..420, -10..150] (2.4m pad matching OceanPhysics)
+	p = _push_out_rect(p, 351.6, 404.4, -12.4, 6.4)
+	p = _push_out_rect(p, 399.6, 422.4, -12.4, 152.4)
 	p = _push_out_rect(p, 3.5, 24.5, -110.5, -7.5)
 	p = _push_out_rect(p, -112.4, -14.5, -50.4, -29.6)
 	p = _push_out_rect(p, -76.4, -35.6, -58.4, -47.0)
@@ -2363,8 +2364,10 @@ func _find_smart_disembark_position() -> Vector3:
 		return Vector3(150.0, 3.05, clampf(pos2.y, 12.0, 94.0))
 	if pos2.x <= 228.5 and _dist_to_rect(pos2, 210.0, 226.0, 6.0, 108.0) < 22.0:
 		return Vector3(218.0, 3.05, clampf(pos2.y, 12.0, 102.0))
-	if _dist_to_rect(pos2, 362.0, 380.0, -10.0, 145.0) < 22.0 and (pos2.x >= 354.0 or pos2.y >= 115.0 or pos2.y <= -6.0):
-		return Vector3(375.0, 3.05, clampf(pos2.y, 4.0, 136.0))
+	if _dist_to_rect(pos2, 402.0, 420.0, -10.0, 150.0) < 22.0 and (pos2.x >= 394.0 or pos2.y >= 115.0 or pos2.y <= -6.0):
+		return Vector3(415.0, 3.05, clampf(pos2.y, 4.0, 142.0))
+	if _dist_to_rect(pos2, 354.0, 402.0, -10.0, 4.0) < 22.0:
+		return Vector3(clampf(pos2.x, 358.0, 398.0), 3.05, -3.0)
 	if _dist_to_rect(pos2, -110.0, -17.0, -48.0, -32.0) < 22.0:
 		return Vector3(clampf(pos2.x, -104.0, -24.0), 3.05, -36.0)
 	if _dist_to_rect(pos2, -214.0, -206.0, -118.0, -74.0) < 22.0:

@@ -788,7 +788,7 @@ func update_telemetry(tel: Dictionary) -> void:
 	var hangar_open_amt: float = float(tel.get("hangar_door_open", 0.0))
 	var deck_walking: bool = bool(tel.get("deck_walking", false))
 	var boat_st: String = String(tel.get("boat_state", "stowed_in_bay"))
-	var wpos: Vector3 = tel.get("world_pos", Vector3(392.0, 0.0, 62.0)) as Vector3
+	var wpos: Vector3 = tel.get("world_pos", Vector3(433.0, 0.0, 65.0)) as Vector3
 
 	var a_130: int = int(tel.get("ammo_130mm", 0))
 	var a_onk: int = int(tel.get("ammo_oniks", 0))

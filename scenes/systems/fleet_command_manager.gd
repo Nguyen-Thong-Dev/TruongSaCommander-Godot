@@ -50,7 +50,7 @@ const ECHELON_SPACING_M: float = 180.0
 const ESCORT_BEAM_M: float = 145.0
 const ESCORT_AFT_M: float = 55.0
 
-const HQ179_BERTH_XZ := Vector2(392.0, 62.0)
+const HQ179_BERTH_XZ := Vector2(433.0, 65.0)
 const TRUONG_SA_CENTER_XZ := Vector2(0.0, -240.0)
 const OFFSHORE_STAGING_XZ := Vector2(580.0, 390.0)
 const OFFSHORE_SCREEN_FALLBACK_XZ := Vector2(680.0, 420.0)
@@ -858,7 +858,7 @@ func _resolve_screen_anchor_xz(explicit_anchor: Vector2) -> Vector2:
 			if gxz.distance_to(TRUONG_SA_CENTER_XZ) > 360.0:
 				return _clamp_marine_xz(gxz)
 	var hq_xz := _get_ship_xz(SHIP_HQ179, HQ179_BERTH_XZ)
-	if hq_xz.distance_to(TRUONG_SA_CENTER_XZ) > 480.0:
+	if hq_xz.distance_to(TRUONG_SA_CENTER_XZ) > 480.0 and hq_xz.distance_to(HQ179_BERTH_XZ) > 80.0:
 		return _clamp_marine_xz(hq_xz)
 	return _clamp_marine_xz(OFFSHORE_SCREEN_FALLBACK_XZ)
 

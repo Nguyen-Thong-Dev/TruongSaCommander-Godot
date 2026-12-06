@@ -20,6 +20,7 @@ var _scrim: ColorRect = null
 var _canvas: Control = null
 var _safe_root: Control = null
 var _card: PanelContainer = null
+var _scroll: ScrollContainer = null
 var _lbl_summary: Label = null
 var _btn_mode_fixed: Button = null
 var _btn_mode_float: Button = null
@@ -143,6 +144,7 @@ func _init_styles() -> void:
 func _make_btn(txt: String, min_sz: Vector2, style: StyleBox = null, col: Color = Color(0.95, 0.99, 1.0), icon_id: String = "", icon_tint: Color = Color.WHITE) -> Button:
 	var b := Button.new()
 	b.focus_mode = Control.FOCUS_NONE
+	b.mouse_filter = Control.MOUSE_FILTER_PASS
 	b.text = txt
 	b.custom_minimum_size = min_sz
 	b.add_theme_font_size_override("font_size", 14)
@@ -197,9 +199,11 @@ func _build_ui() -> void:
 	_safe_root.add_child(_card)
 
 	var scroll := ScrollContainer.new()
+	scroll.scroll_deadzone = 18
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_card.add_child(scroll)
+	_scroll = scroll
 
 	var vb := VBoxContainer.new()
 	vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -247,6 +251,8 @@ func _build_ui() -> void:
 	vb.add_child(_lbl_scale)
 
 	_sl_scale = HSlider.new()
+	_sl_scale.mouse_filter = Control.MOUSE_FILTER_PASS
+	_sl_scale.focus_mode = Control.FOCUS_NONE
 	_sl_scale.min_value = 0.75
 	_sl_scale.max_value = 1.50
 	_sl_scale.step = 0.05
@@ -292,6 +298,9 @@ func _build_ui() -> void:
 	btn_done.pressed.connect(close_customizer)
 	act_row.add_child(btn_done)
 
+	TouchScrollGuard.install(scroll)
+	TouchScrollGuard.refresh_children(scroll)
+
 
 func open_customizer() -> void:
 	if not _is_open and GameState != null:
@@ -302,6 +311,8 @@ func open_customizer() -> void:
 	_drag_touch_idx = -1
 	visible = true
 	GameState.release_mouse_capture()
+	if _scroll != null:
+		TouchScrollGuard.refresh_children(_scroll)
 	_apply_safe_area()
 	_refresh_from_state()
 

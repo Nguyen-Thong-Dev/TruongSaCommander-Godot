@@ -2448,6 +2448,7 @@ func _build_airfield_windsocks() -> void:
 		Transform3D(Basis.IDENTITY, _windsock_anchors[1]),
 	]
 	_windsock_mm = WorldBuilderUtils.create_multimesh(self, "WindsocksMultiMesh", sock_mesh, init_xforms, false, 680.0)
+	_windsock_mm.extra_cull_margin = 2.0
 	_windsock_mm.set_meta("no_batch", true)
 
 
@@ -2515,13 +2516,14 @@ func _sync_airfield_dynamic_systems(_delta: float, force: bool) -> void:
 		var rad_scale := lerpf(0.74, 1.08, inf)
 		var len_scale := lerpf(0.86, 1.06, inf)
 		var mm := _windsock_mm.multimesh
+		var mm_origin: Vector3 = _windsock_mm.position
 		for i in range(2):
 			var phase := _anim_t * (2.6 + ws * 3.2) + float(i) * 1.85
 			var gust_yaw := sin(phase) * (0.05 + ws * 0.055)
 			var gust_pitch := cos(phase * 1.35) * (0.03 + ws * 0.035)
 			var b := Basis.from_euler(Vector3(base_droop + gust_pitch, downwind_yaw + gust_yaw, 0.0))
 			b = b.scaled(Vector3(rad_scale, rad_scale, len_scale))
-			mm.set_instance_transform(i, Transform3D(b, _windsock_anchors[i]))
+			mm.set_instance_transform(i, Transform3D(b, _windsock_anchors[i] - mm_origin))
 
 
 func _papi_whites_from_slope_deg(slope_deg: float) -> int:

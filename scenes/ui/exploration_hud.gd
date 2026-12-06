@@ -189,10 +189,10 @@ class RotatingMinimapControl extends Control:
 		draw_arc(center, r * 0.5, 0.0, TAU, 36, Color(0.22, 0.68, 0.86, 0.22), 1.0, true)
 
 		# Truong Sa Lon island superellipse footprint rotated by player heading (cached 28 pts, 0 heap allocs!)
+		var max_r := r - 2.0
+		var max_r_sq := max_r * max_r
 		var dist_island := Vector2(player_pos.x - OceanPhysics.ISLAND_CENTER.x, player_pos.z - OceanPhysics.ISLAND_CENTER.y).length()
 		if dist_island < 640.0 and _shore_world_pts.size() == SHORE_POINTS:
-			var max_r := r - 2.0
-			var max_r_sq := max_r * max_r
 			for i in range(SHORE_POINTS):
 				var sp := _shore_world_pts[i]
 				var pt := _world_to_radar(sp.x, sp.y, center, scale_px, cos_h, sin_h)
@@ -205,35 +205,41 @@ class RotatingMinimapControl extends Control:
 				draw_colored_polygon(_poly_scratch, Color(0.18, 0.44, 0.24, 0.78))
 				draw_polyline(_poly_scratch, Color(0.76, 0.72, 0.52, 0.70), 1.4, true)
 
-			# Outer Deepwater Frigate Pier (HQ-179 x=[362..380], z=[-10..145]) & Zone B Bridge ([354..362, -10..14])
-			var pier_dx := maxf(0.0, maxf(354.0 - player_pos.x, player_pos.x - 380.0))
-			var pier_dz := maxf(0.0, maxf(-10.0 - player_pos.z, player_pos.z - 145.0))
-			if pier_dx * pier_dx + pier_dz * pier_dz <= 255.0 * 255.0:
-				_bridge_scratch[0] = _world_to_radar(354.0, -10.0, center, scale_px, cos_h, sin_h)
-				_bridge_scratch[1] = _world_to_radar(362.0, -10.0, center, scale_px, cos_h, sin_h)
-				_bridge_scratch[2] = _world_to_radar(362.0, 14.0, center, scale_px, cos_h, sin_h)
-				_bridge_scratch[3] = _world_to_radar(354.0, 14.0, center, scale_px, cos_h, sin_h)
-				for bi in range(4):
-					var boff := _bridge_scratch[bi] - center
-					var blsq := boff.length_squared()
-					if blsq > max_r_sq:
-						_bridge_scratch[bi] = center + boff * (max_r / sqrt(blsq))
-				if Geometry2D.triangulate_polygon(_bridge_scratch).size() >= 3:
-					draw_colored_polygon(_bridge_scratch, Color(0.62, 0.68, 0.74, 0.84))
+		# Relocated Outer Deepwater Frigate Pier (HQ-179 x=[402..420], z=[-10..150]) & Flagship Approach Trestle ([354..402, -10..4])
+		var pier_dx := maxf(0.0, maxf(354.0 - player_pos.x, player_pos.x - 420.0))
+		var pier_dz := maxf(0.0, maxf(-10.0 - player_pos.z, player_pos.z - 150.0))
+		if pier_dx * pier_dx + pier_dz * pier_dz <= 255.0 * 255.0:
+			_bridge_scratch[0] = _world_to_radar(354.0, -10.0, center, scale_px, cos_h, sin_h)
+			_bridge_scratch[1] = _world_to_radar(402.0, -10.0, center, scale_px, cos_h, sin_h)
+			_bridge_scratch[2] = _world_to_radar(402.0, 4.0, center, scale_px, cos_h, sin_h)
+			_bridge_scratch[3] = _world_to_radar(354.0, 4.0, center, scale_px, cos_h, sin_h)
+			for bi in range(4):
+				var boff := _bridge_scratch[bi] - center
+				var blsq := boff.length_squared()
+				if blsq > max_r_sq:
+					_bridge_scratch[bi] = center + boff * (max_r / sqrt(blsq))
+			if Geometry2D.triangulate_polygon(_bridge_scratch).size() >= 3:
+				draw_colored_polygon(_bridge_scratch, Color(0.62, 0.68, 0.74, 0.88))
+				draw_polyline(_bridge_scratch, Color(0.84, 0.90, 0.96, 0.72), 1.0, true)
+				draw_line(_bridge_scratch[3], _bridge_scratch[0], Color(0.84, 0.90, 0.96, 0.72), 1.0, true)
 
-				_pier_scratch[0] = _world_to_radar(362.0, -10.0, center, scale_px, cos_h, sin_h)
-				_pier_scratch[1] = _world_to_radar(380.0, -10.0, center, scale_px, cos_h, sin_h)
-				_pier_scratch[2] = _world_to_radar(380.0, 145.0, center, scale_px, cos_h, sin_h)
-				_pier_scratch[3] = _world_to_radar(362.0, 145.0, center, scale_px, cos_h, sin_h)
-				for pi in range(4):
-					var poff := _pier_scratch[pi] - center
-					var plsq := poff.length_squared()
-					if plsq > max_r_sq:
-						_pier_scratch[pi] = center + poff * (max_r / sqrt(plsq))
-				if Geometry2D.triangulate_polygon(_pier_scratch).size() >= 3:
-					draw_colored_polygon(_pier_scratch, Color(0.68, 0.74, 0.80, 0.90))
-					draw_polyline(_pier_scratch, Color(0.96, 0.86, 0.42, 0.82), 1.2, true)
-					draw_line(_pier_scratch[3], _pier_scratch[0], Color(0.96, 0.86, 0.42, 0.82), 1.2, true)
+			_pier_scratch[0] = _world_to_radar(402.0, -10.0, center, scale_px, cos_h, sin_h)
+			_pier_scratch[1] = _world_to_radar(420.0, -10.0, center, scale_px, cos_h, sin_h)
+			_pier_scratch[2] = _world_to_radar(420.0, 150.0, center, scale_px, cos_h, sin_h)
+			_pier_scratch[3] = _world_to_radar(402.0, 150.0, center, scale_px, cos_h, sin_h)
+			for pi in range(4):
+				var poff := _pier_scratch[pi] - center
+				var plsq := poff.length_squared()
+				if plsq > max_r_sq:
+					_pier_scratch[pi] = center + poff * (max_r / sqrt(plsq))
+			if Geometry2D.triangulate_polygon(_pier_scratch).size() >= 3:
+				draw_colored_polygon(_pier_scratch, Color(0.68, 0.74, 0.80, 0.90))
+				draw_polyline(_pier_scratch, Color(0.96, 0.86, 0.42, 0.84), 1.2, true)
+				draw_line(_pier_scratch[3], _pier_scratch[0], Color(0.96, 0.86, 0.42, 0.84), 1.2, true)
+
+			var bcn_pt := _world_to_radar(411.0, 148.5, center, scale_px, cos_h, sin_h)
+			if (bcn_pt - center).length_squared() <= max_r_sq:
+				draw_circle(bcn_pt, 2.2, Color(0.24, 0.96, 0.56, 0.95))
 
 		# Runway 09/27 strip
 		var rwy_a := _world_to_radar(-165.0, -326.0, center, scale_px, cos_h, sin_h)
@@ -566,6 +572,7 @@ var _modal_dimmer: ColorRect = null
 var _modal_panel: PanelContainer = null
 var _lbl_modal_title: Label = null
 var _lbl_modal_subtitle: Label = null
+var _modal_scroll: ScrollContainer = null
 var _modal_body_vbox: VBoxContainer = null
 var _btn_modal_close: Button = null
 
@@ -1347,15 +1354,17 @@ func _build_interior_modals() -> void:
 	vb.add_child(_lbl_modal_subtitle)
 
 	var scroll := ScrollContainer.new()
-	scroll.scroll_deadzone = 12
+	scroll.scroll_deadzone = 18
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	vb.add_child(scroll)
+	_modal_scroll = scroll
 
 	_modal_body_vbox = VBoxContainer.new()
 	_modal_body_vbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_modal_body_vbox.add_theme_constant_override("separation", 8)
 	scroll.add_child(_modal_body_vbox)
+	TouchScrollGuard.install(scroll)
 
 
 func _build_npc_dialogue_panel() -> void:
@@ -1863,9 +1872,7 @@ func is_ui_blocking_input() -> bool:
 func _apply_scroll_pass_filters(node: Node) -> void:
 	if node is Control:
 		var ctrl := node as Control
-		if ctrl is Range:
-			ctrl.mouse_filter = Control.MOUSE_FILTER_STOP
-		else:
+		if not (ctrl is ScrollBar):
 			ctrl.mouse_filter = Control.MOUSE_FILTER_PASS
 	for child in node.get_children():
 		_apply_scroll_pass_filters(child)
@@ -2282,6 +2289,9 @@ func open_modal(modal_id: String, context: Dictionary = {}) -> void:
 			return
 
 	_apply_scroll_pass_filters(_modal_body_vbox)
+	if _modal_scroll != null:
+		_modal_scroll.scroll_vertical = 0
+		TouchScrollGuard.refresh_children(_modal_scroll)
 	_modal_dimmer.visible = true
 	_modal_panel.visible = true
 	GameState.modal_open = true
@@ -2666,9 +2676,9 @@ func _get_short_location_vi() -> String:
 		return "Hầm Cảnh Báo Sớm"
 	if p.x >= 146.0 and p.x <= 250.0 and p.z >= -248.0 and p.z <= -148.0:
 		return "Lữ Đoàn 147"
-	if p.x >= 358.0 and p.x <= 418.0 and p.z >= -14.0 and p.z <= 152.0:
+	if (p.x >= 398.0 and p.x <= 452.0 and p.z >= -16.0 and p.z <= 156.0) or (p.x >= 354.0 and p.x <= 402.0 and p.z >= -14.0 and p.z <= 8.0):
 		return "Cầu Cảng Kỳ Hạm HQ-179"
-	if p.z >= -40.0 and p.z <= 125.0 and p.x >= 248.0 and p.x <= 375.0:
+	if p.z >= -40.0 and p.z <= 125.0 and p.x >= 248.0 and p.x <= 360.0:
 		return "Xưởng Molniya · Zone B"
 	if p.z >= -24.0 and p.z <= 125.0 and p.x >= 190.0 and p.x < 248.0:
 		return "Cầu Cảng 3 · CSB 8002"

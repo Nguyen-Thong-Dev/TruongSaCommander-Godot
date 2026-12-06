@@ -99,6 +99,14 @@ func resolve_icon_id(raw_id: String) -> String:
 			return "boat"
 		"car", "uaz", "vehicle":
 			return "jeep"
+		"truck", "ural", "kamaz", "lorry", "cargo_truck":
+			return "truck"
+		"sprint", "run", "running", "dash":
+			return "sprint"
+		"binoculars", "bino", "recon", "scope":
+			return "binoculars"
+		"warehouse", "depot", "storage", "logistics", "crate", "crates":
+			return "warehouse"
 		"heli", "ec225", "sar":
 			return "helicopter"
 		"plane", "aircraft", "casa212", "airfield":
@@ -199,6 +207,8 @@ func infer_icon_from_text(msg: String) -> String:
 		return "boat"
 	if lo.contains("hq-571") or lo.contains("hq-561") or lo.contains("tàu ") or lo.contains("cầu cảng") or lo.contains("quân cảng"):
 		return "ship"
+	if lo.contains("xe tải") or lo.contains("vận tải") or lo.contains("ural") or lo.contains("kamaz"):
+		return "truck"
 	if lo.contains("uaz") or lo.contains("jeep") or lo.contains("xe ") or lo.contains("công vụ") or lo.contains("ghế phụ"):
 		return "jeep"
 	if lo.contains("quà") or lo.contains("kiện") or lo.contains("tặng"):
@@ -271,6 +281,12 @@ func infer_icon_from_text(msg: String) -> String:
 		return "helm"
 	if lo.contains("tự lái") or lo.contains("cic"):
 		return "compass"
+	if lo.contains("ống nhòm"):
+		return "binoculars"
+	if lo.contains("nhà kho") or lo.contains("kho hàng") or lo.contains("kho hậu cần"):
+		return "warehouse"
+	if lo.contains("chạy nhanh") or lo.contains("nước rút"):
+		return "sprint"
 	if lo.contains("đi dạo"):
 		return "walk"
 	if lo.contains("iphone") or lo.contains("tablet"):
@@ -1047,6 +1063,72 @@ func _draw_icon_geometry(img: Image, id: String) -> void:
 			_aa_line(img, Vector2(24, 9), Vector2(24, 30), 2.3, 1.0)
 			_aa_line(img, Vector2(16, 22), Vector2(24, 30), 2.3, 1.0)
 			_aa_line(img, Vector2(32, 22), Vector2(24, 30), 2.3, 1.0)
+		"truck":
+			# 6x6 military cargo truck side profile (canvas canopy + cab + 3 tandem/front axles)
+			_aa_rrect(img, 16.5, 20.5, 11.5, 7.5, 2.2, 0.94)
+			_aa_line(img, Vector2(12, 14), Vector2(12, 26), 1.0, 0.55)
+			_aa_line(img, Vector2(21, 14), Vector2(21, 26), 1.0, 0.55)
+			_aa_poly(img, PackedVector2Array([
+				Vector2(29.5, 28.0), Vector2(29.5, 16.5), Vector2(36.5, 16.5),
+				Vector2(39.0, 22.0), Vector2(43.0, 23.0), Vector2(43.0, 28.5),
+			]), 0.98)
+			_aa_poly(img, PackedVector2Array([
+				Vector2(31.5, 22.5), Vector2(31.5, 18.2), Vector2(35.6, 18.2), Vector2(37.2, 22.5),
+			]), 0.34)
+			_aa_rrect(img, 24.0, 29.5, 19.0, 3.0, 1.2, 1.0)
+			for wx in [11.0, 21.5, 36.5]:
+				_erase_disk(img, wx, 34.5, 4.9)
+				_aa_ring(img, wx, 34.5, 3.5, 1.4, 1.0)
+				_aa_disk(img, wx, 34.5, 1.2, 0.92)
+		"sprint":
+			# Dynamic sprinting figure leaning forward + 3 tactical speed lines
+			_aa_line(img, Vector2(6, 16), Vector2(15, 16), 1.4, 0.82)
+			_aa_line(img, Vector2(4, 23), Vector2(14, 23), 1.5, 0.90)
+			_aa_line(img, Vector2(7, 30), Vector2(14, 30), 1.3, 0.78)
+			_aa_disk(img, 33.5, 10.5, 3.8, 1.0)
+			_aa_line(img, Vector2(30.5, 16.0), Vector2(23.5, 25.5), 2.4, 1.0)
+			_aa_line(img, Vector2(30.0, 17.0), Vector2(36.0, 20.5), 1.7, 0.96)
+			_aa_line(img, Vector2(36.0, 20.5), Vector2(40.5, 16.5), 1.6, 0.96)
+			_aa_line(img, Vector2(29.5, 17.5), Vector2(22.5, 18.5), 1.7, 0.90)
+			_aa_line(img, Vector2(22.5, 18.5), Vector2(18.5, 23.0), 1.6, 0.88)
+			_aa_line(img, Vector2(23.5, 25.5), Vector2(33.5, 29.0), 2.1, 1.0)
+			_aa_line(img, Vector2(33.5, 29.0), Vector2(37.5, 39.0), 2.0, 1.0)
+			_aa_line(img, Vector2(23.5, 25.5), Vector2(19.0, 33.5), 2.1, 0.95)
+			_aa_line(img, Vector2(19.0, 33.5), Vector2(11.5, 37.5), 1.9, 0.94)
+		"binoculars":
+			# Dual-tube naval optical binoculars with focus bridge and objective lens reflections
+			_aa_poly(img, PackedVector2Array([
+				Vector2(11.0, 11.0), Vector2(19.5, 11.0), Vector2(21.5, 29.5), Vector2(6.5, 29.5),
+			]), 0.94)
+			_aa_poly(img, PackedVector2Array([
+				Vector2(28.5, 11.0), Vector2(37.0, 11.0), Vector2(41.5, 29.5), Vector2(26.5, 29.5),
+			]), 0.94)
+			_aa_rrect(img, 15.2, 10.5, 4.4, 2.5, 1.2, 1.0)
+			_aa_rrect(img, 32.8, 10.5, 4.4, 2.5, 1.2, 1.0)
+			_aa_rrect(img, 24.0, 17.5, 5.5, 2.6, 1.0, 0.98)
+			_aa_rrect(img, 24.0, 23.5, 4.5, 2.2, 1.0, 0.88)
+			_aa_disk(img, 24.0, 17.5, 2.6, 1.0)
+			_aa_disk(img, 14.0, 31.0, 8.2, 1.0)
+			_aa_disk(img, 34.0, 31.0, 8.2, 1.0)
+			_aa_disk(img, 14.0, 31.0, 5.4, 0.28)
+			_aa_disk(img, 34.0, 31.0, 5.4, 0.28)
+			_aa_arc(img, 14.0, 31.0, 3.3, -2.55, -1.35, 1.1, 0.96, 1.0, 10)
+			_aa_arc(img, 34.0, 31.0, 3.3, -2.55, -1.35, 1.1, 0.96, 1.0, 10)
+		"warehouse":
+			# Logistics warehouse gable roof + open loading bay + stacked cargo crates
+			_aa_poly(img, PackedVector2Array([
+				Vector2(24, 7), Vector2(43, 18), Vector2(43, 21), Vector2(5, 21), Vector2(5, 18),
+			]), 1.0)
+			_aa_rrect(img, 24, 30, 16.0, 10.0, 1.2, 0.94)
+			_aa_rrect(img, 24, 31.5, 11.0, 8.5, 1.0, 0.28)
+			_aa_line(img, Vector2(13.5, 24.0), Vector2(34.5, 24.0), 1.2, 0.88)
+			_aa_rrect(img, 19.0, 36.2, 4.0, 3.0, 0.8, 0.98)
+			_aa_rrect(img, 29.0, 36.2, 4.0, 3.0, 0.8, 0.96)
+			_aa_rrect(img, 24.0, 29.5, 4.2, 2.8, 0.8, 1.0)
+			_aa_line(img, Vector2(24.0, 27.2), Vector2(24.0, 31.8), 0.9, 0.45)
+			_aa_line(img, Vector2(19.0, 33.8), Vector2(19.0, 38.6), 0.9, 0.45)
+			_aa_line(img, Vector2(29.0, 33.8), Vector2(29.0, 38.6), 0.9, 0.45)
+			_aa_line(img, Vector2(6, 40.5), Vector2(42, 40.5), 1.5, 0.92)
 		_:
 			# Fallback tactical diamond reticle
 			_aa_ring(img, 24, 24, 12.0, 1.8, 0.92)

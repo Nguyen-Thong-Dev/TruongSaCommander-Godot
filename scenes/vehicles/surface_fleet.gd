@@ -45,6 +45,34 @@ const HQ561_WAKE_MAX_DIST_SQ: float = 540.0 * 540.0
 const HQ561_TURN_HEEL_GAIN: float = 0.135     # Displacement-hull outward centripetal heel gain
 const HQ561_MAX_TURN_HEEL_RAD: float = 0.14   # Safe outward heel clamp (+-8.0 deg)
 
+# --- Express Passenger Ferry "Truong Sa Express" (20.0m x 5.6m, <= 4 DC, 0 Dynamic Lights) ---
+# Alternates cleanly with HQ-571: docked at Mainland Port East Berth / East Express Floating Pier
+# during 06:00-08:15, 11:45-14:45, 18:15-22:00 and cruises scenic offshore routes when HQ-571 is berthed!
+const EXPRESS_BERTH := Vector2(-23.0, -25.5)
+const EXPRESS_BERTH_YAW: float = PI * 0.5     # Facing West (-X): stern (+Z -> +X) meets Floating Pier X=-12.80!
+const EXPRESS_STAGE_POS := Vector2(-23.0, 2.0)
+const EXPRESS_DEPART_STAGE_POS := Vector2(-23.5, 4.0)
+const EXPRESS_ENTRY_WAYPOINT := Vector2(-38.0, 125.0)
+const EXPRESS_PATROL_CENTER := Vector2(95.0, 410.0)
+const EXPRESS_PATROL_RX: float = 230.0
+const EXPRESS_PATROL_RZ: float = 115.0        # Scenic South-East offshore loop Z in [295..525]
+const EXPRESS_CRUISE_MPS: float = 9.45        # ~18.4 kt brisk express passenger ferry cruise
+const EXPRESS_APPROACH_MPS: float = 6.20      # ~12.0 kt harbor approach
+const EXPRESS_STAGE_MPS: float = 2.40         # ~4.7 kt inner harbor alignment
+const EXPRESS_LATERAL_MPS: float = 1.45       # Smooth final docking slide into East Floating Pier
+const EXPRESS_STERN_WAKE_Z: float = 9.85      # 20.0m hull (bow -10.0, stern +10.0)
+const EXPRESS_WAKE_MAX_DIST_SQ: float = 420.0 * 420.0
+const EXPRESS_TURN_HEEL_GAIN: float = 0.085
+const EXPRESS_MAX_TURN_HEEL_RAD: float = 0.13
+
+# Zero-alloc satellite island obstacle parameters for _avoid_marine_obstacles()
+const SAT_ISLAND_0_POS := Vector2(-720.0, -1650.0)
+const SAT_ISLAND_0_RAD := Vector2(92.0, 62.0)
+const SAT_ISLAND_1_POS := Vector2(1320.0, 340.0)
+const SAT_ISLAND_1_RAD := Vector2(78.0, 50.0)
+const SAT_ISLAND_2_POS := Vector2(-1350.0, -280.0)
+const SAT_ISLAND_2_RAD := Vector2(86.0, 56.0)
+
 var _anim_t: float = 0.0
 var _game_state: Node = null
 var _ocean_physics: Node = null
@@ -111,6 +139,50 @@ var _sp1_p3: Vector2 = Vector2.ZERO
 var _sp1_len: float = 1.0
 var _sp1_lut: PackedFloat32Array = PackedFloat32Array()
 
+# --- Truong Sa Express Fast Passenger Ferry state (zero allocations in _process!) ---
+var _express_root: Node3D = null
+var _express_hull: Node3D = null
+var _express_mooring_rig: MeshInstance3D = null
+var _express_wake: CurvedWakeTrail = null
+var _express_hull_mat: StandardMaterial3D = null
+var _express_nav_mat: StandardMaterial3D = null
+var _express_mooring_mat: StandardMaterial3D = null
+var _express_phase: String = "offshore_cruise"
+var _express_pos: Vector2 = Vector2(95.0, 525.0)
+var _express_last_pos: Vector2 = Vector2(95.0, 525.0)
+var _express_yaw: float = -PI * 0.5
+var _express_speed: float = EXPRESS_CRUISE_MPS
+var _express_buoyancy_blend: float = 1.0
+var _express_heave_vel: float = 0.0
+var _express_pitch_vel: float = 0.0
+var _express_roll_vel: float = 0.0
+var _express_pitch_rad: float = 0.0
+var _express_roll_rad: float = 0.0
+var _express_prev_yaw: float = -PI * 0.5
+var _express_yaw_rate_smooth: float = 0.0
+var _express_turn_heel: float = 0.0
+var _express_prev_wake_pos: Vector2 = Vector2(95.0, 525.0)
+var _express_last_clock_h: float = -1.0
+var _express_patrol_angle: float = 1.25
+var _express_approach_has_leg0: bool = false
+var _express_approach_on_leg1: bool = false
+var _express_approach_dist: float = 0.0
+var _express_depart_stage: int = 0
+var _express_depart_stow_timer: float = 0.0
+var _express_depart_dist: float = 0.0
+var _exp_sp0_p0: Vector2 = Vector2.ZERO
+var _exp_sp0_p1: Vector2 = Vector2.ZERO
+var _exp_sp0_p2: Vector2 = Vector2.ZERO
+var _exp_sp0_p3: Vector2 = Vector2.ZERO
+var _exp_sp0_len: float = 1.0
+var _exp_sp0_lut: PackedFloat32Array = PackedFloat32Array()
+var _exp_sp1_p0: Vector2 = Vector2.ZERO
+var _exp_sp1_p1: Vector2 = Vector2.ZERO
+var _exp_sp1_p2: Vector2 = Vector2.ZERO
+var _exp_sp1_p3: Vector2 = Vector2.ZERO
+var _exp_sp1_len: float = 1.0
+var _exp_sp1_lut: PackedFloat32Array = PackedFloat32Array()
+
 
 func _ready() -> void:
 	_game_state = get_node_or_null("/root/GameState")
@@ -118,9 +190,13 @@ func _ready() -> void:
 	_audio_mgr = get_node_or_null("/root/AudioManager")
 	_sp0_lut.resize(LUT_SAMPLES + 1)
 	_sp1_lut.resize(LUT_SAMPLES + 1)
+	_exp_sp0_lut.resize(LUT_SAMPLES + 1)
+	_exp_sp1_lut.resize(LUT_SAMPLES + 1)
 	_build_hq561_supply_ship()
+	_build_express_passenger_ferry()
 	# Initial placement synchronized cleanly with live GameState.time_of_day
 	_update_hq561(0.016, true)
+	_update_express_ferry(0.016, true)
 
 
 func _exit_tree() -> void:
@@ -140,6 +216,17 @@ func _exit_tree() -> void:
 	_hq561_thruster_stbd_mat = null
 	_sp0_lut.clear()
 	_sp1_lut.clear()
+	if _express_wake != null and is_instance_valid(_express_wake):
+		_express_wake.clear_trail()
+	_express_wake = null
+	_express_root = null
+	_express_hull = null
+	_express_mooring_rig = null
+	_express_hull_mat = null
+	_express_nav_mat = null
+	_express_mooring_mat = null
+	_exp_sp0_lut.clear()
+	_exp_sp1_lut.clear()
 	_game_state = null
 	_ocean_physics = null
 	_audio_mgr = null
@@ -149,16 +236,35 @@ func _process(delta: float) -> void:
 	var dt := minf(delta, 0.10)
 	_anim_t += dt
 	_update_hq561(dt, false)
+	_update_express_ferry(dt, false)
 
 
 func get_hq561_pos_xz() -> Vector2:
 	return _hq561_last_pos
 
 
+func get_express_ferry_pos_xz() -> Vector2:
+	return _express_last_pos
+
+
+func get_express_ferry_status() -> String:
+	match _express_phase:
+		"channel_approach", "berthing_lateral":
+			return "Tàu Cao Tốc Trường Sa Express đang tiến vào Bến Đông Cảng Đất Liền"
+		"berthed":
+			return "Tàu Cao Tốc Trường Sa Express đang neo đón khách tại Bến Đông Cảng Đất Liền"
+		"departing":
+			return "Tàu Cao Tốc Trường Sa Express đang rời Bến Đông Cảng Đất Liền ra khơi"
+		_:
+			return "Tàu Cao Tốc Trường Sa Express đang hải trình ngoài khơi (Cập bến 06:00-08:15, 11:45-14:45 & 18:15-22:00)"
+
+
 func get_fleet_world_positions() -> Dictionary:
 	return {
 		"hq561": _hq561_last_pos,
 		"hq561_phase": _hq561_phase,
+		"express_ferry": _express_last_pos,
+		"express_ferry_phase": _express_phase,
 		"hq377": Vector2(166.5, 52.0),
 		"hq378": Vector2(201.5, 52.0),
 		"hq375": Vector2(303.0, 58.0),
@@ -221,9 +327,17 @@ func reset_for_session_sync() -> void:
 	_approach_on_leg1 = false
 	_approach_dist = 0.0
 	_last_clock_h = -1.0
+	_express_depart_stage = 0
+	_express_depart_stow_timer = 0.0
+	_express_depart_dist = 0.0
+	_express_approach_has_leg0 = false
+	_express_approach_on_leg1 = false
+	_express_approach_dist = 0.0
+	_express_last_clock_h = -1.0
 	if _game_state == null:
 		_game_state = get_node_or_null("/root/GameState")
 	_update_hq561(0.016, true)
+	_update_express_ferry(0.016, true)
 
 
 func get_hq561_status() -> String:
@@ -277,6 +391,16 @@ func _push_out_rect_2d(p: Vector2, min_x: float, max_x: float, min_z: float, max
 	return p
 
 
+func _push_out_ellipse_2d(p: Vector2, center: Vector2, rx: float, rz: float) -> Vector2:
+	var d := p - center
+	var ne := Vector2(d.x / rx, d.y / rz)
+	var el := ne.length()
+	if el < 1.0 and el > 0.0001:
+		var pn := ne / el
+		return center + Vector2(pn.x * rx, pn.y * rz)
+	return p
+
+
 func _avoid_marine_obstacles(p: Vector2, ship_margin: float, check_main_shelf: bool = true) -> Vector2:
 	var out := p
 	# 1. Main Truong Sa island shelf
@@ -285,7 +409,7 @@ func _avoid_marine_obstacles(p: Vector2, ship_margin: float, check_main_shelf: b
 		var rel := out - island_c
 		var a := atan2(rel.y, rel.x)
 		out = island_c + rel.normalized() * (float(_ocean_physics.truong_sa_shore_radius(a)) * 1.285)
-	# 2. South Naval Causeway & Expanded Naval Port Complex
+	# 2. South Naval Causeway & Expanded Naval Port Complex + Relocated HQ-179 Deepwater Pier
 	out = _push_out_rect_2d(out, 6.0 - ship_margin, 22.0 + ship_margin, -108.0 - ship_margin, -10.0 + ship_margin)
 	out = _push_out_rect_2d(out, 10.0 - ship_margin, 250.0 + ship_margin, -10.0 - ship_margin, 6.0 + ship_margin)
 	out = _push_out_rect_2d(out, 142.0 - ship_margin, 174.0 + ship_margin, 6.0 - ship_margin, 100.0 + ship_margin)
@@ -294,26 +418,21 @@ func _avoid_marine_obstacles(p: Vector2, ship_margin: float, check_main_shelf: b
 	out = _push_out_rect_2d(out, 292.0 - ship_margin, 314.0 + ship_margin, 14.0 - ship_margin, 96.0 + ship_margin)
 	out = _push_out_rect_2d(out, 346.0 - ship_margin, 364.0 + ship_margin, -14.0 - ship_margin, 124.0 + ship_margin)
 	out = _push_out_rect_2d(out, 322.0 - ship_margin, 364.0 + ship_margin, 110.0 - ship_margin, 124.0 + ship_margin)
+	# Relocated HQ-179 Approach Trestle X[354..402], Z[-10..4] & OuterFrigatePier X[402..420], Z[-10..150]
+	out = _push_out_rect_2d(out, 354.0 - ship_margin, 402.0 + ship_margin, -10.0 - ship_margin, 4.0 + ship_margin)
+	out = _push_out_rect_2d(out, 402.0 - ship_margin, 420.0 + ship_margin, -10.0 - ship_margin, 150.0 + ship_margin)
+	# Mainland Port Quay & East Express Floating Pier X[-16.9..-9.5], Z[-36.5..-25.0]
+	out = _push_out_rect_2d(out, -110.0 - ship_margin, -16.9 + ship_margin, -48.0 - ship_margin, -32.0 + ship_margin)
+	out = _push_out_rect_2d(out, -16.9 - ship_margin, -9.5 + ship_margin, -36.5 - ship_margin, -25.0 + ship_margin)
 	# 3. DK1/15 pilings
 	var dk_rel := out - DK1_POS
 	var dk_min := 28.0 + ship_margin
 	if dk_rel.length() < dk_min and dk_rel.length() > 0.001:
 		out = DK1_POS + dk_rel.normalized() * dk_min
-	# 4. 3 Satellite Islands
-	for isl: Array in [
-		[Vector2(-720.0, -1650.0), 92.0 + ship_margin, 62.0 + ship_margin],
-		[Vector2(1320.0, 340.0), 78.0 + ship_margin, 50.0 + ship_margin],
-		[Vector2(-1350.0, -280.0), 86.0 + ship_margin, 56.0 + ship_margin],
-	]:
-		var ic: Vector2 = isl[0] as Vector2
-		var irx: float = float(isl[1])
-		var irz: float = float(isl[2])
-		var d := out - ic
-		var ne := Vector2(d.x / irx, d.y / irz)
-		var el := ne.length()
-		if el < 1.0 and el > 0.0001:
-			var pn := ne / el
-			out = ic + Vector2(pn.x * irx, pn.y * irz)
+	# 4. 3 Satellite Islands (zero heap allocation!)
+	out = _push_out_ellipse_2d(out, SAT_ISLAND_0_POS, SAT_ISLAND_0_RAD.x + ship_margin, SAT_ISLAND_0_RAD.y + ship_margin)
+	out = _push_out_ellipse_2d(out, SAT_ISLAND_1_POS, SAT_ISLAND_1_RAD.x + ship_margin, SAT_ISLAND_1_RAD.y + ship_margin)
+	out = _push_out_ellipse_2d(out, SAT_ISLAND_2_POS, SAT_ISLAND_2_RAD.x + ship_margin, SAT_ISLAND_2_RAD.y + ship_margin)
 	return out
 
 
@@ -987,3 +1106,850 @@ func _configure_metal_meshes(root: Node, vis_end: float) -> void:
 				mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
 		for child in node.get_children():
 			stack.push_back(child)
+
+
+# ==============================================================================
+# EXPRESS PASSENGER FERRY "TRUONG SA EXPRESS" (20.0m x 5.6m, <= 4 DC, 0 Lights)
+#   DC #1: ExpressFerryHullMesh (merged hull + white/navy livery + wheelhouse + seats)
+#   DC #2: ExpressFerryNavLights (unshaded nav beacons + warm night cabin glow)
+#   DC #3: ExpressFerrySternFlag (shared flag_wind.gdshader Vietnam National Flag)
+#   DC #4: ExpressFerryWake (underway only) OR ExpressFerryMooringRig (berthed only)
+# ==============================================================================
+static func _exp_add_quad_outward(
+	st: SurfaceTool,
+	p0: Vector3,
+	p1: Vector3,
+	p2: Vector3,
+	p3: Vector3,
+	out_hint: Vector3,
+	col: Color
+) -> void:
+	var n := (p2 - p0).cross(p1 - p0)
+	if n.length_squared() < 1e-10:
+		n = (p3 - p0).cross(p2 - p0)
+	if n.length_squared() < 1e-10:
+		return
+	var flip := n.dot(out_hint) < 0.0
+	var nn := (-n if flip else n).normalized()
+	if not flip:
+		st.set_color(col); st.set_normal(nn); st.add_vertex(p0)
+		st.set_color(col); st.set_normal(nn); st.add_vertex(p1)
+		st.set_color(col); st.set_normal(nn); st.add_vertex(p2)
+		st.set_color(col); st.set_normal(nn); st.add_vertex(p0)
+		st.set_color(col); st.set_normal(nn); st.add_vertex(p2)
+		st.set_color(col); st.set_normal(nn); st.add_vertex(p3)
+	else:
+		st.set_color(col); st.set_normal(nn); st.add_vertex(p0)
+		st.set_color(col); st.set_normal(nn); st.add_vertex(p3)
+		st.set_color(col); st.set_normal(nn); st.add_vertex(p2)
+		st.set_color(col); st.set_normal(nn); st.add_vertex(p0)
+		st.set_color(col); st.set_normal(nn); st.add_vertex(p2)
+		st.set_color(col); st.set_normal(nn); st.add_vertex(p1)
+
+
+static func _exp_add_box(
+	st: SurfaceTool,
+	center: Vector3,
+	size: Vector3,
+	col: Color,
+	rot_euler: Vector3 = Vector3.ZERO
+) -> void:
+	var xf := Transform3D(Basis.from_euler(rot_euler), center)
+	var hx := size.x * 0.5
+	var hy := size.y * 0.5
+	var hz := size.z * 0.5
+	var v0 := xf * Vector3(-hx, -hy,  hz)
+	var v1 := xf * Vector3(-hx,  hy,  hz)
+	var v2 := xf * Vector3( hx,  hy,  hz)
+	var v3 := xf * Vector3( hx, -hy,  hz)
+	var v4 := xf * Vector3(-hx, -hy, -hz)
+	var v5 := xf * Vector3(-hx,  hy, -hz)
+	var v6 := xf * Vector3( hx,  hy, -hz)
+	var v7 := xf * Vector3( hx, -hy, -hz)
+	var bz := xf.basis.z
+	var bx := xf.basis.x
+	var by := xf.basis.y
+	_exp_add_quad_outward(st, v0, v1, v2, v3,  bz, col)
+	_exp_add_quad_outward(st, v7, v6, v5, v4, -bz, col)
+	_exp_add_quad_outward(st, v3, v2, v6, v7,  bx, col)
+	_exp_add_quad_outward(st, v4, v5, v1, v0, -bx, col)
+	_exp_add_quad_outward(st, v1, v5, v6, v2,  by, col)
+	_exp_add_quad_outward(st, v4, v0, v3, v7, -by, col)
+
+
+static func _exp_add_beam(st: SurfaceTool, a: Vector3, b: Vector3, thick: float, col: Color) -> void:
+	var diff := b - a
+	var seg_len := diff.length()
+	if seg_len < 0.01:
+		return
+	var dir := diff / seg_len
+	var up_ref := Vector3.RIGHT if absf(dir.y) > 0.94 else Vector3.UP
+	var x_ax := up_ref.cross(dir).normalized()
+	var y_ax := dir.cross(x_ax).normalized()
+	var xf := Transform3D(Basis(x_ax, y_ax, dir), (a + b) * 0.5)
+	var ht := thick * 0.5
+	var hl := seg_len * 0.5
+	var v0 := xf * Vector3(-ht, -ht,  hl)
+	var v1 := xf * Vector3(-ht,  ht,  hl)
+	var v2 := xf * Vector3( ht,  ht,  hl)
+	var v3 := xf * Vector3( ht, -ht,  hl)
+	var v4 := xf * Vector3(-ht, -ht, -hl)
+	var v5 := xf * Vector3(-ht,  ht, -hl)
+	var v6 := xf * Vector3( ht,  ht, -hl)
+	var v7 := xf * Vector3( ht, -ht, -hl)
+	_exp_add_quad_outward(st, v0, v1, v2, v3,  dir, col)
+	_exp_add_quad_outward(st, v7, v6, v5, v4, -dir, col)
+	_exp_add_quad_outward(st, v3, v2, v6, v7,  x_ax, col)
+	_exp_add_quad_outward(st, v4, v5, v1, v0, -x_ax, col)
+	_exp_add_quad_outward(st, v1, v5, v6, v2,  y_ax, col)
+	_exp_add_quad_outward(st, v4, v0, v3, v7, -y_ax, col)
+
+
+func _build_express_hull_mesh() -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+
+	# White & Navy Blue Express Livery Palette
+	var c_antifoul := Color(0.54, 0.14, 0.12)
+	var c_boottop  := Color(0.11, 0.12, 0.14)
+	var c_navy     := Color(0.10, 0.24, 0.48)
+	var c_navy_dk  := Color(0.07, 0.17, 0.36)
+	var c_gold     := Color(0.92, 0.74, 0.18)
+	var c_white    := Color(0.92, 0.94, 0.96)
+	var c_cream    := Color(0.86, 0.88, 0.90)
+	var c_deck     := Color(0.38, 0.44, 0.50)
+	var c_teak     := Color(0.58, 0.44, 0.28)
+	var c_glass    := Color(0.08, 0.20, 0.32)
+	var c_seat     := Color(0.14, 0.34, 0.62)
+	var c_red      := Color(0.84, 0.18, 0.14)
+	var c_orange   := Color(0.94, 0.36, 0.10)
+	var c_steel    := Color(0.36, 0.40, 0.44)
+
+	# 1. Smooth 9-Station 20.0m x 5.6m Wave-Piercing Fast Ferry Hull Loft (bow z=-10.0, stern z=+10.0)
+	# [z, w_keel, w_chine, w_sheer, y_keel, y_chine, y_sheer]
+	var stations: Array[Array] = [
+		[-10.0, 0.02, 0.04, 0.08,  0.10, 0.42, 2.08],
+		[ -8.4, 0.08, 0.94, 1.42, -0.76, 0.12, 1.98],
+		[ -6.4, 0.24, 1.76, 2.18, -1.08, 0.05, 1.88],
+		[ -4.0, 0.48, 2.36, 2.66, -1.15, 0.02, 1.78],
+		[ -1.2, 0.64, 2.58, 2.80, -1.15, 0.00, 1.70],
+		[  2.0, 0.65, 2.58, 2.80, -1.15, 0.00, 1.64],
+		[  5.4, 0.60, 2.52, 2.74, -1.10, 0.00, 1.60],
+		[  8.2, 0.54, 2.40, 2.62, -0.96, 0.02, 1.58],
+		[ 10.0, 0.48, 2.30, 2.50, -0.82, 0.06, 1.56],
+	]
+
+	for i in range(stations.size() - 1):
+		var s0: Array = stations[i]
+		var s1: Array = stations[i + 1]
+		var z0: float = float(s0[0]); var z1: float = float(s1[0])
+		var wk0: float = float(s0[1]); var wk1: float = float(s1[1])
+		var wc0: float = float(s0[2]); var wc1: float = float(s1[2])
+		var ws0: float = float(s0[3]); var ws1: float = float(s1[3])
+		var yk0: float = float(s0[4]); var yk1: float = float(s1[4])
+		var yc0: float = float(s0[5]); var yc1: float = float(s1[5])
+		var ys0: float = float(s0[6]); var ys1: float = float(s1[6])
+
+		# Keel bottom strip
+		_exp_add_quad_outward(
+			st,
+			Vector3(-wk0, yk0, z0), Vector3(wk0, yk0, z0),
+			Vector3(wk1, yk1, z1), Vector3(-wk1, yk1, z1),
+			Vector3.DOWN, c_antifoul
+		)
+		# Main weather deck strip (slightly recessed inside sheer bulwark lip)
+		var yd0 := minf(ys0 - 0.14, 1.62)
+		var yd1 := minf(ys1 - 0.14, 1.62)
+		_exp_add_quad_outward(
+			st,
+			Vector3(-ws0 * 0.96, yd0, z0), Vector3(ws0 * 0.96, yd0, z0),
+			Vector3(ws1 * 0.96, yd1, z1), Vector3(-ws1 * 0.96, yd1, z1),
+			Vector3.UP, c_deck
+		)
+
+		for side: float in [-1.0, 1.0]:
+			var out_s := Vector3(side, 0.08, 0.0)
+			# Underwater deadrise panel (keel -> chine)
+			var pk0 := Vector3(side * wk0, yk0, z0)
+			var pk1 := Vector3(side * wk1, yk1, z1)
+			var pc0 := Vector3(side * wc0, yc0, z0)
+			var pc1 := Vector3(side * wc1, yc1, z1)
+			_exp_add_quad_outward(st, pk0, pc0, pc1, pk1, Vector3(side, -0.45, 0.0), c_antifoul)
+
+			# Boot-top waterline stripe (0.00..0.14 frac of freeboard)
+			var p_bt0 := Vector3(side * lerpf(wc0, ws0, 0.14), lerpf(yc0, ys0, 0.14), z0)
+			var p_bt1 := Vector3(side * lerpf(wc1, ws1, 0.14), lerpf(yc1, ys1, 0.14), z1)
+			_exp_add_quad_outward(st, pc0, p_bt0, p_bt1, pc1, out_s, c_boottop)
+
+			# Bold Navy Blue lower topside band (0.14..0.54)
+			var p_nv0 := Vector3(side * lerpf(wc0, ws0, 0.54), lerpf(yc0, ys0, 0.54), z0)
+			var p_nv1 := Vector3(side * lerpf(wc1, ws1, 0.54), lerpf(yc1, ys1, 0.54), z1)
+			_exp_add_quad_outward(st, p_bt0, p_nv0, p_nv1, p_bt1, out_s, c_navy)
+
+			# Golden express racing accent stripe (0.54..0.63)
+			var p_gd0 := Vector3(side * lerpf(wc0, ws0, 0.63), lerpf(yc0, ys0, 0.63), z0)
+			var p_gd1 := Vector3(side * lerpf(wc1, ws1, 0.63), lerpf(yc1, ys1, 0.63), z1)
+			_exp_add_quad_outward(st, p_nv0, p_gd0, p_gd1, p_nv1, out_s, c_gold)
+
+			# Pearl White upper hull & flared sheer (0.63..1.00)
+			var ps0 := Vector3(side * ws0, ys0, z0)
+			var ps1 := Vector3(side * ws1, ys1, z1)
+			_exp_add_quad_outward(st, p_gd0, ps0, ps1, p_gd1, out_s, c_white)
+
+	# Closed Transom Stern (z = +10.0) with twin stainless waterjet/exhaust nozzles
+	_exp_add_quad_outward(
+		st,
+		Vector3(-2.30, 0.06, 10.0), Vector3(-2.50, 1.56, 10.0),
+		Vector3( 2.50, 1.56, 10.0), Vector3( 2.30, 0.06, 10.0),
+		Vector3.BACK, c_navy
+	)
+	_exp_add_quad_outward(
+		st,
+		Vector3(-0.48, -0.82, 10.0), Vector3(-2.30, 0.06, 10.0),
+		Vector3( 2.30,  0.06, 10.0), Vector3( 0.48, -0.82, 10.0),
+		Vector3.BACK, c_antifoul
+	)
+	_exp_add_box(st, Vector3(-1.15, 0.44, 10.06), Vector3(0.42, 0.34, 0.14), c_steel)
+	_exp_add_box(st, Vector3( 1.15, 0.44, 10.06), Vector3(0.42, 0.34, 0.14), c_steel)
+	# Heavy black rub-rail bumper along stern & hull sides
+	_exp_add_box(st, Vector3(0.0, 1.46, 10.05), Vector3(4.96, 0.14, 0.12), c_boottop)
+	for side_r: float in [-1.0, 1.0]:
+		_exp_add_box(st, Vector3(side_r * 2.76, 1.52, 2.2), Vector3(0.12, 0.12, 14.8), c_boottop)
+
+	# 2. Foredeck Anchor Windlass, Bow Pulpit Rail & Aft Teak Boarding Deck
+	_exp_add_box(st, Vector3(0.0, 1.72, -7.85), Vector3(0.75, 0.30, 0.65), c_steel)
+	_exp_add_beam(st, Vector3(0.0, 2.58, -9.85), Vector3(-1.45, 2.48, -7.2), 0.055, c_white)
+	_exp_add_beam(st, Vector3(0.0, 2.58, -9.85), Vector3( 1.45, 2.48, -7.2), 0.055, c_white)
+	_exp_add_beam(st, Vector3(-1.45, 2.48, -7.2), Vector3(-2.45, 2.40, -5.2), 0.055, c_white)
+	_exp_add_beam(st, Vector3( 1.45, 2.48, -7.2), Vector3( 2.45, 2.40, -5.2), 0.055, c_white)
+	for px_p: Array in [
+		[Vector3(0.0, 2.08, -9.85), Vector3(0.0, 2.58, -9.85)],
+		[Vector3(-1.45, 1.92, -7.2), Vector3(-1.45, 2.48, -7.2)],
+		[Vector3( 1.45, 1.92, -7.2), Vector3( 1.45, 2.48, -7.2)],
+	]:
+		_exp_add_beam(st, px_p[0] as Vector3, px_p[1] as Vector3, 0.045, c_white)
+	# Aft boarding deck teak non-slip pad (z in [5.8..9.9], y=1.56) + Port aft rail (Starboard-aft open for Pier!)
+	_exp_add_box(st, Vector3(0.0, 1.56, 7.85), Vector3(4.65, 0.06, 4.05), c_teak)
+	_exp_add_box(st, Vector3(-2.46, 2.02, 7.85), Vector3(0.10, 0.88, 4.00), c_white)
+	_exp_add_box(st, Vector3( 2.46, 2.02, 7.20), Vector3(0.10, 0.88, 2.60), c_white)
+	_exp_add_box(st, Vector3(-1.25, 2.02, 9.86), Vector3(2.45, 0.88, 0.10), c_white)
+	# Aft boarding deck port passenger bench
+	_exp_add_box(st, Vector3(-1.72, 1.94, 7.65), Vector3(0.56, 0.10, 2.50), c_seat)
+	_exp_add_box(st, Vector3(-1.98, 2.26, 7.65), Vector3(0.10, 0.56, 2.50), c_seat)
+
+	# 3. Main Aerodynamic Passenger Cabin (z in [-5.8..+5.8], width 4.64m, y = 1.56..3.52m)
+	_exp_add_box(st, Vector3(0.0, 2.54, 0.25), Vector3(4.64, 1.94, 11.10), c_white)
+	# Swept forward-raked bow cabin brow & panoramic front passenger window
+	_exp_add_box(st, Vector3(0.0, 2.48, -5.58), Vector3(4.36, 1.72, 0.72), c_white, Vector3(-0.32, 0.0, 0.0))
+	_exp_add_box(st, Vector3(0.0, 2.66, -5.88), Vector3(3.72, 0.92, 0.10), c_glass, Vector3(-0.32, 0.0, 0.0))
+	# Bold Navy Blue side window-ribbon + recessed panoramic tinted cabin windows & angled white mullions
+	for side_c: float in [-1.0, 1.0]:
+		_exp_add_box(st, Vector3(side_c * 2.34, 2.66, 0.15), Vector3(0.06, 0.96, 10.40), c_navy_dk)
+		_exp_add_box(st, Vector3(side_c * 2.36, 2.66, 0.15), Vector3(0.05, 0.76, 9.80), c_glass)
+		for mz: float in [-4.0, -2.3, -0.6, 1.1, 2.8, 4.5]:
+			_exp_add_box(st, Vector3(side_c * 2.37, 2.66, mz), Vector3(0.07, 0.82, 0.16), c_white, Vector3(-0.14, 0.0, 0.0))
+		# Crisp navy & red-gold express accent stripe along upper cabin roofline
+		_exp_add_box(st, Vector3(side_c * 2.34, 3.36, 0.20), Vector3(0.07, 0.16, 11.15), c_navy)
+		_exp_add_box(st, Vector3(side_c * 2.35, 3.24, 0.20), Vector3(0.06, 0.07, 11.15), c_red)
+		_exp_add_box(st, Vector3(side_c * 2.35, 3.17, 0.20), Vector3(0.06, 0.05, 11.15), c_gold)
+	# Aft cabin glass double entrance door + twin orange marine lifebuoys
+	_exp_add_box(st, Vector3(0.0, 2.48, 5.83), Vector3(1.56, 1.66, 0.08), c_glass)
+	_exp_add_box(st, Vector3(0.0, 2.48, 5.86), Vector3(0.08, 1.68, 0.06), c_white)
+	for lbx: float in [-1.62, 1.62]:
+		_exp_add_box(st, Vector3(lbx, 2.62, 5.85), Vector3(0.56, 0.56, 0.12), c_orange)
+		_exp_add_box(st, Vector3(lbx, 2.62, 5.88), Vector3(0.24, 0.24, 0.12), c_white)
+
+	# 4. Elevated Panoramic Glass Wheelhouse (z in [-4.2..-0.4], width 3.46m, y = 3.52..4.68m)
+	_exp_add_box(st, Vector3(0.0, 4.08, -2.25), Vector3(3.46, 1.12, 3.50), c_white)
+	# Forward-sloped 3-pane bridge windshield & dark helm interior console
+	_exp_add_box(st, Vector3(0.0, 4.10, -4.10), Vector3(3.26, 0.96, 0.36), c_navy_dk, Vector3(-0.34, 0.0, 0.0))
+	_exp_add_box(st, Vector3(0.0, 4.12, -4.25), Vector3(3.04, 0.78, 0.10), c_glass, Vector3(-0.34, 0.0, 0.0))
+	for wmx: float in [-0.95, 0.95]:
+		_exp_add_box(st, Vector3(wmx, 4.12, -4.27), Vector3(0.10, 0.80, 0.10), c_white, Vector3(-0.34, 0.0, 0.0))
+	# Wrap-around port & starboard bridge glass windows + overhanging white brow visor roof
+	for side_b: float in [-1.0, 1.0]:
+		_exp_add_box(st, Vector3(side_b * 1.75, 4.14, -2.30), Vector3(0.06, 0.68, 2.95), c_glass)
+		_exp_add_box(st, Vector3(side_b * 1.76, 4.14, -2.40), Vector3(0.07, 0.72, 0.12), c_white)
+		# Navigation wing light pod brackets
+		_exp_add_box(st, Vector3(side_b * 2.04, 3.82, -3.55), Vector3(0.56, 0.14, 0.32), c_navy)
+	_exp_add_box(st, Vector3(0.0, 4.68, -2.42), Vector3(3.84, 0.16, 4.24), c_white)
+	_exp_add_box(st, Vector3(0.0, 4.77, -2.35), Vector3(3.40, 0.06, 3.60), c_navy)
+
+	# Sleek Swept-Back Aerodynamic Radar Arch + Closed White Marine Radome + Twin VHF Antennas
+	for side_a: float in [-1.0, 1.0]:
+		_exp_add_beam(st, Vector3(side_a * 1.65, 4.68, -0.55), Vector3(side_a * 1.38, 5.56, 0.25), 0.16, c_white)
+	_exp_add_box(st, Vector3(0.0, 5.56, 0.25), Vector3(2.96, 0.16, 0.44), c_white)
+	_exp_add_box(st, Vector3(0.0, 5.56, 0.25), Vector3(2.86, 0.06, 0.48), c_navy)
+	# Closed marine radome dome centered atop arch
+	_exp_add_box(st, Vector3(0.0, 5.76, 0.25), Vector3(0.76, 0.26, 0.76), c_white)
+	_exp_add_box(st, Vector3(0.0, 5.91, 0.25), Vector3(0.58, 0.08, 0.58), c_cream)
+	for vx: float in [-1.12, 1.12]:
+		_exp_add_beam(st, Vector3(vx, 5.62, 0.28), Vector3(vx * 1.06, 6.72, 0.46), 0.035, c_white)
+
+	# 5. Upper Open Observation Passenger Deck Seating (z in [0.1..5.4], y = 3.52m)
+	_exp_add_box(st, Vector3(0.0, 3.53, 2.75), Vector3(4.42, 0.06, 5.30), c_teak)
+	# Perimeter white marine guardrails enclosing upper passenger deck
+	for side_u: float in [-1.0, 1.0]:
+		_exp_add_box(st, Vector3(side_u * 2.18, 4.34, 2.75), Vector3(0.07, 0.07, 5.40), c_white)
+		_exp_add_box(st, Vector3(side_u * 2.18, 3.94, 2.75), Vector3(0.05, 0.05, 5.40), c_cream)
+		for uz: float in [0.1, 1.4, 2.75, 4.1, 5.4]:
+			_exp_add_box(st, Vector3(side_u * 2.18, 3.94, uz), Vector3(0.06, 0.82, 0.06), c_white)
+		# White cylindrical inflatable liferaft canister mounted cleanly on cabin shoulder
+		_exp_add_box(st, Vector3(side_u * 2.28, 3.74, 4.65), Vector3(0.36, 0.36, 0.96), c_white)
+		_exp_add_box(st, Vector3(side_u * 2.28, 3.74, 4.65), Vector3(0.38, 0.38, 0.08), c_boottop)
+	_exp_add_box(st, Vector3(0.0, 4.34, 5.42), Vector3(4.42, 0.07, 0.07), c_white)
+	_exp_add_box(st, Vector3(0.0, 3.94, 5.42), Vector3(4.42, 0.05, 0.05), c_cream)
+	for ux: float in [-1.1, 0.0, 1.1]:
+		_exp_add_box(st, Vector3(ux, 3.94, 5.42), Vector3(0.06, 0.82, 0.06), c_white)
+
+	# 6 Navy-Blue Cushioned Passenger Deck Benches (2 columns x 3 rows facing forward!)
+	for sz: float in [0.95, 2.55, 4.15]:
+		for sx: float in [-1.15, 1.15]:
+			_exp_add_box(st, Vector3(sx, 3.84, sz), Vector3(1.42, 0.10, 0.48), c_seat)
+			_exp_add_box(st, Vector3(sx, 4.14, sz + 0.22), Vector3(1.42, 0.50, 0.10), c_seat, Vector3(0.14, 0.0, 0.0))
+			_exp_add_box(st, Vector3(sx - 0.62, 3.68, sz), Vector3(0.07, 0.30, 0.42), c_white)
+			_exp_add_box(st, Vector3(sx + 0.62, 3.68, sz), Vector3(0.07, 0.30, 0.42), c_white)
+
+	# Stern Vietnam Flag Jackstaff pole (Port-aft so Starboard-aft boarding opening stays 100% clear!)
+	_exp_add_beam(st, Vector3(-1.85, 2.02, 9.65), Vector3(-1.85, 3.55, 9.65), 0.05, c_white)
+
+	var mesh := st.commit()
+	var mat := StandardMaterial3D.new()
+	mat.vertex_color_use_as_albedo = true
+	mat.albedo_color = Color.WHITE
+	mat.roughness = 0.64
+	mat.metallic = 0.12
+	mat.metallic_specular = 0.24
+	var nrm := WorldBuilderUtils.load_tex("naval_steel_normal.png")
+	if nrm != null:
+		mat.normal_enabled = true
+		mat.normal_texture = nrm
+		mat.normal_scale = 0.24
+		mat.uv1_scale = Vector3(0.28, 0.28, 0.28)
+		mat.uv1_triplanar = true
+		mat.uv1_triplanar_sharpness = 4.0
+		mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+	_express_hull_mat = mat
+	mesh.surface_set_material(0, mat)
+	return mesh
+
+
+func _build_express_nav_lights_mesh() -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var c_port := Color(1.0, 0.18, 0.14)
+	var c_stbd := Color(0.16, 1.0, 0.42)
+	var c_white := Color(1.0, 0.98, 0.86)
+	var c_cabin := Color(1.0, 0.86, 0.56)
+
+	# Port red, Starboard green, Masthead white, Stern white navigation lights (0 dynamic lights!)
+	_exp_add_box(st, Vector3(-2.32, 3.92, -3.55), Vector3(0.16, 0.16, 0.18), c_port)
+	_exp_add_box(st, Vector3( 2.32, 3.92, -3.55), Vector3(0.16, 0.16, 0.18), c_stbd)
+	_exp_add_box(st, Vector3( 0.00, 6.02,  0.25), Vector3(0.16, 0.16, 0.16), c_white)
+	_exp_add_box(st, Vector3( 0.00, 2.02, 10.04), Vector3(0.14, 0.14, 0.10), c_white)
+	# Subtle warm glowing cabin soffit strips visible along passenger window lintels (0 dynamic lights!)
+	for side_l: float in [-1.0, 1.0]:
+		_exp_add_box(st, Vector3(side_l * 2.385, 2.98, 0.15), Vector3(0.02, 0.08, 9.40), c_cabin)
+
+	var mesh := st.commit()
+	var mat := StandardMaterial3D.new()
+	mat.vertex_color_use_as_albedo = true
+	mat.albedo_color = Color.WHITE
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_express_nav_mat = mat
+	mesh.surface_set_material(0, mat)
+	return mesh
+
+
+func _build_express_mooring_rig_mesh() -> ArrayMesh:
+	# Lowered stern boarding gangway plate + 2 taut stern mooring hawsers aligned 1:1 with East Floating Pier!
+	# When berthed at (-23.0, 0.0, -25.5) with yaw = PI * 0.5:
+	#   world = (-23.0 + lz, ly, -25.5 - lx)
+	#   Boarding gate center local (lx=+1.10, ly=1.58, lz=+9.75..+10.58) -> world X[-13.25..-12.42], Z=-26.60!
+	#   Bollard #2 (-12.35, 1.78, -28.30) -> local (2.80, 1.78, 10.65)
+	#   Bollard #3 (-12.35, 1.78, -25.40) -> local (-0.10, 1.78, 10.65)
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var c_alu := Color(0.74, 0.78, 0.82)
+	var c_grip := Color(0.28, 0.32, 0.36)
+	var c_yellow := Color(0.92, 0.74, 0.16)
+	var c_rope := Color(0.76, 0.64, 0.44)
+
+	# Stern boarding ramp bridge plate & low yellow guide kerbs
+	_exp_add_box(st, Vector3(1.10, 1.58, 10.18), Vector3(1.42, 0.08, 0.96), c_alu)
+	_exp_add_box(st, Vector3(1.10, 1.625, 10.18), Vector3(1.22, 0.02, 0.88), c_grip)
+	_exp_add_box(st, Vector3(0.42, 1.68, 10.18), Vector3(0.08, 0.16, 0.96), c_yellow)
+	_exp_add_box(st, Vector3(1.78, 1.68, 10.18), Vector3(0.08, 0.16, 0.96), c_yellow)
+	# Twin taut stern mooring lines onto East Floating Pier bollards
+	_exp_add_beam(st, Vector3( 2.35, 1.70, 9.45), Vector3( 2.80, 1.78, 10.65), 0.065, c_rope)
+	_exp_add_beam(st, Vector3(-0.35, 1.70, 9.45), Vector3(-0.10, 1.78, 10.65), 0.065, c_rope)
+
+	var mesh := st.commit()
+	var mat := StandardMaterial3D.new()
+	mat.vertex_color_use_as_albedo = true
+	mat.albedo_color = Color.WHITE
+	mat.roughness = 0.82
+	mat.metallic = 0.08
+	mat.metallic_specular = 0.20
+	_express_mooring_mat = mat
+	mesh.surface_set_material(0, mat)
+	return mesh
+
+
+func _build_express_passenger_ferry() -> void:
+	_express_root = Node3D.new()
+	_express_root.name = "TruongSaExpressFerry"
+	add_child(_express_root)
+
+	_express_hull = Node3D.new()
+	_express_hull.name = "ExpressHullPivot"
+	_express_hull.rotation_order = EULER_ORDER_YXZ
+	_express_root.add_child(_express_hull)
+
+	# Solid Layer-1 collider fitted cleanly to 20.0m x 5.6m express ferry hull
+	_add_basic_ship_collider(_express_hull, "ExpressFerryCollider", Vector3(5.4, 4.4, 19.6), Vector3(0.0, 1.5, 0.0))
+
+	# DC #1: Merged Express Ferry Hull, Livery, Glass Wheelhouse & Passenger Deck Seating
+	var hull_mi := MeshInstance3D.new()
+	hull_mi.name = "ExpressFerryHullMesh"
+	hull_mi.mesh = _build_express_hull_mesh()
+	hull_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	hull_mi.visibility_range_end = 1900.0
+	hull_mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
+	_express_hull.add_child(hull_mi)
+
+	# DC #2: Emissive Navigation Lights & Warm Cabin Accent Glow (0 dynamic lights!)
+	var nav_mi := MeshInstance3D.new()
+	nav_mi.name = "ExpressFerryNavLights"
+	nav_mi.mesh = _build_express_nav_lights_mesh()
+	nav_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	nav_mi.visibility_range_end = 1500.0
+	nav_mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
+	_express_hull.add_child(nav_mi)
+
+	# DC #3: Waving Vietnam National Flag on Port-Aft Stern Jackstaff (shared flag_wind.gdshader)
+	var flag := WorldBuilderUtils.add_vietnam_flag(_express_hull, Vector3(-1.85, 3.05, 9.65), 1.35, 0.90, false)
+	flag.name = "ExpressFerrySternFlag"
+	flag.rotation.y = PI * 0.5
+	flag.visibility_range_end = 420.0
+	flag.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
+
+	# DC #4A (berthed only): Stern Boarding Ramp & Twin Mooring Lines (visible = false underway!)
+	_express_mooring_rig = MeshInstance3D.new()
+	_express_mooring_rig.name = "ExpressFerryMooringRig"
+	_express_mooring_rig.mesh = _build_express_mooring_rig_mesh()
+	_express_mooring_rig.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_express_mooring_rig.visibility_range_end = 220.0
+	_express_mooring_rig.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
+	_express_mooring_rig.visible = false
+	_express_hull.add_child(_express_mooring_rig)
+
+	# DC #4B (underway only): Lightweight World-Space Curved Wake Trail (visible = false berthed!)
+	_express_wake = CurvedWakeTrail.new()
+	_express_wake.name = "ExpressFerryCurvedWake"
+	_express_wake.set_meta("no_batch", true)
+	_express_wake.configure(2.1, 6.2, 2.0, 9.5)
+	_express_wake.visibility_range_end = 420.0
+	_express_root.add_child(_express_wake)
+
+
+func _build_express_approach_leg1() -> void:
+	# Clean approach arc from harbor entry (-38, 125) staying strictly West of Naval Pier (X>=10) & South of Floating Pier!
+	_exp_sp1_p0 = EXPRESS_ENTRY_WAYPOINT
+	_exp_sp1_p1 = Vector2(-10.0, 72.0)
+	_exp_sp1_p2 = Vector2(-6.0, 2.0)
+	_exp_sp1_p3 = EXPRESS_STAGE_POS
+	_exp_sp1_len = _rebuild_arc_lut(_exp_sp1_p0, _exp_sp1_p1, _exp_sp1_p2, _exp_sp1_p3, _exp_sp1_lut)
+
+
+func _begin_express_approach_from_live(silent: bool) -> void:
+	_express_phase = "channel_approach"
+	_express_approach_dist = 0.0
+	_build_express_approach_leg1()
+
+	var live_fwd := Vector2(-sin(_express_yaw), -cos(_express_yaw))
+	var d_entry := _express_pos.distance_to(EXPRESS_ENTRY_WAYPOINT)
+	if d_entry < 24.0:
+		_express_approach_has_leg0 = false
+		_express_approach_on_leg1 = true
+		_exp_sp1_p0 = _express_pos
+		_exp_sp1_len = _rebuild_arc_lut(_exp_sp1_p0, _exp_sp1_p1, _exp_sp1_p2, _exp_sp1_p3, _exp_sp1_lut)
+	else:
+		_express_approach_has_leg0 = true
+		_express_approach_on_leg1 = false
+		var entry_exit_dir := (_exp_sp1_p1 - _exp_sp1_p0).normalized()
+		_exp_sp0_p0 = _express_pos
+		_exp_sp0_p1 = _express_pos + live_fwd * clampf(d_entry * 0.34, 20.0, 105.0)
+		_exp_sp0_p1.y = maxf(_exp_sp0_p1.y, 145.0)
+		_exp_sp0_p2 = EXPRESS_ENTRY_WAYPOINT - entry_exit_dir * clampf(d_entry * 0.30, 24.0, 95.0)
+		_exp_sp0_p2.y = maxf(_exp_sp0_p2.y, 155.0)
+		_exp_sp0_p3 = EXPRESS_ENTRY_WAYPOINT
+		_exp_sp0_len = _rebuild_arc_lut(_exp_sp0_p0, _exp_sp0_p1, _exp_sp0_p2, _exp_sp0_p3, _exp_sp0_lut)
+
+	if not silent:
+		fleet_announcement.emit("Tàu Cao Tốc Trường Sa Express đang tiến vào Bến Đông Cảng Đất Liền đón khách!")
+
+
+func _begin_express_departing(silent: bool) -> void:
+	_express_phase = "departing"
+	_express_depart_stage = 0
+	_express_depart_stow_timer = 0.0
+	_express_depart_dist = 0.0
+	_express_speed = 0.0
+	# Graceful South-West -> South exit clearing Naval Piers (X>=10) and Mainland Quay (Z<=-32)
+	_exp_sp0_p0 = EXPRESS_DEPART_STAGE_POS
+	_exp_sp0_p1 = Vector2(-48.0, 4.0)
+	_exp_sp0_p2 = Vector2(-52.0, 65.0)
+	_exp_sp0_p3 = Vector2(-15.0, 185.0)
+	_exp_sp0_len = _rebuild_arc_lut(_exp_sp0_p0, _exp_sp0_p1, _exp_sp0_p2, _exp_sp0_p3, _exp_sp0_lut)
+	if not silent:
+		fleet_announcement.emit("Tàu Cao Tốc Trường Sa Express rời Bến Đông Cảng Đất Liền ra hải trình!")
+
+
+func _is_express_berth_window(h: float) -> bool:
+	# Strictly alternating with HQ-571 (08:30-11:30 & 15:00-18:00):
+	# Express berthed 06:00-08:15, 11:45-14:45, 18:15-22:00!
+	return (
+		(h >= 6.00 and h <= 8.25)
+		or (h >= 11.75 and h <= 14.75)
+		or (h >= 18.25 and h <= 22.00)
+	)
+
+
+func _is_express_approach_window(h: float) -> bool:
+	return (
+		(h >= 5.75 and h < 8.20)
+		or (h >= 11.583 and h < 14.70)
+		or (h >= 18.083 and h < 21.95)
+	)
+
+
+func _sync_express_to_clock_immediate(h: float) -> void:
+	var hq_blocking := _hq561_urgent_timer > 0.0 and (_hq561_phase == "berthing_lateral" or _hq561_phase == "berthed")
+	if _is_express_berth_window(h) and not hq_blocking:
+		_express_phase = "berthed"
+		_express_pos = EXPRESS_BERTH
+		_express_last_pos = EXPRESS_BERTH
+		_express_yaw = EXPRESS_BERTH_YAW
+		_express_speed = 0.0
+		_express_buoyancy_blend = 0.0
+	elif _is_express_approach_window(h) and not hq_blocking:
+		_build_express_approach_leg1()
+		_express_phase = "channel_approach"
+		_express_approach_has_leg0 = false
+		_express_approach_on_leg1 = true
+		_express_approach_dist = _exp_sp1_len * 0.55
+		var u := _dist_to_u(_exp_sp1_lut, _exp_sp1_len, _express_approach_dist)
+		_express_pos = _eval_cubic(_exp_sp1_p0, _exp_sp1_p1, _exp_sp1_p2, _exp_sp1_p3, u)
+		var tang := _eval_cubic_deriv(_exp_sp1_p0, _exp_sp1_p1, _exp_sp1_p2, _exp_sp1_p3, u)
+		_express_yaw = atan2(-tang.x, -tang.y) if tang.length_squared() > 0.001 else EXPRESS_BERTH_YAW
+		_express_speed = EXPRESS_APPROACH_MPS
+		_express_last_pos = _express_pos
+		_express_buoyancy_blend = 1.0
+	else:
+		_express_phase = "offshore_cruise"
+		_express_patrol_angle = fposmod(h * 0.78 + 1.15, TAU)
+		_express_pos = Vector2(
+			EXPRESS_PATROL_CENTER.x + cos(_express_patrol_angle) * EXPRESS_PATROL_RX,
+			EXPRESS_PATROL_CENTER.y + sin(_express_patrol_angle) * EXPRESS_PATROL_RZ
+		)
+		var tangent := Vector2(
+			-sin(_express_patrol_angle) * EXPRESS_PATROL_RX,
+			cos(_express_patrol_angle) * EXPRESS_PATROL_RZ
+		)
+		_express_yaw = atan2(-tangent.x, -tangent.y)
+		_express_speed = EXPRESS_CRUISE_MPS
+		_express_last_pos = _express_pos
+		_express_buoyancy_blend = 1.0
+
+
+func _reset_express_hydro_state(clear_wake: bool) -> void:
+	_express_heave_vel = 0.0
+	_express_pitch_vel = 0.0
+	_express_roll_vel = 0.0
+	_express_pitch_rad = 0.0
+	_express_roll_rad = 0.0
+	_express_prev_yaw = _express_yaw
+	_express_yaw_rate_smooth = 0.0
+	_express_turn_heel = 0.0
+	_express_prev_wake_pos = _express_pos
+	if clear_wake and _express_wake != null and is_instance_valid(_express_wake):
+		_express_wake.clear_trail()
+
+
+func _apply_express_buoyancy_damped(
+	fwd2: Vector2,
+	right2: Vector2,
+	buoy_blend: float,
+	turn_heel: float,
+	dt: float,
+	snap: bool
+) -> void:
+	if _express_root == null or _express_hull == null:
+		return
+	var b4 := Vector4.ZERO
+	if _ocean_physics != null and buoy_blend > 0.0001:
+		b4 = _ocean_physics.sample_vessel_buoyancy_4pt(_express_pos, fwd2, right2, 8.4, 2.5)
+	var target_y := b4.x * buoy_blend
+	var target_pitch := clampf(b4.y * 0.68 * buoy_blend, -0.14, 0.14)
+	var target_roll := clampf(b4.z * 0.64 * buoy_blend + turn_heel, -0.22, 0.22)
+
+	if snap or dt <= 0.0:
+		_express_heave_vel = 0.0
+		_express_pitch_vel = 0.0
+		_express_roll_vel = 0.0
+		_express_pitch_rad = target_pitch
+		_express_roll_rad = target_roll
+		_express_root.position = Vector3(_express_pos.x, target_y, _express_pos.y)
+	else:
+		var sub_dt := minf(dt, 0.05)
+		var cur_y := _express_root.position.y
+		_express_heave_vel += ((target_y - cur_y) * 11.0 - _express_heave_vel * 5.6) * sub_dt
+		cur_y += _express_heave_vel * sub_dt
+		_express_pitch_vel += ((target_pitch - _express_pitch_rad) * 10.5 - _express_pitch_vel * 5.4) * sub_dt
+		_express_roll_vel += ((target_roll - _express_roll_rad) * 9.5 - _express_roll_vel * 5.0) * sub_dt
+		_express_pitch_rad = clampf(_express_pitch_rad + _express_pitch_vel * sub_dt, -0.18, 0.18)
+		_express_roll_rad = clampf(_express_roll_rad + _express_roll_vel * sub_dt, -0.24, 0.24)
+		_express_root.position = Vector3(_express_pos.x, cur_y, _express_pos.y)
+
+	_express_root.rotation = Vector3(0.0, _express_yaw, 0.0)
+	_express_hull.rotation = Vector3(_express_pitch_rad, 0.0, _express_roll_rad)
+
+
+func _update_express_ferry(delta: float, immediate: bool) -> void:
+	if _express_root == null:
+		return
+	var h: float = float(_game_state.time_of_day) if _game_state != null else 6.75
+	var dh := absf(h - _express_last_clock_h) if _express_last_clock_h >= 0.0 else 0.0
+	if dh > 12.0:
+		dh = 24.0 - dh
+	var clock_jumped := (not immediate) and (_express_last_clock_h >= 0.0) and (dh > 0.25)
+	_express_last_clock_h = h
+
+	var snap_reset := immediate or clock_jumped
+	if snap_reset:
+		_sync_express_to_clock_immediate(h)
+		_reset_express_hydro_state(true)
+
+	# Yield East Berth smoothly if HQ-571 is urgently called into harbor so vessels never crowd!
+	var hq_urgent_yield := _hq561_urgent_timer > 0.0 and (_hq561_phase == "berthing_lateral" or _hq561_phase == "berthed")
+	var want_approach := _is_express_approach_window(h) and not hq_urgent_yield
+	var want_stay_berthed := (_is_express_berth_window(h) or _is_express_approach_window(h)) and not hq_urgent_yield
+	var target_buoy := _express_buoyancy_blend if snap_reset else 1.0
+
+	if not snap_reset:
+		match _express_phase:
+			"offshore_cruise":
+				if want_approach:
+					_begin_express_approach_from_live(false)
+				else:
+					var target_spd := clampf(EXPRESS_CRUISE_MPS + sin(_anim_t * 0.22 + 0.8) * 0.55, 8.6, 10.4)
+					_express_speed = move_toward(_express_speed, target_spd, 0.95 * delta)
+					var look_ang := _express_patrol_angle + 0.30
+					var target_pt := Vector2(
+						EXPRESS_PATROL_CENTER.x + cos(look_ang) * EXPRESS_PATROL_RX,
+						EXPRESS_PATROL_CENTER.y + sin(look_ang) * EXPRESS_PATROL_RZ
+					)
+					var to_t := target_pt - _express_pos
+					var ex := -sin(_express_patrol_angle) * EXPRESS_PATROL_RX
+					var ez := cos(_express_patrol_angle) * EXPRESS_PATROL_RZ
+					var arc_spd := maxf(sqrt(ex * ex + ez * ez), 50.0)
+					if to_t.length() < 110.0:
+						_express_patrol_angle = fposmod(_express_patrol_angle + (_express_speed / arc_spd) * delta, TAU)
+					var desired_yaw := atan2(-to_t.x, -to_t.y) if to_t.length_squared() > 1.0 else _express_yaw
+					_express_yaw = _step_angle(_express_yaw, desired_yaw, 0.36 * delta)
+					var fwd_step := Vector2(-sin(_express_yaw), -cos(_express_yaw))
+					_express_pos = _avoid_marine_obstacles(_express_pos + fwd_step * (_express_speed * delta), 16.0, true)
+					target_buoy = 1.0
+
+			"channel_approach":
+				var rem_dist := (_exp_sp0_len - _express_approach_dist) + _exp_sp1_len if (_express_approach_has_leg0 and not _express_approach_on_leg1) else (_exp_sp1_len - _express_approach_dist)
+				var target_spd := EXPRESS_CRUISE_MPS
+				if rem_dist <= 220.0:
+					if rem_dist > 110.0:
+						target_spd = lerpf(EXPRESS_APPROACH_MPS, EXPRESS_CRUISE_MPS, smoothstep(110.0, 220.0, rem_dist))
+					elif rem_dist > 36.0:
+						target_spd = lerpf(EXPRESS_STAGE_MPS, EXPRESS_APPROACH_MPS, smoothstep(36.0, 110.0, rem_dist))
+					else:
+						target_spd = lerpf(1.40, EXPRESS_STAGE_MPS, smoothstep(0.0, 36.0, rem_dist))
+				_express_speed = move_toward(_express_speed, target_spd, 1.25 * delta)
+				_express_approach_dist += _express_speed * delta
+
+				if _express_approach_has_leg0 and not _express_approach_on_leg1:
+					if _express_approach_dist >= _exp_sp0_len:
+						_express_approach_dist -= _exp_sp0_len
+						_express_approach_on_leg1 = true
+				if _express_approach_has_leg0 and not _express_approach_on_leg1:
+					var u0 := _dist_to_u(_exp_sp0_lut, _exp_sp0_len, _express_approach_dist)
+					_express_pos = _eval_cubic(_exp_sp0_p0, _exp_sp0_p1, _exp_sp0_p2, _exp_sp0_p3, u0)
+					var t0 := _eval_cubic_deriv(_exp_sp0_p0, _exp_sp0_p1, _exp_sp0_p2, _exp_sp0_p3, u0)
+					if t0.length_squared() > 0.001:
+						_express_yaw = _step_angle(_express_yaw, atan2(-t0.x, -t0.y), 0.55 * delta)
+				else:
+					if _express_approach_dist >= _exp_sp1_len:
+						_express_pos = EXPRESS_STAGE_POS
+						_express_yaw = lerp_angle(_express_yaw, EXPRESS_BERTH_YAW, 0.5)
+						_express_phase = "berthing_lateral"
+					else:
+						var u1 := _dist_to_u(_exp_sp1_lut, _exp_sp1_len, _express_approach_dist)
+						_express_pos = _eval_cubic(_exp_sp1_p0, _exp_sp1_p1, _exp_sp1_p2, _exp_sp1_p3, u1)
+						var t1 := _eval_cubic_deriv(_exp_sp1_p0, _exp_sp1_p1, _exp_sp1_p2, _exp_sp1_p3, u1)
+						var curve_yaw := atan2(-t1.x, -t1.y) if t1.length_squared() > 0.001 else EXPRESS_BERTH_YAW
+						var align_blend := smoothstep(0.80, 1.0, u1)
+						_express_yaw = _step_angle(_express_yaw, lerp_angle(curve_yaw, EXPRESS_BERTH_YAW, align_blend), 0.62 * delta)
+				target_buoy = 1.0
+
+			"berthing_lateral":
+				if hq_urgent_yield:
+					_begin_express_departing(true)
+					_express_depart_stage = 1
+				else:
+					var clear_z := maxf(0.0, _express_pos.y - EXPRESS_BERTH.y)
+					var lat_target := lerpf(0.42, EXPRESS_LATERAL_MPS, smoothstep(0.0, 5.5, clear_z))
+					_express_speed = move_toward(_express_speed, lat_target, 0.90 * delta)
+					# Keep 0.6m West clearance off Floating Pier until aligned with berth Z, then gently kiss fenders!
+					var target_x := (EXPRESS_BERTH.x - 0.60) if clear_z > 1.2 else EXPRESS_BERTH.x
+					_express_pos.x = move_toward(_express_pos.x, target_x, 0.85 * delta)
+					_express_pos.y = maxf(EXPRESS_BERTH.y, _express_pos.y - _express_speed * delta)
+					_express_yaw = _step_angle(_express_yaw, EXPRESS_BERTH_YAW, 0.72 * delta)
+					target_buoy = smoothstep(0.0, 7.0, clear_z)
+					if _express_pos.y <= EXPRESS_BERTH.y + 0.04 and absf(_express_pos.x - EXPRESS_BERTH.x) <= 0.08:
+						_express_pos = EXPRESS_BERTH
+						_express_yaw = EXPRESS_BERTH_YAW
+						_express_speed = 0.0
+						_express_buoyancy_blend = 0.0
+						_express_phase = "berthed"
+						fleet_announcement.emit("Tàu Cao Tốc Trường Sa Express đã cập Bến Đông Cảng Đất Liền — mở cầu lên tàu đón hành khách!")
+
+			"berthed":
+				_express_pos = EXPRESS_BERTH
+				_express_yaw = EXPRESS_BERTH_YAW
+				_express_speed = 0.0
+				target_buoy = 0.0
+				if not want_stay_berthed:
+					_begin_express_departing(false)
+
+			"departing":
+				if _express_depart_stage == 0:
+					_express_pos = EXPRESS_BERTH
+					_express_yaw = EXPRESS_BERTH_YAW
+					_express_speed = 0.0
+					target_buoy = 0.0
+					_express_depart_stow_timer += delta
+					if _express_depart_stow_timer >= 1.2:
+						_express_depart_stage = 1
+				elif _express_depart_stage == 1:
+					var dist_from_pier := maxf(0.0, _express_pos.y - EXPRESS_BERTH.y)
+					var target_lat := lerpf(0.55, EXPRESS_LATERAL_MPS, smoothstep(0.0, 4.0, dist_from_pier))
+					_express_speed = move_toward(_express_speed, target_lat, 0.85 * delta)
+					_express_pos.x = move_toward(_express_pos.x, EXPRESS_DEPART_STAGE_POS.x, 0.75 * delta)
+					_express_pos.y = minf(EXPRESS_DEPART_STAGE_POS.y, _express_pos.y + _express_speed * delta)
+					_express_yaw = EXPRESS_BERTH_YAW
+					target_buoy = smoothstep(2.0, 11.0, dist_from_pier)
+					if _express_pos.y >= EXPRESS_DEPART_STAGE_POS.y - 0.05:
+						_express_pos = EXPRESS_DEPART_STAGE_POS
+						_express_depart_stage = 2
+						_express_depart_dist = 0.0
+				else:
+					var prog := clampf(_express_depart_dist / maxf(_exp_sp0_len, 1.0), 0.0, 1.0)
+					var target_exit_spd := lerpf(EXPRESS_STAGE_MPS, EXPRESS_CRUISE_MPS, smoothstep(0.0, 0.82, prog))
+					_express_speed = move_toward(_express_speed, target_exit_spd, 1.10 * delta)
+					_express_depart_dist += _express_speed * delta
+					if _express_depart_dist >= _exp_sp0_len:
+						_express_phase = "offshore_cruise"
+						_express_patrol_angle = atan2(
+							(_express_pos.y - EXPRESS_PATROL_CENTER.y) / EXPRESS_PATROL_RZ,
+							(_express_pos.x - EXPRESS_PATROL_CENTER.x) / EXPRESS_PATROL_RX
+						)
+					else:
+						var du := _dist_to_u(_exp_sp0_lut, _exp_sp0_len, _express_depart_dist)
+						_express_pos = _eval_cubic(_exp_sp0_p0, _exp_sp0_p1, _exp_sp0_p2, _exp_sp0_p3, du)
+						var dtang := _eval_cubic_deriv(_exp_sp0_p0, _exp_sp0_p1, _exp_sp0_p2, _exp_sp0_p3, du)
+						if dtang.length_squared() > 0.001:
+							_express_yaw = _step_angle(_express_yaw, atan2(-dtang.x, -dtang.y), 0.55 * delta)
+					target_buoy = 1.0
+
+	_express_last_pos = _express_pos
+	var is_berthed := (_express_phase == "berthed")
+	var is_stowing := (_express_phase == "departing" and _express_depart_stage == 0)
+	var is_moored := is_berthed or is_stowing
+
+	if not snap_reset and _express_pos.distance_squared_to(_express_prev_wake_pos) > 2500.0:
+		snap_reset = true
+		_reset_express_hydro_state(true)
+
+	if _express_mooring_rig != null:
+		_express_mooring_rig.visible = is_berthed
+
+	var is_forward_sailing := (
+		_express_phase == "offshore_cruise"
+		or _express_phase == "channel_approach"
+		or (_express_phase == "departing" and _express_depart_stage == 2)
+	)
+	var wake_spd := _express_speed if is_forward_sailing else 0.0
+	var fwd2 := Vector2(-sin(_express_yaw), -cos(_express_yaw))
+	var right2 := Vector2(cos(_express_yaw), -sin(_express_yaw))
+
+	if is_moored:
+		_express_buoyancy_blend = 0.0
+		_reset_express_hydro_state(false)
+		_express_root.position = Vector3(EXPRESS_BERTH.x, 0.0, EXPRESS_BERTH.y)
+		_express_root.rotation = Vector3(0.0, EXPRESS_BERTH_YAW, 0.0)
+		if _express_hull != null:
+			_express_hull.rotation = Vector3.ZERO
+	else:
+		if snap_reset:
+			_express_buoyancy_blend = target_buoy
+			_express_prev_yaw = _express_yaw
+			_express_yaw_rate_smooth = 0.0
+			_express_turn_heel = 0.0
+		else:
+			_express_buoyancy_blend = move_toward(_express_buoyancy_blend, target_buoy, delta * 0.95)
+			var yaw_diff := angle_difference(_express_prev_yaw, _express_yaw)
+			var raw_yaw_rate := 0.0
+			if delta > 0.0001 and absf(yaw_diff) < 0.65:
+				raw_yaw_rate = clampf(yaw_diff / delta, -0.75, 0.75)
+			_express_yaw_rate_smooth = lerpf(_express_yaw_rate_smooth, raw_yaw_rate, 1.0 - exp(-4.8 * delta))
+			_express_prev_yaw = _express_yaw
+			var raw_heel := clampf(
+				-wake_spd * _express_yaw_rate_smooth * EXPRESS_TURN_HEEL_GAIN,
+				-EXPRESS_MAX_TURN_HEEL_RAD,
+				EXPRESS_MAX_TURN_HEEL_RAD
+			) * _express_buoyancy_blend
+			_express_turn_heel = lerpf(_express_turn_heel, raw_heel, 1.0 - exp(-5.0 * delta))
+		_apply_express_buoyancy_damped(fwd2, right2, _express_buoyancy_blend, _express_turn_heel, delta, snap_reset)
+
+	# Lightweight World-Space Curved Wake Trail (mutually exclusive with MooringRig -> peak <= 4 DC!)
+	if _express_wake != null and is_instance_valid(_express_wake):
+		var in_wake_range := false
+		if not snap_reset and not is_moored:
+			var vp := get_viewport()
+			if vp != null:
+				var cam := vp.get_camera_3d()
+				if cam != null:
+					var ship_wp := _express_root.global_position if _express_root.is_inside_tree() else Vector3(_express_pos.x, 0.0, _express_pos.y)
+					in_wake_range = cam.global_position.distance_squared_to(ship_wp) < EXPRESS_WAKE_MAX_DIST_SQ
+		if snap_reset or is_moored or not in_wake_range:
+			if _express_wake.visible:
+				_express_wake.clear_trail()
+		else:
+			var wake_active := is_forward_sailing and (wake_spd > 0.65)
+			if wake_active or _express_wake.visible:
+				var stern_xz := Vector2(
+					_express_pos.x - fwd2.x * EXPRESS_STERN_WAKE_Z,
+					_express_pos.y - fwd2.y * EXPRESS_STERN_WAKE_Z
+				)
+				var est_drift := clampf(-_express_yaw_rate_smooth * 0.90, -0.20, 0.20) if wake_active else 0.0
+				var thr_abs := clampf(wake_spd / EXPRESS_CRUISE_MPS, 0.0, 1.0) if wake_active else 0.0
+				_express_wake.update_trail(
+					delta,
+					stern_xz,
+					fwd2,
+					right2,
+					wake_spd if wake_active else 0.0,
+					est_drift,
+					thr_abs,
+					wake_active
+				)
+
+	_express_prev_wake_pos = _express_pos
