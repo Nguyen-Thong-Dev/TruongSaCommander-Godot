@@ -86,6 +86,14 @@ const SWIM_ENTER_DEPTH: float = 1.05
 const SWIM_EXIT_DEPTH: float = 0.80
 const SWIM_FLOAT_OFFSET: float = 1.28
 
+const SWIM_PARAM_FOAM_TEX: StringName = &"u_foam_tex"
+const SWIM_PARAM_TIME: StringName = &"u_time"
+const SWIM_PARAM_SPEED_NORM: StringName = &"u_speed_norm"
+const SWIM_PARAM_DAY_FACTOR: StringName = &"u_day_factor"
+const SWIM_PARAM_SUN_COLOR: StringName = &"u_sun_color"
+const SWIM_PARAM_HORIZON_COLOR: StringName = &"u_horizon_color"
+const SWIM_PARAM_STORM_FACTOR: StringName = &"u_storm_factor"
+
 @export var walk_speed: float = WALK_SPEED
 @export var sprint_speed: float = SPRINT_SPEED
 @export var jump_velocity: float = 5.4
@@ -105,8 +113,12 @@ var _is_active: bool = true
 var _is_swimming: bool = false
 var _pending_overboard_swim: bool = false
 var _swim_ripple_mesh: MeshInstance3D = null
-var _swim_ripple_mat: StandardMaterial3D = null
+var _swim_ripple_quad: QuadMesh = null
+var _swim_ripple_shader: Shader = null
+var _swim_ripple_mat: ShaderMaterial = null
+var _swim_ripple_foam_tex: Texture2D = null
 var _swim_ripple_t: float = 0.0
+var _swim_speed_smooth: float = 0.0
 var _splash_sfx_player: AudioStreamPlayer = null
 var _wav_water_splash: AudioStreamWAV = null
 var _base_cam_pivot_y: float = 1.62
@@ -179,10 +191,20 @@ func _exit_tree() -> void:
 		_coffee_cup_mesh.queue_free()
 	_coffee_cup_mesh = null
 	_coffee_cup_array_mesh = null
+	if _swim_ripple_mat != null:
+		_swim_ripple_mat.set_shader_parameter(SWIM_PARAM_FOAM_TEX, null)
+		_swim_ripple_mat.shader = null
+	if _swim_ripple_quad != null:
+		_swim_ripple_quad.material = null
 	if _swim_ripple_mesh != null and is_instance_valid(_swim_ripple_mesh):
+		_swim_ripple_mesh.mesh = null
+		_swim_ripple_mesh.material_override = null
 		_swim_ripple_mesh.queue_free()
 	_swim_ripple_mesh = null
+	_swim_ripple_quad = null
 	_swim_ripple_mat = null
+	_swim_ripple_shader = null
+	_swim_ripple_foam_tex = null
 	if _splash_sfx_player != null and is_instance_valid(_splash_sfx_player):
 		_splash_sfx_player.stop()
 		_splash_sfx_player.stream = null
@@ -191,40 +213,154 @@ func _exit_tree() -> void:
 
 
 func _build_swim_ripple_ring() -> void:
-	# Lightweight alpha water-ripple ring (1 QuadMesh, 0 dynamic lights, 0 per-frame allocations!)
-	var img := Image.create(64, 64, false, Image.FORMAT_RGBA8)
-	img.fill(Color(0.0, 0.0, 0.0, 0.0))
-	for y in range(64):
-		for x in range(64):
-			var dx := (float(x) + 0.5 - 32.0) / 31.0
-			var dy := (float(y) + 0.5 - 32.0) / 31.0
-			var r := sqrt(dx * dx + dy * dy)
-			var ring1 := exp(-pow((r - 0.78) * 11.0, 2.0)) * 0.75
-			var ring2 := exp(-pow((r - 0.46) * 10.0, 2.0)) * 0.48
-			var a := clampf(ring1 + ring2, 0.0, 0.82)
-			if r > 0.96:
-				a = 0.0
-			if a > 0.005:
-				img.set_pixel(x, y, Color(0.88, 0.97, 1.0, a))
-	var tex := ImageTexture.create_from_image(img)
-	_swim_ripple_mat = StandardMaterial3D.new()
-	_swim_ripple_mat.albedo_color = Color(0.92, 0.98, 1.0, 0.74)
-	_swim_ripple_mat.albedo_texture = tex
-	_swim_ripple_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	_swim_ripple_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	_swim_ripple_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
-	_swim_ripple_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	# v7.5.0 Wave 2: 3-layer RGBA swim foam ring (1 DC, cast_shadow = OFF, 0 per-frame allocs, atmospheric day/night lit)
+	_swim_ripple_shader = Shader.new()
+	_swim_ripple_shader.code = """
+shader_type spatial;
+render_mode unshaded, cull_disabled, depth_draw_never, blend_mix;
 
-	var qm := QuadMesh.new()
-	qm.size = Vector2(2.4, 2.4)
-	qm.material = _swim_ripple_mat
+uniform sampler2D u_foam_tex : filter_linear_mipmap_anisotropic, repeat_enable;
+uniform float u_time = 0.0;
+uniform float u_speed_norm : hint_range(0.0, 1.0) = 0.0;
+uniform float u_day_factor : hint_range(0.0, 1.0) = 0.85;
+uniform vec3 u_sun_color : source_color = vec3(1.0, 0.92, 0.78);
+uniform vec3 u_horizon_color : source_color = vec3(0.48, 0.68, 0.84);
+uniform float u_storm_factor : hint_range(0.0, 1.0) = 0.0;
+
+void fragment() {
+	vec2 p = UV * 2.0 - 1.0;
+	float r = length(p);
+	float outer_fade = 1.0 - smoothstep(0.68, 0.96, r);
+	vec2 r_dir = (r > 0.001) ? (p / r) : vec2(1.0, 0.0);
+	float ang = (r > 0.001) ? atan(p.y, p.x) : 0.0;
+
+	float spd = clamp(u_speed_norm, 0.0, 1.0);
+	float drift = u_time * (0.14 + spd * 0.22);
+	mat2 rot_a = mat2(vec2(0.80, -0.60), vec2(0.60, 0.80));
+	mat2 rot_b = mat2(vec2(0.588, 0.809), vec2(-0.809, 0.588));
+	vec2 uv_a = (rot_a * p) * 0.72 - r_dir * (drift * 0.45) + vec2(u_time * 0.035, -u_time * 0.024);
+	vec2 uv_b = (rot_b * p) * 1.18 - r_dir * (drift * 0.72) + vec2(-u_time * 0.028, u_time * 0.032);
+	vec4 fa = texture(u_foam_tex, uv_a);
+	vec4 fb = texture(u_foam_tex, uv_b);
+
+	float foam_thick = clamp(fa.r * 0.58 + fb.r * 0.42, 0.0, 1.0);
+	float foam_lace = clamp(fa.g * 0.56 + fb.g * 0.44, 0.0, 1.0);
+	float foam_sub = clamp(fa.b * 0.60 + fb.b * 0.40, 0.0, 1.0);
+	float foam_h = clamp(fa.a * 0.58 + fb.a * 0.42, 0.0, 1.0);
+
+	float r_warp = r + (foam_lace - 0.5) * (0.075 + spd * 0.045) + sin(ang * 3.0 + u_time * 1.9) * 0.018;
+
+	float cycle = u_time * (0.58 + spd * 0.48);
+	float age1 = fract(cycle);
+	float age2 = fract(cycle + 0.5);
+	float rad1 = mix(0.18, 0.88, age1);
+	float rad2 = mix(0.18, 0.88, age2);
+	float env1 = smoothstep(0.0, 0.14, age1) * (1.0 - smoothstep(0.55, 1.0, age1));
+	float env2 = smoothstep(0.0, 0.14, age2) * (1.0 - smoothstep(0.55, 1.0, age2));
+	float d1 = (r_warp - rad1) * 11.5;
+	float d2 = (r_warp - rad2) * 10.5;
+	float ring1 = exp(-(d1 * d1)) * env1;
+	float ring2 = exp(-(d2 * d2)) * env2;
+	float ripple_rings = clamp(ring1 + ring2, 0.0, 1.0);
+
+	float inner_collar = (1.0 - smoothstep(0.18, 0.52 + spd * 0.14, r_warp))
+		* smoothstep(0.03, 0.14, r) * (0.48 + spd * 0.52);
+	float activity = clamp(0.45 + spd * 0.55, 0.45, 1.0);
+	float total_env = clamp((ripple_rings * (0.72 + spd * 0.38) + inner_collar * 0.85) * outer_fade, 0.0, 1.0);
+
+	float sub_halo = (1.0 - smoothstep(0.24, 0.84, r_warp)) * outer_fade * (0.38 + spd * 0.42);
+	float sub_mask = clamp(max(total_env * 0.95, sub_halo) * (0.35 + 0.65 * foam_sub), 0.0, 0.88);
+
+	float erode_t = mix(0.76, 0.16, total_env);
+	float lace_mask = clamp(smoothstep(erode_t, erode_t + 0.16, foam_lace) * smoothstep(0.06, 0.28, total_env) * 0.88, 0.0, 0.88);
+
+	float core_env = clamp((inner_collar * 0.95 + ripple_rings * 0.65) * activity * outer_fade, 0.0, 1.0);
+	float thick_mask = clamp(smoothstep(0.28, 0.82, core_env) * smoothstep(0.24, 0.74, foam_thick) * 0.88, 0.0, 0.88);
+
+	float df = clamp(u_day_factor, 0.0, 1.0);
+	float sf = clamp(u_storm_factor, 0.0, 1.0);
+	vec3 sub_col = mix(vec3(0.06, 0.48, 0.54), vec3(0.14, 0.68, 0.68), 0.55)
+		* mix(0.22, 1.0, df) * (1.0 - sf * 0.28);
+	sub_col = mix(sub_col, u_horizon_color * 0.55, 0.16);
+
+	vec3 foam_day_lit = mix(vec3(0.95, 0.95, 0.92), u_sun_color * 0.55 + vec3(0.45, 0.44, 0.41), 0.48);
+	vec3 foam_night_lit = mix(vec3(0.18, 0.25, 0.36), u_horizon_color * 0.95 + vec3(0.10, 0.15, 0.22), 0.35);
+	vec3 foam_lit = mix(foam_night_lit, foam_day_lit, df);
+	vec3 foam_shadow = mix(vec3(0.08, 0.13, 0.22), vec3(0.44, 0.56, 0.68), df);
+	vec3 storm_tint = mix(vec3(1.0), vec3(0.84, 0.90, 0.96), sf * 0.52);
+
+	float height_shade = clamp(0.62 + (foam_h - 0.45) * 0.45, 0.25, 1.08);
+	vec3 lace_col = mix(foam_shadow, foam_lit, clamp(height_shade * 0.88 + 0.12, 0.0, 1.0)) * storm_tint;
+	vec3 thick_col = mix(foam_shadow, foam_lit * 1.05, clamp(height_shade, 0.0, 1.0)) * storm_tint;
+
+	vec3 col = sub_col;
+	col = mix(col, lace_col, clamp(lace_mask * 0.88, 0.0, 1.0));
+	col = mix(col, thick_col, clamp(thick_mask, 0.0, 1.0));
+
+	float alpha = clamp(max(sub_mask * 0.56, max(lace_mask * 0.82, thick_mask * 0.92)), 0.0, 0.86);
+	alpha *= mix(0.68, 1.0, df);
+	ALBEDO = col;
+	ALPHA = alpha;
+}
+"""
+	_swim_ripple_foam_tex = WorldBuilderUtils.load_tex("ocean_foam.png")
+	_swim_ripple_mat = ShaderMaterial.new()
+	_swim_ripple_mat.shader = _swim_ripple_shader
+	_swim_ripple_mat.render_priority = 1
+	_swim_ripple_mat.set_shader_parameter(SWIM_PARAM_FOAM_TEX, _swim_ripple_foam_tex)
+	_swim_ripple_mat.set_shader_parameter(SWIM_PARAM_TIME, 0.0)
+	_swim_ripple_mat.set_shader_parameter(SWIM_PARAM_SPEED_NORM, 0.0)
+	if GameState != null:
+		_swim_ripple_mat.set_shader_parameter(SWIM_PARAM_DAY_FACTOR, GameState.day_factor)
+		_swim_ripple_mat.set_shader_parameter(SWIM_PARAM_SUN_COLOR, GameState.light_color)
+		_swim_ripple_mat.set_shader_parameter(SWIM_PARAM_HORIZON_COLOR, GameState.horizon_color)
+		_swim_ripple_mat.set_shader_parameter(SWIM_PARAM_STORM_FACTOR, GameState.storm_factor)
+
+	_swim_ripple_quad = QuadMesh.new()
+	_swim_ripple_quad.size = Vector2(3.4, 3.4)
+	_swim_ripple_quad.material = _swim_ripple_mat
+
 	_swim_ripple_mesh = MeshInstance3D.new()
 	_swim_ripple_mesh.name = "SwimRippleRing"
-	_swim_ripple_mesh.mesh = qm
+	_swim_ripple_mesh.mesh = _swim_ripple_quad
 	_swim_ripple_mesh.rotation.x = -PI * 0.5
 	_swim_ripple_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_swim_ripple_mesh.visibility_range_end = 90.0
 	_swim_ripple_mesh.visible = false
 	add_child(_swim_ripple_mesh)
+
+
+func _update_swim_ripple_ring(delta: float, wave_y: float, horiz_spd: float) -> void:
+	if _swim_ripple_mesh == null or not is_instance_valid(_swim_ripple_mesh):
+		return
+	var dt := maxf(delta, 0.0)
+	_swim_ripple_t = fmod(_swim_ripple_t + dt, 10000.0)
+	var target_spd_norm := clampf(horiz_spd / SWIM_SPRINT_SPEED, 0.0, 1.0)
+	if dt > 0.0:
+		_swim_speed_smooth = lerpf(_swim_speed_smooth, target_spd_norm, clampf(dt * 6.0, 0.0, 1.0))
+	else:
+		_swim_speed_smooth = target_spd_norm
+
+	var gp := global_position
+	_swim_ripple_mesh.global_position = Vector3(gp.x, wave_y + 0.055, gp.z)
+	if OceanPhysics != null:
+		var wn := OceanPhysics.sample_wave_normal(gp.x, gp.z)
+		var by := wn.cross(Vector3.RIGHT)
+		if by.length_squared() < 0.0001:
+			by = Vector3.FORWARD
+		else:
+			by = by.normalized()
+		var bx := by.cross(wn).normalized()
+		_swim_ripple_mesh.global_basis = Basis(bx, by, wn)
+
+	if _swim_ripple_mat != null:
+		_swim_ripple_mat.set_shader_parameter(SWIM_PARAM_TIME, _swim_ripple_t)
+		_swim_ripple_mat.set_shader_parameter(SWIM_PARAM_SPEED_NORM, _swim_speed_smooth)
+		if GameState != null:
+			_swim_ripple_mat.set_shader_parameter(SWIM_PARAM_DAY_FACTOR, GameState.day_factor)
+			_swim_ripple_mat.set_shader_parameter(SWIM_PARAM_SUN_COLOR, GameState.light_color)
+			_swim_ripple_mat.set_shader_parameter(SWIM_PARAM_HORIZON_COLOR, GameState.horizon_color)
+			_swim_ripple_mat.set_shader_parameter(SWIM_PARAM_STORM_FACTOR, GameState.storm_factor)
 
 
 func _build_water_splash_audio() -> void:
@@ -293,8 +429,11 @@ func _set_swimming(active: bool) -> void:
 	if _is_swimming == active:
 		return
 	_is_swimming = active
+	_swim_speed_smooth = 0.0
 	if _swim_ripple_mesh != null:
 		_swim_ripple_mesh.visible = active
+		if active and OceanPhysics != null:
+			_update_swim_ripple_ring(0.0, OceanPhysics.sample_wave_height(global_position.x, global_position.z), 0.0)
 	if active:
 		_emote_anim = ""
 		_emote_timer = 0.0
@@ -746,8 +885,7 @@ func _physics_process(delta: float) -> void:
 					var want_pivot_y := maxf(_base_cam_pivot_y, min_pivot_y)
 					_camera_pivot.position.y = lerpf(_camera_pivot.position.y, want_pivot_y, clampf(delta * 12.0, 0.0, 1.0))
 				_clamp_swim_tpp_camera(b_wave_y)
-				if _swim_ripple_mesh != null:
-					_swim_ripple_mesh.position = Vector3(0.0, (b_wave_y + 0.04) - global_position.y, 0.0)
+				_update_swim_ripple_ring(delta, b_wave_y, 0.0)
 				if _nav_obstacle != null:
 					_nav_obstacle.velocity = Vector3.ZERO
 				return
@@ -855,13 +993,7 @@ func _physics_process(delta: float) -> void:
 			var want_pivot_y := maxf(_base_cam_pivot_y, min_pivot_y)
 			_camera_pivot.position.y = lerpf(_camera_pivot.position.y, want_pivot_y, clampf(delta * 12.0, 0.0, 1.0))
 		_clamp_swim_tpp_camera(wave_y)
-		if _swim_ripple_mesh != null:
-			_swim_ripple_t += delta * (1.8 + horiz_spd * 0.45)
-			var pulse := 0.86 + 0.24 * sin(_swim_ripple_t * 2.2)
-			_swim_ripple_mesh.position = Vector3(0.0, (wave_y + 0.04) - global_position.y, 0.0)
-			_swim_ripple_mesh.scale = Vector3(pulse, 1.0, pulse)
-			if _swim_ripple_mat != null:
-				_swim_ripple_mat.albedo_color.a = clampf(0.42 + horiz_spd * 0.11, 0.42, 0.84)
+		_update_swim_ripple_ring(delta, wave_y, horiz_spd)
 		_step_dist_accum = 0.0
 	else:
 		if _camera != null and (_camera.position.x != 0.0 or _camera.position.y != 0.0):

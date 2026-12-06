@@ -31,6 +31,7 @@ enum DriveMode {
 	COXSWAIN_DRIVING,
 }
 
+const ShipBowWaveVFXScript := preload("res://scenes/vehicles/ship_bow_wave_vfx.gd")
 const LAUNCH_DURATION: float = 2.2
 const DEFAULT_STOWED_LOCAL := Vector3(-6.40, 5.65, 16.0)
 const DEFAULT_OUTBOARD_LOCAL := Vector3(-11.40, 5.55, 16.0)
@@ -197,11 +198,13 @@ var _outboards_mm: MultiMeshInstance3D = null
 var _beacon_mi: MeshInstance3D = null
 var _beacon_mat: StandardMaterial3D = null
 var _curved_wake: CurvedWakeTrail = null
+var _bow_wave_vfx: ShipBowWaveVFX = null
 var _roostertail_mi: MeshInstance3D = null
 var _roostertail_mesh: ArrayMesh = null
 var _roostertail_shader: Shader = null
 var _roostertail_mat: ShaderMaterial = null
 var _bow_spray_particles: GPUParticles3D = null
+var _bow_spray_mat: StandardMaterial3D = null
 
 var _npc_coxswain: Node3D = null
 var _coxswain_rig: Dictionary = {}
@@ -291,6 +294,10 @@ func _exit_tree() -> void:
 	if _bow_spray_particles != null and is_instance_valid(_bow_spray_particles):
 		_bow_spray_particles.emitting = false
 		_bow_spray_particles.visible = false
+	if _bow_spray_mat != null:
+		_bow_spray_mat.albedo_texture = null
+	if _bow_wave_vfx != null and is_instance_valid(_bow_wave_vfx):
+		_bow_wave_vfx.reset_vfx()
 	if _curved_wake != null and is_instance_valid(_curved_wake):
 		_curved_wake.clear_trail()
 	if _roostertail_mi != null and is_instance_valid(_roostertail_mi):
@@ -311,11 +318,13 @@ func _exit_tree() -> void:
 	_beacon_mi = null
 	_beacon_mat = null
 	_curved_wake = null
+	_bow_wave_vfx = null
 	_roostertail_mi = null
 	_roostertail_mesh = null
 	_roostertail_shader = null
 	_roostertail_mat = null
 	_bow_spray_particles = null
+	_bow_spray_mat = null
 	_npc_coxswain = null
 	_seated_commander = null
 	_chase_pivot = null
@@ -398,7 +407,15 @@ func _build_boat_visuals() -> void:
 	_curved_wake = CurvedWakeTrail.new()
 	_curved_wake.name = "HQ179BoatCurvedWake"
 	_curved_wake.configure(1.18, 4.2, 1.25, 6.8)
+	_curved_wake.set_visibility_range(440.0)
 	add_child(_curved_wake)
+
+	_bow_wave_vfx = ShipBowWaveVFXScript.new()
+	_bow_wave_vfx.name = "HQ179BoatBowWaveVFX"
+	_bow_wave_vfx.configure(7.5, 1.38, -3.55, 0.08, false, 0.48)
+	_bow_wave_vfx.set_visibility_range(340.0, 280.0)
+	_hull_root.add_child(_bow_wave_vfx)
+
 	_build_roostertail_plume()
 	_build_bow_slam_spray()
 
@@ -508,19 +525,23 @@ func _build_bow_slam_spray() -> void:
 	gp.process_material = pmat
 
 	var q := QuadMesh.new()
-	q.size = Vector2(0.50, 0.50)
+	q.size = Vector2(0.54, 0.54)
 	var smat := StandardMaterial3D.new()
 	smat.albedo_color = Color(0.95, 0.99, 1.0, 0.78)
-	smat.albedo_texture = WorldBuilderUtils.get_soft_particle_tex()
+	var spray_tex: Texture2D = WorldBuilderUtils.load_tex("ocean_spray_puff.png")
+	smat.albedo_texture = spray_tex if spray_tex != null else WorldBuilderUtils.get_soft_particle_tex()
 	smat.vertex_color_use_as_albedo = true
 	smat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	smat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	smat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
 	smat.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+	smat.render_priority = 2
 	q.material = smat
+	gp.visibility_range_end = 260.0
 	gp.draw_pass_1 = q
 	_hull_root.add_child(gp)
 	_bow_spray_particles = gp
+	_bow_spray_mat = smat
 
 
 static func _get_or_build_hull_mesh() -> ArrayMesh:
@@ -1233,6 +1254,8 @@ static func _smoothstep01(t: float) -> float:
 func _hide_deployed_fx() -> void:
 	if _curved_wake != null and is_instance_valid(_curved_wake):
 		_curved_wake.clear_trail()
+	if _bow_wave_vfx != null and is_instance_valid(_bow_wave_vfx):
+		_bow_wave_vfx.reset_vfx()
 	if _roostertail_mi != null:
 		_roostertail_mi.visible = false
 	_roostertail_intensity = 0.0
@@ -1860,30 +1883,47 @@ func _sync_buoyancy_and_wake(delta: float) -> void:
 		_hull_root.rotation.x = _pitch_rad
 		_hull_root.rotation.z = _roll_rad
 
+	var in_water: bool = (_boat_state == BoatState.DEPLOYED_WATER)
+	var drift_rad: float = _hydro.drift_angle_rad if _hydro != null else 0.0
 	var prop_wash_pwr := maxf(_hydro.prop_wash_strength if _hydro != null else 0.0, absf(_active_throttle))
 	if _curved_wake != null and is_instance_valid(_curved_wake):
-		if not is_deployed():
+		if not in_water:
 			if _curved_wake.visible:
 				_curved_wake.clear_trail()
 		else:
 			var stern_xz := Vector2(wx - fwd2.x * 3.7, wz - fwd2.y * 3.7)
-			var drift_rad: float = _hydro.drift_angle_rad if _hydro != null else 0.0
 			_curved_wake.update_trail(dt, stern_xz, fwd2, right2, _speed_mps, drift_rad, prop_wash_pwr, true)
 
+	var landing_slap := maxf(0.0, -_heave_vel) * 0.28 * speed_norm
+	if _bow_wave_vfx != null and is_instance_valid(_bow_wave_vfx):
+		var vfx_slam := clampf(_bow_slam_factor + landing_slap + (0.60 if _slam_burst_timer > 0.0 else 0.0), 0.0, 1.8)
+		_bow_wave_vfx.update_vfx(dt, _speed_mps, drift_rad, vfx_slam, in_water)
+
 	if _bow_spray_particles != null:
-		if not is_deployed():
+		if not in_water:
 			_bow_spray_particles.emitting = false
 			_bow_spray_particles.visible = false
 			_bow_spray_vis_timer = 0.0
 		else:
-			var spray_int := clampf(speed_norm * (0.32 + wave_h * 0.65) + maxf(0.0, -_heave_vel) * 0.28 * speed_norm + _bow_slam_factor * 0.85, 0.0, 1.50)
-			var spray_on := (_slam_burst_timer > 0.0) or (speed_norm > 0.36 and spray_int > 0.26)
+			var spray_int := clampf(speed_norm * (0.32 + wave_h * 0.65) + landing_slap + _bow_slam_factor * 0.85, 0.0, 1.50)
+			var spray_on := (_slam_burst_timer > 0.0) or (_bow_slam_factor > 0.55 and speed_norm > 0.45)
 			if spray_on:
 				_bow_spray_vis_timer = 0.70
 			elif _bow_spray_vis_timer > 0.0:
 				_bow_spray_vis_timer = maxf(0.0, _bow_spray_vis_timer - dt)
-			_bow_spray_particles.visible = spray_on or _bow_spray_vis_timer > 0.0
+			var spray_vis := spray_on or _bow_spray_vis_timer > 0.0
+			_bow_spray_particles.visible = spray_vis
 			_bow_spray_particles.emitting = spray_on
+			if spray_vis and _bow_spray_mat != null:
+				var day_f: float = clampf(float(_game_state.day_factor), 0.0, 1.0) if _game_state != null else 0.85
+				var lc: Color = _game_state.light_color if _game_state != null else Color(1.0, 0.92, 0.78)
+				var hc: Color = _game_state.horizon_color if _game_state != null else Color(0.48, 0.68, 0.84)
+				var storm_f: float = clampf(float(_game_state.storm_factor), 0.0, 1.0) if _game_state != null else 0.0
+				var storm_mul := lerpf(1.0, 0.86, storm_f)
+				var tr := lerpf(clampf(0.18 + hc.r * 0.65, 0.14, 0.32), lerpf(0.95, lc.r, 0.48), day_f) * storm_mul
+				var tg := lerpf(clampf(0.24 + hc.g * 0.65, 0.20, 0.40), lerpf(0.97, lc.g, 0.48), day_f) * storm_mul
+				var tb := lerpf(clampf(0.34 + hc.b * 0.65, 0.28, 0.52), lerpf(0.98, lc.b, 0.48), day_f) * storm_mul
+				_bow_spray_mat.albedo_color = Color(tr, tg, tb, lerpf(0.44, 0.78, day_f))
 			if spray_on:
 				var bb := 0.38 if _slam_burst_timer > 0.0 else 0.0
 				_bow_spray_particles.amount_ratio = clampf(spray_int * 0.75 + bb, 0.25, 1.0)

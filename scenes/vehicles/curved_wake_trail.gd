@@ -1,16 +1,23 @@
 extends MeshInstance3D
 class_name CurvedWakeTrail
 
-## World-Space Curved Vessel Wake Ribbon (Strict 1 DC, 0 External Textures, 0 Heap Alloc in update_trail)
-## - Pre-allocated 48-sample circular ring buffer & constant-size triangle-strip ArrayMesh
+## World-Space Curved Vessel Wake Ribbon (Strict 1 DC, 4-Channel Foam Atlas, 0 Heap Alloc in update_trail)
+## - Pre-allocated 48-sample circular ring buffer & constant-size triangle-strip ArrayMesh (in-place GPU region updates)
 ## - Anchored via top_level global_position at live stern XZ (safe frustum culling even 2+ km offshore)
 ## - Wave-conforming vertices hugging OceanPhysics 6-wave Gerstner crests & troughs
-## - Procedural pure-ALU aerated stern prop-wash core + dual crisp Kelvin V-wake outer foam arms
+## - 3-layer physical foam from ocean_foam.png (subsurface turquoise bubbles, eroded lace, raised creamy whitecaps)
+## - Live GameState atmospheric lighting (day sunlit cream, golden sunset, cool silver-blue night, horizon haze)
 
 const MAX_PTS: int = 48
 const VERT_COUNT: int = MAX_PTS * 2
 const INDEX_COUNT: int = (MAX_PTS - 1) * 6
 const PARAM_TIME: StringName = &"u_time"
+const PARAM_FOAM_TEX: StringName = &"u_foam_tex"
+const PARAM_SUN_DIR: StringName = &"u_sun_dir"
+const PARAM_SUN_COLOR: StringName = &"u_sun_color"
+const PARAM_DAY_FACTOR: StringName = &"u_day_factor"
+const PARAM_HORIZON_COLOR: StringName = &"u_horizon_color"
+const PARAM_STORM_FACTOR: StringName = &"u_storm_factor"
 const WIDE_CUSTOM_AABB := AABB(Vector3(-240.0, -20.0, -240.0), Vector3(480.0, 40.0, 480.0))
 
 # Configurable ribbon shape parameters
@@ -42,11 +49,13 @@ var _uv_offset: int = 0
 var _col_is_rgba8: bool = true
 var _can_update_regions: bool = false
 
-# Owned GPU resources (released cleanly in _exit_tree)
+# Owned GPU resources & cached refs (released cleanly in _exit_tree)
 var _arr_mesh: ArrayMesh = null
 var _shader: Shader = null
 var _mat: ShaderMaterial = null
+var _foam_tex: Texture2D = null
 var _ocean_physics: Node = null
+var _game_state: Node = null
 var _time_sec: float = 0.0
 var _mesh_ready: bool = false
 
@@ -59,24 +68,51 @@ func _init() -> void:
 	visibility_range_end = 520.0
 	visible = false
 
-	_ring_pos_xz.resize(MAX_PTS)
-	_ring_right_xz.resize(MAX_PTS)
-	_ring_age.resize(MAX_PTS)
-	_ring_width.resize(MAX_PTS)
-	_ring_intensity.resize(MAX_PTS)
-	_ring_drift.resize(MAX_PTS)
-	_ring_u_dist.resize(MAX_PTS)
+	_ensure_ring_buffers()
+
+
+func _ensure_ring_buffers() -> void:
+	if _ring_pos_xz.size() < MAX_PTS:
+		_ring_pos_xz.resize(MAX_PTS)
+	if _ring_right_xz.size() < MAX_PTS:
+		_ring_right_xz.resize(MAX_PTS)
+	if _ring_age.size() < MAX_PTS:
+		_ring_age.resize(MAX_PTS)
+	if _ring_width.size() < MAX_PTS:
+		_ring_width.resize(MAX_PTS)
+	if _ring_intensity.size() < MAX_PTS:
+		_ring_intensity.resize(MAX_PTS)
+	if _ring_drift.size() < MAX_PTS:
+		_ring_drift.resize(MAX_PTS)
+	if _ring_u_dist.size() < MAX_PTS:
+		_ring_u_dist.resize(MAX_PTS)
+
+
+func _enter_tree() -> void:
+	top_level = true
+	global_rotation = Vector3.ZERO
+	_ensure_ring_buffers()
+	_ocean_physics = get_node_or_null("/root/OceanPhysics")
+	_game_state = get_node_or_null("/root/GameState")
+	if not _mesh_ready:
+		_ensure_mesh_ready()
 
 
 func _ready() -> void:
 	top_level = true
 	global_rotation = Vector3.ZERO
-	_ocean_physics = get_node_or_null("/root/OceanPhysics")
+	_ensure_ring_buffers()
+	if _ocean_physics == null:
+		_ocean_physics = get_node_or_null("/root/OceanPhysics")
+	if _game_state == null:
+		_game_state = get_node_or_null("/root/GameState")
 	_ensure_mesh_ready()
 
 
 func _exit_tree() -> void:
 	visible = false
+	if _mat != null:
+		_mat.set_shader_parameter(PARAM_FOAM_TEX, null)
 	if _arr_mesh != null:
 		_arr_mesh.clear_surfaces()
 	mesh = null
@@ -85,9 +121,12 @@ func _exit_tree() -> void:
 	_mesh_rid = RID()
 	_mat = null
 	_shader = null
+	_foam_tex = null
 	_ocean_physics = null
+	_game_state = null
 	_mesh_ready = false
 	_can_update_regions = false
+	_head_slot = 0
 	_count = 0
 	_vertex_bytes.clear()
 	_attrib_bytes.clear()
@@ -112,6 +151,10 @@ func configure(
 	_fade_time_sec = maxf(fade_time_sec, 1.0)
 
 
+func set_visibility_range(dist_m: float) -> void:
+	visibility_range_end = maxf(dist_m, 80.0)
+
+
 func clear_trail() -> void:
 	_count = 0
 	_head_slot = 0
@@ -128,12 +171,16 @@ func update_trail(
 	throttle_abs: float,
 	is_active: bool
 ) -> void:
-	if dt <= 0.0 or _ring_pos_xz.size() < MAX_PTS:
+	if dt <= 0.0:
 		return
+	if _ring_pos_xz.size() < MAX_PTS:
+		_ensure_ring_buffers()
 	if not _mesh_ready:
 		_ensure_mesh_ready()
 	if _ocean_physics == null and is_inside_tree():
 		_ocean_physics = get_node_or_null("/root/OceanPhysics")
+	if _game_state == null and is_inside_tree():
+		_game_state = get_node_or_null("/root/GameState")
 
 	var dt_c := minf(dt, 0.1)
 	_time_sec = fmod(_time_sec + dt_c, 10000.0)
@@ -260,7 +307,23 @@ func update_trail(
 	_rebuild_ribbon_mesh(anchor_xz)
 	if _mat != null:
 		_mat.set_shader_parameter(PARAM_TIME, _time_sec)
+		_sync_atmosphere_uniforms()
 	visible = true
+
+
+func _sync_atmosphere_uniforms() -> void:
+	if _mat == null or _game_state == null:
+		return
+	var sun_dir: Vector3 = _game_state.active_light_direction
+	var sun_col: Color = _game_state.light_color
+	var day_f: float = float(_game_state.day_factor)
+	var horiz_col: Color = _game_state.horizon_color
+	var storm_f: float = float(_game_state.storm_factor)
+	_mat.set_shader_parameter(PARAM_SUN_DIR, sun_dir)
+	_mat.set_shader_parameter(PARAM_SUN_COLOR, sun_col)
+	_mat.set_shader_parameter(PARAM_DAY_FACTOR, day_f)
+	_mat.set_shader_parameter(PARAM_HORIZON_COLOR, horiz_col)
+	_mat.set_shader_parameter(PARAM_STORM_FACTOR, storm_f)
 
 
 func _rebuild_ribbon_mesh(anchor_xz: Vector2) -> void:
@@ -534,28 +597,27 @@ func _ensure_mesh_ready() -> void:
 			_attrib_bytes.fill(0)
 			_can_update_regions = true
 
+	_foam_tex = WorldBuilderUtils.load_tex("ocean_foam.png")
+
 	_shader = Shader.new()
 	_shader.code = """
 shader_type spatial;
 render_mode unshaded, cull_disabled, depth_draw_never, blend_mix;
 
+uniform sampler2D u_foam_tex : filter_linear_mipmap_anisotropic, repeat_enable;
 uniform float u_time = 0.0;
+uniform vec3 u_sun_dir = vec3(0.85, 0.28, -0.44);
+uniform vec3 u_sun_color : source_color = vec3(1.0, 0.92, 0.78);
+uniform float u_day_factor : hint_range(0.0, 1.0) = 0.85;
+uniform vec3 u_horizon_color : source_color = vec3(0.48, 0.68, 0.84);
+uniform float u_storm_factor : hint_range(0.0, 1.0) = 0.0;
 
-float hash21(vec2 p) {
-	p = fract(p * vec2(123.34, 456.21));
-	p += dot(p, p + 45.32);
-	return fract(p.x * p.y);
-}
+varying float v_cam_dist;
 
-float vnoise(vec2 p) {
-	vec2 i = floor(p);
-	vec2 f = fract(p);
-	vec2 u = f * f * (3.0 - 2.0 * f);
-	float a = hash21(i);
-	float b = hash21(i + vec2(1.0, 0.0));
-	float c = hash21(i + vec2(0.0, 1.0));
-	float d = hash21(i + vec2(1.0, 1.0));
-	return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+void vertex() {
+	vec3 wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	vec3 cam_pos = INV_VIEW_MATRIX[3].xyz;
+	v_cam_dist = length(cam_pos - wp);
 }
 
 void fragment() {
@@ -566,52 +628,120 @@ void fragment() {
 
 	float side = abs(UV.x - 0.5);
 
-	// World-anchored cellular foam turbulence (zero external textures)
-	vec2 flow_uv1 = vec2(UV.x * 7.5, UV.y * 2.15 + u_time * 0.24);
-	vec2 flow_uv2 = vec2(UV.x * 15.0 + 3.1, UV.y * 4.4 - u_time * 0.36);
-	float n_coarse = vnoise(flow_uv1);
-	float n_fine = vnoise(flow_uv2);
-	float foam_cells = n_coarse * 0.58 + n_fine * 0.42;
+	// Two flow-scrolled non-resonant rotated samples of 4-channel ocean_foam.png
+	// R = dense creamy whitecap, G = organic eroded lace, B = subsurface bubble cloud, A = micro-bubbles/height
+	mat2 rot_b = mat2(vec2(0.80, -0.60), vec2(0.60, 0.80));
+	vec2 uv_a = vec2((UV.x - 0.5) * 2.55, UV.y * 0.72 + u_time * 0.055);
+	vec2 base_b = vec2((UV.x - 0.5) * 5.10, UV.y * 1.48 + u_time * 0.095);
+	vec2 uv_b = rot_b * base_b + vec2(0.37, -0.21);
 
-	// Organic edge jitter so ribbon never reads as a straight geometric strip
-	float side_w = side + (n_coarse - 0.5) * (0.032 + 0.045 * life_t);
+	vec4 f_a = texture(u_foam_tex, uv_a);
+	vec4 f_b = texture(u_foam_tex, uv_b);
 
-	// 1. Bright aerated stern prop-wash core (abs(UV.x - 0.5) < 0.22)
-	float core_w = 0.20 + 0.06 * life_t + 0.05 * drift_f;
-	float core_env = 1.0 - smoothstep(core_w * 0.35, core_w + 0.07, side_w);
-	float d_twin = (side_w - 0.085) / 0.045;
-	float twin_streak = exp(-(d_twin * d_twin)) * (1.0 - smoothstep(0.0, 0.45, life_t));
-	float core_cells = smoothstep(0.24 + life_t * 0.28, 0.78, foam_cells + 0.14 * inten);
-	float prop_core = (core_env * (0.45 + 0.55 * core_cells) + twin_streak * 0.38) * (1.0 - life_t * 0.68);
+	float foam_thick_tex = clamp(f_a.r * 0.58 + f_b.r * 0.42, 0.0, 1.0);
+	float foam_lace_tex = clamp(f_a.g * 0.54 + f_b.g * 0.46, 0.0, 1.0);
+	float foam_sub_tex = clamp(f_a.b * 0.62 + f_b.b * 0.38, 0.0, 1.0);
+	float foam_h_tex = clamp(f_a.a * 0.56 + f_b.a * 0.44, 0.0, 1.0);
 
-	// 2. Dual crisp Kelvin V-wake outer foam arms (abs(UV.x - 0.5) ~ 0.38..0.46)
-	float arm_center = mix(0.39, 0.435, life_t);
-	float d_arm = (side_w - arm_center) / (0.048 + 0.022 * life_t);
+	// Organic edge warp from foam atlas so ribbon never reads as a geometric strip
+	float side_w = side + (foam_sub_tex - 0.5) * (0.045 + 0.052 * life_t) + (foam_lace_tex - 0.5) * 0.020;
+
+	// Shared hydrodynamic wake envelopes
+	float twin_off = mix(0.082, 0.132, life_t) + drift_f * 0.032;
+	float d_twin = (side_w - twin_off) / (0.064 + 0.044 * life_t);
+	float twin_vortex = exp(-(d_twin * d_twin)) * (1.0 - smoothstep(0.0, 0.84, life_t));
+
+	float arm_center = mix(0.382, 0.435, life_t);
+	float d_arm = (side_w - arm_center) / (0.048 + 0.026 * life_t);
 	float arm_band = exp(-(d_arm * d_arm));
-	float div_wave = 0.72 + 0.28 * sin(UV.y * 13.5 - side * 26.0 - u_time * 1.9);
-	float arm_cells = smoothstep(0.20 + life_t * 0.25, 0.76, foam_cells * div_wave + 0.12);
-	float kelvin_arms = arm_band * (0.48 + 0.52 * arm_cells) * (1.0 - life_t * 0.42);
+	float div_wave = 0.76 + 0.24 * sin(UV.y * 12.0 - side * 24.0 - u_time * 1.85);
 
-	// 3. Translucent aerated turquoise wash bed between core and Kelvin V-arms
-	float wash_bed = (1.0 - smoothstep(0.34, 0.48, side_w)) * (0.20 + 0.14 * drift_f) * (1.0 - life_t * 0.62) * (0.65 + 0.35 * n_coarse);
+	// Layer 1: Subsurface aerated turquoise bubble cloud (foam.b)
+	// Twin aerated propeller vortex streams glowing softly below water, persisting through drifting turns
+	float core_sub_w = 0.27 + 0.10 * life_t + 0.06 * drift_f;
+	float core_sub = (1.0 - smoothstep(core_sub_w * 0.44, core_sub_w + 0.14, side_w)) * (1.0 - life_t * 0.50);
+	float d_arm_sub = (side_w - arm_center) / (0.078 + 0.036 * life_t);
+	float arm_sub = exp(-(d_arm_sub * d_arm_sub)) * (1.0 - life_t * 0.46) * 0.68;
+	float sub_env = clamp((core_sub * 0.66 + twin_vortex * 0.80 + arm_sub * 0.55) * (0.80 + 0.26 * drift_f), 0.0, 1.0);
+	float layer_sub = clamp(sub_env * (0.38 + 0.62 * foam_sub_tex), 0.0, 0.92);
 
-	// Lacy wisps as wake ages toward tail
-	float tail_dissolve = smoothstep(life_t * 0.52, life_t * 0.52 + 0.36, foam_cells + 0.26);
-	float total_foam = clamp((prop_core + kelvin_arms * 1.05 + wash_bed) * mix(1.0, tail_dissolve, life_t * 0.75), 0.0, 1.0);
+	// Layer 2: Organic eroded foam lace (foam.g via smoothstep erosion)
+	// Outer Kelvin V-arms and aging tail tear organically into lacy foam filaments along flow
+	float kelvin_env = arm_band * div_wave * (1.0 - life_t * 0.42);
+	float core_lace_w = 0.21 + 0.07 * life_t + 0.05 * drift_f;
+	float core_lace_env = (1.0 - smoothstep(core_lace_w * 0.30, core_lace_w + 0.09, side_w)) * (1.0 - life_t * 0.56) + twin_vortex * 0.34;
+	float lace_env = clamp(max(kelvin_env * 1.06, core_lace_env * 0.92), 0.0, 1.0);
+	float erode_t = clamp(mix(0.76, 0.16, lace_env) + life_t * 0.22, 0.12, 0.84);
+	float layer_lace = smoothstep(erode_t, erode_t + 0.16, foam_lace_tex) * smoothstep(0.05, 0.24, lace_env);
 
-	// Crisp foam white over pale seafoam-cyan aerated subsurface wash
-	float white_mix = clamp((prop_core * 0.92 + kelvin_arms * 1.08) * 1.15, 0.0, 1.0);
-	vec3 cyan_wash = vec3(0.68, 0.89, 0.94);
-	vec3 foam_white = vec3(0.96, 0.99, 1.0);
-	ALBEDO = mix(cyan_wash, foam_white, white_mix);
+	// Layer 3: Dense creamy whitecap (foam.r + foam.a)
+	// Crisp thick foam right behind propellers and outer wave crests with directional micro-relief
+	float prop_thick_env = (1.0 - smoothstep(0.05, 0.19 + 0.04 * drift_f, side_w)) * (1.0 - smoothstep(0.04, 0.56, life_t));
+	prop_thick_env = clamp(prop_thick_env + twin_vortex * 0.50 * (1.0 - smoothstep(0.0, 0.44, life_t)), 0.0, 1.0);
+	float arm_thick_env = arm_band * div_wave * (1.0 - smoothstep(0.10, 0.70, life_t)) * 0.88;
+	float thick_env = clamp(max(prop_thick_env, arm_thick_env) * (0.68 + 0.32 * inten), 0.0, 1.0);
+	float thick_thresh = mix(0.68, 0.18, thick_env);
+	float layer_thick = smoothstep(thick_thresh, thick_thresh + 0.26, foam_thick_tex * 0.78 + foam_h_tex * 0.22) * smoothstep(0.14, 0.42, thick_env);
 
-	float edge_fade = 1.0 - smoothstep(0.43, 0.50, side);
-	ALPHA = clamp(total_foam * edge_fade * v_alpha * 0.88, 0.0, 0.88);
+	// Directional micro-relief shading from u_sun_dir & foam.a (computed in uniform control flow!)
+	vec3 active_l_world = (dot(u_sun_dir, u_sun_dir) > 1e-6) ? normalize(u_sun_dir) : vec3(0.85, 0.28, -0.44);
+	active_l_world = normalize(vec3(active_l_world.x, max(active_l_world.y, 0.16), active_l_world.z));
+	vec3 active_l_view = normalize((VIEW_MATRIX * vec4(active_l_world, 0.0)).xyz);
+	float foam_elev = foam_h_tex * (layer_thick * 0.88 + layer_lace * 0.28);
+	float bevel_fade = 1.0 - smoothstep(22.0, 125.0, v_cam_dist);
+	float df_x = dFdx(foam_elev);
+	float df_y = dFdy(foam_elev);
+	float bevel_dot = clamp((-df_x * active_l_view.x + df_y * active_l_view.y) * (18.0 * bevel_fade), -0.34, 0.34);
+	float sun_elev_lit = clamp(active_l_world.y * 0.55 + 0.45, 0.36, 1.0);
+	float foam_shade = clamp(sun_elev_lit * 0.62 + (0.58 + bevel_dot) * 0.38 + (foam_h_tex - 0.5) * 0.18 * layer_thick, 0.22, 1.12);
+
+	// Linear-calibrated atmospheric lighting (unshaded -> matches PBR ocean foam day, sunset, storm & night!)
+	vec3 sub_day = mix(vec3(0.045, 0.31, 0.34), vec3(0.11, 0.48, 0.49), 0.45 + 0.35 * inten);
+	vec3 sub_day_lit = sub_day * mix(vec3(1.0), u_sun_color * 0.55 + vec3(0.45), 0.40);
+	vec3 sub_night = vec3(0.008, 0.028, 0.052);
+	vec3 sub_col = mix(sub_night, sub_day_lit, u_day_factor) * (1.0 - u_storm_factor * 0.28);
+
+	vec3 day_lit = mix(vec3(0.76, 0.78, 0.77), u_sun_color * 0.88 + vec3(0.08, 0.08, 0.07), 0.56);
+	vec3 night_lit = vec3(0.036, 0.062, 0.112) + u_sun_color * 0.022;
+	vec3 foam_lit = mix(night_lit, day_lit, u_day_factor);
+
+	vec3 day_shadow = mix(vec3(0.24, 0.34, 0.44), u_horizon_color * 0.72 + vec3(0.05, 0.08, 0.11), 0.42);
+	vec3 night_shadow = vec3(0.012, 0.024, 0.048);
+	vec3 foam_shadow = mix(night_shadow, day_shadow, u_day_factor);
+
+	vec3 storm_tint = mix(vec3(1.0), vec3(0.76, 0.82, 0.88), u_storm_factor * 0.48);
+	vec3 lace_col = mix(foam_shadow, foam_lit, clamp(foam_shade * 0.82 + 0.14, 0.0, 1.0)) * storm_tint;
+	vec3 thick_col = mix(foam_shadow, foam_lit * 1.08, clamp(foam_shade, 0.0, 1.0)) * storm_tint;
+
+	// Composite 3 physical foam layers
+	float a_sub = layer_sub * 0.60;
+	float a_lace = layer_lace * 0.80;
+	float a_thick = layer_thick * 0.92;
+
+	vec3 col = sub_col;
+	float lace_blend = clamp(a_lace * 0.88 + (a_lace / max(a_sub + a_lace, 1e-4)) * 0.22, 0.0, 1.0);
+	col = mix(col, lace_col, lace_blend * smoothstep(0.01, 0.08, a_lace));
+	col = mix(col, thick_col, clamp(a_thick * 1.05, 0.0, 1.0));
+
+	// Smooth distance atmospheric haze toward u_horizon_color
+	float dist_haze = smoothstep(220.0, 1800.0, v_cam_dist) * 0.40 + smoothstep(2600.0, 10800.0, v_cam_dist) * 0.56;
+	float storm_haze = smoothstep(180.0, 1500.0, v_cam_dist) * u_storm_factor * 0.46;
+	float total_haze = clamp(max(dist_haze, storm_haze), 0.0, 0.92);
+	col = mix(col, u_horizon_color, total_haze);
+
+	float edge_fade = 1.0 - smoothstep(0.42, 0.50, side);
+	float combined_alpha = clamp(max(a_thick, max(a_lace, a_sub)), 0.0, 0.92);
+	float night_alpha_mul = mix(0.78, 1.0, u_day_factor);
+	ALBEDO = col;
+	ALPHA = clamp(combined_alpha * edge_fade * v_alpha * night_alpha_mul * (1.0 - total_haze * 0.52), 0.0, 0.90);
 }
 """
 	_mat = ShaderMaterial.new()
 	_mat.shader = _shader
 	_mat.render_priority = 1
 	_mat.set_shader_parameter(PARAM_TIME, 0.0)
+	if _foam_tex != null:
+		_mat.set_shader_parameter(PARAM_FOAM_TEX, _foam_tex)
+	_sync_atmosphere_uniforms()
 	material_override = _mat
 	_mesh_ready = true

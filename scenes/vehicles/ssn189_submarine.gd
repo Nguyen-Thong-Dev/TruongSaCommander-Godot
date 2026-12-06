@@ -14,6 +14,7 @@ signal submarine_announcement(msg: String)
 signal gps_pin_needed()
 signal interior_walk_requested()
 
+const ShipBowWaveVFXScript := preload("res://scenes/vehicles/ship_bow_wave_vfx.gd")
 const BERTH_POS := Vector3(68.0, 0.0, 16.5)
 const BERTH_YAW: float = PI * 0.5  # Local -Z (bow) points -X (West) parallel to Main Pier 1
 const PIER_INTERACT_POS := Vector3(68.0, 2.85, 5.0)
@@ -140,6 +141,7 @@ var _anim_t: float = 0.0
 
 var _hydro: ShipHydrodynamics3DOF = null
 var _curved_wake: CurvedWakeTrail = null
+var _bow_wave_vfx: ShipBowWaveVFX = null
 var _has_ocean_orb_slope: bool = false
 var _has_ocean_calm: bool = false
 var _has_seabed_depth: bool = false
@@ -181,7 +183,6 @@ var _floodlight_cone: MeshInstance3D = null
 var _floodlight_lens_mat: StandardMaterial3D = null
 var _horn_ring: MeshInstance3D = null
 var _horn_ring_mat: StandardMaterial3D = null
-var _surface_spray: GPUParticles3D = null
 
 var _chase_pivot: Node3D = null
 var _chase_cam: Camera3D = null
@@ -301,7 +302,16 @@ func _build_hull_and_subsystems() -> void:
 	_curved_wake = CurvedWakeTrail.new()
 	_curved_wake.name = "Kilo636CurvedWake"
 	_curved_wake.configure(4.65, 13.0, 3.0, 13.5)
+	_curved_wake.set_visibility_range(620.0)
 	add_child(_curved_wake)
+
+	# 1C. Submarine 3D Bow Wave Mustache + Hull Collars + 2-Tier Spray (attached to pitched/rolled _hull_root!)
+	# Replaces legacy KiloSurfaceSpray GPUParticles3D (0 DC when submerged >= 3.2m or moored!)
+	_bow_wave_vfx = ShipBowWaveVFXScript.new()
+	_bow_wave_vfx.name = "Kilo636BowWaveVFX"
+	_bow_wave_vfx.configure(74.0, 5.0, -35.0, 0.10, true, 0.85)
+	_bow_wave_vfx.set_visibility_range(460.0, 360.0)
+	_hull_root.add_child(_bow_wave_vfx)
 
 	# 2. Underwater Volumetric Bow Floodlight Cone cleanly below MGK-400 sonar grille (z = -35.98, y = -3.38; 0 SpotLight!)
 	_floodlight_lens_mat = StandardMaterial3D.new()
@@ -373,55 +383,6 @@ void fragment() {
 	_horn_ring.visible = false
 	_hull_root.add_child(_horn_ring)
 
-	# 5. V6.0 Wave 2: Bow & Sail-Base Surface Wave Spray GPUParticles3D (34 <= 36 particles, 0 shadows, 0 lights!)
-	_surface_spray = GPUParticles3D.new()
-	_surface_spray.name = "KiloSurfaceSpray"
-	_surface_spray.position = Vector3(0.0, 1.35, -22.5)
-	_surface_spray.amount = 34
-	_surface_spray.lifetime = 0.78
-	_surface_spray.emitting = false
-	_surface_spray.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	_surface_spray.visibility_aabb = AABB(Vector3(-9.0, -3.0, -18.0), Vector3(18.0, 9.0, 36.0))
-
-	var sp_pmat := ParticleProcessMaterial.new()
-	sp_pmat.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
-	sp_pmat.emission_box_extents = Vector3(3.4, 0.75, 12.5)
-	sp_pmat.direction = Vector3(0.0, 0.78, 0.62).normalized()
-	sp_pmat.spread = 38.0
-	sp_pmat.initial_velocity_min = 2.4
-	sp_pmat.initial_velocity_max = 5.6
-	sp_pmat.gravity = Vector3(0.0, -8.8, 0.0)
-	sp_pmat.scale_min = 0.75
-	sp_pmat.scale_max = 1.65
-	var sp_ramp := Gradient.new()
-	sp_ramp.offsets = PackedFloat32Array([0.0, 0.22, 0.74, 1.0])
-	sp_ramp.colors = PackedColorArray([
-		Color(1.0, 1.0, 1.0, 0.0),
-		Color(0.96, 0.99, 1.0, 0.80),
-		Color(0.94, 0.98, 1.0, 0.36),
-		Color(0.92, 0.98, 1.0, 0.0),
-	])
-	var sp_ramp_tex := GradientTexture1D.new()
-	sp_ramp_tex.gradient = sp_ramp
-	sp_pmat.color_ramp = sp_ramp_tex
-	_surface_spray.process_material = sp_pmat
-
-	var sp_quad := QuadMesh.new()
-	sp_quad.size = Vector2(1.35, 1.35)
-	var sp_mat := StandardMaterial3D.new()
-	sp_mat.albedo_color = Color(0.96, 0.99, 1.0, 0.78)
-	sp_mat.albedo_texture = WorldBuilderUtils.get_soft_particle_tex()
-	sp_mat.vertex_color_use_as_albedo = true
-	sp_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	sp_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	sp_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
-	sp_mat.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
-	sp_mat.render_priority = 2
-	sp_quad.material = sp_mat
-	_surface_spray.draw_pass_1 = sp_quad
-	_surface_spray.visible = false
-	_hull_root.add_child(_surface_spray)
-
 
 func _exit_tree() -> void:
 	_is_controlling = false
@@ -430,11 +391,11 @@ func _exit_tree() -> void:
 		_rmb_looking = false
 		if _game_state != null and _game_state.has_method("release_mouse_capture"):
 			_game_state.call("release_mouse_capture")
-	if _surface_spray != null and is_instance_valid(_surface_spray):
-		_surface_spray.emitting = false
-		_surface_spray.visible = false
+	if _bow_wave_vfx != null and is_instance_valid(_bow_wave_vfx):
+		_bow_wave_vfx.reset_vfx()
 	if _curved_wake != null and is_instance_valid(_curved_wake):
 		_curved_wake.clear_trail()
+	_bow_wave_vfx = null
 	_curved_wake = null
 	_hydro = null
 	_stern_rudder_pivot = null
@@ -451,7 +412,6 @@ func _exit_tree() -> void:
 	_floodlight_lens_mat = null
 	_horn_ring = null
 	_horn_ring_mat = null
-	_surface_spray = null
 	_hull_root = null
 	_hull_collider = null
 	_sail_collider = null
@@ -519,6 +479,8 @@ func _set_moored_at_berth(moored: bool) -> void:
 			_hydro.reset_motion(false)
 		if _curved_wake != null and is_instance_valid(_curved_wake):
 			_curved_wake.clear_trail()
+		if _bow_wave_vfx != null and is_instance_valid(_bow_wave_vfx):
+			_bow_wave_vfx.reset_vfx()
 		global_position = BERTH_POS
 		_yaw = BERTH_YAW
 		rotation = Vector3(0.0, BERTH_YAW, 0.0)
@@ -1243,17 +1205,13 @@ func _sync_transform_and_wake(delta: float) -> void:
 				wake_active
 			)
 
-	# Bow & sail-base surface foam spray (active ONLY when running surfaced, OFF when submerged or moored!)
-	if _surface_spray != null:
-		var spd_abs := absf(_speed_mps)
-		var spd_norm := clampf(spd_abs / MAX_FORWARD_MPS, 0.0, 1.0)
-		var surf_spray_on := (not _is_moored_at_berth) and (_current_depth < 3.0) and (spd_abs > 1.8 or (wave_h > 1.15 and spd_abs > 0.5))
-		_surface_spray.emitting = surf_spray_on
-		_surface_spray.visible = (not _is_moored_at_berth) and (_current_depth < 3.4) and (surf_spray_on or spd_abs > 0.8)
-		if surf_spray_on:
-			var intensity := clampf(spd_norm * (0.40 + wave_h * 0.55) + _bow_slam_factor * 0.85, 0.0, 1.40)
-			_surface_spray.amount_ratio = clampf(intensity, 0.22, 1.0)
-			_surface_spray.speed_scale = lerpf(0.85, 1.75, clampf(intensity / 1.35, 0.0, 1.0))
+	# Submarine 3D Bow Wave + Hull Foam Collars + 2-Tier Spray (100% hidden when depth >= 3.2m or moored!)
+	if _bow_wave_vfx != null and is_instance_valid(_bow_wave_vfx):
+		var is_surfaced := (not _is_moored_at_berth) and (_current_depth < 3.2)
+		var sub_drift: float = _hydro.drift_angle_rad if _hydro != null else 0.0
+		var spd_norm_s := clampf(absf(_speed_mps) / MAX_FORWARD_MPS, 0.0, 1.0)
+		var sub_slam := clampf(_bow_slam_factor + spd_norm_s * maxf(0.0, wave_h - 0.65) * 0.30, 0.0, 1.6)
+		_bow_wave_vfx.update_vfx(dt, _speed_mps, sub_drift, sub_slam, is_surfaced)
 
 	# Live Minimap / C4ISR / Interior Audio telemetry:
 	# CurvedWakeTrail replaces the straight ocean-shader V-wake outdoors (sub_speed = 0.0 suppresses shader V-wake),
@@ -1774,6 +1732,8 @@ func restore_autopilot_state(st: Dictionary) -> void:
 		_hydro.reset_motion(false)
 	if _curved_wake != null and is_instance_valid(_curved_wake):
 		_curved_wake.clear_trail()
+	if _bow_wave_vfx != null and is_instance_valid(_bow_wave_vfx):
+		_bow_wave_vfx.reset_vfx()
 	if _stern_rudder_pivot != null and is_instance_valid(_stern_rudder_pivot):
 		_stern_rudder_pivot.rotation = Vector3.ZERO
 	if _stern_planes_pivot != null and is_instance_valid(_stern_planes_pivot):
@@ -1790,6 +1750,45 @@ func restore_autopilot_state(st: Dictionary) -> void:
 		_set_moored_at_berth(false)
 		_buoyancy_blend = 1.0
 	_sync_transform_and_wake(0.016)
+
+
+func import_save_dict(data: Dictionary) -> void:
+	if data.is_empty():
+		reset_for_session()
+		return
+	var sp: Variant = data.get("pos")
+	if sp is Array and (sp as Array).size() == 3:
+		global_position = Vector3(float(sp[0]), float(sp[1]), float(sp[2]))
+	_yaw = float(data.get("yaw", BERTH_YAW))
+	_current_depth = clampf(float(data.get("depth", 0.0)), 0.0, MAX_DEPTH_M)
+	_target_depth = clampf(float(data.get("target_depth", 0.0)), 0.0, MAX_DEPTH_M)
+	_speed_mps = 0.0
+	clear_interior_walk_and_throttle()
+	restore_autopilot_state({
+		"autopilot": bool(data.get("autopilot", false)),
+		"ap_phase": int(data.get("ap_phase", 2 if bool(data.get("autopilot", false)) else 0)),
+		"ap_wp_idx": int(data.get("ap_wp_idx", 0)),
+		"ap_route_id": str(data.get("ap_route_id", "patrol")),
+		"ap_mission_label": str(data.get("ap_label", "Neo Quân Cảng")),
+	})
+
+
+func reset_for_session() -> void:
+	clear_interior_walk_and_throttle()
+	clear_active_projectiles()
+	global_position = BERTH_POS
+	_yaw = BERTH_YAW
+	rotation = Vector3(0.0, BERTH_YAW, 0.0)
+	_current_depth = 0.0
+	_target_depth = 0.0
+	_speed_mps = 0.0
+	restore_autopilot_state({
+		"autopilot": false,
+		"ap_phase": 0,
+		"ap_wp_idx": 0,
+		"ap_route_id": "patrol",
+		"ap_mission_label": "Neo Quân Cảng",
+	})
 
 
 func set_target_depth(depth_m: float) -> void:

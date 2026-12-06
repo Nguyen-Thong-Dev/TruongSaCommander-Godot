@@ -24,6 +24,15 @@ signal port_davit_panel_requested()
 signal rope_ladder_toggled(deployed: bool)
 
 const BUILDER_SCRIPT_PATH: String = "res://scenes/vehicles/csb8002_model_builder.gd"
+const ShipBowWaveVFXScript := preload("res://scenes/vehicles/ship_bow_wave_vfx.gd")
+const PARAM_PW_INTENSITY: StringName = &"u_intensity"
+const PARAM_PW_SCROLL: StringName = &"u_scroll"
+const PARAM_PW_FLOW_DIR: StringName = &"u_flow_dir"
+const PARAM_PW_RUDDER: StringName = &"u_rudder"
+const PARAM_PW_FOAM_TEX: StringName = &"u_foam_tex"
+const PARAM_PW_DAY_FACTOR: StringName = &"u_day_factor"
+const PARAM_PW_SUN_COLOR: StringName = &"u_sun_color"
+const PARAM_PW_STORM_FACTOR: StringName = &"u_storm_factor"
 const BERTH_POS := Vector3(236.5, 0.0, 58.0)
 const BERTH_YAW: float = PI  # Local -Z (bow) points South (+Z) straight out to open sea
 const PIER_INTERACT_POS := Vector3(224.2, 2.85, 58.0)
@@ -313,8 +322,9 @@ var _wc_mist_l: GPUParticles3D = null
 var _wc_mist_r: GPUParticles3D = null
 var _wc_pts_buf: PackedVector3Array = PackedVector3Array()
 
-# Bow Spray, Curved World Wake & Stern Propeller Wash Boil
+# 3D Bow Wave VFX, Curved World Wake & Stern Propeller Wash Boil
 var _curved_wake: CurvedWakeTrail = null
+var _bow_wave_vfx: ShipBowWaveVFX = null
 var _prop_wash_mi: MeshInstance3D = null
 var _prop_wash_mesh: ArrayMesh = null
 var _prop_wash_mat: ShaderMaterial = null
@@ -323,8 +333,6 @@ var _prop_wash_intensity: float = 0.0
 var _prop_wash_len_scale: float = 0.42
 var _prop_wash_yaw: float = 0.0
 var _prop_wash_scroll: float = 0.0
-var _bow_spray_l: GPUParticles3D = null
-var _bow_spray_r: GPUParticles3D = null
 
 # Weapon, Water Jet & Engine Room Audio (Zero Leaks on _exit_tree!)
 var _cannon_sfx_player: AudioStreamPlayer = null
@@ -403,7 +411,7 @@ func _exit_tree() -> void:
 			_sar_heli.heli_announcement.disconnect(_on_sar_heli_announcement)
 		if _sar_heli.rescue_completed.is_connected(_on_sar_heli_rescue_completed):
 			_sar_heli.rescue_completed.disconnect(_on_sar_heli_rescue_completed)
-	for gp: GPUParticles3D in [_bow_spray_l, _bow_spray_r, _wc_mist_l, _wc_mist_r]:
+	for gp: GPUParticles3D in [_wc_mist_l, _wc_mist_r]:
 		if gp != null and is_instance_valid(gp):
 			gp.emitting = false
 	if _wc_mesh_l != null:
@@ -422,13 +430,19 @@ func _exit_tree() -> void:
 	_wc_mat = null
 	if _curved_wake != null and is_instance_valid(_curved_wake):
 		_curved_wake.clear_trail()
+	if _bow_wave_vfx != null and is_instance_valid(_bow_wave_vfx):
+		_bow_wave_vfx.reset_vfx()
 	if _prop_wash_mi != null and is_instance_valid(_prop_wash_mi):
 		_prop_wash_mi.visible = false
 		_prop_wash_mi.material_override = null
 		_prop_wash_mi.mesh = null
+	if _prop_wash_mesh != null:
+		_prop_wash_mesh.clear_surfaces()
 	if _prop_wash_mat != null:
+		_prop_wash_mat.set_shader_parameter(PARAM_PW_FOAM_TEX, null)
 		_prop_wash_mat.shader = null
 	_curved_wake = null
+	_bow_wave_vfx = null
 	_prop_wash_mi = null
 	_prop_wash_mesh = null
 	_prop_wash_mat = null
@@ -1329,33 +1343,27 @@ func _build_bow_wake_and_spray() -> void:
 	_curved_wake = CurvedWakeTrail.new()
 	_curved_wake.name = "CSB8002CurvedWake"
 	_curved_wake.configure(5.75, 15.0, 3.2, 14.0)
+	_curved_wake.set_visibility_range(640.0)
 	add_child(_curved_wake)
 
-	# 2. Stern Propeller Wash Boil (1 DC, attached immediately aft of transom at (0.0, 0.18, 40.5), 0 external textures)
+	# 2. Lit 2-Tier Swirling Stern Propeller Wash Boil (1 DC, 4-channel ocean_foam.png, deflects with rudder!)
 	_prop_wash_shader = Shader.new()
 	_prop_wash_shader.code = """
 shader_type spatial;
 render_mode unshaded, cull_disabled, depth_draw_never, blend_mix;
 
+uniform sampler2D u_foam_tex : filter_linear_mipmap_anisotropic, repeat_enable;
 uniform float u_intensity = 0.0;
 uniform float u_scroll = 0.0;
 uniform float u_flow_dir = 1.0;
+uniform float u_rudder : hint_range(-1.0, 1.0) = 0.0;
+uniform float u_day_factor : hint_range(0.0, 1.0) = 0.85;
+uniform vec3 u_sun_color : source_color = vec3(1.0, 0.92, 0.78);
+uniform float u_storm_factor : hint_range(0.0, 1.0) = 0.0;
 
-float hash21(vec2 p) {
-	p = fract(p * vec2(123.34, 456.21));
-	p += dot(p, p + 45.32);
-	return fract(p.x * p.y);
-}
-
-float vnoise(vec2 p) {
-	vec2 i = floor(p);
-	vec2 f = fract(p);
-	f = f * f * (3.0 - 2.0 * f);
-	float a = hash21(i);
-	float b = hash21(i + vec2(1.0, 0.0));
-	float c = hash21(i + vec2(0.0, 1.0));
-	float d = hash21(i + vec2(1.0, 1.0));
-	return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+void vertex() {
+	float v = UV.y;
+	VERTEX.x += u_rudder * (v * v) * 2.8;
 }
 
 void fragment() {
@@ -1369,36 +1377,65 @@ void fragment() {
 	float inv_w = 1.0 / mix(0.16, 0.34, v);
 	float d_l = (cx + core_sep) * inv_w;
 	float d_r = (cx - core_sep) * inv_w;
-	float jet_l = exp(-(d_l * d_l));
-	float jet_r = exp(-(d_r * d_r));
-	float twin_jets = clamp(jet_l + jet_r, 0.0, 1.25);
+	float twin_jets = clamp(exp(-(d_l * d_l)) + exp(-(d_r * d_r)), 0.0, 1.25);
 
+	// 2 counter-swirling 4-channel ocean_foam.png samples (R=thick, G=lace, B=subsurface cloud, A=height)
 	float swirl = sin(v * 14.0 - u_scroll * 4.5 + cx * 8.0) * 0.07 * (0.3 + v);
-	vec2 p1 = vec2((u + swirl) * 7.5, v * 5.2 - u_scroll * u_flow_dir * 2.4);
-	vec2 p2 = vec2((u - swirl * 1.3) * 14.0, v * 9.5 - u_scroll * u_flow_dir * 3.8);
-	float boil = vnoise(p1) * 0.62 + vnoise(p2) * 0.38;
+	vec2 uv1 = vec2((u + swirl) * 2.20, v * 2.75 - u_scroll * u_flow_dir * 0.82);
+	vec2 uv2 = vec2((u - swirl * 1.30) * 3.85 + 0.37, v * 4.80 - u_scroll * u_flow_dir * 1.32);
+	vec4 f1 = texture(u_foam_tex, uv1);
+	vec4 f2 = texture(u_foam_tex, uv2);
+
+	float foam_thick = f1.r * 0.60 + f2.r * 0.40;
+	float foam_lace = f1.g * 0.58 + f2.g * 0.42;
+	float foam_sub = f1.b * 0.62 + f2.b * 0.38;
+	float foam_h = f1.a * 0.60 + f2.a * 0.40;
 
 	float head_fade = smoothstep(0.0, 0.07, v);
 	float tail_raw = clamp(1.0 - smoothstep(0.18, 1.0, v), 0.0, 1.0);
 	float tail_fade = tail_raw * sqrt(max(tail_raw, 0.0001));
 	float edge_fade = 1.0 - smoothstep(0.52, 0.98, ax);
 
-	float foam_mask = (0.42 + 0.58 * smoothstep(0.26, 0.78, boil)) * (0.55 + 0.65 * twin_jets);
-	float alpha = clamp(foam_mask * head_fade * tail_fade * edge_fade * u_intensity * 0.92, 0.0, 0.92);
+	// Tier 1: Subsurface aerated turquoise bubble cloud (.b)
+	float sub_mask = clamp((0.38 + 0.62 * foam_sub) * (0.50 + 0.60 * twin_jets) * (1.0 - v * 0.25), 0.0, 1.0);
 
-	vec3 col_aqua = vec3(0.58, 0.86, 0.92);
-	vec3 col_white = vec3(0.96, 0.99, 1.0);
-	float white_mix = clamp(smoothstep(0.32, 0.74, boil * (1.0 - v * 0.38) + twin_jets * 0.28), 0.0, 1.0);
-	ALBEDO = mix(col_aqua, col_white, white_mix);
-	ALPHA = alpha;
+	// Tier 2: Churning creamy white foam (.r core + .g organic lace erosion)
+	float churn_env = clamp(u_intensity * (0.58 + 0.54 * twin_jets) * (1.0 - v * 0.48), 0.0, 1.0);
+	float erode_t = mix(0.74, 0.16, churn_env);
+	float lace_mask = smoothstep(erode_t, erode_t + 0.16, foam_lace) * smoothstep(0.05, 0.22, churn_env);
+	float thick_mask = smoothstep(0.24, 0.74, foam_thick + twin_jets * 0.18 - v * 0.22) * (1.0 - v * 0.42);
+	float white_mask = clamp(max(thick_mask * 0.94, lace_mask * 0.82), 0.0, 1.0);
+
+	// Linear-calibrated atmospheric lighting matching CurvedWakeTrail day / sunset / storm / night (ZERO night glow!)
+	vec3 sub_day = vec3(0.068, 0.37, 0.40) * mix(vec3(1.0), u_sun_color * 0.55 + vec3(0.45), 0.40);
+	vec3 sub_night = vec3(0.008, 0.028, 0.052);
+	vec3 col_sub = mix(sub_night, sub_day, u_day_factor) * (1.0 - u_storm_factor * 0.28);
+
+	vec3 foam_day = mix(vec3(0.76, 0.78, 0.77), u_sun_color * 0.88 + vec3(0.08, 0.08, 0.07), 0.56);
+	vec3 foam_night = vec3(0.036, 0.062, 0.112) + u_sun_color * 0.022;
+	vec3 foam_lit = mix(foam_night, foam_day, u_day_factor);
+	vec3 storm_tint = mix(vec3(1.0), vec3(0.76, 0.82, 0.88), u_storm_factor * 0.48);
+	vec3 col_foam = foam_lit * storm_tint * (0.86 + 0.18 * foam_h);
+
+	ALBEDO = mix(col_sub, col_foam, white_mask);
+	float total_mask = clamp(max(sub_mask * 0.74, white_mask), 0.0, 1.0);
+	float night_alpha_mul = mix(0.78, 1.0, u_day_factor);
+	ALPHA = clamp(total_mask * head_fade * tail_fade * edge_fade * u_intensity * night_alpha_mul * 0.90, 0.0, 0.90);
 }
 """
 	_prop_wash_mat = ShaderMaterial.new()
 	_prop_wash_mat.shader = _prop_wash_shader
 	_prop_wash_mat.render_priority = 2
-	_prop_wash_mat.set_shader_parameter("u_intensity", 0.0)
-	_prop_wash_mat.set_shader_parameter("u_scroll", 0.0)
-	_prop_wash_mat.set_shader_parameter("u_flow_dir", 1.0)
+	var foam_tex: Texture2D = WorldBuilderUtils.load_tex("ocean_foam.png")
+	if foam_tex != null:
+		_prop_wash_mat.set_shader_parameter(PARAM_PW_FOAM_TEX, foam_tex)
+	_prop_wash_mat.set_shader_parameter(PARAM_PW_INTENSITY, 0.0)
+	_prop_wash_mat.set_shader_parameter(PARAM_PW_SCROLL, 0.0)
+	_prop_wash_mat.set_shader_parameter(PARAM_PW_FLOW_DIR, 1.0)
+	_prop_wash_mat.set_shader_parameter(PARAM_PW_RUDDER, 0.0)
+	_prop_wash_mat.set_shader_parameter(PARAM_PW_DAY_FACTOR, 0.85)
+	_prop_wash_mat.set_shader_parameter(PARAM_PW_SUN_COLOR, Color(1.0, 0.92, 0.78))
+	_prop_wash_mat.set_shader_parameter(PARAM_PW_STORM_FACTOR, 0.0)
 
 	_prop_wash_mesh = _build_prop_wash_mesh()
 	_prop_wash_mi = MeshInstance3D.new()
@@ -1408,13 +1445,19 @@ void fragment() {
 	_prop_wash_mi.position = Vector3(0.0, 0.18, 40.5)
 	_prop_wash_mi.rotation_order = EULER_ORDER_ZXY
 	_prop_wash_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	_prop_wash_mi.visibility_range_end = 360.0
+	_prop_wash_mi.visibility_range_end = 480.0
 	_prop_wash_mi.visible = false
 	add_child(_prop_wash_mi)
 
-	# 3. 24 + 24 = 48 bow foam particles (well within 64 Metal iOS mobile budget)
-	_bow_spray_l = _create_bow_spray_emitter("CSBBowSprayL", Vector3(-3.2, 1.15, -35.0), -1.0)
-	_bow_spray_r = _create_bow_spray_emitter("CSBBowSprayR", Vector3( 3.2, 1.15, -35.0),  1.0)
+	# 3. 3D Bow Wave Mustache + Hull Foam Collars + 2-Tier Bow Slam Spray (attached to _model_root under pitched/rolled vessel)
+	# Matches CSB8002ModelBuilder 80.0m x 12.5m hull (half_beam=6.25, bow waterline z=-37.55, sheer z=-40.15)
+	# Replaces legacy dual CSBBowSprayL/R emitters (net 0 DC change while adding 3D bow wave & lit spray!)
+	var hull_parent: Node3D = _model_root if (_model_root != null and is_instance_valid(_model_root)) else self
+	_bow_wave_vfx = ShipBowWaveVFXScript.new()
+	_bow_wave_vfx.name = "CSB8002BowWaveVFX"
+	_bow_wave_vfx.configure(80.0, 6.25, -38.5, 0.15, false, 1.15)
+	_bow_wave_vfx.set_visibility_range(480.0, 380.0)
+	hull_parent.add_child(_bow_wave_vfx)
 
 
 func _build_prop_wash_mesh() -> ArrayMesh:
@@ -1454,57 +1497,6 @@ func _build_prop_wash_mesh() -> ArrayMesh:
 			st.set_normal(Vector3.UP); st.set_uv(uv2); st.add_vertex(p2)
 			st.set_normal(Vector3.UP); st.set_uv(uv3); st.add_vertex(p3)
 	return st.commit()
-
-
-func _create_bow_spray_emitter(node_name: String, local_pos: Vector3, side_sign: float) -> GPUParticles3D:
-	var gp := GPUParticles3D.new()
-	gp.name = node_name
-	gp.position = local_pos
-	gp.amount = 24
-	gp.lifetime = 0.80
-	gp.emitting = false
-	gp.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	gp.visibility_aabb = AABB(Vector3(-8.0, -3.0, -8.0), Vector3(16.0, 8.0, 16.0))
-
-	var pmat := ParticleProcessMaterial.new()
-	pmat.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
-	pmat.emission_box_extents = Vector3(0.45, 0.25, 2.2)
-	pmat.direction = Vector3(side_sign * 0.85, 0.65, 0.55).normalized()
-	pmat.spread = 26.0
-	pmat.initial_velocity_min = 3.2
-	pmat.initial_velocity_max = 6.2
-	pmat.gravity = Vector3(0.0, -9.2, 0.0)
-	pmat.scale_min = 0.65
-	pmat.scale_max = 1.55
-	var ramp := Gradient.new()
-	ramp.offsets = PackedFloat32Array([0.0, 0.2, 0.72, 1.0])
-	ramp.colors = PackedColorArray([
-		Color(1.0, 1.0, 1.0, 0.0),
-		Color(0.97, 0.99, 1.0, 0.82),
-		Color(0.95, 0.98, 1.0, 0.40),
-		Color(0.94, 0.98, 1.0, 0.0),
-	])
-	var ramp_tex := GradientTexture1D.new()
-	ramp_tex.gradient = ramp
-	pmat.color_ramp = ramp_tex
-	gp.process_material = pmat
-
-	var q := QuadMesh.new()
-	q.size = Vector2(1.15, 1.15)
-	var smat := StandardMaterial3D.new()
-	smat.albedo_color = Color(0.96, 0.99, 1.0, 0.78)
-	smat.albedo_texture = WorldBuilderUtils.get_soft_particle_tex()
-	smat.vertex_color_use_as_albedo = true
-	smat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	smat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	smat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
-	smat.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
-	smat.render_priority = 2
-	q.material = smat
-	gp.draw_pass_1 = q
-	gp.visible = false
-	add_child(gp)
-	return gp
 
 
 func _build_weapon_audio() -> void:
@@ -1910,6 +1902,8 @@ func _set_moored_at_berth(moored: bool) -> void:
 			_hydro.reset_motion(false)
 		if _curved_wake != null and is_instance_valid(_curved_wake):
 			_curved_wake.clear_trail()
+		if _bow_wave_vfx != null and is_instance_valid(_bow_wave_vfx):
+			_bow_wave_vfx.reset_vfx()
 		if _prop_wash_mi != null and is_instance_valid(_prop_wash_mi):
 			_prop_wash_mi.visible = false
 	_set_mooring_rig_active(moored)
@@ -2058,6 +2052,7 @@ func _sync_transform_and_wake(dt: float) -> void:
 	# 1. Persistent World-Space Curved Wake Trail (1 DC, zero overwrite of GameState.aux_*)
 	var spd_abs := absf(_speed_mps)
 	var spd_ratio := clampf(spd_abs / MAX_FORWARD_MPS, 0.0, 1.0)
+	var drift_rad: float = _hydro.drift_angle_rad if _hydro != null else 0.0
 	var prop_wash_pwr := maxf(_hydro.prop_wash_strength if _hydro != null else 0.0, absf(_active_throttle))
 	if _curved_wake != null and is_instance_valid(_curved_wake):
 		if _is_moored_at_berth:
@@ -2065,10 +2060,9 @@ func _sync_transform_and_wake(dt: float) -> void:
 				_curved_wake.clear_trail()
 		else:
 			var stern_world_xz := Vector2(global_position.x - fwd2.x * 39.0, global_position.z - fwd2.y * 39.0)
-			var drift_rad: float = _hydro.drift_angle_rad if _hydro != null else 0.0
 			_curved_wake.update_trail(dt, stern_world_xz, fwd2, right2, _speed_mps, drift_rad, prop_wash_pwr, true)
 
-	# 2. Stern Propeller Wash Boil (1 DC, swings visibly with stern rudder deflection!)
+	# 2. Stern Propeller Wash Boil (1 DC, lit 4-channel ocean_foam.png, swings with stern rudder!)
 	if _prop_wash_mi != null and is_instance_valid(_prop_wash_mi):
 		var target_wash_int: float = 0.0
 		if not _is_moored_at_berth:
@@ -2078,6 +2072,7 @@ func _sync_transform_and_wake(dt: float) -> void:
 		_prop_wash_mi.visible = show_wash
 		if show_wash:
 			var rud_rad: float = _hydro.rudder_rad if _hydro != null else (_rudder * deg_to_rad(35.0))
+			var rud_norm: float = _hydro.get_rudder_norm() if _hydro != null else _rudder
 			var reversing: bool = (_speed_mps < -0.35) or (_active_throttle < -0.05)
 			var rev_atten: float = 0.25 if reversing else 1.0
 			# Mesh extends aft (+Z): positive rotation.y swings prop wash jet to Starboard (+X), matching rudder deflection
@@ -2099,26 +2094,24 @@ func _sync_transform_and_wake(dt: float) -> void:
 
 			_prop_wash_scroll = fposmod(_prop_wash_scroll + dt * (0.80 + spd_abs * 0.22 + prop_wash_pwr * 1.40), 100.0)
 			if _prop_wash_mat != null:
-				_prop_wash_mat.set_shader_parameter("u_intensity", _prop_wash_intensity)
-				_prop_wash_mat.set_shader_parameter("u_scroll", _prop_wash_scroll)
-				_prop_wash_mat.set_shader_parameter("u_flow_dir", -0.6 if reversing else 1.0)
+				var day_f: float = float(_game_state.day_factor) if _game_state != null else 0.85
+				var lc: Color = _game_state.light_color if _game_state != null else Color(1.0, 0.92, 0.78)
+				var storm_f: float = float(_game_state.storm_factor) if _game_state != null else 0.0
+				_prop_wash_mat.set_shader_parameter(PARAM_PW_INTENSITY, _prop_wash_intensity)
+				_prop_wash_mat.set_shader_parameter(PARAM_PW_SCROLL, _prop_wash_scroll)
+				_prop_wash_mat.set_shader_parameter(PARAM_PW_FLOW_DIR, -0.6 if reversing else 1.0)
+				_prop_wash_mat.set_shader_parameter(PARAM_PW_RUDDER, rud_norm * rev_atten)
+				_prop_wash_mat.set_shader_parameter(PARAM_PW_DAY_FACTOR, day_f)
+				_prop_wash_mat.set_shader_parameter(PARAM_PW_SUN_COLOR, lc)
+				_prop_wash_mat.set_shader_parameter(PARAM_PW_STORM_FACTOR, storm_f)
 
-	# 3. Dynamic wave-scaled bow spray particles
-	var wave_h: float = float(_game_state.wave_height) if _game_state != null else 0.62
-	var spray_intensity := clampf(spd_ratio * (0.35 + wave_h * 0.65) + _bow_slam_factor * 0.85, 0.0, 1.45)
-	var spraying := (not _is_moored_at_berth) and (spd_abs > 2.2 or (_bow_slam_factor > 0.12 and spd_abs > 1.0))
-	_update_bow_spray_emitter(_bow_spray_l, spraying, spray_intensity, spd_abs)
-	_update_bow_spray_emitter(_bow_spray_r, spraying, spray_intensity, spd_abs)
-
-
-func _update_bow_spray_emitter(sp: GPUParticles3D, spraying: bool, spray_intensity: float, spd_abs: float) -> void:
-	if sp == null:
-		return
-	sp.emitting = spraying
-	sp.visible = (not _is_moored_at_berth) and (spraying or spd_abs > 0.9)
-	if spraying:
-		sp.amount_ratio = clampf(spray_intensity, 0.20, 1.0)
-		sp.speed_scale = lerpf(0.85, 1.95, clampf(spray_intensity / 1.35, 0.0, 1.0))
+	# 3. 3D Bow Wave Mustache + Hull Collars + 2-Tier Bow Slam Spray (0 DC when moored/stopped!)
+	if _bow_wave_vfx != null and is_instance_valid(_bow_wave_vfx):
+		var wave_h: float = float(_game_state.wave_height) if _game_state != null else 0.62
+		var heave_plunge: float = maxf(0.0, -_heave_vel) * 0.22 * spd_ratio
+		var sea_chop: float = spd_ratio * maxf(0.0, wave_h - 0.55) * 0.28
+		var slam_strength: float = clampf(_bow_slam_factor + heave_plunge + sea_chop, 0.0, 1.8)
+		_bow_wave_vfx.update_vfx(dt, _speed_mps, drift_rad, slam_strength, not _is_moored_at_berth)
 
 
 # ==============================================================================
@@ -5205,18 +5198,15 @@ func _reset_all_weapons_pools_and_fx() -> void:
 	if _wc_mist_r != null and is_instance_valid(_wc_mist_r):
 		_wc_mist_r.emitting = false
 		_wc_mist_r.visible = false
-	if _bow_spray_l != null and is_instance_valid(_bow_spray_l):
-		_bow_spray_l.emitting = false
-		_bow_spray_l.visible = false
-	if _bow_spray_r != null and is_instance_valid(_bow_spray_r):
-		_bow_spray_r.emitting = false
-		_bow_spray_r.visible = false
+	if _bow_wave_vfx != null and is_instance_valid(_bow_wave_vfx):
+		_bow_wave_vfx.reset_vfx()
 	if _curved_wake != null and is_instance_valid(_curved_wake):
 		_curved_wake.clear_trail()
 	if _prop_wash_mi != null and is_instance_valid(_prop_wash_mi):
 		_prop_wash_mi.visible = false
 	_prop_wash_intensity = 0.0
 	_prop_wash_yaw = 0.0
+	_prop_wash_scroll = 0.0
 	_active_throttle = 0.0
 	if _hydro != null:
 		_hydro.reset_motion(false)
@@ -5287,6 +5277,8 @@ func restore_save_state(data: Dictionary) -> void:
 		_hydro.reset_motion(false)
 	if _curved_wake != null and is_instance_valid(_curved_wake):
 		_curved_wake.clear_trail()
+	if _bow_wave_vfx != null and is_instance_valid(_bow_wave_vfx):
+		_bow_wave_vfx.reset_vfx()
 
 	autopilot_mission = bool(data.get("autopilot", false))
 	_ap_mode = str(data.get("ap_mode", ""))
@@ -5338,3 +5330,11 @@ func restore_save_state(data: Dictionary) -> void:
 	_sync_lod_visibility()
 	_refresh_active_camera_and_lights()
 	_sync_transform_and_wake(0.016)
+
+
+func import_save_dict(data: Dictionary) -> void:
+	restore_save_state(data)
+
+
+func reset_for_session() -> void:
+	restore_save_state({})

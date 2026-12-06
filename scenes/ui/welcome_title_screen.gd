@@ -164,9 +164,9 @@ func _build_ui() -> void:
 	title.add_theme_color_override("font_color", Color(0.98, 0.99, 1.0))
 	vbox.add_child(title)
 
-	# Subtitle + Release Version Badge (v7.5.0)
+	# Subtitle + Release Version Badge (v7.6.0)
 	var sub := Label.new()
-	sub.text = "v7.5.0 — Đại Dương 3 Lớp Sóng JONSWAP & Bọt Vật Lý · Chỉ Huy Biên Đội Hải Quân & Diễn Tập Liên Quân · Kỳ Hạm HQ-179"
+	sub.text = "v7.6.0 — Đại Dương 3 Lớp JONSWAP, Sóng Mũi 3D & Bọt Tàu Chiến · Chỉ Huy Biên Đội Hải Quân & Diễn Tập Liên Quân · Kỳ Hạm HQ-179"
 	sub.add_theme_font_size_override("font_size", 13)
 	sub.add_theme_color_override("font_color", Color(0.74, 0.90, 1.0))
 	sub.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -225,9 +225,9 @@ func _build_ui() -> void:
 	_btn_guide.pressed.connect(open_guide_modal)
 	vbox.add_child(_btn_guide)
 
-	# Footer badge (v7.5.0)
+	# Footer badge (v7.6.0)
 	var footer := Label.new()
-	footer.text = "v7.5.0 · Metal Native 30/60 FPS · Đại Dương 3 Lớp JONSWAP · Biên Đội HQ-179/CSB 8002/Kilo 636 · 6 Đảo · 102 NPC · 29 Nội Thất"
+	footer.text = "v7.6.0 · Metal Native 30/60 FPS · Đại Dương 3 Lớp JONSWAP & Sóng Mũi 3D · Biên Đội HQ-179/CSB 8002/Kilo 636 · 6 Đảo · 102 NPC · 29 Nội Thất"
 	footer.add_theme_font_size_override("font_size", 12)
 	footer.add_theme_color_override("font_color", Color(0.66, 0.78, 0.90, 0.90))
 	footer.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -292,7 +292,7 @@ func _build_modals() -> void:
 	s_hdr.add_theme_constant_override("separation", 10)
 	s_vb.add_child(s_hdr)
 
-	var s_title := UIIcons.make_icon_label("settings", "CÀI ĐẶT HỆ THỐNG · TRƯỜNG SA CHỈ HUY TRƯỞNG v7.5.0", 16, Color(1.0, 0.88, 0.42), Color(0.42, 0.92, 1.0), 20)
+	var s_title := UIIcons.make_icon_label("settings", "CÀI ĐẶT HỆ THỐNG · TRƯỜNG SA CHỈ HUY TRƯỞNG v7.6.0", 16, Color(1.0, 0.88, 0.42), Color(0.42, 0.92, 1.0), 20)
 	s_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	s_hdr.add_child(s_title)
 

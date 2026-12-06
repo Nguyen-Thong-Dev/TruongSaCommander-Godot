@@ -95,6 +95,11 @@ var _last_sky_storm: float = -1.0
 var _last_sky_rain: float = -1.0
 var _wet_surfaces_synced_dry: bool = false
 var _rain_particles: GPUParticles3D = null
+var _storm_spindrift: GPUParticles3D = null
+var _spindrift_pmat: ParticleProcessMaterial = null
+var _spindrift_quad: QuadMesh = null
+var _spindrift_mat: StandardMaterial3D = null
+var _spindrift_fade_timer: float = 0.0
 var _rainbow_mesh: MeshInstance3D = null
 var _surface_wetness: float = 0.0
 var _door_markers_mm: Node3D = null
@@ -273,6 +278,7 @@ func _ready() -> void:
 	_setup_commander_drone()
 	_setup_minigames()
 	_setup_rain_particles()
+	_setup_storm_spindrift()
 	_cache_interactables()
 	call_deferred("_cache_interactables")
 	_connect_ui_and_player()
@@ -450,6 +456,24 @@ func _exit_tree() -> void:
 	_hq179_hud = null
 	_csb_rhib_cano = null
 	_rainbow_mesh = null
+	if _storm_spindrift != null and is_instance_valid(_storm_spindrift):
+		_storm_spindrift.emitting = false
+		_storm_spindrift.visible = false
+		_storm_spindrift.process_material = null
+		_storm_spindrift.draw_pass_1 = null
+		_storm_spindrift.queue_free()
+	if _spindrift_pmat != null:
+		_spindrift_pmat.color_ramp = null
+		_spindrift_pmat.scale_curve = null
+	if _spindrift_quad != null:
+		_spindrift_quad.material = null
+	if _spindrift_mat != null:
+		_spindrift_mat.albedo_texture = null
+	_storm_spindrift = null
+	_spindrift_pmat = null
+	_spindrift_quad = null
+	_spindrift_mat = null
+	_spindrift_fade_timer = 0.0
 	if InteriorManager != null:
 		if InteriorManager.interior_entered.is_connected(_on_interior_entered):
 			InteriorManager.interior_entered.disconnect(_on_interior_entered)
@@ -1175,6 +1199,7 @@ func _on_cinematic_intro_finished(source: String) -> void:
 
 	_sync_atmosphere(true)
 	_update_rain_particles()
+	_update_storm_spindrift(0.0)
 	_sync_far_island_detail_culling()
 
 
@@ -1269,6 +1294,7 @@ func _return_to_main_menu() -> void:
 	_hud.set_hud_mode("title")
 	_activate_title_scenic_camera(true)
 	_sync_atmosphere(true)
+	_update_storm_spindrift(0.0)
 	_sync_far_island_detail_culling()
 	if _title_screen != null and _title_screen.has_method("reopen_main_menu"):
 		_title_screen.reopen_main_menu()
@@ -1395,6 +1421,7 @@ func _reset_world_for_new_game() -> void:
 			_living_ai.call("apply_schedule_for_hour", 6.75, true)
 	_sync_atmosphere(true)
 	_update_rain_particles()
+	_update_storm_spindrift(0.0)
 	_sync_far_island_detail_culling()
 
 
@@ -1566,6 +1593,7 @@ func _on_interior_entered(building_id: String, _room_node: Node3D, _slots: Array
 		_door_markers_mm.visible = false
 	if GameState.cinematic_playing:
 		_update_rain_particles()
+		_update_storm_spindrift(0.0)
 		return
 	if _active_aerial_mode == "drone":
 		exit_active_aerial_mode(true)
@@ -1590,6 +1618,7 @@ func _on_interior_entered(building_id: String, _room_node: Node3D, _slots: Array
 	if _player != null:
 		_player.suppress_weather_hotkey_g = false
 	_update_rain_particles()
+	_update_storm_spindrift(0.0)
 	_scan_timer = PROXIMITY_SCAN_INTERVAL
 	_scan_nearby_interactables()
 
@@ -1620,6 +1649,7 @@ func _on_interior_exited(_building_id: String) -> void:
 	if GameState.cinematic_playing:
 		_sync_atmosphere(true)
 		_update_rain_particles()
+		_update_storm_spindrift(0.0)
 		_apply_detail_cull_state()
 		_sync_far_island_detail_culling()
 		if _door_markers_mm != null and is_instance_valid(_door_markers_mm):
@@ -1652,6 +1682,7 @@ func _on_interior_exited(_building_id: String) -> void:
 		_player.suppress_weather_hotkey_g = false
 	_sync_atmosphere(true)
 	_update_rain_particles()
+	_update_storm_spindrift(0.0)
 	_apply_detail_cull_state()
 	_sync_far_island_detail_culling()
 	if _rainbow_mesh != null and IslandLifeEvents != null:
@@ -1805,6 +1836,7 @@ func _process(delta: float) -> void:
 		_title_scenic_cam.rotation = Vector3(_title_cam_base_pitch, _title_cam_base_yaw + sway_rad, 0.0)
 	_sync_atmosphere()
 	_update_rain_particles()
+	_update_storm_spindrift(delta)
 	_far_cull_accum += delta
 	if _far_cull_accum >= 0.35:
 		_far_cull_accum = 0.0
@@ -3529,6 +3561,7 @@ func _return_to_kilo636_exterior(immediate: bool = false) -> void:
 		_sub_hud.show_for_submarine(_ssn189)
 		_sync_atmosphere(true)
 		_update_rain_particles()
+		_update_storm_spindrift(0.0)
 		_apply_detail_cull_state()
 		_sync_far_island_detail_culling()
 	await InteriorManager.exit_to_vehicle_with_swap(on_black, immediate)
@@ -3813,6 +3846,7 @@ func _on_sub_handover_to_xo() -> void:
 		_sync_far_island_detail_culling()
 		_sync_atmosphere(true)
 		_update_rain_particles()
+		_update_storm_spindrift(0.0)
 		_scan_nearby_interactables()
 		_ssn189.start_autopilot_patrol()
 		if _hud != null:
@@ -3895,6 +3929,7 @@ func _enter_uav01_pilot_mode(ctx: Dictionary) -> bool:
 	_active_aerial_mode = "uav"
 	_sync_atmosphere(true)
 	_update_rain_particles()
+	_update_storm_spindrift(0.0)
 	if _hud != null:
 		_hud.set_hud_mode("uav")
 	if _uav_hud != null:
@@ -3945,6 +3980,7 @@ func _exit_uav01_pilot_mode(silent: bool = false) -> void:
 	GameState.has_interact_prompt = false
 	_sync_atmosphere(true)
 	_update_rain_particles()
+	_update_storm_spindrift(0.0)
 	_scan_timer = PROXIMITY_SCAN_INTERVAL
 	_scan_nearby_interactables()
 
@@ -4629,6 +4665,7 @@ func _enter_aircraft_observer_mode(aircraft_id: String) -> bool:
 	_refresh_aircraft_observer_hud()
 	_sync_atmosphere(true)
 	_update_rain_particles()
+	_update_storm_spindrift(0.0)
 
 	if _hud != null:
 		var cs := "C-295 AEW&C 8904" if aid == "c295_aewc" else "C-295M 8901"
@@ -4741,6 +4778,7 @@ func _exit_aircraft_observer_mode(silent: bool = false) -> void:
 	GameState.has_interact_prompt = false
 	_sync_atmosphere(true)
 	_update_rain_particles()
+	_update_storm_spindrift(0.0)
 	_sync_far_island_detail_culling()
 	if _active_vehicle == null:
 		_scan_timer = PROXIMITY_SCAN_INTERVAL
@@ -5110,6 +5148,7 @@ func _on_exercise_camera_changed(active: bool) -> void:
 		_refresh_exercise_cam_hud()
 		_sync_atmosphere(true)
 		_update_rain_particles()
+		_update_storm_spindrift(0.0)
 		return
 
 	# Deactivating Exercise Observer Camera
@@ -5195,6 +5234,7 @@ func _on_exercise_camera_changed(active: bool) -> void:
 	GameState.has_interact_prompt = false
 	_sync_atmosphere(true)
 	_update_rain_particles()
+	_update_storm_spindrift(0.0)
 	_sync_far_island_detail_culling()
 	if _active_vehicle == null:
 		_scan_timer = PROXIMITY_SCAN_INTERVAL
@@ -5413,6 +5453,7 @@ func _close_hq179_cic_live_cam_if_active() -> void:
 		if is_inside_tree():
 			_sync_atmosphere(true)
 			_update_rain_particles()
+			_update_storm_spindrift(0.0)
 
 
 func _on_hq179_enter_interior_requested() -> void:
@@ -5516,6 +5557,7 @@ func _exit_hq179_interior(return_spot: String = "bridge", immediate: bool = fals
 			_hud.set_hud_mode("onboard_walk")
 		_sync_atmosphere(true)
 		_update_rain_particles()
+		_update_storm_spindrift(0.0)
 		_apply_detail_cull_state()
 		_sync_far_island_detail_culling()
 	await InteriorManager.exit_to_vehicle_with_swap(on_black, immediate)
@@ -5648,6 +5690,7 @@ func _on_defense_live_cam_entered(_system_type: String, _cam_mode: int) -> void:
 			cam.make_current()
 	_sync_atmosphere(true)
 	_update_rain_particles()
+	_update_storm_spindrift(0.0)
 
 
 func _on_defense_live_cam_exited() -> void:
@@ -5677,6 +5720,7 @@ func _on_defense_live_cam_exited() -> void:
 	GameState.has_interact_prompt = false
 	_sync_atmosphere(true)
 	_update_rain_particles()
+	_update_storm_spindrift(0.0)
 	_scan_timer = PROXIMITY_SCAN_INTERVAL
 	_scan_nearby_interactables()
 
@@ -6071,4 +6115,164 @@ func _update_rain_particles() -> void:
 			pmat.initial_velocity_max = 30.0 + wind * 7.5
 		_rain_particles.global_position = cam.global_position + Vector3(-slant_x * 6.0, 14.0, -slant_z * 6.0)
 		_rain_particles.amount_ratio = clampf(GameState.rain_factor, 0.25, 1.0)
+
+
+func _setup_storm_spindrift() -> void:
+	# v7.5.0 Wave 2: Force-9..Force-12 wind-blown ocean spindrift mist (strict 1 DC, 0 dynamic lights, 0 per-frame alloc)
+	var p := GPUParticles3D.new()
+	p.name = "StormSpindriftParticles"
+	p.amount = 48
+	p.lifetime = 1.6
+	p.preprocess = 0.0
+	p.emitting = false
+	p.visible = false
+	p.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	p.visibility_aabb = AABB(Vector3(-42.0, -14.0, -42.0), Vector3(84.0, 28.0, 84.0))
+
+	var pmat := ParticleProcessMaterial.new()
+	pmat.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
+	pmat.emission_box_extents = Vector3(22.0, 2.2, 22.0)
+	pmat.direction = Vector3(0.891, 0.14, 0.454).normalized()
+	pmat.spread = 15.0
+	pmat.initial_velocity_min = 14.0
+	pmat.initial_velocity_max = 22.0
+	pmat.gravity = Vector3(1.8, -1.5, 0.9)
+	pmat.damping_min = 0.7
+	pmat.damping_max = 1.5
+	pmat.angle_min = -180.0
+	pmat.angle_max = 180.0
+	pmat.angular_velocity_min = -18.0
+	pmat.angular_velocity_max = 18.0
+	pmat.scale_min = 3.2
+	pmat.scale_max = 6.2
+
+	var scale_curve := Curve.new()
+	scale_curve.add_point(Vector2(0.0, 0.40))
+	scale_curve.add_point(Vector2(0.45, 0.76))
+	scale_curve.add_point(Vector2(1.0, 1.0))
+	var scale_tex := CurveTexture.new()
+	scale_tex.curve = scale_curve
+	pmat.scale_curve = scale_tex
+
+	var ramp := Gradient.new()
+	ramp.offsets = PackedFloat32Array([0.0, 0.18, 0.58, 1.0])
+	ramp.colors = PackedColorArray([
+		Color(1.0, 1.0, 1.0, 0.0),
+		Color(1.0, 1.0, 1.0, 0.85),
+		Color(1.0, 1.0, 1.0, 0.60),
+		Color(1.0, 1.0, 1.0, 0.0),
+	])
+	var ramp_tex := GradientTexture1D.new()
+	ramp_tex.gradient = ramp
+	pmat.color_ramp = ramp_tex
+	p.process_material = pmat
+
+	var smat := StandardMaterial3D.new()
+	smat.albedo_texture = WorldBuilderUtils.load_tex("ocean_spray_puff.png")
+	smat.albedo_color = Color(0.86, 0.91, 0.95, 0.24)
+	smat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	smat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	smat.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+	smat.billboard_keep_scale = true
+	smat.particles_anim_h_frames = 1
+	smat.particles_anim_v_frames = 1
+	smat.particles_anim_loop = false
+	smat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	smat.vertex_color_use_as_albedo = true
+	smat.render_priority = 2
+
+	var quad := QuadMesh.new()
+	quad.size = Vector2(1.0, 1.0)
+	quad.material = smat
+	p.draw_pass_1 = quad
+
+	add_child(p)
+	_storm_spindrift = p
+	_spindrift_pmat = pmat
+	_spindrift_quad = quad
+	_spindrift_mat = smat
+	_spindrift_fade_timer = 0.0
+
+
+func _update_storm_spindrift(delta: float) -> void:
+	if _storm_spindrift == null or not is_instance_valid(_storm_spindrift):
+		return
+	var is_ext_uav := InteriorManager != null and InteriorManager.is_external_uav_pilot_view_active()
+	var is_in_interior := InteriorManager != null and InteriorManager.is_inside_interior and not is_ext_uav
+	var is_title_open := GameState != null and GameState.title_screen_open
+	var vp := get_viewport()
+	var cam: Camera3D = vp.get_camera_3d() if vp != null else null
+	if is_title_open or is_in_interior or cam == null or GameState == null or OceanPhysics == null:
+		_storm_spindrift.emitting = false
+		_storm_spindrift.visible = false
+		_spindrift_fade_timer = 0.0
+		return
+
+	var cam_pos := cam.global_position
+	var wave_y := OceanPhysics.sample_wave_height(cam_pos.x, cam_pos.z)
+	if cam_pos.y < (wave_y - 0.35):
+		_storm_spindrift.emitting = false
+		_storm_spindrift.visible = false
+		_spindrift_fade_timer = 0.0
+		return
+
+	var island_t := OceanPhysics.get_normalized_island_t(cam_pos.x, cam_pos.z)
+	var outside_island_core := island_t > 0.896
+	var low_over_sea := cam_pos.y < 42.0
+	var heavy_sea := (GameState.wave_height >= 2.2) or (GameState.storm_factor >= 0.45)
+	var active := low_over_sea and outside_island_core and heavy_sea
+
+	if active:
+		if not _storm_spindrift.visible:
+			_storm_spindrift.visible = true
+		if not _storm_spindrift.emitting:
+			_storm_spindrift.emitting = true
+		_spindrift_fade_timer = _storm_spindrift.lifetime + 0.15
+
+		var wdir := OceanPhysics.wind_dir
+		if wdir.length_squared() < 0.0001:
+			wdir = Vector2(0.891, 0.454)
+		_storm_spindrift.global_position = Vector3(
+			cam_pos.x - wdir.x * 7.5,
+			wave_y + 2.5,
+			cam_pos.z - wdir.y * 7.5
+		)
+
+		var wind_str := clampf(GameState.wind_strength, 0.2, 2.5)
+		var spray_vec := Vector3(wdir.x, 0.14, wdir.y) * (10.0 + wind_str * 8.0)
+		var spray_spd := spray_vec.length()
+		if _spindrift_pmat != null and spray_spd > 0.01:
+			_spindrift_pmat.direction = spray_vec / spray_spd
+			_spindrift_pmat.initial_velocity_min = spray_spd * 0.85
+			_spindrift_pmat.initial_velocity_max = spray_spd * 1.18
+			_spindrift_pmat.gravity = Vector3(wdir.x * 2.4, -1.5, wdir.y * 2.4)
+
+		var wave_sev := clampf((GameState.wave_height - 2.2) / (6.65 - 2.2), 0.0, 1.0)
+		var storm_sev := clampf((GameState.storm_factor - 0.45) / 0.55, 0.0, 1.0)
+		var severity := maxf(wave_sev, storm_sev * 0.85)
+		var open_sea_boost := lerpf(0.45, 1.0, smoothstep(0.90, 1.38, island_t))
+		var alt_fade := 1.0 - smoothstep(24.0, 42.0, cam_pos.y)
+		_storm_spindrift.amount_ratio = clampf(lerpf(0.28, 1.0, severity) * open_sea_boost, 0.20, 1.0)
+
+		if _spindrift_mat != null:
+			var df := clampf(GameState.day_factor, 0.0, 1.0)
+			var horiz := GameState.horizon_color
+			var sun_c := GameState.light_color
+			var day_tint := Color(0.86, 0.91, 0.95, 1.0).lerp(sun_c, 0.22).lerp(horiz, 0.28)
+			var night_tint := Color(0.14, 0.20, 0.28, 1.0).lerp(horiz, 0.45)
+			var mist_col := night_tint.lerp(day_tint, df)
+			var mist_alpha := lerpf(0.12, 0.34, severity) * lerpf(0.55, 1.0, df) * open_sea_boost * alt_fade
+			_spindrift_mat.albedo_color = Color(mist_col.r, mist_col.g, mist_col.b, clampf(mist_alpha, 0.0, 0.42))
+	else:
+		if _storm_spindrift.emitting:
+			_storm_spindrift.emitting = false
+		if delta <= 0.0:
+			_spindrift_fade_timer = 0.0
+			_storm_spindrift.visible = false
+		elif _spindrift_fade_timer > 0.0:
+			_spindrift_fade_timer = maxf(0.0, _spindrift_fade_timer - delta)
+			if _spindrift_fade_timer <= 0.0:
+				_storm_spindrift.visible = false
+		elif _storm_spindrift.visible:
+			_storm_spindrift.visible = false
 

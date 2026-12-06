@@ -13,6 +13,7 @@ class_name CQBoat
 signal boat_announcement(msg: String)
 signal gps_pin_needed()
 
+const ShipBowWaveVFXScript := preload("res://scenes/vehicles/ship_bow_wave_vfx.gd")
 const BERTH_POS := Vector3(106.0, 0.0, -17.6)
 const BERTH_YAW: float = -PI * 0.25
 const PIER_INTERACT_POS := Vector3(106.0, 2.85, -9.5)
@@ -109,13 +110,12 @@ var _stbd_engine: Node3D = null
 var _port_prop: Node3D = null
 var _stbd_prop: Node3D = null
 var _curved_wake: CurvedWakeTrail = null
+var _bow_wave_vfx: ShipBowWaveVFX = null
 var _roostertail_mi: MeshInstance3D = null
 var _roostertail_mesh: ArrayMesh = null
 var _roostertail_shader: Shader = null
 var _roostertail_mat: ShaderMaterial = null
 var _bow_spray_mat: StandardMaterial3D = null
-var _bow_spray_l: MeshInstance3D = null
-var _bow_spray_r: MeshInstance3D = null
 var _bow_spray_particles_l: GPUParticles3D = null
 var _bow_spray_particles_r: GPUParticles3D = null
 var _dash_gauge_mat: StandardMaterial3D = null
@@ -354,42 +354,33 @@ func _build_dynamic_wake_meshes() -> void:
 	_curved_wake = CurvedWakeTrail.new()
 	_curved_wake.name = "CQ01CurvedWake"
 	_curved_wake.configure(1.35, 4.6, 1.4, 7.5)
+	_curved_wake.set_visibility_range(440.0)
 	add_child(_curved_wake)
 
 	# 2. Compact High-Speed Roostertail Water Plume behind twin outboards (1 DC, pure-ALU unshaded, hidden when idle)
 	_build_roostertail_plume()
 
-	# 3. Dynamic bow spray sheets flaring off the chine at speed (soft lacy foam texture, hidden when moored/idle)
+	# 3. Fast-Planing 3D Bow Wave Mustache + Hull Collars + 2-Tier Spray (attached to pitched/rolled _hull_root!)
+	# Supersedes legacy flat bow spray quads (saves 2 DCs!)
+	_bow_wave_vfx = ShipBowWaveVFXScript.new()
+	_bow_wave_vfx.name = "CQ01BowWaveVFX"
+	_bow_wave_vfx.configure(8.5, 1.40, -4.25, 0.08, false, 0.52)
+	_bow_wave_vfx.set_visibility_range(340.0, 280.0)
+	_hull_root.add_child(_bow_wave_vfx)
+
+	# 4. Shared Soft Ocean Spray Material (ocean_spray_puff.png + day/night tint modulation) for chine-slam plumes
 	_bow_spray_mat = StandardMaterial3D.new()
-	_bow_spray_mat.albedo_color = Color(0.96, 0.99, 1.0, 0.0)
-	_bow_spray_mat.albedo_texture = WorldBuilderUtils.load_tex("wake_v_foam.png")
-	_bow_spray_mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+	_bow_spray_mat.albedo_color = Color(0.95, 0.98, 1.0, 0.72)
+	var spray_tex: Texture2D = WorldBuilderUtils.load_tex("ocean_spray_puff.png")
+	_bow_spray_mat.albedo_texture = spray_tex if spray_tex != null else WorldBuilderUtils.get_soft_particle_tex()
+	_bow_spray_mat.vertex_color_use_as_albedo = true
 	_bow_spray_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	_bow_spray_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	_bow_spray_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
-	_bow_spray_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	_bow_spray_mat.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+	_bow_spray_mat.render_priority = 2
 
-	var spray_mesh := QuadMesh.new()
-	spray_mesh.size = Vector2(2.6, 0.95)
-	spray_mesh.material = _bow_spray_mat
-
-	_bow_spray_l = MeshInstance3D.new()
-	_bow_spray_l.mesh = spray_mesh
-	_bow_spray_l.position = Vector3(-1.55, 0.42, -2.55)
-	_bow_spray_l.rotation = Vector3(0.25, -1.18, 0.35)
-	_bow_spray_l.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	_bow_spray_l.visible = false
-	_hull_root.add_child(_bow_spray_l)
-
-	_bow_spray_r = MeshInstance3D.new()
-	_bow_spray_r.mesh = spray_mesh
-	_bow_spray_r.position = Vector3(1.55, 0.42, -2.55)
-	_bow_spray_r.rotation = Vector3(0.25, 1.18, -0.35)
-	_bow_spray_r.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	_bow_spray_r.visible = false
-	_hull_root.add_child(_bow_spray_r)
-
-	# 4. Bow Foam Spray GPUParticles3D (30 + 30 = 60 <= 64 particles total, hidden when idle/moored!)
+	# Chine-slam burst emitters (18 + 18 = 36 particles, active ONLY on heavy chop/landing slap -> zero steady-state double spray!)
 	_bow_spray_particles_l = _create_bow_spray_emitter("BowSprayParticlesL", Vector3(-1.35, 0.42, -3.15), -1.0)
 	_bow_spray_particles_r = _create_bow_spray_emitter("BowSprayParticlesR", Vector3( 1.35, 0.42, -3.15),  1.0)
 
@@ -523,11 +514,12 @@ func _create_bow_spray_emitter(node_name: String, local_pos: Vector3, side_sign:
 	var gp := GPUParticles3D.new()
 	gp.name = node_name
 	gp.position = local_pos
-	gp.amount = 30
+	gp.amount = 18
 	gp.lifetime = 0.65
 	gp.emitting = false
 	gp.visible = false
 	gp.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	gp.visibility_range_end = 260.0
 	gp.visibility_aabb = AABB(Vector3(-4.5, -2.0, -4.5), Vector3(9.0, 6.0, 9.0))
 
 	var pmat := ParticleProcessMaterial.new()
@@ -538,8 +530,8 @@ func _create_bow_spray_emitter(node_name: String, local_pos: Vector3, side_sign:
 	pmat.initial_velocity_min = 2.6
 	pmat.initial_velocity_max = 5.4
 	pmat.gravity = Vector3(0.0, -9.2, 0.0)
-	pmat.scale_min = 0.28
-	pmat.scale_max = 0.72
+	pmat.scale_min = 0.30
+	pmat.scale_max = 0.76
 	var ramp := Gradient.new()
 	ramp.offsets = PackedFloat32Array([0.0, 0.18, 0.72, 1.0])
 	ramp.colors = PackedColorArray([
@@ -554,16 +546,8 @@ func _create_bow_spray_emitter(node_name: String, local_pos: Vector3, side_sign:
 	gp.process_material = pmat
 
 	var q := QuadMesh.new()
-	q.size = Vector2(0.55, 0.55)
-	var smat := StandardMaterial3D.new()
-	smat.albedo_color = Color(0.95, 0.98, 1.0, 0.72)
-	smat.albedo_texture = WorldBuilderUtils.get_soft_particle_tex()
-	smat.vertex_color_use_as_albedo = true
-	smat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	smat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	smat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
-	smat.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
-	q.material = smat
+	q.size = Vector2(0.60, 0.60)
+	q.material = _bow_spray_mat
 	gp.draw_pass_1 = q
 	_hull_root.add_child(gp)
 	return gp
@@ -580,6 +564,8 @@ func _exit_tree() -> void:
 	if _bow_spray_particles_r != null and is_instance_valid(_bow_spray_particles_r):
 		_bow_spray_particles_r.emitting = false
 		_bow_spray_particles_r.visible = false
+	if _bow_wave_vfx != null and is_instance_valid(_bow_wave_vfx):
+		_bow_wave_vfx.reset_vfx()
 	if _curved_wake != null and is_instance_valid(_curved_wake):
 		_curved_wake.clear_trail()
 	if _roostertail_mi != null and is_instance_valid(_roostertail_mi):
@@ -588,16 +574,17 @@ func _exit_tree() -> void:
 		_roostertail_mi.material_override = null
 	if _roostertail_mesh != null:
 		_roostertail_mesh.clear_surfaces()
+	if _bow_spray_mat != null:
+		_bow_spray_mat.albedo_texture = null
 	_hydro = null
 	_curved_wake = null
+	_bow_wave_vfx = null
 	_roostertail_mi = null
 	_roostertail_mesh = null
 	_roostertail_mat = null
 	_roostertail_shader = null
 	_bow_spray_mat = null
 	_telemetry_dict.clear()
-	_bow_spray_l = null
-	_bow_spray_r = null
 	_bow_spray_particles_l = null
 	_bow_spray_particles_r = null
 	_beacon_mat = null
@@ -721,6 +708,8 @@ func _physics_process(delta: float) -> void:
 			_cam_follow_yaw = _yaw
 			if _curved_wake != null and is_instance_valid(_curved_wake):
 				_curved_wake.clear_trail()
+			if _bow_wave_vfx != null and is_instance_valid(_bow_wave_vfx):
+				_bow_wave_vfx.reset_vfx()
 
 	var throttle := 0.0
 	var steer_in := 0.0
@@ -1192,6 +1181,7 @@ func _sync_buoyancy_and_wake(delta: float) -> void:
 		_hull_root.rotation.z = _roll_rad
 
 	# Persistent world-space curved wake trail (1 DC when moving, 0 DC when moored)
+	var drift_rad: float = _hydro.drift_angle_rad if _hydro != null else 0.0
 	var prop_wash_pwr := maxf(_hydro.prop_wash_strength if _hydro != null else 0.0, absf(_active_throttle))
 	if _curved_wake != null and is_instance_valid(_curved_wake):
 		if moored_idle:
@@ -1199,20 +1189,34 @@ func _sync_buoyancy_and_wake(delta: float) -> void:
 				_curved_wake.clear_trail()
 		else:
 			var stern_world_xz := Vector2(wx - fwd2.x * 4.5, wz - fwd2.y * 4.5)
-			var drift_rad: float = _hydro.drift_angle_rad if _hydro != null else 0.0
 			_curved_wake.update_trail(dt, stern_world_xz, fwd2, right2, _speed_mps, drift_rad, prop_wash_pwr, true)
 
-	# Scale GPUParticles3D side/bow spray strongly by speed x wave height + crest landing splash (zero alloc!)
+	# Fast-planing 3D Bow Wave Mustache + Hull Collars + 2-Tier Spray (0 DC when moored/stopped!)
 	var landing_slap := maxf(0.0, -_heave_vel) * 0.24 * speed_norm
-	var spray_intensity := clampf(speed_norm * (0.38 + wave_h * 0.68) + landing_slap + _head_sea_chop * 0.55, 0.0, 1.40)
-	var spray_on := (not moored_idle) and speed_norm > 0.15 and spray_intensity > 0.12
+	if _bow_wave_vfx != null and is_instance_valid(_bow_wave_vfx):
+		var slam_strength := clampf(landing_slap * 1.35 + _head_sea_chop * 0.85 + speed_norm * maxf(0.0, wave_h - 0.55) * 0.30, 0.0, 1.8)
+		_bow_wave_vfx.update_vfx(dt, _speed_mps, drift_rad, slam_strength, not moored_idle)
+
+	# Chine-slam burst GPUParticles3D (ocean_spray_puff.png + day/night tint; fires ONLY on chop/landing slap -> zero redundant calm double spray!)
+	var spray_intensity := clampf(speed_norm * (0.28 + wave_h * 0.62) + landing_slap * 1.25 + _head_sea_chop * 0.72, 0.0, 1.40)
+	var spray_on := (not moored_idle) and speed_norm > 0.35 and (landing_slap > 0.16 or _head_sea_chop > 0.16)
 	if spray_on:
 		_bow_spray_vis_timer = 0.72
 	elif _bow_spray_vis_timer > 0.0:
 		_bow_spray_vis_timer = maxf(0.0, _bow_spray_vis_timer - dt)
 	var spray_vis := (not moored_idle) and (spray_on or _bow_spray_vis_timer > 0.0)
-	var spray_ratio := clampf(spray_intensity, 0.22, 1.0)
-	var spray_spd := lerpf(0.85, 1.85, clampf(spray_intensity / 1.35, 0.0, 1.0))
+	if spray_vis and _bow_spray_mat != null:
+		var day_f: float = clampf(float(_game_state.day_factor), 0.0, 1.0) if _game_state != null else 0.85
+		var lc: Color = _game_state.light_color if _game_state != null else Color(1.0, 0.92, 0.78)
+		var hc: Color = _game_state.horizon_color if _game_state != null else Color(0.48, 0.68, 0.84)
+		var storm_f: float = clampf(float(_game_state.storm_factor), 0.0, 1.0) if _game_state != null else 0.0
+		var storm_mul := lerpf(1.0, 0.86, storm_f)
+		var tr := lerpf(clampf(0.18 + hc.r * 0.65, 0.14, 0.32), lerpf(0.95, lc.r, 0.48), day_f) * storm_mul
+		var tg := lerpf(clampf(0.24 + hc.g * 0.65, 0.20, 0.40), lerpf(0.97, lc.g, 0.48), day_f) * storm_mul
+		var tb := lerpf(clampf(0.34 + hc.b * 0.65, 0.28, 0.52), lerpf(0.98, lc.b, 0.48), day_f) * storm_mul
+		_bow_spray_mat.albedo_color = Color(tr, tg, tb, lerpf(0.44, 0.78, day_f))
+	var spray_ratio := clampf(spray_intensity, 0.25, 1.0)
+	var spray_spd := lerpf(0.90, 1.90, clampf(spray_intensity / 1.35, 0.0, 1.0))
 	if _bow_spray_particles_l != null:
 		_bow_spray_particles_l.visible = spray_vis
 		_bow_spray_particles_l.emitting = spray_on
@@ -1279,10 +1283,8 @@ func _update_animated_parts(delta: float) -> void:
 		_stbd_prop.rotation.z = -_prop_spin_rad  # counter-rotating twin outboards!
 
 	# 5. Compact high-speed roostertail plume behind twin outboards (1 DC active, 0 DC when idle/moored/reversing)
-	var spd_ratio := clampf(absf(_speed_mps) / MAX_FORWARD_MPS, 0.0, 1.0)
 	var fwd_ratio := clampf(_speed_mps / MAX_FORWARD_MPS, 0.0, 1.0)
 	var prop_wash_pwr := maxf(_hydro.prop_wash_strength if _hydro != null else 0.0, absf(_active_throttle))
-	var wave_h_vis: float = float(_game_state.wave_height) if _game_state != null else 0.62
 	if _roostertail_mi != null and _roostertail_mat != null:
 		var target_rt := 0.0
 		if not _moored_idle and _speed_mps > -0.25:
@@ -1299,17 +1301,6 @@ func _update_animated_parts(delta: float) -> void:
 			_roostertail_mi.scale = Vector3(rt_w, rt_h, rt_l)
 			_roostertail_mat.set_shader_parameter(PARAM_RT_INTENSITY, _roostertail_intensity)
 			_roostertail_mat.set_shader_parameter(PARAM_RT_SCROLL, _roostertail_scroll)
-
-	# 6. Dynamic wave-scaled bow spray chine sheets (hidden when moored/idle)
-	var spray_s := 0.0 if _moored_idle else clampf((spd_ratio - 0.15) * (1.10 + clampf(wave_h_vis * 0.24, 0.0, 0.55)), 0.0, 1.45)
-	if _bow_spray_mat != null:
-		_bow_spray_mat.albedo_color.a = clampf(spd_ratio * 0.68, 0.0, 0.68) if spray_s > 0.05 else 0.0
-	if _bow_spray_l != null:
-		_bow_spray_l.visible = spray_s > 0.05
-		_bow_spray_l.scale = Vector3(spray_s, spray_s, 1.0)
-	if _bow_spray_r != null:
-		_bow_spray_r.visible = spray_s > 0.05
-		_bow_spray_r.scale = Vector3(spray_s, spray_s, 1.0)
 
 
 func _update_cameras(delta: float) -> void:
@@ -1585,9 +1576,18 @@ func trigger_action(action_id: String) -> void:
 					_hydro.reset_motion(false)
 				if _curved_wake != null and is_instance_valid(_curved_wake):
 					_curved_wake.clear_trail()
+				if _bow_wave_vfx != null and is_instance_valid(_bow_wave_vfx):
+					_bow_wave_vfx.reset_vfx()
 				if _roostertail_mi != null:
 					_roostertail_mi.visible = false
 				_roostertail_intensity = 0.0
+				_bow_spray_vis_timer = 0.0
+				if _bow_spray_particles_l != null:
+					_bow_spray_particles_l.emitting = false
+					_bow_spray_particles_l.visible = false
+				if _bow_spray_particles_r != null:
+					_bow_spray_particles_r.emitting = false
+					_bow_spray_particles_r.visible = false
 				if _game_state != null:
 					_game_state.aux_pos = Vector2(BERTH_POS.x, BERTH_POS.z)
 					_game_state.aux_dir = Vector2(-sin(BERTH_YAW), -cos(BERTH_YAW)).normalized()
@@ -1654,14 +1654,12 @@ func restore_save_state(data: Dictionary = {}) -> void:
 		_hydro.reset_motion(false)
 	if _curved_wake != null and is_instance_valid(_curved_wake):
 		_curved_wake.clear_trail()
+	if _bow_wave_vfx != null and is_instance_valid(_bow_wave_vfx):
+		_bow_wave_vfx.reset_vfx()
 	if _roostertail_mi != null and is_instance_valid(_roostertail_mi):
 		_roostertail_mi.visible = false
 	if _roostertail_mat != null:
 		_roostertail_mat.set_shader_parameter(PARAM_RT_INTENSITY, 0.0)
-	if _bow_spray_l != null and is_instance_valid(_bow_spray_l):
-		_bow_spray_l.visible = false
-	if _bow_spray_r != null and is_instance_valid(_bow_spray_r):
-		_bow_spray_r.visible = false
 	if _bow_spray_particles_l != null and is_instance_valid(_bow_spray_particles_l):
 		_bow_spray_particles_l.emitting = false
 		_bow_spray_particles_l.visible = false
@@ -1678,3 +1676,11 @@ func restore_save_state(data: Dictionary = {}) -> void:
 		_game_state.aux_pos = Vector2(global_position.x, global_position.z)
 		_game_state.aux_dir = Vector2(-sin(_yaw), -cos(_yaw)).normalized()
 		_game_state.aux_speed = 0.0
+
+
+func import_save_dict(data: Dictionary) -> void:
+	restore_save_state(data)
+
+
+func reset_for_session() -> void:
+	restore_save_state({})
