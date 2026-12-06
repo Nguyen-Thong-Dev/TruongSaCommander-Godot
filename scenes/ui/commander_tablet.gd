@@ -168,6 +168,7 @@ class ArchipelagoMapCanvas extends Control:
 	var _fishing_town_ref: Node = null
 	var _fleet_cmd_ref: Node = null
 	var _exercise_dir_ref: Node = null
+	var _jeep_ref: Node3D = null
 	var _ellipse_fill: PackedVector2Array = PackedVector2Array()
 	var _ellipse_ring: PackedVector2Array = PackedVector2Array()
 	var _island_poly: PackedVector2Array = PackedVector2Array()
@@ -185,6 +186,7 @@ class ArchipelagoMapCanvas extends Control:
 		_fishing_town_ref = null
 		_fleet_cmd_ref = null
 		_exercise_dir_ref = null
+		_jeep_ref = null
 		_ellipse_fill.clear()
 		_ellipse_ring.clear()
 		_island_poly.clear()
@@ -310,6 +312,37 @@ class ArchipelagoMapCanvas extends Control:
 			queue_redraw()
 			accept_event()
 
+	func _get_live_jeep() -> Node3D:
+		if _jeep_ref != null and is_instance_valid(_jeep_ref):
+			return _jeep_ref
+		var tree := get_tree()
+		if tree != null:
+			var cur_scene := tree.current_scene
+			if cur_scene != null:
+				var jn := cur_scene.get_node_or_null("CommanderJeep") as Node3D
+				if jn != null and is_instance_valid(jn):
+					_jeep_ref = jn
+					return _jeep_ref
+			for v in tree.get_nodes_in_group("interactable_vehicles"):
+				if v is Node3D and is_instance_valid(v) and (v is CommanderJeep or v.name == "CommanderJeep"):
+					_jeep_ref = v as Node3D
+					return _jeep_ref
+		return null
+
+	func _get_poi_live_pos(poi: Dictionary) -> Vector3:
+		if str(poi.get("id", "")) == "jeep":
+			var jeep := _get_live_jeep()
+			if jeep != null and jeep.global_position.is_finite():
+				return jeep.global_position
+		return poi["pos"] as Vector3
+
+	func _get_poi_live_yaw(poi: Dictionary) -> float:
+		if str(poi.get("id", "")) == "jeep":
+			var jeep := _get_live_jeep()
+			if jeep != null and jeep.global_transform.basis.is_finite():
+				return jeep.global_rotation.y
+		return float(poi.get("yaw", 0.0))
+
 	func _handle_tap(tap_pos: Vector2) -> void:
 		if tap_mode != "personal":
 			var tap_world := _screen_to_world(tap_pos)
@@ -319,7 +352,7 @@ class ArchipelagoMapCanvas extends Control:
 		var best_poi: Dictionary = {}
 		var best_d := 36.0
 		for poi in MAP_POIS:
-			var wp: Vector3 = poi["pos"]
+			var wp := _get_poi_live_pos(poi)
 			var sp := _world_to_screen(wp.x, wp.z)
 			var d := sp.distance_to(tap_pos)
 			if d < best_d:
@@ -335,6 +368,10 @@ class ArchipelagoMapCanvas extends Control:
 				"yaw": 0.0,
 				"tp": false,
 			}
+		elif str(best_poi.get("id", "")) == "jeep":
+			best_poi = best_poi.duplicate()
+			best_poi["pos"] = _get_poi_live_pos(best_poi)
+			best_poi["yaw"] = _get_poi_live_yaw(best_poi)
 		selected_poi = best_poi
 		poi_selected.emit(best_poi)
 		queue_redraw()
@@ -774,9 +811,10 @@ class ArchipelagoMapCanvas extends Control:
 		# 4C. Live-Fire Exercise Active Tactical Targets (Triangle=AIR, Diamond=SEA, Crosshair Square=SHORE)
 		_draw_exercise_targets(ex_bda, font)
 
-		# 5. Landmark POIs (Vector UIIcons + clean labels)
+		# 5. Landmark POIs (Vector UIIcons + clean labels; live tracking for CommanderJeep UAZ-469!)
 		for poi in MAP_POIS:
-			var wp: Vector3 = poi["pos"]
+			var pid := str(poi["id"])
+			var wp := _get_poi_live_pos(poi)
 			var sp := _world_to_screen(wp.x, wp.z)
 			if not Rect2(Vector2(-30, -30), size + Vector2(60, 60)).has_point(sp):
 				continue
@@ -785,12 +823,13 @@ class ArchipelagoMapCanvas extends Control:
 			var rad := 9.0 if is_sel else 7.5
 			draw_circle(sp, rad, Color(0.02, 0.08, 0.16, 0.90))
 			draw_arc(sp, rad, 0.0, TAU, 18, pcol, 1.4 if is_sel else 1.1, true)
+			if pid == "jeep":
+				draw_arc(sp, rad + 3.0, 0.0, TAU, 18, Color(pcol.r, pcol.g, pcol.b, 0.50), 1.2, true)
 			if UIIcons != null:
 				var isz := 14.0 if is_sel else 12.0
 				draw_texture_rect(UIIcons.get_icon(str(poi["icon"]), pcol), Rect2(sp - Vector2(isz * 0.5, isz * 0.5), Vector2(isz, isz)), false)
 			if is_sel:
 				draw_arc(sp, 13.0, 0.0, TAU, 24, Color(1.0, 0.95, 0.45), 2.2, true)
-			var pid := str(poi["id"])
 			var skip_dup_ship_lbl := (
 				(pid == "csb8002" and csb_pos.distance_to(Vector2(wp.x, wp.z)) < 45.0)
 				or (pid == "hq179_pier" and hq179_pos.distance_to(Vector2(wp.x, wp.z)) < 45.0)
@@ -815,6 +854,7 @@ var _tab_pages: Array[Control] = []
 var _active_tab: int = 0
 var _is_ultra_compact: bool = false
 var _player_ref: Node3D = null
+var _jeep_ref: Node3D = null
 var _fleet_cmd_ref: Node = null
 var _exercise_dir_ref: Node = null
 
@@ -987,6 +1027,7 @@ func _exit_tree() -> void:
 	_fleet_cmd_ref = null
 	_exercise_dir_ref = null
 	_player_ref = null
+	_jeep_ref = null
 	_map_target_btns.clear()
 	_fc_formation_btns.clear()
 	_fc_roe_btns.clear()
@@ -1459,7 +1500,13 @@ func _on_pin_selected_poi() -> void:
 	if _selected_poi.is_empty():
 		return
 	var nm := str(_selected_poi["name"])
-	GameState.set_gps_pin(nm, _selected_poi["pos"] as Vector3, str(_selected_poi.get("icon", "gps")))
+	var pin_pos := _selected_poi["pos"] as Vector3
+	if str(_selected_poi.get("id", "")) == "jeep":
+		var live_jeep := _get_live_jeep()
+		if live_jeep != null and live_jeep.global_position.is_finite():
+			pin_pos = live_jeep.global_position
+			_selected_poi["pos"] = pin_pos
+	GameState.set_gps_pin(nm, pin_pos, str(_selected_poi.get("icon", "gps")))
 	if _lbl_map_sel != null and _lbl_map_sel.text.find("Chạy GPS") == -1:
 		_lbl_map_sel.text = "Đã ghim GPS: %s" % nm
 	_map_canvas.queue_redraw()
@@ -1476,6 +1523,21 @@ func _on_fast_travel_selected_poi() -> void:
 	var wp: Vector3 = _selected_poi["pos"]
 	var yaw: float = float(_selected_poi.get("yaw", 0.0))
 	var nm: String = str(_selected_poi.get("name", ""))
+	if str(_selected_poi.get("id", "")) == "jeep":
+		var live_jeep := _get_live_jeep()
+		if live_jeep != null and live_jeep.global_position.is_finite():
+			if live_jeep.has_method("get_safe_fast_travel_pos"):
+				wp = live_jeep.call("get_safe_fast_travel_pos") as Vector3
+			else:
+				wp = live_jeep.global_position + Vector3(2.4, 0.25, 0.0)
+			if not wp.is_finite():
+				wp = live_jeep.global_position + Vector3(2.4, 0.25, 0.0)
+			var dx_j := live_jeep.global_position.x - wp.x
+			var dz_j := live_jeep.global_position.z - wp.z
+			if dx_j * dx_j + dz_j * dz_j > 0.04:
+				yaw = atan2(-dx_j, -dz_j)
+			elif live_jeep.global_transform.basis.is_finite():
+				yaw = live_jeep.global_rotation.y
 	close_tablet()
 	fast_travel_requested.emit(wp, yaw, nm)
 
@@ -3077,6 +3139,37 @@ func bind_player(player: Node3D) -> void:
 	_player_ref = player
 
 
+func bind_jeep(jeep: Node3D) -> void:
+	_jeep_ref = jeep
+	if _map_canvas != null:
+		_map_canvas._jeep_ref = jeep
+
+
+func _get_live_jeep() -> Node3D:
+	if _jeep_ref != null and is_instance_valid(_jeep_ref):
+		if _map_canvas != null and _map_canvas._jeep_ref != _jeep_ref:
+			_map_canvas._jeep_ref = _jeep_ref
+		return _jeep_ref
+	if _map_canvas != null:
+		var found := _map_canvas._get_live_jeep()
+		if found != null:
+			_jeep_ref = found
+			return _jeep_ref
+	var tree := get_tree()
+	if tree != null:
+		var cur_scene := tree.current_scene
+		if cur_scene != null:
+			var jn := cur_scene.get_node_or_null("CommanderJeep") as Node3D
+			if jn != null and is_instance_valid(jn):
+				bind_jeep(jn)
+				return _jeep_ref
+		for v in tree.get_nodes_in_group("interactable_vehicles"):
+			if v is Node3D and is_instance_valid(v) and (v is CommanderJeep or v.name == "CommanderJeep"):
+				bind_jeep(v as Node3D)
+				return _jeep_ref
+	return null
+
+
 func open_tablet(tab_idx: int = 0) -> void:
 	if GameState.title_screen_open or GameState.cinematic_playing:
 		return
@@ -3126,6 +3219,8 @@ func select_tab(idx: int) -> void:
 			if _map_canvas != null:
 				if _player_ref != null and is_instance_valid(_player_ref):
 					_map_canvas.player_pos = _player_ref.global_position
+				if _jeep_ref != null and is_instance_valid(_jeep_ref):
+					_map_canvas._jeep_ref = _jeep_ref
 				_map_canvas.queue_redraw()
 		1:
 			_cmd_refresh_accum = 0.0

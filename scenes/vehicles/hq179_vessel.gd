@@ -54,20 +54,36 @@ const PARAM_BOIL_STORM_FACTOR: StringName = &"u_storm_factor"
 const HOME_BERTH_POS := Vector3(392.0, 0.0, 62.0)
 const HOME_BERTH_YAW: float = PI
 const PIER_GANGWAY_POS := Vector3(379.5, 2.95, 62.0)
+const PIER_GANGWAY_RADIUS: float = 6.2
 const PIER_EXIT_POS := Vector3(376.5, 3.05, 62.0)
+const SWIM_BOARDING_MIN_DIST_SQ: float = 36.0
 
 const DRAFT_M: float = 4.5
 const HALF_LEN_BUOY: float = 58.0
 const HALF_BEAM_BUOY: float = 7.6
 const WORLD_BOUNDS_LIMIT: float = 6800.0
 const CAMERA_FAR_OUTDOOR: float = 11000.0
-const BRIDGE_HATCH_INTERACT_LOCAL := Vector3(0.0, 12.60, -7.15)
-const BRIDGE_RETURN_LOCAL := Vector3(0.0, 12.60, -7.85)
+const BRIDGE_CAM_LOCAL := Vector3(0.0, 14.28, -9.95)
+const BRIDGE_HATCH_INTERACT_LOCAL := Vector3(0.0, 12.60, -6.70)
+const BRIDGE_RETURN_LOCAL := Vector3(0.0, 12.60, -8.35)
 const DECK_HATCH_INTERACT_LOCAL := Vector3(6.35, 5.40, -6.00)
-const DECK_RETURN_LOCAL := Vector3(6.50, 5.40, -6.00)
+const DECK_RETURN_LOCAL := Vector3(6.55, 5.40, -3.50)
+const GANGWAY_SPAWN_LOCAL := Vector3(6.65, 5.40, 0.00)
+const BOAT_BALCONY_SPAWN_LOCAL := Vector3(-3.92, 5.40, 16.00)
+const HANGAR_INTERACT_OUT_PORT := Vector3(-3.95, 5.40, 48.00)
+const HANGAR_INTERACT_OUT_STBD := Vector3( 3.95, 5.40, 48.00)
+const HANGAR_INTERACT_IN_PORT := Vector3(-3.85, 5.40, 46.50)
+const HANGAR_INTERACT_IN_STBD := Vector3( 3.85, 5.40, 46.50)
+const HANGAR_INTERIOR_HATCH_LOCAL := Vector3(0.0, 5.40, 34.60)
 const DECK_HATCH_PROMPT: String = "[E] Xuống Khoang Nội Thất (CIC · Hầm VLS · Phòng Máy · Phòng Nghỉ)"
+const HANGAR_DOOR_OPEN_PROMPT: String = "[E] Mở Cửa Hầm Trực Thăng"
+const HANGAR_DOOR_CLOSE_PROMPT: String = "[E] Đóng Cửa Hầm Trực Thăng"
+const HANGAR_DOOR_SPEED: float = 0.95
+const HANGAR_DOOR_OPEN_SCALE_Y: float = 0.04
+const HANGAR_DOOR_CLEAR_THRESHOLD: float = 0.92
+const HANGAR_WALKABLE_OPEN_THRESHOLD: float = 0.55
 
-const BOARDING_HALF_X: float = 16.0
+const BOARDING_HALF_X: float = 15.0
 const BOARDING_HALF_Z: float = 69.0
 const BOARDING_MIN_Y: float = -8.0
 
@@ -159,9 +175,17 @@ var _helideck_pad_local: Vector3 = Vector3(0.0, 5.44, 57.0)
 var _hangar_stow_local: Vector3 = Vector3(0.0, 5.44, 40.5)
 var _boat_bay_stow_local: Vector3 = Vector3(-6.40, 5.65, 16.0)
 var _boat_outboard_local: Vector3 = Vector3(-11.40, 5.55, 16.0)
-var _bridge_cam_local: Vector3 = Vector3(0.0, 14.40, -9.80)
+var _bridge_cam_local: Vector3 = BRIDGE_CAM_LOCAL
 var _boat_davit_base_x: float = -5.60
 var _gun130_barrel_base_z: float = -1.70
+
+# Berth Pier Gangway + 6 Mooring Lines (0 DC at sea!) & Sea Boarding Ladder (0 DC unless swimming at sea!)
+var _berth_mooring_root: Node3D = null
+var _berth_mooring_colliders: Array[CollisionShape3D] = []
+var _berth_mooring_visible: bool = false
+var _sea_boarding_ladder: Node3D = null
+var _sea_ladder_visible: bool = false
+var _cached_player: Node3D = null
 
 var _walk_zones: Array[Dictionary] = []
 var _stairs: Array[Dictionary] = []
@@ -227,7 +251,7 @@ var _orbit_pitch: float = 0.24
 var _orbit_dist: float = 104.0
 var _bridge_look_yaw: float = 0.0
 var _bridge_look_pitch: float = -0.04
-var _walk_local_pos: Vector3 = Vector3(0.0, 12.60, -8.50)
+var _walk_local_pos: Vector3 = BRIDGE_RETURN_LOCAL
 var _walk_look_yaw: float = 0.0
 var _walk_look_pitch: float = -0.03
 var _walk_step_timer: float = 0.0
@@ -270,7 +294,8 @@ var _patrol_loop: PackedVector2Array = PackedVector2Array([
 var _patrol_idx: int = 0
 
 # Door / bay smooth animation states (0.0 closed .. 1.0 open/deployed)
-var _hangar_open_target: float = 0.0
+var _hangar_door_manual_open: bool = false
+var _hangar_door_heli_req: bool = false
 var _hangar_open_curr: float = 0.0
 var _boat_bay_open_target: float = 0.0
 var _boat_bay_open_curr: float = 0.0
@@ -468,6 +493,10 @@ func _exit_tree() -> void:
 	_cached_c4isr = null
 	_cached_ocean_world = null
 	_cached_exercise_dir = null
+	_berth_mooring_colliders.clear()
+	_berth_mooring_root = null
+	_sea_boarding_ladder = null
+	_cached_player = null
 	_player_ref = null
 	_ship_boat = null
 	_ka27_heli = null
@@ -573,6 +602,8 @@ func _build_visual_hierarchy() -> void:
 		_boat_outboard_local = parts["boat_outboard_local"] as Vector3
 	if parts.has("bridge_cam_local") and parts["bridge_cam_local"] is Vector3:
 		_bridge_cam_local = parts["bridge_cam_local"] as Vector3
+	else:
+		_bridge_cam_local = BRIDGE_CAM_LOCAL
 	var wz_v: Variant = parts.get("walk_zones", [])
 	if wz_v is Array:
 		for d: Variant in wz_v:
@@ -600,12 +631,85 @@ func _build_visual_hierarchy() -> void:
 	_redut_lid_angles.fill(0.0)
 
 	_refine_walkable_layout()
+	_build_boarding_attachments()
+
+
+func _build_boarding_attachments() -> void:
+	# 1. Pier Gangway + 6 Mooring Lines (<= 1 DC ONLY when berthed, 0 DC at sea!)
+	_berth_mooring_colliders.clear()
+	var rig_v: Node3D = HQ179ModelBuilderScript.build_berth_mooring_and_gangway(HOME_BERTH_POS, HOME_BERTH_YAW)
+	if rig_v != null:
+		_berth_mooring_root = rig_v
+		add_child(_berth_mooring_root)
+		_berth_mooring_root.top_level = true
+		_berth_mooring_root.global_position = Vector3.ZERO
+		_berth_mooring_root.global_rotation = Vector3.ZERO
+		_collect_collision_shapes(_berth_mooring_root, _berth_mooring_colliders)
+		_berth_mooring_visible = true
+		_set_berth_mooring_visible(is_berthed_at_home_pier())
+
+	# 2. Sea Boarding Ladder (<= 1 DC ONLY when Commander is swimming at sea, 0 DC otherwise!)
+	if _hull_root != null:
+		var lad_v: Node3D = HQ179ModelBuilderScript.build_sea_boarding_ladder()
+		if lad_v != null:
+			_sea_boarding_ladder = lad_v
+			_hull_root.add_child(_sea_boarding_ladder)
+			_sea_ladder_visible = false
+			_sea_boarding_ladder.visible = false
+
+
+static func _collect_collision_shapes(root: Node, out: Array[CollisionShape3D]) -> void:
+	if root == null:
+		return
+	if root is CollisionShape3D:
+		out.append(root as CollisionShape3D)
+	for c: Node in root.get_children():
+		_collect_collision_shapes(c, out)
+
+
+func _set_berth_mooring_visible(show_rig: bool) -> void:
+	_berth_mooring_visible = show_rig
+	if _berth_mooring_root != null and is_instance_valid(_berth_mooring_root):
+		_berth_mooring_root.visible = show_rig
+	var disable_col: bool = not show_rig
+	for i: int in range(_berth_mooring_colliders.size()):
+		var cs: CollisionShape3D = _berth_mooring_colliders[i]
+		if cs != null and is_instance_valid(cs):
+			cs.disabled = disable_col
+
+
+func _set_sea_boarding_ladder_visible(show_lad: bool) -> void:
+	_sea_ladder_visible = show_lad
+	if _sea_boarding_ladder != null and is_instance_valid(_sea_boarding_ladder):
+		_sea_boarding_ladder.visible = show_lad
+
+
+func _update_boarding_attachments() -> void:
+	var should_moor: bool = is_berthed_at_home_pier()
+	if should_moor != _berth_mooring_visible:
+		_set_berth_mooring_visible(should_moor)
+
+	var show_lad: bool = false
+	if not _is_controlled and not _suspended_for_interior and not should_moor:
+		var pl: Node3D = _player_ref if (_player_ref != null and is_instance_valid(_player_ref)) else _cached_player
+		if pl != null and is_instance_valid(pl) and pl.visible:
+			if pl.has_method("is_swimming") and bool(pl.call("is_swimming")):
+				var dx: float = pl.global_position.x - global_position.x
+				var dz: float = pl.global_position.z - global_position.z
+				if dx * dx + dz * dz <= 220.0 * 220.0:
+					show_lad = true
+	if show_lad != _sea_ladder_visible:
+		_set_sea_boarding_ladder_visible(show_lad)
 
 
 func _refine_walkable_layout() -> void:
-	# Complete, gap-free exterior walk graph across the entire 135m frigate:
-	# Bow Gun & 48-cell VLS Foredeck <-> Port/Starboard Stealth Corridors <-> Aft Helideck & Open Hangar
-	# AND Exterior Twin Stairways <-> Mid-Landings <-> Bridge Wings <-> 360-deg Panoramic Glass Bridge!
+	# Complete, gap-free 2-level exterior walk graph synced 1:1 with HQ179ModelBuilder:
+	# Level 1 (Main Deck Y=5.40): Bow Gun & 48-cell VLS Foredeck <-> Port/Stbd Corridors (Port routed inward
+	#   through Boat-Bay Observation Balcony, zero HQ-179-01 clip!) <-> Aft Helideck & Walkable Helicopter Hangar.
+	# Level 2 (Bridge Y=12.60 & 01-Level Y=11.46): Forward 2-Flight Stairs -> Mid Landings -> Outboard Upper
+	#   Flights -> Upper Stairhead Landings -> 100% Unlocked Bridge Wings <-> Hollow Glass Bridge (via 1.55m side
+	#   doorways) -> 4-Step Connectors -> Twin 01-Level Observation Galleries & Aft Hangar Roof Scenic Deck ->
+	#   Aft Exterior Stairs -> Helideck & Hangar Door Apron!
 	_walk_zones.clear()
 	_walk_zones.append({
 		"id": "bow_gun_deck",
@@ -621,192 +725,362 @@ func _refine_walkable_layout() -> void:
 		"min_z": -40.20,
 		"max_z": -17.40,
 		"x_half_z_min": 5.72,
-		"x_half_z_max": 7.28,
+		"x_half_z_max": 7.25,
 		"y_z_min": 5.40,
 		"y_z_max": 5.40,
 	})
 	_walk_zones.append({
 		"id": "vls_aft_apron",
-		"min_x": -7.36,
-		"max_x": 7.36,
+		"min_x": -7.25,
+		"max_x": 7.25,
 		"min_z": -18.20,
-		"max_z": -15.20,
+		"max_z": -15.85,
+		"floor_y": 5.40,
+	})
+	# Port Main Deck Corridor routed cleanly inward through Boat-Bay Observation Balcony (0% HQ-179-01 clip!)
+	_walk_zones.append({
+		"id": "port_corridor_fwd",
+		"min_x": -7.25,
+		"max_x": -5.85,
+		"min_z": -16.10,
+		"max_z": 11.95,
 		"floor_y": 5.40,
 	})
 	_walk_zones.append({
-		"id": "port_corridor",
-		"min_x": -7.36,
-		"max_x": -5.84,
-		"min_z": -16.40,
-		"max_z": 48.20,
+		"id": "port_boat_alcove_fwd",
+		"min_x": -6.50,
+		"max_x": -3.25,
+		"min_z": 10.70,
+		"max_z": 11.95,
 		"floor_y": 5.40,
 	})
 	_walk_zones.append({
-		"id": "stbd_corridor",
-		"min_x": 5.84,
-		"max_x": 7.36,
-		"min_z": -16.40,
-		"max_z": 48.20,
+		"id": "port_boat_balcony",
+		"min_x": -4.55,
+		"max_x": -3.25,
+		"min_z": 10.70,
+		"max_z": 21.30,
 		"floor_y": 5.40,
 	})
+	_walk_zones.append({
+		"id": "port_boat_alcove_aft",
+		"min_x": -6.50,
+		"max_x": -3.25,
+		"min_z": 20.05,
+		"max_z": 21.30,
+		"floor_y": 5.40,
+	})
+	_walk_zones.append({
+		"id": "port_corridor_aft",
+		"min_z": 20.20,
+		"max_z": 47.80,
+		"min_x_z_min": -7.25,
+		"min_x_z_max": -6.90,
+		"max_x_z_min": -5.90,
+		"max_x_z_max": -5.90,
+		"floor_y": 5.40,
+	})
+	# Starboard Main Deck Corridor (with open 2.4m Pier Gangway Gate at z in [-1.20..+1.20])
+	_walk_zones.append({
+		"id": "stbd_corridor_fwd",
+		"min_x": 5.85,
+		"max_x": 7.25,
+		"min_z": -16.10,
+		"max_z": 21.60,
+		"floor_y": 5.40,
+	})
+	_walk_zones.append({
+		"id": "stbd_corridor_aft",
+		"min_z": 21.40,
+		"max_z": 47.80,
+		"min_x_z_min": 5.90,
+		"min_x_z_max": 5.90,
+		"max_x_z_min": 7.25,
+		"max_x_z_max": 6.90,
+		"floor_y": 5.40,
+	})
+	# Aft Exterior Stair foot aprons linking Aft Stairs (|x| 5.25..6.20, z=46.80) & Aft Corridors onto Helideck
+	_walk_zones.append({
+		"id": "aft_stair_foot_port",
+		"min_x": -6.90,
+		"max_x": -5.25,
+		"min_z": 46.60,
+		"max_z": 48.00,
+		"floor_y": 5.40,
+	})
+	_walk_zones.append({
+		"id": "aft_stair_foot_stbd",
+		"min_x": 5.25,
+		"max_x": 6.90,
+		"min_z": 46.60,
+		"max_z": 48.00,
+		"floor_y": 5.40,
+	})
+	# Stern Helideck (cleanly aft of hangar door jambs at z = 47.50)
 	_walk_zones.append({
 		"id": "aft_helideck",
-		"min_z": 47.20,
+		"min_z": 47.70,
 		"max_z": 66.20,
-		"x_half_z_min": 7.05,
+		"x_half_z_min": 6.90,
 		"x_half_z_max": 5.25,
 		"y_z_min": 5.40,
 		"y_z_max": 5.40,
 	})
+	# Forward Mid Landings (Y = 9.00, connecting Lower Flight |x| 5.45..6.35 to Outboard Upper Flight |x| 6.95..7.85)
 	_walk_zones.append({
 		"id": "mid_landing_port",
-		"min_x": -7.05,
-		"max_x": -5.55,
-		"min_z": -13.25,
-		"max_z": -10.75,
+		"min_x": -7.80,
+		"max_x": -5.40,
+		"min_z": -12.40,
+		"max_z": -10.40,
 		"floor_y": 9.00,
 	})
 	_walk_zones.append({
 		"id": "mid_landing_stbd",
-		"min_x": 5.55,
-		"max_x": 7.05,
-		"min_z": -13.25,
-		"max_z": -10.75,
+		"min_x": 5.40,
+		"max_x": 7.80,
+		"min_z": -12.40,
+		"max_z": -10.40,
 		"floor_y": 9.00,
 	})
-	# Bridge wing walkways are cleanly split from the outer upper-stair slot (|x| in [5.88..6.78], z < -8.25)
-	# so walking fore/aft along the bridge wing inner strip (|x| in [4.50..5.86]) NEVER drops into the stairs,
-	# while the doorway (|x| = 4.50..4.65, z in [-9.35..-7.35]) stays 100% unobstructed!
+	# Upper Stairhead Landings (Y = 12.60, outboard behind Bridge Wings -> 0% floor piercing!)
 	_walk_zones.append({
-		"id": "bridge_wing_port",
-		"min_x": -5.86,
-		"max_x": -4.50,
-		"min_z": -10.72,
-		"max_z": -7.35,
+		"id": "upper_landing_port",
+		"min_x": -7.80,
+		"max_x": -6.75,
+		"min_z": -7.60,
+		"max_z": -6.00,
 		"floor_y": 12.60,
 	})
 	_walk_zones.append({
-		"id": "bridge_wing_port_top",
-		"min_x": -6.78,
-		"max_x": -5.75,
-		"min_z": -8.35,
-		"max_z": -7.35,
+		"id": "upper_landing_stbd",
+		"min_x": 6.75,
+		"max_x": 7.80,
+		"min_z": -7.60,
+		"max_z": -6.00,
+		"floor_y": 12.60,
+	})
+	# 100% Unlocked Bridge Observation Wings (Y = 12.60, full unobstructed width |x| 4.60..6.85!)
+	_walk_zones.append({
+		"id": "bridge_wing_port",
+		"min_x": -6.85,
+		"max_x": -4.60,
+		"min_z": -10.72,
+		"max_z": -6.00,
 		"floor_y": 12.60,
 	})
 	_walk_zones.append({
 		"id": "bridge_wing_stbd",
-		"min_x": 4.50,
-		"max_x": 5.86,
+		"min_x": 4.60,
+		"max_x": 6.85,
 		"min_z": -10.72,
-		"max_z": -7.35,
+		"max_z": -6.00,
 		"floor_y": 12.60,
 	})
-	_walk_zones.append({
-		"id": "bridge_wing_stbd_top",
-		"min_x": 5.75,
-		"max_x": 6.78,
-		"min_z": -8.35,
-		"max_z": -7.35,
-		"floor_y": 12.60,
-	})
+	# Hollow Panoramic Glass Bridge Interior (Y = 12.60; side doorways z in [-9.45..-7.90] kept 100% open!)
 	_walk_zones.append({
 		"id": "bridge_interior",
-		"min_x": -4.65,
-		"max_x": 4.65,
-		"min_z": -10.78,
-		"max_z": -6.72,
+		"min_x": -4.62,
+		"max_x": 4.62,
+		"min_z": -10.75,
+		"max_z": -6.65,
 		"floor_y": 12.60,
 	})
+	# 2 Upper-Deck Observation Galleries (01-Level Y = 11.46, past pyramidal mast, funnel & Palash CIWS!)
+	_walk_zones.append({
+		"id": "gallery_01_port",
+		"min_x": -6.62,
+		"max_x": -5.15,
+		"min_z": -4.50,
+		"max_z": 39.20,
+		"floor_y": 11.46,
+	})
+	_walk_zones.append({
+		"id": "gallery_01_stbd",
+		"min_x": 5.15,
+		"max_x": 6.62,
+		"min_z": -4.50,
+		"max_z": 39.20,
+		"floor_y": 11.46,
+	})
+	# Aft Hangar Roof Scenic Overlook Extensions flanking Flight Control Booth (Y = 11.46)
+	_walk_zones.append({
+		"id": "hangar_roof_port",
+		"min_x": -5.20,
+		"max_x": -1.95,
+		"min_z": 37.60,
+		"max_z": 46.35,
+		"floor_y": 11.46,
+	})
+	_walk_zones.append({
+		"id": "hangar_roof_stbd",
+		"min_x": 1.95,
+		"max_x": 5.20,
+		"min_z": 37.60,
+		"max_z": 46.35,
+		"floor_y": 11.46,
+	})
 
-	# Twin exterior stairs: lower flight uses inner band |x| in [5.78..6.56] (leaving outer main corridor flat at Y=5.40);
-	# upper flight uses outer band |x| in [5.88..6.78] from mid-landing (-11.40) up to aft wing stairhead (-8.25).
+	# Continuous 2-Level Exterior Stairways (synced 1:1 with HQ179ModelBuilder):
+	# 1-2: Forward Lower Flights (Y=5.40 -> 9.00, hugging superstructure -> outer corridor |x| 6.40..7.25 clear!)
+	# 3-4: Forward Upper Flights (Y=9.00 -> 12.60, outboard |x| 6.95..7.85 -> 0% overlap with Bridge Wing!)
+	# 5-6: 4-Step Bridge Wing -> 01-Level Gallery Connectors (Y=12.60 -> 11.46)
+	# 7-8: Aft Exterior Stairs along Hangar Outer Walls (Y=11.46 -> 5.40 -> outer bypass |x| 6.22..6.90 clear!)
 	_stairs.clear()
-	_stairs.append({"min_x": -6.56, "max_x": -5.78, "z_a": -16.10, "z_b": -12.60, "y_a": 5.40, "y_b": 9.00})
-	_stairs.append({"min_x":  5.78, "max_x":  6.56, "z_a": -16.10, "z_b": -12.60, "y_a": 5.40, "y_b": 9.00})
-	_stairs.append({"min_x": -6.78, "max_x": -5.88, "z_a": -11.40, "z_b":  -8.25, "y_a": 9.00, "y_b": 12.60})
-	_stairs.append({"min_x":  5.88, "max_x":  6.78, "z_a": -11.40, "z_b":  -8.25, "y_a": 9.00, "y_b": 12.60})
+	_stairs.append({"min_x": -6.35, "max_x": -5.45, "z_a": -15.60, "z_b": -12.40, "y_a":  5.40, "y_b":  9.00})
+	_stairs.append({"min_x":  5.45, "max_x":  6.35, "z_a": -15.60, "z_b": -12.40, "y_a":  5.40, "y_b":  9.00})
+	_stairs.append({"min_x": -7.85, "max_x": -6.95, "z_a": -10.40, "z_b":  -7.60, "y_a":  9.00, "y_b": 12.60})
+	_stairs.append({"min_x":  6.95, "max_x":  7.85, "z_a": -10.40, "z_b":  -7.60, "y_a":  9.00, "y_b": 12.60})
+	_stairs.append({"min_x": -6.65, "max_x": -5.25, "z_a":  -6.00, "z_b":  -4.50, "y_a": 12.60, "y_b": 11.46})
+	_stairs.append({"min_x":  5.25, "max_x":  6.65, "z_a":  -6.00, "z_b":  -4.50, "y_a": 12.60, "y_b": 11.46})
+	_stairs.append({"min_x": -6.20, "max_x": -5.25, "z_a":  39.00, "z_b":  46.80, "y_a": 11.46, "y_b":  5.40})
+	_stairs.append({"min_x":  5.25, "max_x":  6.20, "z_a":  39.00, "z_b":  46.80, "y_a": 11.46, "y_b":  5.40})
 
-	# Physical deck/furniture blockers (prevent clipping through 130mm gun turret & bridge aft desks/chairs)
+	# Physical deck, weapon, furniture, watch-officer & bridge side-wall blockers (0% clipping!)
 	_walk_blockers.clear()
+	# Bow Deck: A-192M 130mm gun turret, V-breakwater & twin bow anchor capstans/winches
 	_walk_blockers.append({"type": "circle", "x": 0.0, "z": -48.50, "r": 2.65, "min_y": 4.2, "max_y": 8.0})
+	_walk_blockers.append({"type": "rect", "min_x": -4.25, "max_x": 4.25, "min_z": -41.60, "max_z": -40.00, "min_y": 4.2, "max_y": 8.0})
+	_walk_blockers.append({"type": "circle", "x": -1.45, "z": -57.80, "r": 0.56, "min_y": 4.8, "max_y": 8.4})
+	_walk_blockers.append({"type": "circle", "x":  1.45, "z": -57.80, "r": 0.56, "min_y": 4.8, "max_y": 8.4})
+	# Glass Bridge Interior: helm console, 2 watch officers, aft chart desks, chairs, wing consoles & glass side walls
+	_walk_blockers.append({"type": "rect", "min_x": -3.50, "max_x":  3.50, "min_z": -11.80, "max_z": -10.68, "min_y": 11.5, "max_y": 15.0})
+	_walk_blockers.append({"type": "circle", "x": 0.0, "z": -10.36, "r": 0.44, "min_y": 11.5, "max_y": 15.0})
+	_walk_blockers.append({"type": "circle", "x": 2.68, "z": -10.42, "r": 0.44, "min_y": 11.5, "max_y": 15.0})
 	_walk_blockers.append({"type": "rect", "min_x": -3.48, "max_x": -0.96, "min_z": -7.30, "max_z": -6.30, "min_y": 11.5, "max_y": 15.0})
 	_walk_blockers.append({"type": "rect", "min_x":  0.96, "max_x":  3.48, "min_z": -7.30, "max_z": -6.30, "min_y": 11.5, "max_y": 15.0})
 	_walk_blockers.append({"type": "circle", "x": -1.95, "z": -9.55, "r": 0.42, "min_y": 11.5, "max_y": 15.0})
 	_walk_blockers.append({"type": "circle", "x":  1.95, "z": -9.55, "r": 0.42, "min_y": 11.5, "max_y": 15.0})
 	_walk_blockers.append({"type": "rect", "min_x": -4.65, "max_x": -3.35, "min_z": -11.40, "max_z": -9.35, "min_y": 11.5, "max_y": 15.0})
 	_walk_blockers.append({"type": "rect", "min_x":  3.35, "max_x":  4.65, "min_z": -11.40, "max_z": -9.35, "min_y": 11.5, "max_y": 15.0})
+	# Hollow Bridge side glass/coaming walls leaving 1.55m side doorways (z in [-9.45..-7.90]) 100% unobstructed!
+	_walk_blockers.append({"type": "rect", "min_x": -4.90, "max_x": -4.55, "min_z": -11.00, "max_z": -9.45, "min_y": 11.5, "max_y": 15.0})
+	_walk_blockers.append({"type": "rect", "min_x": -4.90, "max_x": -4.55, "min_z":  -7.90, "max_z": -6.00, "min_y": 11.5, "max_y": 15.0})
+	_walk_blockers.append({"type": "rect", "min_x":  4.55, "max_x":  4.90, "min_z": -11.00, "max_z": -9.45, "min_y": 11.5, "max_y": 15.0})
+	_walk_blockers.append({"type": "rect", "min_x":  4.55, "max_x":  4.90, "min_z":  -7.90, "max_z": -6.00, "min_y": 11.5, "max_y": 15.0})
+	# Bridge Wing Pelorus compass & pedestal naval binoculars
+	_walk_blockers.append({"type": "circle", "x": -5.75, "z": -10.22, "r": 0.34, "min_y": 11.5, "max_y": 15.0})
+	_walk_blockers.append({"type": "circle", "x":  5.75, "z": -10.22, "r": 0.34, "min_y": 11.5, "max_y": 15.0})
+	_walk_blockers.append({"type": "circle", "x": -6.45, "z": -10.22, "r": 0.30, "min_y": 11.5, "max_y": 15.0})
+	_walk_blockers.append({"type": "circle", "x":  6.45, "z": -10.22, "r": 0.30, "min_y": 11.5, "max_y": 15.0})
+	# 01-Level Twin Palash CIWS mounts (leaves |x| 5.60..6.62 walkway 100% clear past both CIWS!)
+	_walk_blockers.append({"type": "rect", "min_x": -5.58, "max_x": -3.30, "min_z": 34.40, "max_z": 37.20, "min_y": 10.5, "max_y": 14.5})
+	_walk_blockers.append({"type": "rect", "min_x":  3.30, "max_x":  5.58, "min_z": 34.40, "max_z": 37.20, "min_y": 10.5, "max_y": 14.5})
 
-	# Standardized interact points (including both Bridge & Superstructure Interior Hatches!)
-	_interact_points["walk_spawn"] = BRIDGE_RETURN_LOCAL
-	_interact_points["helm"] = Vector3(0.0, 12.60, -10.10)
+	# Standardized interact points (Bridge, Deck & Forward Hangar Interior Hatches + Manual Hangar Door!)
+	_interact_points["walk_spawn"] = GANGWAY_SPAWN_LOCAL
+	_interact_points["helm"] = Vector3(0.0, 12.60, -10.15)
 	_interact_points["interior_hatch_bridge"] = BRIDGE_HATCH_INTERACT_LOCAL
 	_interact_points["interior_hatch_deck"] = DECK_HATCH_INTERACT_LOCAL
+	_interact_points["interior_hatch_hangar"] = HANGAR_INTERIOR_HATCH_LOCAL
 	_interact_points["interior_hatch"] = DECK_HATCH_INTERACT_LOCAL
 	_interact_points["bow_gun"] = Vector3(0.0, 5.40, -43.20)
 	_interact_points["vls_deck"] = Vector3(0.0, 5.40, -27.20)
-	_interact_points["boat_bay"] = Vector3(-6.45, 5.40, 16.00)
-	_interact_points["helideck_ops"] = Vector3(0.0, 5.40, 51.00)
-	_interact_points["gangway_deck"] = Vector3(6.65, 5.40, 2.50)
+	_interact_points["boat_bay"] = Vector3(-3.95, 5.40, 16.00)
+	_interact_points["helideck_ops"] = Vector3(0.0, 5.40, 52.50)
+	_interact_points["hangar_door_out_port"] = HANGAR_INTERACT_OUT_PORT
+	_interact_points["hangar_door_out_stbd"] = HANGAR_INTERACT_OUT_STBD
+	_interact_points["hangar_door_in_port"] = HANGAR_INTERACT_IN_PORT
+	_interact_points["hangar_door_in_stbd"] = HANGAR_INTERACT_IN_STBD
+	_interact_points["gangway_deck"] = GANGWAY_SPAWN_LOCAL
 
-	# Pre-built zero-alloc interact table scanned during DECK_WALK
+	# Pre-built zero-alloc interact table scanned during DECK_WALK (strictly non-overlapping!)
 	_interact_list.clear()
 	_interact_list.append({
 		"id": "interior_hatch_bridge",
 		"pos": BRIDGE_HATCH_INTERACT_LOCAL,
-		"rad": 2.65,
+		"rad": 1.60,
 		"y_tol": 1.60,
 		"prompt": DECK_HATCH_PROMPT,
 	})
 	_interact_list.append({
 		"id": "interior_hatch_deck",
 		"pos": DECK_HATCH_INTERACT_LOCAL,
-		"rad": 2.95,
+		"rad": 2.10,
 		"y_tol": 1.60,
 		"prompt": DECK_HATCH_PROMPT,
 	})
 	_interact_list.append({
+		"id": "interior_hatch_hangar",
+		"pos": HANGAR_INTERIOR_HATCH_LOCAL,
+		"rad": 1.95,
+		"y_tol": 1.60,
+		"prompt": DECK_HATCH_PROMPT,
+		"inside_hangar_only": true,
+	})
+	_interact_list.append({
 		"id": "helm",
-		"pos": Vector3(0.0, 12.60, -10.10),
-		"rad": 2.45,
+		"pos": Vector3(0.0, 12.60, -10.15),
+		"rad": 1.75,
 		"y_tol": 1.60,
 		"prompt": "[E] Cầm Lái Kỳ Hạm HQ-179",
 	})
 	_interact_list.append({
+		"id": "hangar_door_toggle",
+		"pos": HANGAR_INTERACT_OUT_PORT,
+		"rad": 1.75,
+		"y_tol": 1.60,
+		"prompt": HANGAR_DOOR_OPEN_PROMPT,
+	})
+	_interact_list.append({
+		"id": "hangar_door_toggle",
+		"pos": HANGAR_INTERACT_OUT_STBD,
+		"rad": 1.75,
+		"y_tol": 1.60,
+		"prompt": HANGAR_DOOR_OPEN_PROMPT,
+	})
+	_interact_list.append({
+		"id": "hangar_door_toggle",
+		"pos": HANGAR_INTERACT_IN_PORT,
+		"rad": 1.75,
+		"y_tol": 1.60,
+		"prompt": HANGAR_DOOR_OPEN_PROMPT,
+		"inside_hangar_only": true,
+	})
+	_interact_list.append({
+		"id": "hangar_door_toggle",
+		"pos": HANGAR_INTERACT_IN_STBD,
+		"rad": 1.75,
+		"y_tol": 1.60,
+		"prompt": HANGAR_DOOR_OPEN_PROMPT,
+		"inside_hangar_only": true,
+	})
+	_interact_list.append({
 		"id": "bow_gun",
 		"pos": Vector3(0.0, 5.40, -43.20),
-		"rad": 3.80,
+		"rad": 3.50,
 		"y_tol": 1.80,
 		"prompt": "[E] Bắn Thử Pháo Hạm A-192M 130mm",
 	})
 	_interact_list.append({
 		"id": "vls_deck",
 		"pos": Vector3(0.0, 5.40, -27.20),
-		"rad": 4.20,
+		"rad": 4.00,
 		"y_tol": 1.80,
 		"prompt": "[E] Khai Hỏa Tên Lửa UKSK VLS",
 	})
 	_interact_list.append({
 		"id": "boat_bay",
-		"pos": Vector3(-6.45, 5.40, 16.00),
-		"rad": 3.60,
+		"pos": Vector3(-3.95, 5.40, 16.00),
+		"rad": 3.20,
 		"y_tol": 1.80,
 		"prompt": "[E] Hạ / Thu Hồi Xuồng Cao Tốc HQ-179-01",
 	})
 	_interact_list.append({
 		"id": "helideck_ops",
-		"pos": Vector3(0.0, 5.40, 51.00),
-		"rad": 4.20,
+		"pos": Vector3(0.0, 5.40, 52.50),
+		"rad": 3.20,
 		"y_tol": 1.80,
 		"prompt": "[E] Điều Động Trực Thăng Săn Ngầm Ka-27PL",
 	})
 	_interact_list.append({
 		"id": "gangway_deck",
-		"pos": Vector3(6.65, 5.40, 2.50),
-		"rad": 3.20,
+		"pos": GANGWAY_SPAWN_LOCAL,
+		"rad": 2.20,
 		"y_tol": 1.80,
 		"prompt": "[E] Rời Kỳ Hạm HQ-179",
 	})
-	_walk_local_pos = BRIDGE_RETURN_LOCAL
+	_walk_local_pos = GANGWAY_SPAWN_LOCAL
 
 
 func _build_bridge_crew_and_details() -> void:
@@ -1822,6 +2096,8 @@ func _init_telemetry_dict() -> void:
 		"deck_walking": false,
 		"onboard_prompt": "",
 		"onboard_action": "",
+		"hangar_door_manual_open": false,
+		"hangar_door_open": 0.0,
 		"at_home_berth": true,
 		"world_pos": global_position,
 		"yaw": _yaw,
@@ -1848,36 +2124,58 @@ func is_controlling() -> bool:
 	return _is_controlled
 
 
+func is_berthed_at_home_pier() -> bool:
+	if _autopilot_mode == "gps" or _autopilot_mode == "patrol":
+		return false
+	if _autopilot_mode == "rth" and _rth_stage < 2:
+		return false
+	var dx: float = global_position.x - HOME_BERTH_POS.x
+	var dz: float = global_position.z - HOME_BERTH_POS.z
+	if dx * dx + dz * dz > 12.0 * 12.0:
+		return false
+	var spd: float = absf(_hydro.surge_mps) if _hydro != null else _world_vel.length()
+	if spd > 1.2 or absf(_eot_norm) > 0.06:
+		return false
+	return absf(wrapf(_yaw - HOME_BERTH_YAW, -PI, PI)) < 0.25
+
+
 func is_player_in_boarding_zone(world_pos: Vector3) -> bool:
-	# Check outer frigate pier gangway when berthed nearby
-	if global_position.distance_to(HOME_BERTH_POS) < 28.0:
-		if world_pos.distance_to(PIER_GANGWAY_POS) <= 13.5:
+	var near_home_pier: bool = (global_position.distance_squared_to(HOME_BERTH_POS) < 22.0 * 22.0)
+	if near_home_pier:
+		if world_pos.distance_squared_to(PIER_GANGWAY_POS) <= PIER_GANGWAY_RADIUS * PIER_GANGWAY_RADIUS:
 			return true
+		# Strictly prevent the 135m hull box from triggering on dry Outer Frigate Pier away from the gangway foot!
+		if world_pos.x <= 385.5 and world_pos.y >= 1.5:
+			return false
 	var local_p: Vector3 = to_local(world_pos)
 	return (
 		absf(local_p.x) <= BOARDING_HALF_X and
 		absf(local_p.z) <= BOARDING_HALF_Z and
-		local_p.y >= BOARDING_MIN_Y and
-		local_p.y <= 18.0
+		local_p.y >= -14.0 and
+		local_p.y <= 20.0
 	)
 
 
 func get_boarding_distance_sq(world_pos: Vector3) -> float:
-	if is_player_in_boarding_zone(world_pos):
-		return 0.0
+	# When berthed at home pier and on the pier/gangway side, return REAL squared distance to PIER_GANGWAY_POS
+	# (tight <= 6.2m activation radius) so HQ-179 NEVER steals [E] from CommanderJeep on the pier!
+	var near_home_pier: bool = (global_position.distance_squared_to(HOME_BERTH_POS) < 22.0 * 22.0)
+	if near_home_pier:
+		var gw_d2: float = world_pos.distance_squared_to(PIER_GANGWAY_POS)
+		if gw_d2 <= PIER_GANGWAY_RADIUS * PIER_GANGWAY_RADIUS or (world_pos.x <= 385.5 and world_pos.y >= 1.5):
+			return gw_d2
+	# When swimming near hull at sea, enforce minimum effective distance >= 6.0m (d2 >= 36.0)
+	# so HQ-179 NEVER steals [E] from deployed HQ-179-01 speedboat on the water!
 	var local_p: Vector3 = to_local(world_pos)
-	var dx: float = maxf(0.0, absf(local_p.x) - BOARDING_HALF_X)
-	var dz: float = maxf(0.0, absf(local_p.z) - BOARDING_HALF_Z)
+	var dx: float = maxf(0.0, absf(local_p.x) - 8.2)
+	var dz: float = maxf(0.0, absf(local_p.z) - 67.5)
 	var dy: float = 0.0
-	if local_p.y < BOARDING_MIN_Y:
-		dy = BOARDING_MIN_Y - local_p.y
-	elif local_p.y > 18.0:
-		dy = local_p.y - 18.0
-	var hull_d2: float = dx * dx + dy * dy + dz * dz
-	if global_position.distance_to(HOME_BERTH_POS) < 28.0:
-		var gw_d: float = maxf(0.0, world_pos.distance_to(PIER_GANGWAY_POS) - 13.5)
-		return minf(hull_d2, gw_d * gw_d)
-	return hull_d2
+	if local_p.y < -4.5:
+		dy = -4.5 - local_p.y
+	elif local_p.y > 14.0:
+		dy = local_p.y - 14.0
+	var skin_d2: float = dx * dx + dy * dy + dz * dz
+	return maxf(skin_d2, SWIM_BOARDING_MIN_DIST_SQ)
 
 
 func get_interact_prompt() -> String:
@@ -1885,34 +2183,72 @@ func get_interact_prompt() -> String:
 
 
 func get_interact_world_pos() -> Vector3:
-	if global_position.distance_to(HOME_BERTH_POS) < 28.0:
+	if global_position.distance_squared_to(HOME_BERTH_POS) < 22.0 * 22.0:
 		return PIER_GANGWAY_POS
 	return global_position + Vector3(0.0, 4.0, 0.0)
 
 
 func get_interact_radius() -> float:
-	return 26.0
+	if global_position.distance_squared_to(HOME_BERTH_POS) < 22.0 * 22.0:
+		return PIER_GANGWAY_RADIUS
+	return 22.0
 
 
-func enter_vehicle(player_node: Node3D = null) -> void:
-	if player_node != null:
+func enter_vehicle(player_node: Node3D = null, start_mode: String = "deck_walk") -> void:
+	_cancel_missile_chase_cam_if_needed()
+	if player_node != null and is_instance_valid(player_node):
 		_player_ref = player_node
 	_suspended_for_interior = false
 	_is_controlled = true
 	_touch_move = Vector2.ZERO
 	_mouse_dragging = false
 	_pinch_touches.clear()
-	if _cam_mode == CamMode.DECK_WALK:
-		_cam_mode = CamMode.EXTERIOR_ORBIT
 	_active_deck_prompt = ""
 	_active_deck_action = ""
+	_last_deck_interact_frame = Engine.get_process_frames()
+
+	var mode_low: String = start_mode.strip_edges().to_lower()
+	match mode_low:
+		"helm":
+			_cam_mode = CamMode.BRIDGE_FPP
+			_bridge_look_yaw = 0.0
+			_bridge_look_pitch = -0.04
+			_walk_local_pos = BRIDGE_RETURN_LOCAL
+			if _bridge_cam != null and is_instance_valid(_bridge_cam):
+				_bridge_cam.position = _bridge_cam_local
+				_bridge_cam.rotation = Vector3(_bridge_look_pitch, _bridge_look_yaw, 0.0)
+		"boat_hoist":
+			_cam_mode = CamMode.DECK_WALK
+			_walk_local_pos = BOAT_BALCONY_SPAWN_LOCAL
+			_walk_look_yaw = PI * 0.5
+			_walk_look_pitch = -0.10
+			if _walk_cam != null and is_instance_valid(_walk_cam):
+				_walk_cam.position = _walk_local_pos + Vector3(0.0, 1.66, 0.0)
+				_walk_cam.rotation = Vector3(_walk_look_pitch, _walk_look_yaw, 0.0)
+		"orbit":
+			_cam_mode = CamMode.EXTERIOR_ORBIT
+			_walk_local_pos = BRIDGE_RETURN_LOCAL
+		_:
+			# Default "deck_walk": spawn cleanly at Starboard Pier Gangway Gate (6.65, 5.40, 0.0) facing bow!
+			_cam_mode = CamMode.DECK_WALK
+			_walk_local_pos = GANGWAY_SPAWN_LOCAL
+			_walk_look_yaw = 0.0
+			_walk_look_pitch = -0.04
+			if _walk_cam != null and is_instance_valid(_walk_cam):
+				_walk_cam.position = _walk_local_pos + Vector3(0.0, 1.66, 0.0)
+				_walk_cam.rotation = Vector3(_walk_look_pitch, _walk_look_yaw, 0.0)
+
+	var is_walking_now: bool = (_cam_mode == CamMode.DECK_WALK)
 	_activate_current_camera()
 	_sync_player_onboard_transform()
+	if is_walking_now:
+		_scan_deck_walk_interact_prompts()
 	_update_bridge_watch_visibility()
 	_update_deck_walk_prompt_ui()
+	_update_boarding_attachments()
 	if _engine_player != null and not _engine_player.playing:
 		_engine_player.play()
-	walk_mode_changed.emit(false)
+	walk_mode_changed.emit(is_walking_now)
 	vessel_entered.emit()
 
 
@@ -1936,6 +2272,7 @@ func exit_vehicle(force: bool = false) -> Dictionary:
 	_active_deck_action = ""
 	_update_deck_walk_prompt_ui()
 	_update_bridge_watch_visibility()
+	_update_boarding_attachments()
 	if was_walking:
 		walk_mode_changed.emit(false)
 
@@ -1991,6 +2328,7 @@ func exit_vehicle(force: bool = false) -> Dictionary:
 		if not force and not landing_label.is_empty():
 			announcement_requested.emit("[HQ-179] Rời kỳ hạm HQ-179 lên %s." % landing_label)
 
+	_update_boarding_attachments()
 	vessel_exited.emit(exit_pos, exit_yaw)
 	vehicle_exited.emit(exit_pos)
 	return {
@@ -2075,15 +2413,18 @@ func enter_deck_walk_mode(player: Node3D = null, spot: String = "bridge") -> voi
 	_mouse_dragging = false
 	_pinch_touches.clear()
 	_cam_mode = CamMode.DECK_WALK
+	_last_deck_interact_frame = Engine.get_process_frames()
 	_walk_local_pos = _resolve_deck_walk_spawn_local(spot)
 	var sp_low: String = spot.to_lower()
 	if sp_low == "deck" or sp_low == "aft" or sp_low == "corridor":
 		_walk_look_yaw = -0.35
+	elif sp_low == "boat_bay" or sp_low == "boat_hoist":
+		_walk_look_yaw = PI * 0.5
 	elif sp_low == "helideck":
 		_walk_look_yaw = PI
 	else:
 		_walk_look_yaw = 0.0
-	_walk_look_pitch = -0.04
+	_walk_look_pitch = -0.10 if (sp_low == "boat_bay" or sp_low == "boat_hoist") else -0.04
 	if _walk_cam != null and is_instance_valid(_walk_cam):
 		_walk_cam.position = _walk_local_pos + Vector3(0.0, 1.66, 0.0)
 		_walk_cam.rotation = Vector3(_walk_look_pitch, _walk_look_yaw, 0.0)
@@ -2092,6 +2433,7 @@ func enter_deck_walk_mode(player: Node3D = null, spot: String = "bridge") -> voi
 	_scan_deck_walk_interact_prompts()
 	_update_bridge_watch_visibility()
 	_update_deck_walk_prompt_ui()
+	_update_boarding_attachments()
 	if _engine_player != null and not _engine_player.playing:
 		_engine_player.play()
 	walk_mode_changed.emit(true)
@@ -2101,6 +2443,12 @@ func _resolve_deck_walk_spawn_local(spot: String) -> Vector3:
 	match spot.to_lower():
 		"deck", "aft", "corridor":
 			return DECK_RETURN_LOCAL
+		"gangway":
+			return GANGWAY_SPAWN_LOCAL
+		"boat_bay", "boat_hoist":
+			return BOAT_BALCONY_SPAWN_LOCAL
+		"hangar":
+			return Vector3(0.0, 5.40, 35.20)
 		"foredeck", "vls":
 			return Vector3(0.0, 5.40, -27.20)
 		"helideck":
@@ -2228,6 +2576,8 @@ func _resolve_boat_state_name() -> String:
 func command_toggle_ship_boat() -> void:
 	if _ship_boat == null or not is_instance_valid(_ship_boat):
 		_ship_boat = get_tree().get_first_node_in_group("hq179_boat") as Node3D
+	if _cached_player == null or not is_instance_valid(_cached_player):
+		_cached_player = get_tree().get_first_node_in_group("player") as Node3D
 	if _ship_boat == null or not is_instance_valid(_ship_boat):
 		announcement_requested.emit("[HQ-179] Xuồng cao tốc HQ-179-01 chưa sẵn sàng.")
 		return
@@ -2247,9 +2597,59 @@ func command_toggle_ship_boat() -> void:
 		announcement_requested.emit("[HQ-179] Cần cẩu xuồng HQ-179-01 đang vận hành.")
 
 
-# Hooks called by Ka27PLShipHeli & HQ179Boat
+# Manual & Helicopter Hangar Door Control + Boat Bay / Davit Hooks
+func _is_ka27_crossing_hangar_threshold() -> bool:
+	if _ka27_heli == null or not is_instance_valid(_ka27_heli) or _hull_root == null:
+		return false
+	var hl: Vector3 = _hull_root.to_local(_ka27_heli.global_position)
+	if hl.y > 11.2 or hl.y < 3.5:
+		return false
+	return hl.z >= 42.0 and hl.z <= 52.5
+
+
+func _apply_hangar_door_visual() -> void:
+	if _hangar_door_pivot != null and is_instance_valid(_hangar_door_pivot):
+		_hangar_door_pivot.scale.y = lerpf(1.0, HANGAR_DOOR_OPEN_SCALE_Y, _hangar_open_curr)
+
+
+func toggle_hangar_door() -> bool:
+	return set_hangar_door_manual(not _hangar_door_manual_open)
+
+
+func set_hangar_door_manual(open: bool) -> bool:
+	if not open and _is_ka27_crossing_hangar_threshold():
+		announcement_requested.emit("[HQ-179] Không thể đóng cửa hầm — trực thăng Ka-27PL đang di chuyển qua ngưỡng cửa!")
+		return false
+	_hangar_door_manual_open = open
+	if open:
+		announcement_requested.emit("[HQ-179] Đang mở cửa cuốn thủy lực hầm trực thăng Ka-27PL.")
+	elif _hangar_door_heli_req:
+		announcement_requested.emit("[HQ-179] Đã tắt giữ mở thủ công — cửa hầm sẽ tự đóng sau khi Ka-27PL hoàn tất cơ động.")
+	elif _is_commander_inside_hangar():
+		announcement_requested.emit("[HQ-179] Đã chọn đóng cửa hầm — cửa sẽ tự hạ kín ngay khi Thủ Trưởng bước ra sàn đáp.")
+	else:
+		announcement_requested.emit("[HQ-179] Đang đóng kín cửa cuốn hầm trực thăng đuôi tàu.")
+	return true
+
+
+func is_hangar_door_manual_open() -> bool:
+	return _hangar_door_manual_open
+
+
+func set_hangar_door_heli_request(open: bool) -> void:
+	_hangar_door_heli_req = open
+
+
 func set_hangar_door_open(open_door: bool) -> void:
-	_hangar_open_target = 1.0 if open_door else 0.0
+	set_hangar_door_heli_request(open_door)
+
+
+func get_hangar_door_open_amount() -> float:
+	return _hangar_open_curr
+
+
+func is_hangar_door_clear() -> bool:
+	return _hangar_open_curr >= HANGAR_DOOR_CLEAR_THRESHOLD
 
 
 func set_boat_bay_open(open_door: bool) -> void:
@@ -2863,10 +3263,10 @@ func reset_for_session() -> void:
 			HQ179ModelBuilderScript.set_vls_lid_angle(_redut_lids_mm, _redut_lid_base_xforms, i, 0.0)
 
 	# Close hangar shutter, boat bay/davit & torpedo shutters cleanly
-	_hangar_open_target = 0.0
+	_hangar_door_manual_open = false
+	_hangar_door_heli_req = false
 	_hangar_open_curr = 0.0
-	if _hangar_door_pivot != null and is_instance_valid(_hangar_door_pivot):
-		_hangar_door_pivot.scale.y = 1.0
+	_apply_hangar_door_visual()
 	_boat_bay_open_target = 0.0
 	_boat_bay_open_curr = 0.0
 	if _boat_bay_door_port != null and is_instance_valid(_boat_bay_door_port):
@@ -2941,6 +3341,7 @@ func reset_for_session() -> void:
 		_ka27_heli.call("reset_for_session")
 	_update_deck_walk_prompt_ui()
 	_update_bridge_watch_visibility()
+	_update_boarding_attachments()
 
 
 # ==============================================================================
@@ -3003,7 +3404,9 @@ func get_vessel_telemetry_dict() -> Dictionary:
 	_telemetry_dict["deck_walking"] = (_cam_mode == CamMode.DECK_WALK)
 	_telemetry_dict["onboard_prompt"] = _active_deck_prompt
 	_telemetry_dict["onboard_action"] = _active_deck_action
-	_telemetry_dict["at_home_berth"] = (global_position.distance_to(HOME_BERTH_POS) < 26.0)
+	_telemetry_dict["hangar_door_manual_open"] = _hangar_door_manual_open
+	_telemetry_dict["hangar_door_open"] = _hangar_open_curr
+	_telemetry_dict["at_home_berth"] = is_berthed_at_home_pier()
 	_telemetry_dict["world_pos"] = global_position
 	_telemetry_dict["yaw"] = _yaw
 	return _telemetry_dict
@@ -3028,6 +3431,7 @@ func export_save_dict() -> Dictionary:
 		"ammo_torp_stbd": _ammo_torp_stbd,
 		"active_weapon": _active_weapon,
 		"chase_cam_enabled": _chase_cam_enabled,
+		"hangar_door_manual_open": _hangar_door_manual_open,
 		"ka27": k_save,
 	}
 
@@ -3060,9 +3464,13 @@ func import_save_dict(d: Dictionary) -> void:
 	_ammo_torp_stbd = clampi(int(d.get("ammo_torp_stbd", 4)), 0, 4)
 	_active_weapon = String(d.get("active_weapon", "130mm"))
 	_chase_cam_enabled = bool(d.get("chase_cam_enabled", false))
+	_hangar_door_manual_open = bool(d.get("hangar_door_manual_open", false))
+	_hangar_door_heli_req = false
 	var k_v: Variant = d.get("ka27", {})
 	if k_v is Dictionary and _ka27_heli != null and is_instance_valid(_ka27_heli) and _ka27_heli.has_method("restore_save_state"):
 		_ka27_heli.call("restore_save_state", k_v as Dictionary)
+	_hangar_open_curr = 1.0 if (_hangar_door_manual_open or _hangar_door_heli_req) else 0.0
+	_apply_hangar_door_visual()
 	_bow_slam_factor = 0.0
 	_slam_cooldown = 0.0
 	_boil_scroll = 0.0
@@ -3072,6 +3480,7 @@ func import_save_dict(d: Dictionary) -> void:
 		_boil_mi.visible = false
 	if _wake_trail != null and _wake_trail.has_method("clear_trail"):
 		_wake_trail.call("clear_trail")
+	_update_boarding_attachments()
 
 
 func get_save_state() -> Dictionary:
@@ -3338,6 +3747,7 @@ func _process(delta: float) -> void:
 	_update_wake_and_audio(dt)
 	_update_cameras(dt)
 	_update_deck_walk_prompt_ui()
+	_update_boarding_attachments()
 
 	# Periodic cached singleton refresh
 	_cached_ref_timer -= dt
@@ -3424,15 +3834,12 @@ func _update_mechanical_animations(dt: float) -> void:
 	if _eot_lever_r != null:
 		_eot_lever_r.rotation.x = eot_ang
 
-	# 4. Aft Hangar Rolling Shutter Door (rolls cleanly upward into lintel Y = 10.62;
-	#    holds safely ajar while Commander is inside hangar so 0% softlock!)
-	var eff_hangar_target: float = _hangar_open_target
-	if _is_commander_inside_hangar():
-		eff_hangar_target = maxf(eff_hangar_target, 0.88)
-	if absf(_hangar_open_curr - eff_hangar_target) > 0.002:
-		_hangar_open_curr = move_toward(_hangar_open_curr, eff_hangar_target, 0.72 * dt)
-		if _hangar_door_pivot != null:
-			_hangar_door_pivot.scale.y = lerpf(1.0, 0.06, _hangar_open_curr)
+	# 4. Aft Hangar Rolling Shutter Door (rolls cleanly upward to >= 10.51m vertical clearance at open = 1.0;
+	#    supports independent Manual Open + Helicopter Request + Commander-inside safety hold!)
+	var eff_hangar_target: float = 1.0 if (_hangar_door_manual_open or _hangar_door_heli_req or _is_commander_inside_hangar()) else 0.0
+	if absf(_hangar_open_curr - eff_hangar_target) > 0.001:
+		_hangar_open_curr = move_toward(_hangar_open_curr, eff_hangar_target, HANGAR_DOOR_SPEED * dt)
+		_apply_hangar_door_visual()
 
 	# 5. Port Stealth Boat Bay Gull-Wing Shutter & Overhead Telescopic Davit Rail
 	if absf(_boat_bay_open_curr - _boat_bay_open_target) > 0.002:
@@ -3927,9 +4334,9 @@ func _is_commander_inside_hangar() -> bool:
 	if not _is_controlled or _suspended_for_interior or _cam_mode != CamMode.DECK_WALK:
 		return false
 	return (
-		absf(_walk_local_pos.x) <= 3.70
-		and _walk_local_pos.z >= 34.50
-		and _walk_local_pos.z <= 47.70
+		absf(_walk_local_pos.x) <= 4.15
+		and _walk_local_pos.z >= 34.00
+		and _walk_local_pos.z <= 47.75
 		and absf(_walk_local_pos.y - 5.40) < 1.50
 	)
 
@@ -3938,8 +4345,9 @@ func _step_deck_walk(dt: float) -> void:
 	if _is_input_blocked():
 		_touch_move = Vector2.ZERO
 		return
-	# Anti-softlock: if hangar shutter is closing while Commander stands inside, smoothly guide out onto helideck (z = 48.6)!
-	if _is_commander_inside_hangar() and (_hangar_open_target < 0.5 or _hangar_open_curr <= 0.65):
+	# Never push Commander out when _hangar_door_manual_open == true!
+	# Only guide out if somehow trapped with door nearly shut while manual open & heli request are both false.
+	if _is_commander_inside_hangar() and not _hangar_door_manual_open and not _hangar_door_heli_req and _hangar_open_curr <= 0.35:
 		_walk_local_pos.z = move_toward(_walk_local_pos.z, 48.60, 6.5 * dt)
 		_walk_local_pos.y = lerpf(_walk_local_pos.y, 5.40, minf(1.0, 14.0 * dt))
 	var in_x: float = _touch_move.x
@@ -3995,7 +4403,33 @@ func _step_deck_walk(dt: float) -> void:
 	_scan_deck_walk_interact_prompts()
 
 
+func _is_ka27_blocking_deck_point(lx: float, lz: float, cur_y: float) -> bool:
+	if cur_y < 4.2 or cur_y > 8.6:
+		return false
+	if _ka27_heli == null or not is_instance_valid(_ka27_heli) or _hull_root == null:
+		return false
+	var heli_local: Vector3 = _hull_root.to_local(_ka27_heli.global_position)
+	if heli_local.y < 4.0 or heli_local.y > 8.8:
+		return false
+	var dx: float = lx - heli_local.x
+	var dz: float = lz - heli_local.z
+	if absf(dx) > 2.35 or dz < -5.35 or dz > 6.35:
+		return false
+	# Forward nose + chunky cabin + splayed heavy main landing gear wheels (leaves ~2.0m clear aisles on both sides!)
+	if absf(dx) <= 2.02 and dz >= -5.20 and dz <= 2.55:
+		return true
+	# Narrow aft tail boom
+	if absf(dx) <= 0.82 and dz >= 2.55 and dz <= 4.65:
+		return true
+	# Broad horizontal stabilizer + twin vertical tail fins
+	if absf(dx) <= 2.15 and dz >= 4.65 and dz <= 6.25:
+		return true
+	return false
+
+
 func _is_blocked_on_deck(lx: float, lz: float, cur_y: float) -> bool:
+	if _is_ka27_blocking_deck_point(lx, lz, cur_y):
+		return true
 	for i: int in range(_walk_blockers.size()):
 		var b: Dictionary = _walk_blockers[i]
 		if cur_y < float(b["min_y"]) or cur_y > float(b["max_y"]):
@@ -4025,8 +4459,8 @@ func _sample_walkable_deck_y(lx: float, lz: float, cur_y: float) -> float:
 		var x1: float = float(st["max_x"])
 		var za: float = float(st["z_a"])
 		var zb: float = float(st["z_b"])
-		var z_lo: float = minf(za, zb) - 0.18
-		var z_hi: float = maxf(za, zb) + 0.18
+		var z_lo: float = minf(za, zb) - 0.28
+		var z_hi: float = maxf(za, zb) + 0.28
 		if lx >= x0 and lx <= x1 and lz >= z_lo and lz <= z_hi:
 			var t: float = clampf((lz - za) / (zb - za), 0.0, 1.0) if absf(zb - za) > 0.01 else 0.0
 			var sy: float = lerpf(float(st["y_a"]), float(st["y_b"]), t)
@@ -4037,7 +4471,7 @@ func _sample_walkable_deck_y(lx: float, lz: float, cur_y: float) -> float:
 	if is_finite(best_stair_y):
 		return best_stair_y
 
-	# 2. Flat & tapered exterior deck / bridge zones
+	# 2. Flat, symmetric-tapered & one-sided-tapered exterior deck / bridge / 01-level gallery zones
 	var best_y: float = INF
 	var best_dy: float = 1.35
 	for i: int in range(_walk_zones.size()):
@@ -4054,6 +4488,19 @@ func _sample_walkable_deck_y(lx: float, lz: float, cur_y: float) -> float:
 					if dy < best_dy:
 						best_dy = dy
 						best_y = fy
+		elif wz.has("min_x_z_min"):
+			var z0: float = float(wz["min_z"])
+			var z1: float = float(wz["max_z"])
+			if lz >= z0 and lz <= z1:
+				var u: float = clampf((lz - z0) / maxf(0.01, z1 - z0), 0.0, 1.0)
+				var lx_min: float = lerpf(float(wz["min_x_z_min"]), float(wz["min_x_z_max"]), u)
+				var lx_max: float = lerpf(float(wz["max_x_z_min"]), float(wz["max_x_z_max"]), u)
+				if lx >= lx_min and lx <= lx_max:
+					var fy: float = float(wz["floor_y"])
+					var dy: float = absf(fy - cur_y)
+					if dy < best_dy:
+						best_dy = dy
+						best_y = fy
 		else:
 			if lx >= float(wz["min_x"]) and lx <= float(wz["max_x"]) and lz >= float(wz["min_z"]) and lz <= float(wz["max_z"]):
 				var fy: float = float(wz["floor_y"])
@@ -4062,12 +4509,16 @@ func _sample_walkable_deck_y(lx: float, lz: float, cur_y: float) -> float:
 					best_dy = dy
 					best_y = fy
 
-	# 3. Open Aft Hangar Apron (walkable whenever Ka-27PL hangar rolling door is open!)
-	if _hangar_open_curr > 0.65 and absf(lx) <= 3.45 and lz >= 35.00 and lz <= 47.60:
-		var hdy: float = absf(5.40 - cur_y)
-		if hdy < best_dy:
-			best_dy = hdy
-			best_y = 5.40
+	# 3. Walkable Helicopter Hangar Interior (x in [-4.05..+4.05], z in [34.20..47.25] + 7.1m doorway throat
+	#    x in [-3.55..+3.55], z in [47.15..47.85], open whenever _hangar_open_curr > 0.55!)
+	if _hangar_open_curr > HANGAR_WALKABLE_OPEN_THRESHOLD:
+		var in_hangar_floor: bool = (absf(lx) <= 4.05 and lz >= 34.20 and lz <= 47.25)
+		var in_hangar_door: bool = (absf(lx) <= 3.55 and lz >= 47.15 and lz <= 47.85)
+		if in_hangar_floor or in_hangar_door:
+			var hdy: float = absf(5.40 - cur_y)
+			if hdy < best_dy:
+				best_dy = hdy
+				best_y = 5.40
 
 	return best_y
 
@@ -4076,8 +4527,11 @@ func _scan_deck_walk_interact_prompts() -> void:
 	var best_id: String = ""
 	var best_prompt: String = ""
 	var best_d2: float = 1e9
+	var inside_hangar_bounds: bool = (absf(_walk_local_pos.x) <= 4.15 and _walk_local_pos.z >= 34.00 and _walk_local_pos.z <= 47.60)
 	for i: int in range(_interact_list.size()):
 		var it: Dictionary = _interact_list[i]
+		if bool(it.get("inside_hangar_only", false)) and not inside_hangar_bounds:
+			continue
 		var ip: Vector3 = it["pos"] as Vector3
 		if absf(_walk_local_pos.y - ip.y) > float(it["y_tol"]):
 			continue
@@ -4088,7 +4542,10 @@ func _scan_deck_walk_interact_prompts() -> void:
 		if d2 <= rad * rad and d2 < best_d2:
 			best_d2 = d2
 			best_id = String(it["id"])
-			best_prompt = String(it["prompt"])
+			if best_id == "hangar_door_toggle":
+				best_prompt = HANGAR_DOOR_CLOSE_PROMPT if _hangar_door_manual_open else HANGAR_DOOR_OPEN_PROMPT
+			else:
+				best_prompt = String(it["prompt"])
 	_active_deck_action = best_id
 	_active_deck_prompt = best_prompt
 
@@ -4111,8 +4568,10 @@ func _handle_deck_walk_interact() -> void:
 	if _active_deck_action.is_empty():
 		_scan_deck_walk_interact_prompts()
 	match _active_deck_action:
-		"interior_hatch_bridge", "interior_hatch_deck", "interior_hatch":
+		"interior_hatch_bridge", "interior_hatch_deck", "interior_hatch_hangar", "interior_hatch":
 			request_enter_interior()
+		"hangar_door_toggle":
+			toggle_hangar_door()
 		"helm":
 			set_camera_mode(CamMode.BRIDGE_FPP)
 			announcement_requested.emit("[HQ-179] Đã nhận quyền cầm lái tại Buồng Lái Kỳ Hạm HQ-179.")
@@ -4294,6 +4753,8 @@ func _refresh_cached_refs() -> void:
 		_cached_exercise_dir = get_tree().get_first_node_in_group("live_fire_exercise_director")
 	if _ship_boat == null or not is_instance_valid(_ship_boat):
 		_ship_boat = get_tree().get_first_node_in_group("hq179_boat") as Node3D
+	if _cached_player == null or not is_instance_valid(_cached_player):
+		_cached_player = get_tree().get_first_node_in_group("player") as Node3D
 
 
 func _resolve_exercise_dir() -> Node:

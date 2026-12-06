@@ -232,8 +232,10 @@ func save_game(reason: String = "manual") -> bool:
 		or (_jeep.has_method("is_chauffeur_mode") and bool(_jeep.call("is_chauffeur_mode")))
 	):
 		var jp := _jeep.global_position
+		if not _is_valid_jeep_pos(jp):
+			jp = CommanderJeep.SPAWN_POS
 		p_pos = _resolve_safe_exterior_pos(Vector3(jp.x + 2.2, maxf(jp.y, 2.65), jp.z))
-		p_yaw = _jeep.rotation.y
+		p_yaw = _jeep.rotation.y if is_finite(_jeep.rotation.y) else CommanderJeep.SPAWN_YAW
 	elif is_instance_valid(_player):
 		var raw_p := _player.global_position
 		var is_swim := _player.has_method("is_swimming") and bool(_player.call("is_swimming"))
@@ -254,9 +256,16 @@ func save_game(reason: String = "manual") -> bool:
 
 	var jeep_dict := {}
 	if is_instance_valid(_jeep):
+		var jpos := _jeep.global_position
+		var jyaw := _jeep.rotation.y
+		if not _is_valid_jeep_pos(jpos):
+			jpos = CommanderJeep.SPAWN_POS
+			jyaw = CommanderJeep.SPAWN_YAW
+		elif not is_finite(jyaw):
+			jyaw = CommanderJeep.SPAWN_YAW
 		jeep_dict = {
-			"pos": [_jeep.global_position.x, _jeep.global_position.y, _jeep.global_position.z],
-			"yaw": _jeep.rotation.y,
+			"pos": [jpos.x, jpos.y, jpos.z],
+			"yaw": jyaw,
 		}
 
 	var vessels_dict := {}
@@ -506,17 +515,30 @@ func load_game() -> bool:
 				if _player.has_method("is_player_active") and bool(_player.call("is_player_active")) and _player.has_method("_set_swimming"):
 					_player.call("_set_swimming", true)
 
-	# 3. CommanderJeep UAZ-469
-	var jv: Variant = d.get("jeep")
-	if is_instance_valid(_jeep) and jv is Dictionary:
-		var jd := jv as Dictionary
-		var jp: Variant = jd.get("pos")
-		if jp is Array and (jp as Array).size() == 3:
-			if _jeep is RigidBody3D:
-				(_jeep as RigidBody3D).linear_velocity = Vector3.ZERO
-				(_jeep as RigidBody3D).angular_velocity = Vector3.ZERO
-			_jeep.global_position = Vector3(float(jp[0]), maxf(float(jp[1]), 2.55), float(jp[2]))
-			_jeep.rotation = Vector3(0.0, float(jd.get("yaw", -1.85)), 0.0)
+	# 3. CommanderJeep UAZ-469 (always cancel Orderly, validate finite land/pier coords, unfreeze & zero velocities!)
+	if is_instance_valid(_jeep):
+		if _jeep.has_method("cancel_orderly"):
+			_jeep.call("cancel_orderly")
+		var target_jpos := CommanderJeep.SPAWN_POS
+		var target_jyaw := CommanderJeep.SPAWN_YAW
+		var jv: Variant = d.get("jeep")
+		if jv is Dictionary:
+			var jd := jv as Dictionary
+			var jp: Variant = jd.get("pos")
+			if jp is Array and (jp as Array).size() == 3:
+				var loaded_jpos := Vector3(float(jp[0]), float(jp[1]), float(jp[2]))
+				var loaded_jyaw := float(jd.get("yaw", CommanderJeep.SPAWN_YAW))
+				if _is_valid_jeep_pos(loaded_jpos):
+					target_jpos = Vector3(loaded_jpos.x, maxf(loaded_jpos.y, 2.55), loaded_jpos.z)
+					target_jyaw = loaded_jyaw if is_finite(loaded_jyaw) else CommanderJeep.SPAWN_YAW
+		_jeep.visible = true
+		if _jeep is RigidBody3D:
+			var jrb := _jeep as RigidBody3D
+			jrb.freeze = false
+			jrb.sleeping = false
+			jrb.linear_velocity = Vector3.ZERO
+			jrb.angular_velocity = Vector3.ZERO
+		_jeep.global_transform = Transform3D(Basis.from_euler(Vector3(0.0, target_jyaw, 0.0)), target_jpos)
 
 	# 4. Fleet & Vessels
 	var vv: Variant = d.get("vessels")
@@ -692,6 +714,30 @@ func _sanitize_legacy_icon_id(raw_icon: String, fallback_label: String) -> Strin
 	if UIIcons != null and UIIcons.has_method("infer_icon_from_text") and not fallback_label.is_empty():
 		return str(UIIcons.call("infer_icon_from_text", fallback_label))
 	return "gps"
+
+
+func _is_valid_jeep_pos(pos: Vector3) -> bool:
+	if not pos.is_finite():
+		return false
+	if pos.y < 1.8 or pos.y > 16.0:
+		return false
+	# Valid Truong Sa Lon island plateau (dry land / roads / plaza / airfield)
+	if OceanPhysics != null and OceanPhysics.has_method("get_normalized_island_t"):
+		var t := float(OceanPhysics.call("get_normalized_island_t", pos.x, pos.z))
+		if t <= 1.05 and pos.y >= 2.0:
+			return true
+	elif absf(pos.x) <= 320.0 and absf(pos.z + 240.0) <= 220.0 and pos.y >= 2.0:
+		return true
+	# Valid Naval Causeway, Main Pier 1, Finger Piers 2/3, Zone B Dockyard & Outer Frigate Pier HQ-179
+	if pos.x >= 4.0 and pos.x <= 382.0 and pos.z >= -115.0 and pos.z <= 148.0 and pos.y >= 2.2:
+		return true
+	# Valid West Mainland Port Causeway & Quays
+	if pos.x >= -114.0 and pos.x <= -14.0 and pos.z >= -115.0 and pos.z <= -28.0 and pos.y >= 2.2:
+		return true
+	# Valid SW Fishing Lock Promenade & Quays
+	if pos.x >= -295.0 and pos.x <= -135.0 and pos.z >= -155.0 and pos.z <= -115.0 and pos.y >= 2.2:
+		return true
+	return false
 
 
 func _is_trapped_in_dry_core_for_swim(raw_pos: Vector3) -> bool:

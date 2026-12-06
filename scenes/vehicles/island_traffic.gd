@@ -14,6 +14,9 @@ class_name IslandTraffic
 signal traffic_horn_honked(world_pos: Vector3, fwd_dir: Vector3, half_width: float, speed_mps: float)
 
 const YIELD_DISTANCE_AHEAD := 10.0
+const JEEP_YIELD_AHEAD_MIN := -1.5
+const JEEP_YIELD_AHEAD_MAX := 12.5
+const JEEP_YIELD_LATERAL_MAX := 3.6
 const YIELD_CHECK_INTERVAL := 1.0 / 15.0 # 15 Hz traffic yield checks
 const TARGET_CACHE_RETRY_INTERVAL := 1.0
 const NPC_YIELD_HORN_DELAY := 1.2
@@ -26,6 +29,7 @@ var _shared_beam_mat: ShaderMaterial = null
 var _vehicles: Array[Dictionary] = []
 var _yield_targets: Array[Node3D] = []
 var _yield_target_is_npc: PackedByteArray = PackedByteArray()
+var _yield_target_is_jeep: PackedByteArray = PackedByteArray()
 var _last_yield_npc_only: bool = false
 var _targets_cached: bool = false
 var _target_refresh_timer: float = 0.0
@@ -88,6 +92,7 @@ func _exit_tree() -> void:
 	_vehicles.clear()
 	_yield_targets.clear()
 	_yield_target_is_npc.clear()
+	_yield_target_is_jeep.clear()
 	_shared_beam_mat = null
 	_game_state = null
 	_audio_mgr = null
@@ -598,11 +603,13 @@ func _apply_lod_and_shadows(root_node: Node) -> void:
 func _refresh_yield_targets() -> void:
 	_yield_targets.clear()
 	_yield_target_is_npc.clear()
+	_yield_target_is_jeep.clear()
 	var tree := get_tree()
 	if tree == null:
 		return
 
 	var has_player := false
+	var has_jeep := false
 	var npc_count := 0
 	for grp: String in ["player", "island_npcs", "interactable_vehicles"]:
 		var is_npc_grp: bool = (grp == "island_npcs")
@@ -610,24 +617,36 @@ func _refresh_yield_targets() -> void:
 		for n in nodes:
 			if n is Node3D and is_instance_valid(n):
 				var n3 := n as Node3D
+				var is_jeep := (n3 is CommanderJeep or n3.name == "CommanderJeep")
 				if grp == "player":
 					has_player = true
 				elif is_npc_grp:
 					npc_count += 1
+				if is_jeep:
+					has_jeep = true
 				_yield_targets.append(n3)
 				_yield_target_is_npc.append(1 if is_npc_grp else 0)
+				_yield_target_is_jeep.append(1 if is_jeep else 0)
 
-	# Fallback lookup in case Wave 1 Player node has not been added to group "player" yet
-	if not has_player:
-		var root_node := tree.current_scene
-		if root_node != null:
+	# Fallback lookups in case Player or CommanderJeep node has not been added to group yet
+	var root_node := tree.current_scene
+	if root_node != null:
+		if not has_player:
 			var p := root_node.get_node_or_null("Player") as Node3D
 			if p != null and is_instance_valid(p):
 				has_player = true
 				_yield_targets.append(p)
 				_yield_target_is_npc.append(0)
+				_yield_target_is_jeep.append(0)
+		if not has_jeep:
+			var j := root_node.get_node_or_null("CommanderJeep") as Node3D
+			if j != null and is_instance_valid(j):
+				has_jeep = true
+				_yield_targets.append(j)
+				_yield_target_is_npc.append(0)
+				_yield_target_is_jeep.append(1)
 
-	if has_player and npc_count > 0:
+	if has_player and has_jeep and npc_count > 0:
 		_targets_cached = true
 
 
@@ -643,12 +662,35 @@ func _should_yield_ahead(pf: PathFollow3D, half_len: float, half_width: float) -
 	var right := Vector3(-fwd.z, 0.0, fwd.x)
 
 	var corridor_half_w := half_width + 1.85
+	var jeep_corridor_half_w := maxf(corridor_half_w, JEEP_YIELD_LATERAL_MAX)
 	var hit_npc := false
 	var hit_other := false
 	var is_npc_size := _yield_target_is_npc.size()
+	var is_jeep_size := _yield_target_is_jeep.size()
 	for i in range(_yield_targets.size()):
 		var target := _yield_targets[i]
-		if target == null or not is_instance_valid(target) or not target.visible:
+		if target == null or not is_instance_valid(target):
+			continue
+		var is_jeep := (i < is_jeep_size and _yield_target_is_jeep[i] == 1)
+		if is_jeep:
+			# Always yield to CommanderJeep even if temporarily hidden (visible == false), with wider safety corridor!
+			var jpos := target.global_position
+			if not jpos.is_finite():
+				continue
+			var jdiff := jpos - v_pos
+			if absf(jdiff.y) > 4.0:
+				continue
+			jdiff.y = 0.0
+			var j_ahead := jdiff.dot(fwd)
+			var j_bumper := j_ahead - half_len
+			if j_bumper >= JEEP_YIELD_AHEAD_MIN and j_bumper <= JEEP_YIELD_AHEAD_MAX:
+				var j_lat := absf(jdiff.dot(right))
+				if j_lat <= jeep_corridor_half_w:
+					hit_other = true
+					break
+			continue
+
+		if not target.visible:
 			continue
 		if target.has_method("is_physically_outdoors") and not bool(target.call("is_physically_outdoors")):
 			continue
@@ -710,6 +752,12 @@ func _update_night_lights(force_update: bool) -> void:
 
 func _process(delta: float) -> void:
 	if delta <= 0.00001:
+		return
+	if not visible:
+		return
+	if InteriorManager != null and InteriorManager.is_inside_interior:
+		return
+	if GameState != null and GameState.cinematic_playing:
 		return
 	_anim_t += delta
 	if not _targets_cached:

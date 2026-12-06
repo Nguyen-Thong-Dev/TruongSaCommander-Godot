@@ -12,6 +12,7 @@ signal orderly_announcement(msg: String)
 signal orderly_arrived_for_pickup
 signal chauffeur_arrived(dest_name: String)
 signal drive_mode_changed(new_mode: int)
+signal jeep_recovered(reason: String)
 
 enum DriveMode {
 	PARKED,
@@ -47,6 +48,13 @@ const CHAUFFEUR_ARRIVE_DIST := 8.5
 const STUCK_DIST_THRESHOLD := 0.45
 const STUCK_TIME_THRESHOLD := 2.0
 const RECOVERY_DURATION := 1.30
+const PARKED_FREEZE_SPEED_MPS := 0.08
+const PARKED_FREEZE_DELAY_SEC := 0.6
+const BEACH_STUCK_TIME_SEC := 2.5
+const ORDERLY_MAX_STUCK_RETRIES := 3
+const ORDERLY_SUMMON_STUCK_TIMEOUT := 28.0
+const ORDERLY_PROGRESS_DIST_SQ := 64.0 # > 8.0m progress resets summon stuck timer & retries
+const MILITARY_PIER_PICKUP_POS := Vector3(18.5, 2.88, -6.0) # Pier 1 head: clear of Kamaz U-turn (z=-26) & Security Gate (z=-14)
 const AI_SENSE_INTERVAL := 0.066 # 15 Hz 2-tier 5-ray sensor
 const AI_CENTER_STOP_DIST := 4.2
 const AI_NPC_HORN_DIST := 12.0
@@ -59,6 +67,7 @@ const HORN_RING_DURATION := 0.85
 const AI_RAY_ANGLES: PackedFloat32Array = [-0.5585, -0.2443, 0.0, 0.2443, 0.5585] # -32, -14, 0, +14, +32 deg
 const AI_RAY_LENGTHS: PackedFloat32Array = [7.8, 9.2, 10.5, 9.2, 7.8]
 const AI_RAY_HEIGHTS: PackedFloat32Array = [0.45, 0.95] # Tier 1 low benches/planters/bollards, Tier 2 walls/trees/trucks
+const AI_REAR_RAY_XS: PackedFloat32Array = [-0.65, 0.0, 0.65]
 
 const ORDERLY_APPEARANCE: Dictionary = {
 	"skin_tone": "medium",
@@ -80,7 +89,7 @@ const CHAUFFEUR_DESTINATIONS: Array[Dictionary] = [
 	{"id": "airfield", "short": "Sân Bay", "name": "Sân Bay / UAV", "pos": Vector3(24.0, 2.52, -261.0)},
 	{"id": "market", "short": "Chợ Đảo", "name": "Chợ Thị Trấn Trường Sa", "pos": Vector3(-83.0, 2.52, -196.0)},
 	{"id": "town", "short": "Thị Trấn", "name": "Bệnh Xá / Thị Trấn", "pos": Vector3(-142.0, 2.48, -172.0)},
-	{"id": "pier", "short": "Quân Cảng", "name": "Đầu Cầu Cảng Quân Sự", "pos": Vector3(14.0, 2.52, -72.0)},
+	{"id": "pier", "short": "Quân Cảng", "name": "Đầu Cầu Cảng Quân Sự", "pos": Vector3(18.5, 2.88, -6.0)},
 	{"id": "mainland_port", "short": "Cảng Khách", "name": "Cảng Hành Khách", "pos": Vector3(-34.0, 2.85, -38.5)},
 	{"id": "lock", "short": "Âu Tàu", "name": "Âu Tàu", "pos": Vector3(-174.0, 2.48, -146.0)},
 ]
@@ -196,9 +205,17 @@ var _ai_npc_horn_cd: float = 0.0
 var _ai_braking_to_stop: bool = false
 var _stuck_check_pos: Vector3 = Vector3.ZERO
 var _stuck_timer: float = 0.0
+var _stuck_retries: int = 0
+var _summon_elapsed: float = 0.0
+var _summon_progress_anchor: Vector3 = Vector3.ZERO
+var _summon_relocated: bool = false
 var _recovery_timer: float = 0.0
 var _recovery_steer: float = 0.42
+var _ai_rear_blocked: bool = false
+var _parked_still_timer: float = 0.0
+var _beach_stuck_timer: float = 0.0
 var _ai_ray_query: PhysicsRayQueryParameters3D = null
+var _ai_rear_ray_query: PhysicsRayQueryParameters3D = null
 var _ai_ray_exclude: Array[RID] = []
 
 # Headlights state: -1 = auto (night/storm), 0 = forced off, 1 = forced on
@@ -272,6 +289,9 @@ func _ready() -> void:
 	_ai_ray_query = PhysicsRayQueryParameters3D.new()
 	_ai_ray_query.collision_mask = 1 | 2
 	_ai_ray_query.exclude = _ai_ray_exclude
+	_ai_rear_ray_query = PhysicsRayQueryParameters3D.new()
+	_ai_rear_ray_query.collision_mask = 1 | 2
+	_ai_rear_ray_query.exclude = _ai_ray_exclude
 
 	# Decouple follow camera rig for silky-smooth damped tracking (never jitters on suspension bumps)
 	_camera_rig.top_level = true
@@ -294,6 +314,7 @@ func _exit_tree() -> void:
 		_rear_spray_r.emitting = false
 	_rear_spray_mat = null
 	_ai_ray_query = null
+	_ai_rear_ray_query = null
 	_ai_ray_exclude.clear()
 	_summon_target_player = null
 	_driver_player = null
@@ -467,9 +488,14 @@ func _update_weather_grip_and_spray(delta: float) -> void:
 	var target_slip := lerpf(3.20, 2.15, wet)
 	if absf(_current_friction_slip - target_slip) > 0.005:
 		_current_friction_slip = move_toward(_current_friction_slip, target_slip, delta * 1.4)
-		for w in [_wheel_fl, _wheel_fr, _wheel_rl, _wheel_rr]:
-			if w != null:
-				w.wheel_friction_slip = _current_friction_slip
+		if _wheel_fl != null:
+			_wheel_fl.wheel_friction_slip = _current_friction_slip
+		if _wheel_fr != null:
+			_wheel_fr.wheel_friction_slip = _current_friction_slip
+		if _wheel_rl != null:
+			_wheel_rl.wheel_friction_slip = _current_friction_slip
+		if _wheel_rr != null:
+			_wheel_rr.wheel_friction_slip = _current_friction_slip
 
 	# Rear wheel water spray (>15 km/h in rain) or fine off-road dust (>12 km/h ONLY on unpaved grass/sand!)
 	var is_wet_spray := wet > 0.15 and _speed_kmh > 15.0
@@ -483,12 +509,17 @@ func _update_weather_grip_and_spray(delta: float) -> void:
 		else:
 			_rear_spray_mat.albedo_color = Color(0.76, 0.68, 0.54, 0.40)
 	var ratio := clampf((_speed_kmh - 10.0) / 30.0, 0.22, 1.0)
-	for gp in [_rear_spray_l, _rear_spray_r]:
-		if gp != null:
-			gp.emitting = emit_now
-			if emit_now:
-				gp.amount_ratio = ratio
-				gp.speed_scale = lerpf(0.8, 1.45, ratio)
+	var spd_scale := lerpf(0.8, 1.45, ratio)
+	if _rear_spray_l != null:
+		_rear_spray_l.emitting = emit_now
+		if emit_now:
+			_rear_spray_l.amount_ratio = ratio
+			_rear_spray_l.speed_scale = spd_scale
+	if _rear_spray_r != null:
+		_rear_spray_r.emitting = emit_now
+		if emit_now:
+			_rear_spray_r.amount_ratio = ratio
+			_rear_spray_r.speed_scale = spd_scale
 
 
 func _setup_visuals() -> void:
@@ -550,8 +581,8 @@ func _tune_glb_materials(root_node: Node) -> void:
 				if is_major
 				else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			)
-			mi.visibility_range_end = 215.0 if is_major else 125.0
-			mi.visibility_range_end_margin = 22.0
+			mi.visibility_range_end = 520.0 if is_major else 280.0
+			mi.visibility_range_end_margin = 30.0
 			mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
 		for c in n.get_children():
 			stack.push_back(c)
@@ -871,34 +902,89 @@ func _unhandled_key_input(event: InputEvent) -> void:
 				get_viewport().set_input_as_handled()
 
 
+func _is_on_pier_deck_surface(px: float, pz: float) -> bool:
+	# Main Naval Pier 1 & Spine [10..250, -10..6] + South Naval Causeway [6..22, -108..-10]
+	if px >= 8.0 and px <= 252.0 and pz >= -12.0 and pz <= 8.0:
+		return true
+	if px >= 5.0 and px <= 23.0 and pz >= -110.0 and pz <= -8.0:
+		return true
+	# Finger Pier 2 [142..158, 6..100] & Finger Pier 3 [210..226, 6..108]
+	if px >= 141.0 and px <= 159.0 and pz >= 5.0 and pz <= 101.0:
+		return true
+	if px >= 209.0 and px <= 227.0 and pz >= 5.0 and pz <= 109.0:
+		return true
+	# Zone B Apron, SE Breakwater & Outer Frigate Pier HQ-179 [250..380, -14..145]
+	if px >= 249.0 and px <= 355.0 and pz >= -15.0 and pz <= 15.0:
+		return true
+	if px >= 345.0 and px <= 381.0 and pz >= -14.0 and pz <= 146.0:
+		return true
+	# West Mainland Causeway & Port Quays + Fishing Lock Quays
+	if px >= -32.0 and px <= -16.0 and pz >= -110.0 and pz <= -32.0:
+		return true
+	if px >= -112.0 and px <= -16.0 and pz >= -50.0 and pz <= -30.0:
+		return true
+	if px >= -295.0 and px <= -140.0 and pz >= -148.0 and pz <= -116.0:
+		return true
+	return false
+
+
 func _physics_process(delta: float) -> void:
-	# Safety water catch: never sink below sea surface
+	# Comprehensive watchdog: NaN/Inf, fell into ocean, abnormal altitude
+	if not global_position.is_finite() or not global_transform.basis.is_finite():
+		_recover_to_nearest_safe_road("tọa độ không hợp lệ")
+		return
 	if global_position.y < -0.5:
-		_reset_to_spawn()
+		_recover_to_nearest_safe_road("rơi xuống biển")
+		return
+	if global_position.y > 18.0:
+		_recover_to_nearest_safe_road("lệch cao độ bất thường")
 		return
 
-	if _nav_obstacle != null:
-		var obs_on := visible and (InteriorManager == null or not InteriorManager.is_in_interior())
-		if _nav_obstacle.avoidance_enabled != obs_on:
-			_nav_obstacle.avoidance_enabled = obs_on
-		if obs_on:
-			_nav_obstacle.velocity = Vector3(linear_velocity.x, 0.0, linear_velocity.z)
+	var in_interior := (InteriorManager != null and InteriorManager.is_inside_interior)
+	var in_cinematic := (GameState != null and GameState.cinematic_playing)
 
-	var fwd_dir := global_transform.basis.z
-	var fwd_speed := linear_velocity.dot(fwd_dir)
-	var horiz_speed := Vector2(linear_velocity.x, linear_velocity.z).length()
-	_speed_kmh = horiz_speed * 3.6
-	_update_weather_grip_and_spray(delta)
-	_update_curb_bump_feedback(delta)
-
-	# Pause safely when Jeep is isolated outdoors while player is inside a building
-	if not visible or (InteriorManager != null and InteriorManager.is_in_interior()):
+	# Freeze RigidBody completely when hidden, inside interior, or playing cinematic (prevents truck ramming or ramp drift!)
+	if not visible or in_interior or in_cinematic:
+		if _nav_obstacle != null and _nav_obstacle.avoidance_enabled:
+			_nav_obstacle.avoidance_enabled = false
 		engine_force = 0.0
 		brake = 75.0
 		_is_braking_visual = false
 		_is_reversing = false
 		_gear_label = "P"
+		_speed_kmh = 0.0
+		_beach_stuck_timer = 0.0
+		_update_weather_grip_and_spray(delta)
+		if not freeze:
+			linear_velocity = Vector3.ZERO
+			angular_velocity = Vector3.ZERO
+			freeze = true
 		return
+
+	if _nav_obstacle != null:
+		if not _nav_obstacle.avoidance_enabled:
+			_nav_obstacle.avoidance_enabled = true
+		_nav_obstacle.velocity = Vector3.ZERO if freeze else Vector3(linear_velocity.x, 0.0, linear_velocity.z)
+
+	var fwd_dir := global_transform.basis.z
+	var fwd_speed := 0.0 if freeze else linear_velocity.dot(fwd_dir)
+	var horiz_speed := 0.0 if freeze else Vector2(linear_velocity.x, linear_velocity.z).length()
+	var total_speed := 0.0 if freeze else linear_velocity.length()
+	_speed_kmh = horiz_speed * 3.6
+	_update_weather_grip_and_spray(delta)
+	_update_curb_bump_feedback(delta)
+
+	# Watchdog: stationary/stuck on beach sand or shallow water (y < 2.0) outside pier deck surface > 2.5s
+	if global_position.y < 2.0 and not _is_on_pier_deck_surface(global_position.x, global_position.z):
+		if horiz_speed < 1.8 or global_position.y < 1.2:
+			_beach_stuck_timer += delta
+			if _beach_stuck_timer > BEACH_STUCK_TIME_SEC:
+				_recover_to_nearest_safe_road("mắc kẹt bãi cát/nước nông")
+				return
+		else:
+			_beach_stuck_timer = maxf(0.0, _beach_stuck_timer - delta * 0.5)
+	else:
+		_beach_stuck_timer = 0.0
 
 	# Branch 1: Orderly AI Driver ("Công vụ Hùng") autonomous driving!
 	if _drive_mode == DriveMode.ORDERLY_SUMMON or _drive_mode == DriveMode.CHAUFFEUR_DRIVING:
@@ -911,6 +997,10 @@ func _physics_process(delta: float) -> void:
 			_is_braking_visual = true
 			_gear_label = "B"
 			return
+		_parked_still_timer = 0.0
+		if freeze:
+			freeze = false
+			sleeping = false
 		_physics_process_orderly_ai(delta, fwd_dir, fwd_speed, horiz_speed)
 		_apply_anti_flip_stabilizer()
 		return
@@ -927,9 +1017,32 @@ func _physics_process(delta: float) -> void:
 		_is_braking_visual = false
 		_is_reversing = false
 		_gear_label = "P"
+		if not _is_controlled and (_drive_mode == DriveMode.PARKED or _drive_mode == DriveMode.ORDERLY_WAITING):
+			var upright_now := global_transform.basis.y.dot(Vector3.UP) > 0.85
+			if upright_now and global_position.y >= 2.0 and total_speed < PARKED_FREEZE_SPEED_MPS and (freeze or angular_velocity.length() < 0.12):
+				_parked_still_timer += delta
+				if _parked_still_timer > PARKED_FREEZE_DELAY_SEC and not freeze:
+					linear_velocity = Vector3.ZERO
+					angular_velocity = Vector3.ZERO
+					freeze = true
+			else:
+				_parked_still_timer = 0.0
+				if freeze and not upright_now:
+					freeze = false
+					sleeping = false
+				if not freeze:
+					_apply_anti_flip_stabilizer()
+		else:
+			_parked_still_timer = 0.0
+			if not freeze:
+				_apply_anti_flip_stabilizer()
 		return
 
 	# Branch 3: Player Manual Driving (Dedicated Touch Pedals & Left/Right Steer + PC WASD/Arrows)
+	_parked_still_timer = 0.0
+	if freeze:
+		freeze = false
+		sleeping = false
 	var throttle_in := clampf(_touch_gas_pedal - _touch_brake_pedal, -1.0, 1.0)
 	var steer_in := _touch_steer
 
@@ -991,8 +1104,19 @@ func _physics_process(delta: float) -> void:
 
 
 func _apply_anti_flip_stabilizer() -> void:
+	if freeze:
+		return
 	var up_vec := global_transform.basis.y
-	if up_vec.y < 0.82:
+	var up_dot := up_vec.dot(Vector3.UP)
+	if up_dot < -0.6:
+		# Break 180-deg upside-down cross-product singularity using local forward axis (+Z) so Jeep always self-rights!
+		var roll_axis := global_transform.basis.z
+		if roll_axis.length_squared() < 0.001:
+			roll_axis = Vector3.BACK
+		else:
+			roll_axis = roll_axis.normalized()
+		apply_torque(roll_axis * 9500.0)
+	elif up_dot < 0.82:
 		var upright_torque := up_vec.cross(Vector3.UP) * 6500.0
 		apply_torque(upright_torque)
 
@@ -1039,13 +1163,152 @@ func _update_curb_bump_feedback(delta: float) -> void:
 # ORDERLY AI DRIVER ("CÔNG VỤ HÙNG") — PATHFINDING, VEHICLE CONTROL & RECOVERY
 # ==============================================================================
 
+func _is_rear_reverse_safe(fwd_dir: Vector3) -> bool:
+	_ai_rear_blocked = false
+	var rear_flat := Vector3(-fwd_dir.x, 0.0, -fwd_dir.z)
+	var rlen_sq := rear_flat.length_squared()
+	if rlen_sq < 0.0001:
+		_ai_rear_blocked = true
+		return false
+	rear_flat /= sqrt(rlen_sq)
+
+	# Never reverse off dry island plateau toward beach/ocean (strict island_t <= 0.90!)
+	var probe_far_x := global_position.x + rear_flat.x * 4.5
+	var probe_far_z := global_position.z + rear_flat.z * 4.5
+	var probe_near_x := global_position.x + rear_flat.x * 2.4
+	var probe_near_z := global_position.z + rear_flat.z * 2.4
+	if _ocean_physics != null and _ocean_physics.has_method("get_normalized_island_t"):
+		var t_far := float(_ocean_physics.call("get_normalized_island_t", probe_far_x, probe_far_z))
+		var t_near := float(_ocean_physics.call("get_normalized_island_t", probe_near_x, probe_near_z))
+		if t_far > 0.90 or t_near > 0.90:
+			_ai_rear_blocked = true
+			return false
+
+	# Zero-alloc rear raycast obstacle + solid ground check using preallocated _ai_rear_ray_query
+	var world := get_world_3d()
+	if world != null and _ai_rear_ray_query != null:
+		var space := world.direct_space_state
+		if space != null:
+			for ri in range(AI_REAR_RAY_XS.size()):
+				var origin := to_global(Vector3(AI_REAR_RAY_XS[ri], 0.72, -2.05))
+				_ai_rear_ray_query.from = origin
+				_ai_rear_ray_query.to = origin + rear_flat * 4.2
+				var hit := space.intersect_ray(_ai_rear_ray_query)
+				if not hit.is_empty():
+					var hnorm: Vector3 = hit.get("normal", Vector3.ZERO) as Vector3
+					if hnorm.y <= 0.62:
+						if origin.distance_squared_to(hit["position"] as Vector3) < 3.6 * 3.6:
+							_ai_rear_blocked = true
+							return false
+			# Verify solid drivable ground behind rear bumper (never back over drop-offs!)
+			_ai_rear_ray_query.from = Vector3(probe_far_x, global_position.y + 1.5, probe_far_z)
+			_ai_rear_ray_query.to = Vector3(probe_far_x, global_position.y - 2.0, probe_far_z)
+			var ghit := space.intersect_ray(_ai_rear_ray_query)
+			if ghit.is_empty():
+				_ai_rear_blocked = true
+				return false
+			var gpos: Vector3 = ghit["position"] as Vector3
+			if gpos.y < 2.0:
+				_ai_rear_blocked = true
+				return false
+	return true
+
+
+func _relocate_orderly_near_goal(goal_world: Vector3) -> void:
+	if not goal_world.is_finite():
+		cancel_orderly()
+		return
+
+	if _drive_mode == DriveMode.ORDERLY_SUMMON and _summon_relocated:
+		# Second stuck after already relocating ~16m away -> complete pickup cleanly at nearest clear road node!
+		var finish_idx := _find_nearest_safe_road_node(goal_world)
+		var fin_pt := ROAD_GRAPH_NODES[finish_idx]
+		var fin_yaw := atan2(goal_world.x - fin_pt.x, goal_world.z - fin_pt.z)
+		freeze = false
+		sleeping = false
+		linear_velocity = Vector3.ZERO
+		angular_velocity = Vector3.ZERO
+		global_position = Vector3(fin_pt.x, fin_pt.y + 0.16, fin_pt.z)
+		global_rotation = Vector3(0.0, fin_yaw, 0.0)
+		visible = true
+		_finish_orderly_leg()
+		return
+
+	# Find a clear road node ~16m from Commander/goal (skipping Node 4 Kamaz causeway lane)
+	var best_idx := -1
+	var best_score := INF
+	for i in range(ROAD_GRAPH_NODES.size()):
+		if i == 4:
+			continue
+		var np := ROAD_GRAPH_NODES[i]
+		var d := Vector2(np.x - goal_world.x, np.z - goal_world.z).length()
+		if d >= 8.5 and d <= 38.0:
+			var sc := absf(d - 16.0)
+			if sc < best_score:
+				best_score = sc
+				best_idx = i
+	if best_idx < 0:
+		best_idx = _find_nearest_safe_road_node(goal_world)
+
+	var reloc_pos := ROAD_GRAPH_NODES[best_idx]
+	var d_reloc := Vector2(reloc_pos.x - goal_world.x, reloc_pos.z - goal_world.z).length()
+	if d_reloc < 7.0:
+		# Step ~15m back along an adjacent clear road edge so Jeep drives smoothly up to Commander
+		for edge in ROAD_GRAPH_EDGES:
+			var a := int(edge[0])
+			var b := int(edge[1])
+			var nbr := -1
+			if a == best_idx and b != 4:
+				nbr = b
+			elif b == best_idx and a != 4:
+				nbr = a
+			if nbr >= 0:
+				var nb_pt := ROAD_GRAPH_NODES[nbr]
+				var seg_len := Vector2(nb_pt.x - reloc_pos.x, nb_pt.z - reloc_pos.z).length()
+				if seg_len >= 8.0:
+					var u := clampf(15.5 / seg_len, 0.25, 1.0)
+					reloc_pos = reloc_pos.lerp(nb_pt, u)
+					break
+
+	var yaw_to_goal := atan2(goal_world.x - reloc_pos.x, goal_world.z - reloc_pos.z)
+	freeze = false
+	sleeping = false
+	linear_velocity = Vector3.ZERO
+	angular_velocity = Vector3.ZERO
+	engine_force = 0.0
+	brake = 0.0
+	steering = 0.0
+	_steer_current = 0.0
+	global_position = Vector3(reloc_pos.x, reloc_pos.y + 0.16, reloc_pos.z)
+	global_rotation = Vector3(0.0, yaw_to_goal, 0.0)
+	visible = true
+	if _is_controlled and _camera_rig != null:
+		_cam_rig_yaw = yaw_to_goal
+		_camera_rig.global_position = global_position + Vector3(0.0, 1.55, 0.0)
+
+	_stuck_retries = 0
+	_stuck_timer = 0.0
+	_recovery_timer = 0.0
+	_summon_elapsed = 0.0
+	_stuck_check_pos = global_position
+	_summon_progress_anchor = global_position
+	_summon_relocated = true
+
+	if _drive_mode == DriveMode.CHAUFFEUR_DRIVING:
+		var rem_d := Vector2(goal_world.x - global_position.x, goal_world.z - global_position.z).length()
+		if rem_d <= CHAUFFEUR_ARRIVE_DIST + 1.5:
+			_finish_orderly_leg()
+			return
+	_plan_route_to(goal_world, false)
+
+
 func _physics_process_orderly_ai(delta: float, fwd_dir: Vector3, fwd_speed: float, horiz_speed: float) -> void:
 	if _ai_npc_horn_cd > 0.0:
 		_ai_npc_horn_cd = maxf(0.0, _ai_npc_horn_cd - delta)
 	if _ai_replan_timer > 0.0:
 		_ai_replan_timer = maxf(0.0, _ai_replan_timer - delta)
 
-	# 1. Live goal tracking, offshore safety abort & arrival checks
+	# 1. Live goal tracking, offshore safety abort & arrival checks (zero heap allocations!)
 	var goal_world := _ai_dest_pos
 	var stop_dist := CHAUFFEUR_ARRIVE_DIST
 	if _drive_mode == DriveMode.ORDERLY_SUMMON:
@@ -1054,22 +1317,28 @@ func _physics_process_orderly_ai(delta: float, fwd_dir: Vector3, fwd_speed: floa
 			cancel_orderly()
 			return
 		var live_p := _summon_target_player.global_position
+		if not live_p.is_finite():
+			cancel_orderly()
+			return
 		if _ocean_physics != null and _ocean_physics.has_method("get_normalized_island_t"):
 			var live_t := float(_ocean_physics.call("get_normalized_island_t", live_p.x, live_p.z))
-			if live_t > 1.75 or live_p.y < 2.0:
+			if live_t > 2.60 or live_p.y < 2.0:
 				cancel_orderly()
 				orderly_announcement.emit("[CÔNG VỤ] Công vụ Hùng: 'Thủ Trưởng đã rời đảo ra biển, em tạm dừng đánh xe ạ!'")
 				return
-		var resolved_live := _resolve_orderly_land_target(live_p, true)
-		if not bool(resolved_live["valid"]):
+		var resolved_pos := _resolve_orderly_land_pos(live_p, true, false)
+		if not resolved_pos.is_finite():
 			cancel_orderly()
 			orderly_announcement.emit("[CÔNG VỤ] Công vụ Hùng: 'Thủ Trưởng đã rời khu vực đường bộ, em tạm dừng đánh xe ạ!'")
 			return
-		goal_world = resolved_live["pos"] as Vector3
+		goal_world = resolved_pos
 		var moved_dx := goal_world.x - _ai_dest_pos.x
 		var moved_dz := goal_world.z - _ai_dest_pos.z
 		if (moved_dx * moved_dx + moved_dz * moved_dz) > 64.0 and _ai_replan_timer <= 0.0:
-			_ai_dest_pos = goal_world
+			_ai_dest_pos = _resolve_orderly_land_pos(live_p, true, true)
+			if not _ai_dest_pos.is_finite():
+				_ai_dest_pos = goal_world
+			goal_world = _ai_dest_pos
 			_plan_route_to(_ai_dest_pos, true)
 			_ai_replan_timer = 1.5
 
@@ -1092,14 +1361,44 @@ func _physics_process_orderly_ai(delta: float, fwd_dir: Vector3, fwd_speed: floa
 
 	_ai_braking_to_stop = false
 
+	# 1B. Anti-infinite-stuck progress monitor (>8m progress resets timeout & retry counter!)
+	_summon_elapsed += delta
+	var anch_dx := global_position.x - _summon_progress_anchor.x
+	var anch_dz := global_position.z - _summon_progress_anchor.z
+	if (anch_dx * anch_dx + anch_dz * anch_dz) > ORDERLY_PROGRESS_DIST_SQ:
+		_summon_progress_anchor = global_position
+		_summon_elapsed = 0.0
+		_stuck_retries = 0
+	var timeout_limit := ORDERLY_SUMMON_STUCK_TIMEOUT if _drive_mode == DriveMode.ORDERLY_SUMMON else 36.0
+	if _stuck_retries >= ORDERLY_MAX_STUCK_RETRIES or _summon_elapsed > timeout_limit:
+		_relocate_orderly_near_goal(goal_world)
+		return
+
 	# 2. 2-Tier 5-Ray obstacle & NPC sensor at 15 Hz (0 heap allocations!)
 	_ai_sense_timer += delta
+	var ran_sense := false
 	if _ai_sense_timer >= AI_SENSE_INTERVAL:
 		_ai_sense_timer = 0.0
+		ran_sense = true
 		_sense_ai_obstacles_and_npcs(fwd_dir)
 
-	# 3. Stuck detection (>2.0s blocked/stalled -> 1.3s smooth reverse turning nose toward clearer side!)
+	# 3. Stuck detection (>2.0s blocked/stalled -> guarded reverse ONLY when rear ray + island_t <= 0.90 are safe!)
 	if _recovery_timer > 0.0:
+		if ran_sense and not _is_rear_reverse_safe(fwd_dir):
+			_recovery_timer = 0.0
+			engine_force = 0.0
+			brake = MAX_BRAKE_FORCE
+			_is_braking_visual = true
+			_is_reversing = false
+			_gear_label = "B"
+			_stuck_retries += 1
+			_stuck_timer = 0.0
+			_stuck_check_pos = global_position
+			if _stuck_retries >= ORDERLY_MAX_STUCK_RETRIES:
+				_relocate_orderly_near_goal(goal_world)
+			else:
+				_plan_route_to(goal_world, false)
+			return
 		_recovery_timer -= delta
 		_steer_current = move_toward(_steer_current, _recovery_steer, STEER_SPEED * 1.2 * delta)
 		steering = _steer_current
@@ -1125,10 +1424,18 @@ func _physics_process_orderly_ai(delta: float, fwd_dir: Vector3, fwd_speed: floa
 		var eff_stuck_limit := 4.5 if _ai_blocked_by_dynamic else STUCK_TIME_THRESHOLD
 		_stuck_timer += delta
 		if _stuck_timer >= eff_stuck_limit:
-			_recovery_timer = RECOVERY_DURATION
-			# Backing up with front wheels steered opposite to _ai_clearer_side swings nose toward clearer side!
-			_recovery_steer = -_ai_clearer_side * 0.44
+			_stuck_retries += 1
 			_stuck_timer = 0.0
+			_stuck_check_pos = global_position
+			if _stuck_retries >= ORDERLY_MAX_STUCK_RETRIES:
+				_relocate_orderly_near_goal(goal_world)
+				return
+			if _is_rear_reverse_safe(fwd_dir):
+				_recovery_timer = RECOVERY_DURATION
+				# Backing up with front wheels steered opposite to _ai_clearer_side swings nose toward clearer side!
+				_recovery_steer = -_ai_clearer_side * 0.44
+			else:
+				_plan_route_to(goal_world, false)
 			return
 
 	# 4. Advance waypoint cursor & compute lookahead + upcoming corner bend pre-deceleration
@@ -1168,12 +1475,13 @@ func _physics_process_orderly_ai(delta: float, fwd_dir: Vector3, fwd_speed: floa
 	var local_wp := global_transform.basis.inverse() * to_wp
 	var angle_err := atan2(local_wp.x, local_wp.z)
 
-	# Smart 3-point turn if waypoint is behind us and front bumper is near an obstacle
+	# Smart 3-point turn if waypoint is behind us and front bumper is near an obstacle (guarded by rear safety!)
 	if local_wp.z < -0.5 and absf(angle_err) > 2.05 and _ai_front_blocked and horiz_speed < 2.0:
-		_recovery_timer = RECOVERY_DURATION
-		_recovery_steer = -0.44 if local_wp.x >= 0.0 else 0.44
-		_stuck_timer = 0.0
-		return
+		if _is_rear_reverse_safe(fwd_dir):
+			_recovery_timer = RECOVERY_DURATION
+			_recovery_steer = -0.44 if local_wp.x >= 0.0 else 0.44
+			_stuck_timer = 0.0
+			return
 
 	var desired_steer := clampf(angle_err * 0.96 + _ai_avoid_steer, -MAX_STEER_RAD, MAX_STEER_RAD)
 	var speed_steer_scale := lerpf(1.0, 0.62, clampf(horiz_speed / ORDERLY_CRUISE_SPEED_MPS, 0.0, 1.0))
@@ -1368,7 +1676,11 @@ func _finish_orderly_leg() -> void:
 	_ai_path = PackedVector3Array()
 	_ai_path_idx = 0
 	_stuck_timer = 0.0
+	_stuck_retries = 0
+	_summon_elapsed = 0.0
+	_summon_relocated = false
 	_recovery_timer = 0.0
+	_parked_still_timer = 0.0
 
 	if _drive_mode == DriveMode.ORDERLY_SUMMON:
 		_set_drive_mode(DriveMode.ORDERLY_WAITING)
@@ -1393,6 +1705,84 @@ func _find_nearest_road_node(pos: Vector3) -> int:
 			best_d2 = d2
 			best_idx = i
 	return best_idx
+
+
+func _find_nearest_safe_road_node(pos: Vector3) -> int:
+	var ref_pos := pos if pos.is_finite() else SPAWN_POS
+	var best_idx := 0
+	var best_d2 := INF
+	for i in range(ROAD_GRAPH_NODES.size()):
+		if i == 4:
+			continue # Skip Kamaz causeway lane mid-point for parking/recovery
+		var np := ROAD_GRAPH_NODES[i]
+		var d2 := Vector2(np.x - ref_pos.x, np.z - ref_pos.z).length_squared()
+		if d2 < best_d2:
+			best_d2 = d2
+			best_idx = i
+	return best_idx
+
+
+func _recover_to_nearest_safe_road(reason: String) -> void:
+	var ref_pos := global_position if global_position.is_finite() else SPAWN_POS
+	var safe_idx := _find_nearest_safe_road_node(ref_pos)
+	var safe_node := ROAD_GRAPH_NODES[safe_idx]
+	var safe_yaw := SPAWN_YAW
+	if global_transform.basis.is_finite():
+		var fwd := global_transform.basis.z
+		if fwd.x * fwd.x + fwd.z * fwd.z > 0.01:
+			safe_yaw = atan2(fwd.x, fwd.z)
+	else:
+		for edge in ROAD_GRAPH_EDGES:
+			var a := int(edge[0])
+			var b := int(edge[1])
+			var nbr := -1
+			if a == safe_idx:
+				nbr = b
+			elif b == safe_idx:
+				nbr = a
+			if nbr >= 0:
+				var nb := ROAD_GRAPH_NODES[nbr]
+				safe_yaw = atan2(nb.x - safe_node.x, nb.z - safe_node.z)
+				break
+
+	var in_interior := (InteriorManager != null and InteriorManager.is_inside_interior)
+	freeze = false
+	sleeping = false
+	linear_velocity = Vector3.ZERO
+	angular_velocity = Vector3.ZERO
+	engine_force = 0.0
+	brake = 75.0
+	steering = 0.0
+	_steer_current = 0.0
+	_summon_target_player = null
+	_ai_path = PackedVector3Array()
+	_ai_path_idx = 0
+	_ai_dest_idx = -1
+	_ai_dest_name = ""
+	_stuck_timer = 0.0
+	_stuck_retries = 0
+	_summon_elapsed = 0.0
+	_summon_relocated = false
+	_recovery_timer = 0.0
+	_beach_stuck_timer = 0.0
+	_parked_still_timer = 0.0
+	if _is_controlled:
+		_set_drive_mode(DriveMode.CHAUFFEUR_IDLE if is_chauffeur_mode() else DriveMode.PLAYER_DRIVE)
+	else:
+		_set_drive_mode(DriveMode.PARKED)
+
+	global_transform = Transform3D(
+		Basis.from_euler(Vector3(0.0, safe_yaw, 0.0)),
+		Vector3(safe_node.x, safe_node.y + 0.20, safe_node.z)
+	)
+	visible = not in_interior
+	if in_interior:
+		freeze = true
+	_cam_rig_yaw = safe_yaw
+	_cam_orbit_yaw = 0.0
+	if _camera_rig != null:
+		_camera_rig.global_position = global_position + Vector3(0.0, 1.55, 0.0)
+	jeep_recovered.emit(reason)
 
 
 func _plan_route_to(target_world_pos: Vector3, preserve_progress: bool = false) -> void:
@@ -1739,6 +2129,8 @@ func _update_cameras(delta: float) -> void:
 
 
 func _reset_to_spawn() -> void:
+	freeze = false
+	sleeping = false
 	linear_velocity = Vector3.ZERO
 	angular_velocity = Vector3.ZERO
 	engine_force = 0.0
@@ -1751,7 +2143,12 @@ func _reset_to_spawn() -> void:
 	_ai_dest_idx = -1
 	_ai_dest_name = ""
 	_stuck_timer = 0.0
+	_stuck_retries = 0
+	_summon_elapsed = 0.0
+	_summon_relocated = false
 	_recovery_timer = 0.0
+	_beach_stuck_timer = 0.0
+	_parked_still_timer = 0.0
 	if _is_controlled:
 		_set_drive_mode(DriveMode.CHAUFFEUR_IDLE if is_chauffeur_mode() else DriveMode.PLAYER_DRIVE)
 	else:
@@ -1790,8 +2187,14 @@ func _apply_active_camera() -> void:
 	_sync_occupant_rigs()
 
 
+func get_safe_fast_travel_pos() -> Vector3:
+	return _find_safe_disembark_position(false)
+
+
 func _find_safe_disembark_position(prefer_passenger_side: bool = false) -> Vector3:
-	# Candidate offsets in local +Z-forward Jeep space: driver left (+X), passenger right (-X), rear (-Z)
+	if not global_position.is_finite():
+		return SPAWN_POS + Vector3(2.2, 0.25, 0.0)
+	# Candidate offsets in local +Z-forward Jeep space: driver left (+X), passenger right (-X), rear (-Z), front (+Z)
 	var candidates: Array[Vector3]
 	if prefer_passenger_side:
 		candidates = [
@@ -1846,40 +2249,85 @@ func _find_safe_disembark_position(prefer_passenger_side: bool = false) -> Vecto
 				ground_y = float(_ocean_physics.call("sample_truong_sa_terrain_y", world_pt.x, world_pt.z))
 			if ground_y >= 1.6:
 				return Vector3(world_pt.x, maxf(ground_y, global_position.y) + 0.15, world_pt.z)
-	return RESET_POS + Vector3(2.2, 0.25, 0.0)
+
+	# All 4 side/rear/front rays blocked -> place Commander safely right in front / on hood (NEVER teleport back to Home!)
+	var fwd_flat := Vector3(global_transform.basis.z.x, 0.0, global_transform.basis.z.z)
+	if fwd_flat.length_squared() > 0.001:
+		fwd_flat = fwd_flat.normalized()
+	else:
+		fwd_flat = Vector3.BACK
+	var front_pt := global_position + fwd_flat * 2.8
+	if space_state != null:
+		var f_ground_q := PhysicsRayQueryParameters3D.create(
+			Vector3(front_pt.x, global_position.y + 2.2, front_pt.z),
+			Vector3(front_pt.x, global_position.y - 3.0, front_pt.z),
+			1,
+			[get_rid()]
+		)
+		var f_hit := space_state.intersect_ray(f_ground_q)
+		if not f_hit.is_empty():
+			var f_pos: Vector3 = f_hit["position"]
+			var f_norm: Vector3 = f_hit.get("normal", Vector3.UP)
+			if f_pos.is_finite() and f_pos.y >= 1.2 and f_norm.y > 0.65:
+				var f_head_q := PhysicsRayQueryParameters3D.create(
+					f_pos + Vector3(0.0, 0.25, 0.0),
+					f_pos + Vector3(0.0, 1.95, 0.0),
+					1,
+					[get_rid()]
+				)
+				if space_state.intersect_ray(f_head_q).is_empty():
+					return Vector3(f_pos.x, f_pos.y + 0.18, f_pos.z)
+		# Even front bumper is tight against a wall -> stand cleanly on top of Jeep hood!
+		var hood_pt := global_position + fwd_flat * 1.15 + Vector3(0.0, 1.48, 0.0)
+		if hood_pt.is_finite():
+			return hood_pt
+	return Vector3(front_pt.x, maxf(global_position.y + 0.25, 2.65), front_pt.z)
 
 
 # ==============================================================================
 # ORDERLY CALL & CHAUFFEUR MODE PUBLIC API
 # ==============================================================================
 
-func _resolve_orderly_land_target(raw_pos: Vector3, check_live_height: bool) -> Dictionary:
+func _resolve_orderly_land_pos(raw_pos: Vector3, check_live_height: bool, snap_navmesh: bool = true) -> Vector3:
+	if not raw_pos.is_finite():
+		return Vector3.INF
 	if _ocean_physics == null or not _ocean_physics.has_method("get_normalized_island_t"):
-		return {"valid": true, "pos": raw_pos, "redirected": false}
+		return raw_pos
 	var island_t := float(_ocean_physics.call("get_normalized_island_t", raw_pos.x, raw_pos.z))
-	if island_t > 1.75:
-		return {"valid": false, "pos": raw_pos, "redirected": false}
+	if island_t > 2.60:
+		return Vector3.INF
 	if check_live_height and raw_pos.y < 2.0:
-		return {"valid": false, "pos": raw_pos, "redirected": false}
+		return Vector3.INF
 	if island_t <= 1.15:
-		return {"valid": true, "pos": raw_pos, "redirected": false}
+		return raw_pos
 
-	# Player or target is on Naval Pier / East Dockyard / Mainland Port deck (island_t in (1.15, 1.75])!
+	# Player or target is on Military Piers 1/2/3, Zone B Dockyard, HQ-179 Flagship Pier, Mainland Port or Fishing Quays (island_t in (1.15, 2.60])!
 	if check_live_height and raw_pos.y < 2.2:
-		return {"valid": false, "pos": raw_pos, "redirected": false}
+		return Vector3.INF
 
-	var entry_pos := Vector3(14.0, 2.52, -72.0) # South Naval Causeway pier entrance (island_t = 1.03)
+	var entry_pos := MILITARY_PIER_PICKUP_POS # Pier 1 head (18.5, 2.88, -6.0), completely clear of Kamaz lane & Security Gate!
 	if raw_pos.x < -8.0 and raw_pos.x >= -125.0:
-		entry_pos = Vector3(-24.0, 2.52, -72.0) # West Mainland Port Causeway entrance (island_t = 1.01)
+		entry_pos = Vector3(-24.0, 2.52, -72.0) # West Mainland Port Causeway entrance (clear of Kamaz)
 	elif raw_pos.x < -125.0:
-		entry_pos = Vector3(-174.0, 2.48, -146.0) # Fishing Lock promenade entrance (island_t = 0.72)
+		entry_pos = Vector3(-174.0, 2.48, -146.0) # Fishing Lock promenade entrance
 
-	var world := get_world_3d()
-	if world != null and world.navigation_map.is_valid():
-		var snapped := NavigationServer3D.map_get_closest_point(world.navigation_map, entry_pos)
-		if snapped.distance_squared_to(entry_pos) < 144.0:
-			entry_pos = snapped
-	return {"valid": true, "pos": entry_pos, "redirected": true}
+	if snap_navmesh:
+		var world := get_world_3d()
+		if world != null and world.navigation_map.is_valid():
+			var snapped := NavigationServer3D.map_get_closest_point(world.navigation_map, entry_pos)
+			if snapped.is_finite() and snapped.y >= 2.2 and snapped.distance_squared_to(entry_pos) < 36.0:
+				entry_pos = snapped
+	return entry_pos
+
+
+func _resolve_orderly_land_target(raw_pos: Vector3, check_live_height: bool) -> Dictionary:
+	var resolved_pos := _resolve_orderly_land_pos(raw_pos, check_live_height, true)
+	if not resolved_pos.is_finite():
+		return {"valid": false, "pos": raw_pos, "redirected": false}
+	var redirected := false
+	if _ocean_physics != null and _ocean_physics.has_method("get_normalized_island_t"):
+		redirected = float(_ocean_physics.call("get_normalized_island_t", raw_pos.x, raw_pos.z)) > 1.15
+	return {"valid": true, "pos": resolved_pos, "redirected": redirected}
 
 
 func call_orderly_jeep(target_player: Node3D) -> bool:
@@ -1897,13 +2345,20 @@ func call_orderly_jeep(target_player: Node3D) -> bool:
 
 	_summon_target_player = target_player
 	_ai_dest_pos = pickup_pos
-	_ai_dest_name = "Đầu lối lên Cầu Cảng" if redirected_pier else "Vị trí Thủ Trưởng"
+	_ai_dest_name = "Đầu Cầu Cảng Quân Sự" if redirected_pier else "Vị trí Thủ Trưởng"
 	_ai_dest_idx = -1
 	_stuck_check_pos = global_position
+	_summon_progress_anchor = global_position
 	_stuck_timer = 0.0
+	_stuck_retries = 0
+	_summon_elapsed = 0.0
+	_summon_relocated = false
 	_recovery_timer = 0.0
+	_parked_still_timer = 0.0
 	_ai_replan_timer = 1.0
 	_ai_braking_to_stop = false
+	_ai_rear_blocked = false
+	freeze = false
 	sleeping = false
 
 	# Play brief radio/UI cue
@@ -1916,7 +2371,7 @@ func call_orderly_jeep(target_player: Node3D) -> bool:
 		_update_lights_state(true)
 		orderly_arrived_for_pickup.emit()
 		if redirected_pier:
-			orderly_announcement.emit("[CÔNG VỤ] Xe công vụ đã đỗ chờ sẵn ở đầu lối lên Cầu Cảng! [E] Tự Lái Xe · [G] Ngồi Ghế Phụ")
+			orderly_announcement.emit("[CÔNG VỤ] Xe công vụ đã đỗ chờ sẵn ở đầu Cầu Cảng! [E] Tự Lái Xe · [G] Ngồi Ghế Phụ")
 		else:
 			orderly_announcement.emit("[CÔNG VỤ] Xe công vụ đã tới nơi! [E] Tự Lái Xe · [G] Ngồi Ghế Phụ (Công Vụ Chở Đi)")
 		return true
@@ -1925,7 +2380,7 @@ func call_orderly_jeep(target_player: Node3D) -> bool:
 	_plan_route_to(_ai_dest_pos)
 	_update_lights_state(true)
 	if redirected_pier:
-		orderly_announcement.emit("[CÔNG VỤ] Công vụ Hùng: 'Rõ thưa Thủ Trưởng! Em đánh xe UAZ-469 ra đỗ chờ ngay đầu lối lên Cầu Cảng ạ!'")
+		orderly_announcement.emit("[CÔNG VỤ] Công vụ Hùng: 'Rõ thưa Thủ Trưởng! Em đánh xe UAZ-469 ra đỗ chờ ngay đầu Cầu Cảng ạ!'")
 	else:
 		orderly_announcement.emit("[CÔNG VỤ] Công vụ Hùng: 'Rõ thưa Thủ Trưởng! Em đánh xe UAZ-469 tới đón Thủ Trưởng ngay!'")
 	return true
@@ -1935,13 +2390,27 @@ func cancel_orderly() -> void:
 	_summon_target_player = null
 	_ai_path = PackedVector3Array()
 	_ai_path_idx = 0
+	_ai_final_leg_start_idx = 99999
+	_ai_end_graph_node = -1
 	_ai_dest_idx = -1
 	_ai_dest_name = ""
+	_ai_replan_timer = 0.0
+	_ai_braking_to_stop = false
+	_ai_rear_blocked = false
 	_stuck_timer = 0.0
+	_stuck_retries = 0
+	_summon_elapsed = 0.0
+	_summon_relocated = false
 	_recovery_timer = 0.0
+	_parked_still_timer = 0.0
 	if not _is_controlled:
 		engine_force = 0.0
 		brake = 75.0
+		steering = 0.0
+		_steer_current = 0.0
+		if freeze and visible and (InteriorManager == null or not InteriorManager.is_inside_interior) and (GameState == null or not GameState.cinematic_playing):
+			freeze = false
+			sleeping = false
 		_set_drive_mode(DriveMode.PARKED)
 
 
@@ -1959,8 +2428,14 @@ func enter_chauffeur_mode(player: Node3D) -> void:
 	_cam_idle_timer = 0.0
 	_is_cabin_cam = false
 	_stuck_check_pos = global_position
+	_summon_progress_anchor = global_position
 	_stuck_timer = 0.0
+	_stuck_retries = 0
+	_summon_elapsed = 0.0
+	_summon_relocated = false
 	_recovery_timer = 0.0
+	_parked_still_timer = 0.0
+	freeze = false
 	sleeping = false
 
 	var vp := get_viewport()
@@ -1997,9 +2472,16 @@ func set_chauffeur_destination(world_pos: Vector3, dest_name: String, dest_idx: 
 	_ai_dest_name = dest_name
 	_ai_dest_idx = dest_idx
 	_stuck_check_pos = global_position
+	_summon_progress_anchor = global_position
 	_stuck_timer = 0.0
+	_stuck_retries = 0
+	_summon_elapsed = 0.0
+	_summon_relocated = false
 	_recovery_timer = 0.0
+	_parked_still_timer = 0.0
 	_ai_braking_to_stop = false
+	_ai_rear_blocked = false
+	freeze = false
 	sleeping = false
 	_plan_route_to(_ai_dest_pos)
 	_set_drive_mode(DriveMode.CHAUFFEUR_DRIVING)
@@ -2082,7 +2564,14 @@ func enter_vehicle(player: Node3D) -> void:
 	_cabin_look_yaw = 0.0
 	_cabin_look_pitch = -0.05
 	_cam_idle_timer = 0.0
+	_stuck_timer = 0.0
+	_stuck_retries = 0
+	_summon_elapsed = 0.0
+	_summon_relocated = false
+	_recovery_timer = 0.0
+	_parked_still_timer = 0.0
 	brake = 0.0
+	freeze = false
 	sleeping = false
 
 	var vp := get_viewport()
@@ -2115,6 +2604,7 @@ func exit_vehicle() -> Vector3:
 	brake = 85.0
 	steering = 0.0
 	_steer_current = 0.0
+	_parked_still_timer = 0.0
 
 	_set_drive_mode(DriveMode.ORDERLY_WAITING if was_chauffeur else DriveMode.PARKED)
 	_apply_active_camera()

@@ -177,6 +177,8 @@ var _snap_el_bastion: float = 0.0
 var _snap_garrison_order: String = ""
 var _snap_garrison_timer: float = 0.0
 var _snap_dk1_visible: bool = true
+var _snap_jeep_valid: bool = false
+var _snap_jeep_transform: Transform3D = Transform3D.IDENTITY
 
 
 func _ready() -> void:
@@ -1324,6 +1326,22 @@ func _capture_world_snapshot() -> void:
 	if _dk1_platform != null and is_instance_valid(_dk1_platform):
 		_snap_dk1_visible = _dk1_platform.visible
 
+	# 7. CommanderJeep UAZ-469 snapshot & freeze so trucks / cinematic transitions never displace or hide it!
+	_snap_jeep_valid = (_commander_jeep != null and is_instance_valid(_commander_jeep))
+	if _snap_jeep_valid:
+		var jx := _commander_jeep.global_transform
+		if jx.is_finite():
+			_snap_jeep_transform = jx
+		else:
+			_snap_jeep_transform = Transform3D(Basis.from_euler(Vector3(0.0, CommanderJeep.SPAWN_YAW, 0.0)), CommanderJeep.SPAWN_POS)
+		if _commander_jeep.has_method("cancel_orderly") and not (_commander_jeep.has_method("is_player_controlling") and bool(_commander_jeep.call("is_player_controlling"))):
+			_commander_jeep.call("cancel_orderly")
+		if _commander_jeep is RigidBody3D:
+			var jrb := _commander_jeep as RigidBody3D
+			jrb.linear_velocity = Vector3.ZERO
+			jrb.angular_velocity = Vector3.ZERO
+			jrb.freeze = true
+
 
 func _restore_world_snapshot() -> void:
 	if not _has_snapshot:
@@ -1437,6 +1455,21 @@ func _restore_world_snapshot() -> void:
 	# 7. Restore LivingIslandAI to exact original hour
 	if _living_ai != null and is_instance_valid(_living_ai) and _living_ai.has_method("apply_schedule_for_hour"):
 		_living_ai.call("apply_schedule_for_hour", _snap_time_of_day, true)
+
+	# 7B. Restore CommanderJeep UAZ-469 transform, visibility & unfreeze cleanly (BEFORE any interior re-entry!)
+	if _snap_jeep_valid and _commander_jeep != null and is_instance_valid(_commander_jeep):
+		var restore_xform := _snap_jeep_transform
+		if not restore_xform.is_finite():
+			restore_xform = Transform3D(Basis.from_euler(Vector3(0.0, CommanderJeep.SPAWN_YAW, 0.0)), CommanderJeep.SPAWN_POS)
+		if _commander_jeep is RigidBody3D:
+			var jrb := _commander_jeep as RigidBody3D
+			jrb.freeze = false
+			jrb.sleeping = false
+			jrb.linear_velocity = Vector3.ZERO
+			jrb.angular_velocity = Vector3.ZERO
+		_commander_jeep.global_transform = restore_xform
+		_commander_jeep.visible = true
+	_snap_jeep_valid = false
 
 	# 8. Restore original Interior (if player was indoors) & Player transform/visibility/camera
 	if _snap_was_inside_interior and not _snap_interior_building_id.is_empty():

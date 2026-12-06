@@ -255,6 +255,7 @@ class RotatingMinimapControl extends Control:
 			draw_arc(g_pt, pr + 2.5, 0.0, TAU, 16, Color(1.0, 0.94, 0.56, 0.75), 1.4, true)
 
 		# Key GPS Landmark Vector Icons (Home, HQ, Kilo 636, CQ-01, Jeep, EC-225 — zero Dictionary allocations!)
+		# Clamp CommanderJeep (i == 4) to Minimap edge whenever distance > 260m so Commander always sees Jeep direction!
 		_lm_positions[2] = GameState.sub_pos
 		_lm_positions[3] = GameState.aux_pos
 		_lm_positions[4] = jeep_pos
@@ -263,18 +264,27 @@ class RotatingMinimapControl extends Control:
 		var lm_max_r_sq := lm_max_r * lm_max_r
 		for i in range(LANDMARK_ICONS.size()):
 			var wp := _lm_positions[i]
+			if not wp.is_finite():
+				continue
 			var pt := _world_to_radar(wp.x, wp.y, center, scale_px, cos_h, sin_h)
 			var off := pt - center
-			if off.length_squared() <= lm_max_r_sq:
+			var off_sq := off.length_squared()
+			var is_clamped_jeep := (i == 4) and (off_sq > lm_max_r_sq)
+			if off_sq <= lm_max_r_sq or is_clamped_jeep:
+				var draw_pt := pt
+				if is_clamped_jeep:
+					draw_pt = center + off * (lm_max_r / sqrt(maxf(off_sq, 0.0001)))
 				var lm_col := LANDMARK_COLORS[i]
-				draw_circle(pt, 7.5, Color(0.02, 0.08, 0.16, 0.88))
-				draw_arc(pt, 7.5, 0.0, TAU, 16, lm_col, 1.1, true)
+				var badge_r := 7.0 if is_clamped_jeep else 7.5
+				draw_circle(draw_pt, badge_r, Color(0.02, 0.08, 0.16, 0.90 if is_clamped_jeep else 0.88))
+				draw_arc(draw_pt, badge_r, 0.0, TAU, 16, lm_col, 1.5 if is_clamped_jeep else 1.1, true)
 				var tex: Texture2D = _lm_textures[i]
 				if tex == null and UIIcons != null:
 					tex = UIIcons.get_icon(LANDMARK_ICONS[i], lm_col)
 					_lm_textures[i] = tex
 				if tex != null:
-					draw_texture_rect(tex, Rect2(pt - Vector2(6.0, 6.0), Vector2(12.0, 12.0)), false)
+					var ico_half := 5.5 if is_clamped_jeep else 6.0
+					draw_texture_rect(tex, Rect2(draw_pt - Vector2(ico_half, ico_half), Vector2(ico_half * 2.0, ico_half * 2.0)), false)
 
 		# Live C4ISR Friendly Aviation (C-295M, C-295 AEW&C, CASA-212, UAV-01, VN-8618) & CSB 8002 Flagship (0 heap allocs!)
 		var c4_alert_lvl := 0
@@ -2308,7 +2318,7 @@ func _process(delta: float) -> void:
 			_minimap.heading_rad = atan2(-fwd.x, -fwd.z)
 		if _player_ref != null and is_instance_valid(_player_ref):
 			_minimap.player_pos = _player_ref.global_position
-		if _jeep_ref != null and is_instance_valid(_jeep_ref):
+		if _jeep_ref != null and is_instance_valid(_jeep_ref) and _jeep_ref.global_position.is_finite():
 			_minimap.jeep_pos = Vector2(_jeep_ref.global_position.x, _jeep_ref.global_position.z)
 		if _heli_ref != null and is_instance_valid(_heli_ref):
 			_minimap.heli_pos = Vector2(_heli_ref.global_position.x, _heli_ref.global_position.z)

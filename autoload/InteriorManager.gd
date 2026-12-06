@@ -690,6 +690,7 @@ func exit_to_island(immediate: bool = false, custom_pos: Vector3 = Vector3.INF, 
 	sync_npcs_for_building("", [])
 	_unmount_current_room()
 	_set_exterior_isolated(false)
+	_ensure_commander_jeep_visible()
 
 	# Teleport back to safe exterior return point (or custom balcony/overlook target) BEFORE clearing is_inside_interior
 	var exit_pos: Vector3 = custom_pos if custom_pos.is_finite() else saved_exterior_pos
@@ -784,6 +785,7 @@ func exit_to_vehicle_with_swap(on_black: Callable, immediate: bool = false) -> b
 	sync_npcs_for_building("", [])
 	_unmount_current_room()
 	_set_exterior_isolated(false)
+	_ensure_commander_jeep_visible()
 
 	# Skip Pier 1 snap and suppress exit autosave spam; run on_black BEFORE interior_exited so active vehicle & player transform are synced!
 	suppress_next_exit_autosave = true
@@ -900,8 +902,17 @@ func _uses_live_layer_isolation(building_id: String) -> bool:
 	return building_id == "commander_home" or _is_live_ops_room(building_id)
 
 
+func _ensure_commander_jeep_visible() -> void:
+	for node in _exterior_nodes:
+		if node != null and is_instance_valid(node) and node.name == "CommanderJeep":
+			node.visible = true
+			break
+
+
 func _set_exterior_isolated(isolated: bool) -> void:
 	if isolated == _standard_isolation_active:
+		if not isolated:
+			_ensure_commander_jeep_visible()
 		return
 	_standard_isolation_active = isolated
 	if isolated:
@@ -920,7 +931,10 @@ func _set_exterior_isolated(isolated: bool) -> void:
 		for i in range(_exterior_nodes.size()):
 			var node := _exterior_nodes[i]
 			if node != null and is_instance_valid(node):
-				node.visible = _saved_exterior_vis[i] if i < _saved_exterior_vis.size() else true
+				if node.name == "CommanderJeep":
+					node.visible = true
+				else:
+					node.visible = _saved_exterior_vis[i] if i < _saved_exterior_vis.size() else true
 		if _outdoor_sun != null and is_instance_valid(_outdoor_sun):
 			_outdoor_sun.visible = true
 		if _outdoor_env != null and is_instance_valid(_outdoor_env) and _saved_outdoor_environment != null:
@@ -965,9 +979,13 @@ func _set_uav_live_subpixel_muted(muted: bool) -> void:
 		for i in range(_uav_live_muted_nodes.size()):
 			var t := _uav_live_muted_nodes[i]
 			if t != null and is_instance_valid(t):
-				t.visible = _uav_live_muted_vis[i] if i < _uav_live_muted_vis.size() else true
+				if t.name == "CommanderJeep":
+					t.visible = true
+				else:
+					t.visible = _uav_live_muted_vis[i] if i < _uav_live_muted_vis.size() else true
 		_uav_live_muted_nodes.clear()
 		_uav_live_muted_vis.clear()
+		_ensure_commander_jeep_visible()
 
 
 func _set_door_markers_muted(muted: bool) -> void:

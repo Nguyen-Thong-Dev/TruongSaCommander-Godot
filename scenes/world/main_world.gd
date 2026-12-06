@@ -417,6 +417,9 @@ func _exit_tree() -> void:
 	_defense_hud = null
 	_dk1_resupply_heli = null
 	var hud_valid := (_hud != null and is_instance_valid(_hud))
+	if _commander_jeep != null and is_instance_valid(_commander_jeep):
+		if _commander_jeep.has_signal("jeep_recovered") and _commander_jeep.jeep_recovered.is_connected(_on_commander_jeep_recovered):
+			_commander_jeep.jeep_recovered.disconnect(_on_commander_jeep_recovered)
 	if _hq179 != null and is_instance_valid(_hq179):
 		if hud_valid and _hq179.announcement_requested.is_connected(_hud.show_toast):
 			_hq179.announcement_requested.disconnect(_hud.show_toast)
@@ -1084,6 +1087,9 @@ func start_cinematic_intro(source: String = "title") -> bool:
 		_csb8002.call("clear_active_projectiles")
 	if _ssn189 != null and is_instance_valid(_ssn189) and _ssn189.has_method("clear_active_projectiles"):
 		_ssn189.call("clear_active_projectiles")
+	if _commander_jeep != null and is_instance_valid(_commander_jeep):
+		_commander_jeep.cancel_orderly()
+		_commander_jeep.visible = true
 	if _living_ai != null and is_instance_valid(_living_ai) and _living_ai.has_method("get_brain_director"):
 		var brain_dir: Variant = _living_ai.call("get_brain_director")
 		if brain_dir != null and is_instance_valid(brain_dir) and brain_dir.has_method("on_cinematic_started"):
@@ -1110,8 +1116,6 @@ func start_cinematic_intro(source: String = "title") -> bool:
 		if _defense_live_cam_active:
 			_on_defense_live_cam_exited()
 		_close_hq179_cic_live_cam_if_active()
-		if _commander_jeep != null and is_instance_valid(_commander_jeep) and _is_active_vehicle_in_chauffeur_mode():
-			_commander_jeep.cancel_orderly()
 		_cinematic_saved_tablet_open = (_tablet != null and _tablet.is_tablet_open())
 		if _tablet != null:
 			_tablet.visible = false
@@ -1198,6 +1202,8 @@ func _on_cinematic_intro_finished(source: String) -> void:
 		if _title_screen != null and _title_screen.has_method("set_temporarily_hidden_for_cinematic"):
 			_title_screen.set_temporarily_hidden_for_cinematic(false, source == "title_settings")
 
+	if _commander_jeep != null and is_instance_valid(_commander_jeep) and not InteriorManager.is_inside_interior:
+		_commander_jeep.visible = true
 	_sync_atmosphere(true)
 	_update_rain_particles()
 	_update_storm_spindrift(0.0)
@@ -1330,10 +1336,14 @@ func _reset_world_for_new_game() -> void:
 	if _commander_jeep != null and is_instance_valid(_commander_jeep):
 		_commander_jeep.cancel_orderly()
 		if _commander_jeep is RigidBody3D:
-			(_commander_jeep as RigidBody3D).linear_velocity = Vector3.ZERO
-			(_commander_jeep as RigidBody3D).angular_velocity = Vector3.ZERO
+			var jrb := _commander_jeep as RigidBody3D
+			jrb.freeze = false
+			jrb.sleeping = false
+			jrb.linear_velocity = Vector3.ZERO
+			jrb.angular_velocity = Vector3.ZERO
 		_commander_jeep.global_position = CommanderJeep.SPAWN_POS
 		_commander_jeep.rotation = Vector3(0.0, CommanderJeep.SPAWN_YAW, 0.0)
+		_commander_jeep.visible = true
 	if _cq_boat != null and is_instance_valid(_cq_boat):
 		if _cq_boat.has_method("restore_save_state"):
 			_cq_boat.call("restore_save_state", {})
@@ -1455,6 +1465,10 @@ func _on_title_continue_game() -> void:
 	_cleanup_v604_active_systems(true)
 	_hud.set_hud_mode("foot")
 	if SaveManager != null and SaveManager.load_game():
+		if _commander_jeep != null and is_instance_valid(_commander_jeep):
+			_commander_jeep.cancel_orderly()
+			if not InteriorManager.is_inside_interior:
+				_commander_jeep.visible = true
 		_sync_csb8002_rhib_hud_state()
 		_restore_loaded_active_vehicle()
 		if GameState.iphone_test_mode:
@@ -1820,6 +1834,9 @@ func _unhandled_key_input(event: InputEvent) -> void:
 			elif _nearby_target == _hq179_boat and _hq179_boat != null and _hq179_boat.is_deployed():
 				_enter_vehicle_as_chauffeur(_hq179_boat)
 				get_viewport().set_input_as_handled()
+			elif _nearby_target == _hq179 and _hq179 != null:
+				_enter_vehicle(_hq179, "helm")
+				get_viewport().set_input_as_handled()
 			elif not _nearby_door.is_empty() and str(_nearby_door.get("id", "")) == "submarine_interior" and _ssn189 != null:
 				_enter_vehicle(_ssn189)
 				get_viewport().set_input_as_handled()
@@ -1907,6 +1924,8 @@ func _connect_ui_and_player() -> void:
 		_hud.bind_submarine_ref(_ssn189)
 	_hud.set_camera_mode_label(_player.is_third_person)
 	_tablet.bind_player(_player)
+	if _tablet.has_method("bind_jeep"):
+		_tablet.bind_jeep(_commander_jeep)
 
 	_player.camera_mode_changed.connect(_hud.set_camera_mode_label)
 	_player.commander_saluted.connect(_on_commander_saluted)
@@ -2139,6 +2158,8 @@ func _connect_world_announcements() -> void:
 			if _commander_jeep != null:
 				_hud.set_chauffeur_status(_commander_jeep.get_orderly_status_text(), -1)
 		)
+		if _commander_jeep.has_signal("jeep_recovered") and not _commander_jeep.jeep_recovered.is_connected(_on_commander_jeep_recovered):
+			_commander_jeep.jeep_recovered.connect(_on_commander_jeep_recovered)
 	if _cq_boat != null:
 		_cq_boat.boat_announcement.connect(_hud.show_toast)
 	if _ssn189 != null:
@@ -2509,6 +2530,8 @@ func _on_load_requested() -> void:
 	_cleanup_v604_active_systems(true)
 	_stop_any_active_minigame()
 	exit_active_aerial_mode(true)
+	if _commander_jeep != null and is_instance_valid(_commander_jeep):
+		_commander_jeep.cancel_orderly()
 	if _sit_chill != null and _sit_chill.is_sitting():
 		_sit_chill.stand_up(true)
 	_close_hq179_cic_live_cam_if_active()
@@ -2527,6 +2550,10 @@ func _on_load_requested() -> void:
 	if not ok:
 		_hud.show_toast("Chưa có bản Save nào để tải.")
 		return
+	if _commander_jeep != null and is_instance_valid(_commander_jeep):
+		_commander_jeep.cancel_orderly()
+		if not InteriorManager.is_inside_interior:
+			_commander_jeep.visible = true
 	_sync_csb8002_rhib_hud_state()
 	_restore_loaded_active_vehicle()
 	_tablet.close_tablet()
@@ -2820,6 +2847,8 @@ func _scan_nearby_interactables() -> void:
 	for v in _interactable_vehicles:
 		if v == null or not is_instance_valid(v):
 			continue
+		if v == _commander_jeep and not _commander_jeep.visible:
+			continue
 		var in_zone := false
 		var bd2: float = INF
 		if v.has_method("is_player_in_boarding_zone") and v.has_method("get_boarding_distance_sq"):
@@ -2866,7 +2895,7 @@ func _scan_nearby_interactables() -> void:
 				var lp := vn.to_local(player_pos)
 				if absf(lp.x) <= 18.0 and absf(lp.z) <= 71.0 and dy_abs <= 16.0:
 					in_zone = true
-					bd2 = 1.8
+					bd2 = 36.0
 			elif v == _hq179_boat and _hq179_boat != null and _hq179_boat.is_deployed():
 				var dx := player_pos.x - vn.global_position.x
 				var dz := player_pos.z - vn.global_position.z
@@ -3022,15 +3051,18 @@ func _scan_nearby_interactables() -> void:
 		GameState.has_interact_prompt = show_btn
 		_hud.set_interact_prompt(prompt, show_btn)
 
-	# Secondary [G] quick prompt: Jeep Chauffeur Passenger, RHIB Coxswain OR Direct Kilo 636 Helm!
+	# Secondary [G] quick prompt: Jeep Chauffeur Passenger, RHIB/Boat Coxswain, Direct HQ-179 Helm OR Direct Kilo 636 Helm!
 	var near_jeep := (_nearby_target == _commander_jeep and _commander_jeep != null)
 	var near_rhib := (_nearby_target == _csb_rhib_cano and _csb_rhib_cano != null and _csb_rhib_cano.is_deployed())
 	var near_hq179_boat := (_nearby_target == _hq179_boat and _hq179_boat != null and _hq179_boat.is_deployed())
+	var near_hq179 := (_nearby_target == _hq179 and _hq179 != null)
 	var sec_prompt := ""
 	if near_jeep:
 		sec_prompt = "[G] Ngồi Ghế Phụ"
 	elif near_rhib or near_hq179_boat:
 		sec_prompt = "[G] Thủy Thủ Lái Xuồng"
+	elif near_hq179:
+		sec_prompt = "[G] Cầm Lái Ngay"
 	elif not _nearby_door.is_empty() and str(_nearby_door.get("id", "")) == "submarine_interior" and _ssn189 != null:
 		sec_prompt = "[G] Cầm Lái Kilo 636"
 	var show_sec_btn := not sec_prompt.is_empty()
@@ -3047,9 +3079,11 @@ func _scan_nearby_interactables() -> void:
 		var island_t := OceanPhysics.get_normalized_island_t(player_pos.x, player_pos.z)
 		var on_island := (island_t <= 1.15) or (island_t <= 2.60 and player_pos.y >= 2.2)
 		if on_island:
-			var jdist := Vector2(player_pos.x - _commander_jeep.global_position.x, player_pos.z - _commander_jeep.global_position.z).length()
+			var jpos := _commander_jeep.global_position
+			var jdist := player_pos.distance_to(jpos) if jpos.is_finite() else INF
+			var jeep_hidden := not _commander_jeep.visible
 			is_calling_jeep = _commander_jeep.is_orderly_summoning()
-			show_call_jeep = (jdist > 18.0) or is_calling_jeep or (jdist > 6.5 and not near_jeep)
+			show_call_jeep = jeep_hidden or (jdist > 18.0) or is_calling_jeep or (jdist > 6.5 and not near_jeep)
 	_hud.set_call_jeep_visible(show_call_jeep, is_calling_jeep)
 
 
@@ -3071,7 +3105,7 @@ func _handle_interact() -> void:
 			return
 		if _active_vehicle == _hq179 and _hq179 != null and is_instance_valid(_hq179) and _hq179.is_deck_walking():
 			if not _hq179.trigger_deck_walk_interact():
-				_hud.show_toast("[HQ-179] Lại gần Đài Chỉ Huy, Cửa Hầm Nội Thất, Pháo 130mm, Hầm VLS hoặc Sân Đáp để nhấn [E], hoặc bấm [C] / Rời Tàu.", 3.4)
+				_hud.show_toast("[HQ-179] Lại gần Đài Chỉ Huy, Cửa Hầm Nội Thất, Khoang Xuồng, Cửa Hầm Trực Thăng hoặc Cầu Lên Tàu để nhấn [E], hoặc bấm [C] / Rời Tàu.", 3.4)
 			return
 		_exit_active_vehicle()
 		return
@@ -3330,13 +3364,13 @@ func _process_room_interact_result(res: Dictionary, action_id: String = "") -> v
 		_scan_nearby_interactables()
 
 
-func _enter_vehicle(vehicle: Node, csb_board_mode: String = "") -> void:
+func _enter_vehicle(vehicle: Node, board_mode: String = "") -> void:
 	if _commander_jeep != null and is_instance_valid(_commander_jeep):
 		_commander_jeep.cancel_orderly()
 	if _sit_chill != null and _sit_chill.is_sitting():
 		_sit_chill.stand_up(true)
-	var use_rope_ladder := (vehicle == _csb8002) and (csb_board_mode == "rope_ladder" or (csb_board_mode.is_empty() and _nearby_rope_ladder_csb))
-	var use_rhib_hoist := (vehicle == _csb8002) and (csb_board_mode == "rhib_hoist")
+	var use_rope_ladder := (vehicle == _csb8002) and (board_mode == "rope_ladder" or (board_mode.is_empty() and _nearby_rope_ladder_csb))
+	var use_rhib_hoist := (vehicle == _csb8002) and (board_mode == "rhib_hoist")
 	_touch_move_cache = Vector2.ZERO
 	_active_vehicle = vehicle
 	_nearby_target = null
@@ -3351,6 +3385,9 @@ func _enter_vehicle(vehicle: Node, csb_board_mode: String = "") -> void:
 		_csb8002.board_from_rope_ladder(_player)
 	elif use_rhib_hoist and _csb8002 != null and _csb8002.has_method("board_from_rhib_hoist"):
 		_csb8002.board_from_rhib_hoist(_player)
+	elif vehicle == _hq179 and _hq179 != null:
+		var hq_mode := board_mode if not board_mode.is_empty() else "deck_walk"
+		_hq179.enter_vehicle(_player, hq_mode)
 	else:
 		_active_vehicle.call("enter_vehicle", _player)
 
@@ -3403,6 +3440,8 @@ func _on_secondary_board_pressed() -> void:
 		_enter_vehicle_as_chauffeur(_csb_rhib_cano)
 	elif _nearby_target == _hq179_boat and _hq179_boat != null and _hq179_boat.is_deployed():
 		_enter_vehicle_as_chauffeur(_hq179_boat)
+	elif _nearby_target == _hq179 and _hq179 != null:
+		_enter_vehicle(_hq179, "helm")
 	elif not _nearby_door.is_empty() and str(_nearby_door.get("id", "")) == "submarine_interior" and _ssn189 != null:
 		_enter_vehicle(_ssn189)
 
@@ -3487,7 +3526,12 @@ func _command_direct_board_ship(ship_id: String) -> void:
 	if _active_vehicle != null and is_instance_valid(_active_vehicle) and _active_vehicle != target_ship:
 		_exit_active_vehicle(true)
 	if _active_vehicle != target_ship:
-		_enter_vehicle(target_ship)
+		if target_ship == _hq179:
+			_enter_vehicle(_hq179, "helm")
+		else:
+			_enter_vehicle(target_ship)
+	elif target_ship == _hq179 and _hq179.is_deck_walking():
+		_hq179.enter_vehicle(_player, "helm")
 	if target_ship is Node3D and _open_ocean != null and is_instance_valid(_open_ocean) and _open_ocean.has_method("_update_distance_streaming"):
 		_open_ocean._update_distance_streaming((target_ship as Node3D).global_position, true)
 	_sync_far_island_detail_culling()
@@ -3644,6 +3688,15 @@ func _enter_jeep_chauffeur() -> void:
 	_enter_vehicle_as_chauffeur(_commander_jeep)
 
 
+func _on_commander_jeep_recovered(reason: String) -> void:
+	if _hud != null and is_instance_valid(_hud):
+		var reason_txt := reason.strip_edges()
+		if reason_txt.is_empty():
+			_hud.show_toast("[CÔNG VỤ] Xe Chỉ Huy UAZ-469 đã tự động khôi phục về trục đường an toàn gần nhất!", 5.2)
+		else:
+			_hud.show_toast("[CÔNG VỤ] Xe Chỉ Huy UAZ-469 đã tự động khôi phục về đường an toàn (%s)!" % reason_txt, 5.2)
+
+
 func _on_call_jeep_pressed() -> void:
 	if _commander_jeep == null or not is_instance_valid(_commander_jeep):
 		return
@@ -3651,6 +3704,8 @@ func _on_call_jeep_pressed() -> void:
 		return
 	if _sit_chill != null and _sit_chill.is_sitting():
 		return
+	if not _commander_jeep.visible:
+		_commander_jeep.visible = true
 	_commander_jeep.call_orderly_jeep(_player)
 	_hud.set_call_jeep_visible(true, _commander_jeep.is_orderly_summoning())
 
@@ -5600,7 +5655,7 @@ func _handle_hq179_boat_hoist(from_inside_boat: bool) -> void:
 		if _csb8002_hud != null:
 			_csb8002_hud.hide_hud()
 		if _hq179 != null and is_instance_valid(_hq179):
-			_enter_vehicle(_hq179)
+			_enter_vehicle(_hq179, "boat_hoist")
 		else:
 			_player.set_player_active(true)
 			_hud.set_hud_mode("foot")
@@ -5612,7 +5667,7 @@ func _restore_loaded_active_vehicle() -> void:
 		return
 	var av := str(SaveManager.call("get_last_loaded_active_vehicle"))
 	if av == "hq179" and _hq179 != null and is_instance_valid(_hq179):
-		_enter_vehicle(_hq179)
+		_enter_vehicle(_hq179, "helm")
 	elif av == "hq179_boat" and _hq179_boat != null and is_instance_valid(_hq179_boat) and _hq179_boat.is_deployed():
 		_enter_vehicle(_hq179_boat)
 
