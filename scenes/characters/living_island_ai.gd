@@ -1461,16 +1461,16 @@ func _resolve_goal_for_npc(
 					return _indoor("guest_house", "sleep_1", "sleep_lie", "sleep_lie", "none", "none", Vector3(-31.8, 2.52, -172.0))
 				return _indoor("meteo_station", "meteo_radio", "type_console", "sit_talk", "clipboard", "none", Vector3(-174.0, 2.52, -250.4))
 			"term_1":
-				# MainlandPort Daytime Life: Ticket Kiosk (-22.5,-42.5), Terminal Forecourt & Ticket Desk + Evening Hub!
+				# MainlandPort Daytime Life: Ticket Kiosk (-19.2,-42.5), Terminal Forecourt & Ticket Desk + Evening Hub!
 				if eff_hr >= 18.5 and eff_hr < 21.0:
 					return _outdoor(Vector3(-216.0, 2.52, -206.2), 0.4, "talk_pair", "wave", "tea_cup", 1.8)
 				match phase:
 					"morning_work":
-						return _outdoor(Vector3(-22.5, 2.85, -39.8), PI, "patrol_talk", "wave", "clipboard", 1.5)
+						return _outdoor(Vector3(-21.8, 2.85, -42.5), -PI * 0.5, "patrol_talk", "wave", "clipboard", 1.5)
 					"hq561_morning":
 						return _outdoor(Vector3(-56.0, 2.85, -34.2), PI, "wave", "talk_pair", "clipboard", 2.4)
 					"fleet_return":
-						return _outdoor(Vector3(-22.5, 2.85, -39.8), PI, "wave", "talk_pair", "clipboard", 1.8)
+						return _outdoor(Vector3(-21.8, 2.85, -42.5), -PI * 0.5, "wave", "talk_pair", "clipboard", 1.8)
 					"night_watch":
 						return _indoor("guest_house", "reception", "sit_chair", "read_book", "clipboard", "none", Vector3(-31.8, 2.52, -172.0))
 					_:
@@ -1996,8 +1996,8 @@ func _resolve_goal_for_npc(
 			elif c_num == 4:
 				return _indoor(my_house, "watch_tv", "sit_chair", "sit_talk", "tea_cup", "none", my_door)
 			elif c_num == 6:
-				# MainlandPort Ticket Kiosk (-22.5,-42.5) checking boat schedule!
-				return _outdoor(Vector3(-20.2, 2.85, -40.8), 0.0, "talk_pair", "wave", "none", 1.6)
+				# MainlandPort quay South-West of Ticket Kiosk (clears kiosk footprint & KamAZ lane!)
+				return _outdoor(Vector3(-24.5, 2.85, -35.8), 0.0, "talk_pair", "wave", "none", 1.6)
 			return _outdoor(Vector3(-130.0 - float(c_num) * 7.5, 2.48, -196.0), 0.4, "talk_pair", "idle", "none", 3.8)
 		"cultural_night":
 			if c_num == 1 or c_num == 2 or c_num == 6:

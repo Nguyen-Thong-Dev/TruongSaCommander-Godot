@@ -165,7 +165,7 @@ var _rear_spray_mat: StandardMaterial3D = null
 var _current_friction_slip: float = 3.40
 
 var _action_buttons: Array[Dictionary] = [
-	{"id": "horn", "label": "Còi Hơi (H)"},
+	{"id": "horn", "label": "Còi Hơi"},
 	{"id": "cam", "label": "Cabin (V)"},
 	{"id": "lights", "label": "Đèn pha"},
 ]
@@ -455,6 +455,7 @@ func _build_cabin_interior_and_steering() -> void:
 	# Built inside KamAZ cab cavity (X[-1.18..+1.18], Y[1.26..2.62], Z[1.90..3.64]) for CabinCamera (0.48, 2.45, 1.95).
 	_cabin_interior_root = Node3D.new()
 	_cabin_interior_root.name = "CabinInteriorRoot"
+	_cabin_interior_root.visible = false
 	_visual_root.add_child(_cabin_interior_root)
 
 	var st_trim := SurfaceTool.new()
@@ -1515,6 +1516,8 @@ func _apply_active_camera() -> void:
 	for mi in _glb_chassis_meshes:
 		if mi != null and is_instance_valid(mi):
 			mi.visible = not in_fpp
+	if _cabin_interior_root != null and is_instance_valid(_cabin_interior_root):
+		_cabin_interior_root.visible = in_fpp
 	if _fpp_cabin_frame_root != null and is_instance_valid(_fpp_cabin_frame_root):
 		_fpp_cabin_frame_root.visible = in_fpp
 	if _cab_glass_mat != null:

@@ -2536,6 +2536,12 @@ func _build_indoor_departure_waypoints(bldg_id: String, room_node: Node3D, exit_
 			_push_indoor_wp_local(room_node, Vector3(2.35, 0.0, 4.35), floor_y)
 			_push_indoor_wp_local(room_node, Vector3(2.35, 0.0, 5.85), floor_y)
 			_push_indoor_wp_local(room_node, Vector3(0.0, 0.0, 6.25), floor_y)
+		elif _indoor_current_slot_name == "armchair" or (cur_local.x >= -3.3 and cur_local.x <= -2.1 and cur_local.z >= 2.2 and cur_local.z <= 3.5):
+			_push_indoor_wp_local(room_node, Vector3(-1.68, 0.0, 2.85), floor_y)
+			_push_indoor_wp_local(room_node, Vector3(-1.68, 0.0, 3.65), floor_y)
+			_push_indoor_wp_local(room_node, Vector3(-2.35, 0.0, 4.35), floor_y)
+			_push_indoor_wp_local(room_node, Vector3(-2.35, 0.0, 5.85), floor_y)
+			_push_indoor_wp_local(room_node, Vector3(0.0, 0.0, 6.25), floor_y)
 		elif cur_local.x < -5.2:
 			if cur_local.z < 2.2:
 				_push_indoor_wp_local(room_node, Vector3(-4.35, 0.0, -0.80), floor_y)
@@ -2560,14 +2566,42 @@ func _build_indoor_departure_waypoints(bldg_id: String, room_node: Node3D, exit_
 			_push_indoor_wp_local(room_node, Vector3(-4.95, 0.0, 1.30), floor_y)
 			_push_indoor_wp_local(room_node, Vector3(-1.55, 0.0, 1.55), floor_y)
 			_push_indoor_wp_local(room_node, Vector3(0.0, 0.0, 1.55), floor_y)
+		elif _indoor_current_slot_name == "ultrasound_op":
+			_push_indoor_wp_local(room_node, Vector3(-1.40, 0.0, -0.55), floor_y)
+			_push_indoor_wp_local(room_node, Vector3(0.0, 0.0, -0.55), floor_y)
+		elif _indoor_current_slot_name == "triage_desk":
+			_push_indoor_wp_local(room_node, Vector3(-1.55, 0.0, 1.85), floor_y)
+			_push_indoor_wp_local(room_node, Vector3(0.0, 0.0, 1.85), floor_y)
 		elif _indoor_current_slot_name.begins_with("wait_chair_") or (cur_local.x < -1.8 and cur_local.z >= 3.2):
 			_push_indoor_wp_local(room_node, Vector3(cur_local.x, 0.0, 4.15), floor_y)
 			_push_indoor_wp_local(room_node, Vector3(-1.50, 0.0, 4.15), floor_y)
+		elif _indoor_current_slot_name == "ward_bed_1":
+			_push_indoor_wp_local(room_node, Vector3(4.35, 0.0, -4.15), floor_y)
+			_push_indoor_wp_local(room_node, Vector3(0.0, 0.0, -4.15), floor_y)
+		elif _indoor_current_slot_name == "ward_check_1":
+			_push_indoor_wp_local(room_node, Vector3(0.0, 0.0, -4.15), floor_y)
+		elif _indoor_current_slot_name == "ward_check_2" or _indoor_current_slot_name == "ward_bed_2":
+			_push_indoor_wp_local(room_node, Vector3(0.0, 0.0, -1.45), floor_y)
+		elif _indoor_current_slot_name == "iv_check":
+			_push_indoor_wp_local(room_node, Vector3(0.0, 0.0, 1.65), floor_y)
+		elif _indoor_current_slot_name == "stretcher_prep":
+			_push_indoor_wp_local(room_node, Vector3(0.0, 0.0, 2.65), floor_y)
 		_push_indoor_wp_local(room_node, Vector3(0.0, 0.0, 4.65), floor_y)
 	elif bldg_id == "school":
 		if cur_local.z < -2.2:
 			_push_indoor_wp_local(room_node, Vector3(cur_local.x, 0.0, -2.05), floor_y)
 			_push_indoor_wp_local(room_node, Vector3(0.0, 0.0, -2.05), floor_y)
+		elif (
+			_indoor_current_slot_name == "pri_desk_1"
+			or _indoor_current_slot_name == "pri_desk_2"
+			or _indoor_current_slot_name == "pri_desk_5"
+			or _indoor_current_slot_name == "pri_desk_6"
+			or _indoor_current_slot_name.begins_with("pri_desk_")
+			or _indoor_current_slot_name.begins_with("ms_desk_")
+		):
+			var aisle_z := clampf(cur_local.z + 0.45, -1.60, 4.20)
+			_push_indoor_wp_local(room_node, Vector3(cur_local.x, 0.0, aisle_z), floor_y)
+			_push_indoor_wp_local(room_node, Vector3(0.0, 0.0, aisle_z), floor_y)
 		elif absf(cur_local.x) > 1.2:
 			_push_indoor_wp_local(room_node, Vector3(0.0, 0.0, clampf(cur_local.z, -2.05, 4.0)), floor_y)
 		_push_indoor_wp_local(room_node, Vector3(0.0, 0.0, 4.20), floor_y)

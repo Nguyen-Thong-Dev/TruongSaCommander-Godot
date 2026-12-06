@@ -741,8 +741,8 @@ func _build_three_tier_pallet_racks_and_stock() -> void:
 			drum_xforms.append(Transform3D(Basis.IDENTITY.scaled(Vector3(0.58, 0.90, 0.58)), Vector3(-5.95 + dx_i, 0.16 + 0.45, -3.55 + dz_i)))
 			drum_cols.append(c_drum_navy if dx_i < 0.0 else (c_drum_red if dz_i < 0.0 else c_drum_yel))
 
-	# Mid-East Quick Resupply Pallet shifted +0.06m East (5.65 -> 5.71) cleanly clear of ResupplyCounter!
-	var resup_pallet_x := 5.71
+	# Mid-East Quick Resupply Pallet shifted East (5.79) cleanly clear of ResupplyCounter overhang!
+	var resup_pallet_x := 5.79
 	_build_floor_pallet(Vector3(resup_pallet_x, 0.0, 0.25), Vector3(1.35, 0.14, 1.55))
 	for mi in range(mini(extra_med_crates, 6)):
 		var mx := -0.28 + float(mi % 2) * 0.58

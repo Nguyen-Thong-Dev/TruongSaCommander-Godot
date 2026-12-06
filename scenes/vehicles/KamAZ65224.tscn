@@ -123,5 +123,5 @@ far = 11000.0
 [node name="CabinCamera" type="Camera3D" parent="."]
 transform = Transform3D(-1, 0, 0, 0, 1, 0, 0, 0, -1, 0.48, 2.45, 1.95)
 fov = 74.0
-near = 0.12
+near = 0.05
 far = 11000.0

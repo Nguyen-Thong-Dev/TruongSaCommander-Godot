@@ -1171,6 +1171,7 @@ func start_cinematic_intro(source: String = "title") -> bool:
 	if _cinematic_director.is_playing() or InteriorManager.is_transitioning:
 		return false
 
+	_close_binoculars_if_open()
 	GameState.cinematic_playing = true
 	_update_storm_spindrift(0.0)
 	GameState.release_mouse_capture()
@@ -1199,7 +1200,6 @@ func start_cinematic_intro(source: String = "title") -> bool:
 			_kamaz_truck.call("set_intro_freeze", true)
 	if _logistics_beacon_root != null and is_instance_valid(_logistics_beacon_root):
 		_logistics_beacon_root.visible = false
-	_close_binoculars_if_open()
 	if _living_ai != null and is_instance_valid(_living_ai) and _living_ai.has_method("get_brain_director"):
 		var brain_dir: Variant = _living_ai.call("get_brain_director")
 		if brain_dir != null and is_instance_valid(brain_dir) and brain_dir.has_method("on_cinematic_started"):

@@ -794,8 +794,8 @@ static func _set_child_backpack(rig: Dictionary, body_col: Color, accent_col: Co
 	var holder: Node3D = rig["backpack_holder"]
 	var allow_now := bool(rig.get("backpack_allowed", false))
 	var btype: String = str(rig.get("body_type", "child"))
-	var is_teen := (btype == "teen_male" or btype == "teen_female")
-	var key := "bp_%s_%s_%s" % ["teen" if is_teen else "child", _col_key(body_col), _col_key(accent_col)]
+	var bp_variant := "teen_male" if btype == "teen_male" else ("teen_female" if btype == "teen_female" else "child")
+	var key := "bp_%s_%s_%s" % [bp_variant, _col_key(body_col), _col_key(accent_col)]
 	if str(rig.get("active_backpack", "")) == key:
 		holder.visible = allow_now
 		return
@@ -806,12 +806,12 @@ static func _set_child_backpack(rig: Dictionary, body_col: Color, accent_col: Co
 	var mi := MeshInstance3D.new()
 	mi.name = "ChildBackpackMesh"
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if bool(rig.get("cast_shadow", false)) else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	mi.mesh = _get_or_build_backpack_mesh(key, body_col, accent_col, is_teen)
+	mi.mesh = _get_or_build_backpack_mesh(key, body_col, accent_col, bp_variant)
 	holder.add_child(mi)
 	holder.visible = allow_now
 
 
-static func _get_or_build_backpack_mesh(key: String, body_col: Color, accent_col: Color, is_teen: bool = false) -> ArrayMesh:
+static func _get_or_build_backpack_mesh(key: String, body_col: Color, accent_col: Color, bp_variant: String = "child") -> ArrayMesh:
 	if _backpack_mesh_cache.has(key):
 		return _backpack_mesh_cache[key] as ArrayMesh
 	var mesh := ArrayMesh.new()
@@ -824,13 +824,16 @@ static func _get_or_build_backpack_mesh(key: String, body_col: Color, accent_col
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	st.set_material(m_bp)
 
-	if is_teen:
+	if bp_variant == "teen_male" or bp_variant == "teen_female":
 		# Dedicated teen_male / teen_female geometry calibrated to scaled adult Chest bone:
-		# wraps cleanly outside chest (front_z = -0.128, top_y = 0.162, sx = +-0.112, bp_z = 0.185) with 0cm sinking!
+		# wraps cleanly outside chest (front_z = -0.128, sx = +-0.112, bp_z = 0.185; teen_male top_y = 0.182, teen_female top_y = 0.162)!
+		var is_tm := (bp_variant == "teen_male")
 		var bp_z := 0.185
 		var bp_y := 0.012
-		var top_y := 0.162
+		var top_y := 0.182 if is_tm else 0.162
 		var front_z := -0.128
+		var front_y := (bp_y + 0.032) if is_tm else (bp_y + 0.022)
+		var front_h := 0.285 if is_tm else 0.265
 		# Main padded school backpack body & rounded top flap
 		_append_box_colored(st, Vector3(0.0, bp_y, bp_z), Vector3(0.24, 0.28, 0.115), body_col)
 		_append_box_colored(st, Vector3(0.0, bp_y + 0.140, bp_z - 0.006), Vector3(0.21, 0.042, 0.100), body_col)
@@ -841,7 +844,7 @@ static func _get_or_build_backpack_mesh(key: String, body_col: Color, accent_col
 		# Dual padded shoulder straps wrapping cleanly outside teen shoulders & chest
 		for sx_s: float in [-0.112, 0.112]:
 			_append_box_colored(st, Vector3(sx_s, top_y, 0.004), Vector3(0.036, 0.022, 0.272), accent_col)
-			_append_box_colored(st, Vector3(sx_s, bp_y + 0.022, front_z), Vector3(0.034, 0.265, 0.020), accent_col)
+			_append_box_colored(st, Vector3(sx_s, front_y, front_z), Vector3(0.034, front_h, 0.020), accent_col)
 	else:
 		# Local Chest coordinates on child (Chest origin = Y 0.830, +Z = back, -Z = front, shoulder_dy = +0.106, chest_rz = 0.090)
 		var bp_z := 0.156

@@ -513,6 +513,8 @@ var _subtitle_time_left: float = 0.0
 var _subtitle_target_top: float = 54.0
 var _subtitle_enter_t: float = 1.0
 var _subtitle_font_sz: int = 13
+var _subtitle_is_urgent: bool = false
+var _subtitle_anchor_bottom: bool = false
 var _suppress_toast_frame: int = -1
 var _active_modal_id: String = ""
 
@@ -697,6 +699,9 @@ func _exit_tree() -> void:
 			IslandLifeEvents.disconnect("medevac_stage_changed", _on_medevac_stage_changed)
 		if IslandLifeEvents.has_signal("medevac_state_changed") and IslandLifeEvents.is_connected("medevac_state_changed", _on_medevac_stage_changed):
 			IslandLifeEvents.disconnect("medevac_state_changed", _on_medevac_stage_changed)
+	for sh: CanvasLayer in _sibling_huds:
+		if sh != null and is_instance_valid(sh) and sh.visibility_changed.is_connected(_on_sibling_hud_visibility_changed):
+			sh.visibility_changed.disconnect(_on_sibling_hud_visibility_changed)
 	_sibling_huds.clear()
 	_player_ref = null
 	_jeep_ref = null
@@ -1859,6 +1864,12 @@ func get_joystick_right_edge_px() -> float:
 func register_sibling_hud(hud_layer: CanvasLayer) -> void:
 	if hud_layer != null and not _sibling_huds.has(hud_layer):
 		_sibling_huds.append(hud_layer)
+		if not hud_layer.visibility_changed.is_connected(_on_sibling_hud_visibility_changed):
+			hud_layer.visibility_changed.connect(_on_sibling_hud_visibility_changed)
+
+
+func _on_sibling_hud_visibility_changed() -> void:
+	_sync_subtitle_bar_layout()
 
 
 func _active_joystick_radius() -> float:
@@ -1954,6 +1965,8 @@ func set_tablet_open(is_open: bool) -> void:
 	if is_open:
 		_cancel_active_touches()
 		GameState.release_mouse_capture()
+		if _subtitle_time_left > 0.0 and not _subtitle_is_urgent:
+			_hide_toast_immediately()
 	_sync_layer_visibility()
 	_sync_subtitle_bar_layout()
 	_update_joystick_visibility()
@@ -2245,6 +2258,7 @@ func trigger_photo_flash() -> void:
 func _hide_toast_immediately() -> void:
 	_subtitle_time_left = 0.0
 	_subtitle_enter_t = 1.0
+	_subtitle_is_urgent = false
 	if _subtitle_panel != null:
 		_subtitle_panel.visible = false
 		_subtitle_panel.modulate.a = 1.0
@@ -2254,19 +2268,34 @@ func suppress_toasts_this_frame() -> void:
 	_suppress_toast_frame = Engine.get_process_frames()
 
 
+func _find_visible_sibling_hud(hud_kind: String) -> CanvasLayer:
+	for sh: CanvasLayer in _sibling_huds:
+		if sh == null or not is_instance_valid(sh) or not sh.visible:
+			continue
+		if hud_kind == "hq179" and sh is HQ179HUD:
+			return sh
+		if hud_kind == "csb8002" and sh is CSB8002HUD:
+			return sh
+	return null
+
+
 func _sync_subtitle_bar_layout() -> void:
 	if _subtitle_panel == null:
 		return
 	var safe_w := maxf(320.0, _last_safe_w)
 	var safe_h := maxf(240.0, _last_safe_h)
+	var toast_origin_x := _toast_safe_root.offset_left if _toast_safe_root != null else 0.0
+	var toast_origin_y := _toast_safe_root.offset_top if _toast_safe_root != null else 0.0
 	var target_top := 54.0
+	var anchor_bottom := false
 	var free_l := 12.0
 	var free_r := safe_w - 12.0
 	var want_w := minf(540.0, safe_w * 0.62)
 
 	if _tablet_open:
-		# Nudges Toast cleanly below the 7-tab CommanderTablet header at every viewport scale
-		target_top = 54.0 if (safe_w < 740.0 or safe_h < 340.0) else (66.0 if safe_w < 1260.0 else 70.0)
+		# Anchors Toast cleanly at the bottom edge of Tablet so it NEVER overlaps the 7-tab header or KPI strip
+		anchor_bottom = true
+		target_top = -10.0
 		free_l = 16.0
 		free_r = safe_w - 16.0
 		want_w = clampf(safe_w * 0.78, 220.0, 560.0)
@@ -2294,12 +2323,52 @@ func _sync_subtitle_bar_layout() -> void:
 		free_l = minf(free_l, maxf(12.0, free_r - 180.0))
 		want_w = minf(520.0, maxf(180.0, free_r - free_l))
 	elif _hud_mode == "submarine" or _hud_mode == "onboard_walk":
-		# Clears SubmarineHUD / HQ179HUD / CSB8002HUD HeadingTape, right tactical stack (>= 248px), and left telemetry/aux row
-		target_top = 52.0 if safe_h >= 340.0 else 50.0
-		free_r = safe_w - 248.0
-		var left_clear := 244.0 if safe_w >= 860.0 else (212.0 if safe_w >= 680.0 else 176.0)
-		free_l = minf(left_clear, maxf(12.0, free_r - 180.0))
-		want_w = minf(420.0, maxf(180.0, free_r - free_l))
+		var hq_hud := _find_visible_sibling_hud("hq179")
+		var csb_hud := _find_visible_sibling_hud("csb8002") if hq_hud == null else null
+		if hq_hud != null:
+			# HQ-179 dedicated clearance: sit strictly below 2-row TopRightCluster (<= 82px -> >= 84px)
+			# and right of live 1-col / 2-col _ops_grid -> 0px overlap with both 415px Row 2 & _ops_grid!
+			target_top = 84.0
+			var hq_tr := hq_hud.get("_top_right_root") as Control
+			if hq_tr != null and hq_tr.is_visible_in_tree():
+				var tr_bot_local := (hq_tr.get_global_rect().end.y - toast_origin_y) if hq_tr.size.y > 1.0 else hq_tr.offset_bottom
+				target_top = maxf(target_top, tr_bot_local + 4.0)
+			var hq_left := 128.0 if _hud_mode == "onboard_walk" else (226.0 if safe_w < 760.0 else (284.0 if safe_h < 380.0 else 212.0))
+			var hq_ops := hq_hud.get("_ops_grid") as Control
+			if hq_ops != null and hq_ops.is_visible_in_tree():
+				var ops_r_local := (hq_ops.get_global_rect().end.x - toast_origin_x) if hq_ops.size.x > 1.0 else hq_ops.offset_right
+				if ops_r_local > 1.0:
+					hq_left = maxf(hq_left, ops_r_local + 10.0)
+			free_r = safe_w - 12.0
+			free_l = minf(hq_left, maxf(12.0, free_r - 180.0))
+			want_w = minf(460.0, maxf(180.0, free_r - free_l))
+		elif csb_hud != null:
+			# CSB 8002 dedicated clearance: clear top-center _btn_onboard_interact Y[52..102] when safe_w >= 880,
+			# plus live RightTacticalStack (>= 248px) and left AuxOpsBar!
+			if _hud_mode == "onboard_walk" and safe_w >= 880.0:
+				target_top = 108.0
+				var csb_ob := csb_hud.get("_btn_onboard_interact") as Control
+				if csb_ob != null and csb_ob.is_visible_in_tree() and csb_ob.anchor_top < 0.5 and csb_ob.size.y > 1.0:
+					target_top = maxf(target_top, (csb_ob.get_global_rect().end.y - toast_origin_y) + 6.0)
+			else:
+				target_top = 52.0 if safe_h >= 340.0 else 50.0
+			free_r = safe_w - 252.0
+			var csb_rs := csb_hud.get("_right_stack") as Control
+			if csb_rs != null and csb_rs.is_visible_in_tree() and csb_rs.size.x > 1.0:
+				free_r = minf(free_r, (csb_rs.get_global_rect().position.x - toast_origin_x) - 8.0)
+			var csb_left := 244.0 if safe_w >= 860.0 else (212.0 if safe_w >= 680.0 else 176.0)
+			var csb_aux := csb_hud.get("_aux_ops_bar") as Control
+			if csb_aux != null and csb_aux.is_visible_in_tree() and csb_aux.size.x > 1.0:
+				csb_left = maxf(csb_left, (csb_aux.get_global_rect().end.x - toast_origin_x) + 8.0)
+			free_l = minf(csb_left, maxf(12.0, free_r - 180.0))
+			want_w = minf(440.0, maxf(180.0, free_r - free_l))
+		else:
+			# Kilo 636 SubmarineHUD (and generic fallback): clears HeadingTape, right tactical stack (>= 248px), and left pill
+			target_top = 52.0 if safe_h >= 340.0 else 50.0
+			free_r = safe_w - 248.0
+			var left_clear := 244.0 if safe_w >= 860.0 else (212.0 if safe_w >= 680.0 else 176.0)
+			free_l = minf(left_clear, maxf(12.0, free_r - 180.0))
+			want_w = minf(420.0, maxf(180.0, free_r - free_l))
 	elif _hud_mode == "uav":
 		target_top = 48.0
 		free_l = 16.0
@@ -2322,14 +2391,24 @@ func _sync_subtitle_bar_layout() -> void:
 	var ideal_l := (safe_w - toast_w) * 0.5
 	var final_l := clampf(ideal_l, free_l, maxf(free_l, free_r - toast_w))
 
+	_subtitle_anchor_bottom = anchor_bottom
 	_subtitle_target_top = target_top
 	_subtitle_panel.anchor_left = 0.0
 	_subtitle_panel.anchor_right = 0.0
+	_subtitle_panel.anchor_top = 1.0 if anchor_bottom else 0.0
+	_subtitle_panel.anchor_bottom = 1.0 if anchor_bottom else 0.0
+	_subtitle_panel.grow_vertical = Control.GROW_DIRECTION_BEGIN if anchor_bottom else Control.GROW_DIRECTION_END
 	_subtitle_panel.offset_left = final_l
 	_subtitle_panel.offset_right = final_l + toast_w
 	if _subtitle_enter_t >= 1.0:
 		_subtitle_panel.offset_top = target_top
 		_subtitle_panel.offset_bottom = target_top
+	else:
+		var inv_t := 1.0 - _subtitle_enter_t
+		var ease_out := 1.0 - inv_t * inv_t * inv_t
+		var cur_y := (target_top + TOAST_SLIDE_PX * (1.0 - ease_out)) if anchor_bottom else (target_top - TOAST_SLIDE_PX * (1.0 - ease_out))
+		_subtitle_panel.offset_top = cur_y
+		_subtitle_panel.offset_bottom = cur_y
 	if _lbl_subtitle != null:
 		var want_fs := 12 if safe_w < 740.0 else 13
 		if _subtitle_font_sz != want_fs:
@@ -2351,6 +2430,7 @@ func show_toast(msg: String, duration: float = 3.2, icon_id: String = "", source
 			var clean_dlg := _lbl_dlg_speech.text.strip_edges().trim_prefix("\"").trim_suffix("\"").strip_edges()
 			if not clean_msg.is_empty() and not clean_dlg.is_empty() and (clean_msg == clean_dlg or (clean_msg.length() >= 12 and clean_dlg.length() >= 12 and (clean_dlg.contains(clean_msg) or clean_msg.contains(clean_dlg)))):
 				return
+	_subtitle_is_urgent = is_urgent
 	_lbl_subtitle.text = msg
 	_subtitle_panel.add_theme_stylebox_override("panel", _style_toast_urgent if is_urgent else _style_toast)
 	_lbl_subtitle.add_theme_color_override("font_color", Color(1.0, 0.92, 0.90) if is_urgent else Color(1.0, 0.96, 0.84))
@@ -2368,7 +2448,7 @@ func show_toast(msg: String, duration: float = 3.2, icon_id: String = "", source
 	_subtitle_time_left = maxf(duration, 1.8)
 	_subtitle_enter_t = 0.0
 	_sync_subtitle_bar_layout()
-	var start_y := _subtitle_target_top - TOAST_SLIDE_PX
+	var start_y := (_subtitle_target_top + TOAST_SLIDE_PX) if _subtitle_anchor_bottom else (_subtitle_target_top - TOAST_SLIDE_PX)
 	_subtitle_panel.offset_top = start_y
 	_subtitle_panel.offset_bottom = start_y
 	_subtitle_panel.modulate.a = 0.0
@@ -2889,12 +2969,13 @@ func _process(delta: float) -> void:
 			_subtitle_enter_t = minf(1.0, _subtitle_enter_t + delta / TOAST_ENTER_DUR)
 			var inv_t := 1.0 - _subtitle_enter_t
 			var ease_out := 1.0 - inv_t * inv_t * inv_t
-			var cur_y := _subtitle_target_top - TOAST_SLIDE_PX * (1.0 - ease_out)
+			var cur_y := (_subtitle_target_top + TOAST_SLIDE_PX * (1.0 - ease_out)) if _subtitle_anchor_bottom else (_subtitle_target_top - TOAST_SLIDE_PX * (1.0 - ease_out))
 			_subtitle_panel.offset_top = cur_y
 			_subtitle_panel.offset_bottom = cur_y
 			_subtitle_panel.modulate.a = ease_out
 		_subtitle_time_left = maxf(0.0, _subtitle_time_left - delta)
 		if _subtitle_time_left <= 0.0:
+			_subtitle_is_urgent = false
 			_subtitle_panel.visible = false
 			_subtitle_panel.modulate.a = 1.0
 		elif _subtitle_time_left < 0.6:
@@ -3279,7 +3360,11 @@ func _apply_safe_area() -> void:
 	var map_sz := 148.0
 	var tr_sep := 8
 	var top_btn_h := 50.0
-	if safe_h < 290.0:
+	if safe_h < 262.0:
+		map_sz = 84.0
+		tr_sep = 4
+		top_btn_h = 44.0
+	elif safe_h < 290.0:
 		map_sz = 96.0
 		tr_sep = 4
 		top_btn_h = 46.0
@@ -3302,7 +3387,10 @@ func _apply_safe_area() -> void:
 	if _minimap != null:
 		_minimap.custom_minimum_size = Vector2(map_sz, map_sz)
 	if _interact_row != null:
-		if safe_h < 290.0:
+		if safe_h < 262.0:
+			_interact_row.offset_top = -104.0
+			_interact_row.offset_bottom = -58.0
+		elif safe_h < 290.0:
 			_interact_row.offset_top = -114.0
 			_interact_row.offset_bottom = -64.0
 		elif safe_h < 340.0:
@@ -3311,13 +3399,16 @@ func _apply_safe_area() -> void:
 		else:
 			_interact_row.offset_top = -138.0
 			_interact_row.offset_bottom = -80.0
-	var inter_h := 46.0 if safe_h < 290.0 else (48.0 if safe_h < 340.0 else 54.0)
+	var inter_h := 44.0 if safe_h < 262.0 else (46.0 if safe_h < 290.0 else (48.0 if safe_h < 340.0 else 54.0))
 	if _btn_interact != null:
 		_btn_interact.custom_minimum_size = Vector2(196.0, inter_h)
 	if _btn_chauffeur_board != null:
 		_btn_chauffeur_board.custom_minimum_size = Vector2(196.0, inter_h)
 	if _br_actions_row != null:
-		if safe_h < 290.0:
+		if safe_h < 262.0:
+			_br_actions_row.offset_top = -54.0
+			_br_actions_row.offset_bottom = -4.0
+		elif safe_h < 290.0:
 			_br_actions_row.offset_top = -58.0
 			_br_actions_row.offset_bottom = -4.0
 		elif safe_h < 340.0:
@@ -3326,8 +3417,8 @@ func _apply_safe_area() -> void:
 		else:
 			_br_actions_row.offset_top = -70.0
 			_br_actions_row.offset_bottom = -6.0
-	var act_sq := 48.0 if safe_h < 290.0 else (50.0 if safe_h < 340.0 else 56.0)
-	var jump_sq := 52.0 if safe_h < 290.0 else (56.0 if safe_h < 340.0 else 62.0)
+	var act_sq := 44.0 if safe_h < 262.0 else (48.0 if safe_h < 290.0 else (50.0 if safe_h < 340.0 else 56.0))
+	var jump_sq := 48.0 if safe_h < 262.0 else (52.0 if safe_h < 290.0 else (56.0 if safe_h < 340.0 else 62.0))
 	if _btn_salute != null:
 		_btn_salute.custom_minimum_size = Vector2(act_sq, act_sq)
 	if _btn_sprint != null:
@@ -3335,7 +3426,7 @@ func _apply_safe_area() -> void:
 	if _btn_jump != null:
 		_btn_jump.custom_minimum_size = Vector2(jump_sq, jump_sq)
 	if _btn_call_jeep != null:
-		_btn_call_jeep.custom_minimum_size = Vector2(106.0 if safe_h < 290.0 else (110.0 if safe_h < 340.0 else 118.0), 46.0 if safe_h < 290.0 else (48.0 if safe_h < 340.0 else 52.0))
+		_btn_call_jeep.custom_minimum_size = Vector2(102.0 if safe_h < 262.0 else (106.0 if safe_h < 290.0 else (110.0 if safe_h < 340.0 else 118.0)), 44.0 if safe_h < 262.0 else (46.0 if safe_h < 290.0 else (48.0 if safe_h < 340.0 else 52.0)))
 	if _sit_chill_panel != null:
 		var sit_hw := minf(350.0, safe_w * 0.48)
 		_sit_chill_panel.offset_left = -sit_hw

@@ -669,6 +669,10 @@ func load_game() -> bool:
 				"cargo_loaded": bool(kd.get("cargo_loaded", false)),
 				"cargo_label": str(kd.get("cargo_label", "")),
 			}
+			if kd.has("lights_override"):
+				var raw_lo: Variant = kd.get("lights_override", -1)
+				if raw_lo is int or raw_lo is float:
+					clean_kd["lights_override"] = clampi(int(raw_lo), -1, 1)
 			kmz_load.visible = true
 			if kmz_load.has_method("import_save_dict"):
 				kmz_load.call("import_save_dict", clean_kd)
