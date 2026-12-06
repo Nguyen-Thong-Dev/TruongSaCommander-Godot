@@ -3448,6 +3448,7 @@ func _set_prop_safe(prop_id: String) -> void:
 		_apply_npc_visibility_range(_rig.get("prop_holder") as Node, NPC_VISIBILITY_RANGE_END)
 		_apply_npc_visibility_range(_rig.get("prop_l_holder") as Node, NPC_VISIBILITY_RANGE_END)
 		_apply_npc_visibility_range(_rig.get("chest_prop_holder") as Node, NPC_VISIBILITY_RANGE_END)
+		_apply_npc_visibility_range(_rig.get("rifle_guard_holder") as Node, NPC_VISIBILITY_RANGE_END)
 		_apply_npc_visibility_range(_rig.get("rifle_sling_holder") as Node, NPC_VISIBILITY_RANGE_END)
 
 

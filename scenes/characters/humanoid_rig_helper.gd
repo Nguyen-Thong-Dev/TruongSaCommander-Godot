@@ -1074,6 +1074,7 @@ static func _set_uniform_gear(rig: Dictionary, gear_type: String, main_col: Colo
 		for c in hips_h.get_children():
 			c.queue_free()
 		hips_h.rotation = Vector3.ZERO
+		hips_h.position = Vector3.ZERO
 
 	if gtype == "none":
 		return
@@ -1241,25 +1242,62 @@ static func _get_or_build_gear_mesh(key: String, body_key: String, gear_type: St
 				_append_cyl_colored(st, Vector3(0.068, shld_dy - 0.172, -chest_rz - 0.022), 0.005, 0.008, 0.042, c_gold, 6)
 
 		"medical_coat":
-			# 2 long white doctor blouse front/side coat panels past hips + back panel + 3D Stethoscope draped around neck!
+			# Tailored slim wrap-around white doctor lab coat hugging torso/hips (+-1.5cm clearance, open front!) + 3D Stethoscope!
 			var c_coat := Color(0.95, 0.97, 0.99)
 			var c_coat_sh := Color(0.86, 0.90, 0.94)
 			var c_tube := Color(0.14, 0.17, 0.22)
-			var coat_top_y := -0.11 if not is_fem else -0.09
-			var coat_bot_y := -0.46 if not is_fem else -0.43
-			var coat_h := coat_top_y - coat_bot_y
-			var coat_mid_y := (coat_top_y + coat_bot_y) * 0.5
-			var coat_fz := -hip_rz - 0.022
-			var coat_bz := hip_rz + 0.022
-			# Left & right front coat flaps (split cleanly at center so thighs swing freely!)
+			var mc_y: Array[float] = [
+				-0.14 if is_fem else -0.16,
+				-0.21 if is_fem else -0.23,
+				-0.29 if is_fem else -0.32,
+				-0.43 if is_fem else -0.46,
+			]
+			var mc_rx: Array[float] = [
+				waist_rx + 0.012,
+				(waist_rx + hip_rx) * 0.50 + 0.013,
+				hip_rx + 0.015,
+				hip_rx + 0.022,
+			]
+			var mc_rz: Array[float] = [
+				waist_rz + 0.012,
+				(waist_rz + hip_rz) * 0.50 + 0.013,
+				hip_rz + 0.015,
+				hip_rz + 0.022,
+			]
+			var mc_segs := 16
+			var ang_open := 0.20
+			for ri in range(3):
+				var y0 := mc_y[ri]
+				var y1 := mc_y[ri + 1]
+				var rx0_c := mc_rx[ri]
+				var rz0_c := mc_rz[ri]
+				var rx1_c := mc_rx[ri + 1]
+				var rz1_c := mc_rz[ri + 1]
+				var v0_uv := float(ri) / 3.0
+				var v1_uv := float(ri + 1) / 3.0
+				for si in range(mc_segs):
+					var f0 := float(si) / float(mc_segs)
+					var f1 := float(si + 1) / float(mc_segs)
+					var a0 := lerpf(ang_open, TAU - ang_open, f0)
+					var a1 := lerpf(ang_open, TAU - ang_open, f1)
+					var v00 := Vector3(sin(a0) * rx0_c, y0, -cos(a0) * rz0_c)
+					var v01 := Vector3(sin(a1) * rx0_c, y0, -cos(a1) * rz0_c)
+					var v10 := Vector3(sin(a0) * rx1_c, y1, -cos(a0) * rz1_c)
+					var v11 := Vector3(sin(a1) * rx1_c, y1, -cos(a1) * rz1_c)
+					var nrm := (v01 - v00).cross(v10 - v00).normalized()
+					var col_c := c_coat if ri < 2 else c_coat.lerp(c_coat_sh, 0.25)
+					st.set_color(col_c); st.set_normal(nrm); st.set_uv(Vector2(f0, v0_uv)); st.add_vertex(v00)
+					st.set_color(col_c); st.set_normal(nrm); st.set_uv(Vector2(f0, v1_uv)); st.add_vertex(v10)
+					st.set_color(col_c); st.set_normal(nrm); st.set_uv(Vector2(f1, v1_uv)); st.add_vertex(v11)
+					st.set_color(col_c); st.set_normal(nrm); st.set_uv(Vector2(f0, v0_uv)); st.add_vertex(v00)
+					st.set_color(col_c); st.set_normal(nrm); st.set_uv(Vector2(f1, v1_uv)); st.add_vertex(v11)
+					st.set_color(col_c); st.set_normal(nrm); st.set_uv(Vector2(f1, v0_uv)); st.add_vertex(v01)
+			# Fitted lower-front patch pockets seated flush on coat curve
+			var pkt_y := mc_y[2] - 0.015
 			for sx_m: float in [-1.0, 1.0]:
-				_append_box_colored(st, Vector3(sx_m * (hip_rx * 0.56), coat_mid_y, coat_fz), Vector3(hip_rx * 0.88, coat_h, 0.014), c_coat, Vector3(-0.05, 0.0, -sx_m * 0.04))
-				# Hip coat patch pockets
-				_append_box_colored(st, Vector3(sx_m * (hip_rx * 0.62), coat_mid_y + 0.02, coat_fz - 0.011), Vector3(0.088, 0.105, 0.008), c_coat_sh)
-				# Outer side coat wrap panels
-				_append_box_colored(st, Vector3(sx_m * (hip_rx + 0.018), coat_mid_y, 0.0), Vector3(0.014, coat_h, hip_rz * 2.08), c_coat, Vector3(0.0, 0.0, -sx_m * 0.06))
-			# Back coat tail panel with subtle center vent
-			_append_box_colored(st, Vector3(0.0, coat_mid_y, coat_bz), Vector3(hip_rx * 1.92, coat_h, 0.014), c_coat, Vector3(0.05, 0.0, 0.0))
+				var pkt_a := sx_m * 0.56
+				var pkt_p := Vector3(sin(pkt_a) * (mc_rx[2] + 0.005), pkt_y, -cos(pkt_a) * (mc_rz[2] + 0.005))
+				_append_box_colored(st, pkt_p, Vector3(0.072, 0.088, 0.007), c_coat_sh, Vector3(0.0, -pkt_a, 0.0))
 			# 3D Medical Stethoscope draped naturally around neck (curved tubes behind neck + chestpiece & binaurals in front!)
 			var st_y_nk := neck_dy - 0.006
 			var st_y_sh := shld_dy + 0.018
@@ -1297,18 +1335,18 @@ static func _get_or_build_gear_mesh(key: String, body_key: String, gear_type: St
 			_append_sphere_colored(st, r_ear_r, 0.009, c_dark, 8, 6)
 
 		"ao_dai_panels":
-			# Mounted on HipsGearHolder! 2 graceful front & back Vietnamese Ao Dai flaps below knees!
+			# Mounted on HipsGearHolder! 2 slim waist-fitted front & back Vietnamese Ao Dai flaps below knees!
 			var c_flap := main_col.lerp(Color.WHITE, 0.10)
 			var c_hem := main_col.lightened(0.24)
-			var top_y := 0.03
+			var top_y := 0.045
 			var bot_y := -0.39 if is_child else -0.56
-			var top_w := hip_rx * 1.04
-			var bot_w := hip_rx * 1.24
-			var fz0 := -hip_rz - 0.024
-			var fz1 := -hip_rz - 0.056
-			var bz0 := hip_rz + 0.024
-			var bz1 := hip_rz + 0.056
-			# Front flap (5-row curved panel arching gently outward past hips/knees with zero leg clipping!)
+			var top_w := hip_rx * 0.86
+			var bot_w := hip_rx * 1.10
+			var fz0 := -hip_rz - 0.002
+			var fz1 := -hip_rz - 0.028
+			var bz0 := hip_rz + 0.002
+			var bz1 := hip_rz + 0.028
+			# Front flap (hugging waist cleanly & flaring gently past hips/knees)
 			_append_curved_panel(st, top_y, bot_y, top_w, bot_w, fz0, fz1, -1.0, c_flap, c_hem)
 			# Back flap
 			_append_curved_panel(st, top_y, bot_y, top_w, bot_w, bz0, bz1, 1.0, c_flap, c_hem)
@@ -1356,8 +1394,29 @@ static func _get_or_build_gear_mesh(key: String, body_key: String, gear_type: St
 					st.set_color(col_seg); st.set_normal(nrm); st.set_uv(Vector2(u0, f0)); st.add_vertex(v00)
 					st.set_color(col_seg); st.set_normal(nrm); st.set_uv(Vector2(u1, f1)); st.add_vertex(v11)
 					st.set_color(col_seg); st.set_normal(nrm); st.set_uv(Vector2(u1, f0)); st.add_vertex(v01)
-			# Crisp fitted waistband at top of skirt
-			_append_cyl_colored(st, Vector3(0.0, top_y - 0.014, 0.0), rx0 * 1.01, rx0 * 1.02, 0.032, c_sk_sh, 18)
+			# Crisp fitted elliptical waistband matching (rx0 * 1.01, rz0 * 1.01) -- zero front/back overhang!
+			var wb_rx_t := rx0 * 1.01
+			var wb_rz_t := rz0 * 1.01
+			var wb_rx_b := rx0 * 1.02
+			var wb_rz_b := rz0 * 1.02
+			var wb_y_t := top_y + 0.002
+			var wb_y_b := top_y - 0.030
+			for si in range(segs):
+				var a0 := (float(si) / float(segs)) * TAU
+				var a1 := (float(si + 1) / float(segs)) * TAU
+				var w00 := Vector3(sin(a0) * wb_rx_t, wb_y_t, -cos(a0) * wb_rz_t)
+				var w01 := Vector3(sin(a1) * wb_rx_t, wb_y_t, -cos(a1) * wb_rz_t)
+				var w10 := Vector3(sin(a0) * wb_rx_b, wb_y_b, -cos(a0) * wb_rz_b)
+				var w11 := Vector3(sin(a1) * wb_rx_b, wb_y_b, -cos(a1) * wb_rz_b)
+				var wnrm := (w01 - w00).cross(w10 - w00).normalized()
+				var u0 := float(si) / float(segs)
+				var u1 := float(si + 1) / float(segs)
+				st.set_color(c_sk_sh); st.set_normal(wnrm); st.set_uv(Vector2(u0, 0.0)); st.add_vertex(w00)
+				st.set_color(c_sk_sh); st.set_normal(wnrm); st.set_uv(Vector2(u0, 1.0)); st.add_vertex(w10)
+				st.set_color(c_sk_sh); st.set_normal(wnrm); st.set_uv(Vector2(u1, 1.0)); st.add_vertex(w11)
+				st.set_color(c_sk_sh); st.set_normal(wnrm); st.set_uv(Vector2(u0, 0.0)); st.add_vertex(w00)
+				st.set_color(c_sk_sh); st.set_normal(wnrm); st.set_uv(Vector2(u1, 1.0)); st.add_vertex(w11)
+				st.set_color(c_sk_sh); st.set_normal(wnrm); st.set_uv(Vector2(u1, 0.0)); st.add_vertex(w01)
 
 		"khan_ran":
 			# Authentic checkered Vietnamese fisherman scarf (Khan Ran) draped around neck!
@@ -1468,9 +1527,9 @@ static func _append_curved_panel(
 			var u1 := float(ci + 1) / float(cols)
 			var a0 := (u0 - 0.5) * 2.0
 			var a1 := (u1 - 0.5) * 2.0
-			# Gentle arch curvature wrapping outer hips cleanly
-			var arch0 := (1.0 - a0 * a0) * 0.024 * z_sign
-			var arch1 := (1.0 - a1 * a1) * 0.024 * z_sign
+			# Gentle arch curvature hugging waist/hips cleanly
+			var arch0 := (1.0 - a0 * a0) * 0.016 * z_sign
+			var arch1 := (1.0 - a1 * a1) * 0.016 * z_sign
 			var v00 := Vector3(a0 * w0, y0, z0 + arch0)
 			var v01 := Vector3(a1 * w0, y0, z0 + arch1)
 			var v10 := Vector3(a0 * w1, y1, z1 + arch0)
@@ -1525,7 +1584,7 @@ static func _set_hat(
 	match btype:
 		"female_adult", "teen_female":
 			mi.position = Vector3(0.0, 0.140, 0.0)
-			mi.scale = Vector3(0.93, 0.93, 0.93)
+			mi.scale = Vector3(0.95, 0.95, 0.95)
 		"child":
 			mi.position = Vector3(0.0, 0.130, 0.0)
 			mi.scale = Vector3(0.94, 0.94, 0.94)
@@ -1576,83 +1635,83 @@ static func _get_or_build_hat_mesh(
 			pass
 		"peaked_cap":
 			# Authentic Vietnamese Navy/Officer Peaked Cap ("Mu Ke-Pi"):
-			# Snug navy headband + flared crown + curved gold chin cord + curved glossy visor + crisp gold star!
-			_append_cyl_colored(st, Vector3(0.0, 0.022, 0.002), 0.101, 0.098, 0.044, c_band, 18)
-			_append_cyl_colored(st, Vector3(0.0, 0.066, -0.005), 0.129, 0.101, 0.048, c_main, 20, Vector3(-0.06, 0.0, 0.0))
-			_append_cyl_colored(st, Vector3(0.0, 0.091, -0.008), 0.114, 0.128, 0.015, c_main, 20, Vector3(-0.06, 0.0, 0.0))
+			# Snug navy headband (r=0.103..0.105) + flared crown + curved gold chin cord + curved glossy visor + crisp gold star!
+			_append_cyl_colored(st, Vector3(0.0, 0.024, 0.003), 0.105, 0.103, 0.048, c_band, 18)
+			_append_cyl_colored(st, Vector3(0.0, 0.068, -0.002), 0.132, 0.106, 0.048, c_main, 20, Vector3(-0.06, 0.0, 0.0))
+			_append_cyl_colored(st, Vector3(0.0, 0.093, -0.005), 0.117, 0.131, 0.015, c_main, 20, Vector3(-0.06, 0.0, 0.0))
 			# Snug curved gold chin cord hugging front headband arc (5 linked segments, zero protruding ends!)
 			for ci in range(5):
 				var a0 := lerpf(-1.05, 1.05, float(ci) / 5.0)
 				var a1 := lerpf(-1.05, 1.05, float(ci + 1) / 5.0)
-				var r_c := 0.104
+				var r_c := 0.108
 				_append_tube_segment(
 					st,
-					Vector3(sin(a0) * r_c, 0.015, -cos(a0) * r_c),
-					Vector3(sin(a1) * r_c, 0.015, -cos(a1) * r_c),
+					Vector3(sin(a0) * r_c, 0.015, 0.003 - cos(a0) * r_c),
+					Vector3(sin(a1) * r_c, 0.015, 0.003 - cos(a1) * r_c),
 					0.0065,
 					c_gold,
 					6
 				)
 			# Sculpted curved dark glossy visor hugging brow smoothly
-			_append_box_colored(st, Vector3(0.0, 0.006, -0.118), Vector3(0.142, 0.010, 0.056), c_visor, Vector3(0.28, 0.0, 0.0))
+			_append_box_colored(st, Vector3(0.0, 0.006, -0.118), Vector3(0.144, 0.010, 0.056), c_visor, Vector3(0.28, 0.0, 0.0))
 			_append_cyl_colored(st, Vector3(0.0, -0.003, -0.132), 0.072, 0.074, 0.010, c_visor, 16, Vector3(0.26, 0.0, 0.0))
 			# Crisp Red-and-Gold Naval Star Emblem right above visor
-			_append_cyl_colored(st, Vector3(0.0, 0.056, -0.106), 0.020, 0.020, 0.010, c_red, 12, Vector3(PI * 0.5, 0.0, 0.0))
-			_append_cyl_colored(st, Vector3(0.0, 0.056, -0.111), 0.012, 0.012, 0.009, c_gold, 5, Vector3(PI * 0.5, 0.0, 0.0))
+			_append_cyl_colored(st, Vector3(0.0, 0.058, -0.109), 0.020, 0.020, 0.010, c_red, 12, Vector3(PI * 0.5, 0.0, 0.0))
+			_append_cyl_colored(st, Vector3(0.0, 0.058, -0.114), 0.012, 0.012, 0.009, c_gold, 5, Vector3(PI * 0.5, 0.0, 0.0))
 
 		"field_cap":
-			# Sloped soft military patrol cap ("Mu Mem") + curved visor + crisp star emblem
-			_append_cyl_colored(st, Vector3(0.0, 0.036, 0.002), 0.102, 0.104, 0.064, c_main, 18, Vector3(-0.07, 0.0, 0.0))
-			_append_cyl_colored(st, Vector3(0.0, 0.070, 0.004), 0.092, 0.102, 0.016, c_main.darkened(0.06), 18, Vector3(-0.07, 0.0, 0.0))
+			# Sloped soft military patrol cap ("Mu Mem", +4mm rim & crown clearance for male/female hair) + curved visor + star
+			_append_cyl_colored(st, Vector3(0.0, 0.038, 0.003), 0.106, 0.108, 0.068, c_main, 18, Vector3(-0.07, 0.0, 0.0))
+			_append_cyl_colored(st, Vector3(0.0, 0.076, 0.005), 0.096, 0.106, 0.016, c_main.darkened(0.06), 18, Vector3(-0.07, 0.0, 0.0))
 			# Curved visor (center bill + tapered outer flanks)
-			_append_box_colored(st, Vector3(0.0, 0.012, -0.116), Vector3(0.128, 0.010, 0.058), c_main.darkened(0.08), Vector3(0.24, 0.0, 0.0))
-			_append_cyl_colored(st, Vector3(0.0, 0.004, -0.128), 0.064, 0.066, 0.009, c_main.darkened(0.08), 14, Vector3(0.22, 0.0, 0.0))
-			_append_cyl_colored(st, Vector3(0.0, 0.044, -0.103), 0.016, 0.016, 0.008, c_red, 10, Vector3(PI * 0.5, 0.0, 0.0))
-			_append_cyl_colored(st, Vector3(0.0, 0.044, -0.107), 0.009, 0.009, 0.008, c_gold, 5, Vector3(PI * 0.5, 0.0, 0.0))
+			_append_box_colored(st, Vector3(0.0, 0.012, -0.118), Vector3(0.130, 0.010, 0.058), c_main.darkened(0.08), Vector3(0.24, 0.0, 0.0))
+			_append_cyl_colored(st, Vector3(0.0, 0.004, -0.130), 0.064, 0.066, 0.009, c_main.darkened(0.08), 14, Vector3(0.22, 0.0, 0.0))
+			_append_cyl_colored(st, Vector3(0.0, 0.046, -0.107), 0.016, 0.016, 0.008, c_red, 10, Vector3(PI * 0.5, 0.0, 0.0))
+			_append_cyl_colored(st, Vector3(0.0, 0.046, -0.111), 0.009, 0.009, 0.008, c_gold, 5, Vector3(PI * 0.5, 0.0, 0.0))
 
 		"helmet":
-			# Authentic PASGT / A2 Ballistic Helmet curving smoothly over ears & nape + chinstrap (ZERO ugly side black boxes!)
+			# Authentic PASGT / A2 Ballistic Helmet raised +0.028m (Y) with slightly upturned brow brim (NEVER covers eyes!)
 			var c_camo := Color(0.84, 0.88, 0.80)
 			var c_strap := Color(0.14, 0.17, 0.13)
-			# Upper dome shell
-			_append_sphere_colored(st, Vector3(0.0, 0.022, 0.006), 0.114, c_camo, 18, 10)
-			# Flared lower ear-guard & nape rim curving cleanly around ears and back of skull
-			_append_cyl_colored(st, Vector3(0.0, -0.018, 0.010), 0.114, 0.122, 0.056, c_camo, 18, Vector3(0.08, 0.0, 0.0))
-			# Subtle front brow lip visor
-			_append_cyl_colored(st, Vector3(0.0, 0.016, -0.058), 0.098, 0.106, 0.016, c_camo.darkened(0.06), 14, Vector3(0.18, 0.0, 0.0))
+			# Upper dome shell (+0.028m Y)
+			_append_sphere_colored(st, Vector3(0.0, 0.050, 0.006), 0.114, c_camo, 18, 10)
+			# Flared lower ear-guard & nape rim (+0.028m Y, front brim tilted gently up +0.18 rad -> +4.0cm clear over eyes!)
+			_append_cyl_colored(st, Vector3(0.0, 0.010, 0.010), 0.114, 0.122, 0.056, c_camo, 18, Vector3(0.18, 0.0, 0.0))
+			# Subtle upturned front brow lip visor above forehead
+			_append_cyl_colored(st, Vector3(0.0, 0.022, -0.036), 0.102, 0.110, 0.016, c_camo.darkened(0.06), 14, Vector3(0.20, 0.0, 0.0))
 			# Nape rear guard extension
-			_append_box_colored(st, Vector3(0.0, -0.040, 0.106), Vector3(0.165, 0.044, 0.026), c_camo, Vector3(-0.22, 0.0, 0.0))
-			# Snug elastic camo retention band wrapping around dome (curved ring, NOT a protruding box!)
-			_append_cyl_colored(st, Vector3(0.0, 0.024, 0.006), 0.116, 0.117, 0.016, c_strap, 18)
-			# V-shaped ballistic chinstrap hugging cheeks cleanly under chin
+			_append_box_colored(st, Vector3(0.0, -0.014, 0.108), Vector3(0.165, 0.044, 0.026), c_camo, Vector3(-0.22, 0.0, 0.0))
+			# Snug elastic camo retention band wrapping around dome (+0.028m Y)
+			_append_cyl_colored(st, Vector3(0.0, 0.052, 0.006), 0.116, 0.117, 0.016, c_strap, 18, Vector3(0.12, 0.0, 0.0))
+			# V-shaped ballistic chinstrap anchored inside raised ear-guard and hugging cheeks cleanly under chin
 			for sx_h: float in [-1.0, 1.0]:
-				var ear_p := Vector3(sx_h * 0.104, -0.036, 0.008)
+				var ear_p := Vector3(sx_h * 0.104, -0.008, 0.008)
 				var jaw_p := Vector3(sx_h * 0.072, -0.106, -0.026)
 				var chn_p := Vector3(0.0, -0.132, -0.046)
 				_append_tube_segment(st, ear_p, jaw_p, 0.0055, c_strap, 5)
 				_append_tube_segment(st, jaw_p, chn_p, 0.0055, c_strap, 5)
 
 		"sailor_cap":
-			# Classic Vietnamese Navy White Sailor Cap ("Mu Hai Quan") + dark navy band + 2 trailing nape ribbons!
-			_append_cyl_colored(st, Vector3(0.0, 0.018, 0.0), 0.099, 0.097, 0.038, c_band, 18)
-			_append_cyl_colored(st, Vector3(0.0, 0.056, 0.0), 0.118, 0.099, 0.044, c_white, 20)
-			_append_cyl_colored(st, Vector3(0.0, 0.080, 0.0), 0.108, 0.117, 0.012, c_white, 20)
+			# Classic Vietnamese Navy White Sailor Cap ("Mu Hai Quan", r=0.104..0.106, cz=+0.004) + 2 trailing nape ribbons!
+			_append_cyl_colored(st, Vector3(0.0, 0.018, 0.004), 0.106, 0.104, 0.038, c_band, 18)
+			_append_cyl_colored(st, Vector3(0.0, 0.056, 0.004), 0.122, 0.106, 0.044, c_white, 20)
+			_append_cyl_colored(st, Vector3(0.0, 0.080, 0.004), 0.112, 0.121, 0.012, c_white, 20)
 			# Gold front naval headband lettering strip
 			for ci in range(3):
 				var a0 := lerpf(-0.62, 0.62, float(ci) / 3.0)
 				var a1 := lerpf(-0.62, 0.62, float(ci + 1) / 3.0)
 				_append_tube_segment(
 					st,
-					Vector3(sin(a0) * 0.100, 0.018, -cos(a0) * 0.100),
-					Vector3(sin(a1) * 0.100, 0.018, -cos(a1) * 0.100),
+					Vector3(sin(a0) * 0.107, 0.018, 0.004 - cos(a0) * 0.107),
+					Vector3(sin(a1) * 0.107, 0.018, 0.004 - cos(a1) * 0.107),
 					0.0042,
 					c_gold,
 					5
 				)
 			# 2 iconic trailing dark-navy silk ribbons cascading behind nape with gold anchor tips!
 			for sx_r: float in [-1.0, 1.0]:
-				_append_box_colored(st, Vector3(sx_r * 0.024, -0.042, 0.114), Vector3(0.022, 0.115, 0.006), c_band, Vector3(0.18, 0.0, sx_r * 0.16))
-				_append_box_colored(st, Vector3(sx_r * 0.034, -0.096, 0.125), Vector3(0.020, 0.014, 0.007), c_gold, Vector3(0.18, 0.0, sx_r * 0.16))
+				_append_box_colored(st, Vector3(sx_r * 0.024, -0.042, 0.118), Vector3(0.022, 0.115, 0.006), c_band, Vector3(0.18, 0.0, sx_r * 0.16))
+				_append_box_colored(st, Vector3(sx_r * 0.034, -0.096, 0.129), Vector3(0.020, 0.014, 0.007), c_gold, Vector3(0.18, 0.0, sx_r * 0.16))
 
 		"pith_helmet":
 			# Authentic QDNDVN Curved Pith Helmet ("Mu Coi") + military star insignia
@@ -1672,16 +1731,16 @@ static func _get_or_build_hat_mesh(
 			_append_cyl_colored(st, Vector3(0.0, 0.056, -0.111), 0.012, 0.012, 0.008, c_gold, 5, Vector3(PI * 0.5, 0.0, 0.0))
 
 		"boonie_hat":
-			# Fisherman / coastal soft boonie hat ("Mu Tai Beo") with floppy wide circular brim + chin cord
+			# Fisherman / coastal soft boonie hat ("Mu Tai Beo", +4mm rim & crown clearance) + floppy brim + chin cord
 			var c_boo := c_main if c_main.get_luminance() < 0.85 else Color(0.46, 0.42, 0.30)
 			var c_boo_b := c_boo.darkened(0.20)
-			_append_cyl_colored(st, Vector3(0.0, 0.044, 0.0), 0.098, 0.106, 0.068, c_boo, 18)
-			_append_cyl_colored(st, Vector3(0.0, 0.018, 0.0), 0.107, 0.108, 0.018, c_boo_b, 18)
+			_append_cyl_colored(st, Vector3(0.0, 0.048, 0.002), 0.102, 0.110, 0.074, c_boo, 18)
+			_append_cyl_colored(st, Vector3(0.0, 0.018, 0.002), 0.111, 0.112, 0.018, c_boo_b, 18)
 			# Sloping floppy circular brim
-			_append_cyl_colored(st, Vector3(0.0, -0.004, 0.0), 0.106, 0.184, 0.032, c_boo, 20)
+			_append_cyl_colored(st, Vector3(0.0, -0.004, 0.002), 0.110, 0.188, 0.032, c_boo, 20)
 			# Relaxed hanging chin cord
 			for sx_bc: float in [-1.0, 1.0]:
-				_append_tube_segment(st, Vector3(sx_bc * 0.096, -0.016, -0.010), Vector3(sx_bc * 0.042, -0.145, -0.048), 0.0042, c_boo_b, 5)
+				_append_tube_segment(st, Vector3(sx_bc * 0.100, -0.016, -0.010), Vector3(sx_bc * 0.042, -0.145, -0.048), 0.0042, c_boo_b, 5)
 			_append_sphere_colored(st, Vector3(0.0, -0.155, -0.056), 0.009, c_boo_b, 6, 5)
 
 		"nurse_cap":
@@ -1771,39 +1830,38 @@ static func _get_or_build_hat_mesh(
 				_append_box_colored(st, Vector3(0.0, by + 0.024, 0.146), Vector3(0.056, 0.011, 0.012), c_gold)
 
 			"long_flowing":
-				# Soft layered long flowing hair cascading cleanly behind nape + framing cheeks past ears!
-				for strip_i in range(5):
-					var ang := lerpf(-0.92, 0.92, float(strip_i) / 4.0)
-					var sx_h := sin(ang) * 0.096
-					var sz_h := cos(ang) * 0.106
-					var len_h := 0.255 - absf(ang) * 0.032
-					_append_box_colored(
-						st,
-						Vector3(sx_h, -0.025 - len_h * 0.48, sz_h + 0.018),
-						Vector3(0.054, len_h, 0.026),
-						c_hair if (strip_i % 2 == 0) else c_hair_d,
-						Vector3(0.10, -ang * 0.65, 0.0)
-					)
-				# Two delicate side locks framing past ears down to collarbone
+				# Continuous softly curved solid back hair volume (zero disconnected vertical bars!) + slender framing side locks!
+				var lf_ys: Array[float] = [0.020, -0.052, -0.132, -0.212, -0.288]
+				var lf_rxs: Array[float] = [0.104, 0.114, 0.118, 0.114, 0.102]
+				var lf_rzs: Array[float] = [0.106, 0.118, 0.128, 0.138, 0.146]
+				var lf_thk: Array[float] = [0.016, 0.022, 0.022, 0.018, 0.009]
+				_append_curved_hair_shell(st, lf_ys, lf_rxs, lf_rzs, lf_thk, 1.28, 10, 0.048, c_hair, c_hair_d)
+				# Two delicate curved tapered side locks framing temples cleanly past ears down toward collarbone
 				for sx_l: float in [-1.0, 1.0]:
-					_append_box_colored(st, Vector3(sx_l * 0.100, -0.108, -0.012), Vector3(0.022, 0.165, 0.042), c_hair, Vector3(0.04, 0.0, sx_l * 0.06))
+					var sl_p0 := Vector3(sx_l * 0.099, -0.008, -0.004)
+					var sl_p1 := Vector3(sx_l * 0.104, -0.068, -0.012)
+					var sl_p2 := Vector3(sx_l * 0.105, -0.132, -0.018)
+					var sl_p3 := Vector3(sx_l * 0.102, -0.184, -0.016)
+					_append_tube_segment(st, sl_p0, sl_p1, 0.015, c_hair, 7)
+					_append_tube_segment(st, sl_p1, sl_p2, 0.013, c_hair, 7)
+					_append_tube_segment(st, sl_p2, sl_p3, 0.009, c_hair_d, 7)
+					_append_sphere_colored(st, sl_p3, 0.009, c_hair_d, 7, 5)
 
 			"bob_cut":
-				# Neat modern chin-length Vietnamese bob wrapping sides & nape cleanly!
-				for bi in range(7):
-					var ang := lerpf(-1.45, 1.45, float(bi) / 6.0)
-					var r_b := 0.103
-					var bx := sin(ang) * r_b
-					var bz := cos(ang) * r_b
-					_append_box_colored(
-						st,
-						Vector3(bx, -0.052, bz + 0.006),
-						Vector3(0.048, 0.128, 0.024),
-						c_hair if (bi % 2 == 0) else c_hair_d,
-						Vector3(0.08, -ang, 0.0)
-					)
-				# Curved lower bob inward hem at nape
-				_append_cyl_colored(st, Vector3(0.0, -0.108, 0.024), 0.104, 0.092, 0.026, c_hair_d, 14)
+				# Modern chin-length Vietnamese bob: continuous curved nape/side shell leaving front face 100% OPEN (zero cheek-slicing cylinder!)
+				var bb_ys: Array[float] = [0.022, -0.026, -0.076, -0.116]
+				var bb_rxs: Array[float] = [0.104, 0.112, 0.110, 0.098]
+				var bb_rzs: Array[float] = [0.106, 0.114, 0.112, 0.098]
+				var bb_thk: Array[float] = [0.015, 0.020, 0.019, 0.011]
+				_append_curved_hair_shell(st, bb_ys, bb_rxs, bb_rzs, bb_thk, 1.46, 10, 0.014, c_hair, c_hair_d)
+				# Two soft tapered cheek-framing temple locks hugging outside cheekbones (z >= -0.032, never cutting cheeks/jaw!)
+				for sx_b: float in [-1.0, 1.0]:
+					var tl_p0 := Vector3(sx_b * 0.098, 0.004, -0.010)
+					var tl_p1 := Vector3(sx_b * 0.102, -0.048, -0.022)
+					var tl_p2 := Vector3(sx_b * 0.094, -0.100, -0.028)
+					_append_tube_segment(st, tl_p0, tl_p1, 0.015, c_hair, 7)
+					_append_tube_segment(st, tl_p1, tl_p2, 0.012, c_hair_d, 7)
+					_append_sphere_colored(st, tl_p2, 0.011, c_hair_d, 7, 5)
 
 			"pigtails":
 				# Cute twin side hair buns / pigtails + crimson hair ribbons for school girls!
@@ -1816,6 +1874,91 @@ static func _get_or_build_hat_mesh(
 	st.commit(mesh)
 	_hat_mesh_cache[key] = mesh
 	return mesh
+
+
+static func _append_hair_quad(st: SurfaceTool, v00: Vector3, v01: Vector3, v10: Vector3, v11: Vector3, col: Color) -> void:
+	# Clockwise front-face winding in Godot: outward normal = (v11 - v00).cross(v10 - v00)
+	var nrm := (v11 - v00).cross(v10 - v00)
+	var nlen := nrm.length()
+	nrm = (nrm / nlen) if nlen > 0.00001 else Vector3.BACK
+	st.set_color(col); st.set_normal(nrm); st.set_uv(Vector2(0.0, 0.0)); st.add_vertex(v00)
+	st.set_color(col); st.set_normal(nrm); st.set_uv(Vector2(0.0, 1.0)); st.add_vertex(v10)
+	st.set_color(col); st.set_normal(nrm); st.set_uv(Vector2(1.0, 1.0)); st.add_vertex(v11)
+	st.set_color(col); st.set_normal(nrm); st.set_uv(Vector2(0.0, 0.0)); st.add_vertex(v00)
+	st.set_color(col); st.set_normal(nrm); st.set_uv(Vector2(1.0, 1.0)); st.add_vertex(v11)
+	st.set_color(col); st.set_normal(nrm); st.set_uv(Vector2(1.0, 0.0)); st.add_vertex(v01)
+
+
+static func _append_curved_hair_shell(
+	st: SurfaceTool,
+	ys: Array[float],
+	rxs: Array[float],
+	rzs: Array[float],
+	thks: Array[float],
+	ang_span: float,
+	cols: int,
+	edge_lift: float,
+	c_hair: Color,
+	c_hair_d: Color
+) -> void:
+	# Closed solid 3D curved back-and-sides hair shell (ang=0 is back +Z, +-ang_span stops at temples -> front face OPEN!)
+	var n_rows := ys.size()
+	if n_rows < 2 or cols < 2:
+		return
+	var outer: Array = []
+	var inner: Array = []
+	for ri in range(n_rows):
+		var o_row: Array[Vector3] = []
+		var i_row: Array[Vector3] = []
+		var f_row := float(ri) / float(n_rows - 1)
+		var y_base := ys[ri]
+		var rx_o := rxs[ri]
+		var rz_o := rzs[ri]
+		var tk := thks[ri]
+		var rx_i := maxf(0.055, rx_o - tk)
+		var rz_i := maxf(0.055, rz_o - tk)
+		for ci in range(cols + 1):
+			var u := float(ci) / float(cols)
+			var ang := lerpf(-ang_span, ang_span, u)
+			var sa := sin(ang)
+			var ca := cos(ang)
+			# Graceful U/V lower hem taper: slightly shorter at outer sides than center back
+			var side_t := absf(ang) / maxf(ang_span, 0.01)
+			var y_here := y_base + edge_lift * (side_t * side_t) * f_row
+			# Soft organic wave thickness fullness in back center
+			var wave := 1.0 + 0.025 * cos(ang * 2.0) * sin(f_row * PI)
+			o_row.append(Vector3(sa * rx_o * wave, y_here, ca * rz_o * wave))
+			i_row.append(Vector3(sa * rx_i, y_here, ca * rz_i))
+		outer.append(o_row)
+		inner.append(i_row)
+
+	# Outer surface (clockwise viewed from outside +Z -> v00, v10, v11 when ang increases - -> +)
+	for ri in range(n_rows - 1):
+		var f_mid := (float(ri) + 0.5) / float(n_rows - 1)
+		var o0: Array = outer[ri]
+		var o1: Array = outer[ri + 1]
+		var i0: Array = inner[ri]
+		var i1: Array = inner[ri + 1]
+		var col_o := c_hair.lerp(c_hair_d, f_mid * 0.45)
+		var col_i := c_hair_d
+		for ci in range(cols):
+			# At back (+Z), increasing ang goes -X -> +X (left -> right when viewed from +Z):
+			# Outward normal = (o1[ci] - o0[ci]) x (o0[ci+1] - o0[ci]) -> pass (v00=o0[ci+1], v01=o0[ci], v10=o1[ci+1], v11=o1[ci])
+			_append_hair_quad(st, o0[ci + 1], o0[ci], o1[ci + 1], o1[ci], col_o)
+			# Inner surface (reversed winding so inward normal faces head/neck)
+			_append_hair_quad(st, i0[ci], i0[ci + 1], i1[ci], i1[ci + 1], col_i)
+		# Left side edge cap (ci = 0) & Right side edge cap (ci = cols)
+		_append_hair_quad(st, o0[0], i0[0], o1[0], i1[0], col_i)
+		_append_hair_quad(st, i0[cols], o0[cols], i1[cols], o1[cols], col_i)
+
+	# Top cap (ri = 0) & Bottom hem cap (ri = n_rows - 1)
+	var ot: Array = outer[0]
+	var it: Array = inner[0]
+	var ob: Array = outer[n_rows - 1]
+	var ib: Array = inner[n_rows - 1]
+	for ci in range(cols):
+		_append_hair_quad(st, it[ci + 1], it[ci], ot[ci + 1], ot[ci], c_hair)
+		_append_hair_quad(st, ob[ci + 1], ob[ci], ib[ci + 1], ib[ci], c_hair_d)
 
 
 # ==============================================================================
@@ -1922,14 +2065,14 @@ static func set_prop(rig: Dictionary, prop_type: String, offhand_prop: String = 
 	if p == "rifle":
 		# Modern STV-380 Assault Rifle: 3 pre-attached carry modes (ONLY 1 DC visible at any instant!)
 		var stv_mesh := _get_or_build_prop_mesh("rifle")
-		# Mode 0: HandR patrol carry (walk / run / march)
+		# Mode 0: HandR patrol carry (walk / run / march -- +Z rail/optics UP & tilted gently forward!)
 		var mi_hand := MeshInstance3D.new()
 		mi_hand.name = "PropMesh_rifle_hand"
 		mi_hand.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		mi_hand.visibility_range_end = GEAR_VISIBILITY_RANGE_END
 		mi_hand.mesh = stv_mesh
 		mi_hand.position = PALM_CENTER_R
-		mi_hand.rotation = Vector3(PI * 0.5, 0.0, 0.0)
+		mi_hand.rotation = Vector3(-0.1257, 0.8388, 1.6570)
 		r_holder.add_child(mi_hand)
 
 		# Mode 1: ChestAttach 2-hand chest-cross guard stance (left hip -> right shoulder)
@@ -2030,7 +2173,7 @@ static func set_prop(rig: Dictionary, prop_type: String, offhand_prop: String = 
 			mi.position = Vector3(0.042, 0.090, 0.012)
 			mi.rotation = Vector3.ZERO
 		"pen":
-			mi.rotation = Vector3(0.55, 0.0, -0.35)
+			mi.rotation = Vector3(1.245, 0.0, -0.838)
 		"chalk":
 			mi.rotation = Vector3(0.20, 0.0, 0.0)
 		"broom":
@@ -2147,19 +2290,20 @@ static func _get_or_build_prop_mesh(prop_type: String) -> ArrayMesh:
 			st_stv.commit(mesh)
 
 		"rifle_sling":
-			# Back-slung STV-380 at pos=(0.02, 0.00, 0.148), rot=(-0.52, PI*0.5, 0.0) + dark canvas sling strap across chest (1 DC!)
+			# Back-slung STV-380 at pos=(0.02, 0.00, 0.168) clearing marine_rig back plate (Z_max=0.150),
+			# rot=(0.52, -PI*0.5, 0.0) so charging handle (+X) faces OUTWARD (+Z), + proud chest sling strap at Z=-0.138 (1 DC!)
 			var m_stv_s := _make_cached_mat("p_rifle_stv380_vc", Color.WHITE, "", false, 0.54, 0.20, true)
 			var st_sl := SurfaceTool.new()
 			st_sl.begin(Mesh.PRIMITIVE_TRIANGLES)
 			st_sl.set_material(m_stv_s)
-			var sling_xf := Transform3D(Basis.from_euler(Vector3(-0.52, PI * 0.5, 0.0)), Vector3(0.02, 0.00, 0.148))
+			var sling_xf := Transform3D(Basis.from_euler(Vector3(0.52, -PI * 0.5, 0.0)), Vector3(0.02, 0.00, 0.168))
 			_append_stv380_geometry(st_sl, sling_xf)
-			# Dark canvas tactical sling strap wrapping cleanly over left shoulder across chest to right waist!
+			# Dark canvas tactical sling strap wrapping cleanly over left shoulder across chest (Z=-0.138) to right waist!
 			var c_strap := Color(0.14, 0.16, 0.12)
-			var sp0 := Vector3(-0.140, 0.178, 0.060)
-			var sp1 := Vector3(-0.125, 0.165, -0.118)
-			var sp2 := Vector3(0.145, -0.175, -0.126)
-			var sp3 := Vector3(0.160, -0.185, 0.060)
+			var sp0 := Vector3(-0.140, 0.178, 0.125)
+			var sp1 := Vector3(-0.125, 0.165, -0.138)
+			var sp2 := Vector3(0.145, -0.175, -0.138)
+			var sp3 := Vector3(0.160, -0.185, 0.125)
 			_append_tube_segment(st_sl, sp0, sp1, 0.011, c_strap, 5)
 			_append_tube_segment(st_sl, sp1, sp2, 0.012, c_strap, 5)
 			_append_tube_segment(st_sl, sp2, sp3, 0.011, c_strap, 5)
@@ -2658,13 +2802,13 @@ static func apply_pose(
 			foot_l_e.x = clampf(maxf(0.0, s) * 0.20 - maxf(0.0, -s) * 0.28 + maxf(0.0, c) * 0.06, -0.34, 0.24) * amp
 			foot_r_e.x = clampf(maxf(0.0, -s) * 0.20 - maxf(0.0, s) * 0.28 + maxf(0.0, -c) * 0.06, -0.34, 0.24) * amp
 
-			# Walking Prop-Carry Layer: natural grip for rifle, cup, tray, clipboard/book, watering_can, volleyball!
+			# Walking Prop-Carry Layer: natural grip for rifle, cup, tray, clipboard/book, watering_can, volleyball, fishing_rod, broom!
 			if active_prop_name == "rifle":
-				# Modern STV-380 2-Hand Patrol Walk Carry (exact FK verified!)
+				# Modern STV-380 2-Hand Patrol Walk Carry (exact FK: +Z rail/optics UP & gently forward, never rolled into chest!)
 				var bob := s * 0.04 * amp
 				arm_r_e = Vector3(0.28 + bob, 0.0, 0.04)
 				fore_r_e = Vector3(1.16, 0.0, 0.16)
-				hand_r_e = Vector3(-0.22, -0.88, -0.32)
+				hand_r_e = Vector3(-0.12, -0.18, -0.15)
 				arm_l_e = Vector3(0.685 + bob, 0.0, 0.0)
 				fore_l_e = Vector3(1.510, 0.0, -0.490)
 				hand_l_e = Vector3.ZERO
@@ -2710,6 +2854,24 @@ static func apply_pose(
 				arm_r_e = Vector3(0.18 + s * 0.06 * amp, 0.0, -0.16)
 				fore_r_e = Vector3(0.92, 0.0, 0.30)
 				hand_r_e = Vector3(0.12, 0.0, 0.0)
+			elif active_prop_name == "fishing_rod":
+				# Carried sloped over right shoulder with rod tip pointing high into sky (+Y/+Z, zero ground stab!)
+				arm_l_e = Vector3(-s * swing_arm + (0.10 if is_run else 0.02), 0.0, 0.06)
+				fore_l_e = Vector3((1.05 if is_run else 0.28) + maxf(0.0, -s) * 0.26 * amp, 0.0, 0.0)
+				hand_l_e = Vector3(-s * 0.12 * amp, 0.0, 0.05)
+				var rb := s * 0.03 * amp
+				arm_r_e = Vector3(0.46 + rb, 0.0, -0.22)
+				fore_r_e = Vector3(1.88 - rb * 0.5, 0.0, 0.08)
+				hand_r_e = Vector3(0.92, 0.0, -0.36)
+			elif active_prop_name == "broom":
+				# Held neatly upright at right side (zero hip clipping, bristles cleanly above pavement!)
+				arm_l_e = Vector3(-s * swing_arm + (0.10 if is_run else 0.02), 0.0, 0.06)
+				fore_l_e = Vector3((1.05 if is_run else 0.28) + maxf(0.0, -s) * 0.26 * amp, 0.0, 0.0)
+				hand_l_e = Vector3(-s * 0.12 * amp, 0.0, 0.05)
+				var bb := s * 0.04 * amp
+				arm_r_e = Vector3(0.38 + bb, 0.0, -0.15)
+				fore_r_e = Vector3(1.68 - bb * 0.5, 0.0, -0.35)
+				hand_r_e = Vector3(-0.160, 0.826, -0.884)
 			else:
 				arm_l_e = Vector3(-s * swing_arm + (0.12 if is_run else 0.02), 0.0, 0.06)
 				arm_r_e = Vector3( s * swing_arm + (0.12 if is_run else 0.02), 0.0, -0.06)
@@ -2976,14 +3138,14 @@ static func apply_pose(
 			arm_l_e = Vector3(0.205, 0.0, 0.06)
 			fore_l_e = Vector3(1.56, 0.0, -0.54)
 			hand_l_e = Vector3(0.12, 0.0, 0.0)
-			arm_r_e = Vector3(0.41 + scrib * 0.4, 0.0, -0.06)
-			fore_r_e = Vector3(1.44 + scrib * 0.3, 0.0, 0.845 + scrib)
-			hand_r_e = Vector3(0.20 + scrib * 1.2, 0.0, scrib)
+			arm_r_e = Vector3(0.52 + scrib * 0.35, 0.0, -0.06)
+			fore_r_e = Vector3(1.82 + scrib * 0.30, 0.0, 0.76 + scrib)
+			hand_r_e = Vector3(0.25 + scrib * 1.1, 0.0, -0.10 + scrib)
 			neck_e = Vector3(-0.12, 0.0, 0.0)
 			head_e = Vector3(-0.18, sin(t * 0.85) * 0.08, 0.04)
 
 		"study_write":
-			# NEW POSE: Seated student holding open_book in left hand while writing cleanly with pen in right hand!
+			# NEW POSE: Seated student holding open_book in left hand while writing cleanly with pen tip on open page!
 			hips_off = Vector3(0.0, seat_drop, 0.02)
 			thigh_l_e = Vector3(sit_thigh_x, 0.0, 0.04)
 			thigh_r_e = Vector3(sit_thigh_x, 0.0, -0.04)
@@ -2997,9 +3159,9 @@ static func apply_pose(
 			arm_l_e = Vector3(0.205, 0.0, 0.06)
 			fore_l_e = Vector3(1.56, 0.0, -0.54)
 			hand_l_e = Vector3(0.12, 0.0, 0.0)
-			arm_r_e = Vector3(0.41 + wr_s * 0.35, 0.0, -0.06)
-			fore_r_e = Vector3(1.44 + wr_s * 0.35, 0.0, 0.845 + wr_line + wr_s * 0.8)
-			hand_r_e = Vector3(0.20 + wr_s * 1.1, 0.0, wr_s * 0.9)
+			arm_r_e = Vector3(0.52 + wr_s * 0.35, 0.0, -0.06)
+			fore_r_e = Vector3(1.82 + wr_s * 0.30, 0.0, 0.76 + wr_line + wr_s * 0.8)
+			hand_r_e = Vector3(0.25 + wr_s * 1.1, 0.0, -0.10 + wr_s * 0.9)
 			neck_e = Vector3(-0.14, 0.0, 0.0)
 			head_e = Vector3(-0.20, wr_line * 0.5, 0.03)
 
@@ -3854,11 +4016,13 @@ static func apply_pose(
 		var k_stiff: float = 5.5 if trans_t > 0.0 else (16.0 if is_bar_exercise else 10.5)
 		b_a = clampf(1.0 - exp(-k_stiff * eff_dt), 0.02, 1.0)
 
-	# Smoothly pitch HipsGearHolder (school_skirt / female_skirt / ao_dai_panels) over thighs when seated!
+	# Smoothly pitch & shift HipsGearHolder (school_skirt / female_skirt / ao_dai_panels) over thighs when seated!
 	var hips_gh: Node3D = rig["hips_gear_holder"]
 	if hips_gh != null and hips_gh.visible:
-		var target_skirt_x: float = 0.82 if is_seated_act else 0.0
+		var target_skirt_x: float = 1.36 if is_seated_act else 0.0
+		var target_skirt_pos: Vector3 = Vector3(0.0, 0.010, -0.028) if is_seated_act else Vector3.ZERO
 		hips_gh.rotation.x = lerpf(hips_gh.rotation.x, target_skirt_x, b_a)
+		hips_gh.position = hips_gh.position.lerp(target_skirt_pos, b_a)
 
 	# Apply ALL 17 BONES cleanly with cached bone-index array (zero Dictionary string lookups!)
 	_pose_bone(skel, bone_ids, rest_rots, BoneSlot.HIPS, hips_e, b_a)

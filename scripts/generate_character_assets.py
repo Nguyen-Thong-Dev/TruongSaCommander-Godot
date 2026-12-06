@@ -766,9 +766,9 @@ def build_character_meshes(
                 cp = math.cos(phi)
                 sp = math.sin(phi)
                 # Keep cap sleek & close to skull so HatHolder hats/hairstyles sit cleanly with zero clipping
-                puff = 1.058 if is_fem_hair else (1.062 if is_child_hair else 1.050)
+                puff = 1.058 if is_fem_hair else (1.062 if is_child_hair else 1.064)
                 top_vol = 1.0 + 0.028 * max(0.0, sp)
-                back_contour = 1.0 + (0.022 if (is_fem_hair and ct < -0.3) else 0.0)
+                back_contour = 1.0 + (0.022 if ct < -0.3 else 0.0)
                 x = st * cp * hrx * puff
                 y = h_cy + sp * hry * puff * top_vol
                 z = -ct * cp * hrz * puff * back_contour
@@ -995,10 +995,10 @@ def build_character_meshes(
     else:
         # Clean Pelvis / Trouser Top (Mat_Trousers) tucked cleanly below waist belt!
         pelv_rings = []
-        for py, rx, rz, ao_p in [
-            (y_hips - 0.095, spec["hip_rx"] * 0.84, spec["hip_rz"] * 0.84, 0.84),
-            (y_hips - 0.042, spec["hip_rx"] * 0.98, spec["hip_rz"] * 0.97, 0.92),
-            (y_hips + 0.020, spec["hip_rx"] * 0.98, spec["hip_rz"] * 0.97, 0.80),  # Under belt AO!
+        for py, rx, rz, ao_p, v_p in [
+            (y_hips - 0.095, spec["hip_rx"] * 0.84, spec["hip_rz"] * 0.84, 0.84, 0.50),
+            (y_hips - 0.042, spec["hip_rx"] * 0.98, spec["hip_rz"] * 0.97, 0.92, 0.56),
+            (y_hips + 0.020, spec["hip_rx"] * 0.98, spec["hip_rz"] * 0.97, 0.80, 0.62),  # Under belt AO!
         ]:
             ring = []
             for si in range(19):
@@ -1015,8 +1015,8 @@ def build_character_meshes(
                     jw = [(BONE_IDX["Hips"], 0.65), (BONE_IDX["ThighL"], 0.35 * sl), (BONE_IDX["ThighR"], 0.35 * sr)]
                 else:
                     jw = [(BONE_IDX["Hips"], 1.0)]
-                # Map trousers cleanly into u in [0.56..0.98], v in [0.54..0.64] (pure camo on marine_camo!)
-                ring.append(((px, py, pz), (0.56 + f * 0.42, 0.56), jw, ao_p))
+                # Map trousers cleanly into u in [0.56..0.98], v in [0.50..0.62] (pure camo + non-degenerate normal-map tangent!)
+                ring.append(((px, py, pz), (0.56 + f * 0.42, v_p), jw, ao_p))
             pelv_rings.append(ring)
         s_trousers.add_loft(pelv_rings, closed_u=False, seam_duplicated=True, cap_start=True, cap_end=False)
 

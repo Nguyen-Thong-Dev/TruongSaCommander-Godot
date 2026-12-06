@@ -25,7 +25,7 @@ const MAX_ENGINE_FORCE := 6400.0
 const REVERSE_ENGINE_FORCE := 4200.0
 const MAX_BRAKE_FORCE := 280.0
 const HANDBRAKE_FORCE := 380.0
-const PARKED_BRAKE_FORCE := 220.0
+const PARKED_BRAKE_FORCE := 320.0
 const MAX_STEER_RAD := 0.52
 const STEER_SPEED := 3.0
 const MAX_FORWARD_SPEED_MPS := 12.5 # 45 km/h heavy military truck cruise
@@ -1197,7 +1197,7 @@ func _physics_process(delta: float) -> void:
 	else:
 		_inverted_stuck_timer = 0.0
 
-	# Parked / input-blocked state -> lock freeze = true when all 6 wheels grounded & vertically stable > 0.65s
+	# Parked / input-blocked state -> lock freeze = true when >= 4 wheels grounded & vertically stable > 0.65s
 	if not _is_controlled or GameState.is_gameplay_input_blocked():
 		if _rmb_looking and (not _is_controlled or GameState.is_gameplay_input_blocked()):
 			_rmb_looking = false
@@ -1219,18 +1219,23 @@ func _physics_process(delta: float) -> void:
 					freeze = false
 					sleeping = false
 			else:
-				var all_wheels_contact := (
-					_wheel_fl != null and _wheel_fl.is_in_contact()
-					and _wheel_fr != null and _wheel_fr.is_in_contact()
-					and _wheel_ml != null and _wheel_ml.is_in_contact()
-					and _wheel_mr != null and _wheel_mr.is_in_contact()
-					and _wheel_rl != null and _wheel_rl.is_in_contact()
-					and _wheel_rr != null and _wheel_rr.is_in_contact()
-				)
+				var wheels_in_contact := 0
+				if _wheel_fl != null and _wheel_fl.is_in_contact():
+					wheels_in_contact += 1
+				if _wheel_fr != null and _wheel_fr.is_in_contact():
+					wheels_in_contact += 1
+				if _wheel_ml != null and _wheel_ml.is_in_contact():
+					wheels_in_contact += 1
+				if _wheel_mr != null and _wheel_mr.is_in_contact():
+					wheels_in_contact += 1
+				if _wheel_rl != null and _wheel_rl.is_in_contact():
+					wheels_in_contact += 1
+				if _wheel_rr != null and _wheel_rr.is_in_contact():
+					wheels_in_contact += 1
 				var vert_stable := absf(cur_y - _prev_parked_y) < 0.004
 				_prev_parked_y = cur_y
 				if (
-					all_wheels_contact
+					wheels_in_contact >= 4
 					and upright_now
 					and cur_y >= 2.0
 					and horiz_speed < PARKED_FREEZE_SPEED_MPS
