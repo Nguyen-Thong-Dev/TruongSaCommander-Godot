@@ -317,7 +317,7 @@ func _build_fishing_lock_quays_and_stations() -> void:
 	WorldBuilderUtils.add_building_trim(mkt, 14.0, 4.4, 8.2, m_white, 0.45, -1.0)
 	WorldBuilderUtils.add_pitched_gable_roof(mkt, Vector3(0.0, 4.4, 0.0), 14.0, 8.2, 1.95, m_roof_b, m_cream, 0.85, true, true)
 	WorldBuilderUtils.add_framed_doorway(mkt, Vector3(0.0, 0.0, 4.1), 0.0, 2.4, 2.42, true, "wood", false, true, 0.48)
-	WorldBuilderUtils.add_framed_sign(mkt, Vector3(0.0, 3.55, 4.14), Vector2(4.8, 1.20), "signs/sign_seafood_station.png", 0.0, m_gold)
+	WorldBuilderUtils.add_framed_sign(mkt, Vector3(0.0, 3.42, 4.11), Vector2(4.6, 1.15), "signs/sign_seafood_station.png", 0.0, m_gold)
 	for wx in [-4.4, 4.4]:
 		WorldBuilderUtils.add_recessed_window(mkt, Vector3(wx, 2.1,  4.1), 0.0, 1.65, 1.35, true, false)
 		WorldBuilderUtils.add_recessed_window(mkt, Vector3(wx, 2.1, -4.1), PI,  1.65, 1.35, true, false)
@@ -342,7 +342,7 @@ func _build_fishing_lock_quays_and_stations() -> void:
 	WorldBuilderUtils.add_building_trim(ice_trim, 9.5, 4.2, 7.6, m_white, 0.42, -1.0)
 	WorldBuilderUtils.add_pitched_gable_roof(ice, Vector3(-2.5, 4.2, 0.0), 9.5, 7.6, 1.75, m_roof_r, m_cream, 0.78, true, true)
 	WorldBuilderUtils.add_framed_doorway(ice, Vector3(-2.5, 0.0, 3.8), 0.0, 1.9, 2.38, true, "steel", false, true, 0.44)
-	WorldBuilderUtils.add_framed_sign(ice, Vector3(-2.5, 3.42, 3.84), Vector2(5.0, 1.25), "signs/sign_fishing_lock.png", 0.0, m_white)
+	WorldBuilderUtils.add_framed_sign(ice, Vector3(-2.5, 3.30, 3.81), Vector2(4.0, 1.00), "signs/sign_fishing_lock.png", 0.0, m_white)
 	WorldBuilderUtils.add_recessed_window(ice, Vector3(-5.4, 2.0,  3.8), 0.0, 1.25, 1.15, false, true)
 	WorldBuilderUtils.add_recessed_window(ice, Vector3( 0.4, 2.0,  3.8), 0.0, 1.25, 1.15, false, true)
 	WorldBuilderUtils.add_recessed_window(ice, Vector3(-4.5, 2.0, -3.8), PI,  1.45, 1.15, false, false)
@@ -1376,10 +1376,11 @@ func _build_residential_town_roads_and_buildings() -> void:
 	WorldBuilderUtils.add_hip_roof(med, Vector3(0.0, 5.0, 0.0), 14.0, 10.0, 2.20, m_roof_b, 0.90, true)
 	WorldBuilderUtils.add_framed_doorway(med, Vector3(-7.0, 0.0, 0.0), -PI * 0.5, 2.1, 2.48, true, "glass", false, true, 0.48)
 	WorldBuilderUtils.add_framed_sign(med, Vector3(-7.04, 3.86, 0.0), Vector2(5.2, 1.30), "signs/sign_medical_clinic.png", -PI * 0.5, m_red)
-	# Crisp sculpted red medical cross on North facade & upper South gable
-	for sz_sign in [-1.0, 1.0]:
-		WorldBuilderUtils.add_box(med, Vector3(0.0, 4.10 if sz_sign > 0.0 else 3.65, sz_sign * 5.08), Vector3(1.55, 0.44, 0.12), m_red, false, false)
-		WorldBuilderUtils.add_box(med, Vector3(0.0, 4.10 if sz_sign > 0.0 else 3.65, sz_sign * 5.08), Vector3(0.44, 1.55, 0.12), m_red, false, false)
+	# Crisp sculpted red medical cross on North facade & upper South wall (South raised +0.18m to clear canopy & cornice!)
+	WorldBuilderUtils.add_box(med, Vector3(0.0, 3.65, -5.06), Vector3(1.55, 0.44, 0.12), m_red, false, false)
+	WorldBuilderUtils.add_box(med, Vector3(0.0, 3.65, -5.06), Vector3(0.44, 1.55, 0.12), m_red, false, false)
+	WorldBuilderUtils.add_box(med, Vector3(0.0, 4.28,  5.06), Vector3(0.84, 0.28, 0.12), m_red, false, false)
+	WorldBuilderUtils.add_box(med, Vector3(0.0, 4.28,  5.06), Vector3(0.28, 0.84, 0.12), m_red, false, false)
 	for wz in [-3.3, 3.3]:
 		WorldBuilderUtils.add_recessed_window(med, Vector3(-7.0, 2.30, wz), -PI * 0.5, 1.45, 1.35, false, true)
 		WorldBuilderUtils.add_recessed_window(med, Vector3( 7.0, 2.30, wz),  PI * 0.5, 1.65, 1.35, false, true)
@@ -1421,7 +1422,7 @@ func _build_residential_town_roads_and_buildings() -> void:
 	WorldBuilderUtils.add_building_trim(met, 8.4, 4.0, 6.4, WorldBuilderUtils.get_mat("navy_steel"), 0.40, -1.0)
 	WorldBuilderUtils.add_pitched_gable_roof(met, Vector3(0.0, 4.0, 0.0), 8.4, 6.4, 1.55, m_roof_b, m_white, 0.65, true, true)
 	WorldBuilderUtils.add_framed_doorway(met, Vector3(0.0, 0.0, 3.2), 0.0, 1.65, 2.25, false, "glass", false, true, 0.42)
-	WorldBuilderUtils.add_framed_sign(met, Vector3(0.0, 3.26, 3.24), Vector2(4.4, 1.10), "signs/sign_meteo_station.png", 0.0, m_white)
+	WorldBuilderUtils.add_framed_sign(met, Vector3(0.0, 3.16, 3.21), Vector2(3.40, 0.85), "signs/sign_meteo_station.png", 0.0, m_white)
 	WorldBuilderUtils.add_recessed_window(met, Vector3(-2.6, 1.95,  3.2), 0.0, 1.25, 1.15, false, true)
 	WorldBuilderUtils.add_recessed_window(met, Vector3( 2.6, 1.95,  3.2), 0.0, 1.25, 1.15, false, true)
 	WorldBuilderUtils.add_recessed_window(met, Vector3(-2.2, 1.95, -3.2), PI,  1.35, 1.15, false, false)
@@ -1654,13 +1655,13 @@ func _build_vietnamese_primary_school_campus(py: float) -> void:
 	for side: float in [-1.0, 1.0]:
 		var px := side * pillar_local_x
 		WorldBuilderUtils.add_box(gate_root, Vector3(px, 0.32, 0.0), Vector3(0.76, 0.64, 0.78), m_granite, true, false, "SchoolGatePillarBase")
-		WorldBuilderUtils.add_box(gate_root, Vector3(px, 2.34, 0.0), Vector3(0.74, 3.40, 0.74), m_cream, true, true, "SchoolGatePillarShaft")
+		WorldBuilderUtils.add_box(gate_root, Vector3(px, 2.59, 0.0), Vector3(0.74, 3.90, 0.74), m_cream, true, true, "SchoolGatePillarShaft")
 		WorldBuilderUtils.add_box(gate_root, Vector3(px, 2.15, 0.38), Vector3(0.44, 2.40, 0.03), m_peach, false, false)
 		WorldBuilderUtils.add_box(gate_root, Vector3(px, 2.15, -0.38), Vector3(0.44, 2.40, 0.03), m_peach, false, false)
-		WorldBuilderUtils.add_box(gate_root, Vector3(px, 4.02, 0.0), Vector3(0.86, 0.14, 0.86), m_terra, false, false)
-		WorldBuilderUtils.add_box(gate_root, Vector3(px, 4.12, 0.0), Vector3(0.92, 0.08, 0.92), m_white, false, false)
-		WorldBuilderUtils.add_hip_roof(gate_root, Vector3(px, 4.16, 0.0), 0.94, 0.94, 0.56, m_roof_r, 0.24, false)
-		WorldBuilderUtils.add_cylinder(gate_root, Vector3(px, 4.78, 0.0), 0.03, 0.09, 0.16, m_gold, false, false, 8)
+		WorldBuilderUtils.add_box(gate_root, Vector3(px, 4.61, 0.0), Vector3(0.86, 0.14, 0.86), m_terra, false, false)
+		WorldBuilderUtils.add_box(gate_root, Vector3(px, 4.72, 0.0), Vector3(0.92, 0.08, 0.92), m_white, false, false)
+		WorldBuilderUtils.add_hip_roof(gate_root, Vector3(px, 4.98, 0.0), 0.94, 0.94, 0.56, m_roof_r, 0.24, false)
+		WorldBuilderUtils.add_cylinder(gate_root, Vector3(px, 5.80, 0.0), 0.03, 0.09, 0.16, m_gold, false, false, 8)
 
 		# Open iron gate leaf swung neatly North-inward into courtyard (NO collider, outside 7.6m opening!)
 		var leaf := Node3D.new()
@@ -1681,11 +1682,11 @@ func _build_vietnamese_primary_school_campus(py: float) -> void:
 		WorldBuilderUtils.add_box(leaf, Vector3(0.0, 1.04, -leaf_len * 0.5), Vector3(0.075, 0.30, 0.30), m_red, false, false)
 		WorldBuilderUtils.add_box(leaf, Vector3(0.0, 1.04, -leaf_len * 0.5), Vector3(0.085, 0.18, 0.18), m_gold, false, false)
 
-	# Overhead gate transom beam spanning both pillars (clear headroom 3.22m, signboard centered at y = 3.74m)
-	WorldBuilderUtils.add_box(gate_root, Vector3(0.0, 3.74, 0.0), Vector3(8.36, 1.12, 0.24), m_red, false, false)
-	WorldBuilderUtils.add_box(gate_root, Vector3(0.0, 3.18, 0.0), Vector3(8.50, 0.08, 0.34), m_gold, false, false)
-	WorldBuilderUtils.add_box(gate_root, Vector3(0.0, 4.30, 0.0), Vector3(8.56, 0.08, 0.38), m_gold, false, false)
-	WorldBuilderUtils.add_box(gate_root, Vector3(0.0, 4.40, 0.0), Vector3(8.72, 0.12, 0.52), m_roof_r, false, false)
+	# Overhead gate transom beam spanning between both pillars (clear headroom 3.22m, top 4.46m cleanly below pillar eaves 4.75m!)
+	WorldBuilderUtils.add_box(gate_root, Vector3(0.0, 3.74, 0.0), Vector3(7.76, 1.12, 0.24), m_red, false, false)
+	WorldBuilderUtils.add_box(gate_root, Vector3(0.0, 3.18, 0.0), Vector3(7.76, 0.08, 0.34), m_gold, false, false)
+	WorldBuilderUtils.add_box(gate_root, Vector3(0.0, 4.30, 0.0), Vector3(7.76, 0.08, 0.38), m_gold, false, false)
+	WorldBuilderUtils.add_box(gate_root, Vector3(0.0, 4.40, 0.0), Vector3(7.76, 0.12, 0.52), m_roof_r, false, false)
 
 	# 1 Single MultiMeshInstance3D for ALL vertical green-blue iron fence pickets (+1 DC, vis_end = 0.0!)
 	var picket_mesh := BoxMesh.new()
@@ -1973,8 +1974,8 @@ func _build_school_signboards_atlas_mesh(campus: Node3D, gate_cx: float, fz_sout
 	const INV_H := 1.0 / 512.0
 	# Top half UV (0..1, 0..0.5): "TRƯỜNG TIỂU - TRUNG HỌC TRƯỜNG SA" / "TIÊN HỌC LỄ - HẬU HỌC VĂN"
 	var uv_gate := Rect2(2.0 * INV_W, 2.0 * INV_H, 1020.0 * INV_W, 252.0 * INV_H)
-	_st_uv_quad_xf(st, Transform3D(Basis.IDENTITY, Vector3(gate_cx, 3.74, fz_south + 0.135)), 7.36, 1.02, uv_gate)
-	_st_uv_quad_xf(st, Transform3D(Basis(Vector3.UP, PI), Vector3(gate_cx, 3.74, fz_south - 0.135)), 7.36, 1.02, uv_gate)
+	_st_uv_quad_xf(st, Transform3D(Basis.IDENTITY, Vector3(gate_cx, 3.74, fz_south + 0.135)), 7.20, 1.02, uv_gate)
+	_st_uv_quad_xf(st, Transform3D(Basis(Vector3.UP, PI), Vector3(gate_cx, 3.74, fz_south - 0.135)), 7.20, 1.02, uv_gate)
 	# Central Hall facade main school plaque above front doorway (world Z = -239.3 + 4.48 = -234.82)
 	_st_uv_quad_xf(st, Transform3D(Basis.IDENTITY, Vector3(gate_cx, 4.42, -234.815)), 6.80, 0.98, uv_gate)
 
@@ -2134,14 +2135,14 @@ func _build_hospital_emergency_canopy_and_benches(med: Node3D, g: float, ry: flo
 		WorldBuilderUtils.add_box(port, Vector3(rx_c, 3.74, 2.26), Vector3(0.56, 0.18, 0.08), m_red, false, false)
 		WorldBuilderUtils.add_box(port, Vector3(rx_c, 3.74, 2.26), Vector3(0.18, 0.56, 0.08), m_red, false, false)
 
-	# Wheelchair & Stretcher Accessibility Ramp leading smoothly from West bay to South Emergency Door (-125.6, -163.0)
-	WorldBuilderUtils.add_ramp(med, Vector3(-4.6, ry - g, 5.75), Vector3(-2.3, 0.14, 5.75), 1.50, m_conc, 0.14)
+	# Wheelchair & Stretcher Accessibility Ramp leading smoothly from West bay to South Emergency Door (clears NW column X=-4.39 by +9cm!)
+	WorldBuilderUtils.add_ramp(med, Vector3(-4.10, ry - g, 5.75), Vector3(-2.30, 0.14, 5.75), 1.50, m_conc, 0.14)
 	WorldBuilderUtils.add_box(med, Vector3(-1.55, 0.07, 5.75), Vector3(1.50, 0.14, 1.50), m_conc, true, false)
-	WorldBuilderUtils.add_box(med, Vector3(-3.45, 0.15, 6.46), Vector3(2.40, 0.04, 0.08), m_yellow, false, false)
+	WorldBuilderUtils.add_box(med, Vector3(-3.20, 0.15, 6.46), Vector3(2.00, 0.04, 0.08), m_yellow, false, false)
 	# Stainless safety handrail along outer South edge of wheelchair ramp
-	for px_r: float in [-4.55, -3.45, -2.35, -0.85]:
+	for px_r: float in [-4.22, -3.26, -2.30, -0.85]:
 		WorldBuilderUtils.add_cylinder(med, Vector3(px_r, 0.56, 6.46), 0.024, 0.024, 0.88, m_steel, false, false, 6)
-	var rail_top := WorldBuilderUtils.add_cylinder(med, Vector3(-2.70, 0.96, 6.46), 0.024, 0.024, 3.75, m_steel, false, false, 6)
+	var rail_top := WorldBuilderUtils.add_cylinder(med, Vector3(-2.535, 0.96, 6.46), 0.024, 0.024, 3.45, m_steel, false, false, 6)
 	rail_top.rotation.z = PI * 0.5
 
 	# Electric MEDEVAC Cart + Stainless Wheeled Stretcher (merged SurfaceTool <= 2 DC, cast_shadow = OFF!)
@@ -2251,7 +2252,7 @@ func _build_medevac_cart_and_stretcher(ry: float) -> void:
 	for lx: float in [sx - 0.76, sx + 0.76]:
 		for lz: float in [sz - 0.28, sz + 0.28]:
 			_st_box_xf(st, Transform3D(Basis.IDENTITY, Vector3(lx, 0.38, lz)), Vector3(0.045, 0.68, 0.045), c_inox)
-			_st_box_xf(st, Transform3D(Basis.IDENTITY, Vector3(lx, 0.07, lz)), Vector3(0.12, 0.12, 0.05), c_tire)
+			_st_box_xf(st, Transform3D(Basis.IDENTITY, Vector3(lx, 0.06, lz)), Vector3(0.12, 0.12, 0.05), c_tire)
 	_st_box_xf(st, Transform3D(Basis.IDENTITY, Vector3(sx, 0.26, sz)), Vector3(1.52, 0.04, 0.56), c_inox)
 	_st_box_xf(st, Transform3D(Basis.IDENTITY, Vector3(sx, 0.72, sz)), Vector3(1.94, 0.06, 0.68), c_inox)
 	# Cushioned medical mattress, white pillow, stainless side safety guardrails & IV stand pole
@@ -2350,10 +2351,10 @@ func _build_west_town_community_complex(py: float) -> void:
 	# Formal South double entrance + classical flanking portico pilasters (wall at z=+6.0 -> door z=+6.8 = -215.2!)
 	WorldBuilderUtils.add_framed_doorway(cul, Vector3(0.0, 0.0, 6.0), 0.0, 2.80, 2.85, true, "wood", true, true, 0.50)
 	for px_c: float in [-2.15, 2.15]:
-		WorldBuilderUtils.add_box(cul, Vector3(px_c, 3.10, 6.08), Vector3(0.38, 6.00, 0.22), m_white, false, false)
-		WorldBuilderUtils.add_box(cul, Vector3(px_c, 6.12, 6.08), Vector3(0.48, 0.16, 0.28), m_gold, false, false)
-	# Gold backing bezel for "NHÀ VĂN HÓA - THƯ VIỆN QUÂN DÂN TRƯỜNG SA" (quad in shared West Complex sign atlas!)
-	WorldBuilderUtils.add_box(cul, Vector3(0.0, 5.15, 6.06), Vector3(9.40, 1.38, 0.08), m_gold, false, false)
+		WorldBuilderUtils.add_box(cul, Vector3(px_c, 2.18, 6.08), Vector3(0.38, 4.16, 0.22), m_white, false, false)
+		WorldBuilderUtils.add_box(cul, Vector3(px_c, 4.34, 6.08), Vector3(0.48, 0.16, 0.28), m_gold, false, false)
+	# Gold backing bezel for "NHÀ VĂN HÓA - THƯ VIỆN QUÂN DÂN TRƯỜNG SA" (flush on wall z=6.00, +4cm clear above pilaster capitals Y=4.42!)
+	WorldBuilderUtils.add_box(cul, Vector3(0.0, 5.15, 6.04), Vector3(9.40, 1.38, 0.08), m_gold, false, false)
 	# Recessed shuttered windows on all 4 facades
 	for wx: float in [-6.4, -3.6, 3.6, 6.4]:
 		WorldBuilderUtils.add_recessed_window(cul, Vector3(wx, 2.70,  6.0), 0.0, 1.75, 1.65, true, false)
@@ -2842,7 +2843,7 @@ func _build_west_complex_signboards_atlas(py: float) -> void:
 	const INV_H := 1.0 / 512.0
 	# Top half (0..1024, 0..256): "NHÀ VĂN HÓA - THƯ VIỆN QUÂN DÂN TRƯỜNG SA" on Cultural Hall South facade
 	var uv_cul := Rect2(2.0 * INV_W, 2.0 * INV_H, 1020.0 * INV_W, 252.0 * INV_H)
-	_st_uv_quad_xf(st, Transform3D(Basis.IDENTITY, Vector3(-219.0, py + 5.15, -215.885)), 9.20, 1.24, uv_cul)
+	_st_uv_quad_xf(st, Transform3D(Basis.IDENTITY, Vector3(-219.0, py + 5.15, -215.905)), 9.20, 1.24, uv_cul)
 
 	# Bottom-left (0..640, 256..512): "QUÁN NƯỚC QUÂN DÂN · NHÀ VĂN HÓA" on Open-Air Canteen West & South eaves
 	var uv_can := Rect2(2.0 * INV_W, 258.0 * INV_H, 636.0 * INV_W, 252.0 * INV_H)

@@ -15,7 +15,7 @@ signal load_completed(ok: bool)
 
 const SAVE_PATH: String = "user://truongsa_save.json"
 const SAVE_SCHEMA_VERSION: int = 6
-const KAMAZ_SPAWN_POS := Vector3(225.65, 2.66, -214.20)
+const KAMAZ_SPAWN_POS := Vector3(225.65, 2.60, -214.20)
 const KAMAZ_SPAWN_YAW: float = -PI * 0.5
 
 var _gameplay_started: bool = false
@@ -629,7 +629,8 @@ func load_game() -> bool:
 					var raw_jyaw: Variant = jd.get("yaw", CommanderJeep.SPAWN_YAW)
 					var loaded_jyaw := float(raw_jyaw) if (raw_jyaw is float or raw_jyaw is int) else CommanderJeep.SPAWN_YAW
 					if _is_valid_jeep_pos(loaded_jpos):
-						target_jpos = Vector3(loaded_jpos.x, maxf(loaded_jpos.y, 2.55), loaded_jpos.z)
+						var safe_jy := _resolve_safe_vehicle_restore_y(_jeep, loaded_jpos.x, loaded_jpos.y, loaded_jpos.z, 2.52)
+						target_jpos = Vector3(loaded_jpos.x, safe_jy, loaded_jpos.z)
 						target_jyaw = loaded_jyaw if is_finite(loaded_jyaw) else CommanderJeep.SPAWN_YAW
 		_jeep.visible = true
 		if _jeep is RigidBody3D:
@@ -660,7 +661,8 @@ func load_game() -> bool:
 					var raw_kyaw: Variant = kd.get("yaw", KAMAZ_SPAWN_YAW)
 					var loaded_kyaw := float(raw_kyaw) if (raw_kyaw is float or raw_kyaw is int) else KAMAZ_SPAWN_YAW
 					if _is_valid_jeep_pos(loaded_kpos):
-						target_kpos = Vector3(loaded_kpos.x, maxf(loaded_kpos.y, 2.55), loaded_kpos.z)
+						var safe_ky := _resolve_safe_vehicle_restore_y(kmz_load, loaded_kpos.x, loaded_kpos.y, loaded_kpos.z, 2.60)
+						target_kpos = Vector3(loaded_kpos.x, safe_ky, loaded_kpos.z)
 						target_kyaw = loaded_kyaw if is_finite(loaded_kyaw) else KAMAZ_SPAWN_YAW
 			var clean_kd: Dictionary = {
 				"pos": [target_kpos.x, target_kpos.y, target_kpos.z],
@@ -883,6 +885,48 @@ func _sanitize_legacy_icon_id(raw_icon: String, fallback_label: String) -> Strin
 	if UIIcons != null and UIIcons.has_method("infer_icon_from_text") and not fallback_label.is_empty():
 		return str(UIIcons.call("infer_icon_from_text", fallback_label))
 	return "gps"
+
+
+func _resolve_safe_vehicle_restore_y(veh_node: Node3D, x: float, loaded_y: float, z: float, fallback_min_y: float) -> float:
+	var world: World3D = null
+	if veh_node != null and is_instance_valid(veh_node) and veh_node.is_inside_tree():
+		world = veh_node.get_world_3d()
+	if world == null and _player != null and is_instance_valid(_player) and _player.is_inside_tree():
+		world = _player.get_world_3d()
+	if world != null:
+		var space := world.direct_space_state
+		if space != null:
+			var exclude_rids: Array[RID] = []
+			if veh_node is CollisionObject3D:
+				exclude_rids.append((veh_node as CollisionObject3D).get_rid())
+			if _jeep is CollisionObject3D and is_instance_valid(_jeep):
+				var jrid: RID = (_jeep as CollisionObject3D).get_rid()
+				if not exclude_rids.has(jrid):
+					exclude_rids.append(jrid)
+			var kmz_ref := _resolve_kamaz_node()
+			if kmz_ref is CollisionObject3D and is_instance_valid(kmz_ref):
+				var krid: RID = (kmz_ref as CollisionObject3D).get_rid()
+				if not exclude_rids.has(krid):
+					exclude_rids.append(krid)
+			if _player is CollisionObject3D and is_instance_valid(_player):
+				var prid: RID = (_player as CollisionObject3D).get_rid()
+				if not exclude_rids.has(prid):
+					exclude_rids.append(prid)
+			var start_y := maxf(loaded_y, 6.0) + 4.0
+			var ray_q := PhysicsRayQueryParameters3D.create(Vector3(x, start_y, z), Vector3(x, -2.0, z), 1, exclude_rids)
+			var hit := space.intersect_ray(ray_q)
+			if not hit.is_empty():
+				var hit_pos: Vector3 = hit["position"] as Vector3
+				var hit_norm: Vector3 = hit.get("normal", Vector3.UP) as Vector3
+				if hit_pos.is_finite() and hit_pos.y > loaded_y + 1.5 and hit_pos.y > 4.2:
+					ray_q.from = Vector3(x, loaded_y + 1.2, z)
+					hit = space.intersect_ray(ray_q)
+					if not hit.is_empty():
+						hit_pos = hit["position"] as Vector3
+						hit_norm = hit.get("normal", Vector3.UP) as Vector3
+				if not hit.is_empty() and hit_pos.is_finite() and hit_pos.y >= 1.5 and hit_norm.y > 0.5:
+					return maxf(loaded_y, hit_pos.y + 0.04)
+	return maxf(loaded_y, fallback_min_y)
 
 
 func _is_valid_jeep_pos(pos: Vector3) -> bool:

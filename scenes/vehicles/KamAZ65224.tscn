@@ -9,7 +9,7 @@ size = Vector3(2.38, 1.18, 7.56)
 size = Vector3(2.26, 0.96, 7.20)
 
 [node name="KamAZ65224" type="VehicleBody3D"]
-transform = Transform3D(0, 0, -1, 0, 1, 0, 1, 0, 0, 225.65, 2.62, -214.2)
+transform = Transform3D(0, 0, -1, 0, 1, 0, 1, 0, 0, 225.65, 2.60, -214.2)
 collision_layer = 1
 collision_mask = 1
 mass = 6200.0
@@ -28,84 +28,84 @@ shape = SubResource("BoxShape3D_canopy")
 [node name="VisualRoot" type="Node3D" parent="."]
 
 [node name="WheelFL" type="VehicleWheel3D" parent="."]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 1.08, 0.80, 2.35)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 1.08, 0.82, 2.35)
 use_as_traction = true
 use_as_steering = true
 wheel_roll_influence = 0.08
-wheel_radius = 0.56
+wheel_radius = 0.583
 wheel_rest_length = 0.24
 wheel_friction_slip = 3.4
-suspension_travel = 0.26
-suspension_stiffness = 128.0
+suspension_travel = 0.20
+suspension_stiffness = 145.0
 suspension_max_force = 95000.0
-damping_compression = 8.5
-damping_relaxation = 11.0
+damping_compression = 3.8
+damping_relaxation = 4.8
 
 [node name="WheelFR" type="VehicleWheel3D" parent="."]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -1.08, 0.80, 2.35)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -1.08, 0.82, 2.35)
 use_as_traction = true
 use_as_steering = true
 wheel_roll_influence = 0.08
-wheel_radius = 0.56
+wheel_radius = 0.583
 wheel_rest_length = 0.24
 wheel_friction_slip = 3.4
-suspension_travel = 0.26
-suspension_stiffness = 128.0
+suspension_travel = 0.20
+suspension_stiffness = 145.0
 suspension_max_force = 95000.0
-damping_compression = 8.5
-damping_relaxation = 11.0
+damping_compression = 3.8
+damping_relaxation = 4.8
 
 [node name="WheelML" type="VehicleWheel3D" parent="."]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 1.08, 0.80, -0.95)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 1.08, 0.82, -0.95)
 use_as_traction = true
 wheel_roll_influence = 0.08
-wheel_radius = 0.56
+wheel_radius = 0.583
 wheel_rest_length = 0.24
 wheel_friction_slip = 3.4
-suspension_travel = 0.26
-suspension_stiffness = 128.0
+suspension_travel = 0.20
+suspension_stiffness = 145.0
 suspension_max_force = 95000.0
-damping_compression = 8.5
-damping_relaxation = 11.0
+damping_compression = 3.8
+damping_relaxation = 4.8
 
 [node name="WheelMR" type="VehicleWheel3D" parent="."]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -1.08, 0.80, -0.95)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -1.08, 0.82, -0.95)
 use_as_traction = true
 wheel_roll_influence = 0.08
-wheel_radius = 0.56
+wheel_radius = 0.583
 wheel_rest_length = 0.24
 wheel_friction_slip = 3.4
-suspension_travel = 0.26
-suspension_stiffness = 128.0
+suspension_travel = 0.20
+suspension_stiffness = 145.0
 suspension_max_force = 95000.0
-damping_compression = 8.5
-damping_relaxation = 11.0
+damping_compression = 3.8
+damping_relaxation = 4.8
 
 [node name="WheelRL" type="VehicleWheel3D" parent="."]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 1.08, 0.80, -2.35)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 1.08, 0.82, -2.35)
 use_as_traction = true
 wheel_roll_influence = 0.08
-wheel_radius = 0.56
+wheel_radius = 0.583
 wheel_rest_length = 0.24
 wheel_friction_slip = 3.4
-suspension_travel = 0.26
-suspension_stiffness = 128.0
+suspension_travel = 0.20
+suspension_stiffness = 145.0
 suspension_max_force = 95000.0
-damping_compression = 8.5
-damping_relaxation = 11.0
+damping_compression = 3.8
+damping_relaxation = 4.8
 
 [node name="WheelRR" type="VehicleWheel3D" parent="."]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -1.08, 0.80, -2.35)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -1.08, 0.82, -2.35)
 use_as_traction = true
 wheel_roll_influence = 0.08
-wheel_radius = 0.56
+wheel_radius = 0.583
 wheel_rest_length = 0.24
 wheel_friction_slip = 3.4
-suspension_travel = 0.26
-suspension_stiffness = 128.0
+suspension_travel = 0.20
+suspension_stiffness = 145.0
 suspension_max_force = 95000.0
-damping_compression = 8.5
-damping_relaxation = 11.0
+damping_compression = 3.8
+damping_relaxation = 4.8
 
 [node name="CameraRig" type="Node3D" parent="."]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2.55, 0)

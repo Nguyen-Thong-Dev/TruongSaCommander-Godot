@@ -136,31 +136,32 @@ func _spawn_kamaz_6x6() -> void:
 		Vector3( 10.5, 2.52, -108.0),
 		Vector3( 28.0, 2.52, -118.0),
 		Vector3( 55.5, 2.52, -120.0),
-		Vector3( 56.5, 2.50, -148.0),
-		Vector3( 82.0, 2.48, -153.0),
-		Vector3(122.0, 2.48, -153.0),
+		Vector3( 56.5, 2.52, -148.0),
+		Vector3( 82.0, 2.40, -153.0),
+		Vector3(122.0, 2.40, -153.0),
 		Vector3(136.0, 2.48, -162.0),
 		Vector3(143.0, 2.48, -178.0),
-		Vector3(143.0, 2.48, -192.0), # Stop near Marine Base West Gate (149.4, -192)
-		Vector3(143.0, 2.48, -210.0),
-		Vector3(138.0, 2.48, -229.0),
-		Vector3( 90.0, 2.48, -230.0),
+		Vector3(143.0, 2.495, -192.0), # Stop near Marine Base West Gate (149.4, -192)
+		Vector3(143.0, 2.40, -210.0),
+		Vector3(138.0, 2.40, -229.0),
+		Vector3( 90.0, 2.40, -230.0),
 		Vector3( 44.0, 2.52, -230.0),
 		Vector3( 28.0, 2.52, -220.0),
 		Vector3( 24.0, 2.52, -196.0),
 		Vector3(-18.0, 2.52, -196.0),
 		Vector3(-78.0, 2.48, -196.0),
-		Vector3(-142.0, 2.48, -196.0),
-		Vector3(-142.0, 2.48, -168.0), # Town N-S Boulevard past Medical Clinic
+		Vector3(-142.0, 2.495, -196.0),
+		Vector3(-142.0, 2.495, -168.0), # Town N-S Boulevard past Medical Clinic
 		Vector3(-142.0, 2.48, -146.0),
 		Vector3(-92.0, 2.48, -146.0),  # Coastal Promenade
-		Vector3(-64.0, 2.50, -124.0),
+		Vector3(-64.0, 2.40, -124.0),
 		Vector3(-24.0, 2.52, -116.0),
 		Vector3( 12.0, 2.52, -112.0),
 	]
 	_create_autonomous_vehicle({
 		"name": "Kamaz6x6Cargo",
 		"glb": "res://assets/models/Kamaz6x6.glb",
+		"body_base_y": 0.0225,
 		"points": pts,
 		"cruise_speed": 6.4,
 		"wheel_radius": 0.56,
@@ -195,38 +196,42 @@ func _spawn_airfield_fuel_truck() -> void:
 		Vector3(-146.0, 2.52,  -302.5), # 1: Straight North along Jet-A1 lane (East of gantry X=-150.1)
 		Vector3(-141.5, 2.52,  -307.2), # 2: Smooth NW turn onto North Apron Service Corridor
 		Vector3(-100.0, 2.52,  -307.2), # 3: North corridor clearing UAV-02..04 pads (-300) & Runway lights (-312.8)
-		Vector3( -36.0, 2.52,  -307.2), # 4: North corridor West of Hangar & South of West Stop Bar (-311.25)
-		Vector3(  20.0, 2.52,  -307.2), # 5: North of CASA-212 Stand (-304)
-		Vector3(  51.0, 2.57,  -306.6), # 6: East Taxiway apron entry (South of East Stop Bar -311.25)
-		Vector3(  59.5, 2.57,  -296.0), # 7: Sweep South between ATC (51.7) & Stand 1 (73.0), clearing Windsock (66,-310.5)
-		Vector3(  63.0, 2.585, -281.0), # 8: Enter East Heavy Apron Service Corridor (Z=-281.0)
-		Vector3(  90.0, 2.585, -281.0), # 9: Stand 1 Refueling Pass
-		Vector3( 114.5, 2.585, -281.0), # 10: Clear Stand 1 SE & BaggageTrain (X[96.7..105], Z[-277..-275.4])
-		Vector3( 120.2, 2.585, -284.2), # 11: Stand 2 Refueling Pass (5.8m West of Stand 2 Shelter wall X=126)
-		Vector3( 120.2, 2.585, -292.0), # 12: Stand 2 Shelter West Apron
-		Vector3( 116.5, 2.585, -295.8), # 13: Wide turnaround apex midway between Stand 1 (107) & Stand 2 (126)
-		Vector3( 113.0, 2.585, -292.0), # 14: Turnaround West leg (clears Stand 1 Cargo Loader X<=107.2)
-		Vector3( 112.8, 2.585, -283.5), # 15: Smooth exit out of Stand 2 turnaround
-		Vector3( 108.5, 2.585, -281.0), # 16: Rejoin Z=-281.0 corridor before BaggageTrain
-		Vector3(  90.0, 2.585, -281.0), # 17: Return West along Z=-281.0 (4m clear of BaggageTrain & Stairs/Loader)
-		Vector3(  61.5, 2.585, -281.2), # 18: Clear Air Terminal North facade (Z=-275.0)
-		Vector3(  53.0, 2.585, -284.0), # 19: Clear ATC Tower North wall (Z=-279.7) by 4.3m
-		Vector3(  36.0, 2.585, -283.5), # 20: Open corridor between CASA-212 (27) & ATC (40.3)
-		Vector3(  31.5, 2.52,  -278.5), # 21: Smooth turn West South of CASA-212 (-284)
-		Vector3(  20.0, 2.52,  -278.5), # 22: CASA-212 Refueling Apron Stand
-		Vector3(  16.5, 2.52,  -273.0), # 23: Turn South clearing CASA-212 & Guardhouse (31)
-		Vector3(  16.5, 2.52,  -261.5), # 24: South Service Road West of Main Gate barriers (-255.2)
-		Vector3( -35.8, 2.52,  -261.5), # 25: South of Hangar (-266) & East of GSE Park P4a (-42)
-		Vector3( -37.2, 2.52,  -266.0), # 26: Turn North centered between GSE Park P4a (-42) & Hangar (-29.8)
-		Vector3( -37.2, 2.585, -285.5), # 27: Mid-apron corridor entry
-		Vector3(-100.0, 2.52,  -285.5), # 28: Mid-apron corridor between UAV Hangar (-279.4) & Parked UAVs (-292)
-		Vector3(-138.0, 2.52,  -284.5), # 29: Approach Jet-A1 East loading lane
-		Vector3(-144.8, 2.52,  -282.5), # 30: Wide arc clearing Jet-A1 gantry (-150.1) & UAV Barracks (-276.5)
-		Vector3(-146.0, 2.52,  -284.5), # 31: Aligned straight North into Jet-A1 loading bay (-146, -286)
+		Vector3( -56.5, 2.52,  -307.2), # 4: West Taxiway approach (West of X=-54)
+		Vector3( -52.5, 2.57,  -307.2), # 5: West Taxiway West crossing (X in [-54..-38], Y=2.570)
+		Vector3( -39.5, 2.57,  -307.2), # 6: West Taxiway East crossing (X in [-54..-38], Y=2.570)
+		Vector3( -36.0, 2.52,  -307.2), # 7: North corridor West of Hangar & South of West Stop Bar (-311.25)
+		Vector3(  20.0, 2.52,  -307.2), # 8: North of CASA-212 Stand (-304)
+		Vector3(  51.0, 2.57,  -306.6), # 9: East Taxiway apron entry (South of East Stop Bar -311.25)
+		Vector3(  59.5, 2.585, -296.0), # 10: Sweep South between ATC (51.7) & Stand 1 (73.0), clearing Windsock (66,-310.5)
+		Vector3(  63.0, 2.585, -281.0), # 11: Enter East Heavy Apron Service Corridor (Z=-281.0)
+		Vector3(  90.0, 2.585, -281.0), # 12: Stand 1 Refueling Pass
+		Vector3( 114.5, 2.585, -281.0), # 13: Clear Stand 1 SE & BaggageTrain (X[96.7..105], Z[-277..-275.4])
+		Vector3( 120.2, 2.585, -284.2), # 14: Stand 2 Refueling Pass (5.8m West of Stand 2 Shelter wall X=126)
+		Vector3( 120.2, 2.585, -292.0), # 15: Stand 2 Shelter West Apron
+		Vector3( 116.5, 2.585, -295.8), # 16: Wide turnaround apex midway between Stand 1 (107) & Stand 2 (126)
+		Vector3( 113.0, 2.585, -292.0), # 17: Turnaround West leg (clears Stand 1 Cargo Loader X<=107.2)
+		Vector3( 112.8, 2.585, -283.5), # 18: Smooth exit out of Stand 2 turnaround
+		Vector3( 108.5, 2.585, -281.0), # 19: Rejoin Z=-281.0 corridor before BaggageTrain
+		Vector3(  90.0, 2.585, -281.0), # 20: Return West along Z=-281.0 (4m clear of BaggageTrain & Stairs/Loader)
+		Vector3(  61.5, 2.585, -281.2), # 21: Clear Air Terminal North facade (Z=-275.0)
+		Vector3(  53.0, 2.585, -284.0), # 22: Clear ATC Tower North wall (Z=-279.7) by 4.3m
+		Vector3(  36.0, 2.52,  -283.5), # 23: Open corridor between CASA-212 (27) & ATC (40.3)
+		Vector3(  31.5, 2.52,  -278.5), # 24: Smooth turn West South of CASA-212 (-284)
+		Vector3(  20.0, 2.52,  -278.5), # 25: CASA-212 Refueling Apron Stand
+		Vector3(  16.5, 2.52,  -273.0), # 26: Turn South clearing CASA-212 & Guardhouse (31)
+		Vector3(  16.5, 2.52,  -261.5), # 27: South Service Road West of Main Gate barriers (-255.2)
+		Vector3( -35.8, 2.52,  -261.5), # 28: South of Hangar (-266) & East of GSE Park P4a (-42)
+		Vector3( -37.2, 2.52,  -266.0), # 29: Turn North centered between GSE Park P4a (-42) & Hangar (-29.8)
+		Vector3( -37.2, 2.585, -285.5), # 30: Mid-apron corridor entry
+		Vector3(-100.0, 2.52,  -285.5), # 31: Mid-apron corridor between UAV Hangar (-279.4) & Parked UAVs (-292)
+		Vector3(-138.0, 2.52,  -284.5), # 32: Approach Jet-A1 East loading lane
+		Vector3(-144.8, 2.52,  -282.5), # 33: Wide arc clearing Jet-A1 gantry (-150.1) & UAV Barracks (-276.5)
+		Vector3(-146.0, 2.52,  -284.5), # 34: Aligned straight North into Jet-A1 loading bay (-146, -286)
 	]
 	_create_autonomous_vehicle({
 		"name": "AirfieldFuelTanker",
 		"glb": "res://assets/models/FuelTruck.glb",
+		"body_base_y": 0.0222,
 		"points": pts,
 		"cruise_speed": 5.2,
 		"wheel_radius": 0.52,
@@ -266,6 +271,7 @@ func _spawn_btr60pb() -> void:
 	_create_autonomous_vehicle({
 		"name": "BTR60PBPatrol",
 		"glb": "res://assets/models/BTR60PB.glb",
+		"body_base_y": 0.0222,
 		"points": pts,
 		"cruise_speed": 6.0,
 		"wheel_radius": 0.52,
@@ -391,6 +397,9 @@ func _create_autonomous_vehicle(cfg: Dictionary) -> void:
 	if not loaded:
 		_build_fallback_vehicle_visuals(body_pivot, cfg, spin_wheels, steer_pivots, steer_scales)
 
+	var body_base_y: float = float(cfg.get("body_base_y", 0.0)) if loaded else 0.0
+	body_pivot.position.y = body_base_y
+
 	# Volumetric Night Headlights + Emissive Brake Lights (0 dynamic lights!)
 	var headlight_beams := Node3D.new()
 	headlight_beams.name = "NightHeadlightBeams"
@@ -485,6 +494,7 @@ func _create_autonomous_vehicle(cfg: Dictionary) -> void:
 		"pf": pf,
 		"nav_obstacle": nav_obs,
 		"body_pivot": body_pivot,
+		"body_base_y": body_base_y,
 		"path_len": path_len,
 		"cruise_speed": float(cfg["cruise_speed"]),
 		"speed": float(cfg["cruise_speed"]),
@@ -957,7 +967,7 @@ func _process(delta: float) -> void:
 		v["pitch_angle"] = pitch_angle
 		var roll_bob := sin(_anim_t * 5.2 + float(v["phase_offset"])) * 0.007 * clampf(cur_speed / maxf(cruise_speed, 0.1), 0.0, 1.0)
 		body_pivot.rotation.x = pitch_angle + roll_bob
-		body_pivot.position.y = absf(roll_bob) * 1.4
+		body_pivot.position.y = float(v["body_base_y"]) + absf(roll_bob) * 1.4
 
 		# Brake lights brighten sharply when braking/yielding/stopped
 		var brake_mat: StandardMaterial3D = v["brake_mat"]

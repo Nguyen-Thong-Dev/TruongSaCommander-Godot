@@ -133,7 +133,8 @@ func _add_luggage_trolley(parent: Node3D, pos: Vector3, rot_y: float, with_colli
 	WorldBuilderUtils.add_box(cart, Vector3(-0.32, 0.82, 0.0), Vector3(0.46, 0.24, 0.62), m_stainless, false, false)
 	for wx: float in [-0.42, 0.42]:
 		for wz: float in [-0.26, 0.26]:
-			WorldBuilderUtils.add_cylinder(cart, Vector3(wx, 0.08, wz), 0.08, 0.08, 0.05, m_rubber, false, false, 8)
+			var wh := WorldBuilderUtils.add_cylinder(cart, Vector3(wx, 0.08, wz), 0.08, 0.08, 0.05, m_rubber, false, false, 8)
+			wh.rotation.x = PI * 0.5
 
 
 static func _add_3d_gold_star5(parent: Node3D, center: Vector3, r_outer: float, r_inner: float, face_z: float, mat: Material) -> void:
@@ -464,8 +465,8 @@ func _build_terminal_and_crane() -> void:
 		# Clean tie beam back to terminal facade
 		WorldBuilderUtils.add_box(term, Vector3(cx, 3.44, 6.70), Vector3(0.26, 0.24, 4.20), m_white, false, false)
 
-	# Crisp framed Passenger Terminal signboard centered cleanly above portico (culled at 155m -> 0 DC on distant aerial!)
-	var sign_holder := WorldBuilderUtils.add_framed_sign(term, Vector3(0.0, 4.74, 4.66), Vector2(7.6, 1.72), "sign_mainland_port.png", 0.0, m_gold)
+	# Crisp framed Passenger Terminal signboard centered strictly inside clear gap Y[4.12..5.30] (frame Y[4.14..5.28], flush Z=4.61!)
+	var sign_holder := WorldBuilderUtils.add_framed_sign(term, Vector3(0.0, 4.71, 4.61), Vector2(4.8, 1.00), "sign_mainland_port.png", 0.0, m_gold)
 	for sch in sign_holder.get_children():
 		if sch is MeshInstance3D and (sch as MeshInstance3D).mesh is QuadMesh:
 			var sq := sch as MeshInstance3D
@@ -578,6 +579,7 @@ func _build_arrival_plaza_amenities() -> void:
 	var m_yellow := WorldBuilderUtils.get_mat("yellow_paint")
 	var m_wood := WorldBuilderUtils.get_mat("wood_deck")
 	var m_stainless := WorldBuilderUtils.get_mat("stainless")
+	var m_rubber := WorldBuilderUtils.get_mat("rubber_black")
 
 	# 4a. Neat Shaded Passenger Waiting Benches tucked under Terminal Portico wings
 	#     (strictly clear of central door (-56,-38.8) & gift pickup (-56,-35.0)!)
@@ -690,18 +692,19 @@ func _build_arrival_plaza_amenities() -> void:
 	WorldBuilderUtils.add_box(bay, Vector3(-3.04, 0.015, 0.0), Vector3(0.12, 0.02, 3.88), m_yellow, false, false)
 	WorldBuilderUtils.add_box(bay, Vector3( 3.04, 0.015, 0.0), Vector3(0.12, 0.02, 3.88), m_yellow, false, false)
 
-	# Light coastal open-frame rain awning over luggage bay (clear height 2.85m)
+	# Light coastal open-frame rain awning over luggage bay (mono-pitch -0.05 rad down toward North:
+	# columns match roof underside 0.0mm flush on both N/S, lifting eave +0.06m cleanly above red fascia & label!)
 	for lx: float in [-2.85, 2.85]:
-		for lz: float in [-1.65, 1.65]:
-			WorldBuilderUtils.add_box(bay, Vector3(lx, 1.45, lz), Vector3(0.14, 2.90, 0.14), m_steel, true, false)
-	var bay_roof := WorldBuilderUtils.add_box(bay, Vector3(0.0, 2.98, 0.0), Vector3(6.40, 0.14, 4.00), m_roof_b, false, false)
-	bay_roof.rotation.x = 0.06
-	WorldBuilderUtils.add_box(bay, Vector3(0.0, 2.84, 1.92), Vector3(6.30, 0.34, 0.10), m_red, false, false)
-	WorldBuilderUtils.add_box(bay, Vector3(0.0, 2.66, 1.92), Vector3(6.36, 0.06, 0.12), m_gold, false, false)
+		WorldBuilderUtils.add_box(bay, Vector3(lx, 1.49, -1.65), Vector3(0.14, 2.98, 0.14), m_steel, true, false)
+		WorldBuilderUtils.add_box(bay, Vector3(lx, 1.5725, 1.65), Vector3(0.14, 3.145, 0.14), m_steel, true, false)
+	var bay_roof := WorldBuilderUtils.add_box(bay, Vector3(0.0, 3.133, 0.0), Vector3(6.40, 0.14, 4.00), m_roof_b, false, false)
+	bay_roof.rotation.x = -0.05
+	WorldBuilderUtils.add_box(bay, Vector3(0.0, 2.92, 1.76), Vector3(6.30, 0.34, 0.10), m_red, false, false)
+	WorldBuilderUtils.add_box(bay, Vector3(0.0, 2.73, 1.76), Vector3(6.36, 0.06, 0.12), m_gold, false, false)
 	var bay_lbl := Label3D.new()
 	bay_lbl.name = "LuggageBayLabel"
 	bay_lbl.text = "KHU HÀNH LÝ & HÀNG HÓA TÀU HQ-571"
-	bay_lbl.position = Vector3(0.0, 2.84, 2.00)
+	bay_lbl.position = Vector3(0.0, 2.92, 1.84)
 	bay_lbl.font_size = 48
 	bay_lbl.pixel_size = 0.0040
 	bay_lbl.modulate = Color(1.0, 0.92, 0.38)
@@ -730,6 +733,10 @@ func _build_arrival_plaza_amenities() -> void:
 	WorldBuilderUtils.add_box(cart, Vector3(-0.62, 0.64, 0.0), Vector3(0.06, 0.86, 0.70), m_stainless, false, false)
 	WorldBuilderUtils.add_box(cart, Vector3( 0.62, 0.64, 0.0), Vector3(0.06, 0.86, 0.70), m_stainless, false, false)
 	WorldBuilderUtils.add_box(cart, Vector3(-0.62, 1.06, 0.0), Vector3(0.08, 0.06, 0.72), m_red, false, false)
+	for wx: float in [-0.46, 0.46]:
+		for wz: float in [-0.28, 0.28]:
+			var wh := WorldBuilderUtils.add_cylinder(cart, Vector3(wx, 0.0825, wz), 0.0825, 0.0825, 0.06, m_rubber, false, false, 8)
+			wh.rotation.x = PI * 0.5
 
 	# Pack ALL colorful suitcases, handles, straps, cart baggage & cardboard parcels into 1 single vertex-colored
 	# SurfaceTool ArrayMesh (1 DC when <105m, 0 DC on Aerial/WelcomeArch views -> eliminates 6 unmerged static DCs!)

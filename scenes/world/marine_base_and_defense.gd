@@ -567,7 +567,8 @@ func _build_marine_brigade_147_base() -> void:
 		WorldBuilderUtils.add_box(gate, Vector3(0.0, 5.42, pz), Vector3(1.70, 0.16, 1.70), m_red, false, false)
 		WorldBuilderUtils.add_box(gate, Vector3(0.0, 6.46, pz), Vector3(1.86, 0.24, 1.86), m_white, false, false)
 		WorldBuilderUtils.add_box(gate, Vector3(0.0, 6.62, pz), Vector3(1.94, 0.10, 1.94), m_gold, false, false)
-		WorldBuilderUtils.add_box(gate, Vector3(0.0, 6.92, pz), Vector3(0.76, 0.48, 0.76), m_white, false, false)
+		# Lamp pedestal & emissive crown globe seated cleanly atop overhead gold trim (beam gold top = 7.50 -> 0mm burial!)
+		WorldBuilderUtils.add_box(gate, Vector3(0.0, 7.74, pz), Vector3(0.76, 0.48, 0.76), m_white, false, false)
 		var globe_mi := MeshInstance3D.new()
 		var gsm := SphereMesh.new()
 		gsm.radius = 0.24
@@ -576,7 +577,7 @@ func _build_marine_brigade_147_base() -> void:
 		gsm.rings = 6
 		gsm.material = _base_lamp_mat
 		globe_mi.mesh = gsm
-		globe_mi.position = Vector3(0.0, 7.38, pz)
+		globe_mi.position = Vector3(0.0, 8.20, pz)
 		globe_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		gate.add_child(globe_mi)
 		# Embossed National Emblem & Gold Star Medallion on BOTH West (outward) & East (inward) pillar faces
@@ -815,7 +816,7 @@ func _build_marine_brigade_147_base() -> void:
 	btr_anchor.position = Vector3(-0.5, 0.10, 6.5)
 	btr_anchor.rotation.y = PI * 0.5
 	gar.add_child(btr_anchor)
-	if not _try_instantiate_glb("res://assets/models/BTR60PB.glb", btr_anchor):
+	if not _try_instantiate_parked_vehicle_glb("res://assets/models/BTR60PB.glb", btr_anchor, 225.0):
 		_build_btr60_fallback(btr_anchor)
 	_add_invisible_collider(btr_anchor, Vector3(0.0, 1.25, 0.0), Vector3(3.0, 2.5, 7.6))
 
@@ -2633,13 +2634,14 @@ func _append_sentry_guardhouse_and_gate(
 	_st_box_xf(st, arm_xf, Vector3(-0.48, 0.0, 0.0), Vector3(0.52, 0.26, 0.24), c_red)
 
 	# 3. Framed Procedural Vietnamese Compound Signboard on Twin Olive Steel H-Posts
+	#    H-posts mounted behind backing plate (Z = -0.155, front -0.085 vs quad +0.025 -> 0mm text penetration!)
 	var sxf := Transform3D(Basis.from_euler(Vector3(0.0, sign_yaw, 0.0)), sign_pos)
 	var sign_w: float = 4.6
 	var sign_h: float = 1.95
 	var sign_cy: float = 2.45
 	for px: float in [-sign_w * 0.42, sign_w * 0.42]:
-		_st_box_xf(st, sxf, Vector3(px, 0.16, 0.0), Vector3(0.46, 0.32, 0.46), c_conc)
-		_st_box_xf(st, sxf, Vector3(px, 1.75, 0.0), Vector3(0.14, 3.50, 0.14), c_olive)
+		_st_box_xf(st, sxf, Vector3(px, 0.16, -0.155), Vector3(0.46, 0.32, 0.46), c_conc)
+		_st_box_xf(st, sxf, Vector3(px, 1.68, -0.155), Vector3(0.14, 3.36, 0.14), c_olive)
 	# Solid olive steel bezel & backing plate
 	_st_box_xf(st, sxf, Vector3(0.0, sign_cy, -0.04), Vector3(sign_w + 0.18, sign_h + 0.18, 0.10), c_olive)
 	_st_box_xf(st, sxf, Vector3(0.0, sign_cy + sign_h * 0.5 + 0.11, 0.0), Vector3(sign_w + 0.26, 0.08, 0.18), c_yellow)

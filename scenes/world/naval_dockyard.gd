@@ -261,11 +261,12 @@ func _build_zone_a_piers_and_gates() -> void:
 	WorldBuilderUtils.add_box(self, Vector3(218.0,  py + 0.07, 107.78), Vector3(15.6, 0.14, 0.42), m_yellow, false, false)
 
 	# Berth Identification Signboards on Finger Piers 2 & 3 (Wave 3 Kilo 636 #2 & Wave 4 CSB 8002!)
-	# Finger Pier 2 West (HQ-183 Kilo 636 #2 Wave 3 berth)
-	WorldBuilderUtils.add_cylinder(self, Vector3(144.2, py + 1.4, 24.0), 0.09, 0.09, 2.8, m_steel, false, false, 8)
+	# Support posts stop cleanly at board_bottom + 0.02 (2cm into gold bottom rail, 7cm below lettering -> 0mm poke-through!)
+	# Finger Pier 2 West (HQ-183 Kilo 636 #2 Wave 3 berth; frame bottom = py + 2.28 -> post top = py + 2.30)
+	WorldBuilderUtils.add_cylinder(self, Vector3(144.2, py + 1.15, 24.0), 0.09, 0.09, 2.30, m_steel, false, false, 8)
 	_add_text_signboard(self, Vector3(144.2, py + 2.85, 24.0), Vector2(4.6, 0.96), "BẾN TÀU NGẦM KILO · HQ-183", PI * 0.5, Color(0.10, 0.24, 0.44), Color(0.98, 0.92, 0.46), 72, 0.0046, true, 0.12, 125.0)
-	# Finger Pier 3 East (CSB 8002 DN-2000 Wave 4 berth at x=236.5, z=58.0!)
-	WorldBuilderUtils.add_cylinder(self, Vector3(223.8, py + 1.4, 58.0), 0.09, 0.09, 2.8, m_steel, false, false, 8)
+	# Finger Pier 3 East (CSB 8002 DN-2000 Wave 4 berth at x=236.5, z=58.0; frame bottom = py + 2.22 -> post top = py + 2.24)
+	WorldBuilderUtils.add_cylinder(self, Vector3(223.8, py + 1.12, 58.0), 0.09, 0.09, 2.24, m_steel, false, false, 8)
 	_add_text_signboard(self, Vector3(223.8, py + 2.85, 58.0), Vector2(5.2, 1.08), "BẾN TÀU CSB 8002 · DN-2000", PI * 0.5, Color(0.10, 0.24, 0.44), Color(0.98, 0.96, 0.90), 76, 0.0052, true, 0.12, 135.0)
 	# Waiting movable boarding gangway platform neatly parked on Finger Pier 3 East apron for CSB 8002
 	WorldBuilderUtils.add_box(self, Vector3(222.8, py + 0.36, 46.0), Vector3(2.2, 0.72, 6.2), m_blue, true, false)
@@ -293,8 +294,14 @@ func _build_zone_a_piers_and_gates() -> void:
 	WorldBuilderUtils.add_box(sg, Vector3(-8.4, 1.25, -1.8), Vector3(2.2, 2.7, 2.4), m_white, true, false)
 	WorldBuilderUtils.add_box(sg, Vector3(-8.4, 2.68, -1.8), Vector3(2.6, 0.22, 2.8), m_blue, false, false)
 	WorldBuilderUtils.add_box(sg, Vector3(-8.4, 1.55, -0.58), Vector3(1.4, 0.95, 0.08), WorldBuilderUtils.get_mat("glass_navy"), false, false)
-	var bar_arm := WorldBuilderUtils.add_box(sg, Vector3(-6.2, 3.1, 0.0), Vector3(0.12, 4.4, 0.12), m_red, false, false)
-	bar_arm.rotation.z = -0.18 # Raised open for smooth Jeep & foot transit!
+	# Grounded barrier motor housing cabinet + steel hinge pivot shaft supporting raised open barrier arm (0 floating!)
+	WorldBuilderUtils.add_box(sg, Vector3(-6.38, 0.08, 0.0), Vector3(0.46, 0.16, 0.46), m_dark, false, false)
+	WorldBuilderUtils.add_box(sg, Vector3(-6.38, 0.62, 0.0), Vector3(0.38, 0.92, 0.38), m_yellow, true, false)
+	WorldBuilderUtils.add_box(sg, Vector3(-6.38, 1.12, 0.0), Vector3(0.42, 0.08, 0.42), m_red, false, false)
+	var bar_hinge := WorldBuilderUtils.add_cylinder(sg, Vector3(-6.38, 0.96, 0.22), 0.08, 0.08, 0.16, m_steel, false, false, 8)
+	bar_hinge.rotation.x = PI * 0.5
+	var bar_arm := WorldBuilderUtils.add_box(sg, Vector3(-6.02, 2.93, 0.24), Vector3(0.12, 4.0, 0.12), m_red, false, false)
+	bar_arm.rotation.z = -0.18 # Pivot seated at (-6.38, 0.96, 0.24), tip at Y=4.90m (0.37m below arch, road 100% clear!)
 
 	# --------------------------------------------------------------------------
 	# Technical & Maintenance Zone Portal Gate at x = 250.0, z = -2.0
@@ -467,8 +474,8 @@ func _build_zone_b_apron_and_hangar() -> void:
 	WorldBuilderUtils.add_box(hangar, Vector3( 22.75, 11.6, 0.0), Vector3(0.45, 2.2, 12.0), m_steel, false, false)
 	WorldBuilderUtils.add_box(hangar, Vector3(0.0, 13.35, 0.0), Vector3(38.0, 0.55, 2.2), m_steel, false, false)
 
-	# Crisp Hangar Exterior Signage facing South directly over Floating Drydock (cleanly below 10.51m roof eave!)
-	WorldBuilderUtils.add_framed_sign(hangar, Vector3(0.0, 9.48, 9.22), Vector2(10.6, 1.85), "signs/sign_naval_workshop.png", 0.0, m_gold)
+	# Crisp Hangar Exterior Signage facing South directly over Floating Drydock (flush on Z=9.05 wall, below 10.60m eave!)
+	WorldBuilderUtils.add_framed_sign(hangar, Vector3(0.0, 9.48, 9.06), Vector2(10.6, 1.85), "signs/sign_naval_workshop.png", 0.0, m_gold)
 	_add_text_signboard(hangar, Vector3(-19.5, 7.6, 9.10), Vector2(5.4, 0.96), "XƯỞNG KỸ THUẬT", 0.0, Color(0.10, 0.24, 0.44), Color(0.98, 0.92, 0.36), 72, 0.0046, false, 0.12, 120.0)
 	_add_text_signboard(hangar, Vector3( 19.5, 7.6, 9.10), Vector2(5.4, 0.96), "KHO VẬT TƯ · PHỤ TÙNG", 0.0, Color(0.10, 0.24, 0.44), Color(0.98, 0.92, 0.36), 70, 0.0044, false, 0.12, 120.0)
 
@@ -983,18 +990,27 @@ func _build_shipyard_fabrication_and_spare_yards() -> void:
 	add_child(fab)
 
 	# 1. Open Steel Welding Shelter Canopy (x in [318.2..328.8], z in [-1.4..+3.8] -> 1.8m clear of crane z=5.6!)
+	#    Mono-pitch -0.06 rad sloping down toward North (-Z): columns, rafters, purlins & roof sheet match 0.0mm flush,
+	#    lifting front eave underside to py+5.00m (+0.43m cleanly clear above signboard top py+4.57m!)
+	const WELD_PITCH := -0.06
+	var weld_slope: float = tan(-WELD_PITCH) # +0.060072 rise per +1m South
 	for cx: float in [318.4, 323.5, 328.6]:
-		for cz: float in [-1.2, 3.6]:
-			WorldBuilderUtils.add_box(fab, Vector3(cx, py + 2.15, cz), Vector3(0.22, 4.30, 0.22), m_steel, true, false)
-			WorldBuilderUtils.add_box(fab, Vector3(cx, py + 0.14, cz), Vector3(0.42, 0.28, 0.42), m_yellow, false, false)
-		# Overhead steel roof rafters
-		WorldBuilderUtils.add_box(fab, Vector3(cx, py + 4.35, 1.2), Vector3(0.18, 0.24, 5.2), m_steel, false, false)
-	# Longitudinal purlin beams & sloped corrugated blue-steel canopy roof
+		# North column (z=-1.2, top=4.30) & South column (z=3.6, top=4.59 matching +4.8m * slope)
+		WorldBuilderUtils.add_box(fab, Vector3(cx, py + 2.15, -1.2), Vector3(0.22, 4.30, 0.22), m_steel, true, false)
+		WorldBuilderUtils.add_box(fab, Vector3(cx, py + 0.14, -1.2), Vector3(0.42, 0.28, 0.42), m_yellow, false, false)
+		WorldBuilderUtils.add_box(fab, Vector3(cx, py + 2.295, 3.6), Vector3(0.22, 4.59, 0.22), m_steel, true, false)
+		WorldBuilderUtils.add_box(fab, Vector3(cx, py + 0.14, 3.6), Vector3(0.42, 0.28, 0.42), m_yellow, false, false)
+		# Overhead sloped steel roof rafters resting flush on both N & S column tops
+		var rafter := WorldBuilderUtils.add_box(fab, Vector3(cx, py + 4.565, 1.2), Vector3(0.18, 0.24, 5.2), m_steel, false, false)
+		rafter.rotation.x = WELD_PITCH
+	# Longitudinal purlin beams matched to rafter pitch & sloped corrugated blue-steel canopy roof flush atop all 3 purlins
 	for pz: float in [-1.2, 1.2, 3.6]:
-		WorldBuilderUtils.add_box(fab, Vector3(323.5, py + 4.46, pz), Vector3(11.0, 0.16, 0.16), m_steel, false, false)
-	var canopy_roof := WorldBuilderUtils.add_box(fab, Vector3(323.5, py + 4.68, 1.2), Vector3(11.6, 0.16, 5.6), m_blue, false, false)
-	canopy_roof.rotation.x = 0.08
-	_add_text_signboard(fab, Vector3(323.5, py + 4.22, 3.92), Vector2(6.4, 0.76), "XƯỞNG HÀN & GIA CÔNG VỎ TÀU", 0.0, Color(0.10, 0.24, 0.44), Color(0.98, 0.92, 0.36), 68, 0.0044, false, 0.10, 115.0)
+		var purlin_y: float = 4.765 + (pz - 1.2) * weld_slope
+		var purlin := WorldBuilderUtils.add_box(fab, Vector3(323.5, py + purlin_y, pz), Vector3(11.0, 0.16, 0.16), m_steel, false, false)
+		purlin.rotation.x = WELD_PITCH
+	var canopy_roof := WorldBuilderUtils.add_box(fab, Vector3(323.5, py + 4.925, 1.2), Vector3(11.6, 0.16, 5.6), m_blue, false, false)
+	canopy_roof.rotation.x = WELD_PITCH
+	_add_text_signboard(fab, Vector3(323.5, py + 4.10, 3.77), Vector2(6.4, 0.76), "XƯỞNG HÀN & GIA CÔNG VỎ TÀU", 0.0, Color(0.10, 0.24, 0.44), Color(0.98, 0.92, 0.36), 68, 0.0044, false, 0.10, 115.0)
 
 	# 2. Steel Hull-Plate Cutting & Welding Table (center (324.0, py, 0.35), right in front of Mechanic #1 at (324.0, py, 1.5))
 	WorldBuilderUtils.add_box(fab, Vector3(324.0, py + 0.86, 0.35), Vector3(3.40, 0.10, 1.50), m_steel, true, false)
@@ -1959,13 +1975,13 @@ func _build_outer_frigate_pier() -> void:
 		WorldBuilderUtils.add_box(pier, Vector3(403.98, fy + 1.18, hz), Vector3(0.04, 0.16, 0.82), m_white, false, false)
 
 	# 10i. Flagship Berth Identification Signboards & Grounded Stern/Bow Alignment Markers (0 emojis!)
-	# Main berth plaque on West kerb facing East directly across HQ-179 boarding zone (z = 65.0)
+	# Main berth plaque on West kerb facing East directly across HQ-179 boarding zone (z = 65.0; frame bottom = fy+2.40 -> post top = fy+2.42)
 	for sp_z: float in [62.8, 67.2]:
-		WorldBuilderUtils.add_cylinder(pier, Vector3(404.35, fy + 1.55, sp_z), 0.085, 0.095, 3.10, m_steel, false, false, 8)
+		WorldBuilderUtils.add_cylinder(pier, Vector3(404.35, fy + 1.21, sp_z), 0.085, 0.095, 2.42, m_steel, false, false, 8)
 	_add_text_signboard(pier, Vector3(404.35, fy + 3.05, 65.0), Vector2(6.2, 1.12), "CẦU CẢNG KỲ HẠM HQ-179", PI * 0.5, Color(0.10, 0.24, 0.44), Color(0.98, 0.92, 0.38), 76, 0.0056, true, 0.14, 145.0)
-	# Pierhead entrance signboard mounted cleanly on North rail line (x = 410.4, z = -9.35, clear of trestle driveway!)
+	# Pierhead entrance signboard mounted cleanly on North rail line (x = 410.4, z = -9.35; frame bottom = fy+2.38 -> post top = fy+2.40)
 	for ep_x: float in [408.6, 412.2]:
-		WorldBuilderUtils.add_cylinder(pier, Vector3(ep_x, fy + 1.50, -9.35), 0.08, 0.09, 3.00, m_steel, false, false, 8)
+		WorldBuilderUtils.add_cylinder(pier, Vector3(ep_x, fy + 1.20, -9.35), 0.08, 0.09, 2.40, m_steel, false, false, 8)
 	_add_text_signboard(pier, Vector3(410.4, fy + 2.95, -9.35), Vector2(5.2, 0.96), "BẾN KỲ HẠM · HQ-179", 0.0, Color(0.10, 0.24, 0.44), Color(0.98, 0.96, 0.90), 72, 0.0048, true, 0.12, 130.0)
 	# Grounded Stern (z = 15.0) / Bow (z = 123.0) berth alignment marker posts along West kerb (clear of lamps & cabinets!)
 	for am_z: float in [15.0, 123.0]:

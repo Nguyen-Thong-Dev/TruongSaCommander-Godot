@@ -127,10 +127,10 @@ navigation_mesh = ExtResource("11_navmesh")
 [node name="OpenOceanWorld" parent="." instance=ExtResource("23_open_ocean")]
 
 [node name="CommanderJeep" parent="." instance=ExtResource("14_jeep")]
-transform = Transform3D(0, 0, -1, 0, 1, 0, 1, 0, 0, 108.5, 2.65, -135.2)
+transform = Transform3D(0, 0, -1, 0, 1, 0, 1, 0, 0, 108.5, 2.52, -135.2)
 
 [node name="KamAZ65224" parent="." instance=ExtResource("34_kamaz")]
-transform = Transform3D(0, 0, -1, 0, 1, 0, 1, 0, 0, 225.65, 2.66, -214.2)
+transform = Transform3D(0, 0, -1, 0, 1, 0, 1, 0, 0, 225.65, 2.60, -214.2)
 
 [node name="IslandTraffic" parent="." instance=ExtResource("15_traffic")]
 

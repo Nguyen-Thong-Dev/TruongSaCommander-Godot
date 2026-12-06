@@ -24,8 +24,8 @@ enum DriveMode {
 }
 
 const GLB_PATH := "res://assets/models/UAZ469_Jeep.glb"
-const SPAWN_POS := Vector3(108.5, 2.65, -135.2)
-const RESET_POS := Vector3(108.5, 2.75, -135.2)
+const SPAWN_POS := Vector3(108.5, 2.52, -135.2)
+const RESET_POS := Vector3(108.5, 2.52, -135.2)
 const SPAWN_YAW := -PI * 0.5 # Local +Z forward points straight West out the 6m carport gate!
 
 const DRIVER_SEAT_POS := Vector3(0.38, 0.38, -0.22)
@@ -48,8 +48,8 @@ const CHAUFFEUR_ARRIVE_DIST := 8.5
 const STUCK_DIST_THRESHOLD := 0.45
 const STUCK_TIME_THRESHOLD := 2.0
 const RECOVERY_DURATION := 1.30
-const PARKED_FREEZE_SPEED_MPS := 0.24
-const PARKED_FREEZE_DELAY_SEC := 0.6
+const PARKED_FREEZE_SPEED_MPS := 0.10
+const PARKED_FREEZE_DELAY_SEC := 0.65
 const BEACH_STUCK_TIME_SEC := 2.5
 const INVERTED_STUCK_TIME_SEC := 3.0
 const ORDERLY_MAX_STUCK_RETRIES := 3
@@ -85,7 +85,7 @@ const ORDERLY_APPEARANCE: Dictionary = {
 }
 
 const CHAUFFEUR_DESTINATIONS: Array[Dictionary] = [
-	{"id": "home", "short": "Nhà Riêng", "name": "Nhà Riêng Thủ Trưởng", "pos": Vector3(103.0, 2.65, -135.2)},
+	{"id": "home", "short": "Nhà Riêng", "name": "Nhà Riêng Thủ Trưởng", "pos": Vector3(103.0, 2.48, -135.2)},
 	{"id": "hq", "short": "Đài Chỉ Huy", "name": "Đài Chỉ Huy", "pos": Vector3(12.0, 2.52, -196.0)},
 	{"id": "airfield", "short": "Sân Bay", "name": "Sân Bay / UAV", "pos": Vector3(24.0, 2.52, -261.0)},
 	{"id": "market", "short": "Chợ Đảo", "name": "Chợ Thị Trấn Trường Sa", "pos": Vector3(-83.0, 2.52, -196.0)},
@@ -99,7 +99,7 @@ const CHAUFFEUR_DESTINATIONS: Array[Dictionary] = [
 # ZERO diagonal grass shortcuts; strictly honors Welcome Gate (-24,-106), Airfield Gate (24,-254),
 # and East Spine South Bypass around Lighthouse (86,-192) & Pagoda (105..118,-192)!
 const ROAD_GRAPH_NODES: Array[Vector3] = [
-	Vector3(103.0, 2.65, -135.2),  # 0:  Commander Residence Carport West Gate & Driveway
+	Vector3(103.0, 2.48, -135.2),  # 0:  Commander Residence Carport West Gate & Driveway
 	Vector3( 56.0, 2.52, -135.0),  # 1:  Plaza East-South Junction
 	Vector3( 56.0, 2.52, -120.0),  # 2:  Plaza SE Corner
 	Vector3( 14.0, 2.52, -114.0),  # 3:  Plaza South / South Naval Causeway Head
@@ -160,6 +160,12 @@ var _drive_mode: int = DriveMode.PARKED
 var _driver_player: Node3D = null
 var _prev_camera: Camera3D = null
 var _is_cabin_cam: bool = false
+
+# External anti-loss freeze flags & vertical stability tracking
+var _intro_frozen: bool = false
+var _interior_frozen: bool = false
+var _ext_locked_freeze: bool = false
+var _prev_parked_y: float = SPAWN_POS.y
 
 # Touch & PC driving state (zero allocations in _process/_physics_process)
 var _touch_move: Vector2 = Vector2.ZERO
@@ -278,6 +284,7 @@ func _ready() -> void:
 	add_to_group("interactable_vehicles")
 	global_position = SPAWN_POS
 	global_rotation = Vector3(0.0, SPAWN_YAW, 0.0)
+	_prev_parked_y = global_position.y
 	_game_state = get_node_or_null("/root/GameState")
 	_ocean_physics = get_node_or_null("/root/OceanPhysics")
 	_configure_physics_and_wheels()
@@ -356,14 +363,15 @@ func _configure_physics_and_wheels() -> void:
 		var w := wheels[i]
 		if w == null:
 			continue
-		w.wheel_radius = 0.40
-		w.wheel_rest_length = 0.24
-		w.suspension_travel = 0.26
-		# V5.0 Wave 2: Crisp tactile suspension for beveled grass-to-asphalt curbs (8-12cm step feedback!)
-		w.suspension_stiffness = 34.0
-		w.suspension_max_force = 14800.0
-		w.damping_compression = 3.8
-		w.damping_relaxation = 4.8
+		w.position.y = 0.56
+		w.wheel_radius = 0.418
+		w.wheel_rest_length = 0.22
+		w.suspension_travel = 0.18
+		# V8.1.0: Synced Jolt 4x4 suspension matching GLB tire radius 0.4171m (0.0mm sink, +0.04m min travel clearance)
+		w.suspension_stiffness = 62.0
+		w.suspension_max_force = 22000.0
+		w.damping_compression = 4.2
+		w.damping_relaxation = 5.0
 		w.wheel_friction_slip = 3.2
 		w.wheel_roll_influence = 0.16
 		w.use_as_traction = true
@@ -661,8 +669,8 @@ func _add_fallback_wheel_mesh(wheel: VehicleWheel3D) -> void:
 	if wheel == null:
 		return
 	var tire := CylinderMesh.new()
-	tire.top_radius = 0.40
-	tire.bottom_radius = 0.40
+	tire.top_radius = 0.418
+	tire.bottom_radius = 0.418
 	tire.height = 0.26
 	tire.radial_segments = 14
 	tire.material = WorldBuilderUtils.get_mat("rubber_black")
@@ -964,8 +972,8 @@ func _physics_process(delta: float) -> void:
 		_recover_to_nearest_safe_road("lệch cao độ bất thường")
 		return
 
-	var in_interior := (InteriorManager != null and InteriorManager.is_inside_interior)
-	var in_cinematic := (GameState != null and GameState.cinematic_playing)
+	var in_interior := _interior_frozen or (InteriorManager != null and InteriorManager.is_inside_interior)
+	var in_cinematic := _intro_frozen or (GameState != null and GameState.cinematic_playing)
 
 	# Freeze RigidBody completely when hidden, inside interior, or playing cinematic (prevents truck ramming or ramp drift!)
 	if not visible or in_interior or in_cinematic:
@@ -979,12 +987,23 @@ func _physics_process(delta: float) -> void:
 		_speed_kmh = 0.0
 		_beach_stuck_timer = 0.0
 		_inverted_stuck_timer = 0.0
+		_parked_still_timer = 0.0
+		_ext_locked_freeze = true
+		_prev_parked_y = global_position.y
 		_update_weather_grip_and_spray(delta)
 		if not freeze:
 			linear_velocity = Vector3.ZERO
 			angular_velocity = Vector3.ZERO
 			freeze = true
 		return
+
+	if _ext_locked_freeze:
+		_ext_locked_freeze = false
+		_parked_still_timer = 0.0
+		_prev_parked_y = global_position.y
+		if freeze:
+			freeze = false
+			sleeping = false
 
 	if _nav_obstacle != null:
 		if not _nav_obstacle.avoidance_enabled:
@@ -1033,6 +1052,7 @@ func _physics_process(delta: float) -> void:
 			_gear_label = "B"
 			return
 		_parked_still_timer = 0.0
+		_prev_parked_y = global_position.y
 		if freeze:
 			freeze = false
 			sleeping = false
@@ -1053,31 +1073,49 @@ func _physics_process(delta: float) -> void:
 		_is_reversing = false
 		_gear_label = "P"
 		if not _is_controlled and (_drive_mode == DriveMode.PARKED or _drive_mode == DriveMode.ORDERLY_WAITING):
-			var upright_now := global_transform.basis.y.dot(Vector3.UP) > 0.85
-			if not freeze and upright_now and total_speed < 0.30:
-				linear_velocity *= 0.85
-				angular_velocity *= 0.85
-			if upright_now and global_position.y >= 2.0 and total_speed < PARKED_FREEZE_SPEED_MPS and (freeze or angular_velocity.length() < 0.20):
-				_parked_still_timer += delta
-				if _parked_still_timer > PARKED_FREEZE_DELAY_SEC and not freeze:
-					linear_velocity = Vector3.ZERO
-					angular_velocity = Vector3.ZERO
-					freeze = true
-			else:
-				_parked_still_timer = 0.0
-				if freeze and not upright_now:
+			var upright_now := global_transform.basis.y.dot(Vector3.UP) > 0.96
+			var cur_y := global_position.y
+			if freeze:
+				_prev_parked_y = cur_y
+				if not upright_now:
+					_parked_still_timer = 0.0
 					freeze = false
 					sleeping = false
-				if not freeze:
+			else:
+				var all_wheels_contact := (
+					_wheel_fl != null and _wheel_fl.is_in_contact()
+					and _wheel_fr != null and _wheel_fr.is_in_contact()
+					and _wheel_rl != null and _wheel_rl.is_in_contact()
+					and _wheel_rr != null and _wheel_rr.is_in_contact()
+				)
+				var vert_stable := absf(cur_y - _prev_parked_y) < 0.003
+				_prev_parked_y = cur_y
+				if (
+					all_wheels_contact
+					and upright_now
+					and cur_y >= 2.0
+					and horiz_speed < PARKED_FREEZE_SPEED_MPS
+					and vert_stable
+					and angular_velocity.length() < 0.12
+				):
+					_parked_still_timer += delta
+					if _parked_still_timer > PARKED_FREEZE_DELAY_SEC:
+						linear_velocity = Vector3.ZERO
+						angular_velocity = Vector3.ZERO
+						freeze = true
+				else:
+					_parked_still_timer = 0.0
 					_apply_anti_flip_stabilizer()
 		else:
 			_parked_still_timer = 0.0
+			_prev_parked_y = global_position.y
 			if not freeze:
 				_apply_anti_flip_stabilizer()
 		return
 
 	# Branch 3: Player Manual Driving (Dedicated Touch Pedals & Left/Right Steer + PC WASD/Arrows)
 	_parked_still_timer = 0.0
+	_prev_parked_y = global_position.y
 	if freeze:
 		freeze = false
 		sleeping = false
@@ -1254,6 +1292,38 @@ func _is_rear_reverse_safe(fwd_dir: Vector3) -> bool:
 	return true
 
 
+func _sample_safe_ground_y(x: float, z: float, fallback_y: float) -> float:
+	var world := get_world_3d()
+	if world != null:
+		var space := world.direct_space_state
+		if space != null:
+			var ray_q := _disembark_ray_query
+			if ray_q == null:
+				ray_q = PhysicsRayQueryParameters3D.new()
+				ray_q.collision_mask = 1
+				if _ai_ray_exclude.is_empty():
+					_ai_ray_exclude = [get_rid()]
+				ray_q.exclude = _ai_ray_exclude
+				_disembark_ray_query = ray_q
+			var start_y := maxf(fallback_y, 6.0) + 4.0
+			ray_q.collision_mask = 1
+			ray_q.from = Vector3(x, start_y, z)
+			ray_q.to = Vector3(x, -2.0, z)
+			var hit := space.intersect_ray(ray_q)
+			if not hit.is_empty():
+				var hit_pos: Vector3 = hit["position"] as Vector3
+				var hit_norm: Vector3 = hit.get("normal", Vector3.UP) as Vector3
+				if hit_pos.is_finite() and hit_pos.y > fallback_y + 1.5 and hit_pos.y > 4.2:
+					ray_q.from = Vector3(x, fallback_y + 1.2, z)
+					hit = space.intersect_ray(ray_q)
+					if not hit.is_empty():
+						hit_pos = hit["position"] as Vector3
+						hit_norm = hit.get("normal", Vector3.UP) as Vector3
+				if not hit.is_empty() and hit_pos.is_finite() and hit_pos.y >= 1.5 and hit_norm.y > 0.5:
+					return hit_pos.y + 0.04
+	return fallback_y
+
+
 func _relocate_orderly_near_goal(goal_world: Vector3) -> void:
 	if not goal_world.is_finite():
 		cancel_orderly()
@@ -1302,8 +1372,10 @@ func _relocate_orderly_near_goal(goal_world: Vector3) -> void:
 		linear_velocity = Vector3.ZERO
 		angular_velocity = Vector3.ZERO
 		_inverted_stuck_timer = 0.0
-		global_position = Vector3(fin_pt.x, fin_pt.y + 0.16, fin_pt.z)
+		var fin_y := _sample_safe_ground_y(fin_pt.x, fin_pt.z, fin_pt.y)
+		global_position = Vector3(fin_pt.x, fin_y, fin_pt.z)
 		global_rotation = Vector3(0.0, fin_yaw, 0.0)
+		_prev_parked_y = global_position.y
 		visible = true
 		if _is_controlled and _camera_rig != null:
 			_cam_rig_yaw = fin_yaw
@@ -1356,8 +1428,10 @@ func _relocate_orderly_near_goal(goal_world: Vector3) -> void:
 	brake = 0.0
 	steering = 0.0
 	_steer_current = 0.0
-	global_position = Vector3(reloc_pos.x, reloc_pos.y + 0.16, reloc_pos.z)
+	var reloc_y := _sample_safe_ground_y(reloc_pos.x, reloc_pos.z, reloc_pos.y)
+	global_position = Vector3(reloc_pos.x, reloc_y, reloc_pos.z)
 	global_rotation = Vector3(0.0, yaw_to_goal, 0.0)
+	_prev_parked_y = global_position.y
 	visible = true
 	if _is_controlled and _camera_rig != null:
 		_cam_rig_yaw = yaw_to_goal
@@ -1823,7 +1897,7 @@ func _recover_to_nearest_safe_road(reason: String) -> void:
 				safe_yaw = atan2(nb.x - safe_node.x, nb.z - safe_node.z)
 				break
 
-	var in_interior := (InteriorManager != null and InteriorManager.is_inside_interior)
+	var in_interior := _interior_frozen or (InteriorManager != null and InteriorManager.is_inside_interior)
 	freeze = false
 	sleeping = false
 	linear_velocity = Vector3.ZERO
@@ -1850,10 +1924,12 @@ func _recover_to_nearest_safe_road(reason: String) -> void:
 	else:
 		_set_drive_mode(DriveMode.PARKED)
 
+	var safe_y := _sample_safe_ground_y(safe_node.x, safe_node.z, safe_node.y)
 	global_transform = Transform3D(
 		Basis.from_euler(Vector3(0.0, safe_yaw, 0.0)),
-		Vector3(safe_node.x, safe_node.y + 0.20, safe_node.z)
+		Vector3(safe_node.x, safe_y, safe_node.z)
 	)
+	_prev_parked_y = global_position.y
 	visible = not in_interior
 	if in_interior:
 		freeze = true
@@ -2235,6 +2311,7 @@ func _reset_to_spawn() -> void:
 		_set_drive_mode(DriveMode.PARKED)
 	global_position = RESET_POS
 	global_rotation = Vector3(0.0, SPAWN_YAW, 0.0)
+	_prev_parked_y = global_position.y
 	_cam_rig_yaw = SPAWN_YAW
 	_cam_orbit_yaw = 0.0
 	_camera_rig.global_position = RESET_POS + Vector3(0.0, 1.55, 0.0)
@@ -2485,7 +2562,8 @@ func cancel_orderly() -> void:
 		brake = 75.0
 		steering = 0.0
 		_steer_current = 0.0
-		if freeze and visible and (InteriorManager == null or not InteriorManager.is_inside_interior) and (GameState == null or not GameState.cinematic_playing):
+		if freeze and visible and not _interior_frozen and not _intro_frozen and (InteriorManager == null or not InteriorManager.is_inside_interior) and (GameState == null or not GameState.cinematic_playing):
+			_prev_parked_y = global_position.y
 			freeze = false
 			sleeping = false
 		_set_drive_mode(DriveMode.PARKED)
@@ -2615,6 +2693,44 @@ func get_orderly_status_text() -> String:
 
 
 # ==============================================================================
+# EXTERNAL INTRO & INTERIOR FREEZE API (matching KamAZ65224 contract)
+# ==============================================================================
+
+func set_intro_freeze(frozen: bool) -> void:
+	_intro_frozen = frozen
+	if frozen:
+		engine_force = 0.0
+		brake = 75.0
+		linear_velocity = Vector3.ZERO
+		angular_velocity = Vector3.ZERO
+		_ext_locked_freeze = true
+		freeze = true
+	elif not _interior_frozen:
+		_parked_still_timer = 0.0
+		_prev_parked_y = global_position.y
+		_ext_locked_freeze = false
+		freeze = false
+		sleeping = false
+
+
+func set_interior_freeze(frozen: bool) -> void:
+	_interior_frozen = frozen
+	if frozen:
+		engine_force = 0.0
+		brake = 75.0
+		linear_velocity = Vector3.ZERO
+		angular_velocity = Vector3.ZERO
+		_ext_locked_freeze = true
+		freeze = true
+	elif not _intro_frozen:
+		_parked_still_timer = 0.0
+		_prev_parked_y = global_position.y
+		_ext_locked_freeze = false
+		freeze = false
+		sleeping = false
+
+
+# ==============================================================================
 # SHARED VEHICLE CONTRACT (group "interactable_vehicles")
 # ==============================================================================
 
@@ -2688,6 +2804,7 @@ func exit_vehicle() -> Vector3:
 	steering = 0.0
 	_steer_current = 0.0
 	_parked_still_timer = 0.0
+	_prev_parked_y = global_position.y
 
 	_set_drive_mode(DriveMode.ORDERLY_WAITING if was_chauffeur else DriveMode.PARKED)
 	_apply_active_camera()

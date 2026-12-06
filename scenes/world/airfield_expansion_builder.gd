@@ -87,9 +87,6 @@ var _m_arff_red_beacon: StandardMaterial3D = null
 var _m_arff_blue_beacon: StandardMaterial3D = null
 var _m_gpu1_beacon: StandardMaterial3D = null
 var _m_gpu2_beacon: StandardMaterial3D = null
-var _wand_mesh: ArrayMesh = null
-var _m_wand_s1: StandardMaterial3D = null
-var _m_wand_s2: StandardMaterial3D = null
 
 ## Lightweight non-NavMesh Airfield Ground Crew (Stand 1/2 Marshallers + ARFF Firefighter, < 65m culled)
 var _crew_root: Node3D = null
@@ -103,8 +100,6 @@ var _stand1_marshaller_waving: bool = false
 var _stand2_marshaller_waving: bool = false
 var _stand1_auto_wave: bool = false
 var _stand2_auto_wave: bool = false
-var _m1_wave_blend: float = 0.0
-var _m2_wave_blend: float = 0.0
 var _aircraft_poll_accum: float = 0.0
 var _c295_transport_ref: Node = null
 var _c295_aewc_ref: Node = null
@@ -229,9 +224,6 @@ func _exit_tree() -> void:
 	_c295_transport_ref = null
 	_c295_aewc_ref = null
 	_player_ref = null
-	_wand_mesh = null
-	_m_wand_s1 = null
-	_m_wand_s2 = null
 	if _m_sign_atlas != null:
 		_m_sign_atlas.albedo_texture = null
 	_sign_atlas_tex = null
@@ -413,8 +405,6 @@ func _build_airfield_ground_crew() -> void:
 	_crew_root.set_meta("no_batch", true)
 	add_child(_crew_root)
 
-	_wand_mesh = _build_marshalling_wand_mesh()
-
 	# 1. Stand 1 Aircraft Marshaller (ahead of Stand 1 nose, facing SE toward C-295M cockpit, clear of pushback/wings)
 	_m1_node = Node3D.new()
 	_m1_node.name = "Stand1Marshaller"
@@ -426,17 +416,16 @@ func _build_airfield_ground_crew() -> void:
 	if not _m1_rig.is_empty():
 		_m1_rig["is_military"] = true
 		HumanoidRigHelper.apply_appearance(_m1_rig, {
-			"uniform_style": "civilian",
+			"uniform_style": "air_force",
+			"face_style": "male_tanned",
 			"skin_tone": "tanned",
-			"shirt": Color(0.95, 0.80, 0.12),
-			"trousers": Color(0.14, 0.20, 0.30),
+			"trousers": Color(0.14, 0.22, 0.34),
 			"shoes": Color(0.10, 0.10, 0.11),
 			"accent": Color(0.94, 0.42, 0.08),
-			"hat": "field_cap",
-			"hat_color": Color(0.14, 0.26, 0.44),
+			"hat": "comms_headset",
 			"short_sleeves": true,
 		})
-		_attach_marshalling_wands(_m1_rig, _m_wand_s1)
+		HumanoidRigHelper.set_prop(_m1_rig, "marshalling_wands")
 		_apply_crew_visibility_range(_m1_node, 65.0)
 
 	# 2. Stand 2 Aircraft Marshaller (ahead of North Shelter S2 portal, facing SE into C-295 AEW&C cockpit)
@@ -450,17 +439,16 @@ func _build_airfield_ground_crew() -> void:
 	if not _m2_rig.is_empty():
 		_m2_rig["is_military"] = true
 		HumanoidRigHelper.apply_appearance(_m2_rig, {
-			"uniform_style": "civilian",
+			"uniform_style": "air_force",
+			"face_style": "male_medium",
 			"skin_tone": "medium",
-			"shirt": Color(0.95, 0.80, 0.12),
-			"trousers": Color(0.14, 0.20, 0.30),
+			"trousers": Color(0.14, 0.22, 0.34),
 			"shoes": Color(0.10, 0.10, 0.11),
 			"accent": Color(0.94, 0.42, 0.08),
-			"hat": "field_cap",
-			"hat_color": Color(0.16, 0.28, 0.42),
+			"hat": "comms_headset",
 			"short_sleeves": true,
 		})
-		_attach_marshalling_wands(_m2_rig, _m_wand_s2)
+		HumanoidRigHelper.set_prop(_m2_rig, "marshalling_wands")
 		_apply_crew_visibility_range(_m2_node, 65.0)
 
 	# 3. ARFF Firefighter standing alert / patrolling right beside ARFF 6x6 Crash Tender
@@ -474,60 +462,17 @@ func _build_airfield_ground_crew() -> void:
 	if not _arff_ff_rig.is_empty():
 		_arff_ff_rig["is_military"] = true
 		HumanoidRigHelper.apply_appearance(_arff_ff_rig, {
-			"uniform_style": "civilian",
+			"uniform_style": "air_force",
+			"face_style": "male_tanned",
 			"skin_tone": "tanned",
-			"shirt": Color(0.78, 0.16, 0.12),
-			"trousers": Color(0.16, 0.18, 0.22),
+			"trousers": Color(0.16, 0.18, 0.24),
 			"shoes": Color(0.09, 0.09, 0.10),
 			"accent": Color(0.95, 0.84, 0.14),
-			"hat": "field_cap",
-			"hat_color": Color(0.92, 0.78, 0.14),
+			"hat": "comms_headset",
 			"short_sleeves": false,
 		})
 		HumanoidRigHelper.set_prop(_arff_ff_rig, "clipboard")
 		_apply_crew_visibility_range(_arff_ff_node, 65.0)
-
-
-func _build_marshalling_wand_mesh() -> ArrayMesh:
-	var st := SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var c_grip := Color(0.05, 0.055, 0.065)
-	var c_collar := Color(0.24, 0.26, 0.30)
-	var c_baton := Color(1.0, 0.38, 0.04)
-	var c_tip := Color(1.0, 0.56, 0.14)
-	# Matte dark handle centered at fist origin (Y in [-0.04..0.09]) + glowing orange HDR baton (Y in [0.11..0.39])
-	_st_cyl(st, Vector3(0.0, 0.025, 0.0), 0.017, 0.017, 0.13, c_grip, 8)
-	_st_cyl(st, Vector3(0.0, 0.100, 0.0), 0.022, 0.020, 0.02, c_collar, 8)
-	_st_cyl(st, Vector3(0.0, 0.240, 0.0), 0.018, 0.021, 0.26, c_baton, 8)
-	_st_cyl(st, Vector3(0.0, 0.380, 0.0), 0.010, 0.018, 0.02, c_tip, 8)
-	return st.commit()
-
-
-func _attach_marshalling_wands(rig: Dictionary, wand_mat: StandardMaterial3D) -> void:
-	if _wand_mesh == null or rig.is_empty():
-		return
-	var r_holder: Node3D = rig.get("prop_holder") as Node3D
-	var l_holder: Node3D = rig.get("prop_l_holder") as Node3D
-	if r_holder != null:
-		var mi_r := MeshInstance3D.new()
-		mi_r.name = "MarshallingWandR"
-		mi_r.mesh = _wand_mesh
-		mi_r.material_override = wand_mat
-		mi_r.position = Vector3(0.0, 0.06, -0.02)
-		mi_r.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		mi_r.visibility_range_end = 65.0
-		mi_r.set_meta("no_batch", true)
-		r_holder.add_child(mi_r)
-	if l_holder != null:
-		var mi_l := MeshInstance3D.new()
-		mi_l.name = "MarshallingWandL"
-		mi_l.mesh = _wand_mesh
-		mi_l.material_override = wand_mat
-		mi_l.position = Vector3(0.0, 0.06, -0.02)
-		mi_l.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		mi_l.visibility_range_end = 65.0
-		mi_l.set_meta("no_batch", true)
-		l_holder.add_child(mi_l)
 
 
 static func _apply_crew_visibility_range(node: Node, max_dist: float) -> void:
@@ -593,23 +538,12 @@ func _update_airfield_ground_crew(dt: float, force: bool) -> void:
 	var eff_wave1 := _stand1_marshaller_waving or _stand1_auto_wave
 	var eff_wave2 := _stand2_marshaller_waving or _stand2_auto_wave
 
-	var night_f: float = 0.0
-	if _game_state != null:
-		night_f = clampf(float(_game_state.get("night_factor")), 0.0, 1.0)
-
-	# Pulse glowing orange HDR marshalling wand intensity (0 dynamic lights!)
-	if _m_wand_s1 != null:
-		var e1: float = (2.6 + 1.2 * (0.5 + 0.5 * sin(_anim_t * 6.4))) if eff_wave1 else (1.35 + night_f * 0.85)
-		_m_wand_s1.albedo_color = Color(e1, e1, e1)
-	if _m_wand_s2 != null:
-		var e2: float = (2.6 + 1.2 * (0.5 + 0.5 * sin(_anim_t * 6.4 + 1.2))) if eff_wave2 else (1.35 + night_f * 0.85)
-		_m_wand_s2.albedo_color = Color(e2, e2, e2)
-
 	var vp := get_viewport()
 	var cam: Camera3D = vp.get_camera_3d() if vp != null else null
 	var has_cam := (cam != null and is_instance_valid(cam))
 	var cam_pos: Vector3 = cam.global_position if has_cam else Vector3.ZERO
-	var base_blend: float = 1.0 if force else minf(dt * 10.0, 0.35)
+	var base_blend: float = 1.0 if force else 0.25
+	var pose_dt: float = -1.0 if force else dt
 
 	var vis1 := false
 	if _m1_node != null:
@@ -660,7 +594,7 @@ func _update_airfield_ground_crew(dt: float, force: bool) -> void:
 	var turn_alpha := 1.0 if force else clampf(dt * 6.5, 0.0, 1.0)
 
 	# 1. Stand 1 Aircraft Marshaller (< 65m active-camera culled)
-	_m1_wave_blend = move_toward(_m1_wave_blend, 1.0 if eff_wave1 else 0.0, 1.0 if force else dt * 3.2)
+	var m1_duty_act: String = "marshall_dual_wave" if eff_wave1 else "listen_nod"
 	if _m1_node != null and (vis1 or force) and not _m1_rig.is_empty():
 		var m1_pos := _m1_node.global_position
 		var m1_eye_y := m1_pos.y + 1.56
@@ -677,7 +611,7 @@ func _update_airfield_ground_crew(dt: float, force: bool) -> void:
 			m1_lp = clampf(atan2(dy_c, maxf(sqrt(dx_c * dx_c + dz_c * dz_c), 0.30)), -0.30, 0.45)
 			_m1_look_yaw = lerpf(_m1_look_yaw, m1_ly, gaze_alpha)
 			_m1_look_pitch = lerpf(_m1_look_pitch, m1_lp, gaze_alpha)
-			HumanoidRigHelper.apply_pose(_m1_rig, "photo_pose", _anim_t, 0.0, base_blend, 0.0, _m1_look_yaw, _m1_look_pitch)
+			HumanoidRigHelper.apply_pose(_m1_rig, "photo_pose", _anim_t, 0.0, base_blend, 0.0, _m1_look_yaw, _m1_look_pitch, 0.0, 0.46, pose_dt)
 			_sync_crew_prop_visibility(_m1_rig, "photo_pose", true)
 		else:
 			var ac_found := false
@@ -711,7 +645,7 @@ func _update_airfield_ground_crew(dt: float, force: bool) -> void:
 					m1_lp = clampf(atan2(dy_a, maxf(horiz_a, 0.40)), -0.25, 0.60)
 					_m1_look_yaw = lerpf(_m1_look_yaw, m1_ly, gaze_alpha)
 					_m1_look_pitch = lerpf(_m1_look_pitch, m1_lp, gaze_alpha)
-					HumanoidRigHelper.apply_pose(_m1_rig, "watch_sky", _anim_t, 0.0, base_blend, 0.0, _m1_look_yaw, _m1_look_pitch)
+					HumanoidRigHelper.apply_pose(_m1_rig, "watch_sky", _anim_t, 0.0, base_blend, 0.0, _m1_look_yaw, _m1_look_pitch, 0.0, 0.46, pose_dt)
 					_sync_crew_prop_visibility(_m1_rig, "watch_sky", true)
 				else:
 					_m1_node.rotation.y = lerp_angle(_m1_node.rotation.y, MARSHALLER_BASE_YAW, turn_alpha)
@@ -720,11 +654,10 @@ func _update_airfield_ground_crew(dt: float, force: bool) -> void:
 					m1_lp = clampf(atan2(dy_a, maxf(horiz_a, 0.40)), -0.25, 0.60)
 					_m1_look_yaw = lerpf(_m1_look_yaw, m1_ly, gaze_alpha)
 					_m1_look_pitch = lerpf(_m1_look_pitch, m1_lp, gaze_alpha)
-					_pose_marshaller(_m1_rig, _m1_wave_blend, _anim_t, base_blend, _m1_look_yaw, _m1_look_pitch, true)
-					_sync_crew_prop_visibility(_m1_rig, "idle", true)
+					HumanoidRigHelper.apply_pose(_m1_rig, m1_duty_act, _anim_t, 0.0, base_blend, 0.0, _m1_look_yaw, _m1_look_pitch, 0.0, 0.46, pose_dt)
+					_sync_crew_prop_visibility(_m1_rig, m1_duty_act, true)
 			else:
 				_m1_node.rotation.y = lerp_angle(_m1_node.rotation.y, MARSHALLER_BASE_YAW, turn_alpha)
-				var has_pg1 := false
 				if has_player and m1_pos.distance_squared_to(player_pos) <= CREW_PLAYER_GAZE_DIST_SQ:
 					var dx_p := player_pos.x - m1_pos.x
 					var dz_p := player_pos.z - m1_pos.z
@@ -734,14 +667,13 @@ func _update_airfield_ground_crew(dt: float, force: bool) -> void:
 						if absf(rel_p) <= 1.35:
 							m1_ly = clampf(rel_p, -0.80, 0.80)
 							m1_lp = clampf(atan2((player_pos.y + 1.56) - m1_eye_y, horiz_p), -0.26, 0.26)
-							has_pg1 = true
 				_m1_look_yaw = lerpf(_m1_look_yaw, m1_ly, gaze_alpha)
 				_m1_look_pitch = lerpf(_m1_look_pitch, m1_lp, gaze_alpha)
-				_pose_marshaller(_m1_rig, _m1_wave_blend, _anim_t, base_blend, _m1_look_yaw, _m1_look_pitch, has_pg1)
-				_sync_crew_prop_visibility(_m1_rig, "idle", true)
+				HumanoidRigHelper.apply_pose(_m1_rig, m1_duty_act, _anim_t, 0.0, base_blend, 0.0, _m1_look_yaw, _m1_look_pitch, 0.0, 0.46, pose_dt)
+				_sync_crew_prop_visibility(_m1_rig, m1_duty_act, true)
 
 	# 2. Stand 2 Aircraft Marshaller (< 65m active-camera culled)
-	_m2_wave_blend = move_toward(_m2_wave_blend, 1.0 if eff_wave2 else 0.0, 1.0 if force else dt * 3.2)
+	var m2_duty_act: String = "marshall_dual_wave" if eff_wave2 else "listen_nod"
 	if _m2_node != null and (vis2 or force) and not _m2_rig.is_empty():
 		var m2_pos := _m2_node.global_position
 		var m2_eye_y := m2_pos.y + 1.56
@@ -758,7 +690,7 @@ func _update_airfield_ground_crew(dt: float, force: bool) -> void:
 			m2_lp = clampf(atan2(dy_c2, maxf(sqrt(dx_c2 * dx_c2 + dz_c2 * dz_c2), 0.30)), -0.30, 0.45)
 			_m2_look_yaw = lerpf(_m2_look_yaw, m2_ly, gaze_alpha)
 			_m2_look_pitch = lerpf(_m2_look_pitch, m2_lp, gaze_alpha)
-			HumanoidRigHelper.apply_pose(_m2_rig, "photo_pose", _anim_t + 0.85, 0.0, base_blend, 0.0, _m2_look_yaw, _m2_look_pitch)
+			HumanoidRigHelper.apply_pose(_m2_rig, "photo_pose", _anim_t + 0.85, 0.0, base_blend, 0.0, _m2_look_yaw, _m2_look_pitch, 0.0, 0.46, pose_dt)
 			_sync_crew_prop_visibility(_m2_rig, "photo_pose", true)
 		else:
 			var ac2_found := false
@@ -792,7 +724,7 @@ func _update_airfield_ground_crew(dt: float, force: bool) -> void:
 					m2_lp = clampf(atan2(dy_a2, maxf(horiz_a2, 0.40)), -0.25, 0.60)
 					_m2_look_yaw = lerpf(_m2_look_yaw, m2_ly, gaze_alpha)
 					_m2_look_pitch = lerpf(_m2_look_pitch, m2_lp, gaze_alpha)
-					HumanoidRigHelper.apply_pose(_m2_rig, "watch_sky", _anim_t + 0.85, 0.0, base_blend, 0.0, _m2_look_yaw, _m2_look_pitch)
+					HumanoidRigHelper.apply_pose(_m2_rig, "watch_sky", _anim_t + 0.85, 0.0, base_blend, 0.0, _m2_look_yaw, _m2_look_pitch, 0.0, 0.46, pose_dt)
 					_sync_crew_prop_visibility(_m2_rig, "watch_sky", true)
 				else:
 					_m2_node.rotation.y = lerp_angle(_m2_node.rotation.y, MARSHALLER_BASE_YAW, turn_alpha)
@@ -801,11 +733,10 @@ func _update_airfield_ground_crew(dt: float, force: bool) -> void:
 					m2_lp = clampf(atan2(dy_a2, maxf(horiz_a2, 0.40)), -0.25, 0.60)
 					_m2_look_yaw = lerpf(_m2_look_yaw, m2_ly, gaze_alpha)
 					_m2_look_pitch = lerpf(_m2_look_pitch, m2_lp, gaze_alpha)
-					_pose_marshaller(_m2_rig, _m2_wave_blend, _anim_t + 0.85, base_blend, _m2_look_yaw, _m2_look_pitch, true)
-					_sync_crew_prop_visibility(_m2_rig, "idle", true)
+					HumanoidRigHelper.apply_pose(_m2_rig, m2_duty_act, _anim_t + 0.85, 0.0, base_blend, 0.0, _m2_look_yaw, _m2_look_pitch, 0.0, 0.46, pose_dt)
+					_sync_crew_prop_visibility(_m2_rig, m2_duty_act, true)
 			else:
 				_m2_node.rotation.y = lerp_angle(_m2_node.rotation.y, MARSHALLER_BASE_YAW, turn_alpha)
-				var has_pg2 := false
 				if has_player and m2_pos.distance_squared_to(player_pos) <= CREW_PLAYER_GAZE_DIST_SQ:
 					var dx_p2 := player_pos.x - m2_pos.x
 					var dz_p2 := player_pos.z - m2_pos.z
@@ -815,11 +746,10 @@ func _update_airfield_ground_crew(dt: float, force: bool) -> void:
 						if absf(rel_p2) <= 1.35:
 							m2_ly = clampf(rel_p2, -0.80, 0.80)
 							m2_lp = clampf(atan2((player_pos.y + 1.56) - m2_eye_y, horiz_p2), -0.26, 0.26)
-							has_pg2 = true
 				_m2_look_yaw = lerpf(_m2_look_yaw, m2_ly, gaze_alpha)
 				_m2_look_pitch = lerpf(_m2_look_pitch, m2_lp, gaze_alpha)
-				_pose_marshaller(_m2_rig, _m2_wave_blend, _anim_t + 0.85, base_blend, _m2_look_yaw, _m2_look_pitch, has_pg2)
-				_sync_crew_prop_visibility(_m2_rig, "idle", true)
+				HumanoidRigHelper.apply_pose(_m2_rig, m2_duty_act, _anim_t + 0.85, 0.0, base_blend, 0.0, _m2_look_yaw, _m2_look_pitch, 0.0, 0.46, pose_dt)
+				_sync_crew_prop_visibility(_m2_rig, m2_duty_act, true)
 
 	# 3. ARFF Firefighter (patrols beside ARFF 6x6 Crash Tender or stands alert facing RWY 09/27)
 	if _arff_ff_node != null and (vis_ff or force) and not _arff_ff_rig.is_empty():
@@ -935,7 +865,7 @@ func _update_airfield_ground_crew(dt: float, force: bool) -> void:
 
 		_ff_look_yaw = lerpf(_ff_look_yaw, ff_ly, gaze_alpha)
 		_ff_look_pitch = lerpf(_ff_look_pitch, ff_lp, gaze_alpha)
-		HumanoidRigHelper.apply_pose(_arff_ff_rig, ff_act, ff_pose_t, ff_move_ratio, base_blend, 0.0, _ff_look_yaw, _ff_look_pitch)
+		HumanoidRigHelper.apply_pose(_arff_ff_rig, ff_act, ff_pose_t, ff_move_ratio, base_blend, 0.0, _ff_look_yaw, _ff_look_pitch, 0.0, 0.46, pose_dt)
 		_sync_crew_prop_visibility(_arff_ff_rig, ff_act, false)
 
 
@@ -978,57 +908,6 @@ static func _is_in_photo_cone(
 	var inv_d := 1.0 / sqrt(d2)
 	var vdot := (dx * cam_fwd.x + dy * cam_fwd.y + dz * cam_fwd.z) * inv_d
 	return vdot > CREW_PHOTO_MIN_DOT
-
-
-static func _pose_marshaller(
-	rig: Dictionary,
-	wave_blend: float,
-	t: float,
-	base_blend: float,
-	look_yaw: float = 0.0,
-	look_pitch: float = 0.0,
-	has_gaze_target: bool = false
-) -> void:
-	HumanoidRigHelper.apply_pose(rig, "idle", t, 0.0, base_blend, 0.0, look_yaw, look_pitch)
-	var skel: Skeleton3D = rig["skeleton"]
-	var bone_ids: PackedInt32Array = rig["bone_ids"]
-	var rest_rots: Array[Quaternion] = rig["rest_rots"]
-
-	var idle_b := sin(t * 2.15) * 0.025
-	var wave_cyc := 0.5 + 0.5 * sin(t * 5.4)
-	var w_sin := sin(t * 5.4)
-
-	# Standby ready posture (holding glowing wands at waist/chest height) -> Overhead dual-arm ICAO marshalling wave
-	var arm_r := Vector3(0.30 + idle_b, 0.0, -0.16).lerp(Vector3(2.28 + wave_cyc * 0.24, 0.10, -0.64 + wave_cyc * 0.26), wave_blend)
-	var fore_r := Vector3(0.74 - idle_b, 0.0, 0.06).lerp(Vector3(0.38 + wave_cyc * 0.76, 0.0, 0.24 + wave_cyc * 0.36), wave_blend)
-	var hand_r := Vector3(0.06, 0.0, 0.0).lerp(Vector3(0.08, 0.0, 0.16 * w_sin), wave_blend)
-
-	var arm_l := Vector3(0.30 - idle_b, 0.0, 0.16).lerp(Vector3(2.28 + wave_cyc * 0.24, -0.10, 0.64 - wave_cyc * 0.26), wave_blend)
-	var fore_l := Vector3(0.74 + idle_b, 0.0, -0.06).lerp(Vector3(0.38 + wave_cyc * 0.76, 0.0, -0.24 - wave_cyc * 0.36), wave_blend)
-	var hand_l := Vector3(0.06, 0.0, 0.0).lerp(Vector3(0.08, 0.0, -0.16 * w_sin), wave_blend)
-
-	_pose_bone_direct(skel, bone_ids, rest_rots, HumanoidRigHelper.BoneSlot.UPPER_ARM_R, arm_r)
-	_pose_bone_direct(skel, bone_ids, rest_rots, HumanoidRigHelper.BoneSlot.FOREARM_R, fore_r)
-	_pose_bone_direct(skel, bone_ids, rest_rots, HumanoidRigHelper.BoneSlot.HAND_R, hand_r)
-	_pose_bone_direct(skel, bone_ids, rest_rots, HumanoidRigHelper.BoneSlot.UPPER_ARM_L, arm_l)
-	_pose_bone_direct(skel, bone_ids, rest_rots, HumanoidRigHelper.BoneSlot.FOREARM_L, fore_l)
-	_pose_bone_direct(skel, bone_ids, rest_rots, HumanoidRigHelper.BoneSlot.HAND_L, hand_l)
-	if wave_blend > 0.05 and not has_gaze_target:
-		var head_look := Vector3(0.12 * wave_blend, sin(t * 1.1) * 0.08, 0.0)
-		_pose_bone_direct(skel, bone_ids, rest_rots, HumanoidRigHelper.BoneSlot.HEAD, head_look)
-
-
-static func _pose_bone_direct(
-	skel: Skeleton3D,
-	bone_ids: PackedInt32Array,
-	rest_rots: Array[Quaternion],
-	slot: int,
-	euler: Vector3
-) -> void:
-	var idx: int = bone_ids[slot]
-	if idx < 0:
-		return
-	skel.set_bone_pose_rotation(idx, rest_rots[slot] * Quaternion.from_euler(euler))
 
 
 # ==============================================================================
@@ -1097,17 +976,6 @@ func _init_materials() -> void:
 	_m_gpu2_beacon.emission = Color(1.0, 0.66, 0.08)
 	_m_gpu2_beacon.emission_energy_multiplier = 0.30
 	_m_gpu2_beacon.roughness = 0.28
-
-	# Unshaded HDR vertex-colored marshalling wand materials (Stand 1 & Stand 2, 0 dynamic lights!)
-	_m_wand_s1 = StandardMaterial3D.new()
-	_m_wand_s1.vertex_color_use_as_albedo = true
-	_m_wand_s1.albedo_color = Color(1.45, 1.45, 1.45)
-	_m_wand_s1.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-
-	_m_wand_s2 = StandardMaterial3D.new()
-	_m_wand_s2.vertex_color_use_as_albedo = true
-	_m_wand_s2.albedo_color = Color(1.45, 1.45, 1.45)
-	_m_wand_s2.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 
 	# ONE shared 1024x512 RGBA8 Vietnamese signage atlas
 	_sign_atlas_tex = _generate_signage_atlas_texture()
@@ -1280,12 +1148,12 @@ func _build_air_terminal_and_forecourt(
 		_add_vc_framed_window(st_vc, Vector3(57.98, base_y + 2.75, wz_w), -PI * 0.5, 2.60, 2.40, c_mullion, c_glass_dark)
 
 	# Main Air Terminal Signboards (Tile 1 of shared 1024x512 atlas!) on BOTH South & North fascias
-	# South fascia above entrance canopy (facing +Z toward Landside Forecourt & Passenger Gate)
-	_st_box(st_vc, Vector3(door_x, base_y + 5.20, south_z + 0.08), Vector3(11.80, 1.88, 0.12), c_navy)
-	_add_atlas_sign_quad(st_signs, Vector3(door_x, base_y + 5.20, south_z + 0.16), Vector2(11.50, 1.72), 0.0, 0, 0, 1024, 160)
-	# North airside fascia overlooking Stand 1 (facing -Z toward Apron & Runway 09/27)
-	_st_box(st_vc, Vector3(71.2, base_y + 5.82, -275.08), Vector3(11.80, 1.88, 0.12), c_navy)
-	_add_atlas_sign_quad(st_signs, Vector3(71.2, base_y + 5.82, -275.16), Vector2(11.50, 1.72), PI, 0, 0, 1024, 160)
+	# South fascia: Y[4.08..5.96] cleanly above canopy (3.94)/windows (4.05) & below wall top (6.10)/struts/gull-wing soffit (6.39)!
+	_st_box(st_vc, Vector3(door_x, base_y + 5.02, south_z + 0.06), Vector3(11.80, 1.88, 0.12), c_navy)
+	_add_atlas_sign_quad(st_signs, Vector3(door_x, base_y + 5.02, south_z + 0.14), Vector2(11.50, 1.72), 0.0, 0, 0, 1024, 160)
+	# North airside fascia overlooking Stand 1: Y[4.52..6.40] cleanly below gull-wing soffit dip (6.53) & 18cm ahead of roof struts!
+	_st_box(st_vc, Vector3(71.2, base_y + 5.46, -275.14), Vector3(11.80, 1.88, 0.12), c_navy)
+	_add_atlas_sign_quad(st_signs, Vector3(71.2, base_y + 5.46, -275.22), Vector2(11.50, 1.72), PI, 0, 0, 1024, 160)
 
 	# Combined solid collider & conservative hardware occluder for Air Terminal main mass (X[58..94], Z[-275..-261])
 	_add_box_collider(Vector3(cx, base_y + 3.75, cz), Vector3(36.0, 7.50, 14.0))
@@ -1352,8 +1220,8 @@ func _build_air_terminal_and_forecourt(
 		_st_cyl(st_vc, Vector3(64.5, FORECOURT_Y + 0.44, bz_f), 0.08, 0.09, 0.88, c_silver, 8)
 		_st_cyl(st_vc, Vector3(87.5, FORECOURT_Y + 0.44, bz_f), 0.08, 0.09, 0.88, c_silver, 8)
 
-	# Forecourt directional signboard totem at East side of walkway (81.4, 2.48, -245.0 -> clear of walkway & Jeep!)
-	_st_cyl(st_vc, Vector3(81.6, FORECOURT_Y + 1.30, -245.2), 0.07, 0.08, 2.60, c_navy, 8)
+	# Forecourt directional signboard totem at East side of walkway (post stops flush at sign box bottom 1.52 -> 0mm pole slice!)
+	_st_cyl(st_vc, Vector3(81.6, FORECOURT_Y + 0.76, -245.2), 0.07, 0.08, 1.52, c_navy, 8)
 	_st_box(st_vc, Vector3(81.6, FORECOURT_Y + 2.15, -245.2), Vector3(2.16, 1.26, 0.10), c_navy)
 	_add_atlas_sign_quad(st_signs, Vector3(81.6, FORECOURT_Y + 2.15, -245.13), Vector2(2.04, 1.14), 0.0, 784, 344, 240, 168)
 
@@ -1438,14 +1306,16 @@ func _build_terminal_gull_wing_roof(
 	bot_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_static_root.add_child(bot_mi)
 
-	# Exposed coastal architectural steel roof struts linking wall top (6.1m) up to curved gull-wing soffit
+	# Exposed coastal architectural steel roof struts set cleanly atop North spandrel (Z=-274.78) & South wall (Z=-261.22),
+	# strictly behind both signboard faces (>=12cm South, >=18cm North -> 0mm penetration through either signboard!)
 	for si in range(7):
 		var uf := float(si) / 6.0
 		var sx := cx + lerpf(-16.5, 16.5, uf)
 		var ry := _gull_wing_y(lerpf(0.06, 0.94, uf))
-		var strut_h := maxf(ry - 5.90, 0.35)
-		_st_box(st_vc, Vector3(sx, base_y + 5.95 + strut_h * 0.5, cz - 7.10), Vector3(0.22, strut_h + 0.32, 0.24), c_strut)
-		_st_box(st_vc, Vector3(sx, base_y + 5.95 + strut_h * 0.5, cz + 7.10), Vector3(0.22, strut_h, 0.24), c_strut)
+		var strut_h_n := maxf((ry + 0.08) - 6.08, 0.35)
+		var strut_h_s := maxf((ry - 0.22) - 6.06, 0.28)
+		_st_box(st_vc, Vector3(sx, base_y + 6.08 + strut_h_n * 0.5, cz - 6.78), Vector3(0.22, strut_h_n, 0.24), c_strut)
+		_st_box(st_vc, Vector3(sx, base_y + 6.06 + strut_h_s * 0.5, cz + 6.78), Vector3(0.22, strut_h_s, 0.24), c_strut)
 
 
 static func _gull_wing_y(u: float) -> float:
@@ -2129,8 +1999,8 @@ func _build_gse_park_and_service_cluster(
 		_st_box(st_vc, Vector3(bay_x, base_y + 0.11, -267.6), Vector3(2.80, 0.22, 0.28), c_black)
 		_st_box(st_vc, Vector3(bay_x, base_y + 0.23, -267.6), Vector3(2.60, 0.04, 0.24), c_yellow)
 
-	# GSE Park Directional Signboard Post at SE corner of P4a (-43.2, 2.52, -267.2, Tile 6!)
-	_st_cyl(st_vc, Vector3(-43.2, base_y + 1.30, -267.2), 0.07, 0.08, 2.60, c_navy, 8)
+	# GSE Park Directional Signboard Post at SE corner of P4a (post stops flush at sign box bottom 1.52 -> 0mm pole slice!)
+	_st_cyl(st_vc, Vector3(-43.2, base_y + 0.76, -267.2), 0.07, 0.08, 1.52, c_navy, 8)
 	_st_box(st_vc, Vector3(-43.2, base_y + 2.18, -267.2), Vector3(2.20, 1.32, 0.10), c_navy)
 	_add_atlas_sign_quad(st_signs, Vector3(-43.2, base_y + 2.18, -267.13), Vector2(2.08, 1.20), 0.0, 784, 344, 240, 168)
 

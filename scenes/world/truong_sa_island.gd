@@ -908,7 +908,7 @@ func _build_central_landmarks() -> void:
 	WorldBuilderUtils.add_framed_doorway(gh, Vector3(10.0, 0.0, 0.0), PI * 0.5, 2.3, 2.65, true, "wood", false, true, 0.56)
 	WorldBuilderUtils.add_balcony(gh, Vector3(10.0, 4.15, 0.0), PI * 0.5, 6.2, 1.35, true, 4.05)
 	WorldBuilderUtils.add_framed_doorway(gh, Vector3(10.0, 4.26, 0.0), PI * 0.5, 1.85, 2.18, true, "glass", false, false)
-	WorldBuilderUtils.add_framed_sign(gh, Vector3(10.05, 7.36, 0.0), Vector2(5.2, 1.30), "signs/sign_guest_house.png", PI * 0.5, m_gold)
+	WorldBuilderUtils.add_framed_sign(gh, Vector3(10.01, 7.28, 0.0), Vector2(4.2, 1.05), "signs/sign_guest_house.png", PI * 0.5, m_gold)
 	# Recessed shuttered windows on ALL 4 facades
 	for wz in [-4.2, 4.2]:
 		WorldBuilderUtils.add_recessed_window(gh, Vector3( 10.0, 2.25, wz),  PI * 0.5, 1.65, 1.45, true, false)
@@ -1036,8 +1036,8 @@ func _build_central_landmarks() -> void:
 	_add_pagoda_round_window(pag, Vector3(hall_cx + 6.92, 3.1, hall_cz + 1.8),  PI * 0.5, 0.85, m_wood, m_gold, m_win)
 	_add_pagoda_round_window(pag, Vector3(hall_cx - 3.4, 3.1, hall_cz - 4.92), PI, 0.85, m_wood, m_gold, m_win)
 	_add_pagoda_round_window(pag, Vector3(hall_cx + 3.4, 3.1, hall_cz - 4.92), PI, 0.85, m_wood, m_gold, m_win)
-	# Sacred Chùa Trường Sa Lớn horizontal lacquer plaque hung beneath front eaves
-	WorldBuilderUtils.add_framed_sign(pag, Vector3(hall_cx, 4.62, front_col_z + 0.14), Vector2(4.4, 1.10), "signs/sign_pagoda.png", 0.0, m_gold)
+	# Sacred Chùa Trường Sa Lớn horizontal lacquer plaque proudly forward of central column & cleanly below capitals/roof soffit
+	WorldBuilderUtils.add_framed_sign(pag, Vector3(hall_cx, 4.40, front_col_z + 0.28), Vector2(4.4, 1.10), "signs/sign_pagoda.png", 0.0, m_gold)
 	# 2-Tier Curved Vietnamese Pagoda Roof ("mai dao cong")!
 	WorldBuilderUtils.add_curved_pagoda_roof(pag, Vector3(hall_cx, 5.25, hall_cz), 14.4, 10.6, 1.85, m_pagoda, 1.85, 0.85, true, false)
 	# Clerestory lantern story ("co diem") between lower & upper curved roof tiers
@@ -2972,8 +2972,9 @@ func _build_command_hq_courtyard_and_gate(
 		WorldBuilderUtils.add_box(gate_root, Vector3(px, 2.52, 0.0), Vector3(0.68, 3.36, 0.72), m_white, true, true, "HQGatePillarShaft")
 		WorldBuilderUtils.add_box(gate_root, Vector3(px, 4.24, 0.0), Vector3(0.78, 0.16, 0.84), m_red, false, false)
 		WorldBuilderUtils.add_box(gate_root, Vector3(px, 4.38, 0.0), Vector3(0.84, 0.12, 0.90), m_gold, false, false)
-		# Ceremonial lantern urn crowning each gate pillar (emissive only, 0 dynamic lights!)
-		WorldBuilderUtils.add_box(gate_root, Vector3(px, 4.62, 0.0), Vector3(0.56, 0.36, 0.56), m_white, false, false)
+		# Ceremonial lantern urn & emissive globe crowning gate pillar cleanly atop arch roof cap (Y = 5.25m, 0 dynamic lights!)
+		WorldBuilderUtils.add_box(gate_root, Vector3(px, 5.43, 0.0), Vector3(0.56, 0.36, 0.56), m_white, false, false)
+		WorldBuilderUtils.add_cylinder(gate_root, Vector3(px, 5.67, 0.0), 0.09, 0.13, 0.12, m_fence_iron, false, false, 8)
 		var g_orb := MeshInstance3D.new()
 		var g_sm := SphereMesh.new()
 		g_sm.radius = 0.21
@@ -2982,7 +2983,7 @@ func _build_command_hq_courtyard_and_gate(
 		g_sm.rings = 6
 		g_sm.material = _night_uplight_mat
 		g_orb.mesh = g_sm
-		g_orb.position = Vector3(px, 5.02, 0.0)
+		g_orb.position = Vector3(px, 5.92, 0.0)
 		g_orb.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		gate_root.add_child(g_orb)
 

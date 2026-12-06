@@ -353,6 +353,8 @@ func _build_steel_frame_and_drainage() -> void:
 	# Clerestory side horizontal wind-louvre rails
 	for side: float in [-1.0, 1.0]:
 		_st_box_vc(st, Vector3(side * 2.05, 5.04, 0.0), Vector3(0.06, 0.05, 14.2), c_steel)
+	# Overhead steel hanger purlin spanning truss bays Z = 2.25..6.75 at Y = 4.10m to support Stall 7 beverage signboard rods
+	_st_box_vc(st, Vector3(4.64, 4.10, 4.50), Vector3(0.07, 0.08, 4.50), c_steel_dk)
 
 	# Structural steel support for South Veranda Rain Canopy (0 extra DC: tied into South columns, truss & grounded corner posts!)
 	_st_box_vc(st, Vector3(0.0, 3.67, 6.75), Vector3(17.5, 0.12, 0.12), c_steel) # Full-span ledger beam into SW/SE columns
@@ -390,13 +392,16 @@ func _build_steel_frame_and_drainage() -> void:
 	_st_box_vc(st, Vector3(0.0, 4.40, -7.02), Vector3(6.32, 0.10, 0.30), c_arch_gold)
 	_st_box_vc(st, Vector3(0.0, 2.96, -7.02), Vector3(6.28, 0.09, 0.28), c_arch_gold)
 
-	# Festive colorful triangular market pennant flags along North & South eaves (authentic island town charm!)
+	# Festive colorful market pennant flags along North veranda evenly spanning both wings + continuous string line!
 	var pen_cols: Array[Color] = [
 		Color(0.84, 0.18, 0.16), Color(0.94, 0.76, 0.18),
 		Color(0.18, 0.56, 0.78), Color(0.24, 0.66, 0.34),
 	]
+	for side_s: float in [-1.0, 1.0]:
+		_st_box_vc(st, Vector3(side_s * 5.915, 4.07, -7.02), Vector3(5.67, 0.022, 0.022), c_steel_dk)
+		_st_box_vc(st, Vector3(side_s * 8.75, 4.115, -7.02), Vector3(0.022, 0.09, 0.022), c_steel_dk)
 	for pi in range(10):
-		var px_f := lerpf(-8.0, -3.6, float(pi) / 9.0) if pi < 5 else lerpf(3.6, 8.0, float(pi - 5) / 4.0)
+		var px_f := lerpf(-8.0, -3.6, float(pi) / 4.0) if pi < 5 else lerpf(3.6, 8.0, float(pi - 5) / 4.0)
 		var pc := pen_cols[pi % pen_cols.size()]
 		_st_box_vc(st, Vector3(px_f, 3.94, -7.02), Vector3(0.34, 0.26, 0.03), pc)
 
@@ -582,8 +587,10 @@ func _build_stalls_counters_and_glass() -> void:
 			_st_box_vc(st, Vector3(gx, 1.29, gz), Vector3(0.035, 0.80, 0.035), c_alum)
 	_st_box_vc(st, Vector3(5.03, 1.69, 4.45), Vector3(0.82, 0.04, 1.24), c_alum)
 	_st_box_vc(st, Vector3(5.03, 1.28, 4.45), Vector3(0.76, 0.03, 1.18), c_alum) # mid shelf inside glass cabinet
-	# Overhead blue/gold beverage sign frame facing aisle & South veranda
+	# Overhead blue/gold beverage sign frame facing aisle + 2 vertical suspension rods up into roof truss beam (Y = 2.63..4.10m)
 	_st_box_vc(st, Vector3(4.64, 2.35, 4.80), Vector3(0.07, 0.56, 1.56), c_alum)
+	for rz_s: float in [4.22, 5.38]:
+		_st_box_vc(st, Vector3(4.64, 3.365, rz_s), Vector3(0.032, 1.47, 0.032), c_steel)
 
 	var cnt_mat := _make_vc_matte_mat(0.76, 0.06, 0.22)
 	var mesh := st.commit()

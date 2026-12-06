@@ -1297,24 +1297,25 @@ func _build_bicycle_mesh() -> ArrayMesh:
 	var c_seat := Color(0.18, 0.16, 0.15)
 	var c_basket := Color(0.76, 0.72, 0.64)
 
+	var y_off := Vector3(0.0, -0.009, 0.0) # Exact tire-to-ground contact at Y = 0.000m (0.311 - 0.312*cos(0.08) = 0.000)
 	var tire_fn := func(_a: float) -> Color: return c_tire
-	_st_add_torus(st, Vector3(0.0, 0.32,  0.54), 0.28, 0.032, tire_fn, 14, 6, Vector3(0.0, 0.0, PI * 0.5 + 0.08))
-	_st_add_torus(st, Vector3(0.0, 0.32, -0.54), 0.28, 0.032, tire_fn, 14, 6, Vector3(0.0, 0.0, PI * 0.5 + 0.08))
-	_st_add_cyl(st, Vector3(0.0, 0.32,  0.54), 0.04, 0.04, 0.09, c_chrome, 6, Vector3(0.0, 0.0, PI * 0.5 + 0.08))
-	_st_add_cyl(st, Vector3(0.0, 0.32, -0.54), 0.04, 0.04, 0.09, c_chrome, 6, Vector3(0.0, 0.0, PI * 0.5 + 0.08))
+	_st_add_torus(st, Vector3(0.0, 0.32,  0.54) + y_off, 0.28, 0.032, tire_fn, 14, 6, Vector3(0.0, 0.0, PI * 0.5 + 0.08))
+	_st_add_torus(st, Vector3(0.0, 0.32, -0.54) + y_off, 0.28, 0.032, tire_fn, 14, 6, Vector3(0.0, 0.0, PI * 0.5 + 0.08))
+	_st_add_cyl(st, Vector3(0.0, 0.32,  0.54) + y_off, 0.04, 0.04, 0.09, c_chrome, 6, Vector3(0.0, 0.0, PI * 0.5 + 0.08))
+	_st_add_cyl(st, Vector3(0.0, 0.32, -0.54) + y_off, 0.04, 0.04, 0.09, c_chrome, 6, Vector3(0.0, 0.0, PI * 0.5 + 0.08))
 
 	# Step-through / diamond frame tubes
-	_st_add_cyl(st, Vector3(-0.02, 0.56, 0.38), 0.022, 0.022, 0.68, c_frame, 6, Vector3(-0.28, 0.0, 0.08))
-	_st_add_cyl(st, Vector3(-0.02, 0.52, -0.10), 0.022, 0.022, 0.54, c_frame, 6, Vector3(0.24, 0.0, 0.08))
-	_st_add_cyl(st, Vector3(-0.01, 0.44, 0.14), 0.022, 0.022, 0.56, c_frame, 6, Vector3(1.12, 0.0, 0.08))
-	_st_add_cyl(st, Vector3(-0.01, 0.38, -0.32), 0.016, 0.016, 0.48, c_frame, 6, Vector3(1.42, 0.0, 0.08))
-	_st_add_cyl(st, Vector3(-0.02, 0.54, -0.34), 0.016, 0.016, 0.52, c_frame, 6, Vector3(0.84, 0.0, 0.08))
+	_st_add_cyl(st, Vector3(-0.02, 0.56, 0.38) + y_off, 0.022, 0.022, 0.68, c_frame, 6, Vector3(-0.28, 0.0, 0.08))
+	_st_add_cyl(st, Vector3(-0.02, 0.52, -0.10) + y_off, 0.022, 0.022, 0.54, c_frame, 6, Vector3(0.24, 0.0, 0.08))
+	_st_add_cyl(st, Vector3(-0.01, 0.44, 0.14) + y_off, 0.022, 0.022, 0.56, c_frame, 6, Vector3(1.12, 0.0, 0.08))
+	_st_add_cyl(st, Vector3(-0.01, 0.38, -0.32) + y_off, 0.016, 0.016, 0.48, c_frame, 6, Vector3(1.42, 0.0, 0.08))
+	_st_add_cyl(st, Vector3(-0.02, 0.54, -0.34) + y_off, 0.016, 0.016, 0.52, c_frame, 6, Vector3(0.84, 0.0, 0.08))
 
 	# Handlebars, front basket, saddle & rear luggage rack
-	_st_add_cyl(st, Vector3(-0.04, 0.94, 0.28), 0.016, 0.016, 0.56, c_chrome, 6, Vector3(0.0, 0.0, PI * 0.5 + 0.08))
-	_st_add_box(st, Vector3(-0.04, 0.80, 0.50), Vector3(0.30, 0.22, 0.22), c_basket, Vector3(0.0, 0.0, 0.08))
-	_st_add_box(st, Vector3(-0.03, 0.82, -0.18), Vector3(0.16, 0.07, 0.26), c_seat, Vector3(0.0, 0.0, 0.08))
-	_st_add_box(st, Vector3(-0.02, 0.67, -0.54), Vector3(0.18, 0.03, 0.36), c_chrome, Vector3(0.0, 0.0, 0.08))
+	_st_add_cyl(st, Vector3(-0.04, 0.94, 0.28) + y_off, 0.016, 0.016, 0.56, c_chrome, 6, Vector3(0.0, 0.0, PI * 0.5 + 0.08))
+	_st_add_box(st, Vector3(-0.04, 0.80, 0.50) + y_off, Vector3(0.30, 0.22, 0.22), c_basket, Vector3(0.0, 0.0, 0.08))
+	_st_add_box(st, Vector3(-0.03, 0.82, -0.18) + y_off, Vector3(0.16, 0.07, 0.26), c_seat, Vector3(0.0, 0.0, 0.08))
+	_st_add_box(st, Vector3(-0.02, 0.67, -0.54) + y_off, Vector3(0.18, 0.03, 0.36), c_chrome, Vector3(0.0, 0.0, 0.08))
 
 	var m := st.commit()
 	m.surface_set_material(0, _make_vertex_color_mat(0.36, 0.28))

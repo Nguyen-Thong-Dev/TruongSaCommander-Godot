@@ -982,11 +982,11 @@ func _build_zone1_living_room_and_veranda() -> void:
 	InteriorVisualUtils.add_box(living, Vector3(tv_x, 0.58, tv_z), Vector3(1.68, 0.05, 0.48), _m_floor_wood, false, false)
 	for dx_t: float in [-0.52, 0.0, 0.52]:
 		InteriorVisualUtils.add_box(living, Vector3(tv_x + dx_t, 0.34, tv_z + 0.23), Vector3(0.14, 0.03, 0.03), _m_gold, false, false)
-	# TV stand neck & slim bezel
-	InteriorVisualUtils.add_box(living, Vector3(tv_x, 0.68, tv_z), Vector3(0.44, 0.04, 0.22), _m_granite, false, false)
-	InteriorVisualUtils.add_box(living, Vector3(tv_x, 0.78, tv_z), Vector3(0.14, 0.20, 0.08), _m_granite, false, false)
-	InteriorVisualUtils.add_box(living, Vector3(tv_x, 1.22, tv_z), Vector3(1.48, 0.88, 0.06), _m_granite, false, false)
-	_build_vtv1_tv_screen(living, Vector3(tv_x, 1.22, tv_z + 0.04), Vector2(1.40, 0.80))
+	# TV stand base flush on console top (Y=0.605), neck & slim bezel lowered uniformly by -0.055m
+	InteriorVisualUtils.add_box(living, Vector3(tv_x, 0.625, tv_z), Vector3(0.44, 0.04, 0.22), _m_granite, false, false)
+	InteriorVisualUtils.add_box(living, Vector3(tv_x, 0.725, tv_z), Vector3(0.14, 0.20, 0.08), _m_granite, false, false)
+	InteriorVisualUtils.add_box(living, Vector3(tv_x, 1.165, tv_z), Vector3(1.48, 0.88, 0.06), _m_granite, false, false)
+	_build_vtv1_tv_screen(living, Vector3(tv_x, 1.165, tv_z + 0.04), Vector2(1.40, 0.80))
 
 	# Trophy Cabinet ("Tu Ky Vat Thu Truong") against Master South Wall (X=+4.25, Z=+0.38, facing South +Z)
 	_build_trophy_cabinet(living, Vector3(4.25, 0.0, 0.38))
@@ -1729,8 +1729,13 @@ func _build_zone6_bathroom_and_laundry() -> void:
 	InteriorVisualUtils.add_box(bath, Vector3(1.82, 1.16, -5.85), Vector3(1.92, 2.14, 0.04), _m_glass_clear, true, false, "ShowerGlassS")
 	InteriorVisualUtils.add_box(bath, Vector3(0.86, 1.16, -7.22), Vector3(0.04, 2.14, 1.12), _m_glass_clear, true, false, "ShowerGlassW")
 	InteriorVisualUtils.add_box(bath, Vector3(1.82, 2.24, -5.85), Vector3(1.96, 0.05, 0.06), _m_steel, false, false)
-	# Chrome rainfall shower column & head on East shower wall
-	InteriorVisualUtils.add_cyl(bath, Vector3(2.74, 1.56, -6.82), 0.018, 0.018, 1.35, _m_steel, false, false, 8)
+	# Chrome rainfall shower column, wall-mount brackets, horizontal chrome arm & overhead head on East shower wall
+	InteriorVisualUtils.add_cyl(bath, Vector3(2.74, 1.572, -6.82), 0.018, 0.018, 1.375, _m_steel, false, false, 8)
+	var shower_arm: Node3D = InteriorVisualUtils.add_cyl(bath, Vector3(2.61, 2.245, -6.82), 0.016, 0.016, 0.28, _m_steel, false, false, 8)
+	shower_arm.rotation.z = PI * 0.5
+	for br_y: float in [0.92, 1.78]:
+		var wall_br: Node3D = InteriorVisualUtils.add_cyl(bath, Vector3(2.79, br_y, -6.82), 0.016, 0.016, 0.12, _m_steel, false, false, 8)
+		wall_br.rotation.z = PI * 0.5
 	InteriorVisualUtils.add_cyl(bath, Vector3(2.48, 2.22, -6.82), 0.14, 0.12, 0.04, _m_steel, false, false, 12)
 
 	# Front-Loading Washing Machine & Laundry Shelf in SE Bathroom corner (+2.24, 0.0, -3.95)
@@ -1739,11 +1744,13 @@ func _build_zone6_bathroom_and_laundry() -> void:
 	drum.rotation.z = PI * 0.5
 	var rim := InteriorVisualUtils.add_cyl(bath, Vector3(1.87, 0.44, -3.95), 0.26, 0.26, 0.03, _m_steel, false, false, 14)
 	rim.rotation.z = PI * 0.5
-	# Laundry basket on top + detergent shelf
+	# Laundry basket on top + detergent shelf flush against East tile wall (X_max = 2.84, center X = 2.68) with wall brackets
 	InteriorVisualUtils.add_box(bath, Vector3(2.24, 1.04, -3.95), Vector3(0.46, 0.26, 0.42), _m_cushion_cream, false, false)
-	InteriorVisualUtils.add_box(bath, Vector3(2.54, 1.62, -3.95), Vector3(0.32, 0.04, 0.96), _m_floor_wood, false, false)
-	InteriorVisualUtils.add_cyl(bath, Vector3(2.54, 1.76, -3.72), 0.065, 0.075, 0.24, _m_sofa_fabric, false, false, 8)
-	InteriorVisualUtils.add_cyl(bath, Vector3(2.54, 1.75, -4.16), 0.06, 0.07, 0.22, _m_cushion_gold, false, false, 8)
+	InteriorVisualUtils.add_box(bath, Vector3(2.68, 1.62, -3.95), Vector3(0.32, 0.04, 0.96), _m_floor_wood, false, false)
+	for br_z: float in [-4.25, -3.65]:
+		InteriorVisualUtils.add_box(bath, Vector3(2.73, 1.54, br_z), Vector3(0.22, 0.12, 0.03), _m_steel, false, false)
+	InteriorVisualUtils.add_cyl(bath, Vector3(2.68, 1.76, -3.72), 0.065, 0.075, 0.24, _m_sofa_fabric, false, false, 8)
+	InteriorVisualUtils.add_cyl(bath, Vector3(2.68, 1.75, -4.16), 0.06, 0.07, 0.22, _m_cushion_gold, false, false, 8)
 
 	# Porcelain Toilet tucked in NW Bathroom corner (-0.65, 0.0, -7.25)
 	InteriorVisualUtils.add_box(bath, Vector3(-0.65, 0.56, -7.62), Vector3(0.44, 0.62, 0.22), _m_white, true, false, "BathToilet")

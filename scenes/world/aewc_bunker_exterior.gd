@@ -603,9 +603,9 @@ func _build_south_portal_blast_door_and_walkway(
 	portal_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 	_static_root.add_child(portal_mi)
 
-	# Stepped South wing-walls extending slightly beside walkway mouth (X = -23.6 & -16.4, Z[-365.4..-364.5])
-	WorldBuilderUtils.add_box(_static_root, Vector3(-23.60, 3.25, -364.95), Vector3(1.16, 1.70, 0.90), m_conc_dark, false, true)
-	WorldBuilderUtils.add_box(_static_root, Vector3(-16.40, 3.25, -364.95), Vector3(1.16, 1.70, 0.90), m_conc_dark, false, true)
+	# Stepped South wing-walls extending slightly beside walkway mouth (X = -23.6 & -16.4, Z[-365.4..-364.7], clear of gate posts at Z=-364.20!)
+	WorldBuilderUtils.add_box(_static_root, Vector3(-23.60, 3.25, -365.05), Vector3(1.16, 1.70, 0.70), m_conc_dark, false, true)
+	WorldBuilderUtils.add_box(_static_root, Vector3(-16.40, 3.25, -365.05), Vector3(1.16, 1.70, 0.70), m_conc_dark, false, true)
 
 	# Monumental Overhead Concrete Blast Portal Lintel & Brow (Y = 6.00..7.45, Z[-372.0..-365.25])
 	WorldBuilderUtils.add_box(_static_root, Vector3(CX, 6.72, -368.62), Vector3(8.90, 1.44, 6.76), m_conc, false, true)
@@ -623,14 +623,14 @@ func _build_south_portal_blast_door_and_walkway(
 	_st_box(st_emit, Vector3(CX, 5.94, -367.02), Vector3(4.20, 0.05, 0.22), c_glow_cool)
 
 	# ---- B. Military Signage Plaque on South Concrete Portal Lintel (1024x256 RGBA8, vis_end=220m) ----
-	# Gold metallic bezel frame recessed cleanly on portal lintel face (Z = -365.24)
-	WorldBuilderUtils.add_box(_static_root, Vector3(CX, 6.72, -365.20), Vector3(8.04, 1.44, 0.12), m_gold, false, false)
-	_add_full_sign_quad(st_sign, Vector3(CX, 6.72, -365.12), Vector2(7.84, 1.28), 0.0)
+	# Lowered -0.12m (Y = 6.60) so gold bezel (top 7.26) & beacons (top 7.33) sit cleanly clear below cornice overhang (7.36)!
+	WorldBuilderUtils.add_box(_static_root, Vector3(CX, 6.60, -365.20), Vector3(7.80, 1.32, 0.12), m_gold, false, false)
+	_add_full_sign_quad(st_sign, Vector3(CX, 6.60, -365.12), Vector2(7.60, 1.22), 0.0)
 
-	# Twin portal-brow red alert strobe lamps flanking the signboard (driven by _m_beacon_red)
+	# Twin portal-brow red alert strobe lamps flanking the signboard (lowered -0.12m -> Y_top = 7.33 < 7.36 overhang!)
 	for bx_s: float in [-24.15, -15.85]:
-		_st_box(st_vc, Vector3(bx_s, 7.22, -365.22), Vector3(0.28, 0.14, 0.24), c_gunmetal)
-		_st_cyl(st_beacon, Vector3(bx_s, 7.36, -365.22), 0.09, 0.11, 0.18, Color.WHITE, 8)
+		_st_box(st_vc, Vector3(bx_s, 7.10, -365.22), Vector3(0.28, 0.14, 0.24), c_gunmetal)
+		_st_cyl(st_beacon, Vector3(bx_s, 7.24, -365.22), 0.09, 0.11, 0.18, Color.WHITE, 8)
 
 	# ---- C. Monumental 1.2m-Thick Steel Blast Door (X[-22.0..-18.0], H=3.2m, flush face Z = -367.40) ----
 	# Solid rear concrete bulkhead wall sealing tunnel behind blast door (Z[-372.0..-368.55])
@@ -750,11 +750,12 @@ func _build_security_perimeter_and_guardhouse(st_vc: SurfaceTool, st_emit: Surfa
 	var c_white := Color(0.92, 0.93, 0.94)
 	var c_glow_warm := Color(1.0, 0.92, 0.72)
 
-	# ---- A. Flanking Security Gate Pillars at X = -23.55 & X = -16.45, Z = -365.20 ----
-	# Inner faces at X = -23.10 and X = -16.90 -> 6.2m wide clear passage!
+	# ---- A. Flanking Security Gate Pillars at X = -23.55 & X = -16.45, Z = -364.20 ----
+	# Positioned outward at Z = -364.20 (plinth back -364.68 -> clear of wing-walls -364.70 & A-frame flanks -365.25!)
+	# Inner faces at X = -23.07 and X = -16.93 -> 6.14m wide clear passage!
 	for side_p: float in [-1.0, 1.0]:
 		var px := CX + side_p * 3.55
-		var pz := -365.20
+		var pz := -364.20
 		WorldBuilderUtils.add_box(_static_root, Vector3(px, GROUND_Y + 0.36, pz), Vector3(0.96, 0.72, 0.96), m_granite, false, false)
 		WorldBuilderUtils.add_box(_static_root, Vector3(px, GROUND_Y + 1.56, pz), Vector3(0.78, 1.68, 0.78), m_white, false, true)
 		WorldBuilderUtils.add_box(_static_root, Vector3(px, GROUND_Y + 2.34, pz), Vector3(0.84, 0.14, 0.84), m_red, false, false)
@@ -763,17 +764,19 @@ func _build_security_perimeter_and_guardhouse(st_vc: SurfaceTool, st_emit: Surfa
 		_st_sphere(st_emit, Vector3(px, GROUND_Y + 2.74, pz), 0.18, c_glow_warm, 8, 5)
 		_add_box_collider(Vector3(px, GROUND_Y + 1.45, pz), Vector3(0.90, 2.90, 0.90))
 
-	# Raised open red-white steel security boom arm mounted on West gate pillar (angled 78 deg up -> 0 blockage!)
-	var boom_xf := Transform3D(Basis(Vector3.FORWARD, -1.36), Vector3(-23.02, GROUND_Y + 2.55, -365.20))
+	# Raised open red-white steel security boom arm seated on West gate pillar hinge bracket (78 deg above horizontal -> skyward!)
+	_st_box(st_vc, Vector3(-23.12, GROUND_Y + 1.15, -364.20), Vector3(0.18, 0.24, 0.22), c_olive)
+	var boom_xf := Transform3D(Basis(Vector3.BACK, -0.21), Vector3(-23.04, GROUND_Y + 1.15, -364.20))
+	_st_box_xf(st_vc, boom_xf * Transform3D(Basis.IDENTITY, Vector3(0.0, -0.12, 0.0)), Vector3(0.14, 0.24, 0.14), c_post)
 	for bi in range(6):
 		var col_b := c_red if (bi % 2 == 0) else c_white
-		_st_box_xf(st_vc, boom_xf * Transform3D(Basis.IDENTITY, Vector3(0.0, -1.10 + float(bi) * 0.44, 0.0)), Vector3(0.08, 0.44, 0.08), col_b)
+		_st_box_xf(st_vc, boom_xf * Transform3D(Basis.IDENTITY, Vector3(0.0, 0.24 + float(bi) * 0.48, 0.0)), Vector3(0.08, 0.48, 0.08), col_b)
 
-	# ---- B. Compact Reinforced Guardhouse / Sentry Box (East side: X[-16.0..-13.2], Z[-367.5..-365.1]) ----
-	# Strictly outside X[-23.5..-16.5] and strictly inside Z[-394..-365]!
-	var gh_x: float = -14.60
+	# ---- B. Compact Reinforced Guardhouse / Sentry Box (East side: X[-14.70..-11.90], Z[-367.48..-365.12]) ----
+	# Shifted +1.30m East from -14.60 to -13.30 -> plinth (-14.78) & West window (-14.76) completely clear East buttress (-14.80)!
+	var gh_x: float = -13.30
 	var gh_z: float = -366.30
-	WorldBuilderUtils.add_slab(_static_root, -16.15, -13.05, -367.65, -365.02, GROUND_Y + 0.10, 0.12, m_granite, false)
+	WorldBuilderUtils.add_slab(_static_root, -14.78, -11.82, -367.65, -365.02, GROUND_Y + 0.10, 0.12, m_granite, false)
 	WorldBuilderUtils.add_box(_static_root, Vector3(gh_x, GROUND_Y + 1.56, gh_z), Vector3(2.80, 2.92, 2.36), m_conc, false, true)
 	WorldBuilderUtils.add_box(_static_root, Vector3(gh_x, GROUND_Y + 0.42, gh_z), Vector3(2.90, 0.64, 2.46), m_conc_dark, false, false)
 	WorldBuilderUtils.add_box(_static_root, Vector3(gh_x, GROUND_Y + 2.86, gh_z), Vector3(2.92, 0.16, 2.48), m_red, false, false)
@@ -809,15 +812,15 @@ func _build_security_perimeter_and_guardhouse(st_vc: SurfaceTool, st_emit: Surfa
 	_append_barbed_wire_fence_run(st_vc, Vector3(fx1, GROUND_Y, fz0), Vector3(fx1, GROUND_Y, fz1), Vector3(1.0, 0.0, 0.0), c_post, c_wire)
 	# South-West fence run (Z = -365.2, X[-45.6..-23.95] -> clean 6.4m+ South opening X[-23.2..-16.8]!)
 	_append_barbed_wire_fence_run(st_vc, Vector3(-23.95, GROUND_Y, fz1), Vector3(fx0, GROUND_Y, fz1), Vector3(0.0, 0.0, 1.0), c_post, c_wire)
-	# South-East fence run (Z = -365.2, X[-13.1..+5.6] -> joins cleanly to East side of Guardhouse!)
-	_append_barbed_wire_fence_run(st_vc, Vector3(fx1, GROUND_Y, fz1), Vector3(-13.10, GROUND_Y, fz1), Vector3(0.0, 0.0, 1.0), c_post, c_wire)
+	# South-East fence run (Z = -365.2, X[-11.80..+5.6] -> joins cleanly to East side of shifted Guardhouse!)
+	_append_barbed_wire_fence_run(st_vc, Vector3(fx1, GROUND_Y, fz1), Vector3(-11.80, GROUND_Y, fz1), Vector3(0.0, 0.0, 1.0), c_post, c_wire)
 
 	# Combined fence perimeter colliders (strictly leaving South gate opening X[-23.2..-16.8] 100% open!)
 	_add_box_collider(Vector3((fx0 + fx1) * 0.5, GROUND_Y + 1.20, fz0), Vector3(fx1 - fx0, 2.40, 0.36))
 	_add_box_collider(Vector3(fx0, GROUND_Y + 1.20, (fz0 + fz1) * 0.5), Vector3(0.36, 2.40, fz1 - fz0))
 	_add_box_collider(Vector3(fx1, GROUND_Y + 1.20, (fz0 + fz1) * 0.5), Vector3(0.36, 2.40, fz1 - fz0))
 	_add_box_collider(Vector3((-45.6 + -23.95) * 0.5, GROUND_Y + 1.20, fz1), Vector3(21.65, 2.40, 0.36))
-	_add_box_collider(Vector3((-13.10 + 5.6) * 0.5, GROUND_Y + 1.20, fz1), Vector3(18.70, 2.40, 0.36))
+	_add_box_collider(Vector3((-11.80 + 5.6) * 0.5, GROUND_Y + 1.20, fz1), Vector3(17.40, 2.40, 0.36))
 
 
 func _append_barbed_wire_fence_run(
