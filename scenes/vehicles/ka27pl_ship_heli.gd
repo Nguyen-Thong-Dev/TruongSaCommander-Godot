@@ -265,27 +265,30 @@ func command_launch_or_land_flight() -> void:
 
 
 func command_launch_asw(target_xz: Vector2 = Vector2.INF) -> void:
-	_resolve_asw_target(target_xz)
-
 	match _state:
 		"hangar_stowed":
+			_resolve_asw_target(target_xz)
 			_auto_launch_after_spot = true
 			_auto_stow_after_landing = false
 			_set_state("taxi_out_to_pad")
 			heli_announcement.emit("[Ka-27PL] Mở cửa hầm trực thăng HQ-179! Đưa Ka-27PL ra sàn đáp chữ H xuất kích săn ngầm tới %s!" % _asw_target_label)
 		"taxi_out_to_pad":
+			_resolve_asw_target(target_xz)
 			_auto_launch_after_spot = true
 			_auto_stow_after_landing = false
 			heli_announcement.emit("[Ka-27PL] Đã nạp tọa độ tác chiến săn ngầm: %s — sẽ tự động cất cánh ngay khi vào sàn đáp!" % _asw_target_label)
 		"deck_spotted_ready":
+			_resolve_asw_target(target_xz)
 			_auto_launch_after_spot = false
 			_auto_stow_after_landing = false
 			_set_state("spool_up")
 			heli_announcement.emit("[Ka-27PL] Khởi động động cơ TV3-117 trên sàn đáp chữ H — chuẩn bị cất cánh săn ngầm tới %s!" % _asw_target_label)
 		"spool_up", "takeoff":
+			_resolve_asw_target(target_xz)
 			_auto_stow_after_landing = false
 			heli_announcement.emit("[Ka-27PL] Đã nạp tọa độ tác chiến săn ngầm: %s!" % _asw_target_label)
 		"asw_patrol":
+			_resolve_asw_target(target_xz)
 			_auto_stow_after_landing = false
 			_clear_asw_fx_immediate()
 			_init_patrol_angle_from_current_pos()
@@ -294,6 +297,7 @@ func command_launch_asw(target_xz: Vector2 = Vector2.INF) -> void:
 			_auto_stow_after_landing = false
 			heli_announcement.emit("[Ka-27PL] Đang thực hiện thả sonar / ngư lôi tại %s!" % _asw_target_label)
 		"landing_approach":
+			_resolve_asw_target(target_xz)
 			_auto_stow_after_landing = false
 			_clear_asw_fx_immediate()
 			_init_patrol_angle_from_current_pos()
@@ -301,7 +305,9 @@ func command_launch_asw(target_xz: Vector2 = Vector2.INF) -> void:
 			heli_announcement.emit("[Ka-27PL] Hủy tiếp cận hạ cánh — cơ động bay săn ngầm tới %s!" % _asw_target_label)
 		"landing_descend":
 			var pad_pos := _get_ship_local_world_xform(_helideck_pad_local).origin
-			if global_position.y - pad_pos.y >= 2.5:
+			var rel_y := global_position.y - pad_pos.y
+			if rel_y >= 2.5:
+				_resolve_asw_target(target_xz)
 				_auto_stow_after_landing = false
 				_set_state("takeoff")
 				heli_announcement.emit("[Ka-27PL] Bay vòng lại khỏi sàn đáp HQ-179 — xuất kích săn ngầm tới %s!" % _asw_target_label)
@@ -309,6 +315,7 @@ func command_launch_asw(target_xz: Vector2 = Vector2.INF) -> void:
 				heli_announcement.emit("[Ka-27PL] Đang hạ cánh sát sàn đáp HQ-179 — chờ chạm boong an toàn trước khi xuất kích lại.")
 		"taxi_in_to_hangar":
 			# NEVER launch through hangar roof! Safely reverse taxi back out to Helideck H & launch!
+			_resolve_asw_target(target_xz)
 			_auto_stow_after_landing = false
 			if _taxi_phase == 0 and _taxi_cur_local.distance_to(_helideck_pad_local) <= 0.15 and _blade_fold_t >= 0.99:
 				_auto_launch_after_spot = false
@@ -372,7 +379,10 @@ func command_toggle_sortie() -> void:
 	match _state:
 		"hangar_stowed", "deck_spotted_ready":
 			command_launch_asw(Vector2.INF)
-		"taxi_in_to_hangar", "landing_approach", "landing_descend":
+		"taxi_in_to_hangar":
+			heli_announcement.emit("[Ka-27PL] Đang thu hồi trực thăng Ka-27PL về sàn đáp & hầm đuôi HQ-179.")
+		"landing_approach", "landing_descend":
+			_auto_stow_after_landing = true
 			heli_announcement.emit("[Ka-27PL] Đang thu hồi trực thăng Ka-27PL về sàn đáp & hầm đuôi HQ-179.")
 		"taxi_out_to_pad", "spool_up", "takeoff", "asw_patrol", "dipping_sonar", "torpedo_drop":
 			command_return_and_stow()

@@ -46,6 +46,10 @@ func set_speed_multiplier(mult: float) -> void:
 func get_active_vehicles_kinematics(out_arr: Array) -> int:
 	if not visible:
 		return 0
+	if InteriorManager != null and InteriorManager.is_inside_interior:
+		return 0
+	if GameState != null and GameState.cinematic_playing:
+		return 0
 	var written := 0
 	var cap := out_arr.size()
 	for i in range(_vehicles.size()):
@@ -750,14 +754,23 @@ func _update_night_lights(force_update: bool) -> void:
 				hl_mat.emission_energy_multiplier = 4.0 if _lights_on else 0.22
 
 
+func _zero_traffic_obstacle_velocities() -> void:
+	for i in range(_vehicles.size()):
+		var nav_obs := _vehicles[i]["nav_obstacle"] as NavigationObstacle3D
+		if nav_obs != null and is_instance_valid(nav_obs) and nav_obs.velocity != Vector3.ZERO:
+			nav_obs.velocity = Vector3.ZERO
+
+
 func _process(delta: float) -> void:
 	if delta <= 0.00001:
 		return
-	if not visible:
-		return
-	if InteriorManager != null and InteriorManager.is_inside_interior:
-		return
-	if GameState != null and GameState.cinematic_playing:
+	var paused := (
+		not visible
+		or (InteriorManager != null and InteriorManager.is_inside_interior)
+		or (GameState != null and GameState.cinematic_playing)
+	)
+	if paused:
+		_zero_traffic_obstacle_velocities()
 		return
 	_anim_t += delta
 	if not _targets_cached:

@@ -917,35 +917,52 @@ func _refine_walkable_layout() -> void:
 		"floor_y": 11.46,
 	})
 	# Aft Hangar Roof Scenic Overlook Extensions flanking Flight Control Booth (Y = 11.46)
+	# Entry throat z in [37.60..39.00] connects seamlessly to 01-Level Galleries; aft overlook z > 39.0 trimmed to |x| <= 5.02!
 	_walk_zones.append({
-		"id": "hangar_roof_port",
+		"id": "hangar_roof_entry_port",
 		"min_x": -5.20,
 		"max_x": -1.95,
 		"min_z": 37.60,
+		"max_z": 39.00,
+		"floor_y": 11.46,
+	})
+	_walk_zones.append({
+		"id": "hangar_roof_entry_stbd",
+		"min_x": 1.95,
+		"max_x": 5.20,
+		"min_z": 37.60,
+		"max_z": 39.00,
+		"floor_y": 11.46,
+	})
+	_walk_zones.append({
+		"id": "hangar_roof_port",
+		"min_x": -5.02,
+		"max_x": -1.95,
+		"min_z": 39.00,
 		"max_z": 46.35,
 		"floor_y": 11.46,
 	})
 	_walk_zones.append({
 		"id": "hangar_roof_stbd",
 		"min_x": 1.95,
-		"max_x": 5.20,
-		"min_z": 37.60,
+		"max_x": 5.02,
+		"min_z": 39.00,
 		"max_z": 46.35,
 		"floor_y": 11.46,
 	})
 
 	# Continuous 2-Level Exterior Stairways (synced 1:1 with HQ179ModelBuilder):
 	# 1-2: Forward Lower Flights (Y=5.40 -> 9.00, hugging superstructure -> outer corridor |x| 6.40..7.25 clear!)
-	# 3-4: Forward Upper Flights (Y=9.00 -> 12.60, outboard |x| 6.95..7.85 -> 0% overlap with Bridge Wing!)
-	# 5-6: 4-Step Bridge Wing -> 01-Level Gallery Connectors (Y=12.60 -> 11.46)
+	# 3-4: Forward Upper Flights (Y=9.00 -> 12.60, outboard |x| 6.95..7.80 -> 0% overlap with Bridge Wing & zero lip snag!)
+	# 5-6: 4-Step Bridge Wing -> 01-Level Gallery Connectors (Y=12.60 -> 11.46, |x| 5.25..6.62 flush with gallery!)
 	# 7-8: Aft Exterior Stairs along Hangar Outer Walls (Y=11.46 -> 5.40 -> outer bypass |x| 6.22..6.90 clear!)
 	_stairs.clear()
 	_stairs.append({"min_x": -6.35, "max_x": -5.45, "z_a": -15.60, "z_b": -12.40, "y_a":  5.40, "y_b":  9.00})
 	_stairs.append({"min_x":  5.45, "max_x":  6.35, "z_a": -15.60, "z_b": -12.40, "y_a":  5.40, "y_b":  9.00})
-	_stairs.append({"min_x": -7.85, "max_x": -6.95, "z_a": -10.40, "z_b":  -7.60, "y_a":  9.00, "y_b": 12.60})
-	_stairs.append({"min_x":  6.95, "max_x":  7.85, "z_a": -10.40, "z_b":  -7.60, "y_a":  9.00, "y_b": 12.60})
-	_stairs.append({"min_x": -6.65, "max_x": -5.25, "z_a":  -6.00, "z_b":  -4.50, "y_a": 12.60, "y_b": 11.46})
-	_stairs.append({"min_x":  5.25, "max_x":  6.65, "z_a":  -6.00, "z_b":  -4.50, "y_a": 12.60, "y_b": 11.46})
+	_stairs.append({"min_x": -7.80, "max_x": -6.95, "z_a": -10.40, "z_b":  -7.60, "y_a":  9.00, "y_b": 12.60})
+	_stairs.append({"min_x":  6.95, "max_x":  7.80, "z_a": -10.40, "z_b":  -7.60, "y_a":  9.00, "y_b": 12.60})
+	_stairs.append({"min_x": -6.62, "max_x": -5.25, "z_a":  -6.00, "z_b":  -4.50, "y_a": 12.60, "y_b": 11.46})
+	_stairs.append({"min_x":  5.25, "max_x":  6.62, "z_a":  -6.00, "z_b":  -4.50, "y_a": 12.60, "y_b": 11.46})
 	_stairs.append({"min_x": -6.20, "max_x": -5.25, "z_a":  39.00, "z_b":  46.80, "y_a": 11.46, "y_b":  5.40})
 	_stairs.append({"min_x":  5.25, "max_x":  6.20, "z_a":  39.00, "z_b":  46.80, "y_a": 11.46, "y_b":  5.40})
 
@@ -979,6 +996,16 @@ func _refine_walkable_layout() -> void:
 	# 01-Level Twin Palash CIWS mounts (leaves |x| 5.60..6.62 walkway 100% clear past both CIWS!)
 	_walk_blockers.append({"type": "rect", "min_x": -5.58, "max_x": -3.30, "min_z": 34.40, "max_z": 37.20, "min_y": 10.5, "max_y": 14.5})
 	_walk_blockers.append({"type": "rect", "min_x":  3.30, "max_x":  5.58, "min_z": 34.40, "max_z": 37.20, "min_y": 10.5, "max_y": 14.5})
+	# Deck-level under-stair blockers preventing ducking beneath forward/aft staircases (outer corridors & stair climbs stay 100% open!)
+	_walk_blockers.append({"type": "rect", "min_x": -6.38, "max_x": -5.40, "min_z": -15.20, "max_z": -12.40, "min_y": 4.5, "max_y": 6.4, "deck_only": true})
+	_walk_blockers.append({"type": "rect", "min_x":  5.40, "max_x":  6.38, "min_z": -15.20, "max_z": -12.40, "min_y": 4.5, "max_y": 6.4, "deck_only": true})
+	_walk_blockers.append({"type": "rect", "min_x": -6.22, "max_x": -5.20, "min_z":  39.00, "max_z":  46.40, "min_y": 4.5, "max_y": 6.4, "deck_only": true})
+	_walk_blockers.append({"type": "rect", "min_x":  5.20, "max_x":  6.22, "min_z":  39.00, "max_z":  46.40, "min_y": 4.5, "max_y": 6.4, "deck_only": true})
+	# Thin lateral railing blockers preventing Bridge Wing & Hangar Roof side clip-through
+	_walk_blockers.append({"type": "rect", "min_x": -6.96, "max_x": -6.86, "min_z": -10.80, "max_z": -7.62, "min_y": 11.5, "max_y": 14.5})
+	_walk_blockers.append({"type": "rect", "min_x":  6.86, "max_x":  6.96, "min_z": -10.80, "max_z": -7.62, "min_y": 11.5, "max_y": 14.5})
+	_walk_blockers.append({"type": "rect", "min_x": -5.22, "max_x": -5.04, "min_z":  39.05, "max_z": 46.55, "min_y": 10.5, "max_y": 13.5})
+	_walk_blockers.append({"type": "rect", "min_x":  5.04, "max_x":  5.22, "min_z":  39.05, "max_z": 46.55, "min_y": 10.5, "max_y": 13.5})
 
 	# Standardized interact points (Bridge, Deck & Forward Hangar Interior Hatches + Manual Hangar Door!)
 	_interact_points["walk_spawn"] = GANGWAY_SPAWN_LOCAL
@@ -990,7 +1017,7 @@ func _refine_walkable_layout() -> void:
 	_interact_points["bow_gun"] = Vector3(0.0, 5.40, -43.20)
 	_interact_points["vls_deck"] = Vector3(0.0, 5.40, -27.20)
 	_interact_points["boat_bay"] = Vector3(-3.95, 5.40, 16.00)
-	_interact_points["helideck_ops"] = Vector3(0.0, 5.40, 52.50)
+	_interact_points["helideck_ops"] = Vector3(-3.45, 5.40, 53.50)
 	_interact_points["hangar_door_out_port"] = HANGAR_INTERACT_OUT_PORT
 	_interact_points["hangar_door_out_stbd"] = HANGAR_INTERACT_OUT_STBD
 	_interact_points["hangar_door_in_port"] = HANGAR_INTERACT_IN_PORT
@@ -1081,7 +1108,7 @@ func _refine_walkable_layout() -> void:
 	})
 	_interact_list.append({
 		"id": "helideck_ops",
-		"pos": Vector3(0.0, 5.40, 52.50),
+		"pos": Vector3(-3.45, 5.40, 53.50),
 		"rad": 3.20,
 		"y_tol": 1.80,
 		"prompt": "[E] Điều Động Trực Thăng Săn Ngầm Ka-27PL",
@@ -2449,6 +2476,8 @@ func enter_deck_walk_mode(player: Node3D = null, spot: String = "bridge") -> voi
 		_walk_look_yaw = PI * 0.5
 	elif sp_low == "helideck":
 		_walk_look_yaw = PI
+	elif sp_low == "hangar":
+		_walk_look_yaw = PI
 	else:
 		_walk_look_yaw = 0.0
 	_walk_look_pitch = -0.10 if (sp_low == "boat_bay" or sp_low == "boat_hoist") else -0.04
@@ -2475,7 +2504,7 @@ func _resolve_deck_walk_spawn_local(spot: String) -> Vector3:
 		"boat_bay", "boat_hoist":
 			return BOAT_BALCONY_SPAWN_LOCAL
 		"hangar":
-			return Vector3(0.0, 5.40, 35.20)
+			return Vector3(2.85, 5.40, 35.60)
 		"foredeck", "vls":
 			return Vector3(0.0, 5.40, -27.20)
 		"helideck":
@@ -2781,7 +2810,7 @@ func _is_open_sky_deck_pos(p: Vector3) -> bool:
 		var d_pad := Vector2(p.x - _helideck_pad_local.x, p.z - _helideck_pad_local.z).length()
 		return d_pad >= 8.2
 	# 3. Unobstructed Bridge Observation Wings & Upper Stairhead Landings (strictly outboard of Glass Bridge roof!)
-	if p.y >= 12.1 and absf(p.x) >= 4.95 and p.z >= -10.75 and p.z <= -5.80:
+	if p.y >= 12.1 and absf(p.x) >= 5.35 and p.z >= -10.75 and p.z <= -5.80:
 		return true
 	# 4. 01-Level Observation Galleries & Aft Hangar Roof Scenic Overlook
 	if p.y >= 11.0 and p.y < 12.1:
@@ -4545,13 +4574,67 @@ func _is_commander_inside_hangar() -> bool:
 	)
 
 
+func _get_ka27_footprint_local() -> Vector3:
+	if _ka27_heli == null or not is_instance_valid(_ka27_heli) or _hull_root == null:
+		return Vector3.INF
+	if _ka27_heli.has_method("get_world_footprint_local"):
+		var fp_v: Variant = _ka27_heli.call("get_world_footprint_local")
+		if fp_v is Vector3:
+			return fp_v as Vector3
+	return _hull_root.to_local(_ka27_heli.global_position)
+
+
 func _step_deck_walk(dt: float) -> void:
 	if _is_input_blocked():
 		_touch_move = Vector2.ZERO
 		return
-	# Never push Commander out when _hangar_door_manual_open == true!
-	# Only guide out if somehow trapped with door nearly shut while manual open & heli request are both false.
-	if _is_commander_inside_hangar() and not _hangar_door_manual_open and not _hangar_door_heli_req and _hangar_open_curr <= 0.35:
+	# Zero-trap push-out if Ka-27PL taxis out, taxis in, or lands onto Commander's position!
+	if _is_ka27_blocking_deck_point(_walk_local_pos.x, _walk_local_pos.z, _walk_local_pos.y):
+		var heli_local: Vector3 = _get_ka27_footprint_local()
+		var heli_x: float = heli_local.x if heli_local.is_finite() else 0.0
+		var stbd_x: float = maxf(2.45, heli_x + 2.45)
+		var port_x: float = minf(-2.45, heli_x - 2.45)
+		var stbd_y: float = _sample_walkable_deck_y(stbd_x, _walk_local_pos.z, _walk_local_pos.y)
+		var port_y: float = _sample_walkable_deck_y(port_x, _walk_local_pos.z, _walk_local_pos.y)
+		var stbd_ok: bool = is_finite(stbd_y)
+		var port_ok: bool = is_finite(port_y)
+		var push_x: float = INF
+		var push_y: float = _walk_local_pos.y
+		if stbd_ok and port_ok:
+			if absf(stbd_x - _walk_local_pos.x) <= absf(port_x - _walk_local_pos.x):
+				push_x = stbd_x
+				push_y = stbd_y
+			else:
+				push_x = port_x
+				push_y = port_y
+		elif stbd_ok:
+			push_x = stbd_x
+			push_y = stbd_y
+		elif port_ok:
+			push_x = port_x
+			push_y = port_y
+		else:
+			var fb_stbd_y: float = _sample_walkable_deck_y(2.45, _walk_local_pos.z, _walk_local_pos.y)
+			var fb_port_y: float = _sample_walkable_deck_y(-2.45, _walk_local_pos.z, _walk_local_pos.y)
+			if is_finite(fb_stbd_y) and (not is_finite(fb_port_y) or _walk_local_pos.x >= 0.0):
+				push_x = 2.45
+				push_y = fb_stbd_y
+			elif is_finite(fb_port_y):
+				push_x = -2.45
+				push_y = fb_port_y
+		if is_finite(push_x):
+			_walk_local_pos.x = move_toward(_walk_local_pos.x, push_x, 8.5 * dt)
+			_walk_local_pos.y = lerpf(_walk_local_pos.y, push_y, minf(1.0, 14.0 * dt))
+
+	# While Commander is inside hangar, _update_mechanical_animations() opens the rolling shutter automatically
+	# (eff_hangar_target = 1.0), so NEVER push Commander backwards into Ka-27PL while the door is opening!
+	var in_hangar_door_band: bool = (
+		absf(_walk_local_pos.x) <= 4.15
+		and _walk_local_pos.z >= 34.00
+		and _walk_local_pos.z <= 47.85
+		and absf(_walk_local_pos.y - 5.40) < 1.50
+	)
+	if in_hangar_door_band and _hangar_open_curr <= 0.35 and (not _hangar_door_manual_open) and (not _hangar_door_heli_req) and (not _is_commander_inside_hangar()):
 		_walk_local_pos.z = move_toward(_walk_local_pos.z, 48.60, 6.5 * dt)
 		_walk_local_pos.y = lerpf(_walk_local_pos.y, 5.40, minf(1.0, 14.0 * dt))
 	var in_x: float = _touch_move.x
@@ -4572,30 +4655,35 @@ func _step_deck_walk(dt: float) -> void:
 		var rotated: Vector3 = Basis(Vector3.UP, _walk_look_yaw) * move_dir
 		var sprinting: bool = Input.is_key_pressed(KEY_SHIFT) or (_touch_move.length_squared() > 0.81)
 		var spd: float = (5.4 if sprinting else 3.5) * mag
-		var step_v: Vector3 = rotated * spd * dt
+		var total_step: Vector3 = rotated * spd * dt
+		var step_dist: float = sqrt(total_step.x * total_step.x + total_step.z * total_step.z)
+		var sub_steps: int = clampi(int(ceilf(step_dist / 0.075)), 1, 4)
+		var sub_dt: float = dt / float(sub_steps)
+		var step_v: Vector3 = total_step / float(sub_steps)
 
-		# 3-step smooth wall-sliding (full diagonal -> X-only -> Z-only) matching CSB 8002 polish!
+		# Tunnel-proof 3-step smooth wall-sliding (full diagonal -> X-only -> Z-only, <= 7.5cm substeps!)
 		var moved: bool = false
-		var cand_x: float = _walk_local_pos.x + step_v.x
-		var cand_z: float = _walk_local_pos.z + step_v.z
-		var floor_y: float = _sample_walkable_deck_y(cand_x, cand_z, _walk_local_pos.y)
-		if is_finite(floor_y):
-			_walk_local_pos.x = cand_x
-			_walk_local_pos.z = cand_z
-			_walk_local_pos.y = lerpf(_walk_local_pos.y, floor_y, minf(1.0, 16.0 * dt))
-			moved = true
-		else:
-			var fy_x: float = _sample_walkable_deck_y(cand_x, _walk_local_pos.z, _walk_local_pos.y)
-			if is_finite(fy_x):
+		for _si: int in range(sub_steps):
+			var cand_x: float = _walk_local_pos.x + step_v.x
+			var cand_z: float = _walk_local_pos.z + step_v.z
+			var floor_y: float = _sample_walkable_deck_y(cand_x, cand_z, _walk_local_pos.y)
+			if is_finite(floor_y):
 				_walk_local_pos.x = cand_x
-				_walk_local_pos.y = lerpf(_walk_local_pos.y, fy_x, minf(1.0, 16.0 * dt))
+				_walk_local_pos.z = cand_z
+				_walk_local_pos.y = lerpf(_walk_local_pos.y, floor_y, minf(1.0, 16.0 * sub_dt))
 				moved = true
 			else:
-				var fy_z: float = _sample_walkable_deck_y(_walk_local_pos.x, cand_z, _walk_local_pos.y)
-				if is_finite(fy_z):
-					_walk_local_pos.z = cand_z
-					_walk_local_pos.y = lerpf(_walk_local_pos.y, fy_z, minf(1.0, 16.0 * dt))
+				var fy_x: float = _sample_walkable_deck_y(cand_x, _walk_local_pos.z, _walk_local_pos.y)
+				if is_finite(fy_x):
+					_walk_local_pos.x = cand_x
+					_walk_local_pos.y = lerpf(_walk_local_pos.y, fy_x, minf(1.0, 16.0 * sub_dt))
 					moved = true
+				else:
+					var fy_z: float = _sample_walkable_deck_y(_walk_local_pos.x, cand_z, _walk_local_pos.y)
+					if is_finite(fy_z):
+						_walk_local_pos.z = cand_z
+						_walk_local_pos.y = lerpf(_walk_local_pos.y, fy_z, minf(1.0, 16.0 * sub_dt))
+						moved = true
 
 		if moved:
 			_walk_step_timer -= dt * (1.28 if sprinting else 1.0)
@@ -4610,14 +4698,9 @@ func _step_deck_walk(dt: float) -> void:
 func _is_ka27_blocking_deck_point(lx: float, lz: float, cur_y: float) -> bool:
 	if cur_y < 4.2 or cur_y > 8.6:
 		return false
-	if _ka27_heli == null or not is_instance_valid(_ka27_heli) or _hull_root == null:
+	var heli_local: Vector3 = _get_ka27_footprint_local()
+	if not heli_local.is_finite():
 		return false
-	var heli_local: Vector3
-	if _ka27_heli.has_method("get_world_footprint_local"):
-		var fp_v: Variant = _ka27_heli.call("get_world_footprint_local")
-		heli_local = fp_v as Vector3 if fp_v is Vector3 else _hull_root.to_local(_ka27_heli.global_position)
-	else:
-		heli_local = _hull_root.to_local(_ka27_heli.global_position)
 	if heli_local.y < 4.0 or heli_local.y > 8.8:
 		return false
 	var dx: float = lx - heli_local.x
@@ -4636,11 +4719,13 @@ func _is_ka27_blocking_deck_point(lx: float, lz: float, cur_y: float) -> bool:
 	return false
 
 
-func _is_blocked_on_deck(lx: float, lz: float, cur_y: float) -> bool:
+func _is_blocked_on_deck(lx: float, lz: float, cur_y: float, include_deck_only: bool = true) -> bool:
 	if _is_ka27_blocking_deck_point(lx, lz, cur_y):
 		return true
 	for i: int in range(_walk_blockers.size()):
 		var b: Dictionary = _walk_blockers[i]
+		if not include_deck_only and b.has("deck_only") and bool(b["deck_only"]):
+			continue
 		if cur_y < float(b["min_y"]) or cur_y > float(b["max_y"]):
 			continue
 		if String(b["type"]) == "circle":
@@ -4656,7 +4741,7 @@ func _is_blocked_on_deck(lx: float, lz: float, cur_y: float) -> bool:
 
 
 func _sample_walkable_deck_y(lx: float, lz: float, cur_y: float) -> float:
-	if _is_blocked_on_deck(lx, lz, cur_y):
+	if _is_blocked_on_deck(lx, lz, cur_y, false):
 		return INF
 
 	# 1. Prioritize exterior staircases ONLY when inside stair band & close to step elevation (dy < 0.85m!)
@@ -4679,6 +4764,11 @@ func _sample_walkable_deck_y(lx: float, lz: float, cur_y: float) -> float:
 				best_stair_y = sy
 	if is_finite(best_stair_y):
 		return best_stair_y
+
+	# Under-stair deck-level blockers prevent ducking underneath staircases on main deck (Y = 5.40)
+	# without blocking valid stair ascents/descents handled in step 1 above!
+	if _is_blocked_on_deck(lx, lz, cur_y, true):
+		return INF
 
 	# 2. Flat, symmetric-tapered & one-sided-tapered exterior deck / bridge / 01-level gallery zones
 	var best_y: float = INF
@@ -4719,15 +4809,24 @@ func _sample_walkable_deck_y(lx: float, lz: float, cur_y: float) -> float:
 					best_y = fy
 
 	# 3. Walkable Helicopter Hangar Interior (x in [-4.05..+4.05], z in [34.20..47.25] + 7.1m doorway throat
-	#    x in [-3.55..+3.55], z in [47.15..47.85], open whenever _hangar_open_curr > 0.55!)
-	if _hangar_open_curr > HANGAR_WALKABLE_OPEN_THRESHOLD:
-		var in_hangar_floor: bool = (absf(lx) <= 4.05 and lz >= 34.20 and lz <= 47.25)
-		var in_hangar_door: bool = (absf(lx) <= 3.55 and lz >= 47.15 and lz <= 47.85)
-		if in_hangar_floor or in_hangar_door:
-			var hdy: float = absf(5.40 - cur_y)
-			if hdy < best_dy:
-				best_dy = hdy
-				best_y = 5.40
+	#    x in [-3.55..+3.55], z in [47.15..47.85], doorway open whenever _hangar_open_curr > 0.55!)
+	var in_hangar_floor: bool = (
+		(_hangar_open_curr > HANGAR_WALKABLE_OPEN_THRESHOLD or _is_commander_inside_hangar())
+		and absf(lx) <= 4.05
+		and lz >= 34.20
+		and lz <= 47.25
+	)
+	var in_hangar_door: bool = (
+		_hangar_open_curr > HANGAR_WALKABLE_OPEN_THRESHOLD
+		and absf(lx) <= 3.55
+		and lz >= 47.15
+		and lz <= 47.85
+	)
+	if in_hangar_floor or in_hangar_door:
+		var hdy: float = absf(5.40 - cur_y)
+		if hdy < best_dy:
+			best_dy = hdy
+			best_y = 5.40
 
 	return best_y
 

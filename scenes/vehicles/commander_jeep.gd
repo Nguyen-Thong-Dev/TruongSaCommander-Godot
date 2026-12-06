@@ -48,9 +48,10 @@ const CHAUFFEUR_ARRIVE_DIST := 8.5
 const STUCK_DIST_THRESHOLD := 0.45
 const STUCK_TIME_THRESHOLD := 2.0
 const RECOVERY_DURATION := 1.30
-const PARKED_FREEZE_SPEED_MPS := 0.08
+const PARKED_FREEZE_SPEED_MPS := 0.24
 const PARKED_FREEZE_DELAY_SEC := 0.6
 const BEACH_STUCK_TIME_SEC := 2.5
+const INVERTED_STUCK_TIME_SEC := 3.0
 const ORDERLY_MAX_STUCK_RETRIES := 3
 const ORDERLY_SUMMON_STUCK_TIMEOUT := 28.0
 const ORDERLY_PROGRESS_DIST_SQ := 64.0 # > 8.0m progress resets summon stuck timer & retries
@@ -214,8 +215,10 @@ var _recovery_steer: float = 0.42
 var _ai_rear_blocked: bool = false
 var _parked_still_timer: float = 0.0
 var _beach_stuck_timer: float = 0.0
+var _inverted_stuck_timer: float = 0.0
 var _ai_ray_query: PhysicsRayQueryParameters3D = null
 var _ai_rear_ray_query: PhysicsRayQueryParameters3D = null
+var _disembark_ray_query: PhysicsRayQueryParameters3D = null
 var _ai_ray_exclude: Array[RID] = []
 
 # Headlights state: -1 = auto (night/storm), 0 = forced off, 1 = forced on
@@ -292,6 +295,9 @@ func _ready() -> void:
 	_ai_rear_ray_query = PhysicsRayQueryParameters3D.new()
 	_ai_rear_ray_query.collision_mask = 1 | 2
 	_ai_rear_ray_query.exclude = _ai_ray_exclude
+	_disembark_ray_query = PhysicsRayQueryParameters3D.new()
+	_disembark_ray_query.collision_mask = 1
+	_disembark_ray_query.exclude = _ai_ray_exclude
 
 	# Decouple follow camera rig for silky-smooth damped tracking (never jitters on suspension bumps)
 	_camera_rig.top_level = true
@@ -315,6 +321,7 @@ func _exit_tree() -> void:
 	_rear_spray_mat = null
 	_ai_ray_query = null
 	_ai_rear_ray_query = null
+	_disembark_ray_query = null
 	_ai_ray_exclude.clear()
 	_summon_target_player = null
 	_driver_player = null
@@ -954,6 +961,7 @@ func _physics_process(delta: float) -> void:
 		_gear_label = "P"
 		_speed_kmh = 0.0
 		_beach_stuck_timer = 0.0
+		_inverted_stuck_timer = 0.0
 		_update_weather_grip_and_spray(delta)
 		if not freeze:
 			linear_velocity = Vector3.ZERO
@@ -985,6 +993,16 @@ func _physics_process(delta: float) -> void:
 			_beach_stuck_timer = maxf(0.0, _beach_stuck_timer - delta * 0.5)
 	else:
 		_beach_stuck_timer = 0.0
+
+	# Watchdog: stuck upside-down (up_dot < -0.5) at low speed for > 3.0s -> auto-recover to nearest safe road
+	var up_dot_wd := global_transform.basis.y.dot(Vector3.UP)
+	if up_dot_wd < -0.5 and total_speed < 1.2:
+		_inverted_stuck_timer += delta
+		if _inverted_stuck_timer > INVERTED_STUCK_TIME_SEC:
+			_recover_to_nearest_safe_road("lật xe")
+			return
+	else:
+		_inverted_stuck_timer = 0.0
 
 	# Branch 1: Orderly AI Driver ("Công vụ Hùng") autonomous driving!
 	if _drive_mode == DriveMode.ORDERLY_SUMMON or _drive_mode == DriveMode.CHAUFFEUR_DRIVING:
@@ -1019,7 +1037,10 @@ func _physics_process(delta: float) -> void:
 		_gear_label = "P"
 		if not _is_controlled and (_drive_mode == DriveMode.PARKED or _drive_mode == DriveMode.ORDERLY_WAITING):
 			var upright_now := global_transform.basis.y.dot(Vector3.UP) > 0.85
-			if upright_now and global_position.y >= 2.0 and total_speed < PARKED_FREEZE_SPEED_MPS and (freeze or angular_velocity.length() < 0.12):
+			if not freeze and upright_now and total_speed < 0.30:
+				linear_velocity *= 0.85
+				angular_velocity *= 0.85
+			if upright_now and global_position.y >= 2.0 and total_speed < PARKED_FREEZE_SPEED_MPS and (freeze or angular_velocity.length() < 0.20):
 				_parked_still_timer += delta
 				if _parked_still_timer > PARKED_FREEZE_DELAY_SEC and not freeze:
 					linear_velocity = Vector3.ZERO
@@ -1115,7 +1136,7 @@ func _apply_anti_flip_stabilizer() -> void:
 			roll_axis = Vector3.BACK
 		else:
 			roll_axis = roll_axis.normalized()
-		apply_torque(roll_axis * 9500.0)
+		apply_torque(roll_axis * 24000.0)
 	elif up_dot < 0.82:
 		var upright_torque := up_vec.cross(Vector3.UP) * 6500.0
 		apply_torque(upright_torque)
@@ -1172,7 +1193,7 @@ func _is_rear_reverse_safe(fwd_dir: Vector3) -> bool:
 		return false
 	rear_flat /= sqrt(rlen_sq)
 
-	# Never reverse off dry island plateau toward beach/ocean (strict island_t <= 0.90!)
+	# Never reverse off dry island plateau toward beach/ocean (strict island_t <= 0.90 unless on pier/causeway deck!)
 	var probe_far_x := global_position.x + rear_flat.x * 4.5
 	var probe_far_z := global_position.z + rear_flat.z * 4.5
 	var probe_near_x := global_position.x + rear_flat.x * 2.4
@@ -1180,7 +1201,9 @@ func _is_rear_reverse_safe(fwd_dir: Vector3) -> bool:
 	if _ocean_physics != null and _ocean_physics.has_method("get_normalized_island_t"):
 		var t_far := float(_ocean_physics.call("get_normalized_island_t", probe_far_x, probe_far_z))
 		var t_near := float(_ocean_physics.call("get_normalized_island_t", probe_near_x, probe_near_z))
-		if t_far > 0.90 or t_near > 0.90:
+		var far_unsafe := (t_far > 0.90 and not _is_on_pier_deck_surface(probe_far_x, probe_far_z))
+		var near_unsafe := (t_near > 0.90 and not _is_on_pier_deck_surface(probe_near_x, probe_near_z))
+		if far_unsafe or near_unsafe:
 			_ai_rear_blocked = true
 			return false
 
@@ -1219,18 +1242,55 @@ func _relocate_orderly_near_goal(goal_world: Vector3) -> void:
 		cancel_orderly()
 		return
 
-	if _drive_mode == DriveMode.ORDERLY_SUMMON and _summon_relocated:
-		# Second stuck after already relocating ~16m away -> complete pickup cleanly at nearest clear road node!
+	if (_drive_mode == DriveMode.ORDERLY_SUMMON or _drive_mode == DriveMode.CHAUFFEUR_DRIVING) and _summon_relocated:
+		# Second stuck after already relocating ~16m away -> complete leg cleanly at nearest clear road node!
 		var finish_idx := _find_nearest_safe_road_node(goal_world)
 		var fin_pt := ROAD_GRAPH_NODES[finish_idx]
+		var d_fin := Vector2(fin_pt.x - goal_world.x, fin_pt.z - goal_world.z).length()
+		if d_fin < 4.0:
+			# Offset >= 4.0m along an adjacent clear road edge so Jeep never overlaps Commander's goal_world!
+			var shifted := false
+			for edge in ROAD_GRAPH_EDGES:
+				var a := int(edge[0])
+				var b := int(edge[1])
+				var nbr := -1
+				if a == finish_idx and b != 4:
+					nbr = b
+				elif b == finish_idx and a != 4:
+					nbr = a
+				if nbr >= 0:
+					var nb_pt := ROAD_GRAPH_NODES[nbr]
+					var seg_len := Vector2(nb_pt.x - fin_pt.x, nb_pt.z - fin_pt.z).length()
+					if seg_len >= 4.5:
+						var cand_pt := fin_pt.lerp(nb_pt, clampf(4.6 / seg_len, 0.1, 1.0))
+						if Vector2(cand_pt.x - goal_world.x, cand_pt.z - goal_world.z).length() >= 4.0:
+							fin_pt = cand_pt
+							shifted = true
+							break
+						var cand_far := fin_pt.lerp(nb_pt, clampf(8.5 / seg_len, 0.1, 1.0))
+						if Vector2(cand_far.x - goal_world.x, cand_far.z - goal_world.z).length() >= 4.0:
+							fin_pt = cand_far
+							shifted = true
+							break
+			if not shifted:
+				var away := Vector2(fin_pt.x - goal_world.x, fin_pt.z - goal_world.z)
+				if away.length_squared() > 0.001:
+					away = away.normalized() * 4.5
+				else:
+					away = Vector2(4.5, 0.0)
+				fin_pt = Vector3(goal_world.x + away.x, fin_pt.y, goal_world.z + away.y)
 		var fin_yaw := atan2(goal_world.x - fin_pt.x, goal_world.z - fin_pt.z)
 		freeze = false
 		sleeping = false
 		linear_velocity = Vector3.ZERO
 		angular_velocity = Vector3.ZERO
+		_inverted_stuck_timer = 0.0
 		global_position = Vector3(fin_pt.x, fin_pt.y + 0.16, fin_pt.z)
 		global_rotation = Vector3(0.0, fin_yaw, 0.0)
 		visible = true
+		if _is_controlled and _camera_rig != null:
+			_cam_rig_yaw = fin_yaw
+			_camera_rig.global_position = global_position + Vector3(0.0, 1.55, 0.0)
 		_finish_orderly_leg()
 		return
 
@@ -1290,6 +1350,7 @@ func _relocate_orderly_near_goal(goal_world: Vector3) -> void:
 	_stuck_timer = 0.0
 	_recovery_timer = 0.0
 	_summon_elapsed = 0.0
+	_inverted_stuck_timer = 0.0
 	_stuck_check_pos = global_position
 	_summon_progress_anchor = global_position
 	_summon_relocated = true
@@ -1765,6 +1826,7 @@ func _recover_to_nearest_safe_road(reason: String) -> void:
 	_summon_relocated = false
 	_recovery_timer = 0.0
 	_beach_stuck_timer = 0.0
+	_inverted_stuck_timer = 0.0
 	_parked_still_timer = 0.0
 	if _is_controlled:
 		_set_drive_mode(DriveMode.CHAUFFEUR_IDLE if is_chauffeur_mode() else DriveMode.PLAYER_DRIVE)
@@ -2148,6 +2210,7 @@ func _reset_to_spawn() -> void:
 	_summon_relocated = false
 	_recovery_timer = 0.0
 	_beach_stuck_timer = 0.0
+	_inverted_stuck_timer = 0.0
 	_parked_still_timer = 0.0
 	if _is_controlled:
 		_set_drive_mode(DriveMode.CHAUFFEUR_IDLE if is_chauffeur_mode() else DriveMode.PLAYER_DRIVE)
@@ -2216,32 +2279,32 @@ func _find_safe_disembark_position(prefer_passenger_side: bool = false) -> Vecto
 		space_state = world.direct_space_state
 
 	var jeep_mid := global_position + Vector3(0.0, 1.15, 0.0)
+	var ray_q := _disembark_ray_query
+	if space_state != null and ray_q == null:
+		ray_q = PhysicsRayQueryParameters3D.new()
+		ray_q.collision_mask = 1
+		if _ai_ray_exclude.is_empty():
+			_ai_ray_exclude = [get_rid()]
+		ray_q.exclude = _ai_ray_exclude
+		_disembark_ray_query = ray_q
 	for local_off in candidates:
 		var world_pt := to_global(local_off)
 		if space_state != null:
-			var horiz_end := Vector3(world_pt.x, jeep_mid.y, world_pt.z)
-			var h_query := PhysicsRayQueryParameters3D.create(jeep_mid, horiz_end, 1, [get_rid()])
-			var h_hit := space_state.intersect_ray(h_query)
+			ray_q.from = jeep_mid
+			ray_q.to = Vector3(world_pt.x, jeep_mid.y, world_pt.z)
+			var h_hit := space_state.intersect_ray(ray_q)
 			if not h_hit.is_empty():
 				continue
-			var query := PhysicsRayQueryParameters3D.create(
-				Vector3(world_pt.x, global_position.y + 1.45, world_pt.z),
-				Vector3(world_pt.x, global_position.y - 2.6, world_pt.z),
-				1,
-				[get_rid()]
-			)
-			var hit := space_state.intersect_ray(query)
+			ray_q.from = Vector3(world_pt.x, global_position.y + 1.45, world_pt.z)
+			ray_q.to = Vector3(world_pt.x, global_position.y - 2.6, world_pt.z)
+			var hit := space_state.intersect_ray(ray_q)
 			if not hit.is_empty():
 				var hit_pos: Vector3 = hit["position"]
 				var hit_norm: Vector3 = hit.get("normal", Vector3.UP)
 				if hit_pos.y >= 1.2 and hit_norm.y > 0.70 and absf(hit_pos.y - global_position.y) <= 1.15:
-					var head_q := PhysicsRayQueryParameters3D.create(
-						hit_pos + Vector3(0.0, 0.25, 0.0),
-						hit_pos + Vector3(0.0, 1.95, 0.0),
-						1,
-						[get_rid()]
-					)
-					if space_state.intersect_ray(head_q).is_empty():
+					ray_q.from = hit_pos + Vector3(0.0, 0.25, 0.0)
+					ray_q.to = hit_pos + Vector3(0.0, 1.95, 0.0)
+					if space_state.intersect_ray(ray_q).is_empty():
 						return Vector3(hit_pos.x, hit_pos.y + 0.18, hit_pos.z)
 		else:
 			var ground_y: float = 2.40
@@ -2258,25 +2321,21 @@ func _find_safe_disembark_position(prefer_passenger_side: bool = false) -> Vecto
 		fwd_flat = Vector3.BACK
 	var front_pt := global_position + fwd_flat * 2.8
 	if space_state != null:
-		var f_ground_q := PhysicsRayQueryParameters3D.create(
-			Vector3(front_pt.x, global_position.y + 2.2, front_pt.z),
-			Vector3(front_pt.x, global_position.y - 3.0, front_pt.z),
-			1,
-			[get_rid()]
-		)
-		var f_hit := space_state.intersect_ray(f_ground_q)
-		if not f_hit.is_empty():
-			var f_pos: Vector3 = f_hit["position"]
-			var f_norm: Vector3 = f_hit.get("normal", Vector3.UP)
-			if f_pos.is_finite() and f_pos.y >= 1.2 and f_norm.y > 0.65:
-				var f_head_q := PhysicsRayQueryParameters3D.create(
-					f_pos + Vector3(0.0, 0.25, 0.0),
-					f_pos + Vector3(0.0, 1.95, 0.0),
-					1,
-					[get_rid()]
-				)
-				if space_state.intersect_ray(f_head_q).is_empty():
-					return Vector3(f_pos.x, f_pos.y + 0.18, f_pos.z)
+		# Horizontal wall/fence check from jeep_mid to front_pt before accepting front_pt; if blocked, fall through to safe hood_pt!
+		ray_q.from = jeep_mid
+		ray_q.to = Vector3(front_pt.x, jeep_mid.y, front_pt.z)
+		if space_state.intersect_ray(ray_q).is_empty():
+			ray_q.from = Vector3(front_pt.x, global_position.y + 2.2, front_pt.z)
+			ray_q.to = Vector3(front_pt.x, global_position.y - 3.0, front_pt.z)
+			var f_hit := space_state.intersect_ray(ray_q)
+			if not f_hit.is_empty():
+				var f_pos: Vector3 = f_hit["position"]
+				var f_norm: Vector3 = f_hit.get("normal", Vector3.UP)
+				if f_pos.is_finite() and f_pos.y >= 1.2 and f_norm.y > 0.65:
+					ray_q.from = f_pos + Vector3(0.0, 0.25, 0.0)
+					ray_q.to = f_pos + Vector3(0.0, 1.95, 0.0)
+					if space_state.intersect_ray(ray_q).is_empty():
+						return Vector3(f_pos.x, f_pos.y + 0.18, f_pos.z)
 		# Even front bumper is tight against a wall -> stand cleanly on top of Jeep hood!
 		var hood_pt := global_position + fwd_flat * 1.15 + Vector3(0.0, 1.48, 0.0)
 		if hood_pt.is_finite():
@@ -2403,6 +2462,7 @@ func cancel_orderly() -> void:
 	_summon_relocated = false
 	_recovery_timer = 0.0
 	_parked_still_timer = 0.0
+	_inverted_stuck_timer = 0.0
 	if not _is_controlled:
 		engine_force = 0.0
 		brake = 75.0
@@ -2412,6 +2472,12 @@ func cancel_orderly() -> void:
 			freeze = false
 			sleeping = false
 		_set_drive_mode(DriveMode.PARKED)
+	elif _drive_mode == DriveMode.CHAUFFEUR_DRIVING:
+		engine_force = 0.0
+		brake = 75.0
+		steering = 0.0
+		_steer_current = 0.0
+		_set_drive_mode(DriveMode.CHAUFFEUR_IDLE)
 
 
 func enter_chauffeur_mode(player: Node3D) -> void:

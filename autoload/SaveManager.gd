@@ -526,11 +526,18 @@ func load_game() -> bool:
 			var jd := jv as Dictionary
 			var jp: Variant = jd.get("pos")
 			if jp is Array and (jp as Array).size() == 3:
-				var loaded_jpos := Vector3(float(jp[0]), float(jp[1]), float(jp[2]))
-				var loaded_jyaw := float(jd.get("yaw", CommanderJeep.SPAWN_YAW))
-				if _is_valid_jeep_pos(loaded_jpos):
-					target_jpos = Vector3(loaded_jpos.x, maxf(loaded_jpos.y, 2.55), loaded_jpos.z)
-					target_jyaw = loaded_jyaw if is_finite(loaded_jyaw) else CommanderJeep.SPAWN_YAW
+				var jpa := jp as Array
+				if (
+					(jpa[0] is float or jpa[0] is int)
+					and (jpa[1] is float or jpa[1] is int)
+					and (jpa[2] is float or jpa[2] is int)
+				):
+					var loaded_jpos := Vector3(float(jpa[0]), float(jpa[1]), float(jpa[2]))
+					var raw_jyaw: Variant = jd.get("yaw", CommanderJeep.SPAWN_YAW)
+					var loaded_jyaw := float(raw_jyaw) if (raw_jyaw is float or raw_jyaw is int) else CommanderJeep.SPAWN_YAW
+					if _is_valid_jeep_pos(loaded_jpos):
+						target_jpos = Vector3(loaded_jpos.x, maxf(loaded_jpos.y, 2.55), loaded_jpos.z)
+						target_jyaw = loaded_jyaw if is_finite(loaded_jyaw) else CommanderJeep.SPAWN_YAW
 		_jeep.visible = true
 		if _jeep is RigidBody3D:
 			var jrb := _jeep as RigidBody3D
@@ -736,6 +743,9 @@ func _is_valid_jeep_pos(pos: Vector3) -> bool:
 		return true
 	# Valid SW Fishing Lock Promenade & Quays
 	if pos.x >= -295.0 and pos.x <= -135.0 and pos.z >= -155.0 and pos.z <= -115.0 and pos.y >= 2.2:
+		return true
+	# Valid SW Fishing Boat Basin Pier Branch
+	if pos.x >= -225.0 and pos.x <= -185.0 and pos.z >= -115.0 and pos.z <= -68.0 and pos.y >= 2.2:
 		return true
 	return false
 

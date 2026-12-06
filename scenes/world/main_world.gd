@@ -1351,8 +1351,7 @@ func _reset_world_for_new_game() -> void:
 			jrb.sleeping = false
 			jrb.linear_velocity = Vector3.ZERO
 			jrb.angular_velocity = Vector3.ZERO
-		_commander_jeep.global_position = CommanderJeep.SPAWN_POS
-		_commander_jeep.rotation = Vector3(0.0, CommanderJeep.SPAWN_YAW, 0.0)
+		_commander_jeep.global_transform = Transform3D(Basis.from_euler(Vector3(0.0, CommanderJeep.SPAWN_YAW, 0.0)), CommanderJeep.SPAWN_POS)
 		_commander_jeep.visible = true
 	if _cq_boat != null and is_instance_valid(_cq_boat):
 		if _cq_boat.has_method("restore_save_state"):
@@ -3089,7 +3088,7 @@ func _scan_nearby_interactables() -> void:
 	var is_calling_jeep := false
 	if _commander_jeep != null and is_instance_valid(_commander_jeep) and _active_vehicle == null:
 		var island_t := OceanPhysics.get_normalized_island_t(player_pos.x, player_pos.z)
-		var on_island := (island_t <= 1.15) or (island_t <= 2.60 and player_pos.y >= 2.2)
+		var on_island := (island_t <= 1.15 and player_pos.y >= 2.0) or (island_t <= 2.60 and player_pos.y >= 2.2)
 		if on_island:
 			var jpos := _commander_jeep.global_position
 			var jdist := player_pos.distance_to(jpos) if jpos.is_finite() else INF
@@ -5661,7 +5660,8 @@ func _exit_hq179_interior(return_spot: String = "bridge", immediate: bool = fals
 		_hq179_interior_return_to_vehicle = false
 		await InteriorManager.exit_to_island(immediate)
 		return
-	var spot_clean: String = "deck" if return_spot.to_lower() == "deck" else "bridge"
+	var spot_low: String = return_spot.to_lower()
+	var spot_clean: String = "deck" if spot_low == "deck" else ("hangar" if spot_low == "hangar" else "bridge")
 	InteriorManager.saved_exterior_pos = _hq179.get_interior_return_world_pos(spot_clean)
 	var on_black := func() -> void:
 		_touch_move_cache = Vector2.ZERO

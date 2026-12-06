@@ -436,7 +436,7 @@ static func build_hq179_vessel(parent: Node3D) -> Dictionary:
 	# 15. Animated 1st-Person Bridge Controls: HelmWheel, EotLeverL, EotLeverR (3 DC, culled > 55m)
 	var helm_wheel := Node3D.new()
 	helm_wheel.name = "HelmWheel"
-	helm_wheel.position = Vector3(0.0, 13.68, -10.72)
+	helm_wheel.position = Vector3(0.0, 13.78, -10.66)
 	helm_wheel.rotation.x = 0.36
 	visual_root.add_child(helm_wheel)
 	var wheel_mi := MeshInstance3D.new()
@@ -448,7 +448,7 @@ static func build_hq179_vessel(parent: Node3D) -> Dictionary:
 
 	var eot_lever_l := Node3D.new()
 	eot_lever_l.name = "EotLeverL"
-	eot_lever_l.position = Vector3(0.54, 13.70, -10.76)
+	eot_lever_l.position = Vector3(0.54, 13.69, -10.76)
 	visual_root.add_child(eot_lever_l)
 	var eot_l_mi := MeshInstance3D.new()
 	eot_l_mi.name = "EotLeverLMesh"
@@ -459,7 +459,7 @@ static func build_hq179_vessel(parent: Node3D) -> Dictionary:
 
 	var eot_lever_r := Node3D.new()
 	eot_lever_r.name = "EotLeverR"
-	eot_lever_r.position = Vector3(0.68, 13.70, -10.76)
+	eot_lever_r.position = Vector3(0.68, 13.69, -10.76)
 	visual_root.add_child(eot_lever_r)
 	var eot_r_mi := MeshInstance3D.new()
 	eot_r_mi.name = "EotLeverRMesh"
@@ -568,8 +568,10 @@ static func build_hq179_vessel(parent: Node3D) -> Dictionary:
 		# 2 NEW 01-Level Upper Observation Galleries (Y = 11.46) + Aft Hangar Roof Scenic Deck
 		{"id": "gallery_01_port",          "min_x": -6.62, "max_x": -5.15, "min_z":  -4.50, "max_z":  39.00, "floor_y": 11.46},
 		{"id": "gallery_01_stbd",          "min_x":  5.15, "max_x":  6.62, "min_z":  -4.50, "max_z":  39.00, "floor_y": 11.46},
-		{"id": "hangar_roof_obs_port",     "min_x": -5.15, "max_x": -1.95, "min_z":  37.60, "max_z":  46.35, "floor_y": 11.46},
-		{"id": "hangar_roof_obs_stbd",     "min_x":  1.95, "max_x":  5.15, "min_z":  37.60, "max_z":  46.35, "floor_y": 11.46},
+		{"id": "hangar_roof_entry_port",   "min_x": -5.20, "max_x": -1.95, "min_z":  37.60, "max_z":  39.00, "floor_y": 11.46},
+		{"id": "hangar_roof_entry_stbd",   "min_x":  1.95, "max_x":  5.20, "min_z":  37.60, "max_z":  39.00, "floor_y": 11.46},
+		{"id": "hangar_roof_obs_port",     "min_x": -5.02, "max_x": -1.95, "min_z":  39.00, "max_z":  46.35, "floor_y": 11.46},
+		{"id": "hangar_roof_obs_stbd",     "min_x":  1.95, "max_x":  5.02, "min_z":  39.00, "max_z":  46.35, "floor_y": 11.46},
 	]
 
 	var stairs: Array[Dictionary] = [
@@ -577,11 +579,11 @@ static func build_hq179_vessel(parent: Node3D) -> Dictionary:
 		{"id": "stairs_port_lower",        "min_x": -6.35, "max_x": -5.45, "z_a": -15.60, "y_a":  5.40, "z_b": -12.40, "y_b":  9.00},
 		{"id": "stairs_stbd_lower",        "min_x":  5.45, "max_x":  6.35, "z_a": -15.60, "y_a":  5.40, "z_b": -12.40, "y_b":  9.00},
 		# Forward Upper Flights (outboard alongside Bridge Wing -> ZERO piercing of wing floor!)
-		{"id": "stairs_port_upper",        "min_x": -7.85, "max_x": -6.95, "z_a": -10.40, "y_a":  9.00, "z_b":  -7.60, "y_b": 12.60},
-		{"id": "stairs_stbd_upper",        "min_x":  6.95, "max_x":  7.85, "z_a": -10.40, "y_a":  9.00, "z_b":  -7.60, "y_b": 12.60},
+		{"id": "stairs_port_upper",        "min_x": -7.80, "max_x": -6.95, "z_a": -10.40, "y_a":  9.00, "z_b":  -7.60, "y_b": 12.60},
+		{"id": "stairs_stbd_upper",        "min_x":  6.95, "max_x":  7.80, "z_a": -10.40, "y_a":  9.00, "z_b":  -7.60, "y_b": 12.60},
 		# 4-Step Bridge Wing Aft -> 01-Level Observation Gallery Connectors
-		{"id": "stairs_port_01_step",      "min_x": -6.65, "max_x": -5.25, "z_a":  -6.00, "y_a": 12.60, "z_b":  -4.50, "y_b": 11.46},
-		{"id": "stairs_stbd_01_step",      "min_x":  5.25, "max_x":  6.65, "z_a":  -6.00, "y_a": 12.60, "z_b":  -4.50, "y_b": 11.46},
+		{"id": "stairs_port_01_step",      "min_x": -6.62, "max_x": -5.25, "z_a":  -6.00, "y_a": 12.60, "z_b":  -4.50, "y_b": 11.46},
+		{"id": "stairs_stbd_01_step",      "min_x":  5.25, "max_x":  6.62, "z_a":  -6.00, "y_a": 12.60, "z_b":  -4.50, "y_b": 11.46},
 		# Aft Exterior Stairs (01-Level Galleries -> Helideck & Hangar Apron)
 		{"id": "stairs_port_aft",          "min_x": -6.20, "max_x": -5.25, "z_a":  39.00, "y_a": 11.46, "z_b":  46.80, "y_b":  5.40},
 		{"id": "stairs_stbd_aft",          "min_x":  5.25, "max_x":  6.20, "z_a":  39.00, "y_a": 11.46, "z_b":  46.80, "y_b":  5.40},
@@ -595,7 +597,7 @@ static func build_hq179_vessel(parent: Node3D) -> Dictionary:
 		"bow_gun": Vector3(0.0, 5.45, -43.20),
 		"vls_deck": Vector3(0.0, 5.40, -27.20),
 		"boat_bay": Vector3(-3.90, 5.40, 16.00),
-		"helideck_ops": Vector3(0.0, 5.40, 51.00),
+		"helideck_ops": Vector3(-3.45, 5.40, 53.50),
 		"hangar_door_out_port": Vector3(-3.95, 5.40, 48.00),
 		"hangar_door_out_stbd": Vector3( 3.95, 5.40, 48.00),
 		"hangar_door_in_port": Vector3(-3.85, 5.40, 46.50),
@@ -1921,12 +1923,12 @@ static func _get_or_build_bridge_interior_mesh() -> ArrayMesh:
 		_st_box(st, Vector3(sx * 2.25, 13.76, -11.47), Vector3(2.24, 0.44, 0.10), c_dark, Vector3(-0.60, 0.0, 0.0))
 		_st_box(st, Vector3(sx * 3.85, 13.06, -10.35), Vector3(0.84, 0.86, 1.85), c_console, Vector3(0.0, sx * 0.24, 0.0))
 		_st_box(st, Vector3(sx * 3.85, 13.52, -10.35), Vector3(0.90, 0.08, 1.92), c_top, Vector3(0.0, sx * 0.24, 0.0))
-	# Raised central helm pedestal & EOT throttle housing backing HelmWheel (0, 13.68, -10.72) & EotLeverL/R (z=-10.76)
-	_st_box(st, Vector3(0.0, 13.20, -10.90), Vector3(1.65, 1.08, 0.44), c_dark)
-	_st_box(st, Vector3(0.61, 13.68, -10.76), Vector3(0.32, 0.10, 0.36), c_brass)
+	# Central helm pedestal (top Y = 13.52) & brass EOT housing (top Y = 13.68, lever pivot Y = 13.69 clear above console!)
+	_st_box(st, Vector3(0.0, 13.09, -10.94), Vector3(1.60, 0.86, 0.40), c_dark)
+	_st_box(st, Vector3(0.61, 13.60, -10.76), Vector3(0.32, 0.16, 0.36), c_brass)
 
-	# Overhead bridge repeater instrument hood (Y = 14.96, cleanly ABOVE BRIDGE_CAM_LOCAL eye Y = 14.28!)
-	_st_box(st, Vector3(0.0, 14.96, -11.65), Vector3(4.60, 0.30, 0.48), c_dark, Vector3(-0.22, 0.0, 0.0))
+	# Slim overhead bridge repeater housing tucked flush against ceiling/windshield top (frees 100% windshield sightline!)
+	_st_box(st, Vector3(0.0, 15.09, -12.16), Vector3(3.40, 0.09, 0.20), c_dark)
 
 	# Captain & Watch-Officer Chairs flanking bridge centerline (x = +-1.95, z = -9.55 -> clear of cam!)
 	for sx: float in [-1.0, 1.0]:
@@ -2043,12 +2045,14 @@ static func _get_or_build_emissive_mesh() -> ArrayMesh:
 	_st_box(st, Vector3(-3.29, 6.62, 16.10), Vector3(0.02, 0.06, 0.12), c_amber)
 
 	# 4. Non-Overlapping Bridge Console Status Indicators (5 overlapping MFD quads REMOVED -> BridgeECDISPanels razor-sharp!)
-	_st_box(st, Vector3(-0.68, 13.68, -11.22), Vector3(0.42, 0.18, 0.03), c_cyan, Vector3(-0.36, 0.0, 0.0))
+	_st_box(st, Vector3(-0.64, 13.59, -11.12), Vector3(0.18, 0.04, 0.02), c_cyan, Vector3(-0.36, 0.0, 0.0))
 	for sx: float in [-1.0, 1.0]:
 		_st_box(st, Vector3(sx * 3.85, 13.58, -10.35), Vector3(0.28, 0.03, 0.92), c_green if sx < 0.0 else c_amber, Vector3(0.0, sx * 0.24, 0.0))
-	# Overhead bridge repeater glow strips (SPD / HDG / RUD / POLIMENT)
-	for ox: float in [-1.65, -0.55, 0.55, 1.65]:
-		_st_box(st, Vector3(ox, 14.95, -11.40), Vector3(0.84, 0.18, 0.03), c_cyan if ox < 0.0 else c_amber, Vector3(-0.22, 0.0, 0.0))
+	# Refined thin overhead bridge repeater indicator strips (SPD / HDG / RUD / POLIMENT, subdued glare, flush at windshield top)
+	var c_cyan_dim := Color(c_cyan.r * 0.65, c_cyan.g * 0.65, c_cyan.b * 0.65, 1.0)
+	var c_amber_dim := Color(c_amber.r * 0.65, c_amber.g * 0.65, c_amber.b * 0.65, 1.0)
+	for ox: float in [-1.25, -0.45, 0.45, 1.25]:
+		_st_box(st, Vector3(ox, 15.08, -12.05), Vector3(0.36, 0.04, 0.02), c_cyan_dim if ox < 0.0 else c_amber_dim)
 
 	var m: ArrayMesh = st.commit()
 	m.surface_set_material(0, _get_emissive_mat())

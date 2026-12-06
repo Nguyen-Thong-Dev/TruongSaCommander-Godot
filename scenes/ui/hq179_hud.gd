@@ -661,9 +661,9 @@ func _apply_deck_walk_mode_layout(walking: bool) -> void:
 	if _eot_slider != null:
 		_eot_slider.visible = not walking
 	if _rudder_helm != null:
-		_rudder_helm.visible = not walking
 		if walking:
 			_rudder_helm.reset_rudder(false)
+		_rudder_helm.visible = not walking
 	if _weapon_dock != null:
 		_weapon_dock.visible = not walking
 	if _btn_gps != null:
@@ -911,7 +911,11 @@ func update_telemetry(tel: Dictionary) -> void:
 			_btn_ka27_spot.text = "Kéo" if _is_ultra_narrow else ("Kéo..." if _is_compact_top else "Đang Kéo")
 			_set_btn_style(_btn_ka27_spot, _style_gold)
 			UIIcons.apply_button_icon(_btn_ka27_spot, "arrow_left", top_ico, Color(1.0, 0.90, 0.45))
-		elif ka27_on_pad or ka27_st == "deck_spotted_ready" or ka27_st == "spool_up":
+		elif ka27_st == "spool_up":
+			_btn_ka27_spot.text = "Khởi Đ." if _is_compact_top else "Khởi Động"
+			_set_btn_style(_btn_ka27_spot, _style_disabled)
+			UIIcons.apply_button_icon(_btn_ka27_spot, "helicopter", top_ico, Color(0.62, 0.72, 0.78))
+		elif ka27_on_pad or ka27_st == "deck_spotted_ready":
 			_btn_ka27_spot.text = "Kéo" if _is_ultra_narrow else ("Kéo 27" if _is_compact_top else "Kéo Vào")
 			_set_btn_style(_btn_ka27_spot, _style_active_cyan)
 			UIIcons.apply_button_icon(_btn_ka27_spot, "arrow_left", top_ico, Color(0.56, 0.96, 1.0))
