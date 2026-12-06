@@ -16,10 +16,13 @@ class_name Ka27PLModelBuilder
 ##
 ## Metal iOS 30 FPS Guardrails:
 ## - Strictly <= 8 Draw Calls peak airborne (5 DC when stowed/parked in HQ-179 hangar):
-##   1) Ka27_AirframeMesh (1 DC), 2) Ka27_GlassMesh (1 DC), 3) Ka27_MarkingsMesh (1 DC),
-##   4) Ka27_RotorUpperMesh (1 DC), 5) Ka27_RotorLowerMesh (1 DC),
+##   1) Ka27_AirframeMesh (1 DC, includes fixed 1:1 rotor mast, hubs, swashplate & center spinner),
+##   2) Ka27_GlassMesh (1 DC), 3) Ka27_MarkingsMesh (1 DC),
+##   4) Ka27_RotorUpperMesh (1 DC MultiMeshInstance3D, 3 articulated blades),
+##   5) Ka27_RotorLowerMesh (1 DC MultiMeshInstance3D, 3 articulated blades),
 ##   6) Ka27_RotorBlurDisc (1 DC, hidden when idle), 7) Ka27_NavLampsMesh (1 DC, hidden when stowed),
 ##   8) Ka27_StrobeMesh (1 DC, hidden when stowed).
+## - ignore_occlusion_culling = true & extra_cull_margin = 4.0 on all 8 visual nodes (0 occluder pop!).
 ## - 0 dynamic OmniLight3D / SpotLight3D; cast_shadow = SHADOW_CASTING_SETTING_OFF on all meshes.
 ## - Clean static RefCounted caching (0 leaks), zero Unicode emojis or non-ASCII arrows.
 
@@ -31,14 +34,19 @@ const DIPPING_SONAR_ORIGIN := Vector3(0.0, 0.62, 1.35)
 const TORPEDO_BAY_ORIGIN := Vector3(0.0, 0.60, -0.35)
 
 const RING_SEGS: int = 16
+const BLADE_FOLD_ANG_0: float = -PI * 0.5 - 0.15
+const BLADE_FOLD_ANG_1: float = -PI * 0.5
+const BLADE_FOLD_ANG_2: float = -PI * 0.5 + 0.15
+const BLADE_SPREAD_ANG_0: float = -PI * 0.5 - TAU / 3.0
+const BLADE_SPREAD_ANG_1: float = -PI * 0.5
+const BLADE_SPREAD_ANG_2: float = -PI * 0.5 + TAU / 3.0
+const BLADE_FOLD_LEN_SCALE: float = 0.79
 
 static var _cached_airframe_mesh: ArrayMesh = null
 static var _cached_glass_mesh: ArrayMesh = null
 static var _cached_markings_mesh: ArrayMesh = null
-static var _cached_rotor_upper_mesh: ArrayMesh = null
-static var _cached_rotor_lower_mesh: ArrayMesh = null
-static var _cached_rotor_upper_folded_mesh: ArrayMesh = null
-static var _cached_rotor_lower_folded_mesh: ArrayMesh = null
+static var _cached_blade_upper_mesh: ArrayMesh = null
+static var _cached_blade_lower_mesh: ArrayMesh = null
 static var _cached_blur_disc_mesh: ArrayMesh = null
 static var _cached_nav_lamps_mesh: ArrayMesh = null
 static var _cached_strobe_mesh: ArrayMesh = null
@@ -136,11 +144,13 @@ static func build_ka27pl(parent: Node3D) -> Dictionary:
 	if parent != null:
 		parent.add_child(visual_root)
 
-	# 1. Chunky Kamov Airframe, Twin Turbine Intakes, 4-Wheel Fixed Gear, Osminog Radar & Twin Vertical Fins (1 DC)
+	# 1. Chunky Kamov Airframe, Fixed 1:1 Coaxial Hubs/Spinner, 4-Wheel Gear, Osminog Radar & Twin Fins (1 DC)
 	var airframe_mi := MeshInstance3D.new()
 	airframe_mi.name = "Ka27_AirframeMesh"
 	airframe_mi.mesh = _get_or_build_airframe_mesh()
 	airframe_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	airframe_mi.ignore_occlusion_culling = true
+	airframe_mi.extra_cull_margin = 4.0
 	airframe_mi.visibility_range_end = 2600.0
 	airframe_mi.visibility_range_end_margin = 160.0
 	airframe_mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
@@ -152,6 +162,8 @@ static func build_ka27pl(parent: Node3D) -> Dictionary:
 	glass_mi.set_meta("no_batch", true)
 	glass_mi.mesh = _get_or_build_glass_mesh()
 	glass_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	glass_mi.ignore_occlusion_culling = true
+	glass_mi.extra_cull_margin = 4.0
 	glass_mi.visibility_range_end = 620.0
 	visual_root.add_child(glass_mi)
 
@@ -160,39 +172,55 @@ static func build_ka27pl(parent: Node3D) -> Dictionary:
 	markings_mi.name = "Ka27_MarkingsMesh"
 	markings_mi.mesh = _get_or_build_markings_mesh()
 	markings_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	markings_mi.ignore_occlusion_culling = true
+	markings_mi.extra_cull_margin = 4.0
 	markings_mi.visibility_range_end = 260.0
 	visual_root.add_child(markings_mi)
 
-	# 4. Upper Coaxial 3-Blade Rotor Pivot (Y = 3.95m) (1 DC; starts folded aft for hangar stowage!)
-	var ru_spread: ArrayMesh = _get_or_build_coaxial_rotor_mesh(true)
-	var ru_folded: ArrayMesh = _get_or_build_folded_coaxial_rotor_mesh(true)
+	# 4. Upper Coaxial 3-Blade Articulated Rotor Assembly (Y = 3.95m, 1 DC MultiMeshInstance3D; fixed 1:1 hub in Airframe!)
 	var rotor_upper_pivot := Node3D.new()
 	rotor_upper_pivot.name = "RotorUpperPivot"
 	rotor_upper_pivot.position = ROTOR_UPPER_LOCAL
 	rotor_upper_pivot.set_meta("no_batch", true)
 	visual_root.add_child(rotor_upper_pivot)
-	var ru_mi := MeshInstance3D.new()
-	ru_mi.name = "Ka27_RotorUpperMesh"
-	ru_mi.mesh = ru_folded
-	ru_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	ru_mi.visibility_range_end = 2400.0
-	rotor_upper_pivot.add_child(ru_mi)
+	var ru_mm := MultiMesh.new()
+	ru_mm.transform_format = MultiMesh.TRANSFORM_3D
+	ru_mm.use_colors = false
+	ru_mm.mesh = _get_or_build_single_blade_mesh(true)
+	ru_mm.instance_count = 3
+	var ru_mmi := MultiMeshInstance3D.new()
+	ru_mmi.name = "Ka27_RotorUpperMesh"
+	ru_mmi.multimesh = ru_mm
+	ru_mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	ru_mmi.ignore_occlusion_culling = true
+	ru_mmi.extra_cull_margin = 4.0
+	ru_mmi.custom_aabb = AABB(Vector3(-8.5, -1.0, -8.5), Vector3(17.0, 2.5, 17.0))
+	ru_mmi.visibility_range_end = 2400.0
+	rotor_upper_pivot.add_child(ru_mmi)
 
-	# 5. Lower Coaxial 3-Blade Rotor Pivot (Y = 3.15m; starts folded aft aligned along tail boom!) (1 DC)
-	var rl_spread: ArrayMesh = _get_or_build_coaxial_rotor_mesh(false)
-	var rl_folded: ArrayMesh = _get_or_build_folded_coaxial_rotor_mesh(false)
+	# 5. Lower Coaxial 3-Blade Articulated Rotor Assembly (Y = 3.15m, 1 DC MultiMeshInstance3D; starts folded aft!)
 	var rotor_lower_pivot := Node3D.new()
 	rotor_lower_pivot.name = "RotorLowerPivot"
 	rotor_lower_pivot.position = ROTOR_LOWER_LOCAL
 	rotor_lower_pivot.rotation.y = 0.0
 	rotor_lower_pivot.set_meta("no_batch", true)
 	visual_root.add_child(rotor_lower_pivot)
-	var rl_mi := MeshInstance3D.new()
-	rl_mi.name = "Ka27_RotorLowerMesh"
-	rl_mi.mesh = rl_folded
-	rl_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	rl_mi.visibility_range_end = 2400.0
-	rotor_lower_pivot.add_child(rl_mi)
+	var rl_mm := MultiMesh.new()
+	rl_mm.transform_format = MultiMesh.TRANSFORM_3D
+	rl_mm.use_colors = false
+	rl_mm.mesh = _get_or_build_single_blade_mesh(false)
+	rl_mm.instance_count = 3
+	var rl_mmi := MultiMeshInstance3D.new()
+	rl_mmi.name = "Ka27_RotorLowerMesh"
+	rl_mmi.multimesh = rl_mm
+	rl_mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	rl_mmi.ignore_occlusion_culling = true
+	rl_mmi.extra_cull_margin = 4.0
+	rl_mmi.custom_aabb = AABB(Vector3(-8.5, -1.0, -8.5), Vector3(17.0, 2.5, 17.0))
+	rl_mmi.visibility_range_end = 2400.0
+	rotor_lower_pivot.add_child(rl_mmi)
+
+	apply_coaxial_blade_fold(ru_mm, rl_mm, 0.0)
 
 	# 6. Dual-Plane Coaxial Rotor Blur Disc (1 DC, hidden when stowed/idle; per-instance material!)
 	var rotor_blur_mat := StandardMaterial3D.new()
@@ -208,6 +236,8 @@ static func build_ka27pl(parent: Node3D) -> Dictionary:
 	rotor_blur_disc.mesh = _get_or_build_blur_disc_mesh()
 	rotor_blur_disc.material_override = rotor_blur_mat
 	rotor_blur_disc.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	rotor_blur_disc.ignore_occlusion_culling = true
+	rotor_blur_disc.extra_cull_margin = 4.0
 	rotor_blur_disc.visibility_range_end = 2200.0
 	rotor_blur_disc.visible = false
 	visual_root.add_child(rotor_blur_disc)
@@ -222,6 +252,8 @@ static func build_ka27pl(parent: Node3D) -> Dictionary:
 	nav_mi.name = "Ka27_NavLampsMesh"
 	nav_mi.mesh = _get_or_build_nav_lamps_mesh()
 	nav_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	nav_mi.ignore_occlusion_culling = true
+	nav_mi.extra_cull_margin = 4.0
 	nav_mi.visibility_range_end = 240.0
 	nav_lamps_root.add_child(nav_mi)
 
@@ -236,6 +268,8 @@ static func build_ka27pl(parent: Node3D) -> Dictionary:
 	strobe_mi.mesh = _get_or_build_strobe_mesh()
 	strobe_mi.material_override = strobe_mat
 	strobe_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	strobe_mi.ignore_occlusion_culling = true
+	strobe_mi.extra_cull_margin = 4.0
 	strobe_mi.visibility_range_end = 360.0
 	nav_lamps_root.add_child(strobe_mi)
 
@@ -243,12 +277,10 @@ static func build_ka27pl(parent: Node3D) -> Dictionary:
 		"visual_root": visual_root,
 		"rotor_upper_pivot": rotor_upper_pivot,
 		"rotor_lower_pivot": rotor_lower_pivot,
-		"rotor_upper_mi": ru_mi,
-		"rotor_lower_mi": rl_mi,
-		"rotor_upper_spread_mesh": ru_spread,
-		"rotor_lower_spread_mesh": rl_spread,
-		"rotor_upper_folded_mesh": ru_folded,
-		"rotor_lower_folded_mesh": rl_folded,
+		"rotor_upper_mmi": ru_mmi,
+		"rotor_lower_mmi": rl_mmi,
+		"rotor_upper_mm": ru_mm,
+		"rotor_lower_mm": rl_mm,
 		"rotor_blur_disc": rotor_blur_disc,
 		"rotor_blur_mat": rotor_blur_mat,
 		"nav_lamps_root": nav_lamps_root,
@@ -256,6 +288,35 @@ static func build_ka27pl(parent: Node3D) -> Dictionary:
 		"dipping_sonar_origin": DIPPING_SONAR_ORIGIN,
 		"torpedo_bay_origin": TORPEDO_BAY_ORIGIN,
 	}
+
+
+static func apply_coaxial_blade_fold(upper_mm: MultiMesh, lower_mm: MultiMesh, fold_t: float) -> void:
+	# Zero-alloc smooth mechanical blade sweep (0.0 = folded aft over tail boom, 1.0 = full 15.9m coaxial spread).
+	# Hub collars, mast, swashplate & center spinner stay fixed at 1:1 scale in AirframeMesh (ZERO hub squash!).
+	var t: float = clampf(fold_t, 0.0, 1.0)
+	var u: float = t * t * (3.0 - 2.0 * t)
+	var len_scale: float = lerpf(BLADE_FOLD_LEN_SCALE, 1.0, u)
+	var scale_b := Basis.from_scale(Vector3(len_scale, 1.0, 1.0))
+
+	var ang0: float = lerpf(BLADE_FOLD_ANG_0, BLADE_SPREAD_ANG_0, u)
+	var ang1: float = lerpf(BLADE_FOLD_ANG_1, BLADE_SPREAD_ANG_1, u)
+	var ang2: float = lerpf(BLADE_FOLD_ANG_2, BLADE_SPREAD_ANG_2, u)
+	var y0: float = lerpf(-0.04, 0.0, u)
+	var y1: float = lerpf( 0.03, 0.0, u)
+	var y2: float = lerpf(-0.04, 0.0, u)
+
+	var xf0 := Transform3D(Basis(Vector3.UP, ang0) * scale_b, Vector3(0.0, y0, 0.0))
+	var xf1 := Transform3D(Basis(Vector3.UP, ang1) * scale_b, Vector3(0.0, y1, 0.0))
+	var xf2 := Transform3D(Basis(Vector3.UP, ang2) * scale_b, Vector3(0.0, y2, 0.0))
+
+	if upper_mm != null and upper_mm.instance_count >= 3:
+		upper_mm.set_instance_transform(0, xf0)
+		upper_mm.set_instance_transform(1, xf1)
+		upper_mm.set_instance_transform(2, xf2)
+	if lower_mm != null and lower_mm.instance_count >= 3:
+		lower_mm.set_instance_transform(0, xf0)
+		lower_mm.set_instance_transform(1, xf1)
+		lower_mm.set_instance_transform(2, xf2)
 
 
 # ==============================================================================
@@ -424,10 +485,17 @@ static func _build_airframe_and_glass() -> void:
 		# Lateral auxiliary flotation/avionics cheek sponsons flanking lower cabin
 		_st_box(st, Vector3(sx * 1.18, 1.12, 0.25), Vector3(0.28, 0.46, 2.40), c_lower)
 
-	# Central Coaxial Rotor Mast Column & Stationary Swashplate Base (Y = 2.95..4.02 at z = -0.35!)
+	# Central Coaxial Rotor Mast Column, Fixed 1:1 Hub Collars, Center Spinner Dome & Swashplate Base (Y = 2.95..4.25 at z = -0.35!)
+	var c_hub := Color(0.26, 0.30, 0.34)
 	_st_cyl(st, Vector3(0.0, 3.06, -0.35), 0.34, 0.42, 0.24, c_dark, 12)
 	_st_cyl(st, Vector3(0.0, 3.55, -0.35), 0.13, 0.16, 1.12, c_metal, 12)
 	_st_cyl(st, Vector3(0.0, 3.45, -0.35), 0.30, 0.30, 0.08, c_dark, 12)
+	# Fixed 1:1 Upper Coaxial Hub Collar & Center Spinner Dome (NEVER scaled/squashed during blade fold/unfold!)
+	_st_cyl(st, ROTOR_UPPER_LOCAL, 0.34, 0.36, 0.18, c_hub, 12)
+	_st_ellipsoid(st, ROTOR_UPPER_LOCAL + Vector3(0.0, 0.14, 0.0), Vector3(0.32, 0.16, 0.32), c_hub, 10, 5)
+	# Fixed 1:1 Lower Coaxial Hub Collar & Stationary Swashplate Collar (NEVER scaled/squashed!)
+	_st_cyl(st, ROTOR_LOWER_LOCAL, 0.34, 0.36, 0.18, c_hub, 12)
+	_st_cyl(st, ROTOR_LOWER_LOCAL + Vector3(0.0, -0.22, 0.0), 0.32, 0.32, 0.07, c_metal, 12)
 
 	# --------------------------------------------------------------------------
 	# C. ASW MISSION GEAR: OSMINOG CHIN RADAR, VENTRAL TORPEDO & SONAR BAYS, SONOBUOY HATCH
@@ -610,11 +678,11 @@ static func _add_side_uv_quad(
 # 3. COAXIAL CONTRA-ROTATING 3-BLADE ROTORS, BLUR DISC & NAV/STROBE LAMPS
 # ==============================================================================
 
-static func _get_or_build_coaxial_rotor_mesh(is_upper: bool) -> ArrayMesh:
-	if is_upper and _cached_rotor_upper_mesh != null:
-		return _cached_rotor_upper_mesh
-	if not is_upper and _cached_rotor_lower_mesh != null:
-		return _cached_rotor_lower_mesh
+static func _get_or_build_single_blade_mesh(is_upper: bool) -> ArrayMesh:
+	if is_upper and _cached_blade_upper_mesh != null:
+		return _cached_blade_upper_mesh
+	if not is_upper and _cached_blade_lower_mesh != null:
+		return _cached_blade_lower_mesh
 
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
@@ -626,129 +694,46 @@ static func _get_or_build_coaxial_rotor_mesh(is_upper: bool) -> ArrayMesh:
 	var c_warn_y := Color(0.95, 0.78, 0.12)
 	var c_warn_r := Color(0.88, 0.18, 0.12)
 
-	# Central coaxial hub collar & top cap dome (on upper rotor) or swashplate collar (on lower rotor)
-	_st_cyl(st, Vector3(0.0, 0.0, 0.0), 0.34, 0.36, 0.18, c_hub, 12)
-	if is_upper:
-		_st_ellipsoid(st, Vector3(0.0, 0.14, 0.0), Vector3(0.32, 0.16, 0.32), c_hub, 10, 5)
-	else:
-		_st_cyl(st, Vector3(0.0, -0.22, 0.0), 0.32, 0.32, 0.07, c_metal, 12)
+	# Single Tapered Kamov Composite Blade Assembly along +X (radius = 7.95m -> 15.9m coaxial span!)
+	# Instanced 3x per coaxial tier via MultiMeshInstance3D so individual blades articulate smoothly while hubs stay 1:1!
+	_st_box(st, Vector3(0.56, 0.0, 0.0), Vector3(0.64, 0.09, 0.20), c_hub)
+	_st_beam(st, Vector3(0.28, -0.24, 0.09), Vector3(0.40, 0.0, 0.11), 0.026, 0.026, c_metal)
 
-	# 3 Tapered Kamov Composite Blades (radius = 7.95m -> 15.9m coaxial span!)
-	for bi: int in range(3):
-		var ang: float = (float(bi) / 3.0) * TAU
-		var rot_b := Basis(Vector3.UP, ang)
-		# Blade root grip & pitch link pushrod
-		_st_box_xf(st, Transform3D(rot_b, rot_b * Vector3(0.56, 0.0, 0.0)), Vector3.ZERO, Vector3(0.64, 0.09, 0.20), c_hub)
-		_st_beam(st, rot_b * Vector3(0.28, -0.24, 0.09), rot_b * Vector3(0.40, 0.0, 0.11), 0.026, 0.026, c_metal)
+	var segs: Array[Array] = [
+		[0.86, 6.85, 0.44, 0.40, c_blade],
+		[6.85, 7.38, 0.40, 0.38, c_warn_y],
+		[7.38, ROTOR_RADIUS, 0.38, 0.30, c_warn_r],
+	]
+	var cone_s: float = 0.026 if is_upper else 0.018
+	for bs: Array in segs:
+		var r0: float = float(bs[0]); var r1: float = float(bs[1])
+		var hc0: float = float(bs[2]) * 0.5; var hc1: float = float(bs[3]) * 0.5
+		var bcol: Color = bs[4] as Color
+		var y0: float = (r0 - 0.7) * cone_s
+		var y1: float = (r1 - 0.7) * cone_s
+		var th: float = 0.028
 
-		# 3-segment blade with titanium leading edge & high-vis yellow-red tip bands
-		var segs: Array[Array] = [
-			[0.86, 6.85, 0.44, 0.40, c_blade],
-			[6.85, 7.38, 0.40, 0.38, c_warn_y],
-			[7.38, ROTOR_RADIUS, 0.38, 0.30, c_warn_r],
-		]
-		var cone_s: float = 0.026 if is_upper else 0.018
-		for bs: Array in segs:
-			var r0: float = float(bs[0]); var r1: float = float(bs[1])
-			var hc0: float = float(bs[2]) * 0.5; var hc1: float = float(bs[3]) * 0.5
-			var bcol: Color = bs[4] as Color
-			var y0: float = (r0 - 0.7) * cone_s
-			var y1: float = (r1 - 0.7) * cone_s
-			var th: float = 0.028
+		var a_le := Vector3(r0, y0, -hc0)
+		var a_te := Vector3(r0, y0,  hc0)
+		var a_tp := Vector3(r0, y0 + th, -hc0 * 0.25)
+		var a_bt := Vector3(r0, y0 - th, -hc0 * 0.25)
+		var b_le := Vector3(r1, y1, -hc1)
+		var b_te := Vector3(r1, y1,  hc1)
+		var b_tp := Vector3(r1, y1 + th * 0.85, -hc1 * 0.25)
+		var b_bt := Vector3(r1, y1 - th * 0.85, -hc1 * 0.25)
 
-			var a_le := rot_b * Vector3(r0, y0, -hc0)
-			var a_te := rot_b * Vector3(r0, y0,  hc0)
-			var a_tp := rot_b * Vector3(r0, y0 + th, -hc0 * 0.25)
-			var a_bt := rot_b * Vector3(r0, y0 - th, -hc0 * 0.25)
-			var b_le := rot_b * Vector3(r1, y1, -hc1)
-			var b_te := rot_b * Vector3(r1, y1,  hc1)
-			var b_tp := rot_b * Vector3(r1, y1 + th * 0.85, -hc1 * 0.25)
-			var b_bt := rot_b * Vector3(r1, y1 - th * 0.85, -hc1 * 0.25)
-
-			var le_c: Color = c_le if bcol == c_blade else bcol
-			_st_quad_outward(st, a_le, a_tp, b_tp, b_le, le_c, Vector3.UP)
-			_st_quad_outward(st, a_tp, a_te, b_te, b_tp, bcol, Vector3.UP)
-			_st_quad_outward(st, a_le, b_le, b_bt, a_bt, le_c, Vector3.DOWN)
-			_st_quad_outward(st, a_bt, b_bt, b_te, a_te, bcol, Vector3.DOWN)
+		var le_c: Color = c_le if bcol == c_blade else bcol
+		_st_quad_outward(st, a_le, a_tp, b_tp, b_le, le_c, Vector3.UP)
+		_st_quad_outward(st, a_tp, a_te, b_te, b_tp, bcol, Vector3.UP)
+		_st_quad_outward(st, a_le, b_le, b_bt, a_bt, le_c, Vector3.DOWN)
+		_st_quad_outward(st, a_bt, b_bt, b_te, a_te, bcol, Vector3.DOWN)
 
 	var m: ArrayMesh = st.commit()
 	m.surface_set_material(0, _get_rotor_mat())
 	if is_upper:
-		_cached_rotor_upper_mesh = m
+		_cached_blade_upper_mesh = m
 	else:
-		_cached_rotor_lower_mesh = m
-	return m
-
-
-static func _get_or_build_folded_coaxial_rotor_mesh(is_upper: bool) -> ArrayMesh:
-	if is_upper and _cached_rotor_upper_folded_mesh != null:
-		return _cached_rotor_upper_folded_mesh
-	if not is_upper and _cached_rotor_lower_folded_mesh != null:
-		return _cached_rotor_lower_folded_mesh
-
-	var st := SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-
-	var c_blade  := Color(0.16, 0.17, 0.20)
-	var c_le     := Color(0.38, 0.42, 0.46)
-	var c_hub    := Color(0.26, 0.30, 0.34)
-	var c_metal  := Color(0.58, 0.62, 0.66)
-	var c_warn_y := Color(0.95, 0.78, 0.12)
-	var c_warn_r := Color(0.88, 0.18, 0.12)
-
-	# Identical coaxial central hub & swashplate collar
-	_st_cyl(st, Vector3(0.0, 0.0, 0.0), 0.34, 0.36, 0.18, c_hub, 12)
-	if is_upper:
-		_st_ellipsoid(st, Vector3(0.0, 0.14, 0.0), Vector3(0.32, 0.16, 0.32), c_hub, 10, 5)
-	else:
-		_st_cyl(st, Vector3(0.0, -0.22, 0.0), 0.32, 0.32, 0.07, c_metal, 12)
-
-	# Authentic Kamov Ka-27PL shipborne hangar blade folding:
-	# All 3 blades fold neatly aft (+Z) over tail boom (|x| <= 1.25m << 4.5m hangar wall, z <= +6.0m < hangar door!)
-	var fold_angles: Array[float] = [-PI * 0.5 - 0.15, -PI * 0.5, -PI * 0.5 + 0.15]
-	var fold_y_offs: Array[float] = [-0.04, 0.03, -0.04]
-	for bi: int in range(3):
-		var ang: float = fold_angles[bi]
-		var y_bias: float = fold_y_offs[bi]
-		var rot_b := Basis(Vector3.UP, ang)
-		_st_box_xf(st, Transform3D(rot_b, rot_b * Vector3(0.56, y_bias, 0.0)), Vector3.ZERO, Vector3(0.62, 0.09, 0.20), c_hub)
-		_st_beam(st, rot_b * Vector3(0.28, -0.22, 0.08), rot_b * Vector3(0.40, y_bias, 0.10), 0.026, 0.026, c_metal)
-
-		var segs: Array[Array] = [
-			[0.86, 5.45, 0.42, 0.38, c_blade],
-			[5.45, 5.90, 0.38, 0.35, c_warn_y],
-			[5.90, 6.32, 0.35, 0.28, c_warn_r],
-		]
-		var cone_s: float = 0.018 if is_upper else 0.036
-		for bs: Array in segs:
-			var r0: float = float(bs[0]); var r1: float = float(bs[1])
-			var hc0: float = float(bs[2]) * 0.5; var hc1: float = float(bs[3]) * 0.5
-			var bcol: Color = bs[4] as Color
-			var y0: float = y_bias + (r0 - 0.7) * cone_s
-			var y1: float = y_bias + (r1 - 0.7) * cone_s
-			var th: float = 0.028
-
-			var a_le := rot_b * Vector3(r0, y0, -hc0)
-			var a_te := rot_b * Vector3(r0, y0,  hc0)
-			var a_tp := rot_b * Vector3(r0, y0 + th, -hc0 * 0.25)
-			var a_bt := rot_b * Vector3(r0, y0 - th, -hc0 * 0.25)
-			var b_le := rot_b * Vector3(r1, y1, -hc1)
-			var b_te := rot_b * Vector3(r1, y1,  hc1)
-			var b_tp := rot_b * Vector3(r1, y1 + th * 0.85, -hc1 * 0.25)
-			var b_bt := rot_b * Vector3(r1, y1 - th * 0.85, -hc1 * 0.25)
-
-			var le_c: Color = c_le if bcol == c_blade else bcol
-			_st_quad_outward(st, a_le, a_tp, b_tp, b_le, le_c, Vector3.UP)
-			_st_quad_outward(st, a_tp, a_te, b_te, b_tp, bcol, Vector3.UP)
-			_st_quad_outward(st, a_le, b_le, b_bt, a_bt, le_c, Vector3.DOWN)
-			_st_quad_outward(st, a_bt, b_bt, b_te, a_te, bcol, Vector3.DOWN)
-
-	var m: ArrayMesh = st.commit()
-	m.surface_set_material(0, _get_rotor_mat())
-	if is_upper:
-		_cached_rotor_upper_folded_mesh = m
-	else:
-		_cached_rotor_lower_folded_mesh = m
+		_cached_blade_lower_mesh = m
 	return m
 
 

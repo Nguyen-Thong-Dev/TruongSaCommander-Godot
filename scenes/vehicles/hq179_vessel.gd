@@ -87,6 +87,12 @@ const BOARDING_HALF_X: float = 15.0
 const BOARDING_HALF_Z: float = 69.0
 const BOARDING_MIN_Y: float = -8.0
 
+const DRONE_HELIDECK_PAD_LOCAL := Vector3(4.2, 6.2, 63.8)
+const DRONE_BRIDGE_WING_PAD_LOCAL := Vector3(5.85, 14.15, -9.15)
+const XO_OBSTACLE_LOOKAHEAD_M: float = 165.0
+const XO_AVOID_DEG_OFFSETS: PackedFloat32Array = [25.0, -25.0, 50.0, -50.0, 78.0, -78.0, 110.0, -110.0, 145.0, -145.0, 180.0]
+const XO_PROBE_DISTS: PackedFloat32Array = [55.0, 110.0, XO_OBSTACLE_LOOKAHEAD_M]
+
 # Weapon capacities (authentic Project 22350 loadout)
 const MAX_AMMO_ONIKS: int = 8
 const MAX_AMMO_KALIBR: int = 8
@@ -242,6 +248,11 @@ var _boil_scroll: float = 0.0
 # Control state & cameras
 var _is_controlled: bool = false
 var _suspended_for_interior: bool = false
+var _drone_remote_paused: bool = false
+var _xo_temp_hold_active: bool = false
+var _xo_hold_eot: float = 0.0
+var _xo_hold_yaw: float = HOME_BERTH_YAW
+var _pre_drone_cam_mode: int = CamMode.EXTERIOR_ORBIT
 var _cam_mode: int = CamMode.EXTERIOR_ORBIT
 var _orbit_cam: Camera3D = null
 var _bridge_cam: Camera3D = null
@@ -416,6 +427,8 @@ func _ready() -> void:
 func _exit_tree() -> void:
 	_is_controlled = false
 	_suspended_for_interior = false
+	_drone_remote_paused = false
+	_xo_temp_hold_active = false
 	if _mouse_dragging:
 		_mouse_dragging = false
 		if GameState != null and GameState.has_method("release_mouse_capture"):
@@ -1190,7 +1203,7 @@ func _set_subtree_visibility_range(node: Node, max_dist: float) -> void:
 
 
 func _is_camera_near_bridge() -> bool:
-	if _is_controlled and not _suspended_for_interior:
+	if _is_controlled and not _suspended_for_interior and not _drone_remote_paused:
 		if _cam_mode == CamMode.BRIDGE_FPP:
 			return true
 		if _cam_mode == CamMode.DECK_WALK:
@@ -1211,7 +1224,7 @@ func _update_bridge_watch_visibility() -> void:
 		_bridge_watch_group.visible = _is_camera_near_bridge()
 	if _bridge_helmsman_node != null and is_instance_valid(_bridge_helmsman_node):
 		# Hide Helmsman ONLY while Commander sits in BRIDGE_FPP behind the exact wheel!
-		_bridge_helmsman_node.visible = not (_is_controlled and _cam_mode == CamMode.BRIDGE_FPP)
+		_bridge_helmsman_node.visible = not (_is_controlled and not _suspended_for_interior and not _drone_remote_paused and _cam_mode == CamMode.BRIDGE_FPP)
 
 
 func _update_bridge_watch_officers(dt: float) -> void:
@@ -1842,21 +1855,23 @@ func _refresh_deck_prompt_layout() -> void:
 	_deck_prompt_root.offset_top = inset_y
 	_deck_prompt_root.offset_bottom = -inset_y
 
-	# Strictly bounded in open center-right viewport band below top bar & clear of HQ179HUD left ops stack!
-	var min_x: float = 224.0 if is_compact else 210.0
-	var max_w: float = maxf(240.0, safe_w - min_x - 10.0)
-	var btn_w: float = clampf(max_w, 240.0, 490.0 if not is_compact else 430.0)
+	# Strictly placed in open bottom-center band (100% clear of Top-Right 2-row cluster, Top-Left toggle & Bottom-Left Touch Joystick!)
+	var min_x: float = 166.0 if is_compact else 188.0
+	var max_w: float = maxf(210.0, safe_w - min_x - 8.0)
+	var btn_w: float = clampf(max_w, 210.0, 480.0 if not is_compact else 390.0)
 	var btn_h: float = 36.0 if is_ultra_short else 42.0
 	var x0: float = maxf(min_x, (safe_w - btn_w) * 0.5)
-	var y0: float = 54.0 if is_ultra_short else 60.0
+	if x0 + btn_w > safe_w - 4.0:
+		x0 = maxf(min_x, safe_w - btn_w - 4.0)
+	var bot_margin: float = 6.0 if is_ultra_short else 10.0
 	_deck_prompt_btn.anchor_left = 0.0
-	_deck_prompt_btn.anchor_top = 0.0
+	_deck_prompt_btn.anchor_top = 1.0
 	_deck_prompt_btn.anchor_right = 0.0
-	_deck_prompt_btn.anchor_bottom = 0.0
+	_deck_prompt_btn.anchor_bottom = 1.0
 	_deck_prompt_btn.offset_left = x0
-	_deck_prompt_btn.offset_top = y0
+	_deck_prompt_btn.offset_top = -(btn_h + bot_margin)
 	_deck_prompt_btn.offset_right = x0 + btn_w
-	_deck_prompt_btn.offset_bottom = y0 + btn_h
+	_deck_prompt_btn.offset_bottom = -bot_margin
 	_deck_prompt_btn.add_theme_font_size_override("font_size", 11 if is_compact else 13)
 
 
@@ -1868,6 +1883,7 @@ func _update_deck_walk_prompt_ui() -> void:
 	var show_now: bool = (
 		_is_controlled
 		and not _suspended_for_interior
+		and not _drone_remote_paused
 		and _cam_mode == CamMode.DECK_WALK
 		and walk_cam_live
 		and not _active_deck_prompt.is_empty()
@@ -2086,7 +2102,9 @@ func _init_telemetry_dict() -> void:
 		"active_weapon": _active_weapon,
 		"chase_cam_enabled": _chase_cam_enabled,
 		"ka27_state": "hangar_stowed",
-		"ka27_label": "Trong Hangar",
+		"ka27_label": "Trong Hầm",
+		"ka27_on_pad": false,
+		"ka27_airborne": false,
 		"boat_state": "stowed_in_bay",
 		"boat_label": "Trong Khoang",
 		"autopilot_mode": "manual",
@@ -2094,6 +2112,7 @@ func _init_telemetry_dict() -> void:
 		"camera_mode": _cam_mode,
 		"camera_label": "Toàn Cảnh",
 		"deck_walking": false,
+		"drone_remote_paused": false,
 		"onboard_prompt": "",
 		"onboard_action": "",
 		"hangar_door_manual_open": false,
@@ -2199,6 +2218,8 @@ func enter_vehicle(player_node: Node3D = null, start_mode: String = "deck_walk")
 	if player_node != null and is_instance_valid(player_node):
 		_player_ref = player_node
 	_suspended_for_interior = false
+	_drone_remote_paused = false
+	_xo_temp_hold_active = false
 	_is_controlled = true
 	_touch_move = Vector2.ZERO
 	_mouse_dragging = false
@@ -2261,6 +2282,8 @@ func exit_vehicle(force: bool = false) -> Dictionary:
 	var was_walking: bool = (_cam_mode == CamMode.DECK_WALK)
 	_is_controlled = false
 	_suspended_for_interior = false
+	_drone_remote_paused = false
+	_xo_temp_hold_active = false
 	if _mouse_dragging:
 		_mouse_dragging = false
 		if GameState != null and GameState.has_method("release_mouse_capture"):
@@ -2367,6 +2390,8 @@ func suspend_control_for_interior() -> void:
 	_cancel_missile_chase_cam_if_needed()
 	_is_controlled = false
 	_suspended_for_interior = true
+	_drone_remote_paused = false
+	_xo_temp_hold_active = false
 	if _mouse_dragging:
 		_mouse_dragging = false
 		if GameState != null and GameState.has_method("release_mouse_capture"):
@@ -2408,6 +2433,8 @@ func enter_deck_walk_mode(player: Node3D = null, spot: String = "bridge") -> voi
 	if player != null and is_instance_valid(player):
 		_player_ref = player
 	_suspended_for_interior = false
+	_drone_remote_paused = false
+	_xo_temp_hold_active = false
 	_is_controlled = true
 	_touch_move = Vector2.ZERO
 	_mouse_dragging = false
@@ -2458,7 +2485,7 @@ func _resolve_deck_walk_spawn_local(spot: String) -> Vector3:
 
 
 func set_touch_input(move_vec: Vector2, look_delta: Vector2) -> void:
-	if not _is_controlled or _suspended_for_interior or _is_input_blocked():
+	if not _is_controlled or _suspended_for_interior or _drone_remote_paused or _is_input_blocked():
 		_touch_move = Vector2.ZERO
 		return
 	_touch_move = move_vec.limit_length(1.0)
@@ -2545,6 +2572,24 @@ func command_toggle_ka27() -> void:
 		_ka27_heli.call("command_toggle_sortie")
 
 
+func command_spot_or_stow_ka27() -> void:
+	if _ka27_heli == null or not is_instance_valid(_ka27_heli):
+		return
+	if _ka27_heli.has_method("command_spot_or_stow_deck"):
+		_ka27_heli.call("command_spot_or_stow_deck")
+	elif _ka27_heli.has_method("command_toggle_sortie"):
+		_ka27_heli.call("command_toggle_sortie")
+
+
+func command_launch_or_land_ka27() -> void:
+	if _ka27_heli == null or not is_instance_valid(_ka27_heli):
+		return
+	if _ka27_heli.has_method("command_launch_or_land_flight"):
+		_ka27_heli.call("command_launch_or_land_flight")
+	elif _ka27_heli.has_method("command_toggle_sortie"):
+		_ka27_heli.call("command_toggle_sortie")
+
+
 func bind_ship_boat(boat: Node3D) -> void:
 	_ship_boat = boat
 	if _ship_boat != null and is_instance_valid(_ship_boat) and _ship_boat.has_method("bind_carrier"):
@@ -2601,7 +2646,12 @@ func command_toggle_ship_boat() -> void:
 func _is_ka27_crossing_hangar_threshold() -> bool:
 	if _ka27_heli == null or not is_instance_valid(_ka27_heli) or _hull_root == null:
 		return false
-	var hl: Vector3 = _hull_root.to_local(_ka27_heli.global_position)
+	var hl: Vector3
+	if _ka27_heli.has_method("get_world_footprint_local"):
+		var fp_v: Variant = _ka27_heli.call("get_world_footprint_local")
+		hl = fp_v as Vector3 if fp_v is Vector3 else _hull_root.to_local(_ka27_heli.global_position)
+	else:
+		hl = _hull_root.to_local(_ka27_heli.global_position)
 	if hl.y > 11.2 or hl.y < 3.5:
 		return false
 	return hl.z >= 42.0 and hl.z <= 52.5
@@ -2684,6 +2734,128 @@ func get_hull_world_transform() -> Transform3D:
 	if _hull_root != null and is_instance_valid(_hull_root):
 		return _hull_root.global_transform
 	return global_transform
+
+
+func get_drone_carrier_profile() -> Dictionary:
+	return {
+		"label": "HQ-179",
+		"orbit_radius": 88.0,
+		"orbit_alt": 32.0,
+		"panoramic_radius": 115.0,
+		"panoramic_alt": 42.0,
+		"rth_min_transit_y": 42.0,
+		"launch_min_local_y": 12.8,
+		"open_aft_z": 48.5,
+		"hover_inherit_radius": 84.0,
+	}
+
+
+func _is_ka27_occupying_helideck() -> bool:
+	if _ka27_heli == null or not is_instance_valid(_ka27_heli):
+		return false
+	if _ka27_heli.has_method("is_on_helideck_pad") and bool(_ka27_heli.call("is_on_helideck_pad")):
+		return true
+	if _ka27_heli.has_method("get_state"):
+		var kst: String = String(_ka27_heli.call("get_state"))
+		if (
+			kst == "deck_spotted_ready"
+			or kst == "taxi_out_to_pad"
+			or kst == "taxi_out"
+			or kst == "taxi_in_to_hangar"
+			or kst == "spool_up"
+			or kst == "takeoff"
+			or kst == "landing_descend"
+		):
+			return true
+	return false
+
+
+func _is_open_sky_deck_pos(p: Vector3) -> bool:
+	# 1. Bow gun & 48-cell VLS foredeck (clear of superstructure & forward stairs)
+	if p.y >= 5.0 and p.y <= 7.0 and p.z <= -16.8:
+		return true
+	# 2. Aft helideck (clear of hangar doorway roof & Ka-27PL rotor disc when occupying pad)
+	if p.y >= 5.0 and p.y <= 7.0 and p.z >= 48.5:
+		if not _is_ka27_occupying_helideck():
+			return true
+		var d_pad := Vector2(p.x - _helideck_pad_local.x, p.z - _helideck_pad_local.z).length()
+		return d_pad >= 8.2
+	# 3. Unobstructed Bridge Observation Wings & Upper Stairhead Landings (strictly outboard of Glass Bridge roof!)
+	if p.y >= 12.1 and absf(p.x) >= 4.95 and p.z >= -10.75 and p.z <= -5.80:
+		return true
+	# 4. 01-Level Observation Galleries & Aft Hangar Roof Scenic Overlook
+	if p.y >= 11.0 and p.y < 12.1:
+		if absf(p.x) >= 5.20 and p.z >= -4.50 and p.z <= 39.20:
+			return true
+		if absf(p.x) >= 2.00 and p.z >= 37.60 and p.z <= 46.35:
+			return true
+	return false
+
+
+func get_drone_launch_local_pad() -> Vector3:
+	if _cam_mode == CamMode.DECK_WALK and _is_open_sky_deck_pos(_walk_local_pos):
+		return _walk_local_pos + Vector3(0.0, 1.55, 0.0)
+	if _is_ka27_occupying_helideck():
+		return DRONE_BRIDGE_WING_PAD_LOCAL
+	return DRONE_HELIDECK_PAD_LOCAL
+
+
+func is_drone_remote_paused() -> bool:
+	return _drone_remote_paused
+
+
+func set_drone_remote_handover(active: bool) -> void:
+	if active:
+		if _drone_remote_paused:
+			return
+		_cancel_missile_chase_cam_if_needed()
+		_pre_drone_cam_mode = _cam_mode
+		if _mouse_dragging:
+			_mouse_dragging = false
+			if GameState != null and GameState.has_method("release_mouse_capture"):
+				GameState.release_mouse_capture()
+		_touch_move = Vector2.ZERO
+		_touch_drag_id = -1
+		_pinch_touches.clear()
+		_pinch_prev_dist = 0.0
+		_kb_rudder_active = false
+		_drone_remote_paused = true
+
+		# Hand over bridge watch to First Officer AI without breaking active Autopilot or underway speed!
+		var spd_mps: float = _hydro.surge_mps if _hydro != null else 0.0
+		if _autopilot_mode != "manual":
+			_xo_temp_hold_active = false
+		elif not is_berthed_at_home_pier() and (absf(_eot_norm) > 0.05 or absf(spd_mps) > 0.6):
+			_xo_temp_hold_active = true
+			if absf(_eot_norm) > 0.05:
+				_xo_hold_eot = _eot_norm
+			else:
+				_xo_hold_eot = clampf(spd_mps / 15.2, -0.5, 1.0)
+			_xo_hold_yaw = _yaw
+		else:
+			_xo_temp_hold_active = false
+			_rudder_cmd = 0.0
+
+		for c: Camera3D in [_orbit_cam, _bridge_cam, _walk_cam]:
+			if c != null and is_instance_valid(c):
+				c.current = false
+		_update_deck_walk_prompt_ui()
+		_update_bridge_watch_visibility()
+	else:
+		if not _drone_remote_paused:
+			return
+		_drone_remote_paused = false
+		_xo_temp_hold_active = false
+		_cam_mode = _pre_drone_cam_mode
+		if _autopilot_mode == "manual":
+			_rudder_cmd = 0.0
+		if _is_controlled and not _suspended_for_interior:
+			_activate_current_camera()
+			_sync_player_onboard_transform()
+			if _cam_mode == CamMode.DECK_WALK:
+				_scan_deck_walk_interact_prompts()
+		_update_deck_walk_prompt_ui()
+		_update_bridge_watch_visibility()
 
 
 # ==============================================================================
@@ -3234,6 +3406,8 @@ func reset_for_session() -> void:
 	_cancel_missile_chase_cam_if_needed()
 	_is_controlled = false
 	_suspended_for_interior = false
+	_drone_remote_paused = false
+	_xo_temp_hold_active = false
 	_mouse_dragging = false
 	_touch_move = Vector2.ZERO
 	_touch_drag_id = -1
@@ -3357,12 +3531,30 @@ func get_vessel_telemetry_dict() -> Dictionary:
 	var rudder_n: float = _hydro.get_rudder_norm() if _hydro != null else _rudder_cmd
 
 	var k_st: String = "hangar_stowed"
-	var k_lbl: String = "Trong Hangar"
+	var k_lbl: String = "Trong Hầm"
+	var k_on_pad: bool = false
+	var k_airborne: bool = false
 	if _ka27_heli != null and is_instance_valid(_ka27_heli):
 		if _ka27_heli.has_method("get_state"):
 			k_st = String(_ka27_heli.call("get_state"))
 		if _ka27_heli.has_method("get_status_label"):
 			k_lbl = String(_ka27_heli.call("get_status_label"))
+		if _ka27_heli.has_method("is_on_helideck_pad"):
+			k_on_pad = bool(_ka27_heli.call("is_on_helideck_pad"))
+		else:
+			k_on_pad = (k_st == "deck_spotted_ready" or k_st == "spool_up")
+		if _ka27_heli.has_method("is_airborne"):
+			k_airborne = bool(_ka27_heli.call("is_airborne"))
+		else:
+			k_airborne = (
+				k_st == "takeoff"
+				or k_st == "asw_patrol"
+				or k_st == "dipping_sonar"
+				or k_st == "torpedo_drop"
+				or k_st == "landing_approach"
+				or k_st == "landing_descend"
+				or k_st == "landing"
+			)
 
 	var b_st: String = _resolve_boat_state_name()
 	var b_lbl: String = "Trong Khoang"
@@ -3395,6 +3587,8 @@ func get_vessel_telemetry_dict() -> Dictionary:
 	_telemetry_dict["chase_cam_enabled"] = _chase_cam_enabled
 	_telemetry_dict["ka27_state"] = k_st
 	_telemetry_dict["ka27_label"] = k_lbl
+	_telemetry_dict["ka27_on_pad"] = k_on_pad
+	_telemetry_dict["ka27_airborne"] = k_airborne
 	_telemetry_dict["boat_state"] = b_st
 	_telemetry_dict["boat_label"] = b_lbl
 	_telemetry_dict["autopilot_mode"] = _autopilot_mode
@@ -3402,6 +3596,7 @@ func get_vessel_telemetry_dict() -> Dictionary:
 	_telemetry_dict["camera_mode"] = _cam_mode
 	_telemetry_dict["camera_label"] = get_camera_mode_label()
 	_telemetry_dict["deck_walking"] = (_cam_mode == CamMode.DECK_WALK)
+	_telemetry_dict["drone_remote_paused"] = _drone_remote_paused
 	_telemetry_dict["onboard_prompt"] = _active_deck_prompt
 	_telemetry_dict["onboard_action"] = _active_deck_action
 	_telemetry_dict["hangar_door_manual_open"] = _hangar_door_manual_open
@@ -3441,6 +3636,8 @@ func import_save_dict(d: Dictionary) -> void:
 		reset_for_session()
 		return
 	clear_active_projectiles()
+	_drone_remote_paused = false
+	_xo_temp_hold_active = false
 	var sx: float = float(d.get("x", HOME_BERTH_POS.x))
 	var sz: float = float(d.get("z", HOME_BERTH_POS.z))
 	if not is_finite(sx) or not is_finite(sz) or Vector2(sx, sz).length() > WORLD_BOUNDS_LIMIT:
@@ -3507,7 +3704,7 @@ func _is_input_blocked() -> bool:
 
 
 func _input(event: InputEvent) -> void:
-	if not _is_controlled or _suspended_for_interior:
+	if not _is_controlled or _suspended_for_interior or _drone_remote_paused:
 		return
 	if _is_input_blocked():
 		_pinch_touches.clear()
@@ -3545,7 +3742,7 @@ func _input(event: InputEvent) -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if not _is_controlled or _suspended_for_interior:
+	if not _is_controlled or _suspended_for_interior or _drone_remote_paused:
 		return
 	if _is_input_blocked():
 		if _mouse_dragging:
@@ -3650,8 +3847,8 @@ func _physics_process(delta: float) -> void:
 		return
 	var dt: float = minf(delta, 0.05)
 
-	# Keyboard helm/throttle input when player is at the conn (and not walking decks)
-	if _is_controlled and not _suspended_for_interior and _cam_mode != CamMode.DECK_WALK and not _is_input_blocked():
+	# Keyboard helm/throttle input when player is at the conn (and not walking decks or flying drone)
+	if _is_controlled and not _suspended_for_interior and not _drone_remote_paused and _cam_mode != CamMode.DECK_WALK and not _is_input_blocked():
 		var fwd_in: float = 0.0
 		if Input.is_key_pressed(KEY_W) or Input.is_key_pressed(KEY_UP):
 			fwd_in += 1.0
@@ -3680,6 +3877,12 @@ func _physics_process(delta: float) -> void:
 	var rth_stage2_tick: bool = (_autopilot_mode == "rth" and _rth_stage == 2)
 	if _autopilot_mode != "manual":
 		_step_autopilot(dt)
+	elif _drone_remote_paused:
+		if _xo_temp_hold_active:
+			_step_xo_temp_hold(dt)
+		else:
+			_eot_norm = move_toward(_eot_norm, 0.0, 1.5 * dt)
+			_rudder_cmd = move_toward(_rudder_cmd, 0.0, 2.0 * dt)
 
 	# 3-DOF CODAG Ship Hydrodynamics (0 heap allocs! Skip velocity accumulation while RTH Stage 2 lerps cleanly into berth)
 	if not rth_stage2_tick and not (_autopilot_mode == "rth" and _rth_stage == 2):
@@ -3711,8 +3914,9 @@ func _physics_process(delta: float) -> void:
 	_update_buoyancy_and_bow_slam(dt)
 
 	# Deck walk movement & onboard Commander transform sync (never touch player while inside #29 interior!)
+	# ALWAYS keep _sync_player_onboard_transform() running during _drone_remote_paused so Commander rides the moving ship!
 	if _is_controlled and not _suspended_for_interior:
-		if _cam_mode == CamMode.DECK_WALK:
+		if not _drone_remote_paused and _cam_mode == CamMode.DECK_WALK:
 			_step_deck_walk(dt)
 		_sync_player_onboard_transform()
 
@@ -4296,7 +4500,7 @@ func _update_wake_and_audio(dt: float) -> void:
 
 
 func _update_cameras(_dt: float) -> void:
-	if not _is_controlled:
+	if not _is_controlled or _drone_remote_paused:
 		return
 	if _cam_mode == CamMode.EXTERIOR_ORBIT and _orbit_cam != null:
 		var pivot := Vector3(0.0, 11.5, 0.0)
@@ -4408,7 +4612,12 @@ func _is_ka27_blocking_deck_point(lx: float, lz: float, cur_y: float) -> bool:
 		return false
 	if _ka27_heli == null or not is_instance_valid(_ka27_heli) or _hull_root == null:
 		return false
-	var heli_local: Vector3 = _hull_root.to_local(_ka27_heli.global_position)
+	var heli_local: Vector3
+	if _ka27_heli.has_method("get_world_footprint_local"):
+		var fp_v: Variant = _ka27_heli.call("get_world_footprint_local")
+		heli_local = fp_v as Vector3 if fp_v is Vector3 else _hull_root.to_local(_ka27_heli.global_position)
+	else:
+		heli_local = _hull_root.to_local(_ka27_heli.global_position)
 	if heli_local.y < 4.0 or heli_local.y > 8.8:
 		return false
 	var dx: float = lx - heli_local.x
@@ -4551,7 +4760,7 @@ func _scan_deck_walk_interact_prompts() -> void:
 
 
 func trigger_deck_walk_interact() -> bool:
-	if not _is_controlled or _suspended_for_interior or _cam_mode != CamMode.DECK_WALK:
+	if not _is_controlled or _suspended_for_interior or _drone_remote_paused or _cam_mode != CamMode.DECK_WALK:
 		return false
 	var cur_frame: int = Engine.get_process_frames()
 	if cur_frame == _last_deck_interact_frame:
@@ -4582,7 +4791,7 @@ func _handle_deck_walk_interact() -> void:
 		"boat_bay":
 			command_toggle_ship_boat()
 		"helideck_ops":
-			command_toggle_ka27()
+			command_launch_or_land_ka27()
 		"gangway_deck":
 			disembark_requested.emit()
 
@@ -4686,6 +4895,83 @@ func _steer_toward_point(target_xz: Vector2, cruise_eot: float, min_eot: float) 
 		_rudder_cmd = clampf(-yaw_err / 0.65, -1.0, 1.0)
 	var turn_slow: float = clampf(1.0 - absf(yaw_err) / PI, 0.35, 1.0)
 	_eot_norm = clampf(cruise_eot * turn_slow, min_eot, 0.92)
+
+
+func _step_xo_temp_hold(dt: float) -> void:
+	## First Officer AI temporary course & speed hold while Commander operates Flycam.
+	## Automatically steers HQ-179 clear of Truong Sa island, Outer Frigate Pier, DK1/15 & all 6 offshore islands!
+	if is_berthed_at_home_pier():
+		_eot_norm = 0.0
+		_rudder_cmd = 0.0
+		return
+
+	var cur_xz := Vector2(global_position.x, global_position.z)
+	var dir_sign: float = -1.0 if _xo_hold_eot < -0.05 else 1.0
+	var probe_yaw: float = _xo_hold_yaw if dir_sign >= 0.0 else wrapf(_xo_hold_yaw + PI, -PI, PI)
+
+	if _is_xo_heading_obstructed(cur_xz, probe_yaw):
+		var best_yaw: float = _xo_hold_yaw
+		var found_clear: bool = false
+		for i_off: int in range(XO_AVOID_DEG_OFFSETS.size()):
+			var deg_off: float = XO_AVOID_DEG_OFFSETS[i_off]
+			var cand_probe: float = wrapf(probe_yaw + deg_to_rad(deg_off), -PI, PI)
+			if not _is_xo_heading_obstructed(cur_xz, cand_probe):
+				best_yaw = cand_probe if dir_sign >= 0.0 else wrapf(cand_probe + PI, -PI, PI)
+				found_clear = true
+				break
+		if found_clear:
+			var steer_step: float = angle_difference(_xo_hold_yaw, best_yaw)
+			_xo_hold_yaw = wrapf(_xo_hold_yaw + clampf(steer_step, -0.48 * dt, 0.48 * dt), -PI, PI)
+		else:
+			_xo_hold_yaw = wrapf(_xo_hold_yaw + 0.38 * dt, -PI, PI)
+
+	var yaw_err: float = angle_difference(_yaw, _xo_hold_yaw)
+	if dir_sign >= 0.0:
+		if _hydro != null:
+			_rudder_cmd = _hydro.compute_pd_rudder(yaw_err, 1.50, 2.10)
+		else:
+			_rudder_cmd = clampf(-yaw_err / 0.65, -1.0, 1.0)
+		var turn_slow: float = clampf(1.0 - absf(yaw_err) / PI, 0.45, 1.0)
+		_eot_norm = clampf(_xo_hold_eot * turn_slow, 0.14, 1.0)
+	else:
+		if _hydro != null:
+			_rudder_cmd = clampf(yaw_err * 1.10 - _hydro.yaw_rate * 1.35, -0.75, 0.75)
+		else:
+			_rudder_cmd = clampf(yaw_err / 0.65, -0.75, 0.75)
+		_eot_norm = clampf(_xo_hold_eot, -1.0, -0.10)
+
+
+func _is_xo_heading_obstructed(origin_xz: Vector2, heading_yaw: float) -> bool:
+	var fwd2 := Vector2(-sin(heading_yaw), -cos(heading_yaw))
+	for i_d: int in range(XO_PROBE_DISTS.size()):
+		var dist_m: float = XO_PROBE_DISTS[i_d]
+		var probe: Vector2 = origin_xz + fwd2 * dist_m
+		if _is_point_marine_obstructed(probe):
+			return true
+	return false
+
+
+func _is_point_marine_obstructed(p: Vector2) -> bool:
+	if p.length() > WORLD_BOUNDS_LIMIT - 80.0:
+		return true
+	if OceanPhysics != null and OceanPhysics.has_method("clamp_marine_destination"):
+		var safe_pt: Vector2 = OceanPhysics.clamp_marine_destination(p, false)
+		if safe_pt.distance_squared_to(p) > 2.25:
+			return true
+	var pad: float = 22.0
+	if p.x > 354.0 - pad and p.x < 383.2 + pad and p.y > -18.0 - pad and p.y < 150.0 + pad:
+		return true
+	if p.x > -258.0 - pad and p.x < 355.0 + pad and p.y > -260.0 - pad and p.y < 126.0 + pad:
+		return true
+	if p.x > -235.0 - pad and p.x < 260.0 + pad and p.y > -425.0 - pad and p.y < -255.0 + pad:
+		return true
+	for c: Vector3 in ISLAND_COLLIDERS:
+		var min_r: float = c.z + 36.0
+		var dx: float = p.x - c.x
+		var dz: float = p.y - c.y
+		if dx * dx + dz * dz < min_r * min_r:
+			return true
+	return false
 
 
 func _clamp_and_resolve_obstacles(pos_xz: Vector2) -> Vector2:

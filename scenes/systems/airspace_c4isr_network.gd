@@ -2256,8 +2256,29 @@ func _poll_friendly_units_in_place() -> void:
 			var kfwd := -k_node.global_transform.basis.z
 			var k_hdg := fposmod(rad_to_deg(atan2(kfwd.x, -kfwd.z)), 360.0)
 			var k_state := str(_ka27pl_ref.call("get_state")) if _ka27pl_ref.has_method("get_state") else ("asw_patrol" if kp.y > 10.0 else "hangar_stowed")
-			var k_air := (k_state != "hangar_stowed" and k_state != "stowed" and k_state != "deck_parked") and (kp.y > 7.5 or k_state == "takeoff" or k_state == "asw_patrol" or k_state == "dipping_sonar" or k_state == "torpedo_drop" or k_state == "landing")
-			var k_status := str(_ka27pl_ref.call("get_status_label")) if _ka27pl_ref.has_method("get_status_label") else ("Trong hầm chứa" if not k_air else k_state)
+			var k_air := false
+			if _ka27pl_ref.has_method("is_airborne"):
+				k_air = bool(_ka27pl_ref.call("is_airborne"))
+			else:
+				k_air = (
+					k_state != "hangar_stowed"
+					and k_state != "stowed"
+					and k_state != "deck_parked"
+					and k_state != "deck_spotted_ready"
+					and k_state != "taxi_out_to_pad"
+					and k_state != "taxi_in_to_hangar"
+					and k_state != "spool_up"
+				) and (
+					kp.y > 7.5
+					or k_state == "takeoff"
+					or k_state == "asw_patrol"
+					or k_state == "dipping_sonar"
+					or k_state == "torpedo_drop"
+					or k_state == "landing_approach"
+					or k_state == "landing_descend"
+					or k_state == "landing"
+				)
+			var k_status := str(_ka27pl_ref.call("get_status_label")) if _ka27pl_ref.has_method("get_status_label") else ("Đậu Sân Đáp H" if k_state == "deck_spotted_ready" else ("Trong hầm chứa" if not k_air else k_state))
 			_friendly_units[13]["pos"] = kp
 			_friendly_units[13]["heading_deg"] = k_hdg
 			_friendly_units[13]["alt_m"] = maxf(kp.y, 0.0) if k_air else 0.0

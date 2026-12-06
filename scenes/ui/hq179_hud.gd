@@ -8,7 +8,8 @@ class_name HQ179HUD
 ## - Left EOTThrottleSlider + compact ops stack (Chay GPS, Neo Cang, Goc nhin, Cam Ten Lua toggle).
 ## - Bottom-Right RudderHelmControl (live rudder, heel & TRUOT drift angle).
 ## - Bottom-Center 7-Weapon Action Dock (130mm, Oniks, Kalibr, 9M96E2, 9M96D, CIWS, Ngu loi) with live ammo badges.
-## - Top-Right Ship-Ops Bar (Ka-27PL, Xuong Cano, Vao Noi That, Roi Tau + Tablet/Photo on wide screens).
+## - Top-Right 2-Row Ship-Ops Cluster (Row 1: Tablet, Anh, Flycam, Noi That, Roi Tau; Row 2: Cua Ham, Day/Keo Ka-27, Bay/Ha Ka-27, Xuong Cano).
+## - Clean DECK_WALK Mode: hides EOT, RudderHelm, WeaponDock, GPS/Dock/ChaseCam -> 0px overlap with bottom-left Touch Joystick!
 ## - Strictly MOUSE_FILTER_IGNORE on all layout/backdrop containers; 100% vector UIIcons; 0 Unicode emojis or non-ASCII arrows.
 ## - Complete signal disconnect & ref cleanup in _exit_tree() -> 0 ObjectDB leaks.
 
@@ -16,6 +17,7 @@ signal exit_vessel_pressed
 signal enter_interior_pressed
 signal tablet_requested(tab_idx: int)
 signal photo_mode_requested
+signal deploy_drone_requested
 signal gps_pin_requested
 signal action_pressed(action_id: String)
 
@@ -38,10 +40,13 @@ var _top_right_row1: HBoxContainer = null
 var _top_right_row2: HBoxContainer = null
 var _btn_tablet: Button = null
 var _btn_photo: Button = null
-var _btn_ka27: Button = null
-var _btn_boat: Button = null
+var _btn_flycam: Button = null
 var _btn_interior: Button = null
 var _btn_exit: Button = null
+var _btn_hangar_door: Button = null
+var _btn_ka27_spot: Button = null
+var _btn_ka27_flight: Button = null
+var _btn_boat: Button = null
 
 var _eot_slider: TacticalHUDWidgets.EOTThrottleSlider = null
 var _ops_grid: GridContainer = null
@@ -75,11 +80,16 @@ var _style_pressed: StyleBoxFlat = null
 
 # Cached responsive & telemetry state (avoid redundant style/layout churn)
 var _is_ultra_short: bool = false
+var _is_ultra_narrow: bool = false
 var _is_compact_w: bool = false
+var _is_compact_top: bool = false
 var _ops_two_col: bool = false
-var _top_right_two_row: bool = false
 var _weapon_two_row: bool = true
 var _weapon_btn_w: float = 96.0
+var _is_deck_walking: bool = false
+var _cached_pill_h: float = 62.0
+var _cached_eot_w: float = 80.0
+var _cached_safe_h: float = 480.0
 var _last_ukc_tier: int = -1
 var _was_autopilot: bool = false
 var _update_accum: float = 0.0
@@ -271,7 +281,7 @@ func _build_ui() -> void:
 	_heading_tape.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_safe_root.add_child(_heading_tape)
 
-	# 3. Top-Right Ship-Ops Cluster (1-row on wide >= 1180px; 2 neat right-aligned rows on iPhone 1.30x -> 0px Compass overlap!)
+	# 3. Top-Right 2-Row Ship-Ops Cluster (Row 1: Tablet, Anh, Flycam, Noi That, Roi Tau; Row 2: Cua Ham, Day/Keo Ka-27, Bay/Ha Ka-27, Xuong Cano)
 	_top_right_root = VBoxContainer.new()
 	_top_right_root.name = "TopRightShipOps"
 	_top_right_root.add_theme_constant_override("separation", 4)
@@ -290,36 +300,54 @@ func _build_ui() -> void:
 	_top_right_row2.alignment = BoxContainer.ALIGNMENT_END
 	_top_right_row2.add_theme_constant_override("separation", 5)
 	_top_right_row2.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_top_right_row2.visible = false
 	_top_right_root.add_child(_top_right_row2)
 
-	_btn_tablet = _make_btn("Tablet", Vector2(78, 42), _style_btn, Color(0.94, 0.99, 1.0), "tablet", Color(0.48, 0.92, 1.0), 11)
+	# Row 1: Tablet, Anh, Flycam, Noi That, Roi Tau
+	_btn_tablet = _make_btn("Tablet", Vector2(76, 40), _style_btn, Color(0.94, 0.99, 1.0), "tablet", Color(0.48, 0.92, 1.0), 11)
+	_btn_tablet.name = "BtnHQ179Tablet"
 	_btn_tablet.pressed.connect(func() -> void: tablet_requested.emit(0))
 	_top_right_row1.add_child(_btn_tablet)
 
-	_btn_photo = _make_btn("", Vector2(44, 42), _style_btn, Color(0.94, 0.99, 1.0), "camera", Color.WHITE, 11)
+	_btn_photo = _make_btn("Ảnh", Vector2(64, 40), _style_btn, Color(0.94, 0.99, 1.0), "camera", Color.WHITE, 11)
+	_btn_photo.name = "BtnHQ179Photo"
 	_btn_photo.pressed.connect(func() -> void: photo_mode_requested.emit())
 	_top_right_row1.add_child(_btn_photo)
 
-	_btn_ka27 = _make_btn("Ka-27PL", Vector2(92, 42), _style_btn, Color(0.94, 0.99, 1.0), "helicopter", Color(0.48, 0.94, 1.0), 11)
-	_btn_ka27.name = "BtnKa27PL"
-	_btn_ka27.pressed.connect(_on_ka27_pressed)
-	_top_right_row1.add_child(_btn_ka27)
+	_btn_flycam = _make_btn("Flycam", Vector2(82, 40), _style_btn, Color(0.94, 0.99, 1.0), "drone", Color(0.48, 0.94, 1.0), 11)
+	_btn_flycam.name = "BtnHQ179Flycam"
+	_btn_flycam.pressed.connect(_on_flycam_pressed)
+	_top_right_row1.add_child(_btn_flycam)
 
-	_btn_boat = _make_btn("Xuồng Cano", Vector2(104, 42), _style_btn, Color(0.94, 0.99, 1.0), "boat", Color(0.56, 0.94, 1.0), 11)
-	_btn_boat.name = "BtnShipBoat"
-	_btn_boat.pressed.connect(_on_boat_pressed)
-	_top_right_row1.add_child(_btn_boat)
-
-	_btn_interior = _make_btn("Nội Thất", Vector2(92, 42), _style_gold, Color(1.0, 0.96, 0.78), "door", Color(1.0, 0.88, 0.45), 11)
+	_btn_interior = _make_btn("Nội Thất", Vector2(90, 40), _style_gold, Color(1.0, 0.96, 0.78), "door", Color(1.0, 0.88, 0.45), 11)
 	_btn_interior.name = "BtnEnterInterior"
 	_btn_interior.pressed.connect(_on_enter_interior_pressed)
 	_top_right_row1.add_child(_btn_interior)
 
-	_btn_exit = _make_btn("Rời Tàu", Vector2(82, 42), _style_danger, Color(1.0, 0.93, 0.90), "exit", Color(1.0, 0.80, 0.76), 11)
+	_btn_exit = _make_btn("Rời Tàu", Vector2(82, 40), _style_danger, Color(1.0, 0.93, 0.90), "exit", Color(1.0, 0.80, 0.76), 11)
 	_btn_exit.name = "BtnExitHQ179"
 	_btn_exit.pressed.connect(_on_exit_pressed)
 	_top_right_row1.add_child(_btn_exit)
+
+	# Row 2: Cua Ham (Mo/Dong), Day/Keo Ka-27, Bay/Ha Ka-27, Xuong Cano
+	_btn_hangar_door = _make_btn("Mở Hầm", Vector2(96, 36), _style_btn, Color(0.94, 0.99, 1.0), "arrow_up", Color(0.56, 0.94, 1.0), 11)
+	_btn_hangar_door.name = "BtnHangarDoor"
+	_btn_hangar_door.pressed.connect(_on_hangar_door_pressed)
+	_top_right_row2.add_child(_btn_hangar_door)
+
+	_btn_ka27_spot = _make_btn("Đẩy Ka-27", Vector2(100, 36), _style_btn, Color(0.94, 0.99, 1.0), "arrow_right", Color(0.48, 0.94, 1.0), 11)
+	_btn_ka27_spot.name = "BtnKa27Spot"
+	_btn_ka27_spot.pressed.connect(_on_ka27_spot_pressed)
+	_top_right_row2.add_child(_btn_ka27_spot)
+
+	_btn_ka27_flight = _make_btn("Bay Ka-27", Vector2(100, 36), _style_btn, Color(0.94, 0.99, 1.0), "helicopter", Color(0.48, 0.94, 1.0), 11)
+	_btn_ka27_flight.name = "BtnKa27Flight"
+	_btn_ka27_flight.pressed.connect(_on_ka27_flight_pressed)
+	_top_right_row2.add_child(_btn_ka27_flight)
+
+	_btn_boat = _make_btn("Xuồng Cano", Vector2(104, 36), _style_btn, Color(0.94, 0.99, 1.0), "boat", Color(0.56, 0.94, 1.0), 11)
+	_btn_boat.name = "BtnShipBoat"
+	_btn_boat.pressed.connect(_on_boat_pressed)
+	_top_right_row2.add_child(_btn_boat)
 
 	# 4. Left Engine Order Telegraph (EOT CODAG Slider)
 	_eot_slider = TacticalHUDWidgets.EOTThrottleSlider.new()
@@ -438,21 +466,23 @@ func refresh_layout() -> void:
 	var safe_w: float = maxf(320.0, vp_sz.x - _safe_root.offset_left + _safe_root.offset_right)
 	var safe_h: float = maxf(220.0, vp_sz.y - _safe_root.offset_top + _safe_root.offset_bottom)
 
+	_is_ultra_narrow = (safe_w < 640.0)
 	_is_compact_w = (safe_w < 760.0)
 	_is_ultra_short = (safe_h < 335.0)
+	_is_compact_top = (safe_w < 860.0)
 	var is_mid_w: bool = (safe_w < 1140.0)
-	var use_top_two_rows: bool = (safe_w < 1180.0)
-	var compact_top_btns: bool = (safe_w < 860.0)
+	_cached_safe_h = safe_h
 
-	var btn_pad_h: float = 4.5 if _is_compact_w else (5.5 if is_mid_w else 7.0)
+	var btn_pad_h: float = 3.0 if _is_ultra_narrow else (4.5 if _is_compact_w else (5.5 if is_mid_w else 7.0))
 	for sb: StyleBoxFlat in [_style_btn, _style_active_cyan, _style_active_orange, _style_gold, _style_danger, _style_disabled, _style_pressed]:
 		if sb != null:
 			sb.content_margin_left = btn_pad_h
 			sb.content_margin_right = btn_pad_h
 
 	# 1. Top-Left Telemetry Pill (strictly clamped to pill_w so it never pushes into HeadingTape!)
-	var pill_w: float = 196.0 if _is_compact_w else (256.0 if is_mid_w else 292.0)
-	var pill_h: float = 48.0 if _is_ultra_short else 62.0
+	var pill_w: float = 166.0 if _is_ultra_narrow else (196.0 if _is_compact_w else (252.0 if is_mid_w else 292.0))
+	var pill_h: float = 46.0 if _is_ultra_short else 62.0
+	_cached_pill_h = pill_h
 	_top_pill.custom_minimum_size = Vector2(pill_w, pill_h)
 	_top_pill.anchor_left = 0.0; _top_pill.anchor_top = 0.0
 	_top_pill.anchor_right = 0.0; _top_pill.anchor_bottom = 0.0
@@ -461,55 +491,66 @@ func refresh_layout() -> void:
 
 	_lbl_title.visible = not _is_ultra_short
 	var f_main: int = 10 if _is_compact_w else (11 if is_mid_w else 12)
-	var f_sub: int = 10 if _is_compact_w else 11
+	var f_sub: int = 9 if _is_ultra_narrow else (10 if _is_compact_w else 11)
 	_lbl_title.add_theme_font_size_override("font_size", f_main)
 	_lbl_nav.add_theme_font_size_override("font_size", f_sub)
 	_lbl_depth_ukc.add_theme_font_size_override("font_size", f_sub)
 
-	# 2. Top-Right Ship-Ops Cluster (auto-folds into 2 clean rows when safe_w < 1180 -> 0px Compass overlap!)
-	_reparent_top_right_rows(use_top_two_rows)
-	var top_btn_h: float = 36.0 if _is_ultra_short else (40.0 if use_top_two_rows else 44.0)
-	var row2_btn_h: float = 34.0 if _is_ultra_short else 38.0
-	var top_fs: int = 10 if compact_top_btns else 11
-	var top_sep: int = 3 if compact_top_btns else (4 if use_top_two_rows else 5)
-	var top_ico: int = 14 if compact_top_btns else 16
+	# 2. Top-Right 2-Row Ship-Ops Cluster (0px overlap on iPhone 1.30x + clean breathing room from top-center HDG compass!)
+	var top_btn_h: float = 32.0 if _is_ultra_narrow else (34.0 if _is_ultra_short else (38.0 if _is_compact_top else 40.0))
+	var row2_btn_h: float = 30.0 if _is_ultra_narrow else (32.0 if _is_ultra_short else (36.0 if _is_compact_top else 36.0))
+	var top_fs: int = 9 if _is_ultra_narrow else (10 if _is_compact_top else 11)
+	var top_sep: int = 2 if _is_ultra_narrow else (3 if _is_compact_top else 5)
+	var row_vsep: int = 3 if (_is_ultra_short or _is_ultra_narrow) else 4
+	var top_ico: int = 12 if _is_ultra_narrow else (13 if _is_compact_top else 16)
+	_top_right_root.add_theme_constant_override("separation", row_vsep)
 	_top_right_row1.add_theme_constant_override("separation", top_sep)
 	_top_right_row2.add_theme_constant_override("separation", top_sep)
 
-	_btn_tablet.visible = true
-	_btn_photo.visible = true
-	var w_tab: float = 40.0 if compact_top_btns else (76.0 if use_top_two_rows else 80.0)
-	var w_pho: float = 40.0 if compact_top_btns else 44.0
-	var w_ka27: float = 78.0 if compact_top_btns else 92.0
-	var w_boat: float = 68.0 if compact_top_btns else 104.0
-	var w_int: float = 78.0 if compact_top_btns else (92.0 if use_top_two_rows else 98.0)
-	var w_exit: float = 56.0 if compact_top_btns else (80.0 if use_top_two_rows else 84.0)
+	var w_tab: float = 32.0 if _is_ultra_narrow else (36.0 if _is_compact_top else 76.0)
+	var w_pho: float = 32.0 if _is_ultra_narrow else (36.0 if _is_compact_top else 64.0)
+	var w_fly: float = 50.0 if _is_ultra_narrow else (66.0 if _is_compact_top else 82.0)
+	var w_int: float = 60.0 if _is_ultra_narrow else (68.0 if _is_compact_top else 90.0)
+	var w_exit: float = 44.0 if _is_ultra_narrow else (50.0 if _is_compact_top else 82.0)
 
-	_btn_tablet.text = "" if compact_top_btns else "Tablet"
+	var w_door: float = 56.0 if _is_ultra_narrow else (68.0 if _is_compact_top else 96.0)
+	var w_spot: float = 56.0 if _is_ultra_narrow else (66.0 if _is_compact_top else 100.0)
+	var w_flt: float = 54.0 if _is_ultra_narrow else (66.0 if _is_compact_top else 100.0)
+	var w_boat: float = 54.0 if _is_ultra_narrow else (59.0 if _is_compact_top else 104.0)
+
+	_btn_tablet.text = "" if _is_compact_top else "Tablet"
+	_btn_photo.text = "" if _is_compact_top else "Ảnh"
+	_btn_flycam.text = "Cam" if _is_ultra_narrow else "Flycam"
+	_btn_interior.text = "Khoang" if _is_compact_top else "Nội Thất"
+	_btn_exit.text = "Rời" if _is_compact_top else "Rời Tàu"
+
 	_btn_tablet.custom_minimum_size = Vector2(w_tab, top_btn_h)
 	_btn_photo.custom_minimum_size = Vector2(w_pho, top_btn_h)
-	_btn_ka27.custom_minimum_size = Vector2(w_ka27, row2_btn_h if use_top_two_rows else top_btn_h)
-	_btn_boat.custom_minimum_size = Vector2(w_boat, row2_btn_h if use_top_two_rows else top_btn_h)
+	_btn_flycam.custom_minimum_size = Vector2(w_fly, top_btn_h)
 	_btn_interior.custom_minimum_size = Vector2(w_int, top_btn_h)
 	_btn_exit.custom_minimum_size = Vector2(w_exit, top_btn_h)
 
-	_btn_boat.text = "Cano" if compact_top_btns else "Xuồng Cano"
-	_btn_interior.text = "Nội Thất"
-	_btn_exit.text = "Rời" if compact_top_btns else "Rời Tàu"
-	for b: Button in [_btn_ka27, _btn_boat, _btn_interior, _btn_exit, _btn_tablet]:
+	_btn_hangar_door.custom_minimum_size = Vector2(w_door, row2_btn_h)
+	_btn_ka27_spot.custom_minimum_size = Vector2(w_spot, row2_btn_h)
+	_btn_ka27_flight.custom_minimum_size = Vector2(w_flt, row2_btn_h)
+	_btn_boat.custom_minimum_size = Vector2(w_boat, row2_btn_h)
+
+	for b: Button in [_btn_tablet, _btn_photo, _btn_flycam, _btn_interior, _btn_exit, _btn_hangar_door, _btn_ka27_spot, _btn_ka27_flight, _btn_boat]:
 		b.add_theme_font_size_override("font_size", top_fs)
-	UIIcons.apply_button_icon(_btn_tablet, "tablet", 18 if compact_top_btns else top_ico, Color(0.48, 0.92, 1.0))
-	UIIcons.apply_button_icon(_btn_photo, "camera", 18 if compact_top_btns else top_ico, Color.WHITE)
-	UIIcons.apply_button_icon(_btn_ka27, "helicopter", top_ico, Color(0.48, 0.94, 1.0))
-	UIIcons.apply_button_icon(_btn_boat, "boat", top_ico, Color(0.56, 0.94, 1.0))
+	var icon_only_sz: int = 15 if _is_ultra_narrow else (16 if _is_compact_top else top_ico)
+	UIIcons.apply_button_icon(_btn_tablet, "tablet", icon_only_sz, Color(0.48, 0.92, 1.0))
+	UIIcons.apply_button_icon(_btn_photo, "camera", icon_only_sz, Color.WHITE)
+	UIIcons.apply_button_icon(_btn_flycam, "drone", top_ico, Color(0.48, 0.94, 1.0))
 	UIIcons.apply_button_icon(_btn_interior, "door", top_ico, Color(1.0, 0.88, 0.45))
 	UIIcons.apply_button_icon(_btn_exit, "exit", top_ico, Color(1.0, 0.80, 0.76))
+	UIIcons.apply_button_icon(_btn_boat, "boat", top_ico, Color(0.56, 0.94, 1.0))
 
-	var tr_row1_w: float = (w_tab + w_pho + w_int + w_exit + float(top_sep * 3)) if use_top_two_rows else (w_tab + w_pho + w_ka27 + w_boat + w_int + w_exit + float(top_sep * 5))
-	var tr_row2_w: float = (w_ka27 + w_boat + float(top_sep)) if use_top_two_rows else 0.0
+	var tr_row1_w: float = w_tab + w_pho + w_fly + w_int + w_exit + float(top_sep * 4)
+	var tr_row2_w: float = w_door + w_spot + w_flt + w_boat + float(top_sep * 3)
 	var tr_actual_row1_w: float = maxf(tr_row1_w, _top_right_row1.get_combined_minimum_size().x)
-	var tr_total_w: float = maxf(tr_actual_row1_w, tr_row2_w)
-	var tr_total_h: float = (top_btn_h + 4.0 + row2_btn_h + 2.0) if use_top_two_rows else (top_btn_h + 2.0)
+	var tr_actual_row2_w: float = maxf(tr_row2_w, _top_right_row2.get_combined_minimum_size().x)
+	var tr_total_w: float = maxf(tr_actual_row1_w, tr_actual_row2_w)
+	var tr_total_h: float = top_btn_h + float(row_vsep) + row2_btn_h + 2.0
 	_top_right_root.anchor_left = 1.0; _top_right_root.anchor_top = 0.0
 	_top_right_root.anchor_right = 1.0; _top_right_root.anchor_bottom = 0.0
 	_top_right_root.offset_left = -tr_total_w
@@ -517,13 +558,14 @@ func refresh_layout() -> void:
 	_top_right_root.offset_right = 0.0
 	_top_right_root.offset_bottom = tr_total_h
 
-	# 3. Top-Center HeadingTapeControl (strictly bounded between Pill and Top-Right Row 1 with real min-size!)
-	var mid_left: float = pill_w + 8.0
-	var mid_right: float = safe_w - tr_actual_row1_w - 8.0
+	# 3. Top-Center HeadingTapeControl (strictly bounded between Pill and Top-Right Row 1 with clean breathing room!)
+	var mid_gap: float = 6.0 if _is_ultra_narrow else 8.0
+	var mid_left: float = pill_w + mid_gap
+	var mid_right: float = safe_w - tr_actual_row1_w - mid_gap
 	var avail_mid: float = mid_right - mid_left
-	if avail_mid >= 124.0:
+	if avail_mid >= 120.0:
 		var tape_w: float = minf(268.0, avail_mid)
-		var tape_h: float = 36.0 if _is_ultra_short else (40.0 if use_top_two_rows else 44.0)
+		var tape_h: float = top_btn_h
 		var cx: float = (mid_left + mid_right) * 0.5
 		_heading_tape.visible = true
 		_heading_tape.custom_minimum_size = Vector2(tape_w, tape_h)
@@ -536,8 +578,9 @@ func refresh_layout() -> void:
 	else:
 		_heading_tape.visible = false
 
-	# 4. Left EOTThrottleSlider (strictly below Top-Left Pill; dynamically shrinks custom_minimum_size!)
+	# 4. Left EOTThrottleSlider (strictly below Top-Left Pill; hidden in DECK_WALK mode!)
 	var eot_w: float = 68.0 if _is_compact_w else (80.0 if is_mid_w else 90.0)
+	_cached_eot_w = eot_w
 	var eot_top: float = pill_h + 6.0
 	var eot_bot: float = safe_h - 4.0
 	var eot_h: float = minf(220.0 if safe_h < 420.0 else 242.0, maxf(132.0, eot_bot - eot_top))
@@ -550,7 +593,7 @@ func refresh_layout() -> void:
 	_eot_slider.offset_right = eot_w
 	_eot_slider.offset_bottom = eot_y0 + eot_h
 
-	# 5. Bottom-Right RudderHelmControl (dynamically shrinks custom_minimum_size -> 0px right/bottom clipping!)
+	# 5. Bottom-Right RudderHelmControl (hidden in DECK_WALK mode!)
 	var helm_w: float = 176.0 if _is_compact_w else (208.0 if is_mid_w else 232.0)
 	var helm_h: float = 86.0 if _is_ultra_short else (94.0 if safe_h < 420.0 else 102.0)
 	var bot_pad: float = 2.0
@@ -562,7 +605,7 @@ func refresh_layout() -> void:
 	_rudder_helm.offset_right = 0.0
 	_rudder_helm.offset_bottom = -bot_pad
 
-	# 6. Bottom-Center 7-Weapon Action Dock (folds 4+3 when safe_w < 1140 -> 0px overlap with EOT or RudderHelm!)
+	# 6. Bottom-Center 7-Weapon Action Dock (hidden in DECK_WALK mode!)
 	var dock_left: float = eot_w + 8.0
 	var dock_right: float = safe_w - helm_w - 8.0
 	var avail_dock_w: float = maxf(220.0, dock_right - dock_left)
@@ -607,18 +650,67 @@ func refresh_layout() -> void:
 	_weapon_dock.offset_right = dock_right
 	_weapon_dock.offset_bottom = -bot_pad
 
-	# 7. Left-Mid Compact Ops Stack (2x2 on short screens -> guarantees >= 44px clearance above 2-row Weapon Dock!)
-	var ops_x: float = eot_w + 8.0
-	var ops_y: float = pill_h + 6.0
-	var ops_two_col: bool = _is_ultra_short or (safe_h < 380.0)
+	# 7. Left-Mid Compact Ops Stack (Helm Mode) OR Top-Left Compact Cam/Helm Toggle (Clean DECK_WALK Mode!)
+	_apply_deck_walk_mode_layout(_is_deck_walking)
+	_last_ammo_key = ""
+	_last_ops_key = ""
+
+
+func _apply_deck_walk_mode_layout(walking: bool) -> void:
+	_is_deck_walking = walking
+	if _eot_slider != null:
+		_eot_slider.visible = not walking
+	if _rudder_helm != null:
+		_rudder_helm.visible = not walking
+		if walking:
+			_rudder_helm.reset_rudder(false)
+	if _weapon_dock != null:
+		_weapon_dock.visible = not walking
+	if _btn_gps != null:
+		_btn_gps.visible = not walking
+	if _btn_dock != null:
+		_btn_dock.visible = not walking
+	if _btn_chase_cam != null:
+		_btn_chase_cam.visible = not walking
+	if _btn_cam != null:
+		_btn_cam.visible = true
+
+	if _ops_grid == null:
+		return
+
+	if walking:
+		# Clean DECK_WALK Mode: ONLY compact Cam/Helm toggle directly below Top-Left Pill -> 0px Touch Joystick overlap!
+		_ops_two_col = false
+		_ops_grid.columns = 1
+		var cam_w: float = 96.0 if _is_ultra_narrow else (106.0 if _is_compact_w else 118.0)
+		var cam_h: float = 32.0 if _is_ultra_short else 36.0
+		var cam_y: float = _cached_pill_h + 5.0
+		_btn_cam.custom_minimum_size = Vector2(cam_w, cam_h)
+		_btn_cam.add_theme_font_size_override("font_size", 10 if _is_compact_w else 11)
+		_ops_grid.anchor_left = 0.0; _ops_grid.anchor_top = 0.0
+		_ops_grid.anchor_right = 0.0; _ops_grid.anchor_bottom = 0.0
+		_ops_grid.offset_left = 0.0
+		_ops_grid.offset_top = cam_y
+		_ops_grid.offset_right = cam_w
+		_ops_grid.offset_bottom = cam_y + cam_h
+		return
+
+	var ops_x: float = _cached_eot_w + 8.0
+	var ops_y: float = _cached_pill_h + 6.0
+	var ops_two_col: bool = _is_ultra_short or (_cached_safe_h < 380.0)
 	_ops_two_col = ops_two_col
 	if ops_two_col:
 		_ops_grid.columns = 2
 		var ob_w: float = 68.0 if _is_compact_w else 86.0
 		var ob_h: float = 34.0
-		for ob: Button in [_btn_gps, _btn_dock, _btn_cam, _btn_chase_cam]:
-			ob.custom_minimum_size = Vector2(ob_w, ob_h)
-			ob.add_theme_font_size_override("font_size", 10)
+		_btn_gps.custom_minimum_size = Vector2(ob_w, ob_h)
+		_btn_dock.custom_minimum_size = Vector2(ob_w, ob_h)
+		_btn_cam.custom_minimum_size = Vector2(ob_w, ob_h)
+		_btn_chase_cam.custom_minimum_size = Vector2(ob_w, ob_h)
+		_btn_gps.add_theme_font_size_override("font_size", 10)
+		_btn_dock.add_theme_font_size_override("font_size", 10)
+		_btn_cam.add_theme_font_size_override("font_size", 10)
+		_btn_chase_cam.add_theme_font_size_override("font_size", 10)
 		_ops_grid.anchor_left = 0.0; _ops_grid.anchor_top = 0.0
 		_ops_grid.anchor_right = 0.0; _ops_grid.anchor_bottom = 0.0
 		_ops_grid.offset_left = ops_x
@@ -628,39 +720,21 @@ func refresh_layout() -> void:
 	else:
 		_ops_grid.columns = 1
 		var ob_w: float = 104.0
-		var ob_h: float = 38.0 if safe_h < 460.0 else 40.0
-		for ob: Button in [_btn_gps, _btn_dock, _btn_cam, _btn_chase_cam]:
-			ob.custom_minimum_size = Vector2(ob_w, ob_h)
-			ob.add_theme_font_size_override("font_size", 11)
+		var ob_h: float = 38.0 if _cached_safe_h < 460.0 else 40.0
+		_btn_gps.custom_minimum_size = Vector2(ob_w, ob_h)
+		_btn_dock.custom_minimum_size = Vector2(ob_w, ob_h)
+		_btn_cam.custom_minimum_size = Vector2(ob_w, ob_h)
+		_btn_chase_cam.custom_minimum_size = Vector2(ob_w, ob_h)
+		_btn_gps.add_theme_font_size_override("font_size", 11)
+		_btn_dock.add_theme_font_size_override("font_size", 11)
+		_btn_cam.add_theme_font_size_override("font_size", 11)
+		_btn_chase_cam.add_theme_font_size_override("font_size", 11)
 		_ops_grid.anchor_left = 0.0; _ops_grid.anchor_top = 0.0
 		_ops_grid.anchor_right = 0.0; _ops_grid.anchor_bottom = 0.0
 		_ops_grid.offset_left = ops_x
 		_ops_grid.offset_top = ops_y + 2.0
 		_ops_grid.offset_right = ops_x + ob_w
 		_ops_grid.offset_bottom = ops_y + 2.0 + ob_h * 4.0 + 12.0
-	_last_ammo_key = ""
-	_last_ops_key = ""
-
-
-func _reparent_top_right_rows(two_rows: bool) -> void:
-	if _top_right_two_row == two_rows and _top_right_row1.get_child_count() > 0:
-		return
-	_top_right_two_row = two_rows
-	var all_top: Array[Button] = [_btn_tablet, _btn_photo, _btn_ka27, _btn_boat, _btn_interior, _btn_exit]
-	for b: Button in all_top:
-		var p: Node = b.get_parent()
-		if p != null:
-			p.remove_child(b)
-	if two_rows:
-		for b: Button in [_btn_tablet, _btn_photo, _btn_interior, _btn_exit]:
-			_top_right_row1.add_child(b)
-		for b: Button in [_btn_ka27, _btn_boat]:
-			_top_right_row2.add_child(b)
-		_top_right_row2.visible = true
-	else:
-		for b: Button in all_top:
-			_top_right_row1.add_child(b)
-		_top_right_row2.visible = false
 
 
 func _reparent_weapon_rows(two_rows: bool) -> void:
@@ -708,6 +782,11 @@ func update_telemetry(tel: Dictionary) -> void:
 	var active_w: String = String(tel.get("active_weapon", "130mm"))
 	var chase_on: bool = bool(tel.get("chase_cam_enabled", false))
 	var ka27_st: String = String(tel.get("ka27_state", "hangar_stowed"))
+	var ka27_on_pad: bool = bool(tel.get("ka27_on_pad", false))
+	var ka27_airborne: bool = bool(tel.get("ka27_airborne", false))
+	var hangar_manual_open: bool = bool(tel.get("hangar_door_manual_open", false))
+	var hangar_open_amt: float = float(tel.get("hangar_door_open", 0.0))
+	var deck_walking: bool = bool(tel.get("deck_walking", false))
 	var boat_st: String = String(tel.get("boat_state", "stowed_in_bay"))
 	var wpos: Vector3 = tel.get("world_pos", Vector3(392.0, 0.0, 62.0)) as Vector3
 
@@ -718,6 +797,10 @@ func update_telemetry(tel: Dictionary) -> void:
 	var a_d: int = int(tel.get("ammo_9m96d", 0))
 	var a_ciws: int = int(tel.get("ammo_ciws", 0))
 	var a_torp: int = int(tel.get("ammo_torp", 0))
+
+	if deck_walking != _is_deck_walking:
+		_apply_deck_walk_mode_layout(deck_walking)
+		_last_ops_key = ""
 
 	# 1. Top Telemetry Pill
 	if _is_compact_w:
@@ -736,59 +819,129 @@ func update_telemetry(tel: Dictionary) -> void:
 	# 2. Compass Tape, EOT Slider & Rudder Helm
 	if _heading_tape != null and _heading_tape.visible:
 		_heading_tape.set_heading_and_gps(hdg, wpos)
-	if _eot_slider != null:
+	if _eot_slider != null and not deck_walking:
 		_eot_slider.set_throttle_value(eot_n)
 	var ap_active: bool = (ap_mode != "manual")
 	if ap_active and not _was_autopilot and _rudder_helm != null:
 		_rudder_helm.reset_rudder(false)
 	_was_autopilot = ap_active
-	if _rudder_helm != null:
+	if _rudder_helm != null and not deck_walking:
 		if not ap_active and not _rudder_helm.is_user_dragging():
 			_rudder_helm.set_rudder_target_silent(rud_cmd)
 		_rudder_helm.set_actual_rudder(rud_n, heel_deg, drift_deg)
 
-	# 3. Weapon Dock Ammo Badges & Highlights (only touch Buttons when state changes!)
-	var short_w_lbl: bool = _is_compact_w or (_weapon_btn_w < 96.0)
-	var ammo_key: String = "%s_%d_%d_%d_%d_%d_%d_%d_%d" % [
-		active_w, a_130, a_onk, a_kal, a_e2, a_d, a_ciws, a_torp, 1 if short_w_lbl else 0
-	]
-	if ammo_key != _last_ammo_key:
-		_last_ammo_key = ammo_key
-		_update_weapon_btn(_btn_w_130mm, "130mm %d" % a_130, a_130, active_w == "130mm", true)
-		_update_weapon_btn(_btn_w_oniks, "Oniks %d" % a_onk, a_onk, active_w == "oniks", true)
-		_update_weapon_btn(_btn_w_kalibr, "Kalibr %d" % a_kal, a_kal, active_w == "kalibr", true)
-		_update_weapon_btn(_btn_w_9m96e2, ("E2 %d" if short_w_lbl else "9M96E2 %d") % a_e2, a_e2, active_w == "9m96e2", false)
-		_update_weapon_btn(_btn_w_9m96d, ("96D %d" if short_w_lbl else "9M96D %d") % a_d, a_d, active_w == "9m96d", false)
-		_update_weapon_btn(_btn_w_ciws, "CIWS %d" % a_ciws, a_ciws, active_w == "ciws", true)
-		_update_weapon_btn(_btn_w_torp, ("Lôi %d" if short_w_lbl else "Ngư lôi %d") % a_torp, a_torp, active_w == "torp", false)
+	# 3. Weapon Dock Ammo Badges & Highlights (only touch Buttons when visible and state changes!)
+	if not deck_walking:
+		var short_w_lbl: bool = _is_compact_w or (_weapon_btn_w < 96.0)
+		var ammo_key: String = "%s_%d_%d_%d_%d_%d_%d_%d_%d" % [
+			active_w, a_130, a_onk, a_kal, a_e2, a_d, a_ciws, a_torp, 1 if short_w_lbl else 0
+		]
+		if ammo_key != _last_ammo_key:
+			_last_ammo_key = ammo_key
+			_update_weapon_btn(_btn_w_130mm, "130mm %d" % a_130, a_130, active_w == "130mm", true)
+			_update_weapon_btn(_btn_w_oniks, "Oniks %d" % a_onk, a_onk, active_w == "oniks", true)
+			_update_weapon_btn(_btn_w_kalibr, "Kalibr %d" % a_kal, a_kal, active_w == "kalibr", true)
+			_update_weapon_btn(_btn_w_9m96e2, ("E2 %d" if short_w_lbl else "9M96E2 %d") % a_e2, a_e2, active_w == "9m96e2", false)
+			_update_weapon_btn(_btn_w_9m96d, ("96D %d" if short_w_lbl else "9M96D %d") % a_d, a_d, active_w == "9m96d", false)
+			_update_weapon_btn(_btn_w_ciws, "CIWS %d" % a_ciws, a_ciws, active_w == "ciws", true)
+			_update_weapon_btn(_btn_w_torp, ("Lôi %d" if short_w_lbl else "Ngư lôi %d") % a_torp, a_torp, active_w == "torp", false)
 
-	# 4. Ops & Ship-Ops Dynamic Button States
+	# 4. Ops & Top-Right Row 2 Dynamic Button States (zero-alloc dirty key!)
 	var gps_pinned: bool = (GameState != null and bool(GameState.gps_active))
 	var short_ops: bool = _is_ultra_short or _ops_two_col
-	var ops_key: String = "%s_%s_%s_%s_%d_%d_%d" % [
-		ap_mode, cam_lbl, ka27_st, boat_st, 1 if chase_on else 0, 1 if gps_pinned else 0, 1 if short_ops else 0
+	var door_phys_open: bool = (hangar_open_amt >= 0.50)
+	var ops_key: String = "%s_%s_%s_%d_%d_%d_%d_%s_%d_%d_%d_%d_%d" % [
+		ap_mode, cam_lbl, ka27_st,
+		1 if ka27_on_pad else 0,
+		1 if ka27_airborne else 0,
+		1 if hangar_manual_open else 0,
+		1 if door_phys_open else 0,
+		boat_st,
+		1 if chase_on else 0,
+		1 if gps_pinned else 0,
+		1 if short_ops else 0,
+		1 if deck_walking else 0,
+		2 if _is_ultra_narrow else (1 if _is_compact_top else 0),
 	]
 	if ops_key != _last_ops_key:
 		_last_ops_key = ops_key
-		var gps_on: bool = (ap_mode == "gps")
-		_btn_gps.text = "Dừng" if (gps_on and short_ops) else ("Dừng GPS" if gps_on else ("GPS" if short_ops else "Chạy GPS"))
-		_set_btn_style(_btn_gps, _style_gold if gps_on else (_style_active_cyan if gps_pinned else _style_btn))
+		var top_ico: int = 12 if _is_ultra_narrow else (13 if _is_compact_top else 16)
+		var ops_ico: int = 13 if _is_compact_w else 15
 
-		var rth_on: bool = (ap_mode == "rth")
-		_btn_dock.text = "Neo" if short_ops else ("Đang Neo" if rth_on else "Neo Cảng")
-		_set_btn_style(_btn_dock, _style_gold if rth_on else _style_btn)
+		if not deck_walking:
+			var gps_on: bool = (ap_mode == "gps")
+			_btn_gps.text = "Dừng" if (gps_on and short_ops) else ("Dừng GPS" if gps_on else ("GPS" if short_ops else "Chạy GPS"))
+			_set_btn_style(_btn_gps, _style_gold if gps_on else (_style_active_cyan if gps_pinned else _style_btn))
 
-		_btn_cam.text = cam_lbl if not short_ops else ("Lái" if cam_lbl == "Buồng Lái" else ("Boong" if cam_lbl == "Đi Boong" else "Góc"))
-		_set_btn_style(_btn_cam, _style_active_cyan if cam_lbl != "Toàn Cảnh" else _style_btn)
+			var rth_on: bool = (ap_mode == "rth")
+			_btn_dock.text = "Neo" if short_ops else ("Đang Neo" if rth_on else "Neo Cảng")
+			_set_btn_style(_btn_dock, _style_gold if rth_on else _style_btn)
 
-		_btn_chase_cam.text = ("Cam TL" if short_ops else "Cam Tên Lửa")
-		_set_btn_style(_btn_chase_cam, _style_gold if chase_on else _style_btn)
+			_btn_cam.text = cam_lbl if not short_ops else ("Lái" if cam_lbl == "Buồng Lái" else "Góc")
+			_set_btn_style(_btn_cam, _style_active_cyan if cam_lbl != "Toàn Cảnh" else _style_btn)
+			UIIcons.apply_button_icon(_btn_cam, "eye", ops_ico, Color(0.80, 0.96, 1.0))
 
-		var ka_air: bool = (ka27_st != "hangar_stowed")
-		_btn_ka27.text = "Thu Ka27" if (ka_air and not _is_compact_w) else "Ka-27PL"
-		_set_btn_style(_btn_ka27, _style_active_cyan if ka_air else _style_btn)
+			_btn_chase_cam.text = ("Cam TL" if short_ops else "Cam Tên Lửa")
+			_set_btn_style(_btn_chase_cam, _style_gold if chase_on else _style_btn)
+		else:
+			_btn_cam.text = "Cầm Lái"
+			_set_btn_style(_btn_cam, _style_gold)
+			UIIcons.apply_button_icon(_btn_cam, "helm", ops_ico, Color(1.0, 0.90, 0.45))
 
+		# Row 2A: Hangar Rolling Door (Mo Ham / Dong Ham)
+		if hangar_manual_open:
+			_btn_hangar_door.text = "Đóng" if _is_compact_top else "Đóng Hầm"
+			_set_btn_style(_btn_hangar_door, _style_gold)
+			UIIcons.apply_button_icon(_btn_hangar_door, "arrow_down", top_ico, Color(1.0, 0.90, 0.45))
+		else:
+			_btn_hangar_door.text = "Mở" if _is_ultra_narrow else "Mở Hầm"
+			_set_btn_style(_btn_hangar_door, _style_active_cyan if door_phys_open else _style_btn)
+			UIIcons.apply_button_icon(_btn_hangar_door, "arrow_up", top_ico, Color(0.56, 0.94, 1.0))
+
+		# Row 2B: Ka-27PL Deck Spot / Stow (Day Ka-27 / Keo Vao)
+		if ka27_airborne:
+			_btn_ka27_spot.text = "Bay" if _is_compact_top else "Đang Bay"
+			_set_btn_style(_btn_ka27_spot, _style_disabled)
+			UIIcons.apply_button_icon(_btn_ka27_spot, "helicopter", top_ico, Color(0.62, 0.72, 0.78))
+		elif ka27_st == "taxi_out_to_pad" or ka27_st == "taxi_out":
+			_btn_ka27_spot.text = "Đẩy" if _is_ultra_narrow else ("Đẩy..." if _is_compact_top else "Đang Đẩy")
+			_set_btn_style(_btn_ka27_spot, _style_gold)
+			UIIcons.apply_button_icon(_btn_ka27_spot, "arrow_right", top_ico, Color(1.0, 0.90, 0.45))
+		elif ka27_st == "taxi_in_to_hangar":
+			_btn_ka27_spot.text = "Kéo" if _is_ultra_narrow else ("Kéo..." if _is_compact_top else "Đang Kéo")
+			_set_btn_style(_btn_ka27_spot, _style_gold)
+			UIIcons.apply_button_icon(_btn_ka27_spot, "arrow_left", top_ico, Color(1.0, 0.90, 0.45))
+		elif ka27_on_pad or ka27_st == "deck_spotted_ready" or ka27_st == "spool_up":
+			_btn_ka27_spot.text = "Kéo" if _is_ultra_narrow else ("Kéo 27" if _is_compact_top else "Kéo Vào")
+			_set_btn_style(_btn_ka27_spot, _style_active_cyan)
+			UIIcons.apply_button_icon(_btn_ka27_spot, "arrow_left", top_ico, Color(0.56, 0.96, 1.0))
+		else:
+			_btn_ka27_spot.text = "Đẩy" if _is_ultra_narrow else ("Đẩy 27" if _is_compact_top else "Đẩy Ka-27")
+			_set_btn_style(_btn_ka27_spot, _style_btn)
+			UIIcons.apply_button_icon(_btn_ka27_spot, "arrow_right", top_ico, Color(0.48, 0.94, 1.0))
+
+		# Row 2C: Ka-27PL Flight Launch / Land (Bay Ka-27 / Ha Canh)
+		var is_landing: bool = (ka27_st == "landing_approach" or ka27_st == "landing_descend" or ka27_st == "landing")
+		if is_landing:
+			_btn_ka27_flight.text = "Hạ" if _is_ultra_narrow else ("Hạ..." if _is_compact_top else "Đang Hạ")
+			_set_btn_style(_btn_ka27_flight, _style_gold)
+			UIIcons.apply_button_icon(_btn_ka27_flight, "land", top_ico, Color(1.0, 0.90, 0.45))
+		elif ka27_st == "spool_up":
+			_btn_ka27_flight.text = "Hủy" if _is_ultra_narrow else ("Dừng" if _is_compact_top else "Hủy Bay")
+			_set_btn_style(_btn_ka27_flight, _style_gold)
+			UIIcons.apply_button_icon(_btn_ka27_flight, "land", top_ico, Color(1.0, 0.90, 0.45))
+		elif ka27_airborne:
+			_btn_ka27_flight.text = "Hạ" if _is_ultra_narrow else ("Hạ 27" if _is_compact_top else "Hạ Cánh")
+			_set_btn_style(_btn_ka27_flight, _style_active_orange)
+			UIIcons.apply_button_icon(_btn_ka27_flight, "land", top_ico, Color(1.0, 0.88, 0.56))
+		else:
+			_btn_ka27_flight.text = "Bay" if _is_ultra_narrow else ("Bay 27" if _is_compact_top else "Bay Ka-27")
+			_set_btn_style(_btn_ka27_flight, _style_active_cyan if ka27_on_pad else _style_btn)
+			UIIcons.apply_button_icon(_btn_ka27_flight, "helicopter", top_ico, Color(0.48, 0.94, 1.0))
+
+		# Row 2D: HQ-179-01 Stealth Interceptor Boat (Xuong Cano)
 		var boat_out: bool = (boat_st != "stowed_in_bay")
+		_btn_boat.text = "Cano" if _is_compact_top else ("Thu Cano" if boat_out else "Xuồng Cano")
 		_set_btn_style(_btn_boat, _style_active_cyan if boat_out else _style_btn)
 
 
@@ -905,10 +1058,36 @@ func _on_chase_cam_pressed() -> void:
 		_last_ops_key = ""
 
 
-func _on_ka27_pressed() -> void:
-	action_pressed.emit("toggle_ka27")
-	if _vessel_ref != null and is_instance_valid(_vessel_ref) and _vessel_ref.has_method("command_toggle_ka27"):
-		_vessel_ref.call("command_toggle_ka27")
+func _on_flycam_pressed() -> void:
+	action_pressed.emit("deploy_drone")
+	deploy_drone_requested.emit()
+
+
+func _on_hangar_door_pressed() -> void:
+	action_pressed.emit("toggle_hangar_door")
+	if _vessel_ref != null and is_instance_valid(_vessel_ref) and _vessel_ref.has_method("toggle_hangar_door"):
+		_vessel_ref.call("toggle_hangar_door")
+		_last_ops_key = ""
+
+
+func _on_ka27_spot_pressed() -> void:
+	action_pressed.emit("ka27_spot_or_stow")
+	if _vessel_ref != null and is_instance_valid(_vessel_ref):
+		if _vessel_ref.has_method("command_spot_or_stow_ka27"):
+			_vessel_ref.call("command_spot_or_stow_ka27")
+		elif _vessel_ref.has_method("command_toggle_ka27"):
+			_vessel_ref.call("command_toggle_ka27")
+		_last_ops_key = ""
+
+
+func _on_ka27_flight_pressed() -> void:
+	action_pressed.emit("ka27_launch_or_land")
+	if _vessel_ref != null and is_instance_valid(_vessel_ref):
+		if _vessel_ref.has_method("command_launch_or_land_ka27"):
+			_vessel_ref.call("command_launch_or_land_ka27")
+		elif _vessel_ref.has_method("command_toggle_ka27"):
+			_vessel_ref.call("command_toggle_ka27")
+		_last_ops_key = ""
 
 
 func _on_boat_pressed() -> void:

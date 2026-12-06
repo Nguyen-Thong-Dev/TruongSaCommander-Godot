@@ -166,6 +166,7 @@ var _observer_cam_initialized: bool = false
 var _commander_drone: CommanderDrone = null
 var _drone_carrier_vehicle: Node = null
 var _drone_csb_was_walking: bool = false
+var _drone_hq179_was_walking: bool = false
 var _active_aerial_mode: String = "" # "" | "uav" | "drone"
 var _uav_seat_stand_local: Vector3 = Vector3(3.15, 0.08, -1.00)
 var _uav_seat_stand_yaw: float = -0.48
@@ -454,6 +455,15 @@ func _exit_tree() -> void:
 			_hq179_hud.photo_mode_requested.disconnect(_hud.open_photo_mode)
 		if _hq179_hud.gps_pin_requested.is_connected(_on_marine_gps_pin_needed):
 			_hq179_hud.gps_pin_requested.disconnect(_on_marine_gps_pin_needed)
+		if _hq179_hud.has_signal("deploy_drone_requested") and _hq179_hud.deploy_drone_requested.is_connected(_deploy_commander_drone):
+			_hq179_hud.deploy_drone_requested.disconnect(_deploy_commander_drone)
+	if _commander_drone != null and is_instance_valid(_commander_drone):
+		if _commander_drone.drone_recalled.is_connected(_on_commander_drone_recalled):
+			_commander_drone.drone_recalled.disconnect(_on_commander_drone_recalled)
+		if _commander_drone.drone_mode_changed.is_connected(_on_commander_drone_mode_changed):
+			_commander_drone.drone_mode_changed.disconnect(_on_commander_drone_mode_changed)
+	_drone_carrier_vehicle = null
+	_commander_drone = null
 	_hq179 = null
 	_hq179_boat = null
 	_hq179_hud = null
@@ -1801,7 +1811,7 @@ func _unhandled_key_input(event: InputEvent) -> void:
 				get_viewport().set_input_as_handled()
 			return
 		if event.keycode == KEY_F6:
-			if (_active_vehicle == null or _active_vehicle == _csb8002) and not InteriorManager.is_inside_interior and not _defense_live_cam_active and not (_sit_chill != null and _sit_chill.is_sitting()):
+			if (_active_vehicle == null or _active_vehicle == _csb8002 or _active_vehicle == _hq179) and not InteriorManager.is_inside_interior and not _defense_live_cam_active and not (_sit_chill != null and _sit_chill.is_sitting()):
 				_deploy_commander_drone()
 				get_viewport().set_input_as_handled()
 			return
@@ -2043,6 +2053,8 @@ func _connect_ui_and_player() -> void:
 			_hq179_hud.photo_mode_requested.connect(_hud.open_photo_mode)
 		if not _hq179_hud.gps_pin_requested.is_connected(_on_marine_gps_pin_needed):
 			_hq179_hud.gps_pin_requested.connect(_on_marine_gps_pin_needed)
+		if _hq179_hud.has_signal("deploy_drone_requested") and not _hq179_hud.deploy_drone_requested.is_connected(_deploy_commander_drone):
+			_hq179_hud.deploy_drone_requested.connect(_deploy_commander_drone)
 	if _hq179 != null and is_instance_valid(_hq179):
 		if not _hq179.enter_interior_requested.is_connected(_on_hq179_enter_interior_requested):
 			_hq179.enter_interior_requested.connect(_on_hq179_enter_interior_requested)
@@ -3835,6 +3847,8 @@ func _exit_active_vehicle(force: bool = false) -> bool:
 	if _active_vehicle == null or not is_instance_valid(_active_vehicle):
 		_active_vehicle = null
 		return false
+	if not _active_aerial_mode.is_empty():
+		exit_active_aerial_mode(true)
 	_touch_move_cache = Vector2.ZERO
 	var exit_pos := Vector3.ZERO
 	var exit_yaw := NAN
@@ -4047,26 +4061,28 @@ func _exit_uav01_pilot_mode(silent: bool = false) -> void:
 func _deploy_commander_drone() -> bool:
 	if _commander_drone == null or not is_instance_valid(_commander_drone):
 		return false
-	if GameState.title_screen_open or InteriorManager.is_transitioning or _defense_live_cam_active or _exercise_cam_active:
+	if GameState.title_screen_open or InteriorManager.is_transitioning or _defense_live_cam_active or _exercise_cam_active or _aircraft_observer_active or _is_hq179_cic_live_cam_active():
 		return false
 	if _defense_hud != null and (_defense_hud.is_console_open() or _defense_hud.is_live_cam_open()):
 		return false
 	if _active_aerial_mode == "drone":
 		return true
 	var from_csb := (_active_vehicle == _csb8002 and _csb8002 != null and is_instance_valid(_csb8002))
-	if (not from_csb and _active_vehicle != null) or not _active_aerial_mode.is_empty() or is_any_minigame_active():
+	var from_hq179 := (_active_vehicle == _hq179 and _hq179 != null and is_instance_valid(_hq179))
+	var from_carrier := from_csb or from_hq179
+	if (not from_carrier and _active_vehicle != null) or not _active_aerial_mode.is_empty() or is_any_minigame_active():
 		if _hud != null:
-			_hud.show_toast("[FLYCAM] Chỉ có thể tung Flycam cá nhân khi đang đi bộ ngoài trời hoặc ở trên Tàu CSB 8002!", 3.6)
+			_hud.show_toast("[FLYCAM] Chỉ có thể tung Flycam cá nhân khi đang đi bộ ngoài trời hoặc ở trên Tàu CSB 8002 / Kỳ Hạm HQ-179!", 3.6)
 		return false
 	if InteriorManager.is_inside_interior:
 		if _hud != null:
 			_hud.show_toast("[FLYCAM] Hãy bước ra ngoài trời trước khi phóng Flycam cá nhân!", 3.6)
 		return false
-	if not from_csb and _sit_chill != null and _sit_chill.is_sitting():
+	if not from_carrier and _sit_chill != null and _sit_chill.is_sitting():
 		if _hud != null:
 			_hud.show_toast("[FLYCAM] Hãy đứng dậy trước khi phóng Flycam cá nhân!", 3.4)
 		return false
-	if not from_csb and _player != null and _player.has_method("is_swimming") and bool(_player.call("is_swimming")):
+	if not from_carrier and _player != null and _player.has_method("is_swimming") and bool(_player.call("is_swimming")):
 		if _hud != null:
 			_hud.show_toast("[FLYCAM] Không thể phóng Flycam khi đang bơi dưới nước!", 3.6)
 		return false
@@ -4091,6 +4107,7 @@ func _deploy_commander_drone() -> bool:
 	if from_csb:
 		_drone_carrier_vehicle = _csb8002
 		_drone_csb_was_walking = _csb8002.is_walking_onboard()
+		_drone_hq179_was_walking = false
 		var pad_local := _csb8002.get_drone_launch_local_pad()
 		# Launch drone BEFORE disabling ship camera so 0.85s camera transition blends smoothly from CSB 8002!
 		var deployed_csb := _commander_drone.deploy_from_carrier(_player, _csb8002, pad_local)
@@ -4115,8 +4132,37 @@ func _deploy_commander_drone() -> bool:
 			_hud.show_toast("[FLYCAM] Đã phóng Flycam từ tàu CSB 8002 — Thuyền Phó AI tiếp quản giữ hải trình an toàn!", 5.0)
 		return true
 
+	if from_hq179:
+		_drone_carrier_vehicle = _hq179
+		_drone_csb_was_walking = false
+		_drone_hq179_was_walking = _hq179.is_deck_walking()
+		var pad_local_hq: Vector3 = _hq179.get_drone_launch_local_pad()
+		# Launch drone BEFORE disabling ship camera so 0.85s camera transition blends smoothly from HQ-179!
+		var deployed_hq := _commander_drone.deploy_from_carrier(_player, _hq179, pad_local_hq)
+		if not deployed_hq:
+			_drone_carrier_vehicle = null
+			_drone_hq179_was_walking = false
+			return false
+		_hq179.set_drone_remote_handover(true)
+		if _hq179_hud != null:
+			_hq179_hud.visible = false
+		var hq_drone_cam := _commander_drone.get_active_pilot_camera()
+		if hq_drone_cam != null:
+			hq_drone_cam.current = true
+			hq_drone_cam.make_current()
+		_active_aerial_mode = "drone"
+		_silent_drone_recall = false
+		if _hud != null:
+			_hud.set_hud_mode("uav")
+		if _uav_hud != null:
+			_uav_hud.show_for_uav(_commander_drone, "FLYCAM · HQ-179", "drone")
+		if _hud != null:
+			_hud.show_toast("[FLYCAM] Đã phóng Flycam từ Kỳ Hạm HQ-179 — Thuyền Phó AI tiếp quản giữ hải trình an toàn!", 5.0)
+		return true
+
 	_drone_carrier_vehicle = null
 	_drone_csb_was_walking = false
+	_drone_hq179_was_walking = false
 	# Launch drone while player camera is still active so 0.85s camera transition blends seamlessly!
 	var deployed := _commander_drone.deploy_from_player(_player)
 	if not deployed:
@@ -4160,6 +4206,8 @@ func _request_exit_commander_drone() -> void:
 		if _hud != null:
 			if _drone_carrier_vehicle == _csb8002:
 				_hud.show_toast("[FLYCAM] Đang kích hoạt RTH — Flycam tăng tốc bám đuổi về sân đáp tàu CSB 8002...", 4.5)
+			elif _drone_carrier_vehicle == _hq179:
+				_hud.show_toast("[FLYCAM] Đang kích hoạt RTH — Flycam tăng tốc bám đuổi về sân đáp Kỳ Hạm HQ-179...", 4.5)
 			else:
 				_hud.show_toast("[FLYCAM] Đang kích hoạt RTH — Flycam tự bay về vị trí Thủ Trưởng...", 4.5)
 
@@ -4169,11 +4217,14 @@ func _on_commander_drone_recalled() -> void:
 		_silent_drone_recall = false
 		_drone_carrier_vehicle = null
 		_drone_csb_was_walking = false
+		_drone_hq179_was_walking = false
 		return
 	var carrier := _drone_carrier_vehicle
 	var was_walking := _drone_csb_was_walking
+	var hq179_was_walking := _drone_hq179_was_walking
 	_drone_carrier_vehicle = null
 	_drone_csb_was_walking = false
+	_drone_hq179_was_walking = false
 	_active_aerial_mode = ""
 	if _uav_hud != null:
 		_uav_hud.hide_hud()
@@ -4194,6 +4245,25 @@ func _on_commander_drone_recalled() -> void:
 		GameState.has_interact_prompt = false
 		if not _silent_drone_recall and _hud != null:
 			_hud.show_toast("[FLYCAM] Đã thu hồi Flycam hạ cánh an toàn về sân đáp tàu CSB 8002!", 4.4)
+		_silent_drone_recall = false
+		return
+
+	if carrier == _hq179 and _active_vehicle == _hq179 and _hq179 != null and is_instance_valid(_hq179):
+		if _player != null and is_instance_valid(_player):
+			_player.suppress_weather_hotkey_g = false
+			_player.set_player_active(false)
+		_hq179.set_drone_remote_handover(false)
+		if _hq179_hud != null:
+			_hq179_hud.show_for_vessel(_hq179)
+		var is_hq_walking := _hq179.is_deck_walking() if _hq179.has_method("is_deck_walking") else hq179_was_walking
+		if _hud != null:
+			_hud.set_hud_mode("onboard_walk" if is_hq_walking else "submarine")
+		_last_prompt_visible = false
+		_last_prompt_text = ""
+		_last_chauffeur_prompt_visible = false
+		GameState.has_interact_prompt = false
+		if not _silent_drone_recall and _hud != null:
+			_hud.show_toast("[FLYCAM] Đã thu hồi Flycam hạ cánh an toàn về sân đáp Kỳ Hạm HQ-179!", 4.4)
 		_silent_drone_recall = false
 		return
 
@@ -4264,11 +4334,26 @@ func _on_uav_flight_mode_selected(mode_id: String) -> void:
 			"manual":
 				_hud.show_toast("[FLYCAM] Chế độ Tự Lái tự do (WASD/Joystick · Space/E lên · Shift/Q xuống).", 3.8)
 			"orbit_player":
-				_hud.show_toast("[FLYCAM] Chế độ Orbit Thủ Trưởng — Flycam bay vòng tròn quanh vị trí Thủ Trưởng!", 4.0)
+				if _drone_carrier_vehicle == _hq179:
+					_hud.show_toast("[FLYCAM] Chế độ Orbit Kỳ Hạm HQ-179 — Flycam bay vòng tròn quanh Kỳ Hạm!", 4.0)
+				elif _drone_carrier_vehicle == _csb8002:
+					_hud.show_toast("[FLYCAM] Chế độ Orbit Tàu CSB 8002 — Flycam bay vòng tròn quanh tàu!", 4.0)
+				else:
+					_hud.show_toast("[FLYCAM] Chế độ Orbit Thủ Trưởng — Flycam bay vòng tròn quanh vị trí Thủ Trưởng!", 4.0)
 			"scenic_island":
-				_hud.show_toast("[FLYCAM] Chế độ Toàn Cảnh Đảo — Tự động quay 6 địa danh đẹp nhất Trường Sa Lớn!", 4.2)
+				if _drone_carrier_vehicle == _hq179:
+					_hud.show_toast("[FLYCAM] Chế độ Toàn Cảnh Kỳ Hạm HQ-179 & Biển Đông!", 4.2)
+				elif _drone_carrier_vehicle == _csb8002:
+					_hud.show_toast("[FLYCAM] Chế độ Toàn Cảnh Tàu CSB 8002 & Biển Đông!", 4.2)
+				else:
+					_hud.show_toast("[FLYCAM] Chế độ Toàn Cảnh Đảo — Tự động quay 6 địa danh đẹp nhất Trường Sa Lớn!", 4.2)
 			"rth":
-				_hud.show_toast("[FLYCAM] Đang kích hoạt RTH — Flycam tự bay về vị trí Thủ Trưởng...", 4.2)
+				if _drone_carrier_vehicle == _hq179:
+					_hud.show_toast("[FLYCAM] Đang kích hoạt RTH — Flycam tăng tốc bám đuổi về sân đáp Kỳ Hạm HQ-179...", 4.2)
+				elif _drone_carrier_vehicle == _csb8002:
+					_hud.show_toast("[FLYCAM] Đang kích hoạt RTH — Flycam tăng tốc bám đuổi về sân đáp tàu CSB 8002...", 4.2)
+				else:
+					_hud.show_toast("[FLYCAM] Đang kích hoạt RTH — Flycam tự bay về vị trí Thủ Trưởng...", 4.2)
 
 
 func _on_uav_exit_pressed() -> void:
@@ -5825,6 +5910,7 @@ func _cleanup_v604_active_systems(reset_world_objects: bool = false) -> void:
 		exit_active_aerial_mode(true)
 	_drone_carrier_vehicle = null
 	_drone_csb_was_walking = false
+	_drone_hq179_was_walking = false
 	if reset_world_objects and _csb_rhib_cano != null and is_instance_valid(_csb_rhib_cano):
 		if _active_vehicle == _csb_rhib_cano:
 			_exit_active_vehicle(true)

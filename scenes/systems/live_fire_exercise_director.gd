@@ -939,7 +939,7 @@ func _orchestrate_participating_forces(sea_cnt: int, air_cnt: int, shore_cnt: in
 	# 3. Ka-27PL Shipborne ASW Helicopter from HQ-179
 	if bool(_forces["ka27pl"]) and _ka27pl != null and is_instance_valid(_ka27pl):
 		var k_st := str(_ka27pl.call("get_state")) if _ka27pl.has_method("get_state") else ""
-		if k_st == "hangar_stowed" and _ka27pl.has_method("command_launch_asw"):
+		if (k_st == "hangar_stowed" or k_st == "deck_spotted_ready" or k_st == "taxi_out_to_pad") and _ka27pl.has_method("command_launch_asw"):
 			_ka27pl.call("command_launch_asw", _zone_center_xz)
 
 	# 4. Pre-elevate Shore Missile Batteries if enabled and valid targets exist

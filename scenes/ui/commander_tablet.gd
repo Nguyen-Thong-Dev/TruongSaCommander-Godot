@@ -900,6 +900,8 @@ var _fc_compact_btns: Array[Button] = []
 var _lbl_hq179_status: Label = null
 var _btn_hq179_ka27_toggle: Button = null
 var _btn_hq179_boat_toggle: Button = null
+var _last_hq179_ka27_btn_tier: int = -1
+var _last_fc_ka27_tier: int = -1
 var _lbl_csb8002_status: Label = null
 var _btn_csb_heli_toggle: Button = null
 var _btn_dk1_heli_sortie: Button = null
@@ -1038,6 +1040,8 @@ func _exit_tree() -> void:
 	_ex_force_btns.clear()
 	_pending_thumb_loads.clear()
 	_photo_thumb_cache.clear()
+	_last_hq179_ka27_btn_tier = -1
+	_last_fc_ka27_tier = -1
 
 
 func _get_fleet_command_manager() -> Node:
@@ -2155,6 +2159,21 @@ func _add_fleet_card(parent: VBoxContainer, icon_id: String, title: String, acti
 		container.add_child(b)
 
 
+func _format_ka27_tablet_status(ka_state: String, ka_airborne: bool) -> String:
+	match ka_state:
+		"hangar_stowed":
+			return "Trong Hầm"
+		"deck_spotted_ready":
+			return "Đậu Sân Đáp H"
+		"taxi_out_to_pad", "taxi_out", "taxi_in_to_hangar", "spool_up", "spool_down", "takeoff", "landing_approach", "landing_descend", "landing":
+			return "Đang Chuẩn Bị"
+		"asw_patrol", "dipping_sonar", "torpedo_drop":
+			return "Đang Tuần Tra"
+	if ka_state.begins_with("landing") or ka_state.begins_with("taxi_"):
+		return "Đang Chuẩn Bị"
+	return "Đang Tuần Tra" if ka_airborne else "Trong Hầm"
+
+
 func _refresh_command_tab() -> void:
 	if _lbl_garrison_status != null:
 		var t_left := int(ceil(IslandCommandManager.active_garrison_timer))
@@ -2178,21 +2197,49 @@ func _refresh_command_tab() -> void:
 		var dst := _style_btn_active if dk1_busy else _style_btn_gold
 		_btn_dk1_heli_sortie.add_theme_stylebox_override("normal", dst)
 		_btn_dk1_heli_sortie.add_theme_stylebox_override("hover", dst)
+	var ka_state := str(s.get("ka27pl_state", "hangar_stowed"))
+	var ka_airborne := bool(s.get("ka27pl_airborne", false))
+	var ka_status_txt := _format_ka27_tablet_status(ka_state, ka_airborne)
 	if _lbl_hq179_status != null:
 		_lbl_hq179_status.text = "Trạng thái: %s · HDG %03d° · %.1f kt | Ka-27PL: %s | Xuồng: %s" % [
 			str(s.get("hq179_state", "Neo Cầu Cảng HQ-179")),
 			int(s.get("hq179_heading", 180)),
 			float(s.get("hq179_knots", 0.0)),
-			str(s.get("ka27pl_status", "Trong Hầm")),
+			ka_status_txt,
 			str(s.get("hq179_boat_label", "Trong Khoang")),
 		]
 	if _btn_hq179_ka27_toggle != null:
-		var ka_busy := bool(s.get("ka27pl_airborne", false)) or str(s.get("ka27pl_state", "hangar_stowed")) != "hangar_stowed"
-		_btn_hq179_ka27_toggle.text = "Thu Hồi Ka-27PL Về Hầm" if ka_busy else "Ka-27PL Xuất Kích ASW"
-		UIIcons.apply_button_icon(_btn_hq179_ka27_toggle, "land" if ka_busy else "helicopter", 17, Color(0.46, 0.98, 0.90))
-		var kst := _style_btn_active if ka_busy else _style_btn
-		_btn_hq179_ka27_toggle.add_theme_stylebox_override("normal", kst)
-		_btn_hq179_ka27_toggle.add_theme_stylebox_override("hover", kst)
+		var ka_btn_tier := 0
+		if ka_state == "hangar_stowed":
+			ka_btn_tier = 0
+		elif ka_state == "deck_spotted_ready":
+			ka_btn_tier = 1
+		elif ka_state == "taxi_in_to_hangar" or ka_state.begins_with("landing"):
+			ka_btn_tier = 2
+		elif ka_airborne or ka_state in ["taxi_out_to_pad", "taxi_out", "spool_up", "spool_down", "takeoff", "asw_patrol", "dipping_sonar", "torpedo_drop"]:
+			ka_btn_tier = 3
+		if ka_btn_tier != _last_hq179_ka27_btn_tier:
+			_last_hq179_ka27_btn_tier = ka_btn_tier
+			var k_txt := "Ka-27PL Xuất Kích ASW"
+			var k_ico := "helicopter"
+			var kst: StyleBoxFlat = _style_btn
+			match ka_btn_tier:
+				1:
+					k_txt = "Ka-27PL Cất Cánh ASW"
+					k_ico = "helicopter"
+					kst = _style_btn_gold
+				2:
+					k_txt = "Ka-27PL Đang Thu Hồi"
+					k_ico = "land"
+					kst = _style_btn_active
+				3:
+					k_txt = "Thu Hồi Ka-27PL Về Hầm"
+					k_ico = "land"
+					kst = _style_btn_active
+			_btn_hq179_ka27_toggle.text = k_txt
+			UIIcons.apply_button_icon(_btn_hq179_ka27_toggle, k_ico, 17, Color(0.46, 0.98, 0.90))
+			_btn_hq179_ka27_toggle.add_theme_stylebox_override("normal", kst)
+			_btn_hq179_ka27_toggle.add_theme_stylebox_override("hover", kst)
 	if _btn_hq179_boat_toggle != null:
 		var boat_out := str(s.get("hq179_boat_state", "stowed_in_bay")) != "stowed_in_bay"
 		_btn_hq179_boat_toggle.text = "Thu Xuồng HQ-179-01" if boat_out else "Hạ Xuồng HQ-179-01"
@@ -2284,10 +2331,36 @@ func _refresh_fleet_command_card(s: Dictionary) -> void:
 			b.add_theme_stylebox_override("normal", st)
 			b.add_theme_stylebox_override("hover", st)
 	if _btn_fc_ka27 != null:
-		var ka_busy := bool(s.get("ka27pl_airborne", false)) or str(s.get("ka27pl_state", "hangar_stowed")) != "hangar_stowed"
-		var kst := _style_btn_compact_active if ka_busy else _style_btn_compact
-		_btn_fc_ka27.add_theme_stylebox_override("normal", kst)
-		_btn_fc_ka27.add_theme_stylebox_override("hover", kst)
+		var ka_st := str(s.get("ka27pl_state", "hangar_stowed"))
+		var ka_air := bool(s.get("ka27pl_airborne", false))
+		var fc_tier := 0
+		if ka_st == "hangar_stowed":
+			fc_tier = 0
+		elif ka_st == "deck_spotted_ready":
+			fc_tier = 1
+		elif ka_st in ["asw_patrol", "dipping_sonar", "torpedo_drop"]:
+			fc_tier = 3
+		elif ka_st in ["taxi_out_to_pad", "taxi_out", "taxi_in_to_hangar", "spool_up", "spool_down", "takeoff", "landing_approach", "landing_descend", "landing"] or ka_st.begins_with("landing") or ka_st.begins_with("taxi_"):
+			fc_tier = 2
+		elif ka_air:
+			fc_tier = 3
+		if fc_tier != _last_fc_ka27_tier:
+			_last_fc_ka27_tier = fc_tier
+			var fc_txt := "Ka-27PL · Trong Hầm"
+			var kst: StyleBoxFlat = _style_btn_compact
+			match fc_tier:
+				1:
+					fc_txt = "Ka-27PL · Sân Đáp H"
+					kst = _style_btn_compact_gold
+				2:
+					fc_txt = "Ka-27PL · Chuẩn Bị"
+					kst = _style_btn_compact_cyan
+				3:
+					fc_txt = "Ka-27PL · Tuần Tra"
+					kst = _style_btn_compact_active
+			_btn_fc_ka27.text = fc_txt
+			_btn_fc_ka27.add_theme_stylebox_override("normal", kst)
+			_btn_fc_ka27.add_theme_stylebox_override("hover", kst)
 	if _btn_fc_sar01 != null:
 		var sar_busy := bool(s.get("csb_heli_airborne", false)) or str(s.get("csb_heli_state", "parked")) == "spool_up"
 		var sst := _style_btn_compact_active if sar_busy else _style_btn_compact

@@ -45,6 +45,8 @@ const LAUNCH_DURATION_SEC: float = 0.85
 const LAUNCH_HOVER_ABOVE_PLAYER_M: float = 5.2
 const CARRIER_LAUNCH_MIN_LOCAL_Y: float = 11.4
 const CARRIER_HOVER_INHERIT_RADIUS_M: float = 30.0
+const CARRIER_OPEN_AFT_Z_DEFAULT: float = 20.5
+const CARRIER_LABEL_DEFAULT: String = "CSB 8002"
 const HAND_FWD_OFFSET_M: float = 1.2
 const HAND_UP_OFFSET_M: float = 1.5
 const ORBIT_RADIUS_M: float = 28.0
@@ -125,6 +127,16 @@ var _carrier_rids_excluded_active: bool = false
 var _prev_carrier_pad_world: Vector3 = Vector3.ZERO
 var _has_prev_carrier_pad: bool = false
 var _carrier_pad_vel: Vector3 = Vector3.ZERO
+var _carrier_has_hull_xf: bool = false
+var _carrier_label: String = CARRIER_LABEL_DEFAULT
+var _carrier_orbit_radius: float = CARRIER_ORBIT_RADIUS_M
+var _carrier_orbit_alt: float = CARRIER_ORBIT_ALT_OFFSET_M
+var _carrier_panoramic_radius: float = CARRIER_PANORAMIC_RADIUS_M
+var _carrier_panoramic_alt: float = CARRIER_PANORAMIC_ALT_OFFSET_M
+var _carrier_rth_min_transit_y: float = CARRIER_RTH_MIN_TRANSIT_ALT_M
+var _carrier_launch_min_local_y: float = CARRIER_LAUNCH_MIN_LOCAL_Y
+var _carrier_open_aft_z: float = CARRIER_OPEN_AFT_Z_DEFAULT
+var _carrier_hover_inherit_radius: float = CARRIER_HOVER_INHERIT_RADIUS_M
 var _ocean_physics: Node = null
 var _game_state: Node = null
 var _ray_query: PhysicsRayQueryParameters3D = null
@@ -285,6 +297,8 @@ func deploy_from_carrier(player: Node3D, carrier: Node3D, local_pad: Vector3) ->
 	_player_ref = player
 	_carrier_node = carrier
 	_carrier_local_pad = local_pad
+	_carrier_has_hull_xf = carrier.has_method("get_hull_world_transform")
+	_load_carrier_profile(carrier)
 	_carrier_exclude_rids = _collect_carrier_rids(carrier)
 	_carrier_rids_excluded_active = false
 	_sync_carrier_ray_exclude(true)
@@ -293,7 +307,7 @@ func deploy_from_carrier(player: Node3D, carrier: Node3D, local_pad: Vector3) ->
 		_sync_active_camera()
 		return true
 
-	var pad_world := carrier.to_global(local_pad)
+	var pad_world := _carrier_pad_to_world(_carrier_local_pad)
 	var cfwd := _get_player_flat_forward(carrier)
 	_launch_home_pos = pad_world
 	_launch_home_fwd = cfwd
@@ -302,8 +316,8 @@ func deploy_from_carrier(player: Node3D, carrier: Node3D, local_pad: Vector3) ->
 	_prev_carrier_pad_world = pad_world
 	_has_prev_carrier_pad = true
 	_carrier_pad_vel = cvel
-	# Guarantee launch rises cleanly above Y >= 11.2m (clear of aft boat deck & SAR-01 rotor at Y = 8.32m!)
-	var min_carrier_hover_y := carrier.global_position.y + CARRIER_LAUNCH_MIN_LOCAL_Y
+	# Guarantee launch rises cleanly above deck overhangs & shipborne helicopter rotors!
+	var min_carrier_hover_y := _get_carrier_base_y() + _carrier_launch_min_local_y
 	var target_hover_y := maxf(
 		maxf(pad_world.y + LAUNCH_HOVER_ABOVE_PLAYER_M, min_carrier_hover_y),
 		_compute_min_altitude(pad_world.x, pad_world.z)
@@ -356,7 +370,8 @@ func recall_rth() -> void:
 	var hand_pos := _get_hand_hover_pos()
 	var horiz_dist := Vector2(global_position.x - hand_pos.x, global_position.z - hand_pos.z).length()
 	var home_y := _get_home_pos().y
-	var safe_transit_y := maxf(home_y + RTH_TRANSIT_CLEARANCE_M, CARRIER_RTH_MIN_TRANSIT_ALT_M) if _has_valid_carrier() else (home_y + RTH_TRANSIT_CLEARANCE_M)
+	var rth_floor_y := maxf(_carrier_rth_min_transit_y, _get_carrier_base_y() + _carrier_rth_min_transit_y)
+	var safe_transit_y := maxf(home_y + RTH_TRANSIT_CLEARANCE_M, rth_floor_y) if _has_valid_carrier() else (home_y + RTH_TRANSIT_CLEARANCE_M)
 	_rth_transit_y = clampf(
 		maxf(global_position.y, safe_transit_y),
 		_compute_min_altitude(global_position.x, global_position.z),
@@ -364,11 +379,11 @@ func recall_rth() -> void:
 	)
 	var skip_climb := false
 	if _has_valid_carrier():
-		var drone_loc := _carrier_node.to_local(global_position)
+		var drone_loc := _carrier_world_to_local(global_position)
 		skip_climb = (
 			horiz_dist <= RTH_SKIP_CLIMB_HORIZ_M
 			and global_position.y >= hand_pos.y + 1.5
-			and drone_loc.z >= 20.5
+			and drone_loc.z >= _carrier_open_aft_z
 		)
 	else:
 		skip_climb = (horiz_dist <= RTH_SKIP_CLIMB_HORIZ_M) and (global_position.y >= hand_pos.y + 1.5)
@@ -631,10 +646,10 @@ func _tick_launching(dt: float) -> void:
 	var u := clampf(_launch_elapsed / LAUNCH_DURATION_SEC, 0.0, 1.0)
 	var on_carrier := _has_valid_carrier()
 	if on_carrier:
-		var pad_world := _carrier_node.to_global(_carrier_local_pad)
+		var pad_world := _carrier_pad_to_world(_carrier_local_pad)
 		_launch_home_pos = pad_world
 		_launch_start_pos = pad_world
-		var min_carrier_hover_y := _carrier_node.global_position.y + CARRIER_LAUNCH_MIN_LOCAL_Y
+		var min_carrier_hover_y := _get_carrier_base_y() + _carrier_launch_min_local_y
 		var target_hover_y := clampf(
 			maxf(maxf(pad_world.y + LAUNCH_HOVER_ABOVE_PLAYER_M, min_carrier_hover_y), _compute_min_altitude(pad_world.x, pad_world.z)),
 			MIN_ALTITUDE_FLOOR,
@@ -725,9 +740,14 @@ func _tick_manual(dt: float) -> void:
 	var has_carrier_ff := false
 	if _has_valid_carrier():
 		var ship_dist_xz := Vector2(global_position.x - _carrier_node.global_position.x, global_position.z - _carrier_node.global_position.z).length()
-		if ship_dist_xz <= CARRIER_HOVER_INHERIT_RADIUS_M:
+		var pad_home := _get_home_pos()
+		var pad_dist_xz := Vector2(global_position.x - pad_home.x, global_position.z - pad_home.z).length()
+		var ship_fade_start := maxf(_carrier_hover_inherit_radius - 8.0, 0.0)
+		var ff_ship := clampf(1.0 - maxf(ship_dist_xz - ship_fade_start, 0.0) / 8.0, 0.0, 1.0) if ship_dist_xz <= _carrier_hover_inherit_radius else 0.0
+		var ff_pad := clampf(1.0 - maxf(pad_dist_xz - 22.0, 0.0) / 8.0, 0.0, 1.0) if pad_dist_xz <= CARRIER_HOVER_INHERIT_RADIUS_M else 0.0
+		var ff_w := maxf(ff_ship, ff_pad)
+		if ff_w > 0.0:
 			var pad_v := _get_carrier_pad_world_velocity()
-			var ff_w := clampf(1.0 - maxf(ship_dist_xz - 22.0, 0.0) / 8.0, 0.0, 1.0)
 			desired_h += Vector3(pad_v.x, 0.0, pad_v.z) * ff_w
 			has_carrier_ff = true
 
@@ -761,8 +781,8 @@ func _tick_orbit_player(dt: float) -> void:
 	var on_carrier := _has_valid_carrier()
 	var orbit_center := _carrier_node.global_position if on_carrier else _get_home_pos()
 	var look_pt := (orbit_center + Vector3(0.0, 7.5, 0.0)) if on_carrier else (orbit_center + Vector3(0.0, 1.4, 0.0))
-	var radius := CARRIER_ORBIT_RADIUS_M if on_carrier else ORBIT_RADIUS_M
-	var alt_off := CARRIER_ORBIT_ALT_OFFSET_M if on_carrier else ORBIT_ALT_OFFSET_M
+	var radius := _carrier_orbit_radius if on_carrier else ORBIT_RADIUS_M
+	var alt_off := _carrier_orbit_alt if on_carrier else ORBIT_ALT_OFFSET_M
 	var ang_spd := CARRIER_ORBIT_ANGULAR_SPEED if on_carrier else ORBIT_ANGULAR_SPEED
 	var cvel := _get_carrier_velocity() if on_carrier else Vector3.ZERO
 	var cvel_h := Vector3(cvel.x, 0.0, cvel.z)
@@ -801,14 +821,14 @@ func _tick_scenic_island(dt: float) -> void:
 		var cvel := _get_carrier_velocity()
 		var cvel_h := Vector3(cvel.x, 0.0, cvel.z)
 		_orbit_angle = wrapf(_orbit_angle + CARRIER_PANORAMIC_ANGULAR_SPEED * dt, -PI, PI)
-		var target_x := cpos.x + cos(_orbit_angle) * CARRIER_PANORAMIC_RADIUS_M
-		var target_z := cpos.z + sin(_orbit_angle) * CARRIER_PANORAMIC_RADIUS_M
+		var target_x := cpos.x + cos(_orbit_angle) * _carrier_panoramic_radius
+		var target_z := cpos.z + sin(_orbit_angle) * _carrier_panoramic_radius
 		var target_y := clampf(
-			cpos.y + CARRIER_PANORAMIC_ALT_OFFSET_M + sin(_anim_t * 0.35) * 5.0,
+			cpos.y + _carrier_panoramic_alt + sin(_anim_t * 0.35) * 5.0,
 			_compute_min_altitude(target_x, target_z),
 			MAX_ALTITUDE
 		)
-		var tan_ff := Vector3(-sin(_orbit_angle), 0.0, cos(_orbit_angle)) * (CARRIER_PANORAMIC_RADIUS_M * CARRIER_PANORAMIC_ANGULAR_SPEED)
+		var tan_ff := Vector3(-sin(_orbit_angle), 0.0, cos(_orbit_angle)) * (_carrier_panoramic_radius * CARRIER_PANORAMIC_ANGULAR_SPEED)
 		_steer_towards_target_ff(Vector3(target_x, target_y, target_z), MAX_HORIZ_SPEED, MAX_VERT_SPEED, dt, 4.5, cvel_h + tan_ff * 0.65, 34.0)
 
 		var look_ship := cpos + Vector3(0.0, 7.0, 0.0)
@@ -863,7 +883,8 @@ func _tick_rth(dt: float) -> void:
 	var home_y := _get_home_pos().y
 	var cvel := _get_carrier_pad_world_velocity() if on_carrier else Vector3.ZERO
 	var cvel_h := Vector3(cvel.x, 0.0, cvel.z)
-	var min_transit_y := maxf(home_y + RTH_TRANSIT_CLEARANCE_M, CARRIER_RTH_MIN_TRANSIT_ALT_M) if on_carrier else (home_y + RTH_TRANSIT_CLEARANCE_M)
+	var rth_floor_y := maxf(_carrier_rth_min_transit_y, _get_carrier_base_y() + _carrier_rth_min_transit_y)
+	var min_transit_y := maxf(home_y + RTH_TRANSIT_CLEARANCE_M, rth_floor_y) if on_carrier else (home_y + RTH_TRANSIT_CLEARANCE_M)
 	_rth_transit_y = clampf(
 		maxf(_rth_transit_y, min_transit_y),
 		_compute_min_altitude(global_position.x, global_position.z),
@@ -1211,12 +1232,79 @@ func _has_valid_carrier() -> bool:
 func _clear_carrier_binding() -> void:
 	_carrier_node = null
 	_carrier_local_pad = Vector3.ZERO
+	_carrier_has_hull_xf = false
+	_reset_carrier_profile_defaults()
 	_carrier_exclude_rids.clear()
 	_carrier_rids_excluded_active = false
 	_has_prev_carrier_pad = false
 	_carrier_pad_vel = Vector3.ZERO
 	if _ray_query != null:
 		_ray_query.exclude = []
+
+
+func _reset_carrier_profile_defaults() -> void:
+	_carrier_label = CARRIER_LABEL_DEFAULT
+	_carrier_orbit_radius = CARRIER_ORBIT_RADIUS_M
+	_carrier_orbit_alt = CARRIER_ORBIT_ALT_OFFSET_M
+	_carrier_panoramic_radius = CARRIER_PANORAMIC_RADIUS_M
+	_carrier_panoramic_alt = CARRIER_PANORAMIC_ALT_OFFSET_M
+	_carrier_rth_min_transit_y = CARRIER_RTH_MIN_TRANSIT_ALT_M
+	_carrier_launch_min_local_y = CARRIER_LAUNCH_MIN_LOCAL_Y
+	_carrier_open_aft_z = CARRIER_OPEN_AFT_Z_DEFAULT
+	_carrier_hover_inherit_radius = CARRIER_HOVER_INHERIT_RADIUS_M
+
+
+func _load_carrier_profile(carrier: Node3D) -> void:
+	_reset_carrier_profile_defaults()
+	if carrier == null or not is_instance_valid(carrier):
+		return
+	if not carrier.has_method("get_drone_carrier_profile"):
+		return
+	var prof_v: Variant = carrier.call("get_drone_carrier_profile")
+	if not (prof_v is Dictionary):
+		return
+	var prof := prof_v as Dictionary
+	var lbl := str(prof.get("label", CARRIER_LABEL_DEFAULT)).strip_edges()
+	if not lbl.is_empty():
+		_carrier_label = lbl
+	_carrier_orbit_radius = maxf(24.0, float(prof.get("orbit_radius", CARRIER_ORBIT_RADIUS_M)))
+	_carrier_orbit_alt = maxf(14.0, float(prof.get("orbit_alt", CARRIER_ORBIT_ALT_OFFSET_M)))
+	_carrier_panoramic_radius = maxf(40.0, float(prof.get("panoramic_radius", CARRIER_PANORAMIC_RADIUS_M)))
+	_carrier_panoramic_alt = maxf(18.0, float(prof.get("panoramic_alt", CARRIER_PANORAMIC_ALT_OFFSET_M)))
+	_carrier_rth_min_transit_y = maxf(20.0, float(prof.get("rth_min_transit_y", CARRIER_RTH_MIN_TRANSIT_ALT_M)))
+	_carrier_launch_min_local_y = maxf(6.0, float(prof.get("launch_min_local_y", CARRIER_LAUNCH_MIN_LOCAL_Y)))
+	_carrier_open_aft_z = float(prof.get("open_aft_z", CARRIER_OPEN_AFT_Z_DEFAULT))
+	_carrier_hover_inherit_radius = maxf(20.0, float(prof.get("hover_inherit_radius", CARRIER_HOVER_INHERIT_RADIUS_M)))
+
+
+func _carrier_pad_to_world(local_pt: Vector3) -> Vector3:
+	if not _has_valid_carrier():
+		return _launch_home_pos
+	if _carrier_has_hull_xf:
+		var hull_xf_v: Variant = _carrier_node.call("get_hull_world_transform")
+		if hull_xf_v is Transform3D:
+			return (hull_xf_v as Transform3D) * local_pt
+	return _carrier_node.to_global(local_pt)
+
+
+func _carrier_world_to_local(world_pt: Vector3) -> Vector3:
+	if not _has_valid_carrier():
+		return Vector3.ZERO
+	if _carrier_has_hull_xf:
+		var hull_xf_v: Variant = _carrier_node.call("get_hull_world_transform")
+		if hull_xf_v is Transform3D:
+			return (hull_xf_v as Transform3D).affine_inverse() * world_pt
+	return _carrier_node.to_local(world_pt)
+
+
+func _get_carrier_base_y() -> float:
+	if not _has_valid_carrier():
+		return 0.0
+	if _carrier_has_hull_xf:
+		var hull_xf_v: Variant = _carrier_node.call("get_hull_world_transform")
+		if hull_xf_v is Transform3D:
+			return (hull_xf_v as Transform3D).origin.y
+	return _carrier_node.global_position.y
 
 
 func _sync_carrier_ray_exclude(should_exclude: bool) -> void:
@@ -1234,7 +1322,7 @@ func _update_carrier_pad_velocity(dt: float) -> void:
 		_has_prev_carrier_pad = false
 		_carrier_pad_vel = Vector3.ZERO
 		return
-	var cur_pad_w := _carrier_node.to_global(_carrier_local_pad)
+	var cur_pad_w := _carrier_pad_to_world(_carrier_local_pad)
 	if _has_prev_carrier_pad and dt > 0.0001:
 		var raw_vel := (cur_pad_w - _prev_carrier_pad_world) / dt
 		if raw_vel.length() <= 40.0:
@@ -1296,7 +1384,7 @@ func _compute_min_altitude(wx: float, wz: float) -> float:
 
 func _get_home_pos() -> Vector3:
 	if _has_valid_carrier():
-		return _carrier_node.to_global(_carrier_local_pad)
+		return _carrier_pad_to_world(_carrier_local_pad)
 	if _player_ref != null and is_instance_valid(_player_ref):
 		return _player_ref.global_position
 	return _launch_home_pos
@@ -1304,7 +1392,7 @@ func _get_home_pos() -> Vector3:
 
 func _get_hand_hover_pos() -> Vector3:
 	if _has_valid_carrier():
-		return _carrier_node.to_global(_carrier_local_pad)
+		return _carrier_pad_to_world(_carrier_local_pad)
 	if _player_ref != null and is_instance_valid(_player_ref):
 		var pfwd := _get_player_flat_forward(_player_ref)
 		return _player_ref.global_position + pfwd * HAND_FWD_OFFSET_M + Vector3(0.0, HAND_UP_OFFSET_M, 0.0)
@@ -1383,21 +1471,21 @@ func _build_status_text(alt_m: float, spd_mps: float, dist_m: float) -> String:
 			return "FLYCAM THU GỌN · SẴN SÀNG TRIỂN KHAI"
 		DroneState.LAUNCHING:
 			if on_carrier:
-				return "FLYCAM CẤT CÁNH TỪ CSB 8002 · ALT %dM" % roundi(alt_m)
+				return "FLYCAM CẤT CÁNH TỪ %s · ALT %dM" % [_carrier_label, roundi(alt_m)]
 			return "FLYCAM CẤT CÁNH · ALT %dM" % roundi(alt_m)
 		DroneState.MANUAL:
 			return "FLYCAM TỰ LÁI · ALT %dM · %d M/S · CÁCH %dM" % [roundi(alt_m), roundi(spd_mps), roundi(dist_m)]
 		DroneState.ORBIT_PLAYER:
 			if on_carrier:
-				return "FLYCAM QUỸ ĐẠO CSB 8002 · R=58M · ALT %dM" % roundi(alt_m)
+				return "FLYCAM QUỸ ĐẠO %s · R=%dM · ALT %dM" % [_carrier_label, roundi(_carrier_orbit_radius), roundi(alt_m)]
 			return "FLYCAM QUỸ ĐẠO THỦ TRƯỞNG · R=28M · ALT %dM" % roundi(alt_m)
 		DroneState.SCENIC_ISLAND:
 			if _should_panoramic_orbit_carrier():
-				return "FLYCAM TOÀN CẢNH CSB 8002 · R=80M · ALT %dM" % roundi(alt_m)
+				return "FLYCAM TOÀN CẢNH %s · R=%dM · ALT %dM" % [_carrier_label, roundi(_carrier_panoramic_radius), roundi(alt_m)]
 			return "FLYCAM NGẮM TOÀN CẢNH ĐẢO TRƯỜNG SA · ALT %dM" % roundi(alt_m)
 		DroneState.RTH:
 			if on_carrier:
-				return "FLYCAM RTH · ĐANG HẠ CÁNH VỀ BOONG CSB 8002 (%dM)" % roundi(dist_m)
+				return "FLYCAM RTH · ĐANG HẠ CÁNH VỀ BOONG %s (%dM)" % [_carrier_label, roundi(dist_m)]
 			return "FLYCAM RTH · ĐANG BAY VỀ THỦ TRƯỞNG (%dM)" % roundi(dist_m)
 	return "FLYCAM THỦ TRƯỞNG"
 

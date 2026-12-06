@@ -3,12 +3,16 @@ class_name Ka27PLShipHeli
 
 ## Vietnam People's Navy Shipborne ASW Helicopter Kamov Ka-27PL aboard Flagship HQ-179 Dinh Tien Hoang
 ## Strict Metal iOS 30 FPS & Jetsam VRAM Guardrails:
-## - Built with Ka27PLModelBuilder.build_ka27pl(self) (<= 8 DC, cast_shadow = OFF, 0 outdoor dynamic lights)
-## - Full ASW state machine: "hangar_stowed" <-> "taxi_out" -> "takeoff" -> "asw_patrol" ->
-##   "dipping_sonar" -> "torpedo_drop" -> "landing" -> "hangar_stowed"
-## - Strictly contra-rotating coaxial rotors (rotor_upper += spin, rotor_lower -= spin)
-## - Drives parent HQ179Vessel.set_hangar_door_open(bool) during taxi_out & landing hangar transitions
-## - Zero per-frame heap allocations in _process(), complete resource/audio cleanup in _exit_tree() -> 0 leaks
+## - Built with Ka27PLModelBuilder.build_ka27pl(self) (<= 8 DC, ignore_occlusion_culling = true,
+##   extra_cull_margin = 4.0, cast_shadow = OFF, 0 outdoor dynamic lights)
+## - Clean 8-stage state machine (+ ASW sub-states), 0 teleport, 0 door clipping, 0 deck sink:
+##   1) "hangar_stowed" -> 2) "taxi_out_to_pad" -> 3) "deck_spotted_ready" <-> 4) "taxi_in_to_hangar"
+##   5) "spool_up" -> 6) "takeoff" -> 7) "asw_patrol" / "dipping_sonar" / "torpedo_drop"
+##   8) "landing_approach" -> "landing_descend" -> "deck_spotted_ready" (optional auto-stow)
+## - Fixed 1:1 coaxial rotor hubs/spinner; smooth zero-alloc individual blade articulation
+## - Locked to HQ179 _hull_root in BOTH _physics_process & _process when deck/hangar-bound (0 drift!)
+## - Tracks real stern helideck pad velocity (omega x 57m + 14m wave heave) during takeoff & landing
+## - Zero per-frame heap allocations in _process()/_physics_process(), full cleanup in _exit_tree() -> 0 leaks
 
 signal status_changed(state: String, label: String)
 signal heli_announcement(msg: String)
@@ -26,9 +30,14 @@ const TAKEOFF_CLIMB_M: float = 19.0
 const DIPPING_HOVER_Y: float = 18.0
 const TORPEDO_DROP_ALT_Y: float = 24.0
 const CRUISE_SPEED_MPS: float = 44.0
-const TAXI_DOOR_WAIT_SEC: float = 0.75
-const TAXI_ROLL_DUR_SEC: float = 2.40
-const SPOOL_DUR_SEC: float = 2.20
+
+const TAXI_DOOR_FALLBACK_SEC: float = 1.15
+const TAXI_ROLL_OUT_DUR_SEC: float = 2.60
+const TAXI_ROLL_IN_DUR_SEC: float = 2.60
+const BLADE_UNFOLD_DUR_SEC: float = 1.45
+const BLADE_FOLD_DUR_SEC: float = 1.35
+const SPOOL_UP_DUR_SEC: float = 2.00
+const HELIDECK_OCCUPIED_MIN_Z: float = 49.0
 const SAMPLE_RATE: int = 22050
 
 var _ship_ref: Node3D = null
@@ -47,15 +56,24 @@ var _state: String = "hangar_stowed"
 var _state_timer: float = 0.0
 var _anim_t: float = 0.0
 
-# Taxi, Takeoff, Patrol, Dipping Sonar, Torpedo Drop & Landing Sub-states
-var _taxi_phase: int = 0          # 0=door_open, 1=roll_to_pad, 2=unfold_and_spool_up
+# Spotting, Auto-Launch/Stow, Taxi & Articulated Blade Fold State
+var _auto_launch_after_spot: bool = false
+var _auto_stow_after_landing: bool = false
+var _taxi_phase: int = 0
 var _taxi_t: float = 0.0
 var _taxi_cur_local: Vector3 = DEFAULT_HANGAR_STOW_LOCAL
-var _taxi_in_start_local: Vector3 = DEFAULT_PAD_LOCAL
-var _taxi_in_delay: float = 0.95
-var _taxi_in_dur: float = TAXI_ROLL_DUR_SEC
-var _landing_phase: int = 0       # 0=approach_pad, 1=vertical_descend, 2=spool_down_fold_and_taxi_in
-var _landing_height_offset: float = 14.0
+var _taxi_start_local: Vector3 = DEFAULT_HANGAR_STOW_LOCAL
+var _taxi_roll_dur: float = TAXI_ROLL_OUT_DUR_SEC
+var _blade_fold_t: float = 0.0          # 0.0 = folded aft inside hangar, 1.0 = full 15.9m spread
+var _applied_blade_fold_t: float = -1.0 # dirty guard -> 0 MultiMesh uploads when steady!
+
+# Real Stern Helideck Velocity Tracking (captures ship surge + yaw swing omega x 57m + wave heave!)
+var _prev_pad_pos: Vector3 = Vector3.ZERO
+var _has_prev_pad_pos: bool = false
+var _pad_vel: Vector3 = Vector3.ZERO
+
+# Flight, Takeoff, Patrol, Dipping Sonar, Torpedo Drop & Landing State
+var _landing_height_offset: float = 12.0
 var _takeoff_height_offset: float = 0.0
 var _patrol_angle: float = 0.0
 var _patrol_cycle_timer: float = 0.0
@@ -63,11 +81,9 @@ var _has_explicit_asw_target: bool = false
 var _asw_target_xz: Vector2 = Vector2(760.0, 260.0)
 var _asw_target_label: String = "Tọa độ tuần tra ngầm"
 var _asw_sortie_engaged: bool = false
-var _rotors_folded: bool = true
-var _rotor_unfold_scale: float = 1.0
 
 # Dipping Sonar & Lightweight ASW Torpedo Drop State (0 alloc!)
-var _sonar_phase: int = 0         # 0=lowering, 1=pinging, 2=reeling
+var _sonar_phase: int = 0               # 0=lowering, 1=pinging, 2=reeling
 var _sonar_cable_len: float = 0.0
 var _sonar_ping_emitted: bool = false
 var _torp_released: bool = false
@@ -87,12 +103,10 @@ var _vel: Vector3 = Vector3.ZERO
 var _visual_root: Node3D = null
 var _rotor_upper_pivot: Node3D = null
 var _rotor_lower_pivot: Node3D = null
-var _rotor_upper_mi: MeshInstance3D = null
-var _rotor_lower_mi: MeshInstance3D = null
-var _rotor_upper_spread_mesh: ArrayMesh = null
-var _rotor_lower_spread_mesh: ArrayMesh = null
-var _rotor_upper_folded_mesh: ArrayMesh = null
-var _rotor_lower_folded_mesh: ArrayMesh = null
+var _rotor_upper_mmi: MultiMeshInstance3D = null
+var _rotor_lower_mmi: MultiMeshInstance3D = null
+var _rotor_upper_mm: MultiMesh = null
+var _rotor_lower_mm: MultiMesh = null
 var _rotor_blur_disc: MeshInstance3D = null
 var _rotor_blur_mat: StandardMaterial3D = null
 var _nav_lamps_root: Node3D = null
@@ -121,6 +135,7 @@ func _ready() -> void:
 	_build_visuals()
 	_build_asw_fx_mesh()
 	_setup_rotor_audio()
+	_set_blade_fold_immediate(0.0)
 	_snap_to_ship_local(_hangar_stow_local)
 
 
@@ -147,12 +162,10 @@ func _exit_tree() -> void:
 	_visual_root = null
 	_rotor_upper_pivot = null
 	_rotor_lower_pivot = null
-	_rotor_upper_mi = null
-	_rotor_lower_mi = null
-	_rotor_upper_spread_mesh = null
-	_rotor_lower_spread_mesh = null
-	_rotor_upper_folded_mesh = null
-	_rotor_lower_folded_mesh = null
+	_rotor_upper_mmi = null
+	_rotor_lower_mmi = null
+	_rotor_upper_mm = null
+	_rotor_lower_mm = null
 	_rotor_blur_disc = null
 	_rotor_blur_mat = null
 	_nav_lamps_root = null
@@ -173,8 +186,14 @@ func bind_to_ship(ship: Node3D) -> void:
 			var hv: Variant = _ship_ref.call("get_hangar_stow_local")
 			if hv is Vector3:
 				_hangar_stow_local = hv as Vector3
+	_has_prev_pad_pos = false
+	_pad_vel = Vector3.ZERO
 	if _state == "hangar_stowed":
 		_snap_to_ship_local(_hangar_stow_local)
+	elif _state == "deck_spotted_ready" or _state == "spool_up":
+		_snap_to_ship_local(_helideck_pad_local)
+	elif _is_deck_bound_state():
+		_snap_to_ship_local(_taxi_cur_local)
 
 
 func setup(ship: Node3D, pad_local: Vector3 = DEFAULT_PAD_LOCAL, hangar_local: Vector3 = DEFAULT_HANGAR_STOW_LOCAL) -> void:
@@ -183,90 +202,180 @@ func setup(ship: Node3D, pad_local: Vector3 = DEFAULT_PAD_LOCAL, hangar_local: V
 	bind_to_ship(ship)
 
 
-func command_launch_asw(target_xz: Vector2 = Vector2.INF) -> void:
-	var resolved_xz := target_xz
-	var lbl := ""
-	if not resolved_xz.is_finite():
-		if _game_state != null and bool(_game_state.get("gps_active")):
-			var gp_v: Variant = _game_state.get("gps_target")
-			if gp_v is Vector3:
-				var gp := gp_v as Vector3
-				var g2 := Vector2(gp.x, gp.z)
-				if g2.distance_to(_get_ship_xz()) > 55.0:
-					resolved_xz = g2
-					var glbl := str(_game_state.get("gps_label"))
-					lbl = glbl if not glbl.is_empty() else ("Tọa độ GPS (%.0f, %.0f)" % [g2.x, g2.y])
-		if not resolved_xz.is_finite():
-			var s_xz := _get_ship_xz()
-			var s_yaw := _get_ship_yaw()
-			var fwd2 := Vector2(-sin(s_yaw), -cos(s_yaw))
-			resolved_xz = s_xz + fwd2 * 380.0
-			lbl = "Vùng biển phía trước (%.0f, %.0f)" % [resolved_xz.x, resolved_xz.y]
-		_has_explicit_asw_target = true
-	else:
-		lbl = "Mục tiêu săn ngầm (%.0f, %.0f)" % [resolved_xz.x, resolved_xz.y]
-		_has_explicit_asw_target = true
+func command_spot_or_stow_deck() -> void:
+	match _state:
+		"hangar_stowed":
+			_auto_launch_after_spot = false
+			_auto_stow_after_landing = false
+			_set_state("taxi_out_to_pad")
+			heli_announcement.emit("[Ka-27PL] Mở cửa hầm đuôi HQ-179 — đẩy trực thăng Ka-27PL ra sàn đáp chữ H!")
+		"deck_spotted_ready":
+			_auto_launch_after_spot = false
+			_auto_stow_after_landing = false
+			_set_state("taxi_in_to_hangar")
+			heli_announcement.emit("[Ka-27PL] Gấp cánh quạt & mở cửa hầm — kéo trực thăng Ka-27PL vào hầm bảo quản HQ-179!")
+		"taxi_out_to_pad":
+			heli_announcement.emit("[Ka-27PL] Đang đẩy trực thăng Ka-27PL ra sàn đáp chữ H...")
+		"taxi_in_to_hangar":
+			heli_announcement.emit("[Ka-27PL] Đang gấp cánh & kéo trực thăng Ka-27PL vào hầm bảo quản...")
+		"spool_up":
+			heli_announcement.emit("[Ka-27PL] Động cơ Ka-27PL đang khởi động trên sàn đáp chữ H.")
+		"takeoff", "asw_patrol", "dipping_sonar", "torpedo_drop", "landing_approach", "landing_descend":
+			heli_announcement.emit("[Ka-27PL] Trực thăng đang bay tác chiến — hãy lệnh Hạ Cánh về sàn đáp H trước khi kéo vào hầm!")
 
-	_asw_target_xz = resolved_xz
-	_asw_target_label = lbl
-	_asw_sortie_engaged = false
+
+func command_launch_or_land_flight() -> void:
+	match _state:
+		"hangar_stowed":
+			command_launch_asw(Vector2.INF)
+		"taxi_out_to_pad":
+			_resolve_asw_target(Vector2.INF)
+			_auto_launch_after_spot = true
+			_auto_stow_after_landing = false
+			heli_announcement.emit("[Ka-27PL] Sẽ khởi động & cất cánh tuần tra ngay khi vào vị trí sàn đáp chữ H!")
+		"deck_spotted_ready":
+			command_launch_asw(Vector2.INF)
+		"spool_up":
+			_auto_launch_after_spot = false
+			_auto_stow_after_landing = false
+			_set_state("deck_spotted_ready")
+			heli_announcement.emit("[Ka-27PL] Hủy cất cánh — giảm vòng tua động cơ, giữ trực thăng Ka-27PL trên sàn đáp chữ H.")
+		"takeoff":
+			_auto_stow_after_landing = false
+			_clear_asw_fx_immediate()
+			var pad_pos := _get_ship_local_world_xform(_helideck_pad_local).origin
+			var rel_y := global_position.y - pad_pos.y
+			var hdist := Vector2(global_position.x - pad_pos.x, global_position.z - pad_pos.z).length()
+			if rel_y < 10.0 and hdist < 12.0:
+				_set_state("landing_descend")
+				heli_announcement.emit("[Ka-27PL] Hủy cất cánh ở độ cao thấp — hạ cánh êm trở lại sàn đáp chữ H HQ-179!")
+			else:
+				_set_state("landing_approach")
+				heli_announcement.emit("[Ka-27PL] Lệnh hạ cánh! Ka-27PL quay về hạ cánh an toàn xuống sàn đáp chữ H HQ-179.")
+		"asw_patrol", "dipping_sonar", "torpedo_drop":
+			_auto_stow_after_landing = false
+			_clear_asw_fx_immediate()
+			_set_state("landing_approach")
+			heli_announcement.emit("[Ka-27PL] Lệnh hạ cánh! Ka-27PL quay về hạ cánh an toàn xuống sàn đáp chữ H HQ-179.")
+		"landing_approach", "landing_descend":
+			_auto_stow_after_landing = false
+			heli_announcement.emit("[Ka-27PL] Trực thăng Ka-27PL đang tiếp cận hạ cánh xuống sàn đáp chữ H HQ-179!")
+		"taxi_in_to_hangar":
+			command_launch_asw(Vector2.INF)
+
+
+func command_launch_asw(target_xz: Vector2 = Vector2.INF) -> void:
+	_resolve_asw_target(target_xz)
 
 	match _state:
 		"hangar_stowed":
-			_set_state("taxi_out")
-			heli_announcement.emit("[Ka-27PL] Mở cửa hầm trực thăng HQ-179! Đưa Ka-27PL ra sàn đáp chuẩn bị xuất kích săn ngầm tới %s!" % _asw_target_label)
-		"taxi_out", "takeoff":
+			_auto_launch_after_spot = true
+			_auto_stow_after_landing = false
+			_set_state("taxi_out_to_pad")
+			heli_announcement.emit("[Ka-27PL] Mở cửa hầm trực thăng HQ-179! Đưa Ka-27PL ra sàn đáp chữ H xuất kích săn ngầm tới %s!" % _asw_target_label)
+		"taxi_out_to_pad":
+			_auto_launch_after_spot = true
+			_auto_stow_after_landing = false
+			heli_announcement.emit("[Ka-27PL] Đã nạp tọa độ tác chiến săn ngầm: %s — sẽ tự động cất cánh ngay khi vào sàn đáp!" % _asw_target_label)
+		"deck_spotted_ready":
+			_auto_launch_after_spot = false
+			_auto_stow_after_landing = false
+			_set_state("spool_up")
+			heli_announcement.emit("[Ka-27PL] Khởi động động cơ TV3-117 trên sàn đáp chữ H — chuẩn bị cất cánh săn ngầm tới %s!" % _asw_target_label)
+		"spool_up", "takeoff":
+			_auto_stow_after_landing = false
 			heli_announcement.emit("[Ka-27PL] Đã nạp tọa độ tác chiến săn ngầm: %s!" % _asw_target_label)
+		"asw_patrol":
+			_auto_stow_after_landing = false
+			_clear_asw_fx_immediate()
+			_init_patrol_angle_from_current_pos()
+			heli_announcement.emit("[Ka-27PL] Chuyển hướng bay săn ngầm tới %s!" % _asw_target_label)
 		"dipping_sonar", "torpedo_drop":
+			_auto_stow_after_landing = false
 			heli_announcement.emit("[Ka-27PL] Đang thực hiện thả sonar / ngư lôi tại %s!" % _asw_target_label)
-		_:
+		"landing_approach":
+			_auto_stow_after_landing = false
 			_clear_asw_fx_immediate()
 			_init_patrol_angle_from_current_pos()
 			_set_state("asw_patrol")
-			heli_announcement.emit("[Ka-27PL] Chuyển hướng bay săn ngầm tới %s!" % _asw_target_label)
+			heli_announcement.emit("[Ka-27PL] Hủy tiếp cận hạ cánh — cơ động bay săn ngầm tới %s!" % _asw_target_label)
+		"landing_descend":
+			var pad_pos := _get_ship_local_world_xform(_helideck_pad_local).origin
+			if global_position.y - pad_pos.y >= 2.5:
+				_auto_stow_after_landing = false
+				_set_state("takeoff")
+				heli_announcement.emit("[Ka-27PL] Bay vòng lại khỏi sàn đáp HQ-179 — xuất kích săn ngầm tới %s!" % _asw_target_label)
+			else:
+				heli_announcement.emit("[Ka-27PL] Đang hạ cánh sát sàn đáp HQ-179 — chờ chạm boong an toàn trước khi xuất kích lại.")
+		"taxi_in_to_hangar":
+			# NEVER launch through hangar roof! Safely reverse taxi back out to Helideck H & launch!
+			_auto_stow_after_landing = false
+			if _taxi_phase == 0 and _taxi_cur_local.distance_to(_helideck_pad_local) <= 0.15 and _blade_fold_t >= 0.99:
+				_auto_launch_after_spot = false
+				_set_state("spool_up")
+				heli_announcement.emit("[Ka-27PL] Hủy kéo vào hầm — khởi động lại trên sàn đáp chữ H xuất kích tới %s!" % _asw_target_label)
+			else:
+				_auto_launch_after_spot = true
+				_set_state("taxi_out_to_pad")
+				heli_announcement.emit("[Ka-27PL] Hủy đưa vào hầm — đẩy Ka-27PL trở ra sàn đáp chữ H chuẩn bị xuất kích tới %s!" % _asw_target_label)
 
 
 func command_return_and_stow() -> void:
-	if _state == "hangar_stowed":
-		heli_announcement.emit("[Ka-27PL] Trực thăng săn ngầm Ka-27PL hiện đang cất gọn an toàn trong hầm đuôi HQ-179.")
-		return
-	if _state == "taxi_out":
-		_clear_asw_fx_immediate()
-		_taxi_in_start_local = _taxi_cur_local
-		var cur_dist := _taxi_in_start_local.distance_to(_hangar_stow_local)
-		if cur_dist <= 0.15 and _rotor_rpm <= 0.05:
-			_rotor_rpm = 0.0
-			_set_rotors_folded(true)
-			_snap_to_ship_local(_hangar_stow_local)
-			_set_ship_hangar_door(false)
-			_set_state("hangar_stowed")
-			heli_announcement.emit("[Ka-27PL] Hủy xuất kích — trực thăng Ka-27PL đã cố định an toàn trong hầm đuôi HQ-179!")
-			return
-		var full_dist := maxf(_helideck_pad_local.distance_to(_hangar_stow_local), 0.1)
-		_taxi_in_delay = 0.85 if (not _rotors_folded or _rotor_rpm > 0.12) else 0.0
-		_taxi_in_dur = maxf(0.45, TAXI_ROLL_DUR_SEC * clampf(cur_dist / full_dist, 0.15, 1.0))
-		_set_state("landing")
-		_landing_phase = 2
-		_taxi_t = 0.0
-		_set_ship_hangar_door(true)
-		status_changed.emit(_state, get_status_label())
-		heli_announcement.emit("[Ka-27PL] Hủy xuất kích — kéo mượt trực thăng Ka-27PL trở lại hầm bảo quản đuôi tàu!")
-		return
-	if _state == "landing":
-		heli_announcement.emit("[Ka-27PL] Trực thăng Ka-27PL đang tiếp cận hạ cánh xuống sàn đáp HQ-179!")
-		return
-	_clear_asw_fx_immediate()
-	_set_state("landing")
-	heli_announcement.emit("[Ka-27PL] Lệnh thu hồi! Ka-27PL quay về hạ cánh trên sàn đáp chữ H & cất vào hầm HQ-179.")
+	match _state:
+		"hangar_stowed":
+			heli_announcement.emit("[Ka-27PL] Trực thăng săn ngầm Ka-27PL hiện đang cất gọn an toàn trong hầm đuôi HQ-179.")
+		"deck_spotted_ready":
+			_auto_launch_after_spot = false
+			_auto_stow_after_landing = false
+			_set_state("taxi_in_to_hangar")
+			heli_announcement.emit("[Ka-27PL] Gấp cánh & kéo trực thăng Ka-27PL từ sàn đáp H vào hầm bảo quản HQ-179!")
+		"taxi_out_to_pad":
+			_auto_launch_after_spot = false
+			_auto_stow_after_landing = false
+			_clear_asw_fx_immediate()
+			if _taxi_cur_local.distance_to(_hangar_stow_local) <= 0.15 and _blade_fold_t <= 0.01 and _rotor_rpm <= 0.05:
+				_set_state("hangar_stowed")
+				heli_announcement.emit("[Ka-27PL] Hủy xuất kích — trực thăng Ka-27PL đã cố định an toàn trong hầm đuôi HQ-179!")
+			else:
+				_set_state("taxi_in_to_hangar")
+				heli_announcement.emit("[Ka-27PL] Hủy xuất kích — kéo mượt trực thăng Ka-27PL trở lại hầm bảo quản đuôi tàu!")
+		"spool_up":
+			_auto_launch_after_spot = false
+			_auto_stow_after_landing = false
+			_set_state("taxi_in_to_hangar")
+			heli_announcement.emit("[Ka-27PL] Hủy cất cánh — giảm vòng tua, gấp cánh & kéo Ka-27PL vào hầm bảo quản HQ-179!")
+		"taxi_in_to_hangar":
+			heli_announcement.emit("[Ka-27PL] Trực thăng Ka-27PL đang gấp cánh & thu gọn vào hầm đuôi HQ-179!")
+		"takeoff":
+			_auto_stow_after_landing = true
+			_clear_asw_fx_immediate()
+			var pad_pos := _get_ship_local_world_xform(_helideck_pad_local).origin
+			var rel_y := global_position.y - pad_pos.y
+			var hdist := Vector2(global_position.x - pad_pos.x, global_position.z - pad_pos.z).length()
+			if rel_y < 10.0 and hdist < 12.0:
+				_set_state("landing_descend")
+				heli_announcement.emit("[Ka-27PL] Hủy cất cánh ở độ cao thấp — hạ cánh êm xuống sàn đáp H & thu về hầm HQ-179!")
+			else:
+				_set_state("landing_approach")
+				heli_announcement.emit("[Ka-27PL] Lệnh thu hồi! Ka-27PL quay về hạ cánh trên sàn đáp chữ H & cất vào hầm HQ-179.")
+		"asw_patrol", "dipping_sonar", "torpedo_drop":
+			_auto_stow_after_landing = true
+			_clear_asw_fx_immediate()
+			_set_state("landing_approach")
+			heli_announcement.emit("[Ka-27PL] Lệnh thu hồi! Ka-27PL quay về hạ cánh trên sàn đáp chữ H & cất vào hầm HQ-179.")
+		"landing_approach", "landing_descend":
+			_auto_stow_after_landing = true
+			heli_announcement.emit("[Ka-27PL] Trực thăng Ka-27PL đang tiếp cận hạ cánh xuống sàn đáp HQ-179 để thu vào hầm!")
 
 
 func command_toggle_sortie() -> void:
-	if _state == "hangar_stowed":
-		command_launch_asw(Vector2.INF)
-	elif _state == "landing":
-		heli_announcement.emit("[Ka-27PL] Đang thu hồi trực thăng Ka-27PL vào hầm đuôi HQ-179.")
-	else:
-		command_return_and_stow()
+	match _state:
+		"hangar_stowed", "deck_spotted_ready":
+			command_launch_asw(Vector2.INF)
+		"taxi_in_to_hangar", "landing_approach", "landing_descend":
+			heli_announcement.emit("[Ka-27PL] Đang thu hồi trực thăng Ka-27PL về sàn đáp & hầm đuôi HQ-179.")
+		"taxi_out_to_pad", "spool_up", "takeoff", "asw_patrol", "dipping_sonar", "torpedo_drop":
+			command_return_and_stow()
 
 
 func get_state() -> String:
@@ -277,27 +386,53 @@ func get_status_label() -> String:
 	match _state:
 		"hangar_stowed":
 			return "Trong Hầm"
-		"taxi_out":
-			return "Ra Sàn Đáp"
+		"taxi_out_to_pad":
+			return "Đang Đẩy Ra Boong"
+		"deck_spotted_ready":
+			return "Đậu Sân Đáp H"
+		"taxi_in_to_hangar":
+			return "Đang Kéo Vào Hầm"
+		"spool_up":
+			return "Khởi Động Cánh"
 		"takeoff":
-			return "Cất Cánh"
+			return "Đang Cất Cánh"
 		"asw_patrol":
 			return "Tuần Tra ASW"
 		"dipping_sonar":
 			return "Thả Sonar Nhúng"
 		"torpedo_drop":
 			return "Thả Ngư Lôi ASW"
-		"landing":
-			return "Về Sàn Đáp" if _landing_phase < 2 else "Cất Vào Hầm"
+		"landing_approach":
+			return "Tiếp Cận Sân Đáp"
+		"landing_descend":
+			return "Đang Hạ Cánh"
 	return "Trong Hầm"
 
 
+func is_on_helideck_pad() -> bool:
+	match _state:
+		"deck_spotted_ready", "spool_up":
+			return true
+		"taxi_out_to_pad", "taxi_in_to_hangar":
+			return _taxi_cur_local.z >= HELIDECK_OCCUPIED_MIN_Z
+	return false
+
+
 func is_airborne() -> bool:
-	if _state == "hangar_stowed" or _state == "taxi_out":
-		return false
-	if _state == "landing" and _landing_phase == 2:
-		return false
-	return true
+	return (
+		_state == "takeoff"
+		or _state == "asw_patrol"
+		or _state == "dipping_sonar"
+		or _state == "torpedo_drop"
+		or _state == "landing_approach"
+		or _state == "landing_descend"
+	)
+
+
+func get_world_footprint_local() -> Vector3:
+	if _is_deck_bound_state():
+		return _taxi_cur_local
+	return _get_ship_hull_world_xform().affine_inverse() * global_position
 
 
 func get_save_state() -> Dictionary:
@@ -308,29 +443,37 @@ func get_save_state() -> Dictionary:
 		"patrol_angle": _patrol_angle,
 		"asw_target_xz": [_asw_target_xz.x, _asw_target_xz.y],
 		"asw_engaged": _asw_sortie_engaged,
+		"blade_fold_t": _blade_fold_t,
 	}
+
+
+func export_save_state() -> Dictionary:
+	return get_save_state()
 
 
 func restore_save_state(data: Dictionary) -> void:
 	_vel = Vector3.ZERO
 	_state_timer = 0.0
 	_patrol_cycle_timer = 0.0
+	_auto_launch_after_spot = false
+	_auto_stow_after_landing = false
 	_taxi_phase = 0
 	_taxi_t = 0.0
-	_taxi_in_start_local = _helideck_pad_local
-	_taxi_in_delay = 0.95
-	_taxi_in_dur = TAXI_ROLL_DUR_SEC
-	_landing_phase = 0
-	_landing_height_offset = 14.0
+	_taxi_start_local = _hangar_stow_local
+	_taxi_roll_dur = TAXI_ROLL_OUT_DUR_SEC
+	_landing_height_offset = 12.0
 	_takeoff_height_offset = 0.0
 	_has_explicit_asw_target = false
+	_has_prev_pad_pos = false
+	_pad_vel = Vector3.ZERO
 	_clear_asw_fx_immediate()
 
 	if data.is_empty():
 		_rotor_rpm = 0.0
 		_asw_sortie_engaged = false
-		_set_ship_hangar_door(false)
-		_set_rotors_folded(true)
+		_set_ship_hangar_door_request(false)
+		_set_blade_fold_immediate(0.0)
+		_reset_rotor_pivots_for_fold()
 		_set_state("hangar_stowed")
 		_snap_to_ship_local(_hangar_stow_local)
 		_sync_parked_visuals()
@@ -343,7 +486,14 @@ func restore_save_state(data: Dictionary) -> void:
 	if txz is Array and (txz as Array).size() == 2:
 		_asw_target_xz = Vector2(float(txz[0]), float(txz[1]))
 
-	if saved_state == "asw_patrol" or saved_state == "dipping_sonar" or saved_state == "torpedo_drop":
+	if (
+		saved_state == "asw_patrol"
+		or saved_state == "dipping_sonar"
+		or saved_state == "torpedo_drop"
+		or saved_state == "takeoff"
+		or saved_state == "landing_approach"
+		or saved_state == "landing_descend"
+	):
 		var pv: Variant = data.get("pos")
 		if pv is Array and (pv as Array).size() == 3:
 			global_position = Vector3(float(pv[0]), maxf(float(pv[1]), 18.0), float(pv[2]))
@@ -351,19 +501,28 @@ func restore_save_state(data: Dictionary) -> void:
 		_cur_pitch = 0.0
 		_cur_roll = 0.0
 		_rotor_rpm = 1.0
-		_set_rotors_folded(false)
-		_rotor_unfold_scale = 1.0
-		_apply_rotor_scale(1.0)
-		_set_ship_hangar_door(false)
+		_set_blade_fold_immediate(1.0)
+		_set_rotor_pivots_spread()
+		_set_ship_hangar_door_request(false)
 		_set_state("asw_patrol")
 		_apply_airborne_pose()
+	elif saved_state == "deck_spotted_ready" or saved_state == "spool_up" or saved_state == "taxi_out_to_pad":
+		_rotor_rpm = 0.0
+		_set_blade_fold_immediate(1.0)
+		_set_rotor_pivots_spread()
+		_set_ship_hangar_door_request(false)
+		_set_state("deck_spotted_ready")
+		_snap_to_ship_local(_helideck_pad_local)
+		_sync_parked_visuals()
 	else:
 		_rotor_rpm = 0.0
-		_set_rotors_folded(true)
-		_set_ship_hangar_door(false)
+		_set_blade_fold_immediate(0.0)
+		_reset_rotor_pivots_for_fold()
+		_set_ship_hangar_door_request(false)
 		_set_state("hangar_stowed")
 		_snap_to_ship_local(_hangar_stow_local)
 		_sync_parked_visuals()
+	status_changed.emit(_state, get_status_label())
 
 
 func reset_for_session() -> void:
@@ -371,23 +530,26 @@ func reset_for_session() -> void:
 	_state_timer = 0.0
 	_patrol_cycle_timer = 0.0
 	_patrol_angle = 0.0
+	_auto_launch_after_spot = false
+	_auto_stow_after_landing = false
 	_taxi_phase = 0
 	_taxi_t = 0.0
 	_taxi_cur_local = _hangar_stow_local
-	_taxi_in_start_local = _helideck_pad_local
-	_taxi_in_delay = 0.95
-	_taxi_in_dur = TAXI_ROLL_DUR_SEC
-	_landing_phase = 0
-	_landing_height_offset = 14.0
+	_taxi_start_local = _hangar_stow_local
+	_taxi_roll_dur = TAXI_ROLL_OUT_DUR_SEC
+	_landing_height_offset = 12.0
 	_takeoff_height_offset = 0.0
 	_has_explicit_asw_target = false
 	_asw_sortie_engaged = false
+	_has_prev_pad_pos = false
+	_pad_vel = Vector3.ZERO
 	_rotor_rpm = 0.0
 	_cur_pitch = 0.0
 	_cur_roll = 0.0
 	_clear_asw_fx_immediate()
-	_set_ship_hangar_door(false)
-	_set_rotors_folded(true)
+	_set_ship_hangar_door_request(false)
+	_set_blade_fold_immediate(0.0)
+	_reset_rotor_pivots_for_fold()
 	_set_state("hangar_stowed")
 	_snap_to_ship_local(_hangar_stow_local)
 	_sync_parked_visuals()
@@ -398,16 +560,47 @@ func reset_for_session() -> void:
 # ==============================================================================
 # FLIGHT STATE MACHINE & KINEMATICS (ZERO PER-FRAME ALLOCS)
 # ==============================================================================
+func _physics_process(delta: float) -> void:
+	var dt := minf(delta, 0.05)
+	if dt <= 0.0:
+		return
+	# Sample real stern helideck world velocity on 60 Hz physics ticks (captures omega x 57m yaw swing + wave heave!)
+	var pad_xf := _get_ship_local_world_xform(_helideck_pad_local)
+	var pad_pos := pad_xf.origin
+	if _has_prev_pad_pos:
+		var raw_vel := (pad_pos - _prev_pad_pos) / dt
+		if raw_vel.length_squared() < 90.0 * 90.0:
+			_pad_vel = _pad_vel.lerp(raw_vel, clampf(dt * 14.0, 0.0, 1.0))
+		else:
+			_pad_vel = _estimate_ship_world_vel()
+	else:
+		_pad_vel = _estimate_ship_world_vel()
+		_has_prev_pad_pos = true
+	_prev_pad_pos = pad_pos
+
+	# Keep all deck/hangar-bound states locked 1:1 to _hull_root in _physics_process (zero drift / zero lag!)
+	if _is_deck_bound_state():
+		_snap_to_ship_local(_taxi_cur_local)
+
+
 func _process(delta: float) -> void:
 	var dt := minf(delta, 0.05)
+	if dt <= 0.0:
+		return
 	_anim_t += dt
 	_state_timer += dt
 
 	match _state:
 		"hangar_stowed":
 			_tick_hangar_stowed(dt)
-		"taxi_out":
-			_tick_taxi_out(dt)
+		"taxi_out_to_pad":
+			_tick_taxi_out_to_pad(dt)
+		"deck_spotted_ready":
+			_tick_deck_spotted_ready(dt)
+		"taxi_in_to_hangar":
+			_tick_taxi_in_to_hangar(dt)
+		"spool_up":
+			_tick_spool_up(dt)
 		"takeoff":
 			_tick_takeoff(dt)
 		"asw_patrol":
@@ -416,8 +609,10 @@ func _process(delta: float) -> void:
 			_tick_dipping_sonar(dt)
 		"torpedo_drop":
 			_tick_torpedo_drop(dt)
-		"landing":
-			_tick_landing(dt)
+		"landing_approach":
+			_tick_landing_approach(dt)
+		"landing_descend":
+			_tick_landing_descend(dt)
 
 	_tick_dropped_torpedo(dt)
 	_update_coaxial_rotors_lights_and_audio(dt)
@@ -427,106 +622,260 @@ func _process(delta: float) -> void:
 func _set_state(new_state: String) -> void:
 	if _state == new_state:
 		return
+	var prev_state := _state
 	_state = new_state
 	_state_timer = 0.0
 	match new_state:
 		"hangar_stowed":
-			_set_ship_hangar_door(false)
-		"taxi_out":
+			_auto_launch_after_spot = false
+			_auto_stow_after_landing = false
+			_vel = Vector3.ZERO
+			_rotor_rpm = 0.0
+			_set_blade_fold_immediate(0.0)
+			_reset_rotor_pivots_for_fold()
+			_snap_to_ship_local(_hangar_stow_local)
+			_set_ship_hangar_door_request(false)
+		"taxi_out_to_pad":
+			_vel = Vector3.ZERO
+			_taxi_start_local = _taxi_cur_local
+			var full_out := maxf(_hangar_stow_local.distance_to(_helideck_pad_local), 0.1)
+			var rem_out := _taxi_start_local.distance_to(_helideck_pad_local)
+			_taxi_roll_dur = maxf(0.40, TAXI_ROLL_OUT_DUR_SEC * clampf(rem_out / full_out, 0.12, 1.0))
+			_taxi_t = 0.0
+			if rem_out <= 0.15:
+				_taxi_phase = 2
+				_set_ship_hangar_door_request(false)
+			else:
+				_taxi_phase = 0
+				_set_ship_hangar_door_request(true)
+		"deck_spotted_ready":
+			_auto_launch_after_spot = false
+			_vel = Vector3.ZERO
+			_set_blade_fold_immediate(1.0)
+			_snap_to_ship_local(_helideck_pad_local)
+			_set_ship_hangar_door_request(false)
+		"taxi_in_to_hangar":
+			_auto_launch_after_spot = false
+			_auto_stow_after_landing = false
+			_vel = Vector3.ZERO
+			_taxi_start_local = _taxi_cur_local
+			var full_in := maxf(_helideck_pad_local.distance_to(_hangar_stow_local), 0.1)
+			var rem_in := _taxi_start_local.distance_to(_hangar_stow_local)
+			_taxi_roll_dur = maxf(0.40, TAXI_ROLL_IN_DUR_SEC * clampf(rem_in / full_in, 0.12, 1.0))
 			_taxi_phase = 0
 			_taxi_t = 0.0
-			_set_ship_hangar_door(true)
+			_set_ship_hangar_door_request(true)
+		"spool_up":
+			_auto_launch_after_spot = false
+			_auto_stow_after_landing = false
+			_vel = Vector3.ZERO
+			_snap_to_ship_local(_helideck_pad_local)
+			_set_ship_hangar_door_request(false)
 		"takeoff":
+			_auto_launch_after_spot = false
+			_auto_stow_after_landing = false
+			_set_blade_fold_immediate(1.0)
+			_set_ship_hangar_door_request(false)
 			var pad_xf := _get_ship_local_world_xform(_helideck_pad_local)
-			var pad_eul := pad_xf.basis.get_euler(EULER_ORDER_YXZ)
-			_takeoff_height_offset = 0.0
-			_cur_yaw = _get_xform_yaw(pad_xf)
-			_cur_pitch = clampf(pad_eul.x, -0.35, 0.35)
-			_cur_roll = clampf(pad_eul.z, -0.40, 0.40)
-			_set_rotors_folded(false)
-			_rotor_unfold_scale = 1.0
-			_apply_rotor_scale(1.0)
-			global_position = pad_xf.origin
-			_apply_airborne_pose()
+			if prev_state == "landing_descend" or prev_state == "landing_approach":
+				# Clean airborne wave-off without teleporting back to deck!
+				_takeoff_height_offset = maxf(global_position.y - pad_xf.origin.y, 0.25)
+			else:
+				var pad_eul := pad_xf.basis.get_euler(EULER_ORDER_YXZ)
+				_takeoff_height_offset = 0.0
+				_cur_yaw = _get_xform_yaw(pad_xf)
+				_cur_pitch = clampf(pad_eul.x, -0.35, 0.35)
+				_cur_roll = clampf(pad_eul.z, -0.40, 0.40)
+				global_position = pad_xf.origin
+				_vel = _pad_vel
+				_apply_airborne_pose()
 		"asw_patrol":
 			_patrol_cycle_timer = 0.0
+			_set_ship_hangar_door_request(false)
 		"dipping_sonar":
 			_sonar_phase = 0
 			_sonar_cable_len = 0.0
 			_sonar_ping_emitted = false
 		"torpedo_drop":
 			_torp_released = false
-		"landing":
-			_landing_phase = 0
+		"landing_approach":
+			_set_blade_fold_immediate(1.0)
+			_set_ship_hangar_door_request(false)
+		"landing_descend":
+			_set_blade_fold_immediate(1.0)
+			_set_ship_hangar_door_request(false)
 			var pad_pos := _get_ship_local_world_xform(_helideck_pad_local).origin
-			_landing_height_offset = maxf(global_position.y - pad_pos.y, 8.0)
+			_landing_height_offset = maxf(global_position.y - pad_pos.y, 0.20)
 	status_changed.emit(_state, get_status_label())
 
 
 func _tick_hangar_stowed(dt: float) -> void:
-	if not _rotors_folded:
-		_set_rotors_folded(true)
-	_snap_to_ship_local(_hangar_stow_local)
-	_rotor_rpm = move_toward(_rotor_rpm, 0.0, dt * 0.65)
+	if _blade_fold_t > 0.001:
+		_set_blade_fold_immediate(0.0)
+	_rotor_rpm = move_toward(_rotor_rpm, 0.0, dt * 0.85)
 	_vel = Vector3.ZERO
+	_snap_to_ship_local(_hangar_stow_local)
 
 
-func _tick_taxi_out(dt: float) -> void:
+func _tick_taxi_out_to_pad(dt: float) -> void:
 	_taxi_t += dt
 	_vel = Vector3.ZERO
 	if _taxi_phase == 0:
-		if not _rotors_folded:
-			_set_rotors_folded(true)
+		# Phase 0: Request hangar door open and WAIT until >= 0.92 clear BEFORE rolling 1 cm!
+		_set_ship_hangar_door_request(true)
 		_rotor_rpm = 0.0
-		_snap_to_ship_local(_hangar_stow_local)
-		if _taxi_t >= TAXI_DOOR_WAIT_SEC:
+		if _blade_fold_t > 0.001:
+			_set_blade_fold_immediate(0.0)
+		_snap_to_ship_local(_taxi_start_local)
+		if _is_ship_hangar_door_clear():
 			_taxi_phase = 1
 			_taxi_t = 0.0
 	elif _taxi_phase == 1:
-		# Keep coaxial blades neatly folded aft while rolling through the 9m hangar doorway!
-		if not _rotors_folded:
-			_set_rotors_folded(true)
+		# Phase 1: Smoothstep roll 40.5 -> 57.0 (2.6s) with blades neatly folded aft!
+		_set_ship_hangar_door_request(true)
 		_rotor_rpm = 0.0
-		var u := clampf(_taxi_t / TAXI_ROLL_DUR_SEC, 0.0, 1.0)
+		if _blade_fold_t > 0.001:
+			_set_blade_fold_immediate(0.0)
+		var u := clampf(_taxi_t / maxf(_taxi_roll_dur, 0.25), 0.0, 1.0)
 		var s := u * u * (3.0 - 2.0 * u)
-		var loc := _hangar_stow_local.lerp(_helideck_pad_local, s)
-		_snap_to_ship_local(loc)
+		_snap_to_ship_local(_taxi_start_local.lerp(_helideck_pad_local, s))
 		if u >= 1.0:
 			_taxi_phase = 2
 			_taxi_t = 0.0
-			_set_rotors_folded(false)
-			_rotor_unfold_scale = 0.42
-			_apply_rotor_scale(_rotor_unfold_scale)
+			_snap_to_ship_local(_helideck_pad_local)
+			_reset_rotor_pivots_for_fold()
+			# Safely clear of hangar doorway on open Helideck H: release heli door request (respecting manual open!)
+			_set_ship_hangar_door_request(false)
 	else:
-		# Safely on open H helideck pad: smoothly unfold 15.9m coaxial blades then spool up to liftoff!
+		# Phase 2: Safely on Helideck H (z = 57.0) — smoothly unfold individual blades (ZERO hub squash!)
 		_snap_to_ship_local(_helideck_pad_local)
-		if _rotor_unfold_scale < 0.999:
-			_rotor_unfold_scale = move_toward(_rotor_unfold_scale, 1.0, dt * 1.15)
-			_apply_rotor_scale(_rotor_unfold_scale)
-		if _taxi_t >= 0.45:
-			_rotor_rpm = move_toward(_rotor_rpm, 1.0, dt * (1.0 / maxf(SPOOL_DUR_SEC - 0.45, 0.6)))
-		if _rotor_unfold_scale >= 0.999 and _rotor_rpm >= 0.99 and _taxi_t >= SPOOL_DUR_SEC:
-			_set_state("takeoff")
+		_rotor_rpm = move_toward(_rotor_rpm, 0.0, dt * 1.25)
+		if _rotor_rpm > 0.04:
+			return
+		_blade_fold_t = move_toward(_blade_fold_t, 1.0, dt / BLADE_UNFOLD_DUR_SEC)
+		_sync_blade_fold_visual()
+		if _rotor_lower_pivot != null and is_instance_valid(_rotor_lower_pivot):
+			var u_fold := _blade_fold_t * _blade_fold_t * (3.0 - 2.0 * _blade_fold_t)
+			_rotor_lower_pivot.rotation.y = lerpf(0.0, PI / 3.0, u_fold)
+		if _blade_fold_t >= 0.999:
+			_set_blade_fold_immediate(1.0)
+			_set_rotor_pivots_spread()
+			_set_ship_hangar_door_request(false)
+			if _auto_launch_after_spot:
+				_auto_launch_after_spot = false
+				_set_state("spool_up")
+			else:
+				_set_state("deck_spotted_ready")
+				heli_announcement.emit("[Ka-27PL] Đã đẩy trực thăng Ka-27PL ra sàn đáp chữ H & mở cánh quạt — sẵn sàng cất cánh!")
+
+
+func _tick_deck_spotted_ready(dt: float) -> void:
+	_vel = Vector3.ZERO
+	_snap_to_ship_local(_helideck_pad_local)
+	if _blade_fold_t < 0.999:
+		_blade_fold_t = move_toward(_blade_fold_t, 1.0, dt / BLADE_UNFOLD_DUR_SEC)
+		_sync_blade_fold_visual()
+	if _rotor_rpm > 0.0:
+		_rotor_rpm = move_toward(_rotor_rpm, 0.0, dt * 0.75)
+	if _auto_stow_after_landing and _rotor_rpm <= 0.04:
+		_auto_stow_after_landing = false
+		_set_state("taxi_in_to_hangar")
+
+
+func _tick_taxi_in_to_hangar(dt: float) -> void:
+	_taxi_t += dt
+	_vel = Vector3.ZERO
+	_set_ship_hangar_door_request(true)
+	if _taxi_phase == 0:
+		# Phase 0: Drop RPM -> 0, smoothly align & fold blades completely AT z = 57.0 AND wait for door clear >= 0.92!
+		_snap_to_ship_local(_taxi_start_local)
+		_rotor_rpm = move_toward(_rotor_rpm, 0.0, dt * 1.25)
+		var pivots_aligned := false
+		if _rotor_rpm <= 0.04:
+			pivots_aligned = true
+			if _rotor_upper_pivot != null and is_instance_valid(_rotor_upper_pivot):
+				var du := angle_difference(_rotor_upper_pivot.rotation.y, 0.0)
+				if absf(du) > 0.03:
+					_rotor_upper_pivot.rotation.y = wrapf(_rotor_upper_pivot.rotation.y + clampf(du, -4.5 * dt, 4.5 * dt), -PI, PI)
+					pivots_aligned = false
+				else:
+					_rotor_upper_pivot.rotation.y = 0.0
+			if _rotor_lower_pivot != null and is_instance_valid(_rotor_lower_pivot):
+				var dl := angle_difference(_rotor_lower_pivot.rotation.y, 0.0)
+				if absf(dl) > 0.03:
+					_rotor_lower_pivot.rotation.y = wrapf(_rotor_lower_pivot.rotation.y + clampf(dl, -4.5 * dt, 4.5 * dt), -PI, PI)
+					pivots_aligned = false
+				else:
+					_rotor_lower_pivot.rotation.y = 0.0
+			if pivots_aligned or _blade_fold_t < 0.99:
+				_blade_fold_t = move_toward(_blade_fold_t, 0.0, dt / BLADE_FOLD_DUR_SEC)
+				_sync_blade_fold_visual()
+		# Strictly hold position until RPM == 0, blades 100% folded aft, AND hangar door >= 0.92 clear!
+		if _rotor_rpm <= 0.01 and _blade_fold_t <= 0.001 and pivots_aligned and _is_ship_hangar_door_clear():
+			_rotor_rpm = 0.0
+			_set_blade_fold_immediate(0.0)
+			_reset_rotor_pivots_for_fold()
+			if _taxi_start_local.distance_to(_hangar_stow_local) <= 0.12:
+				_set_state("hangar_stowed")
+				heli_announcement.emit("[Ka-27PL] Trực thăng săn ngầm Ka-27PL đã cố định an toàn trong hầm đuôi HQ-179!")
+			else:
+				_taxi_phase = 1
+				_taxi_t = 0.0
+	else:
+		# Phase 1: Smoothstep roll inward 57.0 -> 40.5 (2.6s) with blades 100% folded!
+		_rotor_rpm = 0.0
+		if _blade_fold_t > 0.001:
+			_set_blade_fold_immediate(0.0)
+		var u := clampf(_taxi_t / maxf(_taxi_roll_dur, 0.25), 0.0, 1.0)
+		var s := u * u * (3.0 - 2.0 * u)
+		_snap_to_ship_local(_taxi_start_local.lerp(_hangar_stow_local, s))
+		if u >= 1.0:
+			_snap_to_ship_local(_hangar_stow_local)
+			_set_state("hangar_stowed")
+			heli_announcement.emit("[Ka-27PL] Trực thăng săn ngầm Ka-27PL đã thu gọn an toàn vào hầm đuôi HQ-179!")
+
+
+func _tick_spool_up(dt: float) -> void:
+	_vel = Vector3.ZERO
+	_snap_to_ship_local(_helideck_pad_local)
+	if _blade_fold_t < 0.999:
+		_blade_fold_t = move_toward(_blade_fold_t, 1.0, dt / BLADE_UNFOLD_DUR_SEC)
+		_sync_blade_fold_visual()
+		if _rotor_lower_pivot != null and is_instance_valid(_rotor_lower_pivot):
+			var u_fold := _blade_fold_t * _blade_fold_t * (3.0 - 2.0 * _blade_fold_t)
+			_rotor_lower_pivot.rotation.y = lerpf(0.0, PI / 3.0, u_fold)
+		return
+	_rotor_rpm = move_toward(_rotor_rpm, 1.0, dt / SPOOL_UP_DUR_SEC)
+	if _rotor_rpm >= 0.999:
+		_rotor_rpm = 1.0
+		_set_state("takeoff")
 
 
 func _tick_takeoff(dt: float) -> void:
 	_rotor_rpm = 1.0
 	var pad_xf := _get_ship_local_world_xform(_helideck_pad_local)
-	var ship_vel := _estimate_ship_world_vel()
-	global_position += Vector3(ship_vel.x, 0.0, ship_vel.z) * dt
-	_takeoff_height_offset = move_toward(_takeoff_height_offset, TAKEOFF_CLIMB_M, 6.0 * dt)
-	var target_pos := pad_xf.origin + Vector3(0.0, _takeoff_height_offset, 0.0)
-	global_position = global_position.lerp(target_pos, clampf(dt * 8.0, 0.0, 1.0))
+	var pad_pos := pad_xf.origin
+	_takeoff_height_offset = move_toward(_takeoff_height_offset, TAKEOFF_CLIMB_M, 5.8 * dt)
+	var target_pos := pad_pos + Vector3(0.0, _takeoff_height_offset, 0.0)
 
-	if _takeoff_height_offset > 6.5:
-		_set_ship_hangar_door(false)
+	# Single clean velocity-controlled integration tracking REAL stern pad velocity (omega x 57m + wave heave!)
+	var pos_err := target_pos - global_position
+	var desired_vel := _pad_vel + Vector3(pos_err.x * 4.6, pos_err.y * 5.2, pos_err.z * 4.6)
+	var rel_v := desired_vel - _pad_vel
+	var rel_len := rel_v.length()
+	if rel_len > 16.0:
+		desired_vel = _pad_vel + (rel_v / rel_len) * 16.0
+	_vel = _vel.lerp(desired_vel, clampf(dt * 8.5, 0.0, 1.0))
+	global_position += _vel * dt
+	# Never clip down into rising stern deck during storm waves
+	global_position.y = maxf(global_position.y, pad_pos.y + 0.02)
 
-	_cur_yaw = lerp_angle(_cur_yaw, _get_xform_yaw(pad_xf), clampf(dt * 2.6, 0.0, 1.0))
+	_cur_yaw = lerp_angle(_cur_yaw, _get_xform_yaw(pad_xf), clampf(dt * 2.8, 0.0, 1.0))
 	_cur_pitch = lerpf(_cur_pitch, -0.05, clampf(dt * 3.0, 0.0, 1.0))
 	_cur_roll = lerpf(_cur_roll, 0.0, clampf(dt * 3.5, 0.0, 1.0))
 	_apply_airborne_pose()
 
-	if _takeoff_height_offset >= TAKEOFF_CLIMB_M - 0.15:
+	if _takeoff_height_offset >= TAKEOFF_CLIMB_M - 0.15 and (global_position.y - pad_pos.y) >= TAKEOFF_CLIMB_M - 1.5:
 		_init_patrol_angle_from_current_pos()
 		_set_state("asw_patrol")
 		heli_announcement.emit("[Ka-27PL] Đã cất cánh khỏi sàn đáp HQ-179 — bay cơ động tuần tra săn ngầm!")
@@ -537,7 +886,6 @@ func _tick_asw_patrol(dt: float) -> void:
 	_patrol_cycle_timer += dt
 
 	if _has_explicit_asw_target and not _asw_sortie_engaged:
-		# Fly directly to ASW search point and initiate dipping sonar hover
 		var cur_xz := Vector2(global_position.x, global_position.z)
 		var to_xz := _asw_target_xz - cur_xz
 		var hdist := to_xz.length()
@@ -687,89 +1035,99 @@ func _tick_dropped_torpedo(dt: float) -> void:
 		asw_contact_engaged.emit(hit_pos)
 
 
-func _tick_landing(dt: float) -> void:
+func _tick_landing_approach(dt: float) -> void:
+	_rotor_rpm = 1.0
 	var pad_xf := _get_ship_local_world_xform(_helideck_pad_local)
 	var pad_pos := pad_xf.origin
 	var pad_yaw := _get_xform_yaw(pad_xf)
-	var ship_vel := _estimate_ship_world_vel()
 
-	if _landing_phase == 0:
-		# Phase 0: Approach above moving HQ-179 stern helideck
-		_rotor_rpm = 1.0
-		var hover_goal := pad_pos + Vector3(0.0, 14.0, 0.0)
-		var cur_xz := Vector2(global_position.x, global_position.z)
-		var goal_xz := Vector2(hover_goal.x, hover_goal.z)
-		var to_xz := goal_xz - cur_xz
-		var hdist := to_xz.length()
-		var cruise_y := lerpf(hover_goal.y, 48.0, clampf((hdist - 36.0) / 145.0, 0.0, 1.0))
-		var nav_goal := Vector3(hover_goal.x, cruise_y, hover_goal.z)
-		var diff := nav_goal - global_position
-		var dist := diff.length()
-		var approach_spd := clampf(dist * 1.15, 0.0, CRUISE_SPEED_MPS + 8.0)
-		var ff := Vector3(ship_vel.x, 0.0, ship_vel.z) * clampf(1.0 - hdist / 150.0, 0.0, 1.0)
-		_vel = _vel.lerp((diff / maxf(dist, 0.001)) * approach_spd + ff, clampf(dt * 4.5, 0.0, 1.0))
-		global_position += _vel * dt
-		if hdist < 14.0:
-			global_position = global_position.lerp(hover_goal, clampf(dt * 3.8, 0.0, 1.0))
+	# Single clean velocity-integrated approach to hover point +12m above moving stern Helideck H (ZERO double integration!)
+	var hover_goal := pad_pos + Vector3(0.0, 12.0, 0.0)
+	var to_xz := Vector2(hover_goal.x - global_position.x, hover_goal.z - global_position.z)
+	var hdist := to_xz.length()
+	var cruise_y := lerpf(hover_goal.y, maxf(pad_pos.y + 42.0, 48.0), clampf((hdist - 32.0) / 145.0, 0.0, 1.0))
+	var nav_goal := Vector3(hover_goal.x, cruise_y, hover_goal.z)
+	var diff := nav_goal - global_position
+	var dist := diff.length()
+	var approach_spd := clampf(dist * 1.18, 0.0, CRUISE_SPEED_MPS + 8.0)
+	var ff_w := clampf(1.0 - hdist / 180.0, 0.0, 1.0)
+	var desired_vel := (diff / maxf(dist, 0.001)) * approach_spd + _pad_vel * ff_w
+	var vel_k := clampf(dt * (6.2 if hdist < 22.0 else 4.2), 0.0, 1.0)
+	_vel = _vel.lerp(desired_vel, vel_k)
+	global_position += _vel * dt
 
-		if hdist > 20.0:
-			var tyaw := atan2(-to_xz.x, -to_xz.y)
-			var yerr := angle_difference(_cur_yaw, tyaw)
-			_cur_yaw = lerp_angle(_cur_yaw, tyaw, clampf(dt * 3.0, 0.0, 1.0))
-			_cur_roll = lerpf(_cur_roll, clampf(yerr * 0.55, -0.25, 0.25), clampf(dt * 3.0, 0.0, 1.0))
-			_cur_pitch = lerpf(_cur_pitch, -0.10, clampf(dt * 2.5, 0.0, 1.0))
-		else:
-			_cur_yaw = lerp_angle(_cur_yaw, pad_yaw, clampf(dt * 3.6, 0.0, 1.0))
-			_cur_roll = lerpf(_cur_roll, 0.0, clampf(dt * 4.0, 0.0, 1.0))
-			_cur_pitch = lerpf(_cur_pitch, 0.04, clampf(dt * 3.5, 0.0, 1.0))
-		_apply_airborne_pose()
+	# Keep safely above superstructure & hangar roof while closing horizontally
+	if hdist < 35.0:
+		global_position.y = maxf(global_position.y, pad_pos.y + 4.5)
 
-		if hdist < 4.2 and absf(global_position.y - hover_goal.y) < 2.6:
-			_landing_phase = 1
-			_landing_height_offset = maxf(global_position.y - pad_pos.y, 4.0)
-			_set_ship_hangar_door(true)
-	elif _landing_phase == 1:
-		# Phase 1: Vertical descent onto moving & rolling stern helideck H pad (blends toward live hull pitch/roll!)
-		_rotor_rpm = 1.0
-		global_position += Vector3(ship_vel.x, 0.0, ship_vel.z) * dt
-		var desc_rate := 3.4 if _landing_height_offset > 3.0 else 1.85
-		_landing_height_offset = move_toward(_landing_height_offset, 0.0, desc_rate * dt)
-		var target_pos := pad_pos + Vector3(0.0, _landing_height_offset, 0.0)
-		global_position = global_position.lerp(target_pos, clampf(dt * 8.5, 0.0, 1.0))
-		var deck_match := clampf(1.0 - _landing_height_offset / 3.5, 0.0, 1.0)
-		var pad_eul := pad_xf.basis.get_euler(EULER_ORDER_YXZ)
-		_cur_yaw = lerp_angle(_cur_yaw, pad_yaw, clampf(dt * 4.5, 0.0, 1.0))
-		_cur_pitch = lerpf(_cur_pitch, clampf(pad_eul.x, -0.35, 0.35) * deck_match, clampf(dt * 6.0, 0.0, 1.0))
-		_cur_roll = lerpf(_cur_roll, clampf(pad_eul.z, -0.40, 0.40) * deck_match, clampf(dt * 6.0, 0.0, 1.0))
-		_apply_airborne_pose()
-		if _landing_height_offset <= 0.06:
-			_landing_phase = 2
-			_taxi_t = 0.0
-			_taxi_in_start_local = _helideck_pad_local
-			_taxi_in_delay = 0.95
-			_taxi_in_dur = TAXI_ROLL_DUR_SEC
-			_snap_to_ship_local(_helideck_pad_local)
-			status_changed.emit(_state, get_status_label())
+	if hdist > 18.0:
+		var tyaw := atan2(-to_xz.x, -to_xz.y)
+		var yerr := angle_difference(_cur_yaw, tyaw)
+		_cur_yaw = lerp_angle(_cur_yaw, tyaw, clampf(dt * 3.0, 0.0, 1.0))
+		_cur_roll = lerpf(_cur_roll, clampf(yerr * 0.55, -0.25, 0.25), clampf(dt * 3.0, 0.0, 1.0))
+		_cur_pitch = lerpf(_cur_pitch, -0.10, clampf(dt * 2.5, 0.0, 1.0))
 	else:
-		# Phase 2: Spool down & fold coaxial blades on open H pad, then roll smoothly into enclosed aft hangar!
+		_cur_yaw = lerp_angle(_cur_yaw, pad_yaw, clampf(dt * 3.8, 0.0, 1.0))
+		_cur_roll = lerpf(_cur_roll, 0.0, clampf(dt * 4.0, 0.0, 1.0))
+		_cur_pitch = lerpf(_cur_pitch, 0.04, clampf(dt * 3.5, 0.0, 1.0))
+	_apply_airborne_pose()
+
+	if hdist < 3.0 and absf(global_position.y - hover_goal.y) < 2.2:
+		_set_state("landing_descend")
+
+
+func _tick_landing_descend(dt: float) -> void:
+	_rotor_rpm = 1.0
+	var pad_xf := _get_ship_local_world_xform(_helideck_pad_local)
+	var pad_pos := pad_xf.origin
+	var pad_yaw := _get_xform_yaw(pad_xf)
+
+	# Track real stern pad velocity (omega x 57m + 14m storm wave heave) with single clean velocity integration!
+	var cur_hdist := Vector2(pad_pos.x - global_position.x, pad_pos.z - global_position.z).length()
+	if cur_hdist > 28.0:
+		_set_state("landing_approach")
+		return
+	var desc_rate := 3.4 if _landing_height_offset > 3.0 else (1.50 if _landing_height_offset > 0.8 else 0.90)
+	if cur_hdist > 0.55 and _landing_height_offset < 1.1:
+		# Hold brief cushion height while centering cleanly over the H aiming circle
+		desc_rate = 0.0
+	_landing_height_offset = move_toward(_landing_height_offset, 0.0, desc_rate * dt)
+
+	var target_pos := pad_pos + Vector3(0.0, _landing_height_offset, 0.0)
+	var pos_err := target_pos - global_position
+	var close_t := clampf(1.0 - _landing_height_offset / 2.5, 0.0, 1.0)
+	var h_gain := lerpf(5.0, 8.8, close_t)
+	var v_gain := lerpf(5.4, 9.2, close_t)
+	var desired_vel := _pad_vel + Vector3(pos_err.x * h_gain, pos_err.y * v_gain, pos_err.z * h_gain)
+	var rel_v := desired_vel - _pad_vel
+	var rel_len := rel_v.length()
+	if rel_len > 14.0:
+		desired_vel = _pad_vel + (rel_v / rel_len) * 14.0
+	_vel = _vel.lerp(desired_vel, clampf(dt * lerpf(9.0, 14.5, close_t), 0.0, 1.0))
+	global_position += _vel * dt
+
+	# HARD ANTI-SINK DECK CLAMP: NEVER sink through stern deck into HQ179Occluder!
+	global_position.y = maxf(global_position.y, pad_pos.y + 0.02)
+
+	# Smoothly blend attitude into live rolling/pitching stern deck
+	var deck_match := clampf(1.0 - maxf(global_position.y - pad_pos.y, 0.0) / 3.2, 0.0, 1.0)
+	var pad_eul := pad_xf.basis.get_euler(EULER_ORDER_YXZ)
+	_cur_yaw = lerp_angle(_cur_yaw, pad_yaw, clampf(dt * 5.8, 0.0, 1.0))
+	_cur_pitch = lerpf(_cur_pitch, clampf(pad_eul.x, -0.35, 0.35) * deck_match, clampf(dt * 7.2, 0.0, 1.0))
+	_cur_roll = lerpf(_cur_roll, clampf(pad_eul.z, -0.40, 0.40) * deck_match, clampf(dt * 7.2, 0.0, 1.0))
+	_apply_airborne_pose()
+
+	# STRICT ZERO-TELEPORT TOUCHDOWN GATE: BOTH vertical <= 0.14m AND horizontal <= 0.35m!
+	var final_dy := absf(global_position.y - pad_pos.y)
+	var final_hdist := Vector2(global_position.x - pad_pos.x, global_position.z - pad_pos.z).length()
+	if _landing_height_offset <= 0.05 and final_dy <= 0.14 and final_hdist <= 0.35:
 		_vel = Vector3.ZERO
-		_taxi_t += dt
-		_rotor_rpm = move_toward(_rotor_rpm, 0.0, dt * 1.15)
-		if not _rotors_folded and _rotor_rpm <= 0.14 and _taxi_t >= _taxi_in_delay * 0.55:
-			_set_rotors_folded(true)
-		var u := clampf((_taxi_t - _taxi_in_delay) / maxf(_taxi_in_dur, 0.25), 0.0, 1.0)
-		var s := u * u * (3.0 - 2.0 * u)
-		var loc := _taxi_in_start_local.lerp(_hangar_stow_local, s)
-		if loc.z < 52.0 and not _rotors_folded:
-			_set_rotors_folded(true)
-		_snap_to_ship_local(loc)
-		if u >= 1.0 and _rotor_rpm <= 0.02:
-			_rotor_rpm = 0.0
-			_set_rotors_folded(true)
-			_snap_to_ship_local(_hangar_stow_local)
-			_set_ship_hangar_door(false)
-			_set_state("hangar_stowed")
-			heli_announcement.emit("[Ka-27PL] Trực thăng săn ngầm Ka-27PL đã hạ cánh và cất gọn an toàn vào hầm đuôi HQ-179!")
+		_snap_to_ship_local(_helideck_pad_local)
+		_set_state("deck_spotted_ready")
+		if _auto_stow_after_landing:
+			heli_announcement.emit("[Ka-27PL] Đã chạm sàn đáp chữ H HQ-179 — giảm vòng tua, gấp cánh & đưa vào hầm bảo quản!")
+		else:
+			heli_announcement.emit("[Ka-27PL] Đã hạ cánh an toàn xuống sàn đáp chữ H HQ-179 — trực thăng sẵn sàng trên boong!")
 
 
 # ==============================================================================
@@ -777,7 +1135,8 @@ func _tick_landing(dt: float) -> void:
 # ==============================================================================
 func _update_coaxial_rotors_lights_and_audio(dt: float) -> void:
 	var spin := lerpf(0.0, 24.5, _rotor_rpm) * dt
-	if not _rotors_folded and _rotor_rpm > 0.005:
+	var allow_spin := _blade_fold_t >= 0.995 and _rotor_rpm > 0.005 and not (_state == "taxi_in_to_hangar" and _rotor_rpm <= 0.04)
+	if allow_spin:
 		# Coaxial contra-rotating 3-blade Kamov rotor system: STRICTLY OPPOSITE DIRECTIONS!
 		if _rotor_upper_pivot != null and is_instance_valid(_rotor_upper_pivot):
 			_rotor_upper_pivot.rotation.y = wrapf(_rotor_upper_pivot.rotation.y + spin, -PI, PI)
@@ -785,13 +1144,13 @@ func _update_coaxial_rotors_lights_and_audio(dt: float) -> void:
 			_rotor_lower_pivot.rotation.y = wrapf(_rotor_lower_pivot.rotation.y - spin, -PI, PI)
 
 	if _rotor_blur_disc != null and is_instance_valid(_rotor_blur_disc):
-		var show_blur := (_rotor_rpm >= 0.45)
+		var show_blur := (_blade_fold_t >= 0.99 and _rotor_rpm >= 0.45)
 		_rotor_blur_disc.visible = show_blur
 		if show_blur and _rotor_blur_mat != null:
 			var blur_alpha := clampf((_rotor_rpm - 0.45) * 0.42, 0.0, 0.24)
 			_rotor_blur_mat.albedo_color = Color(0.14, 0.17, 0.20, blur_alpha)
 
-	var active_lights := (_state != "hangar_stowed")
+	var active_lights := (_state != "hangar_stowed" and not (_state == "deck_spotted_ready" and _rotor_rpm <= 0.04))
 	if _nav_lamps_root != null and is_instance_valid(_nav_lamps_root):
 		_nav_lamps_root.visible = active_lights
 	if _strobe_mat != null:
@@ -847,7 +1206,6 @@ func _rebuild_asw_fx_mesh() -> void:
 		_imm_add_ribbon_seg(_asw_fx_mesh, top_p, bot_p, 0.045, c_cable)
 		_imm_add_box(_asw_fx_mesh, bot_p, Vector3(0.36, 0.72, 0.36), c_dome)
 		if _sonar_phase == 1:
-			# Expanding cyan sonar ping ring on water surface
 			var wy := _sample_wave_y(global_position.x, global_position.z) - global_position.y + 0.18
 			var ping_u := fposmod(_anim_t * 0.9, 1.0)
 			var r0 := 1.2 + ping_u * 14.0
@@ -915,6 +1273,45 @@ static func _imm_add_ring_xz(im: ImmediateMesh, center: Vector3, r0: float, r1: 
 # ==============================================================================
 # HELPERS & VISUAL / AUDIO SETUP
 # ==============================================================================
+func _resolve_asw_target(target_xz: Vector2) -> void:
+	var resolved_xz := target_xz
+	var lbl := ""
+	if not resolved_xz.is_finite():
+		if _game_state != null and bool(_game_state.get("gps_active")):
+			var gp_v: Variant = _game_state.get("gps_target")
+			if gp_v is Vector3:
+				var gp := gp_v as Vector3
+				var g2 := Vector2(gp.x, gp.z)
+				if g2.distance_to(_get_ship_xz()) > 55.0:
+					resolved_xz = g2
+					var glbl := str(_game_state.get("gps_label"))
+					lbl = glbl if not glbl.is_empty() else ("Tọa độ GPS (%.0f, %.0f)" % [g2.x, g2.y])
+		if not resolved_xz.is_finite():
+			var s_xz := _get_ship_xz()
+			var s_yaw := _get_ship_yaw()
+			var fwd2 := Vector2(-sin(s_yaw), -cos(s_yaw))
+			resolved_xz = s_xz + fwd2 * 380.0
+			lbl = "Vùng biển phía trước (%.0f, %.0f)" % [resolved_xz.x, resolved_xz.y]
+		_has_explicit_asw_target = true
+	else:
+		lbl = "Mục tiêu săn ngầm (%.0f, %.0f)" % [resolved_xz.x, resolved_xz.y]
+		_has_explicit_asw_target = true
+
+	_asw_target_xz = resolved_xz
+	_asw_target_label = lbl
+	_asw_sortie_engaged = false
+
+
+func _is_deck_bound_state() -> bool:
+	return (
+		_state == "hangar_stowed"
+		or _state == "taxi_out_to_pad"
+		or _state == "deck_spotted_ready"
+		or _state == "taxi_in_to_hangar"
+		or _state == "spool_up"
+	)
+
+
 func _build_visuals() -> void:
 	var builder_script: Resource = null
 	if ResourceLoader.exists(BUILDER_SCRIPT_PATH):
@@ -927,12 +1324,10 @@ func _build_visuals() -> void:
 			_visual_root = refs.get("visual_root") as Node3D
 			_rotor_upper_pivot = refs.get("rotor_upper_pivot") as Node3D
 			_rotor_lower_pivot = refs.get("rotor_lower_pivot") as Node3D
-			_rotor_upper_mi = refs.get("rotor_upper_mi") as MeshInstance3D
-			_rotor_lower_mi = refs.get("rotor_lower_mi") as MeshInstance3D
-			_rotor_upper_spread_mesh = refs.get("rotor_upper_spread_mesh") as ArrayMesh
-			_rotor_lower_spread_mesh = refs.get("rotor_lower_spread_mesh") as ArrayMesh
-			_rotor_upper_folded_mesh = refs.get("rotor_upper_folded_mesh") as ArrayMesh
-			_rotor_lower_folded_mesh = refs.get("rotor_lower_folded_mesh") as ArrayMesh
+			_rotor_upper_mmi = refs.get("rotor_upper_mmi") as MultiMeshInstance3D
+			_rotor_lower_mmi = refs.get("rotor_lower_mmi") as MultiMeshInstance3D
+			_rotor_upper_mm = refs.get("rotor_upper_mm") as MultiMesh
+			_rotor_lower_mm = refs.get("rotor_lower_mm") as MultiMesh
 			_rotor_blur_disc = refs.get("rotor_blur_disc") as MeshInstance3D
 			_rotor_blur_mat = refs.get("rotor_blur_mat") as StandardMaterial3D
 			_nav_lamps_root = refs.get("nav_lamps_root") as Node3D
@@ -943,11 +1338,12 @@ func _build_visuals() -> void:
 			var torp_v: Variant = refs.get("torpedo_bay_origin")
 			if torp_v is Vector3:
 				_torpedo_bay_origin = torp_v as Vector3
-			_set_rotors_folded(true)
+			_set_blade_fold_immediate(0.0)
+			_reset_rotor_pivots_for_fold()
 			_sync_parked_visuals()
 			return
 
-	# Clean lightweight procedural Kamov Ka-27PL fallback if builder is not yet present
+	# Clean lightweight procedural Kamov Ka-27PL fallback if builder is unavailable
 	_visual_root = Node3D.new()
 	_visual_root.name = "Ka27PLFallbackRoot"
 	add_child(_visual_root)
@@ -973,7 +1369,18 @@ func _build_visuals() -> void:
 			b.rotation.y = ang
 			piv.add_child(b)
 			WorldBuilderUtils.add_box(b, Vector3(0.0, 0.0, -3.8), Vector3(0.32, 0.05, 7.4), m_dark, false, false)
+	_apply_cull_guards_recursive(_visual_root)
 	_sync_parked_visuals()
+
+
+func _apply_cull_guards_recursive(node: Node) -> void:
+	if node is GeometryInstance3D:
+		var gi := node as GeometryInstance3D
+		gi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		gi.ignore_occlusion_culling = true
+		gi.extra_cull_margin = maxf(gi.extra_cull_margin, 4.0)
+	for c: Node in node.get_children():
+		_apply_cull_guards_recursive(c)
 
 
 func _sync_parked_visuals() -> void:
@@ -999,6 +1406,7 @@ func _build_asw_fx_mesh() -> void:
 	_asw_fx_mi.mesh = _asw_fx_mesh
 	_asw_fx_mi.material_override = _asw_fx_mat
 	_asw_fx_mi.top_level = true
+	_asw_fx_mi.ignore_occlusion_culling = true
 	_asw_fx_mi.extra_cull_margin = 90.0
 	_asw_fx_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_asw_fx_mi.visible = false
@@ -1053,52 +1461,71 @@ func _gen_coaxial_rotor_loop(duration: float) -> AudioStreamWAV:
 	return wav
 
 
-func _set_ship_hangar_door(open_door: bool) -> void:
-	if _ship_ref != null and is_instance_valid(_ship_ref) and _ship_ref.has_method("set_hangar_door_open"):
+func _set_ship_hangar_door_request(open_door: bool) -> void:
+	if _ship_ref == null or not is_instance_valid(_ship_ref):
+		return
+	if _ship_ref.has_method("set_hangar_door_heli_request"):
+		_ship_ref.call("set_hangar_door_heli_request", open_door)
+	elif _ship_ref.has_method("set_hangar_door_open"):
 		_ship_ref.call("set_hangar_door_open", open_door)
 
 
-func _set_rotors_folded(folded: bool) -> void:
-	_rotors_folded = folded
-	if folded:
-		_rotor_unfold_scale = 1.0
-		if _rotor_upper_mi != null and is_instance_valid(_rotor_upper_mi) and _rotor_upper_folded_mesh != null:
-			_rotor_upper_mi.mesh = _rotor_upper_folded_mesh
-		if _rotor_lower_mi != null and is_instance_valid(_rotor_lower_mi) and _rotor_lower_folded_mesh != null:
-			_rotor_lower_mi.mesh = _rotor_lower_folded_mesh
-		if _rotor_upper_pivot != null and is_instance_valid(_rotor_upper_pivot):
-			_rotor_upper_pivot.rotation.y = 0.0
-			_rotor_upper_pivot.scale = Vector3.ONE if _rotor_upper_folded_mesh != null else Vector3(0.32, 1.0, 0.32)
-		if _rotor_lower_pivot != null and is_instance_valid(_rotor_lower_pivot):
-			_rotor_lower_pivot.rotation.y = 0.0
-			_rotor_lower_pivot.scale = Vector3.ONE if _rotor_lower_folded_mesh != null else Vector3(0.32, 1.0, 0.32)
-		if _rotor_blur_disc != null and is_instance_valid(_rotor_blur_disc):
-			_rotor_blur_disc.visible = false
-	else:
-		if _rotor_upper_mi != null and is_instance_valid(_rotor_upper_mi) and _rotor_upper_spread_mesh != null:
-			_rotor_upper_mi.mesh = _rotor_upper_spread_mesh
-		if _rotor_lower_mi != null and is_instance_valid(_rotor_lower_mi) and _rotor_lower_spread_mesh != null:
-			_rotor_lower_mi.mesh = _rotor_lower_spread_mesh
-		if _rotor_upper_pivot != null and is_instance_valid(_rotor_upper_pivot):
-			_rotor_upper_pivot.scale = Vector3(_rotor_unfold_scale, 1.0, _rotor_unfold_scale)
-		if _rotor_lower_pivot != null and is_instance_valid(_rotor_lower_pivot):
-			_rotor_lower_pivot.rotation.y = wrapf((_rotor_upper_pivot.rotation.y if _rotor_upper_pivot != null else 0.0) + PI / 3.0, -PI, PI)
-			_rotor_lower_pivot.scale = Vector3(_rotor_unfold_scale, 1.0, _rotor_unfold_scale)
+func _is_ship_hangar_door_clear() -> bool:
+	if _ship_ref == null or not is_instance_valid(_ship_ref):
+		return _taxi_t >= TAXI_DOOR_FALLBACK_SEC
+	if _ship_ref.has_method("is_hangar_door_clear"):
+		return bool(_ship_ref.call("is_hangar_door_clear"))
+	return _taxi_t >= TAXI_DOOR_FALLBACK_SEC
 
 
-func _apply_rotor_scale(s: float) -> void:
-	var sv := Vector3(s, 1.0, s)
+func _set_blade_fold_immediate(fold_t: float) -> void:
+	_blade_fold_t = clampf(fold_t, 0.0, 1.0)
+	_sync_blade_fold_visual()
+	if _blade_fold_t <= 0.01 and _rotor_blur_disc != null and is_instance_valid(_rotor_blur_disc):
+		_rotor_blur_disc.visible = false
+
+
+func _sync_blade_fold_visual() -> void:
+	if absf(_blade_fold_t - _applied_blade_fold_t) <= 0.0002:
+		return
+	_applied_blade_fold_t = _blade_fold_t
+	# Rotor pivots stay strictly at 1:1 scale FOREVER; only individual MultiMesh blades fold/unfold smoothly!
 	if _rotor_upper_pivot != null and is_instance_valid(_rotor_upper_pivot):
-		_rotor_upper_pivot.scale = sv
+		_rotor_upper_pivot.scale = Vector3.ONE
 	if _rotor_lower_pivot != null and is_instance_valid(_rotor_lower_pivot):
-		_rotor_lower_pivot.scale = sv
+		_rotor_lower_pivot.scale = Vector3.ONE
+	if _rotor_upper_mm != null or _rotor_lower_mm != null:
+		Ka27PLModelBuilder.apply_coaxial_blade_fold(_rotor_upper_mm, _rotor_lower_mm, _blade_fold_t)
+
+
+func _reset_rotor_pivots_for_fold() -> void:
+	if _rotor_upper_pivot != null and is_instance_valid(_rotor_upper_pivot):
+		_rotor_upper_pivot.rotation.y = 0.0
+		_rotor_upper_pivot.scale = Vector3.ONE
+	if _rotor_lower_pivot != null and is_instance_valid(_rotor_lower_pivot):
+		_rotor_lower_pivot.rotation.y = 0.0
+		_rotor_lower_pivot.scale = Vector3.ONE
+
+
+func _set_rotor_pivots_spread() -> void:
+	if _rotor_upper_pivot != null and is_instance_valid(_rotor_upper_pivot):
+		_rotor_upper_pivot.scale = Vector3.ONE
+	if _rotor_lower_pivot != null and is_instance_valid(_rotor_lower_pivot):
+		var u_yaw := _rotor_upper_pivot.rotation.y if (_rotor_upper_pivot != null and is_instance_valid(_rotor_upper_pivot)) else 0.0
+		_rotor_lower_pivot.rotation.y = wrapf(u_yaw + PI / 3.0, -PI, PI)
+		_rotor_lower_pivot.scale = Vector3.ONE
+
+
+func _get_ship_hull_world_xform() -> Transform3D:
+	if _ship_ref != null and is_instance_valid(_ship_ref):
+		if _ship_ref.has_method("get_hull_world_transform"):
+			return _ship_ref.call("get_hull_world_transform") as Transform3D
+		return _ship_ref.global_transform
+	return Transform3D(Basis(Vector3.UP, PI), Vector3(392.0, 0.0, 62.0))
 
 
 func _get_ship_local_world_xform(local_pt: Vector3) -> Transform3D:
-	if _ship_ref != null and is_instance_valid(_ship_ref):
-		var ship_xf: Transform3D = _ship_ref.call("get_hull_world_transform") as Transform3D if _ship_ref.has_method("get_hull_world_transform") else _ship_ref.global_transform
-		return ship_xf * Transform3D(Basis.IDENTITY, local_pt)
-	return Transform3D(Basis(Vector3.UP, PI), Vector3(392.0, local_pt.y, 62.0 - local_pt.z))
+	return _get_ship_hull_world_xform() * Transform3D(Basis.IDENTITY, local_pt)
 
 
 func _get_xform_yaw(xf: Transform3D) -> float:
