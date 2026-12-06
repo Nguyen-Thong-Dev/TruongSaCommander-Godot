@@ -1001,9 +1001,9 @@ func _refine_walkable_layout() -> void:
 	_walk_blockers.append({"type": "rect", "min_x":  5.40, "max_x":  6.38, "min_z": -15.20, "max_z": -12.40, "min_y": 4.5, "max_y": 6.4, "deck_only": true})
 	_walk_blockers.append({"type": "rect", "min_x": -6.22, "max_x": -5.20, "min_z":  39.00, "max_z":  46.40, "min_y": 4.5, "max_y": 6.4, "deck_only": true})
 	_walk_blockers.append({"type": "rect", "min_x":  5.20, "max_x":  6.22, "min_z":  39.00, "max_z":  46.40, "min_y": 4.5, "max_y": 6.4, "deck_only": true})
-	# Thin lateral railing blockers preventing Bridge Wing & Hangar Roof side clip-through
-	_walk_blockers.append({"type": "rect", "min_x": -6.96, "max_x": -6.86, "min_z": -10.80, "max_z": -7.62, "min_y": 11.5, "max_y": 14.5})
-	_walk_blockers.append({"type": "rect", "min_x":  6.86, "max_x":  6.96, "min_z": -10.80, "max_z": -7.62, "min_y": 11.5, "max_y": 14.5})
+	# Thin lateral railing blockers preventing Bridge Wing & Hangar Roof side clip-through (leaves 1cm clear of stairs_upper |x|=6.95!)
+	_walk_blockers.append({"type": "rect", "min_x": -6.94, "max_x": -6.86, "min_z": -10.80, "max_z": -7.62, "min_y": 11.5, "max_y": 14.5})
+	_walk_blockers.append({"type": "rect", "min_x":  6.86, "max_x":  6.94, "min_z": -10.80, "max_z": -7.62, "min_y": 11.5, "max_y": 14.5})
 	_walk_blockers.append({"type": "rect", "min_x": -5.22, "max_x": -5.04, "min_z":  39.05, "max_z": 46.55, "min_y": 10.5, "max_y": 13.5})
 	_walk_blockers.append({"type": "rect", "min_x":  5.04, "max_x":  5.22, "min_z":  39.05, "max_z": 46.55, "min_y": 10.5, "max_y": 13.5})
 

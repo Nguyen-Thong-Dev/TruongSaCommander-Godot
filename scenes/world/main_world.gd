@@ -5705,6 +5705,8 @@ func _exit_hq179_interior(return_spot: String = "bridge", immediate: bool = fals
 	if _hud != null and not immediate:
 		if spot_clean == "deck":
 			_hud.show_toast("[HQ-179] Đã lên hành lang boong thượng tầng Kỳ Hạm HQ-179.", 3.6)
+		elif spot_clean == "hangar":
+			_hud.show_toast("[HQ-179] Đã ra khoang nhà chứa trực thăng Ka-27PL Kỳ Hạm HQ-179.", 3.6)
 		else:
 			_hud.show_toast("[HQ-179] Đã lên Đài Chỉ Huy Kính 360° Kỳ Hạm HQ-179.", 3.6)
 
