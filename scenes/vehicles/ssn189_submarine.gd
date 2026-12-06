@@ -1205,13 +1205,16 @@ func _sync_transform_and_wake(delta: float) -> void:
 				wake_active
 			)
 
-	# Submarine 3D Bow Wave + Hull Foam Collars + 2-Tier Spray (100% hidden when depth >= 3.2m or moored!)
+	# Submarine 3D Bow Wave + Hull Foam Collars + 2-Tier Spray (dissolves smoothly with dive depth; 0 DC submerged/moored!)
 	if _bow_wave_vfx != null and is_instance_valid(_bow_wave_vfx):
-		var is_surfaced := (not _is_moored_at_berth) and (_current_depth < 3.2)
+		var sub_surf_fade: float = clampf(1.0 - (_current_depth - 0.25) / 1.15, 0.0, 1.0)
+		var is_surfaced := (not _is_moored_at_berth) and (_current_depth < 1.45)
 		var sub_drift: float = _hydro.drift_angle_rad if _hydro != null else 0.0
-		var spd_norm_s := clampf(absf(_speed_mps) / MAX_FORWARD_MPS, 0.0, 1.0)
-		var sub_slam := clampf(_bow_slam_factor + spd_norm_s * maxf(0.0, wave_h - 0.65) * 0.30, 0.0, 1.6)
-		_bow_wave_vfx.update_vfx(dt, _speed_mps, sub_drift, sub_slam, is_surfaced)
+		var sub_slam: float = 0.0
+		if _speed_mps >= 0.0:
+			var fwd_norm_s := clampf(_speed_mps / MAX_FORWARD_MPS, 0.0, 1.0)
+			sub_slam = clampf(_bow_slam_factor + fwd_norm_s * maxf(0.0, wave_h - 0.65) * 0.30, 0.0, 1.6) * sub_surf_fade
+		_bow_wave_vfx.update_vfx(dt, _speed_mps * sub_surf_fade, sub_drift, sub_slam, is_surfaced)
 
 	# Live Minimap / C4ISR / Interior Audio telemetry:
 	# CurvedWakeTrail replaces the straight ocean-shader V-wake outdoors (sub_speed = 0.0 suppresses shader V-wake),

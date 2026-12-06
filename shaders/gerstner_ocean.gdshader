@@ -5,8 +5,8 @@ render_mode blend_mix, depth_draw_opaque, cull_disabled, diffuse_burley, specula
 // Features:
 // - 1:1 CPU<->GPU 6-Wave Gerstner + Harbor Shelter + Trochoidal Steepness Limiter (sum(Q_i*k_i*A_i) <= 0.72)
 // - Exact 2x2 horizontal Jacobian crest compression + wind-axis leeward slope drag (ZERO change to VERTEX)
-// - 4-Octave Non-Resonant Rotated JONSWAP Normal Maps + Toksvig / Geometric Specular Anti-Aliasing
-// - Dielectric SPECULAR = 0.50 (F0 = 0.02) + Dual-Lobe GGX Sun & Moon Glitter (diamond + broad shimmer)
+// - 4-Octave Non-Resonant Rotated JONSWAP Normal Maps + Screen-Space Normal-Derivative & Geometric Specular AA
+// - Dielectric SPECULAR = 0.35 (F0 = 0.02) + Dual-Lobe GGX Sun & Moon Glitter (diamond + broad shimmer)
 // - 3-Layer RGBA Physical Foam: subsurface aerated turquoise bubbles, crisp eroded lace, 3D raised creamy whitecaps
 // - Asymmetric Multi-Beat Shoreline Surf (Truong Sa Lon & 6 satellite islands) + Real Depth Refraction & Caustics
 // - Procedural Raindrop Ripple Rings (< 45m), 11km Horizon Fog Blend & Underwater Snell's Window
@@ -107,7 +107,7 @@ void add_gerstner_limited(
 	);
 
 	// Accumulate smooth breaking-crest energy (peaks sharply on high crests, zero in troughs)
-	foam_acc += pow(max(0.0, sin_f), 1.6) * (wa * 1.45 + q * wa * 0.65);
+	foam_acc += pow(max(1e-5, sin_f), 1.6) * (wa * 1.45 + q * wa * 0.65);
 }
 
 float eval_kelvin_wake(vec2 xz, vec2 ship_pos, vec2 ship_dir, float ship_speed, float max_len, float beam) {
@@ -125,7 +125,7 @@ float eval_kelvin_wake(vec2 xz, vec2 ship_pos, vec2 ship_dir, float ship_speed, 
 	float half_w = beam * 0.45 + max(behind, 0.0) * 0.355;
 	float arm_dist = abs(lateral - half_w);
 	float arm = exp(-arm_dist * arm_dist / (beam * 0.65 + max(behind, 0.0) * 0.08));
-	float stern = exp(-lateral * lateral / max(beam * beam * 0.35, 1.0)) * smoothstep(max_len * 0.55, 0.0, behind);
+	float stern = exp(-lateral * lateral / max(beam * beam * 0.35, 1.0)) * (1.0 - smoothstep(0.0, max_len * 0.55, behind));
 	float fade = smoothstep(-beam, beam * 0.5, behind) * (1.0 - smoothstep(max_len * 0.35, max_len, behind));
 	float ripples = 0.65 + 0.35 * sin(behind * 0.65 - u_time * 4.5 + lateral * 0.35);
 	float spd_factor = clamp(ship_speed / 8.0, 0.0, 1.0);
@@ -279,7 +279,7 @@ void vertex() {
 }
 
 void fragment() {
-	// 1. 4-Octave Non-Resonant Rotated JONSWAP Normal Maps + Toksvig / Geometric Specular Anti-Aliasing
+	// 1. 4-Octave Non-Resonant Rotated JONSWAP Normal Maps + Screen-Space Normal-Derivative & Geometric Specular AA
 	float ultra_max_d = mix(85.0, 58.0, u_battery_saver);
 	float ultra_near_fade = 1.0 - smoothstep(12.0, ultra_max_d, v_cam_dist);
 	float near_fade = 1.0 - smoothstep(26.0, 145.0, v_cam_dist);
@@ -297,33 +297,33 @@ void fragment() {
 	vec2 nuv2 = (nrot1 * v_world_pos.xz) * 0.052 + vec2(-u_time * 0.021, u_time * 0.026) * wind_spd_mul;
 	vec2 nuv3 = (nrot2 * v_world_pos.xz) * 0.138 + vec2(u_time * 0.031, -u_time * 0.025) * wind_spd_mul;
 
-	vec3 n1 = texture(u_ocean_normal, nuv1).rgb * 2.0 - 1.0;
-	vec3 n2 = texture(u_ocean_normal, nuv2).rgb * 2.0 - 1.0;
-	vec3 n3 = texture(u_ocean_normal, nuv3).rgb * 2.0 - 1.0;
+	// 2-channel BC5/ETC2_RG11 normal reconstruction: sample ONLY .rg, flip OpenGL +Y to BINORMAL (+Z/+V) before rotation
+	vec2 raw1 = texture(u_ocean_normal, nuv1).rg * 2.0 - 1.0;
+	vec2 raw2 = texture(u_ocean_normal, nuv2).rg * 2.0 - 1.0;
+	vec2 raw3 = texture(u_ocean_normal, nuv3).rg * 2.0 - 1.0;
 
-	vec2 n_xy = n1.xy * (0.56 * far_aa)
-		+ (n2.xy * nrot1) * (0.60 * mid_fade)
-		+ (n3.xy * nrot2) * (0.44 * near_fade);
-	float n_z_acc = max(0.35, n1.z * n2.z);
+	vec2 g1 = vec2(raw1.x, -raw1.y);
+	vec2 g2 = vec2(raw2.x, -raw2.y);
+	vec2 g3 = vec2(raw3.x, -raw3.y);
+
+	float nz1 = sqrt(max(0.0, 1.0 - dot(g1, g1)));
+	float nz2 = sqrt(max(0.0, 1.0 - dot(g2, g2)));
+	float nz3 = sqrt(max(0.0, 1.0 - dot(g3, g3)));
+
+	vec2 n_xy = g1 * (0.56 * far_aa)
+		+ (g2 * nrot1) * (0.60 * mid_fade)
+		+ (g3 * nrot2) * (0.44 * near_fade);
+	float n_z_acc = max(0.35, nz1 * nz2 * mix(1.0, nz3, near_fade * 0.35));
 
 	// 4th ultra-fine capillary ripple octave (< 85m, respects u_battery_saver)
 	if (ultra_near_fade > 0.01) {
 		vec2 nuv4 = (nrot3 * v_world_pos.xz) * 0.32 + vec2(-u_time * 0.044, -u_time * 0.036) * wind_spd_mul;
-		vec3 n4 = texture(u_ocean_normal, nuv4).rgb * 2.0 - 1.0;
-		n_xy += (n4.xy * nrot3) * (0.28 * ultra_near_fade);
-		n_z_acc = max(0.32, n_z_acc * mix(1.0, n4.z, ultra_near_fade * 0.5));
+		vec2 raw4 = texture(u_ocean_normal, nuv4).rg * 2.0 - 1.0;
+		vec2 g4 = vec2(raw4.x, -raw4.y);
+		float nz4 = sqrt(max(0.0, 1.0 - dot(g4, g4)));
+		n_xy += (g4 * nrot3) * (0.28 * ultra_near_fade);
+		n_z_acc = max(0.32, n_z_acc * mix(1.0, nz4, ultra_near_fade * 0.5));
 	}
-
-	// Geometric + Toksvig normal-variance anti-aliasing (computed in uniform control flow!)
-	vec3 dndu = dFdx(NORMAL);
-	vec3 dndv = dFdy(NORMAL);
-	float geom_var = clamp(dot(dndu, dndu) + dot(dndv, dndv), 0.0, 0.35);
-	float n_avg_len = clamp(
-		(mix(1.0, length(n1), far_aa) + mix(1.0, length(n2), mid_fade) + mix(1.0, length(n3), near_fade)) * 0.3333,
-		0.55,
-		1.0
-	);
-	float toksvig_var = clamp((1.0 - n_avg_len) * 1.15, 0.0, 0.24);
 
 	// Raindrop concentric ripple rings within 45m of camera during rain/storm
 	if (u_rain_factor > 0.02 && v_cam_dist < 46.0) {
@@ -333,6 +333,14 @@ void fragment() {
 		n_xy += (rip_a + rip_b * 0.78) * (0.52 * rain_mask);
 	}
 	vec3 n_detail = normalize(vec3(n_xy, n_z_acc));
+
+	// Screen-space geometric & detail-normal derivative variance AA (strictly uniform control flow!)
+	vec3 dndu = dFdx(NORMAL);
+	vec3 dndv = dFdy(NORMAL);
+	float geom_var = clamp(dot(dndu, dndu) + dot(dndv, dndv), 0.0, 0.35);
+	vec3 dn_det_dx = dFdx(n_detail);
+	vec3 dn_det_dy = dFdy(n_detail);
+	float detail_var = clamp(dot(dn_det_dx, dn_det_dx) + dot(dn_det_dy, dn_det_dy), 0.0, 0.50);
 
 	// 2 wind-drifted rotated 4-channel foam atlas samples (R=thick, G=lace, B=subsurface bubbles, A=height)
 	vec2 f_drift_a = w_dir * (u_time * 0.015 * wind_spd_mul) + w_perp * (u_time * 0.005);
@@ -346,6 +354,9 @@ void fragment() {
 	float foam_lace_tex = clamp(f_a.g * 0.56 + f_b.g * 0.44, 0.0, 1.0);
 	float foam_sub_tex = clamp(f_a.b * 0.62 + f_b.b * 0.38, 0.0, 1.0);
 	float foam_height_tex = clamp(f_a.a * 0.58 + f_b.a * 0.42, 0.0, 1.0);
+	// Uniform-control-flow foam height derivatives (above FRONT_FACING branch -> zero waterline NaN on Metal/Vulkan)
+	float df_x = dFdx(foam_height_tex);
+	float df_y = dFdy(foam_height_tex);
 
 	vec3 sun_d = (dot(u_sun_dir, u_sun_dir) > 1e-6) ? normalize(u_sun_dir) : vec3(0.85, 0.28, -0.44);
 	vec3 moon_d = (dot(u_moon_dir, u_moon_dir) > 1e-6) ? normalize(u_moon_dir) : vec3(-0.85, -0.28, 0.44);
@@ -354,8 +365,8 @@ void fragment() {
 
 	// 2. Underwater Upward View (SSN-189 Submerged -> Snell's Window + Total Internal Reflection!)
 	if (!FRONT_FACING) {
-		vec3 under_n = normalize(-NORMAL);
-		float ndotv_u = clamp(dot(under_n, view_dir), 0.0, 1.0);
+		vec3 under_n = normalize(NORMAL);
+		float ndotv_u = clamp(abs(dot(under_n, view_dir)), 0.0, 1.0);
 		float snell_angle = ndotv_u + (n_detail.x + n_detail.y) * 0.14;
 		float snell_window = smoothstep(0.56, 0.76, snell_angle);
 		vec3 sky_portal = mix(u_horizon_color, u_zenith_color * 1.35 + vec3(0.08, 0.25, 0.30), smoothstep(0.68, 0.96, ndotv_u));
@@ -410,7 +421,7 @@ void fragment() {
 				float er_w = er + sat_warp;
 				sat_inner = max(sat_inner, 1.0 - smoothstep(0.95, 1.24, er_w));
 				sat_shallow = max(sat_shallow, 1.0 - smoothstep(0.95, 1.66, er_w));
-				if (er_w < 1.32 && er_w > 0.88) {
+				if (er_w < 1.32 && er_w > 0.85) {
 					float s_swash_band = 1.0 - smoothstep(0.0, 0.145, abs(er_w - 1.075));
 					float s_swash_wave = smoothstep(-0.18, 0.62, sin((er_w - 1.0) * 52.0 - u_time * 2.25 + foam_lace_tex * 2.8 + float(i)));
 					float s_swash_env = s_swash_band * (0.30 + 0.70 * s_swash_wave) * (1.0 + u_storm_factor * 0.30);
@@ -665,13 +676,13 @@ void fragment() {
 		water_col = mix(water_col, sky_refl, refl_weight);
 
 		// 7. Layer 2 (Crisp Eroded Lace) + Layer 3 (Raised 3D Creamy Whitecap & Micro-Bevel Self-Shadowing)
-		float foam_elev = foam_height_tex * (foam_thick_mask * 0.85 + foam_lace_mask * 0.25);
+		float foam_elev_w = foam_thick_mask * 0.85 + foam_lace_mask * 0.25;
 		float bevel_fade = near_fade * (1.0 - smoothstep(18.0, 95.0, v_cam_dist));
-		float df_x = dFdx(foam_elev);
-		float df_y = dFdy(foam_elev);
+		float df_elev_x = df_x * foam_elev_w;
+		float df_elev_y = df_y * foam_elev_w;
 		vec3 active_l_world = (sun_d.y >= -0.02) ? sun_d : normalize(vec3(moon_d.x, max(moon_d.y, 0.18), moon_d.z));
 		vec3 active_l_view = normalize((VIEW_MATRIX * vec4(active_l_world, 0.0)).xyz);
-		float bevel_dot = clamp((-df_x * active_l_view.x + df_y * active_l_view.y) * (16.0 * bevel_fade), -0.35, 0.35);
+		float bevel_dot = clamp((-df_elev_x * active_l_view.x + df_elev_y * active_l_view.y) * (16.0 * bevel_fade), -0.35, 0.35);
 		float bevel_lit = clamp(0.58 + bevel_dot, 0.20, 1.0);
 
 		float foam_ndotl = clamp(dot(w_norm, active_l_world) * 0.65 + 0.35, 0.0, 1.0);
@@ -728,7 +739,7 @@ void fragment() {
 				vec3 half_moon = (rhm_len2 > 1e-6) ? (raw_half_moon * inversesqrt(rhm_len2)) : vec3(0.0, 1.0, 0.0);
 				float ndoth_moon = max(dot(w_glitter_n, half_moon), 1e-5);
 				float moon_e = clamp(0.45 + u_light_energy * 0.75, 0.35, 1.0);
-				float moon_diamond = pow(ndoth_moon, 220.0) * (0.25 + 0.75 * diamond_dist);
+				float moon_diamond = pow(ndoth_moon, 220.0) * (0.25 + 0.75 * diamond_dist) * (1.0 - u_storm_factor * 0.65);
 				float moon_shimmer = pow(ndoth_moon, 24.0) * 0.18;
 				glitter_em += vec3(0.76, 0.88, 1.0) * (moon_diamond * 0.85 + moon_shimmer * 0.42) * moon_e * moon_vis * glitter_fresnel;
 			}
@@ -742,11 +753,11 @@ void fragment() {
 		NORMAL_MAP_DEPTH = (mix(0.42, 0.68, calm_wave_damp) + u_storm_factor * 0.22 + high_wave_boost * 0.10) * (0.18 + 0.82 * far_aa);
 
 		float base_rough = mix(0.042, 0.088, calm_wave_damp) + u_storm_factor * 0.085 + high_wave_boost * 0.035;
-		float aa_rough = sqrt(clamp(base_rough * base_rough + toksvig_var * 0.16 + geom_var * 0.38, 0.0018, 0.25));
+		float aa_rough = sqrt(clamp(base_rough * base_rough + detail_var * 0.28 + geom_var * 0.38, 0.0018, 0.25));
 		float far_rough = mix(aa_rough, 0.42, 1.0 - far_aa);
 		float foam_rough_t = clamp(foam_thick_mask + foam_lace_mask * 0.48, 0.0, 1.0);
 		ROUGHNESS = mix(clamp(far_rough, 0.045, 0.42), 0.86, foam_rough_t);
 		METALLIC = 0.0;
-		SPECULAR = mix(0.50, 0.14, clamp(max(foam_thick_mask * 0.95 + foam_lace_mask * 0.40, total_haze * 0.86), 0.0, 1.0));
+		SPECULAR = mix(0.35, 0.14, clamp(max(foam_thick_mask * 0.95 + foam_lace_mask * 0.40, total_haze * 0.86), 0.0, 1.0));
 	}
 }

@@ -1453,6 +1453,7 @@ void fragment() {
 	_boil_mi.mesh = _boil_mesh
 	_boil_mi.material_override = _boil_mat
 	_boil_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_boil_mi.extra_cull_margin = 10.0
 	_boil_mi.visibility_range_end = 680.0
 	_boil_mi.visible = false
 	add_child(_boil_mi)
@@ -3033,6 +3034,7 @@ func export_save_dict() -> Dictionary:
 
 func import_save_dict(d: Dictionary) -> void:
 	if d.is_empty():
+		reset_for_session()
 		return
 	clear_active_projectiles()
 	var sx: float = float(d.get("x", HOME_BERTH_POS.x))
@@ -3382,15 +3384,15 @@ func _update_buoyancy_and_bow_slam(dt: float) -> void:
 
 	var wave_rise_rate: float = (bow_wave_y - _prev_bow_wave_y) / maxf(dt, 0.008)
 	_prev_bow_wave_y = bow_wave_y
-	var abs_spd: float = absf(spd_mps)
-	var spd_norm_s: float = clampf(abs_spd / 15.2, 0.0, 1.0)
+	var fwd_spd: float = maxf(spd_mps, 0.0)
+	var spd_norm_s: float = clampf(fwd_spd / 15.2, 0.0, 1.0)
 	var base_slam: float = clampf(
 		maxf(0.0, bow_wave_y - 0.75) * 0.42 * spd_norm_s + maxf(0.0, wave_rise_rate - 0.85) * 0.28 * spd_norm_s,
 		0.0,
 		1.8
 	)
 	_bow_slam_factor = lerpf(_bow_slam_factor, base_slam, minf(1.0, 4.0 * dt))
-	if _slam_cooldown <= 0.0 and bow_wave_y > 1.35 and (wave_rise_rate > 1.45 or abs_spd > 6.5):
+	if _slam_cooldown <= 0.0 and spd_mps >= 0.0 and bow_wave_y > 1.35 and (wave_rise_rate > 1.45 or fwd_spd > 6.5):
 		_bow_slam_factor = maxf(_bow_slam_factor, clampf(0.85 + (bow_wave_y - 1.2) * 0.35, 0.85, 2.0))
 		_slam_cooldown = 1.45
 
@@ -3847,7 +3849,8 @@ func _update_wake_and_audio(dt: float) -> void:
 		var right_xz := Vector2(cos(_yaw), -sin(_yaw))
 		_wake_trail.call("update_trail", dt, Vector2(stern_w.x, stern_w.z), fwd_xz, right_xz, spd_signed, drift_rad, absf(_eot_norm), true)
 	if _bow_wave_vfx != null and is_instance_valid(_bow_wave_vfx):
-		_bow_wave_vfx.update_vfx(dt, spd_signed, drift_rad, _bow_slam_factor, true)
+		var slam_pass: float = _bow_slam_factor if spd_signed >= 0.0 else 0.0
+		_bow_wave_vfx.update_vfx(dt, spd_signed, drift_rad, slam_pass, true)
 	if _boil_mi != null and _boil_mat != null:
 		var pwr: float = clampf(maxf(spd / 12.0, absf(_eot_norm) * 0.88), 0.0, 1.0)
 		_boil_mi.visible = (pwr > 0.04)

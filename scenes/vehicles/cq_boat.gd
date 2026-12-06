@@ -41,6 +41,9 @@ const MAX_REVERSE_MPS: float = 5.5
 const MPS_TO_KNOTS: float = 1.94384
 const PARAM_RT_INTENSITY: StringName = &"u_intensity"
 const PARAM_RT_SCROLL: StringName = &"u_scroll"
+const PARAM_RT_DAY_FACTOR: StringName = &"u_day_factor"
+const PARAM_RT_SUN_COLOR: StringName = &"u_sun_color"
+const PARAM_RT_STORM_FACTOR: StringName = &"u_storm_factor"
 const SAT_ISLAND_ELLIPSES: Array[Vector4] = [
 	Vector4(-720.0, -1650.0, 106.0, 76.0),  # Song Tu Tay
 	Vector4(1320.0,   340.0,  92.0, 64.0),  # Sinh Ton
@@ -72,7 +75,6 @@ var _telemetry_dict: Dictionary = {}
 var _active_throttle: float = 0.0
 var _prev_pos_xz: Vector2 = Vector2(BERTH_POS.x, BERTH_POS.z)
 var _moored_idle: bool = true
-var _bow_spray_vis_timer: float = 0.0
 
 var _yaw: float = BERTH_YAW
 var _speed_mps: float = 0.0
@@ -115,9 +117,6 @@ var _roostertail_mi: MeshInstance3D = null
 var _roostertail_mesh: ArrayMesh = null
 var _roostertail_shader: Shader = null
 var _roostertail_mat: ShaderMaterial = null
-var _bow_spray_mat: StandardMaterial3D = null
-var _bow_spray_particles_l: GPUParticles3D = null
-var _bow_spray_particles_r: GPUParticles3D = null
 var _dash_gauge_mat: StandardMaterial3D = null
 
 var _chase_pivot: Node3D = null
@@ -361,28 +360,12 @@ func _build_dynamic_wake_meshes() -> void:
 	_build_roostertail_plume()
 
 	# 3. Fast-Planing 3D Bow Wave Mustache + Hull Collars + 2-Tier Spray (attached to pitched/rolled _hull_root!)
-	# Supersedes legacy flat bow spray quads (saves 2 DCs!)
+	# Single consolidated bow wave & spray emitter (eliminates legacy duplicate chine-slam emitters!)
 	_bow_wave_vfx = ShipBowWaveVFXScript.new()
 	_bow_wave_vfx.name = "CQ01BowWaveVFX"
 	_bow_wave_vfx.configure(8.5, 1.40, -4.25, 0.08, false, 0.52)
 	_bow_wave_vfx.set_visibility_range(340.0, 280.0)
 	_hull_root.add_child(_bow_wave_vfx)
-
-	# 4. Shared Soft Ocean Spray Material (ocean_spray_puff.png + day/night tint modulation) for chine-slam plumes
-	_bow_spray_mat = StandardMaterial3D.new()
-	_bow_spray_mat.albedo_color = Color(0.95, 0.98, 1.0, 0.72)
-	var spray_tex: Texture2D = WorldBuilderUtils.load_tex("ocean_spray_puff.png")
-	_bow_spray_mat.albedo_texture = spray_tex if spray_tex != null else WorldBuilderUtils.get_soft_particle_tex()
-	_bow_spray_mat.vertex_color_use_as_albedo = true
-	_bow_spray_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	_bow_spray_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	_bow_spray_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
-	_bow_spray_mat.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
-	_bow_spray_mat.render_priority = 2
-
-	# Chine-slam burst emitters (18 + 18 = 36 particles, active ONLY on heavy chop/landing slap -> zero steady-state double spray!)
-	_bow_spray_particles_l = _create_bow_spray_emitter("BowSprayParticlesL", Vector3(-1.35, 0.42, -3.15), -1.0)
-	_bow_spray_particles_r = _create_bow_spray_emitter("BowSprayParticlesR", Vector3( 1.35, 0.42, -3.15),  1.0)
 
 
 func _build_roostertail_plume() -> void:
@@ -440,6 +423,9 @@ render_mode unshaded, cull_disabled, depth_draw_never, blend_mix;
 
 uniform float u_intensity = 0.0;
 uniform float u_scroll = 0.0;
+uniform float u_day_factor : hint_range(0.0, 1.0) = 0.85;
+uniform vec3 u_sun_color : source_color = vec3(1.0, 0.92, 0.78);
+uniform float u_storm_factor : hint_range(0.0, 1.0) = 0.0;
 
 float hash21(vec2 p) {
 	p = fract(p * vec2(123.34, 456.21));
@@ -472,10 +458,20 @@ void fragment() {
 	float side_fade = 1.0 - smoothstep(0.38, 0.98, edge);
 	float droplets = smoothstep(0.22 + v * 0.24, 0.78, spray + 0.18 * (1.0 - v));
 
-	vec3 aqua = vec3(0.74, 0.93, 0.98);
-	vec3 white = vec3(0.98, 0.99, 1.0);
+	float df = clamp(u_day_factor, 0.0, 1.0);
+	float sf = clamp(u_storm_factor, 0.0, 1.0);
+	vec3 aqua_day = vec3(0.42, 0.68, 0.76) * mix(vec3(1.0), u_sun_color * 0.55 + vec3(0.45), 0.40);
+	vec3 aqua_night = vec3(0.014, 0.036, 0.068);
+	vec3 aqua = mix(aqua_night, aqua_day, df) * (1.0 - sf * 0.28);
+
+	vec3 white_day = mix(vec3(0.78, 0.80, 0.79), u_sun_color * 0.88 + vec3(0.08, 0.08, 0.07), 0.56);
+	vec3 white_night = vec3(0.036, 0.062, 0.112) + u_sun_color * 0.022;
+	vec3 storm_tint = mix(vec3(1.0), vec3(0.76, 0.82, 0.88), sf * 0.48);
+	vec3 white = mix(white_night, white_day, df) * storm_tint;
+
+	float night_alpha_mul = mix(0.76, 1.0, df);
 	ALBEDO = mix(aqua, white, clamp(droplets * 0.85 + (1.0 - v) * 0.30, 0.0, 1.0));
-	ALPHA = clamp(droplets * head_fade * tail_fade * side_fade * u_intensity * 0.86, 0.0, 0.86);
+	ALPHA = clamp(droplets * head_fade * tail_fade * side_fade * u_intensity * night_alpha_mul * 0.86, 0.0, 0.86);
 }
 """
 	_roostertail_mat = ShaderMaterial.new()
@@ -483,6 +479,9 @@ void fragment() {
 	_roostertail_mat.render_priority = 2
 	_roostertail_mat.set_shader_parameter(PARAM_RT_INTENSITY, 0.0)
 	_roostertail_mat.set_shader_parameter(PARAM_RT_SCROLL, 0.0)
+	_roostertail_mat.set_shader_parameter(PARAM_RT_DAY_FACTOR, 0.85)
+	_roostertail_mat.set_shader_parameter(PARAM_RT_SUN_COLOR, Color(1.0, 0.92, 0.78))
+	_roostertail_mat.set_shader_parameter(PARAM_RT_STORM_FACTOR, 0.0)
 
 	_roostertail_mi = MeshInstance3D.new()
 	_roostertail_mi.name = "CQ01RoostertailPlume"
@@ -510,60 +509,11 @@ static func _add_rt_quad(
 	st.set_uv(uv3); st.add_vertex(p3)
 
 
-func _create_bow_spray_emitter(node_name: String, local_pos: Vector3, side_sign: float) -> GPUParticles3D:
-	var gp := GPUParticles3D.new()
-	gp.name = node_name
-	gp.position = local_pos
-	gp.amount = 18
-	gp.lifetime = 0.65
-	gp.emitting = false
-	gp.visible = false
-	gp.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	gp.visibility_range_end = 260.0
-	gp.visibility_aabb = AABB(Vector3(-4.5, -2.0, -4.5), Vector3(9.0, 6.0, 9.0))
-
-	var pmat := ParticleProcessMaterial.new()
-	pmat.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
-	pmat.emission_box_extents = Vector3(0.18, 0.12, 0.65)
-	pmat.direction = Vector3(side_sign * 0.85, 0.72, 0.42).normalized()
-	pmat.spread = 22.0
-	pmat.initial_velocity_min = 2.6
-	pmat.initial_velocity_max = 5.4
-	pmat.gravity = Vector3(0.0, -9.2, 0.0)
-	pmat.scale_min = 0.30
-	pmat.scale_max = 0.76
-	var ramp := Gradient.new()
-	ramp.offsets = PackedFloat32Array([0.0, 0.18, 0.72, 1.0])
-	ramp.colors = PackedColorArray([
-		Color(1.0, 1.0, 1.0, 0.0),
-		Color(1.0, 1.0, 1.0, 0.85),
-		Color(0.96, 0.99, 1.0, 0.42),
-		Color(0.94, 0.98, 1.0, 0.0),
-	])
-	var ramp_tex := GradientTexture1D.new()
-	ramp_tex.gradient = ramp
-	pmat.color_ramp = ramp_tex
-	gp.process_material = pmat
-
-	var q := QuadMesh.new()
-	q.size = Vector2(0.60, 0.60)
-	q.material = _bow_spray_mat
-	gp.draw_pass_1 = q
-	_hull_root.add_child(gp)
-	return gp
-
-
 func _exit_tree() -> void:
 	if _rmb_looking:
 		_rmb_looking = false
 		if _game_state != null and _game_state.has_method("release_mouse_capture"):
 			_game_state.call("release_mouse_capture")
-	if _bow_spray_particles_l != null and is_instance_valid(_bow_spray_particles_l):
-		_bow_spray_particles_l.emitting = false
-		_bow_spray_particles_l.visible = false
-	if _bow_spray_particles_r != null and is_instance_valid(_bow_spray_particles_r):
-		_bow_spray_particles_r.emitting = false
-		_bow_spray_particles_r.visible = false
 	if _bow_wave_vfx != null and is_instance_valid(_bow_wave_vfx):
 		_bow_wave_vfx.reset_vfx()
 	if _curved_wake != null and is_instance_valid(_curved_wake):
@@ -574,8 +524,6 @@ func _exit_tree() -> void:
 		_roostertail_mi.material_override = null
 	if _roostertail_mesh != null:
 		_roostertail_mesh.clear_surfaces()
-	if _bow_spray_mat != null:
-		_bow_spray_mat.albedo_texture = null
 	_hydro = null
 	_curved_wake = null
 	_bow_wave_vfx = null
@@ -583,10 +531,7 @@ func _exit_tree() -> void:
 	_roostertail_mesh = null
 	_roostertail_mat = null
 	_roostertail_shader = null
-	_bow_spray_mat = null
 	_telemetry_dict.clear()
-	_bow_spray_particles_l = null
-	_bow_spray_particles_r = null
 	_beacon_mat = null
 	_beacon_halo = null
 	_dash_gauge_mat = null
@@ -1192,43 +1137,13 @@ func _sync_buoyancy_and_wake(delta: float) -> void:
 			_curved_wake.update_trail(dt, stern_world_xz, fwd2, right2, _speed_mps, drift_rad, prop_wash_pwr, true)
 
 	# Fast-planing 3D Bow Wave Mustache + Hull Collars + 2-Tier Spray (0 DC when moored/stopped!)
-	var landing_slap := maxf(0.0, -_heave_vel) * 0.24 * speed_norm
+	var fwd_speed_norm := clampf(maxf(_speed_mps, 0.0) / MAX_FORWARD_MPS, 0.0, 1.0)
+	var landing_slap := maxf(0.0, -_heave_vel) * 0.26 * fwd_speed_norm
 	if _bow_wave_vfx != null and is_instance_valid(_bow_wave_vfx):
-		var slam_strength := clampf(landing_slap * 1.35 + _head_sea_chop * 0.85 + speed_norm * maxf(0.0, wave_h - 0.55) * 0.30, 0.0, 1.8)
+		var slam_strength := 0.0
+		if _speed_mps >= 0.0:
+			slam_strength = clampf(landing_slap * 1.45 + _head_sea_chop * 0.95 + fwd_speed_norm * maxf(0.0, wave_h - 0.50) * 0.42, 0.0, 1.5)
 		_bow_wave_vfx.update_vfx(dt, _speed_mps, drift_rad, slam_strength, not moored_idle)
-
-	# Chine-slam burst GPUParticles3D (ocean_spray_puff.png + day/night tint; fires ONLY on chop/landing slap -> zero redundant calm double spray!)
-	var spray_intensity := clampf(speed_norm * (0.28 + wave_h * 0.62) + landing_slap * 1.25 + _head_sea_chop * 0.72, 0.0, 1.40)
-	var spray_on := (not moored_idle) and speed_norm > 0.35 and (landing_slap > 0.16 or _head_sea_chop > 0.16)
-	if spray_on:
-		_bow_spray_vis_timer = 0.72
-	elif _bow_spray_vis_timer > 0.0:
-		_bow_spray_vis_timer = maxf(0.0, _bow_spray_vis_timer - dt)
-	var spray_vis := (not moored_idle) and (spray_on or _bow_spray_vis_timer > 0.0)
-	if spray_vis and _bow_spray_mat != null:
-		var day_f: float = clampf(float(_game_state.day_factor), 0.0, 1.0) if _game_state != null else 0.85
-		var lc: Color = _game_state.light_color if _game_state != null else Color(1.0, 0.92, 0.78)
-		var hc: Color = _game_state.horizon_color if _game_state != null else Color(0.48, 0.68, 0.84)
-		var storm_f: float = clampf(float(_game_state.storm_factor), 0.0, 1.0) if _game_state != null else 0.0
-		var storm_mul := lerpf(1.0, 0.86, storm_f)
-		var tr := lerpf(clampf(0.18 + hc.r * 0.65, 0.14, 0.32), lerpf(0.95, lc.r, 0.48), day_f) * storm_mul
-		var tg := lerpf(clampf(0.24 + hc.g * 0.65, 0.20, 0.40), lerpf(0.97, lc.g, 0.48), day_f) * storm_mul
-		var tb := lerpf(clampf(0.34 + hc.b * 0.65, 0.28, 0.52), lerpf(0.98, lc.b, 0.48), day_f) * storm_mul
-		_bow_spray_mat.albedo_color = Color(tr, tg, tb, lerpf(0.44, 0.78, day_f))
-	var spray_ratio := clampf(spray_intensity, 0.25, 1.0)
-	var spray_spd := lerpf(0.90, 1.90, clampf(spray_intensity / 1.35, 0.0, 1.0))
-	if _bow_spray_particles_l != null:
-		_bow_spray_particles_l.visible = spray_vis
-		_bow_spray_particles_l.emitting = spray_on
-		if spray_on:
-			_bow_spray_particles_l.amount_ratio = spray_ratio
-			_bow_spray_particles_l.speed_scale = spray_spd
-	if _bow_spray_particles_r != null:
-		_bow_spray_particles_r.visible = spray_vis
-		_bow_spray_particles_r.emitting = spray_on
-		if spray_on:
-			_bow_spray_particles_r.amount_ratio = spray_ratio
-			_bow_spray_particles_r.speed_scale = spray_spd
 
 	# Update live CQ-01 position for Minimap & Radar Ops ONLY when active/moving; keep aux_speed = 0.0
 	# so ocean shader never renders a conflicting straight wake underneath CurvedWakeTrail!
@@ -1301,6 +1216,12 @@ func _update_animated_parts(delta: float) -> void:
 			_roostertail_mi.scale = Vector3(rt_w, rt_h, rt_l)
 			_roostertail_mat.set_shader_parameter(PARAM_RT_INTENSITY, _roostertail_intensity)
 			_roostertail_mat.set_shader_parameter(PARAM_RT_SCROLL, _roostertail_scroll)
+			var rt_day_f: float = float(_game_state.day_factor) if _game_state != null else 0.85
+			var rt_sun_c: Color = _game_state.light_color if _game_state != null else Color(1.0, 0.92, 0.78)
+			var rt_storm_f: float = float(_game_state.storm_factor) if _game_state != null else 0.0
+			_roostertail_mat.set_shader_parameter(PARAM_RT_DAY_FACTOR, rt_day_f)
+			_roostertail_mat.set_shader_parameter(PARAM_RT_SUN_COLOR, rt_sun_c)
+			_roostertail_mat.set_shader_parameter(PARAM_RT_STORM_FACTOR, rt_storm_f)
 
 
 func _update_cameras(delta: float) -> void:
@@ -1581,13 +1502,6 @@ func trigger_action(action_id: String) -> void:
 				if _roostertail_mi != null:
 					_roostertail_mi.visible = false
 				_roostertail_intensity = 0.0
-				_bow_spray_vis_timer = 0.0
-				if _bow_spray_particles_l != null:
-					_bow_spray_particles_l.emitting = false
-					_bow_spray_particles_l.visible = false
-				if _bow_spray_particles_r != null:
-					_bow_spray_particles_r.emitting = false
-					_bow_spray_particles_r.visible = false
 				if _game_state != null:
 					_game_state.aux_pos = Vector2(BERTH_POS.x, BERTH_POS.z)
 					_game_state.aux_dir = Vector2(-sin(BERTH_YAW), -cos(BERTH_YAW)).normalized()
@@ -1644,7 +1558,6 @@ func restore_save_state(data: Dictionary = {}) -> void:
 	_pitch_vel = 0.0
 	_roll_vel = 0.0
 	_head_sea_chop = 0.0
-	_bow_spray_vis_timer = 0.0
 	_roostertail_intensity = 0.0
 	_roostertail_scroll = 0.0
 
@@ -1660,12 +1573,6 @@ func restore_save_state(data: Dictionary = {}) -> void:
 		_roostertail_mi.visible = false
 	if _roostertail_mat != null:
 		_roostertail_mat.set_shader_parameter(PARAM_RT_INTENSITY, 0.0)
-	if _bow_spray_particles_l != null and is_instance_valid(_bow_spray_particles_l):
-		_bow_spray_particles_l.emitting = false
-		_bow_spray_particles_l.visible = false
-	if _bow_spray_particles_r != null and is_instance_valid(_bow_spray_particles_r):
-		_bow_spray_particles_r.emitting = false
-		_bow_spray_particles_r.visible = false
 
 	var dist_berth := Vector2(global_position.x - BERTH_POS.x, global_position.z - BERTH_POS.z).length()
 	_moored_idle = (not _is_controlling) and dist_berth < 12.0

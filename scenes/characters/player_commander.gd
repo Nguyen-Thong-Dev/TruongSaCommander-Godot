@@ -279,15 +279,20 @@ void fragment() {
 
 	float df = clamp(u_day_factor, 0.0, 1.0);
 	float sf = clamp(u_storm_factor, 0.0, 1.0);
-	vec3 sub_col = mix(vec3(0.06, 0.48, 0.54), vec3(0.14, 0.68, 0.68), 0.55)
-		* mix(0.22, 1.0, df) * (1.0 - sf * 0.28);
-	sub_col = mix(sub_col, u_horizon_color * 0.55, 0.16);
+	vec3 sub_day = mix(vec3(0.045, 0.31, 0.34), vec3(0.11, 0.48, 0.49), 0.55);
+	vec3 sub_day_lit = sub_day * mix(vec3(1.0), u_sun_color * 0.55 + vec3(0.45), 0.40);
+	vec3 sub_night = vec3(0.008, 0.028, 0.052);
+	vec3 sub_col = mix(sub_night, sub_day_lit, df) * (1.0 - sf * 0.28);
 
-	vec3 foam_day_lit = mix(vec3(0.95, 0.95, 0.92), u_sun_color * 0.55 + vec3(0.45, 0.44, 0.41), 0.48);
-	vec3 foam_night_lit = mix(vec3(0.18, 0.25, 0.36), u_horizon_color * 0.95 + vec3(0.10, 0.15, 0.22), 0.35);
-	vec3 foam_lit = mix(foam_night_lit, foam_day_lit, df);
-	vec3 foam_shadow = mix(vec3(0.08, 0.13, 0.22), vec3(0.44, 0.56, 0.68), df);
-	vec3 storm_tint = mix(vec3(1.0), vec3(0.84, 0.90, 0.96), sf * 0.52);
+	vec3 day_lit = mix(vec3(0.76, 0.78, 0.77), u_sun_color * 0.88 + vec3(0.08, 0.08, 0.07), 0.56);
+	vec3 night_lit = vec3(0.036, 0.062, 0.112) + u_sun_color * 0.022;
+	vec3 foam_lit = mix(night_lit, day_lit, df);
+
+	vec3 day_shadow = mix(vec3(0.24, 0.34, 0.44), u_horizon_color * 0.72 + vec3(0.05, 0.08, 0.11), 0.42);
+	vec3 night_shadow = vec3(0.012, 0.024, 0.048);
+	vec3 foam_shadow = mix(night_shadow, day_shadow, df);
+
+	vec3 storm_tint = mix(vec3(1.0), vec3(0.76, 0.82, 0.88), sf * 0.48);
 
 	float height_shade = clamp(0.62 + (foam_h - 0.45) * 0.45, 0.25, 1.08);
 	vec3 lace_col = mix(foam_shadow, foam_lit, clamp(height_shade * 0.88 + 0.12, 0.0, 1.0)) * storm_tint;
@@ -322,6 +327,7 @@ void fragment() {
 
 	_swim_ripple_mesh = MeshInstance3D.new()
 	_swim_ripple_mesh.name = "SwimRippleRing"
+	_swim_ripple_mesh.top_level = true
 	_swim_ripple_mesh.mesh = _swim_ripple_quad
 	_swim_ripple_mesh.rotation.x = -PI * 0.5
 	_swim_ripple_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF

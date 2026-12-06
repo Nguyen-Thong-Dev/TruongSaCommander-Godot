@@ -2107,10 +2107,13 @@ func _sync_transform_and_wake(dt: float) -> void:
 
 	# 3. 3D Bow Wave Mustache + Hull Collars + 2-Tier Bow Slam Spray (0 DC when moored/stopped!)
 	if _bow_wave_vfx != null and is_instance_valid(_bow_wave_vfx):
-		var wave_h: float = float(_game_state.wave_height) if _game_state != null else 0.62
-		var heave_plunge: float = maxf(0.0, -_heave_vel) * 0.22 * spd_ratio
-		var sea_chop: float = spd_ratio * maxf(0.0, wave_h - 0.55) * 0.28
-		var slam_strength: float = clampf(_bow_slam_factor + heave_plunge + sea_chop, 0.0, 1.8)
+		var slam_strength: float = 0.0
+		if _speed_mps >= 0.0:
+			var wave_h: float = float(_game_state.wave_height) if _game_state != null else 0.62
+			var fwd_ratio: float = clampf(_speed_mps / MAX_FORWARD_MPS, 0.0, 1.0)
+			var heave_plunge: float = maxf(0.0, -_heave_vel) * 0.22 * fwd_ratio
+			var sea_chop: float = fwd_ratio * maxf(0.0, wave_h - 0.55) * 0.28
+			slam_strength = clampf(_bow_slam_factor + heave_plunge + sea_chop, 0.0, 1.8)
 		_bow_wave_vfx.update_vfx(dt, _speed_mps, drift_rad, slam_strength, not _is_moored_at_berth)
 
 

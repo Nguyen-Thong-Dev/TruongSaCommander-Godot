@@ -20,6 +20,9 @@ const PARAM_HORIZON_COLOR: StringName = &"u_horizon_color"
 const PARAM_STORM_FACTOR: StringName = &"u_storm_factor"
 const WIDE_CUSTOM_AABB := AABB(Vector3(-240.0, -20.0, -240.0), Vector3(480.0, 40.0, 480.0))
 
+# Shared compiled wake shader across all 13 vessels (prevents duplicate Metal PSOs at boot)
+static var _shared_wake_shader: Shader = null
+
 # Configurable ribbon shape parameters
 var _base_half_width: float = 5.75
 var _max_half_width: float = 15.0
@@ -599,8 +602,9 @@ func _ensure_mesh_ready() -> void:
 
 	_foam_tex = WorldBuilderUtils.load_tex("ocean_foam.png")
 
-	_shader = Shader.new()
-	_shader.code = """
+	if _shared_wake_shader == null:
+		var sh := Shader.new()
+		sh.code = """
 shader_type spatial;
 render_mode unshaded, cull_disabled, depth_draw_never, blend_mix;
 
@@ -736,6 +740,8 @@ void fragment() {
 	ALPHA = clamp(combined_alpha * edge_fade * v_alpha * night_alpha_mul * (1.0 - total_haze * 0.52), 0.0, 0.90);
 }
 """
+		_shared_wake_shader = sh
+	_shader = _shared_wake_shader
 	_mat = ShaderMaterial.new()
 	_mat.shader = _shader
 	_mat.render_priority = 1

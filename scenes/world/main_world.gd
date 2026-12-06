@@ -1068,6 +1068,7 @@ func start_cinematic_intro(source: String = "title") -> bool:
 		return false
 
 	GameState.cinematic_playing = true
+	_update_storm_spindrift(0.0)
 	GameState.release_mouse_capture()
 	_stop_exercise_silently(false)
 	if _missile_sim != null and is_instance_valid(_missile_sim):
@@ -6200,9 +6201,10 @@ func _update_storm_spindrift(delta: float) -> void:
 	var is_ext_uav := InteriorManager != null and InteriorManager.is_external_uav_pilot_view_active()
 	var is_in_interior := InteriorManager != null and InteriorManager.is_inside_interior and not is_ext_uav
 	var is_title_open := GameState != null and GameState.title_screen_open
+	var is_cinematic := GameState != null and GameState.cinematic_playing
 	var vp := get_viewport()
 	var cam: Camera3D = vp.get_camera_3d() if vp != null else null
-	if is_title_open or is_in_interior or cam == null or GameState == null or OceanPhysics == null:
+	if is_title_open or is_cinematic or is_in_interior or cam == null or GameState == null or OceanPhysics == null:
 		_storm_spindrift.emitting = false
 		_storm_spindrift.visible = false
 		_spindrift_fade_timer = 0.0
@@ -6218,6 +6220,20 @@ func _update_storm_spindrift(delta: float) -> void:
 
 	var island_t := OceanPhysics.get_normalized_island_t(cam_pos.x, cam_pos.z)
 	var outside_island_core := island_t > 0.896
+	var min_shore_t := island_t
+	if outside_island_core:
+		for i in range(OceanPhysics.SAT_ISLAND_COUNT):
+			var sm: Vector4 = OceanPhysics.SAT_ISLAND_MASKS[i]
+			if sm.z <= 0.001 or sm.w <= 0.001:
+				continue
+			var ex := (cam_pos.x - sm.x) / sm.z
+			var ez := (cam_pos.z - sm.y) / sm.w
+			var el := sqrt(ex * ex + ez * ez)
+			if el < min_shore_t:
+				min_shore_t = el
+			if el <= 0.88:
+				outside_island_core = false
+				break
 	var low_over_sea := cam_pos.y < 42.0
 	var heavy_sea := (GameState.wave_height >= 2.2) or (GameState.storm_factor >= 0.45)
 	var active := low_over_sea and outside_island_core and heavy_sea
@@ -6250,7 +6266,7 @@ func _update_storm_spindrift(delta: float) -> void:
 		var wave_sev := clampf((GameState.wave_height - 2.2) / (6.65 - 2.2), 0.0, 1.0)
 		var storm_sev := clampf((GameState.storm_factor - 0.45) / 0.55, 0.0, 1.0)
 		var severity := maxf(wave_sev, storm_sev * 0.85)
-		var open_sea_boost := lerpf(0.45, 1.0, smoothstep(0.90, 1.38, island_t))
+		var open_sea_boost := lerpf(0.45, 1.0, smoothstep(0.90, 1.38, min_shore_t))
 		var alt_fade := 1.0 - smoothstep(24.0, 42.0, cam_pos.y)
 		_storm_spindrift.amount_ratio = clampf(lerpf(0.28, 1.0, severity) * open_sea_boost, 0.20, 1.0)
 

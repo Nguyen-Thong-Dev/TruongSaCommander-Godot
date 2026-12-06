@@ -746,11 +746,12 @@ def _gen_ocean_normal_fft(size: int = 1024) -> np.ndarray:
     max_div = float(np.max(np.abs(ddx) + np.abs(ddy)))
     lam_chop = 0.44 / max(max_div, 1e-6)
 
-    # Wind-axis wave steepening: crests lean subtly downwind for realistic slope skewness
+    # Wind-axis wave steepening: pull-advection (+lam_chop*disp) sharpens Tessendorf crests;
+    # downwind skew (-skew_px*h*w) leans crests subtly forward for realistic slope skewness
     skew_px = 1.65
     yy, xx = np.meshgrid(np.arange(size, dtype=np.float32), np.arange(size, dtype=np.float32), indexing="ij")
-    adv_x = xx - lam_chop * disp_x - skew_px * h_grav_unit * float(wx)
-    adv_y = yy - lam_chop * disp_y - skew_px * h_grav_unit * float(wy)
+    adv_x = xx + lam_chop * disp_x - skew_px * h_grav_unit * float(wx)
+    adv_y = yy + lam_chop * disp_y - skew_px * h_grav_unit * float(wy)
     h_sharp = _periodic_bicubic_sample(h_base, adv_x, adv_y)
 
     # Add crisp secondary parasitic capillary ripples concentrated on wave crests/fronts
