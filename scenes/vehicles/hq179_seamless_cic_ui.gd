@@ -240,9 +240,7 @@ func open_fire_panel() -> void:
 
 	_enter_cic_hud_suppression()
 	if GameState != null:
-		GameState.modal_open = true
-		if GameState.has_method("release_mouse_capture"):
-			GameState.release_mouse_capture()
+		GameState.push_modal("hq179_cic")
 
 	_refresh_layout()
 	_sync_fire_panel_readout()
@@ -277,7 +275,7 @@ func close_all() -> void:
 	set_process_unhandled_key_input(false)
 
 	if GameState != null:
-		GameState.modal_open = false
+		GameState.pop_modal("hq179_cic")
 
 	_restore_hud_after_cic()
 	if was_live:
@@ -739,9 +737,10 @@ func _refresh_layout() -> void:
 	# Row 3: Live Cam Toggle + [Xem Boong VLS Trực Tiếp] + [Đóng CIC]
 	if _btn_live_cam_toggle != null and _btn_watch_deck != null and _btn_close_cic != null:
 		var cam_h := 36.0 if is_ultra_short else 42.0
-		var close_w := clampf(inner_w * 0.19, 86.0, 118.0)
-		var watch_w := clampf(inner_w * 0.36, 122.0, 214.0)
-		var tog_w := maxf(108.0, inner_w - watch_w - close_w - 12.0)
+		var row3_narrow := inner_w < 330.0
+		var close_w := clampf(inner_w * 0.24, 66.0, 82.0) if row3_narrow else clampf(inner_w * 0.19, 86.0, 118.0)
+		var watch_w := clampf(inner_w * 0.38, 96.0, 120.0) if row3_narrow else clampf(inner_w * 0.36, 122.0, 214.0)
+		var tog_w := maxf(84.0 if row3_narrow else 108.0, inner_w - watch_w - close_w - 12.0)
 		_btn_live_cam_toggle.custom_minimum_size = Vector2(tog_w, cam_h)
 		_btn_watch_deck.custom_minimum_size = Vector2(watch_w, cam_h)
 		_btn_close_cic.custom_minimum_size = Vector2(close_w, cam_h)
@@ -751,8 +750,9 @@ func _refresh_layout() -> void:
 		_btn_live_cam_toggle.add_theme_constant_override("icon_max_width", ico_w)
 		_btn_watch_deck.add_theme_constant_override("icon_max_width", ico_w)
 		_btn_close_cic.add_theme_constant_override("icon_max_width", ico_w)
-		_btn_watch_deck.text = "Xem Boong VLS" if is_ultra_narrow else "Xem Boong VLS Trực Tiếp"
-		_update_live_cam_toggle_visual(is_compact)
+		_btn_close_cic.text = "Đóng" if row3_narrow else "Đóng CIC"
+		_btn_watch_deck.text = "Xem VLS" if row3_narrow else ("Xem Boong VLS" if is_ultra_narrow else "Xem Boong VLS Trực Tiếp")
+		_update_live_cam_toggle_visual(is_compact, row3_narrow)
 
 	# 2. Layer-1 CICLiveCamBar (mathematically 0px overlap between Badge & Top-Right Buttons!)
 	var bar_h := 38.0 if is_ultra_short else 44.0
@@ -810,10 +810,12 @@ func _refresh_layout() -> void:
 			_sync_fire_panel_readout()
 
 
-func _update_live_cam_toggle_visual(is_compact: bool) -> void:
+func _update_live_cam_toggle_visual(is_compact: bool, is_row3_narrow: bool = false) -> void:
 	if _btn_live_cam_toggle == null:
 		return
-	if is_compact:
+	if is_row3_narrow:
+		_btn_live_cam_toggle.text = "Cam: BẬT" if _live_cam_enabled else "Cam: TẮT"
+	elif is_compact:
 		_btn_live_cam_toggle.text = "Live Cam: BẬT" if _live_cam_enabled else "Live Cam: TẮT"
 	else:
 		_btn_live_cam_toggle.text = "Live Cam Ống Phóng & Bám Đuôi: BẬT" if _live_cam_enabled else "Live Cam Ống Phóng & Bám Đuôi: TẮT"
@@ -828,7 +830,8 @@ func _update_live_cam_toggle_visual(is_compact: bool) -> void:
 
 func _on_toggle_live_cam_pref() -> void:
 	_live_cam_enabled = not _live_cam_enabled
-	_update_live_cam_toggle_visual(_last_compact_mode >= 1)
+	var row3_narrow := _panel_card != null and (_panel_card.size.x - 26.0) < 330.0
+	_update_live_cam_toggle_visual(_last_compact_mode >= 1, row3_narrow)
 
 
 func _on_watch_deck_pressed() -> void:
@@ -922,9 +925,7 @@ func _enter_live_cam(angle_idx: int = 0, preserve_ship_chase: bool = false) -> v
 
 	_enter_cic_hud_suppression()
 	if GameState != null:
-		GameState.modal_open = true
-		if GameState.has_method("release_mouse_capture"):
-			GameState.release_mouse_capture()
+		GameState.push_modal("hq179_cic")
 
 	_refresh_layout()
 
@@ -1242,5 +1243,5 @@ func _teardown_active_state_silent() -> void:
 		_obs_cam.current = false
 	visible = false
 	if GameState != null:
-		GameState.modal_open = false
+		GameState.pop_modal("hq179_cic")
 	_restore_hud_after_cic()

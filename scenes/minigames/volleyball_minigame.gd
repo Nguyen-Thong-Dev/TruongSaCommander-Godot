@@ -227,7 +227,6 @@ var _saved_avatar_visible: bool = false
 var _saved_avatar_rot: Vector3 = Vector3.ZERO
 var _saved_player_body_shadow: int = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 var _saved_player_prop: String = "none"
-var _saved_modal_open: bool = false
 var _player_rig: Dictionary = {}
 var _player_avatar_root: Node3D = null
 
@@ -437,9 +436,8 @@ func start_minigame(player: Node3D, context: Dictionary = {}) -> void:
 	if not was_already_active:
 		_player = player
 		_living_ai = _resolve_living_ai(context)
-		_saved_modal_open = GameState.modal_open if GameState != null else false
 		if GameState != null:
-			GameState.modal_open = true
+			GameState.minigame_active = true
 			GameState.release_mouse_capture()
 		var vp := get_viewport()
 		if vp != null:
@@ -541,7 +539,7 @@ func trigger_timing_action() -> String:
 func _input(event: InputEvent) -> void:
 	if not _active:
 		return
-	if GameState != null and (GameState.title_screen_open or GameState.tablet_open):
+	if GameState != null and (GameState.title_screen_open or GameState.tablet_open or GameState.cinematic_playing):
 		return
 	if event is InputEventKey:
 		var ke := event as InputEventKey
@@ -1369,6 +1367,10 @@ func _cleanup_active_session(restore_camera: bool) -> void:
 	_trail_active = false
 	_hide_trail()
 
+	for ap: AudioStreamPlayer in [_sfx_hit_player, _sfx_whistle_player, _sfx_crowd_player]:
+		if ap != null and is_instance_valid(ap):
+			ap.stop()
+
 	if _broadcast_cam != null and is_instance_valid(_broadcast_cam):
 		_broadcast_cam.current = false
 	if _match_stage_root != null and is_instance_valid(_match_stage_root):
@@ -1380,7 +1382,8 @@ func _cleanup_active_session(restore_camera: bool) -> void:
 		_timing_overlay.ripple_timer = 0.0
 
 	if GameState != null:
-		GameState.modal_open = _saved_modal_open
+		GameState.minigame_active = false
+		GameState.release_mouse_capture()
 
 	_restore_living_ai_volleyball()
 	_restore_player()

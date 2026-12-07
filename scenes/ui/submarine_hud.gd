@@ -37,7 +37,7 @@ class SubSonarPPI extends Control:
 		var c := size * 0.5
 		if r < 14.0:
 			return
-		var range_m := 2600.0
+		var range_m := 3000.0
 		var sc := r / range_m
 
 		draw_circle(c, r, Color(0.01, 0.08, 0.11, 0.88))
@@ -50,20 +50,32 @@ class SubSonarPPI extends Control:
 		var sw := Vector2(cos(sweep_ang), sin(sweep_ang)) * r
 		draw_line(c, c + sw, Color(0.32, 1.0, 0.74, 0.90), 2.0, true)
 
-		# Live Contacts: Truong Sa Island, DK1/15, Blue Whale, Abyssal Wreck, HQ-561 & CSB 8002
+		# Live Contacts: Truong Sa Island, DK1/15, Oil & Gas Complex, Blue Whale, Abyssal Wreck, HQ-179, HQ-561, CSB 8002 & PSV-09
 		var snap := IslandCommandManager.get_fleet_snapshot() if IslandCommandManager != null else {}
+		var hq179_v: Variant = snap.get("hq179_pos", Vector2(433.0, 65.0))
+		var hq179_pos: Vector2 = hq179_v as Vector2 if hq179_v is Vector2 else Vector2(433.0, 65.0)
 		var csb_pos_v: Variant = snap.get("csb8002_pos", Vector2(236.5, 58.0))
 		var csb_pos: Vector2 = csb_pos_v as Vector2 if csb_pos_v is Vector2 else Vector2(236.5, 58.0)
 		var hq561_v: Variant = snap.get("hq561_pos", Vector2(-66.0, 760.0))
 		var hq561_pos: Vector2 = hq561_v as Vector2 if hq561_v is Vector2 else Vector2(-66.0, 760.0)
+		var psv_pos := Vector2(391.5, 72.0)
+		var tree := get_tree()
+		if tree != null:
+			var psv_node := tree.get_first_node_in_group("psv_supply_vessel") as Node3D
+			if psv_node != null and is_instance_valid(psv_node):
+				psv_pos = Vector2(psv_node.global_position.x, psv_node.global_position.z)
 		var whale_p: Vector2 = Vector2(GameState.whale_world_pos.x, GameState.whale_world_pos.z) if GameState != null else Vector2(650.0, 420.0)
 		var contacts := [
 			{"p": Vector2(0.0, -240.0), "col": Color(0.32, 0.96, 0.52), "rad": 4.0, "lbl": "TS"},
 			{"p": Vector2(1555.0, 1315.0), "col": Color(1.0, 0.84, 0.24), "rad": 3.4, "lbl": "DK1"},
+			{"p": Vector2(220.0, 2620.0), "col": Color(1.0, 0.62, 0.20), "rad": 3.6, "lbl": "ĐẠI HÙNG-TS"},
+			{"p": Vector2(550.0, 2710.0), "col": Color(1.0, 0.80, 0.30), "rad": 3.2, "lbl": "FSO Trường Sa-01"},
 			{"p": whale_p, "col": Color(0.45, 0.88, 1.0), "rad": 3.0, "lbl": ""},
 			{"p": Vector2(2260.0, -2500.0), "col": Color(0.95, 0.44, 0.95), "rad": 3.4, "lbl": "250m"},
+			{"p": hq179_pos, "col": Color(0.42, 0.96, 0.56), "rad": 3.8, "lbl": "HQ-179"},
 			{"p": hq561_pos, "col": Color(1.0, 0.78, 0.42), "rad": 3.2, "lbl": "571"},
 			{"p": csb_pos, "col": Color(1.0, 0.56, 0.22), "rad": 3.6, "lbl": "8002"},
+			{"p": psv_pos, "col": Color(0.98, 0.84, 0.44), "rad": 3.0, "lbl": "PSV-09"},
 		]
 		var font := ThemeDB.fallback_font
 		for ct in contacts:
@@ -74,12 +86,13 @@ class SubSonarPPI extends Control:
 				draw_circle(pt, float(ct["rad"]), ct["col"])
 				var lbl := str(ct.get("lbl", ""))
 				if not lbl.is_empty():
-					if lbl == "8002" or lbl == "571":
+					if lbl == "8002" or lbl == "571" or lbl == "HQ-179" or lbl == "PSV-09":
 						draw_arc(pt, float(ct["rad"]) + 1.6, 0.0, TAU, 16, Color(1.0, 0.92, 0.78, 0.82), 1.0, true)
 					if font != null:
-						var lx := clampf(pt.x + 4.5 if pt.x <= c.x + 12.0 else pt.x - 32.0, 8.0, size.x - 36.0)
-						var ly := clampf(pt.y + 4.0, 14.0, size.y - 8.0)
-						draw_string(font, Vector2(lx, ly), lbl, HORIZONTAL_ALIGNMENT_LEFT, 36.0, 11, ct["col"])
+						var max_lbl_w := minf(76.0, maxf(36.0, size.x - 16.0))
+						var lx := clampf(pt.x + 4.5 if pt.x <= c.x + 8.0 else pt.x - max_lbl_w * 0.65, 6.0, maxf(6.0, size.x - max_lbl_w - 4.0))
+						var ly := clampf(pt.y + 4.0, 12.0, size.y - 6.0)
+						draw_string(font, Vector2(lx, ly), lbl, HORIZONTAL_ALIGNMENT_LEFT, max_lbl_w, 10, ct["col"])
 
 		# Own-ship heading vector & center dot
 		var h_rad := deg_to_rad(sub_heading_deg)

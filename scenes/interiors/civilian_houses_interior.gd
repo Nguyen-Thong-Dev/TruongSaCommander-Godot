@@ -828,7 +828,7 @@ func _build_civilian_house(prof: Dictionary) -> void:
 	# Only 2 elder-family houses (house 3 Chu Hai & house 5 Anh Tuan) get a compact, tasteful wall-mounted light-wood ancestral shelf!
 	if bool(prof.get("elder_shelf", false)):
 		_build_elder_wall_shelf(
-			Vector3((-hw + 0.16) * m, 2.15, -2.95),
+			Vector3((-hw + 0.01) * m, 2.15, -2.95),
 			liv_win_rot,
 			m_wood_l, m_porcelain, m_bloom_yel, m_veg, m_gold
 		)

@@ -651,6 +651,9 @@ func _exit_tree() -> void:
 	_cached_psv = null
 	_player_ref = null
 	_ship_boat = null
+	if _ka27_heli != null and is_instance_valid(_ka27_heli):
+		if _ka27_heli.has_signal("asw_contact_engaged") and _ka27_heli.is_connected("asw_contact_engaged", _on_ka27_asw_contact_engaged):
+			_ka27_heli.disconnect("asw_contact_engaged", _on_ka27_asw_contact_engaged)
 	_ka27_heli = null
 
 
@@ -2184,6 +2187,22 @@ func _spawn_ka27_helicopter() -> void:
 		_ka27_heli.call("setup", self, _helideck_pad_local, _hangar_stow_local)
 	elif _ka27_heli.has_method("bind_to_ship"):
 		_ka27_heli.call("bind_to_ship", self)
+	if _ka27_heli.has_signal("asw_contact_engaged") and not _ka27_heli.is_connected("asw_contact_engaged", _on_ka27_asw_contact_engaged):
+		_ka27_heli.connect("asw_contact_engaged", _on_ka27_asw_contact_engaged)
+
+
+func _on_ka27_asw_contact_engaged(hit_pos: Vector3) -> void:
+	var ex_dir: Node = _resolve_exercise_dir()
+	var ex_hit: bool = false
+	if ex_dir != null and ex_dir.has_method("is_exercise_active") and bool(ex_dir.call("is_exercise_active")):
+		if ex_dir.has_method("register_shot_fired"):
+			ex_dir.call("register_shot_fired", "Ka-27PL AT-1M", "HQ-179 Đinh Tiên Hoàng")
+		if ex_dir.has_method("register_weapon_hit"):
+			ex_hit = bool(ex_dir.call("register_weapon_hit", hit_pos, 48.0, 100.0, "Ka-27PL AT-1M", "HQ-179 Đinh Tiên Hoàng"))
+		elif ex_dir.has_method("report_weapon_impact"):
+			ex_hit = bool(ex_dir.call("report_weapon_impact", hit_pos, 48.0, 100.0, "Ka-27PL AT-1M"))
+	if not ex_hit:
+		_apply_non_exercise_sea_hit(hit_pos, 48.0, "Ka-27PL AT-1M", "")
 
 
 func _init_telemetry_dict() -> void:
@@ -2802,16 +2821,17 @@ func is_binoculars_active() -> bool:
 
 func set_binoculars_view(active: bool, target_fov: float = 0.0) -> void:
 	if active:
+		var had_drag: bool = _mouse_dragging
+		_mouse_dragging = false
+		if had_drag or Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+			if GameState != null and GameState.has_method("release_mouse_capture"):
+				GameState.release_mouse_capture()
 		if not _binoculars_active:
 			_binoculars_active = true
 			_is_sprinting_now = false
 			_bino_saved_cam_mode = _cam_mode
 			var bcam: Camera3D = get_binoculars_camera()
 			_bino_saved_fov = bcam.fov if bcam != null else BRIDGE_CAM_BASE_FOV
-			if _mouse_dragging:
-				_mouse_dragging = false
-				if GameState != null and GameState.has_method("release_mouse_capture"):
-					GameState.release_mouse_capture()
 			_pinch_touches.clear()
 			_pinch_prev_dist = 0.0
 			if _cam_mode == CamMode.EXTERIOR_ORBIT and _bridge_cam != null and is_instance_valid(_bridge_cam):
@@ -2828,6 +2848,7 @@ func set_binoculars_view(active: bool, target_fov: float = 0.0) -> void:
 			if bcam2 != null and is_instance_valid(bcam2):
 				bcam2.fov = target_fov
 	else:
+		_mouse_dragging = false
 		if not _binoculars_active:
 			return
 		_binoculars_active = false
@@ -3262,6 +3283,8 @@ func start_gps_autopilot(dest_xz: Vector2, label: String = "") -> void:
 
 
 func command_goto_world_xz(target_xz: Vector2, speed_frac: float = 0.85) -> void:
+	if _is_controlled:
+		return
 	var from_xz := Vector2(global_position.x, global_position.z)
 	var clamped_dst: Vector2 = target_xz
 	if OceanPhysics != null and OceanPhysics.has_method("clamp_marine_destination"):
@@ -4203,6 +4226,8 @@ func _unhandled_input(event: InputEvent) -> void:
 				_orbit_dist = clampf(_orbit_dist + 8.0, 46.0, 230.0)
 	elif event is InputEventMouseMotion and (_mouse_dragging or Input.mouse_mode == Input.MOUSE_MODE_CAPTURED):
 		var mm := event as InputEventMouseMotion
+		if mm.device == InputEvent.DEVICE_ID_EMULATION:
+			return
 		_apply_camera_look_delta(mm.relative)
 	elif event is InputEventKey and event.pressed and not event.echo:
 		var kc: Key = (event as InputEventKey).keycode

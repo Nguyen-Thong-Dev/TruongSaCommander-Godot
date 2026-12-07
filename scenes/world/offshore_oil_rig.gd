@@ -195,10 +195,12 @@ class OilRigInteractStation extends Node3D:
 		if om != null:
 			if bool(om.get("blowout_alert_active")) and om.has_method("resolve_blowout_alert"):
 				om.call("resolve_blowout_alert", true)
-				return "[BOP ĐẠI HÙNG-TS] Thủ Trưởng đã đóng chốt Van Chống Phun Trào BOP thủ công - dập tắt sự cố quá áp giếng an toàn! (+3 Uy tín · +2 Quân Dân)"
+				return "[BOP ĐẠI HÙNG-TS] Thủ Trưởng đã đóng chốt Van Chống Phun Trào BOP thủ công - dập tắt sự cố quá áp giếng an toàn! (+5 Uy tín · +4 Quân Dân)"
 			if om.has_method("perform_bop_maintenance"):
-				om.call("perform_bop_maintenance")
-				return "[BOP ĐẠI HÙNG-TS] Hoàn tất kiểm tra áp suất & bảo dưỡng cụm Van Chống Phun Trào (BOP) cho cả 6 giếng khai thác! (+4 Uy tín)"
+				var awarded := bool(om.call("perform_bop_maintenance"))
+				if awarded:
+					return "[BOP ĐẠI HÙNG-TS] Hoàn tất kiểm tra áp suất & bảo dưỡng cụm Van Chống Phun Trào (BOP) cho cả 6 giếng khai thác! (+4 Uy tín)"
+				return "[BOP ĐẠI HÙNG-TS] Đã kiểm tra định kỳ cụm Van Chống Phun Trào BOP — toàn bộ 6 giếng đạt trạng thái an toàn 100%."
 		var am := get_node_or_null("/root/AudioManager")
 		if am != null and am.has_method("play_oil_valve_click"):
 			am.call("play_oil_valve_click")

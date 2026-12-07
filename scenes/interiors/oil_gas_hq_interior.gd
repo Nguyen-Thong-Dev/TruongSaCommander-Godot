@@ -1451,8 +1451,8 @@ func _render_scada_wall() -> void:
 	_draw_text_5x7(_scada_img, badge_txt, 352, 11, 1, badge_col)
 
 	var clock_s := "08:00"
-	if _game_state != null and is_instance_valid(_game_state) and _game_state.has_method("get_clock_string"):
-		clock_s = str(_game_state.call("get_clock_string"))
+	if _game_state != null and is_instance_valid(_game_state) and _game_state.has_method("get_time_string"):
+		clock_s = str(_game_state.call("get_time_string"))
 	_draw_text_5x7(_scada_img, clock_s, 444, 11, 1, c_cyan)
 
 	# 6-Well Live Telemetry Rows & Output Bars

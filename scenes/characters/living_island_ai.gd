@@ -1188,6 +1188,9 @@ func stage_family_for_home_activity(mode: String) -> Array:
 
 func restore_family_after_home_activity() -> void:
 	var hr := GameState.time_of_day if GameState != null else 8.0
+	if _compute_schedule_int_key(hr) != _last_sched_int_key or absf(hr - _last_time_hours) > 0.75:
+		apply_schedule_for_hour(hr, true)
+		return
 	var lib_door := _get_door_return_pos("library_hall")
 	var sch_door := _get_door_return_pos("school")
 	var cli_door := _get_door_return_pos("medical_clinic")
@@ -1281,17 +1284,18 @@ func _resolve_goal_for_npc(
 
 	# 0. KILO 636 HQ-182 HA NOI SUBMARINE CREW — 5 Dedicated Crew Staffing All 5 Compartments 24/7!
 	if grp == "sub_crew":
+		var sub_door := _get_door_return_pos("submarine_interior")
 		match id:
 			"sub_1":
-				return _indoor("submarine_interior", "torpedo_bay", "inspect_cargo", "patrol_talk", "clipboard", "wrench", Vector3(68.0, 2.52, -26.0))
+				return _indoor("submarine_interior", "torpedo_bay", "inspect_cargo", "patrol_talk", "clipboard", "wrench", sub_door)
 			"sub_2":
-				return _indoor("submarine_interior", "sub_cic_helm", "type_console", "sit_talk", "none", "none", Vector3(68.0, 2.52, -26.0))
+				return _indoor("submarine_interior", "sub_cic_helm", "type_console", "sit_talk", "none", "none", sub_door)
 			"sub_3":
-				return _indoor("submarine_interior", "sub_cic_sonar", "type_console", "sit_talk", "none", "clipboard", Vector3(68.0, 2.52, -26.0))
+				return _indoor("submarine_interior", "sub_cic_sonar", "type_console", "sit_talk", "none", "clipboard", sub_door)
 			"sub_4":
-				return _indoor("submarine_interior", "sub_galley_cook", "cook_stir_2hand", "cook_stir_2hand", "cooking_pan", "cooking_pan", Vector3(68.0, 2.52, -26.0))
+				return _indoor("submarine_interior", "sub_galley_cook", "cook_stir_2hand", "cook_stir_2hand", "cooking_pan", "cooking_pan", sub_door)
 			_:
-				return _indoor("submarine_interior", "sub_reactor_watch", "inspect_cargo", "patrol_talk", "clipboard", "wrench", Vector3(68.0, 2.52, -26.0))
+				return _indoor("submarine_interior", "sub_reactor_watch", "inspect_cargo", "patrol_talk", "clipboard", "wrench", sub_door)
 
 	# 0b. AIRFIELD MAIN GATE SECURITY GUARDS — 24/7 Armed Guards at (16.8 & 31.2, 2.52, -252.6) facing South!
 	if grp == "airfield_guard":

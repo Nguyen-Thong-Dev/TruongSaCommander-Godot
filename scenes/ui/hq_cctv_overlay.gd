@@ -277,6 +277,8 @@ func _make_btn(label_text: String, style: StyleBox, text_col: Color = Color(0.94
 	var b := Button.new()
 	b.focus_mode = Control.FOCUS_NONE
 	b.text = label_text
+	b.clip_text = true
+	b.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	b.add_theme_font_size_override("font_size", 12)
 	b.add_theme_color_override("font_color", text_col)
 	b.add_theme_color_override("font_hover_color", Color.WHITE)
@@ -430,7 +432,7 @@ func _build_ui() -> void:
 	_lbl_osd.text = "PTZ YAW +0 | PITCH +0 | ZOOM x1 | MÀU THỰC"
 	_osd_badge.add_child(_lbl_osd)
 
-	# Right Tactical Control Rail (no ScrollContainer / TouchScrollGuard wrapping PTZ buttons -> zero touch-up latch!)
+	# Right Tactical Control Rail (plain ScrollContainer without TouchScrollGuard so >=36px PTZ buttons scroll on ultra-short screens with zero hold-latch!)
 	_rail_panel = PanelContainer.new()
 	_rail_panel.name = "CCTVTacticalRail"
 	_rail_panel.custom_minimum_size = Vector2(210.0, 0.0)
@@ -438,12 +440,21 @@ func _build_ui() -> void:
 	_rail_panel.add_theme_stylebox_override("panel", _style_bar)
 	_middle_row.add_child(_rail_panel)
 
+	var rail_scroll := ScrollContainer.new()
+	rail_scroll.name = "CCTVRailScroll"
+	rail_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	rail_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	rail_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	rail_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+	rail_scroll.scroll_deadzone = 18
+	_rail_panel.add_child(rail_scroll)
+
 	_rail_vbox = VBoxContainer.new()
 	_rail_vbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_rail_vbox.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_rail_vbox.alignment = BoxContainer.ALIGNMENT_CENTER
 	_rail_vbox.add_theme_constant_override("separation", 4)
-	_rail_panel.add_child(_rail_vbox)
+	rail_scroll.add_child(_rail_vbox)
 
 	# PTZ Section
 	_lbl_ptz_hdr = Label.new()
@@ -552,6 +563,14 @@ func _build_ui() -> void:
 	_btn_mode_nvg.pressed.connect(_set_nvg_mode.bind(true))
 	_mode_row.add_child(_btn_mode_nvg)
 
+	# Allow vertical touch-drag scrolling through rail buttons on ultra-short viewports (812x375)
+	for rail_btn: Button in [_btn_ptz_up, _btn_ptz_left, _btn_ptz_reset, _btn_ptz_right, _btn_ptz_down, _btn_mode_color, _btn_mode_nvg]:
+		if rail_btn != null:
+			rail_btn.mouse_filter = Control.MOUSE_FILTER_PASS
+	for zb_p: Button in _zoom_btns:
+		if zb_p != null:
+			zb_p.mouse_filter = Control.MOUSE_FILTER_PASS
+
 	# ------------------------------------------------------------------
 	# 3. BOTTOM 8-CHANNEL SWITCHER STRIP (CAM-01..08)
 	# ------------------------------------------------------------------
@@ -618,8 +637,7 @@ func open_cctv(hq_room: Node) -> void:
 				hud.call("close_modal")
 
 	if GameState != null:
-		GameState.release_mouse_capture()
-		GameState.modal_open = true
+		GameState.push_modal("hq_cctv")
 
 	is_open = true
 	visible = true
@@ -663,14 +681,8 @@ func _restore_room_and_modal_state() -> void:
 		_video_rect.texture = null
 	_hq_room = null
 
-	var keep_modal := false
-	var tree := get_tree()
-	if tree != null:
-		var hud := tree.get_first_node_in_group("exploration_hud")
-		if hud != null and is_instance_valid(hud) and hud.has_method("is_modal_open"):
-			keep_modal = bool(hud.call("is_modal_open"))
-	if GameState != null and not keep_modal:
-		GameState.modal_open = false
+	if GameState != null:
+		GameState.pop_modal("hq_cctv")
 
 
 func _process(delta: float) -> void:
@@ -726,13 +738,11 @@ func _unhandled_key_input(event: InputEvent) -> void:
 	if not (event is InputEventKey):
 		return
 	var kev := event as InputEventKey
-	if not kev.pressed:
+	if not kev.pressed or kev.echo:
 		return
 	if kev.keycode == KEY_ESCAPE:
 		close_cctv()
 		get_viewport().set_input_as_handled()
-		return
-	if kev.echo:
 		return
 	match kev.keycode:
 		KEY_1, KEY_2, KEY_3, KEY_4, KEY_5, KEY_6, KEY_7, KEY_8:
@@ -956,6 +966,19 @@ func _apply_layout() -> void:
 	var ultra_h := safe_h < 330.0
 	var narrow_w := safe_w < 740.0
 
+	if _style_bar != null:
+		var bar_v := 3.0 if ultra_h else 5.0
+		var bar_h := 6.0 if narrow_w else 10.0
+		_style_bar.content_margin_left = bar_h
+		_style_bar.content_margin_right = bar_h
+		_style_bar.content_margin_top = bar_v
+		_style_bar.content_margin_bottom = bar_v
+	var btn_pad_h := 4.0 if narrow_w else 8.0
+	for sb in [_style_btn, _style_btn_active, _style_btn_nvg_active, _style_btn_danger, _style_btn_pressed]:
+		if sb != null:
+			sb.content_margin_left = btn_pad_h
+			sb.content_margin_right = btn_pad_h
+
 	if _main_vbox != null:
 		_main_vbox.add_theme_constant_override("separation", 3 if ultra_h else (4 if compact_h else 6))
 	if _lbl_cam_title != null:
@@ -963,7 +986,7 @@ func _apply_layout() -> void:
 	if _lbl_telemetry != null:
 		_lbl_telemetry.add_theme_font_size_override("font_size", 11 if narrow_w else 12)
 	if _btn_close != null:
-		_btn_close.custom_minimum_size = Vector2(96.0 if narrow_w else 114.0, 32.0 if ultra_h else (38.0 if compact_h else 44.0))
+		_btn_close.custom_minimum_size = Vector2(96.0 if narrow_w else 114.0, 36.0 if ultra_h else (38.0 if compact_h else 44.0))
 		_btn_close.add_theme_font_size_override("font_size", 11 if narrow_w else 12)
 
 	var rail_w := 208.0 if narrow_w else 232.0
@@ -974,8 +997,8 @@ func _apply_layout() -> void:
 	if _ptz_grid != null:
 		_ptz_grid.add_theme_constant_override("v_separation", 2 if ultra_h else (3 if compact_h else 4))
 
-	var ptz_h := 26.0 if ultra_h else (34.0 if compact_h else 42.0)
-	var aux_h := 26.0 if ultra_h else (32.0 if compact_h else 40.0)
+	var ptz_h := 36.0 if ultra_h else (38.0 if compact_h else 42.0)
+	var aux_h := 36.0 if ultra_h else (38.0 if compact_h else 40.0)
 	var btn_fs := 10 if ultra_h else (11 if compact_h or narrow_w else 12)
 	var hdr_fs := 9 if ultra_h else (10 if compact_h else 11)
 	for hdr in [_lbl_ptz_hdr, _lbl_zoom_hdr, _lbl_mode_hdr]:
@@ -989,12 +1012,15 @@ func _apply_layout() -> void:
 		if zb != null:
 			zb.custom_minimum_size = Vector2(0.0, aux_h)
 			zb.add_theme_font_size_override("font_size", btn_fs)
+	if _btn_mode_nvg != null:
+		_btn_mode_nvg.text = "NVG" if narrow_w else "Hồng Ngoại NVG"
+		_btn_mode_nvg.size_flags_stretch_ratio = 1.0 if narrow_w else 1.48
 	for mb in [_btn_mode_color, _btn_mode_nvg]:
 		if mb != null:
 			mb.custom_minimum_size = Vector2(0.0, aux_h)
 			mb.add_theme_font_size_override("font_size", 10 if (narrow_w or ultra_h) else 11)
 
-	var ch_h := 32.0 if ultra_h else (38.0 if compact_h else 46.0)
+	var ch_h := 36.0 if ultra_h else (38.0 if compact_h else 46.0)
 	var ch_fs := 10 if ultra_h else (11 if narrow_w else 12)
 	for cb: Button in _channel_btns:
 		if cb != null:

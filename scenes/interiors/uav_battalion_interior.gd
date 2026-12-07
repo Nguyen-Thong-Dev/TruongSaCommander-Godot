@@ -167,7 +167,7 @@ func _ready() -> void:
 
 func _exit_tree() -> void:
 	_live_feed_paused = false
-	close_fullscreen_uav()
+	close_fullscreen_uav(true)
 	if _vp_size_connected:
 		var vp := get_viewport()
 		if vp != null and vp.size_changed.is_connected(_apply_fs_safe_area):
@@ -191,6 +191,8 @@ func _exit_tree() -> void:
 
 func _input(event: InputEvent) -> void:
 	if not _fs_open or _fs_open_cooldown > 0.0:
+		return
+	if _game_state != null and (bool(_game_state.get("title_screen_open")) or bool(_game_state.get("tablet_open")) or bool(_game_state.get("cinematic_playing"))):
 		return
 	if event is InputEventKey:
 		var ke := event as InputEventKey
@@ -316,7 +318,7 @@ func trigger_room_interact(action_id: String) -> Dictionary:
 	}
 	match action_id:
 		"exit_to_island":
-			close_fullscreen_uav()
+			close_fullscreen_uav(true)
 			res["toast"] = "Bước ra khỏi %s, trở lại Sân Bay Trường Sa." % _building_name
 			res["portal_target"] = "exit_to_island"
 		"uav_live_fullscreen":
@@ -325,7 +327,7 @@ func trigger_room_interact(action_id: String) -> Dictionary:
 			else:
 				_open_fullscreen_uav()
 		"pilot_uav_01":
-			close_fullscreen_uav()
+			close_fullscreen_uav(true)
 			var seat_local := Vector3(4.07, 0.535, -1.63)
 			var seat_yaw: float = -0.48
 			var stand_local := Vector3(3.15, 0.08, -1.00)
@@ -372,7 +374,7 @@ func _normalize_variant_id(raw_id: String) -> String:
 
 func _clear_previous_room() -> void:
 	_live_feed_paused = false
-	close_fullscreen_uav()
+	close_fullscreen_uav(true)
 	_activity_slots.clear()
 	_interactables.clear()
 	_local_mats.clear()
@@ -1002,7 +1004,7 @@ func _build_fullscreen_uav_overlay() -> void:
 	btn_close.add_theme_stylebox_override("normal", st_close)
 	btn_close.add_theme_stylebox_override("hover", st_close)
 	btn_close.add_theme_stylebox_override("pressed", st_close)
-	btn_close.pressed.connect(close_fullscreen_uav)
+	btn_close.pressed.connect(func() -> void: close_fullscreen_uav(false))
 	top_bar.add_child(btn_close)
 
 	# Center Video Frame: Live SubViewport Texture + Military Green EO/IR Reticle Overlay
@@ -1096,6 +1098,8 @@ func _apply_fs_safe_area() -> void:
 func _open_fullscreen_uav() -> void:
 	if _fs_layer == null or not is_instance_valid(_fs_layer):
 		return
+	if _game_state != null and (bool(_game_state.get("title_screen_open")) or bool(_game_state.get("tablet_open")) or bool(_game_state.get("cinematic_playing"))):
+		return
 	_fs_open = true
 	_fs_open_cooldown = 0.16
 	_apply_fs_safe_area()
@@ -1103,15 +1107,18 @@ func _open_fullscreen_uav() -> void:
 		_fs_tex_rect.texture = _uav_live_vp.get_texture()
 	_fs_layer.visible = true
 	if _game_state != null:
-		_game_state.set("modal_open", true)
-		if _game_state.has_method("release_mouse_capture"):
-			_game_state.call("release_mouse_capture")
+		if _game_state.has_method("push_modal"):
+			_game_state.call("push_modal", "uav_fs")
+		else:
+			_game_state.set("modal_open", true)
+			if _game_state.has_method("release_mouse_capture"):
+				_game_state.call("release_mouse_capture")
 	if AudioManager != null and AudioManager.has_method("play_ui_click"):
 		AudioManager.call("play_ui_click")
 	_sync_uav_live_feed(true)
 
 
-func close_fullscreen_uav() -> void:
+func close_fullscreen_uav(silent: bool = false) -> void:
 	if not _fs_open:
 		return
 	_fs_open = false
@@ -1119,8 +1126,11 @@ func close_fullscreen_uav() -> void:
 	if _fs_layer != null and is_instance_valid(_fs_layer):
 		_fs_layer.visible = false
 	if _game_state != null:
-		_game_state.set("modal_open", false)
-	if AudioManager != null and AudioManager.has_method("play_ui_click"):
+		if _game_state.has_method("pop_modal"):
+			_game_state.call("pop_modal", "uav_fs")
+		else:
+			_game_state.set("modal_open", false)
+	if not silent and AudioManager != null and AudioManager.has_method("play_ui_click"):
 		AudioManager.call("play_ui_click")
 
 

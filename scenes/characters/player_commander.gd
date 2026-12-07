@@ -19,6 +19,7 @@ const OUTFIT_SPECS: Array[Dictionary] = [
 		"face_style": "male_medium",
 		"skin_tone": "medium",
 		"uniform_style": "ceremonial_white",
+		"rank_code": "trung_ta",
 		"gear": "officer_k08",
 		"shirt": Color(0.96, 0.97, 0.99),
 		"trousers": Color(0.08, 0.14, 0.26),
@@ -37,6 +38,7 @@ const OUTFIT_SPECS: Array[Dictionary] = [
 		"face_style": "male_medium",
 		"skin_tone": "medium",
 		"uniform_style": "navy_k82",
+		"rank_code": "trung_ta",
 		"gear": "none",
 		"shirt": Color(0.14, 0.24, 0.38),
 		"trousers": Color(0.08, 0.14, 0.26),
@@ -55,6 +57,7 @@ const OUTFIT_SPECS: Array[Dictionary] = [
 		"face_style": "male_tanned",
 		"skin_tone": "tanned",
 		"uniform_style": "marine_camo",
+		"rank_code": "trung_ta",
 		"gear": "marine_rig",
 		"shirt": Color(0.24, 0.36, 0.20),
 		"trousers": Color(0.20, 0.30, 0.17),
@@ -93,6 +96,8 @@ const SWIM_SPRINT_SPEED: float = 4.0
 const SWIM_ENTER_DEPTH: float = 1.05
 const SWIM_EXIT_DEPTH: float = 0.80
 const SWIM_FLOAT_OFFSET: float = 1.28
+const FLOOR_COYOTE_GRACE_SEC: float = 0.25
+const DECK_PROTECT_MIN_Y: float = 1.55
 
 const STAMINA_SPRINT_START_MIN: float = 12.0
 const STAMINA_SPRINT_RECOVER_MIN: float = 18.0
@@ -134,6 +139,8 @@ var suppress_weather_hotkey_g: bool = false
 var _is_active: bool = true
 var _is_swimming: bool = false
 var _pending_overboard_swim: bool = false
+var _floor_coyote_timer: float = 0.0
+var _deck_ray_query: PhysicsRayQueryParameters3D = null
 var _swim_ripple_mesh: MeshInstance3D = null
 var _swim_ripple_quad: QuadMesh = null
 var _swim_ripple_shader: Shader = null
@@ -198,6 +205,9 @@ func _ready() -> void:
 	# Keep TPP camera SpringArm strictly on Layer 1 (World) so walking near NPCs never jitters the camera!
 	if _spring_arm != null:
 		_spring_arm.collision_mask = 1
+	_deck_ray_query = PhysicsRayQueryParameters3D.new()
+	_deck_ray_query.collision_mask = 1
+	_deck_ray_query.hit_from_inside = false
 	_build_swim_ripple_ring()
 	_build_water_splash_audio()
 	if _nav_obstacle == null:
@@ -253,6 +263,7 @@ func _exit_tree() -> void:
 		_splash_sfx_player.stream = null
 	_splash_sfx_player = null
 	_wav_water_splash = null
+	_deck_ray_query = null
 
 
 func _build_swim_ripple_ring() -> void:
@@ -468,6 +479,26 @@ func _play_water_splash_if_swimming() -> void:
 
 func prepare_overboard_swim() -> void:
 	_pending_overboard_swim = true
+	_floor_coyote_timer = 0.0
+
+
+func _has_solid_deck_below() -> bool:
+	if is_on_floor() and global_position.y >= 1.50:
+		return true
+	if global_position.y >= DECK_PROTECT_MIN_Y:
+		if _floor_coyote_timer > 0.0:
+			return true
+		if _deck_ray_query != null:
+			var w3d := get_world_3d()
+			if w3d != null:
+				var space := w3d.direct_space_state
+				if space != null:
+					_deck_ray_query.from = Vector3(global_position.x, global_position.y + 0.35, global_position.z)
+					_deck_ray_query.to = Vector3(global_position.x, global_position.y - 2.40, global_position.z)
+					var hit := space.intersect_ray(_deck_ray_query)
+					if not hit.is_empty() and (hit["position"] as Vector3).y >= 1.45:
+						return true
+	return false
 
 
 func is_swimming() -> bool:
@@ -484,6 +515,7 @@ func _set_swimming(active: bool) -> void:
 		if active and OceanPhysics != null:
 			_update_swim_ripple_ring(0.0, OceanPhysics.sample_wave_height(global_position.x, global_position.z), 0.0)
 	if active:
+		_floor_coyote_timer = 0.0
 		if _binoculars_active:
 			set_binoculars_view(false)
 		_emote_anim = ""
@@ -494,6 +526,9 @@ func _set_swimming(active: bool) -> void:
 	else:
 		if _camera_pivot != null:
 			_camera_pivot.position.y = _base_cam_pivot_y
+			_camera_pivot.rotation.x = _pitch_rad
+		if _camera != null and _spring_arm != null and _spring_arm.spring_length <= 0.001:
+			_camera.position = Vector3.ZERO
 	swimming_changed.emit(active)
 
 
@@ -539,7 +574,7 @@ func apply_outfit_by_id(outfit_id: String) -> void:
 
 
 func trigger_salute() -> void:
-	if not _is_active or is_sitting_chill or is_in_family_scene or _binoculars_active:
+	if not _is_active or _is_swimming or is_sitting_chill or is_in_family_scene or _binoculars_active:
 		return
 	_emote_anim = "salute"
 	_emote_timer = 1.9
@@ -565,6 +600,7 @@ func enter_sit_chill(
 ) -> void:
 	if _binoculars_active:
 		set_binoculars_view(false)
+	_set_swimming(false)
 	is_sitting_chill = true
 	_sit_anim = anim_name if not anim_name.is_empty() else "sit_chair"
 	_sit_prop = prop_name if not prop_name.is_empty() else "none"
@@ -644,6 +680,7 @@ func enter_family_scene(
 ) -> void:
 	if _binoculars_active:
 		set_binoculars_view(false)
+	_set_swimming(false)
 	if is_sitting_chill:
 		is_sitting_chill = false
 	if not is_in_family_scene:
@@ -836,6 +873,11 @@ func is_binoculars_active() -> bool:
 
 func set_binoculars_view(active: bool, target_fov: float = 0.0) -> void:
 	if active:
+		var had_rmb := _rmb_looking
+		_rmb_looking = false
+		if had_rmb or Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+			if GameState != null:
+				GameState.release_mouse_capture()
 		if not _binoculars_active:
 			_bino_saved_tpp = is_third_person
 			_bino_saved_avatar_visible = (_avatar_root.visible if _avatar_root != null else false)
@@ -845,22 +887,18 @@ func set_binoculars_view(active: bool, target_fov: float = 0.0) -> void:
 			_touch_sprint_active = false
 			_is_sprinting_now = false
 			_jump_requested = false
-			if _rmb_looking:
-				_rmb_looking = false
-				if GameState != null:
-					GameState.release_mouse_capture()
 			is_third_person = false
 			if _avatar_root != null:
 				_avatar_root.visible = false
 			if _spring_arm != null:
 				_spring_arm.spring_length = 0.0
 			if _camera != null:
-				_camera.position.x = 0.0
-				_camera.position.y = 0.0
+				_camera.position = Vector3.ZERO
 		_bino_target_fov = target_fov
 		if target_fov > 1.0 and _camera != null:
 			_camera.fov = target_fov
 	else:
+		_rmb_looking = false
 		if not _binoculars_active:
 			return
 		_binoculars_active = false
@@ -871,6 +909,8 @@ func set_binoculars_view(active: bool, target_fov: float = 0.0) -> void:
 			_avatar_root.visible = _bino_saved_avatar_visible or is_third_person or is_sitting_chill or is_in_family_scene
 		if _spring_arm != null:
 			_spring_arm.spring_length = _desired_spring_length()
+			if _spring_arm.spring_length <= 0.001 and _camera != null:
+				_camera.position = Vector3.ZERO
 		if _camera != null:
 			_camera.fov = _bino_saved_fov if _bino_saved_fov > 1.0 else _get_base_camera_fov()
 
@@ -1072,6 +1112,11 @@ func _physics_process(delta: float) -> void:
 		return
 
 	var in_interior := InteriorManager != null and InteriorManager.is_inside_interior
+	if not _is_swimming:
+		if is_on_floor() and global_position.y >= 1.50:
+			_floor_coyote_timer = FLOOR_COYOTE_GRACE_SEC
+		else:
+			_floor_coyote_timer = maxf(0.0, _floor_coyote_timer - delta)
 	var blocked := GameState.is_gameplay_input_blocked()
 	if blocked:
 		_is_sprinting_now = false
@@ -1088,8 +1133,8 @@ func _physics_process(delta: float) -> void:
 		if not in_interior and not is_inside_ship_hull and OceanPhysics != null:
 			var b_wave_y := OceanPhysics.sample_wave_height(global_position.x, global_position.z)
 			var b_submerge := b_wave_y - global_position.y
-			var b_on_solid_pier := is_on_floor() and global_position.y >= 2.50
-			if not _is_swimming and not b_on_solid_pier and not is_on_floor():
+			var b_on_solid_deck := _has_solid_deck_below()
+			if not _is_swimming and not b_on_solid_deck and not is_on_floor():
 				if b_submerge >= SWIM_EXIT_DEPTH or (b_submerge >= 0.0 and OceanPhysics.sample_seabed_depth(global_position.x, global_position.z) >= 1.5):
 					_set_swimming(true)
 			if _is_swimming:
@@ -1103,6 +1148,9 @@ func _physics_process(delta: float) -> void:
 					_camera_pivot.position.y = lerpf(_camera_pivot.position.y, want_pivot_y, clampf(delta * 12.0, 0.0, 1.0))
 				_clamp_swim_tpp_camera(b_wave_y)
 				_update_swim_ripple_ring(delta, b_wave_y, 0.0)
+				if is_third_person and not _rig.is_empty():
+					_anim_phase += delta * 2.2
+					HumanoidRigHelper.apply_pose(_rig, "swim_tread", _anim_phase, 1.0, clampf(delta * 14.0, 0.0, 1.0), 0.0, 0.0, 0.0, 0.0, 0.46, delta)
 				if _nav_obstacle != null:
 					_nav_obstacle.velocity = Vector3.ZERO
 				return
@@ -1124,7 +1172,8 @@ func _physics_process(delta: float) -> void:
 		wave_y = OceanPhysics.sample_wave_height(global_position.x, global_position.z)
 		submerge_depth = wave_y - global_position.y
 		var on_solid_pier := is_on_floor() and global_position.y >= 2.50
-		if not _is_swimming and not on_solid_pier and submerge_depth >= SWIM_ENTER_DEPTH:
+		var on_solid_deck := _has_solid_deck_below()
+		if not _is_swimming and not on_solid_deck and submerge_depth >= SWIM_ENTER_DEPTH:
 			_set_swimming(true)
 			velocity.y = maxf(velocity.y * 0.35, -2.4)
 		elif _is_swimming and (on_solid_pier or (is_on_floor() and submerge_depth < SWIM_EXIT_DEPTH)):
@@ -1258,9 +1307,13 @@ func _physics_process(delta: float) -> void:
 		_update_swim_ripple_ring(delta, wave_y, horiz_spd)
 		_step_dist_accum = 0.0
 	else:
-		if _camera != null and (_camera.position.x != 0.0 or _camera.position.y != 0.0):
-			_camera.position.x = 0.0
-			_camera.position.y = 0.0
+		if _camera != null:
+			if _spring_arm != null and _spring_arm.spring_length <= 0.001:
+				if _camera.position != Vector3.ZERO:
+					_camera.position = Vector3.ZERO
+			elif _camera.position.x != 0.0 or _camera.position.y != 0.0:
+				_camera.position.x = 0.0
+				_camera.position.y = 0.0
 		if _camera_pivot != null and absf(_camera_pivot.position.y - _base_cam_pivot_y) > 0.002:
 			_camera_pivot.position.y = lerpf(_camera_pivot.position.y, _base_cam_pivot_y, clampf(delta * 10.0, 0.0, 1.0))
 		# Footstep cadence audio (grass / concrete / wood)
@@ -1343,17 +1396,32 @@ func _process(_delta: float) -> void:
 func _clamp_swim_tpp_camera(wave_y: float) -> void:
 	if _camera == null or not is_instance_valid(_camera):
 		return
-	if not _is_swimming or not is_third_person:
-		if _camera.position.x != 0.0 or _camera.position.y != 0.0:
-			_camera.position.x = 0.0
-			_camera.position.y = 0.0
+	var zero_arm := (_spring_arm == null or _spring_arm.spring_length <= 0.001)
+	if zero_arm:
+		if _camera.position != Vector3.ZERO:
+			_camera.position = Vector3.ZERO
+	elif _camera.position.x != 0.0 or _camera.position.y != 0.0:
+		_camera.position.x = 0.0
+		_camera.position.y = 0.0
+	if _camera_pivot == null or not is_instance_valid(_camera_pivot):
 		return
-	_camera.position.x = 0.0
-	_camera.position.y = 0.0
+	if not _is_swimming or not is_third_person:
+		_camera_pivot.rotation.x = _pitch_rad
+		return
 	var min_cam_y := wave_y + 0.28
-	var cur_gp := _camera.global_position
-	if cur_gp.y < min_cam_y:
-		_camera.global_position = Vector3(cur_gp.x, min_cam_y, cur_gp.z)
+	var min_pivot_local_y := (min_cam_y + 0.06) - global_position.y
+	if _camera_pivot.position.y < min_pivot_local_y:
+		_camera_pivot.position.y = min_pivot_local_y
+	var arm_len := _spring_arm.get_hit_length() if _spring_arm != null else 0.0
+	if arm_len <= 0.05 and _spring_arm != null:
+		arm_len = _spring_arm.spring_length
+	if arm_len > 0.05:
+		var pivot_world_y := global_position.y + _camera_pivot.position.y
+		var max_sin := clampf((pivot_world_y - min_cam_y) / arm_len, -0.95, 0.95)
+		var max_pitch := asin(max_sin)
+		_camera_pivot.rotation.x = minf(_pitch_rad, max_pitch)
+	else:
+		_camera_pivot.rotation.x = _pitch_rad
 
 
 func _detect_footstep_surface() -> String:

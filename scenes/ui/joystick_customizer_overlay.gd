@@ -97,7 +97,7 @@ func _ready() -> void:
 
 func _exit_tree() -> void:
 	if _is_open and GameState != null:
-		GameState.modal_open = _prev_modal_open
+		GameState.pop_modal("joystick_customizer")
 		_is_open = false
 	var vp := get_viewport()
 	if vp != null and vp.size_changed.is_connected(_apply_safe_area):
@@ -305,7 +305,7 @@ func _build_ui() -> void:
 func open_customizer() -> void:
 	if not _is_open and GameState != null:
 		_prev_modal_open = GameState.modal_open
-		GameState.modal_open = true
+		GameState.push_modal("joystick_customizer")
 	_is_open = true
 	_dragging_mouse = false
 	_drag_touch_idx = -1
@@ -325,7 +325,7 @@ func close_customizer() -> void:
 	_drag_touch_idx = -1
 	visible = false
 	if GameState != null:
-		GameState.modal_open = _prev_modal_open
+		GameState.pop_modal("joystick_customizer")
 	GameState.save_settings()
 	customizer_closed.emit()
 

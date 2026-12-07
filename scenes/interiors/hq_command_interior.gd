@@ -926,7 +926,8 @@ func _setup_lighting_and_environment() -> void:
 				continue
 			InteriorVisualUtils.add_box(self, Vector3(cx, ROOM_H - 0.05, cz), Vector3(2.20, 0.06, 0.88), _m_mahogany, false, false)
 			InteriorVisualUtils.add_box(self, Vector3(cx, ROOM_H - 0.07, cz), Vector3(2.00, 0.04, 0.70), _m_led_white, false, false)
-	InteriorVisualUtils.add_ceiling_fixture(self, Vector3(0.0, ROOM_H, -0.35), Color(0.96, 0.98, 1.0), 0.64, 2.8)
+	# Centered cleanly inside the North-center coffer bay (X[-3.86..+3.86], Z[-3.86..-0.14]) with zero beam clipping!
+	InteriorVisualUtils.add_ceiling_fixture(self, Vector3(0.0, ROOM_H, -2.0), Color(0.96, 0.98, 1.0), 0.64, 2.8)
 
 
 func _build_room_shell() -> void:

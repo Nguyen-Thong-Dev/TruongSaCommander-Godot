@@ -15,6 +15,8 @@ signal save_completed(ok: bool, reason: String)
 signal load_completed(ok: bool)
 
 const SAVE_PATH: String = "user://truongsa_save.json"
+const SAVE_TMP_PATH: String = "user://truongsa_save.json.tmp"
+const SAVE_BAK_PATH: String = "user://truongsa_save.json.bak"
 const SAVE_SCHEMA_VERSION: int = 8
 const KAMAZ_SPAWN_POS := Vector3(225.65, 2.60, -214.20)
 const KAMAZ_SPAWN_YAW: float = -PI * 0.5
@@ -178,25 +180,38 @@ func set_gameplay_started(started: bool) -> void:
 
 
 func has_save_file() -> bool:
-	return FileAccess.file_exists(SAVE_PATH)
+	return FileAccess.file_exists(SAVE_PATH) or FileAccess.file_exists(SAVE_BAK_PATH)
 
 
 func delete_save() -> void:
-	if FileAccess.file_exists(SAVE_PATH):
-		DirAccess.remove_absolute(ProjectSettings.globalize_path(SAVE_PATH))
+	for p: String in [SAVE_PATH, SAVE_BAK_PATH, SAVE_TMP_PATH]:
+		if FileAccess.file_exists(p):
+			DirAccess.remove_absolute(ProjectSettings.globalize_path(p))
+
+
+func _read_valid_save_dict() -> Dictionary:
+	for p: String in [SAVE_PATH, SAVE_BAK_PATH]:
+		if not FileAccess.file_exists(p):
+			continue
+		var f := FileAccess.open(p, FileAccess.READ)
+		if f == null:
+			continue
+		var txt := f.get_as_text()
+		f.close()
+		var parsed: Variant = JSON.parse_string(txt)
+		if parsed is Dictionary and not (parsed as Dictionary).is_empty():
+			if p == SAVE_BAK_PATH:
+				push_warning("[SaveManager] Primary save unreadable; loaded backup save (%s)." % SAVE_BAK_PATH)
+			return parsed as Dictionary
+	return {}
 
 
 func get_save_summary() -> String:
 	if not has_save_file():
 		return ""
-	var f := FileAccess.open(SAVE_PATH, FileAccess.READ)
-	if f == null:
+	var d := _read_valid_save_dict()
+	if d.is_empty():
 		return ""
-	var parsed: Variant = JSON.parse_string(f.get_as_text())
-	f.close()
-	if not (parsed is Dictionary):
-		return ""
-	var d := parsed as Dictionary
 	var day := int(d.get("day_count", 1))
 	var tod := float(d.get("time_of_day", 6.75))
 	var hh := int(floorf(tod)) % 24
@@ -209,7 +224,7 @@ func get_save_summary() -> String:
 		var dids: Variant = (life_v as Dictionary).get("unlocked_diary_ids")
 		if dids is Array:
 			diary_cnt = (dids as Array).size()
-	var diary_total := IslandLifeEvents.get_total_diary_count() if (IslandLifeEvents != null and IslandLifeEvents.has_method("get_total_diary_count")) else 32
+	var diary_total := IslandLifeEvents.get_total_diary_count() if (IslandLifeEvents != null and IslandLifeEvents.has_method("get_total_diary_count")) else 35
 	return "Ngày %d · %02d:%02d · Uy tín %d · Quân dân %d · %d/%d Nhật ký" % [day, hh, mm, p, m, diary_cnt, diary_total]
 
 
@@ -241,6 +256,23 @@ func save_game(reason: String = "manual") -> bool:
 			active_vehicle_id = "hq179"
 			p_pos = Vector3(416.5, 3.05, 65.0)
 			p_yaw = -PI * 0.5
+		elif InteriorManager.current_building_id == "submarine_interior":
+			var sub_at_pier := false
+			if is_instance_valid(_ssn189):
+				if _ssn189.has_method("is_near_berth_surface"):
+					sub_at_pier = bool(_ssn189.call("is_near_berth_surface", 28.0, 1.5, 0.8))
+				else:
+					var sub_d := Vector2(_ssn189.global_position.x - 68.0, _ssn189.global_position.z - 16.5).length()
+					sub_at_pier = (sub_d < 28.0 and float(_ssn189.get("_current_depth")) < 1.5 and absf(float(_ssn189.get("_speed_mps"))) < 0.8)
+			if is_instance_valid(_ssn189) and not sub_at_pier:
+				active_vehicle_id = "submarine_interior_at_sea"
+				p_pos = Vector3(58.0, 3.05, 2.2)
+				p_yaw = PI
+			else:
+				p_pos = InteriorManager.saved_exterior_pos
+				p_yaw = InteriorManager.saved_exterior_yaw
+				if not is_finite(p_pos.x) or not is_finite(p_pos.y) or not is_finite(p_pos.z) or p_pos.y < -50.0:
+					p_pos = _resolve_safe_exterior_pos(p_pos)
 		else:
 			p_pos = InteriorManager.saved_exterior_pos
 			p_yaw = InteriorManager.saved_exterior_yaw
@@ -265,7 +297,8 @@ func save_game(reason: String = "manual") -> bool:
 		p_pos = _resolve_safe_exterior_pos(hq_boat_pos)
 		p_yaw = -PI * 0.5
 	elif is_instance_valid(_csb8002) and _csb8002.has_method("is_player_controlling") and bool(_csb8002.call("is_player_controlling")):
-		# Never save player mid-ocean or inside CSB 8002 hull — land cleanly on Finger Pier 3!
+		# Save safe Finger Pier 3 fallback + active_vehicle = "csb8002" so load restores player aboard CSB 8002!
+		active_vehicle_id = "csb8002"
 		p_pos = Vector3(224.8, 2.95, 56.2)
 		p_yaw = -PI * 0.5
 	elif is_instance_valid(_csb_rhib_cano) and (
@@ -277,9 +310,11 @@ func save_game(reason: String = "manual") -> bool:
 		p_pos = _resolve_safe_exterior_pos(rhib_pos)
 		p_yaw = -PI * 0.5
 	elif is_instance_valid(_ssn189) and _ssn189.has_method("is_player_controlling") and bool(_ssn189.call("is_player_controlling")):
+		active_vehicle_id = "ssn189"
 		p_pos = Vector3(58.0, 3.05, 2.2)
 		p_yaw = PI
 	elif is_instance_valid(_cq_boat) and _cq_boat.has_method("is_player_controlling") and bool(_cq_boat.call("is_player_controlling")):
+		active_vehicle_id = "cq01"
 		p_pos = Vector3(106.0, 3.05, -7.5)
 		p_yaw = PI
 	elif is_instance_valid(_helicopter) and _helicopter.has_method("is_player_controlling") and bool(_helicopter.call("is_player_controlling")):
@@ -502,12 +537,44 @@ func save_game(reason: String = "manual") -> bool:
 		"life_events": IslandLifeEvents.export_save_dict() if IslandLifeEvents != null else {},
 	}
 
-	var f := FileAccess.open(SAVE_PATH, FileAccess.WRITE)
+	var f := FileAccess.open(SAVE_TMP_PATH, FileAccess.WRITE)
 	if f == null:
 		save_completed.emit(false, reason)
 		return false
 	f.store_string(JSON.stringify(data, "\t"))
+	f.flush()
 	f.close()
+
+	var abs_tmp := ProjectSettings.globalize_path(SAVE_TMP_PATH)
+	var abs_dst := ProjectSettings.globalize_path(SAVE_PATH)
+	var abs_bak := ProjectSettings.globalize_path(SAVE_BAK_PATH)
+
+	# Preserve last known valid save in .bak before atomic swap
+	if FileAccess.file_exists(SAVE_PATH):
+		var prev_f := FileAccess.open(SAVE_PATH, FileAccess.READ)
+		if prev_f != null:
+			var prev_txt := prev_f.get_as_text()
+			prev_f.close()
+			if JSON.parse_string(prev_txt) is Dictionary:
+				var bak_f := FileAccess.open(SAVE_BAK_PATH, FileAccess.WRITE)
+				if bak_f != null:
+					bak_f.store_string(prev_txt)
+					bak_f.flush()
+					bak_f.close()
+
+	var rename_err := DirAccess.rename_absolute(abs_tmp, abs_dst)
+	if rename_err != OK:
+		if FileAccess.file_exists(SAVE_PATH):
+			DirAccess.remove_absolute(abs_dst)
+			rename_err = DirAccess.rename_absolute(abs_tmp, abs_dst)
+		if rename_err != OK:
+			if FileAccess.file_exists(SAVE_TMP_PATH):
+				DirAccess.remove_absolute(abs_tmp)
+			if not FileAccess.file_exists(SAVE_PATH) and FileAccess.file_exists(SAVE_BAK_PATH):
+				DirAccess.copy_absolute(abs_bak, abs_dst)
+			save_completed.emit(false, reason)
+			return false
+
 	GameState.save_settings()
 	save_completed.emit(true, reason)
 	return true
@@ -517,16 +584,14 @@ func load_game() -> bool:
 	if not has_save_file():
 		load_completed.emit(false)
 		return false
-	var f := FileAccess.open(SAVE_PATH, FileAccess.READ)
-	if f == null:
+	if InteriorManager != null and InteriorManager.is_transitioning:
+		push_warning("[SaveManager] Aborting load_game(): InteriorManager is currently transitioning.")
 		load_completed.emit(false)
 		return false
-	var parsed: Variant = JSON.parse_string(f.get_as_text())
-	f.close()
-	if not (parsed is Dictionary):
+	var d := _read_valid_save_dict()
+	if d.is_empty():
 		load_completed.emit(false)
 		return false
-	var d := parsed as Dictionary
 	var had_settings_file := FileAccess.file_exists(GameState.SETTINGS_PATH)
 	last_loaded_active_vehicle = str(d.get("active_vehicle", ""))
 
@@ -553,14 +618,24 @@ func load_game() -> bool:
 			if cur_room != null and is_instance_valid(cur_room) and cur_room.has_method("exit_cic_live_cam"):
 				cur_room.call("exit_cic_live_cam")
 		InteriorManager.suppress_next_exit_autosave = true
-		InteriorManager.exit_to_island(true)
+		var exited_ok: bool = InteriorManager.exit_to_island_immediate() and (not InteriorManager.is_inside_interior) and (not InteriorManager.is_transitioning)
 		InteriorManager.suppress_next_exit_autosave = false
+		if not exited_ok:
+			push_warning("[SaveManager] Failed to exit interior cleanly during load_game(); aborting teleport.")
+			load_completed.emit(false)
+			return false
 
-	# 1. Core GameState
+	# 1. Core GameState (reset transient timers, modal stack & legacy-missing collections cleanly!)
+	GameState.active_buff = ""
+	GameState.buff_timer = 0.0
+	GameState.buff_changed.emit("", 0.0)
+	GameState.radar_long_scan_timer = 0.0
+	GameState.time_paused = false
+	GameState.clear_modal_stack()
 	var loaded_cmd_name := str(d.get("commander_name", GameState.COMMANDER_NAME)).strip_edges()
 	GameState.commander_name = loaded_cmd_name if not loaded_cmd_name.is_empty() else GameState.COMMANDER_NAME
 	GameState.set_time_hours(float(d.get("time_of_day", 6.75)))
-	GameState.day_count = int(d.get("day_count", 1))
+	GameState.day_count = maxi(1, int(d.get("day_count", 1)))
 	GameState.set_weather(str(d.get("weather", "calm")), true)
 	GameState.set_stamina(float(d.get("stamina", 95.0)))
 	GameState.prestige = clampf(float(d.get("prestige", 85.0)), 0.0, 100.0)
@@ -572,6 +647,13 @@ func load_game() -> bool:
 	GameState.set_outfit(int(d.get("current_outfit", 0)))
 	if d.get("inventory") is Dictionary:
 		GameState.inventory = (d["inventory"] as Dictionary).duplicate()
+	else:
+		GameState.inventory = {
+			"seafood": 6,
+			"fresh_veg": 8,
+			"mainland_gifts": 5,
+			"med_kits": 3,
+		}
 	var ws_v: Variant = d.get("warehouse_stock")
 	GameState.import_warehouse_stock(ws_v as Dictionary if ws_v is Dictionary else {})
 	GameState.discovered_wonders.clear()
@@ -582,22 +664,30 @@ func load_game() -> bool:
 	if d.get("photo_album") is Array:
 		for p in d["photo_album"]:
 			if p is Dictionary:
-				GameState.photo_album.append(p)
+				GameState.photo_album.append((p as Dictionary).duplicate(true))
 	if d.get("trophies_log") is Array and not (d["trophies_log"] as Array).is_empty():
 		GameState.trophies_log.clear()
 		for tr in d["trophies_log"]:
 			if tr is Dictionary:
-				GameState.trophies_log.append(tr)
+				GameState.trophies_log.append((tr as Dictionary).duplicate(true))
+	else:
+		GameState.trophies_log = GameState._build_default_trophies_log()
 	var gps_v: Variant = d.get("gps")
 	if gps_v is Dictionary:
 		var gd := gps_v as Dictionary
 		if bool(gd.get("active", false)) and gd.get("pos") is Array and (gd["pos"] as Array).size() == 3:
 			var gp: Array = gd["pos"]
-			var gps_lbl := str(gd.get("label", ""))
-			var gps_ico := _sanitize_legacy_icon_id(str(gd.get("icon", "gps")), gps_lbl)
-			GameState.set_gps_pin(gps_lbl, Vector3(float(gp[0]), float(gp[1]), float(gp[2])), gps_ico)
+			var g_vec := Vector3(float(gp[0]), float(gp[1]), float(gp[2]))
+			if g_vec.is_finite():
+				var gps_lbl := str(gd.get("label", ""))
+				var gps_ico := _sanitize_legacy_icon_id(str(gd.get("icon", "gps")), gps_lbl)
+				GameState.set_gps_pin(gps_lbl, g_vec, gps_ico)
+			else:
+				GameState.clear_gps_pin()
 		else:
 			GameState.clear_gps_pin()
+	else:
+		GameState.clear_gps_pin()
 
 	# Only migrate settings from legacy save when standalone user://truongsa_settings.json did NOT exist at load start,
 	# applying all fields in RAM first (no per-step disk writes) and persisting ONCE at the end!
@@ -653,8 +743,10 @@ func load_game() -> bool:
 			var raw_loaded := Vector3(float(pp[0]), float(pp[1]), float(pp[2]))
 			var saved_is_swim := bool(d.get("is_swimming", false))
 			var restore_swim := saved_is_swim and last_loaded_active_vehicle.is_empty() and not _is_trapped_in_dry_core_for_swim(raw_loaded)
-			var pos := _resolve_safe_exterior_pos(raw_loaded, saved_is_swim)
+			var pos := _resolve_safe_exterior_pos(raw_loaded, restore_swim)
 			var yaw := float(d.get("player_yaw", 2.78))
+			if not is_finite(yaw):
+				yaw = 2.78
 			if _player.has_method("teleport_to"):
 				_player.call("teleport_to", pos, yaw)
 			else:
@@ -665,6 +757,13 @@ func load_game() -> bool:
 					_player.call("prepare_overboard_swim")
 				if _player.has_method("is_player_active") and bool(_player.call("is_player_active")) and _player.has_method("_set_swimming"):
 					_player.call("_set_swimming", true)
+		else:
+			var fallback_p := Vector3(118.0, 2.95, -118.5)
+			if _player.has_method("teleport_to"):
+				_player.call("teleport_to", fallback_p, 2.801)
+			else:
+				_player.global_position = fallback_p
+				_player.rotation.y = 2.801
 
 	# 3. CommanderJeep UAZ-469 (always cancel Orderly, validate finite land/pier coords, unfreeze & zero velocities!)
 	if is_instance_valid(_jeep):
@@ -765,41 +864,80 @@ func load_game() -> bool:
 	if vv is Dictionary:
 		var vd := vv as Dictionary
 		if is_instance_valid(_cq_boat):
-			var cd: Dictionary = vd["cq01"] as Dictionary if vd.get("cq01") is Dictionary else {}
-			if _cq_boat.has_method("restore_save_state"):
-				_cq_boat.call("restore_save_state", cd)
-			elif not cd.is_empty():
+			var cd_clean: Dictionary = {}
+			if vd.get("cq01") is Dictionary:
+				var cd := vd["cq01"] as Dictionary
 				var cp: Variant = cd.get("pos")
+				var cpos_ok := false
+				var cpos_vec := Vector3.ZERO
 				if cp is Array and (cp as Array).size() == 3:
-					_cq_boat.global_position = Vector3(float(cp[0]), float(cp[1]), float(cp[2]))
-				_cq_boat.set("_yaw", float(cd.get("yaw", -PI * 0.25)))
+					var cpa := cp as Array
+					if (cpa[0] is float or cpa[0] is int) and (cpa[1] is float or cpa[1] is int) and (cpa[2] is float or cpa[2] is int):
+						cpos_vec = Vector3(float(cpa[0]), float(cpa[1]), float(cpa[2]))
+						cpos_ok = is_finite(cpos_vec.x) and is_finite(cpos_vec.y) and is_finite(cpos_vec.z)
+				var cyaw := float(cd.get("yaw", -PI * 0.25))
+				if not is_finite(cyaw):
+					cyaw = -PI * 0.25
+				if cpos_ok:
+					cd_clean = {
+						"pos": [cpos_vec.x, cpos_vec.y, cpos_vec.z],
+						"yaw": cyaw,
+					}
+			if _cq_boat.has_method("restore_save_state"):
+				_cq_boat.call("restore_save_state", cd_clean)
+			elif not cd_clean.is_empty():
+				var cp_arr: Array = cd_clean["pos"]
+				_cq_boat.global_position = Vector3(float(cp_arr[0]), float(cp_arr[1]), float(cp_arr[2]))
+				var cyaw_v := float(cd_clean["yaw"])
+				_cq_boat.set("_yaw", cyaw_v)
 				_cq_boat.set("_speed_mps", 0.0)
-				_cq_boat.rotation = Vector3(0.0, float(cd.get("yaw", -PI * 0.25)), 0.0)
+				_cq_boat.rotation = Vector3(0.0, cyaw_v, 0.0)
 
-		if is_instance_valid(_ssn189) and vd.get("ssn189") is Dictionary:
-			var sd := vd["ssn189"] as Dictionary
-			var sp: Variant = sd.get("pos")
-			if sp is Array and (sp as Array).size() == 3:
-				_ssn189.global_position = Vector3(float(sp[0]), float(sp[1]), float(sp[2]))
-			_ssn189.set("_yaw", float(sd.get("yaw", PI * 0.5)))
-			_ssn189.set("_current_depth", float(sd.get("depth", 0.0)))
-			_ssn189.set("_target_depth", float(sd.get("target_depth", 0.0)))
-			_ssn189.set("_speed_mps", 0.0)
-			if _ssn189.has_method("clear_interior_walk_and_throttle"):
-				_ssn189.call("clear_interior_walk_and_throttle")
+		if is_instance_valid(_ssn189):
+			if vd.get("ssn189") is Dictionary:
+				var sd := vd["ssn189"] as Dictionary
+				var sp: Variant = sd.get("pos")
+				var spos_vec := Vector3(68.0, 0.0, 16.5)
+				if sp is Array and (sp as Array).size() == 3:
+					var spa := sp as Array
+					if (spa[0] is float or spa[0] is int) and (spa[1] is float or spa[1] is int) and (spa[2] is float or spa[2] is int):
+						var cand_sp := Vector3(float(spa[0]), float(spa[1]), float(spa[2]))
+						if is_finite(cand_sp.x) and is_finite(cand_sp.y) and is_finite(cand_sp.z):
+							spos_vec = cand_sp
+				var syaw := float(sd.get("yaw", PI * 0.5))
+				if not is_finite(syaw):
+					syaw = PI * 0.5
+				var sdepth := float(sd.get("depth", 0.0))
+				if not is_finite(sdepth):
+					sdepth = 0.0
+				sdepth = clampf(sdepth, 0.0, 250.0)
+				var stdepth := float(sd.get("target_depth", sdepth))
+				if not is_finite(stdepth):
+					stdepth = sdepth
+				stdepth = clampf(stdepth, 0.0, 250.0)
+				_ssn189.global_position = spos_vec
+				_ssn189.set("_yaw", syaw)
+				_ssn189.rotation.y = syaw
+				_ssn189.set("_current_depth", sdepth)
+				_ssn189.set("_target_depth", stdepth)
+				_ssn189.set("_speed_mps", 0.0)
+				if _ssn189.has_method("clear_interior_walk_and_throttle"):
+					_ssn189.call("clear_interior_walk_and_throttle")
+				else:
+					_ssn189.set("_is_walking_interior", false)
+				if _ssn189.has_method("restore_autopilot_state"):
+					_ssn189.call("restore_autopilot_state", {
+						"autopilot": bool(sd.get("autopilot", false)),
+						"ap_phase": int(sd.get("ap_phase", 2 if bool(sd.get("autopilot", false)) else 0)),
+						"ap_wp_idx": int(sd.get("ap_wp_idx", 0)),
+						"ap_route_id": str(sd.get("ap_route_id", "patrol")),
+						"ap_mission_label": str(sd.get("ap_label", "Neo Quân Cảng")),
+					})
+				else:
+					_ssn189.set("autopilot_mission", bool(sd.get("autopilot", false)))
+					_ssn189.set("_ap_mission_label", str(sd.get("ap_label", "Neo Quân Cảng")))
 			else:
-				_ssn189.set("_is_walking_interior", false)
-			if _ssn189.has_method("restore_autopilot_state"):
-				_ssn189.call("restore_autopilot_state", {
-					"autopilot": bool(sd.get("autopilot", false)),
-					"ap_phase": int(sd.get("ap_phase", 2 if bool(sd.get("autopilot", false)) else 0)),
-					"ap_wp_idx": int(sd.get("ap_wp_idx", 0)),
-					"ap_route_id": str(sd.get("ap_route_id", "patrol")),
-					"ap_mission_label": str(sd.get("ap_label", "Neo Quân Cảng")),
-				})
-			else:
-				_ssn189.set("autopilot_mission", bool(sd.get("autopilot", false)))
-				_ssn189.set("_ap_mission_label", str(sd.get("ap_label", "Neo Quân Cảng")))
+				_reset_ssn189_to_berth()
 
 		if is_instance_valid(_surface_fleet) and vd.get("surface_fleet") is Dictionary:
 			var sf := vd["surface_fleet"] as Dictionary
@@ -823,6 +961,8 @@ func load_game() -> bool:
 	else:
 		if is_instance_valid(_cq_boat) and _cq_boat.has_method("restore_save_state"):
 			_cq_boat.call("restore_save_state", {})
+		if is_instance_valid(_ssn189):
+			_reset_ssn189_to_berth()
 		if is_instance_valid(_helicopter):
 			if _helicopter.has_method("restore_to_pad"):
 				_helicopter.call("restore_to_pad", 0)
@@ -916,7 +1056,7 @@ func load_game() -> bool:
 			var saved_ord := str(cm.get("active_order", ""))
 			var saved_timer := float(cm.get("active_order_timer", 45.0 if not saved_ord.is_empty() else 0.0))
 			IslandCommandManager._last_urgent_supply_day = int(cm.get("last_urgent_supply_day", -1))
-			IslandCommandManager.restore_garrison_order(saved_ord, saved_timer)
+			IslandCommandManager.restore_garrison_order(saved_ord, saved_timer, true)
 			IslandCommandManager.civic_tasks_changed.emit()
 		else:
 			for t in IslandCommandManager.civic_tasks:
@@ -955,6 +1095,8 @@ func load_game() -> bool:
 				OilGasManager.call("deserialize_state", og_v as Dictionary)
 		elif OilGasManager.has_method("reset_for_new_game"):
 			OilGasManager.call("reset_for_new_game")
+		if IslandLifeEvents != null:
+			IslandLifeEvents._oil_blowout_was_active = bool(OilGasManager.get("blowout_alert_active"))
 
 	var psv_load := _resolve_psv_node()
 	if is_instance_valid(psv_load) and psv_load.has_method("import_save_dict"):
@@ -1035,6 +1177,94 @@ func _resolve_safe_vehicle_restore_y(veh_node: Node3D, x: float, loaded_y: float
 	return maxf(loaded_y, fallback_min_y)
 
 
+func _reset_ssn189_to_berth() -> void:
+	if not is_instance_valid(_ssn189):
+		return
+	if _ssn189.has_method("reset_for_session"):
+		_ssn189.call("reset_for_session")
+		return
+	_ssn189.global_position = Vector3(68.0, 0.0, 16.5)
+	_ssn189.set("_yaw", PI * 0.5)
+	_ssn189.rotation = Vector3(0.0, PI * 0.5, 0.0)
+	_ssn189.set("_current_depth", 0.0)
+	_ssn189.set("_target_depth", 0.0)
+	_ssn189.set("_speed_mps", 0.0)
+	if _ssn189.has_method("clear_interior_walk_and_throttle"):
+		_ssn189.call("clear_interior_walk_and_throttle")
+	else:
+		_ssn189.set("_is_walking_interior", false)
+	if _ssn189.has_method("restore_autopilot_state"):
+		_ssn189.call("restore_autopilot_state", {
+			"autopilot": false,
+			"ap_phase": 0,
+			"ap_wp_idx": 0,
+			"ap_route_id": "patrol",
+			"ap_mission_label": "Neo Quân Cảng",
+		})
+
+
+func _is_on_harbor_pier_strip(wx: float, wz: float, include_pedestrian_only: bool = false) -> bool:
+	# 1. South Naval Causeway [6..22, -112..-9.5] (+ guard booth pad [4..7.2, -17.6..-14])
+	if wx >= 5.5 and wx <= 22.5 and wz >= -112.0 and wz <= -9.5:
+		return true
+	# 2. Main Naval Pier 1 + Extended Naval Spine [10..250, -10..6]
+	if wx >= 9.5 and wx <= 250.5 and wz >= -10.5 and wz <= 6.5:
+		return true
+	# 3. Finger Pier 2 [142..158, 6..100]
+	if wx >= 141.5 and wx <= 158.5 and wz >= 5.5 and wz <= 100.5:
+		return true
+	# 4. Finger Pier 3 [210..226, 6..108]
+	if wx >= 209.5 and wx <= 226.5 and wz >= 5.5 and wz <= 108.5:
+		return true
+	# 5. Zone B Heavy Technical Apron [250..354, -14..14]
+	if wx >= 249.5 and wx <= 354.5 and wz >= -14.5 and wz <= 14.5:
+		return true
+	# 6. SE Breakwater Arm [346..362, 14..118] & South Harbor Entrance Spur [322..362, 110..124]
+	if wx >= 345.5 and wx <= 362.5 and wz >= 13.5 and wz <= 118.5:
+		return true
+	if wx >= 321.5 and wx <= 362.5 and wz >= 109.5 and wz <= 124.5:
+		return true
+	# 7. Flagship Approach Trestle [354..402, -10..4] & Relocated Outer Frigate Pier [402..420, -10..150]
+	if wx >= 353.5 and wx <= 402.5 and wz >= -10.5 and wz <= 4.5:
+		return true
+	if wx >= 401.5 and wx <= 420.5 and wz >= -10.5 and wz <= 150.5:
+		return true
+	# 8. West Mainland Port Causeway Promenade [-31..-17, -112..-47.5], Mainland Quay [-110..-16.9, -48..-32] & Terminal Apron [-74..-38, -56..-48]
+	if wx >= -31.5 and wx <= -16.5 and wz >= -112.0 and wz <= -47.5:
+		return true
+	if wx >= -110.5 and wx <= -16.5 and wz >= -48.5 and wz <= -31.5:
+		return true
+	if wx >= -74.5 and wx <= -37.5 and wz >= -56.5 and wz <= -47.5:
+		return true
+	# 9. SW Fishing Lock Main Quay [-245..-148, -138..-118], North Connector Ramp [-193..-179, -146..-137] & Jetty Spur [-214..-206, -118..-74]
+	if wx >= -245.5 and wx <= -147.5 and wz >= -138.5 and wz <= -117.5:
+		return true
+	if wx >= -193.0 and wx <= -179.0 and wz >= -146.0 and wz <= -137.0:
+		return true
+	if wx >= -214.5 and wx <= -205.5 and wz >= -118.5 and wz <= -73.5:
+		return true
+
+	if include_pedestrian_only:
+		# CQ-01 Boarding Step [101..111, -12.7..-10.0]
+		if wx >= 100.8 and wx <= 111.2 and wz >= -12.8 and wz <= -9.8:
+			return true
+		# Floating Drydock Bridge & Pontoon/Wing-Walls [292..314, 14..96]
+		if wx >= 291.8 and wx <= 314.2 and wz >= 14.0 and wz <= 96.2:
+			return true
+		# SW Fishing Lock Rock Breakwater Arms & Walk Cap (strictly excluding inner dredged basin [-278..-155, -115..-49]!)
+		if wx >= -279.5 and wx <= -244.5 and wz >= -139.5 and wz <= -126.5:
+			return true
+		if wx >= -291.5 and wx <= -278.5 and wz >= -139.5 and wz <= -90.5:
+			return true
+		if wx >= -291.5 and wx <= -278.5 and wz >= -65.5 and wz <= -47.5:
+			return true
+		if wx >= -291.5 and wx <= -141.5 and wz >= -48.5 and wz <= -35.5:
+			return true
+		if wx >= -154.5 and wx <= -141.5 and wz >= -118.5 and wz <= -47.5:
+			return true
+	return false
+
+
 func _is_valid_jeep_pos(pos: Vector3) -> bool:
 	if not pos.is_finite():
 		return false
@@ -1047,22 +1277,8 @@ func _is_valid_jeep_pos(pos: Vector3) -> bool:
 			return true
 	elif absf(pos.x) <= 320.0 and absf(pos.z + 240.0) <= 220.0 and pos.y >= 2.0:
 		return true
-	# Valid Naval Causeway, Main Pier 1, Finger Piers 2/3, Zone B Dockyard & SE Breakwater
-	if pos.x >= 4.0 and pos.x <= 362.5 and pos.z >= -115.0 and pos.z <= 125.0 and pos.y >= 2.2:
-		return true
-	# Valid FlagshipApproachTrestle [354..402, -10..4] & Relocated OuterFrigatePier [402..420, -10..150]
-	if pos.x >= 353.5 and pos.x <= 402.5 and pos.z >= -10.5 and pos.z <= 4.5 and pos.y >= 2.2:
-		return true
-	if pos.x >= 401.5 and pos.x <= 420.5 and pos.z >= -10.5 and pos.z <= 150.5 and pos.y >= 2.2:
-		return true
-	# Valid West Mainland Port Causeway & Quays
-	if pos.x >= -114.0 and pos.x <= -14.0 and pos.z >= -115.0 and pos.z <= -28.0 and pos.y >= 2.2:
-		return true
-	# Valid SW Fishing Lock Promenade & Quays
-	if pos.x >= -295.0 and pos.x <= -135.0 and pos.z >= -155.0 and pos.z <= -115.0 and pos.y >= 2.2:
-		return true
-	# Valid SW Fishing Boat Basin Pier Branch
-	if pos.x >= -225.0 and pos.x <= -185.0 and pos.z >= -115.0 and pos.z <= -68.0 and pos.y >= 2.2:
+	# Exact per-pier / causeway / quay concrete strips (never open harbor water!)
+	if pos.y >= 2.2 and _is_on_harbor_pier_strip(pos.x, pos.z, false):
 		return true
 	return false
 
@@ -1173,19 +1389,14 @@ func _resolve_safe_exterior_pos(raw_pos: Vector3, is_swimming: bool = false) -> 
 	if island_t <= 1.00 and raw_pos.y >= 2.15 and raw_pos.y <= 32.0:
 		return Vector3(raw_pos.x, maxf(raw_pos.y, 2.48), raw_pos.z)
 
-	# 3. Valid harbor piers, Mainland Port, Finger Piers 1-3, Drydock, Zone B Shipyard, Trestle & Outer Frigate Pier HQ-179, or Fishing Lock Quays
+	# 3. Valid exact per-pier / causeway / mole strips (never open harbor water or dredged fishing basin!)
 	# Seamless v7.9.0 migration: player saved on legacy HQ-179 pier/gangway X(362..401.5), Z(4.5..150) relocates cleanly onto new pier exit!
 	if raw_pos.x > 362.0 and raw_pos.x < 401.5 and raw_pos.z > 4.5 and raw_pos.z <= 150.0 and raw_pos.y >= 2.0 and raw_pos.y <= 18.0:
 		return Vector3(416.5, 3.05, 65.0)
-	var on_naval_piers := (raw_pos.x >= -95.0 and raw_pos.x <= 362.5 and raw_pos.z >= -120.0 and raw_pos.z <= 125.0)
-	var on_mainland_quay := (raw_pos.x >= -112.0 and raw_pos.x <= -14.0 and raw_pos.z >= -120.0 and raw_pos.z <= -28.0)
 	var on_express_floating_pier := (raw_pos.x >= -17.1 and raw_pos.x <= -9.3 and raw_pos.z >= -36.7 and raw_pos.z <= -24.8)
-	var on_hq179_trestle := (raw_pos.x >= 353.5 and raw_pos.x <= 402.5 and raw_pos.z >= -10.5 and raw_pos.z <= 4.5)
-	var on_hq179_pier := (raw_pos.x >= 401.5 and raw_pos.x <= 420.5 and raw_pos.z >= -10.5 and raw_pos.z <= 150.5)
-	var on_fishing_quay := (raw_pos.x >= -295.0 and raw_pos.x <= -140.0 and raw_pos.z >= -145.0 and raw_pos.z <= -36.0)
 	if on_express_floating_pier and raw_pos.y >= 1.25 and raw_pos.y <= 18.0:
 		return raw_pos
-	if (on_naval_piers or on_mainland_quay or on_hq179_trestle or on_hq179_pier or on_fishing_quay) and raw_pos.y >= 2.20 and raw_pos.y <= 18.0:
+	if _is_on_harbor_pier_strip(raw_pos.x, raw_pos.z, true) and raw_pos.y >= 2.20 and raw_pos.y <= 18.0:
 		return raw_pos
 
 	# 4. Valid 6 offshore islands (Song Tu Tay, Sinh Ton, Nam Yet, Dao Da Lon, Dao Da Tay, Dao An Bang)

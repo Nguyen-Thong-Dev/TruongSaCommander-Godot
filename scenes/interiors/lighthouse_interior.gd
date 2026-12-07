@@ -968,7 +968,7 @@ func _build_spawn_doors_and_interactables() -> void:
 	)
 
 	# 4. Optional NPC Activity Slot for Lighthouse Keeper on Ground Watch Room
-	_register_slot("lighthouse_keeper_desk", "type_console", Vector3(-2.90, 0.0, 0.35), -PI * 0.5, 0.49)
+	_register_slot("lighthouse_keeper_desk", "type_console", Vector3(-2.92, 0.0, 0.53), PI * 0.5, 0.49)
 
 
 func _register_slot(slot_name: String, activity: String, pos: Vector3, rot_y: float, seat_height: float = 0.0) -> void:

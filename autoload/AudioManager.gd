@@ -168,6 +168,8 @@ var _sub_ref: Node = null
 var _guitar_boost_timer: float = 0.0
 var _last_siren_msec: int = -10000
 var _last_oil_esd_msec: int = -10000
+var _suppress_alert_siren: bool = false
+var _master_limiter_effect: AudioEffectLimiter = null
 var _step_rng := RandomNumberGenerator.new()
 var _amb_rng := RandomNumberGenerator.new()
 var _is_headless: bool = false
@@ -205,13 +207,41 @@ func _ready() -> void:
 	_step_rng.seed = 202607
 	_amb_rng.seed = 300189
 	_is_headless = (DisplayServer.get_name() == "headless")
+	if not _is_headless:
+		_ensure_master_bus_limiter()
 	_build_audio_players()
 	_synthesize_all_streams()
 	_start_ambient_loops()
 	_initialized = true
 
 
+func _ensure_master_bus_limiter() -> void:
+	if AudioServer.get_bus_count() <= 0:
+		return
+	var eff_count := AudioServer.get_bus_effect_count(0)
+	for i in range(eff_count):
+		var eff := AudioServer.get_bus_effect(0, i)
+		if eff is AudioEffectLimiter:
+			_master_limiter_effect = eff as AudioEffectLimiter
+			_master_limiter_effect.ceiling_db = -0.8
+			_master_limiter_effect.threshold_db = -2.0
+			return
+	var limiter := AudioEffectLimiter.new()
+	limiter.ceiling_db = -0.8
+	limiter.threshold_db = -2.0
+	AudioServer.add_bus_effect(0, limiter)
+	_master_limiter_effect = limiter
+
+
 func _exit_tree() -> void:
+	_suppress_alert_siren = false
+	if _master_limiter_effect != null:
+		if AudioServer.get_bus_count() > 0:
+			for i in range(AudioServer.get_bus_effect_count(0) - 1, -1, -1):
+				if AudioServer.get_bus_effect(0, i) == _master_limiter_effect:
+					AudioServer.remove_bus_effect(0, i)
+					break
+		_master_limiter_effect = null
 	_release_all_cinematic_audio(true)
 	_cinematic_duck = 0.0
 	for p in [
@@ -523,7 +553,7 @@ func attach_spatial_sources(jeep: Node, ec225: Node, casa212: Node, cq_boat: Nod
 	if kamaz != null:
 		set_kamaz_ref(kamaz)
 
-	if is_instance_valid(_jeep_ref) and _jeep_audio_3d == null:
+	if is_instance_valid(_jeep_ref) and not is_instance_valid(_jeep_audio_3d):
 		_jeep_audio_3d = AudioStreamPlayer3D.new()
 		_jeep_audio_3d.name = "JeepEngineAudio3D"
 		_jeep_audio_3d.stream = _wav_jeep_engine
@@ -535,7 +565,7 @@ func attach_spatial_sources(jeep: Node, ec225: Node, casa212: Node, cq_boat: Nod
 		if not _is_headless:
 			_jeep_audio_3d.play()
 
-	if is_instance_valid(_heli_ref) and _heli_audio_3d == null:
+	if is_instance_valid(_heli_ref) and not is_instance_valid(_heli_audio_3d):
 		_heli_audio_3d = AudioStreamPlayer3D.new()
 		_heli_audio_3d.name = "EC225RotorAudio3D"
 		_heli_audio_3d.stream = _wav_heli_rotor
@@ -547,7 +577,7 @@ func attach_spatial_sources(jeep: Node, ec225: Node, casa212: Node, cq_boat: Nod
 		if not _is_headless:
 			_heli_audio_3d.play()
 
-	if is_instance_valid(_casa_ref) and _casa_audio_3d == null:
+	if is_instance_valid(_casa_ref) and not is_instance_valid(_casa_audio_3d):
 		var attach_parent: Node = _casa_ref
 		var aircraft_root_v: Variant = _casa_ref.get("_aircraft_root")
 		if aircraft_root_v is Node3D and is_instance_valid(aircraft_root_v):
@@ -563,7 +593,7 @@ func attach_spatial_sources(jeep: Node, ec225: Node, casa212: Node, cq_boat: Nod
 		if not _is_headless:
 			_casa_audio_3d.play()
 
-	if is_instance_valid(_cq_ref) and _cq_audio_3d == null:
+	if is_instance_valid(_cq_ref) and not is_instance_valid(_cq_audio_3d):
 		_cq_audio_3d = AudioStreamPlayer3D.new()
 		_cq_audio_3d.name = "CQ01OutboardAudio3D"
 		_cq_audio_3d.stream = _wav_cq_engine
@@ -614,8 +644,10 @@ func _resolve_indoor_profile(bldg_id: String) -> String:
 	match bldg_id:
 		"submarine_interior":
 			return "sub"
-		"hq_command", "commander_office", "radar_ops", "meteo_station", "mainland_terminal", "air_terminal", "aewc_bunker", "marine_barracks", "uav_ops", "bastion_ops", "s400_ops_nw", "s400_ops_ne", "oil_gas_hq":
+		"hq_command", "commander_office", "radar_ops", "meteo_station", "mainland_terminal", "air_terminal", "aewc_bunker", "marine_barracks", "uav_ops", "bastion_ops", "s400_ops_nw", "s400_ops_ne", "oil_gas_hq", "hq179_interior", "lighthouse_tower", "logistics_warehouse":
 			return "ops"
+		"medical_clinic", "school", "library_hall":
+			return "civic"
 		"town_cafe", "seafood_house":
 			return "cafe"
 		"uav_barracks":
@@ -631,7 +663,7 @@ func _apply_indoor_tone_stream(profile: String) -> void:
 	match profile:
 		"sub":
 			target_wav = _wav_room_sub
-		"ops":
+		"ops", "civic":
 			target_wav = _wav_room_ops
 		"cafe":
 			target_wav = _wav_room_cafe
@@ -788,6 +820,8 @@ func update_spatial_ambience(listener_pos: Vector3, in_interior: bool, cur_bldg:
 				_target_indoor_db = -20.5
 			"ops":
 				_target_indoor_db = -25.0
+			"civic":
+				_target_indoor_db = -26.0
 			_:
 				_target_indoor_db = -24.5
 	elif _ship_interior_active:
@@ -904,7 +938,8 @@ func _process(delta: float) -> void:
 
 	# 4. Cultural Night Acoustic Guitar Loop inside Nhà Văn Hóa (library_hall)
 	var cultural_night := GameState.time_of_day >= 18.25 and GameState.time_of_day <= 21.5
-	var play_guitar_amb := (in_interior and cur_bldg == "library_hall" and (cultural_night or _guitar_boost_timer > 0.0)) or _guitar_boost_timer > 0.0
+	var guitar_boost_ok := _guitar_boost_timer > 0.0 and not cam_underwater and (not in_interior or cur_bldg in ["library_hall", "commander_home"])
+	var play_guitar_amb := (in_interior and cur_bldg == "library_hall" and cultural_night) or guitar_boost_ok
 	var guitar_db := -10.5 if play_guitar_amb else -68.0
 	_guitar_loop_player.volume_db = lerpf(_guitar_loop_player.volume_db, clampf(guitar_db + cine_duck_amb, -68.0, -6.0), dt * 3.0)
 	_sync_pause_2d(_guitar_loop_player)
@@ -1038,6 +1073,8 @@ func play_guitar_chord() -> void:
 
 
 func play_alert_siren() -> void:
+	if _suppress_alert_siren:
+		return
 	var now := Time.get_ticks_msec()
 	if now - _last_siren_msec < 600:
 		return

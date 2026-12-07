@@ -34,6 +34,7 @@ var _btn_guide: Button = null
 
 # In-Menu Sub-Modals (Settings, Guide, New-Game Confirmation)
 var _modal_dimmer: ColorRect = null
+var _modal_safe_container: Control = null
 var _settings_modal: PanelContainer = null
 var _settings_view: SettingsPanelView = null
 var _guide_modal: PanelContainer = null
@@ -165,9 +166,9 @@ func _build_ui() -> void:
 	title.add_theme_color_override("font_color", Color(0.98, 0.99, 1.0))
 	vbox.add_child(title)
 
-	# Subtitle + Release Version Badge (v8.4.0)
+	# Subtitle + Release Version Badge (v8.4.1)
 	var sub := Label.new()
-	sub.text = "v8.4.0 - Hệ Thống Khai Thác Dầu Khí Biển Đông (Giàn ĐẠI HÙNG-TS, FSO Trường Sa-01, PSV-09 & SCADA 6 Giếng) · Kỳ Hạm HQ-179 5 Tầng 15 Khoang Liền Mạch · Gia Đình & CCTV"
+	sub.text = "v8.4.1 - Hệ Thống Khai Thác Dầu Khí Biển Đông (Giàn ĐẠI HÙNG-TS, FSO Trường Sa-01, PSV-09 & SCADA 6 Giếng) · Kỳ Hạm HQ-179 5 Tầng 15 Khoang Liền Mạch · Gia Đình & CCTV"
 	sub.add_theme_font_size_override("font_size", 13)
 	sub.add_theme_color_override("font_color", Color(0.74, 0.90, 1.0))
 	sub.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -226,9 +227,9 @@ func _build_ui() -> void:
 	_btn_guide.pressed.connect(open_guide_modal)
 	vbox.add_child(_btn_guide)
 
-	# Footer badge (v8.4.0)
+	# Footer badge (v8.4.1)
 	var footer := Label.new()
-	footer.text = "v8.4.0 · Metal Native 30/60 FPS · VRAM < 220 MB · Dầu Khí Biển Đông (ĐẠI HÙNG-TS · FSO · PSV · SCADA) · HQ-179 5 Tầng 15 Khoang · 7 Quân Chủng · 6 Đảo"
+	footer.text = "v8.4.1 · Metal Native 30/60 FPS · VRAM < 220 MB · Dầu Khí Biển Đông (ĐẠI HÙNG-TS · FSO · PSV · SCADA) · HQ-179 5 Tầng 15 Khoang · 7 Quân Chủng · 6 Đảo"
 	footer.add_theme_font_size_override("font_size", 12)
 	footer.add_theme_color_override("font_color", Color(0.66, 0.78, 0.90, 0.90))
 	footer.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -274,7 +275,13 @@ func _build_modals() -> void:
 	_modal_dimmer.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_modal_dimmer.color = Color(0.01, 0.03, 0.07, 0.68)
 	_modal_dimmer.mouse_filter = Control.MOUSE_FILTER_STOP
-	_safe_container.add_child(_modal_dimmer)
+	_root.add_child(_modal_dimmer)
+
+	_modal_safe_container = Control.new()
+	_modal_safe_container.name = "ModalSafeAreaHost"
+	_modal_safe_container.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_modal_safe_container.mouse_filter = Control.MOUSE_FILTER_PASS
+	_root.add_child(_modal_safe_container)
 
 	# 1. Settings Modal (hosts shared SettingsPanelView in "main_menu" mode)
 	_settings_modal = PanelContainer.new()
@@ -285,7 +292,7 @@ func _build_modals() -> void:
 	_settings_modal.anchor_right = 0.5
 	_settings_modal.anchor_bottom = 0.5
 	_settings_modal.add_theme_stylebox_override("panel", _make_card_style(Color(0.03, 0.08, 0.15, 0.96), Color(0.36, 0.86, 0.98, 0.88), 16, 16, 14))
-	_safe_container.add_child(_settings_modal)
+	_modal_safe_container.add_child(_settings_modal)
 
 	var s_vb := VBoxContainer.new()
 	s_vb.add_theme_constant_override("separation", 10)
@@ -295,7 +302,7 @@ func _build_modals() -> void:
 	s_hdr.add_theme_constant_override("separation", 10)
 	s_vb.add_child(s_hdr)
 
-	var s_title := UIIcons.make_icon_label("settings", "CÀI ĐẶT HỆ THỐNG · TRƯỜNG SA CHỈ HUY TRƯỞNG v8.4.0", 16, Color(1.0, 0.88, 0.42), Color(0.42, 0.92, 1.0), 20)
+	var s_title := UIIcons.make_icon_label("settings", "CÀI ĐẶT HỆ THỐNG · TRƯỜNG SA CHỈ HUY TRƯỞNG v8.4.1", 16, Color(1.0, 0.88, 0.42), Color(0.42, 0.92, 1.0), 20)
 	s_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	s_hdr.add_child(s_title)
 
@@ -326,7 +333,7 @@ func _build_modals() -> void:
 	_guide_modal.anchor_right = 0.5
 	_guide_modal.anchor_bottom = 0.5
 	_guide_modal.add_theme_stylebox_override("panel", _make_card_style(Color(0.03, 0.08, 0.15, 0.96), Color(0.95, 0.78, 0.28, 0.88), 16, 18, 14))
-	_safe_container.add_child(_guide_modal)
+	_modal_safe_container.add_child(_guide_modal)
 
 	var g_vb := VBoxContainer.new()
 	g_vb.add_theme_constant_override("separation", 10)
@@ -380,8 +387,8 @@ func _build_modals() -> void:
 		],
 		[
 			"fuel",
-			"5. Hệ Thống Khai Thác Dầu Khí Biển Đông (v8.4.0 — Giàn ĐẠI HÙNG-TS, FSO & SCADA)",
-			"- Điểm mới v8.4.0: Giàn Khoan Khai Thác ĐẠI HÙNG-TS (220, 2620) cùng Kho Chứa Nổi FSO Trường Sa-01 (550, 2710), Tàu Dịch Vụ PSV Trường Sa-09 và Trụ Sở Điều Hành Dầu Khí Biển Đông trên đảo (120, -215).\n- Giám sát & điều chỉnh trực tiếp 6 giếng khai thác độc lập (WELL-01..WELL-06: van Choke 0/50/75/100%, áp suất PSI, nhiệt độ, sản lượng BOPD), vận hành bảo dưỡng BOP, kích hoạt khóa khẩn cấp ESD khi có sự cố phun trào và xuất bán dầu thô từ FSO Trường Sa-01 (+12 Nhiên liệu đảo, +Quỹ Năng Lượng).\n- Ghé Phòng SCADA trong Trụ Sở Dầu Khí trên đảo hoặc đi xuồng/bay EC-225 ra bãi đáp giàn khoan (220, 24.5, 2600) để chỉ huy vận hành & điều phái tàu PSV / trực thăng đổi ca.",
+			"5. Hệ Thống Khai Thác Dầu Khí Biển Đông (v8.4.1 — Giàn ĐẠI HÙNG-TS, FSO & SCADA)",
+			"- Điểm mới v8.4.1: Giàn Khoan Khai Thác ĐẠI HÙNG-TS (220, 2620) cùng Kho Chứa Nổi FSO Trường Sa-01 (550, 2710), Tàu Dịch Vụ PSV Trường Sa-09 và Trụ Sở Điều Hành Dầu Khí Biển Đông trên đảo (120, -215).\n- Giám sát & điều chỉnh trực tiếp 6 giếng khai thác độc lập (WELL-01..WELL-06: van Choke 0/50/75/100%, áp suất PSI, nhiệt độ, sản lượng BOPD), vận hành bảo dưỡng BOP, kích hoạt khóa khẩn cấp ESD khi có sự cố phun trào và xuất bán dầu thô từ FSO Trường Sa-01 (+12 Nhiên liệu đảo, +Quỹ Năng Lượng).\n- Ghé Phòng SCADA trong Trụ Sở Dầu Khí trên đảo hoặc đi xuồng/bay EC-225 ra bãi đáp giàn khoan (220, 24.5, 2600) để chỉ huy vận hành & điều phái tàu PSV / trực thăng đổi ca.",
 		],
 	]
 	for sec: Array in guide_sections:
@@ -416,7 +423,7 @@ func _build_modals() -> void:
 	_confirm_modal.offset_right = 250.0
 	_confirm_modal.offset_bottom = 112.0
 	_confirm_modal.add_theme_stylebox_override("panel", _make_card_style(Color(0.04, 0.09, 0.17, 0.97), Color(1.0, 0.76, 0.30, 0.92), 16, 20, 16))
-	_safe_container.add_child(_confirm_modal)
+	_modal_safe_container.add_child(_confirm_modal)
 
 	var c_vb := VBoxContainer.new()
 	c_vb.add_theme_constant_override("separation", 12)
@@ -467,6 +474,8 @@ func _make_action_button(label: String, min_sz: Vector2, bg: Color, border: Colo
 	var btn := Button.new()
 	btn.focus_mode = Control.FOCUS_NONE
 	btn.text = label
+	btn.clip_text = true
+	btn.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	btn.custom_minimum_size = min_sz
 	btn.add_theme_font_size_override("font_size", 16)
 	btn.add_theme_color_override("font_color", Color.WHITE)
@@ -514,6 +523,8 @@ func _apply_safe_area() -> void:
 	if vp_size.x <= 0.0 or vp_size.y <= 0.0:
 		return
 	TacticalHUDWidgets.apply_ios_safe_area(_safe_container, vp, 12.0)
+	if _modal_safe_container != null:
+		TacticalHUDWidgets.apply_ios_safe_area(_modal_safe_container, vp, 12.0)
 
 	var safe_w := maxf(320.0, vp_size.x - _safe_container.offset_left + _safe_container.offset_right)
 	var safe_h := maxf(260.0, vp_size.y - _safe_container.offset_top + _safe_container.offset_bottom)
@@ -526,6 +537,10 @@ func _apply_safe_area() -> void:
 		_card.offset_right = _card.offset_left + card_w
 		_card.offset_top = -card_h * 0.5
 		_card.offset_bottom = card_h * 0.5
+		var btn_w := minf(300.0, card_w - 56.0)
+		for b: Button in [_btn_continue, _btn_new_game, _btn_cinematic, _btn_settings, _btn_guide]:
+			if b != null:
+				b.custom_minimum_size = Vector2(btn_w, b.custom_minimum_size.y)
 
 	# Clamp Settings & Guide modals strictly within safe area (zero clipping at 1.30x!)
 	if _settings_modal != null:
@@ -639,6 +654,7 @@ func set_temporarily_hidden_for_cinematic(hidden: bool, reopen_settings: bool = 
 		if _root != null:
 			_root.mouse_filter = Control.MOUSE_FILTER_STOP
 			_root.modulate.a = 1.0
+		_set_card_buttons_disabled(false)
 		_refresh_save_button()
 		_refresh_vista_subtitle()
 		if reopen_settings:
@@ -654,6 +670,7 @@ func reopen_main_menu() -> void:
 	_paused_for_customizer = false
 	_paused_for_cinematic = false
 	_close_all_modals()
+	_set_card_buttons_disabled(false)
 	_refresh_save_button()
 	_refresh_vista_subtitle()
 	if _card != null:
@@ -709,8 +726,19 @@ func _on_continue_pressed() -> void:
 	continue_game_requested.emit()
 
 
+func _set_card_buttons_disabled(dis: bool) -> void:
+	for b: Button in [_btn_continue, _btn_new_game, _btn_cinematic, _btn_settings, _btn_guide]:
+		if b != null:
+			b.disabled = dis
+	if _card != null:
+		_card.mouse_filter = Control.MOUSE_FILTER_IGNORE if dis else Control.MOUSE_FILTER_STOP
+	if _card_scroll != null:
+		_card_scroll.mouse_filter = Control.MOUSE_FILTER_IGNORE if dis else Control.MOUSE_FILTER_PASS
+
+
 func _dismiss_smooth() -> void:
 	is_open = false
+	_set_card_buttons_disabled(true)
 	_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	if _fade_tween != null and _fade_tween.is_running():
 		_fade_tween.kill()
@@ -725,6 +753,8 @@ func _dismiss_smooth() -> void:
 func dismiss_immediate() -> void:
 	is_open = false
 	_paused_for_customizer = false
+	_paused_for_cinematic = false
+	_set_card_buttons_disabled(true)
 	_close_all_modals()
 	if _fade_tween != null and _fade_tween.is_running():
 		_fade_tween.kill()

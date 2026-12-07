@@ -577,6 +577,23 @@ func _release_fire_23mm_hold() -> void:
 		_vessel_ref.call("set_cic_23mm_trigger_held", false)
 
 
+func _is_point_over_perf_hud(screen_pos: Vector2) -> bool:
+	var tree := get_tree()
+	if tree == null:
+		return false
+	var perf := tree.get_first_node_in_group("perf_analog_hud")
+	if perf == null and tree.current_scene != null:
+		perf = tree.current_scene.get_node_or_null("PerfAnalogHUD")
+	if perf == null or not is_instance_valid(perf):
+		return false
+	if perf.has_method("is_point_inside_panel"):
+		return bool(perf.call("is_point_inside_panel", screen_pos))
+	if perf is CanvasLayer and not (perf as CanvasLayer).visible:
+		return false
+	var panel := perf.get_node_or_null("PerfAnalogPanel") as Control
+	return panel != null and panel.is_visible_in_tree() and panel.get_global_rect().has_point(screen_pos)
+
+
 func _input(event: InputEvent) -> void:
 	if not visible or _btn_cic_fire_23 == null or not _btn_cic_fire_23.is_visible_in_tree() or _cic_station_state != "gun_23mm":
 		if _fire23_touch_idx != -1 or _fire23_mouse_held:
@@ -592,7 +609,7 @@ func _input(event: InputEvent) -> void:
 		if st.device == InputEvent.DEVICE_ID_EMULATION:
 			return
 		if st.pressed:
-			if _fire23_touch_idx == -1 and rect.has_point(st.position):
+			if _fire23_touch_idx == -1 and rect.has_point(st.position) and not _is_point_over_perf_hud(st.position):
 				_fire23_touch_idx = st.index
 				_set_fire_23mm_held(true)
 				get_viewport().set_input_as_handled()
@@ -614,7 +631,7 @@ func _input(event: InputEvent) -> void:
 		if mb.device == InputEvent.DEVICE_ID_EMULATION or mb.button_index != MOUSE_BUTTON_LEFT:
 			return
 		if mb.pressed:
-			if rect.has_point(mb.position):
+			if rect.has_point(mb.position) and not _is_point_over_perf_hud(mb.position):
 				_fire23_mouse_held = true
 				_set_fire_23mm_held(true)
 				get_viewport().set_input_as_handled()

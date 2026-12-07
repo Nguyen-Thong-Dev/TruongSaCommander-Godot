@@ -916,7 +916,7 @@ func _build_room_shell_and_partitions() -> void:
 	InteriorVisualUtils.add_box(shell, Vector3(3.00, ROOM_H * 0.5, -5.20), Vector3(pt, ROOM_H, 5.60), _m_wall_cream, true, true, "PartMasterWestN")
 	InteriorVisualUtils.add_box(shell, Vector3(3.00, ROOM_H * 0.5, -0.35), Vector3(pt, ROOM_H, 0.50), _m_wall_cream, true, true, "PartMasterWestS")
 	InteriorVisualUtils.add_box(shell, Vector3(3.00, 3.12, -1.50), Vector3(pt, 1.36, 1.80), _m_wall_cream, false, true)
-	_add_open_interior_door(shell, Vector3(3.12, 0.0, -2.35), 0.12, 1.05, 2.28)
+	_add_open_interior_door(shell, Vector3(3.12, 0.0, -2.35), 1.40, 1.05, 2.28)
 
 	# 5. Master Bedroom South Wall (also North wall of Trophy alcove & Home Study Office): Z = -0.10, X[+3.0..+11.0]
 	InteriorVisualUtils.add_box(shell, Vector3(7.00, ROOM_H * 0.5, -0.10), Vector3(8.00, ROOM_H, pt), _m_wall_cream, true, true, "PartMasterSouth")
@@ -1935,15 +1935,16 @@ func _build_panoramic_windows_and_decor() -> void:
 	var side_st := SurfaceTool.new()
 	side_st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var side_specs: Array[Array] = [
-		[Vector3(-hw, 1.96, -5.50),  PI * 0.5, 1.90, 1.46], # West Kids Room (faces +X)
-		[Vector3( hw, 1.96, -2.10), -PI * 0.5, 1.90, 1.46], # East Master Room (faces -X)
+		[Vector3(-hw, 1.96, -5.50),  PI * 0.5, 1.90, 1.46, 1.24], # West Kids Room (faces +X, curtains hemmed above Y=1.22m clear of headboards)
+		[Vector3( hw, 1.96, -2.10), -PI * 0.5, 1.90, 1.46, -1000.0], # East Master Room (faces -X)
 	]
 	for ssp in side_specs:
 		var spos: Vector3 = ssp[0]
 		var srot: float = float(ssp[1])
 		var sw: float = float(ssp[2])
 		var sh: float = float(ssp[3])
-		_add_window_frame_and_curtains(decor, spos, srot, sw, sh)
+		var hem_min_y: float = float(ssp[4])
+		_add_window_frame_and_curtains(decor, spos, srot, sw, sh, hem_min_y)
 		var xf := Transform3D(Basis(Vector3.UP, srot), spos)
 		var n_dir := xf.basis * Vector3(0.0, 0.0, 1.0)
 		var p_tl := xf * Vector3(-sw * 0.5,  sh * 0.5, 0.04)
@@ -1978,7 +1979,7 @@ func _build_panoramic_windows_and_decor() -> void:
 	_add_potted_indoor_plant(decor, Vector3( 3.75, 0.0, -7.25), 0.92)
 
 
-func _add_window_frame_and_curtains(parent: Node3D, pos: Vector3, rot_y: float, width: float, height: float) -> void:
+func _add_window_frame_and_curtains(parent: Node3D, pos: Vector3, rot_y: float, width: float, height: float, curtain_min_y: float = -1000.0) -> void:
 	# Reuses shared _m_wood_mahogany, _m_white, _m_steel, _m_gold, _m_cushion_cream -> 0 extra material buckets!
 	var win := Node3D.new()
 	win.position = pos
@@ -1999,9 +2000,12 @@ func _add_window_frame_and_curtains(parent: Node3D, pos: Vector3, rot_y: float, 
 	var rod_len := width + 0.70
 	var rod := InteriorVisualUtils.add_cyl(win, Vector3(0.0, rod_y, depth + 0.06), 0.018, 0.018, rod_len, _m_steel, false, false, 8)
 	rod.rotation.z = PI * 0.5
+	var curt_top_world_y := pos.y + rod_y - 0.03
+	var curt_h := height + 0.52
+	if curtain_min_y > -100.0:
+		curt_h = minf(curt_h, maxf(0.40, curt_top_world_y - curtain_min_y))
 	for sx: float in [-1.0, 1.0]:
 		InteriorVisualUtils.add_cyl(win, Vector3(sx * (rod_len * 0.5 + 0.03), rod_y, depth + 0.06), 0.035, 0.035, 0.07, _m_gold, false, false, 8)
-		var curt_h := height + 0.52
 		var curt_w := clampf(width * 0.15, 0.24, 0.42)
 		var cx := sx * (width * 0.5 + curt_w * 0.30)
 		for pi in range(2):

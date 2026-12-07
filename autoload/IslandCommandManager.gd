@@ -786,15 +786,15 @@ func register_world_units(
 
 
 func _process(delta: float) -> void:
-	if active_garrison_timer > 0.0:
-		active_garrison_timer = maxf(0.0, active_garrison_timer - delta)
-		if active_garrison_timer <= 0.0 and not active_garrison_order.is_empty():
-			clear_garrison_order()
-
-	# Zero-allocation steady-state timers for periodic routine dossiers & live urgent badge sync
+	# Zero-allocation steady-state timers for garrison orders, periodic routine dossiers & live urgent badge sync
 	_approval_elapsed += delta
 	var gameplay_live := (GameState == null) or (not GameState.title_screen_open and not GameState.cinematic_playing)
 	if gameplay_live:
+		if active_garrison_timer > 0.0:
+			active_garrison_timer = maxf(0.0, active_garrison_timer - delta)
+			if active_garrison_timer <= 0.0 and not active_garrison_order.is_empty():
+				clear_garrison_order()
+
 		if _routine_dossiers.size() < MAX_PENDING_ROUTINE_DOSSIERS:
 			_routine_spawn_timer += delta
 			if _routine_spawn_timer >= ROUTINE_DOSSIER_INTERVAL_SEC:
@@ -898,7 +898,7 @@ func issue_garrison_order(order_id: String) -> String:
 	return msg
 
 
-func restore_garrison_order(order_id: String, time_left: float) -> void:
+func restore_garrison_order(order_id: String, time_left: float, silent: bool = false) -> void:
 	if order_id.is_empty() or time_left <= 0.1:
 		clear_garrison_order_silent()
 		return
@@ -910,7 +910,11 @@ func restore_garrison_order(order_id: String, time_left: float) -> void:
 		var spd := 1.65 if order_id == "combat_alert" else (1.45 if order_id == "brigade_training" else 1.0)
 		_island_traffic.set_speed_multiplier(spd)
 	if order_id == "combat_alert" and _marine_base != null:
+		if silent and AudioManager != null:
+			AudioManager.set("_suppress_alert_siren", true)
 		_marine_base.trigger_combat_alert(time_left, "Khôi phục Save")
+		if silent and AudioManager != null:
+			AudioManager.set("_suppress_alert_siren", false)
 	garrison_order_changed.emit(active_garrison_order, get_garrison_order_label(active_garrison_order), active_garrison_timer)
 
 
@@ -2247,9 +2251,9 @@ func approve_dossier(id: String, action: String = "approve") -> Dictionary:
 		if OilGasManager.has_method("resolve_blowout_alert"):
 			OilGasManager.call("resolve_blowout_alert", false)
 		if GameState != null:
-			GameState.add_prestige(5.0)
-			GameState.add_morale(4.0)
-		var bop_msg := "[DẦU KHÍ · SCADA] Đã kích hoạt khóa van chống phun trào BOP / ESD từ xa thành công trên Giàn Đại Hùng-TS (+5 Uy tín · +4 Quân Dân)!"
+			GameState.add_prestige(2.0)
+			GameState.add_morale(2.0)
+		var bop_msg := "[DẦU KHÍ · SCADA] Đã kích hoạt khóa van chống phun trào BOP / ESD từ xa thành công trên Giàn Đại Hùng-TS (+2 Uy tín · +2 Quân Dân)!"
 		command_announced.emit(bop_msg)
 		_sync_approval_counts_if_changed(true)
 		return _approval_result(true, clean_id, "remote_bop_esd", 1, bop_msg)
@@ -2494,9 +2498,13 @@ func approve_dossier(id: String, action: String = "approve") -> Dictionary:
 			toast_msg = "[PHÊ DUYỆT · ĐỔI CA GIÀN] Đã điều trực thăng hải quân VN-8618 bay đổi ca luân phiên kíp kỹ sư Giàn Đại Hùng-TS (+3 Uy tín · +3 Quân Dân)!"
 			command_announced.emit(toast_msg)
 		"oil_bop_maintenance":
+			var bop_awarded := false
 			if OilGasManager != null and is_instance_valid(OilGasManager) and OilGasManager.has_method("perform_bop_maintenance"):
-				OilGasManager.call("perform_bop_maintenance")
-			toast_msg = "[PHÊ DUYỆT · AN TOÀN HSE] Đã hoàn tất kiểm định & bảo dưỡng cụm van chống phun trào BOP 6 giếng tại Giàn Đại Hùng-TS (+4 Uy tín)!"
+				bop_awarded = bool(OilGasManager.call("perform_bop_maintenance"))
+			if bop_awarded:
+				toast_msg = "[PHÊ DUYỆT · AN TOÀN HSE] Đã hoàn tất kiểm định & bảo dưỡng cụm van chống phun trào BOP 6 giếng tại Giàn Đại Hùng-TS (+4 Uy tín)!"
+			else:
+				toast_msg = "[PHÊ DUYỆT · AN TOÀN HSE] Đã kiểm tra định kỳ cụm van chống phun trào BOP 6 giếng tại Giàn Đại Hùng-TS (áp suất và độ kín ổn định)."
 			command_announced.emit(toast_msg)
 		_:
 			if GameState != null:
@@ -3761,6 +3769,30 @@ func reset_session_for_new_game() -> void:
 	_sync_approval_counts_if_changed(true)
 
 
+static func _decode_vec3_variant(val: Variant) -> Variant:
+	if val is Vector3:
+		var v := val as Vector3
+		return v if v.is_finite() else null
+	if val is Array:
+		var arr := val as Array
+		if arr.size() >= 3 and (arr[0] is float or arr[0] is int) and (arr[1] is float or arr[1] is int) and (arr[2] is float or arr[2] is int):
+			var v := Vector3(float(arr[0]), float(arr[1]), float(arr[2]))
+			return v if v.is_finite() else null
+	if val is String:
+		var s := (val as String).strip_edges()
+		if s.begins_with("(") and s.ends_with(")"):
+			s = s.substr(1, s.length() - 2)
+		var parts := s.split(",")
+		if parts.size() == 3:
+			var sx := parts[0].strip_edges()
+			var sy := parts[1].strip_edges()
+			var sz := parts[2].strip_edges()
+			if sx.is_valid_float() and sy.is_valid_float() and sz.is_valid_float():
+				var v := Vector3(sx.to_float(), sy.to_float(), sz.to_float())
+				return v if v.is_finite() else null
+	return null
+
+
 func serialize_state() -> Dictionary:
 	var cmd_done: Array[String] = []
 	var cmd_dismissed: Array[String] = []
@@ -3770,6 +3802,17 @@ func serialize_state() -> Dictionary:
 			cmd_done.append(str(t.get("id", "")))
 		elif st_str == "dismissed":
 			cmd_dismissed.append(str(t.get("id", "")))
+
+	var saved_routine_dossiers: Array[Dictionary] = []
+	for rd: Dictionary in _routine_dossiers:
+		var rd_copy: Dictionary = rd.duplicate(true)
+		var m_v: Variant = rd_copy.get("meta")
+		if m_v is Dictionary:
+			var m_dict := m_v as Dictionary
+			if m_dict.has("pos") and m_dict["pos"] is Vector3:
+				var pv := m_dict["pos"] as Vector3
+				m_dict["pos"] = [pv.x, pv.y, pv.z]
+		saved_routine_dossiers.append(rd_copy)
 
 	return {
 		"active_order": active_garrison_order,
@@ -3787,7 +3830,7 @@ func serialize_state() -> Dictionary:
 			"last_completed_id": _logistics_last_completed_id,
 		},
 		"approvals": {
-			"routine_dossiers": _routine_dossiers.duplicate(true),
+			"routine_dossiers": saved_routine_dossiers,
 			"approved_count": approvals_completed_count,
 			"routine_seq": _routine_seq,
 			"template_cursor": _routine_template_cursor,
@@ -3840,7 +3883,7 @@ func deserialize_state(data: Dictionary) -> void:
 	var saved_ord := str(data.get("active_order", ""))
 	var saved_timer := float(data.get("active_order_timer", 45.0 if not saved_ord.is_empty() else 0.0))
 	_last_urgent_supply_day = int(data.get("last_urgent_supply_day", -1))
-	restore_garrison_order(saved_ord, saved_timer)
+	restore_garrison_order(saved_ord, saved_timer, true)
 
 	# 2. Logistics 6-route hauling state (gracefully defaults to IDLE on older saves!)
 	_logistics_active_id = ""
@@ -3890,6 +3933,15 @@ func deserialize_state(data: Dictionary) -> void:
 						var clean_d: Dictionary = idict.duplicate(true)
 						clean_d["tier"] = int(clean_d.get("tier", 2))
 						clean_d["urgent"] = bool(clean_d.get("urgent", false))
+						var dm_v: Variant = clean_d.get("meta")
+						if dm_v is Dictionary:
+							var dm := dm_v as Dictionary
+							if dm.has("pos"):
+								var decoded_pos: Variant = _decode_vec3_variant(dm["pos"])
+								if decoded_pos is Vector3:
+									dm["pos"] = decoded_pos as Vector3
+								else:
+									dm.erase("pos")
 						_routine_dossiers.append(clean_d)
 		_routine_spawn_timer = 0.0
 	else:

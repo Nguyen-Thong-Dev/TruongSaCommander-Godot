@@ -215,6 +215,8 @@ func toggle_follow_commander() -> bool:
 		if AudioManager != null and AudioManager.has_method("play_dog_whimper"):
 			AudioManager.call("play_dog_whimper", global_position)
 		_patrol_wait_timer = 1.2
+		_has_ground_y = false
+		_ground_sample_accum = 0.0
 	return following_commander
 
 
@@ -566,22 +568,59 @@ static func _append_prim_skinned(
 # ==============================================================================
 # DUAL-MODE AI & ZERO-ALLOC PROCEDURAL ANIMATION LOOP
 # ==============================================================================
-func _process(delta: float) -> void:
+func _should_skip_tick() -> bool:
+	if _in_scene_pose:
+		return false
+	if not is_visible_in_tree():
+		return true
+	if _mode == "outdoor":
+		var cctv_on := false
+		if InteriorManager != null and InteriorManager.is_inside_interior:
+			var ext_uav := InteriorManager.has_method("is_external_uav_pilot_view_active") and bool(InteriorManager.call("is_external_uav_pilot_view_active"))
+			cctv_on = InteriorManager.has_method("is_cctv_outdoor_view_active") and bool(InteriorManager.call("is_cctv_outdoor_view_active"))
+			if not ext_uav and not cctv_on:
+				return true
+		if not following_commander:
+			var ref_pos := Vector3.ZERO
+			var has_ref := false
+			if cctv_on and InteriorManager != null and InteriorManager.has_method("get_cctv_camera_world_pos"):
+				ref_pos = InteriorManager.call("get_cctv_camera_world_pos") as Vector3
+				has_ref = true
+			else:
+				var vp := get_viewport()
+				var cam := vp.get_camera_3d() if vp != null else null
+				if cam != null and is_instance_valid(cam):
+					ref_pos = cam.global_position
+					has_ref = true
+			if has_ref and ref_pos.distance_squared_to(global_position) > DOG_VISIBILITY_END * DOG_VISIBILITY_END:
+				return true
+	return false
+
+
+func _physics_process(delta: float) -> void:
+	if _in_scene_pose or _should_skip_tick():
+		return
 	var dt := minf(delta, 0.06)
-	_anim_t = fmod(_anim_t + dt, 10000.0)
 	if _greet_cooldown > 0.0:
 		_greet_cooldown = maxf(0.0, _greet_cooldown - dt)
 	if _feed_timer > 0.0:
 		_feed_timer = maxf(0.0, _feed_timer - dt)
 
-	if _in_scene_pose:
-		_apply_dog_pose(_scene_anim, _anim_t, clampf(1.0 - exp(-10.0 * dt), 0.05, 1.0))
-		return
-
 	if _mode == "indoor":
 		_update_indoor_ai(dt)
 	else:
 		_update_outdoor_ai(dt)
+
+
+func _process(delta: float) -> void:
+	if _should_skip_tick():
+		return
+	var dt := minf(delta, 0.06)
+	_anim_t = fmod(_anim_t + dt, 10000.0)
+
+	if _in_scene_pose:
+		_apply_dog_pose(_scene_anim, _anim_t, clampf(1.0 - exp(-10.0 * dt), 0.05, 1.0))
+		return
 
 	if _move_speed_smooth > 0.15:
 		_gait_phase = fmod(_gait_phase + dt * (5.5 + _move_speed_smooth * 2.2), TAU)
@@ -653,8 +692,8 @@ func _update_indoor_ai(dt: float) -> void:
 	if _feed_timer > 0.0:
 		var d_bowl := Vector2(INDOOR_FEED_STAND_POS.x - cur_p.x, INDOOR_FEED_STAND_POS.z - cur_p.z).length()
 		if d_bowl > 0.24:
-			_move_indoor_toward(_steer_indoor_waypoint(cur_p, INDOOR_FEED_STAND_POS), TROT_SPEED * 1.15, dt)
-			_cur_anim = "trot"
+			if _move_indoor_toward(_steer_indoor_waypoint(cur_p, INDOOR_FEED_STAND_POS), TROT_SPEED * 1.15, dt):
+				_cur_anim = "trot"
 		else:
 			_move_speed_smooth = lerpf(_move_speed_smooth, 0.0, dt * 8.0)
 			position.y = lerpf(position.y, 0.0, clampf(dt * 8.0, 0.0, 1.0))
@@ -666,8 +705,8 @@ func _update_indoor_ai(dt: float) -> void:
 		# Meal times: sit attentively beside dining table wagging tail!
 		var d := Vector2(INDOOR_DINING_POS.x - cur_p.x, INDOOR_DINING_POS.z - cur_p.z).length()
 		if d > 0.30:
-			_move_indoor_toward(_steer_indoor_waypoint(cur_p, INDOOR_DINING_POS), TROT_SPEED, dt)
-			_cur_anim = "trot"
+			if _move_indoor_toward(_steer_indoor_waypoint(cur_p, INDOOR_DINING_POS), TROT_SPEED, dt):
+				_cur_anim = "trot"
 		else:
 			_move_speed_smooth = lerpf(_move_speed_smooth, 0.0, dt * 8.0)
 			position.y = lerpf(position.y, INDOOR_DINING_POS.y, clampf(dt * 8.0, 0.0, 1.0))
@@ -679,8 +718,8 @@ func _update_indoor_ai(dt: float) -> void:
 		# Evening TV: curl up happily on living room rug facing family!
 		var d := Vector2(INDOOR_TV_RUG_POS.x - cur_p.x, INDOOR_TV_RUG_POS.z - cur_p.z).length()
 		if d > 0.30:
-			_move_indoor_toward(_steer_indoor_waypoint(cur_p, INDOOR_TV_RUG_POS), TROT_SPEED * 0.9, dt)
-			_cur_anim = "trot"
+			if _move_indoor_toward(_steer_indoor_waypoint(cur_p, INDOOR_TV_RUG_POS), TROT_SPEED * 0.9, dt):
+				_cur_anim = "trot"
 		else:
 			_move_speed_smooth = lerpf(_move_speed_smooth, 0.0, dt * 8.0)
 			position.y = lerpf(position.y, INDOOR_TV_RUG_POS.y, clampf(dt * 8.0, 0.0, 1.0))
@@ -692,8 +731,8 @@ func _update_indoor_ai(dt: float) -> void:
 		# Night: sleep curled on pet cushion!
 		var d := Vector2(INDOOR_CUSHION_POS.x - cur_p.x, INDOOR_CUSHION_POS.z - cur_p.z).length()
 		if d > 0.30:
-			_move_indoor_toward(_steer_indoor_waypoint(cur_p, INDOOR_CUSHION_POS), TROT_SPEED * 0.85, dt)
-			_cur_anim = "trot"
+			if _move_indoor_toward(_steer_indoor_waypoint(cur_p, INDOOR_CUSHION_POS), TROT_SPEED * 0.85, dt):
+				_cur_anim = "trot"
 		else:
 			_move_speed_smooth = lerpf(_move_speed_smooth, 0.0, dt * 8.0)
 			position.y = lerpf(position.y, INDOOR_CUSHION_POS.y, clampf(dt * 8.0, 0.0, 1.0))
@@ -716,8 +755,8 @@ func _update_indoor_ai(dt: float) -> void:
 					if AudioManager != null and AudioManager.has_method("play_dog_bark"):
 						AudioManager.call("play_dog_bark", global_position)
 				if dist > 1.55:
-					_move_indoor_toward(_steer_indoor_waypoint(cur_p, p_local), TROT_SPEED, dt)
-					_cur_anim = "trot"
+					if _move_indoor_toward(_steer_indoor_waypoint(cur_p, p_local), TROT_SPEED, dt):
+						_cur_anim = "trot"
 				else:
 					_move_speed_smooth = lerpf(_move_speed_smooth, 0.0, dt * 8.0)
 					rotation.y = lerp_angle(rotation.y, atan2(-dx, -dz), clampf(dt * TURN_RATE, 0.0, 1.0))
@@ -739,28 +778,49 @@ func _update_indoor_ai(dt: float) -> void:
 		_patrol_wait_timer = 4.5 + float(_patrol_idx % 3) * 1.8
 		_cur_anim = "sit_wait"
 	else:
-		_move_indoor_toward(_steer_indoor_waypoint(cur_p, wp), TROT_SPEED * 0.78, dt)
-		_cur_anim = "trot"
+		if _move_indoor_toward(_steer_indoor_waypoint(cur_p, wp), TROT_SPEED * 0.78, dt):
+			_cur_anim = "trot"
 
 
-func _move_indoor_toward(target_local: Vector3, max_spd: float, dt: float) -> void:
+func _move_indoor_toward(target_local: Vector3, max_spd: float, dt: float) -> bool:
 	var dx := target_local.x - position.x
 	var dz := target_local.z - position.z
 	var dist := sqrt(dx * dx + dz * dz)
 	if dist < 0.04:
 		_move_speed_smooth = lerpf(_move_speed_smooth, 0.0, dt * 8.0)
-		return
-	var dir_x := dx / dist
-	var dir_z := dz / dist
-	var steer := _avoid_obstacles_xz(global_position, Vector3(dir_x, 0.0, dir_z), 0.72)
+		return false
+	var local_dir := Vector3(dx / dist, 0.0, dz / dist)
+	var parent_n3 := get_parent() as Node3D
+	var world_dir := local_dir
+	if parent_n3 != null:
+		world_dir = parent_n3.global_basis * local_dir
+		world_dir.y = 0.0
+		if world_dir.length_squared() > 0.0001:
+			world_dir = world_dir.normalized()
+		else:
+			world_dir = local_dir
+	var steer_world := _avoid_obstacles_xz(global_position, world_dir, 0.72)
+	if steer_world.length_squared() < 0.001:
+		_move_speed_smooth = lerpf(_move_speed_smooth, 0.0, dt * 8.0)
+		_cur_anim = "sit_wait"
+		return false
+	var steer_local := steer_world
+	if parent_n3 != null:
+		steer_local = parent_n3.global_basis.inverse() * steer_world
+		steer_local.y = 0.0
+		if steer_local.length_squared() > 0.0001:
+			steer_local = steer_local.normalized()
+		else:
+			steer_local = local_dir
 	var step := minf(max_spd * dt, dist)
-	var next_x := clampf(position.x + steer.x * step, _bounds_min.x, _bounds_max.x)
-	var next_z := clampf(position.z + steer.z * step, _bounds_min.z, _bounds_max.z)
+	var next_x := clampf(position.x + steer_local.x * step, _bounds_min.x, _bounds_max.x)
+	var next_z := clampf(position.z + steer_local.z * step, _bounds_min.z, _bounds_max.z)
 	position.x = next_x
 	position.z = next_z
 	position.y = lerpf(position.y, target_local.y, clampf(dt * 8.0, 0.0, 1.0))
 	_move_speed_smooth = lerpf(_move_speed_smooth, max_spd, clampf(dt * 8.0, 0.0, 1.0))
-	rotation.y = lerp_angle(rotation.y, atan2(-steer.x, -steer.z), clampf(dt * TURN_RATE, 0.0, 1.0))
+	rotation.y = lerp_angle(rotation.y, atan2(-steer_local.x, -steer_local.z), clampf(dt * TURN_RATE, 0.0, 1.0))
+	return true
 
 
 func _update_outdoor_ai(dt: float) -> void:
@@ -780,8 +840,8 @@ func _update_outdoor_ai(dt: float) -> void:
 	if _feed_timer > 0.0:
 		var d_home := Vector2(_home_anchor.x - gpos.x, _home_anchor.z - gpos.z).length()
 		if d_home > 0.55:
-			_move_outdoor_toward(_home_anchor, TROT_SPEED * 1.2, dt, true)
-			_cur_anim = "trot"
+			if _move_outdoor_toward(_home_anchor, TROT_SPEED * 1.2, dt, true):
+				_cur_anim = "trot"
 		else:
 			_move_speed_smooth = lerpf(_move_speed_smooth, 0.0, dt * 8.0)
 			# Face NE toward outdoor food/water bowls beside rotated doghouse entrance
@@ -801,17 +861,27 @@ func _update_outdoor_ai(dt: float) -> void:
 		var dz := ppos.z - gpos.z
 		var dist := sqrt(dx * dx + dz * dz)
 		if dist > 48.0:
-			# Safety teleport gently behind commander if commander fast-traveled across island
+			# Safety teleport gently behind commander ONLY within Truong Sa island plateau (r < 380m)!
 			var behind := ppos + player.global_transform.basis.z * 2.2
-			if behind.y >= 1.8:
-				global_position = behind
-				_has_ground_y = false
-			_cur_anim = "idle"
+			var rel_isl := Vector2(behind.x, behind.z + 240.0)
+			var on_truong_sa := (rel_isl.length_squared() < 380.0 * 380.0)
+			if on_truong_sa and OceanPhysics != null and OceanPhysics.has_method("is_inside_island_plateau"):
+				on_truong_sa = bool(OceanPhysics.call("is_inside_island_plateau", behind.x, behind.z, 0.0))
+			if on_truong_sa and behind.y >= 1.8:
+				var g_y := _sample_ground_y(behind.x, behind.y, behind.z)
+				if g_y > 1.35:
+					global_position = Vector3(behind.x, g_y, behind.z)
+					_cached_ground_y = g_y
+					_has_ground_y = true
+					_cur_anim = "idle"
+					return
+			_move_speed_smooth = lerpf(_move_speed_smooth, 0.0, dt * 8.0)
+			_cur_anim = "sit_wait"
 			return
 		if dist > 2.15:
 			var spd := RUN_SPEED if dist > 5.5 else TROT_SPEED * 1.18
-			_move_outdoor_toward(ppos, spd, dt, false)
-			_cur_anim = "run" if dist > 5.5 else "trot"
+			if _move_outdoor_toward(ppos, spd, dt, false):
+				_cur_anim = "run" if dist > 5.5 else "trot"
 		else:
 			_move_speed_smooth = lerpf(_move_speed_smooth, 0.0, dt * 8.0)
 			global_rotation.y = lerp_angle(global_rotation.y, atan2(-dx, -dz), clampf(dt * TURN_RATE, 0.0, 1.0))
@@ -840,8 +910,8 @@ func _update_outdoor_ai(dt: float) -> void:
 					gpos.y,
 					clampf(ppos.z, _bounds_min.z, _bounds_max.z)
 				)
-				_move_outdoor_toward(clamped_p, TROT_SPEED * 1.25, dt, true)
-				_cur_anim = "trot"
+				if _move_outdoor_toward(clamped_p, TROT_SPEED * 1.25, dt, true):
+					_cur_anim = "trot"
 			else:
 				_move_speed_smooth = lerpf(_move_speed_smooth, 0.0, dt * 8.0)
 				global_rotation.y = lerp_angle(global_rotation.y, atan2(-dx, -dz), clampf(dt * TURN_RATE, 0.0, 1.0))
@@ -851,8 +921,8 @@ func _update_outdoor_ai(dt: float) -> void:
 	if is_night:
 		var d_rest := Vector2(_home_anchor.x - gpos.x, _home_anchor.z - gpos.z).length()
 		if d_rest > 0.65:
-			_move_outdoor_toward(_home_anchor, TROT_SPEED * 0.85, dt, true)
-			_cur_anim = "trot"
+			if _move_outdoor_toward(_home_anchor, TROT_SPEED * 0.85, dt, true):
+				_cur_anim = "trot"
 		else:
 			_move_speed_smooth = lerpf(_move_speed_smooth, 0.0, dt * 8.0)
 			_cur_anim = "sleep"
@@ -874,24 +944,33 @@ func _update_outdoor_ai(dt: float) -> void:
 		_patrol_wait_timer = 3.2 + float(_patrol_idx % 4) * 1.5
 		_cur_anim = "idle"
 	else:
-		_move_outdoor_toward(wp, TROT_SPEED, dt, true)
-		_cur_anim = "trot"
+		if _move_outdoor_toward(wp, TROT_SPEED, dt, true):
+			_cur_anim = "trot"
 
 
-func _move_outdoor_toward(target_world: Vector3, max_spd: float, dt: float, clamp_to_bounds: bool) -> void:
+func _move_outdoor_toward(target_world: Vector3, max_spd: float, dt: float, clamp_to_bounds: bool) -> bool:
 	var gpos := global_position
 	var dx := target_world.x - gpos.x
 	var dz := target_world.z - gpos.z
 	var dist := sqrt(dx * dx + dz * dz)
 	if dist < 0.05:
 		_move_speed_smooth = lerpf(_move_speed_smooth, 0.0, dt * 8.0)
-		return
+		return false
 	var dir := Vector3(dx / dist, 0.0, dz / dist)
 	var steer := _avoid_obstacles_xz(gpos, dir, 0.92)
+	if steer.length_squared() < 0.001:
+		_move_speed_smooth = lerpf(_move_speed_smooth, 0.0, dt * 8.0)
+		_cur_anim = "sit_wait"
+		return false
 	var step := minf(max_spd * dt, dist)
 	var next_x := gpos.x + steer.x * step
 	var next_z := gpos.z + steer.z * step
-	if clamp_to_bounds:
+	# Only clamp to yard bounds if the dog is already inside the yard (so toggling follow OFF far away walks smoothly home instead of 1-frame teleporting!)
+	var cur_inside_yard := (
+		gpos.x >= _bounds_min.x and gpos.x <= _bounds_max.x
+		and gpos.z >= _bounds_min.z and gpos.z <= _bounds_max.z
+	)
+	if clamp_to_bounds and cur_inside_yard:
 		next_x = clampf(next_x, _bounds_min.x, _bounds_max.x)
 		next_z = clampf(next_z, _bounds_min.z, _bounds_max.z)
 
@@ -905,15 +984,16 @@ func _move_outdoor_toward(target_world: Vector3, max_spd: float, dt: float, clam
 			_cached_ground_y = sampled_y
 			_has_ground_y = true
 			target_y = sampled_y
-		elif not clamp_to_bounds:
-			# Prevent running off piers into deep ocean when following commander!
+		else:
+			# Ground ray missed or dropped below seawall -> halt horizontal move cleanly!
 			_move_speed_smooth = lerpf(_move_speed_smooth, 0.0, dt * 8.0)
 			_cur_anim = "sit_wait"
-			return
+			return false
 
 	global_position = Vector3(next_x, lerpf(gpos.y, target_y, clampf(dt * 12.0, 0.0, 1.0)), next_z)
 	_move_speed_smooth = lerpf(_move_speed_smooth, max_spd, clampf(dt * 8.0, 0.0, 1.0))
 	global_rotation.y = lerp_angle(global_rotation.y, atan2(-steer.x, -steer.z), clampf(dt * TURN_RATE, 0.0, 1.0))
+	return true
 
 
 func _sample_ground_y(wx: float, cur_y: float, wz: float) -> float:
@@ -964,8 +1044,20 @@ func _avoid_obstacles_xz(origin_w: Vector3, desired_dir: Vector3, probe_len: flo
 	if hit_r.is_empty():
 		return right_dir
 
-	# Both front whiskers blocked -> steer tangentially along perpendicular
-	return desired_dir.rotated(Vector3.UP, 1.48)
+	# Both front whiskers blocked -> probe +perp and -perp; stop cleanly if both are blocked
+	var perp_pos := desired_dir.rotated(Vector3.UP, 1.48)
+	_ray_query.from = start
+	_ray_query.to = start + perp_pos * probe_len
+	if space.intersect_ray(_ray_query).is_empty():
+		return perp_pos
+
+	var perp_neg := desired_dir.rotated(Vector3.UP, -1.48)
+	_ray_query.from = start
+	_ray_query.to = start + perp_neg * probe_len
+	if space.intersect_ray(_ray_query).is_empty():
+		return perp_neg
+
+	return Vector3.ZERO
 
 
 func _apply_dog_pose(anim_name: String, t: float, blend: float) -> void:

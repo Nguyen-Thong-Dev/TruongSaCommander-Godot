@@ -132,6 +132,26 @@ const SITE_DEFAULT_LOOK_POS: Dictionary = {
 	"s400_ne": Vector3(231.0, 9.5, -280.0),
 }
 
+const TRANSIENT_CAM_NAMES: PackedStringArray = [
+	"LiveFireObserverCamera",
+	"DefenseGroundCam",
+	"DefenseMissileChaseCam",
+	"DefenseMissileNoseCam",
+	"CinematicDirectorCamera",
+	"FamilyLifeDirectorCamera",
+	"HQ179CICLiveObsCamera",
+	"AircraftObserverCamera",
+	"TitleScenicCamera",
+	"FlycamTPPCamera",
+	"FlycamGimbalCamera",
+	"UAV01PilotTPPCamera",
+	"UAV01PilotEOIRCamera",
+	"ChillOrbitCamera",
+	"FishingShoulderCamera",
+	"GuitarStageCamera",
+	"VolleyballBroadcastCamera",
+]
+
 ## World references (bound by MainWorld)
 var _marine_base: MarineBaseAndDefense = null
 var _airfield_uav_ref: Node = null
@@ -886,6 +906,13 @@ func launch_ship_vls_missile(
 	source_name: String = "HQ-179 Đinh Tiên Hoàng",
 	enable_chase_cam: bool = false
 ) -> int:
+	if GameState != null and GameState.cinematic_playing:
+		return -1
+	if InteriorManager != null and InteriorManager.is_inside_interior:
+		var in_hq179_cic := (InteriorManager.current_building_id == "hq179_interior")
+		var ext_view := InteriorManager.has_method("is_external_uav_pilot_view_active") and bool(InteriorManager.call("is_external_uav_pilot_view_active"))
+		if not in_hq179_cic and not ext_view:
+			return -1
 	var raw_prof := profile.strip_edges().to_lower()
 	var prof := ""
 	match raw_prof:
@@ -1143,7 +1170,11 @@ func launch_ship_vls_missile(
 			announcement_requested.emit("[%s] PHÓNG LẠNH phòng không tầm xa 9M96D (Redut)! Tăng tốc đánh chặn siêu thanh!" % src_lbl)
 
 	if enable_chase_cam and not _live_obs_active:
-		_activate_ship_chase_cam(chosen)
+		var allow_chase := (GameState == null or (not GameState.cinematic_playing and not GameState.title_screen_open))
+		if allow_chase and InteriorManager != null and InteriorManager.is_inside_interior:
+			allow_chase = InteriorManager.has_method("is_external_uav_pilot_view_active") and bool(InteriorManager.call("is_external_uav_pilot_view_active"))
+		if allow_chase:
+			_activate_ship_chase_cam(chosen)
 
 	return chosen
 
@@ -1175,9 +1206,9 @@ func cancel_ship_missile_cam() -> void:
 	_ship_cam_linger_timer = 0.0
 	if _cam_chase != null and is_instance_valid(_cam_chase):
 		_cam_chase.current = false
-	if _ship_cam_prev_camera != null and is_instance_valid(_ship_cam_prev_camera) and _ship_cam_prev_camera.is_inside_tree():
-		_ship_cam_prev_camera.make_current()
+	var prev_c := _ship_cam_prev_camera
 	_ship_cam_prev_camera = null
+	_restore_ship_cam_or_fallback(prev_c)
 
 
 func is_ship_missile_cam_active() -> bool:
@@ -2316,38 +2347,39 @@ func _detonate_bastion_missile(slot_idx: int, m: Dictionary, impact_pos: Vector3
 				_barge_state = BargeState.SINKING
 				_barge_state_t = 0.0
 
-	var hit_target := hit_barge
-	if not expired_self_destruct and is_ship:
-		if is_shore:
-			hit_target = true
-		elif not tid.is_empty():
-			hit_target = true
+	var ex_hit := false
+	var ex_active := false
+	var ex_dir := _resolve_exercise_dir()
+	if ex_dir != null and ex_dir.has_method("is_exercise_active") and bool(ex_dir.call("is_exercise_active")):
+		ex_active = true
+		if not expired_self_destruct and ex_dir.has_method("register_weapon_hit"):
+			var ex_wpn := "Bastion-P Oniks"
+			var ex_dmg := 110.0
+			var ex_rad := 52.0
+			if prof == "kalibr":
+				ex_wpn = "Kalibr-NK"
+				ex_dmg = 105.0
+				ex_rad = 52.0
+			elif prof == "klub_s":
+				ex_wpn = "3M-54 Klub-S"
+				ex_dmg = 100.0
+				ex_rad = 50.0
+			elif prof == "oniks":
+				ex_wpn = "P-800 Oniks"
+				ex_dmg = 110.0
+				ex_rad = 50.0
+			ex_hit = bool(ex_dir.call("register_weapon_hit", impact_pos, ex_rad, ex_dmg, ex_wpn, src_lbl))
+
+	var hit_target := hit_barge or ex_hit
+	if not expired_self_destruct and not hit_target and is_ship:
+		if tid.begins_with("EX-"):
+			hit_target = ex_hit
+		elif is_shore:
+			hit_target = not ex_active
 		else:
 			var c4 := _resolve_c4isr_ref()
 			if c4 != null and c4.has_method("has_active_track_near") and bool(c4.call("has_active_track_near", "SEA", impact_pos, 165.0)):
 				hit_target = true
-
-	var ex_hit := false
-	var ex_dir := _resolve_exercise_dir()
-	if not expired_self_destruct and ex_dir != null and ex_dir.has_method("is_exercise_active") and bool(ex_dir.call("is_exercise_active")) and ex_dir.has_method("register_weapon_hit"):
-		var ex_wpn := "Bastion-P Oniks"
-		var ex_dmg := 110.0
-		var ex_rad := 52.0
-		if prof == "kalibr":
-			ex_wpn = "Kalibr-NK"
-			ex_dmg = 105.0
-			ex_rad = 52.0
-		elif prof == "klub_s":
-			ex_wpn = "3M-54 Klub-S"
-			ex_dmg = 100.0
-			ex_rad = 50.0
-		elif prof == "oniks":
-			ex_wpn = "P-800 Oniks"
-			ex_dmg = 110.0
-			ex_rad = 50.0
-		ex_hit = bool(ex_dir.call("register_weapon_hit", impact_pos, ex_rad, ex_dmg, ex_wpn, src_lbl))
-		if ex_hit:
-			hit_target = true
 
 	missile_phase_changed.emit(prof, "IMPACT_DETONATION")
 	var summary := ""
@@ -2357,14 +2389,16 @@ func _detonate_bastion_missile(slot_idx: int, m: Dictionary, impact_pos: Vector3
 		summary = "[%s] %s hết tầm bay, tự hủy an toàn tại (%.0f, %.0f)!" % [src_sd, msl_sd, impact_pos.x, impact_pos.z]
 	elif is_ship:
 		var msl_nm := "3M-54 Klub-S" if prof == "klub_s" else ("Kalibr-NK" if prof == "kalibr" else "P-800 Oniks")
-		if is_shore:
+		if is_shore and hit_target:
 			summary = "[%s] TRÚNG ĐÍCH BỜ ĐẢO! %s công phá mục tiêu tại (%.0f, %.0f · cao %.0fm)!" % [src_lbl, msl_nm, impact_pos.x, impact_pos.z, impact_pos.y]
+		elif is_shore:
+			summary = "[%s] %s chạm bờ đảo tại (%.0f, %.0f · cao %.0fm)!" % [src_lbl, msl_nm, impact_pos.x, impact_pos.z, impact_pos.y]
 		elif hit_barge:
 			summary = "[%s] TRÚNG ĐÍCH! %s đánh chìm %s tại (%.0f, %.0f) - Cột nước cao 32m!" % [src_lbl, msl_nm, _barge_label, impact_pos.x, impact_pos.z]
 		elif hit_target:
 			summary = "[%s] TRÚNG ĐÍCH! %s đánh trúng mục tiêu biển tại (%.0f, %.0f) - Cột nước nổ cao 32m!" % [src_lbl, msl_nm, impact_pos.x, impact_pos.z]
 		else:
-			summary = "[%s] %s đánh trúng tọa độ biển (%.0f, %.0f) - Cột nước nổ cao 32m!" % [src_lbl, msl_nm, impact_pos.x, impact_pos.z]
+			summary = "[%s] %s chạm mặt biển tại (%.0f, %.0f) - Cột nước nổ cao 32m!" % [src_lbl, msl_nm, impact_pos.x, impact_pos.z]
 	else:
 		if hit_barge:
 			summary = "[BASTION-P] TRÚNG ĐÍCH! P-800 Oniks đánh chìm %s tại (%.0f, %.0f) - Cột nước cao 32m!" % [_barge_label, impact_pos.x, impact_pos.z]
@@ -2570,6 +2604,8 @@ func _detonate_s400_missile(slot_idx: int, m: Dictionary, det_pos: Vector3, hit_
 		ex_hit = bool(ex_dir.call("register_weapon_hit", det_pos, ex_rad, ex_dmg, ex_wpn, src_lbl))
 		if ex_hit:
 			hit_target = true
+	if tid.begins_with("EX-"):
+		hit_target = hit_drone or ex_hit
 
 	missile_phase_changed.emit(prof, "AIRBURST_DETONATION")
 	var summary := ""
@@ -2706,15 +2742,104 @@ func _tick_vfx_events(dt: float) -> void:
 # ==============================================================================
 # 3 LIVE OBSERVATION CAMERAS (LAYER 1, CULL_MASK = 1, FAR = 11000)
 # ==============================================================================
+func _is_transient_camera(cam: Camera3D) -> bool:
+	if cam == null or not is_instance_valid(cam):
+		return true
+	if cam == _cam_ground or cam == _cam_chase or cam == _cam_nose:
+		return true
+	return TRANSIENT_CAM_NAMES.has(cam.name)
+
+
+func _find_first_non_transient_camera(node: Node) -> Camera3D:
+	if node == null or not is_instance_valid(node):
+		return null
+	if node is Camera3D:
+		var c := node as Camera3D
+		if c.is_inside_tree() and not _is_transient_camera(c):
+			return c
+	for child: Node in node.get_children():
+		if child is SubViewport:
+			continue
+		var found := _find_first_non_transient_camera(child)
+		if found != null:
+			return found
+	return null
+
+
+func _is_vehicle_controlled(veh: Node) -> bool:
+	if veh == null or not is_instance_valid(veh):
+		return false
+	if veh.has_method("is_controlled") and bool(veh.call("is_controlled")):
+		return true
+	if veh.has_method("is_controlling") and bool(veh.call("is_controlling")):
+		return true
+	if veh.has_method("is_player_controlling") and bool(veh.call("is_player_controlling")):
+		return true
+	return false
+
+
+func _restore_ship_cam_or_fallback(prev_cam: Camera3D) -> void:
+	var in_interior := (InteriorManager != null and InteriorManager.has_method("is_in_interior") and bool(InteriorManager.call("is_in_interior")))
+	var tree := get_tree()
+	if tree == null:
+		return
+	if in_interior and not (InteriorManager.has_method("is_external_uav_pilot_view_active") and bool(InteriorManager.call("is_external_uav_pilot_view_active"))):
+		var p_in := tree.get_first_node_in_group("player")
+		if p_in != null and is_instance_valid(p_in):
+			var p_cam := p_in.get_node_or_null("CameraPivot/SpringArm3D/Camera3D") as Camera3D
+			if p_cam != null and is_instance_valid(p_cam) and p_cam.is_inside_tree():
+				p_cam.make_current()
+				return
+	var veh_candidates: Array[Node] = []
+	for v_grp: Node in tree.get_nodes_in_group("interactable_vehicles"):
+		if v_grp != null and is_instance_valid(v_grp) and not veh_candidates.has(v_grp):
+			veh_candidates.append(v_grp)
+	for grp_nm: String in ["hq179_vessel", "ssn189_submarine", "hq179_boat"]:
+		var gn := tree.get_first_node_in_group(grp_nm)
+		if gn != null and is_instance_valid(gn) and not veh_candidates.has(gn):
+			veh_candidates.append(gn)
+	for vnode: Node in veh_candidates:
+		if not _is_vehicle_controlled(vnode):
+			continue
+		if vnode.has_method("get_active_camera"):
+			var ac := vnode.call("get_active_camera") as Camera3D
+			if ac != null and is_instance_valid(ac) and ac.is_inside_tree() and not _is_transient_camera(ac):
+				ac.make_current()
+				return
+		if vnode.has_method("_activate_current_camera"):
+			vnode.call("_activate_current_camera")
+			return
+		if vnode.has_method("_refresh_active_camera_and_lights"):
+			vnode.call("_refresh_active_camera_and_lights")
+			return
+		var vc := _find_first_non_transient_camera(vnode)
+		if vc != null:
+			vc.make_current()
+			return
+	if prev_cam != null and is_instance_valid(prev_cam) and prev_cam.is_inside_tree() and not _is_transient_camera(prev_cam):
+		prev_cam.make_current()
+		return
+	var player := tree.get_first_node_in_group("player")
+	if player != null and is_instance_valid(player):
+		var cam_p := player.get_node_or_null("CameraPivot/SpringArm3D/Camera3D") as Camera3D
+		if cam_p != null and is_instance_valid(cam_p) and cam_p.is_inside_tree():
+			cam_p.make_current()
+
+
 func _activate_ship_chase_cam(slot_idx: int) -> void:
 	if _cam_chase == null or not is_instance_valid(_cam_chase):
 		return
 	if slot_idx < 0 or slot_idx >= _missiles.size():
 		return
+	if GameState != null and (GameState.cinematic_playing or GameState.title_screen_open):
+		return
+	if InteriorManager != null and InteriorManager.is_inside_interior and not InteriorManager.is_external_uav_pilot_view_active():
+		return
 	if not _ship_cam_active:
+		_ship_cam_prev_camera = null
 		var vp := get_viewport()
 		var cur_cam := vp.get_camera_3d() if vp != null else null
-		if cur_cam != null and is_instance_valid(cur_cam) and cur_cam != _cam_ground and cur_cam != _cam_chase and cur_cam != _cam_nose:
+		if cur_cam != null and is_instance_valid(cur_cam) and not _is_transient_camera(cur_cam):
 			_ship_cam_prev_camera = cur_cam
 	_ship_cam_active = true
 	_ship_cam_slot = slot_idx

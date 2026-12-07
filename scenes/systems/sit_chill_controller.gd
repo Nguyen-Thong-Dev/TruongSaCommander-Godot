@@ -391,6 +391,10 @@ func _find_nearest_indoor_seat(player_pos: Vector3) -> Dictionary:
 func sit_on_anchor(seat_data: Dictionary) -> bool:
 	if _is_sitting or seat_data.is_empty() or _player == null or not is_instance_valid(_player):
 		return false
+	if GameState != null and (GameState.cinematic_playing or GameState.modal_open or GameState.title_screen_open or GameState.tablet_open or GameState.minigame_active):
+		return false
+	if InteriorManager != null and InteriorManager.is_transitioning:
+		return false
 
 	var seat_pos: Vector3 = seat_data.get("seat_pos", _player.global_position)
 	var seat_yaw: float = float(seat_data.get("yaw", _player.rotation.y))
@@ -463,12 +467,17 @@ func sit_on_anchor(seat_data: Dictionary) -> bool:
 	return true
 
 
-func stand_up(immediate: bool = false) -> Vector3:
+func stand_up(immediate: bool = false, keep_current_pos: bool = false) -> Vector3:
 	if not _is_sitting:
-		return _player.global_position if _player != null else Vector3.ZERO
+		return _player.global_position if (_player != null and is_instance_valid(_player)) else Vector3.ZERO
 
 	var stand_pos := _compute_safe_stand_pos()
 	var seat_yaw: float = float(_current_seat.get("yaw", _pre_sit_yaw))
+	if _player != null and is_instance_valid(_player):
+		if keep_current_pos or absf(stand_pos.y - _player.global_position.y) > 20.0:
+			stand_pos = _player.global_position
+			if keep_current_pos:
+				seat_yaw = _player.rotation.y
 	_is_sitting = false
 	_mouse_dragging = false
 	GameState.release_mouse_capture()
@@ -601,8 +610,13 @@ func _process(delta: float) -> void:
 	if not _is_sitting:
 		return
 
-	# Rapid stamina recovery (+12.0/s clamped to 100.0 inside GameState)
-	GameState.add_stamina(STAMINA_REGEN_PER_SEC * delta)
+	if GameState != null and GameState.is_gameplay_input_blocked():
+		if _mouse_dragging:
+			_mouse_dragging = false
+			GameState.release_mouse_capture()
+	else:
+		# Rapid stamina recovery (+12.0/s clamped to 100.0 inside GameState)
+		GameState.add_stamina(STAMINA_REGEN_PER_SEC * delta)
 
 	# Pause auto-orbit for 3.5s after user drags, then smoothly resume graceful scenic orbit
 	if _orbit_pause_timer > 0.0:

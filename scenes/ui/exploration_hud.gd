@@ -152,6 +152,22 @@ class RotatingMinimapControl extends Control:
 		_tex_hq179 = null
 		_tex_ka27pl = null
 
+	func _is_point_over_perf_hud(screen_pos: Vector2) -> bool:
+		var tree := get_tree()
+		if tree == null:
+			return false
+		var perf := tree.get_first_node_in_group("perf_analog_hud")
+		if perf == null and tree.current_scene != null:
+			perf = tree.current_scene.get_node_or_null("PerfAnalogHUD")
+		if perf == null or not is_instance_valid(perf):
+			return false
+		if perf.has_method("is_point_inside_panel"):
+			return bool(perf.call("is_point_inside_panel", screen_pos))
+		if perf is CanvasLayer and not (perf as CanvasLayer).visible:
+			return false
+		var panel := perf.get_node_or_null("PerfAnalogPanel") as Control
+		return panel != null and panel.is_visible_in_tree() and panel.get_global_rect().has_point(screen_pos)
+
 	func _input(event: InputEvent) -> void:
 		if not is_visible_in_tree():
 			return
@@ -161,7 +177,7 @@ class RotatingMinimapControl extends Control:
 			var st := event as InputEventScreenTouch
 			if st.device == InputEvent.DEVICE_ID_EMULATION or not st.pressed:
 				return
-			if get_global_rect().has_point(st.position):
+			if get_global_rect().has_point(st.position) and not _is_point_over_perf_hud(st.position):
 				minimap_tapped.emit()
 				get_viewport().set_input_as_handled()
 
@@ -175,6 +191,8 @@ class RotatingMinimapControl extends Control:
 			if mb.device == InputEvent.DEVICE_ID_EMULATION:
 				return
 			if mb.pressed and mb.button_index == MOUSE_BUTTON_LEFT:
+				if _is_point_over_perf_hud(get_global_rect().position + mb.position):
+					return
 				minimap_tapped.emit()
 				accept_event()
 
@@ -526,6 +544,8 @@ var _toast_layer: CanvasLayer = null
 var _toast_safe_root: Control = null
 var _joystick_overlay: Control = null
 var _explore_layer: Control = null
+var _top_status_pill: PanelContainer = null
+var _pill_row: HBoxContainer = null
 var _lbl_pill: Label = null
 var _lbl_pill_time: Label = null
 var _ico_pill_weather: TextureRect = null
@@ -612,6 +632,7 @@ var _style_btn_exit: StyleBoxFlat = null
 
 # Camera Photo Mode Viewfinder
 var _photo_overlay: Control = null
+var _photo_wonder_pill: PanelContainer = null
 var _ico_photo_wonder: TextureRect = null
 var _lbl_photo_wonder: Label = null
 var _btn_shutter: Button = null
@@ -619,6 +640,7 @@ var _btn_photo_close: Button = null
 
 # Wave 3 Interior Modals (Sleep, Outfits, Trophy Diary, Radar Scan)
 var _modal_dimmer: ColorRect = null
+var _modal_safe_root: Control = null
 var _modal_panel: PanelContainer = null
 var _lbl_modal_title: Label = null
 var _lbl_modal_subtitle: Label = null
@@ -701,8 +723,12 @@ func _ready() -> void:
 
 func _exit_tree() -> void:
 	_reset_sprint_state()
-	if _camera_mode_open and GameState != null:
-		GameState.photo_mode_open = false
+	if GameState != null:
+		if _camera_mode_open:
+			GameState.photo_mode_open = false
+		GameState.pop_modal("exploration_modal")
+		GameState.pop_modal("npc_dialogue")
+		GameState.pop_modal("pet_dog_menu")
 	if visibility_changed.is_connected(_on_hud_visibility_changed):
 		visibility_changed.disconnect(_on_hud_visibility_changed)
 	var vp := get_viewport()
@@ -980,12 +1006,14 @@ func _build_ui_tree() -> void:
 	top_pill.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	top_pill.position = Vector2(0.0, 0.0)
 	_explore_layer.add_child(top_pill)
+	_top_status_pill = top_pill
 
 	var pill_row := HBoxContainer.new()
 	pill_row.add_theme_constant_override("separation", 6)
 	pill_row.alignment = BoxContainer.ALIGNMENT_CENTER
 	pill_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	top_pill.add_child(pill_row)
+	_pill_row = pill_row
 
 	_lbl_pill_time = Label.new()
 	_lbl_pill_time.add_theme_font_size_override("font_size", 14)
@@ -999,6 +1027,9 @@ func _build_ui_tree() -> void:
 
 	_lbl_pill = Label.new()
 	_lbl_pill.name = "LblStatusPill"
+	_lbl_pill.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_lbl_pill.clip_text = true
+	_lbl_pill.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	_lbl_pill.add_theme_font_size_override("font_size", 14)
 	_lbl_pill.add_theme_color_override("font_color", Color(0.95, 0.98, 1.0))
 	_lbl_pill.text = "· Đảo Trường Sa Lớn ·"
@@ -1494,25 +1525,34 @@ func _build_camera_photo_overlay() -> void:
 	_safe_root.add_child(_photo_overlay)
 
 	var wonder_pill := PanelContainer.new()
+	wonder_pill.name = "PhotoWonderPill"
 	wonder_pill.anchor_left = 0.5
 	wonder_pill.anchor_right = 0.5
 	wonder_pill.offset_left = -255.0
 	wonder_pill.offset_top = 8.0
 	wonder_pill.offset_right = 255.0
 	wonder_pill.offset_bottom = 48.0
+	wonder_pill.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	wonder_pill.add_theme_stylebox_override("panel", _style_pill)
 	_photo_overlay.add_child(wonder_pill)
+	_photo_wonder_pill = wonder_pill
 
 	var wp_row := HBoxContainer.new()
 	wp_row.alignment = BoxContainer.ALIGNMENT_CENTER
 	wp_row.add_theme_constant_override("separation", 7)
+	wp_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	wonder_pill.add_child(wp_row)
 
 	_ico_photo_wonder = UIIcons.make_icon_rect("camera", 17, Color(1.0, 0.92, 0.44))
+	_ico_photo_wonder.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	wp_row.add_child(_ico_photo_wonder)
 
 	_lbl_photo_wonder = Label.new()
+	_lbl_photo_wonder.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_lbl_photo_wonder.clip_text = true
+	_lbl_photo_wonder.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	_lbl_photo_wonder.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_lbl_photo_wonder.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_lbl_photo_wonder.add_theme_font_size_override("font_size", 14)
 	_lbl_photo_wonder.add_theme_color_override("font_color", Color(1.0, 0.92, 0.44))
 	_lbl_photo_wonder.text = "CHẾ ĐỘ MÁY ẢNH · Thủ Trưởng Quốc Thông & 7 Kỳ Quan"
@@ -1546,7 +1586,14 @@ func _build_interior_modals() -> void:
 	_modal_dimmer.visible = false
 	_modal_dimmer.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_modal_dimmer.color = Color(0.01, 0.04, 0.08, 0.56)
-	_safe_root.add_child(_modal_dimmer)
+	_modal_dimmer.mouse_filter = Control.MOUSE_FILTER_STOP
+	add_child(_modal_dimmer)
+
+	_modal_safe_root = Control.new()
+	_modal_safe_root.name = "ModalSafeRoot"
+	_modal_safe_root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_modal_safe_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_modal_safe_root)
 
 	_modal_panel = PanelContainer.new()
 	_modal_panel.name = "ModalPanel"
@@ -1560,7 +1607,7 @@ func _build_interior_modals() -> void:
 	_modal_panel.offset_right = 280.0
 	_modal_panel.offset_bottom = 205.0
 	_modal_panel.add_theme_stylebox_override("panel", _style_modal)
-	_safe_root.add_child(_modal_panel)
+	_modal_safe_root.add_child(_modal_panel)
 
 	var marg := MarginContainer.new()
 	marg.add_theme_constant_override("margin_left", 16)
@@ -1843,9 +1890,11 @@ func open_pet_dog_menu(dog: Node) -> void:
 				)
 
 	_pet_dog_panel.visible = true
-	GameState.modal_open = true
+	if GameState != null:
+		GameState.push_modal("pet_dog_menu")
 	if _btn_interact != null:
 		_btn_interact.visible = false
+	_sync_subtitle_bar_layout()
 	_update_joystick_visibility()
 
 
@@ -1855,8 +1904,9 @@ func close_pet_dog_menu() -> void:
 		return
 	_pet_dog_panel.visible = false
 	_active_pet_dog = null
+	if GameState != null:
+		GameState.pop_modal("pet_dog_menu")
 	_sync_subtitle_bar_layout()
-	GameState.modal_open = is_modal_open()
 	_update_joystick_visibility()
 
 
@@ -1937,9 +1987,11 @@ func open_npc_dialogue(data: Dictionary) -> void:
 	_sync_dialogue_panel_height()
 
 	_dialogue_panel.visible = true
-	GameState.modal_open = true
+	if GameState != null:
+		GameState.push_modal("npc_dialogue")
 	if _btn_interact != null:
 		_btn_interact.visible = false
+	_sync_subtitle_bar_layout()
 	_update_joystick_visibility()
 
 
@@ -1954,8 +2006,9 @@ func close_npc_dialogue() -> void:
 	if _dlg_reward_badge != null:
 		_dlg_reward_badge.visible = false
 	_active_dialogue_npc = null
+	if GameState != null:
+		GameState.pop_modal("npc_dialogue")
 	_sync_subtitle_bar_layout()
-	GameState.modal_open = is_modal_open()
 	_update_joystick_visibility()
 
 
@@ -2145,7 +2198,8 @@ func _sync_layer_visibility() -> void:
 	if _chauffeur_layer != null:
 		_chauffeur_layer.visible = (_hud_mode == "chauffeur") and not hide_chrome
 	if _toast_layer != null:
-		_toast_layer.visible = visible and not _minigame_hidden and not _defense_console_open and not _binoculars_open
+		var hide_toast_global := GameState != null and (GameState.title_screen_open or GameState.cinematic_playing)
+		_toast_layer.visible = visible and not hide_toast_global and not _minigame_hidden and not _defense_console_open and not _binoculars_open
 
 
 func _on_hud_visibility_changed() -> void:
@@ -2211,7 +2265,7 @@ func set_tablet_open(is_open: bool) -> void:
 
 
 func open_photo_mode() -> void:
-	if GameState.title_screen_open or GameState.cinematic_playing or _tablet_open or _defense_console_open or is_modal_open() or _minigame_hidden or GameState.modal_open or InteriorManager.is_transitioning:
+	if GameState.title_screen_open or GameState.cinematic_playing or _tablet_open or _defense_console_open or _binoculars_open or GameState.aircraft_observer_open or is_modal_open() or _minigame_hidden or GameState.modal_open or InteriorManager.is_transitioning:
 		return
 	_camera_mode_open = true
 	if GameState != null:
@@ -2264,6 +2318,7 @@ func set_swimming_indicator(active: bool) -> void:
 		_pill_swim_box.visible = active
 	_sync_flycam_button_visibility()
 	_sync_binoculars_button_visibility()
+	_update_top_pill_width()
 
 
 func set_flycam_button_visible(can_show: bool) -> void:
@@ -2275,6 +2330,7 @@ func _sync_flycam_button_visibility() -> void:
 	if _btn_flycam == null:
 		return
 	_btn_flycam.visible = (_hud_mode == "foot") and not _is_inside_interior and not _is_swimming and _flycam_allowed
+	_update_top_pill_width()
 
 
 func _sync_binoculars_button_visibility() -> void:
@@ -2530,9 +2586,10 @@ func _sync_subtitle_bar_layout() -> void:
 	var free_r := safe_w - 12.0
 	var want_w := minf(540.0, safe_w * 0.62)
 
-	var tablet_active := _tablet_open or (GameState != null and GameState.tablet_open)
-	if tablet_active:
-		# Anchors Toast cleanly at the bottom edge of Tablet so it NEVER overlaps the 7-tab header or KPI strip
+	var bottom_panel_active := is_npc_dialogue_open() or is_pet_dog_menu_open()
+	var bottom_overlay_active := (not bottom_panel_active) and (_tablet_open or (GameState != null and (GameState.tablet_open or GameState.modal_open)))
+	if bottom_overlay_active:
+		# Anchors Toast cleanly at the bottom-center whenever Tablet or any Modal (SCADA/CCTV/CIC/Defense) is open!
 		anchor_bottom = true
 		target_top = -10.0
 		free_l = 16.0
@@ -2663,6 +2720,8 @@ func show_toast(msg: String, duration: float = 3.2, icon_id: String = "", source
 	if _minigame_hidden or _defense_console_open or (GameState != null and GameState.cinematic_playing) or _subtitle_panel == null or _lbl_subtitle == null or msg.is_empty():
 		return
 	var is_urgent := (source == "urgent_alert")
+	if GameState != null and GameState.title_screen_open and not is_urgent:
+		return
 	if _suppress_toast_frame == Engine.get_process_frames() and not is_urgent:
 		return
 	if is_npc_dialogue_open():
@@ -2745,12 +2804,14 @@ func close_modal() -> void:
 	_clear_atc_modal_refs()
 	_clear_hq_c4isr_modal_refs()
 	_modal_panel.visible = false
-	GameState.modal_open = is_modal_open()
+	if GameState != null:
+		GameState.pop_modal("exploration_modal")
 	if _modal_dimmer != null:
 		_modal_dimmer.visible = false
 	for c in _modal_body_vbox.get_children():
 		_modal_body_vbox.remove_child(c)
 		c.queue_free()
+	_sync_subtitle_bar_layout()
 	_update_joystick_visibility()
 	if not prev_id.is_empty():
 		modal_closed.emit(prev_id)
@@ -3162,8 +3223,9 @@ func open_modal(modal_id: String, context: Dictionary = {}) -> void:
 		TouchScrollGuard.refresh_children(_modal_scroll)
 	_modal_dimmer.visible = true
 	_modal_panel.visible = true
-	GameState.modal_open = true
-	GameState.release_mouse_capture()
+	if GameState != null:
+		GameState.push_modal("exploration_modal")
+	_sync_subtitle_bar_layout()
 	_update_joystick_visibility()
 
 
@@ -3217,8 +3279,14 @@ func _process(delta: float) -> void:
 			_minimap_last_heading = _minimap.heading_rad
 			_minimap.queue_redraw()
 
+	if _toast_layer != null:
+		var hide_toast_global := GameState != null and (GameState.title_screen_open or GameState.cinematic_playing)
+		var want_toast_layer := visible and not hide_toast_global and not _minigame_hidden and not _defense_console_open and not _binoculars_open
+		if _toast_layer.visible != want_toast_layer:
+			_toast_layer.visible = want_toast_layer
+
 	if _subtitle_time_left > 0.0:
-		var want_bottom_toast := _tablet_open or (GameState != null and GameState.tablet_open)
+		var want_bottom_toast := _tablet_open or (GameState != null and (GameState.tablet_open or GameState.modal_open))
 		if want_bottom_toast != _subtitle_anchor_bottom:
 			_sync_subtitle_bar_layout()
 		if _subtitle_enter_t < 1.0:
@@ -3528,6 +3596,56 @@ func _refresh_pill_text() -> void:
 			if _ico_pill_gps != null and g_id != _last_pill_gps_id:
 				_last_pill_gps_id = g_id
 				_ico_pill_gps.texture = UIIcons.get_icon(g_id, Color(1.0, 0.86, 0.34))
+	_update_top_pill_width()
+
+
+func _update_top_pill_width() -> void:
+	if _top_status_pill == null or _lbl_pill == null:
+		return
+	var safe_w := maxf(320.0, _last_safe_w)
+	var compact_pill := safe_w < 780.0
+	var main_fs := 12 if compact_pill else 14
+	var stat_fs := 11 if compact_pill else 13
+	if _pill_row != null:
+		_pill_row.add_theme_constant_override("separation", 4 if compact_pill else 6)
+	if _lbl_pill_time != null:
+		_lbl_pill_time.add_theme_font_size_override("font_size", main_fs)
+	_lbl_pill.add_theme_font_size_override("font_size", main_fs)
+	for sl: Label in [_lbl_pill_stam, _lbl_pill_prest, _lbl_pill_morale, _lbl_pill_gps]:
+		if sl != null:
+			sl.add_theme_font_size_override("font_size", stat_fs)
+
+	var tr_w := 348.0
+	if _tr_vbox != null and _tr_vbox.visible:
+		var measured_tr := _tr_vbox.get_combined_minimum_size().x
+		if measured_tr > 40.0:
+			tr_w = measured_tr
+	var max_pill_w := clampf(safe_w - tr_w - 8.0, 176.0, 560.0)
+	var font := _lbl_pill.get_theme_font("font")
+	if font == null:
+		font = ThemeDB.fallback_font
+	var loc_w := 140.0
+	if font != null:
+		loc_w = ceilf(font.get_string_size(_lbl_pill.text, HORIZONTAL_ALIGNMENT_LEFT, -1.0, main_fs).x) + 4.0
+
+	var other_w := 26.0
+	if _pill_row != null:
+		var sep := float(_pill_row.get_theme_constant("separation"))
+		var vis_cnt := 0
+		for ch in _pill_row.get_children():
+			if ch is Control and (ch as Control).visible:
+				vis_cnt += 1
+				if ch != _lbl_pill:
+					other_w += (ch as Control).get_combined_minimum_size().x
+		if vis_cnt > 1:
+			other_w += sep * float(vis_cnt - 1)
+
+	var avail_loc_w := maxf(36.0, max_pill_w - other_w)
+	_lbl_pill.custom_minimum_size.x = minf(loc_w, avail_loc_w)
+	var final_w := minf(max_pill_w, other_w + _lbl_pill.custom_minimum_size.x)
+	_top_status_pill.offset_left = 0.0
+	_top_status_pill.offset_right = final_w
+	_top_status_pill.size.x = final_w
 
 
 func _get_short_location_vi() -> String:
@@ -3536,6 +3654,10 @@ func _get_short_location_vi() -> String:
 	if _player_ref == null or not is_instance_valid(_player_ref):
 		return "Đảo Trường Sa Lớn"
 	var p := _player_ref.global_position
+	if Vector2(p.x - 220.0, p.z - 2620.0).length() < 115.0:
+		return "Giàn Khoan ĐẠI HÙNG-TS"
+	if Vector2(p.x - 550.0, p.z - 2710.0).length() < 130.0:
+		return "FSO Trường Sa-01"
 	if p.distance_to(Vector3(1555.0, 12.0, 1315.0)) < 110.0:
 		return "Nhà Giàn DK1/15"
 	if p.distance_to(Vector3(-720.0, 2.0, -1650.0)) < 160.0:
@@ -3563,6 +3685,8 @@ func _get_short_location_vi() -> String:
 		return "Trận Địa S-400 Đông Bắc"
 	if p.x >= -50.0 and p.x <= 10.0 and p.z >= -398.0 and p.z <= -360.0:
 		return "Hầm Cảnh Báo Sớm"
+	if p.x >= 105.0 and p.x <= 135.0 and p.z >= -228.0 and p.z <= -204.0:
+		return "Trụ Sở Dầu Khí Biển Đông"
 	if p.x >= 146.0 and p.x <= 250.0 and p.z >= -248.0 and p.z <= -148.0:
 		return "Lữ Đoàn 147"
 	if (p.x >= 398.0 and p.x <= 452.0 and p.z >= -16.0 and p.z <= 156.0) or (p.x >= 354.0 and p.x <= 402.0 and p.z >= -14.0 and p.z <= 8.0):
@@ -3607,6 +3731,11 @@ func _apply_safe_area() -> void:
 		_toast_safe_root.offset_top = inset_t
 		_toast_safe_root.offset_right = -inset_r
 		_toast_safe_root.offset_bottom = -inset_b
+	if _modal_safe_root != null:
+		_modal_safe_root.offset_left = inset_l
+		_modal_safe_root.offset_top = inset_t
+		_modal_safe_root.offset_right = -inset_r
+		_modal_safe_root.offset_bottom = -inset_b
 
 	# Responsive clamping so bottom bars, modals, minimap & toasts NEVER overflow or collide at 1.15x/1.30x UI scale!
 	var safe_w := maxf(320.0, vp_size.x - inset_l - inset_r)
@@ -3731,6 +3860,11 @@ func _apply_safe_area() -> void:
 		var dog_h := minf(132.0, maxf(114.0, safe_h - 14.0))
 		_pet_dog_panel.offset_top = -dog_h
 		_pet_dog_panel.offset_bottom = -10.0
+	if _photo_wonder_pill != null:
+		var wp_w := minf(510.0, safe_w - 24.0)
+		_photo_wonder_pill.offset_left = -wp_w * 0.5
+		_photo_wonder_pill.offset_right = wp_w * 0.5
+	_update_top_pill_width()
 	_sync_subtitle_bar_layout()
 	_recalc_joystick_default_center()
 

@@ -583,8 +583,8 @@ func refresh_layout() -> void:
 	_lbl_depth_ukc.add_theme_font_size_override("font_size", f_sub)
 
 	# 2. Top-Right 2-Row Ship-Ops Cluster (0px overlap on iPhone 1.30x + clean breathing room from top-center HDG compass!)
-	var top_btn_h: float = 32.0 if _is_ultra_narrow else (34.0 if _is_ultra_short else (38.0 if _is_compact_top else 40.0))
-	var row2_btn_h: float = 30.0 if _is_ultra_narrow else (32.0 if _is_ultra_short else (36.0 if _is_compact_top else 36.0))
+	var top_btn_h: float = 36.0 if (_is_ultra_narrow or _is_ultra_short) else (38.0 if _is_compact_top else 40.0)
+	var row2_btn_h: float = 36.0 if (_is_ultra_narrow or _is_ultra_short or _is_compact_top) else 38.0
 	var top_fs: int = 9 if _is_ultra_narrow else (10 if _is_compact_top else 11)
 	var top_sep: int = 2 if _is_ultra_narrow else (3 if _is_compact_top else 5)
 	var row_vsep: int = 3 if (_is_ultra_short or _is_ultra_narrow) else 4
@@ -593,9 +593,9 @@ func refresh_layout() -> void:
 	_top_right_row1.add_theme_constant_override("separation", top_sep)
 	_top_right_row2.add_theme_constant_override("separation", top_sep)
 
-	var w_tab: float = 32.0 if _is_ultra_narrow else (36.0 if _is_compact_top else 76.0)
-	var w_pho: float = 32.0 if _is_ultra_narrow else (36.0 if _is_compact_top else 64.0)
-	var w_bino: float = 32.0 if _is_ultra_narrow else (36.0 if _is_compact_top else (40.0 if is_mid_w else 68.0))
+	var w_tab: float = 36.0 if (_is_ultra_narrow or _is_compact_top) else 76.0
+	var w_pho: float = 36.0 if (_is_ultra_narrow or _is_compact_top) else 64.0
+	var w_bino: float = 36.0 if (_is_ultra_narrow or _is_compact_top) else (40.0 if is_mid_w else 68.0)
 	var w_fly: float = 50.0 if _is_ultra_narrow else (66.0 if _is_compact_top else 82.0)
 	var w_int: float = 76.0 if _is_ultra_narrow else (84.0 if _is_compact_top else 102.0)
 	var w_exit: float = 44.0 if _is_ultra_narrow else (50.0 if _is_compact_top else 82.0)
@@ -792,7 +792,7 @@ func _layout_compartment_pill() -> void:
 			box_w = minf(300.0, row_avail)
 			box_x = row_left
 		else:
-			var cam_h: float = 32.0 if _is_ultra_short else 36.0
+			var cam_h: float = 36.0
 			box_y = _cached_pill_h + cam_h + 9.0
 			box_w = minf(260.0, maxf(96.0, _cached_safe_w - 8.0))
 			box_x = 0.0
@@ -836,7 +836,7 @@ func _apply_deck_walk_mode_layout(walking: bool) -> void:
 		_ops_two_col = false
 		_ops_grid.columns = 1
 		var cam_w: float = 96.0 if _is_ultra_narrow else (106.0 if _is_compact_w else 118.0)
-		var cam_h: float = 32.0 if _is_ultra_short else 36.0
+		var cam_h: float = 36.0
 		var cam_y: float = _cached_pill_h + 5.0
 		_btn_cam.custom_minimum_size = Vector2(cam_w, cam_h)
 		_btn_cam.add_theme_font_size_override("font_size", 10 if _is_compact_w else 11)
@@ -855,7 +855,7 @@ func _apply_deck_walk_mode_layout(walking: bool) -> void:
 	if ops_two_col:
 		_ops_grid.columns = 2
 		var ob_w: float = 68.0 if _is_compact_w else 86.0
-		var ob_h: float = 34.0
+		var ob_h: float = 36.0
 		_btn_gps.custom_minimum_size = Vector2(ob_w, ob_h)
 		_btn_dock.custom_minimum_size = Vector2(ob_w, ob_h)
 		_btn_cam.custom_minimum_size = Vector2(ob_w, ob_h)

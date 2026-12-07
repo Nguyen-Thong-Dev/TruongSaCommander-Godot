@@ -831,19 +831,19 @@ static func build_tetrapod_mesh(scale_r: float = 1.0) -> ArrayMesh:
 			var t0 := tip_center + dir0 * r_tip
 			var t1 := tip_center + dir1 * r_tip
 
-			# Side quad (CW viewed from outside)
+			# Side quad (CW viewed from outside -> outward normals with CULL_BACK)
 			st.add_vertex(b0)
-			st.add_vertex(t0)
 			st.add_vertex(t1)
+			st.add_vertex(t0)
 
 			st.add_vertex(b0)
-			st.add_vertex(t1)
 			st.add_vertex(b1)
-
-			# Tip cap triangle
-			st.add_vertex(tip_center + d * (0.06 * scale_r))
 			st.add_vertex(t1)
+
+			# Tip cap triangle (outward normal along +d)
+			st.add_vertex(tip_center + d * (0.06 * scale_r))
 			st.add_vertex(t0)
+			st.add_vertex(t1)
 
 	st.generate_normals()
 	var arr_mesh := st.commit()
@@ -2172,6 +2172,8 @@ static func batch_static_meshes(root_node: Node3D, detail_vis_end: float = 0.0) 
 		if mat == null:
 			continue
 		if mat is ShaderMaterial and not bool(mat.get_meta("batchable_wet_pavement", false)):
+			continue
+		if mat is BaseMaterial3D and (mat as BaseMaterial3D).transparency == BaseMaterial3D.TRANSPARENCY_ALPHA:
 			continue
 
 		var arrs := _get_cpu_mesh_arrays(src_mesh)

@@ -1801,6 +1801,9 @@ static func _get_or_build_gear_mesh(
 			# Lower apron skirt + contrasting center double pocket
 			_append_box_colored(st, Vector3(0.0, wy - 0.155, -hip_rz - 0.018), Vector3(skirt_w, 0.29, 0.014), c_ap, Vector3(-0.06, 0.0, 0.0))
 			_append_box_colored(st, Vector3(0.0, wy - 0.115, -hip_rz - 0.027), Vector3(skirt_w * 0.64, 0.095, 0.010), c_trim, Vector3(-0.06, 0.0, 0.0))
+			if not rank_code.is_empty():
+				# Compact VPA shoulder boards on military cook uniform (fixes sub_4 rank promotion visual!)
+				_append_vpa_shoulder_boards(st, shld_x, shld_dy, is_fem, is_child, board_style, rank_code, is_qncn, true, 0.68, 0.021)
 		_:
 			pass
 

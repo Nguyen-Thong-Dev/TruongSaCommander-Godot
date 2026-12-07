@@ -642,7 +642,7 @@ func get_door_by_id(building_id: String) -> Dictionary:
 	return _door_lookup.get(building_id, {})
 
 
-func find_nearest_door(world_pos: Vector3, max_radius: float = DOOR_INTERACT_RADIUS) -> Dictionary:
+func find_nearest_door(world_pos: Vector3, max_radius: float = 4.0) -> Dictionary:
 	var best_door: Dictionary = {}
 	var best_d2: float = INF
 	for i in range(EXTERIOR_DOORS.size()):
@@ -797,18 +797,7 @@ func transfer_to_interior(target_building_id: String, immediate: bool = false) -
 	return true
 
 
-func exit_to_island(immediate: bool = false, custom_pos: Vector3 = Vector3.INF, custom_yaw: float = NAN) -> bool:
-	if is_transitioning or not is_inside_interior:
-		return false
-
-	is_transitioning = true
-	var exiting_id := current_building_id
-
-	if not immediate:
-		if AudioManager != null and AudioManager.has_method("play_door_sound"):
-			AudioManager.call("play_door_sound", false)
-		await _fade_to(1.0, FADE_DURATION)
-
+func _exit_to_island_body(exiting_id: String, custom_pos: Vector3, custom_yaw: float) -> void:
 	interior_exiting.emit(exiting_id)
 	if _ext_view_used_standard_restore and _outdoor_sun != null and is_instance_valid(_outdoor_sun):
 		_outdoor_sun.shadow_enabled = _saved_ext_view_sun_shadow
@@ -844,8 +833,34 @@ func exit_to_island(immediate: bool = false, custom_pos: Vector3 = Vector3.INF, 
 	pending_spawn_tag = ""
 	interior_exited.emit(exiting_id)
 
-	if not immediate:
-		await _fade_to(0.0, FADE_DURATION)
+
+func exit_to_island_immediate(custom_pos: Vector3 = Vector3.INF, custom_yaw: float = NAN) -> bool:
+	if is_transitioning or not is_inside_interior:
+		return false
+
+	is_transitioning = true
+	var exiting_id := current_building_id
+	_exit_to_island_body(exiting_id, custom_pos, custom_yaw)
+	is_transitioning = false
+	return true
+
+
+func exit_to_island(immediate: bool = false, custom_pos: Vector3 = Vector3.INF, custom_yaw: float = NAN) -> bool:
+	if is_transitioning or not is_inside_interior:
+		return false
+	if immediate:
+		return exit_to_island_immediate(custom_pos, custom_yaw)
+
+	is_transitioning = true
+	var exiting_id := current_building_id
+
+	if AudioManager != null and AudioManager.has_method("play_door_sound"):
+		AudioManager.call("play_door_sound", false)
+	await _fade_to(1.0, FADE_DURATION)
+
+	_exit_to_island_body(exiting_id, custom_pos, custom_yaw)
+
+	await _fade_to(0.0, FADE_DURATION)
 
 	is_transitioning = false
 	return true
@@ -856,6 +871,10 @@ func enter_building_with_swap(building_id: String, on_black: Callable, fallback_
 		return false
 	if not BUILDING_SCENES.has(building_id):
 		push_error("[InteriorManager] Unknown building_id: %s" % building_id)
+		return false
+	var scene_path: String = str(BUILDING_SCENES.get(building_id, ""))
+	if scene_path.is_empty() or not ResourceLoader.exists(scene_path):
+		push_error("[InteriorManager] Missing interior scene before swap: %s (%s)" % [building_id, scene_path])
 		return false
 	if _stage_node == null or _player == null:
 		push_error("[InteriorManager] World context not registered before enter_building_with_swap(%s)" % building_id)
@@ -886,13 +905,20 @@ func enter_building_with_swap(building_id: String, on_black: Callable, fallback_
 		_set_exterior_isolated(true)
 	var ok := _mount_room(building_id)
 	if not ok:
+		pending_spawn_tag = ""
 		_clear_standard_cam_env()
 		_apply_live_layer_isolation(false, null)
 		_set_exterior_isolated(false)
 		_ensure_commander_jeep_visible()
 		_set_land_vehicles_interior_freeze(false)
+		if fallback_ext_pos.is_finite():
+			_place_player(fallback_ext_pos, saved_exterior_yaw)
 		if not immediate:
 			await _fade_to(0.0, FADE_DURATION)
+		if _fade_rect != null:
+			_fade_rect.color.a = 0.0
+			_fade_rect.visible = false
+			_fade_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		is_transitioning = false
 		return false
 
@@ -1329,6 +1355,26 @@ func _sync_live_layer_npcs(enable_layer2: bool) -> void:
 	_live_layer_npcs = next_layer2
 
 
+func register_live_layer_npc(npc: Node3D) -> void:
+	if npc == null or not is_instance_valid(npc):
+		return
+	if not _live_layer_isolation_active:
+		return
+	if not _live_layer_npcs.has(npc):
+		_live_layer_npcs.append(npc)
+	_set_visual_layers_recursive(npc, 2)
+
+
+func unregister_live_layer_npc(npc: Node3D) -> void:
+	if npc == null or not is_instance_valid(npc):
+		return
+	_live_layer_npcs.erase(npc)
+	var target_layer: int = 1
+	if _live_layer_isolation_active and not _external_uav_pilot_view and not is_cctv_outdoor_view_active():
+		target_layer = 4
+	_set_visual_layers_recursive(npc, target_layer)
+
+
 func _refresh_live_layer_dynamic_meshes() -> void:
 	if not _live_layer_isolation_active:
 		return
@@ -1336,13 +1382,14 @@ func _refresh_live_layer_dynamic_meshes() -> void:
 		var avatar_root := _player.get_node_or_null("AvatarRoot")
 		if avatar_root != null:
 			_set_visual_layers_recursive(avatar_root, 2)
+	var outdoor_npc_layer: int = 1 if (_external_uav_pilot_view or is_cctv_outdoor_view_active()) else 4
 	for i in range(_live_layer_npcs.size() - 1, -1, -1):
 		var npc := _live_layer_npcs[i]
 		if npc == null or not is_instance_valid(npc):
 			_live_layer_npcs.remove_at(i)
 			continue
 		if not bool(npc.get("_staged_indoors")):
-			_set_visual_layers_recursive(npc, 1)
+			_set_visual_layers_recursive(npc, outdoor_npc_layer)
 			_live_layer_npcs.remove_at(i)
 			continue
 		_set_visual_layers_recursive(npc, 2)
@@ -1412,6 +1459,7 @@ func _fade_to(target_alpha: float, duration: float) -> void:
 	_fade_rect.visible = true
 	_fade_rect.mouse_filter = Control.MOUSE_FILTER_STOP
 	var tw := create_tween()
+	tw.set_pause_mode(Tween.TWEEN_PAUSE_PROCESS)
 	tw.tween_property(_fade_rect, "color:a", clampf(target_alpha, 0.0, 1.0), maxf(duration, 0.01))
 	await tw.finished
 	if target_alpha <= 0.001:

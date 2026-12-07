@@ -1182,7 +1182,10 @@ func force_stage_indoors_for_activity(
 	_place_at_interior_slot(_indoor_slots_cache, room_node)
 	_apply_context_visibility(true)
 	if InteriorManager != null and InteriorManager.has_method("is_live_layer_isolation_active") and bool(InteriorManager.call("is_live_layer_isolation_active")):
-		_set_visual_layer_recursive(_visual_root, 2)
+		if InteriorManager.has_method("register_live_layer_npc"):
+			InteriorManager.call("register_live_layer_npc", self)
+		else:
+			_set_visual_layer_recursive(self, 2)
 	_set_active_weather_gear("none")
 	_current_anim = _sanitize_seated_anim(_indoor_slot_activity)
 	_set_prop_safe(_indoor_slot_prop)
@@ -1334,7 +1337,8 @@ func set_schedule_goal(goal: Dictionary, immediate_snap: bool = false) -> void:
 				if goal_mode == "indoor":
 					_indoor_state = 1
 					_door_pause_timer = 0.0
-					_door_walk_timeout = 55.0
+					var dep_dist := Vector2(goal_pos.x - safe_exit_door.x, goal_pos.z - safe_exit_door.z).length()
+					_door_walk_timeout = clampf(dep_dist / maxf(goal_move_speed, 1.5) * 1.45 + 15.0, 45.0, 210.0)
 					_last_door_pos = goal_pos
 				else:
 					_indoor_state = 0
@@ -1410,7 +1414,8 @@ func set_schedule_goal(goal: Dictionary, immediate_snap: bool = false) -> void:
 				velocity = Vector3.ZERO
 			_indoor_state = 1
 			_door_pause_timer = 0.0
-			_door_walk_timeout = 55.0
+			var walk_dist := Vector2(goal_pos.x - global_position.x, goal_pos.z - global_position.z).length()
+			_door_walk_timeout = clampf(walk_dist / maxf(goal_move_speed, 1.5) * 1.45 + 15.0, 45.0, 210.0)
 			if _nav_agent != null and not (_is_reflex_active() and _reflex_has_target):
 				_nav_agent.max_speed = maxf(goal_move_speed, 2.2)
 				_nav_agent.target_position = goal_pos
@@ -1508,7 +1513,10 @@ func _finish_indoor_departure() -> void:
 		if _nav_agent != null and goal_mode != "offshore" and (goal_mode != "indoor" or _indoor_state == 1):
 			_nav_agent.max_speed = maxf(goal_move_speed, 2.0)
 			_nav_agent.target_position = goal_pos
-	_set_visual_layer_recursive(self, 1)
+	if InteriorManager != null and InteriorManager.has_method("unregister_live_layer_npc"):
+		InteriorManager.call("unregister_live_layer_npc", self)
+	else:
+		_set_visual_layer_recursive(self, 1)
 	_apply_context_visibility(false)
 	duty_lock = compute_duty_lock()
 	if is_student:
@@ -1565,6 +1573,8 @@ func on_interior_context_changed(building_id: String, activity_slots: Array, roo
 			global_position = _saved_outdoor_pos
 			velocity = Vector3.ZERO
 			rotation.y = _saved_outdoor_yaw
+			if InteriorManager != null and InteriorManager.has_method("unregister_live_layer_npc"):
+				InteriorManager.call("unregister_live_layer_npc", self)
 		if _nav_agent != null and goal_mode != "offshore" and (goal_mode != "indoor" or _indoor_state == 1):
 			_nav_agent.max_speed = maxf(goal_move_speed, 2.0)
 			_nav_agent.target_position = goal_pos
@@ -1583,7 +1593,12 @@ func on_interior_context_changed(building_id: String, activity_slots: Array, roo
 			and (building_id == "school" or building_id == "medical_clinic" or building_id == "library_hall")
 		)
 	)
-	if can_stage_here and needs_anti_ghost:
+	var commuting_family_home := (
+		building_id == "commander_home"
+		and faction_group == "commander_family"
+		and _indoor_state == 1
+	)
+	if can_stage_here and needs_anti_ghost and not commuting_family_home:
 		# Prevent 200m ghost teleport: ONLY stage indoors if already inside (_indoor_state == 2),
 		# already staged here, OR physically within < 12m of the building door!
 		var bldg_door := _get_building_return_pos(building_id, goal_pos)
@@ -1597,7 +1612,7 @@ func on_interior_context_changed(building_id: String, activity_slots: Array, roo
 		_indoor_depart_building_id = ""
 		if not _staged_indoors:
 			var door_fb := _get_building_return_pos(building_id, global_position)
-			_saved_outdoor_pos = _snap_to_navmesh(door_fb) if _indoor_state == 2 else global_position
+			_saved_outdoor_pos = _snap_to_navmesh(door_fb) if (_indoor_state == 2 or commuting_family_home) else global_position
 			_saved_outdoor_yaw = rotation.y
 			_last_door_pos = door_fb
 		_staged_indoors = true
@@ -1611,6 +1626,11 @@ func on_interior_context_changed(building_id: String, activity_slots: Array, roo
 			_indoor_slots_cache = activity_slots
 		_place_at_interior_slot(_indoor_slots_cache, room_node)
 		_apply_context_visibility(true)
+		if InteriorManager != null and InteriorManager.has_method("is_live_layer_isolation_active") and bool(InteriorManager.call("is_live_layer_isolation_active")):
+			if InteriorManager.has_method("register_live_layer_npc"):
+				InteriorManager.call("register_live_layer_npc", self)
+			else:
+				_set_visual_layer_recursive(self, 2)
 		_set_active_weather_gear("none")
 		_current_anim = _sanitize_seated_anim(_indoor_slot_activity)
 		_set_prop_safe(_indoor_slot_prop)
@@ -1631,6 +1651,8 @@ func on_interior_context_changed(building_id: String, activity_slots: Array, roo
 			global_position = _saved_outdoor_pos
 			velocity = Vector3.ZERO
 			rotation.y = _saved_outdoor_yaw
+			if InteriorManager != null and InteriorManager.has_method("unregister_live_layer_npc"):
+				InteriorManager.call("unregister_live_layer_npc", self)
 			if _nav_agent != null and goal_mode != "offshore" and (goal_mode != "indoor" or _indoor_state == 1):
 				_nav_agent.max_speed = maxf(goal_move_speed, 2.0)
 				_nav_agent.target_position = goal_pos
@@ -3330,7 +3352,10 @@ func _tick_outdoor_movement(delta: float, use_rvo: bool, phys_delta: float = -1.
 				_indoor_state = 2
 				global_position = goal_pos
 				_set_active_weather_gear("none")
-				_apply_context_visibility(false)
+				if InteriorManager != null and InteriorManager.is_inside_interior and InteriorManager.current_building_id == goal_building_id and InteriorManager.current_room != null:
+					on_interior_context_changed(InteriorManager.current_building_id, [], InteriorManager.current_room)
+				else:
+					_apply_context_visibility(false)
 				if is_student:
 					sync_student_outfit_and_backpack(GameState.time_of_day)
 			return
@@ -3597,7 +3622,10 @@ func _tick_outdoor_movement(delta: float, use_rvo: bool, phys_delta: float = -1.
 				_is_phys_stationary = true
 				_wall_stuck_count = 0
 				_set_active_weather_gear("none")
-				_apply_context_visibility(false)
+				if InteriorManager != null and InteriorManager.is_inside_interior and InteriorManager.current_building_id == goal_building_id and InteriorManager.current_room != null:
+					on_interior_context_changed(InteriorManager.current_building_id, [], InteriorManager.current_room)
+				else:
+					_apply_context_visibility(false)
 				if is_student:
 					sync_student_outfit_and_backpack(GameState.time_of_day)
 				return

@@ -31,6 +31,7 @@ const SLEEP_HOLD_BLACK_END: float = 5.45
 const SLEEP_FADE_IN_END: float = 6.20
 
 const DAILY_AFFECTION_PRESTIGE_CAP: int = 3
+const DOG_FEED_COOLDOWN_SEC: float = 120.0
 
 const ROOM_SAFE_HALF_X: float = 9.8
 const ROOM_SAFE_HALF_Z: float = 6.8
@@ -135,9 +136,11 @@ var _cur_icon_id: String = "heart"
 var _cur_finish_toast: String = ""
 var _cur_finish_icon: String = "heart"
 
-# Daily prestige reward cap tracker
+# Daily prestige reward cap & pet feed cooldown tracker
 var _affection_prestige_day: int = -1
 var _affection_prestige_count: int = 0
+var _last_dog_feed_msec: int = -1000000
+var _last_dog_feed_day: int = -1
 var _prev_cinematic_flag: bool = false
 var _hud_hidden_by_director: bool = false
 
@@ -348,7 +351,9 @@ func _on_interior_exiting(_building_id: String) -> void:
 # ==============================================================================
 
 func play_affection_scene(npc: Node, action_id: String) -> void:
-	if is_playing or _player == null or not is_instance_valid(_player):
+	if is_playing or (GameState != null and (GameState.cinematic_playing or GameState.modal_open)):
+		return
+	if _player == null or not is_instance_valid(_player):
 		return
 	if npc == null or not is_instance_valid(npc) or not (npc is Node3D):
 		return
@@ -460,12 +465,23 @@ func play_affection_scene(npc: Node, action_id: String) -> void:
 
 
 func play_pet_dog_scene(dog: Node, action_id: String) -> void:
+	if is_playing or (GameState != null and (GameState.cinematic_playing or GameState.modal_open)):
+		return
 	if dog == null or not is_instance_valid(dog) or not (dog is Node3D):
 		return
 	var dog_3d := dog as Node3D
 	var dog_name := _get_dog_name(dog_3d)
 
 	if action_id == "feed":
+		var now_msec := Time.get_ticks_msec()
+		var cur_day := GameState.day_count if GameState != null else 1
+		var cd_msec := int(DOG_FEED_COOLDOWN_SEC * 1000.0)
+		if cur_day == _last_dog_feed_day and _last_dog_feed_msec >= 0 and (now_msec - _last_dog_feed_msec) < cd_msec:
+			var rem_sec := ceili(float(cd_msec - (now_msec - _last_dog_feed_msec)) * 0.001)
+			_show_hud_toast("[CHÓ PHÚ QUỐC] Chú chó %s vừa ăn no rồi, đang vẫy đuôi vui vẻ! (Chờ %d giây nữa để cho ăn tiếp)" % [dog_name, rem_sec], 3.4, "dog")
+			return
+		_last_dog_feed_msec = now_msec
+		_last_dog_feed_day = cur_day
 		if dog_3d.has_method("trigger_feed_reaction"):
 			dog_3d.call("trigger_feed_reaction")
 		else:
@@ -540,7 +556,9 @@ func play_pet_dog_scene(dog: Node, action_id: String) -> void:
 
 
 func play_sleep_scene(wake_hour: float, wake_label: String, room: Node) -> void:
-	if is_playing or _player == null or not is_instance_valid(_player):
+	if is_playing or (GameState != null and (GameState.cinematic_playing or GameState.modal_open)):
+		return
+	if _player == null or not is_instance_valid(_player):
 		return
 
 	var room_3d := _resolve_active_room(room)
@@ -561,13 +579,15 @@ func play_sleep_scene(wake_hour: float, wake_label: String, room: Node) -> void:
 	_enter_player_scene_pose(qt_bed_pos, PI * 0.5, "sleep_cuddle_husband", "none", 0.58)
 
 	# 2. If nighttime or waking next morning, stage wife Phuong Anh on South half & kids into kids' beds
+	var wife_staged := false
 	if _sleep_is_night:
 		if _living_ai != null and is_instance_valid(_living_ai) and _living_ai.has_method("stage_family_for_home_activity"):
 			_living_ai.call("stage_family_for_home_activity", "sleep")
 			_used_living_ai_home_stage = true
 		var wife_npc := _find_family_npc("fam_wife")
-		if wife_npc != null and (_used_living_ai_home_stage or bool(wife_npc.get("_staged_indoors"))):
+		if wife_npc != null and is_instance_valid(wife_npc) and (_used_living_ai_home_stage or bool(wife_npc.get("_staged_indoors"))):
 			_active_wife_npc = wife_npc
+			wife_staged = true
 			var wife_bed_pos := _room_to_world(room_3d, Vector3(9.50, 0.58, -3.85))
 			_enter_npc_scene_pose(wife_npc, wife_bed_pos, PI * 0.5, "sleep_cuddle_wife")
 		var indoor_dog := _get_room_indoor_dog(room_3d)
@@ -585,9 +605,13 @@ func play_sleep_scene(wake_hour: float, wake_label: String, room: Node) -> void:
 	_cam_use_mid = false
 	_activate_director_camera()
 
-	if _sleep_is_night:
+	if _sleep_is_night and wife_staged and _active_wife_npc != null and is_instance_valid(_active_wife_npc):
 		_cur_lines = [
 			["Phương Anh", "Chúc anh ngủ ngon nhé, mai lại một ngày mới bình yên trên đảo..."],
+		]
+	elif _sleep_is_night:
+		_cur_lines = [
+			["Quốc Thông", "Một ngày công tác trên đảo đã khép lại, nghỉ ngơi lấy sức cho ngày mai..."],
 		]
 	else:
 		_cur_lines = [
@@ -605,7 +629,9 @@ func play_sleep_scene(wake_hour: float, wake_label: String, room: Node) -> void:
 
 
 func play_family_dinner_scene(room: Node) -> void:
-	if is_playing or _player == null or not is_instance_valid(_player):
+	if is_playing or (GameState != null and (GameState.cinematic_playing or GameState.modal_open)):
+		return
+	if _player == null or not is_instance_valid(_player):
 		return
 
 	var room_3d := _resolve_active_room(room)

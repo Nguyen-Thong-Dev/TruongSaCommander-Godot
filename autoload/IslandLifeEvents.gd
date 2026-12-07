@@ -913,6 +913,13 @@ func export_save_dict() -> Dictionary:
 		if bool(s["done"]):
 			civ_done.append(str(s["id"]))
 	return {
+		"storm_stage": storm_stage,
+		"storm_timer": snappedf(storm_timer, 0.1),
+		"rainbow_timer": snappedf(_rainbow_timer, 0.1),
+		"storm_prep_boats": storm_prep_boats,
+		"storm_prep_roofs": storm_prep_roofs,
+		"storm_prep_rescue": storm_prep_rescue,
+		"storm_prep_rig_evac": storm_prep_rig_evac,
 		"storm_completed_count": storm_completed_count,
 		"gift_chain_active": gift_chain_active,
 		"last_gift_pickup_day": _last_gift_pickup_day,
@@ -929,7 +936,11 @@ func export_save_dict() -> Dictionary:
 		"medevac_confirmed_source": medevac_confirmed_source,
 		"last_medevac_auto_day": _last_medevac_auto_day,
 		"last_medevac_drill_day": _last_medevac_drill_day,
+		"oil_medevac_active": oil_medevac_active,
+		"oil_medevac_case_title": oil_medevac_case_title,
+		"oil_medevac_dispatched": oil_medevac_dispatched,
 		"oil_medevac_completed_count": oil_medevac_completed_count,
+		"standalone_rig_evac_rewarded_day": _standalone_rig_evac_rewarded_day,
 	}
 
 
@@ -960,6 +971,8 @@ func import_save_dict(d: Dictionary) -> void:
 	_standalone_rig_evac_rewarded_day = -1
 	gift_chain_active = false
 	_last_gift_pickup_day = -1
+	_last_flag_bugle_day = -1
+	_clue_idx = 0
 	fish_caught_count = 0
 	rainbow_visibility_changed.emit(false)
 	storm_stage_changed.emit(0, STORM_STAGE_NAMES[0])
@@ -989,6 +1002,26 @@ func import_save_dict(d: Dictionary) -> void:
 		return
 
 	storm_completed_count = int(d.get("storm_completed_count", 0))
+	storm_stage = clampi(int(d.get("storm_stage", 0)), 0, 4)
+	storm_timer = maxf(0.0, float(d.get("storm_timer", 0.0)))
+	_rainbow_timer = maxf(0.0, float(d.get("rainbow_timer", storm_timer if storm_stage == 4 else 0.0)))
+	storm_prep_boats = bool(d.get("storm_prep_boats", false))
+	storm_prep_roofs = bool(d.get("storm_prep_roofs", false))
+	storm_prep_rescue = bool(d.get("storm_prep_rescue", false))
+	storm_prep_rig_evac = bool(d.get("storm_prep_rig_evac", false))
+	if storm_stage > 0:
+		if storm_timer <= 0.1:
+			storm_timer = 12.0
+		if storm_stage == 4 and _rainbow_timer <= 0.1:
+			_rainbow_timer = storm_timer
+		storm_stage_changed.emit(storm_stage, STORM_STAGE_NAMES[storm_stage])
+		if storm_stage == 4:
+			rainbow_visibility_changed.emit(true)
+		if storm_prep_boats and _fishing_town != null and _fishing_town.has_method("set_storm_shelter_active"):
+			_fishing_town.call("set_storm_shelter_active", true)
+	else:
+		if GameState != null and str(GameState.weather).to_lower() == "storm":
+			GameState.set_weather("calm", true)
 	gift_chain_active = bool(d.get("gift_chain_active", false))
 	_last_gift_pickup_day = int(d.get("last_gift_pickup_day", -1))
 	fish_caught_count = int(d.get("fish_caught_count", 0))
@@ -1000,7 +1033,15 @@ func import_save_dict(d: Dictionary) -> void:
 	medevac_confirmed_source = str(d.get("medevac_confirmed_source", ""))
 	_last_medevac_auto_day = int(d.get("last_medevac_auto_day", -1))
 	_last_medevac_drill_day = int(d.get("last_medevac_drill_day", -1))
+	oil_medevac_active = bool(d.get("oil_medevac_active", false))
+	oil_medevac_case_title = str(d.get("oil_medevac_case_title", ""))
+	# VN-8618 always boots parked after reload; reset dispatched flag so urgent MEDEVAC can be re-dispatched cleanly without softlocking offshore emergencies!
+	oil_medevac_dispatched = false
+	if oil_medevac_active and oil_medevac_case_title.strip_edges().is_empty():
+		var om_c: Dictionary = OIL_MEDEVAC_CASES[_oil_medevac_case_idx % OIL_MEDEVAC_CASES.size()]
+		oil_medevac_case_title = "%s - %s" % [str(om_c["patient"]), str(om_c["condition"])]
 	oil_medevac_completed_count = maxi(0, int(d.get("oil_medevac_completed_count", 0)))
+	_standalone_rig_evac_rewarded_day = int(d.get("standalone_rig_evac_rewarded_day", -1))
 	for item in bag_copy:
 		if item is Dictionary:
 			var fd := item as Dictionary

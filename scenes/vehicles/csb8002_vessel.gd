@@ -2404,6 +2404,8 @@ func start_gps_autopilot(target_xz: Vector2, label: String = "", emit_notice: bo
 
 
 func command_goto_world_xz(target_xz: Vector2) -> void:
+	if _is_controlling:
+		return
 	var clamped_xz := target_xz
 	if _ocean_physics != null and _ocean_physics.has_method("clamp_marine_destination"):
 		clamped_xz = _ocean_physics.call("clamp_marine_destination", target_xz, false) as Vector2
@@ -4933,15 +4935,16 @@ func is_binoculars_active() -> bool:
 
 func set_binoculars_view(active: bool, target_fov: float = 0.0) -> void:
 	if active:
+		var had_rmb: bool = _rmb_looking
+		_rmb_looking = false
+		if had_rmb or Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+			_release_mouse_capture()
 		if not _binoculars_active:
 			_binoculars_active = true
 			_is_sprinting_now = false
 			_bino_saved_cam_mode = _cam_mode
 			var bcam: Camera3D = get_binoculars_camera()
 			_bino_saved_fov = bcam.fov if bcam != null else BRIDGE_CAM_BASE_FOV
-			if _rmb_looking:
-				_rmb_looking = false
-				_release_mouse_capture()
 			if not _is_walking_onboard and _cic_station.is_empty() and _cam_mode == 0 and _bridge_cam != null and is_instance_valid(_bridge_cam):
 				_disable_all_ship_cameras()
 				_bridge_cam.far = WALK_CAM_FAR_NORMAL
@@ -4954,6 +4957,7 @@ func set_binoculars_view(active: bool, target_fov: float = 0.0) -> void:
 			if bcam2 != null and is_instance_valid(bcam2):
 				bcam2.fov = target_fov
 	else:
+		_rmb_looking = false
 		if not _binoculars_active:
 			return
 		_binoculars_active = false

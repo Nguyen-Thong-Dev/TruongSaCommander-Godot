@@ -82,7 +82,7 @@ const WONDERS_CATALOG: Array[Dictionary] = [
 		"title": "Hoa Bàng Vuông Nở Đêm",
 		"desc": "Loài hoa kiên cường bung nở tinh khôi từ 18:30 đến 05:30 sáng giữa gió biển.",
 		"pos": Vector3(124.0, 2.5, -120.0),
-		"radius": 110.0,
+		"radius": 95.0,
 	},
 	{
 		"id": "dk1_platform",
@@ -237,6 +237,8 @@ var _persisted_hud_ui_scale: float = 1.0
 var title_screen_open: bool = false
 var tablet_open: bool = false
 var modal_open: bool = false
+var minigame_active: bool = false
+var _modal_stack: Array[String] = []
 var photo_mode_open: bool = false
 var aircraft_observer_open: bool = false
 var cinematic_playing: bool = false
@@ -331,6 +333,7 @@ func reset_state() -> void:
 
 func reset_session_for_new_game() -> void:
 	commander_name = COMMANDER_NAME
+	clear_modal_stack()
 	photo_mode_open = false
 	aircraft_observer_open = false
 	cinematic_playing = false
@@ -414,12 +417,39 @@ func should_use_fast_ocean_shader() -> bool:
 
 
 func is_gameplay_input_blocked() -> bool:
-	return title_screen_open or tablet_open or modal_open or aircraft_observer_open or cinematic_playing
+	return title_screen_open or tablet_open or modal_open or minigame_active or aircraft_observer_open or cinematic_playing
 
 
 func release_mouse_capture() -> void:
 	if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
 		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+
+
+func push_modal(modal_id: String) -> void:
+	var clean_id := modal_id.strip_edges()
+	if clean_id.is_empty():
+		clean_id = "_anonymous"
+	if not _modal_stack.has(clean_id):
+		_modal_stack.append(clean_id)
+	modal_open = true
+	release_mouse_capture()
+
+
+func pop_modal(modal_id: String) -> void:
+	var clean_id := modal_id.strip_edges()
+	var removed := (not clean_id.is_empty()) and _modal_stack.has(clean_id)
+	if removed:
+		_modal_stack.erase(clean_id)
+	if not _modal_stack.is_empty():
+		modal_open = true
+	elif removed or clean_id.is_empty():
+		modal_open = false
+
+
+func clear_modal_stack() -> void:
+	_modal_stack.clear()
+	modal_open = false
+	minigame_active = false
 
 
 func _process(delta: float) -> void:
@@ -434,21 +464,21 @@ func _process(delta: float) -> void:
 			day_count += 1
 			day_changed.emit(day_count)
 
+		if buff_timer > 0.0:
+			buff_timer = maxf(0.0, buff_timer - delta)
+			if buff_timer <= 0.0 and not active_buff.is_empty():
+				active_buff = ""
+				buff_changed.emit("", 0.0)
+
+		if radar_long_scan_timer > 0.0:
+			radar_long_scan_timer = maxf(0.0, radar_long_scan_timer - delta)
+
 	var blend := clampf(delta * 0.85, 0.0, 1.0)
 	var wave_blend := clampf(delta * 2.5, 0.0, 1.0)
 	rain_factor = lerpf(rain_factor, _target_rain, blend)
 	storm_factor = lerpf(storm_factor, _target_storm, blend)
 	wave_height = lerpf(wave_height, _target_wave_height, wave_blend)
 	wind_strength = lerpf(wind_strength, _target_wind, blend)
-
-	if buff_timer > 0.0:
-		buff_timer = maxf(0.0, buff_timer - delta)
-		if buff_timer <= 0.0 and not active_buff.is_empty():
-			active_buff = ""
-			buff_changed.emit("", 0.0)
-
-	if radar_long_scan_timer > 0.0:
-		radar_long_scan_timer = maxf(0.0, radar_long_scan_timer - delta)
 
 	_recompute_astronomy()
 
@@ -459,7 +489,16 @@ func set_time_hours(hours: float) -> void:
 
 
 func advance_time_hours(delta_hours: float) -> void:
-	set_time_hours(time_of_day + delta_hours)
+	if not is_finite(delta_hours):
+		return
+	var total := time_of_day + delta_hours
+	var days_crossed := int(floor(total / 24.0))
+	time_of_day = fposmod(total, 24.0)
+	_recompute_astronomy()
+	if days_crossed > 0:
+		for _i in range(days_crossed):
+			day_count += 1
+			day_changed.emit(day_count)
 
 
 func advance_time_with_sleep(target_hour: float) -> bool:
@@ -709,8 +748,12 @@ func set_outfit(idx: int) -> String:
 func apply_buff(buff_name: String, duration_sec: float = 120.0) -> void:
 	if buff_name.is_empty():
 		return
-	active_buff = buff_name
-	buff_timer = maxf(buff_timer, maxf(duration_sec, 10.0))
+	var dur := maxf(duration_sec, 10.0)
+	if buff_name == active_buff:
+		buff_timer = maxf(buff_timer, dur)
+	else:
+		active_buff = buff_name
+		buff_timer = dur
 	buff_changed.emit(active_buff, buff_timer)
 
 
@@ -731,27 +774,50 @@ func add_trophy_entry(category: String, title: String, detail: String) -> void:
 
 
 func detect_nearby_wonder(world_pos: Vector3) -> Dictionary:
-	# Check live blue whale first
-	if world_pos.distance_to(whale_world_pos) <= 240.0:
-		return WONDERS_CATALOG[4]
-	# Check satellite islands (Song Tu Tay, Sinh Ton, Nam Yet)
-	var sat_pts := [Vector3(-720.0, 4.0, -1650.0), Vector3(1320.0, 4.0, 340.0), Vector3(-1350.0, 4.0, -280.0)]
-	for sp in sat_pts:
-		if world_pos.distance_to(sp) <= 340.0:
-			return WONDERS_CATALOG[6]
-	# Check Bang Vuong nocturnal bloom when dusk/night on Truong Sa island
-	if bang_vuong_bloom > 0.25 and world_pos.distance_to(Vector3(120.0, 2.5, -124.0)) <= 130.0:
-		return WONDERS_CATALOG[1]
-	# Check remaining fixed wonders
+	var best_undiscovered: Dictionary = {}
+	var best_undiscovered_norm: float = INF
+	var best_any: Dictionary = {}
+	var best_any_norm: float = INF
+	var sat_pts: Array[Vector3] = [
+		Vector3(-720.0, 4.0, -1650.0),
+		Vector3(1320.0, 4.0, 340.0),
+		Vector3(-1350.0, 4.0, -280.0),
+	]
+
 	for w in WONDERS_CATALOG:
 		var wid: String = str(w["id"])
-		if wid == "blue_whale" or wid == "satellite_islands" or wid == "bang_vuong_night":
-			continue
-		var wpos: Vector3 = w["pos"]
-		var wrad: float = float(w["radius"])
-		if world_pos.distance_to(wpos) <= wrad:
-			return w
-	return {}
+		var dist: float = INF
+		var wrad: float = maxf(float(w["radius"]), 1.0)
+		if wid == "blue_whale":
+			dist = world_pos.distance_to(whale_world_pos)
+			wrad = 240.0
+		elif wid == "satellite_islands":
+			wrad = 340.0
+			for sp in sat_pts:
+				dist = minf(dist, world_pos.distance_to(sp))
+		elif wid == "bang_vuong_night":
+			if bang_vuong_bloom <= 0.25:
+				continue
+			var bv_pos: Vector3 = w["pos"]
+			wrad = minf(wrad, 95.0)
+			dist = world_pos.distance_to(bv_pos)
+		else:
+			var wpos: Vector3 = w["pos"]
+			dist = world_pos.distance_to(wpos)
+
+		if dist <= wrad:
+			var norm_d := dist / wrad
+			if not discovered_wonders.has(wid):
+				if norm_d < best_undiscovered_norm:
+					best_undiscovered_norm = norm_d
+					best_undiscovered = w
+			if norm_d < best_any_norm:
+				best_any_norm = norm_d
+				best_any = w
+
+	if not best_undiscovered.is_empty():
+		return best_undiscovered
+	return best_any
 
 
 func register_photo(file_path: String, title: String, wonder_id: String = "") -> Dictionary:
@@ -764,6 +830,16 @@ func register_photo(file_path: String, title: String, wonder_id: String = "") ->
 	}
 	photo_album.insert(0, entry)
 	if photo_album.size() > 24:
+		var kept_paths: Dictionary = {}
+		for k in range(24):
+			var kp := str(photo_album[k].get("path", ""))
+			if not kp.is_empty():
+				kept_paths[kp] = true
+		for idx in range(24, photo_album.size()):
+			var old_path := str(photo_album[idx].get("path", ""))
+			if old_path.begins_with(PHOTOS_DIR) and old_path.ends_with(".png") and not kept_paths.has(old_path):
+				if FileAccess.file_exists(old_path):
+					DirAccess.remove_absolute(ProjectSettings.globalize_path(old_path))
 		photo_album.resize(24)
 
 	if not wonder_id.is_empty() and not discovered_wonders.has(wonder_id):
@@ -1039,11 +1115,24 @@ func import_settings_dict(d: Dictionary, persist: bool = false) -> void:
 func save_settings() -> bool:
 	if _loading_settings:
 		return false
-	var f := FileAccess.open(SETTINGS_PATH, FileAccess.WRITE)
+	var tmp_path := SETTINGS_PATH + ".tmp"
+	var f := FileAccess.open(tmp_path, FileAccess.WRITE)
 	if f == null:
 		return false
 	f.store_string(JSON.stringify(export_settings_dict(), "\t"))
+	f.flush()
 	f.close()
+	var abs_tmp := ProjectSettings.globalize_path(tmp_path)
+	var abs_dst := ProjectSettings.globalize_path(SETTINGS_PATH)
+	var err := DirAccess.rename_absolute(abs_tmp, abs_dst)
+	if err != OK:
+		if FileAccess.file_exists(SETTINGS_PATH):
+			DirAccess.remove_absolute(abs_dst)
+			err = DirAccess.rename_absolute(abs_tmp, abs_dst)
+		if err != OK:
+			if FileAccess.file_exists(tmp_path):
+				DirAccess.remove_absolute(abs_tmp)
+			return false
 	return true
 
 
@@ -1097,11 +1186,24 @@ func save_game_state(player_pos: Vector3, player_yaw: float) -> bool:
 		"player_pos": [player_pos.x, player_pos.y, player_pos.z],
 		"player_yaw": player_yaw,
 	}
-	var f := FileAccess.open(SAVE_PATH, FileAccess.WRITE)
+	var tmp_path := SAVE_PATH + ".tmp"
+	var f := FileAccess.open(tmp_path, FileAccess.WRITE)
 	if f == null:
 		return false
 	f.store_string(JSON.stringify(data, "\t"))
+	f.flush()
 	f.close()
+	var abs_tmp := ProjectSettings.globalize_path(tmp_path)
+	var abs_dst := ProjectSettings.globalize_path(SAVE_PATH)
+	var err := DirAccess.rename_absolute(abs_tmp, abs_dst)
+	if err != OK:
+		if FileAccess.file_exists(SAVE_PATH):
+			DirAccess.remove_absolute(abs_dst)
+			err = DirAccess.rename_absolute(abs_tmp, abs_dst)
+		if err != OK:
+			if FileAccess.file_exists(tmp_path):
+				DirAccess.remove_absolute(abs_tmp)
+			return false
 	return true
 
 

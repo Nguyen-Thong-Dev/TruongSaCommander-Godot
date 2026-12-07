@@ -107,6 +107,8 @@ var rig_evacuated: bool = false
 var psv_status: String = "Neo Bến Dầu Khí"
 var shift_rotations_completed: int = 0
 var daily_bopd_total: float = 0.0
+var bop_integrity: float = 92.0
+var last_bop_maint_awarded: bool = false
 var crew_heli_dispatch_handler: Callable = Callable()
 
 # Internal pre-allocated simulation state (zero heap alloc in _process)
@@ -115,6 +117,7 @@ var _sim_accum: float = 0.0
 var _sim_clock: float = 0.0
 var _fso_offload_timer: float = 0.0
 var _blowout_cooldown: float = 35.0
+var _last_bop_maint_day: int = -1
 var _rng := RandomNumberGenerator.new()
 var _snapshot: Dictionary = {}
 var _wells_initialized: bool = false
@@ -155,7 +158,7 @@ func _init_wells_if_needed() -> void:
 
 
 func _process(delta: float) -> void:
-	if GameState != null and (GameState.title_screen_open or GameState.cinematic_playing):
+	if GameState != null and (GameState.title_screen_open or GameState.cinematic_playing or GameState.time_paused):
 		return
 	var dt := minf(delta, 0.25)
 	_sim_accum += dt
@@ -277,6 +280,11 @@ func _step_simulation(tick_dt: float) -> void:
 		var fill_rate_pct_per_sec := (daily_bopd_total / FSO_NOMINAL_BOPD_REF) * (100.0 / FSO_NOMINAL_FILL_SEC)
 		fso_cargo_pct = clampf(fso_cargo_pct + fill_rate_pct_per_sec * tick_dt, 0.0, 100.0)
 
+	# Gentle BOP integrity wear while wells are active (faster under overpressure/blowout)
+	if not esd_active and not rig_evacuated and online_cnt > 0:
+		var wear_rate := 0.025 + float(overpress_cnt) * 0.08 + (0.18 if blowout_alert_active else 0.0)
+		bop_integrity = clampf(bop_integrity - wear_rate * tick_dt, 40.0, 100.0)
+
 	_update_flare_intensity()
 	_fill_snapshot_in_place(online_cnt, overpress_cnt)
 
@@ -375,6 +383,8 @@ func _fill_snapshot_in_place(online_cnt: int, overpress_cnt: int) -> void:
 	_snapshot["rig_evacuated"] = rig_evacuated
 	_snapshot["psv_status"] = psv_status
 	_snapshot["shift_rotations_completed"] = shift_rotations_completed
+	_snapshot["bop_integrity"] = snappedf(bop_integrity, 0.1)
+	_snapshot["last_bop_maint_day"] = _last_bop_maint_day
 
 
 func _play_valve_sfx_safe() -> void:
@@ -516,6 +526,7 @@ func trigger_blowout_alert(well_idx: int = -1) -> void:
 	w["output_bopd"] = _calc_well_output(target_idx, int(w["choke_pct"]), false)
 	w["status"] = STATUS_OVERPRESSURE
 	_well_stress[target_idx] = 1.0
+	bop_integrity = minf(bop_integrity, 78.0)
 	flare_lit = true
 	flare_intensity = 2.6
 
@@ -549,8 +560,8 @@ func resolve_blowout_alert(manual_override: bool = false) -> void:
 		_well_stress[prev_idx] = 0.0
 
 	if manual_override and GameState != null:
-		GameState.add_prestige(3.0)
-		GameState.add_morale(2.0)
+		GameState.add_prestige(5.0)
+		GameState.add_morale(4.0)
 
 	_recompute_totals_and_snapshot()
 	_play_valve_sfx_safe()
@@ -582,14 +593,16 @@ func start_fso_export() -> bool:
 	return true
 
 
-func perform_bop_maintenance() -> void:
+func perform_bop_maintenance() -> bool:
 	_init_wells_if_needed()
 	var prev_blowout := blowout_alert_active
 	var prev_well_id := WELL_IDS[blowout_well_idx] if (blowout_well_idx >= 0 and blowout_well_idx < WELL_COUNT) else ""
+	var prev_integrity := bop_integrity
 
 	blowout_alert_active = false
 	blowout_well_idx = -1
 	_blowout_cooldown = 120.0
+	bop_integrity = 100.0
 
 	for i in range(WELL_COUNT):
 		var w: Dictionary = wells[i]
@@ -609,14 +622,21 @@ func perform_bop_maintenance() -> void:
 			w["output_bopd"] = _calc_well_output(i, ch, false)
 			w["status"] = STATUS_ONLINE
 
-	if GameState != null:
-		GameState.add_prestige(4.0)
+	var cur_day := GameState.day_count if GameState != null else 1
+	var awarded := false
+	if prev_integrity < 95.0 and cur_day != _last_bop_maint_day:
+		_last_bop_maint_day = cur_day
+		awarded = true
+		if GameState != null:
+			GameState.add_prestige(4.0)
+	last_bop_maint_awarded = awarded
 
 	_recompute_totals_and_snapshot()
 	_play_valve_sfx_safe()
 	if prev_blowout:
 		blowout_alert_changed.emit(false, prev_well_id)
 	oil_state_changed.emit()
+	return awarded
 
 
 func request_psv_dispatch() -> void:
@@ -692,6 +712,8 @@ func serialize_state() -> Dictionary:
 		"rig_evacuated": rig_evacuated,
 		"psv_status": psv_status,
 		"shift_rotations_completed": shift_rotations_completed,
+		"bop_integrity": snappedf(bop_integrity, 0.1),
+		"last_bop_maint_day": _last_bop_maint_day,
 	}
 
 
@@ -722,6 +744,9 @@ func deserialize_state(d: Dictionary) -> void:
 	if psv_status.strip_edges().is_empty():
 		psv_status = "Neo Bến Dầu Khí"
 	shift_rotations_completed = maxi(0, int(d.get("shift_rotations_completed", 0)))
+	bop_integrity = clampf(float(d.get("bop_integrity", 92.0)), 40.0, 100.0)
+	_last_bop_maint_day = int(d.get("last_bop_maint_day", -1))
+	last_bop_maint_awarded = false
 
 	blowout_alert_active = bool(d.get("blowout_alert_active", false)) and not esd_active and not rig_evacuated
 	blowout_well_idx = int(d.get("blowout_well_idx", -1))
@@ -756,8 +781,9 @@ func deserialize_state(d: Dictionary) -> void:
 		_well_stress[i] = clampf(float(src.get("stress", 0.0)), 0.0, 1.0)
 
 	_recompute_totals_and_snapshot()
-	if blowout_alert_active != prev_blowout:
-		var emit_id := WELL_IDS[blowout_well_idx] if (blowout_alert_active and blowout_well_idx >= 0) else prev_well_id
+	var blowout_well_id := WELL_IDS[blowout_well_idx] if (blowout_alert_active and blowout_well_idx >= 0 and blowout_well_idx < WELL_COUNT) else ""
+	if blowout_alert_active != prev_blowout or blowout_well_id != prev_well_id:
+		var emit_id := blowout_well_id if blowout_alert_active else prev_well_id
 		blowout_alert_changed.emit(blowout_alert_active, emit_id)
 	oil_state_changed.emit()
 
@@ -778,6 +804,9 @@ func reset_for_new_game() -> void:
 	rig_evacuated = false
 	psv_status = "Neo Bến Dầu Khí"
 	shift_rotations_completed = 0
+	bop_integrity = 92.0
+	_last_bop_maint_day = -1
+	last_bop_maint_awarded = false
 	_sim_accum = 0.0
 	_sim_clock = 0.0
 	_fso_offload_timer = 0.0

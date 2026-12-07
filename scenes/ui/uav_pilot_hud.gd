@@ -932,7 +932,26 @@ func _update_stick_from_pos(pos: Vector2) -> void:
 		_touch_overlay.queue_redraw()
 
 
+func _is_point_over_perf_hud(screen_pos: Vector2) -> bool:
+	var tree := get_tree()
+	if tree == null:
+		return false
+	var perf := tree.get_first_node_in_group("perf_analog_hud")
+	if perf == null and tree.current_scene != null:
+		perf = tree.current_scene.get_node_or_null("PerfAnalogHUD")
+	if perf == null or not is_instance_valid(perf):
+		return false
+	if perf.has_method("is_point_inside_panel"):
+		return bool(perf.call("is_point_inside_panel", screen_pos))
+	if perf is CanvasLayer and not (perf as CanvasLayer).visible:
+		return false
+	var panel := perf.get_node_or_null("PerfAnalogPanel") as Control
+	return panel != null and panel.is_visible_in_tree() and panel.get_global_rect().has_point(screen_pos)
+
+
 func _is_point_over_interactive_ui(pos: Vector2) -> bool:
+	if _is_point_over_perf_hud(pos):
+		return true
 	for ctrl: Control in [_btn_photo, _btn_exit, _btn_alt_up, _btn_alt_down, _btn_tag_target]:
 		if ctrl != null and ctrl.is_visible_in_tree() and ctrl.get_global_rect().has_point(pos):
 			return true
@@ -1022,6 +1041,8 @@ func _input(event: InputEvent) -> void:
 			return
 		_touch_seen = true
 		if touch.pressed:
+			if _is_point_over_perf_hud(touch.position):
+				return
 			# Direct multi-touch capture for +ALT / -ALT hold buttons so right thumb climbs while left thumb flies!
 			if _btn_alt_up != null and _btn_alt_up.is_visible_in_tree() and _btn_alt_up.get_global_rect().has_point(touch.position) and _alt_up_touch_id == -1:
 				_alt_up_touch_id = touch.index
@@ -1171,8 +1192,11 @@ func _unhandled_input(event: InputEvent) -> void:
 
 
 func _clamp_stick_origin(raw_pos: Vector2, vp_size: Vector2, split_x: float) -> Vector2:
-	var min_y := maxf(160.0, _stick_radius + 76.0)
-	var max_y := vp_size.y - _stick_radius - (66.0 if vp_size.y <= 480.0 else 18.0)
+	var tel_bot := 156.0
+	if _safe_root != null and _tel_panel != null:
+		tel_bot = _safe_root.offset_top + _tel_panel.offset_bottom
+	var min_y := maxf(tel_bot + _stick_radius + 6.0, _stick_radius + 76.0)
+	var max_y := vp_size.y - _stick_radius - (62.0 if vp_size.y <= 480.0 else 18.0)
 	if max_y < min_y:
 		max_y = min_y
 	return Vector2(
@@ -1289,19 +1313,37 @@ func _apply_safe_area() -> void:
 		_bot_hb.offset_bottom = -2.0 if ultra_narrow else -4.0
 
 	# Telemetry box clears top-left status pill vertically
+	var inset_t := _safe_root.offset_top
+	var is_short_vp := safe_h <= 340.0
+	var tel_bot := 146.0
 	if _tel_panel != null:
-		var tel_top := 74.0 if safe_h >= 420.0 else 64.0
+		var tel_top := 74.0 if safe_h >= 420.0 else (58.0 if is_short_vp else 64.0)
+		var tel_h := 66.0 if is_short_vp else 82.0
 		_tel_panel.offset_top = tel_top
-		_tel_panel.offset_bottom = tel_top + 82.0
+		_tel_panel.offset_bottom = tel_top + tel_h
+		tel_bot = _tel_panel.offset_bottom
+		var tel_fs := 11 if is_short_vp else 12
+		for tl: Label in [_lbl_alt, _lbl_spd, _lbl_dist]:
+			if tl != null:
+				tl.add_theme_font_size_override("font_size", tel_fs)
 
-	# Virtual Flight Stick synced with GameState.joystick_scale & joystick_offset (clears bottom bar!)
-	var base_stick_r := 52.0 if safe_h <= 520.0 else 60.0
+	# Virtual Flight Stick synced with GameState.joystick_scale & joystick_offset (clears both _tel_panel & bottom bar!)
+	var base_stick_r := 42.0 if is_short_vp else (52.0 if safe_h <= 520.0 else 60.0)
 	_stick_radius = JoystickCustomizerOverlay.compute_joystick_radius(base_stick_r)
+	var tel_bot_vp := inset_t + tel_bot
+	var bot_top_vp := vp_size.y - inset_b - 58.0
+	if is_short_vp:
+		var max_r_short := maxf(34.0, (bot_top_vp - tel_bot_vp - 8.0) * 0.5)
+		_stick_radius = minf(_stick_radius, max_r_short)
 	var joy_off := GameState.joystick_offset if GameState != null else Vector2(0.12, 0.12)
 	_stick_default_center = JoystickCustomizerOverlay.compute_joystick_center(vp_size, inset_l, inset_b, _stick_radius, joy_off)
 	var bot_left_x := vp_size.x * 0.5 - bot_hw
+	var min_stick_y := tel_bot_vp + _stick_radius + 6.0
 	if _stick_default_center.x + _stick_radius > bot_left_x - 8.0:
-		_stick_default_center.y = minf(_stick_default_center.y, vp_size.y - inset_b - 62.0 - _stick_radius)
+		var shifted_y := minf(_stick_default_center.y, bot_top_vp - _stick_radius)
+		_stick_default_center.y = maxf(min_stick_y, shifted_y) if is_short_vp else shifted_y
+	if _stick_default_center.x - _stick_radius < inset_l + 136.0:
+		_stick_default_center.y = maxf(min_stick_y, _stick_default_center.y)
 	if _stick_touch_id == -1 and not _mouse_stick_active:
 		_stick_origin = _stick_default_center
 		_stick_knob = _stick_default_center
@@ -1309,7 +1351,6 @@ func _apply_safe_area() -> void:
 		_stick_origin = _stick_default_center
 	if _reticle != null:
 		var inset_r := -_safe_root.offset_right
-		var inset_t := _safe_root.offset_top
 		_reticle.safe_left_x = inset_l + 14.0
 		_reticle.safe_right_x = vp_size.x - inset_r - 164.0
 		_reticle.safe_top_y = inset_t + 56.0

@@ -2673,7 +2673,7 @@ func _refresh_personnel_tab() -> void:
 					var is_cur_p := (pid == post_id)
 					var bp := _make_btn(
 						plbl,
-						Vector2(0, 34),
+						Vector2(0, 38),
 						_style_btn_compact_emerald if is_cur_p else _style_btn_compact,
 						Color(0.92, 1.0, 0.95) if is_cur_p else Color(0.90, 0.96, 1.0),
 						"check" if is_cur_p else "gps",
@@ -4074,11 +4074,10 @@ func _refresh_civic_tab() -> void:
 		storm_card.add_child(sv)
 
 		var st_idx := clampi(IslandLifeEvents.storm_stage, 0, IslandLifeEvents.STORM_STAGE_NAMES.size() - 1)
-		var s_hdr := UIIcons.make_icon_label("storm", "SỰ KIỆN ỨNG PHÓ BÃO NHIỆT ĐỚI (4 GIAI ĐOẠN) · %s (Đã vượt bão: %d lần)" % [
+		var s_hdr := _wrap_icon_label(UIIcons.make_icon_label("storm", "SỰ KIỆN ỨNG PHÓ BÃO NHIỆT ĐỚI (4 GIAI ĐOẠN) · %s (Đã vượt bão: %d lần)" % [
 			IslandLifeEvents.STORM_STAGE_NAMES[st_idx],
 			IslandLifeEvents.storm_completed_count,
-		], 14, Color(1.0, 0.88, 0.36), Color(1.0, 0.72, 0.34), 18)
-		(s_hdr.get_child(1) as Label).autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		], 14, Color(1.0, 0.88, 0.36), Color(1.0, 0.72, 0.34), 18))
 		sv.add_child(s_hdr)
 
 		var s_row := HFlowContainer.new()
@@ -4150,8 +4149,7 @@ func _refresh_civic_tab() -> void:
 		g_top.add_theme_constant_override("separation", 8)
 		gv.add_child(g_top)
 
-		var g_hdr := UIIcons.make_icon_label("gift", "CHUỖI PHÁT 4 KIỆN QUÀ & THƯ ĐẤT LIỀN HQ-571 (%d / 4 đã trao tận tay)" % IslandLifeEvents.get_delivered_gift_count(), 14, Color(0.54, 0.94, 1.0), Color(0.54, 0.94, 1.0), 17)
-		g_hdr.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		var g_hdr := _wrap_icon_label(UIIcons.make_icon_label("gift", "CHUỖI PHÁT 4 KIỆN QUÀ & THƯ ĐẤT LIỀN HQ-571 (%d / 4 đã trao tận tay)" % IslandLifeEvents.get_delivered_gift_count(), 14, Color(0.54, 0.94, 1.0), Color(0.54, 0.94, 1.0), 17))
 		g_top.add_child(g_hdr)
 
 		var b_recv := _make_btn("Nhận 4 Kiện Quà HQ-571", Vector2(210, 44), _style_btn_gold, Color(1.0, 0.94, 0.56), "gift", Color(1.0, 0.88, 0.42))
@@ -4173,8 +4171,7 @@ func _refresh_civic_tab() -> void:
 			g_grid.add_child(g_row)
 
 			var gcol := Color(0.54, 0.98, 0.68) if done_g else Color(0.95, 0.97, 1.0)
-			var gl := UIIcons.make_icon_label("check" if done_g else "gift", "%s (%dm)" % [str(pd["title"]), int(round(ppos.distance_to(gpos)))], 12, gcol, gcol, 15)
-			gl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			var gl := _wrap_icon_label(UIIcons.make_icon_label("check" if done_g else "gift", "%s (%dm)" % [str(pd["title"]), int(round(ppos.distance_to(gpos)))], 12, gcol, gcol, 15))
 			g_row.add_child(gl)
 
 			if not done_g:
@@ -4190,7 +4187,7 @@ func _refresh_civic_tab() -> void:
 		# SECTION 3: SỔ DÂN VẬN (ORGANIC CIVIC & CIVIL-MILITARY AVIATION SITUATIONS)
 		# ======================================================================
 		var total_civic := IslandLifeEvents.get_total_civic_count() if IslandLifeEvents.has_method("get_total_civic_count") else IslandLifeEvents.civic_situations.size()
-		var c8_hdr := UIIcons.make_icon_label("book", "SỔ DÂN VẬN TRƯỜNG SA (%d / %d tình huống đời thường & hàng không)" % [IslandLifeEvents.get_completed_civic_count(), total_civic], 14, Color(1.0, 0.90, 0.42), Color(1.0, 0.90, 0.42), 17)
+		var c8_hdr := _wrap_icon_label(UIIcons.make_icon_label("book", "SỔ DÂN VẬN TRƯỜNG SA (%d / %d tình huống đời thường & hàng không)" % [IslandLifeEvents.get_completed_civic_count(), total_civic], 14, Color(1.0, 0.90, 0.42), Color(1.0, 0.90, 0.42), 17))
 		_civic_list_vb.add_child(c8_hdr)
 
 		for sit in IslandLifeEvents.civic_situations:
@@ -4218,16 +4215,17 @@ func _refresh_civic_tab() -> void:
 			elif sid == "air_medevac_emergency":
 				reward_txt = "+8 Uy tín · +10 QĐ"
 			var urgent_tag := "KHẨN · " if (sid == "air_medevac_emergency" and IslandLifeEvents.has_method("has_active_medevac") and IslandLifeEvents.has_active_medevac()) else ""
-			var sl1 := UIIcons.make_icon_label(
+			var sl1 := _wrap_icon_label(UIIcons.make_icon_label(
 				"check" if s_done else str(sit["icon"]),
 				"%s %s" % [sit["title"], "· ĐÃ XONG" if s_done else ("· %sCách %dm (%s)" % [urgent_tag, sdist, reward_txt])],
 				13, scol, scol, 16
-			)
+			))
 			sinfo.add_child(sl1)
 
 			var sl2 := Label.new()
 			sl2.text = str(sit["desc"])
 			sl2.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			sl2.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			sl2.add_theme_font_size_override("font_size", 13)
 			sinfo.add_child(sl2)
 
@@ -4255,7 +4253,7 @@ func _refresh_civic_tab() -> void:
 	# ==========================================================================
 	# SECTION 4: ADDITIONAL OPEN-WORLD THỈNH NGUYỆN
 	# ==========================================================================
-	var hdr := UIIcons.make_icon_label("clipboard", "THỈNH NGUYỆN MỞ RỘNG (Tự do chọn ghim GPS hoặc bỏ qua)", 13, Color(0.76, 0.92, 0.98), Color(0.76, 0.92, 0.98), 16)
+	var hdr := _wrap_icon_label(UIIcons.make_icon_label("clipboard", "THỈNH NGUYỆN MỞ RỘNG (Tự do chọn ghim GPS hoặc bỏ qua)", 13, Color(0.76, 0.92, 0.98), Color(0.76, 0.92, 0.98), 16))
 	_civic_list_vb.add_child(hdr)
 
 	for task in IslandCommandManager.civic_tasks:
@@ -4280,12 +4278,13 @@ func _refresh_civic_tab() -> void:
 
 		var badge := " · ĐÃ XONG" if status == "done" else (" · Cách %dm · %s" % [dist, task["reward"]])
 		var tcol := Color(0.54, 0.98, 0.68) if status == "done" else Color(1.0, 0.94, 0.54)
-		var l1 := UIIcons.make_icon_label("check" if status == "done" else str(task["icon"]), "%s%s" % [task["title"], badge], 14, tcol, tcol, 16)
+		var l1 := _wrap_icon_label(UIIcons.make_icon_label("check" if status == "done" else str(task["icon"]), "%s%s" % [task["title"], badge], 14, tcol, tcol, 16))
 		info.add_child(l1)
 
 		var l2 := Label.new()
 		l2.text = "Từ: %s — %s" % [task["giver"], task["desc"]]
 		l2.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		l2.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		l2.add_theme_font_size_override("font_size", 12)
 		info.add_child(l2)
 
@@ -4419,30 +4418,29 @@ func _refresh_profile_tab() -> void:
 	tv.add_theme_constant_override("separation", 8)
 	top_card.add_child(tv)
 
-	var l_stat := UIIcons.make_icon_label("hq", "HỒ SƠ THỦ TRƯỞNG %s · Ngày %d (%s)  |  Thể lực: %d%%  |  Uy tín: %d  |  Quân Dân: %d\nQuân phục: %s" % [
+	var l_stat := _wrap_icon_label(UIIcons.make_icon_label("hq", "HỒ SƠ THỦ TRƯỞNG %s · Ngày %d (%s)  |  Thể lực: %d%%  |  Uy tín: %d  |  Quân Dân: %d\nQuân phục: %s" % [
 		cmd_name.to_upper(),
 		GameState.day_count, GameState.get_time_string(),
 		int(round(GameState.stamina)), int(round(GameState.prestige)), int(round(GameState.morale)),
 		GameState.get_outfit_name(),
-	], 13, Color(0.95, 0.98, 1.0), Color(1.0, 0.88, 0.36), 20)
-	(l_stat.get_child(1) as Label).autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	], 13, Color(0.95, 0.98, 1.0), Color(1.0, 0.88, 0.36), 20))
 	tv.add_child(l_stat)
 
 	var l_bio := Label.new()
 	l_bio.text = "Chỉ Huy Trưởng Đảo Trường Sa Lớn (%s) · Sinh sống cùng gia đình (vợ Phương Anh, con trai Quốc Minh Lớp 7 THCS, con gái Minh Anh Lớp 3 Tiểu học) tại Nhà Gia Đình Thủ Trưởng (120, -124)." % cmd_name
 	l_bio.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	l_bio.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	l_bio.add_theme_font_size_override("font_size", 12)
 	l_bio.add_theme_color_override("font_color", Color(0.82, 0.93, 1.0))
 	tv.add_child(l_bio)
 
-	var l_inv := UIIcons.make_icon_label("gift", "Kho Cá Nhân Thủ Trưởng %s:  Hải sản: %d   |   Rau xanh: %d   |   Quà đất liền (tặng DK1): %d   |   Túi quân y: %d" % [
+	var l_inv := _wrap_icon_label(UIIcons.make_icon_label("gift", "Kho Cá Nhân Thủ Trưởng %s:  Hải sản: %d   |   Rau xanh: %d   |   Quà đất liền (tặng DK1): %d   |   Túi quân y: %d" % [
 		cmd_name,
 		int(GameState.inventory.get("seafood", 0)),
 		int(GameState.inventory.get("fresh_veg", 0)),
 		int(GameState.inventory.get("mainland_gifts", 0)),
 		int(GameState.inventory.get("med_kits", 0)),
-	], 12, Color(0.64, 0.96, 0.84), Color(0.64, 0.96, 0.84), 16)
-	(l_inv.get_child(1) as Label).autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	], 12, Color(0.64, 0.96, 0.84), Color(0.64, 0.96, 0.84), 16))
 	tv.add_child(l_inv)
 
 	var act_row := HFlowContainer.new()
@@ -4531,7 +4529,7 @@ func _refresh_profile_tab() -> void:
 		mrow.add_child(b_fpin)
 
 	# 2. 7 Wonders of Truong Sa Checklist
-	var w_hdr := UIIcons.make_icon_label("star", "7 KỲ QUAN QUẦN ĐẢO TRƯỜNG SA (%d / 7 đã khám phá qua Máy Ảnh)" % GameState.discovered_wonders.size(), 14, Color(1.0, 0.88, 0.36), Color(1.0, 0.88, 0.36), 17)
+	var w_hdr := _wrap_icon_label(UIIcons.make_icon_label("star", "7 KỲ QUAN QUẦN ĐẢO TRƯỜNG SA (%d / 7 đã khám phá qua Máy Ảnh)" % GameState.discovered_wonders.size(), 14, Color(1.0, 0.88, 0.36), Color(1.0, 0.88, 0.36), 17))
 	_profile_vb.add_child(w_hdr)
 
 	var w_grid := GridContainer.new()
@@ -4547,17 +4545,18 @@ func _refresh_profile_tab() -> void:
 		wc.add_theme_stylebox_override("panel", _style_btn_active if got else _style_card)
 		w_grid.add_child(wc)
 		var wcol := Color(0.54, 0.98, 0.68) if got else Color(0.76, 0.86, 0.94)
-		var wl := UIIcons.make_icon_label("check" if got else "lock", "%s\n%s" % [w["title"], w["desc"]], 13, wcol, wcol, 16)
-		(wl.get_child(1) as Label).autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		var wl := _wrap_icon_label(UIIcons.make_icon_label("check" if got else "lock", "%s\n%s" % [w["title"], w["desc"]], 13, wcol, wcol, 16))
 		wc.add_child(wl)
 
 	# 3. Photo Album (real PNG thumbnails from user://photos/)
-	var a_hdr := UIIcons.make_icon_label("photo", "ALBUM ẢNH THỦ TRƯỞNG %s (%d ảnh đã lưu tại user://photos/)" % [cmd_name.to_upper(), GameState.photo_album.size()], 14, Color(0.54, 0.94, 1.0), Color(0.54, 0.94, 1.0), 17)
+	var a_hdr := _wrap_icon_label(UIIcons.make_icon_label("photo", "ALBUM ẢNH THỦ TRƯỞNG %s (%d ảnh đã lưu tại user://photos/)" % [cmd_name.to_upper(), GameState.photo_album.size()], 14, Color(0.54, 0.94, 1.0), Color(0.54, 0.94, 1.0), 17))
 	_profile_vb.add_child(a_hdr)
 
 	if GameState.photo_album.is_empty():
 		var emp := Label.new()
 		emp.text = "Chưa có ảnh chụp nào. Chạm nút Máy Ảnh trên màn hình để lưu lại bình minh, tàu ngầm Kilo 636 HQ-182, CSB 8002 & 7 Kỳ Quan!"
+		emp.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		emp.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		emp.add_theme_font_size_override("font_size", 12)
 		_profile_vb.add_child(emp)
 	else:
@@ -4584,13 +4583,16 @@ func _refresh_profile_tab() -> void:
 					_pending_thumb_loads.append({"path": fpath, "rect": tr})
 			var pl := Label.new()
 			pl.text = "%s (%s)" % [str(pe.get("title", "Ảnh Trường Sa")), str(pe.get("time", ""))]
+			pl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			pl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			pl.custom_minimum_size = Vector2(176, 0)
 			pl.add_theme_font_size_override("font_size", 12)
 			pvb.add_child(pl)
 
 	# 4. Commander Diary ("Nhật Ký Thủ Trưởng Quốc Thông")
 	var diary_cnt := IslandLifeEvents.unlocked_diary_ids.size() if IslandLifeEvents != null else 0
 	var diary_total := IslandLifeEvents.get_total_diary_count() if (IslandLifeEvents != null and IslandLifeEvents.has_method("get_total_diary_count")) else 32
-	var d_hdr := UIIcons.make_icon_label("book", "NHẬT KÝ THỦ TRƯỞNG %s (%d / %d dòng hải trình · Tự động ghi nhận khi khám phá)" % [cmd_name.to_upper(), diary_cnt, diary_total], 14, Color(1.0, 0.88, 0.36), Color(1.0, 0.88, 0.36), 17)
+	var d_hdr := _wrap_icon_label(UIIcons.make_icon_label("book", "NHẬT KÝ THỦ TRƯỞNG %s (%d / %d dòng hải trình · Tự động ghi nhận khi khám phá)" % [cmd_name.to_upper(), diary_cnt, diary_total], 14, Color(1.0, 0.88, 0.36), Color(1.0, 0.88, 0.36), 17))
 	_profile_vb.add_child(d_hdr)
 
 	if IslandLifeEvents != null:
@@ -4608,8 +4610,7 @@ func _refresh_profile_tab() -> void:
 			d_grid.add_child(dc)
 			var dcol := Color(0.98, 0.96, 0.86) if unlocked else Color(0.58, 0.68, 0.78)
 			var dtxt := ("%s\n%s" % [str(d_item["title"]), str(d_item["text"])]) if unlocked else ("%s\n(Chưa mở khóa — hãy tiếp tục khám phá Trường Sa!)" % str(d_item["title"]))
-			var dl := UIIcons.make_icon_label("book" if unlocked else "lock", dtxt, 13, dcol, dcol, 15)
-			(dl.get_child(1) as Label).autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			var dl := _wrap_icon_label(UIIcons.make_icon_label("book" if unlocked else "lock", dtxt, 13, dcol, dcol, 15))
 			dc.add_child(dl)
 
 	_apply_scroll_pass_filters(_profile_vb)
@@ -5771,7 +5772,7 @@ func _unhandled_key_input(event: InputEvent) -> void:
 			if visible:
 				close_tablet()
 				get_viewport().set_input_as_handled()
-			elif not GameState.modal_open and not InteriorManager.is_external_uav_pilot_view_active():
+			elif not GameState.modal_open and not GameState.aircraft_observer_open and not GameState.photo_mode_open and not GameState.minigame_active and not InteriorManager.is_external_uav_pilot_view_active():
 				tablet_toggle_requested.emit(0 if event.keycode == KEY_M else 1)
 				get_viewport().set_input_as_handled()
 
@@ -5870,22 +5871,22 @@ func _apply_safe_area() -> void:
 		_tab_map_vb.add_theme_constant_override("separation", 4 if ultra_compact else 6)
 	if _btn_map_isl != null:
 		_btn_map_isl.text = "Trường Sa" if ultra_compact else "Đảo Trường Sa"
-		_btn_map_isl.custom_minimum_size = Vector2(102, 34) if ultra_compact else Vector2(132, 42)
+		_btn_map_isl.custom_minimum_size = Vector2(102, 38) if ultra_compact else Vector2(132, 42)
 		_btn_map_isl.add_theme_font_size_override("font_size", 12 if ultra_compact else 14)
 		var ist := _style_btn_compact if ultra_compact else _style_btn
 		_btn_map_isl.add_theme_stylebox_override("normal", ist)
 		_btn_map_isl.add_theme_stylebox_override("hover", ist)
 	if _btn_map_arch != null:
 		_btn_map_arch.text = "Quần Đảo" if ultra_compact else "Toàn Quần Đảo"
-		_btn_map_arch.custom_minimum_size = Vector2(104, 34) if ultra_compact else Vector2(136, 42)
+		_btn_map_arch.custom_minimum_size = Vector2(104, 38) if ultra_compact else Vector2(136, 42)
 		_btn_map_arch.add_theme_font_size_override("font_size", 12 if ultra_compact else 14)
 		var ast := _style_btn_compact if ultra_compact else _style_btn
 		_btn_map_arch.add_theme_stylebox_override("normal", ast)
 		_btn_map_arch.add_theme_stylebox_override("hover", ast)
 	if _btn_map_zin != null:
-		_btn_map_zin.custom_minimum_size = Vector2(36, 34) if ultra_compact else Vector2(44, 42)
+		_btn_map_zin.custom_minimum_size = Vector2(38, 38) if ultra_compact else Vector2(44, 42)
 	if _btn_map_zout != null:
-		_btn_map_zout.custom_minimum_size = Vector2(36, 34) if ultra_compact else Vector2(44, 42)
+		_btn_map_zout.custom_minimum_size = Vector2(38, 38) if ultra_compact else Vector2(44, 42)
 	if _lbl_map_hint != null:
 		_lbl_map_hint.visible = not ultra_compact
 	for k in _map_target_btns.keys():
@@ -5897,19 +5898,19 @@ func _apply_safe_area() -> void:
 		_btn_map_clear_route.custom_minimum_size = Vector2(0, 38 if ultra_compact else 40)
 		_btn_map_clear_route.add_theme_font_size_override("font_size", 11 if ultra_compact else 12)
 	if _btn_map_pin != null:
-		_btn_map_pin.custom_minimum_size = Vector2(92, 34) if ultra_compact else Vector2(124, 42)
+		_btn_map_pin.custom_minimum_size = Vector2(92, 38) if ultra_compact else Vector2(124, 42)
 		_btn_map_pin.add_theme_font_size_override("font_size", 12 if ultra_compact else 14)
 		var pst := _style_btn_compact_gold if ultra_compact else _style_btn_gold
 		_btn_map_pin.add_theme_stylebox_override("normal", pst)
 		_btn_map_pin.add_theme_stylebox_override("hover", pst)
 	if _btn_map_clear_pin != null:
-		_btn_map_clear_pin.custom_minimum_size = Vector2(78, 34) if ultra_compact else Vector2(106, 42)
+		_btn_map_clear_pin.custom_minimum_size = Vector2(78, 38) if ultra_compact else Vector2(106, 42)
 		_btn_map_clear_pin.add_theme_font_size_override("font_size", 12 if ultra_compact else 14)
 		var cst := _style_btn_compact if ultra_compact else _style_btn
 		_btn_map_clear_pin.add_theme_stylebox_override("normal", cst)
 		_btn_map_clear_pin.add_theme_stylebox_override("hover", cst)
 	if _btn_map_tp != null:
-		_btn_map_tp.custom_minimum_size = Vector2(88, 34) if ultra_compact else Vector2(120, 42)
+		_btn_map_tp.custom_minimum_size = Vector2(88, 38) if ultra_compact else Vector2(120, 42)
 		_btn_map_tp.add_theme_font_size_override("font_size", 12 if ultra_compact else 14)
 		var tst := _style_btn_compact_active if ultra_compact else _style_btn_active
 		_btn_map_tp.add_theme_stylebox_override("normal", tst)
@@ -5934,23 +5935,23 @@ func _apply_safe_area() -> void:
 	for afid in _approval_filter_btns.keys():
 		var afb := _approval_filter_btns[afid] as Button
 		if afb != null:
-			afb.custom_minimum_size = Vector2(0, 36 if ultra_compact else 40)
+			afb.custom_minimum_size = Vector2(0, 38 if ultra_compact else 40)
 			afb.add_theme_font_size_override("font_size", 11 if ultra_compact else 12)
 	if _btn_cmd_mode_fleet != null:
-		_btn_cmd_mode_fleet.custom_minimum_size = Vector2(0, 36 if ultra_compact else 40)
+		_btn_cmd_mode_fleet.custom_minimum_size = Vector2(0, 38 if ultra_compact else 40)
 		_btn_cmd_mode_fleet.add_theme_font_size_override("font_size", 11 if ultra_compact else 13)
 	if _btn_cmd_mode_personnel != null:
-		_btn_cmd_mode_personnel.custom_minimum_size = Vector2(0, 36 if ultra_compact else 40)
+		_btn_cmd_mode_personnel.custom_minimum_size = Vector2(0, 38 if ultra_compact else 40)
 		_btn_cmd_mode_personnel.add_theme_font_size_override("font_size", 11 if ultra_compact else 13)
 	if _civic_mode_bar != null:
 		_civic_mode_bar.add_theme_constant_override("separation", 4 if ultra_compact else 6)
 	if _btn_civic_mode_life != null:
 		_btn_civic_mode_life.text = "Dân Vận" if ultra_compact else "Dân Vận & Đời Sống"
-		_btn_civic_mode_life.custom_minimum_size = Vector2(0, 36 if ultra_compact else 40)
+		_btn_civic_mode_life.custom_minimum_size = Vector2(0, 38 if ultra_compact else 40)
 		_btn_civic_mode_life.add_theme_font_size_override("font_size", 11 if ultra_compact else 13)
 	if _btn_civic_mode_oil != null:
 		_btn_civic_mode_oil.text = "Dầu Khí" if ultra_compact else "Dầu Khí Biển Đông"
-		_btn_civic_mode_oil.custom_minimum_size = Vector2(0, 36 if ultra_compact else 40)
+		_btn_civic_mode_oil.custom_minimum_size = Vector2(0, 38 if ultra_compact else 40)
 		_btn_civic_mode_oil.add_theme_font_size_override("font_size", 11 if ultra_compact else 13)
 	if _oil_kpi_grid != null:
 		_oil_kpi_grid.columns = 2 if ultra_compact else 3
@@ -5959,5 +5960,5 @@ func _apply_safe_area() -> void:
 	for puid in _personnel_unit_btns.keys():
 		var pub := _personnel_unit_btns[puid] as Button
 		if pub != null:
-			pub.custom_minimum_size = Vector2(0, 34 if ultra_compact else 38)
+			pub.custom_minimum_size = Vector2(0, 38)
 			pub.add_theme_font_size_override("font_size", 11 if ultra_compact else 12)

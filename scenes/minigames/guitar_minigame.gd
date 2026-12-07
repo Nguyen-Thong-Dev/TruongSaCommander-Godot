@@ -332,7 +332,6 @@ var _saved_avatar_visible: bool = false
 var _saved_avatar_rot: Vector3 = Vector3.ZERO
 var _saved_collider_disabled: bool = false
 var _saved_prev_prop: String = "none"
-var _saved_modal_open: bool = false
 var _prev_camera: Camera3D = null
 var _room_guitar_prop: Node3D = null
 var _saved_room_guitar_vis: bool = true
@@ -517,9 +516,8 @@ func start_minigame(player: Node3D, context: Dictionary = {}) -> void:
 
 	_active = true
 	var gs := _get_game_state()
-	_saved_modal_open = bool(gs.get("modal_open")) if gs != null else false
 	if gs != null:
-		gs.set("modal_open", true)
+		gs.set("minigame_active", true)
 		if gs.has_method("release_mouse_capture"):
 			gs.call("release_mouse_capture")
 
@@ -684,6 +682,9 @@ func get_synthesized_audio_stats() -> Dictionary:
 # ==============================================================================
 func _input(event: InputEvent) -> void:
 	if not _active:
+		return
+	var gs := _get_game_state()
+	if gs != null and (bool(gs.get("title_screen_open")) or bool(gs.get("tablet_open")) or bool(gs.get("cinematic_playing"))):
 		return
 	if event is InputEventKey:
 		var ke := event as InputEventKey
@@ -1063,7 +1064,9 @@ func _cleanup_active_session(restore_camera: bool) -> void:
 
 	var gs := _get_game_state()
 	if gs != null:
-		gs.set("modal_open", _saved_modal_open)
+		gs.set("minigame_active", false)
+		if gs.has_method("release_mouse_capture"):
+			gs.call("release_mouse_capture")
 
 	_teardown_stage_3d()
 	_player = null

@@ -335,8 +335,7 @@ func open_scada(source_label: String = "TRUNG TÂM SCADA") -> void:
 				hud.call("close_modal")
 
 	if GameState != null:
-		GameState.release_mouse_capture()
-		GameState.modal_open = true
+		GameState.push_modal("oil_scada")
 
 	_is_open = true
 	visible = true
@@ -403,14 +402,8 @@ func _disconnect_oil_signal() -> void:
 
 
 func _restore_modal_state() -> void:
-	var keep_modal := false
-	var tree := get_tree()
-	if tree != null:
-		var hud := tree.get_first_node_in_group("exploration_hud")
-		if hud != null and is_instance_valid(hud) and hud.has_method("is_modal_open"):
-			keep_modal = bool(hud.call("is_modal_open"))
-	if GameState != null and not keep_modal:
-		GameState.modal_open = false
+	if GameState != null:
+		GameState.pop_modal("oil_scada")
 
 
 func _on_oil_state_changed() -> void:
@@ -461,7 +454,7 @@ func _unhandled_key_input(event: InputEvent) -> void:
 		return
 	if event is InputEventKey:
 		var kev := event as InputEventKey
-		if kev.pressed and kev.keycode == KEY_ESCAPE:
+		if kev.pressed and not kev.echo and kev.keycode == KEY_ESCAPE:
 			close_scada()
 			get_viewport().set_input_as_handled()
 
@@ -511,6 +504,7 @@ func _make_btn(label_text: String, style: StyleBox, text_col: Color = Color(0.94
 	b.focus_mode = Control.FOCUS_NONE
 	b.text = label_text
 	b.clip_text = true
+	b.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	b.add_theme_font_size_override("font_size", 11)
 	b.add_theme_color_override("font_color", text_col)
 	b.add_theme_color_override("font_hover_color", Color.WHITE)
@@ -620,7 +614,7 @@ func _build_ui() -> void:
 	_btn_close = _make_btn("Đóng", _style_btn_danger, Color(1.0, 0.94, 0.92), "close", Color(1.0, 0.86, 0.84), 14)
 	_btn_close.name = "BtnCloseSCADA"
 	_btn_close.tooltip_text = "Đóng SCADA (ESC)"
-	_btn_close.custom_minimum_size = Vector2(92.0, 34.0)
+	_btn_close.custom_minimum_size = Vector2(92.0, 38.0)
 	_btn_close.pressed.connect(close_scada)
 	hdr_hb.add_child(_btn_close)
 
@@ -904,7 +898,7 @@ func _build_six_well_cards() -> void:
 			var pct: int = CHOKE_LEVELS[ci]
 			var cb := _make_btn("%d%%" % pct, _style_btn, Color(0.90, 0.96, 1.0))
 			cb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			cb.custom_minimum_size = Vector2(0.0, 28.0)
+			cb.custom_minimum_size = Vector2(0.0, 36.0)
 			cb.pressed.connect(_on_choke_pressed.bind(i, pct))
 			r3.add_child(cb)
 			row_btns.append(cb)
@@ -1013,8 +1007,11 @@ func _on_bop_maint_pressed() -> void:
 		return
 	var oil_mgr := get_node_or_null("/root/OilGasManager")
 	if oil_mgr != null and oil_mgr.has_method("perform_bop_maintenance"):
-		oil_mgr.call("perform_bop_maintenance")
-		_show_feedback("Đã bảo dưỡng cụm van chống phun trào BOP & hạ áp suất 6 giếng (+4 Uy tín).", Color(0.46, 1.0, 0.72))
+		var awarded := bool(oil_mgr.call("perform_bop_maintenance"))
+		if awarded:
+			_show_feedback("Đã bảo dưỡng cụm van chống phun trào BOP & hạ áp suất 6 giếng (+4 Uy tín).", Color(0.46, 1.0, 0.72))
+		else:
+			_show_feedback("Đã kiểm tra định kỳ cụm van BOP — áp suất 6 giếng đang ở ngưỡng tối ưu.", Color(0.68, 0.94, 1.0))
 	_refresh_from_manager(false)
 
 
@@ -1286,12 +1283,12 @@ func _apply_layout() -> void:
 	if _btn_close != null:
 		if _narrow_w or _compact_w:
 			_btn_close.text = ""
-			_btn_close.custom_minimum_size = Vector2(32.0, 28.0 if _ultra_h else 32.0)
+			_btn_close.custom_minimum_size = Vector2(38.0, 36.0 if _ultra_h else 38.0)
 			if UIIcons != null:
 				UIIcons.apply_button_icon(_btn_close, "close", 14, Color(1.0, 0.88, 0.86))
 		else:
 			_btn_close.text = "Đóng"
-			_btn_close.custom_minimum_size = Vector2(92.0, 36.0)
+			_btn_close.custom_minimum_size = Vector2(92.0, 38.0)
 			_btn_close.add_theme_font_size_override("font_size", 12)
 			if UIIcons != null:
 				UIIcons.apply_button_icon(_btn_close, "close", 14, Color(1.0, 0.88, 0.86))
@@ -1307,7 +1304,7 @@ func _apply_layout() -> void:
 	if _wells_sub_lbl != null:
 		_wells_sub_lbl.add_theme_font_size_override("font_size", 10 if _narrow_w else 11)
 
-	var choke_h := 24.0 if _ultra_h else (28.0 if _compact_h else 34.0)
+	var choke_h := 36.0 if _ultra_h else 38.0
 	var choke_fs := 9 if _narrow_w else (10 if _compact_w else 12)
 	var well_id_fs := 10 if _narrow_w else (11 if _compact_w else 13)
 	var well_tel_fs := 9 if _narrow_w else (10 if _compact_w else 12)
@@ -1344,14 +1341,14 @@ func _apply_layout() -> void:
 		_fso_gauge.custom_minimum_size = Vector2(0.0, 46.0 if _ultra_h else (54.0 if _compact_h else 66.0))
 		_fso_gauge.queue_redraw()
 
-	var op_btn_h := 28.0 if _ultra_h else (32.0 if _compact_h else 40.0)
+	var op_btn_h := 36.0 if _ultra_h else (38.0 if _compact_h else 40.0)
 	var op_btn_fs := 10 if (_narrow_w or _ultra_h) else (11 if _compact_w else 12)
 	for ob in [_btn_fso_export, _btn_psv_dispatch, _btn_heli_crew, _btn_flare_toggle, _btn_bop_maint]:
 		if ob != null:
 			ob.custom_minimum_size = Vector2(0.0, op_btn_h)
 			ob.add_theme_font_size_override("font_size", op_btn_fs)
 	if _btn_esd != null:
-		_btn_esd.custom_minimum_size = Vector2(0.0, 34.0 if _ultra_h else (38.0 if _compact_h else 48.0))
+		_btn_esd.custom_minimum_size = Vector2(0.0, 38.0 if _ultra_h else (40.0 if _compact_h else 48.0))
 		_btn_esd.add_theme_font_size_override("font_size", 10 if (_narrow_w or _ultra_h) else (11 if _compact_w else 13))
 	if _aux_ops_grid != null:
 		_aux_ops_grid.columns = 1 if _compact_w else 2

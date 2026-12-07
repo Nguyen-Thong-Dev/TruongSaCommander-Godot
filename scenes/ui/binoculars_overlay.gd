@@ -37,6 +37,9 @@ const BINOCULAR_LANDMARKS: Array[Dictionary] = [
 	{"name": "Đảo Đá Lớn", "pos": Vector3(2850.0, 18.0, -2450.0), "rad": 185.0, "min_d": 120.0},
 	{"name": "Đảo Đá Tây", "pos": Vector3(-2950.0, 14.0, 1450.0), "rad": 120.0, "min_d": 95.0},
 	{"name": "Đảo An Bang (Hải Đăng Cổ)", "pos": Vector3(3250.0, 16.0, 2150.0), "rad": 105.0, "min_d": 85.0},
+	{"name": "Giàn Khoan ĐẠI HÙNG-TS", "pos": Vector3(220.0, 22.0, 2620.0), "rad": 54.0, "min_d": 35.0},
+	{"name": "FSO Trường Sa-01", "pos": Vector3(550.0, 8.0, 2710.0), "rad": 42.0, "min_d": 32.0},
+	{"name": "Trụ Sở Dầu Khí Biển Đông", "pos": Vector3(120.0, 6.0, -215.0), "rad": 20.0, "min_d": 22.0},
 	{"name": "Hải Đăng Trường Sa (30m)", "pos": Vector3(216.0, 18.0, -138.0), "rad": 16.0, "min_d": 22.0},
 	{"name": "Cầu Cảng Kỳ Hạm HQ-179", "pos": Vector3(411.0, 4.5, 65.0), "rad": 36.0, "min_d": 28.0},
 	{"name": "Quân Cảng Trường Sa", "pos": Vector3(110.0, 4.0, 40.0), "rad": 42.0, "min_d": 35.0},
@@ -126,6 +129,8 @@ func _exit_tree() -> void:
 	if _is_open:
 		_restore_camera_and_owner_state()
 		_is_open = false
+		if GameState != null and GameState.has_method("release_mouse_capture"):
+			GameState.release_mouse_capture()
 		var tree_e: SceneTree = get_tree()
 		if tree_e != null:
 			tree_e.call_group("exploration_hud", "set_binoculars_open", false)
@@ -214,6 +219,8 @@ func open_binoculars(
 		_ray_query.exclude = _exclude_rids
 
 	_refresh_live_target_cache()
+	if GameState != null and GameState.has_method("release_mouse_capture"):
+		GameState.release_mouse_capture()
 	_is_open = true
 	visible = true
 	var tree_o: SceneTree = get_tree()
@@ -248,6 +255,8 @@ func close_binoculars() -> void:
 	_target_cam = null
 	_look_owner = null
 	visible = false
+	if GameState != null and GameState.has_method("release_mouse_capture"):
+		GameState.release_mouse_capture()
 	var tree_c: SceneTree = get_tree()
 	if tree_c != null:
 		tree_c.call_group("exploration_hud", "set_binoculars_open", false)
@@ -704,6 +713,9 @@ func _refresh_live_target_cache() -> void:
 	_append_group_targets(tree, "ssn189_submarine", "Tàu Ngầm Kilo 636 HQ-182", 28.0, 3.0, seen_ids)
 	_append_group_targets(tree, "c295_transport", "Máy Bay Vận Tải C-295M 8901", 16.0, 2.0, seen_ids)
 	_append_group_targets(tree, "c295_aewc", "Máy Bay C-295 AEW&C 8904", 16.0, 2.0, seen_ids)
+	_append_group_targets(tree, "offshore_oil_rig", "Giàn Khoan ĐẠI HÙNG-TS", 54.0, 22.0, seen_ids)
+	_append_group_targets(tree, "fso_tanker", "FSO Trường Sa-01", 42.0, 8.0, seen_ids)
+	_append_group_targets(tree, "psv_supply_vessel", "PSV Trường Sa-09", 24.0, 4.5, seen_ids)
 
 	for v: Node in tree.get_nodes_in_group("interactable_vehicles"):
 		if not (v is Node3D) or not is_instance_valid(v):
@@ -887,7 +899,7 @@ func _sample_rangefinder_and_targets() -> void:
 static func _classify_hit_node(node: Node) -> String:
 	var cur: Node = node
 	var steps: int = 0
-	while cur != null and steps < 5:
+	while cur != null and steps < 6:
 		var lo: String = cur.name.to_lower()
 		if lo.contains("hq179"):
 			return "Kỳ Hạm HQ-179 Đinh Tiên Hoàng"
@@ -895,6 +907,14 @@ static func _classify_hit_node(node: Node) -> String:
 			return "Tàu CSB 8002 · DN-2000"
 		if lo.contains("ssn189") or lo.contains("kilo"):
 			return "Tàu Ngầm Kilo 636 HQ-182"
+		if lo.contains("oilgashq") or lo.contains("oil_gas_hq"):
+			return "Trụ Sở Dầu Khí Biển Đông"
+		if lo.contains("oilrig") or lo.contains("oil_rig") or lo.contains("rigstatic") or lo.contains("daihung"):
+			return "Giàn Khoan ĐẠI HÙNG-TS"
+		if lo.contains("fso"):
+			return "FSO Trường Sa-01"
+		if lo.contains("psv"):
+			return "PSV Trường Sa-09"
 		if lo.contains("dk1"):
 			return "Nhà Giàn DK1/15"
 		if lo.contains("songtutay"):

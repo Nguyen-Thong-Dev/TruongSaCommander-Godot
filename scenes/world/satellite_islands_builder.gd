@@ -156,22 +156,20 @@ static func _build_organic_island_terrain(root: Node3D, rx: float, rz: float, gr
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	root.add_child(mi)
 
-	# Walkable Jolt-friendly 16-sided oval ConvexPolygonShape3D matching exact shoreline
+	# Exact CPU-built ConcavePolygonShape3D matching terrain verts/indices (0 GPU readbacks, backface_collision = true for Jolt!)
 	var deck_body := StaticBody3D.new()
 	deck_body.name = "SatelliteShoreCollider"
 	deck_body.collision_layer = 1
 	deck_body.collision_mask = 0
+	var col_faces := PackedVector3Array()
+	col_faces.resize(indices.size())
+	for ci in range(indices.size()):
+		col_faces[ci] = verts[indices[ci]]
+	var tri_shape := ConcavePolygonShape3D.new()
+	tri_shape.set_faces(col_faces)
+	tri_shape.backface_collision = true
 	var deck_col := CollisionShape3D.new()
-	var oval_pts := PackedVector3Array()
-	const COL_SEGS := 16
-	for si in range(COL_SEGS):
-		var ang := (float(si) / float(COL_SEGS)) * TAU
-		var smod := _shore_mod(ang, seed_f)
-		oval_pts.append(Vector3(cos(ang) * rx * 0.90 * smod, ground_y + 0.02, sin(ang) * rz * 0.90 * smod))
-		oval_pts.append(Vector3(cos(ang) * rx * 1.05 * smod, -0.50, sin(ang) * rz * 1.05 * smod))
-	var deck_hull := ConvexPolygonShape3D.new()
-	deck_hull.points = oval_pts
-	deck_col.shape = deck_hull
+	deck_col.shape = tri_shape
 	deck_body.add_child(deck_col)
 	root.add_child(deck_body)
 

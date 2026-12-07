@@ -31,6 +31,7 @@ func _ready() -> void:
 	_ocean_normal_tex = WorldBuilderUtils.load_tex("ocean_normal.png")
 	_foam_tex = WorldBuilderUtils.load_tex("ocean_foam.png")
 	_ocean_mat = ShaderMaterial.new()
+	_ocean_mat.render_priority = -10
 	_using_fast_shader = GameState.should_use_fast_ocean_shader()
 	_ocean_mat.shader = _shader_fast if _using_fast_shader else _shader_full
 	_ocean_mat.set_shader_parameter("u_ocean_normal", _ocean_normal_tex)

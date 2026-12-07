@@ -693,7 +693,10 @@ func exit_cic_live_cam() -> void:
 		_live_cam_bar.visible = false
 
 	if _game_state != null:
-		_game_state.set("modal_open", false)
+		if _game_state.has_method("pop_modal"):
+			_game_state.call("pop_modal", "hq179_int_fire")
+		else:
+			_game_state.set("modal_open", false)
 
 	if was_live:
 		var im := get_node_or_null("/root/InteriorManager")
@@ -3225,9 +3228,12 @@ func _open_fire_panel() -> void:
 	if _live_cam_bar != null:
 		_live_cam_bar.visible = false
 	if _game_state != null:
-		_game_state.set("modal_open", true)
-		if _game_state.has_method("release_mouse_capture"):
-			_game_state.call("release_mouse_capture")
+		if _game_state.has_method("push_modal"):
+			_game_state.call("push_modal", "hq179_int_fire")
+		else:
+			_game_state.set("modal_open", true)
+			if _game_state.has_method("release_mouse_capture"):
+				_game_state.call("release_mouse_capture")
 	_refresh_fire_ui_layout()
 	_sync_fire_panel_readout()
 
@@ -3244,7 +3250,10 @@ func _close_fire_panel() -> void:
 	if _panel_card != null:
 		_panel_card.visible = false
 	if _game_state != null:
-		_game_state.set("modal_open", false)
+		if _game_state.has_method("pop_modal"):
+			_game_state.call("pop_modal", "hq179_int_fire")
+		else:
+			_game_state.set("modal_open", false)
 
 
 func _on_toggle_live_cam_pref() -> void:
@@ -3284,7 +3293,10 @@ func _enter_cic_live_cam(angle_idx: int = 0, preserve_ship_chase: bool = false) 
 	_refresh_fire_ui_layout()
 
 	if _game_state != null:
-		_game_state.set("modal_open", false)
+		if _game_state.has_method("pop_modal"):
+			_game_state.call("pop_modal", "hq179_int_fire")
+		else:
+			_game_state.set("modal_open", false)
 		if _game_state.has_method("release_mouse_capture"):
 			_game_state.call("release_mouse_capture")
 
@@ -3475,7 +3487,10 @@ func _force_cleanup_cic_ui_on_exit() -> void:
 	if _live_cam_bar != null and is_instance_valid(_live_cam_bar):
 		_live_cam_bar.visible = false
 	if _game_state != null:
-		_game_state.set("modal_open", false)
+		if _game_state.has_method("pop_modal"):
+			_game_state.call("pop_modal", "hq179_int_fire")
+		else:
+			_game_state.set("modal_open", false)
 	if was_live:
 		var im := get_node_or_null("/root/InteriorManager")
 		if im == null and InteriorManager != null:

@@ -77,6 +77,7 @@ var _style_btn_hi: StyleBoxFlat = null
 
 func _ready() -> void:
 	layer = 25
+	add_to_group("perf_analog_hud")
 	_fps_hist.resize(HISTORY_LEN)
 	_ms_hist.resize(HISTORY_LEN)
 	for i in range(HISTORY_LEN):
@@ -87,7 +88,9 @@ func _ready() -> void:
 
 	_init_styles()
 	_build_ui()
-	get_viewport().size_changed.connect(_clamp_to_viewport)
+	var vp := get_viewport()
+	if vp != null and not vp.size_changed.is_connected(_clamp_to_viewport):
+		vp.size_changed.connect(_clamp_to_viewport)
 	if not GameState.settings_changed.is_connected(_sync_visibility):
 		GameState.settings_changed.connect(_sync_visibility)
 	_sync_visibility()
@@ -95,9 +98,28 @@ func _ready() -> void:
 
 
 func _exit_tree() -> void:
+	var vp := get_viewport()
+	if vp != null and vp.size_changed.is_connected(_clamp_to_viewport):
+		vp.size_changed.disconnect(_clamp_to_viewport)
 	if GameState != null and GameState.settings_changed.is_connected(_sync_visibility):
 		GameState.settings_changed.disconnect(_sync_visibility)
 	_bg_plate_tex = null
+
+
+func is_point_inside_panel(screen_pos: Vector2) -> bool:
+	if not visible or _root_panel == null or not is_instance_valid(_root_panel):
+		return false
+	return _root_panel.is_visible_in_tree() and _root_panel.get_global_rect().has_point(screen_pos)
+
+
+func _is_blocked_by_overlay() -> bool:
+	return GameState != null and (
+		GameState.title_screen_open
+		or GameState.tablet_open
+		or GameState.modal_open
+		or GameState.cinematic_playing
+		or GameState.aircraft_observer_open
+	)
 
 
 func _shorten_gpu_name(raw: String) -> String:
@@ -308,6 +330,10 @@ func _is_point_on_header_buttons(pos: Vector2) -> bool:
 func _input(event: InputEvent) -> void:
 	if not visible or _root_panel == null or _header_bar == null:
 		return
+	if _is_blocked_by_overlay():
+		_drag_touch_idx = -1
+		_dragging = false
+		return
 	if event is InputEventScreenTouch:
 		var st := event as InputEventScreenTouch
 		if st.device == InputEvent.DEVICE_ID_EMULATION:
@@ -334,6 +360,10 @@ func _input(event: InputEvent) -> void:
 
 
 func _on_header_gui_input(event: InputEvent) -> void:
+	if _is_blocked_by_overlay():
+		_drag_touch_idx = -1
+		_dragging = false
+		return
 	if _drag_touch_idx != -1:
 		return
 	if event is InputEventMouseButton:

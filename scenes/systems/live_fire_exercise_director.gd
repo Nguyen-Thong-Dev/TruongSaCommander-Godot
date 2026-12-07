@@ -68,6 +68,26 @@ const FORCE_IDS: PackedStringArray = [
 	"hq179", "csb8002", "kilo636", "s400", "bastion", "aewc", "uav01", "ka27pl",
 ]
 
+const TRANSIENT_CAM_NAMES: PackedStringArray = [
+	"LiveFireObserverCamera",
+	"DefenseGroundCam",
+	"DefenseMissileChaseCam",
+	"DefenseMissileNoseCam",
+	"CinematicDirectorCamera",
+	"FamilyLifeDirectorCamera",
+	"HQ179CICLiveObsCamera",
+	"AircraftObserverCamera",
+	"TitleScenicCamera",
+	"FlycamTPPCamera",
+	"FlycamGimbalCamera",
+	"UAV01PilotTPPCamera",
+	"UAV01PilotEOIRCamera",
+	"ChillOrbitCamera",
+	"FishingShoulderCamera",
+	"GuitarStageCamera",
+	"VolleyballBroadcastCamera",
+]
+
 ## Bound world systems
 var _open_ocean: Node = null
 var _missile_sim: Node = null
@@ -353,21 +373,13 @@ func stop_and_cleanup_exercise() -> void:
 			_missile_sim.call("cancel_ship_missile_cam")
 		if _missile_sim.has_method("reset_active_engagements"):
 			_missile_sim.call("reset_active_engagements", false)
-		if _missile_sim.has_method("reload_all_sites_silent"):
-			_missile_sim.call("reload_all_sites_silent")
-		if _missile_sim.has_method("elevate_site"):
-			_missile_sim.call("elevate_site", "bastion_se", false)
-			_missile_sim.call("elevate_site", "s400_nw", false)
-			_missile_sim.call("elevate_site", "s400_ne", false)
-	if _hq179 != null and is_instance_valid(_hq179):
-		if _hq179.has_method("clear_active_projectiles"):
-			_hq179.call("clear_active_projectiles")
-		if _hq179.has_method("reload_all_weapons"):
-			_hq179.call("reload_all_weapons", true)
+	if _hq179 != null and is_instance_valid(_hq179) and _hq179.has_method("clear_active_projectiles"):
+		_hq179.call("clear_active_projectiles")
 	if _csb8002 != null and is_instance_valid(_csb8002) and _csb8002.has_method("clear_active_projectiles"):
 		_csb8002.call("clear_active_projectiles")
 	if _kilo636 != null and is_instance_valid(_kilo636) and _kilo636.has_method("clear_active_projectiles"):
 		_kilo636.call("clear_active_projectiles")
+	_stow_and_reload_exercise_forces()
 
 	# Restore peacetime ROE if we automatically raised it to WEAPONS_FREE
 	if _auto_changed_roe and _fleet_cmd != null and is_instance_valid(_fleet_cmd) and _fleet_cmd.has_method("set_roe"):
@@ -397,6 +409,10 @@ func register_shot_fired(_weapon_label: String, _source_name: String) -> void:
 	_shots_fired += 1
 	_refresh_bda_snapshot_in_place()
 	bda_updated.emit(_bda_snapshot)
+
+
+func report_weapon_impact(world_pos: Vector3, radius_m: float, damage: float, weapon_label: String, source_name: String = "Hạm Đội Trường Sa") -> bool:
+	return register_weapon_hit(world_pos, radius_m, damage, weapon_label, source_name)
 
 
 func register_weapon_hit(world_pos: Vector3, radius_m: float, damage: float, weapon_label: String, source_name: String) -> bool:
@@ -435,7 +451,6 @@ func register_weapon_hit(world_pos: Vector3, radius_m: float, damage: float, wea
 		var max_hp := maxf(float(t["max_hp"]), 1.0)
 		t["hp"] = new_hp
 		t["hit_flash_t"] = 0.70
-		_hits_count += 1
 		_score += int(round(minf(dmg, prev_hp)))
 		last_hit_name = str(t["name"])
 		last_hit_hp_pct = (new_hp / max_hp) * 100.0
@@ -465,6 +480,7 @@ func register_weapon_hit(world_pos: Vector3, radius_m: float, damage: float, wea
 
 	if not any_hit:
 		return false
+	_hits_count += 1
 
 	var remaining := maxi(_total_targets - _destroyed_count, 0)
 	var src_s := source_name if not source_name.is_empty() else "Hạm Đội Trường Sa"
@@ -591,6 +607,94 @@ func is_exercise_camera_active() -> bool:
 	return _obs_cam_active
 
 
+func _is_transient_camera(cam: Camera3D) -> bool:
+	if cam == null or not is_instance_valid(cam):
+		return true
+	if cam == _obs_cam:
+		return true
+	return TRANSIENT_CAM_NAMES.has(cam.name)
+
+
+func _find_first_non_transient_camera(node: Node) -> Camera3D:
+	if node == null or not is_instance_valid(node):
+		return null
+	if node is Camera3D:
+		var c := node as Camera3D
+		if c.is_inside_tree() and not _is_transient_camera(c):
+			return c
+	for child: Node in node.get_children():
+		if child is SubViewport:
+			continue
+		var found := _find_first_non_transient_camera(child)
+		if found != null:
+			return found
+	return null
+
+
+func _is_vehicle_controlled(veh: Node) -> bool:
+	if veh == null or not is_instance_valid(veh):
+		return false
+	if veh.has_method("is_controlled") and bool(veh.call("is_controlled")):
+		return true
+	if veh.has_method("is_controlling") and bool(veh.call("is_controlling")):
+		return true
+	if veh.has_method("is_player_controlling") and bool(veh.call("is_player_controlling")):
+		return true
+	return false
+
+
+func _restore_prev_or_fallback_camera(prev_cam: Camera3D) -> void:
+	var in_interior := (InteriorManager != null and InteriorManager.has_method("is_in_interior") and bool(InteriorManager.call("is_in_interior")))
+	var tree := get_tree()
+	if tree == null:
+		return
+	if in_interior:
+		var p_in := tree.get_first_node_in_group("player")
+		if p_in != null and is_instance_valid(p_in):
+			var p_cam := p_in.get_node_or_null("CameraPivot/SpringArm3D/Camera3D") as Camera3D
+			if p_cam != null and is_instance_valid(p_cam) and p_cam.is_inside_tree():
+				p_cam.make_current()
+				return
+	# Resolve active controlled vehicle camera FIRST (covers all 9 vehicles via interactable_vehicles!)
+	var veh_candidates: Array[Node] = []
+	for vref: Node in [_hq179, _csb8002, _kilo636]:
+		if vref != null and is_instance_valid(vref) and not veh_candidates.has(vref):
+			veh_candidates.append(vref)
+	for v_grp: Node in tree.get_nodes_in_group("interactable_vehicles"):
+		if v_grp != null and is_instance_valid(v_grp) and not veh_candidates.has(v_grp):
+			veh_candidates.append(v_grp)
+	for grp_nm: String in ["hq179_vessel", "ssn189_submarine", "hq179_boat"]:
+		var gn := tree.get_first_node_in_group(grp_nm)
+		if gn != null and is_instance_valid(gn) and not veh_candidates.has(gn):
+			veh_candidates.append(gn)
+	for vnode: Node in veh_candidates:
+		if not _is_vehicle_controlled(vnode):
+			continue
+		if vnode.has_method("get_active_camera"):
+			var ac := vnode.call("get_active_camera") as Camera3D
+			if ac != null and is_instance_valid(ac) and ac.is_inside_tree() and not _is_transient_camera(ac):
+				ac.make_current()
+				return
+		if vnode.has_method("_activate_current_camera"):
+			vnode.call("_activate_current_camera")
+			return
+		if vnode.has_method("_refresh_active_camera_and_lights"):
+			vnode.call("_refresh_active_camera_and_lights")
+			return
+		var vc := _find_first_non_transient_camera(vnode)
+		if vc != null:
+			vc.make_current()
+			return
+	if prev_cam != null and is_instance_valid(prev_cam) and prev_cam.is_inside_tree() and not _is_transient_camera(prev_cam):
+		prev_cam.make_current()
+		return
+	var player := tree.get_first_node_in_group("player")
+	if player != null and is_instance_valid(player):
+		var cam_p := player.get_node_or_null("CameraPivot/SpringArm3D/Camera3D") as Camera3D
+		if cam_p != null and is_instance_valid(cam_p) and cam_p.is_inside_tree():
+			cam_p.make_current()
+
+
 func set_exercise_camera_active(active: bool) -> void:
 	if active == _obs_cam_active:
 		return
@@ -598,13 +702,15 @@ func set_exercise_camera_active(active: bool) -> void:
 		return
 
 	if active:
+		_obs_prev_cam = null
 		var vp := get_viewport()
 		if vp != null:
 			var cur_c := vp.get_camera_3d()
-			if cur_c != null and is_instance_valid(cur_c) and cur_c != _obs_cam:
+			if cur_c != null and is_instance_valid(cur_c) and not _is_transient_camera(cur_c):
 				_obs_prev_cam = cur_c
 		if InteriorManager != null and InteriorManager.has_method("is_in_interior") and bool(InteriorManager.call("is_in_interior")):
-			if InteriorManager.has_method("set_external_uav_pilot_view"):
+			var ext_already := InteriorManager.has_method("is_external_uav_pilot_view_active") and bool(InteriorManager.call("is_external_uav_pilot_view_active"))
+			if not ext_already and InteriorManager.has_method("set_external_uav_pilot_view"):
 				InteriorManager.call("set_external_uav_pilot_view", true)
 				_obs_took_interior_ext = true
 		_obs_cam_active = true
@@ -623,9 +729,9 @@ func set_exercise_camera_active(active: bool) -> void:
 			_obs_took_interior_ext = false
 			if InteriorManager != null and InteriorManager.has_method("set_external_uav_pilot_view"):
 				InteriorManager.call("set_external_uav_pilot_view", false)
-		if _obs_prev_cam != null and is_instance_valid(_obs_prev_cam) and _obs_prev_cam.is_inside_tree():
-			_obs_prev_cam.make_current()
+		var prev_c := _obs_prev_cam
 		_obs_prev_cam = null
+		_restore_prev_or_fallback_camera(prev_c)
 		exercise_camera_changed.emit(false)
 
 
@@ -1270,11 +1376,34 @@ func _spawn_shore_targets(count: int) -> void:
 		t["splashed"] = false
 
 
+func _stow_and_reload_exercise_forces() -> void:
+	if _missile_sim != null and is_instance_valid(_missile_sim):
+		if _missile_sim.has_method("reload_all_sites_silent"):
+			_missile_sim.call("reload_all_sites_silent")
+		if _missile_sim.has_method("elevate_site"):
+			_missile_sim.call("elevate_site", "bastion_se", false)
+			_missile_sim.call("elevate_site", "s400_nw", false)
+			_missile_sim.call("elevate_site", "s400_ne", false)
+	if _hq179 != null and is_instance_valid(_hq179) and _hq179.has_method("reload_all_weapons"):
+		_hq179.call("reload_all_weapons", true)
+	if _ka27pl != null and is_instance_valid(_ka27pl):
+		var k_st := str(_ka27pl.call("get_state")) if _ka27pl.has_method("get_state") else ""
+		if k_st != "hangar_stowed" and k_st != "taxi_in_to_hangar":
+			if _ka27pl.has_method("command_recall"):
+				_ka27pl.call("command_recall")
+			elif _ka27pl.has_method("command_return_and_stow"):
+				_ka27pl.call("command_return_and_stow")
+
+
 func _on_exercise_completed() -> void:
 	_active = false
 	_completed = true
+	if _obs_cam_active:
+		set_exercise_camera_active(false)
+	_resolve_missing_refs()
 	if _c4isr_net != null and is_instance_valid(_c4isr_net) and _c4isr_net.has_method("clear_exercise_tracks"):
 		_c4isr_net.call("clear_exercise_tracks")
+	_stow_and_reload_exercise_forces()
 	if _auto_changed_roe and _fleet_cmd != null and is_instance_valid(_fleet_cmd) and _fleet_cmd.has_method("set_roe"):
 		_fleet_cmd.call("set_roe", _prev_roe)
 	_auto_changed_roe = false

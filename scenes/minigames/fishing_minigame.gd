@@ -260,7 +260,6 @@ var _saved_player_yaw: float = 0.0
 var _saved_player_visible: bool = true
 var _saved_avatar_visible: bool = false
 var _saved_was_active: bool = true
-var _saved_modal_open: bool = false
 
 # Session summary counters
 var _session_elapsed: float = 0.0
@@ -580,9 +579,8 @@ func start_minigame(player: Node3D, context: Dictionary = {}) -> void:
 		avatar.visible = true
 		avatar.rotation = Vector3.ZERO
 	var gs_start := _gs()
-	_saved_modal_open = bool(gs_start.get("modal_open")) if gs_start != null else false
 	if gs_start != null:
-		gs_start.set("modal_open", true)
+		gs_start.set("minigame_active", true)
 		if gs_start.has_method("release_mouse_capture"):
 			gs_start.call("release_mouse_capture")
 
@@ -642,6 +640,11 @@ func stop_minigame() -> void:
 	_reset_reeling_inputs()
 	set_process(false)
 
+	if _sfx_main != null and is_instance_valid(_sfx_main):
+		_sfx_main.stop()
+	if _sfx_reel != null and is_instance_valid(_sfx_reel):
+		_sfx_reel.stop()
+
 	_set_rig_visible(false)
 	_hide_all_ripples_and_splash()
 	if _line_mesh != null:
@@ -672,7 +675,7 @@ func stop_minigame() -> void:
 	_player = null
 	var gs_stop := _gs()
 	if gs_stop != null:
-		gs_stop.set("modal_open", _saved_modal_open)
+		gs_stop.set("minigame_active", false)
 		if gs_stop.has_method("release_mouse_capture"):
 			gs_stop.call("release_mouse_capture")
 
@@ -1761,7 +1764,7 @@ func _input(event: InputEvent) -> void:
 	if not _is_active:
 		return
 	var gs_in := _gs()
-	if gs_in != null and gs_in.has_method("is_gameplay_input_blocked") and bool(gs_in.call("is_gameplay_input_blocked")):
+	if gs_in != null and (bool(gs_in.get("title_screen_open")) or bool(gs_in.get("tablet_open")) or bool(gs_in.get("cinematic_playing"))):
 		return
 
 	if event is InputEventKey:

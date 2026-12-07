@@ -92,8 +92,22 @@ class DefenseRadarCanvas extends Control:
 		var panel := perf_hud.get_node_or_null("PerfAnalogPanel") as Control
 		return panel != null and panel.is_visible_in_tree() and panel.get_global_rect().has_point(screen_pos)
 
+	func _is_blocked_by_overlay() -> bool:
+		return GameState != null and (
+			GameState.title_screen_open
+			or GameState.tablet_open
+			or GameState.cinematic_playing
+			or GameState.aircraft_observer_open
+		)
+
 	func _input(event: InputEvent) -> void:
 		if not is_visible_in_tree():
+			return
+		if _is_blocked_by_overlay():
+			_touches.clear()
+			_mouse_dragging = false
+			_prev_pinch_dist = 0.0
+			_drag_moved_px = 0.0
 			return
 		if event is InputEventScreenTouch:
 			var t := event as InputEventScreenTouch
@@ -140,6 +154,12 @@ class DefenseRadarCanvas extends Control:
 
 	func _gui_input(event: InputEvent) -> void:
 		if not is_visible_in_tree():
+			return
+		if _is_blocked_by_overlay():
+			_touches.clear()
+			_mouse_dragging = false
+			_prev_pinch_dist = 0.0
+			_drag_moved_px = 0.0
 			return
 		if event is InputEventMouseButton:
 			var mb := event as InputEventMouseButton
@@ -275,6 +295,8 @@ class DefenseRadarCanvas extends Control:
 			[Vector2(1320.0, 340.0), 74.0, Color(0.18, 0.50, 0.30, 0.72), "Sinh Tồn"],
 			[Vector2(-1350.0, -280.0), 80.0, Color(0.18, 0.50, 0.30, 0.72), "Nam Yết"],
 			[Vector2(1555.0, 1305.0), 34.0, Color(1.0, 0.80, 0.28, 0.85), "DK1/15"],
+			[Vector2(220.0, 2620.0), 42.0, Color(1.0, 0.62, 0.20, 0.90), "ĐẠI HÙNG-TS"],
+			[Vector2(550.0, 2710.0), 34.0, Color(1.0, 0.78, 0.28, 0.88), "FSO Trường Sa-01"],
 		]
 		for om in offshore_marks:
 			var op: Vector2 = om[0]
@@ -283,17 +305,27 @@ class DefenseRadarCanvas extends Control:
 				var rad := maxf(4.5, float(om[1]) * zoom_px_per_m)
 				draw_circle(sp, rad, om[2])
 				if font != null:
-					draw_string(font, sp + Vector2(rad + 4.0, 4.0), str(om[3]), HORIZONTAL_ALIGNMENT_LEFT, 96.0, 12, Color(0.76, 0.92, 0.88, 0.82))
+					draw_string(font, sp + Vector2(rad + 4.0, 4.0), str(om[3]), HORIZONTAL_ALIGNMENT_LEFT, 128.0, 12, Color(0.76, 0.92, 0.88, 0.82))
 
 		# 5. Friendly Surface Fleet (Bastion-P mode) OR Friendly Green IFF Aircraft (S-400 mode)
 		if not is_s400:
 			var fleet := IslandCommandManager.get_fleet_snapshot() if IslandCommandManager != null else {}
+			var hq179_v: Variant = fleet.get("hq179_pos", Vector2(433.0, 65.0))
+			var hq179_p := hq179_v as Vector2 if hq179_v is Vector2 else Vector2(433.0, 65.0)
 			var csb_v: Variant = fleet.get("csb8002_pos", Vector2(236.5, 58.0))
 			var csb_p := csb_v as Vector2 if csb_v is Vector2 else Vector2(236.5, 58.0)
 			var kilo_p := GameState.sub_pos if GameState != null else Vector2(68.0, 16.5)
+			var psv_p := Vector2(391.5, 72.0)
+			var tree := get_tree()
+			if tree != null:
+				var psv_node := tree.get_first_node_in_group("psv_supply_vessel") as Node3D
+				if psv_node != null and is_instance_valid(psv_node):
+					psv_p = Vector2(psv_node.global_position.x, psv_node.global_position.z)
 			for ship_u in [
+				["HQ-179", hq179_p, Color(0.42, 0.96, 0.56)],
 				["CSB 8002", csb_p, Color(0.36, 0.92, 1.0)],
 				["Kilo 636", kilo_p, Color(0.28, 0.96, 0.78)],
+				["PSV-09", psv_p, Color(1.0, 0.76, 0.36)],
 			]:
 				var sp := _world_to_screen((ship_u[1] as Vector2).x, (ship_u[1] as Vector2).y)
 				if Rect2(Vector2.ZERO, size).has_point(sp):
@@ -488,6 +520,8 @@ func _ready() -> void:
 
 
 func _exit_tree() -> void:
+	if GameState != null:
+		GameState.pop_modal("defense_console")
 	_sync_exploration_hud_visibility(false)
 	var vp := get_viewport()
 	if vp != null and vp.size_changed.is_connected(_apply_safe_area):
@@ -582,7 +616,7 @@ func open_console(console_mode: String = "console_bastion") -> void:
 		_right_scroll.scroll_vertical = 0
 		TouchScrollGuard.refresh_children(_right_scroll)
 	if GameState != null:
-		GameState.release_mouse_capture()
+		GameState.push_modal("defense_console")
 	_apply_safe_area()
 	_refresh_ui_state()
 
@@ -594,6 +628,8 @@ func open_live_cam(system_type: String = "", cam_mode: int = MissileDefenseSimul
 		sys = "s400" if _return_console_mode == "console_s400" else "bastion"
 	_mode = "live_cam"
 	visible = true
+	if GameState != null:
+		GameState.pop_modal("defense_console")
 	_sync_exploration_hud_visibility(false)
 	if _sim != null and is_instance_valid(_sim):
 		_sim.enter_live_observation(sys, cam_mode)
@@ -608,6 +644,8 @@ func close_hud() -> void:
 	var was_live := (_mode == "live_cam")
 	_mode = ""
 	visible = false
+	if GameState != null:
+		GameState.pop_modal("defense_console")
 	_sync_exploration_hud_visibility(false)
 	if _sim != null and is_instance_valid(_sim) and _sim.is_live_observation_active():
 		_sim.exit_live_observation()
@@ -1192,8 +1230,6 @@ func _apply_safe_area() -> void:
 	TacticalHUDWidgets.apply_ios_safe_area(_safe_root, vp, base_pad)
 
 	var safe_w := maxf(vp_size.x - _safe_root.offset_left + _safe_root.offset_right, 320.0)
-	if _safe_root.size.x > 300.0:
-		safe_w = minf(safe_w, _safe_root.size.x)
 	_is_narrow_safe = safe_w < 640.0
 
 	var btn_pad_h := 5.0 if _is_narrow_safe else 8.0
